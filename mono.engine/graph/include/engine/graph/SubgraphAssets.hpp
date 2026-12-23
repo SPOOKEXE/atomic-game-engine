@@ -90,7 +90,7 @@ namespace engine::graph {
 	std::vector<SubgraphInstance> CompositesOf(const PipelineDocument &document);
 
 	// Every composite of a document, those inside its subgraphs included, in the order
-	// they run.
+	// they run. At most `RenderGraph::MAXIMUM_NODES`, which is what a frame may hold.
 	std::vector<SubgraphInstance>
 	InstancesIn(const PipelineSet &set, core::Name document, const PipelineDocument &source);
 

@@ -29,6 +29,7 @@
 
 #include "LuauBindings.hpp"
 
+#include <engine/core/FindName.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/scene/characters/InputAutomation.hpp>
 #include <engine/script/AutomationService.hpp>
@@ -238,16 +239,20 @@ namespace engine::script {
 			std::array<Entry, SLOTS> Entries{};
 		};
 
-		// The interned name of a Luau string's bytes.
-		Name NameOfLuauString(const char *text, size_t length) {
-			if (length > NameMemo::LONGEST) return Name(std::string_view(text, length));
+		// The name of a Luau string's bytes: interned when `intern` is set, and
+		// otherwise the one it already has, or an invalid name.
+		Name NameOfLuauString(const char *text, size_t length, bool intern) {
+			const std::string_view view(text, length);
+			if (length > NameMemo::LONGEST) return intern ? Name(view) : core::FindName(view);
 			thread_local NameMemo memo;
 			const auto address = reinterpret_cast<uintptr_t>(text);
 			NameMemo::Entry &entry = memo.Entries[((address >> 4) ^ (address >> 12)) % NameMemo::SLOTS];
 			if (entry.Text == text && entry.Length == length &&
 				std::memcmp(entry.Bytes.data(), text, length) == 0)
 				return entry.Interned;
-			const Name interned(std::string_view(text, length));
+			const Name interned = intern ? Name(view) : core::FindName(view);
+			// Not remembered: the next writer of this text gives it a name.
+			if (!interned.IsValid()) return interned;
 			entry.Text = text;
 			entry.Length = static_cast<uint32_t>(length);
 			entry.Interned = interned;
@@ -532,7 +537,14 @@ namespace engine::script {
 				(void)ReplaceTraceback(State, Slot(index));
 				size_t length = 0;
 				const char *text = luaL_checklstring(State, Slot(index), &length);
-				return NameOfLuauString(text, length);
+				return NameOfLuauString(text, length, true);
+			}
+
+			Name AsKnownName(size_t index) override {
+				(void)ReplaceTraceback(State, Slot(index));
+				size_t length = 0;
+				const char *text = luaL_checklstring(State, Slot(index), &length);
+				return NameOfLuauString(text, length, false);
 			}
 
 			std::string AsBoundedString(size_t index, size_t maximum) override {

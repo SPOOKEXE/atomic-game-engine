@@ -1,3 +1,4 @@
+#include <engine/core/FindName.hpp>
 #include <engine/core/Name.hpp>
 
 #include <array>
@@ -100,45 +101,51 @@ namespace engine::core {
 			const auto address = std::bit_cast<uintptr_t>(text.data());
 			return Recent[((address >> 3) ^ (address >> 11) ^ text.size()) % RECENT_NAMES];
 		}
+
+		// The id of a text already interned, or INVALID.
+		uint32_t LookUp(std::string_view text) {
+			RecentName &recent = RecentSlot(text);
+			if (recent.Data == text.data() && recent.Size == text.size()) {
+				const std::string *const stored = StoredText(recent.Id);
+				if (stored != nullptr && stored->size() == text.size() &&
+					std::memcmp(stored->data(), text.data(), text.size()) == 0) {
+					return recent.Id;
+				}
+			}
+
+			auto &registry = Names();
+
+			// **The hit is a read, and it is almost every call.** A process interns
+			// each distinct name once and then constructs from that text for the
+			// life of the run - a component name, a property name, a service name -
+			// so the miss below happens a few thousand times at load and the lookup
+			// here happens continuously.
+			//
+			// Taking the registry exclusively for that lookup is what the `Guard`
+			// was made a `shared_mutex` to avoid, and it was still happening:
+			// `engine.core.bench.names` measured the same total work at 23 ns a
+			// lookup on one thread and 136 on eight, which is worse than serial and
+			// is what full exclusion looks like.
+			{
+				std::shared_lock lock(registry.Guard);
+
+				const auto existing = registry.Ids.find(text);
+				if (existing != registry.Ids.end()) {
+					recent = {text.data(), text.size(), existing->second};
+					return existing->second;
+				}
+			}
+			return Name::INVALID;
+		}
 	}
 
 	Name::Name(std::string_view text) {
 		if (text.empty()) {
 			return;
 		}
-
-		RecentName &recent = RecentSlot(text);
-		if (recent.Data == text.data() && recent.Size == text.size()) {
-			const std::string *const stored = StoredText(recent.Id);
-			if (stored != nullptr && stored->size() == text.size() &&
-				std::memcmp(stored->data(), text.data(), text.size()) == 0) {
-				Identifier = recent.Id;
-				return;
-			}
-		}
-
-		auto &registry = Names();
-
-		// **The hit is a read, and it is almost every call.** A process interns
-		// each distinct name once and then constructs from that text for the
-		// life of the run - a component name, a property name, a service name -
-		// so the miss below happens a few thousand times at load and the lookup
-		// here happens continuously.
-		//
-		// Taking the registry exclusively for that lookup is what the `Guard`
-		// was made a `shared_mutex` to avoid, and it was still happening:
-		// `engine.core.bench.names` measured the same total work at 23 ns a
-		// lookup on one thread and 136 on eight, which is worse than serial and
-		// is what full exclusion looks like.
-		{
-			std::shared_lock lock(registry.Guard);
-
-			const auto existing = registry.Ids.find(text);
-			if (existing != registry.Ids.end()) {
-				Identifier = existing->second;
-				recent = {text.data(), text.size(), Identifier};
-				return;
-			}
+		Identifier = LookUp(text);
+		if (IsValid()) {
+			return;
 		}
 
 		// A miss. `shared_mutex` cannot upgrade, so the shared lock is dropped
@@ -147,6 +154,7 @@ namespace engine::core {
 		// again. **Without the re-check two threads that both missed would both
 		// insert, and one text would have two ids** - which is precisely the
 		// thing `Name` exists to make impossible.
+		auto &registry = Names();
 		std::lock_guard lock(registry.Guard);
 
 		const auto existing = registry.Ids.find(text);
@@ -194,6 +202,10 @@ namespace engine::core {
 
 	Name Name::FromId(uint32_t id) {
 		return id != INVALID && StoredText(id) != nullptr ? Name(id) : Name();
+	}
+
+	Name FindName(std::string_view text) {
+		return text.empty() ? Name() : Name::FromId(LookUp(text));
 	}
 
 	bool Name::Exists(std::string_view text) {

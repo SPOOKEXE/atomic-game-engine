@@ -17,6 +17,7 @@
 // ran and not what it evaluated to, and a suspended chunk has not evaluated to
 // anything yet in any case.
 
+#include <engine/core/Name.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -365,4 +366,103 @@ TEST_CASE("cancelling a script wait preserves other scripts' arrival order", "[s
 	REQUIRE(ready.size() == 2);
 	CHECK(ready[0].Waiter == first);
 	CHECK(ready[1].Waiter == last);
+}
+
+TEST_CASE("asking for a name nothing has does not make one", "[scripting][names]") {
+	// The registry keeps every name for the life of the process, so a script that
+	// asks with text a player sent must not add an entry for each question.
+	const char *luau = R"(
+		local part = Instance.new('Part')
+		part.Parent = workspace
+		local tags = game:GetService('CollectionService')
+		local content = game:GetService('ContentService')
+		for index = 1, 200 do
+			local text = SEED .. index
+			assert(workspace:FindFirstChild(text) == nil)
+			assert(workspace:FindFirstChild(text, true) == nil)
+			assert(part:FindFirstAncestor(text) == nil)
+			assert(not part:IsA(text))
+			assert(workspace:FindFirstChildOfClass(text) == nil)
+			assert(workspace:FindFirstChildWhichIsA(text) == nil)
+			assert(part:FindFirstAncestorOfClass(text) == nil)
+			assert(workspace:FindFirstChildWhichHasComponent(text) == nil)
+			assert(part:GetAttribute(text) == nil)
+			assert(not part:HasTag(text))
+			part:RemoveTag(text)
+			assert(not tags:HasTag(part, text))
+			assert(#tags:GetTagged(text) == 0)
+			assert(content:GetFlipbook(text) == nil)
+			assert(not pcall(function() return (workspace :: any)[text] end))
+			assert(not pcall(Instance.new, text))
+		end
+		-- A miss is not remembered: the same text is found once it is a name.
+		local late = SEED .. 1
+		part.Name = late
+		part:SetAttribute(SEED .. 2, 7)
+		part:AddTag(SEED .. 3)
+		assert(workspace:FindFirstChild(late) == part)
+		assert(part:GetAttribute(SEED .. 2) == 7)
+		assert(part:HasTag(SEED .. 3) and #tags:GetTagged(SEED .. 3) == 1)
+	)";
+	const char *javascript = R"(
+		const part = Instance.new('Part');
+		part.Parent = workspace;
+		const tags = game.GetService('CollectionService');
+		const check = (held) => { if (!held) throw new Error('a wrong answer'); };
+		for (let index = 1; index <= 200; index++) {
+			const text = SEED + index;
+			check(workspace.FindFirstChild(text) === null);
+			check(part.FindFirstAncestor(text) === null);
+			check(!part.IsA(text));
+			check(workspace.FindFirstChildOfClass(text) === null);
+			check(part.GetAttribute(text) == null);
+			check(!part.HasTag(text));
+			check(tags.GetTagged(text).length === 0);
+		}
+		part.Name = SEED + 1;
+		part.SetAttribute(SEED + 2, 7);
+		part.AddTag(SEED + 3);
+		check(workspace.FindFirstChild(SEED + 1) !== null);
+		check(part.GetAttribute(SEED + 2) === 7);
+		check(part.HasTag(SEED + 3));
+	)";
+
+	for (const Language language : LANGUAGES) {
+		const bool isLuau = language == Language::Luau;
+		Store store = Fresh("name_lookups");
+		const auto runtime = MakeRuntime(store, language);
+		REQUIRE(runtime != nullptr);
+		// Runs the calls once with names of its own, so that what a first call
+		// interns for good is not counted.
+		const auto run = [&](const std::string &seed) {
+			std::string source = isLuau ? luau : javascript;
+			for (size_t at = 0; (at = source.find("SEED", at)) != std::string::npos;)
+				source.replace(at, 4, "'" + seed + "'");
+			const bool ran = runtime->Run(isLuau ? source : "{" + source + "}");
+			INFO(runtime->LastError());
+			REQUIRE(ran);
+		};
+		run(isLuau ? "luau warm " : "js warm ");
+		const size_t before = engine::core::Name::Count();
+		run(isLuau ? "luau asked " : "js asked ");
+		CHECK(engine::core::Name::Count() - before == 3);
+	}
+}
+
+TEST_CASE("a wait finds a child whose name nothing had when it began", "[scripting][waitforchild][names]") {
+	Store store = Fresh("waitforchild_new_name");
+	const Entity parent = Container(store);
+	const std::string text = "waited for before it was a name";
+	const size_t before = engine::core::Name::Count();
+	ChildWaiters waiters;
+	const auto waiter = waiters.Add(parent, text, store.Time().Tick + 1000);
+	std::vector<ChildWaiters::Resumption> ready;
+	waiters.Advance(store, store.Time().Tick, ready);
+	CHECK(ready.empty());
+	CHECK(engine::core::Name::Count() == before);
+
+	Arrives(store, parent, text.c_str());
+	waiters.Advance(store, store.Time().Tick, ready);
+	REQUIRE(ready.size() == 1);
+	CHECK(ready[0].Waiter == waiter);
 }

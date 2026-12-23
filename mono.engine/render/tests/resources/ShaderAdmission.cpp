@@ -5,7 +5,9 @@
 
 #include <engine/assets/Shader.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/core/Name.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderBake.hpp>
@@ -14,12 +16,18 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <spdlog/logger.h>
+#include <spdlog/sinks/callback_sink.h>
 
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -116,6 +124,32 @@ namespace {
 		REQUIRE(data.IsValid());
 		return data;
 	}
+
+	// The errors logged while it lives.
+	struct LoggedErrors {
+		std::mutex Lock;
+		std::vector<std::string> Lines;
+		spdlog::sink_ptr Sink;
+
+		LoggedErrors() {
+			Sink = std::make_shared<spdlog::sinks::callback_sink_mt>(
+				[this](const spdlog::details::log_msg &entry) {
+					if (entry.level < spdlog::level::err) return;
+					const std::lock_guard guard(Lock);
+					Lines.emplace_back(entry.payload.data(), entry.payload.size());
+				}
+			);
+			engine::core::Log::Logger().sinks().push_back(Sink);
+		}
+		~LoggedErrors() {
+			std::erase(engine::core::Log::Logger().sinks(), Sink);
+		}
+
+		std::string First() {
+			const std::lock_guard guard(Lock);
+			return Lines.empty() ? std::string() : Lines.front();
+		}
+	};
 }
 
 TEST_CASE("a compiled shader is validated before anything reads it", "[render][shader][hostile]") {
@@ -189,4 +223,98 @@ TEST_CASE("a shader may read only the slots its draw binds", "[render][shader][h
 	);
 	CHECK(renderer.AddPassShader(good, compute, {}, {}, true));
 	CHECK_FALSE(renderer.AddPassShader(bad, image, {}, {}, true));
+}
+
+TEST_CASE(
+	"a surface shader is admitted while every worker waits for this thread", "[render][shader][gpu][.]"
+) {
+	using namespace engine::render;
+	using engine::parallel::Jobs;
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	struct Pool {
+		Pool() {
+			Jobs::Start(4);
+		}
+		~Pool() {
+			Jobs::Stop();
+		}
+	} pool;
+	const Words plain = Compiled(SourceOf(ShaderStage::Fragment), ShaderStage::Fragment);
+	const Words vertex = Compiled(SourceOf(ShaderStage::Vertex), ShaderStage::Vertex);
+	const Words far = Compiled(
+		"#version 450\nlayout(location = 0) out vec4 colour;\n"
+		"layout(set = 3, binding = 9) uniform Far { vec4 A; } far;\nvoid main() { colour = far.A; }\n",
+		ShaderStage::Fragment
+	);
+	const Words farVertex = Compiled(
+		"#version 450\nlayout(set = 1, binding = 8) uniform Bent { vec4 A; } bent;\n"
+		"void main() { gl_Position = bent.A; }\n",
+		ShaderStage::Vertex
+	);
+	const std::vector<Words> straight(4, vertex), three(3, vertex);
+	std::vector<Words> bent = straight;
+	bent[2] = farVertex;
+	const std::string fragmentRefused =
+		"shader 'beyond': reads 'Far' at set 3 binding 9, which is not one of the 3 bound for it";
+	const std::string vertexRefused =
+		"shader 'beyond' shadow vertex stage: reads 'Bent' at set 1 binding 8, which "
+		"is not one of the 2 bound for it";
+	struct Refusal {
+		const char *What;
+		const Words &Fragment;
+		const Words &GBuffer;
+		const std::vector<Words> &Vertex;
+		std::string Said;
+	};
+	const std::vector<Words> none;
+	const std::array refusals{
+		Refusal{"fragment", far, plain, none, fragmentRefused},
+		Refusal{"G-buffer", plain, far, none, fragmentRefused},
+		Refusal{"vertex", plain, plain, bent, vertexRefused},
+		Refusal{"vertex before G-buffer", plain, far, bent, vertexRefused},
+		Refusal{"fragment before vertex", far, plain, bent, fragmentRefused},
+		Refusal{"fragment before a short hook", far, plain, three, fragmentRefused},
+		Refusal{
+			"a short hook", plain, far, three, "shader 'beyond': a Vertex hook needs all four SPIR-V stages"
+		},
+	};
+
+	// Jobs that end only when this thread is done: all five threads, then with two idle
+	// workers left to help. The time limit turns a deadlock into a failure.
+	for (const size_t held : {size_t{5}, size_t{3}}) {
+		INFO(held << " held");
+		std::atomic<size_t> inside{0}, expired{0};
+		std::atomic<bool> done{false};
+		std::thread holder([&] {
+			Jobs::For(
+				held,
+				1,
+				[&](size_t, size_t) {
+					++inside;
+					const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+					while (!done && std::chrono::steady_clock::now() < until)
+						std::this_thread::sleep_for(std::chrono::milliseconds(1));
+					if (!done) ++expired;
+				},
+				1
+			);
+		});
+		while (inside < held)
+			std::this_thread::yield();
+		CHECK(fixture.Render.AddMaterialShader(Name("within"), plain, {}, plain));
+		for (const Refusal &refusal : refusals) {
+			INFO(refusal.What);
+			LoggedErrors errors;
+			CHECK_FALSE(fixture.Render.AddMaterialShader(
+				Name("beyond"), refusal.Fragment, {}, refusal.GBuffer, refusal.Vertex
+			));
+			INFO(errors.First());
+			// The log puts its category before the text and the source line after it.
+			CHECK(errors.First().starts_with("[render] " + refusal.Said + "  ("));
+		}
+		done = true;
+		holder.join();
+		CHECK(expired == 0);
+	}
 }

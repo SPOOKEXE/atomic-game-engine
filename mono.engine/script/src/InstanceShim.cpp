@@ -1,3 +1,4 @@
+#include <engine/core/FindName.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -289,8 +290,9 @@ namespace engine::script {
 		bool recursive,
 		bool clientExecution
 	) {
-		if (name.empty()) return ecs::NULL_ENTITY;
-		const core::Name wanted(name);
+		// A name nothing has is a name no child has.
+		const core::Name wanted = core::FindName(name);
+		if (!wanted.IsValid()) return ecs::NULL_ENTITY;
 		ecs::Entity found;
 		const auto match = [&](ecs::Entity child) {
 			if (found == ecs::NULL_ENTITY && store.InstanceNameOf(child) == wanted) found = child;
@@ -324,7 +326,7 @@ namespace engine::script {
 	InstanceCreateResult CreateScriptInstance(
 		ecs::Store &store, std::string_view className, ecs::Entity parent, bool clientExecution
 	) {
-		const ecs::ClassId id = ecs::Classes::Find(core::Name(className));
+		const ecs::ClassId id = ecs::Classes::Find(core::FindName(className));
 		// Under `game` and no service is loose, as it is for a written `Parent`.
 		if (parent == DATA_MODEL) parent = ecs::NULL_ENTITY;
 		if (!id.IsValid()) {
