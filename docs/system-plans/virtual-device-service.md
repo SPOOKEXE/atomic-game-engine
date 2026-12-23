@@ -33,8 +33,11 @@ Python tracker -> transport bridge -> Luau receiver -> device:PushData(...)
     -> atomic sample commit -> device/action state -> OnDataReceived
 ```
 
-Transport ingestion and inference are separate from device ownership. `HttpService`
-has no requests, so the example goes through the bridge and not through HTTP.
+Transport ingestion and inference are separate from device ownership. The bridge
+can be a [WebSocket](../engine/SCRIPT_WEBSOCKETS.md) or an
+[HTTP request](../engine/SCRIPT_HTTP.md). Both are for server scripts only, and
+refused until the person running the server allows the address. A script asks for
+its data over HTTP, because it has no HTTP server.
 
 ## Definitions and device instances
 

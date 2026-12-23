@@ -70,6 +70,19 @@ TEST_CASE(
 	CHECK(ray.Direction.X == Approx(-std::sqrt(0.5f)));
 	CHECK(store.Get<scene::Transform>(camera)->Frame.Position.X == 1.0f);
 
+	// Without a vanishing point the rays run side by side, half a picture height out at
+	// the top edge.
+	scene::Camera flat = lens;
+	flat.Projection = scene::CameraProjection::Orthographic;
+	flat.OrthographicSize = 8.0f;
+	store.Set(camera, flat);
+	REQUIRE(scene::ResolveCameraViewport(store, camera, viewport));
+	ray = scene::ViewportPointToRay(viewport, core::Vector2{50, 0}, 3.0f);
+	CHECK(ray.Direction.Z == Approx(-1.0f));
+	CHECK(ray.Origin.X == Approx(13.0f));
+	CHECK(ray.Origin.Y == Approx(4.0f));
+	CHECK(ray.Origin.Z == Approx(-3.0f));
+
 	const ecs::Entity plain = store.Create();
 	CHECK_FALSE(scene::ResolveCameraViewport(store, plain, viewport));
 }
@@ -79,16 +92,24 @@ TEST_CASE("a world position is drawn at the pixel whose ray reaches it", "[viewp
 	using Catch::Approx;
 	scene::CameraViewport viewport;
 	viewport.Frame = core::CFrame::LookAt(core::Vector3{4, 6, 9}, core::Vector3{-3, 1, -8});
-	viewport.FieldOfViewRadians = 1.1f;
+	viewport.Lens.FieldOfViewRadians = 1.1f;
+	viewport.Lens.OrthographicSize = 14.0f;
 	viewport.Size = core::Vector2{1280, 720};
 
-	for (const core::Vector2 pixel :
-		 {core::Vector2{0, 0}, core::Vector2{640, 360}, core::Vector2{1111, 77}}) {
-		const core::Ray ray = scene::ViewportPointToRay(viewport, pixel, 25.0f);
-		core::Vector2 back;
-		CHECK(scene::WorldToViewportPoint(viewport, ray.Origin, back) > 0.0f);
-		CHECK(back.X == Approx(pixel.X).margin(0.05));
-		CHECK(back.Y == Approx(pixel.Y).margin(0.05));
+	for (const scene::CameraProjection projection :
+		 {scene::CameraProjection::Perspective,
+		  scene::CameraProjection::Orthographic,
+		  scene::CameraProjection::Oblique}) {
+		viewport.Lens.Projection = projection;
+		for (const core::Vector2 pixel :
+			 {core::Vector2{0, 0}, core::Vector2{640, 360}, core::Vector2{1111, 77}}) {
+			INFO("projection " << static_cast<int>(projection) << " pixel " << pixel.X);
+			const core::Ray ray = scene::ViewportPointToRay(viewport, pixel, 25.0f);
+			core::Vector2 back;
+			CHECK(scene::WorldToViewportPoint(viewport, ray.Origin, back) > 0.0f);
+			CHECK(back.X == Approx(pixel.X).margin(0.05));
+			CHECK(back.Y == Approx(pixel.Y).margin(0.05));
+		}
 	}
 
 	core::Vector2 point;

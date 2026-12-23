@@ -65,7 +65,7 @@ namespace studio {
 		// layout is rebuilt once and then owned by the ini again. **Bump this
 		// when a panel is added or the arrangement changes**, and not otherwise
 		// - every bump costs everybody their layout.
-		constexpr const char *DOCKSPACE = "StudioDockSpace.v30";
+		constexpr const char *DOCKSPACE = "StudioDockSpace.v31";
 
 		constexpr const char *VIEWPORT = "Viewport 1";
 		constexpr const char *VIEWPORT2 = "Viewport 2";
@@ -141,6 +141,7 @@ namespace studio {
 			{"DataStores", PluginDock::Right},
 			{"Localization", PluginDock::Bottom},
 			{"Input Actions", PluginDock::Bottom},
+			{"Effect Timeline", PluginDock::Bottom},
 			{"World Streaming", PluginDock::Bottom},
 			{"Virtual Devices", PluginDock::Bottom},
 			{"Vegetation", PluginDock::Bottom},
@@ -619,6 +620,7 @@ namespace studio {
 			Skinned("DataStores", [&] { DrawDataStores(); });
 			Skinned("Localization", [&] { DrawLocalizationTables(); });
 			Skinned("Input Actions", [&] { DrawInputActions(); });
+			Skinned("Effect Timeline", [&] { DrawEffectTimelinePanel(); });
 			Skinned("World Streaming", [&] { DrawWorldStreaming(); });
 			Skinned("Virtual Devices", [&] { DrawVirtualDevices(); });
 			Skinned("Vegetation", [&] { DrawVegetation(); });
@@ -1691,6 +1693,7 @@ namespace studio {
 			{"dataStores", "DataStore Config", &ShowDataStores},
 			{"localization", "Localization", &ShowLocalization},
 			{"inputActions", "Input Actions", &ShowInputActions},
+			{"effectTimeline", "Effect Timeline", &ShowEffectTimeline},
 			{"worldStreaming", "World Streaming", &ShowWorldStreaming},
 			{"virtualDevices", "Virtual Devices", &ShowVirtualDevices},
 			{"vegetation", "Vegetation", &ShowVegetation},

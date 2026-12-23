@@ -141,5 +141,5 @@ mono_add_program(server
 
 # The product MCP contract suite speaks the loopback wire directly.
 if(TARGET test_server)
-	target_link_libraries(test_server PRIVATE Vendor::asio Vendor::json)
+	target_link_libraries(test_server PRIVATE Vendor::asio Vendor::json Vendor::mbedtls)
 endif()

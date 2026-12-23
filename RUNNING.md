@@ -289,27 +289,31 @@ server --config server.ini --game game.agame --listen 7000 \
 Scripts start from their first line when a world comes back, so a script that builds
 the world must look for what is already there.
 
-### Let game scripts use WebSockets
+### Let game scripts reach other machines
 
-Only server scripts have WebSockets, and they can open none until the person
-running the program allows it. The server takes these three options, and so does
-Studio for the server side of Run and Play. The client has none:
+Only server scripts can send HTTP requests and use WebSockets, and they reach
+nothing until the person running the program allows it. The server takes these
+options, and so does Studio for the server side of Run and Play. The client has
+none:
 
 | Flag | Setting | Purpose |
 |---|---|---|
-| `--websocket-connect HOST:PORT` | `script.websocket-connect` | A place scripts may connect to. `HOST:*` is any port. Repeat it for more. Default: none. |
+| `--http-request HOST[:PORT]` | `script.http-request` | A place scripts may send HTTP and HTTPS requests to. `HOST` alone is ports 80 and 443, and `HOST:*` or `localhost` is any port. Repeat it for more. Default: none. |
+| `--websocket-connect HOST[:PORT]` | `script.websocket-connect` | A place scripts may open a WebSocket to, `ws` or `wss`. `HOST` alone is ports 80 and 443, and `HOST:*` or `localhost` is any port. Repeat it for more. Default: none. |
 | `--websocket-listen PORT` | `script.websocket-listen` | A port scripts may listen on, on `127.0.0.1`. `ADDRESS:PORT` listens there instead, and `0` is any free port. Repeat it for more. Default: none. |
 | `--websocket-origin ORIGIN` | `script.websocket-origins` | A web origin whose pages may connect to a script's server, or `*`. Repeat it for more. Default: none. |
+| `--tls-ca FILE` | `script.tls-ca` | A certificate authority to believe for `https` and `wss` as well as the operating system's, in PEM or DER. It is for a private service. Repeat it for more. Default: none. |
 
 ```sh
-server --game game.agame --listen 7000 \
+server --game game.agame --listen 7000 --http-request api.example.com \
   --websocket-connect bots.example.com:9001 --websocket-listen 0.0.0.0:8080
 ```
 
 An option replaces what a settings file says for the same list. The driver passes
 its list to the host processes it starts; a host that joins from another machine
-uses its own. [SCRIPT_WEBSOCKETS.md](docs/engine/SCRIPT_WEBSOCKETS.md) has the
-script side and the limits.
+uses its own. [SCRIPT_HTTP.md](docs/engine/SCRIPT_HTTP.md) and
+[SCRIPT_WEBSOCKETS.md](docs/engine/SCRIPT_WEBSOCKETS.md) have the script side and the
+limits.
 
 ## Documentation and schemas
 

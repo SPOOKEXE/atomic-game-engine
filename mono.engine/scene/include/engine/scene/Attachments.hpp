@@ -6,17 +6,12 @@
 // standing rule is that every transform is world space and nothing propagates
 // it - `Components.hpp` opens with it - and an attachment is the one thing that
 // has to be relative to something. The resolution is kept to a single loop over
-// a single component type rather than becoming a transform hierarchy: an
-// attachment's parent is a part, a part's transform is already world space, and
-// therefore an attachment's world frame is one `CFrame` product with no chain to
-// walk.
+// a single component type rather than becoming a transform hierarchy.
 //
-// **Attachments do not nest, and that is enforced rather than assumed.** An
-// `Attachment` parented to another `Attachment` resolves against the *part* it
-// eventually sits under, not against its immediate parent's resolved frame -
-// because resolving against a resolved value is what makes a pass order-
-// dependent, and an order-dependent pass over an archetype walk is a pass whose
-// answer depends on which rows moved last. Roblox does not nest them either.
+// **An attachment under another resolves against the part both sit under.** The
+// parts of a `VisualEffect`, itself an attachment, are placed this way. The local
+// frames are composed up to the part and no resolved frame is read, so the answer
+// does not depend on which rows the pass visits first.
 //
 // @tier L7 · shared
 
@@ -84,6 +79,16 @@ namespace engine::scene {
 	// @param attachment The attachment instance.
 	// @return Its world frame, or its local frame when it has no part parent.
 	core::CFrame ResolveAttachment(const ecs::Store &store, ecs::Entity attachment);
+
+	// The part an attachment is placed by, past any attachments between them.
+	//
+	// @param store      The world.
+	// @param attachment The attachment instance.
+	// @param local      Receives its frame relative to that part, or its frame in
+	//                   the world when there is no part.
+	// @return The nearest ancestor with a `Transform`, or a null entity when
+	//         something that is neither a part nor an attachment comes first.
+	ecs::Entity AttachmentPart(const ecs::Store &store, ecs::Entity attachment, core::CFrame &local);
 
 	// The `Attachment` class id, registering the scene tree on first call.
 	//

@@ -125,7 +125,9 @@ namespace engine::render {
 	bool ViewRecording::RecordNodeAdornments(const graph::RunContext &context) {
 		const AdornmentGeometry *const geometry = Input.Source->Adornments;
 		if (context.Reads.empty() || context.Writes.empty()) return false;
-		const Impl::NamedTexture target = GraphTexture(context.Writes.front(), context, true);
+		// The image it reads and not the one it writes. They are one image, and asking to
+		// write it drops what an idle pass before handed on under this name.
+		const Impl::NamedTexture target = GraphTexture(context.Reads.front(), context, false);
 		// The display image passes through, drawn on or not.
 		Live.SnapshotNodeOutput = target.Texture;
 		if (geometry == nullptr || geometry->Empty()) return true;

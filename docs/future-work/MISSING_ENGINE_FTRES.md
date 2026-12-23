@@ -433,7 +433,7 @@ Extend the existing compiler/library rather than adding another shader path.
 
 ### R04. Projected decals and mesh-particle effect authoring
 
-P2. Extension and planned: [VFX system](../system-plans/vfx-system.md). Face-bound
+P2. Built, with a graph editor still planned: [VFX system](../system-plans/vfx-system.md). Face-bound
 decals, tiled textures, particles, beams, trails, and GPU fields already exist.
 
 Projected decals are built: `ProjectedDecal` and its `Stamp` pool, with the rules
@@ -441,9 +441,11 @@ for transparent receivers, mirrors, portals, moving parts and characters in the
 [guide](../engine/PROJECTED_DECALS.md). They were studied against Godot's
 [projected decals](https://docs.godotengine.org/en/stable/tutorials/3d/using_decals.html).
 
-Mesh particles are built: `ParticleEmitter.Mesh`, see [Effects](../engine/EFFECTS.md).
+Mesh particles and coordinated events are built: `ParticleEmitter.Mesh`, and
+`VisualEffect` with its `EffectEvent` rows and Studio's Effect Timeline. See
+[Effects](../engine/EFFECTS.md).
 
-What remains is effect authoring: coordinated events. Unity's
+What remains is authoring by graph, which the plan describes. Unity's
 [VFX Graph](https://docs.unity3d.com/Packages/com.unity.visualeffectgraph@17.0/manual/index.html)
 is an authoring reference, not evidence that Atomic lacks GPU particles.
 

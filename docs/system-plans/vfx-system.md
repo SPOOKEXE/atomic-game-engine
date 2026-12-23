@@ -12,8 +12,16 @@ carry, asset demand, script classes, save support, and Studio visibility
 controls already exist. New work must extend those paths instead of placing a
 second effects runtime beside them.
 
-The first new production feature is a compiled multi-output visual effect that
-can drive the existing primitive types. Bounded visual collision, fields, authoring graphs, and richer Studio tools are then added as
+The first slice of coordinated effects is built as instances and not as an asset:
+a `VisualEffect` holds `EffectEvent` rows that ask its parts (emitters, beams,
+trails, lights, sounds, projected decals and other effects) for something at a time
+or when a particle is born or dies. It is saved, replicated as one row anchored to
+a tick, played from Luau, JavaScript and Studio, and described in
+[EFFECTS.md](../engine/EFFECTS.md). What follows under "Effect definition" (the
+published asset, parameters, quality ceilings and the one-shot service) is not.
+
+The next production feature is that asset: a compiled multi-output visual effect
+that can drive the existing primitive types. Bounded visual collision, fields, authoring graphs, and richer Studio tools are then added as
 capabilities of the same runtime.
 
 ## Product goal
@@ -356,6 +364,10 @@ without walking children each frame.
 ## Effect players and events
 
 ### `VisualEffect` instance
+
+The class exists with `Duration`, `TimeScale`, `Looped`, `AutoPlay`, `Playing`,
+`TimeLength` and `TimePosition`, and the methods `Play` and `Stop`. The surface
+below is the one an asset-backed effect needs beside them.
 
 Add a script-visible `VisualEffect` instance for persistent or controllable
 effects. Its minimal surface is:

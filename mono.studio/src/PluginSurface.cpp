@@ -1709,13 +1709,54 @@ namespace studio {
 				return true;
 			}
 
+			// `GetLayers(profile)`: the layers of a frame in the order they draw, as
+			// `{ Name, Hidden, Closed, Takes, Makes, Nodes, Effects }`. Nil for an unknown
+			// profile.
+			if (method == "GetLayers") {
+				const engine::graph::PipelineDocument *document =
+					profiles.Find(engine::core::Name(At(arguments, 0).AsText()));
+				if (document == nullptr) return true;
+				std::vector<HostValue> layers;
+				for (const engine::graph::FrameLayer &layer : engine::graph::LayersOf(*document)) {
+					HostValue item(HostTag::Map);
+					item.Entries.emplace_back("Name", HostValue::Of(layer.Name.Text()));
+					item.Entries.emplace_back("Hidden", HostValue::Of(layer.Hidden));
+					item.Entries.emplace_back("Closed", HostValue::Of(layer.Closed));
+					if (layer.Takes.IsValid())
+						item.Entries.emplace_back("Takes", HostValue::Of(layer.Takes.Text()));
+					if (layer.Makes.IsValid())
+						item.Entries.emplace_back("Makes", HostValue::Of(layer.Makes.Text()));
+					std::vector<HostValue> nodes;
+					for (const engine::core::Name node : layer.Nodes)
+						nodes.push_back(HostValue::Of(node.Text()));
+					item.Entries.emplace_back("Nodes", HostValue::List(std::move(nodes)));
+					std::vector<HostValue> effects;
+					for (const engine::graph::EffectPlace &place : layer.Effects) {
+						HostValue effect(HostTag::Map);
+						effect.Entries.emplace_back("Node", HostValue::Of(place.Node.Text()));
+						effect.Entries.emplace_back(
+							"Point", HostValue::Of(std::string_view(engine::graph::Describe(place.Point)))
+						);
+						if (!place.Anchor.Text().empty())
+							effect.Entries.emplace_back("Anchor", HostValue::Of(place.Anchor.Text()));
+						effects.push_back(std::move(effect));
+					}
+					item.Entries.emplace_back("Effects", HostValue::List(std::move(effects)));
+					layers.push_back(std::move(item));
+				}
+				result = HostValue::List(std::move(layers));
+				return true;
+			}
+
 			// The edits. Each takes the profile first, applies one change to a
 			// copy, and lands it as one undoable step in Studio's history, so a
 			// plugin's `ChangeHistoryService` recording groups them as it does
 			// instance edits. Every world selecting the profile renders the edit.
 			const bool edit = method == "AddNode" || method == "MoveNode" || method == "SetNodeEnabled" ||
 							  method == "SetNodeParameter" || method == "ConnectPorts" ||
-							  method == "DisconnectPort";
+							  method == "DisconnectPort" || method == "AddLayer" || method == "MoveLayer" ||
+							  method == "RemoveLayer" || method == "SetLayerHidden" ||
+							  method == "AddEffect" || method == "MoveEffect";
 			if (edit) {
 				const engine::core::Name profile(At(arguments, 0).AsText());
 				const engine::graph::PipelineDocument *found = profiles.Find(profile);
@@ -1769,8 +1810,17 @@ namespace studio {
 						document, profiles, name(1), name(2), name(3), name(4), resource, error
 					);
 					if (done) result = HostValue::Of(resource.Text());
-				} else {
+				} else if (method == "DisconnectPort") {
 					done = render_pipeline::DisconnectPort(document, profiles, name(1), name(2), error);
+				} else {
+					done = render_pipeline::ChangeLayers(
+						document,
+						profiles,
+						[&](engine::graph::PipelineDocument &changed, std::string &reason) {
+							return ChangeLayer(method, arguments, profiles, changed, reason);
+						},
+						error
+					);
 				}
 				if (!done || !Owner.EditRenderingProfile(
 								 profile, &document, "Plugin: " + std::string(method), error
@@ -1784,6 +1834,58 @@ namespace studio {
 
 			failure = "RenderPipelineService has no member '" + std::string(method) + "'";
 			return false;
+		}
+
+		// One layer edit, on a copy of the profile it names.
+		static bool ChangeLayer(
+			std::string_view method,
+			HostArguments arguments,
+			const engine::graph::PipelineSet &profiles,
+			engine::graph::PipelineDocument &document,
+			std::string &error
+		) {
+			using namespace engine::graph;
+			const auto name = [&](size_t index) { return engine::core::Name(At(arguments, index).AsText()); };
+			if (method == "RemoveLayer") return RemoveLayer(document, name(1), error);
+			if (method == "SetLayerHidden")
+				return HideLayer(document, name(1), At(arguments, 2).AsBoolean(), error);
+			if (method == "AddLayer" || method == "MoveLayer") {
+				// `before` names the layer it goes in front of. Without one it goes last.
+				std::vector<FrameLayer> layers = LayersOf(document);
+				if (method == "MoveLayer")
+					std::erase_if(layers, [&](const FrameLayer &layer) { return layer.Name == name(1); });
+				size_t index = layers.size();
+				if (At(arguments, 2).Tag != HostTag::Nil) {
+					const auto found =
+						std::find_if(layers.begin(), layers.end(), [&](const FrameLayer &layer) {
+							return layer.Name == name(2);
+						});
+					if (found == layers.end()) {
+						error = "no other layer is called '" + std::string(At(arguments, 2).AsText()) + "'";
+						return false;
+					}
+					index = static_cast<size_t>(found - layers.begin());
+				}
+				return method == "AddLayer" ? AddLayer(document, name(1), index, error)
+											: MoveLayer(document, name(1), index, error);
+			}
+			const bool adds = method == "AddEffect";
+			const size_t at = adds ? 3 : 2;
+			EffectPlace place{name(1), name(at), LayerPoint::End, {}};
+			if (const HostValue point = At(arguments, at + 1);
+				point.Tag != HostTag::Nil && !ParseLayerPoint(point.AsText(), place.Point)) {
+				error = "'" + std::string(point.AsText()) + "' is not start, end, before or after";
+				return false;
+			}
+			if (place.Point == LayerPoint::Before || place.Point == LayerPoint::After) {
+				if (At(arguments, at + 2).AsText().empty()) {
+					error = std::string("which node does it go ") + Describe(place.Point) + "?";
+					return false;
+				}
+				place.Anchor = name(at + 2);
+			}
+			return adds ? AddEffect(document, &profiles, place, name(2), error)
+						: MoveEffect(document, place, error);
 		}
 
 		// Reads a finish operation from an `EnumItem`, a string or a number.

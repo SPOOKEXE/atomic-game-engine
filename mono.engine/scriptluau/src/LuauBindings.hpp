@@ -40,6 +40,7 @@
 #include <engine/script/DepartedInstances.hpp>
 #include <engine/script/EditableMeshJobs.hpp>
 #include <engine/script/Host.hpp>
+#include <engine/script/HttpRequests.hpp>
 #include <engine/script/InputEdges.hpp>
 #include <engine/script/InvokeCallbacks.hpp>
 #include <engine/script/LuauTags.hpp>
@@ -138,6 +139,11 @@ namespace engine::script {
 
 		// The sockets this VM's scripts opened. They close with it.
 		WebSockets Sockets;
+
+		// The requests this VM's scripts wait for, and the thread behind each. They
+		// are cancelled with it.
+		HttpRequests Requests;
+		std::unordered_map<uint64_t, lua_State *> AwaitedRequests;
 
 		// Connections, and the ordering rules both VMs share.
 		SignalTable Signals;
@@ -971,6 +977,12 @@ namespace engine::script {
 	//
 	// @return The failure of the resumed thread, or empty.
 	std::string ResumeLuauAnswer(lua_State *state, const RemoteEventArrival &answer);
+
+	// Resumes whoever waits for a request with its response, or raises why there
+	// is none there.
+	//
+	// @return The failure of the resumed thread, or empty.
+	std::string ResumeLuauRequest(lua_State *state, const HttpDelivery &delivery);
 
 	// Ends a waiting callback whose thread will not run again.
 	void DropLuauInvocation(LuauContext &context, lua_State *thread);

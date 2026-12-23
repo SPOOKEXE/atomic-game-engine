@@ -7,6 +7,9 @@
 -- another colour. Both are the same six passes with other parameters: open the set in
 -- Studio, change `station.halo`, and both change together.
 --
+-- The frame is made of named layers. The halos say `at "post" start`, so they get the
+-- finished world and hand it on to the image passes without a wire of their own.
+--
 -- Run it:
 --
 --     client --script RenderGraphStation.luau --render-pipeline RenderGraphStation.pipeline

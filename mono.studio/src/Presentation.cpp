@@ -2,6 +2,7 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
+#include <engine/effects/VisualEffects.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Attachments.hpp>
 
@@ -40,7 +41,8 @@ namespace studio {
 		engine::ecs::Entity emitter,
 		const engine::effects::ParticleEmitter &settings
 	) {
-		if (!settings.Enabled) {
+		// A `VisualEffect` asks emitters that are switched off, so theirs always show.
+		if (!settings.Enabled && !store.Has<engine::effects::VisualEffect>(store.ParentOf(emitter))) {
 			return false;
 		}
 
@@ -97,6 +99,7 @@ namespace studio {
 		if (worldRunning || !renderingEnabled) {
 			return false;
 		}
+		(void)engine::effects::StepEffects(store, std::max(delta, 0.0f));
 		(void)engine::effects::RefreshEmitters(
 			store, ParticleEmitterHasStudioParent, STUDIO_PARTICLE_ACTIVATION_REVISION
 		);

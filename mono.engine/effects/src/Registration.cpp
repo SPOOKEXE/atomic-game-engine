@@ -9,6 +9,7 @@
 #include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
+#include <engine/effects/VisualEffects.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
@@ -317,6 +318,14 @@ namespace engine::effects {
 					block.NoisePhase = NoisePhaseAt(origin, block.NoiseFrequency);
 					if (block.NoiseStrength != 0.0f) block.Revision++;
 				}
+				for (ParticleBirths &burst : particles->Births)
+					burst.Start.Position = burst.Start.Position + delta;
+			}
+			if (auto *runs = store.ResourceMutable<EffectRuns>()) {
+				for (EffectRuns::Followed &particle : runs->Particles)
+					particle.State.Position = particle.State.Position + delta;
+				for (EffectRuns::Flash &flash : runs->Flashes)
+					flash.Position = flash.Position + delta;
 			}
 			if (auto *decals = store.ResourceMutable<DecalPool>()) {
 				for (DecalStamp &stamp : decals->Stamps)
@@ -379,6 +388,21 @@ namespace engine::effects {
 					std::fill_n(static_cast<DecalPool *>(destination), count, DecalPool{});
 				}
 			);
+			ecs::Components::Register<VisualEffect>(
+				"effects.VisualEffect", WriteVisualEffects, ReadVisualEffects
+			);
+			ecs::Components::Register<EffectEvent>(
+				"effects.EffectEvent", WriteEffectEvents, ReadEffectEvents
+			);
+			ecs::Components::Register<EffectPlayback>("effects.EffectPlayback");
+			// What one machine has going, so a load plays its effects again from their rows.
+			ecs::Components::Register<EffectRuns>(
+				"effects.EffectRuns",
+				[](core::ByteWriter &, const void *, size_t) {},
+				[](core::ByteReader &, void *destination, size_t count) {
+					std::fill_n(static_cast<EffectRuns *>(destination), count, EffectRuns{});
+				}
+			);
 			ecs::Components::Register<ParticleSystem>("effects.ParticleSystem", WriteSystems, ReadSystems);
 
 			// **The ribbon buffer, and forgetting it was caught by a snapshot test
@@ -436,6 +460,16 @@ namespace engine::effects {
 		{"effects.DecalPool",
 		 "Per-world singleton holding every stamp of a projected decal, oldest first, under one hard limit.",
 		 true},
+		{"effects.EffectEvent",
+		 "One thing a visual effect does: to which of its parts, at what time or on which particle's birth "
+		 "or death, how often, for how long and how many."},
+		{"effects.EffectPlayback",
+		 "Whether a visual effect plays and since which tick, sent so that every machine sees the same one.",
+		 true},
+		{"effects.EffectRuns",
+		 "Per-world singleton of what each playing effect has reached on this machine, the particles it "
+		 "follows and the lights it holds on.",
+		 true},
 		{"effects.EmitterSlot",
 		 "Which row of the particle pool's block table an emitter owns, kept on the emitter's own row so the "
 		 "per-frame passes read a column instead of a hash map.",
@@ -453,6 +487,9 @@ namespace engine::effects {
 		{"effects.ProjectedDecal",
 		 "A box that paints the surfaces inside it: colour, normal, roughness, metalness and glow, the "
 		 "fades by depth, angle, distance and time, which surfaces it takes, and how many stamps it allows."},
+		{"effects.VisualEffect",
+		 "An effect made of the emitters, beams, lights, decals and sounds under it, played by its events: "
+		 "its length, speed, and whether it loops or plays by itself."},
 		{"effects.RibbonBuffer",
 		 "Per-world singleton holding the vertices and per-ribbon runs that this frame's beams and trails "
 		 "were built into, ready for the renderer.",

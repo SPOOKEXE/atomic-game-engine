@@ -1322,7 +1322,7 @@ namespace engine::render {
 			// instance stream. The scatter updates changed parameter or curve rows.
 			beginGroup(ShaderGroup::ParticleCompute);
 			ParticleStep = LoadComputePipeline("particle-step.comp", 0, 4, 0, 2, 64, 1);
-			ParticleEmit = LoadComputePipeline("particle-emission.comp", 0, 2, 0, 2, 64, 1);
+			ParticleEmit = LoadComputePipeline("particle-emission.comp", 0, 3, 0, 2, 64, 1);
 			ParticleScatter = LoadComputePipeline("particle-scatter.comp", 0, 1, 0, 1, 64, 1);
 			ParticleMove = LoadComputePipeline("particle-move.comp", 0, 0, 0, 1, 64, 1);
 			GpuParticleFieldStep = LoadComputePipeline("gpu-particle-field.comp", 1, 2, 0, 2, 256, 1);

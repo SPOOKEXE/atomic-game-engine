@@ -29,6 +29,7 @@
 #include <engine/script/Debris.hpp>
 #include <engine/script/DepartedInstances.hpp>
 #include <engine/script/EditableMeshJobs.hpp>
+#include <engine/script/HttpRequests.hpp>
 #include <engine/script/InputEdges.hpp>
 #include <engine/script/InvokeCallbacks.hpp>
 #include <engine/script/NodeGraphService.hpp>
@@ -120,6 +121,9 @@ namespace engine::script {
 
 		// The sockets this VM's scripts opened. They close with it.
 		WebSockets Sockets;
+
+		// The requests this VM's scripts wait for. They are cancelled with it.
+		HttpRequests Requests;
 
 		// The program surface installed for plugin runtimes.
 		HostSurface *Host = nullptr;
@@ -411,6 +415,9 @@ namespace engine::script {
 
 		// The promise each open `RemoteFunction` question settles.
 		std::unordered_map<uint64_t, HostAwait> AwaitedAnswers;
+
+		// The promise each of `Requests` settles.
+		std::unordered_map<uint64_t, HostAwait> AwaitedRequests;
 
 		// The `OnInvoke`, `OnServerInvoke` and `OnClientInvoke` in force.
 		InvokeCallbacks InvokeHandlers;

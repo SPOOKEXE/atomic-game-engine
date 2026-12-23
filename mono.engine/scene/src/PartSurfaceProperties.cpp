@@ -209,7 +209,7 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
-	// Which tags a surface camera draws, as a name a script writes.
+	// A camera's list of tags, as a name a script writes.
 	//
 	// **The property is a name and the storage is a bit**, which is the
 	// whole of `AGENTS.md` rule 4 applied to a filter: a script says
@@ -228,12 +228,13 @@ namespace engine::scene::part_detail {
 	// registering a blank tag.
 	//
 	// Reading it back gives every name in the mask, in bit order, joined the
-	// same way - so a filter written from a script round-trips exactly and
-	// one assembled another way reads as the tags it includes rather than as
-	// a number.
-	PropertyDescriptor TagFilterProperty() {
+	// same way - so a filter reads as the tags it includes rather than as a
+	// number, and in the order its names were first used. A replica takes its
+	// own bits from the top down, so there new names read in the other order.
+	template <class Component, TagBits Component::*Member>
+	static PropertyDescriptor TagListProperty(std::string_view propertyName) {
 		PropertyDescriptor property;
-		property.Name = core::Name("TagFilter");
+		property.Name = core::Name(propertyName);
 
 		// **`Name` and not `String`, and the difference is the payload.**
 		// `PropertyType::String` marshals a `std::string`, which the script
@@ -245,18 +246,18 @@ namespace engine::scene::part_detail {
 		property.Type = PropertyType::Name;
 		property.Size = sizeof(core::Name);
 		property.Kind = PropertyKind::Field;
-		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<SurfaceCamera>()});
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Component>()});
 		property.Writes = property.Reads;
 
 		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
-			const SurfaceCamera *surface = store.Get<SurfaceCamera>(instance);
+			const Component *camera = store.Get<Component>(instance);
 			const TagTable *table = store.Resource<TagTable>();
-			if (surface == nullptr) {
+			if (camera == nullptr) {
 				return false;
 			}
 
 			const std::vector<core::Name> named =
-				table == nullptr ? std::vector<core::Name>{} : table->Describe(surface->TagFilter);
+				table == nullptr ? std::vector<core::Name>{} : table->Describe(camera->*Member);
 
 			std::string joined;
 			for (const core::Name &name : named) {
@@ -274,8 +275,8 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			SurfaceCamera *surface = store.GetMutable<SurfaceCamera>(instance);
-			if (surface == nullptr) {
+			Component *camera = store.GetMutable<Component>(instance);
+			if (camera == nullptr) {
 				return false;
 			}
 
@@ -284,7 +285,7 @@ namespace engine::scene::part_detail {
 				// An empty filter is a camera that draws the world, which is
 				// what every mirror is and what clearing the property has to
 				// mean.
-				surface->TagFilter = 0;
+				camera->*Member = 0;
 				return true;
 			}
 
@@ -324,10 +325,27 @@ namespace engine::scene::part_detail {
 				mask |= bit;
 			}
 
-			surface->TagFilter = mask;
+			camera->*Member = mask;
 			return true;
 		};
 
+		return property;
+	}
+
+	PropertyDescriptor TagFilterProperty() {
+		return TagListProperty<SurfaceCamera, &SurfaceCamera::TagFilter>("TagFilter");
+	}
+
+	// A script writes these on its own local camera, as it does the rest of the lens.
+	PropertyDescriptor ShowTagsProperty() {
+		PropertyDescriptor property = TagListProperty<Camera, &Camera::ShowTags>("ShowTags");
+		property.PredictedWritable = true;
+		return property;
+	}
+
+	PropertyDescriptor HideTagsProperty() {
+		PropertyDescriptor property = TagListProperty<Camera, &Camera::HideTags>("HideTags");
+		property.PredictedWritable = true;
 		return property;
 	}
 

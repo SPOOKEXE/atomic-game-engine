@@ -14,7 +14,7 @@ How the engine fits together, what its components hold and how its behavior is c
   Generated reference to the engine's component types.
 - @subpage md_docs_2engine_2EFFECTS
 
-  Particles that are solid meshes: debris, leaves, sparks and shards.
+  Effects made of parts that play in time, and particles that are solid meshes.
 - @subpage md_docs_2engine_2ENGINE__STRESS__TEST
 
   Measured workloads across engine modules.

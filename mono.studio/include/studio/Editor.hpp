@@ -49,7 +49,7 @@
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/effects/Particles.hpp>
 #include <engine/effects/Ribbon.hpp>
-#include <engine/game/WebSockets.hpp>
+#include <engine/game/ScriptNetwork.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/SettingsMenu.hpp>
 #include <engine/render/FrameResult.hpp>
@@ -605,10 +605,10 @@ namespace studio {
 		// Normal Studio launches leave this false and retain their normal worlds.
 		bool DataFactory = false;
 
-		// The WebSockets a game's server scripts may open while it runs or plays
-		// here. None by default. Play's clients, plugins and the command bar have
-		// none.
-		engine::game::WebSocketAccess WebSockets;
+		// What a game's server scripts may reach while it runs or plays here.
+		// Nothing by default. Play's clients, plugins and the command bar reach
+		// nothing.
+		engine::game::ScriptNetwork Network;
 
 		// How many viewport panels are open at start-up, counting the main one.
 		//
@@ -1563,6 +1563,9 @@ namespace studio {
 		// being played.
 		void DrawInputActions();
 
+		// The events of the selected `VisualEffect` against time.
+		void DrawEffectTimelinePanel();
+
 		// The active world's streaming cells: their table, counters, checks, the
 		// edits to declarations and a budget from a recorded path.
 		void DrawWorldStreaming();
@@ -2445,6 +2448,8 @@ namespace studio {
 		// How deep a pass looks into the world again, and what each level cost.
 		void DrawRenderPipelineRecursion(const std::string &id);
 		void DrawRenderPipelineSchedule();
+		// The frame's layers in the order they draw, and the effects put into them.
+		void DrawRenderPipelineLayers();
 		void DrawRenderPipelineLighting();
 		void DrawPipelineProfile();
 		void DrawRojoSync();
@@ -4656,6 +4661,9 @@ namespace studio {
 		// worlds whose authored pipeline names are identical.
 		std::unordered_map<uint32_t, engine::core::Name> PipelineSelected;
 
+		// The seam between the editor's breakpoints and whoever edits them.
+		struct BreakpointRuns;
+
 		// One world's run, for as long as it is running.
 		//
 		// **A universe is a collection of scenes, so running is per scene.**
@@ -4672,9 +4680,6 @@ namespace studio {
 		// exists precisely to hold what a run needs to be undone.
 		//
 		// @since v0.7
-		// The seam between the editor's breakpoints and whoever edits them.
-		struct BreakpointRuns;
-
 		struct WorldRun {
 			// Which scene this is the run of.
 			WorldId World;
@@ -6845,6 +6850,7 @@ namespace studio {
 		bool ShowDataStores = false;
 		bool ShowLocalization = false;
 		bool ShowInputActions = false;
+		bool ShowEffectTimeline = false;
 		bool ShowWorldStreaming = false;
 		bool ShowVirtualDevices = false;
 		bool ShowStreamingCells = false;

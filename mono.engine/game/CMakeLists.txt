@@ -109,8 +109,8 @@ mono_add_library(game
 		# that says where sounds are and never plays one.
 		Engine::audiocodec
 
-		# L11, `shared`. `WebSockets.cpp` puts real sockets behind a script's
-		# `WebSocketService`. `script` is below `net` and cannot, and the three
+		# L11, `shared`. `HttpRequests.cpp` and `WebSockets.cpp` are what stands
+		# behind `HttpService` and `WebSocketService`. `script` is below `net` and cannot, and the three
 		# programs that run scripts would otherwise each hold the list of what a
 		# script may reach.
 		Engine::net
@@ -119,4 +119,17 @@ mono_add_library(game
 	# the project-format API. `Project.cpp` supplies all limits and path policy;
 	# miniz supplies the byte codec and streaming callbacks.
 	VENDOR Vendor::miniz
+
+	# For the same reason as the list in `net`: a program that gives its scripts no
+	# network does not link it.
+	NO_UNITY
+		src/Destination.cpp
+		src/HttpRequests.cpp
+		src/ScriptNetwork.cpp
+		src/WebSockets.cpp
 )
+
+# The suites stand up peers of their own, with certificates made on the spot.
+if(TARGET test_game)
+	target_link_libraries(test_game PRIVATE Vendor::asio Vendor::mbedtls)
+endif()

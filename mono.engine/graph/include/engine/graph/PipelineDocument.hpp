@@ -32,7 +32,7 @@
 // its ports are that subgraph's boundary names.
 //
 //     node "post" "composite" view
-//     set "graph" "engine.post"
+//     set "graph" "engine.image"
 //     reads "wormholed" "colour"
 //     writes "tonemapped"
 //
@@ -135,6 +135,14 @@ namespace engine::graph {
 		// composite wired for that version still binds. `Key` is `input`, `output`
 		// or `parameter`, and an invalid `Target` says it is gone.
 		Migrate,
+
+		// Opens a layer of a frame, which holds the nodes below it. `Key` is the image
+		// it takes and `Target` the one it makes. See `FrameLayers.hpp`.
+		Layer,
+
+		// Puts the node above it at a point of the layer `Target` instead of where it
+		// stands. `Key` is the point and `Value` the node it is measured from.
+		At,
 	};
 
 	// A stable, human-readable name for an edit kind.
@@ -217,11 +225,12 @@ namespace engine::graph {
 		// `AddNode`'s partition, and the field the whole version turns on.
 		NodeScope Scope = NodeScope::View;
 
-		// `Enable`'s new state.
+		// `Enable`'s new state, and whether a `Layer` draws.
 		bool Enabled = true;
 
 		// `Input`: whether a caller may leave it unbound. Legal only when every
 		// inner reader's port is itself optional; the unbound reads are dropped.
+		// `Layer`: whether an editor shows it closed.
 		bool Optional = false;
 
 		// For `Set`: which parameter, and what to.
@@ -314,6 +323,10 @@ namespace engine::graph {
 
 		// A `parameter` or `migrate` line that cannot be what it says.
 		BadParameter,
+
+		// A `layer` or `at` line cannot be what it says, or the layers cannot run in
+		// that order.
+		BadLayer,
 	};
 
 	// A stable, human-readable name for a status.
@@ -396,7 +409,7 @@ namespace engine::graph {
 	//
 	// **It is also a library.** A composite looks its subgraph up here before it
 	// looks in the built-in library, so a set holding a pipeline named
-	// `engine.post` replaces that subsystem in every frame that uses it.
+	// `engine.image` replaces that subsystem in every frame that uses it.
 	//
 	// **Names are sorted on the way out.** A set written twice with the same
 	// contents produces byte-identical text whatever order the editor happened
@@ -454,7 +467,8 @@ namespace engine::graph {
 	BoundaryOf(const PipelineDocument &document, const PipelineSet *library = nullptr);
 
 	// The subgraphs the engine ships, sorted by text: `engine.geometry`,
-	// `engine.post` and the rest of the default frame's parts.
+	// `engine.image` and the rest of the default frame's parts, and `engine.post` for
+	// the frames saved with it.
 	std::span<const core::Name> BuiltinSubgraphs();
 
 	// One of them as a document, or null for a name the engine does not ship.

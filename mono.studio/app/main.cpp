@@ -13,7 +13,7 @@
 #include <engine/core/Flags.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/game/WebSockets.hpp>
+#include <engine/game/ScriptNetwork.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/parallel/Settings.hpp>
@@ -49,7 +49,7 @@ int main(int argc, char **argv) {
 	engine::core::Arguments arguments("studio", "atomic studio - builds a game.");
 	engine::core::Config::DeclareOptions(arguments);
 
-	engine::game::DeclareWebSocketOptions(arguments);
+	engine::game::DeclareScriptNetworkOptions(arguments);
 
 	arguments.Flag("verbose", "Log at trace level");
 	arguments.Flag(
@@ -193,7 +193,7 @@ int main(int argc, char **argv) {
 		engine::core::Log::SetLevel(engine::core::LogLevel::Trace);
 	}
 
-	engine::game::ApplyWebSocketOptions(arguments);
+	engine::game::ApplyScriptNetworkOptions(arguments);
 
 	const engine::core::ConfigReport settings = engine::core::Config::Apply(arguments);
 	if (!settings.Ok) {
@@ -273,8 +273,8 @@ int main(int argc, char **argv) {
 	options.TickRate = arguments.GetNumber("tick-rate", options.TickRate);
 	options.TickRateAuthored = arguments.Has("tick-rate");
 	std::string refused;
-	if (auto sockets = engine::game::WebSocketAccess::FromFlags(refused)) {
-		options.WebSockets = std::move(*sockets);
+	if (auto network = engine::game::ScriptNetwork::FromFlags(refused)) {
+		options.Network = std::move(*network);
 	} else {
 		std::fprintf(stderr, "%s\n", refused.c_str());
 		return 2;

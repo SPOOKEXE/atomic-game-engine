@@ -909,6 +909,23 @@ namespace engine::scene {
 		Scriptable = 6,
 	};
 
+	// How a camera flattens the world onto its image.
+	//
+	// An isometric or top-down picture is `Orthographic` seen from the matching
+	// angle, so it needs no mode of its own.
+	//
+	// @since v0.28
+	enum class CameraProjection : uint8_t {
+		// Far things are smaller. `FieldOfView` sets how much is seen.
+		Perspective = 0,
+		// Everything keeps its size at any distance. `OrthographicSize` sets how much
+		// is seen.
+		Orthographic = 1,
+		// Orthographic, with depth drawn as a slant: the front of a thing keeps its
+		// true shape and its sides lean away. The `Oblique` fields set the slant.
+		Oblique = 2,
+	};
+
 	// A point of view on a world.
 	//
 	// **A component, and there may be several** - a spectator, a cutscene, a
@@ -953,6 +970,31 @@ namespace engine::scene {
 
 		// Explicit padding, so a snapshot carries no unwritten bytes.
 		uint8_t Reserved[3] = {};
+
+		// Instances this camera draws, by tag, and instances it leaves out. No shown
+		// tags means every instance; a hidden tag wins. See `CameraDraws`.
+		//@{
+		TagBits ShowTags = 0;
+		TagBits HideTags = 0;
+		//@}
+
+		// Height of the image in metres, for the projections without a vanishing point.
+		float OrthographicSize = 20.0f;
+
+		// The slant of `Oblique`: the way depth leans on the image in radians from its
+		// right edge, how long a metre of depth is drawn, and how far ahead of the
+		// camera nothing leans at all.
+		//@{
+		float ObliqueAngleRadians = 0.78539816f; // 45 degrees
+		float ObliqueDepth = 0.5f;
+		float ObliqueDistance = 20.0f;
+		//@}
+
+		// How the world is flattened.
+		CameraProjection Projection = CameraProjection::Perspective;
+
+		// Explicit padding, as above.
+		uint8_t ReservedLens[7] = {};
 	};
 
 	// A camera's authored follow target. Automatic cameras follow the local

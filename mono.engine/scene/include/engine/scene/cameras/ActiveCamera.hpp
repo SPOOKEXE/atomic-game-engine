@@ -34,6 +34,7 @@
 // @tier L7 · shared
 
 #include <engine/core/types/CFrame.hpp>
+#include <engine/core/types/Ray.hpp>
 #include <engine/core/types/Vector2.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/Components.hpp>
@@ -129,12 +130,66 @@ namespace engine::scene {
 	// minimised, and that is an ordinary frame rather than an error.
 	//
 	// @param frame       The camera's world-space placement.
-	// @param camera      Field of view and clipping distances.
+	// @param camera      The lens: its projection, how much it sees and its clipping distances.
 	// @param aspectRatio Width over height of the target.
 	// @return The resolved view, projection and their product.
 	CameraMatrices ResolveCamera(const core::CFrame &frame, const Camera &camera, float aspectRatio);
 
+	// Whether two lenses draw the same view. `Type` says how the pose is driven, so it
+	// does not count.
+	bool SameLens(const Camera &left, const Camera &right);
+
+	// Whether the lens and its settings can make a projection at all.
+	bool ValidLens(const Camera &camera);
+
+	// Whether a camera has a vanishing point, so its rays all start at the eye. False
+	// means the rays are parallel.
+	bool HasVanishingPoint(const Camera &camera);
+
+	// Where the light of a picture arrives, for everything that asks how far away or at
+	// what angle a surface is seen: shading, fog, sorting and levels of detail.
+	//
+	// **A picture with parallel rays gets a viewer too, far behind the camera**, five
+	// hundred picture heights back along its rays. From there the rays are parallel to
+	// a thousandth of a radian, so a term that knows only an eye is right for every
+	// projection, and none of them needs to know which one it has. What starts at the
+	// eye rather than looks at it, a ray or a march, starts on the near plane instead.
+	//
+	// @since v0.28
+	struct Viewer {
+		core::Vector3 Position;
+		// How far behind the camera that is, which a distance from the camera adds. Zero
+		// for a camera with a vanishing point: it is the camera.
+		float Back = 0.0f;
+		// Half a picture height over what it covers one metre from the viewer, which is
+		// one over the tangent of half its field of view. Times half the height in
+		// pixels, it gives the pixels a metre covers there.
+		float Zoom = 1.0f;
+
+		// What a distance from the viewer is worth on a lens of 70 degrees, which is
+		// what authored detail distances mean.
+		float DetailScale() const;
+	};
+	//@{
+	Viewer ViewerOf(const core::CFrame &frame, const Camera &camera);
+	// The same for a view that brings its projection.
+	Viewer ViewerOf(const core::CFrame &frame, const glm::mat4 &projection);
+	//@}
+
+	// The ray through one point of the image, from the plane of the eye.
+	//
+	// @param frame       The camera's world-space placement.
+	// @param camera      The lens.
+	// @param aspectRatio Width over height of the image.
+	// @param point       The point, with -1 to 1 from left to right and bottom to top.
+	// @return The ray, unit length.
+	core::Ray
+	CameraRay(const core::CFrame &frame, const Camera &camera, float aspectRatio, core::Vector2 point);
+
 	// Any projection, with its near plane skewed onto a world-space plane.
+	//
+	// **Not the `Oblique` projection of a camera**, which slants the picture and leaves
+	// the near plane alone.
 	//
 	// **Lengyel's oblique frustum, applied to a projection somebody else
 	// built.** Everything in front of the plane survives clipping and everything

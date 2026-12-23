@@ -1,9 +1,6 @@
-// The host's list of what scripts may open, and `WebSocketService` over real
-// loopback sockets behind it, in both languages.
+// `WebSocketService` over real loopback sockets behind the host's list, in both
+// languages.
 
-#include <engine/core/Arguments.hpp>
-#include <engine/core/Config.hpp>
-#include <engine/core/Flags.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/WebSockets.hpp>
 #include <engine/net/websocket/Client.hpp>
@@ -24,7 +21,6 @@
 #include <chrono>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -32,6 +28,7 @@
 TEST_SUITE_ID("engine.game.websockets")
 TEST_DEPENDS("engine.net.websocket")
 TEST_DEPENDS("engine.scripthost.websocketservice")
+TEST_DEPENDS("engine.game.scriptnetwork")
 
 namespace {
 	using namespace engine;
@@ -67,24 +64,6 @@ namespace {
 			REQUIRE(access.AddListener(one, error));
 		for (const std::string &one : origins)
 			REQUIRE(access.AddOrigin(one, error));
-		return access;
-	}
-
-	// What a program does with its command line, in order.
-	std::optional<WebSocketAccess> Launch(std::vector<std::string> line, std::string &error) {
-		core::Flags::Reset();
-		core::Arguments arguments("test", "test");
-		core::Config::DeclareOptions(arguments);
-		REQUIRE(game::DeclareWebSocketOptions(arguments));
-		line.insert(line.begin(), "test");
-		std::vector<char *> given;
-		for (std::string &word : line)
-			given.push_back(word.data());
-		REQUIRE(arguments.Parse(static_cast<int>(given.size()), given.data()).Ok);
-		game::ApplyWebSocketOptions(arguments);
-		(void)core::Config::ApplyArguments(arguments);
-		auto access = WebSocketAccess::FromFlags(error);
-		core::Flags::Reset();
 		return access;
 	}
 
@@ -151,83 +130,6 @@ namespace {
 	};
 }
 
-TEST_CASE("only the person running a program allows scripts a socket", "[game][websocket]") {
-	std::string error;
-
-	// Nothing said is nothing allowed, and then there is no maker of sockets.
-	const auto none = Launch({}, error);
-	REQUIRE(none);
-	CHECK(none->IsEmpty());
-	CHECK_FALSE(static_cast<bool>(game::MakeWebSocketFactory(*none)));
-
-	// Every spelling, by option and by setting, and back out for another process.
-	const auto access = Launch(
-		{"--websocket-connect",
-		 "Example.TEST:9001",
-		 "--websocket-connect",
-		 "localhost:*",
-		 "--websocket-connect",
-		 "[::1]:80",
-		 "--websocket-listen",
-		 "8080",
-		 "--websocket-listen",
-		 "0.0.0.0:0",
-		 "--websocket-origin",
-		 "https://example.test:8443",
-		 "--flag",
-		 "script.websocket-listen=[::1]:9000"},
-		error
-	);
-	INFO(error);
-	REQUIRE(access);
-	const std::vector<std::string> spelled{
-		"--websocket-connect=example.test:9001",
-		"--websocket-connect=localhost:*",
-		"--websocket-connect=[::1]:80",
-		"--websocket-listen=127.0.0.1:8080",
-		"--websocket-listen=0.0.0.0:0",
-		"--websocket-listen=[::1]:9000",
-		"--websocket-origin=https://example.test:8443",
-	};
-	CHECK(access->CommandLine() == spelled);
-	const auto child = Launch(access->CommandLine(), error);
-	REQUIRE(child);
-	CHECK(child->CommandLine() == spelled);
-	auto closed = none->CommandLine();
-	closed.insert(closed.begin(), "--websocket-listen=8080");
-	const auto narrowed = Launch(closed, error);
-	REQUIRE(narrowed);
-	CHECK(narrowed->IsEmpty());
-
-	// A wrong entry stops the program rather than being skipped.
-	for (const auto &[option, value] : std::vector<std::pair<std::string, std::string>>{
-			 {"--websocket-connect", "example.test"},
-			 {"--websocket-connect", "example.test:"},
-			 {"--websocket-connect", "example.test:0"},
-			 {"--websocket-connect", "example.test:70000"},
-			 {"--websocket-connect", "ws://example.test:80"},
-			 {"--websocket-connect", "*:80"},
-			 {"--websocket-connect", ":80"},
-			 {"--websocket-connect", "::1:80"},
-			 {"--websocket-connect", "[name]:80"},
-			 {"--websocket-listen", "http"},
-			 {"--websocket-listen", "localhost:80"},
-			 {"--websocket-listen", "70000"},
-			 {"--websocket-listen", "-1"},
-			 {"--websocket-origin", "example.test"},
-			 {"--websocket-origin", "https://example.test/"},
-			 {"--websocket-origin", "https://*.test"},
-		 }) {
-		INFO(option << " " << value);
-		error.clear();
-		CHECK_FALSE(Launch({option, value}, error));
-		CHECK(error.starts_with("script.websocket-"));
-		CHECK(error.find(value) != std::string::npos);
-	}
-	CHECK_FALSE(Launch({"--websocket-listen", "80", "--websocket-listen", "0.0.0.0:80"}, error));
-	CHECK(error.find("twice") != std::string::npos);
-}
-
 TEST_CASE("scripts talk over real sockets, in either language", "[game][websocket]") {
 	const Language language = GENERATE(Language::Luau, Language::JavaScript);
 	CAPTURE(static_cast<int>(language));
@@ -235,12 +137,12 @@ TEST_CASE("scripts talk over real sockets, in either language", "[game][websocke
 
 	// What is not on the list is refused by name, with the option that allows it.
 	CHECK(
-		world.Refusal("sockets:Connect('ws://127.0.0.1:80/')", "sockets.Connect('ws://127.0.0.1:80/')")
-			.find("--websocket-connect 127.0.0.1:80") != std::string::npos
+		world.Refusal("sockets:Connect('ws://127.0.0.2:80/')", "sockets.Connect('ws://127.0.0.2:80/')")
+			.find("--websocket-connect 127.0.0.2:80") != std::string::npos
 	);
 	CHECK(
-		world.Refusal("sockets:Connect('ws://[::1]:80/')", "sockets.Connect('ws://[::1]:80/')")
-			.find("--websocket-connect [::1]:80") != std::string::npos
+		world.Refusal("sockets:Connect('ws://[::2]:80/')", "sockets.Connect('ws://[::2]:80/')")
+			.find("--websocket-connect [::2]:80") != std::string::npos
 	);
 	CHECK(
 		world.Refusal("sockets:Listen(8080)", "sockets.Listen(8080)").find("--websocket-listen 8080") !=

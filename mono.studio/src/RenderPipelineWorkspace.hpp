@@ -15,12 +15,14 @@
 // @tier L13 · client
 
 #include "GraphHistory.hpp"
+#include "RenderPipelineLayers.hpp"
 #include "RenderPipelineStructure.hpp"
 
 #include <engine/ang/Graph.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/graph/SubgraphAssets.hpp>
 
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -151,6 +153,22 @@ namespace studio {
 		bool RemoveParameter(engine::core::Name name);
 		//@}
 
+		// A change to the layers of a frame, which knows the set it is in. Returns false
+		// with a reason to leave the frame alone.
+		using LayerChange = std::function<
+			bool(engine::graph::PipelineDocument &, const engine::graph::PipelineSet &, std::string &)>;
+		// Makes one as a step of its own. Refused, with `Status` saying why, when the
+		// layers would not run in that order. `done` is the status when it went in.
+		bool EditLayers(const LayerChange &change, std::string done);
+		// Which layer every canvas node draws in.
+		const RenderLayerCaptions &LayerCaptions() const {
+			return Captions;
+		}
+		// The canvas node that shows a node of the document. Empty for none.
+		std::string CanvasNode(engine::core::Name node) const;
+		// A name no node of the frame has yet.
+		engine::core::Name FreeNodeName(std::string base) const;
+
 		// The composites that name the shown document, in every frame of the set.
 		const std::vector<engine::graph::SubgraphInstance> &Users() const {
 			return Used;
@@ -250,6 +268,7 @@ namespace studio {
 		engine::graph::PipelineSet Drafts;
 		engine::graph::PipelineDocument Current;
 		RenderPipelineNames Names;
+		RenderLayerCaptions Captions;
 		// The profile set as last seen or saved.
 		// arch-waiver ecs-copy: what to compare with to see that others changed it.
 		engine::graph::PipelineSet Published;

@@ -785,6 +785,7 @@ namespace engine::script {
 		bounds->Context.Compute = ComputeEndpoint();
 		bounds->Context.DataLifecycle = limits.DataLifecycle;
 		bounds->Context.Sockets.SetFactory(limits.WebSockets, limits.Role);
+		bounds->Context.Requests.SetFactory(limits.HttpRequests, limits.Role);
 		bounds->Context.Profiler = &ScriptProfile;
 		bounds->Context.ModuleHost = limits.Modules;
 		bounds->Context.BareChunkNames = limits.BareChunkNames;
@@ -2088,6 +2089,16 @@ namespace engine::script {
 					[this](CallbackRef reference) { ReleaseLuauValue(State, reference); }
 				);
 				Store.DestroyInstance(retired);
+			}
+		}
+		{
+			// The requests that ended, in the order they did, each with its own step
+			// budget.
+			ENGINE_PROFILE_CAT("script requests", core::ProfileCategory::Script);
+			HttpDelivery delivery;
+			while (ContextOf(State).Requests.Next(delivery)) {
+				BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
+				note(ResumeLuauRequest(State, delivery));
 			}
 		}
 		{

@@ -134,6 +134,10 @@ namespace studio {
 					DrawRenderPipelineInspector();
 					ImGui::EndTabItem();
 				}
+				if (ImGui::BeginTabItem("Layers")) {
+					DrawRenderPipelineLayers();
+					ImGui::EndTabItem();
+				}
 				if (ImGui::BeginTabItem("Schedule")) {
 					DrawRenderPipelineSchedule();
 					ImGui::EndTabItem();

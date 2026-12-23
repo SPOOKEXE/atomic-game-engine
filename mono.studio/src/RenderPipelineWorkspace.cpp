@@ -64,6 +64,7 @@ namespace studio {
 			Graph = {};
 			Basis = Current = {};
 			Names = {};
+			Captions = {};
 			Status = "no pipeline is called " + NameIn(Shown());
 			return false;
 		}
@@ -95,6 +96,7 @@ namespace studio {
 		if (!SaveRenderPipelineGraph(Graph, Basis, document, Status, Types, &names)) return false;
 		Current = std::move(document);
 		Names = std::move(names);
+		Captions = RenderLayersOf(Current, Names);
 
 		PipelineSet drafts = Opened;
 		const PipelineDocument *held = Opened.Find(Shown());
@@ -449,6 +451,45 @@ namespace studio {
 		Replace(std::move(set));
 		Status = "expanded " + NameIn(expanded);
 		return true;
+	}
+
+	bool RenderPipelineWorkspace::EditLayers(const LayerChange &change, std::string done) {
+		if (!ReadCanvas()) return false;
+		PipelineDocument document = Current;
+		std::string error;
+		if (!change(document, Drafts, error)) {
+			Status = std::move(error);
+			return false;
+		}
+		PipelineExpansion expansion;
+		PipelineDocumentError refused;
+		if (ExpandDocument(document, &Drafts, expansion, refused) == PipelineDocumentStatus::BadLayer) {
+			Status = std::move(refused.Reason);
+			return false;
+		}
+		PipelineSet set = Drafts;
+		set.Set(Shown(), std::move(document));
+		Replace(std::move(set));
+		Status = std::move(done);
+		return true;
+	}
+
+	std::string RenderPipelineWorkspace::CanvasNode(Name node) const {
+		for (const auto &[id, name] : Names.Nodes)
+			if (name == node) return id;
+		return {};
+	}
+
+	Name RenderPipelineWorkspace::FreeNodeName(std::string base) const {
+		// A name inside a composite counts: taking it would rename that node.
+		PipelineExpansion expansion;
+		PipelineDocumentError ignored;
+		ExpandDocument(Current, &Drafts, expansion, ignored);
+		Name name(base);
+		for (uint32_t suffix = 2; !CanvasNode(name).empty() || expansion.NodeSources.contains(name.Id());
+			 suffix++)
+			name = Name(base + "." + std::to_string(suffix));
+		return name;
 	}
 
 	// Shows other documents in place of the canvas's, as one step.

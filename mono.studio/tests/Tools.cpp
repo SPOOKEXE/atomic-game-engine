@@ -9814,6 +9814,47 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 				CHECK(field(field(kind, "Parameters").Items[0], "Name").AsText() == "spread");
 			}
 
+			// Layers: read in order, hidden, moved where legal, and given an effect. An
+			// unwired node may wait for its wire, so nothing after it would be checked.
+			done("ConnectPorts", {"translucency", "result", "glow", "in"});
+			const auto layers = [&] {
+				done("GetLayers", {});
+				std::string names;
+				for (const HostValue &layer : result.Items)
+					names += std::string(field(layer, "Name").AsText()) + " ";
+				return names;
+			};
+			CHECK(
+				layers() == "prepare world-opaque background world-transparent post world-overlay interface "
+			);
+			done("AddLayer", {"mood", "post"});
+			done("AddEffect", {"tint", "my.glow", "mood"});
+			CHECK(layers().find("world-transparent mood post") != std::string::npos);
+			REQUIRE(field(result.Items[4], "Effects").Items.size() == 1);
+			CHECK(field(field(result.Items[4], "Effects").Items[0], "Node").AsText() == "tint");
+			CHECK(field(field(result.Items[4], "Effects").Items[0], "Point").AsText() == "end");
+			done("MoveEffect", {"tint", "post", "before", "tonemap"});
+			CHECK(text().find("at \"post\" before \"tonemap\"") != std::string::npos);
+			CHECK_FALSE(call("MoveEffect", {"tint", "post", "above", "tonemap"}));
+			CHECK(failure.find("above") != std::string::npos);
+			CHECK_FALSE(call("MoveEffect", {"tint", "post", "before"}));
+			CHECK_FALSE(call("MoveEffect", {"tint", "post", "before", "fog"}));
+			CHECK(failure.find("fog") != std::string::npos);
+			CHECK_FALSE(call("MoveLayer", {"world-opaque", "interface"}));
+			CHECK_FALSE(call("MoveLayer", {"mood", "nowhere"}));
+			CHECK_FALSE(call("RemoveLayer", {"post"}));
+			done("MoveLayer", {"mood"});
+			CHECK(layers().ends_with("interface mood "));
+			done("RemoveLayer", {"mood"});
+			const std::vector<HostValue> hide{
+				HostValue::Of(frame.Text()),
+				HostValue::Of(std::string_view("background")),
+				HostValue::Of(true)
+			};
+			REQUIRE(surface->Call("RenderPipelineService.SetLayerHidden", hide, result, failure));
+			layers();
+			CHECK(field(result.Items[2], "Hidden").AsBoolean());
+
 			while (editor.Commands->CanUndo())
 				studio::ToolsProbe::UndoEdit(editor);
 			CHECK(text() == before);

@@ -67,8 +67,8 @@ presents.
 - **A signal, binding or service that exists and never fires is worse than an absent
   one.** Add the pump in both VMs in the same commit, and assert that it fired, as
   `engine.scripthost.guisurface` does.
-- An absent member is better than one that does nothing. `HttpService.cpp` and
-  `SoundService.cpp` list what is absent and why.
+- An absent member is better than one that does nothing. `SoundService.cpp` lists
+  what is absent and why.
 - A `Traceback` is one class here, with the text, `insert` and the labels. An adapter
   reads its VM's frames and wraps it: see
   [`SCRIPT_TRACEBACKS.md`](../../docs/engine/SCRIPT_TRACEBACKS.md).
@@ -84,10 +84,14 @@ presents.
   code. What a runtime added to it (a map layer, contexts, on-screen controls) hangs
   on that runtime's life, so a reload or a stopped script leaves nothing held.
 - **A script reaches the network only through a factory its host put in
-  `RuntimeLimits`, and only on a server.** No factory means no sockets, and a
-  runtime with the client role drops the one it is given. What a script may reach is the
-  host's list in `game::WebSocketAccess`, never a value from a script or the store.
-  `WebSocketService.cpp` has the decision, `WebSockets` the delivery both VMs share.
+  `RuntimeLimits`, and only on a server.** No factory means no sockets and no
+  requests, and a runtime with the client role drops the ones it is given. What a
+  script may reach is the host's list in `game::ScriptNetwork`, never a value from a
+  script or the store. `HttpService.cpp` and `WebSocketService.cpp` have the
+  decision, `HttpRequests` and `WebSockets` the delivery both VMs share.
+- A script that waits for a request resumes in `Heartbeat`, after the sockets and
+  before the tasks, in the order the requests ended. Every request ends within the
+  host's time limit, so no script waits forever.
 
 ## Virtual devices
 

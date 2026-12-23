@@ -90,7 +90,8 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   set. Cull a caster to the eye and its shadow vanishes at the screen edge. The
   near sun cascade skips casters outside its own side planes, never its near or
   far plane: shadow depth is clamped, so a caster sunward of the map still casts.
-- Screen passes hand `DrawSlots` a zero tag filter. Only a surface camera filters.
+- Screen passes hand `DrawSlots` a zero tag filter: `Camera.ShowTags` and `HideTags`
+  already left their list in `cull-frustum`. Only a surface camera filters as it draws.
 
 ## Textures and meshes
 

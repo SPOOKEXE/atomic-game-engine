@@ -1474,12 +1474,18 @@ namespace engine::render {
 		return bank.AtlasDepth != nullptr;
 	}
 
-	bool Renderer::Impl::EnsureCaptureClearPipeline() {
-		if (CaptureClearPipeline != nullptr) {
+	bool Renderer::Impl::EnsureCaptureTriangle(
+		TargetPipeline &pipeline,
+		const char *vertexName,
+		const char *fragmentName,
+		uint32_t samplers,
+		bool behind
+	) {
+		if (pipeline != nullptr) {
 			return true;
 		}
-		SDL_GPUShader *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		SDL_GPUShader *fragment = LoadShader("capture-clear.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
+		SDL_GPUShader *vertex = LoadShader(vertexName, SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+		SDL_GPUShader *fragment = LoadShader(fragmentName, SDL_GPU_SHADERSTAGE_FRAGMENT, samplers, 1);
 		if (vertex != nullptr && fragment != nullptr) {
 			SDL_GPUColorTargetDescription target{};
 			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
@@ -1489,22 +1495,30 @@ namespace engine::render {
 			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
 			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
 			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			// The page pass has a depth attachment, which this neither tests
-			// nor writes.
-			info.depth_stencil_state.enable_depth_test = false;
+			// The pass has a depth attachment, which this never writes.
+			info.depth_stencil_state.enable_depth_test = behind;
+			info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
 			info.depth_stencil_state.enable_depth_write = false;
 			info.target_info.color_target_descriptions = &target;
 			info.target_info.num_color_targets = 1;
 			info.target_info.depth_stencil_format = DepthFormat;
 			info.target_info.has_depth_stencil_target = true;
-			CaptureClearPipeline = Graphics.Create(info);
-			if (CaptureClearPipeline == nullptr) {
-				ENGINE_ERROR("capture clear pipeline: {}", SDL_GetError());
+			pipeline = Graphics.Create(info);
+			if (pipeline == nullptr) {
+				ENGINE_ERROR("{} pipeline: {}", fragmentName, SDL_GetError());
 			}
 		}
 		Graphics.ReleaseShader(vertex);
 		Graphics.ReleaseShader(fragment);
-		return CaptureClearPipeline != nullptr;
+		return pipeline != nullptr;
+	}
+
+	bool Renderer::Impl::EnsureCaptureClearPipeline() {
+		return EnsureCaptureTriangle(CaptureClearPipeline, "overlay.vert", "capture-clear.frag", 0, false);
+	}
+
+	bool Renderer::Impl::EnsureCaptureSkyPipeline() {
+		return EnsureCaptureTriangle(CaptureSkyPipeline, "capture-sky.vert", "capture-sky.frag", 1, true);
 	}
 
 	Renderer::Impl::CaptureTarget *Renderer::Impl::EnsureMirror(

@@ -36,6 +36,7 @@ namespace engine::render {
 	// SPIR-V by the key of the text it was compiled from.
 	using BakedPrograms = std::unordered_map<std::string, std::vector<uint32_t>>;
 
+	// What `BakeMaterialGraph` made of one graph, or why it made nothing.
 	struct ShaderBake {
 		assets::ShaderData Data;
 		// The surfaces baked: one per keyword set in use, and one per layer stack

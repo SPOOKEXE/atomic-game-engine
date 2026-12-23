@@ -282,15 +282,9 @@ namespace engine::script {
 	// @since v0.28
 	const ServiceSurface &InputActionServiceSurface();
 
-	// `HttpService` - **the half of it that observes nothing**.
-	//
-	// `JSONEncode`, `JSONDecode`, `GenerateGUID` and `UrlEncode`, and no
-	// `RequestAsync`, `GetAsync` or `PostAsync`. Arbitrary outbound HTTP from a
-	// game script is a security decision nobody has taken, and this engine's one
-	// existing route to the network is a signed manifest verified against a
-	// publisher key - a different thing, not a smaller one. `HttpService.cpp`
-	// carries the argument and the note asking the next reader not to add the
-	// three by reflex.
+	// `HttpService`: `JSONEncode`, `JSONDecode`, `GenerateGUID` and `UrlEncode`,
+	// and `RequestAsync`, `GetAsync` and `PostAsync` on a server whose host allows
+	// them. `HttpService.cpp` carries the decision about what a script may reach.
 	//
 	// @since v0.15
 	const ServiceSurface &HttpServiceSurface();

@@ -109,6 +109,22 @@ TEST_CASE(
 		 engine::graph::InstancesIn(profiles, frame, *profiles.Find(frame)))
 		if (instance.Graph == halo) halos.push_back(instance.Path);
 	CHECK(halos == std::vector<Name>{Name("near-halo"), Name("far-halo")});
+	// Neither names a picture: their place in a layer wires them, one after the other.
+	engine::graph::RenderGraph station;
+	engine::graph::PipelineDocumentError fault;
+	REQUIRE(
+		engine::graph::Build(*profiles.Find(frame), &profiles, station, fault) ==
+		engine::graph::PipelineDocumentStatus::Ok
+	);
+	const auto first = [&](const char *node, bool written) {
+		for (uint32_t index = 1; index <= station.Count(); ++index)
+			if (const engine::graph::Node &held = *station.Find({index}); held.Name == Name(node))
+				return station.FindResourceDesc((written ? held.Writes : held.Reads).front())->Name;
+		return Name();
+	};
+	CHECK(first("pick", false) == Name("wormholed"));
+	CHECK(first("add-back", true).IsValid());
+	CHECK(first("far-halo/pick", false) == first("add-back", true));
 	Renderer renderer;
 	CHECK(client::InstallRenderingProfiles(profiles, renderer, 2, selected).IsValid());
 
@@ -120,7 +136,6 @@ TEST_CASE(
 	CHECK(selected == frame);
 	CHECK(hall.Find(Name("feed")) != nullptr);
 	engine::graph::RenderGraph drawn;
-	engine::graph::PipelineDocumentError fault;
 	REQUIRE(
 		engine::graph::Build(*hall.Find(frame), &hall, drawn, fault) ==
 		engine::graph::PipelineDocumentStatus::Ok
@@ -298,11 +313,11 @@ TEST_CASE("a subgraph in the set is a part of its frames and never one itself", 
 			error
 		) == engine::graph::PipelineDocumentStatus::Ok
 	);
-	REQUIRE(profiles.Set(Name("engine.post"), post));
+	REQUIRE(profiles.Set(Name("engine.image"), post));
 	REQUIRE(profiles.Set(Name("main"), engine::graph::DefaultPbrDocument()));
 
 	Renderer renderer;
-	CHECK(client::InstallRenderingProfiles(profiles, renderer, 5, Name("engine.post")) == Name("main#5"));
+	CHECK(client::InstallRenderingProfiles(profiles, renderer, 5, Name("engine.image")) == Name("main#5"));
 	const auto installed = renderer.DescribePipeline(Name("main#5"), 640, 480);
 	REQUIRE(installed.has_value());
 	for (uint32_t value = 1; value <= installed->Graph.Count(); ++value)

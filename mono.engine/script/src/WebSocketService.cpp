@@ -15,16 +15,15 @@
 // `WebSockets::SetFactory` drops the factory.
 //
 // **The list is enforced where the socket is opened, not here.** This file checks
-// that a URL is a URL. `game::WebSocketAccess` holds the list and is the only
+// that a URL is a URL. `game::ScriptNetwork` holds the list and is the only
 // thing that calls `net`, so a mistake in this file cannot open an address the
 // host did not name. It also refuses a listed name whose DNS answer is this
 // machine or its network link: whoever owns a name's DNS must not be able to
 // point a server at its own admin port.
 //
-// **`wss://` is refused and never downgraded.** The engine's TLS checks one
-// pinned game server inside QUIC. It has no certificate store and cannot check a
-// public server, and a `wss` that checked nothing would be a lie in the URL. Put
-// a TLS proxy beside the server and connect to that.
+// **`wss://` checks the server's certificate, always.** `net` does it, against the
+// roots the operating system trusts, and nothing turns it off. A listener has no
+// certificate of its own and speaks plain `ws`: put a TLS proxy in front of it.
 //
 // ## When a script hears about it
 //
@@ -39,6 +38,8 @@
 //
 // @tier L9 · shared
 
+#include "Url.hpp"
+
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/EnumTable.hpp>
@@ -50,7 +51,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <string>
@@ -58,7 +58,6 @@
 
 namespace engine::script {
 	namespace {
-		constexpr size_t MAXIMUM_URL_BYTES = 2048;
 		constexpr size_t MAXIMUM_REASON_BYTES = 123;
 		constexpr size_t OPTIONS_READ_BYTES = 4096;
 		constexpr uint16_t NORMAL_CLOSE = 1000;
@@ -127,59 +126,18 @@ namespace engine::script {
 			}
 		}
 
-		// Splits `ws://host:port/path?query`, or says what is wrong with it.
-		const char *ReadUrl(std::string_view url, WebSocketConnect &out) {
-			const size_t separator = url.find("://");
-			if (separator == std::string_view::npos) return "a WebSocket URL starts with ws://";
-			std::string scheme(url.substr(0, separator));
-			std::ranges::transform(scheme, scheme.begin(), [](char c) {
-				return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
-			});
-			if (scheme == "wss")
-				return "wss:// is not supported: this engine cannot verify a server's certificate, and does "
-					   "not connect without doing so. Use ws:// to a TLS proxy the host trusts";
-			if (scheme != "ws") return "a WebSocket URL starts with ws://";
-
-			std::string_view rest = url.substr(separator + 3);
-			const size_t authorityEnd = std::min(rest.find_first_of("/?#"), rest.size());
-			std::string_view authority = rest.substr(0, authorityEnd);
-			rest.remove_prefix(authorityEnd);
-			if (rest.find('#') != std::string_view::npos) return "a WebSocket URL has no #fragment";
-			if (authority.find('@') != std::string_view::npos)
-				return "a WebSocket URL has no user name or password";
-
-			std::string_view port;
-			if (authority.starts_with('[')) {
-				const size_t close = authority.find(']');
-				if (close == std::string_view::npos) return "the URL's address has no closing ]";
-				out.Host = authority.substr(1, close - 1);
-				if (out.Host.find(':') == std::string::npos) return "only an IPv6 address goes in [ ]";
-				port = authority.substr(close + 1);
-				if (!port.empty() && port.front() != ':') return "the URL's port does not follow its address";
-			} else {
-				const size_t colon = std::min(authority.find(':'), authority.size());
-				out.Host = authority.substr(0, colon);
-				port = authority.substr(colon);
-			}
-			if (out.Host.empty()) return "the URL names no host";
-			if (!port.empty()) {
-				port.remove_prefix(1);
-				uint16_t number = 0;
-				const auto read = std::from_chars(port.data(), port.data() + port.size(), number);
-				if (read.ec != std::errc() || read.ptr != port.data() + port.size() || number == 0)
-					return "the URL's port is not a number from 1 to 65535";
-				out.Port = number;
-			}
-			out.Target = rest.starts_with('/') ? std::string(rest) : "/" + std::string(rest);
-			return nullptr;
-		}
-
 		// `WebSocketService:Connect(url, options?)` -> WebSocket
 		void Connect(ScriptCall &call) {
 			const std::string url = call.AsBoundedString(0, MAXIMUM_URL_BYTES);
-			WebSocketConnect request;
-			if (const char *wrong = ReadUrl(url, request); wrong != nullptr)
-				RefuseSocket(call, std::string("WebSocketService:Connect: ") + wrong);
+			SplitUrl split;
+			if (const std::string wrong = ReadUrl(url, "ws", "wss", split); !wrong.empty())
+				RefuseSocket(call, "WebSocketService:Connect: " + wrong);
+			WebSocketConnect request{
+				.Host = std::move(split.Host),
+				.Port = split.Port,
+				.Secure = split.Secure,
+				.Target = std::move(split.Target),
+			};
 			ReadOptions(call, 1, "WebSocketService:Connect", [&](std::string_view name, double value) {
 				if (name == "ConnectTimeout") {
 					if (!(value > 0.0 && value <= 3600.0))

@@ -60,6 +60,21 @@ namespace studio {
 			return {.Kind = EditKind::AddResource, .Name = resource};
 		}
 
+		std::string PlaceText(const EffectPlace &place) {
+			return std::string(place.Layer.Text()) + '\n' + Describe(place.Point) + '\n' +
+				   std::string(place.Anchor.Text());
+		}
+
+		bool ReadPlace(const engine::ang::NodeInstance &node, EffectPlace &place) {
+			const std::string text = TextOf(node, LAYER_PLACE);
+			const size_t point = text.find('\n');
+			const size_t anchor = point == std::string::npos ? point : text.find('\n', point + 1);
+			if (anchor == std::string::npos) return false;
+			place.Layer = Name(text.substr(0, point));
+			place.Anchor = Name(text.substr(anchor + 1));
+			return ParseLayerPoint(text.substr(point + 1, anchor - point - 1), place.Point);
+		}
+
 		std::string BoundPort(Name kind, PortDirection direction, Name key, Name resource, size_t index) {
 			if (key.IsValid()) return std::string(key.Text());
 			if (kind == Name(COMPOSITE_KIND)) return std::string(resource.Text());
@@ -94,6 +109,7 @@ namespace studio {
 
 		// The distance between two columns of nodes the document never placed.
 		constexpr float COLUMN = RENDER_PIPELINE_NODE_WIDTH + 80.0f;
+		constexpr float ROW_GAP = 32.0f;
 
 		// The height the canvas gives a node: its rows, and a square picture,
 		// as tall as a shadow map's, when it writes an image.
@@ -109,6 +125,43 @@ namespace studio {
 				});
 			if (image) height += theme.NodeWidth - theme.NodePadding;
 			return height;
+		}
+
+		// No wire says where an effect belongs, so one the author never moved stands
+		// below the end of its layer it was put at.
+		void PlaceEffectNodes(
+			const PipelineDocument &document,
+			const std::vector<AuthoredNode> &authored,
+			const ang::Registry &types,
+			std::span<const ang::NodeInstance> nodes,
+			std::vector<engine::core::Vector2> &positions
+		) {
+			std::unordered_map<uint32_t, size_t> at;
+			for (size_t index = 0; index < authored.size(); index++)
+				at.emplace(authored[index].Name.Id(), index);
+			for (const FrameLayer &layer : LayersOf(document))
+				for (const EffectPlace &effect : layer.Effects) {
+					const size_t own = at.at(effect.Node.Id());
+					if (authored[own].Moved || layer.Nodes.empty()) continue;
+					const bool first = effect.Point == LayerPoint::Start;
+					const auto anchor = at.find(effect.Anchor.Id());
+					float x = positions[at.at(layer.Nodes.front().Id())].X;
+					for (const Name node : layer.Nodes) {
+						const float held = positions[at.at(node.Id())].X;
+						x = first ? std::min(x, held) : std::max(x, held);
+					}
+					if (anchor != at.end()) x = positions[anchor->second].X;
+					float y = 0.0f;
+					bool any = false;
+					for (size_t index = 0; index < authored.size(); index++) {
+						if (index == own || std::abs(positions[index].X - x) >= COLUMN) continue;
+						const float under =
+							positions[index].Y + NodeHeight(types.FindNode(nodes[index].Def).get()) + ROW_GAP;
+						y = any ? std::max(y, under) : under;
+						any = true;
+					}
+					positions[own] = {x, y};
+				}
 		}
 	}
 
@@ -213,6 +266,14 @@ namespace studio {
 		std::vector<ang::NodeInstance> nodes;
 		std::vector<ang::Link> links;
 		std::unordered_set<std::string> ids;
+		std::unordered_set<uint32_t> closed;
+		for (const FrameLayer &layer : LayersOf(document)) {
+			if (!layer.Closed) continue;
+			for (const Name node : layer.Nodes)
+				closed.insert(node.Id());
+			for (const EffectPlace &effect : layer.Effects)
+				closed.insert(effect.Node.Id());
+		}
 		const auto add = [&](ang::NodeInstance node) {
 			ids.insert(node.Id);
 			nodes.push_back(std::move(node));
@@ -244,6 +305,8 @@ namespace studio {
 			auto &params = node.Params;
 			params[RENDER_PIPELINE_LABEL] = ang::Value(name);
 			params[ORIGINAL_NAME] = ang::Value(name);
+			if (source.Place) params[LAYER_PLACE] = ang::Value(PlaceText(*source.Place));
+			node.Collapsed = closed.contains(source.Name.Id());
 			params["enabled"] = ang::Value(source.Enabled);
 			if (source.Kind != Name(COMPOSITE_KIND))
 				params["scope"] = ang::Value(std::string(Describe(source.Scope)));
@@ -371,6 +434,7 @@ namespace studio {
 			left = index == 0 ? positions[index].X : std::min(left, positions[index].X);
 			right = index == 0 ? positions[index].X : std::max(right, positions[index].X);
 		}
+		PlaceEffectNodes(document, authored, shown.Types(), graph.Nodes(), positions);
 		// The boundary has no place of its own in a document, so it stands at the two
 		// ends of what the author laid out.
 		if (anyMoved && nodes.size() == authored.size() + 2) {

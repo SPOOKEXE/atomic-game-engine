@@ -296,7 +296,7 @@ TEST_CASE(
 	}
 
 	SECTION("a subgraph keeps its boundary through a canvas save") {
-		const PipelineDocument *basis = BuiltinSubgraph(engine::core::Name("engine.post"));
+		const PipelineDocument *basis = BuiltinSubgraph(engine::core::Name("engine.image"));
 		REQUIRE(basis != nullptr);
 		ang::Graph canvas;
 		std::string error;
@@ -969,7 +969,7 @@ TEST_CASE(
 		CHECK(timeline.Latest()->Samples.size() == 3);
 
 		// Inside a composite the same frame nodes are the canvas's own.
-		const PipelineDocument &inside = *BuiltinSubgraph(engine::core::Name("engine.post"));
+		const PipelineDocument &inside = *BuiltinSubgraph(engine::core::Name("engine.image"));
 		ang::Graph opened;
 		REQUIRE(studio::LoadRenderPipelineGraph(inside, opened, error));
 		PipelineDocument shown;

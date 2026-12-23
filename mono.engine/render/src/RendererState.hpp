@@ -1095,6 +1095,8 @@ namespace engine::render {
 		bool IsBlackEnvironment(
 			const scene::Environment &environment, const void *command, SDL_GPUTexture *texture
 		) const;
+		// Changes when what an environment image holds does. Zero for one nothing wrote.
+		uint64_t EnvironmentSignature(const void *command, SDL_GPUTexture *texture) const;
 		void ReleaseEnvironments();
 		// Drops the signatures recorded for a graph image about to be released,
 		// so a closed world's sky does not stay listed and a later image at the
@@ -2503,6 +2505,11 @@ namespace engine::render {
 			SDL_GPUTransferBuffer *EmitWorkStaging = nullptr;
 			uint32_t EmitWorkCapacity = 0;
 
+			// Bursts that start somewhere else than their emitter, made for the first.
+			SDL_GPUBuffer *Births = nullptr;
+			SDL_GPUTransferBuffer *BirthStaging = nullptr;
+			uint32_t BirthCapacity = 0;
+
 			// The two tables the step reads by block index, and the one staging
 			// staging records that feed them.
 			//
@@ -2567,6 +2574,7 @@ namespace engine::render {
 			uint32_t WorkUpdates = 0;
 			uint32_t EmitWorkItems = 0;
 			uint32_t EmitWorkUpdates = 0;
+			uint32_t BirthRows = 0;
 			uint32_t ParamUpdates = 0;
 			uint32_t CurveUpdates = 0;
 			float Delta = 0.0f;
@@ -2659,7 +2667,11 @@ namespace engine::render {
 		bool ReserveParticlePool(uint32_t slots, SDL_GPUCommandBuffer *command);
 		bool PrepareParticleTimeline(const View &view, SDL_GPUCommandBuffer *command);
 		bool ReserveParticleTables(uint32_t blocks, SDL_GPUCommandBuffer *command);
-		bool ReserveParticleStaging(uint32_t workItems, uint32_t emitters);
+		bool ReserveParticleStaging(uint32_t workItems, uint32_t emitters, uint32_t births);
+		// Writes the bursts that start somewhere else for `particle-emission.comp`.
+		//
+		// @return How many rows it wrote.
+		uint32_t StageParticleBirths(std::span<const effects::ParticleBirths> births);
 		//@}
 
 		// Runs changed-state uploads, emission and integration in the frame's
@@ -3468,6 +3480,10 @@ namespace engine::render {
 			// rendered refreshes on the signature it happens to hold, which is
 			// why the two are always tested together.
 			uint64_t Signature = 0;
+
+			// What the sky image held when the slot was drawn, as `EnvironmentSignature`
+			// tells it. Apart from the other, which is known before the sky is made.
+			uint64_t Sky = 0;
 		};
 
 		// The images doorways show, written by the capture node of the view whose
@@ -3580,6 +3596,10 @@ namespace engine::render {
 			std::vector<effects::RibbonVertex> CaptureRibbons;
 			std::vector<CaptureBlendSlot> CaptureBlendOrder;
 			SurfaceSlotState Surfaces[scene::MAX_SURFACES];
+
+			// The environment image these captures were last drawn with. A capture is
+			// drawn again when what it holds changed.
+			SDL_GPUTexture *Sky = nullptr;
 
 			// **Grown to the depth actually reached**, so a world with no
 			// recursive mirrors costs one empty vector per viewport.
@@ -3715,11 +3735,25 @@ namespace engine::render {
 		// The bank's atlas depth, made on first use.
 		bool EnsureAtlasDepth(SurfaceBank &bank);
 
+		// A pipeline that draws one triangle over a capture, inside its pass. `behind`
+		// tests depth, so it fills only what nothing covered.
+		bool EnsureCaptureTriangle(
+			TargetPipeline &pipeline,
+			const char *vertexName,
+			const char *fragmentName,
+			uint32_t samplers,
+			bool behind
+		);
+
 		// Fills the viewport with one colour and leaves depth alone: how an
 		// atlas page pass clears a cell without clearing the page. Made on
 		// first use.
 		TargetPipeline CaptureClearPipeline;
 		bool EnsureCaptureClearPipeline();
+
+		// Draws the sky where a capture has nothing yet. Made on first use.
+		TargetPipeline CaptureSkyPipeline;
+		bool EnsureCaptureSkyPipeline();
 
 		// Surface slots built or resized during frame `FrameCounter`.
 		uint32_t SurfaceAllocationsThisFrame();

@@ -8,6 +8,7 @@
 #include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
+#include <engine/effects/VisualEffects.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
@@ -90,6 +91,11 @@ namespace engine::effects {
 
 		const core::Name &DecalShapeEnum() {
 			static const core::Name name("DecalShape");
+			return name;
+		}
+
+		const core::Name &EffectTriggerEnum() {
+			static const core::Name name("EffectTrigger");
 			return name;
 		}
 
@@ -511,6 +517,107 @@ namespace engine::effects {
 			ecs::Classes::Document(decal, PROJECTED_DECAL_PROPERTY_DOCS);
 		}
 
+		constexpr ecs::PropertyDoc VISUAL_EFFECT_PROPERTY_DOCS[] = {
+			{"Duration", "Seconds one play lasts; 0 lasts as long as its timed events."},
+			{"TimeScale", "How fast its events run; its particles keep their own time."},
+			{"Looped", "Starts again at the end, until stopped."},
+			{"AutoPlay", "Plays by itself when it enters the world."},
+			{"Playing", "Whether it plays here now, read-only."},
+			{"TimeLength", "Seconds one play lasts, read-only."},
+			{"TimePosition", "Seconds into the play, read-only."},
+		};
+
+		constexpr ecs::PropertyDoc EFFECT_EVENT_PROPERTY_DOCS[] = {
+			{"Target", "The part it acts on: an emitter, beam, trail, light, decal, sound or effect."},
+			{"Trigger", "What starts it: a time, or a particle of Source being born or dying."},
+			{"Source", "The emitter whose particles start it; unused when Trigger is Time."},
+			{"Time", "Seconds into the effect it happens at."},
+			{"Repeat", "How many times it happens, Interval apart."},
+			{"Interval", "Seconds between repeats."},
+			{"Duration", "Seconds a beam, trail or light stays on, or an emitter runs at its Rate."},
+			{"FadeTime", "Seconds a beam or light then takes to go out."},
+			{"Count", "Particles in one burst, when Duration is 0."},
+			{"Chance", "How likely each time is to happen, 0 to 1."},
+			{"VelocityInheritance", "Share of the starting particle's velocity that its burst begins with."},
+			{"Enabled", "Whether it happens at all."},
+		};
+
+		bool PlaysNow(const ecs::Store &store, ecs::Entity effect) {
+			return EffectPlaying(store, effect);
+		}
+
+		// A property worked out from an effect's playback.
+		template <class Value, Value (*Read)(const ecs::Store &, ecs::Entity)>
+		PropertyDescriptor EffectReading(std::string_view name) {
+			PropertyDescriptor property;
+			property.Name = core::Name(name);
+			property.Type = std::is_same_v<Value, bool> ? PropertyType::Bool : PropertyType::Double;
+			property.Size = sizeof(Value);
+			property.Kind = PropertyKind::Computed;
+			property.Writable = false;
+			property.DocumentWritable = false;
+			property.Reads = &ecs::ComponentSet::Intern(
+				{ecs::Components::Of<VisualEffect>(), ecs::Components::Of<EffectPlayback>()}
+			);
+			property.Writes = &ecs::ComponentSet::Intern({});
+			property.Get = [](const ecs::Store &store, ecs::Entity effect, void *out) {
+				if (!store.Has<VisualEffect>(effect)) return false;
+				*static_cast<Value *>(out) = Read(store, effect);
+				return true;
+			};
+			property.Set = [](ecs::Store &, ecs::Entity, const void *) { return false; };
+			return property;
+		}
+
+		void RegisterVisualEffects(ecs::ClassId instance) {
+			ecs::EnumTable::Register(
+				EffectTriggerEnum().Text(),
+				std::array<std::string_view, 3>{"Time", "ParticleBorn", "ParticleDied"}
+			);
+
+			using Effect = VisualEffect;
+			const ecs::ClassId effect = ecs::Classes::Register(
+				"VisualEffect",
+				scene::AttachmentClass(),
+				std::array{ecs::Components::Of<Effect>(), ecs::Components::Of<EffectPlayback>()}
+			);
+			ecs::Classes::ClampedProperty<&Effect::Duration, 0.0f, 100000.0f>(effect, "Duration");
+			ecs::Classes::ClampedProperty<&Effect::TimeScale, 0.0f, 100.0f>(effect, "TimeScale");
+			ecs::Classes::Property<&Effect::Looped>(effect, "Looped");
+			ecs::Classes::Property<&Effect::AutoPlay>(effect, "AutoPlay");
+			ecs::Classes::Computed(effect, EffectReading<bool, PlaysNow>("Playing"));
+			ecs::Classes::Computed(effect, EffectReading<double, EffectLength>("TimeLength"));
+			ecs::Classes::Computed(effect, EffectReading<double, EffectPosition>("TimePosition"));
+			TagDeclaredProperties(effect, core::Name("Behavior"));
+			ecs::Classes::Document(effect, VISUAL_EFFECT_PROPERTY_DOCS);
+
+			using Row = EffectEvent;
+			const ecs::ClassId event =
+				ecs::Classes::Register("EffectEvent", instance, std::array{ecs::Components::Of<Row>()});
+			ecs::Classes::Property<&Row::Target>(event, "Target");
+			ecs::Classes::Computed(event, EnumProperty<Row, &Row::Trigger, EffectTriggerEnum>("Trigger"));
+			ecs::Classes::Property<&Row::Source>(event, "Source");
+			ecs::Classes::ClampedProperty<&Row::Time, 0.0f, 100000.0f>(event, "Time");
+			ecs::Classes::Computed(event, ClampedIntegerProperty<Row, &Row::Repeat, 1, 10000>("Repeat"));
+			ecs::Classes::ClampedProperty<&Row::Interval, 0.0f, 100000.0f>(event, "Interval");
+			ecs::Classes::ClampedProperty<&Row::Duration, 0.0f, 100000.0f>(event, "Duration");
+			ecs::Classes::ClampedProperty<&Row::FadeTime, 0.0f, 1000.0f>(event, "FadeTime");
+			ecs::Classes::Computed(
+				event, ClampedIntegerProperty<Row, &Row::Count, 0, MAX_EVENT_PARTICLES>("Count")
+			);
+			ecs::Classes::ClampedProperty<&Row::Chance, 0.0f, 1.0f>(event, "Chance");
+			ecs::Classes::ClampedProperty<&Row::VelocityInheritance, -100.0f, 100.0f>(
+				event, "VelocityInheritance"
+			);
+			ecs::Classes::Property<&Row::Enabled>(event, "Enabled");
+			TagDeclaredProperties(event, core::Name("Behavior"));
+			for (const std::string_view property : {"Time", "Repeat", "Interval", "Duration", "FadeTime"})
+				TagProperty(event, property, "Timing");
+			for (const std::string_view property : {"Count", "Chance", "VelocityInheritance"})
+				TagProperty(event, property, "Particles");
+			ecs::Classes::Document(event, EFFECT_EVENT_PROPERTY_DOCS);
+		}
+
 		ecs::ClassId RegisterTree() {
 			RegisterEffectComponents();
 
@@ -795,6 +902,7 @@ namespace engine::effects {
 			ecs::Classes::Document(texture, TEXTURE_PROPERTY_DOCS);
 
 			RegisterProjectedDecal();
+			RegisterVisualEffects(instance);
 
 			return emitter;
 		}

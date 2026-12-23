@@ -1,6 +1,7 @@
 --!strict
--- A quarry yard at dusk where every loose thing in the air is one particle of a
--- `ParticleEmitter` with a `Mesh`: stones, leaves, sparks and paper darts.
+-- A quarry yard where every loose thing in the air is one particle of a
+-- `ParticleEmitter` with a `Mesh`: stones, leaves, sparks and paper darts. Among them
+-- three effects made of parts that a `VisualEffect` plays in time.
 --
 -- Features exercised:
 --
@@ -11,6 +12,12 @@
 --   * `LightEmission` and `Brightness` on sparks that bloom, `MeshMetalness` on swarf
 --   * `FarMesh`: stones past `MeshFarDistance` are drawn as a cheaper shape
 --   * the sun's shadow of each mesh particle, and a mirror that shows them all
+--
+--   * `VisualEffect` and `EffectEvent`, looping by themselves with no script:
+--       - a blast: a flash, fire, stones that raise dust where each one dies, smoke
+--         that starts late and a scorch stamped on the ground
+--       - a firework: a shell, and at its death a burst, a light and falling sparks
+--       - a coil: a beam that flickers three times with a light and sparks at each end
 --
 -- Run it:
 --
@@ -275,6 +282,294 @@ darts.NoiseFrequency = 0.18
 darts.MeshRoughness = 0.9
 darts.Size = Keys(0, 0, 0.03, 0.95, 0.97, 0.95, 1, 0)
 darts.Color = ColorSequence.new(Color3.fromRGB(238, 236, 228))
+
+-- --- effects -------------------------------------------------------------------
+
+-- A soft round picture, for what is smoke and not a solid.
+local function Puff(name: string, side: number, texel: (number, number) -> number): string
+	local image = Instance.new("EditableImage")
+	image.Name = name
+	image.Parent = ReplicatedStorage
+	assert(image:Resize(side, side), `{name} size was refused`)
+	local pixels = buffer.create(side * side * 4)
+	for y = 0, side - 1 do
+		for x = 0, side - 1 do
+			local at = (y * side + x) * 4
+			buffer.fill(pixels, at, 255, 3)
+			local alpha = texel((x + 0.5) / side * 2 - 1, (y + 0.5) / side * 2 - 1)
+			buffer.writeu8(pixels, at + 3, math.clamp(alpha, 0, 1) * 255 // 1)
+		end
+	end
+	assert(image:FromBuffer(pixels), `{name} pixels were refused`)
+	return image.ContentId
+end
+local smoke = Puff("Smoke", 64, function(u: number, v: number)
+	local lumps = 0.16 * math.noise(u * 2.3 + 7, v * 2.3, 1) + 0.1 * math.noise(u * 5, v * 5 + 3, 2)
+	return math.clamp(1 - math.sqrt(u * u + v * v) * 1.08 + lumps, 0, 1) ^ 1.3 * 0.8
+end)
+local glow = Puff("Glow", 64, function(u: number, v: number)
+	return math.clamp(1 - math.sqrt(u * u + v * v), 0, 1) ^ 2
+end)
+local rays = Random.new(8)
+local reach = {}
+for index = 1, 41 do
+	reach[index] = rays:NextNumber(0.5, 0.96)
+end
+local soot = Puff("Soot", 128, function(u: number, v: number)
+	local turn = (math.atan2(v, u) / (2 * math.pi)) % 1 * 41
+	local first = math.floor(turn)
+	local edge = reach[first % 41 + 1] + (reach[(first + 1) % 41 + 1] - reach[first % 41 + 1]) * (turn - first)
+	return math.clamp((edge - math.sqrt(u * u + v * v)) / (edge * 0.7), 0, 1) * 0.92
+end)
+
+-- The parts of an effect are ordinary instances, authored off. Nothing here writes
+-- them again: the events ask them.
+local function Effect(name: string, at: Vector3, every: number): VisualEffect
+	local host = Block(name, Vector3.new(0.4, 0.2, 0.4), CFrame.new(at), STEEL)
+	local effect = Instance.new("VisualEffect")
+	effect.Name = name
+	effect.Duration = every
+	effect.Looped = true
+	effect.AutoPlay = true
+	effect.Parent = host
+	return effect
+end
+local function Off(name: string, effect: VisualEffect, mesh: string?): ParticleEmitter
+	local emitter = Emitter(name, effect, mesh or "")
+	emitter.Enabled = false
+	return emitter
+end
+local function At(effect: VisualEffect, time: number, target: Instance): EffectEvent
+	local event = Instance.new("EffectEvent")
+	event.Name = target.Name
+	event.Target = target
+	event.Time = time
+	event.Parent = effect
+	return event
+end
+local function WhenDies(effect: VisualEffect, source: ParticleEmitter, target: Instance): EffectEvent
+	local event = At(effect, 0, target)
+	event.Trigger = Enum.EffectTrigger.ParticleDied
+	event.Source = source
+	return event
+end
+local function Lamp(name: string, effect: Instance, colour: Color3, bright: number, range: number): PointLight
+	local light = Instance.new("PointLight")
+	light.Name = name
+	light.Color = colour
+	light.Brightness = bright
+	light.Range = range
+	light.Enabled = false
+	light.Parent = effect
+	return light
+end
+local FIRE = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 232, 170)),
+	ColorSequenceKeypoint.new(0.35, Color3.fromRGB(255, 128, 30)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(70, 20, 10)),
+})
+
+-- The blast.
+local blast = Effect("Blast", Vector3.new(3.2, 0.1, -3), 3.4)
+local flash = Lamp("Flash", blast, Color3.fromRGB(255, 176, 92), 14, 16)
+local burn = At(blast, 0, flash)
+burn.Duration = 0.06
+burn.FadeTime = 0.4
+
+-- Above the ground by what a ball of it reaches, so that no picture is cut off by it.
+local core = Instance.new("Attachment")
+core.Name = "Core"
+core.Position = Vector3.new(0, 0.95, 0)
+core.Parent = blast
+local fire = Off("Fire", blast)
+fire.Parent = core
+fire.Texture = glow
+fire.Lifetime = NumberRange.new(0.18, 0.42)
+fire.Speed = NumberRange.new(1.5, 5)
+fire.SpreadAngle = Vector2.new(100, 100)
+fire.Drag = 5
+fire.Size = Keys(0, 0.7, 0.25, 1.9, 1, 0.9)
+fire.Transparency = Keys(0, 0, 0.5, 0.2, 1, 1)
+fire.Color = FIRE
+fire.Additive = true
+fire.LightEmission = 1
+fire.Brightness = 1.2
+At(blast, 0, fire).Count = 16
+
+local rubble = Off("Rubble", blast, stone)
+rubble.Lifetime = NumberRange.new(0.75, 1.05)
+rubble.Speed = NumberRange.new(5, 9)
+rubble.SpreadAngle = Vector2.new(58, 58)
+rubble.Acceleration = Vector3.new(0, -16, 0)
+rubble.RotSpeed = NumberRange.new(-600, 600)
+rubble.Rotation = NumberRange.new(0, 360)
+rubble.Size = Keys(0, 0.42, 0.9, 0.42, 1, 0.3)
+rubble.Color = ColorSequence.new(Color3.fromRGB(120, 104, 88))
+rubble.MeshRoughness = 0.95
+At(blast, 0.02, rubble).Count = 18
+
+-- Each stone raises dust where it comes down.
+local dust = Off("Dust", blast)
+dust.Texture = smoke
+dust.Lifetime = NumberRange.new(0.5, 0.9)
+dust.Speed = NumberRange.new(0.3, 1)
+dust.SpreadAngle = Vector2.new(75, 75)
+dust.Drag = 2
+dust.Rotation = NumberRange.new(0, 360)
+dust.Size = Keys(0, 0.25, 1, 1.3)
+dust.Transparency = Keys(0, 0.45, 1, 1)
+dust.Color = ColorSequence.new(Color3.fromRGB(170, 152, 128))
+dust.LightInfluence = 1
+WhenDies(blast, rubble, dust).Count = 3
+
+local plume = Off("Plume", blast)
+plume.Texture = smoke
+plume.Rate = 30
+plume.Lifetime = NumberRange.new(1, 1.6)
+plume.Speed = NumberRange.new(1, 2)
+plume.SpreadAngle = Vector2.new(18, 18)
+plume.Acceleration = Vector3.new(0.4, 0.5, 0)
+plume.Rotation = NumberRange.new(0, 360)
+plume.RotSpeed = NumberRange.new(-30, 30)
+plume.Size = Keys(0, 0.4, 1, 2.6)
+plume.Transparency = Keys(0, 1, 0.12, 0.15, 0.5, 0.45, 1, 1)
+plume.Color = ColorSequence.new(Color3.fromRGB(66, 60, 56), Color3.fromRGB(120, 114, 110))
+plume.LightInfluence = 1
+At(blast, 0.12, plume).Duration = 0.9
+
+local scorch = Instance.new("ProjectedDecal")
+scorch.Name = "Scorch"
+scorch.Enabled = false
+scorch.Size = Vector3.new(4.6, 4.6, 1)
+scorch.CFrame = CFrame.Angles(math.pi / 2, 0, 0)
+scorch.ColorMap = soot
+scorch.Color = Color3.fromRGB(16, 13, 12)
+scorch.RandomSpin = true
+scorch.Lifetime = 3
+scorch.FadeOutTime = 1.6
+scorch.Parent = blast
+At(blast, 0.03, scorch)
+
+-- The firework.
+local mortar = Effect("Mortar", Vector3.new(-5.6, 1, -13), 2.8)
+Block("Tube", Vector3.new(0.7, 1.2, 0.7), CFrame.new(-5.6, 0.6, -13), STEEL, "engine.Cylinder")
+local shell = Off("Shell", mortar, "engine.Sphere")
+shell.Lifetime = NumberRange.new(0.85, 0.95)
+shell.Speed = NumberRange.new(13, 14.5)
+shell.SpreadAngle = Vector2.new(9, 5)
+shell.Acceleration = Vector3.new(0, -9, 0)
+shell.Size = NumberSequence.new(0.26)
+shell.LightEmission = 1
+shell.Brightness = 4
+shell.Color = ColorSequence.new(Color3.fromRGB(255, 214, 150))
+At(mortar, 0, shell).Count = 1
+local thump = Off("Thump", mortar)
+thump.Texture = smoke
+thump.Lifetime = NumberRange.new(0.5, 0.9)
+thump.Speed = NumberRange.new(1, 4)
+thump.SpreadAngle = Vector2.new(24, 24)
+thump.Drag = 3
+thump.Size = Keys(0, 0.4, 1, 1.5)
+thump.Transparency = Keys(0, 0.4, 1, 1)
+thump.Color = ColorSequence.new(Color3.fromRGB(196, 190, 182))
+At(mortar, 0, thump).Count = 10
+
+local stars = Off("Stars", mortar, "engine.Cube")
+stars.Orientation = Enum.ParticleOrientation.VelocityParallel
+stars.Lifetime = NumberRange.new(0.7, 1.15)
+stars.Speed = NumberRange.new(6.5, 8)
+stars.SpreadAngle = Vector2.new(180, 180)
+stars.Drag = 2.2
+stars.Acceleration = Vector3.new(0, -3, 0)
+stars.Squash = NumberSequence.new(2)
+stars.Size = Keys(0, 0.17, 0.6, 0.13, 1, 0)
+stars.LightEmission = 1
+stars.Brightness = 4
+stars.MeshCastShadow = false
+stars.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 244, 200)),
+	ColorSequenceKeypoint.new(0.2, Color3.fromRGB(80, 190, 255)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(60, 60, 255)),
+})
+WhenDies(mortar, shell, stars).Count = 130
+local bang = WhenDies(mortar, shell, Lamp("Bang", mortar, Color3.fromRGB(120, 190, 255), 10, 22))
+bang.Duration = 0.08
+bang.FadeTime = 0.5
+-- One star in six leaves an ember that drifts down.
+local ember = Off("Ember", mortar, "engine.Cube")
+ember.Lifetime = NumberRange.new(0.5, 0.9)
+ember.Speed = NumberRange.new(0, 0.3)
+ember.Acceleration = Vector3.new(0, -2.5, 0)
+ember.Size = Keys(0, 0.1, 1, 0)
+ember.LightEmission = 1
+ember.Brightness = 3
+ember.Color = ColorSequence.new(Color3.fromRGB(255, 170, 70))
+local left = WhenDies(mortar, stars, ember)
+left.Count = 2
+left.Chance = 1 / 6
+
+-- The coil. A thin crooked line, bright in the middle.
+local crooks = {}
+for index = 0, 9 do
+	crooks[index] = if index % 9 == 0 then 0 else rays:NextNumber(-0.55, 0.55)
+end
+local bolt = Puff("Bolt", 128, function(u: number, v: number)
+	local along = (u + 1) / 2 * 9
+	local index = math.min(math.floor(along), 8)
+	local middle = crooks[index] + (crooks[index + 1] - crooks[index]) * (along - index)
+	local off = math.abs(v - middle)
+	return math.clamp(1 - off / 0.07, 0, 1) + 0.35 * math.clamp(1 - off / 0.4, 0, 1) ^ 2
+end)
+local coil = Effect("Coil", Vector3.new(-6.4, 0.1, -3.4), 1.9)
+local ends = {}
+for index, x in { -1.5, 1.5 } do
+	local top = Vector3.new(-6.4 + x, 2.5, -3.4)
+	Block("Post", Vector3.new(0.24, 2.3, 0.24), CFrame.new(top - Vector3.new(0, 1.35, 0)), TIMBER, "engine.Cylinder")
+	Block("Knob", Vector3.one * 0.5, CFrame.new(top), Color3.fromRGB(180, 120, 70), "engine.Sphere")
+	local tip = Instance.new("Attachment")
+	tip.Name = "Tip" .. index
+	tip.Position = Vector3.new(x * 0.86, 2.4, 0)
+	tip.Parent = coil
+	ends[index] = tip
+	local crackle = Off("Crackle" .. index, coil, "engine.Cube")
+	crackle.Orientation = Enum.ParticleOrientation.VelocityParallel
+	crackle.EmissionDirection = if x < 0 then Enum.NormalId.Right else Enum.NormalId.Left
+	crackle.Lifetime = NumberRange.new(0.12, 0.35)
+	crackle.Speed = NumberRange.new(2, 6)
+	crackle.SpreadAngle = Vector2.new(70, 70)
+	crackle.Acceleration = Vector3.new(0, -12, 0)
+	crackle.Squash = NumberSequence.new(2)
+	crackle.Size = Keys(0, 0.07, 1, 0.02)
+	crackle.LightEmission = 1
+	crackle.Brightness = 6
+	crackle.MeshCastShadow = false
+	crackle.Color = ColorSequence.new(Color3.fromRGB(170, 200, 255))
+	crackle.Parent = tip
+	local burst = At(coil, 0.5, crackle)
+	burst.Count = 14
+	burst.Repeat = 3
+	burst.Interval = 0.17
+end
+local arc = Instance.new("Beam")
+arc.Name = "Arc"
+arc.Enabled = false
+arc.Attachment0 = ends[1]
+arc.Attachment1 = ends[2]
+arc.Texture = bolt
+arc.TextureLength = 2.6
+arc.Width0 = 0.9
+arc.Width1 = 0.9
+arc.FaceCamera = true
+arc.Additive = true
+arc.Color = ColorSequence.new(Color3.fromRGB(150, 190, 255))
+arc.Parent = coil
+for _, target in { arc :: Instance, Lamp("Spark", coil, Color3.fromRGB(130, 170, 255), 6, 12) } do
+	local strike = At(coil, 0.5, target)
+	strike.Duration = 0.07
+	strike.FadeTime = 0.06
+	strike.Repeat = 3
+	strike.Interval = 0.17
+end
 
 -- --- a mirror behind them -------------------------------------------------------
 

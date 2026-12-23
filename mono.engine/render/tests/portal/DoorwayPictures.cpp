@@ -134,14 +134,16 @@ TEST_CASE("every doorway in sight or behind another gets one picture", "[render]
 	CHECK(full[0].DrawnWidth == full[0].Width);
 	frame.Recursion.Depth = 1;
 	CHECK(plan() == 1);
-	frame.Recursion = {.Scale = 0.5f};
+	frame.Recursion = {};
+	frame.Recursion.Scale = 0.5f;
 	REQUIRE(plan() == 2);
 	CHECK(shots[0].DrawnWidth == full[0].Width / 2);
 	CHECK(shots[1].DrawnWidth == full[1].Width / 4);
 	CHECK(shots[0].Width == full[0].Width);
 	CHECK(shots[0].FromWorld == full[0].FromWorld);
 	const auto area = [](const DoorwayShot &shot) { return uint64_t(shot.DrawnWidth) * shot.DrawnHeight; };
-	frame.Recursion = {.Pixels = area(full[0])};
+	frame.Recursion = {};
+	frame.Recursion.Pixels = area(full[0]);
 	REQUIRE(plan() == 1);
 	CHECK(shots[0].DrawnWidth == full[0].Width);
 	frame.Recursion.Pixels = area(full[0]) + area(full[1]) / 2;

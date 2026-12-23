@@ -158,6 +158,7 @@ namespace engine::script {
 			return source != ecs::NULL_ENTITY && (source == stopped || !context.World->Alive(source));
 		};
 		context.Sockets.CloseOwned(*context.World, gone);
+		context.Requests.CancelOwned(gone);
 		if (std::ranges::none_of(context.RetainedSources, [&](const auto &entry) {
 				return gone(entry.first);
 			}))
@@ -193,6 +194,9 @@ namespace engine::script {
 					return true;
 				});
 				DropLuauInvocation(context, thread);
+				std::erase_if(context.AwaitedRequests, [thread](const auto &entry) {
+					return entry.second == thread;
+				});
 				std::erase_if(context.AwaitedTickets, [thread](const auto &entry) {
 					return entry.second == thread;
 				});

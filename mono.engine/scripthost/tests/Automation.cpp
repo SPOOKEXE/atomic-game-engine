@@ -11,6 +11,8 @@
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/physics/Broadphase.hpp>
+#include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -78,6 +80,7 @@ namespace {
 		EnsureClassTree();
 		RegisterSceneComponents();
 		RegisterSceneClasses();
+		engine::physics::RegisterPhysicsComponents();
 		engine::script::RegisterScriptComponents();
 		engine::gui::RegisterGuiClasses();
 		return Store(name);
@@ -424,6 +427,7 @@ TEST_CASE("a script sees the world through the player's camera", "[automation]")
 		CAPTURE(static_cast<int>(language));
 		Stage stage("automation_world", language);
 		Store &world = stage.World;
+		engine::physics::PreparePhysicsWorld(world);
 		const Entity camera = world.Create();
 		world.Set(camera, Transform{engine::core::CFrame{Vector3{0, 5, 0}}});
 		world.Set(camera, Camera{});
@@ -479,6 +483,39 @@ TEST_CASE("a script sees the world through the player's camera", "[automation]")
 			const held = Auto.GetHeldInput()
 			check(held.Keys[0] === "W" && held.Keys.length === 1 && held.MousePosition.X === 12, "held")
 			check(Auto.GetStatus().Available && Auto.GetStatus().Waiting === 0, "status")
+			)"
+		);
+
+		// Without a vanishing point the picture is as wide far away as it is close by, and
+		// what hides a part stands beside the camera and not in front of the eye.
+		Camera flat;
+		flat.Projection = engine::scene::CameraProjection::Orthographic;
+		flat.OrthographicSize = 24.0f;
+		world.Set(camera, flat);
+		part("Wide", {12, 5, -2});
+		part("Shade", {12, 5, -20});
+		engine::physics::SyncBroadphase(world);
+		stage.Run(
+			R"(
+			local point, seen, depth = Auto:WorldToScreen(Vector3.new(12, 5, -20))
+			assert(point == Vector2.new(700, 300) and seen and math.abs(depth - 20) < 0.01)
+			local function names(options)
+				local found = {}
+				for _, part in Auto:GetVisibleParts(options) do table.insert(found, part.Name) end
+				return table.concat(found, " ")
+			end
+			assert(names() == "Near Wide Shade Far", names())
+			assert(names({ Unobstructed = true }) == "Near Wide Far", names({ Unobstructed = true }))
+			assert(Auto:GetWorldAtPoint(Vector2.new(700, 300)).Instance.Name == "Wide")
+			)",
+			R"(
+			const check = (good, what) => { if (!good) throw new Error(what) }
+			const [at, onScreen, ahead] = Auto.WorldToScreen(Vector3.new(12, 5, -20))
+			check(at.X === 700 && at.Y === 300 && onScreen && Math.abs(ahead - 20) < 0.01, "flat point")
+			const names = (options) => Auto.GetVisibleParts(options)[0].map((part) => part.Name).join(" ")
+			check(names() === "Near Wide Shade Far", names())
+			check(names({ Unobstructed: true }) === "Near Wide Far", names({ Unobstructed: true }))
+			check(Auto.GetWorldAtPoint(Vector2.new(700, 300)).Instance.Name === "Wide", "flat hit")
 			)"
 		);
 	}

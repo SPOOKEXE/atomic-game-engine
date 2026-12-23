@@ -59,7 +59,15 @@ namespace studio::render_pipeline {
 						node.Moved = true;
 					}
 				break;
+			case EditKind::At:
+				if (current != nullptr) {
+					EffectPlace place{current->Name, edit.Target, {}, engine::core::Name(edit.Value)};
+					ParseLayerPoint(edit.Key.Text(), place.Point);
+					current->Place = place;
+				}
+				break;
 			case EditKind::AddResource:
+			case EditKind::Layer:
 				current = nullptr;
 				break;
 			case EditKind::Group:
@@ -258,7 +266,7 @@ namespace studio::render_pipeline {
 					continue;
 				}
 				const bool row = edit.Kind == EditKind::Reads || edit.Kind == EditKind::Writes ||
-								 edit.Kind == EditKind::Set;
+								 edit.Kind == EditKind::Set || edit.Kind == EditKind::At;
 				if (!inRun) continue;
 				if (!row) {
 					inRun = false;
@@ -290,7 +298,7 @@ namespace studio::render_pipeline {
 			};
 			const auto row = [](const Edit &edit) {
 				return edit.Kind == EditKind::Reads || edit.Kind == EditKind::Writes ||
-					   (edit.Kind == EditKind::Set && !edit.Name.IsValid());
+					   edit.Kind == EditKind::At || (edit.Kind == EditKind::Set && !edit.Name.IsValid());
 			};
 			const auto from = start(first);
 			const auto to = start(second);
@@ -495,6 +503,18 @@ namespace studio::render_pipeline {
 		return Commit(document, library, Bind(document, node, kind, port, Name{}), error);
 	}
 
+	bool ChangeLayers(
+		PipelineDocument &document,
+		const PipelineSet &library,
+		const std::function<bool(PipelineDocument &, std::string &)> &change,
+		std::string &error
+	) {
+		PipelineDocument changed = document;
+		if (!change(changed, error)) return false;
+		const std::vector<Edit> edits(changed.Edits().begin(), changed.Edits().end());
+		return Commit(document, library, edits, error);
+	}
+
 	bool SetNodeParameter(
 		PipelineDocument &document,
 		const PipelineSet &library,
@@ -545,8 +565,8 @@ namespace studio::render_pipeline {
 		Name open;
 		for (const Edit &edit : document.Edits()) {
 			if (edit.Kind == EditKind::AddNode) open = edit.Name;
-			const bool row =
-				edit.Kind == EditKind::Reads || edit.Kind == EditKind::Writes || edit.Kind == EditKind::Set;
+			const bool row = edit.Kind == EditKind::Reads || edit.Kind == EditKind::Writes ||
+							 edit.Kind == EditKind::Set || edit.Kind == EditKind::At;
 			if (edit.Kind == EditKind::Set && edit.Key == parameter &&
 				(edit.Name.IsValid() ? edit.Name : open) == name)
 				continue;

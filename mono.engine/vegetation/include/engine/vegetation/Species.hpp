@@ -242,7 +242,7 @@ namespace engine::vegetation {
 	void ClampSpecies(SpeciesRecipe &recipe);
 
 	// Whether `name` can name a species: 1 to `MAXIMUM_SPECIES_NAME` bytes of
-	// letters, digits, space, `_`, `-` and `.`, starting with a letter.
+	// letters, digits, spaces, underscores, hyphens and dots, starting with a letter.
 	bool IsSpeciesName(std::string_view name);
 
 	// A content hash of everything in the recipe. Equal recipes hash equally in

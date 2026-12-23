@@ -962,6 +962,7 @@ declare namespace Enum {
 	interface Axis extends EnumItem { readonly __enum: "Axis"; }
 	interface BorderMode extends EnumItem { readonly __enum: "BorderMode"; }
 	interface CameraMode extends EnumItem { readonly __enum: "CameraMode"; }
+	interface CameraProjection extends EnumItem { readonly __enum: "CameraProjection"; }
 	interface CameraType extends EnumItem { readonly __enum: "CameraType"; }
 	interface ClothAnchorRegion extends EnumItem { readonly __enum: "ClothAnchorRegion"; }
 	interface ClothCollisionMode extends EnumItem { readonly __enum: "ClothCollisionMode"; }
@@ -985,6 +986,7 @@ declare namespace Enum {
 	interface DominantAxis extends EnumItem { readonly __enum: "DominantAxis"; }
 	interface EasingDirection extends EnumItem { readonly __enum: "EasingDirection"; }
 	interface EasingStyle extends EnumItem { readonly __enum: "EasingStyle"; }
+	interface EffectTrigger extends EnumItem { readonly __enum: "EffectTrigger"; }
 	interface ElasticBehavior extends EnumItem { readonly __enum: "ElasticBehavior"; }
 	interface FillDirection extends EnumItem { readonly __enum: "FillDirection"; }
 	interface FinishRecordingOperation extends EnumItem { readonly __enum: "FinishRecordingOperation"; }
@@ -1171,6 +1173,11 @@ declare namespace Enum {
 		readonly Classic: CameraMode;
 		readonly LockFirstPerson: CameraMode;
 	};
+	const CameraProjection: {
+		readonly Perspective: CameraProjection;
+		readonly Orthographic: CameraProjection;
+		readonly Oblique: CameraProjection;
+	};
 	const CameraType: {
 		readonly Fixed: CameraType;
 		readonly Attach: CameraType;
@@ -1302,6 +1309,11 @@ declare namespace Enum {
 		readonly Back: EasingStyle;
 		readonly Elastic: EasingStyle;
 		readonly Bounce: EasingStyle;
+	};
+	const EffectTrigger: {
+		readonly Time: EffectTrigger;
+		readonly ParticleBorn: EffectTrigger;
+		readonly ParticleDied: EffectTrigger;
 	};
 	const ElasticBehavior: {
 		readonly WhenScrollable: ElasticBehavior;
@@ -3084,13 +3096,20 @@ declare interface Camera extends PVInstance {
 	CameraType: Enum.CameraType;
 	FarPlaneZ: number;
 	FieldOfView: number;
+	HideTags: string;
 	ImageHeight: number;
 	ImageWidth: number;
 	MaxImageHeight: number;
 	MaxImageWidth: number;
 	NearPlaneZ: number;
+	ObliqueAngle: number;
+	ObliqueDepth: number;
+	ObliqueDistance: number;
+	OrthographicSize: number;
+	Projection: Enum.CameraProjection;
 	RenderFeatureDisableMask: number;
 	RenderFeatureEnableMask: number;
+	ShowTags: string;
 	SurfaceSize: Vector3;
 	readonly ViewportSize: Vector2;
 }
@@ -4516,6 +4535,34 @@ declare interface ProjectedDecal extends Attachment {
 	SortOrder: number;
 	SurfaceWeight: number;
 	Transparency: number;
+}
+
+declare interface VisualEffect extends Attachment {
+	AutoPlay: boolean;
+	Duration: number;
+	Looped: boolean;
+	readonly Playing: boolean;
+	readonly TimeLength: number;
+	readonly TimePosition: number;
+	TimeScale: number;
+	Play(): void;
+	Stop(clear?: boolean): void;
+	Stop(fadeTime?: number): void;
+}
+
+declare interface EffectEvent extends Instance {
+	Chance: number;
+	Count: number;
+	Duration: number;
+	Enabled: boolean;
+	FadeTime: number;
+	Interval: number;
+	Repeat: number;
+	Source: Instance;
+	Target: Instance;
+	Time: number;
+	Trigger: Enum.EffectTrigger;
+	VelocityInheritance: number;
 }
 
 declare interface InputActionMap extends ValueBase {
@@ -6574,9 +6621,6 @@ declare interface TagSignal {
 	Once(handler: (tag: string) => void): RBXScriptConnection;
 }
 
-// JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or
-// `PostAsync`**, which are absent on purpose rather than missing. See the Luau
-// half, which carries the whole argument.
 // Binary glTF 2.0 (`.glb`) to and from a scene object, in the shape the Luau
 // declaration gives. `script/GltfCodec.hpp` has every rule. Malformed input
 // throws.
@@ -6589,6 +6633,36 @@ declare const Gltf: {
 	ReadAccessor(glb: ArrayBuffer | ArrayBufferView, accessor: number): number[];
 };
 
+declare interface HttpRequestOptions {
+	// `http://` or `https://`, whose certificate is always checked.
+	Url: string;
+	// `GET` by default. Also `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
+	Method?: string;
+	Headers?: Record<string, string>;
+	// `GET` and `HEAD` take none.
+	Body?: string | ArrayBuffer | ArrayBufferView;
+	// Whether the response's body is an `ArrayBuffer` and not a string.
+	Binary?: boolean;
+	// Seconds. The host's limit, 60 by default, is the most it can be.
+	Timeout?: number;
+}
+
+declare interface HttpResponse<Body> {
+	// Whether the status is from 200 to 299.
+	readonly Success: boolean;
+	readonly StatusCode: number;
+	readonly StatusMessage: string;
+	// Names in lower case. Repeated ones are joined with a comma, and `set-cookie`
+	// with a line break.
+	readonly Headers: Record<string, string>;
+	readonly Body: Body;
+}
+
+// JSON, a GUID, a URL escape, and requests to other servers.
+// `docs/engine/SCRIPT_HTTP.md` has the requests.
+//
+// **Requests are for server scripts only, and refused unless the person running it
+// allows it** with `--http-request HOST:PORT`.
 declare interface HttpService {
 	// The same rules `MessagingService` encodes by, because it is the same table
 	// walk. Keys are written in sorted order. Throws for a cycle, for nesting
@@ -6613,12 +6687,24 @@ declare interface HttpService {
 	// RFC 3986: the unreserved set through unchanged, every other byte as `%XX`.
 	// A space is `%20` and never `+`.
 	UrlEncode(text: string): string;
+
+	// Sends one request. Rejects when the host does not allow it, the options are
+	// wrong, or no response came. A status such as 404 is a response, with
+	// `Success` false. A redirect is one too, and not followed.
+	RequestAsync(options: HttpRequestOptions & { Binary: true }): Promise<HttpResponse<ArrayBuffer>>;
+	RequestAsync(options: HttpRequestOptions): Promise<HttpResponse<string>>;
+
+	// The body of a GET, or of a POST. Rejects for a status outside 200 to 299.
+	// `contentType` is `application/json` when it is left out.
+	GetAsync(url: string): Promise<string>;
+	PostAsync(url: string, data: string | ArrayBuffer | ArrayBufferView, contentType?: string): Promise<string>;
 }
 
 // WebSockets to and from outside the engine. `docs/engine/SCRIPT_WEBSOCKETS.md`.
 //
 // **Server scripts only, and refused unless the person running it allows it** with
-// `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `ws://` only.
+// `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `wss://` always
+// checks the certificate.
 declare interface WebSocketService {
 	// Starts a connection. Throws when the host does not allow it, or the URL is
 	// not one. How it went is `Opened` or `Error` and `Closed`. `ConnectTimeout`
@@ -7313,6 +7399,9 @@ declare interface RenderPipelineService {
 	GetNodeKinds(): RenderPipelineNodeKind[];
 	// Every composite that names a subgraph, in every profile.
 	GetInstances(subgraph: string): RenderPipelineInstance[];
+	// The layers of a frame in the order they draw. Empty for one without layers,
+	// null for an unknown profile.
+	GetLayers(profile: string): RenderPipelineLayer[] | null;
 	// Adds a copy of a subgraph that never changes, called `name@version`, and
 	// returns that name. Throws when that version is published with other content.
 	PublishSubgraph(subgraph: string): string;
@@ -7338,6 +7427,20 @@ declare interface RenderPipelineService {
 	ConnectPorts(profile: string, from: string, output: string, to: string, input: string): string;
 	// Leaves one port's row empty.
 	DisconnectPort(profile: string, node: string, port: string): void;
+	// Adds an empty layer in front of the layer `before`, or last without one.
+	AddLayer(profile: string, name: string, before?: string | null): void;
+	// Moves a layer with everything in it. Throws when the frame cannot run in that
+	// order.
+	MoveLayer(profile: string, name: string, before?: string | null): void;
+	// Removes a layer that holds nothing.
+	RemoveLayer(profile: string, name: string): void;
+	// What a hidden layer would have drawn on goes to the next one unchanged.
+	SetLayerHidden(profile: string, name: string, hidden: boolean): void;
+	// Puts a composite of `subgraph` into a layer, wired to the picture there. `point`
+	// is `end` when absent, and `before` and `after` take the name of a node of that
+	// layer as `GetNodes` lists it.
+	AddEffect(profile: string, name: string, subgraph: string, layer: string, point?: "start" | "end" | "before" | "after" | null, node?: string | null): void;
+	MoveEffect(profile: string, name: string, layer: string, point?: "start" | "end" | "before" | "after" | null, node?: string | null): void;
 }
 
 // One port binding of a pipeline node. `Resource` is absent for an empty row.
@@ -7410,6 +7513,19 @@ declare interface RenderPipelineInstance {
 	Profile: string;
 	Path: string;
 	Version?: number;
+}
+
+// One layer of a frame. `Takes` is the image it draws on and `Makes` the one it
+// hands on.
+declare interface RenderPipelineLayer {
+	Name: string;
+	Hidden: boolean;
+	// Whether the canvas shows its nodes collapsed.
+	Closed: boolean;
+	Takes?: string;
+	Makes?: string;
+	Nodes: string[];
+	Effects: { Node: string; Point: string; Anchor?: string }[];
 }
 
 declare const RenderPipelineService: RenderPipelineService;
@@ -8035,6 +8151,8 @@ declare const Instance: {
 		(className: "Decal", parent?: Instance): Decal;
 		(className: "Texture", parent?: Instance): Texture;
 		(className: "ProjectedDecal", parent?: Instance): ProjectedDecal;
+		(className: "VisualEffect", parent?: Instance): VisualEffect;
+		(className: "EffectEvent", parent?: Instance): EffectEvent;
 		(className: "InputActionMap", parent?: Instance): InputActionMap;
 		(className: "VegetationLayer", parent?: Instance): VegetationLayer;
 		(className: "VegetationSpecies", parent?: Instance): VegetationSpecies;

@@ -2,6 +2,7 @@
 // them. The expected bytes are the examples printed in RFC 6455, so the encoder
 // is not its own reference.
 
+#include "../src/Dial.hpp"
 #include "../src/websocket/Frame.hpp"
 #include "../src/websocket/Handshake.hpp"
 
@@ -368,9 +369,12 @@ TEST_CASE("websocket upgrades are judged on every field that matters", "[net][we
 
 	// What the client writes is what the server takes, and the reply is what the
 	// client takes, for that key and no other.
-	const std::string written = WriteUpgradeRequest("::1", 9001, "/", KEY);
+	const std::string written = WriteUpgradeRequest(WriteAuthority("::1", 9001, 80), "/", KEY);
 	CHECK(written.find("Host: [::1]:9001\r\n") != std::string::npos);
-	CHECK(WriteUpgradeRequest("a.example", 80, "/", KEY).find("Host: a.example\r\n") != std::string::npos);
+	CHECK(
+		WriteUpgradeRequest(WriteAuthority("a.example", 80, 80), "/", KEY).find("Host: a.example\r\n") !=
+		std::string::npos
+	);
 	const HandshakeResult answered = judge(written, {});
 	REQUIRE(answered.What == HandshakeResult::Kind::Accepted);
 	const auto answer = [&](const std::string &reply, std::string_view key = KEY) {
@@ -410,7 +414,13 @@ TEST_CASE("websocket upgrades are judged on every field that matters", "[net][we
 	}
 
 	// Which DNS answers a name may lead to.
-	for (const char *text : {"8.8.8.8:1", "10.0.0.1:1", "192.168.1.5:1", "[2001:db8::1]:1", "[fd00::1]:1"}) {
+	for (const char *text :
+		 {"8.8.8.8:1",
+		  "10.0.0.1:1",
+		  "192.168.1.5:1",
+		  "[2001:db8::1]:1",
+		  "[fd00::1]:1",
+		  "[64:ff9b::808:808]:1"}) {
 		INFO(text);
 		CHECK(IsOrdinaryAddress(Endpoint::Parse(text).value()));
 	}
@@ -427,7 +437,16 @@ TEST_CASE("websocket upgrades are judged on every field that matters", "[net][we
 		  "[ff02::1]:1",
 		  "[::ffff:127.0.0.1]:1",
 		  "[::ffff:169.254.1.1]:1",
-		  "[::127.0.0.1]:1"}) {
+		  "[::127.0.0.1]:1",
+		  // An IPv4 address inside IPv6, for NAT64 and for 6to4.
+		  "[64:ff9b::a9fe:a9fe]:1",
+		  "[2002:7f00:1::1]:1",
+		  // The metadata services that no address class covers.
+		  "[fd00:ec2::254]:1",
+		  "[fd20:ce::254]:1",
+		  "[fd00:c1::a9fe:a9fe]:1",
+		  "100.100.100.200:1",
+		  "168.63.129.16:1"}) {
 		INFO(text);
 		CHECK_FALSE(IsOrdinaryAddress(Endpoint::Parse(text).value()));
 	}

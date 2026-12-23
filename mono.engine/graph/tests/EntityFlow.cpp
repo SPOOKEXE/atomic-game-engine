@@ -364,6 +364,44 @@ TEST_CASE("authored entity nodes execute as one composable flow", "[graph][entit
 	CHECK_FALSE(filteredCull.BoundedAll);
 	CHECK_FALSE(entities.IsWholeDrawList(Name("culled")));
 
+	// A camera's own tags narrow what it draws and nothing else: the bounds its
+	// shadows are fitted to still hold the whole world.
+	frustum.Name = Name("camera-tags");
+	frustum.Reads = {all};
+	const std::vector<uint32_t> everything = [&] {
+		RunEntityNode(graph, frustum, instances, fallback, 1.0f, entities, viewpoints);
+		return Vec(entities.Get(Name("culled")));
+	}();
+	const auto drawnWith = [&](uint32_t show, uint32_t hide, bool cull) {
+		Viewpoint viewpoint;
+		viewpoint.Lens.ShowTags = show;
+		viewpoint.Lens.HideTags = hide;
+		frustum.Parameters.clear();
+		if (!cull) frustum.Parameters = {NodeParameter{Name("culling"), "none"}};
+		const auto run = RunEntityNode(graph, frustum, instances, viewpoint, 1.0f, entities, viewpoints);
+		CHECK(run.BoundedAll == cull);
+		if (cull) CHECK(run.Bounds == engine::graph::BoundsOfAll(instances));
+		CHECK_FALSE(entities.IsWholeDrawList(Name("culled")));
+		return Vec(entities.Get(Name("culled")));
+	};
+	for (const bool cull : {true, false}) {
+		std::vector<uint32_t> source(4);
+		for (uint32_t index = 0; index < 4; ++index)
+			source[index] = index;
+		if (cull) source = everything;
+		const auto keeping = [&](auto keep) {
+			std::vector<uint32_t> kept;
+			for (const uint32_t index : source)
+				if (keep(instances[index].TagMask)) kept.push_back(index);
+			return kept;
+		};
+		CHECK(drawnWith(0b10, 0, cull) == keeping([](uint32_t tags) { return (tags & 0b10) != 0; }));
+		CHECK(drawnWith(0, 0b10, cull) == keeping([](uint32_t tags) { return (tags & 0b10) == 0; }));
+		// A hidden tag wins over a shown one.
+		CHECK(drawnWith(0b11, 0b01, cull) == keeping([](uint32_t tags) { return (tags & 0b01) == 0; }));
+	}
+	frustum.Parameters.clear();
+
 	// Reading and writing one list is legal and must not clear the source before
 	// the filter sees it.
 	tag.Name = Name("characters-again");
