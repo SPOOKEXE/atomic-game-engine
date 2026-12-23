@@ -2,7 +2,10 @@
 #include "RenderFixture.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "capture/SpatialDepth.hpp"
 
+#include <engine/ecs/Store.hpp>
+#include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/msl/Translate.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
@@ -283,6 +286,84 @@ TEST_CASE("an empty pixel is sky and far ground is not, on every depth format", 
 		for (size_t way = 0; way < 4; ++way) {
 			INFO(WAYS[way] << ", least " << least[way]);
 			CHECK(below[way] == 0);
+		}
+	}
+}
+
+// A pick asks how deep the picture is at a pixel and compares that with its own projection. So the
+// answer runs from 0 at the near plane to 1, however the image itself is stored.
+TEST_CASE("a pick reads how deep the picture is, on every depth format", "[render][gpu]") {
+	constexpr uint32_t SIZE = 64;
+	for (const NamedFormat &format : FORMATS) {
+		INFO(format.Name);
+		const FinestDepth finest(format.Name);
+		test::FixtureDevice fixture;
+		fixture.Initialise();
+		if (RendererAccess::State(fixture.Render)->DepthFormat != format.Format) {
+			WARN(format.Name << " is not a depth format of this device");
+			continue;
+		}
+		graph::RenderGraph graph;
+		core::Name offender;
+		const core::Name pipeline("pick-depth");
+		REQUIRE(
+			graph::Build(graph::FlatDocument(graph::DefaultPbrDocument()), graph, offender) ==
+			graph::PipelineDocumentStatus::Ok
+		);
+		REQUIRE(fixture.Render.SetPipeline(pipeline, graph));
+		ecs::Store world("pick-depth");
+		// A box in front of the left half, a wall behind the lower half, and sky above it.
+		std::array<scene::DrawInstance, 2> rows;
+		rows[0].Source = 1;
+		rows[0].Frame.Position = {-2.0f, 0.0f, -3.0f};
+		rows[0].HalfExtent = {2.0f, 4.0f, 0.5f};
+		rows[1].Source = 2;
+		rows[1].Frame.Position = {0.0f, -40.0f, -31.0f};
+		rows[1].HalfExtent = {60.0f, 40.0f, 1.0f};
+		const SceneTarget target{SIZE, SIZE};
+		View view;
+		view.Target = &target;
+		view.World = 92;
+		view.WorldName = core::Name("pick-depth-world");
+		view.SpatialStoreIdentity = world.Identity();
+		view.SpatialSnapshotSequence = 7;
+		view.SnapshotLayersKnown = true;
+		view.CaptureSpatialDepth = true;
+		view.Pipeline = pipeline;
+		view.Instances = rows;
+		view.CameraFrame = core::CFrame::LookAt({0, 0, 0}, {0, 0, -1});
+		view.Camera.NearPlane = 0.1f;
+		view.Camera.FarPlane = 100.0f;
+		view.Camera.FieldOfViewRadians = 1.0f;
+		OverlayImage overlay;
+		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+		REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device)));
+		fixture.Render.PumpCompute();
+		const SpatialDepthFrameKey key = fixture.Render.SceneFrameResult(0).SpatialDepth;
+		const auto info = SpatialDepthInfo(fixture.Render, key);
+		REQUIRE(info.has_value());
+
+		struct Pick {
+			const char *Name;
+			uint32_t X, Y;
+			// The distance of the face seen there, and none for the sky.
+			float Away;
+		};
+		for (const Pick &pick :
+			 {Pick{"box", 16, 40, 2.5f}, Pick{"wall", 48, 44, 30.0f}, Pick{"sky", 48, 10, 0.0f}}) {
+			INFO(pick.Name);
+			const uint64_t token = QueueSpatialDepth(fixture.Render, key, pick.X, pick.Y);
+			REQUIRE(token != 0);
+			auto sample = TakeSpatialDepth(fixture.Render, key, token);
+			for (int wait = 0; wait < 5000 && sample.Status == SpatialDepthReadbackStatus::Pending; ++wait) {
+				SDL_Delay(1);
+				sample = TakeSpatialDepth(fixture.Render, key, token);
+			}
+			REQUIRE(sample.Status == SpatialDepthReadbackStatus::Ready);
+			const glm::vec4 clip = info->ViewProjection * glm::vec4(0.0f, 0.0f, -pick.Away, 1.0f);
+			const float expected = pick.Away > 0.0f ? clip.z / clip.w : 1.0f;
+			INFO("read " << sample.Depth << ", expected " << expected);
+			CHECK(std::abs(sample.Depth - expected) < 2e-5f);
 		}
 	}
 }
