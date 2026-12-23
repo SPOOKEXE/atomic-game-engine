@@ -74,17 +74,33 @@ namespace engine::render {
 	}
 
 	SDL_GPUSampler *TextureTable::MaterialSampler(uint32_t fade, uint32_t bias) {
-		if (fade == 0 && bias == 0) return SharedSampler;
 		const size_t index = size_t(fade) * (BIAS_STEPS + 1) + bias;
-		if (index >= MaterialSamplers.size()) MaterialSamplers.resize(index + 1);
-		SDL_GPUSampler *&held = MaterialSamplers[index];
-		if (held == nullptr) {
-			SDL_GPUSamplerCreateInfo info = SharedSamplerSettings();
-			info.min_lod = float(fade) / float(FADE_STEPS);
-			info.mip_lod_bias = -0.25f * float(bias);
-			held = SDL_CreateGPUSampler(Device, &info);
+		if (index >= MaterialSamplers.size() || (index == 0 && MaterialAnisotropy == 1)) return SharedSampler;
+		const std::atomic_ref slot(MaterialSamplers[index]);
+		if (SDL_GPUSampler *held = slot.load(std::memory_order_acquire); held != nullptr) return held;
+		SDL_GPUSamplerCreateInfo info = SharedSamplerSettings();
+		info.min_lod = float(fade) / float(FADE_STEPS);
+		info.mip_lod_bias = -0.25f * float(bias);
+		info.enable_anisotropy = MaterialAnisotropy > 1;
+		info.max_anisotropy = float(MaterialAnisotropy);
+		SDL_GPUSampler *made = SDL_CreateGPUSampler(Device, &info);
+		if (made == nullptr) return SharedSampler;
+		// Two threads can make the same one; the second gives way.
+		SDL_GPUSampler *before = nullptr;
+		if (slot.compare_exchange_strong(before, made, std::memory_order_acq_rel)) return made;
+		SDL_ReleaseGPUSampler(Device, made);
+		return before;
+	}
+
+	void TextureTable::SetAnisotropy(uint32_t places) {
+		places = std::clamp(places, 1u, MAXIMUM_ANISOTROPY);
+		if (places == MaterialAnisotropy) return;
+		MaterialAnisotropy = places;
+		// The device keeps one until the frames that read through it are done.
+		for (SDL_GPUSampler *&sampler : MaterialSamplers) {
+			if (sampler != nullptr) SDL_ReleaseGPUSampler(Device, sampler);
+			sampler = nullptr;
 		}
-		return held != nullptr ? held : SharedSampler;
 	}
 
 	bool TextureTable::Initialise(SDL_GPUDevice *device, bool retainSources, size_t maximumBytes) {
@@ -101,6 +117,7 @@ namespace engine::render {
 			ENGINE_ERROR("texture table: sampler: {}", SDL_GetError());
 			return false;
 		}
+		MaterialSamplers.assign(size_t(FADE_STEPS * FADE_LEVELS + 1) * (BIAS_STEPS + 1), nullptr);
 
 		sampler.min_filter = SDL_GPU_FILTER_NEAREST;
 		sampler.mag_filter = SDL_GPU_FILTER_NEAREST;

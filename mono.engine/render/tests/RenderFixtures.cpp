@@ -2874,6 +2874,79 @@ namespace {
 	};
 }
 
+// A striped floor seen at a low angle. A pixel far out covers many texels along the floor and few
+// across it, so plain filtering mixes the stripes into one colour long before they are too fine.
+TEST_CASE("a floor keeps its stripes at a low angle, streamed or not", "[render][gpu][streaming][.]") {
+	assets::TextureData stripes = Chained(1024, 0);
+	for (size_t texel = 0; texel < stripes.Pixels.size() / 4; ++texel)
+		for (size_t channel = 0; channel < 3; ++channel)
+			stripes.Pixels[texel * 4 + channel] = std::byte(texel % 64 < 32 ? 230 : 20);
+	stripes.Mips.clear();
+	REQUIRE(assets::BuildMipChain(stripes));
+
+	struct Seen {
+		std::vector<int> Row, Whole;
+		uint32_t Level = 0;
+	};
+	// `places` of zero leaves the renderer as it comes.
+	const auto draw = [&](uint32_t places, bool streamed, bool pixelated = false) {
+		PlaneScene plane{core::Name("floor")};
+		auto &renderer = plane.Fixture.Render;
+		plane.Target = render::SceneTarget{640, 360};
+		plane.View.Camera.FarPlane = 100;
+		plane.View.CameraFrame = core::CFrame(core::Vector3{0, 0, 0});
+		plane.View.Lighting.Ambient = plane.View.Lighting.OutdoorAmbient = {1, 1, 1};
+		plane.View.Lighting.Direct = {0, 0, 0};
+		plane.View.OverrideLighting = true;
+		if (places != 0) render::SetTextureAnisotropy(renderer, places);
+		if (streamed) render::SetTextureStreaming(renderer, 64 << 20, 64 << 20, 64);
+		REQUIRE(renderer.AddTexture(core::Name("floor"), stripes));
+		plane.Surface = Panel(
+			{0, -1, -14}, {8, 16}, glm::angleAxis(-1.5707963f, glm::vec3(1, 0, 0)), {1, 1, 1}, uint64_t(300)
+		);
+		plane.Surface.Texture = core::Name("floor");
+		if (pixelated) plane.Surface.Resample = scene::SurfaceResampleMode::Pixelated;
+		for (int frame = 0; frame < (streamed ? 40 : 2); ++frame)
+			(void)plane.Capture();
+		const auto image = plane.Capture();
+		Seen seen;
+		// The row where the floor is 12 units away.
+		for (uint32_t x = 280; x < 360; ++x)
+			seen.Row.push_back(plane.At(image, x, 195)[1]);
+		for (uint32_t y = 180; y < 360; ++y)
+			for (uint32_t x = 0; x < 640; ++x)
+				seen.Whole.push_back(plane.At(image, x, y)[1]);
+		seen.Level = render::TextureStreaming(renderer, core::Name("floor")).Resident;
+		return seen;
+	};
+	const auto contrast = [](const Seen &seen) {
+		const auto [low, high] = std::ranges::minmax(seen.Row);
+		return high - low;
+	};
+
+	const Seen plain = draw(1, false), usual = draw(0, false), four = draw(4, false);
+	INFO("contrast " << contrast(plain) << " plain, " << contrast(usual) << " as it comes");
+	CHECK(contrast(usual) > 3 * contrast(plain) + 20);
+	CHECK(usual.Whole == four.Whole);
+	// More than a device can do is as much as it can.
+	CHECK(draw(16, false).Whole == draw(1000, false).Whole);
+	// Nearest filtering is asked for by the art and stays as it is.
+	CHECK(draw(1, false, true).Whole == draw(16, false, true).Whole);
+
+	// The levels that a low angle reads are on the device, and no finer ones than the near edge needs.
+	const Seen streamed = draw(0, true);
+	int most = 0, places = 0;
+	for (size_t at = 0; at < usual.Whole.size(); ++at) {
+		const int apart = std::abs(streamed.Whole[at] - usual.Whole[at]);
+		most = std::max(most, apart);
+		places += apart != 0;
+	}
+	INFO("level " << streamed.Level << ", " << places << " pixels differ, by " << most << " at most");
+	CHECK(streamed.Level > 0);
+	// Near the edges of the picture a read could use a level a little finer than depth asks for.
+	CHECK(most <= 2);
+}
+
 // The same ride through a town drawn twice, once with every sheet whole and once under a
 // budget a tenth of that, which is about two sheets at full size. Two things can show. Blur is
 // how far a frame is from the whole one. A pop is a block that changes from one frame to the
@@ -2977,8 +3050,10 @@ TEST_CASE(
 	CHECK(totals.Peak <= BUDGET);
 	CHECK(reported() == totals.Held);
 	CHECK(uploaded <= UPLOAD);
-	CHECK(worstPop < 1.0f);
-	CHECK(worstBlur < 5.0f);
+	// Materials read at several places along the walls, so the whole town is sharper and a missing level
+	// counts for more. The levels held are the same as without: 0.6 and 3.8 against a plain whole one.
+	CHECK(worstPop < 1.25f);
+	CHECK(worstBlur < 6.0f);
 	CHECK(settled < 1.5f);
 }
 

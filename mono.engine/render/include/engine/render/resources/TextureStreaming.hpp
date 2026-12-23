@@ -26,6 +26,9 @@ namespace engine::render {
 	// Turns streaming on with a byte budget; see `TextureTable::SetStreaming`.
 	void
 	SetTextureStreaming(Renderer &renderer, size_t budget, size_t uploadPerFrame, uint32_t baseSide = 256);
+	// How many places along a surface seen at a low angle a material reads; see
+	// `TextureTable::SetAnisotropy`.
+	void SetTextureAnisotropy(Renderer &renderer, uint32_t places);
 	// Holds a texture at `level` for `frames` frames, ahead of a teleport.
 	void PrewarmTexture(
 		Renderer &renderer, const core::Name &name, uint32_t level, uint32_t frames, core::Name owner = {}

@@ -245,7 +245,21 @@ namespace engine::render {
 		// A negative `bias` reads finer levels, in steps of a quarter down to minus
 		// two. It suits a scene drawn small and built back up over many frames,
 		// which would otherwise keep the small picture's blur.
+		//
+		// It reads up to `Anisotropy` places along a surface seen at a low angle, which
+		// `Sampler` does not. Safe from several recording threads.
 		SDL_GPUSampler *SamplerFor(const SDL_GPUTexture *texture, float bias = 0);
+
+		// What a material starts with, and the most every device can do.
+		static constexpr uint32_t DEFAULT_ANISOTROPY = 4, MAXIMUM_ANISOTROPY = 16;
+
+		// Sets how many places along a surface seen at a low angle a material reads.
+		// More keeps ground and roads sharp further out and costs GPU time; one is
+		// plain filtering. Held to `MAXIMUM_ANISOTROPY`. Call it between frames.
+		void SetAnisotropy(uint32_t places);
+		uint32_t Anisotropy() const {
+			return MaterialAnisotropy;
+		}
 
 		// Device bytes of every content texture, streamed or not.
 		size_t ResidentBytes() const {
@@ -784,8 +798,10 @@ namespace engine::render {
 		// Sampler steps for each level of blend and the levels they reach, and the
 		// quarter levels a bias goes finer.
 		static constexpr uint32_t FADE_STEPS = 8, FADE_LEVELS = 8, BIAS_STEPS = 8;
-		// By steps of blend, then of bias, each made when first read through.
+		// By steps of blend, then of bias, each made when first read through. Its length
+		// never changes while the device lives, because recording threads fill it.
 		std::vector<SDL_GPUSampler *> MaterialSamplers;
+		uint32_t MaterialAnisotropy = DEFAULT_ANISOTROPY;
 
 		// Rows of a new level one frame uploads, and a chain that is ready to take over.
 		struct StreamBand {

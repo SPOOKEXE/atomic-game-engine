@@ -203,6 +203,11 @@ namespace client {
 		size_t TextureStreamingBytes = DEFAULT_TEXTURE_STREAMING_BYTES;
 		size_t TextureStreamingUploadBytes = 8u * 1024u * 1024u;
 
+		// How many places a material's textures are read at along a surface seen at a
+		// low angle, 1 to 16 (`render::SetTextureAnisotropy`). Zero keeps the
+		// renderer's own default.
+		uint32_t TextureAnisotropy = 0;
+
 		// Bounded local allowance for a staged portal destination. Integrators may
 		// lower either value for constrained devices; exhaustion keeps the mouth
 		// image-only until capacity becomes available.

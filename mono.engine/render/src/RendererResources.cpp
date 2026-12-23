@@ -628,6 +628,11 @@ namespace engine::render {
 		if (State != nullptr) State->Textures.SetStreaming(budget, uploadPerFrame, baseSide);
 	}
 
+	void SetTextureAnisotropy(Renderer &renderer, uint32_t places) {
+		auto &State = RendererAccess::State(renderer);
+		if (State != nullptr) State->Textures.SetAnisotropy(places);
+	}
+
 	void PrewarmTexture(
 		Renderer &renderer, const core::Name &name, uint32_t level, uint32_t frames, core::Name owner
 	) {
