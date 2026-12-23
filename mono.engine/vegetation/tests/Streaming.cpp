@@ -462,6 +462,25 @@ TEST_CASE("only what an edit touched is grown again", "[vegetation][streaming]")
 	}
 	garden.Change([](VegetationLayer &layer) { layer.ViewDistance = 24.0f; });
 
+	// Grass gives way to characters as far as its layer lets it, and trees do not.
+	const auto bends = [&](bool woody) {
+		garden.Tick();
+		std::set<float> strengths;
+		for (const Garden::Drawn &plant : garden.Plants(woody))
+			strengths.insert(plant.Kind.BendStrength);
+		return strengths;
+	};
+	REQUIRE_FALSE(bends(false).empty());
+	const float most = *bends(false).rbegin();
+	CHECK(*bends(false).begin() > 0.5f);
+	CHECK(bends(true) == std::set<float>{0.0f});
+	const auto standing = garden.Picture();
+	garden.Change([](VegetationLayer &layer) { layer.BendStrength = 0.5f; });
+	CHECK(*bends(false).rbegin() == most * 0.5f);
+	garden.Change([](VegetationLayer &layer) { layer.Bend = false; });
+	CHECK(bends(false) == std::set<float>{0.0f});
+	CHECK(garden.Picture() == standing);
+
 	// A species edited in the world is grown by the layers that use it.
 	const size_t individuals = StatsOf(store, garden.Layer).Individuals;
 	SpeciesRecipe tall = *FindBuiltInSpecies("Birch");

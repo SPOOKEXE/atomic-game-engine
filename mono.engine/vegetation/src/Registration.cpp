@@ -45,7 +45,8 @@ namespace engine::vegetation {
 				  &VegetationLayer::LapseRate,
 				  &VegetationLayer::WaterLevel,
 				  &VegetationLayer::Season,
-				  &VegetationLayer::Wind})
+				  &VegetationLayer::Wind,
+				  &VegetationLayer::BendStrength})
 				field(layer.*member);
 			for (auto member :
 				 {&VegetationLayer::LushColour,
@@ -67,6 +68,7 @@ namespace engine::vegetation {
 				writer.WriteString(layer.Species);
 				writer.WriteInt32(layer.Seed);
 				EachNumber(layer, [&](float value) { writer.WriteFloat(value); });
+				writer.WriteBool(layer.Bend);
 				writer.WriteBool(layer.Collide);
 				writer.WriteBool(layer.Enabled);
 			}
@@ -81,6 +83,7 @@ namespace engine::vegetation {
 				layer.Species = reader.ReadString();
 				layer.Seed = reader.ReadInt32();
 				EachNumber(layer, [&](float &value) { value = reader.ReadFloat(); });
+				layer.Bend = reader.ReadBool();
 				layer.Collide = reader.ReadBool();
 				layer.Enabled = reader.ReadBool();
 			}
@@ -245,6 +248,8 @@ namespace engine::vegetation {
 			{"Season", "Time of year: 0 spring, 0.25 summer, 0.5 autumn, 0.75 winter."},
 			{"Wind",
 			 "How far the world's wind moves the plants; 1 is what a species is made for and 0 is still."},
+			{"Bend", "Whether grass, ferns, flowers and small shrubs bend away from characters."},
+			{"BendStrength", "How far a character pushes them over, 0 to 1."},
 			{"LushColor", "Ground cover colour where it is mild and wet."},
 			{"DryColor", "Ground cover colour where it is hot or dry."},
 			{"MossColor", "Ground cover colour in damp shade."},
@@ -299,6 +304,8 @@ namespace engine::vegetation {
 			Classes::ClampedProperty<&VegetationLayer::WaterLevel, -10000.0f, 10000.0f>(layer, "WaterLevel");
 			Classes::ClampedProperty<&VegetationLayer::Season, 0.0f, 1.0f>(layer, "Season");
 			Classes::ClampedProperty<&VegetationLayer::Wind, 0.0f, 4.0f>(layer, "Wind");
+			Classes::Property<&VegetationLayer::Bend>(layer, "Bend");
+			Classes::ClampedProperty<&VegetationLayer::BendStrength, 0.0f, 1.0f>(layer, "BendStrength");
 			Classes::Property<&VegetationLayer::LushColour>(layer, "LushColor");
 			Classes::Property<&VegetationLayer::DryColour>(layer, "DryColor");
 			Classes::Property<&VegetationLayer::MossColour>(layer, "MossColor");
@@ -322,7 +329,8 @@ namespace engine::vegetation {
 				 "ClimateScale",
 				 "LapseRate",
 				 "WaterLevel"});
-			tag("Appearance", {"LushColor", "DryColor", "MossColor", "ColdColor", "Wind"});
+			tag("Appearance",
+				{"LushColor", "DryColor", "MossColor", "ColdColor", "Wind", "Bend", "BendStrength"});
 			tag("Rendering", {"ViewDistance", "GroundDistance", "DetailScale"});
 			tag("Behavior", {"Enabled", "Collide", "Clearings"});
 

@@ -924,6 +924,12 @@ namespace engine::render {
 				objects = FoldPresentation(objects, foliage.Revision);
 				objects = FoldCFrame(objects, foliage.Frame);
 			}
+			if (!view.Foliage.empty())
+				for (const FoliageBender &bender : view.FoliageBenders) {
+					objects = FoldPresentation(objects, bender.Source.Id);
+					objects = FoldPresentationObject(objects, bender.Feet);
+					objects = FoldPresentationObject(objects, bender.Reach);
+				}
 			// GroundGrid has padding after Enabled. Hash its visible fields so a
 			// fresh View with identical authored values keeps the same cache key.
 			objects = FoldGroundGrid(objects, view.Grid);

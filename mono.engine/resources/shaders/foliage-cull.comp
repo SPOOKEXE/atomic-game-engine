@@ -45,8 +45,8 @@ void main() {
 	float scale = plant.PositionScale.w;
 	vec3 centre = plant.PositionScale.xyz + FoliageTurn(FoliageRotation(plant.Packed), kind.Centre.xyz * scale);
 	centre = batch.Position.xyz + FoliageTurn(batch.Rotation, centre);
-	// The lean of a strong wind takes the crown out of its still sphere.
-	float radius = (kind.Centre.w + kind.Wind.x + kind.Wind.y) * scale;
+	// A strong wind and a character take the crown out of its still sphere.
+	float radius = (kind.Centre.w + kind.Wind.x + kind.Wind.y + kind.Wind.w) * scale;
 	for (uint plane = 0u; plane < 6u; plane++)
 		if (dot(cull.Planes[plane].xyz, centre) + cull.Planes[plane].w < -radius) return;
 

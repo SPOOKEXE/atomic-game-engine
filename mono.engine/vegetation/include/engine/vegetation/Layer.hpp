@@ -67,6 +67,12 @@ namespace engine::vegetation {
 		float Season = 0.25f;
 		// How far the world's wind moves it. 1 is what a species is made for.
 		float Wind = 1.0f;
+		// Whether grass, ferns, flowers and small shrubs give way to characters, and
+		// how far, 0 to 1.
+		//@{
+		bool Bend = true;
+		float BendStrength = 1.0f;
+		//@}
 
 		// The ground cover's colours at the corners of the climate.
 		//@{

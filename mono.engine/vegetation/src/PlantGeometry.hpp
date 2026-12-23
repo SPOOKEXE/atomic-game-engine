@@ -50,6 +50,8 @@ namespace engine::vegetation {
 		// Metres its top leans and its leaves shake, `WIND_ROOM` and all.
 		float Lean = 0.0f;
 		float Shake = 0.0f;
+		// How far a character pushes it over, 0 to 1.
+		float Bend = 0.0f;
 		float Translucency = 0.0f;
 		bool Ground = false;
 	};

@@ -1876,6 +1876,7 @@
 			"members": [
 				{"kind":"property","name":"AlignToGround","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"AlphaCutoff","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"BendStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"CastShadow","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"ColourVariation","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"CullDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -2457,6 +2458,8 @@
 			"superclass": "Instance",
 			"tags": [],
 			"members": [
+				{"kind":"property","name":"Bend","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"BendStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Biome","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"Clearings","type":"string","writable":true,"valueType":"String","storage":"field"},
 				{"kind":"property","name":"ClimateScale","type":"number","writable":true,"valueType":"float","storage":"field"},

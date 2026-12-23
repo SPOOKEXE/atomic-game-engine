@@ -193,6 +193,9 @@ namespace engine::scene {
 		float WindStrength = 0.35f;
 		// Metres its leaves shake in the same wind.
 		float WindFlutter = 0.03f;
+		// How far a character who walks through pushes it over, 0 to 1. Zero stands
+		// like a tree.
+		float BendStrength = 0.0f;
 		// Texture alpha below this is a hole.
 		float AlphaCutoff = 0.4f;
 		// How much light passes through a leaf from behind, 0 to 1.

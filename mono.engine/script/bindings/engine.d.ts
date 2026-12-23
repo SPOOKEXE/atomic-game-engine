@@ -4135,6 +4135,7 @@ declare interface FoliageField extends PVInstance {
 declare interface FoliageSpecies extends Instance {
 	AlignToGround: number;
 	AlphaCutoff: number;
+	BendStrength: number;
 	CastShadow: boolean;
 	ColourVariation: number;
 	CullDistance: number;
@@ -4570,6 +4571,8 @@ declare interface InputActionMap extends ValueBase {
 }
 
 declare interface VegetationLayer extends Instance {
+	Bend: boolean;
+	BendStrength: number;
 	Biome: string;
 	Clearings: string;
 	ClimateScale: number;

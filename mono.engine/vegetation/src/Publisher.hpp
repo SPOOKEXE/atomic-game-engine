@@ -55,6 +55,8 @@ namespace engine::vegetation {
 		std::array<uint32_t, PLANT_LEVELS> Triangles{};
 		size_t Bytes = 0;
 		float Size = 0.0f;
+		// How far a character pushes it over where its layer lets it.
+		float Bend = 0.0f;
 	};
 
 	// @return False, leaving nothing behind, when the world made no instance or
@@ -64,11 +66,13 @@ namespace engine::vegetation {
 	);
 	void ReleaseIndividual(ecs::Store &store, FieldPool &pool, IndividualMesh &individual);
 
-	// Metres at which levels one to three take over and where a plant ends, for
-	// one of scale one.
+	// How a layer has an individual drawn: metres at which levels one to three take
+	// over and where a plant ends, for one of scale one.
 	struct DrawDistances {
 		std::array<float, PLANT_LEVELS - 1> Levels{};
 		float End = 0.0f;
+		// The share of its own `Bend` it has.
+		float Bend = 0.0f;
 	};
 	// @param largest The scale of the largest plant there can be of it.
 	DrawDistances

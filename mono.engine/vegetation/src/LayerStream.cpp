@@ -278,7 +278,8 @@ namespace engine::vegetation {
 		Dirty = Unsurveyed = true;
 		if (wanted.Mask != Settings.Mask) Paint = {};
 		if (wanted.ViewDistance != Settings.ViewDistance ||
-			wanted.GroundDistance != Settings.GroundDistance || wanted.DetailScale != Settings.DetailScale)
+			wanted.GroundDistance != Settings.GroundDistance || wanted.DetailScale != Settings.DetailScale ||
+			wanted.Bend != Settings.Bend || wanted.BendStrength != Settings.BendStrength)
 			for (auto &[key, individual] : Individuals) {
 				individual.Distances = DistancesOf(
 					wanted, individual.Layer, individual.Variant, individual.Mesh.Size, individual.Largest

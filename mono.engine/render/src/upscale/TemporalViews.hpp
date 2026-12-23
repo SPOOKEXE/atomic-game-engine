@@ -11,6 +11,7 @@
 // @tier L12 · client
 
 #include "RendererAccess.hpp"
+#include "foliage/FoliageDevice.hpp"
 #include "pipeline/TargetPipelines.hpp"
 #include "presentation/InstancePacking.hpp"
 #include "resources/InstanceResidency.hpp"
@@ -183,9 +184,9 @@ namespace engine::render {
 		// In drawn pixels, right and down.
 		glm::vec2 Jitter{0.0f}, PreviousJitter{0.0f};
 
-		// The wind the last frame's plants stood in, as `FoliageBreeze` has it. No
+		// The wind the last frame's plants stood in and who walked through them. No
 		// clock runs below zero, so that is a frame without plants.
-		glm::vec4 Wind{0.0f}, WindClock{-1.0f};
+		FoliageBreeze Breeze{.Clock = glm::vec4(-1.0f)};
 
 		RowMotion Motion;
 		SDL_GPUBuffer *MotionRows = nullptr;
