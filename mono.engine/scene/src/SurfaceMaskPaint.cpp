@@ -12,7 +12,10 @@
 #include <engine/scene/content/Terrain.hpp>
 
 #include <algorithm>
+#include <array>
 #include <numbers>
+#include <span>
+#include <vector>
 
 namespace engine::scene {
 	namespace detail {
@@ -66,7 +69,7 @@ namespace engine::scene {
 		SurfaceMasks Unpainted(const ecs::Store &store, ecs::Entity holder) {
 			SurfaceMasks masks;
 			if (const Bounds *bounds = store.Get<Bounds>(holder))
-				masks.PaintedSize = bounds->HalfExtent * 2.0f;
+				masks.PaintedSize = detail::PaintedSizeFor(bounds->HalfExtent * 2.0f);
 			return masks;
 		}
 
@@ -74,8 +77,9 @@ namespace engine::scene {
 		bool Resized(const ecs::Store &store, ecs::Entity holder, const SurfaceMasks &masks) {
 			const Bounds *bounds = store.Get<Bounds>(holder);
 			if (bounds == nullptr || store.Get<Terrain>(holder) != nullptr) return false;
-			const core::Vector3 change = (bounds->HalfExtent * 2.0f - masks.PaintedSize).Abs();
-			const core::Vector3 slack = masks.PaintedSize * 1e-3f;
+			const core::Vector3 painted = detail::PaintedSizeFor(masks.PaintedSize);
+			const core::Vector3 change = (detail::PaintedSizeFor(bounds->HalfExtent * 2.0f) - painted).Abs();
+			const core::Vector3 slack = painted * 1e-3f;
 			return change.X > slack.X || change.Y > slack.Y || change.Z > slack.Z;
 		}
 
@@ -157,14 +161,36 @@ namespace engine::scene {
 			double Cell;
 			// Old grid coordinates from new ones.
 			detail::GridPoint Scale;
+			// The slices with paint, by facing and then ascending. A part made much
+			// flatter has any number of old slices in one new one.
+			std::array<std::vector<int64_t>, 6> Slices;
 
-			float Read(uint32_t facing, double low, double high, double u, double v) const {
+			OldGrid(const SurfaceMaskLayer &layer, double cell, const detail::GridPoint &growth)
+				: Layer(layer), Cell(cell), Scale{1.0 / growth[0], 1.0 / growth[1], 1.0 / growth[2]} {
+				// Keys ascend by facing and then slice.
+				for (const uint64_t key : layer.Keys) {
+					const detail::TilePlace place = detail::PlaceOfTile(key);
+					std::vector<int64_t> &slices = Slices[place.Facing];
+					if (slices.empty() || slices.back() != place.Slice) slices.push_back(place.Slice);
+				}
+			}
+
+			// The painted slices between two depths of the new grid.
+			std::span<const int64_t> Between(uint32_t facing, double low, double high) const {
+				const double slice = detail::SliceDepth(Cell), scale = Scale[facing / 2];
+				const int64_t from = detail::PlaceOnGrid(std::floor(low * scale / slice));
+				const int64_t to = detail::PlaceOnGrid(std::ceil(high * scale / slice));
+				const std::vector<int64_t> &slices = Slices[facing];
+				const auto first = std::ranges::lower_bound(slices, from);
+				const auto last = std::ranges::lower_bound(slices, std::max(to, from + 1));
+				return {first, last};
+			}
+
+			float Read(uint32_t facing, std::span<const int64_t> slices, double u, double v) const {
 				const size_t axis = facing / 2;
 				const double slice = detail::SliceDepth(Cell);
-				const auto from = static_cast<int64_t>(std::floor(low * Scale[axis] / slice));
-				const auto to = static_cast<int64_t>(std::ceil(high * Scale[axis] / slice));
 				float most = 0.0f;
-				for (int64_t at = from; at < std::max(to, from + 1); at++) {
+				for (const int64_t at : slices) {
 					detail::FacingPlane plane;
 					plane.Axis = static_cast<uint8_t>(axis);
 					plane.Negative = (facing & 1) != 0;
@@ -184,6 +210,10 @@ namespace engine::scene {
 			}
 		};
 
+		// The most tiles `LaidAnew` reads old paint for, one counted again for each
+		// old slice in it. A full instance laid over cells an eighth as deep.
+		constexpr size_t MOST_TILES_READ = MAXIMUM_MASK_TILES * 8;
+
 		// The revision of a layer nobody has stored yet. The table's own start at 1.
 		constexpr uint64_t UNSTORED = 0;
 
@@ -199,13 +229,15 @@ namespace engine::scene {
 			SurfaceMasks next;
 			next.CellSize = cellSize;
 			next.PaintedSize = size;
-			const core::Vector3 grow = size / masks.PaintedSize;
+			const core::Vector3 grow = size / detail::PaintedSizeFor(masks.PaintedSize);
 			const detail::GridPoint growth{grow.X, grow.Y, grow.Z};
+			// Zero where a part of no size comes from, and no number where it goes.
+			if (!Finite(grow) || !(std::min({grow.X, grow.Y, grow.Z}) > 0.0f)) return std::nullopt;
 			const double oldCell = masks.CellSize, cell = cellSize;
 			const double oldTile = oldCell * MASK_TILE_CELLS, tile = cell * MASK_TILE_CELLS;
-			size_t held = 0;
+			size_t held = 0, read = 0;
 			for (const SurfaceMaskLayer &layer : masks.Layers) {
-				const OldGrid old{layer, oldCell, {1.0 / growth[0], 1.0 / growth[1], 1.0 / growth[2]}};
+				const OldGrid old(layer, oldCell, growth);
 				// The new tiles any old one reaches.
 				std::vector<uint64_t> wanted;
 				for (const uint64_t key : layer.Keys) {
@@ -214,12 +246,9 @@ namespace engine::scene {
 					const auto span = [](int64_t at, double from, double scale, double to) {
 						const double low = static_cast<double>(at) * from * scale;
 						const double high = static_cast<double>(at + 1) * from * scale;
+						const int64_t first = detail::PlaceOnGrid(std::floor(low / to));
 						return std::pair{
-							static_cast<int64_t>(std::floor(low / to)),
-							std::max(
-								static_cast<int64_t>(std::floor(low / to)),
-								static_cast<int64_t>(std::ceil(high / to)) - 1
-							)
+							first, std::max(first, detail::PlaceOnGrid(std::ceil(high / to)) - 1)
 						};
 					};
 					const auto [slice0, slice1] = span(
@@ -246,14 +275,17 @@ namespace engine::scene {
 				for (const uint64_t key : wanted) {
 					const detail::TilePlace place = detail::PlaceOfTile(key);
 					const double low = static_cast<double>(place.Slice) * detail::SliceDepth(cell);
+					const std::span<const int64_t> slices =
+						old.Between(place.Facing, low, low + detail::SliceDepth(cell));
+					read += slices.size();
+					if (read > MOST_TILES_READ) return std::nullopt;
 					MaskTile made;
 					uint8_t most = 0;
 					for (int32_t v = 0; v < MASK_TILE_CELLS; v++) {
 						for (int32_t u = 0; u < MASK_TILE_CELLS; u++) {
 							const float weight = old.Read(
 								place.Facing,
-								low,
-								low + detail::SliceDepth(cell),
+								slices,
 								(static_cast<double>(place.U * MASK_TILE_CELLS + u) + 0.5) * cell,
 								(static_cast<double>(place.V * MASK_TILE_CELLS + v) + 0.5) * cell
 							);
@@ -279,7 +311,7 @@ namespace engine::scene {
 			const SurfaceMasks *held = store.Get<SurfaceMasks>(holder);
 			if (held == nullptr) return Unpainted(store, holder);
 			if (!Resized(store, holder, *held)) return *held;
-			const core::Vector3 size = store.Get<Bounds>(holder)->HalfExtent * 2.0f;
+			const core::Vector3 size = detail::PaintedSizeFor(store.Get<Bounds>(holder)->HalfExtent * 2.0f);
 			return LaidAnew(*held, held->CellSize, size);
 		}
 

@@ -179,7 +179,7 @@ namespace engine::scene {
 				space.Origin = {zero.X, zero.Y, zero.Z};
 				return space;
 			}
-			space.Scale = masks.PaintedSize / surface.Size;
+			space.Scale = PaintedSizeFor(masks.PaintedSize) / surface.Size;
 			return space;
 		}
 
@@ -339,6 +339,9 @@ namespace engine::scene {
 			const core::AABB box{half * -1.0f, half};
 			const core::Vector3 local = placed->Frame.PointToObjectSpace(position);
 			const float outside = (box.ClosestPoint(local) - local).Magnitude();
+			// Nothing is near a place, a part or a size that is no number, and the
+			// search below would look for it without end.
+			if (!std::isfinite(outside + placed->Size.Magnitude())) continue;
 			if (nearest && outside >= nearest->Distance) continue;
 
 			// Twice the reach until something is met, so a small question of a large

@@ -18,6 +18,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <map>
 #include <set>
@@ -269,4 +270,29 @@ TEST_CASE("a request that makes no sense or asks for too much gives nothing", "[
 	std::vector<SurfacePoint> points(3);
 	CHECK(ScatterMask(store, Name("surface_mask_scatter_test.Never"), Asking(1.0f), points) == 0);
 	CHECK(points.empty());
+}
+
+TEST_CASE("parts lying on each other scatter as one and cost as many", "[scene][surface-masks]") {
+	Store single("surface_mask_scatter.single"), stacked("surface_mask_scatter.stacked");
+	const auto add = [](Store &store, const CFrame &frame) {
+		const Entity block = Block(store, {16.0f, 1.0f, 16.0f}, frame);
+		REQUIRE(FillSurface(store, block, GRASS, 1.0f, UP).Surfaces == 1);
+	};
+	add(single, {});
+	for (int height = 0; height < 60; height++)
+		add(stacked, {});
+	const auto began = std::chrono::steady_clock::now();
+	const std::vector<SurfacePoint> one = Scatter(single, Asking(0.5f)), all = Scatter(stacked, Asking(0.5f));
+	CHECK(one.size() > 400);
+	CHECK(KeysOf(all) == KeysOf(one));
+	for (size_t index = 0; index < std::min(one.size(), all.size()); index++)
+		CHECK(one[index].Position == all[index].Position);
+
+	// Almost on each other, no two places are the same, and what would be more
+	// pairs than a call looks at gives nothing instead.
+	Store near("surface_mask_scatter.near");
+	for (int height = 0; height < 200; height++)
+		add(near, CFrame(Vector3{0.0f, static_cast<float>(height) * 1e-3f, 0.0f}));
+	CHECK(Scatter(near, Asking(0.2f)).empty());
+	CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(30));
 }

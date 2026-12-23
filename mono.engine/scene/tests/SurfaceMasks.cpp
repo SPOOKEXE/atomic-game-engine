@@ -25,6 +25,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <numbers>
 #include <random>
@@ -427,6 +428,102 @@ TEST_CASE("the bytes of paint round trip and hostile ones are refused", "[scene]
 	}));
 	CHECK(refused([](SurfaceMasks &at) { at.Layers[0].Tiles[0] = {}; }));
 	CHECK(refused([](SurfaceMasks &at) { at.Layers[0] = {GRASS, 0, {}, {}}; }));
+}
+
+TEST_CASE("paint that lies about its part's size costs what its tiles do", "[scene][surface-masks]") {
+	// Every size here is one a file or a peer may send. The bounds in time are far
+	// over what the work takes and far under what a walk of the whole grid would.
+	using Clock = std::chrono::steady_clock;
+	const auto began = Clock::now();
+	const auto painted = [](Store &store, const Vector3 &claimed) {
+		const Entity block = Block(store, {4.0f, 1.0f, 4.0f});
+		REQUIRE(FillSurface(store, block, GRASS, 1.0f, UP).Surfaces == 1);
+		SurfaceMasks masks = *store.Get<SurfaceMasks>(block);
+		masks.PaintedSize = claimed;
+		ByteReader reader(BytesOf(masks));
+		REQUIRE(detail::ReadSurfaceMasks(reader, masks, detail::MaskForm::File));
+		store.Set(block, masks);
+		return block;
+	};
+
+	// Shown and measured. What was a cell of the part is now one as many times
+	// smaller as the part says it was larger, and each painted one is found.
+	Store vast("surface_masks.vast");
+	const Entity block = painted(vast, {1000.0f, 1.0f, 1000.0f});
+	const SurfaceMasks &held = *vast.Get<SurfaceMasks>(block);
+	size_t weights = 0;
+	for (const MaskTile &tile : held.Find(GRASS)->Tiles)
+		weights += static_cast<size_t>(std::ranges::count(tile.Weights, 255));
+	REQUIRE(weights >= 64);
+	const float side = held.CellSize * 4.0f / 1000.0f;
+	CHECK(
+		MeasureSurfaceMask(vast, block, GRASS).Area ==
+		Approx(static_cast<float>(weights) * side * side).epsilon(1e-3)
+	);
+	std::vector<MaskCell> cells;
+	const engine::core::AABB around{{-8.0f, -8.0f, -8.0f}, {8.0f, 8.0f, 8.0f}};
+	CollectMaskCells(vast, block, GRASS, around, 100000, cells);
+	CHECK(cells.size() == weights);
+	Store most("surface_masks.most");
+	const Entity widest = painted(most, {1e6f, 1e6f, 1e6f});
+	(void)MeasureSurfaceMask(most, widest, GRASS);
+	CollectMaskCells(most, widest, GRASS, around, 100000, cells);
+
+	// Laid anew from no size, from the largest, and onto sides of the least.
+	for (const Vector3 &claimed :
+		 {Vector3{0.0f, 1.0f, 4.0f},
+		  Vector3{0.0f, 0.0f, 0.0f},
+		  Vector3{1e6f, 1e6f, 1e6f},
+		  Vector3{4.0f, 1e6f, 4.0f}}) {
+		CAPTURE(claimed.X, claimed.Y, claimed.Z);
+		Store store("surface_masks.anew");
+		const Entity part = painted(store, claimed);
+		(void)SetMaskCellSize(store, part, 1.0f);
+		(void)Press(store, Brush(1.0f), {0.0f, 0.5f, 0.0f});
+		(void)FillSurface(store, part, GRASS, 1.0f, UP);
+		(void)MeasureSurfaceMask(store, part, GRASS);
+	}
+	// Paint in every slice there is, on a part now as flat as one can be.
+	Store deep("surface_masks.deep");
+	const Entity sheet = Block(deep, {4.0f, 0.0f, 4.0f});
+	SurfaceMasks layers;
+	layers.PaintedSize = {4.0f, 1e6f, 4.0f};
+	SurfaceMaskLayer &layer = layers.Layers.emplace_back();
+	layer.Mask = GRASS;
+	MaskTile full;
+	full.Weights.fill(200);
+	for (int64_t slice = -500000; slice < 500000; slice += 100) {
+		layer.Keys.push_back(*detail::TileKey(2, slice, 0, 0));
+		layer.Tiles.push_back(full);
+	}
+	deep.Set(sheet, layers);
+	(void)SetMaskCellSize(deep, sheet, 0.5f);
+
+	// Nowhere is near nothing.
+	Store store("surface_masks.nowhere");
+	const Entity part = Block(store, {4.0f, 1.0f, 4.0f});
+	(void)FillSurface(store, part, GRASS, 1.0f, UP);
+	for (const float none : {NAN, INFINITY, -INFINITY}) {
+		CHECK_FALSE(ClosestSurface(store, part, {none, 0.0f, 0.0f}));
+		CHECK(SampleSurfaceMask(store, part, GRASS, {none, 0.0f, 0.0f}) == 0.0f);
+	}
+	CHECK(SampleSurfaceMask(store, part, GRASS, {0.0f, 0.5f, 0.0f}) == 1.0f);
+	CHECK(Clock::now() - began < std::chrono::seconds(20));
+}
+
+TEST_CASE("a side of no thickness is painted, resized and measured", "[scene][surface-masks]") {
+	Store store("surface_masks.flat");
+	const Entity sheet = Block(store, {4.0f, 0.0f, 4.0f});
+	REQUIRE(FillSurface(store, sheet, GRASS, 1.0f, UP).Surfaces == 1);
+	CHECK(MeasureSurfaceMask(store, sheet, GRASS).Area == Approx(16.0f));
+	// As a file written before sides were held has it.
+	SurfaceMasks masks = *store.Get<SurfaceMasks>(sheet);
+	masks.PaintedSize.Y = 0.0f;
+	store.Set(sheet, masks);
+	CHECK(MeasureSurfaceMask(store, sheet, GRASS).Area == Approx(16.0f));
+	CHECK(SampleSurfaceMask(store, sheet, GRASS, {1.0f, 0.0f, 1.0f}, UP) == 1.0f);
+	REQUIRE(SetMaskCellSize(store, sheet, 0.5f));
+	CHECK(MeasureSurfaceMask(store, sheet, GRASS).Area == Approx(16.0f));
 }
 
 TEST_CASE("changes name the mask and the instance once each", "[scene][surface-masks]") {
