@@ -358,32 +358,55 @@ namespace engine::effects {
 		// small bursts would share the room of the first. `seconds` is what one pass of a
 		// looped effect takes, and zero for one that ends.
 		void Reserve(ecs::Store &store, const std::vector<Row> &rows, double seconds) {
-			std::vector<std::pair<Entity, double>> expected, next;
-			const auto of = [&](Entity emitter) {
-				const auto found = std::ranges::find(expected, emitter, &std::pair<Entity, double>::first);
-				return found == expected.end() ? 0.0 : found->second;
+			// Each emitter aimed at, in the order they first come, and for each row its
+			// target's place in that list and its source's.
+			std::vector<Entity> emitters;
+			std::unordered_map<uint64_t, uint32_t> places;
+			constexpr uint32_t NOWHERE = UINT32_MAX;
+			struct Link {
+				uint32_t Target = NOWHERE;
+				uint32_t Source = NOWHERE;
 			};
+			std::vector<Link> links(rows.size());
+			for (size_t at = 0; at < rows.size(); ++at) {
+				const Entity target = rows[at].Event.Target;
+				if (store.Get<ParticleEmitter>(target) == nullptr) continue;
+				const auto [found, made] =
+					places.try_emplace(target.Id, static_cast<uint32_t>(emitters.size()));
+				if (made) emitters.push_back(target);
+				links[at].Target = found->second;
+			}
+			for (size_t at = 0; at < rows.size(); ++at)
+				if (const auto found = places.find(rows[at].Event.Source.Id); found != places.end())
+					links[at].Source = found->second;
+
+			std::vector<double> expected(emitters.size()), next(emitters.size());
 			// Each pass reaches one link further down a chain of particles.
 			for (int link = 0; link < MAX_EFFECT_DEPTH; ++link) {
-				next.clear();
-				for (const Row &row : rows) {
-					const ParticleEmitter *emitter = store.Get<ParticleEmitter>(row.Event.Target);
-					if (emitter == nullptr) continue;
-					const bool timed = row.Event.Trigger == EffectTrigger::Time;
-					double count = std::max(row.Event.Count, 0);
-					if (timed && row.Event.Duration > 0.0f)
+				std::ranges::fill(next, 0.0);
+				for (size_t at = 0; at < rows.size(); ++at) {
+					if (links[at].Target == NOWHERE) continue;
+					const EffectEvent &event = rows[at].Event;
+					const bool timed = event.Trigger == EffectTrigger::Time;
+					double count = std::max(event.Count, 0);
+					if (timed && event.Duration > 0.0f) {
+						const ParticleEmitter *emitter = store.Get<ParticleEmitter>(event.Target);
 						count = 1.0 + static_cast<double>(emitter->Rate) *
-										  std::min(row.Event.Duration, emitter->Lifetime.Maximum);
-					count *=
-						timed ? static_cast<double>(std::max(row.Event.Repeat, 1)) : of(row.Event.Source);
-					auto found = std::ranges::find(next, row.Event.Target, &std::pair<Entity, double>::first);
-					if (found == next.end()) found = next.insert(found, {row.Event.Target, 0.0});
-					found->second = std::min(found->second + count, 1.0e6);
+										  std::min(event.Duration, emitter->Lifetime.Maximum);
+					}
+					if (timed)
+						count *= static_cast<double>(std::max(event.Repeat, 1));
+					else
+						count *= links[at].Source == NOWHERE ? 0.0 : expected[links[at].Source];
+					double &sum = next[links[at].Target];
+					sum = std::min(sum + count, 1.0e6);
 				}
 				if (next == expected) break;
 				std::swap(expected, next);
 			}
-			for (const auto &[emitter, count] : expected) {
+			for (size_t at = 0; at < emitters.size(); ++at) {
+				const Entity emitter = emitters[at];
+				const double count = expected[at];
 				// What an earlier pass left is still there. One that ends has room to be
 				// played again over itself once.
 				const double life =
