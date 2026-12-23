@@ -501,7 +501,10 @@ namespace engine::replication {
 					core::ByteReader reader(message);
 					Message read;
 					if (!ReadMessage(reader, read)) continue;
-					if (read.User.After == 0) {
+					// What it waits for may be here already. The server knows that then, and stamps
+					// nothing that follows, which would be heard ahead of this one.
+					if (read.User.After == 0 ||
+						(read.User.After <= Replica_.Settled() && Replica_.Stats().Held == 0)) {
 						DeliverUser(store, read.User.Bytes, nowSeconds);
 					} else if (!Replica_.Await(std::move(read.User))) {
 						Break("it sent more messages for a world to come than may be held", nowSeconds);
