@@ -43,7 +43,7 @@ namespace loadtest {
 		std::vector<uint16_t> Ports;
 
 		// How many doors each client goes through at least. All of them walk on
-		// until the last has been through this many.
+		// until the last has been through this many, or until it is `TimeToStop`.
 		uint32_t Crossings = 6;
 
 		double TickRate = 30.0;
@@ -156,13 +156,22 @@ namespace loadtest {
 		size_t BodiesSeen = 0;
 		//@}
 
-		// Whether every crossing asked for was made and the body walked clear of
-		// the last door.
+		// Whether it was told to stop and walked clear of the last door.
 		bool Finished = false;
 
-		// What it was doing, for one that did not finish.
+		// What ended it, for one that failed.
 		std::string State;
 	};
+
+	// Whether everybody has to stop, though somebody has not been through enough
+	// doors. What is left of the run is for coming to a stand and being counted, so
+	// one slow client answers for itself and not for everyone who walked on with it.
+	bool TimeToStop(double elapsedSeconds, double runSeconds);
+
+	// Why one client did not do what was asked, or nothing when it did.
+	//
+	// @param crossings How many doors were asked for.
+	std::string WhyUnfinished(const TravelReport &report, uint32_t crossings);
 
 	// One virtual client, wherever it is.
 	class Traveller {

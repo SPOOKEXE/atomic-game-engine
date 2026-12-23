@@ -50,6 +50,27 @@ TEST_CASE("a body may be as far from its door as it can have walked since", "[lo
 	CHECK(FurthestFromDoor(2.25, false) == 16.0f);
 }
 
+TEST_CASE("a slow client answers for itself and not for those who walked on with it", "[loadtest]") {
+	// Everybody has time to stop and be counted, in a short run a quarter of it.
+	CHECK_FALSE(loadtest::TimeToStop(139.0, 180.0));
+	CHECK(loadtest::TimeToStop(140.0, 180.0));
+	CHECK_FALSE(loadtest::TimeToStop(14.0, 20.0));
+	CHECK(loadtest::TimeToStop(15.0, 20.0));
+
+	loadtest::TravelReport report;
+	report.Finished = true;
+	report.Crossings.resize(3);
+	CHECK(loadtest::WhyUnfinished(report, 3).empty());
+	// It stopped with the rest, two doors into three.
+	report.Crossings.resize(2);
+	CHECK(loadtest::WhyUnfinished(report, 3) == "not through 3 doors in time");
+	report.Crossings.resize(9);
+	report.Finished = false;
+	CHECK(loadtest::WhyUnfinished(report, 3) == "still walking at the end");
+	report.State = "lost its connection to 'far'";
+	CHECK(loadtest::WhyUnfinished(report, 3) == report.State);
+}
+
 TEST_CASE("a body walks round what is in the way, lines up with a door and goes through", "[loadtest]") {
 	const Vector3 mouth{16.0f, 3.5f, 0.0f};
 	// A landmark in the middle, a door post on each side and somebody standing

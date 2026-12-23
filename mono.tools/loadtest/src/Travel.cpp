@@ -68,6 +68,10 @@ namespace loadtest {
 		constexpr double SETTLE_SECONDS = 2.0;
 		constexpr double SETTLE_SECONDS_SIMULATED = 15.0;
 
+		// What the end of a run keeps for that, and before it for a handover under
+		// way on a bad network and the walk clear of the door.
+		constexpr double STOP_SECONDS = 40.0;
+
 		core::Vector3 Level(core::Vector3 of) {
 			of.Y = 0.0f;
 			const float length = of.Magnitude();
@@ -77,6 +81,17 @@ namespace loadtest {
 
 	float FurthestFromDoor(double secondsSince, bool simulated) {
 		return NEAR_THE_DOOR + (simulated ? WALK_SPEED * static_cast<float>(secondsSince) : 0.0f);
+	}
+
+	bool TimeToStop(double elapsedSeconds, double runSeconds) {
+		return elapsedSeconds >= runSeconds - std::min(STOP_SECONDS, runSeconds / 4.0);
+	}
+
+	std::string WhyUnfinished(const TravelReport &report, uint32_t crossings) {
+		if (!report.State.empty()) return report.State;
+		if (report.Crossings.size() < crossings)
+			return "not through " + std::to_string(crossings) + " doors in time";
+		return report.Finished ? "" : "still walking at the end";
 	}
 
 	std::optional<size_t> NextDoor(
@@ -693,7 +708,8 @@ namespace loadtest {
 			// Everybody keeps going until everybody has been through enough doors.
 			// One that stopped early would stand in the way of the rest.
 			if (travellers.size() == options.Clients &&
-				std::ranges::all_of(travellers, [](const auto &one) { return one->Enough(); }))
+				(TimeToStop(now - started, options.Seconds) ||
+				 std::ranges::all_of(travellers, [](const auto &one) { return one->Enough(); })))
 				for (const auto &traveller : travellers)
 					traveller->Halt();
 
@@ -729,7 +745,8 @@ namespace loadtest {
 		std::map<std::string, uint32_t> refusals;
 		for (size_t index = 0; index < reports.size(); index++) {
 			const TravelReport &report = reports[index];
-			finished += report.Finished ? 1 : 0;
+			const std::string unfinished = WhyUnfinished(report, options.Crossings);
+			finished += unfinished.empty() ? 1 : 0;
 			ghosts += report.Ghosts;
 			crossings += report.Crossings.size();
 			for (const Crossing &crossing : report.Crossings) {
@@ -744,12 +761,12 @@ namespace loadtest {
 				faults++;
 				std::printf("FAULT client %zu: %s\n", index, fault.c_str());
 			}
-			if (!report.Finished)
+			if (!unfinished.empty())
 				std::printf(
 					"UNFINISHED client %zu after %zu crossing(s): %s\n",
 					index,
 					report.Crossings.size(),
-					report.State.empty() ? "out of time" : report.State.c_str()
+					unfinished.c_str()
 				);
 		}
 		for (const size_t index : miscounted)
