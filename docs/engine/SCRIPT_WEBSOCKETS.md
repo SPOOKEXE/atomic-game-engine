@@ -78,7 +78,7 @@ socket.Opened:Connect(function()
 	socket:Send(buffer.fromstring("raw bytes"))
 end)
 socket.MessageReceived:Connect(function(data, binary)
-	if binary then
+	if typeof(data) == "buffer" then
 		print(buffer.len(data), "bytes")
 	else
 		print(data)
@@ -101,7 +101,7 @@ socket.Opened.Connect(() => {
 	socket.Send(new Uint8Array([1, 2, 3]));
 });
 socket.MessageReceived.Connect((data, binary) => {
-	if (binary) {
+	if (data instanceof ArrayBuffer) {
 		print(data.byteLength, "bytes");
 	} else {
 		print(data);
