@@ -302,6 +302,57 @@ TEST_CASE("a message is never heard before the world it was sent after", "[repli
 	CHECK(plain.Total() > 0);
 }
 
+TEST_CASE("messages stay in order when the world has nothing new for a while", "[replication][lab]") {
+	// The server stamps none while the client has all there is. A stamped one that was lost on
+	// the way then arrives together with those, and is the first of them.
+	const net::WireMode wire = GENERATE(net::WireMode::Quic, net::WireMode::Datagram);
+	const std::string_view profile = GENERATE("mobile", "poor", "extreme");
+	size_t unstamped = 0;
+	size_t refused = 0;
+	for (const uint32_t seed : {1u, 2u, 3u, 5u, 8u, 13u}) {
+		INFO("wire " << static_cast<int>(wire) << ", " << profile << ", seed " << seed);
+		Room room(profile, seed, wire);
+		REQUIRE(room.Join());
+		const replication::ClientId peer = room.Peer();
+		const auto held = [&] { return room.Server->Authority().StatusOf(peer).HeldMessages; };
+		const ecs::Entity thing = room.Make(room.Root, 1.0f);
+		uint64_t made = 0;
+		uint64_t sent = 0;
+		// The datagram wire carries a few messages in a tick, so a full queue takes it a while.
+		for (int tick = 0; tick < 1800 || (room.Heard.size() < made && tick < 40'000); tick++) {
+			const bool news = tick < 1800 && tick % 40 == 0;
+			if (news) (void)room.Make(room.Root, 1.0f);
+			room.Step([&] {
+				// Several in the tick of a change, once more than may wait at once, and
+				// one in each tick in which the client has everything.
+				if (news) made += tick == 600 ? 2 * replication::MAXIMUM_STAMPED_MESSAGES : 5;
+				if (tick < 1800 && sent == made && held() == 0) made++;
+				while (sent < made) {
+					const size_t before = held();
+					if (!room.Server->SendAfterWorld(
+							peer, Said{sent, true, thing, room.Root, 1.0f, false}.Write(), room.Now
+						)) {
+						refused++;
+						break;
+					}
+					sent++;
+					unstamped += held() == before;
+				}
+			});
+		}
+		CHECK(sent == made);
+		CHECK(room.Heard.size() == made);
+		size_t late = 0;
+		for (size_t at = 1; at < room.Heard.size(); at++)
+			late += room.Heard[at].Number != room.Heard[at - 1].Number + 1;
+		CHECK(late == 0);
+		CHECK(room.Client->ReplicaStats().EverHeld > 0);
+		CHECK(room.Client->Live());
+	}
+	CHECK(unstamped > 0);
+	CHECK(refused > 0);
+}
+
 TEST_CASE("a message about something that left the client's view is heard", "[replication]") {
 	const uint32_t seed = GENERATE(1u, 4u, 9u);
 	INFO("seed " << seed);
