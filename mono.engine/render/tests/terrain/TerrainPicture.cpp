@@ -26,6 +26,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -206,7 +207,7 @@ TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is
 		tiles,
 		{.Colour = core::Name("terrain_picture.colour"), .Normal = core::Name("terrain_picture.normal")}
 	);
-	world.AddLayer("Floor", {.Material = tiles, .TileSize = 6.0f, .Index = 0});
+	world.AddLayer("Floor", {.Material = tiles, .TileSize = 12.0f, .Index = 0});
 	world.AddLayer("Wall", {.Colour = {0.02f, 0.02f, 0.8f}, .MinimumSlope = 60.0f, .Index = 2});
 	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 22.0f, 40.0f}, {0.0f, 2.0f, 0.0f});
 	const auto counts = [&](const char *name) {
@@ -272,15 +273,42 @@ TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is
 	INFO(bent << " pixels differ with bumps");
 	CHECK(bent > 20'000);
 
-	// So far off that a pixel holds many copies, it is the middle of its colours.
-	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 2200.0f, 4000.0f}, {0.0f, 2.0f, 0.0f});
-	world.Seen.Camera.FieldOfViewRadians = 0.02f;
+	// So far off that a copy is a few pixels wide, larger copies stand in for it: squares of the
+	// picture that hold some copies each still differ, where the small ones alone are one flat
+	// colour that repeats.
+	world.Recipe().Generator = core::Name("Flat");
+	world.Recipe().Enabled = true;
+	upload("terrain_picture.normal", [](int, int) { return std::array{128, 128, 255, 255}; });
+	world.Seen.Camera.FieldOfViewRadians = 0.4f;
 	world.Seen.Camera.FarPlane = 8000.0f;
 	world.Settings().Horizon = 8000.0f;
-	world.Settle();
-	const auto [red, green, blue] = counts("terrain-material-far.bmp");
-	CHECK(red < 300);
-	CHECK(green < 300);
+	const auto far = [&](float along, const char *name) {
+		world.Seen.CameraFrame = core::CFrame::LookAt({along, 1400.0f, 2400.0f}, {along, 0.0f, 1400.0f});
+		world.Settle();
+		return world.Take(name);
+	};
+	const std::vector<uint8_t> wide = far(779.99f, "terrain-material-far.bmp");
+	CHECK(Count(wide, [](int r, int g, int b) { return r + g > 60 && r + g > 2 * b; }) == 640 * 360);
+	std::vector<double> squares;
+	for (size_t y = 0; y + 24 <= 360; y += 24)
+		for (size_t x = 0; x + 24 <= 640; x += 24) {
+			double sum = 0.0;
+			for (size_t at = 0; at < 24 * 24; ++at)
+				sum += wide[((y + at / 24) * 640 + x + at % 24) * 4];
+			squares.push_back(sum / (24.0 * 24.0));
+		}
+	double middle = 0.0, spread = 0.0;
+	for (const double square : squares)
+		middle += square / double(squares.size());
+	for (const double square : squares)
+		spread += (square - middle) * (square - middle) / double(squares.size());
+	INFO("squares differ by " << std::sqrt(spread) << " about " << middle);
+	CHECK(std::sqrt(spread) > 10.0);
+	// 65 copies of 12 metres from the world's zero the place in a map starts again. The larger
+	// copies go on over it, so an eye that steps across sees the same ground.
+	const size_t jumped = differ(wide, far(780.01f, "terrain-material-far-over.bmp"));
+	INFO(jumped << " pixels differ over the place where the maps start again");
+	CHECK(jumped < 400);
 
 	// A world whose layers are colours again holds no maps.
 	world.Store.Each<const scene::TerrainLayer>([&](ecs::Entity entity, const scene::TerrainLayer &) {
@@ -395,4 +423,117 @@ TEST_CASE("a projected decal follows the curve of the ground", "[render][terrain
 	);
 	world.Settle();
 	disc("terrain-decal-dug.bmp");
+}
+
+TEST_CASE("ground sixty kilometres off is ground, not sky", "[render][terrain][gpu]") {
+	GroundWorld world(640, 360);
+	world.Recipe().Generator = core::Name("Flat");
+	world.Recipe().Enabled = true;
+	world.Settings().Horizon = 100'000.0f;
+	world.AddLayer("Ground", {.Colour = {0.6f, 0.3f, 0.1f}, .Index = 0});
+	world.Seen.Camera.NearPlane = 0.1f;
+	world.Seen.Camera.FarPlane = 100'000.0f;
+	world.Seen.Camera.FieldOfViewRadians = 0.02f;
+	// The middle of a picture that shows nothing but ground this far off, all looked at the same way.
+	const auto seen = [&](double away, const char *name) {
+		world.Seen.CameraFrame =
+			core::CFrame::LookAt({0.0f, float(away * 0.2), 0.0f}, {0.0f, 0.0f, float(-away)});
+		world.Settle();
+		const std::vector<uint8_t> picture = world.Take(name);
+		std::array<double, 3> sum{};
+		for (size_t at = 0; at < picture.size(); at += 4)
+			for (size_t channel = 0; channel < 3; ++channel)
+				sum[channel] += double(picture[at + channel]) / double(picture.size() / 4);
+		return sum;
+	};
+	const auto near = seen(3000.0, "terrain-far-3.bmp");
+	const auto far = seen(60'000.0, "terrain-far-60.bmp");
+	INFO("near " << near[0] << " " << near[1] << " " << near[2]);
+	INFO("far " << far[0] << " " << far[1] << " " << far[2]);
+	CHECK(near[0] > near[2] * 1.5);
+	for (size_t channel = 0; channel < 3; ++channel)
+		CHECK(std::abs(near[channel] - far[channel]) < 6.0);
+
+	// Half way into a fog it is half of each, and not the fog alone.
+	world.Seen.Lighting.FogStart = 20'000.0f;
+	world.Seen.Lighting.FogEnd = 100'000.0f;
+	world.Seen.Lighting.FogColor = {0.1f, 0.2f, 0.9f};
+	const auto fogged = seen(60'000.0, "terrain-far-fog.bmp");
+	INFO("fogged " << fogged[0] << " " << fogged[1] << " " << fogged[2]);
+	CHECK(fogged[2] > far[2] + 20.0);
+	CHECK(fogged[0] > far[0] * 0.4);
+	CHECK(fogged[0] < far[0] - 10.0);
+}
+
+TEST_CASE("a hill kilometres off casts its shadow on the ground", "[render][terrain][gpu]") {
+	GroundWorld world(640, 360);
+	world.Recipe().Generator = core::Name("Flat");
+	world.Recipe().Enabled = true;
+	world.Settings().Horizon = 8000.0f;
+	world.AddLayer("Ground", {.Colour = {0.6f, 0.6f, 0.6f}, .Index = 0});
+	world.Seen.Camera.FarPlane = 8000.0f;
+	world.Seen.Camera.FieldOfViewRadians = 0.25f;
+	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 1600.0f, 2600.0f}, {0.0f, 0.0f, 0.0f});
+	// The sun shines on every side of the tower this eye sees, so what is dark is shadow.
+	const auto dark = [&](const char *name) {
+		world.Settle();
+		return Count(world.Take(name), [](int r, int g, int b) { return r + g + b < 450; });
+	};
+	CHECK(dark("terrain-shadow-none.bmp") == 0);
+	REQUIRE(
+		scene::EditTerrain(
+			world.Store,
+			{.Shape = scene::TerrainBrushShape::Box, .Centre = {0.0, 60.0, 0.0}, .Extent = {110, 120, 110}}
+		)
+	);
+	const size_t shadow = dark("terrain-shadow-far.bmp");
+	INFO(shadow << " pixels in shadow");
+	CHECK(shadow > 2'000);
+	CHECK(shadow < 20'000);
+}
+
+// The stored depth of a slope six kilometres off is tens of metres coarse with a near plane of
+// 0.1 metres. The slope must not shade itself for that.
+TEST_CASE("sunlit slopes kilometres off have no specks of shadow", "[render][terrain][gpu]") {
+	GroundWorld world(640, 360);
+	world.Recipe().Generator = core::Name("terrain_picture.Rough");
+	world.Recipe().Enabled = true;
+	world.Recipe().VerticalExtent = 1200.0f;
+	world.Settings().Horizon = 8000.0f;
+	world.Settings().VoxelSize = 4.0f;
+	world.AddLayer("Ground", {.Colour = {0.6f, 0.6f, 0.6f}, .Index = 0});
+	world.Seen.Camera.FarPlane = 12'000.0f;
+	world.Seen.Camera.FieldOfViewRadians = 0.35f;
+	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 1500.0f, 0.0f}, {0.0f, 0.0f, -6000.0f});
+	// Low, so it grazes many slopes.
+	world.Seen.Lighting.Direction = core::Vector3{-0.7f, -0.4f, -0.3f}.Unit();
+	const auto picture = [&](float nearPlane, const char *name) {
+		world.Seen.Camera.NearPlane = nearPlane;
+		world.Settle();
+		return world.Take(name);
+	};
+	const auto light = [](const std::vector<uint8_t> &pixels, size_t at) {
+		return int(pixels[at]) + pixels[at + 1] + pixels[at + 2];
+	};
+	// With ten metres to the near plane the depth is fine enough all the way.
+	const std::vector<uint8_t> fine = picture(10.0f, "terrain-specks-fine.bmp");
+	for (const float nearPlane : {0.5f, 0.1f}) {
+		const std::vector<uint8_t> coarse =
+			picture(nearPlane, nearPlane < 0.3f ? "terrain-specks-01.bmp" : "terrain-specks-05.bmp");
+		size_t ground = 0, specks = 0, lost = 0;
+		for (size_t at = 0; at < fine.size(); at += 4) {
+			// The sky is black.
+			ground += light(fine, at) > 30;
+			specks += light(coarse, at) < light(fine, at) - 90;
+			lost += light(coarse, at) > light(fine, at) + 90;
+		}
+		std::ostringstream said;
+		said << "near plane " << nearPlane << ": " << ground << " of ground, " << specks << " specks, "
+			 << lost << " lost";
+		INFO(said.str());
+		if (std::getenv("TERRAIN_PICTURES") != nullptr) WARN(said.str());
+		CHECK(ground > 50'000);
+		CHECK(specks < ground / 3'000);
+		CHECK(lost < ground / 500);
+	}
 }

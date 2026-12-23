@@ -693,7 +693,7 @@ TEST_CASE("the panel bakes proxies, previews them, and undo is exact", "[studio]
 	universe.Enter(world, [&](Store &store) {
 		Set(store, houses[2], "Position", Vector3{40.0f, 9.0f, 8.0f});
 	});
-	CHECK(says("1 cell(s) do not look like their proxy"));
+	CHECK(says("1 cell(s) have a proxy that is out of date"));
 	CHECK(bake().Baked.size() == 2);
 	CHECK_FALSE(says("proxy"));
 

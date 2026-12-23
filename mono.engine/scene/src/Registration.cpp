@@ -2890,6 +2890,10 @@ namespace engine::scene {
 		 "Resource: the regions of the world as one sorted volume, made again when one changes. Never saved "
 		 "or sent.",
 		 true},
+		{"scene.TerrainHeights",
+		 "Resource: the heights of the squares of ground last made solid, kept so that an edit builds them "
+		 "again quickly. Never saved or sent.",
+		 true},
 		{"scene.FoliageBuilt",
 		 "On a `FoliageField` with a generator: the batches this machine built from its settings, and the "
 		 "signature of the settings they came from. Never saved or sent.",

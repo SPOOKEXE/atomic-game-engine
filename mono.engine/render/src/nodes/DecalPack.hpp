@@ -112,12 +112,31 @@ namespace engine::render {
 		uint32_t Height = 0;
 	};
 
+	// The most decals one view draws, the nearest of those it sees. It bounds the parts
+	// that own one as well: see `DecalReceiverPlan`.
+	inline constexpr size_t MAXIMUM_VISIBLE_DECALS = 4096;
+
+	// What a view that sees too many decals drew last. It draws one of those until
+	// another is nearer by a margin, so two as far away as each other do not take turns
+	// while the camera moves.
+	struct DecalChoice {
+		// `DecalInstance::Id`, ascending. Empty while the view draws all it sees.
+		std::vector<uint64_t> Drawn;
+	};
+
 	// Picks the decals a view sees, in drawing order. Leaves out one that is outside
-	// the view, past its fade distance, or smaller than about a pixel.
+	// the view, past its fade distance, or smaller than about a pixel, and the furthest
+	// ones past `MAXIMUM_VISIBLE_DECALS`.
 	//
+	// @param choice What this view drew last, brought up to date. Null for one that is
+	//               not known again next frame.
 	// @return The pixels they lie in.
-	DecalArea
-	SelectDecals(const effects::DecalFrame &frame, const DecalView &view, std::vector<VisibleDecal> &visible);
+	DecalArea SelectDecals(
+		const effects::DecalFrame &frame,
+		const DecalView &view,
+		std::vector<VisibleDecal> &visible,
+		DecalChoice *choice = nullptr
+	);
 
 	// The straight line through each pixel: a surface point relative to the eye is
 	// `Origin(pixel) + depth * Direction(pixel)`, where each is
@@ -205,14 +224,37 @@ namespace engine::render {
 			uint32_t Class = 0;
 		};
 
+		// A bit per class.
+		using ClassBits = std::array<uint64_t, 2>;
+		static_assert(MAXIMUM < 128);
+		// A node of the tree over the owners, holding what is said of those of them
+		// that have a class.
+		struct Branch {
+			// Around every one's decals and place, and what all of them share.
+			//@{
+			core::AABB Painted, Bounds;
+			core::AABB AllPainted, AllBounds;
+			//@}
+			ClassBits Held{};
+		};
+
 		uint32_t ClassFor(uint64_t tags, bool character);
 		void PlaceOwners();
+		// Gives each seen owner a leaf, near ones near each other.
+		void SeatOwners();
+		// Those of `wanted` that an owner within reach of this one already has.
+		ClassBits TakenAround(const Owner &owner, const ClassBits &wanted) const;
+		void Hold(uint32_t owner);
 
 		std::vector<Class> Classes{1};
 		std::vector<uint8_t> MarkOf;
 		std::vector<Owner> Owners;
-		// `PlaceOwners`' order by X, and the ones its sweep has not passed.
-		std::vector<uint32_t> Sweep, Near;
+		// The seen owners by where they start on X, the order they get classes in.
+		std::vector<uint32_t> Sweep;
+		// A heap: the children of `n` are `2n` and `2n + 1`, and the leaves come last.
+		std::vector<Branch> Tree;
+		std::vector<uint32_t> LeafOf, Seats;
+		std::vector<core::Vector3> Middles;
 		std::unordered_map<uint64_t, uint32_t> OwnerOf;
 		// Per entry of `order`, its owner plus one.
 		std::vector<uint32_t> OwnerAt;

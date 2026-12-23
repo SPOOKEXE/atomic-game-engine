@@ -1730,7 +1730,7 @@ namespace engine::render {
 		};
 		Prepared.Lighting = Recording.LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);
 
-		Prepared.Uniforms.InverseViewProjection = glm::inverse(Prepared.Matrices.ViewProjection);
+		Prepared.Uniforms.InverseViewProjection = ClipToWorld(Prepared.Matrices.ViewProjection);
 		Prepared.Uniforms.LightViewProjection = Prepared.LightViewProjection;
 		Prepared.Uniforms.Planes = glm::vec4{
 			Prepared.DrawCamera.NearPlane,
@@ -1759,8 +1759,9 @@ namespace engine::render {
 			WorkingFromDisplay(State->FogColour.b),
 			1.0f,
 		};
+		const glm::vec2 middle = LensMiddle(Prepared.Matrices.ViewProjection);
 		Prepared.Uniforms.Fog =
-			glm::vec4{State->FogStart + viewer.Back, State->FogEnd + viewer.Back, 0.0f, 0.0f};
+			glm::vec4{State->FogStart + viewer.Back, State->FogEnd + viewer.Back, middle.x, middle.y};
 		const bool plantsCast = State->Foliage != nullptr && (State->Foliage->Draws(FoliageEye::SunNear) ||
 															  State->Foliage->Draws(FoliageEye::SunFar));
 		// The maps have the plants around the eye, or around what a camera with parallel
@@ -1839,7 +1840,7 @@ namespace engine::render {
 		Prepared.LensPassData = {};
 		// Lenses bend the finished scene, after any upscale.
 		Prepared.LensPassData.ViewProjection = Prepared.OutputMatrices.ViewProjection;
-		Prepared.LensPassData.InverseViewProjection = glm::inverse(Prepared.OutputMatrices.ViewProjection);
+		Prepared.LensPassData.InverseViewProjection = ClipToWorld(Prepared.OutputMatrices.ViewProjection);
 		Prepared.LensPassData.Target = Prepared.Uniforms.Target;
 		Prepared.LensPassData.Eye = Prepared.CameraEye;
 		Prepared.LensPassData.CameraDepth = Prepared.Uniforms.CameraDepth;

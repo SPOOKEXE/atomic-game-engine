@@ -32,6 +32,7 @@ layout(set = 2, binding = 11) uniform sampler2D rayReflectionImage;
 layout(set = 3, binding = 0) uniform Pass {
 	mat4 InverseViewProjection;
 	mat4 LightViewProjection;
+	// w: the `quantum` of `DepthSlack`.
 	vec4 Planes;
 	vec4 Target;
 	vec4 Direction;
@@ -75,7 +76,7 @@ vec3 FresnelSchlick(float cosine, vec3 base) {
 }
 
 vec3 WorldAt(vec2 uv, float distance) {
-	return WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, uv, distance);
+	return WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, pass.Fog.zw, uv, distance);
 }
 
 #include "directional-shadow.glsl"
@@ -146,7 +147,7 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	vec3 viewDirection = normalize(pass.Eye.xyz - world);
 	vec3 halfway = normalize(viewDirection + toLight);
 	float lambert = max(dot(normal, toLight), 0.0);
-	vec3 baseReflectance = mix(vec3(0.04), albedo.rgb, metalness) * clamp(material.a, 0.0, 1.0);
+	vec3 baseReflectance = mix(vec3(0.04), albedo.rgb, metalness) * SurfaceSpecular(packed.a, material.a);
 	vec3 fresnel = FresnelSchlick(max(dot(halfway, viewDirection), 0.0), baseReflectance);
 	float distribution = DistributionGGX(normal, halfway, roughness);
 	float geometry = GeometrySchlickGGX(max(dot(normal, viewDirection), 0.0), roughness) *
@@ -160,8 +161,13 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	// Light through a leaf comes from its far side, so the shadow is asked there.
 	float through = SurfaceTransmission(packed.a, material.g, normal, viewDirection, toLight);
 	unshadowedDirect += albedo.rgb * through * pass.Direct.rgb;
-	float shadowVisibility =
-		ShadowFactor(world, through > 0.0 && dot(normal, toLight) < 0.0 ? -normal : normal, toLight);
+	// Kilometres off the place may lie metres under the surface it is on, which would shade
+	// itself. So the shadow is asked as much nearer to the sun as that can be.
+	float buried = DepthSlack(pass.InverseViewProjection, pass.Planes.w, inUv, depth) *
+		max(abs(dot(normal, viewDirection)), 0.1) / max(abs(dot(normal, toLight)), 0.1);
+	float shadowVisibility = ShadowFactor(
+		world + toLight * buried, through > 0.0 && dot(normal, toLight) < 0.0 ? -normal : normal, toLight
+	);
 #ifdef RAY_LIGHTING
 	ivec2 rayTexel = ivec2(gl_FragCoord.xy);
 	vec4 seen = texelFetch(rayVisibilityImage, rayTexel, 0);
@@ -179,6 +185,8 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	ambient = albedo.rgb * (1.0 - metalness) * mix(open, bounced.rgb, bounced.a) +
 		mix(specularAmbient, response * reflected.rgb, reflected.a);
 #endif
+	// A map that is fine enough shows the same leaves again, so the darker one counts.
+	shadowVisibility = min(shadowVisibility, SurfaceSunlit(packed.a, material.a));
 	vec3 transmittedDirect = unshadowedDirect * WeatherShadowFactor(world);
 	vec3 direct = transmittedDirect * shadowVisibility;
 	vec3 lit = ambient + direct + LocalLight(world, normal, diffuse) + emissive;

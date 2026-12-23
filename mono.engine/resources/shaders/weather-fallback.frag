@@ -5,6 +5,8 @@
 
 // Four cosmetic volume samples preserve a visible sky and cloud layer when
 // compute products are unavailable. This approximation never produces physics.
+#include "projection.glsl"
+
 layout(location = 0) in vec2 inUv;
 layout(location = 0) out vec4 outColour;
 layout(set = 2, binding = 0) uniform sampler2D colourImage;
@@ -138,7 +140,7 @@ void main() {
 	}
 	vec3 direction = normalize((pass.ClipToEye * vec4(clip, 1, 1)).xyz);
 	if (dot(direction, nearDelta) < 0) direction = -direction;
-	bool background = linear ? depth >= pass.Planes.y * .999 : depth >= .999999;
+	bool background = linear ? depth >= pass.Planes.y * .999 : NothingDrawn(depth);
 	float maximum = pass.Planes.y / max(dot(pass.CameraDepth.xyz, direction), 1e-6);
 	if (!background) {
 		if (linear) maximum = max(0, depth) / max(dot(pass.CameraDepth.xyz, direction), 1e-6);

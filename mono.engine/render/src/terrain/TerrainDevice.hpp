@@ -57,6 +57,7 @@ namespace engine::render {
 	struct TerrainColoursUniforms {
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Rows{};
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Places{};
+		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Wraps{};
 		glm::vec4 Kind{0.0f};
 	};
 	struct TerrainDrawUniforms {

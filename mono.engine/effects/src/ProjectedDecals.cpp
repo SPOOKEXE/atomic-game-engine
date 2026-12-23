@@ -176,6 +176,7 @@ namespace engine::effects {
 		stamp.Template = decal;
 		stamp.Anchor = anchor;
 		const uint64_t made = pool.Made++;
+		stamp.Serial = made;
 		CFrame turned = place;
 		if (row->RandomSpin) {
 			const float angle = StampRandom(made, 0) * 2.0f * std::numbers::pi_v<float>;
@@ -266,6 +267,7 @@ namespace engine::effects {
 					if (ground == ecs::NULL_ENTITY) return;
 					instance.Owner = ground.Id;
 				}
+				instance.Id = entity.Id;
 				output.push_back(instance);
 			}
 		);
@@ -279,6 +281,8 @@ namespace engine::effects {
 				instance.Opacity *= StampOpacity(stamp, *decal);
 				if (!Paints(*decal, instance)) continue;
 				instance.Frame = stamp.Frame;
+				// Counted down from the end, where no entity is.
+				instance.Id = ~stamp.Serial;
 				if (StaysInWorld(store, stamp.Anchor)) {
 					if (stamp.Anchor == ecs::NULL_ENTITY && decal->Receivers == DecalReceivers::ParentOnly)
 						continue;

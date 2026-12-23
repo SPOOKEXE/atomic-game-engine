@@ -258,6 +258,7 @@ namespace engine::render {
 		// Dot with a homogeneous world point gives its axial camera depth.
 		glm::vec4 CameraDepth{};
 		glm::vec4 FogColour{};
+		// xy: where the fog starts and ends. zw: `LensMiddle`.
 		glm::vec4 Fog{};
 		glm::vec4 Shadow{};
 
@@ -284,6 +285,18 @@ namespace engine::render {
 	// a world point minus the eye loses a ray's direction to rounding, more so
 	// the farther the eye is from the origin, and the sky shakes as it moves.
 	glm::mat4 ClipToEye(const glm::mat4 &viewProjection, const glm::vec3 &eye);
+
+	// The inverse of a view's matrix as shaders get it, worked out in doubles. An eye a kilometre
+	// from the origin leaves a float inverse a few digits of the ray.
+	glm::mat4 ClipToWorld(const glm::mat4 &viewProjection);
+
+	// `LensMiddle` of `projection.glsl`: where in clip coordinates straight ahead is seen. The
+	// matrix holds it exactly, while the inverse loses it beside the eye's place.
+	glm::vec2 LensMiddle(const glm::mat4 &viewProjection);
+
+	// One over the distance straight ahead at which a depth of one lies, as the matrix has it: the
+	// `beyond` of `CameraDepthAt`. Zero for parallel rays, which do not use it.
+	float FarthestDepth(const glm::mat4 &viewProjection);
 
 	// The sky and weather fallback pass block: `ClipToEye`, `ClipToScene`, the
 	// PbrUniforms members from Planes through Shadow, then the resolved StarsEffect.

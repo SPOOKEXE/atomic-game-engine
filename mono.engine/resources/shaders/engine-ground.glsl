@@ -7,6 +7,9 @@
 // and define `GroundRowOf` anywhere in the program. With GROUND_TOP_ONLY defined, only the top is
 // read, for tiles that look straight down.
 //
+// With GROUND_WIDE defined, a map far off is read in larger copies, so its repeats do not show. The
+// program then also defines `GroundWrapsOf`.
+//
 // Places are metres from an anchor the caller picks: the eye, a tile's corner, a ray's start. It
 // reads no derivatives, camera or light of its own, so any stage can call it.
 
@@ -19,6 +22,17 @@
 // Cells of the noise that chooses them over that length. More hide stripes better from afar, fewer
 // keep stones and cracks in one piece close by.
 #define GROUND_CELLS 39
+// Far off a map is read again in copies this much larger, so none is ever so small on the screen that
+// its repeats show. A copy gives way while it shrinks from GROUND_PIXELS pixels to that over GROUND_WIDER.
+#define GROUND_WIDER 8.0
+#define GROUND_PIXELS 96.0
+// Larger sizes there are.
+#define GROUND_SIZES 5.0
+// What a larger copy keeps of its contrast, and how many pixels wide it is blurred on level
+// ground. All of it, and sharp, would show leaves as long as houses. A slope stays sharp: rock looks
+// alike at any size.
+#define GROUND_WIDE_CONTRAST 0.6
+#define GROUND_WIDE_BLUR 4.0
 
 // The cosine and sine of what each kind of patch is turned by, times GROUND_WRAP.
 const vec2 GROUND_TURNS[9] = vec2[](
@@ -37,6 +51,11 @@ struct GroundRow {
 };
 
 GroundRow GroundRowOf(uint id);
+#ifdef GROUND_WIDE
+// How many times GROUND_WRAP was taken off the row's Offset, as whole numbers modulo GROUND_WIDER to
+// the power of GROUND_SIZES. The larger copies go on where the small ones start again.
+vec3 GroundWrapsOf(uint id);
+#endif
 
 struct GroundSample {
 	vec3 Albedo;
@@ -104,6 +123,46 @@ void GroundRead(
 	relief = mix(relief, nextRelief, over);
 }
 
+#ifdef GROUND_WIDE
+// The copies `size` steps larger than the maps' own. `place` is in repeats of the maps' own size.
+void GroundReadWide(
+	float slice, bool turns, vec2 place, vec2 wraps, vec2 placeX, vec2 placeY, float size,
+	float blur, out vec4 colour, out vec4 relief
+) {
+	float scale = pow(GROUND_WIDER, -size);
+	place = place * scale + mod(wraps * float(GROUND_WRAP) * scale, float(GROUND_WRAP));
+	bool own = size < 0.5;
+	scale *= own ? 1.0 : blur;
+	GroundRead(slice, turns, place, placeX * scale, placeY * scale, colour, relief);
+	if (own) return;
+	colour = mix(textureLod(GROUND_COLOURS, vec3(0.5, 0.5, slice), 100.0), colour, GROUND_WIDE_CONTRAST);
+	relief = mix(textureLod(GROUND_RELIEFS, vec3(0.5, 0.5, slice), 100.0) * vec4(0.0, 0.0, 1.0, 1.0), relief, GROUND_WIDE_CONTRAST);
+}
+
+// One material on one side, at the size that suits how far off it is.
+void GroundSide(
+	float slice, bool turns, vec2 place, vec2 wraps, vec2 placeX, vec2 placeY, float blur, out vec4 colour,
+	out vec4 relief
+) {
+	float across = sqrt(max(dot(placeX, placeX), dot(placeY, placeY)));
+	float size = clamp(log2(max(across * GROUND_PIXELS, 1e-6)) / log2(GROUND_WIDER), 0.0, GROUND_SIZES);
+	float low = min(floor(size), GROUND_SIZES - 1.0), over = smoothstep(0.0, 1.0, size - low);
+	if (over < 1.0) GroundReadWide(slice, turns, place, wraps, placeX, placeY, low, blur, colour, relief);
+	if (over <= 0.0) return;
+	vec4 widerColour, widerRelief;
+	GroundReadWide(slice, turns, place, wraps, placeX, placeY, low + 1.0, blur, widerColour, widerRelief);
+	colour = over < 1.0 ? mix(colour, widerColour, over) : widerColour;
+	relief = over < 1.0 ? mix(relief, widerRelief, over) : widerRelief;
+}
+#else
+void GroundSide(
+	float slice, bool turns, vec2 place, vec2 wraps, vec2 placeX, vec2 placeY, float blur, out vec4 colour,
+	out vec4 relief
+) {
+	GroundRead(slice, turns, place, placeX, placeY, colour, relief);
+}
+#endif
+
 // `at` is metres from the anchor, `atX` and `atY` are its steps from pixel to pixel. `ids` are slices
 // and `weights` how much of each lies here; they need not add up to one, but one must be above zero.
 GroundSample GroundMaterial(vec3 at, vec3 atX, vec3 atY, vec3 normal, uvec4 ids, vec4 weights) {
@@ -117,6 +176,7 @@ GroundSample GroundMaterial(vec3 at, vec3 atX, vec3 atY, vec3 normal, uvec4 ids,
 	sides /= sides.x + sides.y + sides.z;
 #endif
 	weights /= weights.x + weights.y + weights.z + weights.w;
+	float blur = mix(1.0, GROUND_WIDE_BLUR, smoothstep(0.75, 0.92, normal.y));
 
 	vec3 colours[4];
 	vec3 leans[4];
@@ -125,25 +185,30 @@ GroundSample GroundMaterial(vec3 at, vec3 atX, vec3 atY, vec3 normal, uvec4 ids,
 	for (int index = 0; index < 4; ++index) {
 		if (weights[index] <= 0.02) continue;
 		GroundRow row = GroundRowOf(ids[index]);
+#ifdef GROUND_WIDE
+		vec3 wraps = GroundWrapsOf(ids[index]);
+#else
+		vec3 wraps = vec3(0.0);
+#endif
 		float scale = 1.0 / row.Repeat, slice = float(ids[index]);
 		vec3 place = at * scale + row.Offset, placeX = atX * scale, placeY = atY * scale;
 		vec4 colour = vec4(0.0), relief = vec4(0.0), sideColour, sideRelief;
 		vec3 lean = vec3(0.0);
 		if (sides.y > 0.0) {
-			GroundRead(slice, true, place.xz, placeX.xz, placeY.xz, sideColour, sideRelief);
+			GroundSide(slice, true, place.xz, wraps.xz, placeX.xz, placeY.xz, blur, sideColour, sideRelief);
 			colour += sideColour * sides.y;
 			relief += sideRelief * sides.y;
 			lean.xz += sideRelief.xy * sides.y;
 		}
 #ifndef GROUND_TOP_ONLY
 		if (sides.x > 0.0) {
-			GroundRead(slice, false, place.zy, placeX.zy, placeY.zy, sideColour, sideRelief);
+			GroundSide(slice, false, place.zy, wraps.zy, placeX.zy, placeY.zy, blur, sideColour, sideRelief);
 			colour += sideColour * sides.x;
 			relief += sideRelief * sides.x;
 			lean.zy += sideRelief.xy * sides.x;
 		}
 		if (sides.z > 0.0) {
-			GroundRead(slice, false, place.xy, placeX.xy, placeY.xy, sideColour, sideRelief);
+			GroundSide(slice, false, place.xy, wraps.xy, placeX.xy, placeY.xy, blur, sideColour, sideRelief);
 			colour += sideColour * sides.z;
 			relief += sideRelief * sides.z;
 			lean.xy += sideRelief.xy * sides.z;

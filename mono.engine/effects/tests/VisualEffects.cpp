@@ -32,6 +32,8 @@
 #include <cstddef>
 #include <cstring>
 #include <limits>
+#include <map>
+#include <random>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -578,6 +580,101 @@ TEST_CASE("repeats closer together than time can tell still end", "[effects][eve
 	greedy.Repeat = std::numeric_limits<int32_t>::max();
 	greedy.Interval = 0.0f;
 	CHECK(effects::testing::ThroughBytes("effects.EffectEvent", greedy).Repeat == 10000);
+}
+
+TEST_CASE(
+	"an effect with too many events is refused by name, and plays once it has fewer",
+	"[effects][events][hostile]"
+) {
+	World world;
+	const Entity emitter = world.Emitter(1.0f);
+	for (size_t at = 0; at < effects::MAX_EFFECT_EVENTS; ++at)
+		world.Event(emitter, 0.0f).Count = at < 3 ? 1 : 0;
+	// One that is off, and one aimed at nothing, are not in the way.
+	world.Event(emitter, 0.0f).Enabled = false;
+	(void)world.Event(ecs::NULL_ENTITY, 0.0f);
+	const auto refused = [&] {
+		return world.Rows.Resource<EffectRuns>()->Overfull.contains(world.Effect.Id);
+	};
+	REQUIRE(effects::PlayEffect(world.Rows, world.Effect));
+	world.Tick();
+	CHECK_FALSE(refused());
+	CHECK(world.LiveOf(emitter) == 3);
+
+	// Looped and with a length of its own, it still ends at once.
+	auto &authored = *world.Rows.GetMutable<VisualEffect>(world.Effect);
+	authored.Looped = true;
+	authored.Duration = 2.0f;
+	const Entity last = world.Make("EffectEvent", world.Effect);
+	world.Rows.GetMutable<EffectEvent>(last)->Target = emitter;
+	world.Tick(90);
+	REQUIRE(effects::PlayEffect(world.Rows, world.Effect));
+	world.Tick(2);
+	CHECK(refused());
+	CHECK_FALSE(effects::EffectPlaying(world.Rows, world.Effect));
+	CHECK(world.LiveOf(emitter) == 0);
+
+	REQUIRE(world.Rows.SetParent(last, world.Part));
+	REQUIRE(effects::PlayEffect(world.Rows, world.Effect));
+	world.Tick(2);
+	CHECK_FALSE(refused());
+	CHECK(effects::EffectPlaying(world.Rows, world.Effect));
+	CHECK(world.LiveOf(emitter) == 3);
+}
+
+TEST_CASE("room is kept for what a web of events may ask of each emitter", "[effects][events]") {
+	std::mt19937 random(13);
+	const auto below = [&](uint32_t limit) { return static_cast<int>(random() % limit); };
+	size_t kept = 0;
+	for (int web = 0; web < 40; ++web) {
+		World world;
+		std::vector<Entity> emitters;
+		for (int at = 0; at < 1 + below(12); ++at) {
+			emitters.push_back(world.Emitter(0.25f * static_cast<float>(1 + below(8))));
+			world.Rows.GetMutable<ParticleEmitter>(emitters.back())->Rate = static_cast<float>(below(50));
+		}
+		std::vector<EffectEvent> events;
+		for (int at = 0; at < below(60); ++at) {
+			EffectEvent &event =
+				world.Event(emitters[below(uint32_t(emitters.size()))], 5.0f + float(below(3)));
+			event.Count = below(4);
+			event.Repeat = 1 + below(3);
+			event.Duration = below(3) == 0 ? 0.5f : 0.0f;
+			if (below(3) != 0) {
+				event.Trigger = below(2) == 0 ? EffectTrigger::ParticleBorn : EffectTrigger::ParticleDied;
+				event.Source = emitters[below(uint32_t(emitters.size()))];
+			}
+			events.push_back(event);
+		}
+		// What each may have in the air: its timed bursts, and those each particle of
+		// a source starts, link by link.
+		std::map<uint64_t, double> expected;
+		for (int link = 0; link < effects::MAX_EFFECT_DEPTH; ++link) {
+			std::map<uint64_t, double> next;
+			for (const EffectEvent &event : events) {
+				const auto &emitter = *world.Rows.Get<ParticleEmitter>(event.Target);
+				const bool timed = event.Trigger == EffectTrigger::Time;
+				double count = event.Count;
+				if (timed && event.Duration > 0.0f)
+					count = 1.0 + static_cast<double>(emitter.Rate) *
+									  std::min(event.Duration, emitter.Lifetime.Maximum);
+				double &sum = next[event.Target.Id];
+				sum = std::min(sum + count * (timed ? event.Repeat : expected[event.Source.Id]), 1.0e6);
+			}
+			expected = next;
+		}
+		REQUIRE(effects::PlayEffect(world.Rows, world.Effect));
+		world.Tick();
+		const auto &reserved = world.Rows.Resource<ParticleSystem>()->Reserved;
+		for (const Entity emitter : emitters) {
+			// One play over the last one's particles.
+			const auto want = static_cast<uint32_t>(std::min(expected[emitter.Id] * 2.0, 1.0e6));
+			const auto found = reserved.find(emitter.Id);
+			CHECK((found == reserved.end() ? 0u : found->second) == want);
+			kept += want != 0;
+		}
+	}
+	CHECK(kept > 50);
 }
 
 TEST_CASE("the length of effects that start each other is worked out once", "[effects][events][hostile]") {

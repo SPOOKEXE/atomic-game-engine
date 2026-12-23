@@ -865,6 +865,7 @@ namespace engine::scene {
 					rows[index] = {};
 			}
 		);
+		detail::RegisterTerrainHeights();
 	}
 
 	void RegisterTerrainClasses(ecs::ClassId instance, ecs::ClassId terrain) {

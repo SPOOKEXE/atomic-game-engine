@@ -9,9 +9,9 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 533
+components = 534
 classes = 263
-properties = 5524
+properties = 5527
 enums = 147
 functions = 332
 
@@ -251,7 +251,7 @@ described = false
 ["components"."effects.EffectRuns"]
 name = "effects.EffectRuns"
 kind = "Data"
-size = 168
+size = 224
 alignment = 8
 trivial = false
 serialisable = true
@@ -2915,7 +2915,7 @@ described = false
 ["components"."scene.FoliageSpecies"]
 name = "scene.FoliageSpecies"
 kind = "Data"
-size = 88
+size = 92
 alignment = 4
 trivial = true
 serialisable = true
@@ -5040,6 +5040,18 @@ described = false
 name = "scene.TerrainGathered"
 kind = "Data"
 size = 64
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.TerrainHeights"]
+name = "scene.TerrainHeights"
+kind = "Data"
+size = 16
 alignment = 8
 trivial = false
 serialisable = true
@@ -17924,7 +17936,7 @@ name = "FoliageSpecies"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.FoliageSpecies"]
-property_count = 27
+property_count = 28
 
 ["classes"."FoliageSpecies"."properties"."Parent"]
 name = "Parent"
@@ -18144,6 +18156,18 @@ writes = ["scene.FoliageSpecies"]
 
 ["classes"."FoliageSpecies"."properties"."Roughness"]
 name = "Roughness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."FoliageSpecies"."properties"."CrownShade"]
+name = "CrownShade"
 type = "Float"
 value_size = 4
 kind = "Field"
@@ -65208,7 +65232,7 @@ name = "VegetationKind"
 creatable = false
 inherits = "FoliageSpecies"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.FoliageSpecies", "vegetation.VegetationRow"]
-property_count = 27
+property_count = 28
 
 ["classes"."VegetationKind"."properties"."Parent"]
 name = "Parent"
@@ -65438,6 +65462,18 @@ nullable = false
 reads = ["scene.FoliageSpecies"]
 writes = ["scene.FoliageSpecies"]
 
+["classes"."VegetationKind"."properties"."CrownShade"]
+name = "CrownShade"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
 ["classes"."VegetationKind"."properties"."CastShadow"]
 name = "CastShadow"
 type = "Bool"
@@ -65539,7 +65575,7 @@ name = "VegetationLayer"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "vegetation.VegetationLayer", "vegetation.VegetationClearings"]
-property_count = 31
+property_count = 32
 
 ["classes"."VegetationLayer"."properties"."Parent"]
 name = "Parent"
@@ -65687,6 +65723,18 @@ writes = ["vegetation.VegetationLayer"]
 
 ["classes"."VegetationLayer"."properties"."DetailScale"]
 name = "DetailScale"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."CrownShade"]
+name = "CrownShade"
 type = "Float"
 value_size = 4
 kind = "Field"

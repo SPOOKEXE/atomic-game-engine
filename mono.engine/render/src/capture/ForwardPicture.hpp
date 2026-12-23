@@ -29,6 +29,9 @@ namespace engine::render {
 		// Its place among the looks `PrepareTerrainPictures` was given, or none for the
 		// view itself.
 		std::optional<size_t> GroundLook{};
+		// Marks all of a row that is part of the way through appearing, and not only
+		// the pixels it shows. An outline drawn round the mask wants that.
+		bool Whole = false;
 	};
 
 	// One picture the forward shaders draw besides the view itself: a mirror's, or a

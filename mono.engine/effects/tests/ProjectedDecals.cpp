@@ -30,6 +30,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.effects.decals")
@@ -433,6 +434,23 @@ TEST_CASE("decals draw by sort order, then by image, then oldest first", "[effec
 	for (const DecalInstance &instance : world.Drawn())
 		order.push_back(instance.Frame.Position.X);
 	CHECK(order == std::vector<float>{3.0f, 2.0f, 4.0f, 5.0f, 1.0f});
+
+	// Each has an identity of its own, the same next frame and after another has gone.
+	const auto identities = [&] {
+		std::vector<std::pair<float, uint64_t>> found;
+		for (const DecalInstance &instance : world.Drawn())
+			found.emplace_back(instance.Frame.Position.X, instance.Id);
+		return found;
+	};
+	auto before = identities();
+	for (size_t one = 0; one < before.size(); ++one)
+		for (size_t other = 0; other < one; ++other)
+			CHECK(before[one].second != before[other].second);
+	world.Data.ResourceMutable<engine::effects::DecalPool>()->Stamps.erase(
+		world.Data.ResourceMutable<engine::effects::DecalPool>()->Stamps.begin()
+	);
+	std::erase_if(before, [](const auto &one) { return one.first == 4.0f; });
+	CHECK(identities() == before);
 }
 
 TEST_CASE("a decal in storage is not drawn and starts over when taken out", "[effects][decals]") {

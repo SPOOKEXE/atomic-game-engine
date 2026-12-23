@@ -8,6 +8,7 @@
 
 #include "../EnvironmentModes.hpp"
 #include "../RendererTestHooks.hpp"
+#include "../SecondSurfaceDepth.hpp"
 #include "../SsaoSettings.hpp"
 #include "capture/LocalShadowFaces.hpp"
 #include "capture/ViewRecording.hpp"
@@ -377,13 +378,14 @@ namespace engine::render {
 		if (directional) {
 			struct CorrectionUniforms {
 				glm::mat4 InverseViewProjection, LightViewProjection;
-				glm::vec4 CameraDepth, Direction, Shadow;
+				glm::vec4 CameraDepth, Direction, Shadow, Lens;
 			} correction{
 				Prepared.Uniforms.InverseViewProjection,
 				Prepared.Uniforms.LightViewProjection,
 				Prepared.Uniforms.CameraDepth,
 				Prepared.Uniforms.Direction,
-				glm::vec4{1, 1.0f / float(inputs[6].Width), 0, 0}
+				glm::vec4{1, 1.0f / float(inputs[6].Width), 0, 0},
+				glm::vec4{LensMiddle(Prepared.Matrices.ViewProjection), 0, 0}
 			};
 			SDL_PushGPUFragmentUniformData(Live.Command, 0, &correction, sizeof(correction));
 		}
@@ -605,6 +607,7 @@ namespace engine::render {
 		uniforms.Target.x = static_cast<float>(target.Width);
 		uniforms.Target.y = static_cast<float>(target.Height);
 		uniforms.Direction.w = zeroBackground ? 1.f : 0.f;
+		uniforms.Planes.w = FarthestDepth(Prepared.Matrices.ViewProjection);
 		if (Live.EmptyHardwareDepth != nullptr &&
 			Prepared.DepthBindings.front().texture == Live.EmptyHardwareDepth) {
 			if (!ClearImage(
@@ -847,6 +850,10 @@ namespace engine::render {
 		Impl::PbrSlot &pbr = *Prepared.Pbr;
 		SDL_GPUSampler *const sampler = Live.Sampler;
 		WeatherShadowLightingUniforms weatherShadowLighting;
+		// w: the `quantum` of `DepthSlack` for the image the depth came from.
+		PbrUniforms uniforms = Prepared.Uniforms;
+		const auto stored = SecondSurfaceRule(Live.DepthFormat);
+		uniforms.Planes.w = stored ? stored->SourceQuantum : 0.0f;
 		const auto clearOcclusion = [this] {
 			const uint32_t resolved = scene::ResolveRenderFeatures(
 										  scene::ALL_RENDER_FEATURES,
@@ -1187,9 +1194,7 @@ namespace engine::render {
 				SDL_BindGPUFragmentSamplers(
 					pass, 0, spillBindings.data(), static_cast<uint32_t>(spillBindings.size())
 				);
-				SDL_PushGPUFragmentUniformData(
-					Live.Command, 0, &Prepared.Uniforms, sizeof(Prepared.Uniforms)
-				);
+				SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 				SDL_PushGPUFragmentUniformData(
 					Live.Command, 1, &Prepared.SceneLights, sizeof(Prepared.SceneLights)
 				);
@@ -1371,7 +1376,7 @@ namespace engine::render {
 				State->DeferredLightingRaysPipeline,
 				pbr.Lit,
 				bindings,
-				&Prepared.Uniforms,
+				&uniforms,
 				&Prepared.SceneLights,
 				SDL_FColor{State->FogColour.r, State->FogColour.g, State->FogColour.b, 1.0f},
 				&State->Beams
@@ -1384,7 +1389,7 @@ namespace engine::render {
 			State->DeferredLightingPipeline,
 			pbr.Lit,
 			spillBindings,
-			&Prepared.Uniforms,
+			&uniforms,
 			&Prepared.SceneLights,
 			SDL_FColor{State->FogColour.r, State->FogColour.g, State->FogColour.b, 1.0f},
 			&State->Beams
@@ -2178,6 +2183,26 @@ namespace engine::render {
 
 	glm::mat4 ClipToEye(const glm::mat4 &viewProjection, const glm::vec3 &eye) {
 		return glm::mat4(glm::inverse(glm::translate(glm::dmat4(viewProjection), glm::dvec3(eye))));
+	}
+
+	glm::mat4 ClipToWorld(const glm::mat4 &viewProjection) {
+		return glm::mat4(glm::inverse(glm::dmat4(viewProjection)));
+	}
+
+	glm::vec2 LensMiddle(const glm::mat4 &viewProjection) {
+		const glm::dmat4 rows = glm::transpose(glm::dmat4(viewProjection));
+		const glm::dvec3 ahead(rows[3]);
+		const double along = glm::dot(ahead, ahead);
+		if (along < 1e-12) return glm::vec2{0.0f};
+		return glm::vec2(
+			glm::dvec2(glm::dot(glm::dvec3(rows[0]), ahead), glm::dot(glm::dvec3(rows[1]), ahead)) / along
+		);
+	}
+
+	float FarthestDepth(const glm::mat4 &viewProjection) {
+		const glm::dmat4 inverse = glm::inverse(glm::dmat4(viewProjection));
+		if (std::abs(inverse[2].w) < 1e-6) return 0.0f;
+		return static_cast<float>(inverse[2].w + inverse[3].w);
 	}
 
 	SkyUniforms SkyUniformsOf(
