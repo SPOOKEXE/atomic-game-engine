@@ -64,14 +64,6 @@ uint InstancePartLabel(InstanceRow instance) {
 	return instance.Labels.z;
 }
 
-// viewPolicy is supported bits, world-resolved defaults, camera enables and
-// camera disables. Instance policy is last so one visual can override its
-// camera without a CPU-side feature branch.
-uint ResolveInstanceFeatures(InstanceRow instance, uvec4 viewPolicy) {
-	uint camera = (viewPolicy.y | viewPolicy.z) & ~viewPolicy.w;
-	return ((camera | InstanceFeatureEnable(instance)) & ~InstanceFeatureDisable(instance)) & viewPolicy.x;
-}
-
 vec3 RotateByQuaternion(vec4 quaternion, vec3 point);
 
 // The CPU normalizes before upload; avoid another rounding step here.

@@ -13,6 +13,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/examples/DemosLoader.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
@@ -1897,7 +1898,10 @@ TEST_CASE("the magic scene draws its authored effects and craters the terrain", 
 TEST_CASE("every staged scene is offered by name, sorted", "[examples][scene]") {
 	const StagedAssets assets;
 
-	const std::vector<std::string> scenes = engine::examples::ExampleScenes();
+	std::vector<std::string> scenes;
+	for (const engine::examples::DemoEntry &entry :
+		 engine::examples::DemosLoader().List(engine::examples::DemoKind::Script))
+		scenes.push_back(entry.Name);
 	REQUIRE(!scenes.empty());
 
 	CHECK(std::is_sorted(scenes.begin(), scenes.end()));

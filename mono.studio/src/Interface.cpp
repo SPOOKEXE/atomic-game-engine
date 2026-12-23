@@ -500,9 +500,8 @@ namespace studio {
 			detail::SubmitStudioDockSpace(dockspace, viewport);
 		}
 
-		// Reset before any panel draws: the claim is a within-frame fact, not
-		// state that carries. See `ViewportClaimed`.
-		ViewportClaimed = false;
+		// Reset before any panel draws: which panel is steered is a within-frame
+		// fact, not state that carries.
 		SteeredViewport = NO_VIEWPORT;
 
 		// Draw lists and rectangles belong to this frame. The rendered camera
@@ -519,7 +518,7 @@ namespace studio {
 		// almost nothing, which is the correct reading rather than an absence.
 		// The `+` on a tab strip is added by whichever panel draws first in each
 		// node - see `DrawViewport` - so the record of which nodes have one is a
-		// within-frame fact, like `ViewportClaimed` above it.
+		// within-frame fact, like `SteeredViewport` above it.
 		TabbedNodes.clear();
 
 		{
@@ -1561,10 +1560,6 @@ namespace studio {
 						.Add = ImGui::GetIO().KeyCtrl,
 					};
 				}
-
-				// Held for the rest of the frame so a later panel's stale
-				// `IsWindowFocused` cannot take it back. See the note above.
-				ViewportClaimed = true;
 			}
 		}
 

@@ -25,7 +25,7 @@ namespace engine::wormhole {
 		double Speed = 0.0;
 	};
 
-	// What one AdvanceRider call did.
+	// What one AdvanceOrientedRider call did.
 	struct RiderStep {
 		// w after the step. Its sign is the side with authority.
 		double W = 0.0;
@@ -50,15 +50,6 @@ namespace engine::wormhole {
 	// velocity is normal to the surface there.
 	std::optional<WormholeRider>
 	EnterRider(const WormholeShape &shape, MouthSide side, Double3 position, Double3 velocity);
-	// Advances a rider by `seconds`. MarchSettings bound the substep length;
-	// MaximumSteps caps substeps per call. A rider with zero speed does not move.
-	RiderStep AdvanceRider(
-		const WormholeShape &shape,
-		double lensRadius,
-		WormholeRider &rider,
-		double seconds,
-		const MarchSettings &settings
-	);
 	// Re-seats a rider after a live parameter change: w keeps its fraction of the
 	// depth, the point settles onto the new surface in XYZ only (so w stays put),
 	// and the direction is re-projected with the speed kept. False when it cannot settle.

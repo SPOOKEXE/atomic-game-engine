@@ -129,23 +129,6 @@ TEST_CASE("weather history publishes only its own submitted command", "[weather]
 	CHECK(history.PendingCommand == nullptr);
 }
 
-TEST_CASE(
-	"weather reconstruction distinguishes occluder depths and applies cloud transmittance once",
-	"[weather][temporal]"
-) {
-	CHECK(WeatherDepthCompatible(10, 11));
-	CHECK_FALSE(WeatherDepthCompatible(10, 20));
-	CHECK(WeatherDepthCompatible(1000, 1016));
-	CHECK_FALSE(WeatherDepthCompatible(1000, 1100));
-	CHECK_FALSE(WeatherDepthCompatible(10, std::numeric_limits<float>::infinity()));
-	CHECK_FALSE(WeatherDepthCompatible(-1, 1));
-	// Cloud-only reconstruction applies transmittance once.
-	const glm::vec4 scene{.8f, .4f, .2f, 1};
-	CHECK(WeatherCloudComposite(scene, {0, 0, 0, 1}) == scene);
-	CHECK(WeatherCloudComposite(scene, {.1f, .2f, .3f, 0}) == glm::vec4(.1f, .2f, .3f, 1));
-	CHECK(WeatherCloudComposite(scene, {.1f, .2f, .3f, .5f}) == glm::vec4(.5f, .4f, .4f, 1));
-}
-
 TEST_CASE("sky rays hold still while the eye moves far from the origin", "[weather][sky]") {
 	engine::scene::Camera camera;
 	camera.NearPlane = .1f;

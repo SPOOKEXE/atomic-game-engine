@@ -114,13 +114,6 @@ namespace engine::net::quic {
 		Closed,
 	};
 
-	// Returns a stable, human-readable name for a connection state.
-	//
-	// @param state The state.
-	// @return A view valid for the lifetime of the process.
-	// @since v0.19
-	const char *Describe(ConnectionState state);
-
 	// How a connection is configured, in the units a caller thinks in.
 	//
 	// @since v0.19
@@ -501,7 +494,7 @@ namespace engine::net::quic {
 		struct Internals;
 
 	  private:
-		Connection(Transport &transport, const Endpoint &peer, ConnectionSettings settings);
+		Connection(Transport &transport, const Endpoint &peer);
 
 		Transport *Wire = nullptr;
 		Endpoint Address;

@@ -379,7 +379,6 @@ namespace studio {
 						outcome.Destination,
 						outcome.Detail
 					);
-					UploadFailures++;
 				}
 			}
 
@@ -1234,7 +1233,6 @@ namespace studio {
 		}
 
 		UploadQueued = queued;
-		UploadFailures = 0;
 		ContentStatus = std::to_string(queued) + " file(s) queued to " +
 						std::to_string(ContentUploads->Destinations().size()) + " destination(s)";
 		ENGINE_INFO("upload: {}", ContentStatus);

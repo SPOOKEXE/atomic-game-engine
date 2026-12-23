@@ -119,8 +119,6 @@ namespace engine::render {
 		ComputeGraphStatistics Statistics() const;
 		// Invalidates publication while retaining device resources until their fence completes.
 		bool Cancel(uint64_t ticket);
-		// Cancels every ticket from the previous host generation without blocking.
-		void Reset(computegraph::Owner owner);
 		// Supplies renderer graph-buffer use outside this pool. Admission accounts for
 		// this amount plus all in-flight jobs under the combined 256 MiB ceiling.
 		bool SetOutsideDeviceBytes(uint64_t bytes);

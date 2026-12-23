@@ -191,6 +191,36 @@ declare extern type ChangedSignal with
 	function Once(self, handler: (property: string) -> ()): RBXScriptConnection
 end
 
+-- What a `WebSocket` and a `WebSocketServer` say. Each fires in `Heartbeat`, in
+-- the order things happened. Connect the handlers in the same step that made or
+-- received the socket: what nobody was listening for is not kept.
+declare extern type WebSocketOpenedSignal with
+	function Connect(self, handler: () -> ()): RBXScriptConnection
+	function Once(self, handler: () -> ()): RBXScriptConnection
+end
+
+declare extern type WebSocketMessageSignal with
+	-- A text message is a string and a binary one is a buffer.
+	function Connect(self, handler: (data: string | buffer, binary: boolean) -> ()): RBXScriptConnection
+	function Once(self, handler: (data: string | buffer, binary: boolean) -> ()): RBXScriptConnection
+end
+
+declare extern type WebSocketClosedSignal with
+	-- `clean` is whether both ends agreed to close.
+	function Connect(self, handler: (code: number, reason: string, clean: boolean) -> ()): RBXScriptConnection
+	function Once(self, handler: (code: number, reason: string, clean: boolean) -> ()): RBXScriptConnection
+end
+
+declare extern type WebSocketErrorSignal with
+	function Connect(self, handler: (message: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (message: string) -> ()): RBXScriptConnection
+end
+
+declare extern type WebSocketClientSignal with
+	function Connect(self, handler: (client: WebSocket) -> ()): RBXScriptConnection
+	function Once(self, handler: (client: WebSocket) -> ()): RBXScriptConnection
+end
+
 declare extern type RemoteEventSignal with
 	function Connect(self, handler: (sender: Player, ...any) -> ()): RBXScriptConnection
 	function Once(self, handler: (sender: Player, ...any) -> ()): RBXScriptConnection
@@ -1327,6 +1357,9 @@ end
 declare extern type Enum_WeatherTopBoundary extends EnumItem with
 end
 
+declare extern type Enum_WebSocketState extends EnumItem with
+end
+
 declare extern type Enum_WormholeShape extends EnumItem with
 end
 
@@ -2254,6 +2287,12 @@ declare Enum: {
 	WeatherTopBoundary: {
 		Closed: Enum_WeatherTopBoundary,
 		Escape: Enum_WeatherTopBoundary,
+	},
+	WebSocketState: {
+		Connecting: Enum_WebSocketState,
+		Open: Enum_WebSocketState,
+		Closing: Enum_WebSocketState,
+		Closed: Enum_WebSocketState,
 	},
 	WormholeShape: {
 		Sphere: Enum_WormholeShape,
@@ -4388,6 +4427,50 @@ declare extern type WeatherVortex extends Instance with
 	UpperWindMetresPerSecond: Vector3
 end
 
+declare extern type FoliageField extends PVInstance with
+	Density: number
+	Enabled: boolean
+	read Generator: string
+	write Generator: string?
+	Seed: number
+	Size: Vector3
+	-- Plants are 32 bytes each in the field's frame: position and scale as float32, rotation x, y, z, w as int16, tint RGBA8, wind weight and phase as uint16.
+	function AddPlants(self, species: string, plants: buffer): boolean
+	-- Removes plants near a world point and answers how many went.
+	function ErasePlants(self, position: Vector3, radius: number, species: string?): number
+	function GetPlants(self, species: string?): buffer
+	function GetPlantCount(self): number
+end
+
+declare extern type FoliageSpecies extends Instance with
+	AlignToGround: number
+	AlphaCutoff: number
+	CastShadow: boolean
+	ColourVariation: number
+	CullDistance: number
+	ImpostorDistance: number
+	Lod1Distance: number
+	read Lod1MeshId: string
+	write Lod1MeshId: string?
+	Lod2Distance: number
+	read Lod2MeshId: string
+	write Lod2MeshId: string?
+	Lod3Distance: number
+	read Lod3MeshId: string
+	write Lod3MeshId: string?
+	MaximumScale: number
+	MaximumSlope: number
+	read MeshId: string
+	write MeshId: string?
+	MinimumScale: number
+	Roughness: number
+	Sink: number
+	Spacing: number
+	Translucency: number
+	WindFlutter: number
+	WindStrength: number
+end
+
 declare extern type WaterBody extends PVInstance with
 	Absorption: Color3
 	AngularDrag: number
@@ -4648,6 +4731,29 @@ declare extern type Translator extends Instance with
 	read LocaleId: string
 	function Translate(self, context: Instance?, text: string): string
 	function FormatByKey(self, key: string, args: { [string]: string | number } | { string | number } | nil): string
+end
+
+declare extern type WebSocket extends Instance with
+	read RemoteAddress: string
+	read State: Enum_WebSocketState
+	read Url: string
+	-- Text from a string and binary from a buffer, unless `binary` says otherwise.
+	-- False when the socket is not open.
+	function Send(self, data: string | buffer, binary: boolean?): boolean
+	-- The code is 1000, the default, or 3000 to 4999.
+	function Close(self, code: number?, reason: string?): ()
+	read Opened: WebSocketOpenedSignal
+	read MessageReceived: WebSocketMessageSignal
+	read Closed: WebSocketClosedSignal
+	-- Why it failed, always followed by `Closed`.
+	read Error: WebSocketErrorSignal
+end
+
+declare extern type WebSocketServer extends Instance with
+	read Port: number
+	-- Stops listening and closes every client.
+	function Close(self): ()
+	read ClientConnected: WebSocketClientSignal
 end
 
 declare extern type PluginGuiService extends Instance with
@@ -6912,6 +7018,26 @@ declare extern type HttpService with
 	function UrlEncode(self, text: string): string
 end
 
+-- WebSockets to and from outside the engine. `docs/engine/SCRIPT_WEBSOCKETS.md`.
+--
+-- **Refused unless the person running the program allows it** with
+-- `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `ws://` only.
+declare extern type WebSocketService with
+	-- Starts a connection. Raises when the host does not allow it, or the URL is
+	-- not one. How it went is `Opened` or `Error` and `Closed`.
+	function Connect(self, url: string, options: {
+		-- Seconds. The host's limit, 10 by default, is the most it can be.
+		ConnectTimeout: number?,
+		MaximumMessageBytes: number?,
+	}?): WebSocket
+
+	-- Listens on a port the host allows, or raises. Zero is any free one.
+	function Listen(self, port: number, options: {
+		MaximumClients: number?,
+		MaximumMessageBytes: number?,
+	}?): WebSocketServer
+end
+
 -- Interpolating a property from wherever it is to wherever it should end up.
 --
 -- **A tween is not an instance and is not parented.** `TweenService:Create`
@@ -7301,6 +7427,7 @@ declare DataSceneService: DataSceneService
 declare ContentService: ContentService
 declare CollectionService: CollectionService
 declare HttpService: HttpService
+declare WebSocketService: WebSocketService
 -- The world's `SoundService` instance, which `GetService` also answers.
 declare SoundService: SoundService
 declare PhysicsService: PhysicsService
@@ -7651,6 +7778,7 @@ type Services = {
 	DataSceneService: DataSceneService,
 	CollectionService: CollectionService,
 	HttpService: HttpService,
+	WebSocketService: WebSocketService,
 	CrossWorldService: CrossWorldService,
 	ContextActionService: ContextActionServiceType,
 	SettingsService: SettingsServiceType,
@@ -7760,6 +7888,8 @@ type CreatableInstances = {
 	SkinContact: SkinContact,
 	MeshDeformer: MeshDeformer,
 	WeatherVortex: WeatherVortex,
+	FoliageField: FoliageField,
+	FoliageSpecies: FoliageSpecies,
 	WaterBody: WaterBody,
 	WaterPoint: WaterPoint,
 	WaterSource: WaterSource,

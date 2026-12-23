@@ -177,9 +177,6 @@ namespace client {
 		std::lock_guard lock(State->FailureMutex);
 		return State->Error;
 	}
-	FrameObservationOptions FrameObservationLease::Options() const {
-		return State ? State->Configuration : FrameObservationOptions{};
-	}
 	uint64_t FrameObservationLease::Generation() const {
 		return State ? State->Generation : 0;
 	}

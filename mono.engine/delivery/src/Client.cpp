@@ -1065,20 +1065,6 @@ namespace engine::delivery {
 		};
 	}
 
-	const char *Describe(RequestState state) {
-		switch (state) {
-		case RequestState::Unknown:
-			return "unknown";
-		case RequestState::Pending:
-			return "pending";
-		case RequestState::Ready:
-			return "ready";
-		case RequestState::Failed:
-			return "failed";
-		}
-		return "unknown";
-	}
-
 	std::unique_ptr<AssetClient> MakeAssetClient(const DeliverySettings &settings, RelayChannel *relay) {
 		if (!settings.IsValid()) {
 			// Refused rather than half-applied. A client with no publisher key

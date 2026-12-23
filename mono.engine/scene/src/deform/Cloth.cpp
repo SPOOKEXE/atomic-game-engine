@@ -93,10 +93,6 @@ namespace engine::scene {
 		return ecs::Classes::Find(core::Name("ClothLattice"));
 	}
 
-	ecs::ClassId ClothSeamClass() {
-		return ecs::Classes::Find(core::Name("ClothSeam"));
-	}
-
 	ecs::ClassId ClothAnchorClass() {
 		return ecs::Classes::Find(core::Name("ClothAnchor"));
 	}

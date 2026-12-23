@@ -196,23 +196,4 @@ namespace engine::physics {
 		FinishPhysicsTraversal(scope, PhysicsWorkStage::BroadphaseSync, budget, initial);
 		return synchronized;
 	}
-
-	template <class... Arguments>
-	spatial::QueryResult QueryPhysicsOverlap(const PhysicsScope &scope, Arguments &&...arguments) {
-		if (!PhysicsWorkActive(scope)) return spatial::OverlapBox(std::forward<Arguments>(arguments)...);
-		auto budget = PhysicsTraversalBudget(scope);
-		const size_t initial = budget.Remaining;
-		const auto found = spatial::OverlapBox(std::forward<Arguments>(arguments)..., budget);
-		FinishPhysicsTraversal(scope, PhysicsWorkStage::Continuous, budget, initial);
-		return found;
-	}
-	template <class... Arguments>
-	spatial::QueryResult QueryPhysicsShapeCast(const PhysicsScope &scope, Arguments &&...arguments) {
-		if (!PhysicsWorkActive(scope)) return spatial::ShapeCast(std::forward<Arguments>(arguments)...);
-		auto budget = PhysicsTraversalBudget(scope);
-		const size_t initial = budget.Remaining;
-		const auto found = spatial::ShapeCast(std::forward<Arguments>(arguments)..., budget);
-		FinishPhysicsTraversal(scope, PhysicsWorkStage::Continuous, budget, initial);
-		return found;
-	}
 }

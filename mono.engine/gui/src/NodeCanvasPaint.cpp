@@ -383,7 +383,6 @@ namespace engine::gui::detail {
 				if (const NodeCanvasNode *node = store.Get<NodeCanvasNode>(child)) {
 					if (node->Id.IsValid() && !Nodes.contains(node->Id)) {
 						NodeEntry &entry = Nodes[node->Id];
-						entry.Node = child;
 						store.EachChild(child, [&](Entity grandchild) {
 							if (const NodeCanvasPort *port = store.Get<NodeCanvasPort>(grandchild)) {
 								entry.Ports.push_back({port->Id, port->Direction, grandchild});
@@ -397,11 +396,6 @@ namespace engine::gui::detail {
 				}
 			});
 		}
-	}
-
-	Entity NodeCanvasIndex::Node(core::Name id) const {
-		const auto found = Nodes.find(id);
-		return found != Nodes.end() ? found->second.Node : ecs::NULL_ENTITY;
 	}
 
 	Entity NodeCanvasIndex::Port(core::Name node, core::Name port, NodePortDirection direction) const {

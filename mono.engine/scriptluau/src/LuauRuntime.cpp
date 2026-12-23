@@ -26,6 +26,7 @@
 #include <engine/script/ServiceSurface.hpp>
 #include <engine/script/SkinContactEvents.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/script/Subtree.hpp>
 #include <engine/script/TextChatService.hpp>
 #include <engine/scriptluau/Runtime.hpp>
 
@@ -876,6 +877,7 @@ namespace engine::script {
 		bounds->Context.NodeGraphSource = limits.NodeGraphs;
 		bounds->Context.Compute = ComputeEndpoint();
 		bounds->Context.DataLifecycle = limits.DataLifecycle;
+		bounds->Context.Sockets.SetFactory(limits.WebSockets);
 		bounds->Context.Profiler = &ScriptProfile;
 		bounds->Context.ModuleHost = limits.Modules;
 		bounds->Context.BareChunkNames = limits.BareChunkNames;
@@ -1655,7 +1657,7 @@ namespace engine::script {
 		}
 
 		// **`script` names the instance, and it is set before the chunk runs.**
-		// That is the whole difference from `RunFile`: a chunk run this way can
+		// That is the whole difference from `Run`: a chunk run this way can
 		// reach its own parent and its own siblings, which is what makes a game
 		// of many scripts possible rather than one file that builds a world.
 		//
@@ -2145,6 +2147,30 @@ namespace engine::script {
 				for (const ScriptValue &argument : call.Arguments.Items)
 					PushScriptValue(State, argument);
 				note(FireSignal(State, kindOf(call.ToServer), call.Event, count));
+			}
+		}
+		{
+			// What the sockets heard, after the players and before the tasks. Each
+			// event gets its own step budget, as each RemoteEvent call does.
+			ENGINE_PROFILE_CAT("script sockets", core::ProfileCategory::Script);
+			WebSockets &sockets = ContextOf(State).Sockets;
+			sockets.Begin(Store);
+			WebSocketDelivery event;
+			while (sockets.Next(Store, event)) {
+				BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
+				for (const ScriptValue &argument : event.Arguments)
+					PushScriptValue(State, argument);
+				note(FireSignal(State, event.Kind, event.Subject, static_cast<int>(event.Arguments.size())));
+			}
+			for (const ecs::Entity retired : sockets.TakeRetired(Store)) {
+				ForgetSubtree(
+					Store,
+					ContextOf(State).Signals,
+					ContextOf(State).Changes,
+					retired,
+					[this](CallbackRef reference) { ReleaseLuauValue(State, reference); }
+				);
+				Store.DestroyInstance(retired);
 			}
 		}
 		{

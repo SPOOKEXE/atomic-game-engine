@@ -793,11 +793,6 @@ namespace engine::scene {
 	// @since v0.8
 	uint64_t MixSignature(uint64_t hash, uint64_t word);
 
-	// Names the portal form of one already-identified draw row. A plain row keeps
-	// the pane identity for compatibility; a synthetic source also contributes so
-	// two source forms cannot collapse into one portal-resident row.
-	uint64_t PortalVariant(uint64_t sourceVariant, uint64_t pane);
-
 	// What a draw list looks like, as one number.
 	//
 	// **The question this answers is "would drawing this again produce the same

@@ -23,22 +23,6 @@ namespace engine::replication {
 		}
 	}
 
-	const char *Describe(AdmissionKind kind) {
-		switch (kind) {
-		case AdmissionKind::Hello:
-			return "hello";
-		case AdmissionKind::Challenge:
-			return "challenge";
-		case AdmissionKind::Answer:
-			return "answer";
-		case AdmissionKind::Welcome:
-			return "welcome";
-		case AdmissionKind::Refuse:
-			return "refuse";
-		}
-		return "?";
-	}
-
 	void WriteAdmission(core::ByteWriter &writer, const Hello &hello) {
 		WriteAdmissionFront(writer, AdmissionKind::Hello);
 		WriteBlock(writer, hello.PublicKey);

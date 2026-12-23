@@ -319,7 +319,6 @@ namespace engine::scene {
 
 	ecs::ClassId ClothGroupClass();
 	ecs::ClassId ClothLatticeClass();
-	ecs::ClassId ClothSeamClass();
 	ecs::ClassId ClothAnchorClass();
 	ecs::ClassId ClothStrandClass();
 

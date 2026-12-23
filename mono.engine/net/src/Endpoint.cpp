@@ -13,19 +13,6 @@
 
 namespace engine::net {
 
-	const char *Describe(AddressFamily family) {
-		switch (family) {
-		case AddressFamily::None:
-			return "none";
-		case AddressFamily::IPv4:
-			return "ipv4";
-		case AddressFamily::IPv6:
-			return "ipv6";
-		}
-		// No default label, so adding a family is a compiler warning here.
-		return "?";
-	}
-
 	namespace {
 		asio::ip::address ToAsioAddress(const Endpoint &endpoint) {
 			if (endpoint.Family == AddressFamily::IPv4) {
@@ -136,32 +123,5 @@ namespace engine::net {
 			return FromIPv6(address.to_v6().to_bytes(), static_cast<uint16_t>(port));
 		}
 		return std::nullopt;
-	}
-}
-
-namespace std {
-
-	size_t hash<engine::net::Endpoint>::operator()(const engine::net::Endpoint &endpoint) const noexcept {
-		// FNV-1a over the address bytes the family actually uses, then the port
-		// and the family. Mixing every byte matters here: a subnet's addresses
-		// differ only in their last one, and a hash that folded the first four
-		// together would put a whole LAN in one bucket.
-		constexpr size_t OFFSET = 1469598103934665603ull;
-		constexpr size_t PRIME = 1099511628211ull;
-
-		size_t hashed = OFFSET;
-		const auto fold = [&hashed](uint8_t byte) {
-			hashed ^= byte;
-			hashed *= PRIME;
-		};
-
-		const size_t width = endpoint.Family == engine::net::AddressFamily::IPv6 ? 16u : 4u;
-		for (size_t index = 0; index < width; ++index) {
-			fold(static_cast<uint8_t>(endpoint.Address[index]));
-		}
-		fold(static_cast<uint8_t>(endpoint.Port & 0xFFu));
-		fold(static_cast<uint8_t>(endpoint.Port >> 8));
-		fold(static_cast<uint8_t>(endpoint.Family));
-		return hashed;
 	}
 }

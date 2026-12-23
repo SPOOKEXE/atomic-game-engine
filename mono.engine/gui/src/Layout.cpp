@@ -280,7 +280,6 @@ namespace engine::gui {
 			// size for the line's spare room.
 			const FlexItem *Flex = nullptr;
 			const VirtualCollection *Collection = nullptr;
-			ecs::Entity CollectionOn;
 			ecs::Entity CollectionTemplate;
 		};
 
@@ -507,7 +506,6 @@ namespace engine::gui {
 					if (scan.Mods.Collection == nullptr) {
 						scan.Mods.Collection = childStore.Get<VirtualCollection>(child);
 						if (scan.Mods.Collection != nullptr) {
-							scan.Mods.CollectionOn = child;
 							childStore.EachChild(child, [&](Entity candidate) {
 								if (scan.Mods.CollectionTemplate == ecs::NULL_ENTITY &&
 									childStore.Get<Element>(candidate) != nullptr) {

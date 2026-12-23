@@ -238,10 +238,6 @@ namespace engine::wormhole {
 		}
 	}
 
-	double ThroatDistance(const WormholeShape &shape, Double4 point) {
-		return detail::ThroatDistance(detail::Resolve(shape), point);
-	}
-
 	double SurfaceDistance(const WormholeShape &shape, Double4 point) {
 		return detail::SurfaceDistance(detail::Resolve(shape), point);
 	}

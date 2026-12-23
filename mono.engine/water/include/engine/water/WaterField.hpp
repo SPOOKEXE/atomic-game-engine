@@ -73,6 +73,8 @@ namespace engine::water {
 	// One body, prepared.
 	struct CompiledWater {
 		ecs::Entity Body;
+		// arch-waiver ecs-copy: the settings this body was compiled from, taken
+		// again each time the water is compiled.
 		scene::WaterBody Settings;
 		core::Vector3 Position;
 		// The body's level X and Z axes; only its turn about Y counts.

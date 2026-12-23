@@ -28,9 +28,7 @@ using engine::ecs::Entity;
 using engine::ecs::Store;
 using engine::scene::Atmosphere;
 using engine::scene::AtmosphereClass;
-using engine::scene::AtmosphereOf;
 using engine::scene::Clouds;
-using engine::scene::CloudsOf;
 using engine::scene::Environment;
 using engine::scene::EnvironmentOf;
 using engine::scene::InstallServices;
@@ -64,8 +62,8 @@ TEST_CASE(
 
 	// Not the struct's own defaults, which describe a hazy day: a place that
 	// never asked for haze must not acquire it on load.
-	CHECK(AtmosphereOf(store).Density == Approx(0.0f));
-	CHECK_FALSE(CloudsOf(store).Enabled);
+	CHECK(EnvironmentOf(store).Air.Density == Approx(0.0f));
+	CHECK_FALSE(EnvironmentOf(store).CloudLayer.Enabled);
 
 	// A descendant walk rather than a child lookup, so a cloud layer under the
 	// atmosphere resolves too.
@@ -77,13 +75,13 @@ TEST_CASE(
 	Clouds layer;
 	layer.Cover = 0.75f;
 	store.Set(clouds, layer);
-	CHECK(CloudsOf(store).Cover == Approx(0.75f));
+	CHECK(EnvironmentOf(store).CloudLayer.Cover == Approx(0.75f));
 
 	// This module's fixture rule: found by class and never by name, so a script
 	// renaming `Lighting` cannot make the sky disappear.
 	REQUIRE(store.SetInstanceName(store.FindFirstRoot("Lighting"), "Weather"));
-	CHECK(AtmosphereOf(store).Density == Approx(0.6f));
-	CHECK(CloudsOf(store).Cover == Approx(0.75f));
+	CHECK(EnvironmentOf(store).Air.Density == Approx(0.6f));
+	CHECK(EnvironmentOf(store).CloudLayer.Cover == Approx(0.75f));
 }
 
 TEST_CASE("the resolved lighting carries the sky beside an undisturbed fog", "[scene][atmosphere]") {
@@ -333,7 +331,7 @@ TEST_CASE("authored values out of range are clamped on resolve", "[scene][atmosp
 	air.Haze = -2.0f;
 	AddAtmosphere(store, air);
 
-	const Atmosphere resolved = AtmosphereOf(store);
+	const Atmosphere resolved = EnvironmentOf(store).Air;
 	CHECK(resolved.Density == Approx(1.0f));
 	CHECK(resolved.Offset == Approx(-1.0f));
 	CHECK(resolved.Glare == Approx(10.0f));

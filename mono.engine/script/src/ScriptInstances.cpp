@@ -14,6 +14,7 @@
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/Teleport.hpp>
+#include <engine/script/WebSockets.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -278,6 +279,7 @@ namespace engine::script {
 			RegisterTeleportClasses();
 
 			RegisterTranslatorClass();
+			RegisterWebSocketClasses();
 
 			// --- Studio plugins ----------------------------------------------
 			//

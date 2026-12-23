@@ -58,16 +58,16 @@ namespace engine::scene {
 			return !reader.Failed();
 		}
 
-		template <class Row, auto Write, auto Read> void RegisterFaceRow(const char *name) {
-			ecs::Components::Register<Row>(
+		template <class T, auto Write, auto Read> void RegisterFaceRow(const char *name) {
+			ecs::Components::Register<T>(
 				name,
 				[](core::ByteWriter &writer, const void *source, size_t count) {
 					for (size_t index = 0; index < count; index++)
-						Write(writer, static_cast<const Row *>(source)[index]);
+						Write(writer, static_cast<const T *>(source)[index]);
 				},
 				[](core::ByteReader &reader, void *destination, size_t count) {
 					for (size_t index = 0; index < count; index++) {
-						Row &row = static_cast<Row *>(destination)[index];
+						T &row = static_cast<T *>(destination)[index];
 						row = {};
 						if (!Read(reader, row)) {
 							reader.Fail();

@@ -117,6 +117,9 @@ namespace engine::render {
 		MeshPackedUploadBytes,
 		MeshDeformDispatches,
 		SurfaceBakes,
+		FoliagePlantsUploaded,
+		FoliagePlantsTested,
+		FoliageImpostorBakes,
 		PortalImportUploads,
 		PortalImportUploadBytes,
 
@@ -267,7 +270,7 @@ namespace engine::render {
 	};
 
 	// How many counters there are, and the most any one boundary carries.
-	inline constexpr size_t RENDER_COUNTER_COUNT = 137;
+	inline constexpr size_t RENDER_COUNTER_COUNT = 140;
 	inline constexpr size_t RENDER_COUNTERS_PER_BOUNDARY = 39;
 
 	// The `core::Metrics` name a counter reports under.
@@ -434,7 +437,6 @@ namespace engine::render {
 		ReplacePortalImage,
 		ReleasePortalImport,
 		DropCaptureTree,
-		ReleaseCaptureTreeLease,
 	};
 
 	// A release's stable name in tools.

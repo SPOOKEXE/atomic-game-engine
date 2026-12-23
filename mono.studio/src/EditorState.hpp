@@ -157,6 +157,8 @@ namespace studio {
 		// Each drawn world's device bodies, kept so a quiet field is copied once.
 		std::unordered_map<engine::core::Name, std::vector<engine::render::GpuBodyFieldView>> BodyFields;
 		std::unordered_map<engine::core::Name, engine::render::GpuBodyObstacles> BodyObstacles;
+		// Each drawn world's plants, kept the same way.
+		std::unordered_map<engine::core::Name, std::vector<engine::render::FoliageFieldView>> Foliage;
 		std::unordered_map<engine::core::Name, std::unordered_map<Entity, Editor::PreviewedTrack>>
 			AnimationPreviews;
 		std::vector<Editor::FreeEye> FreeEyes;

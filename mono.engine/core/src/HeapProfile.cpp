@@ -757,10 +757,6 @@ namespace engine::core {
 		}
 	}
 
-	bool HeapProfile::IsSampling() {
-		return Sampling.load(std::memory_order_relaxed);
-	}
-
 	void HeapProfile::Sample() {
 		if constexpr (!TRACKING) {
 			return;

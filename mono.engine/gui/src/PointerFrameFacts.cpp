@@ -99,109 +99,8 @@ namespace engine::gui::detail {
 	const ScrollState *PointerFrameFacts::ScrollStateOf(Entity entity) const {
 		return Value(&PointerFrameNode::ScrollValue, Find(entity));
 	}
-	const ScrollMotion *PointerFrameFacts::ScrollMotionOf(Entity entity) const {
-		return Value(&PointerFrameNode::MotionValue, Find(entity));
-	}
-	const NodeCanvas *PointerFrameFacts::NodeCanvasOf(Entity entity) const {
-		return Value(&PointerFrameNode::CanvasValue, Find(entity));
-	}
 	const Resolved *PointerFrameFacts::ResolvedOf(Entity entity) const {
 		return Value(&PointerFrameNode::ResolvedValue, Find(entity));
-	}
-
-	PointerDecision SamplePointerFrameFacts(const PointerFrameFacts &facts, const Pointer &pointer) {
-		PointerDecision result;
-		result.Sample = pointer;
-		result.Store = facts.StoreIdentity;
-		result.Valid = false;
-		if (!facts.Valid) return result;
-		try {
-			result.ModalOverflow = facts.ModalOverflow;
-			result.Modals.reserve(facts.Modals.size());
-			for (const auto &modal : facts.Modals)
-				result.Modals.push_back({modal.Collector, {}, modal.Next, {}, {}});
-			result.Hovered = PointerPick(facts, pointer);
-			if (pointer.Inside && pointer.Down) {
-				const auto bar = PointerBar(facts, pointer);
-				const auto drag = PointerDrag(facts, pointer);
-				const auto canvas = PointerCanvas(facts, pointer);
-				result.VisualGraph = PointerGraph(facts, pointer).Target;
-				result.VisualBar = bar.Target;
-				result.VisualBarGrab = bar.Grab;
-				result.VisualBarVertical = bar.Vertical;
-				result.VisualBarState = PointerScrollState(facts, bar.Target);
-				result.VisualDrag = drag.Target;
-				result.VisualDetector = drag.Detector;
-				result.VisualDragPoint = drag.Point;
-				result.VisualDragStart = drag.Start;
-				result.VisualDragAngle = drag.Angle;
-				result.VisualCanvas = canvas.Target;
-				result.VisualCanvasState = PointerScrollState(facts, canvas.Target);
-				if (const auto *motion = facts.ScrollMotionOf(canvas.Target))
-					result.VisualCanvasOvershoot = motion->Overshoot;
-			}
-			if (pointer.Inside && pointer.Wheel != 0) {
-				const auto wheel = PointerWheel(facts, pointer);
-				result.VisualWheel = wheel.Target;
-				result.VisualWheelGraph = wheel.Graph;
-				result.VisualWheelOrigin = wheel.Origin;
-				result.VisualWheelPoint = wheel.Point;
-				if (const auto *graph = facts.NodeCanvasOf(wheel.Target)) {
-					result.VisualWheelValues = {
-						graph->Pan.X, graph->Pan.Y, graph->Zoom, graph->MinimumZoom, graph->MaximumZoom
-					};
-				} else if (const auto *scrolling = facts.ScrollingOf(wheel.Target)) {
-					if (const auto *state = facts.ScrollStateOf(wheel.Target)) {
-						result.VisualWheelValues = {
-							scrolling->CanvasPosition.X,
-							scrolling->CanvasPosition.Y,
-							state->CanvasSize.X,
-							state->CanvasSize.Y,
-							state->WindowSize.X,
-							state->WindowSize.Y
-						};
-						result.VisualWheelFlags = static_cast<uint8_t>(scrolling->Direction);
-					}
-				}
-			}
-			if (facts.IsEntry(result.Hovered)) {
-				if (pointer.Inside && pointer.Down) {
-					const auto *node = facts.Find(result.Hovered);
-					result.VisualEntryClearOnFocus = node->EntryClearOnFocus;
-					result.VisualEntryHasLabel = node->EntryHasLabel;
-					result.VisualEntryText = node->EntryText;
-				}
-				if (const auto caret = PointerCaret(facts, pointer, result.Hovered))
-					result.VisualCaret = *caret;
-			}
-			size_t keyBytes = 0;
-			for (size_t index = facts.CommandCount(); index > 0; --index) {
-				const auto &command = facts.CommandAt(index - 1);
-				if (!PointerCollectorAllowed(facts, pointer, command.Collector) ||
-					!PointerContains(facts, command, pointer.Position))
-					continue;
-				if (result.Hits.size() == MAX_POINTER_HITS ||
-					command.Key.size() > MAX_POINTER_KEY_BYTES - keyBytes)
-					return result;
-				keyBytes += command.Key.size();
-				result.Hits.push_back(
-					{command.Source,
-					 command.Collector,
-					 command.Collection,
-					 command.Key,
-					 command.Index,
-					 command.Bounds,
-					 command.Clip,
-					 PointerLogical(facts, command.Collector, pointer.Position),
-					 command.Rotation,
-					 facts.Reach(command.Source)}
-				);
-			}
-			result.Valid = true;
-			return result;
-		} catch (const std::bad_alloc &) {
-			return result;
-		}
 	}
 
 	bool CapturePointerFrameFacts(
@@ -219,7 +118,6 @@ namespace engine::gui::detail {
 		try {
 			PointerFrameFacts result;
 			result.StoreIdentity = store.Identity();
-			result.CanvasSize = list.CanvasSize;
 			result.ModalOverflow = modalOverflow;
 			size_t bytes = 0;
 			if (!Charge<PointerFrameCommand>(list.Commands.size(), bytes) ||
@@ -256,7 +154,6 @@ namespace engine::gui::detail {
 				}
 				if (!Charge<char>(command.Key.size(), bytes)) return false;
 				PointerFrameCommand copy;
-				copy.Kind = command.Kind;
 				copy.Spatial = command.Spatial;
 				copy.Source = command.Source;
 				copy.Collector = command.Collector;
@@ -266,22 +163,6 @@ namespace engine::gui::detail {
 				copy.Bounds = command.Bounds;
 				copy.Clip = command.Clip;
 				copy.Rotation = command.Rotation;
-				if (command.Kind == DrawKind::Text && store.Get<Entry>(command.Source) != nullptr) {
-					const auto &shape = command.Shaping;
-					if (!Charge<ShapedGlyph>(shape.Glyphs.size(), bytes) ||
-						!Charge<ShapedLine>(shape.Lines.size(), bytes) ||
-						!Charge<ShapedCaretStop>(shape.CaretStops.size(), bytes) ||
-						!Charge<uint32_t>(shape.GraphemeBoundaries.size(), bytes))
-						return false;
-					copy.TextSize = command.TextSize;
-					copy.LineHeight = command.LineHeight;
-					copy.XAlignment = command.XAlignment;
-					copy.YAlignment = command.YAlignment;
-					copy.Shaping.Glyphs = shape.Glyphs;
-					copy.Shaping.Lines = shape.Lines;
-					copy.Shaping.CaretStops = shape.CaretStops;
-					copy.Shaping.GraphemeBoundaries = shape.GraphemeBoundaries;
-				}
 				result.Commands.push_back(std::move(copy));
 				add(command.Source);
 				add(command.Collector);
@@ -341,8 +222,6 @@ namespace engine::gui::detail {
 				if (const auto *entry = store.Get<Entry>(entity)) {
 					node.TextEntry = true;
 					node.EntryClearOnFocus = entry->ClearTextOnFocus;
-					node.EntryEditable = entry->TextEditable;
-					node.EntryMultiline = entry->MultiLine;
 					if (const auto *label = store.Get<Label>(entity)) {
 						if (label->Text.size() > MAX_POINTER_ENTRY_TEXT_BYTES ||
 							!Charge<char>(label->Text.size(), bytes))
@@ -359,7 +238,6 @@ namespace engine::gui::detail {
 				if (const auto *value = store.Get<Selection>(entity)) node.SelectionValue = *value;
 				if (const auto *value = store.Get<Scrolling>(entity)) node.ScrollingValue = *value;
 				if (const auto *value = store.Get<ScrollState>(entity)) node.ScrollValue = *value;
-				if (const auto *value = store.Get<ScrollMotion>(entity)) node.MotionValue = *value;
 				if (const auto *value = store.Get<NodeCanvas>(entity)) node.CanvasValue = *value;
 				if (const auto *value = store.Get<Resolved>(entity)) node.ResolvedValue = *value;
 				const bool takes = node.GuiButton || node.TextEntry || node.NodeLink ||
@@ -370,7 +248,6 @@ namespace engine::gui::detail {
 					const auto *detector = store.Get<DragDetector>(child);
 					if (detector && detector->Enabled) {
 						node.Detector = child;
-						node.DetectorValue = *detector;
 					}
 				});
 				Entity ancestor = entity;

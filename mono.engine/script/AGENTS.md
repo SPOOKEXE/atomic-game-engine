@@ -80,6 +80,10 @@ presents.
 - **A service over a client subsystem is a resource in `scene`.** A script writes
   it and the device's owner reads it, as `scene::AudioState` does. This module may
   not name `audio` or `input`.
+- **A script reaches the network only through a factory its host put in
+  `RuntimeLimits`.** No factory means no sockets. What a script may reach is the
+  host's list in `game::WebSocketAccess`, never a value from a script or the store.
+  `WebSocketService.cpp` has the decision, `WebSockets` the delivery both VMs share.
 
 ## Determinism
 

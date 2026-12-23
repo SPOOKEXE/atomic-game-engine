@@ -43,20 +43,6 @@ namespace engine::graph {
 		return "?";
 	}
 
-	const char *Describe(NumericClass numeric) {
-		switch (numeric) {
-		case NumericClass::Float:
-			return "float";
-		case NumericClass::Unsigned:
-			return "unsigned integer";
-		case NumericClass::Signed:
-			return "signed integer";
-		case NumericClass::Depth:
-			return "depth";
-		}
-		return "?";
-	}
-
 	bool RunsPerView(NodeScope scope) {
 		return scope == NodeScope::View;
 	}
@@ -175,11 +161,6 @@ namespace engine::graph {
 
 	bool IsDepth(ResourceFormat format) {
 		return NumericClassOf(format) == NumericClass::Depth;
-	}
-
-	bool IsInteger(ResourceFormat format) {
-		return NumericClassOf(format) == NumericClass::Unsigned ||
-			   NumericClassOf(format) == NumericClass::Signed;
 	}
 
 	bool IsBlockCompressed(ResourceFormat format) {
@@ -354,8 +335,6 @@ namespace engine::graph {
 			return "a node writes a read-only resource";
 		case GraphStatus::ReadsBeforeWrite:
 			return "a node reads something nothing earlier wrote";
-		case GraphStatus::TooManyNodes:
-			return "past the node limit";
 		case GraphStatus::SharedBetweenViews:
 			return "a shared node sits between two per-view nodes";
 		case GraphStatus::SharedWriteConflict:

@@ -1,0 +1,277 @@
+#pragma once
+
+// The plants of every `FoliageField` a renderer shows, on the device.
+//
+// Plants live in one buffer, a run a batch, and stay there while some view shows
+// their batch. Each frame the CPU walks the batches, which are a few thousand
+// boxes at most, and the device walks the plants of the ones an eye may see:
+//
+//   cull       files plants by species and level, for each eye
+//   arguments  gives each draw the count of its bucket
+//   draw       one indirect draw a material run, in the foliage and shadow nodes
+//
+// The eyes are the camera and the sun's two maps. An eye's buckets are sized on
+// the CPU from the levels a batch's box can reach, so the device never runs out
+// and never reads a count back.
+
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
+
+#include <engine/render/foliage/FoliageView.hpp>
+
+#include <SDL3/SDL_gpu.h>
+#include <glm/mat4x4.hpp>
+#include <glm/vec4.hpp>
+
+#include <array>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <span>
+#include <unordered_map>
+#include <vector>
+
+namespace engine::render {
+	// The most plants on the device at once, 256 MiB of them.
+	inline constexpr uint32_t MAXIMUM_RESIDENT_PLANTS = 1u << 23;
+	// The most plants one frame uploads. The rest follow in the next frames, so a
+	// forest that appears whole costs several frames a little and none a lot.
+	inline constexpr uint32_t MAXIMUM_PLANTS_UPLOADED = 1u << 20;
+	// Plants one group of `foliage-cull.comp` looks at.
+	inline constexpr uint32_t FOLIAGE_CHUNK = 64;
+
+	// Rows of `foliage-common.glsl`.
+	//@{
+	struct FoliageBatchRow {
+		glm::vec4 Position{0.0f};
+		glm::vec4 Rotation{0.0f, 0.0f, 0.0f, 1.0f};
+		std::array<uint32_t, 4> Range{};
+	};
+	static_assert(sizeof(FoliageBatchRow) == 48);
+
+	struct FoliageSpeciesRow {
+		glm::vec4 Centre{0.0f};
+		glm::vec4 Starts{0.0f};
+		glm::vec4 Shape{0.0f};
+		glm::vec4 Wind{0.0f};
+		std::array<uint32_t, 4> Levels{};
+	};
+	static_assert(sizeof(FoliageSpeciesRow) == 80);
+	//@}
+
+	// Who looks at the plants. An index of `FoliageDevice`'s eyes.
+	enum class FoliageEye : uint8_t {
+		Camera,
+		SunNear,
+		SunFar,
+		Count,
+	};
+
+	// How one eye looks.
+	struct FoliageLook {
+		bool Used = false;
+		glm::mat4 ViewProjection{1.0f};
+		// Whether the near and far planes cut. A sun map clamps depth instead.
+		bool Ends = true;
+		// Levels coarser than the camera would draw.
+		uint32_t Skip = 0;
+		// Whether plants fade between levels.
+		bool Fades = true;
+	};
+
+	// Everything a frame's foliage is prepared from.
+	struct FoliageFrame {
+		std::array<FoliageLook, size_t(FoliageEye::Count)> Looks;
+		// Levels are chosen from here for every eye.
+		core::Vector3 Eye;
+		// Multiplies distances: one for a vertical field of view of 70 degrees.
+		float Lens = 1.0f;
+		// Metres a second.
+		core::Vector3 Wind;
+		double Seconds = 0.0;
+	};
+
+	// What the last prepared view asked of the device, for panels and tests.
+	struct FoliageCounts {
+		uint32_t Fields = 0;
+		uint32_t Batches = 0;
+		uint32_t ResidentPlants = 0;
+		// Plants the device culled, for each eye.
+		std::array<uint32_t, size_t(FoliageEye::Count)> Candidates{};
+		std::array<uint32_t, size_t(FoliageEye::Count)> Draws{};
+	};
+
+	class FoliageDevice {
+	  public:
+		// Brings the view's plants to the device and culls them for every used eye,
+		// outside any pass.
+		void Prepare(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			const View &view,
+			const FoliageFrame &frame
+		);
+
+		// Whether an eye has anything to draw.
+		bool Draws(FoliageEye eye) const {
+			return !Eyes[size_t(eye)].Draws.empty();
+		}
+
+		// Draws an eye's plants in the open pass.
+		//
+		// @return How many draw calls that took.
+		uint32_t Draw(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			FoliageEye eye,
+			const glm::mat4 &viewProjection,
+			TargetFormats formats
+		);
+
+		// Whether the wind moved a plant in the frame last recorded.
+		bool Moving(uint64_t frame) const {
+			return MovedFrame != 0 && MovedFrame + 1 >= frame;
+		}
+
+		const FoliageCounts &Counts() const {
+			return Last;
+		}
+
+		// The plants, their number and the frame's tables, for a pass that builds
+		// its own structure over them. Null before the first plant arrives.
+		SDL_GPUBuffer *Plants() const {
+			return Arena.Handle;
+		}
+
+		// Drops what one world's fields hold.
+		void Forget(uint64_t world, const core::Name &name);
+		void Release(SDL_GPUDevice *device);
+
+	  private:
+		struct Buffer {
+			SDL_GPUBuffer *Handle = nullptr;
+			uint32_t Bytes = 0;
+		};
+
+		// Where one batch's plants are.
+		struct Run {
+			uint32_t First = 0;
+			uint32_t Count = 0;
+			uint32_t References = 0;
+			// Held until they are uploaded.
+			std::shared_ptr<const std::vector<scene::FoliageInstance>> Waiting;
+		};
+
+		struct Held {
+			uint64_t World = 0;
+			core::Name Name;
+			uint64_t Revision = 0;
+			uint64_t Seen = 0;
+			// By batch, null where the device had no room.
+			std::vector<Run *> Runs;
+			std::vector<uint64_t> Keys;
+		};
+
+		// A species as this frame draws it.
+		struct Ladder {
+			std::array<const MeshEntry *, scene::FOLIAGE_LODS> Meshes{};
+			uint32_t Count = 0;
+			FoliageSpeciesRow Row;
+			scene::FoliageSpecies Look;
+			// Where the nearest drawn plant is, for texture detail.
+			float Nearest = 0.0f;
+		};
+
+		struct DrawCall {
+			SDL_GPUTexture *Texture = nullptr;
+			glm::vec4 Colour{1.0f};
+			glm::vec4 Surface{0.0f};
+		};
+
+		struct Eye {
+			Buffer Chunks, Buckets, Visible, Table, Arguments;
+			std::vector<std::array<uint32_t, 2>> ChunkRows;
+			std::vector<std::array<uint32_t, 4>> BucketRows;
+			std::vector<std::array<uint32_t, 4>> TableRows;
+			std::vector<DrawCall> Draws;
+			uint32_t Capacity = 0;
+		};
+
+		struct Upload {
+			SDL_GPUBuffer *To = nullptr;
+			uint32_t Offset = 0;
+			const void *From = nullptr;
+			uint32_t Bytes = 0;
+			// Whether the buffer is written whole and may be swapped for a free one.
+			bool Whole = true;
+		};
+
+		bool Load(RendererAccess::Impl &state);
+		bool Reserve(SDL_GPUDevice *device, Buffer &buffer, uint64_t bytes, SDL_GPUBufferUsageFlags usage);
+		// Finds or makes the runs of a field's batches.
+		Held &Hold(const FoliageFieldView &field, uint64_t world, const core::Name &name);
+		Run *Take(const scene::FoliageBatch &batch);
+		void Drop(uint64_t key);
+		void DropField(const Held &held);
+		bool Allocate(uint32_t count, uint32_t &first);
+		void Free(uint32_t first, uint32_t count);
+		uint32_t LadderOf(
+			RendererAccess::Impl &state, const View &view, const scene::FoliageSpecies &species, uint64_t key
+		);
+		void Gather(
+			RendererAccess::Impl &state,
+			const FoliageFieldView &field,
+			const Held &held,
+			const FoliageFrame &frame
+		);
+		void ListDraws(RendererAccess::Impl &state, const View &view);
+		bool Send(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command);
+		bool Cull(SDL_GPUCommandBuffer *command, const FoliageFrame &frame);
+
+		bool Tried = false;
+		bool Ready = false;
+		SDL_GPUComputePipeline *CullPipeline = nullptr;
+		SDL_GPUComputePipeline *ArgumentsPipeline = nullptr;
+		SDL_GPUShader *Vertex = nullptr, *Fragment = nullptr, *ShadowVertex = nullptr,
+					  *ShadowFragment = nullptr;
+		TargetPipeline Surface, Shadow;
+
+		Buffer Arena;
+		uint32_t ArenaPlants = 0;
+		// Free runs by where they start.
+		std::map<uint32_t, uint32_t> Spare;
+		std::unordered_map<uint64_t, Run> Runs;
+		std::vector<Run *> Arriving;
+		std::unordered_map<uint64_t, Held> Fields;
+		bool Full = false;
+
+		// This frame's.
+		//@{
+		Buffer BatchTable, SpeciesTable;
+		std::vector<FoliageBatchRow> BatchRows;
+		std::vector<FoliageSpeciesRow> SpeciesRows;
+		std::vector<Ladder> Ladders;
+		std::unordered_map<uint64_t, uint32_t> LadderRows;
+		std::array<Eye, size_t(FoliageEye::Count)> Eyes;
+		std::vector<Upload> Uploads;
+		uint32_t BucketCount = 0;
+		//@}
+		SDL_GPUTransferBuffer *Staging = nullptr;
+		uint32_t StagingBytes = 0;
+		glm::vec4 Wind{0.0f};
+		glm::vec4 Clock{0.0f};
+		uint64_t Serial = 0;
+		uint64_t MovedFrame = 0;
+		FoliageCounts Last;
+	};
+
+	void ReleaseFoliage(RendererAccess::Impl &state);
+	void ForgetFoliage(RendererAccess::Impl &state, uint64_t world, const core::Name &name);
+	// Changes every frame while the wind moves a drawn plant, and zero otherwise.
+	uint64_t FoliageMotionSignature(const RendererAccess::Impl &state, double seconds);
+	// The box round a view's plants that cast, no further than `reach` metres from
+	// the eye on each axis, or nothing.
+	std::optional<core::AABB>
+	FoliageCasterBounds(std::span<const FoliageFieldView> fields, const core::Vector3 &eye, float reach);
+}

@@ -185,6 +185,7 @@ namespace studio {
 				});
 			}
 		});
+		limits.WebSockets = WebSockets;
 		limits.Compute = ComputeHost ? ComputeHost(std::string(settings.Name.Text()))
 									 : engine::script::ComputeBridgeFactory{};
 		limits.NodeGraphs = NodeGraphs;

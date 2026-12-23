@@ -340,6 +340,15 @@ namespace engine::script {
 				return Context.DataLifecycle;
 			}
 
+			WebSockets &Sockets() override {
+				if (Context.Package != nullptr) Raise("data-script packages may not open sockets");
+				return Context.Sockets;
+			}
+
+			ecs::Entity Source() const override {
+				return ExecutionSource(State);
+			}
+
 			TweenTable &Tweens() override {
 				if (Context.Package != nullptr) {
 					Raise("data-script packages may not create tweens");
@@ -434,6 +443,10 @@ namespace engine::script {
 
 			bool IsNil(size_t index) const override {
 				return lua_isnoneornil(State, Slot(index));
+			}
+
+			bool IsString(size_t index) const override {
+				return lua_type(State, Slot(index)) == LUA_TSTRING;
 			}
 
 			size_t Arguments() const override {

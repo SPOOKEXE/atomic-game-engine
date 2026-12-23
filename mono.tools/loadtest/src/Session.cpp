@@ -40,22 +40,6 @@ namespace loadtest {
 		return static_cast<float>(value >> 40u) * SCALE * TURN;
 	}
 
-	const char *Describe(Stage stage) {
-		switch (stage) {
-		case Stage::Dialling:
-			return "dialling";
-		case Stage::Streaming:
-			return "streaming";
-		case Stage::Playing:
-			return "playing";
-		case Stage::Refused:
-			return "gave up";
-		case Stage::TimedOut:
-			return "timed out";
-		}
-		return "?";
-	}
-
 	bool Terminal(Stage stage) {
 		return stage == Stage::Refused || stage == Stage::TimedOut;
 	}

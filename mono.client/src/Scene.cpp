@@ -62,6 +62,7 @@
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/WeatherVortex.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
@@ -1177,6 +1178,12 @@ namespace client {
 		RegisterClientComponents();
 		store.Observe<engine::scene::GpuBodyField>();
 		store.Observe<engine::scene::GpuParticleField>();
+		store.Observe<engine::scene::FoliageField>();
+		store.Observe<engine::scene::FoliageBuilt>();
+		store.Observe<engine::scene::FoliageSpecies>();
+		// A species is found by its name and parent.
+		store.Observe<engine::ecs::InstanceName>();
+		store.Observe<engine::ecs::Hierarchy>();
 		store.Observe<engine::scene::GpuParticleSource>();
 		store.Observe<engine::scene::WeatherVortex>();
 		store.Observe<engine::weather::StatefulWeatherCheckpoint>();

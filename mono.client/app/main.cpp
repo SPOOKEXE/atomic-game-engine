@@ -13,6 +13,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/game/WebSockets.hpp>
 #include <engine/net/ConditionOptions.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/ProcessChannel.hpp>
@@ -77,6 +78,8 @@ int main(int argc, char **argv) {
 
 	engine::core::Arguments arguments("client", "atomic - runs a game.");
 	engine::core::Config::DeclareOptions(arguments);
+
+	engine::game::DeclareWebSocketOptions(arguments);
 
 	arguments.Flag("stats", "Open the F3 statistics panel at startup");
 	arguments.Flag("net", "Open the F4 network panel at startup (needs --connect)");
@@ -279,6 +282,8 @@ int main(int argc, char **argv) {
 		engine::core::Flags::Set("engine.serial-compute", "true", engine::core::FlagSource::CommandLine);
 	}
 
+	engine::game::ApplyWebSocketOptions(arguments);
+
 	const engine::core::ConfigReport settings = engine::core::Config::Apply(arguments);
 	if (!settings.Ok) {
 		std::fprintf(stderr, "%s\n", settings.Error.c_str());
@@ -297,6 +302,13 @@ int main(int argc, char **argv) {
 	// expects - built-in, config file, environment, then what they typed -
 	// falls out of one rule rather than being re-derived per option.
 	client::Options options = client::OptionsFromFlags();
+	std::string refused;
+	if (auto sockets = engine::game::WebSocketAccess::FromFlags(refused)) {
+		options.WebSockets = std::move(*sockets);
+	} else {
+		std::fprintf(stderr, "%s\n", refused.c_str());
+		return 2;
+	}
 	options.Width = static_cast<int>(arguments.GetInteger("width", options.Width));
 	options.Height = static_cast<int>(arguments.GetInteger("height", options.Height));
 	if (auto device = arguments.Get("device")) options.Device = *device;

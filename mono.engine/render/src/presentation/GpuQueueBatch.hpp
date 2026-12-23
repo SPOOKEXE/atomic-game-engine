@@ -110,7 +110,6 @@ namespace engine::render {
 			std::function<bool(SDL_GPUCommandBuffer *)> record,
 			std::span<const uint32_t> dependencies,
 			GpuTaskCompletion completion = {});
-		void JoinAtEnd(uint32_t task);
 		bool SubmitEarlier(SDL_GPUCommandBuffer *finalCommand);
 		bool Complete(bool submitted, bool finalHandedOff = true);
 		void Abort();

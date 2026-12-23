@@ -342,14 +342,17 @@ namespace engine::render {
 		// The view's highlights over the image it reads: a mask of the covered
 		// rows, then their fill and outline. See `nodes/HighlightNodes.cpp`.
 		bool RecordNodeHighlights(const graph::RunContext &context);
+		bool RecordNodeFoliage(const graph::RunContext &context);
+		// The plants of the sun's far map, over the parts already in it.
+		bool RecordFarFoliageShadow(const AtlasQuadrant &region);
 
 		// What a port of the running node reads, or nothing when it is not wired.
 		Impl::NamedTexture ReadPort(const graph::RunContext &context, core::Name port);
 
 		// Whether a kind draws on the scene image it reads instead of into another.
 		static bool DrawsOverInput(core::Name kind);
-		// Whether a node that draws over the image it reads has nothing to draw on it
-		// this frame, so the image is as its last writer left it.
+		// Whether a node that draws over the images it reads, plants among them, has
+		// nothing to draw this frame, so they are as their last writer left them.
 		bool OverpaintIdle(const graph::Node &node);
 
 		// The water of the view's world, or null. `SyncWater` keyed it by the name
@@ -509,6 +512,7 @@ namespace engine::render {
 
 		// `gbuffer` and `transparent`: the material head and the ordered tail.
 		static void RegisterGeometryNodes(ContextNodeTable<ViewRecording> &nodes);
+		static void RegisterFoliageNodes(ContextNodeTable<ViewRecording> &nodes);
 
 		// `last-frame`, `depth-linearise`, `hzb`, `ssao`, `deferred-lighting`,
 		// `sky`, `dof`, `god-rays`, `bloom` and `tonemap`: the screen-space chain over the material head.

@@ -55,6 +55,7 @@
 #include "BoneControllerMethods.hpp"
 #include "CharacterMethods.hpp"
 #include "ClothMethods.hpp"
+#include "FoliageMethods.hpp"
 #include "GltfCodec.hpp"
 #include "ImageGraphReadback.hpp"
 #include "MeshDeformMethods.hpp"
@@ -117,6 +118,7 @@
 #include <engine/script/Subtree.hpp>
 #include <engine/script/Tasks.hpp>
 #include <engine/script/TextChatService.hpp>
+#include <engine/script/WebSockets.hpp>
 
 #include <algorithm>
 #include <array>
@@ -432,8 +434,7 @@ namespace engine::script {
 		// `GetMouseLocation`'s, so a pointer maps straight into the world.
 		//
 		// `ScreenPointToRay` is not here: it subtracts the GUI inset, which is a
-		// fact about the host's `gui::Screen` that this layer cannot name (see
-		// `gui::GuiInset`).
+		// fact about the host's `gui::Screen` that this layer cannot name.
 		void ViewportPointToRay(ScriptCall &call) {
 			scene::CameraViewport viewport;
 			if (!scene::ResolveCameraViewport(call.World(), call.Subject(), viewport)) {
@@ -3218,10 +3219,14 @@ namespace engine::script {
 			rows.insert(rows.end(), teleport.begin(), teleport.end());
 			const std::span<const InstanceMethod> bodies = BodyFieldInstanceMethods();
 			rows.insert(rows.end(), bodies.begin(), bodies.end());
+			const std::span<const InstanceMethod> foliage = FoliageInstanceMethods();
+			rows.insert(rows.end(), foliage.begin(), foliage.end());
 			const std::span<const InstanceMethod> vehicles = VehicleInstanceMethods();
 			rows.insert(rows.end(), vehicles.begin(), vehicles.end());
 			const std::span<const InstanceMethod> sound = SoundServiceInstanceMethods();
 			rows.insert(rows.end(), sound.begin(), sound.end());
+			const std::span<const InstanceMethod> sockets = WebSocketInstanceMethods();
+			rows.insert(rows.end(), sockets.begin(), sockets.end());
 			return rows;
 		}();
 		return ALL;

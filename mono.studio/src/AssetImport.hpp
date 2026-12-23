@@ -105,6 +105,8 @@ namespace studio {
 		// Only the one `Kind` names is filled. Audio keeps its file's bytes.
 		engine::assets::TextureData Texture;
 		engine::assets::MeshData Mesh;
+		// arch-waiver ecs-copy: read from the cooked file, before any world
+		// has a row for it.
 		engine::scene::CollisionShapes Shapes;
 		engine::scene::MaterialMaps Material;
 		std::vector<std::byte> Audio;

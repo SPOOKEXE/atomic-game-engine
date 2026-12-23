@@ -5,6 +5,7 @@
 #include "bodies/BodyField.hpp"
 #include "capture/LocalShadowFaces.hpp"
 #include "capture/ViewRecording.hpp"
+#include "foliage/FoliageDevice.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/Primitives.hpp"
 
@@ -296,6 +297,15 @@ namespace engine::render {
 			}
 
 			State->SecondarySlotMask = previousMask;
+			if (State->Foliage != nullptr)
+				Result.DrawCalls += State->Foliage->Draw(
+					*State,
+					Live.Command,
+					pass,
+					FoliageEye::SunNear,
+					Prepared.LightViewProjection,
+					PackDepthFormat(State->ShadowFormat)
+				);
 			{
 				ENGINE_PROFILE_CAT("shadow end", core::ProfileCategory::Render);
 				SDL_EndGPURenderPass(pass);
@@ -315,6 +325,7 @@ namespace engine::render {
 					State->BeamTexture, State->DepthFormat, Prepared.FarLightViewProjection, &region
 				))
 				return false;
+			if (!RecordFarFoliageShadow(region)) return false;
 			State->Beams.SunFar = Prepared.FarLightViewProjection;
 			State->Beams.SunFarRegion = region.Window;
 			State->Beams.SunCascade = glm::vec4{

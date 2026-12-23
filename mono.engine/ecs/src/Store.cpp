@@ -1127,14 +1127,6 @@ namespace engine::ecs {
 		return engine::ecs::FindFirstChildWhichIsA(*State, instance, id, recursive);
 	}
 
-	Entity Store::FindFirstAncestor(Entity instance, std::string_view name) const {
-		return engine::ecs::FindFirstAncestor(*State, instance, name);
-	}
-
-	Entity Store::FindFirstAncestorOfClass(Entity instance, ClassId id) const {
-		return engine::ecs::FindFirstAncestorOfClass(*State, instance, id);
-	}
-
 	Entity Store::FindFirstAncestorWhichIsA(Entity instance, ClassId id) const {
 		return engine::ecs::FindFirstAncestorWhichIsA(*State, instance, id);
 	}
@@ -1629,37 +1621,6 @@ namespace engine::ecs {
 		// as the set does. Copying it here would allocate on a path an editor
 		// calls once per visible row per frame.
 		return State->Tables[location->Archetype].Set().Ids();
-	}
-
-	void Store::EachChangedRuns(
-		ComponentId component, const std::function<void(const Entity *, void *, size_t)> &body
-	) {
-		RequireOwningThread("EachChangedRuns");
-		if (!component.IsValid()) {
-			return;
-		}
-
-		const ComponentId terms[] = {component, Components::Of<DirtyBits>()};
-		const DeferScope defer(*this);
-		VisitChangedRuns(terms, component, [&](const Entity *entities, void *values, size_t rows) {
-			if (rows != 0) EscapeMutable(component);
-			body(entities, values, rows);
-		});
-	}
-
-	void
-	Store::EachRuns(ComponentId component, const std::function<void(const Entity *, void *, size_t)> &body) {
-		RequireOwningThread("EachRuns");
-		if (!component.IsValid()) {
-			return;
-		}
-
-		const ComponentId terms[] = {component};
-		const DeferScope defer(*this);
-		VisitRuns(terms, component, [&](const Entity *entities, void *values, size_t rows) {
-			if (rows != 0) EscapeMutable(component);
-			body(entities, values, rows);
-		});
 	}
 
 	void Store::EachConstRuns(

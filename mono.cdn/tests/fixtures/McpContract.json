@@ -675,6 +675,12 @@
       "name": "AGENTS.md (engine/videocodec)",
       "uri": "atomic://agents/engine/videocodec"
     },
+    "atomic://agents/engine/water": {
+      "description": "The invariants specific to engine/water. AGENTS.md rule: read this before changing anything in it.",
+      "mimeType": "text/markdown",
+      "name": "AGENTS.md (engine/water)",
+      "uri": "atomic://agents/engine/water"
+    },
     "atomic://agents/engine/weather": {
       "description": "The invariants specific to engine/weather. AGENTS.md rule: read this before changing anything in it.",
       "mimeType": "text/markdown",

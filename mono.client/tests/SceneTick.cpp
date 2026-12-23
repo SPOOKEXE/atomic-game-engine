@@ -1374,12 +1374,15 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	// physics, and so are ragdolls, whose bones are posed before collection. Motor joints become a rig's
 	// bones before the characters step. Who is in which streaming region is settled after physics. The
 	// physics hooks close each tick's query record last. What fell below the world is removed before
-	// simulation. Sounds are moved along their clips after the scripts.
-	REQUIRE(timings.size() == 66);
+	// simulation. Sounds are moved along their clips after the scripts. Bodies of water and motion matching
+	// step before simulation, and faces take their pose just before collection.
+	REQUIRE(timings.size() == 69);
 	const auto hasTiming = [&timings](const std::string_view name) {
 		return std::ranges::any_of(timings, [name](const auto &timing) { return timing.Name == name; });
 	};
 	CHECK(hasTiming("advance-animation-tracks"));
+	CHECK(hasTiming("animation.motion-matching"));
+	CHECK(hasTiming("scene.faces"));
 	CHECK(hasTiming("deform.strands"));
 	CHECK(hasTiming("evaluate-animations"));
 	CHECK(hasTiming("resolve-bones"));

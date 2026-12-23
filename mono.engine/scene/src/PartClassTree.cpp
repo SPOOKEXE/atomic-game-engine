@@ -12,6 +12,7 @@
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
@@ -1036,6 +1037,8 @@ namespace engine::scene {
 			RegisterWeatherVortexProperties(weatherVortex);
 			TagDeclaredProperties(weatherVortex, core::Name("Weather"));
 			TagProperty(weatherVortex, "Enabled", "Behavior");
+			// Plants held as batches. Appended to keep existing class ids.
+			RegisterFoliageClasses(instance, pvInstance);
 			// Water bodies. Appended to keep existing class ids.
 			RegisterWaterClasses(pvInstance, instance);
 			// Motion matching, retargeting, faces and feet. Appended likewise.

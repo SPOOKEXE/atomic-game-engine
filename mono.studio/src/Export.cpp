@@ -32,9 +32,7 @@ namespace studio {
 		Convert(engine::game::ProjectValidationReport &into, const engine::delivery::ValidationReport &from) {
 			for (const engine::delivery::ValidationFinding &finding : from.Findings) {
 				ProjectFindingSeverity severity = ProjectFindingSeverity::Error;
-				if (finding.Severity == engine::delivery::ValidationSeverity::Warning) {
-					severity = ProjectFindingSeverity::Warning;
-				} else if (finding.Severity == engine::delivery::ValidationSeverity::Skipped) {
+				if (finding.Severity == engine::delivery::ValidationSeverity::Skipped) {
 					severity = ProjectFindingSeverity::Skipped;
 				}
 				into.Add(finding.Code, severity, finding.Source, finding.Path, finding.Explanation);

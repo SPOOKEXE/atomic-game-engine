@@ -1197,13 +1197,6 @@ namespace engine::render {
 			if (job->Ticket == ticket) job->Canceled = true;
 		return canceled;
 	}
-	void ComputeGraph::Reset(computegraph::Owner owner) {
-		Held->RequireThread();
-		for (auto &job : Held->Jobs)
-			job->Canceled = true;
-		Held->Queue.Reset(std::move(owner));
-		if (Held->Profiling) Held->Profiling->Records = {};
-	}
 	bool ComputeGraph::SetOutsideDeviceBytes(uint64_t bytes) {
 		Held->RequireThread();
 		if (bytes > computegraph_detail::MAXIMUM_DEVICE_BYTES - Held->DeviceBytes) return false;

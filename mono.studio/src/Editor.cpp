@@ -24,6 +24,7 @@
 #include <engine/game/CollisionContent.hpp>
 #include <engine/game/PhysicalParticles.hpp>
 #include <engine/game/WeatherGround.hpp>
+#include <engine/game/WebSockets.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
@@ -3753,6 +3754,9 @@ namespace studio {
 					auto &obstacles = State->BodyObstacles[view.ParticleWorldName];
 					engine::render::CollectGpuBodyObstacles(store, bodies, obstacles);
 					view.BodyObstacles = &obstacles;
+					auto &foliage = State->Foliage[view.ParticleWorldName];
+					engine::render::CollectFoliage(store, foliage);
+					view.Foliage = foliage;
 					ENGINE_PROFILE_CAT("effect lights and volumes", engine::core::ProfileCategory::Render);
 					static thread_local std::vector<uint32_t> visible;
 					static thread_local std::vector<engine::core::AABB> receivers;
@@ -5876,23 +5880,6 @@ namespace studio {
 		return true;
 	}
 
-	bool Editor::ExportWorldFile(WorldId world, const std::filesystem::path &path) {
-		if (!world.IsValid()) {
-			Say("no world to export", LogLevel::Warning);
-			return false;
-		}
-
-		if (!FlushExportBuffers()) return false;
-		std::string error;
-		if (!engine::game::ExportWorld(*Universe, world, path, error)) {
-			Say("export failed: " + error, LogLevel::Error);
-			return false;
-		}
-
-		Say("exported '" + std::string(Label(Universe->NameOf(world))) + "' to " + path.string());
-		return true;
-	}
-
 	engine::game::UniverseFileOptions Editor::UniverseOptions(bool includePublicCdns) const {
 		engine::game::UniverseFileOptions options = UniverseFileSettings;
 		options.Cdns.clear();
@@ -6093,33 +6080,6 @@ namespace studio {
 			Say("export failed", LogLevel::Error);
 		} else {
 			Say("export failed: " + report.Findings.front().Explanation, LogLevel::Error);
-		}
-	}
-
-	void
-	Editor::BeginWorldExport(const std::filesystem::path &path, bool groundAssets, bool includeRawAssets) {
-		ExportOptions options;
-		options.Product = engine::game::ExportProduct::WorldFile;
-		options.IncludeProcessedAssets = groundAssets;
-		options.IncludeRawAuthoring = includeRawAssets;
-		engine::game::ProjectValidationReport report;
-		const auto request = BuildExportRequest(path, options, report);
-		if (!request || !BeginExport(*request)) {
-			Say("world export could not start", LogLevel::Warning);
-		}
-	}
-
-	void
-	Editor::BeginUniverseExport(const std::filesystem::path &path, bool groundAssets, bool includeRawAssets) {
-		ExportOptions options;
-		options.Product = engine::game::ExportProduct::UniverseFolder;
-		options.IncludeProcessedAssets = groundAssets;
-		options.IncludeRawAuthoring = includeRawAssets;
-		options.IncludePublicCdns = true;
-		engine::game::ProjectValidationReport report;
-		const auto request = BuildExportRequest(path, options, report);
-		if (!request || !BeginExport(*request)) {
-			Say("universe export could not start", LogLevel::Warning);
 		}
 	}
 
@@ -7392,6 +7352,7 @@ namespace studio {
 		engine::script::RuntimeLimits limits;
 		limits.Compute = Renderer.ComputeForWorld(std::string(Universe->NameOf(world).Text()));
 		limits.NodeGraphs = client::PipelineGraphHost(RenderingProfiles);
+		limits.WebSockets = engine::game::MakeWebSocketFactory(Settings.WebSockets);
 		// **The authority is a server and nothing else, in Play as in Run.**
 		// Play's clients are replicas with runtimes of their own
 		// (`SpawnPlayer`), which run every `LocalScript` a client should; a

@@ -353,7 +353,7 @@ namespace studio {
 		}
 
 		static void InstallFactoryTools(Editor &editor, engine::control::Surface &surface) {
-			editor.FactoryHost->InstallTools({.Surface = surface, .RendererReady = true});
+			editor.FactoryHost->InstallTools({.Surface = surface});
 		}
 
 		static bool GizmoCanUndo(const Editor &editor) {

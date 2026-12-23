@@ -147,8 +147,7 @@ namespace engine::datastore {
 					if (state == net::http::FetchState::Ready) {
 						return Transport->Take(fetch);
 					}
-					if (state == net::http::FetchState::Failed || state == net::http::FetchState::Unknown ||
-						state == net::http::FetchState::Cancelled) {
+					if (state == net::http::FetchState::Failed || state == net::http::FetchState::Unknown) {
 						error = "HTTP datastore request failed";
 						return std::nullopt;
 					}

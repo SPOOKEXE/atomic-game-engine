@@ -18,11 +18,11 @@
 
 namespace engine::scene::detail {
 
-	template <class Row> void RegisterBakedBytes(const char *name) {
-		ecs::Components::Register<Row>(
+	template <class T> void RegisterBakedBytes(const char *name) {
+		ecs::Components::Register<T>(
 			name,
 			[](core::ByteWriter &writer, const void *source, size_t count) {
-				const auto *rows = static_cast<const Row *>(source);
+				const auto *rows = static_cast<const T *>(source);
 				for (size_t index = 0; index < count; index++) {
 					writer.WriteUInt32(static_cast<uint32_t>(rows[index].Data.size()));
 					writer.WriteRaw(rows[index].Data.data(), rows[index].Data.size());
@@ -30,12 +30,12 @@ namespace engine::scene::detail {
 				}
 			},
 			[](core::ByteReader &reader, void *destination, size_t count) {
-				auto *rows = static_cast<Row *>(destination);
+				auto *rows = static_cast<T *>(destination);
 				for (size_t index = 0; index < count; index++) {
-					Row &row = rows[index];
+					T &row = rows[index];
 					row = {};
 					const uint32_t bytes = reader.ReadUInt32();
-					if (bytes > Row::MAXIMUM_BYTES || reader.Remaining() < sizeof(uint32_t) ||
+					if (bytes > T::MAXIMUM_BYTES || reader.Remaining() < sizeof(uint32_t) ||
 						bytes > reader.Remaining() - sizeof(uint32_t)) {
 						reader.Fail();
 						return;
@@ -49,10 +49,10 @@ namespace engine::scene::detail {
 	}
 
 	// Replaces the bytes and moves the revision, unless they are the same bytes.
-	template <class Row>
+	template <class T>
 	bool SetBakedBytes(ecs::Store &store, ecs::Entity instance, std::span<const std::byte> bytes) {
-		Row *row = store.GetMutable<Row>(instance);
-		if (row == nullptr || bytes.size() > Row::MAXIMUM_BYTES) return false;
+		T *row = store.GetMutable<T>(instance);
+		if (row == nullptr || bytes.size() > T::MAXIMUM_BYTES) return false;
 		if (std::ranges::equal(row->Data, bytes)) return true;
 		row->Data.assign(bytes.begin(), bytes.end());
 		row->Revision = std::max(row->Revision + 1u, 1u);
@@ -60,17 +60,17 @@ namespace engine::scene::detail {
 	}
 
 	// The bytes as text, for documents. Hidden from scripts, which bake instead.
-	template <class Row, const std::string_view &Raw, const std::string_view &Packed>
+	template <class T, const std::string_view &Raw, const std::string_view &Packed>
 	ecs::PropertyDescriptor BakedTextProperty(std::string_view name) {
 		ecs::PropertyDescriptor property;
 		property.Name = core::Name(name);
 		property.Type = ecs::PropertyType::String;
 		property.Size = sizeof(std::string);
 		property.Scriptable = false;
-		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Row>()});
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<T>()});
 		property.Writes = property.Reads;
 		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
-			const Row *row = store.Get<Row>(instance);
+			const T *row = store.Get<T>(instance);
 			if (row == nullptr) return false;
 			*static_cast<std::string *>(out) =
 				row->Data.empty() ? std::string() : EncodeSavedBlob(Packed, row->Data);
@@ -79,23 +79,23 @@ namespace engine::scene::detail {
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 			const auto &text = *static_cast<const std::string *>(value);
 			std::vector<std::byte> bytes;
-			if (!text.empty() && !DecodeSavedBlob(text, Raw, Packed, Row::MAXIMUM_BYTES, bytes)) return false;
-			return SetBakedBytes<Row>(store, instance, bytes);
+			if (!text.empty() && !DecodeSavedBlob(text, Raw, Packed, T::MAXIMUM_BYTES, bytes)) return false;
+			return SetBakedBytes<T>(store, instance, bytes);
 		};
 		return property;
 	}
 
-	template <class Row> ecs::PropertyDescriptor BakedSizeProperty() {
+	template <class T> ecs::PropertyDescriptor BakedSizeProperty() {
 		ecs::PropertyDescriptor property;
 		property.Name = core::Name("DataSize");
 		property.Type = ecs::PropertyType::Int32;
 		property.Size = sizeof(int32_t);
 		property.Kind = ecs::PropertyKind::Computed;
-		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Row>()});
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<T>()});
 		property.Writes = &ecs::ComponentSet::Intern({});
 		property.Writable = false;
 		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
-			const Row *row = store.Get<Row>(instance);
+			const T *row = store.Get<T>(instance);
 			if (row == nullptr) return false;
 			*static_cast<int32_t *>(out) = static_cast<int32_t>(row->Data.size());
 			return true;
@@ -104,14 +104,14 @@ namespace engine::scene::detail {
 	}
 
 	// A component a running world holds and a save leaves empty.
-	template <class Row> void RegisterUnsavedRow(const char *name) {
-		ecs::Components::Register<Row>(
+	template <class T> void RegisterUnsavedRow(const char *name) {
+		ecs::Components::Register<T>(
 			name,
 			[](core::ByteWriter &, const void *, size_t) {},
 			[](core::ByteReader &, void *destination, size_t count) {
-				auto *rows = static_cast<Row *>(destination);
+				auto *rows = static_cast<T *>(destination);
 				for (size_t index = 0; index < count; index++)
-					rows[index] = Row{};
+					rows[index] = T{};
 			}
 		);
 	}

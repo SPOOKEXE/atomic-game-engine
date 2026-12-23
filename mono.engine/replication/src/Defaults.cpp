@@ -273,8 +273,9 @@ namespace engine::replication {
 			   component == "scene.EditableImage" || component == "scene.TextContent" ||
 			   component == "scene.ShaderSource" || component == "scene.ImageGraph" ||
 			   component == "scene.LocalizationSource" || component == "scene.GpuParticleField" ||
-			   component == "scene.GpuBodyField" || component == "scene.WeatherAcceptedDefinition" ||
-			   component == "weather.Events" || component == "weather.StatefulCheckpoint";
+			   component == "scene.GpuBodyField" || component == "scene.FoliageField" ||
+			   component == "scene.WeatherAcceptedDefinition" || component == "weather.Events" ||
+			   component == "weather.StatefulCheckpoint";
 	}
 
 	bool LocalToTheClient(std::string_view component) {
@@ -313,6 +314,8 @@ namespace engine::replication {
 		if (component == "scene.EditableMeshFit") return true;
 		// What a machine's own scripts posed and welded on the rigs it draws.
 		if (component == "scene.ScriptedPoses" || component == "scene.LocalWeldOffsets") return true;
+		// Generated plants are built from the replicated recipe by each machine that draws.
+		if (component == "scene.FoliageBuilt") return true;
 		// A pose library and a retarget profile are searched and baked with where
 		// they are, and what a track plays is what crosses. The rest is worked
 		// out again by each machine that draws.

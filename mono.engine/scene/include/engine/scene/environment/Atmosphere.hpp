@@ -378,32 +378,15 @@ namespace engine::scene {
 		uint8_t Reserved[2] = {};
 	};
 
-	// The world's atmosphere, or the defaults when it has none.
-	//
-	// **A free function rather than a lookup at every call site**, which is
-	// `SunOf`'s arrangement: "no `Atmosphere` instance" and "an atmosphere of zero
-	// density" have to be the same answer, so a world authored before this reads
-	// as clear air rather than as a null a caller forgot to check.
-	//
-	// @param store The world.
-	// @return Its atmosphere, clamped into range.
-	Atmosphere AtmosphereOf(const ecs::Store &store);
-
-	// The world's cloud layer, or the defaults when it has none.
-	//
-	// A world with no `CloudCompute` instance answers a layer with `Enabled` false,
-	// which is the same "nothing to draw" a density of zero gives.
-	//
-	// @param store The world.
-	// @return Its clouds, clamped into range.
-	Clouds CloudsOf(const ecs::Store &store);
-
 	// Resolves the first skybox, atmosphere and cloud provider beneath
 	// `Lighting`. Each category is independent and follows tree order. Parts,
 	// models and rigs under `Lighting` are storage and are not entered.
 	//
+	// A world with no `Atmosphere` answers a density of zero and one with no
+	// cloud answers `Enabled` false, so clear air is never a null to check for.
+	//
 	// @param store The world.
-	// @return The selected authored environment.
+	// @return The selected authored environment, clamped into range.
 	Environment EnvironmentOf(const ecs::Store &store);
 
 	// The `Atmosphere` class id, registering the scene tree on first call.

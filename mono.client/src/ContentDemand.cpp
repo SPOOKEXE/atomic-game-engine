@@ -10,6 +10,7 @@
 #include <engine/scene/content/TileSets.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
@@ -93,6 +94,7 @@ namespace client {
 		ObserveRevision<engine::scene::LODAuto>(store, revision);
 		ObserveRevision<engine::scene::LODCustom>(store, revision);
 		ObserveRevision<engine::scene::ImageGraph>(store, revision);
+		ObserveRevision<engine::scene::FoliageSpecies>(store, revision);
 		ObserveRevision<engine::effects::ParticleEmitter>(store, revision);
 		ObserveRevision<engine::effects::Beam>(store, revision);
 		ObserveRevision<engine::effects::Trail>(store, revision);
@@ -145,6 +147,18 @@ namespace client {
 				if (meshes)
 					for (const auto texture : meshes->Sheets(visual.Mesh))
 						Want(out, seen, texture);
+			}
+		);
+
+		// Plants draw their meshes without a `Visual`, every level of them.
+		store.Each<const engine::scene::FoliageSpecies>(
+			[&out, &seen, meshes](engine::ecs::Entity, const engine::scene::FoliageSpecies &species) {
+				for (const engine::core::Name &mesh : species.Meshes) {
+					Want(out, seen, mesh);
+					if (meshes)
+						for (const auto texture : meshes->Sheets(mesh))
+							Want(out, seen, texture);
+				}
 			}
 		);
 

@@ -25,12 +25,7 @@ namespace engine::script {
 		const uint64_t key = KeyOf(kind, subject);
 		std::vector<Connection> &list = Lists[key];
 
-		// First connection on this subject, so it joins the walk order. Recorded
-		// once and never re-sorted: `EachSubject` promises the order instances
-		// were first connected in, and a subject that disconnected and
-		// reconnected keeping its old place is the less surprising of the two
-		// answers - a script that toggles a listener does not expect its world
-		// to start reporting changes in a different sequence.
+		// First connection on this subject, so `Any` counts it.
 		if (list.empty()) {
 			SubjectOrder[static_cast<uint8_t>(kind)].push_back(subject);
 		}
@@ -187,24 +182,19 @@ namespace engine::script {
 		}
 	}
 
-	void SignalTable::EachSubject(SignalKind kind, const std::function<void(ecs::Entity)> &body) const {
-		const auto order = SubjectOrder.find(static_cast<uint8_t>(kind));
-		if (order == SubjectOrder.end()) {
-			return;
-		}
-
-		for (const ecs::Entity subject : order->second) {
-			const auto list = Lists.find(KeyOf(kind, subject));
-			if (list == Lists.end() || list->second.empty()) {
-				continue;
-			}
-			body(subject);
-		}
-	}
-
 	void SignalTable::DropSubject(ecs::Entity subject, std::vector<CallbackRef> &released) {
+		// The sockets' are here because a server makes and retires an instance for
+		// every visitor.
 		for (const SignalKind kind :
-			 {SignalKind::Heartbeat, SignalKind::Changed, SignalKind::PropertyChanged}) {
+			 {SignalKind::Heartbeat,
+			  SignalKind::Changed,
+			  SignalKind::PropertyChanged,
+			  SignalKind::WebSocketOpened,
+			  SignalKind::WebSocketMessageReceived,
+			  SignalKind::WebSocketClosed,
+			  SignalKind::WebSocketError,
+			  SignalKind::WebSocketClientConnected}) {
+			if (!Any(kind)) continue;
 			const uint64_t key = KeyOf(kind, subject);
 			const auto list = Lists.find(key);
 			if (list == Lists.end()) {
@@ -219,12 +209,9 @@ namespace engine::script {
 			}
 			Lists.erase(list);
 
-			// Out of the walk order too, or the vector grows by one entry per
-			// destroyed instance for the rest of the world's life and
-			// `EachSubject` hands out a dead handle. Nothing in the engine walks
-			// subjects today - the `.Changed` fan-out is `ChangeQueue`,
-			// subscribed per component with an entity filter - so this is a leak
-			// first and a wrong answer only once something does.
+			// Out of the subjects too, or the vector grows by one entry per
+			// destroyed instance for the rest of the world's life and `Any`
+			// never turns false again.
 			if (const auto order = SubjectOrder.find(static_cast<uint8_t>(kind));
 				order != SubjectOrder.end()) {
 				std::erase(order->second, subject);

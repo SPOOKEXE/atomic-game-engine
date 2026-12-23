@@ -84,11 +84,6 @@ namespace engine::physics {
 	// against it wake.
 	bool Teleport(ecs::Store &store, ecs::Entity body, const core::CFrame &frame);
 
-	// Has a change to a dynamic body's mass, density or collider felt at once.
-	// Every step weighs the bodies it moves, so all this does is wake one that is
-	// asleep.
-	bool RebuildMass(ecs::Store &store, ecs::Entity body);
-
 	// Replaces a dynamic body's persistent world-space force in newtons. A
 	// nonzero load wakes it; zero clears without waking. The load is applied once
 	// per completed physics step until changed.
@@ -98,10 +93,4 @@ namespace engine::physics {
 	// A nonzero load wakes it; zero clears without waking. The load is applied
 	// once per completed physics step until changed.
 	bool SetAppliedTorque(ecs::Store &store, ecs::Entity body, const core::Vector3 &torque);
-
-	// Wakes loaded dynamic bodies, applies `RigidBody` linear and angular
-	// damping as drag, then adds their persistent forces and torques to
-	// velocities for one physics step. Pipeline ownership calls this
-	// immediately before integration.
-	void ApplyPersistentLoads(ecs::Store &store);
 }

@@ -3,7 +3,7 @@
 // Where a datagram came from, and where one is going.
 //
 // This is the transport's half of an address and nothing more. It is a value:
-// copyable, comparable, hashable, and carrying no handle to anything. A
+// copyable, comparable, and carrying no handle to anything. A
 // `Transport` hands one back with every datagram it receives, and takes one with
 // every datagram it sends.
 //
@@ -34,9 +34,6 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
-// For std::hash. Specialising it without the primary template in scope is a
-// wall of errors pointing at the standard library rather than at this file.
-#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -58,12 +55,6 @@ namespace engine::net {
 		// All sixteen address bytes.
 		IPv6,
 	};
-
-	// Returns a stable, human-readable name for an address family.
-	//
-	// @param family The family to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(AddressFamily family);
 
 	// One peer's address and port, as a value with no socket behind it.
 	//
@@ -164,19 +155,5 @@ namespace engine::net {
 		// @param text An address and port, as `127.0.0.1:7777` or `[::1]:7777`.
 		// @return The endpoint, or nothing when the text is not one.
 		static std::optional<Endpoint> Parse(std::string_view text);
-	};
-}
-
-namespace std {
-
-	// Hashing, so an Endpoint keys an unordered container.
-	//
-	// Over the whole value rather than the address alone: two peers behind one
-	// NAT differ only in their port, and a hash that ignored the port would put
-	// every player at a LAN party in one bucket.
-	template <> struct hash<engine::net::Endpoint> {
-		// @param endpoint The endpoint to hash.
-		// @return Its hash.
-		size_t operator()(const engine::net::Endpoint &endpoint) const noexcept;
 	};
 }

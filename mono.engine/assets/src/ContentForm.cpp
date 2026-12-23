@@ -159,15 +159,6 @@ namespace engine::assets {
 		return "unknown";
 	}
 
-	ContentForm FormFromName(std::string_view text) {
-		for (const Row &row : ROWS) {
-			if (row.Name == text) {
-				return row.Form;
-			}
-		}
-		return ContentForm::Unknown;
-	}
-
 	ContentForm FormOfName(std::string_view name) {
 		// What follows the last dot of a generated level is its ratio.
 		if (IsGeneratedLevel(name)) return ContentForm::AMesh;

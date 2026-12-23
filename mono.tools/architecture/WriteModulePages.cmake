@@ -16,7 +16,7 @@
 # layer. Directories outside the graph that carry an `AGENTS.md` go last rather
 # than being dropped.
 #
-# `-DCHECK=YES` compares instead of writing, which is what `just docs-check-pages`
+# `-DCHECK=YES` compares instead of writing, which is what `just docs-pages-check`
 # runs. Rule 6: a rule the build does not check is documentation, and "this page
 # lists every module" is a rule.
 

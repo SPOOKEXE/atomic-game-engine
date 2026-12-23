@@ -136,21 +136,4 @@ namespace engine::examples {
 	// @param name The file name, such as "Rings.luau".
 	// @return The absolute path.
 	std::string ExamplePath(const std::string &name);
-
-	// Compatibility helper for the shipped Luau script demos.
-	// New menus should use `DemosLoader::List` so authored worlds are included.
-	//
-	// The loader walks the directory rather than keeping a second list of names.
-	//
-	// **Sorted, so the order is the same on every machine.** A directory walk is
-	// in whatever order the filesystem answers in, and a menu that reshuffles
-	// itself between runs is one nobody builds muscle memory for.
-	//
-	// Only shipped Luau builders are listed. `LoadScene` can still run a
-	// caller-supplied script in another supported language.
-	//
-	// @return The file names, such as "Rings.luau", sorted. Empty when nothing
-	//         was staged, which is a real situation rather than an error: a
-	//         program built without the example target still runs.
-	std::vector<std::string> ExampleScenes();
 }

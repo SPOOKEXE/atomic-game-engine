@@ -85,18 +85,17 @@ TEST_CASE("thunder waits for listener distance with bounded capacity and no repl
 	REQUIRE(weather::QueueThunder(queue, event, {100, 0, 643.23f}, 20, event.Tick));
 	CHECK(queue.Pending.front().DelaySeconds == Approx(1.0).margin(0.001));
 	CHECK_FALSE(weather::QueueThunder(queue, event, {100, 0, 643.23f}, 20, event.Tick));
-	std::array<weather::ThunderArrival, 1> arrivals;
-	CHECK(weather::TakeDueThunder(queue, event.Tick + 19, arrivals) == 0);
-	CHECK(weather::TakeDueThunder(queue, event.Tick + 21, arrivals) == 1);
-	CHECK(arrivals.front().Event.Id == event.Id);
-	CHECK(weather::TakeDueThunder(queue, event.Tick + 100, arrivals) == 0);
+	CHECK(queue.Pending.front().Event.Id == event.Id);
+	// The cursor outlives the arrival, so an expired one is not queued again.
+	queue.Pending.clear();
+	CHECK_FALSE(weather::QueueThunder(queue, event, {100, 0, 643.23f}, 20, event.Tick));
 	auto hail = Event(2);
 	hail.Kind = weather::StormEventKind::Hail;
 	CHECK_FALSE(weather::QueueThunder(queue, hail, {}, 20, 0));
 	for (uint64_t sequence = 2; sequence <= weather::MAX_WEATHER_EVENTS + 1; ++sequence)
 		REQUIRE(weather::QueueThunder(queue, Event(sequence), {100, 0, 300}, 20, 0));
 	CHECK_FALSE(weather::QueueThunder(queue, Event(100), {}, 20, 0));
-	CHECK(weather::TakeDueThunder(queue, UINT64_MAX, arrivals) == 1);
+	queue.Pending.erase(queue.Pending.begin());
 	REQUIRE(weather::QueueThunder(queue, Event(100), {}, 20, 0));
 }
 
@@ -167,12 +166,8 @@ TEST_CASE("listener queues separate layer clocks and clear replaced epochs", "[w
 	second.TickRate = 100;
 	REQUIRE(weather::QueueThunder(queue, first, first.EndMetres, 20, 0));
 	REQUIRE(weather::QueueThunder(queue, second, second.EndMetres, 20, 0));
-	std::array<weather::ThunderArrival, 1> output;
-	CHECK(weather::TakeDueThunder(queue, 2, output, second.Layer) == 1);
-	CHECK(output[0].Event.Layer == second.Layer);
-	CHECK(queue.Pending.size() == 1);
-	CHECK(weather::TakeDueThunder(queue, 2, output, first.Layer) == 0);
-	CHECK(weather::TakeDueThunder(queue, 20, output, first.Layer) == 1);
+	CHECK(queue.Pending.size() == 2);
+	queue.Pending.clear();
 	REQUIRE(weather::QueueThunder(queue, Event(2), first.StartMetres, 20, 0));
 	CHECK(queue.Pending.front().DelaySeconds == 0);
 	auto replacement = Event();

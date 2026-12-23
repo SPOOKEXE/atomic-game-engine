@@ -166,9 +166,6 @@ namespace engine::world {
 		// How many times it has been restarted.
 		uint32_t Restarts = 0;
 
-		// Seconds since its last heartbeat, or zero if it has never sent one.
-		double SinceHeartbeat = 0.0;
-
 		// The tick its last heartbeat reported.
 		//
 		// A heartbeat says the link is being serviced; this says the simulation

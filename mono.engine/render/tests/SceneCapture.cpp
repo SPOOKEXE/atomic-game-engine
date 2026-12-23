@@ -1069,8 +1069,6 @@ TEST_CASE("retained spatial depth tracks the scene image", "[render][gpu][spatia
 	view.SpatialStoreIdentity = world.Identity();
 	view.SpatialSnapshotSequence = 42;
 	view.SnapshotLayersKnown = true;
-	view.SnapshotScreenExpected = missingScreenHook || screenOnly;
-	view.SnapshotSpatialExpected = !screenOnly && !noGui && !unexpectedSpatial;
 	view.SnapshotScreenCommands = missingScreenHook || screenOnly;
 	view.SnapshotSpatialCommands = !emptyInterface && !screenOnly && !noGui && !unexpectedSpatial;
 	view.CaptureSpatialDepth = true;
@@ -1103,7 +1101,6 @@ TEST_CASE("retained spatial depth tracks the scene image", "[render][gpu][spatia
 		prior.Operations = {begin, end};
 		interface.Submit(prior, {64, 64}, {64, 64}, world);
 		view.SpatialSnapshotSequence = 41;
-		view.SnapshotScreenExpected = true;
 		view.SnapshotScreenCommands = true;
 		view.SnapshotSpatialCommands = false;
 		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, &interface, false).Submitted);
@@ -1115,7 +1112,6 @@ TEST_CASE("retained spatial depth tracks the scene image", "[render][gpu][spatia
 		CHECK(std::to_integer<uint8_t>(before.Bytes[32 * before.RowStrideBytes + 32 * 4 + 3]) > 0);
 		interface.Submit(list, {64, 64}, {64, 64}, world);
 		view.SpatialSnapshotSequence = 42;
-		view.SnapshotScreenExpected = false;
 		view.SnapshotScreenCommands = false;
 	}
 	const auto submitted = fixture.Render.Render(std::span(&view, 1), overlay, hook, false);

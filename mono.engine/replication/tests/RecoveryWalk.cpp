@@ -406,9 +406,9 @@ TEST_CASE("dirty transforms beyond one column chunk reach their replicas", "[rep
 			);
 		}
 		size_t changed = 0;
-		server.EachChangedRuns(
+		server.EachConstChangedRuns(
 			engine::ecs::Components::Of<engine::scene::Transform>(),
-			[&](const Entity *, void *, size_t rows) { changed += rows; }
+			[&](const Entity *, const void *, size_t rows) { changed += rows; }
 		);
 		REQUIRE(changed == made.size());
 		authority.Publish(server, ++now);

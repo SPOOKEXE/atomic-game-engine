@@ -1046,7 +1046,7 @@ namespace studio {
 
 				if (record.Kind == CommandKind::Create) {
 					// Nothing to resolve: the subject does not exist here yet.
-					// A fresh id, which `ApplyForeign` binds to whatever the
+					// A fresh id, which applying binds to whatever the
 					// rebuild produces - so a later record naming the same
 					// instance resolves it by path and tracks the same entity.
 					command.Subject = log.Mint();

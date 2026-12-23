@@ -174,10 +174,10 @@ TEST_CASE("A source naming a saved graph evaluates that graph and refuses cycles
 	engine::imagegraph::Image image;
 	std::string failure;
 	REQUIRE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "unsaved.imagegraph",
-			"sprite.imagegraph#sprite",
+			{"sprite.imagegraph#sprite"},
 			settings.Content,
 			image,
 			failure
@@ -188,10 +188,10 @@ TEST_CASE("A source naming a saved graph evaluates that graph and refuses cycles
 	CHECK(image.Pixels[2] == std::byte{255});
 	CHECK(image.Pixels[4] == std::byte{255});
 	REQUIRE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "unsaved.imagegraph",
-			"caller.imagegraph#sprite",
+			{"caller.imagegraph#sprite"},
 			settings.Content,
 			image,
 			failure
@@ -200,10 +200,10 @@ TEST_CASE("A source naming a saved graph evaluates that graph and refuses cycles
 	// Flipped twice: red first again.
 	CHECK(image.Pixels[0] == std::byte{255});
 	CHECK_FALSE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "unsaved.imagegraph",
-			"sprite.imagegraph",
+			{"sprite.imagegraph"},
 			settings.Content,
 			image,
 			failure
@@ -211,10 +211,10 @@ TEST_CASE("A source naming a saved graph evaluates that graph and refuses cycles
 	);
 	CHECK(failure.find("explicitly") != std::string::npos);
 	CHECK_FALSE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "unsaved.imagegraph",
-			"source.bmp#sprite",
+			{"source.bmp#sprite"},
 			settings.Content,
 			image,
 			failure
@@ -225,10 +225,10 @@ TEST_CASE("A source naming a saved graph evaluates that graph and refuses cycles
 	Project(settings.Input / "a.imagegraph", "b.imagegraph#sprite");
 	Project(settings.Input / "b.imagegraph", "a.imagegraph#sprite");
 	CHECK_FALSE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "unsaved.imagegraph",
-			"a.imagegraph#sprite",
+			{"a.imagegraph#sprite"},
 			settings.Content,
 			image,
 			failure
@@ -236,10 +236,10 @@ TEST_CASE("A source naming a saved graph evaluates that graph and refuses cycles
 	);
 	CHECK(failure.find("recursive") != std::string::npos);
 	CHECK_FALSE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "a.imagegraph",
-			"b.imagegraph#sprite",
+			{"b.imagegraph#sprite"},
 			settings.Content,
 			image,
 			failure
@@ -257,10 +257,10 @@ TEST_CASE("Image graph host confines paths and bounds file reads", "[imagegraph]
 	engine::imagegraph::Image image;
 	std::string failure;
 	REQUIRE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "unsaved.imagegraph",
-			"source.bmp",
+			{"source.bmp"},
 			settings.Content,
 			image,
 			failure
@@ -272,30 +272,30 @@ TEST_CASE("Image graph host confines paths and bounds file reads", "[imagegraph]
 		assetc::ReadImageGraphProject(settings.Input, settings.Input / "unsaved.imagegraph", project, failure)
 	);
 	CHECK_FALSE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "sprite.imagegraph",
-			"../outside.bmp",
+			{"../outside.bmp"},
 			settings.Content,
 			image,
 			failure
 		)
 	);
 	CHECK_FALSE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "sprite.imagegraph",
-			(scratch.Root / "outside.bmp").string(),
+			{(scratch.Root / "outside.bmp").string()},
 			settings.Content,
 			image,
 			failure
 		)
 	);
 	CHECK_FALSE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "sprite.imagegraph",
-			"sprite.imagegraph",
+			{"sprite.imagegraph"},
 			settings.Content,
 			image,
 			failure
@@ -304,20 +304,20 @@ TEST_CASE("Image graph host confines paths and bounds file reads", "[imagegraph]
 	settings.Content.Allow(engine::assets::ContentForm::Bmp, false);
 	Bitmap(settings.Input / "disguised.bin");
 	CHECK_FALSE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "sprite.imagegraph",
-			"disguised.bin",
+			{"disguised.bin"},
 			settings.Content,
 			image,
 			failure
 		)
 	);
 	CHECK_FALSE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "sprite.imagegraph",
-			"source.bmp",
+			{"source.bmp"},
 			settings.Content,
 			image,
 			failure
@@ -329,10 +329,10 @@ TEST_CASE("Image graph host confines paths and bounds file reads", "[imagegraph]
 	fs::create_symlink(scratch.Root / "outside.bmp", settings.Input / "escape.bmp", linkError);
 	if (!linkError)
 		CHECK_FALSE(
-			assetc::ReadImageGraphSourceFile(
+			assetc::ReadImageGraphSourceFileTyped(
 				settings.Input,
 				settings.Input / "sprite.imagegraph",
-				"escape.bmp",
+				{"escape.bmp"},
 				settings.Content,
 				image,
 				failure
@@ -341,10 +341,10 @@ TEST_CASE("Image graph host confines paths and bounds file reads", "[imagegraph]
 	Text(settings.Input / "oversize.bmp", "x");
 	fs::resize_file(settings.Input / "oversize.bmp", engine::imagegraph::Limits::MaximumImageBytes + 1);
 	CHECK_FALSE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "sprite.imagegraph",
-			"oversize.bmp",
+			{"oversize.bmp"},
 			settings.Content,
 			image,
 			failure

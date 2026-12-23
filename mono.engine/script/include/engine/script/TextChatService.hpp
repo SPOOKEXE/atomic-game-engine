@@ -189,9 +189,6 @@ namespace engine::script {
 	// Moves out the queued client sends.
 	std::vector<TextChatSendRequest> TakeTextChatOutbox(ecs::Store &store);
 
-	// Moves out the queued authority deliveries.
-	std::vector<TextChatDelivery> TakeTextChatOutgoing(ecs::Store &store);
-
 	// Hands each queued delivery addressed to `player` to `send`, oldest first.
 	// A delivery `send` accepts stops naming the player and is dropped once it
 	// names nobody; the first refusal stops the walk so order is kept for the
@@ -202,10 +199,6 @@ namespace engine::script {
 
 	// Logs one message the authority delivered to this client.
 	void AcceptTextChatMessage(ecs::Store &store, TextChatMessage message);
-
-	// The `ChatChannel` names under this world's `ChatService`, in tree order.
-	// A client sees the replicated rows.
-	std::vector<std::string> TextChatChannelNames(const ecs::Store &store);
 
 	// The recent log, oldest first. Empty when the world has no chat state.
 	std::span<const TextChatMessage> TextChatLogOf(const ecs::Store &store);

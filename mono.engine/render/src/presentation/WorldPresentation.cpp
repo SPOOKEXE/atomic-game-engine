@@ -888,7 +888,7 @@ namespace engine::render {
 		const bool adorned = view.Adornments != nullptr && !view.Adornments->Empty();
 		const bool objectLayer = !view.Instances.empty() || view.Grid.Enabled || adorned ||
 								 state.PostProcess.IsValid() || lensCount != 0 || wormholeCount != 0 ||
-								 !view.Bodies.empty();
+								 !view.Bodies.empty() || !view.Foliage.empty();
 		if (objectLayer) {
 			objects = InstanceRowsSignature(view);
 			objects = FoldPresentationSpan(objects, view.JointFrames);
@@ -916,6 +916,11 @@ namespace engine::render {
 				objects = FoldPresentation(objects, bodies.DefinitionRevision);
 				objects = FoldCFrame(objects, bodies.Frame);
 				objects = FoldPresentationObject(objects, bodies.Gravity);
+			}
+			for (const FoliageFieldView &foliage : view.Foliage) {
+				objects = FoldPresentation(objects, foliage.Source.Id);
+				objects = FoldPresentation(objects, foliage.Revision);
+				objects = FoldCFrame(objects, foliage.Frame);
 			}
 			// GroundGrid has padding after Enabled. Hash its visible fields so a
 			// fresh View with identical authored values keeps the same cache key.

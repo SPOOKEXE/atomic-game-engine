@@ -16,6 +16,7 @@
 #include <engine/render/SurfaceView.hpp>
 #include <engine/render/bodies/GpuBodies.hpp>
 #include <engine/render/capture/DataCapture.hpp>
+#include <engine/render/foliage/FoliageView.hpp>
 #include <engine/render/presentation/PresentationDamage.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
@@ -420,10 +421,6 @@ namespace engine::render {
 		bool CaptureSpatialDepth = false;
 		// Whether the following requirements came from the exact staged GUI frame.
 		bool SnapshotLayersKnown = false;
-		// Whether that frame can consume screen-space GUI input.
-		bool SnapshotScreenExpected = false;
-		// Whether that frame contains a visible spatial GUI collector.
-		bool SnapshotSpatialExpected = false;
 		// Whether the frozen frame contains screen-space drawing commands.
 		bool SnapshotScreenCommands = false;
 		// Whether the frozen frame contains world-space drawing commands.
@@ -538,6 +535,11 @@ namespace engine::render {
 		std::span<const GpuBodyFieldView> Bodies;
 		// Borrowed: the colliders those fields meet, or none.
 		const GpuBodyObstacles *BodyObstacles = nullptr;
+		// Borrowed: the world's plants, from `CollectFoliage`.
+		std::span<const FoliageFieldView> Foliage;
+		// The wind at the eye in metres a second, which bends them. Without one they
+		// feel half of what drives the lighting's cloud layer.
+		std::optional<core::Vector3> Wind;
 		std::span<const SceneLight> Lights;
 		//@}
 

@@ -100,23 +100,7 @@ namespace engine::render {
 			return !mapped && PublishedEndpoint(bindings, endpoint) == endpoint &&
 				   CurrentEndpoint(universe, endpoint);
 		}
-		inline bool KnownPublishedEndpoint(
-			world::Universe &universe,
-			const world::PresentationBindings *bindings,
-			PortalEndpointView endpoint
-		) {
-			if (bindings)
-				for (const auto *pairs : {&bindings->Exports, &bindings->Returns})
-					for (const auto &pair : *pairs)
-						if (pair.Published.World == endpoint.World &&
-							pair.Published.Channel == endpoint.Channel)
-							return true;
-			for (const auto world : universe.Worlds())
-				if (universe.NameOf(world).Text() == endpoint.World) return true;
-			return false;
-		}
 		constexpr auto CAPTURE_TIMEOUT = std::chrono::seconds(1);
-		constexpr auto SHADOW_TRANSFER_TIMEOUT = std::chrono::seconds(10);
 		constexpr size_t MAX_CAPTURES = 4;
 		static_assert(MAX_PORTAL_TRANSPARENT_LAYERS + 2 == MAX_CAPTURES);
 		constexpr size_t MAX_WAITING_CAPTURES = 16;
@@ -433,9 +417,7 @@ namespace engine::render {
 			PortalImageSourceDelivery delivery
 		)
 			: Universe(universe), Render(renderer), World(world), Replies(std::move(replies)), Inbox(limits),
-			  Limits(limits), Resident(resident), Delivery(delivery), ViewSlot(ReplySlot(Replies.Channel)) {
-			PinnedCaptures.reserve(MAX_PORTAL_CAPTURE_TREE_LEASES);
-		}
+			  Limits(limits), Resident(resident), Delivery(delivery), ViewSlot(ReplySlot(Replies.Channel)) {}
 
 		world::Universe &Universe;
 		PortalRenderOperations Render;
@@ -467,9 +449,6 @@ namespace engine::render {
 			Time PendingDeadline;
 			Time ImageDeadline;
 			Time AcceptedAt{};
-			std::optional<Time> CapturePinDeadline;
-			bool CapturePinned = false;
-			uint64_t CaptureLease = 0;
 			std::optional<PortalResidentReceipt> ImageVersion;
 			std::optional<PortalImageVersion> OfferedVersion;
 			std::string EyePlayer;
@@ -497,10 +476,6 @@ namespace engine::render {
 			std::optional<PortalResidentReceipt> UploadVersion;
 			void CaptureAccepted(Time now) {
 				AcceptedAt = now;
-				if (CaptureLease == 0) {
-					CapturePinDeadline.reset();
-					CapturePinned = false;
-				}
 				CapturedBinding = Binding;
 				CapturedCamera = PendingCamera;
 				CapturedProducer = Producer;
@@ -534,58 +509,6 @@ namespace engine::render {
 			return true;
 		}
 		std::vector<Preview> Previews;
-		struct PinnedCapture {
-			uint64_t Tree = 0, Lease = 0;
-			Time Deadline;
-			core::Name Portal;
-			world::PresentationAddress Producer;
-			std::vector<PortalCaptureTreeEndpoint> Producers;
-			std::string EntranceWorld;
-			bool WorldProvenanceKnown = true;
-		};
-		std::vector<PinnedCapture> PinnedCaptures;
-		void PreserveCaptureLease(Preview &preview) {
-			if (preview.CaptureLease == 0) return;
-			if (!preview.CapturePinDeadline) {
-				ReleaseCaptureLease(preview);
-				return;
-			}
-			PinnedCaptures.push_back(
-				{preview.Tree,
-				 preview.CaptureLease,
-				 *preview.CapturePinDeadline,
-				 preview.Binding.Portal,
-				 std::move(preview.CapturedProducer),
-				 std::move(preview.TreeProducers),
-				 std::move(preview.CapturedEntranceWorld),
-				 preview.CapturedWorldProvenanceKnown}
-			);
-			preview.CaptureLease = 0;
-			preview.CapturePinned = false;
-			preview.CapturePinDeadline.reset();
-		}
-		void ReleaseCaptureLease(Preview &preview) {
-			Render.ReleasePortalCaptureTreeLease(preview.CaptureLease);
-			preview.CaptureLease = 0;
-			preview.CapturePinned = false;
-		}
-		void RetirePinnedCaptures(Time now) {
-			std::erase_if(PinnedCaptures, [&](PinnedCapture &capture) {
-				const auto retired = [&](const auto &producer) {
-					return !EndpointCurrent(
-						{producer.World, producer.Channel, producer.Session, producer.Generation}
-					);
-				};
-				const bool localRetired = !CurrentEndpoint(Universe, Borrow(capture.Producer));
-				if (now < capture.Deadline && !localRetired &&
-					!std::any_of(capture.Producers.begin(), capture.Producers.end(), retired))
-					return false;
-				if (localRetired || std::any_of(capture.Producers.begin(), capture.Producers.end(), retired))
-					Render.DropPortalCaptureTree(capture.Tree);
-				Render.ReleasePortalCaptureTreeLease(capture.Lease);
-				return true;
-			});
-		}
 		void CancelUpload(Preview &preview) {
 			Render.DropPortalCaptureTree(preview.UploadTree);
 			preview.UploadTree = 0;
@@ -598,8 +521,6 @@ namespace engine::render {
 			preview.UploadVersion.reset();
 		}
 		void Drop(Preview &preview) {
-			ReleaseCaptureLease(preview);
-			preview.CapturePinDeadline.reset();
 			CancelUpload(preview);
 			Render.DropPortalCaptureTree(preview.Tree);
 			preview.Tree = 0;
@@ -615,9 +536,8 @@ namespace engine::render {
 			preview.Deferred.reset();
 		}
 		void ReleaseImageOwner(Preview &preview) {
-			PreserveCaptureLease(preview);
 			if (preview.Tree != 0)
-				Render.ReleasePortalCaptureTree(preview.Tree);
+				Render.DropPortalCaptureTree(preview.Tree);
 			else if (preview.Handle != 0)
 				Render.ReleaseImage(preview.Handle);
 			preview.Tree = 0;
@@ -626,8 +546,6 @@ namespace engine::render {
 		}
 		void RetireImage(Preview &preview) {
 			Render.DropPortalCaptureTree(preview.Tree);
-			ReleaseCaptureLease(preview);
-			preview.CapturePinDeadline.reset();
 			Render.ReleaseImage(preview.Handle);
 			Render.ReleasePortalLensPrograms(preview.LensPrograms);
 			preview.Handle = 0;
@@ -648,18 +566,11 @@ namespace engine::render {
 		}
 		void Expire(Time now) {
 			Inbox.Expire(now);
-			RetirePinnedCaptures(now);
 			if (Resident != nullptr) {
 				Resident->Expire(now);
 			}
 			std::erase_if(Previews, [&](Preview &preview) {
 				if (preview.Deferred && now >= preview.Deferred->Deadline) preview.Deferred.reset();
-				if (preview.CapturePinned &&
-					(preview.Tree == 0 || Render.FindPortalCaptureTree(preview.Tree) == nullptr))
-					RetireImage(preview);
-				if (preview.CapturePinDeadline && now >= *preview.CapturePinDeadline) {
-					ReleaseCaptureLease(preview);
-				}
 				const auto retired = [&](const auto &producer) {
 					return !EndpointCurrent(
 						{producer.World, producer.Channel, producer.Session, producer.Generation}
@@ -712,7 +623,7 @@ namespace engine::render {
 					preview.Pending = 0;
 					preview.Deferred.reset();
 				}
-				if (preview.Handle != 0 && now >= preview.ImageDeadline && !preview.CapturePinned) {
+				if (preview.Handle != 0 && now >= preview.ImageDeadline) {
 					ENGINE_TRACE(
 						"portal image expired: {} {} handle {}",
 						Replies.Channel,
@@ -729,7 +640,6 @@ namespace engine::render {
 					Render.ReleasePortalLensPrograms(preview.LensPrograms);
 					preview.LensPrograms = 0;
 					preview.ImageVersion.reset();
-					preview.CapturePinDeadline.reset();
 					if (preview.OfferedVersion) {
 						// A renewal can no longer satisfy this request without its owned image.
 						if (Resident != nullptr) {

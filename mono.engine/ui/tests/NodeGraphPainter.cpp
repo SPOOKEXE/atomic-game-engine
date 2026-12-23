@@ -63,7 +63,7 @@ TEST_CASE("the ImGui canvas forwards a drag to the view and paints it", "[ui][he
 	REQUIRE(
 		graph.Apply(engine::ang::edit::AddNode{{.Id = "n", .Def = "number", .Position = {100.0f, 100.0f}}}).Ok
 	);
-	engine::angview::View view(graph, registry, engine::ui::NodeGraphThemeFromPalette());
+	engine::angview::View view(graph, registry, engine::angview::Theme::Dark());
 	Frames frames;
 	frames.Run(view, {0.0f, 0.0f}, false);
 	const ImVec2 at{frames.Origin.x + 150.0f, frames.Origin.y + 120.0f};

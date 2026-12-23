@@ -66,7 +66,6 @@ namespace engine::gui {
 		size_t Column(std::string_view locale) const;
 		// The row with this id, or null.
 		LocalizationRow *Find(std::string_view id);
-		const LocalizationRow *Find(std::string_view id) const;
 
 		// Adds a column, or finds the one already there.
 		//

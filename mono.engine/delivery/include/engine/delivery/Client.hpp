@@ -123,12 +123,6 @@ namespace engine::delivery {
 		Failed,
 	};
 
-	// Returns a stable, human-readable name for a request state.
-	//
-	// @param state The state to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(RequestState state);
-
 	// What a client has done, for a diagnostic and for a test.
 	//
 	// @since v0.9

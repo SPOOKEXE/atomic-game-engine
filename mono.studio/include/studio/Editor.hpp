@@ -49,8 +49,8 @@
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/effects/Particles.hpp>
 #include <engine/effects/Ribbon.hpp>
+#include <engine/game/WebSockets.hpp>
 #include <engine/graph/PipelineDocument.hpp>
-#include <engine/gui/InputContinuity.hpp>
 #include <engine/gui/SettingsMenu.hpp>
 #include <engine/render/FrameResult.hpp>
 #include <engine/render/GroundGrid.hpp>
@@ -593,6 +593,10 @@ namespace studio {
 		// Uses an empty universe for external data-factory lifecycle calls.
 		// Normal Studio launches leave this false and retain their normal worlds.
 		bool DataFactory = false;
+
+		// The WebSockets a game's scripts may open while it runs or plays here.
+		// None by default. Plugins and the command bar have none.
+		engine::game::WebSocketAccess WebSockets;
 
 		// How many viewport panels are open at start-up, counting the main one.
 		//
@@ -2109,8 +2113,6 @@ namespace studio {
 		// reference and a data race. So a panel records what was asked for and
 		// this applies it once, outside.
 		void ApplyPendingActions();
-		// Discard requests tied to stores replaced by a committed factory swap.
-		void CancelPendingWorldActions();
 
 		// --- selection -------------------------------------------------------
 
@@ -2529,20 +2531,14 @@ namespace studio {
 		// its placeholder and the picture arrives a frame or two later. See
 		// `Thumbnails.cpp` for why it is not built here.
 		//
-		// @param name The asset's name, which is also its path under `raw/`.
-		// @return The backend handle to draw, or nullptr when there is none.
-		void *ThumbnailFor(const std::string &name);
-
-		// The same, and why there is no picture when there is not.
-		//
 		// **Three outcomes rather than two**, which is the correction
 		// `Preview.hpp` opens with: a file refused for its size and a file that
 		// would not decode are different situations and a person can act on
 		// only one of them.
 		//
-		// @param name  The asset's name.
+		// @param name  The asset's name, which is also its path under `raw/`.
 		// @param state Filled in with what happened.
-		// @return The handle, or nullptr.
+		// @return The backend handle to draw, or nullptr when there is none.
 		void *ThumbnailFor(const std::string &name, PreviewState &state);
 
 		// Builds a bounded number of queued thumbnails and evicts old ones.
@@ -3714,17 +3710,6 @@ namespace studio {
 		// the game's name when it has never been saved. What the File menu,
 		// the key and the palette all open.
 		void BeginSaveAs();
-
-		// Writes one captured world alone, without adopting the path.
-		bool ExportWorldFile(engine::world::WorldId world, const std::filesystem::path &path);
-
-		// Starts an export after applying its optional processed-asset policy.
-		// Asset grounding is pumped across frames and writes the document only
-		// after every verified asset has arrived.
-		//@{
-		void BeginWorldExport(const std::filesystem::path &path, bool groundAssets, bool includeRawAssets);
-		void BeginUniverseExport(const std::filesystem::path &path, bool groundAssets, bool includeRawAssets);
-		//@}
 
 		// Starts one frozen request after its preflight has passed.
 		bool BeginExport(const ExportRequest &request);
@@ -6423,15 +6408,6 @@ namespace studio {
 		// Frame in which a focused world or plugin TextBox owns keyboard input.
 		int GuiTextInputFrame = -1;
 
-		// Whether a viewport claimed focus from a click during this frame.
-		//
-		// **A click has to outrank `IsWindowFocused`, and only for one frame.**
-		// `SetWindowFocus` takes effect at the end of the frame, so every panel
-		// drawn after the clicked one still sees the *old* focused window and
-		// would overwrite the claim. Reset in `DrawInterface` before any panel
-		// draws. See `FocusedViewport`.
-		bool ViewportClaimed = false;
-
 		// The panel whose camera a right or middle drag is steering this frame,
 		// or `NO_VIEWPORT`.
 		//
@@ -7303,7 +7279,7 @@ namespace studio {
 		bool ShowMaterialPreview = false;
 		// Whether the preview slot should draw the graph this frame.
 		bool MaterialPreviewWanted = false;
-		// The graph shown: its world, entity and name (the shader name parts use).
+		// The graph shown: its world and entity.
 		WorldId MaterialPreviewWorld{};
 		engine::ecs::Entity MaterialPreviewGraph{};
 		engine::core::Name MaterialPreviewName{};
@@ -7458,9 +7434,6 @@ namespace studio {
 
 		// How many files the last upload queued, for the progress line.
 		size_t UploadQueued = 0;
-
-		// How many of them did not arrive.
-		size_t UploadFailures = 0;
 
 		// What crosses between worlds. See `DrawBus`.
 		bool ShowBus = false;
@@ -7736,10 +7709,6 @@ namespace studio {
 
 			// Whether this pause was taken by a rule rather than by the button.
 			bool PausedByRule = false;
-
-			// Whether the rule list is open. Folded away by default, because
-			// most sessions never write one.
-			bool ShowTriggers = false;
 
 			// Show cache decisions instead of elapsed spans. Hits have no useful
 			// duration, so placing them in the timing flame graph would invent a

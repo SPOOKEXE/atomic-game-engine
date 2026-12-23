@@ -177,7 +177,7 @@ namespace studio {
 			// A factory session owns world state and lifecycle. Ordinary Studio
 			// universe tools would mutate the same world outside that session.
 			install(manifest.Factory);
-			FactoryHost->InstallTools({.Surface = ControlSurface, .RendererReady = true});
+			FactoryHost->InstallTools({.Surface = ControlSurface});
 			return;
 		}
 

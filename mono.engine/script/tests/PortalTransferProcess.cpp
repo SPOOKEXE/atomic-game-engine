@@ -20,14 +20,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
-#include <catch2/generators/catch_generators_range.hpp>
 
 #include <algorithm>
-#include <charconv>
 #include <chrono>
-#include <cstdlib>
 #include <iostream>
-#include <string_view>
 #include <thread>
 #include <unordered_set>
 
@@ -159,25 +155,7 @@ TEST_CASE(
 	const int rttMilliseconds = GENERATE(0, 50, 150, 300);
 	const int jitterMilliseconds = GENERATE(0, 30);
 	const int lossPercent = GENERATE(0, 1, 5);
-	const int profileRepeats = [] {
-		const char *value = std::getenv("PORTAL_PROFILE_REPEATS");
-		if (!value) return 1;
-		int parsed = 0;
-		const std::string_view text(value);
-		const auto result = std::from_chars(text.data(), text.data() + text.size(), parsed);
-		return result.ec == std::errc{} && result.ptr == text.data() + text.size() && parsed >= 1 &&
-					   parsed <= 100
-				   ? parsed
-				   : 1;
-	}();
-	const int sample = GENERATE_COPY(Catch::Generators::range(0, profileRepeats));
-	const bool profileBaseline = rttMilliseconds == 0 && jitterMilliseconds == 0 && lossPercent == 0;
-	const bool profileImpaired = rttMilliseconds == 150 && jitterMilliseconds == 30 && lossPercent == 5;
-	if (profileRepeats > 1 && !profileBaseline && !profileImpaired) return;
-	INFO(
-		"RTT=" << rttMilliseconds << " jitter=" << jitterMilliseconds << " loss=" << lossPercent
-			   << " sample=" << sample
-	);
+	INFO("RTT=" << rttMilliseconds << " jitter=" << jitterMilliseconds << " loss=" << lossPercent);
 	scene::RegisterSceneClasses();
 	auto channels = parallel::MakeProcessChannel();
 	REQUIRE(channels.Valid());
@@ -262,13 +240,12 @@ TEST_CASE(
 		const int roundTripTicks = (rttMilliseconds * 60 + 999) / 1000;
 		const int oneWayTicks = (roundTripTicks + (outboundDirection ? 1 : 0)) / 2;
 		const int jitterTicks = (jitterMilliseconds * 60 + 999) / 1000;
-		return static_cast<uint64_t>(oneWayTicks + (((sequence + sample) & 1) != 0 ? jitterTicks : 0));
+		return static_cast<uint64_t>(oneWayTicks + ((sequence & 1) != 0 ? jitterTicks : 0));
 	};
 	const auto lost = [&](uint64_t sequence) {
 		// This permutation puts the first packet in the loss window and spreads
 		// later losses without a random seed or wall-clock-dependent outcome.
-		return ((sequence + static_cast<uint64_t>(sample) * 17) * 37) % 100 <
-			   static_cast<uint64_t>(lossPercent);
+		return sequence * 37 % 100 < static_cast<uint64_t>(lossPercent);
 	};
 	const auto tick = [&](uint64_t serial) {
 		worlds.Tick(1.0f / 60);
@@ -288,7 +265,7 @@ TEST_CASE(
 			outbound.push_back(
 				{serial + delayTicks(sequence, true), sequence, {delivery.World, delivery.Message}}
 			);
-			if ((sequence + sample) % 7 == 0) {
+			if (sequence % 7 == 0) {
 				outbound.push_back(outbound.back());
 				duplicated++;
 			}
@@ -333,7 +310,7 @@ TEST_CASE(
 						continue;
 					}
 					inbound.push_back({serial + delayTicks(sequence, false), sequence, message});
-					if ((sequence + sample) % 7 == 0) {
+					if (sequence % 7 == 0) {
 						inbound.push_back(inbound.back());
 						duplicated++;
 					}
@@ -411,10 +388,9 @@ TEST_CASE(
 									: "missing";
 	});
 	std::cout << "portal process impairment rtt_ms=" << rttMilliseconds << " jitter_ms=" << jitterMilliseconds
-			  << " loss_percent=" << lossPercent << " sample=" << sample
-			  << " committed_at_tick=" << committedAt << " dropped=" << dropped
-			  << " duplicated=" << duplicated << " reordered=" << reordered << " forwarded=" << forwarded
-			  << " player=" << playerState << " object=" << objectState << '\n';
+			  << " loss_percent=" << lossPercent << " committed_at_tick=" << committedAt
+			  << " dropped=" << dropped << " duplicated=" << duplicated << " reordered=" << reordered
+			  << " forwarded=" << forwarded << " player=" << playerState << " object=" << objectState << '\n';
 	REQUIRE(forwarded);
 	REQUIRE(committedAt != 0);
 	worlds.Enter(source, [&](ecs::Store &store) {

@@ -230,10 +230,6 @@ namespace engine::gui {
 		return found == Rows.end() ? nullptr : &*found;
 	}
 
-	const LocalizationRow *LocalizationDocument::Find(std::string_view id) const {
-		return const_cast<LocalizationDocument *>(this)->Find(id);
-	}
-
 	bool LocalizationDocument::AddLocale(std::string_view locale) {
 		std::string canonical = core::NormalizeLocale(locale);
 		if (canonical.empty()) return false;

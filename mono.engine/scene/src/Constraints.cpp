@@ -25,28 +25,9 @@ namespace engine::scene {
 		}
 	}
 
-	bool IsRigidJoint(const Constraint &joint) {
-		for (size_t axis = 0; axis < CONSTRAINT_AXES; axis++) {
-			if (joint.Linear[axis] != ConstraintMotion::Locked ||
-				joint.Angular[axis] != ConstraintMotion::Locked) {
-				return false;
-			}
-		}
-		return true;
-	}
-
 	void SetJointEnabled(Constraint &joint, bool enabled) {
 		joint.Enabled = enabled;
 		if (enabled) joint.Broken = false;
-	}
-
-	bool IsDrivenJoint(const Constraint &joint) {
-		// A stiffness with nothing free to move is still a weld, so the modes and
-		// the stiffness are one question rather than two.
-		if (joint.Stiffness == 0.0f) {
-			return false;
-		}
-		return !IsRigidJoint(joint);
 	}
 
 	bool

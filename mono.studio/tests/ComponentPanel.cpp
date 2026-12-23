@@ -2003,8 +2003,8 @@ TEST_CASE("a property drag is one undo step", "[studio][components][input][drag]
 		foreign.After.Float = 0.5f;
 		studio::Command secondForeign = foreign;
 		secondForeign.Subject = editor.Commands->Track(world, secondPart);
-		const std::array foreignCommands{foreign, secondForeign};
-		REQUIRE(editor.Commands->ApplyForeign(foreignCommands) == 2);
+		REQUIRE(editor.Commands->ApplyForeignCommand(foreign));
+		REQUIRE(editor.Commands->ApplyForeignCommand(secondForeign));
 		expectedUndo = 0.5f;
 	}
 	SECTION("an unrecorded write breaks the gesture") {

@@ -199,7 +199,6 @@ namespace engine::script {
 		Runtime &Owner;
 		ecs::Entity Module;
 		uint64_t Fingerprint = 0;
-		uint64_t CheckedChangeVersion = 0;
 		uint32_t BoundRevision = 0;
 		uint32_t ReportedRevision = 0;
 		bool Bound = false;

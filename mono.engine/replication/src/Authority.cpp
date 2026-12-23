@@ -407,14 +407,6 @@ namespace engine::replication {
 		return at != Components.end() && Enabled[static_cast<size_t>(at - Components.begin())];
 	}
 
-	ChangeDetection Authority::DetectionFor(core::Name component) const {
-		const auto at = std::find(Components.begin(), Components.end(), component);
-		if (at == Components.end()) {
-			return ChangeDetection::Observed;
-		}
-		return Detection[static_cast<size_t>(std::distance(Components.begin(), at))];
-	}
-
 	void Authority::SetInterest(std::function<bool(ClientId, ecs::Entity, const ecs::Store &)> predicate) {
 		Interest = std::move(predicate);
 		InterestBatch = {};
@@ -965,7 +957,7 @@ namespace engine::replication {
 
 			// **What moved is a fact about the world, not about a client, so it
 			// is collected once.** `BuildComponents` used to call
-			// `Store::EachChangedRuns` per slot per *client* - a walk of the
+			// `Store::EachConstChangedRuns` per slot per *client* - a walk of the
 			// archetype tables, a deferral scope and a query plan, all to hand
 			// back the identical runs it had handed back for the previous
 			// client. Two hundred clients over two dozen slots is nine thousand
@@ -1184,7 +1176,7 @@ namespace engine::replication {
 			}
 		}
 
-		// `EachRuns` visits table by table, not id order, and the merge below
+		// `EachConstRuns` visits table by table, not id order, and the merge below
 		// needs id order to walk `signature.Hashes` alongside it.
 		//
 		// On the entity id alone rather than on the whole pair. Ids are unique
@@ -1235,7 +1227,7 @@ namespace engine::replication {
 	void Authority::GatherSignatures(ecs::Store &store, std::span<Authority *const> shared) {
 		// --- what to sign, on the thread that owns the store -----------------
 		//
-		// `Store::EachRuns` walks the archetype tables and may only be called by
+		// `Store::EachConstRuns` walks the archetype tables and may only be called by
 		// the owning thread, so this pass collects the column blocks and the
 		// next one does the work. Gathering is a handful of table lookups a
 		// slot; signing is every carrier of every signed component, which at
@@ -1285,7 +1277,7 @@ namespace engine::replication {
 			// of every replicated component's carriers, and a scene usually
 			// declares far more replicated component types than any one entity
 			// has: walking `Bearing` here would spend a miss on every entity
-			// that does not happen to carry *this* component. `EachRuns` visits
+			// that does not happen to carry *this* component. `EachConstRuns` visits
 			// only the archetype tables that do, chunk by chunk, and hands back
 			// the raw column alongside the entities - so a component nothing in
 			// the scene carries costs one table lookup and touches no entity at
@@ -4342,17 +4334,6 @@ namespace engine::replication {
 
 		found->Submitted.clear();
 		return worst;
-	}
-
-	std::span<const Delta> Authority::Submitted(ClientId client) const {
-		const Client *found = Reach(client);
-		return found == nullptr ? std::span<const Delta>{} : found->Submitted;
-	}
-
-	void Authority::ClearSubmitted(ClientId client) {
-		if (Client *found = Reach(client); found != nullptr) {
-			found->Submitted.clear();
-		}
 	}
 
 	std::span<const Input> Authority::Inputs(ClientId client) const {

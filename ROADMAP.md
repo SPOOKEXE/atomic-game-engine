@@ -109,6 +109,7 @@ ENGINE:
 - [_] expand breakpoint system to also include profilers like the heap allocation and timed flamegraph, you can see bottlenecks per iteration then (e.g. we can setup a "total compute", "total memory alloc", "total memory release", etc)
 - [_] Ability to "paint" locations with a "mask" which are tagged like collection service tags that allow us to generate off that surface. e.g. we paint an area red, mark as "Vegetation", then we can generate grass and flowers from it using noise maps for temperature to decide the type of vegetation and color mixing of grass/moss.
 - [_] Full procedural vegetation generator.
+- [_] Security audit of script WebSockets: the RFC 6455 parser and handshake that untrusted peers reach (`mono.engine/net/src/websocket`), and the allow list and limits that hold scripts to what the host named (`game/WebSockets.hpp`). See the [guide](docs/engine/SCRIPT_WEBSOCKETS.md).
 
 RENDERING:
 - [_] 2D Particle Emitters (no physics ones)
@@ -121,6 +122,7 @@ RENDERING:
 - [_] Build towards real-time raytracing features. Reduce precision on further objects or simplify their renderer down so it at least looks good. Look at farcry island? forgot what demo it was but a very luscious green island with render distance in hundreds of kilometers and you can see all the trees and all on the island.
 - [_] Was thinking how we can make the render graph more convenient and conventional. Need ways to mark recursivity in renders (e.g. portals, mirrors, etc), and showing them in graph and making them editable - i.e. modular.
 - [_] R5 (HLOD, imposters & foliage authoring)
+- [_] Octahedral impostors for any mesh, and six-view cards for boxy props, with lighting, shadows, depth and a shared atlas ([plan](docs/system-plans/impostors.md)).
 - [_] add two render graph nodes for: `path tracing` and `ray tracing` as built-in extras with mixed scales (upsampling? dlss support? amd one? etc.) and add presets to use them.
 - [_] godot's render graphs (design-wise, separate into layers)
 - [_] 2D & PSEUDO & ORTHOG & 3D view graph modes (also allow for orthogonal views/projections)
@@ -156,6 +158,9 @@ PHYSICS:
 - [_] improved custom version of lumen based on what it does? (real-time global illumination)
 - [_] improve physics to real-time (look at arxiv papers?)
 - [_] Split one large cloth sheet with colliders over workers: the ClothBench trampoline takes about 7 ms on one thread (docs/system-plans/cloth-performance.md).
+
+STUDIO:
+- [_] Make actual dock widget tooling to help with managing different mesh systems like LOD / Imposters / etc
 
 ### v0.30
 

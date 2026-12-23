@@ -13,7 +13,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <algorithm>
 #include <string>
 
 TEST_SUITE_ID("engine.script.instanceshim")
@@ -33,7 +32,6 @@ using engine::script::InstanceParentOf;
 using engine::script::LocalScriptClass;
 using engine::script::ModuleScriptClass;
 using engine::script::ReadInstanceProperty;
-using engine::script::ScriptableProperties;
 using engine::script::ScriptableProperty;
 using engine::script::ScriptClass;
 using engine::script::WriteInstanceProperty;
@@ -141,11 +139,7 @@ TEST_CASE("the instance shim is the only scriptable property door", "[script][in
 	const auto script = CreateScriptInstance(store, "Script");
 	REQUIRE(script);
 	CHECK(ScriptableProperty(store, script.Instance, "LuaSource") == nullptr);
-
-	const auto visible = ScriptableProperties(store, script.Instance);
-	CHECK(std::none_of(visible.begin(), visible.end(), [](const auto *property) {
-		return property->Spelling == "LuaSource" || property->Spelling == "JavaScriptSource";
-	}));
+	CHECK(ScriptableProperty(store, script.Instance, "JavaScriptSource") == nullptr);
 }
 
 TEST_CASE(

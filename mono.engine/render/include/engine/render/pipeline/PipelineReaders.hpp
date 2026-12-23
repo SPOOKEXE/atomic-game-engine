@@ -59,9 +59,6 @@ namespace engine::render {
 		// its totals at the end calls it each frame.
 		void Update();
 
-		// Work recorded by the frames read so far.
-		const RenderWork &Work();
-
 		// How many `Render` calls recorded commands or tried to.
 		uint64_t Frames();
 
@@ -80,7 +77,6 @@ namespace engine::render {
 		uint64_t Seen = 0;
 		uint64_t Missed = 0;
 		std::array<uint64_t, RENDER_COUNTER_COUNT> Totals{};
-		RenderWork Total;
 	};
 
 	// The latest CPU and device time of each pass, summed over the views of a

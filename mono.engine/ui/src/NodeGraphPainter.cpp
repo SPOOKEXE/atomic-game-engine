@@ -11,11 +11,6 @@ namespace engine::ui {
 			return ImGui::ColorConvertFloat4ToU32({colour.R, colour.G, colour.B, colour.A});
 		}
 
-		angview::Rgba Unpack(unsigned int packed) {
-			const ImVec4 colour = ImGui::ColorConvertU32ToFloat4(packed);
-			return {colour.x, colour.y, colour.z, colour.w};
-		}
-
 		bool Visible(const angview::Rgba &colour) {
 			return colour.A > 0.0f;
 		}
@@ -190,24 +185,5 @@ namespace engine::ui {
 		PaintNodeGraph(view.Paint(), out, origin, images);
 		out.PopClipRect();
 		return consumed;
-	}
-
-	angview::Theme NodeGraphThemeFromPalette() {
-		angview::Theme theme = angview::Theme::Dark();
-		theme.Name = "Editor";
-		const angview::Rgba surface = Unpack(ColourOf(ThemeColour::Surface));
-		const angview::Rgba accent = Unpack(ColourOf(ThemeColour::Accent));
-		theme.Background = surface;
-		theme.NodeBody = angview::Mix(surface, {1.0f, 1.0f, 1.0f, 1.0f}, 0.06f);
-		theme.NodeHeader = angview::Mix(surface, {1.0f, 1.0f, 1.0f, 1.0f}, 0.12f);
-		theme.NodeBorderSelected = accent;
-		theme.NodeBorderHovered = Unpack(ColourOf(ThemeColour::AccentHot));
-		theme.PortAccepts = accent;
-		theme.Text = Unpack(ColourOf(ThemeColour::Text));
-		theme.TextDim = Unpack(ColourOf(ThemeColour::TextMuted));
-		theme.NodeFailed = Unpack(ColourOf(ThemeColour::Error));
-		theme.NodeWaiting = Unpack(ColourOf(ThemeColour::Warning));
-		theme.PaletteBackground = angview::Mix(surface, {0.0f, 0.0f, 0.0f, 1.0f}, 0.3f);
-		return theme;
 	}
 }

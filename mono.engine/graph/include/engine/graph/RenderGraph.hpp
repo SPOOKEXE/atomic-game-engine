@@ -300,9 +300,6 @@ namespace engine::graph {
 		Depth,
 	};
 
-	// A stable, human-readable name for a numeric class.
-	const char *Describe(NumericClass numeric);
-
 	// What a shader reads a format as.
 	NumericClass NumericClassOf(ResourceFormat format);
 
@@ -311,9 +308,6 @@ namespace engine::graph {
 
 	// Whether a format is block compressed, which nothing can render into.
 	bool IsBlockCompressed(ResourceFormat format);
-
-	// Whether a shader reads a format as integers rather than floats.
-	bool IsInteger(ResourceFormat format);
 
 	// How graph work may reach a resource. Automatic preserves the usage
 	// inferred from its kind and wires for older documents.
@@ -699,9 +693,6 @@ namespace engine::graph {
 		// added, and one that is simply below the node reading it - which are
 		// three causes with one symptom and one fix.
 		ReadsBeforeWrite,
-
-		// Past `MAXIMUM_NODES`.
-		TooManyNodes,
 
 		// A shared node sits between two per-view nodes.
 		//

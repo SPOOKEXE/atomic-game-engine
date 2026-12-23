@@ -93,12 +93,6 @@ namespace engine::net {
 		Unreachable,
 	};
 
-	// Returns a stable, human-readable name for a transport status.
-	//
-	// @param status The status to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(TransportStatus status);
-
 	// One end of a datagram network.
 	//
 	// Abstract so the loopback and the socket are interchangeable at the call

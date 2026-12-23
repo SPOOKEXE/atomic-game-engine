@@ -443,24 +443,6 @@ namespace engine::game {
 		std::string &error
 	);
 
-	// Rebuilds a forest and resolves references across all its roots. A failed
-	// read leaves no instance behind.
-	// @param store The destination world.
-	// @param document A document produced by WriteInstanceForestDocument.
-	// @param parent Parent for each root, or a null entity.
-	// @param error Filled with the reason for failure.
-	// @param roots The rebuilt roots in document order, cleared on failure.
-	// @param identities Optional output for all rebuilt instances.
-	// @return True when every root was rebuilt.
-	bool ReadInstanceForestDocument(
-		ecs::Store &store,
-		std::string_view document,
-		ecs::Entity parent,
-		std::string &error,
-		std::vector<ecs::Entity> &roots,
-		std::vector<InstanceDocumentIdentity> *identities = nullptr
-	);
-
 	// Writes one world as a standalone document, without touching a disk.
 	//
 	// **The half of `ExportWorld` an editor needs on its own.** Duplicating a

@@ -1155,8 +1155,6 @@ namespace studio {
 				static_cast<PluginBindingLanguages>(PluginBindingLanguage::Luau));
 		// Removes every binding registered through this scope.
 		void Close();
-		// Reports whether this scope still owns active registrations.
-		bool IsOpen() const;
 
 	  private:
 		friend class PluginBindingRegistry;
@@ -1193,8 +1191,6 @@ namespace studio {
 		) const;
 		// Installs the callback fired after the visible binding set changes.
 		void OnChanged(std::function<void()> changed);
-		// Returns the monotonic revision used to refresh binding consumers.
-		uint64_t Revision() const;
 
 	  private:
 		std::shared_ptr<PluginBindingScope::State> Shared;

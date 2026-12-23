@@ -247,16 +247,6 @@ namespace engine::net {
 			return Out.Counters;
 		}
 
-		// The settings in force.
-		const LossSettings &Settings() const {
-			return Settings_;
-		}
-
-		// The wrapped transport, or null if there never was one.
-		Transport *Beneath() const {
-			return Inner.get();
-		}
-
 	  private:
 		// One datagram on its way, and the peer it is from or for.
 		struct Waiting {

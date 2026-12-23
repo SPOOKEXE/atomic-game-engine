@@ -374,14 +374,12 @@ namespace engine::game {
 			const bool live = !cell.Roots.empty();
 			if (!cell.IsWanted || !cell.IsAdmitted) {
 				DropFetch(cell, source);
-				Counted.Cancelled++;
 				if (!live) Step(cell, CellState::Absent);
 				continue;
 			}
 			if (cell.Incoming.Root != Declared[index].Root) {
 				// The old answer is to a question nobody asks any more.
 				DropFetch(cell, source);
-				Counted.Stale++;
 				if (!live) Step(cell, CellState::Absent);
 				continue;
 			}
@@ -405,7 +403,6 @@ namespace engine::game {
 			}
 			cell.Incoming.Request = 0;
 			cell.Incoming.Bytes = std::move(*bytes);
-			Counted.FetchedBytes += cell.Incoming.Bytes.size();
 			if (!live) Step(cell, CellState::Preparing);
 		}
 
@@ -487,10 +484,7 @@ namespace engine::game {
 	void CellStreamer::RemoveCell(Store &store, Cell &cell) {
 		for (const Entity root : cell.Roots)
 			if (store.Alive(root)) store.DestroyInstance(root);
-		if (!cell.Roots.empty()) {
-			Counted.EvictedBytes += cell.Row.Bytes;
-			Lease(cell.Assets, -1);
-		}
+		if (!cell.Roots.empty()) Lease(cell.Assets, -1);
 		cell.Roots.clear();
 		cell.Assets.clear();
 		cell.Requires.clear();
@@ -566,7 +560,6 @@ namespace engine::game {
 			Step(cell, CellState::Evicting);
 			RemoveCell(store, cell);
 			Step(cell, CellState::Absent);
-			Counted.Evicted++;
 			Events.push_back(
 				{Index.Cells[index].Coordinate,
 				 scene::StreamingEventKind::Deactivated,
@@ -657,7 +650,6 @@ namespace engine::game {
 		cell.Row.RetryTick = 0;
 		cell.Dirty = true;
 		Counted.Published++;
-		Counted.Instances += made.size();
 		cell.Incoming = {};
 		return CellFailure::None;
 	}
@@ -986,7 +978,6 @@ namespace engine::game {
 				if (state == CellFetch::Failed || !bytes || bytes->empty())
 					return refuse(index, CellFailure::SourceFailed, "no source delivered it");
 				cell.Incoming.Bytes = std::move(*bytes);
-				Counted.FetchedBytes += cell.Incoming.Bytes.size();
 				Step(cell, CellState::Preparing);
 				arrived.push_back(index);
 			}
@@ -1127,7 +1118,6 @@ namespace engine::game {
 		for (Cell &cell : Cells) {
 			if (cell.Incoming.Request == 0) continue;
 			cell.Incoming = {};
-			Counted.Cancelled++;
 			if (cell.Roots.empty()) Step(cell, CellState::Absent);
 		}
 	}

@@ -70,8 +70,6 @@ namespace engine::render {
 	WeatherTemporalCompatible(const WeatherTemporalFrame &previous, const WeatherTemporalFrame &current);
 	[[nodiscard]] glm::vec3
 	WeatherCloudDisplacement(const WeatherTemporalKey &previous, const WeatherTemporalKey &current);
-	[[nodiscard]] bool WeatherDepthCompatible(float firstDistance, float secondDistance);
-	[[nodiscard]] glm::vec4 WeatherCloudComposite(const glm::vec4 &scene, const glm::vec4 &cloud);
 	[[nodiscard]] bool EnsureWeatherTemporalHistory(
 		SDL_GPUDevice *device, WeatherTemporalHistory &history, uint32_t width, uint32_t height
 	);

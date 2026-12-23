@@ -578,7 +578,12 @@ namespace studio {
 		}
 
 		static bool ExportWorld(Editor &editor, const std::filesystem::path &path) {
-			return editor.ExportWorldFile(editor.Universe->Worlds().front(), path);
+			const WorldId active = std::exchange(editor.Active, editor.Universe->Worlds().front());
+			studio::ExportRequest request;
+			request.Destination = path;
+			const bool started = editor.BeginExport(request);
+			editor.Active = active;
+			return started;
 		}
 
 		static bool BeginServer(Editor &editor) {
@@ -853,7 +858,7 @@ namespace studio {
 		}
 
 		static void InstallFactoryTools(Editor &editor, engine::control::Surface &surface) {
-			editor.FactoryHost->InstallTools({.Surface = surface, .RendererReady = true});
+			editor.FactoryHost->InstallTools({.Surface = surface});
 		}
 
 		static void AddPinnedViewport(Editor &editor, engine::world::WorldId world) {

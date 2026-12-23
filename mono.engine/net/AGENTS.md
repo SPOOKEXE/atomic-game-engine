@@ -124,8 +124,23 @@ A content protocol, not a web framework. Widening it is a security change.
 - `ReceivedBytes` and `SentBytes` are counted at the socket. Counted from parsed requests, a peer that never finishes a
   message would show as zero.
 
-`websocket/` is the exception to the caller's-thread rule: its callbacks run on its own worker thread. Nothing inside a
-tick may read what they write without a handover.
+## websocket/
+
+RFC 6455, both ends. `Frame` and `Handshake` are private and parse spans; `Hub` is the sockets, shared by `Client` and
+`Server`. Fix a rule there once, not in one end.
+
+- It is the exception to the caller's-thread rule: callbacks run on one worker thread. Nothing inside a tick may read
+  what they write without a handover. No callback runs after the owner is destroyed.
+- Peers are untrusted in both roles. A length is judged before a payload byte is kept, and every queue, handshake and
+  close has a bound in `ConnectionLimits`. A peer that breaks a rule gets the close code for it.
+- A request with an `Origin` not in `ServerSettings::Origins` gets a 403. Any web page can reach a loopback port, so the
+  default admits no browser.
+- A host name that resolves to loopback, link-local, multicast or an unspecified address is refused. The lookup happens
+  once, and only the answers judged are connected to.
+- No `wss`. The TLS here checks a pinned game server inside QUIC, not a certificate chain. Do not add a mode that
+  encrypts and verifies nothing.
+- No extensions and no subprotocols are offered or accepted.
+- Destroying a `Client` waits for a name lookup in progress. The operating system cannot abandon one.
 
 ## Checking a change
 

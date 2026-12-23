@@ -254,12 +254,6 @@ namespace engine::replication {
 			core::Name component, ChangeDetection detection = ChangeDetection::Observed, bool resource = false
 		);
 
-		// How a replicated component's changes are noticed.
-		//
-		// @param component The component's registered name.
-		// @return Its detector, or `Observed` for one that is not replicated.
-		ChangeDetection DetectionFor(core::Name component) const;
-
 		// Whether a component is replicated.
 		//
 		// @param component The component's registered name.
@@ -507,21 +501,6 @@ namespace engine::replication {
 		// @since v0.27
 		void SetSubmittable(std::vector<core::Name> components);
 
-		// State a client sent for entities it owns, awaiting application.
-		//
-		// **Handed back rather than applied**, exactly like `Inputs`: this
-		// module does not know what a component means, and a `replication` that
-		// wrote one into a world would be a `replication` that knows what a
-		// `Transform` is. `WriteComponents` in `Submission.hpp` is the generic
-		// write a host uses, and the host is what decides when in its tick the
-		// write happens.
-		//
-		// @param client The client to ask about.
-		// @return Its accepted deltas, valid until the next `Receive` or
-		//         `ClearSubmitted` for this client.
-		// @since v0.13
-		std::span<const Delta> Submitted(ClientId client) const;
-
 		// Applies what a client submitted, filtered by ownership, and clears it.
 		//
 		// **This is where the policy is enforced**, and it is here rather than
@@ -542,12 +521,6 @@ namespace engine::replication {
 		//         is a client on a different build or a client making things up.
 		// @since v0.13
 		ApplyStatus ApplySubmitted(ClientId client, ecs::Store &store);
-
-		// Forgets what a client submitted, without applying it.
-		//
-		// @param client The client to clear.
-		// @since v0.13
-		void ClearSubmitted(ClientId client);
 
 		// Admits a client. It will be sent a full snapshot before any delta.
 		//
@@ -1531,11 +1504,11 @@ namespace engine::replication {
 
 			std::vector<uint64_t> Changed;
 
-			// One contiguous block of this slot's column, as `Store::EachRuns`
+			// One contiguous block of this slot's column, as `Store::EachConstRuns`
 			// hands it over.
 			//
 			// **Gathered on the owning thread and hashed off it**, which is the
-			// whole reason `Resign` is in two passes. `EachRuns` walks the
+			// whole reason `Resign` is in two passes. `EachConstRuns` walks the
 			// archetype tables and may only be called by the thread that owns
 			// the store; the hashing that follows touches nothing outside this
 			// slot. Splitting them is what lets a dozen signed components be

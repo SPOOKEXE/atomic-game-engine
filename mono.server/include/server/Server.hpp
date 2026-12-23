@@ -16,6 +16,7 @@
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
+#include <engine/game/WebSockets.hpp>
 #include <engine/net/Conditions.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/Wire.hpp>
@@ -633,6 +634,12 @@ namespace server {
 		// The corresponding seeds stay with the platform and clients.
 		std::vector<std::string> AdmittedKeys;
 
+		// The WebSockets this host's game scripts may open. None by default. A
+		// replay opens none whatever this says.
+		//
+		// @since v0.28
+		engine::game::WebSocketAccess WebSockets;
+
 		// The process this server must not outlive, or zero. Set by a program
 		// that launched it, such as the studio for a team test, so a launcher
 		// that crashes does not leave the server running.
@@ -827,14 +834,6 @@ namespace server {
 
 		// Runs the fixed-tick loop until the budget is spent or Stop is called.
 		RunSummary Run();
-
-		// Where the attached origin is listening, or nothing.
-		//
-		// Worth asking for even when the port was chosen: zero binds an
-		// ephemeral one, and this is how a test and a launcher learn which.
-		//
-		// @return The port, or nothing when no content is being served.
-		std::optional<uint16_t> ContentPort() const;
 
 		// What the content relay has done, or nothing when there is none.
 		//

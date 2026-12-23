@@ -2153,38 +2153,6 @@ namespace studio {
 		return true;
 	}
 
-	void Editor::CancelPendingWorldActions() {
-		ImageGraphInputEdits.clear();
-		ComposerApply = {};
-		(void)ReleaseProceduralPreview();
-		PendingInsert = {};
-		PendingReparent = {};
-		PendingMove = {};
-		PendingOpenScript = {};
-		PendingDuplicate = {};
-		PendingDelete = {};
-		PendingRemoveWorld = {};
-		PendingActivate = {};
-		PendingRuns.clear();
-		ReadyRuns.clear();
-		PendingDuplicateWorld = {};
-		PendingTeleport = {};
-		PendingWorldState = {};
-		PendingLookThrough = NULL_ENTITY;
-		PendingLookThroughPrevious = NULL_ENTITY;
-		PendingLookThroughWorld = {};
-		PendingLookThroughTitle.clear();
-		PendingLookThroughSet = false;
-		PendingZoomWorld = {};
-		PendingZoomTo = NULL_ENTITY;
-		PendingZoomSelectionWorld = {};
-		PendingZoomSelection.clear();
-		PendingFrame.clear();
-		PendingPick = {};
-		PendingCursor = {};
-		BoxSelection = {};
-	}
-
 	void Editor::ApplyPendingActions() {
 		ApplyImageComposerPending();
 		ApplyAssetPipelinePending();

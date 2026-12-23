@@ -232,35 +232,6 @@ namespace engine::game {
 		return XmlStatus::Ok;
 	}
 
-	std::string EscapeXml(std::string_view text) {
-		std::string out;
-		out.reserve(text.size());
-
-		for (const char c : text) {
-			switch (c) {
-			case '<':
-				out += "&lt;";
-				break;
-			case '>':
-				out += "&gt;";
-				break;
-			case '&':
-				out += "&amp;";
-				break;
-			case '"':
-				out += "&quot;";
-				break;
-			case '\'':
-				out += "&apos;";
-				break;
-			default:
-				out.push_back(c);
-				break;
-			}
-		}
-		return out;
-	}
-
 	// -----------------------------------------------------------------------
 
 	XmlWriter::XmlWriter(size_t reserveBytes, size_t maximumBytes) : MaximumBytes(maximumBytes) {

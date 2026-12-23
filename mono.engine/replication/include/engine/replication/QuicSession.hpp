@@ -185,7 +185,7 @@ namespace engine::replication {
 	  private:
 		QuicSession(std::unique_ptr<net::quic::Connection> connection, const QuicSessionSettings &settings);
 
-		void Take(double nowSeconds);
+		void Take();
 
 		std::unique_ptr<net::quic::Connection> Connection_;
 		QuicSessionSettings Settings;

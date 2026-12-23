@@ -9,7 +9,7 @@
 // than a thing of its own. The unit was settled by `CommandLog`: a **committed
 // waypoint**, handed over whole by `Watcher::Committed`, because a peer that
 // applied half of a group would show a state the author never saw. The far end
-// was settled by `ApplyForeign`: somebody else's edit lands without entering
+// was settled by `ApplyForeignCommand`: somebody else's edit lands without entering
 // this author's undo stack, because Ctrl+Z is a promise about what *you* did.
 // What is here is the middle - an identity two editors share, and a wire.
 //
@@ -457,7 +457,7 @@ namespace studio {
 	//
 	// **Every id in the commands it builds is this log's own**, minted as it
 	// goes - see the note at the top of this file on why the sender's cannot be
-	// used. A `Create` gets a fresh one that `ApplyForeign` binds to whatever it
+	// used. A `Create` gets a fresh one that applying binds to whatever it
 	// rebuilds; everything else resolves its path and tracks what it found.
 	//
 	// @param log      The log to apply through, which is what keeps the edits

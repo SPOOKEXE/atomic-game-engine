@@ -671,13 +671,6 @@ namespace engine::ecs {
 		// @return `true` when derived is base or one of its descendants.
 		static bool IsA(ClassId derived, ClassId base);
 
-		// The prototype value for one component of a class.
-		//
-		// @param id        The class.
-		// @param component The component whose default is wanted.
-		// @return The value, or `nullptr` when the class has no such component.
-		static const void *DefaultOf(ClassId id, ComponentId component);
-
 		// Every default a class's instances start with, resolved through its
 		// ancestry in one pass under one lock: one entry per component of the
 		// class that has a default, nearest declaration winning.
@@ -696,21 +689,6 @@ namespace engine::ecs {
 		//
 		// @return The current registration count.
 		static size_t Count();
-
-		// Closes the table to new classes.
-		//
-		// After this, registering a class that has no id aborts - for the same
-		// reason `Components::Seal` exists: a class first seen during a tick
-		// would take an id decided by whichever world ran first.
-		static void Seal();
-
-		// Reopens the table.
-		static void Unseal();
-
-		// Reports whether the table is closed to new classes.
-		//
-		// @return `true` when registering a new class would abort.
-		static bool Sealed();
 
 	  private:
 		// Splits a pointer-to-member into the class holding it and the type it

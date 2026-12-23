@@ -290,10 +290,6 @@ namespace engine::render {
 		return turn;
 	}
 
-	Vector2 InterfaceMesh::WhiteUV(const GlyphAtlas &atlas) {
-		return atlas.WhiteTexel();
-	}
-
 	uint32_t InterfaceMesh::Shade(uint32_t colour, const Vector2 &point) const {
 		if (Ramp == nullptr) {
 			return colour;

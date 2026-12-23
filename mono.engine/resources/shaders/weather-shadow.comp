@@ -34,7 +34,6 @@ WeatherField effectiveField;
 
 bool approximationUsed;
 
-#define WEATHER_FIELD_CELLS field.cells
 #define WEATHER_FIELD_PAGES pageTable.keys
 #include "weather-field.glsl"
 

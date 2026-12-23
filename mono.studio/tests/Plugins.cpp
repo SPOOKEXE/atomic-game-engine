@@ -82,7 +82,7 @@ namespace studio {
 			return *editor.FactoryHost->Session();
 		}
 		static void InstallTools(Editor &editor, engine::control::Surface &surface) {
-			editor.FactoryHost->InstallTools({surface, false});
+			editor.FactoryHost->InstallTools({surface});
 		}
 		static void Open(Editor &editor, engine::world::WorldId world, Entity script) {
 			editor.OpenScriptTab(world, script);

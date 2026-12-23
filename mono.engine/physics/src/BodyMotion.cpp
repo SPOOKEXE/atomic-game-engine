@@ -385,10 +385,6 @@ namespace engine::physics {
 		return true;
 	}
 
-	bool RebuildMass(ecs::Store &store, ecs::Entity body) {
-		return CanApplyLoad(store, body) && SetSleeping(store, body, false);
-	}
-
 	bool SetAppliedForce(ecs::Store &store, ecs::Entity body, const core::Vector3 &force) {
 		if (!Finite(force) || !CanApplyLoad(store, body) ||
 			(force != core::Vector3::Zero && !Wake(store, body))) {
@@ -462,10 +458,6 @@ namespace engine::physics {
 			std::ranges::sort(loaded, {}, &ecs::Entity::Id);
 			loaded.erase(std::unique(loaded.begin(), loaded.end()), loaded.end());
 		}
-	}
-
-	void ApplyPersistentLoads(ecs::Store &store) {
-		ApplyPersistentLoads(store, PrimaryScope(store));
 	}
 
 	void ApplyPersistentLoads(ecs::Store &store, const PhysicsScope &scope) {

@@ -24,16 +24,6 @@
 
 namespace engine::ui {
 
-	// Draws a folder at the cursor and advances past it.
-	//
-	// @param size The square's side in pixels, or 0 for the current line height.
-	void FolderIcon(float size = 0.0f);
-
-	// Draws a page with a folded corner at the cursor and advances past it.
-	//
-	// @param size The square's side in pixels, or 0 for the current line height.
-	void FileIcon(float size = 0.0f);
-
 	// A button whose face is a folder rather than a word.
 	//
 	// **`id` is an imgui id and never shows.** Two browse buttons on one page

@@ -324,9 +324,6 @@ namespace engine::core {
 		// Whether the name is declared. Resolves it if it has not been.
 		bool IsValid() const;
 
-		// The flag's name, or empty when it is not declared.
-		std::string_view Name() const;
-
 		// The value as a boolean. `false` for a flag of another kind.
 		bool Boolean() const;
 

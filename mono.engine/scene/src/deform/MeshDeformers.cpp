@@ -237,20 +237,8 @@ namespace engine::scene {
 			log.Records.erase(log.Records.begin(), log.Records.end() - SkinContactLog::CAPACITY);
 	}
 
-	ecs::ClassId TensionClass() {
-		return ecs::Classes::Find(core::Name("Tension"));
-	}
-
-	ecs::ClassId WrinkleMeshClass() {
-		return ecs::Classes::Find(core::Name("WrinkleMesh"));
-	}
-
 	ecs::ClassId SkinContactClass() {
 		return ecs::Classes::Find(core::Name("SkinContact"));
-	}
-
-	ecs::ClassId MeshDeformerClass() {
-		return ecs::Classes::Find(core::Name("MeshDeformer"));
 	}
 
 	void RegisterMeshDeformerComponents() {

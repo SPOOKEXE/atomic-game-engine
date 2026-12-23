@@ -418,10 +418,6 @@ namespace engine::script {
 		Held->Completed.clear();
 	}
 
-	size_t ComputeJobs::PendingCount() const {
-		return Held->Active.size();
-	}
-
 	const std::string &ComputeJobs::LastError() const {
 		return Held->Error;
 	}

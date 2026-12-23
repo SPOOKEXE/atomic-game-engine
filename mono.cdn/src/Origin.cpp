@@ -12,24 +12,6 @@ namespace cdn {
 		using engine::assets::ContentHash;
 	}
 
-	const char *Describe(RequestState state) {
-		switch (state) {
-		case RequestState::Unknown:
-			return "unknown";
-		case RequestState::Pending:
-			return "pending";
-		case RequestState::Ready:
-			return "ready";
-		case RequestState::Cancelled:
-			return "cancelled";
-		case RequestState::Refused:
-			return "refused";
-		}
-		// No default label, so adding a state is a compiler warning here rather
-		// than a log line reading "?" that nobody traces back.
-		return "?";
-	}
-
 	bool CDNSettings::IsValid() const {
 		if (PreparePerPump == 0) {
 			return false;

@@ -111,12 +111,6 @@ namespace engine::script {
 		//         `nullptr` when nothing is cached for that path.
 		const std::string *Find(core::Name path) const;
 
-		// Forgets a path, if it is cached.
-		//
-		// @param path The path to drop.
-		// @return `true` when a row was removed.
-		bool Erase(core::Name path);
-
 		// The number of cached programs.
 		//
 		// @return The current row count.

@@ -123,21 +123,9 @@ namespace engine::net {
 		Handshake,
 	};
 
-	// Returns a stable, human-readable name for a connection state.
-	//
-	// @param state The state to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(ConnectionState state);
-
 	// Returns a stable, human-readable name for a disconnect reason.
 	//
 	// @param reason The reason to name.
 	// @return A view valid for the lifetime of the process.
 	const char *Describe(DisconnectReason reason);
-
-	// Returns a stable, human-readable name for a channel kind.
-	//
-	// @param kind The kind to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(ChannelKind kind);
 }
