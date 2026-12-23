@@ -55,6 +55,9 @@ guide.
   ground: the water would push it and stand on it at once.
 - `water.Regions` is saved whole and never sent. `WaterTile` rows are sent, and
   only the step makes them.
+- A saved region with a number that is none is refused. One NaN spreads to every
+  cell, and leaves through `WaterLedger` as a lake's level on every machine.
+  `just water-fuzz` covers the reader and one step of what it takes.
 
 ## Not here
 

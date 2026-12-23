@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <initializer_list>
 #include <optional>
 
 namespace engine::water {
@@ -47,6 +48,14 @@ namespace engine::water {
 		constexpr int TILE_CHANGE = 2;
 		//@}
 		constexpr size_t MAX_HOLDERS = 255;
+		// The most metres and metres a second a saved cell may hold, and the widest
+		// it may be: far past any real water, and low enough that a step's sums stay
+		// finite.
+		//@{
+		constexpr float MOST_METRES = 1.0e12f;
+		constexpr float MOST_SPEED = 1.0e6f;
+		constexpr float WIDEST_CELL = 1.0e5f;
+		//@}
 
 		WaterRegions *RegionsOf(ecs::Store &store) {
 			if (!ecs::Components::Find(core::Name(REGIONS_COMPONENT)).IsValid()) return nullptr;
@@ -107,7 +116,7 @@ namespace engine::water {
 			const float sizeX = std::clamp(body.Size.X, 0.1f, 1.0e5f);
 			const float sizeZ = std::clamp(body.Size.Z, 0.1f, 1.0e5f);
 			const float cell = std::max(
-				{std::isfinite(cells.CellSize) ? cells.CellSize : 0.5f,
+				{std::isfinite(cells.CellSize) ? std::min(cells.CellSize, WIDEST_CELL) : 0.5f,
 				 0.05f,
 				 std::max(sizeX, sizeZ) / static_cast<float>(MAX_SHALLOW_CELLS)}
 			);
@@ -530,8 +539,22 @@ namespace engine::water {
 			writer.WriteRaw(row.data(), row.size() * sizeof(Value));
 		}
 
-		template <typename Value> void ReadRow(core::ByteReader &reader, std::vector<Value> &row) {
-			(void)reader.ReadRaw(row.data(), row.size() * sizeof(Value));
+		// Reads one number for each cell, none further from zero than `most`. One
+		// that is not a number would spread to every cell and leave through a lake's
+		// level, so it is refused.
+		void ReadRow(core::ByteReader &reader, std::vector<float> &row, float most) {
+			if (!reader.ReadRaw(row.data(), row.size() * sizeof(float))) return;
+			for (float &value : row) {
+				if (!std::isfinite(value)) return reader.Fail();
+				value = std::clamp(value, -most, most);
+			}
+		}
+
+		void ReadFinite(core::ByteReader &reader, std::initializer_list<float *> values) {
+			for (float *value : values) {
+				*value = reader.ReadFloat();
+				if (!std::isfinite(*value)) reader.Fail();
+			}
 		}
 
 		void WriteRegion(core::ByteWriter &writer, const WaterRegion &region) {
@@ -583,23 +606,24 @@ namespace engine::water {
 			region->Body = ecs::Entity{reader.ReadUInt64()};
 			const int32_t cellsX = reader.ReadInt32(), cellsZ = reader.ReadInt32();
 			const float cell = reader.ReadFloat();
-			for (float *value :
-				 {&region->Corner.X,
-				  &region->Corner.Y,
-				  &region->Corner.Z,
-				  &region->Floor,
-				  &region->Ceiling,
-				  &region->PendingRain,
-				  &region->PendingSoak,
-				  &region->GroundAge})
-				*value = reader.ReadFloat();
+			ReadFinite(
+				reader,
+				{&region->Corner.X,
+				 &region->Corner.Y,
+				 &region->Corner.Z,
+				 &region->Floor,
+				 &region->Ceiling,
+				 &region->PendingRain,
+				 &region->PendingSoak,
+				 &region->GroundAge}
+			);
 			region->StillTicks = reader.ReadUInt32();
 			region->GroundCursor = reader.ReadUInt32();
 			region->TileCursor = reader.ReadUInt32();
 			region->Ready = reader.ReadBool();
 			region->Started = reader.ReadBool();
 			if (reader.Failed() || cellsX < 3 || cellsZ < 3 || cellsX > MAX_SHALLOW_CELLS ||
-				cellsZ > MAX_SHALLOW_CELLS || !(cell >= 0.01f)) {
+				cellsZ > MAX_SHALLOW_CELLS || !(cell >= 0.01f && cell <= WIDEST_CELL)) {
 				reader.Fail();
 				return region;
 			}
@@ -608,12 +632,14 @@ namespace engine::water {
 			region->HeldBy.resize(count);
 			region->HeldRest.resize(count);
 			region->Sent.assign(count, 0);
-			ReadRow(reader, region->Grid.Bed);
-			ReadRow(reader, region->Grid.Water);
-			ReadRow(reader, region->Grid.SpeedX);
-			ReadRow(reader, region->Grid.SpeedZ);
-			ReadRow(reader, region->HeldBy);
-			ReadRow(reader, region->HeldRest);
+			ReadRow(reader, region->Grid.Bed, MOST_METRES);
+			ReadRow(reader, region->Grid.Water, MOST_METRES);
+			ReadRow(reader, region->Grid.SpeedX, MOST_SPEED);
+			ReadRow(reader, region->Grid.SpeedZ, MOST_SPEED);
+			(void)reader.ReadRaw(region->HeldBy.data(), region->HeldBy.size());
+			ReadRow(reader, region->HeldRest, MOST_METRES);
+			region->PendingRain = std::clamp(region->PendingRain, 0.0f, MOST_METRES);
+			region->PendingSoak = std::clamp(region->PendingSoak, 0.0f, MOST_METRES);
 			const uint32_t holders = reader.ReadUInt32();
 			if (reader.Failed() || holders > MAX_HOLDERS) {
 				reader.Fail();
@@ -621,7 +647,10 @@ namespace engine::water {
 			}
 			for (uint32_t index = 0; index < holders; index++) {
 				const ecs::Entity body{reader.ReadUInt64()};
-				region->Holders.push_back({body, reader.ReadFloat()});
+				region->Holders.push_back({body, 0.0f});
+				ReadFinite(reader, {&region->Holders.back().Lift});
+				region->Holders.back().Lift =
+					std::clamp(region->Holders.back().Lift, -MOST_METRES, MOST_METRES);
 			}
 			const uint32_t floaters = reader.ReadUInt32();
 			if (reader.Failed() || floaters > MAX_SHALLOW_BODIES ||
@@ -631,9 +660,9 @@ namespace engine::water {
 			}
 			for (uint32_t index = 0; index < floaters; index++) {
 				RegionFloater floater{ecs::Entity{reader.ReadUInt64()}, {}};
-				for (float *value :
-					 {&floater.Body.X, &floater.Body.Z, &floater.Body.Radius, &floater.Body.Volume})
-					*value = reader.ReadFloat();
+				ReadFinite(
+					reader, {&floater.Body.X, &floater.Body.Z, &floater.Body.Radius, &floater.Body.Volume}
+				);
 				region->Floaters.push_back(floater);
 			}
 			const uint32_t pours = reader.ReadUInt32();
@@ -643,8 +672,7 @@ namespace engine::water {
 			}
 			for (uint32_t index = 0; index < pours; index++) {
 				WaterPour pour;
-				for (float *value : {&pour.X, &pour.Z, &pour.Radius, &pour.Left})
-					*value = reader.ReadFloat();
+				ReadFinite(reader, {&pour.X, &pour.Z, &pour.Radius, &pour.Left});
 				region->Pours.push_back(pour);
 			}
 			region->GroundCursor = std::min(region->GroundCursor, static_cast<uint32_t>(count));

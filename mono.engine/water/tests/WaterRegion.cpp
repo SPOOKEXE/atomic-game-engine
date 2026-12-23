@@ -299,3 +299,64 @@ TEST_CASE("water poured into a pool or a lake is all there", "[water][region]") 
 	CHECK(water::AddWater(world.Store, lake, 500.0f, {}, 1.0f));
 	CHECK(world.Store.Get<scene::WaterBody>(lake)->Level == Approx(1.0f));
 }
+
+TEST_CASE("a saved region with a number that is none is refused, and a wild one steps", "[water][region]") {
+	WaterWorld world;
+	Block(world, {0.0f, -2.5f, 0.0f}, {40.0f, 1.0f, 40.0f});
+	const ecs::Entity body = Region(world, true, false);
+	(void)world.Box({0.0f, 0.5f, 0.0f}, {0.5f, 0.5f, 0.5f}, 500.0f);
+	world.Run(1.0f);
+	REQUIRE(water::AddWater(world.Store, body, 1000.0f, {1.0f, 0.0f, 1.0f}, 1.0f));
+	const auto held = std::const_pointer_cast<water::WaterRegion>(water::RegionOf(world.Store, body));
+	REQUIRE(held != nullptr);
+	REQUIRE_FALSE(held->Floaters.empty());
+	REQUIRE_FALSE(held->Pours.empty());
+	held->Holders.push_back({body, 0.0f});
+
+	const auto loads = [&](WaterWorld &into) {
+		core::ByteWriter writer;
+		world.Store.Save(writer);
+		core::ByteReader reader(writer.Bytes());
+		return into.Store.Load(reader);
+	};
+	const std::pair<const char *, float *> numbers[] = {
+		{"bed", &held->Grid.Bed[70]},
+		{"water", &held->Grid.Water[70]},
+		{"speed along X", &held->Grid.SpeedX[70]},
+		{"speed along Z", &held->Grid.SpeedZ[70]},
+		{"held rest", &held->HeldRest[70]},
+		{"corner", &held->Corner.Y},
+		{"floor", &held->Floor},
+		{"rain", &held->PendingRain},
+		{"soak", &held->PendingSoak},
+		{"age of the ground", &held->GroundAge},
+		{"cell", &held->Grid.CellMetres},
+		{"lift", &held->Holders[0].Lift},
+		{"floater", &held->Floaters[0].Body.Volume},
+		{"pour", &held->Pours[0].Left},
+	};
+	for (const auto &[name, number] : numbers) {
+		INFO(name);
+		const float kept = *number;
+		for (const float bad :
+			 {std::numeric_limits<float>::quiet_NaN(), -std::numeric_limits<float>::infinity()}) {
+			*number = bad;
+			WaterWorld refused;
+			CHECK_FALSE(loads(refused));
+		}
+		*number = kept;
+	}
+
+	held->Holders.clear();
+	for (size_t cell = 60; cell < 80; cell++) {
+		const float wild = std::numeric_limits<float>::max() * (cell % 2 == 0 ? 1.0f : -1.0f);
+		held->Grid.Water[cell] = wild;
+		held->Grid.SpeedX[cell] = held->Grid.SpeedZ[cell] = -wild;
+	}
+	WaterWorld loaded;
+	REQUIRE(loads(loaded));
+	loaded.Run(0.5f);
+	const auto stepped = water::RegionOf(loaded.Store, body);
+	REQUIRE(stepped != nullptr);
+	CHECK(std::ranges::all_of(stepped->Grid.Water, [](float metres) { return std::isfinite(metres); }));
+}

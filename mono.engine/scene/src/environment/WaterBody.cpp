@@ -1,14 +1,21 @@
 #include "../PropertyTags.hpp"
 #include "../deform/EnumField.hpp"
 
+#include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstring>
+#include <span>
 #include <string_view>
+#include <tuple>
+#include <type_traits>
 
 namespace engine::scene {
 	namespace {
@@ -22,64 +29,180 @@ namespace engine::scene {
 			return name;
 		}
 
+		template <class T> struct RowOf;
+		template <class Component, class Value> struct RowOf<Value Component::*> {
+			using Row = Component;
+			using Type = Value;
+		};
+
+		// One field of a water component: what a script may write in it and what a
+		// file or another machine may. `Range` is the lowest and the highest value
+		// of a `float`. A field without a name is no property.
+		template <auto Member, ecs::Bound... Range> struct Field {
+			using Row = typename RowOf<decltype(Member)>::Row;
+			using Value = typename RowOf<decltype(Member)>::Type;
+
+			std::string_view Name;
+
+			void Declare(ecs::ClassId owner) const {
+				if (Name.empty()) return;
+				if constexpr (sizeof...(Range) == 0)
+					ecs::Classes::Property<Member>(owner, Name);
+				else
+					ecs::Classes::ClampedProperty<Member, Range...>(owner, Name);
+			}
+
+			// Puts what was read back in range, as the setter does. False for what
+			// is no number.
+			static bool Settle(Row &row) {
+				Value &value = row.*Member;
+				if constexpr (sizeof...(Range) == 2) {
+					constexpr std::array<ecs::Bound, 2> ENDS{Range...};
+					if (std::isnan(value)) return false;
+					value = std::clamp(value, ENDS[0].Value(), ENDS[1].Value());
+				} else if constexpr (std::is_floating_point_v<Value>) {
+					return std::isfinite(value);
+				} else if constexpr (std::is_same_v<Value, core::Vector3>) {
+					return std::isfinite(value.X) && std::isfinite(value.Y) && std::isfinite(value.Z);
+				} else if constexpr (std::is_same_v<Value, core::Color3>) {
+					return std::isfinite(value.R) && std::isfinite(value.G) && std::isfinite(value.B);
+				} else if constexpr (std::is_same_v<Value, bool>) {
+					uint8_t byte = 0;
+					std::memcpy(&byte, &value, 1);
+					return byte <= 1;
+				}
+				return true;
+			}
+		};
+
+		// The same for a field that is an enum, whose last member is `Last`.
+		template <auto Member, const core::Name &(*EnumName)(), auto Last> struct EnumOf {
+			using Row = typename RowOf<decltype(Member)>::Row;
+
+			std::string_view Name;
+
+			void Declare(ecs::ClassId owner) const {
+				ecs::Classes::Computed(owner, deform_detail::EnumField<Row, Member, EnumName>(Name));
+			}
+
+			static bool Settle(Row &row) {
+				return row.*Member <= Last;
+			}
+		};
+
+		// Every field of each component a file or another machine may bring.
+		//@{
+		constexpr std::tuple BODY_FIELDS{
+			EnumOf<&WaterBody::Shape, WaterShapeEnum, WaterShape::Simulated>{"Shape"},
+			Field<&WaterBody::Size>{"Size"},
+			Field<&WaterBody::Flow>{"Flow"},
+			Field<&WaterBody::Level, -10000.0f, 10000.0f>{"Level"},
+			Field<&WaterBody::Displaced, 0.0f, 10000.0f>{},
+			Field<&WaterBody::Density, 0.01f, 20000.0f>{"Density"},
+			Field<&WaterBody::FormDrag, 0.0f, 10.0f>{"FormDrag"},
+			Field<&WaterBody::LinearDrag, 0.0f, 100.0f>{"LinearDrag"},
+			Field<&WaterBody::AngularDrag, 0.0f, 100.0f>{"AngularDrag"},
+			Field<&WaterBody::ShoreFade, 0.0f, 10000.0f>{"ShoreFade"},
+			Field<&WaterBody::Enabled>{"Enabled"},
+		};
+		constexpr std::tuple WAVE_FIELDS{
+			EnumOf<&WaterWaves::Model, WaterWaveModelEnum, WaterWaveModel::WindSea>{"WaveModel"},
+			Field<&WaterWaves::Height, 0.0f, 40.0f>{"WaveHeight"},
+			Field<&WaterWaves::Length, 0.25f, 2000.0f>{"WaveLength"},
+			Field<&WaterWaves::Direction, -360.0f, 360.0f>{"WaveDirection"},
+			Field<&WaterWaves::Spread, 0.0f, 180.0f>{"WaveSpread"},
+			Field<&WaterWaves::Steepness, 0.0f, 1.0f>{"WaveSteepness"},
+			Field<&WaterWaves::Count>{"WaveCount"},
+			Field<&WaterWaves::Seed>{"WaveSeed"},
+			Field<&WaterWaves::WindSpeed, 0.0f, 100.0f>{"WindSpeed"},
+			Field<&WaterWaves::WindInfluence, 0.0f, 10.0f>{"WindInfluence"},
+			Field<&WaterWaves::Fetch, 0.01f, 2000.0f>{"Fetch"},
+		};
+		constexpr std::tuple BALANCE_FIELDS{
+			Field<&WaterBalance::Dynamic>{"DynamicLevel"},
+			Field<&WaterBalance::Catchment, 0.0f, 1.0e10f>{"Catchment"},
+			Field<&WaterBalance::Inflow, -1.0e6f, 1.0e6f>{"Inflow"},
+			Field<&WaterBalance::Evaporation, 0.0f, 1000.0f>{"Evaporation"},
+			Field<&WaterBalance::OverflowLevel, -10000.0f, 10000.0f>{"OverflowLevel"},
+			Field<&WaterBalance::LowestLevel, -10000.0f, 10000.0f>{"LowestLevel"},
+		};
+		constexpr std::tuple LEDGER_FIELDS{Field<&WaterLedger::PendingMetres>{}};
+		constexpr std::tuple CELLS_FIELDS{
+			Field<&WaterCells::CellSize, 0.05f, 100.0f>{"CellSize"},
+			Field<&WaterCells::Headroom, 0.0f, 10000.0f>{"Headroom"},
+			Field<&WaterCells::Roughness, 0.0f, 1.0f>{"BedRoughness"},
+			Field<&WaterCells::Calming, 0.0f, 10.0f>{"Calming"},
+			Field<&WaterCells::Soak, 0.0f, 100000.0f>{"Soak"},
+			Field<&WaterCells::RainScale, 0.0f, 1000.0f>{"RainScale"},
+			Field<&WaterCells::OpenEdges>{"OpenEdges"},
+			Field<&WaterCells::Filled>{"Filled"},
+		};
+		constexpr std::tuple APPEARANCE_FIELDS{
+			Field<&WaterAppearance::Colour>{"Color"},
+			Field<&WaterAppearance::Absorption>{"Absorption"},
+			Field<&WaterAppearance::FoamColour>{"FoamColor"},
+			Field<&WaterAppearance::Turbidity, 0.0f, 1.0f>{"Turbidity"},
+			Field<&WaterAppearance::Foam, 0.0f, 2.0f>{"Foam"},
+			Field<&WaterAppearance::ShoreFoamDepth, 0.0f, 100.0f>{"ShoreFoamDepth"},
+			Field<&WaterAppearance::Refraction, 0.0f, 1.0f>{"Refraction"},
+			Field<&WaterAppearance::Roughness, 0.0f, 1.0f>{"Roughness"},
+			Field<&WaterAppearance::Ripples, 0.0f, 2.0f>{"Ripples"},
+			Field<&WaterAppearance::WetShore, 0.0f, 10.0f>{"WetShore"},
+		};
+		constexpr std::tuple POINT_FIELDS{
+			Field<&WaterPoint::Width, 0.1f, 10000.0f>{"Width"},
+			Field<&WaterPoint::Depth, 0.01f, 1000.0f>{"Depth"},
+			Field<&WaterPoint::Speed, -50.0f, 50.0f>{"Speed"},
+		};
+		constexpr std::tuple SOURCE_FIELDS{
+			Field<&WaterSource::Rate, -1.0e6f, 1.0e6f>{"Rate"},
+			Field<&WaterSource::Radius, 0.0f, 10000.0f>{"Radius"},
+			Field<&WaterSource::Enabled>{"Enabled"},
+		};
+		constexpr std::tuple BUOYANCY_FIELDS{
+			Field<&Buoyancy::VolumeScale, 0.0f, 1000.0f>{"VolumeScale"},
+			Field<&Buoyancy::DragScale, 0.0f, 1000.0f>{"DragScale"},
+			Field<&Buoyancy::Enabled>{"Enabled"},
+		};
+		//@}
+
+		template <class... Fields>
+		void DeclareFields(ecs::ClassId owner, const std::tuple<Fields...> &fields) {
+			std::apply([&](const Fields &...field) { (field.Declare(owner), ...); }, fields);
+		}
+
+		// Registers a component whose object is its format, every field being a
+		// number or an enum with named padding. What is read keeps to `ROW_FIELDS`:
+		// a NaN level would take the lake off every machine it was sent to.
+		template <class T, const auto &ROW_FIELDS> void RegisterRow(const char *name) {
+			static_assert(std::is_trivially_copyable_v<T>);
+			ecs::Components::Register<T>(
+				name,
+				[](core::ByteWriter &writer, const void *source, size_t count) {
+					writer.WriteRaw(source, count * sizeof(T));
+				},
+				[](core::ByteReader &reader, void *destination, size_t count) {
+					auto *rows = static_cast<T *>(destination);
+					if (!reader.ReadRaw(rows, count * sizeof(T))) return;
+					for (T &row : std::span(rows, count)) {
+						const bool settled = std::apply(
+							[&](const auto &...field) { return (field.Settle(row) && ...); }, ROW_FIELDS
+						);
+						if (settled) continue;
+						std::fill_n(rows, count, T{});
+						reader.Fail();
+						return;
+					}
+				}
+			);
+		}
+
 		void RegisterBodyProperties(ecs::ClassId body) {
-			using Classes = ecs::Classes;
-			Classes::Computed(
-				body, deform_detail::EnumField<WaterBody, &WaterBody::Shape, WaterShapeEnum>("Shape")
-			);
-			Classes::Property<&WaterBody::Size>(body, "Size");
-			Classes::Property<&WaterBody::Flow>(body, "Flow");
-			Classes::ClampedProperty<&WaterBody::Level, -10000.0f, 10000.0f>(body, "Level");
-			Classes::ClampedProperty<&WaterBody::Density, 0.01f, 20000.0f>(body, "Density");
-			Classes::ClampedProperty<&WaterBody::FormDrag, 0.0f, 10.0f>(body, "FormDrag");
-			Classes::ClampedProperty<&WaterBody::LinearDrag, 0.0f, 100.0f>(body, "LinearDrag");
-			Classes::ClampedProperty<&WaterBody::AngularDrag, 0.0f, 100.0f>(body, "AngularDrag");
-			Classes::ClampedProperty<&WaterBody::ShoreFade, 0.0f, 10000.0f>(body, "ShoreFade");
-			Classes::Property<&WaterBody::Enabled>(body, "Enabled");
-
-			Classes::Computed(
-				body,
-				deform_detail::EnumField<WaterWaves, &WaterWaves::Model, WaterWaveModelEnum>("WaveModel")
-			);
-			Classes::ClampedProperty<&WaterWaves::Height, 0.0f, 40.0f>(body, "WaveHeight");
-			Classes::ClampedProperty<&WaterWaves::Length, 0.25f, 2000.0f>(body, "WaveLength");
-			Classes::ClampedProperty<&WaterWaves::Direction, -360.0f, 360.0f>(body, "WaveDirection");
-			Classes::ClampedProperty<&WaterWaves::Spread, 0.0f, 180.0f>(body, "WaveSpread");
-			Classes::ClampedProperty<&WaterWaves::Steepness, 0.0f, 1.0f>(body, "WaveSteepness");
-			Classes::Property<&WaterWaves::Count>(body, "WaveCount");
-			Classes::Property<&WaterWaves::Seed>(body, "WaveSeed");
-			Classes::ClampedProperty<&WaterWaves::WindSpeed, 0.0f, 100.0f>(body, "WindSpeed");
-			Classes::ClampedProperty<&WaterWaves::WindInfluence, 0.0f, 10.0f>(body, "WindInfluence");
-			Classes::ClampedProperty<&WaterWaves::Fetch, 0.01f, 2000.0f>(body, "Fetch");
-
-			Classes::Property<&WaterBalance::Dynamic>(body, "DynamicLevel");
-			Classes::ClampedProperty<&WaterBalance::Catchment, 0.0f, 1.0e10f>(body, "Catchment");
-			Classes::ClampedProperty<&WaterBalance::Inflow, -1.0e6f, 1.0e6f>(body, "Inflow");
-			Classes::ClampedProperty<&WaterBalance::Evaporation, 0.0f, 1000.0f>(body, "Evaporation");
-			Classes::ClampedProperty<&WaterBalance::OverflowLevel, -10000.0f, 10000.0f>(
-				body, "OverflowLevel"
-			);
-			Classes::ClampedProperty<&WaterBalance::LowestLevel, -10000.0f, 10000.0f>(body, "LowestLevel");
-
-			Classes::ClampedProperty<&WaterCells::CellSize, 0.05f, 100.0f>(body, "CellSize");
-			Classes::ClampedProperty<&WaterCells::Headroom, 0.0f, 10000.0f>(body, "Headroom");
-			Classes::ClampedProperty<&WaterCells::Roughness, 0.0f, 1.0f>(body, "BedRoughness");
-			Classes::ClampedProperty<&WaterCells::Calming, 0.0f, 10.0f>(body, "Calming");
-			Classes::ClampedProperty<&WaterCells::Soak, 0.0f, 100000.0f>(body, "Soak");
-			Classes::ClampedProperty<&WaterCells::RainScale, 0.0f, 1000.0f>(body, "RainScale");
-			Classes::Property<&WaterCells::OpenEdges>(body, "OpenEdges");
-			Classes::Property<&WaterCells::Filled>(body, "Filled");
-
-			Classes::Property<&WaterAppearance::Colour>(body, "Color");
-			Classes::Property<&WaterAppearance::Absorption>(body, "Absorption");
-			Classes::Property<&WaterAppearance::FoamColour>(body, "FoamColor");
-			Classes::ClampedProperty<&WaterAppearance::Turbidity, 0.0f, 1.0f>(body, "Turbidity");
-			Classes::ClampedProperty<&WaterAppearance::Foam, 0.0f, 2.0f>(body, "Foam");
-			Classes::ClampedProperty<&WaterAppearance::ShoreFoamDepth, 0.0f, 100.0f>(body, "ShoreFoamDepth");
-			Classes::ClampedProperty<&WaterAppearance::Refraction, 0.0f, 1.0f>(body, "Refraction");
-			Classes::ClampedProperty<&WaterAppearance::Roughness, 0.0f, 1.0f>(body, "Roughness");
-			Classes::ClampedProperty<&WaterAppearance::Ripples, 0.0f, 2.0f>(body, "Ripples");
-			Classes::ClampedProperty<&WaterAppearance::WetShore, 0.0f, 10.0f>(body, "WetShore");
+			DeclareFields(body, BODY_FIELDS);
+			DeclareFields(body, WAVE_FIELDS);
+			DeclareFields(body, BALANCE_FIELDS);
+			DeclareFields(body, CELLS_FIELDS);
+			DeclareFields(body, APPEARANCE_FIELDS);
 		}
 
 		void TagBodyProperties(ecs::ClassId body) {
@@ -167,17 +290,16 @@ namespace engine::scene {
 	}
 
 	void RegisterWaterComponents() {
-		// Every field is a number or an enum with named padding, so the object
-		// representation is the format.
-		ecs::Components::Register<WaterBody>("scene.WaterBody");
-		ecs::Components::Register<WaterWaves>("scene.WaterWaves");
-		ecs::Components::Register<WaterBalance>("scene.WaterBalance");
-		ecs::Components::Register<WaterLedger>("scene.WaterLedger");
-		ecs::Components::Register<WaterAppearance>("scene.WaterAppearance");
-		ecs::Components::Register<WaterPoint>("scene.WaterPoint");
-		ecs::Components::Register<Buoyancy>("scene.Buoyancy");
-		ecs::Components::Register<WaterCells>("scene.WaterCells");
-		ecs::Components::Register<WaterSource>("scene.WaterSource");
+		RegisterRow<WaterBody, BODY_FIELDS>("scene.WaterBody");
+		RegisterRow<WaterWaves, WAVE_FIELDS>("scene.WaterWaves");
+		RegisterRow<WaterBalance, BALANCE_FIELDS>("scene.WaterBalance");
+		RegisterRow<WaterLedger, LEDGER_FIELDS>("scene.WaterLedger");
+		RegisterRow<WaterAppearance, APPEARANCE_FIELDS>("scene.WaterAppearance");
+		RegisterRow<WaterPoint, POINT_FIELDS>("scene.WaterPoint");
+		RegisterRow<Buoyancy, BUOYANCY_FIELDS>("scene.Buoyancy");
+		RegisterRow<WaterCells, CELLS_FIELDS>("scene.WaterCells");
+		RegisterRow<WaterSource, SOURCE_FIELDS>("scene.WaterSource");
+		// Every byte of a tile is a depth, and the water step checks its place.
 		ecs::Components::Register<WaterTile>("scene.WaterTile");
 	}
 
@@ -204,9 +326,7 @@ namespace engine::scene {
 
 		const ecs::ClassId point =
 			ecs::Classes::Register("WaterPoint", pvInstance, std::array{ecs::Components::Of<WaterPoint>()});
-		ecs::Classes::ClampedProperty<&WaterPoint::Width, 0.1f, 10000.0f>(point, "Width");
-		ecs::Classes::ClampedProperty<&WaterPoint::Depth, 0.01f, 1000.0f>(point, "Depth");
-		ecs::Classes::ClampedProperty<&WaterPoint::Speed, -50.0f, 50.0f>(point, "Speed");
+		DeclareFields(point, POINT_FIELDS);
 		TagDeclaredProperties(point, core::Name("Water"));
 		constexpr ecs::PropertyDoc POINT_DOCS[] = {
 			{"Width", "Metres from bank to bank here."},
@@ -217,9 +337,7 @@ namespace engine::scene {
 
 		const ecs::ClassId source =
 			ecs::Classes::Register("WaterSource", pvInstance, std::array{ecs::Components::Of<WaterSource>()});
-		ecs::Classes::ClampedProperty<&WaterSource::Rate, -1.0e6f, 1.0e6f>(source, "Rate");
-		ecs::Classes::ClampedProperty<&WaterSource::Radius, 0.0f, 10000.0f>(source, "Radius");
-		ecs::Classes::Property<&WaterSource::Enabled>(source, "Enabled");
+		DeclareFields(source, SOURCE_FIELDS);
 		TagDeclaredProperties(source, core::Name("Water"));
 		TagProperty(source, "Enabled", "Behavior");
 		constexpr ecs::PropertyDoc SOURCE_DOCS[] = {
@@ -236,9 +354,7 @@ namespace engine::scene {
 
 		const ecs::ClassId buoyancy =
 			ecs::Classes::Register("Buoyancy", instance, std::array{ecs::Components::Of<Buoyancy>()});
-		ecs::Classes::ClampedProperty<&Buoyancy::VolumeScale, 0.0f, 1000.0f>(buoyancy, "VolumeScale");
-		ecs::Classes::ClampedProperty<&Buoyancy::DragScale, 0.0f, 1000.0f>(buoyancy, "DragScale");
-		ecs::Classes::Property<&Buoyancy::Enabled>(buoyancy, "Enabled");
+		DeclareFields(buoyancy, BUOYANCY_FIELDS);
 		TagDeclaredProperties(buoyancy, core::Name("Physics"));
 		TagProperty(buoyancy, "Enabled", "Behavior");
 		constexpr ecs::PropertyDoc BUOYANCY_DOCS[] = {
