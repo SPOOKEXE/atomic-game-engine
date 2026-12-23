@@ -64,6 +64,9 @@ namespace engine::render {
 		// The world's colliders as device bodies meet them. Past `EVERYTHING`, so
 		// no ray of a picture sees one.
 		inline constexpr uint32_t COLLIDES = 1u << 6;
+		// The world's smooth ground, for the rays that light pictures. Its copy here is
+		// coarser than the drawn one, so rays that measure and pick never see it.
+		inline constexpr uint32_t GROUND = 1u << 7;
 	}
 
 	// A mesh's geometry, in its own space.
@@ -234,6 +237,10 @@ namespace engine::render {
 		// coordinate that is not finite are left out.
 		uint32_t AddMesh(GeometryMesh mesh);
 
+		// Makes room for so many triangles more, so that they arrive without the rows
+		// moving in memory, which is a long frame once there are a million of them.
+		void Reserve(uint32_t triangles);
+
 		// Adds a mesh that deforms on its own, starting from `source`'s shape.
 		// It copies the source's tree and is refitted to each pose.
 		uint32_t AddDeforming(uint32_t source);
@@ -301,6 +308,9 @@ namespace engine::render {
 		// Changes with the mesh's triangles.
 		uint64_t MeshRevision(uint32_t mesh) const;
 		bool MeshReady(uint32_t mesh) const;
+		// Whether the last `Update` left a slot as it was put, so that a change of its mask
+		// shows with the next one.
+		bool InstanceReady(uint32_t slot) const;
 
 		size_t TriangleCount() const {
 			return HeldTriangles;

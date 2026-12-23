@@ -24,6 +24,8 @@ namespace engine::render {
 		// A pixel dimmer than this is measured as if it were this bright, so black
 		// corners do not keep a picture from settling.
 		constexpr float DARKEST = 0.01f;
+		// Its rays see the ground first hand, so it is close to the drawn one.
+		constexpr RayGroundRules REFERENCE_GROUND{2.0f, 4, 1u << 21};
 		// Paths one submission traces, so no single one holds the device for long.
 		constexpr uint64_t MOST_PATHS = uint64_t(1) << 22;
 		// Pictures kept; the one drawn longest ago gives way.
@@ -235,6 +237,7 @@ namespace engine::render {
 			!SizePicture(state.Device, picture, uniforms.Size.x, uniforms.Size.y))
 			return false;
 		RayScene &scene = RaySceneFor(state, view);
+		scene.MeetGround(REFERENCE_GROUND);
 		scene.Sync(state, view, {});
 		if (!scene.Upload(state, frame.Command)) return false;
 		scene.AskMeans(state, frame.Command);
@@ -329,6 +332,7 @@ namespace engine::render {
 			!LoadPipelines(*State, rays) || !SizePicture(device, picture, uniforms.Size.x, uniforms.Size.y))
 			return false;
 		RayScene &scene = RaySceneFor(*State, view);
+		scene.MeetGround(REFERENCE_GROUND);
 		scene.Settle(*State, view);
 
 		const uint32_t bytes = uniforms.Size.x * uniforms.Size.y * 16;

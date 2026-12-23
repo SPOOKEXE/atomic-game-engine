@@ -12,6 +12,7 @@
 
 #include "RendererAccess.hpp"
 #include "raytrace/GeometryScene.hpp"
+#include "raytrace/RayGround.hpp"
 #include "raytrace/RowMatcher.hpp"
 #include "raytrace/SurfaceMeans.hpp"
 
@@ -49,6 +50,8 @@ namespace engine::render {
 		inline constexpr uint32_t LISTED = 32;
 		// A box of plants, with leaf a cubic metre in place of a cutoff.
 		inline constexpr uint32_t HAZE = 64;
+		// Smooth ground, whose layers have the rows after this one.
+		inline constexpr uint32_t LAYERS = 128;
 	}
 
 	// One material run of one look, as `ray-scene.glsl` reads it.
@@ -165,6 +168,12 @@ namespace engine::render {
 		// @param pixels How many pixels a radian covers in the middle of its picture.
 		void Thin(const RayThinning &thinning, size_t view, const glm::vec3 &eye, float pixels);
 
+		// Has the scene hold the world's smooth ground, from now on. Called before each
+		// `Sync` by whoever traces with `ray_mask::GROUND`.
+		void MeetGround(const RayGroundRules &rules) {
+			GroundRules = rules;
+		}
+
 		// Brings the scene up to `view`'s rows and lights.
 		void Sync(RendererAccess::Impl &state, const View &view, const GeometryBudget &budget);
 
@@ -222,7 +231,8 @@ namespace engine::render {
 		// Whether another `Sync` would get further.
 		bool Working() const {
 			return Lost ? false
-						: Behind || Regrading || PosesWaiting > 0 || AwaitsMeans || !Progress.Complete();
+						: Behind || Regrading || PosesWaiting > 0 || AwaitsMeans || Ground.Working() ||
+							  !Progress.Complete();
 		}
 		bool Complete() const {
 			return !Working() && MissingRows == 0;
@@ -234,6 +244,11 @@ namespace engine::render {
 		uint32_t LightCount = 0, EmitterCount = 0;
 		// The emitters' area times radiance, summed.
 		float EmitterPower = 0.0f;
+
+		// The world's smooth ground, and the material row that heads those of its layers,
+		// or nothing in a world without.
+		RayGround Ground;
+		std::optional<uint32_t> GroundHead;
 
 		// How often what a change may call for was done over, for tests and profiling.
 		struct Tally {
@@ -424,6 +439,14 @@ namespace engine::render {
 		uint64_t PlantFields = 0, PlantEpoch = ~0ull, PlantStamps = 0;
 		//@}
 
+		// RayGround.cpp: the ground's place, and its layers as material rows.
+		void SyncGround(RendererAccess::Impl &state, const View &view);
+		void CoverRayGround(RendererAccess::Impl &state, const View &view, uint32_t head);
+		std::optional<RayGroundRules> GroundRules;
+		// Kept for the next ground once claimed.
+		std::optional<uint32_t> GroundRows;
+		uint64_t GroundCovered = 0, GroundEpoch = ~0ull;
+
 		std::vector<Part> Parts;
 		std::vector<Band> Bands;
 		// Numbers the parts by row.
@@ -586,10 +609,12 @@ namespace engine::render {
 		SDL_GPUComputePipeline *TracePipeline = nullptr, *ResolvePipeline = nullptr,
 							   *SharesPipeline = nullptr;
 		// `RayLighting`'s.
-		SDL_GPUComputePipeline *GuidePipeline = nullptr, *LightingPipeline = nullptr,
-							   *AccumulatePipeline = nullptr, *FilterPipeline = nullptr,
-							   *AccumulateShadowPipeline = nullptr, *FilterShadowPipeline = nullptr,
-							   *AnswerPipeline = nullptr, *ComposePipeline = nullptr;
+		SDL_GPUComputePipeline *GuidePipeline = nullptr, *AccumulatePipeline = nullptr,
+							   *FilterPipeline = nullptr, *AccumulateShadowPipeline = nullptr,
+							   *FilterShadowPipeline = nullptr, *AnswerPipeline = nullptr,
+							   *ComposePipeline = nullptr;
+		// By what is traced, each made when a frame first asks for it.
+		std::array<SDL_GPUComputePipeline *, 5> LightingPipelines{};
 		// By view slot and node; `TraceReference`'s own have no node.
 		std::map<std::pair<size_t, uint32_t>, std::shared_ptr<ReferencePicture>> Pictures;
 		std::pair<size_t, uint32_t> LastPicture;

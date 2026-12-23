@@ -1,6 +1,8 @@
 
 #include "raytrace/GeometryScene.hpp"
 
+#include <engine/core/Profiling.hpp>
+
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 
@@ -188,6 +190,14 @@ namespace engine::render {
 		return index;
 	}
 
+	void GeometryScene::Reserve(uint32_t triangles) {
+		const size_t rows = size_t(TriangleRanges.End()) + triangles;
+		TriangleRows.reserve(rows);
+		CornerRows.reserve(rows * 3);
+		// A tree has about a node for every two triangles.
+		BottomNodes.reserve(size_t(NodeRanges.End()) + triangles / 2);
+	}
+
 	uint32_t GeometryScene::AddDeforming(uint32_t source) {
 		if (source >= Meshes.size() || !Meshes[source].Used) return NO_GEOMETRY;
 		const std::shared_ptr<const GeometryMesh> shape = Meshes[source].Shape;
@@ -322,6 +332,8 @@ namespace engine::render {
 	}
 
 	void GeometryScene::BuildMeshes(uint64_t work, GeometryUpdate &report) {
+		if (Building == NO_GEOMETRY && BuildQueue.empty()) return;
+		ENGINE_PROFILE_CAT("ray scene mesh trees", core::ProfileCategory::Render);
 		const auto spend = [&work](uint64_t visits) { work -= std::min(work, visits); };
 		while (work > 0) {
 			if (Building == NO_GEOMETRY) {
@@ -635,8 +647,9 @@ namespace engine::render {
 	}
 
 	void GeometryScene::RebuildInstances(uint64_t work, bool worn, GeometryUpdate &report) {
+		if (!InstanceBuild && Unleafed == 0 && !worn) return;
+		ENGINE_PROFILE_CAT("ray scene instance tree", core::ProfileCategory::Render);
 		if (!InstanceBuild) {
-			if (Unleafed == 0 && !worn) return;
 			std::vector<BvhBox> boxes(Parts.size());
 			for (size_t slot = 0; slot < Parts.size(); ++slot)
 				boxes[slot] = Parts[slot].Box;
@@ -748,6 +761,12 @@ namespace engine::render {
 
 	bool GeometryScene::MeshReady(uint32_t mesh) const {
 		return mesh < Meshes.size() && Meshes[mesh].Order != nullptr;
+	}
+
+	bool GeometryScene::InstanceReady(uint32_t slot) const {
+		if (slot >= Parts.size() || !Parts[slot].Used) return false;
+		const Placed &part = Parts[slot];
+		return !part.MoveQueued && (part.Leaf != NO_GEOMETRY || part.Box.Empty());
 	}
 
 	// --- Rays -----------------------------------------------------------------

@@ -71,6 +71,7 @@ namespace engine::render {
 		uniforms.Size.w = seed;
 		uniforms.Counts = {0u, bounces, scene.LightCount, scene.EmitterCount};
 		uniforms.Values.x = scene.EmitterPower;
+		uniforms.Values.z = scene.GroundHead ? float(*scene.GroundHead + 1) : 0.0f;
 	}
 
 	// The sky and cloud passes keep a signature with each image they draw.
