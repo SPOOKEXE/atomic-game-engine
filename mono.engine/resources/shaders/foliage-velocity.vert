@@ -16,6 +16,7 @@ layout(set = 1, binding = 1) uniform Motion {
 	// `Frame`'s, as they were last frame.
 	vec4 Wind;
 	vec4 Clock;
+	vec4 Eye;
 	vec4 Treads[2 * FOLIAGE_TREADS];
 } motion;
 

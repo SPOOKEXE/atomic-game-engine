@@ -33,7 +33,7 @@ namespace engine::render {
 			glm::mat4 ViewProjection{1.0f};
 			FoliageBreeze Bent;
 		};
-		static_assert(sizeof(FoliageBreeze) == 32 + 32 * MAXIMUM_FOLIAGE_TREADS);
+		static_assert(sizeof(FoliageBreeze) == 48 + 32 * MAXIMUM_FOLIAGE_TREADS);
 		// `Motion` of `foliage-velocity.vert`.
 		struct FoliageMotionUniforms {
 			glm::mat4 Current{1.0f}, Previous{1.0f};
@@ -122,6 +122,13 @@ namespace engine::render {
 
 		glm::vec3 FoliageVector(const core::Vector3 &v) {
 			return {v.X, v.Y, v.Z};
+		}
+
+		// The eye levels are chosen from, as the shaders have it.
+		glm::vec4 FoliageEyeOf(const FoliageLook &look) {
+			return glm::vec4(
+				FoliageVector(look.Eye), look.Away > 0.0f ? -(look.Away * look.Lens) : look.Lens
+			);
 		}
 
 		// The planes of a clip matrix, six of them, pointing in.
@@ -835,8 +842,7 @@ namespace engine::render {
 			if (eye.Draws.empty()) continue;
 			FoliageCullUniforms uniforms;
 			uniforms.Planes = FoliagePlanes(look);
-			uniforms.Eye =
-				glm::vec4(FoliageVector(look.Eye), look.Away > 0.0f ? -(look.Away * look.Lens) : look.Lens);
+			uniforms.Eye = FoliageEyeOf(look);
 			const uint32_t chunks = uint32_t(eye.ChunkRows.size());
 			uniforms.Counts = {chunks, FOLIAGE_GROUP_ROW, look.Skip, look.Fades ? 1u : 0u};
 			{
@@ -1088,7 +1094,9 @@ namespace engine::render {
 		};
 
 		const auto [world, name] = FoliageWorldOf(view);
-		const core::Vector3 &eye = frame.Looks[size_t(FoliageEye::Camera)].Eye;
+		const FoliageLook &camera = frame.Looks[size_t(FoliageEye::Camera)];
+		const core::Vector3 &eye = camera.Eye;
+		Bent.Eye = FoliageEyeOf(camera);
 		Trodden = FollowCharacters(view, eye, frame.Seconds);
 		// The nearest field first, so what arrives first is what stands closest.
 		std::vector<const FoliageFieldView *> order;

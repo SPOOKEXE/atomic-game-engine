@@ -137,6 +137,8 @@ namespace engine::render {
 	struct FoliageBreeze {
 		glm::vec4 Wind{0.0f};
 		glm::vec4 Clock{0.0f};
+		// `Eye` of `foliage-cull.comp`, which the camera and the sun maps share.
+		glm::vec4 Eye{0.0f};
 		std::array<glm::vec4, 2 * MAXIMUM_FOLIAGE_TREADS> Treads{};
 	};
 

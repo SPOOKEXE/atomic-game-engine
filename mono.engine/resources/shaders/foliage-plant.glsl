@@ -21,6 +21,8 @@ layout(set = 1, binding = 0) uniform Frame {
 	// Seconds, then where the field of gusts starts: the world's own origin, so
 	// it stays put when the renderer's moves. Last, how many `Treads` there are.
 	vec4 Clock;
+	// The eye levels are chosen from, as `foliage-cull.comp` has it.
+	vec4 Eye;
 	// Two rows each: the feet and how far they reach, then where the trail behind
 	// them ends and how hard they push.
 	vec4 Treads[2 * FOLIAGE_TREADS];
@@ -78,23 +80,34 @@ const float FOLIAGE_TREAD_TALL = 5.0;
 // How far the hardest push turns a plant's top, in radians.
 const float FOLIAGE_TREAD_TURN = 1.25;
 
+// How much of a push is left to a plant this far from `eye`. An impostor does not
+// bend, so a plant stands upright before it begins to fade into one.
+float FoliageGive(FoliageSpecies kind, vec3 middle, float scale, vec4 eye) {
+	if (kind.Levels.x <= kind.Levels.z) return kind.Wind.z;
+	float away = (eye.w < 0.0 ? -eye.w : distance(middle, eye.xyz) * eye.w) / scale;
+	float fades = kind.Starts[kind.Levels.z - 1u] * (1.0 - kind.Shape.w);
+	return kind.Wind.z * (1.0 - smoothstep(0.7 * fades, fades, away));
+}
+
 // Pushes a point of a plant away from characters. `last` reads where they were
-// last frame.
+// last frame, and `middle` is that of the plant at rest.
 //
 // The push depends on the plant's root alone, so a plant bends as one, and it
 // turns about that root, so a stem keeps its length. Right under the feet there is
 // no side to give way to: the plant is pressed down there, which also carries it
 // from one side to the other without a jump.
-vec3 FoliageTrodden(FoliageSpecies kind, vec3 root, vec3 at, float scale, bool last) {
-	float give = kind.Wind.z;
-	if (give <= 0.0) return at;
+vec3 FoliageTrodden(FoliageSpecies kind, vec3 root, vec3 at, vec3 middle, float scale, bool last) {
+	if (kind.Wind.z <= 0.0) return at;
 #ifdef FOLIAGE_MOTION
 #define FOLIAGE_TREAD(row) (last ? motion.Treads[row] : frame.Treads[row])
 	uint count = uint(last ? motion.Clock.w : frame.Clock.w);
+	float give = FoliageGive(kind, middle, scale, last ? motion.Eye : frame.Eye);
 #else
 #define FOLIAGE_TREAD(row) frame.Treads[row]
 	uint count = uint(frame.Clock.w);
+	float give = FoliageGive(kind, middle, scale, frame.Eye);
 #endif
+	if (give <= 0.0) return at;
 	float height = max(kind.Shape.x * scale, 0.01);
 	vec2 push = vec2(0.0);
 	float press = 0.0;
@@ -146,12 +159,13 @@ FoliageVertex LoadFoliageVertex(vec3 position, vec3 normal) {
 	vec3 still = root + FoliageTurn(batch.Rotation, FoliageTurn(turn, position * scale));
 	FoliagePaint paint = LoadFoliagePaint(uint(gl_VertexIndex));
 	vec3 sway = paint.Swayed ? paint.Sway : FoliageOwnSway(kind, root, still, scale, length(position.xz));
+	vec3 middle = root + FoliageTurn(batch.Rotation, FoliageTurn(turn, kind.Centre.xyz * scale));
 	FoliageVertex vertex;
 	vec3 blown = FoliageLean(kind, sway, root, still, scale, wind.x, wind.y, frame.Wind, frame.Clock);
-	vertex.World = FoliageTrodden(kind, root, blown, scale, false);
+	vertex.World = FoliageTrodden(kind, root, blown, middle, scale, false);
 #ifdef FOLIAGE_MOTION
 	vec3 before = FoliageLean(kind, sway, root, still, scale, wind.x, wind.y, motion.Wind, motion.Clock);
-	vertex.Before = FoliageTrodden(kind, root, before, scale, true);
+	vertex.Before = FoliageTrodden(kind, root, before, middle, scale, true);
 #endif
 	vertex.Normal = FoliageTurn(batch.Rotation, FoliageTurn(turn, normal));
 	vertex.Colour = vec4(paint.Colour.rgb * mix(vec3(1.0), unpackUnorm4x8(plant.Packed.z).rgb, paint.Leaf), clamp(paint.Colour.a, 0.0, 1.0));

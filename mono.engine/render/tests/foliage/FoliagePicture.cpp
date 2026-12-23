@@ -1,5 +1,9 @@
 #include "../RenderFixture.hpp"
 #include "FoliageShapes.hpp"
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
+#include "foliage/FoliageDevice.hpp"
+#include "impostor/ImpostorLibrary.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -441,6 +445,91 @@ TEST_CASE("plants give way to who walks through them and stand up after", "[rend
 		// In whatever order they are listed.
 		std::ranges::reverse(walkers);
 		CHECK(FoliageDiffering(crowd, take(2, "bend-reversed.bmp"), 0) == 0);
+	}
+}
+
+// An impostor does not bend. A plant that still did as it faded into one would
+// jump up there.
+TEST_CASE("a plant stands up before it becomes an impostor", "[render][foliage][bend][gpu]") {
+	FoliagePictures pictures;
+	Renderer &renderer = pictures.Device.Render;
+	scene::DrawInstance floor;
+	floor.Source = 1;
+	floor.Frame.Position = {0.0f, -0.5f, 0.0f};
+	floor.HalfExtent = {12.0f, 0.5f, 12.0f};
+	// A tree as low as a bush: blades of grass are too thin to get an impostor.
+	const core::Name bush("foliage-upright.bush");
+	assets::MeshData mesh = test::FoliageTreeShape(48).Mesh;
+	for (assets::MeshVertex &vertex : mesh.Vertices)
+		for (float &along : vertex.Position)
+			along *= 0.12f;
+	mesh.ComputeBounds();
+	REQUIRE(renderer.AddMesh(bush, mesh));
+	View view = pictures.Look();
+	const core::Vector3 eye{0.0f, 2.0f, 6.0f};
+	view.CameraFrame = core::CFrame::LookAt(eye, {0.0f, 0.3f, 0.0f});
+	view.Instances = {&floor, 1};
+	view.Wind = core::Vector3{};
+
+	struct Case {
+		float Scale, FieldOfView;
+	};
+	// As large as authored, twice that, and through a long lens.
+	for (const Case &at : {Case{1.0f, 1.22f}, Case{2.0f, 1.22f}, Case{1.0f, 0.5f}}) {
+		INFO("scale " << at.Scale << ", field of view " << at.FieldOfView);
+		view.Camera.FieldOfViewRadians = at.FieldOfView;
+		// One clump, narrow enough to be all as far away.
+		FoliageWorld world;
+		world.Look().Meshes[0] = bush;
+		world.Look().BendStrength = 1.0f;
+		std::vector<scene::FoliageInstance> plants;
+		test::FoliageChance chance{5};
+		for (int plant = 0; plant < 24; ++plant)
+			plants.push_back(
+				scene::MakeFoliageInstance(
+					core::CFrame(core::Vector3{chance(-0.8f, 0.8f), 0.0f, chance(-0.05f, 0.05f)}), at.Scale
+				)
+			);
+		REQUIRE(scene::AddFoliage(world.Store, world.Field, core::Name("Tree"), plants));
+		const float lens = std::tan(at.FieldOfView * 0.5f) / std::tan(0.61f);
+		const float away = eye.Magnitude() * lens / at.Scale;
+
+		double seconds = 10.0;
+		const std::vector<FoliageBender> walker{{ecs::Entity{77}, {0.5f, 0.0f, 0.3f}, 1.7f}};
+		const auto pushed = [&](float impostors, const char *name) {
+			world.Look().ImpostorDistance = impostors;
+			view.Foliage = world.Collect();
+			view.FoliageBenders = {};
+			REQUIRE(renderer.Render({&view, 1}, pictures.Overlay, nullptr, false).Submitted);
+			const RendererAccess::Impl &state = *RendererAccess::State(renderer);
+			for (int tries = 0; tries < 900 && state.Foliage->Counts().Impostors == 0; ++tries) {
+				REQUIRE(renderer.Render({&view, 1}, pictures.Overlay, nullptr, false).Submitted);
+				SDL_Delay(1);
+			}
+			REQUIRE(state.Impostors->Refused() == 0);
+			std::vector<uint8_t> seen[2];
+			for (int walked = 0; walked < 2; ++walked) {
+				if (walked == 1) view.FoliageBenders = walker;
+				for (int frame = 0; frame < 40; ++frame) {
+					renderer.SetAnimationTime(seconds += 1.0 / 60.0);
+					if (frame < 39)
+						REQUIRE(renderer.Render({&view, 1}, pictures.Overlay, nullptr, false).Submitted);
+					else
+						seen[walked] = pictures.Take(view, 1, name);
+				}
+			}
+			REQUIRE(state.Foliage->Counts().Impostors == 1);
+			return FoliageDiffering(seen[0], seen[1], 12);
+		};
+		// The impostor is baked once a plant is far enough to want it, so that comes
+		// first. Then half way into the fade, and a long way before it.
+		const size_t past = pushed(away * 0.5f, "upright-past.bmp");
+		const size_t fading = pushed(away / (1.0f - 0.5f * scene::IMPOSTOR_FADE), "upright-fading.bmp");
+		const size_t near = pushed(away * 4.0f, "upright-near.bmp");
+		INFO(near << " near, " << fading << " fading, " << past << " past");
+		CHECK(near > 100);
+		CHECK(fading == 0);
+		CHECK(past == 0);
 	}
 }
 
