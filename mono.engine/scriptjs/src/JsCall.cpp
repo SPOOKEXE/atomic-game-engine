@@ -280,6 +280,15 @@ namespace engine::script {
 				return JsOf(Context).DataLifecycle;
 			}
 
+			WebSockets &Sockets() override {
+				if (JsOf(Context).Package != nullptr) Raise("data-script packages may not open sockets");
+				return JsOf(Context).Sockets;
+			}
+
+			ecs::Entity Source() const override {
+				return JsExecutionSource(Context);
+			}
+
 			TweenTable &Tweens() override {
 				return JsOf(Context).Tweens;
 			}
@@ -367,6 +376,10 @@ namespace engine::script {
 
 			bool IsNil(size_t index) const override {
 				return index >= Argc || JS_IsNull(Argv[index]) || JS_IsUndefined(Argv[index]);
+			}
+
+			bool IsString(size_t index) const override {
+				return index < Argc && JS_IsString(Argv[index]);
 			}
 
 			size_t Arguments() const override {
@@ -1215,10 +1228,6 @@ namespace engine::script {
 
 			void ReturnTween(ecs::Entity tween) override {
 				Set(MakeJsTween(Context, tween));
-			}
-
-			ecs::Entity ExecutingScript() const override {
-				return JsExecutingScript(Context);
 			}
 
 			VirtualDeviceHandle Device() const override {

@@ -100,6 +100,8 @@ namespace engine::net::websocket {
 		void ReadHandshake(std::span<const std::byte> arrived);
 		void ReadFrames(std::span<const std::byte> input);
 		void Opened(OpenInfo info);
+		// Ends a connection whose owner had no room for what it brought.
+		void TurnAway();
 		void Write();
 		void BeginClosing();
 		void QueueClose(uint16_t code, std::string_view reason);
@@ -172,8 +174,8 @@ namespace engine::net::websocket {
 
 		// What sessions use, on the worker.
 		//@{
-		void ReportOpen(ConnectionId id, const OpenInfo &info);
-		void ReportMessage(ConnectionId id, std::span<const std::byte> payload, bool binary);
+		bool ReportOpen(ConnectionId id, const OpenInfo &info);
+		bool ReportMessage(ConnectionId id, std::span<const std::byte> payload, bool binary);
 		void Remove(ConnectionId id, bool report, const CloseInfo &info);
 		std::vector<std::string> Origins;
 		//@}

@@ -66,12 +66,16 @@ namespace engine::effects {
 		// smoke does not roll when the camera does.
 		FacingCameraWorldUp = 1,
 
-		// The quad's long axis lies along the particle's velocity. What a spark
-		// or a rain streak wants.
+		// The quad's height lies along the particle's velocity, turned about it to
+		// show the camera its face. What a spark or a rain streak wants. A mesh's
+		// up axis lies along the velocity instead, as an arrow's does.
 		VelocityParallel = 2,
 
-		// The quad's long axis is across the velocity. What a shockwave ring
-		// wants.
+		// The quad lies across the velocity, its face along it. What a shockwave
+		// ring wants. A mesh's front lies along the velocity instead.
+		//
+		// The velocity takes the place of the spin in both quads, so `Rotation` and
+		// `RotSpeed` turn only a mesh about it.
 		VelocityPerpendicular = 3,
 	};
 
@@ -436,6 +440,42 @@ namespace engine::effects {
 		bool SoftParticles = false;
 	};
 
+	// What makes an emitter's particles solid meshes instead of pictures.
+	//
+	// A second component on the `ParticleEmitter`'s entity and not more of its
+	// fields: few emitters have one, and the emitter is a kilobyte and a half as it
+	// is. Without a row, or with no `Mesh` named, the emitter draws quads.
+	//
+	// **A mesh particle is a solid thing in the scene.** It writes the surface
+	// images, so every light, shadow, reflection and decal treats it as a part's
+	// surface. `Size` is the length of the mesh's longest side, `Squash` stretches
+	// it along its own up axis, `Color` multiplies its texture, `LightEmission`
+	// times `Brightness` is its glow and `Transparency` dissolves it pixel by pixel.
+	//
+	// The particle in the pool is the same 28 bytes: a mesh has no flipbook, so the
+	// sixteen bits of the cell say how it is turned instead.
+	//
+	// @since v0.28
+	struct ParticleMesh {
+		core::Name Mesh;
+		// Drawn instead of `Mesh` for an emitter past `FarDistance`, or never.
+		core::Name FarMesh;
+		// The axis a mesh turns about, in world space. Zero gives every particle an
+		// attitude and an axis of its own, which is what debris wants.
+		core::Vector3 SpinAxis;
+		// Metres from the camera to the nearest of the emitter's particles.
+		//@{
+		float FarDistance = 40.0f;
+		// Past this nothing is drawn. Zero never stops.
+		float MaxDistance = 0.0f;
+		//@}
+		float Roughness = 0.7f;
+		float Metalness = 0.0f;
+		// Whether the particles are in the sun's shadow map.
+		bool CastShadow = true;
+		uint8_t Reserved[3] = {};
+	};
+
 	// One particle, in the layout a vertex shader reads.
 	//
 	// **Twenty-eight bytes, and every field is one that varies between two
@@ -469,6 +509,10 @@ namespace engine::effects {
 		// Rotation in the low sixteen bits as a turn over 65,536, which is a
 		// hundredth of a degree - finer than a screen can show. The cell in the
 		// high sixteen, which supports all 4096 cells of the widest grid.
+		//
+		// A quad that follows its velocity has a `PackDirection` of it for a
+		// rotation. A `ParticleMesh` has one for a cell: its velocity, or the random
+		// attitude it was born with.
 		uint32_t RotationAndCell = 0;
 
 		// Its colour and alpha, as RGBA8.
@@ -521,6 +565,13 @@ namespace engine::effects {
 	// @param packed The packed pair.
 	// @return Metres tall.
 	float UnpackParticleHeight(uint32_t packed);
+
+	// Packs the direction of a vector into sixteen bits, eight for each axis of the
+	// octahedron it is folded onto, about a degree apart. Zero packs as up.
+	uint32_t PackDirection(const core::Vector3 &direction);
+
+	// The unit vector `PackDirection` packed.
+	core::Vector3 UnpackDirection(uint32_t packed);
 
 	// The largest particle this packing can describe, in metres.
 	//

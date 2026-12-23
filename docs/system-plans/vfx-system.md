@@ -13,8 +13,7 @@ controls already exist. New work must extend those paths instead of placing a
 second effects runtime beside them.
 
 The first new production feature is a compiled multi-output visual effect that
-can drive the existing primitive types. Mesh particles, bounded visual
-collision, fields, authoring graphs, and richer Studio tools are then added as
+can drive the existing primitive types. Bounded visual collision, fields, authoring graphs, and richer Studio tools are then added as
 capabilities of the same runtime.
 
 ## Product goal
@@ -517,17 +516,17 @@ explicit compatibility status in the inspector.
 
 ### Mesh particles
 
-A mesh-particle output references one stable mesh name and one material name per
-output. Individual particles carry only transform, colour, age, seed, and output
-slot. They do not carry asset strings.
+Built: a `ParticleEmitter` with a `Mesh` draws one for each particle. The guide is
+[Effects](../engine/EFFECTS.md). The emitter's optional `ParticleMesh` row holds the
+mesh, its far form and its surface. A particle stays the pool's 28 bytes: the word
+that holds a quad's flipbook cell holds the attitude or the direction of flight, so
+there is no second layout, and one compute step serves both.
 
-The renderer groups visible entries by mesh, material variant, blend mode, and
-view policy. It draws instanced resident meshes. A missing mesh uses the standard
-visible fallback mesh; a missing material uses the standard fallback material.
+The `particle-meshes` graph node instances each mesh over the pool into the
+g-buffer, so nothing after it knows a particle from a part. A particle that fades
+dissolves. An emitter whose mesh has not arrived draws nothing.
 
-The first release supports rigid mesh particles only. It does not skin a mesh,
-run an animation track per particle, or create one material instance per
-particle. Flipbook animation remains a texture concern.
+They are rigid. There is no skin, animation track or material instance for each.
 
 Mesh output caps are lower than billboard caps because each entry has more
 geometry and transform data. The budget system accounts for submitted triangles,
@@ -1551,10 +1550,9 @@ phase is marked complete.
 Gate: two clients receive the same logical event and seed while running different
 visual quality levels, and authoritative world state remains identical.
 
-### Phase 5: mesh particles and richer ribbons
+### Phase 5: triangle budgets and richer ribbons
 
-- add mesh-particle packed state, residency, grouping, instanced drawing, and
-  triangle budgets;
+- count mesh-particle triangles against a budget;
 - add ribbon output, segment ceilings, curve properties, texture modes, and
   teleport breaks;
 - add material integration and visible fallbacks;
@@ -1724,8 +1722,8 @@ These choices remain open until the named evidence exists:
 
 1. Whether CPU output groups below a measured particle count are faster than
    device dispatch and residency updates.
-2. Whether mesh-particle transforms remain full precision or can use a packed
-   layout without visible instability at expected world scales.
+2. Whether a mesh particle needs more than the 14 bits its direction of flight
+   has, for a long mesh seen close.
 3. Whether projected decals need a dedicated clustered cull or fit the existing
    transparent-instance cull at production counts.
 4. Whether adaptive beam tessellation saves enough vertices to justify per-view

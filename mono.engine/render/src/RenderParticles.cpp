@@ -30,11 +30,14 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <compare>
 #include <cstring>
 #include <limits>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace engine::render {
@@ -89,7 +92,8 @@ namespace engine::render {
 				0.0f,
 				effects::MAX_PARTICLE_SIZE
 			);
-			billboard = std::max(billboard, std::hypot(x, y) * 0.5f);
+			// A mesh is as deep as it is wide.
+			billboard = std::max(billboard, std::hypot(x, y, block.Solid ? x : 0.0f) * 0.5f);
 		}
 
 		if (!Finite(block.Frame.Position) || !Finite(block.Acceleration) || !Finite(spawn.Half) ||
@@ -319,8 +323,9 @@ namespace engine::render {
 			// keeps its phase as a cell; the other modes use it as an initial offset.
 			const uint32_t cells = std::min<uint32_t>(block.Frames, effects::FlipbookCells(block.Flipbook));
 			const bool fixed = block.FlipbookPlayback == effects::FlipbookMode::Random;
-			words[PARTICLE_PARAM_FLAGS] =
-				(block.Locked ? 1u : 0u) | (fixed ? 2u : 0u) | (block.FlipbookStartRandom ? 4u : 0u);
+			words[PARTICLE_PARAM_FLAGS] = (block.Locked ? 1u : 0u) | (fixed ? 2u : 0u) |
+										  (block.FlipbookStartRandom ? 4u : 0u) |
+										  (block.AlongVelocity ? 8u : 0u) | (block.Solid ? 16u : 0u);
 			words[PARTICLE_PARAM_CELLS] = cells;
 			words[PARTICLE_PARAM_PLAYBACK] = static_cast<uint32_t>(block.FlipbookPlayback);
 			PutFloat(words, PARTICLE_PARAM_RATE, block.FlipbookRate);
@@ -1156,9 +1161,11 @@ namespace engine::render {
 			glm::vec4 CameraUp;
 			glm::vec4 CameraForward;
 
-			// x: flipbook side. y: Z offset. z: whether world up is kept.
+			// x: flipbook side. y: Z offset. z: the `effects::ParticleOrientation`.
 			// w: unused, named so the struct's size is stated rather than implied.
 			glm::vec4 Options;
+			// xyz: where the camera is.
+			glm::vec4 Eye;
 		};
 
 		struct ParticleMaterial {
@@ -1195,13 +1202,34 @@ namespace engine::render {
 		// have been moved onto the instance instead - four more bytes a particle,
 		// which is two megabytes a frame at the target count against a handful of
 		// extra draw calls. The draw calls are cheaper.
+		std::strong_ordering CompareParticleMeshes(const ParticleBatch &left, const ParticleBatch &right) {
+			const auto key = [](const ParticleBatch &batch) {
+				const effects::ParticleMesh &mesh = batch.Mesh;
+				return std::tuple{
+					batch.Solid(),
+					mesh.Mesh.Id(),
+					mesh.FarMesh.Id(),
+					mesh.CastShadow,
+					std::bit_cast<uint32_t>(mesh.SpinAxis.X),
+					std::bit_cast<uint32_t>(mesh.SpinAxis.Y),
+					std::bit_cast<uint32_t>(mesh.SpinAxis.Z),
+					std::bit_cast<uint32_t>(mesh.FarDistance),
+					std::bit_cast<uint32_t>(mesh.MaxDistance),
+					std::bit_cast<uint32_t>(mesh.Roughness),
+					std::bit_cast<uint32_t>(mesh.Metalness),
+					std::bit_cast<uint32_t>(batch.Glow)
+				};
+			};
+			return key(left) <=> key(right);
+		}
+
 		bool SameParticleState(const render::ParticleBatch &left, const render::ParticleBatch &right) {
-			return left.Additive == right.Additive && left.WorldUp == right.WorldUp &&
-				   left.SourceWorld == right.SourceWorld && left.SoftParticles == right.SoftParticles &&
-				   left.Texture == right.Texture && left.FlipbookSide == right.FlipbookSide &&
-				   left.ZOffset == right.ZOffset && left.LightEmission == right.LightEmission &&
-				   left.LightInfluence == right.LightInfluence && left.Effect == right.Effect &&
-				   left.Shader == right.Shader;
+			return left.Additive == right.Additive && left.Orientation == right.Orientation &&
+				   CompareParticleMeshes(left, right) == 0 && left.SourceWorld == right.SourceWorld &&
+				   left.SoftParticles == right.SoftParticles && left.Texture == right.Texture &&
+				   left.FlipbookSide == right.FlipbookSide && left.ZOffset == right.ZOffset &&
+				   left.LightEmission == right.LightEmission && left.LightInfluence == right.LightInfluence &&
+				   left.Effect == right.Effect && left.Shader == right.Shader;
 		}
 	}
 
@@ -1373,6 +1401,7 @@ namespace engine::render {
 					ParticleOrder.begin(), ParticleOrder.end(), [batches](uint32_t left, uint32_t right) {
 						const render::ParticleBatch &a = batches[left];
 						const render::ParticleBatch &b = batches[right];
+						if (const auto order = CompareParticleMeshes(a, b); order != 0) return order < 0;
 						if (a.Additive != b.Additive) {
 							return !a.Additive;
 						}
@@ -1400,7 +1429,7 @@ namespace engine::render {
 						if (a.Shader != b.Shader) {
 							return a.Shader.Id() < b.Shader.Id();
 						}
-						return static_cast<int>(a.WorldUp) < static_cast<int>(b.WorldUp);
+						return a.Orientation < b.Orientation;
 					}
 				);
 			}
@@ -1760,6 +1789,7 @@ namespace engine::render {
 		// `scene::NormalOf` states. Taken here rather than negated in the shader,
 		// so the convention lives in one place.
 		uniforms.CameraForward = axis(0.0f, 0.0f, -1.0f);
+		uniforms.Eye = {eye.Position.X, eye.Position.Y, eye.Position.Z, 1.0f};
 
 		SDL_GPUBufferBinding vertexBinding{};
 		vertexBinding.buffer = ActiveParticleWorld->Buffer;
@@ -1848,11 +1878,13 @@ namespace engine::render {
 		for (size_t groupIndex = 0; groupIndex < ParticleGroups.size(); groupIndex++) {
 			const ParticleGroup &group = ParticleGroups[groupIndex];
 			const ParticleDrawGroup &plan = particleWorld.DrawGroups[groupIndex];
+			const render::ParticleBatch &state = batches[group.Batch];
+			// Drawn with the surfaces already, by `DrawMeshParticles`.
+			if (state.Solid()) continue;
 			culled += plan.Culled;
 			if (plan.RunCount == 0) {
 				continue;
 			}
-			const render::ParticleBatch &state = batches[group.Batch];
 
 			// **Bound once per pipeline rather than once per group**, which the
 			// sort is what makes possible: every blended group precedes every
@@ -1886,7 +1918,7 @@ namespace engine::render {
 			uniforms.Options = glm::vec4{
 				state.FlipbookSide <= 0.0f ? 1.0f : state.FlipbookSide,
 				state.ZOffset,
-				state.WorldUp ? 1.0f : 0.0f,
+				static_cast<float>(state.Orientation),
 				0.0f,
 			};
 			SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));

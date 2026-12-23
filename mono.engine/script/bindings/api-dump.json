@@ -2100,6 +2100,32 @@
 			]
 		},
 		{
+			"name": "WebSocket",
+			"superclass": "Instance",
+			"tags": ["NotCreatable","NotBrowsable"],
+			"members": [
+				{"kind":"method","name":"Close","parameters":[{"name":"code","type":"number?"},{"name":"reason","type":"string?"}],"returns":"()"},
+				{"kind":"event","name":"Closed","type":"WebSocketClosedSignal","parameters":[{"name":"code","type":"number"},{"name":"reason","type":"string"},{"name":"clean","type":"boolean"}]},
+				{"kind":"event","name":"Error","type":"WebSocketErrorSignal","parameters":[{"name":"message","type":"string"}]},
+				{"kind":"event","name":"MessageReceived","type":"WebSocketMessageSignal","parameters":[{"name":"data","type":"buffer | string"},{"name":"binary","type":"boolean"}]},
+				{"kind":"event","name":"Opened","type":"WebSocketOpenedSignal","parameters":[]},
+				{"kind":"property","name":"RemoteAddress","type":"string","writable":false,"valueType":"String","storage":"computed"},
+				{"kind":"method","name":"Send","parameters":[{"name":"data","type":"buffer | string"},{"name":"binary","type":"boolean?"}],"returns":"boolean"},
+				{"kind":"property","name":"State","type":"Enum.WebSocketState","writable":false,"valueType":"Enum.WebSocketState","storage":"computed"},
+				{"kind":"property","name":"Url","type":"string","writable":false,"valueType":"String","storage":"computed"}
+			]
+		},
+		{
+			"name": "WebSocketServer",
+			"superclass": "Instance",
+			"tags": ["NotCreatable","NotBrowsable"],
+			"members": [
+				{"kind":"event","name":"ClientConnected","type":"WebSocketClientSignal","parameters":[{"name":"client","type":"WebSocket"}]},
+				{"kind":"method","name":"Close","parameters":[],"returns":"()"},
+				{"kind":"property","name":"Port","type":"number","writable":false,"valueType":"int32","storage":"computed"}
+			]
+		},
+		{
 			"name": "PluginGuiService",
 			"superclass": "Instance",
 			"tags": ["NotCreatable","PluginSecurity"],
@@ -2216,6 +2242,7 @@
 				{"kind":"property","name":"Effect","type":"Enum.SurfaceEffect","writable":true,"valueType":"Enum.SurfaceEffect","storage":"structural"},
 				{"kind":"property","name":"EmissionDirection","type":"Enum.NormalId","writable":true,"valueType":"Enum.NormalId","storage":"field"},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"FarMesh","type":"string","writable":true,"valueType":"Name","storage":"structural"},
 				{"kind":"property","name":"FlipbookFramerate","type":"NumberRange","writable":true,"valueType":"NumberRange","storage":"field"},
 				{"kind":"property","name":"FlipbookFrames","type":"number","writable":true,"valueType":"int32","storage":"computed"},
 				{"kind":"property","name":"FlipbookLayout","type":"Enum.ParticleFlipbookLayout","writable":true,"valueType":"Enum.ParticleFlipbookLayout","storage":"field"},
@@ -2227,6 +2254,13 @@
 				{"kind":"property","name":"LockedToPart","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"MaxParticles","type":"number","writable":true,"valueType":"int32","storage":"computed"},
 				{"kind":"property","name":"MaxSpeed","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Mesh","type":"string","writable":true,"valueType":"Name","storage":"structural"},
+				{"kind":"property","name":"MeshCastShadow","type":"boolean","writable":true,"valueType":"bool","storage":"structural"},
+				{"kind":"property","name":"MeshFarDistance","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"MeshMaxDistance","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"MeshMetalness","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"MeshRoughness","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"MeshSpinAxis","type":"Vector3","writable":true,"valueType":"Vector3","storage":"structural"},
 				{"kind":"property","name":"NoiseFrequency","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"NoiseScrollSpeed","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"NoiseStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -3904,7 +3938,7 @@
 			"superclass": "Instance",
 			"tags": ["NotCreatable","DeclarationOnly"],
 			"members": [
-				{"kind":"method","name":"GetService","parameters":[{"name":"service","type":"(\"AffordanceService\" | \"AutomationService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"InputActionService\" | \"Lighting\" | \"LocalizationService\" | \"MaskService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"VegetationService\" | \"VirtualDeviceService\" | \"Workspace\" | \"WorldStreamingService\") & T"}],"returns":"index<Services, T>"},
+				{"kind":"method","name":"GetService","parameters":[{"name":"service","type":"(\"AffordanceService\" | \"AutomationService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"InputActionService\" | \"Lighting\" | \"LocalizationService\" | \"MaskService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"VegetationService\" | \"VirtualDeviceService\" | \"WebSocketService\" | \"Workspace\" | \"WorldStreamingService\") & T"}],"returns":"index<Services, T>"},
 				{"kind":"property","name":"JobId","type":"string","writable":false},
 				{"kind":"property","name":"PlaceId","type":"string","writable":false},
 				{"kind":"property","name":"PrivateServerId","type":"string","writable":false},
@@ -5613,6 +5647,54 @@
 				{"kind":"property","name":"PressureDeficitHectopascals","type":"number","writable":true},
 				{"kind":"property","name":"WindMetresPerSecond","type":"Vector3","writable":true}
 			]
+		},
+		{
+			"name": "WebSocketClientSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(client: WebSocket) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(client: WebSocket) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "WebSocketClosedSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(code: number, reason: string, clean: boolean) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(code: number, reason: string, clean: boolean) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "WebSocketErrorSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(message: string) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(message: string) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "WebSocketMessageSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(data: buffer | string, binary: boolean) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(data: buffer | string, binary: boolean) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "WebSocketOpenedSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"() -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"() -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "WebSocketService",
+			"tags": ["Signal","Service"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"url","type":"string"},{"name":"options","type":"{ ConnectTimeout: number?, MaximumMessageBytes: number? }?"}],"returns":"WebSocket"},
+				{"kind":"method","name":"Listen","parameters":[{"name":"port","type":"number"},{"name":"options","type":"{ MaximumClients: number?, MaximumMessageBytes: number? }?"}],"returns":"WebSocketServer"}
+			]
 		}
 	],
 	"enums": [
@@ -6971,6 +7053,15 @@
 			]
 		},
 		{
+			"name": "WebSocketState",
+			"items": [
+				{"name":"Connecting","value":0},
+				{"name":"Open","value":1},
+				{"name":"Closing","value":2},
+				{"name":"Closed","value":3}
+			]
+		},
+		{
 			"name": "WormholeShape",
 			"items": [
 				{"name":"Sphere","value":0},
@@ -7313,6 +7404,13 @@
 			"languages": ["luau","javascript"]
 		},
 		{
+			"name": "WebSocketService",
+			"type": "WebSocketService",
+			"capabilities": ["world"],
+			"availability": "always",
+			"languages": ["luau","javascript"]
+		},
+		{
 			"name": "Workspace",
 			"type": "Workspace",
 			"capabilities": [],
@@ -7648,6 +7746,11 @@
 			"name": "VirtualDeviceService",
 			"kind": "value",
 			"type": "VirtualDeviceService"
+		},
+		{
+			"name": "WebSocketService",
+			"kind": "value",
+			"type": "WebSocketService"
 		},
 		{
 			"name": "World",
@@ -8347,7 +8450,7 @@
 		},
 		{
 			"name": "GetServiceMethod",
-			"type": "<T>(self: DataModel, service: (\"AffordanceService\" | \"AutomationService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"InputActionService\" | \"Lighting\" | \"LocalizationService\" | \"MaskService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"VegetationService\" | \"VirtualDeviceService\" | \"Workspace\" | \"WorldStreamingService\") & T) -> index<Services, T>"
+			"type": "<T>(self: DataModel, service: (\"AffordanceService\" | \"AutomationService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"InputActionService\" | \"Lighting\" | \"LocalizationService\" | \"MaskService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"VegetationService\" | \"VirtualDeviceService\" | \"WebSocketService\" | \"Workspace\" | \"WorldStreamingService\") & T) -> index<Services, T>"
 		},
 		{
 			"name": "GuiQuery",
@@ -9176,6 +9279,7 @@
 				{"name":"VRService","type":"VRService"},
 				{"name":"VegetationService","type":"VegetationService"},
 				{"name":"VirtualDeviceService","type":"VirtualDeviceService"},
+				{"name":"WebSocketService","type":"WebSocketService"},
 				{"name":"Workspace","type":"Workspace"},
 				{"name":"WorldStreamingService","type":"WorldStreamingService"}
 			]

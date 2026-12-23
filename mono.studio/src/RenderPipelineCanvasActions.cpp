@@ -1,4 +1,5 @@
 #include "EditorState.hpp"
+#include "RenderPipelineRecursion.hpp"
 
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/ui/NodeGraphPainter.hpp>
@@ -45,6 +46,10 @@ namespace studio {
 				.Handle = handle->second,
 				.Aspect = aspect == RenderPipelinePreviewAspects.end() ? 1.0f : aspect->second,
 			};
+		};
+		RenderPipelineCanvas->CustomPaint = [this](engine::angview::DrawList &list, const auto &view) {
+			if (const RenderPipelineTrace *trace = State->RenderPipelines.Trace())
+				PaintRenderRecursion(list, RenderPipelineCanvas->Geometry(), view, *trace);
 		};
 	}
 

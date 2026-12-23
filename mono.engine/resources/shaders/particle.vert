@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 // A billboard, expanded from the vertex index rather than from a vertex buffer.
 //
@@ -17,7 +18,8 @@ layout(location = 0) in vec3 inPosition;
 // two megabytes a frame.
 layout(location = 1) in uint inSize;
 
-// Rotation in the low 16 bits as a turn over 65536; flipbook cell in the high 16.
+// Rotation in the low 16 bits as a turn over 65536, or the packed direction of the
+// velocity when the quad follows it; flipbook cell in the high 16.
 layout(location = 2) in uint inRotationAndCell;
 
 layout(location = 3) in uint inColour;
@@ -36,14 +38,20 @@ layout(set = 1, binding = 0) uniform Frame {
 	vec4 CameraForward;
 
 	// x: how many cells the flipbook has on each side, as a float so the divide
-	// is one multiply. y: how far towards the camera to nudge. z: whether the
-	// quad keeps world up. w: unused, named so the struct's size is stated.
+	// is one multiply. y: how far towards the camera to nudge. z: the
+	// `effects::ParticleOrientation`. w: unused, named so the struct's size is
+	// stated.
 	vec4 Options;
+
+	// xyz: where the camera is.
+	vec4 Eye;
 } frame;
 
 layout(location = 0) out vec2 outTexCoord;
 layout(location = 1) out vec4 outColour;
 layout(location = 2) out vec3 outWorldPosition;
+
+#include "particle-direction.glsl"
 
 void main() {
 	// **The corner comes out of the index, not out of a buffer.** Bit 0 is the
@@ -72,9 +80,20 @@ void main() {
 
 	// World up rather than the camera's up when asked, so a column of smoke does
 	// not roll when the camera does.
-	vec3 up = frame.Options.z > 0.5 ? vec3(0.0, 1.0, 0.0) : frame.CameraUp.xyz;
+	int orientation = int(frame.Options.z + 0.5);
+	vec3 up = orientation == 1 ? vec3(0.0, 1.0, 0.0) : frame.CameraUp.xyz;
 	vec3 right = normalize(cross(up, frame.CameraForward.xyz));
 	vec3 quadUp = cross(frame.CameraForward.xyz, right);
+	if (orientation >= 2) {
+		// The velocity is in the rotation's place, so there is no spin.
+		spun = corner * size;
+		vec3 along = UnpackDirection(inRotationAndCell & 0xFFFFu);
+		// Along it the quad turns to show the eye its face; across it, any turn will do.
+		vec3 side = orientation == 2 ? cross(along, inPosition - frame.Eye.xyz)
+			: cross(abs(along.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), along);
+		right = dot(side, side) > 1e-10 ? normalize(side) : right;
+		quadUp = orientation == 2 ? along : cross(along, right);
+	}
 
 	// The Z offset moves the particle towards the eye in *world* space, so it
 	// sorts in front of the geometry it is attached to without being moved where

@@ -9,14 +9,14 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 477
-classes = 246
-properties = 5177
-enums = 139
-functions = 297
+components = 480
+classes = 248
+properties = 5199
+enums = 140
+functions = 299
 
-services = 28
-service_methods = 324
+services = 29
+service_methods = 326
 service_properties = 14
 service_signals = 49
 
@@ -248,10 +248,22 @@ padded = true
 wire_size = 0
 described = false
 
+["components"."effects.ParticleMesh"]
+name = "effects.ParticleMesh"
+kind = "Data"
+size = 40
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."effects.ParticleSystem"]
 name = "effects.ParticleSystem"
 kind = "Data"
-size = 440
+size = 448
 alignment = 8
 trivial = false
 serialisable = true
@@ -5546,6 +5558,30 @@ kind = "Data"
 size = 56
 alignment = 8
 trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."script.WebSocket"]
+name = "script.WebSocket"
+kind = "Data"
+size = 72
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."script.WebSocketServer"]
+name = "script.WebSocketServer"
+kind = "Data"
+size = 2
+alignment = 2
+trivial = true
 serialisable = true
 raw_serialisation = false
 padded = false
@@ -37058,7 +37094,7 @@ name = "ParticleEmitter"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "effects.ParticleEmitter", "effects.EmitterSlot"]
-property_count = 49
+property_count = 57
 
 ["classes"."ParticleEmitter"."properties"."Parent"]
 name = "Parent"
@@ -37655,6 +37691,102 @@ scriptable = true
 nullable = false
 reads = ["scene.ContentEffect"]
 writes = ["scene.ContentEffect"]
+
+["classes"."ParticleEmitter"."properties"."Mesh"]
+name = "Mesh"
+type = "Name"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleMesh"]
+writes = ["effects.ParticleMesh"]
+
+["classes"."ParticleEmitter"."properties"."FarMesh"]
+name = "FarMesh"
+type = "Name"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleMesh"]
+writes = ["effects.ParticleMesh"]
+
+["classes"."ParticleEmitter"."properties"."MeshSpinAxis"]
+name = "MeshSpinAxis"
+type = "Vector3"
+value_size = 12
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleMesh"]
+writes = ["effects.ParticleMesh"]
+
+["classes"."ParticleEmitter"."properties"."MeshFarDistance"]
+name = "MeshFarDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleMesh"]
+writes = ["effects.ParticleMesh"]
+
+["classes"."ParticleEmitter"."properties"."MeshMaxDistance"]
+name = "MeshMaxDistance"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleMesh"]
+writes = ["effects.ParticleMesh"]
+
+["classes"."ParticleEmitter"."properties"."MeshRoughness"]
+name = "MeshRoughness"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleMesh"]
+writes = ["effects.ParticleMesh"]
+
+["classes"."ParticleEmitter"."properties"."MeshMetalness"]
+name = "MeshMetalness"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleMesh"]
+writes = ["effects.ParticleMesh"]
+
+["classes"."ParticleEmitter"."properties"."MeshCastShadow"]
+name = "MeshCastShadow"
+type = "Bool"
+value_size = 1
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleMesh"]
+writes = ["effects.ParticleMesh"]
 
 ["classes"."PhysicalParticleField"]
 name = "PhysicalParticleField"
@@ -67623,6 +67755,189 @@ nullable = false
 reads = ["scene.WeatherVortex"]
 writes = ["scene.WeatherVortex"]
 
+["classes"."WebSocket"]
+name = "WebSocket"
+creatable = false
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "script.WebSocket"]
+property_count = 8
+
+["classes"."WebSocket"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."WebSocket"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."WebSocket"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."WebSocket"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."WebSocket"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."WebSocket"."properties"."State"]
+name = "State"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["script.WebSocket"]
+writes = []
+enum = "WebSocketState"
+
+["classes"."WebSocket"."properties"."Url"]
+name = "Url"
+type = "String"
+value_size = 32
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["script.WebSocket"]
+writes = []
+
+["classes"."WebSocket"."properties"."RemoteAddress"]
+name = "RemoteAddress"
+type = "String"
+value_size = 32
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["script.WebSocket"]
+writes = []
+
+["classes"."WebSocketServer"]
+name = "WebSocketServer"
+creatable = false
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "script.WebSocketServer"]
+property_count = 6
+
+["classes"."WebSocketServer"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."WebSocketServer"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."WebSocketServer"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."WebSocketServer"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."WebSocketServer"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."WebSocketServer"."properties"."Port"]
+name = "Port"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["script.WebSocketServer"]
+writes = []
+
 ["classes"."Weld"]
 name = "Weld"
 creatable = true
@@ -70468,6 +70783,13 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."Close"]
+name = "Close"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."Connect"]
 name = "Connect"
 owner = "Instance"
@@ -71674,6 +71996,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."SampleVortex"]
 name = "SampleVortex"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."Send"]
+name = "Send"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -74595,6 +74924,26 @@ name = "OnDeviceDisconnected"
 kind = "Signal"
 languages = ["Luau", "JavaScript"]
 
+["services"."WebSocketService"]
+name = "WebSocketService"
+availability = "Always"
+languages = ["Luau", "JavaScript"]
+required_capabilities = ["world"]
+surface = true
+method_count = 2
+property_count = 0
+signal_count = 0
+
+["services"."WebSocketService"."methods"."Connect"]
+name = "Connect"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."WebSocketService"."methods"."Listen"]
+name = "Listen"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
 ["enums"."ActuatorType"]
 name = "ActuatorType"
 items = ["None", "Motor", "Servo"]
@@ -75142,6 +75491,10 @@ items = ["Procedural", "Stateful"]
 ["enums"."WeatherTopBoundary"]
 name = "WeatherTopBoundary"
 items = ["Closed", "Escape"]
+
+["enums"."WebSocketState"]
+name = "WebSocketState"
+items = ["Connecting", "Open", "Closing", "Closed"]
 
 ["enums"."WormholeShape"]
 name = "WormholeShape"

@@ -11,6 +11,7 @@
 #include <engine/graph/ExecutionPlan.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineProfile.hpp>
+#include <engine/graph/Recursion.hpp>
 #include <engine/graph/RenderGraph.hpp>
 #include <engine/graph/RenderStage.hpp>
 #include <engine/render/pipeline/Capabilities.hpp>
@@ -103,6 +104,8 @@ namespace engine::render {
 		std::vector<graph::NodeScope> ResourceScopes;
 		// By resource name id, ascending: the name its allocation is kept under.
 		std::vector<std::pair<uint32_t, core::Name>> TargetNamesByName;
+		// What the frame allows each source of inner views.
+		graph::FrameRecursion Recursion;
 	};
 
 	// The widest scope of any node that writes `resource`: `View` over `World`

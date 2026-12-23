@@ -49,6 +49,7 @@
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/effects/Particles.hpp>
 #include <engine/effects/Ribbon.hpp>
+#include <engine/game/WebSockets.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/SettingsMenu.hpp>
 #include <engine/render/FrameResult.hpp>
@@ -603,6 +604,11 @@ namespace studio {
 		// Uses an empty universe for external data-factory lifecycle calls.
 		// Normal Studio launches leave this false and retain their normal worlds.
 		bool DataFactory = false;
+
+		// The WebSockets a game's server scripts may open while it runs or plays
+		// here. None by default. Play's clients, plugins and the command bar have
+		// none.
+		engine::game::WebSocketAccess WebSockets;
 
 		// How many viewport panels are open at start-up, counting the main one.
 		//
@@ -2433,6 +2439,8 @@ namespace studio {
 		void DrawRenderPipelineBoundary();
 		// One node's outputs, each with its format and what it may be stored as.
 		void DrawRenderPipelineOutputs(const std::string &id);
+		// How deep a pass looks into the world again, and what each level cost.
+		void DrawRenderPipelineRecursion(const std::string &id);
 		void DrawRenderPipelineSchedule();
 		void DrawRenderPipelineLighting();
 		void DrawPipelineProfile();

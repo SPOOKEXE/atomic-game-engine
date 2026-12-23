@@ -53,23 +53,6 @@ namespace engine::render {
 		};
 		static_assert(sizeof(DecalPassUniforms) == 128, "std140 layout of decal.frag's block");
 
-		// `decal-capture.frag`'s.
-		struct DecalCaptureUniforms {
-			glm::mat4 ClipToEye{1.0f};
-			glm::mat4 LightViewProjection{1.0f};
-			glm::vec4 Eye{};
-			glm::vec4 Area{};
-			glm::vec4 Direction{};
-			glm::vec4 Direct{};
-			glm::vec4 Ambient{};
-			glm::vec4 OutdoorAmbient{};
-			glm::vec4 FogColour{};
-			glm::vec4 Fog{};
-			glm::vec4 Shadow{};
-			WeatherShadowLightingUniforms CloudShadow;
-		};
-		static_assert(sizeof(DecalCaptureUniforms) == 384, "std140 layout of decal-capture.frag's block");
-
 		constexpr uint32_t BOX_VERTICES = 36;
 
 		// The images a decal paints, in the order the shader writes them.
@@ -517,6 +500,39 @@ namespace engine::render {
 		return true;
 	}
 
+	PictureLighting ViewRecording::LightForwardPicture(
+		const ForwardPicture &picture, const LightingUniforms &lighting
+	) const {
+		const core::Vector3 &eye = picture.Eye;
+		const SDL_Rect &area = picture.Rows.Area;
+		const auto weather = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
+		const WeatherShadowLightingUniforms *const clouds =
+			weather != nullptr && weather->Shadows.Texture != nullptr && lighting.CloudShadow.Receiver.w != 0
+				? weather->Shadows.LightingFor(Live.Command)
+				: nullptr;
+		const ShadowBinding shadow = ShadowBindings();
+		return {
+			.Uniforms =
+				{.ClipToEye = ClipToEye(picture.Rows.ViewProjection, {eye.X, eye.Y, eye.Z}),
+				 .LightViewProjection = Prepared.LightViewProjection,
+				 .Eye = {eye.X, eye.Y, eye.Z, 0.0f},
+				 .Area = {float(area.x), float(area.y), float(area.w), float(area.h)},
+				 .Direction = lighting.Direction,
+				 .Direct = lighting.Direct,
+				 .Ambient = lighting.Ambient,
+				 .OutdoorAmbient = lighting.OutdoorAmbient,
+				 .FogColour = lighting.FogColour,
+				 .Fog = lighting.Fog,
+				 .Shadow = {lighting.Flags.x, lighting.Flags.y, 0.0f, 0.0f},
+				 .CloudShadow = clouds != nullptr ? *clouds : WeatherShadowLightingUniforms{}},
+			.Lights = &Prepared.SceneLights,
+			.Shadow = {shadow.Texture, shadow.Sampler},
+			.Clouds = {
+				clouds != nullptr ? weather->Shadows.Texture : State->FallbackTexture, State->WeatherSampler
+			},
+		};
+	}
+
 	bool ViewRecording::PaintCaptureDecals(
 		const ForwardPicture &picture, const LightingUniforms &lighting, SDL_GPURenderPass *&pass
 	) {
@@ -592,40 +608,18 @@ namespace engine::render {
 		SDL_BindGPUVertexStorageBuffers(paint, 0, &resources.CaptureRows.Buffer, 1);
 		SDL_BindGPUFragmentStorageBuffers(paint, 0, &resources.CaptureRows.Buffer, 1);
 
-		const core::Vector3 &eye = picture.Eye;
-		const auto weather = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
-		const WeatherShadowLightingUniforms *const clouds =
-			weather != nullptr && weather->Shadows.Texture != nullptr && lighting.CloudShadow.Receiver.w != 0
-				? weather->Shadows.LightingFor(Live.Command)
-				: nullptr;
-		const DecalCaptureUniforms uniforms{
-			.ClipToEye = ClipToEye(picture.Rows.ViewProjection, {eye.X, eye.Y, eye.Z}),
-			.LightViewProjection = Prepared.LightViewProjection,
-			.Eye = {eye.X, eye.Y, eye.Z, mask != nullptr ? 1.0f : 0.0f},
-			.Area = {viewport.x, viewport.y, viewport.w, viewport.h},
-			.Direction = lighting.Direction,
-			.Direct = lighting.Direct,
-			.Ambient = lighting.Ambient,
-			.OutdoorAmbient = lighting.OutdoorAmbient,
-			.FogColour = lighting.FogColour,
-			.Fog = lighting.Fog,
-			.Shadow = {lighting.Flags.x, lighting.Flags.y, 0.0f, 0.0f},
-			.CloudShadow = clouds != nullptr ? *clouds : WeatherShadowLightingUniforms{}
-		};
-		SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
-		SDL_PushGPUFragmentUniformData(Live.Command, 1, &Prepared.SceneLights, sizeof(Prepared.SceneLights));
-		const ShadowBinding shadow = ShadowBindings();
+		PictureLighting light = LightForwardPicture(picture, lighting);
+		light.Uniforms.Eye.w = mask != nullptr ? 1.0f : 0.0f;
+		light.Push(Live.Command);
 		const std::array images{
 			SDL_GPUTextureSamplerBinding{picture.Rows.Depth.Texture, State->Textures.PixelSampler()},
 			SDL_GPUTextureSamplerBinding{
 				mask != nullptr ? mask : State->FallbackTexture, State->Textures.PixelSampler()
 			},
-			SDL_GPUTextureSamplerBinding{shadow.Texture, shadow.Sampler},
-			SDL_GPUTextureSamplerBinding{
-				clouds != nullptr ? weather->Shadows.Texture : State->FallbackTexture, State->WeatherSampler
-			}
+			light.Shadow,
+			light.Clouds
 		};
-		resources.Draw(*State, Live.Command, paint, picture.Rows.ViewProjection, eye, images, Result);
+		resources.Draw(*State, Live.Command, paint, picture.Rows.ViewProjection, picture.Eye, images, Result);
 		SDL_EndGPURenderPass(paint);
 		Count(RenderCounter::DecalsDrawn, resources.Rows.size());
 

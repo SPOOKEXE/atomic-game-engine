@@ -62,7 +62,9 @@ namespace {
 				mark.Shape = effects::DecalShape::Ellipse;
 				if (tracked) {
 					mark.Receivers = effects::DecalReceivers::ParentOnly;
-					mark.Owner = index % PARTS + 1;
+					// The part under it, as a stamp on a hit part has.
+					mark.Owner = uint64_t(std::floor(mark.Frame.Position.Y + 20.0f)) * 50 +
+								 uint64_t(std::floor(mark.Frame.Position.X + 25.0f)) + 1;
 				}
 				Decals.Instances.push_back(mark);
 			}

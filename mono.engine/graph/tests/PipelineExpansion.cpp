@@ -417,6 +417,24 @@ writes "out"
 	theirs.Set(Name("engine.post"), post);
 	theirs.Set(Name("bright"), DefaultPbrDocument());
 
+	// Frames named for inner views: on the node itself, and through a parameter of the
+	// subgraph that holds it. Both sides have a `feed` of their own.
+	const std::string scene = Write(DefaultForwardTierCDocument());
+	ours.Set(Name("feed"), DefaultPbrTierBDocument());
+	theirs.Set(Name("feed"), DefaultForwardTierCDocument());
+	PipelineDocument direct = DefaultPbrDocument();
+	direct.Record(
+		{.Kind = EditKind::Set,
+		 .Name = Name("wormholes"),
+		 .Key = Name("recursion.doorway.graph"),
+		 .Value = "feed"}
+	);
+	theirs.Set(Name("direct"), direct);
+	std::string stated = Write(DefaultPbrDocument());
+	const std::string geometry = "set \"graph\" \"engine.geometry\"\n";
+	stated.insert(stated.find(geometry) + geometry.size(), "set \"camera-graph\" \"feed\"\n");
+	theirs.Set(Name("exposed"), Parse(stated.substr(stated.find('\n') + 1)));
+
 	const std::string ourMain = Frame(*ours.Find(Name("main")), &ours);
 	const std::string theirMain = Frame(*theirs.Find(Name("main")), &theirs);
 	const std::string theirBright = Frame(*theirs.Find(Name("bright")), &theirs);
@@ -429,6 +447,12 @@ writes "out"
 	CHECK(Frame(*ours.Find(Name("Guest/main")), &ours) == theirMain);
 	CHECK(Frame(*ours.Find(Name("bright")), &ours) == theirBright);
 	CHECK(Frame(*ours.Find(Name("stock")), &ours) == Frame(DefaultPbrDocument()));
+	REQUIRE(names.at(Name("feed").Id()) == Name("Guest/feed"));
+	CHECK(Write(*ours.Find(Name("Guest/feed"))) == scene);
+	for (const char *frame : {"direct", "exposed"}) {
+		INFO(frame);
+		CHECK(Frame(*ours.Find(Name(frame)), &ours).find(".graph\" \"Guest/feed\"") != std::string::npos);
+	}
 }
 
 TEST_CASE("a composite that cannot stand for its subgraph is refused by name", "[graph][composite]") {

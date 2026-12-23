@@ -7,6 +7,13 @@
 #include "packed-mesh.glsl"
 #include "motion-rows.glsl"
 
+// The slot of `deformed-mesh.glsl`, unread here. Declared because bindings are
+// numbered by counting outside Vulkan, so a gap would shift the motion rows.
+layout(set = 0, binding = 5, std430) readonly buffer DeformedRows {
+	uvec4 rows[];
+}
+deformedRows;
+
 layout(location = 0) out vec4 outCurrent;
 layout(location = 1) out vec2 outTexCoord;
 layout(location = 2) flat out uint outAppearance;

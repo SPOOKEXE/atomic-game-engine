@@ -3287,6 +3287,36 @@
 			]
 		},
 		{
+			"name": "WebSocket",
+			"parent": "Instance",
+			"constructible": false,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "script.WebSocket"],
+			"properties": [
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "RemoteAddress", "type": "String", "kind": "computed", "bytes": 32, "writable": false, "nullable": false, "reads": ["script.WebSocket"], "writes": []},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "State", "type": "enum", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "enum": "WebSocketState", "reads": ["script.WebSocket"], "writes": []},
+				{"name": "Url", "type": "String", "kind": "computed", "bytes": 32, "writable": false, "nullable": false, "reads": ["script.WebSocket"], "writes": []}
+			]
+		},
+		{
+			"name": "WebSocketServer",
+			"parent": "Instance",
+			"constructible": false,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "script.WebSocketServer"],
+			"properties": [
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "Port", "type": "int32", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["script.WebSocketServer"], "writes": []},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]}
+			]
+		},
+		{
 			"name": "PluginGuiService",
 			"parent": "Instance",
 			"constructible": false,
@@ -3393,6 +3423,7 @@
 				{"name": "Effect", "type": "enum", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "enum": "SurfaceEffect", "reads": ["scene.ContentEffect"], "writes": ["scene.ContentEffect"]},
 				{"name": "EmissionDirection", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "NormalId", "reads": ["effects.ParticleEmitter"], "writes": ["effects.ParticleEmitter"]},
 				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["effects.ParticleEmitter"], "writes": ["effects.ParticleEmitter"]},
+				{"name": "FarMesh", "type": "Name", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ParticleMesh"], "writes": ["effects.ParticleMesh"]},
 				{"name": "FlipbookFramerate", "type": "NumberRange", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["effects.ParticleEmitter"], "writes": ["effects.ParticleEmitter"]},
 				{"name": "FlipbookFrames", "type": "int32", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ParticleEmitter"], "writes": ["effects.ParticleEmitter"]},
 				{"name": "FlipbookLayout", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "ParticleFlipbookLayout", "reads": ["effects.ParticleEmitter"], "writes": ["effects.ParticleEmitter"]},
@@ -3404,6 +3435,13 @@
 				{"name": "LockedToPart", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["effects.ParticleEmitter"], "writes": ["effects.ParticleEmitter"]},
 				{"name": "MaxParticles", "type": "int32", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ParticleEmitter"], "writes": ["effects.ParticleEmitter"]},
 				{"name": "MaxSpeed", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ParticleEmitter"], "writes": ["effects.ParticleEmitter"]},
+				{"name": "Mesh", "type": "Name", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ParticleMesh"], "writes": ["effects.ParticleMesh"]},
+				{"name": "MeshCastShadow", "type": "bool", "kind": "structural", "bytes": 1, "writable": true, "nullable": false, "reads": ["effects.ParticleMesh"], "writes": ["effects.ParticleMesh"]},
+				{"name": "MeshFarDistance", "type": "float", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ParticleMesh"], "writes": ["effects.ParticleMesh"]},
+				{"name": "MeshMaxDistance", "type": "float", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ParticleMesh"], "writes": ["effects.ParticleMesh"]},
+				{"name": "MeshMetalness", "type": "float", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ParticleMesh"], "writes": ["effects.ParticleMesh"]},
+				{"name": "MeshRoughness", "type": "float", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ParticleMesh"], "writes": ["effects.ParticleMesh"]},
+				{"name": "MeshSpinAxis", "type": "Vector3", "kind": "structural", "bytes": 12, "writable": true, "nullable": false, "reads": ["effects.ParticleMesh"], "writes": ["effects.ParticleMesh"]},
 				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
 				{"name": "NoiseFrequency", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ParticleEmitter"], "writes": ["effects.ParticleEmitter"]},
 				{"name": "NoiseScrollSpeed", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ParticleEmitter"], "writes": ["effects.ParticleEmitter"]},
@@ -7302,6 +7340,7 @@
 		{"name": "WeatherDomain", "members": ["Bounded", "Horizon"]},
 		{"name": "WeatherMode", "members": ["Procedural", "Stateful"]},
 		{"name": "WeatherTopBoundary", "members": ["Closed", "Escape"]},
+		{"name": "WebSocketState", "members": ["Connecting", "Open", "Closing", "Closed"]},
 		{"name": "WormholeShape", "members": ["Sphere", "Disc", "Box", "Prism", "Torus", "Cylinder"]},
 		{"name": "ZIndexBehavior", "members": ["Global", "Sibling"]}
 	]

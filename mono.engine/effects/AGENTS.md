@@ -24,6 +24,11 @@ number rules out.
 - `particle-step.comp` in `render` steps the drawn pool on the device, and the step
   here is its CPU form. Change both.
 
+- An emitter with a `ParticleMesh` uses the same rows. `RotationAndCell` holds the
+  attitude or the velocity where a quad has its flipbook cell, see
+  `ParticleInstance`, and `render` picks near or far mesh for the whole emitter. A
+  field for meshes goes on `ParticleMesh`, so emitters without one pay nothing.
+
 ## Beams and trails
 
 - `RecordTrails` runs in `Simulation` and everything else derives in `PreRender`. A
@@ -55,7 +60,7 @@ Not `render`, `assets` or `physics`. The host turns the stream into a
 
 ## What replicates
 
-`ParticleEmitter`, `Beam`, `Trail`, `Decal`, `Texture` and `ProjectedDecal` cross to
+`ParticleEmitter`, `ParticleMesh`, `Beam`, `Trail`, `Decal`, `Texture` and `ProjectedDecal` cross to
 clients, and only the authored half:
 
 - They are observed, never signed: they are the widest rows in the engine and are written about once.

@@ -67,6 +67,7 @@ namespace engine::replication {
 			"effects.Beam",
 			"effects.Decal",
 			"effects.ParticleEmitter",
+			"effects.ParticleMesh",
 			"effects.ProjectedDecal",
 			"effects.Texture",
 			"effects.Trail"

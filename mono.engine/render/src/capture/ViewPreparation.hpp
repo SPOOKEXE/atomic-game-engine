@@ -120,5 +120,8 @@ namespace engine::render {
 		// may cross; `AcceptSurfaces` decides both.
 		bool CaptureSurfaces = false;
 		uint32_t MirrorDepth = 0;
+		// The frame's `graph::RecursionSettings` for the captures of this view.
+		float CaptureScale = 1.0f;
+		uint64_t CapturePixels = 0;
 	};
 }

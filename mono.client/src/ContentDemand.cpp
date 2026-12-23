@@ -99,6 +99,7 @@ namespace client {
 		ObserveRevision<engine::scene::ImageGraph>(store, revision);
 		ObserveRevision<engine::scene::FoliageSpecies>(store, revision);
 		ObserveRevision<engine::effects::ParticleEmitter>(store, revision);
+		ObserveRevision<engine::effects::ParticleMesh>(store, revision);
 		ObserveRevision<engine::effects::Beam>(store, revision);
 		ObserveRevision<engine::effects::Trail>(store, revision);
 		ObserveRevision<engine::effects::Decal>(store, revision);
@@ -158,6 +159,18 @@ namespace client {
 		store.Each<const engine::scene::FoliageSpecies>(
 			[&out, &seen, meshes](engine::ecs::Entity, const engine::scene::FoliageSpecies &species) {
 				for (const engine::core::Name &mesh : species.Meshes) {
+					Want(out, seen, mesh);
+					if (meshes)
+						for (const auto texture : meshes->Sheets(mesh))
+							Want(out, seen, texture);
+				}
+			}
+		);
+
+		// So do an emitter's particles, near and far.
+		store.Each<const engine::effects::ParticleMesh>(
+			[&out, &seen, meshes](engine::ecs::Entity, const engine::effects::ParticleMesh &particle) {
+				for (const engine::core::Name &mesh : {particle.Mesh, particle.FarMesh}) {
 					Want(out, seen, mesh);
 					if (meshes)
 						for (const auto texture : meshes->Sheets(mesh))

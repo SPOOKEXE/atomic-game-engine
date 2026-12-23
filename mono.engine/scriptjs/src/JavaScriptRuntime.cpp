@@ -21,6 +21,7 @@
 #include <engine/script/RequirePath.hpp>
 #include <engine/script/SkinContactEvents.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/script/Subtree.hpp>
 #include <engine/script/TextChatService.hpp>
 #include <engine/script/VegetationService.hpp>
 #include <engine/scriptjs/Runtime.hpp>
@@ -344,6 +345,7 @@ namespace engine::script {
 		JsOf(Context).NodeGraphSource = limits.NodeGraphs;
 		JsOf(Context).Compute = ComputeEndpoint();
 		JsOf(Context).DataLifecycle = limits.DataLifecycle;
+		JsOf(Context).Sockets.SetFactory(limits.WebSockets, limits.Role);
 		JsOf(Context).ModuleHost = limits.Modules;
 		OpenJsSurface(Context);
 		OpenJsScopes(Context);
@@ -1261,6 +1263,32 @@ namespace engine::script {
 			));
 			for (JSValue &argument : arguments)
 				JS_FreeValue(Context, argument);
+		}
+
+		// What the sockets heard, where the Luau side delivers it.
+		WebSockets &sockets = JsOf(Context).Sockets;
+		sockets.Begin(Store);
+		WebSocketDelivery event;
+		while (sockets.Next(Store, event)) {
+			if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr)
+				budget->Base = budget->Taken;
+			std::vector<JSValue> arguments;
+			arguments.reserve(event.Arguments.size());
+			for (const ScriptValue &argument : event.Arguments)
+				arguments.push_back(FromScriptValue(Context, argument));
+			note(FireJsSignal(
+				Context, event.Kind, event.Subject, static_cast<int>(arguments.size()), arguments.data()
+			));
+			for (JSValue &argument : arguments)
+				JS_FreeValue(Context, argument);
+		}
+		for (const ecs::Entity retired : sockets.TakeRetired(Store)) {
+			ForgetSubtree(
+				Store, JsOf(Context).Signals, JsOf(Context).Changes, retired, [this](CallbackRef reference) {
+					script::Release(Context, reference);
+				}
+			);
+			Store.DestroyInstance(retired);
 		}
 
 		note(PumpJsTasks(Context));

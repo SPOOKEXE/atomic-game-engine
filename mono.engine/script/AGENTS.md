@@ -83,6 +83,11 @@ presents.
 - `InputActionService` reads `inputactions::InputActions` directly, which is shared
   code. What a runtime added to it (a map layer, contexts, on-screen controls) hangs
   on that runtime's life, so a reload or a stopped script leaves nothing held.
+- **A script reaches the network only through a factory its host put in
+  `RuntimeLimits`, and only on a server.** No factory means no sockets, and a
+  runtime with the client role drops the one it is given. What a script may reach is the
+  host's list in `game::WebSocketAccess`, never a value from a script or the store.
+  `WebSocketService.cpp` has the decision, `WebSockets` the delivery both VMs share.
 
 ## Virtual devices
 

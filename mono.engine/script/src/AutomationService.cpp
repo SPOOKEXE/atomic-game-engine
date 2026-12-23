@@ -95,7 +95,7 @@ namespace engine::script {
 		}
 
 		scene::AutomationOwner AutomationOwnerOf(const ScriptCall &call) {
-			return {call.RuntimeIdentity(), call.ExecutingScript()};
+			return {call.RuntimeIdentity(), call.Source()};
 		}
 
 		// `(taken, reason?)`, as every request answers.

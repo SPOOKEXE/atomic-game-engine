@@ -1,4 +1,5 @@
 #include "EnvironmentModes.hpp"
+#include "portal/DoorwayImage.hpp"
 #include "presentation/PresentationSource.hpp"
 #include "presentation/PresentationSourceDamage.hpp"
 #include "presentation/PresentationSourceOrder.hpp"
@@ -1684,10 +1685,15 @@ namespace engine::render {
 				batch.LightEmission = emitter.LightEmission;
 				batch.LightInfluence = emitter.LightInfluence;
 				batch.Additive = emitter.Additive;
-				batch.WorldUp = emitter.Orientation == effects::ParticleOrientation::FacingCameraWorldUp;
+				batch.Orientation = emitter.Orientation;
 				batch.SoftParticles = emitter.SoftParticles;
 				batch.Effect = scene::ContentEffectOf(store, entity);
 				batch.Shader = scene::ContentShaderOf(store, entity);
+				if (const auto *mesh = store.Get<effects::ParticleMesh>(entity);
+					mesh && mesh->Mesh.IsValid()) {
+					batch.Mesh = *mesh;
+					batch.Glow = emitter.LightEmission * emitter.Brightness;
+				}
 				frame.Batches.push_back(batch);
 			}
 		);
@@ -1788,6 +1794,59 @@ namespace engine::render {
 		return core::Name(std::format("{}#{}", profile.Text(), world));
 	}
 
+	core::Name InnerPipelineKey(core::Name outer, graph::RecursionSource source, core::Name frame) {
+		if (!frame.IsValid()) return {};
+		const std::string_view key = outer.Text();
+		const size_t world = key.rfind('#');
+		return core::Name(
+			std::format(
+				"{}/{}{}",
+				frame.Text(),
+				graph::Describe(source),
+				world == std::string_view::npos ? std::string_view{} : key.substr(world)
+			)
+		);
+	}
+
+	// Installs the frames `outer` names for its inner views and adds the keys that
+	// are in use to `keeps`.
+	static void InstallInnerPipelines(
+		const graph::PipelineSet &profiles,
+		Renderer &renderer,
+		core::Name outer,
+		std::vector<core::Name> &keeps
+	) {
+		const graph::FrameRecursion recursion = renderer.RecursionOf(outer);
+		for (size_t index = 0; index < recursion.size(); ++index) {
+			const auto source = static_cast<graph::RecursionSource>(index);
+			const core::Name frame = recursion[index].Graph;
+			if (!frame.IsValid()) continue;
+			const core::Name key = InnerPipelineKey(outer, source, frame);
+			const graph::PipelineDocument *document = profiles.Find(frame);
+			const bool usable = document != nullptr && !graph::IsSubgraph(*document);
+			// A refused update leaves the last working one in.
+			if (usable) keeps.push_back(key);
+			std::string reason;
+			if (!usable) {
+				reason = document == nullptr ? "the set has no frame of that name" : "it is a subgraph";
+			} else if (source == graph::RecursionSource::Doorway) {
+				if (const auto picture = DoorwayDocument(*document, &profiles, reason);
+					picture && !renderer.SetPipelineDocument(key, *picture))
+					reason = "the renderer refused it";
+			} else if (!renderer.SetPipelineDocument(key, *document, &profiles)) {
+				reason = "the renderer refused it";
+			}
+			if (!reason.empty())
+				ENGINE_WARN(
+					"pipeline '{}': {} views cannot draw with '{}': {}",
+					outer.Text(),
+					graph::Describe(source),
+					frame.Text(),
+					reason
+				);
+		}
+	}
+
 	core::Name InstallWorldPipeline(
 		const graph::PipelineSet &profiles, Renderer &renderer, uint64_t world, core::Name selected
 	) {
@@ -1827,8 +1886,11 @@ namespace engine::render {
 		const std::vector<core::Name> installed = renderer.Pipelines();
 		const std::string suffix = "#" + std::to_string(world);
 		const auto replaceWith = [&](core::Name kept) {
+			std::vector<core::Name> keeps{kept};
+			if (kept.IsValid()) InstallInnerPipelines(profiles, renderer, kept, keeps);
 			for (const core::Name key : installed)
-				if (key != kept && key.Text().ends_with(suffix)) (void)renderer.RemovePipeline(key);
+				if (std::find(keeps.begin(), keeps.end(), key) == keeps.end() && key.Text().ends_with(suffix))
+					(void)renderer.RemovePipeline(key);
 			return kept;
 		};
 

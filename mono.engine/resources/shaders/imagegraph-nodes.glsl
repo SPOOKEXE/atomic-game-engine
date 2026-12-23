@@ -107,7 +107,7 @@ vec4 Sample(vec2 position, bool clampEdges) {
 // 2 transparent outside. Mirrors detail::Lookup in imagegraph/src/Pixels.hpp.
 vec4 LookupTexel(ivec2 pixel) {
 	ivec2 size = node.Extents.zw;
-	if (node.Control.w == 1u) pixel = ((pixel % size) + size) % size;
+	if (node.Control.w == 1u) pixel = WrapIndex(pixel, size);
 	return At(pixel, true);
 }
 vec4 Lookup(vec2 uv) {
@@ -351,6 +351,96 @@ float WaveAt(vec2 uv) {
 	return 1.0 - abs(2.0 * fraction - 1.0);
 }
 
+// Unit length, or +Z for a vector too short to have a direction. The three functions below
+// mirror imagegraph/src/Surface.hpp.
+vec3 UnitVector(vec3 v) {
+	float size = length(v);
+	return size < 1e-6 ? vec3(0.0, 0.0, 1.0) : v / size;
+}
+// image.project. Region: shape, normal present. Values: position range, size; sharpness,
+// facing, camera reach. StopColours[0..2]: the projector's rows with its centre in w.
+vec4 Projected(vec4 position, vec4 normal) {
+	if (position.a <= 0.0) return vec4(0.0);
+	vec3 centre = vec3(node.StopColours[0].w, node.StopColours[1].w, node.StopColours[2].w);
+	vec3 from = node.Values[0].x + position.rgb / 255.0 * (node.Values[0].y - node.Values[0].x) - centre;
+	vec3 at = vec3(
+		dot(node.StopColours[0].xyz, from), dot(node.StopColours[1].xyz, from), dot(node.StopColours[2].xyz, from)
+	);
+	vec3 facing = vec3(0.0, 0.0, 1.0);
+	if (node.Region.y != 0) {
+		vec3 decoded = normal.rgb / 127.5 - 1.0;
+		facing = UnitVector(vec3(
+			dot(node.StopColours[0].xyz, decoded),
+			dot(node.StopColours[1].xyz, decoded),
+			dot(node.StopColours[2].xyz, decoded)
+		));
+	}
+	vec2 size = node.Values[0].zw;
+	int shape = node.Region.x;
+	if (shape == 1) {
+		vec3 weights = pow(max(abs(facing), vec3(1e-12)), vec3(node.Values[1].x));
+		weights /= weights.x + weights.y + weights.z;
+		vec2 sides[3] = vec2[3](
+			vec2(facing.x < 0.0 ? at.z : -at.z, -at.y),
+			vec2(at.x, facing.y < 0.0 ? -at.z : at.z),
+			vec2(facing.z < 0.0 ? -at.x : at.x, -at.y)
+		);
+		vec4 total = vec4(0.0);
+		for (int side = 0; side < 3; side++) {
+			vec4 pixel = Lookup(sides[side] / size + 0.5);
+			total.rgb += pixel.rgb * (pixel.a / 255.0) * weights[side];
+			total.a += pixel.a * weights[side];
+		}
+		if (total.a > 0.0) total.rgb *= 255.0 / total.a;
+		return total;
+	}
+	vec2 uv = vec2(0.5);
+	vec3 back = vec3(0.0, 0.0, 1.0);
+	if (shape == 0)
+		uv += vec2(at.x, -at.y) / size;
+	else if (shape == 2) {
+		uv += vec2(atan(at.x, at.z) / (2.0 * PI), -at.y) / size;
+		back = UnitVector(vec3(at.x, 0.0, at.z));
+	} else if (shape == 3) {
+		back = UnitVector(at);
+		uv += vec2(atan(at.x, at.z) / (2.0 * PI), -asin(clamp(back.y, -1.0, 1.0)) / PI) / size;
+	} else {
+		float depth = -at.z;
+		if (depth <= 1e-6) return vec4(0.0);
+		uv += vec2(at.x, -at.y) / (2.0 * depth * node.Values[1].z) * vec2(size.y / size.x, 1.0);
+		back = UnitVector(-at);
+	}
+	if (node.Values[1].y > -1.0 && dot(facing, back) < node.Values[1].y) return vec4(0.0);
+	return Lookup(uv);
+}
+// image.curves. StopColours hold input, output and slope for each of Region.x points.
+float Curve(float x) {
+	int count = node.Region.x;
+	if (x <= node.StopColours[0].x) return node.StopColours[0].y;
+	if (x >= node.StopColours[count - 1].x) return node.StopColours[count - 1].y;
+	int upper = 1;
+	while (upper + 1 < count && node.StopColours[upper].x <= x)
+		upper++;
+	vec3 low = node.StopColours[upper - 1].xyz, high = node.StopColours[upper].xyz;
+	float width = high.x - low.x, t = (x - low.x) / width;
+	float t2 = t * t, t3 = t2 * t;
+	return low.y * (2.0 * t3 - 3.0 * t2 + 1.0) + width * low.z * (t3 - 2.0 * t2 + t) +
+		   high.y * (3.0 * t2 - 2.0 * t3) + width * high.z * (t3 - t2);
+}
+// image.normal_blend: the detail turned by the arc from +Z to the base.
+vec4 BlendNormals(vec4 base, vec4 detail) {
+	vec3 under = UnitVector(base.rgb / 127.5 - 1.0);
+	vec3 over = vec3(0.0, 0.0, 1.0);
+	if (node.Region.y != 0) {
+		over = UnitVector(detail.rgb / 127.5 - 1.0);
+		over = UnitVector(vec3(over.xy * node.Values[0].x, over.z));
+	}
+	vec3 t = vec3(under.xy, max(under.z + 1.0, 1e-4));
+	vec3 u = vec3(-over.xy, over.z);
+	vec3 normal = UnitVector(t * (dot(t, u) / t.z) - u);
+	return vec4((normal * 0.5 + 0.5) * 255.0, base.a);
+}
+
 void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy) + ivec2(0, int(node.Parameters.w));
 	if (any(greaterThanEqual(pixel, node.Extents.xy))) return;
@@ -515,6 +605,14 @@ void main() {
 	} else if (kind == 20u) {
 		vec4 vector = Read(secondImage, pixel);
 		if (vector.a > 0.0) result = Lookup(vector.rg / 255.0 * node.Values[0].xy + node.Values[0].zw);
+	} else if (kind == 23u) {
+		result = Projected(Read(secondImage, pixel), node.Region.y != 0 ? Read(thirdImage, pixel) : vec4(0.0));
+	} else if (kind == 24u) {
+		result = At(pixel, false);
+		for (int channel = 0; channel < 4; channel++)
+			if ((node.Control.w & (1u << channel)) != 0u) result[channel] = Curve(result[channel] / 255.0) * 255.0;
+	} else if (kind == 25u) {
+		result = BlendNormals(At(pixel, false), node.Region.y != 0 ? Read(secondImage, pixel) : vec4(0.0));
 	}
 	uint stored = node.Control.x >> 8;
 	result = vec4(

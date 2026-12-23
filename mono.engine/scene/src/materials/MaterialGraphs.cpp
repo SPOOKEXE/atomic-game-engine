@@ -528,11 +528,13 @@ namespace engine::scene {
 					return Value{*list(0), width};
 				}
 				case GraphRule::Noise: {
-					const auto uv = To(values[0], 2, "noise's coordinates");
-					if (!uv) return std::nullopt;
-					if (values[1].Type != 1) return Fail("noise takes vec2 coordinates and a float scale");
+					// A vec3, such as `position`, picks the noise that fills space and has no seams.
+					const auto at = To(values[0], values[0].Type == 3 ? 3 : 2, "noise's coordinates");
+					if (!at) return std::nullopt;
+					if (values[1].Type != 1)
+						return Fail("noise takes vec2 or vec3 coordinates and a float scale");
 					NoiseUsed = true;
-					return Value{"EngineGraphNoise(" + *uv + " * " + values[1].Code + ")", 1};
+					return Value{"EngineGraphNoise(" + *at + " * " + values[1].Code + ")", 1};
 				}
 				case GraphRule::NormalMap:
 					if (values[0].Type != 3) return Fail("normalmap takes a vec3 in 0 to 1");
@@ -720,18 +722,48 @@ namespace engine::scene {
 			}
 		};
 
-		// Value noise in 0..1, smooth between lattice points. Guarded, because a
-		// graph and a graph it includes may both bring it.
+		// Value noise in 0..1, smooth between lattice points. Two cells reach the corner they
+		// share by different sums, so the hash is on whole numbers: any rounding there would
+		// show as a straight edge between them. Guarded, because a graph and a graph it includes
+		// may both bring it.
 		constexpr std::string_view NOISE = R"(#ifndef ENGINE_GRAPH_NOISE
 #define ENGINE_GRAPH_NOISE
-float EngineGraphHash(vec2 p) {
-	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+float EngineGraphHash(ivec2 p) {
+	uvec2 v = uvec2(p) * 1664525u + 1013904223u;
+	v.x += v.y * 1664525u;
+	v.y += v.x * 1664525u;
+	v ^= v >> 16u;
+	v.x += v.y * 1664525u;
+	v.y += v.x * 1664525u;
+	v ^= v >> 16u;
+	return float(v.x >> 8u) / 16777215.0;
 }
 float EngineGraphNoise(vec2 p) {
-	vec2 cell = floor(p), f = fract(p);
+	vec2 base = floor(p), f = p - base;
+	ivec2 cell = ivec2(base);
 	vec2 u = f * f * (3.0 - 2.0 * f);
-	return mix(mix(EngineGraphHash(cell), EngineGraphHash(cell + vec2(1, 0)), u.x),
-			   mix(EngineGraphHash(cell + vec2(0, 1)), EngineGraphHash(cell + vec2(1, 1)), u.x), u.y);
+	return mix(mix(EngineGraphHash(cell), EngineGraphHash(cell + ivec2(1, 0)), u.x),
+			   mix(EngineGraphHash(cell + ivec2(0, 1)), EngineGraphHash(cell + ivec2(1, 1)), u.x), u.y);
+}
+float EngineGraphHash(ivec3 p) {
+	uvec3 v = uvec3(p) * 1664525u + 1013904223u;
+	v.x += v.y * v.z;
+	v.y += v.z * v.x;
+	v.z += v.x * v.y;
+	v ^= v >> 16u;
+	v.x += v.y * v.z;
+	return float(v.x >> 8u) / 16777215.0;
+}
+float EngineGraphNoise(vec3 p) {
+	vec3 base = floor(p), f = p - base;
+	ivec3 cell = ivec3(base);
+	vec3 u = f * f * (3.0 - 2.0 * f);
+	vec4 low = vec4(EngineGraphHash(cell), EngineGraphHash(cell + ivec3(1, 0, 0)),
+					EngineGraphHash(cell + ivec3(0, 1, 0)), EngineGraphHash(cell + ivec3(1, 1, 0)));
+	vec4 high = vec4(EngineGraphHash(cell + ivec3(0, 0, 1)), EngineGraphHash(cell + ivec3(1, 0, 1)),
+					 EngineGraphHash(cell + ivec3(0, 1, 1)), EngineGraphHash(cell + ivec3(1, 1, 1)));
+	vec4 near = mix(low, high, u.z);
+	return mix(mix(near.x, near.y, u.x), mix(near.z, near.w, u.x), u.y);
 }
 #endif
 )";

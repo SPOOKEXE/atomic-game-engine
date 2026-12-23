@@ -157,6 +157,7 @@ namespace engine::script {
 		const auto gone = [&](ecs::Entity source) {
 			return source != ecs::NULL_ENTITY && (source == stopped || !context.World->Alive(source));
 		};
+		context.Sockets.CloseOwned(*context.World, gone);
 		if (std::ranges::none_of(context.RetainedSources, [&](const auto &entry) {
 				return gone(entry.first);
 			}))

@@ -99,14 +99,14 @@ namespace engine::imagegraph {
 					const size_t extentInput = detail::ExtentInput(node.Value);
 					if (plan.Inputs[index].size() > extentInput)
 						input = execution.Extents[plan.Inputs[index][extentInput]];
-					if (detail::MatchingInputs(node.Value))
-						for (size_t other : plan.Inputs[index]) {
-							const auto &extent = execution.Extents[other];
-							if (input.Width != extent.Width || input.Height != extent.Height)
-								return AdmissionFailure(
-									diagnostic, node.Id, "node inputs require matching canvas dimensions"
-								);
-						}
+					for (size_t slot = 0; slot < plan.Inputs[index].size(); ++slot) {
+						if (!detail::MatchingInput(node.Value, slot)) continue;
+						const auto &extent = execution.Extents[plan.Inputs[index][slot]];
+						if (input.Width != extent.Width || input.Height != extent.Height)
+							return AdmissionFailure(
+								diagnostic, node.Id, "node inputs require matching canvas dimensions"
+							);
+					}
 					extent = detail::Extent(node.Value, input, bytesPerPixel);
 				}
 				const uint64_t work =

@@ -619,6 +619,21 @@ namespace engine::script {
 		//
 		// @since v0.28
 		AutomationStopped,
+
+		// A `WebSocket`'s four and a `WebSocketServer`'s one, fired at the barrier
+		// in the order things happened to the sockets. `Opened` takes nothing,
+		// `MessageReceived` the message and whether it was binary, `Closed` the
+		// code, the reason and whether both sides agreed to it, `Error` what went
+		// wrong, and `ClientConnected` the new `WebSocket`.
+		//
+		// @since v0.28
+		//@{
+		WebSocketOpened,
+		WebSocketMessageReceived,
+		WebSocketClosed,
+		WebSocketError,
+		WebSocketClientConnected,
+		//@}
 	};
 
 	// The signal a `VideoFrame` member name means, or nothing.

@@ -456,6 +456,8 @@ TEST_CASE("every interface, script and effect component is classified", "[client
 		// `game` has no entity to replicate, so its attributes are each world's own.
 		// Raw device samples wait in the process whose scripts or bridge pushed them, and
 		// a virtual device's place among the input actions is that machine's player's.
+		// A socket belongs to the runtime that opened it, and its address is not a
+		// client's business.
 		const bool excluded =
 			name == "gui.Canvas" || name == "gui.CanvasTransform" || name == "gui.Resolved" ||
 			name == "gui.SpatialCanvas" || name == "gui.GuiServiceState" || name == "gui.ScrollState" ||
@@ -481,6 +483,7 @@ TEST_CASE("every interface, script and effect component is classified", "[client
 			name == "gui.LayoutMemory" || name == "gui.ScreenAreas" || name == "script.Translator" ||
 			name == "script.RemoteTraffic" || name == "script.DataModelAttributes" ||
 			name == "script.VirtualDeviceIngress" || name == "script.VirtualDeviceActions" ||
+			name == "script.WebSocket" || name == "script.WebSocketServer" ||
 			// What each machine that draws makes for itself.
 			name == "effects.EmitterSlot" || name == "effects.ParticleSystem" ||
 			name == "effects.RibbonBuffer" || name == "effects.BeamCadenceCache" ||
@@ -646,6 +649,8 @@ TEST_CASE("an effect authored on the authority arrives with its settings", "[cli
 	link.World.GetMutable<engine::effects::Decal>(decal)->Image = Name("sign.atex");
 	const Entity emitter = make("ParticleEmitter", "Smoke");
 	link.World.GetMutable<engine::effects::ParticleEmitter>(emitter)->Rate = 7.0f;
+	const auto shard = Name("shard.amesh");
+	REQUIRE(link.World.SetProperty(emitter, Name("Mesh"), &shard, sizeof(shard)));
 
 	REQUIRE(link.Join());
 	link.Settle();
@@ -658,13 +663,18 @@ TEST_CASE("an effect authored on the authority arrives with its settings", "[cli
 	REQUIRE(sign != nullptr);
 	CHECK(sign->Image == Name("sign.atex"));
 	REQUIRE(link.Replica.Get<engine::effects::ParticleEmitter>(emitter) != nullptr);
+	REQUIRE(link.Replica.Get<engine::effects::ParticleMesh>(emitter) != nullptr);
+	CHECK(link.Replica.Get<engine::effects::ParticleMesh>(emitter)->Mesh == shard);
 
 	// One switched while a client watches, and one made then.
 	link.World.GetMutable<engine::effects::ParticleEmitter>(emitter)->Rate = 30.0f;
+	const Name none;
+	REQUIRE(link.World.SetProperty(emitter, Name("Mesh"), &none, sizeof(none)));
 	const Entity late = make("Decal", "Late");
 	link.World.GetMutable<engine::effects::Decal>(late)->Image = Name("late.atex");
 	link.Settle();
 	CHECK(link.Replica.Get<engine::effects::ParticleEmitter>(emitter)->Rate == 30.0f);
+	CHECK_FALSE(link.Replica.Get<engine::effects::ParticleMesh>(emitter)->Mesh.IsValid());
 	REQUIRE(link.Replica.Get<engine::effects::Decal>(late) != nullptr);
 	CHECK(link.Replica.Get<engine::effects::Decal>(late)->Image == Name("late.atex"));
 }
@@ -1208,15 +1218,17 @@ TEST_CASE("every row a class holds crosses or is declared local", "[client][repl
 		}
 	}
 	std::ranges::sort(forgotten);
-	// Each machine's own particle block, trail points and decal fade, and two objects one
-	// script makes and nobody else is told of.
+	// Each machine's own particle block, trail points and decal fade, and the objects
+	// one script makes and nobody else is told of.
 	CHECK(
 		forgotten == std::vector<std::string_view>{
 						 "effects.DecalFade",
 						 "effects.EmitterSlot",
 						 "effects.TrailHistory",
 						 "script.TeleportOptions",
-						 "script.Translator"
+						 "script.Translator",
+						 "script.WebSocket",
+						 "script.WebSocketServer"
 					 }
 	);
 }

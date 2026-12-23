@@ -55,6 +55,7 @@
 #include <engine/script/Teleport.hpp>
 #include <engine/script/TeleportRequest.hpp>
 #include <engine/script/Vocabulary.hpp>
+#include <engine/script/WebSocketBridge.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <cstddef>
@@ -277,6 +278,10 @@ namespace engine::script {
 		std::shared_ptr<const NodeGraphHost> NodeGraphs{};
 		// Host-bound typed GPU work. Empty on hosts without a renderer.
 		ComputeBridgeFactory Compute{};
+		// Opens sockets for `WebSocketService`, within what the host allows. Empty
+		// on a host that allows none and in every replay, and unused unless `Role`
+		// is a server alone.
+		WebSocketBridgeFactory WebSockets{};
 		// The most memory one VM may hold, in bytes.
 		//
 		// Allocation past this fails inside the VM, which surfaces as an

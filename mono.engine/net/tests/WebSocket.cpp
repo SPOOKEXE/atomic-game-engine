@@ -61,6 +61,9 @@ namespace {
 		std::vector<Message> Messages;
 		std::vector<std::pair<ConnectionId, CloseInfo>> Closed;
 
+		// What `Open` and `Message` answer.
+		std::atomic<bool> HasRoom{true};
+
 		Callbacks Handlers() {
 			return {
 				.Open =
@@ -68,12 +71,14 @@ namespace {
 						const std::lock_guard lock(Guard);
 						Opened.emplace_back(id, info);
 						Changed.notify_all();
+						return HasRoom.load();
 					},
 				.Message =
 					[this](ConnectionId id, std::span<const std::byte> payload, bool binary) {
 						const std::lock_guard lock(Guard);
 						Messages.push_back({id, AsText(payload), binary});
 						Changed.notify_all();
+						return HasRoom.load();
 					},
 				.Close =
 					[this](ConnectionId id, const CloseInfo &info) {
@@ -391,6 +396,27 @@ TEST_CASE("websocket server refuses hostile peers and keeps the honest one", "[n
 	CHECK(silent.Rest() == ServerFrame(0x89, ""));
 	REQUIRE(quiet.Wait([&] { return quiet.Closed.size() == 1; }));
 	CHECK(quiet.Closed[0].second.Error == "the peer stopped answering");
+
+	// An owner with no room, for a peer or for its message, ends the connection.
+	// What is behind that message is not delivered.
+	for (const bool atOpen : {true, false}) {
+		Recorder crowded;
+		crowded.HasRoom = !atOpen;
+		const auto full = Listen(AnyPort(), crowded.Handlers(), quick);
+		REQUIRE(full != nullptr);
+		RawPeer talker(full->Local().Port);
+		talker.Upgrade();
+		if (!atOpen) {
+			REQUIRE(crowded.Wait([&] { return crowded.Opened.size() == 1; }));
+			crowded.HasRoom = false;
+			talker.Send(ClientFrame(0x81, "one") + ClientFrame(0x81, "two"));
+		}
+		CHECK(talker.Rest().starts_with("\x88\x1A\x03\xF5"));
+		talker.Socket.close();
+		REQUIRE(crowded.Wait([&] { return crowded.Closed.size() == 1; }));
+		CHECK(crowded.Closed[0].second.Code == close::TRY_AGAIN_LATER);
+		CHECK(crowded.Messages.size() == (atOpen ? 0u : 1u));
+	}
 }
 
 TEST_CASE("websocket client refuses bad servers and shuts down at any stage", "[net][websocket]") {

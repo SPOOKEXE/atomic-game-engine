@@ -31,6 +31,7 @@
 
 namespace engine::graph {
 	class PipelineSet;
+	enum class RecursionSource : uint8_t;
 }
 
 namespace engine::ecs {
@@ -365,6 +366,16 @@ namespace engine::render {
 	// @return The renderer key for this profile in that one world.
 	core::Name WorldPipelineKey(core::Name profile, uint64_t world);
 
+	// Builds the renderer key for the frame that the inner views of one installed
+	// graph draw with (`graph::RecursionSettings::Graph`). It keeps the world of
+	// `outer`, and a doorway's copy is not the frame itself: it also hands its
+	// picture to the doorway.
+	//
+	// @param outer  The key of the graph that names the frame.
+	// @param source What the inner views are for.
+	// @param frame  The frame's name in its set.
+	core::Name InnerPipelineKey(core::Name outer, graph::RecursionSource source, core::Name frame);
+
 	// Installs one universe rendering profile under a world-qualified key.
 	//
 	// The selected profile is tried first, followed by Default PBR and the
@@ -372,6 +383,10 @@ namespace engine::render {
 	// except that a refused update to a profile this world already draws with leaves
 	// the installed one in place. Nothing is removed before its replacement is in.
 	// An invalid return selects the renderer's engine default graph.
+	//
+	// The frames it names for its inner views are installed beside it, under
+	// `InnerPipelineKey`. One that is missing or refused is reported, and those
+	// views draw with what they drew with before.
 	//
 	// @param profiles The universe-authored pipeline documents.
 	// @param renderer The runtime pipeline cache.

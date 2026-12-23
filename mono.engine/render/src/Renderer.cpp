@@ -339,6 +339,10 @@ namespace engine::render {
 		Triangles += view.Triangles;
 		SurfaceInstances += view.SurfaceInstances;
 		SurfacePasses += view.SurfacePasses;
+		for (size_t depth = 0; depth < SurfacePassesByDepth.size(); ++depth) {
+			SurfacePassesByDepth[depth] += view.SurfacePassesByDepth[depth];
+			SurfacePixelsByDepth[depth] += view.SurfacePixelsByDepth[depth];
+		}
 		SurfaceAllocations += view.SurfaceAllocations;
 		SurfaceBudgetExceeded = SurfaceBudgetExceeded || view.SurfaceBudgetExceeded;
 		RibbonVertices += view.RibbonVertices;

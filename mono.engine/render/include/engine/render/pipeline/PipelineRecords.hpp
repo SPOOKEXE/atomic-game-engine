@@ -125,6 +125,16 @@ namespace engine::render {
 
 		// On `SurfaceCapture` records.
 		SurfaceLookupProbes,
+		// Captures seen through one mirror, then two, and so on, and the pixels
+		// they covered. In depth order, so the first plus a level names one.
+		SurfaceCapturesDepth1,
+		SurfaceCapturesDepth2,
+		SurfaceCapturesDepth3,
+		SurfaceCapturesDepth4,
+		SurfacePixelsDepth1,
+		SurfacePixelsDepth2,
+		SurfacePixelsDepth3,
+		SurfacePixelsDepth4,
 
 		// On `Wormholes` records.
 		WormholeMouths,
@@ -264,7 +274,7 @@ namespace engine::render {
 	};
 
 	// How many counters there are, and the most any one boundary carries.
-	inline constexpr size_t RENDER_COUNTER_COUNT = 139;
+	inline constexpr size_t RENDER_COUNTER_COUNT = 147;
 	inline constexpr size_t RENDER_COUNTERS_PER_BOUNDARY = 41;
 
 	// The `core::Metrics` name a counter reports under.

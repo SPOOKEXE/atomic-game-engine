@@ -121,6 +121,8 @@ needs it too. These stay out of a replica:
 - Write a last-posted value only after `Post` returned true. Build a voice all at once after `CommandQueue::Free`, or
   not at all. Keep a teardown in `PendingCloses()` until it lands. A dropped command taken as sent is a fault for the
   life of the world.
+- A headless run opens no sound device unless `--sound` names a file. SDL waits without a limit for a sound server that
+  does not answer.
 - Schedule a start against the sample clock. Decode and resample once, at delivery. `DecodeAudio` picks the decoder
   from the bytes, not the name.
 - Videos decode on `VideoWorker`, and a late picture is dropped. The audio clock corrects the picture, never the

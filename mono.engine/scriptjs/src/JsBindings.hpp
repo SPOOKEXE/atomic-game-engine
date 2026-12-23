@@ -70,9 +70,8 @@ namespace engine::script {
 	// Host-labelled bytecode retains creation and write authority across delayed invocation.
 	std::string RegisterJsSource(JSContext *, std::string_view name, const HostRole &, ecs::Entity source);
 	const HostRole &JsExecutionRole(JSContext *);
-
-	// The script whose code is running, or null.
-	ecs::Entity JsExecutingScript(JSContext *);
+	// The script instance running now, or the one a host is calling for.
+	ecs::Entity JsExecutionSource(JSContext *);
 
 	// Rewrites the compiled chunk names `RegisterJsSource` made, and the lines a
 	// source map covers, into script paths an author can open.
@@ -187,6 +186,10 @@ namespace engine::script {
 
 	// The same for a `Sound`'s seven.
 	void InstallJsSoundMembers(JSContext *context, JSValueConst prototype);
+
+	// The same for a `WebSocket`'s four or a `WebSocketServer`'s one, whichever
+	// `sample` is.
+	void InstallJsWebSocketMembers(JSContext *context, JSValueConst prototype, ecs::Entity sample);
 
 	// Adds every neutral instance method to the shared method object.
 	//

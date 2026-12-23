@@ -295,6 +295,13 @@ namespace engine::script {
 	// @since v0.15
 	const ServiceSurface &HttpServiceSurface();
 
+	// `WebSocketService`: `Connect` out to a server and `Listen` as one, on a
+	// server whose host allows it. `WebSocketService.cpp` carries the decision about what a
+	// script may reach.
+	//
+	// @since v0.28
+	const ServiceSurface &WebSocketServiceSurface();
+
 	// `CrossWorldService`, the addressed route out of a world.
 	//
 	// **`MessagingService` is a fan-out and this is a channel**, which is the

@@ -13,6 +13,7 @@
 #include <engine/render/presentation/WorldPresentation.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <string>
 
@@ -27,6 +28,14 @@ namespace engine::render {
 		constexpr uint64_t LEAST_PIXELS = 16;
 		// Pictures nobody looked for in this many frames are dropped.
 		constexpr uint64_t KEPT_FRAMES = 120;
+		// Pixels drawn for pictures a door deep, two deep, and so on. The last one
+		// also counts what lies deeper.
+		constexpr std::array<std::string_view, 4> DOORWAY_DEPTH_COUNTERS{
+			"render.doorway.depth1.pixels",
+			"render.doorway.depth2.pixels",
+			"render.doorway.depth3.pixels",
+			"render.doorway.depth4.pixels",
+		};
 
 		uint32_t SideFor(int32_t wanted, uint32_t held, uint32_t display) {
 			const uint32_t least = std::max(uint32_t(std::max(wanted, 1)), 1u);
@@ -41,6 +50,21 @@ namespace engine::render {
 			const int32_t right = std::min(a.X + a.Width, b.X + b.Width);
 			const int32_t bottom = std::min(a.Y + a.Height, b.Y + b.Height);
 			return {left, top, std::max(right - left, 0), std::max(bottom - top, 0)};
+		}
+
+		// Sets the size `shot` is drawn at and adds it to `spent`. False when it does
+		// not fit what is left of `budget` even at an eighth of its size.
+		bool FitShot(DoorwayShot &shot, float scale, uint64_t budget, uint64_t &spent) {
+			constexpr int HALVINGS = 3;
+			for (int halved = 0; halved <= HALVINGS; ++halved, scale *= 0.5f) {
+				shot.DrawnWidth = std::max(1u, uint32_t(std::ceil(double(shot.Width) * scale)));
+				shot.DrawnHeight = std::max(1u, uint32_t(std::ceil(double(shot.Height) * scale)));
+				const uint64_t pixels = uint64_t(shot.DrawnWidth) * shot.DrawnHeight;
+				if (budget != 0 && spent + pixels > budget) continue;
+				spent += pixels;
+				return true;
+			}
+			return false;
 		}
 	}
 
@@ -67,7 +91,11 @@ namespace engine::render {
 			{frame.EyeWorld, frame.Camera, {0, 0, int32_t(frame.Width), int32_t(frame.Height)}, {}}
 		};
 		size_t count = 0;
-		for (uint32_t depth = 0; !eyes.empty() && count < out.size(); ++depth) {
+		uint64_t spent = 0;
+		float scale = 1.0f;
+		const uint32_t deepest = frame.Recursion.Depth == 0 ? UINT32_MAX : frame.Recursion.Depth;
+		for (uint32_t depth = 0; !eyes.empty() && count < out.size() && depth < deepest; ++depth) {
+			scale *= frame.Recursion.Scale;
 			struct Seen {
 				DoorwayShot Shot;
 				Eye Beyond;
@@ -135,7 +163,9 @@ namespace engine::render {
 					return shot.From == seen.Shot.From && shot.Mouth == seen.Shot.Mouth;
 				});
 				if (again) continue;
-				out[count++] = seen.Shot;
+				DoorwayShot shot = seen.Shot;
+				if (!FitShot(shot, scale, frame.Recursion.Pixels, spent)) continue;
+				out[count++] = shot;
 				eyes.push_back(seen.Beyond);
 			}
 		}
@@ -162,7 +192,7 @@ namespace engine::render {
 		);
 		for (Entry &entry : Entries)
 			entry.Picture.EyeSlot = DoorwayPicture::NO_EYE;
-		if (planned != 0 && !Installed) {
+		if (planned != 0 && !Installed && !frame.Pipeline.IsValid()) {
 			Installed = InstallDoorwayPipeline(renderer);
 			if (!Installed) {
 				ENGINE_WARN("doorway pictures: the renderer refused their pipeline");
@@ -222,13 +252,13 @@ namespace engine::render {
 
 		Publish();
 		size_t drawn = 0;
-		uint64_t pixels = 0;
+		std::array<uint64_t, DOORWAY_DEPTH_COUNTERS.size()> byDepth{};
 		OverlayImage nothing;
 		for (size_t index = planned; index-- > 0;) {
 			Entry *entry = wanted[index];
 			if (!entry || !turn(index)) continue;
 			const DoorwayShot &shot = shots[index];
-			const SceneTarget target{shot.Width, shot.Height};
+			const SceneTarget target{shot.DrawnWidth, shot.DrawnHeight};
 			View view;
 			view.CameraFrame = shot.Eye;
 			view.Camera = frame.Lens;
@@ -237,7 +267,7 @@ namespace engine::render {
 			view.Slot = entry->Slot;
 			const Bound bound = bind(shot.Into, view);
 			if (!bound.Ready) continue;
-			view.Pipeline = DoorwayPipeline();
+			view.Pipeline = frame.Pipeline.IsValid() ? frame.Pipeline : DoorwayPipeline();
 			view.DoorwayImage = entry->Image;
 			view.DoorwayPlane = shot.Plane;
 			view.DoorwayPictures = In(frame.Worlds[shot.Into].Name);
@@ -247,7 +277,7 @@ namespace engine::render {
 			if (const float reach = frame.Worlds[shot.Into].Reach; reach > 0.0f)
 				view.EdgeFade = shot.Away + glm::vec2(reach * 0.75f, reach);
 			view.Damage.Scene = true;
-			const uint64_t signature = ScenePresentationSignature(
+			uint64_t signature = ScenePresentationSignature(
 				view,
 				{.Lighting = view.Lighting,
 				 .Animation = renderer.DrawnAnimationSignature(bound.Seconds),
@@ -258,7 +288,8 @@ namespace engine::render {
 			const bool moves = !view.Particles.empty() || view.GpuParticles || !view.Bodies.empty() ||
 							   !view.WeatherParticles.empty() || renderer.HasPendingWeatherWork(view.World);
 			if (entry->Revision != 0 && !moves && entry->Signature == signature &&
-				entry->Width == shot.Width && entry->Height == shot.Height) {
+				entry->Width == shot.Width && entry->Height == shot.Height &&
+				entry->DrawnWidth == shot.DrawnWidth && entry->DrawnHeight == shot.DrawnHeight) {
 				entry->DrawnFrame = Frame;
 				if (shot.Depth == 0) entry->Picture.EyeSlot = frame.EyeSlot;
 				Publish();
@@ -269,6 +300,8 @@ namespace engine::render {
 			if (!result.Submitted || !DoorwayImageReady(renderer, entry->Image)) continue;
 			entry->Width = shot.Width;
 			entry->Height = shot.Height;
+			entry->DrawnWidth = shot.DrawnWidth;
+			entry->DrawnHeight = shot.DrawnHeight;
 			entry->Revision = ++Revision;
 			entry->DrawnFrame = Frame;
 			entry->Signature = signature;
@@ -283,11 +316,18 @@ namespace engine::render {
 			};
 			picture.Offset = {-float(shot.Left) / float(shot.Width), -float(shot.Top) / float(shot.Height)};
 			++drawn;
-			pixels += uint64_t(shot.Width) * shot.Height;
+			const size_t level = std::min<size_t>(shot.Depth, byDepth.size() - 1);
+			byDepth[level] += uint64_t(shot.DrawnWidth) * shot.DrawnHeight;
 			// The next view may look at this one.
 			Publish();
 		}
 		core::Metrics::Count("render.doorway.pictures", double(drawn));
+		uint64_t pixels = 0;
+		for (size_t level = 0; level < byDepth.size(); ++level) {
+			pixels += byDepth[level];
+			if (byDepth[level] != 0)
+				core::Metrics::Count(DOORWAY_DEPTH_COUNTERS[level], double(byDepth[level]));
+		}
 		core::Metrics::Count("render.doorway.pixels", double(pixels));
 		core::Metrics::SetGauge("render.doorway.held", double(Entries.size()));
 		return drawn;
@@ -328,8 +368,30 @@ namespace engine::render {
 		return NAME;
 	}
 
-	bool InstallDoorwayPipeline(Renderer &renderer) {
-		graph::PipelineDocument document = graph::FlatDocument(graph::DefaultWorldHdrDocument());
+	std::optional<graph::PipelineDocument> DoorwayDocument(
+		const graph::PipelineDocument &authored, const graph::PipelineSet *library, std::string &reason
+	) {
+		graph::PipelineDocument document = graph::FlatDocument(authored, library);
+		graph::RenderGraph graph;
+		core::Name offender;
+		if (graph::Build(document, graph, offender) != graph::PipelineDocumentStatus::Ok) {
+			reason = "it does not build";
+			return std::nullopt;
+		}
+		const core::Name lenses("shader-lenses"), tonemap("tonemap");
+		graph::ResourceId lensed, toned;
+		for (uint32_t value = 1; value <= graph.Count(); ++value) {
+			const graph::Node &node = *graph.Find(graph::NodeId{value});
+			if (node.Name == DoorwayCaptureNode()) return document;
+			if (!node.Enabled) continue;
+			if (node.Kind == lenses && !node.Writes.empty()) lensed = node.Writes.front();
+			if (node.Kind == tonemap && !node.Reads.empty()) toned = node.Reads.front();
+		}
+		const graph::ResourceDesc *picture = graph.FindResourceDesc(lensed.IsValid() ? lensed : toned);
+		if (picture == nullptr) {
+			reason = "it has no `shader-lenses` or `tonemap` pass to take the picture from";
+			return std::nullopt;
+		}
 		document.Record(
 			{.Kind = graph::EditKind::AddNode,
 			 .Name = DoorwayCaptureNode(),
@@ -337,12 +399,15 @@ namespace engine::render {
 			 .Scope = graph::NodeScope::Frame}
 		);
 		document.Record(
-			{.Kind = graph::EditKind::Reads, .Target = core::Name("lens-b"), .Key = core::Name("source")}
+			{.Kind = graph::EditKind::Reads, .Target = picture->Name, .Key = core::Name("source")}
 		);
-		graph::RenderGraph pipeline;
-		core::Name offender;
-		return graph::Build(document, pipeline, offender) == graph::PipelineDocumentStatus::Ok &&
-			   renderer.SetPipeline(DoorwayPipeline(), pipeline);
+		return document;
+	}
+
+	bool InstallDoorwayPipeline(Renderer &renderer) {
+		std::string reason;
+		const auto document = DoorwayDocument(graph::DefaultWorldHdrDocument(), nullptr, reason);
+		return document && renderer.SetPipelineDocument(DoorwayPipeline(), *document);
 	}
 
 	uint64_t AddDoorwayImage(Renderer &renderer) {

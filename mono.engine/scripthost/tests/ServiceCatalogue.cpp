@@ -284,6 +284,7 @@ TEST_CASE("every service member is reachable in both languages", "[scripting][se
 		{"MemoryStoreService", {"GetAsync", "SetAsync", "UpdateAsync", "RemoveAsync"}, {}},
 		{"DataStoreService", {"GetAsync", "SetAsync", "RemoveAsync"}, {}},
 		{"CrossWorldService", {"OpenChannel", "CloseChannel", "SendAsync"}, {}},
+		{"WebSocketService", {"Connect", "Listen"}, {}},
 		{"RunService", {"IsServer", "IsClient", "IsStudio", "IsReplica"}, {"Heartbeat", "RenderStepped"}},
 		{"UserInputService",
 		 {"IsKeyDown",

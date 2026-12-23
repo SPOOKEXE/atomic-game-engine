@@ -17,6 +17,7 @@
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
 #include "capture/ForwardPicture.hpp"
+#include "capture/PictureLighting.hpp"
 #include "capture/PreparedView.hpp"
 #include "capture/RecordingState.hpp"
 #include "capture/ViewInput.hpp"
@@ -41,6 +42,7 @@ namespace engine::render {
 	struct WeatherShadowLightingUniforms;
 	struct AtlasQuadrant;
 	class DecalReceiverPlan;
+	struct FoliageLook;
 
 	// The shadow map and the sampler that reads it, or the stand-ins bound where
 	// the real ones do not exist. The pipelines declare both slots and a draw
@@ -301,6 +303,30 @@ namespace engine::render {
 		// @param filter        The tag filter this view draws through.
 		void DrawWorldInto(SDL_GPURenderPass *pass, const LightingUniforms &plainLighting, uint32_t filter);
 
+		// How a picture inside this view looks at the plants.
+		//
+		// @param viewProjection What it is drawn with, its near plane included.
+		// @param eye Where it is seen from.
+		// @param scale Its projection's vertical scale, `Projection[1][1]`.
+		// @param height Its height in pixels, which decides the levels with `scale`.
+		FoliageLook FoliagePictureLook(
+			const glm::mat4 &viewProjection, const core::Vector3 &eye, float scale, uint32_t height
+		) const;
+
+		// Finds the plants of some pictures, before the first of their passes opens.
+		// They replace the ones asked for before.
+		void PrepareFoliagePictures(std::span<const FoliageLook> looks);
+
+		// Draws one of those pictures' plants into its open pass, after
+		// `DrawWorldInto`, and leaves the pass as `PrimeScenePass` does with `frame`
+		// pushed.
+		void DrawFoliagePicture(
+			SDL_GPURenderPass *pass,
+			size_t picture,
+			const LightingUniforms &lighting,
+			const FrameUniforms &frame
+		);
+
 		// One fullscreen triangle into a colour target, named as a graph node.
 		//
 		// @param name         The authored node name, for the timing span.
@@ -340,6 +366,24 @@ namespace engine::render {
 		// The view's highlights over the image it reads: a mask of the covered
 		// rows, then their fill and outline. See `nodes/HighlightNodes.cpp`.
 		bool RecordNodeHighlights(const graph::RunContext &context);
+		// Opens the surface images the geometry pass filled, and its depth, to draw more
+		// into them. The caller ends the pass.
+		//
+		// @param formats What they are stored as.
+		// @return Null when the device refused.
+		SDL_GPURenderPass *OpenSurfacePass(TargetFormats &formats);
+		// Particles that are meshes. See `nodes/ParticleMeshNodes.cpp`.
+		bool RecordNodeParticleMeshes(const graph::RunContext &context);
+		// The same particles in a forward picture's open pass, which is primed again
+		// afterwards.
+		void DrawPictureMeshParticles(
+			const ForwardPicture &picture, const LightingUniforms &lighting, SDL_GPURenderPass *pass
+		);
+		// What lights something added to a forward picture. Its `Eye.w` is 0.
+		//
+		// @param lighting What the picture's surfaces were lit with.
+		PictureLighting
+		LightForwardPicture(const ForwardPicture &picture, const LightingUniforms &lighting) const;
 		bool RecordNodeFoliage(const graph::RunContext &context);
 		// The plants of the sun's far map, over the parts already in it.
 		bool RecordFarFoliageShadow(const AtlasQuadrant &region);
@@ -547,6 +591,7 @@ namespace engine::render {
 		// `gbuffer` and `transparent`: the material head and the ordered tail.
 		static void RegisterGeometryNodes(ContextNodeTable<ViewRecording> &nodes);
 		static void RegisterFoliageNodes(ContextNodeTable<ViewRecording> &nodes);
+		static void RegisterParticleMeshNodes(ContextNodeTable<ViewRecording> &nodes);
 
 		// `last-frame`, `depth-linearise`, `hzb`, `ssao`, `deferred-lighting`,
 		// `sky`, `dof`, `god-rays`, `bloom` and `tonemap`: the screen-space chain over the material head.

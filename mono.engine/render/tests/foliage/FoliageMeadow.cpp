@@ -10,8 +10,10 @@
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/foliage/FoliageView.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <numbers>
@@ -67,7 +69,14 @@ TEST_CASE("a wood and its meadow are a few draws, near and far", "[render][folia
 		size_t level = 0;
 		for (const test::FoliageShape &shape : levels) {
 			const core::Name mesh(std::string("foliage-meadow.") + name + std::to_string(level));
-			REQUIRE(device.Render.AddMesh(mesh, shape.Mesh));
+			// A crown leans with the square of its height, and its leaves shake.
+			assets::MeshData swaying = shape.Mesh;
+			for (size_t vertex = 0; vertex < swaying.Vertices.size(); ++vertex) {
+				auto &sway = swaying.Attributes[1][vertex];
+				const float height = swaying.Vertices[vertex].Position[1];
+				sway[0] = 0.01f * height * height, sway[1] = sway[3] >= 0.95f ? 0.02f : 0.0f;
+			}
+			REQUIRE(device.Render.AddMesh(mesh, swaying));
 			look.Meshes[level++] = mesh;
 		}
 		return made;
@@ -111,10 +120,14 @@ TEST_CASE("a wood and its meadow are a few draws, near and far", "[render][folia
 	view.Wind = core::Vector3{4.0f, 0.0f, 1.0f};
 
 	const auto &counts = RendererAccess::State(device.Render)->Foliage;
+	double seconds = 0.0;
 	const auto take = [&](const core::CFrame &eye, const char *name) {
 		view.CameraFrame = eye;
-		for (int frame = 0; frame < 3; ++frame)
+		for (int frame = 0; frame < 3; ++frame) {
+			device.Render.SetAnimationTime(seconds += 1.0 / 60.0);
 			REQUIRE(device.Render.Render({&view, 1}, overlay, nullptr, false).Submitted);
+		}
+		device.Render.SetAnimationTime(seconds += 1.0 / 60.0);
 		if (const char *folder = std::getenv("FOLIAGE_PICTURES"))
 			RequestSceneCapture(device.Render, std::filesystem::path(folder) / name, 0);
 		const uint64_t token = RequestSceneCapture(device.Render, SceneCaptureRequest{.ViewSlot = 0});
@@ -134,6 +147,42 @@ TEST_CASE("a wood and its meadow are a few draws, near and far", "[render][folia
 	CHECK(counts->Counts().Draws[size_t(FoliageEye::Camera)] <= 5);
 	CHECK(counts->Counts().Candidates[size_t(FoliageEye::SunFar)] > 0);
 	(void)take(core::CFrame::LookAt({0.0f, 7.0f, 46.0f}, {0.0f, 4.0f, -60.0f}), "meadow-middle.bmp");
+
+	// A mirror in the clearing shows the wood behind the camera for as few draws.
+	{
+		scene::SurfacePane pane;
+		pane.Centre = {0.0f, 2.4f, -3.0f};
+		pane.Normal = {0.0f, 0.0f, 1.0f};
+		pane.First = {5.0f, 0.0f, 0.0f};
+		pane.Second = {0.0f, 2.2f, 0.0f};
+		const core::CFrame stand = core::CFrame::LookAt({1.5f, 2.2f, 8.0f}, {0.0f, 2.3f, -3.0f});
+		const auto eye = scene::ReflectCamera(pane, stand, {});
+		REQUIRE(eye.Renders);
+		SurfaceView surface;
+		surface.Frame = eye.Frame;
+		surface.Projection = scene::SurfaceProjection(eye.Lens, eye.Frame);
+		surface.PaneCentre = pane.Centre;
+		surface.PaneNormal = pane.Normal;
+		surface.PaneFirst = pane.First;
+		surface.PaneSecond = pane.Second;
+		surface.Width = 1280;
+		surface.Height = 564;
+		scene::DrawInstance mirror;
+		mirror.Source = 2;
+		mirror.Frame.Position = {0.0f, 2.4f, -3.05f};
+		mirror.HalfExtent = {5.0f, 2.2f, 0.05f};
+		mirror.Surface = 0;
+		const std::array rows{ground, mirror};
+		view.Instances = rows;
+		view.Surfaces = {&surface, 1};
+		(void)take(stand, "meadow-mirror.bmp");
+		// The wind moves them, so the mirror is drawn every frame.
+		CHECK(counts->Counts().Pictures == 1);
+		CHECK(counts->Counts().PictureDraws <= 5);
+		CHECK(counts->Counts().PictureCandidates < counts->Counts().ResidentPlants);
+		view.Instances = {&ground, 1};
+		view.Surfaces = {};
+	}
 
 	// Without their shadows the far wood is lighter: the sun's far map holds it.
 	const auto light = [](const std::vector<uint8_t> &pixels) {

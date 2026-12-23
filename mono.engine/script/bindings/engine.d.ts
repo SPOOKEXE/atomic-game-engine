@@ -205,6 +205,36 @@ declare interface RecordingFinishedSignal {
 	Once(handler: (name: string, displayName: string, identifier: string, operation: string) => void): RBXScriptConnection;
 }
 
+// What a `WebSocket` and a `WebSocketServer` say. Each fires in `Heartbeat`, in
+// the order things happened. Connect the handlers in the same step that made or
+// received the socket: what nobody was listening for is not kept.
+declare interface WebSocketOpenedSignal {
+	Connect(handler: () => void): RBXScriptConnection;
+	Once(handler: () => void): RBXScriptConnection;
+}
+
+declare interface WebSocketMessageSignal {
+	// A text message is a string and a binary one is an `ArrayBuffer`.
+	Connect(handler: (data: string | ArrayBuffer, binary: boolean) => void): RBXScriptConnection;
+	Once(handler: (data: string | ArrayBuffer, binary: boolean) => void): RBXScriptConnection;
+}
+
+declare interface WebSocketClosedSignal {
+	// `clean` is whether both ends agreed to close.
+	Connect(handler: (code: number, reason: string, clean: boolean) => void): RBXScriptConnection;
+	Once(handler: (code: number, reason: string, clean: boolean) => void): RBXScriptConnection;
+}
+
+declare interface WebSocketErrorSignal {
+	Connect(handler: (message: string) => void): RBXScriptConnection;
+	Once(handler: (message: string) => void): RBXScriptConnection;
+}
+
+declare interface WebSocketClientSignal {
+	Connect(handler: (client: WebSocket) => void): RBXScriptConnection;
+	Once(handler: (client: WebSocket) => void): RBXScriptConnection;
+}
+
 declare interface RemoteEventSignal {
 	Connect(handler: (sender: Player, ...values: any[]) => void): RBXScriptConnection;
 	Once(handler: (sender: Player, ...values: any[]) => void): RBXScriptConnection;
@@ -1055,6 +1085,7 @@ declare namespace Enum {
 	interface WeatherDomain extends EnumItem { readonly __enum: "WeatherDomain"; }
 	interface WeatherMode extends EnumItem { readonly __enum: "WeatherMode"; }
 	interface WeatherTopBoundary extends EnumItem { readonly __enum: "WeatherTopBoundary"; }
+	interface WebSocketState extends EnumItem { readonly __enum: "WebSocketState"; }
 	interface WormholeShape extends EnumItem { readonly __enum: "WormholeShape"; }
 	interface ZIndexBehavior extends EnumItem { readonly __enum: "ZIndexBehavior"; }
 
@@ -1994,6 +2025,12 @@ declare namespace Enum {
 	const WeatherTopBoundary: {
 		readonly Closed: WeatherTopBoundary;
 		readonly Escape: WeatherTopBoundary;
+	};
+	const WebSocketState: {
+		readonly Connecting: WebSocketState;
+		readonly Open: WebSocketState;
+		readonly Closing: WebSocketState;
+		readonly Closed: WebSocketState;
 	};
 	const WormholeShape: {
 		readonly Sphere: WormholeShape;
@@ -4235,6 +4272,29 @@ declare interface Translator extends Instance {
 	FormatByKey(key: string, args?: Record<string, string | number> | (string | number)[]): string;
 }
 
+declare interface WebSocket extends Instance {
+	readonly RemoteAddress: string;
+	readonly State: Enum.WebSocketState;
+	readonly Url: string;
+	// Text from a string and binary from bytes, unless `binary` says otherwise.
+	// False when the socket is not open.
+	Send(data: string | ArrayBuffer | ArrayBufferView, binary?: boolean): boolean;
+	// The code is 1000, the default, or 3000 to 4999.
+	Close(code?: number, reason?: string): void;
+	readonly Opened: WebSocketOpenedSignal;
+	readonly MessageReceived: WebSocketMessageSignal;
+	readonly Closed: WebSocketClosedSignal;
+	// Why it failed, always followed by `Closed`.
+	readonly Error: WebSocketErrorSignal;
+}
+
+declare interface WebSocketServer extends Instance {
+	readonly Port: number;
+	// Stops listening and closes every client.
+	Close(): void;
+	readonly ClientConnected: WebSocketClientSignal;
+}
+
 declare interface PluginGuiService extends Instance {
 }
 
@@ -4321,6 +4381,7 @@ declare interface ParticleEmitter extends Instance {
 	Effect: Enum.SurfaceEffect;
 	EmissionDirection: Enum.NormalId;
 	Enabled: boolean;
+	FarMesh: string;
 	FlipbookFramerate: NumberRange;
 	FlipbookFrames: number;
 	FlipbookLayout: Enum.ParticleFlipbookLayout;
@@ -4332,6 +4393,13 @@ declare interface ParticleEmitter extends Instance {
 	LockedToPart: boolean;
 	MaxParticles: number;
 	MaxSpeed: number;
+	Mesh: string;
+	MeshCastShadow: boolean;
+	MeshFarDistance: number;
+	MeshMaxDistance: number;
+	MeshMetalness: number;
+	MeshRoughness: number;
+	MeshSpinAxis: Vector3;
 	NoiseFrequency: number;
 	NoiseScrollSpeed: number;
 	NoiseStrength: number;
@@ -6547,6 +6615,20 @@ declare interface HttpService {
 	UrlEncode(text: string): string;
 }
 
+// WebSockets to and from outside the engine. `docs/engine/SCRIPT_WEBSOCKETS.md`.
+//
+// **Server scripts only, and refused unless the person running it allows it** with
+// `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `ws://` only.
+declare interface WebSocketService {
+	// Starts a connection. Throws when the host does not allow it, or the URL is
+	// not one. How it went is `Opened` or `Error` and `Closed`. `ConnectTimeout`
+	// is in seconds and at most the host's limit.
+	Connect(url: string, options?: { ConnectTimeout?: number; MaximumMessageBytes?: number }): WebSocket;
+
+	// Listens on a port the host allows, or throws. Zero is any free one.
+	Listen(port: number, options?: { MaximumClients?: number; MaximumMessageBytes?: number }): WebSocketServer;
+}
+
 // What `GetBoundActionInfo` reports about one bound action.
 //
 // **Four of Roblox's six fields.** `title` and `description` come from
@@ -7110,6 +7192,7 @@ declare const ContentService: ContentService;
 declare const CollectionService: CollectionService;
 declare const MaskService: MaskService;
 declare const HttpService: HttpService;
+declare const WebSocketService: WebSocketService;
 declare const ContextActionService: ContextActionService;
 declare const SettingsService: SettingsService;
 declare const UserInputService: UserInputService;
@@ -7707,6 +7790,7 @@ declare const game: Instance & {
 		(service: "CollectionService"): CollectionService;
 		(service: "MaskService"): MaskService;
 		(service: "HttpService"): HttpService;
+		(service: "WebSocketService"): WebSocketService;
 		(service: "ContextActionService"): ContextActionService;
 		(service: "UserInputService"): UserInputService;
 		(service: "PhysicsService"): PhysicsService;

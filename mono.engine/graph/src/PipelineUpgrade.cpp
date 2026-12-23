@@ -269,9 +269,10 @@ namespace engine::graph {
 				split(node, "transparent");
 		}
 
-		// The default frame draws foliage into the surface planes straight after the
-		// geometry pass, and a saved copy of an older one gains that pass with it.
-		void AddFoliage(Upgrade &upgrade) {
+		// The default frame draws foliage and mesh particles into the surface planes
+		// straight after the geometry pass, and a saved copy of an older one gains
+		// those passes with it.
+		void AddSurfacePasses(Upgrade &upgrade) {
 			for (const SavedNode &geometry : upgrade.NodesOf("gbuffer")) {
 				std::vector<Edit> lines;
 				std::vector<Edit> written;
@@ -298,7 +299,10 @@ namespace engine::graph {
 					if (const Edit *plane = upgrade.Port(geometry, EditKind::Writes, port))
 						written.push_back(Writes(plane->Target, port));
 				lines.insert(lines.end(), written.begin(), written.end());
-				upgrade.Insert(geometry.End, geometry, "foliage", "foliage", std::move(lines));
+				upgrade.Insert(geometry.End, geometry, "foliage", "foliage", lines);
+				upgrade.Insert(
+					geometry.End, geometry, "particle-meshes", "particle-meshes", std::move(lines)
+				);
 			}
 		}
 
@@ -365,7 +369,7 @@ namespace engine::graph {
 	void StateHiddenPasses(PipelineDocument &document) {
 		Upgrade upgrade(document);
 		SplitLocalShadows(upgrade);
-		AddFoliage(upgrade);
+		AddSurfacePasses(upgrade);
 		AddDecals(upgrade);
 		SplitOcclusion(upgrade);
 		SplitReflections(upgrade);

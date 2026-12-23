@@ -100,7 +100,7 @@ part("CraneMast", Vector3.new(1, 14, 1), Vector3.new(0, 8, 0), Color3.fromRGB(21
 part("Tray", Vector3.new(8, 0.4, 8), Vector3.new(12, 0.2, 0), Color3.fromRGB(40, 90, 60))
 
 -- A client on its own has no server to give its player somebody to walk.
-local localPlayer = game:GetService("Players").LocalPlayer
+local localPlayer = game:GetService("Players").LocalPlayer :: Player?
 if game:GetService("RunService"):IsServer() and localPlayer and localPlayer.Character == nil then
 	localPlayer:LoadCharacter()
 end

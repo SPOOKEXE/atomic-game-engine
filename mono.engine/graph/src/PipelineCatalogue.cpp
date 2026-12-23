@@ -1,4 +1,5 @@
 #include <engine/graph/PipelineCatalogue.hpp>
+#include <engine/graph/Recursion.hpp>
 
 #include <algorithm>
 #include <initializer_list>
@@ -320,7 +321,38 @@ namespace engine::graph {
 			return ExecutionQueue::Graphics;
 		}
 
+		// The `recursion.<source>.*` settings of a kind that takes pictures of inner
+		// views (`Recursion.hpp`).
+		void AddRecursionParameters(NodeKindSpec &spec) {
+			for (const RecursionSource source : RecursionSourcesOf(spec.Kind)) {
+				std::string title = Describe(source);
+				title.front() = static_cast<char>(title.front() - 'a' + 'A');
+				const auto number = [&](const char *part,
+										const char *label,
+										const char *fallback,
+										double least,
+										double most) {
+					spec.Params.push_back(NumberParam(
+						RecursionSettingName(source, part).c_str(),
+						(title + label).c_str(),
+						fallback,
+						least,
+						most
+					));
+				};
+				if (const uint32_t deepest = MAX_RECURSION_DEPTH[static_cast<size_t>(source)]; deepest != 0)
+					number("depth", " depth", "0", 0.0, deepest);
+				number("budget", " budget, megapixels", "0", 0.0, 1000.0);
+				number("scale", " scale per level", "1", LEAST_RECURSION_SCALE, 1.0);
+				if (TakesRecursionGraph(source))
+					spec.Params.push_back(TextParam(
+						RecursionSettingName(source, "graph").c_str(), (title + " frame").c_str(), ""
+					));
+			}
+		}
+
 		void AddParameters(NodeKindSpec &spec) {
+			AddRecursionParameters(spec);
 			if (spec.Kind == core::Name("cull-frustum")) {
 				spec.Params.push_back(
 					SelectParam("culling", "Culling", "inherit", {"inherit", "none", "frustum", "occlusion"})
@@ -558,6 +590,7 @@ namespace engine::graph {
 				// Signed values.
 				{"gbuffer", "mesh-uv", A::Unused, R::Signed},
 				{"foliage", "mesh-uv", A::Unused, R::Signed},
+				{"particle-meshes", "mesh-uv", A::Unused, R::Signed},
 				{"velocity", "velocity", A::Unused, R::Signed},
 				{"camera-motion", "velocity", A::Unused, R::Signed},
 				{"mix", "colour", A::Full, R::Signed},
@@ -653,6 +686,7 @@ namespace engine::graph {
 				 "forward",
 				 "gbuffer",
 				 "foliage",
+				 "particle-meshes",
 				 "depth-peel",
 				 "decals",
 				 "depth-linearise",
@@ -777,6 +811,7 @@ namespace engine::graph {
 				 "select-lod",
 				 "gbuffer",
 				 "foliage",
+				 "particle-meshes",
 				 "depth-peel",
 				 "decals",
 				 "velocity",
@@ -784,7 +819,7 @@ namespace engine::graph {
 				 "highlights",
 				 "wormholes"}
 			);
-			if (Named(spec.Kind, {"gbuffer", "foliage"})) {
+			if (Named(spec.Kind, {"gbuffer", "foliage", "particle-meshes"})) {
 				spec.Needs.ColourTargets = 8;
 			}
 			for (const PortSpec &output : spec.Outputs) {
@@ -1064,6 +1099,36 @@ namespace engine::graph {
 			 "level "
 			 "of detail and faded between levels on the device, and bent by the wind. Wire every output to "
 			 "the resource it reads. Free while the view has no foliage."},
+
+			{"particle-meshes",
+			 "Mesh Particles",
+			 C::Draw,
+			 S::View,
+			 {{"albedo", K::Colour, RGBA8, true, "The planes the geometry pass filled."},
+			  {"normal", K::Colour, LDR, true, "World normals."},
+			  {"material", K::Colour, RGBA8, true, "Roughness and metalness."},
+			  {"emissive", K::Colour, RGBA16, true, "Emitted light."},
+			  {"depth", K::Depth, D24, true, "What the particles are behind."},
+			  {"mesh-uv", K::Colour, RG16, false, "Mesh texture coordinates."},
+			  {"object-ids", K::Colour, R32U, false, "Object labels."},
+			  {"semantic-ids", K::Colour, R32U, false, "Semantic labels."},
+			  {"part-ids", K::Colour, R32U, false, "Part labels."}},
+			 {{"albedo", K::Colour, RGBA8, true, "The same planes, drawn on in place."},
+			  {"normal", K::Colour, LDR, true, "World normals."},
+			  {"material", K::Colour, RGBA8, true, "Roughness and metalness."},
+			  {"emissive", K::Colour, RGBA16, true, "Emitted light."},
+			  {"mesh-uv", K::Colour, RG16, true, "Mesh texture coordinates.", true},
+			  {"object-ids", K::Colour, R32U, true, "Object labels; a particle's is zero.", true},
+			  {"semantic-ids", K::Colour, R32U, true, "Semantic labels; a particle's is zero.", true},
+			  {"part-ids", K::Colour, R32U, true, "Part labels; a particle's is zero.", true},
+			  {"depth", K::Depth, D24, true, "Scene depth with the particles in it."}},
+			 "Draws the emitters whose particles are meshes into the planes of the G-buffer pass, so they "
+			 "are "
+			 "lit, shadowed and reflected as parts are. Each emitter is culled and picks its near or far "
+			 "mesh "
+			 "as a whole. Wire every output to the resource it reads. Free while no emitter in the view has "
+			 "a "
+			 "mesh."},
 
 			{"depth-peel",
 			 "Second Surface Depth",

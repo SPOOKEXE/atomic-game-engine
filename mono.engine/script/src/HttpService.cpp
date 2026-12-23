@@ -25,6 +25,8 @@
 //
 // If you are here to add one of the three, the thing to add first is the
 // decision - written down - about what a script may reach and who says so.
+// `WebSocketService.cpp` has one, for WebSockets only: the program's host lists
+// the addresses, and a script gets nothing by default. HTTP is not covered by it.
 //
 // ## What the four that are here have in common
 //

@@ -127,11 +127,9 @@ namespace engine::render {
 		// pipeline is bound twice per frame rather than once per emitter.
 		bool Additive = false;
 
-		// Whether the quad keeps world up rather than the camera's.
-		//
-		// From `effects::ParticleOrientation::FacingCameraWorldUp`, which is what
-		// stops a column of smoke rolling when the camera does.
-		bool WorldUp = false;
+		// How a quad or a mesh is turned.
+		// arch-waiver ecs-copy: a batch is one frame's picture of an emitter, read while the store moves on.
+		effects::ParticleOrientation Orientation = effects::ParticleOrientation::FacingCamera;
 
 		// Whether an untextured quad receives the analytic soft-disc mask.
 		bool SoftParticles = false;
@@ -141,6 +139,20 @@ namespace engine::render {
 
 		// The emitter's `Content` hook shader, or invalid for the engine's.
 		core::Name Shader;
+
+		// The emitter's mesh settings, and how brightly its colour glows, which is
+		// `LightEmission` times `Brightness`. Without a mesh both are left alone.
+		//@{
+		// arch-waiver ecs-copy: a batch is one frame's picture of an emitter, read while the store moves on.
+		effects::ParticleMesh Mesh;
+		float Glow = 0.0f;
+		//@}
+
+		// Whether the particles are meshes in the G-buffer rather than quads over
+		// the lit scene.
+		bool Solid() const {
+			return Mesh.Mesh.IsValid();
+		}
 	};
 
 	// Render-local binding from an authored world to its admitted content session.

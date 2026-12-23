@@ -133,7 +133,8 @@ namespace engine::effects {
 	//
 	// @param emitter The authored emitter.
 	// @param out     Filled in.
-	void SampleCurves(const ParticleEmitter &emitter, ParticleCurves &out);
+	// @param solid   For a mesh, whose glow is lit apart: the colour is not brightened.
+	void SampleCurves(const ParticleEmitter &emitter, ParticleCurves &out, bool solid = false);
 
 	// Reads a sampled curve at a normalised age, interpolating between samples.
 	//
@@ -345,6 +346,13 @@ namespace engine::effects {
 
 		// Whether particles are recomputed from the parent's frame each step.
 		bool Locked = false;
+
+		// Whether the particles are meshes, whose cell bits are a direction, and
+		// whether they follow their velocity. See `ParticleInstance::RotationAndCell`.
+		//@{
+		bool Solid = false;
+		bool AlongVelocity = false;
+		//@}
 
 		// Which refresh last saw the emitter that owns this block.
 		//
@@ -617,6 +625,7 @@ namespace engine::effects {
 		//@{
 		uint64_t EmitterChangeVersion = 0;
 		uint64_t ContentEffectChangeVersion = 0;
+		uint64_t ParticleMeshChangeVersion = 0;
 		uint64_t EmitterSlotChangeVersion = 0;
 		uint64_t TransformChangeVersion = 0;
 		uint64_t AttachmentChangeVersion = 0;

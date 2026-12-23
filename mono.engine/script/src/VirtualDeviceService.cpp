@@ -237,7 +237,7 @@ namespace engine::script {
 		}
 
 		scene::VirtualDeviceOwner OwnerOf(const ScriptCall &call) {
-			return {call.RuntimeIdentity(), call.ExecutingScript()};
+			return {call.RuntimeIdentity(), call.Source()};
 		}
 
 		uint64_t TickOf(ScriptCall &call) {

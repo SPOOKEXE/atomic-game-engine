@@ -22,6 +22,7 @@
 #include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
 
 #include <array>
 #include <cstdint>
@@ -182,6 +183,10 @@ namespace engine::render {
 		// In drawn pixels, right and down.
 		glm::vec2 Jitter{0.0f}, PreviousJitter{0.0f};
 
+		// The wind the last frame's plants stood in, as `FoliageBreeze` has it. No
+		// clock runs below zero, so that is a frame without plants.
+		glm::vec4 Wind{0.0f}, WindClock{-1.0f};
+
 		RowMotion Motion;
 		SDL_GPUBuffer *MotionRows = nullptr;
 		uint32_t MotionCapacity = 0;
@@ -190,8 +195,9 @@ namespace engine::render {
 		// Whether `DeformedVertices` holds the frame before.
 		bool DeformedReady = false;
 
-		// The built-in upscaler: colour with its weight in alpha, distance from the
-		// eye beside each surface's own motion, and the colours each pixel took lately.
+		// The built-in upscaler: colour with its weight in alpha; distance from the
+		// eye, each surface's own motion and the nearest depth around it; and the
+		// colours each pixel took lately.
 		// Which of each pair holds the frame before is `Phase & 1`.
 		std::array<TemporalImage, 2> Colour, Surface, Range;
 		TemporalImage Hints;

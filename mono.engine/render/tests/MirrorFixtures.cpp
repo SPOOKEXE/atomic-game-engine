@@ -2,15 +2,22 @@
 #include "portal/SurfaceCapturePlan.hpp"
 #include "resources/ResourceImageQueue.hpp"
 
+#include <engine/assets/Builtin.hpp>
 #include <engine/core/FrameGraph.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/ProjectedDecals.hpp>
+#include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/pipeline/PipelineReaders.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/render/resources/ResourceImage.hpp>
+#include <engine/scene/Attachments.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/testing/Suite.hpp>
@@ -665,7 +672,7 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		CHECK(bounded.SurfacePasses < captures);
 	}
 
-	SECTION("HDR lighting edits and projected decals invalidate retained mirrors") {
+	SECTION("HDR lighting edits, projected decals and mesh particles redraw retained mirrors") {
 		uint64_t token = 0;
 		render::OverlayImage overlay;
 		const auto capture = [&]() {
@@ -725,6 +732,61 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		decals.Instances.clear();
 		++decals.Revision;
 		CHECK(MatchesHalfPixels(capture().Pixels, {0.25f, 0.0f, 0.0f, 1.0f}));
+
+		// A mesh particle in front of the same half is lit as the wall is too.
+		assets::MeshData slab = assets::MakeBuiltin(assets::BuiltinMesh::Cube);
+		for (auto &vertex : slab.Vertices)
+			vertex.Position[2] *= 0.001f;
+		const core::Name slabName("mirror.slab");
+		REQUIRE(renderer.AddMesh(slabName, slab));
+		ecs::Store store("mirror-mesh-particle");
+		effects::RegisterEffectClasses();
+		effects::InstallParticles(store, 64, 64);
+		store.ResourceMutable<effects::ParticleSystem>()->DeviceStepped = true;
+		scene::PartDesc place;
+		place.Simulated = false;
+		place.Size = {0.001f, 0.001f, 0.001f};
+		place.Frame.Position = {30, 0, 1.5f};
+		const ecs::Entity emitter = store.CreateInstance(ecs::Classes::Find(core::Name("ParticleEmitter")));
+		REQUIRE(store.SetParent(emitter, scene::MakePart(store, place)));
+		auto &settings = *store.GetMutable<effects::ParticleEmitter>(emitter);
+		settings.Rate = 0;
+		settings.Lifetime = core::NumberRange{1000, 1000};
+		settings.Speed = core::NumberRange{0, 0};
+		settings.Size = core::NumberSequence{60};
+		settings.Colour = core::ColorSequence{core::Color3{0, 1, 0}};
+		effects::ParticleMesh solid;
+		solid.Mesh = slabName;
+		solid.SpinAxis = {0, 1, 0};
+		solid.Roughness = 1;
+		store.Set(emitter, solid);
+		scene::ResolveAttachments(store);
+		effects::RefreshEmitters(store);
+		REQUIRE(effects::EmitParticles(store, emitter, 1));
+		effects::RefreshEmitters(store);
+		(void)effects::StepParticles(store, 1.0f / 60.0f);
+		render::ParticleFrame particles;
+		render::CollectParticleBatches(store, particles);
+		view.Particles = particles.Batches;
+		view.ParticleRevision = particles.Revision;
+		view.ParticleLayoutRevision = particles.LayoutRevision;
+		view.ParticleResidentRevision = particles.ResidentRevision;
+		view.ParticleBlocks = particles.BlockCount;
+		view.ParticlePool = particles.Pool;
+		view.ParticleDelta = 1.0f / 60.0f;
+		(void)renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+		const render::ResourceImage solidPicture = capture();
+		const auto shown = [&](uint32_t x, size_t which) {
+			return HalfChannel(
+				solidPicture.Pixels,
+				(size_t(solidPicture.Height / 2) * solidPicture.Width + x) * 8 + which * 2
+			);
+		};
+		CHECK(shown(green, 0) < 0.02f);
+		CHECK(shown(green, 1) > 0.15f);
+		CHECK(shown(green, 1) < 0.3f);
+		CHECK(shown(red, 0) > 0.2f);
+		CHECK(shown(red, 1) < 0.01f);
 	}
 }
 

@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <initializer_list>
 #include <string_view>
 #include <type_traits>
@@ -187,6 +188,43 @@ namespace engine::effects {
 			return property;
 		}
 
+		// A property of the emitter's `ParticleMesh`, which the first write adds. An
+		// emitter without one reads the value a new one would have.
+		template <auto Member> PropertyDescriptor MeshProperty(std::string_view name) {
+			using Value = std::remove_reference_t<decltype(std::declval<ParticleMesh &>().*Member)>;
+			PropertyDescriptor property;
+			property.Name = core::Name(name);
+			property.Type = std::is_same_v<Value, core::Name>	   ? PropertyType::Name
+							: std::is_same_v<Value, core::Vector3> ? PropertyType::Vector3
+							: std::is_same_v<Value, bool>		   ? PropertyType::Bool
+																   : PropertyType::Float;
+			property.Size = sizeof(Value);
+			property.Kind = PropertyKind::Structural;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<ParticleMesh>()});
+			property.Writes = property.Reads;
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				const ParticleMesh *mesh = store.Get<ParticleMesh>(instance);
+				*static_cast<Value *>(out) = mesh == nullptr ? ParticleMesh{}.*Member : mesh->*Member;
+				return true;
+			};
+			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+				ParticleMesh mesh;
+				if (const ParticleMesh *existing = store.Get<ParticleMesh>(instance)) mesh = *existing;
+				Value next = *static_cast<const Value *>(value);
+				if constexpr (std::is_same_v<Value, float>) {
+					// Roughness and metalness are shares, the other two distances.
+					const bool share =
+						Member == &ParticleMesh::Roughness || Member == &ParticleMesh::Metalness;
+					if (!std::isfinite(next)) return false;
+					next = std::clamp(next, 0.0f, share ? 1.0f : 100000.0f);
+				}
+				mesh.*Member = next;
+				store.Set(instance, mesh);
+				return true;
+			};
+			return property;
+		}
+
 		// How many of the grid's cells hold a frame, as a number a script writes.
 		//
 		// **A conversion, because `uint16_t` is not a `PropertyType`.** The storage
@@ -289,6 +327,14 @@ namespace engine::effects {
 			{"FlipbookMode", "What the flipbook does after its last cell: loop, stop, bounce or random."},
 			{"Effect", "Image grade applied to just this emitter's particles, such as thermal."},
 			{"ContentShader", "Shader script whose Content hook recolours the particles."},
+			{"Mesh", "Mesh drawn for each particle, lit as a solid; none draws the picture."},
+			{"FarMesh", "Simpler mesh drawn when the emitter is past MeshFarDistance."},
+			{"MeshSpinAxis", "World axis meshes turn about; zero tumbles each one its own way."},
+			{"MeshFarDistance", "Camera distance where FarMesh takes over, in metres."},
+			{"MeshMaxDistance", "Camera distance past which no mesh is drawn, in metres; 0 always draws."},
+			{"MeshRoughness", "Roughness of the meshes, 0 mirror to 1 matt."},
+			{"MeshMetalness", "Metalness of the meshes, 0 to 1."},
+			{"MeshCastShadow", "Whether the meshes cast the sun's shadow."},
 		};
 
 		constexpr ecs::PropertyDoc BEAM_PROPERTY_DOCS[] = {
@@ -694,7 +740,25 @@ namespace engine::effects {
 
 			ecs::Classes::Computed(emitter, scene::ContentEffectProperty());
 			ecs::Classes::Computed(emitter, scene::ContentShaderProperty("ContentShader"));
+			ecs::Classes::Computed(emitter, MeshProperty<&ParticleMesh::Mesh>("Mesh"));
+			ecs::Classes::Computed(emitter, MeshProperty<&ParticleMesh::FarMesh>("FarMesh"));
+			ecs::Classes::Computed(emitter, MeshProperty<&ParticleMesh::SpinAxis>("MeshSpinAxis"));
+			ecs::Classes::Computed(emitter, MeshProperty<&ParticleMesh::FarDistance>("MeshFarDistance"));
+			ecs::Classes::Computed(emitter, MeshProperty<&ParticleMesh::MaxDistance>("MeshMaxDistance"));
+			ecs::Classes::Computed(emitter, MeshProperty<&ParticleMesh::Roughness>("MeshRoughness"));
+			ecs::Classes::Computed(emitter, MeshProperty<&ParticleMesh::Metalness>("MeshMetalness"));
+			ecs::Classes::Computed(emitter, MeshProperty<&ParticleMesh::CastShadow>("MeshCastShadow"));
 			TagDeclaredProperties(emitter, core::Name("Particles"));
+			for (const std::string_view property :
+				 {"Mesh",
+				  "FarMesh",
+				  "MeshSpinAxis",
+				  "MeshFarDistance",
+				  "MeshMaxDistance",
+				  "MeshRoughness",
+				  "MeshMetalness",
+				  "MeshCastShadow"})
+				TagProperty(emitter, property, "Mesh");
 			TagProperty(emitter, "Effect", "Rendering");
 			TagProperty(emitter, "ContentShader", "Rendering");
 			for (const std::string_view property : {"Color", "Transparency", "Texture"})

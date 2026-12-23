@@ -101,9 +101,13 @@ namespace engine::render {
 	struct InstanceMask;
 	struct DecalResources;
 	struct TemporalResources;
+	struct ParticleMeshResources;
 	struct AdornmentResources;
 	// Which half of the two-pass transparent-layer capture a draw records.
 	enum class TransparentLayerPhase : uint8_t { None, Nearest, Colour };
+	// Which picture mesh particles are drawn into: the surface images, the sun's
+	// map, or one the forward shaders light.
+	enum class ParticleMeshLook : uint8_t { Surface, Shadow, Picture };
 
 	struct DataCaptureSource {
 		std::string SnapshotId;
@@ -1866,6 +1870,8 @@ namespace engine::render {
 		// The projected decals' pipeline and per-view rows, owned by
 		// `nodes/DecalNodes.cpp`.
 		std::shared_ptr<DecalResources> Decals;
+		// The mesh particles' pipelines, owned by `nodes/ParticleMeshNodes.cpp`.
+		std::shared_ptr<ParticleMeshResources> ParticleMeshes;
 		// Which rows cover a pixel, for highlights and decals. See
 		// `nodes/InstanceMask.hpp`.
 		std::shared_ptr<InstanceMask> RowMask;
@@ -2732,6 +2738,24 @@ namespace engine::render {
 			WorldColourTarget target = WorldColourTarget::Display,
 			TransparentLayerPhase layer = TransparentLayerPhase::None,
 			float captureCorner = 0.0f
+		);
+
+		// Whether the prepared particles hold any mesh, or any that casts a shadow.
+		bool HasMeshParticles(bool casting) const;
+
+		// Draws the emitters whose particles are meshes. The picture look needs its
+		// light bound first; see `ViewRecording::DrawPictureMeshParticles`.
+		//
+		// @param eye Where the far mesh and the furthest distance are measured from,
+		//        which for a shadow is the camera and not the sun.
+		void DrawMeshParticles(
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			ParticleMeshLook look,
+			const glm::mat4 &viewProjection,
+			const core::Vector3 &eye,
+			TargetFormats formats,
+			FrameResult &result
 		);
 
 		// Chosen once by `ChooseDepthFormat` so pipelines and depth textures,

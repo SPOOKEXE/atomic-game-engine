@@ -6,8 +6,8 @@
 # across two tiers. A format owned by one of them is a format the other two
 # reimplement, and rule 6's version of that is two descriptions of one thing.
 #
-# Nothing here draws, listens on a socket or opens a window, and the link line
-# is the proof rather than a claim: no SDL, no `net`, no `render`.
+# Nothing here draws or opens a window, and the link line is the proof rather
+# than a claim: no SDL, no `render`.
 
 mono_add_library(game
 	TIER shared
@@ -108,6 +108,12 @@ mono_add_library(game
 		# L8, `shared`. The length of a clip, read from its header, for a host
 		# that says where sounds are and never plays one.
 		Engine::audiocodec
+
+		# L11, `shared`. `WebSockets.cpp` puts real sockets behind a script's
+		# `WebSocketService`. `script` is below `net` and cannot, and the three
+		# programs that run scripts would otherwise each hold the list of what a
+		# script may reach.
+		Engine::net
 
 	# MIT-licensed ZIP reader/writer. Private so no archive-library type enters
 	# the project-format API. `Project.cpp` supplies all limits and path policy;

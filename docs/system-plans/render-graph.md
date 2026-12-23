@@ -28,6 +28,61 @@ fixed entry count. Children are recorded before their parent. `surface-capture`
 records the plan. A saved document that names `mirror-capture` loads as
 `surface-capture`.
 
+### Recursion is stated in the document
+
+A frame looks into itself in four ways. Each belongs to the node that takes the
+pictures, and that node's settings say what the planner may spend
+(`graph/Recursion.hpp`):
+
+| Source | Node | Depth | Scale | Budget | Frame |
+|---|---|---|---|---|---|
+| `mirror` | `surface-capture` | 1 to 3 | yes | yes | no, mirrors draw forward inside the node |
+| `portal` | `surface-capture` in a view drawn for a portal | 1 to 4 | yes | yes | no |
+| `doorway` | `wormholes` | 1 to 12 | yes | yes | yes |
+| `camera` | `gbuffer`, `forward` | none | yes | yes | yes |
+
+```
+node "surface-capture" view
+set "recursion.mirror.depth" "2"
+set "recursion.mirror.scale" "0.5"
+set "recursion.mirror.budget" "1.5"
+node "wormholes" view
+set "recursion.doorway.graph" "Inner"
+```
+
+- **Depth** is how many levels are drawn. Zero, the default, leaves it to the world.
+  A stated mirror depth wins over `workspace.SurfaceBounces` and
+  `--surface-bounces`. A camera has no depth: one that sees another shows that one's
+  last picture, so it goes a level deeper with every picture.
+- **Scale** is the size of a level on the one that shows it, so 0.5 costs a quarter of
+  the pixels at the first level and a sixteenth at the second.
+- **Budget** is megapixels a frame for all the inner views of that source in one view,
+  zero for no limit. Mirrors over it first lose their deepest level, then half their
+  size up to three times, then the smallest mirrors on screen. Doorways are paid from the screen
+  inward and halved up to three times before one is left out, which then keeps its last
+  picture until its place is needed. Cameras wait their turn, longest first, and one is
+  always drawn.
+- **Frame** names another frame of the same set for the inner views, for example one
+  without shadows and post effects. It is compiled once, beside the frame that names
+  it (`InnerPipelineKey`). `PlanReplacement` refuses a set in which it is missing, and
+  `MergePipelines` keeps the name right when it has to rename it.
+
+The built-in subgraphs expose all of these as parameters, so a main graph states
+them on its composites: `set "mirror-depth" "2"` on `engine.reflections`,
+`doorway-...` on `engine.translucency`, `camera-...` on `engine.geometry`.
+
+The graph itself stays acyclic. Nothing recurses while it records: the settings are
+read when the frame is compiled, the planner reads them, and every inner view is an
+entry of a plan. A frame that states nothing draws what it drew before.
+
+Studio draws each source as an arc from a node back to itself with its limits on it,
+has the settings under Inner Views, and shows views, pixels and device time for each
+depth there and in the profile. The same numbers are the counters
+`render.surface_capture.depthN.views` and `.pixels`, the metrics
+`render.doorway.depthN.pixels`, `render.camera.pictures` and `render.camera.pixels`,
+and the timed passes `surface-capture.depth-N`. Curved wormholes draw cubes that hold
+no other cube, so they are not a source.
+
 ## 3. Composites
 
 A **subgraph** is an ordinary pipeline document with a boundary:
@@ -80,7 +135,7 @@ the frame that was authored flat before:
 | `engine.weather` | world | weather-residency, weather-field, weather-summary, weather-shadow-map |
 | `engine.visibility` | view | camera, last-frame, entities, cull-frustum, order-draw, delta-upload, select-lod |
 | `engine.reflections` | view | surface-capture |
-| `engine.geometry` | view | gbuffer, foliage, depth-peel, depth-linearise, decals (capture: depth-validity, camera-motion) |
+| `engine.geometry` | view | gbuffer, foliage, particle-meshes, depth-peel, depth-linearise, decals (capture: depth-validity, camera-motion) |
 | `engine.lighting` | view | ssao, ssao-upsample, deferred-lighting, screen-space-reflections, lighting-passes |
 | `engine.atmosphere` | view | sky, weather-integrate, weather-history, weather-reconstruct, fog |
 | `engine.translucency` | view | mirror-overlay, transparent, highlights, transparent-passes, wormholes |

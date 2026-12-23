@@ -422,6 +422,7 @@
         "imagecodec",
         "imagegraph",
         "inputactions",
+        "net",
         "parallel",
         "physics",
         "procedural",

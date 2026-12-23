@@ -61,6 +61,7 @@ namespace engine::render {
 			table.SelectFamily(RetainedGeometry);
 			RegisterGeometryNodes(table);
 			RegisterFoliageNodes(table);
+			RegisterParticleMeshNodes(table);
 			table.SelectFamily(RetainedShading);
 			RegisterShadingNodes(table);
 			RegisterWormholeNodes(table);

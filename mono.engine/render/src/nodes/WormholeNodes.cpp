@@ -73,6 +73,7 @@
 #include "../RendererTestHooks.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "foliage/FoliageDevice.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "portal/SurfaceCapturePlan.hpp"
 #include "portal/WormholeLens.hpp"
@@ -1111,6 +1112,17 @@ namespace engine::render {
 					return (slot.Slot < cubeFree.size() && cubeFree[slot.Slot] == 0) ||
 						   (doorwayRows && doorway[index][mouth][slot.Slot] != 0);
 				});
+				if (!Input.Source->Foliage.empty()) {
+					std::array<FoliageLook, CUBE_FACES> looks;
+					for (size_t face = 0; face < CUBE_FACES; ++face)
+						looks[face] = FoliagePictureLook(
+							CubeFaceViewProjection(mouthFrame, CubeFace(face), CUBE_NEAR, farPlane),
+							mouthFrame.Position,
+							1.0f,
+							cube->Face
+						);
+					PrepareFoliagePictures(looks);
+				}
 				EnterNamedPass(CUBE_PASS);
 				const SDL_GPUViewport whole{0, 0, float(cube->Face * CUBE_FACES), float(cube->Face), 0, 1};
 				// Alpha 0 where nothing was drawn: the lens shows the sky there.
@@ -1151,6 +1163,7 @@ namespace engine::render {
 					}
 					DrawWorldInto(pass, lighting, 0);
 					State->SecondarySlotMask = {};
+					DrawFoliagePicture(pass, face, lighting, faceFrame);
 					if (!PaintCaptureDecals(
 							{.Rows =
 								 {.Depth =
@@ -1396,6 +1409,12 @@ namespace engine::render {
 				std::erase_if(blendOrder, [&](const CaptureBlendSlot &slot) { return !blends(slot); });
 				// Alpha 0 where nothing is drawn: the sky shows there.
 				const SDL_FColor clear{0.0f, 0.0f, 0.0f, 0.0f};
+				if (!over && !Input.Source->Foliage.empty()) {
+					const FoliageLook look = FoliagePictureLook(
+						viewProjection, beyond, Prepared.Matrices.Projection[1][1], output.Height
+					);
+					PrepareFoliagePictures(std::span(&look, 1));
+				}
 				SDL_GPURenderPass *pass = OpenScenePass(
 					layer.Colour,
 					layer.Depth,
@@ -1415,6 +1434,7 @@ namespace engine::render {
 				State->SecondarySlotMask = mask;
 				DrawWorldInto(pass, lighting, 0);
 				State->SecondarySlotMask = {};
+				if (!over) DrawFoliagePicture(pass, 0, lighting, camera);
 				drawBlended(pass, camera, lighting);
 				SDL_EndGPURenderPass(pass);
 				State->ActivePipeline = {};

@@ -441,8 +441,9 @@ for transparent receivers, mirrors, portals, moving parts and characters in the
 [guide](../engine/PROJECTED_DECALS.md). They were studied against Godot's
 [projected decals](https://docs.godotengine.org/en/stable/tutorials/3d/using_decals.html).
 
-What remains is effect authoring: mesh-particle outputs and coordinated events, as
-separate useful slices. Unity's
+Mesh particles are built: `ParticleEmitter.Mesh`, see [Effects](../engine/EFFECTS.md).
+
+What remains is effect authoring: coordinated events. Unity's
 [VFX Graph](https://docs.unity3d.com/Packages/com.unity.visualeffectgraph@17.0/manual/index.html)
 is an authoring reference, not evidence that Atomic lacks GPU particles.
 

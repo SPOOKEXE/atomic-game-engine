@@ -185,7 +185,17 @@ namespace engine::net::websocket {
 			DeadlineRound++;
 			Deadline.cancel();
 		}
-		Owner.ReportOpen(Id, info);
+		if (!Owner.ReportOpen(Id, info)) {
+			TurnAway();
+		}
+	}
+
+	void Session::TurnAway() {
+		Abort(
+			close::TRY_AGAIN_LATER,
+			"too much is waiting here",
+			"closed because too much was waiting to be read on this side"
+		);
 	}
 
 	void Session::KeepAlive() {
@@ -215,8 +225,9 @@ namespace engine::net::websocket {
 			case Incoming::Kind::Text:
 			case Incoming::Kind::Binary:
 				// Nothing is delivered once this side has said it is leaving.
-				if (At == Stage::Open) {
-					Owner.ReportMessage(Id, incoming.Payload, incoming.What == Incoming::Kind::Binary);
+				if (At == Stage::Open &&
+					!Owner.ReportMessage(Id, incoming.Payload, incoming.What == Incoming::Kind::Binary)) {
+					TurnAway();
 				}
 				break;
 			case Incoming::Kind::Ping:
@@ -522,16 +533,12 @@ namespace engine::net::websocket {
 		});
 	}
 
-	void Hub::ReportOpen(ConnectionId id, const OpenInfo &info) {
-		if (Handlers.Open) {
-			Handlers.Open(id, info);
-		}
+	bool Hub::ReportOpen(ConnectionId id, const OpenInfo &info) {
+		return !Handlers.Open || Handlers.Open(id, info);
 	}
 
-	void Hub::ReportMessage(ConnectionId id, std::span<const std::byte> payload, bool binary) {
-		if (Handlers.Message) {
-			Handlers.Message(id, payload, binary);
-		}
+	bool Hub::ReportMessage(ConnectionId id, std::span<const std::byte> payload, bool binary) {
+		return !Handlers.Message || Handlers.Message(id, payload, binary);
 	}
 
 	void Hub::Remove(ConnectionId id, bool report, const CloseInfo &info) {

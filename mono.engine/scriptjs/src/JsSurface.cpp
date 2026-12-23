@@ -2075,6 +2075,27 @@ namespace engine::script {
 		);
 	}
 
+	void InstallJsWebSocketMembers(JSContext *context, JSValueConst prototype, ecs::Entity sample) {
+		static const JSCFunctionListEntry SOCKET[] = {
+			JS_CGETSET_DEF("Opened", InstanceTreeSignal<SignalKind::WebSocketOpened>, nullptr),
+			JS_CGETSET_DEF(
+				"MessageReceived", InstanceTreeSignal<SignalKind::WebSocketMessageReceived>, nullptr
+			),
+			JS_CGETSET_DEF("Closed", InstanceTreeSignal<SignalKind::WebSocketClosed>, nullptr),
+			JS_CGETSET_DEF("Error", InstanceTreeSignal<SignalKind::WebSocketError>, nullptr),
+		};
+		static const JSCFunctionListEntry SERVER[] = {
+			JS_CGETSET_DEF(
+				"ClientConnected", InstanceTreeSignal<SignalKind::WebSocketClientConnected>, nullptr
+			),
+		};
+		const ecs::Store &store = *JsOf(context).World;
+		if (store.IsA(sample, ecs::Classes::Find(core::Name("WebSocket"))))
+			JS_SetPropertyFunctionList(context, prototype, SOCKET, static_cast<int>(std::size(SOCKET)));
+		if (store.IsA(sample, ecs::Classes::Find(core::Name("WebSocketServer"))))
+			JS_SetPropertyFunctionList(context, prototype, SERVER, static_cast<int>(std::size(SERVER)));
+	}
+
 	void InstallJsVideoFrameMembers(JSContext *context, JSValueConst prototype) {
 		static const JSCFunctionListEntry entries[] = {
 			JS_CGETSET_DEF("Loaded", InstanceTreeSignal<SignalKind::VideoLoaded>, nullptr),

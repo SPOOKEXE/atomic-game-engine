@@ -117,6 +117,7 @@
 #include <engine/script/Subtree.hpp>
 #include <engine/script/Tasks.hpp>
 #include <engine/script/TextChatService.hpp>
+#include <engine/script/WebSockets.hpp>
 
 #include <algorithm>
 #include <array>
@@ -3222,6 +3223,8 @@ namespace engine::script {
 			rows.insert(rows.end(), vehicles.begin(), vehicles.end());
 			const std::span<const InstanceMethod> sound = SoundServiceInstanceMethods();
 			rows.insert(rows.end(), sound.begin(), sound.end());
+			const std::span<const InstanceMethod> sockets = WebSocketInstanceMethods();
+			rows.insert(rows.end(), sockets.begin(), sockets.end());
 			return rows;
 		}();
 		return ALL;
