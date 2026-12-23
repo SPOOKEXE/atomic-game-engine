@@ -69,7 +69,8 @@ namespace engine::script {
 		// takes rows only in order, so a resend starts at the oldest unacknowledged.
 		constexpr size_t MAXIMUM_MOVE_SEGMENT = 64;
 		// Ticks between resends of unacknowledged rows: short, because a lost row
-		// holds back every row after it.
+		// holds back every row after it. Each resend is the oldest segment and one
+		// of those behind it.
 		constexpr uint64_t MOVE_RETRY_TICKS = 4;
 		struct ScheduledMove {
 			uint64_t InputTick = 0;
@@ -2883,26 +2884,42 @@ namespace engine::script {
 			message.Kind = MessageKind::Move;
 			message.Id = record.Receipt.Id;
 			message.DestinationIncarnation = record.DestinationIncarnation;
-			ByteWriter writer;
+			// Sends the segment that follows row `from`.
+			const auto send = [&](uint64_t from) {
+				const auto first = std::lower_bound(
+					record.PendingMoves.begin(),
+					record.PendingMoves.end(),
+					from + 1,
+					[](const ForwardMove &move, uint64_t sequence) { return move.Sequence < sequence; }
+				);
+				if (first == record.PendingMoves.end()) return;
+				const auto last =
+					first + std::min<std::ptrdiff_t>(record.PendingMoves.end() - first, MAXIMUM_MOVE_SEGMENT);
+				ByteWriter writer;
+				WriteMoveSegment(writer, std::span(first, last));
+				record.SentMove = std::max(record.SentMove, (last - 1)->Sequence);
+				message.Body.assign(writer.Bytes().begin(), writer.Bytes().end());
+				Send(store, record.Receipt.DestinationWorld, message);
+			};
 			// New rows go out once as they come. Every retry period the oldest
 			// unacknowledged rows go again, which fills any gap a lost message left.
-			const bool retry = store.Time().Tick >= record.MoveRetryAt;
-			const uint64_t from =
-				retry ? record.AcknowledgedMove : std::max(record.AcknowledgedMove, record.SentMove);
-			if (retry) record.MoveRetryAt = store.Time().Tick + MOVE_RETRY_TICKS;
-			const auto first = std::lower_bound(
-				record.PendingMoves.begin(),
-				record.PendingMoves.end(),
-				from + 1,
-				[](const ForwardMove &move, uint64_t sequence) { return move.Sequence < sequence; }
-			);
-			if (first == record.PendingMoves.end()) continue;
-			const auto last =
-				first + std::min<std::ptrdiff_t>(record.PendingMoves.end() - first, MAXIMUM_MOVE_SEGMENT);
-			WriteMoveSegment(writer, std::span(first, last));
-			record.SentMove = std::max(record.SentMove, (last - 1)->Sequence);
-			message.Body.assign(writer.Bytes().begin(), writer.Bytes().end());
-			Send(store, record.Receipt.DestinationWorld, message);
+			const uint64_t tick = store.Time().Tick;
+			if (tick < record.MoveRetryAt) {
+				send(std::max(record.AcknowledgedMove, record.SentMove));
+				continue;
+			}
+			record.MoveRetryAt = tick + MOVE_RETRY_TICKS;
+			send(record.AcknowledgedMove);
+			// The destination drops what comes past a gap, so the segments behind the
+			// oldest are gone too, and the acknowledgement that asks for the next one
+			// is a round trip away. One of them goes along each time, in turn. Else a
+			// long backlog moves one segment a round trip, and what is left of it when
+			// forwarding closes is input the player made and nobody applied.
+			const uint64_t behind =
+				(std::max(record.SentMove, record.AcknowledgedMove + 1) - record.AcknowledgedMove - 1) /
+				MAXIMUM_MOVE_SEGMENT;
+			if (behind != 0)
+				send(record.AcknowledgedMove + MAXIMUM_MOVE_SEGMENT * (1 + tick / MOVE_RETRY_TICKS % behind));
 		}
 	}
 	void RegisterPortalTransferSystems(ecs::Scheduler &scheduler) {

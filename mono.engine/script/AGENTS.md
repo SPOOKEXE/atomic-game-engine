@@ -195,6 +195,11 @@ For a wormhole, authority moves at the band and not at the middle:
 Read `CopyPortalObservations` before you guess at a race. Trace logs change the
 timing.
 
+## Split worlds
+
+`ShardRemotes` carries remotes between shards through the home shard, a tick for each step. A call is dropped only over a
+limit, and counted. A signal that says a player came or went asks `scene::WasPlaying` and `IsHandingOver` first.
+
 ## Checking a change
 
 `just bindings-check`, `just typecheck` and `just replay-check`. Behaviour is tested
