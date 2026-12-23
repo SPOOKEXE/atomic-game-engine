@@ -1,5 +1,7 @@
 #include <engine/core/Bytes.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 
@@ -209,6 +211,16 @@ namespace engine::core {
 
 	double ByteReader::ReadDouble() {
 		return std::bit_cast<double>(ReadUInt64());
+	}
+
+	float ByteReader::ReadFloatWithin(float low, float high, float otherwise) {
+		const float value = ReadFloat();
+		return Bad || !std::isfinite(value) ? otherwise : std::clamp(value, low, high);
+	}
+
+	double ByteReader::ReadDoubleWithin(double low, double high, double otherwise) {
+		const double value = ReadDouble();
+		return Bad || !std::isfinite(value) ? otherwise : std::clamp(value, low, high);
 	}
 
 	std::string_view ByteReader::ReadString() {

@@ -2,6 +2,8 @@
 // particle's birth and death start what they should where they should, and that a
 // play is the same to one who joins late.
 
+#include "HostileRows.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -27,6 +29,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstring>
+#include <limits>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -548,4 +553,114 @@ TEST_CASE("effects keep every authored field across a file", "[effects][events]"
 	EffectEvent unknown;
 	effects::ReadEffectEvents(reader, &unknown, 1);
 	CHECK_FALSE(unknown.Enabled);
+}
+
+TEST_CASE("repeats closer together than time can tell still end", "[effects][events][hostile]") {
+	// A script may set this interval, and a later tick divides by it.
+	World world;
+	const Entity sparks = world.Emitter(100.0f);
+	world.Event(sparks, 0.0f).Count = 1;
+	Entity event;
+	world.Rows.EachChild(world.Effect, [&](Entity child) {
+		if (world.Rows.Has<EffectEvent>(child)) event = child;
+	});
+	const float interval = 1.0e-30f;
+	const int32_t repeat = 3;
+	REQUIRE(world.Rows.SetProperty(event, Name("Interval"), &interval, sizeof(interval)));
+	REQUIRE(world.Rows.SetProperty(event, Name("Repeat"), &repeat, sizeof(repeat)));
+	world.Rows.GetMutable<VisualEffect>(world.Effect)->Duration = 1.0f;
+	REQUIRE(effects::PlayEffect(world.Rows, world.Effect));
+	world.Tick(20);
+	CHECK(world.LiveOf(sparks) == 3);
+
+	// A row from a file asks for two billion at once and gets what a script could.
+	EffectEvent greedy;
+	greedy.Repeat = std::numeric_limits<int32_t>::max();
+	greedy.Interval = 0.0f;
+	CHECK(effects::testing::ThroughBytes("effects.EffectEvent", greedy).Repeat == 10000);
+}
+
+TEST_CASE("the length of effects that start each other is worked out once", "[effects][events][hostile]") {
+	// Twenty ways round a circle, eight deep, are 25 billion paths.
+	World world;
+	const Entity other = world.Make("VisualEffect", world.Part);
+	for (int at = 0; at < 20; ++at) {
+		world.Event(other, 0.01f);
+		const Entity back = world.Make("EffectEvent", other);
+		world.Rows.GetMutable<EffectEvent>(back)->Target = world.Effect;
+		world.Rows.GetMutable<EffectEvent>(back)->Time = 0.02f;
+	}
+	CHECK(effects::EffectLength(world.Rows, world.Effect) == Catch::Approx(0.12));
+	REQUIRE(effects::PlayEffect(world.Rows, world.Effect));
+	world.Tick(60);
+	CHECK_FALSE(effects::EffectPlaying(world.Rows, world.Effect));
+}
+
+TEST_CASE("an effect's rows are held to what a script may set", "[effects][events][hostile]") {
+	effects::testing::CheckHeldToSetters<VisualEffect>(
+		"VisualEffect",
+		"effects.VisualEffect",
+		{{&VisualEffect::Duration, "Duration"}, {&VisualEffect::TimeScale, "TimeScale"}}
+	);
+	effects::testing::CheckHeldToSetters<EffectEvent>(
+		"EffectEvent",
+		"effects.EffectEvent",
+		{{&EffectEvent::Time, "Time"},
+		 {&EffectEvent::Interval, "Interval"},
+		 {&EffectEvent::Duration, "Duration"},
+		 {&EffectEvent::FadeTime, "FadeTime"},
+		 {&EffectEvent::Chance, "Chance"},
+		 {&EffectEvent::VelocityInheritance, "VelocityInheritance"}},
+		{{&EffectEvent::Repeat, "Repeat"}, {&EffectEvent::Count, "Count"}}
+	);
+}
+
+TEST_CASE("a hostile playback row reads as a play that can be stepped", "[effects][events][hostile]") {
+	effects::RegisterEffectComponents();
+	const auto &type = ecs::Components::Describe(ecs::Components::Find(Name("effects.EffectPlayback")));
+	effects::EffectPlayback row;
+	row.Tick = 40;
+	row.Step = 1.0 / 60.0;
+	row.Position = 1.5;
+	row.Revision = 7;
+	row.Playing = true;
+	core::ByteWriter written;
+	type.Write(written, &row, 1);
+	std::vector<std::byte> bytes(written.Bytes().begin(), written.Bytes().end());
+	const auto read = [&] {
+		effects::EffectPlayback back;
+		core::ByteReader reader(bytes);
+		type.Read(reader, &back, 1);
+		CHECK_FALSE(reader.Failed());
+		return back;
+	};
+	CHECK(read().Position == 1.5);
+	CHECK(read().Tick == 40);
+	CHECK(read().Revision == 7);
+	CHECK_FALSE(read().Cleared);
+
+	// The layout is the struct's own, as rows already written have it.
+	REQUIRE(bytes.size() == sizeof(effects::EffectPlayback));
+	bytes[offsetof(effects::EffectPlayback, Playing)] = std::byte{0xFE};
+	bytes[offsetof(effects::EffectPlayback, Reserved)] = std::byte{0xFF};
+	effects::EffectPlayback back = read();
+	uint8_t playing = 0;
+	std::memcpy(&playing, &back.Playing, 1);
+	CHECK(playing == 1);
+	CHECK(back.Reserved[0] == 0);
+	for (const double value :
+		 {std::numeric_limits<double>::quiet_NaN(),
+		  std::numeric_limits<double>::infinity(),
+		  -std::numeric_limits<double>::infinity(),
+		  1.0e300,
+		  -1.0e300}) {
+		INFO(value);
+		std::memcpy(bytes.data() + offsetof(effects::EffectPlayback, Position), &value, sizeof(value));
+		std::memcpy(bytes.data() + offsetof(effects::EffectPlayback, Step), &value, sizeof(value));
+		back = read();
+		CHECK(back.Position >= 0.0);
+		CHECK(back.Position <= 1.0e9);
+		CHECK(back.Step >= 0.0);
+		CHECK(back.Step <= 1.0e9);
+	}
 }

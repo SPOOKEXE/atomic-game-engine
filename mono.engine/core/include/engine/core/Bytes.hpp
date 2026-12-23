@@ -355,6 +355,20 @@ namespace engine::core {
 		// @return The value, or zero on failure.
 		double ReadDouble();
 
+		// Reads a number and holds it to a range.
+		//
+		// For a row's authored settings, which a file or a server may write without
+		// the property setter that clamps them.
+		//
+		// @param low       The least it may be.
+		// @param high      The most it may be.
+		// @param otherwise What infinity and what is not a number read as.
+		// @return The value, or `otherwise` on failure.
+		//@{
+		float ReadFloatWithin(float low, float high, float otherwise);
+		double ReadDoubleWithin(double low, double high, double otherwise);
+		//@}
+
 		// --- text and blocks -----------------------------------------------
 
 		// Reads a length-prefixed string as a view into the source buffer.
