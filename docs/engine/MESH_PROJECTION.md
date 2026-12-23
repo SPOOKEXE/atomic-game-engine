@@ -17,11 +17,11 @@ written:
 | `normal` | Object-space normal, encoded as 0.5 + 0.5n. |
 | `curvature` | How much the surface bends, in inverse mesh units, over `minimum..maximum`. Edges that stick out read above the middle, hollows below it. A ball of radius r reads 1 / r. |
 | `occlusion` | The open share of the hemisphere over each pixel. `samples` rays are cast, each `distance` long; 0 has no limit. |
-| `id` | One flat colour for each connected piece of the mesh. |
+| `id` | One flat colour for each connected piece of the mesh, in the padding too. The first 600 pieces all differ. |
 | `visible` | White where a straight line from the eye (`eye_x`, `eye_y`, `eye_z`) reaches the front of the surface. |
 
 Pixels that no triangle covers are transparent. `padding` grows the covered edge outwards by that
-many pixels, which hides seams when the texture is filtered or its mips are read. `tile_u` and
+many pixels, at most 16, which hides seams when the texture is filtered or its mips are read. `tile_u` and
 `tile_v` select a UDIM tile.
 
 Vertices at the same place count as one for curvature and pieces, so UV seams and hard edges do not

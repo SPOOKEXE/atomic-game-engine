@@ -349,7 +349,8 @@ namespace engine::imagegraph {
 			pixel[3] = 1.0f;
 		}
 		if (casts) core::Metrics::Count("imagegraph.mesh_rays", double(rays));
-		detail::DilateTile(node.Width, node.Height, node.Padding, rgba);
+		// Two pieces' colours mixed would name a third piece.
+		detail::DilateTile(node.Width, node.Height, node.Padding, rgba, node.Map != MeshMapKind::Id);
 		out = std::move(rgba);
 		diagnostic = {};
 		return true;

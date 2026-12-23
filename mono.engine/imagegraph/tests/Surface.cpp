@@ -249,6 +249,19 @@ TEST_CASE("mesh maps bake position, normal, curvature and pieces of a surface", 
 	CHECK(left.size() == 1);
 	CHECK(right.size() == 1);
 	CHECK(left != right);
+
+	// Eleven pixels lie between two pieces, so their padding meets in the middle one, which is
+	// still one piece's colour.
+	MeshAttributeData strips;
+	AddQuad(strips, {-2, 0, 1}, {1, 0, 0}, {0, 0, -2}, {0, 0, 0.44f, 1});
+	AddQuad(strips, {1, 0, 1}, {1, 0, 0}, {0, 0, -2}, {0.55f, 0, 1, 1});
+	node.Padding = 16;
+	const Image met = Bake(One(node), strips);
+	std::set<Rgba> colours;
+	for (uint32_t y = 0; y < SIZE; ++y)
+		for (uint32_t x = 0; x < SIZE; ++x)
+			colours.insert(At(met, x, y));
+	CHECK(colours.size() == 2);
 }
 
 TEST_CASE("mesh maps cast rays for occlusion and for what an eye sees", "[imagegraph][surface]") {
