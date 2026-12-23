@@ -20,8 +20,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <studio/Editor.hpp>
 
 TEST_SUITE_ID("studio.input_action_test")
@@ -177,6 +179,11 @@ TEST_CASE("the panel shows the map and presses a binding in the played world", "
 	});
 	const auto draw = [&] { studio::InputActionsProbe::Draw(editor); };
 	studio::InputActionsPanel &panel = studio::InputActionsProbe::Panel(editor);
+
+	// A panel the dock table does not list opens floating and cannot be coloured.
+	CHECK(std::ranges::any_of(studio::SkinnablePanels(), [](const char *panelName) {
+		return std::string_view(panelName) == "Input Actions";
+	}));
 
 	// A closed panel reads nothing.
 	studio::InputActionsProbe::Show(editor, world, false);

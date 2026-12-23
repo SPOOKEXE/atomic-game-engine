@@ -65,7 +65,7 @@ namespace studio {
 		// layout is rebuilt once and then owned by the ini again. **Bump this
 		// when a panel is added or the arrangement changes**, and not otherwise
 		// - every bump costs everybody their layout.
-		constexpr const char *DOCKSPACE = "StudioDockSpace.v28";
+		constexpr const char *DOCKSPACE = "StudioDockSpace.v29";
 
 		constexpr const char *VIEWPORT = "Viewport 1";
 		constexpr const char *VIEWPORT2 = "Viewport 2";
@@ -140,6 +140,7 @@ namespace studio {
 			{"Dataset Editor", PluginDock::Bottom},
 			{"DataStores", PluginDock::Right},
 			{"Localization", PluginDock::Bottom},
+			{"Input Actions", PluginDock::Bottom},
 			{"World Streaming", PluginDock::Bottom},
 			{"Virtual Devices", PluginDock::Bottom},
 			{"Physics Settings", PluginDock::Bottom},
