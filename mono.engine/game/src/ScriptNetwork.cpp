@@ -8,9 +8,6 @@
 
 namespace engine::game {
 	namespace {
-		// `--http-request HOST` alone means the port of `https`.
-		constexpr uint16_t HTTPS_PORT = 443;
-
 		// One setting, the option that is a shorter spelling of it, and what an
 		// entry of it does.
 		struct NetworkOption {
@@ -23,17 +20,17 @@ namespace engine::game {
 		constexpr std::array<NetworkOption, 5> NETWORK_OPTIONS{{
 			{"script.http-request",
 			 "http-request",
-			 "HOST:PORT",
-			 "Let game scripts send HTTP and HTTPS requests to this host, on any port with HOST:* and on 443 "
-			 "with HOST alone. Repeat it for more. None by default",
+			 "HOST[:PORT]",
+			 "Let game scripts send HTTP and HTTPS requests to this host, on 80 and 443 with HOST alone and "
+			 "on any port with HOST:* or localhost. Repeat it for more. None by default",
 			 [](ScriptNetwork &network, std::string_view text, std::string &error) {
-				 return AddDestination(network.Requests, text, HTTPS_PORT, error);
+				 return AddDestination(network.Requests, text, error);
 			 }},
 			{"script.websocket-connect",
 			 "websocket-connect",
-			 "HOST:PORT",
-			 "Let game scripts open a WebSocket to this host, on any port with HOST:*. Repeat it for more. "
-			 "None by default",
+			 "HOST[:PORT]",
+			 "Let game scripts open a WebSocket to this host, on 80 and 443 with HOST alone and on any port "
+			 "with HOST:* or localhost. Repeat it for more. None by default",
 			 [](ScriptNetwork &network, std::string_view text, std::string &error) {
 				 return network.WebSockets.AddDestination(text, error);
 			 }},

@@ -47,7 +47,7 @@ task.spawn(function()
 		Headers = { Authorization = "Bearer key" }, Body = "ten\0points",
 	})
 	report(`request {answer.StatusCode} {#answer.Body} {answer.Headers["x-seen"]}`)
-	local ok, why = pcall(function() http:GetAsync("https://127.0.0.1:$SECURE/") end)
+	local ok, why = pcall(function() http:GetAsync("https://127.0.0.2:$SECURE/") end)
 	report(`refused {ok} {why}`)
 end)
 local socket = game:GetService("WebSocketService"):Connect("wss://localhost:$FRONT/")
@@ -67,7 +67,7 @@ const report = (text) => http.PostAsync("http://localhost:$PLAIN/report", text, 
 	});
 	await report(`request ${answer.StatusCode} ${answer.Body.length} ${answer.Headers["x-seen"]}`);
 	try {
-		await http.GetAsync("https://127.0.0.1:$SECURE/");
+		await http.GetAsync("https://127.0.0.2:$SECURE/");
 	} catch (error) {
 		await report(`refused false ${error.message}`);
 	}
@@ -211,7 +211,7 @@ TEST_CASE("a server process lets its game make requests when told to", "[server]
 			CHECK(
 				reports.Count(
 					"refused false",
-					"HttpService:GetAsync: this host does not allow a request to 127.0.0.1:" +
+					"HttpService:GetAsync: this host does not allow a request to 127.0.0.2:" +
 						std::to_string(secure.Port)
 				) == worlds
 			);

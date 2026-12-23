@@ -61,7 +61,7 @@ server.ClientConnected:Connect(function(client)
 end)
 report.Opened:Connect(function()
 	local ok, why = pcall(function()
-		sockets:Connect("ws://127.0.0.1:$PORT/")
+		sockets:Connect("ws://127.0.0.2:$PORT/")
 	end)
 	report:Send("port " .. server.Port)
 	report:Send(`{ok} {why}`)
@@ -86,7 +86,7 @@ server.ClientConnected.Connect((client) => {
 report.Opened.Connect(() => {
 	let why = "true";
 	try {
-		sockets.Connect("ws://127.0.0.1:$PORT/");
+		sockets.Connect("ws://127.0.0.2:$PORT/");
 	} catch (error) {
 		why = "false " + error;
 	}
@@ -245,7 +245,7 @@ TEST_CASE("a server process lets its game talk over websockets when told to", "[
 			REQUIRE(desk.Said[game][0].starts_with("words port "));
 			CHECK(desk.Said[game][1].starts_with("words false"));
 			CHECK(
-				desk.Said[game][1].find("--websocket-connect 127.0.0.1:" + std::to_string(port)) !=
+				desk.Said[game][1].find("--websocket-connect 127.0.0.2:" + std::to_string(port)) !=
 				std::string::npos
 			);
 
@@ -322,7 +322,7 @@ TEST_CASE(
 	std::string error;
 	engine::game::ScriptNetwork access;
 	REQUIRE(access.WebSockets.AddListener("0", error));
-	REQUIRE(engine::game::AddDestination(access.Requests, "localhost:1", 0, error));
+	REQUIRE(engine::game::AddDestination(access.Requests, "localhost:1", error));
 	for (const bool allowed : {true, false}) {
 		CAPTURE(allowed);
 		options.RecordPath = directory / (allowed ? "allowed.rec" : "refused.rec");

@@ -297,8 +297,8 @@ none:
 
 | Flag | Setting | Purpose |
 |---|---|---|
-| `--http-request HOST:PORT` | `script.http-request` | A place scripts may send HTTP and HTTPS requests to. `HOST` alone is port 443 and `HOST:*` is any port. Repeat it for more. Default: none. |
-| `--websocket-connect HOST:PORT` | `script.websocket-connect` | A place scripts may open a WebSocket to, `ws` or `wss`. `HOST:*` is any port. Repeat it for more. Default: none. |
+| `--http-request HOST[:PORT]` | `script.http-request` | A place scripts may send HTTP and HTTPS requests to. `HOST` alone is ports 80 and 443, and `HOST:*` or `localhost` is any port. Repeat it for more. Default: none. |
+| `--websocket-connect HOST[:PORT]` | `script.websocket-connect` | A place scripts may open a WebSocket to, `ws` or `wss`. `HOST` alone is ports 80 and 443, and `HOST:*` or `localhost` is any port. Repeat it for more. Default: none. |
 | `--websocket-listen PORT` | `script.websocket-listen` | A port scripts may listen on, on `127.0.0.1`. `ADDRESS:PORT` listens there instead, and `0` is any free port. Repeat it for more. Default: none. |
 | `--websocket-origin ORIGIN` | `script.websocket-origins` | A web origin whose pages may connect to a script's server, or `*`. Repeat it for more. Default: none. |
 | `--tls-ca FILE` | `script.tls-ca` | A certificate authority to believe for `https` and `wss` as well as the operating system's, in PEM or DER. It is for a private service. Repeat it for more. Default: none. |
