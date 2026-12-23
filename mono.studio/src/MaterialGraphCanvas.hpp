@@ -71,6 +71,11 @@ namespace studio {
 		static constexpr std::string_view OUTPUT = "graph.output";
 		static constexpr std::string_view RETURN = "graph.return";
 
+		// What a node holds beside its operands, under keys no argument can have.
+		static constexpr const char *NAME = "#name";
+		static constexpr const char *COMMENT = "#comment";
+		static constexpr const char *REMARK = "#remark";
+
 		// Replaces everything with what `document` says. `library` is what it may
 		// call from other modules.
 		void Load(std::string_view document, std::vector<MaterialGraphFunction> library = {});
