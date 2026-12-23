@@ -119,6 +119,24 @@ Open:
   last few moves in every input message would fix it. That changes the input protocol.
 - Conditions cost is written as a bench job and not measured: the bench preset was not built.
 
+## Against the code before this work
+
+The lab's walk on the lab's network, linked once with v0.28.0 at 986616873 and once with this work at 3db0c172c. Dev
+builds, seeds 1 to 8, largest correction in one walk in studs:
+
+| profile | before, median and worst | after, median and worst | corrections in a walk, before and after |
+|---|---|---|---|
+| off | 0.05, 0.05 | 0.00, 0.00 | 328, 0 |
+| broadband | 0.05, 0.05 | 0.00, 0.00 | 251, 0 |
+| wifi | 1.84, 3.75 | 2.15, 2.42 | 219, 120 |
+| mobile | 3.23, 4.80 | 3.15, 3.44 | 173, 121 |
+| poor | 9.07, 12.03 | 9.07, 9.08 | 156, 136 |
+| extreme | 26.93, 39.86 | 3.20, 24.96 | 32, 111 |
+
+The worst walk is better on every profile that loses packets. The median on `wifi` is worse, 2.15 where it was 1.84.
+The program for this was a copy of the scenario with its own counter, because the old code has neither, and it is not
+kept. v0.27.0 was not measured.
+
 ## Costs to measure
 
 Nanoseconds for each conditioned datagram and for a wrapped socket with no profile (`just bench-network-conditions`),
