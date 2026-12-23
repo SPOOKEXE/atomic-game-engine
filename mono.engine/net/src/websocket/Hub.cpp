@@ -4,7 +4,6 @@
 #include <asio/connect.hpp>
 #include <asio/error.hpp>
 #include <asio/post.hpp>
-#include <asio/write.hpp>
 #include <cryptopp/osrng.h>
 #include <cstring>
 #include <utility>
@@ -12,27 +11,8 @@
 namespace engine::net::websocket {
 	using asio::ip::tcp;
 
-	Endpoint FromTcp(const tcp::endpoint &endpoint) {
-		const asio::ip::address address = endpoint.address();
-		if (address.is_v4()) {
-			return Endpoint::FromIPv4(address.to_v4().to_bytes(), endpoint.port());
-		}
-		return Endpoint::FromIPv6(address.to_v6().to_bytes(), endpoint.port());
-	}
-
-	tcp::endpoint ToTcp(const Endpoint &endpoint) {
-		if (endpoint.Family == AddressFamily::IPv4) {
-			asio::ip::address_v4::bytes_type bytes{};
-			std::memcpy(bytes.data(), endpoint.Address.data(), bytes.size());
-			return {asio::ip::address_v4(bytes), endpoint.Port};
-		}
-		asio::ip::address_v6::bytes_type bytes{};
-		std::memcpy(bytes.data(), endpoint.Address.data(), bytes.size());
-		return {asio::ip::address_v6(bytes), endpoint.Port};
-	}
-
 	Session::Session(Hub &owner, Role role, ConnectionId id, const ConnectionLimits &limits)
-		: Limits(limits), Owner(owner), Self(role), Id(id), Socket(owner.Context), Deadline(owner.Context),
+		: Limits(limits), Owner(owner), Self(role), Id(id), Wire(owner.Context), Deadline(owner.Context),
 		  Reader(role, limits.MaximumMessageBytes) {}
 
 	void Session::After(std::chrono::milliseconds delay, void (Session::*then)()) {
@@ -58,10 +38,10 @@ namespace engine::net::websocket {
 	}
 
 	void Session::Accept(tcp::socket socket) {
-		Socket = std::move(socket);
+		Wire.Socket() = std::move(socket);
 		std::error_code ignored;
-		Socket.set_option(tcp::no_delay(true), ignored);
-		const tcp::endpoint remote = Socket.remote_endpoint(ignored);
+		Wire.Socket().set_option(tcp::no_delay(true), ignored);
+		const tcp::endpoint remote = Wire.Socket().remote_endpoint(ignored);
 		if (!ignored) {
 			Remote = FromTcp(remote);
 		}
@@ -74,7 +54,7 @@ namespace engine::net::websocket {
 			return;
 		}
 		asio::async_connect(
-			Socket,
+			Wire.Socket(),
 			endpoints,
 			[self = shared_from_this(),
 			 request = std::move(request)](std::error_code failure, const tcp::endpoint &remote) {
@@ -86,38 +66,53 @@ namespace engine::net::websocket {
 					return;
 				}
 				std::error_code ignored;
-				self->Socket.set_option(tcp::no_delay(true), ignored);
+				self->Wire.Socket().set_option(tcp::no_delay(true), ignored);
 				self->Remote = FromTcp(remote);
-				const auto bytes = std::as_bytes(std::span(request));
-				self->Outbox.push_back({.Bytes = {bytes.begin(), bytes.end()}});
-				self->Write();
-				self->Read();
+				if (self->Trusted == nullptr) {
+					self->Ask(request);
+					return;
+				}
+				self->Wire.Secure(self->Trusted, self->Host, [self, request](const std::string &refused) {
+					if (self->At == Stage::Finished) {
+						return;
+					}
+					if (!refused.empty()) {
+						self->Finish("no secure connection: " + refused);
+						return;
+					}
+					self->Ask(request);
+				});
 			}
 		);
 	}
 
+	void Session::Ask(const std::string &request) {
+		const auto bytes = std::as_bytes(std::span(request));
+		Outbox.push_back({.Bytes = {bytes.begin(), bytes.end()}});
+		Write();
+		Read();
+	}
+
 	void Session::Read() {
-		Socket.async_read_some(
-			asio::buffer(ReadBuffer), [self = shared_from_this()](std::error_code failure, size_t bytes) {
-				if (self->At == Stage::Finished) {
-					return;
-				}
-				if (failure) {
-					self->ReadEnded(failure);
-					return;
-				}
-				self->Heard = true;
-				const std::span<const std::byte> arrived = std::span(self->ReadBuffer).first(bytes);
-				if (self->At == Stage::Opening) {
-					self->ReadHandshake(arrived);
-				} else if (self->WasOpen && !self->ReceivedClose) {
-					self->ReadFrames(arrived);
-				}
-				if (self->At != Stage::Finished) {
-					self->Read();
-				}
+		Wire.Read(ReadBuffer, [self = shared_from_this()](std::error_code failure, size_t bytes) {
+			if (self->At == Stage::Finished) {
+				return;
 			}
-		);
+			if (failure) {
+				self->ReadEnded(failure);
+				return;
+			}
+			self->Heard = true;
+			const std::span<const std::byte> arrived = std::span(self->ReadBuffer).first(bytes);
+			if (self->At == Stage::Opening) {
+				self->ReadHandshake(arrived);
+			} else if (self->WasOpen && !self->ReceivedClose) {
+				self->ReadFrames(arrived);
+			}
+			if (self->At != Stage::Finished) {
+				self->Read();
+			}
+		});
 	}
 
 	void Session::ReadEnded(std::error_code failure) {
@@ -308,33 +303,28 @@ namespace engine::net::websocket {
 				// Closing at once would throw away what the peer has not read
 				// yet. The stream ends when the peer has seen this, or the
 				// deadline does it.
-				std::error_code ignored;
-				Socket.shutdown(tcp::socket::shutdown_send, ignored);
+				Wire.EndWriting();
 			}
 			return;
 		}
 
 		Writing = true;
-		asio::async_write(
-			Socket,
-			asio::buffer(Current.Bytes),
-			[self = shared_from_this()](std::error_code failure, size_t) {
-				if (self->At == Stage::Finished) {
-					return;
-				}
-				self->Writing = false;
-				const size_t counted = std::exchange(self->Current.Counted, 0);
-				self->Uncount(counted);
-				if (failure) {
-					self->Finish("the connection was lost: " + failure.message());
-					return;
-				}
-				// A peer working through a long backlog is alive. A ping that
-				// only reached the kernel shows nothing.
-				self->Heard = self->Heard || counted != 0;
-				self->Write();
+		Wire.Write(Current.Bytes, [self = shared_from_this()](std::error_code failure, size_t) {
+			if (self->At == Stage::Finished) {
+				return;
 			}
-		);
+			self->Writing = false;
+			const size_t counted = std::exchange(self->Current.Counted, 0);
+			self->Uncount(counted);
+			if (failure) {
+				self->Finish("the connection was lost: " + failure.message());
+				return;
+			}
+			// A peer working through a long backlog is alive. A ping that only
+			// reached the kernel shows nothing.
+			self->Heard = self->Heard || counted != 0;
+			self->Write();
+		});
 	}
 
 	void Session::BeginClosing() {
@@ -389,9 +379,8 @@ namespace engine::net::websocket {
 		}
 		At = Stage::Finished;
 		IsOpen.store(false, std::memory_order_release);
-		std::error_code ignored;
 		Deadline.cancel();
-		Socket.close(ignored);
+		Wire.Close();
 
 		size_t dropped = std::exchange(Current.Counted, 0);
 		for (const Outgoing &waiting : Outbox) {
@@ -412,20 +401,15 @@ namespace engine::net::websocket {
 		if (At == Stage::Finished) {
 			return;
 		}
-		std::error_code ignored;
 		if (At == Stage::Open && !Writing) {
 			// One small frame into the socket's own buffer. If there is no room,
 			// the peer learns from the connection ending.
-			const std::vector<std::byte> goodbye =
-				Encode(Opcode::Close, ClosePayload(close::GOING_AWAY, "shutting down"));
-			Socket.non_blocking(true, ignored);
-			Socket.write_some(asio::buffer(goodbye), ignored);
-			Socket.shutdown(tcp::socket::shutdown_send, ignored);
+			Wire.WriteLast(Encode(Opcode::Close, ClosePayload(close::GOING_AWAY, "shutting down")));
 		}
 		At = Stage::Finished;
 		IsOpen.store(false, std::memory_order_release);
 		Deadline.cancel();
-		Socket.close(ignored);
+		Wire.Close();
 	}
 
 	Hub::Hub(Role role, Callbacks callbacks, size_t maximumConnections, const ConnectionLimits &limits)

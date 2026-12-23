@@ -2,43 +2,20 @@
 
 #include <engine/net/websocket/Client.hpp>
 
-#include <algorithm>
+#include <array>
 #include <asio/post.hpp>
 #include <cryptopp/osrng.h>
-#include <optional>
 #include <utility>
 
 namespace engine::net::websocket {
 	namespace {
 		using asio::ip::tcp;
 
-		// The endpoints a host written out names, without asking DNS. The first
-		// loopback answer varies between machines, so `localhost` is not asked
-		// about either.
-		std::optional<std::vector<tcp::endpoint>> WrittenEndpoints(std::string_view host, uint16_t port) {
-			constexpr std::string_view LOCALHOST = "localhost";
-			const bool local =
-				std::equal(host.begin(), host.end(), LOCALHOST.begin(), LOCALHOST.end(), [](char a, char b) {
-					return (a >= 'A' && a <= 'Z' ? static_cast<char>(a - 'A' + 'a') : a) == b;
-				});
-			if (local) {
-				return std::vector<tcp::endpoint>{
-					{asio::ip::address_v4::loopback(), port}, {asio::ip::address_v6::loopback(), port}
-				};
-			}
-			std::error_code failure;
-			const asio::ip::address address = asio::ip::make_address(std::string(host), failure);
-			if (failure) {
-				return std::nullopt;
-			}
-			return std::vector<tcp::endpoint>{{address, port}};
-		}
-
 		class TcpClient final : public Client {
 		  public:
 			TcpClient(Callbacks callbacks, const ClientSettings &settings)
 				: Peers(Role::Client, std::move(callbacks), settings.MaximumConnections, settings.Limits),
-				  Limits(settings.Limits), Resolver(Peers.Context) {
+				  Limits(settings.Limits), Trusted(settings.Trust), Resolver(Peers.Context) {
 				Peers.Start();
 			}
 
@@ -62,6 +39,9 @@ namespace engine::net::websocket {
 				if (!IsTarget(request.Target) || request.Target.size() > Limits.MaximumHandshakeBytes / 2) {
 					return refuse("the path has characters a request cannot carry, or is too long");
 				}
+				if (request.Secure && Trusted == nullptr) {
+					return refuse("no certificate authorities were set for a secure connection");
+				}
 
 				ConnectionLimits limits = Limits;
 				if (request.MaximumMessageBytes != 0) {
@@ -77,18 +57,21 @@ namespace engine::net::websocket {
 					false, reinterpret_cast<CryptoPP::byte *>(random.data()), random.size()
 				);
 				session->Key = MakeKey(random);
+				session->Host = request.Host;
+				session->Trusted = request.Secure ? Trusted : nullptr;
 
 				const auto timeout = request.Timeout.count() > 0 ? request.Timeout : limits.HandshakeTimeout;
 				asio::post(
-					Peers.Context,
-					[this,
-					 session,
-					 timeout,
-					 host = request.Host,
-					 port = request.Port,
-					 target = request.Target] {
+					Peers.Context, [this, session, timeout, port = request.Port, target = request.Target] {
 						session->StartHandshakeTimer(timeout);
-						Dial(session, host, port, WriteUpgradeRequest(host, port, target, session->Key));
+						const uint16_t usual = session->Trusted == nullptr ? 80 : 443;
+						Dial(
+							session,
+							port,
+							WriteUpgradeRequest(
+								WriteAuthority(session->Host, port, usual), target, session->Key
+							)
+						);
 					}
 				);
 				return id;
@@ -107,49 +90,26 @@ namespace engine::net::websocket {
 			}
 
 		  private:
-			void Dial(
-				const std::shared_ptr<Session> &session,
-				const std::string &host,
-				uint16_t port,
-				std::string request
-			) {
-				if (const auto written = WrittenEndpoints(host, port)) {
-					session->Dial(*written, std::move(request));
-					return;
-				}
-				// Resolved once, and connected to exactly the answers judged here.
-				// A second lookup could get a different answer.
-				Resolver.async_resolve(
-					host,
-					std::to_string(port),
-					tcp::resolver::numeric_service,
-					[session, host, request = std::move(request)](
-						std::error_code failure, const tcp::resolver::results_type &found
-					) mutable {
-						if (failure) {
-							session->Finish("could not resolve '" + host + "': " + failure.message());
-							return;
+			void Dial(const std::shared_ptr<Session> &session, uint16_t port, std::string request) {
+				FindEndpoints(
+					Resolver,
+					session->Host,
+					port,
+					[session, request = std::move(request)](
+						const std::string &failure, const std::vector<tcp::endpoint> &endpoints
+					) {
+						if (failure.empty()) {
+							session->Dial(endpoints, request);
+						} else {
+							session->Finish(failure);
 						}
-						std::vector<tcp::endpoint> usable;
-						for (const auto &entry : found) {
-							if (IsOrdinaryAddress(FromTcp(entry.endpoint()))) {
-								usable.push_back(entry.endpoint());
-							}
-						}
-						if (usable.empty()) {
-							session->Finish(
-								"'" + host +
-								"' resolves to an address of this machine or its own network link"
-							);
-							return;
-						}
-						session->Dial(usable, std::move(request));
 					}
 				);
 			}
 
 			Hub Peers;
 			const ConnectionLimits Limits;
+			const std::shared_ptr<const tls::Trust> Trusted;
 			tcp::resolver Resolver;
 		};
 	}

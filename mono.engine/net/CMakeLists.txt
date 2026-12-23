@@ -27,6 +27,10 @@
 # and the TLS handshake beside it name none at all - they are ours, over
 # Crypto++ - which is what lets the QUIC backend choice be revisited
 # without the transport noticing.
+#
+# mbedTLS is VENDOR too, and only `src/tls` names it. It is the client for
+# scripts' `https://` and `wss://`, not a second TLS for QUIC: that one pins a
+# game server's key, and this one checks a public server's certificate.
 mono_add_library(net
 	TIER shared
 	DEPS
@@ -35,13 +39,23 @@ mono_add_library(net
 		Vendor::asio
 		Vendor::cryptopp
 		Vendor::ngtcp2
+		Vendor::mbedtls
 )
+
+# The operating system's root certificates, in `src/tls/Roots.cpp`. Linux keeps
+# them in files.
+if(WIN32)
+	target_link_libraries(engine_net PRIVATE crypt32)
+elseif(APPLE)
+	target_link_libraries(engine_net PRIVATE "-framework Security" "-framework CoreFoundation")
+endif()
 
 # The WebSocket integration suite drives a real TCP peer through Asio. Keep
 # this vendor edge on the test target; the public net target still hides Asio
-# behind its value-only headers.
+# behind its value-only headers. The TLS suite is somebody's bad server and
+# makes that server's certificates, so it uses mbedTLS as well.
 if(TARGET test_net)
-	target_link_libraries(test_net PRIVATE Vendor::asio)
+	target_link_libraries(test_net PRIVATE Vendor::asio Vendor::mbedtls)
 endif()
 
 if(TARGET bench_net)

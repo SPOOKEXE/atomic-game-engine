@@ -9,6 +9,8 @@
 //
 // @tier L11 · shared
 
+#include "../Dial.hpp"
+#include "../Stream.hpp"
 #include "Frame.hpp"
 #include "Handshake.hpp"
 
@@ -37,12 +39,6 @@
 namespace engine::net::websocket {
 	class Hub;
 
-	// The address of a TCP endpoint as the module's own value.
-	Endpoint FromTcp(const asio::ip::tcp::endpoint &endpoint);
-
-	// The TCP endpoint for one of the module's own.
-	asio::ip::tcp::endpoint ToTcp(const Endpoint &endpoint);
-
 	// One connection, from its handshake to its last byte.
 	class Session final : public std::enable_shared_from_this<Session> {
 	  public:
@@ -54,8 +50,9 @@ namespace engine::net::websocket {
 		// Starts the clock that bounds everything up to `Open`.
 		void StartHandshakeTimer(std::chrono::milliseconds timeout);
 
-		// Connects to the first endpoint that answers, then asks for `target`.
-		// Does nothing on a session that has already ended.
+		// Connects to the first endpoint that answers, puts TLS over it when
+		// `Trusted` is set, then sends `request`. Does nothing on a session that
+		// has already ended.
 		void Dial(const std::vector<asio::ip::tcp::endpoint> &endpoints, std::string request);
 
 		// Queues an encoded frame that `Send` has already counted.
@@ -86,6 +83,13 @@ namespace engine::net::websocket {
 		// The key a client's request carries. Set before `Dial`.
 		std::string Key;
 
+		// Whose certificates a `wss` connection believes, null for a plain one,
+		// and the host it is made to. Set before `Dial`.
+		//@{
+		std::shared_ptr<const tls::Trust> Trusted;
+		std::string Host;
+		//@}
+
 	  private:
 		enum class Stage : uint8_t { Opening, Open, Closing, Finished };
 
@@ -95,6 +99,7 @@ namespace engine::net::websocket {
 			size_t Counted = 0;
 		};
 
+		void Ask(const std::string &request);
 		void Read();
 		void ReadEnded(std::error_code failure);
 		void ReadHandshake(std::span<const std::byte> arrived);
@@ -115,7 +120,7 @@ namespace engine::net::websocket {
 		Hub &Owner;
 		const Role Self;
 		const ConnectionId Id;
-		asio::ip::tcp::socket Socket;
+		Stream Wire;
 		// One deadline at a time: the handshake, then the keep-alive, then the
 		// close.
 		asio::steady_timer Deadline;
