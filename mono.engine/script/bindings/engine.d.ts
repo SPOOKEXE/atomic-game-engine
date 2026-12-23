@@ -4222,6 +4222,7 @@ declare interface FoliageSpecies extends Instance {
 	AlphaCutoff: number;
 	CastShadow: boolean;
 	ColourVariation: number;
+	CrownShade: number;
 	CullDistance: number;
 	ImpostorDistance: number;
 	Lod1Distance: number;
@@ -5522,6 +5523,7 @@ declare interface VegetationLayer extends Instance {
 	ClimateScale: number;
 	ColdColor: Color3;
 	Collide: boolean;
+	CrownShade: number;
 	Density: number;
 	DetailScale: number;
 	DryColor: Color3;

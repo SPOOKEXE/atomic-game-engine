@@ -35,6 +35,7 @@ void main() {
 	float passed = SurfaceTransmission(through > 0.0 ? 2.0 / 3.0 : 1.0, through, normal, toEye, toLight);
 	// Light through a leaf comes from its far side, so the shadow is asked there.
 	float shadow = ShadowFactor(passed > 0.0 && dot(normal, toLight) < 0.0 ? -normal : normal, toLight);
+	shadow = min(shadow, inSurfacePosition.y);
 	vec3 direct = (diffuse * lambert + fresnel * specular + albedo * passed) * lighting.Direct.rgb;
 	vec3 ambient =
 		albedo * (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * max(normal.y, 0.0)) * inColour.a;

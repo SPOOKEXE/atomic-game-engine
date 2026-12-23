@@ -317,7 +317,7 @@ state until v0.19.
 | `scene.FogEffect` | 24 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether distance fog contributes, its colour and the start and end distances of its linear fade. |
 | `scene.FoliageBuilt` | 32 | 8 | yes | . | . | . | yes | On a `FoliageField` with a generator: the batches this machine built from its settings, and the signature of the settings they came from. Never saved or sent. |
 | `scene.FoliageField` | 56 | 8 | yes | . | . | . | . | On a `FoliageField`: the authored batches of plants, 32 bytes a plant with no entity each, or the generator, seed and box that every machine rebuilds them from. |
-| `scene.FoliageSpecies` | 88 | 4 | yes | . | yes | . | . | On a `FoliageSpecies`: the meshes of one kind of plant with their distances, wind and leaf surface, and how the scatter brush places it. A batch finds it by the instance's name. |
+| `scene.FoliageSpecies` | 92 | 4 | yes | . | yes | . | . | On a `FoliageSpecies`: the meshes of one kind of plant with their distances, wind and leaf surface, and how the scatter brush places it. A batch finds it by the instance's name. |
 | `scene.FootLockController` | 56 | 8 | yes | . | yes | . | . | On a `FootLockController`: keeps planted feet where they landed and fits the stride to the body's speed. |
 | `scene.FootLocks` | 56 | 8 | yes | . | . | . | yes | Where each `FootLockController` is holding each foot; never saved or sent. |
 | `scene.GodRaysEffect` | 16 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether sun shafts contribute and their intensity, brightness threshold and spread radius. |

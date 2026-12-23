@@ -9,6 +9,7 @@
 // the square of its height and shakes with its reach from the trunk.
 #include "editable-attributes.glsl"
 #include "foliage-paint.glsl"
+#include "crown-shade.glsl"
 
 layout(set = 0, binding = 0, std430) readonly buffer Visible { uvec2 rows[]; } visible;
 layout(set = 0, binding = 1, std430) readonly buffer Batches { FoliageBatch rows[]; } batches;
@@ -21,6 +22,8 @@ layout(set = 1, binding = 0) uniform Frame {
 	// Seconds, then where the field of gusts starts: the world's own origin, so
 	// it stays put when the renderer's moves.
 	vec4 Clock;
+	// A unit vector to the sun.
+	vec4 Sun;
 } frame;
 
 struct FoliageVertex {
@@ -30,6 +33,8 @@ struct FoliageVertex {
 	vec4 Colour;
 	// The share that lets light through.
 	float Leaf;
+	// The share of the sun the rest of its plant leaves for it.
+	float Sunlit;
 	uint Fade;
 #ifdef FOLIAGE_MOTION
 	// Where the wind had it last frame.
@@ -70,6 +75,11 @@ vec3 FoliageLean(FoliageSpecies kind, vec3 sway, vec3 root, vec3 still, float sc
 	return bent + sin(rate) * shake * (0.4 + 0.6 * gust);
 }
 
+// A direction of the world in the frame of a plant's mesh.
+vec3 FoliageWithin(vec4 batch, vec4 plant, vec3 direction) {
+	return FoliageTurn(vec4(-plant.xyz, plant.w), FoliageTurn(vec4(-batch.xyz, batch.w), direction));
+}
+
 FoliageVertex LoadFoliageVertex(vec3 position, vec3 normal) {
 	uvec2 row = visible.rows[gl_InstanceIndex];
 	FoliagePlant plant = plants.rows[row.x];
@@ -90,6 +100,15 @@ FoliageVertex LoadFoliageVertex(vec3 position, vec3 normal) {
 	vertex.Normal = FoliageTurn(batch.Rotation, FoliageTurn(turn, normal));
 	vertex.Colour = vec4(paint.Colour.rgb * mix(vec3(1.0), unpackUnorm4x8(plant.Packed.z).rgb, paint.Leaf), clamp(paint.Colour.a, 0.0, 1.0));
 	vertex.Leaf = paint.Leaf;
+	vertex.Sunlit = 1.0;
+	if (kind.Crown.w > 0.0) {
+		vec2 light = CrownLight((position - kind.Crown.xyz) * kind.Shrink.xyz, kind.Shrink.xyz,
+			FoliageWithin(batch.Rotation, turn, frame.Sun.xyz), kind.Crown.w);
+		// Leaves shade leaves. Wood that is seen is where few of them are.
+		light = mix(vec2(1.0), light, paint.Leaf);
+		vertex.Sunlit = light.x;
+		vertex.Colour.a = min(vertex.Colour.a, light.y);
+	}
 	vertex.Fade = row.y >> 20u;
 	return vertex;
 }

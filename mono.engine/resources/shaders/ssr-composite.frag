@@ -51,7 +51,7 @@ void main() {
 	vec3 world = ClipWorld(inUv, depth);
 	vec3 toEye = normalize(composite.Eye.xyz - world);
 	float facing = clamp(dot(normal, toEye), 0.0, 1.0);
-	vec3 reflectance = mix(vec3(0.04 * clamp(material.a, 0.0, 1.0)), albedo, SurfaceMetalness(packed.a, material.g));
+	vec3 reflectance = mix(vec3(0.04 * SurfaceSpecular(packed.a, material.a)), albedo, SurfaceMetalness(packed.a, material.g));
 	vec3 response = EnvironmentBrdf(reflectance, clamp(material.r, 0.0, 1.0), facing);
 	outColour = vec4(reflected.rgb * response * reflected.a * clamp(material.b, 0.0, 1.0), 0.0);
 }

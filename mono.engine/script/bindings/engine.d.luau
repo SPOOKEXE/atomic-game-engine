@@ -4549,6 +4549,7 @@ declare extern type FoliageSpecies extends Instance with
 	AlphaCutoff: number
 	CastShadow: boolean
 	ColourVariation: number
+	CrownShade: number
 	CullDistance: number
 	ImpostorDistance: number
 	Lod1Distance: number
@@ -5915,6 +5916,7 @@ declare extern type VegetationLayer extends Instance with
 	ClimateScale: number
 	ColdColor: Color3
 	Collide: boolean
+	CrownShade: number
 	Density: number
 	DetailScale: number
 	DryColor: Color3

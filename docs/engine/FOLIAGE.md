@@ -121,6 +121,30 @@ tint, and only they let light through. A mesh without it is all leaf.
 `Tint` is linear light, 0 to 1. `Translucency` is how much of the sun passes
 through a leaf from behind.
 
+## Crowns that shade themselves
+
+A shadow map is too coarse to show the leaves of a crown shading each other, so by
+default a crown is lit almost as if it were hollow. `CrownShade`, from 0 to 1, darkens it
+as its leaves would. 1 is the measured shade of leaves that lie every way, and 0, the
+default, is none. A crown whose leaves are packed in clumps may want less, about 0.5.
+A `VegetationLayer` has the same property for every plant it grows.
+
+The renderer takes the plant as an even haze in a ball, which it measures once for each
+version of the mesh: where its surface is, how far it spreads and how much area it has.
+Texture that is a hole does not count, and a leaf with a front and a back counts once.
+Sun and sky light fade with the way they go through that ball to a point. The mesh works
+that out for each vertex and the impostor for each pixel, by the same formula. Where one
+turns into the other a crown's brightness changes by 14% at most on the plants measured.
+
+The haze darkens leaves only. Wood and petals keep the light they have. To mark wood,
+give its vertices a `w` below 0.95 in channel 1, such as 0.5, and leaves a `w` of 1. The
+same channel then has to bring the plant's sway. A mesh without channel 1, such as an
+imported tree, counts as all leaf, so its trunk darkens with its crown.
+
+Where a shadow map does show the shade, the darker of the two counts and not both. That
+holds for ray traced and path traced frames too. A plant placed as a part has no species
+and does not shade itself.
+
 ## Growing plants from a seed
 
 A field whose `Generator` names a registered function builds its plants from its
