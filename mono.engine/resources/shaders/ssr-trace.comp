@@ -90,7 +90,9 @@ void main() {
 		return;
 	}
 	vec3 normal = normalize(packed.xyz * 2.0 - 1.0);
-	vec3 world = WorldAtLinearDepth(trace.InverseViewProjection, trace.CameraDepth, uv, depth);
+	vec3 world = WorldAtLinearDepth(
+		trace.InverseViewProjection, trace.CameraDepth, LensMiddle(trace.ViewProjection), uv, depth
+	);
 	vec3 view = normalize(world - trace.Eye.xyz);
 	vec3 ray = reflect(view, normal);
 

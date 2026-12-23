@@ -19,6 +19,7 @@
 #include <engine/net/Packet.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/Wire.hpp>
+#include <engine/net/quic/Connection.hpp>
 #include <engine/net/quic/Tls.hpp>
 #include <engine/replication/Admission.hpp>
 #include <engine/replication/Connector.hpp>
@@ -214,6 +215,37 @@ TEST_CASE("a quic-only server refuses a datagram hello by name", "[replication][
 	CHECK(field.Server->Stats().Mismatched == 1);
 	CHECK(field.Server->Stats().Refused == 0);
 	CHECK(field.Server->Count() == 0);
+}
+
+TEST_CASE("a client of another protocol version is refused in the handshake", "[replication][negotiation]") {
+	Field field(WireMode::Quic);
+	// What a client up to version 28 offers: a name without the version in it.
+	engine::net::quic::ConnectionSettings offered;
+	offered.Tls.PinIdentity = false;
+	auto old = engine::net::quic::Connection::Connect(
+		*field.ClientWire, field.ServerWire->Local(), field.Now, offered
+	);
+	REQUIRE(old != nullptr);
+	bool established = false;
+	int ticks = 0;
+	std::vector<std::byte> datagram;
+	for (; ticks < 300 && old->State() != engine::net::quic::ConnectionState::Closed; ticks++) {
+		field.Tick(static_cast<uint64_t>(ticks) + 1);
+		while (field.ClientWire->Receive(datagram).Status == engine::net::TransportStatus::Ok)
+			old->Receive(datagram, field.Now);
+		old->Flush(field.Now);
+		established |= old->State() == engine::net::quic::ConnectionState::Established;
+	}
+	CAPTURE(ticks, old->Failure());
+	CHECK_FALSE(established);
+	// It is told so, and does not wait out its handshake.
+	CHECK(ticks < 5);
+	CHECK(old->Refused());
+	CHECK(field.Server->Carrying() == 0);
+
+	// The same version still gets in, on a server that just refused one.
+	field.Connect(ConnectorSettings{});
+	CHECK(field.Admit());
 }
 
 TEST_CASE("a refusal is smaller than the hello that caused it", "[replication][negotiation]") {

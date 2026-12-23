@@ -115,7 +115,7 @@ float CubeStripDistance(sampler2D depthStrip, vec3 direction) {
 	float raw = textureLod(depthStrip, uv, 0.0).r;
 	float nearPlane = pass.Parallax.z;
 	float farPlane = pass.Parallax.w;
-	if (raw >= 0.999999) {
+	if (NothingDrawn(raw)) {
 		return farPlane;
 	}
 	float viewDistance = nearPlane * farPlane / (farPlane - raw * (farPlane - nearPlane));

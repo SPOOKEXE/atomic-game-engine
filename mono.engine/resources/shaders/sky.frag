@@ -8,12 +8,13 @@ layout(set = 2, binding = 0) uniform sampler2D litImage;
 layout(set = 2, binding = 1) uniform sampler2D depthImage;
 layout(set = 2, binding = 2) uniform sampler2D environmentImage;
 
+#include "projection.glsl"
 #include "sky.glsl"
 
 void main() {
 	vec4 lit = texture(litImage, inUv);
 	float depth = texture(depthImage, inUv * pass.Target.zw).r;
-	float behind = depth < 0.999999 ? 0.0 : 1.0;
+	float behind = NothingDrawn(depth) ? 1.0 : 0.0;
 	if (behind < 0.5 && pass.Fog.y > 0.0) {
 		vec4 seen = pass.ClipToScene * vec4(inUv.x * 2.0 - 1.0, 1.0 - inUv.y * 2.0, depth, 1.0);
 		behind = smoothstep(pass.Fog.x, pass.Fog.y, length(seen.xyz / seen.w));

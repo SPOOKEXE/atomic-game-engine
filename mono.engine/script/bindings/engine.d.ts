@@ -5840,7 +5840,7 @@ declare interface Terrain extends Instance {
 	SmoothBall(centre: Vector3, radius: number, strength?: number): boolean;
 	FlattenBall(centre: Vector3, radius: number, strength?: number): boolean;
 	PaintBall(centre: Vector3, radius: number, layer?: number): boolean;
-	Clear(): void;
+	Clear(): boolean;
 	// Metres to the ground, negative inside it.
 	GetDistance(position: Vector3): number;
 	// Where a line as long as `direction` meets the ground, with no chunk needed.
