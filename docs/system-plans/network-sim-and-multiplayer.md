@@ -106,7 +106,54 @@ Fixed, each with a regression test:
   world again, during which nothing moved. The server now cuts the tick until it arrives, hears of the datagrams QUIC
   dropped, and gets acknowledgements that do not wait for a lost one. Fifty clients on every preset, dev build, seed 1:
   the worst was 402 ticks of a thirtieth behind and still over 90 a minute later, and is 34 now.
+- The server walks a player on with the last move it has, and a lost move held back every later one until it was sent
+  again. The last moves now go again in each tick, and the server counts each once. The table below has the numbers.
+- A second flush in one tick sent nothing, because the pacing time was set after each flush. So each move left a tick
+  late, and what was unreliable beside it was dropped. All flushes at one instant are one burst now.
+- The client's answer went out before its move, and the shipped client sent a move only in the next frame. While BBR
+  measures the round trip, for a fifth of a second in every five, it leaves a window of four packets. The answer took the
+  last room in it, and at 240 moves a second about 27 moves of a walk waited. Both now leave in one flush, moves first,
+  and fewer than three wait. Repeats leave one packet of the window free. When they filled it, the walk through
+  doorways at 144 moves a second was wrong by 0.16 studs in each of 100 runs.
+- A published height is rounded to 6.25 cm. With no move left to replay, a client took that rounding for a new
+  misprediction every tick, and drew a standing body 0.11 studs too high. Inside the rounding the prediction stands.
+- A client of another protocol version finished the QUIC handshake, and then each end dropped all the other one said. The
+  handshake now names the version, and a refusal in it is sent to the peer: the client hears it in one round trip.
+  Before, a server that refused a handshake said nothing. The version is 30, because repeats change what is sent.
+- The lab's crowd stopped at fifty players, which is what a world admits unless told otherwise, and it checked that
+  everybody sees everybody before a full link had brought every row. It now waits for that and says how long it took.
 - Jitter used to shuffle datagrams. It now keeps their order, as a queue does, and `reorder-percent` is what reorders.
+
+Largest correction in one walk, in studs, median and worst of seeds 1 to 8 (`netlab --scenario prediction`, dev build):
+
+| profile | before | pacing alone | with repeats |
+|---|---|---|---|
+| wifi | 1.89, 2.68 | 2.15, 2.42 | 0.40, 1.84 |
+| mobile | 3.09, 8.80 | 3.06, 3.22 | 0.32, 0.55 |
+| poor | 9.07, 9.21 | 9.07, 9.07 | 1.07, 1.88 |
+| satellite | 0.8 | 0.8 | 0.80, 0.80 |
+| extreme | 3.37, 21.87 | 3.60, 24.96 | 3.33, 28.40 |
+
+On `poor` a walk had 23.5 snaps before, 25.6 with pacing alone and none with repeats. `extreme` is no better: with
+a round trip of 600 ms there is always more in flight than a repeat may add to, and a move is lost, and lost again.
+
+What repeats cost one client, in kilobytes a second of messages with 35 bytes for each packet, without IP and UDP
+headers. The first number is for walking straight and the second for turning all the time:
+
+| moves a second | round trip | all without repeats | repeats |
+|---|---|---|---|
+| 60 | under a tick | 14.7 | 0 |
+| 60 | 100 ms | 10.6 | 8.0 to 12.0 |
+| 240 | under a tick | 58.8 | 0 |
+| 240 | 100 ms | 41.7 | 5.1 to 5.6 |
+
+At 240 moves a second and 100 ms most ticks have more in flight than a repeat may add to, so 26 to 37 of the 240 ticks
+carry one. Each holds up to eight moves.
+
+A crowd of 200 clients, each on its own preset, passed in a release build (`netlab --scenario crowd --clients 200`, seed
+1): all were playing after 59.1 s, the worst was then 112 ticks of a thirtieth behind, all were current 11.9 s later and
+saw everybody 23.9 s later. The 83.0 simulated seconds took 143.8 s of a machine with 24 cores and a load of 9 to 16
+from other work.
 
 Open:
 
@@ -114,9 +161,8 @@ Open:
   seconds: 3 of 12 seeds, mostly while joining. The slowest of ten clients took 33.6 s to join and about 20 s more to
   be current. QUIC's own retry and rate rules are behind it by the datagram counts. That is deduced and not proved,
   and nothing in the engine shortens it yet.
-- The server walks a player on with the last move it has. Moves are reliable and ordered, so a lost one shows as a
-  correction until it is sent again: up to 8.8 studs on `poor`, 2.9 on `mobile`, 0.05 on `broadband`. Repeating the
-  last few moves in every input message would fix it. That changes the input protocol.
+- A QUIC flush puts each message in a packet of its own, so a client's tick is about three packets. ngtcp2 can put them
+  in one. That would leave more of a small window free, and is not done.
 - Conditions cost is written as a bench job and not measured: the bench preset was not built.
 
 ## Costs to measure
