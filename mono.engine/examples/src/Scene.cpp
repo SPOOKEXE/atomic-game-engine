@@ -10,6 +10,7 @@
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/scene/Components.hpp>
@@ -26,6 +27,7 @@
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/scripthost/Runtime.hpp>
+#include <engine/vegetation/Layer.hpp>
 
 #include <algorithm>
 #include <array>
@@ -232,6 +234,8 @@ namespace engine::examples {
 		// only place a class tree can be registered once and be true for all of
 		// them.
 		effects::RegisterEffectClasses();
+		inputactions::RegisterInputActionClasses();
+		vegetation::RegisterVegetationClasses();
 
 		scene::RegisterSceneComponents();
 
@@ -344,6 +348,8 @@ namespace engine::examples {
 		std::shared_ptr<script::Runtime> runtime =
 			limits != nullptr ? script::MakeRuntime(store, script::LanguageOf(path), *limits)
 							  : script::MakeRuntime(store, script::LanguageOf(path));
+		// As `game::StartWorldScripts` does, and before the scripts for the same reason.
+		if (runtime->Role().Client) inputactions::InstallInputActions(store, scheduler);
 
 		if (runtime->RunWorldScripts() == 0) {
 			error = runtime->LastError().empty() ? "the scene script did not run" : runtime->LastError();

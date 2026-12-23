@@ -565,6 +565,7 @@ namespace engine::render {
 			const gui::DrawCommand &command = list.Commands[commandIndex];
 			const bool textured = command.Kind == gui::DrawKind::Image;
 			const bool viewport = command.Kind == gui::DrawKind::Viewport;
+			const bool particles = command.Kind == gui::DrawKind::Particles;
 			const core::Name image = textured ? command.Image : core::Name{};
 			const size_t rangeFirst = rangeFirstFor(commandIndex);
 			InterfaceBatch maskState;
@@ -588,6 +589,7 @@ namespace engine::render {
 					batchRange != rangeFirst || BatchData.back().Image != image ||
 					BatchData.back().Collector != command.Collector ||
 					BatchData.back().Viewport != (viewport ? command.Source : ecs::NULL_ENTITY) ||
+					BatchData.back().Particles != (particles ? command.Source : ecs::NULL_ENTITY) ||
 					BatchData.back().Shader != command.Shader ||
 					BatchData.back().Resample != command.Resample ||
 					BatchData.back().ShapedPage != shapedPage || !SameMasks(BatchData.back(), maskState);
@@ -614,6 +616,11 @@ namespace engine::render {
 				batch.Image = image;
 				batch.Collector = command.Collector;
 				batch.Viewport = viewport ? command.Source : ecs::NULL_ENTITY;
+				if (particles) {
+					batch.Particles = command.Source;
+					batch.Tint = command.Tint;
+					batch.Opacity = 1.0f - std::clamp(command.Transparency, 0.0f, 1.0f);
+				}
 				batch.Shader = command.Shader;
 				batch.Resample = command.Resample;
 				batch.ShapedPage = shapedPage;
@@ -794,6 +801,9 @@ namespace engine::render {
 				PushShape(picture, placed, uv, colour, turn, !command.Shader.IsValid());
 				break;
 			}
+
+			case gui::DrawKind::Particles:
+				break;
 
 			case gui::DrawKind::Text: {
 				// The compiler has already chosen every glyph position. Rendering this
@@ -1071,9 +1081,76 @@ namespace engine::render {
 			std::remove_if(
 				BatchData.begin(),
 				BatchData.end(),
-				[](const InterfaceBatch &batch) { return batch.IndexCount == 0; }
+				[](const InterfaceBatch &batch) {
+					return batch.IndexCount == 0 && batch.Particles == ecs::NULL_ENTITY;
+				}
 			),
 			BatchData.end()
 		);
+	}
+
+	void AppendParticleQuads(
+		std::span<const effects::InterfaceParticle> particles,
+		uint32_t side,
+		const FlipbookCell &cell,
+		const core::Vector2 &uvMax,
+		bool square,
+		const InterfaceBatch &batch,
+		std::vector<InterfaceVertex> &out
+	) {
+		const auto channel = [](uint32_t colour, uint32_t shift, float by) {
+			const float value = static_cast<float>((colour >> shift) & 0xFFu) * std::clamp(by, 0.0f, 1.0f);
+			return static_cast<uint8_t>(value + 0.5f);
+		};
+		out.reserve(out.size() + particles.size() * 4);
+		for (const effects::InterfaceParticle &particle : particles) {
+			InterfaceVertex corner;
+			corner.R = channel(particle.Colour, 0, batch.Tint.R);
+			corner.G = channel(particle.Colour, 8, batch.Tint.G);
+			corner.B = channel(particle.Colour, 16, batch.Tint.B);
+			corner.A = channel(particle.Colour, 24, batch.Opacity);
+			if (particle.Size.X <= 0.0f || particle.Size.Y <= 0.0f) continue;
+			const float grown = square ? 1.0f : 0.0f;
+			const Vector2 half = particle.Size * 0.5f + Vector2{grown, grown};
+			const Vector2 past{grown / particle.Size.X, grown / particle.Size.Y};
+			const float reach = half.Magnitude();
+			const bool outside = particle.Position.X + reach < batch.Clip.Min.X ||
+								 particle.Position.Y + reach < batch.Clip.Min.Y ||
+								 particle.Position.X - reach > batch.Clip.Max.X ||
+								 particle.Position.Y - reach > batch.Clip.Max.Y;
+			if (corner.A == 0 || outside) continue;
+			corner.ClipMinX = batch.Clip.Min.X;
+			corner.ClipMinY = batch.Clip.Min.Y;
+			corner.ClipMaxX = batch.Clip.Max.X;
+			corner.ClipMaxY = batch.Clip.Max.Y;
+
+			FlipbookCell shown = cell;
+			if (side > 1) {
+				shown.Scale = 1.0f / static_cast<float>(side);
+				shown.OffsetU = static_cast<float>(particle.Cell % side) * shown.Scale;
+				shown.OffsetV = static_cast<float>(particle.Cell / side) * shown.Scale;
+			}
+			const float left = square ? -past.X : shown.OffsetU * uvMax.X;
+			const float top = square ? -past.Y : shown.OffsetV * uvMax.Y;
+			const float right = square ? 1.0f + past.X : (shown.OffsetU + shown.Scale) * uvMax.X;
+			const float bottom = square ? 1.0f + past.Y : (shown.OffsetV + shown.Scale) * uvMax.Y;
+
+			// Half the quad along its own two axes, turned once for all four corners.
+			const float cosine = std::cos(particle.Turn);
+			const float sine = std::sin(particle.Turn);
+			const Vector2 across{cosine * half.X, sine * half.X};
+			const Vector2 down{-sine * half.Y, cosine * half.Y};
+			const auto put = [&](float x, float y, float u, float v) {
+				corner.X = particle.Position.X + across.X * x + down.X * y;
+				corner.Y = particle.Position.Y + across.Y * x + down.Y * y;
+				corner.U = u;
+				corner.V = v;
+				out.push_back(corner);
+			};
+			put(-1.0f, -1.0f, left, top);
+			put(1.0f, -1.0f, right, top);
+			put(1.0f, 1.0f, right, bottom);
+			put(-1.0f, 1.0f, left, bottom);
+		}
 	}
 }

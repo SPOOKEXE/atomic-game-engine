@@ -37,6 +37,7 @@
 #include "resources/InstanceResidency.hpp"
 #include "resources/LodSelection.hpp"
 #include "resources/ResourcePreview.hpp"
+#include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/Tessellation.hpp"
 #include "resources/TextureDraw.hpp"
@@ -657,6 +658,11 @@ namespace engine::render {
 		}
 
 		static constexpr uint32_t SURFACE_FRAGMENT_SAMPLERS = 16;
+		// What a surface fragment is given: its images, then the lighting, the lights
+		// and the beams.
+		static constexpr ShaderSlots SURFACE_FRAGMENT_SLOTS{
+			.Samplers = SURFACE_FRAGMENT_SAMPLERS, .Uniforms = 3
+		};
 		// Owns every pipeline drawn into a graph's targets, and the twins that
 		// other target formats need.
 		TargetPipelines Graphics;
@@ -1402,8 +1408,14 @@ namespace engine::render {
 		// rebuild against changed graph shaders. Targets and buffers stay.
 		void ReleaseGraphPipelines();
 
+		// The words or text a node's stage runs. False, with a warning, when there is
+		// none or it reads past `slots`.
 		bool GraphShaderCode(
-			const graph::Node &node, ShaderStage stage, std::vector<uint8_t> &bytes, std::string &entryPoint
+			const graph::Node &node,
+			ShaderStage stage,
+			const ShaderSlots &slots,
+			std::vector<uint8_t> &bytes,
+			std::string &entryPoint
 		) const;
 		SDL_GPUGraphicsPipeline *GraphRasterFor(
 			const InstalledPipeline &pipeline,
@@ -1779,7 +1791,7 @@ namespace engine::render {
 			core::Name name, core::Name owner, core::Name world, core::Name authoredWorld
 		) const {
 			const core::Name local = TextureContentOwner(name, owner, world);
-			if (!authoredWorld.IsValid() || authoredWorld == world || Textures.Find(name, local) != nullptr)
+			if (!authoredWorld.IsValid() || authoredWorld == world || Textures.Peek(name, local) != nullptr)
 				return local;
 			return TextureContentOwner(name, owner, authoredWorld);
 		}
@@ -2157,7 +2169,7 @@ namespace engine::render {
 		// Whether a set's tile draws. An explicit set's tiles always do, with the slot's
 		// default until their texture arrives; a prefix set only probes for its tiles.
 		bool TileDraws(core::Name set, const core::Name &texture, core::Name owner) const {
-			return !set.Text().starts_with("udim://") || Textures.Find(texture, owner) != nullptr ||
+			return !set.Text().starts_with("udim://") || Textures.Peek(texture, owner) != nullptr ||
 				   AwaitingTexture(texture, owner);
 		}
 		const std::vector<scene::UdimTile> &TileSetOf(core::Name name) {
@@ -3826,8 +3838,34 @@ namespace engine::render {
 		// Starts them again after a command buffer they recorded into was dropped.
 		void LoseRays();
 
-		// Asks the texture table for the detail `view`'s drawn textures need.
-		void RequestTextureDetail(const View &view);
+		// Asks the texture table for the detail these views' drawn textures need, and
+		// will need where their cameras are heading.
+		void RequestTextureDetail(std::span<const View> views);
+		// What one draw asks of one texture, as `TextureTable::RequestDetail` takes it.
+		struct DetailAsk {
+			TextureTable::StreamHandle Texture;
+			float Texels, Worth, Soon;
+		};
+		// Where each camera was when it was last drawn, and how far it had come.
+		struct EyeTrack {
+			core::Vector3 Position;
+			float Speed = 0;
+			uint64_t Frame = 0;
+			// The world it looked at, whose end is the end of this too.
+			uint64_t World = 0;
+			core::Name WorldName;
+			// What a view that stands still asked, one for each texture, and all that it was
+			// worked out from. A host may hand the same rows over from a ring of buffers, so a
+			// few are kept, the oldest replaced first.
+			struct Answer {
+				std::vector<uint64_t> Basis;
+				std::vector<DetailAsk> Asks;
+			};
+			std::array<Answer, 4> Answers;
+			size_t Oldest = 0;
+		};
+		std::unordered_map<uint64_t, EyeTrack> EyeTracks;
+		uint64_t DemandFrame = 0;
 		// Draws the bakes `views` ask for that have not run at their revision.
 		void RunSurfaceBakes(std::span<const View> views);
 		// The array a `layers:` set names, each layer resolved within its own

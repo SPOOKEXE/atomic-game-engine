@@ -295,7 +295,7 @@ TEST_CASE("a script connects, talks both ways and hears the end, in either langu
 	// how the peer took it is not an error.
 	world.Run(
 		R"(
-		local second = sockets:Connect("ws://[::1]")
+		local second = sockets:Connect("wss://[::1]")
 		second.MessageReceived:Connect(function() note("late message") end)
 		second.Error:Connect(function() note("late error") end)
 		second.Closed:Once(function(code) note("second closed", code) end)
@@ -303,7 +303,7 @@ TEST_CASE("a script connects, talks both ways and hears the end, in either langu
 		assert(second.State == Enum.WebSocketState.Closing)
 	)",
 		R"(
-		const second = sockets.Connect("ws://[::1]");
+		const second = sockets.Connect("wss://[::1]");
 		second.MessageReceived.Connect(() => note("late message"));
 		second.Error.Connect(() => note("late error"));
 		second.Closed.Once((code) => note("second closed", code));
@@ -312,7 +312,8 @@ TEST_CASE("a script connects, talks both ways and hears the end, in either langu
 	)"
 	);
 	CHECK(line.Calls == std::vector<std::string>{"close 2 4001 enough"});
-	CHECK((line.Connects[1].Host == "::1" && line.Connects[1].Port == 80 && line.Connects[1].Target == "/"));
+	CHECK((line.Connects[1].Host == "::1" && line.Connects[1].Port == 443 && line.Connects[1].Target == "/"));
+	CHECK((line.Connects[1].Secure && !line.Connects[0].Secure));
 	world.Beat(
 		{Message(2, "x", false),
 		 {.What = WebSocketEvent::Kind::Closed, .Socket = 2, .Code = 1006, .Error = "never opened"}}
@@ -499,12 +500,11 @@ TEST_CASE("a socket a host did not allow is refused with the reason", "[script][
 	for (const Refused &one : std::vector<Refused>{
 			 {"Connect('ws://forbidden/')", "'forbidden:80' is not on the list"},
 			 {"Listen(81)", "port 81 is not on the list"},
-			 {"Connect('wss://example.test/')", "wss:// is not supported"},
-			 {"Connect('http://example.test/')", "starts with ws://"},
-			 {"Connect('example.test')", "starts with ws://"},
+			 {"Connect('http://example.test/')", "starts with ws:// or wss://"},
+			 {"Connect('example.test')", "starts with ws:// or wss://"},
 			 {"Connect('ws:///path')", "names no host"},
-			 {"Connect('ws://user:pw@example.test/')", "no user name"},
-			 {"Connect('ws://example.test/#part')", "no #fragment"},
+			 {"Connect('ws://user:pw@example.test/')", "user name"},
+			 {"Connect('ws://example.test/#part')", "#fragment"},
 			 {"Connect('ws://example.test:0/')", "port"},
 			 {"Connect('ws://example.test:99999/')", "port"},
 			 {"Connect('ws://example.test:/')", "port"},

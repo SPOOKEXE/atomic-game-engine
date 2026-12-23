@@ -66,7 +66,8 @@ namespace engine::script {
 		// is refused: about four seconds at 240 Hz, past a 300 ms round trip.
 		constexpr size_t MAXIMUM_FORWARDED_INPUTS = 1024;
 		// Rows in one Move message. New rows go out as they come; the destination
-		// takes rows only in order, so a resend starts at the oldest unacknowledged.
+		// takes rows only in order, so a resend walks the unacknowledged rows from
+		// the oldest, one message at a time.
 		constexpr size_t MAXIMUM_MOVE_SEGMENT = 64;
 		// Ticks between resends of unacknowledged rows: short, because a lost row
 		// holds back every row after it.
@@ -157,6 +158,9 @@ namespace engine::script {
 			// Newest row sent, and when the unacknowledged rows go again.
 			uint64_t SentMove = 0;
 			uint64_t MoveRetryAt = 0;
+			// Where the next resend goes on after, or zero for the oldest row. Not
+			// saved: a loaded record starts at the oldest.
+			uint64_t ResentMove = 0;
 			bool InputClosed = false;
 			std::vector<std::byte> Body;
 			std::optional<scene::PortalBodySweep> Sweep;
@@ -2884,11 +2888,13 @@ namespace engine::script {
 			message.Id = record.Receipt.Id;
 			message.DestinationIncarnation = record.DestinationIncarnation;
 			ByteWriter writer;
-			// New rows go out once as they come. Every retry period the oldest
-			// unacknowledged rows go again, which fills any gap a lost message left.
+			// New rows go out once as they come. Every retry period the next stretch of
+			// unacknowledged rows goes again, back to the oldest after the newest. An
+			// acknowledgement takes a round trip, so sending only the oldest stretch
+			// until it comes would move fewer rows than a fast client makes.
 			const bool retry = store.Time().Tick >= record.MoveRetryAt;
 			const uint64_t from =
-				retry ? record.AcknowledgedMove : std::max(record.AcknowledgedMove, record.SentMove);
+				std::max(record.AcknowledgedMove, retry ? record.ResentMove : record.SentMove);
 			if (retry) record.MoveRetryAt = store.Time().Tick + MOVE_RETRY_TICKS;
 			const auto first = std::lower_bound(
 				record.PendingMoves.begin(),
@@ -2901,6 +2907,7 @@ namespace engine::script {
 				first + std::min<std::ptrdiff_t>(record.PendingMoves.end() - first, MAXIMUM_MOVE_SEGMENT);
 			WriteMoveSegment(writer, std::span(first, last));
 			record.SentMove = std::max(record.SentMove, (last - 1)->Sequence);
+			if (retry) record.ResentMove = last == record.PendingMoves.end() ? 0 : (last - 1)->Sequence;
 			message.Body.assign(writer.Bytes().begin(), writer.Bytes().end());
 			Send(store, record.Receipt.DestinationWorld, message);
 		}

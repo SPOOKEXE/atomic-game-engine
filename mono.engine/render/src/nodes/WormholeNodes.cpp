@@ -1257,9 +1257,9 @@ namespace engine::render {
 			}
 		}
 		std::sort(
-			draws.begin(), draws.begin() + drawCount, [](const MouthDraw &left, const MouthDraw &right) {
-				return left.Distance > right.Distance;
-			}
+			draws.begin(),
+			draws.begin() + std::min(drawCount, draws.size()),
+			[](const MouthDraw &left, const MouthDraw &right) { return left.Distance > right.Distance; }
 		);
 
 		// The bodies beside each drawn mouth's partner, from the eye through

@@ -19,6 +19,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Sounds.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/Teams.hpp>
 #include <engine/scene/UpdateCadence.hpp>
@@ -42,6 +43,7 @@
 #include <engine/scene/characters/Device.hpp>
 #include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/InputAutomation.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/MotorRigs.hpp>
@@ -65,6 +67,8 @@
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
+#include <engine/scene/devices/VirtualDeviceTrace.hpp>
+#include <engine/scene/devices/VirtualDevices.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
@@ -1145,13 +1149,14 @@ namespace engine::scene {
 		void ReadCloudShadows(core::ByteReader &reader, void *destination, size_t count) {
 			auto *shadows = static_cast<CloudShadows *>(destination);
 			for (size_t index = 0; index < count; index++) {
-				CloudShadows &shadow = shadows[index];
+				CloudShadows shadow;
 				shadow.Strength = reader.ReadFloat();
 				shadow.DistanceMetres = reader.ReadFloat();
 				shadow.Resolution = reader.ReadUInt32();
 				shadow.Cascades = reader.ReadUInt32();
 				shadow.UpdateSeconds = reader.ReadFloat();
 				shadow.Enabled = reader.ReadBool();
+				shadows[index] = Clamped(shadow);
 			}
 		}
 
@@ -1438,6 +1443,13 @@ namespace engine::scene {
 			for (size_t index = 0; index < count; index++) {
 				values[index] = LocalTransparency{};
 			}
+		}
+
+		void WriteLocalReveals(core::ByteWriter &, const void *, size_t) {}
+
+		// A restored world has no viewer yet, so nothing is revealed: a share of 0.
+		void ReadLocalReveals(core::ByteReader &, void *destination, size_t count) {
+			std::fill_n(static_cast<LocalReveal *>(destination), count, LocalReveal{0.0f});
 		}
 
 		// **A `RenderedSignature` is derived state, and its serialisation says
@@ -2575,9 +2587,10 @@ namespace engine::scene {
 		 "detail, deterministic seed, generator shader and bounded ray-march quality for the resident "
 		 "environment texture."},
 		{"scene.CloudShadows",
-		 "Sun shadow settings on a `CloudShadows` child of the drawn cloud: strength, distance, "
-		 "resolution, cascades and update rate. Present, it replaces the drawn weather's own shadow "
-		 "settings, or the defaults of a cloud without weather; disabled, clouds cast no shadow."},
+		 "A cloud's own sun shadow settings: strength, distance, resolution, cascades and update rate. "
+		 "Added when a shadow property of a `CloudCompute` is written. Present, it replaces the drawn "
+		 "weather's own shadow settings, or the defaults of a cloud without weather; disabled, clouds cast "
+		 "no shadow."},
 		{"scene.CloudSource",
 		 "On a `CloudCompute`: the `WeatherCompute` whose field it draws with its own look, every "
 		 "`Clouds` and `CloudCompute` property laid over the field as presentation relative to the "
@@ -2904,6 +2917,23 @@ namespace engine::scene {
 		 "Resource: which shard of a distributed world this is and who owns every cell. Saved and never "
 		 "sent.",
 		 true},
+		{"scene.LocalReveal",
+		 "On a part whose `Visible` is off: how much of it this machine draws all the same. The streamer "
+		 "puts it on what stands in for a cell that is not loaded.",
+		 true},
+		{"scene.AutomationState",
+		 "Resource: the emulated input a world's scripts asked for and have not been fed yet, and what "
+		 "it holds down. The host feeds it to its input adapter. Never saved or sent.",
+		 true},
+		{"scene.VirtualDevicePlayback",
+		 "Resource: the recorded device samples and cancellations a world plays instead of live ones, and "
+		 "how far it has come. Never saved or sent.",
+		 true},
+		{"scene.VirtualDeviceRegistry",
+		 "Resource: the virtual devices scripts and host bridges feed, with their definitions, committed "
+		 "values, status and recent changes, which each script runtime reads with a cursor. Never saved "
+		 "or sent.",
+		 true},
 		{"scene.LocalTransparency",
 		 "A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, "
 		 "that fades a part standing between the camera and what it is watching.",
@@ -3174,6 +3204,14 @@ namespace engine::scene {
 		 "Resource: how many surface panes may be drawn at once, from zero upward. Set through the "
 		 "`workspace.MaxSurfaces` property.",
 		 true},
+		{"scene.SurfaceMasks",
+		 "The surface masks painted on a part or on the terrain: per mask, the painted tiles by facing, "
+		 "depth and place, and the size and cell they were laid out at.",
+		 false},
+		{"scene.SurfaceMaskTable",
+		 "Resource: the surface masks this world names and the colour each is shown in, with the count "
+		 "their revisions are drawn from.",
+		 true},
 		{"scene.SurfaceTable",
 		 "Resource: the world's material table, mapping a `Surface::Material` name to its friction, "
 		 "restitution, rolling resistance, combine modes and conveyor velocity, plus the contact rules "
@@ -3319,6 +3357,10 @@ namespace engine::scene {
 		{"scene.InsideWorld",
 		 "Tag on an instance that is `Workspace` or below it. Derived by `SyncWorldMembership` on each "
 		 "host; never authored, saved or replicated.",
+		 true},
+		{"scene.HostDerived",
+		 "Tag on a part every host makes for itself from a replicated recipe, such as a chunk of "
+		 "generated ground or a plant's trunk. An authority's physics takes it in although it is local.",
 		 true},
 		{"scene.Unpresented",
 		 "Tag on an instance that is neither in `Workspace` nor a `ViewportFrame` or inside one: never "
@@ -3490,6 +3532,7 @@ namespace engine::scene {
 		ecs::Components::Register<LocalTransparency>(
 			"scene.LocalTransparency", WriteLocalTransparencies, ReadLocalTransparencies
 		);
+		ecs::Components::Register<LocalReveal>("scene.LocalReveal", WriteLocalReveals, ReadLocalReveals);
 		ecs::Components::Register<SurfaceCamera>("scene.SurfaceCamera");
 		ecs::Components::Register<RenderCamera>("scene.RenderCamera");
 
@@ -4338,8 +4381,14 @@ namespace engine::scene {
 		// Appended for the same reason: the bodies gravity passes over. Written
 		// at admission and cleared as the tick ends, so nothing is saved.
 		RegisterUnsaved<ParkedMotion>("scene.ParkedMotion");
+		RegisterUnsaved<VirtualDeviceRegistry>("scene.VirtualDeviceRegistry");
+		// Appended for the same reason: painted surface masks.
+		RegisterSurfaceMaskComponents();
+		ecs::Components::Register<HostDerived>("scene.HostDerived");
 		// Appended for the same reason: plants held as batches.
 		RegisterFoliageComponents();
+		RegisterUnsaved<AutomationState>("scene.AutomationState");
+		RegisterUnsaved<VirtualDevicePlayback>("scene.VirtualDevicePlayback");
 		// Appended for the same reason: what a material graph was baked into.
 		ecs::Components::Register<BakedShader>("scene.BakedShader", WriteBakedShaders, ReadBakedShaders);
 		// Appended for the same reason.

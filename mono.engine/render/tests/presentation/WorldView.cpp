@@ -1,6 +1,8 @@
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Clock.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/InterfaceParticles.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/graph/Frustum.hpp>
 #include <engine/gui/Components.hpp>
@@ -28,6 +30,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
+#include <thread>
 
 TEST_SUITE_ID("engine.render.worldview")
 TEST_DEPENDS("engine.render.worldpresentation")
@@ -856,6 +859,81 @@ TEST_CASE("camera GUI collection skips a world with no spatial collector", "[ren
 	render::CollectWorldCamera(store, eye, {200, 200}, frame);
 	CHECK(frame.SpatialCommands.Commands.empty());
 	CHECK(frame.Compiled.Rebuilds() == 0);
+}
+
+// The canvases in the world are stepped here and the screen by its host, out of one
+// pool. In frames as slow as these, neither may take the other's emitters for gone.
+TEST_CASE("canvases in the world and the screen keep their 2D particles", "[render][world-view]") {
+	RegisterViewClasses();
+	ecs::Store store("camera-gui-particles");
+	const auto workspace = scene::InstallServices(store);
+	const auto part = PartAt(store, {0, 0, -10});
+	REQUIRE(store.SetParent(part, workspace));
+	const auto make = [&](const char *name, ecs::Entity parent) {
+		const auto made = store.CreateInstance(ecs::Classes::Find(core::Name(name)), name);
+		REQUIRE(store.SetParent(made, parent));
+		return made;
+	};
+	const auto emitterIn = [&](ecs::Entity screen) {
+		const auto panel = make("Frame", screen);
+		gui::Element element;
+		element.Size = {1, 0, 1, 0};
+		store.Set(panel, element);
+		const auto emitter = make("ParticleEmitter2D", panel);
+		auto &settings = *store.GetMutable<effects::ParticleEmitter>(emitter);
+		settings.Enabled = false;
+		settings.Lifetime = {60.0f, 60.0f};
+		REQUIRE(effects::EmitParticles(store, emitter, 7));
+		return emitter;
+	};
+	const auto billboard = make("BillboardGui", part);
+	gui::Billboard label;
+	label.Size = {2, 0, 2, 0};
+	store.Set(billboard, label);
+	const auto inWorld = emitterIn(billboard);
+	const auto onScreen =
+		emitterIn(make("ScreenGui", scene::ServiceOf(store, ecs::Classes::Find(core::Name("StarterGui")))));
+
+	render::View eye;
+	render::WorldCameraFrame frame;
+	gui::Compiled screen;
+	gui::CompileRequest request;
+	request.Display.Width = request.Display.Height = 200.0f;
+	effects::InterfaceParticleFrame drawn;
+	for (int slow = 0; slow < 4; slow++) {
+		screen.Rebuild(store, request);
+		effects::AdvanceInterfaceParticles(
+			store, screen.Commands(), screen.Signature(), core::Clock::Seconds(), drawn
+		);
+		render::CollectWorldCamera(store, eye, {200, 200}, frame);
+		std::this_thread::sleep_for(std::chrono::milliseconds(300));
+	}
+	// The list of a screen has the canvases in the world too, which its pass leaves out.
+	const auto shown = [&](ecs::Entity emitter) {
+		uint32_t count = 0;
+		for (const effects::InterfaceParticleRun &run : drawn.Runs)
+			if (run.Emitter == emitter) count += run.Count;
+		return count;
+	};
+	CHECK(shown(onScreen) == 7);
+	REQUIRE(frame.InterfaceParticles.Runs.size() == 1);
+	CHECK(frame.InterfaceParticles.Runs[0].Emitter == inWorld);
+	CHECK(frame.InterfaceParticles.Particles.size() == 7);
+
+	// A picture of a frozen world has them where they were.
+	render::WorldCameraFrame still;
+	render::CollectWorldCamera(store, eye, {200, 200}, still, true);
+	REQUIRE(still.InterfaceParticles.Particles.size() == 7);
+	for (size_t index = 0; index < 7; index++)
+		CHECK(
+			still.InterfaceParticles.Particles[index].Position ==
+			frame.InterfaceParticles.Particles[index].Position
+		);
+
+	// The canvas goes, and its particles are not drawn again.
+	store.DestroyInstance(billboard);
+	render::CollectWorldCamera(store, eye, {200, 200}, frame);
+	CHECK(frame.InterfaceParticles.Runs.empty());
 }
 
 TEST_CASE(

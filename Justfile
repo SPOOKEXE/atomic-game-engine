@@ -480,7 +480,7 @@ weather-metal:
 # Every check except the [slow] cases. Run before a pull request; pre-push runs it.
 [group('check')]
 [doc("Run the pull-request gate: static checks and `test-pr`. The pre-push hook runs it.")]
-check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check ninja-lock-check compiler-cache-check header-batching-check patched-imgui-check luau-bump-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check
+check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check ninja-lock-check compiler-cache-check header-batching-check patched-imgui-check luau-bump-check device-feed-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check
     @echo "check-pr ok - format, em dashes, build profile, build cleanup, compiler cache, header batching, Luau bump, shader cache, client-only configuration, build, tests without [slow], architecture, source rules, shaders, bindings, typecheck, editor, determinism, replay, orphans"
 
 # Every check there is: `check-pr`, then the [slow] cases it leaves out.
@@ -1319,6 +1319,12 @@ luau-bump ref="latest": (_luau-pin ref) && typecheck-editor typecheck check-pr
 _luau-pin ref:
     @scripts/luau-bump.sh {{quote(ref)}}
 
+# The Python side of the device bridge against a small host, with no engine.
+[group('check')]
+[doc("Check the Python producer for virtual devices and its recorded hands.")]
+device-feed-check:
+    python3 scripts/tests/device_feed_test.py
+
 # Check the bump against local repositories, with no network.
 [group('build-check')]
 [doc("Check that a Luau bump moves both pins or neither.")]
@@ -1916,6 +1922,36 @@ fuzz-ui runs="1000" compiler="clang++-21":
         "$fuzz_build/fuzz/$target" "$corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$artifacts/"
     done
 
+# Coverage-guided input action maps, profiles and event orders, without a window.
+[group('fuzz')]
+[doc("Fuzz input action maps, their canonical bytes, profiles and evaluation with libFuzzer, AddressSanitizer, and UBSan.")]
+input-fuzz runs="10000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/input-fuzz"
+    cmake --preset server -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_INPUT_ACTIONS=ON
+    cmake --build "$fuzz_build" --target fuzz_input_actions_map fuzz_input_actions_evaluate -j 4
+    for target in fuzz_input_actions_map fuzz_input_actions_evaluate; do
+        corpus="$fuzz_build/fuzz/$target-corpus"
+        artifacts="$fuzz_build/fuzz/$target-artifacts"
+        mkdir -p "$corpus" "$artifacts"
+        "$fuzz_build/fuzz/$target" --write-seeds "$corpus"
+        "$fuzz_build/fuzz/$target" "$corpus" -runs={{runs}} -max_len=8192 -timeout=20 -rss_limit_mb=2048 -artifact_prefix="$artifacts/"
+    done
+
+# Coverage-guided hostile lines from a device producer, without a socket.
+[group('fuzz')]
+[doc("Fuzz the device bridge's message reader and its queue with libFuzzer, AddressSanitizer, and UBSan.")]
+device-feed-fuzz runs="10000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/device-feed-fuzz"
+    cmake --preset server -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_DEVICE_FEED=ON
+    cmake --build "$fuzz_build" --target fuzz_device_feed -j 4
+    mkdir -p "$fuzz_build/fuzz/corpus" "$fuzz_build/fuzz/artifacts"
+    "$fuzz_build/fuzz/fuzz_device_feed" --write-seeds "$fuzz_build/fuzz/corpus"
+    "$fuzz_build/fuzz/fuzz_device_feed" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=66000 -timeout=10 -rss_limit_mb=2048 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
+
 # Coverage-guided hostile weather checkpoint decoding, without graphics.
 [group('fuzz')]
 [doc("Fuzz complete weather checkpoint decoding with AddressSanitizer and UBSan.")]
@@ -1928,6 +1964,32 @@ weather-fuzz runs="10000" compiler="clang++-21":
     mkdir -p "$fuzz_build/fuzz/corpus" "$fuzz_build/fuzz/artifacts"
     "$fuzz_build/fuzz/fuzz_weather_checkpoint" --write-seeds "$fuzz_build/fuzz/corpus"
     "$fuzz_build/fuzz/fuzz_weather_checkpoint" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=2097152 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
+
+# Coverage-guided reading of painted surface masks, as saved and as sent.
+[group('fuzz')]
+[doc("Fuzz the painted surface mask reader with AddressSanitizer and UBSan.")]
+surface-mask-fuzz runs="100000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/surface-mask-fuzz"
+    cmake --preset server -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_SURFACE_MASKS=ON
+    cmake --build "$fuzz_build" --target fuzz_surface_masks -j 4
+    mkdir -p "$fuzz_build/fuzz/corpus" "$fuzz_build/fuzz/artifacts"
+    "$fuzz_build/fuzz/fuzz_surface_masks" --write-seeds "$fuzz_build/fuzz/corpus"
+    "$fuzz_build/fuzz/fuzz_surface_masks" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=2048 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
+
+# Coverage-guided hostile species recipes, without graphics.
+[group('fuzz')]
+[doc("Fuzz the vegetation species recipe reader with AddressSanitizer and UBSan.")]
+vegetation-fuzz runs="20000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/vegetation-fuzz"
+    cmake --preset server -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_VEGETATION=ON
+    cmake --build "$fuzz_build" --target fuzz_vegetation_species -j 4
+    mkdir -p "$fuzz_build/fuzz/species-corpus" "$fuzz_build/fuzz/species-artifacts"
+    "$fuzz_build/fuzz/fuzz_vegetation_species" --write-seeds "$fuzz_build/fuzz/species-corpus"
+    "$fuzz_build/fuzz/fuzz_vegetation_species" "$fuzz_build/fuzz/species-corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/species-artifacts/"
 
 # Coverage-guided parsing of procedural inputs, descriptions, and script state.
 [group('fuzz')]
@@ -2171,6 +2233,12 @@ sims-bench suite *args:
     cmake --build --preset sims-bench --target bench_{{suite}}
     ./.cache/build/sims-bench/bench/bench_{{suite}} {{args}}
 
+# Painting named masks on a 32,768-triangle hill, sampling them, scattering over
+# them and collecting the Studio overlay's cells.
+[group('bench')]
+[doc("Measure surface masks: painting, sampling, scattering and the overlay.")]
+surface-mask-bench samples="15": (sims-bench "scene" "--suite engine.scene.bench.surfacemasks --samples" samples)
+
 #   just ab-bench --pairs 4 --a 'old/server --ticks 300 ...' --b 'new/server --ticks 300 ...'
 #
 # Two commands in interleaved pairs: wall time, user-mode instructions, cycles
@@ -2180,6 +2248,14 @@ sims-bench suite *args:
 [positional-arguments]
 ab-bench *args:
     @python3 scripts/ab-bench.py "$@"
+
+# What named input actions add to a tick and to a frame, quiet and busy.
+[group('bench')]
+[doc("Build and run the input action benchmark.")]
+input-bench *args:
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_inputactions
+    ./.cache/build/bench/bench/bench_inputactions {{args}}
 
 # Make what was just measured the numbers everything is compared against.
 #
@@ -2876,6 +2952,14 @@ portal-ambient-profile samples="5":
 
 # Weather benchmarks.
 
+# Growing plants, placing a chunk, meshing it, and a settled layer's tick.
+[group('bench')]
+[doc("Measure growing, placing, meshing and streaming vegetation without graphics.")]
+vegetation-bench samples="5" build_preset="bench":
+    cmake --preset {{build_preset}} > /dev/null
+    cmake --build --preset {{build_preset}} --target bench_vegetation
+    ./.cache/build/{{build_preset}}/bench/bench_vegetation --samples {{samples}}
+
 # Seeded samples, packing, clocks, assemblies, residency, events and solver costs.
 [group('bench-weather')]
 [doc("Measure seeded weather, packing, clocks, assemblies, sparse residency, events and the stateful solver without graphics.")]
@@ -3399,6 +3483,23 @@ script-input-dispatch-bench samples="5":
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target benchrunner bench_scripthost
     ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.scripthost.bench.input-dispatch --all --samples {{samples}}
+
+# What a breakpoint costs a running script: none, one in another script, one that
+# measures and one that captures.
+[group('bench-script')]
+[doc("Cost of a script loop with and without breakpoints and iteration profiling.")]
+script-breakpoint-bench samples="5":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target benchrunner bench_scripthost
+    ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.scripthost.bench.breakpoints --all --samples {{samples}}
+
+# The largest burst of device samples one runtime may have waiting, with and without callbacks.
+[group('bench-script')]
+[doc("Virtual device pump under a full burst through both VMs, with and without script callbacks.")]
+virtual-device-bench samples="5":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target benchrunner bench_scripthost
+    ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.scripthost.bench.virtual-devices --all --samples {{samples}}
 
 # Real Luau and JavaScript submission through GPU completion, result conversion and release.
 # Memory mode enables heap hooks and emits diagnostics separately from latency evidence.

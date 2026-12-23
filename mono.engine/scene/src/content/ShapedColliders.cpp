@@ -78,7 +78,7 @@ namespace engine::scene {
 				CompoundList.push_back(name);
 			// By text: the number behind a name depends on what this process
 			// interned first.
-			std::ranges::sort(CompoundList, {}, &core::Name::Text);
+			std::ranges::sort(CompoundList, {}, [](core::Name name) { return name.Text(); });
 		}
 		EditableMoved = CompoundsMoved = CompoundOwnersMoved = false;
 	}

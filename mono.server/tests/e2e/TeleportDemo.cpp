@@ -160,6 +160,13 @@ namespace {
 			return true;
 		}
 
+		// What `time()` answers in the lobby.
+		double WorldSeconds() {
+			double elapsed = 0.0;
+			Host.Enter([&](ecs::Store &store) { elapsed = store.Time().Elapsed; });
+			return elapsed;
+		}
+
 		bool HasBody(Client &client) {
 			bool found = false;
 			Host.Enter([&](ecs::Store &store) {
@@ -286,9 +293,14 @@ TEST_CASE("the teleport demo moves one player, a party and a private party", "[s
 	CHECK(dot.Answers[1].Decision == game::TeleportRequestDecision::Denied);
 	CHECK(dot.Answers[1].Message == "too soon after the last request");
 	CHECK_FALSE(dot.Handoff);
-	const double patient = core::Clock::Seconds() + 2.5;
-	REQUIRE(demo.Until([&] { return core::Clock::Seconds() > patient; }));
+	// The demo counts its pause between requests in the world's seconds, which pass
+	// slower than the clock on the wall when the machine is busy.
+	const double patient = demo.WorldSeconds() + 2.5;
+	REQUIRE(demo.Until([&] { return demo.WorldSeconds() > patient; }));
 	dot.Ask("TeleportArena");
+	REQUIRE(demo.Until([&] { return dot.Answers.size() == 3; }));
+	INFO("answered: " << dot.Answers[2].Message);
+	REQUIRE(dot.Answers[2].Decision == game::TeleportRequestDecision::Processed);
 	REQUIRE(demo.Until([&] { return dot.Handoff.has_value(); }));
 	CHECK(dot.Answers.back().Decision == game::TeleportRequestDecision::Processed);
 	CHECK(dot.Handoff->Port == arena);

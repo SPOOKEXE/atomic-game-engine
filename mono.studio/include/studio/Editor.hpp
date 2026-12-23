@@ -47,9 +47,10 @@
 #include <engine/delivery/Uploader.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/StoreFwd.hpp>
+#include <engine/effects/InterfaceParticles.hpp>
 #include <engine/effects/Particles.hpp>
 #include <engine/effects/Ribbon.hpp>
-#include <engine/game/WebSockets.hpp>
+#include <engine/game/ScriptNetwork.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/SettingsMenu.hpp>
 #include <engine/render/FrameResult.hpp>
@@ -139,6 +140,7 @@ namespace engine::net {
 }
 
 namespace engine::script {
+	class BreakpointHost;
 	class Runtime;
 }
 
@@ -195,7 +197,17 @@ namespace engine::render {
 	class ViewportFrames;
 	class AdornmentPointerRouter;
 	struct AdornmentLine;
+	struct AdornmentFace;
 	class AdornmentGeometry;
+}
+
+namespace engine::world {
+	struct WorldPoint;
+}
+
+namespace engine::vegetation {
+	struct SpeciesRecipe;
+	struct VegetationLayer;
 }
 
 namespace studio::frame_graph_detail {
@@ -583,14 +595,21 @@ namespace studio {
 		// actually bound is logged and reported by `engine_info`.
 		int ControlPort = -1;
 
+		// The loopback port programs outside the engine feed virtual devices through, or -1
+		// for closed. Zero lets the system choose.
+		int DeviceBridgePort = -1;
+
+		// Where the bridge's token is. Empty takes a private folder of this user.
+		std::string DeviceBridgeToken;
+
 		// Uses an empty universe for external data-factory lifecycle calls.
 		// Normal Studio launches leave this false and retain their normal worlds.
 		bool DataFactory = false;
 
-		// The WebSockets a game's server scripts may open while it runs or plays
-		// here. None by default. Play's clients, plugins and the command bar have
-		// none.
-		engine::game::WebSocketAccess WebSockets;
+		// What a game's server scripts may reach while it runs or plays here.
+		// Nothing by default. Play's clients, plugins and the command bar reach
+		// nothing.
+		engine::game::ScriptNetwork Network;
 
 		// How many viewport panels are open at start-up, counting the main one.
 		//
@@ -1091,11 +1110,15 @@ namespace studio {
 	  private:
 		friend struct ComponentPanelProbe;
 		friend struct PhysicsPanelProbe;
+		friend struct DeviceMonitorProbe;
+		friend struct SurfaceMaskProbe;
+		friend struct InputActionsProbe;
 		friend struct EditorState;
 		friend struct UiAuthoringProbe;
 		friend struct ToolsProbe;
 		friend struct ViewportCameraProbe;
 		friend struct MaterialPreviewProbe;
+		friend struct VegetationPanelProbe;
 		friend struct FactoryPluginProbe;
 		friend struct ViewportGuiControlsProbe;
 
@@ -1363,16 +1386,41 @@ namespace studio {
 		// @return The breakpoint, or null when there is none.
 		const engine::script::Breakpoint *BreakpointAt(engine::core::Name path, int line) const;
 
-		// Adds a breakpoint to a line, or takes the one there away.
-		//
-		// **Writes the editor's list and every live runtime's**, in that order.
-		// The editor's is the one that survives a Stop; a runtime's is a copy it
-		// was handed when the run began, so writing only those would make a
-		// breakpoint disappear the next time somebody pressed Stop.
+		// Adds a breakpoint to a line, or takes the one there away, and says so
+		// when the script cannot carry one. See `studio::ToggleBreakpoint`.
 		//
 		// @param path The script's source path.
 		// @param line The 1-based line.
 		void ToggleBreakpoint(engine::core::Name path, int line);
+
+		// The editor's breakpoints, every live run's debugger and the ended ones
+		// still kept. Every edit goes through here, so the list that survives a
+		// Stop and the copies the runs hold stay in step.
+		//
+		// @since v0.28
+		engine::script::BreakpointHost &BreakpointsHost() const;
+
+		// Keeps what a run's debugger saw, because the run is about to end.
+		void KeepHistory(WorldId world, engine::script::Runtime *runtime);
+
+		// Opens the script a chunk name belongs to at a line. Says so when no
+		// open world holds it.
+		//
+		// @param source The chunk name, without a role suffix.
+		// @since v0.28
+		void RevealSource(const std::string &source, int line);
+
+		// What a right click on a line number offers: what its breakpoint does,
+		// the ends of a span, and its history.
+		//
+		// @since v0.28
+		void DrawGutterMenu(const std::string &source, int line);
+
+		// Opens the Breakpoint History panel on one place, or on a whole script
+		// when `line` is zero.
+		//
+		// @since v0.28
+		void ShowHistoryOf(const std::string &source, int line = 0, int endLine = 0);
 		void DrawOutput();
 
 		// Whether a line is inside the output's selected span.
@@ -1508,11 +1556,41 @@ namespace studio {
 		// The localization table of the active world, as messages by locales.
 		void DrawLocalizationTables();
 
+		// The surface masks of the focused viewport's world, and what the brush
+		// that paints them does.
+		void DrawSurfaceMasks();
+
+		// The input action maps of the active world, and the actions of the world that is
+		// being played.
+		void DrawInputActions();
+
 		// The events of the selected `VisualEffect` against time.
 		void DrawEffectTimelinePanel();
+
 		// The active world's streaming cells: their table, counters, checks, the
 		// edits to declarations and a budget from a recorded path.
 		void DrawWorldStreaming();
+		// The brush that plants a `FoliageField`.
+		void DrawFoliagePanel();
+		// Shows the brush under the pointer and makes the stroke it is dragged.
+		void PaintFoliage(size_t viewport, const PanelProjection &panel);
+		// Ends the stroke that is held, as one undo step.
+		void FinishFoliageStroke();
+		// Goes on with the proxy bake the streaming panel started.
+		void StepStreamingProxies();
+		// The active world's virtual devices: status, counters and the values of one.
+		void DrawVirtualDevices();
+		// The active world's vegetation layers, the species they grow and an editor
+		// for one of them, with a picture of the plant.
+		void DrawVegetation();
+		// The edited plant's picture and what chooses the individual in it.
+		void DrawVegetationPlant(const engine::vegetation::SpeciesRecipe &recipe, float season);
+		// Maps of one layer's climate around the camera.
+		void DrawVegetationClimate(
+			const engine::vegetation::VegetationLayer &layer, const engine::world::WorldPoint &eye
+		);
+		// Renders the edited plant into the preview slot and captures it.
+		bool RenderVegetationPreviewSlot();
 		// Chooses the focused viewport's preview locale from `locales` or by name.
 		// Answers whether it changed.
 		bool DrawLocalePicker(const char *label, const std::vector<std::string> &locales);
@@ -1758,6 +1836,13 @@ namespace studio {
 		bool DrivePlayer(
 			WorldId world, bool pointer, bool active, bool selected, DeviceEmulation *device = nullptr
 		);
+
+		// Runs one frame of the input that scripts of the played world asked for. It
+		// goes to the focused panel's world and to nothing of Studio's own.
+		void DriveScriptInput();
+
+		// Whether a script holds the pointer of the world this panel plays.
+		bool ScriptOwnsPointer(size_t index);
 
 		// The device emulation and GUI preview settings of one viewport panel.
 		//
@@ -2227,6 +2312,9 @@ namespace studio {
 
 		// The logical size of the display a panel's device has.
 		engine::core::Vector2 DeviceCanvas(size_t index);
+
+		// Says over a panel that a script controls its input, and how to stop it.
+		void DrawScriptInputNotice(size_t index);
 
 		// Whether a panel emulates a device that has a touch screen, and one that
 		// has no mouse beside it.
@@ -3584,8 +3672,20 @@ namespace studio {
 		// Call stack watch panel - shows the stack for the selected capture.
 		void DrawCallStack();
 
-		// Breakpoints watch panel - shows all breakpoints across all worlds.
+		// Breakpoints panel - the editor's list and nothing else.
 		void DrawBreakpointsWatch();
+
+		// The editor's breakpoints, one per row, with their switches.
+		void DrawBreakpointList();
+
+		// One capture's stack and values.
+		void DrawCapture(const engine::script::DebugHit &hit);
+
+		// Every iteration of a breakpoint: its values over time, what each one
+		// cost, and where that cost went. See `BreakpointHistory.cpp`.
+		//
+		// @since v0.28
+		void DrawBreakpointHistory();
 
 		// One frame's locals or upvalues, as a two-column table.
 		//
@@ -4586,6 +4686,9 @@ namespace studio {
 		// through `Lighting.RenderingProfile` at any time.
 		std::unordered_map<uint32_t, engine::core::Name> PipelineRequested;
 
+		// The seam between the editor's breakpoints and whoever edits them.
+		struct BreakpointRuns;
+
 		// One world's run, for as long as it is running.
 		//
 		// **A universe is a collection of scenes, so running is per scene.**
@@ -5302,6 +5405,9 @@ namespace studio {
 		// signature, find nothing to compare it against and rebuild every time.
 		std::vector<engine::gui::Compiled> GuiLists;
 
+		// The particles in each of those lists, as last drawn.
+		std::vector<engine::effects::InterfaceParticleFrame> GuiParticles;
+
 		// The retained scene, game UI, host UI, and geometry signatures for each
 		// viewport. A turn in the round robin can update one image without
 		// invalidating the other layers or the other panels.
@@ -5476,6 +5582,12 @@ namespace studio {
 
 			// Drag an axis to grow along it.
 			Scale,
+
+			// Paint with what the Foliage panel is set to. It selects nothing.
+			Brush,
+
+			// Drag over a surface to paint the mask the Surface Masks panel holds.
+			PaintMask,
 		};
 
 		// Which manipulator is offered right now.
@@ -5791,6 +5903,25 @@ namespace studio {
 		// @return Whether a drag is in progress.
 		// @since v0.13
 		bool DragOnSurface(size_t viewport, const PanelProjection &panel);
+
+		// Runs the surface mask brush in one viewport: aims it, and paints while
+		// the button is held.
+		void BrushViewport(size_t viewport, const PanelProjection &panel);
+
+		// Ends the stroke under way, if there is one: as one undo step, or put back
+		// as it was.
+		void EndMaskStroke(bool keep);
+
+		// Adds the brush ring and the painted cells to what a viewport's
+		// `adornments` pass draws. Costs a comparison when the brush and its panel
+		// are put away. Call inside `Universe::Enter`.
+		void ShowMaskPaint(
+			size_t viewport,
+			engine::ecs::Store &store,
+			const engine::core::Vector3 &eye,
+			std::vector<engine::render::AdornmentLine> &lines,
+			std::span<const engine::render::AdornmentFace> &faces
+		);
 
 		// The nearest drawable thing along a ray, tested against each part's
 		// oriented box rather than the axis-aligned box around it.
@@ -6752,10 +6883,15 @@ namespace studio {
 		bool ShowDatasets = false;
 		bool ShowDataStores = false;
 		bool ShowLocalization = false;
+		bool ShowInputActions = false;
 		bool ShowEffectTimeline = false;
 		bool ShowWorldStreaming = false;
+		bool ShowFoliage = false;
+		bool ShowVirtualDevices = false;
 		bool ShowStreamingCells = false;
+		bool ShowVegetation = false;
 		bool ShowPhysicsSettings = false;
+		bool ShowSurfaceMasks = false;
 		bool ShowCdn = false;
 		bool ShowOutput = true;
 		int FocusOutput = 0;
@@ -7586,10 +7722,21 @@ namespace studio {
 		//@{
 		std::string BreakSource;
 		int BreakLine = 1;
+		int BreakEndLine = 0;
 		//@}
 
-		// Whether a new breakpoint ends the script or lets it carry on.
+		// What a new breakpoint does, and which of its hits it acts on.
+		//@{
+		bool BreakCaptures = true;
+		bool BreakProfiles = false;
 		bool BreakStops = false;
+		// The line a span was started on from the gutter, and its script.
+		std::string SpanSource;
+		int SpanLine = 0;
+		int BreakSkip = 0;
+		int BreakEvery = 1;
+		int BreakLimit = 0;
+		//@}
 
 		// The breakpoints, held here rather than on a runtime.
 		//
@@ -7657,6 +7804,8 @@ namespace studio {
 		// @since v0.20
 		bool ShowCallStack = false;
 		bool ShowBreakpointsWatch = false;
+		// @since v0.28
+		bool ShowBreakpointHistory = false;
 		//@}
 
 		// Frame times, sampled every frame so the panel has history the moment
@@ -8126,7 +8275,7 @@ namespace studio {
 	// grows by adding a row rather than by editing `Editor::NewGame`. See the
 	// definition in `Editor.cpp` for what a row means and why the keys are
 	// fixed.
-	const std::array<Editor::DefaultWorldEntry, 22> &DefaultWorldCatalogue();
+	const std::array<Editor::DefaultWorldEntry, 24> &DefaultWorldCatalogue();
 
 	// Lays the default place's floor: an anchored 512 by 1 by 512 `Part` named
 	// `Baseplate` in Workspace, its top face at y = 0. Installs the services

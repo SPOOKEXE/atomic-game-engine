@@ -107,6 +107,17 @@ namespace engine::scene {
 		ecs::Entity Root;
 	};
 
+	// On a part every host makes for itself from a replicated recipe: a chunk of
+	// generated ground, a plant's trunk. Such a part is local to its host, and
+	// local parts are left out of an authority's physics because nobody else has
+	// them. These the others do have, so physics takes them in.
+	//
+	// The class that makes such parts lists it. Whatever makes them must place
+	// the same shapes from the same recipe on every host, on the same tick.
+	//
+	// @since v0.28
+	struct HostDerived {};
+
 	// The name of the tag a ViewportFrame carries while `PhysicsEnabled` is
 	// true. Registered by `gui`; read here by name.
 	inline constexpr const char *VIEWPORT_PHYSICS_COMPONENT = "gui.ViewportPhysicsEnabled";

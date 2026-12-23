@@ -348,6 +348,10 @@ namespace engine::effects {
 		// Whether particles are recomputed from the parent's frame each step.
 		bool Locked = false;
 
+		// Whether they live on a canvas, where nothing moves along Z. Only an
+		// `InterfaceParticles` pool has such a block, and no device steps one.
+		bool Flat = false;
+
 		// Whether the particles are meshes, whose cell bits are a direction, and
 		// whether they follow their velocity. See `ParticleInstance::RotationAndCell`.
 		//@{
@@ -454,6 +458,16 @@ namespace engine::effects {
 		ParticleShape Shape = ParticleShape::Box;
 		ParticleShapeStyle ShapeStyle = ParticleShapeStyle::Volume;
 		ParticleShapeDirection ShapeDirection = ParticleShapeDirection::Outward;
+		//@}
+
+		// What a flat emitter has instead of the three above, and the radius of its
+		// parent's corners. Its `Half`, `Emission` and `SpreadX` are on the canvas: X is
+		// right and Z is up.
+		//@{
+		InterfaceEmitterShape FlatShape = InterfaceEmitterShape::Point;
+		InterfaceEmitterAim FlatAim = InterfaceEmitterAim::Angle;
+		bool Flat = false;
+		float Corner = 0.0f;
 		//@}
 	};
 
@@ -806,13 +820,11 @@ namespace engine::effects {
 
 		// How far the pool has been handed out, in slots.
 		//
-		// **A bump allocator with a free list and not a general one**, because
-		// blocks are all that is allocated and they are never resized. Freeing a
-		// block pushes its range here; allocating takes an exact-fit range if
-		// there is one and bumps otherwise.
+		// Falls again when the last of them comes back, so an empty pool is as new.
 		uint32_t Used = 0;
 
-		// Ranges freed by dead emitters, as `(first, capacity)` pairs.
+		// Ranges below `Used` that no block has, as `(first, count)` pairs in order.
+		// No two touch: a range given back joins its neighbours.
 		std::vector<std::pair<uint32_t, uint32_t>> Free;
 	};
 

@@ -99,11 +99,15 @@ TEST_CASE("every way of looking at a world has a frame that runs", "[graph][pipe
 			));
 			CHECK(Built(changed, &effects).Count() == graph.Count() + 1);
 		}
-		// An effect can be hidden with its layer in each.
-		PipelineDocument plain = *frame;
-		std::string error;
-		REQUIRE(HideLayer(plain, Name("background"), true, error));
-		Built(plain);
+		// Each layer that draws over the world can be left out of each.
+		for (const char *layer : {"background", "world-transparent", "post", "world-overlay"}) {
+			INFO(layer);
+			PipelineDocument plain = *frame;
+			std::string error;
+			REQUIRE(HideLayer(plain, Name(layer), true, error));
+			const RenderGraph without = Built(plain);
+			CHECK(without.Compile(compiled, offender) == GraphStatus::Ok);
+		}
 	}
 }
 

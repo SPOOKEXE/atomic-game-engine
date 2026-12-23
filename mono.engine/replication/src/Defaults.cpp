@@ -68,6 +68,7 @@ namespace engine::replication {
 			"effects.Decal",
 			"effects.EffectEvent",
 			"effects.EffectPlayback",
+			"effects.InterfaceEmitter",
 			"effects.ParticleEmitter",
 			"effects.ParticleMesh",
 			"effects.ProjectedDecal",
@@ -77,6 +78,17 @@ namespace engine::replication {
 		};
 		bool PartOfAnEffect(std::string_view component) {
 			for (const std::string_view named : EFFECT_COMPONENTS)
+				if (component == named) return true;
+			return false;
+		}
+
+		// The authored half of vegetation. The plants, and the log of what happened
+		// to them, are each machine's own.
+		constexpr std::string_view VEGETATION_COMPONENTS[] = {
+			"vegetation.VegetationLayer", "vegetation.VegetationClearings", "vegetation.VegetationSpecies"
+		};
+		bool PartOfVegetation(std::string_view component) {
+			for (const std::string_view named : VEGETATION_COMPONENTS)
 				if (component == named) return true;
 			return false;
 		}
@@ -280,9 +292,10 @@ namespace engine::replication {
 			   component == "scene.EditableImage" || component == "scene.TextContent" ||
 			   component == "scene.ShaderSource" || component == "scene.ImageGraph" ||
 			   component == "scene.LocalizationSource" || component == "scene.GpuParticleField" ||
-			   component == "scene.GpuBodyField" || component == "scene.FoliageField" ||
-			   component == "scene.WeatherAcceptedDefinition" || component == "weather.Events" ||
-			   component == "weather.StatefulCheckpoint";
+			   component == "scene.SurfaceMasks" || component == "scene.GpuBodyField" ||
+			   component == "scene.FoliageField" || component == "scene.WeatherAcceptedDefinition" ||
+			   component == "weather.Events" || component == "weather.StatefulCheckpoint" ||
+			   PartOfVegetation(component);
 	}
 
 	bool LocalToTheClient(std::string_view component) {
@@ -301,6 +314,8 @@ namespace engine::replication {
 			component == "scene.LocalSoundGroup" || component == "scene.SoundLengths" ||
 			component == "scene.SoundEvents")
 			return true;
+		// What this machine shows in place of a cell it has not loaded.
+		if (component == "scene.LocalReveal") return true;
 		// How far this machine has got with loading a streaming cell.
 		if (component == "scene.CellResidency") return true;
 		// And what its own scripts asked of that and have been told.
@@ -321,6 +336,8 @@ namespace engine::replication {
 		if (component == "scene.FoliageBuilt") return true;
 		// Each machine keeps its own lists of its own colliders.
 		if (component == "scene.ShapedColliders") return true;
+		// What a machine derives for itself, every other machine derives too.
+		if (component == "scene.HostDerived" || component == "vegetation.VegetationRow") return true;
 		// **The client makes its own main camera, and the component that says
 		// *which* camera that is, is the one to keep local.** `ActiveCamera`
 		// names the live one and `client::AimReplicaViewer` mints a predicted
@@ -347,7 +364,16 @@ namespace engine::replication {
 		// would tell every client what some other machine is pressing.
 		if (component == "scene.InputState" || component == "scene.ControllerState" ||
 			component == "scene.TouchState" || component == "scene.LocalPlayer" ||
-			component == "scene.DeviceProfile" || component == "scene.HeadsetState") {
+			component == "scene.DeviceProfile" || component == "scene.HeadsetState" ||
+			component == "inputactions.WorldActions") {
+			return true;
+		}
+
+		// What this machine's scripts hold down, and the devices its own scripts
+		// and bridge feed or replay. The owners are runtimes of this process, and
+		// a server's copy would press keys on every client.
+		if (component == "scene.AutomationState" || component == "scene.VirtualDeviceRegistry" ||
+			component == "scene.VirtualDevicePlayback") {
 			return true;
 		}
 
@@ -614,15 +640,17 @@ namespace engine::replication {
 				// client predicts a contact with. `scene.TagTable` names the bits
 				// of every replicated `Tags` mask. `world.WorldOrigin` is what every
 				// `Transform` is relative to. `scene.FallHeight` is where a client
-				// removes the bodies it made itself.
+				// removes the bodies it made itself. `scene.SurfaceMaskTable` is the
+				// colour each painted mask is shown in.
 				const bool resource = name == "ecs.AttributeTable" || name == "scene.SurfaceBounces" ||
 									  name == "scene.SurfaceLimit" || name == "world.ServerClock" ||
 									  name == "scene.Gravity" || name == "scene.CharacterFidelitySettings" ||
 									  name == "scene.CollisionGroups" || name == "scene.SurfaceTable" ||
 									  name == "scene.TagTable" || name == "world.WorldOrigin" ||
-									  name == "scene.FallHeight";
+									  name == "scene.FallHeight" || name == "scene.SurfaceMaskTable";
 				const bool shared = resource || UnderASharedPrefix(name) || PartOfAnInstance(name) ||
-									PartOfAScript(name) || PartOfWeather(name) || PartOfAnEffect(name);
+									PartOfAScript(name) || PartOfWeather(name) || PartOfAnEffect(name) ||
+									PartOfVegetation(name);
 				if (!shared || LocalToTheClient(name)) {
 					continue;
 				}

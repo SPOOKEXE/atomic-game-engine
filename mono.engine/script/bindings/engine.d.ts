@@ -1021,7 +1021,10 @@ declare namespace Enum {
 	interface OutlineMode extends EnumItem { readonly __enum: "OutlineMode"; }
 	interface PaddingMode extends EnumItem { readonly __enum: "PaddingMode"; }
 	interface PartType extends EnumItem { readonly __enum: "PartType"; }
+	interface ParticleBlendMode extends EnumItem { readonly __enum: "ParticleBlendMode"; }
 	interface ParticleChannel extends EnumItem { readonly __enum: "ParticleChannel"; }
+	interface ParticleEmitter2DMode extends EnumItem { readonly __enum: "ParticleEmitter2DMode"; }
+	interface ParticleEmitter2DShape extends EnumItem { readonly __enum: "ParticleEmitter2DShape"; }
 	interface ParticleEmitterShape extends EnumItem { readonly __enum: "ParticleEmitterShape"; }
 	interface ParticleEmitterShapeInOut extends EnumItem { readonly __enum: "ParticleEmitterShapeInOut"; }
 	interface ParticleEmitterShapeStyle extends EnumItem { readonly __enum: "ParticleEmitterShapeStyle"; }
@@ -1078,6 +1081,9 @@ declare namespace Enum {
 	interface VerticalAlignment extends EnumItem { readonly __enum: "VerticalAlignment"; }
 	interface VerticalScrollBarPosition extends EnumItem { readonly __enum: "VerticalScrollBarPosition"; }
 	interface ViewportUpdateMode extends EnumItem { readonly __enum: "ViewportUpdateMode"; }
+	interface VirtualDeviceDefinitions extends EnumItem { readonly __enum: "VirtualDeviceDefinitions"; }
+	interface VirtualDeviceStatus extends EnumItem { readonly __enum: "VirtualDeviceStatus"; }
+	interface VirtualDeviceValueType extends EnumItem { readonly __enum: "VirtualDeviceValueType"; }
 	interface VolumeChannel extends EnumItem { readonly __enum: "VolumeChannel"; }
 	interface VolumeShape extends EnumItem { readonly __enum: "VolumeShape"; }
 	interface WeatherBoundary extends EnumItem { readonly __enum: "WeatherBoundary"; }
@@ -1650,12 +1656,30 @@ declare namespace Enum {
 		readonly Wedge: PartType;
 		readonly CornerWedge: PartType;
 	};
+	const ParticleBlendMode: {
+		readonly Normal: ParticleBlendMode;
+		readonly Additive: ParticleBlendMode;
+		readonly Multiply: ParticleBlendMode;
+	};
 	const ParticleChannel: {
 		readonly Rain: ParticleChannel;
 		readonly Snow: ParticleChannel;
 		readonly Hail: ParticleChannel;
 		readonly All: ParticleChannel;
 		readonly Debris: ParticleChannel;
+	};
+	const ParticleEmitter2DMode: {
+		readonly Angle: ParticleEmitter2DMode;
+		readonly Outward: ParticleEmitter2DMode;
+		readonly Inward: ParticleEmitter2DMode;
+	};
+	const ParticleEmitter2DShape: {
+		readonly Point: ParticleEmitter2DShape;
+		readonly Line: ParticleEmitter2DShape;
+		readonly Rectangle: ParticleEmitter2DShape;
+		readonly Circle: ParticleEmitter2DShape;
+		readonly Ring: ParticleEmitter2DShape;
+		readonly Border: ParticleEmitter2DShape;
 	};
 	const ParticleEmitterShape: {
 		readonly Box: ParticleEmitterShape;
@@ -1988,6 +2012,24 @@ declare namespace Enum {
 		readonly EveryFrame: ViewportUpdateMode;
 		readonly FixedRate: ViewportUpdateMode;
 		readonly Manual: ViewportUpdateMode;
+	};
+	const VirtualDeviceDefinitions: {
+		readonly Singleton: VirtualDeviceDefinitions;
+		readonly Multiple: VirtualDeviceDefinitions;
+	};
+	const VirtualDeviceStatus: {
+		readonly Created: VirtualDeviceStatus;
+		readonly Connected: VirtualDeviceStatus;
+		readonly Stale: VirtualDeviceStatus;
+		readonly Disconnected: VirtualDeviceStatus;
+		readonly Destroyed: VirtualDeviceStatus;
+	};
+	const VirtualDeviceValueType: {
+		readonly Boolean: VirtualDeviceValueType;
+		readonly Scalar: VirtualDeviceValueType;
+		readonly Vector2: VirtualDeviceValueType;
+		readonly Vector3: VirtualDeviceValueType;
+		readonly Pose: VirtualDeviceValueType;
 	};
 	const VolumeChannel: {
 		readonly Fog: VolumeChannel;
@@ -2968,6 +3010,7 @@ declare interface BasePart extends PVInstance {
 	Lod1Distance: number;
 	Lod2Distance: number;
 	Lod3Distance: number;
+	MaskCellSize: number;
 	readonly Mass: number;
 	Material: Enum.Material;
 	MaterialInstance: Material | null;
@@ -2977,6 +3020,7 @@ declare interface BasePart extends PVInstance {
 	ResampleMode: Enum.ResamplerMode;
 	Size: Vector3;
 	SurfaceColor: Color3;
+	readonly SurfaceMaskNames: string;
 	SurfaceName: string;
 	Transparency: number;
 	Visible: boolean;
@@ -3353,6 +3397,12 @@ declare interface CloudCompute extends Instance {
 	Height: number;
 	Seed: number;
 	Shader: Enum.CloudComputeShader;
+	ShadowCascades: number;
+	ShadowDistanceMetres: number;
+	ShadowResolution: number;
+	ShadowStrength: number;
+	ShadowUpdateSeconds: number;
+	ShadowsEnabled: boolean;
 	Source: Instance;
 	Steps: number;
 	Thickness: number;
@@ -3607,12 +3657,6 @@ declare interface WeatherCompute extends CloudCompute {
 	PressureVariationHectopascals: number;
 	RainEvaporation: number;
 	RainFallSpeedMetresPerSecond: number;
-	ShadowCascades: number;
-	ShadowDistanceMetres: number;
-	ShadowResolution: number;
-	ShadowStrength: number;
-	ShadowUpdateSeconds: number;
-	ShadowsEnabled: boolean;
 	ShearMetresPerSecond: number;
 	SoundingLevels: number;
 	StormIntensity: number;
@@ -4524,6 +4568,7 @@ declare interface VisualEffect extends Attachment {
 	TimeScale: number;
 	Play(): void;
 	Stop(clear?: boolean): void;
+	Stop(fadeTime?: number): void;
 }
 
 declare interface EffectEvent extends Instance {
@@ -5247,6 +5292,97 @@ declare interface UIVirtualCollection extends Instance {
 	SetVirtualPage(first: number, extentBefore: number, records: { Key: string; Extent?: number; Fields: Record<string, unknown> }[], revision: number): void;
 }
 
+declare interface ParticleEmitter2D extends UIComponent {
+	Acceleration: Vector2;
+	AlignToVelocity: boolean;
+	BlendMode: Enum.ParticleBlendMode;
+	Color: ColorSequence;
+	Drag: number;
+	EmissionAngle: number;
+	EmissionMode: Enum.ParticleEmitter2DMode;
+	EmitterSize: UDim2;
+	Enabled: boolean;
+	FlipbookFramerate: NumberRange;
+	FlipbookFrames: number;
+	FlipbookLayout: Enum.ParticleFlipbookLayout;
+	FlipbookMode: Enum.ParticleFlipbookMode;
+	FlipbookStartRandom: boolean;
+	Lifetime: NumberRange;
+	LockedToParent: boolean;
+	MaxParticles: number;
+	MaxSpeed: number;
+	NoiseFrequency: number;
+	NoiseScrollSpeed: number;
+	NoiseStrength: number;
+	Position: UDim2;
+	RadialAcceleration: number;
+	Rate: number;
+	RateOverDistance: number;
+	RotSpeed: NumberRange;
+	Rotation: NumberRange;
+	Shape: Enum.ParticleEmitter2DShape;
+	Size: NumberSequence;
+	SoftParticles: boolean;
+	Speed: NumberRange;
+	Spread: number;
+	Squash: NumberSequence;
+	TangentialAcceleration: number;
+	Texture: string;
+	TimeScale: number;
+	Transparency: NumberSequence;
+	VelocityInheritance: number;
+	ZIndex: number;
+}
+
+declare interface InputActionMap extends ValueBase {
+	Value: string;
+}
+
+declare interface VegetationLayer extends Instance {
+	Biome: string;
+	Clearings: string;
+	ClimateScale: number;
+	ColdColor: Color3;
+	Collide: boolean;
+	Density: number;
+	DetailScale: number;
+	DryColor: Color3;
+	Enabled: boolean;
+	Fertility: number;
+	FertilityVariation: number;
+	GroundDistance: number;
+	LapseRate: number;
+	LushColor: Color3;
+	Mask: string;
+	Moisture: number;
+	MoistureVariation: number;
+	MossColor: Color3;
+	Season: number;
+	Seed: number;
+	Species: string;
+	Temperature: number;
+	TemperatureVariation: number;
+	ViewDistance: number;
+	WaterLevel: number;
+	Wind: number;
+}
+
+declare interface VegetationSpecies extends Instance {
+	Recipe: string;
+}
+
+declare interface VegetationMesh extends Instance {
+}
+
+declare interface VegetationKind extends FoliageSpecies {
+}
+
+declare interface VegetationField extends FoliageField {
+}
+
+declare interface VegetationTrunk extends Part {
+}
+
 declare interface Service extends Instance {
 	readonly Fixture: boolean;
 	Scope: Enum.ServiceScope;
@@ -5396,6 +5532,7 @@ declare interface WorldStreamingService extends Service {
 	AudioRange: number;
 	CellSize: Vector3;
 	Enabled: boolean;
+	FarPlaceholderRange: number;
 	GraceSeconds: number;
 	LeaveRange: number;
 	LookaheadSeconds: number;
@@ -5403,6 +5540,7 @@ declare interface WorldStreamingService extends Service {
 	MemoryBudget: number;
 	NearRange: number;
 	OriginDistance: number;
+	PlaceholderFade: number;
 	Simulation: Enum.StreamingCellSimulation;
 	SimulationRange: number;
 	StagingBudget: number;
@@ -5503,7 +5641,9 @@ declare interface Terrain extends Instance {
 	ChunkResolution: number;
 	Enabled: boolean;
 	Generator: string;
+	MaskCellSize: number;
 	Seed: number;
+	readonly SurfaceMaskNames: string;
 	VerticalExtent: number;
 	ViewDistance: number;
 }
@@ -5515,6 +5655,7 @@ declare interface StreamingCell extends Instance {
 	Bundle: string;
 	BundleRoot: string;
 	Coordinate: Vector3;
+	FarPlaceholder: Instance;
 	Placeholder: Instance;
 	Policy: Enum.StreamingCellPolicy;
 	PriorityBias: number;
@@ -5986,6 +6127,22 @@ interface NpcCoverPoint { id: string; position: Vector3; distance: number; shiel
 interface AffordancePoint { id: string; position: Vector3; distance: number; }
 type AffordanceInteractionResult = "interacted" | "unknown_affordance" | "no_character" | "out_of_range";
 
+// What `VegetationService` takes and answers. `docs/engine/VEGETATION.md` lists
+// a recipe's fields.
+type VegetationRecipe = Record<string, unknown>;
+interface VegetationPlantOptions { Seed?: number; Age?: number; Season?: number; CFrame?: CFrame;
+	Collide?: boolean; }
+interface VegetationMeshOptions { Seed?: number; Age?: number; Season?: number; Level?: number; }
+interface VegetationQueryOptions { Ground?: boolean; Species?: string; MaxPlants?: number; }
+interface VegetationPlant { Layer: Instance; Species: string; Position: Vector3; Up: Vector3; Height: number;
+	Distance: number; }
+interface VegetationClimate { Temperature: number; Moisture: number; Fertility: number; Slope: number;
+	WaterDistance: number; }
+interface VegetationArea { Layer: Instance; Position: Vector3; Radius: number; }
+interface VegetationStats { Chunks: number; Waiting: number; Trees: number; GroundPlants: number;
+	Trunks: number; Undrawn: number; Individuals: number; Triangles: number; MeshBytes: number;
+	PlantBytes: number; PlaceMilliseconds: number; GrowMilliseconds: number; }
+
 // Node graphs a script builds, runs and draws. See NodeGraphService.hpp.
 type NodeGraphHandle = number;
 interface NodeGraphNodeReport { Status: string; Note: string; Milliseconds: number; Bytes: number; }
@@ -6243,6 +6400,43 @@ declare interface AffordanceService {
 	GetClimbing(character: Instance): string | null;
 }
 
+// Plants grown from recipes. See the Luau half for what each method promises.
+declare interface VegetationService {
+	GetSpecies(): string[];
+	GetBiomes(): Record<string, string[]>;
+	GetRecipe(species: string): VegetationRecipe;
+	SetRecipe(species: string, recipe: VegetationRecipe): Instance;
+
+	CreatePlant(species: string, options?: VegetationPlantOptions): Model;
+	CreatePlantMesh(species: string, options?: VegetationMeshOptions): EditableMesh;
+
+	GetPlantsNear(
+		position: Vector3, radius: number, layer?: Instance | null, options?: VegetationQueryOptions
+	): VegetationPlant[];
+	Harvest(
+		position: Vector3, radius: number, layer?: Instance | null, options?: VegetationQueryOptions
+	): VegetationPlant[];
+	Clear(position: Vector3, radius: number, layer?: Instance | null): boolean;
+	Restore(layer?: Instance | null): number;
+
+	SampleClimate(layer: Instance, position: Vector3, normal?: Vector3): VegetationClimate;
+	GetGroundColor(layer: Instance, position: Vector3, normal?: Vector3): Color3;
+	Refresh(layer?: Instance | null): void;
+	GetStats(layer: Instance): VegetationStats;
+
+	readonly PlantsCleared: VegetationAreaSignal;
+	readonly PlantsRestored: VegetationAreaSignal;
+	readonly LayerGrown: VegetationLayerSignal;
+}
+declare interface VegetationAreaSignal {
+	Connect(handler: (area: VegetationArea) => void): RBXScriptConnection;
+	Once(handler: (area: VegetationArea) => void): RBXScriptConnection;
+}
+declare interface VegetationLayerSignal {
+	Connect(handler: (grown: { Layer: Instance }) => void): RBXScriptConnection;
+	Once(handler: (grown: { Layer: Instance }) => void): RBXScriptConnection;
+}
+
 // One row of a LocalizationTable. Key or Source names it; Values holds a
 // text for each locale.
 interface LocalizationEntry {
@@ -6409,15 +6603,91 @@ declare interface CollectionService {
 	readonly TagRemoved: TagSignal;
 }
 
+// How a brush of `MaskService` presses. `Hardness` is the share of the radius at
+// full strength, 0.5 unless given. `Normal` is the way the painted side faces;
+// without it each position takes the nearest side.
+declare interface MaskBrushOptions {
+	Hardness?: number;
+	Normal?: Vector3;
+	AllSides?: boolean;
+	Erase?: boolean;
+}
+
+// Which points `MaskService.Scatter` generates. `Spacing` is the least distance
+// between two, 1 metre unless given. Slopes are degrees from level. Boxes from
+// `Min` to `Max` side by side give together what one around them gives.
+declare interface MaskScatterOptions {
+	Spacing?: number;
+	Seed?: number;
+	MinSlope?: number;
+	MaxSlope?: number;
+	MaxPoints?: number;
+	Min?: Vector3;
+	Max?: Vector3;
+	Frame?: CFrame;
+}
+
+// One generated point. The same place has the same `Key` in every call.
+declare interface MaskPoint {
+	Position: Vector3;
+	Normal: Vector3;
+	Weight: number;
+	Key: string;
+	Instance: Instance;
+}
+
+// Named areas painted on parts and on the terrain, and points generated on them.
+//
+// Only a server paints. An `instance` of null paints every part in Workspace the
+// brush reaches.
+declare interface MaskService {
+	// Each answers how many instances changed.
+	Paint(instance: Instance | null, position: Vector3, radius: number, strength: number, mask: string, options?: MaskBrushOptions): number;
+	Erase(instance: Instance | null, position: Vector3, radius: number, strength: number, mask: string, options?: MaskBrushOptions): number;
+	// One edit however many positions, up to 65536.
+	PaintStroke(instance: Instance | null, positions: Vector3[], radius: number, strength: number, mask: string, options?: MaskBrushOptions): number;
+
+	// Gives a whole part one weight, or only the side facing `normal`.
+	Fill(instance: Instance, mask: string, weight?: number, normal?: Vector3): boolean;
+	// Takes one mask off a part, or every mask when none is named.
+	Clear(instance: Instance, mask?: string): boolean;
+
+	// The weight at a place on a surface, 0 to 1.
+	Sample(instance: Instance, mask: string, position: Vector3, normal?: Vector3): number;
+	// One 32-bit float for each position.
+	SamplePoints(instance: Instance, mask: string, positions: Vector3[], normal?: Vector3): ArrayBuffer;
+
+	// The masks painted on an instance, or every mask this world names, sorted.
+	GetMasks(instance?: Instance): string[];
+	GetPainted(mask: string): Instance[];
+	// Square metres, a half-painted one counting half.
+	GetArea(instance: Instance, mask: string): number;
+
+	// Evenly spread points on everything painted with a mask, or on one instance.
+	Scatter(mask: string, options?: MaskScatterOptions, instance?: Instance): MaskPoint[];
+	// The same points as seven 32-bit floats each: position, normal and weight.
+	ScatterBuffer(mask: string, options?: MaskScatterOptions, instance?: Instance): { Count: number; Points: ArrayBuffer };
+
+	// The colour Studio shows a mask in.
+	SetMaskColor(mask: string, color: Color3): boolean;
+	GetMaskColor(mask: string): Color3;
+
+	// Fires with each instance whose paint of this mask changed, and with null
+	// for one that was destroyed or left Workspace.
+	GetMaskChangedSignal(mask: string): MaskChangedSignal;
+}
+
+declare interface MaskChangedSignal {
+	Connect(handler: (instance: Instance | null) => void): RBXScriptConnection;
+	Once(handler: (instance: Instance | null) => void): RBXScriptConnection;
+}
+
 // `CollectionService.TagAdded` and `TagRemoved`, called with the tag's name.
 declare interface TagSignal {
 	Connect(handler: (tag: string) => void): RBXScriptConnection;
 	Once(handler: (tag: string) => void): RBXScriptConnection;
 }
 
-// JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or
-// `PostAsync`**, which are absent on purpose rather than missing. See the Luau
-// half, which carries the whole argument.
 // Binary glTF 2.0 (`.glb`) to and from a scene object, in the shape the Luau
 // declaration gives. `script/GltfCodec.hpp` has every rule. Malformed input
 // throws.
@@ -6430,6 +6700,36 @@ declare const Gltf: {
 	ReadAccessor(glb: ArrayBuffer | ArrayBufferView, accessor: number): number[];
 };
 
+declare interface HttpRequestOptions {
+	// `http://` or `https://`, whose certificate is always checked.
+	Url: string;
+	// `GET` by default. Also `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
+	Method?: string;
+	Headers?: Record<string, string>;
+	// `GET` and `HEAD` take none.
+	Body?: string | ArrayBuffer | ArrayBufferView;
+	// Whether the response's body is an `ArrayBuffer` and not a string.
+	Binary?: boolean;
+	// Seconds. The host's limit, 60 by default, is the most it can be.
+	Timeout?: number;
+}
+
+declare interface HttpResponse<Body> {
+	// Whether the status is from 200 to 299.
+	readonly Success: boolean;
+	readonly StatusCode: number;
+	readonly StatusMessage: string;
+	// Names in lower case. Repeated ones are joined with a comma, and `set-cookie`
+	// with a line break.
+	readonly Headers: Record<string, string>;
+	readonly Body: Body;
+}
+
+// JSON, a GUID, a URL escape, and requests to other servers.
+// `docs/engine/SCRIPT_HTTP.md` has the requests.
+//
+// **Requests are for server scripts only, and refused unless the person running it
+// allows it** with `--http-request HOST:PORT`.
 declare interface HttpService {
 	// The same rules `MessagingService` encodes by, because it is the same table
 	// walk. Keys are written in sorted order. Throws for a cycle, for nesting
@@ -6454,12 +6754,24 @@ declare interface HttpService {
 	// RFC 3986: the unreserved set through unchanged, every other byte as `%XX`.
 	// A space is `%20` and never `+`.
 	UrlEncode(text: string): string;
+
+	// Sends one request. Rejects when the host does not allow it, the options are
+	// wrong, or no response came. A status such as 404 is a response, with
+	// `Success` false. A redirect is one too, and not followed.
+	RequestAsync(options: HttpRequestOptions & { Binary: true }): Promise<HttpResponse<ArrayBuffer>>;
+	RequestAsync(options: HttpRequestOptions): Promise<HttpResponse<string>>;
+
+	// The body of a GET, or of a POST. Rejects for a status outside 200 to 299.
+	// `contentType` is `application/json` when it is left out.
+	GetAsync(url: string): Promise<string>;
+	PostAsync(url: string, data: string | ArrayBuffer | ArrayBufferView, contentType?: string): Promise<string>;
 }
 
 // WebSockets to and from outside the engine. `docs/engine/SCRIPT_WEBSOCKETS.md`.
 //
 // **Server scripts only, and refused unless the person running it allows it** with
-// `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `ws://` only.
+// `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `wss://` always
+// checks the certificate.
 declare interface WebSocketService {
 	// Starts a connection. Throws when the host does not allow it, or the URL is
 	// not one. How it went is `Opened` or `Error` and `Closed`. `ConnectTimeout`
@@ -6680,6 +6992,332 @@ declare interface Debris {
 	AddItem(instance: Instance, lifetime?: number): void;
 }
 
+// --- virtual devices -------------------------------------------------------
+
+// A pose whose position and orientation are tracked apart. A CFrame alone
+// stands for a pose with both valid.
+interface VirtualDevicePose { CFrame: CFrame; PositionValid?: boolean; OrientationValid?: boolean; }
+
+// What one field of a virtual device may hold.
+type VirtualDeviceFieldValue = boolean | number | Vector2 | Vector3 | CFrame | VirtualDevicePose;
+
+// One field of a schema. A scalar outside Min and Max is refused. A field with no
+// value in a sample refuses that sample.
+interface VirtualDeviceFieldSchema {
+	Type: Enum.VirtualDeviceValueType;
+	Default?: VirtualDeviceFieldValue;
+	Optional?: boolean;
+	Min?: number;
+	Max?: number;
+	Units?: string;
+	Space?: string;
+}
+
+// A field as `definition.Fields` lists it, in schema order.
+interface VirtualDeviceFieldInfo {
+	readonly Name: string;
+	readonly Type: Enum.VirtualDeviceValueType;
+	readonly Default: VirtualDeviceFieldValue;
+	readonly Optional: boolean;
+	readonly Min?: number;
+	readonly Max?: number;
+	readonly Units?: string;
+	readonly Space?: string;
+}
+
+// How one field is corrected after preprocessing. From, Press, Release and
+// DebounceTicks turn a scalar into a boolean that does not flicker.
+interface VirtualDeviceFieldProfile {
+	Scale?: number | Vector2 | Vector3;
+	Offset?: number | Vector2 | Vector3;
+	Deadzone?: number;
+	Transform?: CFrame;
+	From?: string;
+	Press?: number;
+	Release?: number;
+	DebounceTicks?: number;
+}
+
+interface VirtualDeviceProfile { Name: string; Fields?: Record<string, VirtualDeviceFieldProfile>; }
+
+// Which sample of which capture session this is. A sequence that does not grow
+// within one session is counted as reordered and dropped.
+interface VirtualDeviceSource {
+	SourceSequence?: number;
+	SourceTimestamp?: number;
+	SourceSession?: string;
+	[name: string]: unknown;
+}
+
+interface VirtualDeviceCreateOptions {
+	StaleAfterTicks?: number;
+	LocalPlayer?: number;
+	ExternalSource?: string;
+	ServerLocal?: boolean;
+	Profile?: VirtualDeviceProfile;
+}
+
+// What a signal says beside the values.
+interface VirtualDeviceEventInfo {
+	readonly Tick: number;
+	readonly Definition: string;
+	readonly Device: string;
+	readonly LocalPlayer: number;
+	readonly SchemaRevision: number;
+	readonly Sequence: number;
+	readonly Session: number;
+	readonly Cancelled: boolean;
+	readonly Reason?: string;
+	readonly Admission?: number;
+	readonly SourceSession?: string;
+	readonly SourceSequence?: number;
+	readonly SourceTimestamp?: number;
+}
+
+interface VirtualDeviceStatusSnapshot {
+	readonly Status: Enum.VirtualDeviceStatus;
+	readonly Reason: string;
+	readonly StatusTick?: number;
+	readonly LastDataTick?: number;
+	readonly LastDataAgeTicks?: number;
+	readonly StaleAfterTicks?: number;
+	readonly Sequence?: number;
+	readonly Session?: number;
+	readonly SourceSession?: string;
+	readonly SourceSequence?: number;
+	readonly Profile?: string;
+	readonly ExternalSource?: string;
+	readonly ServerLocal?: boolean;
+}
+
+interface VirtualDeviceDiagnostics {
+	readonly Accepted: number;
+	readonly Rejected: number;
+	readonly Dropped: number;
+	readonly Reordered: number;
+	readonly Refused: number;
+	readonly Cancellations: number;
+	readonly Pending: number;
+	readonly PendingBytes: number;
+	readonly LastRefusal?: string;
+	readonly LastMessage?: string;
+	readonly Ranges: Readonly<Record<string, { Min: number; Max: number }>>;
+}
+
+interface VirtualDeviceError { readonly Reason: string; readonly Message: string; readonly Tick: number; }
+
+type VirtualDeviceSample = Readonly<Record<string, VirtualDeviceFieldValue>>;
+
+declare interface VirtualDeviceConnectedSignal {
+	Connect(handler: (device: VirtualDevice, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+	Once(handler: (device: VirtualDevice, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+}
+
+declare interface VirtualDeviceDisconnectedSignal {
+	Connect(handler: (device: VirtualDevice, reason: string, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+	Once(handler: (device: VirtualDevice, reason: string, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+}
+
+declare interface VirtualDeviceDataSignal {
+	Connect(handler: (sample: VirtualDeviceSample, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+	Once(handler: (sample: VirtualDeviceSample, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+}
+
+declare interface VirtualDeviceValueSignal {
+	Connect(handler: (field: string, value: VirtualDeviceFieldValue, previous: VirtualDeviceFieldValue, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+	Once(handler: (field: string, value: VirtualDeviceFieldValue, previous: VirtualDeviceFieldValue, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+}
+
+declare interface VirtualDeviceStatusSignal {
+	Connect(handler: (status: Enum.VirtualDeviceStatus, reason: string, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+	Once(handler: (status: Enum.VirtualDeviceStatus, reason: string, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+}
+
+declare interface VirtualDeviceErrorSignal {
+	Connect(handler: (problem: VirtualDeviceError) => void): RBXScriptConnection;
+	Once(handler: (problem: VirtualDeviceError) => void): RBXScriptConnection;
+}
+
+// One virtual device. The handle `CreateDevice` returns may write. Every other
+// handle only reads, and a write through it throws `NotOwner`.
+declare interface VirtualDevice {
+	readonly Name: string;
+	readonly DefinitionName: string;
+	readonly LocalPlayer: number;
+	readonly IsProducer: boolean;
+	// Turns raw data into a record of the schema's fields, once for each sample.
+	// It may not wait. Null means raw data already is that record.
+	PreprocessData:
+		| ((raw: any, source: VirtualDeviceSource) => Record<string, VirtualDeviceFieldValue> | null | undefined)
+		| null;
+	// One accepted sample, before the changed values are told.
+	readonly OnDataReceived: VirtualDeviceDataSignal;
+	// One changed field, in schema order.
+	readonly OnValueChanged: VirtualDeviceValueSignal;
+	readonly OnStatusChanged: VirtualDeviceStatusSignal;
+	readonly OnError: VirtualDeviceErrorSignal;
+	// Queues raw data for the next tick. False and a reason when a limit refuses it.
+	PushData(raw: any, source?: VirtualDeviceSource): [boolean, string | null];
+	GetLatestSample(): VirtualDeviceSample | null;
+	GetValue(field: string): VirtualDeviceFieldValue;
+	GetStatus(): VirtualDeviceStatusSnapshot;
+	GetDiagnostics(): VirtualDeviceDiagnostics;
+	SetProfile(profile?: VirtualDeviceProfile | null): void;
+	// Puts every field back to its default. The next sample connects it again.
+	Disconnect(reason?: string): void;
+	Destroy(): void;
+	// Whether two handles name one device.
+	Equals(other: VirtualDevice): boolean;
+}
+
+declare interface VirtualDeviceDefinition {
+	readonly Name: string;
+	readonly Multiplicity: Enum.VirtualDeviceDefinitions;
+	readonly Revision: number;
+	readonly Fields: readonly VirtualDeviceFieldInfo[];
+	// A Singleton takes no name. A Multiple needs one.
+	CreateDevice(name?: string | null, options?: VirtualDeviceCreateOptions): VirtualDevice;
+	Destroy(): void;
+	// Whether two handles name one definition.
+	Equals(other: VirtualDeviceDefinition): boolean;
+}
+
+// Input devices a script makes: a hand tracker, a wheel, a gesture model.
+declare interface VirtualDeviceService {
+	readonly OnDeviceConnected: VirtualDeviceConnectedSignal;
+	readonly OnDeviceDisconnected: VirtualDeviceDisconnectedSignal;
+	DefineDevice(
+		name: string,
+		multiplicity: Enum.VirtualDeviceDefinitions,
+		schema: Record<string, VirtualDeviceFieldSchema>,
+		options?: { Revision?: number },
+	): VirtualDeviceDefinition;
+	GetDefinitions(): VirtualDeviceDefinition[];
+	GetDefinition(name: string): VirtualDeviceDefinition | null;
+	GetDevices(filter?: {
+		Definition?: string;
+		LocalPlayer?: number;
+		Status?: Enum.VirtualDeviceStatus;
+	}): VirtualDevice[];
+	GetDevice(definition: string, name?: string | null, localPlayer?: number): VirtualDevice | null;
+}
+
+// What `AutomationService` looks for. Everything given has to match, and only an
+// element that can be seen is found.
+interface GuiQuery {
+	Name?: string;
+	Text?: string;
+	TextContains?: string;
+	// A class name, such as "TextButton". A class that derives from it matches too.
+	Class?: string;
+	// Whether a press on it does something.
+	Interactive?: boolean;
+}
+
+interface AutomationStatus {
+	// Whether a request is taken now.
+	readonly Available: boolean;
+	// Why not: "NoHost", "StoppedByUser" or "NotFocused".
+	readonly Reason?: string;
+	// This script's inputs that have not been fed.
+	readonly Waiting: number;
+	// The controls this script holds down.
+	readonly Held: number;
+	// Inputs fed and requests refused in this world, by every script.
+	readonly Fed: number;
+	readonly Refused: number;
+}
+
+interface HeldInput {
+	readonly Keys: readonly string[];
+	readonly MouseButtons: readonly string[];
+	readonly MousePosition: Vector2;
+	readonly Thumbstick1: Vector2;
+	readonly Thumbstick2: Vector2;
+}
+
+interface CharacterReport {
+	readonly Position: Vector3;
+	readonly LookVector: Vector3;
+	readonly Velocity: Vector3;
+	readonly MoveDirection: Vector3;
+	readonly State: string;
+	readonly Grounded: boolean;
+	readonly Health: number;
+	readonly MaxHealth: number;
+	readonly WalkSpeed: number;
+	readonly JumpSpeed: number;
+}
+
+declare interface AutomationStoppedSignal {
+	Connect(handler: (reason: string) => void): RBXScriptConnection;
+	Once(handler: (reason: string) => void): RBXScriptConnection;
+}
+
+// Whether a request was taken, and why not: "NoHost", "StoppedByUser", "NotFocused",
+// "QueueFull", "RateLimited", "OutsideViewport" or "NotVisible".
+type AutomationAnswer = [boolean, string | null];
+
+// Plays the game as the player at this screen would. Client scripts only.
+//
+// Points are pixels from the top left of the screen, as
+// `UserInputService.GetMouseLocation` counts them.
+declare interface AutomationService {
+	// The player or the host stopped automation. Everything held was let go.
+	readonly OnStopped: AutomationStoppedSignal;
+	MoveMouse(point: Vector2): AutomationAnswer;
+	MoveMouseBy(delta: Vector2): AutomationAnswer;
+	// A press and a release one tick later. Without a target, where the pointer is.
+	Click(target?: Vector2 | GuiObject | null, button?: Enum.UserInputType): AutomationAnswer;
+	MouseDown(button?: Enum.UserInputType): AutomationAnswer;
+	MouseUp(button?: Enum.UserInputType): AutomationAnswer;
+	Scroll(notches: number): AutomationAnswer;
+	// A key of the keyboard, or a gamepad button from `ButtonA` on.
+	KeyDown(key: Enum.KeyCode): AutomationAnswer;
+	KeyUp(key: Enum.KeyCode): AutomationAnswer;
+	TapKey(key: Enum.KeyCode): AutomationAnswer;
+	HoldKey(key: Enum.KeyCode, seconds: number): AutomationAnswer;
+	// Into the text box that has the keyboard.
+	TypeText(text: string): AutomationAnswer;
+	// `Thumbstick1` or `Thumbstick2`. Held until it is set again.
+	SetThumbstick(stick: Enum.KeyCode, value: Vector2): AutomationAnswer;
+	TouchTap(point: Vector2, finger?: number): AutomationAnswer;
+	TouchDrag(from: Vector2, to: Vector2, seconds: number, finger?: number): AutomationAnswer;
+	// Forgets what this script asked for and lets go of what it holds.
+	ReleaseAll(): void;
+
+	GetViewportSize(): Vector2;
+	// The middle of what can be seen of an element, or null.
+	GetGuiPoint(gui: GuiObject): Vector2 | null;
+	// The element a press at a point goes to.
+	GetGuiAtPoint(point: Vector2): GuiObject | null;
+	// A name, or an object of what has to match. The front one is found first.
+	FindGui(query: string | GuiQuery, root?: Instance): GuiObject | null;
+	FindAllGui(query: string | GuiQuery, root?: Instance): GuiObject[];
+	GetInteractiveGui(root?: Instance): GuiObject[];
+	// The pixel, whether it is on the screen, and how far in front of the camera it is.
+	WorldToScreen(position: Vector3): [Vector2, boolean, number];
+	// What is behind a pixel, looking through the player's own character.
+	GetWorldAtPoint(point: Vector2, distance?: number): RaycastResult | null;
+	// The parts in view and how far each is, nearest first.
+	GetVisibleParts(
+		options?: { MaxDistance?: number; MaxParts?: number; Unobstructed?: boolean } | null,
+		root?: Instance,
+	): [BasePart[], number[]];
+	GetCharacterState(): CharacterReport | null;
+	GetHeldInput(): HeldInput;
+	GetStatus(): AutomationStatus;
+
+	WaitForGui(
+		query: string | GuiQuery,
+		seconds: number,
+		root?: Instance,
+	): GuiObject | Promise<GuiObject | null>;
+	// Until everything this script asked for was fed and the game had a tick to react.
+	// False when time ran out or automation was stopped. 60 seconds when not given.
+	WaitUntilIdle(seconds?: number): Promise<boolean>;
+}
+
 // --- the globals -----------------------------------------------------------
 
 declare const MessagingService: MessagingService;
@@ -6690,6 +7328,9 @@ declare const RunService: RunService;
 declare const ComputeService: ComputeService;
 declare const UpdateCadenceService: UpdateCadenceService;
 declare const AffordanceService: AffordanceService;
+declare const VirtualDeviceService: VirtualDeviceService;
+declare const AutomationService: AutomationService;
+declare const VegetationService: VegetationService;
 declare const NodeGraphService: NodeGraphService;
 declare const ProceduralService: ProceduralService;
 declare const DataSceneService: DataSceneService;
@@ -6702,6 +7343,7 @@ declare const Debris: Debris;
 declare const CrossWorldService: CrossWorldService;
 declare const ContentService: ContentService;
 declare const CollectionService: CollectionService;
+declare const MaskService: MaskService;
 declare const HttpService: HttpService;
 declare const WebSocketService: WebSocketService;
 declare const ContextActionService: ContextActionService;
@@ -6988,6 +7630,304 @@ declare const task: {
 	cancel: (handle: unknown) => void;
 };
 
+
+// What an input action or a control holds.
+declare type InputValueType = "Boolean" | "Scalar" | "Vector2" | "Vector3" | "Pose";
+
+// A `CFrame` for a `Pose`, and null when nobody knows the pose.
+declare type InputValue = boolean | number | Vector2 | Vector3 | CFrame;
+
+declare type InputActionTransition = "Started" | "Performed" | "Changed" | "Completed" | "Cancelled";
+
+// The definitions below are spelt as in an `InputActionMap`'s JSON, and
+// docs/engine/INPUT_ACTIONS.md explains each field. A control is a path such as
+// "keyboard/w", "gamepad/stick/left" or "virtual/Pedals/Left/Force".
+declare interface InputProcessorDefinition {
+	type: string;
+	min?: number;
+	max?: number;
+	x?: number | boolean;
+	y?: number | boolean;
+	z?: number | boolean;
+	power?: number;
+	rescale?: boolean;
+	points?: [number, number][];
+}
+declare interface InputInteractionDefinition {
+	type: string;
+	ticks?: number;
+	interval?: number;
+	count?: number;
+}
+declare interface InputBindingDefinition {
+	id?: string;
+	scheme?: string;
+	control?: string;
+	action?: string;
+	sequence?: string[];
+	stepTicks?: number;
+	positive?: string;
+	negative?: string;
+	up?: string;
+	down?: string;
+	left?: string;
+	right?: string;
+	forward?: string;
+	backward?: string;
+	opposing?: string;
+	normalize?: boolean;
+	modifiers?: string[];
+	exact?: boolean;
+	whileProcessed?: boolean;
+	processors?: InputProcessorDefinition[];
+	interaction?: InputInteractionDefinition;
+}
+declare interface InputContextDefinition {
+	name: string;
+	priority?: number;
+	active?: boolean;
+	modal?: boolean;
+}
+declare interface InputActionDefinition {
+	name: string;
+	type?: InputValueType;
+	aggregation?: "Highest" | "Latest" | "Sum";
+	consume?: "Never" | "Performed" | "Active";
+	contexts?: string[];
+	aliases?: string[];
+	displayName?: string;
+	category?: string;
+	rebindable?: boolean;
+	toggleable?: boolean;
+	bindings?: (string | InputBindingDefinition)[];
+}
+declare interface InputMapDefinition {
+	version?: number;
+	name?: string;
+	contexts?: InputContextDefinition[];
+	actions?: InputActionDefinition[];
+}
+
+declare interface InputActionInfo {
+	Name: string;
+	Type: InputValueType;
+	DisplayName: string;
+	Category: string;
+	Contexts: string[];
+	Rebindable: boolean;
+	Toggleable: boolean;
+}
+declare interface InputActionState {
+	Type: InputValueType;
+	Phase: "Waiting" | "Started" | "Performed";
+	Value: InputValue | null;
+	// How often it turned on and off this tick.
+	Performed: number;
+	Completed: number;
+	// The control and the binding behind the value, empty without one.
+	Control: string;
+	Binding: string;
+	// A `Pose` only.
+	PositionValid?: boolean;
+	OrientationValid?: boolean;
+}
+declare interface InputBindingInfo {
+	Id: string;
+	Scheme: string;
+	Controls: string[];
+	// What each control is for: "up", "down", "left" and "right", say.
+	Parts: string[];
+	Modifiers: string[];
+	// What a prompt shows, such as "Left Shift + E".
+	Display: string;
+	// Whether the player changed it.
+	Changed: boolean;
+}
+declare interface InputActiveContext {
+	Name: string;
+	Priority: number;
+	Owner: string;
+	Token?: number;
+}
+declare interface InputDevice {
+	// This connection of the device. A pad plugged in again has another.
+	Id: number;
+	Kind: "Keyboard" | "Mouse" | "Touch" | "Gamepad" | "Joystick" | "Virtual";
+	Name: string;
+	Player: number | null;
+	Buttons: number;
+	Axes: number;
+	Hats: number;
+	Battery?: number;
+}
+declare interface InputBindingConflict {
+	Control: string;
+	Action: string;
+	Binding: string;
+	OtherAction: string;
+	OtherBinding: string;
+	// Whether one press would do both.
+	Hard: boolean;
+}
+declare interface InputRebind {
+	State: "None" | "Capturing" | "Conflicted" | "Committed" | "Cancelled" | "TimedOut";
+	Action: string;
+	Binding: string;
+	Part: number;
+	Control: string;
+	Modifiers: string[];
+	Conflicts: { Control: string; Action: string; Binding: string }[];
+}
+declare interface InputAccessibility {
+	Toggles?: string[];
+	SwapSticks?: boolean;
+	StickDeadzone?: number;
+	StickSensitivity?: number;
+	MouseSensitivity?: number;
+	InvertStickY?: boolean;
+	InvertMouseY?: boolean;
+	HoldScale?: number;
+	RepeatScale?: number;
+	StickyModifiers?: boolean;
+	ChordSeconds?: number;
+}
+
+declare interface InputActionSignal {
+	Connect(handler: (action: string, value: any, player: number) => void): RBXScriptConnection;
+	Once(handler: (action: string, value: any, player: number) => void): RBXScriptConnection;
+}
+declare interface InputValueSignal {
+	Connect(handler: (value: any, player: number) => void): RBXScriptConnection;
+	Once(handler: (value: any, player: number) => void): RBXScriptConnection;
+}
+declare interface InputDeviceSignal {
+	Connect(handler: (device: InputDevice, player: number | null) => void): RBXScriptConnection;
+	Once(handler: (device: InputDevice, player: number | null) => void): RBXScriptConnection;
+}
+declare interface InputBindingsSignal {
+	Connect(handler: () => void): RBXScriptConnection;
+	Once(handler: () => void): RBXScriptConnection;
+}
+declare interface InputRebindSignal {
+	Connect(handler: (rebind: InputRebind, player: number) => void): RBXScriptConnection;
+	Once(handler: (rebind: InputRebind, player: number) => void): RBXScriptConnection;
+}
+
+// A client's named, typed actions. Client scripts only.
+//
+// `player` is a local player, counted from 1, and the first when it is left out.
+// A changed map, binding or context counts from the next tick.
+declare interface InputActionService {
+	// The value now: a boolean, a number, a `Vector2`, a `Vector3`, or a `CFrame`,
+	// by the action's type. In a render step this is the newest input, and
+	// everywhere else the tick's sample.
+	GetActionValue(action: string, player?: number): any;
+	GetActionState(action: string, player?: number): InputActionState;
+	// Whether it is on.
+	IsActionActive(action: string, player?: number): boolean;
+
+	// One action's transitions, with the value and the player.
+	GetActionSignal(action: string, transition: InputActionTransition): InputValueSignal;
+	// Every action's transitions, with its name first.
+	readonly ActionStarted: InputActionSignal;
+	readonly ActionPerformed: InputActionSignal;
+	readonly ActionChanged: InputActionSignal;
+	readonly ActionCompleted: InputActionSignal;
+	readonly ActionCancelled: InputActionSignal;
+
+	// What a script makes lasts as long as the scripts do, and lies over the
+	// project's own maps. An action or context of a name that exists replaces it.
+	GetActions(): InputActionInfo[];
+	AddMap(map: InputMapDefinition): void;
+	CreateAction(action: InputActionDefinition): void;
+	// False when no script made it: a project's own action cannot be removed.
+	RemoveAction(action: string): boolean;
+	CreateContext(context: InputContextDefinition): void;
+	RemoveContext(context: string): boolean;
+	// Adds one more way to ask for an action, and returns the binding's id.
+	AddBinding(action: string, binding: string | InputBindingDefinition): string;
+	RemoveBinding(action: string, binding: string): boolean;
+
+	// Makes a context live until its token is popped, or until `owner` is
+	// destroyed.
+	PushContext(context: string, options?: { Priority?: number; Player?: number }, owner?: Instance): number;
+	PopContext(token: number): boolean;
+	// Turns a context on or off without a token.
+	EnableContext(context: string, enabled: boolean, player?: number): void;
+	// Highest first.
+	GetActiveContexts(player?: number): InputActiveContext[];
+
+	GetLocalPlayers(): number[];
+	// Up to 8. A device drives the new player once it is assigned.
+	AddLocalPlayer(): number;
+	RemoveLocalPlayer(player: number): void;
+	GetDevices(): InputDevice[];
+	// Null gives it to nobody.
+	AssignDevice(device: number, player?: number | null): boolean;
+	readonly DeviceAssigned: InputDeviceSignal;
+	readonly DeviceUnassigned: InputDeviceSignal;
+	// Something was pressed on a device that nobody has.
+	readonly DeviceActivated: InputDeviceSignal;
+
+	// An action's bindings as the player has them.
+	GetBindings(action: string, player?: number): InputBindingInfo[];
+	// What to show for an action: for "KeyboardMouse", "Gamepad" or "Touch", or
+	// for whatever the player used last. Null when nothing is bound there.
+	GetBindingDisplay(action: string, scheme?: string | null, player?: number): string | null;
+	// A binding or the map changed, so prompts are out of date.
+	readonly BindingsChanged: InputBindingsSignal;
+
+	// The player's own bindings, which stay on their machine. Empty controls
+	// unbind.
+	SetBinding(
+		action: string,
+		binding: string,
+		changed: { Controls?: string[]; Modifiers?: string[]; Player?: number }
+	): void;
+	// One binding, one action's, or all of them, back to the game's.
+	ResetBindings(action?: string | null, binding?: string | null, player?: number): void;
+	GetConflicts(action?: string | null, player?: number): InputBindingConflict[];
+
+	// Waits for the player to press what they want. Their actions are quiet until
+	// it ends, and the press performs nothing. `Timeout` is in seconds.
+	BeginRebind(
+		action: string,
+		options?: {
+			Binding?: string;
+			Part?: string | number;
+			Timeout?: number;
+			Devices?: string[];
+			EscapeCancels?: boolean;
+			Player?: number;
+		}
+	): void;
+	GetRebind(player?: number): InputRebind;
+	// Answers a `Conflicted` rebind.
+	ResolveRebind(policy: "Replace" | "Swap" | "KeepBoth" | "Cancel", player?: number): boolean;
+	CancelRebind(player?: number): boolean;
+	readonly RebindChanged: InputRebindSignal;
+
+	GetAccessibility(player?: number): InputAccessibility;
+	// Changes what it names and leaves the rest. A `Player` field picks the player.
+	SetAccessibility(changed: InputAccessibility & { Player?: number }): void;
+
+	// On-screen controls. Each field is the control
+	// "virtual/<definition>/<instance>/<field>".
+	OpenControls(
+		definition: string,
+		instance: string,
+		fields: Record<string, InputValueType>,
+		options?: { Player?: number }
+	): number;
+	// Null loses a `Pose`.
+	SetControl(controls: number, field: string, value: InputValue | null): void;
+	// Lets go of everything they hold.
+	ReleaseControls(controls: number): void;
+	CloseControls(controls: number): void;
+}
+
+declare const InputActionService: InputActionService;
+
 declare const game: Instance & {
 	readonly Workspace: Workspace;
 	readonly JobId: string;
@@ -7017,6 +7957,9 @@ declare const game: Instance & {
 		(service: "ComputeService"): ComputeService;
 		(service: "UpdateCadenceService"): UpdateCadenceService;
 		(service: "AffordanceService"): AffordanceService;
+		(service: "VirtualDeviceService"): VirtualDeviceService;
+		(service: "AutomationService"): AutomationService;
+		(service: "VegetationService"): VegetationService;
 		(service: "ProceduralService"): ProceduralService;
 		(service: "DataSceneService"): DataSceneService;
 		(service: "MessagingService"): MessagingService;
@@ -7028,6 +7971,7 @@ declare const game: Instance & {
 		(service: "CrossWorldService"): CrossWorldService;
 		(service: "ContentService"): ContentService;
 		(service: "CollectionService"): CollectionService;
+		(service: "MaskService"): MaskService;
 		(service: "HttpService"): HttpService;
 		(service: "WebSocketService"): WebSocketService;
 		(service: "ContextActionService"): ContextActionService;
@@ -7216,6 +8160,10 @@ declare const Instance: {
 		(className: "UIStyle", parent?: Instance): UIStyle;
 		(className: "UITheme", parent?: Instance): UITheme;
 		(className: "UIVirtualCollection", parent?: Instance): UIVirtualCollection;
+		(className: "ParticleEmitter2D", parent?: Instance): ParticleEmitter2D;
+		(className: "InputActionMap", parent?: Instance): InputActionMap;
+		(className: "VegetationLayer", parent?: Instance): VegetationLayer;
+		(className: "VegetationSpecies", parent?: Instance): VegetationSpecies;
 		(className: "Player", parent?: Instance): Player;
 		(className: "Team", parent?: Instance): Team;
 		(className: "ChatChannel", parent?: Instance): ChatChannel;

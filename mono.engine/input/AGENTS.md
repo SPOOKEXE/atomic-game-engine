@@ -9,11 +9,27 @@ decides what a key means.
 - `KeyOf` in `Translate.cpp` is the only map from an SDL keycode to
   `scene::KeyCode`. The host's shortcuts are the `BINDINGS` table in
   `mono.client/src/Actions.cpp`. Do not scatter `SDLK_` tests through a frame loop.
-- A game-facing action map would belong here, over `scene::KeyCode`.
+- Named, rebindable game actions are `inputactions`' (L8), which this module feeds.
 - This module does not pump events. Some platforms need the loop on the window's
   thread, so a `Poll()` here works on Linux and fails on macOS.
 - An unmapped key is dropped with a `debug` line. Run with `--log input=debug` to
   see which key to add.
+
+## Devices
+
+- `DeviceAdapter` turns each event the translator handled into a `PhysicalEvent`
+  with a time and a device. It watches; it may not change what the rows read.
+- Stick and trigger values come from the rows the translator has just written, so
+  the two cannot disagree. `AxisValue` is the one conversion.
+- A key gives its letter first and its place on the board right after.
+- `PlaceOf` is the only map from a scancode to a key.
+- A pad that gains a mapping is a new device, because its controls have new names.
+- A press held by a person and by automation is one press.
+- `AutomationDriver` and the control tools build emulated events with
+  `BuildAutomationEvent`, so an emulated key is one key whoever asked. The events go
+  to a translator and never to the operating system.
+- Nothing here logs or keeps a device path, and a serial number only as a hash
+  salted for this run.
 
 ## Edges need a roll
 
@@ -52,4 +68,4 @@ decides what a key means.
 - `ReleaseAll` and `CancelSyntheticInput` end fingers with `Ended`, or a held
   thumbstick sticks.
 
-`engine.input.translate` covers all of this without a window.
+`engine.input.translate`, `engine.input.devices` and `engine.input.automation` cover all of this without a window.

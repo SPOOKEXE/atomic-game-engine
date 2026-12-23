@@ -138,7 +138,7 @@ TEST_CASE("players join, see each other, keep their own state, chat and reconnec
 
 	Remote first;
 	REQUIRE(first.Start(0, scene.string()));
-	REQUIRE(first.Join(400));
+	REQUIRE(first.Join());
 	REQUIRE(first.Wait([&] { return SeesCharacterOf(first, first.Mine); }, 2000));
 	Settle(first);
 	const size_t alone = first.Entities();
@@ -146,7 +146,7 @@ TEST_CASE("players join, see each other, keep their own state, chat and reconnec
 
 	Remote second;
 	REQUIRE(second.Connect(first.Port));
-	REQUIRE(second.Join(400));
+	REQUIRE(second.Join());
 	REQUIRE(second.Wait([&] { return SeesCharacterOf(second, second.Mine); }, 2000));
 	REQUIRE(first.Wait([&] { return SeesCharacterOf(first, second.Mine); }, 2000));
 	Settle(first);
@@ -165,7 +165,7 @@ TEST_CASE("players join, see each other, keep their own state, chat and reconnec
 	{
 		Remote third;
 		REQUIRE(third.Connect(first.Port));
-		REQUIRE(third.Join(400));
+		REQUIRE(third.Join());
 		REQUIRE(third.Wait([&] { return third.Mine != engine::ecs::NULL_ENTITY; }, 2000));
 		REQUIRE(first.Wait([&] { return SeesCharacterOf(first, third.Mine); }, 2000));
 		Settle(first);
@@ -358,7 +358,7 @@ TEST_CASE("players join, see each other, keep their own state, chat and reconnec
 
 	Remote reconnected;
 	REQUIRE(reconnected.Connect(first.Port));
-	REQUIRE(reconnected.Join(400));
+	REQUIRE(reconnected.Join());
 	REQUIRE(reconnected.Wait(
 		[&] {
 			return reconnected.Mine != engine::ecs::NULL_ENTITY &&

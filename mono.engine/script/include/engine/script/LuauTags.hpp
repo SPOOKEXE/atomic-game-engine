@@ -147,5 +147,10 @@ namespace engine::script {
 		// What `debug.traceback` returns, a `Traceback` held inline. Has a
 		// destructor.
 		TAG_TRACEBACK = 33,
+
+		// A virtual device or a device definition, `VirtualDeviceService`'s handle.
+		// The payload is a `VirtualDeviceHandle`, and which of the two it is
+		// decides its metatable.
+		TAG_VIRTUAL_DEVICE = 34,
 	};
 }

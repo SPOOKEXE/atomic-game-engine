@@ -443,7 +443,8 @@ for transparent receivers, mirrors, portals, moving parts and characters in the
 
 Mesh particles and coordinated events are built: `ParticleEmitter.Mesh`, and
 `VisualEffect` with its `EffectEvent` rows and Studio's Effect Timeline. See
-[Effects](../engine/EFFECTS.md).
+[Effects](../engine/EFFECTS.md). `ParticleEmitter2D` does the same for the
+[interface](../engine/INTERFACE_PARTICLES.md).
 
 What remains is authoring by graph, which the plan describes. Unity's
 [VFX Graph](https://docs.unity3d.com/Packages/com.unity.visualeffectgraph@17.0/manual/index.html)
@@ -451,19 +452,21 @@ is an authoring reference, not evidence that Atomic lacks GPU particles.
 
 ### R05. HLOD, impostors, and foliage authoring
 
-P2. Extension. Automatic mesh LOD, resident cluster pages, GPU selection, and
-occlusion already exist. The remaining workflow is aggregation and residency
-across large authored regions, plus vegetation authoring.
+P2. Extension. Foliage, its brush and proxies for unloaded cells are built:
 
-Generate region proxies, merged material atlases or impostors, foliage
-placements, and stable transitions. Keep distant visual proxies separate from
-collision, AI, and replication fidelity. Add wind and interaction only through
-the existing field inputs where they fit.
+- `FoliageField` draws plants by the hundred thousand with wind, culled on the GPU,
+  and Studio paints them. See [Foliage](../engine/FOLIAGE.md).
+- Bake proxies merges each streamed cell, and each block of 64, into one coarse mesh
+  with one picture that shows while the cells are not loaded. Collision, AI and
+  replication do not read it. See [HLOD](../engine/HLOD.md), which has the forest
+  and village measured: triangles, draws, memory and popping.
 
-First useful slice: a forest and village remain visible when their detailed
-cells are unloaded. Measure draw/instance work, residency, and visible popping.
-Unreal's [World Partition HLOD](https://dev.epicgames.com/documentation/en-us/unreal-engine/world-partition---hierarchical-level-of-detail-in-unreal-engine)
-shows a distinct benefit beyond per-mesh triangle reduction.
+The comparison was Unreal's
+[World Partition HLOD](https://dev.epicgames.com/documentation/en-us/unreal-engine/world-partition---hierarchical-level-of-detail-in-unreal-engine).
+
+What remains is impostors, which turn with the viewer where a proxy's cards do
+not, and a smaller proxy: it is about 1 MiB a cell without block compressed
+pictures.
 
 ### R06. View-driven mip residency before virtual texturing
 

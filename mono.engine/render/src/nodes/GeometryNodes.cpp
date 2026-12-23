@@ -362,7 +362,7 @@ namespace engine::render {
 					State->SlotImageGraphWorld[entry.Instance],
 					State->SlotImageGraphFallbackWorld[entry.Instance]
 				);
-				SDL_GPUTexture *found = State->Textures.Find(texture, owner);
+				SDL_GPUTexture *found = State->Textures.FindWorn(texture, owner);
 				const TextureChoice choice = ChooseTexture(
 					found != nullptr, texture.IsValid(), State->AwaitingTexture(texture, owner)
 				);
@@ -377,7 +377,7 @@ namespace engine::render {
 						State->SlotImageGraphWorld[entry.Instance],
 						State->SlotImageGraphFallbackWorld[entry.Instance]
 					);
-					SDL_GPUTexture *map = State->Textures.Find(name, mapOwner);
+					SDL_GPUTexture *map = State->Textures.FindWorn(name, mapOwner);
 					if (map != nullptr) return map;
 					if (name.IsValid() && !State->AwaitingTexture(name, mapOwner))
 						return State->Textures.Missing();
@@ -392,7 +392,7 @@ namespace engine::render {
 				// Keep legacy semantic maps active while the packed texture is still
 				// loading or is absent. `dataMap` would turn that state into a marker.
 				const core::Name packedName = pick(State->SlotPackedPbrMap[entry.Instance]);
-				SDL_GPUTexture *packedPbr = State->Textures.Find(
+				SDL_GPUTexture *packedPbr = State->Textures.FindWorn(
 					packedName,
 					State->TextureContentOwnerWithFallback(
 						packedName,
@@ -401,10 +401,14 @@ namespace engine::render {
 						State->SlotImageGraphFallbackWorld[entry.Instance]
 					)
 				);
-				SDL_GPUSampler *sampler =
-					State->SlotResample[entry.Instance] == scene::SurfaceResampleMode::Pixelated
-						? State->Textures.PixelSampler()
-						: State->Textures.Sampler();
+				const bool pixelated =
+					State->SlotResample[entry.Instance] == scene::SurfaceResampleMode::Pixelated;
+				const auto worn = [&](SDL_GPUTexture *map) -> SDL_GPUTextureSamplerBinding {
+					return {
+						map != nullptr ? map : State->FallbackTexture,
+						pixelated ? State->Textures.PixelSampler() : State->Textures.SamplerFor(map),
+					};
+				};
 				SDL_GPUSampler *fallbackSampler =
 					State->SurfaceSampler != nullptr ? State->SurfaceSampler : State->Textures.Sampler();
 				SDL_GPUSampler *shadowSampler =
@@ -415,16 +419,16 @@ namespace engine::render {
 					{State->ShadowTexture != nullptr ? State->ShadowTexture : State->FallbackTexture,
 					 shadowSampler},
 					{State->FallbackTexture, fallbackSampler},
-					{sampled != nullptr ? sampled : State->FallbackTexture, sampler},
+					worn(sampled),
 					{State->BeamTexture != nullptr ? State->BeamTexture : State->FallbackTexture,
 					 beamSampler},
-					{normal != nullptr ? normal : State->FallbackTexture, sampler},
-					{roughness != nullptr ? roughness : State->FallbackTexture, sampler},
-					{occlusion != nullptr ? occlusion : State->FallbackTexture, sampler},
-					{emissive != nullptr ? emissive : State->FallbackTexture, sampler},
-					{height != nullptr ? height : State->FallbackTexture, sampler},
-					{metalness != nullptr ? metalness : State->FallbackTexture, sampler},
-					{packedPbr != nullptr ? packedPbr : State->FallbackTexture, sampler},
+					worn(normal),
+					worn(roughness),
+					worn(occlusion),
+					worn(emissive),
+					worn(height),
+					worn(metalness),
+					worn(packedPbr),
 					{State->RefractionTexture != nullptr ? State->RefractionTexture : State->FallbackTexture,
 					 State->RefractionSampler != nullptr ? State->RefractionSampler : fallbackSampler},
 					{State->RefractionGuardTexture != nullptr ? State->RefractionGuardTexture

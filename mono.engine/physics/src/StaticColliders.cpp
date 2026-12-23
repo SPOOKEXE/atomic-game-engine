@@ -15,7 +15,6 @@
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
-#include <engine/scene/content/TerrainGeneration.hpp>
 
 #include <algorithm>
 #include <array>
@@ -410,7 +409,7 @@ namespace engine::physics {
 		// ECS already caps this locality kernel's ancestry depth. Preserve its
 		// marker and RuntimeLocal rules rather than copying them here.
 		ChargePhysicsWork(scope, PhysicsWorkStage::BroadphaseSync, 1);
-		if (store.Has<scene::TerrainChunk>(entity)) return false;
+		if (store.Has<scene::HostDerived>(entity)) return false;
 		return ecs::IsClientLocalInstance(store, entity);
 	}
 

@@ -65,6 +65,11 @@ namespace engine::scene {
 		float LookaheadSeconds = 1.5f;
 		// How long a cell nobody wants is kept, in seconds.
 		float GraceSeconds = 5.0f;
+		// How long a hidden placeholder takes to appear or go, in seconds.
+		float PlaceholderFade = 0.5f;
+		// Beyond this far a cell's `FarPlaceholder` is shown in place of its
+		// `Placeholder`, in metres.
+		float FarPlaceholderRange = 2'048.0f;
 		// Cells live at once, before the least wanted is let go.
 		int32_t MaximumActiveCells = 4'096;
 		// Cells published in one tick.
@@ -104,8 +109,13 @@ namespace engine::scene {
 		core::Name Bundle;
 		// That bundle's content root. Zero before a bake.
 		std::array<uint8_t, 32> Root{};
-		// An always-loaded instance shown while the cell is not.
+		// An always-loaded instance shown while the cell is not. Its parts with
+		// `Visible` off fade in and out and are drawn nowhere else; the others
+		// are switched.
 		ecs::Entity Placeholder;
+		// One that several cells share, shown instead while a viewer is past
+		// `StreamingSettings::FarPlaceholderRange` and none of them is loaded.
+		ecs::Entity FarPlaceholder;
 
 		// Whether a bundle has been baked for it.
 		bool IsBaked() const {

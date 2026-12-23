@@ -1,0 +1,87 @@
+// Hostile action maps, canonical bytes and profiles. Whatever is accepted must
+// survive its own writer.
+
+#include <engine/inputactions/InputActions.hpp>
+
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string_view>
+
+using namespace engine::inputactions;
+
+namespace {
+	void Require(bool condition) {
+		if (!condition) std::abort();
+	}
+
+	void
+	WriteSeed(const std::filesystem::path &directory, const char *name, char kind, std::string_view body) {
+		std::ofstream file(directory / name, std::ios::binary);
+		file.put(kind);
+		file.write(body.data(), static_cast<std::streamsize>(body.size()));
+		file.close();
+		Require(file.good());
+	}
+
+	void CheckMap(const MapDefinition &map) {
+		std::vector<MapIssue> issues;
+		const auto text = ParseMap(WriteMap(map), issues);
+		Require(text.has_value() && *text == map);
+		const auto bytes = EncodeMap(map);
+		const auto decoded = DecodeMap(bytes);
+		Require(decoded.has_value() && *decoded == map && EncodeMap(*decoded) == bytes);
+		(void)FindConflicts(map);
+		InputActions actions;
+		if (actions.SetLayer("fuzz", 0, map, issues)) actions.AdvanceTick(1.0);
+	}
+}
+
+extern "C" int LLVMFuzzerInitialize(int *argc, char ***argv) {
+	if (*argc == 3 && std::string_view((*argv)[1]) == "--write-seeds") {
+		const std::filesystem::path directory = (*argv)[2];
+		WriteSeed(directory, "default.json", 0, WriteMap(DefaultMap()));
+		const auto bytes = EncodeMap(DefaultMap());
+		WriteSeed(directory, "default.map", 1, {reinterpret_cast<const char *>(bytes.data()), bytes.size()});
+		InputProfile profile;
+		profile.Overrides.push_back({"Jump", "Key", {"keyboard/j"}, {"keyboard/leftshift"}});
+		profile.Access.Toggles = {"Fire"};
+		profile.Access.SwapSticks = true;
+		WriteSeed(directory, "profile.json", 2, WriteProfile(profile));
+		std::exit(0);
+	}
+	return 0;
+}
+
+extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+	if (size == 0) return 0;
+	const std::string_view text(reinterpret_cast<const char *>(data + 1), size - 1);
+	std::vector<MapIssue> issues;
+	switch (data[0] % 3) {
+	case 0:
+		if (const auto map = ParseMap(text, issues)) CheckMap(*map);
+		break;
+	case 1:
+		if (const auto map = DecodeMap(std::as_bytes(std::span(text)))) CheckMap(*map);
+		break;
+	default:
+		if (const auto profile = ParseProfile(text, issues)) {
+			const auto again = ParseProfile(WriteProfile(*profile), issues);
+			Require(again.has_value() && *again == *profile);
+			std::vector<OrphanedOverride> orphans;
+			MapDefinition applied = ApplyProfile(DefaultMap(), *profile, orphans);
+			// Whatever a profile asks for, what plays is still a map, less the
+			// bindings the person took away.
+			for (ActionDefinition &action : applied.Actions) {
+				std::erase_if(action.Bindings, [](const BindingDefinition &binding) {
+					return std::ranges::all_of(binding.Controls, &std::string::empty);
+				});
+			}
+			issues.clear();
+			Require(NormalizeMap(applied, issues));
+		}
+		break;
+	}
+	return 0;
+}

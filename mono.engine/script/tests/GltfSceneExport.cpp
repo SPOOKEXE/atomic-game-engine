@@ -400,6 +400,7 @@ TEST_CASE("glTF scene export captures exact built-in geometry and camera facts",
 	store.Set(flat, plan);
 	Identify(store, flat, "scene/plan");
 	const auto slanted = store.Create();
+	store.Set(slanted, engine::ecs::InstanceName{engine::core::Name("Slanted")});
 	store.Set(slanted, engine::scene::Transform{});
 	plan.Projection = engine::scene::CameraProjection::Oblique;
 	store.Set(slanted, plan);

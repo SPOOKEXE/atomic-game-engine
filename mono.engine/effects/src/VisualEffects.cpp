@@ -12,7 +12,11 @@
 #include <engine/world/WallClock.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <optional>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -61,9 +65,15 @@ namespace engine::effects {
 			return does == Action::Lamp || does == Action::Ribbon;
 		}
 
-		double LengthWithin(const ecs::Store &store, Entity effect, int depth);
+		// Lengths already worked out, by effect and depth. Effects may start each other
+		// in a circle, and without it every way round is walked.
+		using KnownLengths =
+			std::unordered_map<uint64_t, std::array<std::optional<double>, MAX_EFFECT_DEPTH>>;
 
-		double EventLengthWithin(const ecs::Store &store, const EffectEvent &event, int depth) {
+		double LengthWithin(const ecs::Store &store, Entity effect, int depth, KnownLengths &known);
+
+		double
+		EventLengthWithin(const ecs::Store &store, const EffectEvent &event, int depth, KnownLengths &known) {
 			const double repeats = static_cast<double>(std::max(event.Repeat, 1) - 1) *
 								   static_cast<double>(std::max(event.Interval, 0.0f));
 			if (event.Target == ecs::NULL_ENTITY || !store.Alive(event.Target)) return repeats;
@@ -71,22 +81,28 @@ namespace engine::effects {
 			if (Lasts(does))
 				return repeats + static_cast<double>(event.Duration) + static_cast<double>(event.FadeTime);
 			if (does == Action::Emit) return repeats + static_cast<double>(event.Duration);
-			if (does == Action::Effect) return repeats + LengthWithin(store, event.Target, depth + 1);
+			if (does == Action::Effect) return repeats + LengthWithin(store, event.Target, depth + 1, known);
 			return repeats;
 		}
 
-		double LengthWithin(const ecs::Store &store, Entity effect, int depth) {
+		double LengthWithin(const ecs::Store &store, Entity effect, int depth, KnownLengths &known) {
 			const VisualEffect *authored = store.Get<VisualEffect>(effect);
 			if (authored == nullptr || depth >= MAX_EFFECT_DEPTH) return 0.0;
 			if (authored->Duration > 0.0f) return authored->Duration;
+			// Only an effect inside another can be met twice.
+			if (depth > 0) {
+				const auto found = known.find(effect.Id);
+				if (found != known.end() && found->second[depth]) return *found->second[depth];
+			}
 			double length = 0.0;
 			store.EachChild(effect, [&](Entity child) {
 				const EffectEvent *event = store.Get<EffectEvent>(child);
 				if (event == nullptr || !event->Enabled || event->Trigger != EffectTrigger::Time) return;
 				length = std::max(
-					length, static_cast<double>(event->Time) + EventLengthWithin(store, *event, depth)
+					length, static_cast<double>(event->Time) + EventLengthWithin(store, *event, depth, known)
 				);
 			});
+			if (depth > 0) known[effect.Id][depth] = length;
 			return length;
 		}
 
@@ -123,7 +139,8 @@ namespace engine::effects {
 			const uint64_t version = AuthoredVersion(store);
 			if (std::exchange(run.Authored, version) == version) return;
 			EventsOf(store, effect, run.Rows);
-			run.Length = LengthWithin(store, effect, run.Depth);
+			KnownLengths known;
+			run.Length = LengthWithin(store, effect, run.Depth, known);
 		}
 
 		// Whether an effect does something when `emitter`'s particles come or go.
@@ -235,10 +252,15 @@ namespace engine::effects {
 				const double end = to - static_cast<double>(event.Time);
 				int64_t first = 0, last = repeat;
 				if (interval > 0.0) {
-					first = begin > 0.0 ? static_cast<int64_t>(std::ceil(begin / interval)) : 0;
-					last = static_cast<int64_t>(
-						std::min(std::ceil(end / interval), static_cast<double>(repeat))
-					);
+					// Held to the repeats before they are whole numbers: a tiny interval
+					// makes more of them than an integer counts.
+					const auto after = [&](double seconds) {
+						return static_cast<int64_t>(
+							std::min(static_cast<double>(repeat), std::ceil(seconds / interval))
+						);
+					};
+					first = begin > 0.0 ? after(begin) : 0;
+					last = after(end);
 				} else if (begin > 0.0) {
 					continue;
 				}
@@ -441,7 +463,8 @@ namespace engine::effects {
 						// What was due in the last moment still happens.
 						run.Position = std::max(position - CATCH_UP_SECONDS, row.Position);
 						if (authored.Looped && length > 0.0) {
-							run.Loops = static_cast<uint32_t>(run.Position / length);
+							run.Loops =
+								static_cast<uint32_t>(std::min<double>(UINT32_MAX, run.Position / length));
 							run.Position = std::fmod(run.Position, length);
 							run.Done = false;
 						} else {
@@ -570,11 +593,13 @@ namespace engine::effects {
 	}
 
 	double EffectLength(const ecs::Store &store, Entity effect) {
-		return LengthWithin(store, effect, 0);
+		KnownLengths known;
+		return LengthWithin(store, effect, 0, known);
 	}
 
 	double EffectEventLength(const ecs::Store &store, const EffectEvent &event) {
-		return EventLengthWithin(store, event, 0);
+		KnownLengths known;
+		return EventLengthWithin(store, event, 0, known);
 	}
 
 	float EffectLevel(const EffectRuns *runs, Entity target) {
@@ -620,6 +645,8 @@ namespace engine::effects {
 	}
 
 	// --- the file and wire form ------------------------------------------------
+	//
+	// Each number is held to the range its property clamps to.
 
 	void WriteVisualEffects(core::ByteWriter &writer, const void *source, size_t count) {
 		const auto *effects = static_cast<const VisualEffect *>(source);
@@ -636,8 +663,9 @@ namespace engine::effects {
 		auto *effects = static_cast<VisualEffect *>(destination);
 		for (size_t index = 0; index < count; index++) {
 			if (reader.ReadUInt8() != EFFECT_FORMAT) return reader.Fail();
-			effects[index].Duration = reader.ReadFloat();
-			effects[index].TimeScale = reader.ReadFloat();
+			effects[index] = {};
+			effects[index].Duration = reader.ReadFloatWithin(0.0f, 100000.0f, 0.0f);
+			effects[index].TimeScale = reader.ReadFloatWithin(0.0f, 100.0f, 1.0f);
 			effects[index].Looped = reader.ReadBool();
 			effects[index].AutoPlay = reader.ReadBool();
 		}
@@ -666,23 +694,54 @@ namespace engine::effects {
 	void ReadEffectEvents(core::ByteReader &reader, void *destination, size_t count) {
 		auto *events = static_cast<EffectEvent *>(destination);
 		for (size_t index = 0; index < count; index++) {
-			EffectEvent &event = events[index];
+			EffectEvent &event = events[index] = {};
 			if (reader.ReadUInt8() != EFFECT_FORMAT) return reader.Fail();
 			event.Target = Entity{reader.ReadUInt64()};
 			event.Source = Entity{reader.ReadUInt64()};
-			event.Time = reader.ReadFloat();
-			event.Repeat = reader.ReadInt32();
-			event.Interval = reader.ReadFloat();
-			event.Duration = reader.ReadFloat();
-			event.FadeTime = reader.ReadFloat();
-			event.Count = reader.ReadInt32();
-			event.Chance = reader.ReadFloat();
-			event.VelocityInheritance = reader.ReadFloat();
+			event.Time = reader.ReadFloatWithin(0.0f, 100000.0f, event.Time);
+			event.Repeat = std::clamp(reader.ReadInt32(), 1, 10000);
+			event.Interval = reader.ReadFloatWithin(0.0f, 100000.0f, event.Interval);
+			event.Duration = reader.ReadFloatWithin(0.0f, 100000.0f, event.Duration);
+			event.FadeTime = reader.ReadFloatWithin(0.0f, 1000.0f, event.FadeTime);
+			event.Count = std::clamp(reader.ReadInt32(), 0, MAX_EVENT_PARTICLES);
+			event.Chance = reader.ReadFloatWithin(0.0f, 1.0f, event.Chance);
+			event.VelocityInheritance = reader.ReadFloatWithin(-100.0f, 100.0f, event.VelocityInheritance);
 			// A trigger from a newer build never fires here, rather than at once.
 			const uint8_t trigger = reader.ReadUInt8();
 			const bool known = trigger <= static_cast<uint8_t>(EffectTrigger::ParticleDied);
 			event.Trigger = known ? static_cast<EffectTrigger>(trigger) : EffectTrigger::Time;
 			event.Enabled = reader.ReadBool() && known;
+		}
+	}
+
+	// Field by field in the struct's own layout, which is how rows were first written.
+	void WriteEffectPlaybacks(core::ByteWriter &writer, const void *source, size_t count) {
+		const auto *rows = static_cast<const EffectPlayback *>(source);
+		for (size_t index = 0; index < count; index++) {
+			const EffectPlayback &row = rows[index];
+			writer.WriteDouble(row.Position);
+			writer.WriteUInt64(row.Tick);
+			writer.WriteDouble(row.Step);
+			writer.WriteUInt32(row.Revision);
+			writer.WriteBool(row.Playing);
+			writer.WriteBool(row.Cleared);
+			writer.WriteUInt16(0);
+		}
+	}
+
+	void ReadEffectPlaybacks(core::ByteReader &reader, void *destination, size_t count) {
+		// Longer than any play, and short enough to count in.
+		constexpr double LONGEST_SECONDS = 1.0e9;
+		auto *rows = static_cast<EffectPlayback *>(destination);
+		for (size_t index = 0; index < count; index++) {
+			EffectPlayback &row = rows[index] = {};
+			row.Position = reader.ReadDoubleWithin(0.0, LONGEST_SECONDS, 0.0);
+			row.Tick = reader.ReadUInt64();
+			row.Step = reader.ReadDoubleWithin(0.0, LONGEST_SECONDS, 0.0);
+			row.Revision = reader.ReadUInt32();
+			row.Playing = reader.ReadBool();
+			row.Cleared = reader.ReadBool();
+			(void)reader.ReadUInt16();
 		}
 	}
 }

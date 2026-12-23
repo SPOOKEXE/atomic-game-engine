@@ -282,11 +282,15 @@ namespace engine::scene {
 		// parameters; the instance only selects stable node names.
 		RenderEffects Effects;
 
+		// Which share of its pixels is drawn, from `LocalReveal`: 0 and 1 are all
+		// of them.
+		float Reveal = 0.0f;
+
 		// Number of consecutive transforms this drawable owns in the palette.
 		uint16_t SkinCount = 0;
 
 		// Keeps the flat payload free of implicit tail padding.
-		uint16_t SkinReserved[5] = {};
+		uint16_t SkinReserved[3] = {};
 	};
 
 	// Puts a row's LOD, hide and effect state back to a fresh row's, so the

@@ -164,6 +164,11 @@ Decisions the build made that the sections below leave open:
   becomes, so a split and a merge give back what was there. A merge of cells set
   differently is refused. It is one undo step, and a world that was baked is
   baked again after it.
+- Bake proxies makes a coarse mesh of every cell and of every block of 64, which a
+  viewer sees while the cells are not loaded (`docs/engine/HLOD.md`). Only what
+  changed is made again, it is one undo step, and a box beside the button shows
+  the proxies in the edit view. Validate counts the cells that look different from
+  theirs. Split and Merge take them away and bake new ones.
 - A bake and a publish first save the script tabs that are open. One that cannot
   be saved stops them.
 - Rebake reads the tree once and then writes every cell's bundle over several

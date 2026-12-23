@@ -21,6 +21,7 @@
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/TextChatService.hpp>
+#include <engine/vegetation/Streaming.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -58,10 +59,16 @@ namespace engine::script {
 		  Compute(limits.Compute ? limits.Compute(IdentityValue, store.Identity()) : nullptr),
 		  PackageOnly(limits.PackageOnly), TeleportNoticeCursor(NextTeleportNotice(store)),
 		  AffordanceInteractionCursor(FirstAffordanceInteraction(store)),
+		  VegetationEventCursor(vegetation::NextVegetationEvent(store)),
 		  TextChatCursor(FirstTextChatRecord(store)), ToolActivationCursor(scene::FirstToolActivation(store)),
-		  ContactReportCursor(NextContactReport(store)), CharacterCursor(scene::CharacterChangeCursor(store)),
-		  VideoEventCursor(gui::FirstVideoEvent(store)), SoundEventCursor(scene::FirstSoundEvent(store)),
-		  TagChangeCursor(scene::FirstTagChange(store)) {}
+		  ContactReportCursor(NextContactReport(store)), InputCursor(FirstInputActionNews(store)),
+		  CharacterCursor(scene::CharacterChangeCursor(store)), VideoEventCursor(gui::FirstVideoEvent(store)),
+		  SoundEventCursor(scene::FirstSoundEvent(store)), TagChangeCursor(scene::FirstTagChange(store)),
+		  MaskChangeCursor(scene::FirstMaskChange(store)) {}
+
+	Debugger Runtime::TakeDebugger() {
+		return std::exchange(Breakpoints, Debugger{});
+	}
 
 	Runtime::~Runtime() {
 		if (Compute) Compute->Detach();

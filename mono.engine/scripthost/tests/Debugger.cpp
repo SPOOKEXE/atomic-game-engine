@@ -5,11 +5,12 @@
 // than none, because it sends the reader to a place that is working.
 //
 // The other half - that an unarmed runtime pays nothing - is structural rather
-// than observable: `Run` switches single-step on only when `Armed()`, and the
-// case below pins that a runtime with no breakpoints catches nothing.
+// than observable: a breakpoint is an instruction patched into the code, and the
+// case below pins that a runtime with none catches nothing.
 
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/script/BreakHistory.hpp>
 #include <engine/script/Debugger.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
@@ -20,7 +21,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <memory>
-#include <span>
 #include <string>
 #include <vector>
 
@@ -53,12 +53,10 @@ TEST_CASE("a breakpoint fires on the line it was set on and nowhere else", "[deb
 	store.ResourceMutable<engine::script::SourceCache>()->Set(Name("probe.luau"), PROGRAM);
 
 	{
-		// Single step is switched on only when something is armed, so an
-		// empty debugger produces an empty log rather than a filtered one.
 		const auto runtime = MakeRuntime(store, Language::Luau);
 		CHECK_FALSE(runtime->Debug().Armed());
 		REQUIRE(runtime->Run(PROGRAM, "probe.luau"));
-		CHECK(runtime->Debug().Hits().empty());
+		CHECK_FALSE(runtime->Debug().HasCaptures());
 
 		// A disabled breakpoint is kept, so narrowing a problem down does not
 		// mean retyping line numbers, and it neither arms nor fires.
@@ -67,16 +65,16 @@ TEST_CASE("a breakpoint fires on the line it was set on and nowhere else", "[deb
 		CHECK(runtime->Debug().Breakpoints().size() == 1);
 		CHECK_FALSE(runtime->Debug().Armed());
 		REQUIRE(runtime->Run(PROGRAM, "probe.luau"));
-		CHECK(runtime->Debug().Hits().empty());
+		CHECK_FALSE(runtime->Debug().HasCaptures());
 
 		// Enabled, it reports the line asked for and no other. A capture on
 		// line 3 or 5 would send somebody to code that is working.
 		REQUIRE(runtime->Debug().Enable("probe.luau", 4, true));
 		REQUIRE(runtime->Debug().Armed());
 		REQUIRE(runtime->Run(PROGRAM, "probe.luau"));
-		REQUIRE_FALSE(runtime->Debug().Hits().empty());
-		for (const engine::script::DebugHit &hit : runtime->Debug().Hits())
-			CHECK(hit.Line == 4);
+		REQUIRE(runtime->Debug().HasCaptures());
+		for (const engine::script::DebugHit *hit : runtime->Debug().Latest())
+			CHECK(hit->Line == 4);
 	}
 
 	{
@@ -91,10 +89,10 @@ return a + b
 		const auto runtime = MakeRuntime(store, Language::Luau);
 		runtime->Debug().Add("examples/test.luau", 2);
 		REQUIRE(runtime->Run(SHORT, "examples/test.luau"));
-		REQUIRE_FALSE(runtime->Debug().Hits().empty());
-		for (const engine::script::DebugHit &hit : runtime->Debug().Hits()) {
-			CHECK(hit.Line == 2);
-			CHECK(hit.Source == "examples/test.luau");
+		REQUIRE(runtime->Debug().HasCaptures());
+		for (const engine::script::DebugHit *hit : runtime->Debug().Latest()) {
+			CHECK(hit->Line == 2);
+			CHECK(hit->Source == "examples/test.luau");
 		}
 	}
 
@@ -104,11 +102,11 @@ return a + b
 		const auto runtime = MakeRuntime(store, Language::Luau);
 		runtime->Debug().Add("probe.luau", 5);
 		REQUIRE(runtime->Run(PROGRAM, "probe.luau"));
-		const std::span<const engine::script::DebugHit> hits = runtime->Debug().Hits();
+		const std::vector<const engine::script::DebugHit *> hits = runtime->Debug().Latest();
 		REQUIRE_FALSE(hits.empty());
-		REQUIRE_FALSE(hits.front().Frames.empty());
+		REQUIRE_FALSE(hits.front()->Frames.empty());
 		bool foundThird = false;
-		for (const engine::script::DebugLocal &local : hits.front().Frames.front().Locals) {
+		for (const engine::script::DebugLocal &local : hits.front()->Frames.front().Locals) {
 			if (local.Name == "third") {
 				foundThird = true;
 				CHECK(local.Value == "3");
@@ -124,7 +122,7 @@ return a + b
 		runtime->Debug().Add("probe.luau", 4, BreakAction::Stop);
 		CHECK_FALSE(runtime->Run(PROGRAM, "probe.luau"));
 		CHECK(runtime->LastError().find("breakpoint") != std::string::npos);
-		CHECK_FALSE(runtime->Debug().Hits().empty());
+		CHECK(runtime->Debug().HasCaptures());
 	}
 }
 
@@ -134,9 +132,11 @@ TEST_CASE("the breakpoint list matches by tail, replaces, bounds its log and ado
 	// Luau reports a chunk by the name it was loaded under; a person types a
 	// file name. Both have to work or the feature is unusable from the panel.
 	debug.Add("enemy.luau", 12);
-	CHECK(debug.Match("scripts/ai/enemy.luau", 12) != nullptr);
-	CHECK(debug.Match("scripts/ai/enemy.luau", 13) == nullptr);
-	CHECK(debug.Match("scripts/ai/friend.luau", 12) == nullptr);
+	const auto named = [](const Debugger &list, std::string_view chunk) {
+		return list.NeedsOf(chunk) != Debugger::ChunkNeeds::Nothing;
+	};
+	CHECK(named(debug, "scripts/ai/enemy.luau"));
+	CHECK_FALSE(named(debug, "scripts/ai/friend.luau"));
 
 	// Two breakpoints on one line is two reports of one event and no way to
 	// tell which is which, so adding again replaces.
@@ -146,13 +146,17 @@ TEST_CASE("the breakpoint list matches by tail, replaces, bounds its log and ado
 
 	// A breakpoint inside a loop is the ordinary case, so the log is bounded,
 	// and the oldest hits go: somebody watching a loop wants what just happened.
-	for (size_t index = 0; index < Debugger::MAXIMUM_HITS * 2; index++) {
+	const uint64_t enemy = debug.Breakpoints().front().Id;
+	for (size_t index = 0; index < Debugger::MAXIMUM_CAPTURES * 2; index++) {
 		engine::script::DebugHit hit;
 		hit.Line = static_cast<int>(index);
-		debug.Record(std::move(hit));
+		debug.Record(enemy, std::move(hit));
 	}
-	REQUIRE(debug.Hits().size() == Debugger::MAXIMUM_HITS);
-	CHECK(debug.Hits().back().Line == static_cast<int>(Debugger::MAXIMUM_HITS * 2 - 1));
+	const engine::script::BreakHistory *history = debug.HistoryOf(enemy);
+	REQUIRE(history != nullptr);
+	REQUIRE(history->Captures.size() == Debugger::MAXIMUM_CAPTURES);
+	CHECK(history->CapturesDropped == Debugger::MAXIMUM_CAPTURES);
+	CHECK(history->Captures.back().Line == static_cast<int>(Debugger::MAXIMUM_CAPTURES * 2 - 1));
 
 	// **What survives a Stop.** The editor holds the master list and hands it
 	// to each new runtime: the breakpoints with their action and enabled flag,
@@ -162,13 +166,13 @@ TEST_CASE("the breakpoint list matches by tail, replaces, bounds its log and ado
 	Debugger fresh;
 	fresh.Adopt(debug);
 	REQUIRE(fresh.Breakpoints().size() == 2);
-	CHECK(fresh.Hits().empty());
+	CHECK_FALSE(fresh.HasCaptures());
 	CHECK(fresh.Breakpoints()[0].Action == BreakAction::Stop);
 	CHECK(fresh.Breakpoints()[0].Enabled);
 	CHECK_FALSE(fresh.Breakpoints()[1].Enabled);
 	CHECK(fresh.Armed());
-	CHECK(fresh.Match("enemy.luau", 12) != nullptr);
-	CHECK(fresh.Match("b.luau", 20) == nullptr);
+	CHECK(named(fresh, "enemy.luau"));
+	CHECK_FALSE(named(fresh, "b.luau"));
 
 	// `BeginRun` may hand the list to a runtime that already has it.
 	fresh.Adopt(debug);
@@ -203,11 +207,11 @@ TEST_CASE("a capture names the upvalues a function closed over", "[debugger]") {
 	runtime->Debug().Add("closure.luau", 6);
 	REQUIRE(runtime->Run(CLOSURE, "closure.luau"));
 
-	const std::span<const engine::script::DebugHit> hits = runtime->Debug().Hits();
+	const std::vector<const engine::script::DebugHit *> hits = runtime->Debug().Latest();
 	REQUIRE_FALSE(hits.empty());
-	REQUIRE_FALSE(hits.front().Frames.empty());
+	REQUIRE_FALSE(hits.front()->Frames.empty());
 
-	const engine::script::DebugFrame &frame = hits.front().Frames.front();
+	const engine::script::DebugFrame &frame = hits.front()->Frames.front();
 
 	const auto find = [](const std::vector<engine::script::DebugLocal> &named,
 						 std::string_view wanted) -> const engine::script::DebugLocal * {
@@ -240,6 +244,41 @@ TEST_CASE("a capture names the upvalues a function closed over", "[debugger]") {
 	CHECK(find(frame.Upvalues, "label") == nullptr);
 }
 
+TEST_CASE("a table with entries left out does not read as one without", "[debugger]") {
+	using engine::script::DebugLocal;
+	Store store("debug_test");
+	const auto runtime = MakeRuntime(store, Language::Luau);
+
+	// Their first 16 entries are the same, and so is all the text that fits.
+	runtime->Debug().Add("tables.luau", 7);
+	REQUIRE(runtime->Run(
+		"for _, count in { 16, 17 } do\n"
+		"\tlocal found = {}\n"
+		"\tfor index = 1, count do\n"
+		"\t\tfound[index] = { id = index, seen = true }\n"
+		"\tend\n"
+		"\tlocal size = #found\n"
+		"\tprint(size)\n"
+		"end\n",
+		"tables.luau"
+	));
+	std::vector<const DebugLocal *> tables;
+	for (const engine::script::DebugHit *hit : runtime->Debug().Latest()) {
+		REQUIRE_FALSE(hit->Frames.empty());
+		for (const DebugLocal &value : hit->Frames.front().Locals)
+			if (value.Name == "found") tables.push_back(&value);
+	}
+	REQUIRE(tables.size() == 2);
+	for (const DebugLocal *table : tables) {
+		CHECK(table->Entries.size() == DebugLocal::MAXIMUM_ENTRIES);
+		CHECK(table->Value.size() == DebugLocal::MAXIMUM_TEXT);
+		CHECK(table->Truncated);
+	}
+	CHECK_FALSE(tables[0]->Value.ends_with("...}"));
+	CHECK(tables[1]->Value.ends_with("...}"));
+	CHECK_FALSE(engine::script::SameValue(*tables[0], *tables[1]));
+}
+
 TEST_CASE("a chunk's own frame has locals and no upvalues", "[debugger]") {
 	Store store("debug_test");
 	const auto runtime = MakeRuntime(store, Language::Luau);
@@ -249,10 +288,10 @@ TEST_CASE("a chunk's own frame has locals and no upvalues", "[debugger]") {
 	runtime->Debug().Add("closure.luau", 8);
 	REQUIRE(runtime->Run(CLOSURE, "closure.luau"));
 
-	const std::span<const engine::script::DebugHit> hits = runtime->Debug().Hits();
+	const std::vector<const engine::script::DebugHit *> hits = runtime->Debug().Latest();
 	REQUIRE_FALSE(hits.empty());
 
-	const engine::script::DebugFrame &frame = hits.front().Frames.front();
+	const engine::script::DebugFrame &frame = hits.front()->Frames.front();
 
 	// At the top level `counter` is a local, not an upvalue - the opposite of
 	// what the inner frame reported for the same name, which is what makes the
@@ -293,9 +332,9 @@ TEST_CASE("BreakpointService is a studio's and nobody else's", "[debugger]") {
 
 	// **Absent rather than refusing.** A service that existed and answered "not
 	// in a game" to everything is a surface somebody writes against and then
-	// finds does nothing where it matters - and arming a breakpoint costs the
-	// whole runtime its speed, which a shipped server must not let a game script
-	// decide.
+	// finds does nothing where it matters - and a capture copies
+	// every local it finds, which a shipped server must not let one game script
+	// take from another.
 	const auto game = MakeRuntime(store, Language::Luau);
 	REQUIRE(game->Run("assert(BreakpointService == nil, 'a game script got the debugger')"));
 	CHECK_FALSE(game->Run("game:GetService('BreakpointService')"));
@@ -329,8 +368,8 @@ TEST_CASE("the service arms and disarms the same debugger the runtime reads", "[
 
 	// And it fires, which is the half a list alone would not prove.
 	REQUIRE(runtime->Run(PROGRAM, "probe.luau"));
-	REQUIRE_FALSE(runtime->Debug().Hits().empty());
-	CHECK(runtime->Debug().Hits().front().Line == 4);
+	REQUIRE(runtime->Debug().HasCaptures());
+	CHECK(runtime->Debug().Latest().front()->Line == 4);
 
 	REQUIRE(runtime->Run(
 		"local held = BreakpointService:GetBreakpoints()\n"

@@ -5,12 +5,12 @@
 --
 -- Modes, by `Camera.CameraType`:
 --   Custom, Follow   orbit the subject: right-drag, a locked pointer, a
---                    one-finger drag on a touch screen or the right stick
---                    turns; the wheel, I/O and a pinch zoom
+--                    one-finger drag on a touch screen or the `Look` action
+--                    turns; the `ZoomStep` and `Zoom` actions and a pinch zoom
 --                    between the player's CameraMinZoomDistance and
 --                    CameraMaxZoomDistance. Zoomed to the minimum, or with
 --                    Player.CameraMode = LockFirstPerson, the eye sits at the
---                    head (first person). Shift toggles shift lock when
+--                    head (first person). `ShiftLock` toggles shift lock when
 --                    Player.DevEnableMouseLock allows it.
 --   anything else    hands off: a script owns the pose.
 -- A finger is the camera's when it lands on no GUI and the thumbstick did not
@@ -35,6 +35,7 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local InputActionService = game:GetService("InputActionService")
 
 local ControlModule = require(script.Parent.ControlModule)
 
@@ -57,9 +58,7 @@ local PITCH_LIMIT = math.pi / 2 - 0.01
 local RADIANS_PER_PIXEL = 0.0035
 -- Radians per second at full stick.
 local STICK_TURN_SPEED = 2.5
--- Sticks below this read as centred.
-local STICK_DEADZONE = 0.2
--- Metres per second I and O zoom while held.
+-- Metres per second the `Zoom` action moves the eye while held.
 local KEY_ZOOM_SPEED = 8
 -- How far one wheel notch zooms: this fraction of the distance, at least the floor.
 local WHEEL_ZOOM_FRACTION = 0.15
@@ -112,7 +111,6 @@ local fadedBody: { BasePart } = {}
 local bodyFade = 0
 local lockedPointer = false
 local sentFacing = false
-local wheelNotches = 0
 -- The fingers that landed on no GUI, in the order they did: one of them turns
 -- the camera and two zoom it. And the turn made since the last frame.
 local touches: { InputObject } = {}
@@ -393,32 +391,7 @@ local function pointerTurn(): Vector2
 	if not turning then
 		return Vector2.new()
 	end
-	return UserInputService:GetMouseDelta()
-end
-
-local function activeGamepad(): EnumItem?
-	local pads = UserInputService:GetConnectedGamepads()
-	local last = UserInputService:GetLastInputType()
-	for _, pad in pads do
-		if pad == last then
-			return pad
-		end
-	end
-	return pads[1]
-end
-
-local function stick(keyCode: typeof(Enum.KeyCode.Thumbstick2)): Vector2
-	local pad = activeGamepad()
-	if pad == nil then
-		return Vector2.new()
-	end
-	for _, input in UserInputService:GetGamepadState(pad :: any) do
-		if input.KeyCode == keyCode then
-			local value = Vector2.new(input.Position.X, input.Position.Y)
-			return if value.Magnitude < STICK_DEADZONE then Vector2.new() else value
-		end
-	end
-	return Vector2.new()
+	return (InputActionService:GetActionValue("PointerLook") :: Vector2) * UserInputService.MouseDeltaSensitivity
 end
 
 local function step(delta: number)
@@ -466,22 +439,17 @@ local function step(delta: number)
 	yaw -= touchTurn.X * TOUCH_RADIANS_PER_PIXEL
 	pitch -= touchTurn.Y * TOUCH_RADIANS_PER_PIXEL
 	touchTurn = Vector2.new()
-	local right = stick(Enum.KeyCode.Thumbstick2)
-	yaw -= right.X * STICK_TURN_SPEED * delta
-	pitch -= right.Y * STICK_TURN_SPEED * delta
+	local steer = InputActionService:GetActionValue("Look") :: Vector2
+	yaw -= steer.X * STICK_TURN_SPEED * delta
+	pitch += steer.Y * STICK_TURN_SPEED * delta
 	pitch = math.clamp(pitch, -PITCH_LIMIT, PITCH_LIMIT)
 
 	-- Zoom.
-	if wheelNotches ~= 0 then
-		distance -= wheelNotches * math.max(distance * WHEEL_ZOOM_FRACTION, WHEEL_ZOOM_FLOOR)
-		wheelNotches = 0
+	local notches = InputActionService:GetActionValue("ZoomStep") :: number
+	if notches ~= 0 then
+		distance -= notches * math.max(distance * WHEEL_ZOOM_FRACTION, WHEEL_ZOOM_FLOOR)
 	end
-	if UserInputService:IsKeyDown(Enum.KeyCode.I) then
-		distance -= KEY_ZOOM_SPEED * delta
-	end
-	if UserInputService:IsKeyDown(Enum.KeyCode.O) then
-		distance += KEY_ZOOM_SPEED * delta
-	end
+	distance -= (InputActionService:GetActionValue("Zoom") :: number) * KEY_ZOOM_SPEED * delta
 	distance = math.clamp(distance, low, high)
 	local firstPerson = lockFirstPerson or distance <= low + FIRST_PERSON_TOLERANCE
 
@@ -535,21 +503,10 @@ end
 
 local connections: { RBXScriptConnection } = {}
 
-local function onInputBegan(input: InputObject, processed: boolean)
-	if processed then
-		return
-	end
-	if input.KeyCode == Enum.KeyCode.LeftShift or input.KeyCode == Enum.KeyCode.RightShift then
-		local _, _, _, allowed = settings()
-		if allowed then
-			shiftLock = not shiftLock
-		end
-	end
-end
-
-local function onInputChanged(input: InputObject, processed: boolean)
-	if not processed and input.UserInputType == Enum.UserInputType.MouseWheel then
-		wheelNotches += input.Position.Z
+local function onShiftLock()
+	local _, _, _, allowed = settings()
+	if allowed then
+		shiftLock = not shiftLock
 	end
 end
 
@@ -616,8 +573,7 @@ function CameraController:Enable()
 	enabled = true
 	subjectRoot = nil
 	RunService:BindToRenderStep("CameraController", Enum.RenderPriority.Camera, step)
-	table.insert(connections, UserInputService.InputBegan:Connect(onInputBegan))
-	table.insert(connections, UserInputService.InputChanged:Connect(onInputChanged))
+	table.insert(connections, InputActionService:GetActionSignal("ShiftLock", "Performed"):Connect(onShiftLock))
 	table.insert(connections, UserInputService.TouchStarted:Connect(onTouchStarted))
 	table.insert(connections, UserInputService.TouchMoved:Connect(onTouchMoved))
 	table.insert(connections, UserInputService.TouchEnded:Connect(onTouchEnded))

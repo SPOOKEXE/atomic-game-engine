@@ -23,8 +23,8 @@
 #include <engine/examples/Scene.hpp>
 #include <engine/game/CollisionContent.hpp>
 #include <engine/game/PhysicalParticles.hpp>
+#include <engine/game/ScriptNetwork.hpp>
 #include <engine/game/WeatherGround.hpp>
-#include <engine/game/WebSockets.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
@@ -83,6 +83,7 @@
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/ui/Fonts.hpp>
 #include <engine/ui/Theme.hpp>
+#include <engine/vegetation/Streaming.hpp>
 #include <engine/weather/Clock.hpp>
 
 #include <SDL3/SDL.h>
@@ -96,6 +97,7 @@
 #include "DataFactoryHost.hpp"
 #include "EditorState.hpp"
 #include "ExternalEditor.hpp"
+#include "InterfacePreview.hpp"
 #include "PlayedInput.hpp"
 #include "SourceEditor.hpp"
 #include "WeatherAudio.hpp"
@@ -357,8 +359,8 @@ namespace studio {
 	// The keys are what land in `studio.json` and they never change. A row may
 	// be renamed for the interface freely; renaming its key silently unticks it
 	// for everybody who had it on.
-	const std::array<Editor::DefaultWorldEntry, 22> &DefaultWorldCatalogue() {
-		static const std::array<Editor::DefaultWorldEntry, 22> catalogue{{
+	const std::array<Editor::DefaultWorldEntry, 24> &DefaultWorldCatalogue() {
+		static const std::array<Editor::DefaultWorldEntry, 24> catalogue{{
 			{"rings",
 			 "Rings",
 			 "Rings.luau",
@@ -484,6 +486,20 @@ namespace studio {
 			 "",
 			 "A firing range of projected decals: bullet holes on curved and swinging "
 			 "targets, scorches, footprints, a puddle and an area marker.",
+			 false},
+			{"effects",
+			 "Effects",
+			 "Effects.luau",
+			 "",
+			 "A quarry yard of mesh particles, with a blast, a firework and a sparking "
+			 "coil that each play their parts in time.",
+			 false},
+			{"interface-effects",
+			 "Interface Effects",
+			 "InterfaceEffects.luau",
+			 "",
+			 "A reward screen whose motion is particles in the interface: a glittering "
+			 "card, confetti, a fuse, snow, ink and a coin with a trail.",
 			 false},
 			{"magic",
 			 "Magic",
@@ -654,6 +670,7 @@ namespace studio {
 		  MaterialPreviewCompiler(State->MaterialPreviewCompiler) {
 		PlayedInput = std::make_unique<PlayedInputAdapter>();
 		PlayedInput->Translator.EnablePresentationInput();
+		PlayedInput->Scripted.EnablePresentationInput();
 		ResizeViewports(DEFAULT_EXTRA_VIEWPORTS);
 	}
 
@@ -679,6 +696,7 @@ namespace studio {
 		Overlays.resize(1 + extras);
 		State->Adornments.resize(1 + extras);
 		GuiLists.resize(1 + extras);
+		GuiParticles.resize(1 + extras);
 		GuiRouterStoreIdentities.resize(1 + extras);
 		GuiRouterRuntimeIdentities.resize(1 + extras);
 		ViewportPresentations.resize(1 + extras);
@@ -905,6 +923,8 @@ namespace studio {
 		// are the whole interface until somebody says otherwise. See
 		// `Keybinds::Load`.
 		LoadConfiguration();
+		State->InputProfiles =
+			std::make_unique<engine::inputactions::ProfileKeeper>(studio::InputProfileFolder());
 
 		// **After the configuration, because the scale lives in it.** The
 		// preferences page writes an interface scale and this is the only place
@@ -1181,6 +1201,16 @@ namespace studio {
 		// **After the game is loaded**, so the first thing a client can ask
 		// about is a universe that has its worlds rather than an empty one.
 		if (!StartControl() && Settings.DataFactory) return false;
+		if (Settings.DeviceBridgePort >= 0) {
+			std::string failure;
+			if (PlayedInput->Devices.Start(
+					{static_cast<uint16_t>(Settings.DeviceBridgePort), Settings.DeviceBridgeToken}, failure
+				))
+				Say("devices: listening on 127.0.0.1:" + std::to_string(PlayedInput->Devices.Port()) +
+					", token in " + PlayedInput->Devices.TokenFile().string());
+			else
+				Say("devices: " + failure, LogLevel::Error);
+		}
 
 		// **After the universe exists and before the first frame**, because a
 		// plugin holds a `Store &` and there has to be one. Reloaded whenever
@@ -1232,6 +1262,7 @@ namespace studio {
 		// to this editor and must outlive the task writing them.
 		if (State->WorldImport) State->WorldImport->Cancelled.store(true, std::memory_order_relaxed);
 		State->WorldImport.reset();
+		State->Vegetation.Plant.Stop();
 		WorldImportActive = false;
 		if (State->CellWait) State->CellWait->Cancelled.store(true, std::memory_order_relaxed);
 		State->CellWait.reset();
@@ -1240,6 +1271,7 @@ namespace studio {
 		// request the frame loop will never pump again would keep the process
 		// alive; Stop wakes it and joins.
 		ControlServer.Stop();
+		PlayedInput->Devices.Stop();
 		// Product rows capture editor and renderer services, so their guards must
 		// drain while those services still exist.
 		StudioInputControlHook.Close();
@@ -1482,6 +1514,11 @@ namespace studio {
 				}
 
 				PumpEvents(waitedEvent ? &*waitedEvent : nullptr);
+				DriveScriptInput();
+				if (Universe != nullptr)
+					PlayedInput->Devices.Serve(
+						*Universe, PlayedInput->AutomatedWorld, engine::core::Clock::Seconds()
+					);
 
 				// **Between input and simulation**, which is where a person's click
 				// would have landed. A tool that starts a world or writes a property
@@ -2645,7 +2682,8 @@ namespace studio {
 			}
 		}
 
-		if (!PreviewWanted.empty() || ProceduralPreviewWanted || MaterialPreviewWanted) {
+		if (!PreviewWanted.empty() || ProceduralPreviewWanted || MaterialPreviewWanted ||
+			State->Vegetation.PictureWanted) {
 			Candidates.push_back(PreviewSlot());
 		}
 
@@ -2705,6 +2743,7 @@ namespace studio {
 		if (viewport == PreviewSlot()) {
 			if (ProceduralPreviewWanted && RenderProceduralPreviewSlot()) return;
 			if (MaterialPreviewWanted && RenderMaterialPreviewSlot()) return;
+			if (RenderVegetationPreviewSlot()) return;
 			if (RenderPreviewSlot()) {
 				PreviewWanted.clear();
 				return;
@@ -3196,6 +3235,7 @@ namespace studio {
 		const bool clientPresentation = visual.IsValid() && ModeOf(visual) == RunMode::Play;
 		const bool particlesEnabled =
 			ShowParticleEmitters && (!clientPresentation || ClientSettings.EnableParticles);
+		bool interfaceParticlesMoved = false;
 		if (visual.IsValid() && !remoteEye) {
 			ENGINE_PROFILE_CAT("viewport collect scene", engine::core::ProfileCategory::Render);
 			const Name worldProfile = Universe->SettingsOf(visual).RenderingProfile;
@@ -3553,6 +3593,20 @@ namespace studio {
 						GuiLists[viewport].DamageValid(),
 						GuiLists[viewport].Damage()
 					);
+					engine::effects::InterfaceParticleFrame &particles = GuiParticles[viewport];
+					interfaceParticlesMoved = PreviewInterfaceParticles(
+						store,
+						GuiLists[viewport].Commands(),
+						GuiLists[viewport].Signature(),
+						engine::core::Clock::Seconds(),
+						InterfacePreviewOf(
+							particlesEnabled,
+							IsRunning(shown) || IsReplicaWorld(shown),
+							IsActivelyRunning(shown)
+						),
+						particles
+					);
+					GameInterface.SubmitParticles(particles);
 				}
 
 				if (shown != visual && !remoteEye) {
@@ -3947,6 +4001,7 @@ namespace studio {
 		const bool weatherWorkPending = Renderer.HasPendingWeatherWork(view.World);
 		damage.Environment = damage.Environment || weatherWorkPending;
 		damage.Scene = damage.Scene || weatherWorkPending;
+		damage.GameInterface = damage.GameInterface || interfaceParticlesMoved;
 		damage.Overlay = Overlay.IsDirty();
 		const engine::render::PresentationCacheApplicability cacheApplicability{
 			.Objects = !view.Instances.empty() || view.Grid.Enabled,
@@ -4317,6 +4372,7 @@ namespace studio {
 		engine::physics::RegisterPhysicsSystems(systems);
 		engine::weather::RegisterWeatherClockSystem(systems);
 		engine::scene::RegisterTerrainSystem(systems);
+		engine::vegetation::RegisterVegetationSystem(systems, engine::vegetation::VegetationRole::Presented);
 		engine::game::RegisterWeatherGroundSystem(systems);
 		engine::game::RegisterPhysicalParticleSystem(systems);
 
@@ -7312,6 +7368,8 @@ namespace studio {
 		if (IsReplicaWorld(world)) {
 			return false;
 		}
+		// Undo names what the stroke changed in the store the run replaces.
+		EndMaskStroke(true);
 
 		// **Script buffers first, and the order is the whole point.** What is
 		// on screen has to be in the world before the snapshot is taken -
@@ -7360,7 +7418,7 @@ namespace studio {
 		engine::script::RuntimeLimits limits;
 		limits.Compute = Renderer.ComputeForWorld(std::string(Universe->NameOf(world).Text()));
 		limits.NodeGraphs = client::PipelineGraphHost(RenderingProfiles);
-		limits.WebSockets = engine::game::MakeWebSocketFactory(Settings.WebSockets);
+		Settings.Network.Allow(limits);
 		// **The authority is a server and nothing else, in Play as in Run.**
 		// Play's clients are replicas with runtimes of their own
 		// (`SpawnPlayer`), which run every `LocalScript` a client should; a
@@ -7527,6 +7585,7 @@ namespace studio {
 		GalleryScanned = false;
 		if (Dragging.Axis >= 0 && Dragging.World == world) CancelGizmoDrag();
 		if (SurfaceDragging.Active && SurfaceDragging.World == world) CancelSurfaceDrag();
+		if (State->SurfaceMasks.Stroke.World == world) State->SurfaceMasks.Stroke = {};
 		if (GuiDragging.World == world || PendingGuiEdit.World == world) CancelGuiDrag();
 		if (CommandWorld == world) {
 			CommandHost.Vm.reset();
@@ -7680,6 +7739,7 @@ namespace studio {
 		}
 
 		const WorldId replica = link.ReplicaWorld();
+		KeepHistory(replica, link.ReplicaRuntime().get());
 		RetireWorldGuiInput(replica);
 		CloseClientViewports(replica);
 		StopPlaytestPlugins(replica);
@@ -7789,6 +7849,7 @@ namespace studio {
 		const auto snapshotScripts = std::move(record->SnapshotScripts);
 		const auto snapshotTabs = std::move(record->SnapshotTabs);
 		const auto snapshotHandles = std::move(record->SnapshotHandles);
+		KeepHistory(world, record->Runtime.get());
 		record->Runtime.reset();
 
 		Runs.erase(

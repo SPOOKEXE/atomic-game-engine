@@ -126,7 +126,7 @@ namespace engine::render {
 			const core::Name owner = state.TextureContentOwnerWithFallback(
 				wanted.Name, wanted.Owner, wanted.World, wanted.ViewWorld
 			);
-			source.Texture = wanted.Name.IsValid() ? state.Textures.Find(wanted.Name, owner) : nullptr;
+			source.Texture = wanted.Name.IsValid() ? state.Textures.Peek(wanted.Name, owner) : nullptr;
 			if (source.Texture != nullptr &&
 				state.Textures.SizeOf(wanted.Name, source.Width, source.Height, owner)) {
 				// A streamed texture's handle starts at its resident level.

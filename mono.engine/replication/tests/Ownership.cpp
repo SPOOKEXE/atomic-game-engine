@@ -20,7 +20,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
+#include <span>
+#include <string_view>
 #include <vector>
 
 TEST_SUITE_ID("engine.replication.ownership")
@@ -45,19 +48,37 @@ namespace ownership_test {
 		int Value = 0;
 	};
 
+	// Counts how often its reader runs.
+	struct Counted {
+		int Value = 0;
+		static inline int Reads = 0;
+	};
+
 	void RegisterTypes() {
 		static bool once = [] {
 			engine::ecs::Components::Register<Spot>("ownership_test.Spot");
 			engine::ecs::Components::Register<Hidden>("ownership_test.Hidden");
+			engine::ecs::Components::Register<Counted>(
+				"ownership_test.Counted",
+				[](engine::core::ByteWriter &writer, const void *, size_t count) {
+					for (size_t index = 0; index < count; index++)
+						writer.WriteInt32(1);
+				},
+				[](engine::core::ByteReader &reader, void *, size_t count) {
+					Counted::Reads += static_cast<int>(count);
+					for (size_t index = 0; index < count; index++)
+						(void)reader.ReadInt32();
+				}
+			);
 			return true;
 		}();
 		(void)once;
 	}
 
 	// The bytes a client would put on the wire.
-	std::vector<std::byte> Encode(const Delta &delta) {
+	template <class Message> std::vector<std::byte> Encode(const Message &message) {
 		engine::core::ByteWriter writer;
-		WriteMessage(writer, delta);
+		WriteMessage(writer, message);
 		return {writer.Bytes().begin(), writer.Bytes().end()};
 	}
 
@@ -206,6 +227,111 @@ TEST_CASE("owning an entity does not grant a component", "[replication][ownershi
 	REQUIRE(server.Receive(SpotsFor(entities, values, 3)));
 	REQUIRE(server.Apply() == ApplyStatus::Ok);
 	CHECK(server.World.Get<Spot>(mine)->X == 5.0f);
+}
+
+TEST_CASE("a component no client may write is refused unread", "[replication][ownership][hostile]") {
+	// A reader takes bytes as they come, and what it costs is up to them. A client
+	// chooses which one runs by naming its component, so only those it may write run.
+	Server server;
+	const Entity mine = server.World.Create();
+	server.World.Set<Spot>(mine, Spot{1.0f});
+	server.Owns(mine);
+
+	Store scratch("ownership_client");
+	scratch.CreateAt(mine);
+	scratch.Set<Counted>(mine, Counted{});
+	scratch.Set<Spot>(mine, Spot{5.0f});
+	const std::array<Entity, 1> entities{mine};
+	const std::array<Name, 2> components{Name("ownership_test.Counted"), Name("ownership_test.Spot")};
+
+	Counted::Reads = 0;
+	REQUIRE(server.Receive(BuildSubmission(scratch, 1, entities, components)));
+	REQUIRE(server.Apply() == ApplyStatus::Ok);
+	CHECK(Counted::Reads == 0);
+	CHECK_FALSE(server.World.Has<Counted>(mine));
+	CHECK(server.World.Get<Spot>(mine)->X == 5.0f);
+	CHECK(server.Authority_.Stats().Unowned == 1);
+
+	// Nor one that is sent to clients and may not come back.
+	server.Authority_.Replicate(Name("ownership_test.Counted"));
+	server.Authority_.SetSubmittable({Name("ownership_test.Spot")});
+	REQUIRE(server.Receive(BuildSubmission(scratch, 2, entities, components)));
+	REQUIRE(server.Apply() == ApplyStatus::Ok);
+	CHECK(Counted::Reads == 0);
+	CHECK(server.Authority_.Stats().Unowned == 2);
+}
+
+TEST_CASE("a client cannot add to the server's names", "[replication][ownership][hostile]") {
+	// A name lives as long as the process, so each one a client makes up is kept.
+	Server server;
+	const Entity mine = server.World.Create();
+	server.World.Set<Spot>(mine, Spot{1.0f});
+	server.Owns(mine);
+
+	// Written with a name of the same length and changed in the bytes, because
+	// both ends of this test share one table.
+	const auto forged = [](std::vector<std::byte> bytes, std::string_view from, std::string_view to) {
+		const auto text = std::as_bytes(std::span(from));
+		const auto at = std::ranges::search(bytes, text);
+		REQUIRE_FALSE(at.empty());
+		std::ranges::copy(std::as_bytes(std::span(to)), at.begin());
+		return bytes;
+	};
+	constexpr std::string_view KNOWN = "ownership_test.Spot";
+	constexpr std::string_view UNKNOWN = "ownership_test.Sp0t";
+
+	const std::array<Entity, 1> entities{mine};
+	const std::array<float, 1> values{5.0f};
+	const std::vector<std::byte> delta = Encode(SpotsFor(entities, values, 1));
+	engine::replication::GroupSignatures audit;
+	audit.Components = {Name(KNOWN)};
+	engine::replication::SchemaChunk schema;
+	schema.Component = Name(KNOWN);
+	schema.TotalBytes = 4;
+	schema.Bytes = std::vector<std::byte>(4);
+
+	const size_t names = Name::Count();
+	const auto refused = [&](const std::vector<std::byte> &message) {
+		CHECK_FALSE(server.Authority_.Receive(server.Handle, forged(message, KNOWN, UNKNOWN)));
+		CHECK_FALSE(Name::Exists(UNKNOWN));
+	};
+	refused(delta);
+	refused(Encode(audit));
+	refused(Encode(schema));
+	CHECK(server.Apply() == ApplyStatus::Ok);
+	CHECK(server.World.Get<Spot>(mine)->X == 1.0f);
+	CHECK(Name::Count() == names);
+
+	// A name both ends have is read as before.
+	REQUIRE(server.Authority_.Receive(server.Handle, delta));
+	REQUIRE(server.Apply() == ApplyStatus::Ok);
+	CHECK(server.World.Get<Spot>(mine)->X == 5.0f);
+}
+
+TEST_CASE("a client removes nothing from what it owns", "[replication][ownership][hostile]") {
+	// Owning a body is saying where it is, and a body with no place is not that.
+	Server server;
+	const Entity mine = server.World.Create();
+	server.World.Set<Spot>(mine, Spot{1.0f});
+	server.Owns(mine);
+
+	const std::array<Entity, 1> entities{mine};
+	const std::array<float, 1> values{5.0f};
+	Delta delta = SpotsFor(entities, values, 1);
+	delta.Components.front().Removed = {mine};
+	REQUIRE(server.Receive(delta));
+	REQUIRE(server.Apply() == ApplyStatus::Ok);
+	REQUIRE(server.World.Has<Spot>(mine));
+	CHECK(server.World.Get<Spot>(mine)->X == 5.0f);
+	CHECK(server.Authority_.Stats().Unowned == 1);
+
+	delta.Tick = 2;
+	delta.Components.front().Entities.clear();
+	delta.Components.front().Values.clear();
+	REQUIRE(server.Receive(delta));
+	REQUIRE(server.Apply() == ApplyStatus::Ok);
+	CHECK(server.World.Has<Spot>(mine));
+	CHECK(server.Authority_.Stats().Unowned == 2);
 }
 
 TEST_CASE("a submission older than the last one is refused", "[replication][ownership]") {

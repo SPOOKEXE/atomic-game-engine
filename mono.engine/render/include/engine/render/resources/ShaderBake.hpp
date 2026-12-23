@@ -10,6 +10,7 @@
 
 #include <engine/assets/Shader.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/render/resources/ShaderCompiler.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -24,8 +25,6 @@ namespace engine::ecs {
 }
 
 namespace engine::render {
-	class ShaderCompiler;
-
 	// The `ShaderData::ShaderAbi` of a bake.
 	inline constexpr std::string_view BAKED_SURFACE_ABI = "atomic.baked-surface.v1";
 
@@ -33,9 +32,18 @@ namespace engine::render {
 	inline constexpr size_t MAXIMUM_BAKED_PROGRAMS = 1024;
 	inline constexpr size_t MAXIMUM_BAKED_BYTES = 64 * 1024 * 1024;
 
-	// SPIR-V by the key of the text it was compiled from.
-	using BakedPrograms = std::unordered_map<std::string, std::vector<uint32_t>>;
+	// One validated program of a bake.
+	struct BakedProgram {
+		// What the container files it under, which its entry point agrees with.
+		ShaderStage Stage = ShaderStage::Fragment;
+		std::vector<uint32_t> SpirV;
+	};
 
+	// Programs by the key of the text each was compiled from. The key is the bake's own
+	// word, so a caller also checks that the stage is the one it wants.
+	using BakedPrograms = std::unordered_map<std::string, BakedProgram>;
+
+	// What `BakeMaterialGraph` made of one graph, or why it made nothing.
 	struct ShaderBake {
 		assets::ShaderData Data;
 		// The surfaces baked: one per keyword set in use, and one per layer stack
@@ -52,6 +60,7 @@ namespace engine::render {
 	// is refused, so a bake is never of an older text than the document it is of.
 	ShaderBake BakeMaterialGraph(ecs::Store &store, ecs::Entity graph, ShaderCompiler &compiler);
 
-	// The programs of a bake, or why it is not one.
+	// The programs of a bake, or why it is not one. Every program is validated, so one
+	// this fills in may be given to a driver.
 	std::optional<std::string> ReadBakedPrograms(const assets::ShaderData &data, BakedPrograms &out);
 }

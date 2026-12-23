@@ -169,6 +169,26 @@ The build cannot refuse most of these, so they are conventions.
 - Zero `SurfaceBounces` means the world has no opinion.
 - `FogEffect` is the one linear fog; `Atmosphere` is scattering.
 
+## Surface masks
+
+The guide is [SURFACE_MASKS.md](../../docs/engine/SURFACE_MASKS.md).
+
+- Paint is `max`, erase is `min`. An edit whose result depends on the order or
+  the spacing of its stamps breaks replay and two people painting at once.
+- A tile's key means a place only with the `CellSize` and `PaintedSize` beside
+  it. Hand the masks along with a key, never the key alone.
+- `Keys` ascend, `Tiles` match them and no tile is bare. `SurfaceMaskCodec` refuses
+  bytes that break this, so nothing past it checks again. It reads saves, replicas
+  and clipboards: run `just surface-mask-fuzz` after a change to it.
+- A generated terrain chunk holds nothing. `MaskHolderOf` gives `Workspace.Terrain`.
+- `ScatterMask` may read only the seed, whole grid cells and the painted shapes.
+  An entity id, a visiting order or the asked box in a point's place breaks the
+  seam between two regions. The box only decides which points are given.
+- `REACH` in `SurfaceMaskScatter.cpp` covers every round. More rounds need more
+  reach, or a point depends on which box asked.
+- A replica adopts rows and writes none, so changes are found by revision
+  (`TakeMaskChanges`), never by a log beside the writes.
+
 ## Wire
 
 - `Wire.hpp`'s error depends on the extent it covers. State a bound only with a
@@ -207,6 +227,22 @@ another world.
   authority, client prediction and a wormhole throat.
 - A stored cell's handles are alive and have no class. Ask `IsRegionLoaded`
   before you rely on ground being there.
+
+## Virtual devices and automation
+
+- `VirtualDeviceRegistry` is world state and a resource. It is never saved, sent or
+  replicated. Its handles are local entities, so an old handle finds nothing.
+- `Commit` checks a whole sample before it writes a field. A refused sample changes
+  a counter and an event, and no value.
+- The registry never calls out. Readers take `VirtualDeviceEvent`s by number, and a
+  slow reader is told how many it missed.
+- A sample is immutable and shared. Replace `Current`, never write through it.
+- A cancel puts every field back to neutral once. A second cancel is nothing.
+- A `VirtualDevicePlayback` puts recorded samples in place and runs no callback of a
+  producer, no focus rule and no silence rule. Its `Step` is the only writer then.
+- `AutomationState` holds what a script asked for, by tick. The host feeds it through
+  `input::AutomationDriver` into its one input path. Nothing else may press for a
+  script.
 
 ## Check a change
 

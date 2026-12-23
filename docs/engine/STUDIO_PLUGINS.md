@@ -137,6 +137,9 @@ the frame graph (Script category). A span still open when the current callback
 returns or yields is closed there. `debug.traceback` and `debug.addlabel` are in
 [SCRIPT_TRACEBACKS.md](SCRIPT_TRACEBACKS.md).
 
+A Luau plugin can set breakpoints in game scripts and read what they recorded
+through `BreakpointService`. See [BREAKPOINTS.md](BREAKPOINTS.md).
+
 An `AnimationTrack` with `IsPlaying` set plays in a world that is not running,
 as a preview: Studio advances playing tracks by the frame time and the
 `Animator` poses the rig in the viewport. A running world advances its tracks

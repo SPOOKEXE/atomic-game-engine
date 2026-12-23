@@ -61,8 +61,11 @@ namespace engine::imagegraph::detail {
 	}
 
 	// Grows covered pixels (alpha one) of an RGBA float tile into uncovered neighbours, one
-	// ring per pass, averaging the covered 4-neighbours.
-	inline void DilateTile(uint32_t width, uint32_t height, uint32_t padding, std::vector<float> &rgba) {
+	// ring per pass, averaging the covered 4-neighbours. Without `blend` a pixel takes one of
+	// them whole, for values that mean nothing when mixed.
+	inline void DilateTile(
+		uint32_t width, uint32_t height, uint32_t padding, std::vector<float> &rgba, bool blend = true
+	) {
 		const size_t pixels = size_t(width) * height;
 		// Each ring reads only what earlier rings covered, so its pixels are averaged
 		// first and written together; the next ring borders what this one wrote.
@@ -89,7 +92,7 @@ namespace engine::imagegraph::detail {
 				int covered = 0;
 				neighbours(index, [&](size_t other) {
 					const float *neighbour = &rgba[other * 4];
-					if (neighbour[3] == 0) return;
+					if (neighbour[3] == 0 || (!blend && covered > 0)) return;
 					for (size_t channel = 0; channel < 3; ++channel)
 						sum[channel] += neighbour[channel];
 					++covered;

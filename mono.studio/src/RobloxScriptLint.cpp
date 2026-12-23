@@ -23,6 +23,7 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/script/ServiceCatalogue.hpp>
+#include <engine/vegetation/Layer.hpp>
 
 #include <algorithm>
 #include <array>
@@ -291,6 +292,7 @@ namespace studio {
 
 		engine::game::RegisterGameClasses();
 		engine::effects::RegisterEffectClasses();
+		engine::vegetation::RegisterVegetationClasses();
 		// A fresh world's roots are the services a script will find by name.
 		Checker checker;
 		{

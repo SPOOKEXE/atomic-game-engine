@@ -23,8 +23,28 @@
 namespace engine::render {
 
 	namespace {
-		uint64_t TextureKey(const core::Name &name, core::Name owner) {
-			return (uint64_t(owner.Id()) << 32) | name.Id();
+		SDL_GPUSamplerCreateInfo SharedSamplerSettings() {
+			SDL_GPUSamplerCreateInfo sampler{};
+			sampler.min_filter = SDL_GPU_FILTER_LINEAR;
+			sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
+			sampler.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+
+			// Imported model coordinates may exceed one; repeat avoids edge smearing.
+			sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+			sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+			sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+
+			// **`max_lod` is the field that turns the chain on**, and leaving it at
+			// its zero-initialised value is the whole of how a mip chain gets built,
+			// uploaded and never sampled: `mipmap_mode` has said LINEAR since v0.8,
+			// and a clamp of zero pins every fetch to level zero regardless. The
+			// bound is past `assets::MipLevelCount`'s largest answer, which is what
+			// "as many levels as the texture has" is spelled as here - SDL takes a
+			// LOD clamp rather than a level count, so a per-texture number would have
+			// to be a per-texture sampler.
+			sampler.min_lod = 0.0f;
+			sampler.max_lod = 32.0f;
+			return sampler;
 		}
 
 		std::optional<size_t>
@@ -53,42 +73,18 @@ namespace engine::render {
 		Shutdown();
 	}
 
-	namespace {
-		// How materials are sampled: smooth across texels and levels, and repeating,
-		// because imported model coordinates may exceed one.
-		//
-		// **`max_lod` is the field that turns the chain on**, and leaving it at
-		// its zero-initialised value is the whole of how a mip chain gets built,
-		// uploaded and never sampled: `mipmap_mode` has said LINEAR since v0.8,
-		// and a clamp of zero pins every fetch to level zero regardless. The
-		// bound is past `assets::MipLevelCount`'s largest answer, which is what
-		// "as many levels as the texture has" is spelled as here - SDL takes a
-		// LOD clamp rather than a level count, so a per-texture number would have
-		// to be a per-texture sampler.
-		SDL_GPUSamplerCreateInfo MaterialSamplerInfo() {
-			SDL_GPUSamplerCreateInfo sampler{};
-			sampler.min_filter = SDL_GPU_FILTER_LINEAR;
-			sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
-			sampler.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
-			sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-			sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-			sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-			sampler.min_lod = 0.0f;
-			sampler.max_lod = 32.0f;
-			return sampler;
+	SDL_GPUSampler *TextureTable::MaterialSampler(uint32_t fade, uint32_t bias) {
+		if (fade == 0 && bias == 0) return SharedSampler;
+		const size_t index = size_t(fade) * (BIAS_STEPS + 1) + bias;
+		if (index >= MaterialSamplers.size()) MaterialSamplers.resize(index + 1);
+		SDL_GPUSampler *&held = MaterialSamplers[index];
+		if (held == nullptr) {
+			SDL_GPUSamplerCreateInfo info = SharedSamplerSettings();
+			info.min_lod = float(fade) / float(FADE_STEPS);
+			info.mip_lod_bias = -0.25f * float(bias);
+			held = SDL_CreateGPUSampler(Device, &info);
 		}
-	}
-
-	SDL_GPUSampler *TextureTable::BiasedSampler(float bias) {
-		const long step = std::lround(std::clamp(-bias, 0.0f, 2.0f) * 4.0f);
-		if (step == 0) return SharedSampler;
-		SDL_GPUSampler *&sampler = BiasedSamplers[static_cast<size_t>(step - 1)];
-		if (sampler == nullptr) {
-			SDL_GPUSamplerCreateInfo info = MaterialSamplerInfo();
-			info.mip_lod_bias = -0.25f * static_cast<float>(step);
-			sampler = SDL_CreateGPUSampler(Device, &info);
-		}
-		return sampler != nullptr ? sampler : SharedSampler;
+		return held != nullptr ? held : SharedSampler;
 	}
 
 	bool TextureTable::Initialise(SDL_GPUDevice *device, bool retainSources, size_t maximumBytes) {
@@ -99,7 +95,7 @@ namespace engine::render {
 			return false;
 		}
 
-		SDL_GPUSamplerCreateInfo sampler = MaterialSamplerInfo();
+		SDL_GPUSamplerCreateInfo sampler = SharedSamplerSettings();
 		SharedSampler = SDL_CreateGPUSampler(Device, &sampler);
 		if (SharedSampler == nullptr) {
 			ENGINE_ERROR("texture table: sampler: {}", SDL_GetError());
@@ -172,9 +168,16 @@ namespace engine::render {
 	}
 
 	void TextureTable::Shutdown() {
-		for (const auto &[frame, texture] : Retired)
-			if (Device != nullptr) gpu::ReleaseTexture(Device, texture);
+		for (auto &[key, entry] : Textures)
+			DropIncoming(entry);
+		for (const RetiredTexture &retired : Retired)
+			if (Device != nullptr) gpu::ReleaseTexture(Device, retired.Texture);
+		for (SDL_GPUSampler *sampler : MaterialSamplers)
+			if (Device != nullptr && sampler != nullptr) SDL_ReleaseGPUSampler(Device, sampler);
 		Retired.clear();
+		MaterialSamplers.clear();
+		Fading.clear();
+		IncomingBytes = RetiredBytes = StreamPeak = 0;
 		if (Device != nullptr) {
 			AbandonBands();
 			for (const auto &[name, entry] : Textures) {
@@ -199,10 +202,6 @@ namespace engine::render {
 		Awaiting.clear();
 		DefaultHandle = nullptr;
 		MissingHandle = nullptr;
-		for (SDL_GPUSampler *&sampler : BiasedSamplers)
-			if (SDL_GPUSampler *const held = std::exchange(sampler, nullptr);
-				held != nullptr && Device != nullptr)
-				SDL_ReleaseGPUSampler(Device, held);
 		SharedSampler = nullptr;
 		NearestSampler = nullptr;
 		UploadedBytes = 0;
@@ -573,7 +572,16 @@ namespace engine::render {
 			auto stream = std::make_shared<Entry::Streamed>();
 			stream->Source = std::make_shared<const assets::TextureData>(image);
 			stream->Base = stream->Resident = stream->Wanted = firstLevel;
-			stream->Label = std::string(name.Text());
+			stream->Table = this;
+			stream->ChainBytes.resize(image.LevelCount());
+			size_t chain = 0;
+			for (uint32_t level = image.LevelCount(); level-- > 0;) {
+				chain += size_t(assets::MipExtent(image.Width, level)) *
+						 assets::MipExtent(image.Height, level) * storage->BytesPerPixel;
+				stream->ChainBytes[level] = chain;
+			}
+			// An eighth of the base on each side still tells one material from another.
+			stream->Tail = std::min(firstLevel + 3, image.LevelCount() - 1);
 			prepared.Stream = std::move(stream);
 		}
 		if (destination->Texture != nullptr) gpu::ReleaseTexture(Device, destination->Texture);
@@ -801,10 +809,34 @@ namespace engine::render {
 		return true;
 	}
 
+	namespace {
+		// Read first: many threads mark one texture, and a store takes the line from all of them.
+		void MarkRead(bool &mark) {
+			if (std::atomic_ref shared(mark); !shared.load(std::memory_order_relaxed))
+				shared.store(true, std::memory_order_relaxed);
+		}
+	}
+
 	SDL_GPUTexture *TextureTable::Find(const core::Name &name, core::Name owner) const {
 		if (!name.IsValid()) {
 			return nullptr;
 		}
+		const auto found = Textures.find(TextureKey(name, owner));
+		if (found == Textures.end()) return nullptr;
+		if (const auto &stream = found->second.Stream; stream != nullptr) MarkRead(stream->Touched);
+		return found->second.Texture;
+	}
+
+	SDL_GPUTexture *TextureTable::FindWorn(const core::Name &name, core::Name owner) const {
+		if (!name.IsValid()) return nullptr;
+		const auto found = Textures.find(TextureKey(name, owner));
+		if (found == Textures.end()) return nullptr;
+		if (const auto &stream = found->second.Stream; stream != nullptr) MarkRead(stream->Worn);
+		return found->second.Texture;
+	}
+
+	SDL_GPUTexture *TextureTable::Peek(const core::Name &name, core::Name owner) const {
+		if (!name.IsValid()) return nullptr;
 		const auto found = Textures.find(TextureKey(name, owner));
 		return found == Textures.end() ? nullptr : found->second.Texture;
 	}
@@ -1064,153 +1096,5 @@ namespace engine::render {
 		});
 		if (removed != 0) TimingGeneration++;
 		return removed;
-	}
-
-	void TextureTable::SetStreaming(size_t budget, size_t uploadPerFrame, uint32_t baseSide) {
-		StreamBudget = budget;
-		StreamUploadPerFrame = uploadPerFrame;
-		StreamBaseSide = std::max(baseSide, 1u);
-	}
-
-	void
-	TextureTable::RequestDetail(const core::Name &name, core::Name owner, uint32_t level, float priority) {
-		const auto found = Textures.find(TextureKey(name, owner));
-		if (found == Textures.end() || found->second.Stream == nullptr) return;
-		auto &stream = *found->second.Stream;
-		// The finest asked for this frame, or the first ask since the last.
-		if (stream.LastRequested != StreamFrame) {
-			stream.Wanted = level;
-			stream.Priority = priority;
-		} else {
-			stream.Wanted = std::min(stream.Wanted, level);
-			stream.Priority = std::max(stream.Priority, priority);
-		}
-		stream.LastRequested = StreamFrame;
-	}
-
-	void TextureTable::Prewarm(const core::Name &name, core::Name owner, uint32_t level, uint32_t frames) {
-		const auto found = Textures.find(TextureKey(name, owner));
-		if (found == Textures.end() || found->second.Stream == nullptr) return;
-		auto &stream = *found->second.Stream;
-		stream.PrewarmLevel = level;
-		stream.PrewarmUntil = StreamFrame + frames;
-	}
-
-	TextureTable::StreamState TextureTable::StreamingState(const core::Name &name, core::Name owner) const {
-		const auto found = Textures.find(TextureKey(name, owner));
-		if (found == Textures.end() || found->second.Stream == nullptr) return {};
-		const auto &stream = *found->second.Stream;
-		return {
-			.Streamed = true,
-			.Requested = stream.Wanted,
-			.Resident = stream.Resident,
-			.Base = stream.Base,
-			.Levels = stream.Source->LevelCount(),
-		};
-	}
-
-	void TextureTable::UpdateStreaming() {
-		// What a frame in flight may still sample goes after three more frames.
-		std::erase_if(Retired, [&](const auto &retired) {
-			if (retired.first + 3 > StreamFrame) return false;
-			gpu::ReleaseTexture(Device, retired.second);
-			return true;
-		});
-		StreamUploaded = 0;
-		if (StreamBudget == 0 || Device == nullptr) {
-			++StreamFrame;
-			return;
-		}
-		// A request holds for a second; past that the texture falls back.
-		constexpr uint64_t HOLD = 60;
-		struct Plan {
-			Entry *Held;
-			uint32_t Target;
-		};
-		std::vector<Plan> plans;
-		size_t fixed = 0;
-		const auto chain = [](const Entry &entry, uint32_t first) {
-			const assets::TextureData &image = *entry.Stream->Source;
-			const auto storage = detail::TextureStorageFor(entry.Format, entry.Layout);
-			size_t bytes = 0;
-			for (uint32_t level = first; level < image.LevelCount(); ++level)
-				bytes += size_t(assets::MipExtent(image.Width, level)) *
-						 assets::MipExtent(image.Height, level) * (storage ? storage->BytesPerPixel : 4);
-			return bytes;
-		};
-		for (auto &[key, entry] : Textures) {
-			if (entry.Stream == nullptr) {
-				fixed += entry.Bytes;
-				continue;
-			}
-			auto &stream = *entry.Stream;
-			const bool asked = stream.LastRequested + HOLD >= StreamFrame;
-			const bool warm = stream.PrewarmUntil >= StreamFrame;
-			uint32_t target = stream.Base;
-			if (asked) target = std::min(target, stream.Wanted);
-			if (warm) target = std::min(target, stream.PrewarmLevel);
-			// A prewarmed texture outranks what views ask for.
-			if (warm) stream.Priority = std::max(stream.Priority, 1e6f);
-			plans.push_back({&entry, target});
-		}
-		// Inside the budget: the least wanted gives up detail first.
-		std::sort(plans.begin(), plans.end(), [](const Plan &a, const Plan &b) {
-			return a.Held->Stream->Priority < b.Held->Stream->Priority;
-		});
-		const auto total = [&] {
-			size_t bytes = fixed;
-			for (const Plan &plan : plans)
-				bytes += chain(*plan.Held, plan.Target);
-			return bytes;
-		};
-		for (size_t bytes = total(); bytes > StreamBudget;) {
-			bool coarsened = false;
-			for (Plan &plan : plans) {
-				if (plan.Target >= plan.Held->Stream->Base) continue;
-				const size_t before = chain(*plan.Held, plan.Target);
-				++plan.Target;
-				bytes -= before - chain(*plan.Held, plan.Target);
-				coarsened = true;
-				if (bytes <= StreamBudget) break;
-			}
-			if (!coarsened) break;
-		}
-		// Coarser first (it frees memory), then finer by priority, one level at a
-		// time so no frame uploads a whole chain at once.
-		std::stable_sort(plans.begin(), plans.end(), [](const Plan &a, const Plan &b) {
-			const bool aFrees = a.Target > a.Held->Stream->Resident,
-					   bFrees = b.Target > b.Held->Stream->Resident;
-			if (aFrees != bFrees) return aFrees;
-			return a.Held->Stream->Priority > b.Held->Stream->Priority;
-		});
-		for (const Plan &plan : plans) {
-			auto &stream = *plan.Held->Stream;
-			if (plan.Target == stream.Resident) continue;
-			const uint32_t next = plan.Target < stream.Resident ? stream.Resident - 1 : plan.Target;
-			const size_t cost = chain(*plan.Held, next);
-			if (next < stream.Resident && StreamUploaded > 0 && StreamUploaded + cost > StreamUploadPerFrame)
-				continue;
-			// Never past the budget, even for one frame.
-			const size_t grows = cost > plan.Held->Bytes ? cost - plan.Held->Bytes : 0;
-			if (UploadedBytes + grows > StreamBudget || UploadedBytes + grows > MaximumBytes) continue;
-			size_t bytes = 0;
-			SDL_GPUTexture *texture = Upload(
-				*stream.Source,
-				stream.Source->Pixels,
-				*detail::TextureStorageFor(plan.Held->Format, plan.Held->Layout),
-				stream.Label,
-				bytes,
-				next
-			);
-			if (texture == nullptr) continue;
-			Retired.emplace_back(StreamFrame, plan.Held->Texture);
-			UploadedBytes = UploadedBytes - plan.Held->Bytes + bytes;
-			plan.Held->Texture = texture;
-			plan.Held->Bytes = bytes;
-			plan.Held->Revision = ++ContentGeneration;
-			stream.Resident = next;
-			StreamUploaded += bytes;
-		}
-		++StreamFrame;
 	}
 }

@@ -441,9 +441,96 @@ vec4 BlendNormals(vec4 base, vec4 detail) {
 	return vec4((normal * 0.5 + 0.5) * 255.0, base.a);
 }
 
+// image.reduce. Mirrors imagegraph/src/Reduce.hpp.
+const uint REDUCE_COLOUR = 0u, REDUCE_DATA = 1u, REDUCE_NORMAL = 2u, REDUCE_ROUGHNESS = 3u, REDUCE_CUTOUT = 4u;
+// A cutout's alpha for each pixel of this workgroup's 8 by 8 tile, or -1 outside the image.
+shared float tileAlpha[64];
+shared float tileCovered[64];
+
+vec3 Decode(vec3 encoded) {
+	return mix(encoded / 12.92, pow((encoded + 0.055) / 1.055, vec3(2.4)), greaterThan(encoded, vec3(0.04045)));
+}
+float LostVariance(float length) {
+	if (length >= 1.0) return 0.0;
+	float lost = 2.0 * (1.0 - length * length) / max(length * (3.0 - length * length), 1e-6);
+	return max(lost - 2e-5, 0.0);
+}
+// The block `pixel` stands for, and in `covered` its share at or above the threshold.
+vec4 Reduced(ivec2 pixel, uint map, out float covered) {
+	ivec2 size = node.Extents.zw, first = pixel * size / node.Extents.xy;
+	ivec2 last = max(first + 1, (pixel + 1) * size / node.Extents.xy);
+	bool colour = map == REDUCE_COLOUR || map == REDUCE_CUTOUT;
+	bvec4 rough = bvec4(false);
+	if (map == REDUCE_ROUGHNESS)
+		for (int channel = 0; channel < 4; channel++)
+			rough[channel] = (node.Control.w & (16u << channel)) != 0u;
+	vec4 total = vec4(0.0);
+	vec3 plain = vec3(0.0), direction = vec3(0.0);
+	covered = 0.0;
+	for (int row = first.y; row < last.y; row++)
+		for (int column = first.x; column < last.x; column++) {
+			vec4 value = Read(firstImage, ivec2(column, row));
+			if (value.a >= node.Values[0].x * 255.0) covered += 1.0;
+			if (colour) {
+				vec3 linear = Decode(value.rgb / 255.0);
+				total += vec4(linear * value.a, value.a);
+				plain += linear;
+			} else if (map == REDUCE_NORMAL) {
+				direction += UnitVector(value.rgb / 127.5 - 1.0);
+				total.a += value.a;
+			} else {
+				vec4 square = value * value / 65025.0;
+				total += mix(value, square * square, rough);
+				if (map == REDUCE_ROUGHNESS && node.Region.y != 0)
+					direction += UnitVector(Read(secondImage, ivec2(column, row)).rgb / 127.5 - 1.0);
+			}
+		}
+	float weight = float((last.x - first.x) * (last.y - first.y));
+	covered /= weight;
+	vec4 result = total / weight;
+	if (colour)
+		result.rgb = Encode(total.a > 0.0 ? total.rgb / total.a : plain / weight) * 255.0;
+	else if (map == REDUCE_NORMAL)
+		result.rgb = (UnitVector(direction / weight) * 0.5 + 0.5) * 255.0;
+	else if (map == REDUCE_ROUGHNESS) {
+		float lost = node.Region.y != 0 ? LostVariance(length(direction) / weight) : 0.0;
+		result = mix(result, sqrt(sqrt(min(result + lost, vec4(1.0)))) * 255.0, rough);
+	}
+	return result;
+}
+// Keeps as many pixels of the tile as the input had share above the threshold, the most
+// opaque first. Every invocation of the workgroup must come here.
+vec4 ReducedCutout(ivec2 pixel, bool inside) {
+	uint index = gl_LocalInvocationIndex;
+	float covered = 0.0;
+	vec4 result = vec4(0.0);
+	if (inside) {
+		result = Reduced(pixel, REDUCE_CUTOUT, covered);
+		result.a = floor(result.a * 257.0 + 0.5) / 257.0;
+	}
+	tileAlpha[index] = inside ? result.a : -1.0;
+	tileCovered[index] = covered;
+	memoryBarrierShared();
+	barrier();
+	float share = 0.0, rank = 0.0;
+	for (uint other = 0u; other < 64u; other++) {
+		if (tileAlpha[other] < 0.0) continue;
+		share += tileCovered[other];
+		if (tileAlpha[other] > result.a || (tileAlpha[other] == result.a && other < index)) rank += 1.0;
+	}
+	float threshold = node.Values[0].x * 255.0;
+	result.a = rank < floor(share + 0.5) ? max(result.a, min(threshold + 1.0, 255.0))
+										 : min(result.a, max(threshold - 1.0, 0.0));
+	return result;
+}
+
 void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy) + ivec2(0, int(node.Parameters.w));
-	if (any(greaterThanEqual(pixel, node.Extents.xy))) return;
+	bool inside = all(lessThan(pixel, node.Extents.xy));
+	vec4 cutout = vec4(0.0);
+	if ((node.Control.x & 255u) == 26u && (node.Control.w & 15u) == REDUCE_CUTOUT)
+		cutout = ReducedCutout(pixel, inside);
+	if (!inside) return;
 	vec4 result = vec4(0.0);
 	uint kind = node.Control.x & 255u;
 	if (kind == 0u) {
@@ -613,6 +700,10 @@ void main() {
 			if ((node.Control.w & (1u << channel)) != 0u) result[channel] = Curve(result[channel] / 255.0) * 255.0;
 	} else if (kind == 25u) {
 		result = BlendNormals(At(pixel, false), node.Region.y != 0 ? Read(secondImage, pixel) : vec4(0.0));
+	} else if (kind == 26u) {
+		uint map = node.Control.w & 15u;
+		float covered;
+		result = map == REDUCE_CUTOUT ? cutout : Reduced(pixel, map, covered);
 	}
 	uint stored = node.Control.x >> 8;
 	result = vec4(

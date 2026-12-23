@@ -7,6 +7,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/vegetation/Layer.hpp>
 
 #include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>
@@ -33,6 +34,7 @@ namespace {
 			(void)engine::gui::RegisterGuiClasses();
 			(void)engine::script::ScriptClass();
 			(void)engine::effects::RegisterEffectClasses();
+			engine::vegetation::RegisterVegetationClasses();
 			client::RegisterClientComponents();
 		}
 	};

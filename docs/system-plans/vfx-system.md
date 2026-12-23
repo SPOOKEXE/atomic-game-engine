@@ -544,6 +544,15 @@ Mesh output caps are lower than billboard caps because each entry has more
 geometry and transform data. The budget system accounts for submitted triangles,
 not only live particle count.
 
+### Interface particles
+
+Built: `ParticleEmitter2D` draws particles in the interface tree, in pixels. The guide
+is [Interface particles](../engine/INTERFACE_PARTICLES.md). It is a `ParticleEmitter`
+with an `InterfaceEmitter` row beside it, and takes the same host step out of a small
+pool of its own. The interface pass draws them, because order, clips, groups and
+canvases are that pass's. They have no compute step: a whole screen's worth is a few
+thousand.
+
 ### Ribbons
 
 Keep `Beam` and `Trail` on the shared ribbon builder. Extend it with an authored

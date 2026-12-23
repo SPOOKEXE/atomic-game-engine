@@ -13,6 +13,7 @@
 
 #include <engine/core/Clock.hpp>
 #include <engine/core/HeapProfile.hpp>
+#include <engine/core/HeapThreadCounters.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -481,4 +482,27 @@ TEST_CASE("existing tags policy stays on its thread while prepared worker paths 
 		CHECK(workerChild == HeapProfile::ROOT);
 		CHECK(workerNew == HeapProfile::ROOT);
 	}
+}
+
+TEST_CASE("a thread counts its own allocations", "[heap]") {
+	const auto before = engine::core::ReadHeapThreadCounters();
+	// Absent rather than zero where the profiler is compiled out.
+	REQUIRE(before.has_value() == HeapProfile::IsCompiledIn());
+	if (!before) return;
+
+	auto block = std::make_unique<std::array<char, 5000>>();
+	const auto held = engine::core::ReadHeapThreadCounters();
+	std::thread other([] {
+		std::vector<char> elsewhere(100000);
+		elsewhere[0] = 1;
+	});
+	other.join();
+	block.reset();
+	const auto after = engine::core::ReadHeapThreadCounters();
+
+	CHECK(held->Allocations == before->Allocations + 1);
+	CHECK(held->AllocatedBytes >= before->AllocatedBytes + 5000);
+	CHECK(after->ReleasedBytes >= held->ReleasedBytes + 5000);
+	// Starting the thread allocates here; its own block does not count here.
+	CHECK(after->AllocatedBytes < held->AllocatedBytes + 100000);
 }

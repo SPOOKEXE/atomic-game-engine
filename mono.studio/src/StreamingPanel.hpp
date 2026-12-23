@@ -29,6 +29,9 @@ namespace studio {
 		std::optional<StreamingPortalCost> Portals;
 		// A bake or a comparison under way, and the world it is of.
 		std::optional<WorldBake> Bake;
+		std::optional<WorldProxyBake> ProxyBake;
+		// Whether proxies are to be baked as soon as nothing else is.
+		bool WantsProxies = false;
 		engine::world::WorldId BakeWorld;
 		// What the last one found, and the world and edit history it read.
 		std::map<engine::world::CellCoordinate, CellBakeNote> Notes;
@@ -39,6 +42,12 @@ namespace studio {
 		// The store and the declarations the membership was last worked out for.
 		uint64_t MemberWorld = 0;
 		uint64_t MemberVersion = 0;
+		// What the edit viewport draws in place of the cells, and the store and
+		// declarations it was last set for.
+		StandInPreview Preview = StandInPreview::Cells;
+		StandInPreview Previewed = StandInPreview::Cells;
+		engine::world::WorldId PreviewWorld;
+		uint64_t PreviewVersion = 0;
 		std::string Status;
 
 		static constexpr size_t PATH_POINTS = 4096;
