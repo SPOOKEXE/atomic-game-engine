@@ -165,6 +165,9 @@ namespace engine::scene::detail {
 		table.NextRevision = reader.ReadUInt64();
 		const uint16_t rows = reader.ReadUInt16();
 		if (reader.Failed() || rows > MAXIMUM_NAMED_MASKS) return false;
+		// Zero stands for paint not stored yet, and a count near its end would come round
+		// to the revisions it has given out.
+		if (table.NextRevision == 0 || table.NextRevision > ~uint64_t{0} / 2) return false;
 		for (uint16_t index = 0; index < rows; index++) {
 			SurfaceMaskTable::Row row;
 			row.Mask = ReadMaskName(reader);
