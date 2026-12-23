@@ -730,7 +730,8 @@ namespace engine::render {
 							   SDL_GPUCommandBuffer *command,
 							   SDL_GPURenderPass *pass,
 							   const ImpostorBox &box,
-							   std::span<const ImpostorAxes> axes
+							   std::span<const ImpostorAxes> axes,
+							   uint32_t first
 						   ) {
 				SDL_BindGPUGraphicsPipeline(pass, ImpostorBake);
 				const SDL_GPUBufferBinding vertices{state.Meshes.Vertices(), 0};
@@ -744,7 +745,7 @@ namespace engine::render {
 					SDL_BindGPUFragmentSamplers(pass, 0, &texture, 1);
 					SDL_PushGPUFragmentUniformData(command, 0, &run.Material, sizeof(run.Material));
 					for (size_t column = 0; column < axes.size(); ++column) {
-						ImpostorColumn(pass, uint32_t(column));
+						ImpostorColumn(pass, first + uint32_t(column));
 						const glm::mat4 clip = ImpostorClip(box, axes[column]);
 						SDL_PushGPUVertexUniformData(command, 0, &clip, sizeof(clip));
 						SDL_DrawGPUIndexedPrimitives(

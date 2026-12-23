@@ -281,7 +281,8 @@ namespace engine::render {
 						   SDL_GPUCommandBuffer *command,
 						   SDL_GPURenderPass *pass,
 						   const ImpostorBox &box,
-						   std::span<const ImpostorAxes> axes
+						   std::span<const ImpostorAxes> axes,
+						   uint32_t first
 					   ) {
 			// Any row that looks right will do: it is drawn where it stands, through a
 			// camera that undoes that.
@@ -314,7 +315,7 @@ namespace engine::render {
 			uint32_t calls = 0;
 			uint64_t triangles = 0;
 			for (size_t column = 0; column < axes.size(); ++column) {
-				ImpostorColumn(pass, uint32_t(column));
+				ImpostorColumn(pass, first + uint32_t(column));
 				const FrameUniforms frame{
 					ImpostorClip(box, axes[column]) * undo, glm::mat4(1.0f), glm::mat4(1.0f)
 				};
