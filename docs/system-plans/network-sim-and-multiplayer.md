@@ -163,7 +163,10 @@ Open:
   and nothing in the engine shortens it yet.
 - A QUIC flush puts each message in a packet of its own, so a client's tick is about three packets. ngtcp2 can put them
   in one. That would leave more of a small window free, and is not done.
-- Conditions cost is written as a bench job and not measured: the bench preset was not built.
+
+What the conditions cost, from `just bench-network-conditions` (`bench` preset, load 21 to 24): a datagram over the bare
+loopback takes 141 ns, wrapped with no profile 148 ns, with delay alone 264 ns and with every condition at once 205 ns.
+The last is less than delay alone, likely because a lost datagram is never handed on. Deciding a datagram's fate is 16 ns of that.
 
 ## Against the code before this work
 

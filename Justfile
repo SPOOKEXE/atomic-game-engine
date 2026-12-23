@@ -2867,8 +2867,9 @@ bench-mesh-lod samples="5":
 [doc("Measure pose search and compressed clip reads.")]
 bench-motion samples="7":
     cmake --preset bench > /dev/null
-    cmake --build --preset bench --target bench_assets
+    cmake --build --preset bench --target bench_assets bench_render
     ./.cache/build/bench/bench/bench_assets --suite engine.assets.bench.motion --samples {{samples}}
+    ./.cache/build/bench/bench/bench_render --suite engine.render.bench.animators --samples {{samples}}
 
 # What giving 50,000 parts their Material costs a frame: still, after one factor
 # write, after one part is pointed at another, and resolved on demand.
