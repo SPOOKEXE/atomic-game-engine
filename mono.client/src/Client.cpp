@@ -44,6 +44,7 @@
 #include <engine/gui/Typing.hpp>
 #include <engine/gui/WorldLocalization.hpp>
 #include <engine/input/Translate.hpp>
+#include <engine/inputactions/Names.hpp>
 #include <engine/inputactions/ProfileKeeper.hpp>
 #include <engine/inputactions/World.hpp>
 #include <engine/net/LossyTransport.hpp>
@@ -2502,6 +2503,7 @@ namespace client {
 				if (actions == nullptr) return;
 				found = true;
 				if (shown) {
+					Controls.Speak(engine::inputactions::InputNames(store));
 					if (navigates) {
 						if (Actions.Fired(Action::ToggleSettings)) Controls.Leave(*actions);
 						if (Actions.Fired(Action::SettingsUp)) Controls.Move(-1);

@@ -11,10 +11,14 @@
 //
 // @tier L13 · client
 
+#include <engine/inputactions/Names.hpp>
+
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace engine::inputactions {
@@ -41,7 +45,15 @@ namespace client {
 			Resolve,
 			// Shows the next local player's controls.
 			Player,
-			// Puts everything back to the game's own.
+			// Shows what is kept for the next model of pad, or for every device.
+			Pad,
+			// Finds out how a pad reads, keeps what was found, or stops.
+			//@{
+			Calibrate,
+			KeepCalibration,
+			StopCalibration,
+			//@}
+			// Puts everything back to the game's own, or what is kept for a model of pad.
 			ResetAll,
 			// Leaves the page.
 			Back,
@@ -59,8 +71,18 @@ namespace client {
 		uint8_t Index = 0;
 	};
 
-	// The rows for one local player. While a conflict waits, only its answers.
-	std::vector<ControlsRow> ControlsRows(engine::inputactions::InputActions &actions, uint8_t slot);
+	// The rows for one local player. While a conflict waits or a pad is calibrated, only
+	// the answers to that.
+	//
+	// @param model Only what can be kept for this model of pad. Empty for what counts on
+	//              every device.
+	// @param names The player's words for actions and controls. Null for the game's own.
+	std::vector<ControlsRow> ControlsRows(
+		engine::inputactions::InputActions &actions,
+		uint8_t slot,
+		const std::string &model = {},
+		const engine::inputactions::InputNames *names = nullptr
+	);
 
 	// Keyboard navigation of the page.
 	class ControlsMenu {
@@ -70,7 +92,8 @@ namespace client {
 			*this = {};
 			Shown = true;
 		}
-		// Leaves the page, or the question of a conflict with nothing changed.
+		// Leaves the page, or the question of a conflict or a calibration with nothing
+		// changed.
 		void Leave(engine::inputactions::InputActions &actions);
 		// Leaves the page with nothing to tell, once its world has gone.
 		void Close() {
@@ -78,6 +101,11 @@ namespace client {
 		}
 		bool IsOpen() const {
 			return Shown;
+		}
+
+		// The words the page uses from its next read on. Kept until others come.
+		void Speak(engine::inputactions::InputNames names) {
+			Words = std::move(names);
 		}
 
 		// Moves the picked row with wraparound.
@@ -117,16 +145,23 @@ namespace client {
 
 	  private:
 		void Read(engine::inputactions::InputActions &actions);
+		void ResetAll(engine::inputactions::InputActions &actions);
+		void NextPad(const engine::inputactions::InputActions &actions);
+		void BeginCalibration(engine::inputactions::InputActions &actions);
 
+		std::optional<engine::inputactions::InputNames> Words;
 		std::vector<ControlsRow> Held;
 		std::string Said;
 		size_t Selection = 0;
 		// The row that asked for a capture.
 		ControlsRow Wanted;
 		uint8_t Slot = 0;
+		// The model of pad the page is about, or empty.
+		std::string Model;
 		bool Shown = false;
 		bool Asked = false;
 		bool Capturing = false;
+		bool Calibrating = false;
 	};
 
 	// Draws the page over the frame.

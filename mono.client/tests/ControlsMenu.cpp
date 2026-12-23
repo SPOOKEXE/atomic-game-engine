@@ -1,5 +1,11 @@
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/gui/Registration.hpp>
 #include <engine/inputactions/InputActions.hpp>
 #include <engine/render/interface/Overlay.hpp>
+#include <engine/scene/Localization.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -8,6 +14,7 @@
 #include <client/ControlsMenu.hpp>
 #include <string>
 #include <string_view>
+#include <utility>
 
 TEST_SUITE_ID("client.controlsmenu")
 
@@ -24,6 +31,9 @@ namespace {
 		ControlsMenu Menu;
 		scene::InputState Input;
 		scene::ControllerState Pads;
+		// Pads that say which model they are, where a test has some.
+		DeviceRegistry Adapter;
+		bool Named = false;
 		double Elapsed = 0.0;
 
 		Person() {
@@ -36,10 +46,23 @@ namespace {
 			HostInput host;
 			host.Input = &Input;
 			host.Controllers = &Pads;
+			if (Named) host.Sources[0].Devices = &Adapter;
 			host.PresentSeconds = Elapsed;
 			Actions.Feed(host);
 			Elapsed += 1.0 / 60.0;
 			Actions.AdvanceTick(Elapsed);
+		}
+		void Plug(uint8_t pad, std::string name, uint16_t product) {
+			DeviceRecord record;
+			record.Kind = DeviceKind::Gamepad;
+			record.DisplayName = std::move(name);
+			record.Vendor = 0x045e;
+			record.Product = product;
+			(void)Adapter.ConnectAt(static_cast<uint8_t>(FIRST_PAD_DEVICE + pad), std::move(record));
+			Pads.Slots[pad].Connected = Pads.Slots[pad].Mapped = true;
+			Named = true;
+			Frame();
+			Frame();
 		}
 		void Press(KeyCode key) {
 			Input.Down.Set(key, true);
@@ -254,4 +277,126 @@ TEST_CASE(
 	person.Pick("BACK");
 	person.Choose();
 	CHECK_FALSE(person.Menu.IsOpen());
+}
+
+TEST_CASE(
+	"the controls page keeps controls and a calibration for one model of pad", "[client][settings][input]"
+) {
+	Person person;
+	CHECK(std::ranges::none_of(person.Menu.Rows(), [](const ControlsRow &row) {
+		return row.Does == ControlsRow::Purpose::Pad;
+	}));
+	person.Plug(0, "Worn Pad", 1);
+	person.Plug(1, "Other Pad", 2);
+	const auto profile = [&]() -> const InputProfile & { return person.Actions.Slot(0)->Profile; };
+	const auto press = [&](size_t pad, scene::ControllerButton button) {
+		person.Pads.Slots[pad].Buttons = 1u << static_cast<uint32_t>(button);
+		person.Frame();
+		person.Pads.Slots[pad].Buttons = 0;
+		person.Frame();
+		person.Frame();
+	};
+
+	person.Pick("CHANGES COUNT FOR: EVERY DEVICE");
+	person.Choose();
+	CHECK(person.Text() == "CHANGES COUNT ONLY FOR: WORN PAD");
+	// Only what a pad has of its own.
+	CHECK(std::ranges::none_of(person.Menu.Rows(), [](const ControlsRow &row) {
+		return row.Text.find("MOUSE") != std::string::npos || row.Text.find("SPACE") != std::string::npos ||
+			   row.Does == ControlsRow::Purpose::Toggle;
+	}));
+	person.Pick("JUMP: PAD SOUTH");
+	person.Choose();
+	REQUIRE(person.Menu.Listening());
+	press(1, scene::ControllerButton::B);
+	CHECK(person.Menu.Listening());
+	press(0, scene::ControllerButton::B);
+	CHECK(person.Text() == "JUMP: PAD EAST *");
+	person.Pick("RUMBLE: 100%");
+	person.Choose();
+	CHECK(person.Text() == "RUMBLE: OFF *");
+	CHECK(profile().Overrides.empty());
+	CHECK(profile().Access == Accessibility{});
+	REQUIRE(profile().Pads.size() == 1);
+	CHECK(profile().Pads[0].Name == "Worn Pad");
+	CHECK(profile().Pads[0].Overrides.size() == 1);
+	person.Menu.Reset(person.Actions);
+	person.Frame();
+	CHECK(person.Text() == "RUMBLE: 100%");
+
+	// Its stick rests to the side.
+	scene::ControllerSlot &worn = person.Pads.Slots[0];
+	worn.Axes[0] = 0.3f;
+	person.Pick("CALIBRATE THIS PAD");
+	person.Choose();
+	REQUIRE(person.Menu.Rows().size() == 1);
+	CHECK(person.Menu.Message().find("ALONE") != std::string::npos);
+	for (uint32_t tick = 0; tick <= CalibrationSession::REST_TICKS; tick++)
+		person.Frame();
+	REQUIRE(person.Menu.Rows().size() == 2);
+	for (const float level : {1.0f, -1.0f, 0.3f}) {
+		worn.Axes[0] = level;
+		person.Frame();
+	}
+	person.Frame();
+	CHECK(person.Menu.Message().find("1 OF 6") != std::string::npos);
+	person.Choose();
+	person.Frame();
+	CHECK(person.Text() == "CALIBRATE THIS PAD *");
+	CHECK(person.Menu.Message().empty());
+	CHECK(person.Actions.Calibrations().size() == 1);
+	CHECK(person.Actions.Read(0, core::Name("Move")).Value.Magnitude() == 0.0f);
+	// Escape gives up a second one and leaves the page open.
+	person.Choose();
+	person.Menu.Leave(person.Actions);
+	person.Frame();
+	CHECK(person.Menu.IsOpen());
+	CHECK(person.Actions.Calibrating() == nullptr);
+	CHECK(person.Text() == "CALIBRATE THIS PAD *");
+
+	person.Pick("RESET THIS PAD");
+	person.Choose();
+	CHECK(profile() == InputProfile{});
+	CHECK(person.Actions.Calibrations().empty());
+	person.Pick("CHANGES COUNT ONLY FOR: WORN PAD");
+	person.Choose();
+	CHECK(person.Text() == "CHANGES COUNT ONLY FOR: OTHER PAD");
+	// Unplugged, with nothing kept for it.
+	(void)person.Adapter.Disconnect(person.Adapter.At(FIRST_PAD_DEVICE + 1).Handle);
+	person.Pads.Slots[1] = {};
+	person.Frame();
+	person.Frame();
+	person.Pick("CHANGES COUNT FOR: EVERY DEVICE");
+	person.Pick("JUMP: SPACE");
+}
+
+TEST_CASE(
+	"the controls page reads in the player's language where its face can", "[client][settings][input]"
+) {
+	scene::RegisterSceneClasses();
+	gui::RegisterGuiClasses();
+	ecs::Store store{"client.controls_words"};
+	(void)scene::InstallServices(store);
+	REQUIRE(scene::InstallLocalizationViewer(store, "de"));
+	const ecs::Entity table =
+		store.CreateInstance(ecs::Classes::Find(core::Name("LocalizationTable")), "Words");
+	REQUIRE(store.SetParent(table, scene::LocalizationServiceOf(store)));
+	std::string rows = "Key,Source,de,ru\ninput.Jump,Jump,Größer springen,Прыжок\n,Space,Leertaste,Пробел\n";
+	REQUIRE(store.SetProperty(table, core::Name("Value"), &rows, sizeof(rows)));
+
+	Person person;
+	person.Menu.Speak(InputNames(store));
+	person.Frame();
+	person.Pick("GROSSER SPRINGEN: LEERTASTE");
+	person.Choose();
+	CHECK(person.Menu.Message().find("FOR GROSSER SPRINGEN,") != std::string::npos);
+	person.Press(KeyCode::K);
+	CHECK(person.Text() == "GROSSER SPRINGEN: K *");
+	person.Menu.Reset(person.Actions);
+
+	// No letters for it: as the game wrote it.
+	REQUIRE(scene::SetViewerLocale(store, "ru"));
+	person.Menu.Speak(InputNames(store));
+	person.Frame();
+	person.Pick("JUMP: SPACE");
 }
