@@ -59,7 +59,8 @@ Three smooth noise maps give every place a temperature, a moisture and a
 fertility. The layer sets their middle, how far they vary and how wide the regions
 are (`ClimateScale`). Then the ground changes them:
 
-- It is colder higher up, by `LapseRate` degrees for each 100 metres.
+- It is colder higher up, by `LapseRate` degrees for each 100 metres. The default,
+  0.65, is that of real air. Raise it to give a small hill a tree line.
 - A slope that faces +Z, which is south, is warmer and drier. One that faces away
   is cooler and damper.
 - Steep ground loses soil and water.

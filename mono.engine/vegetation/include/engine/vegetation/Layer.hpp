@@ -59,7 +59,7 @@ namespace engine::vegetation {
 		float Fertility = 0.55f;
 		float FertilityVariation = 0.3f;
 		float ClimateScale = 220.0f;
-		float LapseRate = 6.5f;
+		float LapseRate = 0.65f;
 		float WaterLevel = -10000.0f;
 		//@}
 
