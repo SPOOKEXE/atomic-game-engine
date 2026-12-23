@@ -3679,6 +3679,7 @@ declare extern type CloudCompute extends Instance with
 	WindSpeed: number
 end
 
+-- Deprecated. Kept for old saves and scripts. Use ShadowsEnabled, ShadowStrength, ShadowDistanceMetres, ShadowResolution, ShadowCascades and ShadowUpdateSeconds of CloudCompute.
 declare extern type CloudShadows extends Instance with
 	Cascades: number
 	DistanceMetres: number

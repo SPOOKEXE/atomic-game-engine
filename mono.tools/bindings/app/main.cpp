@@ -3709,6 +3709,7 @@ declare task: {
 					   "-- RefreshGroups applies group fitting and each node's InputPortLayout.\n";
 			}
 
+			if (!info.Retired.empty()) out << "-- Deprecated. " << info.Retired << "\n";
 			out << "declare extern type " << name;
 			if (info.Parent.IsValid()) {
 				out << " extends " << Classes::Describe(info.Parent).Name.Text();
@@ -7732,6 +7733,7 @@ declare const task: {
 			const ClassInfo &info = Classes::Describe(id);
 			const std::string name(info.Name.Text());
 
+			if (!info.Retired.empty()) out << "/** @deprecated " << info.Retired << " */\n";
 			out << "declare interface " << name;
 			if (info.Parent.IsValid()) {
 				out << " extends " << Classes::Describe(info.Parent).Name.Text();
@@ -8725,6 +8727,9 @@ declare const task: {
 			}
 			if (!info.StudioVisible) {
 				klass.Tags.emplace_back("NotBrowsable");
+			}
+			if (!info.Retired.empty()) {
+				klass.Tags.emplace_back("Deprecated");
 			}
 			if (info.RuntimeLocal) {
 				klass.Tags.emplace_back("RuntimeLocal");
