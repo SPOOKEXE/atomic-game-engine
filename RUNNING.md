@@ -542,7 +542,9 @@ authored shadow resolution. Compare lower-quality maps with
 `just weather-gpu-bench 3 bench 1920 1080 128`.
 `MONO_WEATHER_GPU_BENCH_SHADOW_RESOLUTION` sets the same value when running the
 benchmark executable directly; invalid values are refused before SDL
-initialization. Set `MONO_WEATHER_GPU_BENCH_TICK` to choose its initial
+initialization. Set `MONO_WEATHER_GPU_BENCH_VIEWS=2` to draw a second view whose
+cloud shadows are half as strong, so that it needs its own map. Set
+`MONO_WEATHER_GPU_BENCH_TICK` to choose its initial
 canonical tick, for example `MONO_WEATHER_GPU_BENCH_TICK=128`; the benchmark
 prints `initial_tick` and refuses values that leave its eight-tick phase open to
 overflow. Its default is `0`.

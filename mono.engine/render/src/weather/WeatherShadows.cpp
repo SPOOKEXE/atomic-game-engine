@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdint>
+#include <utility>
 
 namespace engine::render {
 	namespace {
@@ -32,6 +34,20 @@ namespace engine::render {
 				1.0f, 0.0f, controls.BaseHeightMetres, controls.BaseHeightMetres + controls.ThicknessMetres
 			};
 		}
+
+		// `CloudShadowRequest::Slot` of a map whose view stopped reading maps.
+		constexpr size_t NO_VIEW = SIZE_MAX;
+
+		// The size of a map, and what one texel of `ResourceFormat::RGBA16F` takes.
+		//@{
+		uint32_t MapResolution(const scene::WeatherCompute &controls) {
+			return std::bit_floor(std::clamp(controls.ShadowResolution, 32u, 2048u));
+		}
+		uint32_t MapCascades(const scene::WeatherCompute &controls) {
+			return std::clamp(controls.ShadowCascades, 1u, WEATHER_SHADOW_CASCADES);
+		}
+		constexpr uint64_t MAP_TEXEL_BYTES = 8;
+		//@}
 
 		uint64_t Mix(uint64_t signature, float value) {
 			return scene::MixSignature(signature, std::bit_cast<uint32_t>(value));
@@ -99,8 +115,8 @@ namespace engine::render {
 		const float angleFade =
 			std::clamp((toSun.Y - MINIMUM_SUN_HEIGHT) / (FULL_SUN_HEIGHT - MINIMUM_SUN_HEIGHT), 0.0f, 1.0f);
 		if (!(footprintFade > 0 && angleFade > 0)) return plan;
-		plan.Resolution = std::bit_floor(std::clamp(controls.ShadowResolution, 32u, 2048u));
-		plan.Cascades = std::clamp(controls.ShadowCascades, 1u, WEATHER_SHADOW_CASCADES);
+		plan.Resolution = MapResolution(controls);
+		plan.Cascades = MapCascades(controls);
 		const float bottomTravel = std::max(cloudBottom - minimumHeight, 0.0f) / toSun.Y;
 		const float mapCentreX = centre.X + toSun.X * bottomTravel;
 		const float mapCentreZ = centre.Z + toSun.Z * bottomTravel;
@@ -228,6 +244,8 @@ namespace engine::render {
 			 {controls.ShadowResolution, controls.ShadowCascades, uint32_t(volume.Shader), volume.Seed})
 			settings = scene::MixSignature(settings, value);
 		request.Settings = settings;
+		const uint64_t resolution = MapResolution(controls);
+		request.Bytes = resolution * resolution * MapCascades(controls) * MAP_TEXEL_BYTES;
 		return request;
 	}
 
@@ -235,6 +253,101 @@ namespace engine::render {
 		return previous.Settings == next.Settings &&
 			   (previous.Slot == next.Slot ||
 				HoldsCloudShadowLighting(previous.Sun, previous.Density, next.Sun, next.Density));
+	}
+
+	// How differently a map is lit from what `next` asks for. The sun weighs most, as it
+	// moves the shadows; other settings only decide between maps with the same light.
+	static float CloudShadowDistance(const CloudShadowRequest &map, const CloudShadowRequest &next) {
+		const float lengths = map.Sun.Magnitude() * next.Sun.Magnitude();
+		const float turned = lengths > 0 ? 1.0f - map.Sun.Dot(next.Sun) / lengths : 1.0f;
+		return turned + std::abs(map.Density - next.Density) + (map.Settings == next.Settings ? 0 : .01f);
+	}
+
+	ShownCloudShadow ShowCloudShadowMap(
+		WeatherShadowCache &shown,
+		std::vector<WeatherShadowCache> &others,
+		const CloudShadowRequest &next,
+		uint64_t frame
+	) {
+		enum Fit { None, Own, Alike, OwnAlike };
+		const auto fit = [&](const WeatherShadowCache &map) {
+			if (map.Asked.Settings == 0) return None;
+			const bool own = map.Asked.Slot == next.Slot;
+			const bool alike =
+				map.Asked.Settings == next.Settings &&
+				HoldsCloudShadowLighting(map.Asked.Sun, map.Asked.Density, next.Sun, next.Density);
+			if (alike) return own ? OwnAlike : Alike;
+			// One that has lit another view of this frame is not to be filled again.
+			return own && map.UsedFrame != frame ? Own : None;
+		};
+		Fit best = fit(shown);
+		size_t chosen = others.size();
+		for (size_t index = 0; index < others.size(); index++) {
+			const Fit candidate = fit(others[index]);
+			if (candidate <= best) continue;
+			best = candidate;
+			chosen = index;
+		}
+
+		ShownCloudShadow result;
+		if (chosen != others.size()) {
+			std::swap(shown, others[chosen]);
+		} else if (best == None && shown.Asked.Settings != 0) {
+			others.push_back(std::exchange(shown, {}));
+		}
+		const auto drop = [&](std::vector<WeatherShadowCache>::iterator map) {
+			if (map->Texture != nullptr) result.Dropped.push_back(map->Texture);
+			others.erase(map);
+		};
+		// A new map, or one that is filled again at another size, has to fit beside the others.
+		if (best == None || best == Own) {
+			const auto fits = [&] {
+				uint64_t bytes = next.Bytes;
+				for (const WeatherShadowCache &map : others)
+					bytes += map.Asked.Bytes;
+				return others.size() < MAXIMUM_CLOUD_SHADOW_MAPS && bytes <= MAXIMUM_CLOUD_SHADOW_BYTES;
+			};
+			while (!others.empty() && !fits()) {
+				const auto oldest = std::ranges::min_element(others, {}, &WeatherShadowCache::UsedFrame);
+				if (oldest->UsedFrame + UNUSED_CLOUD_SHADOW_FRAMES >= frame) break;
+				drop(oldest);
+			}
+			if (!others.empty() && !fits()) {
+				if (shown.Texture != nullptr) result.Dropped.push_back(shown.Texture);
+				const auto nearest = std::ranges::min_element(others, {}, [&](const WeatherShadowCache &map) {
+					return CloudShadowDistance(map.Asked, next);
+				});
+				// Whose map it is and when that view last used it stay as they were, so it
+				// makes room once its owner is gone.
+				shown = std::move(*nearest);
+				others.erase(nearest);
+				result.Borrowed = true;
+				return result;
+			}
+		}
+		result.MayBeStale = best != None && MayShareStaleShadow(shown.Asked, next);
+		// A map nobody owns becomes the view's own, so it can change along with the view.
+		// A view owns one map: what it had is left to the views that still use it.
+		if (best != Alike || shown.Asked.Slot == NO_VIEW) {
+			for (WeatherShadowCache &map : others)
+				if (map.Asked.Slot == next.Slot) map.Asked.Slot = NO_VIEW;
+			shown.Asked = next;
+		}
+		shown.UsedFrame = frame;
+
+		const auto oldest = std::ranges::min_element(others, {}, &WeatherShadowCache::UsedFrame);
+		if (oldest != others.end() && oldest->UsedFrame + IDLE_CLOUD_SHADOW_FRAMES < frame) drop(oldest);
+		return result;
+	}
+
+	void LeaveCloudShadowMaps(WeatherShadowCache &shown, std::span<WeatherShadowCache> others, size_t slot) {
+		const auto leave = [slot](WeatherShadowCache &map) {
+			if (map.Asked.Slot != slot) return;
+			map.Asked.Slot = NO_VIEW;
+			map.UsedFrame = 0;
+		};
+		leave(shown);
+		std::ranges::for_each(others, leave);
 	}
 
 	size_t AppendWeatherShadowDemand(

@@ -896,6 +896,44 @@ namespace engine::render {
 		return false;
 	}
 
+	void Renderer::Impl::ShowGraphTarget(
+		const InstalledPipeline &pipeline,
+		core::Name resource,
+		graph::NodeScope scope,
+		uint64_t owner,
+		SDL_GPUTexture *texture
+	) {
+		resource = GraphTargetName(pipeline, resource);
+		auto &targets = GraphResources.Targets;
+		const auto keyed = [&](const GraphTarget &target) {
+			return target.Pipeline == pipeline.Name && target.Resource == resource && target.Scope == scope &&
+				   target.Owner == owner;
+		};
+		const auto front = std::ranges::find_if(targets, keyed);
+		if (front == targets.end() || front->Texture == texture) return;
+		const auto wanted = std::find_if(front, targets.end(), [&](const GraphTarget &target) {
+			return keyed(target) && target.Texture == texture;
+		});
+		if (wanted != targets.end()) {
+			std::swap(*front, *wanted);
+			return;
+		}
+		const GraphTarget aside = *front;
+		front->Texture = nullptr;
+		front->HistorySignature = 0;
+		front->HistoryReady = false;
+		targets.push_back(aside);
+	}
+
+	void Renderer::Impl::ReleaseGraphTarget(SDL_GPUTexture *texture) {
+		auto &targets = GraphResources.Targets;
+		const auto found = std::ranges::find(targets, texture, &GraphTarget::Texture);
+		if (texture == nullptr || found == targets.end()) return;
+		ForgetEnvironmentTexture(texture);
+		gpu::ReleaseTexture(Device, texture);
+		targets.erase(found);
+	}
+
 	Renderer::Impl::NamedTexture Renderer::Impl::EnsureGraphTarget(
 		const InstalledPipeline &pipeline,
 		graph::ResourceId resource,
