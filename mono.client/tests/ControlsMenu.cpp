@@ -139,6 +139,58 @@ TEST_CASE("the controls page rebinds an action and asks about a conflict", "[cli
 	CHECK_FALSE(person.Menu.IsOpen());
 }
 
+TEST_CASE("an axis that drives two directions is one row of the controls page", "[client][settings][input]") {
+	Person person;
+	const auto missing = [&person] {
+		return std::ranges::count_if(person.Menu.Rows(), [](const ControlsRow &row) {
+			return row.Text.find("NONE") != std::string::npos;
+		});
+	};
+	CHECK(missing() == 0);
+	person.Pick("MOVE LEFT/RIGHT: JOYSTICK AXIS 0");
+	person.Pick("LOOK UP/DOWN: JOYSTICK AXIS 3");
+	person.Pick("LOOK LEFT/RIGHT: JOYSTICK AXIS 2");
+	person.Pick("MOVE UP/DOWN: JOYSTICK AXIS 1");
+	const size_t rows = person.Menu.Rows().size();
+
+	// Another axis takes both directions over.
+	scene::ControllerSlot &stick = person.Pads.Slots[0];
+	stick.Connected = true;
+	person.Frame();
+	person.Choose();
+	REQUIRE(person.Menu.Listening());
+	stick.Axes[4] = 1.0f;
+	person.Frame();
+	stick.Axes[4] = 0.0f;
+	person.Frame();
+	person.Frame();
+	CHECK(person.Text() == "MOVE UP/DOWN: JOYSTICK AXIS 4 *");
+
+	// A button drives one of the two, so the other is a row again with nothing on it.
+	const auto push = [&](int button) {
+		person.Choose();
+		REQUIRE(person.Menu.Listening());
+		stick.Buttons = 1u << button;
+		person.Frame();
+		stick.Buttons = 0;
+		person.Frame();
+		person.Frame();
+	};
+	push(5);
+	CHECK(person.Menu.Rows().size() == rows + 1);
+	CHECK(missing() == 1);
+	person.Pick("MOVE DOWN: JOYSTICK BUTTON 5 *");
+	person.Pick("MOVE UP: NONE *");
+	push(6);
+	CHECK(person.Text() == "MOVE UP: JOYSTICK BUTTON 6 *");
+	CHECK(missing() == 0);
+
+	person.Menu.Reset(person.Actions);
+	person.Frame();
+	CHECK(person.Text() == "MOVE UP/DOWN: JOYSTICK AXIS 1");
+	CHECK(person.Menu.Rows().size() == rows);
+}
+
 TEST_CASE(
 	"the controls page steps the accessibility settings and shows each player", "[client][settings][input]"
 ) {

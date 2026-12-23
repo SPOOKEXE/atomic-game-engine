@@ -190,7 +190,8 @@ are kept under `Default` with those of every other project without a name.
 | A pad was unplugged, or another took its slot | stay: they are the player's and not the pad's |
 | The file cannot be read whole | what can be is used, and the old file is kept as `.bak` |
 
-In the client, **Esc**, then **Controls**, lists every binding. Enter waits for the new
+In the client, **Esc**, then **Controls**, lists every binding. An axis that drives two
+directions is one row until one of them gets a control of its own. Enter waits for the new
 control, and Delete puts a row back. When the control already does something else in a
 context that can be live at the same time, the page asks: take it, swap the two, use
 it for both, or change nothing. A game with its own page uses `BeginRebind`,

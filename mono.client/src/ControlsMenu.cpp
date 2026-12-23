@@ -21,6 +21,7 @@ namespace client {
 		using engine::inputactions::BindingDefinition;
 		using engine::inputactions::BindingShape;
 		using engine::inputactions::ConflictPolicy;
+		using engine::inputactions::DeviceKind;
 		using engine::inputactions::InputActions;
 		using engine::inputactions::InputProfile;
 		using engine::inputactions::MapDefinition;
@@ -80,6 +81,27 @@ namespace client {
 			return Upper(engine::inputactions::DisplayOf(engine::inputactions::FindControl(paths[index])));
 		}
 
+		// Whether one control goes both ways from rest, as a stick's axis or a wheel does.
+		bool GoesBothWays(const std::string &path) {
+			const auto *row = engine::inputactions::DescriptionOf(engine::inputactions::FindControl(path));
+			return row != nullptr && row->Kind == engine::inputactions::ValueKind::Scalar &&
+				   row->Device != DeviceKind::Touch && !row->Path.starts_with("gamepad/trigger/");
+		}
+
+		// The part that alone drives this part and the one it is opposed to, or none.
+		std::optional<size_t> SharedPart(const BindingDefinition &binding, size_t part) {
+			// A composite lists its parts in opposed pairs.
+			const size_t other = part ^ 1;
+			if (binding.Shape != BindingShape::Axis && binding.Shape != BindingShape::Composite2D &&
+				binding.Shape != BindingShape::Composite3D)
+				return std::nullopt;
+			if (std::max(part, other) >= binding.Controls.size()) return std::nullopt;
+			const size_t used = binding.Controls[part].empty() ? other : part;
+			if (!binding.Controls[used ^ 1].empty() || !GoesBothWays(binding.Controls[used]))
+				return std::nullopt;
+			return used;
+		}
+
 		std::string ModifierText(const BindingDefinition &binding) {
 			std::string text;
 			for (const std::string &path : binding.Modifiers)
@@ -104,19 +126,24 @@ namespace client {
 				const std::string name = Upper(action.DisplayName.empty() ? action.Name : action.DisplayName);
 				const auto parts = engine::inputactions::PartNamesOf(binding.Shape);
 				for (size_t part = 0; part < action.Bindings[at].Controls.size(); part++) {
+					// One axis is one row, at the place of the pair's first part.
+					const std::optional<size_t> shared = SharedPart(binding, part);
+					if (shared && part % 2 != 0) continue;
+					const size_t shown = shared.value_or(part);
 					std::string text = name;
 					if (binding.Shape == BindingShape::Sequence)
 						text += " STEP " + std::to_string(part + 1);
 					else if (parts.size() > 1)
 						text += " " + Upper(parts[part]);
-					text += ": " + ModifierText(binding) + ControlText(binding.Controls, part);
+					if (shared) text += "/" + Upper(parts[part + 1]);
+					text += ": " + ModifierText(binding) + ControlText(binding.Controls, shown);
 					if (profile.Find(action.Name, binding.Id) != nullptr) text += " *";
 					rows.push_back(
 						{Purpose::Rebind,
 						 std::move(text),
 						 action.Name,
 						 binding.Id,
-						 static_cast<uint8_t>(part)}
+						 static_cast<uint8_t>(shown)}
 					);
 				}
 			}
