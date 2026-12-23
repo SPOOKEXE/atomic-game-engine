@@ -455,6 +455,33 @@ TEST_CASE("an impostor follows its texture and says how far it moved", "[render]
 	CHECK(glm::length(moved.At(moved.Width - 4, 4)) < 1e-4f);
 }
 
+TEST_CASE("a part that is half shown moves the pixels it shows", "[render][reveal][gpu]") {
+	PartImpostorStage stage(256, 160);
+	stage.Know("impostor.crate", FoliageCrateShape());
+	stage.Add({0, 0, -20}, glm::quat(1, 0, 0, 0), {120, 80}, {0.5f, 0.5f, 0.5f});
+	scene::DrawInstance &crate =
+		stage.Stand("impostor.crate", {0, 0, -6}, glm::quat(1, 0, 0, 0), glm::vec3(1.5f));
+	stage.Use(UpscaledFrame("temporal", 0.5f) + ExportNode("velocity-export", "velocity"));
+	const auto moving = [&](float share) {
+		crate.Reveal = share;
+		for (int frame = 0; frame < 3; ++frame)
+			stage.Draw();
+		crate.Frame.Position.X += 0.4f;
+		const HdrImage motion = stage.Capture("velocity-export");
+		crate.Frame.Position.X -= 0.4f;
+		size_t count = 0;
+		for (uint32_t y = 0; y < motion.Height; ++y)
+			for (uint32_t x = 0; x < motion.Width; ++x)
+				count += glm::length(motion.At(x, y)) > 1e-3f;
+		return count;
+	};
+	const size_t whole = moving(0.0f), half = moving(0.5f);
+	INFO(half << " of " << whole << " pixels");
+	CHECK(whole > 500);
+	CHECK(half > whole * 2 / 5);
+	CHECK(half < whole * 3 / 5);
+}
+
 // A town so wide that one texel of the sun's far map is metres across, and its parts
 // a few texels.
 TEST_CASE("a far part casts its impostor into the sun's far map", "[render][impostor][shadow][gpu]") {

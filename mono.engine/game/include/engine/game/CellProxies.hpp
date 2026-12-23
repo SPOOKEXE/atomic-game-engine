@@ -166,7 +166,9 @@ namespace engine::game {
 	// The folder a world's baked proxies are in, or null.
 	ecs::Entity CellProxyFolder(const ecs::Store &store);
 
-	// The cells whose contents are not what their proxy was baked from, or that
-	// have none. Reads no content.
-	std::vector<world::CellCoordinate> StaleCellProxies(ecs::Store &store);
+	// The cells whose proxy a bake with these options would make again: they have
+	// none, or their contents, the options or the world's streaming ranges are not
+	// what it was baked from. Reads no content.
+	std::vector<world::CellCoordinate>
+	StaleCellProxies(ecs::Store &store, const CellProxyOptions &options = {});
 }

@@ -228,9 +228,24 @@ TEST_CASE("a bake gives every cell a proxy and keeps it in step", "[game][stream
 	CHECK(collect(street.Bake(store, all)) == 0);
 	CellProxyOptions small = all;
 	small.CellTriangles = small.FarTriangles = 14;
+	CHECK(StaleCellProxies(store, small).size() == CELLS);
 	CHECK(collect(street.Bake(store, small)) == size_t(CELLS + 2) * 2);
+	CHECK(StaleCellProxies(store, small).empty());
+	CHECK(StaleCellProxies(store).size() == CELLS);
 	street.Roof = assets::MakeBuiltin(assets::BuiltinMesh::Cube);
 	CHECK(collect(street.Bake(store, all)) == size_t(CELLS + 2) * 2);
+
+	// The range a cell streams in at says how sharp its picture is.
+	CHECK(StaleCellProxies(store).empty());
+	{
+		auto *settings = store.GetMutable<scene::StreamingSettings>(scene::WorldStreamingServiceOf(store));
+		REQUIRE(settings != nullptr);
+		const float range = settings->StreamingRange;
+		settings->StreamingRange = 400.0f;
+		CHECK(StaleCellProxies(store).size() == CELLS);
+		settings->StreamingRange = range;
+		CHECK(StaleCellProxies(store).empty());
+	}
 
 	// A placeholder made by hand stays, and so does the cell's own say over it.
 	const Entity sign = CellAuthor(store).Part("Sign", folder, {5.0f, 5.0f, 5.0f});
