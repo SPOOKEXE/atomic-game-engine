@@ -18,6 +18,7 @@
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/world/Driver.hpp>
 #include <engine/world/HostLink.hpp>
+#include <engine/world/Recording.hpp>
 #include <engine/world/TickExchangeHost.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -67,6 +68,10 @@ namespace shard_rig {
 	struct Shared {
 		std::mutex Lock;
 		std::map<uint64_t, Census> Frames;
+		// Whether each host records what it is told, and the recordings of those that
+		// ended, by the world they had.
+		bool Records = false;
+		std::map<std::string, std::vector<std::byte>> Recordings;
 		Town What;
 	};
 
@@ -128,6 +133,17 @@ namespace shard_rig {
 
 		void Run(HostLink link) {
 			Universe worlds;
+			Recorder recorder;
+			float frameSeconds = 0.0f;
+			const auto finish = [&] {
+				if (!recorder.Recording_()) return;
+				recorder.End(worlds);
+				core::ByteWriter writer;
+				if (!recorder.Write(writer)) std::abort();
+				const std::lock_guard lock(Seen_.Lock);
+				Seen_.Recordings[std::string(worlds.NameOf(worlds.Worlds().front()).Text())] =
+					writer.TakeBytes();
+			};
 			TickExchangeHost exchange(worlds);
 			uint64_t frameNow = 0;
 			Census census;
@@ -186,6 +202,7 @@ namespace shard_rig {
 							id = worlds.LoadWorld(reader, frame.World);
 						}
 						if (id.IsValid()) prepare(id, frame.Tick == 0);
+						if (id.IsValid() && Seen_.Records && !recorder.Begin(worlds)) std::abort();
 						link.AnswerGrant(frame.World, id.IsValid(), frame.Tick, 4000);
 						continue;
 					}
@@ -203,6 +220,11 @@ namespace shard_rig {
 					answer.Signal = HostSignal::TickExchangeResult;
 					answer.ExchangeResult = exchange.Handle(command);
 					const bool repeats = RepeatEvery != 0 && commands % RepeatEvery == 0;
+					recorder.NoteCommand(command, answer.ExchangeResult.Success);
+					if (command.Operation == TickExchangeOperation::Begin)
+						frameSeconds = command.FrameSeconds;
+					if (command.Operation == TickExchangeOperation::End && answer.ExchangeResult.Success)
+						recorder.Capture(worlds, frameSeconds);
 					if (repeats) {
 						const TickExchangeResult again = exchange.Handle(command);
 						if (again.Success != answer.ExchangeResult.Success) std::abort();
@@ -235,6 +257,7 @@ namespace shard_rig {
 				}
 				link.Heartbeat(commands);
 			}
+			finish();
 		}
 	};
 

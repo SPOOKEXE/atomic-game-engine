@@ -117,6 +117,7 @@ When a host dies, its worlds return elsewhere from the last checkpoint
   holds a player until their client is ready there. Ask `scene::IsHere`, never `Alive`, whether a player is in this shard.
 - `shard_status` and `shard_move_cell` are in `ControlShards.cpp`. `ServerShards.cpp` has the checks at start.
 - `--shard-budget` lets the driver move cells by itself. Without it no shard measures its cells.
+- `--record` goes to one host and holds its shard. `--replay` runs that alone and without `--split-world`.
 - Scripts and clients read the world's name, never a shard's. `Server::ServerInstanceOf` is the place that says so.
 
 ## Shutdown order

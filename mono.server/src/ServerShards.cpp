@@ -37,9 +37,16 @@ namespace server {
 			);
 			return false;
 		}
-		if (!Settings.RecordPath.empty() || !Settings.ReplayPath.empty() || Settings.DataFactory ||
-			Settings.Worlds != 1) {
-			ENGINE_ERROR("--split-world excludes --record, --replay, --data-factory and --worlds");
+		if (!Settings.ReplayPath.empty() || Settings.DataFactory || Settings.Worlds != 1) {
+			ENGINE_ERROR("--split-world excludes --replay, --data-factory and --worlds");
+			return false;
+		}
+		if (!Settings.RecordPath.empty() && !IsHost()) {
+			ENGINE_ERROR(
+				"a split world is recorded one host at a time, so --record goes to the host, beside --join "
+				"or "
+				"--host. Such a recording is replayed without --split-world"
+			);
 			return false;
 		}
 		for (uint32_t shard = 1; Settings.Listening && !IsHost() && shard < Split->ShardCount(); shard++) {

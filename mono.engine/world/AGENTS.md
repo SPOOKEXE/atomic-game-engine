@@ -110,4 +110,7 @@ cells. Below everything that draws, and below `physics`.
 Two runs of one binary on one machine agree. Never claim it across machines. No
 system reads the wall clock, a thread id or an address, or walks an unordered
 container into a result. Check with `just determinism` and `just replay-check`.
+
+A shard replays alone. Its recording holds each tick's exchange deliveries and driver commands beside the envelopes, so
+anything new the driver tells a host goes through `Recorder::NoteCommand` too.
 The parsers of outside bytes have `just presentation-fuzz` and `just cell-fuzz`.

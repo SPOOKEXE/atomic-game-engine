@@ -457,7 +457,8 @@ namespace engine::world {
 			});
 		}
 	}
-	TickExchangeResult TickExchangeHost::Handle(const TickExchangeCommand &command) {
+	TickExchangeResult
+	TickExchangeHost::Handle(const TickExchangeCommand &command, std::optional<double> clockSeconds) {
 		TickExchangeResult result;
 		result.Operation = command.Operation;
 		result.Frame = command.Frame;
@@ -485,7 +486,7 @@ namespace engine::world {
 			if (Transfers.Valid())
 				for (const HeldShard &shard : Shards)
 					(void)Worlds.Enter(shard.Id, [&](ecs::Store &store) { Transfers.Release(store); });
-			const int rounds = Worlds.BeginTickExchangeFrame(command.FrameSeconds);
+			const int rounds = Worlds.BeginTickExchangeFrame(command.FrameSeconds, clockSeconds);
 			if (rounds < 0) return result;
 			if (static_cast<uint32_t>(rounds) > MAXIMUM_HOST_EXCHANGE_ROUNDS) {
 				Worlds.CancelTickExchangeFrame();

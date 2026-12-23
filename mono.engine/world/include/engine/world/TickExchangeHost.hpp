@@ -149,7 +149,11 @@ namespace engine::world {
 		TickExchangeHost(const TickExchangeHost &) = delete;
 		TickExchangeHost &operator=(const TickExchangeHost &) = delete;
 		// Applies one valid driver command and returns its phase result.
-		TickExchangeResult Handle(const TickExchangeCommand &command);
+		//
+		// @param clockSeconds What the worlds read as `os.clock()` in a frame this
+		//                     begins. The time now, unless a recording says otherwise.
+		TickExchangeResult
+		Handle(const TickExchangeCommand &command, std::optional<double> clockSeconds = std::nullopt);
 		// Cancels an open exchange frame after its driver disconnects.
 		void Disconnect();
 		// Installs the local halves of an opaque fixed-step barrier. Resolve

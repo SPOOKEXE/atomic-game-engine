@@ -318,8 +318,8 @@ another game.
   later belongs to the shard its centre is in at the time.
 - **Home shard.** Scripts outside cells run there only. What is always loaded stands
   still in the copies the others hold.
-- **Refused at start, with the reason:** `--listen`, recording and replay, a world that
-  does not stream, one whose origin may move, and a joint or weld between two shards
+- **Refused at start, with the reason:** `--listen`, recording and replay of the whole
+  split, a world that does not stream, one whose origin may move, and a joint or weld between two shards
   where either part can move.
 - **Opening.** Every shard loads the whole world, answers with a digest of its handles
   and drops what it does not own. Scripts start after that, in its first tick.
@@ -621,6 +621,17 @@ nothing is measured and nothing moves. `world/CellBalance.hpp` holds the rules.
 
 The budget is wall time, so the same run need not move the same cells. A recording holds
 the moves that were made.
+
+## What the recording of a shard holds
+
+A host that runs a shard records it with `--record`, and one shard replays alone, on one
+machine, without the others and without `--split-world`. The driver's own halves are
+threads and are not recorded.
+
+Recording version 4 adds to each tick what the exchange delivered and what the driver
+ordered between two ticks: tables, sets, cells and forgets, each with how it ended.
+Versions 1 to 3 are read as before. A replay compares what the shard answers with what it
+answered then, and says at which tick it first differs.
 
 ## Phases
 

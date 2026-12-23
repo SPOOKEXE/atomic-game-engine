@@ -1343,8 +1343,19 @@ namespace server {
 
 			PrimaryWorld = Worlds().Find(engine::core::Name(PRIMARY));
 
-			// The same order as a live start: snapshot, then scripts.
-			if (!BeginRecording() || !StartScripts()) {
+			if (Replayer_->OfHost()) {
+				// Its scripts start when the first command opens its shards.
+				if (!Settings.RecordPath.empty()) {
+					ENGINE_ERROR("the replay of a host cannot be recorded again");
+					return false;
+				}
+				HostExchange = std::make_unique<engine::world::TickExchangeHost>(Worlds());
+				HostExchange->SetShardOpener(ShardOpening());
+				HostExchange->SetShardTransfers(engine::scene::ShardTransfers());
+				if (!PrimaryWorld.IsValid() && !Worlds().Worlds().empty())
+					PrimaryWorld = Worlds().Worlds().front();
+			} else if (!BeginRecording() || !StartScripts()) {
+				// The same order as a live start: snapshot, then scripts.
 				return false;
 			}
 
@@ -4550,9 +4561,15 @@ namespace server {
 					asked = true;
 					break;
 				}
+				// Its worlds are built by now, and no script of a shard has run.
+				if (Split && !Recorder_ && !BeginRecording()) {
+					asked = true;
+					break;
+				}
 				engine::world::HostFrame response;
 				response.Signal = engine::world::HostSignal::TickExchangeResult;
 				response.ExchangeResult = HostExchange->Handle(frame.ExchangeCommand);
+				if (Recorder_) Recorder_->NoteCommand(frame.ExchangeCommand, response.ExchangeResult.Success);
 				const auto operation = frame.ExchangeCommand.Operation;
 				if (operation == engine::world::TickExchangeOperation::Begin)
 					BegunAt = engine::core::Clock::Seconds();
@@ -4583,6 +4600,7 @@ namespace server {
 
 			case engine::world::HostSignal::Deliveries:
 				for (const engine::world::HostDelivery &delivery : frame.Deliveries) {
+					if (Recorder_) Recorder_->NoteDelivery({{}, delivery.World, delivery.Message});
 					if (!Worlds().Deliver(delivery.World, delivery.Message)) {
 						ENGINE_WARN(
 							"host '{}': a delivery for '{}', which is not one of mine.",
@@ -5064,7 +5082,8 @@ namespace server {
 				// The recording decides the frame time as well as the traffic:
 				// replaying with a different one would run a different number
 				// of ticks and stop being the same run.
-				if (!Replayer_->Step(Worlds())) {
+				if (!(HostExchange ? Replayer_->Step(Worlds(), *HostExchange) : Replayer_->Step(Worlds()))) {
+					summary.Failed = summary.Failed || Replayer_->Diverged();
 					const auto recorded = Replayer_->RecordedEnd();
 					if (recorded && engine::world::FingerprintOf(Worlds()) != recorded) {
 						ENGINE_ERROR("the replay did not reach the state the recorded run ended in");
