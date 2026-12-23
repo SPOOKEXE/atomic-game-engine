@@ -107,15 +107,18 @@ When a host dies, its worlds return elsewhere from the last checkpoint
 
 ## Split worlds
 
-`--split-world` runs one world as several shards ([plan](../docs/system-plans/distributed-world-sim.md)).
+`--split-world` runs one world as several shards ([guide](../docs/engine/SPLIT_WORLDS.md),
+[plan](../docs/system-plans/distributed-world-sim.md)).
 
 - A server that listens serves one shard, so with `--listen` every shard but the home shard is a `--remote-world`.
-- A player waits without a body in the shard they joined when `scene::SpawnShardOf` names another, and is sent there with
-  the teleport handoff.
+- The home shard makes every character (`scene/streaming/ShardBirths.hpp`). While a player is there for one, the shard that
+  serves their client keeps it and sends it nothing: ask `scene::IsBeingBorn` before you let a client go.
 - A host that got no Begin for two seconds drops its clients: the world may be running elsewhere.
 - `ServerCrossings.cpp` lets a player's client follow them to another shard, as `game/ShardFollow.hpp` draws it. The border
   holds a player until their client is ready there. Ask `scene::IsHere`, never `Alive`, whether a player is in this shard.
 - `shard_status` and `shard_move_cell` are in `ControlShards.cpp`. `ServerShards.cpp` has the checks at start.
+- `--shard-budget` lets the driver move cells by itself. Without it no shard measures its cells.
+- `--record` goes to one host and holds its shard. `--replay` runs that alone and without `--split-world`.
 - Scripts and clients read the world's name, never a shard's. `Server::ServerInstanceOf` is the place that says so.
 
 ## Shutdown order

@@ -62,15 +62,45 @@ namespace engine::world {
 	}
 
 	std::optional<uint64_t>
-	Driver::MoveCell(core::Name world, const CellUnit &unit, uint32_t shard, std::string &reason) {
+	Driver::MoveCell(core::Name world, const CellUnit &unit, uint32_t shard, std::string &reason, bool busy) {
 		for (DistributedWorld &distributed : Distributed) {
 			if (!distributed.Table.ShardOf(world)) continue;
-			if (Transfers.MovesCells()) return distributed.Mover.Ask(distributed.Table, unit, shard, reason);
+			if (Transfers.MovesCells())
+				return distributed.Mover.Ask(distributed.Table, unit, shard, reason, busy);
 			reason = "this server moves no cells";
 			return std::nullopt;
 		}
 		reason = "the world is not split";
 		return std::nullopt;
+	}
+
+	std::span<const ShardLoad> Driver::LoadsOf(core::Name world) const {
+		for (const DistributedWorld &distributed : Distributed)
+			if (distributed.Table.ShardOf(world)) return distributed.Loads;
+		return {};
+	}
+
+	void Driver::BalanceShards() {
+		for (DistributedWorld &world : Distributed) {
+			NoteLoads(world.Balance, Settings_.Balance, world.Loads, ExchangeFrame);
+			// One at a time, and nothing is measured while a cell is on its way.
+			if (!world.Mover.Idle()) continue;
+			const auto move =
+				DecideCellMove(world.Table, Settings_.Balance, world.Balance, world.Loads, ExchangeFrame);
+			if (!move) continue;
+			NoteMove(world.Balance, *move, ExchangeFrame);
+			std::string reason;
+			if (!world.Mover.Ask(world.Table, move->Unit, move->To, reason, true)) continue;
+			ENGINE_INFO(
+				"shard '{}' costs {:.1f} ms a tick, so cell {},{},{} goes to '{}'",
+				world.Table.NameOf(move->From).Text(),
+				world.Loads[move->From].Milliseconds,
+				move->Unit.X,
+				move->Unit.Y,
+				move->Unit.Z,
+				world.Table.NameOf(move->To).Text()
+			);
+		}
 	}
 
 	void Driver::DecideCells() {
@@ -629,8 +659,28 @@ namespace engine::world {
 				if (!phase(TickExchangeOperation::BarrierApply)) return cancel();
 			}
 		}
+		const bool measure = !Distributed.empty() && Settings_.Balance.BudgetMilliseconds > 0.0f &&
+							 frame % cell_balance_limits::REPORT_TICKS == 0;
+		for (auto &participant : participants)
+			participant.Command.Measure = measure;
 		if (!phase(TickExchangeOperation::End)) return cancel();
 		if (Distributed.empty()) return true;
+		if (measure) {
+			for (DistributedWorld &world : Distributed)
+				world.Loads.assign(world.Table.ShardCount(), {});
+			for (auto &participant : participants)
+				for (ShardLoad &load : participant.Result.Loads) {
+					for (DistributedWorld &world : Distributed) {
+						const auto number = world.Table.ShardNamed(load.World);
+						if (!number) continue;
+						const WorldId id = Universe_.Find(world.Table.NameOf(*number));
+						if (id.IsValid() && Universe_.HostOf(id) == participant.Host)
+							world.Loads[*number] = std::move(load);
+						break;
+					}
+				}
+			BalanceShards();
+		}
 		std::vector<ShardOffer> offers;
 		for (auto &participant : participants) {
 			for (ShardOffer &offer : participant.Result.Offers) {

@@ -40,8 +40,13 @@ game:GetService("RunService").Heartbeat:Connect(function(delta)
 		local root = body and body:FindFirstChild("HumanoidRootPart")
 		local human = body and body:FindFirstChild("Humanoid")
 		if root and human and human.Health > 0 and (root.Position - pad.Position).Magnitude < 10 then
+			local life = player:GetAttribute("Life")
+			if human.MaxHealth ~= 100 + life or body:GetAttribute("Life") ~= life
+				or #player.Backpack:GetChildren() ~= 1 or not player.Backpack:FindFirstChild("Sword " .. life) then
+				player:SetAttribute("Fault", life)
+			end
 			since[player] = (since[player] or 0) + delta
-			if since[player] > 0.5 then
+			if since[player] > 0.2 then
 				since[player] = nil
 				player.leaderstats.Lives.Value += 1
 				player:SetAttribute("Lives", player.leaderstats.Lives.Value)
@@ -56,7 +61,7 @@ end)
 	constexpr const char *CENSUS = R"(
 local Players = game:GetService("Players")
 local joined, left = 0, 0
-Players.RespawnTime = 1
+Players.RespawnTime = 0.4
 Players.PlayerAdded:Connect(function(player)
 	joined += 1
 	script:SetAttribute("Joined", joined)
@@ -66,6 +71,16 @@ Players.PlayerAdded:Connect(function(player)
 	lives.Name = "Lives"
 	lives.Parent = stats
 	stats.Parent = player
+	player.CharacterAdded:Connect(function(character)
+		local life = (player:GetAttribute("Life") or 0) + 1
+		player:SetAttribute("Life", life)
+		character:SetAttribute("Life", life)
+		character.Humanoid.MaxHealth = 100 + life
+		character.Humanoid.Health = 100 + life
+		local sword = Instance.new("Tool")
+		sword.Name = "Sword " .. life
+		sword.Parent = player.Backpack
+	end)
 end)
 Players.PlayerRemoving:Connect(function()
 	left += 1
@@ -117,11 +132,11 @@ TEST_CASE("a player who spawns in the other shard stays the same player", "[serv
 		return value.Double;
 	};
 	CHECK(Until(
-		driver, {&player}, [&] { return player.Lost > 0 || (lives() >= 6 && player.Crossings >= 6); }, 55
+		driver, {&player}, [&] { return player.Lost > 0 || (lives() >= 20 && player.Crossings >= 20); }, 110
 	));
 	CHECK(player.Lost == 0);
 	CHECK(player.Unclaimed == 0);
-	CHECK(player.Crossings >= 6);
+	CHECK(player.Crossings >= 20);
 	CHECK(player.Self == self);
 	CHECK(player.Replica.get() == replica);
 	const Entity stats = player.Replica->FindFirstChild(player.Self, "leaderstats");
@@ -129,6 +144,25 @@ TEST_CASE("a player who spawns in the other shard stays the same player", "[serv
 	int64_t value = 0;
 	REQUIRE(player.Replica->GetProperty(coins, Name("Value"), &value, sizeof(value)));
 	CHECK(value == static_cast<int64_t>(lives()));
+
+	// The client sees what the home shard's script did to the character it has now.
+	const auto dressed = [&] {
+		ecs::AttributeValue life, on;
+		const Entity body = scene::CharacterOf(*player.Replica, player.Self);
+		const auto *rig = player.Replica->Get<scene::Character>(body);
+		const auto *human = rig == nullptr ? nullptr : player.Replica->Get<scene::Humanoid>(rig->Humanoid);
+		if (human == nullptr || !ecs::GetAttribute(*player.Replica, player.Self, Name("Life"), life) ||
+			!ecs::GetAttribute(*player.Replica, body, Name("Life"), on))
+			return false;
+		const std::string sword = "Sword " + std::to_string(static_cast<int>(life.Double));
+		return on.Double == life.Double && human->MaxHealth == static_cast<float>(100.0 + life.Double) &&
+			   player.Replica->FindFirstChild(
+				   player.Replica->FindFirstChild(player.Self, "Backpack"), sword
+			   ) != ecs::NULL_ENTITY;
+	};
+	CHECK(Until(driver, {&player}, dressed));
+	ecs::AttributeValue fault;
+	CHECK_FALSE(ecs::GetAttribute(*player.Replica, player.Self, Name("Fault"), fault));
 
 	driver.Enter([&](Store &store) {
 		store.EachChild(store.FindFirstRoot("ServerScriptService"), [&](Entity child) {

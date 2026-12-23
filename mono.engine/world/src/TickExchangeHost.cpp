@@ -150,6 +150,7 @@ namespace engine::world {
 					   command.Shards.end(),
 					   [](const ShardStamp &stamp) { return Valid(stamp); }
 				   ) &&
+				   (command.Operation == TickExchangeOperation::End || !command.Measure) &&
 				   (command.Operation == TickExchangeOperation::Serve || command.Requests.empty()) &&
 				   (command.Operation == TickExchangeOperation::Apply || command.Replies.empty()) &&
 				   (command.Operation == TickExchangeOperation::BarrierResolve ||
@@ -160,11 +161,12 @@ namespace engine::world {
 				   result.Rounds <= MAXIMUM_HOST_EXCHANGE_ROUNDS &&
 				   (result.Operation == TickExchangeOperation::Begin || result.Rounds == 0) &&
 				   (NamesShards(result.Operation) || result.Shards.empty()) &&
-				   (result.Operation == TickExchangeOperation::End || result.Offers.empty()) &&
+				   (result.Operation == TickExchangeOperation::End ||
+					(result.Offers.empty() && result.Loads.empty())) &&
 				   (result.Operation == TickExchangeOperation::Settle || result.Moves.empty()) &&
-				   (result.Success ||
-					(result.Requests.empty() && result.Replies.empty() && result.Rounds == 0 &&
-					 result.Shards.empty() && result.Offers.empty() && result.Moves.empty())) &&
+				   (result.Success || (result.Requests.empty() && result.Replies.empty() &&
+									   result.Rounds == 0 && result.Shards.empty() && result.Offers.empty() &&
+									   result.Moves.empty() && result.Loads.empty())) &&
 				   result.Shards.size() <= MAXIMUM_TICK_EXCHANGE_MESSAGES &&
 				   std::all_of(
 					   result.Shards.begin(),
@@ -182,6 +184,7 @@ namespace engine::world {
 		core::ByteWriter encoded;
 		Prefix(encoded, 0, command.Operation, command.Frame, command.Round);
 		encoded.WriteFloat(command.FrameSeconds);
+		encoded.WriteUInt8(command.Measure ? 1 : 0);
 		if (!WriteShards(encoded, command) || !WriteBatch(encoded, command.Requests) ||
 			!WriteBatch(encoded, command.Replies) || !WriteBarrierBatch(encoded, command.BarrierRecords) ||
 			!WriteShardTransfers(encoded, command.Transfers) || !WriteCellMoves(encoded, command.Moves))
@@ -193,7 +196,9 @@ namespace engine::world {
 		TickExchangeCommand read;
 		if (!Prefix(reader, 0, read.Operation, read.Frame, read.Round)) return false;
 		read.FrameSeconds = reader.ReadFloat();
-		if (!ReadShards(reader, read) || !ReadBatch(reader, read.Requests) ||
+		const uint8_t measure = reader.ReadUInt8();
+		read.Measure = measure == 1;
+		if (measure > 1 || !ReadShards(reader, read) || !ReadBatch(reader, read.Requests) ||
 			!ReadBatch(reader, read.Replies) || !ReadBarrierBatch(reader, read.BarrierRecords) ||
 			!ReadShardTransfers(reader, read.Transfers) || !ReadCellMoves(reader, read.Moves) ||
 			!reader.AtEnd() || !Valid(read))
@@ -216,7 +221,7 @@ namespace engine::world {
 		}
 		if (!WriteBatch(encoded, result.Requests) || !WriteBatch(encoded, result.Replies) ||
 			!WriteBarrierBatch(encoded, result.BarrierRecords) || !WriteShardOffers(encoded, result.Offers) ||
-			!WriteCellMoves(encoded, result.Moves))
+			!WriteCellMoves(encoded, result.Moves) || !WriteShardLoads(encoded, result.Loads))
 			return false;
 		writer.WriteRaw(encoded.Bytes().data(), encoded.Size());
 		return true;
@@ -238,7 +243,8 @@ namespace engine::world {
 		}
 		if (success > 1 || !ReadBatch(reader, read.Requests) || !ReadBatch(reader, read.Replies) ||
 			!ReadBarrierBatch(reader, read.BarrierRecords) || !ReadShardOffers(reader, read.Offers) ||
-			!ReadCellMoves(reader, read.Moves) || !reader.AtEnd() || !Valid(read))
+			!ReadCellMoves(reader, read.Moves) || !ReadShardLoads(reader, read.Loads) || !reader.AtEnd() ||
+			!Valid(read))
 			return false;
 		result = std::move(read);
 		return true;
@@ -435,7 +441,24 @@ namespace engine::world {
 			}
 		}
 	}
-	TickExchangeResult TickExchangeHost::Handle(const TickExchangeCommand &command) {
+	void TickExchangeHost::MeasureShards(bool report, std::vector<ShardLoad> &loads) {
+		if (!Transfers.Load) return;
+		for (HeldShard &shard : Shards) {
+			shard.Milliseconds += static_cast<double>(Worlds.StatisticsOf(shard.Id).LastTickMilliseconds);
+			shard.Ticks++;
+			if (!report || loads.size() >= cell_table_limits::SHARDS) continue;
+			ShardLoad &load = loads.emplace_back();
+			load.World = shard.World.Text();
+			load.Milliseconds = static_cast<float>(shard.Milliseconds / shard.Ticks);
+			shard.Milliseconds = 0.0;
+			shard.Ticks = 0;
+			(void)Worlds.Enter(shard.Id, [&](ecs::Store &store) {
+				Transfers.Load(store, load.Milliseconds, load);
+			});
+		}
+	}
+	TickExchangeResult
+	TickExchangeHost::Handle(const TickExchangeCommand &command, std::optional<double> clockSeconds) {
 		TickExchangeResult result;
 		result.Operation = command.Operation;
 		result.Frame = command.Frame;
@@ -463,7 +486,7 @@ namespace engine::world {
 			if (Transfers.Valid())
 				for (const HeldShard &shard : Shards)
 					(void)Worlds.Enter(shard.Id, [&](ecs::Store &store) { Transfers.Release(store); });
-			const int rounds = Worlds.BeginTickExchangeFrame(command.FrameSeconds);
+			const int rounds = Worlds.BeginTickExchangeFrame(command.FrameSeconds, clockSeconds);
 			if (rounds < 0) return result;
 			if (static_cast<uint32_t>(rounds) > MAXIMUM_HOST_EXCHANGE_ROUNDS) {
 				Worlds.CancelTickExchangeFrame();
@@ -551,6 +574,7 @@ namespace engine::world {
 				result.Success = Worlds.EndTickExchangeFrame();
 				if (result.Success) {
 					CollectOffers(command.Frame, result.Offers);
+					MeasureShards(command.Measure, result.Loads);
 					const uint64_t ended = core::Clock::Nanoseconds();
 					const float milliseconds = static_cast<float>(
 						static_cast<double>(ended - FrameStartedNanoseconds) / 1'000'000.0
@@ -583,6 +607,7 @@ namespace engine::world {
 			result.BarrierRecords.clear();
 			result.Shards.clear();
 			result.Offers.clear();
+			result.Loads.clear();
 			result.Moves.clear();
 		}
 		LastCommand.assign(encoded.Bytes().begin(), encoded.Bytes().end());

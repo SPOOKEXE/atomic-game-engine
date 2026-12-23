@@ -13,6 +13,13 @@
 //     Serve    what is new, what moved, what is gone
 //     Apply    written over the ghosts, in the order of shard names
 //
+// The home shard has a copy of every player's character, wherever that is, because the
+// scripts of the game run there. One that is past the margin is told of a few times a
+// second. No client is sent it, as it is out of everybody's range.
+//
+// The states of a character that was copied are heard as they are told, so a short one is
+// missed. Its death never is: `Died` is heard once in each shard that has the copy.
+//
 // The margin is the world's `LeaveRange`, so a client never sees where its shard ends.
 // Nothing is kept of this in a save but the ghosts. After a restart, or a tick that was
 // cancelled half way, a neighbour sends all of it again over some ticks, and what it
@@ -43,6 +50,8 @@ namespace engine::scene {
 		uint32_t Owner = 0;
 		// One for a row all shards have (`ShardCommons.hpp`), zero for one from past a border.
 		uint32_t Common = 0;
+		// One for a part its owner may move. The copy itself has no `Simulated`, so it stands still.
+		uint32_t Moves = 0;
 
 		bool operator==(const ShardGhost &) const = default;
 	};

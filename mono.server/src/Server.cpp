@@ -71,7 +71,7 @@
 #include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
-#include <engine/scene/streaming/ShardCommons.hpp>
+#include <engine/scene/streaming/ShardBirths.hpp>
 #include <engine/scene/streaming/ShardCrossing.hpp>
 #include <engine/scene/streaming/ShardPassenger.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
@@ -974,6 +974,7 @@ namespace server {
 		driver.Universe = universe;
 		driver.CoordinateHostTicks =
 			!IsHost() && (!Settings.RemoteWorlds.empty() || Settings.ReservedServers > 0 || Split);
+		if (Split) driver.Balance.BudgetMilliseconds = static_cast<float>(Settings.ShardBudgetMilliseconds);
 		// A listening host is one replication authority and one UDP endpoint.
 		// Keeping one world in it makes the process, physics state, ECS store,
 		// and listener share the same failure and restart boundary.
@@ -1342,8 +1343,19 @@ namespace server {
 
 			PrimaryWorld = Worlds().Find(engine::core::Name(PRIMARY));
 
-			// The same order as a live start: snapshot, then scripts.
-			if (!BeginRecording() || !StartScripts()) {
+			if (Replayer_->OfHost()) {
+				// Its scripts start when the first command opens its shards.
+				if (!Settings.RecordPath.empty()) {
+					ENGINE_ERROR("the replay of a host cannot be recorded again");
+					return false;
+				}
+				HostExchange = std::make_unique<engine::world::TickExchangeHost>(Worlds());
+				HostExchange->SetShardOpener(ShardOpening());
+				HostExchange->SetShardTransfers(engine::scene::ShardTransfers());
+				if (!PrimaryWorld.IsValid() && !Worlds().Worlds().empty())
+					PrimaryWorld = Worlds().Worlds().front();
+			} else if (!BeginRecording() || !StartScripts()) {
+				// The same order as a live start: snapshot, then scripts.
 				return false;
 			}
 
@@ -2359,12 +2371,6 @@ namespace server {
 
 				Players[client.Index] = Occupant{player, client.Generation};
 				CellInterest::Welcome(store, player);
-				// The shard of their spawn makes the player who joins.
-				const auto *playing =
-					store.Get<engine::scene::PlayersServiceComponent>(engine::scene::PlayersOf(store));
-				if ((playing == nullptr || playing->CharacterAutoLoads) &&
-					engine::scene::SpawnShardOf(store, player).IsValid())
-					engine::scene::HoldForSpawn(store, player);
 
 				// **And a body, which is the other half of admitting somebody.**
 				// A `Player` with no character is a row in a service that nothing
@@ -2403,7 +2409,7 @@ namespace server {
 				if (settings != nullptr && !settings->CharacterAutoLoads) {
 					ENGINE_INFO("server: {} joined without a body - CharacterAutoLoads is off", name);
 				} else if (engine::scene::LoadCharacter(store, player) == engine::ecs::NULL_ENTITY &&
-						   !engine::scene::SpawnShardOf(store, player).IsValid()) {
+						   !store.Has<engine::scene::ShardBirth>(player)) {
 					ENGINE_WARN("server: '{}' has no character - the world has no Workspace", name);
 				}
 
@@ -4052,7 +4058,6 @@ namespace server {
 		PollNow = nowSeconds;
 		PumpPortalSessions(nowSeconds);
 		PumpTeleportHandoffs(nowSeconds);
-		SendPlayersToSpawn(nowSeconds);
 		PumpShardClients(nowSeconds);
 		RetireWhenEmpty(nowSeconds);
 
@@ -4556,9 +4561,15 @@ namespace server {
 					asked = true;
 					break;
 				}
+				// Its worlds are built by now, and no script of a shard has run.
+				if (Split && !Recorder_ && !BeginRecording()) {
+					asked = true;
+					break;
+				}
 				engine::world::HostFrame response;
 				response.Signal = engine::world::HostSignal::TickExchangeResult;
 				response.ExchangeResult = HostExchange->Handle(frame.ExchangeCommand);
+				if (Recorder_) Recorder_->NoteCommand(frame.ExchangeCommand, response.ExchangeResult.Success);
 				const auto operation = frame.ExchangeCommand.Operation;
 				if (operation == engine::world::TickExchangeOperation::Begin)
 					BegunAt = engine::core::Clock::Seconds();
@@ -4589,6 +4600,7 @@ namespace server {
 
 			case engine::world::HostSignal::Deliveries:
 				for (const engine::world::HostDelivery &delivery : frame.Deliveries) {
+					if (Recorder_) Recorder_->NoteDelivery({{}, delivery.World, delivery.Message});
 					if (!Worlds().Deliver(delivery.World, delivery.Message)) {
 						ENGINE_WARN(
 							"host '{}': a delivery for '{}', which is not one of mine.",
@@ -5070,7 +5082,8 @@ namespace server {
 				// The recording decides the frame time as well as the traffic:
 				// replaying with a different one would run a different number
 				// of ticks and stop being the same run.
-				if (!Replayer_->Step(Worlds())) {
+				if (!(HostExchange ? Replayer_->Step(Worlds(), *HostExchange) : Replayer_->Step(Worlds()))) {
+					summary.Failed = summary.Failed || Replayer_->Diverged();
 					const auto recorded = Replayer_->RecordedEnd();
 					if (recorded && engine::world::FingerprintOf(Worlds()) != recorded) {
 						ENGINE_ERROR("the replay did not reach the state the recorded run ended in");

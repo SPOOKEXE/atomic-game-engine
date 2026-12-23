@@ -93,6 +93,8 @@ namespace engine::world {
 		std::vector<TickExchangeRequest> Requests;
 		// Replies supplied only for the Apply operation.
 		std::vector<TickExchangeReply> Replies;
+		// Whether the shards are to say what they cost, only for End.
+		bool Measure = false;
 		// Opaque fixed-step records supplied only by BarrierResolve.
 		std::vector<FixedStepBarrierRecord> BarrierRecords;
 	};
@@ -113,6 +115,8 @@ namespace engine::world {
 		std::vector<ShardAnswer> Shards;
 		// What the host's shards want to hand over, returned only by End.
 		std::vector<ShardOffer> Offers;
+		// What they cost, returned only by an End that asked for it.
+		std::vector<ShardLoad> Loads;
 		// One answer for each of the `Moves` of a Settle, in their order.
 		std::vector<CellMoveAnswer> Moves;
 		// Requests collected during the Collect operation.
@@ -145,7 +149,11 @@ namespace engine::world {
 		TickExchangeHost(const TickExchangeHost &) = delete;
 		TickExchangeHost &operator=(const TickExchangeHost &) = delete;
 		// Applies one valid driver command and returns its phase result.
-		TickExchangeResult Handle(const TickExchangeCommand &command);
+		//
+		// @param clockSeconds What the worlds read as `os.clock()` in a frame this
+		//                     begins. The time now, unless a recording says otherwise.
+		TickExchangeResult
+		Handle(const TickExchangeCommand &command, std::optional<double> clockSeconds = std::nullopt);
 		// Cancels an open exchange frame after its driver disconnects.
 		void Disconnect();
 		// Installs the local halves of an opaque fixed-step barrier. Resolve
@@ -175,6 +183,9 @@ namespace engine::world {
 			uint64_t Run = 0;
 			uint64_t Revision = 0;
 			uint64_t Authored = 0;
+			// What its ticks cost since it was last asked, and how many there were.
+			double Milliseconds = 0.0;
+			uint32_t Ticks = 0;
 		};
 		// Checks a Begin against what is held, and opens what is new in it.
 		//
@@ -187,6 +198,8 @@ namespace engine::world {
 		bool MoveCells(std::span<const CellMoveCommand> commands, std::vector<CellMoveAnswer> &answers);
 		// Asks the shards what is to leave them.
 		void CollectOffers(uint64_t frame, std::vector<ShardOffer> &offers);
+		// Counts what the shards cost in this tick, and asks each of them for its cells.
+		void MeasureShards(bool report, std::vector<ShardLoad> &loads);
 
 		Universe &Worlds;
 		ShardOpener Opener;

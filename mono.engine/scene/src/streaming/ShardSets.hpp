@@ -2,6 +2,7 @@
 
 // What `ShardCrossing.cpp` asks of the lists `CellSimulation.cpp` keeps.
 
+#include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
@@ -14,6 +15,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace engine::ecs {
@@ -21,6 +23,7 @@ namespace engine::ecs {
 }
 
 namespace engine::world {
+	struct ShardLoad;
 	struct ShardTransfer;
 }
 
@@ -44,16 +47,28 @@ namespace engine::scene {
 	// Whether everything in a store that was read from a neighbour stands and moves so
 	// that physics can work with it. In ShardCrossing.cpp.
 	bool HasSoundBodies(ecs::Store &store);
+	// The same for some of what is in it.
+	bool HasSoundBodies(const ecs::Store &store, std::span<const ecs::Entity> rows);
+	// Whether the slot of a handle has an instance of this shard in it under another generation.
+	// Making the handle here would destroy that one, so what a neighbour sends may not.
+	bool IsSlotOfOwn(const ecs::Store &store, ecs::Entity handle);
 
 	// Subtrees that joints connect and that are past the border of this shard.
 	struct LeavingSet {
 		// The shard whose cells they are in.
 		uint32_t To = 0;
 		std::vector<ecs::Entity> Roots;
+		// For a pile, how long its bodies stay guests at least.
+		uint64_t Holds = 0;
 	};
 
-	// Hands over the sets the last step found, by the handle that leads each. One that
-	// is not taken after all is found again some ticks later.
+	// Resource: what `OfferPile` asked for in this tick. Never saved.
+	struct OfferedPiles {
+		std::vector<LeavingSet> Piles;
+	};
+
+	// Hands over the piles that were offered, and then the sets the last step found, by the handle that leads
+	// each. One that is not taken after all is found again some ticks later.
 	void TakeLeavingSets(ecs::Store &store, size_t most, std::vector<LeavingSet> &out);
 
 	// Takes instances that are live here out, with all that is under them. Their handles
@@ -75,6 +90,13 @@ namespace engine::scene {
 	// miss it until its new owner shows it. It goes when that shard does not within a
 	// second.
 	void LeaveGhost(ecs::Store &store, const KeptCopy &copy, uint32_t owner);
+	// The state each humanoid among some rows is in.
+	using KeptStates = std::vector<std::pair<ecs::Entity, core::Name>>;
+	KeptStates StatesOf(const ecs::Store &store, const std::vector<ecs::Entity> &rows);
+	// Lets scripts hear which of them are in another state since. For rows that were written over
+	// with what their shard says.
+	void NoteStates(ecs::Store &store, const KeptStates &before);
+
 	// Shows these to the neighbours as something new.
 	void ShowAgain(ecs::Store &store, const std::vector<ecs::Entity> &handles);
 
@@ -90,8 +112,13 @@ namespace engine::scene {
 
 	// `world::ShardTransferCallbacks` for whole cells. In ShardCells.cpp.
 	world::CellMoveState SealShardCell(
-		ecs::Store &store, const world::CellUnit &unit, std::vector<std::byte> &bytes, std::string &reason
+		ecs::Store &store,
+		const world::CellMoveCommand &command,
+		std::vector<std::byte> &bytes,
+		std::string &reason
 	);
+	// `ShardTransferCallbacks::Load`. In CellSimulation.cpp.
+	void MeasureShardCells(ecs::Store &store, float milliseconds, world::ShardLoad &out);
 	void ReleaseShardCell(ecs::Store &store);
 	bool CheckShardCell(std::span<const std::byte> bytes);
 	std::optional<std::vector<uint64_t>> ListShardCell(std::span<const std::byte> bytes);

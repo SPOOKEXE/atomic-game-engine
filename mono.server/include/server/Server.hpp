@@ -386,6 +386,11 @@ namespace server {
 		// into. Experimental. A host that joins has to be given the same value.
 		std::string SplitWorld;
 
+		// What the ticks of one shard may cost on average, in milliseconds. A shard that
+		// stays over it gives cells at its border to a neighbour with room. Zero moves
+		// none, and only the driver reads it.
+		double ShardBudgetMilliseconds = 0.0;
+
 		// How many reserved servers may run at once. Each is a host process
 		// started by the first teleport to it, which ends once it has stood
 		// empty for `ReservedServerIdleSeconds`. Zero starts none, and
@@ -1008,9 +1013,6 @@ namespace server {
 		OpenShard(engine::world::WorldId world, const engine::world::CellTable &table, uint32_t block);
 		// What the tick exchange opens shards with. It starts their scripts too.
 		engine::world::ShardOpener ShardOpening();
-		// Sends every player whose next body belongs in another shard to it, and asks
-		// again while that shard cannot take them.
-		void SendPlayersToSpawn(double nowSeconds);
 		// The clients of a shard whose players come from another one or go there. See
 		// `ShardClients.hpp`.
 		bool OpenShardClients();
@@ -1637,7 +1639,6 @@ namespace server {
 		// from it, and its table from the driver.
 		std::optional<engine::world::CellTable> Split;
 		std::string SplitDocument;
-		double SpawnRetryAt = 0.0;
 		std::unique_ptr<ShardClients> Following;
 		// When the driver last began a tick here.
 		double BegunAt = 0.0;

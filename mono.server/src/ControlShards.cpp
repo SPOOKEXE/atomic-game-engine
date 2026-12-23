@@ -42,7 +42,8 @@ namespace server {
 			Tool{
 				"shard_status",
 				"The world --split-world cut into shards: which host runs each one and under which grant, "
-				"what has crossed between them, and the cells that move. Empty when no world is split.",
+				"what has crossed between them, and the cells that move. With --shard-budget also what each "
+				"shard and the cells at its border cost. Empty when no world is split.",
 				[] { return json{{"type", "object"}}; },
 				[host](const json &, std::string &) {
 					json answer{{"split", host->Split.has_value()}};
@@ -64,6 +65,25 @@ namespace server {
 						answer["log"] = json{
 							{"transfers", log->Sequence()}, {"kept", log->Entries()}, {"bytes", log->Bytes()}
 						};
+					json costs = json::array();
+					for (const auto &load : driver.LoadsOf(world)) {
+						json cells = json::array();
+						for (const auto &cell : load.Cells)
+							cells.push_back(
+								json{
+									{"cell", CellJson(cell.Unit)},
+									{"milliseconds", cell.Milliseconds},
+									{"players", cell.Players},
+									{"resting", cell.Resting},
+								}
+							);
+						costs.push_back(
+							json{
+								{"world", load.World}, {"milliseconds", load.Milliseconds}, {"border", cells}
+							}
+						);
+					}
+					if (!costs.empty()) answer["costs"] = std::move(costs);
 					const auto *moves = driver.MovesOf(world);
 					if (moves == nullptr) return answer;
 					json waiting = json::array(), done = json::array();
@@ -103,6 +123,7 @@ namespace server {
 				"shard_move_cell",
 				"Gives one cell of a split world to another shard, while the game runs. It goes once all "
 				"that is in it rests, so nobody may be near it, and is out of the world for some ticks. "
+				"With busy it does not wait: the players in it are handed over first. "
 				"The answer is the number of the order. Ask shard_status what became of it.",
 				[] {
 					return json{
@@ -121,6 +142,8 @@ namespace server {
 							  json{
 								  {"type", "integer"}, {"minimum", 0}, {"description", "0 is the home shard"}
 							  }},
+							 {"busy",
+							  json{{"type", "boolean"}, {"description", "Whether players may be in it"}}},
 						 }},
 						{"required", json::array({"cell", "shard"})},
 					};
@@ -142,8 +165,16 @@ namespace server {
 							"shard must be a number below " + std::to_string(host->Split->ShardCount()) + ".";
 						return nullptr;
 					}
+					if (arguments.contains("busy") && !arguments["busy"].is_boolean()) {
+						failure = "busy must be true or false.";
+						return nullptr;
+					}
 					const auto order = host->Hosts()->MoveCell(
-						host->Split->World(), *unit, arguments["shard"].get<uint32_t>(), failure
+						host->Split->World(),
+						*unit,
+						arguments["shard"].get<uint32_t>(),
+						failure,
+						arguments.value("busy", false)
 					);
 					if (!order) return nullptr;
 					return json{{"order", *order}};

@@ -1,3 +1,4 @@
+#include "Births.hpp"
 #include "CommonRows.hpp"
 #include "ShardSets.hpp"
 #include "ShardTables.hpp"
@@ -10,6 +11,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/ShardCrossing.hpp>
 #include <engine/scene/streaming/ShardGhosts.hpp>
@@ -53,6 +55,19 @@ namespace engine::scene {
 				else
 					store.Remove<CellMember>(root);
 				if (store.Has<CellCoverage>(root)) store.Remove<CellCoverage>(root);
+			}
+		}
+	}
+
+	namespace {
+		// A player who comes without the body this shard has a copy of has lost it. It goes while
+		// the old row still says whose it is, or nobody hears `CharacterRemoving`.
+		void DropLeftBodies(ecs::Store &store, const std::vector<Entity> &handles) {
+			for (const Entity handle : handles) {
+				if (!store.Has<ShardGhost>(handle) || !store.IsA(handle, PlayerClass())) continue;
+				const Entity body = CharacterOf(store, handle);
+				if (store.Has<ShardGhost>(body) && std::ranges::find(handles, body) == handles.end())
+					DropCopy(store, body);
 			}
 		}
 	}
@@ -107,6 +122,7 @@ namespace engine::scene {
 		namespace crossing_limits = world::shard_transfer_limits;
 		if (!store.HasResource<WorldShard>()) return;
 		std::vector<LeavingSet> sets;
+		TakeUnborn(store, crossing_limits::OFFERS, sets);
 		TakeLeavingSets(store, crossing_limits::OFFERS, sets);
 		if (sets.empty()) return;
 		ENGINE_PROFILE_CAT("scene.SealLeavingSets", core::ProfileCategory::ECS);
@@ -148,6 +164,7 @@ namespace engine::scene {
 				std::vector<Entity> roots;
 				if (!UnshelveNamed(store, reader, roots)) ENGINE_ERROR("shard: a set was lost at the border");
 			}
+			KeepsBirths(store, set);
 			core::Metrics::Count("shard.crossings.refused", 1.0);
 			ENGINE_WARN_EVERY(
 				10.0,
@@ -178,6 +195,8 @@ namespace engine::scene {
 		// What has left stays to be seen from here.
 		if (!transfer.Arriving)
 			std::erase_if(handles, [&](Entity handle) { return store.Has<ShardGhost>(handle); });
+		if (transfer.Arriving) DropLeftBodies(store, handles);
+		const KeptStates states = StatesOf(store, handles);
 		// Whatever is live here is from before this entry, whichever way it went.
 		{
 			NotePassing(store, handles, !transfer.Arriving);
@@ -195,6 +214,7 @@ namespace engine::scene {
 			Admitted(store, handles, roots);
 			NotePassing(store, roots, false);
 			ShowAgain(store, handles);
+			NoteStates(store, states);
 			core::Metrics::Count("shard.crossings.in", 1.0);
 		} else {
 			auto &sealed = store.ResourceMutable<WorldShard>()->Sealed;
@@ -206,15 +226,36 @@ namespace engine::scene {
 		return true;
 	}
 
+	namespace {
+		bool IsSoundMotion(const Motion &motion) {
+			return IsFiniteVector(motion.Linear) && IsFiniteVector(motion.Angular);
+		}
+	}
+
+	bool IsSlotOfOwn(const ecs::Store &store, Entity handle) {
+		const Entity live = store.LiveAt(static_cast<uint32_t>(handle.Id));
+		return live != NULL_ENTITY && live != handle && store.ClassOf(live).IsValid() &&
+			   !store.Has<ShardGhost>(live);
+	}
+
 	bool HasSoundBodies(ecs::Store &store) {
 		bool sound = true;
 		store.Each<const Transform>([&](Entity, const Transform &placed) {
 			sound = sound && IsSoundFrame(placed.Frame);
 		});
 		store.Each<const Motion>([&](Entity, const Motion &motion) {
-			sound = sound && IsFiniteVector(motion.Linear) && IsFiniteVector(motion.Angular);
+			sound = sound && IsSoundMotion(motion);
 		});
 		return sound;
+	}
+
+	bool HasSoundBodies(const ecs::Store &store, std::span<const Entity> rows) {
+		return std::ranges::all_of(rows, [&](Entity row) {
+			const auto *placed = store.Get<Transform>(row);
+			const auto *motion = store.Get<Motion>(row);
+			return (placed == nullptr || IsSoundFrame(placed->Frame)) &&
+				   (motion == nullptr || IsSoundMotion(*motion));
+		});
 	}
 
 	bool CheckShardOffer(const world::ShardOffer &offer) {
@@ -255,6 +296,7 @@ namespace engine::scene {
 		callbacks.ReleaseCell = ReleaseShardCell;
 		callbacks.CheckCell = CheckShardCell;
 		callbacks.ListCell = ListShardCell;
+		callbacks.Load = MeasureShardCells;
 		return callbacks;
 	}
 }

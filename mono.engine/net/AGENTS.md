@@ -79,6 +79,8 @@ and the client's fallback lands on the datagram stack. A change to one stack is 
 - `LinkSettings::BytesPerTick` is an operator's ceiling above either stack's congestion controller.
 - In one QUIC flush, reliable control channels go before unreliable messages and `BulkChannels`. A late control message
   stalls what waits on it. A channel blocked on its window is skipped and does not end the flush.
+- All flushes at one instant are one burst for ngtcp2's pacing. Its next send time is set when the clock moves on
+  (`MoveTo`), and not after each flush: that held back every later flush of the tick.
 
 ## Congestion and round trip (datagram stack)
 

@@ -40,6 +40,7 @@
 // @tier L4 · shared
 
 #include <engine/core/Name.hpp>
+#include <engine/world/CellBalance.hpp>
 #include <engine/world/Placement.hpp>
 #include <engine/world/ShardTransfer.hpp>
 #include <engine/world/Supervisor.hpp>
@@ -113,6 +114,9 @@ namespace engine::world {
 		// All supervised hosts must run the phase-controlled loop when enabled.
 		// Waiting happens only on the driver thread, with a monotonic deadline.
 		bool CoordinateHostTicks = false;
+		// When the shards of a distributed world give each other cells. Never, unless
+		// there is a budget.
+		CellBalanceSettings Balance;
 		// Maximum wait for one coordinated host round, in seconds.
 		double TickExchangeSeconds = 1.0;
 	};
@@ -309,9 +313,21 @@ namespace engine::world {
 		// that is in it rests, one cell at a time, and stays when that takes too long.
 		//
 		// @param world Any shard of the world.
+		// @param busy  Whether it does not wait for that. The players in it are handed
+		//              over first, and it stands still until its new shard has it.
 		// @return The number of the order, or nothing with a reason.
-		std::optional<uint64_t>
-		MoveCell(core::Name world, const CellUnit &unit, uint32_t shard, std::string &reason);
+		std::optional<uint64_t> MoveCell(
+			core::Name world, const CellUnit &unit, uint32_t shard, std::string &reason, bool busy = false
+		);
+
+		// What each shard of a distributed world last said it costs. Empty while nothing
+		// is balanced.
+		std::span<const ShardLoad> LoadsOf(core::Name world) const;
+
+		// Changes `DriverSettings::Balance` while the worlds run.
+		void SetBalance(const CellBalanceSettings &balance) {
+			Settings_.Balance = balance;
+		}
 
 		// What became of those orders, or null for a world that is not distributed.
 		const CellMover *MovesOf(core::Name world) const;
@@ -425,6 +441,8 @@ namespace engine::world {
 			std::optional<uint64_t> Authored;
 			ShardTransferLog Log;
 			CellMover Mover;
+			std::vector<ShardLoad> Loads;
+			CellBalanceState Balance;
 			// Blocks of handles given out. Never one twice.
 			uint32_t Blocks = 0;
 		};
@@ -439,6 +457,8 @@ namespace engine::world {
 		bool FillSettle(TickExchangeCommand &command);
 		// Decides about a cell both of its shards are ready to pass over.
 		void DecideCells();
+		// Decides whether a shard that costs too much gives a cell to another one.
+		void BalanceShards();
 		// Decides about what the shards offered at the end of a tick.
 		void TakeOffers(std::vector<ShardOffer> &offers, const std::function<bool(core::Name)> &ticks);
 		// Forgets what no shard can lose any more.

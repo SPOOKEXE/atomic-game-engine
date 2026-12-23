@@ -126,6 +126,12 @@ int main(int argc, char **argv) {
 		"(experimental)"
 	);
 	arguments.Value(
+		"shard-budget",
+		"MS",
+		"Move cells of a split world to a neighbouring shard while one costs more than this a tick "
+		"(default 0: never)"
+	);
+	arguments.Value(
 		"reserved-servers", "N", "How many TeleportService reserved servers may run at once (default 0)"
 	);
 	arguments.Value(
@@ -464,6 +470,8 @@ int main(int argc, char **argv) {
 		options.RemoteWorlds.emplace_back(world);
 	}
 	if (const auto split = arguments.Get("split-world")) options.SplitWorld = std::string(*split);
+	options.ShardBudgetMilliseconds =
+		std::max(0.0, arguments.GetNumber("shard-budget", options.ShardBudgetMilliseconds));
 	options.WorldsPerHost =
 		static_cast<uint32_t>(arguments.GetInteger("worlds-per-host", options.WorldsPerHost));
 	options.AcceptHostsPort = static_cast<int>(arguments.GetInteger("accept-hosts", options.AcceptHostsPort));

@@ -64,7 +64,7 @@ namespace {
 			return known == applied.end() ? uint64_t{0} : known->second;
 		};
 		calls.Check = [](const ShardOffer &) { return true; };
-		calls.SealCell = [](Store &, const CellUnit &, std::vector<std::byte> &bytes, std::string &) {
+		calls.SealCell = [](Store &, const CellMoveCommand &, std::vector<std::byte> &bytes, std::string &) {
 			bytes.assign(2 * cell_move_limits::PIECE_BYTES + 1, std::byte{3});
 			return CellMoveState::Done;
 		};

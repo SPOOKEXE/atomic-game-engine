@@ -3,8 +3,7 @@
 One world whose cells are simulated by several hosts. It starts with cells that
 work alone, and adds interaction across borders one kind at a time.
 
-**Status: approved. Slice 1a is built in v0.27, and 1b, 2a, 2b, 3, 4 and 5a in v0.28. The
-rest is v0.28.** "What exists" and the parts named "What slice ... does" describe the code.
+**Status: every slice is built, 1a in v0.27 and the rest in v0.28.** "What exists" and the parts named "What slice ... does" describe the code.
 The rest is proposed unless it says otherwise.
 
 ## The idea
@@ -55,6 +54,8 @@ signal when it moves.
 | Copies past the border | `scene/streaming/ShardGhosts.hpp` | What a neighbour has near the border, under the same handles: solid, seen, in queries, read-only |
 | Moving a cell | `world/CellMover.hpp`, `scene/streaming/ShardCells.cpp` | One cell of a running world to another shard, by `shard_move_cell` |
 | One world for scripts | `scene/streaming/ShardCommons.hpp`, `script/ShardRemotes.hpp` | What is outside cells and all players, in every shard. Remotes reach the shard with the handler |
+| Piles | `game/src/ShardPiles.hpp`, `scene/streaming/ShardPiles.hpp` | Bodies that touch over a border are solved by one shard |
+| Load balancing | `world/CellBalance.hpp` | A shard over its budget gives a cell to a neighbour, with `--shard-budget` |
 | Origin | `world/WorldOrigin.hpp` | Whole steps. Cell names do not change when it moves |
 
 Gaps found while reading:
@@ -65,8 +66,8 @@ Gaps found while reading:
   2a does not use it between shards.
 - Driver and hosts polled with 1 ms sleeps at every phase, so a tick paid that
   several times before any work. Slice 1a closed this.
-- A `RecordedBarrier` holds bus envelopes and a clock sample. It does not hold
-  what tick exchange delivered.
+- A `RecordedBarrier` held bus envelopes and a clock sample, and not what tick
+  exchange delivered. Recording version 4 closed this.
 
 ## Ownership
 
@@ -293,7 +294,8 @@ right:
 - The driver drops anything about a cell, body or shard the sender does not own
   under its current run, and a handle outside its range.
 - A receiver checks the whole message before it touches the world: counts,
-  lengths, finite numbers, component names, hashes.
+  lengths, finite numbers, component names, hashes. `just shard-fuzz` gives every one of
+  them broken messages.
 - Set for each shard, with hard ceilings: transfers and log bytes in flight, cell
   bytes (64 MB), ghosts for each tick, and shards in a world (64).
 - Over a ghost limit, the far ones are dropped first and counted. Over any other
@@ -317,8 +319,8 @@ another game.
   later belongs to the shard its centre is in at the time.
 - **Home shard.** Scripts outside cells run there only. What is always loaded stands
   still in the copies the others hold.
-- **Refused at start, with the reason:** `--listen`, recording and replay, a world that
-  does not stream, one whose origin may move, and a joint or weld between two shards
+- **Refused at start, with the reason:** `--listen`, recording and replay of the whole
+  split, a world that does not stream, one whose origin may move, and a joint or weld between two shards
   where either part can move.
 - **Opening.** Every shard loads the whole world, answers with a digest of its handles
   and drops what it does not own. Scripts start after that, in its first tick.
@@ -356,9 +358,9 @@ made at run time.
 - **A server that listens serves one shard**, so with `--listen` every shard but the
   home shard has to be a `--remote-world`. It is refused at start otherwise.
 - **Players go to their spawn.** A client dials the driver as before and joins the home
-  shard. If the spawn is in a cell of another shard, no body is made. The player is sent
-  to that shard's host with the handoff `TeleportService` uses. Until that shard has a
-  host the player waits, and is tried again every tick.
+  shard. This slice sent the player on by the handoff `TeleportService` uses. Since 5a the
+  home shard makes the character and both cross, as any body does (see "Births" there), and
+  the handoff is gone. Until that shard has a host the character stands still.
 - **When the host dies** the client returns to the driver and is sent on once the shard
   runs again.
 - **Two seconds without Begin** and a host lets its clients go. It serves new ones after
@@ -500,8 +502,22 @@ until then. So a floor may be cut exactly at the border, which 2b could not do.
 - **`Players` lists everybody.** A player in another shard is a copy a script may read.
   `PlayerAdded` and `PlayerRemoving` fire once for a join and a leave, in every shard, and
   never for a crossing. The shard a player leaves keeps a copy of the row in the same tick,
-  so nobody's list misses them. Who dials the home shard and has their spawn in another
-  one is no player until they are there, so that is one join too.
+  so nobody's list misses them.
+- **Births.** The home shard makes every character, because the scripts that dress one run
+  there. A player of another shard who is to have a body goes home alone, in the set 2a
+  hands over. `CharacterAdded` runs there in the tick the character is made, and then both go
+  to the shard of the spawn, which is often the one they came from. The character rests until
+  it stands there, and its own scripts start there. The shard that serves the client keeps
+  it all the while and sends it on only when the spawn is in a third shard. A few ticks pass
+  between the old body and the new one.
+- **Copies of characters.** The home shard has a copy of the body of every player, wherever
+  it is, so a game script reads `player.Character` as in a whole world. One past the margin
+  is told of 4 times a second, and its health and attributes once a second. It counts
+  against the limits of 3. Nobody's client is sent it, because it is out of range.
+- **`Died` is told by itself**, ahead of what else changed. So it fires once in every shard
+  that has the character or a copy, also when it dies in the tick it crosses or its body is
+  gone in the next one. Other states fire for a copy when it is told, and short ones are
+  missed. `CharacterRemoving` fires with the copy, and not for a crossing.
 - **Services** are the same instance everywhere. Their properties belong to the home shard,
   and so do those of `Workspace`.
 - **Tags go by name.** A mask is bits of one shard's `TagTable`, and each shard gives a new
@@ -513,7 +529,9 @@ until then. So a floor may be cut exactly at the border, which 2b could not do.
   gravity, fall height, mirror limits, destruction limits and character fidelity. A shard
   says which ones it has and is told when they are not the same, so one that went back in
   time is put right. What crosses names its collision group too, because it may be there
-  before the table.
+  before the table. A group whose bit has another name there waits on the last free bit. A
+  group that is removed in the same tick as another is made on its bit looks like a rename
+  to the other shards.
 - **Checked and right as they are:** `effects.EmitterSlot` is written empty, change marks
   stay behind, region and body numbers come from a range of each shard, weather layer keys
   are hashes of a name, `ParameterMask`, `GpuParticleField.Layers`, `RagdollBody.Index` and
@@ -521,8 +539,16 @@ until then. So a floor may be cut exactly at the border, which 2b could not do.
   materials, clips and collision shapes are held by name.
 - **RemoteEvents and RemoteFunctions** go to every shard, and one without a handler drops
   the call. What a server script sends goes to the shard that has the player. Both pass
-  the home shard, a tick for each step, in order for each player. At most 4,096 calls wait
-  for one shard, 256 of them from one player. More are dropped and counted.
+  the home shard, a tick for each step. At most 4,096 calls wait for one shard, 256 of them
+  from one player and 8 that tell a player no. More are dropped and counted.
+- **Remotes are in order for each player**, over a border too: what they say in the next
+  shard is later than what was on its way. More than 1,024 calls or 128 KB in one tick wait
+  for the next, and only then can the two change places.
+- **What server scripts send a player is in order too.** What waits for them in the shard they
+  left goes after them, and that shard then says that this was all. The next one sends them
+  nothing before it has heard that. It takes 2 ticks in 2 shards and at most one more than
+  there are shards, or 60 if the old shard has stopped.
+- **A shard speaks for the players it has, or had last.** The home shard drops the rest.
 - **Text chat** goes the same way, but the home shard decides. It checks the text, the
   channel and the rate once, gives the message its number and tells each shard who hears
   it. All players read one order, and every shard has the same log. What a player was not
@@ -535,12 +561,22 @@ What a script author meets:
 - A script cannot put an instance in a player who is in another shard. It raises. Keep what
   a game stores for each player in a folder of its own, outside cells.
 - A player who dies and spawns in another shard stays the same `Player`, with all they
-  have. The shard that has them makes the next character on the pad, where it stands still
-  until it goes over with its player as from any walk. The client gets ready during
-  `RespawnTime`. Only the first join goes by the way of 1b.
-- `CharacterAdded` is heard in the shard that makes the character, and in no other. A
-  script outside cells runs in the home shard, so it misses those made elsewhere. What has
-  to run for each character belongs in a `Script` in `StarterCharacterScripts`.
+  have. The client gets ready during `RespawnTime`.
+- `CharacterAdded` is heard by scripts outside cells for every character, and by scripts in
+  cells for those that stand in their shard. **Set up a character before the first wait.**
+  After it the character may be in another shard, and a script that writes it is told so.
+  What goes on for as long as the character lives belongs in a `Script` in
+  `StarterCharacterScripts`, which goes where it goes.
+- A script outside cells reads any character and hears `Died`, but writes only those near
+  it: writing `Health` of a copy raises. Damage belongs in a script that goes with the character
+  or stands in the cell.
+- `LoadCharacter` gives nil when another shard has the player or makes the character. It
+  comes some ticks later, with `CharacterAdded`.
+- What a script ties to a new character goes to its shard with it, an anchored part too. A
+  character tied to a part in no cell cannot go. It stands at its spawn in the home shard
+  and a line in the log says why.
+- A player with more than 4,096 instances or 512 KB in them cannot change shard. The shard
+  that has them makes their characters, and the home shard's `CharacterAdded` misses those.
 - A shard knows the enabled spawns the world was loaded with, of all shards. What a script
   changes of one, or makes, is known only where that spawn is.
 - A `BindableEvent` stays in its shard.
@@ -551,6 +587,60 @@ What a script author meets:
   script outside cells. In a cell of another shard it raises. Any script may use a new tag.
 - `PhysicsService:SetPartsCollidable` and attributes on `game` are known only in the shard
   that set them, and the first is forgotten when a part changes shard.
+
+## What slice 5b does
+
+A body that touches the moving ghost of one next door is in two solvers. So the two shards
+tell each other, on the channel `game.piles`, how many bodies each has in the pile. The
+smaller part goes to the other shard, and with as many on both sides it goes to the shard
+whose name comes first. Both read the same numbers in the same tick, so exactly one of
+them hands over.
+
+- **It goes as a guest**, by the transfer log of 2a, whole or not at all. A guest stands in
+  a cell of one shard and is simulated by the other.
+- **It goes home** once it has touched nothing of its host's for 60 ticks. Then it is what
+  any body in another shard's cell is, and crosses.
+- **A player in a pile** goes along only when the client is ready for that shard.
+- **A cell is stored without its guests.** They belong to the shard that simulates them.
+- **A pile that sleeps stays as it is.** It asks nothing. The shard in which something moves
+  asks, and wakes what has to go.
+- **A copy says whether its owner may move the real one**, because a script and the solver
+  here read every copy as anchored.
+
+Until a pile is in one solver, which takes a tick or two after the first touch, each side
+takes the other for a wall, as in slice 3.
+
+## What slice 6 does
+
+`--shard-budget MS` on the driver, with `--split-world`, moves cells by itself. Without it
+nothing is measured and nothing moves. `world/CellBalance.hpp` holds the rules.
+
+- **What a cell costs** is its part of the running instances of its shard, times what the
+  shard's ticks took. Shards report it every 60 ticks, for cells at their border only,
+  because no other cell can go. The average of ticks is measured, the part of one cell is
+  an estimate.
+- **When one goes:** its shard was over budget for 600 ticks, and the neighbour stays under
+  three quarters of the budget with the cell. A resting cell goes first, then the dearest.
+- **It stays there** for 18,000 ticks, which is 5 minutes, so a crowd that walks to and fro
+  over a border moves nothing back.
+- **A cell in use** is moved with its players: they are handed over ahead of it as guests,
+  the cell then stands still, and is sealed as in slice 4. `shard_move_cell` does the same
+  with `busy`. A cell in which all bodies sleep goes the same way.
+- `shard_status` says what each shard and cell cost.
+
+The budget is wall time, so the same run need not move the same cells. A recording holds
+the moves that were made.
+
+## What the recording of a shard holds
+
+A host that runs a shard records it with `--record`, and one shard replays alone, on one
+machine, without the others and without `--split-world`. The driver's own halves are
+threads and are not recorded.
+
+Recording version 4 adds to each tick what the exchange delivered and what the driver
+ordered between two ticks: tables, sets, cells and forgets, each with how it ended.
+Versions 1 to 3 are read as before. A replay compares what the shard answers with what it
+answered then, and says at which tick it first differs.
 
 ## Phases
 
@@ -565,8 +655,8 @@ Each ends in something that can ship. Everything is off unless an operator asks.
 | **3** | Copies past the border: seen, solid, in queries | A crate rests on a ghost floor. No cell inside the margin is missing while crossing |
 | **4** | Moving a resting cell, by an operator command | Kill source, destination and driver at each of the eight steps: one owner, nothing lost or doubled |
 | **5a** | Scripts outside cells, `Players`, remotes across shards | One game script passes the same checks on one host and on two |
-| 5b | Touching sets move together | A pile built across a border comes to rest, with total mass and body count unchanged |
-| 6 | Load balancing | Below |
+| **5b** | Touching sets move together | A pile built across a border comes to rest, with total mass and body count unchanged |
+| **6** | Load balancing | Below |
 
 ### Load balancing, last
 
@@ -590,6 +680,27 @@ Stop and rethink when a limit is passed. The limits are proposals.
 | Crossing: server time, and client time to first full view | Runs on each step over a border | No lost frame |
 | Cell move: closed time against size | What players feel | Under 1 s for 1 MB |
 | Two shards against one host on the same busy town | If this does not win, the rest is not worth building | 1.5 times the bodies |
+
+### What was measured
+
+| Cost | Result | How |
+|---|---|---|
+| Empty coordinated tick, handle ranges | In "What slice 1a does", within the limit but for a bare lookup | `bench`, busy machine |
+| Crossing | 24 crossings over two hosts at 0, 50 and 150 ms: middle 321 ms and longest 617 ms from one server to the next. Ticks took 40.9 ms in the middle | `dev`, load 66 |
+| Cell move, ticks nobody has the cell | 55 KB: 2. 0.8 MB: 5. 2 MB: 9. 3.2 MB: 14. 4.9 MB: 20. 8 MB: 32. At 60 ticks a second 1 MB is about 0.1 s | `dev`, counts of ticks |
+| Ghost bytes | 61 KB a tick for 1,000 moving bodies | Counted |
+| Showing 1,000 bodies past a border for the first time, spread over a few ticks | 62 ms in all, and 94 ms in a world of 100,000 instances. It was 1.8 s there before all handles of an answer were made in one go | Debug build with the ECS and the shard code at `-O2`, load 45 |
+| Sealing a cell, all in one tick | 2,000 instances about 75 ms, 8,000 about 300 ms and once 1.4 s | `dev`, load 64 |
+
+`dev` times on a machine busy with other builds say little about a release server. **Not
+measured yet:** the time 1,000 moving bodies at a border take (`just shard-ghosts-bench`), one
+busy town on one host against two (`just shard-town-bench`), and crossings in `bench`. So
+nothing here shows yet that two shards win. Two machines on a network were not at hand for
+any row.
+
+A cell so large that it cannot be sealed within the time limit of an exchange, 1 second,
+costs every shard that tick. The seal is kept and used in the next one. The largest cell that
+was moved had 20,000 instances and 8 MB. The limits allow 65,536 and 64 MB.
 
 ## Non-goals
 

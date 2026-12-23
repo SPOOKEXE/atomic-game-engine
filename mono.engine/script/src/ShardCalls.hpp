@@ -20,10 +20,21 @@ namespace engine::script {
 	// Queues what a player in another shard sent, as `AcceptRemoteEvent` does.
 	bool AcceptShardRequest(ecs::Store &store, std::span<const std::byte> message, ecs::Entity sender);
 	// Queues what another shard sends to a player.
-	bool AcceptShardPush(ecs::Store &store, std::span<const std::byte> message, ecs::Entity player);
+	//
+	// @param early Whether it comes from the shard they left, and so goes ahead of what waits here.
+	//              `JoinEarlyPushes` puts it there.
+	bool
+	AcceptShardPush(ecs::Store &store, std::span<const std::byte> message, ecs::Entity player, bool early);
+	// Puts what a player was not told in the shard they left ahead of what waits for them here.
+	void JoinEarlyPushes(ecs::Store &store, ecs::Entity player);
 	// Takes what is waiting for players who are in another shard, in order for each.
-	void
-	TakeFarPushes(ecs::Store &store, const std::function<void(ecs::Entity, std::vector<std::byte>)> &body);
+	//
+	// @param stays Whether what waits for a player stays here for now.
+	void TakeFarPushes(
+		ecs::Store &store,
+		const std::function<bool(ecs::Entity)> &stays,
+		const std::function<void(ecs::Entity, std::vector<std::byte>)> &body
+	);
 
 	// In TextChatService.cpp.
 
@@ -75,10 +86,18 @@ namespace engine::script {
 	// shard does anything here.
 	void JoinFarPlayers(ecs::Store &store);
 
+	// Asks the shard that has a player to send them for their next character.
+	//
+	// @return False for a player who is not in another shard.
+	bool AskForCharacter(ecs::Store &store, ecs::Entity player);
+
 	// Sends what a client of this shard said to the other shards.
 	//
 	// @return False in a world that is not split.
 	bool PassRequestOn(ecs::Store &store, std::span<const std::byte> message, ecs::Entity sender);
+	// Whether a player came from another shard that has not passed on all it had for them. Nothing
+	// is sent to them until then, or it would come ahead of that.
+	bool AwaitsLastShard(const ecs::Store &store, ecs::Entity player);
 	// Whether a call nobody here listens to is certainly kept by the home shard.
 	bool IsKeptElsewhere(const ecs::Store &store);
 }

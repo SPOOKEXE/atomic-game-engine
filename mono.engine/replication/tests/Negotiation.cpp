@@ -561,7 +561,9 @@ TEST_CASE(
 		field.Replica.Set(provider, beforePause);
 	}
 	const auto bulk = field.World.Create();
-	field.World.Set(bulk, Bulk{replication_test::NoisyText(24 * 1024, 'w')});
+	// More than the first windows of a new link take, so the snapshot is still on
+	// its way when the pause arrives.
+	field.World.Set(bulk, Bulk{replication_test::NoisyText(160 * 1024, 'w')});
 	field.Server->Authority().Replicate(Name("endtoend_test.Bulk"));
 	field.Server->Authority().Replicate(Name("scene.WeatherClock"));
 	ConnectorSettings settings;

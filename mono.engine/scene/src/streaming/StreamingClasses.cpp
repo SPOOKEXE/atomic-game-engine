@@ -6,9 +6,11 @@
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/ShardBirths.hpp>
 #include <engine/scene/streaming/ShardCommons.hpp>
 #include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/ShardPassenger.hpp>
+#include <engine/scene/streaming/ShardPiles.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
@@ -389,8 +391,10 @@ namespace engine::scene {
 		RegisterWorldOriginComponents();
 		RegisterWorldShardComponent();
 		RegisterShardGhostComponents();
+		RegisterShardPileComponents();
 		RegisterShardCommonComponents();
 		RegisterShardPassengerComponent();
+		RegisterShardBirthComponent();
 		RegisterStreamingRegionComponents();
 	}
 

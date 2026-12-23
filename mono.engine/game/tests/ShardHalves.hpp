@@ -1,7 +1,7 @@
 #pragma once
 
-// A town in one process: whole, or as the two halves two hosts would run, ticked one
-// after the other in each phase by one driver.
+// A town in one process: whole, or as the two, three or four parts as many hosts would run,
+// ticked one after the other in each phase by one driver.
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -26,6 +26,7 @@
 
 #include <cmath>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -71,13 +72,21 @@ namespace shard_halves {
 		std::vector<WorldId> Ids;
 		double Now = 1.0;
 
-		// @param halves One for a town that is not split.
+		// @param halves One for a town that is not split. The third of three is past sixty
+		//               metres, and four are cut every forty metres.
 		explicit Halves(const std::function<void(Store &)> &fill, uint32_t halves = 2) {
-			const CellTable table = *CellTable::Create(Name("Town"), *ParseCellSplit("x:0"));
+			const CellTable table = *CellTable::Create(
+				Name("Town"),
+				*ParseCellSplit(
+					halves == 4	  ? "x:0,2,4"
+					: halves == 3 ? "x:0,3"
+								  : "x:0"
+				)
+			);
 			game::RegisterGameClasses();
 			physics::RegisterPhysicsComponents();
 			uint32_t shard = 0;
-			for (const char *name : {"Town", "Town~1"}) {
+			for (const char *name : {"Town", "Town~1", "Town~2", "Town~3"}) {
 				if (shard == halves) break;
 				WorldSettings settings;
 				settings.Name = Name(name);
@@ -98,19 +107,31 @@ namespace shard_halves {
 					scene::RegisterCellSimulationSystem(systems, {});
 					scene::RegisterGravitySystem(systems);
 					physics::RegisterPhysicsSystems(systems);
-					if (halves == 1) return;
-					std::string error;
-					const auto opened = game::OpenWorldShard(store, table, shard, shard + 1, error);
-					INFO(error);
-					REQUIRE(opened.has_value());
+					if (halves != 1) (void)Open(store, table, shard, shard + 1);
 				});
 				shard++;
 			}
 			if (halves == 1) return;
-			REQUIRE(Machine.Distribute(table, [](WorldId, const CellTable &, uint32_t, uint32_t) {
-				return std::optional<uint64_t>(1);
-			}));
+			REQUIRE(Machine.Distribute(
+				table, [this](WorldId world, const CellTable &newer, uint32_t at, uint32_t block) {
+					std::optional<uint64_t> authored;
+					(void)Machine.Worlds().Enter(world, [&](Store &store) {
+						authored = Open(store, newer, at, block);
+					});
+					return authored;
+				}
+			));
 			Machine.SetShardTransfers(scene::ShardTransfers());
+		}
+
+		// Called again with a newer table when a cell has moved.
+		static std::optional<uint64_t>
+		Open(Store &store, const CellTable &table, uint32_t shard, uint32_t block) {
+			std::string error;
+			const auto opened = game::OpenWorldShard(store, table, shard, block, error);
+			INFO(error);
+			REQUIRE(opened.has_value());
+			return opened;
 		}
 
 		void Tick(int ticks = 1) {

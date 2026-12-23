@@ -149,6 +149,21 @@ TEST_CASE("weight 0 leaves the pose and every solve records before and after", "
 	CHECK(scene::SolveBoneControllers(arm.Store) == 1);
 }
 
+TEST_CASE("a destroyed controller leaves no solve behind once another solves", "[ik]") {
+	Arm arm;
+	const ecs::Entity gone = arm.Hierarchy(scene::IKSolver::Fabrik);
+	REQUIRE(scene::SolveBoneController(arm.Store, gone));
+	REQUIRE(scene::BoneControllerError(arm.Store, gone));
+	arm.Store.Destroy(gone);
+
+	const ecs::Entity kept = arm.Hierarchy(scene::IKSolver::Fabrik);
+	REQUIRE(scene::SolveBoneController(arm.Store, kept));
+	CHECK_FALSE(scene::BoneControllerError(arm.Store, gone));
+	CHECK(scene::BoneInterpolations(arm.Store, gone).empty());
+	CHECK(scene::BoneControllerError(arm.Store, kept));
+	CHECK(scene::BoneInterpolations(arm.Store, kept).size() == 3);
+}
+
 TEST_CASE("a spring chain trails its moving root, keeps its lengths and settles", "[ik]") {
 	Arm arm;
 	const ecs::Entity spring = arm.Store.CreateInstance(scene::SpringBoneControllerClass());

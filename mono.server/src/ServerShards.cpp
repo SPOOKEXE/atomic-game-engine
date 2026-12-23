@@ -7,12 +7,9 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/WorldShard.hpp>
-#include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
-#include <engine/scene/streaming/ShardCommons.hpp>
 #include <engine/scene/streaming/ShardCrossing.hpp>
-#include <engine/scene/streaming/ShardPassenger.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/script/Teleport.hpp>
@@ -40,9 +37,16 @@ namespace server {
 			);
 			return false;
 		}
-		if (!Settings.RecordPath.empty() || !Settings.ReplayPath.empty() || Settings.DataFactory ||
-			Settings.Worlds != 1) {
-			ENGINE_ERROR("--split-world excludes --record, --replay, --data-factory and --worlds");
+		if (!Settings.ReplayPath.empty() || Settings.DataFactory || Settings.Worlds != 1) {
+			ENGINE_ERROR("--split-world excludes --replay, --data-factory and --worlds");
+			return false;
+		}
+		if (!Settings.RecordPath.empty() && !IsHost()) {
+			ENGINE_ERROR(
+				"a split world is recorded one host at a time, so --record goes to the host, beside --join "
+				"or "
+				"--host. Such a recording is replayed without --split-world"
+			);
 			return false;
 		}
 		for (uint32_t shard = 1; Settings.Listening && !IsHost() && shard < Split->ShardCount(); shard++) {
@@ -146,32 +150,6 @@ namespace server {
 			});
 		if (!authored) ENGINE_ERROR("world '{}' cannot be split: {}", name.Text(), error);
 		return authored;
-	}
-
-	void Server::SendPlayersToSpawn(double nowSeconds) {
-		if (!Split || nowSeconds < SpawnRetryAt) return;
-		Worlds().Enter(PrimaryWorld, [&](ecs::Store &store) {
-			const auto *settings = store.Get<scene::PlayersServiceComponent>(scene::PlayersOf(store));
-			if (!store.HasResource<scene::WorldShard>() ||
-				(settings != nullptr && !settings->CharacterAutoLoads))
-				return;
-			for (const auto &[index, occupant] : Players) {
-				const ecs::Entity player = occupant.Instance;
-				// Only who has just joined. The next body of somebody who plays is made
-				// where they are, and goes over with them.
-				if (!scene::IsHeldForSpawn(store, player) || script::IsTeleporting(store, player)) continue;
-				// The spawn is here since they came.
-				if (!scene::SpawnShardOf(store, player).IsValid()) {
-					scene::ReleaseHeld(store, player);
-					continue;
-				}
-				script::TeleportRefusal refusal;
-				if (script::SendToSpawnShard(store, player, refusal)) continue;
-				// Its host may be starting. Asking every tick would only fill the log.
-				SpawnRetryAt = nowSeconds + 1.0;
-				ENGINE_WARN("server: a player waits for the shard their spawn is in: {}", refusal.Message);
-			}
-		});
 	}
 
 	bool Server::StopServingWithoutDriver(double nowSeconds) {

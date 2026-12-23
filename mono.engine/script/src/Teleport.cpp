@@ -64,7 +64,6 @@ namespace engine::script {
 		constexpr const char *ENVELOPE_SPAWN = "Spawn";
 		constexpr const char *ENVELOPE_GROUP = "Group";
 		// Where the players came from before another shard of this world sent them on.
-		constexpr const char *ENVELOPE_SOURCE = "Source";
 
 		// How long a group waits for a destination in this process, in simulated
 		// seconds. It answers on its next tick, so only a suspended world is slow.
@@ -281,11 +280,6 @@ namespace engine::script {
 
 			TeleportJoin join;
 			join.SourceInstance = std::string(delivery.From.IsValid() ? delivery.From.Text() : "");
-			// Another shard of this world only passed them on. A player who came to it
-			// from nowhere has no join record here either.
-			const bool passedOn = world::ShardedWorldOf(join.SourceInstance) == ServerInstanceOf(store);
-			if (passedOn) join.SourceInstance = std::string(TextEntry(envelope, ENVELOPE_SOURCE));
-			const bool connected = passedOn && join.SourceInstance.empty();
 			join.SourcePlace = std::string(SplitInstanceName(join.SourceInstance).Place);
 			for (const ecs::Entity player : admitted) {
 				const auto *identity = store.Get<scene::PlayerIdentity>(player);
@@ -297,7 +291,7 @@ namespace engine::script {
 			const std::optional<core::CFrame> pad =
 				scene::FindSpawnNamed(store, TextEntry(envelope, ENVELOPE_SPAWN));
 			for (const ecs::Entity player : admitted) {
-				if (!connected) WriteTeleportJoin(store, player, join);
+				WriteTeleportJoin(store, player, join);
 				if (!spawns) continue;
 				if (pad.has_value())
 					(void)scene::LoadCharacter(store, player, *pad);
@@ -369,8 +363,7 @@ namespace engine::script {
 				server.Instance = target.Place;
 			}
 
-			if (server.Instance == store.Name() ||
-				(!target.Shard && server.Instance == ServerInstanceOf(store)))
+			if (server.Instance == store.Name() || server.Instance == ServerInstanceOf(store))
 				return Refuse(refusal, TeleportOutcome::Failure, "the players are already here");
 
 			// A host knows every place it can reach, so a wrong name is refused
@@ -572,9 +565,6 @@ namespace engine::script {
 		envelope.Entries.emplace_back(ENVELOPE_PLAYERS, std::move(group));
 		if (data != nullptr && data->Tag != ValueTag::Nil)
 			envelope.Entries.emplace_back(ENVELOPE_DATA, *data);
-		if (target.Shard)
-			if (const auto joined = ReadTeleportJoin(store, players.front()))
-				envelope.Entries.emplace_back(ENVELOPE_SOURCE, TextValue(joined->SourceInstance));
 		if (!target.Spawn.empty()) envelope.Entries.emplace_back(ENVELOPE_SPAWN, TextValue(target.Spawn));
 
 		if (!store.HasResource<TeleportFlights>()) store.SetResource(TeleportFlights{});
@@ -630,17 +620,6 @@ namespace engine::script {
 			LogTeleportNotice(store, std::move(started));
 		}
 		return server;
-	}
-
-	bool SendToSpawnShard(ecs::Store &store, ecs::Entity player, TeleportRefusal &refusal) {
-		const core::Name shard = scene::SpawnShardOf(store, player);
-		if (!shard.IsValid()) return false;
-		TeleportTarget target;
-		target.Place = std::string(shard.Text());
-		target.Shard = true;
-		const std::optional<TeleportJoin> join = ReadTeleportJoin(store, player);
-		return TeleportPlayers(store, target, {&player, 1}, join ? &join->Data : nullptr, refusal)
-			.has_value();
 	}
 
 	bool IsTeleporting(const ecs::Store &store, ecs::Entity player) {

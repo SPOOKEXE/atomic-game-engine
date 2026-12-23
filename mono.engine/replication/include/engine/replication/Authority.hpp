@@ -1380,10 +1380,10 @@ namespace engine::replication {
 			};
 			bool PosesAccepted = false;
 			std::vector<PoseSlot> PoseSlots;
-			// The pose slot of each entity, by entity index, or `NO_POSE`. One list for
-			// each block of indices, so a shard whose handles start at the hundred
-			// millionth pays for those it has.
-			std::vector<std::vector<uint32_t>> PoseSlotOf;
+			// The pose slot of each entity, by entity index, or `NO_POSE`. Pages of a list
+			// for each block of indices, made for the first entity in them: a shard's handles
+			// start at the hundred millionth, and a handle from another machine can have any.
+			std::vector<std::vector<std::vector<uint32_t>>> PoseSlotOf;
 			std::vector<uint32_t> FreePoseSlots;
 			std::deque<PoseSent> PosesSent;
 

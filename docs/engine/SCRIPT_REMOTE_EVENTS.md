@@ -92,6 +92,13 @@ A client that is far behind may have 2048 events or 4 MiB of them on the way. Th
 server keeps the rest, in order, until the client catches up. It keeps 4096 for each
 player and drops the oldest past that, with a warning in the log.
 
+## What does not wait
+
+Every event waits like this: there is no unreliable one. The position and velocity of a
+part the client already has do not wait for anything, so use those for what must be
+quick and may skip a step, such as a cursor or the place of an effect. Make one anchored
+part for it, move that part on the server, and let the client draw at its position.
+
 ## A player that goes elsewhere
 
 - **Over the border of a split world:** the world goes on, so events that still wait

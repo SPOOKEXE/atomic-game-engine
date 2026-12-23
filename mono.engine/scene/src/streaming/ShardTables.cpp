@@ -11,6 +11,7 @@
 #include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/environment/FallHeight.hpp>
 #include <engine/scene/environment/Gravity.hpp>
@@ -36,25 +37,60 @@ namespace engine::scene {
 			const CollisionGroups &groups = CollisionGroupsOf(tables);
 			if (const uint32_t found = groups.IndexOf(group.Name); found != spatial::NO_GROUP) return found;
 			const auto *shard = tables.Resource<WorldShard>();
-			if (shard == nullptr || shard->IsHome() || groups.NameOf(bit).IsValid()) return 0;
-			// The home shard made it a moment ago, and its table is still on the way.
+			if (shard == nullptr || shard->IsHome()) return 0;
+			// The home shard made it a moment ago, and its table is still on the way. The bit may
+			// have the name of one that is gone there. Then the last free one, which no new group
+			// gets, holds this one until the table comes.
+			uint32_t place = bit;
+			if (groups.NameOf(bit).IsValid())
+				for (place = LayerMask::LAYER_COUNT - 1; place != 0 && groups.NameOf(place).IsValid();)
+					place--;
+			if (place == 0) return 0;
 			std::array<core::Name, LayerMask::LAYER_COUNT> names;
 			std::array<LayerMask, LayerMask::LAYER_COUNT> matrix;
 			for (uint32_t at = 0; at < LayerMask::LAYER_COUNT; at++) {
 				names[at] = groups.NameOf(at);
 				matrix[at] = groups.MaskFor(at);
 			}
-			names[bit] = group.Name;
+			names[place] = group.Name;
 			for (uint32_t at = 0; at < LayerMask::LAYER_COUNT; at++) {
-				if (!names[at].IsValid() || (group.Mask.Bits & LayerMask::Only(at).Bits) != 0) continue;
-				matrix[bit].Bits &= ~LayerMask::Only(at).Bits;
-				matrix[at].Bits &= ~LayerMask::Only(bit).Bits;
+				// By the bits of where it comes from.
+				const bool meets = (group.Mask.Bits & LayerMask::Only(at == place ? bit : at).Bits) != 0;
+				if (!names[at].IsValid() || meets || (at == bit && place != bit)) continue;
+				matrix[place].Bits &= ~LayerMask::Only(at).Bits;
+				matrix[at].Bits &= ~LayerMask::Only(place).Bits;
 			}
 			const auto wider = CollisionGroups::Restore(names, matrix);
 			if (!wider) return 0;
 			ReplaceCollisionGroups(tables, *wider);
-			return bit;
+			return place;
 		}
+
+		// Layers of a component that has a layer and a mask, as they were.
+		template <class T> struct KeptLayers {
+			Entity Row;
+			LayerMask Layer;
+			LayerMask Mask;
+
+			uint32_t Bit() const {
+				return static_cast<uint32_t>(std::countr_zero(Layer.Bits));
+			}
+			// Puts the row in the group at another bit.
+			//
+			// @param own   What its group met then. A mask that is not that stays.
+			// @param meets What it meets now.
+			void Move(ecs::Store &rows, uint32_t place, LayerMask own, LayerMask meets) const {
+				const LayerMask layer(
+					(Layer.Bits & ~LayerMask::Only(Bit()).Bits) | LayerMask::Only(place).Bits
+				);
+				const LayerMask mask = Mask == own ? meets : Mask;
+				const T *now = rows.Get<T>(Row);
+				if (now->Layer == layer && now->Mask == mask) return;
+				T *moved = rows.GetMutable<T>(Row);
+				moved->Layer = layer;
+				moved->Mask = mask;
+			}
+		};
 
 		template <class T> bool IsSoundTable(const T &) {
 			return true;
@@ -122,8 +158,37 @@ namespace engine::scene {
 				store.SetResource(*table);
 			}
 		}
+		// A group that has another bit there goes to it by name. One that has only another name
+		// was renamed.
 		void PutTable(ecs::Store &store, const std::optional<CollisionGroups> &groups) {
-			ReplaceCollisionGroups(store, groups ? *groups : CollisionGroups{});
+			const CollisionGroups before = CollisionGroupsOf(store);
+			const CollisionGroups after = groups ? *groups : CollisionGroups{};
+			if (before == after) return;
+			const auto placeOf = [&](uint32_t bit) {
+				const core::Name name = before.NameOf(bit);
+				const uint32_t found = name.IsValid() ? after.IndexOf(name) : spatial::NO_GROUP;
+				return found == spatial::NO_GROUP ? bit : found;
+			};
+			const auto moving = [&]<class T>(const T *) {
+				std::vector<KeptLayers<T>> rows;
+				store.Each<const T>([&](Entity row, const T &held) {
+					const KeptLayers<T> kept{row, held.Layer, held.Mask};
+					if (kept.Bit() < LayerMask::LAYER_COUNT && placeOf(kept.Bit()) != kept.Bit())
+						rows.push_back(kept);
+				});
+				return rows;
+			};
+			const auto colliders = moving(static_cast<const Collider *>(nullptr));
+			const auto holds = moving(static_cast<const CharacterHold *>(nullptr));
+			ReplaceCollisionGroups(store, after);
+			const auto put = [&](const auto &rows) {
+				for (const auto &kept : rows) {
+					const uint32_t place = placeOf(kept.Bit());
+					kept.Move(store, place, before.MaskFor(kept.Bit()), after.MaskFor(place));
+				}
+			};
+			put(colliders);
+			put(holds);
 		}
 	}
 
@@ -134,10 +199,9 @@ namespace engine::scene {
 			if (const auto *held = rows.Get<Tags>(row)) tags |= held->Mask;
 			if (const auto *camera = rows.Get<Camera>(row)) tags |= camera->ShowTags | camera->HideTags;
 			if (const auto *mirror = rows.Get<SurfaceCamera>(row)) tags |= mirror->TagFilter;
-			if (const auto *collider = rows.Get<Collider>(row)) {
-				const uint32_t bits = collider->Layer.Bits;
-				layers |= bits & (~bits + 1);
-			}
+			const auto add = [&layers](LayerMask layer) { layers |= layer.Bits & (~layer.Bits + 1); };
+			if (const auto *collider = rows.Get<Collider>(row)) add(collider->Layer);
+			if (const auto *hold = rows.Get<CharacterHold>(row)) add(hold->Layer);
 		}
 		BitNames names;
 		if (const auto *table = tables.Resource<TagTable>())
@@ -194,15 +258,14 @@ namespace engine::scene {
 	NumberBits(ecs::Store &rows, std::span<const Entity> which, const BitNames &names, ecs::Store &tables) {
 		if (!names.Known) return;
 		// Read before a table changes, which writes on colliders by itself.
-		struct Layers {
-			Entity Row;
-			LayerMask Layer;
-			LayerMask Mask;
-		};
-		std::vector<Layers> colliders;
-		for (const Entity row : which)
+		std::vector<KeptLayers<Collider>> colliders;
+		std::vector<KeptLayers<CharacterHold>> holds;
+		for (const Entity row : which) {
 			if (const auto *collider = rows.Get<Collider>(row))
 				colliders.push_back({row, collider->Layer, collider->Mask});
+			if (const auto *hold = rows.Get<CharacterHold>(row))
+				holds.push_back({row, hold->Layer, hold->Mask});
+		}
 
 		std::array<TagBits, TagTable::MAXIMUM> bits{};
 		TagBits taken = 0;
@@ -247,21 +310,14 @@ namespace engine::scene {
 		for (uint32_t bit = 0; bit < LayerMask::LAYER_COUNT; bit++)
 			if (names.Groups[bit].Name.IsValid()) places[bit] = GroupIn(tables, bit, names.Groups[bit]);
 		const CollisionGroups &groups = CollisionGroupsOf(tables);
-		for (const Layers &was : colliders) {
-			const auto bit = static_cast<uint32_t>(std::countr_zero(was.Layer.Bits));
-			if (bit >= LayerMask::LAYER_COUNT || !names.Groups[bit].Name.IsValid()) continue;
-			const LayerMask layer(
-				(was.Layer.Bits & ~LayerMask::Only(bit).Bits) | LayerMask::Only(places[bit]).Bits
-			);
-			// A mask that is not its group's own stays.
-			const LayerMask mask =
-				was.Mask == names.Groups[bit].Mask ? groups.MaskFor(places[bit]) : was.Mask;
-			const auto *now = rows.Get<Collider>(was.Row);
-			if (now->Layer == layer && now->Mask == mask) continue;
-			auto *collider = rows.GetMutable<Collider>(was.Row);
-			collider->Layer = layer;
-			collider->Mask = mask;
-		}
+		const auto put = [&](const auto &kept) {
+			for (const auto &was : kept)
+				if (const uint32_t bit = was.Bit();
+					bit < LayerMask::LAYER_COUNT && names.Groups[bit].Name.IsValid())
+					was.Move(rows, places[bit], names.Groups[bit].Mask, groups.MaskFor(places[bit]));
+		};
+		put(colliders);
+		put(holds);
 	}
 
 	namespace {

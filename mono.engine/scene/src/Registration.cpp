@@ -2622,6 +2622,13 @@ namespace engine::scene {
 		{"scene.FootLocks",
 		 "Where each `FootLockController` is holding each foot; never saved or sent.",
 		 true},
+		{"scene.BoneSolves",
+		 "The last solve of each IK bone controller: each bone before and after, and how far the tip "
+		 "ended from its target; never saved or sent.",
+		 true},
+		{"scene.SpringBones",
+		 "The simulated joints of each `SpringBoneController`; never saved or sent.",
+		 true},
 		{"scene.AnimationTrackLayer",
 		 "A track's optional bone mask (saved bone names and their revision) and sync group, on tracks "
 		 "that use either."},
@@ -3043,6 +3050,15 @@ namespace engine::scene {
 		 "On a `Player` in a shard: the secret its client claims it with in the next shard, whether the "
 		 "client can go there yet, and the last input it had. Saved and never sent.",
 		 true},
+		{"scene.ShardBirth",
+		 "On a `Player` of a distributed world from the end of one character until the next one stands: how "
+		 "far the way over the home shard is, which makes it. Saved and never sent to a client.",
+		 true},
+		{"scene.ShardGuest",
+		 "On the root of a subtree another shard simulates here because it touches bodies of this shard. It "
+		 "goes home once it has touched none of them for a second."},
+		{"scene.OfferedPiles",
+		 "Piles over a border that go to another shard at the end of this tick. Never saved."},
 		{"scene.ShardGhost",
 		 "On every instance of a copy that a shard holds of what is past its border: the shard that has "
 		 "the real one. Saved and never sent."},

@@ -1795,3 +1795,162 @@ TEST_CASE(
 			CHECK(seconds <= 1.0 + 9.0 / 60 + .001);
 	});
 }
+
+namespace {
+	// Brings the destination back on a new host the way a server does with a
+	// checkpoint: its world is as it was, and what it knew of handoffs is gone.
+	void RestartDestination(Pair &pair, uint64_t incarnation) {
+		pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+			AbandonPortalTransfers(store);
+			REQUIRE(ConfigurePortalTransfers(store, incarnation));
+		});
+	}
+	// The players in one world whose character has a root.
+	int Bodies(Pair &pair, world::WorldId world) {
+		int bodies = 0;
+		pair.Worlds.Enter(world, [&](ecs::Store &store) {
+			store.Each<const scene::Character>([&](ecs::Entity, const scene::Character &rig) {
+				if (store.Alive(rig.Root)) ++bodies;
+			});
+		});
+		return bodies;
+	}
+}
+
+TEST_CASE(
+	"a destination that restarts during a handoff leaves the body in exactly one world",
+	"[script][portal-transfer][portal-restart]"
+) {
+	enum class Restart {
+		// While the source still has the body.
+		Prepared,
+		// The commit is on its way and the source has let go of the body.
+		Committing,
+		// As above, and the new process has no room for a while.
+		Full,
+		// The body arrived, the answer was lost, and the checkpoint is older.
+		ForgotBody,
+		// The body arrived, the answer was lost, and the checkpoint has the body.
+		KeptBody
+	};
+	const auto restart = GENERATE(
+		Restart::Prepared, Restart::Committing, Restart::Full, Restart::ForgotBody, Restart::KeptBody
+	);
+	CAPTURE(static_cast<int>(restart));
+	Pair pair;
+	const auto id = pair.Begin();
+	const auto stage = [&] {
+		PortalTransferStage now{};
+		pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+			for (const auto &receipt : PortalTransferReceipts(store))
+				if (receipt.Id == id) now = receipt.Stage;
+		});
+		return now;
+	};
+	const auto wanted =
+		restart == Restart::Prepared ? PortalTransferStage::Prepared : PortalTransferStage::Committing;
+	for (int tick = 0; tick < 20 && stage() != wanted; ++tick)
+		pair.Tick();
+	REQUIRE(stage() == wanted);
+	const auto room = [&](int players) {
+		pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+			store.GetMutable<scene::PlayersServiceComponent>(scene::PlayersOf(store))->MaxPlayers = players;
+		});
+	};
+	if (restart == Restart::ForgotBody || restart == Restart::KeptBody) {
+		for (int tick = 0; tick < 20 && Bodies(pair, pair.Destination) == 0; ++tick) {
+			pair.Tick();
+			pair.Worlds.Enter(pair.Destination, [](ecs::Store &store) {
+				store.ResourceMutable<world::Outbox>()->Pending.clear();
+			});
+		}
+		REQUIRE(Bodies(pair, pair.Destination) == 1);
+		REQUIRE(stage() == PortalTransferStage::Committing);
+	}
+	if (restart == Restart::ForgotBody)
+		pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+			const auto player = PortalTransferPlayer(store, id);
+			REQUIRE(scene::RemoveCharacter(store, player));
+			store.DestroyInstance(player);
+		});
+	if (restart == Restart::Full) room(0);
+	RestartDestination(pair, 303);
+	pair.Tick(60);
+	if (restart == Restart::Full) {
+		CHECK(stage() == PortalTransferStage::Committing);
+		CHECK(Bodies(pair, pair.Destination) == 0);
+		room(8);
+		pair.Tick(60);
+	}
+	if (restart == Restart::Prepared) {
+		// It goes on where it is, moves, and may cross again.
+		CHECK(stage() == PortalTransferStage::Refused);
+		CHECK(Bodies(pair, pair.Source) == 1);
+		CHECK(Bodies(pair, pair.Destination) == 0);
+		pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+			CHECK(store.Has<scene::Motion>(pair.Root));
+			CHECK(store.Get<scene::Humanoid>(pair.Humanoid)->Enabled);
+		});
+		(void)pair.Begin();
+		pair.Tick(12);
+	} else {
+		CHECK(stage() == PortalTransferStage::Committed);
+	}
+	CHECK(Bodies(pair, pair.Source) == 0);
+	CHECK(Bodies(pair, pair.Destination) == 1);
+	// Every later crossing out of this world is still open.
+	pair.Tick(60);
+	CHECK(Bodies(pair, pair.Source) + Bodies(pair, pair.Destination) == 1);
+}
+
+TEST_CASE(
+	"a world keeps taking bodies after more restarts and more peers than it remembers",
+	"[script][portal-transfer][portal-restart]"
+) {
+	Pair pair;
+	const auto send = [&](world::WorldId world) {
+		pair.Worlds.Enter(world, [&](ecs::Store &store) {
+			const auto part = scene::MakePart(store, scene::PartDesc{});
+			store.SetParent(part, scene::WorkspaceOf(store));
+			store.Set(part, scene::Motion{});
+			store.Set(part, scene::Simulated{});
+			PortalTransferId id;
+			std::string failure;
+			const bool begun = BeginPortalObjectTransfer(store, part, "destination", {}, id, failure);
+			INFO(failure);
+			REQUIRE(begun);
+		});
+		pair.Tick(9);
+		pair.Worlds.Enter(world, [&](ecs::Store &store) {
+			REQUIRE(PortalTransferReceipts(store).back().Stage == PortalTransferStage::Committed);
+		});
+	};
+	const bool peers = GENERATE(false, true);
+	CAPTURE(peers);
+	for (int index = 0; index < 70; ++index) {
+		CAPTURE(index);
+		if (peers) {
+			world::WorldSettings settings;
+			settings.Name = core::Name("peer." + std::to_string(index));
+			settings.TickRate = 60;
+			const auto peer = pair.Worlds.Create(settings);
+			pair.Worlds.Enter(peer, [&](ecs::Store &store, ecs::Scheduler &scheduler) {
+				store.AskHooks(core::HookConsumer::Host, core::HookFamily::Replication);
+				scene::InstallServices(store);
+				REQUIRE(ConfigurePortalTransfers(store, 5000 + static_cast<uint64_t>(index)));
+				RegisterTeleportAdmission(scheduler);
+			});
+			pair.Tick(3);
+			send(peer);
+			pair.Worlds.Destroy(peer);
+			pair.Tick();
+			continue;
+		}
+		pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+			AbandonPortalTransfers(store);
+			REQUIRE(ConfigurePortalTransfers(store, 7000 + static_cast<uint64_t>(index)));
+		});
+		pair.Tick(3);
+		send(pair.Source);
+	}
+}

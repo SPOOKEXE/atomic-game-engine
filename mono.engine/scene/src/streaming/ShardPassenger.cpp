@@ -50,10 +50,13 @@ namespace engine::scene {
 					else
 						known->first = std::min(known->first, far);
 				}
+		// Whoever is in a cell that goes has to go ahead of it.
+		if (shard->Leaving && shard->Leaving->Busy && space.OwnerOf(position) == shard->Leaving->Unit)
+			found.emplace_back(-1.0f, *shard->Leaving->Busy);
 		std::ranges::sort(found);
 		std::vector<uint32_t> shards;
 		for (const auto &entry : found)
-			shards.push_back(entry.second);
+			if (std::ranges::find(shards, entry.second) == shards.end()) shards.push_back(entry.second);
 		return shards;
 	}
 

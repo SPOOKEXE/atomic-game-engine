@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
@@ -85,8 +86,6 @@ namespace engine::scene {
 			// By handle.
 			std::vector<uint64_t> Passing;
 			uint32_t HandingOver = 0;
-			// Who waits to be sent to the shard of their spawn, by handle. Never saved.
-			std::vector<uint64_t> Held;
 		};
 
 		uint32_t IndexOf(Entity row) {
@@ -142,7 +141,7 @@ namespace engine::scene {
 			Entity top = row;
 			bool played = false;
 			for (Entity at = row; at != NULL_ENTITY; at = store.ParentOf(at)) {
-				if (!MayBeCommon(store, at) || IsHeldForSpawn(store, at)) return false;
+				if (!MayBeCommon(store, at)) return false;
 				played = played || IsPlayer(store, at);
 				top = at;
 			}
@@ -188,7 +187,7 @@ namespace engine::scene {
 			Stamp(commons, known->second);
 			if (!isNew) return;
 			commons.Order.push_back(IndexOf(row));
-			if (store.Has<Motion>(row)) commons.Movers.push_back(IndexOf(row));
+			if (store.Has<Motion>(row) || store.Has<Simulated>(row)) commons.Movers.push_back(IndexOf(row));
 			for (const ecs::ComponentId id : store.ComponentsOf(row)) {
 				if (!IsCopiedComponent(id.Index) || id == ecs::Components::Of<Transform>() ||
 					id == ecs::Components::Of<Motion>())
@@ -336,6 +335,7 @@ namespace engine::scene {
 				if (!isService && ghost == nullptr) return Placed::Done;
 				if (ghost != nullptr && ghost->Common == 0) return Placed::Refused;
 			}
+			if (!here && IsSlotOfOwn(store, row)) return Placed::Refused;
 			const Entity parent = isPlayer ? PlayersOf(store) : common.Parent;
 			if (parent != NULL_ENTITY && !HasRow(store, parent)) return Placed::NoParent;
 
@@ -404,26 +404,6 @@ namespace engine::scene {
 	bool WasPlaying(const ecs::Store &store, Entity player) {
 		const auto *players = store.Resource<ShardPlayers>();
 		return players != nullptr && std::ranges::binary_search(players->Passing, player.Id);
-	}
-
-	void HoldForSpawn(ecs::Store &store, Entity player) {
-		std::vector<uint64_t> &held = PlayersIn(store).Held;
-		std::erase_if(held, [&](uint64_t handle) { return !store.Alive(Entity{handle}); });
-		if (IsPlayer(store, player) && !IsHeldForSpawn(store, player)) held.push_back(player.Id);
-	}
-
-	bool IsHeldForSpawn(const ecs::Store &store, Entity player) {
-		const auto *players = store.Resource<ShardPlayers>();
-		return players != nullptr && std::ranges::find(players->Held, player.Id) != players->Held.end();
-	}
-
-	void ReleaseHeld(ecs::Store &store, Entity player) {
-		if (!IsHeldForSpawn(store, player)) return;
-		const Entity players = store.ParentOf(player);
-		// Put in again, so whoever listens hears of a player who joins now.
-		(void)store.SetParent(player, NULL_ENTITY);
-		std::erase(PlayersIn(store).Held, player.Id);
-		(void)store.SetParent(player, players);
 	}
 
 	bool IsHandingOver(const ecs::Store &store) {
@@ -745,6 +725,12 @@ namespace engine::scene {
 				whole = false;
 				continue;
 			}
+			// The handles that are new here in one go, because `CreateAt` walks over all below them.
+			std::vector<Entity> made;
+			std::ranges::copy_if(rows, std::back_inserter(made), [&](Entity row) {
+				return store.LiveAt(IndexOf(row)) == NULL_ENTITY;
+			});
+			store.CreateAt(made);
 			for (const CommonRow &row : batch.Rows) {
 				if (row.Owner == shard.Shard) continue;
 				if (row.Owner >= shard.Table.ShardCount() || (from != 0 && row.Owner != from)) {
@@ -767,6 +753,10 @@ namespace engine::scene {
 					break;
 				}
 			}
+			std::erase_if(made, [&](Entity row) {
+				return !store.Alive(row) || !store.ComponentsOf(row).empty();
+			});
+			ForgetInstances(store, made);
 		}
 		if (auto *commons = store.ResourceMutable<ShardCommons>())
 			commons->Again.insert(commons->Again.end(), again.begin(), again.end());

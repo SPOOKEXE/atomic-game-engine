@@ -122,7 +122,9 @@ namespace engine::script {
 			Prepare,
 			Prepared,
 			SealBaseline,
-			Sealed
+			Sealed,
+			// This incarnation of the destination has never seen the receipt.
+			Unknown
 		};
 		struct ForwardMove {
 			uint64_t Sequence = 0;
@@ -157,6 +159,9 @@ namespace engine::script {
 			bool WasSleeping = false;
 			bool HadOwner = false;
 			scene::NetworkOwner OriginalOwner;
+			// The destination process this handoff is with, or zero while the body is
+			// only offered. A committing record goes back to zero when that process is
+			// gone, and its sealed baseline is offered to the next one.
 			uint64_t DestinationIncarnation = 0;
 			// Newest input the source applied to this body itself before H. The sealed
 			// baseline states it so the destination does not replay those rows.
@@ -442,7 +447,7 @@ namespace engine::script {
 			ByteReader reader(bytes);
 			if (reader.ReadUInt32() != MAGIC) return false;
 			const auto kind = reader.ReadUInt8();
-			if (kind > static_cast<uint8_t>(MessageKind::Sealed)) return false;
+			if (kind > static_cast<uint8_t>(MessageKind::Unknown)) return false;
 			Message message;
 			message.Kind = static_cast<MessageKind>(kind);
 			message.Id = ReadId(reader);
@@ -778,6 +783,67 @@ namespace engine::script {
 			);
 			RetireSource(store, record);
 			return true;
+		}
+
+		// The body in this world that a sealed baseline already became, or none. An
+		// arrival takes the next generation of its identity, so a live body with the
+		// baseline's key and a later generation is that body.
+		Entity LandedBody(ecs::Store &store, std::span<const std::byte> baseline) {
+			scene::PortalBodyCopy body;
+			ByteReader sealed(baseline);
+			if (baseline.empty() || !scene::ReadPortalBody(sealed, body) || !sealed.AtEnd())
+				return NULL_ENTITY;
+			for (const auto &node : body.Nodes)
+				for (const auto &component : node.Components) {
+					if (component.Type != "scene.BodyIdentity") continue;
+					scene::BodyIdentity identity;
+					ByteReader reader(component.Bytes);
+					ecs::Components::Describe(ecs::Components::Of<scene::BodyIdentity>())
+						.Read(reader, &identity, 1);
+					if (reader.Failed() || !identity.Key.IsValid()) return NULL_ENTITY;
+					Entity landed = NULL_ENTITY;
+					store.Each<const scene::BodyIdentity>([&](Entity entity,
+															  const scene::BodyIdentity &live) {
+						if (live.Key == identity.Key && live.Generation > identity.Generation)
+							landed = entity;
+					});
+					return landed;
+				}
+			return NULL_ENTITY;
+		}
+
+		// Ends or renews a handoff whose destination restarted and has no record of
+		// it. While the body is still here it goes on here, and may cross again.
+		// After the commit the sealed baseline is the only copy: it is offered to the
+		// new incarnation until that one takes it, and no refusal ends that. The same
+		// goes for a decision replayed from a journal whose body is gone.
+		void OutliveDestination(ecs::Store &store, Outgoing &record) {
+			if (record.Receipt.Stage != PortalTransferStage::Committing &&
+				(!record.BaselineSealed || store.Alive(record.Root))) {
+				Restore(store, record, "portal destination restarted during the handoff");
+				return;
+			}
+			if (record.DestinationIncarnation == 0) return;
+			core::Metrics::Count("world.portal.reoffered", 1);
+			if (LandedBody(store, record.Body) != NULL_ENTITY) {
+				// It crossed, and has come back here since.
+				record.Receipt.Stage = PortalTransferStage::Committed;
+				record.Body.clear();
+				return;
+			}
+			ENGINE_WARN(
+				"{} restarted before it took transfer {}; the body is offered again",
+				record.Receipt.DestinationWorld,
+				record.Receipt.Id.Sequence
+			);
+			if (record.Receipt.Stage != PortalTransferStage::Committing)
+				record.Receipt.Stage = PortalTransferStage::Preparing;
+			record.RetryAt = store.Time().Tick;
+			record.DestinationIncarnation = 0;
+			record.Receipt.Motion.reset();
+			// Rows the last incarnation took are gone from here, and the next one
+			// takes rows only from the first.
+			record.InputClosed |= record.AcknowledgedMove != 0;
 		}
 
 		// The generic body codec preserves identity bytes, so admission checks the destination's
@@ -1282,7 +1348,8 @@ namespace engine::script {
 			}
 			if (message.Kind == MessageKind::Ready || message.Kind == MessageKind::Prepared ||
 				message.Kind == MessageKind::Sealed || message.Kind == MessageKind::Done ||
-				message.Kind == MessageKind::Refuse || message.Kind == MessageKind::Cancelled) {
+				message.Kind == MessageKind::Refuse || message.Kind == MessageKind::Cancelled ||
+				message.Kind == MessageKind::Unknown) {
 				const auto found = std::find_if(state.Out.begin(), state.Out.end(), [&](const auto &record) {
 					return record.Receipt.Id == message.Id && record.Receipt.DestinationWorld == from;
 				});
@@ -1294,13 +1361,21 @@ namespace engine::script {
 					return;
 				}
 				if (record.Receipt.Stage == PortalTransferStage::Cancelling) return;
+				if (message.Kind == MessageKind::Unknown) {
+					if (message.Fence == record.Receipt.Fence &&
+						message.DestinationIncarnation != record.DestinationIncarnation)
+						OutliveDestination(store, record);
+					return;
+				}
 				if (message.Kind == MessageKind::Refuse) {
 					Restore(store, record, message.Diagnostic);
 					return;
 				}
 				if (message.Kind == MessageKind::Done) {
 					if (record.Receipt.Stage == PortalTransferStage::Committing &&
-						message.DestinationIncarnation == record.DestinationIncarnation) {
+						(record.DestinationIncarnation == 0 ||
+						 message.DestinationIncarnation == record.DestinationIncarnation)) {
+						record.DestinationIncarnation = message.DestinationIncarnation;
 						record.Receipt.Stage = PortalTransferStage::Committed;
 						record.Body.clear();
 					} else if (record.BaselineSealed && message.DestinationIncarnation != 0 &&
@@ -1322,6 +1397,14 @@ namespace engine::script {
 					message.Fence.PrepareRevision != record.Receipt.Fence.PrepareRevision)
 					return;
 				if (message.Kind == MessageKind::Ready) {
+					if (record.Receipt.Stage == PortalTransferStage::Committing &&
+						record.DestinationIncarnation == 0) {
+						// The offer held the sealed baseline and its whole fence, so the
+						// new incarnation needs nothing more before the commit.
+						record.DestinationIncarnation = message.DestinationIncarnation;
+						record.RetryAt = store.Time().Tick;
+						return;
+					}
 					if (record.Receipt.Stage != PortalTransferStage::Preparing) return;
 					Message prepare = message;
 					prepare.Kind = MessageKind::Prepare;
@@ -1520,6 +1603,17 @@ namespace engine::script {
 			});
 			if (peer == state.Peers.end()) {
 				if (state.Peers.size() == MAXIMUM_RECORDS) {
+					// The one heard from longest ago makes room, unless something it sent
+					// is still open here.
+					const auto idle =
+						std::find_if(state.Peers.begin(), state.Peers.end(), [&](const auto &p) {
+							return std::none_of(state.In.begin(), state.In.end(), [&](const auto &r) {
+								return r.Id.SourceWorld == p.World && !r.Committed && !r.Cancelled;
+							});
+						});
+					if (idle != state.Peers.end()) state.Peers.erase(idle);
+				}
+				if (state.Peers.size() == MAXIMUM_RECORDS) {
 					Send(
 						store,
 						from,
@@ -1528,8 +1622,11 @@ namespace engine::script {
 					return;
 				}
 				state.Peers.push_back({std::string(from), message.Id.SourceIncarnation, 0, {}});
-				peer = state.Peers.end() - 1;
+			} else {
+				// Kept in the order they were last heard from.
+				std::rotate(peer, peer + 1, state.Peers.end());
 			}
+			peer = state.Peers.end() - 1;
 			if (message.Id.SourceIncarnation != peer->Incarnation) {
 				// A retired incarnation, or a sealed fence from one never current here, is a
 				// journal replay from an earlier process of that world. It may not retire the
@@ -1555,16 +1652,10 @@ namespace engine::script {
 						);
 					return;
 				}
-				if (peer->RetiredIncarnations.size() == MAXIMUM_RECORDS) {
-					Send(
-						store,
-						from,
-						Response(
-							state, message, MessageKind::Refuse, "portal incarnation history bound reached"
-						)
-					);
-					return;
-				}
+				// The oldest is forgotten: nothing that process sent is still on its way
+				// after the world restarted this many times.
+				if (peer->RetiredIncarnations.size() == MAXIMUM_RECORDS)
+					peer->RetiredIncarnations.erase(peer->RetiredIncarnations.begin());
 				peer->RetiredIncarnations.push_back(peer->Incarnation);
 				state.In.erase(
 					std::remove_if(
@@ -1680,6 +1771,15 @@ namespace engine::script {
 				std::string failure;
 				scene::PortalBodyArrival arrival;
 				scene::BodyKey key;
+				if (LandedBody(store, found->Body) != NULL_ENTITY) {
+					// This world took the body before it was brought back from a
+					// checkpoint, and the answer was lost. Its input is native by now.
+					found->Committed = true;
+					found->InputClosed = true;
+					found->Body.clear();
+					Send(store, from, Response(state, message, MessageKind::Done));
+					return;
+				}
 				if (!scene::ReadPortalBody(reader, body) || !reader.AtEnd() ||
 					!ResolveSuffix(store, body, failure) ||
 					!BodyIdentityAvailable(store, body, key, failure) ||
@@ -1755,9 +1855,16 @@ namespace engine::script {
 				Send(store, from, Response(state, message, MessageKind::Done));
 				return;
 			}
-			if (message.Kind != MessageKind::Offer || !ValidFence(message.Fence) ||
-				message.Id.Sequence <= peer->RetiredThrough)
+			if (message.Id.Sequence <= peer->RetiredThrough) return;
+			if ((message.Kind == MessageKind::Prepare || message.Kind == MessageKind::SealBaseline ||
+				 message.Kind == MessageKind::Commit) &&
+				message.DestinationIncarnation != state.Incarnation) {
+				// Sent to an earlier process of this world, which took what it knew of
+				// the receipt with it. Without an answer the source would wait forever.
+				Send(store, from, Response(state, message, MessageKind::Unknown));
 				return;
+			}
+			if (message.Kind != MessageKind::Offer || !ValidFence(message.Fence)) return;
 			if (std::count_if(
 					state.In.begin(),
 					state.In.end(),
@@ -2933,7 +3040,8 @@ namespace engine::script {
 						   ? (record.DestinationIncarnation == 0 ? MessageKind::Offer : MessageKind::Prepare)
 						   : (record.Receipt.Stage == PortalTransferStage::Prepared
 								  ? MessageKind::SealBaseline
-								  : MessageKind::Commit));
+								  : (record.DestinationIncarnation == 0 ? MessageKind::Offer
+																		: MessageKind::Commit)));
 			if (message.Kind == MessageKind::Offer || message.Kind == MessageKind::Prepare ||
 				message.Kind == MessageKind::SealBaseline)
 				message.Body = record.Body;

@@ -331,8 +331,10 @@ namespace engine::replication {
 		if (component == "scene.WorldShard") return true;
 		// The token is a secret between the hosts and one client.
 		if (component == "scene.ShardPassenger") return true;
+		// Which shard makes a character is nothing a client can see.
+		if (component == "scene.ShardBirth") return true;
 		// To a client an instance is one instance, whichever shard has the real one.
-		if (component == "scene.ShardGhost") return true;
+		if (component == "scene.ShardGhost" || component == "scene.ShardGuest") return true;
 		// Each machine finds out for itself who is in which region.
 		if (component == "scene.RegionVisits") return true;
 		// A fit box belongs to the machine moving the mesh's vertices.

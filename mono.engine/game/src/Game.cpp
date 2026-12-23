@@ -1,5 +1,6 @@
 #include "MotionMatching.hpp"
 #include "PhysicsDocument.hpp"
+#include "ShardPiles.hpp"
 #include "UniversePaths.hpp"
 #include "WorldPartition.hpp"
 
@@ -1857,6 +1858,10 @@ namespace engine::game {
 		 "not "
 		 "loaded. Gone once every baked cell is back.",
 		 true},
+		{"game.ShardPiles",
+		 "What touches what in the current tick of a shard, to find the piles over its borders. Never "
+		 "saved.",
+		 true},
 	};
 
 	void RegisterGameClasses() {
@@ -1916,6 +1921,7 @@ namespace engine::game {
 		script::RegisterProceduralComponents();
 		RegisterCellPartition();
 		RegisterMotionLibraries();
+		RegisterShardPiles();
 	}
 
 	std::vector<InstanceDocumentExternalReference>

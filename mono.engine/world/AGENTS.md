@@ -87,6 +87,8 @@ cells. Below everything that draws, and below `physics`.
   out.
 - `CellMover` gives a cell of a running world to another shard. Its decision is an entry of the transfer log, so a cell
   comes back after a crash as a body does. Never add a second journal.
+- `CellBalance` picks a move and `CellMover` makes it. The policy is pure: costs in, one move out. Costs are wall time, so
+  only the moves made are repeatable, from a recording.
 
 ## Checkpoints and spills
 
@@ -108,4 +110,8 @@ cells. Below everything that draws, and below `physics`.
 Two runs of one binary on one machine agree. Never claim it across machines. No
 system reads the wall clock, a thread id or an address, or walks an unordered
 container into a result. Check with `just determinism` and `just replay-check`.
-The parsers of outside bytes have `just presentation-fuzz` and `just cell-fuzz`.
+
+A shard replays alone. Its recording holds each tick's exchange deliveries and driver commands beside the envelopes, so
+anything new the driver tells a host goes through `Recorder::NoteCommand` too.
+The parsers of outside bytes have `just presentation-fuzz` and `just cell-fuzz`. A new message between shards gets a
+seed in `mono.engine/game/fuzz/ShardMessages.cpp`, which `just shard-fuzz` runs.

@@ -221,6 +221,8 @@ The destination must stay on the client's input clock, or the player is pulled b
 - A step is the client's own word. The source lets rows use one second, plus the time that passed, and never more than
   four in hand (`MoveSeconds`). A row past that counts and may jump, and moves nothing. The destination has a limit of
   its own for what it moves at once (`CatchUpSeconds`).
+- The source lets go of the body when it sends the commit. A destination that restarted answers `Unknown`; the source
+  then keeps a body it still has, or offers the sealed baseline to the new process until that one takes it.
 
 For a wormhole, authority moves at the band and not at the middle:
 
