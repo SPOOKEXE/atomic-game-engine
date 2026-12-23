@@ -225,6 +225,12 @@ namespace engine::script {
 				return JsOf(Context).Sockets;
 			}
 
+			HttpRequests &Requests() override {
+				if (JsOf(Context).Package != nullptr) Raise("data-script packages may not make requests");
+				if (JsOf(Context).ReadOnlyDepth > 0) Raise("a read-only callback may not make requests");
+				return JsOf(Context).Requests;
+			}
+
 			ecs::Entity Source() const override {
 				return JsExecutionSource(Context);
 			}
@@ -353,65 +359,11 @@ namespace engine::script {
 			}
 
 			std::string AsBoundedString(size_t index, size_t maximum) override {
-				if (index >= Argc || !JS_IsString(Argv[index])) Raise("expected a string");
-				const JSValue size = JS_GetPropertyStr(Context, Argv[index], "length");
-				int64_t characters = 0;
-				const int read = JS_ToInt64(Context, &characters, size);
-				JS_FreeValue(Context, size);
-				if (read < 0 || characters < 0 || static_cast<uint64_t>(characters) > maximum)
-					Raise("string is too large");
-				size_t length = 0;
-				const char *text = JS_ToCStringLen(Context, &length, Argv[index]);
-				if (text == nullptr) Raise("expected a string");
-				if (length > maximum) {
-					JS_FreeCString(Context, text);
-					Raise("string is too large");
-				}
-				std::string value(text, length);
-				JS_FreeCString(Context, text);
-				return value;
+				return BoundedText(index < Argc ? Argv[index] : JS_UNDEFINED, maximum);
 			}
 
 			std::vector<std::byte> AsBytes(size_t index, size_t maximum) override {
-				if (index >= Argc) {
-					Raise("expected an ArrayBuffer");
-				}
-				size_t length = 0;
-				const uint8_t *data = nullptr;
-				if (JS_IsArrayBuffer(Argv[index])) {
-					data = JS_GetArrayBuffer(Context, &length, Argv[index]);
-				} else {
-					// A typed array view, such as the `Float32Array` an author
-					// fills, reads as the bytes it covers.
-					size_t offset = 0;
-					size_t viewLength = 0;
-					size_t element = 0;
-					JSValue backing =
-						JS_GetTypedArrayBuffer(Context, Argv[index], &offset, &viewLength, &element);
-					if (JS_IsException(backing)) {
-						JS_FreeValue(Context, JS_GetException(Context));
-						Raise("expected an ArrayBuffer or a typed array");
-					}
-					size_t backingLength = 0;
-					const uint8_t *base = JS_GetArrayBuffer(Context, &backingLength, backing);
-					JS_FreeValue(Context, backing);
-					if (base == nullptr || offset + viewLength > backingLength) {
-						Raise("expected an ArrayBuffer or a typed array");
-					}
-					data = base + offset;
-					length = viewLength;
-				}
-				if (data == nullptr && length != 0) {
-					Raise("expected an ArrayBuffer");
-				}
-				if (length > maximum) {
-					Raise("buffer is too large");
-				}
-				if (length == 0) {
-					return {};
-				}
-				const auto *first = reinterpret_cast<const std::byte *>(data);
-				return std::vector<std::byte>(first, first + length);
+				return BytesOf(index < Argc ? Argv[index] : JS_UNDEFINED, maximum);
 			}
 
 			double AsNumber(size_t index) override {
@@ -844,6 +796,23 @@ namespace engine::script {
 				return true;
 			}
 
+			bool ReadField(
+				size_t index, const char *field, ScriptValue &out, CodecStatus &why, size_t maximum
+			) override {
+				const HeldValue held{Context, FieldOf(index, field)};
+				ValueReadBudget budget{maximum};
+				return Answer(ToScriptValue(Context, held.Value, out, 0, Begin(), &budget), why);
+			}
+
+			std::vector<std::byte> ReadFieldBytes(size_t index, const char *field, size_t maximum) override {
+				const HeldValue held{Context, FieldOf(index, field)};
+				if (JS_IsUndefined(held.Value) || JS_IsNull(held.Value)) return {};
+				if (!JS_IsString(held.Value)) return BytesOf(held.Value, maximum);
+				const std::string text = BoundedText(held.Value, maximum);
+				const auto bytes = std::as_bytes(std::span(text));
+				return {bytes.begin(), bytes.end()};
+			}
+
 			bool ReadRemoteValue(size_t index, ScriptValue &out, CodecStatus &why) override {
 				ValueReadBudget budget{REMOTE_VALUE_READ_BYTES, true};
 				const JSValueConst value = index < Argc ? Argv[index] : JS_UNDEFINED;
@@ -1204,6 +1173,14 @@ namespace engine::script {
 				Set(promise);
 			}
 
+			void AwaitRequest(uint64_t request) override {
+				JSValue promise = JS_UNDEFINED;
+				const JsContext::HostAwait await = MakeJsAwait(Context, promise);
+				if (JS_IsException(promise)) throw JsRaised{};
+				JsOf(Context).AwaitedRequests.insert_or_assign(request, await);
+				Set(promise);
+			}
+
 			void FireBindable() override {
 				if (!FireJsBindable(Context, Self, static_cast<int>(Argc), Argv)) throw JsRaised{};
 			}
@@ -1242,6 +1219,75 @@ namespace engine::script {
 			}
 
 		  private:
+			// A value this call owns, let go when the scope ends however it ends.
+			struct HeldValue {
+				JSContext *Context;
+				JSValue Value;
+				~HeldValue() {
+					JS_FreeValue(Context, Value);
+				}
+			};
+
+			// A record's field. A getter that throws raises.
+			JSValue FieldOf(size_t index, const char *field) {
+				if (index >= Argc || !JS_IsObject(Argv[index])) Raise("expected an object of named fields");
+				const JSValue value = JS_GetPropertyStr(Context, Argv[index], field);
+				if (JS_IsException(value)) throw JsRaised{};
+				return value;
+			}
+
+			// A string as UTF-8, bounded before the copy.
+			std::string BoundedText(JSValueConst value, size_t maximum) {
+				if (!JS_IsString(value)) Raise("expected a string");
+				const JSValue size = JS_GetPropertyStr(Context, value, "length");
+				int64_t characters = 0;
+				const int read = JS_ToInt64(Context, &characters, size);
+				JS_FreeValue(Context, size);
+				if (read < 0 || characters < 0 || static_cast<uint64_t>(characters) > maximum)
+					Raise("string is too large");
+				size_t length = 0;
+				const char *text = JS_ToCStringLen(Context, &length, value);
+				if (text == nullptr) Raise("expected a string");
+				if (length > maximum) {
+					JS_FreeCString(Context, text);
+					Raise("string is too large");
+				}
+				std::string copy(text, length);
+				JS_FreeCString(Context, text);
+				return copy;
+			}
+
+			// The bytes of an `ArrayBuffer`, or those a typed array view covers, such
+			// as the `Float32Array` an author fills.
+			std::vector<std::byte> BytesOf(JSValueConst value, size_t maximum) {
+				size_t length = 0;
+				const uint8_t *data = nullptr;
+				if (JS_IsArrayBuffer(value)) {
+					data = JS_GetArrayBuffer(Context, &length, value);
+				} else {
+					size_t offset = 0;
+					size_t viewLength = 0;
+					size_t element = 0;
+					JSValue backing = JS_GetTypedArrayBuffer(Context, value, &offset, &viewLength, &element);
+					if (JS_IsException(backing)) {
+						JS_FreeValue(Context, JS_GetException(Context));
+						Raise("expected an ArrayBuffer or a typed array");
+					}
+					size_t backingLength = 0;
+					const uint8_t *base = JS_GetArrayBuffer(Context, &backingLength, backing);
+					JS_FreeValue(Context, backing);
+					if (base == nullptr || offset + viewLength > backingLength)
+						Raise("expected an ArrayBuffer or a typed array");
+					data = base + offset;
+					length = viewLength;
+				}
+				if (data == nullptr && length != 0) Raise("expected an ArrayBuffer");
+				if (length > maximum) Raise("buffer is too large");
+				if (length == 0) return {};
+				const auto *first = reinterpret_cast<const std::byte *>(data);
+				return std::vector<std::byte>(first, first + length);
+			}
+
 			JSValue MakeInstances(std::span<const Entity> values) {
 				JSValue array = JS_NewArray(Context);
 				uint32_t written = 0;

@@ -529,37 +529,7 @@ TEST_CASE("websockets run over TLS to a proxy in front of a plain server", "[net
 	REQUIRE(server != nullptr);
 	echo = server.get();
 
-	// What a person puts in front of a server that has no TLS of its own.
-	const auto proxy = [&](Conversation &with) {
-		asio::io_context context;
-		asio::ip::tcp::socket behind(context);
-		behind.connect({asio::ip::address_v4::loopback(), server->Local().Port});
-		// One way at a time is enough for an echo, and keeps one thread on the
-		// TLS side.
-		std::array<char, 65536> buffer{};
-		while (true) {
-			const std::string from = with.Read();
-			std::error_code failure;
-			if (from.empty()) {
-				behind.shutdown(asio::ip::tcp::socket::shutdown_send, failure);
-			} else {
-				asio::write(behind, asio::buffer(from), failure);
-			}
-			std::this_thread::sleep_for(20ms);
-			behind.non_blocking(true, failure);
-			while (true) {
-				const size_t bytes = behind.read_some(asio::buffer(buffer), failure);
-				if (failure) {
-					break;
-				}
-				with.Write({buffer.data(), bytes});
-			}
-			behind.non_blocking(false, failure);
-			if (from.empty()) {
-				return;
-			}
-		}
-	};
+	const auto proxy = [&](Conversation &with) { fixtures::Relay(with, server->Local().Port); };
 	Peer secure(proxy, authority.Sign({}));
 	Peer stranger(proxy, fixtures::Issue({}));
 

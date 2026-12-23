@@ -14,6 +14,7 @@
 #include <asio/ip/tcp.hpp>
 #include <asio/write.hpp>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -173,6 +174,16 @@ namespace fixtures {
 		}
 	};
 
+	// Whether a read of `socket` would answer at once, with bytes or with its end.
+	inline bool HasNews(asio::ip::tcp::socket &socket) {
+		std::array<char, 1> byte{};
+		std::error_code failure;
+		socket.non_blocking(true);
+		socket.receive(asio::buffer(byte), asio::socket_base::message_peek, failure);
+		socket.non_blocking(false);
+		return failure != asio::error::would_block;
+	}
+
 	// One accepted connection, seen from the server and read by blocking.
 	class Conversation {
 	  public:
@@ -281,6 +292,11 @@ namespace fixtures {
 			mbedtls_ssl_close_notify(&Context);
 		}
 
+		// Whether `Read` has something to do: bytes, or the end of them.
+		bool IsReady() {
+			return mbedtls_ssl_get_bytes_avail(&Context) != 0 || HasNews(Raw);
+		}
+
 		void Cut() {
 			std::error_code ignored;
 			Raw.shutdown(asio::ip::tcp::socket::shutdown_both, ignored);
@@ -311,6 +327,35 @@ namespace fixtures {
 		mbedtls_x509_crt Chain;
 		bool IsSecure = false;
 	};
+
+	// What a person puts in front of a server that has no TLS of its own: passes
+	// everything on to `port` and back until either end closes.
+	inline void Relay(Conversation &with, uint16_t port) {
+		asio::io_context context;
+		asio::ip::tcp::socket behind(context);
+		behind.connect({asio::ip::address_v4::loopback(), port});
+		std::array<char, 65536> buffer{};
+		while (true) {
+			if (with.IsReady()) {
+				const std::string from = with.Read();
+				std::error_code failure;
+				asio::write(behind, asio::buffer(from), failure);
+				if (from.empty() || failure) {
+					return;
+				}
+			} else if (HasNews(behind)) {
+				std::error_code failure;
+				const size_t bytes = behind.read_some(asio::buffer(buffer), failure);
+				if (failure) {
+					with.SayGoodbye();
+					return;
+				}
+				with.Write({buffer.data(), bytes});
+			} else {
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+		}
+	}
 
 	// Listens, and runs `serve` on a thread for each connection.
 	class Peer {

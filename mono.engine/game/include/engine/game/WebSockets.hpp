@@ -3,28 +3,24 @@
 // Which WebSockets a program lets its scripts open, and the sockets behind
 // `WebSocketService`.
 //
-// **Everything here is off until the person who runs the program allows it**, on
-// the command line or in the settings file they start it with. A game file, a
-// script and a server a client joined can neither read nor widen the list. The
-// list is checked here, where the socket is opened.
+// `ScriptNetwork.hpp` says who sets the list. It is checked here, where the socket
+// is opened.
 //
 // @tier L12 · shared
 // @since v0.28
 
+#include <engine/game/Destination.hpp>
 #include <engine/net/Endpoint.hpp>
+#include <engine/net/tls/Trust.hpp>
 #include <engine/script/WebSocketBridge.hpp>
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
-
-namespace engine::core {
-	class Arguments;
-}
 
 namespace engine::game {
 
@@ -58,14 +54,7 @@ namespace engine::game {
 	//
 	// @since v0.28
 	struct WebSocketAccess {
-		// A host a script may connect to, as the script must write it. Letter
-		// case does not matter; `localhost` and `127.0.0.1` are two hosts.
-		struct Destination {
-			std::string Host;
-			// Zero is any port.
-			uint16_t Port = 0;
-		};
-
+		// Where a script may connect, under `ws` or `wss`.
 		std::vector<Destination> Destinations;
 
 		// Where a script may listen. It names a port and gets this address with
@@ -95,42 +84,18 @@ namespace engine::game {
 		// @param text `https://example.com`, `null` or `*`.
 		// @copydoc AddDestination
 		bool AddOrigin(std::string_view text, std::string &error);
-
-		// The options that give another program exactly this access, for a
-		// server's host processes.
-		std::vector<std::string> CommandLine() const;
-
-		// What the settings and the command line allow, said once in the log when
-		// it is anything.
-		//
-		// @param[out] error Which entry is wrong.
-		// @return The access, or nothing when an entry cannot be read.
-		static std::optional<WebSocketAccess> FromFlags(std::string &error);
 	};
-
-	// Declares `script.websocket-connect`, `script.websocket-listen` and
-	// `script.websocket-origins`, and the options `--websocket-connect`,
-	// `--websocket-listen` and `--websocket-origin` that set them. Call it before
-	// `Arguments::Parse`.
-	//
-	// @param arguments The program's options.
-	// @return Whether the settings were declared.
-	// @since v0.28
-	bool DeclareWebSocketOptions(core::Arguments &arguments);
-
-	// Moves the options into the settings. Call it between `Arguments::Parse` and
-	// `core::Config::Apply`, which freezes the settings.
-	//
-	// @param arguments The parsed options.
-	// @since v0.28
-	void ApplyWebSocketOptions(const core::Arguments &arguments);
 
 	// What to put in `script::RuntimeLimits::WebSockets`: a maker of real sockets
 	// held to `access`, or nothing when `access` is empty.
 	//
 	// @param access What is allowed.
 	// @param limits What each runtime is held to.
+	// @param trust  Whose certificates `wss` believes. Without it `wss` is refused.
 	// @since v0.28
-	script::WebSocketBridgeFactory
-	MakeWebSocketFactory(const WebSocketAccess &access, const WebSocketLimits &limits = {});
+	script::WebSocketBridgeFactory MakeWebSocketFactory(
+		const WebSocketAccess &access,
+		const WebSocketLimits &limits = {},
+		std::shared_ptr<const net::tls::Trust> trust = nullptr
+	);
 }

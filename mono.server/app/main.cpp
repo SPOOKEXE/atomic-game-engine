@@ -11,7 +11,7 @@
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/StepCapture.hpp>
 #include <engine/ecs/Components.hpp>
-#include <engine/game/WebSockets.hpp>
+#include <engine/game/ScriptNetwork.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Settings.hpp>
 #include <engine/script/ComputeJobs.hpp>
@@ -251,7 +251,7 @@ int main(int argc, char **argv) {
 	arguments.Value(
 		"admit-key", "HEX", "Admit a client Ed25519 public key. Repeatable; clients prove the matching secret"
 	);
-	engine::game::DeclareWebSocketOptions(arguments);
+	engine::game::DeclareScriptNetworkOptions(arguments);
 	arguments.Value(
 		"parent-pid", "PID", "Stop when this process ends. Set by a program that launched this one"
 	);
@@ -284,7 +284,7 @@ int main(int argc, char **argv) {
 		engine::core::Flags::Set("engine.serial-compute", "true", engine::core::FlagSource::CommandLine);
 	}
 
-	engine::game::ApplyWebSocketOptions(arguments);
+	engine::game::ApplyScriptNetworkOptions(arguments);
 
 	const engine::core::ConfigReport settings = engine::core::Config::Apply(arguments);
 	if (!settings.Ok) {
@@ -384,8 +384,8 @@ int main(int argc, char **argv) {
 		options.AdmittedKeys.emplace_back(key);
 	}
 	std::string refused;
-	if (auto sockets = engine::game::WebSocketAccess::FromFlags(refused)) {
-		options.WebSockets = std::move(*sockets);
+	if (auto network = engine::game::ScriptNetwork::FromFlags(refused)) {
+		options.Network = std::move(*network);
 	} else {
 		std::fprintf(stderr, "%s\n", refused.c_str());
 		return 2;

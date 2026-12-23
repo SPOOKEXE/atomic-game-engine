@@ -6414,9 +6414,6 @@ declare interface TagSignal {
 	Once(handler: (tag: string) => void): RBXScriptConnection;
 }
 
-// JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or
-// `PostAsync`**, which are absent on purpose rather than missing. See the Luau
-// half, which carries the whole argument.
 // Binary glTF 2.0 (`.glb`) to and from a scene object, in the shape the Luau
 // declaration gives. `script/GltfCodec.hpp` has every rule. Malformed input
 // throws.
@@ -6429,6 +6426,36 @@ declare const Gltf: {
 	ReadAccessor(glb: ArrayBuffer | ArrayBufferView, accessor: number): number[];
 };
 
+declare interface HttpRequestOptions {
+	// `http://` or `https://`, whose certificate is always checked.
+	Url: string;
+	// `GET` by default. Also `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
+	Method?: string;
+	Headers?: Record<string, string>;
+	// `GET` and `HEAD` take none.
+	Body?: string | ArrayBuffer | ArrayBufferView;
+	// Whether the response's body is an `ArrayBuffer` and not a string.
+	Binary?: boolean;
+	// Seconds. The host's limit, 60 by default, is the most it can be.
+	Timeout?: number;
+}
+
+declare interface HttpResponse<Body> {
+	// Whether the status is from 200 to 299.
+	readonly Success: boolean;
+	readonly StatusCode: number;
+	readonly StatusMessage: string;
+	// Names in lower case. Repeated ones are joined with a comma, and `set-cookie`
+	// with a line break.
+	readonly Headers: Record<string, string>;
+	readonly Body: Body;
+}
+
+// JSON, a GUID, a URL escape, and requests to other servers.
+// `docs/engine/SCRIPT_HTTP.md` has the requests.
+//
+// **Requests are for server scripts only, and refused unless the person running it
+// allows it** with `--http-request HOST:PORT`.
 declare interface HttpService {
 	// The same rules `MessagingService` encodes by, because it is the same table
 	// walk. Keys are written in sorted order. Throws for a cycle, for nesting
@@ -6453,12 +6480,24 @@ declare interface HttpService {
 	// RFC 3986: the unreserved set through unchanged, every other byte as `%XX`.
 	// A space is `%20` and never `+`.
 	UrlEncode(text: string): string;
+
+	// Sends one request. Rejects when the host does not allow it, the options are
+	// wrong, or no response came. A status such as 404 is a response, with
+	// `Success` false. A redirect is one too, and not followed.
+	RequestAsync(options: HttpRequestOptions & { Binary: true }): Promise<HttpResponse<ArrayBuffer>>;
+	RequestAsync(options: HttpRequestOptions): Promise<HttpResponse<string>>;
+
+	// The body of a GET, or of a POST. Rejects for a status outside 200 to 299.
+	// `contentType` is `application/json` when it is left out.
+	GetAsync(url: string): Promise<string>;
+	PostAsync(url: string, data: string | ArrayBuffer | ArrayBufferView, contentType?: string): Promise<string>;
 }
 
 // WebSockets to and from outside the engine. `docs/engine/SCRIPT_WEBSOCKETS.md`.
 //
 // **Server scripts only, and refused unless the person running it allows it** with
-// `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `ws://` only.
+// `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `wss://` always
+// checks the certificate.
 declare interface WebSocketService {
 	// Starts a connection. Throws when the host does not allow it, or the URL is
 	// not one. How it went is `Opened` or `Error` and `Closed`. `ConnectTimeout`

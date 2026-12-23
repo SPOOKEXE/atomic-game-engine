@@ -1,34 +1,25 @@
-// The pure half of `HttpService`: JSON, a GUID and a URL escape.
+// `HttpService`: JSON, a GUID, a URL escape, and requests to other servers.
 //
-// **`RequestAsync`, `GetAsync` and `PostAsync` are absent, and their absence is
-// the decision rather than a gap somebody has not got to yet.**
+// ## Who decides what a request may reach
 //
-// This engine already has a path out to the network, and every part of it is
-// deliberate: `mono.cdn` serves a manifest, the manifest is signed, a client
-// verifies that signature against a publisher key before a byte of content is
-// trusted, and `client/ContentDemand.hpp` decides what is asked for at all.
-// Arbitrary outbound HTTP from a game script is not a smaller version of that -
-// it is a different thing, and it is a *security* decision: what a game script
-// may talk to, whether a dedicated server will make requests on a player's
-// behalf, what a request discloses about the machine it left, and who is
-// accountable for a place that exfiltrates. Nobody has taken that decision, so
-// the methods do not exist.
+// **The person who runs the server, with `--http-request HOST:PORT`, and nobody
+// else.** A place, a script and a joined server are things somebody else wrote, so
+// none of them can turn requests on or widen the list, and with no option every
+// request is refused. Only a server has them: `HttpRequests::SetFactory` drops the
+// factory of a runtime that is a client too, because nobody on a player's machine
+// agreed to requests from inside their network. This is `WebSocketService.cpp`'s
+// decision for the same reasons, with a list of its own.
 //
-// **Not stubbed, and not present-but-erroring.** A method that exists and
-// refuses is a surface an author writes against and then finds does nothing -
-// and worse, it is a surface that *looks* decided, so the next reader assumes
-// somebody thought about it. An absent method fails the way every other
-// unprovided service member fails: "attempt to call a nil value", at the call
-// site, in the script that asked. That is the same refusal
-// `game:GetService("BreakpointService")` gives outside a studio, for the same
-// reason.
+// `game::ScriptNetwork` holds the list and is what calls `net`, so a mistake here
+// cannot open an address the host did not name. `net` checks every `https`
+// certificate, and nothing turns that off. It follows no redirect: the script gets
+// the 3xx, and a request to its `Location` goes through the list like any other.
 //
-// If you are here to add one of the three, the thing to add first is the
-// decision - written down - about what a script may reach and who says so.
-// `WebSocketService.cpp` has one, for WebSockets only: the program's host lists
-// the addresses, and a script gets nothing by default. HTTP is not covered by it.
+// A request yields. The answers are given out in `Heartbeat`, in the order the
+// requests ended. **A recording does not hold them**, so a replay makes no request
+// and refuses each one, as with no option given.
 //
-// ## What the four that are here have in common
+// ## What the other four have in common
 //
 // None of them observes anything. Given the same arguments they give the same
 // answer on every machine and in every replay, which is the test
@@ -83,6 +74,7 @@
 //
 // @tier L9 · shared
 
+#include "HttpRequestMethods.hpp"
 #include "Json.hpp"
 
 #include <engine/core/Base64.hpp>
@@ -1040,14 +1032,14 @@ namespace engine::script {
 			call.ReturnString(encoded);
 		}
 
-		// **Four methods, and the three that are missing are missing on
-		// purpose.** Do not add `RequestAsync`, `GetAsync` or `PostAsync` here -
-		// this file's header says what would have to be decided first.
-		constexpr std::array<ServiceMethod, 4> HTTP_METHODS{{
+		constexpr std::array<ServiceMethod, 7> HTTP_METHODS{{
 			{"JSONEncode", JsonEncode},
 			{"JSONDecode", JsonDecode},
 			{"GenerateGUID", GenerateGuid},
 			{"UrlEncode", UrlEncode},
+			{"RequestAsync", HttpRequestAsync},
+			{"GetAsync", HttpGetAsync},
+			{"PostAsync", HttpPostAsync},
 		}};
 	}
 

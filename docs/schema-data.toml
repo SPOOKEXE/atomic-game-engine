@@ -16,7 +16,7 @@ enums = 139
 functions = 299
 
 services = 24
-service_methods = 227
+service_methods = 230
 service_properties = 14
 service_signals = 33
 
@@ -71527,7 +71527,7 @@ availability = "Always"
 languages = ["Luau", "JavaScript"]
 required_capabilities = ["world"]
 surface = true
-method_count = 4
+method_count = 7
 property_count = 0
 signal_count = 0
 
@@ -71548,6 +71548,21 @@ languages = ["Luau", "JavaScript"]
 
 ["services"."HttpService"."methods"."UrlEncode"]
 name = "UrlEncode"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."HttpService"."methods"."RequestAsync"]
+name = "RequestAsync"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."HttpService"."methods"."GetAsync"]
+name = "GetAsync"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."HttpService"."methods"."PostAsync"]
+name = "PostAsync"
 kind = "Method"
 languages = ["Luau", "JavaScript"]
 
