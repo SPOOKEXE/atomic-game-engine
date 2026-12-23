@@ -101,8 +101,9 @@ DATA-GEN (atomic-data-generation repository):
 
 ENGINE:
 - [x] Input actions, normalized devices, and a bounded `VirtualDeviceService`
-  for custom controllers and external ingress, first scope: maps, contexts,
-  rebinding, player profiles, accessibility, a controls page and a Studio panel
+  for custom controllers and external ingress: maps, contexts, rebinding, player
+  profiles, accessibility, a controls page, rumble, settings for each model of
+  pad, pens, touch layouts with a Studio editor, and input traces that play again
   ([input actions](docs/engine/INPUT_ACTIONS.md), [virtual
   devices](docs/engine/VIRTUAL_DEVICES.md)). The [input system
   plan](docs/system-plans/input-system.md) lists what is not built.
