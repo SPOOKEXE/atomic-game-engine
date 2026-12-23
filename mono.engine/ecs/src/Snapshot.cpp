@@ -985,6 +985,14 @@ namespace engine::ecs {
 					}
 				}
 			}
+			// An entity without a component is in no table. A replica has one when
+			// its creation arrived and none of its rows did.
+			EachLive(state.Directory, [&](Entity entity) {
+				const EntityId key = EntityId::Of(entity);
+				if (state.Directory.Locate(key.Index)->Archetype == EntityLocation::NO_ARCHETYPE &&
+					!SparseSet::IsPredicted(key.Index) && !scratch.Directory.Alive(key.Index, key.Generation))
+					stale.push_back(entity);
+			});
 			for (const Entity entity : stale) {
 				// Out of the tree before out of the directory, exactly as
 				// `Store::Destroy` does it. See `DetachFromTree`: freeing a row
