@@ -3475,6 +3475,7 @@
 				{"kind":"property","name":"ClimateScale","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"ColdColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"Collide","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"CrownShade","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Density","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"DetailScale","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"DryColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},

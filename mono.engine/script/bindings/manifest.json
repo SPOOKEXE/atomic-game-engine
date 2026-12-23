@@ -6373,6 +6373,7 @@
 				{"name": "ClimateScale", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
 				{"name": "ColdColor", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
 				{"name": "Collide", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
+				{"name": "CrownShade", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
 				{"name": "Density", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
 				{"name": "DetailScale", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
 				{"name": "DryColor", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},

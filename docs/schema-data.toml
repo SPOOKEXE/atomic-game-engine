@@ -11,7 +11,7 @@ source = "runtime registries"
 ["reference"."counts"]
 components = 492
 classes = 251
-properties = 5331
+properties = 5332
 enums = 145
 functions = 299
 
@@ -63705,7 +63705,7 @@ name = "VegetationLayer"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "vegetation.VegetationLayer", "vegetation.VegetationClearings"]
-property_count = 31
+property_count = 32
 
 ["classes"."VegetationLayer"."properties"."Parent"]
 name = "Parent"
@@ -63853,6 +63853,18 @@ writes = ["vegetation.VegetationLayer"]
 
 ["classes"."VegetationLayer"."properties"."DetailScale"]
 name = "DetailScale"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."CrownShade"]
+name = "CrownShade"
 type = "Float"
 value_size = 4
 kind = "Field"

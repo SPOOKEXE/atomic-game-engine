@@ -5734,6 +5734,7 @@ declare extern type VegetationLayer extends Instance with
 	ClimateScale: number
 	ColdColor: Color3
 	Collide: boolean
+	CrownShade: number
 	Density: number
 	DetailScale: number
 	DryColor: Color3

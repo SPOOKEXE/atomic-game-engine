@@ -6,6 +6,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/foliage/FoliageShade.hpp>
 #include <engine/vegetation/Streaming.hpp>
 
 #include <algorithm>
@@ -145,6 +146,7 @@ namespace engine::vegetation {
 		// The renderer scales the distance with the plant. The largest one still
 		// ends where the chunks do.
 		out.End = std::max(reach, 0.01f) / std::max(largest, 0.01f);
+		out.CrownShade = scene::FoliageShadeOf(layer.CrownShade);
 		return out;
 	}
 
@@ -155,6 +157,7 @@ namespace engine::vegetation {
 		scene::FoliageSpecies look = *held;
 		look.LodDistances = distances.Levels;
 		look.CullDistance = distances.End;
+		look.CrownShade = distances.CrownShade;
 		store.Set(individual.Kind, look);
 	}
 

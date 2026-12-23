@@ -115,6 +115,7 @@ A shadow map is too coarse to show the leaves of a crown shading each other, so 
 default a crown is lit almost as if it were hollow. `CrownShade`, from 0 to 1, darkens it
 as its leaves would. 1 is the measured shade of leaves that lie every way, and 0, the
 default, is none. A crown whose leaves are packed in clumps may want less, about 0.5.
+A `VegetationLayer` has the same property for every plant it grows.
 
 The renderer takes the plant as an even haze in a ball, which it measures once for each
 version of the mesh: where its surface is, how far it spreads and how much area it has.

@@ -5349,6 +5349,7 @@ declare interface VegetationLayer extends Instance {
 	ClimateScale: number;
 	ColdColor: Color3;
 	Collide: boolean;
+	CrownShade: number;
 	Density: number;
 	DetailScale: number;
 	DryColor: Color3;
