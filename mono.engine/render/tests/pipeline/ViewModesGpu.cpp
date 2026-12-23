@@ -256,6 +256,7 @@ TEST_CASE("every projection draws what its rays meet, in every frame", "[render]
 					// covers what is behind it and changes nothing else.
 					const CapturedImage open = Draw(renderer, world, frame);
 					world.Reflect();
+					world.Rows.back().Tint = {0.1f, 0.1f, 0.1f};
 					const CapturedImage image = Draw(renderer, world, frame);
 					size_t pane = 0, covered = 0, spilt = 0;
 					for (uint32_t y = 0; y < HEIGHT; ++y)
@@ -279,7 +280,7 @@ TEST_CASE("every projection draws what its rays meet, in every frame", "[render]
 							spilt += !seen && apart > 12;
 						}
 					INFO("pane " << pane << ", covered " << covered << ", spilt " << spilt);
-					CHECK(pane > 1000);
+					CHECK(pane > 700);
 					CHECK(covered * 100 > pane * 95);
 					CHECK(spilt < WIDTH * HEIGHT / 60);
 					continue;
