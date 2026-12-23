@@ -170,14 +170,16 @@ namespace engine::render {
 					const graph::ResourceDesc *desc = pipeline.FindResourceDesc(resource);
 					if (desc == nullptr) continue;
 					ImageUse &use = images[resource.Value - 1];
+					const graph::PortSpec *port =
+						spec != nullptr ? WrittenPort(node, *spec, output) : nullptr;
 					use.Drawn |= node.Kind == core::Name("skybox-compute") ||
-								 node.Kind == core::Name("weather-reconstruct");
+								 node.Kind == core::Name("weather-reconstruct") ||
+								 (desc->Kind == graph::ResourceKind::Storage && port != nullptr &&
+								  port->Kind == graph::ResourceKind::Colour);
 					if (std::exchange(written[resource.Value - 1], 1) != 0) continue;
 
 					graph::Precision width{};
 					const bool measured = graph::PrecisionOf(desc->Format, width);
-					const graph::PortSpec *port =
-						spec != nullptr ? WrittenPort(node, *spec, output) : nullptr;
 					use.Asked = measured && AsksForPrecision(pipeline, resource);
 					use.Presented = KindIn(node.Kind, pictures);
 					if (use.Presented) {
