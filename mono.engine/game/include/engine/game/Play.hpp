@@ -242,7 +242,8 @@ namespace engine::game {
 		bool Jump = false;
 
 		// Seconds per input-clock tick, independent of host physics cadence.
-		// Zero denotes unavailable timing; timed network clients supply this.
+		// Zero denotes unavailable timing; timed network clients supply this. A
+		// host counts at most `script::MAXIMUM_PLAYER_INPUT_STEP`.
 		double StepSeconds = 0;
 
 		// The last portal crossing the sender's view had followed when it read

@@ -218,6 +218,9 @@ The destination must stay on the client's input clock, or the player is pulled b
   moves one segment a round trip, and forwarding can close before the rest is there.
 - Forwarding closes when the first native move is applied, not when it is queued.
 - `MAXIMUM_FORWARDED_INPUTS` bounds how long a seal may last before input drops.
+- A step is the client's own word. The source lets rows use one second, plus the time that passed, and never more than
+  four in hand (`MoveSeconds`). A row past that counts and may jump, and moves nothing. The destination has a limit of
+  its own for what it moves at once (`CatchUpSeconds`).
 
 For a wormhole, authority moves at the band and not at the middle:
 

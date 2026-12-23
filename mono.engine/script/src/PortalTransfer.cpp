@@ -73,6 +73,17 @@ namespace engine::script {
 		// holds back every row after it. Each resend is the oldest segment and one
 		// of those behind it.
 		constexpr uint64_t MOVE_RETRY_TICKS = 4;
+		// How much forwarded walking time a client may have in hand: this at the
+		// offer, one second more for each second that passes, and never above the
+		// cap. A step is the client's own word, so without it one row could carry a
+		// body any distance. The start covers input already on its way, and the cap
+		// an outage whose rows then arrive together.
+		constexpr double STARTING_MOVE_SECONDS = 1.0;
+		constexpr double MAXIMUM_MOVE_SECONDS = 4.0;
+		// The step of a row past that allowance. It counts and may jump, but moves
+		// nothing. Not zero, which says that the client gave no time: such a row
+		// takes a whole world step of its own.
+		constexpr double SPENT_STEP_SECONDS = 1e-9;
 		struct ScheduledMove {
 			uint64_t InputTick = 0;
 			uint64_t PhysicsTick = 0;
@@ -162,6 +173,10 @@ namespace engine::script {
 			// Where the next resend goes on after, or zero for the oldest row. Not
 			// saved: a loaded record starts at the oldest.
 			uint64_t ResentMove = 0;
+			// Forwarded walking time the client may still use, and the tick it was
+			// last added to. Not saved: a loaded record starts at the cap.
+			double MoveSeconds = STARTING_MOVE_SECONDS;
+			uint64_t MoveSecondsAt = 0;
 			bool InputClosed = false;
 			std::vector<std::byte> Body;
 			std::optional<scene::PortalBodySweep> Sweep;
@@ -203,6 +218,11 @@ namespace engine::script {
 			bool MotionReplyPending = false;
 			bool InputClosed = false;
 			PortalTransferFence Fence;
+			// Seconds this record may still move its body through at once. It is added
+			// to only by the time between the seal and the commit, when the body stood
+			// still. Neither is saved: a loaded record starts at the cap.
+			double CatchUpSeconds = MAXIMUM_MOVE_SECONDS;
+			uint64_t SealedAt = 0;
 		};
 		struct Peer {
 			std::string World;
@@ -382,6 +402,7 @@ namespace engine::script {
 			if (move.JumpSequence > move.Sequence || !ValidDirection(move.Direction) ||
 				!std::isfinite(move.StepSeconds) || move.StepSeconds < 0)
 				reader.Fail();
+			move.StepSeconds = std::min(move.StepSeconds, MAXIMUM_PLAYER_INPUT_STEP);
 			return move;
 		}
 		void WriteMoveSegment(ByteWriter &writer, std::span<const ForwardMove> moves) {
@@ -923,6 +944,15 @@ namespace engine::script {
 		// newest applied forwarded row. Native input queued later is timed from here.
 		void AnchorForwardClock(ecs::Store &store, const Incoming &record, const scene::Character &rig) {
 			if (record.Move.InputTick == 0 || record.Move.StepSeconds <= 0 || store.Time().Delta <= 0) return;
+			if (record.Move.StepSeconds <= SPENT_STEP_SECONDS) {
+				// It counts as applied, but its step says nothing about the clock.
+				auto *spent = store.GetMutable<PlayerInputClock>(record.Subject);
+				if (spent && spent->Root == rig.Root && spent->Humanoid == rig.Humanoid) {
+					spent->AppliedInputTick = std::max(spent->AppliedInputTick, record.Move.InputTick);
+					spent->LastQueuedInputTick = std::max(spent->LastQueuedInputTick, record.Move.InputTick);
+				}
+				return;
+			}
 			if (!store.Has<PlayerInputClock>(record.Subject)) store.Set(record.Subject, PlayerInputClock{});
 			auto *clock = store.GetMutable<PlayerInputClock>(record.Subject);
 			if (clock->Root != rig.Root || clock->Humanoid != rig.Humanoid) *clock = {};
@@ -990,9 +1020,10 @@ namespace engine::script {
 		}
 		// Moves the body through its first `count` pending rows at once, the way the
 		// client predicted them: walk speed along each direction for its step, with
-		// sliding contacts. Logs each row as caught up. False, with nothing moved,
-		// when the body or the collision index cannot support it.
-		bool MoveThroughRows(ecs::Store &store, const Incoming &record, size_t count) {
+		// sliding contacts, for as long as `CatchUpSeconds` lasts. Logs each row as
+		// caught up. False, with nothing moved, when the body or the collision index
+		// cannot support it.
+		bool MoveThroughRows(ecs::Store &store, Incoming &record, size_t count) {
 			if (!store.Alive(record.Subject)) return false;
 			const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, record.Subject));
 			if (!rig) return false;
@@ -1001,11 +1032,13 @@ namespace engine::script {
 			const auto *transform = store.Get<scene::Transform>(rig->Root);
 			if (!humanoid || !collider || !transform) return false;
 			core::Vector3 displacement;
+			double left = record.CatchUpSeconds;
 			for (size_t index = 0; index < count; ++index) {
 				const auto &move = record.PendingMoves[index];
-				displacement =
-					displacement + record.Through.Rotate(move.Direction) *
-									   (humanoid->WalkSpeed * static_cast<float>(move.StepSeconds));
+				const double seconds = std::min(move.StepSeconds, left);
+				left -= seconds;
+				displacement = displacement + record.Through.Rotate(move.Direction) *
+												  (humanoid->WalkSpeed * static_cast<float>(seconds));
 			}
 			// Height belongs to gravity and ground contact, which the solver keeps.
 			displacement.Y = 0;
@@ -1015,6 +1048,7 @@ namespace engine::script {
 			const auto slid = SlideCollider(store, *collider, from, displacement, {}, rig->Root);
 			if (!slid.Complete) return false;
 			store.Set(rig->Root, scene::Transform{slid.End});
+			record.CatchUpSeconds = left;
 			for (size_t index = 0; index < count; ++index) {
 				const auto &move = record.PendingMoves[index];
 				portal_observation::Input(
@@ -1629,6 +1663,7 @@ namespace engine::script {
 					}
 					found->Body = message.Body;
 					found->Fence = message.Fence;
+					if (found->SealedAt == 0) found->SealedAt = store.Time().Tick;
 					Send(store, from, Response(state, message, MessageKind::Sealed));
 					return;
 				}
@@ -1712,6 +1747,9 @@ namespace engine::script {
 				}
 				found->Committed = true;
 				found->Body.clear();
+				if (found->SealedAt != 0)
+					found->CatchUpSeconds +=
+						static_cast<double>(store.Time().Tick - found->SealedAt) * store.Time().Delta;
 				ApplyForwardMove(store, *found);
 				AcknowledgeMove(store, state, *found);
 				Send(store, from, Response(state, message, MessageKind::Done));
@@ -2561,6 +2599,7 @@ namespace engine::script {
 				return false;
 			}
 			record.RetryAt = store.Time().Tick + RETRY_TICKS;
+			record.MoveSecondsAt = store.Time().Tick;
 			if (state->Out.size() == MAXIMUM_RECORDS) {
 				const auto old = std::find_if(state->Out.begin(), state->Out.end(), Retired);
 				state->Out.erase(old);
@@ -3052,7 +3091,22 @@ namespace engine::script {
 			it->Move.JumpSequence += jump;
 			it->Move.Direction = direction;
 			it->Move.InputTick = std::max(it->Move.InputTick, inputTick);
-			it->Move.StepSeconds = stepSeconds;
+			const auto now = store.Time().Tick;
+			it->MoveSeconds = std::min(
+				it->MoveSeconds + static_cast<double>(now - std::min(now, it->MoveSecondsAt)) *
+									  static_cast<double>(store.Time().Delta),
+				MAXIMUM_MOVE_SECONDS
+			);
+			it->MoveSecondsAt = now;
+			it->Move.StepSeconds = std::min(stepSeconds, MAXIMUM_PLAYER_INPUT_STEP);
+			// Whole or not at all: the step also sets the clock native input is timed
+			// by, and a part of one would set a wrong clock.
+			if (it->Move.StepSeconds > it->MoveSeconds) {
+				it->Move.StepSeconds = SPENT_STEP_SECONDS;
+				core::Metrics::Count("world.portal.move.overspent", 1);
+			} else {
+				it->MoveSeconds -= it->Move.StepSeconds;
+			}
 			it->PendingMoves.push_back(it->Move);
 			return true;
 		}
