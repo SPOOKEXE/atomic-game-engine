@@ -107,6 +107,7 @@ tags or owner a decal asks for. Decals past that are not drawn and are counted i
 One view draws at most 4,096 decals, the nearest of those it sees. A decal that was
 drawn keeps its place until another is nearer by a tenth, so two at the same distance
 do not take turns as the camera moves. The log says so the first time. A mirror's or a
-portal's picture has the same limit without that margin.
+portal's picture has the same limit without that margin, so decals there may flicker
+when the view holds more than the limit.
 
 The `Decals` demo shows each of these.
