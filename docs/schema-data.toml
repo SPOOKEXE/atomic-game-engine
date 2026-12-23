@@ -16,7 +16,7 @@ enums = 140
 functions = 299
 
 services = 29
-service_methods = 326
+service_methods = 328
 service_properties = 14
 service_signals = 49
 
@@ -1463,7 +1463,7 @@ described = false
 ["components"."inputactions.WorldActions"]
 name = "inputactions.WorldActions"
 kind = "Data"
-size = 40808
+size = 40896
 alignment = 8
 trivial = false
 serialisable = true
@@ -73317,7 +73317,7 @@ availability = "Always"
 languages = ["Luau", "JavaScript"]
 required_capabilities = ["input"]
 surface = true
-method_count = 36
+method_count = 38
 property_count = 0
 signal_count = 10
 
@@ -73478,6 +73478,16 @@ languages = ["Luau", "JavaScript"]
 
 ["services"."InputActionService"."methods"."SetAccessibility"]
 name = "SetAccessibility"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."PlayRumble"]
+name = "PlayRumble"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."StopRumble"]
+name = "StopRumble"
 kind = "Method"
 languages = ["Luau", "JavaScript"]
 

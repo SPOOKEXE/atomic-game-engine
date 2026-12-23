@@ -380,6 +380,68 @@ TEST_CASE("on-screen controls drive an action, and end with their runtime", "[sc
 	}
 }
 
+TEST_CASE("a script runs a pad's motors, and its end stops them", "[scripting][inputactions]") {
+	for (const Language language : LANGUAGES) {
+		CAPTURE(static_cast<int>(language));
+		Bench bench(language);
+		inputactions::DeviceRegistry adapter;
+		inputactions::DeviceRecord pad;
+		pad.Kind = inputactions::DeviceKind::Gamepad;
+		pad.DisplayName = "Pad";
+		pad.Capabilities = static_cast<uint16_t>(inputactions::DeviceCapability::Rumble);
+		(void)adapter.ConnectAt(inputactions::FIRST_PAD_DEVICE, pad);
+		auto &row = bench.World.ResourceMutable<scene::ControllerState>()->Slots[0];
+		row.Connected = row.Mapped = true;
+		const auto beat = [&] {
+			inputactions::HardwareInput hardware;
+			hardware.Sources[0].Devices = &adapter;
+			inputactions::FeedInputActions(bench.World, hardware);
+			bench.Beat();
+		};
+		beat();
+		bench.Run(
+			R"(
+			local function names(word, what) local said = refused(what) assert(string.find(said, word, 1, true), said) end
+			names("Low", function() Actions:PlayRumble({ Low = 2, Seconds = 1 }) end)
+			names("Seconds", function() Actions:PlayRumble({ Low = 1 }) end)
+			names("Seconds", function() Actions:PlayRumble({ Low = 1, Seconds = 6 }) end)
+			names("Strength", function() Actions:PlayRumble({ Strength = 1, Seconds = 1 }) end)
+			names("gone", function() Actions:PlayRumble({ Low = 1, Seconds = 1, Device = 12345 }) end)
+			local pad
+			for _, device in Actions:GetDevices() do if device.Rumble then pad = device end end
+			assert(pad.Kind == "Gamepad" and not pad.TriggerRumble)
+			assert(Actions:PlayRumble({ Low = 1, Seconds = 1 }) == nil)
+			local light = Actions:PlayRumble({ High = 0.5, Seconds = 1, Device = pad.Id })
+			Actions:PlayRumble({ Low = 0.75, Seconds = 1, Device = pad.Id })
+			Actions:StopRumble(light)
+			say("played")
+		)",
+			R"(
+			const names = (word, what) => { const said = refused(what); if (!said.includes(word)) throw new Error(said) }
+			const must = (ok) => { if (!ok) throw new Error("expected") }
+			names("Low", () => Actions.PlayRumble({ Low: 2, Seconds: 1 }))
+			names("Seconds", () => Actions.PlayRumble({ Low: 1 }))
+			names("Seconds", () => Actions.PlayRumble({ Low: 1, Seconds: 6 }))
+			names("Strength", () => Actions.PlayRumble({ Strength: 1, Seconds: 1 }))
+			names("gone", () => Actions.PlayRumble({ Low: 1, Seconds: 1, Device: 12345 }))
+			const pad = Actions.GetDevices().find((device) => device.Rumble)
+			must(pad.Kind === "Gamepad" && !pad.TriggerRumble)
+			must(Actions.PlayRumble({ Low: 1, Seconds: 1 }) == null)
+			const light = Actions.PlayRumble({ High: 0.5, Seconds: 1, Device: pad.Id })
+			Actions.PlayRumble({ Low: 0.75, Seconds: 1, Device: pad.Id })
+			Actions.StopRumble(light)
+			say("played")
+		)"
+		);
+		CHECK(bench.Said() == "played;");
+		const auto levels = [&] { return inputactions::ActionsOf(bench.World)->Rumble().Pads[0]; };
+		CHECK(levels() == inputactions::RumbleLevels{0.75f});
+		bench.Scripts.reset();
+		beat();
+		CHECK_FALSE(levels().Any());
+	}
+}
+
 TEST_CASE("the service says what is wrong with a call", "[scripting][inputactions]") {
 	for (const Language language : LANGUAGES) {
 		CAPTURE(static_cast<int>(language));

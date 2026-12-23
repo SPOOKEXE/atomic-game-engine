@@ -68,6 +68,11 @@ namespace engine::input {
 			return Pending;
 		}
 
+		// SDL's number for the joystick at a controller slot, or zero.
+		SDL_JoystickID JoystickAt(size_t pad) const {
+			return Pads[pad].Id;
+		}
+
 		// Frames that had more events than fit.
 		uint64_t Overflows() const {
 			return OverflowCount;

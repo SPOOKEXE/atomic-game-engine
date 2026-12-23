@@ -34,6 +34,7 @@ namespace engine::inputactions {
 			fields.Number("repeatScale", read.RepeatScale);
 			fields.Flag("stickyModifiers", read.StickyModifiers);
 			fields.Number("chordSeconds", read.ChordSeconds);
+			fields.Number("rumbleStrength", read.RumbleStrength);
 			fields.RefuseTheRest();
 			for (MapIssue &issue : found)
 				report.Warn(std::move(issue.Where), std::move(issue.Message));
@@ -145,6 +146,7 @@ namespace engine::inputactions {
 		within(access.HoldScale, 0.25f, 8.0f, 1.0f);
 		within(access.RepeatScale, 0.25f, 8.0f, 1.0f);
 		within(access.ChordSeconds, 0.0f, 2.0f, 0.0f);
+		within(access.RumbleStrength, 0.0f, 1.0f, 1.0f);
 		return access;
 	}
 
@@ -247,6 +249,7 @@ namespace engine::inputactions {
 		number("repeatScale", access.RepeatScale, plain.RepeatScale);
 		flag("stickyModifiers", access.StickyModifiers);
 		number("chordSeconds", access.ChordSeconds, plain.ChordSeconds);
+		number("rumbleStrength", access.RumbleStrength, plain.RumbleStrength);
 		if (!settings.empty()) root["accessibility"] = std::move(settings);
 		root["bindings"] = Json::array();
 		for (const BindingOverride &changed : profile.Overrides) {

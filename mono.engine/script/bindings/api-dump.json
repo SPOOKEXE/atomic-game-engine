@@ -4467,6 +4467,7 @@
 				{"kind":"method","name":"GetRebind","parameters":[{"name":"player","type":"number?"}],"returns":"InputRebind"},
 				{"kind":"method","name":"IsActionActive","parameters":[{"name":"action","type":"string"},{"name":"player","type":"number?"}],"returns":"boolean"},
 				{"kind":"method","name":"OpenControls","parameters":[{"name":"definition","type":"string"},{"name":"instance","type":"string"},{"name":"fields","type":"{ [string]: \"Boolean\" | \"Pose\" | \"Scalar\" | \"Vector2\" | \"Vector3\" }"},{"name":"options","type":"{ Player: number? }?"}],"returns":"number"},
+				{"kind":"method","name":"PlayRumble","parameters":[{"name":"effect","type":"InputRumble"}],"returns":"number?"},
 				{"kind":"method","name":"PopContext","parameters":[{"name":"token","type":"number"}],"returns":"boolean"},
 				{"kind":"method","name":"PushContext","parameters":[{"name":"context","type":"string"},{"name":"options","type":"{ Player: number?, Priority: number? }?"},{"name":"owner","type":"Instance?"}],"returns":"number"},
 				{"kind":"event","name":"RebindChanged","type":"InputRebindSignal","parameters":[{"name":"rebind","type":"InputRebind"},{"name":"player","type":"number"}]},
@@ -4479,7 +4480,8 @@
 				{"kind":"method","name":"ResolveRebind","parameters":[{"name":"policy","type":"\"Cancel\" | \"KeepBoth\" | \"Replace\" | \"Swap\""},{"name":"player","type":"number?"}],"returns":"boolean"},
 				{"kind":"method","name":"SetAccessibility","parameters":[{"name":"changed","type":"InputAccessibility & { Player: number? }"}],"returns":"()"},
 				{"kind":"method","name":"SetBinding","parameters":[{"name":"action","type":"string"},{"name":"binding","type":"string"},{"name":"changed","type":"{ Controls: {string}?, Modifiers: {string}?, Player: number? }"}],"returns":"()"},
-				{"kind":"method","name":"SetControl","parameters":[{"name":"controls","type":"number"},{"name":"field","type":"string"},{"name":"value","type":"(CFrame | Vector2 | Vector3 | boolean | number)?"}],"returns":"()"}
+				{"kind":"method","name":"SetControl","parameters":[{"name":"controls","type":"number"},{"name":"field","type":"string"},{"name":"value","type":"(CFrame | Vector2 | Vector3 | boolean | number)?"}],"returns":"()"},
+				{"kind":"method","name":"StopRumble","parameters":[{"name":"token","type":"number?"},{"name":"player","type":"number?"}],"returns":"()"}
 			],
 			"tags": ["Service"]
 		},
@@ -8481,6 +8483,7 @@
 				{"name":"InvertStickY","type":"boolean?"},
 				{"name":"MouseSensitivity","type":"number?"},
 				{"name":"RepeatScale","type":"number?"},
+				{"name":"RumbleStrength","type":"number?"},
 				{"name":"StickDeadzone","type":"number?"},
 				{"name":"StickSensitivity","type":"number?"},
 				{"name":"StickyModifiers","type":"boolean?"},
@@ -8611,7 +8614,9 @@
 				{"name":"Id","type":"number"},
 				{"name":"Kind","type":"\"Gamepad\" | \"Joystick\" | \"Keyboard\" | \"Mouse\" | \"Touch\" | \"Virtual\""},
 				{"name":"Name","type":"string"},
-				{"name":"Player","type":"number?"}
+				{"name":"Player","type":"number?"},
+				{"name":"Rumble","type":"boolean"},
+				{"name":"TriggerRumble","type":"boolean"}
 			]
 		},
 		{
@@ -8656,6 +8661,18 @@
 				{"name":"Modifiers","type":"{string}"},
 				{"name":"Part","type":"number"},
 				{"name":"State","type":"\"Cancelled\" | \"Capturing\" | \"Committed\" | \"Conflicted\" | \"None\" | \"TimedOut\""}
+			]
+		},
+		{
+			"name": "InputRumble",
+			"fields": [
+				{"name":"Device","type":"number?"},
+				{"name":"High","type":"number?"},
+				{"name":"LeftTrigger","type":"number?"},
+				{"name":"Low","type":"number?"},
+				{"name":"Player","type":"number?"},
+				{"name":"RightTrigger","type":"number?"},
+				{"name":"Seconds","type":"number"}
 			]
 		},
 		{

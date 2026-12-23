@@ -307,7 +307,7 @@ TEST_CASE("a profile keeps what it can, names what it cannot and survives a new 
 	issues.clear();
 	const auto profile = ParseProfile(
 		R"({"version": 1, "map": "Game", "future": true,
-			"accessibility": {"swapSticks": true, "stickDeadzone": 0.4, "holdScale": 2, "stickyModifiers": true, "chordSeconds": 99, "toggles": ["Hop"], "mouseSensitivity": "fast"},
+			"accessibility": {"swapSticks": true, "stickDeadzone": 0.4, "holdScale": 2, "stickyModifiers": true, "chordSeconds": 99, "rumbleStrength": 0.25, "toggles": ["Hop"], "mouseSensitivity": "fast"},
 			"bindings": [
 				{"action": "Jump", "binding": "Key", "controls": ["keyboard/j"]},
 				{"action": "Move", "binding": "Keys", "controls": ["keyboard/up", "keyboard/down", "keyboard/left", "keyboard/right"]},
@@ -332,6 +332,7 @@ TEST_CASE("a profile keeps what it can, names what it cannot and survives a new 
 	CHECK(profile->Access.MouseSensitivity == 1.0f);
 	CHECK(profile->Access.StickyModifiers);
 	CHECK(profile->Access.ChordSeconds == 2.0f);
+	CHECK(profile->Access.RumbleStrength == 0.25f);
 
 	std::vector<MapIssue> rewritten;
 	const auto same = ParseProfile(WriteProfile(*profile), rewritten);

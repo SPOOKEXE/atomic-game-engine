@@ -754,6 +754,7 @@ namespace engine::script {
 				{"RepeatScale", InputNumber(access.RepeatScale)},
 				{"StickyModifiers", InputTruth(access.StickyModifiers)},
 				{"ChordSeconds", InputNumber(access.ChordSeconds)},
+				{"RumbleStrength", InputNumber(access.RumbleStrength)},
 			};
 			if (access.StickDeadzone >= 0.0f)
 				out.Entries.emplace_back("StickDeadzone", InputNumber(access.StickDeadzone));
@@ -795,8 +796,51 @@ namespace engine::script {
 			number("RepeatScale", access.RepeatScale);
 			flag("StickyModifiers", access.StickyModifiers);
 			number("ChordSeconds", access.ChordSeconds);
+			number("RumbleStrength", access.RumbleStrength);
 			options.Done();
 			(void)actions.SetProfile(slot, std::move(profile));
+		}
+
+		// --- rumble --------------------------------------------------------------
+
+		// `PlayRumble({ Low = 0.8, High = 0.2, Seconds = 0.3 })`.
+		void PlayRumble(ScriptCall &call) {
+			InputOptions options(call, 0, "PlayRumble");
+			const uint8_t slot = options.Player();
+			DeviceHandle device;
+			if (const std::optional<double> id = options.Number("Device")) {
+				device = InputDeviceFrom(*id);
+				if (Actions(call).Devices().Find(device) == nullptr)
+					call.Raise("that device is gone, or never was one: GetDevices lists them");
+			}
+			inputactions::RumbleEffect effect;
+			const auto strength = [&](std::string_view name, float &out) {
+				const double asked = options.Number(name).value_or(0.0);
+				if (asked < 0.0 || asked > 1.0) options.Wrong(name, "from 0 to 1");
+				out = static_cast<float>(asked);
+			};
+			strength("Low", effect.Levels.Low);
+			strength("High", effect.Levels.High);
+			strength("LeftTrigger", effect.Levels.LeftTrigger);
+			strength("RightTrigger", effect.Levels.RightTrigger);
+			const std::optional<double> seconds = options.Number("Seconds");
+			if (!seconds || *seconds <= 0.0 || *seconds > inputactions::MAXIMUM_RUMBLE_SECONDS)
+				options.Wrong("Seconds", "above 0 and at most 5");
+			effect.Seconds = static_cast<float>(*seconds);
+			options.Done();
+			KeepWhileRunning(call);
+			const uint64_t token = Actions(call).PlayRumble(slot, effect, device, call.RuntimeIdentity());
+			if (token == 0) return call.ReturnNil();
+			call.ReturnNumber(static_cast<double>(token));
+		}
+
+		// `StopRumble(token?, player?)`: one effect, or all of a player's.
+		void StopRumble(ScriptCall &call) {
+			InputActions &actions = Actions(call);
+			if (call.IsNil(0)) return actions.StopRumbles(PlayerArgument(call, 1));
+			const double token = call.AsNumber(0);
+			if (token >= 1.0 && token < 9007199254740992.0)
+				(void)actions.StopRumble(static_cast<uint64_t>(token));
 		}
 
 		// --- on-screen controls --------------------------------------------------
@@ -880,7 +924,7 @@ namespace engine::script {
 	}
 
 	const ServiceSurface &InputActionServiceSurface() {
-		static constexpr std::array<ServiceMethod, 36> METHODS{{
+		static constexpr std::array<ServiceMethod, 38> METHODS{{
 			{"GetActionValue", GetActionValue},
 			{"GetActionState", GetActionState},
 			{"IsActionActive", IsActionActive},
@@ -913,6 +957,8 @@ namespace engine::script {
 			{"GetRebind", GetRebind},
 			{"GetAccessibility", GetAccessibility},
 			{"SetAccessibility", SetAccessibility},
+			{"PlayRumble", PlayRumble},
+			{"StopRumble", StopRumble},
 			{"OpenControls", OpenControls},
 			{"SetControl", SetControl},
 			{"ReleaseControls", ReleaseControls},

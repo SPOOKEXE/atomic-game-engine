@@ -19,6 +19,8 @@ namespace engine::inputactions {
 		constexpr uint32_t DERIVED_GENERATION = 0x80000000u;
 		// How far a stick or trigger travels before a rebinding takes it.
 		constexpr float CAPTURE_LEVEL = 0.7f;
+		// How far one travels before its pad is the one its player uses.
+		constexpr float USED_LEVEL = 0.25f;
 
 		constexpr std::array<std::string_view, 3> PHASE_NAMES{"Waiting", "Started", "Performed"};
 		constexpr std::array<std::string_view, static_cast<size_t>(TransitionKind::Count)> TRANSITION_NAMES{
@@ -172,6 +174,8 @@ namespace engine::inputactions {
 			if (record.Connected) Noticed.Push({record.Handle, DeviceChange::Unassigned, slot});
 		}
 		std::erase_if(Reserved, [slot](const Reservation &kept) { return kept.Slot == slot; });
+		StopRumbles(slot);
+		LastUsed[slot] = {};
 		Slots[slot] = {};
 		// The next player here counts profile revisions from the start again.
 		Bound[slot] = {};
@@ -282,6 +286,81 @@ namespace engine::inputactions {
 			(void)CloseSource(Registry.At(index).Handle);
 			Counts.Released++;
 		}
+		std::erase_if(Rumbles, [owner](const PlayedRumble &played) { return played.Owner == owner; });
+	}
+
+	// --- rumble ----------------------------------------------------------------
+
+	uint64_t
+	InputActions::PlayRumble(uint8_t slot, const RumbleEffect &effect, DeviceHandle device, uint64_t owner) {
+		if (Slot(slot) == nullptr) return 0;
+		if (!device.IsValid()) device = LastUsed[slot];
+		const DeviceRecord *pad = Registry.Find(device);
+		if (pad == nullptr || pad->Slot != slot ||
+			!(pad->Can(DeviceCapability::Rumble) || pad->Can(DeviceCapability::TriggerRumble)))
+			return 0;
+		const auto strength = [](float asked) {
+			return std::isfinite(asked) ? std::clamp(asked, 0.0f, 1.0f) : 0.0f;
+		};
+		PlayedRumble played;
+		played.Levels = {
+			strength(effect.Levels.Low),
+			strength(effect.Levels.High),
+			strength(effect.Levels.LeftTrigger),
+			strength(effect.Levels.RightTrigger)
+		};
+		if (!played.Levels.Any() || !std::isfinite(effect.Seconds) || effect.Seconds <= 0.0f) return 0;
+		played.Token = NextToken++;
+		played.Owner = owner;
+		played.Slot = slot;
+		played.Device = device;
+		played.Began = TickEnd;
+		played.Ends = TickEnd + static_cast<double>(std::min(effect.Seconds, MAXIMUM_RUMBLE_SECONDS));
+
+		if (std::ranges::count(Rumbles, slot, &PlayedRumble::Slot) >=
+			static_cast<ptrdiff_t>(MAXIMUM_RUMBLES)) {
+			auto soonest = Rumbles.end();
+			for (auto row = Rumbles.begin(); row != Rumbles.end(); ++row)
+				if (row->Slot == slot && (soonest == Rumbles.end() || row->Ends < soonest->Ends))
+					soonest = row;
+			Rumbles.erase(soonest);
+			Counts.OverLimit++;
+		}
+		Rumbles.push_back(played);
+		return played.Token;
+	}
+
+	bool InputActions::StopRumble(uint64_t token) {
+		return std::erase_if(Rumbles, [token](const PlayedRumble &played) {
+				   return played.Token == token;
+			   }) != 0;
+	}
+
+	void InputActions::StopRumbles(uint8_t slot) {
+		std::erase_if(Rumbles, [slot](const PlayedRumble &played) {
+			return slot == NO_SLOT || played.Slot == slot;
+		});
+	}
+
+	bool InputActions::StillPlays(const PlayedRumble &played) const {
+		const DeviceRecord *pad = Registry.Find(played.Device);
+		// A clock before the effect began is a world put back to an earlier state.
+		return pad != nullptr && pad->Slot == played.Slot && TickEnd < played.Ends && TickEnd >= played.Began;
+	}
+
+	RumbleOrder InputActions::Rumble() const {
+		RumbleOrder order;
+		order.Tick = TickNumber;
+		for (const PlayedRumble &played : Rumbles) {
+			if (!StillPlays(played)) continue;
+			const float gain = Slots[played.Slot].Profile.Access.RumbleStrength;
+			RumbleLevels &pad = order.Pads[played.Device.Index - FIRST_PAD_DEVICE];
+			pad.Low = std::max(pad.Low, played.Levels.Low * gain);
+			pad.High = std::max(pad.High, played.Levels.High * gain);
+			pad.LeftTrigger = std::max(pad.LeftTrigger, played.Levels.LeftTrigger * gain);
+			pad.RightTrigger = std::max(pad.RightTrigger, played.Levels.RightTrigger * gain);
+		}
+		return order;
 	}
 
 	// --- virtual controls ------------------------------------------------------
@@ -907,6 +986,7 @@ namespace engine::inputactions {
 		const bool focused = host.Input == nullptr || host.Input->Focused;
 		if (focused != Focused) {
 			Focused = focused;
+			if (!focused) StopRumbles();
 			PhysicalEvent event;
 			event.Kind = focused ? PhysicalEventKind::FocusGained : PhysicalEventKind::FocusLost;
 			Enqueue(event, 0.0, false);
@@ -1046,6 +1126,9 @@ namespace engine::inputactions {
 			return;
 		}
 		if (!Slots[owner].Active) return;
+		if (!frame && (event.Kind == PhysicalEventKind::Press ||
+					   (event.Kind == PhysicalEventKind::Value && event.Value.Magnitude() >= USED_LEVEL)))
+			LastUsed[owner] = event.Device;
 		if (!frame && Capture(owner, queued)) return;
 		ApplyToSlot(owner, queued, frame);
 	}
@@ -1360,6 +1443,8 @@ namespace engine::inputactions {
 		TickNumber++;
 		TickEnd = elapsedSeconds;
 		InFrame = false;
+		if (!Rumbles.empty())
+			std::erase_if(Rumbles, [this](const PlayedRumble &played) { return !StillPlays(played); });
 		for (SlotState &slot : Slots) {
 			if (!slot.Active || slot.Tick.Settled) continue;
 			for (ActionState &state : slot.Tick.Actions) {

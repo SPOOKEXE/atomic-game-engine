@@ -71,6 +71,8 @@ namespace engine::inputactions {
 		Poses = 1u << 5,
 		Rumble = 1u << 6,
 		Battery = 1u << 7,
+		// Motors in the triggers.
+		TriggerRumble = 1u << 8,
 	};
 
 	// Who produced an event. Set by the engine, never by a script.

@@ -94,6 +94,12 @@ namespace engine::input {
 						SDL_GetJoystickProperties(joystick), SDL_PROP_JOYSTICK_CAP_RUMBLE_BOOLEAN, false
 					))
 					can |= static_cast<uint16_t>(DeviceCapability::Rumble);
+				if (SDL_GetBooleanProperty(
+						SDL_GetJoystickProperties(joystick),
+						SDL_PROP_JOYSTICK_CAP_TRIGGER_RUMBLE_BOOLEAN,
+						false
+					))
+					can |= static_cast<uint16_t>(DeviceCapability::TriggerRumble);
 				int percent = -1;
 				if (SDL_GetJoystickPowerInfo(joystick, &percent) > SDL_POWERSTATE_NO_BATTERY &&
 					percent >= 0) {

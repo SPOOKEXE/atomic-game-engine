@@ -106,6 +106,8 @@ namespace engine::script {
 			{"Buttons", InputNumber(device.ButtonCount)},
 			{"Axes", InputNumber(device.AxisCount)},
 			{"Hats", InputNumber(device.HatCount)},
+			{"Rumble", InputTruth(device.Can(inputactions::DeviceCapability::Rumble))},
+			{"TriggerRumble", InputTruth(device.Can(inputactions::DeviceCapability::TriggerRumble))},
 		};
 		if (device.BatteryPercent >= 0)
 			out.Entries.emplace_back("Battery", InputNumber(device.BatteryPercent));

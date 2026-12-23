@@ -75,6 +75,8 @@ namespace engine::inputactions {
 		// time, for a person who cannot hold two controls at once. Zero wants them
 		// together.
 		float ChordSeconds = 0.0f;
+		// Multiplies the strength of every rumble, up to 1. Zero turns rumble off.
+		float RumbleStrength = 1.0f;
 
 		// Whether two settings are the same.
 		bool operator==(const Accessibility &) const = default;

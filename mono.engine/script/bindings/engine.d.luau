@@ -7987,6 +7987,9 @@ export type InputDevice = {
 	Buttons: number,
 	Axes: number,
 	Hats: number,
+	-- Whether it has motors, and motors in its triggers.
+	Rumble: boolean,
+	TriggerRumble: boolean,
 	Battery: number?,
 }
 export type InputBindingConflict = {
@@ -8019,6 +8022,18 @@ export type InputAccessibility = {
 	RepeatScale: number?,
 	StickyModifiers: boolean?,
 	ChordSeconds: number?,
+	RumbleStrength: number?,
+}
+-- How hard each motor runs, from 0 to 1, and for how long, up to 5 seconds.
+export type InputRumble = {
+	Low: number?,
+	High: number?,
+	LeftTrigger: number?,
+	RightTrigger: number?,
+	Seconds: number,
+	Player: number?,
+	-- Which pad, instead of the one the player used last.
+	Device: number?,
 }
 
 declare extern type InputActionSignal with
@@ -8146,6 +8161,13 @@ declare extern type InputActionServiceType with
 	function GetAccessibility(self, player: number?): InputAccessibility
 	-- Changes what it names and leaves the rest. A `Player` field picks the player.
 	function SetAccessibility(self, changed: InputAccessibility & { Player: number? }): ()
+
+	-- Runs the motors of the pad the player used last, and returns a token. Nil when
+	-- that has none, or was no pad. Effects that overlap do not add up: each motor runs
+	-- as hard as the strongest asks. `RumbleStrength` is the player's own setting.
+	function PlayRumble(self, effect: InputRumble): number?
+	-- One effect, or all of the player's.
+	function StopRumble(self, token: number?, player: number?): ()
 
 	-- On-screen controls. Each field is the control
 	-- "virtual/<definition>/<instance>/<field>".

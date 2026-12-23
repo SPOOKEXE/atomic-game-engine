@@ -22,6 +22,7 @@
 #include <engine/inputactions/Device.hpp>
 #include <engine/inputactions/Map.hpp>
 #include <engine/inputactions/Profile.hpp>
+#include <engine/inputactions/Rumble.hpp>
 #include <engine/inputactions/State.hpp>
 
 #include <array>
@@ -359,6 +360,30 @@ namespace engine::inputactions {
 		// Removes a source.
 		bool CloseSource(DeviceHandle source);
 
+		// --- rumble ------------------------------------------------------------
+
+		// Plays an effect on one of a player's pads. It ends by itself, and with its
+		// owner, the pad, the player or the window's focus.
+		//
+		// @param device Which pad, or none for the one the player used last. A player who
+		//               used something else last feels nothing, so a pad left on a table
+		//               stays quiet.
+		// @param owner  Whatever `ReleaseOwner` will be called with, or zero.
+		// @return A token, or zero when no such pad has motors or the effect is empty.
+		uint64_t
+		PlayRumble(uint8_t slot, const RumbleEffect &effect, DeviceHandle device = {}, uint64_t owner = 0);
+
+		// Ends one effect.
+		//
+		// @return Whether it was still playing.
+		bool StopRumble(uint64_t token);
+
+		// Ends every effect of a player, or of everybody with `NO_SLOT`.
+		void StopRumbles(uint8_t slot = NO_SLOT);
+
+		// What the motors are to do now, each player's setting applied.
+		RumbleOrder Rumble() const;
+
 		// --- evaluation --------------------------------------------------------
 
 		// Takes one input write.
@@ -490,12 +515,27 @@ namespace engine::inputactions {
 			uint16_t Product = 0;
 			uint8_t Slot = 0;
 		};
+		// An effect that plays.
+		struct PlayedRumble {
+			uint64_t Token = 0;
+			uint64_t Owner = 0;
+			uint8_t Slot = 0;
+			DeviceHandle Device;
+			RumbleLevels Levels;
+			// Simulation time.
+			//@{
+			double Began = 0.0;
+			double Ends = 0.0;
+			//@}
+		};
 		struct Edge {
 			uint16_t Control = NO_INDEX;
 			bool Cancelling = false;
 		};
 		using Levels = std::array<DeviceLevels, MAXIMUM_DEVICES>;
 		struct Evaluation;
+
+		bool StillPlays(const PlayedRumble &played) const;
 
 		// Feeding.
 		void TakeEvents(const HostInput &host, size_t source);
@@ -563,6 +603,9 @@ namespace engine::inputactions {
 		std::array<Source, MAXIMUM_DEVICES> Sources;
 		std::vector<Reservation> Reserved;
 		std::array<SlotState, MAXIMUM_SLOTS> Slots;
+		std::vector<PlayedRumble> Rumbles;
+		// What each player pressed or pushed last.
+		std::array<DeviceHandle, MAXIMUM_SLOTS> LastUsed{};
 		// `MapOf`'s answers, and the revisions they were made from.
 		struct BoundMap {
 			uint32_t Map = 0;

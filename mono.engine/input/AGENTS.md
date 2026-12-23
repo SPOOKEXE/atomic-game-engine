@@ -31,6 +31,13 @@ decides what a key means.
 - Nothing here logs or keeps a device path, and a serial number only as a hash
   salted for this run.
 
+## Motors
+
+- `RumbleOutput` is the only code that runs a pad's motors. What they should do is
+  `InputActions::Rumble`'s to say.
+- SDL is given short holds that are renewed, never a long one, so a host that hangs
+  leaves nothing running.
+
 ## Edges need a roll
 
 - `BeginFrame` copies each live field into its `Previous` twin: keys, buttons,
@@ -68,4 +75,5 @@ decides what a key means.
 - `ReleaseAll` and `CancelSyntheticInput` end fingers with `Ended`, or a held
   thumbstick sticks.
 
-`engine.input.translate`, `engine.input.devices` and `engine.input.automation` cover all of this without a window.
+`engine.input.translate`, `engine.input.devices`, `engine.input.rumble` and
+`engine.input.automation` cover all of this without a window or a device.
