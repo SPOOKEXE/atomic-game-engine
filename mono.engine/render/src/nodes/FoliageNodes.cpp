@@ -6,6 +6,7 @@
 #include "capture/ViewRecording.hpp"
 #include "foliage/FoliageDevice.hpp"
 #include "impostor/PartImpostors.hpp"
+#include "nodes/SunCasters.hpp"
 #include "resources/Primitives.hpp"
 
 #include <engine/core/Log.hpp>
@@ -131,10 +132,15 @@ namespace engine::render {
 		SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
 	}
 
-	bool ViewRecording::RecordFarFoliageShadow(const AtlasQuadrant &region, bool parts) {
-		const bool plants = State->Foliage != nullptr && State->Foliage->Draws(FoliageEye::SunFar);
-		parts = parts && State->PartImpostorDraws != nullptr && State->PartImpostorDraws->CastsShadows();
-		if (!plants && !parts) return true;
+	bool ViewRecording::RecordSimpleCasters(SunMap map, const AtlasQuadrant &region, SunCasters *casters) {
+		const FoliageEye eye = map == SunMap::Far ? FoliageEye::SunFar : FoliageEye::SunMiddle;
+		const glm::mat4 &light =
+			map == SunMap::Far ? Prepared.FarLightViewProjection : Prepared.MiddleLightViewProjection;
+		const bool plants = State->Foliage != nullptr && State->Foliage->Draws(eye);
+		const bool impostors = casters != nullptr && State->PartImpostorDraws != nullptr &&
+							   State->PartImpostorDraws->CastsShadows(uint32_t(map));
+		const bool copies = casters != nullptr && casters->CoarseRows(map) > 0;
+		if (!plants && !impostors && !copies) return true;
 		SDL_GPUDepthStencilTargetInfo target{};
 		target.texture = State->BeamTexture;
 		target.load_op = SDL_GPU_LOADOP_LOAD;
@@ -148,13 +154,11 @@ namespace engine::render {
 		SDL_SetGPUViewport(pass, &viewport);
 		SDL_SetGPUScissor(pass, &scissor);
 		const TargetFormats formats = PackDepthFormat(State->DepthFormat);
-		if (plants)
-			Result.DrawCalls += State->Foliage->Draw(
-				*State, Live.Command, pass, FoliageEye::SunFar, Prepared.FarLightViewProjection, formats
-			);
-		if (parts)
+		if (plants) Result.DrawCalls += State->Foliage->Draw(*State, Live.Command, pass, eye, light, formats);
+		if (copies) Result.DrawCalls += casters->DrawCoarse(*State, Live.Command, pass, map, light, formats);
+		if (impostors)
 			Result.DrawCalls += State->PartImpostorDraws->DrawShadows(
-				*State, Live.Command, pass, Prepared.FarLightViewProjection, formats
+				*State, Live.Command, pass, uint32_t(map), light, formats
 			);
 		SDL_EndGPURenderPass(pass);
 		return true;
@@ -209,6 +213,10 @@ namespace engine::render {
 			.Skip = scene::FOLIAGE_LODS,
 			.Fades = false,
 		};
+		FoliageLook &middleSun = frame.Looks[size_t(FoliageEye::SunMiddle)];
+		middleSun = farSun;
+		middleSun.Used = shadowed && Prepared.SunMiddle;
+		middleSun.ViewProjection = Prepared.MiddleLightViewProjection;
 		const scene::Clouds &clouds = Owner.CurrentLighting().EnvironmentState.CloudLayer;
 		const glm::vec2 drift(clouds.WindDirection.X, clouds.WindDirection.Y);
 		const float length = glm::length(drift);

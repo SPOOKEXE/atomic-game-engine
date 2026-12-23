@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace engine::render {
 	SunCasters::~SunCasters() {
@@ -39,71 +40,195 @@ namespace engine::render {
 		return false;
 	}
 
+	bool SunCasters::LoadPipeline(RendererAccess::Impl &state) {
+		if (std::exchange(PipelineTried, true)) return Pipeline != nullptr;
+		SDL_GPUShader *const vertex =
+			state.LoadShader("coarse-caster.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 4);
+		SDL_GPUShader *const fragment =
+			state.LoadShader("coarse-caster.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
+		if (vertex != nullptr && fragment != nullptr) {
+			SDL_GPUGraphicsPipelineCreateInfo info = state.VariantShadowInfo;
+			info.vertex_shader = vertex;
+			info.fragment_shader = fragment;
+			SDL_GPUVertexBufferDescription corners{};
+			corners.pitch = sizeof(glm::vec3);
+			corners.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+			const SDL_GPUVertexAttribute position{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0};
+			info.vertex_input_state = {&corners, 1, &position, 1};
+			// Corners merged in a grid keep no winding.
+			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+			Pipeline = state.Graphics.Create(info);
+		}
+		state.Graphics.ReleaseShader(vertex);
+		state.Graphics.ReleaseShader(fragment);
+		if (Pipeline == nullptr) ENGINE_WARN("sun casters: heavy meshes cast themselves: {}", SDL_GetError());
+		return Pipeline != nullptr;
+	}
+
 	bool SunCasters::Record(
 		RendererAccess::Impl &state,
 		const View &view,
 		SDL_GPUCommandBuffer *command,
 		const Slots &slots,
-		const Map &nearMap,
-		const Map &farMap
+		const Maps &maps
 	) {
 		ENGINE_PROFILE_CAT("pick sun casters", core::ProfileCategory::Render);
 		Device = state.Device;
 		const std::vector<uint32_t> &residents = state.SlotAt(state.ActiveSlot).InstanceIndices;
 		const uint32_t end = slots.Surface > 0 ? slots.SurfaceFirst + slots.Surface : slots.Reflected;
-		if (end == 0 || end > state.SceneOrder.size() || end > residents.size() || end > state.SlotLod.size())
+		if (end == 0 || end > state.SceneOrder.size() || end > residents.size() ||
+			end > state.SlotLod.size() || end > state.SlotBox.size())
 			return false;
 
-		const graph::ShadowCasterTest nearTest(nearMap.Light, nearMap.Texels, nearMap.Least);
-		const graph::ShadowCasterTest farTest(farMap.Light, farMap.Texels, farMap.Least);
-		Drawn.assign(end, 0);
+		constexpr size_t MAPS = size_t(SunMap::Count), LEVELS = CasterShapes::CELLS.size();
 		PartImpostors *const parts = state.PartImpostorDraws.get();
-		const bool stands = parts != nullptr && farMap.Least > 0.0f && parts->HasAtlas();
-		const float focal =
-			0.5f * float(farMap.Texels) *
-			core::Vector3{farMap.Light[0][0], farMap.Light[1][0], farMap.Light[2][0]}.Magnitude();
-		Looks.assign(stands ? end : 0, PartImpostors::NO_LOOK);
-		// Finding a look takes some ten times as long as the two tests.
-		const size_t grain = stands ? 512 : 4096, parallelMinimum = stands ? 2048 : 16'384;
+		const bool looks = parts != nullptr && parts->HasAtlas();
+		std::array<graph::ShadowCasterTest, MAPS> tests{
+			graph::ShadowCasterTest(maps[0].Light, maps[0].Texels, maps[0].Least),
+			graph::ShadowCasterTest(maps[1].Light, maps[1].Texels, maps[1].Least),
+			graph::ShadowCasterTest(maps[2].Light, maps[2].Texels, maps[2].Least),
+		};
+		// Texels of each map one metre covers, or nought where every mesh casts itself.
+		std::array<float, MAPS> focal{};
+		uint8_t every = 0;
+		for (size_t map = 0; map < MAPS; ++map) {
+			if (maps[map].Texels == 0) continue;
+			every |= uint8_t(1u << map);
+			const glm::mat4 &light = maps[map].Light;
+			if (maps[map].Least > 0.0f)
+				focal[map] = 0.5f * float(maps[map].Texels) *
+							 core::Vector3{light[0][0], light[1][0], light[2][0]}.Magnitude();
+		}
+		const bool simple = focal[1] > 0.0f || focal[2] > 0.0f;
+		const bool copies = simple && LoadPipeline(state);
+		if (copies) Copies.Update(state, command);
+
+		const auto pick = [&](Pick &picked) {
+			const uint32_t slot = picked.Slot, row = state.SceneOrder[slot];
+			// A device body slot stands for bodies its row does not bound.
+			if (row >= state.SceneInstances.size() ||
+				(state.Bodies != nullptr && state.Bodies->CarrierAt(slot) != nullptr)) {
+				picked.Mesh = every;
+				return;
+			}
+			const auto &box = state.SlotBox[slot];
+			uint32_t in = 0;
+			for (size_t map = 0; map < MAPS; ++map)
+				if ((every >> map & 1) != 0)
+					in |= uint32_t(tests[map].Casts(box.Frame, box.HalfExtent, box.Radius)) << map;
+			picked.Mesh = uint8_t(in);
+			if (!simple || in <= 1) return;
+			const MeshEntry *const mesh = state.SlotMesh[slot];
+			const bool heavy = copies && mesh != nullptr &&
+							   mesh->Whole.IndexCount >= CasterShapes::HEAVY * 3 && mesh->JointCount == 0 &&
+							   state.SlotShadowDetail[slot] == 0;
+			const float across = 2.0f * box.Radius;
+			// The finest map first: what is small enough in it is in the others.
+			for (size_t map = 1; map < MAPS; ++map) {
+				const uint8_t bit = uint8_t(1u << map);
+				if ((picked.Mesh & bit) == 0 || focal[map] <= 0.0f) continue;
+				if (looks && picked.Look == PartImpostors::NO_LOOK)
+					picked.Look = parts->ShadowLook(state, view, state.SceneInstances[row], focal[map]);
+				if (picked.Look != PartImpostors::NO_LOOK) {
+					picked.Impostor |= bit;
+					continue;
+				}
+				for (size_t level = 0; heavy && level < LEVELS; ++level) {
+					if (across * focal[map] > CasterShapes::TEXELS[level]) continue;
+					picked.Copy[level] |= bit;
+					break;
+				}
+			}
+		};
+		// Finding a look takes some ten times as long as the tests.
+		const uint32_t range = looks && simple ? 1024 : 8192;
+		Kept.resize((size_t(end) + range - 1) / range);
 		parallel::Jobs::For(
-			end,
-			grain,
+			Kept.size(),
+			1,
 			[&](size_t first, size_t last) {
-				for (size_t slot = first; slot < last; ++slot) {
-					if (slot >= slots.Reflected && slot < slots.SurfaceFirst) continue;
-					const uint32_t row = state.SceneOrder[slot];
-					// A device body slot stands for bodies its row does not bound.
-					if (row >= state.SceneInstances.size() ||
-						(state.Bodies != nullptr && state.Bodies->CarrierAt(uint32_t(slot)) != nullptr)) {
-						Drawn[slot] = 3;
-						continue;
+				for (size_t at = first; at < last; ++at) {
+					std::vector<Pick> &kept = Kept[at];
+					kept.clear();
+					const uint32_t until = std::min(end, uint32_t(at + 1) * range);
+					for (uint32_t slot = uint32_t(at) * range; slot < until; ++slot) {
+						if (slot >= slots.Reflected && slot < slots.SurfaceFirst) continue;
+						Pick picked;
+						picked.Slot = slot;
+						pick(picked);
+						if (picked.Mesh != 0) kept.push_back(picked);
 					}
-					const scene::DrawInstance &instance = state.SceneInstances[row];
-					Drawn[slot] =
-						uint8_t(uint32_t(nearTest.Casts(instance)) | uint32_t(farTest.Casts(instance)) << 1);
-					if (stands && (Drawn[slot] & 2) != 0)
-						Looks[slot] = parts->ShadowLook(state, view, instance, focal);
 				}
 			},
-			parallelMinimum
+			3
 		);
 
 		Cast.clear();
-		for (uint32_t slot = 0; slot < Looks.size(); ++slot)
-			if (Looks[slot] != PartImpostors::NO_LOOK) Cast.push_back({residents[slot], Looks[slot]});
+		if (looks && simple)
+			for (const std::vector<Pick> &kept : Kept)
+				for (const Pick &picked : kept)
+					for (uint32_t map = 1; map < MAPS && picked.Impostor != 0; ++map)
+						if ((picked.Impostor >> map & 1) != 0)
+							Cast.push_back({residents[picked.Slot], picked.Look, map});
 		// Without the impostors every mesh stays.
-		if (parts != nullptr && parts->SendShadows(state, command, Cast))
-			for (uint32_t slot = 0; slot < Looks.size(); ++slot)
-				if (Looks[slot] != PartImpostors::NO_LOOK) Drawn[slot] &= 1;
+		const bool impostors = parts != nullptr && parts->SendShadows(state, command, Cast);
 
 		Rows.clear();
-		for (size_t map = 0; map < Before.size(); ++map) {
-			Before[map].resize(size_t(end) + 1);
-			for (uint32_t slot = 0; slot < end; ++slot) {
-				Before[map][slot] = uint32_t(Rows.size());
-				if ((Drawn[slot] >> map & 1) != 0) Rows.push_back(residents[slot]);
+		for (size_t map = 0; map < MAPS; ++map) {
+			Before[map].assign(size_t(end) + 1, uint32_t(Rows.size()));
+			for (std::vector<uint32_t> &level : CoarseSlots)
+				level.clear();
+			std::array<std::vector<Run>, LEVELS> runs;
+			Coarse[map] = {};
+			if (maps[map].Texels == 0) continue;
+			const uint8_t bit = uint8_t(1u << map);
+			// Neighbours mostly share a mesh, so its copy is looked up once for them.
+			const MeshEntry *last = nullptr;
+			std::array<const CasterShapes::Shape *, LEVELS> shapes{};
+			std::array<bool, LEVELS> found{};
+			// Every slot up to here knows how many rows lie before it.
+			uint32_t told = 0;
+			const auto tell = [&](uint32_t until) {
+				std::fill(Before[map].begin() + told, Before[map].begin() + until, uint32_t(Rows.size()));
+				told = until;
+			};
+			for (const std::vector<Pick> &kept : Kept)
+				for (const Pick &picked : kept) {
+					const uint32_t slot = picked.Slot;
+					if ((picked.Mesh & bit) == 0 || (impostors && (picked.Impostor & bit) != 0)) continue;
+					size_t level = 0;
+					while (level < LEVELS && (picked.Copy[level] & bit) == 0)
+						++level;
+					const CasterShapes::Shape *shape = nullptr;
+					if (level < LEVELS) {
+						if (state.SlotMesh[slot] != last) {
+							last = state.SlotMesh[slot];
+							found = {};
+						}
+						if (!std::exchange(found[level], true))
+							shapes[level] = Copies.Find(state, *last, level);
+						shape = shapes[level];
+					}
+					if (shape == nullptr) {
+						tell(slot + 1);
+						Rows.push_back(residents[slot]);
+						continue;
+					}
+					// Sizes alternate from row to row, so each level's rows lie together.
+					if (runs[level].empty() || runs[level].back().Shape.First != shape->First)
+						runs[level].push_back({*shape, uint32_t(CoarseSlots[level].size()), 0});
+					++runs[level].back().Count;
+					CoarseSlots[level].push_back(residents[slot]);
+				}
+			tell(end + 1);
+			for (size_t level = 0; level < LEVELS; ++level) {
+				for (Run run : runs[level]) {
+					run.First += uint32_t(Rows.size());
+					Coarse[map].Runs.push_back(run);
+				}
+				Coarse[map].Rows += uint32_t(CoarseSlots[level].size());
+				Rows.insert(Rows.end(), CoarseSlots[level].begin(), CoarseSlots[level].end());
 			}
-			Before[map][end] = uint32_t(Rows.size());
 		}
 		// An empty stream still has to be bound.
 		if (!Reserve(std::max(uint32_t(Rows.size()), 1u))) return false;
@@ -123,8 +248,29 @@ namespace engine::render {
 			SDL_UploadToGPUBuffer(copy, &from, &to, true);
 			SDL_EndGPUCopyPass(copy);
 		}
-		for (size_t map = 0; map < Picks.size(); ++map)
-			Picks[map] = {Buffer, Before[map]};
+		for (size_t map = 0; map < MAPS; ++map)
+			Picked[map] = {Buffer, Before[map]};
 		return true;
+	}
+
+	uint32_t SunCasters::DrawCoarse(
+		RendererAccess::Impl &state,
+		SDL_GPUCommandBuffer *command,
+		SDL_GPURenderPass *pass,
+		SunMap map,
+		const glm::mat4 &light,
+		TargetFormats formats
+	) {
+		const std::vector<Run> &runs = Coarse[size_t(map)].Runs;
+		if (runs.empty()) return 0;
+		state.Graphics.Bind(pass, Pipeline, formats);
+		state.BindInstanceBuffers(pass, Buffer);
+		const SDL_GPUBufferBinding corners{Copies.Corners(), 0};
+		SDL_BindGPUVertexBuffers(pass, 0, &corners, 1);
+		const ShadowCasterUniforms uniforms{light, {}};
+		SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
+		for (const Run &run : runs)
+			SDL_DrawGPUPrimitives(pass, run.Shape.Count, run.Count, run.Shape.First, run.First);
+		return uint32_t(runs.size());
 	}
 }

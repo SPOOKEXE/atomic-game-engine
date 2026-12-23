@@ -150,15 +150,15 @@ What rays meet is thinned by how large it looks from the camera:
   512 metres their shadows come from the sun's maps, leaf by leaf
 - a camera with parallel rays sees everything at one size, so there all of this goes by
   how much its picture holds
-- where rays see the sun, the sun's far map holds plants alone. Glass, particles and
-  mirrors past the near map, about 96 metres, get no shadow from parts there
+- where rays see the sun, the sun's middle and far maps hold plants alone. Glass,
+  particles and mirrors past the near map, about 96 metres, get no shadow from parts there
 
 The wide scene above is 131,072 things on sixteen kilometres of ground. About a third of
 them are left out, and rays meet 715,559 triangles for the rest. From `Ray Traced
 Performance` to `Path Traced` the tracing pass takes 2.2, 4.3 and 8.2 ms in its fastest
 frame, and its blur 0.15 to 0.4 ms. Drawing the things takes 10 ms or more in every
-profile. `Raster Upscaled` is the slowest there because its shadow maps draw them again,
-which takes 47 ms. At 640 by 360 the picture of `Ray Traced Quality` is about 0.08 from
+profile. `Raster Upscaled` also draws them into the three shadow maps of the sun, which
+takes about a third as long as drawing them for the camera. At 640 by 360 the picture of `Ray Traced Quality` is about 0.08 from
 the reference, still or moving: more than in the yard, as most things are a few pixels.
 
 `just ray-arrival-bench` measures a world that streams in, 1,024 things a frame. Bringing
@@ -168,8 +168,14 @@ goes takes 30 ms there.
 
 ## Known limits
 
-- A world too large for one map of the sun has a second one over all of it, 2,048 texels
-  wide. A thing narrower than one of those texels casts a shadow near the eye only.
+- A world too large for one map of the sun has a near map, 96 metres each way from the
+  eye, and a far one over all of it. A world of more than 4 kilometres from corner to
+  corner has a middle map between them, 1,000 metres each way. Each is 2,048 texels wide,
+  so a texel of the middle map is about a metre, and one of the far map 11 metres in a
+  world of 16 kilometres. A thing narrower than a texel of a map casts no shadow into it. Past the
+  middle map a tree or a house has no shadow, and a hill has one.
+- In the middle and the far map a heavy mesh a few texels wide casts a coarse copy of
+  itself, of about the same outline.
 - Rays run as compute shaders on any device. SDL_GPU has no hardware tracing.
 - A part with a shader or a ground material is one plain colour to a ray: the average of
   what it shows from its six sides. The light it throws on other things is right on the

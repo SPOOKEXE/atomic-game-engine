@@ -587,18 +587,25 @@ namespace engine::render {
 			if (Shadow == nullptr) ENGINE_WARN("impostors: parts cast their meshes: {}", SDL_GetError());
 		}
 		if (Shadow == nullptr) return false;
-		// Each look's rows together.
-		std::vector<uint32_t> places(Looks.size() + 1);
+		// Each look's rows together, map by map.
+		const auto place = [&](const ShadowRow &row) { return size_t(row.Map) * Looks.size() + row.Look; };
+		size_t groups = 0;
 		for (const ShadowRow &row : rows)
-			++places[row.Look + 1];
-		for (uint32_t look = 0; look < Looks.size(); ++look) {
-			const uint32_t count = places[look + 1];
-			places[look + 1] += places[look];
-			if (count != 0) Cast.push_back({look, places[look], count});
+			groups = std::max(groups, place(row) + 1);
+		std::vector<uint32_t> places(groups + 1);
+		for (const ShadowRow &row : rows)
+			++places[place(row) + 1];
+		for (size_t group = 0; group < groups; ++group) {
+			const uint32_t count = places[group + 1];
+			places[group + 1] += places[group];
+			if (count != 0)
+				Cast.push_back(
+					{uint32_t(group % Looks.size()), places[group], count, uint32_t(group / Looks.size())}
+				);
 		}
 		std::vector<ShownRow> sorted(rows.size());
 		for (const ShadowRow &row : rows)
-			sorted[places[row.Look]++] = {row.Resident, PART_IMPOSTOR_WHOLE};
+			sorted[places[place(row)]++] = {row.Resident, PART_IMPOSTOR_WHOLE};
 		if (ShadowRows.Send(state.Device, command, sorted)) return true;
 		Cast.clear();
 		return false;
@@ -608,16 +615,19 @@ namespace engine::render {
 		RendererAccess::Impl &state,
 		SDL_GPUCommandBuffer *command,
 		SDL_GPURenderPass *pass,
+		uint32_t map,
 		const glm::mat4 &viewProjection,
 		TargetFormats formats
 	) {
-		if (Cast.empty()) return 0;
+		if (!CastsShadows(map)) return 0;
 		state.Graphics.Bind(pass, Shadow, formats);
 		BindRows(state, pass, ShadowRows);
 		SDL_PushGPUVertexUniformData(command, 0, &viewProjection, sizeof(viewProjection));
 		SDL_PushGPUFragmentUniformData(command, 0, &viewProjection, sizeof(viewProjection));
 		const glm::vec4 from = ImpostorEye(viewProjection);
+		uint32_t calls = 0;
 		for (const CastRun &run : Cast) {
+			if (run.Map != map) continue;
 			const ImpostorAtlas &atlas = *Looks[run.Look].Atlas;
 			state.Impostors->Bind(pass, atlas);
 			const ImpostorLookUniforms seen{
@@ -625,8 +635,9 @@ namespace engine::render {
 			};
 			SDL_PushGPUVertexUniformData(command, 1, &seen, sizeof(seen));
 			SDL_DrawGPUPrimitives(pass, 6, run.Count, 0, run.First);
+			++calls;
 		}
-		return uint32_t(Cast.size());
+		return calls;
 	}
 
 	void PartImpostors::Release(SDL_GPUDevice *device) {

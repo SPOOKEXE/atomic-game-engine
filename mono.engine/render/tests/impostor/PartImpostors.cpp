@@ -482,13 +482,13 @@ TEST_CASE("a far part casts its impostor into the sun's far map", "[render][impo
 	REQUIRE(stage.Library().Ready() == 2);
 	const auto &state = RendererAccess::State(stage.Fixture.Render);
 	const auto rowsOf = [&] {
-		const SlotPicks &far = state->SunPicks->Far();
+		const SlotPicks &far = state->SunPicks->Picks(SunMap::Far);
 		return far.Before.back() - far.Before.front();
 	};
 	const HdrImage drawn = stage.Capture("image-export");
 	// The ground is all that is left of the meshes.
 	CHECK(rowsOf() == 1);
-	CHECK(state->PartImpostorDraws->CastsShadows());
+	CHECK(state->PartImpostorDraws->CastsShadows(uint32_t(SunMap::Far)));
 
 	state->SunPicks->FarTexels = 0.0f;
 	const HdrImage mesh = stage.Capture("image-export");

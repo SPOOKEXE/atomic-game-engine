@@ -390,4 +390,36 @@ TEST_CASE("a shadow map is asked only for what can darken it", "[graph][shadow]"
 	CHECK(whole.Casts(pole));
 	pole.Frame = CFrame::Angles(0.0f, 0.0f, 1.57f);
 	CHECK(whole.Casts(pole));
+
+	// By the eight corners of each thing, seen from the light.
+	int kept = 0, spared = 0;
+	for (int step = 0; step < 4000; ++step) {
+		const float turn = float(step) * 0.7f, away = texel * 30.0f * float(step % 97) / 96.0f;
+		const float width = 0.1f * float(1 + step % 5);
+		DrawInstance thing = At({std::cos(turn) * away, float(step % 7), std::sin(turn) * away});
+		const Vector3 at = thing.Frame.Position;
+		thing.HalfExtent = {width, texel * float(step % 11) / 8.0f, width};
+		thing.Frame = CFrame::Angles(turn, turn * 0.3f, 0.0f);
+		thing.Frame.Position = at;
+		glm::vec2 least{1.0e9f}, most{-1.0e9f};
+		for (int corner = 0; corner < 8; ++corner) {
+			const Vector3 way{
+				(corner & 1) != 0 ? thing.HalfExtent.X : -thing.HalfExtent.X,
+				(corner & 2) != 0 ? thing.HalfExtent.Y : -thing.HalfExtent.Y,
+				(corner & 4) != 0 ? thing.HalfExtent.Z : -thing.HalfExtent.Z
+			};
+			const Vector3 to = at + thing.Frame.VectorToWorldSpace(way);
+			const glm::vec2 seen = glm::vec2(light * glm::vec4(to.X, to.Y, to.Z, 1.0f)) * 32.0f;
+			least = glm::min(least, seen);
+			most = glm::max(most, seen);
+		}
+		const float across = std::max(most.x - least.x, most.y - least.y);
+		// Rounding decides at the very edge.
+		if (std::abs(across - 1.0f) < 0.001f) continue;
+		CHECK(any.Casts(thing));
+		CHECK(whole.Casts(thing) == (across > 1.0f));
+		++(across > 1.0f ? kept : spared);
+	}
+	CHECK(kept > 1000);
+	CHECK(spared > 1000);
 }

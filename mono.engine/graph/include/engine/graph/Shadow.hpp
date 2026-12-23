@@ -20,12 +20,15 @@
 // @tier L9 · shared
 
 #include <engine/core/types/AABB.hpp>
+#include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
 #include <glm/mat4x4.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -96,6 +99,18 @@ namespace engine::graph {
 
 		bool Casts(const scene::DrawInstance &instance) const;
 
+		// The same for a list that keeps the boxes and not the rows.
+		//
+		// @param radius Half the box from corner to corner.
+		bool Casts(const core::CFrame &frame, const core::Vector3 &half, float radius) const {
+			// The sphere around the box first, which needs no rotation. It answers for
+			// nearly everything.
+			if (radius * Longest < Least || !Within(Across, frame.Position, radius) ||
+				!Within(Up, frame.Position, radius))
+				return false;
+			return std::min({half.X, half.Y, half.Z}) * Shortest >= Least || Spans(frame, half);
+		}
+
 	  private:
 		struct Axis {
 			core::Vector3 Way;
@@ -103,8 +118,16 @@ namespace engine::graph {
 		};
 		// Across the map and up it, where the map is one either side of zero.
 		Axis Across, Up;
-		// The least half width of a thing on that scale.
-		float Least = 0.0f;
+		// The least half width of a thing on that scale, and the lengths of the two axes.
+		float Least = 0.0f, Shortest = 0.0f, Longest = 0.0f;
+
+		// Whether the box is wide enough along either axis.
+		bool Spans(const core::CFrame &frame, const core::Vector3 &half) const;
+
+		static bool Within(const Axis &axis, const core::Vector3 &at, float radius) {
+			const float middle = axis.Way.X * at.X + axis.Way.Y * at.Y + axis.Way.Z * at.Z + axis.Offset;
+			return !(std::abs(middle) > 1.0f + radius * axis.Length);
+		}
 	};
 
 	// The box every instance in a draw list occupies.

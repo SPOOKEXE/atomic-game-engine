@@ -43,6 +43,7 @@ namespace {
 			 "path-trace.resolve",
 			 "shadow",
 			 "shadow.far",
+			 "shadow.middle",
 			 "gbuffer",
 			 "deferred-lighting",
 			 "velocity",

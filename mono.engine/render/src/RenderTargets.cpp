@@ -1190,8 +1190,8 @@ namespace engine::render {
 		return entry->Buffer;
 	}
 
-	bool Renderer::Impl::EnsureBeams() {
-		if (BeamTexture != nullptr) {
+	bool Renderer::Impl::EnsureBeams(uint32_t maps) {
+		if (BeamTexture != nullptr && BeamMaps >= maps) {
 			return true;
 		}
 
@@ -1205,17 +1205,20 @@ namespace engine::render {
 		info.format = DepthFormat;
 		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 
-		info.width = SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION;
+		info.width = maps * SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION;
 		info.height = SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION;
 		info.layer_count_or_depth = 1;
 		info.num_levels = 1;
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 
-		BeamTexture = gpu::CreateTexture(Device, &info);
-		if (!BeamTexture) {
+		SDL_GPUTexture *const grown = gpu::CreateTexture(Device, &info);
+		if (grown == nullptr) {
 			ENGINE_ERROR("sun cascade texture: {}", SDL_GetError());
 			return false;
 		}
+		if (BeamTexture != nullptr) gpu::ReleaseTexture(Device, BeamTexture);
+		BeamTexture = grown;
+		BeamMaps = maps;
 		return true;
 	}
 
