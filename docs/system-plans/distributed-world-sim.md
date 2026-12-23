@@ -3,8 +3,8 @@
 One world whose cells are simulated by several hosts. It starts with cells that
 work alone, and adds interaction across borders one kind at a time.
 
-**Status: approved. Slice 1a is built in v0.27, and 1b, 2a, 2b, 3, 4 and 5a in v0.28. The
-rest is v0.28.** "What exists" and the parts named "What slice ... does" describe the code.
+**Status: approved. Slice 1a is built in v0.27, and 1b, 2a, 2b, 3, 4, 5a and 5b in v0.28.
+The rest is v0.28.** "What exists" and the parts named "What slice ... does" describe the code.
 The rest is proposed unless it says otherwise.
 
 ## The idea
@@ -55,6 +55,7 @@ signal when it moves.
 | Copies past the border | `scene/streaming/ShardGhosts.hpp` | What a neighbour has near the border, under the same handles: solid, seen, in queries, read-only |
 | Moving a cell | `world/CellMover.hpp`, `scene/streaming/ShardCells.cpp` | One cell of a running world to another shard, by `shard_move_cell` |
 | One world for scripts | `scene/streaming/ShardCommons.hpp`, `script/ShardRemotes.hpp` | What is outside cells and all players, in every shard. Remotes reach the shard with the handler |
+| Piles | `game/src/ShardPiles.hpp`, `scene/streaming/ShardPiles.hpp` | Bodies that touch over a border are solved by one shard |
 | Origin | `world/WorldOrigin.hpp` | Whole steps. Cell names do not change when it moves |
 
 Gaps found while reading:
@@ -582,6 +583,24 @@ What a script author meets:
 - `PhysicsService:SetPartsCollidable` and attributes on `game` are known only in the shard
   that set them, and the first is forgotten when a part changes shard.
 
+## What slice 5b does
+
+A body that touches the moving ghost of one next door is in two solvers. So the two shards
+tell each other, on the channel `game.piles`, how many bodies each has in the pile. The
+smaller part goes to the other shard, and with as many on both sides it goes to the shard
+whose name comes first. Both read the same numbers in the same tick, so exactly one of
+them hands over.
+
+- **It goes as a guest**, by the transfer log of 2a, whole or not at all. A guest stands in
+  a cell of one shard and is simulated by the other.
+- **It goes home** once it has touched nothing of its host's for 60 ticks. Then it is what
+  any body in another shard's cell is, and crosses.
+- **A player in a pile** goes along only when the client is ready for that shard.
+- **A cell is stored without its guests.** They belong to the shard that simulates them.
+
+Until a pile is in one solver, which takes a tick or two after the first touch, each side
+takes the other for a wall, as in slice 3.
+
 ## Phases
 
 Each ends in something that can ship. Everything is off unless an operator asks.
@@ -595,7 +614,7 @@ Each ends in something that can ship. Everything is off unless an operator asks.
 | **3** | Copies past the border: seen, solid, in queries | A crate rests on a ghost floor. No cell inside the margin is missing while crossing |
 | **4** | Moving a resting cell, by an operator command | Kill source, destination and driver at each of the eight steps: one owner, nothing lost or doubled |
 | **5a** | Scripts outside cells, `Players`, remotes across shards | One game script passes the same checks on one host and on two |
-| 5b | Touching sets move together | A pile built across a border comes to rest, with total mass and body count unchanged |
+| **5b** | Touching sets move together | A pile built across a border comes to rest, with total mass and body count unchanged |
 | 6 | Load balancing | Below |
 
 ### Load balancing, last

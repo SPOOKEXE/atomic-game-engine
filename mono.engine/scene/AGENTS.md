@@ -250,6 +250,8 @@ another world.
   `UnshelveNamed` (`ShardTables.hpp`), which carry the names.
 - Only the home shard makes a character for a player who spawns. Give one with `LoadCharacter(store, player)`, which sends
   the player there from any other shard, and expect null.
+- A body with `ShardGuest` stands in another shard's cell and is simulated here. The cell under a body no longer says who
+  simulates it.
 
 ## Virtual devices and automation
 

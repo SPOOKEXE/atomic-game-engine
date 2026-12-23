@@ -201,6 +201,7 @@ namespace engine::scene {
 				writer.Clear();
 				writer.WriteUInt64(row.Id);
 				writer.WriteUInt64(store.ParentOf(row).Id);
+				writer.WriteUInt8(store.Has<Simulated>(row) ? 1 : 0);
 				for (const ecs::ComponentId id : store.ComponentsOf(row)) {
 					if (!IsCopied(id) || IsPose(id)) continue;
 					writer.WriteUInt32(id.Index);
@@ -227,6 +228,7 @@ namespace engine::scene {
 				for (const ecs::ComponentId id : store.ComponentsOf(row))
 					if (IsCopied(id) && !IsScriptCode(store, row, id))
 						scratch.SetComponent(row, id, store.GetComponent(row, id));
+				if (store.Has<Simulated>(row)) scratch.Set(row, Simulated{});
 				scratch.Set(row, BLANK);
 			}
 			// Children in their order, as `rows` has parents ahead of them.
@@ -895,8 +897,12 @@ namespace engine::scene {
 				}
 			}
 			for (const Entity row : rows) {
+				// Physics holds a copy still, and who asks still learns that its owner does not.
+				const ShardGhost ghost{owner, 0, scratch.Has<Simulated>(row) ? 1u : 0u};
+				if (store.Has<Simulated>(row)) store.Remove<Simulated>(row);
 				// It may have gone from one neighbour to another.
-				if (!IsGhostOf(store, row, owner)) store.Set(row, ShardGhost{owner, 0});
+				if (const auto *held = store.Get<ShardGhost>(row); held == nullptr || !(*held == ghost))
+					store.Set(row, ghost);
 				if (!store.Has<Suspended>(row)) store.Set(row, Suspended{});
 			}
 			const Entity parent = here(copy.Parent) ? copy.Parent : WorkspaceOf(store);

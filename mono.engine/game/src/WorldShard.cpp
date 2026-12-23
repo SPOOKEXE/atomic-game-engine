@@ -1,3 +1,5 @@
+#include "ShardPiles.hpp"
+
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/WorldShard.hpp>
@@ -77,7 +79,10 @@ namespace engine::game {
 			const auto look = [&](Entity joint, Entity a, Entity b) {
 				if (found != NULL_ENTITY || !store.Alive(a) || !store.Alive(b)) return;
 				// Two parts that never move need nothing from each other.
-				if (!store.Has<scene::Motion>(a) && !store.Has<scene::Motion>(b)) return;
+				const auto moves = [&](Entity part) {
+					return store.Has<scene::Simulated>(part) || store.Has<scene::Motion>(part);
+				};
+				if (!moves(a) && !moves(b)) return;
 				if (shardOf(a) != shardOf(b)) found = joint;
 			};
 			store.Each<const scene::Constraint>([&](Entity row, const scene::Constraint &joint) {
@@ -125,7 +130,8 @@ namespace engine::game {
 			auto *newer = store.ResourceMutable<scene::WorldShard>();
 			newer->Table = table;
 			const uint64_t opened = newer->Authored;
-			if (!scene::OpenShardGhosts(store) || !script::OpenShardRemotes(store)) {
+			if (!scene::OpenShardGhosts(store) || !script::OpenShardRemotes(store) ||
+				!OpenShardPiles(store)) {
 				error = "the world cannot look past its border";
 				return std::nullopt;
 			}
@@ -185,7 +191,7 @@ namespace engine::game {
 			scene::WorldShard{table, shard, authored, spawn, std::move(pads), 0, {}, table.Revision()}
 		);
 		if (shard != 0) scene::MarkCommons(store);
-		if (!scene::OpenShardGhosts(store) || !script::OpenShardRemotes(store)) {
+		if (!scene::OpenShardGhosts(store) || !script::OpenShardRemotes(store) || !OpenShardPiles(store)) {
 			error = "the world cannot look past its border";
 			return std::nullopt;
 		}

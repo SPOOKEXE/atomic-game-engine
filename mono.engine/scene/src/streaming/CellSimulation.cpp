@@ -22,6 +22,7 @@
 #include <engine/scene/streaming/ShardBirths.hpp>
 #include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/ShardPassenger.hpp>
+#include <engine/scene/streaming/ShardPiles.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
@@ -513,10 +514,24 @@ namespace engine::scene {
 				});
 				std::vector<uint8_t> led(Subtrees.Subtrees.size(), 0);
 				std::vector<uint8_t> foreign(Subtrees.Subtrees.size(), 0);
+				// A pile that was handed to this shard is its own wherever it stands.
+				std::vector<uint8_t> guests(Subtrees.Subtrees.size(), 0);
+				std::vector<Entity> settled;
+				for (size_t at = 0; at < Cells.size(); at++) {
+					const SimulatedSubtree &subtree = Subtrees.Subtrees[at];
+					if (!Store.Has<ShardGuest>(subtree.Root)) continue;
+					if (IsForeign(shard, Cells[at]))
+						guests[subtree.Set] = 1;
+					else
+						settled.push_back(subtree.Root);
+				}
+				for (const Entity root : settled)
+					Store.Remove<ShardGuest>(root);
 				std::vector<SimulatedSubtrees::Outside> leaving;
 				for (size_t at = 0; at < Cells.size(); at++) {
 					const SimulatedSubtree &subtree = Subtrees.Subtrees[at];
 					const uint32_t set = subtree.Set;
+					if (guests[set] != 0) continue;
 					if (subtree.Lead == NULL_ENTITY) {
 						foreign[set] |= IsForeign(shard, Cells[at]) ? 1 : 0;
 						continue;
@@ -1025,7 +1040,8 @@ namespace engine::scene {
 
 				std::vector<std::vector<Entity>> roots(leaving.size());
 				EachStreamedRoot(Store, [&](Entity root) {
-					if (Store.Has<ShardGhost>(root)) return;
+					// A guest belongs to a cell another shard keeps.
+					if (Store.Has<ShardGhost>(root) || Store.Has<ShardGuest>(root)) return;
 					const auto *member = Store.Get<CellMember>(root);
 					std::optional<CellCoordinate> cell;
 					const auto at = std::lower_bound(
@@ -1315,30 +1331,23 @@ namespace engine::scene {
 		AppendWindowInterest(store, settings, out);
 	}
 
-	void TakeLeavingSets(ecs::Store &store, size_t most, std::vector<LeavingSet> &out) {
-		auto *held = store.ResourceMutable<SimulatedSubtrees>();
-		if (held == nullptr || std::none_of(held->Leaving.begin(), held->Leaving.end(), [](const auto &set) {
-				return set.To.has_value();
-			}))
-			return;
-		SimulatedSubtrees subtrees = std::move(*held);
-		RefreshSubtrees(store, subtrees);
-		std::sort(subtrees.Leaving.begin(), subtrees.Leaving.end(), [](const auto &left, const auto &right) {
-			return left.Root.Id < right.Root.Id;
-		});
-		for (SimulatedSubtrees::Outside &outside : subtrees.Leaving) {
-			if (!outside.To || out.size() >= most) continue;
-			LeavingSet set{*std::exchange(outside.To, std::nullopt), {}};
-			const auto leader = std::lower_bound(
-				subtrees.Subtrees.begin(),
-				subtrees.Subtrees.end(),
-				outside.Root,
-				[](const SimulatedSubtree &subtree, Entity root) { return subtree.Root.Id < root.Id; }
-			);
-			// A script may have destroyed it since.
-			if (leader == subtrees.Subtrees.end() || leader->Root != outside.Root) continue;
+	namespace {
+		// Fills in all that goes with these sets of subtrees: their roots, the players
+		// whose bodies they are, and their joints.
+		//
+		// @param sets Their leading subtrees, sorted.
+		// @return Whether nothing of it is joined to what stays.
+		bool GatherSet(
+			ecs::Store &store,
+			const SimulatedSubtrees &subtrees,
+			std::span<const uint32_t> sets,
+			LeavingSet &set
+		) {
+			const auto moves = [&](const SimulatedSubtree &subtree) {
+				return std::binary_search(sets.begin(), sets.end(), subtree.Set);
+			};
 			for (const SimulatedSubtree &subtree : subtrees.Subtrees)
-				if (subtree.Set == leader->Set) set.Roots.push_back(subtree.Root);
+				if (moves(subtree)) set.Roots.push_back(subtree.Root);
 			// A player goes with its body, with all it carries.
 			store.EachChild(PlayersOf(store), [&](Entity player) {
 				const Entity body = StreamedRootOf(store, CharacterOf(store, player));
@@ -1352,7 +1361,7 @@ namespace engine::scene {
 			const auto look = [&](Entity joint, Entity a, Entity b) {
 				const auto goes = [&](Entity part) {
 					const auto *row = OwnerOf(subtrees, part);
-					return row != nullptr && subtrees.Subtrees[row->second].Set == leader->Set;
+					return row != nullptr && moves(subtrees.Subtrees[row->second]);
 				};
 				if (goes(a) != goes(b)) whole = false;
 				if (!goes(a) || !whole) return;
@@ -1377,7 +1386,79 @@ namespace engine::scene {
 			store.Each<const JointInstance>([&](Entity row, const JointInstance &weld) {
 				if (weld.Enabled) look(row, weld.Part0, weld.Part1);
 			});
-			if (whole) {
+			return whole;
+		}
+
+		// The pile that goes to another shard as a guest, or nothing when some of it
+		// cannot.
+		std::optional<LeavingSet>
+		GatherPile(ecs::Store &store, const SimulatedSubtrees &subtrees, const LeavingSet &asked) {
+			std::vector<uint32_t> sets;
+			for (const Entity root : asked.Roots) {
+				const auto at = std::lower_bound(
+					subtrees.Subtrees.begin(),
+					subtrees.Subtrees.end(),
+					root,
+					[](const SimulatedSubtree &subtree, Entity value) { return subtree.Root.Id < value.Id; }
+				);
+				if (at == subtrees.Subtrees.end() || at->Root != root) return std::nullopt;
+				sets.push_back(at->Set);
+			}
+			std::sort(sets.begin(), sets.end());
+			sets.erase(std::unique(sets.begin(), sets.end()), sets.end());
+			LeavingSet set{asked.To, {}};
+			if (sets.empty() || !GatherSet(store, subtrees, sets, set)) return std::nullopt;
+			for (const Entity root : set.Roots) {
+				if (!store.IsA(root, PlayerClass())) continue;
+				const auto *passenger = store.Get<ShardPassenger>(root);
+				if (passenger == nullptr || passenger->ReadyFor != asked.To + 1) return std::nullopt;
+			}
+			return set;
+		}
+	}
+
+	void TakeLeavingSets(ecs::Store &store, size_t most, std::vector<LeavingSet> &out) {
+		OfferedPiles offered;
+		if (auto *piles = store.ResourceMutable<OfferedPiles>()) offered = std::exchange(*piles, {});
+		auto *held = store.ResourceMutable<SimulatedSubtrees>();
+		if (held == nullptr || (offered.Piles.empty() &&
+								std::none_of(held->Leaving.begin(), held->Leaving.end(), [](const auto &set) {
+									return set.To.has_value();
+								})))
+			return;
+		SimulatedSubtrees subtrees = std::move(*held);
+		RefreshSubtrees(store, subtrees);
+		// Nothing goes twice in one tick.
+		std::vector<Entity> gone;
+		for (const LeavingSet &asked : offered.Piles) {
+			if (out.size() >= most) break;
+			std::optional<LeavingSet> set = GatherPile(store, subtrees, asked);
+			if (!set || std::ranges::any_of(set->Roots, [&](Entity root) {
+					return std::ranges::find(gone, root) != gone.end();
+				}))
+				continue;
+			for (const Entity root : set->Roots)
+				if (StreamedRootOf(store, root) == root) store.Set(root, ShardGuest{});
+			gone.insert(gone.end(), set->Roots.begin(), set->Roots.end());
+			out.push_back(std::move(*set));
+		}
+		std::sort(subtrees.Leaving.begin(), subtrees.Leaving.end(), [](const auto &left, const auto &right) {
+			return left.Root.Id < right.Root.Id;
+		});
+		for (SimulatedSubtrees::Outside &outside : subtrees.Leaving) {
+			if (!outside.To || out.size() >= most) continue;
+			LeavingSet set{*std::exchange(outside.To, std::nullopt), {}};
+			const auto leader = std::lower_bound(
+				subtrees.Subtrees.begin(),
+				subtrees.Subtrees.end(),
+				outside.Root,
+				[](const SimulatedSubtree &subtree, Entity root) { return subtree.Root.Id < root.Id; }
+			);
+			// A script may have destroyed it since.
+			if (leader == subtrees.Subtrees.end() || leader->Root != outside.Root ||
+				std::ranges::find(gone, outside.Root) != gone.end())
+				continue;
+			if (GatherSet(store, subtrees, {&leader->Set, 1}, set)) {
 				out.push_back(std::move(set));
 			} else {
 				KeepsBirths(store, set);

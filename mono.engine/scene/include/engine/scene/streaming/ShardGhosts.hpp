@@ -50,6 +50,8 @@ namespace engine::scene {
 		uint32_t Owner = 0;
 		// One for a row all shards have (`ShardCommons.hpp`), zero for one from past a border.
 		uint32_t Common = 0;
+		// One for a part its owner may move. The copy itself has no `Simulated`, so it stands still.
+		uint32_t Moves = 0;
 
 		bool operator==(const ShardGhost &) const = default;
 	};

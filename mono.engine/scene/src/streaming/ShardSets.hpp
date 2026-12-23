@@ -54,8 +54,13 @@ namespace engine::scene {
 		std::vector<ecs::Entity> Roots;
 	};
 
-	// Hands over the sets the last step found, by the handle that leads each. One that
-	// is not taken after all is found again some ticks later.
+	// Resource: what `OfferPile` asked for in this tick. Never saved.
+	struct OfferedPiles {
+		std::vector<LeavingSet> Piles;
+	};
+
+	// Hands over the piles that were offered, and then the sets the last step found, by the handle that leads
+	// each. One that is not taken after all is found again some ticks later.
 	void TakeLeavingSets(ecs::Store &store, size_t most, std::vector<LeavingSet> &out);
 
 	// Takes instances that are live here out, with all that is under them. Their handles

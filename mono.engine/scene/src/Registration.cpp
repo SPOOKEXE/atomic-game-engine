@@ -2988,6 +2988,11 @@ namespace engine::scene {
 		 "On a `Player` of a distributed world from the end of one character until the next one stands: how "
 		 "far the way over the home shard is, which makes it. Saved and never sent to a client.",
 		 true},
+		{"scene.ShardGuest",
+		 "On the root of a subtree another shard simulates here because it touches bodies of this shard. It "
+		 "goes home once it has touched none of them for a second."},
+		{"scene.OfferedPiles",
+		 "Piles over a border that go to another shard at the end of this tick. Never saved."},
 		{"scene.ShardGhost",
 		 "On every instance of a copy that a shard holds of what is past its border: the shard that has "
 		 "the real one. Saved and never sent."},
