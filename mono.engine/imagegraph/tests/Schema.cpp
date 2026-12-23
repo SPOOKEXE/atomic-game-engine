@@ -23,7 +23,7 @@ namespace {
 }
 
 TEST_CASE("image declarations resolve operation kinds and typed directional pins", "[imagegraph][schema]") {
-	const std::array<imagegraph::Operation, 26> operations{
+	const std::array<imagegraph::Operation, 27> operations{
 		imagegraph::Source{},		imagegraph::Solid{},		 imagegraph::Resize{},
 		imagegraph::Crop{},			imagegraph::Transform{},	 imagegraph::Flip{},
 		imagegraph::Blend{},		imagegraph::Noise{},		 imagegraph::Voronoi{},
@@ -32,7 +32,7 @@ TEST_CASE("image declarations resolve operation kinds and typed directional pins
 		imagegraph::Invert{},		imagegraph::Blur{},			 imagegraph::NormalMap{},
 		imagegraph::Warp{},			imagegraph::MeshAttribute{}, imagegraph::Lookup{},
 		imagegraph::MeshCapsules{}, imagegraph::MeshMap{},		 imagegraph::Project{},
-		imagegraph::Curves{},		imagegraph::NormalBlend{}
+		imagegraph::Curves{},		imagegraph::NormalBlend{},	 imagegraph::Reduce{}
 	};
 	const auto schemas = imagegraph::NodeSchemas();
 	graphcore::Diagnostic diagnostic;

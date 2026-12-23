@@ -68,6 +68,7 @@ namespace engine::replication {
 			"effects.Decal",
 			"effects.EffectEvent",
 			"effects.EffectPlayback",
+			"effects.InterfaceEmitter",
 			"effects.ParticleEmitter",
 			"effects.ParticleMesh",
 			"effects.ProjectedDecal",
@@ -313,6 +314,8 @@ namespace engine::replication {
 			component == "scene.LocalSoundGroup" || component == "scene.SoundLengths" ||
 			component == "scene.SoundEvents")
 			return true;
+		// What this machine shows in place of a cell it has not loaded.
+		if (component == "scene.LocalReveal") return true;
 		// How far this machine has got with loading a streaming cell.
 		if (component == "scene.CellResidency") return true;
 		// And what its own scripts asked of that and have been told.

@@ -1149,13 +1149,14 @@ namespace engine::scene {
 		void ReadCloudShadows(core::ByteReader &reader, void *destination, size_t count) {
 			auto *shadows = static_cast<CloudShadows *>(destination);
 			for (size_t index = 0; index < count; index++) {
-				CloudShadows &shadow = shadows[index];
+				CloudShadows shadow;
 				shadow.Strength = reader.ReadFloat();
 				shadow.DistanceMetres = reader.ReadFloat();
 				shadow.Resolution = reader.ReadUInt32();
 				shadow.Cascades = reader.ReadUInt32();
 				shadow.UpdateSeconds = reader.ReadFloat();
 				shadow.Enabled = reader.ReadBool();
+				shadows[index] = Clamped(shadow);
 			}
 		}
 
@@ -1442,6 +1443,13 @@ namespace engine::scene {
 			for (size_t index = 0; index < count; index++) {
 				values[index] = LocalTransparency{};
 			}
+		}
+
+		void WriteLocalReveals(core::ByteWriter &, const void *, size_t) {}
+
+		// A restored world has no viewer yet, so nothing is revealed: a share of 0.
+		void ReadLocalReveals(core::ByteReader &, void *destination, size_t count) {
+			std::fill_n(static_cast<LocalReveal *>(destination), count, LocalReveal{0.0f});
 		}
 
 		// **A `RenderedSignature` is derived state, and its serialisation says
@@ -2476,15 +2484,15 @@ namespace engine::scene {
 		 "Process-local, so its saved form is empty.",
 		 true},
 		{"scene.ViewEye",
-		 "Temporary per-view camera frame used during presentation without changing the camera's "
-		 "authored transform.",
+		 "Temporary per-view camera frame, and lens when the host brings one, used during presentation "
+		 "without changing what the camera was authored with.",
 		 true},
 		{"scene.ViewportPoints",
 		 "Resource: the live camera's image in the logical pixels the interface and the pointer use, on "
 		 "a display where those are not physical ones. Answers `Camera.ViewportSize`. Never saved.",
 		 true},
 		{"scene.PresentedView",
-		 "The eye, field of view and image size a host last presented one camera through, kept "
+		 "The eye, lens and image size a host last presented one camera through, kept "
 		 "between frames so `Camera:ViewportPointToRay` maps the pointer through the drawn view. "
 		 "Never saved.",
 		 true},
@@ -2579,9 +2587,10 @@ namespace engine::scene {
 		 "detail, deterministic seed, generator shader and bounded ray-march quality for the resident "
 		 "environment texture."},
 		{"scene.CloudShadows",
-		 "Sun shadow settings on a `CloudShadows` child of the drawn cloud: strength, distance, "
-		 "resolution, cascades and update rate. Present, it replaces the drawn weather's own shadow "
-		 "settings, or the defaults of a cloud without weather; disabled, clouds cast no shadow."},
+		 "A cloud's own sun shadow settings: strength, distance, resolution, cascades and update rate. "
+		 "Added when a shadow property of a `CloudCompute` is written. Present, it replaces the drawn "
+		 "weather's own shadow settings, or the defaults of a cloud without weather; disabled, clouds cast "
+		 "no shadow."},
 		{"scene.CloudSource",
 		 "On a `CloudCompute`: the `WeatherCompute` whose field it draws with its own look, every "
 		 "`Clouds` and `CloudCompute` property laid over the field as presentation relative to the "
@@ -2907,6 +2916,10 @@ namespace engine::scene {
 		{"scene.WorldShard",
 		 "Resource: which shard of a distributed world this is and who owns every cell. Saved and never "
 		 "sent.",
+		 true},
+		{"scene.LocalReveal",
+		 "On a part whose `Visible` is off: how much of it this machine draws all the same. The streamer "
+		 "puts it on what stands in for a cell that is not loaded.",
 		 true},
 		{"scene.AutomationState",
 		 "Resource: the emulated input a world's scripts asked for and have not been fed yet, and what "
@@ -3396,6 +3409,13 @@ namespace engine::scene {
 		{"scene.ScreenSpaceReflectionSettings",
 		 "`Lighting.ScreenSpaceReflections`: whether screen-space reflections trace off, at half or at "
 		 "full resolution; a service without one traces none."},
+		{"scene.RenderingProfileSettings",
+		 "`Lighting.RenderingProfile`: the frame a host draws this world with, by name; a service "
+		 "without one leaves the world its own setting. Presentation only."},
+		{"scene.LocalRenderingProfile",
+		 "Resource: the frame a script on a joined machine picked for that machine alone, before the one the "
+		 "server sends. Never saved or replicated.",
+		 true},
 	};
 
 	void RegisterSceneComponents() {
@@ -3512,6 +3532,7 @@ namespace engine::scene {
 		ecs::Components::Register<LocalTransparency>(
 			"scene.LocalTransparency", WriteLocalTransparencies, ReadLocalTransparencies
 		);
+		ecs::Components::Register<LocalReveal>("scene.LocalReveal", WriteLocalReveals, ReadLocalReveals);
 		ecs::Components::Register<SurfaceCamera>("scene.SurfaceCamera");
 		ecs::Components::Register<RenderCamera>("scene.RenderCamera");
 
@@ -4370,6 +4391,22 @@ namespace engine::scene {
 		RegisterUnsaved<VirtualDevicePlayback>("scene.VirtualDevicePlayback");
 		// Appended for the same reason: what a material graph was baked into.
 		ecs::Components::Register<BakedShader>("scene.BakedShader", WriteBakedShaders, ReadBakedShaders);
+		// Appended for the same reason.
+		ecs::Components::Register<RenderingProfileSettings>(
+			"scene.RenderingProfileSettings",
+			[](core::ByteWriter &writer, const void *source, size_t count) {
+				const auto *settings = static_cast<const RenderingProfileSettings *>(source);
+				for (size_t index = 0; index < count; index++)
+					writer.WriteName(settings[index].Profile);
+			},
+			[](core::ByteReader &reader, void *destination, size_t count) {
+				auto *settings = static_cast<RenderingProfileSettings *>(destination);
+				for (size_t index = 0; index < count; index++)
+					settings[index].Profile = reader.ReadName();
+			}
+		);
+		// Appended for the same reason.
+		RegisterUnsaved<LocalRenderingProfile>("scene.LocalRenderingProfile");
 	}
 
 	void RegisterSceneClasses() {

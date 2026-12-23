@@ -225,6 +225,50 @@ game.GetService('RunService').Heartbeat.Connect(() => {
 	CHECK(replica.Has<ecs::ClientLocal>(mine));
 }
 
+// What a graphics menu does: each player's own, whatever the server says later.
+TEST_CASE("a client script picks its own rendering profile", "[scripting][client]") {
+	using namespace engine;
+	const auto language = GENERATE(script::Language::Luau, script::Language::JavaScript);
+	scene::RegisterSceneClasses();
+	const core::Name lit("Default PBR"), traced("Path Traced");
+	ecs::Store authority("profile.authority"), replica("profile.replica");
+	scene::InstallServices(authority);
+	const ecs::ClassId lighting = ecs::Classes::Find(core::Name("Lighting"));
+	const auto say = [&](const char *name) {
+		authority.Set(
+			scene::ServiceOf(authority, lighting), scene::RenderingProfileSettings{core::Name(name)}
+		);
+		core::ByteWriter writer;
+		REQUIRE(authority.Save(writer));
+		core::ByteReader reader(writer.Bytes());
+		REQUIRE(replica.Apply(reader, ecs::ApplyMode::Authoritative, ecs::ApplyClock::PreserveLocal));
+	};
+	replica.SetAdoptOnly(true);
+	say("Default PBR");
+	CHECK(scene::RenderingProfileOf(replica) == lit);
+	const auto runtime = script::MakeRuntime(replica, language, {.Role = script::HostRole::OfClient()});
+	const auto run = [&](const char *luau, const char *js) {
+		const bool ran = runtime->Run(language == script::Language::Luau ? luau : js);
+		INFO(runtime->LastError());
+		CHECK(ran);
+	};
+	run("local l = game:GetService('Lighting') l.RenderingProfile = 'Path Traced' "
+		"assert(l.RenderingProfile == 'Path Traced')",
+		"const l = game.GetService('Lighting'); l.RenderingProfile = 'Path Traced'; "
+		"if (l.RenderingProfile !== 'Path Traced') throw new Error('kept');");
+	CHECK(scene::RenderingProfileOf(replica) == traced);
+	// The server's row is as it was, and what it says next does not take the choice away.
+	const auto *sent = replica.Get<scene::RenderingProfileSettings>(scene::ServiceOf(replica, lighting));
+	REQUIRE(sent != nullptr);
+	CHECK(sent->Profile == lit);
+	say("Raster Upscaled");
+	CHECK(scene::RenderingProfileOf(replica) == traced);
+	// Until it is given back.
+	run("game:GetService('Lighting').RenderingProfile = ''",
+		"game.GetService('Lighting').RenderingProfile = '';");
+	CHECK(scene::RenderingProfileOf(replica) == core::Name("Raster Upscaled"));
+}
+
 TEST_CASE("script ownership survives callbacks sharing one VM and source path", "[scripting][client]") {
 	using namespace engine;
 	const auto language = GENERATE(script::Language::Luau, script::Language::JavaScript);

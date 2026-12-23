@@ -3434,7 +3434,7 @@
         "name": "entity_query"
       },
       "export_gltf_scene": {
-        "description": "Exports one fenced scene as a bounded glTF 2.0 GLB. Results above 40 KiB use a retained resource with ranged reads and explicit release. The v1 subset contains built-in, EditableMesh and bounded resident mesh geometry, source image maps, material runs and perspective cameras. Unavailable source facts are listed explicitly.",
+        "description": "Exports one fenced scene as a bounded glTF 2.0 GLB. Results above 40 KiB use a retained resource with ranged reads and explicit release. The v1 subset contains built-in, EditableMesh and bounded resident mesh geometry, source image maps, material runs and cameras. Unavailable source facts are listed explicitly.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {

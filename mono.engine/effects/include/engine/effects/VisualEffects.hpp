@@ -129,7 +129,7 @@ namespace engine::effects {
 		bool Playing = false;
 		// Whether the stop also takes what is in the air.
 		bool Cleared = false;
-		// Explicit padding, as a snapshot writes the row raw.
+		// Explicit padding, which a snapshot holds two zero bytes for.
 		uint8_t Reserved[2] = {};
 	};
 
@@ -258,4 +258,6 @@ namespace engine::effects {
 	void ReadVisualEffects(core::ByteReader &reader, void *destination, size_t count);
 	void WriteEffectEvents(core::ByteWriter &writer, const void *source, size_t count);
 	void ReadEffectEvents(core::ByteReader &reader, void *destination, size_t count);
+	void WriteEffectPlaybacks(core::ByteWriter &writer, const void *source, size_t count);
+	void ReadEffectPlaybacks(core::ByteReader &reader, void *destination, size_t count);
 }

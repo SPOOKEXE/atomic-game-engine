@@ -1,0 +1,529 @@
+#include "RayLighting.hpp"
+
+#include "RendererState.hpp"
+#include "TraceInputs.hpp"
+#include "resources/GpuHeap.hpp"
+
+#include <engine/core/Log.hpp>
+#include <engine/core/Profiling.hpp>
+
+#include <glm/ext/scalar_constants.hpp>
+#include <glm/geometric.hpp>
+#include <glm/mat4x4.hpp>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <span>
+
+namespace engine::render {
+	namespace {
+		constexpr SDL_GPUTextureFormat LIGHT = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		constexpr uint32_t RAY_GROUP = 8;
+
+		// `ray-lighting.comp`'s jobs.
+		enum class RayJob : uint32_t { Shadow = 0, Occlusion = 1, Bounce = 2, Reflect = 3, Path = 4 };
+
+		struct GuideUniforms {
+			glm::ivec4 Size{0};
+			glm::vec4 Values{0.0f};
+		};
+		struct LightingUniforms {
+			glm::uvec4 Job{0u};
+			glm::vec4 Jitter{0.0f}, Limits{0.0f}, Surface{0.0f};
+		};
+		struct AccumulateUniforms {
+			glm::mat4 PreviousViewProjection{1.0f};
+			glm::vec4 Eye{0.0f}, Right{0.0f}, Up{0.0f}, Forward{0.0f}, PreviousDepth{0.0f};
+			glm::ivec4 Size{0};
+			glm::vec4 Values{0.0f}, Kind{0.0f};
+		};
+		struct FilterUniforms {
+			glm::vec4 Eye{0.0f}, Right{0.0f}, Up{0.0f}, Forward{0.0f};
+			glm::ivec4 Size{0};
+			glm::vec4 Values{0.0f};
+		};
+		struct ResolveUniforms {
+			glm::ivec4 Size{0}, Scales{0};
+			glm::vec4 Values{0.0f}, Eye{0.0f}, Up{0.0f};
+		};
+		struct ComposeUniforms {
+			glm::vec4 Right{0.0f}, Up{0.0f}, Forward{0.0f}, Background{0.0f}, Fog{0.0f};
+			glm::vec4 ToSun{0.0f}, Sun{0.0f};
+			glm::ivec4 Size{0};
+			glm::mat4 SunProjection{1.0f};
+			glm::vec4 Eye{0.0f}, Shadow{0.0f}, Viewer{0.0f};
+		};
+
+		// How each answer is treated on its way out of the noise.
+		struct Treatment {
+			// How many deviations of the pixels around history may stray.
+			float Strays = 1.5f;
+			// How many deviations a neighbour's light may differ by and still count.
+			float Noise = 4.0f;
+			bool Reflects = false;
+			// Frames averaged at most while a pixel moves over the image, of light
+			// with sharp edges.
+			uint32_t Moving = 32;
+			// Rare bright rays bring most of the light.
+			bool Rare = true;
+		};
+
+		uint32_t SideOf(uint32_t scene, uint32_t scale) {
+			return (scene + scale - 1) / scale;
+		}
+		size_t GuideOf(uint32_t scale) {
+			return std::min<size_t>(std::countr_zero(scale), 2);
+		}
+
+		bool LoadPipelines(RendererAccess::Impl &state, RayTraceState &rays, bool paths) {
+			const auto load = [&](SDL_GPUComputePipeline *&pipeline,
+								  const char *name,
+								  uint32_t samplers,
+								  uint32_t buffers,
+								  uint32_t images,
+								  uint32_t uniforms) {
+				if (pipeline == nullptr)
+					pipeline = state.LoadComputePipeline(
+						name, samplers, buffers, images, 0, RAY_GROUP, RAY_GROUP, uniforms
+					);
+				return pipeline != nullptr;
+			};
+			return LoadSkyShares(state, rays) && load(rays.GuidePipeline, "ray-guide.comp", 3, 0, 1, 1) &&
+				   load(rays.LightingPipeline, "ray-lighting.comp", 7, 8, 2, 2) &&
+				   load(rays.AccumulatePipeline, "ray-accumulate.comp", 6, 0, 2, 1) &&
+				   load(rays.FilterPipeline, "ray-filter.comp", 3, 0, 1, 1) &&
+				   (paths ? load(rays.ComposePipeline, "path-compose.comp", 11, 0, 1, 2)
+						  : load(rays.AnswerPipeline, "ray-resolve.comp", 9, 0, 3, 1));
+		}
+
+		// One compute pass over an image. Nothing is cycled: the device runs these
+		// in order, and a fresh copy a pass would be a lot of memory.
+		struct Pass {
+			SDL_GPUCommandBuffer *Command = nullptr;
+			SDL_GPUSampler *Sampler = nullptr;
+			uint32_t *Dispatches = nullptr;
+
+			template <typename Uniforms>
+			bool operator()(
+				SDL_GPUComputePipeline *pipeline,
+				std::span<SDL_GPUTexture *const> reads,
+				std::span<SDL_GPUTexture *const> writes,
+				const Uniforms &uniforms,
+				uint32_t width,
+				uint32_t height
+			) const {
+				std::array<SDL_GPUStorageTextureReadWriteBinding, 3> targets{};
+				for (size_t index = 0; index < writes.size(); ++index) {
+					targets[index].texture = writes[index];
+				}
+				SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(
+					Command, targets.data(), static_cast<uint32_t>(writes.size()), nullptr, 0
+				);
+				if (pass == nullptr) return false;
+				SDL_BindGPUComputePipeline(pass, pipeline);
+				std::array<SDL_GPUTextureSamplerBinding, 11> images{};
+				for (size_t index = 0; index < reads.size(); ++index)
+					images[index] = {reads[index], Sampler};
+				SDL_BindGPUComputeSamplers(pass, 0, images.data(), static_cast<uint32_t>(reads.size()));
+				SDL_PushGPUComputeUniformData(Command, 0, &uniforms, sizeof(uniforms));
+				SDL_DispatchGPUCompute(
+					pass, (width + RAY_GROUP - 1) / RAY_GROUP, (height + RAY_GROUP - 1) / RAY_GROUP, 1
+				);
+				SDL_EndGPUComputePass(pass);
+				++*Dispatches;
+				return true;
+			}
+		};
+
+		SDL_GPUBuffer *SharesOf(RendererAccess::Impl &state, RayLightingImages &images) {
+			if (images.Shares != nullptr) return images.Shares;
+			SDL_GPUBufferCreateInfo info{};
+			info.size = SKY_SHARE_BYTES;
+			info.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+			images.SkySignature = 0;
+			return images.Shares = gpu::CreateBuffer(state.Device, &info);
+		}
+	}
+
+	namespace {
+		// Traces and denoises every question into `images`.
+		//
+		// @param scales Filled with each signal's scale, zero for one not asked.
+		bool Trace(
+			RendererAccess::Impl &state,
+			const View &view,
+			TemporalView &temporal,
+			const RayLightingSettings &settings,
+			const RayLightingFrame &frame,
+			RayLightingImages &images,
+			TraceUniforms trace,
+			std::array<uint32_t, 3> &scales,
+			uint32_t &dispatches
+		) {
+			RayTraceState &rays = RaysOf(state);
+			RayScene &scene = RaySceneFor(state, view, true);
+			const scene::Viewer viewer = view.SeenFrom();
+			scene.Thin(
+				settings.Thinning,
+				view.Slot,
+				{viewer.Position.X, viewer.Position.Y, viewer.Position.Z},
+				float(frame.Height) * 0.5f * viewer.Zoom
+			);
+			// Rays rest by how small a pixel's surface is, which with parallel rays is the
+			// same all over the picture.
+			float resting = settings.Rests;
+			if (viewer.Back > 0.0f && resting > 0.0f)
+				resting = viewer.Back * viewer.DetailScale() > resting ? 1e-6f : 0.0f;
+			scene.Sync(state, view, {});
+			if (!scene.Upload(state, frame.Command)) return false;
+			// A world still on its way in is worth drawing again for.
+			if (scene.Working()) temporal.Settle = std::max(temporal.Settle, 8u);
+			TemporalResources &pool = *state.Temporal;
+			SDL_GPUBuffer *const shares = SharesOf(state, images);
+			if (shares == nullptr) return false;
+			const uint64_t sky = SkySignatureOf(state, frame.Command, frame.Environment);
+			if (frame.Environment != nullptr && images.SkySignature != sky) {
+				RecordSkyShares(rays, frame.Command, frame.Environment, shares);
+				dispatches += 2;
+			}
+			images.SkySignature = sky;
+
+			// What is asked, and into which signal.
+			struct Question {
+				RayJob Job;
+				RayEffect Effect;
+				Treatment Treated;
+				size_t Signal;
+			};
+			std::array<Question, 3> questions{};
+			size_t asked = 0;
+			if (settings.Paths) {
+				questions[asked++] = {RayJob::Path, settings.Indirect, {3.0f, 4.0f, false, 64}, 0};
+				questions[asked++] = {RayJob::Path, settings.Indirect, {2.0f, 4.0f, true, 8}, 1};
+				questions[asked++] = {RayJob::Shadow, {1, 1}, {1.25f, 4.0f, false, 6, false}, 2};
+			} else {
+				if (settings.Shadows.Scale > 0)
+					questions[asked++] = {
+						RayJob::Shadow, settings.Shadows, {1.25f, 4.0f, false, 6, false}, 0
+					};
+				if (settings.Indirect.Scale > 0)
+					questions[asked++] = {
+						settings.Gathers == RayIndirect::Bounce ? RayJob::Bounce : RayJob::Occlusion,
+						settings.Indirect,
+						{3.0f, 4.0f, false, 64},
+						1
+					};
+				if (settings.Reflections.Scale > 0)
+					questions[asked++] = {RayJob::Reflect, settings.Reflections, {2.0f, 4.0f, true, 8}, 2};
+			}
+
+			for (const Question &question : std::span(questions).first(asked))
+				scales[question.Signal] = question.Effect.Scale;
+			const bool history =
+				temporal.Ready && images.KeptPhase + 1 == temporal.Phase && images.Scales == scales;
+			images.Scales = scales;
+			images.KeptPhase = temporal.Phase;
+			images.Newest ^= 1;
+			const size_t now = images.Newest, before = 1 - now;
+
+			SDL_GPUSampler *const nearest = state.Textures.PixelSampler();
+			const Pass run{frame.Command, nearest, &dispatches};
+			std::array<bool, 3> guided{};
+			SDL_GPUTexture *const nothing = state.FallbackTexture;
+
+			// The rows the shaders share, before the traced size replaces the scene's.
+			CountTraceLights(trace, scene, settings.Bounces, settings.Seed);
+			trace.Values.y = 1.0f;
+			trace.Size.z = temporal.Phase;
+			trace.Outdoor.w = frame.Environment != nullptr ? 1.0f : 0.0f;
+			const float radius = glm::radians(std::clamp(settings.SunSize, 0.0f, 90.0f) * 0.5f);
+			trace.ToSun.w = std::tan(radius);
+
+			for (size_t index = 0; index < asked; ++index) {
+				frame.Enter(RayPart::Trace);
+				const Question &question = questions[index];
+				const uint32_t scale = question.Effect.Scale;
+				const uint32_t width = SideOf(frame.Width, scale), height = SideOf(frame.Height, scale);
+				RayLightingImages::Signal &signal = images.Signals[question.Signal];
+				auto &guide = images.Guides[GuideOf(scale)];
+				for (TemporalImage *image :
+					 {&signal.Raw,
+					  &signal.Work,
+					  &signal.Light[0],
+					  &signal.Light[1],
+					  &signal.Moments[0],
+					  &signal.Moments[1],
+					  &guide[0],
+					  &guide[1]})
+					if (!pool.Ensure(*image, width, height, LIGHT)) return false;
+				const glm::ivec4 sizes(int(width), int(height), int(frame.Width), int(frame.Height));
+
+				if (!guided[GuideOf(scale)]) {
+					guided[GuideOf(scale)] = true;
+					const std::array reads{frame.Depth, frame.Normal, frame.Material};
+					if (!run(
+							rays.GuidePipeline,
+							reads,
+							std::array{guide[now].Texture},
+							GuideUniforms{sizes, {float(scale), frame.Far, 0.0f, 0.0f}},
+							width,
+							height
+						))
+						return false;
+				}
+
+				// A path writes both of its signals in one go.
+				const bool paths = question.Job == RayJob::Path;
+				if (!paths || question.Signal == 0) {
+					SDL_GPUTexture *second = nullptr;
+					if (paths) {
+						if (!pool.Ensure(images.Signals[1].Raw, width, height, LIGHT)) return false;
+						second = images.Signals[1].Raw.Texture;
+					} else {
+						// The shader's second image, which only a path fills.
+						if (!pool.Ensure(images.Unused, RAY_GROUP, RAY_GROUP, LIGHT)) return false;
+						second = images.Unused.Texture;
+					}
+					std::array<SDL_GPUStorageTextureReadWriteBinding, 2> writes{};
+					writes[0].texture = signal.Raw.Texture;
+					writes[1].texture = second;
+					// A shadow keeps its edges, and a quarter's rays are few already.
+					const bool rests = question.Job != RayJob::Shadow && scale < 4;
+					SDL_GPUComputePass *pass =
+						SDL_BeginGPUComputePass(frame.Command, writes.data(), 2, nullptr, 0);
+					if (pass == nullptr) return false;
+					SDL_BindGPUComputePipeline(pass, rays.LightingPipeline);
+					const std::array<SDL_GPUTextureSamplerBinding, 7> reads{
+						SDL_GPUTextureSamplerBinding{scene.Colours.Texture, rays.Sampler},
+						SDL_GPUTextureSamplerBinding{scene.Data.Texture, rays.Sampler},
+						SDL_GPUTextureSamplerBinding{
+							frame.Environment != nullptr ? frame.Environment : state.Textures.Default(),
+							rays.Sampler
+						},
+						SDL_GPUTextureSamplerBinding{frame.Depth, nearest},
+						SDL_GPUTextureSamplerBinding{frame.Normal, nearest},
+						SDL_GPUTextureSamplerBinding{frame.Material, nearest},
+						SDL_GPUTextureSamplerBinding{frame.Albedo, nearest},
+					};
+					SDL_BindGPUComputeSamplers(pass, 0, reads.data(), uint32_t(reads.size()));
+					scene.Bind(pass);
+					SDL_GPUBuffer *const lights[] = {scene.LightRows.Handle, shares};
+					SDL_BindGPUComputeStorageBuffers(pass, 6, lights, uint32_t(std::size(lights)));
+					TraceUniforms sized = trace;
+					sized.Size.x = width;
+					sized.Size.y = height;
+					sized.Counts.x = question.Effect.Rays;
+					SDL_PushGPUComputeUniformData(frame.Command, 0, &sized, sizeof(sized));
+					const LightingUniforms job{
+						{uint32_t(question.Job), scale, frame.Width, frame.Height},
+						{temporal.Jitter.x,
+						 temporal.Jitter.y,
+						 frame.Far,
+						 2.0f * glm::length(glm::vec3(trace.Up)) / float(frame.Height)},
+						{settings.OcclusionReach,
+						 settings.BrightestRay,
+						 settings.Reach * 0.8f,
+						 settings.Reach},
+						{settings.RoughestReflection, rests ? resting : 0.0f, frame.PlantsMapped}
+					};
+					SDL_PushGPUComputeUniformData(frame.Command, 1, &job, sizeof(job));
+					SDL_DispatchGPUCompute(
+						pass, (width + RAY_GROUP - 1) / RAY_GROUP, (height + RAY_GROUP - 1) / RAY_GROUP, 1
+					);
+					SDL_EndGPUComputePass(pass);
+					++dispatches;
+				}
+
+				frame.Enter(RayPart::Denoise);
+				const core::Vector3 look = temporal.PreviousCamera.LookVector();
+				const float reflects = question.Treated.Reflects ? 1.0f : 0.0f;
+				const AccumulateUniforms accumulate{
+					temporal.PreviousViewProjection,
+					trace.Eye,
+					trace.Right,
+					trace.Up,
+					trace.Forward,
+					{look.X, look.Y, look.Z, -look.Dot(temporal.PreviousCamera.Position)},
+					sizes,
+					{float(scale), history ? 1.0f : 0.0f, float(settings.Frames), question.Treated.Strays},
+					{reflects,
+					 float(std::min(question.Treated.Moving, settings.Frames)),
+					 float(std::min(settings.Frames * 4, 256u)),
+					 question.Treated.Rare ? 1.0f : 0.0f}
+				};
+				if (!run(
+						rays.AccumulatePipeline,
+						std::array{
+							signal.Raw.Texture,
+							guide[now].Texture,
+							history ? guide[before].Texture : nothing,
+							frame.Velocity,
+							history ? signal.Light[before].Texture : nothing,
+							history ? signal.Moments[before].Texture : nothing
+						},
+						std::array{signal.Work.Texture, signal.Moments[now].Texture},
+						accumulate,
+						width,
+						height
+					))
+					return false;
+
+				// The first pass's result is also what the next frame goes on from: a
+				// little blur each frame spreads what little is known.
+				SDL_GPUTexture *source = signal.Work.Texture, *target = signal.Light[now].Texture;
+				SDL_GPUTexture *spare = signal.Raw.Texture;
+				const uint32_t passes = std::max(settings.Passes, 1u);
+				// Half the blur of the sun's edge, in traced pixels.
+				const float blurs = question.Job == RayJob::Shadow
+										? radius * float(height) / (2.0f * glm::length(glm::vec3(trace.Up)))
+										: -1.0f;
+				for (uint32_t pass = 0; pass < passes; ++pass) {
+					const FilterUniforms filter{
+						trace.Eye,
+						trace.Right,
+						trace.Up,
+						trace.Forward,
+						{int(width), int(height), 1 << pass, 0},
+						{question.Treated.Noise, reflects, blurs, 0.0f}
+					};
+					if (!run(
+							rays.FilterPipeline,
+							std::array{source, guide[now].Texture, signal.Moments[now].Texture},
+							std::array{target},
+							filter,
+							width,
+							height
+						))
+						return false;
+					source = target;
+					target = pass % 2 == 0 ? signal.Work.Texture : spare;
+				}
+				signal.Result = source;
+			}
+			return true;
+		}
+	}
+
+	bool RecordRayLighting(
+		RendererAccess::Impl &state,
+		const View &view,
+		TemporalView &temporal,
+		const RayLightingSettings &settings,
+		const RayLightingFrame &frame,
+		uint32_t &dispatches
+	) {
+		ENGINE_PROFILE_CAT("ray lighting", core::ProfileCategory::Render);
+		RayTraceState &rays = RaysOf(state);
+		if (!LoadPipelines(state, rays, settings.Paths)) return false;
+		std::shared_ptr<RayLightingImages> &held = temporal.Rays[frame.Node.Id()];
+		if (held == nullptr) held = std::make_shared<RayLightingImages>();
+		RayLightingImages &images = *held;
+
+		// The outputs are written whatever happens: with nothing traced they say
+		// so, and the rasteriser's own light stands.
+		TraceUniforms trace;
+		std::array<uint32_t, 3> scales{};
+		const bool traced = DescribeTrace(view, frame.Width, frame.Height, trace) &&
+							Trace(state, view, temporal, settings, frame, images, trace, scales, dispatches);
+		if (!traced) scales = {};
+		temporal.SunTraced = traced && (settings.Paths || scales[0] > 0) && settings.Reach == 0.0f;
+		frame.Enter(RayPart::Resolve);
+		const Pass run{frame.Command, state.Textures.PixelSampler(), &dispatches};
+		SDL_GPUTexture *const nothing = state.FallbackTexture;
+		const size_t now = images.Newest;
+		const auto signalOf = [&](size_t index) {
+			return scales[index] > 0 ? images.Signals[index].Result : nothing;
+		};
+		const auto guideOf = [&](size_t index) {
+			return scales[index] > 0 ? images.Guides[GuideOf(scales[index])][now].Texture : nothing;
+		};
+		if (settings.Paths) {
+			const scene::Viewer viewer = view.SeenFrom();
+			const ComposeUniforms compose{
+				trace.Right,
+				trace.Up,
+				trace.Forward,
+				{frame.Background.r, frame.Background.g, frame.Background.b, frame.Far},
+				frame.Fog,
+				trace.ToSun,
+				scales[2] > 0 ? trace.Sun : glm::vec4(0.0f),
+				{int(frame.Width), int(frame.Height), int(std::max(scales[0], 1u)), 0},
+				frame.SunProjection,
+				trace.Eye,
+				{frame.SunNear != nullptr ? 1.0f : 0.0f,
+				 frame.SunTexel,
+				 frame.PlantsMapped.y,
+				 frame.PlantsMapped.x},
+				{viewer.Position.X, viewer.Position.Y, viewer.Position.Z, 1.0f}
+			};
+			SDL_PushGPUComputeUniformData(frame.Command, 1, &state.Beams, sizeof(state.Beams));
+			return run(
+				rays.ComposePipeline,
+				std::array{
+					frame.Depth,
+					frame.Normal,
+					frame.Material,
+					frame.Albedo,
+					frame.Emissive,
+					signalOf(0),
+					signalOf(1),
+					guideOf(0),
+					signalOf(2),
+					frame.SunNear != nullptr ? frame.SunNear : nothing,
+					frame.SunFar != nullptr ? frame.SunFar : nothing
+				},
+				std::array{frame.Lit},
+				compose,
+				frame.Width,
+				frame.Height
+			);
+		}
+		const ResolveUniforms resolve{
+			{int(frame.Width), int(frame.Height), int(settings.Gathers), 0},
+			{int(scales[0]), int(scales[1]), int(scales[2]), 0},
+			{frame.Far, settings.Reach * 0.8f, settings.Reach, settings.RoughestReflection},
+			trace.Eye,
+			trace.Up
+		};
+		return run(
+			rays.AnswerPipeline,
+			std::array{
+				frame.Depth,
+				frame.Normal,
+				frame.Material,
+				signalOf(0),
+				guideOf(0),
+				signalOf(1),
+				guideOf(1),
+				signalOf(2),
+				guideOf(2)
+			},
+			std::array{frame.Visibility, frame.Bounce, frame.Reflections},
+			resolve,
+			frame.Width,
+			frame.Height
+		);
+	}
+
+	void ReleaseRayLighting(SDL_GPUDevice *device, RayLightingImages &images) {
+		const auto release = [device](TemporalImage &image) {
+			if (image.Texture != nullptr) gpu::ReleaseTexture(device, image.Texture);
+		};
+		for (RayLightingImages::Signal &signal : images.Signals)
+			for (TemporalImage *image :
+				 {&signal.Raw,
+				  &signal.Work,
+				  &signal.Light[0],
+				  &signal.Light[1],
+				  &signal.Moments[0],
+				  &signal.Moments[1]})
+				release(*image);
+		for (auto &pair : images.Guides)
+			for (TemporalImage &image : pair)
+				release(image);
+		release(images.Unused);
+		if (images.Shares != nullptr) gpu::ReleaseBuffer(device, images.Shares);
+		images = {};
+	}
+}

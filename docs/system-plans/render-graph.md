@@ -155,6 +155,20 @@ because the reflections, atmosphere and translucency subgraphs all read it.
 `adornments` stands there too, as a layer of its own. `engine.post` is
 `engine.image` with the adornments over it, kept for frames that name it.
 
+### Built-in frames
+
+The library also holds whole frames, made of the same subgraphs. A world names one like
+a frame of its own set, and a frame of that name in the set comes first.
+
+| Frame | What differs from `Default PBR` |
+|---|---|
+| `Default Orthographic` | no cloud volumes, dof or god-rays |
+| `Default Pseudo 3D` | that, with `snap` on the camera |
+| `Default 2D` | that, without shadow, occlusion, reflection, portal and weather nodes |
+
+`engine.visibility` exposes `snap` and `sort`, which are settings of its `camera` and
+`order-draw` nodes. `docs/engine/VIEW_MODES.md` says what they do for a game.
+
 ### Subgraphs as assets
 
 `graph/SubgraphAssets.hpp`. The document text is the asset, so a subgraph is saved,

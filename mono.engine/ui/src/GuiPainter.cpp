@@ -1756,7 +1756,8 @@ namespace engine::ui {
 				continue;
 			}
 			const DrawCommand &command = list.Commands[commandIndex];
-			if (command.Spatial) {
+			// Particles are `InterfacePass`'s to draw, which is handed them each frame.
+			if (command.Spatial || command.Kind == DrawKind::Particles) {
 				continue;
 			}
 			core::Rect clip = command.Clip;
@@ -1813,6 +1814,9 @@ namespace engine::ui {
 
 			case DrawKind::Text:
 				drawn += PaintText(command, into, space, images);
+				break;
+
+			case DrawKind::Particles:
 				break;
 			}
 			if (nearest) {

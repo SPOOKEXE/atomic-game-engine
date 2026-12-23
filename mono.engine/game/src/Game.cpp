@@ -30,6 +30,7 @@
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/BakedProceduralReference.hpp>
 #include <engine/script/CharacterController.hpp>
@@ -496,8 +497,13 @@ namespace engine::game {
 					continue;
 				}
 
+				const bool present =
+					descriptor.DocumentsPresence &&
+					std::ranges::all_of(descriptor.Reads->Ids(), [&](ecs::ComponentId component) {
+						return store.HasComponent(instance, component);
+					});
 				if (const PropertyValue *fallback = defaults.Of(id, descriptor);
-					fallback != nullptr && ValuesEqual(value, *fallback)) {
+					!present && fallback != nullptr && ValuesEqual(value, *fallback)) {
 					continue;
 				}
 
@@ -864,6 +870,28 @@ namespace engine::game {
 			return true;
 		}
 
+		// A cloud's shadows were an instance under it. A saved `CloudShadows` gives its
+		// settings to the cloud and goes, unless something hangs under it.
+		void FoldRetiredCloudShadows(
+			const XmlElement &element, Store &store, std::unordered_map<uint32_t, Entity> &byId
+		) {
+			if (element.Attribute("class") != "CloudShadows" || !element.HasAttribute("id")) return;
+			uint32_t local = 0;
+			const std::string_view text = element.Attribute("id");
+			if (std::from_chars(text.data(), text.data() + text.size(), local).ec != std::errc{}) return;
+			const auto found = byId.find(local);
+			if (found == byId.end() || !scene::FoldCloudShadows(store, found->second)) return;
+			bool parent = false;
+			store.EachChild(found->second, [&](Entity) { parent = true; });
+			if (parent) return;
+			ENGINE_INFO(
+				"game file: CloudShadows '{}' was moved into the properties of its cloud",
+				element.Attribute("name")
+			);
+			store.DestroyInstance(found->second);
+			byId.erase(found);
+		}
+
 		bool ReadInstance(
 			const XmlDocument &document,
 			const XmlElement &element,
@@ -951,6 +979,7 @@ namespace engine::game {
 							)) {
 							return false;
 						}
+						FoldRetiredCloudShadows(*child, store, byId);
 						continue;
 					}
 

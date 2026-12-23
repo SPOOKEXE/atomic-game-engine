@@ -10,16 +10,14 @@
 
 namespace engine::scene {
 	bool ResolveCameraViewport(const ecs::Store &store, ecs::Entity camera, CameraViewport &viewport) {
-		const Camera *lens = store.Get<Camera>(camera);
+		const Camera *lens = ResolveViewLens(store, camera);
 		if (lens == nullptr || !store.Alive(camera)) return false;
 
 		if (const auto *presented = store.Resource<PresentedView>();
 			presented != nullptr && presented->Camera == camera && presented->Size.X > 0.0f &&
 			presented->Size.Y > 0.0f) {
 			viewport.Frame = presented->Frame;
-			viewport.Lens = *lens;
-			if (presented->FieldOfViewRadians > 0.0f)
-				viewport.Lens.FieldOfViewRadians = presented->FieldOfViewRadians;
+			viewport.Lens = presented->Lens;
 			viewport.Size = presented->Size;
 			return true;
 		}

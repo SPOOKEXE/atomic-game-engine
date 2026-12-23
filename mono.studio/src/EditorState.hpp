@@ -13,6 +13,7 @@
 
 #include "DeviceMonitor.hpp"
 #include "EffectTimeline.hpp"
+#include "FoliageBrush.hpp"
 #include "InputActionsPanel.hpp"
 #include "LocalizationPanel.hpp"
 #include "MaterialGraphPanel.hpp"
@@ -316,6 +317,7 @@ namespace studio {
 		std::unique_ptr<engine::inputactions::ProfileKeeper> InputProfiles;
 		EffectTimelinePanel EffectTimeline;
 		StreamingPanel Streaming;
+		FoliageBrushPanel FoliageBrush;
 		DeviceMonitor Devices;
 		VegetationPanel Vegetation;
 		PhysicsSettingsPanel PhysicsSettings;

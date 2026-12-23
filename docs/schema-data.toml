@@ -9,10 +9,10 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 484
-classes = 250
-properties = 5264
-enums = 142
+components = 491
+classes = 251
+properties = 5318
+enums = 145
 functions = 299
 
 services = 29
@@ -243,7 +243,7 @@ size = 32
 alignment = 8
 trivial = true
 serialisable = true
-raw_serialisation = true
+raw_serialisation = false
 padded = false
 wire_size = 0
 described = false
@@ -266,6 +266,42 @@ kind = "Data"
 size = 12
 alignment = 4
 trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."effects.InterfaceEmitter"]
+name = "effects.InterfaceEmitter"
+kind = "Data"
+size = 52
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."effects.InterfaceEmitterSlot"]
+name = "effects.InterfaceEmitterSlot"
+kind = "Data"
+size = 16
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = true
+wire_size = 0
+described = false
+
+["components"."effects.InterfaceParticles"]
+name = "effects.InterfaceParticles"
+kind = "Data"
+size = 624
+alignment = 8
+trivial = false
 serialisable = true
 raw_serialisation = false
 padded = false
@@ -1072,6 +1108,18 @@ alignment = 8
 trivial = true
 serialisable = true
 raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."gui.ParticleLayer"]
+name = "gui.ParticleLayer"
+kind = "Data"
+size = 4
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
 padded = false
 wire_size = 0
 described = false
@@ -3116,6 +3164,30 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.LocalRenderingProfile"]
+name = "scene.LocalRenderingProfile"
+kind = "Data"
+size = 4
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.LocalReveal"]
+name = "scene.LocalReveal"
+kind = "Data"
+size = 4
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.LocalSound"]
 name = "scene.LocalSound"
 kind = "Data"
@@ -3647,12 +3719,12 @@ described = false
 ["components"."scene.PresentedView"]
 name = "scene.PresentedView"
 kind = "Data"
-size = 48
+size = 128
 alignment = 8
 trivial = true
 serialisable = true
 raw_serialisation = false
-padded = false
+padded = true
 wire_size = 0
 described = false
 
@@ -3863,9 +3935,21 @@ described = false
 ["components"."scene.RenderedSignature"]
 name = "scene.RenderedSignature"
 kind = "Data"
-size = 136
+size = 144
 alignment = 8
 trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.RenderingProfileSettings"]
+name = "scene.RenderingProfileSettings"
+kind = "Data"
+size = 4
+alignment = 4
+trivial = true
 serialisable = true
 raw_serialisation = false
 padded = false
@@ -4307,7 +4391,7 @@ described = false
 ["components"."scene.StreamingCellDeclaration"]
 name = "scene.StreamingCellDeclaration"
 kind = "Data"
-size = 88
+size = 96
 alignment = 8
 trivial = true
 serialisable = true
@@ -4367,7 +4451,7 @@ described = false
 ["components"."scene.StreamingSettings"]
 name = "scene.StreamingSettings"
 kind = "Data"
-size = 68
+size = 76
 alignment = 4
 trivial = true
 serialisable = true
@@ -4847,7 +4931,7 @@ described = false
 ["components"."scene.ViewEye"]
 name = "scene.ViewEye"
 kind = "Data"
-size = 40
+size = 128
 alignment = 8
 trivial = true
 serialisable = true
@@ -13515,7 +13599,7 @@ name = "CloudCompute"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Clouds", "scene.CloudCompute", "scene.CloudSource"]
-property_count = 21
+property_count = 27
 
 ["classes"."CloudCompute"."properties"."Parent"]
 name = "Parent"
@@ -13745,6 +13829,78 @@ scriptable = true
 nullable = false
 reads = ["scene.CloudSource"]
 writes = ["scene.CloudSource"]
+
+["classes"."CloudCompute"."properties"."ShadowsEnabled"]
+name = "ShadowsEnabled"
+type = "Bool"
+value_size = 1
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CloudShadows"]
+writes = ["scene.CloudShadows"]
+
+["classes"."CloudCompute"."properties"."ShadowStrength"]
+name = "ShadowStrength"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CloudShadows"]
+writes = ["scene.CloudShadows"]
+
+["classes"."CloudCompute"."properties"."ShadowDistanceMetres"]
+name = "ShadowDistanceMetres"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CloudShadows"]
+writes = ["scene.CloudShadows"]
+
+["classes"."CloudCompute"."properties"."ShadowResolution"]
+name = "ShadowResolution"
+type = "Int32"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CloudShadows"]
+writes = ["scene.CloudShadows"]
+
+["classes"."CloudCompute"."properties"."ShadowCascades"]
+name = "ShadowCascades"
+type = "Int32"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CloudShadows"]
+writes = ["scene.CloudShadows"]
+
+["classes"."CloudCompute"."properties"."ShadowUpdateSeconds"]
+name = "ShadowUpdateSeconds"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CloudShadows"]
+writes = ["scene.CloudShadows"]
 
 ["classes"."CloudCompute"."properties"."Effect"]
 name = "Effect"
@@ -26615,7 +26771,7 @@ name = "Lighting"
 creatable = false
 inherits = "Service"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Service", "scene.LightingService"]
-property_count = 17
+property_count = 18
 
 ["classes"."Lighting"."properties"."Parent"]
 name = "Parent"
@@ -26797,6 +26953,18 @@ scriptable = true
 nullable = false
 reads = ["scene.PostProcessing"]
 writes = ["scene.PostProcessing"]
+
+["classes"."Lighting"."properties"."RenderingProfile"]
+name = "RenderingProfile"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.RenderingProfileSettings"]
+writes = ["scene.RenderingProfileSettings"]
 
 ["classes"."Lighting"."properties"."AmbientOcclusionQuality"]
 name = "AmbientOcclusionQuality"
@@ -37621,30 +37789,6 @@ nullable = false
 reads = ["effects.ParticleEmitter"]
 writes = ["effects.ParticleEmitter"]
 
-["classes"."ParticleEmitter"."properties"."Acceleration"]
-name = "Acceleration"
-type = "Vector3"
-value_size = 12
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["effects.ParticleEmitter"]
-writes = ["effects.ParticleEmitter"]
-
-["classes"."ParticleEmitter"."properties"."SpreadAngle"]
-name = "SpreadAngle"
-type = "Vector2"
-value_size = 8
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["effects.ParticleEmitter"]
-writes = ["effects.ParticleEmitter"]
-
 ["classes"."ParticleEmitter"."properties"."Texture"]
 name = "Texture"
 type = "Name"
@@ -37789,6 +37933,116 @@ nullable = false
 reads = ["effects.ParticleEmitter"]
 writes = ["effects.ParticleEmitter"]
 
+["classes"."ParticleEmitter"."properties"."TimeScale"]
+name = "TimeScale"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter"."properties"."FlipbookFrames"]
+name = "FlipbookFrames"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter"."properties"."FlipbookStartRandom"]
+name = "FlipbookStartRandom"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter"."properties"."SoftParticles"]
+name = "SoftParticles"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter"."properties"."FlipbookLayout"]
+name = "FlipbookLayout"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+enum = "ParticleFlipbookLayout"
+
+["classes"."ParticleEmitter"."properties"."FlipbookMode"]
+name = "FlipbookMode"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+enum = "ParticleFlipbookMode"
+
+["classes"."ParticleEmitter"."properties"."Acceleration"]
+name = "Acceleration"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter"."properties"."SpreadAngle"]
+name = "SpreadAngle"
+type = "Vector2"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
 ["classes"."ParticleEmitter"."properties"."LightEmission"]
 name = "LightEmission"
 type = "Float"
@@ -37837,46 +38091,10 @@ nullable = false
 reads = ["effects.ParticleEmitter"]
 writes = ["effects.ParticleEmitter"]
 
-["classes"."ParticleEmitter"."properties"."TimeScale"]
-name = "TimeScale"
-type = "Float"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["effects.ParticleEmitter"]
-writes = ["effects.ParticleEmitter"]
-
 ["classes"."ParticleEmitter"."properties"."ZOffset"]
 name = "ZOffset"
 type = "Float"
 value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["effects.ParticleEmitter"]
-writes = ["effects.ParticleEmitter"]
-
-["classes"."ParticleEmitter"."properties"."FlipbookFrames"]
-name = "FlipbookFrames"
-type = "Int32"
-value_size = 4
-kind = "Computed"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["effects.ParticleEmitter"]
-writes = ["effects.ParticleEmitter"]
-
-["classes"."ParticleEmitter"."properties"."FlipbookStartRandom"]
-name = "FlipbookStartRandom"
-type = "Bool"
-value_size = 1
 kind = "Field"
 writable = true
 predicted_writable = false
@@ -37897,32 +38115,8 @@ nullable = false
 reads = ["effects.ParticleEmitter"]
 writes = ["effects.ParticleEmitter"]
 
-["classes"."ParticleEmitter"."properties"."Enabled"]
-name = "Enabled"
-type = "Bool"
-value_size = 1
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["effects.ParticleEmitter"]
-writes = ["effects.ParticleEmitter"]
-
 ["classes"."ParticleEmitter"."properties"."Additive"]
 name = "Additive"
-type = "Bool"
-value_size = 1
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["effects.ParticleEmitter"]
-writes = ["effects.ParticleEmitter"]
-
-["classes"."ParticleEmitter"."properties"."SoftParticles"]
-name = "SoftParticles"
 type = "Bool"
 value_size = 1
 kind = "Field"
@@ -37997,32 +38191,6 @@ nullable = false
 reads = ["effects.ParticleEmitter"]
 writes = ["effects.ParticleEmitter"]
 enum = "ParticleEmitterShapeInOut"
-
-["classes"."ParticleEmitter"."properties"."FlipbookLayout"]
-name = "FlipbookLayout"
-type = "Enum"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["effects.ParticleEmitter"]
-writes = ["effects.ParticleEmitter"]
-enum = "ParticleFlipbookLayout"
-
-["classes"."ParticleEmitter"."properties"."FlipbookMode"]
-name = "FlipbookMode"
-type = "Enum"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["effects.ParticleEmitter"]
-writes = ["effects.ParticleEmitter"]
-enum = "ParticleFlipbookMode"
 
 ["classes"."ParticleEmitter"."properties"."Effect"]
 name = "Effect"
@@ -38144,6 +38312,546 @@ scriptable = true
 nullable = false
 reads = ["effects.ParticleMesh"]
 writes = ["effects.ParticleMesh"]
+
+["classes"."ParticleEmitter2D"]
+name = "ParticleEmitter2D"
+creatable = true
+inherits = "UIComponent"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.ParticleLayer", "effects.ParticleEmitter", "effects.InterfaceEmitter", "effects.InterfaceEmitterSlot"]
+property_count = 44
+
+["classes"."ParticleEmitter2D"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."ParticleEmitter2D"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."ParticleEmitter2D"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."ParticleEmitter2D"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."ParticleEmitter2D"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."ParticleEmitter2D"."properties"."Size"]
+name = "Size"
+type = "NumberSequence"
+value_size = 248
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."Transparency"]
+name = "Transparency"
+type = "NumberSequence"
+value_size = 248
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."Squash"]
+name = "Squash"
+type = "NumberSequence"
+value_size = 248
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."Color"]
+name = "Color"
+type = "ColorSequence"
+value_size = 408
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."Lifetime"]
+name = "Lifetime"
+type = "NumberRange"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."Speed"]
+name = "Speed"
+type = "NumberRange"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."Rotation"]
+name = "Rotation"
+type = "NumberRange"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."RotSpeed"]
+name = "RotSpeed"
+type = "NumberRange"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."FlipbookFramerate"]
+name = "FlipbookFramerate"
+type = "NumberRange"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."Texture"]
+name = "Texture"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."MaxParticles"]
+name = "MaxParticles"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."Rate"]
+name = "Rate"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."RateOverDistance"]
+name = "RateOverDistance"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."Drag"]
+name = "Drag"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."MaxSpeed"]
+name = "MaxSpeed"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."NoiseStrength"]
+name = "NoiseStrength"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."NoiseFrequency"]
+name = "NoiseFrequency"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."NoiseScrollSpeed"]
+name = "NoiseScrollSpeed"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."RadialAcceleration"]
+name = "RadialAcceleration"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."TangentialAcceleration"]
+name = "TangentialAcceleration"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."VelocityInheritance"]
+name = "VelocityInheritance"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."TimeScale"]
+name = "TimeScale"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."FlipbookFrames"]
+name = "FlipbookFrames"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."FlipbookStartRandom"]
+name = "FlipbookStartRandom"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."SoftParticles"]
+name = "SoftParticles"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."FlipbookLayout"]
+name = "FlipbookLayout"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+enum = "ParticleFlipbookLayout"
+
+["classes"."ParticleEmitter2D"."properties"."FlipbookMode"]
+name = "FlipbookMode"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+enum = "ParticleFlipbookMode"
+
+["classes"."ParticleEmitter2D"."properties"."LockedToParent"]
+name = "LockedToParent"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."Position"]
+name = "Position"
+type = "UDim2"
+value_size = 16
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.InterfaceEmitter"]
+writes = ["effects.InterfaceEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."EmitterSize"]
+name = "EmitterSize"
+type = "UDim2"
+value_size = 16
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.InterfaceEmitter"]
+writes = ["effects.InterfaceEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."Acceleration"]
+name = "Acceleration"
+type = "Vector2"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.InterfaceEmitter"]
+writes = ["effects.InterfaceEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."EmissionAngle"]
+name = "EmissionAngle"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.InterfaceEmitter"]
+writes = ["effects.InterfaceEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."Spread"]
+name = "Spread"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.InterfaceEmitter"]
+writes = ["effects.InterfaceEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."Shape"]
+name = "Shape"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.InterfaceEmitter"]
+writes = ["effects.InterfaceEmitter"]
+enum = "ParticleEmitter2DShape"
+
+["classes"."ParticleEmitter2D"."properties"."EmissionMode"]
+name = "EmissionMode"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.InterfaceEmitter"]
+writes = ["effects.InterfaceEmitter"]
+enum = "ParticleEmitter2DMode"
+
+["classes"."ParticleEmitter2D"."properties"."BlendMode"]
+name = "BlendMode"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.InterfaceEmitter"]
+writes = ["effects.InterfaceEmitter"]
+enum = "ParticleBlendMode"
+
+["classes"."ParticleEmitter2D"."properties"."AlignToVelocity"]
+name = "AlignToVelocity"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.InterfaceEmitter"]
+writes = ["effects.InterfaceEmitter"]
+
+["classes"."ParticleEmitter2D"."properties"."ZIndex"]
+name = "ZIndex"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ParticleLayer"]
+writes = ["gui.ParticleLayer"]
 
 ["classes"."PhysicalParticleField"]
 name = "PhysicalParticleField"
@@ -50823,7 +51531,7 @@ name = "StreamingCell"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.StreamingCellDeclaration"]
-property_count = 14
+property_count = 15
 
 ["classes"."StreamingCell"."properties"."Parent"]
 name = "Parent"
@@ -50985,6 +51693,18 @@ writes = ["scene.StreamingCellDeclaration"]
 
 ["classes"."StreamingCell"."properties"."Placeholder"]
 name = "Placeholder"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.StreamingCellDeclaration"]
+writes = ["scene.StreamingCellDeclaration"]
+
+["classes"."StreamingCell"."properties"."FarPlaceholder"]
+name = "FarPlaceholder"
 type = "Reference"
 value_size = 8
 kind = "Field"
@@ -67136,6 +67856,78 @@ nullable = false
 reads = ["scene.CloudSource"]
 writes = ["scene.CloudSource"]
 
+["classes"."WeatherCompute"."properties"."ShadowsEnabled"]
+name = "ShadowsEnabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WeatherCompute"]
+writes = ["scene.WeatherCompute"]
+
+["classes"."WeatherCompute"."properties"."ShadowStrength"]
+name = "ShadowStrength"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WeatherCompute"]
+writes = ["scene.WeatherCompute"]
+
+["classes"."WeatherCompute"."properties"."ShadowDistanceMetres"]
+name = "ShadowDistanceMetres"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WeatherCompute"]
+writes = ["scene.WeatherCompute"]
+
+["classes"."WeatherCompute"."properties"."ShadowResolution"]
+name = "ShadowResolution"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WeatherCompute"]
+writes = ["scene.WeatherCompute"]
+
+["classes"."WeatherCompute"."properties"."ShadowCascades"]
+name = "ShadowCascades"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WeatherCompute"]
+writes = ["scene.WeatherCompute"]
+
+["classes"."WeatherCompute"."properties"."ShadowUpdateSeconds"]
+name = "ShadowUpdateSeconds"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WeatherCompute"]
+writes = ["scene.WeatherCompute"]
+
 ["classes"."WeatherCompute"."properties"."Effect"]
 name = "Effect"
 type = "Enum"
@@ -67861,42 +68653,6 @@ nullable = false
 reads = ["scene.WeatherCompute"]
 writes = ["scene.WeatherCompute"]
 
-["classes"."WeatherCompute"."properties"."ShadowStrength"]
-name = "ShadowStrength"
-type = "Float"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.WeatherCompute"]
-writes = ["scene.WeatherCompute"]
-
-["classes"."WeatherCompute"."properties"."ShadowDistanceMetres"]
-name = "ShadowDistanceMetres"
-type = "Float"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.WeatherCompute"]
-writes = ["scene.WeatherCompute"]
-
-["classes"."WeatherCompute"."properties"."ShadowUpdateSeconds"]
-name = "ShadowUpdateSeconds"
-type = "Float"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.WeatherCompute"]
-writes = ["scene.WeatherCompute"]
-
 ["classes"."WeatherCompute"."properties"."AtmosphereDensityStrength"]
 name = "AtmosphereDensityStrength"
 type = "Float"
@@ -68079,42 +68835,6 @@ writes = ["scene.WeatherCompute"]
 
 ["classes"."WeatherCompute"."properties"."MaximumLod"]
 name = "MaximumLod"
-type = "Int32"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.WeatherCompute"]
-writes = ["scene.WeatherCompute"]
-
-["classes"."WeatherCompute"."properties"."ShadowsEnabled"]
-name = "ShadowsEnabled"
-type = "Bool"
-value_size = 1
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.WeatherCompute"]
-writes = ["scene.WeatherCompute"]
-
-["classes"."WeatherCompute"."properties"."ShadowResolution"]
-name = "ShadowResolution"
-type = "Int32"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.WeatherCompute"]
-writes = ["scene.WeatherCompute"]
-
-["classes"."WeatherCompute"."properties"."ShadowCascades"]
-name = "ShadowCascades"
 type = "Int32"
 value_size = 4
 kind = "Field"
@@ -70697,7 +71417,7 @@ name = "WorldStreamingService"
 creatable = false
 inherits = "Service"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Service", "scene.StreamingSettings"]
-property_count = 22
+property_count = 24
 
 ["classes"."WorldStreamingService"."properties"."Parent"]
 name = "Parent"
@@ -70894,6 +71614,30 @@ writes = ["scene.StreamingSettings"]
 
 ["classes"."WorldStreamingService"."properties"."GraceSeconds"]
 name = "GraceSeconds"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.StreamingSettings"]
+writes = ["scene.StreamingSettings"]
+
+["classes"."WorldStreamingService"."properties"."PlaceholderFade"]
+name = "PlaceholderFade"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.StreamingSettings"]
+writes = ["scene.StreamingSettings"]
+
+["classes"."WorldStreamingService"."properties"."FarPlaceholderRange"]
+name = "FarPlaceholderRange"
 type = "Float"
 value_size = 4
 kind = "Field"
@@ -76152,9 +76896,21 @@ items = ["None", "All", "Sides"]
 name = "PartType"
 items = ["Ball", "Block", "Cylinder", "Wedge", "CornerWedge"]
 
+["enums"."ParticleBlendMode"]
+name = "ParticleBlendMode"
+items = ["Normal", "Additive", "Multiply"]
+
 ["enums"."ParticleChannel"]
 name = "ParticleChannel"
 items = ["Rain", "Snow", "Hail", "All", "Debris"]
+
+["enums"."ParticleEmitter2DMode"]
+name = "ParticleEmitter2DMode"
+items = ["Angle", "Outward", "Inward"]
+
+["enums"."ParticleEmitter2DShape"]
+name = "ParticleEmitter2DShape"
+items = ["Point", "Line", "Rectangle", "Circle", "Ring", "Border"]
 
 ["enums"."ParticleEmitterShape"]
 name = "ParticleEmitterShape"

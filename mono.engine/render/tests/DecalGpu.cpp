@@ -10,6 +10,7 @@
 #include <engine/effects/ProjectedDecals.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -214,6 +215,39 @@ TEST_CASE("projected decals paint the surfaces inside their boxes", "[render][gp
 		CHECK(Red(At(stacked, 80 + 12, 80)));
 		std::swap(decals.Instances[0], decals.Instances[1]);
 		CHECK(Red(At(draw("albedo"), 80, 80)));
+	}
+
+	SECTION("through every projection") {
+		// Twenty metres high, so a metre is eight pixels as it is on the wall above. The
+		// wall stands where an oblique picture does not lean, and the box before it does.
+		view.Camera.OrthographicSize = 20;
+		view.Camera.ObliqueDistance = 10;
+		view.Camera.ObliqueAngleRadians = 0;
+		view.Camera.ObliqueDepth = .5f;
+		for (const auto projection :
+			 {scene::CameraProjection::Orthographic, scene::CameraProjection::Oblique}) {
+			INFO(scene::Describe(projection));
+			view.Camera.Projection = projection;
+			rows = {box(1, {0, 0, -10.5f}, {12, 12, .5f}), box(2, {-4, -4, -6.5f}, {2, 2, .5f})};
+			decals.Instances.clear();
+			const CapturedImage clean = draw("albedo");
+			decals.Instances = {
+				Paint({2, 3, -10}, toEye, {1, 1, .5f}, RED), Paint({-4, -4, -6}, toEye, {1, 1, .3f}, GREEN)
+			};
+			// Seen from the camera, so far closer than where parallel rays meet.
+			decals.Instances[0].FadeDistance = decals.Instances[1].FadeDistance = 60;
+			const CapturedImage painted = draw("albedo");
+			CHECK(ran);
+			CHECK(CountOf(painted, Red) >= 14 * 14);
+			CHECK(CountOf(painted, Red) <= 17 * 17);
+			CHECK(Red(At(painted, 80 + 16, 80 - 24)));
+			CHECK(CountOf(painted, Green) >= 14 * 14);
+			CHECK(CountOf(painted, Green) <= 17 * 17);
+			// Four metres nearer than where nothing leans, at half a metre each.
+			const int lean = projection == scene::CameraProjection::Oblique ? -16 : 0;
+			CHECK(Green(At(painted, uint32_t(80 - 32 + lean), 80 + 32)));
+			CHECK(Differing(painted, clean) <= 2 * 18 * 18);
+		}
 	}
 
 	SECTION("a picture stands upright and is not mirrored") {

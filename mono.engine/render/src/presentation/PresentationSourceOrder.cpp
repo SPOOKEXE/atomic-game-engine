@@ -16,6 +16,12 @@ namespace engine::render {
 				PresentationSource::ApplyOptionalRenderState(store, ecs::Entity(instance.Source), instance);
 			}
 		}
+		if (store.CountMatching<scene::LocalReveal>() != 0) {
+			for (scene::DrawInstance &instance : drawList.Instances) {
+				const auto *reveal = store.Get<scene::LocalReveal>(ecs::Entity(instance.Source));
+				instance.Reveal = reveal != nullptr ? reveal->Share : 0.0f;
+			}
+		}
 		// The ancestry those rows resolved against, so a later tree edit can be
 		// answered for the rows it moved rather than by rebuilding every row.
 		drawList.LodResolvedParents.clear();

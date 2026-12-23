@@ -41,9 +41,8 @@ namespace engine::scene {
 		// Where the presented image was drawn from.
 		core::CFrame Frame;
 
-		// Vertical field of view of the presented image, in radians. Zero takes the
-		// camera's own lens.
-		float FieldOfViewRadians = 0.0f;
+		// The lens it was drawn through.
+		scene::Camera Lens;
 
 		// The presented image's size, in the pixels `GetMouseLocation` reports.
 		core::Vector2 Size;

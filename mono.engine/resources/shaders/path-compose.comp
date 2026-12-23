@@ -1,0 +1,97 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Puts a real-time path tracer's light back on the surfaces it left (R08): the
+// diffuse layer's by their own colour, the specular one's by the reflectance it
+// was divided by. The sun is worked out here from how much of it is seen.
+
+#include "ray-enlarge.glsl"
+#include "camera-rays.glsl"
+#include "environment-brdf.glsl"
+#include "path-scatter.glsl"
+#include "surface-planes.glsl"
+#include "plant-shadow.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D depthImage;
+layout(set = 0, binding = 1) uniform sampler2D normalImage;
+layout(set = 0, binding = 2) uniform sampler2D materialImage;
+layout(set = 0, binding = 3) uniform sampler2D albedoImage;
+layout(set = 0, binding = 4) uniform sampler2D emissiveImage;
+layout(set = 0, binding = 5) uniform sampler2D diffuseLight;
+layout(set = 0, binding = 6) uniform sampler2D specularLight;
+layout(set = 0, binding = 7) uniform sampler2D guideImage;
+layout(set = 0, binding = 8) uniform sampler2D sunLight;
+// The rasteriser's maps of the sun, for the plants no ray meets.
+layout(set = 0, binding = 9) uniform sampler2D shadowImage;
+#define PORTAL_BEAM_SAMPLER_BINDING 10
+#define PORTAL_BEAM_SAMPLER_SET 0
+#define PORTAL_BEAM_UNIFORM_SET 2
+#define PORTAL_BEAM_UNIFORM_BINDING 1
+#include "portal-shadow-beams.glsl"
+#include "directional-shadow.glsl"
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D lit;
+
+layout(set = 2, binding = 0) uniform ComposeValues {
+	vec4 Right, Up, Forward;
+	vec4 Background; // w the sky's distance
+	vec4 Fog;		 // x where it starts, y where it is whole
+	vec4 ToSun, Sun;
+	ivec4 Size; // the scene, then the scale
+	mat4 LightViewProjection;
+	vec4 Eye;
+	vec4 Shadow; // x one with plants in the maps, y a texel of the near one, w how far around a depth of z
+	vec4 Viewer; // where the light of the picture arrives, which fog counts from
+} values;
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(pixel, values.Size.xy))) return;
+	float depth = texelFetch(depthImage, pixel, 0).r;
+	if (depth >= values.Background.w) {
+		imageStore(lit, pixel, vec4(values.Background.rgb, 1.0));
+		return;
+	}
+	vec4 albedo = texelFetch(albedoImage, pixel, 0), packed_ = texelFetch(normalImage, pixel, 0);
+	vec3 emissive = texelFetch(emissiveImage, pixel, 0).rgb;
+	// A surface with no normal brings its finished colour.
+	if (packed_.a < 0.5) {
+		imageStore(lit, pixel, vec4(emissive, albedo.a));
+		return;
+	}
+	vec4 material = texelFetch(materialImage, pixel, 0);
+	float leaf = material.g;
+	material.g = SurfaceMetalness(packed_.a, material.g);
+	vec3 normal = normalize(packed_.xyz * 2.0 - 1.0);
+	int scale = values.Size.z;
+	ivec2 traced = (values.Size.xy + scale - 1) / scale;
+	float slack = CameraSlack(values.Eye, values.Up, depth, 0.02);
+	vec3 diffuse = max(Enlarged(diffuseLight, guideImage, pixel, traced, scale, normal, depth, slack, material.r).rgb, vec3(0.0));
+	vec3 specular = max(Enlarged(specularLight, guideImage, pixel, traced, scale, normal, depth, slack, material.r).rgb, vec3(0.0));
+
+	vec2 at = (vec2(pixel) + 0.5) / vec2(values.Size.xy) * 2.0 - 1.0;
+	vec3 across = CameraAcross(values.Right, values.Up, at), along = CameraAlong(values.Eye, values.Forward, across);
+	vec3 world = CameraStart(values.Eye, across) + along * depth;
+	float metalness = material.g;
+	vec3 base = mix(vec3(0.04), albedo.rgb, metalness) * material.a;
+	vec3 reflectance = max(LayerReflectance(base, clamp(material.r, 0.045, 1.0), max(dot(normal, -normalize(along)), 1e-3)), vec3(1e-3));
+	vec3 light = emissive + albedo.rgb * (1.0 - metalness) * diffuse + reflectance * specular;
+	vec3 view = -normalize(along);
+	Lobes sun = EvaluateLobes(DrawnSurface(vec3(0.0), normal, view, albedo.rgb, material), view, values.ToSun.xyz);
+	vec3 shone = (albedo.rgb * (1.0 - metalness) * sun.Diffuse + sun.Specular) * PI +
+		albedo.rgb * SurfaceTransmission(packed_.a, leaf, normal, view, values.ToSun.xyz);
+	vec3 seen = texelFetch(sunLight, pixel, 0).rgb;
+	float plants = PlantsMapped(depth, values.Shadow.wz);
+	if (plants > 0.0) {
+		// Light through a leaf comes from its far side, so the shadow is asked there.
+		vec3 facing = dot(normal, values.ToSun.xyz) < 0.0 ? -normal : normal;
+		vec4 near = values.LightViewProjection * vec4(world, 1.0);
+		float mapped = DirectionalShadowVisibility(shadowImage, values.LightViewProjection, values.Shadow, world, facing, values.ToSun.xyz);
+		mapped = SunCascade(mapped, near.xyz / max(near.w, 1e-6), world, 1.0 - dot(facing, values.ToSun.xyz));
+		seen = min(seen, vec3(mix(1.0, mapped, plants)));
+	}
+	light += shone * values.Sun.rgb * seen;
+	float fog = clamp((distance(world, values.Viewer.xyz) - values.Fog.x) / max(values.Fog.y - values.Fog.x, 1e-4), 0.0, 1.0);
+	imageStore(lit, pixel, vec4(min(mix(light, values.Background.rgb, fog), vec3(65000.0)), albedo.a));
+}

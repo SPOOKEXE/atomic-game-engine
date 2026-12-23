@@ -198,14 +198,13 @@ namespace engine::render {
 		);
 		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
 		const SkyUniforms passUniforms =
-			captureUniforms
-				? *captureUniforms
-				: SkyUniformsOf(
-					  Prepared.Uniforms,
-					  ClipToEye(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.Uniforms.Eye)),
-					  scene::StarsEffect{.Enabled = false},
-					  0
-				  );
+			captureUniforms ? *captureUniforms
+							: SkyUniformsOf(
+								  Prepared.Uniforms,
+								  ClipToEye(Prepared.SkyViewProjection, glm::vec3(Prepared.CameraEye)),
+								  scene::StarsEffect{.Enabled = false},
+								  0
+							  );
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &passUniforms, sizeof(passUniforms));
 		SDL_PushGPUFragmentUniformData(Live.Command, 1, &fallback, sizeof(fallback));
 		SDL_PushGPUFragmentUniformData(Live.Command, 2, &Prepared.SceneLights, sizeof(Prepared.SceneLights));

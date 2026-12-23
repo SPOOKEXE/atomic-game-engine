@@ -13,9 +13,13 @@
 #include <engine/core/Name.hpp>
 #include <engine/render/resources/Flipbook.hpp>
 
+#include <glm/vec4.hpp>
+
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -118,6 +122,8 @@ namespace engine::render {
 	// @client
 	// @since v0.9
 	class TextureTable {
+		struct Entry;
+
 	  public:
 		// How much device memory the table will hold, in bytes.
 		//
@@ -155,12 +161,17 @@ namespace engine::render {
 
 		// View-driven mip residency (R06). With a nonzero `budget`, a texture
 		// whose mip chain is larger than `baseSide` keeps the chain on the CPU and
-		// is resident only from its first level at or under `baseSide`; views ask
-		// for finer levels with `RequestDetail`, and `UpdateStreaming` (once per
-		// frame) uploads them in priority order within `uploadPerFrame` bytes and
-		// keeps every texture inside `budget`, coarsening the least wanted first.
-		// A texture nobody asks for falls back to its base level. Zero turns it off
-		// for textures added afterwards.
+		// is resident only from its first level at or under `baseSide`. Views ask
+		// for finer levels with `RequestDetail`. `UpdateStreaming` (once per
+		// frame) uploads them in priority order, at most `uploadPerFrame` bytes a
+		// frame, a large level in bands over several. What the device holds,
+		// textures on their way in and out included, stays inside `budget`: finer
+		// detail than anybody asks for goes first, then the least wanted. Textures
+		// that do not stream and the tails, from an eighth of `baseSide` down, are
+		// always held, so they alone can pass it. A
+		// texture nobody asks for falls back to its base level. Levels blend in
+		// and out through `SamplerFor`. Zero turns it off for textures added
+		// afterwards.
 		void SetStreaming(size_t budget, size_t uploadPerFrame, uint32_t baseSide);
 
 		// The `uploadPerFrame` bytes while streaming is on, or zero for no limit.
@@ -168,10 +179,33 @@ namespace engine::render {
 		size_t UploadPerFrame() const {
 			return StreamBudget > 0 ? StreamUploadPerFrame : 0;
 		}
+		// Whether any texture may ask for detail.
+		bool Streaming() const {
+			return StreamBudget > 0;
+		}
 
-		// Asks for `level` (0 the full size) of a texture this frame, at
-		// `priority` (higher first). The finest request and highest priority win.
-		void RequestDetail(const core::Name &name, core::Name owner, uint32_t level, float priority);
+		// A texture that streams, good until the table next changes. Empty for one that is
+		// absent or stays whole.
+		class StreamHandle {
+		  public:
+			explicit operator bool() const {
+				return Held != nullptr;
+			}
+			// One order for all handles, so asks for one texture can be brought together.
+			auto operator<=>(const StreamHandle &) const = default;
+
+		  private:
+			friend class TextureTable;
+			Entry *Held = nullptr;
+		};
+		StreamHandle StreamOf(const core::Name &name, core::Name owner);
+
+		// Asks for the detail a view needs this frame, at `priority` (higher
+		// first): `texelsPerPixel` is how much of the texture, in texture
+		// coordinates, one pixel covers where it draws nearest. `soon` is the same for
+		// where the view is heading: it is brought in when there is room to spare. The
+		// finest requests and highest priority win.
+		void RequestDetail(StreamHandle texture, float texelsPerPixel, float priority, float soon = 1e30f);
 
 		// Holds `level` for `frames` frames ahead of need, as before a teleport.
 		void Prewarm(const core::Name &name, core::Name owner, uint32_t level, uint32_t frames);
@@ -188,8 +222,33 @@ namespace engine::render {
 			uint32_t Resident = 0;
 			uint32_t Base = 0;
 			uint32_t Levels = 0;
+			// Levels still being blended in, or out before they go.
+			float Fade = 0;
 		};
 		StreamState StreamingState(const core::Name &name, core::Name owner = {}) const;
+
+		// The whole table's streaming at a glance.
+		struct StreamTotals {
+			size_t Budget = 0;
+			// Device bytes now, and the most since `SetStreaming`, textures on their
+			// way in and out included.
+			size_t Held = 0;
+			size_t Peak = 0;
+			size_t UploadedLastFrame = 0;
+			// Streamed textures, those asked for lately, and those still coarser than asked.
+			uint32_t Textures = 0;
+			uint32_t Asked = 0;
+			uint32_t Waiting = 0;
+		};
+		StreamTotals StreamingTotals() const;
+
+		// The sampler a material reads `texture` through: `Sampler`, or one that
+		// holds back levels which are still blending in.
+		//
+		// A negative `bias` reads finer levels, in steps of a quarter down to minus
+		// two. It suits a scene drawn small and built back up over many frames,
+		// which would otherwise keep the small picture's blur.
+		SDL_GPUSampler *SamplerFor(const SDL_GPUTexture *texture, float bias = 0);
 
 		// Device bytes of every content texture, streamed or not.
 		size_t ResidentBytes() const {
@@ -323,7 +382,17 @@ namespace engine::render {
 		// @param name The name.
 		// @param owner The exact content namespace, or empty for shared content.
 		// @return The texture, or null.
+		//
+		// `Find` brings a streamed texture in whole, whatever else asks for it:
+		// an interface, a particle or a decal cannot say how large it draws.
+		// `FindWorn` is for a surface of a view, which has asked through
+		// `RequestDetail`; only one that no view asked for is brought in whole.
+		// `Peek` asks for nothing, for a reader that wants what is there.
+		//@{
 		SDL_GPUTexture *Find(const core::Name &name, core::Name owner = {}) const;
+		SDL_GPUTexture *FindWorn(const core::Name &name, core::Name owner = {}) const;
+		SDL_GPUTexture *Peek(const core::Name &name, core::Name owner = {}) const;
+		//@}
 
 		// What to sample when a drawable names no texture, or names one that is
 		// not here.
@@ -455,6 +524,12 @@ namespace engine::render {
 		// @since v0.10
 		FlipbookCell CellOf(const core::Name &name, double seconds, core::Name owner = {}) const;
 
+		// The average colour of an image in linear light, from up to 4,096 of its
+		// pixels, or of the default sheet for an empty name. Nothing for an image that
+		// is not here or whose pixels `Copy` could not give.
+		// @since v0.28
+		std::optional<glm::vec4> MeanOf(const core::Name &name, core::Name owner = {}) const;
+
 		// Empty for a fixed-rate sheet or missing name. The span remains valid
 		// until this texture is replaced or dropped.
 		std::span<const float> TimingOf(const core::Name &name, core::Name owner = {}) const;
@@ -477,11 +552,6 @@ namespace engine::render {
 		SDL_GPUSampler *Sampler() const {
 			return SharedSampler;
 		}
-
-		// The shared sampler reading `bias` levels finer, for a scene drawn small and
-		// built back up over many frames, which would otherwise keep the small
-		// picture's blur. Steps of a quarter level down to two; zero is `Sampler`.
-		SDL_GPUSampler *BiasedSampler(float bias);
 
 		// Returns the shared nearest-neighbour sampler.
 		SDL_GPUSampler *PixelSampler() const {
@@ -522,6 +592,10 @@ namespace engine::render {
 		}
 
 	  private:
+		static uint64_t TextureKey(const core::Name &name, core::Name owner) {
+			return (uint64_t(owner.Id()) << 32) | name.Id();
+		}
+
 		// The GPU composer reserves a map slot before submission and commits it without
 		// allocating afterwards. Its reservation never exposes an unfinished texture.
 		friend struct ImageGraphGpuState;
@@ -576,12 +650,35 @@ namespace engine::render {
 				std::shared_ptr<const assets::TextureData> Source;
 				uint32_t Base = 0;
 				uint32_t Resident = 0;
+				// What views need now, and what they will need on their way.
 				uint32_t Wanted = 0;
+				uint32_t Soon = 0;
 				float Priority = 0.0f;
 				uint64_t LastRequested = 0;
 				uint64_t PrewarmUntil = 0;
 				uint32_t PrewarmLevel = 0;
-				std::string Label;
+				// Bytes of the chain from each level down.
+				std::vector<size_t> ChainBytes;
+				// The coarsest level a full budget may push it to.
+				uint32_t Tail = 0;
+				// Levels the sampler holds back; see `SamplerFor`.
+				float Fade = 0;
+				// Set by `Find` and by `FindWorn`, from recording threads, through
+				// `std::atomic_ref`.
+				bool Touched = false;
+				bool Worn = false;
+				// The next finer chain while its new level arrives in bands.
+				SDL_GPUTexture *Incoming = nullptr;
+				uint32_t IncomingLevel = 0;
+				uint32_t IncomingRow = 0;
+				size_t IncomingBytes = 0;
+				TextureTable *Table = nullptr;
+
+				Streamed() = default;
+				Streamed(const Streamed &) = delete;
+				Streamed &operator=(const Streamed &) = delete;
+				// Hands an unfinished chain back, whichever way the entry went.
+				~Streamed();
 			};
 			std::shared_ptr<Streamed> Stream;
 		};
@@ -639,8 +736,6 @@ namespace engine::render {
 		uint64_t ContentGeneration = 1;
 		SDL_GPUSampler *SharedSampler = nullptr;
 		SDL_GPUSampler *NearestSampler = nullptr;
-		// By quarter levels of bias, from a quarter; made when first asked for.
-		std::array<SDL_GPUSampler *, 8> BiasedSamplers{};
 
 		// The default, outside `Textures` on purpose - see `Default()`. Its
 		// bytes are not counted against `MAXIMUM_BYTES`: it is sixteen kilobytes
@@ -682,7 +777,42 @@ namespace engine::render {
 		uint32_t StreamBaseSide = 256;
 		uint64_t StreamFrame = 1;
 		size_t StreamUploaded = 0;
+		size_t StreamPeak = 0;
+		// Device bytes of chains that are arriving, and of replaced ones that wait.
+		size_t IncomingBytes = 0;
+		size_t RetiredBytes = 0;
+		struct RetiredTexture {
+			uint64_t Frame;
+			SDL_GPUTexture *Texture;
+			size_t Bytes;
+		};
 		// Handles a swap replaced, released once no frame in flight can use them.
-		std::vector<std::pair<uint64_t, SDL_GPUTexture *>> Retired;
+		std::vector<RetiredTexture> Retired;
+		// The textures not at full blend, sorted by handle, and the samplers they read through.
+		std::vector<std::pair<const SDL_GPUTexture *, uint32_t>> Fading;
+		// Sampler steps for each level of blend and the levels they reach, and the
+		// quarter levels a bias goes finer.
+		static constexpr uint32_t FADE_STEPS = 8, FADE_LEVELS = 8, BIAS_STEPS = 8;
+		// By steps of blend, then of bias, each made when first read through.
+		std::vector<SDL_GPUSampler *> MaterialSamplers;
+
+		// Rows of a new level one frame uploads, and a chain that is ready to take over.
+		struct StreamBand {
+			Entry *Held;
+			uint32_t Row, Rows;
+			size_t Offset, Bytes;
+		};
+		struct StreamSwap {
+			Entry *Held;
+			SDL_GPUTexture *Texture;
+			uint32_t Level;
+		};
+		void
+		SendStreaming(std::span<const StreamBand> bands, std::span<const StreamSwap> swaps, size_t bytes);
+		SDL_GPUTexture *MakeStreamed(const Entry &entry, uint32_t firstLevel) const;
+		SDL_GPUSampler *MaterialSampler(uint32_t fade, uint32_t bias);
+		void DropIncoming(Entry &entry);
+		void Retire(SDL_GPUTexture *texture, size_t bytes);
+		size_t HeldBytes() const;
 	};
 }

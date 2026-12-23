@@ -34,7 +34,7 @@ layout(set = 3, binding = 0) uniform Pass {
 float RayLength(ivec2 pixel) {
 	vec2 uv = (vec2(pixel) + 0.5) / pass.Target.xy;
 	vec3 surface = WorldAtHardwareDepth(pass.InverseViewProjection, uv, texelFetch(depthImage, pixel, 0).r);
-	return length(surface - pass.Eye.xyz);
+	return length(surface - RayOrigin(pass.InverseViewProjection, uv, pass.Eye.xyz));
 }
 
 void main() {

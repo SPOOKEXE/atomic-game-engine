@@ -1102,6 +1102,14 @@ namespace client {
 	) {
 		std::ifstream input(path, std::ios::binary);
 		if (!input) {
+			// A built-in frame by name, whatever the set already calls by it.
+			for (const engine::core::Name frame : engine::graph::BuiltinFrames()) {
+				if (path != std::filesystem::path(frame.Text())) continue;
+				const engine::core::Name name(COMMAND_LINE_RENDER_PIPELINE);
+				profiles.Set(name, *engine::graph::BuiltinFrame(frame));
+				selected = name;
+				return true;
+			}
 			error = "could not open";
 			return false;
 		}

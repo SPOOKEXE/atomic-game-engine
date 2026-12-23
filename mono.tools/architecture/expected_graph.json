@@ -357,9 +357,13 @@
       "tier": "shared",
       "layer": 8,
       "links": [
+        "ang",
+        "angview",
         "collision",
         "core",
         "ecs",
+        "graphcore",
+        "gui",
         "parallel",
         "scene",
         "spatial",

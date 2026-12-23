@@ -220,6 +220,13 @@ namespace engine::scene {
 	// @since v0.18
 	bool SetLocalTransparency(ecs::Store &store, ecs::Entity instance, float value);
 
+	// Draws a hidden part on this machine alone, whole or as a share of its
+	// pixels, or stops doing so. Works on a replica, like `SetLocalTransparency`.
+	//
+	// @param share As `LocalReveal::Share`. 0 takes the row away.
+	// @return False when `instance` is not a `BasePart`.
+	bool SetLocalReveal(ecs::Store &store, ecs::Entity instance, float share);
+
 	// Registers the whole scene class tree, once per process.
 	//
 	// **Every class accessor here calls this first**, so a caller asking for

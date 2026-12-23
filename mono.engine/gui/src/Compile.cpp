@@ -875,6 +875,10 @@ namespace engine::gui {
 			return Fold(running, value.ZIndex);
 		}
 
+		uint64_t Fold(uint64_t running, const ParticleLayer &value) {
+			return Fold(running, value.ZIndex);
+		}
+
 		uint64_t Fold(uint64_t running, const Scale &value) {
 			return Fold(running, value.Factor);
 		}
@@ -1565,6 +1569,12 @@ namespace engine::gui {
 			};
 		}
 
+		// The radius of a `UICorner` on an element.
+		float RadiusOf(const Corner &corner, const Resolved &element) {
+			return corner.Radius.Scale * std::min(element.AbsoluteSize.X, element.AbsoluteSize.Y) +
+				   corner.Radius.Offset * element.Scale;
+		}
+
 		// Everything one element draws for itself, back to front.
 		//
 		// @return How many of the last commands are `UIStroke` outlines, which lie
@@ -1654,9 +1664,7 @@ namespace engine::gui {
 				if (const Corner *corner = store.Get<Corner>(child); corner != nullptr && !ownCorners) {
 					// Against the *smaller* axis, which is what stops a scale
 					// of 0.5 turning a wide element into an ellipse.
-					radius =
-						corner->Radius.Scale * std::min(resolved.AbsoluteSize.X, resolved.AbsoluteSize.Y) +
-						corner->Radius.Offset * resolved.Scale;
+					radius = RadiusOf(*corner, resolved);
 					cornered = true;
 				}
 				if (const Stroke *found = store.Get<Stroke>(child);
@@ -2521,6 +2529,48 @@ namespace engine::gui {
 			return result;
 		}
 
+		// Where a child paints among what it is compared with.
+		int32_t PaintOrder(const Store &store, Entity entity) {
+			if (const Element *element = store.Get<Element>(entity)) return element->ZIndex;
+			const ParticleLayer *particles = store.Get<ParticleLayer>(entity);
+			return particles != nullptr ? particles->ZIndex : 0;
+		}
+
+		// Leaves the place of an emitter's particles over its parent, an element or a
+		// collector.
+		void EmitParticleLayer(
+			const Store &store,
+			Entity emitter,
+			Entity instance,
+			Entity collector,
+			const Resolved &parent,
+			const Rect &clip,
+			const Color3 &tint,
+			float opacity,
+			DrawList &out
+		) {
+			DrawCommand command;
+			command.Kind = DrawKind::Particles;
+			command.Source = emitter;
+			command.Collector = collector;
+			command.Spatial = store.Get<SpatialCanvas>(collector) != nullptr;
+			command.Bounds = Rect{parent.AbsolutePosition, parent.AbsolutePosition + parent.AbsoluteSize};
+			command.Clip = clip;
+			command.Rotation = parent.AbsoluteRotation;
+			if (const ElementModifiers *own = store.Get<ElementModifiers>(instance);
+				own != nullptr && own->Corners != CornerMode::None) {
+				command.CornerRadius = detail::OwnCornerRadius(*own, parent.AbsoluteSize, parent.Scale);
+			} else {
+				store.EachChild(instance, [&](Entity child) {
+					if (const Corner *corner = store.Get<Corner>(child))
+						command.CornerRadius = RadiusOf(*corner, parent);
+				});
+			}
+			command.Tint = tint;
+			command.Transparency = 1.0f - opacity;
+			out.Commands.push_back(std::move(command));
+		}
+
 		void Walk(
 			Store &store,
 			Entity instance,
@@ -2783,6 +2833,12 @@ namespace engine::gui {
 				if (!detailed) {
 					return;
 				}
+				// Particles live in canvas pixels of their own, so neither a facet
+				// drawn once a record nor a zoomed canvas has a place for them.
+				if (store.Get<ParticleLayer>(child) != nullptr) {
+					if (virtualClip == nullptr && ActiveNodeCanvas == nullptr) children.push_back(child);
+					return;
+				}
 				const Resolved *below = store.Get<Resolved>(child);
 				if (below == nullptr || !below->Rendered) {
 					return;
@@ -2817,10 +2873,8 @@ namespace engine::gui {
 				ActiveNodeCanvas != nullptr && !ActiveNodeCanvas->Selected.empty() ? ActiveNodeCanvas
 																				   : nullptr;
 			std::stable_sort(children.begin(), children.end(), [&](Entity left, Entity right) {
-				const Element *a = store.Get<Element>(left);
-				const Element *b = store.Get<Element>(right);
-				const int32_t za = a != nullptr ? a->ZIndex : 0;
-				const int32_t zb = b != nullptr ? b->ZIndex : 0;
+				const int32_t za = PaintOrder(store, left);
+				const int32_t zb = PaintOrder(store, right);
 				if (za != zb || siblingScope == nullptr) {
 					return za < zb;
 				}
@@ -2828,6 +2882,25 @@ namespace engine::gui {
 			});
 
 			for (const Entity child : children) {
+				if (store.Get<ParticleLayer>(child) != nullptr) {
+					const Rect inside{
+						facetResolved.AbsolutePosition,
+						facetResolved.AbsolutePosition + facetResolved.AbsoluteSize
+					};
+					const bool clips = store.Get<Element>(instance)->ClipsDescendants;
+					EmitParticleLayer(
+						store,
+						child,
+						instance,
+						collector,
+						facetResolved,
+						clips ? facetResolved.Clip.Intersection(inside) : facetResolved.Clip,
+						tint,
+						opacity,
+						out
+					);
+					continue;
+				}
 				Rect childVirtualClip;
 				const Rect *childClip = virtualClip;
 				if (virtualClip != nullptr && store.Get<Element>(instance)->ClipsDescendants) {
@@ -3016,6 +3089,39 @@ namespace engine::gui {
 			std::move(heldOutlines.begin(), heldOutlines.end(), std::back_inserter(out.Commands));
 		}
 
+		// Everything under a collector, in paint order.
+		void WalkCollector(Store &store, Entity collector, const CompileRequest &request, DrawList &out) {
+			const ClassId object = Classes().Object;
+			std::vector<Entity> roots;
+			store.EachChild(collector, [&](Entity child) {
+				if (store.IsA(child, object) || store.Get<ParticleLayer>(child) != nullptr) {
+					roots.push_back(child);
+				}
+			});
+			std::stable_sort(roots.begin(), roots.end(), [&](Entity left, Entity right) {
+				return PaintOrder(store, left) < PaintOrder(store, right);
+			});
+
+			for (const Entity root : roots) {
+				if (store.Get<ParticleLayer>(root) != nullptr) {
+					const Resolved canvas = *store.Get<Resolved>(collector);
+					EmitParticleLayer(
+						store,
+						root,
+						collector,
+						collector,
+						canvas,
+						canvas.Clip,
+						Color3{1.0f, 1.0f, 1.0f},
+						1.0f,
+						out
+					);
+					continue;
+				}
+				Walk(store, root, collector, request, 1, Color3{1.0f, 1.0f, 1.0f}, 1.0f, out);
+			}
+		}
+
 		uint64_t FoldRequest(Store &store, const CompileRequest &request, Entity collector) {
 			uint64_t stamp = Fold(0, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&store)));
 			stamp = Fold(stamp, collector);
@@ -3195,6 +3301,7 @@ namespace engine::gui {
 			ScanRows<TextSizeLimits>,
 			ScanRows<Corner>,
 			ScanRows<Stroke>,
+			ScanRows<ParticleLayer>,
 			ScanRows<Scale>,
 			ScanRows<ElementModifiers>,
 			ScanRows<FlexItem>,
@@ -3647,22 +3754,7 @@ namespace engine::gui {
 			const size_t elements = List.Elements;
 			WorkDone.CollectorsWalked++;
 
-			std::vector<Entity> roots;
-			store.EachChild(collector, [&](Entity child) {
-				if (store.IsA(child, ids.Object)) {
-					roots.push_back(child);
-				}
-			});
-
-			std::stable_sort(roots.begin(), roots.end(), [&](Entity left, Entity right) {
-				const Element *a = store.Get<Element>(left);
-				const Element *b = store.Get<Element>(right);
-				return (a != nullptr ? a->ZIndex : 0) < (b != nullptr ? b->ZIndex : 0);
-			});
-
-			for (const Entity root : roots) {
-				Walk(store, root, collector, request, 1, Color3{1.0f, 1.0f, 1.0f}, 1.0f, List);
-			}
+			WalkCollector(store, collector, request, List);
 
 			// **`Global` is a re-sort of what `Sibling` produced**, rather than
 			// a second walk. The two behaviours differ only in whether depth
@@ -3676,9 +3768,7 @@ namespace engine::gui {
 					List.Commands.begin() + static_cast<std::ptrdiff_t>(first),
 					List.Commands.end(),
 					[&](const DrawCommand &left, const DrawCommand &right) {
-						const Element *a = store.Get<Element>(left.Source);
-						const Element *b = store.Get<Element>(right.Source);
-						return (a != nullptr ? a->ZIndex : 0) < (b != nullptr ? b->ZIndex : 0);
+						return PaintOrder(store, left.Source) < PaintOrder(store, right.Source);
 					}
 				);
 			}
@@ -3909,22 +3999,7 @@ namespace engine::gui {
 			List.Transforms.push_back({collector, transform->Origin, transform->Scale});
 		}
 
-		const Ids &ids = Classes();
-		std::vector<Entity> roots;
-		store.EachChild(collector, [&](Entity child) {
-			if (store.IsA(child, ids.Object)) {
-				roots.push_back(child);
-			}
-		});
-		std::stable_sort(roots.begin(), roots.end(), [&](Entity left, Entity right) {
-			const Element *a = store.Get<Element>(left);
-			const Element *b = store.Get<Element>(right);
-			return (a != nullptr ? a->ZIndex : 0) < (b != nullptr ? b->ZIndex : 0);
-		});
-
-		for (const Entity root : roots) {
-			Walk(store, root, collector, request, 1, Color3{1.0f, 1.0f, 1.0f}, 1.0f, List);
-		}
+		WalkCollector(store, collector, request, List);
 
 		if (const Layer *layer = store.Get<Layer>(collector);
 			layer != nullptr && layer->Behavior == ZIndexBehavior::Global) {
@@ -3932,9 +4007,7 @@ namespace engine::gui {
 				List.Commands.begin(),
 				List.Commands.end(),
 				[&](const DrawCommand &left, const DrawCommand &right) {
-					const Element *a = store.Get<Element>(left.Source);
-					const Element *b = store.Get<Element>(right.Source);
-					return (a != nullptr ? a->ZIndex : 0) < (b != nullptr ? b->ZIndex : 0);
+					return PaintOrder(store, left.Source) < PaintOrder(store, right.Source);
 				}
 			);
 		}

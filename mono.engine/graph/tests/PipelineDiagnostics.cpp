@@ -105,6 +105,42 @@ TEST_CASE("the default frame reports no warnings", "[graph][diagnostics]") {
 	}
 }
 
+TEST_CASE("every built-in frame compiles, survives text and reports no warnings", "[graph][diagnostics]") {
+	Kinds();
+	REQUIRE(engine::graph::BuiltinFrames().size() == 8);
+	for (const Name name : engine::graph::BuiltinFrames()) {
+		INFO(name.Text());
+		const engine::graph::PipelineDocument *document = engine::graph::BuiltinFrame(name);
+		REQUIRE(document != nullptr);
+		CHECK_FALSE(engine::graph::IsSubgraph(*document));
+		engine::graph::PipelineDocument read;
+		engine::graph::PipelineDocumentError error;
+		REQUIRE(
+			engine::graph::Read(engine::graph::Write(*document), read, error) ==
+			engine::graph::PipelineDocumentStatus::Ok
+		);
+		RenderGraph graph;
+		const auto replayed = engine::graph::ReplayDocument(read, nullptr, graph, error);
+		INFO(error.Reason);
+		REQUIRE(replayed == engine::graph::PipelineDocumentStatus::Ok);
+		engine::graph::CompiledGraph compiled;
+		Name offender;
+		REQUIRE(graph.Compile(compiled, offender) == engine::graph::GraphStatus::Ok);
+		// One that draws small ends at the view's size, with one motion pass.
+		const bool small = !name.Text().starts_with("Default");
+		for (const char *kind : {"upscale", "velocity"})
+			CHECK(std::ranges::count_if(compiled.PerView, [&](const engine::graph::NodeId id) {
+					  return graph.Find(id)->Kind == Name(kind);
+				  }) == (small ? 1 : 0));
+		// The flat frame has no pass that reads the whole world.
+		if (name != Name("Default 2D"))
+			for (const Diagnostic &one : Diagnose(graph)) {
+				INFO(engine::graph::Describe(one.Kind) << " on '" << one.Node.Text() << "': " << one.Message);
+				CHECK(one.Severity != DiagnosticSeverity::Warning);
+			}
+	}
+}
+
 TEST_CASE("internal lens scratch does not hide unused final output", "[graph][diagnostics]") {
 	Kinds();
 	RenderGraph graph;

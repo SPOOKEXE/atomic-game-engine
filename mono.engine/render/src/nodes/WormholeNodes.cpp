@@ -1139,7 +1139,7 @@ namespace engine::render {
 					true
 				);
 				if (!pass) return false;
-				const LightingUniforms lighting = LightingAt(mouthFrame.Position, 0, 1);
+				const LightingUniforms lighting = LightingAt({.Position = mouthFrame.Position}, 0, 1);
 				for (size_t face = 0; face < CUBE_FACES; ++face) {
 					const glm::mat4 viewProjection =
 						CubeFaceViewProjection(mouthFrame, CubeFace(face), CUBE_NEAR, farPlane);
@@ -1178,7 +1178,7 @@ namespace engine::render {
 								  cube->Face * uint32_t(CUBE_FACES),
 								  cube->Face,
 								  SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT},
-							 .Eye = mouthFrame.Position},
+							 .Viewer = {.Position = mouthFrame.Position}},
 							lighting,
 							pass
 						)) {
@@ -1302,7 +1302,7 @@ namespace engine::render {
 			};
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &through, sizeof(through));
 			const std::vector<uint8_t> &marked = doorway[planIndex][partner];
-			const LightingUniforms lighting = LightingAt({beyond.x, beyond.y, beyond.z}, 0, 1);
+			const LightingUniforms lighting = LightingAt({.Position = {beyond.x, beyond.y, beyond.z}}, 0, 1);
 			State->SecondarySlotMask = marked;
 			DrawWorldInto(pass, lighting, 0);
 			State->SecondarySlotMask = {};
@@ -1388,7 +1388,7 @@ namespace engine::render {
 					if (trailing[slot] != 0) worldMask[slot] = 0;
 
 			const core::Vector3 beyond{view.Eye.x, view.Eye.y, view.Eye.z};
-			const LightingUniforms lighting = LightingAt(beyond, 0, 1);
+			const LightingUniforms lighting = LightingAt({.Position = beyond}, 0, 1);
 			const SDL_GPUViewport whole{0, 0, float(output.Width), float(output.Height), 0, 1};
 			const SDL_Rect opening{view.Rect.X, view.Rect.Y, view.Rect.Width, view.Rect.Height};
 			// One pass over the layer: the opaque slots in `mask`, then the

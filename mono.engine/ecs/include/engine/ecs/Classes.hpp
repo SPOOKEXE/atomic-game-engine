@@ -229,6 +229,11 @@ namespace engine::ecs {
 		// readable from older documents while its canonical properties are saved.
 		bool DocumentWritable = true;
 
+		// Whether documents write this property at its default too, for an instance that
+		// has the components it reads. For a component whose presence is a setting: one
+		// left out would load as an instance without it.
+		bool DocumentsPresence = false;
+
 		// A legacy alias is redundant when a canonical property has the same
 		// document value. The names have static lifetime.
 		std::span<const core::Name> DocumentSupersededBy;

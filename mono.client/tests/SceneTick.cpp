@@ -1378,7 +1378,7 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	// simulation, and playing effects fire their events between the scripts and the emitters. Named
 	// input actions are sampled before all of it, and once more before the frame's scripts. Vegetation
 	// takes up finished chunks and asks for the ones that came near.
-	REQUIRE(timings.size() == 71);
+	REQUIRE(timings.size() == 72);
 	const auto hasTiming = [&timings](const std::string_view name) {
 		return std::ranges::any_of(timings, [name](const auto &timing) { return timing.Name == name; });
 	};

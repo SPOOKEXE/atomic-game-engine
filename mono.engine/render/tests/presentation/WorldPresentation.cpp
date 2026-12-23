@@ -4,6 +4,7 @@
 #include "presentation/PresentationSourceDamage.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -31,7 +32,10 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <spdlog/logger.h>
+#include <spdlog/sinks/callback_sink.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <memory>
@@ -1244,6 +1248,45 @@ TEST_CASE("world pipeline selection is qualified and replaced in one engine cach
 		Name("cinematic#17")
 	);
 	CHECK(renderer.ResolvePipelineIdentity(Name("cinematic#17"))->Revision != working->Revision);
+}
+
+TEST_CASE("a world that asks for an unknown rendering profile is told so", "[render][pipeline]") {
+	std::vector<std::string> warnings;
+	const auto sink = std::make_shared<spdlog::sinks::callback_sink_mt>([&](const auto &entry) {
+		if (entry.level == spdlog::level::warn)
+			warnings.emplace_back(entry.payload.data(), entry.payload.size());
+	});
+	engine::core::Log::Logger().sinks().push_back(sink);
+	const auto told = [&](std::string_view what) {
+		return std::ranges::any_of(warnings, [&](const std::string &line) {
+			return line.find(what) != std::string::npos;
+		});
+	};
+	engine::graph::PipelineSet own;
+	REQUIRE(own.Set(Name("main"), engine::graph::DefaultPbrDocument()));
+	engine::render::Renderer renderer;
+
+	// One of the game's, one of the engine's, and the setting a world starts with.
+	CHECK(engine::render::InstallWorldPipeline(own, renderer, 21, Name("main")) == Name("main#21"));
+	CHECK(
+		engine::render::InstallWorldPipeline(own, renderer, 21, Name("Ray Traced Quality")) ==
+		Name("Ray Traced Quality#21")
+	);
+	CHECK(engine::render::InstallWorldPipeline(own, renderer, 21, Name("Default PBR")) == Name("main#21"));
+	CHECK_FALSE(told("no rendering profile"));
+
+	// The game's first frame stands in, and Default PBR where the game has none.
+	CHECK(
+		engine::render::InstallWorldPipeline(own, renderer, 21, Name("Ray Traced Fast")) == Name("main#21")
+	);
+	CHECK(told("no rendering profile is called 'Ray Traced Fast'"));
+	CHECK(told("world 21 is drawn with 'main'"));
+	CHECK(
+		engine::render::InstallWorldPipeline({}, renderer, 22, Name("Ray Traced Fast")) ==
+		Name("Default PBR#22")
+	);
+	CHECK(told("world 22 is drawn with 'Default PBR'"));
+	std::erase(engine::core::Log::Logger().sinks(), sink);
 }
 
 TEST_CASE(

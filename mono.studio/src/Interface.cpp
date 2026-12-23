@@ -622,6 +622,7 @@ namespace studio {
 			Skinned("Input Actions", [&] { DrawInputActions(); });
 			Skinned("Effect Timeline", [&] { DrawEffectTimelinePanel(); });
 			Skinned("World Streaming", [&] { DrawWorldStreaming(); });
+			Skinned("Foliage", [&] { DrawFoliagePanel(); });
 			Skinned("Virtual Devices", [&] { DrawVirtualDevices(); });
 			Skinned("Vegetation", [&] { DrawVegetation(); });
 			Skinned("Physics Settings", [&] { DrawPhysicsSettings(); });
@@ -758,7 +759,7 @@ namespace studio {
 		}
 	}
 
-	void Editor::FocusSelection(Vector3 &position, float yaw, float pitch) {
+	void Editor::FocusSelection(Vector3 &position, float yaw, float pitch, bool flat) {
 		if (Selection.empty() || !SelectionWorld.IsValid()) {
 			return;
 		}
@@ -797,7 +798,7 @@ namespace studio {
 		// same reason the centre is a mean of positions: without bounds there
 		// is nothing to measure, and a fixed step is honest about that.
 		const CFrame rotation = CFrame::Angles(pitch, yaw, 0.0f);
-		position = centre - rotation.LookVector() * 18.0f;
+		position = flat ? centre : centre - rotation.LookVector() * 18.0f;
 	}
 
 	void Editor::DriveCamera() {
@@ -917,6 +918,7 @@ namespace studio {
 		// fields - the one place the extras array does not hold the state.
 		ViewportState *view = ExtraAt(target);
 		const bool focused = FocusedIsViewport && FocusedViewport == target;
+		const float panelHeight = target < Overlays.size() ? Overlays[target].Height : 0.0f;
 
 		if (played == target) {
 			return;
@@ -932,7 +934,9 @@ namespace studio {
 				ViewportHovered,
 				ViewportActive,
 				ViewportPanning,
-				focused
+				focused,
+				MainViewportFlatness,
+				panelHeight
 			);
 			return;
 		}
@@ -946,7 +950,9 @@ namespace studio {
 			view->Hovered,
 			view->Active,
 			view->Panning,
-			focused
+			focused,
+			view->Flatness,
+			panelHeight
 		);
 	}
 
@@ -959,7 +965,9 @@ namespace studio {
 		bool hovered,
 		bool active,
 		bool &panning,
-		bool focused
+		bool focused,
+		ViewportFlatness &flatness,
+		float panelHeight
 	) {
 		ImGuiIO &io = ImGui::GetIO();
 
@@ -1069,7 +1077,10 @@ namespace studio {
 				upInput -= 1.0f;
 			}
 		}
-		const Vector3 move = CameraRelativeMovement(rotation, forwardInput, rightInput, upInput);
+		// Going forward shows nothing in a flat view, so W and S go up and down it.
+		const Vector3 move = flatness.Flat
+								 ? CameraRelativeMovement(rotation, 0.0f, rightInput, upInput + forwardInput)
+								 : CameraRelativeMovement(rotation, forwardInput, rightInput, upInput);
 
 		// --- pan, dolly and focus -------------------------------------------
 		//
@@ -1102,7 +1113,10 @@ namespace studio {
 			// is no picked point to measure against, and a pan that changed
 			// pace with whatever happened to be in front of it is worse than
 			// one that is merely constant.
-			const float pace = speed * 0.0016f;
+			// A flat view does have a size, so there the pan holds what is under
+			// the pointer exactly.
+			const float pace =
+				flatness.Flat && panelHeight > 0.0f ? flatness.Height / panelHeight : speed * 0.0016f;
 			position = position - right * (io.MouseDelta.x * pace);
 			position = position + rotation.UpVector() * (io.MouseDelta.y * pace);
 		} else if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
@@ -1114,7 +1128,10 @@ namespace studio {
 		// the `looking` branch above already claimed the second - so this is
 		// the other half rather than a conflict.
 		if (overViewport && !looking && io.MouseWheel != 0.0f) {
-			position = position + forward * (io.MouseWheel * speed * 0.12f);
+			if (flatness.Flat)
+				flatness.Zoom(io.MouseWheel);
+			else
+				position = position + forward * (io.MouseWheel * speed * 0.12f);
 		}
 
 		// F frames the selection, which is the one navigation command that
@@ -1123,7 +1140,7 @@ namespace studio {
 		// It had the identical `WantCaptureKeyboard` guard and was dead in
 		// exactly the same circumstances.
 		if ((overViewport || focused) && keyboardAvailable && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
-			FocusSelection(position, yaw, pitch);
+			FocusSelection(position, yaw, pitch, flatness.Flat);
 		}
 
 		const float length = std::sqrt(move.X * move.X + move.Y * move.Y + move.Z * move.Z);
@@ -1133,7 +1150,7 @@ namespace studio {
 			// the same rate whether or not the game is running, and tying it to
 			// a fixed tick would freeze it in Edit mode where nothing ticks at
 			// all.
-			const float step = speed * io.DeltaTime / length;
+			const float step = (flatness.Flat ? flatness.Height : speed) * io.DeltaTime / length;
 			position = position + move * step;
 		}
 
@@ -1695,6 +1712,7 @@ namespace studio {
 			{"inputActions", "Input Actions", &ShowInputActions},
 			{"effectTimeline", "Effect Timeline", &ShowEffectTimeline},
 			{"worldStreaming", "World Streaming", &ShowWorldStreaming},
+			{"foliage", "Foliage", &ShowFoliage},
 			{"virtualDevices", "Virtual Devices", &ShowVirtualDevices},
 			{"vegetation", "Vegetation", &ShowVegetation},
 			{"physicsSettings", "Physics Settings", &ShowPhysicsSettings},

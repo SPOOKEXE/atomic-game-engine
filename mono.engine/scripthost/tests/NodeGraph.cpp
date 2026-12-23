@@ -833,7 +833,7 @@ TEST_CASE(
 local NG = NodeGraph
 -- Catalogue: every kind, with its properties.
 local kinds = NG.ImageKinds()
-assert(#kinds == 26, `kinds {#kinds}`)
+assert(#kinds == 27, `kinds {#kinds}`)
 local blur
 for _, kind in kinds do
 	if kind.Id == "image.blur" then blur = kind end
@@ -1020,7 +1020,7 @@ const invert = g.AddNode("image.invert");
 g.Link(noise, "Image", invert, "Image");
 g.SetOutput("image", invert);
 g.Bind(noise, "seed", "seed");
-if (NodeGraph.ImageKinds().length !== 26) throw new Error("kinds");
+if (NodeGraph.ImageKinds().length !== 27) throw new Error("kinds");
 const run = g.BeginImage("image");
 let progress = run.Step(1);
 if (progress.Done !== 1 || progress.Finished) throw new Error("one step");

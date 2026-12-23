@@ -37,6 +37,10 @@ TEST_CASE("a pointer frame retains its own routing facts after the source change
 		command.Clip = {{0, 0}, {100, 100}};
 		command.Key = "original";
 		list.Commands.push_back(command);
+		// Particles drawn over the button do not take its pointer.
+		command.Kind = DrawKind::Particles;
+		command.Source = collector;
+		list.Commands.push_back(command);
 		REQUIRE(detail::CapturePointerFrameFacts(store, list, {}, false, frame));
 		list.Commands.clear();
 		store.DestroyInstance(button);
@@ -50,7 +54,7 @@ TEST_CASE("a pointer frame retains its own routing facts after the source change
 	pointer.Collector = collector;
 	pointer.Down = true;
 	CHECK(detail::PointerPick(frame, pointer) == button);
-	REQUIRE(frame.Commands.size() == 1);
+	REQUIRE(frame.Commands.size() == 2);
 	CHECK(frame.Commands[0].Key == "original");
 	pointer.Inside = false;
 	CHECK(detail::PointerPick(frame, pointer) == ecs::NULL_ENTITY);

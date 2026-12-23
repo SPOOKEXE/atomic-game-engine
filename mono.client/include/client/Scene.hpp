@@ -277,6 +277,7 @@ namespace client {
 	//
 	// The file holds one document, or a set: a frame with the subgraphs it uses.
 	// A set's only frame is the one drawn, or the one named `main` when it has more.
+	// Where there is no such file, `path` may name one of `graph::BuiltinFrames`.
 	bool LoadRenderPipelineFile(
 		const std::filesystem::path &path,
 		engine::graph::PipelineSet &profiles,

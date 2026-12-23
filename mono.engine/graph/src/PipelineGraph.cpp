@@ -8,7 +8,6 @@
 namespace engine::graph {
 
 	namespace pipeline_graph_detail {
-		constexpr std::string_view DEFAULT_NAME = "Default PBR";
 
 		// A catalogue port when the document gave one, else the resource's name.
 		std::string
@@ -141,9 +140,8 @@ namespace engine::graph {
 		for (const core::Name name : FrameNames(set)) {
 			names.emplace_back(name.Text());
 		}
-		if (set.Find(core::Name(DEFAULT_NAME)) == nullptr) {
-			names.emplace_back(DEFAULT_NAME);
-		}
+		for (const core::Name name : BuiltinFrames())
+			if (set.Find(name) == nullptr) names.emplace_back(name.Text());
 		return names;
 	}
 
@@ -161,9 +159,8 @@ namespace engine::graph {
 				return ToAngGraph(*set.Find(held), &set, types, out, error);
 			}
 		}
-		if (name == DEFAULT_NAME) {
-			return ToAngGraph(DefaultPbrDocument(), &set, types, out, error);
-		}
+		for (const core::Name frame : BuiltinFrames())
+			if (frame.Text() == name) return ToAngGraph(*BuiltinFrame(frame), &set, types, out, error);
 		error = "no pipeline has that name";
 		return false;
 	}

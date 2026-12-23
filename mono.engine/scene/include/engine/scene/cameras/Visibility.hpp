@@ -242,6 +242,7 @@ namespace engine::scene {
 		//@{
 		uint64_t HierarchyMembership = 0;
 		uint64_t VisualMembership = 0;
+		uint64_t RevealMembership = 0;
 		//@}
 
 		// The Workspace the last sync found.

@@ -227,6 +227,11 @@ namespace client {
 			addFloat(view.Camera.FieldOfViewRadians);
 			addFloat(view.Camera.NearPlane);
 			addFloat(view.Camera.FarPlane);
+			signature = MixCameraTemporal(signature, static_cast<uint64_t>(view.Camera.Projection));
+			addFloat(view.Camera.OrthographicSize);
+			addFloat(view.Camera.ObliqueAngleRadians);
+			addFloat(view.Camera.ObliqueDepth);
+			addFloat(view.Camera.ObliqueDistance);
 			signature = MixCameraTemporal(signature, view.Camera.ImageWidth);
 			signature = MixCameraTemporal(signature, view.Camera.ImageHeight);
 			signature = MixCameraTemporal(signature, view.Target == nullptr ? 0 : view.Target->Width);
@@ -1062,6 +1067,20 @@ namespace client {
 			if (!Settings.GameFile.empty()) {
 				if (!LoadGameFile()) return false;
 			} else if (!(Settings.DataFactory && Settings.ScriptPath.empty()) && !BuildDemoWorlds()) {
+				return false;
+			}
+		}
+		if (!Settings.RenderingProfile.empty()) {
+			const engine::core::Name wanted(Settings.RenderingProfile);
+			if (engine::graph::FindFrame(RenderingProfiles, wanted) == nullptr) {
+				std::string names;
+				for (const engine::core::Name name : engine::graph::BuiltinFrames())
+					names += (names.empty() ? "" : ", ") + std::string(name.Text());
+				ENGINE_ERROR(
+					"--rendering-profile '{}' is not one of the game's profiles or a built-in: {}",
+					Settings.RenderingProfile,
+					names
+				);
 				return false;
 			}
 		}
@@ -4206,7 +4225,14 @@ namespace client {
 			RibbonRuns = {};
 
 			const auto installWorldPipeline = [&](engine::world::WorldId id) {
-				const engine::core::Name selectedProfile = Universe_->SettingsOf(id).RenderingProfile;
+				// The command line's, then what the world's `Lighting` says, then the
+				// world's own setting.
+				engine::core::Name selectedProfile(Settings.RenderingProfile);
+				if (!selectedProfile.IsValid())
+					Universe_->Enter(id, [&selectedProfile](engine::ecs::Store &store) {
+						selectedProfile = engine::scene::RenderingProfileOf(store);
+					});
+				if (!selectedProfile.IsValid()) selectedProfile = Universe_->SettingsOf(id).RenderingProfile;
 				auto installed = std::find_if(
 					InstalledWorldPipelines.begin(),
 					InstalledWorldPipelines.end(),
@@ -5184,16 +5210,13 @@ namespace client {
 					  !Input.State().IsButtonDown(engine::scene::MouseButton::Right))) &&
 					request.Display.Width > 0.0f && request.Display.Height > 0.0f) {
 					const float aspect = request.Display.Width / request.Display.Height;
-					const float slope = std::tan(Views.Camera().FieldOfViewRadians * 0.5f);
-					const float x = (2.0f * Input.State().MousePosition.X / request.Display.Width - 1.0f) *
-									aspect * slope;
-					const float y =
-						(1.0f - 2.0f * Input.State().MousePosition.Y / request.Display.Height) * slope;
-					engine::render::AdornmentPointer adornment;
-					adornment.Ray = engine::core::Ray{
-						Views.CameraFrame().Position,
-						Views.CameraFrame().VectorToWorldSpace(engine::core::Vector3{x, y, -1.0f}).Unit(),
+					const engine::core::Vector2 point{
+						2.0f * Input.State().MousePosition.X / request.Display.Width - 1.0f,
+						1.0f - 2.0f * Input.State().MousePosition.Y / request.Display.Height
 					};
+					engine::render::AdornmentPointer adornment;
+					adornment.Ray =
+						engine::scene::CameraRay(Views.CameraFrame(), Views.Camera(), aspect, point);
 					adornment.Position = Input.State().MousePosition;
 					adornment.PrimaryDown = Input.State().IsButtonDown(engine::scene::MouseButton::Left);
 					adornment.SecondaryDown = Input.State().IsButtonDown(engine::scene::MouseButton::Right);
@@ -5224,6 +5247,17 @@ namespace client {
 										   );
 				}
 				interfaceContinuous = InterfaceHasViewport;
+				// The frame after the last particle draws too, to be rid of it.
+				if (engine::effects::AdvanceInterfaceParticles(
+						store,
+						InterfaceList.Commands(),
+						InterfaceList.Signature(),
+						request.Seconds,
+						InterfaceParticles
+					)) {
+					Interface.SubmitParticles(InterfaceParticles);
+					interfaceContinuous = true;
+				}
 				if (hasInterfaceCommands) {
 					// A retained viewport still observes its scene and update policy on
 					// a list cache hit. Its renderer owns that narrower cache, while the

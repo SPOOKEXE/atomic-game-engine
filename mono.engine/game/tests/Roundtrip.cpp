@@ -300,6 +300,74 @@ TEST_CASE("retired cloud class names load as CloudCompute", "[game][roundtrip][c
 	CHECK(store.Get<engine::scene::CloudCompute>(cloud)->Steps == engine::scene::CloudCompute{}.Steps);
 }
 
+TEST_CASE("a CloudShadows child of an old world becomes its cloud's shadows", "[game][roundtrip][clouds]") {
+	engine::game::RegisterGameClasses();
+	const std::string shadowItem = "<Item class=\"CloudShadows\" name=\"Weather Cloud Shadows\" id=\"3\">"
+								   "<Property name=\"Strength\" type=\"float\">0.72</Property>"
+								   "<Property name=\"DistanceMetres\" type=\"float\">2048</Property>"
+								   "<Property name=\"Cascades\" type=\"int\">2</Property>";
+	Universe worlds;
+	std::string error;
+	const std::string document = "<World format=\"3\" name=\"OldWeather\">"
+								 "<Item class=\"WeatherCompute\" name=\"Weather\" id=\"1\">"
+								 "<Item class=\"CloudShadows\" name=\"Own\" id=\"5\">"
+								 "<Property name=\"Enabled\" type=\"bool\">false</Property></Item></Item>"
+								 "<Item class=\"CloudCompute\" name=\"Layer\" id=\"2\">"
+								 "<Property name=\"Source\" type=\"ref\">1</Property>" +
+								 shadowItem +
+								 "</Item></Item>"
+								 "<Item class=\"CloudCompute\" name=\"Plain\" id=\"4\"/>"
+								 "<Item class=\"CloudCompute\" name=\"Kept\" id=\"6\">"
+								 "<Item class=\"CloudShadows\" name=\"Holder\" id=\"7\">"
+								 "<Item class=\"Folder\" name=\"Inside\" id=\"8\"/></Item></Item>"
+								 "<Item class=\"CloudCompute\" name=\"Untouched\" id=\"9\">"
+								 "<Property name=\"Source\" type=\"ref\">1</Property>"
+								 "<Item class=\"CloudShadows\" name=\"Defaults\" id=\"10\"/></Item>"
+								 "</World>";
+	const WorldId loaded = engine::game::ReadWorldDocument(worlds, document, {}, error);
+	INFO(error);
+	REQUIRE(loaded.IsValid());
+	const auto named = [](Store &store, std::string_view name) {
+		Entity found = NULL_ENTITY;
+		store.EachRoot([&](Entity root) {
+			if (store.InstanceNameOf(root) == Name(name)) found = root;
+		});
+		REQUIRE(found != NULL_ENTITY);
+		return found;
+	};
+	const auto check = [&](Store &store) {
+		const Entity layer = named(store, "Layer"), weather = named(store, "Weather");
+		const auto *shadows = store.Get<engine::scene::CloudShadows>(layer);
+		REQUIRE(shadows != nullptr);
+		CHECK(shadows->Strength == Catch::Approx(0.72f));
+		CHECK(shadows->DistanceMetres == 2048.0f);
+		CHECK(shadows->Cascades == 2);
+		CHECK(shadows->Enabled);
+		CHECK(store.Get<engine::scene::CloudSource>(layer)->Source == weather);
+		CHECK_FALSE(store.Get<engine::scene::WeatherCompute>(weather)->ShadowsEnabled);
+		CHECK(store.FindFirstChild(layer, "Weather Cloud Shadows") == NULL_ENTITY);
+		CHECK(store.FindFirstChild(weather, "Own") == NULL_ENTITY);
+		CHECK_FALSE(store.Has<engine::scene::CloudShadows>(named(store, "Plain")));
+		// Settings left at their defaults still count, over a weather that casts none.
+		const auto *untouched = store.Get<engine::scene::CloudShadows>(named(store, "Untouched"));
+		REQUIRE(untouched != nullptr);
+		CHECK(*untouched == engine::scene::CloudShadows{});
+		// One that holds something stays, and its cloud has its settings.
+		const Entity kept = named(store, "Kept");
+		CHECK(store.Has<engine::scene::CloudShadows>(kept));
+		CHECK(store.FindFirstChild(store.FindFirstChild(kept, "Holder"), "Inside") != NULL_ENTITY);
+	};
+	worlds.Enter(loaded, check);
+	// It is saved the new way, and reads back the same.
+	const std::string saved = engine::game::WriteWorldDocument(worlds, loaded, error);
+	CHECK(saved.find("ShadowStrength") != std::string::npos);
+	CHECK(saved.find("Weather Cloud Shadows") == std::string::npos);
+	Universe others;
+	const WorldId again = engine::game::ReadWorldDocument(others, saved, {}, error);
+	REQUIRE(again.IsValid());
+	others.Enter(again, check);
+}
+
 TEST_CASE("a ClothGroup saved before Bounciness loads it unset", "[game][roundtrip]") {
 	// cloth-remake.md U14: worlds hold properties by name, so a group written
 	// before the row had Bounciness takes the unset -1 and keeps the Damping

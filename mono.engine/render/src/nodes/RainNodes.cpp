@@ -310,7 +310,7 @@ namespace engine::render {
 		});
 		if (!(rate > 0.0f) && !rainsNearby) return true;
 		const float extent = std::clamp(view.RainExposureExtentMetres, 4.0f, 4096.0f);
-		const core::Vector3 eye = Input.VisibilityCameraFrame.Position;
+		const core::Vector3 eye = Prepared.Focus;
 		const bool due = !world.Valid || State->FrameCounter - world.DrawnFrame >= RAIN_MAP_INTERVAL_FRAMES ||
 						 world.Extent != extent ||
 						 (world.Direction - view.RainDirection).Magnitude() > 0.01f ||

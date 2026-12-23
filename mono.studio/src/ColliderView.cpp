@@ -190,6 +190,7 @@ namespace studio {
 			// Resolved once for the walk, not per part - the same decision
 			// `physics::NarrowPhase` makes about the same table.
 			const engine::scene::CollisionShapes *shapes = engine::scene::CollisionShapesOf(store);
+			const Vector3 around = panel.Around();
 
 			store.Each<
 				const engine::scene::Transform,
@@ -199,7 +200,7 @@ namespace studio {
 				if (drawn >= OUTLINE_SEGMENTS) {
 					return;
 				}
-				if ((placement.Frame.Position - panel.Eye).Magnitude() > OUTLINE_REACH) {
+				if ((placement.Frame.Position - around).Magnitude() > OUTLINE_REACH) {
 					return;
 				}
 

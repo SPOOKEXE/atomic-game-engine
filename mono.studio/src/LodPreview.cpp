@@ -153,7 +153,7 @@ namespace studio {
 
 		const float area = ProjectedArea(panel, transform->Frame, bounds->HalfExtent);
 		const uint8_t selected = engine::scene::SelectLevel(lod, *catalogue, visual->Mesh, area);
-		const float distance = (transform->Frame.Position - panel.Eye).Magnitude();
+		const float distance = panel.DistanceTo(transform->Frame.Position);
 		// Distance preferences force a minimum coarse level. The renderer's
 		// lod-select.comp applies the same max, so the label follows its page.
 		return std::min<uint8_t>(

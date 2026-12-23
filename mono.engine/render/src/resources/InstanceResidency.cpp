@@ -126,6 +126,7 @@ namespace engine::render {
 			   entry.ObjectLabel == source.ObjectLabel && entry.SemanticLabel == source.SemanticLabel &&
 			   entry.PartLabel == source.PartLabel && entry.Alpha == source.Alpha &&
 			   entry.Resample == source.Resample && entry.Effect == source.Effect &&
+			   entry.Reveal == source.Reveal &&
 			   std::memcmp(&entry.MeshCentre, &mesh.Centre, sizeof(core::Vector3)) == 0 &&
 			   std::memcmp(&entry.MeshExtent, &mesh.Extent, sizeof(core::Vector3)) == 0;
 	}
@@ -246,6 +247,7 @@ namespace engine::render {
 			entry.Alpha = source->Alpha;
 			entry.Resample = source->Resample;
 			entry.Effect = source->Effect;
+			entry.Reveal = source->Reveal;
 			entry.MeshCentre = mesh->Centre;
 			entry.MeshExtent = mesh->Extent;
 		}

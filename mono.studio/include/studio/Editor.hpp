@@ -47,6 +47,7 @@
 #include <engine/delivery/Uploader.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/StoreFwd.hpp>
+#include <engine/effects/InterfaceParticles.hpp>
 #include <engine/effects/Particles.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/game/ScriptNetwork.hpp>
@@ -1569,6 +1570,14 @@ namespace studio {
 		// The active world's streaming cells: their table, counters, checks, the
 		// edits to declarations and a budget from a recorded path.
 		void DrawWorldStreaming();
+		// The brush that plants a `FoliageField`.
+		void DrawFoliagePanel();
+		// Shows the brush under the pointer and makes the stroke it is dragged.
+		void PaintFoliage(size_t viewport, const PanelProjection &panel);
+		// Ends the stroke that is held, as one undo step.
+		void FinishFoliageStroke();
+		// Goes on with the proxy bake the streaming panel started.
+		void StepStreamingProxies();
 		// The active world's virtual devices: status, counters and the values of one.
 		void DrawVirtualDevices();
 		// The active world's vegetation layers, the species they grow and an editor
@@ -1692,6 +1701,16 @@ namespace studio {
 		ViewportDiagnostics &FocusedDiagnostics();
 		// Freezes the focused viewport's virtual camera at its presented pose.
 		void LockFocusedVirtualCamera();
+
+		// The flat view of one panel, and turning it on and off. On keeps what the panel
+		// is aimed at in place and at its size, and so does off.
+		//@{
+		ViewportFlatness &FlatnessOf(size_t viewport);
+		void SetViewportFlat(size_t viewport, bool flat);
+		//@}
+
+		// Looks at what a panel is aimed at from one side, flat.
+		void FaceViewport(size_t viewport, ViewportSide side);
 		// Opens or closes every panel, extra viewport and running plugin widget.
 		void SetEveryPanel(bool open);
 
@@ -1763,7 +1782,7 @@ namespace studio {
 		// from a stray keypress loses the view somebody had.
 		//
 		// @param position The camera position to adjust, in place.
-		void FocusSelection(engine::core::Vector3 &position, float yaw, float pitch);
+		void FocusSelection(engine::core::Vector3 &position, float yaw, float pitch, bool flat);
 
 		// The editor camera, driven from the mouse and the keyboard.
 		//
@@ -1922,6 +1941,9 @@ namespace studio {
 		//
 		// @param focused Whether this is the panel the keyboard is in. Frees WASD
 		//        and F from needing the pointer over the rectangle.
+		// @param flatness    How the panel flattens the world. The wheel zooms a flat
+		//        one, and its pan and flight follow the size of its picture.
+		// @param panelHeight The panel's height in pixels, or zero before it has drawn.
 		void DriveCameraFor(
 			engine::core::CFrame &frame,
 			float &yaw,
@@ -1931,7 +1953,9 @@ namespace studio {
 			bool hovered,
 			bool active,
 			bool &panning,
-			bool focused
+			bool focused,
+			ViewportFlatness &flatness,
+			float panelHeight
 		);
 
 		// The explorer's state for one world: what is open in it, and the tree
@@ -4661,6 +4685,10 @@ namespace studio {
 		// worlds whose authored pipeline names are identical.
 		std::unordered_map<uint32_t, engine::core::Name> PipelineSelected;
 
+		// The profile each of those was installed for, which a script can change
+		// through `Lighting.RenderingProfile` at any time.
+		std::unordered_map<uint32_t, engine::core::Name> PipelineRequested;
+
 		// The seam between the editor's breakpoints and whoever edits them.
 		struct BreakpointRuns;
 
@@ -5120,6 +5148,7 @@ namespace studio {
 		float CameraSpeed = 24.0f;
 		ViewportCameraMemory CameraMemory;
 		ViewportDiagnostics MainViewportDiagnostics;
+		ViewportFlatness MainViewportFlatness;
 		//@}
 
 		// How big a texture the world is drawn into, from the main viewport
@@ -5154,6 +5183,7 @@ namespace studio {
 			float Speed = 24.0f;
 			ViewportCameraMemory CameraMemory;
 			ViewportDiagnostics Diagnostics;
+			ViewportFlatness Flatness;
 			//@}
 
 			// What the pointer is doing to this panel.
@@ -5276,9 +5306,9 @@ namespace studio {
 			// because there is no texture to disagree with.
 			//@{
 			engine::core::CFrame PresentedFrame;
-			float PresentedFieldOfView = 0.0f;
-			float PresentedNearPlane = 0.0f;
-			float PresentedFarPlane = 0.0f;
+			// arch-waiver ecs-copy: the lens of a picture already taken, which the live
+			// camera has moved on from.
+			engine::scene::Camera PresentedLens;
 			engine::world::WorldId PresentedWorld;
 			bool Presented = false;
 			//@}
@@ -5294,7 +5324,8 @@ namespace studio {
 			float CanvasWidth = 0.0f;
 			float CanvasHeight = 0.0f;
 			engine::core::CFrame PointerEye;
-			float PointerFieldOfView = 0.0f;
+			// arch-waiver ecs-copy: what this panel drew with, read once later in the frame.
+			engine::scene::Camera PointerLens;
 			//@}
 
 			// Drop frame-local draw state while keeping the last rendered camera.
@@ -5376,6 +5407,9 @@ namespace studio {
 		// `gui::Compiled` is for. A fresh one per frame would compute a
 		// signature, find nothing to compare it against and rebuild every time.
 		std::vector<engine::gui::Compiled> GuiLists;
+
+		// The particles in each of those lists, as last drawn.
+		std::vector<engine::effects::InterfaceParticleFrame> GuiParticles;
 
 		// The retained scene, game UI, host UI, and geometry signatures for each
 		// viewport. A turn in the round robin can update one image without
@@ -5551,6 +5585,9 @@ namespace studio {
 
 			// Drag an axis to grow along it.
 			Scale,
+
+			// Paint with what the Foliage panel is set to. It selects nothing.
+			Brush,
 
 			// Drag over a surface to paint the mask the Surface Masks panel holds.
 			PaintMask,
@@ -6852,6 +6889,7 @@ namespace studio {
 		bool ShowInputActions = false;
 		bool ShowEffectTimeline = false;
 		bool ShowWorldStreaming = false;
+		bool ShowFoliage = false;
 		bool ShowVirtualDevices = false;
 		bool ShowStreamingCells = false;
 		bool ShowVegetation = false;
@@ -8240,7 +8278,7 @@ namespace studio {
 	// grows by adding a row rather than by editing `Editor::NewGame`. See the
 	// definition in `Editor.cpp` for what a row means and why the keys are
 	// fixed.
-	const std::array<Editor::DefaultWorldEntry, 22> &DefaultWorldCatalogue();
+	const std::array<Editor::DefaultWorldEntry, 24> &DefaultWorldCatalogue();
 
 	// Lays the default place's floor: an anchored 512 by 1 by 512 `Part` named
 	// `Baseplate` in Workspace, its top face at y = 0. Installs the services

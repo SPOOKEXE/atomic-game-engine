@@ -506,9 +506,7 @@ namespace engine::render {
 	) {
 		const core::Name contentOwner = view.ContentOwnerOf(view.WorldName);
 		const float focal =
-			view.Target != nullptr
-				? float(view.Target->Height) / (2.0f * std::tan(view.Camera.FieldOfViewRadians * 0.5f))
-				: 1024.0f;
+			view.Target != nullptr ? 0.5f * float(view.Target->Height) * view.SeenFrom().Zoom : 1024.0f;
 		for (size_t index = 0; index < looks.size(); ++index) {
 			Eye &eye = tables.Eyes[index];
 			if (eye.ChunkRows.empty()) continue;
@@ -530,18 +528,18 @@ namespace engine::render {
 						if (name.IsValid()) {
 							const core::Name owner =
 								state.TextureContentOwnerWithFallback(name, contentOwner, view.WorldName, {});
-							SDL_GPUTexture *const found = state.Textures.Find(name, owner);
+							SDL_GPUTexture *const found = state.Textures.FindWorn(name, owner);
 							// Leaves without their holes are worse than no leaves for a moment.
 							if (found == nullptr && state.AwaitingTexture(name, owner)) return;
 							call.Texture = found != nullptr ? found : state.Textures.Missing();
-							uint32_t width = 0, height = 0;
-							if (!looks[index].Casts && state.Textures.SizeOf(name, width, height, owner)) {
+							if (!looks[index].Casts) {
+								// The picture is taken as spanning the plant once.
 								const float pixels =
 									2.0f * ladder.Row.Centre.w * focal / std::max(ladder.Nearest, 0.5f);
-								const float ratio = float(std::max(width, height)) / std::max(pixels, 1.0f);
-								state.Textures.RequestDetail(
-									name, owner, ratio <= 1.0f ? 0u : uint32_t(std::log2(ratio)), pixels
-								);
+								if (const auto stream = state.Textures.StreamOf(name, owner))
+									state.Textures.RequestDetail(
+										stream, 1.0f / std::max(pixels, 1.0f), pixels
+									);
 							}
 						}
 						call.Colour = {colour[0], colour[1], colour[2], colour[3]};

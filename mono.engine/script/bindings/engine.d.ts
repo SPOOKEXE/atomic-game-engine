@@ -1021,7 +1021,10 @@ declare namespace Enum {
 	interface OutlineMode extends EnumItem { readonly __enum: "OutlineMode"; }
 	interface PaddingMode extends EnumItem { readonly __enum: "PaddingMode"; }
 	interface PartType extends EnumItem { readonly __enum: "PartType"; }
+	interface ParticleBlendMode extends EnumItem { readonly __enum: "ParticleBlendMode"; }
 	interface ParticleChannel extends EnumItem { readonly __enum: "ParticleChannel"; }
+	interface ParticleEmitter2DMode extends EnumItem { readonly __enum: "ParticleEmitter2DMode"; }
+	interface ParticleEmitter2DShape extends EnumItem { readonly __enum: "ParticleEmitter2DShape"; }
 	interface ParticleEmitterShape extends EnumItem { readonly __enum: "ParticleEmitterShape"; }
 	interface ParticleEmitterShapeInOut extends EnumItem { readonly __enum: "ParticleEmitterShapeInOut"; }
 	interface ParticleEmitterShapeStyle extends EnumItem { readonly __enum: "ParticleEmitterShapeStyle"; }
@@ -1653,12 +1656,30 @@ declare namespace Enum {
 		readonly Wedge: PartType;
 		readonly CornerWedge: PartType;
 	};
+	const ParticleBlendMode: {
+		readonly Normal: ParticleBlendMode;
+		readonly Additive: ParticleBlendMode;
+		readonly Multiply: ParticleBlendMode;
+	};
 	const ParticleChannel: {
 		readonly Rain: ParticleChannel;
 		readonly Snow: ParticleChannel;
 		readonly Hail: ParticleChannel;
 		readonly All: ParticleChannel;
 		readonly Debris: ParticleChannel;
+	};
+	const ParticleEmitter2DMode: {
+		readonly Angle: ParticleEmitter2DMode;
+		readonly Outward: ParticleEmitter2DMode;
+		readonly Inward: ParticleEmitter2DMode;
+	};
+	const ParticleEmitter2DShape: {
+		readonly Point: ParticleEmitter2DShape;
+		readonly Line: ParticleEmitter2DShape;
+		readonly Rectangle: ParticleEmitter2DShape;
+		readonly Circle: ParticleEmitter2DShape;
+		readonly Ring: ParticleEmitter2DShape;
+		readonly Border: ParticleEmitter2DShape;
 	};
 	const ParticleEmitterShape: {
 		readonly Box: ParticleEmitterShape;
@@ -3376,6 +3397,12 @@ declare interface CloudCompute extends Instance {
 	Height: number;
 	Seed: number;
 	Shader: Enum.CloudComputeShader;
+	ShadowCascades: number;
+	ShadowDistanceMetres: number;
+	ShadowResolution: number;
+	ShadowStrength: number;
+	ShadowUpdateSeconds: number;
+	ShadowsEnabled: boolean;
 	Source: Instance;
 	Steps: number;
 	Thickness: number;
@@ -3630,12 +3657,6 @@ declare interface WeatherCompute extends CloudCompute {
 	PressureVariationHectopascals: number;
 	RainEvaporation: number;
 	RainFallSpeedMetresPerSecond: number;
-	ShadowCascades: number;
-	ShadowDistanceMetres: number;
-	ShadowResolution: number;
-	ShadowStrength: number;
-	ShadowUpdateSeconds: number;
-	ShadowsEnabled: boolean;
 	ShearMetresPerSecond: number;
 	SoundingLevels: number;
 	StormIntensity: number;
@@ -4566,57 +4587,6 @@ declare interface EffectEvent extends Instance {
 	VelocityInheritance: number;
 }
 
-declare interface InputActionMap extends ValueBase {
-	Value: string;
-}
-
-declare interface VegetationLayer extends Instance {
-	Bend: boolean;
-	BendStrength: number;
-	Biome: string;
-	Clearings: string;
-	ClimateScale: number;
-	ColdColor: Color3;
-	Collide: boolean;
-	Density: number;
-	DetailScale: number;
-	DryColor: Color3;
-	Enabled: boolean;
-	Fertility: number;
-	FertilityVariation: number;
-	GroundDistance: number;
-	LapseRate: number;
-	LushColor: Color3;
-	Mask: string;
-	Moisture: number;
-	MoistureVariation: number;
-	MossColor: Color3;
-	Season: number;
-	Seed: number;
-	Species: string;
-	Temperature: number;
-	TemperatureVariation: number;
-	ViewDistance: number;
-	WaterLevel: number;
-	Wind: number;
-}
-
-declare interface VegetationSpecies extends Instance {
-	Recipe: string;
-}
-
-declare interface VegetationMesh extends Instance {
-}
-
-declare interface VegetationKind extends FoliageSpecies {
-}
-
-declare interface VegetationField extends FoliageField {
-}
-
-declare interface VegetationTrunk extends Part {
-}
-
 declare interface GuiBase extends Instance {
 }
 
@@ -5323,6 +5293,99 @@ declare interface UIVirtualCollection extends Instance {
 	SetVirtualPage(first: number, extentBefore: number, records: { Key: string; Extent?: number; Fields: Record<string, unknown> }[], revision: number): void;
 }
 
+declare interface ParticleEmitter2D extends UIComponent {
+	Acceleration: Vector2;
+	AlignToVelocity: boolean;
+	BlendMode: Enum.ParticleBlendMode;
+	Color: ColorSequence;
+	Drag: number;
+	EmissionAngle: number;
+	EmissionMode: Enum.ParticleEmitter2DMode;
+	EmitterSize: UDim2;
+	Enabled: boolean;
+	FlipbookFramerate: NumberRange;
+	FlipbookFrames: number;
+	FlipbookLayout: Enum.ParticleFlipbookLayout;
+	FlipbookMode: Enum.ParticleFlipbookMode;
+	FlipbookStartRandom: boolean;
+	Lifetime: NumberRange;
+	LockedToParent: boolean;
+	MaxParticles: number;
+	MaxSpeed: number;
+	NoiseFrequency: number;
+	NoiseScrollSpeed: number;
+	NoiseStrength: number;
+	Position: UDim2;
+	RadialAcceleration: number;
+	Rate: number;
+	RateOverDistance: number;
+	RotSpeed: NumberRange;
+	Rotation: NumberRange;
+	Shape: Enum.ParticleEmitter2DShape;
+	Size: NumberSequence;
+	SoftParticles: boolean;
+	Speed: NumberRange;
+	Spread: number;
+	Squash: NumberSequence;
+	TangentialAcceleration: number;
+	Texture: string;
+	TimeScale: number;
+	Transparency: NumberSequence;
+	VelocityInheritance: number;
+	ZIndex: number;
+}
+
+declare interface InputActionMap extends ValueBase {
+	Value: string;
+}
+
+declare interface VegetationLayer extends Instance {
+	Bend: boolean;
+	BendStrength: number;
+	Biome: string;
+	Clearings: string;
+	ClimateScale: number;
+	ColdColor: Color3;
+	Collide: boolean;
+	Density: number;
+	DetailScale: number;
+	DryColor: Color3;
+	Enabled: boolean;
+	Fertility: number;
+	FertilityVariation: number;
+	GroundDistance: number;
+	LapseRate: number;
+	LushColor: Color3;
+	Mask: string;
+	Moisture: number;
+	MoistureVariation: number;
+	MossColor: Color3;
+	Season: number;
+	Seed: number;
+	Species: string;
+	Temperature: number;
+	TemperatureVariation: number;
+	ViewDistance: number;
+	WaterLevel: number;
+	Wind: number;
+}
+
+declare interface VegetationSpecies extends Instance {
+	Recipe: string;
+}
+
+declare interface VegetationMesh extends Instance {
+}
+
+declare interface VegetationKind extends FoliageSpecies {
+}
+
+declare interface VegetationField extends FoliageField {
+}
+
+declare interface VegetationTrunk extends Part {
+}
+
 declare interface Service extends Instance {
 	readonly Fixture: boolean;
 	Scope: Enum.ServiceScope;
@@ -5370,6 +5433,7 @@ declare interface Lighting extends Service {
 	PostProcessShader: string;
 	RenderFeatureDisableMask: number;
 	RenderFeatureEnableMask: number;
+	RenderingProfile: string;
 	ScreenSpaceReflections: Enum.ScreenSpaceReflectionsQuality;
 }
 
@@ -5471,6 +5535,7 @@ declare interface WorldStreamingService extends Service {
 	AudioRange: number;
 	CellSize: Vector3;
 	Enabled: boolean;
+	FarPlaceholderRange: number;
 	GraceSeconds: number;
 	LeaveRange: number;
 	LookaheadSeconds: number;
@@ -5478,6 +5543,7 @@ declare interface WorldStreamingService extends Service {
 	MemoryBudget: number;
 	NearRange: number;
 	OriginDistance: number;
+	PlaceholderFade: number;
 	Simulation: Enum.StreamingCellSimulation;
 	SimulationRange: number;
 	StagingBudget: number;
@@ -5592,6 +5658,7 @@ declare interface StreamingCell extends Instance {
 	Bundle: string;
 	BundleRoot: string;
 	Coordinate: Vector3;
+	FarPlaceholder: Instance;
 	Placeholder: Instance;
 	Policy: Enum.StreamingCellPolicy;
 	PriorityBias: number;
@@ -8156,9 +8223,6 @@ declare const Instance: {
 		(className: "ProjectedDecal", parent?: Instance): ProjectedDecal;
 		(className: "VisualEffect", parent?: Instance): VisualEffect;
 		(className: "EffectEvent", parent?: Instance): EffectEvent;
-		(className: "InputActionMap", parent?: Instance): InputActionMap;
-		(className: "VegetationLayer", parent?: Instance): VegetationLayer;
-		(className: "VegetationSpecies", parent?: Instance): VegetationSpecies;
 		(className: "SelectionBox", parent?: Instance): SelectionBox;
 		(className: "SelectionSphere", parent?: Instance): SelectionSphere;
 		(className: "BoxHandleAdornment", parent?: Instance): BoxHandleAdornment;
@@ -8211,6 +8275,10 @@ declare const Instance: {
 		(className: "UIStyle", parent?: Instance): UIStyle;
 		(className: "UITheme", parent?: Instance): UITheme;
 		(className: "UIVirtualCollection", parent?: Instance): UIVirtualCollection;
+		(className: "ParticleEmitter2D", parent?: Instance): ParticleEmitter2D;
+		(className: "InputActionMap", parent?: Instance): InputActionMap;
+		(className: "VegetationLayer", parent?: Instance): VegetationLayer;
+		(className: "VegetationSpecies", parent?: Instance): VegetationSpecies;
 		(className: "Player", parent?: Instance): Player;
 		(className: "Team", parent?: Instance): Team;
 		(className: "ChatChannel", parent?: Instance): ChatChannel;

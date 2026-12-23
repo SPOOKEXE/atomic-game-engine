@@ -47,7 +47,7 @@ namespace studio {
 			slot.Presented = true;
 			slot.PresentedWorld = world;
 			slot.PresentedFrame = CFrame(eye) * CFrame::Angles(-1.5707963f, 0.0f, 0.0f);
-			slot.PresentedFieldOfView = 1.0f;
+			slot.PresentedLens.FieldOfViewRadians = 1.0f;
 			slot.Width = ImGui::GetIO().DisplaySize.x;
 			slot.Height = ImGui::GetIO().DisplaySize.y;
 			slot.Drawn = true;

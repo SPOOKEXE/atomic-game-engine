@@ -2,6 +2,8 @@
 // when a limit is reached, and what reaches the renderer. What a decal does to a
 // pixel is `engine.render.decals`.
 
+#include "HostileRows.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -22,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 TEST_SUITE_ID("engine.effects.decals")
@@ -449,4 +452,38 @@ TEST_CASE("a decal keeps every authored field across a file, and its run stays h
 		descriptor.Write(none, &pool, 1);
 		CHECK(none.Size() == 0);
 	}
+}
+
+TEST_CASE("a decal's row is held to what a script may set", "[effects][decals][hostile]") {
+	using Row = ProjectedDecal;
+	engine::effects::testing::CheckHeldToSetters<Row>(
+		"ProjectedDecal",
+		"effects.ProjectedDecal",
+		{{&Row::EmissiveStrength, "EmissiveStrength"},
+		 {&Row::Transparency, "Transparency"},
+		 {&Row::ColourWeight, "ColorWeight"},
+		 {&Row::NormalWeight, "NormalWeight"},
+		 {&Row::SurfaceWeight, "SurfaceWeight"},
+		 {&Row::Flatness, "Flatness"},
+		 {&Row::Roughness, "Roughness"},
+		 {&Row::Metalness, "Metalness"},
+		 {&Row::DepthFade, "DepthFade"},
+		 {&Row::EdgeFade, "EdgeFade"},
+		 {&Row::AngleFadeStart, "AngleFadeStart"},
+		 {&Row::AngleFadeEnd, "AngleFadeEnd"},
+		 {&Row::FadeDistance, "FadeDistance"},
+		 {&Row::Lifetime, "Lifetime"},
+		 {&Row::FadeInTime, "FadeInTime"},
+		 {&Row::FadeOutTime, "FadeOutTime"},
+		 {&Row::SizeVariation, "SizeVariation"}},
+		{{&Row::SortOrder, "SortOrder"}, {&Row::MaxStamps, "MaxStamps"}}
+	);
+
+	Row hostile;
+	hostile.Size.Y = std::numeric_limits<float>::infinity();
+	hostile.Colour.G = hostile.EmissiveTint.B = std::numeric_limits<float>::quiet_NaN();
+	const Row back = engine::effects::testing::ThroughBytes("effects.ProjectedDecal", hostile);
+	CHECK(back.Size == Row{}.Size);
+	CHECK(back.Colour.G == Row{}.Colour.G);
+	CHECK(back.EmissiveTint.B == Row{}.EmissiveTint.B);
 }

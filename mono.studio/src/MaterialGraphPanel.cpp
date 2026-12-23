@@ -204,12 +204,13 @@ namespace studio {
 						view,
 						node.Id,
 						param.Name,
-						param.Name == "name" ? MaterialGraphIdentifier(*typed) : *typed
+						param.Name == MaterialGraphCanvas::NAME ? MaterialGraphIdentifier(*typed) : *typed
 					);
 				}
 			}
-			if (const auto remark = node.Params.find("comment"); remark != node.Params.end())
-				if (const std::string *text = remark->second.Get<std::string>())
+			if (const auto comment = node.Params.find(MaterialGraphCanvas::COMMENT);
+				comment != node.Params.end())
+				if (const std::string *text = comment->second.Get<std::string>())
 					ImGui::TextDisabled("%s", text->c_str());
 			return held;
 		}
