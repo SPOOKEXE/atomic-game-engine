@@ -68,7 +68,7 @@ namespace engine::graph {
 		// The frame the inner views draw with, by its name in the same set, or
 		// invalid for the one they draw with anyway. Mirrors draw forward, inside
 		// the capture node, and take none.
-		core::Name Graph;
+		core::Name Graph{};
 
 		bool operator==(const RecursionSettings &) const = default;
 	};
