@@ -525,7 +525,28 @@ TEST_CASE(
 		}
 
 		// Standing still while the ring of cells grows by two: with a fade no frame
-		// jumps as far as when the swap is at once, and both end alike.
+		// jumps as far as when the swap is at once, and both end alike. Measured where it
+		// jumps most, in squares of the picture: over all of it, many cells that fade
+		// together and one that swaps come to the same. The parts of a cell appear at
+		// once and only what stood in for them fades, so the step gets smaller, not small.
+		const auto jump = [](const Picture &a, const Picture &b) {
+			constexpr size_t WIDE = 1280, HIGH = 720, SQUARE = 16;
+			REQUIRE(a.size() == WIDE * HIGH * 4);
+			REQUIRE(b.size() == a.size());
+			double most = 0.0;
+			for (size_t top = 0; top < HIGH; top += SQUARE)
+				for (size_t left = 0; left < WIDE; left += SQUARE) {
+					size_t sum = 0;
+					for (size_t at = 0; at < SQUARE * SQUARE; ++at)
+						for (size_t channel = 0; channel < 3; ++channel) {
+							const size_t pixel =
+								((top + at / SQUARE) * WIDE + left + at % SQUARE) * 4 + channel;
+							sum += size_t(std::abs(int(a[pixel]) - int(b[pixel])));
+						}
+					most = std::max(most, double(sum) / double(SQUARE * SQUARE * 3));
+				}
+			return most;
+		};
 		const auto eye = eyes.at("hill");
 		const auto grow = [&](const char *name, const Holding &holding) {
 			Visitor visitor(land, holding);
@@ -540,7 +561,7 @@ TEST_CASE(
 			for (int frame = 0; frame < 24; ++frame) {
 				(void)visitor.Tick(eye.Position);
 				Picture now = screen.Take(visitor, eye, frame == 5 ? std::string("grow-") + name : "");
-				most = std::max(most, Apart(now, last));
+				most = std::max(most, jump(now, last));
 				last = std::move(now);
 			}
 			numbers << "grow " << name << ": most in one frame " << most << "\n";
@@ -549,6 +570,7 @@ TEST_CASE(
 		const auto [faded, fadedEnd] = grow("fade", {});
 		const auto [cut, cutEnd] = grow("cut", {.Fade = 0.0f});
 		const auto [popped, poppedEnd] = grow("bare", {.StandIns = false});
+		INFO("most in one frame: " << faded << " fading, " << cut << " at once, " << popped << " bare");
 		CHECK(faded < cut);
 		CHECK(cut < popped);
 		CHECK(Apart(fadedEnd, cutEnd) < 0.5);
