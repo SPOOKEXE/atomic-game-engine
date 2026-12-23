@@ -203,7 +203,7 @@ task.delay(0.5, function()
 		CFrame = CFrame.new(start + UP * (Height(start.X, start.Z) + 0.3)),
 	})
 	local humanoid = walker and walker:FindFirstChildOfClass("Humanoid") :: Humanoid?
-	local root = humanoid and humanoid.RootPart
+	local root = humanoid and humanoid.RootPart :: BasePart?
 	if humanoid == nil or root == nil then
 		return
 	end
