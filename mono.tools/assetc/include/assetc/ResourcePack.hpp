@@ -65,8 +65,9 @@ namespace assetc {
 		size_t Removed = 0;
 	};
 
-	// The folder name a pack goes by: its own without `.zip`, also for `.`, `..` and a path that
-	// ends in a slash. Empty when the path names nothing, as the root of a disk does.
+	// The folder name a pack goes by: its own, without the `zip` ending of a file. A relative path is
+	// resolved first, so one that only climbs still gives a folder's own name. Empty when the path
+	// names nothing, as the root of a disk does.
 	std::string ResourcePackName(const std::filesystem::path &pack);
 
 	// Reads `pack` and writes one `.mat` and its maps for each block into `output`.
