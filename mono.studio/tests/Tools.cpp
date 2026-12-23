@@ -9383,6 +9383,9 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 				return item.AsText() == "Moved";
 			});
 			CHECK(listed);
+			CHECK(std::any_of(result.Items.begin(), result.Items.end(), [](const auto &item) {
+				return item.AsText() == "Path Traced";
+			}));
 			// A subgraph is a part of a frame, so no world can select it.
 			CHECK(std::none_of(result.Items.begin(), result.Items.end(), [](const auto &item) {
 				return item.AsText() == "engine.post";

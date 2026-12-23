@@ -6331,6 +6331,7 @@
 				{"name": "PostProcessShader", "type": "Name", "kind": "resource", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.PostProcessing"], "writes": ["scene.PostProcessing"]},
 				{"name": "RenderFeatureDisableMask", "type": "int32", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LightingService"], "writes": ["scene.LightingService"]},
 				{"name": "RenderFeatureEnableMask", "type": "int32", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LightingService"], "writes": ["scene.LightingService"]},
+				{"name": "RenderingProfile", "type": "Name", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.RenderingProfileSettings"], "writes": ["scene.RenderingProfileSettings"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
 				{"name": "Scope", "type": "enum", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "enum": "ServiceScope", "reads": ["scene.Service"], "writes": ["scene.Service"]},

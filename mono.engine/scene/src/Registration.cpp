@@ -3367,6 +3367,9 @@ namespace engine::scene {
 		{"scene.ScreenSpaceReflectionSettings",
 		 "`Lighting.ScreenSpaceReflections`: whether screen-space reflections trace off, at half or at "
 		 "full resolution; a service without one traces none."},
+		{"scene.RenderingProfileSettings",
+		 "`Lighting.RenderingProfile`: the frame a host draws this world with, by name; a service "
+		 "without one leaves the world its own setting. Presentation only."},
 	};
 
 	void RegisterSceneComponents() {
@@ -4335,6 +4338,20 @@ namespace engine::scene {
 		RegisterFoliageComponents();
 		// Appended for the same reason: what a material graph was baked into.
 		ecs::Components::Register<BakedShader>("scene.BakedShader", WriteBakedShaders, ReadBakedShaders);
+		// Appended for the same reason.
+		ecs::Components::Register<RenderingProfileSettings>(
+			"scene.RenderingProfileSettings",
+			[](core::ByteWriter &writer, const void *source, size_t count) {
+				const auto *settings = static_cast<const RenderingProfileSettings *>(source);
+				for (size_t index = 0; index < count; index++)
+					writer.WriteName(settings[index].Profile);
+			},
+			[](core::ByteReader &reader, void *destination, size_t count) {
+				auto *settings = static_cast<RenderingProfileSettings *>(destination);
+				for (size_t index = 0; index < count; index++)
+					settings[index].Profile = reader.ReadName();
+			}
+		);
 	}
 
 	void RegisterSceneClasses() {

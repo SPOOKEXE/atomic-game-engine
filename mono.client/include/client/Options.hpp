@@ -318,6 +318,11 @@ namespace client {
 		// PBR selection. Game files own their embedded profile library instead.
 		std::filesystem::path RenderPipelineFile;
 
+		// The rendering profile every world draws with, over what it selects:
+		// one of the game's own or of `graph::BuiltinFrames`. Empty leaves each
+		// world its own.
+		std::string RenderingProfile;
+
 		// Supervised rendering of one game world over an inherited control channel.
 		std::string PresentationWorld;
 		// Supervised rendering session identifier.

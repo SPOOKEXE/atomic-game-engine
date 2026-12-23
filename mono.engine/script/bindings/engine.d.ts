@@ -5294,6 +5294,7 @@ declare interface Lighting extends Service {
 	PostProcessShader: string;
 	RenderFeatureDisableMask: number;
 	RenderFeatureEnableMask: number;
+	RenderingProfile: string;
 	ScreenSpaceReflections: Enum.ScreenSpaceReflectionsQuality;
 }
 
