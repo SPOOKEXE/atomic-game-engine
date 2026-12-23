@@ -470,7 +470,7 @@ state until v0.19.
 | `scene.Terrain` | 32 | 8 | yes | . | . | . | . | Component: the authored recipe on the generated Terrain instance under Workspace. It stores the graph, seed, chunk extent and resolution, vertical extent and view distance, while generated ground remains derived. |
 | `scene.TerrainChunk` | 16 | 8 | yes | . | . | . | yes | Which chunk a generated `TerrainChunk` part is and which recipe built it. Local derived state: never saved or replicated, and a stale row is rebuilt. |
 | `scene.TerrainGathered` | 64 | 8 | yes | . | . | . | yes | Resource: the regions of the world as one sorted volume, made again when one changes. Never saved or sent. |
-| `scene.TerrainLayer` | 48 | 4 | yes | . | . | . | . | On a `TerrainLayer`: a colour the ground is covered with, and the slopes and heights it covers. |
+| `scene.TerrainLayer` | 56 | 4 | yes | . | . | . | . | On a `TerrainLayer`: the material or colour the ground is covered with, and the slopes and heights it covers. |
 | `scene.TerrainRegion` | 216 | 8 | yes | . | . | . | . | On a `TerrainRegion`: the edited bricks of one cube of ground, 32 voxels a side. Everywhere else the ground is what the recipe makes. |
 | `scene.TextContent` | 32 | 8 | yes | . | . | . | . | The text a `StringValue` or `LocalizationTable` holds, verbatim and not interned. Written through the `Value` property and by Rojo `.txt`/`.csv` sync. |
 | `scene.TextureCatalogue` | 64 | 8 | yes | . | . | . | yes | Resource: the flipbook facts - grid, frame count and rate - the content pump learned about each loaded texture. |

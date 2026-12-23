@@ -5,8 +5,9 @@
 // `TerrainChunks` says which chunks are shown and makes their meshes. This holds
 // what they come to: one vertex and one index buffer a ground. A frame sends a
 // bounded share of what has arrived and draws the chunks each eye sees with one
-// indirect call. What the ground looks like is `terrain-plain.glsl`, over the
-// weights of `terrain-weights.glsl`.
+// indirect call. What the ground looks like is `terrain-cover.glsl`, over the
+// weights of `terrain-weights.glsl` and the maps of its layers, which are baked into
+// two arrays with a slice for each layer.
 //
 // Everything is placed from the eye, in double until the last step, so ground
 // hundreds of kilometres off lies still.
@@ -37,7 +38,10 @@ namespace engine::render {
 	inline constexpr uint32_t MAXIMUM_TERRAIN_VERTICES = 44'000'000;
 	inline constexpr uint32_t MAXIMUM_TERRAIN_INDICES = 1u << 28;
 
-	// The uniforms of `terrain-weights.glsl`, `terrain-plain.glsl` and
+	// The most maps one layer reads: colour, normal, roughness, occlusion, height.
+	inline constexpr size_t TERRAIN_LAYER_MAPS = 5;
+
+	// The uniforms of `terrain-weights.glsl`, `terrain-cover.glsl` and
 	// `terrain-chunk.glsl`.
 	//@{
 	struct TerrainRuleRow {
@@ -50,6 +54,8 @@ namespace engine::render {
 	};
 	struct TerrainColoursUniforms {
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Rows{};
+		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Places{};
+		glm::vec4 Kind{0.0f};
 	};
 	struct TerrainDrawUniforms {
 		glm::mat4 ViewProjection{1.0f};
@@ -62,6 +68,11 @@ namespace engine::render {
 	// @param anchor Metres from the world's zero.
 	TerrainRulesUniforms
 	TerrainRulesFor(std::span<const scene::TerrainLayer> layers, const std::array<double, 3> &anchor);
+
+	// The colours and the maps' places from the same anchor. An index without a layer
+	// has what the one before it has, and bare ground what the lowest has.
+	TerrainColoursUniforms
+	TerrainColoursFor(std::span<const scene::TerrainLayer> layers, const std::array<double, 3> &anchor);
 
 	// Who looks at the ground for the view itself. An index of its eyes.
 	enum class TerrainEye : uint8_t {
@@ -95,6 +106,9 @@ namespace engine::render {
 		std::array<uint32_t, size_t(TerrainEye::Count)> Drawn{};
 		uint32_t ChunksWaiting = 0;
 		uint64_t Bytes = 0;
+		// Of the arrays its layers' maps are in, and the slices written this frame.
+		uint64_t MapBytes = 0;
+		uint32_t SlicesWritten = 0;
 		bool Settled = false;
 	};
 
@@ -182,6 +196,17 @@ namespace engine::render {
 			Arena Vertices, Indices;
 		};
 
+		// The maps of one world's layers, shared by every view of it.
+		struct Cover {
+			uint64_t World = 0;
+			core::Name Name;
+			uint64_t Seen = 0;
+			SDL_GPUTexture *Colours = nullptr, *Reliefs = nullptr;
+			uint32_t Side = 0;
+			// What each slice was made of.
+			std::vector<uint64_t> Slices;
+		};
+
 		// The draws of some looks that share a buffer.
 		struct Calls {
 			Buffer Arguments;
@@ -197,6 +222,10 @@ namespace engine::render {
 		Held &HoldOf(const View &view, uint32_t slot);
 		void DropHeld(RendererAccess::Impl &state, Held &held);
 		void SendChunks(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, Held &held);
+		// Brings the arrays up to what the layers' materials are now, and picks what the
+		// passes read. Between passes.
+		void CoverGround(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, const View &view);
+		void DropCover(RendererAccess::Impl &state, Cover &cover);
 		// A clip matrix of places relative to the world's origin, for ones relative to
 		// the eye.
 		glm::mat4 FromEye(const glm::mat4 &viewProjection) const;
@@ -217,10 +246,18 @@ namespace engine::render {
 		);
 		bool Tried = false, Ready = false;
 		SDL_GPUShader *Vertex = nullptr, *Fragment = nullptr, *ShadowVertex = nullptr,
-					  *ShadowFragment = nullptr, *PictureFragment = nullptr;
+					  *ShadowFragment = nullptr, *PictureFragment = nullptr, *Whole = nullptr,
+					  *LayerFragment = nullptr;
 		TargetPipeline Surface, Shadow, Picture;
+		SDL_GPUGraphicsPipeline *LayerPipeline = nullptr;
+		SDL_GPUSampler *Tiled = nullptr;
+		// For ground without maps, which reads neither.
+		SDL_GPUTexture *Blank = nullptr;
+		// What the passes of the view prepared last read.
+		std::array<SDL_GPUTexture *, 2> Maps{};
 
 		std::unordered_map<uint64_t, std::unique_ptr<Held>> Grounds;
+		std::unordered_map<uint64_t, Cover> Covers;
 		// The ground of the view prepared last, or null when it has none to draw.
 		Held *Shown = nullptr;
 		// Of its chunks from the eye, and their boxes.

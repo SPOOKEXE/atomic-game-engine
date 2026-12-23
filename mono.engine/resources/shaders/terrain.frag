@@ -9,13 +9,14 @@ layout(location = 2) in vec4 inPainted[4];
 #define TERRAIN_RULES 0
 #include "terrain-weights.glsl"
 #define TERRAIN_COLOURS 1
-#include "terrain-plain.glsl"
+#define TERRAIN_MAPS 0
+#include "terrain-cover.glsl"
 #include "foliage-surface.glsl"
 
 void main() {
-	vec3 normal = normalize(inNormal);
-	TerrainSurface surface = TerrainAt(inPlace, normal, inPainted);
+	TerrainSurface surface = TerrainAt(inPlace, normalize(inNormal), inPainted);
 	WriteFoliage(
-		surface.Colour, normal, surface.Roughness, 1.0, 0.0, fract(inPlace.xz + terrainRules.Anchor.xz)
+		surface.Colour, surface.Normal, surface.Roughness, surface.Openness, 0.0,
+		fract(inPlace.xz + terrainRules.Anchor.xz)
 	);
 }

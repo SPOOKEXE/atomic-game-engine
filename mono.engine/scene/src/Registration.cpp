@@ -2800,7 +2800,8 @@ namespace engine::scene {
 		 "On a `TerrainRegion`: the edited bricks of one cube of ground, 32 voxels a side. Everywhere else "
 		 "the ground is what the recipe makes."},
 		{"scene.TerrainLayer",
-		 "On a `TerrainLayer`: a colour the ground is covered with, and the slopes and heights it covers."},
+		 "On a `TerrainLayer`: the material or colour the ground is covered with, and the slopes and heights "
+		 "it covers."},
 		{"scene.TerrainGathered",
 		 "Resource: the regions of the world as one sorted volume, made again when one changes. Never saved "
 		 "or sent.",

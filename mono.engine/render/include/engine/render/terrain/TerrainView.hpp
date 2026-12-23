@@ -9,6 +9,7 @@
 // @tier L12 · client
 
 #include <engine/ecs/Entity.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
@@ -29,6 +30,9 @@ namespace engine::render {
 		float Detail = 3.0f;
 		// By their order of drawing.
 		std::vector<scene::TerrainLayer> Layers;
+		// What the material of each names, all empty for a plain colour or a material
+		// that has not arrived.
+		std::vector<scene::MaterialMaps> Maps;
 		// Signatures of the layers and of the edits. Never zero.
 		//@{
 		uint64_t LayersKey = 0;

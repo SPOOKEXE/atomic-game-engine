@@ -15,7 +15,9 @@
 #include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 
 #include <array>
 #include <client/ContentDemand.hpp>
@@ -108,6 +110,12 @@ namespace client {
 		ObserveRevision<engine::scene::SkyboxTextures>(store, revision);
 		ObserveRevision<engine::scene::AnimationClip>(store, revision);
 		ObserveRevision<engine::ecs::Hierarchy>(store, revision);
+		ObserveRevision<engine::scene::TerrainLayer>(store, revision);
+		// What a layer's material is made of is known once the material has arrived.
+		// Other materials write what they name into their part.
+		if (store.CountMatching<engine::scene::TerrainLayer>() != 0)
+			if (const auto *materials = store.Resource<engine::scene::MaterialCatalogue>())
+				revision = Fold(revision, materials->Revision);
 		return revision;
 	}
 
@@ -178,6 +186,17 @@ namespace client {
 				}
 			}
 		);
+
+		// The ground's layers name their materials without a part that wears them.
+		store.Each<const engine::scene::TerrainLayer>([&](engine::ecs::Entity,
+														  const engine::scene::TerrainLayer &layer) {
+			if (!layer.Material.IsValid()) return;
+			Want(out, seen, layer.Material);
+			const engine::scene::MaterialMaps maps = engine::scene::ColourMapOf(store, layer.Material);
+			for (const engine::core::Name &name :
+				 {maps.Colour, maps.Normal, maps.Roughness, maps.Occlusion, maps.Height, maps.PackedPbr})
+				Want(out, seen, name);
+		});
 
 		RepeatFilter<12> materials;
 		store.Each<const engine::scene::MaterialRef>(

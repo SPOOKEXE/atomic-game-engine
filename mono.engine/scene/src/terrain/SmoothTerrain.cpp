@@ -45,6 +45,7 @@ namespace engine::scene {
 		constexpr std::array<float, 2> LAYER_SLOPE_BLEND{0.0f, 90.0f};
 		constexpr std::array<float, 2> LAYER_HEIGHT_BLEND{0.0f, 100000.0f};
 		constexpr std::array<float, 2> LAYER_FROM{0.0f, MAXIMUM_TERRAIN_HORIZON};
+		constexpr std::array<float, 2> LAYER_TILE{0.05f, 100000.0f};
 		//@}
 		// Metres up and down a recipe may reach.
 		constexpr float MAXIMUM_VERTICAL = 100000.0f;
@@ -160,10 +161,12 @@ namespace engine::scene {
 					  layer.MaximumHeight,
 					  layer.SlopeBlend,
 					  layer.HeightBlend,
-					  layer.From})
+					  layer.From,
+					  layer.TileSize})
 					writer.WriteFloat(value);
 				writer.WriteUInt8(layer.Index);
 				writer.WriteBool(layer.Grows);
+				writer.WriteName(layer.Material);
 			}
 		}
 
@@ -186,7 +189,8 @@ namespace engine::scene {
 					  Number{&layer.MaximumHeight, LAYER_HEIGHT},
 					  Number{&layer.SlopeBlend, LAYER_SLOPE_BLEND},
 					  Number{&layer.HeightBlend, LAYER_HEIGHT_BLEND},
-					  Number{&layer.From, LAYER_FROM}}) {
+					  Number{&layer.From, LAYER_FROM},
+					  Number{&layer.TileSize, LAYER_TILE}}) {
 					const float read = reader.ReadFloat();
 					// A number a script could not set is brought into its range, and one that
 					// is none keeps the default, so the file still opens.
@@ -194,6 +198,7 @@ namespace engine::scene {
 				}
 				layer.Index = std::min<uint8_t>(reader.ReadUInt8(), MAXIMUM_TERRAIN_LAYERS - 1);
 				layer.Grows = reader.ReadBool();
+				layer.Material = reader.ReadName();
 				if (reader.Failed()) return;
 				layers[index] = layer;
 			}
@@ -895,6 +900,8 @@ namespace engine::scene {
 		const ecs::ClassId layer =
 			Classes::Register("TerrainLayer", instance, std::array{ecs::Components::Of<TerrainLayer>()});
 		Classes::Computed(layer, LayerIndexProperty());
+		Classes::Property<&TerrainLayer::Material>(layer, "MaterialId");
+		Classes::ClampedProperty<&TerrainLayer::TileSize, LAYER_TILE[0], LAYER_TILE[1]>(layer, "TileSize");
 		Classes::Property<&TerrainLayer::Colour>(layer, "Color");
 		Classes::ClampedProperty<&TerrainLayer::Roughness, LAYER_ROUGHNESS[0], LAYER_ROUGHNESS[1]>(
 			layer, "Roughness"
@@ -922,8 +929,10 @@ namespace engine::scene {
 		TagDeclaredProperties(layer, core::Name("Terrain"));
 		constexpr ecs::PropertyDoc LAYER_DOCS[] = {
 			{"Index", "Which of the ground's 16 layers it is. A higher one lies over a lower one."},
-			{"Color", "What it looks like."},
-			{"Roughness", "Surface roughness, 0 to 1."},
+			{"MaterialId", "Published material whose maps cover it; empty for a plain colour."},
+			{"TileSize", "Metres of ground that one copy of the material's maps covers."},
+			{"Color", "What colour it is, times the material's colour map."},
+			{"Roughness", "Surface roughness, 0 to 1, where the material has no map of it."},
 			{"MinimumSlope", "Flattest ground it grows on, in degrees from level."},
 			{"MaximumSlope", "Steepest ground it grows on, in degrees from level; past 90 is an overhang."},
 			{"MinimumHeight", "Lowest ground it grows on, in metres above the world's zero."},

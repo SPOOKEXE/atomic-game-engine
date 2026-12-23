@@ -79,6 +79,11 @@ namespace engine::scene {
 	// each other in the order of `Index`, each where the slope and the height are
 	// in its range.
 	struct TerrainLayer {
+		// A published material whose maps cover it, or none for a plain colour. The
+		// colour multiplies them, and the roughness is for one without such a map.
+		core::Name Material = {};
+		// Metres one copy of the maps covers.
+		float TileSize = 4.0f;
 		core::Color3 Colour{1.0f, 1.0f, 1.0f};
 		float Roughness = 0.9f;
 		// Degrees from level.

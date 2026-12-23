@@ -6229,12 +6229,15 @@ declare extern type TerrainLayer extends Instance with
 	Grows: boolean
 	HeightBlend: number
 	Index: number
+	read MaterialId: string
+	write MaterialId: string?
 	MaximumHeight: number
 	MaximumSlope: number
 	MinimumHeight: number
 	MinimumSlope: number
 	Roughness: number
 	SlopeBlend: number
+	TileSize: number
 end
 
 -- --- the bus services ------------------------------------------------------

@@ -6,7 +6,6 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/View.hpp>
-#include <engine/scene/DrawInstance.hpp>
 
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -29,6 +28,13 @@ namespace engine::render {
 				Eye{0.0f}, Fog{0.0f};
 		};
 
+		// `Maps` of `terrain-layer.frag`.
+		struct TerrainMapsUniforms {
+			glm::vec4 Has{0.0f}, Channel{0.0f}, Plain{0.0f};
+		};
+
+		// `GROUND_WRAP` of `engine-ground.glsl`.
+		constexpr double TERRAIN_MAP_WRAP = 65.0;
 		// The noise at the layers' edges repeats after this many metres.
 		constexpr double TERRAIN_WRAP = 65536.0;
 		// Frames a ground nobody shows is kept.
@@ -77,6 +83,22 @@ namespace engine::render {
 				const glm::vec3 normal(plane);
 				return glm::dot(normal, centre) + glm::dot(glm::abs(normal), half) + plane.w >= 0.0f;
 			});
+		}
+
+		SDL_GPUTexture *
+		MakeTerrainArray(SDL_GPUDevice *device, SDL_GPUTextureFormat format, uint32_t side, uint32_t slices) {
+			SDL_GPUTextureCreateInfo info{};
+			info.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
+			info.format = format;
+			info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+			info.width = info.height = side;
+			info.layer_count_or_depth = slices;
+			info.num_levels = uint32_t(std::bit_width(side));
+			info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+			SDL_GPUTexture *const made = gpu::CreateTexture(device, &info);
+			if (made == nullptr)
+				ENGINE_WARN("terrain: no texture of {}x{}x{}: {}", side, side, slices, SDL_GetError());
+			return made;
 		}
 
 		// The world whose ground a view shows.
@@ -209,10 +231,13 @@ namespace engine::render {
 		if (Tried) return Ready;
 		Tried = true;
 		Vertex = state.LoadShader("terrain.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		Fragment = state.LoadShader("terrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 2);
+		Fragment = state.LoadShader("terrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 2);
 		ShadowVertex = state.LoadShader("terrain-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
 		ShadowFragment = state.LoadShader("terrain-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
-		PictureFragment = state.LoadShader("terrain-forward.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 3);
+		PictureFragment = state.LoadShader("terrain-forward.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3);
+		Whole = state.LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+		LayerFragment =
+			state.LoadShader("terrain-layer.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, TERRAIN_LAYER_MAPS, 1);
 		if (!Vertex || !Fragment || !ShadowVertex || !ShadowFragment) {
 			ENGINE_WARN("terrain: its shaders did not load, so no smooth ground is drawn");
 			return false;
@@ -261,7 +286,32 @@ namespace engine::render {
 		if (Picture == nullptr)
 			ENGINE_WARN("terrain: mirrors and doorways show no ground: {}", SDL_GetError());
 
-		Ready = Surface != nullptr && Shadow != nullptr;
+		std::array<SDL_GPUColorTargetDescription, 2> baked{};
+		baked[0].format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
+		baked[1].format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+		SDL_GPUGraphicsPipelineCreateInfo layer{};
+		layer.vertex_shader = Whole;
+		layer.fragment_shader = LayerFragment;
+		layer.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+		layer.target_info.color_target_descriptions = baked.data();
+		layer.target_info.num_color_targets = uint32_t(baked.size());
+		if (Whole != nullptr && LayerFragment != nullptr)
+			LayerPipeline = SDL_CreateGPUGraphicsPipeline(state.Device, &layer);
+		if (LayerPipeline == nullptr)
+			ENGINE_WARN("terrain: layers show their colour and no maps: {}", SDL_GetError());
+
+		SDL_GPUSamplerCreateInfo tiled{};
+		tiled.min_filter = tiled.mag_filter = SDL_GPU_FILTER_LINEAR;
+		tiled.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+		tiled.address_mode_u = tiled.address_mode_v = tiled.address_mode_w =
+			SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+		tiled.max_lod = 1000.0f;
+		tiled.enable_anisotropy = true;
+		tiled.max_anisotropy = 8.0f;
+		Tiled = SDL_CreateGPUSampler(state.Device, &tiled);
+		Blank = MakeTerrainArray(state.Device, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, 1, 1);
+
+		Ready = Surface != nullptr && Shadow != nullptr && Tiled != nullptr && Blank != nullptr;
 		if (!Ready) ENGINE_WARN("terrain: a pipeline was refused: {}", SDL_GetError());
 		return Ready;
 	}
@@ -270,7 +320,7 @@ namespace engine::render {
 
 	TerrainDevice::Held &TerrainDevice::HoldOf(const View &view, uint32_t slot) {
 		const auto [world, name] = TerrainWorldOf(view);
-		const uint64_t key = scene::MixSignature(scene::MixSignature(world, name.Id()), slot);
+		const uint64_t key = scene::TerrainMix(scene::TerrainMix(world, name.Id()), slot);
 		std::unique_ptr<Held> &held = Grounds[key];
 		if (held == nullptr) {
 			held = std::make_unique<Held>();
@@ -381,6 +431,144 @@ namespace engine::render {
 		return rules;
 	}
 
+	TerrainColoursUniforms
+	TerrainColoursFor(std::span<const scene::TerrainLayer> layers, const std::array<double, 3> &anchor) {
+		TerrainColoursUniforms colours;
+		if (layers.empty()) return colours;
+		for (size_t index = 0, held = 0; index < colours.Rows.size(); ++index) {
+			while (held + 1 < layers.size() && layers[held + 1].Index <= index)
+				++held;
+			const scene::TerrainLayer &layer = layers[held];
+			colours.Rows[index] = {layer.Colour.R, layer.Colour.G, layer.Colour.B, layer.Roughness};
+			const double tile = layer.TileSize;
+			colours.Places[index] = {
+				Wrapped(anchor[0] / tile, TERRAIN_MAP_WRAP),
+				Wrapped(anchor[1] / tile, TERRAIN_MAP_WRAP),
+				Wrapped(anchor[2] / tile, TERRAIN_MAP_WRAP),
+				layer.TileSize
+			};
+		}
+		return colours;
+	}
+
+	void TerrainDevice::DropCover(RendererAccess::Impl &state, Cover &cover) {
+		for (SDL_GPUTexture **const texture : {&cover.Colours, &cover.Reliefs})
+			if (*texture != nullptr) gpu::ReleaseTexture(state.Device, std::exchange(*texture, nullptr));
+		cover.Side = 0;
+		cover.Slices.clear();
+	}
+
+	void
+	TerrainDevice::CoverGround(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, const View &view) {
+		const TerrainView &ground = *view.Terrain;
+		Maps = {Blank, Blank};
+		const auto [world, name] = TerrainWorldOf(view);
+		const uint64_t key = scene::TerrainMix(world, name.Id());
+		if (LayerPipeline == nullptr || std::ranges::all_of(ground.Maps, [](const scene::MaterialMaps &maps) {
+				return !maps.Colour.IsValid() && !maps.Normal.IsValid() && !maps.Roughness.IsValid() &&
+					   !maps.Occlusion.IsValid() && !maps.Height.IsValid() && !maps.PackedPbr.IsValid();
+			})) {
+			if (const auto held = Covers.find(key); held != Covers.end()) {
+				DropCover(state, held->second);
+				Covers.erase(held);
+			}
+			return;
+		}
+		ENGINE_PROFILE_CAT("cover terrain", core::ProfileCategory::Render);
+		Cover &cover = Covers[key];
+		cover.World = world;
+		cover.Name = name;
+		cover.Seen = Serial;
+		const uint32_t count = uint32_t(ground.Layers.back().Index) + 1;
+		// Sixteen slices of a kilotexel would be 171 MiB.
+		const uint32_t side = count <= 8 ? 1024 : 512;
+		if (cover.Side != side || cover.Slices.size() != count) {
+			DropCover(state, cover);
+			cover.Colours =
+				MakeTerrainArray(state.Device, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB, side, count);
+			cover.Reliefs = MakeTerrainArray(state.Device, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, side, count);
+			// Kept without textures too, so one that was refused is not asked for each frame.
+			cover.Side = side;
+			cover.Slices.assign(count, 0);
+		}
+		if (cover.Colours == nullptr || cover.Reliefs == nullptr) return;
+
+		const core::Name contentOwner = view.ContentOwnerOf(view.WorldName);
+		for (uint32_t slice = 0, held = 0; slice < count; ++slice) {
+			while (held + 1 < ground.Layers.size() && ground.Layers[held + 1].Index <= slice)
+				++held;
+			const scene::MaterialMaps &maps = ground.Maps[held];
+			const auto packed = [&](const core::Name &own, uint8_t channel) {
+				return own.IsValid() || channel > 3 ? own : maps.PackedPbr;
+			};
+			const auto channel = [](const core::Name &own, uint8_t among) {
+				return own.IsValid() || among > 3 ? 0.0f : float(among);
+			};
+			const std::array<core::Name, TERRAIN_LAYER_MAPS> names{
+				maps.Colour,
+				maps.Normal,
+				packed(maps.Roughness, maps.RoughnessChannel),
+				packed(maps.Occlusion, maps.OcclusionChannel),
+				packed(maps.Height, maps.HeightChannel)
+			};
+			std::array<SDL_GPUTexture *, TERRAIN_LAYER_MAPS> found{};
+			// Changes with the pixels, and with each finer level that arrives.
+			uint64_t made = scene::TerrainMix(1, std::bit_cast<uint32_t>(ground.Layers[held].Roughness));
+			for (size_t map = 0; map < names.size(); ++map) {
+				if (!names[map].IsValid()) continue;
+				const core::Name owner =
+					state.TextureContentOwnerWithFallback(names[map], contentOwner, view.WorldName, {});
+				found[map] = state.Textures.Peek(names[map], owner);
+				if (const auto stream = state.Textures.StreamOf(names[map], owner))
+					state.Textures.RequestDetail(stream, 1.0f / float(side), float(side));
+				made = scene::TerrainMix(made, map << 32 | names[map].Id());
+				made = scene::TerrainMix(made, state.Textures.RevisionOf(names[map], owner));
+			}
+			TerrainMapsUniforms uniforms;
+			const auto has = [&](size_t map) { return found[map] != nullptr ? 1.0f : 0.0f; };
+			uniforms.Has = {has(0), has(1), has(2), has(3)};
+			uniforms.Channel = {
+				channel(maps.Roughness, maps.RoughnessChannel),
+				channel(maps.Occlusion, maps.OcclusionChannel),
+				channel(maps.Height, maps.HeightChannel),
+				has(4)
+			};
+			uniforms.Plain.x = ground.Layers[held].Roughness;
+			for (int part = 0; part < 4; ++part)
+				made = scene::TerrainMix(made, uint64_t(uniforms.Has[part] * 8.0f + uniforms.Channel[part]));
+			if (cover.Slices[slice] == made) continue;
+			std::array<SDL_GPUColorTargetInfo, 2> targets{};
+			targets[0].texture = cover.Colours;
+			targets[1].texture = cover.Reliefs;
+			for (SDL_GPUColorTargetInfo &target : targets) {
+				target.layer_or_depth_plane = slice;
+				target.load_op = SDL_GPU_LOADOP_DONT_CARE;
+				target.store_op = SDL_GPU_STOREOP_STORE;
+			}
+			SDL_GPURenderPass *const pass =
+				SDL_BeginGPURenderPass(command, targets.data(), uint32_t(targets.size()), nullptr);
+			if (pass == nullptr) return;
+			SDL_BindGPUGraphicsPipeline(pass, LayerPipeline);
+			std::array<SDL_GPUTextureSamplerBinding, TERRAIN_LAYER_MAPS> samplers{};
+			for (size_t map = 0; map < samplers.size(); ++map)
+				samplers[map] = {found[map] != nullptr ? found[map] : state.FallbackTexture, Tiled};
+			SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), uint32_t(samplers.size()));
+			SDL_PushGPUFragmentUniformData(command, 0, &uniforms, sizeof(uniforms));
+			SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+			SDL_EndGPURenderPass(pass);
+			cover.Slices[slice] = made;
+			++Last.SlicesWritten;
+		}
+		if (Last.SlicesWritten != 0) {
+			SDL_GenerateMipmapsForGPUTexture(command, cover.Colours);
+			SDL_GenerateMipmapsForGPUTexture(command, cover.Reliefs);
+			ArrivedFrame = state.FrameCounter;
+		}
+		Last.MapBytes = uint64_t(count) * side * side * 32 / 3;
+		Maps = {cover.Colours, cover.Reliefs};
+		Colours.Kind.x = 1.0f;
+	}
+
 	// --- One frame ------------------------------------------------------------
 
 	glm::mat4 TerrainDevice::FromEye(const glm::mat4 &viewProjection) const {
@@ -426,12 +614,18 @@ namespace engine::render {
 			gpu::ReleaseTransferBuffer(state.Device, std::exchange(Burst, nullptr));
 			BurstBytes = 0;
 		}
-		if (Serial % 64 == 0)
+		if (Serial % 64 == 0) {
+			std::erase_if(Covers, [&](auto &entry) {
+				if (entry.second.Seen + TERRAIN_KEPT_FRAMES >= Serial) return false;
+				DropCover(state, entry.second);
+				return true;
+			});
 			std::erase_if(Grounds, [&](auto &entry) {
 				if (entry.second->Seen + TERRAIN_KEPT_FRAMES >= Serial) return false;
 				DropHeld(state, *entry.second);
 				return true;
 			});
+		}
 		if (view.Terrain == nullptr || !Load(state)) return;
 		const TerrainView &ground = *view.Terrain;
 		Held &held = HoldOf(view, frame.Slot);
@@ -440,15 +634,8 @@ namespace engine::render {
 		held.Chunks.Update({ground.Ground, eye, ground.Horizon, ground.Detail});
 		SendChunks(state, command, held);
 		Rules = TerrainRulesFor(ground.Layers, eye);
-		for (size_t index = 0, layer = 0; index < Colours.Rows.size(); ++index) {
-			// An index without a layer has the colour of the one before it, and bare
-			// ground that of the lowest.
-			while (layer + 1 < ground.Layers.size() && ground.Layers[layer + 1].Index <= index)
-				++layer;
-			if (ground.Layers.empty()) break;
-			const scene::TerrainLayer &row = ground.Layers[layer];
-			Colours.Rows[index] = {row.Colour.R, row.Colour.G, row.Colour.B, row.Roughness};
-		}
+		Colours = TerrainColoursFor(ground.Layers, eye);
+		CoverGround(state, command, view);
 		const std::span<const TerrainChunks::Chunk *const> chunks = held.Chunks.Shown();
 		Last.ChunksWaiting = uint32_t(held.Chunks.Waiting().size());
 		Last.Settled = held.Chunks.Settled();
@@ -552,6 +739,8 @@ namespace engine::render {
 		if (!Draws(eye)) return 0;
 		if (eye == TerrainEye::Camera) {
 			state.Graphics.Bind(pass, Surface, formats);
+			const SDL_GPUTextureSamplerBinding maps[]{{Maps[0], Tiled}, {Maps[1], Tiled}};
+			SDL_BindGPUFragmentSamplers(pass, 0, maps, uint32_t(std::size(maps)));
 			SDL_PushGPUFragmentUniformData(command, 0, &Rules, sizeof(Rules));
 			SDL_PushGPUFragmentUniformData(command, 1, &Colours, sizeof(Colours));
 		} else
@@ -571,7 +760,8 @@ namespace engine::render {
 	) {
 		if (!DrawsPicture(picture) || !Draws(TerrainEye::Camera)) return 0;
 		state.Graphics.Bind(pass, Picture, formats);
-		SDL_BindGPUFragmentSamplers(pass, 0, &sun, 1);
+		const SDL_GPUTextureSamplerBinding maps[]{sun, {Maps[0], Tiled}, {Maps[1], Tiled}};
+		SDL_BindGPUFragmentSamplers(pass, 0, maps, uint32_t(std::size(maps)));
 		SDL_PushGPUFragmentUniformData(command, 0, &Rules, sizeof(Rules));
 		SDL_PushGPUFragmentUniformData(command, 1, &Colours, sizeof(Colours));
 		TerrainLightUniforms light;
@@ -597,12 +787,27 @@ namespace engine::render {
 			DropHeld(state, *entry.second);
 			return true;
 		});
+		std::erase_if(Covers, [&](auto &entry) {
+			if (entry.second.World != world || entry.second.Name != name) return false;
+			DropCover(state, entry.second);
+			return true;
+		});
 	}
 
 	void TerrainDevice::Release(RendererAccess::Impl &state) {
 		for (auto &[key, held] : Grounds)
 			DropHeld(state, *held);
 		Grounds.clear();
+		for (auto &[key, cover] : Covers)
+			DropCover(state, cover);
+		Covers.clear();
+		if (Blank != nullptr) gpu::ReleaseTexture(state.Device, std::exchange(Blank, nullptr));
+		if (LayerPipeline != nullptr)
+			SDL_ReleaseGPUGraphicsPipeline(state.Device, std::exchange(LayerPipeline, nullptr));
+		// The other shaders go with the pipelines' recipes.
+		for (SDL_GPUShader **const shader : {&Whole, &LayerFragment})
+			if (*shader != nullptr) SDL_ReleaseGPUShader(state.Device, std::exchange(*shader, nullptr));
+		if (Tiled != nullptr) SDL_ReleaseGPUSampler(state.Device, std::exchange(Tiled, nullptr));
 		for (Buffer *const buffer : {&ChunkTable, &Own.Arguments, &Inner.Arguments})
 			if (buffer->Handle != nullptr)
 				gpu::ReleaseBuffer(state.Device, std::exchange(buffer->Handle, nullptr));

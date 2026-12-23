@@ -3,13 +3,16 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/terrain/TerrainView.hpp>
-#include <engine/scene/DrawInstance.hpp>
 
 #include <bit>
 
 namespace engine::render {
 	namespace {
-		uint64_t LayerSignature(uint64_t key, const scene::TerrainLayer &layer) {
+		uint64_t
+		LayerSignature(uint64_t key, const scene::TerrainLayer &layer, const scene::MaterialMaps &maps) {
+			for (const core::Name &name :
+				 {maps.Colour, maps.Normal, maps.Roughness, maps.Occlusion, maps.Height, maps.PackedPbr})
+				key = scene::TerrainMix(key, name.Id());
 			for (const float value :
 				 {layer.Colour.R,
 				  layer.Colour.G,
@@ -21,9 +24,14 @@ namespace engine::render {
 				  layer.MaximumHeight,
 				  layer.SlopeBlend,
 				  layer.HeightBlend,
-				  layer.From})
-				key = scene::MixSignature(key, std::bit_cast<uint32_t>(value));
-			return scene::MixSignature(key, uint64_t(layer.Index) | uint64_t(layer.Grows) << 8);
+				  layer.From,
+				  layer.TileSize})
+				key = scene::TerrainMix(key, std::bit_cast<uint32_t>(value));
+			return scene::TerrainMix(
+				key,
+				uint64_t(layer.Index) | uint64_t(layer.Grows) << 8 | uint64_t(maps.RoughnessChannel) << 16 |
+					uint64_t(maps.OcclusionChannel) << 24 | uint64_t(maps.HeightChannel) << 32
+			);
 		}
 	}
 
@@ -42,16 +50,21 @@ namespace engine::render {
 		if (view->EditsKey == 0 || view->Ground.Volume != before) {
 			uint64_t key = 1;
 			for (const scene::TerrainPlacedBrick &brick : view->Ground.Volume->Bricks())
-				key = scene::MixSignature(key, brick.Signature);
+				key = scene::TerrainMix(key, brick.Signature);
 			view->EditsKey = key == 0 ? 1 : key;
 		}
 		view->Origin = world::WorldOriginOf(store);
 		view->Horizon = settings.Horizon;
 		view->Detail = settings.Detail;
 		view->Layers = scene::TerrainLayersOf(store);
+		view->Maps.clear();
 		uint64_t key = 1;
-		for (const scene::TerrainLayer &layer : view->Layers)
-			key = LayerSignature(key, layer);
+		for (const scene::TerrainLayer &layer : view->Layers) {
+			view->Maps.push_back(
+				layer.Material.IsValid() ? scene::ColourMapOf(store, layer.Material) : scene::MaterialMaps{}
+			);
+			key = LayerSignature(key, layer, view->Maps.back());
+		}
 		view->LayersKey = key == 0 ? 1 : key;
 	}
 }

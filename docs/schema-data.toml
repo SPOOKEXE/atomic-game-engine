@@ -11,7 +11,7 @@ source = "runtime registries"
 ["reference"."counts"]
 components = 496
 classes = 253
-properties = 5355
+properties = 5357
 enums = 145
 functions = 308
 
@@ -4751,7 +4751,7 @@ described = false
 ["components"."scene.TerrainLayer"]
 name = "scene.TerrainLayer"
 kind = "Data"
-size = 48
+size = 56
 alignment = 4
 trivial = true
 serialisable = true
@@ -55163,7 +55163,7 @@ name = "TerrainLayer"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.TerrainLayer"]
-property_count = 16
+property_count = 18
 
 ["classes"."TerrainLayer"."properties"."Parent"]
 name = "Parent"
@@ -55228,6 +55228,30 @@ writes = ["ecs.WithholdDescendants"]
 ["classes"."TerrainLayer"."properties"."Index"]
 name = "Index"
 type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."MaterialId"]
+name = "MaterialId"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."TileSize"]
+name = "TileSize"
+type = "Float"
 value_size = 4
 kind = "Field"
 writable = true

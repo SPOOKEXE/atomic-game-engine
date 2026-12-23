@@ -4058,12 +4058,14 @@
 				{"kind":"property","name":"Grows","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"HeightBlend","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Index","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"MaterialId","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"MaximumHeight","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MaximumSlope","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MinimumHeight","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MinimumSlope","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Roughness","type":"number","writable":true,"valueType":"float","storage":"field"},
-				{"kind":"property","name":"SlopeBlend","type":"number","writable":true,"valueType":"float","storage":"field"}
+				{"kind":"property","name":"SlopeBlend","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"TileSize","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]
 		},
 		{

@@ -6,6 +6,7 @@
 #include "RendererState.hpp"
 #include "terrain/TerrainDevice.hpp"
 
+#include <engine/assets/Texture.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ProjectedDecals.hpp>
@@ -17,7 +18,9 @@
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <array>
@@ -267,6 +270,118 @@ TEST_CASE("layers lie by slope, height, distance and paint, near by and far off"
 		});
 		if (away == 1.0f) CHECK(mixed < 300);
 	}
+}
+
+TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is", "[render][terrain][gpu]") {
+	GroundWorld world(640, 360);
+	const auto box = [&](std::array<double, 3> centre, core::Vector3 half) {
+		REQUIRE(
+			scene::EditTerrain(
+				world.Store, {.Shape = scene::TerrainBrushShape::Box, .Centre = centre, .Extent = half}
+			)
+		);
+	};
+	box({0, -8, 0}, {100, 8, 60});
+	box({0, 10, -40}, {100, 10, 20});
+	const auto upload = [&](const char *name, auto &&texel) {
+		assets::TextureData image;
+		image.Width = image.Height = 64;
+		image.Format = std::string_view(name).ends_with("colour") ? assets::TextureFormat::RGBA8
+																  : assets::TextureFormat::RGBA8_LINEAR;
+		for (int y = 0; y < 64; ++y)
+			for (int x = 0; x < 64; ++x)
+				for (const int part : std::array<int, 4>(texel(x, y)))
+					image.Pixels.push_back(std::byte(part));
+		REQUIRE(world.Device.Render.AddTexture(core::Name(name), image));
+	};
+	const core::Name tiles("terrain_picture.tiles");
+	scene::RecordMaterial(
+		world.Store,
+		tiles,
+		{.Colour = core::Name("terrain_picture.colour"), .Normal = core::Name("terrain_picture.normal")}
+	);
+	world.AddLayer("Floor", {.Material = tiles, .TileSize = 6.0f, .Index = 0});
+	world.AddLayer("Wall", {.Colour = {0.02f, 0.02f, 0.8f}, .MinimumSlope = 60.0f, .Index = 2});
+	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 22.0f, 40.0f}, {0.0f, 2.0f, 0.0f});
+	const auto counts = [&](const char *name) {
+		const std::vector<uint8_t> pixels = world.Take(name);
+		return std::array{
+			Count(pixels, [](int r, int g, int b) { return r > 2 * g + 20 && r > 2 * b + 20; }),
+			Count(pixels, [](int r, int g, int b) { return g > 2 * r + 20 && g > 2 * b + 20; }),
+			Count(pixels, [](int r, int g, int b) { return b > 2 * r + 20 && b > 2 * g + 20; }),
+		};
+	};
+
+	// Before its pictures arrive the layer is its colour, and the wall is as ever.
+	world.Settle();
+	{
+		const auto [red, green, blue] = counts("terrain-material-none.bmp");
+		CHECK(red == 0);
+		CHECK(green == 0);
+		CHECK(blue > 5'000);
+	}
+	upload("terrain_picture.colour", [](int x, int y) {
+		return (x < 32) == (y < 32) ? std::array{230, 20, 20, 255} : std::array{20, 200, 20, 255};
+	});
+	upload("terrain_picture.normal", [](int, int) { return std::array{128, 128, 255, 255}; });
+	world.Frame();
+	CHECK(world.Drawn().Counts().SlicesWritten == 2);
+	const auto flat = world.Take("terrain-material.bmp");
+	// Written once, and still ground asks for nothing more.
+	CHECK(world.Drawn().Counts().SlicesWritten == 0);
+	CHECK(world.Drawn().Counts().MapBytes > 0);
+	{
+		const auto [red, green, blue] = counts("terrain-material.bmp");
+		CHECK(red > 20'000);
+		CHECK(green > 20'000);
+		CHECK(blue > 5'000);
+	}
+
+	// Another place for the origin is the same picture: neither the maps nor the
+	// patches of light and dark slide.
+	const auto differ = [](const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
+		size_t found = 0;
+		for (size_t at = 0; at < a.size(); at += 4)
+			found += std::abs(int(a[at]) - int(b[at])) + std::abs(int(a[at + 1]) - int(b[at + 1])) > 24;
+		return found;
+	};
+	const float step = world::WorldOriginOf(world.Store).Step;
+	REQUIRE(world::ShiftWorldOrigin(world.Store, {3, 0, -5}));
+	const core::CFrame still = world.Seen.CameraFrame;
+	world.Seen.CameraFrame.Position = still.Position - core::Vector3{3.0f * step, 0.0f, -5.0f * step};
+	world.Settle();
+	const size_t slid = differ(flat, world.Take("terrain-material-shifted.bmp"));
+	INFO(slid << " pixels differ after the origin moved");
+	CHECK(slid < 400);
+	REQUIRE(world::ShiftWorldOrigin(world.Store, {-3, 0, 5}));
+	world.Seen.CameraFrame = still;
+
+	// A picture that changes is taken up, and one of bumps bends the light.
+	upload("terrain_picture.normal", [](int x, int) {
+		return std::array{x % 16 < 8 ? 210 : 46, 128, 200, 255};
+	});
+	world.Settle();
+	world.Frame();
+	const size_t bent = differ(flat, world.Take("terrain-material-bumps.bmp"));
+	INFO(bent << " pixels differ with bumps");
+	CHECK(bent > 20'000);
+
+	// So far off that a pixel holds many copies, it is the middle of its colours.
+	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 2200.0f, 4000.0f}, {0.0f, 2.0f, 0.0f});
+	world.Seen.Camera.FieldOfViewRadians = 0.02f;
+	world.Seen.Camera.FarPlane = 8000.0f;
+	world.Settings().Horizon = 8000.0f;
+	world.Settle();
+	const auto [red, green, blue] = counts("terrain-material-far.bmp");
+	CHECK(red < 300);
+	CHECK(green < 300);
+
+	// A world whose layers are colours again holds no maps.
+	world.Store.Each<const scene::TerrainLayer>([&](ecs::Entity entity, const scene::TerrainLayer &) {
+		world.Store.GetMutable<scene::TerrainLayer>(entity)->Material = {};
+	});
+	world.Frame();
+	CHECK(world.Drawn().Counts().MapBytes == 0);
 }
 
 TEST_CASE("a mirror shows the ground behind the camera", "[render][terrain][gpu]") {

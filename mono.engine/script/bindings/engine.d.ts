@@ -5797,12 +5797,14 @@ declare interface TerrainLayer extends Instance {
 	Grows: boolean;
 	HeightBlend: number;
 	Index: number;
+	MaterialId: string;
 	MaximumHeight: number;
 	MaximumSlope: number;
 	MinimumHeight: number;
 	MinimumSlope: number;
 	Roughness: number;
 	SlopeBlend: number;
+	TileSize: number;
 }
 
 // --- the bus services ------------------------------------------------------

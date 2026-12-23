@@ -45,15 +45,27 @@ most 16. They lie over each other in the order of `Index`.
 | Property | What it does |
 |---|---|
 | `Index` | Which layer it is, 0 to 15. A painted place stores this number. |
-| `Color`, `Roughness` | What it looks like. |
+| `MaterialId` | A published material whose maps cover it. Empty is a plain colour. |
+| `TileSize` | Metres that one copy of those maps covers. 4 to begin with. |
+| `Color` | Its colour, times the material's colour map. |
+| `Roughness` | Used where the material has no map of it. |
 | `MinimumSlope`, `MaximumSlope` | Degrees from level it grows on. Past 90 is an overhang. |
 | `MinimumHeight`, `MaximumHeight` | Metres above the world's zero it grows on. |
 | `SlopeBlend`, `HeightBlend` | How wide the ends of those ranges are. |
 | `From` | Metres from the camera at which it starts to show. |
 | `Grows` | Off leaves the layer to brushes and scripts. |
 
-The edges of a layer wander by some metres, so no contour line shows. A layer has one
-colour, a little lighter and darker in patches.
+The edges of a layer wander by some metres, so no contour line shows. Its colour is a
+little lighter and darker in patches.
+
+A material gives a layer its colour, normal, roughness, occlusion and height maps, or
+the channels of a packed one. Its own shader or graph, metalness and glow are not used.
+The maps lie on the ground from three sides, so a cliff is not smeared. No copy lies
+beside itself: patches of the ground read the maps from different places, and on top
+also turned. Where two layers meet, the height maps decide which one shows, so grass
+fills the gaps between stones first.
+
+Until the maps arrive, a layer is its plain colour.
 
 `From` is for what is a thing near by and only a colour far off. A forest of
 `FoliageField` plants with a dark green layer behind it, `From` the distance where the
@@ -115,7 +127,9 @@ The chunks are made on worker threads. A new set is shown only when all of it is
 there, so an edit or a step never opens a hole. A frame sends at most 4 MiB of them.
 
 The pixel works out which layers cover it, in `terrain-weights.glsl`. The four that
-cover it most are blended.
+cover it most are blended, by `engine-ground.glsl`. The maps of all layers are copied
+into two texture arrays, 1024 texels a side with up to 8 layers and 512 with more. That
+is 85 MiB of device memory at most, and none in a world whose layers are colours.
 
 The `terrain` node of a render pipeline draws it into the planes of the G-buffer
 pass. Shadows, mirrors, doorways and wormholes draw the same chunks.
@@ -158,7 +172,7 @@ to 70 ms for one tick in twenty. Use a smaller brush while others play.
   moves the zero after the players.
 - Water. A Terrain is ground only.
 - Colliders for ground no viewer is near. Use `FindGround`.
-- Textures on layers. A layer is a colour.
+- The shader or graph of a layer's material. Only its maps are read.
 - The `Hills` and `Ridges` recipes are made on a square grid, and from high up `Ridges`
   shows it as straight lines. They stay as they are because saved worlds stand on them.
   Use `Island` for long views.

@@ -12,7 +12,8 @@ layout(location = 0) out vec4 outColour;
 #define TERRAIN_RULES 0
 #include "terrain-weights.glsl"
 #define TERRAIN_COLOURS 1
-#include "terrain-plain.glsl"
+#define TERRAIN_MAPS 1
+#include "terrain-cover.glsl"
 
 layout(set = 2, binding = 0) uniform sampler2D sunMap;
 
@@ -47,12 +48,12 @@ float SunShare(vec3 normal, vec3 toLight) {
 }
 
 void main() {
-	vec3 normal = normalize(inNormal);
-	TerrainSurface surface = TerrainAt(inPlace, normal, inPainted);
+	TerrainSurface surface = TerrainAt(inPlace, normalize(inNormal), inPainted);
+	vec3 normal = surface.Normal;
 	vec3 toLight = -normalize(light.Direction.xyz);
 	float lambert = max(dot(normal, toLight), 0.0);
 	vec3 lit = surface.Colour *
-		(light.Ambient.rgb + light.OutdoorAmbient.rgb * max(normal.y, 0.0) +
+		((light.Ambient.rgb + light.OutdoorAmbient.rgb * max(normal.y, 0.0)) * surface.Openness +
 		 light.Direct.rgb * lambert * SunShare(normal, toLight));
 	float fog = clamp((distance(inPlace, light.Eye.xyz) - light.Fog.x) * light.Eye.w, 0.0, 1.0);
 	lit = mix(lit, light.FogColour.rgb, fog);

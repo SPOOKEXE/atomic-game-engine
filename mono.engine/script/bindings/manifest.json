@@ -7383,6 +7383,7 @@
 				{"name": "Grows", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
 				{"name": "HeightBlend", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
 				{"name": "Index", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
+				{"name": "MaterialId", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
 				{"name": "MaximumHeight", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
 				{"name": "MaximumSlope", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
 				{"name": "MinimumHeight", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
@@ -7392,7 +7393,8 @@
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
 				{"name": "Roughness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
-				{"name": "SlopeBlend", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]}
+				{"name": "SlopeBlend", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
+				{"name": "TileSize", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]}
 			]
 		}
 	],
