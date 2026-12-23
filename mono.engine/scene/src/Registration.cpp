@@ -1877,7 +1877,13 @@ namespace engine::scene {
 				mesh.Alphas.clear();
 				mesh.Indices.clear();
 
+				// Both counts are held to the bytes that follow, before anything is sized.
+				constexpr size_t VERTEX_BYTES = 12 * sizeof(float);
 				const uint32_t vertices = reader.ReadUInt32();
+				if (vertices > reader.Remaining() / VERTEX_BYTES) {
+					reader.Fail();
+					return;
+				}
 				mesh.Positions.reserve(vertices);
 				mesh.Normals.reserve(vertices);
 				mesh.UVs.reserve(vertices);
@@ -1911,6 +1917,10 @@ namespace engine::scene {
 				}
 
 				const uint32_t indices = reader.ReadUInt32();
+				if (indices > reader.Remaining() / sizeof(uint32_t)) {
+					reader.Fail();
+					return;
+				}
 				mesh.Indices.reserve(indices);
 				for (uint32_t entry = 0; entry < indices; entry++) {
 					mesh.Indices.push_back(reader.ReadUInt32());
