@@ -112,8 +112,9 @@ namespace engine::vegetation {
 				// More than its property takes.
 				if (layer.Species.size() > MAXIMUM_RECIPE_BYTES) {
 					ENGINE_WARN(
-						"the vegetation layer over '{}' grows nothing: its species are {} bytes of text and "
-						"{} is the most",
+						"the vegetation layer over '{}' grows the plants of its biome: its own species are "
+						"{} "
+						"bytes of text and {} is the most",
 						layer.Mask.Text(),
 						layer.Species.size(),
 						MAXIMUM_RECIPE_BYTES

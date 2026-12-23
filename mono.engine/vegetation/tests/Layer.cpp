@@ -108,7 +108,10 @@ TEST_CASE("a layer from elsewhere is held to what its properties take", "[vegeta
 	std::erase(engine::core::Log::Logger().sinks(), sink);
 	size_t warned = 0;
 	for (const std::string &line : sink->last_formatted())
-		warned += line.find("grows nothing: its species are 65537 bytes") != std::string::npos ? 1 : 0;
+		warned +=
+			line.find("grows the plants of its biome: its own species are 65537 bytes") != std::string::npos
+				? 1
+				: 0;
 	CHECK(warned == 1);
 	CHECK(held == held);
 	CHECK(held.ViewDistance == 1000.0f);
