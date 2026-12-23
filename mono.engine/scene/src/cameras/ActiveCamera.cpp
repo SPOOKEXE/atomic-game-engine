@@ -91,6 +91,15 @@ namespace engine::scene {
 		}
 	}
 
+	namespace {
+		bool FiniteMatrix(const glm::mat4 &matrix) {
+			for (int column = 0; column < 4; ++column)
+				for (int row = 0; row < 4; ++row)
+					if (!std::isfinite(matrix[column][row])) return false;
+			return true;
+		}
+	}
+
 	bool SameLens(const Camera &left, const Camera &right) {
 		return left.FieldOfViewRadians == right.FieldOfViewRadians && left.NearPlane == right.NearPlane &&
 			   left.FarPlane == right.FarPlane && left.MaxImageWidth == right.MaxImageWidth &&
@@ -168,6 +177,11 @@ namespace engine::scene {
 		matrices.View = glm::inverse(frame.ToMatrix());
 		matrices.Projection = ProjectionOf(camera, aspectRatio);
 		matrices.ViewProjection = matrices.Projection * matrices.View;
+		// A script or a server may give a lens no image can be made with. Every bound
+		// culled by it would turn out not to be a number.
+		if (!FiniteMatrix(matrices.Projection) || !FiniteMatrix(matrices.View) ||
+			!FiniteMatrix(matrices.ViewProjection))
+			return {};
 		return matrices;
 	}
 
