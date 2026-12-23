@@ -2,8 +2,10 @@
 
 ## Choosing a frame
 
-The engine ships four frames beside `Default PBR`. A world names the one it is drawn
-with, and a universe's own document of the same name takes its place.
+Four of the frames the engine ships draw their world small and build it back up, three
+of them with traced light. A world names the one it is drawn with, and a universe's own
+document of the same name takes its place. The frames for flat and orthographic games are
+in [View modes](VIEW_MODES.md).
 
 | Profile | Drawn part of each side | Sun shadows | Light off the surroundings | Reflections | Bounces |
 |---|---|---|---|---|---|
@@ -20,13 +22,16 @@ game:GetService("Lighting").RenderingProfile = "Ray Traced Quality"
 ```
 
 - `Lighting.RenderingProfile` is saved with the world and replicated. An empty name
-  leaves the world its own setting. A name nothing answers to is reported and drawn as
-  `Default PBR`.
+  leaves the world its own setting. A name nothing answers to is warned about in the log.
+  The world is then drawn with the game's own `Default PBR`, or without one the first of
+  the game's frames by name, or without any the engine's `Default PBR`.
+- A server script sets it for everyone. A `LocalScript` cannot set it yet.
 - `client --rendering-profile "Path Traced"` draws every world that way on one machine.
 - Studio lists the shipped frames beside the universe's own in the viewport's pipeline
   picker and in the render pipeline panel, where one can be opened and copied.
 
-Each is a short main graph over subgraphs. `engine.lighting.rays` and
+They have the layers of the default frame, and `upscale` between `world-transparent` and
+`post`. Each is a short main graph over subgraphs. `engine.lighting.rays` and
 `engine.lighting.paths` take the place of `engine.lighting`, so a frame of your own can
 hold either. A setting for a node inside a subgraph names the node last:
 
@@ -34,9 +39,12 @@ hold either. A setting for a node inside a subgraph names the node last:
 set "indirect" "off" "ray-trace"
 ```
 
-`RayTracedCourtyard` is a yard to compare them in: E steps to the next.
+`RayTracedCourtyard` is a yard to compare them in. Pick the frame with
+`--rendering-profile`: its key E should step to the next, but a `LocalScript` reads the key,
+so it does nothing yet.
 
-@@COSTS@@
+What each profile costs in time and memory, in a small scene or over a large view, has not
+been measured yet.
 
 ## The `ray-trace` node
 
@@ -83,7 +91,8 @@ A ray or two a pixel is mostly noise. Each answer is averaged with the frames be
 and blurred along surfaces, the more the less is known of a pixel. This is
 [SVGF](https://cg.ivd.kit.edu/publications/2017/svgf/svgf_preprint.pdf), with two
 changes: a shadow is never blurred wider than its own soft edge, and where a dozen
-frames are known the history of a shadow or a mirror stays unblurred.
+frames are known the history of a shadow or a mirror stays unblurred. The averages are
+kept in few bits and rounded up or down by chance, so that a slow change is not lost.
 [ReBLUR](https://developer.download.nvidia.com/video/gputechconf/gtc/2020/presentations/s22699-fast-denoising-with-self-stabilizing-recurrent-blurs.pdf)
 and [ReSTIR GI](https://research.nvidia.com/publication/2021-06_restir-gi-path-resampling-real-time-path-tracing)
 were read and not built.
@@ -93,23 +102,27 @@ were read and not built.
 What rays meet is thinned by how large it looks from the camera:
 
 - a mesh is swapped for a coarser copy whose surface is off by less than a pixel
-- a thing less than 24 pixels across wears the average colour of its textures
 - a thing less than a pixel across is left out, unless it glows
 - past `most-triangles`, everything gets coarser by steps until it fits
 - each batch of foliage is a box of haze, as thick as its plants on average. Within
   512 metres their shadows come from the sun's maps, leaf by leaf
+- a camera with parallel rays sees everything at one size, so there all of this goes by
+  how much its picture holds
 - where rays see the sun, the sun's far map holds plants alone. Glass, particles and
   mirrors past the near map, about 96 metres, get no shadow from parts there
-
-@@WIDE@@
 
 ## Known limits
 
 - Rays run as compute shaders on any device. SDL_GPU has no hardware tracing.
+- Things far off keep their textures. The average colour that should stand in for them is
+  found only by a host that keeps copies of its images, which the client does not. For the
+  same reason a haze of plants wears one plain green in place of its textures.
 - A plain window, smoke or a particle is drawn over the traced picture as in the raster
   frame, and is not lit by rays.
 - Clouds shadow the ground in the `ray-trace` frames, not in `Path Traced`.
 - Fast camera motion leaves mirrors a little grainy: they keep eight frames then.
+- An orthographic or oblique camera works in every profile. Its mirrors show one direction,
+  as a real one seen from very far away would.
 - `ray-trace` cannot feed the capture outputs of `deferred-lighting`; the frame is
   refused with that reason.
 
@@ -171,7 +184,7 @@ after any of these:
 
 - the camera jumps more than 10 metres or turns more than 45 degrees in one frame
 - a script reports a camera cut
-- the world, the pipeline or the size changes
+- the world, the pipeline, the size or the camera's projection changes
 - the view was not drawn for 240 frames, which also frees its images
 
 Inside a view, a pixel starts over when something else stood there last frame, or
