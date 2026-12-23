@@ -9,6 +9,7 @@ namespace engine::world {
 		CheckpointPiece piece;
 		piece.World = checkpoint.World;
 		piece.Tick = checkpoint.Tick;
+		piece.Applied = checkpoint.Applied;
 		piece.Total = checkpoint.State.size();
 		piece.Offset = std::min<uint64_t>(offset, piece.Total);
 
@@ -20,12 +21,13 @@ namespace engine::world {
 
 	bool CheckpointAssembly::Add(CheckpointPiece piece) {
 		if (piece.Offset == 0) {
-			Gathered = {piece.World, piece.Tick, {}};
+			Gathered = {piece.World, piece.Tick, {}, piece.Applied};
 			Total = piece.Total;
 		}
 
 		const bool follows = piece.World.IsValid() && piece.World == Gathered.World &&
-							 piece.Tick == Gathered.Tick && piece.Total == Total &&
+							 piece.Tick == Gathered.Tick && piece.Applied == Gathered.Applied &&
+							 piece.Total == Total &&
 							 piece.Offset == Gathered.State.size();
 		if (!follows || Total == 0 || Total > MAXIMUM_CHECKPOINT_BYTES || piece.Bytes.empty() ||
 			piece.Bytes.size() > Total - piece.Offset) {

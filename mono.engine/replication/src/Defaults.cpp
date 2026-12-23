@@ -276,7 +276,10 @@ namespace engine::replication {
 			   component == "gui.NodeCanvasPortStyle" || component == "gui.NodeCanvasLinkStyle" ||
 			   component == "gui.NodeCanvasWidget" || component == "gui.VirtualCollection" ||
 			   component == "script.Program" || component == "scene.AnimationBuffer" ||
-			   component == "scene.AnimationTrackLayer" || component == "scene.EditableMesh" ||
+			   component == "scene.AnimationTrackLayer" || component == "scene.MorphWeights" ||
+			   component == "scene.MorphTargets" || component == "scene.FaceController" ||
+			   component == "scene.FacePoses" || component == "scene.FaceSpeech" ||
+			   component == "scene.FootLockController" || component == "scene.EditableMesh" ||
 			   component == "scene.EditableImage" || component == "scene.TextContent" ||
 			   component == "scene.ShaderSource" || component == "scene.ImageGraph" ||
 			   component == "scene.LocalizationSource" || component == "scene.GpuParticleField" ||
@@ -311,6 +314,10 @@ namespace engine::replication {
 			return true;
 		// And so is which shard of a distributed world it runs.
 		if (component == "scene.WorldShard") return true;
+		// The token is a secret between the hosts and one client.
+		if (component == "scene.ShardPassenger") return true;
+		// To a client an instance is one instance, whichever shard has the real one.
+		if (component == "scene.ShardGhost") return true;
 		// Each machine finds out for itself who is in which region.
 		if (component == "scene.RegionVisits") return true;
 		// A fit box belongs to the machine moving the mesh's vertices.
@@ -319,6 +326,14 @@ namespace engine::replication {
 		if (component == "scene.ScriptedPoses" || component == "scene.LocalWeldOffsets") return true;
 		// Generated plants are built from the replicated recipe by each machine that draws.
 		if (component == "scene.FoliageBuilt") return true;
+		// A pose library and a retarget profile are searched and baked with where
+		// they are, and what a track plays is what crosses. The rest is worked
+		// out again by each machine that draws.
+		if (component == "scene.MotionDatabase" || component == "scene.RetargetProfile" ||
+			component == "scene.MotionMatcherState" || component == "scene.AnimatorSamples" ||
+			component == "scene.MorphPoses" || component == "scene.FaceBlends" ||
+			component == "scene.FootLocks" || component == "game.MotionLibraries")
+			return true;
 		// Each machine keeps its own lists of its own colliders.
 		if (component == "scene.ShapedColliders") return true;
 		// **The client makes its own main camera, and the component that says
@@ -424,6 +439,12 @@ namespace engine::replication {
 		// shared logged a refusal on every change.
 		if (component == "scene.SurfaceWetnessStrokes" || component == "scene.SurfaceWetnessDrops" ||
 			component == "scene.SurfaceWetnessReading") {
+			return true;
+		}
+
+		// What the authority's water step still owes a lake. A client reads the
+		// `Level` it is paid into.
+		if (component == "scene.WaterLedger") {
 			return true;
 		}
 

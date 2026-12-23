@@ -10,6 +10,7 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Schema.hpp>
+#include <engine/ecs/SparseSet.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/net/Packet.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -1462,6 +1463,8 @@ namespace engine::replication {
 		std::span<std::optional<uint64_t>> resourceHashes
 	) const {
 		ecs::Store scratch("replica");
+		// Or one instance of a high block would stand for every slot below it.
+		if (store.HandlesSplit()) (void)scratch.SplitHandles(0);
 		std::fill(resourceHashes.begin(), resourceHashes.end(), std::nullopt);
 
 		for (const ecs::Entity entity : entities) {
@@ -2986,15 +2989,25 @@ namespace engine::replication {
 			code = NO_POSE_CODE;
 	}
 
+	namespace {
+		// The block of an entity's index, and its place in that.
+		std::pair<uint32_t, uint32_t> PoseSeatOf(ecs::Entity entity) {
+			const uint32_t index = static_cast<uint32_t>(entity.Id);
+			return {index >> ecs::SparseSet::BLOCK_BITS, index % ecs::SparseSet::BLOCK_INDICES};
+		}
+	}
+
 	uint32_t Authority::OfferPose(
 		Lane &lane, Client &client, ecs::Entity entity, const PoseCode &code, core::ByteWriter &into
 	) const {
 		Client::PoseSent sent;
 		sent.Code = code;
 
-		const uint32_t index = static_cast<uint32_t>(entity.Id);
-		if (client.PoseSlotOf.size() <= index) client.PoseSlotOf.resize(index + 1, NO_POSE);
-		uint32_t &held = client.PoseSlotOf[index];
+		const auto [block, index] = PoseSeatOf(entity);
+		if (client.PoseSlotOf.size() <= block) client.PoseSlotOf.resize(block + size_t{1});
+		std::vector<uint32_t> &slots = client.PoseSlotOf[block];
+		if (slots.size() <= index) slots.resize(index + size_t{1}, NO_POSE);
+		uint32_t &held = slots[index];
 		if (held == NO_POSE) {
 			if (!client.FreePoseSlots.empty()) {
 				held = client.FreePoseSlots.back();
@@ -3028,9 +3041,9 @@ namespace engine::replication {
 
 	void Authority::ReleasePoses(Client &client, std::span<const ecs::Entity> entities) {
 		for (const ecs::Entity entity : entities) {
-			const uint32_t index = static_cast<uint32_t>(entity.Id);
-			if (index >= client.PoseSlotOf.size()) continue;
-			const uint32_t slot = std::exchange(client.PoseSlotOf[index], NO_POSE);
+			const auto [block, index] = PoseSeatOf(entity);
+			if (block >= client.PoseSlotOf.size() || index >= client.PoseSlotOf[block].size()) continue;
+			const uint32_t slot = std::exchange(client.PoseSlotOf[block][index], NO_POSE);
 			if (slot == NO_POSE) continue;
 			client.PoseSlots[slot] = Client::PoseSlot{};
 			client.FreePoseSlots.push_back(slot);
@@ -3061,9 +3074,30 @@ namespace engine::replication {
 		client.PosesSent.clear();
 	}
 
+	size_t Authority::FitTick(Client &client, uint64_t tick) const {
+		// Behind an unanswered tick, every value in it is offered again with the
+		// new ones. On a lossy link that makes the next tick bigger, less likely
+		// to arrive whole and so less likely to be answered, until the client is
+		// sent the world again for nothing. A smaller tick gets through, and what
+		// it leaves out has waited longest next time.
+		const bool waiting = client.Streamed > client.Applied;
+		if (waiting && ObservationRound - client.WaitingRound > client.AnswerRounds + SILENT_ROUNDS) {
+			const size_t held = std::min(client.MessageRoom, client.LastMessages);
+			client.MessageRoom = std::max<size_t>(held / 4, 1);
+			// Smaller ticks get their own chance before the world is sent again.
+			if (client.MessageRoom < held) client.BehindSince = tick;
+			client.RoomRound = ObservationRound;
+			client.WaitingRound = ObservationRound;
+		}
+		return std::min(client.MessageRoom, Settings_.MessagesPerTick);
+	}
+
 	void Authority::Record(Lane &lane, Client &client, const Placement &placed) {
 		if (placed.Values > 0) {
-			if (client.Streamed <= client.Applied) client.BehindSince = lane.Tick;
+			if (client.Streamed <= client.Applied) {
+				client.BehindSince = lane.Tick;
+				client.WaitingRound = ObservationRound;
+			}
 			client.StreamedBefore = client.Streamed;
 			client.Streamed = lane.Tick;
 		}
@@ -3251,22 +3285,21 @@ namespace engine::replication {
 		client.Repairing.clear();
 
 		if (!lane.Candidates.empty()) {
+			const size_t messages = FitTick(client, lane.Tick);
 			// The lower of what the path will carry, what this module is willing
 			// to produce, and what the message count leaves for rows once every
 			// message has paid its own overhead and one entry's.
 			const size_t allowance = std::min(Settings_.BytesPerTick, client.AllowanceBytes);
 			const size_t rowRoom = Settings_.ChunkBytes - std::min(Settings_.ChunkBytes, MESSAGE_OVERHEAD);
-			const size_t spend =
-				std::min(allowance, SaturatingProduct(Settings_.MessagesPerTick, Settings_.ChunkBytes));
+			const size_t spend = std::min(allowance, SaturatingProduct(messages, Settings_.ChunkBytes));
 
 			// **Nothing is ranked on a tick that fits.** One that cannot is known
 			// before it is packed, because a message is at least the rows in it.
 			//
 			// A transport can admit fewer messages than the authority budget.
 			// Preserved refusal ages must order that next pass even if Pack fits it all.
-			const bool ranked =
-				client.TransportRefusedValues ||
-				lane.RowBytes > std::min(allowance, SaturatingProduct(Settings_.MessagesPerTick, rowRoom));
+			const bool ranked = client.TransportRefusedValues ||
+								lane.RowBytes > std::min(allowance, SaturatingProduct(messages, rowRoom));
 			client.TransportRefusedValues = false;
 			if (ranked) {
 				Prioritise(lane, handle, spend);
@@ -3277,7 +3310,7 @@ namespace engine::replication {
 
 			const auto pack = [&] {
 				const Lane::Timed timed(lane, Lane::Phase::Pack);
-				return Pack(lane, client, delta, Settings_.MessagesPerTick);
+				return Pack(lane, client, delta, messages);
 			};
 			Placement placed = pack();
 			if (!ranked && placed.Values < lane.Candidates.size()) {
@@ -3291,6 +3324,7 @@ namespace engine::replication {
 
 			const Lane::Timed recorded(lane, Lane::Phase::Record);
 			Record(lane, client, placed);
+			if (placed.Values > 0) client.LastMessages = client.Outgoing.size() - structureMessages;
 		} else if (client.ConsumedInput > client.AcknowledgedInput) {
 			const auto encoded = Encode(delta);
 			size_t spent = 0;
@@ -3586,6 +3620,13 @@ namespace engine::replication {
 					client.SnapshotRetryRound = 0;
 				}
 
+				// Every row confirmed is a client in agreement, though the last tick
+				// that repeated some of them never got there whole.
+				if (client.Streamed > client.Applied &&
+					std::ranges::all_of(client.Unconfirmed, [](const auto &rows) {
+						return rows.Size() == 0;
+					}))
+					client.Streamed = client.Applied;
 				const bool adrift =
 					Owed(client) == 0 && client.Applied > 0 && client.Streamed > client.Applied &&
 					tick > std::max(client.Applied, client.BehindSince) + Settings_.ResnapshotAfterTicks;
@@ -4073,6 +4114,17 @@ namespace engine::replication {
 				if (read.Applied.Tick < found->Applied) return finish(false);
 				found->AppliedRevision = read.Applied.Revision;
 				found->Applied = read.Applied.Tick;
+				const uint64_t took = ObservationRound - std::min(read.Applied.Revision, ObservationRound);
+				// A world snapshot is many round trips, and says nothing about a tick.
+				if (read.Applied.Revision != found->AwaitingSnapshotRevision)
+					found->AnswerRounds = (found->AnswerRounds * 7 + took + 4) / 8;
+				found->WaitingRound = ObservationRound;
+				// One more for each answer to a tick of the present size.
+				if (found->MessageRoom < Settings_.MessagesPerTick &&
+					read.Applied.Revision > found->RoomRound) {
+					found->MessageRoom++;
+					found->RoomRound = ObservationRound;
+				}
 				AcknowledgePoses(*found, found->AppliedRevision);
 
 				// A later publication may omit rows under the recovery budget.
@@ -4336,6 +4388,7 @@ namespace engine::replication {
 		status.ConsumedInput = found->ConsumedInput;
 		status.Known = found->Known.size();
 		status.Behind = found->Behind;
+		status.MessageRoom = std::min(found->MessageRoom, Settings_.MessagesPerTick);
 		return status;
 	}
 }

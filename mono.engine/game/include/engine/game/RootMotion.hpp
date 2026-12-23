@@ -62,6 +62,7 @@ namespace engine::game {
 
 	// Registers "animation.root-motion" in PreSimulation, before the character
 	// controller when it is present and skipped in an adopt-only store, and
-	// "animation.clip-timelines" before it in every store.
+	// "animation.clip-timelines" before it in every store. Brings
+	// `RegisterMotionMatchingSystem` with it, so a world with animation has both.
 	void RegisterRootMotionSystem(ecs::Scheduler &scheduler);
 }

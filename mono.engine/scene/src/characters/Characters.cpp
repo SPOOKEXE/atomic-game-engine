@@ -21,6 +21,7 @@
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
 
 #include <algorithm>
 #include <array>
@@ -603,6 +604,7 @@ namespace engine::scene {
 		// **The player is passed, which is what makes a team decide where you
 		// appear.** Without it a side is a coloured label - the exact objection
 		// `docs/DEFERRED.md` D00119 held `Player.Team` back for.
+		if (SpawnShardOf(store, player).IsValid()) return ecs::NULL_ENTITY;
 		return LoadCharacter(store, player, FindSpawn(store, player));
 	}
 
@@ -899,6 +901,10 @@ namespace engine::scene {
 			// null, and without this the player would be handed a fresh deadline
 			// on the very next pass and try again a respawn later, which is the
 			// behaviour a game would want anyway.
+			//
+			// One whose spawn is another shard's keeps it. A deadline that has
+			// passed is what the host sends them there by.
+			if (SpawnShardOf(store, player).IsValid()) continue;
 			store.Remove<PlayerRespawn>(player);
 
 			if (LoadCharacter(store, player) == ecs::NULL_ENTITY) {
@@ -1184,6 +1190,16 @@ namespace engine::scene {
 		}
 
 		const ecs::Entity spawn = SpawnFor(store, player);
+		// The pad the whole world would choose may be another shard's. One here that
+		// a team owns, or that is forced, still comes first.
+		if (const auto *shard = store.Resource<WorldShard>();
+			shard != nullptr && !store.Alive(shard->SpawnPad)) {
+			const auto *pad = store.Get<SpawnLocation>(spawn);
+			const bool chosen = pad != nullptr && (pad->Forced || !pad->Neutral);
+			// A world that had no pad at all takes one a script made since.
+			const bool made = spawn != ecs::NULL_ENTITY && shard->SpawnPad == ecs::NULL_ENTITY;
+			if (!chosen && !made) return shard->Spawn;
+		}
 		if (spawn == ecs::NULL_ENTITY) {
 			// **On top of whatever stands over the origin, not inside it.** A
 			// scene with no pad, such as a physics demo, often has geometry

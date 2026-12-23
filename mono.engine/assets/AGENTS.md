@@ -83,11 +83,32 @@ own, so update it in the same call that changes the list.
 - A flipbook's chain stops at the last level whose cells halve exactly. One more bleeds the next frame in. A grid that
   does not divide gets no chain, and a 1x1 grid gets a full one.
 - A generated built-in builds its own chain. Nothing after it will.
+- `LevelBytes` sizes every level. `BytesPerPixel` is zero for a block format, so code that reads pixels calls
+  `DecodeBlocks` first or refuses.
+
+## Meshes
+
+- `Write` is exact and `WritePacked` is for a store: 16-bit positions in the mesh's box. Never write a mesh packed twice
+  in one pipeline, or the rounding adds up. `Read` takes both.
+- Collision reads the same mesh on every machine. A `DeliveryProfile` copy may hold a texture or a generated level,
+  never a changed base mesh.
+- `OptimizeMesh` keeps the triangles of each submesh and changes only their order. It moves morph deltas with their
+  vertices.
 
 ## Built-in meshes
 
 Each is a unit shape about its origin, from -0.5 to +0.5, since the renderer folds `HalfExtent` into the model matrix.
 `tests/Builtin.cpp` checks winding and that closed shapes are manifold.
+
+## Clips and poses
+
+- A clip holds each joint's change from rest and not the rest itself. Code that places a joint takes the rig beside it.
+- `Animation::Read` accepts a compressed clip and returns ordinary keys. Only a reader that must stay small uses
+  `PlayableClip`.
+- The compression bound is on placed joints, measured. Do not replace the measurement with a per-channel estimate.
+- `PoseDatabase` sums a distance and its bound through the same eight lanes in the same order. Change both or neither:
+  the search is exact only because rounding cannot reorder them.
+- `LocomotionSet` is authored in code. A change to it changes baked databases, so bump nothing, but expect new bytes.
 
 ## Forms, kinds and policy
 

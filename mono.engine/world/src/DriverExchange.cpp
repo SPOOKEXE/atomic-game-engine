@@ -1,12 +1,15 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/ecs/SparseSet.hpp>
 #include <engine/world/Driver.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <tuple>
+#include <utility>
 
 namespace engine::world {
 	bool Driver::Distribute(const CellTable &table, ShardOpener opener) {
@@ -16,6 +19,10 @@ namespace engine::world {
 		world.Table = table;
 		for (uint32_t shard = 0; shard < table.ShardCount(); shard++)
 			world.Shards.emplace_back().World = table.NameOf(shard);
+		// A shard may be opened ahead of its first grant to find out whether it can be,
+		// so the first blocks are those runs' and no grant has one.
+		for (uint32_t shard = 0; shard < table.ShardCount(); shard++)
+			world.Log.GrantBlock(++world.Blocks, shard);
 		LocalExchange.SetShardOpener(std::move(opener));
 		return true;
 	}
@@ -23,6 +30,17 @@ namespace engine::world {
 	const CellTable *Driver::TableOf(core::Name world) const {
 		for (const DistributedWorld &distributed : Distributed)
 			if (distributed.Table.ShardOf(world)) return &distributed.Table;
+		return nullptr;
+	}
+
+	void Driver::SetShardTransfers(ShardTransferCallbacks callbacks) {
+		Transfers = callbacks;
+		LocalExchange.SetShardTransfers(std::move(callbacks));
+	}
+
+	const ShardTransferLog *Driver::TransfersOf(core::Name world) const {
+		for (const DistributedWorld &distributed : Distributed)
+			if (distributed.Table.ShardOf(world)) return &distributed.Log;
 		return nullptr;
 	}
 
@@ -34,7 +52,7 @@ namespace engine::world {
 		return places;
 	}
 
-	void Driver::StampShards(const HostStatus *host, TickExchangeCommand &command) {
+	bool Driver::StampShards(const HostStatus *host, TickExchangeCommand &command) {
 		for (DistributedWorld &world : Distributed) {
 			bool needsTable = false;
 			bool stamped = false;
@@ -50,18 +68,118 @@ namespace engine::world {
 				// Another process than the one that had it, so another grant.
 				if (shard.Run == 0 || shard.Host != name || shard.ProcessIndex != process ||
 					shard.Restarts != restarts) {
-					shard = {shard.World, name, process, restarts, ++ShardRuns, 0};
+					if (world.Blocks + 1 >= ecs::SparseSet::BLOCKS) {
+						ENGINE_ERROR_EVERY(
+							30.0,
+							"shard '{}' was lost, and its world has used up every block of handles. Restart "
+							"the server.",
+							shard.World.Text()
+						);
+						return false;
+					}
+					shard = {.World = shard.World, .Host = name, .ProcessIndex = process, .Restarts = restarts, .Run = ++ShardRuns, .Repair = {}};
+					shard.Block = ++world.Blocks;
+					world.Log.GrantBlock(shard.Block, *world.Table.ShardOf(shard.World));
 				}
 				needsTable = needsTable || shard.Told != world.Table.Revision();
 				stamped = true;
 				command.Shards.push_back(
-					{std::string(shard.World.Text()), shard.Run, world.Table.Revision()}
+					{std::string(shard.World.Text()), shard.Run, world.Table.Revision(), shard.Block}
 				);
 			}
 			if (!stamped || !needsTable) continue;
 			core::ByteWriter writer;
 			world.Table.Write(writer);
 			command.Tables.push_back(writer.TakeBytes());
+		}
+		return true;
+	}
+
+	bool Driver::FillSettle(TickExchangeCommand &command) {
+		// Leaves room for the stamps. The largest set is smaller than this.
+		constexpr size_t SETTLE_BYTES = 640 * 1024;
+		bool any = false;
+		command.Transfers.clear();
+		for (const ShardStamp &stamp : command.Shards) {
+			for (DistributedWorld &world : Distributed) {
+				const auto number = world.Table.ShardOf(core::Name(stamp.World));
+				if (!number) continue;
+				const GrantedShard &shard = world.Shards[*number];
+				if (!shard.Asked) {
+					any = true;
+				} else if (!shard.Repair.empty()) {
+					// Alone, so it is within the limit with any other shard's.
+					any = true;
+					if (command.Transfers.empty()) command.Transfers.push_back(shard.Repair.front());
+				} else if (world.Log.LastFor(*number) > shard.Applied) {
+					any = true;
+					(void)world.Log.Collect(
+						*number, stamp.World, shard.Applied, SETTLE_BYTES, command.Transfers
+					);
+				}
+			}
+		}
+		return any;
+	}
+
+	void Driver::TakeOffers(std::vector<ShardOffer> &offers, const std::function<bool(core::Name)> &ticks) {
+		if (offers.empty()) return;
+		ENGINE_PROFILE("driver shard transfers");
+		std::sort(offers.begin(), offers.end(), [](const ShardOffer &left, const ShardOffer &right) {
+			return std::tie(left.World, left.Handles) < std::tie(right.World, right.Handles);
+		});
+		for (ShardOffer &offer : offers) {
+			for (DistributedWorld &world : Distributed) {
+				const auto from = world.Table.ShardOf(core::Name(offer.World));
+				if (!from) continue;
+				if (offer.To >= world.Table.ShardCount() || !Transfers.Valid() || !Transfers.Check(offer)) {
+					Stats.ShardOffersRefused++;
+					ENGINE_WARN_EVERY(5.0, "shard '{}' offered a set that nobody can take", offer.World);
+					continue;
+				}
+				if (!ticks(world.Table.NameOf(offer.To))) {
+					Stats.ShardOffersWaiting++;
+					continue;
+				}
+				switch (world.Log.Admit(*from, std::move(offer))) {
+				case ShardVerdict::Accepted:
+					Stats.ShardTransfers++;
+					break;
+				case ShardVerdict::Refused:
+					Stats.ShardOffersRefused++;
+					ENGINE_WARN_EVERY(
+						5.0, "shard '{}' offered a set that is not its own", world.Table.NameOf(*from).Text()
+					);
+					break;
+				case ShardVerdict::Full:
+					Stats.ShardOffersWaiting++;
+					ENGINE_WARN_EVERY(
+						30.0,
+						"the transfer log of '{}' is full, so nothing crosses until its shards have newer "
+						"checkpoints",
+						world.Table.World().Text()
+					);
+					break;
+				}
+				break;
+			}
+		}
+	}
+
+	void Driver::PruneTransfers() {
+		std::vector<uint64_t> kept;
+		for (DistributedWorld &world : Distributed) {
+			if (world.Log.Entries() == 0) continue;
+			kept.clear();
+			for (const GrantedShard &shard : world.Shards) {
+				// A shard in this process is lost only with the driver.
+				kept.push_back(
+					shard.Host.IsValid()
+						? std::min(shard.Applied, Supervisor_.CheckpointApplied(shard.World))
+						: shard.Applied
+				);
+			}
+			world.Log.Prune(kept);
 		}
 	}
 
@@ -84,7 +202,23 @@ namespace engine::world {
 					return false;
 				}
 				world.Authored = answer.Authored;
-				world.Shards[*number].Told = stamp.Revision;
+				GrantedShard &shard = world.Shards[*number];
+				shard.Told = stamp.Revision;
+				shard.Applied = answer.Applied;
+				if (!std::exchange(shard.Asked, true) && world.Log.Forgotten(*number, answer.Applied)) {
+					ENGINE_WARN(
+						"shard '{}' starts from less than the transfer log covers, so what had come to it "
+						"is lost",
+						stamp.World
+					);
+					shard.Repair = world.Log.Rebuild(*number, stamp.World);
+				}
+				for (const ShardTransfer &transfer : command.Transfers) {
+					if (transfer.World != stamp.World) continue;
+					if (transfer.Sequence > answer.Applied) return false;
+					if (!shard.Repair.empty() && shard.Repair.front() == transfer)
+						shard.Repair.erase(shard.Repair.begin());
+				}
 			}
 		}
 		return true;
@@ -104,7 +238,7 @@ namespace engine::world {
 			bool Waiting = false;
 		};
 		std::vector<Participant> participants(1);
-		StampShards(nullptr, participants[0].Command);
+		if (!StampShards(nullptr, participants[0].Command)) return false;
 		for (const auto &host : Supervisor_.Hosts()) {
 			// Retired worlds answer Unavailable through the directory below. Their
 			// failure must not freeze unrelated surviving worlds indefinitely.
@@ -125,7 +259,7 @@ namespace engine::world {
 			if (!host.Linked || !host.Ready || host.State != HostState::Running) return false;
 			participants.emplace_back();
 			participants.back().Host = host.Name;
-			StampShards(&host, participants.back().Command);
+			if (!StampShards(&host, participants.back().Command)) return false;
 		}
 		const auto started = std::chrono::steady_clock::now();
 		const auto deadline = started + std::chrono::duration<double>(Settings_.TickExchangeSeconds);
@@ -217,16 +351,21 @@ namespace engine::world {
 				if (!participant.Waiting) Supervisor_.CloseLink(participant.Host);
 			}
 			// An unacknowledged cancellation cannot leak a paused frame into the
-			// next driver tick. Closing the link makes the host cancel on disconnect.
-			(void)awaitReplies(std::chrono::steady_clock::now() + std::chrono::milliseconds(100), false);
+			// next driver tick. Closing the link makes the host cancel on disconnect. The
+			// wait is long enough for a host whose machine is busy, which is not dead.
+			(void)awaitReplies(
+				std::chrono::steady_clock::now() +
+					std::chrono::duration<double>(std::max(Settings_.TickExchangeSeconds * 0.5, 0.1)),
+				false
+			);
 			for (size_t at = 1; at < participants.size(); ++at)
 				if (participants[at].Waiting) Supervisor_.CloseLink(participants[at].Host);
 			ENGINE_WARN("driver cancelled host exchange frame {} round {}", frame, round);
 			return false;
 		};
-		if (!phase(TickExchangeOperation::Begin)) {
-			// A host that does not agree on what it runs is started again, because
-			// asking it once more would fail every tick for everybody.
+		// Closes the hosts that do not agree on what they run. They are started again,
+		// because asking once more would fail every tick for everybody.
+		const auto closeRefusing = [&] {
 			for (size_t at = 1; at < participants.size(); ++at) {
 				const auto &participant = participants[at];
 				if (participant.Command.Shards.empty() || participant.Result.Frame != frame ||
@@ -235,18 +374,42 @@ namespace engine::world {
 				ENGINE_ERROR("host '{}' refused its shards and is closed.", participant.Host.Text());
 				Supervisor_.CloseLink(participant.Host);
 			}
+		};
+		const auto settleAll = [&] {
+			bool settled = true;
+			for (auto &participant : participants) {
+				if (!SettleShards(participant.Command, participant.Result)) {
+					settled = false;
+					if (participant.Host.IsValid()) Supervisor_.CloseLink(participant.Host);
+				}
+				participant.Command.Tables.clear();
+				participant.Command.Transfers.clear();
+			}
+			return settled;
+		};
+		// What came and went is told before anybody simulates, so no tick has a set in
+		// two shards or in none.
+		for (;;) {
+			bool any = false;
+			for (auto &participant : participants)
+				any = FillSettle(participant.Command) || any;
+			if (!any) break;
+			if (round >= MAXIMUM_HOST_EXCHANGE_ROUNDS) return cancel();
+			if (!phase(TickExchangeOperation::Settle)) {
+				closeRefusing();
+				return cancel();
+			}
+			if (!settleAll()) return cancel();
+			++round;
+		}
+		round = 0;
+		if (!phase(TickExchangeOperation::Begin)) {
+			closeRefusing();
 			return cancel();
 		}
-		bool settled = true;
-		for (auto &participant : participants) {
-			if (!SettleShards(participant.Command, participant.Result)) {
-				settled = false;
-				if (participant.Host.IsValid()) Supervisor_.CloseLink(participant.Host);
-			}
+		if (!settleAll()) return cancel();
+		for (auto &participant : participants)
 			participant.Command.Shards.clear();
-			participant.Command.Tables.clear();
-		}
-		if (!settled) return cancel();
 		uint32_t rounds = 0;
 		for (const auto &participant : participants)
 			rounds = std::max(rounds, participant.Result.Rounds);
@@ -325,6 +488,25 @@ namespace engine::world {
 			}
 		}
 		if (!phase(TickExchangeOperation::End)) return cancel();
+		if (Distributed.empty()) return true;
+		std::vector<ShardOffer> offers;
+		for (auto &participant : participants) {
+			for (ShardOffer &offer : participant.Result.Offers) {
+				const WorldId world = Universe_.Find(core::Name(offer.World));
+				if (world.IsValid() && Universe_.HostOf(world) == participant.Host)
+					offers.push_back(std::move(offer));
+				else
+					Stats.ShardOffersRefused++;
+			}
+		}
+		TakeOffers(offers, [&](core::Name shard) {
+			const WorldId world = Universe_.Find(shard);
+			return world.IsValid() &&
+				   std::any_of(participants.begin(), participants.end(), [&](const Participant &participant) {
+					   return participant.Host == Universe_.HostOf(world);
+				   });
+		});
+		PruneTransfers();
 		return true;
 	}
 }

@@ -97,12 +97,18 @@
         "assets",
         "bake",
         "bakegraph",
+        "collision",
         "core",
+        "ecs",
         "graphcore",
         "imagecodec",
         "imagegraph",
         "parallel",
-        "procedural"
+        "procedural",
+        "scene",
+        "spatial",
+        "world",
+        "wormhole"
       ]
     },
     "assets": {
@@ -211,6 +217,7 @@
         "spatial",
         "ui",
         "videocodec",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -260,6 +267,7 @@
         "scene",
         "script",
         "spatial",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -390,6 +398,7 @@
         "scriptjs",
         "scriptluau",
         "spatial",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -425,6 +434,7 @@
         "scriptjs",
         "scriptluau",
         "spatial",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -508,6 +518,7 @@
         "script",
         "spatial",
         "ui",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -551,6 +562,7 @@
         "scriptjs",
         "scriptluau",
         "spatial",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -657,6 +669,7 @@
         "scene",
         "script",
         "spatial",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -704,7 +717,8 @@
       "layer": 9,
       "lateral": [
         "deform",
-        "imagegraph"
+        "imagegraph",
+        "water"
       ],
       "links": [
         "ang",
@@ -725,6 +739,7 @@
         "procedural",
         "scene",
         "spatial",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -755,6 +770,7 @@
         "scriptjs",
         "scriptluau",
         "spatial",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -783,6 +799,7 @@
         "scene",
         "script",
         "spatial",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -817,6 +834,7 @@
         "scene",
         "script",
         "spatial",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -861,6 +879,7 @@
         "scriptjs",
         "scriptluau",
         "spatial",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -936,6 +955,7 @@
         "spatial",
         "ui",
         "videocodec",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -978,6 +998,7 @@
         "scene",
         "script",
         "spatial",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -1013,6 +1034,7 @@
         "imagecodec",
         "imagegraph",
         "input",
+        "loadtest",
         "msl",
         "net",
         "network",
@@ -1032,6 +1054,7 @@
         "spatial",
         "ui",
         "videocodec",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -1098,6 +1121,22 @@
         "graphcore",
         "parallel"
       ]
+    },
+    "water": {
+      "tier": "shared",
+      "layer": 9,
+      "links": [
+        "collision",
+        "core",
+        "ecs",
+        "parallel",
+        "physics",
+        "scene",
+        "spatial",
+        "weather",
+        "world",
+        "wormhole"
+      ]
     }
   },
   "programs": {
@@ -1128,6 +1167,7 @@
         "scene",
         "script",
         "spatial",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -1177,6 +1217,7 @@
         "spatial",
         "ui",
         "videocodec",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -1211,6 +1252,7 @@
         "script",
         "spatial",
         "ui",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -1256,6 +1298,7 @@
         "scriptjs",
         "scriptluau",
         "spatial",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -1312,6 +1355,7 @@
         "spatial",
         "ui",
         "videocodec",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -1347,6 +1391,7 @@
         "imagecodec",
         "imagegraph",
         "input",
+        "loadtest",
         "msl",
         "net",
         "network",
@@ -1366,6 +1411,7 @@
         "spatial",
         "ui",
         "videocodec",
+        "water",
         "weather",
         "world",
         "wormhole"

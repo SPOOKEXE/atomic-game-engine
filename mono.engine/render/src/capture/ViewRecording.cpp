@@ -14,6 +14,7 @@
 #include "portal/WormholeLens.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "upscale/TemporalViews.hpp"
+#include "water/WaterGpu.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/core/Log.hpp>
@@ -35,6 +36,7 @@
 #include <cstring>
 #include <limits>
 #include <sstream>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -216,6 +218,13 @@ namespace engine::render {
 			Prepared.Damage.Particles = true;
 			Prepared.Damage.Portals = true;
 			State->SlotAt(Input.TargetSlot).InstanceSourcesReady = false;
+		}
+		// Moving water changes the picture with nothing else in it changing.
+		const WaterSet *water = Recording.WaterOf();
+		const uint64_t revision = water != nullptr ? water->Revision : 0;
+		if (std::exchange(State->SlotAt(Input.TargetSlot).WaterRevision, revision) != revision) {
+			Prepared.Damage.Scene = true;
+			Prepared.Damage.Environment = true;
 		}
 	}
 
@@ -1393,7 +1402,9 @@ namespace engine::render {
 				effectsVisible ? State->PrepareParticles(source, Live.Command, Live.TimingSlot)
 							   : Impl::ParticlePreparation{};
 			const Impl::GpuParticleFieldPreparation fieldPrepared =
-				effectsVisible ? State->PrepareGpuParticleFields(source, Live.Command, Live.TimingSlot)
+				effectsVisible ? State->PrepareGpuParticleFields(
+									 source, Owner.CurrentLighting(), Live.Command, Live.TimingSlot
+								 )
 							   : Impl::GpuParticleFieldPreparation{};
 			Prepared.ParticleCount = prepared.Count + fieldPrepared.Count;
 			Result.ComputeDispatches += prepared.Dispatches + fieldPrepared.Dispatches;

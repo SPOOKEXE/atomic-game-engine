@@ -43,9 +43,16 @@ mono_add_library(bake
 		Engine::parallel
 	VENDOR
 		Vendor::json
+		# FBX arrays and older `.blend` files are DEFLATE streams.
+		Vendor::miniz
 		Vendor::roblox_files
 		Vendor::zstd
 )
+
+if(TARGET test_bake)
+	# The suites write compressed `.blend` and FBX files to read back.
+	target_link_libraries(test_bake PRIVATE Vendor::miniz Vendor::zstd)
+endif()
 
 option(MONO_FUZZ_BAKE "Build hostile bake importers with libFuzzer and sanitizers" OFF)
 if(MONO_FUZZ_BAKE)

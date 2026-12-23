@@ -152,7 +152,10 @@ TEST_CASE("the default profile opens as its composites", "[studio][pipeline]") {
 		return std::find(links.begin(), links.end(), ang::Link{from, output, to, input}) != links.end();
 	};
 	CHECK(wired("geometry", "albedo", "lighting", "albedo"));
-	CHECK(wired("lighting", "lit", "atmosphere", "colour"));
+	// Water draws over the lit scene and its depth, and what follows reads those.
+	CHECK(wired("lighting", "lit", "water", "lit"));
+	CHECK(wired("water", "lit", "atmosphere", "colour"));
+	CHECK(wired("water", "linear-depth", "post", "linear-depth"));
 	CHECK(wired("post", "result", "adornments", "colour"));
 	CHECK(wired("adornments", "colour", "output", "colour"));
 }
@@ -204,6 +207,9 @@ TEST_CASE("a canvas change is written where the document says it", "[studio][pip
 		canvas.Wire("translucency", "result", second, "colour");
 		canvas.Wire("geometry", "linear-depth", second, "linear-depth");
 		canvas.Wire(second, "result", "adornments", "colour");
+		// Water has drawn over the G-buffer's depth by then.
+		CHECK(canvas.Refusal().find("read the changed image instead") != std::string::npos);
+		canvas.Wire("water", "linear-depth", second, "linear-depth");
 		const PipelineDocument saved = canvas.Save();
 		Builds(saved);
 		CHECK(Expanded(saved).find("image/tonemap") != std::string::npos);

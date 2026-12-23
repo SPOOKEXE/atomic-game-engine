@@ -147,6 +147,11 @@ The build cannot refuse most of these, so they are conventions.
 - `Bone::ParentJoint` is lower than `Bone::Joint`, so `ResolveBones` is one
   forward pass. Nothing checks an importer for it. A `Bone` takes no `Transform`
   and no `Attachment`.
+- `scene.ik` runs before `character.pose`, so it places each rig a character wears
+  itself, then feet, controllers and springs in that order. Solved a frame late,
+  a held foot skids whenever the body changes speed.
+- An inertial transition carries `AnimatorCurve::Value`. Read `Now` for a fact,
+  such as a planted foot.
 
 ## Tags, drawing and mirrors
 
@@ -204,6 +209,15 @@ another world.
   authority, client prediction and a wormhole throat.
 - A stored cell's handles are alive and have no class. Ask `IsRegionLoaded`
   before you rely on ground being there.
+- In a shard, `CellSimulation` says what is past the border and `ShardCrossing` hands
+  it over: a body with everything joined to it, sealed by `Store::Shelve`. Something
+  anchored that a script moves over the border stays with its shard.
+- What a shard gave away leaves a dead handle behind if that shard minted it, so the
+  handle is not used again. Each costs a slot until the shard starts again.
+- `ShardPassenger` on a `Player` is what the next shard has to know of its client. Its token is a secret, so it is saved
+  and never replicated.
+- A row with `ShardGhost` is a copy of what another shard owns. Ask `IsHere` before you count, save, simulate or reward
+  anything, and `GhostOwnerOf` for the message to an author. Anything that writes rows from a script has to refuse a ghost.
 
 ## Check a change
 

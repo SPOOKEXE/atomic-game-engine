@@ -11,6 +11,7 @@
 #include <engine/world/Universe.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
 #include <memory>
@@ -28,7 +29,8 @@ namespace {
 		std::array<studio::PlayLink, 2> Links;
 		std::shared_ptr<script::Runtime> AuthorityRuntime;
 
-		explicit RemoteSession(std::string_view clientSource) {
+		// @param network The profile both clients are on.
+		explicit RemoteSession(std::string_view clientSource, std::string_view network = "off") {
 			parallel::Jobs::Start(1);
 			scene::RegisterSceneClasses();
 			(void)script::ScriptClass();
@@ -71,6 +73,9 @@ end)
 			});
 			for (size_t index = 0; index < Links.size(); ++index) {
 				std::string failure;
+				const auto profile = net::ParseProfileSpec(network, {}, failure);
+				REQUIRE(profile);
+				Links[index].SetNetwork({*profile, {}, 1, {}});
 				REQUIRE(Links[index].Start(Worlds, Authority, 60, failure, index == 0 ? "first" : "second"));
 				INFO(failure);
 			}
@@ -87,6 +92,8 @@ end)
 		void Step(size_t count) {
 			std::array<studio::PlayLink *, 2> links{&Links[0], &Links[1]};
 			for (size_t tick = 0; tick < count; ++tick) {
+				for (studio::PlayLink *link : links)
+					link->AdvanceNetwork(1.0 / 60.0);
 				studio::PlayLink::StepMany(Worlds, links, [&](world::WorldId world) {
 					return world == Authority ? AuthorityRuntime.get() : nullptr;
 				});
@@ -112,7 +119,11 @@ game:GetService('ReplicatedStorage').ViewPose:FireServer('second')
 }
 
 TEST_CASE("a Studio client hears only the pushes addressed to it", "[studio][remote-event]") {
-	RemoteSession session(R"(
+	// The same scripts hear the same things on a network that loses and delays.
+	const bool poor = GENERATE(false, true);
+	INFO((poor ? "poor network" : "direct"));
+	RemoteSession session(
+		R"(
 local remote = game:GetService('ReplicatedStorage').ViewPose
 remote.OnClientEvent:Connect(function(text, proof)
     assert(text == 'for ' .. game:GetService('Players').LocalPlayer.Name, text)
@@ -120,8 +131,10 @@ remote.OnClientEvent:Connect(function(text, proof)
     if not string.find(proof.Name, 'heard', 1, true) then remote:FireServer('heard ' .. proof.Name) end
 end)
 remote:FireServer('ask')
-)");
-	session.Step(48);
+)",
+		poor ? "poor" : "off"
+	);
+	session.Step(poor ? 480 : 48);
 	session.Worlds.Enter(session.Authority, [](ecs::Store &store) {
 		const auto workspace = scene::WorkspaceOf(store);
 		CHECK(store.FindFirstChild(workspace, "first:heard first:ask") != ecs::NULL_ENTITY);

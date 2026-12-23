@@ -120,6 +120,20 @@ namespace engine::world {
 		// the place its centre is at.
 		CellOwner OwnerOf(const CellUnit &unit, const CellSpace &space) const;
 
+		// Whether a unit was placed or moved by itself, so its owner is not only a
+		// matter of where it is.
+		bool Names(const CellUnit &unit) const {
+			return HomeOf(unit) != nullptr || MovedEntryOf(unit) != nullptr;
+		}
+
+		// Metres from a place to the nearest unit of a shard. It counts what the split
+		// gave that shard, so it may be too small where units have moved away, and is
+		// never too large.
+		float DistanceTo(const core::Vector3 &position, const CellSpace &space, uint32_t shard) const;
+
+		// Whether any unit of one shard may be within `metres` of one of another.
+		bool AreNear(uint32_t left, uint32_t right, const CellSpace &space, float metres) const;
+
 		// Gives a unit to another shard.
 		//
 		// @param unit     The unit.

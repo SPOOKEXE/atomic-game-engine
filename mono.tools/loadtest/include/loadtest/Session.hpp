@@ -23,12 +23,16 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/net/Conditions.hpp>
 #include <engine/net/Endpoint.hpp>
+#include <engine/net/LossyTransport.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/replication/Connector.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <string>
 
 namespace loadtest {
 
@@ -110,6 +114,14 @@ namespace loadtest {
 		uint64_t PacketsSent = 0;
 		uint64_t PacketsReceived = 0;
 		uint64_t PacketsLost = 0;
+		uint64_t SendsLost = 0;
+		//@}
+
+		// The network this client simulated, by name, and the round trip its link
+		// last measured. Zero before one is known.
+		//@{
+		std::string Network = "off";
+		double RoundTripMilliseconds = 0.0;
 		//@}
 
 		// Inputs this client submitted, and the ones the link refused.
@@ -126,6 +138,7 @@ namespace loadtest {
 		//@{
 		uint64_t Applied = 0;	 ///< Ticks applied in full.
 		uint64_t Deltas = 0;	 ///< Deltas applied.
+		uint64_t Rows = 0;		 ///< Component rows those deltas carried.
 		uint64_t Incomplete = 0; ///< Ticks a part of never arrived.
 		uint64_t Refusals = 0;	 ///< Inbound datagrams that would not parse.
 		//@}
@@ -175,6 +188,20 @@ namespace loadtest {
 		uint64_t RandomHeadingSeed = 0;
 		uint32_t RandomHeadingEveryTicks = 30; // Input intervals before changing heading.
 		uint32_t SessionOrdinal = 0;		   // Stable ordinal used by the heading seed.
+
+		// What this client's network does, and the seed of it. Both directions
+		// are put on this end.
+		//@{
+		engine::net::NetworkProfile Network;
+		uint32_t NetworkSeed = 0;
+		//@}
+
+		// Where datagrams go, instead of a UDP socket of the session's own.
+		std::function<std::unique_ptr<engine::net::Transport>()> MakeTransport;
+
+		// The clock the network is simulated on, in seconds. Empty reads the
+		// machine's. It must be the one `Tick` is given.
+		std::function<double()> Now;
 	};
 
 	// One virtual client: a socket, a connector, and a replica of the world.
@@ -219,6 +246,23 @@ namespace loadtest {
 		// mutable accessor - `net::Link` is a state machine rather than a record.
 		SessionReport Report();
 
+		// The connection, for a caller that records it. Null when no socket was
+		// bound.
+		const engine::replication::Connector *Connection() const {
+			return Link.get();
+		}
+
+		// The simulated network, to change or read. Null when no socket was
+		// bound.
+		engine::net::LossyTransport *Conditions() const {
+			return Wire.get();
+		}
+
+		// The player this client was given, or null before it was.
+		engine::ecs::Entity Player() const {
+			return Mine;
+		}
+
 		// The replica, for a caller that wants to look at the world.
 		const engine::ecs::Store &World() const {
 			return Store_;
@@ -229,7 +273,7 @@ namespace loadtest {
 
 		SessionSettings Settings;
 
-		std::unique_ptr<engine::net::Transport> Wire;
+		std::unique_ptr<engine::net::LossyTransport> Wire;
 		std::unique_ptr<engine::replication::Connector> Link;
 
 		engine::ecs::Store Store_;

@@ -426,7 +426,7 @@ namespace {
 
 			// Arrivals at each end wait half the round trip, on the test clock.
 			engine::net::LossSettings delayed;
-			delayed.DelaySeconds = rtt * 0.5;
+			delayed.Inbound.LatencySeconds = rtt * 0.5;
 			delayed.Now = WalkClock;
 			for (auto &transport : engine::net::MakeLoopbackTransport(2))
 				Transports.push_back(

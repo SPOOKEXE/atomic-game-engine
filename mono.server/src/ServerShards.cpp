@@ -7,7 +7,13 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/WorldShard.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/streaming/ShardCrossing.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
+#include <engine/scene/streaming/ShardPassenger.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/script/Teleport.hpp>
 
 #include <algorithm>
@@ -33,11 +39,18 @@ namespace server {
 			);
 			return false;
 		}
-		if (Settings.Listening || !Settings.RecordPath.empty() || !Settings.ReplayPath.empty() ||
-			Settings.DataFactory || Settings.Worlds != 1) {
+		if (!Settings.RecordPath.empty() || !Settings.ReplayPath.empty() || Settings.DataFactory ||
+			Settings.Worlds != 1) {
+			ENGINE_ERROR("--split-world excludes --record, --replay, --data-factory and --worlds");
+			return false;
+		}
+		for (uint32_t shard = 1; Settings.Listening && !IsHost() && shard < Split->ShardCount(); shard++) {
+			const std::string_view name = Split->NameOf(shard).Text();
+			if (std::ranges::find(Settings.RemoteWorlds, name) != Settings.RemoteWorlds.end()) continue;
 			ENGINE_ERROR(
-				"--split-world runs a world without players, so it excludes --listen, --record, --replay, "
-				"--data-factory and --worlds"
+				"a server that listens serves one world, so --split-world with --listen needs "
+				"--remote-world {}",
+				name
 			);
 			return false;
 		}
@@ -109,28 +122,74 @@ namespace server {
 		});
 		// Told now and once, where a host would be started again for it forever.
 		const bool opened = std::ranges::all_of(here, [this](const world::WorldId id) {
-			return OpenShard(id, *Split).has_value();
+			// `Driver::Distribute` keeps the first blocks for this, one for each shard.
+			const uint32_t shard = Split->ShardOf(Worlds().NameOf(id)).value_or(0);
+			return OpenShard(id, *Split, shard + 1).has_value();
 		});
 		if (trial && Worlds().Destroy(here.front()) != world::WorldStatus::Ok) return false;
+		Driver_->SetShardTransfers(scene::ShardTransfers());
 		return opened && Driver_->Distribute(*Split, ShardOpening());
 	}
 
-	std::optional<uint64_t> Server::OpenShard(world::WorldId world, const world::CellTable &table) {
+	std::optional<uint64_t>
+	Server::OpenShard(world::WorldId world, const world::CellTable &table, uint32_t block) {
 		const core::Name name = Worlds().NameOf(world);
 		const auto shard = table.ShardOf(name);
 		std::optional<uint64_t> authored;
 		std::string error = "the table has no such shard";
 		if (shard)
 			(void)Worlds().Enter(world, [&](ecs::Store &store) {
-				authored = game::OpenWorldShard(store, table, *shard, error);
+				authored = game::OpenWorldShard(store, table, *shard, block, error);
 			});
 		if (!authored) ENGINE_ERROR("world '{}' cannot be split: {}", name.Text(), error);
 		return authored;
 	}
 
+	void Server::SendPlayersToSpawn(double nowSeconds) {
+		if (!Split || nowSeconds < SpawnRetryAt) return;
+		Worlds().Enter(PrimaryWorld, [&](ecs::Store &store) {
+			const auto *settings = store.Get<scene::PlayersServiceComponent>(scene::PlayersOf(store));
+			if (!store.HasResource<scene::WorldShard>() || (settings != nullptr && !settings->CharacterAutoLoads))
+				return;
+			for (const auto &[index, occupant] : Players) {
+				const ecs::Entity player = occupant.Instance;
+				if (!scene::IsHere(store, player) || script::IsTeleporting(store, player)) continue;
+				// Nobody has loaded one yet, or the time to wait for the next is over.
+				const auto *waiting = store.Get<scene::PlayerRespawn>(player);
+				if (scene::CharacterOf(store, player) != ecs::NULL_ENTITY &&
+					(waiting == nullptr || store.Time().Tick < waiting->DueTick))
+					continue;
+				script::TeleportRefusal refusal;
+				if (!scene::SpawnShardOf(store, player).IsValid() ||
+					script::SendToSpawnShard(store, player, refusal))
+					continue;
+				// Its host may be starting. Asking every tick would only fill the log.
+				SpawnRetryAt = nowSeconds + 1.0;
+				ENGINE_WARN("server: a player waits for the shard their spawn is in: {}", refusal.Message);
+			}
+		});
+	}
+
+	bool Server::StopServingWithoutDriver(double nowSeconds) {
+		constexpr double SILENCE_SECONDS = 2.0;
+		if (!Split || Replication == nullptr || nowSeconds - BegunAt < SILENCE_SECONDS) return false;
+		// Whoever asks to come in is not answered either: only a tick polls.
+		if (Replication->Count() == 0) return false;
+		ENGINE_WARN(
+			"host '{}' has heard no tick for {} seconds and stops serving {} client(s)",
+			Settings.HostName,
+			SILENCE_SECONDS,
+			Replication->Count()
+		);
+		// A driver that stopped inside a tick finds it cancelled.
+		HostExchange->Disconnect();
+		Replication->DisconnectAll(nowSeconds);
+		return true;
+	}
+
 	world::ShardOpener Server::ShardOpening() {
-		return [this](world::WorldId world, const world::CellTable &table, uint32_t) {
-			std::optional<uint64_t> authored = OpenShard(world, table);
+		return [this](world::WorldId world, const world::CellTable &table, uint32_t, uint32_t block) {
+			std::optional<uint64_t> authored = OpenShard(world, table, block);
 			const bool runs =
 				std::ranges::any_of(Runtimes, [world](const auto &entry) { return entry.first == world; });
 			// Only now is it known which scripts are this shard's to run.

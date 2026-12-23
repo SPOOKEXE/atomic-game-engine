@@ -34,6 +34,10 @@
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/Faces.hpp>
+#include <engine/scene/characters/MotionMatching.hpp>
+#include <engine/scene/characters/Retargeting.hpp>
+#include <engine/scene/meshes/MorphTargets.hpp>
 #include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/CharacterOutfits.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
@@ -62,6 +66,7 @@
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
+#include <engine/scene/deform/FootLock.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
@@ -78,6 +83,7 @@
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/environment/VectorField.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
@@ -2508,6 +2514,37 @@ namespace engine::scene {
 		 "One clip playing on one animator: its play head, speed, current and target weight, fade time "
 		 "and time left in the fade, loop count, priority, loop flag, blend mode, and whether it is "
 		 "running or stopping."},
+		{"scene.AnimatorSamples",
+		 "What each Animator read out of its clips this frame besides bones: named curves and how fast the "
+		 "clips travel. Never saved or sent.",
+		 true},
+		{"scene.MotionDatabase",
+		 "On a `MotionDatabase` instance: the baked pose library a `MotionMatcher` searches. Stays with the "
+		 "authority."},
+		{"scene.MotionMatcher",
+		 "The searching half of a `MotionMatcher` track: which library, what movement to follow and how often "
+		 "to look."},
+		{"scene.MotionMatcherState",
+		 "What a `MotionMatcher` is doing on the machine that searches: its planned movement, its last cost "
+		 "and how often it has changed clip.",
+		 true},
+		{"scene.RetargetProfile",
+		 "On a `RetargetProfile` instance: two rigs and the bones that follow each other, for baking one "
+		 "rig's clips for the other."},
+		{"scene.MorphTargets",
+		 "Beside an `EditableMesh`: the shapes it can move toward, each the vertices it moves and by how much."},
+		{"scene.MorphWeights",
+		 "The morph target weights authored on a part; a target not listed keeps the mesh's own default."},
+		{"scene.FaceController",
+		 "On a `FaceController` under a part: its expression, mouth shape and blinking."},
+		{"scene.FacePoses", "The face shapes one `FaceController` adds to or puts in place of the built-in ones."},
+		{"scene.FaceSpeech", "The line a `FaceController` is saying: timed mouth shapes from a tick."},
+		{"scene.FaceBlends", "How far each shape of each face has come in, between frames; never saved.", true},
+		{"scene.MorphPoses", "The morph target weights each part shows this frame; never saved or sent.", true},
+		{"scene.FootLockController",
+		 "On a `FootLockController`: keeps planted feet where they landed and fits the stride to the body's "
+		 "speed."},
+		{"scene.FootLocks", "Where each `FootLockController` is holding each foot; never saved or sent.", true},
 		{"scene.AnimationTrackLayer",
 		 "A track's optional bone mask (saved bone names and their revision) and sync group, on tracks "
 		 "that use either."},
@@ -2904,6 +2941,16 @@ namespace engine::scene {
 		 "Resource: which shard of a distributed world this is and who owns every cell. Saved and never "
 		 "sent.",
 		 true},
+		{"scene.ShardPassenger",
+		 "On a `Player` in a shard: the secret its client claims it with in the next shard, whether the "
+		 "client can go there yet, and the last input it had. Saved and never sent.",
+		 true},
+		{"scene.ShardGhost",
+		 "On every instance of a copy that a shard holds of what is past its border: the shard that has "
+		 "the real one. Saved and never sent."},
+		{"scene.ShardNeighbours",
+		 "Resource: what a shard last told and heard from each of its neighbours about what is near the "
+		 "border. Neither saved nor sent."},
 		{"scene.LocalTransparency",
 		 "A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, "
 		 "that fades a part standing between the camera and what it is watching.",
@@ -3364,6 +3411,29 @@ namespace engine::scene {
 		 "The SurfaceWetness state as the renderer last read it back: means and a coarse grid for "
 		 "GetWetness; never saved or sent.",
 		 true},
+		{"scene.WaterBody",
+		 "A body of water: its shape, size, level, current, density and how hard it pushes. "
+		 "`engine::water` floats bodies in it and the renderer draws it."},
+		{"scene.WaterWaves",
+		 "The waves on a WaterBody: calm, an authored swell or a sea raised by the weather's wind. "
+		 "Physics and the picture sum the same waves."},
+		{"scene.WaterBalance",
+		 "What fills and empties a WaterBody: catchment, inflow, evaporation and the levels it stays "
+		 "between."},
+		{"scene.WaterLedger",
+		 "The authority's running account of one WaterBody: rain and inflow not yet worth a change of "
+		 "level. Saved, never sent."},
+		{"scene.WaterAppearance",
+		 "How a WaterBody looks: colour, absorption, foam, refraction and the wet band on its shore."},
+		{"scene.WaterPoint", "One point a river runs through: width, depth and speed there."},
+		{"scene.Buoyancy",
+		 "Under a part, how that part answers water: its displaced volume, its drag, or nothing at all."},
+		{"scene.WaterCells",
+		 "How a Simulated WaterBody is stepped as shallow water: its cells, its ground, its edges and "
+		 "what soaks away."},
+		{"scene.WaterSource", "A spring or a drain: cubic metres a second into the water it stands in."},
+		{"scene.WaterTile",
+		 "Sixteen by sixteen cells of a Simulated WaterBody's depth, made and sent by the authority."},
 		{"scene.ScreenSpaceReflectionSettings",
 		 "`Lighting.ScreenSpaceReflections`: whether screen-space reflections trace off, at half or at "
 		 "full resolution; a service without one traces none."},
@@ -4335,6 +4405,14 @@ namespace engine::scene {
 		RegisterFoliageComponents();
 		// Appended for the same reason: what a material graph was baked into.
 		ecs::Components::Register<BakedShader>("scene.BakedShader", WriteBakedShaders, ReadBakedShaders);
+		// Appended for the same reason: water bodies and what floats on them.
+		RegisterWaterComponents();
+		// Appended for the same reason: motion matching, retargeting, faces and feet.
+		RegisterMotionMatchingComponents();
+		RegisterRetargetingComponents();
+		RegisterFaceComponents();
+		RegisterFootLockComponents();
+		RegisterMorphTargetComponents();
 	}
 
 	void RegisterSceneClasses() {

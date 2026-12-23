@@ -123,6 +123,11 @@ needs it too. These stay out of a replica:
   reverse, and a device clock that stands still is ignored. Only elements the layout drew are played. A data factory
   decodes inline so its runs repeat.
 
+## A split world
+
+`ClientShards.cpp` changes the host that serves this client and keeps the replica, its scripts and its content.
+Anything new that holds on to `Connection` or `Socket` has to be handed over in `Client::AdoptShard` too.
+
 ## Rooms seen through a portal
 
 `ResolveDestinationWorld` prefers a local replica of the far world (approach copy, successor, or the room just left)

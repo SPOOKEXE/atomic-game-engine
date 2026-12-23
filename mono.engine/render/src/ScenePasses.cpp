@@ -1239,8 +1239,11 @@ namespace engine::render {
 		static const core::Name HIGHLIGHTS("highlights");
 		static const core::Name REFLECTIONS("screen-space-reflections");
 		static const core::Name PASSES("authored-passes");
+		static const core::Name WATER("water-surface");
+		static const core::Name UNDERWATER("water-underwater");
 		static const core::Name DECALS("decals");
-		return kind == HIGHLIGHTS || kind == REFLECTIONS || kind == PASSES || kind == DECALS;
+		return kind == HIGHLIGHTS || kind == REFLECTIONS || kind == PASSES || kind == WATER ||
+			   kind == UNDERWATER || kind == DECALS;
 	}
 
 	scene::PassStage ViewRecording::StageOf(const graph::Node &node) {
@@ -1252,6 +1255,8 @@ namespace engine::render {
 	bool ViewRecording::OverpaintIdle(const graph::Node &node) {
 		static const core::Name REFLECTIONS("screen-space-reflections");
 		static const core::Name PASSES("authored-passes");
+		static const core::Name WATER("water-surface");
+		static const core::Name UNDERWATER("water-underwater");
 		static const core::Name FOLIAGE("foliage");
 		if (node.Kind == FOLIAGE)
 			return State->Foliage == nullptr || !State->Foliage->Draws(FoliageEye::Camera);
@@ -1274,6 +1279,8 @@ namespace engine::render {
 		if (node.Kind == REFLECTIONS)
 			return State->ScreenSpaceReflections == scene::ScreenSpaceReflectionsQuality::Off ||
 				   !State->Caps.HasCompute || OverEmptyScene(node);
+		if (node.Kind == WATER) return !WaterInSight();
+		if (node.Kind == UNDERWATER) return !EyeInWater();
 		if (node.Kind == DECALS) return !Live.Activity.Decals || OverEmptyScene(node);
 		return !Live.Activity.Highlights;
 	}

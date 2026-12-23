@@ -20,6 +20,7 @@
 #include <engine/replication/Protocol.hpp>
 
 #include <array>
+#include <client/NetworkPanel.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -97,8 +98,8 @@ namespace client {
 		// Network Diagnostics tab. `Connected` false shows a single line.
 		bool Connected = false;
 		engine::render::NetworkStatistics Link;
-		engine::replication::TrafficBreakdown Received;
-		engine::replication::TrafficBreakdown Sent;
+		NetworkPanelSample Network;
+		std::vector<engine::net::NetworkProfile> Profiles;
 
 		// CPU Heap tab. `ResidentBytes` needs no allocator hooks; `Heap` does.
 		uint64_t ResidentBytes = 0;
@@ -152,7 +153,9 @@ namespace client {
 		bool ProcessEvent(const SDL_Event &event);
 
 		// Builds this frame's window. Call once per frame before `Render`.
-		void Draw(const DebugPanelSample &sample);
+		//
+		// @return What was asked of the simulated network this frame.
+		NetworkPanelChoice Draw(const DebugPanelSample &sample);
 
 		// The host overlay to pass to `Renderer::Render`, or null while closed.
 		engine::render::FrameOverlayHook *Hook();

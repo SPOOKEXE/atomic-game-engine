@@ -668,6 +668,11 @@ namespace engine::replication {
 			// Zero for a client that is keeping up, and while a snapshot is still
 			// going out. What a host shortens a client's range by.
 			size_t Behind = 0;
+
+			// How many messages of values one tick may be. Fewer than
+			// `AuthoritySettings::MessagesPerTick` while whole ticks do not get
+			// through.
+			size_t MessageRoom = 0;
 		};
 
 		// One client's stream.
@@ -860,6 +865,10 @@ namespace engine::replication {
 		static constexpr size_t NOWHERE = static_cast<size_t>(-1);
 		static constexpr uint32_t NO_POSE = UINT32_MAX;
 		static constexpr uint32_t NO_SEAT = UINT32_MAX;
+		// How long an answer is taken to need before there was one, and how many
+		// publications past the usual say that ticks are not getting through.
+		static constexpr uint64_t FIRST_ANSWER_ROUNDS = 30;
+		static constexpr uint64_t SILENT_ROUNDS = 8;
 
 		// One row that changed this tick. Built once in the survey and read by
 		// every client, so what moved is located in the store and in `Bearing`
@@ -1178,6 +1187,19 @@ namespace engine::replication {
 			// change after a long quiet spell has its round trip to be confirmed.
 			uint64_t BehindSince = 0;
 
+			// How many messages of values one tick may be for this client. Only a
+			// tick that arrives whole is acknowledged, and on a lossy link the
+			// chance of that falls with every message in it. See `FitTick`.
+			size_t MessageRoom = SIZE_MAX;
+			// The publication it last changed at.
+			uint64_t RoomRound = 0;
+			// Messages of values in the last tick that had any.
+			size_t LastMessages = 0;
+			// Publications an answer takes, smoothed, and the publication the
+			// current wait for one started at.
+			uint64_t AnswerRounds = FIRST_ANSWER_ROUNDS;
+			uint64_t WaitingRound = 0;
+
 			std::vector<Input> Pending;
 			uint64_t ConsumedInput = 0;
 			uint64_t AcknowledgedInput = 0;
@@ -1256,8 +1278,10 @@ namespace engine::replication {
 			};
 			bool PosesAccepted = false;
 			std::vector<PoseSlot> PoseSlots;
-			// The pose slot of each entity, by entity index, or `NO_POSE`.
-			std::vector<uint32_t> PoseSlotOf;
+			// The pose slot of each entity, by entity index, or `NO_POSE`. One list for
+			// each block of indices, so a shard whose handles start at the hundred
+			// millionth pays for those it has.
+			std::vector<std::vector<uint32_t>> PoseSlotOf;
 			std::vector<uint32_t> FreePoseSlots;
 			std::deque<PoseSent> PosesSent;
 
@@ -1918,6 +1942,10 @@ namespace engine::replication {
 		// header every message repeats.
 		Placement Pack(Lane &lane, Client &client, const Delta &delta, size_t messageLimit);
 		void Record(Lane &lane, Client &client, const Placement &placed);
+
+		// How many messages of values this tick may be for a client, fewer each
+		// time no tick has been acknowledged for longer than an answer takes.
+		size_t FitTick(Client &client, uint64_t tick) const;
 
 		// Writes one pose-lane entry for `entity` into `into`, binding a slot
 		// when the entity has none. Called from a worker; touches only the

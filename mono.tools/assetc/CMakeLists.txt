@@ -8,7 +8,16 @@ mono_add_library(assetc
 		Engine::bake
 		Engine::procedural
 		Engine::imagegraph
+		# What a surface shader declares, and the names of generated levels.
+		Engine::scene
+	VENDOR
+		Vendor::json
 )
+
+if(TARGET test_assetc)
+	# The suite parses the report a run writes.
+	target_link_libraries(test_assetc PRIVATE Vendor::json)
+endif()
 
 # The end-to-end benchmark joins the ECS host to the ordinary asset cooker.
 if(TARGET bench_assetc)

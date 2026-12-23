@@ -1,3 +1,4 @@
+#include "MotionMatching.hpp"
 #include "PhysicsDocument.hpp"
 #include "UniversePaths.hpp"
 #include "WorldPartition.hpp"
@@ -1812,6 +1813,9 @@ namespace engine::game {
 	// What each component is for, shown on hover in Studio. Hidden rows are
 	// bookkeeping the Components panel leaves out unless asked.
 	constexpr ecs::ComponentDoc GAME_COMPONENT_DOCS[] = {
+		{"game.MotionLibraries",
+		 "Each `MotionDatabase` decoded for searching, once per edit; never saved or sent.",
+		 true},
 		{"bake.PipelineSet",
 		 "Per-world singleton holding the asset bake pipelines a world document carries, written and read as "
 		 "one text block.",
@@ -1875,6 +1879,7 @@ namespace engine::game {
 		graph::RegisterPipelineComponents();
 		script::RegisterProceduralComponents();
 		RegisterCellPartition();
+		RegisterMotionLibraries();
 	}
 
 	std::vector<InstanceDocumentExternalReference>

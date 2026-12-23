@@ -1,0 +1,928 @@
+#include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
+#include <engine/core/Metrics.hpp>
+#include <engine/core/Profiling.hpp>
+#include <engine/ecs/Attributes.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
+#include <engine/ecs/Instance.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Constraints.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
+#include <engine/world/CellDemand.hpp>
+#include <engine/world/ShardTransfer.hpp>
+#include <engine/world/TickExchange.hpp>
+
+#include "ShardSets.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <map>
+#include <optional>
+#include <set>
+#include <span>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+
+namespace engine::scene {
+
+	namespace {
+		using ecs::Entity;
+		using ecs::NULL_ENTITY;
+		namespace limits = shard_ghost_limits;
+
+		constexpr std::string_view CHANNEL = "scene.ghosts";
+		constexpr uint8_t GHOST_VERSION = 1;
+		// Ticks between two looks at what is within the margin, and before a subtree that
+		// was sent is compared with what it has become.
+		constexpr uint64_t LOOK_TICKS = 4;
+		constexpr uint64_t COMPARE_TICKS = 15;
+		// Subtrees compared in one tick for each neighbour.
+		constexpr size_t COMPARES = 64;
+		constexpr uint32_t LEFT_ANSWERS = 60;
+
+		// How far an answer has got, so both ends know when one was missed.
+		struct Mark {
+			// The handle block of the run that answers. No two runs have the same.
+			uint32_t Run = 0;
+			uint64_t Sequence = 0;
+			bool operator==(const Mark &) const = default;
+		};
+
+		struct SentPose {
+			Entity Row;
+			Transform Placed;
+			Motion Moving;
+			bool Moves = false;
+		};
+
+		// One subtree a neighbour has of this shard.
+		struct SentTree {
+			uint64_t Print = 0;
+			uint64_t ComparedAt = 0;
+			std::vector<SentPose> Poses;
+			// Too large to copy. The other side has nothing of it.
+			bool Refused = false;
+		};
+
+		// What this shard has told one neighbour.
+		struct Reader {
+			Mark At;
+			bool Settled = false;
+			uint64_t LookedAt = 0;
+			uint64_t Taken = 0;
+			// By how far it is from the border, then by handle.
+			std::vector<std::pair<uint32_t, uint64_t>> Near;
+			std::unordered_map<uint64_t, SentTree> Sent;
+			size_t Cursor = 0;
+			std::vector<world::InterestSource> Visitors;
+			uint64_t VisitedAt = 0;
+		};
+
+		// What this shard was told by one neighbour.
+		struct Source {
+			Mark At;
+			// Ghosts from before it began again, until it names them.
+			std::unordered_set<uint64_t> Stale;
+			// Ghosts this shard left itself when it gave the real one away, and how many
+			// answers there may be before one shows it.
+			std::map<uint64_t, uint32_t> Left;
+			// It was told all of it once.
+			bool Whole = false;
+			// A copy was refused since it began.
+			bool Refused = false;
+		};
+
+		// Resource, by shard on both sides. Never saved.
+		struct ShardNeighbours {
+			std::map<uint32_t, Reader> Readers;
+			std::map<uint32_t, Source> Sources;
+			uint64_t Joints = 0;
+		};
+
+		template <class T> void WriteOne(core::ByteWriter &writer, const T &value) {
+			writer.WriteRaw(&value, sizeof(T));
+		}
+		template <class T> T ReadOne(core::ByteReader &reader) {
+			T value{};
+			(void)reader.ReadRaw(&value, sizeof(T));
+			return value;
+		}
+
+		float MarginOf(const StreamingSettings &settings) {
+			return std::max(settings.StreamingRange, settings.LeaveRange);
+		}
+
+		// The answers every tick may hold, so one shard's share is known to all of them.
+		size_t ShareOf(const WorldShard &shard, const world::CellSpace &space, float margin) {
+			size_t pairs = 0;
+			for (uint32_t left = 0; left < shard.Table.ShardCount(); left++)
+				for (uint32_t right = 0; right < shard.Table.ShardCount(); right++)
+					if (left != right && shard.Table.AreNear(left, right, space, margin)) pairs++;
+			return limits::TICK_BYTES / std::max<size_t>(pairs, 1);
+		}
+
+		// What a copy is made of. What the engine writes each tick goes as a pose, and what
+		// says how the owner runs it means nothing elsewhere.
+		bool IsCopied(ecs::ComponentId id) {
+			static const std::array LEFT{
+				ecs::Components::Of<ecs::DirtyBits>(),
+				ecs::Components::Of<ecs::Hierarchy>(),
+				ecs::Components::Of<Suspended>(),
+				ecs::Components::Of<ShardGhost>()
+			};
+			return std::find(LEFT.begin(), LEFT.end(), id) == LEFT.end() &&
+				   ecs::Components::Describe(id).Serialisable;
+		}
+		bool IsPose(ecs::ComponentId id) {
+			return id == ecs::Components::Of<Transform>() || id == ecs::Components::Of<Motion>();
+		}
+		// A server script is nobody's business but its shard's.
+		bool IsScriptCode(const ecs::Store &store, Entity row, ecs::ComponentId id) {
+			static const core::Name source{"script.LuaSourceContainer"};
+			static const core::Name script{"Script"};
+			return ecs::Components::Describe(id).Name == source && store.ClassOf(row).IsValid() &&
+				   ecs::Classes::Describe(store.ClassOf(row)).Name == script;
+		}
+
+		std::vector<Entity> TreeOf(const ecs::Store &store, Entity root) {
+			std::vector<Entity> rows{root};
+			store.EachDescendant(root, [&](Entity below) { rows.push_back(below); });
+			return rows;
+		}
+
+		// FNV-1a over everything a copy would hold but the poses.
+		uint64_t PrintOf(const ecs::Store &store, const std::vector<Entity> &rows) {
+			uint64_t print = 14'695'981'039'346'656'037ull;
+			const auto add = [&print](std::span<const std::byte> bytes) {
+				for (const std::byte byte : bytes)
+					print = (print ^ std::to_integer<uint64_t>(byte)) * 1'099'511'628'211ull;
+			};
+			core::ByteWriter writer;
+			for (const Entity row : rows) {
+				writer.Clear();
+				writer.WriteUInt64(row.Id);
+				writer.WriteUInt64(store.ParentOf(row).Id);
+				for (const ecs::ComponentId id : store.ComponentsOf(row)) {
+					if (!IsCopied(id) || IsPose(id)) continue;
+					writer.WriteUInt32(id.Index);
+					const ecs::TypeDescriptor &type = ecs::Components::Describe(id);
+					if (type.Size > 0) type.Write(writer, store.GetComponent(row, id), 1);
+				}
+				add(writer.Bytes());
+			}
+			writer.Clear();
+			const ecs::AttributeTable attributes = ecs::SelectAttributes(store, rows);
+			ecs::Components::Describe(ecs::Components::Of<ecs::AttributeTable>()).Write(writer, &attributes, 1);
+			add(writer.Bytes());
+			return print;
+		}
+
+		// A subtree as `Store::Shelve` writes one, with the real one left where it is.
+		bool CopyTree(const ecs::Store &store, const std::vector<Entity> &rows, core::ByteWriter &writer) {
+			ecs::Store scratch("shard-ghost");
+			(void)scratch.SplitHandles(0);
+			scratch.CreateAt(rows);
+			static const ecs::Hierarchy BLANK{};
+			for (const Entity row : rows) {
+				for (const ecs::ComponentId id : store.ComponentsOf(row))
+					if (IsCopied(id) && !IsScriptCode(store, row, id))
+						scratch.SetComponent(row, id, store.GetComponent(row, id));
+				scratch.Set(row, BLANK);
+			}
+			// Children in their order, as `rows` has parents ahead of them.
+			for (size_t at = 1; at < rows.size(); at++)
+				if (!scratch.SetParent(rows[at], store.ParentOf(rows[at]))) return false;
+			scratch.SetResource(ecs::SelectAttributes(store, rows));
+			return scratch.Shelve({rows.data(), 1}, writer);
+		}
+
+		// Reads a copy into a world of its own, so what is wrong with it shows there.
+		bool ReadTree(std::span<const std::byte> bytes, ecs::Store &scratch, const std::vector<Entity> &rows) {
+			if (std::any_of(rows.begin(), rows.end(), [](Entity row) {
+					return row == NULL_ENTITY || ecs::Store::IsPredicted(row);
+				}))
+				return false;
+			(void)scratch.SplitHandles(0);
+			scratch.CreateAt(rows);
+			core::ByteReader reader(bytes);
+			std::vector<Entity> roots;
+			if (!scratch.Unshelve(reader, roots) || !reader.AtEnd() || roots.size() != 1 ||
+				roots.front() != rows.front())
+				return false;
+			if (!std::all_of(rows.begin(), rows.end(), [&](Entity row) {
+					return scratch.ClassOf(row).IsValid();
+				}))
+				return false;
+			bool finite = true;
+			scratch.Each<const Transform>([&](Entity, const Transform &placed) {
+				finite = finite && IsFiniteVector(placed.Frame.Position);
+			});
+			scratch.Each<const Motion>([&](Entity, const Motion &motion) {
+				finite = finite && IsFiniteVector(motion.Linear) && IsFiniteVector(motion.Angular);
+			});
+			return finite;
+		}
+
+		bool SameValue(const ecs::TypeDescriptor &type, const void *left, const void *right) {
+			if (type.Size == 0) return true;
+			core::ByteWriter a, b;
+			type.Write(a, left, 1);
+			type.Write(b, right, 1);
+			return std::ranges::equal(a.Bytes(), b.Bytes());
+		}
+
+		// Where a shard's own subtree is, and how far from another shard's cells.
+		std::optional<float> DistanceTo(
+			const ecs::Store &store,
+			const world::CellSpace &space,
+			const world::CellTable &table,
+			uint32_t other,
+			Entity root
+		) {
+			if (store.Has<ShardGhost>(root) || store.Has<OutsideWorld>(root)) return std::nullopt;
+			// What the file has in no cell is in every shard already.
+			if (ecs::Store::HandleBlockOf(root) == 0 && !store.Has<CellMember>(root)) return std::nullopt;
+			const core::Vector3 at = StreamingPivotOf(store, root);
+			if (!IsFiniteVector(at)) return std::nullopt;
+			return table.DistanceTo(at, space, other);
+		}
+
+		// Finds what is within the margin of a neighbour, nearest first.
+		void Look(const ecs::Store &store, const WorldShard &shard, uint32_t other, Reader &reader) {
+			ENGINE_PROFILE_CAT("scene.ShardGhosts.Look", core::ProfileCategory::ECS);
+			const world::CellSpace space = StreamingSpaceOf(store);
+			const float margin = MarginOf(StreamingSettingsOf(store));
+			reader.Near.clear();
+			EachStreamedRoot(store, [&](Entity root) {
+				const auto away = DistanceTo(store, space, shard.Table, other, root);
+				if (away && *away <= margin)
+					reader.Near.emplace_back(static_cast<uint32_t>(std::max(*away, 0.0f)), root.Id);
+			});
+			std::sort(reader.Near.begin(), reader.Near.end());
+			if (reader.Near.size() > limits::SUBTREES) {
+				const size_t dropped = reader.Near.size() - limits::SUBTREES;
+				core::Metrics::Count("shard.ghosts.dropped", static_cast<double>(dropped));
+				ENGINE_WARN_EVERY(
+					30.0, "shard: {} subtrees near a border are not shown past it, because there are too many", dropped
+				);
+				reader.Near.resize(limits::SUBTREES);
+			}
+		}
+
+		void WriteVisitor(core::ByteWriter &writer, const world::InterestSource &source) {
+			WriteOne(writer, source.Position);
+			WriteOne(writer, source.HalfExtent);
+			WriteOne(writer, source.Velocity);
+			writer.WriteFloat(source.HorizonSeconds);
+			writer.WriteFloat(source.EnterRange);
+			writer.WriteFloat(source.LeaveRange);
+		}
+		constexpr size_t VISITOR_BYTES = 3 * sizeof(core::Vector3) + 3 * sizeof(float);
+
+		std::optional<world::InterestSource> ReadVisitor(core::ByteReader &reader) {
+			world::InterestSource source;
+			source.Name = core::Name("shard.visitor");
+			source.Kind = world::InterestKind::Character;
+			source.Needs = world::CellNeed::Simulation;
+			source.Position = ReadOne<core::Vector3>(reader);
+			source.HalfExtent = ReadOne<core::Vector3>(reader);
+			source.Velocity = ReadOne<core::Vector3>(reader);
+			source.HorizonSeconds = reader.ReadFloat();
+			source.EnterRange = reader.ReadFloat();
+			source.LeaveRange = reader.ReadFloat();
+			const bool good = !reader.Failed() && IsFiniteVector(source.Position) && IsFiniteVector(source.HalfExtent) &&
+							  IsFiniteVector(source.Velocity) && source.HorizonSeconds >= 0.0f &&
+							  source.HorizonSeconds <= 60.0f && source.EnterRange >= 0.0f &&
+							  source.LeaveRange >= 0.0f && source.EnterRange <= world::cell_limits::RANGE &&
+							  source.LeaveRange <= world::cell_limits::RANGE;
+			return good ? std::optional(source) : std::nullopt;
+		}
+
+		void Collect(ecs::Store &store, std::vector<world::TickExchangeRequest> &out) {
+			const auto *shard = store.Resource<WorldShard>();
+			if (shard == nullptr) return;
+			ENGINE_PROFILE_CAT("scene.ShardGhosts.Collect", core::ProfileCategory::ECS);
+			const StreamingSettings settings = StreamingSettingsOf(store);
+			const world::CellSpace space = StreamingSpaceOf(store);
+			const float margin = MarginOf(settings);
+			std::vector<world::InterestSource> here;
+			AppendSimulationInterest(store, settings, false, here);
+			if (!store.HasResource<ShardNeighbours>()) store.SetResource(ShardNeighbours{});
+			const auto &sources = store.Resource<ShardNeighbours>()->Sources;
+			for (uint32_t other = 0; other < shard->Table.ShardCount(); other++) {
+				if (other == shard->Shard || !shard->Table.AreNear(shard->Shard, other, space, margin)) continue;
+				world::TickExchangeRequest request;
+				request.Stamp.DestinationWorld = shard->Table.NameOf(other).Text();
+				const auto known = sources.find(other);
+				const Mark at = known == sources.end() ? Mark{} : known->second.At;
+				std::vector<const world::InterestSource *> near;
+				for (const world::InterestSource &source : here)
+					if (near.size() < limits::VISITORS && IsFiniteVector(source.Position) &&
+						shard->Table.DistanceTo(source.Position, space, other) <=
+							std::max(source.LeaveRange, margin))
+						near.push_back(&source);
+				core::ByteWriter writer;
+				writer.WriteUInt8(GHOST_VERSION);
+				writer.WriteUInt32(at.Run);
+				writer.WriteUInt64(at.Sequence);
+				writer.WriteUInt32(static_cast<uint32_t>(near.size()));
+				for (const world::InterestSource *source : near)
+					WriteVisitor(writer, *source);
+				request.Payload = writer.TakeBytes();
+				out.push_back(std::move(request));
+			}
+		}
+
+		std::vector<SentPose> PosesOf(const ecs::Store &store, const std::vector<Entity> &rows) {
+			std::vector<SentPose> poses;
+			for (const Entity row : rows) {
+				const auto *placed = store.Get<Transform>(row);
+				if (placed == nullptr) continue;
+				SentPose pose{row, *placed, {}, false};
+				if (const auto *motion = store.Get<Motion>(row)) {
+					pose.Moving = *motion;
+					pose.Moves = true;
+				}
+				poses.push_back(pose);
+			}
+			return poses;
+		}
+
+		bool SameFrame(const core::CFrame &left, const core::CFrame &right) {
+			return left.Position == right.Position && left.QuaternionX == right.QuaternionX &&
+				   left.QuaternionY == right.QuaternionY && left.QuaternionZ == right.QuaternionZ &&
+				   left.QuaternionW == right.QuaternionW;
+		}
+
+		// Writes one pose when it is not the one that was sent last.
+		bool WritePose(const ecs::Store &store, SentPose &sent, core::ByteWriter &writer) {
+			const auto *placed = store.Get<Transform>(sent.Row);
+			if (placed == nullptr) return false;
+			const auto *motion = store.Get<Motion>(sent.Row);
+			const bool same = SameFrame(placed->Frame, sent.Placed.Frame) && (motion != nullptr) == sent.Moves &&
+							  (motion == nullptr || (motion->Linear == sent.Moving.Linear &&
+													 motion->Angular == sent.Moving.Angular));
+			if (same) return false;
+			sent.Placed = *placed;
+			sent.Moves = motion != nullptr;
+			if (motion != nullptr) sent.Moving = *motion;
+			writer.WriteUInt64(sent.Row.Id);
+			WriteOne(writer, placed->Frame);
+			writer.WriteUInt8(sent.Moves ? 1 : 0);
+			WriteOne(writer, sent.Moving.Linear);
+			WriteOne(writer, sent.Moving.Angular);
+			return true;
+		}
+		constexpr size_t POSE_BYTES = 8 + sizeof(core::CFrame) + 1 + 2 * sizeof(core::Vector3);
+
+		world::TickExchangeStatus
+		Serve(ecs::Store &store, const world::TickExchangeRequest &request, std::vector<std::byte> &payload) {
+			using world::TickExchangeStatus;
+			const auto *shard = store.Resource<WorldShard>();
+			const auto other =
+				shard == nullptr ? std::nullopt : shard->Table.ShardOf(core::Name(request.Stamp.SourceWorld));
+			if (!other || *other == shard->Shard) return TickExchangeStatus::Refused;
+			ENGINE_PROFILE_CAT("scene.ShardGhosts.Serve", core::ProfileCategory::ECS);
+			core::ByteReader asked(request.Payload);
+			const uint8_t version = asked.ReadUInt8();
+			const uint32_t run = asked.ReadUInt32();
+			const Mark at{run, asked.ReadUInt64()};
+			const uint32_t visitors = asked.ReadUInt32();
+			if (asked.Failed() || version != GHOST_VERSION || visitors > limits::VISITORS ||
+				asked.Remaining() != visitors * VISITOR_BYTES)
+				return TickExchangeStatus::Refused;
+			std::vector<world::InterestSource> looking;
+			for (uint32_t index = 0; index < visitors; index++) {
+				const auto source = ReadVisitor(asked);
+				if (!source) return TickExchangeStatus::Refused;
+				looking.push_back(*source);
+			}
+
+			if (!store.HasResource<ShardNeighbours>()) store.SetResource(ShardNeighbours{});
+			Reader reader = std::move(store.ResourceMutable<ShardNeighbours>()->Readers[*other]);
+			const uint64_t tick = store.Time().Tick;
+			reader.Visitors = std::move(looking);
+			reader.VisitedAt = tick;
+			// It never had the last answer, or this shard began again.
+			const bool begins = reader.At == Mark{} || !(reader.At == at);
+			if (begins) {
+				reader.Sent.clear();
+				reader.Settled = false;
+				reader.Cursor = 0;
+				reader.LookedAt = 0;
+			}
+			const Mark before = reader.At;
+			reader.At = {store.HandleBlock(), before.Sequence + 1};
+			if (reader.LookedAt == 0 || tick - reader.LookedAt >= LOOK_TICKS || reader.Taken != shard->Applied) {
+				Look(store, *shard, *other, reader);
+				reader.LookedAt = tick;
+				reader.Taken = shard->Applied;
+			}
+			const world::CellSpace space = StreamingSpaceOf(store);
+			size_t room = ShareOf(*shard, space, MarginOf(StreamingSettingsOf(store)));
+			room -= std::min<size_t>(room, 1024);
+			const auto spend = [&room](size_t bytes) {
+				if (bytes > room) return false;
+				room -= bytes;
+				return true;
+			};
+
+			// What is gone from here or is too far by now.
+			std::unordered_set<uint64_t> near;
+			for (const auto &entry : reader.Near)
+				near.insert(entry.second);
+			std::vector<uint64_t> gone;
+			for (const auto &[root, tree] : reader.Sent) {
+				const Entity row{root};
+				if (near.contains(root) && store.Alive(row) && store.ClassOf(row).IsValid() &&
+					!store.Has<ShardGhost>(row))
+					continue;
+				gone.push_back(root);
+			}
+			std::sort(gone.begin(), gone.end());
+			for (size_t index = 0; index < gone.size(); index++)
+				if (!spend(sizeof(uint64_t))) gone.resize(index);
+			for (const uint64_t root : gone)
+				reader.Sent.erase(root);
+
+			// What was changed otherwise than by moving, a few at a time.
+			std::vector<uint64_t> again;
+			for (size_t looked = 0; looked < std::min(COMPARES, reader.Near.size()); looked++) {
+				reader.Cursor = (reader.Cursor + 1) % reader.Near.size();
+				const uint64_t root = reader.Near[reader.Cursor].second;
+				const auto sent = reader.Sent.find(root);
+				if (sent == reader.Sent.end() || tick - sent->second.ComparedAt < COMPARE_TICKS) continue;
+				sent->second.ComparedAt = tick;
+				if (PrintOf(store, TreeOf(store, Entity{root})) != sent->second.Print) again.push_back(root);
+			}
+
+			core::ByteWriter poses;
+			uint32_t posed = 0;
+			for (const auto &entry : reader.Near) {
+				const auto sent = reader.Sent.find(entry.second);
+				if (sent == reader.Sent.end()) continue;
+				// Something that never moves by itself is looked at when its turn comes.
+				const bool full = sent->second.ComparedAt == tick;
+				for (SentPose &pose : sent->second.Poses) {
+					if (!pose.Moves && !full) continue;
+					if (posed == limits::POSES || room < POSE_BYTES) break;
+					if (WritePose(store, pose, poses)) {
+						posed++;
+						(void)spend(POSE_BYTES);
+					}
+				}
+			}
+
+			core::ByteWriter copies;
+			uint32_t copied = 0;
+			bool all = true;
+			const auto copy = [&](uint64_t id) {
+				const Entity root{id};
+				if (!store.Alive(root) || !store.ClassOf(root).IsValid() || store.Has<ShardGhost>(root)) return;
+				const std::vector<Entity> rows = TreeOf(store, root);
+				SentTree tree;
+				tree.ComparedAt = tick;
+				core::ByteWriter bytes;
+				const bool fits = rows.size() <= limits::INSTANCES && CopyTree(store, rows, bytes) &&
+								  bytes.Size() <= limits::BYTES;
+				if (!fits) {
+					core::Metrics::Count("shard.ghosts.refused", 1.0);
+					ENGINE_WARN_EVERY(
+						30.0,
+						"'{}' is too large to be shown past the border of its shard",
+						store.InstanceNameOf(root).Text()
+					);
+					tree.Refused = true;
+					tree.Print = PrintOf(store, rows);
+					reader.Sent.insert_or_assign(id, std::move(tree));
+					return;
+				}
+				if (!spend(bytes.Size() + (rows.size() + 2) * sizeof(uint64_t))) {
+					all = false;
+					return;
+				}
+				tree.Print = PrintOf(store, rows);
+				tree.Poses = PosesOf(store, rows);
+				copies.WriteUInt64(store.ParentOf(root).Id);
+				copies.WriteUInt32(static_cast<uint32_t>(rows.size()));
+				for (const Entity row : rows)
+					copies.WriteUInt64(row.Id);
+				copies.WriteUInt32(static_cast<uint32_t>(bytes.Size()));
+				copies.WriteRaw(bytes.Bytes().data(), bytes.Size());
+				copied++;
+				reader.Sent.insert_or_assign(id, std::move(tree));
+			};
+			for (const auto &entry : reader.Near) {
+				if (!all) break;
+				if (!reader.Sent.contains(entry.second)) copy(entry.second);
+			}
+			for (const uint64_t root : again) {
+				if (!all) break;
+				if (reader.Sent.contains(root)) copy(root);
+			}
+			// It has everything there was to have since it began.
+			const bool settles = all && !reader.Settled;
+			reader.Settled = reader.Settled || all;
+
+			core::ByteWriter writer;
+			writer.WriteUInt8(GHOST_VERSION);
+			writer.WriteUInt8((begins ? 1 : 0) | (settles ? 2 : 0));
+			writer.WriteUInt32(before.Run);
+			writer.WriteUInt64(before.Sequence);
+			writer.WriteUInt32(reader.At.Run);
+			writer.WriteUInt64(reader.At.Sequence);
+			writer.WriteUInt32(static_cast<uint32_t>(gone.size()));
+			for (const uint64_t root : gone)
+				writer.WriteUInt64(root);
+			writer.WriteUInt32(posed);
+			writer.WriteRaw(poses.Bytes().data(), poses.Size());
+			writer.WriteUInt32(copied);
+			writer.WriteRaw(copies.Bytes().data(), copies.Size());
+			payload = writer.TakeBytes();
+			core::Metrics::Count("shard.ghosts.bytes", static_cast<double>(payload.size()));
+			core::Metrics::Count("shard.ghosts.poses", posed);
+			core::Metrics::Count("shard.ghosts.copies", copied);
+			store.ResourceMutable<ShardNeighbours>()->Readers[*other] = std::move(reader);
+			return TickExchangeStatus::Complete;
+		}
+
+		struct GhostPose {
+			Entity Row;
+			core::CFrame Frame;
+			core::Vector3 Linear;
+			core::Vector3 Angular;
+			bool Moves = false;
+		};
+		struct GhostCopy {
+			Entity Parent;
+			// The root and everything under it.
+			std::vector<Entity> Rows;
+			std::span<const std::byte> Bytes;
+		};
+		struct GhostAnswer {
+			bool Begins = false;
+			bool Settles = false;
+			Mark Before;
+			Mark At;
+			std::vector<Entity> Gone;
+			std::vector<GhostPose> Poses;
+			std::vector<GhostCopy> Copies;
+		};
+
+		// The whole answer is read before any of it is used.
+		std::optional<GhostAnswer> ReadAnswer(std::span<const std::byte> payload) {
+			core::ByteReader reader(payload);
+			GhostAnswer answer;
+			const uint8_t version = reader.ReadUInt8();
+			const uint8_t flags = reader.ReadUInt8();
+			answer.Begins = (flags & 1) != 0;
+			answer.Settles = (flags & 2) != 0;
+			answer.Before.Run = reader.ReadUInt32();
+			answer.Before.Sequence = reader.ReadUInt64();
+			answer.At.Run = reader.ReadUInt32();
+			answer.At.Sequence = reader.ReadUInt64();
+			const uint32_t gone = reader.ReadUInt32();
+			if (reader.Failed() || version != GHOST_VERSION || flags > 3 || answer.At.Sequence == 0 ||
+				gone > reader.Remaining() / sizeof(uint64_t))
+				return std::nullopt;
+			for (uint32_t index = 0; index < gone; index++)
+				answer.Gone.push_back(Entity{reader.ReadUInt64()});
+			const uint32_t poses = reader.ReadUInt32();
+			if (reader.Failed() || poses > limits::POSES || poses > reader.Remaining() / POSE_BYTES)
+				return std::nullopt;
+			for (uint32_t index = 0; index < poses; index++) {
+				GhostPose pose;
+				pose.Row = Entity{reader.ReadUInt64()};
+				pose.Frame = ReadOne<core::CFrame>(reader);
+				const uint8_t moves = reader.ReadUInt8();
+				pose.Moves = moves == 1;
+				pose.Linear = ReadOne<core::Vector3>(reader);
+				pose.Angular = ReadOne<core::Vector3>(reader);
+				const core::CFrame &frame = pose.Frame;
+				const float length = frame.QuaternionX * frame.QuaternionX + frame.QuaternionY * frame.QuaternionY +
+									 frame.QuaternionZ * frame.QuaternionZ + frame.QuaternionW * frame.QuaternionW;
+				if (moves > 1 || !IsFiniteVector(pose.Frame.Position) || !(std::abs(length - 1.0f) < 0.1f) ||
+					!IsFiniteVector(pose.Linear) || !IsFiniteVector(pose.Angular))
+					return std::nullopt;
+				answer.Poses.push_back(pose);
+			}
+			const uint32_t copies = reader.ReadUInt32();
+			if (reader.Failed() || copies > limits::SUBTREES) return std::nullopt;
+			for (uint32_t index = 0; index < copies; index++) {
+				GhostCopy copy;
+				copy.Parent = Entity{reader.ReadUInt64()};
+				const uint32_t rows = reader.ReadUInt32();
+				if (reader.Failed() || rows == 0 || rows > limits::INSTANCES ||
+					rows > reader.Remaining() / sizeof(uint64_t))
+					return std::nullopt;
+				for (uint32_t at = 0; at < rows; at++)
+					copy.Rows.push_back(Entity{reader.ReadUInt64()});
+				const uint32_t bytes = reader.ReadUInt32();
+				if (reader.Failed() || bytes > limits::BYTES || bytes > reader.Remaining()) return std::nullopt;
+				copy.Bytes = payload.subspan(reader.Position(), bytes);
+				(void)reader.Skip(bytes);
+				answer.Copies.push_back(std::move(copy));
+			}
+			if (reader.Failed() || !reader.AtEnd()) return std::nullopt;
+			return answer;
+		}
+
+		bool IsGhostOf(const ecs::Store &store, Entity row, uint32_t owner) {
+			const auto *ghost = store.Get<ShardGhost>(row);
+			return ghost != nullptr && ghost->Owner == owner;
+		}
+
+		void Drop(ecs::Store &store, Entity root) {
+			const std::vector<Entity> rows = TreeOf(store, root);
+			WithdrawInstances(store, rows);
+			ForgetInstances(store, rows);
+		}
+
+		// Makes the attributes of these instances what they are in `from`.
+		void TakeAttributes(ecs::Store &store, const std::vector<Entity> &rows, const ecs::Store &from) {
+			for (const Entity row : rows) {
+				const auto each = [&](const ecs::Store &world, const auto &body) {
+					const auto *table = world.Resource<ecs::AttributeTable>();
+					const auto *held = table == nullptr ? nullptr : table->Find(static_cast<uint32_t>(row.Id));
+					if (held == nullptr) return;
+					std::vector<core::Name> names;
+					for (const ecs::AttributeSlot &slot : held->Slots)
+						names.push_back(core::Name::FromId(slot.Name));
+					for (const core::Name name : names)
+						body(name);
+				};
+				each(store, [&](core::Name name) {
+					ecs::AttributeValue value;
+					if (ecs::GetAttribute(store, row, name, value) && !ecs::GetAttribute(from, row, name, value))
+						(void)ecs::SetAttribute(store, row, name, {});
+				});
+				each(from, [&](core::Name name) {
+					ecs::AttributeValue is, shall;
+					if (!ecs::GetAttribute(from, row, name, shall)) return;
+					core::ByteWriter left, right;
+					const bool had = ecs::GetAttribute(store, row, name, is);
+					if (had) ecs::WriteAttributeValue(left, is);
+					ecs::WriteAttributeValue(right, shall);
+					if (!had || !std::ranges::equal(left.Bytes(), right.Bytes()))
+						(void)ecs::SetAttribute(store, row, name, shall);
+				});
+			}
+		}
+
+		// Writes a copy over what is here.
+		//
+		// @return Its root, or null for one that is damaged or names something this shard
+		//         has itself.
+		Entity Place(ecs::Store &store, const GhostCopy &copy, uint32_t owner) {
+			ecs::Store scratch("shard-ghost");
+			const std::vector<Entity> &rows = copy.Rows;
+			if (!ReadTree(copy.Bytes, scratch, rows)) return NULL_ENTITY;
+			const auto here = [&](Entity row) { return store.Alive(row) && store.ClassOf(row).IsValid(); };
+			for (const Entity row : rows)
+				if (here(row) && !store.Has<ShardGhost>(row)) return NULL_ENTITY;
+
+			const Entity root = rows.front();
+			const std::vector<Entity> before = here(root) ? TreeOf(store, root) : std::vector<Entity>{};
+			const bool same = before.size() == rows.size() &&
+							  std::equal(rows.begin(), rows.end(), before.begin(), [&](Entity a, Entity b) {
+								  return a == b && (a == root || scratch.ParentOf(a) == store.ParentOf(b));
+							  });
+			if (same) {
+				// The same instances with other values, so nobody sees them come and go.
+				for (const Entity row : rows) {
+					const auto held = store.ComponentsOf(row);
+					const std::vector<ecs::ComponentId> now(held.begin(), held.end());
+					for (const ecs::ComponentId id : now)
+						if (IsCopied(id) && scratch.GetComponent(row, id) == nullptr) store.RemoveComponent(row, id);
+					for (const ecs::ComponentId id : scratch.ComponentsOf(row)) {
+						if (!IsCopied(id)) continue;
+						const void *is = store.GetComponent(row, id);
+						const void *shall = scratch.GetComponent(row, id);
+						if (is == nullptr || !SameValue(ecs::Components::Describe(id), is, shall))
+							store.SetComponent(row, id, shall);
+					}
+				}
+				TakeAttributes(store, rows, scratch);
+			} else {
+				if (!before.empty()) Drop(store, root);
+				// One that hung elsewhere.
+				for (const Entity row : rows)
+					if (here(row)) Drop(store, row);
+				std::vector<Entity> missing;
+				for (const Entity row : rows) {
+					if (store.Alive(row) && !store.ComponentsOf(row).empty()) store.Destroy(row);
+					if (!store.Alive(row)) missing.push_back(row);
+				}
+				store.CreateAt(missing);
+				core::ByteReader reader(copy.Bytes);
+				std::vector<Entity> roots;
+				if (!store.Unshelve(reader, roots)) {
+					ForgetInstances(store, rows);
+					return NULL_ENTITY;
+				}
+			}
+			for (const Entity row : rows) {
+				// It may have gone from one neighbour to another.
+				if (!IsGhostOf(store, row, owner)) store.Set(row, ShardGhost{owner, 0});
+				if (!store.Has<Suspended>(row)) store.Set(row, Suspended{});
+			}
+			const Entity parent = here(copy.Parent) ? copy.Parent : WorkspaceOf(store);
+			if (store.ParentOf(root) != parent) (void)store.SetParent(root, parent);
+			return root;
+		}
+
+		// A joint may not hold on to a copy: it would hold on to nothing its shard knows of.
+		void RefuseJoints(ecs::Store &store) {
+			const uint64_t links = store.ComponentMutationVersion(ecs::Components::Of<Constraint>()) +
+								   store.ComponentMutationVersion(ecs::Components::Of<WeldConstraint>()) +
+								   store.ComponentMutationVersion(ecs::Components::Of<JointInstance>());
+			auto *neighbours = store.ResourceMutable<ShardNeighbours>();
+			if (std::exchange(neighbours->Joints, links) == links) return;
+			std::vector<Entity> joints;
+			const auto look = [&](Entity joint, Entity a, Entity b) {
+				if (store.Has<ShardGhost>(joint) || !store.Alive(a) || !store.Alive(b)) return;
+				if (store.Has<ShardGhost>(a) != store.Has<ShardGhost>(b)) joints.push_back(joint);
+			};
+			store.Each<const Constraint>([&](Entity row, const Constraint &joint) {
+				Entity a, b;
+				if (joint.Enabled && JointBodies(store, joint, a, b)) look(row, a, b);
+			});
+			store.Each<const WeldConstraint>([&](Entity row, const WeldConstraint &weld) {
+				if (weld.Enabled) look(row, weld.Part0, weld.Part1);
+			});
+			store.Each<const JointInstance>([&](Entity row, const JointInstance &weld) {
+				if (weld.Enabled) look(row, weld.Part0, weld.Part1);
+			});
+			for (const Entity joint : joints) {
+				ENGINE_WARN(
+					"'{}' joins a part to one in another shard, so it is turned off. Bring both to one side first",
+					store.InstanceNameOf(joint).Text()
+				);
+				core::Metrics::Count("shard.ghosts.joints_refused", 1.0);
+				if (auto *constraint = store.GetMutable<Constraint>(joint)) constraint->Enabled = false;
+				if (auto *weld = store.GetMutable<WeldConstraint>(joint)) weld->Enabled = false;
+				if (auto *motor = store.GetMutable<JointInstance>(joint)) motor->Enabled = false;
+			}
+		}
+
+		void Apply(ecs::Store &store, std::span<const world::TickExchangeReply> replies) {
+			const auto *shard = store.Resource<WorldShard>();
+			if (shard == nullptr) return;
+			ENGINE_PROFILE_CAT("scene.ShardGhosts.Apply", core::ProfileCategory::ECS);
+			// The driver orders replies by their stamp, which begins with the shard's name.
+			std::map<std::string_view, const world::TickExchangeReply *> ordered;
+			for (const world::TickExchangeReply &reply : replies)
+				if (reply.Status == world::TickExchangeStatus::Complete)
+					ordered.emplace(reply.Stamp.DestinationWorld, &reply);
+			for (const auto &[name, reply] : ordered) {
+				const auto owner = shard->Table.ShardOf(core::Name(name));
+				if (!owner || *owner == shard->Shard) continue;
+				const auto answer = ReadAnswer(reply->Payload);
+				Source source = std::move(store.ResourceMutable<ShardNeighbours>()->Sources[*owner]);
+				const auto keep = [&] {
+					store.ResourceMutable<ShardNeighbours>()->Sources[*owner] = std::move(source);
+				};
+				if (!answer || (!answer->Begins && !(answer->Before == source.At))) {
+					// Asking with the old mark again makes the owner begin again.
+					if (!answer) ENGINE_WARN_EVERY(10.0, "shard: '{}' sent copies that cannot be read", name);
+					source.At = {};
+					keep();
+					continue;
+				}
+				if (answer->Begins) {
+					source.Stale.clear();
+					source.Refused = false;
+					store.Each<const ShardGhost>([&](Entity row, const ShardGhost &ghost) {
+						if (ghost.Owner == *owner && !store.Has<ShardGhost>(store.ParentOf(row)))
+							source.Stale.insert(row.Id);
+					});
+				}
+				for (const Entity root : answer->Gone)
+					if (IsGhostOf(store, root, *owner)) Drop(store, root);
+				for (const GhostPose &pose : answer->Poses) {
+					if (!IsGhostOf(store, pose.Row, *owner) || !store.Has<Transform>(pose.Row)) continue;
+					store.Set(pose.Row, Transform{pose.Frame});
+					if (const auto *motion = store.Get<Motion>(pose.Row); motion != nullptr && pose.Moves) {
+						Motion moving = *motion;
+						moving.Linear = pose.Linear;
+						moving.Angular = pose.Angular;
+						store.Set(pose.Row, moving);
+					}
+				}
+				for (const GhostCopy &copy : answer->Copies) {
+					const Entity root = Place(store, copy, *owner);
+					if (root == NULL_ENTITY) {
+						core::Metrics::Count("shard.ghosts.invalid", 1.0);
+						ENGINE_WARN_EVERY(10.0, "shard: a copy from '{}' was refused", name);
+						source.Refused = true;
+						continue;
+					}
+					source.Stale.erase(root.Id);
+					source.Left.erase(root.Id);
+				}
+				std::erase_if(source.Left, [&](auto &left) {
+					if (--left.second > 0) return false;
+					if (IsGhostOf(store, Entity{left.first}, *owner)) Drop(store, Entity{left.first});
+					return true;
+				});
+				bool again = false;
+				if (answer->Settles) {
+					// What is stale may have been in the way of what was refused.
+					again = source.Refused && !source.Stale.empty();
+					source.Whole = true;
+					std::vector<uint64_t> stale(source.Stale.begin(), source.Stale.end());
+					std::sort(stale.begin(), stale.end());
+					for (const uint64_t root : stale)
+						if (IsGhostOf(store, Entity{root}, *owner)) Drop(store, Entity{root});
+					source.Stale.clear();
+				}
+				source.At = again ? Mark{} : answer->At;
+				keep();
+			}
+			if (store.HasResource<ShardNeighbours>()) RefuseJoints(store);
+		}
+	}
+
+	bool CopyForGhost(const ecs::Store &store, Entity root, KeptCopy &out) {
+		if (!store.Has<CellMember>(root)) return false;
+		core::ByteWriter bytes;
+		out.Parent = store.ParentOf(root);
+		out.Rows = TreeOf(store, root);
+		if (out.Rows.size() > limits::INSTANCES || !CopyTree(store, out.Rows, bytes)) return false;
+		out.Bytes = bytes.TakeBytes();
+		return out.Bytes.size() <= limits::BYTES;
+	}
+
+	void LeaveGhost(ecs::Store &store, const KeptCopy &copy, uint32_t owner) {
+		const Entity root = Place(store, {copy.Parent, copy.Rows, copy.Bytes}, owner);
+		if (root == NULL_ENTITY) return;
+		if (!store.HasResource<ShardNeighbours>()) store.SetResource(ShardNeighbours{});
+		store.ResourceMutable<ShardNeighbours>()->Sources[owner].Left[root.Id] = LEFT_ANSWERS;
+	}
+
+	bool SeesShard(const ecs::Store &store, uint32_t shard) {
+		const auto *neighbours = store.Resource<ShardNeighbours>();
+		if (neighbours == nullptr) return false;
+		const auto found = neighbours->Sources.find(shard);
+		return found != neighbours->Sources.end() && found->second.Whole;
+	}
+
+	void ShowAgain(ecs::Store &store, const std::vector<Entity> &handles) {
+		auto *neighbours = store.ResourceMutable<ShardNeighbours>();
+		if (neighbours == nullptr) return;
+		for (auto &[shard, reader] : neighbours->Readers)
+			for (const Entity handle : handles)
+				reader.Sent.erase(handle.Id);
+	}
+
+	bool OpenShardGhosts(ecs::Store &store) {
+		// Asking with the old mark again makes the owner begin again.
+		const world::TickExchangeChannel channel{std::string(CHANNEL), Collect, Serve, Apply, true};
+		return world::RegisterTickExchangeChannel(channel) && world::OpenTickExchange(store, CHANNEL, 1);
+	}
+
+	bool IsGhost(const ecs::Store &store, Entity instance) {
+		return store.Has<ShardGhost>(instance);
+	}
+
+	std::string GhostOwnerOf(const ecs::Store &store, Entity instance) {
+		const auto *ghost = store.Get<ShardGhost>(instance);
+		const auto *shard = store.Resource<WorldShard>();
+		if (ghost == nullptr || shard == nullptr) return {};
+		return std::string(shard->Table.NameOf(ghost->Owner).Text());
+	}
+
+	void AppendShardVisitors(const ecs::Store &store, std::vector<world::InterestSource> &out) {
+		// Those of a shard that stopped asking are kept for a moment, so one missed tick puts
+		// no cell away.
+		constexpr uint64_t KEPT_TICKS = 60;
+		const auto *neighbours = store.Resource<ShardNeighbours>();
+		if (neighbours == nullptr) return;
+		for (const auto &[shard, reader] : neighbours->Readers)
+			if (store.Time().Tick - reader.VisitedAt <= KEPT_TICKS)
+				out.insert(out.end(), reader.Visitors.begin(), reader.Visitors.end());
+	}
+
+	void RegisterShardGhostComponents() {
+		ecs::Components::Register<ShardGhost>("scene.ShardGhost");
+		ecs::Components::Register<ShardNeighbours>(
+			"scene.ShardNeighbours",
+			[](core::ByteWriter &, const void *, size_t) {},
+			[](core::ByteReader &, void *destination, size_t count) {
+				auto *rows = static_cast<ShardNeighbours *>(destination);
+				for (size_t row = 0; row < count; row++)
+					rows[row] = {};
+			}
+		);
+	}
+}

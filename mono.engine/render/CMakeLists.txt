@@ -35,6 +35,10 @@ mono_add_library(render
 		# Weather reference arithmetic and residency policy stay device-free at L8.
 		Engine::weather
 
+		# The surface drawn is the one bodies float on, so the renderer packs the
+		# same compiled waves physics asked. L9, downward.
+		Engine::water
+
 		# `render::ParticleBatch` names the effects block, spawn state and runtime
 		# rows. The renderer owns the particle pool and steps it, so those layouts
 		# have to be the ones simulation writes. That makes it a public dependency

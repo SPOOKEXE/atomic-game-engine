@@ -1,0 +1,169 @@
+// What every water pass is told about the view and the body it draws. The rows
+// are packed by `render/src/water/WaterGpu.hpp`.
+
+#ifndef WATER_COMMON_GLSL
+#define WATER_COMMON_GLSL
+
+const int WATER_MAXIMUM_WAVES = 16;
+const int WATER_MAXIMUM_WAKES = 16;
+
+// `render::WaterKind`.
+const int WATER_OCEAN = 0;
+const int WATER_RECTANGLE = 1;
+const int WATER_ELLIPSE = 2;
+const int WATER_RIVER = 3;
+const int WATER_CELLS = 4;
+
+struct WaterView {
+	mat4 ViewProjection;
+	mat4 InverseViewProjection;
+	mat4 LightViewProjection;
+	// xyz the eye, w the water clock wrapped at 1024 s.
+	vec4 Eye;
+	// Dot with a homogeneous world point gives its axial camera depth.
+	vec4 CameraDepth;
+	// xy one pixel in UV, z the far depth, w the near depth.
+	vec4 Screen;
+	// x 1 with an environment image, y rain over 10 mm/h, zw unused.
+	vec4 Images;
+	// xyz the way sunlight travels, w unused.
+	vec4 Sun;
+	vec4 SunColour;
+	vec4 Ambient;
+	// As the lighting pass has them.
+	vec4 Shadow;
+	vec4 FogColour;
+	vec4 Fog;
+	// xy the wind over X and Z, z wakes, w unused.
+	vec4 Wind;
+};
+
+// Still water one end of a river runs into, `render::WaterJoin`.
+struct WaterJoin {
+	// xy its middle over X and Z, zw half its size.
+	vec4 Place;
+	// As the body's own.
+	vec4 Axes;
+	// x its kind, y the height of its surface at rest, z 1 where there is one.
+	vec4 Shape;
+};
+
+struct WaterBodyRow {
+	// xyz the middle of the surface at rest, w metres to the bed.
+	vec4 Place;
+	// xy the body's X axis over X and Z, zw its Z axis.
+	vec4 Axes;
+	// xy half its size, z the shore fade, w the kind.
+	vec4 Extent;
+	// Grid: xy its middle in the body's axes, z cells a side, w unused.
+	vec4 Grid;
+	// How the grid stretches: x metres for each unit, y the exponent, for X;
+	// zw the same for Z.
+	vec4 Stretch;
+	// xyz the current, w waves.
+	vec4 Flow;
+	// rgb light scattered back, a share a metre adds.
+	vec4 Colour;
+	// rgb share lost a metre, a foam.
+	vec4 Absorption;
+	// rgb foam, a metres of water that foam at the shore.
+	vec4 Foam;
+	// x refraction, y roughness, z ripples, w metres of wet shore.
+	vec4 Look;
+	// x sections or cells along X, y cells along Z, z metres a cell, w first row.
+	vec4 Rows;
+	// A river's first end and its last.
+	WaterJoin Joins[2];
+};
+
+struct WaterWaveRow {
+	vec4 Shape;
+	vec4 Motion;
+};
+
+// A moving body in the water.
+struct WaterWake {
+	// xyz where it cuts the surface, w its radius.
+	vec4 Place;
+	// xy its velocity over X and Z, z metres a second it met the surface at.
+	vec4 Motion;
+};
+
+// One river cross-section, `render::WaterSectionRow`.
+struct WaterSection {
+	// xyz the middle of the surface, w half the width.
+	vec4 Centre;
+	// xy to the right bank over X and Z, z depth, w metres a second.
+	vec4 Right;
+	// xyz the way it runs, w white water.
+	vec4 Along;
+};
+
+vec2 WaterToWorld(WaterBodyRow body, vec2 local) {
+	return body.Place.xz + body.Axes.xy * local.x + body.Axes.zw * local.y;
+}
+
+vec2 WaterToLocal(WaterBodyRow body, vec2 world) {
+	vec2 offset = world - body.Place.xz;
+	return vec2(dot(offset, body.Axes.xy), dot(offset, body.Axes.zw));
+}
+
+// Metres from a place in the body's axes to its edge, negative outside. The
+// twin of `EdgeOf` in WaterField.cpp.
+float WaterEdgeOf(int kind, vec2 halfSize, vec2 local) {
+	if (kind == WATER_OCEAN || kind == WATER_CELLS) return 1e9;
+	vec2 inside = abs(local);
+	if (kind == WATER_RECTANGLE) return min(halfSize.x - inside.x, halfSize.y - inside.y);
+	vec2 share = inside / halfSize;
+	float radius = length(share);
+	if (radius < 0.0001) return min(halfSize.x, halfSize.y);
+	return (1.0 - radius) / (length(share / halfSize) / radius);
+}
+
+float WaterEdge(WaterBodyRow body, vec2 local) {
+	return WaterEdgeOf(int(body.Extent.w), body.Extent.xy, local);
+}
+
+// Metres from a place to the edge of the still water a river runs into,
+// negative outside.
+float WaterJoinEdge(WaterJoin join, vec2 place) {
+	vec2 offset = place - join.Place.xy;
+	vec2 local = vec2(dot(offset, join.Axes.xy), dot(offset, join.Axes.zw));
+	return WaterEdgeOf(int(join.Shape.x), join.Place.zw, local);
+}
+
+// 1 where the two surfaces are level, 0 where one falls to the other.
+float WaterJoinLevel(WaterJoin join, float surface) {
+	return 1.0 - smoothstep(0.1, 0.5, abs(surface - join.Shape.y));
+}
+
+// 1 on a river within `reach` metres of the still water it runs into, or inside
+// it, 0 elsewhere.
+float WaterNearJoin(WaterBodyRow body, vec3 rest, float reach) {
+	float near = 0.0;
+	for (int end = 0; end < 2; end++) {
+		WaterJoin join = body.Joins[end];
+		if (join.Shape.z < 0.5 || WaterJoinEdge(join, rest.xz) < -reach) continue;
+		near = max(near, WaterJoinLevel(join, rest.y));
+	}
+	return near;
+}
+
+// How far a river has gone over to the still water it runs into: 0 outside that
+// shore or well above its surface, 1 a little way in. `middle` is 0 at the
+// river's banks, which give way as soon as they are inside the shore.
+float WaterJoined(WaterBodyRow body, vec3 rest, float middle) {
+	float joined = 0.0;
+	for (int end = 0; end < 2; end++) {
+		WaterJoin join = body.Joins[end];
+		if (join.Shape.z < 0.5) continue;
+		// The drawn shore is straight between vertices, a little inside the true
+		// one, and the bed would show between them if this gave way at once.
+		float inside = WaterJoinEdge(join, rest.xz) - 0.25;
+		float bank = smoothstep(0.0, 0.6, inside) * (1.0 - smoothstep(0.0, 0.7, middle));
+		joined = max(joined, WaterJoinLevel(join, rest.y) * max(smoothstep(0.0, 4.0, inside), bank));
+	}
+	return joined;
+}
+
+#endif

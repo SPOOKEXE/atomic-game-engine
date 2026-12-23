@@ -3,6 +3,7 @@
 #include "ObservationSink.hpp"
 #include "PortalApproach.hpp"
 #include "ProjectWorlds.hpp"
+#include "ShardClients.hpp"
 #include "ViewerRegion.hpp"
 
 #include <engine/assets/ChunkStore.hpp>
@@ -41,6 +42,7 @@
 #include <engine/game/ViewerLocale.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/net/ConditionOptions.hpp>
 #include <engine/net/Endpoint.hpp>
 #include <engine/orchestration/Join.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -68,6 +70,9 @@
 #include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/scene/streaming/ShardCrossing.hpp>
+#include <engine/scene/streaming/ShardPassenger.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/DataScriptPackageTransaction.hpp>
@@ -412,6 +417,7 @@ namespace server {
 		ContentOrigin.reset();
 		ContentGrantSecret.reset();
 		ReplicationObservationControlHook.Close();
+		NetworkControlHook.Close();
 		FactoryPackageControlHook.Close();
 		FactoryCameraRenderingControlHook.Close();
 		FactoryPhysicsControlHook.Close();
@@ -1036,6 +1042,11 @@ namespace server {
 				 std::to_string(Settings.MaximumClients),
 				 "--max-viewers",
 				 std::to_string(Settings.MaximumViewers)}
+			);
+			driver.Hosts.Arguments.insert(
+				driver.Hosts.Arguments.end(),
+				Settings.Network.Arguments.begin(),
+				Settings.Network.Arguments.end()
 			);
 		}
 		// A script reaches the same places whichever process its world is in.
@@ -1971,7 +1982,9 @@ namespace server {
 			return true;
 		}
 
-		Socket = engine::net::MakeUdpTransport(Settings.ListenPort);
+		Socket = engine::net::Condition(
+			engine::net::MakeUdpTransport(Settings.ListenPort), Settings.Network, engine::net::LinkEnd::Server
+		);
 		if (Socket == nullptr) {
 			ENGINE_ERROR("could not bind UDP port {}", Settings.ListenPort);
 			return false;
@@ -2365,7 +2378,8 @@ namespace server {
 					store.Get<engine::scene::PlayersServiceComponent>(engine::scene::PlayersOf(store));
 				if (settings != nullptr && !settings->CharacterAutoLoads) {
 					ENGINE_INFO("server: {} joined without a body - CharacterAutoLoads is off", name);
-				} else if (engine::scene::LoadCharacter(store, player) == engine::ecs::NULL_ENTITY) {
+				} else if (engine::scene::LoadCharacter(store, player) == engine::ecs::NULL_ENTITY &&
+						   !engine::scene::SpawnShardOf(store, player).IsValid()) {
 					ENGINE_WARN("server: '{}' has no character - the world has no Workspace", name);
 				}
 
@@ -2382,6 +2396,8 @@ namespace server {
 									   engine::replication::ClientId client,
 									   std::span<const std::byte> payload
 								   ) {
+			// One that stands by for a player has to go on without a world.
+			if (ReceiveShardFollow(client, payload)) return;
 			// The first thing a client says is who it plays, if anybody. Whatever it
 			// is gets its answer below, before the next publish.
 			AwaitingPlayer.insert_or_assign(client.Index, PlayerWait{client.Generation, 0.0});
@@ -2525,6 +2541,7 @@ namespace server {
 		// somebody who has gone.
 		Replication->OnDropped([this](engine::replication::ClientId client) {
 			AwaitingPlayer.erase(client.Index);
+			if (Following) Following->Forget(client);
 			Viewers.erase(client.Index);
 			std::erase_if(PlayerPresentations, [client](const auto &peer) { return peer->Client == client; });
 			const auto departure = PortalDepartures.find(client.Index);
@@ -2571,6 +2588,8 @@ namespace server {
 			ForgetClientViewpoint(client);
 
 			Worlds().Enter(PrimaryWorld, [player](engine::ecs::Store &store) {
+				// It is on its way to another shard, which lets it go in time.
+				if (!engine::scene::IsHere(store, player)) return;
 				// A neutral move under the current possession, which also stops
 				// any portal forwarding this player still had open.
 				engine::game::MoveInput stop;
@@ -2732,6 +2751,7 @@ namespace server {
 				Worlds().OpenPresentation(PrimaryWorld, engine::core::Name("portal-sessions"));
 			if (endpoint.Status != engine::world::PresentationStatus::Ok) return false;
 			PortalSessionEndpoint = endpoint.Address;
+			if (!OpenShardClients()) return false;
 			bool configured = false;
 			Worlds().Enter(PrimaryWorld, [&](engine::ecs::Store &store, engine::ecs::Scheduler &scheduler) {
 				configured = engine::script::ConfigurePortalTransfers(
@@ -2893,7 +2913,8 @@ namespace server {
 		// move from a `PlayLink` with no socket in the middle - two copies of
 		// "which field does a move touch" is the shape that drifts, and drifts
 		// first in the editor.
-		Worlds().Enter(PrimaryWorld, [player, &move, inputTick](engine::ecs::Store &store) {
+		Worlds().Enter(PrimaryWorld, [this, player, &move, inputTick](engine::ecs::Store &store) {
+			if (Following && !TakesInput(store, player, inputTick)) return;
 			(void)engine::game::ApplyMoveInput(store, player, move, inputTick);
 		});
 	}
@@ -4005,6 +4026,8 @@ namespace server {
 		PollNow = nowSeconds;
 		PumpPortalSessions(nowSeconds);
 		PumpTeleportHandoffs(nowSeconds);
+		SendPlayersToSpawn(nowSeconds);
+		PumpShardClients(nowSeconds);
 		RetireWhenEmpty(nowSeconds);
 
 		// Inbound first, so an acknowledgement that arrived this tick is counted
@@ -4219,6 +4242,18 @@ namespace server {
 		Replication->ClearInputs();
 
 		Replication->Advance(nowSeconds);
+		// Only for a server somebody can ask: a sample reads every client.
+		if (Settings.ControlPort >= 0 && LinkRecord.Due(nowSeconds)) {
+			uint64_t tick = 0;
+			Worlds().Enter(PrimaryWorld, [&tick](engine::ecs::Store &store) { tick = store.Time().Tick; });
+			engine::replication::LinkSample sample =
+				engine::replication::SampleOf(*Replication, tick, nowSeconds);
+			if (const auto *conditions = engine::net::ConditionsOf(Socket.get())) {
+				sample.Arriving = conditions->Stats();
+				sample.Leaving = conditions->OutboundStats();
+			}
+			LinkRecord.Add(sample);
+		}
 		// Advance frees the next send allowance.
 		sendReplies();
 	}
@@ -4437,7 +4472,10 @@ namespace server {
 		engine::world::HostFrame ready;
 		if (Settings.HostTickExchange) {
 			HostExchange = std::make_unique<engine::world::TickExchangeHost>(Worlds());
-			if (Split) HostExchange->SetShardOpener(ShardOpening());
+			if (Split) {
+				HostExchange->SetShardOpener(ShardOpening());
+				HostExchange->SetShardTransfers(engine::scene::ShardTransfers());
+			}
 			PublishedHostFrame = 0;
 		}
 		ready.Signal = engine::world::HostSignal::Ready;
@@ -4497,6 +4535,8 @@ namespace server {
 				response.Signal = engine::world::HostSignal::TickExchangeResult;
 				response.ExchangeResult = HostExchange->Handle(frame.ExchangeCommand);
 				const auto operation = frame.ExchangeCommand.Operation;
+				if (operation == engine::world::TickExchangeOperation::Begin)
+					BegunAt = engine::core::Clock::Seconds();
 				if (response.ExchangeResult.Success && PublishedHostFrame != frame.ExchangeCommand.Frame &&
 					(operation == engine::world::TickExchangeOperation::End ||
 					 operation == engine::world::TickExchangeOperation::Cancel)) {
@@ -4723,6 +4763,7 @@ namespace server {
 		// dangling reference in a destructor, which is the least debuggable
 		// place for one.
 		Replication.reset();
+		Following.reset();
 		AdmissionReplies.clear();
 		PortalLeases = {};
 		PortalDepartures.clear();
@@ -4736,6 +4777,7 @@ namespace server {
 		}
 
 		ReplicationObservationControlHook.Close();
+		NetworkControlHook.Close();
 		FactoryPackageControlHook.Close();
 		FactoryCameraRenderingControlHook.Close();
 		FactoryPhysicsControlHook.Close();
@@ -5034,6 +5076,7 @@ namespace server {
 						linked = false;
 						break;
 					}
+					(void)StopServingWithoutDriver(engine::core::Clock::Seconds());
 					ENGINE_PROFILE_CAT("host driver phase wait", engine::core::ProfileCategory::Idle);
 					Link->Wait(std::chrono::milliseconds(1));
 				} while (true);

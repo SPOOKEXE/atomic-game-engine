@@ -136,7 +136,7 @@ namespace engine::graph {
 				  "engine.visibility",
 				  "local-shadows",
 				  "engine.reflections"}},
-				{"world-opaque", "", "lit", {"engine.geometry", "engine.lighting"}},
+				{"world-opaque", "", "lit", {"engine.geometry", "engine.lighting", "engine.water"}},
 				{"background", "lit", "volume-lit", {"engine.atmosphere"}},
 				{"world-transparent", "volume-lit", "wormholed", {"engine.translucency"}},
 				{"post", "wormholed", "tonemapped", {"engine.post", "engine.image"}},

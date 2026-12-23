@@ -3,13 +3,17 @@
 #include <engine/game/WorldShard.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
+#include <algorithm>
 #include <string_view>
 #include <vector>
 
@@ -48,6 +52,17 @@ namespace engine::game {
 			return digest.Value;
 		}
 
+		// Mints handles and body keys where no other shard does, nor a run of this one
+		// that was lost with some of its bodies in other shards.
+		bool StartRun(ecs::Store &store, uint32_t block) {
+			if (!store.SplitHandles(block)) return false;
+			scene::BodyIdentityAuthority authority;
+			if (const auto *known = store.Resource<scene::BodyIdentityAuthority>()) authority = *known;
+			authority.NextSequence = std::max(authority.NextSequence, uint64_t{block} << 40);
+			store.SetResource(authority);
+			return true;
+		}
+
 		// The joint or weld that would hold two shards together, or null.
 		Entity
 		CrossingJoint(ecs::Store &store, const world::CellTable &table, const world::CellSpace &space) {
@@ -78,7 +93,9 @@ namespace engine::game {
 	}
 
 	std::optional<uint64_t>
-	OpenWorldShard(ecs::Store &store, const world::CellTable &table, uint32_t shard, std::string &error) {
+	OpenWorldShard(
+		ecs::Store &store, const world::CellTable &table, uint32_t shard, uint32_t block, std::string &error
+	) {
 		error.clear();
 		if (shard >= table.ShardCount()) {
 			error = "the cell table has no such shard";
@@ -90,9 +107,15 @@ namespace engine::game {
 				error = "the world is a shard of another split already";
 				return std::nullopt;
 			}
-			const uint64_t authored = open->Authored;
-			store.SetResource(scene::WorldShard{table, shard, authored});
-			return authored;
+			if (store.HandleBlock() != block) StartRun(store, block);
+			auto *newer = store.ResourceMutable<scene::WorldShard>();
+			newer->Table = table;
+			const uint64_t opened = newer->Authored;
+			if (!scene::OpenShardGhosts(store)) {
+				error = "the world cannot look past its border";
+				return std::nullopt;
+			}
+			return opened;
 		}
 
 		if (!scene::StreamingSettingsOf(store).Enabled) {
@@ -105,6 +128,9 @@ namespace engine::game {
 			error = "the origin of a split world may not move, so its OriginDistance has to be zero";
 			return std::nullopt;
 		}
+		// Every shard gives the regions of the file the same numbers, before any of them
+		// goes on in a span of its own.
+		(void)scene::NumberRegions(store);
 		const world::CellSpace space = scene::StreamingSpaceOf(store);
 		if (const Entity joint = CrossingJoint(store, table, space); joint != NULL_ENTITY) {
 			error = "'" + std::string(store.InstanceNameOf(joint).Text()) +
@@ -112,9 +138,12 @@ namespace engine::game {
 			return std::nullopt;
 		}
 
+		// While all of the world is here to choose from.
+		const core::CFrame spawn = scene::FindSpawn(store);
+		const Entity pad = scene::SpawnFor(store, NULL_ENTITY);
 		const uint64_t authored = DigestOf(store);
-		// Every block past the first is one shard's. The first holds what all loaded.
-		if (!store.SplitHandles(shard + 1)) {
+		// The first block holds what all loaded, and every other one is one run's.
+		if (!StartRun(store, block)) {
 			error = "the world has more instances than a split world may load";
 			return std::nullopt;
 		}
@@ -138,7 +167,11 @@ namespace engine::game {
 			for (const Entity row : elsewhere)
 				store.Set(row, script::Disabled{});
 		}
-		store.SetResource(scene::WorldShard{table, shard, authored});
+		store.SetResource(scene::WorldShard{table, shard, authored, spawn, pad, 0, {}});
+		if (!scene::OpenShardGhosts(store)) {
+			error = "the world cannot look past its border";
+			return std::nullopt;
+		}
 		// Stands the copies still before anything can move them.
 		scene::StepCellSimulation(store, {});
 		return authored;

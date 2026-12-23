@@ -12,6 +12,7 @@
 #include <engine/deform/StepCapture.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/game/ScriptNetwork.hpp>
+#include <engine/net/ConditionOptions.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Settings.hpp>
 #include <engine/script/ComputeJobs.hpp>
@@ -121,8 +122,8 @@ int main(int argc, char **argv) {
 	arguments.Value(
 		"split-world",
 		"WORLD=AXIS:CELLS",
-		"Run one world of a saved game as several, cut before these cells, such as Town=x:0 (experimental, "
-		"without players)"
+		"Run one world of a saved game as several, cut before these cells, such as Town=x:0 "
+		"(experimental)"
 	);
 	arguments.Value(
 		"reserved-servers", "N", "How many TeleportService reserved servers may run at once (default 0)"
@@ -215,6 +216,7 @@ int main(int argc, char **argv) {
 		"metrics-every", "SECONDS", "Report the engine's counters every SECONDS (0: only at shutdown)"
 	);
 	arguments.Value("listen", "PORT", "Serve the world to clients on this UDP port (0 for ephemeral)");
+	engine::net::DeclareConditionOptions(arguments);
 	arguments.Value("max-clients", "N", "The hard cap on connected clients (default 64)");
 	arguments.Value(
 		"max-viewers", "N", "How many more may look in through a wormhole in another world (default 64)"
@@ -513,6 +515,10 @@ int main(int argc, char **argv) {
 			static_cast<uint32_t>(arguments.GetInteger("physical-core", options.PhysicalCore));
 	}
 
+	if (std::string error; !engine::net::ReadConditionOptions(arguments, options.Network, error)) {
+		std::fprintf(stderr, "%s\n", error.c_str());
+		return 2;
+	}
 	if (arguments.Has("listen")) {
 		const int64_t port = arguments.GetInteger("listen", 0);
 		if (port < 0 || port > 65535) {

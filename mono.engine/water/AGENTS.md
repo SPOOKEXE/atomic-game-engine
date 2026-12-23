@@ -1,0 +1,61 @@
+# water - module invariants
+
+L9, `shared` tier. Waves, bodies of water, buoyancy, levels and shallow water.
+[`docs/system-plans/native-water-and-fluid-sim.md`](../../docs/system-plans/native-water-and-fluid-sim.md)
+has the decisions and [`docs/engine/WATER.md`](../../docs/engine/WATER.md) is the
+guide.
+
+## Ownership
+
+- It may link `core`, `ecs`, `parallel`, `physics`, `scene` and `weather`. Not
+  `render`, `graph`, `script`, `effects` or `replication`. Definitions live in
+  `scene`, because a server that never steps water still replicates them.
+- `script` reaches it laterally to bind methods. Refuse a script type here.
+- Weather is read through `WaterWeather.hpp` and nowhere else. Refuse a second
+  wind, rain or temperature.
+
+## One surface
+
+- `EvaluateWaves` and `WaterWaves` in `engine-water.glsl` are one function in two
+  languages. A change to one without the other is a boat floating beside the
+  water. `engine.render.water-waves-gpu` compares them.
+- A tick never reads a device value. A picture never writes a row.
+- Phases are reduced in double before either side sees them. Refuse a raw time or
+  a world-sized coordinate passed to a sine.
+- Wind changes amplitudes. Refuse a wavelength, direction or phase that depends on
+  weather: the surface would jump when it changes.
+- The sum of slopes stays under one. Past it the surface folds and the height over
+  a place has more than one answer.
+
+## Pushing
+
+- Pushes go through `physics::PushBody`, once for each assembly. Refuse a push per
+  part: welds would share it out a tick late and the boat would shiver.
+- Drag and stiffness are integrated implicitly. Refuse an explicit force, however
+  small the step: a body of one kilogram and one cubic metre leaves the lake.
+- Only the authority pushes and moves levels. `Store::AdoptOnly` is the test.
+- Bodies are pushed in entity order. The hash map of loads is looked up and never
+  walked.
+- A sleeping floater still counts toward `Displaced`, or a lake would drop as its
+  boats settled and wake them again.
+
+## Shallow water
+
+- `StepShallow` and `water-simulate.comp` are one scheme in two languages, and
+  `engine.render.water-cells-gpu` compares them. `PieceOf`, `MoundOf` and `PourOf`
+  are shared through the header so that the shader is handed numbers and works
+  none of them out.
+- Rain and soaking go in as lumps of at least 0.02 mm. Refuse adding a tick's rain
+  to a cell: beside a metre of water a float loses it.
+- A held cell belongs to a lake or a river. Its water is never counted as the
+  region's, and what flows out of it is paid through `WaterLedger`.
+- A floater's mound is wider than the floater and holds a third of what it pushes
+  aside. At its true size crates in a pool drive each other's bobbing for ever.
+- Ground is `Simulated`-free colliders seen from above. Refuse a loose part as
+  ground: the water would push it and stand on it at once.
+- `water.Regions` is saved whole and never sent. `WaterTile` rows are sent, and
+  only the step makes them.
+
+## Not here
+
+Swimming, and water carried inside a moving body.

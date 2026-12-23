@@ -1,0 +1,124 @@
+# Water
+
+Seas, lakes, rivers and floods that parts float on. What is drawn and what a boat feels come from one definition, so
+they agree. The server owns the water: it moves levels, pushes parts and runs floods, and clients draw the result.
+
+`mono.engine/examples/assets/scripts/Water.luau` shows all of it in one valley.
+
+## Make some
+
+In Studio, insert a `WaterBody` and set its `Shape`. From a script:
+
+```lua
+local lake = Instance.new("WaterBody")
+lake.Shape = Enum.WaterShape.Ellipse
+lake.Position = Vector3.new(0, 10, 0) -- the middle of the surface
+lake.Size = Vector3.new(80, 6, 50)    -- 6 metres deep
+lake.Parent = workspace
+```
+
+| `Shape` | What it is |
+|---|---|
+| `Ocean` | Everywhere at the height of `Position`. `Size.Y` is its depth. |
+| `Rectangle`, `Ellipse` | `Size.X` by `Size.Z`, turned with the body about Y. |
+| `River` | A channel through its `WaterPoint` children, in child order. |
+| `Simulated` | A box of water that runs where the ground lets it. See below. |
+
+Make the shape a little bigger than the hollow it stands in. The ground then cuts the shore, and the edge of the shape
+is hidden under it.
+
+Water moves in a running world. In a place that is being edited it is drawn, stands still and pushes nothing.
+
+## Waves
+
+`WaveModel` picks where waves come from.
+
+- `Calm` has none.
+- `Swell` is one swell of `WaveHeight` and `WaveLength`, spread over `WaveCount` waves within `WaveSpread` degrees of
+  `WaveDirection`. The height is the mean of the highest third, from trough to crest.
+- `WindSea` is sized by the wind of the world's `WeatherCompute`, times `WindInfluence`, over `Fetch` kilometres of open
+  water. Without weather it reads `WindSpeed`. `WaveLength` is the longest wave it can hold.
+
+Waves fade out over `ShoreFade` metres toward the edge of a `Rectangle` or an `Ellipse`.
+
+## Rivers
+
+Each `WaterPoint` is the middle of the surface at one place, with a `Width`, a `Depth` and a `Speed`. The channel is a
+smooth line through them. Water turns white where it is steep and fast, so a waterfall is two points close together with
+a drop between them.
+
+## What floats
+
+Every moving part floats or sinks by its density and shape. The water pushes a welded assembly as one body, so a keel is
+ballast. `Density` is the water's own: 1000 for fresh water, 1025 for the sea.
+
+Put a `Buoyancy` under a part to change it. `VolumeScale` multiplies the water it pushes aside, `DragScale` multiplies
+the drag, and `Enabled = false` lets water pass through it.
+
+A part with a `SurfaceWetness` gets wet where it goes in. A `PhysicalParticleField` whose particles die on what they hit
+dies on water too. Any other floats and is carried along, on the level without waves.
+
+## Levels
+
+With `DynamicLevel` on, `Level` follows the rain on the body and on `Catchment` square metres of land round it, `Inflow`
+less `Evaporation`, and any `WaterSource` standing over it. It stays between `LowestLevel` and `OverflowLevel`, and what
+is over the second runs off. `Displaced` is what floating parts raise it by, and is read only.
+
+## Floods
+
+A `Simulated` body starts dry, or with `Filled` full up to `Level`, and water runs over whatever ground is in its box:
+parts, meshes and terrain that do not move. It pours over dams, piles against walls and pushes what it carries.
+
+- Water comes from `WaterSource` instances in the box, from rain times `RainScale`, from `AddWater`, and from any lake or
+  river that reaches in. A lake with `DynamicLevel` pays for what runs out of it.
+- `Rate` of a `WaterSource` is cubic metres a second. Below zero it is a drain.
+- Ground is found from above, from `Headroom` metres over `Position` down to `Size.Y` under it. A roof or a bridge inside
+  that is ground, so keep `Headroom` under it. Ground that changes is looked for again within about a second.
+- `CellSize` is the detail, and 256 cells a side is the most. A larger box gets larger cells.
+- `OpenEdges` lets water run off at the sides of the box. Without it they are walls.
+- `BedRoughness` slows water along the ground, `Calming` calms its eddies, and `Soak` is what wet ground drinks.
+
+The box stands level with the world's axes. A change of its size, cell size or place starts its water again.
+
+## From a script
+
+| Call | Answer |
+|---|---|
+| `workspace:GetWaterAt(position)` | The water at a point, or under a point in the air. Nil over dry land and below the bed. Has `Body`, `Height` with waves, `RestHeight` without, `Depth` to the bed, `Normal`, `Velocity`, `Rapids` from 0 calm to 1 white. |
+| `body:GetSurfaceAt(position)` | The same for one body. |
+| `body:GetVolume()` | Cubic metres in it. 0 for an ocean. |
+| `body:AddWater(cubicMetres, position?, radius?)` | Pours water in, or takes it out below zero. Server only. False when there is no room for it. |
+| `part:GetWaterContact()` | `Body`, `Submerged` from 0 to 1, `SurfaceHeight` and `Impact`, the speed it met the water at this tick. Nil when it is dry. |
+
+## How it looks
+
+| Property | What it does |
+|---|---|
+| `Absorption` | Share of red, green and blue lost for each metre of water. High red makes deep water blue. |
+| `Color`, `Turbidity` | The light deep water scatters back, and how soon it hides the bed. |
+| `Foam`, `ShoreFoamDepth`, `FoamColor` | White water at shores, crests, rapids and round moving parts. |
+| `Refraction`, `Roughness`, `Ripples` | How far the bed bends, how wide the sun's glitter is, and the waves too small to feel. |
+| `WetShore` | Metres above the water line the ground stays dark and wet. |
+
+A mirrored ray looks for the shore and the boats in the picture already drawn, and for the sky where that has no answer.
+What is off screen is not mirrored. Put the ends of a river inside the lake or sea it runs into, at the same height: its
+surface fades into the other's over the first four metres. Rain draws rings close to the eye and dulls the mirror further
+off.
+
+Three nodes of the default pipeline draw it. `water-simulate` and `water-surface` are the `engine.water` composite, which
+draws over the lit scene before fog and particles. `water-underwater` runs with the see-through things, for a camera
+below the surface. A pipeline file saved before v0.28 has none of them and draws no water until you add them. The `lit`,
+`depth` and `linear-depth` pictures the composite is given must be the same size.
+
+## Limits
+
+| What | Most |
+|---|---|
+| waves on one body | 16 |
+| points in one river | 128 |
+| cells along one side of a simulated body | 256 |
+| simulated bodies in one world | 8 |
+| parts that make waves in one simulated body | 64, the largest first. The rest still float. |
+| sources feeding one simulated body | 16 |
+
+There is one surface over any place, so water does not curl over or stack. Characters do not swim.

@@ -15,6 +15,7 @@
 #include <engine/orchestration/Join.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/Teleport.hpp>
 
@@ -411,6 +412,9 @@ namespace server {
 			}
 			core::Metrics::Count("server.checkpoint.bytes", static_cast<double>(writer.Size()));
 			Departing = {Worlds().NameOf(id), tick, writer.TakeBytes()};
+			(void)Worlds().Enter(id, [this](ecs::Store &store) {
+				if (const auto *shard = store.Resource<scene::WorldShard>()) Departing.Applied = shard->Applied;
+			});
 			DepartingOffset = 0;
 			return;
 		}

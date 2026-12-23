@@ -208,6 +208,9 @@ namespace engine::delivery {
 					return issued;
 				}
 				for (const assets::AssetEntry *asset : Known->OfKind(kind)) {
+					// Somebody who wants every texture wants each one once, in
+					// the form this machine uses.
+					if (!assets::IsAuthored(asset->Name)) continue;
 					issued.push_back(Request(asset->Name));
 				}
 				return issued;
@@ -603,6 +606,17 @@ namespace engine::delivery {
 
 			// Turns names into roots, answers from the cache, and queues the
 			// bundles that are still needed.
+			// The entry this machine should be given for a name.
+			const assets::AssetEntry *FindFor(const std::string &name) const {
+				if (Config.Profile != assets::DeliveryProfile::Base &&
+					assets::SplitVariant(name).Profile == assets::DeliveryProfile::Base) {
+					if (const assets::AssetEntry *variant =
+							Known->Find(assets::VariantName(Config.Profile, name)))
+						return variant;
+				}
+				return Known->Find(name);
+			}
+
 			size_t Resolve() {
 				size_t finished = 0;
 				for (auto &entry : Requests) {
@@ -612,7 +626,7 @@ namespace engine::delivery {
 					}
 
 					const assets::AssetEntry *asset =
-						pending.ByName ? Known->Find(pending.Name) : Known->FindByRoot(pending.Root);
+						pending.ByName ? FindFor(pending.Name) : Known->FindByRoot(pending.Root);
 					if (asset == nullptr) {
 						// Failed here rather than refused at `Request`, so a
 						// request made before the manifest arrived behaves the
@@ -624,8 +638,10 @@ namespace engine::delivery {
 
 					pending.Located = true;
 					pending.Root = asset->Root;
-					pending.Name = asset->Name;
-					pending.Result.Name = asset->Name;
+					// The plain name, because that is what a scene, a mesh and a
+					// material call it. A variant is only where the bytes are.
+					if (!pending.ByName) pending.Name = assets::SplitVariant(asset->Name).Name;
+					pending.Result.Name = pending.Name;
 					pending.Result.Kind = asset->Kind;
 					pending.Result.Root = asset->Root;
 

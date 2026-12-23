@@ -68,6 +68,16 @@ cells. Below everything that draws, and below `physics`.
   driver's `CellTable` is the only one that counts. `TickExchangeHost` refuses a
   whole Begin whose grant or table revision is not the one it holds, or that
   leaves out a shard it runs.
+- `ShardTransferLog` says who owns what went from shard to shard, and an entry in it
+  is the decision. Both ends hear of it in `Settle`, ahead of the next Begin, so no
+  tick runs with a set in two shards or in none. A new run hears of everything past
+  its checkpoint before it ticks, and skips by sequence what it has.
+- Each run of a shard mints handles from a block no run had before, so a dead run's
+  handle never names something else. A world has 127 such runs, and then an error.
+- A world whose tick was cancelled finishes it alone when it had said nothing in a
+  tick exchange, or only on channels that say `Repeats`. Otherwise it faults, and a
+  shard that faults on a live host is stopped for good. So every channel a shard
+  opens has to repeat.
 - A shard opens at its first Begin, when it is known what it owns. One whose load
   digest differs is closed, because one handle would name two things. The others
   go on without a missing shard.

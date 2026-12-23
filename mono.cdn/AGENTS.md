@@ -71,6 +71,8 @@ null publish is refused.
 - An affinity is never split, even over `GroupPolicy::MaximumBytes`: neither half would make anything appear. Oversized
   groups are counted.
 - Affinity zero means "belongs with nothing", so each such asset is its own cluster.
+- `GroupCandidate::Partition` keeps the copies for one kind of machine out of every other group. A whole group travels,
+  so a phone would otherwise download desktop textures with its own.
 - `GroupCandidate::Alone` keeps streaming cells out of the packing, or the first cell somebody nears brings the world.
 - The result must be deterministic, with an ordered map and the asset root as the last tiebreak. Origins that group
   differently stop sharing and nothing reports it.

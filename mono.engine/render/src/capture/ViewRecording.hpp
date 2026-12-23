@@ -379,6 +379,11 @@ namespace engine::render {
 		// Screen-space reflections over the lit image, when the world asks for
 		// them. See `nodes/ReflectionNodes.cpp`.
 		bool RecordNodeScreenSpaceReflections(const graph::RunContext &context);
+		// The water of the view's world over the lit scene, and what an eye under
+		// it sees through. See `nodes/WaterNodes.cpp`.
+		bool RecordNodeWaterSimulate(const graph::RunContext &context);
+		bool RecordNodeWaterSurface(const graph::RunContext &context);
+		bool RecordNodeWaterUnderwater(const graph::RunContext &context);
 		// The view's highlights over the image it reads: a mask of the covered
 		// rows, then their fill and outline. See `nodes/HighlightNodes.cpp`.
 		bool RecordNodeHighlights(const graph::RunContext &context);
@@ -457,6 +462,15 @@ namespace engine::render {
 		// Whether a node that draws over the images it reads, plants among them, has
 		// nothing to draw this frame, so they are as their last writer left them.
 		bool OverpaintIdle(const graph::Node &node);
+
+		// The water of the view's world, or null. `SyncWater` keyed it by the name
+		// its rows came under.
+		const WaterSet *WaterOf() const;
+		// Whether any of it can be on screen, and whether the eye is in it.
+		//@{
+		bool WaterInSight() const;
+		bool EyeInWater() const;
+		//@}
 		// Whether the linear depth a node reads holds no surface at all.
 		bool OverEmptyScene(const graph::Node &node);
 

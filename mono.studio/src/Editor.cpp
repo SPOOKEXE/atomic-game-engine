@@ -43,6 +43,7 @@
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/presentation/WorldView.hpp>
+#include <engine/render/water/Water.hpp>
 #include <engine/render/weather/SurfaceWetness.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
@@ -83,6 +84,7 @@
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/ui/Fonts.hpp>
 #include <engine/ui/Theme.hpp>
+#include <engine/water/WaterStep.hpp>
 #include <engine/weather/Clock.hpp>
 
 #include <SDL3/SDL.h>
@@ -994,6 +996,7 @@ namespace studio {
 		// `PreparePhysicsWorld` calls this itself, and that is exactly why it
 		// cannot be the only caller: by then a world exists.
 		engine::physics::RegisterPhysicsComponents();
+		engine::water::RegisterWaterTypes();
 
 		engine::world::UniverseSettings interactiveWorlds;
 		interactiveWorlds.CatchUpShare = engine::world::INTERACTIVE_CATCH_UP_SHARE;
@@ -1235,6 +1238,7 @@ namespace studio {
 		WorldImportActive = false;
 		if (State->CellWait) State->CellWait->Cancelled.store(true, std::memory_order_relaxed);
 		State->CellWait.reset();
+		State->Imports.Cancel();
 
 		// **First, and before the universe goes.** A socket thread parked on a
 		// request the frame loop will never pump again would keep the process
@@ -1920,6 +1924,10 @@ namespace studio {
 			for (const auto &link : run.Links)
 				if (link) ActivePlayLinks.push_back(link.get());
 		}
+		// A paused world still settles what was on its way, as the frame's other
+		// clocks still run.
+		for (PlayLink *link : ActivePlayLinks)
+			link->AdvanceNetwork(frameSeconds);
 		(void)PlayLink::FlushPausedMany(*Universe, ActivePlayLinks);
 		for (WorldRun &run : Runs) {
 			if (!effectivelyPaused(run)) continue;
@@ -2001,6 +2009,7 @@ namespace studio {
 				}
 				for (const std::unique_ptr<PlayLink> &link : run.Links) {
 					if (link != nullptr) {
+						link->AdvanceNetwork(frameSeconds);
 						ActivePlayLinks.push_back(link.get());
 					}
 				}
@@ -3455,6 +3464,7 @@ namespace studio {
 						}
 					}
 					engine::render::SyncSurfaceWetness(Renderer, store, Universe->NameOf(visual));
+					engine::render::SyncWater(Renderer, store, Universe->NameOf(visual));
 					engine::render::PublishMeshDeformReadbacks(Renderer, store, Universe->NameOf(visual));
 
 					// **And the collision shapes, which the editor needs on a
@@ -3562,6 +3572,7 @@ namespace studio {
 							// instances, and read back into them, as in a client.
 							collectDrawnWorld(store, shown);
 							engine::render::SyncSurfaceWetness(Renderer, store, Universe->NameOf(shown));
+							engine::render::SyncWater(Renderer, store, Universe->NameOf(shown));
 							engine::render::PublishMeshDeformReadbacks(
 								Renderer, store, Universe->NameOf(shown)
 							);
@@ -3933,8 +3944,11 @@ namespace studio {
 			damage, particleLayerPresent, ribbonLayerPresent, particleVisibilitySignature
 		);
 		const bool weatherWorkPending = Renderer.HasPendingWeatherWork(view.World);
-		damage.Environment = damage.Environment || weatherWorkPending;
-		damage.Scene = damage.Scene || weatherWorkPending;
+		const bool waterMoving = engine::render::WaterMoving(
+			Renderer, view.ParticleWorldName.IsValid() ? view.ParticleWorldName : view.WorldName
+		);
+		damage.Environment = damage.Environment || weatherWorkPending || waterMoving;
+		damage.Scene = damage.Scene || weatherWorkPending || waterMoving;
 		damage.Overlay = Overlay.IsDirty();
 		const engine::render::PresentationCacheApplicability cacheApplicability{
 			.Objects = !view.Instances.empty() || view.Grid.Enabled,
@@ -4327,6 +4341,7 @@ namespace studio {
 		engine::scene::PrepareGravity(store);
 		engine::scene::RegisterGravitySystem(systems);
 		engine::scene::RegisterFallHeightSystem(systems);
+		engine::water::RegisterWaterSystem(systems);
 		// The studio both simulates and draws, so it presents.
 		engine::deform::RegisterClothSystem(systems, true);
 		engine::deform::RegisterSoftBodySystem(systems, true);
@@ -4484,6 +4499,7 @@ namespace studio {
 				world,
 				[&prepared, &settings](Store &store, Scheduler &systems) {
 					engine::physics::RegisterPhysicsComponents();
+					engine::water::RegisterWaterTypes();
 					std::optional<engine::physics::PhysicsClock> physics;
 					if (const auto *clock = engine::physics::PhysicsClockOf(store)) physics = *clock;
 					engine::script::RegisterScriptComponents();

@@ -420,6 +420,9 @@ namespace engine::world {
 		// @return The tick, or zero when none is kept.
 		uint64_t CheckpointTick(core::Name world) const;
 
+		// `Checkpoint::Applied` of that checkpoint, or zero when none is kept.
+		uint64_t CheckpointApplied(core::Name world) const;
+
 		// Gives a host a link, in place of the one a spawn would have made.
 		//
 		// For an injected launcher - a test, or an in-process host - so that

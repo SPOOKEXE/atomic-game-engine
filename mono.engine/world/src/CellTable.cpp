@@ -134,6 +134,52 @@ namespace engine::world {
 		return OwnerOf(unit);
 	}
 
+	float CellTable::DistanceTo(const core::Vector3 &position, const CellSpace &space, uint32_t shard) const {
+		if (shard >= ShardCount()) return std::numeric_limits<float>::max();
+		const auto along = [this](const core::Vector3 &at) {
+			return Split_.Axis == 0 ? at.X : Split_.Axis == 1 ? at.Y : at.Z;
+		};
+		const auto plane = [&](size_t cut) {
+			CellCoordinate first;
+			(Split_.Axis == 0 ? first.X : Split_.Axis == 1 ? first.Y : first.Z) = Split_.Cuts[cut];
+			return along(space.Grid().BoundsOf(first).Minimum);
+		};
+		const float at = along(position);
+		float nearest = 0.0f;
+		if (shard > 0) nearest = std::max(nearest, plane(shard - 1) - at);
+		if (shard < Split_.Cuts.size()) nearest = std::max(nearest, at - plane(shard));
+		for (const Entry &entry : Moved_)
+			if (entry.Owner.Shard == shard) nearest = std::min(nearest, space.DistanceTo(entry.Unit, position));
+		for (const CellGroup &group : space.Groups())
+			if (OwnerOf(GroupCell(group.Number), space).Shard == shard)
+				nearest = std::min(nearest, space.DistanceTo(GroupCell(group.Number), position));
+		return nearest;
+	}
+
+	bool CellTable::AreNear(uint32_t left, uint32_t right, const CellSpace &space, float metres) const {
+		if (left == right || left >= ShardCount() || right >= ShardCount()) return false;
+		const uint32_t low = std::min(left, right), high = std::max(left, right);
+		const core::Vector3 size = space.Grid().Size;
+		const float cell = Split_.Axis == 0 ? size.X : Split_.Axis == 1 ? size.Y : size.Z;
+		const auto between =
+			static_cast<float>(int64_t{Split_.Cuts[high - 1]} - int64_t{Split_.Cuts[low]}) * cell;
+		if (between <= metres) return true;
+		// Units that are somewhere else than the split put them.
+		const auto near = [&](const CellUnit &unit, uint32_t owner) {
+			if (owner != left && owner != right) return false;
+			const auto bounds = space.BoundsOf(unit);
+			if (!bounds) return false;
+			const core::Vector3 middle = (bounds->Minimum + bounds->Maximum) * 0.5f;
+			const float half = (bounds->Maximum - bounds->Minimum).Magnitude() * 0.5f;
+			return DistanceTo(middle, space, owner == left ? right : left) <= metres + half;
+		};
+		return std::ranges::any_of(Moved_, [&](const Entry &entry) { return near(entry.Unit, entry.Owner.Shard); }) ||
+			   std::ranges::any_of(space.Groups(), [&](const CellGroup &group) {
+				   const CellUnit unit = GroupCell(group.Number);
+				   return near(unit, OwnerOf(unit, space).Shard);
+			   });
+	}
+
 	CellMove CellTable::Move(const CellUnit &unit, uint64_t expected, uint32_t shard) {
 		const CellOwner owner = OwnerOf(unit);
 		if (!world::IsValid(unit) || shard >= ShardCount()) return CellMove::Refused;

@@ -3056,6 +3056,12 @@
         "mimeType": "application/json",
         "name": "The engine API dump",
         "uri": "atomic://bindings/api-dump"
+      },
+      "atomic://agents/engine/water": {
+        "description": "The invariants specific to engine/water. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/water)",
+        "uri": "atomic://agents/engine/water"
       }
     },
     "tools": {
@@ -6665,6 +6671,12 @@
         "mimeType": "application/json",
         "name": "The engine API dump",
         "uri": "atomic://bindings/api-dump"
+      },
+      "atomic://agents/engine/water": {
+        "description": "The invariants specific to engine/water. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/water)",
+        "uri": "atomic://agents/engine/water"
       }
     },
     "tools": {

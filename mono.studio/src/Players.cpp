@@ -392,6 +392,7 @@ namespace studio {
 		// identity it has to be - rule 4. Two clients that took one name would
 		// be two worlds nothing could tell apart, in a panel or in a recording.
 		const std::string label = "client " + std::to_string(run->Links.size() + 1);
+		link->SetNetwork(Settings.Network);
 
 		std::string error;
 		if (!link->Start(*Universe, run->World, Settings.TickRate, error, label)) {
@@ -444,6 +445,31 @@ namespace studio {
 		Say(label + " joined");
 		SyncWorldStates();
 		return true;
+	}
+
+	void Editor::SimulateNetwork(const engine::net::NetworkProfile &profile) {
+		Settings.Network.Profile = profile;
+		for (WorldRun &run : Runs)
+			for (const std::unique_ptr<PlayLink> &link : run.Links)
+				if (link != nullptr) link->SetNetwork(Settings.Network);
+	}
+
+	void Editor::InterruptNetwork(double seconds) {
+		for (WorldRun &run : Runs)
+			for (const std::unique_ptr<PlayLink> &link : run.Links)
+				if (link != nullptr) link->InterruptNetwork(seconds);
+	}
+
+	const PlayLink *Editor::InspectedLink() {
+		const WorldId shown = ViewportWorld(FocusedViewport);
+		const PlayLink *first = nullptr;
+		for (const WorldRun &run : Runs)
+			for (const std::unique_ptr<PlayLink> &link : run.Links) {
+				if (link == nullptr) continue;
+				if (link->ReplicaWorld() == shown) return link.get();
+				if (first == nullptr) first = link.get();
+			}
+		return first;
 	}
 
 	bool Editor::RemovePlayer(WorldId world) {
@@ -696,6 +722,7 @@ namespace studio {
 						(void)engine::script::ResetPlayerGui(store, landed);
 					});
 					moved = std::make_unique<PlayLink>();
+					moved->SetNetwork(Settings.Network);
 					if (!moved->Start(*Universe, destination, Settings.TickRate, error, name, landed)) {
 						moved.reset();
 					}

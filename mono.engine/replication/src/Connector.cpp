@@ -97,6 +97,15 @@ namespace engine::replication {
 	}
 
 	bool Connector::Fallback(double nowSeconds, const char *why) {
+		if (Attempting == net::WireKind::Datagram && Turned && QuicSilent) QuicServed = true;
+		// A QUIC refusal after that is an answer, and asking again would get it again.
+		const bool turned = Attempting == net::WireKind::Quic && Quic != nullptr && Quic->Refused();
+		if (QuicServed && !turned && Tried < MAXIMUM_ATTEMPTS) {
+			ENGINE_INFO("replication: the server is there and serves QUIC ({}) - trying it again.", why);
+			Begin(net::WireKind::Quic, nowSeconds);
+			return true;
+		}
+
 		const bool exhausted = Attempting == net::WireKind::Datagram || Tried >= MAXIMUM_ATTEMPTS;
 		const bool pointless =
 			Settings.Advertised.has_value() && !net::Serves(*Settings.Advertised, net::WireKind::Datagram);
@@ -142,7 +151,9 @@ namespace engine::replication {
 			return;
 		}
 
-		if (nowSeconds - AttemptStartedAt >= Settings.AttemptSeconds) {
+		const double patience = Settings.AttemptSeconds * (QuicServed ? PATIENT_ATTEMPTS : 1.0);
+		if (nowSeconds - AttemptStartedAt >= patience) {
+			QuicSilent = Attempting == net::WireKind::Quic;
 			Fallback(nowSeconds, "no answer");
 		}
 	}
@@ -533,28 +544,7 @@ namespace engine::replication {
 	}
 
 	net::ConnectionStats Connector::LinkStats() const {
-		if (Port == nullptr) {
-			return {};
-		}
-		if (Quic == nullptr) {
-			return static_cast<const Session *>(Port.get())->Link().Stats();
-		}
-
-		// Refilled from ngtcp2 rather than restated, which is why
-		// `ConnectionStats` survives the swap: a panel reads
-		// the same fields whichever transport is underneath.
-		const net::quic::Connection::Statistics stats = Quic->Stats();
-		net::ConnectionStats out;
-		out.RoundTripMilliseconds = static_cast<float>(stats.RoundTripMilliseconds);
-		out.PacketsLost = stats.PacketsLost;
-		out.PacketsSent = stats.Sent;
-		// **`SendsOverBudget` keeps its meaning and gains no second one.** It is
-		// a number somebody configured being enforced, so what fills it here is
-		// the ceiling refusing rather than the path refusing - the distinction
-		// `D00007`'s reopen trigger and `render`'s panel are both phrased
-		// against.
-		out.SendsOverBudget = stats.DatagramsRefused;
-		return out;
+		return Port == nullptr ? net::ConnectionStats{} : Port->LinkStats();
 	}
 
 	void Connector::Advance(double nowSeconds) {
@@ -572,7 +562,11 @@ namespace engine::replication {
 	}
 
 	bool Connector::ContinueInputs(std::span<const Input> inputs, uint64_t coveredThrough) {
-		if (!PoseAcknowledgements || Prediction_.RecordedThrough() != 0 || ContinuedThrough != 0 ||
+		return PoseAcknowledgements && ResumeInputs(inputs, coveredThrough);
+	}
+
+	bool Connector::ResumeInputs(std::span<const Input> inputs, uint64_t coveredThrough) {
+		if (Prediction_.RecordedThrough() != 0 || ContinuedThrough != 0 ||
 			inputs.size() > Settings.Prediction.MaximumPending)
 			return false;
 		uint64_t previous = coveredThrough;

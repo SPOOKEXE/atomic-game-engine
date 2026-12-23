@@ -95,6 +95,8 @@ namespace engine::render {
 	class StartupCompilation;
 	struct WormholeResources;
 	struct RainResources;
+	struct WaterResources;
+	struct WaterSet;
 	struct RainWorld;
 	struct ReflectionResources;
 	struct HighlightResources;
@@ -1864,6 +1866,9 @@ namespace engine::render {
 		// The rain of the world being drawn, set by the `rain-exposure` node;
 		// `DrawSlots` hands its map and uniforms to every draw.
 		RainWorld *ActiveRain = nullptr;
+		// Each world's water and the pipelines that draw it, owned by
+		// `water/WaterGpu.hpp`.
+		std::shared_ptr<WaterResources> Water;
 		// The screen-space reflection pyramid, trace and composite, owned by
 		// `nodes/ReflectionNodes.cpp`.
 		std::shared_ptr<ReflectionResources> Reflections;
@@ -2310,12 +2315,19 @@ namespace engine::render {
 			uint32_t Dispatches = 0;
 			uint32_t Count = 0;
 		};
-		GpuParticleFieldPreparation
-		PrepareGpuParticleFields(const View &view, SDL_GPUCommandBuffer *command, uint32_t timingSlot);
+		// `lighting` is what this view is drawn in, which `View::Lighting` holds only for a view that
+		// overrides it: the client gives its own to `SetLighting`.
+		GpuParticleFieldPreparation PrepareGpuParticleFields(
+			const View &view,
+			const scene::WorldLighting &lighting,
+			SDL_GPUCommandBuffer *command,
+			uint32_t timingSlot
+		);
 		// Refreshes a weather population's precipitation map and describes it. False while the
 		// weather's field is not on the device.
 		bool PrepareLocalPrecipitation(
 			const View &view,
+			const scene::Environment &environment,
 			const GpuParticleFieldView &source,
 			SDL_GPUCommandBuffer *command,
 			GpuParticleFieldWorld &state,
@@ -2324,6 +2336,7 @@ namespace engine::render {
 		);
 		GpuParticleFieldPreparation PrepareGpuParticleField(
 			const View &view,
+			const scene::WorldLighting &lighting,
 			const GpuParticleFieldView &source,
 			bool weather,
 			SDL_GPUCommandBuffer *command,
@@ -2792,6 +2805,8 @@ namespace engine::render {
 			std::unique_ptr<SpatialDepthFrames> SpatialDepth;
 			static constexpr size_t RETAINED_FRAMES = 3;
 			uint64_t ContentSignature = 0;
+			// `WaterSet::Revision` of the water this slot shows, zero for none.
+			uint64_t WaterRevision = 0;
 			static constexpr uint32_t NO_RETAINED_FRAME = UINT32_MAX;
 			PassActivity Activity;
 			core::Name ForwardPipeline;

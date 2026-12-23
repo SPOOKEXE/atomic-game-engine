@@ -5,6 +5,8 @@
 
 #include <engine/assets/AssetKind.hpp>
 #include <engine/assets/ContentPolicy.hpp>
+#include <engine/assets/DeliveryProfile.hpp>
+#include <engine/bake/ImportNote.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -13,12 +15,58 @@
 #include <string>
 #include <vector>
 
+namespace engine::assets {
+	struct LocalPaths;
+}
+
+namespace engine::bake {
+	class ImporterRegistry;
+}
+
 namespace assetc {
 
 	// What to bake, and how.
 	//
 	// @since v0.9
 	struct Settings {
+		// Where finished cooks are kept between runs. Empty cooks everything.
+		//
+		// A source is cooked again only when its bytes, a file it read, or a
+		// setting that reaches its output has changed. Safe to delete.
+		//
+		// @since v0.28
+		std::filesystem::path Cache;
+
+		// The readers to use. Null is the built-in table; a tool with a format of
+		// its own copies that table, adds a row and points here.
+		//
+		// @since v0.28
+		const engine::bake::ImporterRegistry *Importers = nullptr;
+
+		// The machines to write extra copies of each texture and level of detail
+		// for, named by `assets::VariantName`. Empty writes plain assets only.
+		//
+		// @since v0.28
+		std::vector<engine::assets::DeliveryProfile> Profiles;
+
+		// The largest texture side a phone is given. Zero keeps the plain size.
+		//
+		// @since v0.28
+		uint32_t MobileTexture = 1024;
+
+		// Whether each model also writes the levels of detail an automatic
+		// `LODAuto` asks for, so a client downloads them instead of building.
+		//
+		// @since v0.28
+		bool MeshLods = false;
+
+		// Asked before each source, and once more when all are done. Answering
+		// false stops the run there: nothing half written, `Report::Cancelled`
+		// set. Called on the thread that runs `Bake`.
+		//
+		// @since v0.28
+		std::function<bool(size_t done, size_t total, std::string_view source)> Progress;
+
 		// Empty selects the sole authored image graph output.
 		std::string ImageGraphOutput;
 
@@ -82,8 +130,8 @@ namespace assetc {
 		uint16_t FlipbookFrames = 0;
 		//@}
 
-		// Finds the source a model's texture reference means, when the tree
-		// alone cannot say.
+		// Finds the source that a reference in a model or a material means, when
+		// the tree alone cannot say: a texture, or an OBJ's material library.
 		//
 		// **Because a flattened store destroys the relationship a model file
 		// relies on.** A `.pmx` names its sheets the way it was authored -
@@ -138,7 +186,7 @@ namespace assetc {
 		// The output tree is also the publisher's input.
 		bool CopyUnknown = true;
 
-		// Bake only this one source, as a path relative to `Input`.
+		// Bake only these sources, as paths relative to `Input`.
 		//
 		// **For the editor, which bakes what somebody just picked.** A studio
 		// showing the raw folder has to turn one file into something a runtime
@@ -155,7 +203,7 @@ namespace assetc {
 		// Empty bakes the whole tree, which is what every other caller wants.
 		//
 		// @since v0.10
-		std::string Only;
+		std::vector<std::string> Only;
 
 		// Which content forms this run will touch at all.
 		//
@@ -178,7 +226,25 @@ namespace assetc {
 			engine::assets::ContentPolicy::Process(engine::assets::ContentVerb::Handle);
 	};
 
-	// What one source file became.
+	// One finding: the file, the object in it, and why.
+	//
+	// @since v0.28
+	struct Note {
+		engine::bake::ImportSeverity Severity = engine::bake::ImportSeverity::Error;
+		std::string File;
+		// The mesh, material, key or layer, as the source spells it. Empty when
+		// it is about the whole file.
+		std::string Node;
+		std::string Reason;
+
+		bool operator==(const Note &) const = default;
+	};
+
+	// `error: models/a.glb: Body: the texture is missing`
+	std::string Describe(const Note &note);
+
+	// One asset a source became. A source's own asset is its last row, after
+	// the textures and materials it needs.
 	//
 	// @since v0.9
 	struct Baked {
@@ -191,8 +257,18 @@ namespace assetc {
 		// What it is.
 		engine::assets::AssetKind Kind = engine::assets::AssetKind::Unknown;
 
-		// How many bytes were written.
+		// How many bytes the asset holds.
 		uint64_t Bytes = 0;
+
+		// Which machine it is for. `Output` carries the variant's full name.
+		//
+		// @since v0.28
+		engine::assets::DeliveryProfile Profile = engine::assets::DeliveryProfile::Base;
+
+		// Whether this run wrote its file, rather than finding it already right.
+		//
+		// @since v0.28
+		bool Written = false;
 
 		// Empty when it baked, and why not when it did not.
 		//
@@ -226,8 +302,36 @@ namespace assetc {
 		// subtract two counts.
 		std::vector<Baked> Assets;
 
+		// Every finding in source order, warnings included. Each failed row has
+		// at least one error here.
+		//
+		// @since v0.28
+		std::vector<Note> Notes;
+
 		// How many rows carry a failure.
 		size_t Failures = 0;
+
+		// Counts of work, which is how an incremental run is judged.
+		//
+		// @since v0.28
+		//@{
+		// Sources decoded and converted by this run.
+		size_t Cooked = 0;
+		// Sources answered from `Settings::Cache`.
+		size_t Reused = 0;
+		// Output files written, and output files that already held those bytes.
+		size_t Written = 0;
+		size_t Unchanged = 0;
+		// Output files of an earlier run that no source gives any more. Only a
+		// whole run with a cache removes any, and never a file it did not write
+		// or one that was changed since.
+		size_t Removed = 0;
+		//@}
+
+		// `Settings::Progress` stopped the run.
+		//
+		// @since v0.28
+		bool Cancelled = false;
 
 		// Source and output totals for completed rows.
 		//@{
@@ -272,6 +376,33 @@ namespace assetc {
 	// @return The output path with forward slashes, or the input unchanged when
 	//         it is not something this bakes.
 	std::string BakedName(std::string_view path);
+
+	// The name of a texture, material or level a model gives besides itself:
+	// `characters/fox.glb` and `Body` give `characters/fox.Body.amat`.
+	//
+	// @param model     The model's source path.
+	// @param part      What the source calls it. A path keeps its last part, and
+	//                  anything a file name cannot hold becomes `_`.
+	// @param extension With its dot.
+	// @since v0.28
+	std::string ModelPartName(std::string_view model, std::string_view part, std::string_view extension);
+
+	// A report as JSON, for a build machine: the counts, every asset and every
+	// note, in source order. The same run gives the same text.
+	//
+	// @since v0.28
+	std::string ReportJson(const Report &report);
+
+	// Gives each finding of a cook of `paths.Raw` the path its file was imported
+	// from. The store calls every file by its hash, which tells an author nothing.
+	//
+	// @since v0.28
+	void NameImportedFiles(Report &report, const engine::assets::LocalPaths &paths);
+
+	// Writes every finding to the log at its own level.
+	//
+	// @since v0.28
+	void LogNotes(const Report &report);
 
 	// Bakes one tree into another.
 	//

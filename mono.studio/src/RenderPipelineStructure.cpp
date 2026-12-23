@@ -176,6 +176,24 @@ namespace studio::render_pipeline {
 								", which wires it; a subsystem holds passes with wires of their own";
 						return false;
 					}
+		// A layer is a place other work is put at, so one node cannot fill two of them.
+		if (!layers.empty()) {
+			const auto layerOf = [&](const std::string &id) { return LayerOf(current, names.Nodes.at(id)); };
+			const auto stands = [](Name layer) {
+				return layer.IsValid() ? "in layer " + Tick(layer.Text()) : std::string("above every layer");
+			};
+			const std::string *before = nullptr;
+			for (const std::string &id : names.Order) {
+				if (!chosen.contains(id)) continue;
+				if (before != nullptr && layerOf(*before) != layerOf(id)) {
+					error = Tick(names.Nodes.at(*before).Text()) + " is " + stands(layerOf(*before)) +
+							" and " + Tick(names.Nodes.at(id).Text()) + " " + stands(layerOf(id)) +
+							", and nothing could be put between the two any more; select passes of one layer";
+					return false;
+				}
+				before = &id;
+			}
+		}
 
 		std::map<std::string, int64_t> order{{RENDER_INPUTS, -1}};
 		for (const std::string &id : names.Order)

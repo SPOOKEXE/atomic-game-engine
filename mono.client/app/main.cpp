@@ -13,6 +13,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/net/ConditionOptions.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/ProcessChannel.hpp>
 #include <engine/parallel/Settings.hpp>
@@ -209,6 +210,7 @@ int main(int argc, char **argv) {
 		"HOST",
 		"Permit a server-named content origin on this host. Repeatable; empty allows any"
 	);
+	engine::net::DeclareConditionOptions(arguments);
 	arguments.Value("content-cache", "DIR", "Keep verified content here between runs");
 	arguments.Value("publisher-key", "HEX", "64 hex characters - the key whose manifests this client trusts");
 	arguments.Value("sound", "PATH", "Play this .wav or .mp3 on a loop - proves audio runs in-game");
@@ -299,6 +301,10 @@ int main(int argc, char **argv) {
 	options.Height = static_cast<int>(arguments.GetInteger("height", options.Height));
 	if (auto device = arguments.Get("device")) options.Device = *device;
 	options.DeviceLandscape = arguments.Has("landscape");
+	if (std::string error; !engine::net::ReadConditionOptions(arguments, options.Network, error)) {
+		std::fprintf(stderr, "%s\n", error.c_str());
+		return 2;
+	}
 	options.InterfaceScale =
 		static_cast<float>(arguments.GetNumber("interface-scale", options.InterfaceScale));
 	options.TextScale = static_cast<float>(arguments.GetNumber("text-scale", options.TextScale));

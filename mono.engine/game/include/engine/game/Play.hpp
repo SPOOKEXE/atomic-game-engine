@@ -134,6 +134,12 @@ namespace engine::game {
 		//
 		// @since v0.27
 		LimbPose = 18,
+
+		// Either way: a client changing host with its player.
+		// `game/ShardFollow.hpp`.
+		//
+		// @since v0.28
+		ShardFollow = 19,
 	};
 
 	// Handles belong to this connection's replicated world, never to the previous

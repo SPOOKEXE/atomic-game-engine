@@ -5,6 +5,9 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/TeleportFollow.hpp>
+#include <engine/game/TextChat.hpp>
+#include <engine/game/ToolActivation.hpp>
+#include <engine/game/ViewerLocale.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/physics/WorkBudget.hpp>
 #include <engine/replication/Defaults.hpp>
@@ -31,6 +34,7 @@
 
 #include <algorithm>
 #include <client/Replicated.hpp>
+#include <cmath>
 #include <optional>
 #include <string>
 #include <studio/PlayLink.hpp>
@@ -64,6 +68,29 @@ namespace studio {
 
 		size_t PosedEntities(Store &store) {
 			return store.CountMatching<const engine::scene::Transform>();
+		}
+
+		// One of the game's own messages in the frame a session carries.
+		std::vector<std::byte> Framed(std::span<const std::byte> bytes) {
+			engine::core::ByteWriter writer;
+			engine::replication::WriteMessage(
+				writer, engine::replication::User{std::vector<std::byte>(bytes.begin(), bytes.end())}
+			);
+			return {writer.Bytes().begin(), writer.Bytes().end()};
+		}
+
+		// What `Framed` framed, or nothing.
+		std::optional<std::vector<std::byte>> Unframed(std::span<const std::byte> message) {
+			engine::core::ByteReader reader(message);
+			engine::replication::Message read;
+			if (!engine::replication::ReadMessage(reader, read) ||
+				read.Kind != engine::replication::MessageKind::User)
+				return std::nullopt;
+			return std::move(read.User.Bytes);
+		}
+
+		bool IsUser(std::span<const std::byte> message) {
+			return engine::replication::PeekMessageKind(message) == engine::replication::MessageKind::User;
 		}
 	}
 
@@ -328,6 +355,8 @@ namespace studio {
 		Replica_ = replica;
 		ReplicaIdentity_ = replicaIdentity;
 		Last = LinkReport{};
+		TickRate_ = tickRate;
+		SetNetwork(engine::net::NetworkSetup(Network_));
 
 		ENGINE_INFO(
 			"play: '{}' is served to '{}' in this process", authorityName.Text(), settings.Name.Text()
@@ -412,6 +441,7 @@ namespace studio {
 			error = "the portal camera could not be mapped";
 			return false;
 		}
+		Network_ = departing.Network_;
 		if (!Start(universe, arrival->World, tickRate, error, departing.PlayerName_, arrival->Player)) {
 			return false;
 		}
@@ -462,6 +492,193 @@ namespace studio {
 		return FlushPausedMany(universe, std::span<PlayLink *const>(&link, 1)) != 0;
 	}
 
+	void PlayLink::SetNetwork(const engine::net::NetworkSetup &network) {
+		Network_ = network;
+		if (Wire_) {
+			Wire_->SetProfile(network.Profile);
+		} else if (network.Profile.Active() && IsRunning()) {
+			// A player's number is its own, so two clients lose different packets
+			// and the same client loses the same ones on the next run.
+			Wire_ = std::make_unique<PlayWire>(network, static_cast<uint32_t>(Player_.Id));
+			LocaleSent_.clear();
+		}
+		if (PortalSuccessor_) PortalSuccessor_->SetNetwork(network);
+	}
+
+	void PlayLink::InterruptNetwork(double seconds) {
+		if (Wire_) Wire_->Interrupt(seconds);
+		if (PortalSuccessor_) PortalSuccessor_->InterruptNetwork(seconds);
+	}
+
+	void PlayLink::AdvanceNetwork(double seconds) {
+		NetworkSeconds_ += seconds;
+		if (Wire_) {
+			Wire_->Advance(seconds);
+			Server.SetAllowance(Handle, Wire_->AllowanceBytes(), Wire_->JoinAllowanceBytes());
+		}
+		if (PortalSuccessor_) PortalSuccessor_->AdvanceNetwork(seconds);
+	}
+
+	size_t PlayLink::PredictedMoves() const {
+		if (!Wire_) return MAXIMUM_PREDICTED_MOVES;
+		// A round trip of moves is always unanswered here, and twice that while
+		// one lost datagram is made good.
+		const double late = 2.0 * Wire_->RoundTripSeconds() * TickRate_;
+		return MAXIMUM_PREDICTED_MOVES + static_cast<size_t>(std::ceil(late));
+	}
+
+	void PlayLink::SendUp(std::span<const std::byte> message) {
+		Up_.Count(message);
+		Wire_->Up(message);
+	}
+
+	void PlayLink::CrossUp() {
+		if (!Wire_) return;
+		if (!Locale_.empty() && Locale_ != LocaleSent_) {
+			SendUp(Framed(engine::game::EncodeViewerLocale(Locale_)));
+			LocaleSent_ = Locale_;
+		}
+		for (const auto &message : RemoteRequests_)
+			SendUp(Framed(message));
+		for (const auto &send : ChatSends_)
+			SendUp(Framed(engine::game::EncodeTextChatSend(send)));
+		for (const auto &use : ToolUses_)
+			SendUp(Framed(engine::game::EncodeToolActivation(use)));
+		for (const auto &request : TeleportRequests_)
+			SendUp(Framed(request));
+		Locale_.clear();
+		RemoteRequests_.clear();
+		ChatSends_.clear();
+		ToolUses_.clear();
+		TeleportRequests_.clear();
+
+		Wire_->Exchange();
+		for (PlayWire::Message &message : Wire_->TakeAtAuthority()) {
+			if (engine::replication::PeekMessageKind(message) == engine::replication::MessageKind::Input) {
+				MovesArrived_.push_back(std::move(message));
+				continue;
+			}
+			if (!IsUser(message)) {
+				(void)Server.Receive(Handle, message);
+				continue;
+			}
+			auto bytes = Unframed(message);
+			if (!bytes) continue;
+			engine::script::TextChatSendRequest chat;
+			engine::scene::ToolActivationRequest use;
+			engine::game::TeleportRequest teleport;
+			if (std::string locale; engine::game::DecodeViewerLocale(*bytes, locale))
+				Locale_ = std::move(locale);
+			else if (engine::game::DecodeTextChatSend(*bytes, chat))
+				ChatSends_.push_back(std::move(chat));
+			else if (engine::game::DecodeToolActivation(*bytes, use))
+				ToolUses_.push_back(use);
+			else if (engine::game::DecodeTeleportRequest(*bytes, teleport))
+				TeleportRequests_.push_back(std::move(*bytes));
+			else
+				RemoteRequests_.push_back(std::move(*bytes));
+		}
+	}
+
+	void PlayLink::ApplyArrivedMoves(Store &store) {
+		// A move counts as consumed only once a tick has run on it, because this
+		// publish still carries the pose from before it.
+		const uint64_t tick = store.Time().Tick;
+		if (tick != MovesArrivedAt_) Server.ClearInputs(Handle);
+		const size_t before = Server.Inputs(Handle).size();
+		for (const PlayWire::Message &message : MovesArrived_)
+			(void)Server.Receive(Handle, message);
+		MovesArrived_.clear();
+		for (const engine::replication::Input &input : Server.Inputs(Handle).subspan(before)) {
+			engine::game::MoveInput move;
+			if (!engine::game::DecodeMoveInput(input.Bytes, move)) continue;
+			(void)engine::game::ApplyMoveInput(store, Player_, move);
+			MovesArrivedAt_ = tick;
+		}
+	}
+
+	std::vector<PlayWire::Message> PlayLink::CrossDown(std::vector<std::vector<std::byte>> &clockAnchors) {
+		const std::span<const std::vector<std::byte>> messages = Server.Outgoing(Handle);
+		for (size_t index = 0; index < messages.size(); index++)
+			if (!Wire_->Offer(messages[index])) Server.Unsent(Handle, index);
+		for (const auto &anchor : clockAnchors)
+			Wire_->Down(Framed(anchor));
+		for (const auto &push : RemotePushes_)
+			Wire_->Down(Framed(push));
+		for (const auto &chat : ChatInbox_)
+			Wire_->Down(Framed(engine::game::EncodeTextChatMessage(chat)));
+		for (const auto &teleport : TeleportInbox_)
+			Wire_->Down(Framed(teleport));
+		clockAnchors.clear();
+		RemotePushes_.clear();
+		ChatInbox_.clear();
+		TeleportInbox_.clear();
+
+		Wire_->Exchange();
+		std::vector<PlayWire::Message> arrived = Wire_->TakeAtClient();
+		std::erase_if(arrived, [this](const PlayWire::Message &message) {
+			if (!IsUser(message)) return false;
+			Down_.Count(message);
+			if (auto bytes = Unframed(message)) RemotePushes_.push_back(std::move(*bytes));
+			return true;
+		});
+		return arrived;
+	}
+
+	void PlayLink::Deliver(Store &store, std::span<const PlayWire::Message> messages, LinkReport &report) {
+		for (const PlayWire::Message &message : messages) {
+			report.Bytes += message.size();
+			report.Downstream.Count(message);
+			report.LargestMessage = std::max(report.LargestMessage, message.size());
+			Down_.Count(message);
+			(void)Client.Receive(store, message);
+		}
+	}
+
+	void PlayLink::Acknowledge(LinkReport &report) {
+		const auto send = [&](std::span<const std::byte> message) {
+			if (message.empty()) return;
+			report.Upstream.Count(message);
+			if (Wire_) {
+				SendUp(message);
+				return;
+			}
+			Up_.Count(message);
+			(void)Server.Receive(Handle, message);
+		};
+		std::vector<std::byte> acknowledgement = Client.Acknowledge();
+		// Rows can only go missing where messages can, and one acknowledgement
+		// on a reliable channel is enough.
+		if (Wire_ && acknowledgement == AcknowledgementSent_) acknowledgement.clear();
+		send(acknowledgement);
+		if (Wire_) {
+			if (!acknowledgement.empty()) AcknowledgementSent_ = std::move(acknowledgement);
+			send(Client.Dispute());
+			Wire_->Exchange();
+		}
+	}
+
+	void PlayLink::Record(const Store &store) {
+		if (!History_.Due(NetworkSeconds_)) return;
+		engine::replication::LinkSample sample;
+		if (Wire_) {
+			sample = Wire_->Sample();
+		} else {
+			sample.Link.BytesSent = Up_.TotalBytes();
+			sample.Link.BytesReceived = Down_.TotalBytes();
+		}
+		sample.AtSeconds = NetworkSeconds_;
+		sample.Tick = Client.Applied();
+		sample.Sent = Up_;
+		sample.Received = Down_;
+		sample.Rows = Client.Stats().Rows;
+		sample.Incomplete = Client.Stats().Incomplete;
+		sample.Stale = Client.Stats().Stale;
+		if (const auto *prediction = store.Resource<client::LocalPlayerPrediction>())
+			sample.Prediction = prediction->Totals;
+		History_.Add(sample);
+	}
+
 	size_t PlayLink::FlushPausedMany(engine::world::Universe &universe, std::span<PlayLink *const> links) {
 		ENGINE_PROFILE("paused play links (batched)");
 		struct Pending {
@@ -484,6 +701,7 @@ namespace studio {
 			step.Link = link;
 			step.Report.TotalMessages = link->Last.TotalMessages;
 			step.Report.TotalBytes = link->Last.TotalBytes;
+			link->CrossUp();
 			const auto actualState = universe.StateOf(link->Authority_);
 			universe.Enter(link->Authority_, [&](Store &store) {
 				if (const auto *work = engine::physics::PhysicsWorkBudgetOf(store); work && work->Blocked) {
@@ -536,17 +754,23 @@ namespace studio {
 		for (Pending &step : pending) {
 			if (step.PhysicsBlocked) continue;
 			PlayLink &link = *step.Link;
-			const auto messages = link.Server.Outgoing(link.Handle);
+			std::vector<PlayWire::Message> crossed;
+			if (link.Wire_) crossed = link.CrossDown(step.ClockAnchors);
+			const std::span<const PlayWire::Message> messages =
+				link.Wire_ ? std::span<const PlayWire::Message>(crossed) : link.Server.Outgoing(link.Handle);
+			const double roundTripSeconds = link.Wire_ ? link.Wire_->RoundTripSeconds() : 0.0;
 			step.Report.Messages = messages.size();
 			step.Report.SignedRows = link.Server.Stats().SignedRows;
 			step.Report.SignedBytes = link.Server.Stats().SignedBytes;
 			universe.Enter(link.Replica_, [&](Store &store) {
-				for (const auto &message : messages) {
-					step.Report.Bytes += message.size();
-					step.Report.Downstream.Count(message);
-					step.Report.LargestMessage = std::max(step.Report.LargestMessage, message.size());
-					(void)link.Client.Receive(store, message);
-				}
+				link.Deliver(store, messages, step.Report);
+				// Only a simulated network has these here: the rest of them wait
+				// for the replica to run again.
+				std::erase_if(link.RemotePushes_, [&](const auto &message) {
+					return engine::scene::AcceptWeatherClockUpdate(
+						store, message, nowSeconds, roundTripSeconds
+					);
+				});
 				// Out of view on the authority, so out of this world too.
 				client::ForgetReplicatedRows(store, link.Client.Forgotten());
 				link.Client.ClearForgotten();
@@ -557,17 +781,14 @@ namespace studio {
 					step.Report.LargestMessage = std::max(step.Report.LargestMessage, anchor.size());
 					(void)engine::scene::AcceptWeatherClockUpdate(store, anchor, nowSeconds, 0);
 				}
-				engine::scene::SynchronizeWeatherClocks(store, nowSeconds, 0);
+				engine::scene::SynchronizeWeatherClocks(store, nowSeconds, roundTripSeconds);
 				step.Report.Applied = link.Client.Applied();
 				step.Report.ClientEntities = PosedEntities(store);
 				client::RecordReplicatedTick(store, step.Report.Applied, link.Client.PublicationRevision());
+				link.Record(store);
 			});
 			if (step.ClockPublication != 0) link.WeatherPublication_ = step.ClockPublication;
-			const auto acknowledgement = link.Client.Acknowledge();
-			if (!acknowledgement.empty()) {
-				step.Report.Upstream.Count(acknowledgement);
-				(void)link.Server.Receive(link.Handle, acknowledgement);
-			}
+			link.Acknowledge(step.Report);
 			if (step.Report.Messages != 0) ++delivered;
 			step.Report.TotalMessages += step.Report.Messages;
 			step.Report.TotalBytes += step.Report.Bytes;
@@ -657,13 +878,21 @@ namespace studio {
 						hasInput = engine::game::DecodeMoveInput(encoded, arrived);
 						if (hasInput) {
 							(void)link->Moves_.Record(++link->MoveSequence_, encoded);
+							if (link->Wire_) {
+								engine::core::ByteWriter writer;
+								engine::replication::WriteMessage(
+									writer, engine::replication::Input{link->MoveSequence_, encoded}
+								);
+								link->SendUp(writer.Bytes());
+							}
 							engine::scene::NoteLocalEditsSent(store, link->MoveSequence_);
-							if (link->Moves_.Ahead() <= MAXIMUM_PREDICTED_MOVES) {
+							if (link->Moves_.Ahead() <= link->PredictedMoves()) {
 								client::PredictLocalPlayerMove(store, arrived, store.Time().Delta);
 							}
 						}
 					});
 				}
+				link->CrossUp();
 
 				const auto actualState = universe.StateOf(link->Authority_);
 				universe.Enter(
@@ -737,7 +966,9 @@ namespace studio {
 								return true;
 							}
 						);
-						if (hasInput) {
+						if (link->Wire_) {
+							link->ApplyArrivedMoves(store);
+						} else if (hasInput) {
 							(void)engine::game::ApplyMoveInput(store, link->Player_, arrived);
 							link->MovesApplied_.push_back({link->MoveSequence_, store.Time().Tick});
 						}
@@ -786,91 +1017,104 @@ namespace studio {
 			for (Pending &step : pending) {
 				if (step.PhysicsBlocked) continue;
 				PlayLink &link = *step.Link;
-				const std::span<const std::vector<std::byte>> messages = link.Server.Outgoing(link.Handle);
+				std::vector<PlayWire::Message> crossed;
+				if (link.Wire_) crossed = link.CrossDown(step.ClockAnchors);
+				const std::span<const PlayWire::Message> messages =
+					link.Wire_ ? std::span<const PlayWire::Message>(crossed)
+							   : link.Server.Outgoing(link.Handle);
+				const double roundTripSeconds = link.Wire_ ? link.Wire_->RoundTripSeconds() : 0.0;
 				step.Report.Messages = messages.size();
 				step.Report.Deferred = link.Server.Stats().Deferred;
 				step.Report.SignedRows = link.Server.Stats().SignedRows;
 				step.Report.SignedBytes = link.Server.Stats().SignedBytes;
 
-				universe.Enter(link.Replica_, [&link, &step, messages, nowSeconds](Store &store) {
-					for (const std::vector<std::byte> &message : messages) {
-						step.Report.Bytes += message.size();
-						step.Report.Downstream.Count(message);
-						step.Report.LargestMessage = std::max(step.Report.LargestMessage, message.size());
-						link.Client.Receive(store, message);
-					}
-					for (const auto &message : link.RemotePushes_)
-						(void)engine::script::AcceptRemoteEvent(store, message);
-					link.RemotePushes_.clear();
-					for (auto &message : link.ChatInbox_)
-						engine::script::AcceptTextChatMessage(store, std::move(message));
-					link.ChatInbox_.clear();
-					const auto replicaRuntime = link.ReplicaRuntime_.lock();
-					for (const auto &message : link.TeleportInbox_)
-						(void)engine::game::AcceptTeleportMessage(replicaRuntime.get(), store, message);
-					link.TeleportInbox_.clear();
-					// Out of view on the authority, so out of this world too.
-					client::ForgetReplicatedRows(store, link.Client.Forgotten());
-					link.Client.ClearForgotten();
-					for (const auto &anchor : step.ClockAnchors) {
-						++step.Report.Messages;
-						step.Report.Bytes += anchor.size();
-						step.Report.Downstream.Count(anchor);
-						step.Report.LargestMessage = std::max(step.Report.LargestMessage, anchor.size());
-						(void)engine::scene::AcceptWeatherClockUpdate(store, anchor, nowSeconds, 0);
-					}
-					engine::scene::SynchronizeWeatherClocks(store, nowSeconds, 0);
+				universe.Enter(
+					link.Replica_, [&link, &step, messages, nowSeconds, roundTripSeconds](Store &store) {
+						link.Deliver(store, messages, step.Report);
+						// Over a simulated network everything for this player is in one
+						// list, so each message is offered to its readers in turn, as a
+						// client offers them.
+						for (const auto &message : link.RemotePushes_) {
+							if (engine::script::AcceptRemoteEvent(store, message) || !link.Wire_) continue;
+							engine::script::TextChatMessage chat;
+							if (engine::game::DecodeTextChatMessage(message, chat))
+								link.ChatInbox_.push_back(std::move(chat));
+							else if (!engine::scene::AcceptWeatherClockUpdate(
+										 store, message, nowSeconds, roundTripSeconds
+									 ))
+								link.TeleportInbox_.push_back(message);
+						}
+						link.RemotePushes_.clear();
+						for (auto &message : link.ChatInbox_)
+							engine::script::AcceptTextChatMessage(store, std::move(message));
+						link.ChatInbox_.clear();
+						const auto replicaRuntime = link.ReplicaRuntime_.lock();
+						for (const auto &message : link.TeleportInbox_)
+							(void)engine::game::AcceptTeleportMessage(replicaRuntime.get(), store, message);
+						link.TeleportInbox_.clear();
+						// Out of view on the authority, so out of this world too.
+						client::ForgetReplicatedRows(store, link.Client.Forgotten());
+						link.Client.ClearForgotten();
+						for (const auto &anchor : step.ClockAnchors) {
+							++step.Report.Messages;
+							step.Report.Bytes += anchor.size();
+							step.Report.Downstream.Count(anchor);
+							step.Report.LargestMessage = std::max(step.Report.LargestMessage, anchor.size());
+							(void)engine::scene::AcceptWeatherClockUpdate(store, anchor, nowSeconds, 0);
+						}
+						engine::scene::SynchronizeWeatherClocks(store, nowSeconds, roundTripSeconds);
 
-					step.Report.Applied = link.Client.Applied();
-					step.Report.ClientEntities = PosedEntities(store);
-					client::RecordReplicatedTick(
-						store, step.Report.Applied, link.Client.PublicationRevision()
-					);
-					// The snapshot is the authority's correction: the local
-					// character restarts from it and replays what it has not seen.
-					// A move applied on an authority tick older than this
-					// snapshot's has been simulated into it. A publish that had
-					// nothing to send and deferred nothing answers for its tick
-					// too: nothing this client holds changed, so the moves before
-					// it are settled. Without that, a quiet world (nobody moving,
-					// no camera churning on the authority) leaves every move
-					// pending and the client stops predicting the first step.
-					const bool quiet = messages.empty() && step.Report.Deferred == 0;
-					const uint64_t answered =
-						quiet ? std::max(step.Report.Applied, step.Report.Tick) : step.Report.Applied;
-					auto &applied = link.MovesApplied_;
-					auto simulated = applied.begin();
-					while (simulated != applied.end() && simulated->second < answered) {
-						(void)link.Moves_.Reconcile(simulated->first);
-						++simulated;
-					}
-					applied.erase(applied.begin(), simulated);
-					const std::span<const engine::replication::Input> pending = link.Moves_.Pending();
-					client::ReconcileLocalPlayerPrediction(
-						store,
-						step.Report.Applied,
-						pending.first(std::min(pending.size(), MAXIMUM_PREDICTED_MOVES))
-					);
-					if (link.ArrivingCamera_.has_value()) {
-						const auto *active = store.Resource<engine::scene::ActiveCamera>();
-						const auto *character = store.Get<engine::scene::Character>(
-							engine::scene::CharacterOf(store, link.Player_)
+						step.Report.Applied = link.Client.Applied();
+						step.Report.ClientEntities = PosedEntities(store);
+						client::RecordReplicatedTick(
+							store, step.Report.Applied, link.Client.PublicationRevision()
 						);
-						if (active != nullptr && character != nullptr &&
-							engine::scene::ApplyCameraContinuation(
-								store, active->Entity, character->Humanoid, *link.ArrivingCamera_
-							)) {
-							link.ArrivingCamera_.reset();
+						// The snapshot is the authority's correction: the local
+						// character restarts from it and replays what it has not seen.
+						// A move applied on an authority tick older than this
+						// snapshot's has been simulated into it. A publish that had
+						// nothing to send and deferred nothing answers for its tick
+						// too: nothing this client holds changed, so the moves before
+						// it are settled. Without that, a quiet world (nobody moving,
+						// no camera churning on the authority) leaves every move
+						// pending and the client stops predicting the first step.
+						const bool quiet = messages.empty() && step.Report.Deferred == 0;
+						const uint64_t answered =
+							quiet ? std::max(step.Report.Applied, step.Report.Tick) : step.Report.Applied;
+						auto &applied = link.MovesApplied_;
+						auto simulated = applied.begin();
+						while (simulated != applied.end() && simulated->second < answered) {
+							(void)link.Moves_.Reconcile(simulated->first);
+							++simulated;
+						}
+						applied.erase(applied.begin(), simulated);
+						// Over a simulated network the client knows only what the
+						// authority told it, as a real one does.
+						if (link.Wire_) (void)link.Moves_.Reconcile(link.Client.ConsumedInput());
+						const std::span<const engine::replication::Input> pending = link.Moves_.Pending();
+						client::ReconcileLocalPlayerPrediction(
+							store,
+							step.Report.Applied,
+							pending.first(std::min(pending.size(), link.PredictedMoves()))
+						);
+						link.Record(store);
+						if (link.ArrivingCamera_.has_value()) {
+							const auto *active = store.Resource<engine::scene::ActiveCamera>();
+							const auto *character = store.Get<engine::scene::Character>(
+								engine::scene::CharacterOf(store, link.Player_)
+							);
+							if (active != nullptr && character != nullptr &&
+								engine::scene::ApplyCameraContinuation(
+									store, active->Entity, character->Humanoid, *link.ArrivingCamera_
+								)) {
+								link.ArrivingCamera_.reset();
+							}
 						}
 					}
-				});
+				);
 				if (step.ClockPublication != 0) link.WeatherPublication_ = step.ClockPublication;
 
-				const std::vector<std::byte> acknowledgement = link.Client.Acknowledge();
-				if (!acknowledgement.empty()) {
-					step.Report.Upstream.Count(acknowledgement);
-					link.Server.Receive(link.Handle, acknowledgement);
-				}
+				link.Acknowledge(step.Report);
 
 				step.Report.TotalMessages += step.Report.Messages;
 				step.Report.TotalBytes += step.Report.Bytes;
@@ -950,5 +1194,12 @@ namespace studio {
 		ChatInbox_.clear();
 		TeleportRequests_.clear();
 		TeleportInbox_.clear();
+		Wire_.reset();
+		MovesArrived_.clear();
+		LocaleSent_.clear();
+		AcknowledgementSent_.clear();
+		History_.Clear();
+		Up_ = {};
+		Down_ = {};
 	}
 }

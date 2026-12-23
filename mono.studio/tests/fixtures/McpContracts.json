@@ -118,6 +118,16 @@
           "tools": []
         },
         {
+          "id": "studio.network",
+          "limits": {},
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "network_inspect",
+            "network_conditions"
+          ]
+        },
+        {
           "id": "builtin.discovery",
           "limits": {},
           "revision": "v1",
@@ -135,6 +145,9 @@
             "engine_info",
             "viewport_behavior_diagnostics",
             "world_run",
+            "asset_import",
+            "asset_import_status",
+            "asset_import_cancel",
             "selection_get",
             "select",
             "log_tail",
@@ -312,6 +325,22 @@
                 "description": "The entity id.",
                 "type": "integer"
               },
+              "ids": {
+                "description": "Entity ids, in place of `id`.",
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 256,
+                "minItems": 1,
+                "type": "array"
+              },
+              "properties": {
+                "description": "Names of the properties to read. One a class lacks is left out.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "store": {
                 "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
                 "type": "integer"
@@ -319,22 +348,6 @@
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
-              },
-              "ids": {
-                "type": "array",
-                "items": {
-                  "type": "integer"
-                },
-                "minItems": 1,
-                "maxItems": 256,
-                "description": "Entity ids, in place of `id`."
-              },
-              "properties": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "Names of the properties to read. One a class lacks is left out."
               }
             },
             "type": "object"
@@ -683,6 +696,44 @@
         },
         {
           "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "seconds": {
+                "description": "The window of `recent` and `series`. Default 5.",
+                "maximum": 60.0,
+                "minimum": 0,
+                "type": "number"
+              },
+              "series": {
+                "description": "List the samples. Default false.",
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "name": "network_inspect"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "interrupt_seconds": {
+                "maximum": 600,
+                "minimum": 0,
+                "type": "number"
+              },
+              "profile": {
+                "maxLength": 1024,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "network_conditions"
+        },
+        {
+          "input_schema": {
             "properties": {
               "contract_version": {
                 "type": "string"
@@ -739,6 +790,61 @@
             "type": "object"
           },
           "name": "world_run"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "everything": {
+                "type": "boolean"
+              },
+              "files": {
+                "description": "Paths of files or folders on this machine.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "mesh_lods": {
+                "description": "Also write levels of detail. Defaults to the panel's choice.",
+                "type": "boolean"
+              },
+              "profiles": {
+                "description": "Also write copies for these machines. Defaults to the assets panel's choice.",
+                "items": {
+                  "enum": [
+                    "desktop",
+                    "mobile",
+                    "vr"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "name": "asset_import"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "ticket": {
+                "description": "From asset_import. Defaults to the last one that ended.",
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "name": "asset_import_status"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "type": "object"
+          },
+          "name": "asset_import_cancel"
         },
         {
           "input_schema": {
@@ -1233,6 +1339,12 @@
         "name": "AGENTS.md (engine/audio)",
         "uri": "atomic://agents/engine/audio"
       },
+      "atomic://agents/engine/audiocodec": {
+        "description": "The invariants specific to engine/audiocodec. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/audiocodec)",
+        "uri": "atomic://agents/engine/audiocodec"
+      },
       "atomic://agents/engine/bake": {
         "description": "The invariants specific to engine/bake. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -1274,6 +1386,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/datastore)",
         "uri": "atomic://agents/engine/datastore"
+      },
+      "atomic://agents/engine/deform": {
+        "description": "The invariants specific to engine/deform. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/deform)",
+        "uri": "atomic://agents/engine/deform"
       },
       "atomic://agents/engine/delivery": {
         "description": "The invariants specific to engine/delivery. AGENTS.md rule: read this before changing anything in it.",
@@ -1437,6 +1555,12 @@
         "name": "AGENTS.md (engine/videocodec)",
         "uri": "atomic://agents/engine/videocodec"
       },
+      "atomic://agents/engine/water": {
+        "description": "The invariants specific to engine/water. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/water)",
+        "uri": "atomic://agents/engine/water"
+      },
       "atomic://agents/engine/weather": {
         "description": "The invariants specific to engine/weather. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -1448,6 +1572,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/world)",
         "uri": "atomic://agents/engine/world"
+      },
+      "atomic://agents/engine/wormhole": {
+        "description": "The invariants specific to engine/wormhole. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/wormhole)",
+        "uri": "atomic://agents/engine/wormhole"
       },
       "atomic://agents/launcher": {
         "description": "The invariants specific to launcher. AGENTS.md rule: read this before changing anything in it.",
@@ -1509,6 +1639,12 @@
         "name": "The module graph",
         "uri": "atomic://architecture/modules"
       },
+      "atomic://bindings/api-dump": {
+        "description": "Every class, datatype, enum, service and global with member signatures, events, constructors, operators and capability tags. Generated by `just bindings`.",
+        "mimeType": "application/json",
+        "name": "The engine API dump",
+        "uri": "atomic://bindings/api-dump"
+      },
       "atomic://bindings/luau": {
         "description": "The type declarations every Luau script in this engine is checked against, and the file script_check uses.",
         "mimeType": "text/plain",
@@ -1526,34 +1662,68 @@
         "mimeType": "application/json",
         "name": "The component catalogue",
         "uri": "atomic://components"
-      },
-      "atomic://agents/engine/audiocodec": {
-        "description": "The invariants specific to engine/audiocodec. AGENTS.md rule: read this before changing anything in it.",
-        "mimeType": "text/markdown",
-        "name": "AGENTS.md (engine/audiocodec)",
-        "uri": "atomic://agents/engine/audiocodec"
-      },
-      "atomic://agents/engine/deform": {
-        "description": "The invariants specific to engine/deform. AGENTS.md rule: read this before changing anything in it.",
-        "mimeType": "text/markdown",
-        "name": "AGENTS.md (engine/deform)",
-        "uri": "atomic://agents/engine/deform"
-      },
-      "atomic://agents/engine/wormhole": {
-        "description": "The invariants specific to engine/wormhole. AGENTS.md rule: read this before changing anything in it.",
-        "mimeType": "text/markdown",
-        "name": "AGENTS.md (engine/wormhole)",
-        "uri": "atomic://agents/engine/wormhole"
-      },
-      "atomic://bindings/api-dump": {
-        "description": "Every class, datatype, enum, service and global with member signatures, events, constructors, operators and capability tags. Generated by `just bindings`.",
-        "mimeType": "application/json",
-        "name": "The engine API dump",
-        "uri": "atomic://bindings/api-dump"
       }
     },
     "server": "atomic-studio",
     "tool_rows": {
+      "asset_import": {
+        "description": "Copies files or folders into the content store and cooks them in the background: glTF, FBX, Blender, OBJ, PMX, Photoshop and image files, materials and image graphs. Returns a ticket at once; poll asset_import_status with it. `everything` cooks each source in the store that changed and removes outputs whose source is gone.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "everything": {
+              "type": "boolean"
+            },
+            "files": {
+              "description": "Paths of files or folders on this machine.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "mesh_lods": {
+              "description": "Also write levels of detail. Defaults to the panel's choice.",
+              "type": "boolean"
+            },
+            "profiles": {
+              "description": "Also write copies for these machines. Defaults to the assets panel's choice.",
+              "items": {
+                "enum": [
+                  "desktop",
+                  "mobile",
+                  "vr"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "name": "asset_import"
+      },
+      "asset_import_cancel": {
+        "description": "Stops the running asset import and forgets the waiting ones. Assets already written stay.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "type": "object"
+        },
+        "name": "asset_import_cancel"
+      },
+      "asset_import_status": {
+        "description": "How the running asset import is going and how one ended: the counts, the assets it gave, and every finding with its file, the thing inside it and the reason.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "ticket": {
+              "description": "From asset_import. Defaults to the last one that ended.",
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "name": "asset_import_status"
+      },
       "class_get": {
         "description": "One class: what it derives from, and every property it exposes with the type it carries, whether it can be written and whether a script can see it at all. This is the live class table rather than the checked-in manifest, so it describes what this process registered. Use instance_get to read the values off a particular instance.",
         "inputSchema": {
@@ -1997,6 +2167,22 @@
               "description": "The entity id.",
               "type": "integer"
             },
+            "ids": {
+              "description": "Entity ids, in place of `id`.",
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 256,
+              "minItems": 1,
+              "type": "array"
+            },
+            "properties": {
+              "description": "Names of the properties to read. One a class lacks is left out.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "store": {
               "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
               "type": "integer"
@@ -2004,22 +2190,6 @@
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
-            },
-            "ids": {
-              "type": "array",
-              "items": {
-                "type": "integer"
-              },
-              "minItems": 1,
-              "maxItems": 256,
-              "description": "Entity ids, in place of `id`."
-            },
-            "properties": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "description": "Names of the properties to read. One a class lacks is left out."
             }
           },
           "type": "object"
@@ -2171,6 +2341,46 @@
           "type": "object"
         },
         "name": "negotiate"
+      },
+      "network_conditions": {
+        "description": "Reads or changes the network this program simulates. `profile` is a name, optionally with changes after commas: `mobile` or `mobile,latency-ms=120,down.loss-percent=5`; `off` ends it. It applies at once to open connections. `interrupt_seconds` loses everything both ways for that long. With no argument it only answers what is in force and which names are known. Up is client to server. A shipping build refuses a change.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "interrupt_seconds": {
+              "maximum": 600,
+              "minimum": 0,
+              "type": "number"
+            },
+            "profile": {
+              "maxLength": 1024,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "network_conditions"
+      },
+      "network_inspect": {
+        "description": "Reads this program's network connections: traffic by message kind and by channel, round trip, loss, queue, replicated rows, prediction corrections and what the simulated network did. `recent` is what changed over the last `seconds`, `total` is since the connection opened. Ten samples a second are kept for a minute; `series` lists them, oldest first. A server adds one row for each client.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "seconds": {
+              "description": "The window of `recent` and `series`. Default 5.",
+              "maximum": 60.0,
+              "minimum": 0,
+              "type": "number"
+            },
+            "series": {
+              "description": "List the samples. Default false.",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "name": "network_inspect"
       },
       "open_window": {
         "description": "Shows, restores and raises the Studio window, then reports its client geometry.",
@@ -4786,6 +4996,12 @@
         "name": "AGENTS.md (engine/audio)",
         "uri": "atomic://agents/engine/audio"
       },
+      "atomic://agents/engine/audiocodec": {
+        "description": "The invariants specific to engine/audiocodec. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/audiocodec)",
+        "uri": "atomic://agents/engine/audiocodec"
+      },
       "atomic://agents/engine/bake": {
         "description": "The invariants specific to engine/bake. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -4827,6 +5043,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/datastore)",
         "uri": "atomic://agents/engine/datastore"
+      },
+      "atomic://agents/engine/deform": {
+        "description": "The invariants specific to engine/deform. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/deform)",
+        "uri": "atomic://agents/engine/deform"
       },
       "atomic://agents/engine/delivery": {
         "description": "The invariants specific to engine/delivery. AGENTS.md rule: read this before changing anything in it.",
@@ -4990,6 +5212,12 @@
         "name": "AGENTS.md (engine/videocodec)",
         "uri": "atomic://agents/engine/videocodec"
       },
+      "atomic://agents/engine/water": {
+        "description": "The invariants specific to engine/water. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/water)",
+        "uri": "atomic://agents/engine/water"
+      },
       "atomic://agents/engine/weather": {
         "description": "The invariants specific to engine/weather. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -5001,6 +5229,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/world)",
         "uri": "atomic://agents/engine/world"
+      },
+      "atomic://agents/engine/wormhole": {
+        "description": "The invariants specific to engine/wormhole. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/wormhole)",
+        "uri": "atomic://agents/engine/wormhole"
       },
       "atomic://agents/launcher": {
         "description": "The invariants specific to launcher. AGENTS.md rule: read this before changing anything in it.",
@@ -5062,6 +5296,12 @@
         "name": "The module graph",
         "uri": "atomic://architecture/modules"
       },
+      "atomic://bindings/api-dump": {
+        "description": "Every class, datatype, enum, service and global with member signatures, events, constructors, operators and capability tags. Generated by `just bindings`.",
+        "mimeType": "application/json",
+        "name": "The engine API dump",
+        "uri": "atomic://bindings/api-dump"
+      },
       "atomic://bindings/luau": {
         "description": "The type declarations every Luau script in this engine is checked against, and the file script_check uses.",
         "mimeType": "text/plain",
@@ -5073,30 +5313,6 @@
         "mimeType": "application/json",
         "name": "The scripting manifest",
         "uri": "atomic://bindings/manifest"
-      },
-      "atomic://agents/engine/audiocodec": {
-        "description": "The invariants specific to engine/audiocodec. AGENTS.md rule: read this before changing anything in it.",
-        "mimeType": "text/markdown",
-        "name": "AGENTS.md (engine/audiocodec)",
-        "uri": "atomic://agents/engine/audiocodec"
-      },
-      "atomic://agents/engine/deform": {
-        "description": "The invariants specific to engine/deform. AGENTS.md rule: read this before changing anything in it.",
-        "mimeType": "text/markdown",
-        "name": "AGENTS.md (engine/deform)",
-        "uri": "atomic://agents/engine/deform"
-      },
-      "atomic://agents/engine/wormhole": {
-        "description": "The invariants specific to engine/wormhole. AGENTS.md rule: read this before changing anything in it.",
-        "mimeType": "text/markdown",
-        "name": "AGENTS.md (engine/wormhole)",
-        "uri": "atomic://agents/engine/wormhole"
-      },
-      "atomic://bindings/api-dump": {
-        "description": "Every class, datatype, enum, service and global with member signatures, events, constructors, operators and capability tags. Generated by `just bindings`.",
-        "mimeType": "application/json",
-        "name": "The engine API dump",
-        "uri": "atomic://bindings/api-dump"
       }
     },
     "server": "atomic-studio",

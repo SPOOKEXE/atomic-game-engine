@@ -517,6 +517,10 @@ reads "depth" "depth"
 reads "ordered-entities" "entities"
 reads "lod-instances" "instances"
 writes "display" "colour"
+node "water-underwater" view
+reads "display" "colour"
+reads "linear-depth" "linear-depth"
+writes "display" "colour"
 node "transparent-passes" "authored-passes" view
 reads "display" "colour"
 reads "linear-depth" "depth"
@@ -595,6 +599,37 @@ node "select-lod" view
 reads "view-instances" "instances"
 reads "view-camera" "camera"
 writes "lod-instances" "instances"
+)"},
+
+			// Draws over the lit scene, its depth and its linear depth in place, so
+			// sky, fog, particles and lenses after it see the surface as a solid.
+			{"engine.water", R"(renderpipeline 4
+resource "lit" colour RGBA16F
+resource "depth" depth D24S8
+resource "linear-depth" colour R32F
+resource "environment-clouds" texture RGBA16F
+resource "shadow" depth D32F
+resource "water-cells" buffer R8
+input "lit"
+input "depth"
+input "linear-depth"
+input "environment-clouds" optional
+input "shadow" optional
+output "lit"
+output "depth"
+output "linear-depth"
+node "water-simulate" view
+writes "water-cells" "cells"
+node "water-surface" view
+reads "lit" "colour"
+reads "depth" "depth"
+reads "linear-depth" "linear-depth"
+reads "environment-clouds" "environment"
+reads "shadow" "shadow"
+reads "water-cells" "cells"
+writes "lit" "colour"
+writes "depth" "depth"
+writes "linear-depth" "linear-depth"
 )"},
 
 			{"engine.weather", R"(renderpipeline 4
@@ -754,6 +789,30 @@ writes "lit"
 writes "occlusion"
 )";
 
+		constexpr const char *WATER_PART = R"(node "water" "composite" view
+set "graph" "engine.water"
+reads "lit"
+reads "depth"
+reads "linear-depth"
+reads "environment-clouds"
+reads "shadow"
+writes "lit"
+writes "depth"
+writes "linear-depth"
+)";
+
+		// For a document that has no compute pass to draw the sky image with.
+		constexpr const char *WATER_PART_WITHOUT_SKY = R"(node "water" "composite" view
+set "graph" "engine.water"
+reads "lit"
+reads "depth"
+reads "linear-depth"
+reads "shadow"
+writes "lit"
+writes "depth"
+writes "linear-depth"
+)";
+
 		constexpr const char *FINISHING_PARTS = R"(node "atmosphere" "composite" view
 set "graph" "engine.atmosphere"
 reads "lit" "colour"
@@ -814,7 +873,8 @@ writes "composed-image"
 	PipelineDocument DefaultPbrDocument() {
 		static const PipelineDocument document = [] {
 			PipelineDocument frame = Parsed(
-				std::string(WORLD_PARTS) + GEOMETRY_PARTS + LIGHTING_PART + FINISHING_PARTS + POST_AND_OUTPUT
+				std::string(WORLD_PARTS) + GEOMETRY_PARTS + LIGHTING_PART + WATER_PART + FINISHING_PARTS +
+				POST_AND_OUTPUT
 			);
 			const bool layered = StateDefaultLayers(frame);
 			ENGINE_ASSERT(layered);
@@ -865,6 +925,7 @@ writes "local-light-shadow-visibility-2"
 writes "local-light-response-3"
 writes "local-light-shadow-visibility-3"
 )";
+			text += WATER_PART;
 			text += FINISHING_PARTS;
 			text += POST_AND_OUTPUT;
 
@@ -1173,7 +1234,7 @@ reads "albedo" "albedo"
 reads "emissive" "emissive"
 writes "lit" "colour"
 set "stage" "lighting"
-node "sky" view
+)" + WATER_PART_WITHOUT_SKY + R"(node "sky" view
 reads "lit" "colour"
 reads "depth" "depth"
 writes "sky-lit" "colour"

@@ -10,6 +10,9 @@
 // particles. A machine that starts late replays the last `Lifetime` seconds of
 // ticks to catch up, and reports no collisions from that replay.
 //
+// Water is something to hit, at its level without waves: a particle that dies
+// where it lands dies on it, and any other floats up and is carried along.
+//
 // Collisions are logged to `scene::ParticleCollisionLog`, which scripts read
 // as `OnParticleCollision`.
 //

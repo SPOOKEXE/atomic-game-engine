@@ -17,6 +17,8 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/Runtime.hpp>
@@ -61,6 +63,8 @@ namespace engine::script {
 		constexpr const char *ENVELOPE_DATA = "Data";
 		constexpr const char *ENVELOPE_SPAWN = "Spawn";
 		constexpr const char *ENVELOPE_GROUP = "Group";
+		// Where the players came from before another shard of this world sent them on.
+		constexpr const char *ENVELOPE_SOURCE = "Source";
 
 		// How long a group waits for a destination in this process, in simulated
 		// seconds. It answers on its next tick, so only a suspended world is slow.
@@ -277,6 +281,11 @@ namespace engine::script {
 
 			TeleportJoin join;
 			join.SourceInstance = std::string(delivery.From.IsValid() ? delivery.From.Text() : "");
+			// Another shard of this world only passed them on. A player who came to it
+			// from nowhere has no join record here either.
+			const bool passedOn = world::ShardedWorldOf(join.SourceInstance) == ServerInstanceOf(store);
+			if (passedOn) join.SourceInstance = std::string(TextEntry(envelope, ENVELOPE_SOURCE));
+			const bool connected = passedOn && join.SourceInstance.empty();
 			join.SourcePlace = std::string(SplitInstanceName(join.SourceInstance).Place);
 			for (const ecs::Entity player : admitted) {
 				const auto *identity = store.Get<scene::PlayerIdentity>(player);
@@ -288,7 +297,7 @@ namespace engine::script {
 			const std::optional<core::CFrame> pad =
 				scene::FindSpawnNamed(store, TextEntry(envelope, ENVELOPE_SPAWN));
 			for (const ecs::Entity player : admitted) {
-				WriteTeleportJoin(store, player, join);
+				if (!connected) WriteTeleportJoin(store, player, join);
 				if (!spawns) continue;
 				if (pad.has_value())
 					(void)scene::LoadCharacter(store, player, *pad);
@@ -360,7 +369,8 @@ namespace engine::script {
 				server.Instance = target.Place;
 			}
 
-			if (server.Instance == store.Name())
+			if (server.Instance == store.Name() ||
+				(!target.Shard && server.Instance == ServerInstanceOf(store)))
 				return Refuse(refusal, TeleportOutcome::Failure, "the players are already here");
 
 			// A host knows every place it can reach, so a wrong name is refused
@@ -464,8 +474,13 @@ namespace engine::script {
 
 	std::string_view ServerInstanceOf(const ecs::Store &store) {
 		const auto *replica = store.Resource<world::Replica>();
-		return replica != nullptr && replica->Active && replica->Of.IsValid() ? replica->Of.Text()
-																			  : store.Name();
+		const std::string_view name = replica != nullptr && replica->Active && replica->Of.IsValid()
+										  ? replica->Of.Text()
+										  : store.Name();
+		// A script is told the world and not which shard of it runs the script. The
+		// place is the split world's own, also on a client.
+		const std::string_view whole = world::ShardedWorldOf(name);
+		return whole != name && scene::StreamedPlaceOf(store) == whole ? whole : name;
 	}
 
 	std::string PrivateServerIdOf(std::string_view accessCode) {
@@ -557,6 +572,9 @@ namespace engine::script {
 		envelope.Entries.emplace_back(ENVELOPE_PLAYERS, std::move(group));
 		if (data != nullptr && data->Tag != ValueTag::Nil)
 			envelope.Entries.emplace_back(ENVELOPE_DATA, *data);
+		if (target.Shard)
+			if (const auto joined = ReadTeleportJoin(store, players.front()))
+				envelope.Entries.emplace_back(ENVELOPE_SOURCE, TextValue(joined->SourceInstance));
 		if (!target.Spawn.empty()) envelope.Entries.emplace_back(ENVELOPE_SPAWN, TextValue(target.Spawn));
 
 		if (!store.HasResource<TeleportFlights>()) store.SetResource(TeleportFlights{});
@@ -612,6 +630,17 @@ namespace engine::script {
 			LogTeleportNotice(store, std::move(started));
 		}
 		return server;
+	}
+
+	bool SendToSpawnShard(ecs::Store &store, ecs::Entity player, TeleportRefusal &refusal) {
+		const core::Name shard = scene::SpawnShardOf(store, player);
+		if (!shard.IsValid()) return false;
+		TeleportTarget target;
+		target.Place = std::string(shard.Text());
+		target.Shard = true;
+		const std::optional<TeleportJoin> join = ReadTeleportJoin(store, player);
+		return TeleportPlayers(store, target, {&player, 1}, join ? &join->Data : nullptr, refusal)
+			.has_value();
 	}
 
 	bool IsTeleporting(const ecs::Store &store, ecs::Entity player) {

@@ -2007,6 +2007,7 @@ namespace engine::render {
 					catalogues[index].Clips.clear();
 					catalogues[index].Buffers.clear();
 					catalogues[index].Masks.clear();
+					catalogues[index].Inertial.clear();
 				}
 			}
 		);
