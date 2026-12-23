@@ -805,6 +805,38 @@ declare extern type ChangedSignal with
 	function Once(self, handler: (property: string) -> ()): RBXScriptConnection
 end
 
+)LUAU"
+		// Split for the reason below: MSVC's 16380-byte cap.
+		R"LUAU(-- What a `WebSocket` and a `WebSocketServer` say. Each fires in `Heartbeat`, in
+-- the order things happened. Connect the handlers in the same step that made or
+-- received the socket: what nobody was listening for is not kept.
+declare extern type WebSocketOpenedSignal with
+	function Connect(self, handler: () -> ()): RBXScriptConnection
+	function Once(self, handler: () -> ()): RBXScriptConnection
+end
+
+declare extern type WebSocketMessageSignal with
+	-- A text message is a string and a binary one is a buffer.
+	function Connect(self, handler: (data: string | buffer, binary: boolean) -> ()): RBXScriptConnection
+	function Once(self, handler: (data: string | buffer, binary: boolean) -> ()): RBXScriptConnection
+end
+
+declare extern type WebSocketClosedSignal with
+	-- `clean` is whether both ends agreed to close.
+	function Connect(self, handler: (code: number, reason: string, clean: boolean) -> ()): RBXScriptConnection
+	function Once(self, handler: (code: number, reason: string, clean: boolean) -> ()): RBXScriptConnection
+end
+
+declare extern type WebSocketErrorSignal with
+	function Connect(self, handler: (message: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (message: string) -> ()): RBXScriptConnection
+end
+
+declare extern type WebSocketClientSignal with
+	function Connect(self, handler: (client: WebSocket) -> ()): RBXScriptConnection
+	function Once(self, handler: (client: WebSocket) -> ()): RBXScriptConnection
+end
+
 declare extern type RemoteEventSignal with
 	function Connect(self, handler: (sender: Player, ...any) -> ()): RBXScriptConnection
 	function Once(self, handler: (sender: Player, ...any) -> ()): RBXScriptConnection
@@ -2786,6 +2818,28 @@ declare extern type HttpService with
 	function UrlEncode(self, text: string): string
 end
 
+)LUAU"
+		// Split for the reason the first of these gives: MSVC's 16380-byte cap.
+		R"LUAU(-- WebSockets to and from outside the engine. `docs/engine/SCRIPT_WEBSOCKETS.md`.
+--
+-- **Refused unless the person running the program allows it** with
+-- `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `ws://` only.
+declare extern type WebSocketService with
+	-- Starts a connection. Raises when the host does not allow it, or the URL is
+	-- not one. How it went is `Opened` or `Error` and `Closed`.
+	function Connect(self, url: string, options: {
+		-- Seconds. The host's limit, 10 by default, is the most it can be.
+		ConnectTimeout: number?,
+		MaximumMessageBytes: number?,
+	}?): WebSocket
+
+	-- Listens on a port the host allows, or raises. Zero is any free one.
+	function Listen(self, port: number, options: {
+		MaximumClients: number?,
+		MaximumMessageBytes: number?,
+	}?): WebSocketServer
+end
+
 -- Interpolating a property from wherever it is to wherever it should end up.
 --
 -- **A tween is not an instance and is not parented.** `TweenService:Create`
@@ -3175,6 +3229,7 @@ declare DataSceneService: DataSceneService
 declare ContentService: ContentService
 declare CollectionService: CollectionService
 declare HttpService: HttpService
+declare WebSocketService: WebSocketService
 -- The world's `SoundService` instance, which `GetService` also answers.
 declare SoundService: SoundService
 declare PhysicsService: PhysicsService
@@ -4605,6 +4660,24 @@ declare task: {
 				out << "\twrite OnServerInvoke: ((player: Player, ...any) -> ...any)?\n";
 				out << "\twrite OnClientInvoke: ((...any) -> ...any)?\n";
 			}
+			// `script/WebSocketService.cpp` has both classes.
+			if (name == "WebSocket") {
+				out << "\t-- Text from a string and binary from a buffer, unless `binary` says otherwise.\n";
+				out << "\t-- False when the socket is not open.\n";
+				out << "\tfunction Send(self, data: string | buffer, binary: boolean?): boolean\n";
+				out << "\t-- The code is 1000, the default, or 3000 to 4999.\n";
+				out << "\tfunction Close(self, code: number?, reason: string?): ()\n";
+				out << "\tread Opened: WebSocketOpenedSignal\n";
+				out << "\tread MessageReceived: WebSocketMessageSignal\n";
+				out << "\tread Closed: WebSocketClosedSignal\n";
+				out << "\t-- Why it failed, always followed by `Closed`.\n";
+				out << "\tread Error: WebSocketErrorSignal\n";
+			}
+			if (name == "WebSocketServer") {
+				out << "\t-- Stops listening and closes every client.\n";
+				out << "\tfunction Close(self): ()\n";
+				out << "\tread ClientConnected: WebSocketClientSignal\n";
+			}
 			if (name == "BindableEvent") {
 				out << "\tfunction Fire(self, ...: any): ()\n";
 				out << "\tread Event: RemoteClientEventSignal\n";
@@ -4777,6 +4850,7 @@ declare task: {
 		out << "\tDataSceneService: DataSceneService,\n";
 		out << "\tCollectionService: CollectionService,\n";
 		out << "\tHttpService: HttpService,\n";
+		out << "\tWebSocketService: WebSocketService,\n";
 		out << "\tCrossWorldService: CrossWorldService,\n";
 		out << "\tContextActionService: ContextActionServiceType,\n";
 		out << "\tSettingsService: SettingsServiceType,\n";
@@ -5053,6 +5127,36 @@ declare interface RecordingStartedSignal {
 declare interface RecordingFinishedSignal {
 	Connect(handler: (name: string, displayName: string, identifier: string, operation: string) => void): RBXScriptConnection;
 	Once(handler: (name: string, displayName: string, identifier: string, operation: string) => void): RBXScriptConnection;
+}
+
+// What a `WebSocket` and a `WebSocketServer` say. Each fires in `Heartbeat`, in
+// the order things happened. Connect the handlers in the same step that made or
+// received the socket: what nobody was listening for is not kept.
+declare interface WebSocketOpenedSignal {
+	Connect(handler: () => void): RBXScriptConnection;
+	Once(handler: () => void): RBXScriptConnection;
+}
+
+declare interface WebSocketMessageSignal {
+	// A text message is a string and a binary one is an `ArrayBuffer`.
+	Connect(handler: (data: string | ArrayBuffer, binary: boolean) => void): RBXScriptConnection;
+	Once(handler: (data: string | ArrayBuffer, binary: boolean) => void): RBXScriptConnection;
+}
+
+declare interface WebSocketClosedSignal {
+	// `clean` is whether both ends agreed to close.
+	Connect(handler: (code: number, reason: string, clean: boolean) => void): RBXScriptConnection;
+	Once(handler: (code: number, reason: string, clean: boolean) => void): RBXScriptConnection;
+}
+
+declare interface WebSocketErrorSignal {
+	Connect(handler: (message: string) => void): RBXScriptConnection;
+	Once(handler: (message: string) => void): RBXScriptConnection;
+}
+
+declare interface WebSocketClientSignal {
+	Connect(handler: (client: WebSocket) => void): RBXScriptConnection;
+	Once(handler: (client: WebSocket) => void): RBXScriptConnection;
 }
 
 declare interface RemoteEventSignal {
@@ -6960,6 +7064,20 @@ declare interface HttpService {
 	UrlEncode(text: string): string;
 }
 
+// WebSockets to and from outside the engine. `docs/engine/SCRIPT_WEBSOCKETS.md`.
+//
+// **Refused unless the person running the program allows it** with
+// `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `ws://` only.
+declare interface WebSocketService {
+	// Starts a connection. Throws when the host does not allow it, or the URL is
+	// not one. How it went is `Opened` or `Error` and `Closed`. `ConnectTimeout`
+	// is in seconds and at most the host's limit.
+	Connect(url: string, options?: { ConnectTimeout?: number; MaximumMessageBytes?: number }): WebSocket;
+
+	// Listens on a port the host allows, or throws. Zero is any free one.
+	Listen(port: number, options?: { MaximumClients?: number; MaximumMessageBytes?: number }): WebSocketServer;
+}
+
 // What `GetBoundActionInfo` reports about one bound action.
 //
 // **Four of Roblox's six fields.** `title` and `description` come from
@@ -7193,6 +7311,7 @@ declare const CrossWorldService: CrossWorldService;
 declare const ContentService: ContentService;
 declare const CollectionService: CollectionService;
 declare const HttpService: HttpService;
+declare const WebSocketService: WebSocketService;
 declare const ContextActionService: ContextActionService;
 declare const SettingsService: SettingsService;
 declare const UserInputService: UserInputService;
@@ -8177,6 +8296,23 @@ declare const task: {
 					   "null);\n";
 				out << "\tset OnClientInvoke(callback: ((...values: any[]) => unknown) | null);\n";
 			}
+			if (name == "WebSocket") {
+				out << "\t// Text from a string and binary from bytes, unless `binary` says otherwise.\n";
+				out << "\t// False when the socket is not open.\n";
+				out << "\tSend(data: string | ArrayBuffer | ArrayBufferView, binary?: boolean): boolean;\n";
+				out << "\t// The code is 1000, the default, or 3000 to 4999.\n";
+				out << "\tClose(code?: number, reason?: string): void;\n";
+				out << "\treadonly Opened: WebSocketOpenedSignal;\n";
+				out << "\treadonly MessageReceived: WebSocketMessageSignal;\n";
+				out << "\treadonly Closed: WebSocketClosedSignal;\n";
+				out << "\t// Why it failed, always followed by `Closed`.\n";
+				out << "\treadonly Error: WebSocketErrorSignal;\n";
+			}
+			if (name == "WebSocketServer") {
+				out << "\t// Stops listening and closes every client.\n";
+				out << "\tClose(): void;\n";
+				out << "\treadonly ClientConnected: WebSocketClientSignal;\n";
+			}
 			if (name == "BindableEvent") {
 				out << "\tFire(...values: unknown[]): void;\n";
 				out << "\treadonly Event: RemoteClientEventSignal;\n";
@@ -8393,6 +8529,7 @@ declare const task: {
 		out << "\t\t(service: \"ContentService\"): ContentService;\n";
 		out << "\t\t(service: \"CollectionService\"): CollectionService;\n";
 		out << "\t\t(service: \"HttpService\"): HttpService;\n";
+		out << "\t\t(service: \"WebSocketService\"): WebSocketService;\n";
 		out << "\t\t(service: \"ContextActionService\"): ContextActionService;\n";
 		out << "\t\t(service: \"UserInputService\"): UserInputService;\n";
 		out << "\t\t(service: \"PhysicsService\"): PhysicsService;\n";

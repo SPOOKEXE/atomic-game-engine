@@ -43,7 +43,7 @@ namespace engine::script {
 		// studio row installs after the debugger pointer is set and before
 		// `luaL_sandbox` freezes the globals - which is why it is walked in a
 		// second pass rather than moved up the list.
-		constexpr std::array<Row, 22> ROWS{{
+		constexpr std::array<Row, 23> ROWS{{
 			// --- the bus, which is the only route out of a world ---------------
 			//
 			// **All four described once since v0.16, and the last of them is what
@@ -196,6 +196,11 @@ namespace engine::script {
 			 ProceduralServiceSurface},
 			{{"NodeGraphService", ServiceAvailability::Always, ServiceLanguages::Both},
 			 NodeGraphServiceSurface},
+
+			// No capability of its own. What a script may reach is the host's list
+			// of addresses, and an empty list refuses with a reason.
+			{{"WebSocketService", ServiceAvailability::Always, ServiceLanguages::Both},
+			 WebSocketServiceSurface},
 
 		}};
 

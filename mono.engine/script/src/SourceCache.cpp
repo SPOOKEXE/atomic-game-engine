@@ -19,6 +19,7 @@
 #include <engine/script/TeleportRequest.hpp>
 #include <engine/script/TextChatService.hpp>
 #include <engine/script/UpdateCadenceService.hpp>
+#include <engine/script/WebSockets.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -366,6 +367,12 @@ namespace engine::script {
 		{"script.Translator",
 		 "The locale a `Translator` answers in. One row for each locale a script asked for. Transient and "
 		 "never replicated, because each run and each client makes its own."},
+		{"script.WebSocket",
+		 "What a `WebSocket` instance shows: its state, URL and peer. Transient and never replicated, "
+		 "because the connection belongs to one running script host. A restored one reads closed."},
+		{"script.WebSocketServer",
+		 "The port a `WebSocketServer` listens on, zero once closed. Transient and never replicated, as "
+		 "`script.WebSocket` is."},
 		{"script.PortalObservationLog",
 		 "Resource: bounded rings of portal arrival, input and handoff records, stamped with each subject's "
 		 "trace id. Hooks and the server observation sink read them; the oldest rows are overwritten and "
@@ -425,6 +432,7 @@ namespace engine::script {
 		RegisterTeleportComponents();
 		RegisterLocalizationServiceComponents();
 		RegisterDataModelComponents();
+		RegisterWebSocketComponents();
 	}
 
 	void MirrorSourcePrograms(ecs::Store &store, SourceMirror &mirror) {

@@ -303,7 +303,7 @@ namespace engine::script {
 				return true;
 			if (name.starts_with("On") && name.ends_with("Invoke")) return true;
 			return VideoSignalNamed(name).has_value() || SoundSignalNamed(name).has_value() ||
-				   FindSignal(name);
+				   IsWebSocketSignalName(name) || FindSignal(name);
 		}
 
 		// The registry ref of the method closure `atom` names, or `LUA_NOREF`.
@@ -536,6 +536,10 @@ namespace engine::script {
 			if (const std::optional<SignalKind> sound = SoundSignalNamed(name);
 				sound.has_value() && store.Has<scene::Sound>(instance)) {
 				PushSignal(state, *sound, instance);
+				return 1;
+			}
+			if (const std::optional<SignalKind> socket = WebSocketSignalNamed(store, instance, name)) {
+				PushSignal(state, *socket, instance);
 				return 1;
 			}
 			if (const SignalMember *signal = FindSignal(name)) {

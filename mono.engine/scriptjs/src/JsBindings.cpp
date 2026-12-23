@@ -695,6 +695,7 @@ namespace engine::script {
 				InstallJsVideoFrameMembers(context, proto);
 			if (bound.World->IsA(sample, ecs::Classes::Find(Name("Sound"))))
 				InstallJsSoundMembers(context, proto);
+			InstallJsWebSocketMembers(context, proto, sample);
 
 			const auto properties = sample == ecs::NULL_ENTITY && id.IsValid()
 										? ecs::Classes::Describe(id).Properties
@@ -1957,6 +1958,11 @@ namespace engine::script {
 		return bound.HasClientSource ? bound.ClientFallback : bound.Role;
 	}
 
+	ecs::Entity JsExecutionSource(JSContext *context) {
+		const auto *origin = ExecutingJsSource(context);
+		return origin != nullptr ? origin->Source : JsOf(context).RetainingSource;
+	}
+
 	JSValue MakeJsInstanceConstructor(JSContext *context, bool clientExecution) {
 		JSValue table = JS_NewObject(context);
 		JSValue side = JS_NewBool(context, clientExecution);
@@ -1973,8 +1979,7 @@ namespace engine::script {
 
 	CallbackRef Retain(JSContext *context, JSValueConst value) {
 		JsContext &bound = JsOf(context);
-		const auto *origin = ExecutingJsSource(context);
-		const auto source = origin != nullptr ? origin->Source : bound.RetainingSource;
+		const ecs::Entity source = JsExecutionSource(context);
 
 		// A recycled slot when there is one. Without this a game that connects
 		// and disconnects every frame grows `Callables` by one index per frame
@@ -2053,6 +2058,9 @@ namespace engine::script {
 			return;
 		bound.ReapedIdentity = identity;
 		bound.ReapedLayout = layout;
+		bound.Sockets.CloseOwned(*bound.World, [&](ecs::Entity source) {
+			return source != ecs::NULL_ENTITY && (source == stopped || !bound.World->Alive(source));
+		});
 		for (size_t slot = 0; slot < bound.Callables.size(); ++slot) {
 			const auto callable = bound.Callables[slot];
 			if (JS_IsUndefined(callable.Value) || callable.Source == ecs::NULL_ENTITY ||
