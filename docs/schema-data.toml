@@ -11,7 +11,7 @@ source = "runtime registries"
 ["reference"."counts"]
 components = 484
 classes = 250
-properties = 5260
+properties = 5264
 enums = 142
 functions = 299
 
