@@ -79,9 +79,14 @@ void main() {
 	} else {
 		float stirred = WaterStirred(footprint);
 		// These two are the main surface's.
+		// The ripples a pixel cannot hold, on top of what else is in it.
+		float ripples = WaterMicroSpread(inWorld.xz, body.Row.Wind.xy, view.Row.Eye.w, footprint,
+			body.Row.Look.z * (1.0 + inFlow.w * 2.0));
 		float spread = clamp(0.03 + 0.25 * body.Row.Look.y + 0.05 * sqrt(footprint) + 0.06 * stirred, 0.0, 0.18);
+		spread = min(sqrt(spread * spread + 0.5 * ripples * ripples), 0.3);
 		float roughness =
 			clamp(body.Row.Look.y + 0.02 * sqrt(footprint) + inFlow.w * 0.25 + 0.15 * stirred, 0.03, 0.6);
+		roughness = sqrt(sqrt(roughness * roughness * roughness * roughness + ripples * ripples));
 		float lit = max(dot(normal, eye), 0.03);
 		float fresnel = WaterFresnel(lit, spread);
 

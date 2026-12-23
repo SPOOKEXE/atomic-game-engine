@@ -117,6 +117,20 @@ along its shore or round what floats in it, and no pale shallows.
 With [`engine.upscale`](RENDERING_PRESETS.md) the waves leave no trails, but `temporal` and `fsr2` soften the small
 ripples, because a wave has no motion for them to follow. `fsr1` keeps more of them.
 
+### Ripples
+
+The wind draws ripples from 90 cm down to 4 cm on the water, and a current stirs up its own and carries them. They are
+drawn and never felt: nothing floats higher for them.
+
+- The wind is the `WeatherCompute`'s where the body is. Without weather, only a `WindSea` has a wind: its `WindSpeed`
+  along its `WaveDirection`. A `Calm` or a `Swell` is then smooth, unless it has a current.
+- With no wind the water is a mirror. The first ripples show at 1 to 2 m/s, and they grow with the wind.
+- Gusts run over the water with the wind, as patches tens of metres wide that are darker and rougher.
+- Ripples too far off to see one by one widen the sun's path instead, so far water does not flicker.
+- `Ripples` scales all of it, rain rings too. 0 takes them away.
+
+An island or a wall gives no shelter. The wind blows as hard behind it, and there is no calm patch there.
+
 ## Limits
 
 | What | Most |
