@@ -13,13 +13,17 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+
+#include <algorithm>
 
 TEST_SUITE_ID("engine.scripthost.clientinstances")
 TEST_DEPENDS("engine.script.instanceshim")
@@ -546,4 +550,110 @@ if (!mine.Stamp(CFrame.new(7, 8, 9))) throw new Error('own stamp refused');
 			   "workspace.FindFirstChild('Mine') !== null) throw new Error('server stamp');",
 		false);
 	CHECK(stamps() == 2);
+}
+
+TEST_CASE(
+	"a reference to an instance that is still arriving reads as nil and changes when it is there",
+	"[scripting][client][arriving]"
+) {
+	using namespace engine;
+	const auto language = GENERATE(script::Language::Luau, script::Language::JavaScript);
+	scene::RegisterSceneClasses();
+	ecs::Store authority("arriving.authority");
+	const auto workspace = scene::InstallServices(authority);
+	const auto link = authority.CreateInstance(ecs::Classes::Find(core::Name("ObjectValue")), "Link");
+	REQUIRE(authority.SetParent(link, workspace));
+	const auto model = authority.CreateInstance(ecs::Classes::Find(core::Name("Model")), "House");
+	REQUIRE(authority.SetParent(model, workspace));
+	const auto door = authority.CreateInstance(scene::PartClass(), "Door");
+	REQUIRE(authority.SetParent(door, model));
+	const auto player = scene::AddPlayer(authority, "Ada");
+	REQUIRE(scene::LoadCharacter(authority, player) != ecs::NULL_ENTITY);
+	const auto body = scene::CharacterOf(authority, player);
+
+	ecs::Store replica("arriving.replica");
+	replica.SetAdoptOnly(true);
+	core::ByteWriter writer;
+	REQUIRE(authority.Save(writer));
+	core::ByteReader reader(writer.Bytes());
+	REQUIRE(replica.Apply(reader, ecs::ApplyMode::Authoritative, ecs::ApplyClock::PreserveLocal));
+	replica.SetResource(world::Replica{});
+	replica.ResourceMutable<world::Replica>()->Arriving = {body.Id};
+
+	const auto runtime = script::MakeRuntime(replica, language, {.Role = script::HostRole::OfClient()});
+	REQUIRE(runtime != nullptr);
+	const bool opened = runtime->Run(
+		language == script::Language::Luau ? R"(
+local function say(what) Instance.new('Folder', workspace).Name = what end
+local link = workspace.Link
+assert(link.Value == nil)
+link.Changed:Connect(function() if link.Value then say('woke') end end)
+link:GetPropertyChangedSignal('Value'):Connect(function()
+	local value = link.Value
+	say(if value then value.Name .. ' in ' .. value.Parent.Name else 'nothing')
+end)
+local ada = game:GetService('Players').Ada
+assert(ada.Character == nil)
+ada.CharacterAdded:Connect(function(character)
+	assert(ada.Character == character and character.Parent == workspace)
+	say('body')
+end)
+)"
+										   : R"(
+const say = (what) => { Instance.new('Folder', workspace).Name = what; };
+const link = workspace.FindFirstChild('Link');
+if (link.Value) throw new Error('read too early');
+link.Changed.Connect(() => { if (link.Value) say('woke'); });
+link.GetPropertyChangedSignal('Value').Connect(() => {
+	const value = link.Value;
+	say(value ? value.Name + ' in ' + value.Parent.Name : 'nothing');
+});
+const ada = game.GetService('Players').FindFirstChild('Ada');
+if (ada.Character) throw new Error('character read too early');
+ada.CharacterAdded.Connect((character) => {
+	if (!ada.Character.Equals(character) || !character.Parent.Equals(workspace)) throw new Error('body');
+	say('body');
+});
+)"
+	);
+	INFO(runtime->LastError());
+	REQUIRE(opened);
+	const auto beat = [&] {
+		replica.FlushSignals();
+		const bool ran = runtime->Heartbeat(1.0f / 60.0f);
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+		// A write is told once, as in a client's frame.
+		replica.ClearChanges();
+	};
+	const auto said = [&](std::string_view what) {
+		size_t count = 0;
+		replica.EachChild(workspace, [&](ecs::Entity child) {
+			count += replica.InstanceNameOf(child).Text() == what;
+		});
+		return count;
+	};
+	beat();
+	CHECK(said("body") == 0);
+
+	// The reference comes first. What it names is inside something that is not there.
+	replica.ResourceMutable<world::Replica>()->Arriving = {
+		std::min(model.Id, body.Id), std::max(model.Id, body.Id)
+	};
+	CHECK(world::IsArriving(replica, door));
+	CHECK_FALSE(world::IsArriving(replica, link));
+	replica.Set(link, scene::ObjectValue{door});
+	beat();
+	beat();
+	CHECK(said("woke") == 0);
+	CHECK(said("Door in House") == 0);
+	CHECK(said("nothing") == 1);
+
+	// Then it is there. Nobody writes the reference again.
+	replica.ResourceMutable<world::Replica>()->Arriving.clear();
+	beat();
+	beat();
+	CHECK(said("woke") == 1);
+	CHECK(said("Door in House") == 1);
+	CHECK(said("body") == 1);
 }

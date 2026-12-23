@@ -113,6 +113,9 @@ namespace client {
 		ContentState->Client.reset();
 		ContentState->Relay.reset();
 		Discovery.reset();
+		// Said by that host for a world this client does not hold all of yet. The
+		// next host's copy of the world has it, so they wait for that one.
+		auto held = Connection->TakeHeld();
 		Connection->Disconnect(nowSeconds);
 		Connection = std::move(opened.Link);
 		Socket = std::move(opened.Wire);
@@ -147,6 +150,12 @@ namespace client {
 		const auto heard = std::move(beside.Heard);
 		ShardsBeside.clear();
 		Shards.Arrived();
+		if (!Connection->Joined()) {
+			Connection->Resume(std::move(held), nowSeconds);
+		} else {
+			for (const auto &message : held)
+				ReceiveServerMessage(message);
+		}
 		for (const auto &message : heard)
 			ReceiveServerMessage(message);
 		if (delivered && ContentState->Client == nullptr) (void)BuildContentClient(*ContentState);

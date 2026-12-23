@@ -225,7 +225,28 @@ namespace engine::replication {
 	}
 
 	void Connector::Disconnect(double nowSeconds) {
+		if (const size_t held = Replica_.TakeHeld().size(); held > 0)
+			ENGINE_INFO("replication: {} messages went with a world that did not come", held);
 		if (Port != nullptr) Port->Disconnect(nowSeconds);
+	}
+
+	void Connector::Resume(std::vector<std::vector<std::byte>> &&held, double nowSeconds) {
+		if (!Replica_.Resume(std::move(held)))
+			Break("too many messages came along from the last host", nowSeconds);
+	}
+
+	void Connector::Break(const char *why, double nowSeconds) {
+		ENGINE_ERROR("replication: closing the connection to {}: {}", Server.Text(), why);
+		Disconnect(nowSeconds);
+		// What came with it is not to be read again by a later poll.
+		if (Port != nullptr) Port->ClearInbound();
+	}
+
+	void Connector::DeliverUser(ecs::Store &store, std::span<const std::byte> bytes, double nowSeconds) {
+		const bool consumed =
+			UserState &&
+			UserState(store, bytes, nowSeconds, static_cast<double>(Port->RoundTripMilliseconds()) / 1000.0);
+		if (!consumed && UserMessages) UserMessages(bytes);
 	}
 
 	void Connector::Refuse() {
@@ -479,15 +500,12 @@ namespace engine::replication {
 				if (UserMessages || UserState) {
 					core::ByteReader reader(message);
 					Message read;
-					if (ReadMessage(reader, read)) {
-						const bool consumed =
-							UserState && UserState(
-											 store,
-											 read.User.Bytes,
-											 nowSeconds,
-											 static_cast<double>(Port->RoundTripMilliseconds()) / 1000.0
-										 );
-						if (!consumed && UserMessages) UserMessages(read.User.Bytes);
+					if (!ReadMessage(reader, read)) continue;
+					if (read.User.After == 0) {
+						DeliverUser(store, read.User.Bytes, nowSeconds);
+					} else if (!Replica_.Await(std::move(read.User))) {
+						Break("it sent more messages for a world to come than may be held", nowSeconds);
+						return;
 					}
 				}
 				continue;
@@ -501,6 +519,12 @@ namespace engine::replication {
 			}
 		}
 		Port->ClearInbound();
+		for (const std::vector<std::byte> &bytes : Replica_.TakeReady())
+			DeliverUser(store, bytes, nowSeconds);
+		if (Replica_.Overdue()) {
+			Break("it sent a message for a world that does not come", nowSeconds);
+			return;
+		}
 		if (Timing) Timing(store, nowSeconds, static_cast<double>(Port->RoundTripMilliseconds()) / 1000.0);
 		if (!SendIdentity(nowSeconds)) {
 			Port->Flush(nowSeconds);

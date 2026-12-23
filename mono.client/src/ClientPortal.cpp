@@ -83,6 +83,9 @@ namespace client {
 		observation.Content = std::move(ContentState);
 		ContentState = std::make_unique<ContentSession>();
 		observation.Connection->SetForeign({});
+		// The scripts that would hear them stop with this world.
+		if (const size_t held = observation.Connection->TakeHeld().size(); held > 0)
+			ENGINE_INFO("portal observation left {} messages with the world they were for", held);
 		observation.Connection->OnUserMessage([this,
 											   observed = &observation](std::span<const std::byte> bytes) {
 			game::ContentDirectory directory;

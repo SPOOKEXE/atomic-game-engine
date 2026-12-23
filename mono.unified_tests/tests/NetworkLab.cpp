@@ -8,6 +8,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <unified/NetworkLab.hpp>
@@ -58,6 +59,15 @@ TEST_CASE("the ground is there before the body on a mobile network", "[unified][
 
 TEST_CASE("an interruption costs what its length says and no more", "[unified][lab]") {
 	Passes(Run("interruption", "broadband"));
+}
+
+TEST_CASE("an event on a poor network is heard after the part it names", "[unified][lab]") {
+	const unified::LabResult events = Run("events", "poor");
+	Passes(events);
+	// Without the rule some come too early here, or this case would show nothing.
+	const auto early = std::ranges::find(events.Numbers, "early_without_the_rule", &unified::LabNumber::Name);
+	REQUIRE(early != events.Numbers.end());
+	CHECK(early->Value > 0.0);
 }
 
 TEST_CASE("a small crowd on every preset at once plays together", "[unified][lab]") {

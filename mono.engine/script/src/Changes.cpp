@@ -3,8 +3,10 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/script/Changes.hpp>
 #include <engine/script/DataModel.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <algorithm>
+#include <cstring>
 
 namespace engine::script {
 
@@ -64,7 +66,24 @@ namespace engine::script {
 	ChangeQueue::WatchedValue::Read(const Store &store) const {
 		alignas(std::max_align_t) std::array<std::byte, BYTES> value{};
 		if (!store.Alive(Instance) || !Get(store, Instance, value.data())) value = {};
+		if (Reference) {
+			Entity named;
+			std::memcpy(&named, value.data(), sizeof(named));
+			if (world::IsArriving(store, named)) value = {};
+		}
 		return value;
+	}
+
+	void ChangeQueue::Await(const Store &store, Entity instance, const PropertyDescriptor &property) {
+		if (property.Type != PropertyType::Reference || property.Size != sizeof(Entity) ||
+			property.Get == nullptr || Compared(instance, property.Name))
+			return;
+		Entity named;
+		if (!property.Get(store, instance, &named) || !world::IsArriving(store, named)) return;
+		const bool held = std::ranges::any_of(Awaited, [&](const AwaitedReference &each) {
+			return each.Instance == instance && each.Property == property.Name;
+		});
+		if (!held) Awaited.push_back({instance, property.Name, property.Get});
 	}
 
 	void ChangeQueue::Watch(Store &store, Entity instance, core::Name listened) {
@@ -82,7 +101,9 @@ namespace engine::script {
 					property.Size <= WatchedValue::BYTES) {
 					const auto reading = property.Settled != nullptr ? property.Settled : property.Get;
 					if (Compared(instance, listened)) break;
-					WatchedValue value{instance, property.Name, reading, {}};
+					WatchedValue value{
+						instance, property.Name, reading, property.Type == PropertyType::Reference, {}
+					};
 					value.Last = value.Read(store);
 					Values[instance.Id].push_back(value);
 				}
@@ -94,6 +115,7 @@ namespace engine::script {
 			if (property.Reads == nullptr) {
 				continue;
 			}
+			Await(store, instance, property);
 
 			for (const ComponentId component : property.Reads->Ids()) {
 				// Once per component for the whole world. The sets overlap
@@ -132,6 +154,14 @@ namespace engine::script {
 	}
 
 	void ChangeQueue::Poll(const Store &store) {
+		std::erase_if(Awaited, [&](const AwaitedReference &each) {
+			Entity named;
+			if (!store.Alive(each.Instance) || !each.Get(store, each.Instance, &named)) return true;
+			if (world::IsArriving(store, named)) return false;
+			// One that went instead was reported when its reference was cleared.
+			if (store.Alive(named)) Record(each.Instance, each.Property);
+			return true;
+		});
 		for (auto &[instance, held] : Values) {
 			for (WatchedValue &watched : held) {
 				const auto now = watched.Read(store);
@@ -159,6 +189,7 @@ namespace engine::script {
 		Watched.erase(instance.Id);
 		Attributes.erase(instance.Id);
 		Values.erase(instance.Id);
+		std::erase_if(Awaited, [&](const AwaitedReference &each) { return each.Instance == instance; });
 
 		// Anything already queued for it is dropped too. A script that
 		// disconnected its last listener and then received the call it had just
@@ -187,6 +218,7 @@ namespace engine::script {
 			if (!Compared(instance, property.Name) && Queued.Insert(KeyOf(instance, property.Name))) {
 				Pending.push_back(Change{instance, property.Name});
 			}
+			Await(store, instance, property);
 		}
 	}
 
@@ -231,6 +263,7 @@ namespace engine::script {
 		Watched.clear();
 		Values.clear();
 		Attributes.clear();
+		Awaited.clear();
 		Queued.Clear();
 		Pending.clear();
 	}

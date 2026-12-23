@@ -1,5 +1,6 @@
 // Players walk over the border of a split town and back, each over a worse network
-// than the one before, and keep their world. A crate slides to and fro beside them. The
+// than the one before, and keep their world. A crate slides to and fro beside them, and
+// each side tells them about every part it makes. The
 // floors end exactly at the border, so all of them stand on what another shard owns for
 // the last metre before they change shard.
 
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <map>
 
 TEST_SUITE_ID("server.e2e.shardwalk")
 TEST_TIER("e2e")
@@ -44,6 +46,28 @@ game:GetService("RunService").Heartbeat:Connect(function()
 end)
 )";
 
+	// Tells every player about the newest part it made, sixty times a second and on
+	// whichever side the player stands.
+	constexpr const char *TELL = R"(
+local side = script.Parent
+local news = game:GetService("ReplicatedStorage").News
+local number, part = 0, nil
+game:GetService("RunService").Heartbeat:Connect(function()
+	if number % 20 == 0 then
+		part = Instance.new("Part")
+		part.Name = "news"
+		part.Anchored = true
+		part.Size = Vector3.new(1, 1, 1)
+		part.Position = side.Position + Vector3.new(0, 3, 0)
+		part.Parent = workspace
+	end
+	number += 1
+	for _, player in game:GetService("Players"):GetPlayers() do
+		news:FireClient(player, side.Name, number, part)
+	end
+end)
+)";
+
 	net::NetworkProfile Late(double seconds, float loss) {
 		net::NetworkProfile profile;
 		profile.Name = "late";
@@ -56,7 +80,32 @@ end)
 	// One player that goes from one side to the other and back.
 	struct Walker {
 		Walker(uint16_t port, uint8_t seed, net::NetworkProfile network, float lane)
-			: Client(port, seed, std::move(network)), Lane(lane) {}
+			: Client(port, seed, std::move(network)), Lane(lane) {
+			Client.OnMessage = [this](std::span<const std::byte> bytes) {
+				for (const HeardEvent &event : TakeEvents(*Client.Replica, bytes)) {
+					std::vector<int> &from = From[event.From];
+					Disordered += !from.empty() && event.Number <= from.back();
+					from.push_back(event.Number);
+					Orphans += event.Orphan;
+					if (event.Orphan)
+						Orphaned += event.From + " " + std::to_string(event.Number) + " in " + Client.World +
+									" after " + std::to_string(Client.Crossings) + ", ";
+					// What one side said last may name what the other has no copy of.
+					const bool here = event.From == (Client.World == "Town" ? "west" : "east");
+					Missing += event.Missing && here;
+				}
+			};
+		}
+		// Its connection calls back into it.
+		Walker(const Walker &) = delete;
+		Walker &operator=(const Walker &) = delete;
+
+		// The events it was told of, and those it could not have used.
+		std::map<std::string, std::vector<int>> From;
+		int Disordered = 0;
+		int Orphans = 0;
+		std::string Orphaned;
+		int Missing = 0;
 
 		Player Client;
 		float Lane;
@@ -132,8 +181,13 @@ TEST_CASE("players walk over the border of a split town and back", "[server][hos
 		const Entity crate =
 			Block(store, "crate", workspace, {-2.0f, static_cast<float>(CRATE_RESTS), 30.0f}, {2.0f, 2.0f, 2.0f}, false);
 		(void)Script(store, crate, "slide.luau", SLIDE);
-		(void)Block(store, "west", workspace, {-15.0f, 4.0f, 2.0f}, {1.0f, 1.0f, 1.0f});
-		(void)Block(store, "east", workspace, {15.0f, 4.0f, 2.0f}, {1.0f, 1.0f, 1.0f});
+		(void)Make(store, "RemoteEvent", "News", store.FindFirstRoot("ReplicatedStorage"));
+		for (const float side : {-15.0f, 15.0f}) {
+			const Entity block = Block(
+				store, side < 0.0f ? "west" : "east", workspace, {side, 4.0f, 2.0f}, {1.0f, 1.0f, 1.0f}
+			);
+			(void)Script(store, block, "tell.luau", TELL);
+		}
 	});
 
 	server::Options options = TownOptions(game);
@@ -203,6 +257,26 @@ TEST_CASE("players walk over the border of a split town and back", "[server][hos
 		CHECK_FALSE(walker.Lonely);
 		CHECK_FALSE(walker.Fell);
 		CHECK_FALSE(walker.Blind);
+	}
+	// Each was told of parts by both sides, everything once and in order over each border,
+	// and never before it had them.
+	for (Walker &walker : walkers) {
+		CAPTURE(walker.Client.World);
+		CHECK(walker.From.size() == 2);
+		for (auto &[side, numbers] : walker.From) {
+			std::ranges::sort(numbers);
+			const auto repeats = std::ranges::unique(numbers);
+			const size_t repeated = repeats.size();
+			numbers.erase(repeats.begin(), repeats.end());
+			const int lost = numbers.back() - numbers.front() + 1 - static_cast<int>(numbers.size());
+			CAPTURE(side, numbers.front(), numbers.back());
+			CHECK(repeated == 0);
+			CHECK(lost == 0);
+		}
+		CHECK(walker.Disordered == 0);
+		CAPTURE(walker.Orphaned);
+		CHECK(walker.Orphans == 0);
+		CHECK(walker.Missing == 0);
 	}
 	// Each of them saw the crate cross and never without a floor.
 	for (const Walker &walker : walkers) {

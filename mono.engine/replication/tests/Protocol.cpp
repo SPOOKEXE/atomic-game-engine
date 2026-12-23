@@ -83,11 +83,12 @@ TEST_CASE("marking an encoded delta final is encoding it final", "[replication][
 	ByteWriter open;
 	WriteMessage(open, delta);
 	delta.Final = true;
+	delta.Settled = 0x0123456789ABCDEF;
 	ByteWriter last;
 	WriteMessage(last, delta);
 
 	std::vector<std::byte> marked = open.TakeBytes();
-	engine::replication::MarkFinal(marked);
+	engine::replication::MarkFinal(marked, delta.Settled);
 	CHECK(marked == last.TakeBytes());
 
 	// Anything else is left alone.
@@ -95,8 +96,26 @@ TEST_CASE("marking an encoded delta final is encoding it final", "[replication][
 	WriteMessage(other, User{.Bytes = std::vector<std::byte>(64)});
 	std::vector<std::byte> untouched = other.TakeBytes();
 	const std::vector<std::byte> before = untouched;
-	engine::replication::MarkFinal(untouched);
+	engine::replication::MarkFinal(untouched, 5);
 	CHECK(untouched == before);
+}
+
+TEST_CASE("what a message waits for and what a client holds cross the wire", "[replication][protocol]") {
+	const auto read = [](const auto &sent) {
+		ByteWriter writer;
+		WriteMessage(writer, sent);
+		ByteReader reader(writer.Bytes());
+		Message message;
+		REQUIRE(ReadMessage(reader, message));
+		return message;
+	};
+	engine::replication::Delta delta;
+	delta.Settled = 41;
+	delta.Structures = 42;
+	CHECK(read(delta).Delta.Settled == 41);
+	CHECK(read(delta).Delta.Structures == 42);
+	CHECK(read(User{{std::byte{1}}, 43}).User.After == 43);
+	CHECK(read(Applied{.Tick = 1, .Revision = 50, .Settled = 44}).Applied.Settled == 44);
 }
 
 TEST_CASE("entity lists retain the scalar little endian wire", "[replication][protocol]") {
@@ -104,6 +123,7 @@ TEST_CASE("entity lists retain the scalar little endian wire", "[replication][pr
 		CAPTURE(count);
 		engine::replication::Structure structure;
 		structure.Tick = 0x0123456789ABCDEF;
+		structure.Revision = 0x1122334455667788;
 		for (size_t index = 0; index < count; index++) {
 			structure.Created.emplace_back(std::numeric_limits<uint64_t>::max() - index * 0x0102030405ULL);
 		}
@@ -115,6 +135,7 @@ TEST_CASE("entity lists retain the scalar little endian wire", "[replication][pr
 		scalar.WriteUInt16(engine::replication::PROTOCOL_VERSION);
 		scalar.WriteUInt8(static_cast<uint8_t>(MessageKind::Structure));
 		scalar.WriteUInt64(structure.Tick);
+		scalar.WriteUInt64(structure.Revision);
 		for (const auto *entities : {&structure.Created, &structure.Destroyed, &structure.Forgotten}) {
 			scalar.WriteUInt32(static_cast<uint32_t>(entities->size()));
 			for (const auto entity : *entities)
@@ -132,6 +153,7 @@ TEST_CASE("entity lists retain the scalar little endian wire", "[replication][pr
 		Message decoded;
 		REQUIRE(ReadMessage(reader, decoded));
 		CHECK(decoded.Structure.Tick == structure.Tick);
+		CHECK(decoded.Structure.Revision == structure.Revision);
 		CHECK(decoded.Structure.Created == structure.Created);
 		CHECK(decoded.Structure.Destroyed == structure.Destroyed);
 		CHECK(decoded.Structure.Forgotten == structure.Forgotten);
@@ -150,6 +172,7 @@ TEST_CASE("entity lists refuse excessive counts before reading rows", "[replicat
 	ByteWriter writer;
 	writer.WriteUInt16(engine::replication::PROTOCOL_VERSION);
 	writer.WriteUInt8(static_cast<uint8_t>(MessageKind::Structure));
+	writer.WriteUInt64(1);
 	writer.WriteUInt64(1);
 	writer.WriteUInt32(engine::replication::MAXIMUM_ENTRIES + 1);
 	writer.WriteUInt64(0x8877665544332211);

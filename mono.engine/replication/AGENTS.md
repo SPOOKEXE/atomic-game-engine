@@ -94,6 +94,14 @@ world decided it (layout results, keyboard focus, cameras).
   unconfirmed entry. Part numbers are positions, because parts arrive twice and out of order.
 - Creations, destructions and forgets go on the reliable channel, and values do not. A tick acknowledgement cannot
   repair a lost structural change. A `Structure` message is not gated on its tick and does not count as an applied tick.
+- `Settled` is the newest publication whose changes a client holds all of, left-out rows and `Structure` messages
+  counted, and the rows of `StreamedComponents` it already had left out. Say it in the final part alone. Too low only
+  makes a message late. Too high lets one be heard before the world it names.
+- What a host sends beside the world goes out with `Listener::SendAfterWorld`, or it overtakes the world on a bad network.
+  The client holds it until `Settled` reaches `User::After`. Both ends bound what is held: the server keeps the rest, and
+  a client made to hold more closes the connection.
+- Everything that ends a wait is listed at `Replica::Await`. A new way for a client to change host or world needs its
+  line there and a case in `engine.replication.afterworld`.
 - Hand every refused message to `Authority::Unsent`. A delta rebuilds itself, but a snapshot chunk or a `Structure`
   message is built once, so a lost refusal is a client that never finishes joining. QUIC refuses a datagram only at
   `Flush`, so `Listener` reads `SessionPort::DroppedAtFlush` after it.
@@ -109,7 +117,8 @@ world decided it (layout results, keyboard focus, cameras).
   drops the input from its prediction and is pulled back.
 - A child whose parent has not arrived waits in `Waiting_`, because its row will not come again.
 - A created entity goes into the tree once it holds `Structure::Owed` rows, because a script acts on an instance as
-  soon as it sees one. A whole tick is not enough: the budget may leave rows for later ticks.
+  soon as it sees one. A whole tick is not enough: the budget may leave rows for later ticks. Until then
+  `world::IsArriving` says so and script reads of it are nil.
 
 ## Joining
 

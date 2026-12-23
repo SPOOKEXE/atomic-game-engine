@@ -3798,7 +3798,9 @@ namespace server {
 				if (occupant == Players.end()) continue;
 				const replication::ClientId client{occupant->first, occupant->second.Generation};
 				const game::TeleportHandoff answer = *std::exchange(waiting.Answer, std::nullopt);
-				if (!Replication->SendTo(client, game::EncodeTeleportHandoff(answer), nowSeconds)) {
+				// Behind the events already on their way, which go with the
+				// connection the client drops on this.
+				if (!Replication->SendAfterWorld(client, game::EncodeTeleportHandoff(answer), nowSeconds)) {
 					(void)script::FailTeleport(
 						store, waiting.Player, script::TeleportOutcome::Failure, "the client is not reachable"
 					);
@@ -4188,20 +4190,19 @@ namespace server {
 					occupant.MotionSentTick = store.Time().Tick;
 					engine::core::Metrics::Count("server.player.motion.bytes", bytes.size());
 				}
-				// RemoteEvent pushes, after this tick's delta for the same reason as
-				// chat below: an event never outruns the instances it names.
+				// RemoteEvent pushes, after this tick's delta and heard only after
+				// the client has it: an event never outruns the instances it names.
 				for (const auto &[index, occupant] : Players) {
 					const engine::replication::ClientId client{index, occupant.Generation};
 					engine::script::DeliverRemoteEvents(
 						store,
 						occupant.Instance,
 						[this, client, nowSeconds](std::span<const std::byte> message) {
-							return Replication->SendTo(client, message, nowSeconds);
+							return Replication->SendAfterWorld(client, message, nowSeconds);
 						}
 					);
 				}
-				// Chat for each connected player, after this tick's delta so a
-				// message never outruns the world it was said in. A link with no
+				// Chat for each connected player, by the same rule. A link with no
 				// room keeps the rest for the next tick, in order.
 				engine::script::ReachTextChat(store).Fanout = true;
 				for (const auto &[index, occupant] : Players) {
@@ -4211,7 +4212,7 @@ namespace server {
 						occupant.Instance,
 						[this, client, nowSeconds](const engine::script::TextChatMessage &message) {
 							const std::vector<std::byte> bytes = engine::game::EncodeTextChatMessage(message);
-							return bytes.empty() || Replication->SendTo(client, bytes, nowSeconds);
+							return bytes.empty() || Replication->SendAfterWorld(client, bytes, nowSeconds);
 						}
 					);
 				}

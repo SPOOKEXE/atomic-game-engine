@@ -3,7 +3,7 @@
 # The network lab: whole games on simulated bad networks, and what must still
 # hold on each.
 #
-#   scripts/network-lab.sh .cache/build/release 200 1
+#   scripts/network-lab.sh .cache/build/release-tests 200 1
 #
 # Three parts, one report directory beside the build:
 #

@@ -1,6 +1,7 @@
 #include <engine/ecs/Schema.hpp>
 #include <engine/replication/Protocol.hpp>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
@@ -144,16 +145,21 @@ namespace engine::replication {
 		writer.WriteUInt64(chunk.Revision);
 		writer.WriteUInt32(chunk.TotalBytes);
 		writer.WriteUInt32(chunk.Offset);
+		writer.WriteUInt32(chunk.Structures);
 		WriteOrigin(writer, chunk.Origin);
 		WriteBytes(writer, chunk.Bytes);
 	}
 
-	void MarkFinal(std::span<std::byte> message) {
+	void MarkFinal(std::span<std::byte> message, uint64_t settled) {
 		// The front, four ticks and revisions, and the part number.
 		constexpr size_t FINAL_AT =
 			sizeof(uint16_t) + sizeof(uint8_t) + 4 * sizeof(uint64_t) + sizeof(uint16_t);
-		if (PeekMessageKind(message) == MessageKind::Delta && message.size() > FINAL_AT)
-			message[FINAL_AT] = std::byte{1};
+		constexpr size_t FINAL_BYTES = sizeof(uint8_t) + sizeof(uint64_t);
+		if (PeekMessageKind(message) != MessageKind::Delta || message.size() < FINAL_AT + FINAL_BYTES) return;
+		core::ByteWriter fields;
+		fields.WriteBool(true);
+		fields.WriteUInt64(settled);
+		std::ranges::copy(fields.Bytes(), message.begin() + FINAL_AT);
 	}
 
 	void WriteMessage(core::ByteWriter &writer, const Delta &delta) {
@@ -165,6 +171,8 @@ namespace engine::replication {
 
 		writer.WriteUInt16(delta.Part);
 		writer.WriteBool(delta.Final);
+		writer.WriteUInt64(delta.Settled);
+		writer.WriteUInt32(delta.Structures);
 		writer.WriteUInt64(delta.ConsumedInput);
 		WriteOrigin(writer, delta.Origin);
 
@@ -182,6 +190,7 @@ namespace engine::replication {
 	void WriteMessage(core::ByteWriter &writer, const Structure &structure) {
 		WriteFront(writer, MessageKind::Structure);
 		writer.WriteUInt64(structure.Tick);
+		writer.WriteUInt64(structure.Revision);
 		WriteEntities(writer, structure.Created);
 		WriteEntities(writer, structure.Destroyed);
 		WriteEntities(writer, structure.Forgotten);
@@ -225,6 +234,7 @@ namespace engine::replication {
 
 	void WriteMessage(core::ByteWriter &writer, const User &user) {
 		WriteFront(writer, MessageKind::User);
+		writer.WriteUInt64(user.After);
 		WriteBytes(writer, user.Bytes);
 	}
 
@@ -260,6 +270,7 @@ namespace engine::replication {
 		writer.WriteUInt64(applied.Revision);
 		writer.WriteUInt64(applied.ConsumedInput);
 		writer.WriteUInt8(applied.Lanes);
+		writer.WriteUInt64(applied.Settled);
 	}
 
 	bool ReadMessage(core::ByteReader &reader, Message &message) {
@@ -309,6 +320,7 @@ namespace engine::replication {
 			read.Chunk.Revision = reader.ReadUInt64();
 			read.Chunk.TotalBytes = reader.ReadUInt32();
 			read.Chunk.Offset = reader.ReadUInt32();
+			read.Chunk.Structures = reader.ReadUInt32();
 			if (!ReadOrigin(reader, read.Chunk.Origin) || !ReadBytes(reader, read.Chunk.Bytes)) {
 				return false;
 			}
@@ -327,6 +339,8 @@ namespace engine::replication {
 			read.Delta.BaselineRevision = reader.ReadUInt64();
 			read.Delta.Part = reader.ReadUInt16();
 			read.Delta.Final = reader.ReadBool();
+			read.Delta.Settled = reader.ReadUInt64();
+			read.Delta.Structures = reader.ReadUInt32();
 			read.Delta.ConsumedInput = reader.ReadUInt64();
 
 			if (!ReadOrigin(reader, read.Delta.Origin) || read.Delta.Part >= MAXIMUM_PARTS) {
@@ -363,6 +377,7 @@ namespace engine::replication {
 
 		case MessageKind::Structure:
 			read.Structure.Tick = reader.ReadUInt64();
+			read.Structure.Revision = reader.ReadUInt64();
 			if (reader.Failed() || !ReadEntities(reader, read.Structure.Created) ||
 				!ReadEntities(reader, read.Structure.Destroyed) ||
 				!ReadEntities(reader, read.Structure.Forgotten) || !ReadBytes(reader, read.Structure.Owed) ||
@@ -384,6 +399,7 @@ namespace engine::replication {
 			read.Applied.Revision = reader.ReadUInt64();
 			read.Applied.ConsumedInput = reader.ReadUInt64();
 			read.Applied.Lanes = reader.ReadUInt8();
+			read.Applied.Settled = reader.ReadUInt64();
 			if (reader.Failed()) return false;
 			break;
 
@@ -395,6 +411,7 @@ namespace engine::replication {
 			break;
 
 		case MessageKind::User:
+			read.User.After = reader.ReadUInt64();
 			if (!ReadBytes(reader, read.User.Bytes)) {
 				return false;
 			}

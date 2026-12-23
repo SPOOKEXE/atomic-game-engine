@@ -1824,7 +1824,7 @@ portal-crowd clients="64" crossings="6" seconds="300" networks="": (build "serve
 # docs/engine/NETWORK_SIMULATION.md.
 #
 #   just network-lab
-#   just preset=release network-lab 500
+#   just preset=release-tests network-lab 500
 [group('stress')]
 [doc("Run the multiplayer scenarios on simulated bad networks and write a report.")]
 network-lab clients="200" seed="1": (build "server") (build "loadtest") (build "netlab") (build "test_unified_tests")

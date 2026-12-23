@@ -67,6 +67,7 @@
 #include <engine/world/World.hpp>
 
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -403,16 +404,19 @@ namespace studio {
 		uint64_t WeatherPublication_ = 0;
 		std::weak_ptr<engine::script::Runtime> ReplicaRuntime_;
 
-		// RemoteEvent envelopes crossing this link, copied out of one world and
-		// accepted into the other within the same step.
+		// RemoteEvent envelopes on the way to the authority, copied out of the
+		// replica and accepted there within the same step.
 		std::vector<std::vector<std::byte>> RemoteRequests_;
-		std::vector<std::vector<std::byte>> RemotePushes_;
+
+		// What the authority has for this player alone, in order: RemoteEvents,
+		// chat and teleport messages. Sent after a publish, to be heard after it.
+		std::deque<std::vector<std::byte>> Pushes_;
+		// Those the replica may hear now.
+		std::vector<std::vector<std::byte>> Heard_;
 
 		// Chat crossing this link: the replica's queued sends, submitted at the
-		// authority as `Player_`, and the messages addressed to `Player_`,
-		// accepted into the replica. Copies, never handles.
+		// authority as `Player_`. Copies, never handles.
 		std::vector<engine::script::TextChatSendRequest> ChatSends_;
-		std::vector<engine::script::TextChatMessage> ChatInbox_;
 
 		// The locale the replica shows, told to the authority as `Player_`'s.
 		std::string Locale_;
@@ -421,11 +425,9 @@ namespace studio {
 		// as `Player_`.
 		std::vector<engine::scene::ToolActivationRequest> ToolUses_;
 
-		// The replica's teleport requests, and the answers and progress reports
-		// coming back, framed by `game/TeleportFollow.hpp` as a socket would
-		// carry them.
+		// The replica's teleport requests, framed by `game/TeleportFollow.hpp` as a
+		// socket would carry them.
 		std::vector<std::vector<std::byte>> TeleportRequests_;
-		std::vector<std::vector<std::byte>> TeleportInbox_;
 		// How far into the authority's teleport log this client has been told.
 		uint64_t TeleportCursor_ = 1;
 
@@ -465,9 +467,20 @@ namespace studio {
 		// Applies the moves that arrived over a simulated network.
 		void ApplyArrivedMoves(engine::ecs::Store &authority);
 
+		// Sends `Pushes_` as far as the authority lets it, each to be heard after
+		// the publish that was just made. The rest goes with a later one.
+		void Push();
+
+		// Holds one message for this player until the replica has the world it goes
+		// after, or puts it in `Heard_`.
+		void Await(engine::replication::User &&message);
+
+		// Moves the messages whose world is there to `Heard_`.
+		void TakeReady();
+
 		// Sends one publish and what was addressed to this player alone, and
 		// takes in what reached the replica. Messages to this player come back in
-		// `RemotePushes_`, whatever they are.
+		// `Heard_` once their world is there, whatever they are.
 		//
 		// @return The replication messages that arrived, for the replica to apply.
 		std::vector<PlayWire::Message> CrossDown(std::vector<std::vector<std::byte>> &clockAnchors);

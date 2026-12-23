@@ -26,7 +26,10 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Instances.hpp>
+#include <engine/script/RemoteEvent.hpp>
+#include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/world/Postbox.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -38,6 +41,7 @@
 #include <memory>
 #include <optional>
 #include <server/Server.hpp>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -85,6 +89,35 @@ namespace shard_town {
 		cache.Set(at, source);
 		store.SetResource(cache);
 		return row;
+	}
+
+	// A RemoteEvent call with an instance, as a client script would be given it now.
+	struct HeardEvent {
+		std::string From;
+		int Number = 0;
+		// Whether the argument reads as nil, and whether it has no parent.
+		bool Missing = false;
+		bool Orphan = false;
+	};
+
+	// Gives `replica` one message, and takes the calls that made ready. They are
+	// `(from, number, instance)`.
+	inline std::vector<HeardEvent> TakeEvents(Store &replica, std::span<const std::byte> message) {
+		(void)engine::script::AcceptRemoteEvent(replica, message);
+		std::vector<HeardEvent> events;
+		for (const auto &call : engine::script::TakeRemoteEvents(
+				 replica, engine::script::HostRole::OfClient(), [](Entity, bool) { return true; }
+			 )) {
+			if (call.Arguments.Items.size() < 2) continue;
+			HeardEvent &event = events.emplace_back();
+			event.From = call.Arguments.Items[0].Text;
+			event.Number = static_cast<int>(call.Arguments.Items[1].Number);
+			const Entity named =
+				call.Arguments.Items.size() < 3 ? engine::ecs::NULL_ENTITY : call.Arguments.Items[2].Instance;
+			event.Missing = !replica.Alive(named) || engine::world::IsArriving(replica, named);
+			event.Orphan = !event.Missing && replica.ParentOf(named) == engine::ecs::NULL_ENTITY;
+		}
+		return events;
 	}
 
 	// Saves a game with the world `Town`: cells of twenty metres and what `fill` puts
@@ -246,6 +279,9 @@ namespace shard_town {
 		Entity Self;
 		std::unique_ptr<engine::replication::Connector> Link;
 		std::unique_ptr<Store> Replica;
+		// Told what the server says that is none of a player's own business, such as
+		// a RemoteEvent, at the moment a client would tell its scripts.
+		std::function<void(std::span<const std::byte>)> OnMessage;
 
 	  private:
 		struct Beside {
@@ -339,10 +375,17 @@ namespace shard_town {
 			for (const auto &input : Link->Unconfirmed())
 				if (input.Tick > answer.InputThrough) carried.push_back(input);
 			REQUIRE(opened.Link->ResumeInputs(carried, answer.InputThrough));
+			auto held = Link->TakeHeld();
 			Link->Disconnect(now);
 			Link = std::move(opened.Link);
 			Socket = std::move(opened.Wire);
 			Hear();
+			if (!Link->Joined()) {
+				Link->Resume(std::move(held), now);
+			} else {
+				for (const auto &message : held)
+					Heard(message);
+			}
 			Port = beside.Route.Port;
 			Self = answer.Player;
 			World = answer.World;
@@ -357,6 +400,7 @@ namespace shard_town {
 			Link.reset();
 			Socket = Wire();
 			Replica = std::make_unique<Store>("player-replica");
+			Replica->SetResource(engine::world::Replica{});
 			Port = port;
 			Token = std::move(token);
 			Self = {};
@@ -371,18 +415,23 @@ namespace shard_town {
 		}
 
 		void Hear() {
-			Link->OnUserMessage([this](std::span<const std::byte> bytes) {
-				if (Follower.Hear(bytes, engine::core::Clock::Seconds())) return;
-				engine::game::PortalSessionMessage message;
-				engine::game::TeleportHandoff handoff;
-				if (engine::game::DecodePortalSession(bytes, message)) {
-					Refused = message.Kind == engine::game::PortalSessionKind::Refused;
-					if (Refused) return;
-					Self = message.Player;
-					World = message.World;
-				}
-				if (engine::game::DecodeTeleportHandoff(bytes, handoff)) Sent = handoff;
-			});
+			Link->OnUserMessage([this](std::span<const std::byte> bytes) { Heard(bytes); });
+		}
+
+		void Heard(std::span<const std::byte> bytes) {
+			if (Follower.Hear(bytes, engine::core::Clock::Seconds())) return;
+			engine::game::PortalSessionMessage message;
+			engine::game::TeleportHandoff handoff;
+			if (engine::game::DecodePortalSession(bytes, message)) {
+				Refused = message.Kind == engine::game::PortalSessionKind::Refused;
+				if (Refused) return;
+				Self = message.Player;
+				World = message.World;
+			} else if (engine::game::DecodeTeleportHandoff(bytes, handoff)) {
+				Sent = handoff;
+			} else if (OnMessage) {
+				OnMessage(bytes);
+			}
 		}
 
 		engine::net::NetworkProfile Network;

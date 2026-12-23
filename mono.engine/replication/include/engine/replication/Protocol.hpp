@@ -135,7 +135,22 @@ namespace engine::replication {
 	// a sound's group.
 	// Version 28 sends `gui.Layer`'s `ScreenInsets`, `ClipToDeviceSafeArea` and
 	// `SafeAreaCompatibility` in place of `IgnoreGuiInset`.
-	inline constexpr uint16_t PROTOCOL_VERSION = 28;
+	// Version 29 says up to which publication a client holds everything
+	// (`Delta::Settled`), and which one a message goes after (`User::After`).
+	inline constexpr uint16_t PROTOCOL_VERSION = 29;
+
+	// How many messages that go after the world one client may have been sent and
+	// not said it got to, and their size. The sender keeps the rest back.
+	//
+	// A receiver holds twice as many, because a client that changes shard brings
+	// those it holds along. Past that the sender does not keep to the rule, and
+	// the connection is closed. See `User::After`.
+	//
+	// @since v0.28
+	//@{
+	inline constexpr size_t MAXIMUM_STAMPED_MESSAGES = 2048;
+	inline constexpr size_t MAXIMUM_STAMPED_BYTES = size_t{4} * 1024 * 1024;
+	//@}
 
 	// The world origin a message's positions are relative to, in
 	// `world::WorldOrigin`'s terms. One byte on the wire at zero.
@@ -245,6 +260,10 @@ namespace engine::replication {
 		// The origin when the snapshot was taken, which may be older than the
 		// one its last chunk is sent under.
 		MessageOrigin Origin;
+
+		// How many `Structure` messages were sent before this was taken. What
+		// they said is in it.
+		uint32_t Structures = 0;
 	};
 
 	// One component's changed rows, for one publication.
@@ -317,6 +336,16 @@ namespace engine::replication {
 
 		// What every position in `Components` is relative to.
 		MessageOrigin Origin;
+
+		// How many `Structure` messages this client was sent before this. They
+		// travel on another channel, and a tick is not whole without them.
+		uint32_t Structures = 0;
+
+		// The newest publication whose changes a client holds all of once this
+		// tick is whole, positions and velocities of what it already had left
+		// out. Older than `Revision` when the budget left rows for later. Read
+		// from the final part alone.
+		uint64_t Settled = 0;
 	};
 
 	// Which entities a client holds, and the three ways that changes.
@@ -341,6 +370,9 @@ namespace engine::replication {
 		//
 		// @since v0.27
 		std::vector<std::byte> Owed = {};
+
+		// The publication these changes belong to, or zero when unsaid.
+		uint64_t Revision = 0;
 
 		// Entities that no longer exist anywhere.
 		std::vector<ecs::Entity> Destroyed;
@@ -381,6 +413,12 @@ namespace engine::replication {
 		// would be a feature every caller has to re-implement the recovery for,
 		// and this module already has a reliable channel.
 		std::vector<std::byte> Bytes;
+
+		// The publication this goes after, or zero for a message that waits for
+		// nothing. State travels on other channels, so without this a message
+		// could be read before the instances it names were there.
+		// See `Authority::MessageStamp` and `Replica::Await`.
+		uint64_t After = 0;
 	};
 
 	// One group of replicated state, and the digest over it.
@@ -466,6 +504,9 @@ namespace engine::replication {
 		//
 		// @since v0.26
 		uint8_t Lanes = 0;
+
+		// The newest `Delta::Settled` this client reached.
+		uint64_t Settled = 0;
 	};
 
 	// Writes an identity claim.
@@ -491,12 +532,14 @@ namespace engine::replication {
 	// @since v0.3
 	void WriteMessage(core::ByteWriter &writer, const Delta &delta);
 
-	// Sets `Delta::Final` in a delta `WriteMessage` has already encoded, for a
-	// sender that learns which part is the last one only after writing it.
+	// Sets `Delta::Final` and `Delta::Settled` in a delta `WriteMessage` has
+	// already encoded, for a sender that learns which part is the last one, and
+	// what it left out, only after writing it.
 	//
 	// @param message An encoded delta.
+	// @param settled What `Delta::Settled` says.
 	// @since v0.27
-	void MarkFinal(std::span<std::byte> message);
+	void MarkFinal(std::span<std::byte> message, uint64_t settled);
 
 	// Writes a structural change.
 	//

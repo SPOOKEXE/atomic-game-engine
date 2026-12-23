@@ -150,6 +150,89 @@ TEST_CASE("a client goes on at another host with the replica and the inputs it h
 	CHECK_FALSE(replica.Alive(left));
 }
 
+TEST_CASE(
+	"messages held for one host are heard at the next, and none is lost or turned", "[replication][shards]"
+) {
+	RegisterTypes();
+	auto ends = engine::net::MakeLoopbackTransport(4);
+	Host first(std::move(ends[0]));
+	Host second(std::move(ends[1]));
+	// Open from the start: this is about the messages and not the claim.
+	first.Open = true;
+	second.Open = true;
+	const Entity here = first.World.Create();
+	first.World.Set(here, Spot{1.0f, 0.0f});
+	REQUIRE(second.World.CreateAt(here));
+	second.World.Set(here, Spot{2.0f, 0.0f});
+
+	double now = 0.0;
+	uint64_t tick = 0;
+	Store replica{"replica"};
+	Connector old(*ends[2], first.Wire->Local(), now);
+	std::vector<std::vector<std::byte>> heard;
+	const auto hear = [&heard](std::span<const std::byte> bytes) {
+		heard.emplace_back(bytes.begin(), bytes.end());
+	};
+	old.OnUserMessage(hear);
+	const auto tickOld = [&] {
+		now += 1.0 / 60.0;
+		old.Poll(replica, now);
+		first.Tick(++tick, now);
+		old.Advance(now);
+	};
+	for (int step = 0; step < 240 && !old.Joined(); step++)
+		tickOld();
+	REQUIRE(old.Joined());
+	REQUIRE(first.Server->Links().size() == 1);
+	const ClientId client = first.Server->Links().front().Client;
+
+	// More than one tick has room for, so what is said after it has to wait.
+	for (int index = 0; index < 30000; index++)
+		first.World.Set(first.World.Create(), Spot{static_cast<float>(index), 0.0f});
+	std::vector<std::vector<std::byte>> said;
+	for (int number = 0; number < 3; number++) {
+		tickOld();
+		said.push_back(Bytes("said" + std::to_string(number)));
+		REQUIRE(first.Server->SendAfterWorld(client, said.back(), now));
+		first.Server->Advance(now);
+	}
+	// The rest of the world does not come, and what was said does.
+	for (int step = 0; step < 60; step++) {
+		now += 1.0 / 60.0;
+		old.Poll(replica, now);
+		old.Advance(now);
+		first.Server->Poll(now);
+		first.Server->Advance(now);
+	}
+	CHECK(heard.empty());
+	auto held = old.TakeHeld();
+	REQUIRE(held == said);
+	CHECK(old.TakeHeld().empty());
+
+	Connector next(*ends[3], second.Wire->Local(), now);
+	next.OnUserMessage(hear);
+	Store fresh{"fresh"};
+	const auto tickNew = [&] {
+		now += 1.0 / 60.0;
+		next.Poll(fresh, now);
+		second.Tick(++tick, now);
+		next.Advance(now);
+	};
+	next.Resume(std::move(held), now);
+	for (int step = 0; step < 240 && !next.Joined(); step++)
+		tickNew();
+	REQUIRE(next.Joined());
+	REQUIRE(second.Server->Links().size() == 1);
+	const ClientId there = second.Server->Links().front().Client;
+	said.push_back(Bytes("there"));
+	REQUIRE(second.Server->SendAfterWorld(there, said.back(), now));
+	for (int step = 0; step < 60; step++)
+		tickNew();
+	CHECK(heard == said);
+	CHECK(next.Live());
+	CHECK(next.ReplicaStats().Held == 0);
+}
+
 TEST_CASE("a standby that is sent a world before it has one is of no use", "[replication][shards]") {
 	RegisterTypes();
 	auto ends = engine::net::MakeLoopbackTransport(2);

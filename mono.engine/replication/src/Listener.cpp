@@ -228,6 +228,21 @@ namespace engine::replication {
 		return false;
 	}
 
+	bool Listener::SendAfterWorld(ClientId client, std::span<const std::byte> message, double nowSeconds) {
+		const std::optional<uint64_t> stamp = Authority_.MessageStamp(client, message.size());
+		if (!stamp) return false;
+		const auto peer = std::ranges::find(Peers, client, &Peer::Client);
+		if (peer == Peers.end() || peer->Wire == nullptr) return false;
+		core::ByteWriter writer;
+		User payload;
+		payload.Bytes.assign(message.begin(), message.end());
+		payload.After = *stamp;
+		WriteMessage(writer, payload);
+		if (!peer->Send(writer.Bytes(), nowSeconds)) return false;
+		Authority_.NoteMessage(client, *stamp, message.size());
+		return true;
+	}
+
 	bool Listener::SetSimulatedLatency(ClientId client, double milliseconds) {
 		for (Peer &peer : Peers) {
 			if (peer.Client == client && peer.Wire != nullptr) {

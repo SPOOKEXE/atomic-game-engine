@@ -12,6 +12,7 @@
 #include <engine/script/DataModel.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <array>
 #include <cstdint>
@@ -243,6 +244,8 @@ namespace engine::script {
 		if (property.Type == ecs::PropertyType::Reference && bytes == sizeof(ecs::Entity)) {
 			auto &reference = *static_cast<ecs::Entity *>(value);
 			reference = InstanceForScriptRead(store, reference, clientExecution);
+			// The change signal comes when it is there: see `ChangeQueue::Poll`.
+			if (world::IsArriving(store, reference)) reference = ecs::NULL_ENTITY;
 			// A service is at the top of the tree, under `game`.
 			static const core::Name PARENT("Parent");
 			if (reference == ecs::NULL_ENTITY && property.Name == PARENT && IsGameService(store, instance))

@@ -182,6 +182,8 @@ The destination must stay on the client's input clock, or the player is pulled b
 - While frozen, the source reports consumed input only up to the seal
   (`FrozenPortalPlayerInput`).
 - Forwarded rows drain one world step of input time per tick, not one row.
+- The destination drops rows past a gap. A resend is the oldest segment and one behind it, in turn: the oldest alone
+  moves one segment a round trip, and forwarding can close before the rest is there.
 - Forwarding closes when the first native move is applied, not when it is queued.
 - `MAXIMUM_FORWARDED_INPUTS` bounds how long a seal may last before input drops.
 

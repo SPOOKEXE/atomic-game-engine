@@ -1,3 +1,4 @@
+#include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
@@ -26,6 +27,7 @@
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/world/CellGrid.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -845,6 +847,162 @@ namespace unified {
 			result.Digest = digest.Of();
 		}
 
+		// ---------------------------------------------------------------- events
+
+		// The middle of these, and zero of none.
+		double Median(std::vector<double> values) {
+			if (values.empty()) return 0.0;
+			const auto middle = values.begin() + static_cast<ptrdiff_t>(values.size() / 2);
+			std::ranges::nth_element(values, middle);
+			return *middle;
+		}
+
+		// A busy room whose server tells its client about every part it makes. Each
+		// event is sent twice, to be heard at once and to be heard after the world, so
+		// the difference between the two is what the rule costs.
+		void RunEvents(const LabSettings &settings, const NetworkProfile &profile, LabResult &result) {
+			constexpr int PARTS = 200;
+			Host host(60.0, 1);
+			std::vector<Entity> parts;
+			for (int index = 0; index < PARTS; index++)
+				parts.push_back(host.Place(
+					{static_cast<float>(index % 20) * 4.0f, 10.0f, static_cast<float>(index / 20) * 4.0f},
+					{1.0f, 1.0f, 1.0f}
+				));
+
+			Store world{"lab.events"};
+			world.SetAdoptOnly(true);
+			world.SetResource(engine::world::Replica{});
+			auto conditions = engine::net::SettingsFor(profile, engine::net::LinkEnd::Client, settings.Seed);
+			conditions.Now = [&host] { return host.Now; };
+			engine::net::LossyTransport link(std::move(host.Ends[1]), conditions);
+			engine::replication::ConnectorSettings joining;
+			joining.Quic.Connection.ScheduleSeed = 2;
+			Connector client(link, host.Ends[0]->Local(), host.Now, joining);
+
+			struct Event {
+				Entity Part;
+				double AtOnce = -1.0;
+				double AfterWorld = -1.0;
+				// When its own part was there.
+				double PartThere = -1.0;
+			};
+			std::vector<Event> events;
+			size_t earlyAtOnce = 0;
+			size_t earlyAfterWorld = 0;
+			size_t disordered = 0;
+			size_t next = 0;
+			const auto there = [&](Entity part) {
+				return world.Alive(part) && world.ParentOf(part) != NULL_ENTITY &&
+					   !engine::world::IsArriving(world, part);
+			};
+			client.OnUserMessage([&](std::span<const std::byte> bytes) {
+				engine::core::ByteReader reader(bytes);
+				const size_t number = reader.ReadUInt32();
+				const bool after = reader.ReadBool();
+				if (reader.Failed() || number >= events.size()) return;
+				Event &event = events[number];
+				// One that is gone from the server too was heard late, not early.
+				const bool early = !there(event.Part) && host.World.Alive(event.Part);
+				(after ? event.AfterWorld : event.AtOnce) = host.Now;
+				(after ? earlyAfterWorld : earlyAtOnce) += early ? 1 : 0;
+				if (after) disordered += number == next++ ? 0 : 1;
+			});
+
+			size_t sent = 0;
+			Fingerprint digest;
+			const auto write = [](size_t number, bool after) {
+				engine::core::ByteWriter writer;
+				writer.WriteUInt32(static_cast<uint32_t>(number));
+				writer.WriteBool(after);
+				return std::vector<std::byte>(writer.Bytes().begin(), writer.Bytes().end());
+			};
+			std::vector<Entity> made;
+			const auto tick = [&](bool busy) {
+				host.Simulate();
+				if (busy) {
+					for (int index = 0; index < PARTS; index++) {
+						Transform at = *host.World.Get<Transform>(parts[static_cast<size_t>(index)]);
+						at.Frame.Position.Y =
+							10.0f + 3.0f * static_cast<float>(std::sin(host.Now * (1.0 + index % 7) + index));
+						host.World.Set(parts[static_cast<size_t>(index)], at);
+					}
+					if (host.Beat % 6 == 0) {
+						made.push_back(host.Place({0.0f, 20.0f, 0.0f}, {1.0f, 1.0f, 1.0f}));
+						events.push_back({made.back()});
+						if (made.size() > 100) {
+							host.World.DestroyInstance(made.front());
+							made.erase(made.begin());
+						}
+					}
+				}
+				host.Publish();
+				for (const auto &peer : host.Server->Links()) {
+					// What has no room is sent with a later tick, as a host does.
+					while (sent < events.size() &&
+						   host.Server->SendAfterWorld(peer.Client, write(sent, true), host.Now)) {
+						(void)host.Server->SendTo(peer.Client, write(sent, false), host.Now);
+						sent++;
+					}
+				}
+				client.Poll(world, host.Now);
+				client.Advance(host.Now);
+				for (Event &event : events)
+					if (event.PartThere < 0.0 && there(event.Part)) event.PartThere = host.Now;
+				digest.Add(client.Applied());
+				digest.Add(next);
+			};
+			while (!client.Joined() && host.Now < 60.0)
+				tick(false);
+			if (!client.Joined()) {
+				Expect(result, false, "the client never joined");
+				return;
+			}
+			Note(result, "join_seconds", host.Now);
+			for (const double until = host.Now + 60.0; host.Now < until;)
+				tick(true);
+			for (const double until = host.Now + 30.0; host.Now < until && next < events.size();)
+				tick(false);
+
+			std::vector<double> waits;
+			// How much of that is its own part coming late, which no rule can avoid.
+			std::vector<double> partsLate;
+			for (const Event &event : events) {
+				if (event.AtOnce < 0.0 || event.AfterWorld < 0.0) continue;
+				waits.push_back(std::max(event.AfterWorld - event.AtOnce, 0.0) * 1000.0);
+				if (event.PartThere >= 0.0)
+					partsLate.push_back(std::max(event.PartThere - event.AtOnce, 0.0) * 1000.0);
+			}
+			Note(result, "events", static_cast<double>(events.size()));
+			Note(result, "wait_median_ms", Median(waits));
+			Note(result, "wait_worst_ms", waits.empty() ? 0.0 : *std::ranges::max_element(waits));
+			Note(
+				result,
+				"waited_percent",
+				100.0 *
+					static_cast<double>(
+						std::ranges::count_if(waits, [](double wait) { return wait > 0.0; })
+					) /
+					static_cast<double>(std::max<size_t>(waits.size(), 1))
+			);
+			Note(result, "part_late_median_ms", Median(partsLate));
+			Note(
+				result, "part_late_worst_ms", partsLate.empty() ? 0.0 : *std::ranges::max_element(partsLate)
+			);
+			Note(result, "early_without_the_rule", static_cast<double>(earlyAtOnce));
+			Note(result, "round_trip_ms", client.LinkStats().RoundTripMilliseconds);
+			NoteNetwork(result, link);
+			Expect(result, client.Live(), "the session did not last");
+			Expect(result, next == events.size(), "an event was never heard");
+			Expect(result, disordered == 0, "events were heard out of order");
+			Expect(result, earlyAfterWorld == 0, "an event was heard before the part it names was there");
+			result.SimulatedSeconds = host.Now;
+			result.Digest = digest.Of();
+		}
+
+		constexpr std::string_view EVERY_PRESET[] = {
+			"broadband", "wifi", "mobile", "poor", "congested", "satellite", "extreme", "dropouts"
+		};
 		constexpr std::string_view EVERY_LINK[] = {
 			"broadband", "wifi", "mobile", "poor", "satellite", "extreme"
 		};
@@ -867,6 +1025,7 @@ namespace unified {
 			 "a short silence costs nothing, a long one costs the player and not the world",
 			 STEADY,
 			 RunInterruption},
+			{"events", "an event is heard after the world it was sent after", EVERY_PRESET, RunEvents},
 			{"crowd", "every one of hundreds of clients joins and sees the others", MIXED, RunCrowd},
 		};
 

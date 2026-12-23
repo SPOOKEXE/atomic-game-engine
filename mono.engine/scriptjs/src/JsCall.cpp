@@ -32,6 +32,7 @@
 #include <engine/script/ShardCopies.hpp>
 #include <engine/script/Subtree.hpp>
 #include <engine/script/WorldQueries.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <cmath>
 #include <cstdint>
@@ -1138,6 +1139,7 @@ namespace engine::script {
 			void ReturnInstance(ecs::Entity value) override {
 				const auto &role = Role();
 				value = InstanceForScriptRead(World(), value, role.Client && !role.Server);
+				if (world::IsArriving(World(), value)) value = ecs::NULL_ENTITY;
 				// Nil for a null, which this language spells `null` - see the
 				// interface. `MakeJsInstance` makes the same call.
 				Set(MakeJsInstance(Context, value));
@@ -1249,7 +1251,8 @@ namespace engine::script {
 				const auto &role = Role();
 				const bool client = role.Client && !role.Server;
 				for (const Entity value : values) {
-					if (!InstanceVisibleToScript(World(), value, client)) continue;
+					if (!InstanceVisibleToScript(World(), value, client) || world::IsArriving(World(), value))
+						continue;
 					JS_SetPropertyUint32(Context, array, written++, MakeJsInstance(Context, value));
 				}
 				return array;

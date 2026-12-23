@@ -26,6 +26,7 @@
 #include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <algorithm>
 #include <array>
@@ -256,7 +257,8 @@ namespace engine::scene {
 						 }) > 0;
 			store.Each<const PlayerCharacters>([&](ecs::Entity player, const PlayerCharacters &row) {
 				PlayerCharacters held = row;
-				if (held.Active != ecs::NULL_ENTITY && !store.Alive(held.Active))
+				if (held.Active != ecs::NULL_ENTITY &&
+					(!store.Alive(held.Active) || world::IsArriving(store, held.Active)))
 					held.Active = ecs::NULL_ENTITY;
 
 				const auto seen = std::ranges::find(changes.Known, player, &CharacterChanges::Seen::Player);

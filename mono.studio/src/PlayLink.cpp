@@ -11,6 +11,7 @@
 #include <engine/gui/Services.hpp>
 #include <engine/physics/WorkBudget.hpp>
 #include <engine/replication/Defaults.hpp>
+#include <engine/replication/QuicSession.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Localization.hpp>
 #include <engine/scene/Services.hpp>
@@ -66,27 +67,34 @@ namespace studio {
 		// character waits for it rather than walking on alone.
 		constexpr size_t MAXIMUM_PREDICTED_MOVES = 8;
 
+		// The most messages for one player that wait here for the authority to let
+		// them go. Past it they stay in the queues they come from.
+		constexpr size_t MAXIMUM_PUSHES = engine::replication::MAXIMUM_STAMPED_MESSAGES;
+
 		size_t PosedEntities(Store &store) {
 			return store.CountMatching<const engine::scene::Transform>();
 		}
 
 		// One of the game's own messages in the frame a session carries.
-		std::vector<std::byte> Framed(std::span<const std::byte> bytes) {
+		//
+		// @param after The publication it is to be heard after, or zero for none.
+		std::vector<std::byte> Framed(std::span<const std::byte> bytes, uint64_t after = 0) {
+			engine::replication::User message;
+			message.Bytes.assign(bytes.begin(), bytes.end());
+			message.After = after;
 			engine::core::ByteWriter writer;
-			engine::replication::WriteMessage(
-				writer, engine::replication::User{std::vector<std::byte>(bytes.begin(), bytes.end())}
-			);
+			engine::replication::WriteMessage(writer, message);
 			return {writer.Bytes().begin(), writer.Bytes().end()};
 		}
 
 		// What `Framed` framed, or nothing.
-		std::optional<std::vector<std::byte>> Unframed(std::span<const std::byte> message) {
+		std::optional<engine::replication::User> Unframed(std::span<const std::byte> message) {
 			engine::core::ByteReader reader(message);
 			engine::replication::Message read;
 			if (!engine::replication::ReadMessage(reader, read) ||
 				read.Kind != engine::replication::MessageKind::User)
 				return std::nullopt;
-			return std::move(read.User.Bytes);
+			return std::move(read.User);
 		}
 
 		bool IsUser(std::span<const std::byte> message) {
@@ -154,7 +162,8 @@ namespace studio {
 		engine::replication::InterpolationSettings interpolation;
 		interpolation.TickRate = tickRate;
 		RemoteRequests_.clear();
-		RemotePushes_.clear();
+		Pushes_.clear();
+		Heard_.clear();
 		engine::script::RuntimeLimits limits;
 		limits.Role.Studio = true;
 		// The replica starts empty; its client runtime must speak the language the
@@ -562,8 +571,9 @@ namespace studio {
 				(void)Server.Receive(Handle, message);
 				continue;
 			}
-			auto bytes = Unframed(message);
-			if (!bytes) continue;
+			auto user = Unframed(message);
+			if (!user) continue;
+			std::vector<std::byte> *bytes = &user->Bytes;
 			engine::script::TextChatSendRequest chat;
 			engine::scene::ToolActivationRequest use;
 			engine::game::TeleportRequest teleport;
@@ -597,29 +607,70 @@ namespace studio {
 		}
 	}
 
+	void PlayLink::Push() {
+		while (!Pushes_.empty()) {
+			std::vector<std::byte> &next = Pushes_.front();
+			const std::optional<uint64_t> stamp = Server.MessageStamp(Handle, next.size());
+			if (!stamp) return;
+			Server.NoteMessage(Handle, *stamp, next.size());
+			if (Wire_) {
+				Wire_->Down(Framed(next, *stamp));
+			} else {
+				engine::replication::User message;
+				message.Bytes = std::move(next);
+				message.After = *stamp;
+				Await(std::move(message));
+			}
+			Pushes_.pop_front();
+		}
+	}
+
+	void PlayLink::Await(engine::replication::User &&message) {
+		if (message.After == 0) {
+			Heard_.push_back(std::move(message.Bytes));
+			return;
+		}
+		// The authority sends no more than half of what the replica holds.
+		if (!Client.Await(std::move(message)))
+			ENGINE_ERROR("play: a message was lost: too many wait for the world they go after");
+	}
+
+	void PlayLink::TakeReady() {
+		for (auto &bytes : Client.TakeReady())
+			Heard_.push_back(std::move(bytes));
+		if (Client.Overdue())
+			ENGINE_ERROR(
+				"play: {} messages were lost: the world they go after did not arrive",
+				Client.TakeHeld().size()
+			);
+	}
+
 	std::vector<PlayWire::Message> PlayLink::CrossDown(std::vector<std::vector<std::byte>> &clockAnchors) {
 		const std::span<const std::vector<std::byte>> messages = Server.Outgoing(Handle);
-		for (size_t index = 0; index < messages.size(); index++)
-			if (!Wire_->Offer(messages[index])) Server.Unsent(Handle, index);
+		std::vector<size_t> unreliable;
+		for (size_t index = 0; index < messages.size(); index++) {
+			if (!Wire_->Offer(messages[index])) {
+				Server.Unsent(Handle, index);
+				continue;
+			}
+			const auto kind = engine::replication::PeekMessageKind(messages[index]);
+			if (kind && !engine::replication::QuicRouteFor(*kind).Reliable) unreliable.push_back(index);
+		}
 		for (const auto &anchor : clockAnchors)
 			Wire_->Down(Framed(anchor));
-		for (const auto &push : RemotePushes_)
-			Wire_->Down(Framed(push));
-		for (const auto &chat : ChatInbox_)
-			Wire_->Down(Framed(engine::game::EncodeTextChatMessage(chat)));
-		for (const auto &teleport : TeleportInbox_)
-			Wire_->Down(Framed(teleport));
 		clockAnchors.clear();
-		RemotePushes_.clear();
-		ChatInbox_.clear();
-		TeleportInbox_.clear();
+		Push();
 
 		Wire_->Exchange();
+		for (size_t dropped = Wire_->DroppedAtFlush(); dropped > 0 && !unreliable.empty(); dropped--) {
+			Server.Unsent(Handle, unreliable.back());
+			unreliable.pop_back();
+		}
 		std::vector<PlayWire::Message> arrived = Wire_->TakeAtClient();
 		std::erase_if(arrived, [this](const PlayWire::Message &message) {
 			if (!IsUser(message)) return false;
 			Down_.Count(message);
-			if (auto bytes = Unframed(message)) RemotePushes_.push_back(std::move(*bytes));
+			if (auto user = Unframed(message)) Await(std::move(*user));
 			return true;
 		});
 		return arrived;
@@ -766,7 +817,7 @@ namespace studio {
 				link.Deliver(store, messages, step.Report);
 				// Only a simulated network has these here: the rest of them wait
 				// for the replica to run again.
-				std::erase_if(link.RemotePushes_, [&](const auto &message) {
+				std::erase_if(link.Heard_, [&](const auto &message) {
 					return engine::scene::AcceptWeatherClockUpdate(
 						store, message, nowSeconds, roundTripSeconds
 					);
@@ -931,7 +982,8 @@ namespace studio {
 						link->RemoteRequests_.clear();
 						engine::script::DeliverRemoteEvents(
 							store, link->Player_, [link](std::span<const std::byte> message) {
-								link->RemotePushes_.emplace_back(message.begin(), message.end());
+								if (link->Pushes_.size() >= MAXIMUM_PUSHES) return false;
+								link->Pushes_.emplace_back(message.begin(), message.end());
 								return true;
 							}
 						);
@@ -955,14 +1007,16 @@ namespace studio {
 									link->Player_,
 									request
 								))
-								link->TeleportInbox_.push_back(std::move(*reply));
+								link->Pushes_.push_back(std::move(*reply));
 						link->TeleportRequests_.clear();
 						for (auto &[player, notice] :
 							 engine::game::TeleportNoticeMessages(store, link->TeleportCursor_))
-							if (player == link->Player_) link->TeleportInbox_.push_back(std::move(notice));
+							if (player == link->Player_) link->Pushes_.push_back(std::move(notice));
 						engine::script::DeliverTextChat(
 							store, link->Player_, [link](const engine::script::TextChatMessage &message) {
-								link->ChatInbox_.push_back(message);
+								if (link->Pushes_.size() >= MAXIMUM_PUSHES) return false;
+								auto encoded = engine::game::EncodeTextChatMessage(message);
+								if (!encoded.empty()) link->Pushes_.push_back(std::move(encoded));
 								return true;
 							}
 						);
@@ -1018,7 +1072,10 @@ namespace studio {
 				if (step.PhysicsBlocked) continue;
 				PlayLink &link = *step.Link;
 				std::vector<PlayWire::Message> crossed;
-				if (link.Wire_) crossed = link.CrossDown(step.ClockAnchors);
+				if (link.Wire_)
+					crossed = link.CrossDown(step.ClockAnchors);
+				else
+					link.Push();
 				const std::span<const PlayWire::Message> messages =
 					link.Wire_ ? std::span<const PlayWire::Message>(crossed)
 							   : link.Server.Outgoing(link.Handle);
@@ -1031,27 +1088,23 @@ namespace studio {
 				universe.Enter(
 					link.Replica_, [&link, &step, messages, nowSeconds, roundTripSeconds](Store &store) {
 						link.Deliver(store, messages, step.Report);
-						// Over a simulated network everything for this player is in one
-						// list, so each message is offered to its readers in turn, as a
-						// client offers them.
-						for (const auto &message : link.RemotePushes_) {
-							if (engine::script::AcceptRemoteEvent(store, message) || !link.Wire_) continue;
+						link.TakeReady();
+						// Everything for this player is in one list, so each message is
+						// offered to its readers in turn, as a client offers them.
+						const auto replicaRuntime = link.ReplicaRuntime_.lock();
+						for (const auto &message : link.Heard_) {
+							if (engine::script::AcceptRemoteEvent(store, message)) continue;
 							engine::script::TextChatMessage chat;
 							if (engine::game::DecodeTextChatMessage(message, chat))
-								link.ChatInbox_.push_back(std::move(chat));
+								engine::script::AcceptTextChatMessage(store, std::move(chat));
 							else if (!engine::scene::AcceptWeatherClockUpdate(
 										 store, message, nowSeconds, roundTripSeconds
 									 ))
-								link.TeleportInbox_.push_back(message);
+								(void)engine::game::AcceptTeleportMessage(
+									replicaRuntime.get(), store, message
+								);
 						}
-						link.RemotePushes_.clear();
-						for (auto &message : link.ChatInbox_)
-							engine::script::AcceptTextChatMessage(store, std::move(message));
-						link.ChatInbox_.clear();
-						const auto replicaRuntime = link.ReplicaRuntime_.lock();
-						for (const auto &message : link.TeleportInbox_)
-							(void)engine::game::AcceptTeleportMessage(replicaRuntime.get(), store, message);
-						link.TeleportInbox_.clear();
+						link.Heard_.clear();
 						// Out of view on the authority, so out of this world too.
 						client::ForgetReplicatedRows(store, link.Client.Forgotten());
 						link.Client.ClearForgotten();
@@ -1188,12 +1241,11 @@ namespace studio {
 		Client = engine::replication::Replica{};
 		Handle = engine::replication::ClientId{};
 		RemoteRequests_.clear();
-		RemotePushes_.clear();
+		Pushes_.clear();
+		Heard_.clear();
 		ChatSends_.clear();
 		ToolUses_.clear();
-		ChatInbox_.clear();
 		TeleportRequests_.clear();
-		TeleportInbox_.clear();
 		Wire_.reset();
 		MovesArrived_.clear();
 		LocaleSent_.clear();

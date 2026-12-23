@@ -190,7 +190,25 @@ namespace engine::replication {
 		//
 		// @param handler Called as `handler(payload)`.
 		// @since v0.13
+		//
+		// One that goes after the world comes once this end has that world, in the
+		// order they were sent. See `Replica::Await` for what ends the wait. A
+		// server that makes this end hold more than it may, or one for longer than
+		// `Replica::HELD_PUBLICATIONS`, breaks the protocol, and the connection is
+		// closed with the reason in the log.
 		void OnUserMessage(std::function<void(std::span<const std::byte>)> handler);
+
+		// The messages held for this server's world, for the connection that takes
+		// its place while the world goes on: `Resume` there, before its first
+		// `Poll` or after some of them.
+		//
+		// @since v0.28
+		//@{
+		std::vector<std::vector<std::byte>> TakeHeld() {
+			return Replica_.TakeHeld();
+		}
+		void Resume(std::vector<std::vector<std::byte>> &&held, double nowSeconds);
+		//@}
 
 		// Offers every datagram to somebody else before this connector reads it.
 		//
@@ -428,6 +446,9 @@ namespace engine::replication {
 		void Settle(double nowSeconds);
 		bool SendIdentity(double nowSeconds);
 		bool FlushContinuedInputs(double nowSeconds);
+		void DeliverUser(ecs::Store &store, std::span<const std::byte> bytes, double nowSeconds);
+		// Closes the connection because the server broke the protocol.
+		void Break(const char *why, double nowSeconds);
 
 		net::Transport *Transport_;
 

@@ -54,6 +54,10 @@ namespace studio {
 		// @return `false` when it did not fit, and the authority must be told.
 		bool Offer(std::span<const std::byte> message);
 
+		// How many of the unreliable messages `Offer` last took did not fit after
+		// all, counted from the newest. Known after `Exchange`.
+		size_t DroppedAtFlush() const;
+
 		// Puts what was sent on the wire and takes in what has arrived.
 		void Exchange();
 

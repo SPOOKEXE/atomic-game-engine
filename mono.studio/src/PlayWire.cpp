@@ -65,6 +65,10 @@ namespace studio {
 		return AuthoritySide != nullptr && AuthoritySide->Send(message, Now);
 	}
 
+	size_t PlayWire::DroppedAtFlush() const {
+		return AuthoritySide ? AuthoritySide->DroppedAtFlush() : 0;
+	}
+
 	void PlayWire::SendQueued(std::deque<Message> &queue, QuicSession *through, double nowSeconds) {
 		if (through == nullptr) return;
 		while (!queue.empty() && through->Send(queue.front(), nowSeconds))

@@ -116,12 +116,13 @@ second, for the last minute.
 | congestion | the client ends equal to the server, and the queue stays bounded |
 | streaming | what is near arrives before what is far, and all of it arrives |
 | interruption | the session lives through the gap and catches up |
+| events | a RemoteEvent is heard after the world it was sent after, and how long it waits for that ([guide](SCRIPT_REMOTE_EVENTS.md)) |
 | crowd | every client joins, each on its own kind of network, and ends equal to the server |
 | teleport | every traveller between server processes arrives |
 | failover | a killed host's world comes back and its players rejoin it |
 
 `just network-scenario streaming poor,loss-percent=20` runs one part on one
-network. The first five run in one process on a simulated clock, twice each, and
+network. The first six run in one process on a simulated clock, twice each, and
 also fail when the two runs differ. The last two use real servers.
 
 ## Shipping

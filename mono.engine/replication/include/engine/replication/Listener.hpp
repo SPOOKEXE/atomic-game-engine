@@ -135,6 +135,19 @@ namespace engine::replication {
 		// @since v0.13
 		bool SendTo(ClientId client, std::span<const std::byte> message, double nowSeconds);
 
+		// Sends a message the client reads only once it has the world as the last
+		// `Publish` had it, and after every such message before it. For what names
+		// instances: a message and the world travel on different channels.
+		//
+		// **Everything it names is there, and that is not everything it could
+		// know.** The newest position and velocity of an instance the client
+		// already had may still come after it.
+		//
+		// @return `false` as `SendTo`, and when the client has not got to as many
+		//         of these as it may hold. The caller keeps it and tries again.
+		// @since v0.28
+		bool SendAfterWorld(ClientId client, std::span<const std::byte> message, double nowSeconds);
+
 		// Sets the added one-way delay for one admitted client's outgoing stream.
 		//
 		// @return `false` when the handle is unknown or stale.

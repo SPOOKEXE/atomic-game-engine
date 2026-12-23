@@ -5591,9 +5591,9 @@ described = false
 ["components"."world.Replica"]
 name = "world.Replica"
 kind = "Data"
-size = 16
-alignment = 4
-trivial = true
+size = 40
+alignment = 8
+trivial = false
 serialisable = true
 raw_serialisation = false
 padded = true
