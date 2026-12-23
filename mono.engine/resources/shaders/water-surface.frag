@@ -135,7 +135,8 @@ void main() {
 	float axial = AxialDepth(inWorld);
 	float footprint = WaterFootprint(distance_, eye), rippled = WaterRippleFootprint(distance_, eye);
 
-	WaterSurface wave = WaterWaves(inRest, int(body.Row.Flow.w), inWater.x, footprint);
+	vec4 grain = WaterGrain(distance_, eye, footprint);
+	WaterSurface wave = WaterWaves(inRest, int(body.Row.Flow.w), inWater.x, grain);
 	vec3 waveNormal = WaterWaveNormal(inNormal, wave.Normal);
 	bool under = dot(waveNormal, eye) < 0.0 && view.Row.Eye.y < inWorld.y + 0.02;
 
@@ -196,9 +197,9 @@ void main() {
 		vec3 reflected = Reflected(inWorld, reflect(-eye, normal), WaterAway(distance_), spread);
 		colour = mix(through, reflected, fresnel);
 
-		// The sun's glitter: ripples a pixel cannot hold spread it instead.
-		float roughness = clamp(body.Row.Look.y + 0.02 * sqrt(footprint) + inFlow.w * 0.25 + 0.15 * stirred, 0.03, 0.6);
-		roughness = sqrt(sqrt(roughness * roughness * roughness * roughness + ripples * ripples));
+		// The sun's glitter: ripples and waves a pixel cannot hold spread it instead.
+		float roughness = WaterRoughness(inFlow.w, footprint, stirred,
+			ripples * ripples + WaterLostSlope(int(body.Row.Flow.w), inWater.x, grain));
 		colour += sunlight * SunGlitter(normal, eye, toSun, lit, roughness);
 
 		float shoreDepth = straight >= view.Row.Screen.z * 0.99

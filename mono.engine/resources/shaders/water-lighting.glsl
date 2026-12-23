@@ -43,10 +43,32 @@ float WaterFootprint(float distance_, vec3 eye) {
 	return WaterAway(distance_) * view.Row.Images.z / max(abs(eye.y), 0.08);
 }
 
-// The same for ripples and gusts, which lie as flat as the water at rest: the full
+// The pixel's shape for `WaterWaves`: `footprint` metres away from the eye and less
+// from side to side. Waves that run across the view show far beyond those that run
+// along it, so they do not all end at one distance. Three pixels wide, since the
+// glints on a wave are narrower than it and would flicker as the eye moves.
+vec4 WaterGrain(float distance_, vec3 eye, float footprint) {
+	vec2 away = eye.xz / max(length(eye.xz), 1e-4);
+	return vec4(away, footprint, min(3.0 * WaterAway(distance_) * view.Row.Images.z, footprint));
+}
+
+// `WaterFootprint` for ripples and gusts, which lie as flat as the water at rest: the full
 // length, or whole gusts would fall between two rows and flicker as the eye moves.
 float WaterRippleFootprint(float distance_, vec3 eye) {
 	return WaterAway(distance_) * view.Row.Images.z / max(abs(eye.y), 0.0005);
+}
+
+// The slopes of waves too short for the pixel, squared and summed over X and Z: what
+// `WaterWaves` leaves out of the normal, a highlight has to be spread by instead.
+float WaterLostSlope(int count, float fade, vec4 grain) {
+	float lost = 0.0;
+	for (int index = 0; index < count; index++) {
+		vec4 shape = waves.Row[index].Shape;
+		float seen = WaterWaveSeen(shape.xy, shape.z, grain);
+		float slope = shape.z * shape.w * fade;
+		lost += slope * slope * 0.5 * (1.0 - seen * seen);
+	}
+	return lost;
 }
 
 // The slope of the surface at rest and of the waves on it, together.
@@ -84,6 +106,15 @@ float WaterFresnel(float lit, float spread) {
 	return 0.02 + 0.98 * pow(1.0 - lit, 5.0 * exp(-2.69 * spread)) / (1.0 + 22.7 * pow(spread, 1.5));
 }
 
+// How rough the water is to the sun, `white` of it broken and `hidden` the squared
+// slopes a pixel cannot show. What only distance adds levels off, since far off the
+// hidden slopes are nearly all of it.
+float WaterRoughness(float white, float footprint, float stirred, float hidden) {
+	float blurred = 0.1 * (1.0 - exp(-0.2 * sqrt(footprint)));
+	float own = clamp(body.Row.Look.y + blurred + white * 0.25 + 0.15 * stirred, 0.03, 0.6);
+	return sqrt(sqrt(own * own * own * own + hidden));
+}
+
 // The share of the sun one pixel sends to the eye.
 float SunGlitter(vec3 normal, vec3 eye, vec3 toSun, float lit, float roughness) {
 	vec3 halfway = normalize(eye + toSun);
@@ -93,7 +124,9 @@ float SunGlitter(vec3 normal, vec3 eye, vec3 toSun, float lit, float roughness) 
 	float spreadOf = facing * facing * (squared - 1.0) + 1.0;
 	float glint = squared / max(3.14159265 * spreadOf * spreadOf, 1e-6);
 	float towards = 0.02 + 0.98 * pow(1.0 - max(dot(halfway, eye), 0.0), 5.0);
-	return min(glint * towards * 0.25 / max(lit, 0.2), 24.0) * step(0.0, toSun.y);
+	// Never less than a fifth, without a corner there.
+	float shown = sqrt(sqrt(lit * lit * lit * lit + 0.0016));
+	return min(glint * towards * 0.25 / shown, 24.0) * step(0.0, toSun.y);
 }
 
 // Foam texture carried by `flow`: two copies half a turn apart, each fading out
