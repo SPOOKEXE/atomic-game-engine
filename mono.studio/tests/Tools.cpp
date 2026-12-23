@@ -29,6 +29,7 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/render/interface/AdornmentGeometry.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -9383,9 +9384,36 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 				return item.AsText() == "Moved";
 			});
 			CHECK(listed);
-			CHECK(std::any_of(result.Items.begin(), result.Items.end(), [](const auto &item) {
-				return item.AsText() == "Path Traced";
-			}));
+			// The engine's own frames are in the list, and each name draws what it says.
+			size_t traced = 0;
+			for (const auto &item : result.Items) {
+				const engine::core::Name name(item.AsText());
+				INFO(name.Text());
+				// `Default PBR` is what nobody picked: the game's first frame, if it has any.
+				const bool unpicked = name == engine::core::Name("Default PBR");
+				CHECK(
+					engine::render::InstallWorldPipeline(
+						editor.RenderingProfiles, editor.Renderer, 41, name
+					) == engine::render::WorldPipelineKey(unpicked ? engine::core::Name("Frame") : name, 41)
+				);
+				if (engine::graph::BuiltinFrame(name) == nullptr) continue;
+				engine::script::HostValue nodes;
+				const auto asked = engine::script::HostValue::Of(item.AsText());
+				REQUIRE(
+					surface->Call("RenderPipelineService.GetNodes", std::span(&asked, 1), nodes, failure)
+				);
+				const auto has = [&](std::string_view kind) {
+					return std::ranges::any_of(nodes.Items, [&](const engine::script::HostValue &node) {
+						return std::ranges::any_of(node.Entries, [&](const auto &entry) {
+							return entry.first == "Kind" && entry.second.AsText() == kind;
+						});
+					});
+				};
+				CHECK(has("path-trace") == (item.AsText() == "Path Traced"));
+				CHECK(has("ray-trace") == item.AsText().starts_with("Ray Traced"));
+				traced += has("path-trace") || has("ray-trace") ? 1 : 0;
+			}
+			CHECK(traced == 3);
 			// A subgraph is a part of a frame, so no world can select it.
 			CHECK(std::none_of(result.Items.begin(), result.Items.end(), [](const auto &item) {
 				return item.AsText() == "engine.post";
