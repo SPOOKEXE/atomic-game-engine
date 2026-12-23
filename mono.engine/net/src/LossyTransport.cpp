@@ -144,6 +144,14 @@ namespace engine::net {
 		lane.Held.clear();
 	}
 
+	void LossyTransport::Hasten(Lane &lane, double latestSeconds) {
+		for (std::vector<Waiting> *waiting : {&lane.Pending, &lane.Held})
+			for (Waiting &datagram : *waiting)
+				datagram.DueSeconds = std::min(datagram.DueSeconds, latestSeconds);
+		// Those due at the same moment now go by their order.
+		std::ranges::make_heap(lane.Pending, LATER);
+	}
+
 	bool LossyTransport::TakeDue(Lane &lane, double nowSeconds, Waiting &out) {
 		if (lane.Pending.empty() || lane.Pending.front().DueSeconds > nowSeconds) return false;
 		std::ranges::pop_heap(lane.Pending, LATER);
@@ -351,9 +359,18 @@ namespace engine::net {
 		Settings_.Outbound = outbound;
 		In.Active = inbound.Active();
 		Out.Active = outbound.Active();
+		// Nothing passes what is ahead of it, so what a very slow link was to
+		// deliver in hours would hold up everything sent after the change.
+		const double now = Clock();
+		const double inboundLatest = now + inbound.LongestWaitSeconds();
+		const double outboundLatest = now + outbound.LongestWaitSeconds();
+		Hasten(In, inboundLatest);
+		Hasten(Out, outboundLatest);
 		for (auto &[peer, link] : Links) {
-			link.Inbound.SetConditions(inbound);
-			link.Outbound.SetConditions(outbound);
+			link.Inbound.SetConditions(inbound, now);
+			link.Outbound.SetConditions(outbound, now);
+			link.InboundDue = std::min(link.InboundDue, inboundLatest);
+			link.OutboundDue = std::min(link.OutboundDue, outboundLatest);
 		}
 	}
 

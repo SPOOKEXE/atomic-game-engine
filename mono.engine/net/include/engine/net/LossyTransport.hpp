@@ -198,7 +198,9 @@ namespace engine::net {
 		void Close() override;
 
 		// Changes the conditions while the link runs. The numbering goes on, so
-		// a change made at the same datagram gives the same run again.
+		// a change made at the same datagram gives the same run again. What is
+		// already on its way arrives when it was going to, or after the longest
+		// wait of the new conditions when that is sooner, and still in order.
 		//
 		// @since v0.28
 		void SetConditions(const DirectionConditions &inbound, const DirectionConditions &outbound);
@@ -285,6 +287,8 @@ namespace engine::net {
 		};
 
 		double Clock() const;
+		// Brings what waits forward to `latestSeconds`, in the order it has.
+		static void Hasten(Lane &lane, double latestSeconds);
 		bool Interrupted(double nowSeconds);
 		PeerLink &LinkTo(const Endpoint &peer);
 		// Holds `fate` against one datagram: loses it, queues its copies, or

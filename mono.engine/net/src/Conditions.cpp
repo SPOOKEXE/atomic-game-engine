@@ -245,6 +245,10 @@ namespace engine::net {
 			   ReorderChance > 0.0f || BytesPerSecond > 0.0 || InterruptForSeconds > 0.0;
 	}
 
+	double DirectionConditions::LongestWaitSeconds() const {
+		return (BytesPerSecond > 0.0 ? QueueBytes / BytesPerSecond : 0.0) + LatencySeconds + JitterSeconds;
+	}
+
 	bool DirectionConditions::Interrupted(double openSeconds) const {
 		if (InterruptForSeconds <= 0.0 || openSeconds < InterruptAtSeconds) return false;
 		const double since = openSeconds - InterruptAtSeconds;
@@ -425,11 +429,14 @@ namespace engine::net {
 		return chance > 0.0f && core::Random::Float(static_cast<uint32_t>(Number), Seed ^ salt) < chance;
 	}
 
-	void LinkConditioner::SetConditions(const DirectionConditions &conditions) {
-		// An interruption is counted from here, so asking for one now is not
-		// answered by one that would have been over long ago. What already waits
-		// for the link leaves when it was going to.
+	void LinkConditioner::SetConditions(const DirectionConditions &conditions, double nowSeconds) {
+		// What waits is bytes, not a time: a very low rate can owe hours, and a
+		// faster link does not inherit them.
+		const double queued = QueuedBytes(nowSeconds);
 		Settings = conditions;
+		ClearAt = nowSeconds + (Settings.BytesPerSecond > 0.0 ? queued / Settings.BytesPerSecond : 0.0);
+		// An interruption is counted from here, so asking for one now is not
+		// answered by one that would have been over long ago.
 		OpenedAt.reset();
 		if (Settings.BurstChance <= 0.0f || Settings.BurstDatagrams <= 0.0f) InBurst = false;
 	}

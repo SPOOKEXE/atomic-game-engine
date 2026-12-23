@@ -74,6 +74,10 @@ namespace engine::net {
 		// Whether any number here changes what a link does.
 		bool Active() const;
 
+		// The longest a datagram this link takes can wait: a full queue at a
+		// limited rate, the latency and all of the jitter.
+		double LongestWaitSeconds() const;
+
 		// Whether the link is interrupted this long after its first datagram.
 		bool Interrupted(double openSeconds) const;
 
@@ -231,8 +235,11 @@ namespace engine::net {
 
 		// Changes the conditions and keeps the count, so a change part way
 		// through a run is as repeatable as the run. The interruption times
-		// start again from the next datagram.
-		void SetConditions(const DirectionConditions &conditions);
+		// start again from the next datagram. The bytes that wait for the
+		// link keep their place in its queue and leave at the new rate.
+		//
+		// @param nowSeconds The same clock as `Offer`'s.
+		void SetConditions(const DirectionConditions &conditions, double nowSeconds);
 
 		const DirectionConditions &Conditions() const {
 			return Settings;

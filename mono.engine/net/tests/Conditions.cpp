@@ -268,6 +268,7 @@ TEST_CASE("the rates that come out are the rates asked for", "[net][conditions]"
 }
 
 TEST_CASE("a limited link delays what it queues and loses what does not fit", "[net][conditions]") {
+	std::string error;
 	// Twice what the link carries, for ten seconds.
 	const DirectionConditions narrow{.BytesPerSecond = 10'000.0, .QueueBytes = 5000};
 	LinkConditioner link(narrow, 1);
@@ -293,6 +294,18 @@ TEST_CASE("a limited link delays what it queues and loses what does not fit", "[
 	LinkConditioner tiny({.BytesPerSecond = 1000.0, .QueueBytes = 100}, 1);
 	CHECK(tiny.Offer(1200, 0.0).Lost == LossCause::None);
 	CHECK(tiny.Offer(10, 0.0).Lost == LossCause::Queue);
+
+	// A rate so low that one datagram takes hours. Once it is raised the link owes
+	// those bytes at the new rate, and a change that raises nothing changes nothing.
+	const auto crawl = ParseProfileSpec("off,rate-kbps=0.001", {}, error);
+	REQUIRE(crawl);
+	LinkConditioner slow(crawl->Up, 1);
+	CHECK(slow.Offer(1200, 0.0).DelaySeconds > 9000.0);
+	slow.SetConditions(crawl->Up, 1.0);
+	CHECK(slow.Offer(10, 1.0).DelaySeconds > 9000.0);
+	slow.SetConditions(narrow, 2.0);
+	CHECK(slow.QueuedBytes(2.0) == Catch::Approx(1210.0).margin(1.0));
+	CHECK(slow.Offer(1000, 2.5).DelaySeconds == Catch::Approx(0.1));
 }
 
 TEST_CASE("an interruption comes when it is due and again when it repeats", "[net][conditions]") {
@@ -310,7 +323,7 @@ TEST_CASE("an interruption comes when it is due and again when it repeats", "[ne
 	// Asked for part way through a run, it is counted from there.
 	LinkConditioner link({.LatencySeconds = 0.01}, 1);
 	CHECK(link.Offer(10, 0.0).Lost == LossCause::None);
-	link.SetConditions({.InterruptForSeconds = 1.0});
+	link.SetConditions({.InterruptForSeconds = 1.0}, 0.0);
 	CHECK(link.Offer(10, 50.0).Lost == LossCause::Interrupted);
 	CHECK(link.Offer(10, 51.0).Lost == LossCause::None);
 	CHECK(link.Offered() == 3);

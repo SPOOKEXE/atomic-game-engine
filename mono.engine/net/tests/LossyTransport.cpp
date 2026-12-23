@@ -475,3 +475,26 @@ TEST_CASE("conditions changed part way through give the same run again", "[net][
 	// Nothing was touched before the change.
 	CHECK(std::vector(first.begin(), first.begin() + 100) == Numbered(100));
 }
+
+TEST_CASE("a link whose rate is raised does not wait for what the old rate owed", "[net][transport][lossy]") {
+	for (const engine::net::DirectionConditions &after :
+		 {engine::net::DirectionConditions{.LatencySeconds = 0.05, .BytesPerSecond = 100'000.0},
+		  engine::net::DirectionConditions{.LatencySeconds = 0.05}}) {
+		INFO("rate " << after.BytesPerSecond);
+		ManualSeconds = 0.0;
+		LossSettings settings;
+		settings.Now = ManualNow;
+		// A fifth of a byte a second: "crawled" is due in 35 seconds.
+		settings.Inbound.BytesPerSecond = 0.2;
+		Link link(settings);
+		link.Say("crawled");
+		CHECK(link.Heard().empty());
+
+		ManualSeconds = 1.0;
+		link.Receiver->SetConditions(after, {});
+		link.Say("sent after");
+		CHECK(link.Heard().empty());
+		ManualSeconds = 2.0;
+		CHECK(link.Heard() == std::vector<std::string>{"crawled", "sent after"});
+	}
+}
