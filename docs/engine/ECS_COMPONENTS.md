@@ -326,6 +326,7 @@ state until v0.19.
 | `scene.LightingService` | 44 | 4 | yes | yes | . | . | . | On the single `Lighting` service instance: ambient and outdoor ambient colour, sun brightness, time of day, geographic latitude and the default render feature policy. |
 | `scene.LocalMoveIntent` | 88 | 8 | yes | yes | . | . | yes | Resource on a client: the local player's move, facing and jump request from `Player:Move`, `Player:SetFacingDirection` and `Humanoid.Jump`, with the portal crossing the move was read against, and the `HipHeight` and `PlatformStand` a script set on its own character. Sent as a move input or applied through the player's lease; never replicated. |
 | `scene.LocalPlayer` | 8 | 8 | yes | yes | . | . | yes | Resource: the `Player` this host is looking through, or null on a server. It backs the `Players.LocalPlayer` property. |
+| `scene.LocalRenderingProfile` | 4 | 4 | yes | . | . | . | yes | Resource: the frame a script on a joined machine picked for that machine alone, before the one the server sends. Never saved or replicated. |
 | `scene.LocalSound` | 120 | 8 | yes | . | . | . | . | What a client's own scripts changed on a server's sound, kept until the server changes the same field. Local and never saved. |
 | `scene.LocalSoundGroup` | 8 | 4 | yes | . | . | . | . | `scene.LocalSound` for a sound group's volume. |
 | `scene.LocalTagNames` | 24 | 8 | yes | . | . | . | yes | Resource: the tag names a replica's own scripts registered, put back into the `TagTable` each time the authority's arrives. |
@@ -568,4 +569,4 @@ state until v0.19.
 
 ---
 
-479 components registered by the engine, 0 without a description.
+480 components registered by the engine, 0 without a description.

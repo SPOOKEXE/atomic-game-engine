@@ -1055,8 +1055,16 @@ namespace engine::scene {
 			return property;
 		}
 
+		core::Name ProfileOn(const Store &store, Entity lighting) {
+			if (const auto *own = store.Resource<LocalRenderingProfile>(); own && own->Profile.IsValid())
+				return own->Profile;
+			const auto *settings = store.Get<RenderingProfileSettings>(lighting);
+			return settings == nullptr ? core::Name{} : settings->Profile;
+		}
+
 		// `Lighting.RenderingProfile`. Any name is kept: which frames exist is the
-		// drawing host's to know, and a server has none of them.
+		// drawing host's to know, and a server has none of them. A joined machine may pick
+		// its own, as a graphics menu does, which leaves the server's row alone.
 		PropertyDescriptor RenderingProfileProperty() {
 			PropertyDescriptor property;
 			property.Name = core::Name("RenderingProfile");
@@ -1065,13 +1073,17 @@ namespace engine::scene {
 			property.Kind = PropertyKind::Computed;
 			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<RenderingProfileSettings>()});
 			property.Writes = property.Reads;
+			property.ReplicaLocalWrite = true;
 			property.Get = [](const Store &store, Entity instance, void *out) -> bool {
-				const auto *settings = store.Get<RenderingProfileSettings>(instance);
-				*static_cast<core::Name *>(out) = settings == nullptr ? core::Name{} : settings->Profile;
+				*static_cast<core::Name *>(out) = ProfileOn(store, instance);
 				return true;
 			};
 			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
 				const RenderingProfileSettings chosen{*static_cast<const core::Name *>(value)};
+				if (store.AdoptOnly()) {
+					store.SetResource(LocalRenderingProfile{chosen.Profile});
+					return true;
+				}
 				if (auto *settings = store.GetMutable<RenderingProfileSettings>(instance))
 					*settings = chosen;
 				else
@@ -1216,7 +1228,8 @@ namespace engine::scene {
 			 "Full traces every pixel; Half traces a quarter and upsamples by depth."},
 			{"ScreenSpaceReflections", "Screen-space reflection quality: Off, Half or Full."},
 			{"RenderingProfile",
-			 "Frame this world is drawn with, such as Ray Traced Quality; empty uses the world's setting."},
+			 "Frame this world is drawn with, such as Ray Traced Quality; empty uses the world's setting. "
+			 "A LocalScript sets it for its own player."},
 		};
 
 		ClassId RegisterServiceTree() {
@@ -1670,8 +1683,7 @@ namespace engine::scene {
 
 	core::Name RenderingProfileOf(const Store &store) {
 		static const core::Name LIGHTING("Lighting");
-		const auto *settings = store.Get<RenderingProfileSettings>(ServiceOf(store, Classes::Find(LIGHTING)));
-		return settings == nullptr ? core::Name{} : settings->Profile;
+		return ProfileOn(store, ServiceOf(store, Classes::Find(LIGHTING)));
 	}
 
 	Entity SoundServiceOf(const Store &store) {

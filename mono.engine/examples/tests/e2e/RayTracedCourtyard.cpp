@@ -1,5 +1,5 @@
 // The courtyard that shows the engine's frames one after another: it asks for one
-// of them by name, and every name its key steps through is one the engine has.
+// of them by name, and its key steps through every one the engine has for it.
 
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -10,15 +10,16 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Input.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <string>
+#include <vector>
 
 TEST_SUITE_ID("engine.examples.e2e.raytracedcourtyard")
 TEST_TIER("e2e")
@@ -58,21 +59,34 @@ TEST_CASE("the courtyard steps through frames the engine has", "[examples][scene
 	CHECK(chosen == Name("Ray Traced Quality"));
 	CHECK(engine::graph::BuiltinFrame(chosen) != nullptr);
 
-	// The list in the client's script, in its own words.
-	std::ifstream input(
-		engine::core::Paths::Assets() / "examples" / "scripts" / "client" / "DemoCameras" /
-			"RayTracedCourtyard.client.luau",
-		std::ios::binary
-	);
-	REQUIRE(input);
-	const std::string script(std::istreambuf_iterator<char>(input), {});
-	CHECK(script.find("\"Default PBR\"") != std::string::npos);
+	// E goes on from the one on show, and round past the last.
+	store.SetResource(engine::scene::InputState{});
+	const auto press = [&](bool shift) {
+		using engine::scene::KeyCode;
+		for (const bool down : {true, false}) {
+			auto *input = store.ResourceMutable<engine::scene::InputState>();
+			input->Previous = input->Down;
+			input->Down.Set(KeyCode::LeftShift, shift);
+			input->Down.Set(KeyCode::E, down);
+			systems.Tick(store, 1.0f / 60.0f);
+		}
+		return engine::scene::RenderingProfileOf(store);
+	};
+	CHECK(press(false) == Name("Path Traced"));
+	std::vector<Name> stepped;
+	do {
+		stepped.push_back(press(false));
+		INFO(stepped.back().Text());
+		REQUIRE(engine::graph::BuiltinFrame(stepped.back()) != nullptr);
+	} while (stepped.back() != Name("Path Traced") && stepped.size() < 16);
+	// The cheapest first. The rest of the default ones are for other cameras.
+	CHECK(stepped.front() == Name("Default PBR"));
 	for (const Name frame : engine::graph::BuiltinFrames()) {
-		// The rest of the default ones are for other cameras.
-		if (frame.Text().starts_with("Default")) continue;
 		INFO(frame.Text());
-		CHECK(script.find("\"" + std::string(frame.Text()) + "\"") != std::string::npos);
+		const bool shown = std::ranges::find(stepped, frame) != stepped.end();
+		CHECK(shown == (frame == Name("Default PBR") || !frame.Text().starts_with("Default")));
 	}
+	CHECK(press(true) == Name("Ray Traced Quality"));
 
 	// What turns moves by itself, so the picture has a moving shadow to follow.
 	const Entity arm = store.FindFirstChild(engine::scene::WorkspaceOf(store), "ArmLong");

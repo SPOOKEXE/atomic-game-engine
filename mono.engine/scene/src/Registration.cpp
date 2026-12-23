@@ -3370,6 +3370,10 @@ namespace engine::scene {
 		{"scene.RenderingProfileSettings",
 		 "`Lighting.RenderingProfile`: the frame a host draws this world with, by name; a service "
 		 "without one leaves the world its own setting. Presentation only."},
+		{"scene.LocalRenderingProfile",
+		 "Resource: the frame a script on a joined machine picked for that machine alone, before the one the "
+		 "server sends. Never saved or replicated.",
+		 true},
 	};
 
 	void RegisterSceneComponents() {
@@ -4352,6 +4356,8 @@ namespace engine::scene {
 					settings[index].Profile = reader.ReadName();
 			}
 		);
+		// Appended for the same reason.
+		RegisterUnsaved<LocalRenderingProfile>("scene.LocalRenderingProfile");
 	}
 
 	void RegisterSceneClasses() {
