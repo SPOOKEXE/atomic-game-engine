@@ -4,8 +4,8 @@
 // atlas, and read back as a flat square that lights and shades like the mesh.
 //
 // `impostor-common.glsl` says how an atlas is laid out. One is made on this
-// machine the first time something small on the screen asks for it, a row of
-// views a frame, and nothing is written to disk. Before it is used its picture is
+// machine the first time something small on the screen asks for it, a few views a
+// frame, and nothing is written to disk. Before it is used its picture is
 // compared with the mesh's from directions it was not baked from. A mesh it does
 // not do justice, such as a bare tree or a lattice, is refused and keeps its
 // coarsest mesh.
@@ -44,6 +44,15 @@ namespace engine::render {
 	inline constexpr uint32_t IMPOSTOR_SAMPLES = 4;
 	// The most atlases at once: 256 MiB of them.
 	inline constexpr size_t MAXIMUM_IMPOSTORS = 16;
+
+	// Triangles a frame may draw to make one, which any device fast enough for this
+	// engine does in under 2 ms. One view of a larger mesh is drawn whole.
+	inline constexpr uint64_t IMPOSTOR_FRAME_TRIANGLES = 1'000'000;
+	// Vertices a frame may read to find a mesh's box, a small share of a millisecond.
+	inline constexpr size_t IMPOSTOR_FRAME_VERTICES = 100'000;
+
+	// Views of a mesh a frame draws, of the `left` that are still wanted.
+	uint32_t ImpostorViewsAFrame(uint64_t triangles, uint32_t left);
 
 	// How well an impostor matched its mesh.
 	struct ImpostorMatch {
@@ -86,7 +95,19 @@ namespace engine::render {
 		glm::vec3 Centre{0.0f};
 		glm::vec3 Half{1.0f};
 	};
-	ImpostorBox ImpostorBoxOf(const MeshTable &meshes, const MeshEntry &mesh);
+	// Finds it, some vertices at a time.
+	struct ImpostorBoxReader {
+		ImpostorBox Box;
+
+		// Looks at up to `most` more vertices of a mesh, which stays the same until this
+		// says that `Box` is right.
+		bool Read(const MeshTable &meshes, const MeshEntry &mesh, size_t most);
+
+	  private:
+		size_t Next = 0;
+		// Of the furthest vertex so far, squared.
+		float Furthest = 0.0f;
+	};
 
 	// From the mesh to the clip space of a view's own tile.
 	glm::mat4 ImpostorClip(const ImpostorBox &box, const ImpostorAxes &axes);
@@ -108,10 +129,15 @@ namespace engine::render {
 		const MeshEntry *Mesh = nullptr;
 		// Triangles a frame it would save. The most saved is baked first.
 		double Worth = 0.0;
-		// Draws every view of `axes`, each in its own column of the open pass
-		// (`ImpostorColumn`), and binds all it needs. False when it could not.
+		// Draws every view of the span, the first in the column given and each in the
+		// next one of the open pass (`ImpostorColumn`), and binds all it needs. False
+		// when it could not.
 		std::function<bool(
-			SDL_GPUCommandBuffer *, SDL_GPURenderPass *, const ImpostorBox &, std::span<const ImpostorAxes>
+			SDL_GPUCommandBuffer *,
+			SDL_GPURenderPass *,
+			const ImpostorBox &,
+			std::span<const ImpostorAxes>,
+			uint32_t
 		)>
 			Draw;
 	};
@@ -149,8 +175,8 @@ namespace engine::render {
 		// Whether `Step` has something to do.
 		bool Pending() const;
 
-		// Does the frame's share of the work: one row of views, or the check of a
-		// whole atlas. Outside any pass.
+		// Does the frame's share of the work: some views of a row, or of the check of
+		// a whole atlas. Outside any pass.
 		void Step(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command);
 
 		// Says whether a command buffer `Step` recorded into reached the device.
@@ -172,6 +198,10 @@ namespace engine::render {
 		// Bytes of the atlases, and of what a bake needs beside them.
 		uint64_t Bytes() const;
 		uint64_t WorkBytes() const;
+		// Triangles the last `Step` that drew anything drew.
+		uint64_t WorkTriangles() const {
+			return Drawn;
+		}
 		// The last check of a key, if it has had one.
 		const ImpostorMatch *MatchOf(uint64_t key) const;
 		//@}
@@ -206,7 +236,7 @@ namespace engine::render {
 		void ReleaseWork(SDL_GPUDevice *device);
 		// Makes room for one more atlas. False when this frame uses them all.
 		bool Room(SDL_GPUDevice *device);
-		// Draws one row of views and averages it down to tiles.
+		// Draws the next views of a row, and averages it down to tiles after the last.
 		bool DrawRow(
 			SDL_GPUCommandBuffer *command,
 			const ImpostorSubject &subject,
@@ -218,6 +248,8 @@ namespace engine::render {
 		// Reads a drawn check back, without waiting for the device.
 		void Settle(RendererAccess::Impl &state);
 		void Abandon();
+		// To the start of a bake.
+		void Rewind();
 		// Ends the bake in hand with an answer. Images nobody will see are released
 		// when the next view begins, because this one may still draw them.
 		void Answer(bool shown);
@@ -235,6 +267,11 @@ namespace engine::render {
 		// The one being made, by key, or zero.
 		uint64_t Making = 0;
 		uint32_t Row = 0;
+		// Views of the row in hand that are drawn.
+		uint32_t Column = 0;
+		ImpostorBoxReader Reader;
+		bool Boxed = false;
+		uint64_t Drawn = 0;
 		uint64_t MadeAt = 0;
 		// The command buffer the last step was recorded into, until it is known to
 		// have been submitted.

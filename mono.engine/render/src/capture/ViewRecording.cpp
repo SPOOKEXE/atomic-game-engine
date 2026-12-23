@@ -558,13 +558,14 @@ namespace engine::render {
 			// Hide distances are per view: each view measures from its own eye.
 			if (scene::AnyLodHider(Prepared.Instances)) {
 				ENGINE_PROFILE_CAT("hide by distance", core::ProfileCategory::Render);
+				const scene::Viewer afar = Input.VisibilityViewer.Afar();
 				scene::HideByDistance(
 					Prepared.Instances,
-					Input.VisibilityViewer.Position,
+					afar.Position,
 					State->DrawableNear,
 					State->DrawableHidden,
 					&State->DrawableNearHidden,
-					Input.VisibilityViewer.DistanceScale()
+					afar.DistanceScale()
 				);
 				State->DrawableHidden.swap(State->DrawableNearHidden);
 				Prepared.Instances = State->DrawableNear;
@@ -948,6 +949,7 @@ namespace engine::render {
 			graph::FitDirectionalLight(Prepared.DirectionalShadowBounds, sun, SHADOW_RESOLUTION);
 		Prepared.FarLightViewProjection = Prepared.LightViewProjection;
 		Prepared.SunCascade = false;
+		Prepared.SunMiddle = false;
 		static_assert(SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION == SHADOW_RESOLUTION);
 
 		// Focuses the fit on the eye in a large world: a near cascade around the
@@ -959,6 +961,13 @@ namespace engine::render {
 			focus.Maximum != Prepared.DirectionalShadowBounds.Maximum) {
 			Prepared.LightViewProjection = graph::FitDirectionalLight(focus, sun, SHADOW_RESOLUTION);
 			Prepared.SunCascade = true;
+			const core::AABB &world = Prepared.DirectionalShadowBounds;
+			const core::AABB about = graph::DirectionalShadowDomain(world, Prepared.Focus, SUN_MIDDLE_REACH);
+			Prepared.SunMiddle = seen < SUN_MIDDLE_REACH * 0.5f &&
+								 (about.Minimum != world.Minimum || about.Maximum != world.Maximum);
+			if (Prepared.SunMiddle)
+				Prepared.MiddleLightViewProjection =
+					graph::FitDirectionalLight(about, sun, SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION);
 		}
 	}
 

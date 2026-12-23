@@ -13,6 +13,7 @@
 #include "RendererAccess.hpp"
 #include "raytrace/GeometryScene.hpp"
 #include "raytrace/RowMatcher.hpp"
+#include "raytrace/SurfaceMeans.hpp"
 
 #include <engine/parallel/Tasks.hpp>
 #include <engine/render/SceneLight.hpp>
@@ -173,6 +174,10 @@ namespace engine::render {
 		// Sends what changed. False when the device refused a buffer.
 		bool Upload(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command);
 
+		// Asks for the average colours of the surface shaders nobody has averaged yet,
+		// from the rows of the frame being recorded. After `Upload`, outside any pass.
+		void AskMeans(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command);
+
 		// Binds the six storage buffers `ray-scene.glsl` declares.
 		void Bind(SDL_GPUComputePass *pass) const;
 
@@ -216,7 +221,8 @@ namespace engine::render {
 		float Coarseness = 1.0f;
 		// Whether another `Sync` would get further.
 		bool Working() const {
-			return Lost ? false : Behind || Regrading || PosesWaiting > 0 || !Progress.Complete();
+			return Lost ? false
+						: Behind || Regrading || PosesWaiting > 0 || AwaitsMeans || !Progress.Complete();
 		}
 		bool Complete() const {
 			return !Working() && MissingRows == 0;
@@ -484,6 +490,35 @@ namespace engine::render {
 			uint32_t RoughnessChannel = 255, MetalnessChannel = 255;
 		};
 		std::vector<Average> Averages;
+		// A look whose colour comes from a surface shader, which a ray cannot run.
+		struct Painted {
+			HeldLook *Look = nullptr;
+			// The look, and the look but for its values.
+			uint64_t Key = 0, Kind = 0;
+			core::Name Shader, ShaderOwner, Owner, World, ViewWorld;
+			// The images the shader may read.
+			std::array<core::Name, 3> Reads;
+			// Of the shader and its images, or zero while they are not here.
+			uint64_t Stamp = 0;
+			bool Settled = false;
+			// Whether the look wears a guess until its average is here.
+			bool Guessed = false;
+
+			uint64_t Asks() const {
+				return Key ^ Stamp * 0x9E3779B97F4A7C15ull;
+			}
+		};
+		std::vector<Painted> Paints;
+		// An average is on its way, and the `Sync` before which none is looked for
+		// after a search that found nothing to draw.
+		bool AwaitsMeans = false;
+		uint64_t AskAgain = 0;
+		static uint64_t StampOf(RendererAccess::Impl &state, const Painted &paint);
+		void Paint(HeldLook &look, const glm::vec3 &colour);
+		// Puts on the guess, or with its inverse takes it off again.
+		void Shade(HeldLook &look, float by);
+		// Puts on the averages that arrived.
+		void WearMeans(RendererAccess::Impl &state);
 		// Material rows whose colour found no layer free.
 		struct Lack {
 			uint32_t Row = 0;
@@ -539,6 +574,7 @@ namespace engine::render {
 			uint64_t RetryAt = 0;
 		};
 		std::vector<World> Worlds;
+		SurfaceMeans Means;
 		uint64_t Uses = 0;
 		// Repeats and blends, for every layer and the sky.
 		SDL_GPUSampler *Sampler = nullptr;

@@ -18,7 +18,8 @@ layout(set = 1, binding = 0, std430) buffer Buckets { uvec4 rows[]; } buckets;
 layout(set = 1, binding = 1, std430) writeonly buffer Visible { uvec2 rows[]; } visible;
 layout(set = 2, binding = 0) uniform Cull {
 	vec4 Planes[6];
-	// The eye, and what its lens multiplies distances by.
+	// The eye, and what its lens multiplies distances by. Below zero the rays are
+	// parallel, and it is minus the distance of every plant.
 	vec4 Eye;
 	// How many chunks, groups in a row of the dispatch, levels to skip, and
 	// whether levels fade.
@@ -50,7 +51,7 @@ void main() {
 	for (uint plane = 0u; plane < 6u; plane++)
 		if (dot(cull.Planes[plane].xyz, centre) + cull.Planes[plane].w < -radius) return;
 
-	float away = distance(centre, cull.Eye.xyz) * cull.Eye.w / scale;
+	float away = (cull.Eye.w < 0.0 ? -cull.Eye.w : distance(centre, cull.Eye.xyz) * cull.Eye.w) / scale;
 	float hidden = kind.Shape.z;
 	if (away >= hidden) return;
 	uint levels = kind.Levels.x;

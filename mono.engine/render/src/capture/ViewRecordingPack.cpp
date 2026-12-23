@@ -122,6 +122,7 @@ namespace engine::render {
 			State->SlotPackedPbrChannels.resize(uploadCount);
 			State->SlotResample.resize(uploadCount);
 			State->SlotShadowDetail.resize(uploadCount);
+			State->SlotBox.resize(sceneCount);
 			State->SlotTwoSided.resize(uploadCount);
 			State->SlotShader.resize(uploadCount);
 			State->SlotTags.resize(uploadCount);
@@ -155,47 +156,49 @@ namespace engine::render {
 		}
 
 		const core::Name viewWorld = Input.Source->WorldName;
-		const auto writeMetadata =
-			[&](uint32_t drawSlot, const scene::DrawInstance &instance, const MeshEntry *mesh) {
-				State->SlotMesh[drawSlot] = mesh;
-				State->SlotTexture[drawSlot] = instance.Texture;
-				State->SlotContentOwner[drawSlot] = Input.Source->ContentOwnerOf(instance.SourceWorld);
-				State->SlotShaderOwner[drawSlot] = State->ShaderOwnerOf(*Input.Source, instance.SourceWorld);
-				State->SlotImageGraphWorld[drawSlot] =
-					instance.SourceWorld.IsValid() ? instance.SourceWorld : viewWorld;
-				State->SlotImageGraphFallbackWorld[drawSlot] = viewWorld;
-				State->SlotNormalMap[drawSlot] = instance.NormalMap;
-				State->SlotRoughnessMap[drawSlot] = instance.RoughnessMap;
-				State->SlotOcclusionMap[drawSlot] = instance.OcclusionMap;
-				State->SlotHeightMap[drawSlot] = instance.HeightMap;
-				State->SlotMetalnessMap[drawSlot] = instance.MetalnessMap;
-				State->SlotEmissiveMap[drawSlot] = instance.EmissiveMap;
-				State->SlotPackedPbrMap[drawSlot] = instance.PackedPbrMap;
-				State->SlotSpecularFactor[drawSlot] = instance.SpecularFactor;
-				State->SlotTransmissionFactor[drawSlot] = instance.TransmissionFactor;
-				State->SlotIndexOfRefraction[drawSlot] = instance.IndexOfRefraction;
-				State->SlotThickness[drawSlot] = instance.Thickness;
-				State->SlotMaterialTexture0[drawSlot] = instance.MaterialTexture0;
-				State->SlotMaterialTexture1[drawSlot] = instance.MaterialTexture1;
-				auto &materialValues = State->SlotMaterialValues[drawSlot];
-				std::copy(
-					std::begin(instance.MaterialParameters),
-					std::end(instance.MaterialParameters),
-					std::begin(materialValues.Values)
-				);
-				materialValues.Mask = instance.MaterialParameterMask;
-				State->SlotPackedPbrChannels[drawSlot] = glm::vec4{
-					static_cast<float>(instance.RoughnessChannel),
-					static_cast<float>(instance.OcclusionChannel),
-					static_cast<float>(instance.HeightChannel),
-					static_cast<float>(instance.MetalnessChannel),
-				};
-				State->SlotResample[drawSlot] = instance.Resample;
-				State->SlotShadowDetail[drawSlot] = instance.Alpha != scene::AlphaMode::Opaque;
-				State->SlotTwoSided[drawSlot] = instance.Surface >= 0;
-				State->SlotShader[drawSlot] = instance.Shader;
-				State->SlotTags[drawSlot] = instance.TagMask;
+		const auto writeMetadata = [&](uint32_t drawSlot,
+									   const scene::DrawInstance &instance,
+									   const MeshEntry *mesh) {
+			State->SlotMesh[drawSlot] = mesh;
+			State->SlotTexture[drawSlot] = instance.Texture;
+			State->SlotContentOwner[drawSlot] = Input.Source->ContentOwnerOf(instance.SourceWorld);
+			State->SlotShaderOwner[drawSlot] = State->ShaderOwnerOf(*Input.Source, instance.SourceWorld);
+			State->SlotImageGraphWorld[drawSlot] =
+				instance.SourceWorld.IsValid() ? instance.SourceWorld : viewWorld;
+			State->SlotImageGraphFallbackWorld[drawSlot] = viewWorld;
+			State->SlotNormalMap[drawSlot] = instance.NormalMap;
+			State->SlotRoughnessMap[drawSlot] = instance.RoughnessMap;
+			State->SlotOcclusionMap[drawSlot] = instance.OcclusionMap;
+			State->SlotHeightMap[drawSlot] = instance.HeightMap;
+			State->SlotMetalnessMap[drawSlot] = instance.MetalnessMap;
+			State->SlotEmissiveMap[drawSlot] = instance.EmissiveMap;
+			State->SlotPackedPbrMap[drawSlot] = instance.PackedPbrMap;
+			State->SlotSpecularFactor[drawSlot] = instance.SpecularFactor;
+			State->SlotTransmissionFactor[drawSlot] = instance.TransmissionFactor;
+			State->SlotIndexOfRefraction[drawSlot] = instance.IndexOfRefraction;
+			State->SlotThickness[drawSlot] = instance.Thickness;
+			State->SlotMaterialTexture0[drawSlot] = instance.MaterialTexture0;
+			State->SlotMaterialTexture1[drawSlot] = instance.MaterialTexture1;
+			auto &materialValues = State->SlotMaterialValues[drawSlot];
+			std::copy(
+				std::begin(instance.MaterialParameters),
+				std::end(instance.MaterialParameters),
+				std::begin(materialValues.Values)
+			);
+			materialValues.Mask = instance.MaterialParameterMask;
+			State->SlotPackedPbrChannels[drawSlot] = glm::vec4{
+				static_cast<float>(instance.RoughnessChannel),
+				static_cast<float>(instance.OcclusionChannel),
+				static_cast<float>(instance.HeightChannel),
+				static_cast<float>(instance.MetalnessChannel),
 			};
+			State->SlotResample[drawSlot] = instance.Resample;
+			State->SlotShadowDetail[drawSlot] = instance.Alpha != scene::AlphaMode::Opaque;
+			State->SlotBox[drawSlot] = {instance.Frame, instance.HalfExtent, instance.HalfExtent.Magnitude()};
+			State->SlotTwoSided[drawSlot] = instance.Surface >= 0;
+			State->SlotShader[drawSlot] = instance.Shader;
+			State->SlotTags[drawSlot] = instance.TagMask;
+		};
 		const auto probe = [&](uint32_t drawSlot,
 							   const scene::DrawInstance &instance,
 							   uint32_t fallback,

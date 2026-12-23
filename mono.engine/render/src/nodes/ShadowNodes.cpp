@@ -2,20 +2,21 @@
 // around the eye, and a second pass draws the whole-world far cascade into the
 // shared shadow atlas; `graph::DirectionalShadowDomain` decides.
 
-#include "bodies/BodyField.hpp"
 #include "capture/LocalShadowFaces.hpp"
 #include "capture/ViewRecording.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "nodes/SunCasters.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/Primitives.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
-#include <engine/graph/Frustum.hpp>
 #include <engine/graph/Shadow.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 
 #include <algorithm>
+#include <memory>
+#include <string>
 
 namespace engine::render {
 
@@ -176,6 +177,31 @@ namespace engine::render {
 			return true;
 		}
 
+		// In a large world no map draws every caster. The near one covers only the eye's
+		// surroundings, and leaves out what its four sides do; the shadow pipeline clamps
+		// depth instead of clipping it, so a caster before its near plane or past its far
+		// one still writes it. The wide ones leave out what is smaller than a texel. If
+		// the rows cannot be picked, every map draws every mesh.
+		SunCasters *casters = nullptr;
+		const uint32_t wide = Prepared.SunMiddle ? 2 : 1;
+		const bool cascade = Prepared.SunCascade && State->EnsureBeams(wide);
+		const AtlasQuadrant farRegion = SunCascadeQuadrant(SUN_CASCADE_RESOLUTION, 0, State->BeamMaps);
+		if (Prepared.SunCascade) {
+			if (State->SunPicks == nullptr) State->SunPicks = std::make_shared<SunCasters>();
+			const auto texels = uint32_t(farRegion.Width);
+			const float least = State->SunPicks->FarTexels;
+			if (State->SunPicks->Record(
+					*State,
+					*Input.Source,
+					Live.Command,
+					{Prepared.ReflectedCasters, Prepared.SceneReflected, Prepared.SurfaceCasters},
+					{{{Prepared.LightViewProjection, SHADOW_RESOLUTION, 0.0f},
+					  {Prepared.MiddleLightViewProjection, Prepared.SunMiddle ? texels : 0, least},
+					  {Prepared.FarLightViewProjection, texels, least}}}
+				))
+				casters = State->SunPicks.get();
+		}
+
 		{
 			ENGINE_PROFILE_CAT("shadow pass", core::ProfileCategory::Render);
 
@@ -205,6 +231,7 @@ namespace engine::render {
 						Impl::PipelineFamily::Shadow,
 						PackDepthFormat(State->ShadowFormat)
 					);
+					if (casters != nullptr) State->SecondarySlotPicks = &casters->Picks(SunMap::Near);
 					State->BindInstanceBuffers(pass);
 					const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
 					SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
@@ -227,43 +254,6 @@ namespace engine::render {
 			// let clipped surfaces cast their authored silhouette. The null
 			// lighting pointer selects that path.
 			uint64_t shadowTriangles = 0;
-			// Masks the caster slots the near sun cascade cannot see, or leaves every
-			// slot drawn. That map covers only the eye's surroundings in a large
-			// world, while the caster runs hold the whole world. Each slot is tested
-			// as the sphere around its box, which needs no rotation, against the
-			// side planes only: the shadow pipeline clamps depth instead of clipping
-			// it, so a caster before the near plane or past the far one still
-			// writes the map. A device body slot stands for bodies its row does not
-			// bound, so it is kept. On StreamedTown the sphere test costs 0.05 ms a
-			// frame where the rotated-box test cost 0.16 ms, more than it saved.
-			const auto nearCascadeCasters = [&]() -> std::span<const uint8_t> {
-				static thread_local std::vector<uint8_t> mask;
-				if (!Prepared.SunCascade) return {};
-				ENGINE_PROFILE_CAT("cull near cascade casters", core::ProfileCategory::Render);
-				const uint32_t slots = Prepared.SceneReflected + Prepared.SurfaceCasters;
-				if (slots > State->SceneOrder.size()) return {};
-				const graph::Frustum frustum =
-					graph::Frustum::FromViewProjection(Prepared.LightViewProjection);
-				const graph::Plane *const sides = &frustum.Planes[graph::Frustum::Left];
-				static_assert(graph::Frustum::Top == graph::Frustum::Left + 3);
-				mask.assign(slots, 0u);
-				for (uint32_t slot = 0; slot < slots; ++slot) {
-					const uint32_t row = State->SceneOrder[slot];
-					if (row >= State->SceneInstances.size()) return {};
-					const scene::DrawInstance &instance = State->SceneInstances[row];
-					const float radius = instance.HalfExtent.Magnitude();
-					bool inside = true;
-					for (uint32_t side = 0; side < 4 && inside; ++side)
-						inside = sides[side].SignedDistance(instance.Frame.Position) >= -radius;
-					mask[slot] = inside ? 1u : 0u;
-				}
-				if (State->Bodies != nullptr)
-					for (uint32_t slot = 0; slot < slots; ++slot)
-						if (State->Bodies->CarrierAt(slot) != nullptr) mask[slot] = 1u;
-				return mask;
-			};
-			const std::span<const uint8_t> previousMask = State->SecondarySlotMask;
-			State->SecondarySlotMask = nearCascadeCasters();
 			{
 				ENGINE_PROFILE_CAT("shadow draws", core::ProfileCategory::Render);
 				if (Prepared.ReflectedCasters > 0) {
@@ -298,7 +288,7 @@ namespace engine::render {
 				}
 			}
 
-			State->SecondarySlotMask = previousMask;
+			State->SecondarySlotPicks = nullptr;
 			if (State->Foliage != nullptr)
 				Result.DrawCalls += State->Foliage->Draw(
 					*State,
@@ -324,34 +314,49 @@ namespace engine::render {
 			}
 		}
 
-		// --- far sun cascade -------------------------------------------------
+		// --- wide maps of the sun --------------------------------------------
 		//
-		// In a large world the map above is the near cascade around the eye. The
-		// whole-world far cascade goes into the cascade atlas, which every lit
-		// pass already binds at `beamMap`, and the shaders read it past the near
-		// map's edge.
-		if (Prepared.SunCascade && State->EnsureBeams()) {
-			ENGINE_PROFILE_CAT("sun far cascade", core::ProfileCategory::Render);
-			const AtlasQuadrant region = SunCascadeQuadrant(SUN_CASCADE_RESOLUTION);
-			if (!RecordCasterDepth(
-					State->BeamTexture,
-					State->DepthFormat,
-					Prepared.FarLightViewProjection,
-					&region,
-					true,
-					{},
-					{},
-					!Prepared.SunTraced
-				))
-				return false;
-			if (!RecordFarFoliageShadow(region)) return false;
+		// In a large world the map above is the near cascade around the eye. The far
+		// one of the whole world goes into the cascade atlas, which every lit pass
+		// already binds at `beamMap`, and the middle one beside it when the far one is
+		// too coarse for a house. The shaders read them past the near map's edge.
+		if (cascade) {
+			ENGINE_PROFILE_CAT("sun wide cascades", core::ProfileCategory::Render);
+			// Timed by themselves, since they cover far more than the map above.
+			const std::string name(context.Name.Text());
+			EnterNamedPass(core::Name(name + ".far"));
+			if (!RecordWideSunMap(SunMap::Far, farRegion, true, casters)) return false;
 			State->Beams.SunFar = Prepared.FarLightViewProjection;
-			State->Beams.SunFarRegion = region.Window;
-			State->Beams.SunCascade = glm::vec4{
-				1.0f, 1.0f / static_cast<float>(SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION), 0.0f, 0.0f
-			};
+			State->Beams.SunFarRegion = farRegion.Window;
+			State->Beams.SunCascade = glm::vec4{1.0f, 1.0f / farRegion.Width, 0.0f, 0.0f};
+			if (Prepared.SunMiddle) {
+				const AtlasQuadrant region = SunCascadeQuadrant(SUN_CASCADE_RESOLUTION, 1, State->BeamMaps);
+				EnterNamedPass(core::Name(name + ".middle"));
+				if (!RecordWideSunMap(SunMap::Middle, region, false, casters)) return false;
+				State->Beams.SunMiddle = Prepared.MiddleLightViewProjection;
+				State->Beams.SunMiddleRegion = region.Window;
+				State->Beams.SunCascade.z = 1.0f;
+			}
 		}
 
 		return true;
+	}
+
+	bool ViewRecording::RecordWideSunMap(
+		SunMap map, const AtlasQuadrant &region, bool clear, SunCasters *casters
+	) {
+		if (casters != nullptr) State->SecondarySlotPicks = &casters->Picks(map);
+		const bool recorded = RecordCasterDepth(
+			State->BeamTexture,
+			State->DepthFormat,
+			map == SunMap::Far ? Prepared.FarLightViewProjection : Prepared.MiddleLightViewProjection,
+			&region,
+			clear,
+			{},
+			{},
+			!Prepared.SunTraced
+		);
+		State->SecondarySlotPicks = nullptr;
+		return recorded && RecordSimpleCasters(map, region, Prepared.SunTraced ? nullptr : casters);
 	}
 }

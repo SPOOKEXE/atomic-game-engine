@@ -41,6 +41,8 @@
 namespace engine::render {
 	struct WeatherShadowLightingUniforms;
 	struct AtlasQuadrant;
+	class SunCasters;
+	enum class SunMap : uint32_t;
 	class DecalReceiverPlan;
 	struct FoliageLook;
 
@@ -426,8 +428,14 @@ namespace engine::render {
 		bool RecordNodeImpostors(const graph::RunContext &context);
 		// Whether that node has nothing to draw and nothing to bake.
 		bool ImpostorsIdle() const;
-		// The plants of the sun's far map, over the parts already in it.
-		bool RecordFarFoliageShadow(const AtlasQuadrant &region);
+		// One of the sun's wide maps, into its place in the atlas.
+		// @param clear Whether to clear the atlas, all of it, first.
+		// @param casters What it draws, or null for every caster as its mesh.
+		bool RecordWideSunMap(SunMap map, const AtlasQuadrant &region, bool clear, SunCasters *casters);
+		// The plants of a wide map and the parts that cast something simpler than their
+		// mesh there, over what is already in it.
+		// @param casters The parts, or null for plants alone.
+		bool RecordSimpleCasters(SunMap map, const AtlasQuadrant &region, SunCasters *casters);
 		// The view's projected decals, painted on the surface images. See
 		// `nodes/DecalNodes.cpp`.
 		bool RecordNodeDecals(const graph::RunContext &context);

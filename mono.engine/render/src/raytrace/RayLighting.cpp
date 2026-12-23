@@ -38,7 +38,7 @@ namespace engine::render {
 			glm::mat4 PreviousViewProjection{1.0f};
 			glm::vec4 Eye{0.0f}, Right{0.0f}, Up{0.0f}, Forward{0.0f}, PreviousDepth{0.0f};
 			glm::ivec4 Size{0};
-			glm::vec4 Values{0.0f}, Kind{0.0f};
+			glm::vec4 Values{0.0f}, Kind{0.0f}, Trend{0.0f};
 		};
 		struct FilterUniforms {
 			glm::vec4 Eye{0.0f}, Right{0.0f}, Up{0.0f}, Forward{0.0f};
@@ -93,7 +93,7 @@ namespace engine::render {
 			};
 			return LoadSkyShares(state, rays) && load(rays.GuidePipeline, "ray-guide.comp", 3, 0, 1, 1) &&
 				   load(rays.LightingPipeline, "ray-lighting.comp", 7, 8, 2, 2) &&
-				   load(rays.AccumulatePipeline, "ray-accumulate.comp", 6, 0, 2, 1) &&
+				   load(rays.AccumulatePipeline, "ray-accumulate.comp", 7, 0, 3, 1) &&
 				   load(rays.FilterPipeline, "ray-filter.comp", 3, 0, 1, 1) &&
 				   load(rays.AccumulateShadowPipeline, "ray-accumulate-shadow.comp", 6, 0, 2, 1) &&
 				   load(rays.FilterShadowPipeline, "ray-filter-shadow.comp", 3, 0, 1, 1) &&
@@ -181,6 +181,7 @@ namespace engine::render {
 				resting = viewer.Back * viewer.DetailScale() > resting ? 1e-6f : 0.0f;
 			scene.Sync(state, view, {});
 			if (!scene.Upload(state, frame.Command)) return false;
+			scene.AskMeans(state, frame.Command);
 			// A world still on its way in is worth drawing again for.
 			if (scene.Working()) temporal.Settle = std::max(temporal.Settle, 8u);
 			TemporalResources &pool = *state.Temporal;
@@ -259,6 +260,12 @@ namespace engine::render {
 				for (TemporalImage *image :
 					 {&work, &signal.Light[0], &signal.Light[1], &signal.Moments[0], &signal.Moments[1]})
 					if (!pool.Ensure(*image, width, height, shade ? SHADE : LIGHT)) return false;
+				const bool trends = !shade && !question.Treated.Reflects;
+				if (trends)
+					for (TemporalImage &image : signal.Trends)
+						if (!pool.Ensure(image, width, height, LIGHT)) return false;
+				// The shaders' last image, for a signal that has nothing to put there.
+				if (!shade && !pool.Ensure(images.Unused, RAY_GROUP, RAY_GROUP, LIGHT)) return false;
 				const glm::ivec4 sizes(int(width), int(height), int(frame.Width), int(frame.Height));
 
 				if (!guided[SizeOf(scale)]) {
@@ -351,19 +358,27 @@ namespace engine::render {
 					{reflects,
 					 float(std::min(question.Treated.Moving, settings.Frames)),
 					 float(std::min(settings.Frames * 4, 256u)),
-					 question.Treated.Rare ? 1.0f : 0.0f}
+					 question.Treated.Rare ? 1.0f : 0.0f},
+					{trends ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}
+				};
+				const std::array reads{
+					raw.Texture,
+					guide[now].Texture,
+					history ? guide[before].Texture : nothing,
+					frame.Velocity,
+					history ? signal.Light[before].Texture : nothing,
+					history ? signal.Moments[before].Texture : nothing,
+					history && trends ? signal.Trends[before].Texture : nothing
+				};
+				const std::array writes{
+					work.Texture,
+					signal.Moments[now].Texture,
+					trends ? signal.Trends[now].Texture : images.Unused.Texture
 				};
 				if (!run(
 						shade ? rays.AccumulateShadowPipeline : rays.AccumulatePipeline,
-						std::array{
-							raw.Texture,
-							guide[now].Texture,
-							history ? guide[before].Texture : nothing,
-							frame.Velocity,
-							history ? signal.Light[before].Texture : nothing,
-							history ? signal.Moments[before].Texture : nothing
-						},
-						std::array{work.Texture, signal.Moments[now].Texture},
+						std::span(reads).first(shade ? 6 : 7),
+						std::span(writes).first(shade ? 2 : 3),
 						accumulate,
 						width,
 						height
@@ -514,7 +529,7 @@ namespace engine::render {
 		// Every image a node keeps, `Images` const or not.
 		template <typename Images, typename Visit> void EachImage(Images &images, Visit &&visit) {
 			for (auto &signal : images.Signals)
-				for (auto *pair : {&signal.Light, &signal.Moments})
+				for (auto *pair : {&signal.Light, &signal.Moments, &signal.Trends})
 					for (auto &image : *pair)
 						visit(image);
 			for (auto &size : images.Sizes)

@@ -1016,6 +1016,7 @@ namespace engine::render {
 		State->Highlights.reset();
 		State->Decals.reset();
 		State->RowMask.reset();
+		State->SunPicks.reset();
 		State->Adornments.reset();
 		State->InstanceMaskPipelines = {};
 		State->PackedInstanceMaskPipelines = {};

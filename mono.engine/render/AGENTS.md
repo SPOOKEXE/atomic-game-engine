@@ -93,6 +93,8 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   set. Cull a caster to the eye and its shadow vanishes at the screen edge. The
   near sun cascade skips casters outside its own side planes, never its near or
   far plane: shadow depth is clamped, so a caster sunward of the map still casts.
+- `SunCasters` chooses casters from `SlotBox`, never from the rows: they are large and
+  lie scattered, and reading them took 160 ns each.
 - Screen passes hand `DrawSlots` a zero tag filter: `Camera.ShowTags` and `HideTags`
   already left their list in `cull-frustum`. Only a surface camera filters as it draws.
 
@@ -192,7 +194,7 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 
 - Plants of a `FoliageField` are not draw instances. `CollectFoliage` hands the
   view shared batches, `FoliageDevice` keeps them on the device by batch key, and
-  the `foliage` node and the two sun maps draw them.
+  the `foliage` node and the sun's maps draw them.
 - The CPU sizes every bucket from the levels a batch's box can reach, so the cull
   shader never overflows and nothing is read back. A new way for a plant to change
   level has to widen that range too.
