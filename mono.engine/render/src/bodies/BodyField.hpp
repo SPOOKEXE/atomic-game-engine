@@ -189,7 +189,7 @@ namespace engine::render {
 			std::span<SDL_GPUComputePipeline *const> kernels,
 			SDL_GPUCommandBuffer *command,
 			const glm::mat4 &viewProjection,
-			const core::Vector3 &eye
+			const scene::Viewer &viewer
 		);
 
 		// What a draw of shape `shape` binds. A list of the argument buffer is a
@@ -533,7 +533,7 @@ namespace engine::render {
 		RendererAccess::Impl &state,
 		SDL_GPUCommandBuffer *command,
 		const glm::mat4 &viewProjection,
-		const core::Vector3 &eye
+		const scene::Viewer &viewer
 	);
 
 	// Changes while any body may be moving, so a retained picture is drawn again.

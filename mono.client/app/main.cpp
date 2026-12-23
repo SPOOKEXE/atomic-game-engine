@@ -151,7 +151,9 @@ int main(int argc, char **argv) {
 	arguments.Value("script", "PATH", "Luau script to run at startup (v0.6)");
 	arguments.Value("game", "PATH", "Game or world file to play single-player (.agame or .aworld)");
 	arguments.Value(
-		"render-pipeline", "FILE", "Pipeline document for every demo world; incompatible with --game"
+		"render-pipeline",
+		"FILE",
+		"Pipeline document, or the name of a built-in frame, for every demo world; incompatible with --game"
 	);
 	arguments.Value("enable-profiler", "SECONDS", "Wait for a Tracy profiler before starting");
 	arguments.Value("profile-seconds", "SECONDS", "Run for this long, then exit");

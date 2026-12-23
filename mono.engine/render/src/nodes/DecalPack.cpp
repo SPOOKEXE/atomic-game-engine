@@ -107,7 +107,8 @@ namespace engine::render {
 			float opacity = decal.Opacity;
 			if (decal.FadeDistance > 0.0f)
 				opacity *= std::clamp(
-					(decal.FadeDistance - (centre - view.Eye).Magnitude()) /
+					(decal.FadeDistance -
+					 (centre - view.Viewer.Position).Magnitude() * view.Viewer.DistanceScale()) /
 						(decal.FadeDistance * DISTANCE_FADE),
 					0.0f,
 					1.0f

@@ -77,6 +77,8 @@ namespace engine::render {
 		graph::CompiledGraph Compiled;
 		graph::RenderStageProjection Projection;
 		std::vector<graph::NodeId> EntityNodes;
+		// Whether a camera with parallel rays is moved onto whole pixels.
+		bool SnapsToPixels = false;
 		// Nodes that must still execute while scene inputs are retained. This
 		// includes output/custom nodes and the forward closure from history.
 		std::vector<uint8_t> RetainedNodes;

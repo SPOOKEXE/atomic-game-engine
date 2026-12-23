@@ -1623,6 +1623,16 @@ namespace studio {
 		ViewportDiagnostics &FocusedDiagnostics();
 		// Freezes the focused viewport's virtual camera at its presented pose.
 		void LockFocusedVirtualCamera();
+
+		// The flat view of one panel, and turning it on and off. On keeps what the panel
+		// is aimed at in place and at its size, and so does off.
+		//@{
+		ViewportFlatness &FlatnessOf(size_t viewport);
+		void SetViewportFlat(size_t viewport, bool flat);
+		//@}
+
+		// Looks at what a panel is aimed at from one side, flat.
+		void FaceViewport(size_t viewport, ViewportSide side);
 		// Opens or closes every panel, extra viewport and running plugin widget.
 		void SetEveryPanel(bool open);
 
@@ -1694,7 +1704,7 @@ namespace studio {
 		// from a stray keypress loses the view somebody had.
 		//
 		// @param position The camera position to adjust, in place.
-		void FocusSelection(engine::core::Vector3 &position, float yaw, float pitch);
+		void FocusSelection(engine::core::Vector3 &position, float yaw, float pitch, bool flat);
 
 		// The editor camera, driven from the mouse and the keyboard.
 		//
@@ -1843,6 +1853,9 @@ namespace studio {
 		//
 		// @param focused Whether this is the panel the keyboard is in. Frees WASD
 		//        and F from needing the pointer over the rectangle.
+		// @param flatness    How the panel flattens the world. The wheel zooms a flat
+		//        one, and its pan and flight follow the size of its picture.
+		// @param panelHeight The panel's height in pixels, or zero before it has drawn.
 		void DriveCameraFor(
 			engine::core::CFrame &frame,
 			float &yaw,
@@ -1852,7 +1865,9 @@ namespace studio {
 			bool hovered,
 			bool active,
 			bool &panning,
-			bool focused
+			bool focused,
+			ViewportFlatness &flatness,
+			float panelHeight
 		);
 
 		// The explorer's state for one world: what is open in it, and the tree
@@ -5023,6 +5038,7 @@ namespace studio {
 		float CameraSpeed = 24.0f;
 		ViewportCameraMemory CameraMemory;
 		ViewportDiagnostics MainViewportDiagnostics;
+		ViewportFlatness MainViewportFlatness;
 		//@}
 
 		// How big a texture the world is drawn into, from the main viewport
@@ -5057,6 +5073,7 @@ namespace studio {
 			float Speed = 24.0f;
 			ViewportCameraMemory CameraMemory;
 			ViewportDiagnostics Diagnostics;
+			ViewportFlatness Flatness;
 			//@}
 
 			// What the pointer is doing to this panel.
@@ -5179,9 +5196,9 @@ namespace studio {
 			// because there is no texture to disagree with.
 			//@{
 			engine::core::CFrame PresentedFrame;
-			float PresentedFieldOfView = 0.0f;
-			float PresentedNearPlane = 0.0f;
-			float PresentedFarPlane = 0.0f;
+			// arch-waiver ecs-copy: the lens of a picture already taken, which the live
+			// camera has moved on from.
+			engine::scene::Camera PresentedLens;
 			engine::world::WorldId PresentedWorld;
 			bool Presented = false;
 			//@}
@@ -5197,7 +5214,8 @@ namespace studio {
 			float CanvasWidth = 0.0f;
 			float CanvasHeight = 0.0f;
 			engine::core::CFrame PointerEye;
-			float PointerFieldOfView = 0.0f;
+			// arch-waiver ecs-copy: what this panel drew with, read once later in the frame.
+			engine::scene::Camera PointerLens;
 			//@}
 
 			// Drop frame-local draw state while keeping the last rendered camera.

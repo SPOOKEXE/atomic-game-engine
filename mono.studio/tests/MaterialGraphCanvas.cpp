@@ -139,11 +139,11 @@ TEST_CASE("canvas edits write statements a graph compiles", "[studio][material]"
 	REQUIRE(view.Apply(ang::edit::AddLink{{"p", "value", "node:a", "scale"}}));
 	text = canvas.Save();
 	CHECK(text.find("parameter float parameter1") < text.find("node a = noise uv parameter1"));
-	CHECK(Node(surface, "p").Params.at("name") == ang::Value("parameter1"));
+	CHECK(Node(surface, "p").Params.at(MaterialGraphCanvas::NAME) == ang::Value("parameter1"));
 	(void)Meaning(text);
 	REQUIRE(view.Apply(ang::edit::AddNode{{.Id = "late", .Def = "op.vec2"}}));
-	REQUIRE(view.Apply(ang::edit::RemoveLink{{"inputs", "uv", "node:a", "uv"}}));
-	REQUIRE(view.Apply(ang::edit::AddLink{{"late", "value", "node:a", "uv"}}));
+	REQUIRE(view.Apply(ang::edit::RemoveLink{{"inputs", "uv", "node:a", "at"}}));
+	REQUIRE(view.Apply(ang::edit::AddLink{{"late", "value", "node:a", "at"}}));
 	REQUIRE(view.Apply(ang::edit::SetParam{"late", "x", ang::Value("3) # nasty")}));
 	text = canvas.Save();
 	CHECK(text.find("node a = noise (vec2 3nasty) parameter1") != std::string::npos);
@@ -192,6 +192,21 @@ TEST_CASE("functions are added, changed and removed with their calls", "[studio]
 	const auto *owner = canvas.OwnerOf(broken.Problems.back().Line);
 	REQUIRE(owner != nullptr);
 	CHECK(owner->Node == "node:rim");
+}
+
+TEST_CASE("an argument may be called what a node keeps for itself", "[studio][material]") {
+	MaterialGraphCanvas canvas;
+	const std::string_view document = "function float Odd float name float comment float remark\n"
+									  "return add name (mul comment remark)\n"
+									  "# kept\n"
+									  "node a = call Odd 1 2 3  # too\n"
+									  "output Albedo = a\n";
+	canvas.Load(document);
+	const std::string text = canvas.Save();
+	CHECK(text.find("# kept\nnode a = call Odd 1 2 3  # too") != std::string::npos);
+	CHECK(Meaning(text) == Meaning(document));
+	REQUIRE(canvas.SetFunction(1, {{}, "Odd", "float", {{"float", "x"}, {"float", "y"}, {"float", "z"}}}));
+	CHECK(canvas.Save().find("node a = call Odd 1 2 3") != std::string::npos);
 }
 
 TEST_CASE("a document that does not read opens with its lines kept", "[studio][material]") {

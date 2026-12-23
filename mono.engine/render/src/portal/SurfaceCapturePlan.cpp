@@ -32,6 +32,8 @@ namespace engine::render {
 		// One camera on the path from the view to the capture being planned.
 		struct PathLevel {
 			core::CFrame Frame;
+			// How far in front of it its picture starts: `scene::Viewer::Back`.
+			float Back = 0.0f;
 			glm::mat4 ViewProjection{1};
 			uint32_t Width = 0;
 			uint32_t Height = 0;
@@ -60,8 +62,8 @@ namespace engine::render {
 			pane.Normal = mirror.PaneNormal;
 			pane.First = mirror.PaneFirst;
 			pane.Second = mirror.PaneSecond;
-			pane.NearPlane = mirror.PaneNear;
-			pane.FarPlane = mirror.PaneFar;
+			pane.NearPlane = mirror.PaneNear + level.Back;
+			pane.FarPlane = mirror.PaneFar + level.Back;
 			pane.DoubleSided = mirror.DoubleSided;
 			const auto reflected = scene::ReflectCamera(pane, level.Frame, {});
 			if (!reflected.Renders) {
@@ -485,8 +487,12 @@ namespace engine::render {
 
 		std::array<PathLevel, MAX_CAPTURE_DEPTH> path;
 		size_t levels = 0;
+		const scene::Viewer viewer = scene::ViewerOf(request.Frame, request.Projection);
+		core::CFrame eye = request.Frame;
+		eye.Position = viewer.Position;
 		path[levels++] = {
-			.Frame = request.Frame,
+			.Frame = eye,
+			.Back = viewer.Back,
 			.ViewProjection = request.Projection * glm::inverse(request.Frame.ToMatrix()),
 			.Width = request.Width,
 			.Height = request.Height,
@@ -572,6 +578,7 @@ namespace engine::render {
 			}
 			path[levels++] = {
 				.Frame = entry.Frame,
+				.Back = level.Back,
 				.ViewProjection = entry.Matrices.Projection * glm::inverse(entry.Frame.ToMatrix()),
 				.Width = width,
 				.Height = height,

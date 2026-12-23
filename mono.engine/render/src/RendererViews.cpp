@@ -76,6 +76,11 @@
 #include <vector>
 
 namespace engine::render {
+	scene::Viewer View::SeenFrom() const {
+		return Projection ? scene::ViewerOf(VisibilityCameraFrame(), *Projection)
+						  : scene::ViewerOf(VisibilityCameraFrame(), Camera);
+	}
+
 	bool Renderer::Impl::ReadCapture(
 		SDL_GPUTransferBuffer *from,
 		uint32_t width,
@@ -779,10 +784,13 @@ namespace engine::render {
 		PresentationDamage damage = source.Damage;
 		damage.Scene = damage.Scene || (damage.GameInterface && gameInterfaceHook != nullptr &&
 										gameInterfaceHook->AffectsScene());
-		const ViewInput input{
+		ViewInput input{
 			.CameraFrame = cameraFrame,
 			.VisibilityCameraFrame = source.VisibilityCameraFrame(),
 			.Camera = camera,
+			.Viewer = source.Projection ? scene::ViewerOf(cameraFrame, *source.Projection)
+										: scene::ViewerOf(cameraFrame, camera),
+			.VisibilityViewer = source.SeenFrom(),
 			.Instances = instances,
 			.JointFrames = source.JointFrames,
 			.Overlay = &overlay,
@@ -828,7 +836,7 @@ namespace engine::render {
 			}
 		} releaseSceneRows{State->SceneInstances};
 
-		if (ViewPreparation(recording, view->Prepared).Begin() != ViewStart::Recording) {
+		if (ViewPreparation(recording, view->Prepared, input).Begin() != ViewStart::Recording) {
 			return result;
 		}
 		const ViewMutationIdentity captureIdentity{

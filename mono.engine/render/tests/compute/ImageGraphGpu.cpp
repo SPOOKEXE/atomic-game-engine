@@ -894,6 +894,23 @@ TEST_CASE(
 			 {"normal", normal, {"blurred"}, {}}},
 			"normal"
 		);
+		// Sides that no power of two divides, uneven alpha, and normals steep enough to lose.
+		const auto reduced = [&](const Reduce &node) {
+			std::vector<Node> nodes{
+				{"value", Noise{70, 52, NoiseType::Value, 6, 2, 2, 0.5, 9}, {}, {}},
+				{"holes", Noise{70, 52, NoiseType::Value, 9, 1, 2, 0.5, 4}, {}, {}},
+				{"map", Channels{{{{0, 0}, {1, 0}, {-2, 0}, {1, 1}}}}, {"value", "holes"}, {}},
+				{"small", node, {"map"}, {}}
+			};
+			if (node.Map == ReduceMap::Normal || node.Map == ReduceMap::Roughness) {
+				nodes.push_back({"bumps", NormalMap{6}, {"value"}, {}});
+				if (node.Map == ReduceMap::Normal)
+					nodes[3].Inputs = {"bumps"};
+				else
+					nodes[3].Inputs.push_back("bumps");
+			}
+			return Procedural(std::move(nodes), "small");
+		};
 		// Float lattice and distance maths can round a few boundary pixels differently.
 		constexpr size_t LATTICE = 16;
 		struct Step {
@@ -1006,6 +1023,11 @@ TEST_CASE(
 				 "both"
 			 ),
 			 LATTICE},
+			{"reduced colour", reduced({2, ReduceMap::Colour})},
+			{"reduced data", reduced({3, ReduceMap::Data})},
+			{"reduced normal", reduced({2, ReduceMap::Normal})},
+			{"reduced roughness", reduced({2, ReduceMap::Roughness, 5}), 2},
+			{"reduced cutout", reduced({1, ReduceMap::Cutout, 7, 0.45}), 8},
 			{"seamless noise, voronoi, blur, normal and warp", seamless, 24},
 			{"wide intermediates", wide}
 		};

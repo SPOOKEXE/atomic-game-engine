@@ -1,0 +1,176 @@
+// The frames the engine ships for a world to select by name: that each runs, what it
+// leaves out, how its camera and order can be set, and which frame a name means.
+
+#include <engine/graph/FrameLayers.hpp>
+#include <engine/graph/PipelineDocument.hpp>
+#include <engine/graph/RenderGraph.hpp>
+#include <engine/graph/SubgraphAssets.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <set>
+#include <string>
+#include <vector>
+
+TEST_SUITE_ID("engine.graph.builtinframes")
+TEST_DEPENDS("engine.graph.framelayers")
+
+using namespace engine;
+using namespace engine::graph;
+using core::Name;
+
+namespace {
+	RenderGraph Built(const PipelineDocument &document, const PipelineSet *library = nullptr) {
+		RenderGraph graph;
+		PipelineDocumentError error;
+		const PipelineDocumentStatus status = Build(document, library, graph, error);
+		INFO(error.Reason);
+		REQUIRE(status == PipelineDocumentStatus::Ok);
+		return graph;
+	}
+
+	const Node *OfKind(const RenderGraph &graph, std::string_view kind) {
+		for (uint32_t value = 1; value <= graph.Count(); ++value)
+			if (graph.Find({value})->Kind.Text() == kind) return graph.Find({value});
+		return nullptr;
+	}
+
+	std::string Setting(const RenderGraph &graph, std::string_view kind, const char *key) {
+		const Node *node = OfKind(graph, kind);
+		REQUIRE(node != nullptr);
+		const std::string *value = node->Parameter(Name(key));
+		return value == nullptr ? "" : *value;
+	}
+}
+
+TEST_CASE("every way of looking at a world has a frame that runs", "[graph][pipeline]") {
+	const std::span<const Name> names = BuiltinFrames();
+	CHECK(std::ranges::is_sorted(names, {}, &Name::Text));
+	REQUIRE(names.size() == 4);
+
+	PipelineSet effects;
+	PipelineDocument grey;
+	PipelineDocumentError refused;
+	REQUIRE(
+		Read(
+			"renderpipeline 4\nresource \"in\" colour RGBA16F\ninput \"in\"\noutput \"out\"\n"
+			"node \"drain\" \"hsv\" view\nset \"saturation\" \"0\"\nreads \"in\" \"source\"\n"
+			"writes \"out\" \"colour\"\n",
+			grey,
+			refused
+		) == PipelineDocumentStatus::Ok
+	);
+	effects.Set(Name("my.grey"), grey);
+
+	for (const Name name : names) {
+		INFO(name.Text());
+		const PipelineDocument *frame = BuiltinFrame(name);
+		REQUIRE(frame != nullptr);
+		CHECK_FALSE(IsSubgraph(*frame));
+		CHECK(BuiltinDocument(name) == frame);
+		PipelineDocument again;
+		REQUIRE(Read(Write(*frame), again, refused) == PipelineDocumentStatus::Ok);
+		CHECK(Write(again) == Write(*frame));
+
+		const RenderGraph graph = Built(*frame);
+		CompiledGraph compiled;
+		Name offender;
+		CHECK(graph.Compile(compiled, offender) == GraphStatus::Ok);
+
+		// The same seven layers, so an effect for one goes into any of them.
+		std::string layers;
+		for (const FrameLayer &layer : LayersOf(*frame))
+			layers += std::string(layer.Name.Text()) + " ";
+		CHECK(layers == "prepare world-opaque background world-transparent post world-overlay interface ");
+		for (const char *layer : {"world-opaque", "background", "world-transparent"}) {
+			INFO(layer);
+			PipelineDocument changed = *frame;
+			std::string error;
+			REQUIRE(AddEffect(
+				changed, &effects, {Name("grey"), Name(layer), LayerPoint::End, {}}, Name("my.grey"), error
+			));
+			CHECK(Built(changed, &effects).Count() == graph.Count() + 1);
+		}
+		// Each layer that draws over the world can be left out of each.
+		for (const char *layer : {"background", "world-transparent", "post", "world-overlay"}) {
+			INFO(layer);
+			PipelineDocument plain = *frame;
+			std::string error;
+			REQUIRE(HideLayer(plain, Name(layer), true, error));
+			const RenderGraph without = Built(plain);
+			CHECK(without.Compile(compiled, offender) == GraphStatus::Ok);
+		}
+	}
+}
+
+TEST_CASE("a flat frame pays only for a flat world, and says how it snaps and sorts", "[graph][pipeline]") {
+	const RenderGraph solid = Built(*BuiltinFrame(Name("Default PBR")));
+	const RenderGraph flat = Built(*BuiltinFrame(Name("Default 2D")));
+	const RenderGraph parallel = Built(*BuiltinFrame(Name("Default Orthographic")));
+	const RenderGraph pseudo = Built(*BuiltinFrame(Name("Default Pseudo 3D")));
+	CHECK(flat.Count() * 5 < solid.Count() * 3);
+	for (const char *kind :
+		 {"shadow",
+		  "local-shadows",
+		  "rain-exposure",
+		  "skybox-compute",
+		  "surface-capture",
+		  "ssao",
+		  "screen-space-reflections",
+		  "fog",
+		  "wormholes",
+		  "dof"}) {
+		INFO(kind);
+		CHECK(OfKind(solid, kind) != nullptr);
+		CHECK(OfKind(flat, kind) == nullptr);
+		CHECK((OfKind(parallel, kind) == nullptr) == (std::string_view(kind) == "dof"));
+	}
+	// Parts that hold a mirror are drawn by this node alone, picture or not.
+	for (const RenderGraph *frame : {&solid, &flat, &parallel, &pseudo})
+		CHECK(OfKind(*frame, "mirror-overlay") != nullptr);
+	for (const char *kind : {"weather-integrate", "god-rays", "dof"}) {
+		INFO(kind);
+		CHECK(OfKind(solid, kind) != nullptr);
+		CHECK(OfKind(parallel, kind) == nullptr);
+		CHECK(OfKind(pseudo, kind) == nullptr);
+	}
+	CHECK(pseudo.Count() == parallel.Count());
+
+	CHECK(Setting(solid, "camera", "snap") != "yes");
+	CHECK(Setting(parallel, "camera", "snap") != "yes");
+	CHECK(Setting(pseudo, "camera", "snap") == "yes");
+	CHECK(Setting(flat, "camera", "snap") == "yes");
+	CHECK(Setting(flat, "order-draw", "sort") != "y");
+
+	// Seen from above, one line turns the order.
+	std::string text = Write(*BuiltinFrame(Name("Default 2D")));
+	const std::string snap = "set \"snap\" \"yes\"\n";
+	const size_t at = text.find(snap);
+	REQUIRE(at != std::string::npos);
+	text.insert(at, "set \"sort\" \"y\"\n");
+	PipelineDocument above;
+	PipelineDocumentError refused;
+	REQUIRE(Read(text, above, refused) == PipelineDocumentStatus::Ok);
+	CHECK(Setting(Built(above), "order-draw", "sort") == "y");
+	text.replace(text.find("\"sort\" \"y\""), 10, "\"sort\" \"x\"");
+	REQUIRE(Read(text, above, refused) == PipelineDocumentStatus::Ok);
+	RenderGraph graph;
+	CHECK(Build(above, nullptr, graph, refused) != PipelineDocumentStatus::Ok);
+}
+
+TEST_CASE("a name means the set's frame before the engine's", "[graph][pipeline]") {
+	PipelineSet set;
+	const Name flat("Default 2D");
+	CHECK(FindFrame(set, flat) == BuiltinFrame(flat));
+	CHECK(FindFrame(set, Name("nowhere")) == nullptr);
+	CHECK(FindFrame(set, Name()) == nullptr);
+	CHECK(FindFrame(set, Name("engine.scene")) == nullptr);
+	CHECK(BuiltinDocument(Name("engine.scene")) == BuiltinSubgraph(Name("engine.scene")));
+	set.Set(flat, DefaultForwardTierCDocument());
+	CHECK(FindFrame(set, flat) == set.Find(flat));
+	// A subgraph under a frame's name is no frame.
+	set.Set(flat, *BuiltinSubgraph(Name("engine.image")));
+	CHECK(FindFrame(set, flat) == nullptr);
+}

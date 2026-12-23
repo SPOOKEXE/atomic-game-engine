@@ -19,7 +19,7 @@ layout(set = 2, binding = 8) uniform sampler2D downFace;
 layout(set = 3, binding = 0) uniform Pass {
 	// Clip space to world space measured from the eye.
 	mat4 ClipToEye;
-	mat4 LightViewProjection;
+	mat4 ClipToScene;
 	vec4 Planes, Target, Direction, Ambient, OutdoorAmbient, Direct;
 	vec4 Eye, CameraDepth, FogColour, Fog, Shadow;
 } pass;

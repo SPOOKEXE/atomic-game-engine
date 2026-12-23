@@ -56,6 +56,7 @@ namespace engine::render {
 		core::Name Pipeline;
 		uint64_t PipelineRevision = 0;
 		std::string Camera;
+		scene::CameraProjection Projection = scene::CameraProjection::Perspective;
 		uint32_t SceneWidth = 0, SceneHeight = 0;
 		uint32_t OutputWidth = 0, OutputHeight = 0;
 

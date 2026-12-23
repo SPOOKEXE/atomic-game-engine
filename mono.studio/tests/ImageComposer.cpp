@@ -669,13 +669,14 @@ TEST_CASE(
 namespace {
 	// Every node kind the composer offers. A kind added to the registry without
 	// a row here fails the coverage check below, so new nodes get exercised.
-	constexpr std::array<std::string_view, 26> EVERY_KIND{
-		"image.source",		 "image.solid",			"image.resize",	  "image.crop",	   "image.transform",
-		"image.flip",		 "image.blend",			"image.noise",	  "image.voronoi", "image.gradient",
-		"image.wave",		 "image.ramp",			"image.levels",	  "image.math",	   "image.channels",
-		"image.invert",		 "image.blur",			"image.normal",	  "image.warp",	   "image.mesh_attribute",
-		"image.lookup",		 "image.mesh_capsules", "image.mesh_map", "image.project", "image.curves",
-		"image.normal_blend"
+	constexpr std::array<std::string_view, 27> EVERY_KIND{
+		"image.source",	   "image.solid",		  "image.resize",	"image.crop",
+		"image.transform", "image.flip",		  "image.blend",	"image.noise",
+		"image.voronoi",   "image.gradient",	  "image.wave",		"image.ramp",
+		"image.levels",	   "image.math",		  "image.channels", "image.invert",
+		"image.blur",	   "image.normal",		  "image.warp",		"image.mesh_attribute",
+		"image.lookup",	   "image.mesh_capsules", "image.mesh_map", "image.project",
+		"image.curves",	   "image.normal_blend",  "image.reduce"
 	};
 	constexpr double SIDE = 16;
 

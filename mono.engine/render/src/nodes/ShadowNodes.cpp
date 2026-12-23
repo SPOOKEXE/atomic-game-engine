@@ -312,7 +312,7 @@ namespace engine::render {
 					pass,
 					ParticleMeshLook::Shadow,
 					Prepared.LightViewProjection,
-					Input.VisibilityCameraFrame.Position,
+					Input.VisibilityViewer,
 					PackDepthFormat(State->ShadowFormat),
 					Result
 				);

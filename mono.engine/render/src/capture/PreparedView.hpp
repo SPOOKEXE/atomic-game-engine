@@ -115,6 +115,15 @@ namespace engine::render {
 		// What this view remembers from the last frame, or null when its pipeline
 		// asks for nothing; see `UpscalePlan::History`.
 		TemporalView *Temporal = nullptr;
+		// What the sky and the weather are seen through. The view's own matrix, except
+		// that parallel rays all meet one point of a sky, so a view with those looks at
+		// it through its camera's field of view.
+		glm::mat4 SkyViewProjection{1.0f};
+		// The camera's position. `Uniforms.Eye` is the viewer's.
+		glm::vec4 CameraEye{0.0f, 0.0f, 0.0f, 1.0f};
+		// The middle of what the view looks at closely, for maps drawn around it: the
+		// camera, or for parallel rays where the middle one passes through the world.
+		core::Vector3 Focus;
 		// The directional shadow fit. In a large world it is the near cascade,
 		// focused on the eye; see `graph::DirectionalShadowDomain`.
 		glm::mat4 LightViewProjection{1.0f};

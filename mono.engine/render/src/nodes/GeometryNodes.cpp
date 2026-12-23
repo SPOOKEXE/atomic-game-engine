@@ -401,10 +401,14 @@ namespace engine::render {
 						State->SlotImageGraphFallbackWorld[entry.Instance]
 					)
 				);
-				SDL_GPUSampler *sampler =
-					State->SlotResample[entry.Instance] == scene::SurfaceResampleMode::Pixelated
-						? State->Textures.PixelSampler()
-						: State->Textures.Sampler();
+				const bool pixelated =
+					State->SlotResample[entry.Instance] == scene::SurfaceResampleMode::Pixelated;
+				const auto worn = [&](SDL_GPUTexture *map) -> SDL_GPUTextureSamplerBinding {
+					return {
+						map != nullptr ? map : State->FallbackTexture,
+						pixelated ? State->Textures.PixelSampler() : State->Textures.SamplerFor(map),
+					};
+				};
 				SDL_GPUSampler *fallbackSampler =
 					State->SurfaceSampler != nullptr ? State->SurfaceSampler : State->Textures.Sampler();
 				SDL_GPUSampler *shadowSampler =
@@ -415,16 +419,16 @@ namespace engine::render {
 					{State->ShadowTexture != nullptr ? State->ShadowTexture : State->FallbackTexture,
 					 shadowSampler},
 					{State->FallbackTexture, fallbackSampler},
-					{sampled != nullptr ? sampled : State->FallbackTexture, sampler},
+					worn(sampled),
 					{State->BeamTexture != nullptr ? State->BeamTexture : State->FallbackTexture,
 					 beamSampler},
-					{normal != nullptr ? normal : State->FallbackTexture, sampler},
-					{roughness != nullptr ? roughness : State->FallbackTexture, sampler},
-					{occlusion != nullptr ? occlusion : State->FallbackTexture, sampler},
-					{emissive != nullptr ? emissive : State->FallbackTexture, sampler},
-					{height != nullptr ? height : State->FallbackTexture, sampler},
-					{metalness != nullptr ? metalness : State->FallbackTexture, sampler},
-					{packedPbr != nullptr ? packedPbr : State->FallbackTexture, sampler},
+					worn(normal),
+					worn(roughness),
+					worn(occlusion),
+					worn(emissive),
+					worn(height),
+					worn(metalness),
+					worn(packedPbr),
 					{State->RefractionTexture != nullptr ? State->RefractionTexture : State->FallbackTexture,
 					 State->RefractionSampler != nullptr ? State->RefractionSampler : fallbackSampler},
 					{State->RefractionGuardTexture != nullptr ? State->RefractionGuardTexture
@@ -1128,7 +1132,7 @@ namespace engine::render {
 				);
 				SDL_PushGPUFragmentUniformData(Live.Command, 2, &State->Beams, sizeof(State->Beams));
 				SDL_PushGPUFragmentUniformData(Live.Command, 3, capture.data(), sizeof(capture));
-				auto lighting = LightingAt(eye, 0, 0);
+				auto lighting = LightingAt(Input.VisibilityViewer, 0, 0);
 				if (!shadow.IsValid()) lighting.Flags.x = 0;
 				Result.DrawCalls += State->DrawSlots(
 					Live.Command,
@@ -1164,6 +1168,7 @@ namespace engine::render {
 						pass,
 						Prepared.Matrices.ViewProjection,
 						Input.VisibilityCameraFrame,
+						Input.VisibilityViewer,
 						Result.Triangles,
 						Result.ParticlesDrawn,
 						Result.Culled,
@@ -1177,6 +1182,7 @@ namespace engine::render {
 						pass,
 						Prepared.Matrices.ViewProjection,
 						Input.VisibilityCameraFrame,
+						Input.VisibilityViewer,
 						Input.RibbonRuns,
 						Result.Triangles,
 						WorldColourTarget::Hdr,
@@ -1203,7 +1209,7 @@ namespace engine::render {
 				++recordedPasses;
 				const SDL_GPUViewport viewport{0, 0, float(colour.Width), float(colour.Height), 0, 1};
 				SDL_SetGPUViewport(batchPass, &viewport);
-				const auto lighting = LightingAt(Input.VisibilityCameraFrame.Position, 0, 0);
+				const auto lighting = LightingAt(Input.VisibilityViewer, 0, 0);
 				WorldInterfaceCapture capture;
 				capture.Command = Live.Command;
 				capture.Pass = batchPass;
@@ -1375,14 +1381,15 @@ namespace engine::render {
 			);
 			if (guard != nullptr) {
 				glm::mat4 guardProjection = Prepared.Matrices.Projection;
-				guardProjection[0][0] *= static_cast<float>(Prepared.SceneWidth) / guardWidth;
-				guardProjection[1][1] *= static_cast<float>(Prepared.SceneHeight) / guardHeight;
+				for (int column = 0; column < 4; ++column) {
+					guardProjection[column][0] *= static_cast<float>(Prepared.SceneWidth) / guardWidth;
+					guardProjection[column][1] *= static_cast<float>(Prepared.SceneHeight) / guardHeight;
+				}
 				const FrameUniforms guardFrame{
 					guardProjection * Prepared.Matrices.View, Prepared.LightViewProjection, glm::mat4{1.0f}
 				};
 				SDL_PushGPUVertexUniformData(Live.Command, 0, &guardFrame, sizeof(guardFrame));
-				const LightingUniforms guardLighting =
-					LightingAt(Input.VisibilityCameraFrame.Position, 0.0f, 0.0f);
+				const LightingUniforms guardLighting = LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);
 				Result.DrawCalls += State->DrawSlots(
 					Live.Command,
 					guard,
@@ -1503,7 +1510,7 @@ namespace engine::render {
 			// instance samples the surface is per instance and the uniform
 			// is per draw, so the split is a third draw rather than a
 			// per-fragment branch on data the shader does not have.
-			const LightingUniforms lighting = LightingAt(Input.VisibilityCameraFrame.Position, 0.0f, 0.0f);
+			const LightingUniforms lighting = LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);
 
 			// Both samplers, every draw. A shadow map that was not rendered
 			// binds another texture in its place rather than nothing: the
@@ -1623,6 +1630,7 @@ namespace engine::render {
 					pass,
 					frameUniforms.ViewProjection,
 					Input.VisibilityCameraFrame,
+					Input.VisibilityViewer,
 					Result.Triangles,
 					Result.ParticlesDrawn,
 					Result.Culled,
@@ -1639,6 +1647,7 @@ namespace engine::render {
 					pass,
 					frameUniforms.ViewProjection,
 					Input.VisibilityCameraFrame,
+					Input.VisibilityViewer,
 					Input.RibbonRuns,
 					Result.Triangles,
 					worldTarget
@@ -1703,8 +1712,7 @@ namespace engine::render {
 						Prepared.Matrices.ViewProjection, Prepared.LightViewProjection, glm::mat4{1.0f}
 					};
 					SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
-					const auto metadataLighting =
-						LightingAt(Input.VisibilityCameraFrame.Position, 0.0f, 0.0f);
+					const auto metadataLighting = LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);
 					Result.DrawCalls += State->DrawSlots(
 						Live.Command,
 						metadataPass,

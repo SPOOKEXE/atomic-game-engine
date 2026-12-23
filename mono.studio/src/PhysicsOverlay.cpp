@@ -83,8 +83,8 @@ namespace studio {
 		std::vector<OverlayLine> lines;
 		std::vector<OverlayLabel> labels;
 		Universe->Enter(ViewportWorld(viewport), [&](engine::ecs::Store &store) {
-			lines = PhysicsOverlayLines(store, wants, panel.Eye, OVERLAY_REACH, OVERLAY_LINES);
-			labels = PhysicsOverlayLabels(store, wants, panel.Eye, OVERLAY_REACH, OVERLAY_LABELS);
+			lines = PhysicsOverlayLines(store, wants, panel.Around(), OVERLAY_REACH, OVERLAY_LINES);
+			labels = PhysicsOverlayLabels(store, wants, panel.Around(), OVERLAY_REACH, OVERLAY_LABELS);
 		});
 		for (const OverlayLine &line : lines) {
 			glm::vec2 a{}, b{};

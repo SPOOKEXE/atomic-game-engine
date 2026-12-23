@@ -9,6 +9,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/render/foliage/FoliageView.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <algorithm>
@@ -140,41 +141,79 @@ TEST_CASE("motion vectors say where each surface came from", "[render][gpu][upsc
 	for (const glm::vec4 &pixel : cut.Pixels)
 		worst = std::max({worst, std::abs(pixel.x), std::abs(pixel.y)});
 	CHECK(worst < 1e-4f);
+
+	// With parallel rays a step moves everything by the same part of the picture, and
+	// a change of projection is a cut.
+	stage.View.CameraFrame.Position.X -= 40.25f;
+	stage.View.Camera.OrthographicSize = 8.0f;
+	stage.View.Camera.ObliqueDistance = 4.0f;
+	for (const auto projection : {scene::CameraProjection::Orthographic, scene::CameraProjection::Oblique}) {
+		INFO(scene::Describe(projection));
+		stage.View.Camera.Projection = projection;
+		const HdrImage switched = stage.Capture("velocity-export");
+		worst = 0.0f;
+		for (const glm::vec4 &pixel : switched.Pixels)
+			worst = std::max({worst, std::abs(pixel.x), std::abs(pixel.y)});
+		CHECK(worst < 1e-4f);
+		// The panel stands at the distance nothing leans at.
+		const auto panel = uint32_t((0.5f + (stage.Rows[1].Frame.Position.X) / (8 * aspect)) * still.Width);
+		stage.Rows[1].Frame.Position.X += 0.5f;
+		const HdrImage flat = stage.Capture("velocity-export");
+		CHECK(std::abs(flat.At(panel, middle).x - wide) < 0.02f * wide);
+		CHECK(std::abs(flat.At(4, 4).x) < 1e-4f);
+		stage.View.CameraFrame.Position.X += 0.25f;
+		const HdrImage level = stage.Capture("velocity-export");
+		for (const auto &[x, y] : {std::pair(panel, middle), {4u, 4u}, {still.Width - 4, still.Height - 2}}) {
+			INFO(x << ", " << y << ": " << level.At(x, y).x << " for " << near);
+			CHECK(std::abs(level.At(x, y).x - near) < 0.02f * std::abs(near));
+		}
+		stage.Rows[1].Frame.Position.X -= 0.5f;
+		stage.View.CameraFrame.Position.X -= 0.25f;
+	}
 }
 
 TEST_CASE("a still scene drawn small settles on the large picture", "[render][gpu][upscale][.]") {
 	Stage stage(WIDTH, HEIGHT);
 	Dress(stage);
-	const HdrImage truth = Truth(stage);
-	// Native without any antialiasing, for scale.
-	stage.Use(PlainFrame());
-	const HdrImage plain = stage.Capture("image-export");
-	const float native = DisplayError(plain, truth);
-	plain.Save("upscale-still-native");
-	truth.Save("upscale-still-truth");
-	std::array<float, 3> errors{};
-	const std::array methods{"fsr1", "temporal", "fsr2"};
-	for (size_t index = 0; index < methods.size(); ++index) {
-		stage.Use(Frame(methods[index], 0.5f));
-		stage.View.Slot = 10 + index;
-		stage.Draw();
-		const float first = DisplayError(stage.Capture("image-export"), truth);
-		for (int frame = 0; frame < 96; ++frame)
+	stage.View.Camera.OrthographicSize = 9.0f;
+	for (const bool parallel : {false, true}) {
+		const std::string lens = parallel ? "-orthographic" : "";
+		INFO("lens" << lens);
+		stage.View.Camera.Projection =
+			parallel ? scene::CameraProjection::Orthographic : scene::CameraProjection::Perspective;
+		stage.View.Slot = parallel ? 1 : 0;
+		const HdrImage truth = Truth(stage);
+		// Native without any antialiasing, for scale.
+		stage.Use(PlainFrame());
+		const HdrImage plain = stage.Capture("image-export");
+		const float native = DisplayError(plain, truth);
+		plain.Save("upscale-still-native" + lens);
+		truth.Save("upscale-still-truth" + lens);
+		std::array<float, 3> errors{};
+		const std::array methods{"fsr1", "temporal", "fsr2"};
+		for (size_t index = 0; index < methods.size(); ++index) {
+			stage.Use(Frame(methods[index], 0.5f));
+			stage.View.Slot = 10 + index + (parallel ? 20 : 0);
 			stage.Draw();
-		const HdrImage settled = stage.Capture("image-export");
-		errors[index] = DisplayError(settled, truth);
-		settled.Save(std::string("upscale-still-") + methods[index]);
-		// Still means still: the next frame may not shimmer.
-		const float shimmer = DisplayError(stage.Capture("image-export"), settled);
-		UNSCOPED_INFO(
-			methods[index] << ": first " << first << ", settled " << errors[index] << ", shimmer " << shimmer
-		);
-		CHECK(shimmer < 0.02f);
+			const float first = DisplayError(stage.Capture("image-export"), truth);
+			for (int frame = 0; frame < 96; ++frame)
+				stage.Draw();
+			const HdrImage settled = stage.Capture("image-export");
+			errors[index] = DisplayError(settled, truth);
+			settled.Save(std::string("upscale-still-") + methods[index] + lens);
+			// Still means still: the next frame may not shimmer.
+			const float shimmer = DisplayError(stage.Capture("image-export"), settled);
+			UNSCOPED_INFO(
+				methods[index] << ": first " << first << ", settled " << errors[index] << ", shimmer "
+							   << shimmer
+			);
+			CHECK(shimmer < 0.02f);
+		}
+		INFO("native " << native);
+		CHECK(errors[1] < 0.5f * errors[0]);
+		CHECK(errors[2] < 0.6f * errors[0]);
+		CHECK(errors[1] < native);
 	}
-	INFO("native " << native);
-	CHECK(errors[1] < 0.5f * errors[0]);
-	CHECK(errors[2] < 0.6f * errors[0]);
-	CHECK(errors[1] < native);
 }
 
 TEST_CASE("what a moving thing uncovers is not smeared", "[render][gpu][upscale][.]") {

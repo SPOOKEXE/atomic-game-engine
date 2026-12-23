@@ -646,13 +646,14 @@ namespace engine::render {
 				receivers.push_back(graph::BoundsOf(view.Instances[index]));
 			}
 		}
-		CollectLights(store, visibilityFrame.Position, receivers, frame.Lights);
-		frame.VolumeCount = scene::ResolveVolumes(store, visibilityFrame.Position, receivers, frame.Volumes);
+		const core::Vector3 eye = view.SeenFrom().Position;
+		CollectLights(store, eye, receivers, frame.Lights);
+		frame.VolumeCount = scene::ResolveVolumes(store, eye, receivers, frame.Volumes);
 		View visibilityView = view;
 		visibilityView.CameraFrame = visibilityFrame;
 		visibilityView.VisibilityFrame.reset();
 		CollectSurfaceViews(store, frame.Surfaces, &visibilityView);
-		effects::BuildRibbons(store, visibilityFrame.Position, float(store.Time().Elapsed), frame.Ribbons);
+		effects::BuildRibbons(store, eye, float(store.Time().Elapsed), frame.Ribbons);
 		View weatherView = view;
 		weatherView.Lighting.Volumes = frame.Volumes;
 		weatherView.Lighting.VolumeCount = frame.VolumeCount;

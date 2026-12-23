@@ -2472,15 +2472,15 @@ namespace engine::scene {
 		 "Process-local, so its saved form is empty.",
 		 true},
 		{"scene.ViewEye",
-		 "Temporary per-view camera frame used during presentation without changing the camera's "
-		 "authored transform.",
+		 "Temporary per-view camera frame, and lens when the host brings one, used during presentation "
+		 "without changing what the camera was authored with.",
 		 true},
 		{"scene.ViewportPoints",
 		 "Resource: the live camera's image in the logical pixels the interface and the pointer use, on "
 		 "a display where those are not physical ones. Answers `Camera.ViewportSize`. Never saved.",
 		 true},
 		{"scene.PresentedView",
-		 "The eye, field of view and image size a host last presented one camera through, kept "
+		 "The eye, lens and image size a host last presented one camera through, kept "
 		 "between frames so `Camera:ViewportPointToRay` maps the pointer through the drawn view. "
 		 "Never saved.",
 		 true},

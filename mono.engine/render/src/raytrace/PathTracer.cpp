@@ -73,23 +73,28 @@ namespace engine::render {
 		}
 
 		// The camera rays and the light every surface gets. False for a camera
-		// that is not a perspective one, or a picture past any sensible size.
+		// without a projection, or a picture past any sensible size.
 		bool Describe(const View &view, uint32_t width, uint32_t height, TraceUniforms &out) {
 			if (width == 0 || height == 0 || uint64_t(width) * height > MOST_PIXELS) return false;
 			const glm::vec3 right = Vector(view.CameraFrame.RightVector());
 			const glm::vec3 up = Vector(view.CameraFrame.UpVector());
 			const glm::vec3 look = Vector(view.CameraFrame.LookVector());
-			const float tall = std::tan(view.Camera.FieldOfViewRadians * 0.5f);
-			glm::vec2 half(tall * float(width) / float(height), tall), middle(0.0f);
-			if (view.Projection) {
-				const glm::mat4 &projection = *view.Projection;
-				if (projection[2][3] == 0.0f || projection[0][0] == 0.0f || projection[1][1] == 0.0f)
-					return false;
-				// A point at depth one lands at `P00 x - P20`, so solve for `x`.
-				half = 1.0f / glm::vec2(projection[0][0], projection[1][1]);
-				middle = glm::vec2(projection[2][0], projection[2][1]) * half;
-			}
+			const glm::mat4 projection =
+				view.Projection
+					? *view.Projection
+					: scene::ResolveCamera(view.CameraFrame, view.Camera, float(width) / float(height))
+						  .Projection;
+			if (projection[0][0] == 0.0f || projection[1][1] == 0.0f) return false;
+			// A point at depth one lands at `P00 x - P20`, so solve for `x`.
+			const glm::vec2 half = 1.0f / glm::vec2(projection[0][0], projection[1][1]);
+			const glm::vec2 middle = glm::vec2(projection[2][0], projection[2][1]) * half;
 			out.Eye = glm::vec4(Vector(view.CameraFrame.Position), 1.0f);
+			if (projection[2][3] == 0.0f) {
+				// Parallel rays: `Right` and `Up` move where one starts, not where it goes.
+				const glm::vec2 start = -glm::vec2(projection[3][0], projection[3][1]) * half;
+				out.Eye += glm::vec4(right * start.x + up * start.y, 0.0f);
+				out.Eye.w = 0.0f;
+			}
 			out.Right = glm::vec4(right * half.x, 0.0f);
 			out.Up = glm::vec4(up * half.y, 0.0f);
 			out.Forward = glm::vec4(look + right * middle.x + up * middle.y, 0.0f);

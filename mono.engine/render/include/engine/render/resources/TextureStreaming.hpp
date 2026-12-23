@@ -2,9 +2,10 @@
 
 // View-driven mip residency (R06) on a renderer.
 //
-// Each frame every view asks for the detail its drawn textures need from their
-// projected size, from the camera, mirror surfaces and portals. The table keeps
-// the resident levels inside a byte budget and an upload limit per frame.
+// Each frame every view, mirrors and portals included, asks for the detail its
+// drawn textures need: from how far they are, how densely the mesh lays them and
+// where the camera is heading. The table keeps the resident levels inside a byte
+// budget and an upload limit per frame.
 //
 //     render::SetTextureStreaming(renderer, 256 << 20, 8 << 20);
 //     render::PrewarmTexture(renderer, core::Name("street.0"), 0, 30);
@@ -32,6 +33,8 @@ namespace engine::render {
 	// A streamed texture's requested and resident levels.
 	TextureTable::StreamState
 	TextureStreaming(const Renderer &renderer, const core::Name &name, core::Name owner = {});
+	// What the whole table asks for and holds.
+	TextureTable::StreamTotals TextureStreamingTotals(const Renderer &renderer);
 	// Device bytes of every content texture.
 	size_t TextureBytes(const Renderer &renderer);
 }

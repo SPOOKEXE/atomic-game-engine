@@ -353,6 +353,13 @@ namespace engine::graph {
 
 		void AddParameters(NodeKindSpec &spec) {
 			AddRecursionParameters(spec);
+			if (spec.Kind == core::Name("camera")) {
+				// `scene::SnapToPixels`.
+				spec.Params.push_back(SelectParam("snap", "Snap to pixels", "no", {"no", "yes"}));
+			}
+			if (spec.Kind == core::Name("order-draw")) {
+				spec.Params.push_back(SelectParam("sort", "Blended order", "depth", {"depth", "y"}));
+			}
 			if (spec.Kind == core::Name("cull-frustum")) {
 				spec.Params.push_back(
 					SelectParam("culling", "Culling", "inherit", {"inherit", "none", "frustum", "occlusion"})

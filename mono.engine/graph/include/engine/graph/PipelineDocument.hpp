@@ -475,6 +475,34 @@ namespace engine::graph {
 	// Valid for the lifetime of the process.
 	const PipelineDocument *BuiltinSubgraph(core::Name name);
 
+	// The frames the engine ships for a world to select by name, sorted by text. Each
+	// belongs to a way of looking at a world, which the camera's `Projection` decides:
+	//
+	// - `Default PBR`, a world in 3D. The whole frame.
+	// - `Default Orthographic`, the same without cloud volumes, depth of field and shafts
+	//   of light, which follow rays out from one eye.
+	// - `Default Pseudo 3D`, that with the camera on whole pixels, for isometric and
+	//   oblique worlds.
+	// - `Default 2D`, lit surfaces, a sky, blended surfaces, bloom and nothing else, with
+	//   the camera on whole pixels. `sort` on its `visibility` node set to `y` puts what
+	//   stands lower on the screen in front.
+	//
+	// Any of them draws any camera.
+	//
+	// @since v0.28
+	std::span<const core::Name> BuiltinFrames();
+
+	// One of them, or null for a name the engine does not ship. Valid for the lifetime
+	// of the process.
+	const PipelineDocument *BuiltinFrame(core::Name name);
+
+	// What the engine ships under a name, a subgraph or a frame, or null.
+	const PipelineDocument *BuiltinDocument(core::Name name);
+
+	// The frame a name means: the set's own, or the built-in one the set does not
+	// replace. Null for neither, and for a subgraph.
+	const PipelineDocument *FindFrame(const PipelineSet &set, core::Name name);
+
 	// A document with every composite replaced by the nodes it stands for.
 	//
 	// @since v0.27

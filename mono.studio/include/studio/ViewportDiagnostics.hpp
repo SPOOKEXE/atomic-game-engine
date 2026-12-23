@@ -7,7 +7,9 @@
 // unchanged.
 
 #include <engine/core/types/CFrame.hpp>
+#include <engine/scene/Components.hpp>
 
+#include <optional>
 #include <utility>
 
 namespace engine::render {
@@ -26,18 +28,22 @@ namespace studio {
 		// The pose captured when FrustumLocked was enabled or recaptured.
 		engine::core::CFrame FrozenFrustum;
 		// The lens captured with it, so the drawn marker keeps its shape while
-		// the inspection camera moves or the panel resizes. Zero means unknown.
+		// the inspection camera moves or the panel resizes. No lens and a zero ratio
+		// mean unknown.
 		//@{
-		float FrozenFieldOfView = 0.0f;
+		// arch-waiver ecs-copy: a lens frozen on purpose, while the camera goes on.
+		std::optional<engine::scene::Camera> FrozenLens;
 		float FrozenAspectRatio = 0.0f;
 		//@}
 
 		// Saves this panel's virtual camera, pose and lens, from the inspection view.
 		void LockFrustum(
-			const engine::core::CFrame &inspectionFrame, float fieldOfView = 0.0f, float aspectRatio = 0.0f
+			const engine::core::CFrame &inspectionFrame,
+			std::optional<engine::scene::Camera> lens = {},
+			float aspectRatio = 0.0f
 		) {
 			FrozenFrustum = inspectionFrame;
-			FrozenFieldOfView = fieldOfView;
+			FrozenLens = lens;
 			FrozenAspectRatio = aspectRatio;
 			FrustumLocked = true;
 		}

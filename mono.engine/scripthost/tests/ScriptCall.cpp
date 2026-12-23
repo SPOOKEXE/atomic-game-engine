@@ -2702,7 +2702,7 @@ TEST_CASE("both VMs map a viewport pixel through a camera", "[scripting][scriptc
 			engine::scene::PresentedView{
 				camera,
 				engine::core::CFrame(engine::core::Vector3{0, 0, 10}),
-				2.0f * std::atan(1.0f),
+				*store.Get<engine::scene::Camera>(camera),
 				engine::core::Vector2{200, 100}
 			}
 		);

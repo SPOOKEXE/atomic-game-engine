@@ -44,6 +44,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string_view>
 
 namespace engine::ecs {
 	class Store;
@@ -142,6 +143,9 @@ namespace engine::scene {
 	// Whether the lens and its settings can make a projection at all.
 	bool ValidLens(const Camera &camera);
 
+	// The projection's name in a report: "perspective", "orthographic" or "oblique".
+	std::string_view Describe(CameraProjection projection);
+
 	// Whether a camera has a vanishing point, so its rays all start at the eye. False
 	// means the rays are parallel.
 	bool HasVanishingPoint(const Camera &camera);
@@ -169,12 +173,32 @@ namespace engine::scene {
 		// What a distance from the viewer is worth on a lens of 70 degrees, which is
 		// what authored detail distances mean.
 		float DetailScale() const;
+
+		// What turns a distance from the viewer into the one an authored distance is
+		// compared with. One where the viewer is the camera. With parallel rays it is how
+		// far a lens of 70 degrees would stand to show the same picture.
+		float DistanceScale() const {
+			return Back > 0.0f ? DetailScale() : 1.0f;
+		}
 	};
 	//@{
 	Viewer ViewerOf(const core::CFrame &frame, const Camera &camera);
 	// The same for a view that brings its projection.
 	Viewer ViewerOf(const core::CFrame &frame, const glm::mat4 &projection);
 	//@}
+
+	// A camera moved sideways, by half a pixel at most, so that the world lies on whole
+	// pixels of its picture.
+	//
+	// Pixel art drawn at a whole number of pixels per metre keeps its texels square and
+	// still while the camera glides. Only a picture with parallel rays has one size of
+	// pixel everywhere, so a camera with a vanishing point is returned as it is.
+	//
+	// @param frame  The camera's world-space placement.
+	// @param camera The lens.
+	// @param height The picture's height in pixels. Zero changes nothing.
+	// @since v0.28
+	core::CFrame SnapToPixels(const core::CFrame &frame, const Camera &camera, uint32_t height);
 
 	// The ray through one point of the image, from the plane of the eye.
 	//

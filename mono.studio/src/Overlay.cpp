@@ -209,11 +209,7 @@ namespace studio {
 			if (!diagnostics.FrustumLocked || !panel.IsValid()) {
 				return panel;
 			}
-			engine::scene::Camera lens;
-			lens.FieldOfViewRadians = diagnostics.FrozenFieldOfView > 0.0f ? diagnostics.FrozenFieldOfView
-																		   : panel.FieldOfViewRadians;
-			lens.NearPlane = panel.Near;
-			lens.FarPlane = panel.Far;
+			const engine::scene::Camera lens = diagnostics.FrozenLens.value_or(panel.Lens);
 			const glm::vec2 size =
 				panel.RenderSize.x > 0.0f && panel.RenderSize.y > 0.0f ? panel.RenderSize : panel.ImageSize;
 			const float aspect =
@@ -224,7 +220,7 @@ namespace studio {
 				engine::scene::ResolveCamera(diagnostics.FrozenFrustum, lens, aspect).ViewProjection;
 			behaviour.Eye = diagnostics.FrozenFrustum.Position;
 			behaviour.CameraFrame = diagnostics.FrozenFrustum;
-			behaviour.FieldOfViewRadians = lens.FieldOfViewRadians;
+			behaviour.Lens = lens;
 			return behaviour;
 		}
 
@@ -384,14 +380,12 @@ namespace studio {
 		// The x and y projection depends on the field of view and frame, while
 		// spatial picking also needs the clip planes of the displayed image.
 		engine::scene::Camera lens;
-		if (usePresentedCamera && slot.PresentedFieldOfView > 0.0f) {
+		if (usePresentedCamera) {
 			// The lens the picture was taken with, for the same reason as the
-			// frame above: a followed camera's field of view is its own, and
-			// reading this frame's while the texture holds last frame's is the
-			// same mismatch one dimension along.
-			lens.FieldOfViewRadians = slot.PresentedFieldOfView;
-			if (slot.PresentedNearPlane > 0.0f) lens.NearPlane = slot.PresentedNearPlane;
-			if (slot.PresentedFarPlane > lens.NearPlane) lens.FarPlane = slot.PresentedFarPlane;
+			// frame above: a followed camera's lens is its own, and reading this
+			// frame's while the texture holds last frame's is the same mismatch
+			// one dimension along.
+			lens = slot.PresentedLens;
 		}
 
 		const Entity follow = extra != nullptr ? extra->Follow : FollowCamera;
@@ -423,6 +417,13 @@ namespace studio {
 						: engine::scene::WorldCameraOf(store);
 				if (const auto *component = store.Get<engine::scene::Camera>(camera)) lens = *component;
 			});
+		}
+
+		// The panel's own flat view, which `PresentWorld` lays over the free camera.
+		if (!usePresentedCamera && follow == NULL_ENTITY && !IsReplicaWorld(shown)) {
+			const ViewportFlatness &flatness = FlatnessOf(viewport);
+			frame = flatness.Eye(frame, Prefs.ViewDistance);
+			flatness.Apply(lens, Prefs.ViewDistance);
 		}
 
 		// **A client view is drawn from the client's own camera, so the overlay
@@ -463,12 +464,10 @@ namespace studio {
 		projection.Matrix = matrices.ViewProjection;
 		projection.Eye = frame.Position;
 		projection.CameraFrame = frame;
-		projection.FieldOfViewRadians = lens.FieldOfViewRadians;
-		projection.Far = lens.FarPlane;
+		projection.Lens = lens;
 		projection.ImageMin = glm::vec2(slot.X, slot.Y);
 		projection.ImageSize = glm::vec2(slot.Width, slot.Height);
 		projection.RenderSize = glm::vec2(renderWidth, renderHeight);
-		projection.Near = lens.NearPlane;
 		return projection;
 	}
 
@@ -1046,7 +1045,8 @@ namespace studio {
 					// readable while orbiting instead of becoming world geometry.
 					// Under the locked virtual camera when one is held, since
 					// that is where the renderer measures distance from.
-					const Vector3 centre{behaviour.Eye.X, 0.0f, behaviour.Eye.Z};
+					const Vector3 beneath = behaviour.Around();
+					const Vector3 centre{beneath.X, 0.0f, beneath.Z};
 					const std::array<float, 3> distances = LodMinimumDistances(Prefs);
 					for (size_t level = 0; level < 3; level++) {
 						const float radius = distances[level];
@@ -1107,7 +1107,7 @@ namespace studio {
 				const bool dragged = Dragging.Axis >= 0 || SurfaceDragging.Active;
 
 				if (ShowGrid && authoring && dragged) {
-					const Vector3 eye = panel.Eye;
+					const Vector3 eye = panel.Around();
 					const float gridStep = GridSettings.Step;
 					const int gridMajor = static_cast<int>(GridSettings.Major);
 					const int gridRadius = static_cast<int>(std::ceil(GridSettings.Reach / gridStep));
@@ -1591,6 +1591,40 @@ namespace studio {
 			Renderer.SetWireframe(!wireframe);
 			return;
 		}
+		const bool flat = FlatnessOf(viewport).Flat;
+		const bool flatHovered = controls.FlatContains(mouse.x, mouse.y);
+		const ImVec2 flatMinimum(controls.WireframeLeft, controls.FlatTop);
+		const ImVec2 flatMaximum(
+			controls.WireframeRight, controls.FlatTop + controls.WireframeBottom - controls.WireframeTop
+		);
+		list->AddRectFilled(
+			flatMinimum,
+			flatMaximum,
+			flat ? engine::ui::AccentColour() : IM_COL32(0, 0, 0, 220),
+			3.0f * Settings.Scale
+		);
+		list->AddRect(
+			flatMinimum,
+			flatMaximum,
+			flatHovered ? IM_COL32(255, 255, 255, 255) : IM_COL32(155, 155, 155, 220),
+			3.0f * Settings.Scale
+		);
+		constexpr const char *FLAT_LABEL = "Orthographic";
+		const ImVec2 flatSize = ImGui::CalcTextSize(FLAT_LABEL);
+		list->AddText(
+			ImVec2(
+				(flatMinimum.x + flatMaximum.x - flatSize.x) * 0.5f,
+				(flatMinimum.y + flatMaximum.y - flatSize.y) * 0.5f
+			),
+			IM_COL32(255, 255, 255, 255),
+			FLAT_LABEL
+		);
+		if (flatHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+			PendingPick.Wanted = false;
+			SurfaceGesture = ViewportGesture{};
+			SetViewportFlat(viewport, !flat);
+			return;
+		}
 		if (nearestAxis < 0 || !ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
 			return;
 		}
@@ -1639,7 +1673,7 @@ namespace studio {
 		// is a gizmo that fills the screen up close and vanishes at distance,
 		// which is the one thing a manipulator must not do. Scaling by the
 		// distance to the eye keeps it the same size on screen.
-		const float distance = (centre - panel.Eye).Magnitude();
+		const float distance = panel.DistanceTo(centre);
 		const float length = std::max(distance * 0.12f, 0.001f);
 
 		static constexpr Vector3 AXES[3] = {
@@ -2797,7 +2831,7 @@ namespace studio {
 			engine::core::Vector2 motion,
 			engine::core::Vector2 canvas,
 			const engine::core::CFrame &eye,
-			float fieldOfViewRadians
+			const engine::scene::Camera &lens
 		) {
 			if (!store.HasResource<engine::scene::InputState>())
 				store.SetResource(engine::scene::InputState{});
@@ -2811,8 +2845,8 @@ namespace studio {
 					input->PointerElsewhere = false;
 				}
 				const auto *active = store.Resource<engine::scene::ActiveCamera>();
-				if (active == nullptr || fieldOfViewRadians <= 0.0f) return;
-				const engine::scene::PresentedView view{active->Entity, eye, fieldOfViewRadians, canvas};
+				if (active == nullptr) return;
+				const engine::scene::PresentedView view{active->Entity, eye, lens, canvas};
 				const auto *existing = store.Resource<engine::scene::PresentedView>();
 				const auto same = [](const engine::core::CFrame &a, const engine::core::CFrame &b) {
 					return a.Position == b.Position && a.QuaternionX == b.QuaternionX &&
@@ -2821,7 +2855,7 @@ namespace studio {
 				};
 				if (existing == nullptr || existing->Camera != view.Camera ||
 					!same(existing->Frame, view.Frame) ||
-					existing->FieldOfViewRadians != view.FieldOfViewRadians || existing->Size != view.Size)
+					!engine::scene::SameLens(existing->Lens, view.Lens) || existing->Size != view.Size)
 					store.SetResource(view);
 				return;
 			}
@@ -3056,7 +3090,7 @@ namespace studio {
 		slot.CanvasWidth = request.Display.Width;
 		slot.CanvasHeight = request.Display.Height;
 		slot.PointerEye = panel.CameraFrame;
-		slot.PointerFieldOfView = panel.FieldOfViewRadians;
+		slot.PointerLens = panel.Lens;
 
 		// A held GUI drag takes this frame's pointer motion before the layout
 		// below runs, so the list rendered this frame and the outline drawn over
@@ -3128,14 +3162,10 @@ namespace studio {
 			const ViewportState *diagnosticViewport = ExtraAt(index);
 			const ViewportDiagnostics &diagnostics =
 				diagnosticViewport != nullptr ? diagnosticViewport->Diagnostics : MainViewportDiagnostics;
-			engine::scene::Camera viewportCamera;
-			if (panel.FieldOfViewRadians > 0.0f) viewportCamera.FieldOfViewRadians = panel.FieldOfViewRadians;
-			viewportCamera.NearPlane = panel.Near;
-			viewportCamera.FarPlane = panel.Far;
 			// Frozen visibility keeps its position but follows the inspection
 			// orientation.
 			const engine::core::CFrame &behaviourEye = diagnostics.EffectiveFrustum(panel.CameraFrame);
-			engine::render::ResolveSpatialCanvases(store, request.Display, &viewportCamera, &behaviourEye);
+			engine::render::ResolveSpatialCanvases(store, request.Display, &panel.Lens, &behaviourEye);
 			RefreshGameImages(shown, store);
 			const uint64_t previousSignature = GuiLists[index].Signature();
 			GuiLists[index].Rebuild(store, request);
@@ -3192,7 +3222,7 @@ namespace studio {
 				GuiRouters[index],
 				frameInput,
 				routed,
-				&viewportCamera,
+				&panel.Lens,
 				&panel.CameraFrame,
 				aspect,
 				&behaviourEye
@@ -3407,7 +3437,7 @@ namespace studio {
 					engine::core::Vector2{motion.x, motion.y},
 					engine::core::Vector2{slot.CanvasWidth, slot.CanvasHeight},
 					slot.PointerEye,
-					slot.PointerFieldOfView
+					slot.PointerLens
 				);
 			});
 		}

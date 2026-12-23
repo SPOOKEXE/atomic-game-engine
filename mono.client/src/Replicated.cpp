@@ -1212,13 +1212,7 @@ namespace client {
 
 		if (updateFallbackLens) {
 			if (const auto *current = store.Get<engine::scene::Camera>(camera);
-				current == nullptr || current->FieldOfViewRadians != lens.FieldOfViewRadians ||
-				current->NearPlane != lens.NearPlane || current->FarPlane != lens.FarPlane ||
-				current->MaxImageWidth != lens.MaxImageWidth ||
-				current->MaxImageHeight != lens.MaxImageHeight || current->ImageWidth != lens.ImageWidth ||
-				current->ImageHeight != lens.ImageHeight ||
-				current->RenderFeatures.Enable != lens.RenderFeatures.Enable ||
-				current->RenderFeatures.Disable != lens.RenderFeatures.Disable) {
+				current == nullptr || !engine::scene::SameLens(*current, lens)) {
 				store.Set(camera, lens);
 			}
 		}

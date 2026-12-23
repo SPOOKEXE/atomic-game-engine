@@ -297,6 +297,25 @@ TEST_CASE("a missing selection falls back to Default PBR", "[client][pipeline]")
 	CHECK(
 		client::InstallRenderingProfiles(profiles, renderer, 12, Name("Missing")) == Name("Default PBR#12")
 	);
+	// The engine's own frames need no place in the set, and a set may replace one.
+	CHECK(
+		client::InstallRenderingProfiles(profiles, renderer, 12, Name("Default 2D")) == Name("Default 2D#12")
+	);
+	REQUIRE(profiles.Set(Name("Default 2D"), engine::graph::DefaultForwardTierCDocument()));
+	CHECK(
+		client::InstallRenderingProfiles(profiles, renderer, 12, Name("Default 2D")) == Name("Default 2D#12")
+	);
+	CHECK(renderer.Pipelines() == std::vector<Name>{Name("Default 2D#12")});
+	const auto described = renderer.DescribePipeline(Name("Default 2D#12"), 64, 64);
+	REQUIRE(described);
+	bool forward = false;
+	for (uint32_t value = 1; value <= described->Graph.Count(); ++value)
+		forward = forward || described->Graph.Find({value})->Kind == Name("forward");
+	CHECK(forward);
+	// A set without the usual name draws its own frame before the engine's.
+	PipelineSet own;
+	REQUIRE(own.Set(Name("Cinematic"), engine::graph::DefaultPbrDocument()));
+	CHECK(client::InstallRenderingProfiles(own, renderer, 13, Name("Default PBR")) == Name("Cinematic#13"));
 }
 
 TEST_CASE("a subgraph in the set is a part of its frames and never one itself", "[client][pipeline]") {

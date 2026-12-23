@@ -178,6 +178,12 @@ namespace studio {
 					LoadRenderPipeline(Active, name);
 				}
 			}
+			for (const engine::core::Name name : engine::graph::BuiltinFrames()) {
+				if (RenderingProfiles.Find(name) == nullptr &&
+					ImGui::MenuItem(std::string(name.Text()).c_str(), "built-in", name == root)) {
+					LoadRenderPipeline(Active, name);
+				}
+			}
 			ImGui::Separator();
 			if (ImGui::BeginMenu("Subsystems")) {
 				engine::core::Name opened;
@@ -303,7 +309,7 @@ namespace studio {
 		const engine::core::Name name =
 			empty ? engine::core::Name{} : engine::core::Name(RenderPipelineNewName);
 		const bool taken = !empty && (pipelines.Documents().Find(name) != nullptr ||
-									  engine::graph::BuiltinSubgraph(name) != nullptr);
+									  engine::graph::BuiltinDocument(name) != nullptr);
 		if (taken) ImGui::TextDisabled("There is already a pipeline with this name.");
 		ImGui::BeginDisabled(empty || taken);
 		if (ImGui::Button("Create") || (entered && !empty && !taken)) {
@@ -530,6 +536,15 @@ namespace studio {
 					selected = name;
 				}
 			}
+			// Selecting one of the engine's needs no copy of it in the project.
+			for (const engine::core::Name name : engine::graph::BuiltinFrames()) {
+				if (RenderingProfiles.Find(name) != nullptr) continue;
+				if (ImGui::Selectable(name.Text().data(), name == settings.RenderingProfile)) {
+					selected = name;
+				}
+				ImGui::SameLine();
+				ImGui::TextDisabled("built-in");
+			}
 			ImGui::EndCombo();
 		}
 
@@ -539,7 +554,7 @@ namespace studio {
 			MarkModified();
 		}
 
-		if (RenderingProfiles.Find(settings.RenderingProfile) == nullptr) {
+		if (engine::graph::FindFrame(RenderingProfiles, settings.RenderingProfile) == nullptr) {
 			ImGui::TextColored(
 				ImVec4{0.95f, 0.75f, 0.35f, 1.0f},
 				"The selected profile is missing. The renderer will use its fallback."

@@ -314,7 +314,7 @@ namespace client {
 		// precedence over `--script`.
 		std::filesystem::path GameFile;
 
-		// A render pipeline document for demo worlds. Empty keeps their Default
+		// A render pipeline document for demo worlds, or a built-in frame's name. Empty keeps their Default
 		// PBR selection. Game files own their embedded profile library instead.
 		std::filesystem::path RenderPipelineFile;
 

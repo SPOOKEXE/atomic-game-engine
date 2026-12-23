@@ -226,24 +226,24 @@ namespace engine::render {
 		// reuse the screen eye even though every other authored term is shared.
 		//
 		// @param worldLighting Which world's lighting to read.
-		// @param eye           Where this pass is looking from.
+		// @param viewer        Where this pass sees its surfaces from.
 		// @param surfaceMode   `Flags.z`: which branch `opaque.frag` takes.
 		// @param imageOpacity  `Flags.w`: how far a projected image is faded in.
 		// @return The block.
 		LightingUniforms LightingFrom(
 			const scene::WorldLighting &worldLighting,
-			const core::Vector3 &eye,
+			const scene::Viewer &viewer,
 			float surfaceMode,
 			float imageOpacity
 		) const;
 
 		// `LightingFrom` against this world's own lighting.
 		//
-		// @param eye          Where this pass is looking from.
+		// @param viewer       Where this pass sees its surfaces from.
 		// @param surfaceMode  `Flags.z`.
 		// @param imageOpacity `Flags.w`.
 		// @return The block.
-		LightingUniforms LightingAt(const core::Vector3 &eye, float surfaceMode, float imageOpacity) const;
+		LightingUniforms LightingAt(const scene::Viewer &viewer, float surfaceMode, float imageOpacity) const;
 
 		// The shadow map and its sampler, or the stand-ins.
 		//

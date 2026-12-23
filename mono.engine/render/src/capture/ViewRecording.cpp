@@ -162,6 +162,8 @@ namespace engine::render {
 
 		SignContent();
 		if (!OpenTarget()) return ViewStart::Abandoned;
+		// Before the history opens: a camera that only moved inside a pixel has not moved.
+		SnapCamera();
 		OpenTemporalView();
 		SelectRows();
 		if (!AcceptSurfaces()) return ViewStart::Abandoned;
@@ -234,6 +236,7 @@ namespace engine::render {
 			.Pipeline = Prepared.Pipeline->Name,
 			.PipelineRevision = Prepared.Pipeline->Revision,
 			.Camera = Input.Source->CameraTemporalId,
+			.Projection = Input.Camera.Projection,
 			.SceneWidth = Prepared.SceneWidth,
 			.SceneHeight = Prepared.SceneHeight,
 			.OutputWidth = Prepared.OutputWidth,
@@ -282,6 +285,10 @@ namespace engine::render {
 			Prepared.Matrices.Projection, view->Jitter, Prepared.SceneWidth, Prepared.SceneHeight
 		);
 		Prepared.Matrices.ViewProjection = Prepared.Matrices.Projection * Prepared.Matrices.View;
+		// The step works on whatever gives a clip position, a projection or more.
+		Prepared.SkyViewProjection = JitterProjection(
+			Prepared.SkyViewProjection, view->Jitter, Prepared.SceneWidth, Prepared.SceneHeight
+		);
 	}
 
 	bool ViewPreparation::OpenTarget() {
@@ -461,8 +468,20 @@ namespace engine::render {
 		return true;
 	}
 
+	void ViewPreparation::SnapCamera() {
+		if (!Prepared.Pipeline->SnapsToPixels || Input.Source->Projection) return;
+		const core::CFrame snapped =
+			scene::SnapToPixels(Input.CameraFrame, Input.Camera, Prepared.SceneHeight);
+		const core::Vector3 moved = snapped.Position - Input.CameraFrame.Position;
+		Given.CameraFrame = snapped;
+		for (core::Vector3 *position :
+			 {&Given.VisibilityCameraFrame.Position,
+			  &Given.Viewer.Position,
+			  &Given.VisibilityViewer.Position})
+			*position = *position + moved;
+	}
+
 	void ViewPreparation::SelectRows() {
-		const core::CFrame &behaviourFrame = Input.VisibilityCameraFrame;
 		const View &source = *Input.Source;
 
 		// --- what is ready to be drawn ---------------------------------------
@@ -523,10 +542,11 @@ namespace engine::render {
 				ENGINE_PROFILE_CAT("hide by distance", core::ProfileCategory::Render);
 				scene::HideByDistance(
 					Prepared.Instances,
-					behaviourFrame.Position,
+					Input.VisibilityViewer.Position,
 					State->DrawableNear,
 					State->DrawableHidden,
-					&State->DrawableNearHidden
+					&State->DrawableNearHidden,
+					Input.VisibilityViewer.DistanceScale()
 				);
 				State->DrawableHidden.swap(State->DrawableNearHidden);
 				Prepared.Instances = State->DrawableNear;
@@ -627,6 +647,16 @@ namespace engine::render {
 									 : source.Projection
 										 ? scene::ResolveSurfaceCamera(behaviourFrame, *source.Projection)
 										 : scene::ResolveCamera(behaviourFrame, Input.Camera, cameraAspect);
+		Prepared.CameraEye = {
+			behaviourFrame.Position.X, behaviourFrame.Position.Y, behaviourFrame.Position.Z, 1
+		};
+		Prepared.SkyViewProjection = Prepared.Matrices.ViewProjection;
+		if (Input.Viewer.Back > 0.0f) {
+			scene::Camera lens = Prepared.DrawCamera;
+			lens.Projection = scene::CameraProjection::Perspective;
+			Prepared.SkyViewProjection =
+				scene::ResolveCamera(Input.CameraFrame, lens, cameraAspect).ViewProjection;
+		}
 		State->ActiveDataCaptureSource.ProjectionAvailable = true;
 		State->ActiveDataCaptureSource.Width = Prepared.OutputWidth;
 		State->ActiveDataCaptureSource.Height = Prepared.OutputHeight;
@@ -831,6 +861,35 @@ namespace engine::render {
 		return worldBounds;
 	}
 
+	float ViewPreparation::AimFocus() {
+		Prepared.Focus = Input.CameraFrame.Position;
+		if (!(Input.Viewer.Back > 0.0f)) return 0.0f;
+		// A camera with parallel rays may stand any distance from what it shows, so
+		// follow the middle ray to where it crosses the world.
+		const glm::mat4 inverse = glm::inverse(Prepared.Matrices.ViewProjection);
+		const core::Vector3 along = core::Vector3{inverse[2].x, inverse[2].y, inverse[2].z}.Unit();
+		const core::Vector3 from = Input.Viewer.Position + along * Input.Viewer.Back;
+		const core::AABB &world = Prepared.DirectionalShadowBounds;
+		float enter = 0.0f, leave = std::numeric_limits<float>::max();
+		const auto clip = [&](float at, float step, float low, float high) {
+			if (std::abs(step) < 1e-6f) {
+				if (at < low || at > high) leave = -1.0f;
+				return;
+			}
+			const float first = (low - at) / step, second = (high - at) / step;
+			enter = std::max(enter, std::min(first, second));
+			leave = std::min(leave, std::max(first, second));
+		};
+		clip(from.X, along.X, world.Minimum.X, world.Maximum.X);
+		clip(from.Y, along.Y, world.Minimum.Y, world.Maximum.Y);
+		clip(from.Z, along.Z, world.Minimum.Z, world.Maximum.Z);
+		const glm::mat4 &lens = Prepared.Matrices.Projection;
+		const float corner = glm::length(1.0f / glm::vec2(lens[0][0], lens[1][1]));
+		if (!(leave > enter)) return corner;
+		Prepared.Focus = from + along * ((enter + leave) * 0.5f);
+		return corner + (leave - enter) * 0.5f;
+	}
+
 	void ViewPreparation::FitSunShadow(const core::AABB &worldBounds) {
 		const View &source = *Input.Source;
 
@@ -854,6 +913,7 @@ namespace engine::render {
 				haveCaster = true;
 			}
 		}
+		const float seen = AimFocus();
 		FitFoliageShadow();
 		// **Fitted to the whole draw list, not to what survived culling.** A
 		// caster outside the camera's frustum still shadows into it, so the
@@ -873,8 +933,9 @@ namespace engine::render {
 
 		// Focuses the fit on the eye in a large world: a near cascade around the
 		// eye, with the whole-world fit as the far one.
-		const core::AABB focus =
-			graph::DirectionalShadowDomain(Prepared.DirectionalShadowBounds, Input.CameraFrame.Position);
+		const core::AABB focus = graph::DirectionalShadowDomain(
+			Prepared.DirectionalShadowBounds, Prepared.Focus, std::max(graph::DIRECTIONAL_SHADOW_REACH, seen)
+		);
 		if (focus.Minimum != Prepared.DirectionalShadowBounds.Minimum ||
 			focus.Maximum != Prepared.DirectionalShadowBounds.Maximum) {
 			Prepared.LightViewProjection = graph::FitDirectionalLight(focus, sun, SHADOW_RESOLUTION);
@@ -1027,7 +1088,8 @@ namespace engine::render {
 		// the wrong eye, which is a compositing error confined to the second
 		// bounce and cheaper than an ordering pass per surface.
 		const bool wantSurface = Prepared.AcceptedCount > 0;
-		Prepared.SceneEye = wantSurface ? Prepared.Accepted[0].View->Frame.Position : behaviourFrame.Position;
+		Prepared.SceneEye =
+			wantSurface ? Prepared.Accepted[0].View->Frame.Position : Input.VisibilityViewer.Position;
 
 		// **One signature shared by every surface, and that is not a shortcut.**
 		// Each camera's matrix is in it because a surface pass draws the *other*
@@ -1376,12 +1438,7 @@ namespace engine::render {
 		// exists for, stated in that header in the same words.
 		Prepared.ParticleCount = 0;
 		Prepared.RibbonCount = 0;
-		CullBodies(
-			*State,
-			Live.Command,
-			Prepared.BehaviourMatrices.ViewProjection,
-			Input.VisibilityCameraFrame.Position
-		);
+		CullBodies(*State, Live.Command, Prepared.BehaviourMatrices.ViewProjection, Input.VisibilityViewer);
 		PrepareFoliage();
 		{
 			ENGINE_PROFILE_CAT("prepare particles", core::ProfileCategory::Particles);
@@ -1620,7 +1677,7 @@ namespace engine::render {
 			Prepared.LightViewProjection,
 			glm::mat4{1.0f},
 		};
-		Prepared.Lighting = Recording.LightingAt(behaviourFrame.Position, 0.0f, 0.0f);
+		Prepared.Lighting = Recording.LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);
 
 		Prepared.Uniforms.InverseViewProjection = glm::inverse(Prepared.Matrices.ViewProjection);
 		Prepared.Uniforms.LightViewProjection = Prepared.LightViewProjection;
@@ -1640,8 +1697,8 @@ namespace engine::render {
 		Prepared.Uniforms.Ambient = State->Ambient;
 		Prepared.Uniforms.OutdoorAmbient = State->OutdoorAmbient;
 		Prepared.Uniforms.Direct = State->Direct;
-		Prepared.Uniforms.Eye =
-			glm::vec4{behaviourFrame.Position.X, behaviourFrame.Position.Y, behaviourFrame.Position.Z, 1.0f};
+		const scene::Viewer &viewer = Input.VisibilityViewer;
+		Prepared.Uniforms.Eye = glm::vec4{viewer.Position.X, viewer.Position.Y, viewer.Position.Z, 1.0f};
 		const core::Vector3 forward = behaviourFrame.LookVector();
 		Prepared.Uniforms.CameraDepth =
 			glm::vec4{forward.X, forward.Y, forward.Z, -forward.Dot(behaviourFrame.Position)};
@@ -1651,7 +1708,8 @@ namespace engine::render {
 			WorkingFromDisplay(State->FogColour.b),
 			1.0f,
 		};
-		Prepared.Uniforms.Fog = glm::vec4{State->FogStart, State->FogEnd, 0.0f, 0.0f};
+		Prepared.Uniforms.Fog =
+			glm::vec4{State->FogStart + viewer.Back, State->FogEnd + viewer.Back, 0.0f, 0.0f};
 		Prepared.Uniforms.Shadow = glm::vec4{
 			Prepared.HaveShadow ? 1.0f : 0.0f,
 			1.0f / static_cast<float>(SHADOW_RESOLUTION),
@@ -1721,7 +1779,7 @@ namespace engine::render {
 		Prepared.LensPassData.ViewProjection = Prepared.OutputMatrices.ViewProjection;
 		Prepared.LensPassData.InverseViewProjection = glm::inverse(Prepared.OutputMatrices.ViewProjection);
 		Prepared.LensPassData.Target = Prepared.Uniforms.Target;
-		Prepared.LensPassData.Eye = Prepared.Uniforms.Eye;
+		Prepared.LensPassData.Eye = Prepared.CameraEye;
 		Prepared.LensPassData.CameraDepth = Prepared.Uniforms.CameraDepth;
 		Prepared.LensPassData.TimeCount.x =
 			Input.Source->LensTimeSeconds.value_or(static_cast<float>(Prepared.FrameSeconds));

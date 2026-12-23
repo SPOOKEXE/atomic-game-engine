@@ -163,6 +163,9 @@ The build cannot refuse most of these, so they are conventions.
 - `ResolveCamera` is the one place camera matrices are made, and `ReflectCamera`
   the one place a mirror is. `ReflectCamera` takes no store, so a mirror inside a
   mirror composes. Pass it four frustum corners or none.
+- A camera may have parallel rays (`HasVanishingPoint`). Measure a distance or an
+  angle to a surface from `ViewerOf`, times its `DistanceScale` against an authored
+  distance, and start a ray with `CameraRay`. Neither asks which projection it is.
 - Zero `SurfaceBounces` means the world has no opinion.
 - `FogEffect` is the one linear fog; `Atmosphere` is scattering.
 

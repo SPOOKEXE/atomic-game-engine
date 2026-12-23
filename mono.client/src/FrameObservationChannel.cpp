@@ -3,6 +3,7 @@
 #include "FrameObservation.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 
 #include <array>
 #include <chrono>
@@ -18,9 +19,9 @@ namespace client {
 		using engine::core::ByteReader;
 		using engine::core::ByteWriter;
 		using engine::parallel::ChannelStatus;
-		constexpr std::string_view REQUEST_SCHEMA = "client.native-frame-observation/request/1";
-		constexpr std::string_view SUMMARY_SCHEMA = "client.native-frame-observation/summary/1";
-		constexpr std::string_view ACK_SCHEMA = "client.native-frame-observation/ack/1";
+		constexpr std::string_view REQUEST_SCHEMA = "client.native-frame-observation/request/2";
+		constexpr std::string_view SUMMARY_SCHEMA = "client.native-frame-observation/summary/2";
+		constexpr std::string_view ACK_SCHEMA = "client.native-frame-observation/ack/2";
 		constexpr auto HANDSHAKE_TIMEOUT = std::chrono::seconds(2);
 		constexpr size_t MAXIMUM_TEXT = 4096;
 		constexpr size_t MAXIMUM_OWNED_BYTES = 8u * 1024u * 1024u;
@@ -116,18 +117,14 @@ namespace client {
 				pose.QuaternionX,
 				pose.QuaternionY,
 				pose.QuaternionZ,
-				pose.QuaternionW,
-				image.Camera.FieldOfViewRadians,
-				image.Camera.NearPlane,
-				image.Camera.FarPlane
+				pose.QuaternionW
 			};
 			for (const auto value : values)
 				if (!std::isfinite(value)) return false;
 			for (size_t column = 0; column < 4; ++column)
 				for (size_t row = 0; row < 4; ++row)
 					if (!std::isfinite(image.Projection[column][row])) return false;
-			return image.Camera.NearPlane > 0 && image.Camera.FarPlane > image.Camera.NearPlane &&
-				   image.Camera.FieldOfViewRadians > 0;
+			return engine::scene::ValidLens(image.Camera);
 		}
 
 		void WriteFrame(ByteWriter &writer, const FrameObservation &frame) {
@@ -162,7 +159,11 @@ namespace client {
 					 pose.QuaternionW,
 					 image.Camera.FieldOfViewRadians,
 					 image.Camera.NearPlane,
-					 image.Camera.FarPlane
+					 image.Camera.FarPlane,
+					 image.Camera.OrthographicSize,
+					 image.Camera.ObliqueAngleRadians,
+					 image.Camera.ObliqueDepth,
+					 image.Camera.ObliqueDistance
 				 })
 				writer.WriteFloat(value);
 			for (const auto value : std::array{
@@ -174,6 +175,7 @@ namespace client {
 					 image.Camera.RenderFeatures.Disable
 				 })
 				writer.WriteUInt32(value);
+			writer.WriteUInt8(static_cast<uint8_t>(image.Camera.Projection));
 			for (size_t column = 0; column < 4; ++column)
 				for (size_t row = 0; row < 4; ++row)
 					writer.WriteFloat(image.Projection[column][row]);
@@ -221,7 +223,11 @@ namespace client {
 					 &pose.QuaternionW,
 					 &image.Camera.FieldOfViewRadians,
 					 &image.Camera.NearPlane,
-					 &image.Camera.FarPlane
+					 &image.Camera.FarPlane,
+					 &image.Camera.OrthographicSize,
+					 &image.Camera.ObliqueAngleRadians,
+					 &image.Camera.ObliqueDepth,
+					 &image.Camera.ObliqueDistance
 				 })
 				*value = reader.ReadFloat();
 			for (auto *value : std::array{
@@ -233,6 +239,7 @@ namespace client {
 					 &image.Camera.RenderFeatures.Disable
 				 })
 				*value = reader.ReadUInt32();
+			image.Camera.Projection = static_cast<engine::scene::CameraProjection>(reader.ReadUInt8());
 			for (size_t column = 0; column < 4; ++column)
 				for (size_t row = 0; row < 4; ++row)
 					image.Projection[column][row] = reader.ReadFloat();
