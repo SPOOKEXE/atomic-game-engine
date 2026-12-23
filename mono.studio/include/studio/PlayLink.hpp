@@ -61,6 +61,7 @@
 #include <engine/script/ComputeBridgeFwd.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/TextChatService.hpp>
+#include <engine/script/WebSocketBridge.hpp>
 #include <engine/world/World.hpp>
 
 #include <cstdint>
@@ -175,6 +176,11 @@ namespace studio {
 
 		PlayLink(const PlayLink &) = delete;
 		PlayLink &operator=(const PlayLink &) = delete;
+
+		// Binds what a replica runtime's scripts may open, before starting one.
+		void SetWebSockets(engine::script::WebSocketBridgeFactory factory) {
+			WebSockets = std::move(factory);
+		}
 
 		// Binds renderer compute factories before starting a replica runtime.
 		void SetComputeHost(engine::script::ComputeWorldBridgeFactory factory) {
@@ -355,6 +361,7 @@ namespace studio {
 
 	  private:
 		engine::script::ComputeWorldBridgeFactory ComputeHost{};
+		engine::script::WebSocketBridgeFactory WebSockets{};
 		std::shared_ptr<const engine::script::NodeGraphHost> NodeGraphs{};
 		engine::world::WorldId Authority_;
 		engine::world::WorldId Replica_;

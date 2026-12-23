@@ -1038,6 +1038,9 @@ namespace server {
 				 std::to_string(Settings.MaximumViewers)}
 			);
 		}
+		// A script reaches the same places whichever process its world is in.
+		for (std::string &word : Settings.WebSockets.CommandLine())
+			driver.Hosts.Arguments.push_back(std::move(word));
 		if (driver.CoordinateHostTicks) driver.Hosts.Arguments.emplace_back("--host-tick-exchange");
 		if (Split) {
 			driver.Hosts.Arguments.emplace_back("--split-world");
@@ -1320,6 +1323,8 @@ namespace server {
 			ENGINE_INFO(
 				"replaying {} barrier(s) from {}", Replayer_->Barriers(), Settings.ReplayPath.string()
 			);
+			if (!Settings.WebSockets.IsEmpty())
+				ENGINE_WARN("a replay opens no WebSockets, so the ones allowed to scripts are ignored");
 			return true;
 		}
 
@@ -1886,6 +1891,9 @@ namespace server {
 		const bool scene = HostedProject == nullptr && Replayer_ == nullptr;
 		engine::script::RuntimeLimits limits;
 		limits.Role = engine::script::HostRole::OfServer();
+		// What sockets brought is not in a recording, so a replay has none and
+		// its scripts are told the host allows none.
+		if (Replayer_ == nullptr) limits.WebSockets = engine::game::MakeWebSocketFactory(Settings.WebSockets);
 
 		const double scriptTickRate = Worlds().SettingsOf(id).ScriptTickRate;
 		std::string failure;
@@ -4653,6 +4661,11 @@ namespace server {
 		}
 
 		ENGINE_INFO("recording to {}", Settings.RecordPath.string());
+		if (Replayer_ == nullptr && !Settings.WebSockets.IsEmpty())
+			ENGINE_WARN(
+				"scripts may open WebSockets and what arrives on them is not recorded, so a replay of this "
+				"run opens none and is not checked against how it ended"
+			);
 		return true;
 	}
 
@@ -4665,9 +4678,12 @@ namespace server {
 		}
 
 		if (Recorder_ && Recorder_->Recording_() && !Settings.RecordPath.empty()) {
-			// No end state for a server that listens: what its clients sent is
-			// not recorded, and serving them leaves rows a replay never has.
-			if (!Settings.Listening && (!Replayer_ || Replayer_->RecordedEnd())) {
+			// No end state for a server that listens, or whose scripts have
+			// sockets: what arrived is not recorded, and serving it leaves rows a
+			// replay never has.
+			const bool heardOutside =
+				Settings.Listening || (Replayer_ == nullptr && !Settings.WebSockets.IsEmpty());
+			if (!heardOutside && (!Replayer_ || Replayer_->RecordedEnd())) {
 				Recorder_->End(Worlds());
 			}
 			engine::core::ByteWriter writer;
