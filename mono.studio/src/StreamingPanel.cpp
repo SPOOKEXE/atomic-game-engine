@@ -661,9 +661,11 @@ namespace studio {
 			Universe->Enter(Active, [&](Store &store) {
 				// A part moved since the last look may be in another cell now.
 				if (authored) (void)engine::scene::AssignCells(store);
-				panel.Issues = ValidateStreaming(store, [&](engine::core::Name name) {
-					return Universe->Find(name).IsValid();
-				});
+				panel.Issues = ValidateStreaming(
+					store,
+					[&](engine::core::Name name) { return Universe->Find(name).IsValid(); },
+					[](std::string_view name) { return IsStored(name); }
+				);
 			});
 			panel.Validated = true;
 		}
@@ -740,6 +742,7 @@ namespace studio {
 						store,
 						Universe->NameOf(Active).Text(),
 						Commands->HistoryRevision(),
+						engine::assets::DefaultLocalPaths().Baked,
 						ImGui::GetIO().KeyShift
 					);
 					panel.BakeWorld = Active;

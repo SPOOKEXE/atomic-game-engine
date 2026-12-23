@@ -146,13 +146,26 @@ namespace engine::game {
 			return {down(cell.X), down(cell.Y), down(cell.Z)};
 		}
 
-		// The names a proxy is published under, without their extension.
+		// The names a proxy is published under, without their extension. They follow
+		// from the bytes, so one name never means two pictures, whichever world or
+		// options they came from.
 		std::string ContentStem(
-			std::string_view world, const CellCoordinate &at, bool far, const assets::ContentHash &source
+			std::string_view world, const CellCoordinate &at, bool far, const assets::ContentHash &bytes
 		) {
 			std::string name = assets::CellBundleName(world, {at.X, at.Y, at.Z});
 			name.resize(name.size() - std::string_view(".acell").size());
-			return name + (far ? ".far." : ".near.") + source.ToHex().substr(0, 12);
+			return name + (far ? ".far." : ".near.") + bytes.ToHex().substr(0, 16);
+		}
+
+		// The files a baked proxy's part needs: its mesh, and the picture beside it.
+		std::vector<std::string> ContentOf(const Store &store, Entity part) {
+			const auto *visual = store.Get<scene::Visual>(part);
+			if (visual == nullptr || !visual->Mesh.IsValid()) return {};
+			std::string mesh(visual->Mesh.Text());
+			constexpr std::string_view MESH = ".amesh";
+			if (!mesh.ends_with(MESH)) return {mesh};
+			std::string picture = mesh.substr(0, mesh.size() - MESH.size()) + ".atex";
+			return {std::move(mesh), std::move(picture)};
 		}
 
 		// One proxy that has to be made.
@@ -245,6 +258,12 @@ namespace engine::game {
 			return out;
 		}
 
+		// Whether a proxy still is what a bake would make, with its files in place.
+		bool IsCurrent(const Store &store, Entity part, const assets::ContentHash &contents) const {
+			if (Options.All || SourceOf(store, part) != SourceText(contents, OptionsText)) return false;
+			return !Sources.Exists || std::ranges::all_of(ContentOf(store, part), Sources.Exists);
+		}
+
 		// Nothing when there is nothing in it large enough to see.
 		BakedProxy Make(const Job &job, std::span<const assets::ProxyPiece> pieces) const {
 			assets::ProxyOptions options;
@@ -256,15 +275,21 @@ namespace engine::game {
 			out.Coordinate = job.Coordinate;
 			out.Far = job.Far;
 			out.Source = job.Contents;
-			const std::string stem = ContentStem(Place, job.Coordinate, job.Far, job.Contents);
-			out.PictureContent = stem + ".atex";
 			assets::ProxyMesh proxy;
-			const bool made = assets::BuildProxyMesh(pieces, options, out.PictureContent, proxy);
+			const bool made = assets::BuildProxyMesh(pieces, options, {}, proxy);
 			out.SourceTriangles = proxy.SourceTriangles;
 			if (!made) return out;
-			core::ByteWriter mesh, picture;
-			if (!assets::Mesh::Write(mesh, proxy.Mesh) || !assets::Texture::Write(picture, proxy.Picture))
+			core::ByteWriter unnamed, mesh, picture;
+			if (!assets::Mesh::Write(unnamed, proxy.Mesh) || !assets::Texture::Write(picture, proxy.Picture))
 				return out;
+			assets::Hasher bytes;
+			bytes.Update(unnamed.Bytes());
+			bytes.Update(picture.Bytes());
+			const std::string stem = ContentStem(Place, job.Coordinate, job.Far, bytes.Finish());
+			out.PictureContent = stem + ".atex";
+			for (assets::Submesh &run : proxy.Mesh.Submeshes)
+				run.Texture = out.PictureContent;
+			if (!assets::Mesh::Write(mesh, proxy.Mesh)) return out;
 			out.MeshContent = stem + ".amesh";
 			out.MeshBytes.assign(mesh.Bytes().begin(), mesh.Bytes().end());
 			out.PictureBytes.assign(picture.Bytes().begin(), picture.Bytes().end());
@@ -347,8 +372,7 @@ namespace engine::game {
 				blocks[block].push_back(declared.Coordinate);
 				if (declared.FarPlaceholder != NULL_ENTITY) far.emplace(block, declared.FarPlaceholder);
 			}
-			if (!options.All && SourceOf(store, declared.Placeholder) ==
-									SourceText(contents[declared.Coordinate], state.OptionsText)) {
+			if (state.IsCurrent(store, declared.Placeholder, contents[declared.Coordinate])) {
 				state.Report.Unchanged++;
 				continue;
 			}
@@ -375,8 +399,7 @@ namespace engine::game {
 			job.Contents = hasher.Finish();
 			job.Origin = (box.Minimum + box.Maximum) * 0.5f;
 			const auto had = far.find(block);
-			if (!options.All && had != far.end() &&
-				SourceOf(store, had->second) == SourceText(job.Contents, state.OptionsText)) {
+			if (had != far.end() && state.IsCurrent(store, had->second, job.Contents)) {
 				state.Report.Unchanged++;
 				continue;
 			}
@@ -573,27 +596,18 @@ namespace engine::game {
 		return true;
 	}
 
-	void PruneBakedProxies(const std::filesystem::path &baked, std::string_view world, const Store &store) {
-		std::set<std::string> kept;
-		if (const Entity folder = CellProxyFolder(store); folder != NULL_ENTITY)
+	std::vector<std::string>
+	MissingProxyContent(const Store &store, const std::function<bool(std::string_view)> &exists) {
+		std::vector<std::string> missing;
+		if (const Entity folder = CellProxyFolder(store); folder != NULL_ENTITY && exists)
 			store.EachChild(folder, [&](Entity part) {
-				const auto *visual = store.Get<scene::Visual>(part);
-				if (visual == nullptr || !visual->Mesh.IsValid()) return;
-				kept.insert(std::filesystem::path(visual->Mesh.Text()).stem().string());
+				for (std::string &name : ContentOf(store, part))
+					if (!exists(name)) missing.push_back(std::move(name));
 			});
-		const std::filesystem::path folder = (baked / assets::CellBundleName(world, {0, 0, 0})).parent_path();
-		std::error_code code;
-		std::vector<std::filesystem::path> gone;
-		for (const auto &entry : std::filesystem::directory_iterator(folder, code)) {
-			const std::string stem = entry.path().stem().string(),
-							  extension = entry.path().extension().string();
-			const bool proxy =
-				stem.find(".near.") != std::string::npos || stem.find(".far.") != std::string::npos;
-			if (proxy && (extension == ".amesh" || extension == ".atex") && !kept.contains(stem))
-				gone.push_back(entry.path());
-		}
-		for (const std::filesystem::path &path : gone)
-			std::filesystem::remove(path, code);
+		std::ranges::sort(missing);
+		const auto twice = std::ranges::unique(missing);
+		missing.erase(twice.begin(), twice.end());
+		return missing;
 	}
 
 	std::vector<CellCoordinate> StaleCellProxies(Store &store) {

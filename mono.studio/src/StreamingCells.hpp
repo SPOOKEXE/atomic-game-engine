@@ -108,8 +108,12 @@ namespace studio {
 	//
 	// @param worldExists Whether a wormhole may name that world. Empty asks
 	//                    nobody.
+	// @param contentExists Whether the content store has a file a baked proxy
+	//                      needs. Empty asks nobody.
 	std::vector<std::string> ValidateStreaming(
-		engine::ecs::Store &store, const std::function<bool(engine::core::Name)> &worldExists = {}
+		engine::ecs::Store &store,
+		const std::function<bool(engine::core::Name)> &worldExists = {},
+		const std::function<bool(std::string_view)> &contentExists = {}
 	);
 
 	// Assigns every subtree its cell, declares a `StreamingCell` for each

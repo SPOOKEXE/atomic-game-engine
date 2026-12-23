@@ -69,6 +69,7 @@ namespace {
 				Asked++;
 				return name == Name("roof.amesh") ? &Roof : nullptr;
 			},
+			{},
 			{}
 		};
 
@@ -174,18 +175,62 @@ TEST_CASE("a bake gives every cell a proxy and keeps it in step", "[game][stream
 	CHECK(CellsOf(store)[4].Placeholder == cells[4].Placeholder);
 	CHECK(CellsOf(store)[5].Placeholder != cells[5].Placeholder);
 
-	// What is no longer named goes when the world is published.
+	// The files the world named before stay, because an undo names them again.
 	REQUIRE(WriteBakedProxies(baked, moved, error));
-	const auto files = [&] {
-		size_t count = 0;
-		for (const auto &entry : std::filesystem::recursive_directory_iterator(baked))
-			count += entry.is_regular_file();
-		return count;
-	};
-	CHECK(files() == size_t(CELLS + 4) * 2);
-	PruneBakedProxies(baked, "Town", store);
-	CHECK(files() == size_t(CELLS + 2) * 2);
+	const auto there = [&](std::string_view name) { return std::filesystem::exists(baked / name); };
+	for (const CellProxyReport *report : {&first, &moved})
+		for (const BakedProxy &proxy : report->Baked) {
+			CHECK(there(proxy.MeshContent));
+			CHECK(there(proxy.PictureContent));
+		}
+
+	// A file that went missing is noticed, and the next bake that looks makes that
+	// proxy again, byte for byte under the same name.
+	CHECK(MissingProxyContent(store, there).empty());
+	const auto lost = std::ranges::find(first.Baked, world::CellCoordinate{2, 0, 0}, &BakedProxy::Coordinate);
+	REQUIRE(lost != first.Baked.end());
+	for (const std::string &name : {lost->MeshContent, lost->PictureContent}) {
+		std::filesystem::remove(baked / name);
+		CHECK(MissingProxyContent(store, there) == std::vector{name});
+		CHECK(StaleCellProxies(store).empty());
+		CHECK(street.Bake(store).Baked.empty());
+		street.Sources.Exists = there;
+		const CellProxyReport again = street.Bake(store);
+		street.Sources.Exists = {};
+		REQUIRE(again.Baked.size() == 1);
+		CHECK(again.Baked[0].MeshContent == lost->MeshContent);
+		CHECK(again.Baked[0].PictureContent == lost->PictureContent);
+		CHECK(again.Baked[0].MeshBytes == lost->MeshBytes);
+		CHECK(again.Baked[0].PictureBytes == lost->PictureBytes);
+		REQUIRE(WriteBakedProxies(baked, again, error));
+		CHECK(MissingProxyContent(store, there).empty());
+	}
 	std::filesystem::remove_all(baked);
+
+	// The name follows from the bytes: other options, or a mesh that changed under
+	// its old name, give other files and never other bytes in the same one.
+	std::map<std::string, std::vector<std::byte>> named;
+	const auto collect = [&](const CellProxyReport &report) {
+		size_t fresh = 0;
+		for (const BakedProxy &proxy : report.Baked)
+			for (const auto &[name, bytes] :
+				 {std::pair{proxy.MeshContent, proxy.MeshBytes},
+				  std::pair{proxy.PictureContent, proxy.PictureBytes}}) {
+				const auto [found, made] = named.try_emplace(name, bytes);
+				fresh += made;
+				CHECK(found->second == bytes);
+			}
+		return fresh;
+	};
+	CellProxyOptions all;
+	all.All = true;
+	CHECK(collect(street.Bake(store, all)) == size_t(CELLS + 2) * 2);
+	CHECK(collect(street.Bake(store, all)) == 0);
+	CellProxyOptions small = all;
+	small.CellTriangles = small.FarTriangles = 14;
+	CHECK(collect(street.Bake(store, small)) == size_t(CELLS + 2) * 2);
+	street.Roof = assets::MakeBuiltin(assets::BuiltinMesh::Cube);
+	CHECK(collect(street.Bake(store, all)) == size_t(CELLS + 2) * 2);
 
 	// A placeholder made by hand stays, and so does the cell's own say over it.
 	const Entity sign = CellAuthor(store).Part("Sign", folder, {5.0f, 5.0f, 5.0f});
@@ -211,76 +256,112 @@ TEST_CASE("a bake gives every cell a proxy and keeps it in step", "[game][stream
 	parallel::Jobs::Stop();
 }
 
+namespace {
+	// The street as a client has it: proxies in the world, houses in bundles.
+	struct Visit {
+		std::map<std::string, std::vector<std::byte>, std::less<>> Shelf;
+		std::map<uint64_t, std::string> Open;
+		uint64_t Next = 1;
+		world::Universe Seen;
+		world::WorldId World;
+		CellStreamer Streamer;
+		CellSource Source{
+			[this](std::string_view name) { return Shelf.contains(name); },
+			[this](std::string_view name) {
+				Open.emplace(Next, std::string(name));
+				return Next++;
+			},
+			[](uint64_t) { return CellFetch::Ready; },
+			[this](uint64_t request) -> std::optional<std::vector<std::byte>> {
+				return Shelf.at(Open.at(request));
+			},
+			[](uint64_t) {},
+		};
+
+		Visit() {
+			world::Universe universe;
+			const world::WorldId id = universe.Create({.Name = Name("Town")});
+			std::string error;
+			universe.Enter(id, [&](ecs::Store &store) {
+				FillStreet(store);
+				// The crates move, so take them out: a scenery cell holds none.
+				std::vector<Entity> crates;
+				store.Each<const scene::Simulated>([&](Entity part, const scene::Simulated &) {
+					crates.push_back(part);
+				});
+				for (const Entity crate : crates)
+					store.DestroyInstance(crate);
+				std::vector<Entity> parts;
+				store.Each<const scene::Collider>([&](Entity part, const scene::Collider &) {
+					parts.push_back(part);
+				});
+				CellAuthor town(store);
+				for (const Entity part : parts)
+					for (const char *off : {"CanCollide", "CanQuery", "CanTouch"})
+						(void)town.Set(part, off, false);
+				store.Each<StreamingCellDeclaration>([](Entity, StreamingCellDeclaration &cell) {
+					cell.Policy = world::CellPolicy::PresentationOnly;
+				});
+				Street street;
+				(void)street.Bake(store);
+				CellBakeReport report;
+				const bool whole = BakeCells(store, "Town", nullptr, report, error);
+				INFO(error);
+				REQUIRE(whole);
+				for (const BakedCell &cell : report.Cells)
+					Shelf[cell.Content] = cell.Bytes;
+			});
+			const std::string document =
+				WriteWorldDocument(universe, id, error, nullptr, std::numeric_limits<size_t>::max(), true);
+			REQUIRE(error.empty());
+			World = ReadWorldDocument(Seen, document, {}, error);
+			REQUIRE(World.IsValid());
+			Seen.Enter(World, [&](ecs::Store &store) {
+				store.RemoveResource<CellPartition>();
+				Settings(store, [](scene::StreamingSettings &settings) {
+					settings.SceneryFromBundles = true;
+				});
+			});
+		}
+
+		template <class Change> static void Settings(ecs::Store &store, const Change &change) {
+			const Entity service = scene::WorldStreamingServiceOf(store);
+			auto settings = *store.Get<scene::StreamingSettings>(service);
+			change(settings);
+			store.Set(service, settings);
+		}
+
+		// One tenth of a second with the camera here.
+		void Tick(ecs::Store &store, float x) {
+			store.AdvanceTick(0.1f);
+			world::InterestSource eye;
+			eye.Name = Name("camera");
+			eye.Position = {x, 5.0f, 5.0f};
+			eye.EnterRange = 12.0f;
+			eye.LeaveRange = 16.0f;
+			Streamer.Tick(store, &Source, {&eye, 1});
+		}
+	};
+
+	size_t HousesIn(ecs::Store &store, const world::CellCoordinate &cell) {
+		size_t houses = 0;
+		store.Each<const scene::CellMember>([&](Entity, const scene::CellMember &member) {
+			houses += member.Home == cell;
+		});
+		return houses;
+	}
+}
+
 TEST_CASE("a viewer sees every cell once, loaded or not", "[game][streaming][proxy]") {
 	parallel::Jobs::Start(0u);
-	world::Universe universe;
-	const world::WorldId id = universe.Create({.Name = Name("Town")});
-	std::map<std::string, std::vector<std::byte>, std::less<>> shelf;
-	std::string document, error;
-	universe.Enter(id, [&](ecs::Store &store) {
-		FillStreet(store);
-		// The crates move, so take them out: a scenery cell holds none.
-		std::vector<Entity> crates;
-		store.Each<const scene::Simulated>([&](Entity part, const scene::Simulated &) {
-			crates.push_back(part);
-		});
-		for (const Entity crate : crates)
-			store.DestroyInstance(crate);
-		std::vector<Entity> parts;
-		store.Each<const scene::Collider>([&](Entity part, const scene::Collider &) {
-			parts.push_back(part);
-		});
-		CellAuthor town(store);
-		for (const Entity part : parts)
-			for (const char *off : {"CanCollide", "CanQuery", "CanTouch"})
-				(void)town.Set(part, off, false);
-		store.Each<StreamingCellDeclaration>([](Entity, StreamingCellDeclaration &cell) {
-			cell.Policy = world::CellPolicy::PresentationOnly;
-		});
-		Street street;
-		(void)street.Bake(store);
-		CellBakeReport report;
-		const bool whole = BakeCells(store, "Town", nullptr, report, error);
-		INFO(error);
-		REQUIRE(whole);
-		for (const BakedCell &cell : report.Cells)
-			shelf[cell.Content] = cell.Bytes;
-	});
-	document = WriteWorldDocument(universe, id, error, nullptr, std::numeric_limits<size_t>::max(), true);
-	REQUIRE(error.empty());
-
-	// A replica of it, which is where all of this happens.
-	world::Universe seen;
-	const world::WorldId copy = ReadWorldDocument(seen, document, {}, error);
-	REQUIRE(copy.IsValid());
-	std::map<uint64_t, std::string> open;
-	uint64_t next = 1;
-	const CellSource source{
-		[&](std::string_view name) { return shelf.contains(name); },
-		[&](std::string_view name) {
-			open.emplace(next, std::string(name));
-			return next++;
-		},
-		[](uint64_t) { return CellFetch::Ready; },
-		[&](uint64_t request) -> std::optional<std::vector<std::byte>> { return shelf.at(open.at(request)); },
-		[](uint64_t) {},
-	};
-	CellStreamer streamer;
-	seen.Enter(copy, [&](ecs::Store &store) {
-		store.RemoveResource<CellPartition>();
-		const Entity service = scene::WorldStreamingServiceOf(store);
-		auto settings = *store.Get<scene::StreamingSettings>(service);
-		settings.SceneryFromBundles = true;
-		store.Set(service, settings);
+	Visit visit;
+	visit.Seen.Enter(visit.World, [&](ecs::Store &store) {
 		store.SetAdoptOnly(true);
 
 		// What a pixel sees of one cell: its house, its proxy and its block's.
 		const auto check = [&](bool settled) {
 			for (const StreamingCellDeclaration &cell : CellsOf(store)) {
-				size_t houses = 0;
-				store.Each<const scene::CellMember>([&](Entity, const scene::CellMember &member) {
-					houses += member.Home == cell.Coordinate;
-				});
+				const size_t houses = HousesIn(store, cell.Coordinate);
 				const float near = ShareOf(store, cell.Placeholder),
 							far = ShareOf(store, cell.FarPlaceholder);
 				INFO(
@@ -298,13 +379,7 @@ TEST_CASE("a viewer sees every cell once, loaded or not", "[game][streaming][pro
 		};
 		const auto look = [&](float x, int ticks) {
 			for (int tick = 0; tick < ticks; tick++) {
-				store.AdvanceTick(0.1f);
-				world::InterestSource eye;
-				eye.Name = Name("camera");
-				eye.Position = {x, 5.0f, 5.0f};
-				eye.EnterRange = 12.0f;
-				eye.LeaveRange = 16.0f;
-				streamer.Tick(store, &source, {&eye, 1});
+				visit.Tick(store, x);
 				check(false);
 			}
 		};
@@ -336,7 +411,141 @@ TEST_CASE("a viewer sees every cell once, loaded or not", "[game][streaming][pro
 		check(true);
 
 		// Streaming that stops shows nothing of its own.
-		streamer.Clear(store, &source);
+		visit.Streamer.Clear(store, &visit.Source);
+		CHECK(store.CountMatching<scene::LocalReveal>() == 0);
+	});
+	parallel::Jobs::Stop();
+}
+
+TEST_CASE("a proxy waits for the last moment of a cell that is kept", "[game][streaming][proxy]") {
+	parallel::Jobs::Start(0u);
+	Visit visit;
+	visit.Seen.Enter(visit.World, [&](ecs::Store &store) {
+		Visit::Settings(store, [](scene::StreamingSettings &settings) { settings.GraceSeconds = 3.0f; });
+		// Kept for thirty ticks, of which the fade is the last four. Once a short walk
+		// away, where the cell's own proxy takes over, and once far off, where the
+		// block's does.
+		for (const float away : {30.0f, -200.0f}) {
+			for (int tick = 0; tick < 60; tick++)
+				visit.Tick(store, 5.0f);
+			const StreamingCellDeclaration cell = CellsOf(store)[0];
+			REQUIRE(HousesIn(store, cell.Coordinate) == 1);
+			int kept = 0, both = 0;
+			float last = 0.0f;
+			while (kept < 100) {
+				visit.Tick(store, away);
+				const float near = ShareOf(store, cell.Placeholder),
+							far = ShareOf(store, cell.FarPlaceholder);
+				if (HousesIn(store, cell.Coordinate) == 0) {
+					CHECK(std::max(near, far) == 1.0f);
+					break;
+				}
+				kept++;
+				both += near != 0.0f || far != 0.0f;
+				// Only one of them is over the house, and it only grows.
+				CHECK(std::min(std::abs(near), std::abs(far)) == 0.0f);
+				CHECK(near + far >= last);
+				last = near + far;
+			}
+			INFO("away " << away);
+			CHECK(kept == 30);
+			CHECK(both >= 3);
+			CHECK(both <= 4);
+		}
+	});
+	parallel::Jobs::Stop();
+}
+
+TEST_CASE("a cell shows the stand-in it names now", "[game][streaming][proxy]") {
+	parallel::Jobs::Start(0u);
+	Visit visit;
+	visit.Seen.Enter(visit.World, [&](ecs::Store &store) {
+		const auto look = [&](float x, int ticks) {
+			for (int tick = 0; tick < ticks; tick++)
+				visit.Tick(store, x);
+		};
+		const auto rowOf = [&](int x) {
+			Entity found = NULL_ENTITY;
+			store.Each<const StreamingCellDeclaration>([&](Entity row, const StreamingCellDeclaration &cell) {
+				if (cell.Coordinate == world::CellCoordinate{x, 0, 0}) found = row;
+			});
+			REQUIRE(found != NULL_ENTITY);
+			return found;
+		};
+		const auto refer = [&](int x, const char *property, Entity to) {
+			REQUIRE(store.RestoreReference(rowOf(x), Name(property), to));
+		};
+		const auto part = [&](const char *name) {
+			CellAuthor town(store);
+			const Entity made = town.Part(name, CellProxyFolder(store), {35.0f, 5.0f, 5.0f});
+			REQUIRE(town.Set(made, "Visible", false));
+			return made;
+		};
+		look(5.0f, 20);
+		const std::vector<StreamingCellDeclaration> cells = CellsOf(store);
+		REQUIRE(ShareOf(store, cells[2].Placeholder) == 1.0f);
+		REQUIRE(ShareOf(store, cells[3].Placeholder) == 1.0f);
+		REQUIRE(ShareOf(store, cells[1].Placeholder) == 0.0f);
+
+		// Another part in place of the one that is shown.
+		const Entity other = part("Other");
+		refer(3, "Placeholder", other);
+		look(5.0f, 1);
+		CHECK(ShareOf(store, other) == 1.0f);
+		CHECK(ShareOf(store, cells[3].Placeholder) == 0.0f);
+		// A loaded cell and one that is not trade theirs, whichever is looked at
+		// first.
+		for (const auto &[loaded, shown] : {std::pair{0, 1}, std::pair{1, 0}}) {
+			refer(1, "Placeholder", cells[loaded + 1].Placeholder);
+			refer(2, "Placeholder", cells[shown + 1].Placeholder);
+			look(5.0f, 1);
+			CHECK(ShareOf(store, cells[loaded + 1].Placeholder) == 0.0f);
+			CHECK(ShareOf(store, cells[shown + 1].Placeholder) == 1.0f);
+		}
+		refer(1, "Placeholder", cells[1].Placeholder);
+		refer(2, "Placeholder", cells[2].Placeholder);
+		look(5.0f, 1);
+		// None, and then a row that is gone.
+		refer(3, "Placeholder", NULL_ENTITY);
+		look(5.0f, 1);
+		CHECK(ShareOf(store, other) == 0.0f);
+		refer(3, "Placeholder", other);
+		look(5.0f, 1);
+		CHECK(ShareOf(store, other) == 1.0f);
+		store.DestroyInstance(rowOf(3));
+		look(5.0f, 1);
+		CHECK(ShareOf(store, other) == 0.0f);
+
+		// The same for a block's.
+		const Entity block = cells[7].FarPlaceholder;
+		REQUIRE(ShareOf(store, block) == 1.0f);
+		const Entity wide = part("Wide");
+		for (int x = 4; x < CELLS; x++)
+			refer(x, "FarPlaceholder", wide);
+		look(5.0f, 1);
+		CHECK(ShareOf(store, block) == 0.0f);
+		const auto covered = [&] {
+			const float far = store.Alive(wide) ? ShareOf(store, wide) : 0.0f;
+			for (int x = 4; x < CELLS; x++) {
+				const float near = ShareOf(store, cells[size_t(x)].Placeholder);
+				INFO("cell " << x << " near " << near << " far " << far);
+				CHECK((far == 1.0f || (far == 0.0f && near == 1.0f) || near == far - 1.0f));
+			}
+		};
+		for (int tick = 0; tick < 6; tick++) {
+			covered();
+			look(5.0f, 1);
+		}
+		CHECK(ShareOf(store, wide) == 1.0f);
+		// One that is destroyed leaves no hole.
+		store.DestroyInstance(wide);
+		look(5.0f, 1);
+		for (int x = 4; x < CELLS; x++)
+			CHECK(ShareOf(store, cells[size_t(x)].Placeholder) == 1.0f);
+
+		// Streaming that is switched off shows nothing of its own.
+		Visit::Settings(store, [](scene::StreamingSettings &settings) { settings.Enabled = false; });
+		look(5.0f, 1);
 		CHECK(store.CountMatching<scene::LocalReveal>() == 0);
 	});
 	parallel::Jobs::Stop();

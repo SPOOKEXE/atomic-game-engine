@@ -622,7 +622,7 @@ TEST_CASE("the panel bakes proxies, previews them, and undo is exact", "[studio]
 		std::string error;
 		studio::WorldProxyBake running;
 		universe.Enter(world, [&](Store &store) {
-			running = studio::BeginProxyBake(store, "Town", commands.HistoryRevision(), false);
+			running = studio::BeginProxyBake(store, "Town", commands.HistoryRevision(), baked, false);
 			auto step = studio::WorldBakeStep::Working;
 			while (step == studio::WorldBakeStep::Working)
 				step = studio::StepProxyBake(running, store, commands.HistoryRevision(), baked, 0.0, error);
@@ -653,7 +653,9 @@ TEST_CASE("the panel bakes proxies, previews them, and undo is exact", "[studio]
 		universe.Enter(world, [&](Store &store) {
 			// As the panel's check does.
 			(void)engine::scene::AssignCells(store);
-			for (const std::string &issue : studio::ValidateStreaming(store))
+			for (const std::string &issue : studio::ValidateStreaming(store, {}, [&](std::string_view name) {
+					 return std::filesystem::exists(baked / name);
+				 }))
 				if (issue.find(part) != std::string::npos) {
 					UNSCOPED_INFO(issue);
 					found = true;
@@ -677,7 +679,8 @@ TEST_CASE("the panel bakes proxies, previews them, and undo is exact", "[studio]
 
 	// A bake of a world edited meanwhile puts nothing in it.
 	universe.Enter(world, [&](Store &store) {
-		studio::WorldProxyBake late = studio::BeginProxyBake(store, "Town", commands.HistoryRevision(), true);
+		studio::WorldProxyBake late =
+			studio::BeginProxyBake(store, "Town", commands.HistoryRevision(), baked, true);
 		std::string error;
 		CHECK(
 			studio::StepProxyBake(late, store, commands.HistoryRevision() + 1, baked, 1.0, error) ==
@@ -693,6 +696,17 @@ TEST_CASE("the panel bakes proxies, previews them, and undo is exact", "[studio]
 	CHECK(says("1 cell(s) do not look like their proxy"));
 	CHECK(bake().Baked.size() == 2);
 	CHECK_FALSE(says("proxy"));
+
+	// The files from before the move are still there for an undo, and one that is
+	// lost is named and made again.
+	CHECK(std::ranges::all_of(first.Baked, [&](const engine::game::BakedProxy &proxy) {
+		return std::filesystem::exists(baked / proxy.MeshContent) &&
+			   std::filesystem::exists(baked / proxy.PictureContent);
+	}));
+	std::filesystem::remove(baked / first.Baked[0].PictureContent);
+	CHECK(says("1 file(s) of the proxies are not in the content store"));
+	CHECK(bake().Baked.size() == 1);
+	CHECK_FALSE(says("prox"));
 
 	// Each view draws every cell once and leaves nothing behind.
 	const auto drawn = [&](studio::StandInPreview preview) {

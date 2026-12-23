@@ -17,10 +17,15 @@ change because of it.
 3. Choose `Proxies` or `Far proxies` in the box beside the button to see in the
    edit view what a player will see, and `Cells` to go back.
 4. Save and publish. `Validate` names the number of cells that no longer look like
-   their proxy, and the `Proxy` column of the table says which cells have one.
+   their proxy and the number of proxy files the content store does not have, and
+   the `Proxy` column of the table says which cells have one.
 
 A bake is one undo step. It writes meshes and pictures below `baked/cells/<world>/`
-in the content store, and publishing takes away the ones no cell names any more.
+in the content store. A file is named after its bytes, so a proxy that changed is a
+new file and the old one stays: a world saved earlier, an undo step or another game
+with a world of the same name may still ask for it. Nothing deletes old files. They
+take about 1 MiB each. When you delete them by hand, `Validate` counts the ones this
+world misses, and `Bake proxies` makes those again.
 
 Splitting or merging cells removes the baked proxies, because they are of cells
 that are gone, and starts a new bake. Undo brings the old ones back.
@@ -31,7 +36,7 @@ On `WorldStreamingService`:
 
 | Property | Default | What it does |
 |---|---|---|
-| `PlaceholderFade` | 0.5 | Seconds a cell and its proxy take to trade places. 0 swaps at once. |
+| `PlaceholderFade` | 0.5 | Seconds a proxy takes to appear over a cell that leaves, or to go from one that arrived. 0 swaps at once. |
 | `FarPlaceholderRange` | 2048 | Metres to a block from which its one proxy replaces those of its cells. |
 
 On `StreamingCell`:
@@ -54,10 +59,23 @@ not stream therefore never draw them. A client's `CellStreamer` shows one with
 sent. Shadows, mirrors, doorways and every pipeline draw them as the parts they
 are.
 
-While a cell and its proxy trade places each is drawn in some of the pixels, in a
-4 by 4 pattern, and the two shares always make one whole. So nothing is sorted or
-blended, and depth is right. A shadow does not fade: it is there as soon as
-anything of its part is.
+A proxy that is partly there is drawn in some of its pixels, picked by a fixed
+pattern on the screen (interleaved gradient noise), so nothing is sorted or blended
+and depth is right.
+
+- **A cell and its proxy.** The cell is always drawn whole. When it arrives, its
+  proxy is thinned out over it, and when it leaves, the proxy fills in over it
+  during the last `PlaceholderFade` seconds of `GraceSeconds`. Until then a cell that
+  is only kept is drawn alone. A cell that has to go early, because a budget is
+  full, is replaced at once.
+- **A cell's proxy and its block's.** Neither lies under the other, so each takes the
+  pixels the other leaves, and the two shares make one whole.
+
+A shadow does not fade: it is there as soon as anything of its part is.
+
+A cell that names another placeholder shows that one from the next tick, and the
+one it named before goes back to how it was. A `FarPlaceholder` that is destroyed or
+has not been sent yet counts as not there, and the cells' own proxies stand in.
 
 `assets::BuildProxyMesh` makes the mesh. It reduces each part's mesh, drops pieces
 too small to see, and paints every face's colour, tint and texture into one
@@ -74,6 +92,8 @@ side and above. So a tree far off stays a tree and does not become its trunk.
   a rough surface with a colour.
 - Plants of a `FoliageField`. Fields are always loaded and have their own
   distances (`FOLIAGE.md`).
+- Whether a proxy's own mesh has arrived. The viewer fetches it like any other
+  mesh, and until it is there the place is a hole.
 - Whether the meshes of a cell have arrived. A cell the server sends counts as
   loaded when its first parts are there, so on a slow connection its proxy can go
   before the last mesh has come.
@@ -120,4 +140,5 @@ with the fade, 0.25 without it, and 1.22 with no proxies at all.
 
 `game/CellProxies.hpp` has `CellProxyBaker`, which reads a world once and makes
 the proxies on every core, a few at a time. `CellProxyOptions` sets the triangles
-and the picture size, and `StaleCellProxies` lists the cells to bake again.
+and the picture size, `StaleCellProxies` lists the cells to bake again, and
+`MissingProxyContent` lists the files a store has lost.

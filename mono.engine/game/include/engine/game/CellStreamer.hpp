@@ -352,6 +352,9 @@ namespace engine::game {
 			bool IsWanted = false;
 			bool IsAdmitted = false;
 			bool PlaceholderHidden = false;
+			// The placeholder the three below are about, which the row may no longer
+			// name.
+			ecs::Entity StandInPart;
 			// How much of the placeholder's hidden parts the cell itself asks for,
 			// and what they were last told, which a far placeholder has a say in.
 			float StandIn = 0.0f;
@@ -368,6 +371,8 @@ namespace engine::game {
 			// it is drawn.
 			bool Wanted = false;
 			float Shown = 0.0f;
+			// Whether the part has been told so.
+			bool Told = false;
 		};
 
 		// A reference from one cell, or from the always-loaded part, to something

@@ -59,6 +59,9 @@ namespace engine::game {
 	struct CellProxySources {
 		std::function<const assets::MeshData *(core::Name)> Mesh;
 		std::function<const assets::TextureData *(core::Name)> Texture;
+		// Whether a proxy baked before still has this file. One that lost a file is
+		// made again. Empty believes they are all there.
+		std::function<bool(std::string_view)> Exists = {};
 	};
 
 	// The changes a bake makes to the world, for an editor that records them. A
@@ -147,15 +150,16 @@ namespace engine::game {
 	};
 
 	// Writes the proxies' meshes and pictures below a content store's `baked/`
-	// folder, where the publisher reads. A changed proxy has a new name, so a world
-	// that was not saved after its bake still finds the old one.
+	// folder, where the publisher reads. A name follows from the bytes, so a changed
+	// proxy has a new one. The old files stay, because a world saved earlier, an undo
+	// step or another game with a world of this name may still ask for them.
 	bool
 	WriteBakedProxies(const std::filesystem::path &baked, const CellProxyReport &report, std::string &error);
 
-	// Removes proxies of this world from a content store that no cell of it names
-	// any more. For when the world as it is now is what gets published.
-	void
-	PruneBakedProxies(const std::filesystem::path &baked, std::string_view world, const ecs::Store &store);
+	// The meshes and pictures of a world's baked proxies that `exists` does not
+	// have, sorted. Without them those cells are holes until they load.
+	std::vector<std::string>
+	MissingProxyContent(const ecs::Store &store, const std::function<bool(std::string_view)> &exists);
 
 	// The folder a world's baked proxies are in, or null.
 	ecs::Entity CellProxyFolder(const ecs::Store &store);

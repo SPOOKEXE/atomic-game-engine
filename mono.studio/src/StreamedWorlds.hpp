@@ -91,6 +91,9 @@ namespace studio {
 		std::string &error
 	);
 
+	// Whether this machine's content store has a file.
+	bool IsStored(std::string_view name);
+
 	// One world's proxies being baked (`game::CellProxyBaker`), a few a frame, out
 	// of what this machine's content store holds.
 	struct WorldProxyBake {
@@ -110,9 +113,16 @@ namespace studio {
 
 	// Starts a bake of what is in the cells declared now.
 	//
-	// @param all Makes the proxies that still match their cells again too.
-	WorldProxyBake
-	BeginProxyBake(engine::ecs::Store &store, std::string_view place, uint64_t history, bool all);
+	// @param baked The folder the proxies are written below. One whose files are
+	//              neither there nor in the content store is made again.
+	// @param all   Makes the proxies that still match their cells again too.
+	WorldProxyBake BeginProxyBake(
+		engine::ecs::Store &store,
+		std::string_view place,
+		uint64_t history,
+		const std::filesystem::path &baked,
+		bool all
+	);
 
 	// Goes on with a bake for about `seconds`, and once every proxy is made writes
 	// them below `baked/`. The world is only read.

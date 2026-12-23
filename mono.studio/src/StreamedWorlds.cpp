@@ -74,6 +74,10 @@ namespace studio {
 		return whole ? WorldBakeStep::Done : WorldBakeStep::Failed;
 	}
 
+	bool IsStored(std::string_view name) {
+		return !engine::assets::FindInStore(engine::assets::DefaultLocalPaths(), name).empty();
+	}
+
 	// Reads each file once. A null is a name no file answers to.
 	struct WorldProxyBake::Content {
 		template <class Data, class Format>
@@ -100,8 +104,13 @@ namespace studio {
 	WorldProxyBake::WorldProxyBake(WorldProxyBake &&) noexcept = default;
 	WorldProxyBake &WorldProxyBake::operator=(WorldProxyBake &&) noexcept = default;
 
-	WorldProxyBake
-	BeginProxyBake(engine::ecs::Store &store, std::string_view place, uint64_t history, bool all) {
+	WorldProxyBake BeginProxyBake(
+		engine::ecs::Store &store,
+		std::string_view place,
+		uint64_t history,
+		const std::filesystem::path &baked,
+		bool all
+	) {
 		WorldProxyBake bake;
 		bake.World = store.Identity();
 		bake.History = history;
@@ -118,6 +127,10 @@ namespace studio {
 				},
 				[&content](engine::core::Name name) {
 					return WorldProxyBake::Content::Read(content.Textures, name, engine::assets::Texture{});
+				},
+				[baked](std::string_view name) {
+					std::error_code code;
+					return std::filesystem::is_regular_file(baked / name, code) || IsStored(name);
 				}
 			},
 			options
@@ -188,7 +201,6 @@ namespace studio {
 				baker.Advance(store, baker.Total());
 				written = FinishCellBake(store, baker, baked, name, error);
 				if (written) cells += baker.Report().Cells.size();
-				engine::game::PruneBakedProxies(baked, name, store);
 			});
 			if (entered != engine::world::WorldStatus::Ok) {
 				error = "the world is busy";

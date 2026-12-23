@@ -360,7 +360,11 @@ namespace studio {
 		return rows;
 	}
 
-	std::vector<std::string> ValidateStreaming(Store &store, const std::function<bool(Name)> &worldExists) {
+	std::vector<std::string> ValidateStreaming(
+		Store &store,
+		const std::function<bool(Name)> &worldExists,
+		const std::function<bool(std::string_view)> &contentExists
+	) {
 		std::vector<std::string> issues;
 		const Entity service = engine::scene::WorldStreamingServiceOf(store);
 		if (service == NULL_ENTITY) return issues;
@@ -413,6 +417,12 @@ namespace studio {
 					std::to_string(stale) +
 					" cell(s) do not look like their proxy any more. Bake the proxies again"
 				);
+		if (const size_t missing = engine::game::MissingProxyContent(store, contentExists).size();
+			missing != 0)
+			issues.push_back(
+				std::to_string(missing) +
+				" file(s) of the proxies are not in the content store. Bake the proxies again"
+			);
 		if (unbaked != 0)
 			issues.push_back(
 				std::to_string(unbaked) + " streamed cell(s) have no bundle yet. Publishing bakes them"

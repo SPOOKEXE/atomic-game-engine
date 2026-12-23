@@ -290,6 +290,7 @@ namespace {
 		float Range = 160.0f;
 		bool StandIns = true;
 		float Fade = 0.5f;
+		float Grace = 0.0f;
 	};
 
 	// One client's copy of it, drawn as a replica is.
@@ -325,7 +326,7 @@ namespace {
 				auto settings = *store.Get<scene::StreamingSettings>(scene::WorldStreamingServiceOf(store));
 				settings.SceneryFromBundles = true;
 				settings.PlaceholderFade = holding.Fade;
-				settings.GraceSeconds = 0.0f;
+				settings.GraceSeconds = holding.Grace;
 				store.Set(scene::WorldStreamingServiceOf(store), settings);
 				if (!holding.StandIns)
 					store.Each<scene::StreamingCellDeclaration>([](Entity,
@@ -551,6 +552,41 @@ TEST_CASE(
 		CHECK(faded < cut);
 		CHECK(cut < popped);
 		CHECK(Apart(fadedEnd, cutEnd) < 0.5);
+
+		// The ring shrinks again and its cells are kept for a second. For the first
+		// half of it nothing at all changes, and then they fade as they came.
+		constexpr float KEPT = 1.0f, FADE = 0.5f;
+		Visitor visitor(land, {.Range = Holding{}.Range + 2.0f * CELL, .Fade = FADE, .Grace = KEPT});
+		int ticks = 0;
+		while (!visitor.Tick(eye.Position) || ticks < 40)
+			REQUIRE(++ticks < 600);
+		Picture last;
+		for (int frame = 0; frame < 3; ++frame)
+			last = screen.Take(visitor, eye, "");
+		const uint32_t draws = screen.Last.DrawCalls;
+		visitor.SetRange(Holding{}.Range);
+		double most = 0.0, early = 0.0;
+		uint32_t extra = 0;
+		int stood = 0;
+		for (int frame = 1; float(frame) * STEP < KEPT + 2.0f * FADE; ++frame) {
+			(void)visitor.Tick(eye.Position);
+			Picture now = screen.Take(visitor, eye, "");
+			const double jump = Apart(now, last);
+			most = std::max(most, jump);
+			if (float(frame + 1) * STEP < KEPT - FADE) {
+				early = std::max(early, jump);
+				extra = std::max(extra, screen.Last.DrawCalls - std::min(screen.Last.DrawCalls, draws));
+				stood++;
+			}
+			last = std::move(now);
+		}
+		numbers << "shrink: most in one frame " << most << ", while they are kept " << early << " and "
+				<< extra << " more draws in " << stood << " frames\n";
+		CHECK(stood > 3);
+		CHECK(early < 0.02);
+		CHECK(extra == 0);
+		CHECK(most < popped);
+		CHECK(Apart(last, kept.at("hill").Image) < 0.5);
 	}
 	parallel::Jobs::Stop();
 }
