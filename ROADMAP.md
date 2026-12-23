@@ -104,7 +104,7 @@ ENGINE:
   for custom controllers and external ingress. See the [input system
   plan](docs/system-plans/input-system.md) and [virtual device service
   plan](docs/system-plans/virtual-device-service.md).
-- [_] expose automation tools (AutomationService) like mouse clicks and keyboard inputs to luau scripts (so we can create ai that plays for you)
+- [x] AutomationService lets a client script play the game with mouse, keyboard, gamepad and touch, with an on-screen notice and F11 to stop it ([guide](docs/engine/AUTOMATION.md))
 - [x] breakpoint history list per-script: every breakpoint keeps its iterations, with changed values marked, number plots, a two-iteration diff and text or CSV export ([guide](docs/engine/BREAKPOINTS.md))
 - [x] breakpoints and line spans profile each iteration: total compute, memory allocated and memory released, with time and allocation flame graphs ([guide](docs/engine/BREAKPOINTS.md))
 - [_] Ability to "paint" locations with a "mask" which are tagged like collection service tags that allow us to generate off that surface. e.g. we paint an area red, mark as "Vegetation", then we can generate grass and flowers from it using noise maps for temperature to decide the type of vegetation and color mixing of grass/moss.
