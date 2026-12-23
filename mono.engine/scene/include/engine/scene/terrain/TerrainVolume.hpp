@@ -13,6 +13,7 @@
 //
 // @tier L7 · shared
 
+#include <engine/core/math/Noise.hpp>
 #include <engine/core/types/Vector3.hpp>
 
 #include <array>
@@ -63,6 +64,13 @@ namespace engine::scene {
 		// Of the brick's corners, so two volumes compare without reading them.
 		uint64_t Signature = 0;
 	};
+
+	// Joins a word to a hash. Ground is told apart by these alone, and the numbers of
+	// near and far chunks are small and alike, so `MixSignature` is not enough here:
+	// with it two chunks of one world came out the same, and one was never drawn.
+	inline uint64_t TerrainMix(uint64_t hash, uint64_t word) {
+		return core::math::noise::Mix(hash ^ word * 0x9E3779B97F4A7C15ull);
+	}
 
 	// Never zero.
 	uint64_t TerrainBrickSignature(const TerrainBrick &brick);

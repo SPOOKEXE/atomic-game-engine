@@ -90,6 +90,9 @@ A change answers false when the ground did not take it: `Smooth` is off, or the 
 is more than 256 voxels wide. `FindGround` reads the field, so it finds ground no
 player is near, where a raycast finds nothing.
 
+A ball or block with no `blend` has an edge as sharp as a voxel is wide, a metre to
+begin with. A `blend` of one voxel or more makes the rim round.
+
 ## What is saved and sent
 
 The recipe, the layers, and the places somebody changed. A changed place is a
@@ -143,8 +146,19 @@ sources at `-O2`, on the island with one viewer:
 Ticks are the middle of 12 strokes, and physics may put a bake off to a later one.
 The stroke itself is on top: about 3, 2 and 14 ms.
 
+A 40 m brush that is dragged on every tick costs more: 30 to 35 ms in the middle and 57
+to 70 ms for one tick in twenty. Use a smaller brush while others play.
+
 ## What it leaves out
 
+- Exact light far from the world's zero. Steep ground a few hundred metres off gets
+  speckled shadows when the camera is about 8 km from zero with the usual near plane of
+  0.1 metres, and about 16 km with 0.5. Up to 2 km there is none. In a world with a far
+  horizon set `OriginDistance` of the WorldStreamingService, 1024 for example, which
+  moves the zero after the players.
 - Water. A Terrain is ground only.
 - Colliders for ground no viewer is near. Use `FindGround`.
 - Textures on layers. A layer is a colour.
+- The `Hills` and `Ridges` recipes are made on a square grid, and from high up `Ridges`
+  shows it as straight lines. They stay as they are because saved worlds stand on them.
+  Use `Island` for long views.

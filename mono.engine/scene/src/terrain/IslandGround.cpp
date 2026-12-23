@@ -146,23 +146,30 @@ namespace engine::scene::detail {
 		double downX = (massif.At(x + REACH, z) - height) / REACH;
 		double downZ = (massif.At(x, z + REACH) - height) / REACH;
 		double wave = 2'100.0;
+		// Each set has a lattice of its own, turned and moved from the last. Lattices
+		// that lie on each other show as straight lines across the land.
+		double turnX = 0.921, turnZ = 0.3895760259565;
 		for (int octave = 0; octave < 6; ++octave, wave *= 0.5) {
 			const double steep = std::hypot(downX, downZ);
 			if (steep < 1.0e-6) break;
 			const Furrow cut = Furrows(
 				seed + 7 + uint64_t(octave) * 0xe7037ed1a0b428dbull,
-				x / wave,
-				z / wave,
-				downX / steep,
-				downZ / steep
+				(x * turnX - z * turnZ) / wave + 0.37 * octave,
+				(x * turnZ + z * turnX) / wave + 0.71 * octave,
+				(downX * turnX - downZ * turnZ) / steep,
+				(downX * turnZ + downZ * turnX) / steep
 			);
 			// A wall is cut no deeper than a slope, and nearly level ground hardly at
 			// all: which way is down turns quickly there, and furrows that turn with
 			// it would stand up as needles along a crest.
 			const double deep = wave * 0.105 * steep * steep / (0.12 + steep * steep);
 			height += cut.Height * deep;
-			downX += cut.X * deep / wave;
-			downZ += cut.Z * deep / wave;
+			downX += (cut.X * turnX + cut.Z * turnZ) * deep / wave;
+			downZ += (cut.Z * turnX - cut.X * turnZ) * deep / wave;
+			// By about 37 degrees, which brings no two of them near each other.
+			const double turned = turnX * 0.8 - turnZ * 0.6;
+			turnZ = turnX * 0.6 + turnZ * 0.8;
+			turnX = turned;
 		}
 		const double steep = std::hypot(downX, downZ);
 		height += Rolling(seed + 9, x, z, 170.0, 6) * (1.5 + 16.0 * std::min(steep, 1.0));

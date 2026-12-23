@@ -135,19 +135,32 @@ namespace engine::scene {
 			for (size_t axis = 0; axis < 3; ++axis)
 				vertex.Place[axis] = int16_t(std::lround(place[axis] * TERRAIN_VERTEX_STEPS));
 
-			// The normal reads the field a step to each side of the nearest corner,
-			// which is wide enough to be smooth and the same from every chunk.
-			std::array<int32_t, 3> corner{};
-			for (size_t axis = 0; axis < 3; ++axis)
-				corner[axis] = low[axis] + (place[axis] >= 0.5f ? step : 0);
-			const auto along = [&](int32_t x, int32_t y, int32_t z) {
-				return distance(corner[0] + x, corner[1] + y, corner[2] + z);
-			};
-			core::Vector3 normal{
-				along(step, 0, 0) - along(-step, 0, 0),
-				along(0, step, 0) - along(0, -step, 0),
-				along(0, 0, step) - along(0, 0, -step),
-			};
+			// The field's slope at each corner, a step to both sides, blended to where the
+			// vertex is. One corner's alone would jump from cell to cell, and what grows
+			// by slope would have teeth. Along one side of the cell that is its two
+			// corners and one more beyond each.
+			std::array<float, 3> along{};
+			for (size_t axis = 0; axis < 3; ++axis) {
+				const size_t u = (axis + 1) % 3, v = (axis + 2) % 3;
+				for (size_t side = 0; side < 4; ++side) {
+					const bool right = (side & 1) != 0, up = (side & 2) != 0;
+					const float share =
+						(right ? place[u] : 1.0f - place[u]) * (up ? place[v] : 1.0f - place[v]);
+					if (share <= 0.0f) continue;
+					const size_t first = (right ? size_t(1) << u : 0) | (up ? size_t(1) << v : 0);
+					std::array<int32_t, 3> before = low;
+					before[u] += right ? step : 0;
+					before[v] += up ? step : 0;
+					std::array<int32_t, 3> after = before;
+					before[axis] -= step;
+					after[axis] += 2 * step;
+					const float here =
+						corners[first | size_t(1) << axis] - distance(before[0], before[1], before[2]);
+					const float there = distance(after[0], after[1], after[2]) - corners[first];
+					along[axis] += share * std::lerp(here, there, place[axis]);
+				}
+			}
+			core::Vector3 normal{along[0], along[1], along[2]};
 			const float length = normal.Magnitude();
 			normal = length > 1e-9f ? normal * (1.0f / length) : core::Vector3{0.0f, 1.0f, 0.0f};
 			vertex.Normal = PackTerrainNormal(normal);
@@ -274,15 +287,16 @@ namespace engine::scene {
 			// The field at any corner a vertex reads.
 			float DistanceAt(int32_t x, int32_t y, int32_t z) const {
 				const int32_t ox = x - Origin[0], oy = y - Origin[1], oz = z - Origin[2];
-				const bool kept =
-					ox % Step == 0 && oz % Step == 0 && TerrainColumn::Holds(ox / Step, oz / Step);
+				// A step is a power of two, and this is read for every vertex many times.
+				const int32_t part = Step - 1, cx = ox >> Level, cz = oz >> Level;
+				const bool kept = ((ox | oz) & part) == 0 && TerrainColumn::Holds(cx, cz);
 				// Most are corners `Sample` has read already.
-				if (kept && oy % Step == 0) {
-					const int32_t cx = ox / Step + 1, cy = oy / Step + 1, cz = oz / Step + 1;
-					if (std::min({cx, cy, cz}) >= 0 && std::max({cx, cy, cz}) < SIDE)
-						return Corners[(size_t(cz) * SIDE + size_t(cy)) * SIDE + size_t(cx)];
+				if (kept && (oy & part) == 0) {
+					const int32_t cy = oy >> Level;
+					if (std::min({cx, cy, cz}) >= -1 && std::max({cx, cy, cz}) < SIDE - 1)
+						return Corner(cx, cy, cz);
 				}
-				const float height = kept ? Column.At(ox / Step, oz / Step) : Field.HeightAt(x, z);
+				const float height = kept ? Column.At(cx, cz) : Field.HeightAt(x, z);
 				if (Edited) return Field.DistanceAt(x, y, z, height);
 				return float(double(y) * Field.VoxelSize) - height;
 			}

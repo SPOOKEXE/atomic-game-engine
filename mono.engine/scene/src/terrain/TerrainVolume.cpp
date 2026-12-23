@@ -1,6 +1,5 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/parallel/Jobs.hpp>
-#include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/terrain/TerrainVolume.hpp>
 
@@ -52,7 +51,7 @@ namespace engine::scene {
 			for (size_t at = 0; at < corners.size(); at += 8) {
 				uint64_t word = 0;
 				std::memcpy(&word, corners.data() + at, sizeof(word));
-				key = MixSignature(key, word * 0x9E3779B97F4A7C15ull);
+				key = TerrainMix(key, word);
 			}
 		};
 		add(brick.Distance);
@@ -103,9 +102,9 @@ namespace engine::scene {
 		);
 		for (; at != Placed.end() && at->Key.X <= to.X; ++at) {
 			if (at->Key.Z < from.Z || at->Key.Z > to.Z) continue;
-			key = MixSignature(key == 0 ? 1 : key, at->Signature);
-			key = MixSignature(key, uint64_t(uint32_t(at->Key.X)) << 32 | uint32_t(at->Key.Z));
-			key = MixSignature(key, uint32_t(at->Key.Y));
+			key = TerrainMix(key == 0 ? 1 : key, at->Signature);
+			key = TerrainMix(key, uint64_t(uint32_t(at->Key.X)) << 32 | uint32_t(at->Key.Z));
+			key = TerrainMix(key, uint32_t(at->Key.Y));
 			if (key == 0) key = 1;
 		}
 		return key;

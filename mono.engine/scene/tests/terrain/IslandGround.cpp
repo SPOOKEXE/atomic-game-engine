@@ -59,3 +59,42 @@ TEST_CASE("the island rises out of a sea that goes on for ever", "[scene][terrai
 	CHECK(std::isfinite(island(1, 1.0e300, 0.0)));
 	CHECK(std::isfinite(island(1, std::nan(""), 0.0)));
 }
+
+TEST_CASE("the island has no straight lines along the axes", "[scene][terrain]") {
+	const scene::TerrainHeightFunction island = scene::FindTerrainGenerator(core::Name("Island"));
+	REQUIRE(island != nullptr);
+	// How far the ground bends alike all along a line, for lines that run one way: one
+	// is ground without any, and a crease along each of them is as many as a line has
+	// places.
+	const auto lined = [&](double turn) {
+		constexpr double STEP = 30.0;
+		constexpr int LINES = 120, PLACES = 100;
+		const double c = std::cos(turn), s = std::sin(turn);
+		double alike = 0.0, all = 0.0;
+		for (int block = 0; block < 3; ++block)
+			for (int line = 0; line < LINES; ++line) {
+				double sum = 0.0, size = 0.0;
+				for (int place = 0; place < PLACES; ++place) {
+					const double along = (place - PLACES / 2) * STEP;
+					const auto height = [&](double across) {
+						return double(island(
+							7,
+							9'000.0 + block * 7'000.0 + across * c - along * s,
+							-12'000.0 + across * s + along * c
+						));
+					};
+					const double across = line * STEP * 0.5;
+					const double bend = height(across - STEP) - 2.0 * height(across) + height(across + STEP);
+					sum += bend;
+					size += std::abs(bend);
+				}
+				alike += sum * sum;
+				all += size * size / PLACES;
+			}
+		return alike / all;
+	};
+	const double axes = (lined(0.0) + lined(1.5707963)) * 0.5;
+	const double turned = (lined(0.3) + lined(0.6) + lined(1.0) + lined(1.3)) * 0.25;
+	INFO(axes << " along the axes, " << turned << " along other lines");
+	CHECK(axes < turned * 1.7);
+}

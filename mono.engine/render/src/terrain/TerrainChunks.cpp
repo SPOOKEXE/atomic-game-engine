@@ -2,7 +2,6 @@
 
 #include <engine/core/Clock.hpp>
 #include <engine/core/Profiling.hpp>
-#include <engine/scene/DrawInstance.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -41,8 +40,8 @@ namespace engine::render {
 
 		struct ChunkKeyHash {
 			size_t operator()(const scene::TerrainChunkKey &key) const {
-				uint64_t hash = scene::MixSignature(uint32_t(key.X), uint32_t(key.Y));
-				return size_t(scene::MixSignature(hash, uint64_t(uint32_t(key.Z)) << 8 | key.Level));
+				uint64_t hash = scene::TerrainMix(uint32_t(key.X), uint32_t(key.Y));
+				return size_t(scene::TerrainMix(hash, uint64_t(uint32_t(key.Z)) << 8 | key.Level));
 			}
 		};
 	}
@@ -78,10 +77,10 @@ namespace engine::render {
 		}
 
 		void Add(const scene::TerrainPlacedBrick &brick, bool in) {
-			const uint64_t place = scene::MixSignature(
-				scene::MixSignature(uint32_t(brick.Key.X), uint32_t(brick.Key.Y)), uint32_t(brick.Key.Z)
+			const uint64_t place = scene::TerrainMix(
+				scene::TerrainMix(uint32_t(brick.Key.X), uint32_t(brick.Key.Y)), uint32_t(brick.Key.Z)
 			);
-			const uint64_t part = scene::MixSignature(place, brick.Signature);
+			const uint64_t part = scene::TerrainMix(place, brick.Signature);
 			for (uint8_t level = 0; level < scene::TERRAIN_LEVELS; ++level) {
 				const int64_t side = int64_t(scene::TERRAIN_CHUNK_CELLS) << level;
 				const int64_t margin = int64_t(EDIT_REACH) << level;
@@ -132,8 +131,7 @@ namespace engine::render {
 			for (const uint8_t level : wish.Around.Levels)
 				// Below, level with or above: two bits each.
 				around = around << 2 | uint64_t(level + 1 - key.Level);
-			wish.Signature =
-				scene::MixSignature(scene::MixSignature(ground.Recipe, ChunkKeyHash{}(key)), around);
+			wish.Signature = scene::TerrainMix(scene::TerrainMix(ground.Recipe, ChunkKeyHash{}(key)), around);
 			wishes.push_back(wish);
 		}
 		// Nearest first: what stands closest is meshed, sent and drawn first. The ones
@@ -177,7 +175,7 @@ namespace engine::render {
 			const auto edited = edits.Sums.find(wish.Key);
 			if (edited == edits.Sums.end()) continue;
 			wish.Edited = true;
-			wish.Signature = scene::MixSignature(wish.Signature, edited->second);
+			wish.Signature = scene::TerrainMix(wish.Signature, edited->second);
 		}
 	}
 

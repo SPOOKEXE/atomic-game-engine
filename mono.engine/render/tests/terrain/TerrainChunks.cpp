@@ -32,6 +32,20 @@ namespace {
 		return float(std::sin(x * 0.021) * std::cos(z * 0.017));
 	}
 
+	// Land some kilometres wide, that crosses chunks at many heights.
+	float Swells(uint64_t, double x, double z) {
+		return float(0.6 * std::sin(x * 0.0003) * std::cos(z * 0.00023) + 0.3);
+	}
+
+	struct Workers {
+		Workers() {
+			parallel::Jobs::Start(4);
+		}
+		~Workers() {
+			parallel::Jobs::Stop();
+		}
+	};
+
 	// Stands in for the device: keeps each placed mesh until it is dropped.
 	struct Places {
 		std::map<uint32_t, scene::TerrainChunkSurface> Kept;
@@ -88,14 +102,7 @@ namespace {
 }
 
 TEST_CASE("walking and digging end at the chunks a fresh start has", "[render][terrain]") {
-	struct Workers {
-		Workers() {
-			parallel::Jobs::Start(4);
-		}
-		~Workers() {
-			parallel::Jobs::Stop();
-		}
-	} workers;
+	Workers workers;
 	scene::RegisterSceneClasses();
 	scene::RegisterTerrainGenerator(core::Name("terrain_chunks.Dunes"), Dunes);
 	ecs::Store store{"terrain-chunks"};
@@ -168,4 +175,50 @@ TEST_CASE("walking and digging end at the chunks a fresh start has", "[render][t
 		places.Frame(chunks, request(), 1000);
 	places.Drop(chunks);
 	CHECK(places.Kept.size() == chunks.Shown().size());
+}
+
+TEST_CASE("no chunk is taken for another, out to a far horizon", "[render][terrain]") {
+	Workers workers;
+	scene::RegisterSceneClasses();
+	scene::RegisterTerrainGenerator(core::Name("terrain_chunks.Swells"), Swells);
+	ecs::Store store{"terrain-chunks-far"};
+	scene::InstallServices(store);
+	auto &recipe = *store.GetMutable<scene::Terrain>(scene::TerrainInstanceOf(store));
+	recipe.Generator = core::Name("terrain_chunks.Swells");
+	recipe.VerticalExtent = 2400.0f;
+	recipe.Seed = 7;
+	recipe.Enabled = true;
+	store.GetMutable<scene::SmoothTerrain>(scene::TerrainInstanceOf(store))->Smooth = true;
+	const TerrainChunks::Request request{
+		scene::TerrainSnapshotOf(store), {9000.0, 3347.0, -12000.0}, 120'000.0, 3.0f
+	};
+	TerrainChunks chunks;
+	Places places;
+	places.Settle(chunks, request);
+
+	std::vector<scene::TerrainChunkKey> selected;
+	const std::array<double, 2> heights = request.Ground.Heights();
+	scene::SelectTerrainChunks(
+		request.Eye,
+		{request.Ground.VoxelSize, request.Horizon, request.Detail, heights[0], heights[1]},
+		selected
+	);
+	std::vector<scene::TerrainChunkKey> shown;
+	for (const TerrainChunks::Chunk *const chunk : chunks.Shown())
+		shown.push_back(chunk->Key);
+	std::ranges::sort(shown);
+	CHECK(std::ranges::adjacent_find(shown) == shown.end());
+	// Wherever the ground passes through the middle of a chunk, that chunk is shown.
+	size_t crossed = 0, missing = 0;
+	for (const scene::TerrainChunkKey &key : selected) {
+		const std::array<double, 3> low = scene::TerrainChunkCorner(key, request.Ground.VoxelSize);
+		const double side =
+			scene::TERRAIN_CHUNK_CELLS * scene::TerrainCellSize(request.Ground.VoxelSize, key.Level);
+		const double height = 2400.0 * Swells(0, low[0] + side * 0.5, low[2] + side * 0.5);
+		if (height < low[1] + side * 0.1 || height > low[1] + side * 0.9) continue;
+		++crossed;
+		missing += std::ranges::binary_search(shown, key) ? 0 : 1;
+	}
+	CHECK(crossed > 500);
+	CHECK(missing == 0);
 }

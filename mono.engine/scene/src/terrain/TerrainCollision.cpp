@@ -6,7 +6,6 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -298,7 +297,7 @@ namespace engine::scene::detail {
 					const TerrainEditedColumn *const edited = EditedAt(*columns, square);
 					// Nothing stands where nothing grows and nobody built.
 					if (edited == nullptr) return ground.Height != nullptr ? ground.Recipe : uint64_t(0);
-					const uint64_t key = MixSignature(ground.Recipe, edited->Signature);
+					const uint64_t key = TerrainMix(ground.Recipe, edited->Signature);
 					return key == 0 ? uint64_t(1) : key;
 				},
 			.Build =

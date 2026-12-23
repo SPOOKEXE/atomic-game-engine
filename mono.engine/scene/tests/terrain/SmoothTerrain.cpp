@@ -26,6 +26,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <span>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -102,6 +103,43 @@ TEST_CASE(
 			return size_t(hash);
 		}
 	};
+	// A vertex two chunks both have, of one size or of two, is one vertex: the same
+	// normal and material, and so the same layers, also once it has slid.
+	{
+		using Cell = std::array<int64_t, 4>;
+		std::map<Cell, std::pair<const TerrainVertex *, uint8_t>> held;
+		size_t shared = 0, across = 0, differ = 0;
+		for (size_t index = 0; index < chunks.size(); ++index) {
+			const TerrainChunkKey &key = chunks[index];
+			const int64_t step = int64_t(1) << key.Level;
+			for (const TerrainVertex &vertex : meshes[index].Vertices) {
+				const Cell at{
+					(key.X * 32LL * 256 + vertex.Position[0]) * step,
+					(key.Y * 32LL * 256 + vertex.Position[1]) * step,
+					(key.Z * 32LL * 256 + vertex.Position[2]) * step,
+					key.Level + vertex.Above
+				};
+				// On a cell's side two cells may each have a vertex in one place.
+				if (std::ranges::any_of(std::span(at).first(3), [&](int64_t part) {
+						return part % (int64_t(256) << at[3]) == 0;
+					}))
+					continue;
+				const auto [found, fresh] = held.try_emplace(at, &vertex, key.Level);
+				if (fresh) continue;
+				const auto &[other, level] = found->second;
+				++shared;
+				across += level != key.Level ? 1 : 0;
+				differ += other->Normal != vertex.Normal || other->Material != vertex.Material ||
+								  other->ParentNormal != vertex.ParentNormal
+							  ? 1
+							  : 0;
+			}
+		}
+		INFO(shared << " shared, " << across << " between two sizes");
+		CHECK(shared > 5000);
+		CHECK(across > 500);
+		CHECK(differ == 0);
+	}
 	for (const bool slid : {false, true}) {
 		std::unordered_map<Place, uint32_t, PlaceHash> ids;
 		std::vector<Place> places;
@@ -167,6 +205,31 @@ TEST_CASE(
 		if (!slid) CHECK(open == 0);
 		if (!slid) CHECK(inward * 500 < judged);
 	}
+}
+
+TEST_CASE("the ground of a ball points straight out of it", "[scene][terrain]") {
+	// What grows by slope follows these normals, so a jump from cell to cell shows
+	// as teeth round every hole.
+	const std::array<double, 3> middle{16.3, 15.7, 16.1};
+	TerrainField field{nullptr, nullptr, nullptr, 1.0f};
+	std::vector<TerrainPlacedBrick> made;
+	REQUIRE(WorkOutTerrainEdit(field, {.Centre = middle, .Extent = {11, 11, 11}}, made));
+	TerrainVolume volume;
+	volume.Assign(std::move(made));
+	field.Volume = &volume;
+	const TerrainChunkSurface mesh = MeshTerrainChunk(field, {0, 0, 0, 0}, TerrainSurroundings::Uniform(0));
+	REQUIRE(mesh.Vertices.size() > 1000);
+	double worst = 1.0;
+	for (const TerrainVertex &vertex : mesh.Vertices) {
+		core::Vector3 out;
+		out.X = float(vertex.Position[0] / TERRAIN_VERTEX_STEPS - middle[0]);
+		out.Y = float(vertex.Position[1] / TERRAIN_VERTEX_STEPS - middle[1]);
+		out.Z = float(vertex.Position[2] / TERRAIN_VERTEX_STEPS - middle[2]);
+		worst = std::min(worst, double(out.Unit().Dot(UnpackTerrainNormal(vertex.Normal))));
+	}
+	const double degrees = std::acos(worst) * 180.0 / 3.14159265;
+	INFO("furthest off by " << degrees << " degrees");
+	CHECK(degrees < 1.5);
 }
 
 TEST_CASE("edits build, dig, paint and level, and an undone one leaves nothing", "[scene][terrain]") {

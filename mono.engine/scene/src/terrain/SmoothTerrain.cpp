@@ -10,7 +10,6 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
-#include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/terrain/TerrainSurface.hpp>
 
@@ -85,10 +84,10 @@ namespace engine::scene {
 		}
 
 		void Sign(TerrainRegion &region) {
-			uint64_t key = MixSignature(uint32_t(region.X), uint32_t(region.Y));
-			key = MixSignature(key, uint32_t(region.Z));
+			uint64_t key = TerrainMix(uint32_t(region.X), uint32_t(region.Y));
+			key = TerrainMix(key, uint32_t(region.Z));
 			for (const uint64_t part : region.Signatures)
-				key = MixSignature(key, part);
+				key = TerrainMix(key, part);
 			region.Key = key == 0 ? 1 : key;
 		}
 
@@ -323,10 +322,9 @@ namespace engine::scene {
 							// the square of its bricks.
 							if (column.Heights.empty() || column.Heights.back() != height)
 								column.Heights.push_back(height);
-						uint64_t key = MixSignature(column.Signature, brick.Signature);
-						key = MixSignature(key, uint32_t(brick.Key.Y));
-						key =
-							MixSignature(key, uint64_t(uint32_t(brick.Key.X)) << 32 | uint32_t(brick.Key.Z));
+						uint64_t key = TerrainMix(column.Signature, brick.Signature);
+						key = TerrainMix(key, uint32_t(brick.Key.Y));
+						key = TerrainMix(key, uint64_t(uint32_t(brick.Key.X)) << 32 | uint32_t(brick.Key.Z));
 						column.Signature = key == 0 ? 1 : key;
 					}
 			}
@@ -527,9 +525,9 @@ namespace engine::scene {
 		snapshot.Seed = recipe.Seed;
 		snapshot.VerticalExtent = std::min(recipe.VerticalExtent, MAXIMUM_VERTICAL);
 		snapshot.VoxelSize = SmoothTerrainSettings(store).VoxelSize;
-		uint64_t key = MixSignature(snapshot.Seed, snapshot.Height != nullptr ? recipe.Generator.Id() : 0);
-		key = MixSignature(key, std::bit_cast<uint32_t>(snapshot.VerticalExtent));
-		key = MixSignature(key, std::bit_cast<uint32_t>(snapshot.VoxelSize));
+		uint64_t key = TerrainMix(snapshot.Seed, snapshot.Height != nullptr ? recipe.Generator.Id() : 0);
+		key = TerrainMix(key, std::bit_cast<uint32_t>(snapshot.VerticalExtent));
+		key = TerrainMix(key, std::bit_cast<uint32_t>(snapshot.VoxelSize));
 		snapshot.Recipe = key == 0 ? 1 : key;
 		return snapshot;
 	}
