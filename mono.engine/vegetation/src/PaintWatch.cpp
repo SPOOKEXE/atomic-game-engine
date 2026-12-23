@@ -9,7 +9,6 @@
 #include <engine/scene/editable/EditableMesh.hpp>
 
 #include <algorithm>
-#include <bit>
 #include <cstring>
 #include <optional>
 #include <set>
@@ -18,7 +17,7 @@ namespace engine::vegetation {
 
 	namespace {
 		// Ticks between two looks at where painted surfaces are.
-		constexpr uint64_t SHAPE_TICKS = 8;
+		constexpr uint64_t SHAPE_TICKS = 16;
 		// Ticks a surface that moved must be still to count as resting.
 		constexpr uint32_t REST_TICKS = 12;
 		// Ticks with a move in them, without a rest between, that make it a motion
@@ -35,21 +34,17 @@ namespace engine::vegetation {
 			return hash;
 		}
 
-		// Everything besides its place that shapes a surface.
-		uint64_t ShapeOf(const ecs::Store &store, ecs::Entity surface) {
-			uint64_t hash = 1;
-			if (const auto *bounds = store.Get<scene::Bounds>(surface))
-				for (const float side : {bounds->HalfExtent.X, bounds->HalfExtent.Y, bounds->HalfExtent.Z})
-					hash = Combine(hash, std::bit_cast<uint32_t>(side));
-			if (const auto *visual = store.Get<scene::Visual>(surface))
-				hash = Combine(hash, visual->Mesh.Id());
-			if (const auto *mesh = store.Get<scene::EditableMesh>(surface))
-				hash = Combine(hash, mesh->Revision);
-			return hash;
-		}
-
 		void Widen(std::optional<core::AABB> &box, const core::AABB &by) {
 			box = box ? box->Union(by) : by;
+		}
+
+		// A rotation and its negative are one, so only the quaternions that differ are
+		// turned into directions.
+		bool SamePlace(const core::CFrame &left, const core::CFrame &right) {
+			if (left.Position != right.Position) return false;
+			return (left.QuaternionX == right.QuaternionX && left.QuaternionY == right.QuaternionY &&
+					left.QuaternionZ == right.QuaternionZ && left.QuaternionW == right.QuaternionW) ||
+				   (left.RightVector() == right.RightVector() && left.UpVector() == right.UpVector());
 		}
 
 		std::optional<core::AABB> BoundsOf(
@@ -112,7 +107,7 @@ namespace engine::vegetation {
 			if (fresh) {
 				if (const auto *transform = store.Get<scene::Transform>(entity))
 					next.Frame = transform->Frame;
-				next.Shape = ShapeOf(store, entity);
+				next.Look = LookOf(store, entity);
 				next.Bounds = BoundsOf(store, entity, next.Grid, next.Keys).value_or(core::AABB{});
 				out.push_back(next.Bounds);
 				known = std::move(next);
@@ -154,19 +149,24 @@ namespace engine::vegetation {
 		});
 	}
 
+	PaintWatch::Shape PaintWatch::LookOf(const ecs::Store &store, ecs::Entity surface) {
+		Shape look;
+		if (const auto *bounds = store.Get<scene::Bounds>(surface)) look.HalfExtent = bounds->HalfExtent;
+		if (const auto *visual = store.Get<scene::Visual>(surface)) look.Mesh = visual->Mesh;
+		if (const auto *mesh = store.Get<scene::EditableMesh>(surface)) look.Revision = mesh->Revision;
+		return look;
+	}
+
 	// Takes over where a surface is and what it looks like. Returns whether that is
 	// different from before.
 	bool PaintWatch::Follow(const ecs::Store &store, ecs::Entity entity, Surface &surface) {
 		const auto *transform = store.Get<scene::Transform>(entity);
 		// `Workspace.Terrain` has no place of its own.
 		if (transform == nullptr) return false;
-		const uint64_t shape = ShapeOf(store, entity);
-		const core::CFrame &now = transform->Frame;
-		if (shape == surface.Shape && now.Position == surface.Frame.Position &&
-			now.RightVector() == surface.Frame.RightVector() && now.UpVector() == surface.Frame.UpVector())
-			return false;
-		surface.Frame = now;
-		surface.Shape = shape;
+		const Shape look = LookOf(store, entity);
+		if (look == surface.Look && SamePlace(transform->Frame, surface.Frame)) return false;
+		surface.Frame = transform->Frame;
+		surface.Look = look;
 		return true;
 	}
 

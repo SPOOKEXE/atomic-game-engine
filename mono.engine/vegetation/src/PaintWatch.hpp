@@ -41,6 +41,15 @@ namespace engine::vegetation {
 		void Shift(const core::Vector3 &delta);
 
 	  private:
+		// Everything besides its place that shapes a surface.
+		struct Shape {
+			core::Vector3 HalfExtent;
+			core::Name Mesh;
+			uint64_t Revision = 0;
+
+			bool operator==(const Shape &) const = default;
+		};
+
 		// One painted surface as it was last read.
 		struct Surface {
 			uint64_t Revision = 0;
@@ -52,7 +61,7 @@ namespace engine::vegetation {
 			core::AABB Bounds;
 			// Where the surface itself is and what it looks like.
 			core::CFrame Frame;
-			uint64_t Shape = 0;
+			Shape Look;
 			// Whether it is one of `InMotion`, in how many ticks since it was seen to
 			// move, how long it has been still, and whether its plants are gone.
 			bool Moving = false;
@@ -62,6 +71,7 @@ namespace engine::vegetation {
 		};
 
 		void ReadPaint(ecs::Store &store, const core::Name &mask, std::vector<core::AABB> &out);
+		static Shape LookOf(const ecs::Store &store, ecs::Entity surface);
 		static bool Follow(const ecs::Store &store, ecs::Entity entity, Surface &surface);
 		void ReadMotion(ecs::Store &store, std::vector<core::AABB> &out);
 		void ReadTerrain(ecs::Store &store, std::vector<core::AABB> &out);
