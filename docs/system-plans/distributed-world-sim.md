@@ -294,7 +294,8 @@ right:
 - The driver drops anything about a cell, body or shard the sender does not own
   under its current run, and a handle outside its range.
 - A receiver checks the whole message before it touches the world: counts,
-  lengths, finite numbers, component names, hashes.
+  lengths, finite numbers, component names, hashes. `just shard-fuzz` gives every one of
+  them broken messages.
 - Set for each shard, with hard ceilings: transfers and log bytes in flight, cell
   bytes (64 MB), ghosts for each tick, and shards in a world (64).
 - Over a ghost limit, the far ones are dropped first and counted. Over any other

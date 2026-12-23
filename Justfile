@@ -1941,6 +1941,20 @@ presentation-fuzz runs="10000" compiler="clang++-21":
     "$fuzz_build/fuzz/fuzz_presentation" --write-seeds "$fuzz_build/fuzz/presentation-corpus"
     "$fuzz_build/fuzz/fuzz_presentation" "$fuzz_build/fuzz/presentation-corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/presentation-artifacts/"
 
+# Coverage-guided hostile messages between the shards of a split world: questions and
+# answers of every channel, offers, transfers, cells and the driver's control frames.
+[group('fuzz')]
+[doc("Fuzz the messages between the shards of a split world with libFuzzer, AddressSanitizer, and UBSan.")]
+shard-fuzz runs="10000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/shard-fuzz"
+    cmake --preset server -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DCMAKE_CXX_FLAGS="-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_SHARDS=ON
+    cmake --build "$fuzz_build" --target fuzz_shard_messages -j 4
+    mkdir -p "$fuzz_build/fuzz/corpus" "$fuzz_build/fuzz/artifacts"
+    "$fuzz_build/fuzz/fuzz_shard_messages" --write-seeds "$fuzz_build/fuzz/corpus"
+    "$fuzz_build/fuzz/fuzz_shard_messages" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=131072 -timeout=20 -rss_limit_mb=4096 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
+
 # Coverage-guided hostile GUI parsing under AddressSanitizer and UBSan. The
 # targets generate deterministic canonical documents, markup, a font package,
 # binding paths, and a bounded SVG before their bounded smoke run.

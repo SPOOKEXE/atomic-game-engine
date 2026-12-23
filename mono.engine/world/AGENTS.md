@@ -113,4 +113,5 @@ container into a result. Check with `just determinism` and `just replay-check`.
 
 A shard replays alone. Its recording holds each tick's exchange deliveries and driver commands beside the envelopes, so
 anything new the driver tells a host goes through `Recorder::NoteCommand` too.
-The parsers of outside bytes have `just presentation-fuzz` and `just cell-fuzz`.
+The parsers of outside bytes have `just presentation-fuzz` and `just cell-fuzz`. A new message between shards gets a
+seed in `mono.engine/game/fuzz/ShardMessages.cpp`, which `just shard-fuzz` runs.
