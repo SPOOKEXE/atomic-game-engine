@@ -52,7 +52,8 @@ namespace engine::replication {
 		// **Only the silent case waits this long.** A server that refuses says
 		// so in one round trip and the fallback happens immediately; this is the
 		// deadline for a server that says nothing at all, which is what a
-		// firewall or a wrong address looks like.
+		// firewall or a wrong address looks like. Only time spent polling counts: a
+		// client that froze was not listening, and its answer may be waiting.
 		//
 		// @since v0.19
 		double AttemptSeconds = 3.0;
@@ -457,7 +458,13 @@ namespace engine::replication {
 		// Which stack the attempt in flight is on, and how many have been made.
 		net::WireKind Attempting = net::WireKind::Quic;
 		unsigned Tried = 0;
-		double AttemptStartedAt = 0.0;
+
+		// How long this end has listened to the attempt without being let in, and
+		// when it last did.
+		//@{
+		double Listened = 0.0;
+		double ListenedAt = 0.0;
+		//@}
 
 		// Whether the server said, in as many words, that it does not serve the
 		// stack this attempt is on. Kept apart from a timeout because the two
