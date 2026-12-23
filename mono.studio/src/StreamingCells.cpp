@@ -67,31 +67,6 @@ namespace studio {
 			return rows;
 		}
 
-		// Writes one property as an author would, and records it.
-		//
-		// @return False when it holds that already or will not take it.
-		bool WriteRecorded(
-			Store &store,
-			engine::world::WorldId world,
-			Entity instance,
-			std::string_view name,
-			const engine::game::PropertyValue &after,
-			const char *description,
-			CommandLog &commands
-		) {
-			const Name key(name);
-			const engine::ecs::PropertyDescriptor *property = nullptr;
-			for (const auto &candidate : store.PropertiesOf(instance))
-				if (candidate.Name == key) property = &candidate;
-			engine::game::PropertyValue before;
-			if (property == nullptr || !engine::game::ReadProperty(store, instance, *property, before) ||
-				engine::game::ValuesEqual(before, after) ||
-				!engine::game::WriteAuthoredProperty(store, instance, *property, after))
-				return false;
-			commands.RecordProperty(world, instance, key, before, after, description);
-			return true;
-		}
-
 		engine::game::PropertyValue ReferenceValue(Entity target) {
 			engine::game::PropertyValue value;
 			value.Type = engine::ecs::PropertyType::Reference;
@@ -560,7 +535,7 @@ namespace studio {
 			commands.RecordDestroy(store, world, proxies, description);
 			(void)store.DestroyAuthored(proxies);
 		}
-		(void)WriteRecorded(store, world, service, "CellSize", size, description, commands);
+		(void)RecordPropertyWrite(store, world, service, "CellSize", size, description, commands);
 		(void)engine::scene::DeclareCells(store);
 		for (const Entity row : CellDeclarationsOf(store))
 			cells.erase(store.Get<engine::scene::StreamingCellDeclaration>(row)->Coordinate);
@@ -599,7 +574,9 @@ namespace studio {
 		const char *description,
 		CommandLog &commands
 	) {
-		return WriteRecorded(store, world, instance, property, ReferenceValue(target), description, commands);
+		return RecordPropertyWrite(
+			store, world, instance, property, ReferenceValue(target), description, commands
+		);
 	}
 
 	void ShowStandIns(Store &store, StandInPreview preview) {
@@ -740,7 +717,7 @@ namespace studio {
 		after.Name = Name("AlwaysLoaded");
 		for (const Entity instance : instances)
 			if (store.Alive(instance) &&
-				WriteRecorded(
+				RecordPropertyWrite(
 					store, world, instance, "StreamingMode", after, "Move to always loaded", commands
 				))
 				changed++;

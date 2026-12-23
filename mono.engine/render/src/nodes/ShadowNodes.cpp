@@ -8,6 +8,7 @@
 #include "foliage/FoliageDevice.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/Primitives.hpp"
+#include "terrain/TerrainDevice.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -306,6 +307,15 @@ namespace engine::render {
 					Prepared.LightViewProjection,
 					PackDepthFormat(State->ShadowFormat)
 				);
+			if (State->Terrain != nullptr)
+				Result.DrawCalls += State->Terrain->Draw(
+					*State,
+					Live.Command,
+					pass,
+					TerrainEye::SunNear,
+					Prepared.LightViewProjection,
+					PackDepthFormat(State->ShadowFormat)
+				);
 			if (Prepared.ParticleCount > 0 && GraphEnabled(core::Name("particle-meshes")))
 				State->DrawMeshParticles(
 					Live.Command,
@@ -335,7 +345,7 @@ namespace engine::render {
 					State->BeamTexture, State->DepthFormat, Prepared.FarLightViewProjection, &region
 				))
 				return false;
-			if (!RecordFarFoliageShadow(region)) return false;
+			if (!RecordFarOutdoorShadow(region)) return false;
 			State->Beams.SunFar = Prepared.FarLightViewProjection;
 			State->Beams.SunFarRegion = region.Window;
 			State->Beams.SunCascade = glm::vec4{

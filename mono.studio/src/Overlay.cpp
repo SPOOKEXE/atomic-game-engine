@@ -891,6 +891,7 @@ namespace studio {
 					DragSelectionBox(index, projections[index]);
 				}
 				PaintFoliage(index, projections[index]);
+				SculptTerrain(index, projections[index]);
 				slot.List->PopClipRect();
 			}
 		}
@@ -1667,7 +1668,8 @@ namespace studio {
 		// other operation.
 		const ToolMode mode = Dragging.Axis >= 0 ? Dragging.Mode : CurrentTool;
 
-		if (mode == ToolMode::None || mode == ToolMode::Select || mode == ToolMode::Brush) {
+		if (mode == ToolMode::None || mode == ToolMode::Select || mode == ToolMode::Brush ||
+			mode == ToolMode::Sculpt) {
 			return false;
 		}
 
@@ -2180,6 +2182,7 @@ namespace studio {
 							case ToolMode::Select:
 							case ToolMode::None:
 							case ToolMode::Brush:
+							case ToolMode::Sculpt:
 								break;
 							}
 
@@ -2839,7 +2842,8 @@ namespace studio {
 		// A pick can be queued before a toolbar press in the same frame. Check
 		// again at execution so putting the tool down cannot select through a
 		// running game's interface.
-		if (CurrentTool == ToolMode::None || CurrentTool == ToolMode::Brush) {
+		if (CurrentTool == ToolMode::None || CurrentTool == ToolMode::Brush ||
+			CurrentTool == ToolMode::Sculpt) {
 			return;
 		}
 

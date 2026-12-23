@@ -1,3 +1,6 @@
+#include "../terrain/IslandGround.hpp"
+#include "../terrain/TerrainStreaming.hpp"
+
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -9,13 +12,14 @@
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <map>
 #include <mutex>
-#include <set>
 #include <utility>
 #include <vector>
 
@@ -110,6 +114,7 @@ namespace engine::scene {
 				Functions[core::Name("Flat").Id()] = FlatHeight;
 				Functions[core::Name("Hills").Id()] = HillsHeight;
 				Functions[core::Name("Ridges").Id()] = RidgesHeight;
+				Functions[core::Name("Island").Id()] = detail::IslandHeight;
 			}
 		};
 
@@ -118,11 +123,7 @@ namespace engine::scene {
 			return table;
 		}
 
-		struct ChunkKey {
-			int32_t X = 0;
-			int32_t Z = 0;
-			auto operator<=>(const ChunkKey &) const = default;
-		};
+		using ChunkKey = detail::GroundSquare;
 
 		struct Wanted {
 			ChunkKey Key;
@@ -139,13 +140,16 @@ namespace engine::scene {
 		}
 
 		// The active camera and every player-owned character's root, on the
-		// horizontal plane.
+		// horizontal plane, in metres from the world's zero.
 		std::vector<std::pair<double, double>> Viewers(ecs::Store &store) {
 			std::vector<std::pair<double, double>> viewers;
+			const world::WorldOrigin origin = world::WorldOriginOf(store);
 			const auto place = [&](ecs::Entity entity) {
 				if (entity == ecs::NULL_ENTITY || !store.Alive(entity)) return;
-				if (const Transform *transform = store.Get<Transform>(entity))
-					viewers.emplace_back(transform->Frame.Position.X, transform->Frame.Position.Z);
+				if (const Transform *transform = store.Get<Transform>(entity)) {
+					const world::WorldPoint at = world::WorldPointOf(origin, transform->Frame.Position);
+					viewers.emplace_back(at.X, at.Z);
+				}
 			};
 			if (const ActiveCamera *camera = store.Resource<ActiveCamera>()) place(camera->Entity);
 			// A character in storage is nowhere, so it streams no terrain.
@@ -156,18 +160,24 @@ namespace engine::scene {
 			return viewers;
 		}
 
+		// Metres from a square within which somebody stands on it.
+		constexpr double STOOD_ON = 2.0;
+
 		// Every chunk within `reach` of a viewer, nearest first, at most
-		// `MAX_TERRAIN_CHUNKS`.
-		std::vector<Wanted>
-		WantedChunks(const std::vector<std::pair<double, double>> &viewers, double extent, double reach) {
+		// `most`.
+		std::vector<Wanted> WantedChunks(
+			const std::vector<std::pair<double, double>> &viewers, double extent, double reach, size_t most
+		) {
 			std::map<ChunkKey, double> nearest;
 			const double reachSquared = reach * reach;
 			for (const auto &[x, z] : viewers) {
 				if (!std::isfinite(x) || !std::isfinite(z)) continue;
 				const auto chunkX = static_cast<int64_t>(std::floor(x / extent));
 				const auto chunkZ = static_cast<int64_t>(std::floor(z / extent));
-				const int64_t radius =
-					std::min(static_cast<int64_t>(std::ceil(reach / extent)), MAXIMUM_CHUNK_RADIUS);
+				// Compared before it is a whole number, which a long reach does not fit in.
+				const auto radius = static_cast<int64_t>(
+					std::min(std::ceil(reach / extent), static_cast<double>(MAXIMUM_CHUNK_RADIUS))
+				);
 				for (int64_t offsetZ = -radius; offsetZ <= radius; ++offsetZ) {
 					for (int64_t offsetX = -radius; offsetX <= radius; ++offsetX) {
 						const int64_t keyX = chunkX + offsetX;
@@ -192,45 +202,12 @@ namespace engine::scene {
 					return left.DistanceSquared < right.DistanceSquared;
 				return left.Key < right.Key;
 			});
-			if (wanted.size() > MAX_TERRAIN_CHUNKS) wanted.resize(MAX_TERRAIN_CHUNKS);
+			if (wanted.size() > most) wanted.resize(most);
 			return wanted;
 		}
 
 		ecs::ClassId ChunkClass() {
 			return ecs::Classes::Find(core::Name("TerrainChunk"));
-		}
-
-		// Mints, fills and parents one chunk. Returns false when the store
-		// refused the instance or the geometry.
-		bool BuildChunk(
-			ecs::Store &store,
-			ecs::Entity terrain,
-			const Terrain &recipe,
-			TerrainHeightFunction height,
-			ChunkKey key,
-			uint64_t signature
-		) {
-			TerrainChunkMesh built = BuildTerrainChunk(recipe, height, key.X, key.Z);
-			PartDesc desc;
-			desc.Class = ChunkClass();
-			desc.Frame = core::CFrame(built.Centre);
-			desc.Size = built.HalfExtent * 2.0f;
-			desc.Shape = ShapeKind::Mesh;
-			const ecs::Entity chunk = MakePart(store, desc);
-			if (chunk == ecs::NULL_ENTITY) return false;
-			store.Set(chunk, TerrainChunk{key.X, key.Z, signature});
-			// The grid is already centred, so the fit is its own box and the
-			// renderer draws it unscaled.
-			store.Set(chunk, EditableMeshFit{built.HalfExtent * -1.0f, built.HalfExtent});
-			if (ReplaceEditableMesh(store, chunk, std::move(built.Geometry)) == EditableMeshCommit::Invalid) {
-				store.DestroyInstance(chunk);
-				return false;
-			}
-			const core::Name content = EditableMeshContentName(store, chunk);
-			if (Visual *visual = store.GetMutable<Visual>(chunk)) visual->Mesh = content;
-			if (Collider *collider = store.GetMutable<Collider>(chunk)) collider->Geometry = content;
-			store.SetParent(chunk, terrain);
-			return true;
 		}
 	}
 
@@ -358,58 +335,142 @@ namespace engine::scene {
 		return out;
 	}
 
-	size_t StreamTerrain(ecs::Store &store, size_t maxBuilds) {
-		ENGINE_PROFILE_CAT("StreamTerrain", core::ProfileCategory::Terrain);
-		const Terrain recipe = TerrainSettings(store);
-		const TerrainHeightFunction height =
-			GeneratesGround(recipe) ? FindTerrainGenerator(recipe.Generator) : nullptr;
-		const ecs::Entity terrain = TerrainInstanceOf(store);
-		const bool generating = height != nullptr && terrain != ecs::NULL_ENTITY && ChunkClass().IsValid();
+	bool detail::MakeGroundChunk(
+		ecs::Store &store,
+		ecs::Entity terrain,
+		const TerrainChunk &chunk,
+		const std::array<double, 3> &centre,
+		const core::Vector3 &halfExtent,
+		EditableMeshGeometry geometry,
+		bool drawn
+	) {
+		PartDesc desc;
+		desc.Class = ChunkClass();
+		desc.Frame = core::CFrame(world::LocalPositionOf(store, {centre[0], centre[1], centre[2]}));
+		const core::Vector3 half{
+			std::max(halfExtent.X, MINIMUM_HALF_EXTENT),
+			std::max(halfExtent.Y, MINIMUM_HALF_EXTENT),
+			std::max(halfExtent.Z, MINIMUM_HALF_EXTENT)
+		};
+		desc.Size = half * 2.0f;
+		desc.Shape = ShapeKind::Mesh;
+		const ecs::Entity made = MakePart(store, desc);
+		if (made == ecs::NULL_ENTITY) return false;
+		store.Set(made, chunk);
+		if (geometry.Indices.empty()) {
+			// A hole that reaches through: nothing to meet, and no shape to bake.
+			if (auto *collider = store.GetMutable<Collider>(made)) {
+				collider->Trigger = true;
+				collider->CanQuery = false;
+				collider->TouchDisabled = true;
+			}
+		} else {
+			// The mesh is already centred, so the fit is its own box and the
+			// renderer draws it unscaled.
+			store.Set(made, EditableMeshFit{half * -1.0f, half});
+			if (ReplaceEditableMesh(store, made, std::move(geometry)) == EditableMeshCommit::Invalid) {
+				store.DestroyInstance(made);
+				return false;
+			}
+			const core::Name content = EditableMeshContentName(store, made);
+			if (Visual *visual = store.GetMutable<Visual>(made)) visual->Mesh = content;
+			if (Collider *collider = store.GetMutable<Collider>(made)) collider->Geometry = content;
+		}
+		if (!drawn)
+			if (Visual *visual = store.GetMutable<Visual>(made)) visual->Visible = false;
+		store.SetParent(made, terrain);
+		return true;
+	}
 
+	size_t detail::StreamGround(
+		ecs::Store &store, ecs::Entity terrain, const GroundSquares &squares, size_t budget
+	) {
 		std::vector<std::pair<double, double>> viewers;
 		std::vector<Wanted> wanted;
 		double keepSquared = 0.0;
-		uint64_t signature = 0;
-		if (generating) {
-			const double extent = recipe.ChunkExtent;
+		if (terrain != ecs::NULL_ENTITY) {
 			viewers = Viewers(store);
-			wanted = WantedChunks(viewers, extent, recipe.ViewDistance);
-			const double keep = recipe.ViewDistance + extent * 0.5;
+			wanted = WantedChunks(viewers, squares.Extent, squares.Reach, squares.Most);
+			const double keep = squares.Reach + squares.Extent * 0.5;
 			keepSquared = keep * keep;
-			signature = TerrainRecipeSignature(recipe);
 		}
 
-		// Present chunks: kept when current and still near a viewer, else gone.
+		// Present chunks: kept while they are near a viewer, else gone. An old one is
+		// kept until its new one is there and solid, so nothing falls in between.
+		struct Standing {
+			ecs::Entity Chunk = ecs::NULL_ENTITY;
+			ecs::Entity Old = ecs::NULL_ENTITY;
+		};
 		size_t changed = 0;
-		std::set<ChunkKey> present;
+		std::map<ChunkKey, Standing> present;
 		std::vector<ecs::Entity> doomed;
 		store.Each<const TerrainChunk>([&](ecs::Entity entity, const TerrainChunk &chunk) {
 			const ChunkKey key{chunk.X, chunk.Z};
-			bool keep = generating && chunk.Signature == signature && !present.contains(key) &&
-						store.ParentOf(entity) == terrain;
+			bool keep =
+				terrain != ecs::NULL_ENTITY && chunk.Signature != 0 && store.ParentOf(entity) == terrain;
 			if (keep) {
 				keep = std::any_of(viewers.begin(), viewers.end(), [&](const auto &viewer) {
-					return DistanceSquared(viewer.first, viewer.second, key, recipe.ChunkExtent) <=
-						   keepSquared;
+					return DistanceSquared(viewer.first, viewer.second, key, squares.Extent) <= keepSquared;
 				});
 			}
-			if (keep)
-				present.insert(key);
-			else
+			const uint64_t signature = keep ? squares.Signature(key) : 0;
+			if (signature == 0) {
 				doomed.push_back(entity);
+				return;
+			}
+			Standing &standing = present[key];
+			ecs::Entity &place = chunk.Signature == signature ? standing.Chunk : standing.Old;
+			if (place == ecs::NULL_ENTITY) {
+				place = entity;
+			} else if (&place == &standing.Old && squares.Solid && !squares.Solid(place)) {
+				// Of two old ones the solid one is what is stood on.
+				doomed.push_back(std::exchange(place, entity));
+			} else {
+				doomed.push_back(entity);
+			}
 		});
+		std::vector<ChunkKey> replaced;
+		for (auto &[key, standing] : present) {
+			if (standing.Chunk == ecs::NULL_ENTITY || standing.Old == ecs::NULL_ENTITY) continue;
+			if (squares.Solid && !squares.Solid(standing.Chunk)) continue;
+			doomed.push_back(std::exchange(standing.Old, ecs::NULL_ENTITY));
+			replaced.push_back(key);
+		}
 		for (const ecs::Entity entity : doomed)
 			store.DestroyInstance(entity);
-		changed += doomed.size();
-		if (!generating) return changed;
+		changed += doomed.size() - replaced.size();
+		if (terrain == ecs::NULL_ENTITY) return changed;
+		if (squares.Replaced)
+			for (const ChunkKey &key : replaced)
+				squares.Replaced(key);
 
-		size_t built = 0;
+		std::vector<ChunkKey> missing;
+		std::vector<uint64_t> signatures;
+		size_t held = present.size(), spent = 0;
 		for (const Wanted &want : wanted) {
-			if (built >= maxBuilds || present.size() >= MAX_TERRAIN_CHUNKS) break;
-			if (present.contains(want.Key)) continue;
-			if (!BuildChunk(store, terrain, recipe, height, want.Key, signature)) break;
-			present.insert(want.Key);
-			++built;
+			const auto standing = present.find(want.Key);
+			const bool replaces = standing != present.end();
+			if (replaces ? standing->second.Chunk != ecs::NULL_ENTITY : held >= squares.Most) continue;
+			const uint64_t signature = squares.Signature(want.Key);
+			if (signature == 0) continue;
+			const size_t cost = squares.Cost ? squares.Cost(want.Key) : 1;
+			// Somebody who appears where there is no ground yet does not wait for it.
+			const bool stoodOn = squares.Solid && !replaces && want.DistanceSquared <= STOOD_ON * STOOD_ON;
+			if (!stoodOn && spent != 0 && spent + cost > budget) break;
+			spent += cost;
+			missing.push_back(want.Key);
+			signatures.push_back(signature);
+			held += replaces ? 0 : 1;
+		}
+		if (squares.Prepare && !missing.empty()) squares.Prepare(missing);
+		size_t built = 0;
+		for (; built < missing.size(); ++built) {
+			if (!squares.Build(missing[built], signatures[built])) break;
+			const auto standing = present.find(missing[built]);
+			if (standing == present.end())
+				present.emplace(missing[built], Standing{});
+			else if (!squares.Solid)
+				store.DestroyInstance(standing->second.Old);
 		}
 		core::FrameGraph::Count(
 			"terrain chunks", core::ProfileCategory::Terrain, static_cast<double>(present.size())
@@ -418,6 +479,40 @@ namespace engine::scene {
 			"terrain chunks built", core::ProfileCategory::Terrain, static_cast<double>(built)
 		);
 		return changed + built;
+	}
+
+	size_t StreamTerrain(ecs::Store &store, size_t maxBuilds) {
+		ENGINE_PROFILE_CAT("StreamTerrain", core::ProfileCategory::Terrain);
+		const Terrain recipe = TerrainSettings(store);
+		const ecs::Entity terrain = ChunkClass().IsValid() ? TerrainInstanceOf(store) : ecs::NULL_ENTITY;
+		if (terrain != ecs::NULL_ENTITY && HasSmoothTerrain(store))
+			return detail::StreamSmoothTerrain(store, terrain, maxBuilds);
+
+		const TerrainHeightFunction height =
+			GeneratesGround(recipe) ? FindTerrainGenerator(recipe.Generator) : nullptr;
+		const uint64_t signature = height != nullptr ? TerrainRecipeSignature(recipe) : 0;
+		const detail::GroundSquares squares{
+			.Extent = recipe.ChunkExtent,
+			.Reach = recipe.ViewDistance,
+			.Signature = [&](const ChunkKey &) { return signature; },
+			.Build =
+				[&](const ChunkKey &key, uint64_t made) {
+					TerrainChunkMesh built = BuildTerrainChunk(recipe, height, key.X, key.Z);
+					const double extent = recipe.ChunkExtent;
+					return detail::MakeGroundChunk(
+						store,
+						terrain,
+						{key.X, key.Z, made},
+						{(key.X + 0.5) * extent, built.Centre.Y, (key.Z + 0.5) * extent},
+						built.HalfExtent,
+						std::move(built.Geometry),
+						true
+					);
+				},
+		};
+		return detail::StreamGround(
+			store, height != nullptr ? terrain : ecs::NULL_ENTITY, squares, maxBuilds
+		);
 	}
 
 	void RegisterTerrainSystem(ecs::Scheduler &scheduler) {

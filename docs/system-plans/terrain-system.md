@@ -5,6 +5,25 @@
 This document defines future terrain work. It does not describe a complete
 runtime that exists today.
 
+One part exists: smooth ground, `docs/engine/SMOOTH_TERRAIN.md`. It took some
+decisions of this plan before the graph and the module that the plan has for them:
+
+- **One field, not two domains.** A height function gives the distance everywhere, and
+  sparse bricks of 16 samples a side replace it where somebody dug or built. Both are
+  meshed by the same code, so there is no clipping rule and no seam between them.
+- **LOD and seams** as in "LOD selection": an octree of chunks of 32 cells. Two levels
+  that meet read the same samples, so there are no skirts, and a vertex slides onto the
+  coarser level before the change.
+- **Editing** by operations on the field, one undo step a drag. What is saved and sent
+  is the bricks, not a journal.
+- **Collision** from the same mesh at full detail near viewers, and a ray through the
+  field everywhere else.
+- **No terrain module.** The field, the mesh and collision are in `scene/terrain`, the
+  drawing is in `render/src/terrain`.
+
+What the plan still has to add is the graph, erosion and other simulation, baked
+artifacts, generation on the GPU, and volume generators for caves that nobody dug.
+
 The first production path is heightfield terrain. Sparse signed-distance
 volumes extend it for caves, overhangs, arches, and destructive edits that a
 heightfield cannot represent. The two domains share graph authoring, chunk

@@ -1,0 +1,385 @@
+#include "TerrainChunks.hpp"
+
+#include <engine/core/Clock.hpp>
+#include <engine/core/Profiling.hpp>
+#include <engine/scene/DrawInstance.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <mutex>
+#include <tuple>
+#include <utility>
+
+namespace engine::render {
+	namespace {
+		// The first set of a world is coarse, so there is ground to stand on while
+		// the fine one is made.
+		constexpr float FIRST_DETAIL = 1.0f;
+		// Cells past a chunk that its vertices read, and so where a brick counts.
+		constexpr int32_t EDIT_REACH = 2 * scene::TerrainColumn::MARGIN;
+
+		// Nanoseconds a frame gives to starting a set's meshes, and to letting old ones
+		// go. A far horizon has some 12,000 places, most of them empty.
+		constexpr uint64_t STARTING = 1'000'000;
+		constexpr uint64_t LETTING_GO = 300'000;
+		// Columns whose heights are kept: under 2 MiB.
+		constexpr size_t KEPT_HEIGHTS = 256;
+
+		double ChunkSide(const scene::TerrainChunkKey &key, float voxel) {
+			return double(scene::TERRAIN_CHUNK_CELLS) * scene::TerrainCellSize(voxel, key.Level);
+		}
+
+		// How far a chunk's box is from a place, along the axis it is furthest on.
+		double ChunkAway(const scene::TerrainChunkKey &key, float voxel, const std::array<double, 3> &eye) {
+			const double side = ChunkSide(key, voxel);
+			const std::array<double, 3> low = scene::TerrainChunkCorner(key, voxel);
+			double away = 0.0;
+			for (size_t axis = 0; axis < 3; ++axis)
+				away = std::max({away, low[axis] - eye[axis], eye[axis] - (low[axis] + side)});
+			return away;
+		}
+
+		struct ChunkKeyHash {
+			size_t operator()(const scene::TerrainChunkKey &key) const {
+				uint64_t hash = scene::MixSignature(uint32_t(key.X), uint32_t(key.Y));
+				return size_t(scene::MixSignature(hash, uint64_t(uint32_t(key.Z)) << 8 | key.Level));
+			}
+		};
+	}
+
+	struct TerrainEditSums {
+		std::mutex Guard;
+		std::shared_ptr<const scene::TerrainVolume> Volume;
+		// A sum, so one brick can be taken out again. A chunk no brick is near has none.
+		std::unordered_map<scene::TerrainChunkKey, uint64_t, ChunkKeyHash> Sums;
+
+		// Takes in what differs between the volume it knows and this one.
+		void Follow(const std::shared_ptr<const scene::TerrainVolume> &volume) {
+			if (volume == Volume) return;
+			static const std::vector<scene::TerrainPlacedBrick> NONE;
+			const auto &before = Volume != nullptr ? Volume->Bricks() : NONE;
+			const auto &after = volume != nullptr ? volume->Bricks() : NONE;
+			auto old = before.begin();
+			auto now = after.begin();
+			while (old != before.end() || now != after.end()) {
+				if (now == after.end() || (old != before.end() && old->Key < now->Key)) {
+					Add(*old++, false);
+				} else if (old == before.end() || now->Key < old->Key) {
+					Add(*now++, true);
+				} else {
+					if (old->Signature != now->Signature) {
+						Add(*old, false);
+						Add(*now, true);
+					}
+					++old, ++now;
+				}
+			}
+			Volume = volume;
+		}
+
+		void Add(const scene::TerrainPlacedBrick &brick, bool in) {
+			const uint64_t place = scene::MixSignature(
+				scene::MixSignature(uint32_t(brick.Key.X), uint32_t(brick.Key.Y)), uint32_t(brick.Key.Z)
+			);
+			const uint64_t part = scene::MixSignature(place, brick.Signature);
+			for (uint8_t level = 0; level < scene::TERRAIN_LEVELS; ++level) {
+				const int64_t side = int64_t(scene::TERRAIN_CHUNK_CELLS) << level;
+				const int64_t margin = int64_t(EDIT_REACH) << level;
+				const auto range = [&](int32_t key) {
+					const int64_t low = int64_t(key) * scene::TERRAIN_BRICK;
+					const auto chunk = [side](int64_t corner) {
+						return int32_t(corner >= 0 ? corner / side : -((-corner + side - 1) / side));
+					};
+					return std::pair{chunk(low - margin), chunk(low + scene::TERRAIN_BRICK + margin)};
+				};
+				const auto [x0, x1] = range(brick.Key.X);
+				const auto [y0, y1] = range(brick.Key.Y);
+				const auto [z0, z1] = range(brick.Key.Z);
+				for (int32_t z = z0; z <= z1; ++z)
+					for (int32_t y = y0; y <= y1; ++y)
+						for (int32_t x = x0; x <= x1; ++x) {
+							const auto at = Sums.try_emplace({x, y, z, level}, 0).first;
+							at->second += in ? part : uint64_t(0) - part;
+							if (at->second == 0) Sums.erase(at);
+						}
+			}
+		}
+	};
+
+	float TerrainMorphStart(float detail) {
+		const float width = std::max(detail, 1.0f);
+		return std::min(std::max(0.7f, (width + 1.0f) / (2.0f * width) + 0.03f), 0.97f);
+	}
+
+	TerrainChunks::TerrainChunks()
+		: Edits(std::make_shared<TerrainEditSums>()),
+		  Scope("terrain", parallel::TaskLane::Background, core::ProfileCategory::Terrain) {}
+
+	std::shared_ptr<const TerrainChunks::Layout>
+	TerrainChunks::LayOut(const Set &set, const std::array<double, 2> &heights) {
+		const scene::TerrainSnapshot &ground = *set.Ground;
+		auto out =
+			std::make_shared<Layout>(Layout{ground.Recipe, set.Eye, set.Horizon, set.Detail, heights, {}});
+		std::vector<scene::TerrainChunkKey> keys;
+		scene::SelectTerrainChunks(
+			set.Eye, {ground.VoxelSize, set.Horizon, set.Detail, heights[0], heights[1]}, keys
+		);
+		std::vector<Wish> wishes;
+		wishes.reserve(keys.size());
+		for (const scene::TerrainChunkKey &key : keys) {
+			Wish wish{key, scene::TerrainSurroundingsOf(keys, key)};
+			uint64_t around = 0;
+			for (const uint8_t level : wish.Around.Levels)
+				// Below, level with or above: two bits each.
+				around = around << 2 | uint64_t(level + 1 - key.Level);
+			wish.Signature =
+				scene::MixSignature(scene::MixSignature(ground.Recipe, ChunkKeyHash{}(key)), around);
+			wishes.push_back(wish);
+		}
+		// Nearest first: what stands closest is meshed, sent and drawn first. The ones
+		// above each other stay together, as one task meshes them.
+		std::map<Column, double> nearest;
+		for (const Wish &wish : wishes) {
+			const double away = ChunkAway(wish.Key, ground.VoxelSize, set.Eye);
+			const auto [at, first] = nearest.try_emplace(ColumnOf(wish.Key), away);
+			if (!first) at->second = std::min(at->second, away);
+		}
+		std::vector<std::tuple<double, Column, size_t>> order(wishes.size());
+		for (size_t index = 0; index < order.size(); ++index) {
+			const Column column = ColumnOf(wishes[index].Key);
+			order[index] = {nearest.at(column), column, index};
+		}
+		std::ranges::sort(order);
+		out->Wishes.reserve(order.size());
+		for (const auto &[away, column, index] : order)
+			out->Wishes.push_back(wishes[index]);
+		return out;
+	}
+
+	void TerrainChunks::PickChunks(Set &set, TerrainEditSums &edits) {
+		ENGINE_PROFILE_CAT("pick terrain chunks", core::ProfileCategory::Terrain);
+		// Edits may build above and dig below what the recipe makes.
+		// They are looked for no further up and down than along the ground.
+		std::array<double, 2> heights = set.Ground->Heights();
+		const double extent = set.Ground->VerticalExtent;
+		heights[0] = std::max(heights[0], std::min(-extent, set.Eye[1] - set.Horizon));
+		heights[1] = std::min(heights[1], std::max(extent, set.Eye[1] + set.Horizon));
+		const Layout *const last = set.Places.get();
+		if (last == nullptr || last->Recipe != set.Ground->Recipe || last->Eye != set.Eye ||
+			last->Horizon != set.Horizon || last->Detail != set.Detail || last->Heights != heights)
+			set.Places = LayOut(set, heights);
+		set.Wishes = set.Places->Wishes;
+		set.Drawn.reserve(set.Wishes.size());
+		std::lock_guard lock(edits.Guard);
+		edits.Follow(set.Ground->Volume);
+		if (edits.Sums.empty()) return;
+		for (Wish &wish : set.Wishes) {
+			const auto edited = edits.Sums.find(wish.Key);
+			if (edited == edits.Sums.end()) continue;
+			wish.Edited = true;
+			wish.Signature = scene::MixSignature(wish.Signature, edited->second);
+		}
+	}
+
+	bool TerrainChunks::SameGround(const Set &set, const Request &request) {
+		return set.Ground->Volume == request.Ground.Volume && set.Ground->Recipe == request.Ground.Recipe;
+	}
+
+	bool TerrainChunks::Wants(const Set &set, const Request &request) const {
+		return !SameGround(set, request) || set.Horizon != request.Horizon || set.Detail != request.Detail ||
+			   Moved(set, request);
+	}
+
+	bool TerrainChunks::Moved(const Set &set, const Request &request) {
+		// A quarter of the finest chunk, which moves no border by more.
+		const double step = double(request.Ground.VoxelSize) * scene::TERRAIN_CHUNK_CELLS * 0.25;
+		for (size_t axis = 0; axis < 3; ++axis)
+			if (std::abs(set.Eye[axis] - request.Eye[axis]) > step) return true;
+		return false;
+	}
+
+	void TerrainChunks::Plan(const Request &request, const std::array<double, 3> &eye) {
+		ENGINE_PROFILE_CAT("ask for terrain chunks", core::ProfileCategory::Terrain);
+		Leave(Back);
+		Set set;
+		set.Ground = std::make_shared<const scene::TerrainSnapshot>(request.Ground);
+		set.Eye = eye;
+		set.Horizon = request.Horizon;
+		set.Detail = Front ? request.Detail : std::min(FIRST_DETAIL, request.Detail);
+		if (Front) set.Places = Front->Places;
+		Asked = set;
+		Picking = Scope.Start("terrain.pick", [set = std::move(set), edits = Edits]() mutable {
+			PickChunks(set, *edits);
+			return std::move(set);
+		});
+	}
+
+	void TerrainChunks::MeshMissing(Set &set) {
+		if (set.Started == set.Wishes.size()) return;
+		ENGINE_PROFILE_CAT("start terrain meshes", core::ProfileCategory::Terrain);
+		// A task a column, so the height function is read once for the chunks that
+		// lie above each other.
+		if (std::exchange(HeightsRecipe, set.Ground->Recipe) != set.Ground->Recipe) Heights.clear();
+		// With the same places as the set that is shown, most chunks are the same too.
+		const Set *const same = Front && Front->Places == set.Places ? &*Front : nullptr;
+		const uint64_t until = core::Clock::Nanoseconds() + STARTING;
+		for (size_t columns = 1; set.Started < set.Wishes.size(); ++columns) {
+			if (columns % 64 == 0 && core::Clock::Nanoseconds() > until) break;
+			std::vector<Wish> wishes;
+			const Column column = ColumnOf(set.Wishes[set.Started].Key);
+			bool edited = false;
+			for (; set.Started < set.Wishes.size() && ColumnOf(set.Wishes[set.Started].Key) == column;
+				 ++set.Started) {
+				Wish &wish = set.Wishes[set.Started];
+				if (same != nullptr && same->Wishes[set.Started].Signature == wish.Signature) {
+					wish.Held = same->Wishes[set.Started].Held;
+					++wish.Held->Sets;
+					continue;
+				}
+				const auto [held, made] = Held.try_emplace(wish.Signature);
+				wish.Held = &held->second;
+				++wish.Held->Sets;
+				if (!made) continue;
+				edited = edited || wish.Edited;
+				wish.Held->Key = wish.Key;
+				wishes.push_back(wish);
+			}
+			if (wishes.empty()) continue;
+			std::shared_ptr<const scene::TerrainColumn> heights;
+			if (edited)
+				if (const auto kept = Heights.find(column); kept != Heights.end()) heights = kept->second;
+			Meshing.push_back(Scope.Start(
+				"terrain.mesh",
+				[ground = set.Ground,
+				 wishes = std::move(wishes),
+				 heights = std::move(heights),
+				 edited]() mutable {
+					ENGINE_PROFILE_CAT("mesh terrain column", core::ProfileCategory::Terrain);
+					const scene::TerrainField field = ground->Field();
+					const scene::TerrainChunkKey &first = wishes.front().Key;
+					if (heights == nullptr)
+						heights = std::make_shared<const scene::TerrainColumn>(
+							scene::SampleTerrainColumn(field, first.X, first.Z, first.Level)
+						);
+					Made made;
+					made.Recipe = ground->Recipe;
+					made.Surfaces.reserve(wishes.size());
+					for (const Wish &wish : wishes)
+						made.Surfaces.emplace_back(
+							wish.Signature, scene::MeshTerrainChunk(field, *heights, wish.Key, wish.Around)
+						);
+					if (edited) made.Heights = std::move(heights);
+					return made;
+				}
+			));
+		}
+	}
+
+	void TerrainChunks::Collect() {
+		ENGINE_PROFILE_CAT("collect terrain meshes", core::ProfileCategory::Terrain);
+		std::erase_if(Meshing, [&](const parallel::Arrival<Made> &arrival) {
+			if (!arrival.Ready()) return false;
+			Made made = arrival.Take();
+			if (made.Heights != nullptr && made.Recipe == HeightsRecipe) {
+				if (Heights.size() >= KEPT_HEIGHTS) Heights.clear();
+				const Column column{made.Heights->Level, made.Heights->X, made.Heights->Z};
+				Heights.insert_or_assign(column, std::move(made.Heights));
+			}
+			for (auto &[signature, surface] : made.Surfaces) {
+				Chunk &chunk = Held.at(signature);
+				chunk.Meshed = true;
+				chunk.Vertices = uint32_t(surface.Vertices.size());
+				chunk.Indices = uint32_t(surface.Indices.size());
+				chunk.Surface = std::move(surface);
+				if (chunk.Indices == 0)
+					chunk.Placed = true;
+				else
+					Ready.push_back(&chunk);
+			}
+			return true;
+		});
+	}
+
+	void TerrainChunks::ShowIfWhole() {
+		if (!Back) return;
+		for (; Back->Checked < Back->Started; ++Back->Checked) {
+			const Chunk &chunk = *Back->Wishes[Back->Checked].Held;
+			if (!chunk.Placed) return;
+			if (chunk.Indices != 0) Back->Drawn.push_back(&chunk);
+		}
+		if (Back->Checked < Back->Wishes.size()) return;
+		std::swap(Front, Back);
+		Leave(Back);
+	}
+
+	// Ends a set. Its chunks go over the next frames, but for those a later set wants.
+	void TerrainChunks::Leave(std::optional<Set> &set) {
+		if (!set) return;
+		Leaving.insert(
+			Leaving.end(), set->Wishes.begin(), set->Wishes.begin() + std::ptrdiff_t(set->Started)
+		);
+		set.reset();
+	}
+
+	void TerrainChunks::LetGo() {
+		// A set that has not said yet what it wants may want one of these.
+		if (Leaving.empty() || Picking || (Back && Back->Started < Back->Wishes.size())) return;
+		ENGINE_PROFILE_CAT("let terrain chunks go", core::ProfileCategory::Terrain);
+		const uint64_t until = core::Clock::Nanoseconds() + LETTING_GO;
+		for (size_t index = 1; !Leaving.empty(); ++index) {
+			if (index % 64 == 0 && core::Clock::Nanoseconds() > until) return;
+			const Wish wish = Leaving.back();
+			Chunk &chunk = *wish.Held;
+			// One still being meshed is waited for.
+			if (chunk.Sets == 1 && !chunk.Meshed) return;
+			Leaving.pop_back();
+			if (--chunk.Sets != 0) continue;
+			if (!chunk.Placed)
+				std::erase(Ready, &chunk);
+			else if (chunk.Indices != 0)
+				Dropped.push_back(std::move(chunk));
+			Held.erase(wish.Signature);
+		}
+	}
+
+	void TerrainChunks::Update(const Request &request) {
+		Scope.Poll();
+		Collect();
+		if (Picking && Picking->Ready()) {
+			Back = Picking->Take();
+			Picking.reset();
+			Asked.reset();
+		}
+		if (Back) MeshMissing(*Back);
+		ShowIfWhole();
+		LetGo();
+		if (!Picking && !Back) {
+			Current = Front && !Wants(*Front, request);
+			// An edit alone keeps the eye, and with it which chunks there are.
+			if (!Current) Plan(request, Front && !Moved(*Front, request) ? Front->Eye : request.Eye);
+			return;
+		}
+		Current = false;
+		// A stroke does not wait for a walk's chunks: the set under way starts again
+		// with the new ground, and keeps what is meshed. One already on its way for
+		// a stroke is let finish, or a steady stroke would never show.
+		const Set &next = Picking ? *Asked : *Back;
+		if (Front && !SameGround(next, request) && next.Ground->Volume == Front->Ground->Volume)
+			Plan(request, next.Eye);
+	}
+
+	void TerrainChunks::Place(size_t count) {
+		count = std::min(count, Ready.size());
+		for (size_t index = 0; index < count; ++index) {
+			Ready[index]->Placed = true;
+			Ready[index]->Surface.Vertices = {};
+			Ready[index]->Surface.Indices = {};
+		}
+		Ready.erase(Ready.begin(), Ready.begin() + std::ptrdiff_t(count));
+		ShowIfWhole();
+	}
+
+	std::vector<TerrainChunks::Chunk> TerrainChunks::TakeDropped() {
+		return std::exchange(Dropped, {});
+	}
+}

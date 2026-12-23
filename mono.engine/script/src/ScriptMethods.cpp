@@ -62,6 +62,7 @@
 #include "MeshTrackerMethods.hpp"
 #include "SoundMethods.hpp"
 #include "StreamingMethods.hpp"
+#include "TerrainMethods.hpp"
 #include "ToolMethods.hpp"
 #include "VehicleMethods.hpp"
 #include "WeatherMethods.hpp"
@@ -98,6 +99,7 @@
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TileSets.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
@@ -2422,6 +2424,7 @@ namespace engine::script {
 
 		// `editableMesh:Clear()`, `particleEmitter:Clear()` or `projectedDecal:Clear()`
 		void EditableMeshClear(ScriptCall &call) {
+			if (call.World().Get<scene::Terrain>(call.Subject()) != nullptr) return ClearTerrain(call);
 			if (call.World().Get<effects::ProjectedDecal>(call.Subject()) != nullptr) {
 				RequireStampable(call);
 				call.ReturnBoolean(effects::ClearDecalStamps(call.World(), call.Subject()) > 0);
@@ -3219,6 +3222,8 @@ namespace engine::script {
 			rows.insert(rows.end(), bodies.begin(), bodies.end());
 			const std::span<const InstanceMethod> foliage = FoliageInstanceMethods();
 			rows.insert(rows.end(), foliage.begin(), foliage.end());
+			const std::span<const InstanceMethod> terrain = TerrainInstanceMethods();
+			rows.insert(rows.end(), terrain.begin(), terrain.end());
 			const std::span<const InstanceMethod> vehicles = VehicleInstanceMethods();
 			rows.insert(rows.end(), vehicles.begin(), vehicles.end());
 			const std::span<const InstanceMethod> sound = SoundServiceInstanceMethods();

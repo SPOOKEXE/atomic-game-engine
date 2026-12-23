@@ -498,6 +498,7 @@ namespace studio {
 			switch (Owner.CurrentTool) {
 			case Editor::ToolMode::None:
 			case Editor::ToolMode::Brush:
+			case Editor::ToolMode::Sculpt:
 				return "None";
 			case Editor::ToolMode::Select:
 				return "Select";

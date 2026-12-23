@@ -13,6 +13,7 @@
 #include "foliage/FoliageDevice.hpp"
 #include "portal/WormholeLens.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
+#include "terrain/TerrainDevice.hpp"
 #include "upscale/TemporalViews.hpp"
 
 #include <engine/assets/Builtin.hpp>
@@ -856,6 +857,7 @@ namespace engine::render {
 			}
 		}
 		FitFoliageShadow();
+		FitTerrainShadow();
 		// **Fitted to the whole draw list, not to what survived culling.** A
 		// caster outside the camera's frustum still shadows into it, so the
 		// light has to see everything - and fitting to the culled set is the
@@ -1384,6 +1386,7 @@ namespace engine::render {
 			Input.VisibilityCameraFrame.Position
 		);
 		PrepareFoliage();
+		PrepareTerrain();
 		{
 			ENGINE_PROFILE_CAT("prepare particles", core::ProfileCategory::Particles);
 			State->Recorder.BeginStage();
@@ -1431,9 +1434,11 @@ namespace engine::render {
 							   (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0);
 		const bool plantsCast = State->Foliage != nullptr && (State->Foliage->Draws(FoliageEye::SunNear) ||
 															  State->Foliage->Draws(FoliageEye::SunFar));
+		const bool groundCasts = State->Terrain != nullptr && (State->Terrain->Draws(TerrainEye::SunNear) ||
+															   State->Terrain->Draws(TerrainEye::SunFar));
 		const bool particlesCast = Prepared.ParticleCount > 0 && State->HasMeshParticles(true);
 		Prepared.HaveShadow = Recording.GraphEnabled(core::Name("shadow")) &&
-							  (partsCast || plantsCast || particlesCast) &&
+							  (partsCast || plantsCast || groundCasts || particlesCast) &&
 							  State->EnsureShadow(Prepared.Pipeline->Formats.Shadow);
 
 		Prepared.CurrentLighting = Owner.CurrentLighting();

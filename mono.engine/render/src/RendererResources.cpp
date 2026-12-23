@@ -17,6 +17,7 @@
 #include "resources/ShaderBinary.hpp"
 #include "resources/StartupCompilation.hpp"
 #include "resources/TextureBand.hpp"
+#include "terrain/TerrainDevice.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/core/Log.hpp>
@@ -523,9 +524,11 @@ namespace engine::render {
 			const uint64_t bodies = BodyMotionSignature(state, seconds);
 			const uint64_t foliage = FoliageMotionSignature(state, seconds);
 			const uint64_t impostors = ImpostorWorkSignature(state);
-			uint64_t moving = bodies == 0 ? textures : scene::MixSignature(textures, bodies);
-			if (impostors != 0) moving = scene::MixSignature(moving, impostors);
-			return foliage == 0 ? moving : scene::MixSignature(moving, foliage);
+			const uint64_t terrain = TerrainMotionSignature(state, seconds);
+			uint64_t moving = textures;
+			for (const uint64_t part : {bodies, foliage, impostors, terrain})
+				if (part != 0) moving = scene::MixSignature(moving, part);
+			return moving;
 		}
 	}
 

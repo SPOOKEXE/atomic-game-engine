@@ -125,6 +125,7 @@ namespace engine::render {
 		std::vector<ImageUse> SettleImages(graph::RenderGraph &pipeline) {
 			static constexpr std::array made{
 				std::string_view("gbuffer"),
+				std::string_view("terrain"),
 				std::string_view("foliage"),
 				std::string_view("impostors"),
 				std::string_view("particle-meshes"),
@@ -815,6 +816,7 @@ namespace engine::render {
 				std::string_view("tessellated-draw"),
 				std::string_view("forward"),
 				std::string_view("gbuffer"),
+				std::string_view("terrain"),
 				std::string_view("foliage"),
 				std::string_view("impostors"),
 				std::string_view("particle-meshes"),

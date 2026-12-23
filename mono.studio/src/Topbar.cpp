@@ -306,6 +306,7 @@ namespace studio {
 		toggle("Windows", "Engine", "Localization", &ShowLocalization);
 		toggle("Windows", "Engine", "World Streaming", &ShowWorldStreaming);
 		toggle("Windows", "Engine", "Foliage", &ShowFoliage);
+		toggle("Windows", "Engine", "Terrain", &ShowTerrain);
 		toggle("Windows", "Engine", "Physics Settings", &ShowPhysicsSettings);
 		toggle("Windows", "Engine", "Network", &ShowNetwork);
 		toggle("Windows", "Engine", "Team Create", &ShowTeamCreate);

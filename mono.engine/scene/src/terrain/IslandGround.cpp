@@ -1,0 +1,174 @@
+#include "IslandGround.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+namespace engine::scene::detail {
+	namespace {
+		// Metres from the middle to the shore, before bays and capes.
+		constexpr double RADIUS = 62'000.0;
+		// Metres the generator is made for; see `IslandHeight`.
+		constexpr double TOP = 2'400.0;
+
+		uint64_t Mix(uint64_t value) {
+			value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9ull;
+			value = (value ^ (value >> 27)) * 0x94d049bb133111ebull;
+			return value ^ (value >> 31);
+		}
+		uint64_t Hash(uint64_t seed, int64_t x, int64_t z) {
+			return Mix(seed + uint64_t(x) * 0x9e3779b97f4a7c15ull + uint64_t(z) * 0xc2b2ae3d27d4eb4full);
+		}
+		// -1 to 1 from some of a hash's bits.
+		double Part(uint64_t hash, int from) {
+			return double((hash >> from) & 0xfffff) * (2.0 / 1048576.0) - 1.0;
+		}
+
+		double Smooth(double t) {
+			return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+		}
+		double Step(double from, double to, double at) {
+			const double t = std::clamp((at - from) / (to - from), 0.0, 1.0);
+			return t * t * (3.0 - 2.0 * t);
+		}
+
+		// Gradient noise, about -1 to 1, a hill or a hollow to a unit.
+		double Noise(uint64_t seed, double x, double z) {
+			const double lowX = std::floor(x), lowZ = std::floor(z);
+			const auto cellX = int64_t(lowX), cellZ = int64_t(lowZ);
+			const double u = x - lowX, v = z - lowZ;
+			const auto corner = [&](int right, int up) {
+				const uint64_t hash = Hash(seed, cellX + right, cellZ + up);
+				return Part(hash, 0) * (u - right) + Part(hash, 24) * (v - up);
+			};
+			const double across = Smooth(u);
+			return std::lerp(
+					   std::lerp(corner(0, 0), corner(1, 0), across),
+					   std::lerp(corner(0, 1), corner(1, 1), across),
+					   Smooth(v)
+				   ) *
+				   1.6;
+		}
+
+		// Octaves of it, each turned, so the lattice does not show.
+		//
+		// @param wave Metres of the widest one.
+		double Rolling(uint64_t seed, double x, double z, double wave, int octaves) {
+			double sum = 0.0, total = 0.0, height = 1.0, atX = x / wave, atZ = z / wave;
+			for (int octave = 0; octave < octaves; ++octave) {
+				sum += height * Noise(seed + uint64_t(octave) * 0xa0761d6478bd642full, atX, atZ);
+				total += height;
+				height *= 0.5;
+				const double turned = (atX * 0.8 - atZ * 0.6) * 2.03;
+				atZ = (atX * 0.6 + atZ * 0.8) * 2.03;
+				atX = turned;
+			}
+			return sum / total;
+		}
+
+		// The big shape of the land round one place, with no valleys cut in it yet.
+		// What changes over many kilometres is worked out once, for the place itself.
+		struct Massif {
+			uint64_t Seed;
+			double Plain, Range;
+
+			Massif(uint64_t seed, double x, double z, double inland) : Seed(seed) {
+				const double lowland = 0.5 + 0.5 * Rolling(seed + 3, x, z, 6'000.0, 3);
+				Plain = (6.0 + 170.0 * lowland * lowland) * Step(0.0, 0.12, inland);
+				Range = 1'650.0 *
+						Step(-0.35, 0.35, Rolling(seed + 4, x, z, 30'000.0, 2) + (inland - 0.3) * 1.1) *
+						Step(0.02, 0.3, inland);
+			}
+
+			// Metres, at the place or a little way from it.
+			double At(double x, double z) const {
+				if (Range <= 0.0) return Plain;
+				// The root keeps the crest round: a sharp fold would end in a knife's edge.
+				const double bend = Rolling(Seed + 5, x, z, 13'000.0, 4);
+				const double crest = std::max(1.0 - std::sqrt(bend * bend + 0.0016) * 1.9, 0.0);
+				return Plain + Range * crest * crest;
+			}
+		};
+
+		// Furrows that run along `along`: waves across it, one patch of them round each
+		// lattice point, joined by how near each is.
+		struct Furrow {
+			double Height, X, Z;
+		};
+		Furrow Furrows(uint64_t seed, double x, double z, double alongX, double alongZ) {
+			constexpr double TURN = 2.0 * std::numbers::pi;
+			// How far a patch is off the middle of its cell, and the square of how far
+			// it reaches. A patch two cells away is never in reach, or it would come
+			// in with a step, and one is always near enough.
+			constexpr double JITTER = 0.25, REACH = (1.5 - JITTER) * (1.5 - JITTER);
+			const double acrossX = -alongZ, acrossZ = alongX;
+			const double lowX = std::floor(x), lowZ = std::floor(z);
+			Furrow sum{};
+			double total = 0.0;
+			for (int up = -1; up <= 1; ++up)
+				for (int right = -1; right <= 1; ++right) {
+					const uint64_t hash = Hash(seed, int64_t(lowX) + right, int64_t(lowZ) + up);
+					const double fromX = x - lowX - right - 0.5 - Part(hash, 0) * JITTER;
+					const double fromZ = z - lowZ - up - 0.5 - Part(hash, 24) * JITTER;
+					const double left = std::max(1.0 - (fromX * fromX + fromZ * fromZ) / REACH, 0.0);
+					if (left <= 0.0) continue;
+					const double weight = left * left * left;
+					const double phase = (fromX * acrossX + fromZ * acrossZ) * TURN;
+					const double slope = -std::sin(phase) * TURN * weight;
+					sum.Height += std::cos(phase) * weight;
+					sum.X += slope * acrossX;
+					sum.Z += slope * acrossZ;
+					total += weight;
+				}
+			return {sum.Height / total, sum.X / total, sum.Z / total};
+		}
+	}
+
+	float IslandHeight(uint64_t seed, double x, double z) {
+		if (!std::isfinite(x) || !std::isfinite(z)) return -1.0f;
+		seed = Mix(seed + 0x1d8e4e27c47d124full);
+		// Bays and capes: the distance to the middle, pushed about.
+		// 1 in the middle, 0 at the shore and below it in the sea.
+		const double inland =
+			1.0 - std::hypot(x * 0.92, z * 1.08) / RADIUS - Rolling(seed + 1, x, z, 40'000.0, 9) * 0.55;
+		if (inland < -0.35) return -0.25f;
+		if (inland < 0.0) {
+			const double shelf = -0.02 * Step(0.0, 0.03, -inland) - 0.23 * Step(0.02, 0.35, -inland);
+			const double bed = 0.01 * Rolling(seed + 2, x, z, 2'400.0, 4) * Step(0.0, 0.05, -inland);
+			return float(std::min(shelf + bed, 0.0));
+		}
+
+		// Water runs down the big shape's slope, and each smaller set of furrows down
+		// the slope with the larger ones in it, so gullies join into valleys.
+		constexpr double REACH = 90.0;
+		const Massif massif(seed, x, z, inland);
+		double height = massif.At(x, z);
+		double downX = (massif.At(x + REACH, z) - height) / REACH;
+		double downZ = (massif.At(x, z + REACH) - height) / REACH;
+		double wave = 2'100.0;
+		for (int octave = 0; octave < 6; ++octave, wave *= 0.5) {
+			const double steep = std::hypot(downX, downZ);
+			if (steep < 1.0e-6) break;
+			const Furrow cut = Furrows(
+				seed + 7 + uint64_t(octave) * 0xe7037ed1a0b428dbull,
+				x / wave,
+				z / wave,
+				downX / steep,
+				downZ / steep
+			);
+			// A wall is cut no deeper than a slope, and nearly level ground hardly at
+			// all: which way is down turns quickly there, and furrows that turn with
+			// it would stand up as needles along a crest.
+			const double deep = wave * 0.105 * steep * steep / (0.12 + steep * steep);
+			height += cut.Height * deep;
+			downX += cut.X * deep / wave;
+			downZ += cut.Z * deep / wave;
+		}
+		const double steep = std::hypot(downX, downZ);
+		height += Rolling(seed + 9, x, z, 170.0, 6) * (1.5 + 16.0 * std::min(steep, 1.0));
+		// Down to the water over a beach.
+		const double shore = Step(0.0, 0.02, inland);
+		height = height * shore + 3.0 * Step(0.0, 0.002, inland) * (1.0 - shore);
+		return float(std::clamp(std::max(height, 0.4 * Step(0.0, 0.001, inland)) / TOP, 0.0, 1.0));
+	}
+}

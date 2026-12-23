@@ -281,8 +281,8 @@ namespace engine::replication {
 			   component == "scene.ShaderSource" || component == "scene.ImageGraph" ||
 			   component == "scene.LocalizationSource" || component == "scene.GpuParticleField" ||
 			   component == "scene.GpuBodyField" || component == "scene.FoliageField" ||
-			   component == "scene.WeatherAcceptedDefinition" || component == "weather.Events" ||
-			   component == "weather.StatefulCheckpoint";
+			   component == "scene.TerrainRegion" || component == "scene.WeatherAcceptedDefinition" ||
+			   component == "weather.Events" || component == "weather.StatefulCheckpoint";
 	}
 
 	bool LocalToTheClient(std::string_view component) {
@@ -321,6 +321,8 @@ namespace engine::replication {
 		if (component == "scene.ScriptedPoses" || component == "scene.LocalWeldOffsets") return true;
 		// Generated plants are built from the replicated recipe by each machine that draws.
 		if (component == "scene.FoliageBuilt") return true;
+		// And so is the ground gathered from the regions.
+		if (component == "scene.TerrainGathered") return true;
 		// Each machine keeps its own lists of its own colliders.
 		if (component == "scene.ShapedColliders") return true;
 		// **The client makes its own main camera, and the component that says

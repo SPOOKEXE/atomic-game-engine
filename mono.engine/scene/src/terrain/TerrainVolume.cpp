@@ -1,0 +1,315 @@
+#include <engine/core/Bytes.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/scene/DrawInstance.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/scene/terrain/TerrainVolume.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <iterator>
+#include <utility>
+
+namespace engine::scene {
+	namespace {
+		// Nothing at all below: how deep a world without a height function is.
+		constexpr float NO_GROUND = -1.0e9f;
+		// Further than this from the world's zero a corner is not addressed.
+		constexpr double TERRAIN_LATTICE_REACH = double(1 << 27);
+
+		int8_t Quantise(float distance, float voxel) {
+			return int8_t(
+				std::clamp(std::lround(distance / voxel * TERRAIN_DISTANCE_STEPS), long(-127), long(127))
+			);
+		}
+
+		struct ByKey {
+			bool operator()(const TerrainPlacedBrick &brick, const TerrainBrickKey &key) const {
+				return brick.Key < key;
+			}
+		};
+
+		// Joins two distances with a fillet `blend` metres wide.
+		float SmoothMinimum(float a, float b, float blend) {
+			if (blend <= 0.0f) return std::min(a, b);
+			const float mixed = std::max(blend - std::abs(a - b), 0.0f) / blend;
+			return std::min(a, b) - mixed * mixed * blend * 0.25f;
+		}
+
+		float BrushDistance(const TerrainEdit &edit, float x, float y, float z) {
+			if (edit.Shape == TerrainBrushShape::Ball)
+				return std::sqrt(x * x + y * y + z * z) - edit.Extent.X;
+			const float dx = std::abs(x) - edit.Extent.X, dy = std::abs(y) - edit.Extent.Y,
+						dz = std::abs(z) - edit.Extent.Z;
+			const float ox = std::max(dx, 0.0f), oy = std::max(dy, 0.0f), oz = std::max(dz, 0.0f);
+			return std::sqrt(ox * ox + oy * oy + oz * oz) + std::min(std::max({dx, dy, dz}), 0.0f);
+		}
+	}
+
+	uint64_t TerrainBrickSignature(const TerrainBrick &brick) {
+		uint64_t key = 1;
+		const auto add = [&key](const auto &corners) {
+			for (size_t at = 0; at < corners.size(); at += 8) {
+				uint64_t word = 0;
+				std::memcpy(&word, corners.data() + at, sizeof(word));
+				key = MixSignature(key, word * 0x9E3779B97F4A7C15ull);
+			}
+		};
+		add(brick.Distance);
+		add(brick.Material);
+		return key == 0 ? 1 : key;
+	}
+
+	const TerrainBrick *TerrainVolume::Find(const TerrainBrickKey &key) const {
+		const auto at = std::lower_bound(Placed.begin(), Placed.end(), key, ByKey{});
+		return at != Placed.end() && at->Key == key ? at->Brick.get() : nullptr;
+	}
+
+	void TerrainVolume::Assign(std::vector<TerrainPlacedBrick> bricks) {
+		std::erase_if(bricks, [](const TerrainPlacedBrick &brick) { return brick.Brick == nullptr; });
+		if (!std::ranges::is_sorted(bricks, {}, &TerrainPlacedBrick::Key))
+			std::ranges::stable_sort(bricks, {}, &TerrainPlacedBrick::Key);
+		const auto spare = std::ranges::unique(bricks, {}, &TerrainPlacedBrick::Key);
+		bricks.erase(spare.begin(), spare.end());
+		if (bricks.size() > MAX_TERRAIN_BRICKS) bricks.resize(MAX_TERRAIN_BRICKS);
+		for (TerrainPlacedBrick &brick : bricks)
+			if (brick.Signature == 0) brick.Signature = TerrainBrickSignature(*brick.Brick);
+		Placed = std::move(bricks);
+	}
+
+	bool TerrainVolume::Touches(const std::array<int32_t, 3> &low, const std::array<int32_t, 3> &high) const {
+		if (Placed.empty()) return false;
+		const TerrainBrickKey from = TerrainBrickOf(low[0], low[1], low[2]);
+		const TerrainBrickKey to = TerrainBrickOf(high[0], high[1], high[2]);
+		const auto inside = [&](const TerrainBrickKey &key) {
+			return key.X >= from.X && key.X <= to.X && key.Y >= from.Y && key.Y <= to.Y && key.Z >= from.Z &&
+				   key.Z <= to.Z;
+		};
+		const auto first = std::lower_bound(
+			Placed.begin(), Placed.end(), TerrainBrickKey{from.X, INT32_MIN, INT32_MIN}, ByKey{}
+		);
+		for (auto at = first; at != Placed.end() && at->Key.X <= to.X; ++at)
+			if (inside(at->Key)) return true;
+		return false;
+	}
+
+	uint64_t
+	TerrainVolume::Signature(const std::array<int32_t, 2> &low, const std::array<int32_t, 2> &high) const {
+		const TerrainBrickKey from = TerrainBrickOf(low[0], 0, low[1]);
+		const TerrainBrickKey to = TerrainBrickOf(high[0], 0, high[1]);
+		uint64_t key = 0;
+		auto at = std::lower_bound(
+			Placed.begin(), Placed.end(), TerrainBrickKey{from.X, INT32_MIN, INT32_MIN}, ByKey{}
+		);
+		for (; at != Placed.end() && at->Key.X <= to.X; ++at) {
+			if (at->Key.Z < from.Z || at->Key.Z > to.Z) continue;
+			key = MixSignature(key == 0 ? 1 : key, at->Signature);
+			key = MixSignature(key, uint64_t(uint32_t(at->Key.X)) << 32 | uint32_t(at->Key.Z));
+			key = MixSignature(key, uint32_t(at->Key.Y));
+			if (key == 0) key = 1;
+		}
+		return key;
+	}
+
+	void TerrainVolume::Column(int32_t x, int32_t z, std::vector<int32_t> &heights) const {
+		const auto first =
+			std::lower_bound(Placed.begin(), Placed.end(), TerrainBrickKey{x, INT32_MIN, INT32_MIN}, ByKey{});
+		for (auto at = first; at != Placed.end() && at->Key.X == x; ++at)
+			if (at->Key.Z == z) heights.push_back(at->Key.Y);
+	}
+
+	float TerrainField::HeightAt(int32_t x, int32_t z) const {
+		if (Ground == nullptr) return NO_GROUND;
+		const float height = Ground(Context, double(x) * VoxelSize, double(z) * VoxelSize);
+		return std::isfinite(height) ? height : NO_GROUND;
+	}
+
+	float TerrainField::DistanceAt(int32_t x, int32_t y, int32_t z, float height) const {
+		if (Volume != nullptr && !Volume->Empty())
+			if (const TerrainBrick *const brick = Volume->Find(TerrainBrickOf(x, y, z)))
+				return float(brick->Distance[TerrainCornerOf(x, y, z)]) * VoxelSize / TERRAIN_DISTANCE_STEPS;
+		return float(double(y) * VoxelSize) - height;
+	}
+
+	uint8_t TerrainField::MaterialAt(int32_t x, int32_t y, int32_t z) const {
+		if (Volume == nullptr || Volume->Empty()) return TERRAIN_NATURAL;
+		const TerrainBrick *const brick = Volume->Find(TerrainBrickOf(x, y, z));
+		return brick != nullptr ? brick->Material[TerrainCornerOf(x, y, z)] : TERRAIN_NATURAL;
+	}
+
+	bool TerrainEditReach(
+		const TerrainEdit &edit, float voxelSize, std::array<int32_t, 3> &low, std::array<int32_t, 3> &high
+	) {
+		const std::array<float, 3> half = edit.Shape == TerrainBrushShape::Ball
+											  ? std::array{edit.Extent.X, edit.Extent.X, edit.Extent.X}
+											  : std::array{edit.Extent.X, edit.Extent.Y, edit.Extent.Z};
+		if (!(voxelSize > 0.0f) || !std::isfinite(edit.Blend) || !std::isfinite(edit.Strength)) return false;
+		// Distances are written a few voxels past the shape, so the new surface has
+		// true ones on both sides.
+		const double margin = std::max(edit.Blend, 0.0f) + voxelSize * 4.0;
+		for (size_t axis = 0; axis < 3; ++axis) {
+			if (!std::isfinite(edit.Centre[axis]) || !std::isfinite(half[axis]) || half[axis] <= 0.0f)
+				return false;
+			const double from = (edit.Centre[axis] - half[axis] - margin) / voxelSize;
+			const double to = (edit.Centre[axis] + half[axis] + margin) / voxelSize;
+			if (from < -TERRAIN_LATTICE_REACH || to > TERRAIN_LATTICE_REACH) return false;
+			low[axis] = int32_t(std::floor(from));
+			high[axis] = int32_t(std::ceil(to));
+			if (high[axis] - low[axis] >= MAX_TERRAIN_EDIT_CORNERS) return false;
+		}
+		return true;
+	}
+
+	bool WorkOutTerrainEdit(
+		const TerrainField &field, const TerrainEdit &edit, std::vector<TerrainPlacedBrick> &made
+	) {
+		made.clear();
+		std::array<int32_t, 3> low{}, high{};
+		if (!TerrainEditReach(edit, field.VoxelSize, low, high)) return false;
+		const float voxel = field.VoxelSize;
+		const float strength = std::clamp(edit.Strength, 0.0f, 1.0f);
+		const TerrainBrickKey first = TerrainBrickOf(low[0], low[1], low[2]);
+		const TerrainBrickKey last = TerrainBrickOf(high[0], high[1], high[2]);
+
+		// The bricks above and below each other share their heights, which are most of
+		// the cost, and each such column is worked out by itself.
+		const int32_t across = last.X - first.X + 1, columns = across * (last.Z - first.Z + 1);
+		std::vector<std::vector<TerrainPlacedBrick>> found{size_t(columns)};
+		const auto column = [&](int32_t index) {
+			const int32_t bx = first.X + index % across, bz = first.Z + index / across;
+			std::vector<TerrainPlacedBrick> &out = found[size_t(index)];
+			std::array<float, size_t(TERRAIN_BRICK + 2) * (TERRAIN_BRICK + 2)> heights{};
+			for (int32_t z = -1; z <= TERRAIN_BRICK; ++z)
+				for (int32_t x = -1; x <= TERRAIN_BRICK; ++x)
+					heights[size_t(z + 1) * (TERRAIN_BRICK + 2) + size_t(x + 1)] =
+						field.HeightAt(bx * TERRAIN_BRICK + x, bz * TERRAIN_BRICK + z);
+			for (int32_t by = first.Y; by <= last.Y; ++by) {
+				const TerrainBrickKey key{bx, by, bz};
+				const TerrainBrick *const old = field.Volume != nullptr ? field.Volume->Find(key) : nullptr;
+				auto brick = std::make_shared<TerrainBrick>();
+				bool differs = false, natural = true;
+				for (int32_t z = 0; z < TERRAIN_BRICK; ++z) {
+					for (int32_t y = 0; y < TERRAIN_BRICK; ++y) {
+						for (int32_t x = 0; x < TERRAIN_BRICK; ++x) {
+							const int32_t cx = bx * TERRAIN_BRICK + x, cy = by * TERRAIN_BRICK + y,
+										  cz = bz * TERRAIN_BRICK + z;
+							const size_t corner = TerrainCornerOf(cx, cy, cz);
+							const auto height = [&](int32_t dx, int32_t dz) {
+								return heights[size_t(z + dz + 1) * (TERRAIN_BRICK + 2) + size_t(x + dx + 1)];
+							};
+							const float ground = float(double(cy) * voxel) - height(0, 0);
+							const float before =
+								old != nullptr ? float(old->Distance[corner]) * voxel / TERRAIN_DISTANCE_STEPS
+											   : ground;
+							uint8_t material = old != nullptr ? old->Material[corner] : TERRAIN_NATURAL;
+							float after = before;
+							const float px = float(double(cx) * voxel - edit.Centre[0]);
+							const float py = float(double(cy) * voxel - edit.Centre[1]);
+							const float pz = float(double(cz) * voxel - edit.Centre[2]);
+							const float brush = BrushDistance(edit, px, py, pz);
+							// One inside the brush and falling to nothing at its edge.
+							const float inside =
+								std::clamp(-brush / std::max(edit.Extent.X * 0.5f, voxel), 0.0f, 1.0f);
+							switch (edit.Kind) {
+							case TerrainEditKind::Add:
+								after = SmoothMinimum(before, brush, edit.Blend);
+								if (brush < before + voxel && brush < voxel) material = edit.Material;
+								break;
+							case TerrainEditKind::Subtract:
+								after = -SmoothMinimum(-before, brush, edit.Blend);
+								break;
+							case TerrainEditKind::Smooth: {
+								if (inside <= 0.0f) break;
+								const float around = (field.DistanceAt(cx - 1, cy, cz, height(-1, 0)) +
+													  field.DistanceAt(cx + 1, cy, cz, height(1, 0)) +
+													  field.DistanceAt(cx, cy - 1, cz, height(0, 0)) +
+													  field.DistanceAt(cx, cy + 1, cz, height(0, 0)) +
+													  field.DistanceAt(cx, cy, cz - 1, height(0, -1)) +
+													  field.DistanceAt(cx, cy, cz + 1, height(0, 1))) /
+													 6.0f;
+								after = before + (around - before) * strength * inside;
+								break;
+							}
+							case TerrainEditKind::Flatten:
+								after = before + (py - before) * strength * inside;
+								break;
+							case TerrainEditKind::Paint:
+								if (brush <= 0.0f) material = edit.Material;
+								break;
+							}
+							const int8_t stored = Quantise(after, voxel);
+							const int8_t plain = Quantise(ground, voxel);
+							brick->Distance[corner] = stored;
+							brick->Material[corner] = material;
+							natural = natural && stored == plain && material == TERRAIN_NATURAL;
+							differs =
+								differs || (old != nullptr ? stored != old->Distance[corner] ||
+																 material != old->Material[corner]
+														   : stored != plain || material != TERRAIN_NATURAL);
+						}
+					}
+				}
+				if (!differs) continue;
+				if (natural)
+					out.push_back({key, nullptr, 0});
+				else {
+					const uint64_t signature = TerrainBrickSignature(*brick);
+					out.push_back({key, std::move(brick), signature});
+				}
+			}
+		};
+		parallel::Jobs::For(
+			size_t(columns),
+			1,
+			[&](size_t from, size_t to) {
+				for (size_t index = from; index < to; ++index)
+					column(int32_t(index));
+			},
+			2
+		);
+		for (std::vector<TerrainPlacedBrick> &rows : found)
+			std::ranges::move(rows, std::back_inserter(made));
+		return true;
+	}
+
+	// Runs of (length - 1, value) that cover the brick: its distances, then its
+	// materials.
+	namespace {
+		template <class T>
+		void WriteRuns(core::ByteWriter &writer, const std::array<T, TERRAIN_BRICK_CORNERS> &corners) {
+			for (size_t at = 0; at < corners.size();) {
+				size_t length = 1;
+				while (length < 256 && at + length < corners.size() && corners[at + length] == corners[at])
+					++length;
+				writer.WriteUInt8(uint8_t(length - 1));
+				writer.WriteUInt8(uint8_t(corners[at]));
+				at += length;
+			}
+		}
+
+		template <class T>
+		bool ReadRuns(core::ByteReader &reader, std::array<T, TERRAIN_BRICK_CORNERS> &corners) {
+			for (size_t corner = 0; corner < corners.size();) {
+				const size_t length = size_t(reader.ReadUInt8()) + 1;
+				const uint8_t value = reader.ReadUInt8();
+				if (reader.Failed() || length > corners.size() - corner) return false;
+				std::fill_n(corners.begin() + std::ptrdiff_t(corner), length, T(value));
+				corner += length;
+			}
+			return true;
+		}
+	}
+
+	void WriteTerrainBrick(core::ByteWriter &writer, const TerrainBrick &brick) {
+		WriteRuns(writer, brick.Distance);
+		WriteRuns(writer, brick.Material);
+	}
+
+	bool ReadTerrainBrick(core::ByteReader &reader, TerrainBrick &out) {
+		// A layer nobody can name would be read past the end of the list.
+		return ReadRuns(reader, out.Distance) && ReadRuns(reader, out.Material) &&
+			   std::ranges::all_of(out.Material, [](uint8_t layer) {
+				   return layer == TERRAIN_NATURAL || layer < MAXIMUM_TERRAIN_LAYERS;
+			   });
+	}
+}

@@ -94,6 +94,7 @@
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
 
@@ -2761,6 +2762,18 @@ namespace engine::scene {
 		 "Resource: the height below which moving bodies are removed and characters die. Set through the "
 		 "`workspace.FallenPartsDestroyHeight` property.",
 		 true},
+		{"scene.SmoothTerrain",
+		 "On the `Terrain`: whether its ground is a field that is edited in place, the metres between two "
+		 "samples of it, and how far and how finely it is drawn."},
+		{"scene.TerrainRegion",
+		 "On a `TerrainRegion`: the edited bricks of one cube of ground, 32 voxels a side. Everywhere else "
+		 "the ground is what the recipe makes."},
+		{"scene.TerrainLayer",
+		 "On a `TerrainLayer`: a colour the ground is covered with, and the slopes and heights it covers."},
+		{"scene.TerrainGathered",
+		 "Resource: the regions of the world as one sorted volume, made again when one changes. Never saved "
+		 "or sent.",
+		 true},
 		{"scene.FoliageBuilt",
 		 "On a `FoliageField` with a generator: the batches this machine built from its settings, and the "
 		 "signature of the settings they came from. Never saved or sent.",
@@ -4352,6 +4365,8 @@ namespace engine::scene {
 		ecs::Components::Register<BakedShader>("scene.BakedShader", WriteBakedShaders, ReadBakedShaders);
 		// Appended for the same reason. One float, so the object representation is the format.
 		ecs::Components::Register<LODImpostor>("scene.LODImpostor");
+		// Appended for the same reason: ground that is a field.
+		RegisterTerrainComponents();
 	}
 
 	void RegisterSceneClasses() {

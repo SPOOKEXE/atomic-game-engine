@@ -43,6 +43,7 @@ namespace engine::render {
 	struct AtlasQuadrant;
 	class DecalReceiverPlan;
 	struct FoliageLook;
+	struct TerrainLook;
 
 	// The shadow map and the sampler that reads it, or the stand-ins bound where
 	// the real ones do not exist. The pipelines declare both slots and a draw
@@ -343,6 +344,17 @@ namespace engine::render {
 			const FrameUniforms &frame
 		);
 
+		// The same two steps for the smooth ground. See `nodes/TerrainNodes.cpp`.
+		//@{
+		void PrepareTerrainPictures(std::span<const TerrainLook> looks);
+		void DrawTerrainPicture(
+			SDL_GPURenderPass *pass,
+			size_t picture,
+			const LightingUniforms &lighting,
+			const FrameUniforms &frame
+		);
+		//@}
+
 		// One fullscreen triangle into a colour target, named as a graph node.
 		//
 		// @param name         The authored node name, for the timing span.
@@ -401,11 +413,12 @@ namespace engine::render {
 		PictureLighting
 		LightForwardPicture(const ForwardPicture &picture, const LightingUniforms &lighting) const;
 		bool RecordNodeFoliage(const graph::RunContext &context);
+		bool RecordNodeTerrain(const graph::RunContext &context);
 		bool RecordNodeImpostors(const graph::RunContext &context);
 		// Whether that node has nothing to draw and nothing to bake.
 		bool ImpostorsIdle() const;
-		// The plants of the sun's far map, over the parts already in it.
-		bool RecordFarFoliageShadow(const AtlasQuadrant &region);
+		// The plants and the ground of the sun's far map, over the parts already in it.
+		bool RecordFarOutdoorShadow(const AtlasQuadrant &region);
 		// The view's projected decals, painted on the surface images. See
 		// `nodes/DecalNodes.cpp`.
 		bool RecordNodeDecals(const graph::RunContext &context);
@@ -610,6 +623,7 @@ namespace engine::render {
 		// `gbuffer` and `transparent`: the material head and the ordered tail.
 		static void RegisterGeometryNodes(ContextNodeTable<ViewRecording> &nodes);
 		static void RegisterFoliageNodes(ContextNodeTable<ViewRecording> &nodes);
+		static void RegisterTerrainNodes(ContextNodeTable<ViewRecording> &nodes);
 		static void RegisterImpostorNodes(ContextNodeTable<ViewRecording> &nodes);
 		static void RegisterParticleMeshNodes(ContextNodeTable<ViewRecording> &nodes);
 

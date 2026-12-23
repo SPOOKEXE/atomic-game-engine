@@ -617,6 +617,7 @@ namespace studio {
 			Skinned("Effect Timeline", [&] { DrawEffectTimelinePanel(); });
 			Skinned("World Streaming", [&] { DrawWorldStreaming(); });
 			Skinned("Foliage", [&] { DrawFoliagePanel(); });
+			Skinned("Terrain", [&] { DrawTerrainPanel(); });
 			Skinned("Physics Settings", [&] { DrawPhysicsSettings(); });
 			Skinned("CDN", [&] { DrawCdn(); });
 			Skinned(ROJO_SYNC, [&] { DrawRojoSync(); });
@@ -1684,6 +1685,7 @@ namespace studio {
 			{"effectTimeline", "Effect Timeline", &ShowEffectTimeline},
 			{"worldStreaming", "World Streaming", &ShowWorldStreaming},
 			{"foliage", "Foliage", &ShowFoliage},
+			{"terrain", "Terrain", &ShowTerrain},
 			{"physicsSettings", "Physics Settings", &ShowPhysicsSettings},
 			{"cdn", "CDN", &ShowCdn},
 			{"output", "Output", &ShowOutput},

@@ -1519,6 +1519,12 @@ namespace studio {
 		void PaintFoliage(size_t viewport, const PanelProjection &panel);
 		// Ends the stroke that is held, as one undo step.
 		void FinishFoliageStroke();
+		// The brush that shapes and paints smooth ground, on the same terms.
+		//@{
+		void DrawTerrainPanel();
+		void SculptTerrain(size_t viewport, const PanelProjection &panel);
+		void FinishTerrainStroke();
+		//@}
 		// Goes on with the proxy bake the streaming panel started.
 		void StepStreamingProxies();
 		// Chooses the focused viewport's preview locale from `locales` or by name.
@@ -5465,6 +5471,9 @@ namespace studio {
 
 			// Paint with what the Foliage panel is set to. It selects nothing.
 			Brush,
+
+			// The same with the Terrain panel.
+			Sculpt,
 		};
 
 		// Which manipulator is offered right now.
@@ -6751,6 +6760,7 @@ namespace studio {
 		bool ShowEffectTimeline = false;
 		bool ShowWorldStreaming = false;
 		bool ShowFoliage = false;
+		bool ShowTerrain = false;
 		bool ShowStreamingCells = false;
 		bool ShowPhysicsSettings = false;
 		bool ShowCdn = false;

@@ -16,6 +16,7 @@
 #include "resources/ResourcePreview.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/StartupCompilation.hpp"
+#include "terrain/TerrainDevice.hpp"
 #include "weather/RainGpu.hpp"
 
 #include <engine/assets/Builtin.hpp>
@@ -1108,6 +1109,7 @@ namespace engine::render {
 		ReleaseRays(*State);
 		ReleaseBodies(*State);
 		ReleaseFoliage(*State);
+		ReleaseTerrain(*State);
 		ReleasePartImpostors(*State);
 		ReleaseImpostors(*State);
 		for (auto &[key, layered] : State->LayeredTextures)
@@ -1209,6 +1211,7 @@ namespace engine::render {
 		ForgetRays(*State, world, name);
 		ForgetBodies(*State, world, name);
 		ForgetFoliage(*State, world, name);
+		ForgetTerrain(*State, world, name);
 		for (Impl::InstanceWorld &resident : State->InstanceWorlds) {
 			if (!sameWorld(resident)) {
 				continue;

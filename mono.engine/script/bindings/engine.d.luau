@@ -5917,12 +5917,30 @@ end
 declare extern type Terrain extends Instance with
 	ChunkExtent: number
 	ChunkResolution: number
+	Detail: number
 	Enabled: boolean
 	read Generator: string
 	write Generator: string?
+	Horizon: number
 	Seed: number
+	Smooth: boolean
 	VerticalExtent: number
 	ViewDistance: number
+	VoxelSize: number
+	-- These change ground that is `Smooth`. A layer is the `Index` of a TerrainLayer;
+	-- without one the ground keeps to the layers' own rules. False when refused.
+	function FillBall(self, centre: Vector3, radius: number, layer: number?, blend: number?): boolean
+	function FillBlock(self, centre: Vector3, size: Vector3, layer: number?, blend: number?): boolean
+	function DigBall(self, centre: Vector3, radius: number, blend: number?): boolean
+	function DigBlock(self, centre: Vector3, size: Vector3, blend: number?): boolean
+	function SmoothBall(self, centre: Vector3, radius: number, strength: number?): boolean
+	function FlattenBall(self, centre: Vector3, radius: number, strength: number?): boolean
+	function PaintBall(self, centre: Vector3, radius: number, layer: number?): boolean
+	function Clear(self): ()
+	-- Metres to the ground, negative inside it.
+	function GetDistance(self, position: Vector3): number
+	-- Where a line as long as `direction` meets the ground, with no chunk needed.
+	function FindGround(self, origin: Vector3, direction: Vector3): Vector3?
 end
 
 declare extern type TerrainChunk extends MeshPart with
@@ -6045,6 +6063,23 @@ declare extern type GpuBodyField extends PVInstance with
 	function Burst(self, count: number, frame: CFrame, size: Vector3, options: { Shape: number?, Velocity: Vector3?, AngularVelocity: Vector3?, Spread: number?, Lifetime: number?, Seed: number? }?): boolean
 	function Impulse(self, position: Vector3, radius: number, speed: number): boolean
 	function ClearBodies(self): boolean
+end
+
+declare extern type TerrainRegion extends Instance with
+end
+
+declare extern type TerrainLayer extends Instance with
+	Color: Color3
+	From: number
+	Grows: boolean
+	HeightBlend: number
+	Index: number
+	MaximumHeight: number
+	MaximumSlope: number
+	MinimumHeight: number
+	MinimumSlope: number
+	Roughness: number
+	SlopeBlend: number
 end
 
 -- --- the bus services ------------------------------------------------------
@@ -7957,6 +7992,7 @@ type CreatableInstances = {
 	RagdollController: RagdollController,
 	RagdollLimb: RagdollLimb,
 	GpuBodyField: GpuBodyField,
+	TerrainLayer: TerrainLayer,
 }
 
 type GetServiceMethod = <T>(self: DataModel, service: keyof<Services> & T) -> index<Services, T>
