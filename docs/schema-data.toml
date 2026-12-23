@@ -9,7 +9,7 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 491
+components = 492
 classes = 251
 properties = 5318
 enums = 145
@@ -1559,7 +1559,7 @@ described = false
 ["components"."inputactions.WorldActions"]
 name = "inputactions.WorldActions"
 kind = "Data"
-size = 46128
+size = 46152
 alignment = 8
 trivial = false
 serialisable = true
@@ -1643,7 +1643,7 @@ described = false
 ["components"."physics.PhysicsWorld"]
 name = "physics.PhysicsWorld"
 kind = "Data"
-size = 6416
+size = 6440
 alignment = 8
 trivial = false
 serialisable = true
@@ -2507,7 +2507,7 @@ described = false
 ["components"."scene.CollisionShapes"]
 name = "scene.CollisionShapes"
 kind = "Data"
-size = 72
+size = 104
 alignment = 8
 trivial = false
 serialisable = true
@@ -2788,6 +2788,18 @@ alignment = 8
 trivial = true
 serialisable = true
 raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.FittedShapes"]
+name = "scene.FittedShapes"
+kind = "Data"
+size = 352
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
 padded = false
 wire_size = 0
 described = false
@@ -4343,7 +4355,7 @@ described = false
 ["components"."scene.SplitCollisionCell"]
 name = "scene.SplitCollisionCell"
 kind = "Data"
-size = 32
+size = 56
 alignment = 8
 trivial = true
 serialisable = true

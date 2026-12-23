@@ -19,6 +19,8 @@
 
 #include <engine/ecs/Entity.hpp>
 
+#include <cstdint>
+#include <limits>
 #include <span>
 
 namespace engine::ecs {
@@ -62,7 +64,8 @@ namespace engine::physics {
 	// a big static one is cut into cells, the rest are baked whole. In a
 	// physics tick the work budget may leave some for the next; outside one
 	// everything is built at once. Until it has run, a collider naming a mesh made at
-	// run time collides as its bounding box.
+	// run time collides as its bounding box. Then every baked shape is placed as
+	// its part draws it, by `SyncFittedCollision`.
 	//
 	// `RegisterPhysicsSystems` runs it every tick. A replica, which steps no
 	// physics, calls it before `SyncBroadphase`.
@@ -70,6 +73,17 @@ namespace engine::physics {
 	// @param store A world with a prepared physics world.
 	// @since v0.27
 	void SyncMeshCollision(ecs::Store &store);
+
+	// Places the baked shapes as their parts draw them (`scene::FittedShapes`) and
+	// tells the static indexes which colliders that changed. `SyncMeshCollision`
+	// ends with it. A host that bakes for itself, as Studio does for a world that
+	// is not ticking, calls it after.
+	//
+	// @param store The world. One with no physics is fitted all the same.
+	// @param limit How much to place, per `scene::FittedShapes::Sync`.
+	// @return How much was placed.
+	// @since v0.28
+	uint64_t SyncFittedCollision(ecs::Store &store, uint64_t limit = std::numeric_limits<uint64_t>::max());
 
 	// Tells every static index of the world that `scene::CollisionShapes` was
 	// written, so the next `SyncBroadphase` resolves its shapes again.

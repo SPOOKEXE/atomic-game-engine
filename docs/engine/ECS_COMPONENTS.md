@@ -179,7 +179,7 @@ state until v0.19.
 
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
 |---|---|---|---|---|---|---|---|---|
-| `inputactions.WorldActions` | 46128 | 8 | yes | . | . | . | yes | Resource: this client's named input actions, with their contexts, devices and players. Local to the machine: never saved and never sent. |
+| `inputactions.WorldActions` | 46152 | 8 | yes | . | . | . | yes | Resource: this client's named input actions, with their contexts, devices and players. Local to the machine: never saved and never sent. |
 
 ## `physics`
 
@@ -191,7 +191,7 @@ state until v0.19.
 | `physics.PhysicsClock` | 56 | 8 | yes | . | yes | . | yes | Per-world singleton physics clock: the step rate, simulated time owed but not yet spent, the running step's length, and which step of the tick it is. |
 | `physics.PhysicsRootWorlds` | 72 | 8 | yes | . | . | . | yes | Per-world physics state of each ViewportFrame whose PhysicsEnabled is true: its own broadphase, contacts, solver arrays, joint anchors and work budget, apart from Workspace's. |
 | `physics.PhysicsWorkBudget` | 208 | 8 | yes | . | . | . | yes | Per-world deterministic scheduled physics work limits, shared tick accounting and sticky overload status. |
-| `physics.PhysicsWorld` | 6416 | 8 | yes | . | . | . | yes | Per-world singleton holding the broadphase grids, collider proxies, contact manifolds and solver arrays that one physics step builds and walks. |
+| `physics.PhysicsWorld` | 6440 | 8 | yes | . | . | . | yes | Per-world singleton holding the broadphase grids, collider proxies, contact manifolds and solver arrays that one physics step builds and walks. |
 | `physics.ReportedPose` | 32 | 8 | yes | . | . | . | yes | On a `RagdollController`: where the machine of the player whose character it is last had each limb's bone in the rig, so the character goes limp from that pose and not from rest. Server only, never saved and never sent. |
 | `physics.observation-log` | 88 | 8 | yes | . | . | . | yes | Per-world bounded log of what each physics stage did, one record per stage, root and step. Empty until a host turns the physics hook family on. |
 
@@ -283,7 +283,7 @@ state until v0.19.
 | `scene.Clouds` | 36 | 4 | yes | yes | . | . | . | The look of a `CloudCompute` (or `WeatherCompute`) cloud under `Lighting`: its lit colour, how much sky it covers and how opaque that is, the speed and heading it drifts at, and its one `Enabled` switch. Presentation only. |
 | `scene.Collider` | 28 | 4 | yes | . | . | . | . | The collision shape: kind, extent or baked geometry name, layer and mask, and whether contacts are only reported rather than solved. Read by both physics phases every tick. |
 | `scene.CollisionGroups` | 256 | 4 | yes | . | . | . | yes | Resource: the world's collision groups, at most thirty-two, and the matrix of which pairs meet. The index is the bit `Collider::Layer` holds. |
-| `scene.CollisionShapes` | 72 | 8 | yes | . | . | . | yes | Resource: the world's table of baked convex hulls and triangle meshes, looked up by the name a `Collider::Geometry` field carries. |
+| `scene.CollisionShapes` | 104 | 8 | yes | . | . | . | yes | Resource: the world's table of baked convex hulls and triangle meshes, looked up by the name a `Collider::Geometry` field carries. |
 | `scene.Color3Value` | 12 | 4 | yes | yes | . | . | . | The colour stored by a `Color3Value` instance. |
 | `scene.CompiledGraphs` | 56 | 8 | yes | . | . | . | yes | Per-world singleton cache of each `MaterialGraph` compiled to shader code, keyed by entity and rebuilt when the graph's revision moves. Derived and never saved. |
 | `scene.Constraint` | 136 | 8 | yes | . | . | . | . | A generic six-degree-of-freedom joint between two attachments: a motion mode and a limit per axis, the drive target, stiffness, damping and force caps, a motor or servo on its X axis, and the load that breaks it. Each Roblox constraint class is a prototype of this one row. |
@@ -307,6 +307,7 @@ state until v0.19.
 | `scene.EyeWorld` | 16 | 8 | . | . | yes | . | yes | The far world the active camera's eye is in after it left through a cross-world mouth, there only while it is away. |
 | `scene.FallHeight` | 4 | 4 | yes | yes | . | . | yes | Resource: the height below which moving bodies are removed and characters die. Set through the `workspace.FallenPartsDestroyHeight` property. |
 | `scene.FallenPiece` | 16 | 8 | yes | yes | . | . | yes | On a piece a `BreakGroup` let go: its group, and the world tick that removes it. |
+| `scene.FittedShapes` | 352 | 8 | yes | . | . | . | yes | Resource: the baked collision geometry of each part that draws its mesh centred or stretched, placed the same way. Derived from the colliders, the parts and `CollisionShapes`. Never saved or sent. |
 | `scene.FogEffect` | 24 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether distance fog contributes, its colour and the start and end distances of its linear fade. |
 | `scene.FoliageBuilt` | 32 | 8 | yes | . | . | . | yes | On a `FoliageField` with a generator: the batches this machine built from its settings, and the signature of the settings they came from. Never saved or sent. |
 | `scene.FoliageField` | 56 | 8 | yes | . | . | . | . | On a `FoliageField`: the authored batches of plants, 32 bytes a plant with no entity each, or the generator, seed and box that every machine rebuilds them from. |
@@ -436,7 +437,7 @@ state until v0.19.
 | `scene.SoundPlayback` | 48 | 8 | yes | yes | . | . | . | Whether a sound plays and from where: a position, the tick it was at and the speed from there. Written on a play, pause, seek or speed change, so nothing crosses while a sound plays. |
 | `scene.SoundProgress` | 88 | 8 | yes | . | yes | . | . | What this machine has reported about a sound: its last playback, loops and loaded clip. Local and never saved. |
 | `scene.SpawnLocation` | 16 | 4 | yes | yes | . | . | . | On a spawn pad: which team colour it serves, whether it takes anyone regardless, and whether it is a spawn at all. `FindSpawn` reads all three. |
-| `scene.SplitCollisionCell` | 32 | 8 | yes | yes | . | . | yes | One cell of a split mesh collider: the owning part, the `EditableMesh` it names and the revision it was cut from. Cells bake on their own, only when a body is near. |
+| `scene.SplitCollisionCell` | 56 | 8 | yes | yes | . | . | yes | One cell of a split mesh collider: the owning part, the `EditableMesh` it names, and the revision and the fit it was cut at. Cells bake on their own, only when a body is near. |
 | `scene.SpringBoneChain` | 48 | 8 | yes | yes | . | . | . | A SpringBoneController's swing: gravity, stiffness back to the animated pose, damping, an angle limit and a blend weight for the bone chain its IKHierarchyChain names, and the SkinMesh part it dual-quaternion skins onto that chain. |
 | `scene.StarsEffect` | 44 | 4 | yes | yes | . | . | . | On a child of `Lighting`: the procedural point-star field drawn per pixel in the sky pass, with density, size, brightness, tint, twinkle and horizon fade. |
 | `scene.StarterPlayer` | 16 | 8 | yes | yes | . | . | . | On the `StarterPlayer` service: whether a world without a `PlayerModule` gets the engine defaults, and the `ModuleScript` that drives characters. |
@@ -599,4 +600,4 @@ state until v0.19.
 
 ---
 
-500 components registered by the engine, 0 without a description.
+501 components registered by the engine, 0 without a description.

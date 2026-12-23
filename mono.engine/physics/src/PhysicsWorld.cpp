@@ -143,6 +143,7 @@ namespace engine::physics {
 		visit(PERSISTENT, world.JointedPairs);
 		visit(PERSISTENT, world.Disturbed);
 		visit(PERSISTENT, world.Woken);
+		visit(PERSISTENT, world.Reshaped);
 	}
 
 	PhysicsMemoryStats PhysicsWorld::MemoryStats() const {

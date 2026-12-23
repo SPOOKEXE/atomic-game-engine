@@ -390,6 +390,10 @@ namespace engine::physics {
 			return world.Woken;
 		}
 
+		static std::vector<ecs::Entity> &Reshaped(PhysicsWorld &world) {
+			return world.Reshaped;
+		}
+
 		static std::vector<ecs::Entity> &Disturbed(PhysicsWorld &world) {
 			return world.Disturbed;
 		}

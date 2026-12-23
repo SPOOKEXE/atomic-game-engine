@@ -91,10 +91,8 @@ for row = 0, CELLS do
 		table.insert(places, place)
 	end
 end
--- About its own middle, which is where the part is and where it is solid.
-local MIDDLE = Vector3.new(0, (low + high) / 2, 0)
 for _, place in places do
-	table.insert(ids, mesh:AddVertex(place - MIDDLE, NormalAt(place.X, place.Z)))
+	table.insert(ids, mesh:AddVertex(place, NormalAt(place.X, place.Z)))
 end
 for row = 0, CELLS - 1 do
 	for column = 1, CELLS do
@@ -105,13 +103,14 @@ for row = 0, CELLS - 1 do
 	end
 end
 
--- The mesh is fitted to the part's size, so a part of the mesh's own size leaves
--- every vertex where it was made.
+-- The mesh is fitted to the part's size with its middle on the part, drawn and
+-- solid alike, so a part of the mesh's own size in the middle of it leaves every
+-- vertex where it was made.
 local hill = Instance.new("MeshPart")
 hill.Name = "PaintedMeadow"
 hill.Anchored = true
 hill.Size = Vector3.new(SIDE, high - low, SIDE)
-hill.Position = MIDDLE
+hill.Position = Vector3.new(0, (low + high) / 2, 0)
 hill.MeshId = mesh.ContentId
 -- People and the brush meet the slope and not the box round it.
 hill.CollisionShape = Enum.ShapeKind.Mesh

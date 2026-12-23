@@ -3521,6 +3521,7 @@ namespace studio {
 						const size_t baked = engine::scene::RefreshEditableMeshCollision(store) +
 											 engine::scene::RefreshCompoundShapes(store);
 						if (baked != 0) engine::physics::MarkCollisionShapesChanged(store);
+						(void)engine::physics::SyncFittedCollision(store);
 					}
 				}
 

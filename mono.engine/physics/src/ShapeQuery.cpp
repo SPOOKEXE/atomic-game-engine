@@ -20,8 +20,8 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Query.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
 #include <algorithm>
@@ -71,21 +71,17 @@ namespace engine::physics {
 			return std::span<const uint32_t>{found}.first(count);
 		}
 
-		// The geometry a collider carries, resolved for a shape that is not in
-		// the world: a query's own volume.
-		ShapeInstance
-		QueryVolume(const ecs::Store &store, const scene::Collider &collider, const core::CFrame &frame) {
-			const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
-			const bool hull = shapes != nullptr && collider.Shape == scene::ShapeKind::Hull;
-			const bool mesh = shapes != nullptr && collider.Shape == scene::ShapeKind::Mesh;
-			const bool compound = shapes != nullptr && collider.Shape == scene::ShapeKind::Compound;
+		// The geometry a collider carries, as the part it belongs to draws it, or
+		// as authored for a query's own volume.
+		ShapeInstance QueryVolume(
+			const ecs::Store &store,
+			ecs::Entity part,
+			const scene::Collider &collider,
+			const core::CFrame &frame
+		) {
+			const scene::ColliderGeometry geometry = scene::ColliderShapes(store).Of(part, collider);
 			return ShapeInstance{
-				frame,
-				collider.Extent,
-				collider.Shape,
-				hull ? shapes->FindHull(collider.Geometry) : nullptr,
-				mesh ? shapes->FindMesh(collider.Geometry) : nullptr,
-				compound ? shapes->FindCompound(collider.Geometry) : nullptr,
+				frame, collider.Extent, collider.Shape, geometry.Hull, geometry.Mesh, geometry.Compound
 			};
 		}
 
@@ -660,9 +656,10 @@ namespace engine::physics {
 		const scene::Collider &collider,
 		const core::CFrame &frame,
 		const PhysicsQueryParams &params,
-		std::span<ecs::Entity> found
+		std::span<ecs::Entity> found,
+		ecs::Entity part
 	) {
-		return OverlapVolume(store, QueryVolume(store, collider, frame), params, found);
+		return OverlapVolume(store, QueryVolume(store, part, collider, frame), params, found);
 	}
 
 	std::optional<ColliderHit> ShapeCast(
@@ -670,9 +667,10 @@ namespace engine::physics {
 		const scene::Collider &collider,
 		const core::CFrame &from,
 		const core::Vector3 &motion,
-		const PhysicsQueryParams &params
+		const PhysicsQueryParams &params,
+		ecs::Entity part
 	) {
-		return CastVolume(store, QueryVolume(store, collider, from), motion, params);
+		return CastVolume(store, QueryVolume(store, part, collider, from), motion, params);
 	}
 
 	spatial::QueryResult ShapeCastAll(
@@ -681,13 +679,14 @@ namespace engine::physics {
 		const core::CFrame &from,
 		const core::Vector3 &motion,
 		const PhysicsQueryParams &params,
-		std::span<ColliderHit> hits
+		std::span<ColliderHit> hits,
+		ecs::Entity part
 	) {
 		static thread_local std::vector<ColliderHit> all;
 		all.clear();
 		const float distance = motion.Magnitude();
 		SweepVolume<false>(
-			store, QueryVolume(store, collider, from), motion, params, [&](const ColliderHit &hit) {
+			store, QueryVolume(store, part, collider, from), motion, params, [&](const ColliderHit &hit) {
 				all.push_back(hit);
 				return distance;
 			}
@@ -735,7 +734,7 @@ namespace engine::physics {
 		const auto *shape = store.Get<scene::Collider>(collider);
 		if (placed == nullptr || shape == nullptr || !Finite(point)) return std::nullopt;
 		const auto nearestOf = [&](ecs::Entity row, const scene::Collider &held, const core::CFrame &frame) {
-			const ShapeInstance volume = QueryVolume(store, held, frame);
+			const ShapeInstance volume = QueryVolume(store, row, held, frame);
 			// Far enough to reach the far corner of a soup from anywhere.
 			const core::AABB reach = ShapeReach(volume);
 			return NearestOn(
@@ -810,7 +809,9 @@ namespace engine::physics {
 		const size_t count = std::min(casts.size(), hits.size());
 		parallel::Jobs::For(count, SHAPE_QUERY_GRAIN, [&](size_t begin, size_t end) {
 			for (size_t at = begin; at < end; at++)
-				hits[at] = ShapeCast(store, casts[at].Shape, casts[at].From, casts[at].Motion, params);
+				hits[at] = ShapeCast(
+					store, casts[at].Shape, casts[at].From, casts[at].Motion, params, casts[at].Part
+				);
 		});
 	}
 
@@ -823,7 +824,9 @@ namespace engine::physics {
 	) {
 		AnswerInSlices(
 			volumes.size(), found, ranges, SHAPE_QUERY_GRAIN, [&](size_t at, std::span<ecs::Entity> slice) {
-				return OverlapShape(store, volumes[at].Shape, volumes[at].Frame, params, slice);
+				return OverlapShape(
+					store, volumes[at].Shape, volumes[at].Frame, params, slice, volumes[at].Part
+				);
 			}
 		);
 	}

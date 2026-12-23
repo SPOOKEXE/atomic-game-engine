@@ -30,15 +30,18 @@
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Ragdolls.hpp>
 #include <engine/physics/Solver.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <span>
 #include <stdexcept>
 #include <vector>
 
@@ -343,6 +346,11 @@ namespace engine::physics {
 		store.Observe<scene::RigidBody>();
 		store.Observe<scene::JointInstance>();
 		store.Observe<scene::WeldConstraint>();
+		// `scene::FittedShapes` places the baked shapes again from these.
+		store.Observe<scene::Visual>();
+		store.Observe<scene::Bounds>();
+		store.Observe<scene::EditableMesh>();
+		store.Observe<scene::EditableMeshFit>();
 	}
 
 	void SyncMeshCollision(ecs::Store &store) {
@@ -355,6 +363,37 @@ namespace engine::physics {
 		const size_t baked = scene::RefreshEditableMeshCollision(store, deferred) +
 							 scene::RefreshCompoundShapes(store, deferred);
 		if (baked != 0 || split) MarkCollisionShapesChanged(store);
+		// Outside a tick everything is fitted at once. In one, what the bakes left
+		// of their share, and never none.
+		uint64_t left = std::numeric_limits<uint64_t>::max();
+		const PhysicsWorkBudget *budget = PhysicsWorkBudgetOf(store);
+		const bool counted = budget != nullptr && budget->InProgress;
+		if (counted) {
+			const uint64_t share = budget->Limits.WorkPerTick / 2;
+			left = share - std::min(share, budget->Used);
+		}
+		const uint64_t placed = SyncFittedCollision(store, left);
+		// The first shape is placed whatever it costs, so the charge is capped: a
+		// mesh from content may be larger than any script could bake.
+		if (counted) ChargePhysicsWork(store, PhysicsWorkStage::EditableMesh, std::min(placed, left));
+	}
+
+	uint64_t SyncFittedCollision(ecs::Store &store, uint64_t limit) {
+		const scene::FittedShapes &fitted = scene::RefreshFittedShapes(store, limit);
+		const std::span<const ecs::Entity> moved = fitted.Moved();
+		const uint64_t placed = fitted.Placed();
+		if (moved.empty()) return placed;
+		const auto list = [&](PhysicsWorld &world) {
+			std::vector<ecs::Entity> &reshaped = PipelineInternals::Reshaped(world);
+			reshaped.insert(reshaped.end(), moved.begin(), moved.end());
+		};
+		if (PhysicsWorld *world = PreparedWorldMutable(store)) list(*world);
+		// The kept roots share the copies.
+		if (!ecs::Components::Find(core::Name{PHYSICS_ROOT_WORLDS_COMPONENT}).IsValid()) return placed;
+		if (PhysicsRootWorlds *roots = store.ResourceMutable<PhysicsRootWorlds>())
+			for (auto &[id, state] : roots->Roots)
+				list(state.World);
+		return placed;
 	}
 
 	void MarkCollisionShapesChanged(ecs::Store &store) {

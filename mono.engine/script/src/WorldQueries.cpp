@@ -227,7 +227,7 @@ namespace engine::script {
 		) {
 			const Vector3 travel = VectorAt(call, motion, "the direction");
 			const Asked asked(call, motion + 1, self);
-			AnswerOne(call, asked, physics::ShapeCast(call.World(), shape, from, travel, asked.Params));
+			AnswerOne(call, asked, physics::ShapeCast(call.World(), shape, from, travel, asked.Params, self));
 		}
 
 		// `workspace:Blockcast(cframe, size, direction, params)`: where a moving
@@ -291,7 +291,7 @@ namespace engine::script {
 			const Asked asked(call, params, self);
 			std::vector<Entity> found;
 			const auto result = AskGrowing(asked, found, [&](std::span<Entity> room) {
-				return physics::OverlapShape(call.World(), shape, frame, asked.Params, room);
+				return physics::OverlapShape(call.World(), shape, frame, asked.Params, room, self);
 			});
 			asked.Truncate(result.Overflowed);
 			call.ReturnInstances(std::span<const Entity>{found}.first(result.Written));
