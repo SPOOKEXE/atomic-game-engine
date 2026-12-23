@@ -214,7 +214,7 @@ void main() {
 	bool under = dot(waveNormal, eye) < 0.0 && view.Row.Eye.y < inWorld.y + 0.02;
 
 	vec2 flow = inFlow.xz;
-	vec3 normal = WaterMicroNormal(inWorld, waveNormal, flow, view.Row.Wind.xy, view.Row.Images.y, view.Row.Eye.w,
+	vec3 normal = WaterMicroNormal(inWorld, waveNormal, flow, body.Row.Wind.xy, view.Row.Images.y, view.Row.Eye.w,
 		footprint, body.Row.Look.z * (1.0 + inFlow.w * 2.0));
 
 	vec3 toSun = -normalize(view.Row.Sun.xyz);

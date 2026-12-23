@@ -79,6 +79,7 @@ namespace engine::render {
 		glm::vec4 Foam{};
 		glm::vec4 Look{};
 		glm::vec4 Rows{};
+		glm::vec4 Wind{};
 		std::array<WaterJoin, 2> Joins{};
 	};
 
@@ -152,7 +153,6 @@ namespace engine::render {
 		std::vector<WaterCells> Cells;
 		WaterWakes Wakes{};
 		uint32_t WakeCount = 0;
-		glm::vec2 Wind{};
 		// The water clock, wrapped at 1024 s.
 		float Seconds = 0.0f;
 		// Moves when anything above does, across every world.

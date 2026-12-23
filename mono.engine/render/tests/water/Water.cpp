@@ -2,16 +2,21 @@
 // from above and from below, and what a still or dry world costs.
 
 #include "../RenderFixture.hpp"
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
 #include "water/WaterGpu.hpp"
 
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/water/Water.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/environment/WeatherVortex.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/water/WaterStep.hpp>
+#include <engine/weather/Runtime.hpp>
 
 #include <SDL3/SDL_gpu.h>
 
@@ -271,4 +276,46 @@ TEST_CASE("water is drawn over, through and under", "[render][gpu][water][.]") {
 	CHECK(work[RenderCounter::WaterSurfaces] == before + 2);
 	CHECK(work[RenderCounter::WaterUploadBytes] > 0);
 	CHECK(Apart(sea, falls) > 0.5);
+}
+
+TEST_CASE("each body of water has the wind over it", "[render][gpu][water][.]") {
+	Scene scene;
+	const auto pond = [&](float x, float heading) {
+		const ecs::Entity body = scene.Add(scene::WaterShape::Rectangle, {24, 3, 24});
+		scene.Store.GetMutable<scene::Transform>(body)->Frame.Position = {x, 0, 0};
+		auto *waves = scene.Store.GetMutable<scene::WaterWaves>(body);
+		waves->Model = scene::WaterWaveModel::WindSea;
+		waves->WindSpeed = 8.0f;
+		waves->Direction = heading;
+	};
+	pond(-40, 0);
+	pond(40, 90);
+	const auto winds = [&] {
+		REQUIRE(SyncWater(scene.Fixture.Render, scene.Store, WORLD) == 2);
+		const auto &bodies = RendererAccess::State(scene.Fixture.Render)->Water->Find(WORLD)->Bodies;
+		return std::array{bodies[0].Row.Wind, bodies[1].Row.Wind};
+	};
+	// Without weather, the wind each sea is authored with.
+	const auto authored = winds();
+	CHECK(glm::length(authored[0] - glm::vec4{8, 0, 0, 0}) < 0.001f);
+	CHECK(glm::length(authored[1] - glm::vec4{0, 8, 0, 0}) < 0.001f);
+
+	// A tornado between the two blows opposite ways over them.
+	weather::RegisterWeatherRuntimeComponents();
+	const ecs::Entity layer =
+		scene.Store.CreateInstance(ecs::Classes::Find(core::Name("WeatherCompute")), "Weather");
+	REQUIRE(scene.Store.SetParent(
+		layer, scene::ServiceOf(scene.Store, ecs::Classes::Find(core::Name("Lighting")))
+	));
+	scene.Store.Set(layer, scene::WeatherClock{});
+	const ecs::Entity tornado =
+		scene.Store.CreateInstance(ecs::Classes::Find(core::Name("WeatherVortex")), "Tornado");
+	REQUIRE(scene.Store.SetParent(tornado, layer));
+	scene::WeatherVortex vortex;
+	vortex.TranslationMetresPerSecond = {};
+	scene.Store.Set(tornado, vortex);
+	const auto blown = winds();
+	INFO("west " << blown[0].x << ", " << blown[0].y << ", east " << blown[1].x << ", " << blown[1].y);
+	CHECK(blown[0].y * blown[1].y < 0.0f);
+	CHECK(std::fabs(blown[0].y - blown[1].y) > 20.0f);
 }

@@ -34,7 +34,7 @@ struct WaterView {
 	vec4 Shadow;
 	vec4 FogColour;
 	vec4 Fog;
-	// xy the wind over X and Z, z wakes, w unused.
+	// z wakes, the rest unused. A body has the wind over it.
 	vec4 Wind;
 };
 
@@ -72,6 +72,8 @@ struct WaterBodyRow {
 	vec4 Look;
 	// x sections or cells along X, y cells along Z, z metres a cell, w first row.
 	vec4 Rows;
+	// xy the wind over it along X and Z in metres a second, zw unused.
+	vec4 Wind;
 	// A river's first end and its last.
 	WaterJoin Joins[2];
 };

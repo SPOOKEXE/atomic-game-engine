@@ -417,9 +417,11 @@ state until v0.19.
 | `scene.ShaderLens` | 32 | 4 | yes | . | . | . | . | A placed spherical HDR image-warp region. It only bends what is behind it and adds no colour. Its lens shader name and numeric controls are authored world data; the renderer resolves a bounded value snapshot before presentation. |
 | `scene.ShaderSource` | 40 | 8 | yes | . | . | . | . | The fragment-stage GLSL a `ShaderScript` holds, verbatim and not interned, with a revision bumped on every write so a compiler knows when to rebuild. |
 | `scene.ShapedColliders` | 248 | 8 | yes | . | . | . | yes | Resource: the colliders whose shape is built from an editable mesh, and the geometry wanted as a compound, kept from what changed. Derived from the colliders. Never saved or sent. |
+| `scene.ShardCommons` | 376 | 8 | yes | . | . | . | . | Resource: the instances outside cells and the players this shard tells the others about, and what changed of them. Neither saved nor sent. |
 | `scene.ShardGhost` | 8 | 4 | yes | yes | . | . | . | On every instance of a copy that a shard holds of what is past its border: the shard that has the real one. Saved and never sent. |
 | `scene.ShardNeighbours` | 104 | 8 | yes | . | . | . | . | Resource: what a shard last told and heard from each of its neighbours about what is near the border. Neither saved nor sent. |
 | `scene.ShardPassenger` | 88 | 8 | yes | yes | . | . | yes | On a `Player` in a shard: the secret its client claims it with in the next shard, whether the client can go there yet, and the last input it had. Saved and never sent. |
+| `scene.ShardPlayers` | 32 | 8 | yes | . | . | . | . | Resource: players who came from or went to another shard, so a script hears of each of them once. Saved and never sent. |
 | `scene.Simulated` | 0 | 1 | . | . | . | . | yes | Tag meaning physics owns this body's motion. `Anchored = false` adds it and `Anchored = true` removes it; every dynamic query filters on its presence. |
 | `scene.SimulatedSubtrees` | 504 | 8 | yes | . | . | . | yes | Resource: the subtrees that simulate, which of them joints connect, and the cell list they are checked against. Derived from the tree. Never saved or sent. |
 | `scene.Skeleton` | 12 | 4 | yes | . | . | . | . | On a skinned drawable: what the file called the rig, and how many palette slots the mesh's vertex joint indices may name. `Bone` rows under it are the joints. |
@@ -549,6 +551,7 @@ state until v0.19.
 | `script.Program` | 40 | 8 | yes | . | . | . | yes | The mirrored text of the source a client-runnable script points at, with the path it was read for as the freshness key. Written only by the mirror pass. |
 | `script.RemoteTraffic` | 264 | 8 | yes | . | . | . | yes | Per-world singleton queues of `RemoteEvent` calls: a client's requests, the authority's pushes for each player, and arrivals no script listens to yet. A restored world starts with none. |
 | `script.ScriptClock` | 24 | 8 | yes | yes | . | . | yes | Per-world singleton script clock: the update rate, simulated time owed but not yet spent, and which world tick was last observed. |
+| `script.ShardCalls` | 96 | 8 | yes | . | . | . | yes | Per-world singleton remote calls of a split world on their way to another shard, and how many of each other shard's were heard. Never saved, so a shard that dies loses the ones it held. |
 | `script.SourceCache` | 40 | 8 | yes | . | . | . | yes | Per-world singleton table of script text keyed by asset path, in the order programs were first set, with a write counter that makes noticing a change cheap. |
 | `script.SourceRoot` | 32 | 8 | . | . | . | . | yes | Per-world singleton folder that relative script source paths are read from on a cache miss, set from a Rojo project file's folder. |
 | `script.TeleportBaggage` | 64 | 8 | yes | . | . | . | yes | Per-client singleton of what a leaving client keeps: the chosen and arrived teleport guis and the SetTeleportSetting values. The host copies it into the world the client arrives in. |
@@ -601,4 +604,4 @@ state until v0.19.
 
 ---
 
-507 components registered by the engine, 0 without a description.
+510 components registered by the engine, 0 without a description.
