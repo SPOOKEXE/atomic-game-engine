@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <utility>
 
 namespace engine::render {
@@ -94,6 +95,7 @@ namespace engine::render {
 		Shown.clear();
 		ShownLooks.clear();
 		AloneSlots.clear();
+		Cast.clear();
 		Last = {};
 		Sent = false;
 	}
@@ -385,53 +387,65 @@ namespace engine::render {
 		return false;
 	}
 
-	bool PartImpostors::Send(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command) {
-		if (Shown.empty() || Surface == nullptr) return false;
-		if (Sent) return true;
-		const std::vector<uint32_t> &residents = state.SlotAt(state.ActiveSlot).InstanceIndices;
-		const uint32_t count = uint32_t(Shown.size());
+	bool PartImpostors::RowBuffer::Send(
+		SDL_GPUDevice *device, SDL_GPUCommandBuffer *command, std::span<const ShownRow> rows
+	) {
+		const uint32_t count = uint32_t(rows.size());
 		if (Capacity < count) {
-			if (Buffer != nullptr) gpu::ReleaseBuffer(state.Device, std::exchange(Buffer, nullptr));
-			if (Transfer != nullptr)
-				gpu::ReleaseTransferBuffer(state.Device, std::exchange(Transfer, nullptr));
+			Release(device);
 			Capacity = std::max(count + count / 2, 256u);
 			SDL_GPUBufferCreateInfo info{};
 			info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
 			info.size = Capacity * uint32_t(sizeof(ShownRow));
-			Buffer = gpu::CreateBuffer(state.Device, &info);
+			Buffer = gpu::CreateBuffer(device, &info);
 			SDL_GPUTransferBufferCreateInfo upload{};
 			upload.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
 			upload.size = info.size;
-			Transfer = gpu::CreateTransferBuffer(state.Device, &upload);
+			Transfer = gpu::CreateTransferBuffer(device, &upload);
 		}
-		auto *const mapped =
-			Buffer != nullptr && Transfer != nullptr
-				? static_cast<ShownRow *>(SDL_MapGPUTransferBuffer(state.Device, Transfer, true))
-				: nullptr;
+		void *const mapped = Buffer != nullptr && Transfer != nullptr
+								 ? SDL_MapGPUTransferBuffer(device, Transfer, true)
+								 : nullptr;
 		if (mapped == nullptr) {
 			ENGINE_WARN("impostors: no buffer of {} rows: {}", count, SDL_GetError());
 			Capacity = 0;
 			return false;
 		}
-		for (uint32_t shown = 0; shown < count; ++shown) {
-			const uint32_t resident = residents[state.SceneSlotOfSource[Shown[shown].Row]];
-			mapped[shown] = {resident, Shown[shown].Fade};
-			if (Shown[shown].Fade == PART_IMPOSTOR_WHOLE) AloneSlots.push_back(resident);
-		}
-		SDL_UnmapGPUTransferBuffer(state.Device, Transfer);
+		std::memcpy(mapped, rows.data(), rows.size_bytes());
+		SDL_UnmapGPUTransferBuffer(device, Transfer);
 		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
 		if (copy == nullptr) return false;
 		const SDL_GPUTransferBufferLocation from{Transfer, 0};
-		const SDL_GPUBufferRegion to{Buffer, 0, count * uint32_t(sizeof(ShownRow))};
+		const SDL_GPUBufferRegion to{Buffer, 0, uint32_t(rows.size_bytes())};
 		gpu::UploadBuffer(copy, &from, &to, true, "part impostors");
 		SDL_EndGPUCopyPass(copy);
-		Sent = true;
 		return true;
 	}
 
-	void PartImpostors::BindShown(RendererAccess::Impl &state, SDL_GPURenderPass *pass) {
+	void PartImpostors::RowBuffer::Release(SDL_GPUDevice *device) {
+		if (Buffer != nullptr) gpu::ReleaseBuffer(device, std::exchange(Buffer, nullptr));
+		if (Transfer != nullptr) gpu::ReleaseTransferBuffer(device, std::exchange(Transfer, nullptr));
+		Capacity = 0;
+	}
+
+	void
+	PartImpostors::BindRows(RendererAccess::Impl &state, SDL_GPURenderPass *pass, const RowBuffer &rows) {
 		state.BindInstanceBuffers(pass);
-		SDL_BindGPUVertexStorageBuffers(pass, 4, &Buffer, 1);
+		SDL_BindGPUVertexStorageBuffers(pass, 4, &rows.Buffer, 1);
+	}
+
+	bool PartImpostors::Send(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command) {
+		if (Shown.empty() || Surface == nullptr) return false;
+		if (Sent) return true;
+		const std::vector<uint32_t> &residents = state.SlotAt(state.ActiveSlot).InstanceIndices;
+		std::vector<ShownRow> rows(Shown.size());
+		for (size_t shown = 0; shown < Shown.size(); ++shown)
+			rows[shown] = {residents[state.SceneSlotOfSource[Shown[shown].Row]], Shown[shown].Fade};
+		if (!Rows.Send(state.Device, command, rows)) return false;
+		for (const ShownRow &row : rows)
+			if (row.Fade == PART_IMPOSTOR_WHOLE) AloneSlots.push_back(row.Row);
+		Sent = true;
+		return true;
 	}
 
 	uint32_t PartImpostors::Draw(
@@ -443,7 +457,7 @@ namespace engine::render {
 	) {
 		if (!Sent) return 0;
 		state.Graphics.Bind(pass, Surface, formats);
-		BindShown(state, pass);
+		BindRows(state, pass, Rows);
 		SDL_PushGPUVertexUniformData(command, 0, &viewProjection, sizeof(viewProjection));
 		const glm::vec4 from = ImpostorEye(viewProjection);
 		uint32_t calls = 0;
@@ -505,7 +519,7 @@ namespace engine::render {
 		}
 		if (Motion == nullptr) return 0;
 		state.Graphics.Bind(pass, Motion, formats);
-		BindShown(state, pass);
+		BindRows(state, pass, Rows);
 		SDL_BindGPUVertexStorageBuffers(pass, 6, before.data(), Uint32(before.size()));
 		SDL_PushGPUVertexUniformData(command, 0, &views, sizeof(views));
 		SDL_PushGPUFragmentUniformData(command, 0, &views, sizeof(views));
@@ -524,11 +538,101 @@ namespace engine::render {
 		return calls;
 	}
 
+	// --- The sun's far map ----------------------------------------------------
+
+	bool PartImpostors::HasAtlas() const {
+		return std::ranges::any_of(Looks, [](const Look &look) { return look.Atlas != nullptr; });
+	}
+
+	uint32_t PartImpostors::ShadowLook(
+		const RendererAccess::Impl &state, const View &view, const scene::DrawInstance &row, float focal
+	) const {
+		const float across = 2.0f * row.HalfExtent.Magnitude() * focal;
+		if (across > scene::IMPOSTOR_PIXELS ||
+			(state.ImpostorsEverywhere ? row.LodImpostorDistance < 0.0f : !scene::MayEndInImpostor(row)) ||
+			!PartImpostorPlain(row))
+			return NO_LOOK;
+		const auto found = LookRows.find(PartImpostorKey(row));
+		if (found == LookRows.end()) return NO_LOOK;
+		const Look &look = Looks[found->second];
+		if (look.Atlas == nullptr || across > look.Pixels) return NO_LOOK;
+		if (state.MeshDeform != nullptr && state.MeshDeform->HasDeformed() &&
+			state.MeshDeform->SkinWord(
+				row.SourceWorld.IsValid() ? row.SourceWorld : view.WorldName, row.Source, *look.Mesh
+			) != UINT32_MAX)
+			return NO_LOOK;
+		return found->second;
+	}
+
+	bool PartImpostors::SendShadows(
+		RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, std::span<const ShadowRow> rows
+	) {
+		Cast.clear();
+		if (rows.empty()) return true;
+		if (!std::exchange(ShadowTried, true)) {
+			SDL_GPUShader *const vertex =
+				state.LoadShader("part-impostor.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
+			SDL_GPUShader *const fragment =
+				state.LoadShader("impostor-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
+			if (vertex != nullptr && fragment != nullptr) {
+				SDL_GPUGraphicsPipelineCreateInfo info = state.VariantShadowInfo;
+				info.vertex_shader = vertex;
+				info.fragment_shader = fragment;
+				info.vertex_input_state = {};
+				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+				Shadow = state.Graphics.Create(info);
+			}
+			state.Graphics.ReleaseShader(vertex);
+			state.Graphics.ReleaseShader(fragment);
+			if (Shadow == nullptr) ENGINE_WARN("impostors: parts cast their meshes: {}", SDL_GetError());
+		}
+		if (Shadow == nullptr) return false;
+		// Each look's rows together.
+		std::vector<uint32_t> places(Looks.size() + 1);
+		for (const ShadowRow &row : rows)
+			++places[row.Look + 1];
+		for (uint32_t look = 0; look < Looks.size(); ++look) {
+			const uint32_t count = places[look + 1];
+			places[look + 1] += places[look];
+			if (count != 0) Cast.push_back({look, places[look], count});
+		}
+		std::vector<ShownRow> sorted(rows.size());
+		for (const ShadowRow &row : rows)
+			sorted[places[row.Look]++] = {row.Resident, PART_IMPOSTOR_WHOLE};
+		if (ShadowRows.Send(state.Device, command, sorted)) return true;
+		Cast.clear();
+		return false;
+	}
+
+	uint32_t PartImpostors::DrawShadows(
+		RendererAccess::Impl &state,
+		SDL_GPUCommandBuffer *command,
+		SDL_GPURenderPass *pass,
+		const glm::mat4 &viewProjection,
+		TargetFormats formats
+	) {
+		if (Cast.empty()) return 0;
+		state.Graphics.Bind(pass, Shadow, formats);
+		BindRows(state, pass, ShadowRows);
+		SDL_PushGPUVertexUniformData(command, 0, &viewProjection, sizeof(viewProjection));
+		SDL_PushGPUFragmentUniformData(command, 0, &viewProjection, sizeof(viewProjection));
+		const glm::vec4 from = ImpostorEye(viewProjection);
+		for (const CastRun &run : Cast) {
+			const ImpostorAtlas &atlas = *Looks[run.Look].Atlas;
+			state.Impostors->Bind(pass, atlas);
+			const ImpostorLookUniforms seen{
+				from, glm::vec4(atlas.Box.Centre, 0.0f), glm::vec4(atlas.Box.Half, 0.0f)
+			};
+			SDL_PushGPUVertexUniformData(command, 1, &seen, sizeof(seen));
+			SDL_DrawGPUPrimitives(pass, 6, run.Count, 0, run.First);
+		}
+		return uint32_t(Cast.size());
+	}
+
 	void PartImpostors::Release(SDL_GPUDevice *device) {
 		Clear();
-		if (Buffer != nullptr) gpu::ReleaseBuffer(device, std::exchange(Buffer, nullptr));
-		if (Transfer != nullptr) gpu::ReleaseTransferBuffer(device, std::exchange(Transfer, nullptr));
-		Capacity = 0;
+		Rows.Release(device);
+		ShadowRows.Release(device);
 	}
 
 	void ReleasePartImpostors(RendererAccess::Impl &state) {

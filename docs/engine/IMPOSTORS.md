@@ -52,8 +52,9 @@ that has one as it, from near, to look for faults.
 ## How it is made
 
 The first time something far wants one, the device draws the mesh from 256
-directions into one set of three images, one row of 16 views a frame. A view is 64
-pixels wide. The directions are the points of a square folded into an octahedron,
+directions into one set of three images, one row of 16 views a frame. A mesh of more
+than 62,500 triangles gets fewer views a frame, so that no frame draws over a million
+triangles for it; one over a million draws one view a frame. A view is 64 pixels wide. The directions are the points of a square folded into an octahedron,
 so neighbours in the image are neighbours in angle and the whole sphere is covered.
 The images hold colour, normal and depth, and roughness, metalness and how open a
 place is to the sky.
@@ -84,7 +85,8 @@ so a mesh without a place keeps its simplest level. While something is baked, 21
 MiB more are held, and given back 240 frames later.
 
 Measured by `mono.engine/render/tests/impostor/ImpostorCost.cpp`: `dev` preset, RTX
-4090, 1920 by 1080, on a machine busy with other builds (load average 75 to 84). The
+4090, 1920 by 1080, on a machine busy with other builds (load average 75 to 84, and 40
+for the parts). The
 same view is drawn without impostors and with them by turns, 180 frames each. Triangles
 and draws are exact. Times are the median, and the worst frame in brackets.
 
@@ -100,22 +102,26 @@ and draws are exact. Times are the median, and the worst frame in brackets.
 | **10,000 parts of 20 meshes** | | |
 | Triangles | 6,681,564 | 335,450 |
 | Draws | 50 | 63 |
-| Camera passes, GPU | 5.10 ms (17.8) | 3.35 ms (7.7 at most) |
-| Camera passes, CPU | 6.0 ms | 1.8 ms |
-| All passes, GPU | 10.3 ms (28.5) | 9.1 ms (18.5) |
+| Camera passes, GPU | 6.34 ms (7.45) | 2.75 ms (4.0 at most) |
+| Camera passes, CPU | 5.0 ms | 1.8 ms |
+| The sun's far map, GPU | 4.73 ms (6.00) | 0.45 ms (0.50) |
+| All passes, GPU | 12.4 ms (14.8) | 4.6 ms (5.8) |
 | Atlases | none | 256 MiB |
 
-The GPU ran at a low clock for this scene, 390 MHz in the middle, so its times are longer
+The GPU's clock moves with its load and was low for this scene, so its times are longer
 than under load in a game. Compare the columns and not the numbers with other pages.
 
 In the second scene 7,027 of the parts are impostors, in 16 draws. Only 16 of its 20
-meshes can have an atlas at a time, so the others stay meshes. The shadows of parts are
-meshes in both columns, which is why the whole frame gains less than the camera.
+meshes can have an atlas at a time, so the others stay meshes, in the shadow too.
 
 **One bake** of a tree with 8,986 triangles takes 19 frames, 124 ms when nothing waits
 between them. While it runs a frame takes 5.5 ms where it took 4.9 ms, and the worst frame
 18.5 ms where it was 16.5 ms. The bake itself is 0.08 ms on the GPU (0.68) and 0.09 ms on
 the CPU. The first bake after a start is no slower: its longest frame was 14.6 ms.
+
+A mesh of a million triangles takes 293 frames of 0.25 ms on the GPU (0.32). When a frame
+drew 16 views of any mesh it was 19 frames of 3.97 ms. Its two million vertices are read
+first, 100,000 a frame.
 
 **From how many triangles it pays**, counted in the simplest level, with ten thousand on
 the screen and the time of the camera passes on the GPU:
@@ -142,9 +148,10 @@ place in memory for another.
   that: the nearest view alone brings half up to 0.57, but it lets a crate crawl 1.7
   times as much as its mesh when one turns past it. Giving that view more weight does
   the same, so the plain mix stays.
-- Shadows of parts, mirrors, doorways and the pictures inside a wormhole's mouth
-  draw the mesh. Plants cast their impostor into the far sun map and their mesh
-  into the near one.
+- The sun's near map, the shadows of lamps, mirrors, doorways and the pictures inside a
+  wormhole's mouth draw the mesh.
+- A part casts its impostor into the sun's far map once the camera has an atlas for its
+  look, and its mesh until then.
 - Leaves do not flutter in an impostor. The plant still leans.
 - A pipeline without the `impostors` node, and one whose scene pass is the
   `forward` node, draws meshes only.

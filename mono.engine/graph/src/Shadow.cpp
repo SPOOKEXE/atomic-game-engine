@@ -215,6 +215,36 @@ namespace engine::graph {
 		return projection * view;
 	}
 
+	ShadowCasterTest::ShadowCasterTest(const glm::mat4 &light, uint32_t texels, float least)
+		: Least(texels == 0 ? 0.0f : least / float(texels)) {
+		const auto axis = [&](int row) {
+			const core::Vector3 way{light[0][row], light[1][row], light[2][row]};
+			return Axis{way, way.Magnitude(), light[3][row]};
+		};
+		Across = axis(0);
+		Up = axis(1);
+	}
+
+	bool ShadowCasterTest::Casts(const scene::DrawInstance &instance) const {
+		// The sphere around the box first, which needs no rotation. It answers for
+		// nearly everything.
+		const float radius = instance.HalfExtent.Magnitude();
+		const core::Vector3 at = instance.Frame.Position;
+		for (const Axis *axis : {&Across, &Up}) {
+			const float middle = axis->Way.X * at.X + axis->Way.Y * at.Y + axis->Way.Z * at.Z + axis->Offset;
+			if (std::abs(middle) > 1.0f + radius * axis->Length) return false;
+		}
+		if (Least <= 0.0f) return true;
+		if (radius * std::max(Across.Length, Up.Length) < Least) return false;
+		const core::Vector3 half = instance.HalfExtent;
+		if (std::min({half.X, half.Y, half.Z}) * std::min(Across.Length, Up.Length) >= Least) return true;
+		const auto width = [&](const Axis &axis) {
+			const core::Vector3 way = instance.Frame.VectorToObjectSpace(axis.Way);
+			return std::abs(way.X) * half.X + std::abs(way.Y) * half.Y + std::abs(way.Z) * half.Z;
+		};
+		return width(Across) >= Least || width(Up) >= Least;
+	}
+
 	core::AABB DirectionalShadowDomain(const core::AABB &world, const core::Vector3 &eye, float reach) {
 		const float worldRadius = world.Size().Magnitude() * 0.5f;
 		if (!(reach > 0.0f) || !(worldRadius > reach * 2.0f)) return world;

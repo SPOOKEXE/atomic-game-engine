@@ -361,3 +361,33 @@ TEST_CASE("a small world keeps its whole-world shadow fit", "[graph][shadow]") {
 	CHECK(domain.Minimum == world.Minimum);
 	CHECK(domain.Maximum == world.Maximum);
 }
+
+TEST_CASE("a shadow map is asked only for what can darken it", "[graph][shadow]") {
+	using engine::graph::ShadowCasterTest;
+	const Vector3 down{0.0f, -1.0f, 0.0f};
+	// A map of 64 texels, each of two metres or a little more.
+	const AABB world = AABB::FromCentre(Vector3::Zero, Vector3{36.0f, 36.0f, 36.0f});
+	const glm::mat4 light = FitDirectionalLight(world, down, 64);
+	const float texel = TexelWidth(light) * 2048.0f / 64.0f;
+	const ShadowCasterTest any(light, 64, 0.0f), whole(light, 64, 1.0f);
+
+	CHECK(any.Casts(At({0.0f, 0.0f, 0.0f}, 0.001f)));
+	CHECK(any.Casts(At({0.0f, 5000.0f, 0.0f})));
+	CHECK(any.Casts(At({0.0f, -5000.0f, 0.0f})));
+	CHECK_FALSE(any.Casts(At({5000.0f, 0.0f, 0.0f})));
+	CHECK_FALSE(any.Casts(At({0.0f, 0.0f, -5000.0f})));
+	// Its middle is outside and a corner is not.
+	CHECK(any.Casts(At({texel * 33.0f, 0.0f, 0.0f}, texel * 2.0f)));
+
+	CHECK(whole.Casts(At({0.0f, 0.0f, 0.0f}, texel * 0.51f)));
+	CHECK_FALSE(whole.Casts(At({0.0f, 0.0f, 0.0f}, texel * 0.49f)));
+	// A pole under a sun straight above is as small as its top, and long once it
+	// lies down.
+	DrawInstance pole = At({0.0f, 0.0f, 0.0f});
+	pole.HalfExtent = {0.1f, texel * 3.0f, 0.1f};
+	CHECK_FALSE(whole.Casts(pole));
+	pole.Frame = CFrame::Angles(1.57f, 0.0f, 0.0f);
+	CHECK(whole.Casts(pole));
+	pole.Frame = CFrame::Angles(0.0f, 0.0f, 1.57f);
+	CHECK(whole.Casts(pole));
+}

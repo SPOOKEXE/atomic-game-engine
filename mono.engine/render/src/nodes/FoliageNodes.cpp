@@ -5,6 +5,7 @@
 #include "capture/ViewPreparation.hpp"
 #include "capture/ViewRecording.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "impostor/PartImpostors.hpp"
 #include "resources/Primitives.hpp"
 
 #include <engine/core/Log.hpp>
@@ -130,8 +131,10 @@ namespace engine::render {
 		SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
 	}
 
-	bool ViewRecording::RecordFarFoliageShadow(const AtlasQuadrant &region) {
-		if (State->Foliage == nullptr || !State->Foliage->Draws(FoliageEye::SunFar)) return true;
+	bool ViewRecording::RecordFarFoliageShadow(const AtlasQuadrant &region, bool parts) {
+		const bool plants = State->Foliage != nullptr && State->Foliage->Draws(FoliageEye::SunFar);
+		parts = parts && State->PartImpostorDraws != nullptr && State->PartImpostorDraws->CastsShadows();
+		if (!plants && !parts) return true;
 		SDL_GPUDepthStencilTargetInfo target{};
 		target.texture = State->BeamTexture;
 		target.load_op = SDL_GPU_LOADOP_LOAD;
@@ -144,14 +147,15 @@ namespace engine::render {
 		const SDL_Rect scissor{int(region.X), int(region.Y), int(region.Width), int(region.Height)};
 		SDL_SetGPUViewport(pass, &viewport);
 		SDL_SetGPUScissor(pass, &scissor);
-		Result.DrawCalls += State->Foliage->Draw(
-			*State,
-			Live.Command,
-			pass,
-			FoliageEye::SunFar,
-			Prepared.FarLightViewProjection,
-			PackDepthFormat(State->DepthFormat)
-		);
+		const TargetFormats formats = PackDepthFormat(State->DepthFormat);
+		if (plants)
+			Result.DrawCalls += State->Foliage->Draw(
+				*State, Live.Command, pass, FoliageEye::SunFar, Prepared.FarLightViewProjection, formats
+			);
+		if (parts)
+			Result.DrawCalls += State->PartImpostorDraws->DrawShadows(
+				*State, Live.Command, pass, Prepared.FarLightViewProjection, formats
+			);
 		SDL_EndGPURenderPass(pass);
 		return true;
 	}

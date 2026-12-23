@@ -112,10 +112,20 @@ What rays meet is thinned by how large it looks from the camera:
 
 ## Known limits
 
+- A world too large for one map of the sun has a second one over all of it, 1,024 texels
+  wide. A thing narrower than one of those texels casts a shadow near the eye only.
 - Rays run as compute shaders on any device. SDL_GPU has no hardware tracing.
 - Things far off keep their textures. The average colour that should stand in for them is
   found only by a host that keeps copies of its images, which the client does not. For the
   same reason a haze of plants wears one plain green in place of its textures.
+- A part with a shader or a ground material is one plain colour to a ray: the average of
+  what it shows from its six sides. The light it throws on other things is right on the
+  whole, but in a traced mirror and in the `reference-trace` frame its pattern is missing.
+  Seen by the camera it looks as in the raster frame.
+- That colour is found some frames after the part appears, and is middle grey until then.
+  It is taken once, so a shader that changes with time keeps the colour it had.
+- A shader that glows gives rays no light. One that cuts holes, or is a whole program of
+  its own, leaves the part the colour it has without the shader.
 - A plain window, smoke or a particle is drawn over the traced picture as in the raster
   frame, and is not lit by rays.
 - Clouds shadow the ground in the `ray-trace` frames, not in `Path Traced`.

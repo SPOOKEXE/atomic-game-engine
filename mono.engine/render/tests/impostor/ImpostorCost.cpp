@@ -8,6 +8,7 @@
 #include "RendererState.hpp"
 #include "foliage/FoliageDevice.hpp"
 #include "impostor/PartImpostors.hpp"
+#include "nodes/SunCasters.hpp"
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -45,9 +46,7 @@ namespace {
 		return values.empty() ? 0.0 : *std::ranges::max_element(values);
 	}
 
-	constexpr std::array<const char *, 5> PASSES{
-		"shadow", "gbuffer", "foliage", "impostors", "shadow.far"
-	};
+	constexpr std::array<const char *, 5> PASSES{"shadow", "gbuffer", "foliage", "impostors", "shadow.far"};
 
 	// What some frames took, in milliseconds.
 	struct CostSamples {
@@ -352,9 +351,12 @@ TEST_CASE("what the shadows of a wide land cost", "[.][render][shadowcost][gpu]"
 		// The widest half extent that casts, in metres, and whether the hills do.
 		float Least, Most;
 		bool Hills;
+		// As `SunCasters::FarTexels`.
+		float Texels = 1.0f;
 	};
-	constexpr std::array<Casters, 4> CASTERS{
+	constexpr std::array<Casters, 5> CASTERS{
 		{{"everything casts", 0.0f, 1.0e9f, true},
+		 {"and nothing is left out", 0.0f, 1.0e9f, true, 0.0f},
 		 {"only the hills cast", 1.0e9f, 1.0e9f, true},
 		 {"only things under 4 m", 0.0f, 4.0f, false},
 		 {"only things over 4 m", 4.0f, 1.0e9f, false}}
@@ -371,9 +373,11 @@ TEST_CASE("what the shadows of a wide land cost", "[.][render][shadowcost][gpu]"
 			}
 			stage.Eye.Instances = land.Rows;
 			++stage.Eye.InstanceRevision;
-			for (int frame = 0; frame < 5; ++frame)
+			stage.Frame(nullptr);
+			RendererAccess::State(stage.Device.Render)->SunPicks->FarTexels = casters.Texels;
+			for (int frame = 0; frame < 4; ++frame)
 				stage.Frame(nullptr);
-			for (int frame = 0; frame < 12; ++frame)
+			for (int frame = 0; frame < 10; ++frame)
 				stage.Frame(&cost[which]);
 		}
 	for (size_t which = 0; which < CASTERS.size(); ++which)

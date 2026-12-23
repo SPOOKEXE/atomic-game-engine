@@ -102,6 +102,13 @@ namespace engine::render {
 	struct ReflectionResources;
 	struct HighlightResources;
 	struct InstanceMask;
+	class SunCasters;
+	// Some of the draw slots, as a closed-up stream of their resident rows. `Before`
+	// holds where the rows of each slot start in it, and one more entry at the end.
+	struct SlotPicks {
+		SDL_GPUBuffer *Indices = nullptr;
+		std::span<const uint32_t> Before;
+	};
 	struct DecalResources;
 	struct TemporalResources;
 	struct ParticleMeshResources;
@@ -1897,6 +1904,8 @@ namespace engine::render {
 		// Which rows cover a pixel, for highlights and decals. See
 		// `nodes/InstanceMask.hpp`.
 		std::shared_ptr<InstanceMask> RowMask;
+		// Which casters each map of the sun draws. See `nodes/SunCasters.hpp`.
+		std::shared_ptr<SunCasters> SunPicks;
 		// Its pipelines without and with the depth test, and their packed-mesh
 		// twins, which `DrawSlots` swaps a packed mesh onto. Null until the first
 		// mask is drawn.
@@ -4031,6 +4040,10 @@ namespace engine::render {
 		// and around its batched terminal panes; indirect phases ignore it,
 		// because their argument buffers count every slot.
 		std::span<const uint8_t> SecondarySlotMask;
+		// The slots the next `DrawSlots` draw, or null for all. Unlike the mask it
+		// leaves runs whole; it must cover every slot asked for. Also what
+		// `BindInstanceBuffers` binds. Indirect phases ignore it.
+		const SlotPicks *SecondarySlotPicks = nullptr;
 
 		uint32_t DrawSlots(
 			SDL_GPUCommandBuffer *command,
