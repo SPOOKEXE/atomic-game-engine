@@ -22,6 +22,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <optional>
 #include <span>
 #include <string>
@@ -39,6 +40,7 @@ namespace engine::script {
 
 		[[noreturn]] void RefuseMaskCall(ScriptCall &call, const std::string &message) {
 			call.Raise(message.c_str());
+			std::abort();
 		}
 
 		// Raises on a client, whose paint the server would overwrite.

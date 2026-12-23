@@ -75,13 +75,13 @@ namespace engine::scene {
 		// The key or gamepad control. A key may be named by `Key` instead.
 		KeyCode Code = KeyCode::Unknown;
 		// "left", "right" or "middle".
-		std::string Button;
+		std::string Button{};
 		// The platform's name of a key, for a caller that has no `KeyCode`.
-		std::string Key;
+		std::string Key{};
 		// Committed text.
-		std::string Text;
+		std::string Text{};
 		// Modifier keys held with the event: "shift", "control", "alt", "gui".
-		std::vector<std::string> Modifiers;
+		std::vector<std::string> Modifiers{};
 	};
 
 	// What an emulated finger does. `Tap` is a down now and an up on the host's next

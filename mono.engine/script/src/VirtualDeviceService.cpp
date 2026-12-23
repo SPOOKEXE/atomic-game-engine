@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 
 namespace engine::script {
@@ -940,6 +941,7 @@ namespace engine::script {
 
 	VirtualDeviceHost &ScriptCall::Devices() {
 		Raise("virtual devices are not supported by this adapter");
+		std::abort();
 	}
 
 	RawSampleSize MeasureRawSample(const ScriptValue &value) {

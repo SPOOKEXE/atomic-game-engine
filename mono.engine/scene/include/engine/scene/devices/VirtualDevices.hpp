@@ -170,13 +170,13 @@ namespace engine::scene {
 		// Whether a sample may leave it out, which sets it to `Default`.
 		bool Optional = false;
 		// Lowest allowed number, applied to each component of a vector.
-		std::optional<double> Minimum;
+		std::optional<double> Minimum{};
 		// Highest allowed number, applied to each component of a vector.
-		std::optional<double> Maximum;
+		std::optional<double> Maximum{};
 		// What one unit means, for people and tools. Not interpreted.
-		std::string Units;
+		std::string Units{};
 		// Which coordinate space it is in, for people and tools. Not interpreted.
-		std::string Space;
+		std::string Space{};
 
 		// Whether two declarations are the same declaration.
 		bool operator==(const VirtualDeviceField &other) const = default;
@@ -198,7 +198,7 @@ namespace engine::scene {
 		// `ScriptCall::RuntimeIdentity`.
 		uint64_t Runtime = 0;
 		// The script whose code was running, or null for the command bar and for hosts.
-		ecs::Entity Script;
+		ecs::Entity Script{};
 
 		// Whether two owners are the same script in the same runtime.
 		bool operator==(const VirtualDeviceOwner &other) const = default;
@@ -259,9 +259,9 @@ namespace engine::scene {
 		bool ServerLocal = false;
 		// The host bridge source allowed to feed it, or empty for scripts only. One live device takes a
 		// source.
-		std::string ExternalSource;
+		std::string ExternalSource{};
 		// Corrections, or an empty name for none.
-		VirtualDeviceProfile Profile;
+		VirtualDeviceProfile Profile{};
 	};
 
 	// Where a sample came from, as its producer describes it.

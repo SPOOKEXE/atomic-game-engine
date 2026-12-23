@@ -686,7 +686,9 @@ TEST_CASE(
 	world.Box(hidden, 0.0f, 0.0f, 400.0f, 400.0f);
 	world.Data.GetMutable<Element>(hidden)->Visible = false;
 	world.Box(sign, 0.0f, 0.0f, 400.0f, 400.0f);
-	world.Data.Set(spatial, SpatialCanvas{.Size = Vector2{200.0f, 100.0f}});
+	SpatialCanvas canvas;
+	canvas.Size = Vector2{200.0f, 100.0f};
+	world.Data.Set(spatial, canvas);
 	world.Compile();
 
 	std::vector<ScreenElement> found;
