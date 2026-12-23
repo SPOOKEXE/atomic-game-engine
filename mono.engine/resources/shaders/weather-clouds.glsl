@@ -4,6 +4,7 @@
 // The cloud march and its bake variant share every field read. The march
 // is `weather-clouds.comp`; `weather-bake.comp` defines WEATHER_BAKE.
 
+#include "projection.glsl"
 #include "weather-common.glsl"
 // The bake variant (`weather-bake.comp`) has no samplers, so its buffers
 // start at binding 0.
@@ -519,8 +520,8 @@ void main() {
 	float sceneDepth = texelFetch(depthImage, depthPixel, 0).r;
 	vec3 delta = FromEye(uv, sceneDepth);
 	float rayLength = length(delta);
-	float maximum = sceneDepth >= 0.9999995 ? max(pass.Maximum.w, rayLength) : rayLength;
-	vec4 metadata = vec4(sceneDepth >= .9999995 ? 1.0 : 0.0, 0.0, min(rayLength, 65504.0), 0.0);
+	float maximum = NothingDrawn(sceneDepth) ? max(pass.Maximum.w, rayLength) : rayLength;
+	vec4 metadata = vec4(NothingDrawn(sceneDepth) ? 1.0 : 0.0, 0.0, min(rayLength, 65504.0), 0.0);
 	imageStore(outputImage, pixel, vec4(0.0, 0.0, 0.0, 1.0));
 	imageStore(cloudDepthImage, pixel, metadata);
 	// A stateful replay awaiting validation publishes a neutral initialized layer.

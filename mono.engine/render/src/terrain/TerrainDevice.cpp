@@ -35,6 +35,8 @@ namespace engine::render {
 
 		// `GROUND_WRAP` of `engine-ground.glsl`.
 		constexpr double TERRAIN_MAP_WRAP = 65.0;
+		// `GROUND_WIDER` to the power of `GROUND_SIZES`.
+		constexpr double TERRAIN_MAP_WRAPS = 32768.0;
 		// The noise at the layers' edges repeats after this many metres.
 		constexpr double TERRAIN_WRAP = 65536.0;
 		// Frames a ground nobody shows is kept.
@@ -447,6 +449,9 @@ namespace engine::render {
 				Wrapped(anchor[2] / tile, TERRAIN_MAP_WRAP),
 				layer.TileSize
 			};
+			for (int axis = 0; axis < 3; ++axis)
+				colours.Wraps[index][axis] =
+					Wrapped(std::floor(anchor[size_t(axis)] / tile / TERRAIN_MAP_WRAP), TERRAIN_MAP_WRAPS);
 		}
 		return colours;
 	}

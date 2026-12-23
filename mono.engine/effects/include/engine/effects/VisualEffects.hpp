@@ -43,6 +43,7 @@
 #include <cstdint>
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace engine::core {
@@ -142,6 +143,9 @@ namespace engine::effects {
 	inline constexpr size_t MAX_EFFECT_FLASHES = 32;
 	// Effects inside effects.
 	inline constexpr int MAX_EFFECT_DEPTH = 8;
+	// The most events of one effect that can happen: enabled ones, aimed at something.
+	// One with more does not play.
+	inline constexpr size_t MAX_EFFECT_EVENTS = 1024;
 
 	// What each machine keeps for the effects it plays. A resource.
 	struct EffectRuns {
@@ -210,6 +214,8 @@ namespace engine::effects {
 		uint64_t Seen = 0;
 		// Times an event could not happen for want of room.
 		uint64_t Refused = 0;
+		// Effects with more than `MAX_EFFECT_EVENTS`, each told of once.
+		std::unordered_set<uint64_t> Overfull;
 	};
 
 	// Plays an effect from its start, or from `seconds` in. On a client an effect the

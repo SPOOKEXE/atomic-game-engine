@@ -233,6 +233,8 @@ namespace engine::render {
 		glm::vec4 PictureRect{1.0f, 1.0f, 0.0f, 0.0f};
 		// Picture 2: world to the picture's clip space.
 		glm::mat4 PictureFromWorld{1.0f};
+		// xy `LensMiddle` of the view.
+		glm::vec4 Lens{0.0f};
 	};
 
 	// Light the far world lets through a mouth onto nearby geometry: the gain

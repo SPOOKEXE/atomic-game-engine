@@ -34,6 +34,7 @@
 #include <cstring>
 #include <memory>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -79,6 +80,7 @@ namespace engine::render {
 		struct Slot {
 			RowBuffer Rows;
 			std::vector<DecalRow> Held;
+			DecalChoice Choice;
 		};
 
 		// Consecutive rows with the same maps.
@@ -90,6 +92,8 @@ namespace engine::render {
 
 		SDL_GPUDevice *Device = nullptr;
 		std::vector<Slot> Slots;
+		// Whether it was said that a view sees more decals than it draws.
+		bool ToldOfMore = false;
 		// The rows of whichever capture is being drawn.
 		RowBuffer CaptureRows;
 		RowStaging Staging;
@@ -399,7 +403,14 @@ namespace engine::render {
 		const DecalView camera{
 			Prepared.Matrices.ViewProjection, eye, Prepared.SceneWidth, Prepared.SceneHeight, Input.Viewer
 		};
-		const DecalArea area = SelectDecals(frame, camera, resources.Visible);
+		if (resources.Slots.size() <= Input.TargetSlot) resources.Slots.resize(Input.TargetSlot + 1);
+		DecalResources::Slot &slot = resources.Slots[Input.TargetSlot];
+		const DecalArea area = SelectDecals(frame, camera, resources.Visible, &slot.Choice);
+		if (!slot.Choice.Drawn.empty() && !std::exchange(resources.ToldOfMore, true))
+			ENGINE_WARN(
+				"a view sees more than {} projected decals; only the nearest are drawn",
+				MAXIMUM_VISIBLE_DECALS
+			);
 		if (resources.Visible.empty()) return true;
 		const size_t opaque =
 			Prepared.HaveInstances ? std::min<size_t>(Prepared.PlainOpaque, State->DrawOrder.size()) : 0;
@@ -421,8 +432,6 @@ namespace engine::render {
 		for (const Impl::NamedTexture &image : images)
 			InvalidateBackgroundTexture(image.Texture, context.Kind);
 
-		if (resources.Slots.size() <= Input.TargetSlot) resources.Slots.resize(Input.TargetSlot + 1);
-		DecalResources::Slot &slot = resources.Slots[Input.TargetSlot];
 		const std::span<const std::byte> bytes = std::as_bytes(std::span<const DecalRow>(resources.Rows));
 		if (slot.Held.size() != resources.Rows.size() ||
 			std::memcmp(slot.Held.data(), resources.Rows.data(), bytes.size()) != 0) {

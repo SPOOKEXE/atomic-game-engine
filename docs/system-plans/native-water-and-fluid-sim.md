@@ -146,8 +146,19 @@ fastest of about 73 frames is the figure to read. The share is steadier: both pa
 
 The device's shallow water stays within 0.006 mm of the processor's after 300 steps.
 
-The processor side has no number that means anything yet: `dev` is unoptimised. `just water-bench` measures it on the
-`bench` preset: one water step with floating boxes, compiling a river, and shallow-water steps.
+The processor side, from `just water-bench` on the `bench` preset, on a Ryzen 9 9900X busy with other work (load 18
+to 23 on 24 threads):
+
+| Step | Time |
+|---|---|
+| a world without water | 40 ns |
+| 100 floating boxes, 8 waves | 0.64 ms |
+| 1,000 floating boxes, 8 waves | 6.6 ms |
+| 4,000 floating boxes, 8 waves | 26.6 ms |
+| one question to a river of 128 points | 0.40 us |
+| a simulated body of 128 x 128 cells, one tick | 1.1 ms |
+
+So a box costs about 6.5 us, and 1,000 boxes awake in water take 40 percent of a tick at 60 a second.
 
 ## Limits
 

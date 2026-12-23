@@ -94,6 +94,7 @@ void main() {
 		return;
 	}
 	material.g = SurfaceMetalness(packed_.a, material.g);
+	material.a = SurfaceSpecular(packed_.a, material.a);
 	// Metal has no use for its bounced light, but a thin thing beside it that no traced
 	// pixel met borrows it.
 	if (RAY_JOB == JOB_BOUNCE) material.g = 0.0;

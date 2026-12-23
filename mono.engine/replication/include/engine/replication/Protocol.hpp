@@ -85,6 +85,11 @@ namespace engine::replication {
 
 		// A bounded script-defined component schema, sent before its values.
 		Schemas,
+
+		// The last few inputs once more, on a channel that does not wait.
+		//
+		// @since v0.28
+		InputsAgain,
 	};
 
 	// Returns a stable, human-readable name for a message kind.
@@ -137,7 +142,9 @@ namespace engine::replication {
 	// `SafeAreaCompatibility` in place of `IgnoreGuiInset`.
 	// Version 29 says up to which publication a client holds everything
 	// (`Delta::Settled`), and which one a message goes after (`User::After`).
-	inline constexpr uint16_t PROTOCOL_VERSION = 29;
+	// Version 30 numbers inputs (`Input::Sequence`) and repeats them
+	// (`InputsAgain`).
+	inline constexpr uint16_t PROTOCOL_VERSION = 30;
 
 	// How many messages that go after the world one client may have been sent and
 	// not said it got to, and their size. The sender keeps the rest back.
@@ -400,6 +407,35 @@ namespace engine::replication {
 		// would be `replication` knowing what a component means - the same line
 		// `ComponentDelta::Values` is on.
 		std::vector<std::byte> Bytes;
+
+		// Which input of this connection it is, counted from one, so one that
+		// arrives twice counts once. Two inputs may carry the same tick, so the
+		// tick cannot say that. Zero for one that is never repeated.
+		//
+		// @since v0.28
+		uint64_t Sequence = 0;
+	};
+
+	// What `InputsAgain` may hold. Eight ticks at 60 a second is 133 ms, longer
+	// than most bursts of loss, and all of it at its largest is one datagram.
+	//@{
+	inline constexpr size_t MAXIMUM_REPEATED_INPUTS = 8;
+	inline constexpr size_t MAXIMUM_REPEATED_INPUT_BYTES = 96;
+	//@}
+
+	// The newest inputs, each of which was also sent as an `Input`.
+	//
+	// **It adds no input and removes none.** `Input` is reliable, so a lost one
+	// comes again, but a round trip late and with every later one behind it. This
+	// is what fills that gap from the next datagram that does arrive.
+	//
+	// @since v0.28
+	struct InputsAgain {
+		// `Input::Sequence` of the first. The rest follow without a gap.
+		uint64_t First = 0;
+
+		// Two to `MAXIMUM_REPEATED_INPUTS`, oldest first, ticks not descending.
+		std::vector<Input> Inputs;
 	};
 
 	// Something this module carries and does not read.
@@ -555,6 +591,13 @@ namespace engine::replication {
 	// @since v0.3
 	void WriteMessage(core::ByteWriter &writer, const Input &input);
 
+	// Writes inputs that were sent before, each as what differs from the last.
+	//
+	// @param writer Where the bytes go.
+	// @param again  The run to write, within the bounds of its fields.
+	// @since v0.28
+	void WriteMessage(core::ByteWriter &writer, const InputsAgain &again);
+
 	// Writes an acknowledgement.
 	//
 	// @param writer  Where the bytes go.
@@ -608,6 +651,7 @@ namespace engine::replication {
 		replication::Delta Delta;
 		replication::Structure Structure;
 		replication::Input Input;
+		replication::InputsAgain InputsAgain;
 		replication::Applied Applied;
 		replication::Identify Identify;
 		replication::User User;
@@ -648,7 +692,7 @@ namespace engine::replication {
 	std::optional<MessageKind> PeekMessageKind(std::span<const std::byte> message);
 
 	// How many message kinds `MessageKind` declares.
-	inline constexpr size_t MESSAGE_KINDS = static_cast<size_t>(MessageKind::Schemas) + 1;
+	inline constexpr size_t MESSAGE_KINDS = static_cast<size_t>(MessageKind::InputsAgain) + 1;
 
 	// Messages and bytes counted by message kind, for a network panel's traffic
 	// breakdown. Bytes are whole messages as handed to or taken from a port,

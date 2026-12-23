@@ -3,9 +3,9 @@
 
 #include "../StageFixture.hpp"
 #include "../foliage/FoliageShapes.hpp"
-#include "ReferencePicture.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "Truth.hpp"
 #include "WideLand.hpp"
 #include "raytrace/PathTracer.hpp"
 #include "raytrace/RayLighting.hpp"
@@ -87,6 +87,11 @@ namespace {
 		);
 		sign.EmissiveTint = {0.1f, 0.25f, 1.0f};
 		sign.EmissiveStrength = 1.0f;
+	}
+
+	// The settled picture of the scene as it stands, over the bounces that still show.
+	HdrImage Settled(Stage &stage) {
+		return TracedTruth(stage, 2048, 6);
 	}
 
 	// The part of the picture whose displayed value is off by more than `limit`.

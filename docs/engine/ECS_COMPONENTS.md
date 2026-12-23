@@ -55,7 +55,7 @@ state until v0.19.
 | `effects.DecalPool` | 48 | 8 | yes | . | . | . | yes | Per-world singleton holding every stamp of a projected decal, oldest first, under one hard limit. |
 | `effects.EffectEvent` | 56 | 8 | yes | . | yes | . | . | One thing a visual effect does: to which of its parts, at what time or on which particle's birth or death, how often, for how long and how many. |
 | `effects.EffectPlayback` | 32 | 8 | yes | . | . | . | yes | Whether a visual effect plays and since which tick, sent so that every machine sees the same one. |
-| `effects.EffectRuns` | 168 | 8 | yes | . | . | . | yes | Per-world singleton of what each playing effect has reached on this machine, the particles it follows and the lights it holds on. |
+| `effects.EffectRuns` | 224 | 8 | yes | . | . | . | yes | Per-world singleton of what each playing effect has reached on this machine, the particles it follows and the lights it holds on. |
 | `effects.EmitterSlot` | 12 | 4 | yes | . | . | . | yes | Which row of the particle pool's block table an emitter owns, kept on the emitter's own row so the per-frame passes read a column instead of a hash map. |
 | `effects.InterfaceEmitter` | 52 | 4 | yes | . | . | . | . | Makes an emitter one of the interface's: its box in the parent element, the shape and direction particles leave it in, their acceleration in pixels and how they blend. |
 | `effects.InterfaceEmitterSlot` | 16 | 4 | yes | . | yes | . | yes | What one machine has going for a 2D emitter: its block in the pool and the burst it was asked for. |
@@ -317,7 +317,7 @@ state until v0.19.
 | `scene.FogEffect` | 24 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether distance fog contributes, its colour and the start and end distances of its linear fade. |
 | `scene.FoliageBuilt` | 32 | 8 | yes | . | . | . | yes | On a `FoliageField` with a generator: the batches this machine built from its settings, and the signature of the settings they came from. Never saved or sent. |
 | `scene.FoliageField` | 56 | 8 | yes | . | . | . | . | On a `FoliageField`: the authored batches of plants, 32 bytes a plant with no entity each, or the generator, seed and box that every machine rebuilds them from. |
-| `scene.FoliageSpecies` | 88 | 4 | yes | . | yes | . | . | On a `FoliageSpecies`: the meshes of one kind of plant with their distances, wind and leaf surface, and how the scatter brush places it. A batch finds it by the instance's name. |
+| `scene.FoliageSpecies` | 92 | 4 | yes | . | yes | . | . | On a `FoliageSpecies`: the meshes of one kind of plant with their distances, wind and leaf surface, and how the scatter brush places it. A batch finds it by the instance's name. |
 | `scene.FootLockController` | 56 | 8 | yes | . | yes | . | . | On a `FootLockController`: keeps planted feet where they landed and fits the stride to the body's speed. |
 | `scene.FootLocks` | 56 | 8 | yes | . | . | . | yes | Where each `FootLockController` is holding each foot; never saved or sent. |
 | `scene.GodRaysEffect` | 16 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether sun shafts contribute and their intensity, brightness threshold and spread radius. |
@@ -495,6 +495,7 @@ state until v0.19.
 | `scene.Terrain` | 32 | 8 | yes | . | . | . | . | Component: the authored recipe on the generated Terrain instance under Workspace. It stores the graph, seed, chunk extent and resolution, vertical extent and view distance, while generated ground remains derived. |
 | `scene.TerrainChunk` | 16 | 8 | yes | . | . | . | yes | Which chunk a generated `TerrainChunk` part is and which recipe built it. Local derived state: never saved or replicated, and a stale row is rebuilt. |
 | `scene.TerrainGathered` | 64 | 8 | yes | . | . | . | yes | Resource: the regions of the world as one sorted volume, made again when one changes. Never saved or sent. |
+| `scene.TerrainHeights` | 16 | 8 | yes | . | . | . | yes | Resource: the heights of the squares of ground last made solid, kept so that an edit builds them again quickly. Never saved or sent. |
 | `scene.TerrainLayer` | 56 | 4 | yes | . | . | . | . | On a `TerrainLayer`: the material or colour the ground is covered with, and the slopes and heights it covers. |
 | `scene.TerrainRegion` | 216 | 8 | yes | . | . | . | . | On a `TerrainRegion`: the edited bricks of one cube of ground, 32 voxels a side. Everywhere else the ground is what the recipe makes. |
 | `scene.TextContent` | 32 | 8 | yes | . | . | . | . | The text a `StringValue` or `LocalizationTable` holds, verbatim and not interned. Written through the `Value` property and by Rojo `.txt`/`.csv` sync. |
@@ -646,4 +647,4 @@ state until v0.19.
 
 ---
 
-542 components registered by the engine, 0 without a description.
+543 components registered by the engine, 0 without a description.

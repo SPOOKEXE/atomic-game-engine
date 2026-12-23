@@ -685,7 +685,10 @@ Stop and rethink when a limit is passed. The limits are proposals.
 
 | Cost | Result | How |
 |---|---|---|
-| Empty coordinated tick, handle ranges | In "What slice 1a does", within the limit but for a bare lookup | `bench`, busy machine |
+| Handle ranges | In "What slice 1a does", within the limit but for a bare lookup | `bench`, busy machine |
+| Empty coordinated tick | 0.31 ms over 2 hosts, 0.45 ms over 4 and 0.83 ms over 8, of 2 ms | `bench`, load 22 |
+| 1,000 moving bodies at a border, answered and written | 0.42 ms, of 1 ms. 0.30 ms when they stand still | `bench`, load 22 |
+| 1,000 bodies shown past a border again, all in one tick | 35 ms | `bench`, load 22 |
 | Crossing | 24 crossings over two hosts at 0, 50 and 150 ms: middle 321 ms and longest 617 ms from one server to the next. Ticks took 40.9 ms in the middle | `dev`, load 66 |
 | Cell move, ticks nobody has the cell | 55 KB: 2. 0.8 MB: 5. 2 MB: 9. 3.2 MB: 14. 4.9 MB: 20. 8 MB: 32. At 60 ticks a second 1 MB is about 0.1 s | `dev`, counts of ticks |
 | Ghost bytes | 61 KB a tick for 1,000 moving bodies | Counted |
@@ -693,9 +696,9 @@ Stop and rethink when a limit is passed. The limits are proposals.
 | Sealing a cell, all in one tick | 2,000 instances about 75 ms, 8,000 about 300 ms and once 1.4 s | `dev`, load 64 |
 
 `dev` times on a machine busy with other builds say little about a release server. **Not
-measured yet:** the time 1,000 moving bodies at a border take (`just shard-ghosts-bench`), one
-busy town on one host against two (`just shard-town-bench`), and crossings in `bench`. So
-nothing here shows yet that two shards win. Two machines on a network were not at hand for
+measured yet:** one busy town on one host against two on a quiet machine
+(`just shard-town-bench`), and crossings in `bench`. So nothing here shows yet that two
+shards win. Two machines on a network were not at hand for
 any row.
 
 A cell so large that it cannot be sealed within the time limit of an exchange, 1 second,

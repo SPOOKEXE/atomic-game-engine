@@ -1,0 +1,122 @@
+# Reversed scene depth plan
+
+**Status: decided, not built.** The scene's depth image will hold 1 at the near plane and 0 at the far plane. Today it
+is the other way round. Numbers below are marked calculated, target or guess. Nothing here is measured on a GPU yet.
+
+## Goal
+
+A world can be seen to 100 km and more with the default near plane of 0.1 m. Hillsides far off are lit right, far
+ground and trees sort right, and the horizon is not taken for sky. Close pictures and old shaders stay as they are.
+
+## Why
+
+A 32-bit float is finest near 0. Today the far end of the scene lies near 1, where a float is coarsest. Reversed,
+the far end lies near 0.
+
+Error of the distance rebuilt from depth, 95th percentile. Calculated in 32-bit floats through matrix, vertex, stored
+depth and rebuilt point, with the camera 11 km from the origin, near 0.1 m and far 120 km:
+
+| Distance | Today, D32 | Reversed, D32 | Reversed, D24 |
+|---|---|---|---|
+| 100 m | 0.63 m | 1 mm | 1 mm |
+| 1 km | 5.9 m | 2 mm | 0.17 m |
+| 5 km | 42 m | 2 mm | 6.8 m |
+| 18 km | 426 m | 2 mm | 40 m |
+| 100 km | 5.1 km | 15 mm | 1.3 km |
+
+There is a second fault today. Several shaders call a pixel sky when its depth is 0.999999 or more. Everything past
+these distances is then sky (calculated):
+
+| Near | Far | Sky from |
+|---|---|---|
+| 0.1 m | 20 km | 17 km |
+| 0.1 m | 100 km | 50 km |
+| 0.5 m | 100 km | 83 km |
+
+## The main idea: flip in one place
+
+Every matrix on the CPU stays as it is. Only the matrix handed to a scene pass is flipped: the new z is `w - z`.
+Culling, picking rays, level of detail, mirrors, portals, the matrices scripts see and the portal pictures sent between
+machines do not change.
+
+The flipped matrix has a type of its own. Handing an unflipped one to a scene pass then does not compile.
+
+Turning the range round in the viewport instead would not help. The value is already rounded near 1 by then.
+
+## What changes and what stays
+
+| Changes | Stays |
+|---|---|
+| Geometry, plants, impostors, smooth ground, water, particles, ribbons, rain splashes, decals | Shadow maps of the sun and of lamps |
+| Highlights and masks, second surface, layer captures | The rain map |
+| Sky, clouds, motion, upscaling | The impostor atlas bake |
+| Mirror and portal captures | The screen interface |
+| World canvases with a depth image of their own | Everything that reads linear depth: occlusion, reflections, fog, ray and path passes, script passes, the water's reads |
+| `SurfaceMeans`, which has its own depth image but draws with the scene's pipeline | |
+
+Bending plants and new water shaders belong to the left column, if they have landed when this is built.
+
+## Traps
+
+- **Shared pipeline bases.** The shadow pipelines of parts, plants, mesh particles and smooth ground are copies of the
+  scene's. They would flip silently, so each states its own compare.
+- **Oblique near planes.** They are built unflipped and flipped last. `ObliqueProjection` does not change.
+- **Far plane.** Flipping a float matrix moves it by 0.14% at 120 km and 16% at 500 km (calculated). The flipped row is
+  built in doubles from the lens where there is one.
+- **Flat cameras.** Their depth is linear. The flip neither gains nor loses there.
+- **Occlusion pyramid.** Farthest becomes min, nearest becomes max, and "nothing drawn" becomes 0. `hzb-reduce.comp`
+  also serves reflections on linear depth, and that use stays.
+- **Second surface.** The next value behind is the next smaller float, or one step less on D24 and D16.
+- **Depth bias.** Constant and slope change sign. On a float format the constant scales with the depth, so it is checked
+  far off.
+- **Impostors.** `gl_FragDepth` is declared `depth_greater`, and that turns. A wrong word here switches the early depth
+  test off or draws wrong. The fixed pull of 2e-6 towards the eye would be a third of the whole depth at 18 km, so it
+  becomes a share. The shadow pass uses the same file and must not turn.
+- **Sky test.** Exactly 0, with no margin.
+- **Near and far written as 0 and 1.** `projection.glsl`, `grid.glsl`, `lens-pass.glsl`, `wormhole-pass.glsl`,
+  `ssr-composite.frag`, `weather-fallback.frag` and `weather-temporal.comp`.
+- **Upscaling.** The nearest neighbour is the greatest value. FSR 2 has `FFX_FSR2_OPTION_INVERTED_DEPTH`; the engine's
+  own `atomicMin` for it becomes `atomicMax`, with another clear value.
+- **Picking.** The depth read back is turned to `1 - raw`, so picks stay as they are.
+- **Stage probe.** The images it writes to disk hold flipped values, and it says so.
+
+## What an author sees
+
+- Script passes get linear depth. Nothing changes.
+- `raster` and `dispatch` nodes with a shader of their own may read raw `depth` and get the camera's matrices. Both stay
+  as in v0.27.0. The engine gives such a node a copy, `1 - raw`, and unflipped matrices. The copy is made only when a
+  graph has such a node, and costs one full-screen pass and one R32F image, 8.3 MB at 1080p. It is no finer than today,
+  so the guides point to `linear-depth`.
+- A `ShaderScript` for a surface that uses `gl_FragCoord.z` or writes `gl_FragDepth` breaks. No guide offers either. The
+  engine warns once, by the shader's name, and the release notes say it.
+
+## D24 and D16
+
+There is one direction on every format and no second path. D24 gains as well, because most of today's error comes from
+the vertex maths and not from the format. It is still 40 m off at 18 km. D16 is poor both ways. On a device without D32
+the answer for a far horizon is a larger near plane.
+
+## Steps
+
+Each is a commit that builds and passes.
+
+1. **Names.** One header and one GLSL file for nearer, clear, bias sign, near, far and sky. Scene passes use them, and
+   shadow passes state their own. The direction is still the old one.
+2. **The matrix type.** Scene passes take it. The flip does nothing yet.
+3. **The author's copy**, with its test. It is still 1:1.
+4. **The switch.** The values of step 1, the flip of step 2, `1 - raw` in step 3, the FSR 2 option and the tests that
+   expect the old numbers. It is small and can be reverted alone.
+5. **Guides**, the tests at a distance, the warning and the release note.
+
+## Proof
+
+- Steps 1 to 3: pictures equal to the byte.
+- Step 4, close range: parts, plants, impostors, decals, water, mirrors, portals, flat cameras and each upscaler, before
+  and after. Target: a mean difference under 0.5 of 255. Every pixel off by more than 8 is looked at and explained.
+- Two walls 1 m apart at 18 km sort right. Ground at 60 km is not sky. The second surface is right. A raster shader
+  written for v0.27.0 gives the same picture. Shadow maps are equal to the byte.
+- Occlusion culls the same boxes as before. One exception is allowed: a box that was drawn only because of today's
+  rounding may now be culled. Those are listed.
+- D24 and D16 are each forced once, if the device takes them.
+- A walk of 18 km at a near plane of 0.1 m shows no dark hillsides, and a view of 100 km shows its horizon.
+- GPU time is compared for each pass, not only for each frame. A wrong early depth test shows there. Target: no change.

@@ -170,17 +170,25 @@ namespace {
 			return table ? wormhole::LookupLens(*table, ray)
 						 : wormhole::March(shape, lens, ray, wormhole::RenderSettings(shape));
 		};
-		const glm::mat4 inverse =
-			glm::inverse(scene::ResolveCamera(view.CameraFrame, view.Camera, 1.0f).ViewProjection);
+		// From the camera's axes in doubles. An inverted float matrix turns each ray by about as
+		// much as this test lets the shader be off.
+		const auto axis = [](const core::Vector3 &way) {
+			return glm::normalize(glm::dvec3{way.X, way.Y, way.Z});
+		};
+		const glm::dvec3 ahead = axis(view.CameraFrame.LookVector());
+		const double reach = std::tan(double(view.Camera.FieldOfViewRadians) * 0.5);
+		const glm::dvec3 across = axis(view.CameraFrame.RightVector()) * reach;
+		const glm::dvec3 above = axis(view.CameraFrame.UpVector()) * reach;
 		const auto compareRow = [&](uint32_t y, Parity &parity, double &sum, double &rawSum) {
 			for (uint32_t x = 0; x < EXTENT; ++x) {
 				const DecodedExit gpu = Decode(pixels[y * EXTENT + x]);
 				if (!gpu.Lensed) continue;
 				++parity.Lensed;
-				const glm::vec2 uv{(float(x) + 0.5f) / EXTENT, (float(y) + 0.5f) / EXTENT};
-				const glm::vec4 far = inverse * glm::vec4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, 0.5f, 1.0f);
 				const glm::dvec3 origin{eye.X, eye.Y, eye.Z};
-				const glm::dvec3 direction = glm::normalize(glm::dvec3(far) / double(far.w) - origin);
+				const glm::dvec3 direction = glm::normalize(
+					ahead + across * ((x + 0.5) / EXTENT * 2.0 - 1.0) +
+					above * (1.0 - (y + 0.5) / EXTENT * 2.0)
+				);
 				const auto rayAlong = [&](glm::dvec3 heading) {
 					return wormhole::WormholeRay{
 						wormhole::MouthSide::A,
@@ -202,11 +210,10 @@ namespace {
 				// A disagreeing pixel is excused only when the library itself
 				// cannot hold its answer under a turn far below float rounding.
 				if (error > SUSPECT_DEGREES) {
-					const glm::dvec3 across =
-						glm::normalize(glm::cross(direction, glm::dvec3(0.0, 1.0, 0.0)));
-					const glm::dvec3 up = glm::cross(across, direction);
+					const glm::dvec3 aside = glm::normalize(glm::cross(direction, glm::dvec3(0.0, 1.0, 0.0)));
+					const glm::dvec3 up = glm::cross(aside, direction);
 					double spread = 0.0;
-					for (const glm::dvec3 turn : {across, up, -across, -up}) {
+					for (const glm::dvec3 turn : {aside, up, -aside, -up}) {
 						const wormhole::MarchExit moved =
 							answer(rayAlong(glm::normalize(direction + turn * PERTURBATION_RADIANS)));
 						spread = std::max(
@@ -2373,10 +2380,9 @@ TEST_CASE("the wormhole shader matches the CPU library per pixel", "[render][gpu
 			// and more of its neighbours part: measured 0.16 degrees at most.
 			CHECK(parity.Mean < (longest ? 0.25 : 0.1));
 			// Chaotic rays are a thin set: the photon ring and the sharp edges.
-			// The inside views of the thin box and prism and the cylinder measure
-			// 2.2 to 2.6 percent; every outside view stays under 0.7.
-			// With the longest throat the torus measures 14.6 and the cylinder 5.4.
-			CHECK(parity.IllConditioned * 100 <= parity.Lensed * (longest ? 18 : 3));
+			// The torus measures up to 1.2 percent and every other mouth under 0.2.
+			// With the longest throat the torus measures 8.3 and the cylinder 4.6.
+			CHECK(parity.IllConditioned * 100 <= parity.Lensed * (longest ? 12 : 2));
 			// Nearly every ray gets through, however long the throat.
 			CHECK(parity.Lost * 100 <= parity.Lensed * (longest ? 8 : 1));
 			// Side choice flips only on the critical rim, a pixel ring at most.

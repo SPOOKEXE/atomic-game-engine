@@ -2,9 +2,9 @@
 // ground that is drawn does.
 
 #include "../StageFixture.hpp"
-#include "ReferencePicture.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "Truth.hpp"
 #include "raytrace/RayScene.hpp"
 #include "terrain/TerrainDevice.hpp"
 
@@ -160,6 +160,11 @@ namespace {
 		}
 	};
 
+	// The settled picture of the ground, which gets finer a while after it has arrived.
+	HdrImage Settled(Stage &stage, int most = 1000) {
+		return TracedTruth(stage, 2048, 6, 64, 40, most);
+	}
+
 	glm::vec3 MeanOver(const HdrImage &image, glm::vec2 low, glm::vec2 high) {
 		glm::vec3 sum(0.0f);
 		float count = 0.0f;
@@ -202,7 +207,7 @@ TEST_CASE("rays meet the smooth ground", "[render][gpu][raytrace][rayground][.]"
 		{-4.0f, 7.5f, -6.0f}, glm::angleAxis(1.5707963f, glm::vec3(1, 0, 0)), {8.0f, 6.0f}, {0.8f, 0.8f, 0.8f}
 	);
 	stage.Follow();
-	const HdrImage truth = Settled(stage, 40);
+	const HdrImage truth = Settled(stage);
 	truth.Save("ground-reference");
 	for (const char *name : {"Ray Traced Performance", "Ray Traced Quality", "Path Traced"}) {
 		INFO(name);
@@ -280,7 +285,7 @@ TEST_CASE("no light gets through the smooth ground", "[render][gpu][raytrace][ra
 			stage.View.Lighting.Direction = sun.Unit();
 			stage.Look(from, to, view);
 			stage.Follow();
-			const HdrImage truth = Settled(stage, 40);
+			const HdrImage truth = Settled(stage);
 			truth.Save(std::string("closed-") + what + "-reference");
 			const float bright = stage.Near(truth, lit).r;
 			for (const char *name : {"Ray Traced Performance", "Ray Traced Quality", "Path Traced"}) {
@@ -338,7 +343,7 @@ TEST_CASE("far hills do not shade themselves", "[render][gpu][raytrace][raygroun
 	stage.View.Lighting.Direction = core::Vector3{-0.2f, -1.0f, 0.1f}.Unit();
 	stage.View.Lighting.OutdoorAmbient = {0.02f, 0.03f, 0.06f};
 	stage.Follow();
-	const HdrImage truth = Settled(stage, 40);
+	const HdrImage truth = Settled(stage);
 	truth.Save("hills-reference");
 	for (const char *name : {"Ray Traced Performance", "Ray Traced Quality", "Path Traced"}) {
 		INFO(name);
@@ -632,7 +637,7 @@ TEST_CASE("what smooth ground costs rays", "[.][raygroundcost][gpu]") {
 			look(high, down);
 			if (std::string_view(name) == "reference") {
 				stage.Follow();
-				Settled(stage, 40, 20'000).Save(std::string("island-") + view + "-reference");
+				Settled(stage, 20'000).Save(std::string("island-") + view + "-reference");
 				return;
 			}
 			stage.Use(std::string_view(name) == "Raster" ? Raster() : Preset(name));

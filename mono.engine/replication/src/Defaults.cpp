@@ -351,8 +351,8 @@ namespace engine::replication {
 			component == "scene.MorphPoses" || component == "scene.FaceBlends" ||
 			component == "scene.FootLocks" || component == "game.MotionLibraries")
 			return true;
-		// And so is the ground gathered from the regions.
-		if (component == "scene.TerrainGathered") return true;
+		// And so is the ground gathered from the regions, and what is kept to make it solid.
+		if (component == "scene.TerrainGathered" || component == "scene.TerrainHeights") return true;
 		// Each machine keeps its own lists of its own colliders.
 		if (component == "scene.ShapedColliders") return true;
 		// What a machine derives for itself, every other machine derives too.

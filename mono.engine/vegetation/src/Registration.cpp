@@ -11,6 +11,7 @@
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
+#include <engine/scene/foliage/FoliageShade.hpp>
 #include <engine/vegetation/Layer.hpp>
 #include <engine/vegetation/Streaming.hpp>
 #include <engine/world/WorldOrigin.hpp>
@@ -45,7 +46,8 @@ namespace engine::vegetation {
 				  &VegetationLayer::LapseRate,
 				  &VegetationLayer::WaterLevel,
 				  &VegetationLayer::Season,
-				  &VegetationLayer::Wind})
+				  &VegetationLayer::Wind,
+				  &VegetationLayer::CrownShade})
 				field(layer.*member);
 			for (auto member :
 				 {&VegetationLayer::LushColour,
@@ -81,6 +83,7 @@ namespace engine::vegetation {
 				layer.Species = reader.ReadString();
 				layer.Seed = reader.ReadInt32();
 				EachNumber(layer, [&](float &value) { value = reader.ReadFloat(); });
+				layer.CrownShade = scene::FoliageShadeOf(layer.CrownShade);
 				layer.Collide = reader.ReadBool();
 				layer.Enabled = reader.ReadBool();
 			}
@@ -233,6 +236,8 @@ namespace engine::vegetation {
 			{"ViewDistance", "How far from a viewer trees and shrubs are grown, in metres."},
 			{"GroundDistance", "How far from a viewer grass and flowers are grown, in metres."},
 			{"DetailScale", "Scales the distances at which grass and flowers turn to coarser meshes."},
+			{"CrownShade",
+			 "How much a plant's leaves shade each other: 1 as leaves that lie every way, 0 not at all."},
 			{"Temperature", "Temperature of level ground at height zero, in degrees Celsius."},
 			{"TemperatureVariation", "How far the temperature map moves it either way, in degrees."},
 			{"Moisture", "How wet the ground is, 0 desert to 1 swamp."},
@@ -282,6 +287,10 @@ namespace engine::vegetation {
 			Classes::ClampedProperty<&VegetationLayer::ViewDistance, 0.0f, 1000.0f>(layer, "ViewDistance");
 			Classes::ClampedProperty<&VegetationLayer::GroundDistance, 0.0f, 250.0f>(layer, "GroundDistance");
 			Classes::ClampedProperty<&VegetationLayer::DetailScale, 0.1f, 8.0f>(layer, "DetailScale");
+			Classes::Computed(
+				layer,
+				scene::FoliageShadeProperty<VegetationLayer, &VegetationLayer::CrownShade>("CrownShade")
+			);
 			Classes::ClampedProperty<&VegetationLayer::Temperature, -60.0f, 60.0f>(layer, "Temperature");
 			Classes::ClampedProperty<&VegetationLayer::TemperatureVariation, 0.0f, 60.0f>(
 				layer, "TemperatureVariation"
@@ -323,7 +332,7 @@ namespace engine::vegetation {
 				 "LapseRate",
 				 "WaterLevel"});
 			tag("Appearance", {"LushColor", "DryColor", "MossColor", "ColdColor", "Wind"});
-			tag("Rendering", {"ViewDistance", "GroundDistance", "DetailScale"});
+			tag("Rendering", {"ViewDistance", "GroundDistance", "DetailScale", "CrownShade"});
 			tag("Behavior", {"Enabled", "Collide", "Clearings"});
 
 			const ClassId species = Classes::Register(

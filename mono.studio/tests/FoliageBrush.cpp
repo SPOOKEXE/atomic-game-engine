@@ -152,7 +152,29 @@ TEST_CASE("a foliage stroke plants the ground once and undo takes it back", "[st
 			CHECK(leans == 1);
 		});
 
+		// A slope a plant can stand on is planted once as well, out to the low end of
+		// the dab, two radii away.
+		{
+			const Vector3 lean = CFrame::Angles(0.0f, 0.0f, 1.0f).VectorToWorldSpace({0.0f, 1.0f, 0.0f});
+			const studio::FoliageBrushSettings steep{.Radius = 10.0f};
+			universe.Enter(world, [&](Store &store) {
+				const studio::FoliageGround on{{90.0f, 0.0f, 0.0f}, lean};
+				store.GetMutable<FoliageSpecies>(fern)->MaximumSlope = 80.0f;
+				CHECK(studio::DabFoliage(store, field, fern, on, steep).Added > 200);
+				CHECK(studio::DabFoliage(store, field, fern, on, steep).Added == 0);
+			});
+		}
+
 		// One stroke is one step back, and the plants come back as they were.
+		const auto packed = [&] {
+			std::vector<std::vector<engine::scene::FoliageInstance>> out;
+			universe.Enter(world, [&](Store &store) {
+				for (const auto &batch : store.Get<FoliageField>(field)->Batches)
+					out.push_back(*batch.Instances);
+			});
+			return out;
+		};
+		const auto whole = packed();
 		const std::vector<CFrame> before = plants();
 		std::vector<engine::scene::FoliageBatch> was;
 		universe.Enter(world, [&](Store &store) { was = store.Get<FoliageField>(field)->Batches; });
@@ -168,12 +190,56 @@ TEST_CASE("a foliage stroke plants the ground once and undo takes it back", "[st
 				store, world, field, store.Get<FoliageField>(field)->Batches, "Erase foliage"
 			));
 		});
-		const std::vector<CFrame> after = plants();
-		CHECK(after.size() < before.size());
+		const auto rest = packed();
+		CHECK(plants().size() < before.size());
 		REQUIRE(commands.Undo());
-		CHECK(plants().size() == before.size());
+		CHECK(packed() == whole);
 		REQUIRE(commands.Redo());
-		CHECK(plants().size() == after.size());
+		CHECK(packed() == rest);
+
+		// A drag dabs each quarter of a radius, holding still adds nothing, and all
+		// of it is one step back.
+		universe.Enter(world, [&](Store &store) {
+			REQUIRE(engine::scene::SetFoliageBatches(store, field, {}));
+			const studio::FoliageBrushSettings drag{.Radius = 8.0f};
+			studio::FoliageBrushPanel::Stroke stroke;
+			stroke.Field = field;
+			size_t dabs = 0;
+			for (int step = 0; step <= 40; step++)
+				dabs += stroke.Dab(
+					store, fern, {{-10.0f + float(step) * 0.5f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}}, drag
+				);
+			CHECK(dabs == 9);
+			CHECK_FALSE(stroke.Dab(store, fern, {{10.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}}, drag));
+			CHECK(stroke.Added == Standing(store, field).size());
+			CHECK(stroke.Added > 500);
+			CHECK_FALSE(stroke.Refused);
+			CHECK(commands.RecordFoliage(store, world, field, stroke.Before, "Paint foliage"));
+		});
+		const auto painted = packed();
+		REQUIRE(commands.Undo());
+		CHECK(packed().empty());
+		REQUIRE(commands.Redo());
+		CHECK(packed() == painted);
+
+		// A full field takes nothing, keeps what it has and says so.
+		universe.Enter(world, [&](Store &store) {
+			const auto one = engine::scene::MakeFoliageBatch(
+				Name("Fern"), {engine::scene::MakeFoliageInstance(CFrame(Vector3{500.0f, 0.0f, 500.0f}))}
+			);
+			REQUIRE(
+				engine::scene::SetFoliageBatches(
+					store, field, std::vector(engine::scene::MAX_FOLIAGE_BATCHES, one)
+				)
+			);
+			studio::FoliageBrushPanel::Stroke stroke;
+			stroke.Field = field;
+			CHECK(stroke.Dab(store, pine, {}, brush = {.Radius = 8.0f}));
+			CHECK(stroke.Refused);
+			CHECK(stroke.Added == 0);
+			CHECK(stroke.Describe().starts_with("This field is full"));
+			CHECK(store.Get<FoliageField>(field)->Batches.size() == engine::scene::MAX_FOLIAGE_BATCHES);
+		});
 
 		// Half the density is about half the ferns, always the same ones.
 		universe.Enter(world, [&](Store &store) {
@@ -191,6 +257,34 @@ TEST_CASE("a foliage stroke plants the ground once and undo takes it back", "[st
 		CHECK(dab(fern, {}).Added == 0);
 	}
 	engine::parallel::Jobs::Stop();
+}
+
+TEST_CASE("a plant on a ceiling or a wall stands straight and is turned by chance", "[studio][foliage]") {
+	FoliageSpecies species;
+	for (const float align : {0.0f, 0.5f, 1.0f})
+		for (const Vector3 &normal :
+			 {Vector3{0.0f, -1.0f, 0.0f}, Vector3{1.0f, 0.0f, 0.0f}, Vector3{0.0f, 0.0f, -1.0f}}) {
+			Vector3 facings;
+			for (uint32_t seed = 0; seed < 64; seed++) {
+				species.AlignToGround = align;
+				const CFrame frame = engine::scene::FoliageInstanceFrame(
+					studio::StandFoliage(species, {}, {{1.0f, 2.0f, 3.0f}, normal}, seed)
+				);
+				const Vector3 up = frame.VectorToWorldSpace({0.0f, 1.0f, 0.0f});
+				INFO(align << " to " << normal.X << " " << normal.Y << " " << normal.Z << ", seed " << seed);
+				facings = facings + frame.VectorToWorldSpace({0.0f, 0.0f, 1.0f});
+				CHECK((frame.Position - Vector3{1.0f, 2.0f, 3.0f}).Magnitude() < 1.0f);
+				CHECK(up.Magnitude() == Catch::Approx(1.0f).margin(0.001f));
+				const Vector3 wanted = Vector3{0.0f, 1.0f, 0.0f}.Lerp(normal, align);
+				if (wanted.Magnitude() > 0.01f)
+					CHECK(up.Dot(wanted.Unit()) > 0.999f);
+				else
+					CHECK(up.Y > 0.999f);
+			}
+			// They look every way, so together nowhere.
+			INFO(align << " to " << normal.X << " " << normal.Y << " " << normal.Z);
+			CHECK(facings.Magnitude() < 48.0f);
+		}
 }
 
 TEST_CASE("a foliage dab stays on the level it points at", "[studio][foliage]") {
