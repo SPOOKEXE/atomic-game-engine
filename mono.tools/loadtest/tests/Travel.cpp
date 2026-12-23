@@ -9,7 +9,9 @@
 #include <cmath>
 #include <loadtest/Travel.hpp>
 #include <map>
+#include <span>
 #include <string>
+#include <vector>
 
 TEST_SUITE_ID("tools.loadtest.travel")
 
@@ -48,6 +50,35 @@ TEST_CASE("a body may be as far from its door as it can have walked since", "[lo
 	CHECK(FurthestFromDoor(0.5, true) < 36.2f);
 	// With no network in the way it is there within a second, however long that took.
 	CHECK(FurthestFromDoor(2.25, false) == 16.0f);
+}
+
+TEST_CASE("a client steers through a door however old the place it hears", "[loadtest]") {
+	// The door is walked to over a link of so many ticks each way that loses nothing.
+	constexpr double STEP = 1.0 / 30.0;
+	const Vector3 mouth{0.0f, 0.0f, 0.0f}, normal{0.0f, 0.0f, 1.0f};
+	const auto ticksToThrough = [&](size_t late, bool predicts) {
+		Vector3 body{14.0f, 0.0f, 12.0f};
+		std::vector<Vector3> places(late + 1, body), moves(2 * late, Vector3{});
+		for (int tick = 0; tick < 900; tick++) {
+			const Vector3 heard = places[places.size() - 1 - late];
+			// Sent after the newest move the heard place has in it.
+			const std::span<const Vector3> under(moves.end() - static_cast<ptrdiff_t>(2 * late), moves.end());
+			const Vector3 ahead = predicts ? loadtest::WalkedOn(heard, under, STEP) : heard;
+			moves.push_back(loadtest::SteerToDoor(heard, ahead, mouth, normal, {}));
+			const Vector3 next =
+				loadtest::WalkedOn(body, std::span(moves).subspan(moves.size() - 1 - late, 1), STEP);
+			if (body.Z > 0.0f && next.Z <= 0.0f && std::abs(next.X) < 2.1f) return tick;
+			body = next;
+			places.push_back(body);
+		}
+		return 900;
+	};
+	for (const size_t late : {size_t{0}, size_t{2}, size_t{5}, size_t{10}}) {
+		CAPTURE(late);
+		CHECK(ticksToThrough(late, true) < 120);
+	}
+	// By the heard place alone it goes round and round in front of the door.
+	CHECK(ticksToThrough(10, false) == 900);
 }
 
 TEST_CASE("a slow client answers for itself and not for those who walked on with it", "[loadtest]") {

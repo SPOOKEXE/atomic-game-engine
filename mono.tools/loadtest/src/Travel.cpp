@@ -170,6 +170,31 @@ namespace loadtest {
 		return level.Magnitude() > 0.5f ? level : straight;
 	}
 
+	core::Vector3
+	WalkedOn(const core::Vector3 &at, std::span<const core::Vector3> moves, double stepSeconds) {
+		core::Vector3 ahead = at;
+		for (const core::Vector3 &move : moves)
+			ahead = ahead + move * (WALK_SPEED * static_cast<float>(stepSeconds));
+		return ahead;
+	}
+
+	core::Vector3 SteerToDoor(
+		const core::Vector3 &at,
+		const core::Vector3 &ahead,
+		const core::Vector3 &mouth,
+		const core::Vector3 &normal,
+		std::span<const Obstacle> obstacles
+	) {
+		const core::Vector3 out = Level(normal);
+		const float from = (at - mouth).Dot(out), to = (ahead - mouth).Dot(out);
+		if (from * to < 0.0f) {
+			core::Vector3 aside = at + (ahead - at) * (from / (from - to)) - mouth;
+			aside.Y = 0.0f;
+			if (aside.Magnitude() <= 2.0f * KEEP_RIGHT) return from < 0.0f ? out : -out;
+		}
+		return RoundObstacles(ahead, DoorPoint(ahead, mouth, normal), obstacles);
+	}
+
 	// One connection to one world, and the replica behind it.
 	struct Traveller::Leg {
 		std::unique_ptr<net::Transport> Socket;
@@ -205,12 +230,20 @@ namespace loadtest {
 		bool Say(const game::PortalSessionMessage &message, double now) {
 			return Link->SendUser(game::EncodePortalSession(message), now);
 		}
-		void Submit(const core::Vector3 &direction, double now) {
+		// Where the body will be when every move sent to this server has been played.
+		core::Vector3 Ahead(double stepSeconds) const {
+			std::vector<core::Vector3> moves;
+			for (const replication::Input &input : Link->Unconfirmed())
+				if (game::MoveInput move; game::DecodeMoveInput(input.Bytes, move))
+					moves.push_back(move.Direction);
+			return WalkedOn(Body()->Frame.Position, moves, stepSeconds);
+		}
+		void Submit(uint64_t number, const core::Vector3 &direction, double now) {
 			if (Rig() == nullptr && LeftAt == 0.0) return;
 			game::MoveInput move;
 			move.Direction = direction;
 			move.PossessionRevision = scene::PossessionRevisionOf(World, Player);
-			(void)Link->Submit(Link->Applied(), game::EncodeMoveInput(move), now);
+			(void)Link->Submit(number, game::EncodeMoveInput(move), now);
 		}
 	};
 
@@ -557,7 +590,7 @@ namespace loadtest {
 
 	void Traveller::Walk(double nowSeconds) {
 		const auto *body = Here->Body();
-		if (body == nullptr && Offer) return Here->Submit(Through, nowSeconds);
+		if (body == nullptr && Offer) return Here->Submit(++Moves, Through, nowSeconds);
 		if (body == nullptr || Result.Finished) return;
 		const core::Vector3 at = body->Frame.Position;
 
@@ -582,10 +615,10 @@ namespace loadtest {
 				break;
 			}
 			Heading = Through;
-			return Here->Submit(Heading, nowSeconds);
+			return Here->Submit(++Moves, Heading, nowSeconds);
 		}
 		// The source steers the crossed body with what it is still sent.
-		if (Offer) return Here->Submit(Through, nowSeconds);
+		if (Offer) return Here->Submit(++Moves, Through, nowSeconds);
 		Free = at;
 		Heading = Leaving;
 
@@ -594,7 +627,7 @@ namespace loadtest {
 			const float on = WALK_ON + WALK_ON_SPREAD * float(Ordinal % WALK_ON_ROWS);
 			if (!ArrivedAt || (at - *ArrivedAt).Magnitude() >= on || HaltedDetours >= DETOURS_A_DOOR) {
 				Result.Finished = true;
-				return Here->Submit({}, nowSeconds);
+				return Here->Submit(++Moves, {}, nowSeconds);
 			}
 		} else {
 			// On through another door, not back through the one it came out of.
@@ -612,8 +645,9 @@ namespace loadtest {
 			Toward = doors[*door];
 			Take(routes[*door], at);
 			const auto &mouth = routes[*door].MouthFrame;
-			const core::Vector3 to = DoorPoint(at, mouth.Position, mouth.LookVector());
-			Heading = RoundObstacles(at, to, ObstaclesNear(Here->World, at));
+			const core::Vector3 ahead = Here->Ahead(1.0 / Options.TickRate);
+			Heading =
+				SteerToDoor(at, ahead, mouth.Position, mouth.LookVector(), ObstaclesNear(Here->World, ahead));
 		}
 
 		// Something is in the way: a landmark, a gate post or somebody else. Go
@@ -637,7 +671,7 @@ namespace loadtest {
 			const float back = Halted ? 0.0f : 0.3f + 0.4f * float(Detours / 2 % 4);
 			going = Level(core::Vector3{-Heading.Z, 0.0f, Heading.X} * side - Heading * back);
 		}
-		Here->Submit(going, nowSeconds);
+		Here->Submit(++Moves, going, nowSeconds);
 	}
 
 	TravelReport Traveller::Report() const {

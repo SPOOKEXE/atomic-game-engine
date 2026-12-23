@@ -34,6 +34,19 @@
 
 namespace loadtest {
 
+	// Where a body will be when the moves on their way to the server have been played.
+	//
+	// A player steers by this and not by the place last heard, because a client
+	// predicts its own body. One that steers by the heard place runs past its goal by
+	// what it walks in a round trip, and circles it for ever on a slow, regular link.
+	//
+	// @param at          The place last heard.
+	// @param moves       The directions sent since the last one that place has in it.
+	// @param stepSeconds How long each of them is walked.
+	engine::core::Vector3 WalkedOn(
+		const engine::core::Vector3 &at, std::span<const engine::core::Vector3> moves, double stepSeconds
+	);
+
 	// How a cohort of travellers is shaped.
 	struct TravelOptions {
 		uint32_t Clients = 64;
@@ -216,6 +229,9 @@ namespace loadtest {
 
 		TravelOptions Options;
 		uint32_t Ordinal = 0;
+		// Moves made so far, on whichever server. Each has its own number, so what
+		// the server has played says which are still on their way.
+		uint64_t Moves = 0;
 		// Servers dialled so far, so no two links repeat each other's losses.
 		uint32_t Dialled = 0;
 		std::optional<engine::assets::SigningKey> Identity;
@@ -269,6 +285,23 @@ namespace loadtest {
 		bool Failed = false;
 		bool Halted = false;
 	};
+
+	// Which way to walk to go through a door, for a body heard at one place that will
+	// be at another. One that will be through already keeps straight on: a door it has
+	// not been heard to enter yet is not one it missed.
+	//
+	// @param at     The place last heard.
+	// @param ahead  Where it will be, as `WalkedOn` says.
+	// @param mouth  The middle of the door.
+	// @param normal The way the door looks. Either sign.
+	// @return A level unit direction.
+	engine::core::Vector3 SteerToDoor(
+		const engine::core::Vector3 &at,
+		const engine::core::Vector3 &ahead,
+		const engine::core::Vector3 &mouth,
+		const engine::core::Vector3 &normal,
+		std::span<const Obstacle> obstacles
+	);
 
 	// Runs a cohort to the end and prints what happened.
 	//
