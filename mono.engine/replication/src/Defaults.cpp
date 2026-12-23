@@ -296,9 +296,9 @@ namespace engine::replication {
 			   component == "scene.ShaderSource" || component == "scene.ImageGraph" ||
 			   component == "scene.LocalizationSource" || component == "scene.GpuParticleField" ||
 			   component == "scene.SurfaceMasks" || component == "scene.GpuBodyField" ||
-			   component == "scene.FoliageField" || component == "scene.WeatherAcceptedDefinition" ||
-			   component == "weather.Events" || component == "weather.StatefulCheckpoint" ||
-			   PartOfVegetation(component);
+			   component == "scene.FoliageField" || component == "scene.TerrainRegion" ||
+			   component == "scene.WeatherAcceptedDefinition" || component == "weather.Events" ||
+			   component == "weather.StatefulCheckpoint" || PartOfVegetation(component);
 	}
 
 	bool LocalToTheClient(std::string_view component) {
@@ -351,6 +351,8 @@ namespace engine::replication {
 			component == "scene.MorphPoses" || component == "scene.FaceBlends" ||
 			component == "scene.FootLocks" || component == "game.MotionLibraries")
 			return true;
+		// And so is the ground gathered from the regions.
+		if (component == "scene.TerrainGathered") return true;
 		// Each machine keeps its own lists of its own colliders.
 		if (component == "scene.ShapedColliders") return true;
 		// What a machine derives for itself, every other machine derives too.

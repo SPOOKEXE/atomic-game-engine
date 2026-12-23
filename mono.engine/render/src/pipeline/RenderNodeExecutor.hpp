@@ -48,6 +48,7 @@ namespace engine::render {
 			"surface-capture",
 			"forward",
 			"gbuffer",
+			"terrain",
 			"foliage",
 			"impostors",
 			"particle-meshes",

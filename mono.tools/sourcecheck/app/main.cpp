@@ -35,7 +35,7 @@ int main(int argc, char **argv) {
 		"a private copy of data the ECS owns, a pointer crossing a world boundary, a\n"
 		"core::Name serialised as its Id(), a header in include/ that nothing outside\n"
 		"its module includes, two sources in one unity batch defining the same private\n"
-		"name, and a test file with no TEST_SUITE_ID. Give it the repository root.\n"
+		"name, and a test file with no TEST_SUITE_ID of its own. Give it the repository root.\n"
 		"\n"
 		"  sourcecheck . --rule name-id\n"
 		"\n"

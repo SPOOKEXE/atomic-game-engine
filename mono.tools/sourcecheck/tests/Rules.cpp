@@ -555,3 +555,18 @@ TEST_CASE("a test file the runner builds declares its suite", "[tools][sourceche
 	CHECK(check("mod/src/A.cpp", BARE).empty());
 	CHECK(check("other/tests/A.cpp", BARE).empty());
 }
+
+TEST_CASE("two test files cannot share a suite name", "[tools][sourcecheck]") {
+	Builder builder;
+	builder.Add("mod/tests/A.cpp", "TEST_SUITE_ID(\"mod.a\")\nTEST_CASE(\"a\", \"[x]\") {}\n");
+	builder.Add("mod/tests/B.cpp", "\nTEST_SUITE_ID(\"mod.a\");\nTEST_CASE(\"b\", \"[x]\") {}\n");
+	builder.Add("mod/tests/C.cpp", "TEST_SUITE_ID(\"mod.c\")\nTEST_CASE(\"c\", \"[x]\") {}\n");
+	builder.Result.TestTargets = {"mod"};
+
+	const std::vector<Finding> shared = sourcecheck::CheckSuiteId(builder.Result);
+	REQUIRE(shared.size() == 1);
+	CHECK(shared[0].Path == "mod/tests/B.cpp");
+	CHECK(shared[0].Line == 2);
+	CHECK(shared[0].Status == State::Open);
+	CHECK(shared[0].Message.find("mod/tests/A.cpp") != std::string::npos);
+}

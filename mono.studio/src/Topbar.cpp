@@ -338,6 +338,7 @@ namespace studio {
 		toggle("Windows", "Engine", "Input Actions", &ShowInputActions);
 		toggle("Windows", "Engine", "World Streaming", &ShowWorldStreaming);
 		toggle("Windows", "Engine", "Foliage", &ShowFoliage);
+		toggle("Windows", "Engine", "Terrain", &ShowTerrain);
 		toggle("Windows", "Engine", "Virtual Devices", &ShowVirtualDevices);
 		toggle("Windows", "Engine", "Vegetation", &ShowVegetation);
 		toggle("Windows", "Engine", "Physics Settings", &ShowPhysicsSettings);

@@ -147,6 +147,7 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "local-shadows@0",
 				   "surface-capture@0",
 				   "gbuffer@0",
+				   "terrain@0",
 				   "foliage@0",
 				   "impostors@0",
 				   "particle-meshes@0",
@@ -182,7 +183,7 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "output-image",
 			   }
 	);
-	CHECK(runner.Submitted() == 54);
+	CHECK(runner.Submitted() == 55);
 	CHECK_FALSE(runner.Unhandled().IsValid());
 }
 

@@ -5818,13 +5818,31 @@ declare interface ChatMember extends Instance {
 declare interface Terrain extends Instance {
 	ChunkExtent: number;
 	ChunkResolution: number;
+	Detail: number;
 	Enabled: boolean;
 	Generator: string;
+	Horizon: number;
 	MaskCellSize: number;
 	Seed: number;
+	Smooth: boolean;
 	readonly SurfaceMaskNames: string;
 	VerticalExtent: number;
 	ViewDistance: number;
+	VoxelSize: number;
+	// These change ground that is `Smooth`. A layer is the `Index` of a TerrainLayer;
+	// without one the ground keeps to the layers' own rules. False when refused.
+	FillBall(centre: Vector3, radius: number, layer?: number, blend?: number): boolean;
+	FillBlock(centre: Vector3, size: Vector3, layer?: number, blend?: number): boolean;
+	DigBall(centre: Vector3, radius: number, blend?: number): boolean;
+	DigBlock(centre: Vector3, size: Vector3, blend?: number): boolean;
+	SmoothBall(centre: Vector3, radius: number, strength?: number): boolean;
+	FlattenBall(centre: Vector3, radius: number, strength?: number): boolean;
+	PaintBall(centre: Vector3, radius: number, layer?: number): boolean;
+	Clear(): void;
+	// Metres to the ground, negative inside it.
+	GetDistance(position: Vector3): number;
+	// Where a line as long as `direction` meets the ground, with no chunk needed.
+	FindGround(origin: Vector3, direction: Vector3): Vector3 | null;
 }
 
 declare interface TerrainChunk extends MeshPart {
@@ -5943,6 +5961,25 @@ declare interface GpuBodyField extends PVInstance {
 	Burst(count: number, frame: CFrame, size: Vector3, options?: { Shape?: number; Velocity?: Vector3; AngularVelocity?: Vector3; Spread?: number; Lifetime?: number; Seed?: number }): boolean;
 	Impulse(position: Vector3, radius: number, speed: number): boolean;
 	ClearBodies(): boolean;
+}
+
+declare interface TerrainRegion extends Instance {
+}
+
+declare interface TerrainLayer extends Instance {
+	Color: Color3;
+	From: number;
+	Grows: boolean;
+	HeightBlend: number;
+	Index: number;
+	MaterialId: string;
+	MaximumHeight: number;
+	MaximumSlope: number;
+	MinimumHeight: number;
+	MinimumSlope: number;
+	Roughness: number;
+	SlopeBlend: number;
+	TileSize: number;
 }
 
 // --- the bus services ------------------------------------------------------
@@ -8395,5 +8432,6 @@ declare const Instance: {
 		(className: "RagdollController", parent?: Instance): RagdollController;
 		(className: "RagdollLimb", parent?: Instance): RagdollLimb;
 		(className: "GpuBodyField", parent?: Instance): GpuBodyField;
+		(className: "TerrainLayer", parent?: Instance): TerrainLayer;
 	};
 };
