@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <initializer_list>
 #include <limits>
 #include <string>
 #include <vector>
@@ -142,6 +144,27 @@ TEST_CASE("any time of a compressed clip reads the same alone, in order or expan
 		broken[core::Random::Bits(damage, 3) % reach] ^=
 			static_cast<std::byte>(1 + core::Random::Bits(damage, 4) % 255);
 		if (Reads(broken, out)) CHECK(out.IsValid());
+	}
+
+	// The two readers judge the same bytes alike. These have whole counts and
+	// finite numbers, and a clip neither may play: turns whose squares pass a
+	// float, and a length far past the last frame's.
+	const auto with = [&](size_t at, std::initializer_list<float> values) {
+		std::vector<std::byte> lying = bytes;
+		for (const float value : values) {
+			std::memcpy(lying.data() + at, &value, sizeof(value));
+			at += sizeof(value);
+		}
+		return lying;
+	};
+	constexpr size_t LENGTH = 6, FIRST_TURN = 25;
+	const float later = run->Clip.Duration;
+	for (const std::vector<std::byte> &lying :
+		 {with(FIRST_TURN, {1e30f, 0.0f}), with(FIRST_TURN, {0.0f, 1e30f}), with(LENGTH, {later * 1e12f})}) {
+		core::ByteReader whole(lying);
+		assets::PlayableClip played;
+		CHECK_FALSE(assets::PlayableClip::Read(whole, played));
+		CHECK_FALSE(Reads(lying, out));
 	}
 }
 

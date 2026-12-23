@@ -121,4 +121,5 @@ Each is a unit shape about its origin, from -0.5 to +0.5, since the renderer fol
 - Everything is allowed by default, `Unknown` too. An undeclared flag reads `false`, so a program that forgot to
   register the table must not refuse its whole bake.
 
-The parsers for shaders, procedural descriptions and cell bundles have libFuzzer targets in `fuzz/` (`MONO_FUZZ_*`).
+The parsers for shaders, procedural descriptions, cell bundles and the clip, pose, mesh and texture formats have libFuzzer
+targets in `fuzz/` (`MONO_FUZZ_*`).

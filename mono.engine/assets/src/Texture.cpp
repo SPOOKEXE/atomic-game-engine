@@ -1,6 +1,7 @@
 #include <engine/assets/Texture.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace engine::assets {
@@ -169,10 +170,12 @@ namespace engine::assets {
 		if (width == 0 || height == 0 || width > MAXIMUM_DIMENSION || height > MAXIMUM_DIMENSION) {
 			return false;
 		}
+		// No version had a grid of another side.
+		if (side != 0 && (side > 64 || !std::has_single_bit(side))) {
+			return false;
+		}
 		if (version >= 4 &&
-			((side != 0 && side != 1 && side != 2 && side != 4 && side != 8 && side != 16 && side != 32 &&
-			  side != 64) ||
-			 (side == 0 && frames != 0) || (side != 0 && (frames == 0 || frames > side * side)))) {
+			((side == 0 && frames != 0) || (side != 0 && (frames == 0 || frames > side * side)))) {
 			return false;
 		}
 

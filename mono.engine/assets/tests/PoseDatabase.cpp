@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -238,6 +240,18 @@ TEST_CASE("a pose database bakes to the same bytes and refuses damaged ones", "[
 		(void)Reads(broken);
 	}
 
+	// A clip's frames and its length say one thing, or a time inside the clip
+	// has no frame: here a length no frame number can count.
+	const std::string &shortest = sources[1].Name;
+	std::string haystack(reinterpret_cast<const char *>(few.data()), few.size());
+	const size_t length = haystack.find(shortest) + shortest.size() + sizeof(uint32_t);
+	REQUIRE(length < few.size());
+	for (const float claimed : {std::numeric_limits<float>::max(), sources[1].Clip->Duration * 2.0f, 1e-9f}) {
+		std::vector<std::byte> lying = few;
+		std::memcpy(lying.data() + length, &claimed, sizeof(claimed));
+		CHECK_FALSE(Reads(lying));
+	}
+
 	PoseDatabase kept = read;
 	const auto refused = [&](const std::vector<assets::MeshJoint> &rig,
 							 std::span<const assets::PoseDatabaseSource> clips,
@@ -254,6 +268,16 @@ TEST_CASE("a pose database bakes to the same bytes and refuses damaged ones", "[
 	refused({library.Rig.begin(), library.Rig.begin() + 14}, sources, {}, "LeftFoot");
 	std::vector<assets::PoseDatabaseSource> twice{sources[0], sources[0]};
 	refused(library.Rig, twice, {}, "distinct");
+	// Stepping a second ahead of so short a loop goes round it a hundred
+	// thousand times, and of the second one more often than an int can count.
+	for (const float duration : {1e-5f, 1e-12f}) {
+		assets::AnimationData blink;
+		blink.Duration = duration;
+		blink.Channels = {{0, {{0.0f, {}}}}};
+		REQUIRE(blink.IsValid());
+		const std::vector<assets::PoseDatabaseSource> loop{{"Blink", &blink, true}};
+		refused(library.Rig, loop, {}, "Blink loops in less than one sample");
+	}
 	assets::PoseDatabaseSettings settings;
 	settings.Horizon = {0.4f, 0.2f, 0.6f};
 	refused(library.Rig, sources, settings, "settings");

@@ -71,6 +71,14 @@ namespace engine::assets {
 				   Weight(settings.ContactWeight) && Weight(settings.EndingWeight);
 		}
 
+		// Rows a clip makes. A loop's last sample is its first, so it is not kept
+		// twice, and one shorter than a sample makes none: stepping a second ahead
+		// of it would go round it without end.
+		double FramesOf(float duration, float rate, bool looped) {
+			const double samples = std::floor(static_cast<double>(duration) * rate + 1e-3);
+			return looped ? samples : samples + 1.0;
+		}
+
 		// The joints one row reads.
 		struct Watched {
 			uint16_t Hips = 0, Left = 0, Right = 0;
@@ -222,9 +230,8 @@ namespace engine::assets {
 				return refuse("clip " + source.Name + " is not a valid clip");
 			if (source.Clip->Channels.back().Joint >= rig.size())
 				return refuse("clip " + source.Name + " drives a joint the rig does not have");
-			// A loop's last sample is its first, so it is not kept twice.
-			const double samples = std::floor(double(source.Clip->Duration) * settings.SampleRate + 1e-3);
-			const double count = std::max(1.0, source.Looped ? samples : samples + 1.0);
+			const double count = FramesOf(source.Clip->Duration, settings.SampleRate, source.Looped);
+			if (count < 1.0) return refuse("clip " + source.Name + " loops in less than one sample");
 			if (count + static_cast<double>(frames) > PoseDatabase::MAXIMUM_FRAMES)
 				return refuse("the clips make more than 1048576 frames");
 			built.Library.push_back(
@@ -280,8 +287,10 @@ namespace engine::assets {
 		// A yes or no, not a measurement: no spread to divide by.
 		built.Scale[ENDING] = settings.EndingWeight;
 		for (Row &row : built.Rows)
-			for (size_t at = 0; at < PoseDatabase::FEATURES; at++)
+			for (size_t at = 0; at < PoseDatabase::FEATURES; at++) {
 				row[at] = (row[at] - built.Centre[at]) * built.Scale[at];
+				if (!std::isfinite(row[at])) return refuse("the clips move too far or too fast to measure");
+			}
 		built.Enclose();
 		out = std::move(built);
 		return true;
@@ -473,7 +482,8 @@ namespace engine::assets {
 			clip.Duration = reader.ReadFloat();
 			clip.Looped = reader.ReadBool();
 			if (reader.Failed() || !Named(name) || clip.FrameCount == 0 || !std::isfinite(clip.Duration) ||
-				clip.Duration <= 0.0f)
+				clip.Duration <= 0.0f ||
+				FramesOf(clip.Duration, read.How.SampleRate, clip.Looped) != clip.FrameCount)
 				return false;
 			clip.Name.assign(name);
 			frames += clip.FrameCount;

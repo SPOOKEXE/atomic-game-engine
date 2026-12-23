@@ -15,6 +15,8 @@ namespace engine::assets {
 		using core::Vector3;
 
 		constexpr float FASTEST = 240.0f;
+		// The largest number of a unit turn, with the rounding of a stored range.
+		constexpr float LARGEST_TURN = 1.01f;
 
 		std::array<float, 4> TurnOf(const CFrame &frame) {
 			return {frame.QuaternionX, frame.QuaternionY, frame.QuaternionZ, frame.QuaternionW};
@@ -498,10 +500,12 @@ namespace engine::assets {
 		const uint16_t channels = reader.ReadUInt16();
 		if (reader.Failed() || !std::isfinite(read.Length) || read.Length <= 0.0f || read.Frames < 2 ||
 			read.Frames > MAXIMUM_FRAMES || !std::isfinite(read.Step) || read.Step <= 0.0f ||
-			!(read.Step * static_cast<float>(read.Frames - 2) < read.Length) || channels == 0 ||
+			!(read.Step * static_cast<float>(read.Frames - 2) < read.Length) ||
+			// The writer's last frame falls a thousandth of a step short at most.
+			read.Length > read.Step * static_cast<float>(read.Frames - 1) * 1.01f || channels == 0 ||
 			channels > Animation::MAXIMUM_CHANNELS)
 			return false;
-		uint64_t moving = 0;
+		uint64_t keys = 0;
 		const auto range = [&](float &low, float &span) {
 			low = reader.ReadFloat();
 			span = reader.ReadFloat();
@@ -518,19 +522,21 @@ namespace engine::assets {
 				channel.TurnBits > MAXIMUM_BITS || channel.MoveBits > MAXIMUM_BITS ||
 				channel.Left > KEEPS_ALL)
 				return false;
-			for (size_t axis = 0; axis < 4; axis++)
-				if (axis != channel.Left && !range(channel.TurnLow[axis], channel.TurnSpan[axis]))
-					return false;
+			for (size_t axis = 0; axis < 4; axis++) {
+				if (axis == channel.Left) continue;
+				float &low = channel.TurnLow[axis], &span = channel.TurnSpan[axis];
+				if (!range(low, span) || low < -LARGEST_TURN || low + span > LARGEST_TURN) return false;
+			}
 			for (size_t axis = 0; axis < 3; axis++)
 				if (!range(channel.MoveLow[axis], channel.MoveSpan[axis])) return false;
-			moving += channel.TurnBits > 0 || channel.MoveBits > 0 ? 1 : 0;
+			keys += channel.TurnBits > 0 || channel.MoveBits > 0 ? read.Frames : 1u;
 			read.Channels.push_back(channel);
 		}
 		const uint32_t stored = reader.ReadUInt32();
 		uint64_t frameBits = 0;
 		for (const Channel &channel : read.Channels)
 			frameBits += channel.TurnBits * (channel.Left < 4 ? 3u : 4u) + channel.MoveBits * 3u;
-		if (reader.Failed() || moving * read.Frames > Animation::MAXIMUM_KEYS ||
+		if (reader.Failed() || keys > Animation::MAXIMUM_KEYS ||
 			stored != (frameBits * read.Frames + 7u) / 8u || stored > reader.Remaining())
 			return false;
 		read.Arrange();
