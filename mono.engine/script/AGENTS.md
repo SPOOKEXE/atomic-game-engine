@@ -80,6 +80,9 @@ presents.
 - **A service over a client subsystem is a resource in `scene`.** A script writes
   it and the device's owner reads it, as `scene::AudioState` does. This module may
   not name `audio` or `input`.
+- `InputActionService` reads `inputactions::InputActions` directly, which is shared
+  code. What a runtime added to it (a map layer, contexts, on-screen controls) hangs
+  on that runtime's life, so a reload or a stopped script leaves nothing held.
 - **A script reaches the network only through a factory its host put in
   `RuntimeLimits`, and only on a server.** No factory means no sockets and no
   requests, and a runtime with the client role drops the ones it is given. What a
@@ -89,6 +92,20 @@ presents.
 - A script that waits for a request resumes in `Heartbeat`, after the sockets and
   before the tasks, in the order the requests ended. Every request ends within the
   host's time limit, so no script waits forever.
+
+## Virtual devices
+
+- `QueueDeviceSample` is the one way in, for `PushData` and for a bridge. Nothing is
+  run there: the owner's next pump does the work.
+- `PumpVirtualDevices` runs once a tick in each VM. What a handler queues waits for
+  the next tick, and a handler that replaces a callback changes the next pump.
+- A runtime may die on another thread. `ReapEndedRuntimes` takes its devices away on
+  the world's thread, so call it before reading who owns a source.
+- `SyncDeviceActions` runs before `input-actions` and names a control
+  `virtual/<definition>/<instance>/<field>`. A script's local player counts from 1
+  and an action's slot from 0: `ActionSlotOf` is the one conversion.
+- `ReadDeviceFeedLine` reads bytes from another process. Change it with
+  `just device-feed-fuzz`.
 
 ## Determinism
 
@@ -141,9 +158,20 @@ not.
 
 ## Breakpoints
 
-- `BreakpointService` writes the runtime's own `Debugger` and keeps no list.
-- It is installed only for the Studio role and is absent elsewhere, because arming a
-  breakpoint slows the whole runtime.
+- The guide is [`BREAKPOINTS.md`](../../docs/engine/BREAKPOINTS.md).
+- `BreakpointService` keeps no list. It writes the runtime's own `Debugger`, and the
+  editor's list and live runs through `BreakpointHost` when the runtime has one.
+- It is installed only for the Studio role and is absent elsewhere, because a capture
+  copies another script's values.
+- **A runtime with nothing armed pays nothing.** Only a chunk that an armed
+  breakpoint names compiles differently. `Debugger::NeedsOf` says how.
+- Every history is bounded: a ring for each breakpoint, and one byte limit for all of
+  them. Count what a limit drops. A silent gap reads as a loop that ran less often.
+- `BreakProfiler` reads no clock and no heap. The adapter passes readings in, so a
+  test can choose them. Time inside a hook goes to `ProfilerNanoseconds`, never to
+  the script.
+- Never give a script the engine's own heap numbers as zero when the build does not
+  measure them. Ask `CostMeasured`.
 - `BreakpointsRefused` decides which chunks can carry one. A breakpoint that looks
   armed and never fires reads as a broken debugger.
 

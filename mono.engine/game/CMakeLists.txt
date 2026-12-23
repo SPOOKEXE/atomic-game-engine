@@ -29,6 +29,7 @@ mono_add_library(game
 		# fixed-step barrier and solves them once before either world publishes.
 		Engine::physics
 		Engine::weather
+		Engine::vegetation
 
 		# L7. `scene::RegisterSceneClasses` is what makes `Part` a name a
 		# document can carry. Named rather than left to a caller: a reader that
@@ -46,6 +47,11 @@ mono_add_library(game
 		# a game file names its classes and this module resolves the names, so
 		# a tree a file can carry is a tree this target has to know about.
 		Engine::gui
+
+		# L8, `shared`. `InputActionMap` is a class a world document can name, and
+		# `StartWorldScripts` gives a client's world its named actions before the
+		# first script reads one.
+		Engine::inputactions
 
 		# L9. `script::SourceCache` is where a document's script text lands, and
 		# it is the field `script/Instances.hpp` predicted this version would

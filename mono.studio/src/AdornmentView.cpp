@@ -1,5 +1,6 @@
 // What a viewport's `adornments` pass draws: every adornment instance of the
-// world on show, and the diagnostic lines the editor adds to it.
+// world on show, the diagnostic lines the editor adds to it, and the paint of
+// surface masks.
 //
 // Resolving is all that happens here. `render::AdornmentGeometry` keeps its rows
 // while nothing moved, and the pass uploads them only when they change.
@@ -59,7 +60,9 @@ namespace studio {
 				for (const engine::render::LightProbeSegment &segment : LightPathProbes.Segments())
 					lines.push_back(segment.Line);
 			}
-			geometry.Build(store, lines);
+			std::span<const engine::render::AdornmentFace> faces;
+			ShowMaskPaint(viewport, store, view.CameraFrame.Position, lines, faces);
+			geometry.Build(store, lines, faces);
 		});
 		view.Adornments = &geometry;
 	}

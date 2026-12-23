@@ -41,6 +41,7 @@
 #include <engine/game/ViewerLocale.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/net/Endpoint.hpp>
 #include <engine/orchestration/Join.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -80,6 +81,7 @@
 #include <engine/script/TeleportRequest.hpp>
 #include <engine/script/TextChatService.hpp>
 #include <engine/scripthost/Runtime.hpp>
+#include <engine/vegetation/Layer.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/world/DataStore.hpp>
 #include <engine/world/Lifecycle.hpp>
@@ -462,6 +464,8 @@ namespace server {
 		// bootstrap runs no source and releases its VM before its store.
 		engine::scene::RegisterSceneClasses();
 		engine::effects::RegisterEffectClasses();
+		engine::inputactions::RegisterInputActionClasses();
+		engine::vegetation::RegisterVegetationClasses();
 		(void)engine::script::ScriptClass();
 		engine::world::WorldSettings bootstrap;
 		bootstrap.Name = engine::core::Name("server.bootstrap");
@@ -1290,6 +1294,8 @@ namespace server {
 			engine::scene::RegisterSceneClasses();
 			engine::gui::RegisterGuiClasses();
 			engine::effects::RegisterEffectClasses();
+			engine::inputactions::RegisterInputActionClasses();
+			engine::vegetation::RegisterVegetationClasses();
 			(void)engine::script::ScriptClass();
 			std::vector<std::byte> bytes;
 			if (!ReadFile(Settings.ReplayPath, bytes)) {

@@ -401,8 +401,7 @@ namespace client {
 							return nullptr;
 						}
 						if (event.Kind == engine::control::InputAutomationKind::Key &&
-							SDL_GetKeyFromName(event.Key.c_str()) == SDLK_UNKNOWN &&
-							SDL_GetScancodeFromName(event.Key.c_str()) == SDL_SCANCODE_UNKNOWN) {
+							!engine::input::KnowsKey(event.Key)) {
 							failure = "key is not a recognized SDL key name";
 							return nullptr;
 						}

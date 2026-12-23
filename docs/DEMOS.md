@@ -27,9 +27,11 @@ is an authored world in `mono.engine/examples/assets/worlds/`.
 | `BlockValley` | A valley of blocks in a block-game texture pack with LabPBR maps, under four looks: plain, a golden evening with sun shafts and bloom, a misty morning, and night with lamps. Leaves, grass and water move in the wind with their shadows. `docs/engine/TEXTURE_PACKS.md` says how to get the packs. |
 | `Decals` | Projected decals: bullet holes on a ball, a column, stepped blocks and a swinging board, scorches whose embers die first, footprints, a level puddle over uneven paving, and an area marker that leaves the person in it unpainted. |
 | `Effects` | A blast, a firework and a sparking coil, each one `VisualEffect` that plays its parts in time with no script. Around them mesh particles in a quarry yard: stones thrown from a crusher, sparks and swarf off a grinding wheel, a tree of leaves that fall, and paper darts, with their shadows and a mirror. |
-| `ShaderGallery` | The 35 looks the engine ships, such as `engine.Burn` and `engine.Grass`, each on a named ball in a hall you walk: name one in `Material.Shader`, then set its values with `SetMaterialParameter`. |
+| `ShaderGallery` | The 35 looks the engine ships for ordinary parts, such as `engine.Burn` and `engine.Grass`, each on a named ball in a hall you walk: name one in `Material.Shader`, then set its values with `SetMaterialParameter`. |
+| `PaintedMeadow`, `MixedForest`, `VegetationClimates` | Plants grown from paint: a hill meadow whose grass turns from straw to green to moss with the noise and grows again where you click to paint or erase, a wood that changes from oak to spruce up a ridge and whose trees you can fell, and one layer with every species on ground that runs from freezing to desert. |
 | `ImageComposer` | One picture out of 773 Image Composer nodes in eight chained graphs, every flat node kind used: a lensed black hole, a fractal galaxy, and a ringed planet that turns in three minutes inside an asteroid belt that takes twelve. Click a graph in the list to see its nodes; `Speed` on `Workspace.ImageComposer` runs the clock faster. |
 | `SecurityCameras` | Screens that show what cameras made by a script see, each with its own shader: one at 15 pictures a second, one at two, one a photo taken by `Render()`. |
+| `SurfaceMasks` | A hill painted red as "Vegetation" by a script, with a clearing erased at the top and a marker on every place `MaskService` scatters over the paint. |
 | `Weather`, `TornadoSim` | Clouds, weather presets and local fog; a storm that damages structures. |
 | `PathTracedRoom` | The reference path tracer: a mirror that shows what stands behind the camera, a shadow from outside the picture, colour carried from wall to wall. Run it with `--render-pipeline` and `PathTracedRoom.pipeline`. |
 | `RenderGraphStation` | One subgraph shared by two effects: a tight halo and a wide, hue-turned one round five lamps, both `station.halo` with other parameters. They stand at the start of the frame's `post` layer and need no wires. Run it with `--render-pipeline` and `RenderGraphStation.pipeline`, which is a set. |
@@ -48,6 +50,9 @@ is an authored world in `mono.engine/examples/assets/worlds/`.
 | `InterfaceEffects` | A reward screen whose motion is `ParticleEmitter2D`s: twinkles along a card's rounded border, confetti, a burning fuse, abilities that charge, clipped snow, ink that multiplies, a coin with a trail, and embers on a banner in the world. |
 | `Interface`, `UiLab`, `NodeGraph` | A game HUD, the interface test scene, node graphs drawn from a script. |
 | `Localization` | A shop in five languages, switched while it runs. |
+| `Autoplay` | A small game that a script plays with `AutomationService`: it presses Start, picks up four coins over hurdles and claims the prize, with the mouse and the keyboard only. F11 takes the input back. |
+| `VirtualHands` | Two hands from another program, 21 points each, and a lamp that a pinch lights. Run it with `--device-bridge 8740`, and feed it with `python3 scripts/devices/hand_tracker.py --synthetic 60`. |
+| `InputActions` | A crane yard: walking and driving are two contexts of one action map, the panel shows what each action is bound to on the device used last, and two buttons rebind an action and turn holding into pressing. |
 | `CrowdStress`, `JointChainStress`, `LightingStress`, `ReplicationStress`, `StressPhysics`, `StressParticles`, `StressScripts`, `StressChurn` | Load scenes, one per system. |
 
 ## Demo GIFs

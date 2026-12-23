@@ -175,6 +175,12 @@ state until v0.19.
 | `gui.VirtualCollection` | 80 | 8 | yes | . | . | . | . | A bounded keyed data page, total item count, extent policy and overscan for one virtual scrolling collection. |
 | `gui.VirtualFocusState` | 48 | 8 | yes | . | . | . | yes | Viewer-local stable key and index used to restore focus after virtual row recycling. |
 
+## `inputactions`
+
+| component | size | align | save | raw | pad | wire | hidden | what it is for |
+|---|---|---|---|---|---|---|---|---|
+| `inputactions.WorldActions` | 40808 | 8 | yes | . | . | . | yes | Resource: this client's named input actions, with their contexts, devices and players. Local to the machine: never saved and never sent. |
+
 ## `physics`
 
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
@@ -228,6 +234,7 @@ state until v0.19.
 | `scene.Attachment` | 56 | 4 | yes | yes | . | . | . | A named point on a part: the authored local `Frame` plus the `WorldFrame` every host recomposes each tick. The cache puts an emitter and a lamp where their part is, and its reported write is what signals a change. |
 | `scene.AudioState` | 16 | 8 | yes | yes | . | . | yes | Resource: the world's one ear and master gain - listener mode, listener instance and volume, set through `SoundService` and consumed by the client mixer. |
 | `scene.AuthoredAffordance` | 8 | 4 | yes | . | . | . | . | Opt-in bounded gameplay semantics on a BasePart, read by data-scene affordance queries without inferring meaning from geometry; ordinary parts do not allocate the row. |
+| `scene.AutomationState` | 200 | 8 | yes | . | . | . | yes | Resource: the emulated input a world's scripts asked for and have not been fed yet, and what it holds down. The host feeds it to its input adapter. Never saved or sent. |
 | `scene.AwakeWorld` | 4 | 4 | yes | . | . | . | yes | Held by an entity that wants the world to keep ticking, with a required `Reason` naming why. `world::DecideLifecycle` walks these rows. |
 | `scene.BakedShader` | 4 | 4 | yes | . | . | . | . | Optional row on a `MaterialGraph`: the `.ashader` asset its used shaders were baked into. A client asks for the asset and installs its words where the text still matches, and compiles where it does not. |
 | `scene.BloomEffect` | 16 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether bloom contributes and its intensity, brightness threshold and spread radius. |
@@ -310,6 +317,7 @@ state until v0.19.
 | `scene.GpuParticleSource` | 16 | 8 | yes | . | . | . | . | On a `GpuParticleField`: the `WeatherCompute` whose precipitation it draws. The weather supplies where and how fast rain, snow and hail fall; the field supplies their look, a population cap and a rate scale. A `WeatherVortex` carries the field's own particles instead. |
 | `scene.Gravity` | 12 | 4 | yes | yes | . | . | yes | Per-world gravity acceleration applied to dynamic simulated bodies before physics integrates them; omitting the resource disables gravity, while `PrepareGravity` supplies Earth's default. |
 | `scene.HeadsetState` | 232 | 4 | yes | yes | . | . | yes | Resource: a headset's tracked head, hands and floor in tracking space with the previous frame's poses, tracked flags and recenter requests, read by `VRService`. |
+| `scene.HostDerived` | 0 | 1 | . | . | . | . | yes | Tag on a part every host makes for itself from a replicated recipe, such as a chunk of generated ground or a plant's trunk. An authority's physics takes it in although it is local. |
 | `scene.Humanoid` | 96 | 8 | yes | yes | . | . | . | On a `Humanoid`: the tuning the bound controller reads (walk and jump speed, step height, slope limit, ground snap, hip height, auto-rotate, platform stand), health, and the ground facts, move direction and external velocity the character step commits. |
 | `scene.IKBoneController` | 32 | 8 | yes | yes | . | . | . | The settings every IK bone controller solves with: its target and pole instances, solver, iterations, tolerance, blend weight, and whether it solves itself each presented frame. |
 | `scene.IKCustomChain` | 264 | 8 | yes | yes | . | . | . | An IK chain listed bone by bone, up to 32, in the order a script set it. |
@@ -445,6 +453,8 @@ state until v0.19.
 | `scene.SurfaceCamera` | 32 | 8 | yes | yes | . | . | . | Authored camera subtype for a mirror pane: render-texture size, redraw cap, tag filter, post-grade, projection face and surface slot; unlike a plain Camera, it is not a viewer-local runtime class. |
 | `scene.SurfaceLens` | 40 | 4 | yes | yes | . | . | yes | The off-axis frustum and oblique clip plane `AimSurfaceCameras` fits to a mirror every frame. Derived from where the local eye stands, never authored. |
 | `scene.SurfaceLimit` | 4 | 4 | yes | . | . | . | yes | Resource: how many surface panes may be drawn at once, from zero upward. Set through the `workspace.MaxSurfaces` property. |
+| `scene.SurfaceMaskTable` | 32 | 8 | yes | . | . | . | yes | Resource: the surface masks this world names and the colour each is shown in, with the count their revisions are drawn from. |
+| `scene.SurfaceMasks` | 40 | 8 | yes | . | . | . | . | The surface masks painted on a part or on the terrain: per mask, the painted tiles by facing, depth and place, and the size and cell they were laid out at. |
 | `scene.SurfaceTable` | 48 | 8 | yes | . | . | . | yes | Resource: the world's material table, mapping a `Surface::Material` name to its friction, restitution, rolling resistance, combine modes and conveyor velocity, plus the contact rules between two names. |
 | `scene.SurfaceWetness` | 32 | 4 | yes | yes | . | . | . | Asks the renderer for a UV-space water state over its parent part (film, soak, drops, dry clock), stepped from rain, splashes and wipes with the part's Porosity, Absorb, Bead, DryTime and SoakTime; the Wet and RainDrops layers draw it. |
 | `scene.SurfaceWetnessDrops` | 32 | 8 | yes | . | . | . | yes | The drop list a script last gave a SurfaceWetness with SetDrops, drawn as the RainDrops layer draws its own; never saved or sent. |
@@ -477,6 +487,8 @@ state until v0.19.
 | `scene.VehicleWheel` | 16 | 4 | yes | yes | . | . | . | On a `WheelConstraint`: how far it steers and how much of the vehicle's drive, brake and handbrake torque reaches it. |
 | `scene.ViewEye` | 128 | 8 | yes | . | yes | . | yes | Temporary per-view camera frame, and lens when the host brings one, used during presentation without changing what the camera was authored with. |
 | `scene.ViewportPoints` | 8 | 4 | yes | . | . | . | yes | Resource: the live camera's image in the logical pixels the interface and the pointer use, on a display where those are not physical ones. Answers `Camera.ViewportSize`. Never saved. |
+| `scene.VirtualDevicePlayback` | 136 | 8 | yes | . | . | . | yes | Resource: the recorded device samples and cancellations a world plays instead of live ones, and how far it has come. Never saved or sent. |
+| `scene.VirtualDeviceRegistry` | 224 | 8 | yes | . | . | . | yes | Resource: the virtual devices scripts and host bridges feed, with their definitions, committed values, status and recent changes, which each script runtime reads with a cursor. Never saved or sent. |
 | `scene.Visual` | 40 | 4 | yes | . | . | . | . | What a drawable looks like: mesh, tint, transparency, visibility, shadow casting, editor lock, and which mirror surface it shows. The draw-list walk reads it every frame. |
 | `scene.Volume` | 60 | 4 | yes | yes | . | . | . | A placed participating medium: coloured, bounded density with extinction, falloff, noise and ray-march controls. `ResolveVolumes` copies enabled instances into a bounded value snapshot for the renderer. |
 | `scene.VolumeFieldSample` | 4 | 4 | . | . | . | . | yes | The density factor a field-sourced `Volume` last sampled, written each tick by `weather.volumes` and multiplied in by `ResolveVolumes`. Derived on both sides, so never saved or replicated. |
@@ -540,8 +552,21 @@ state until v0.19.
 | `script.TeleportRequestOutbox` | 56 | 8 | yes | . | . | . | yes | Per-world singleton FIFO of local teleport requests waiting for the client to send, with the next monotonic request id. Transient, because an old request must not send after a world is restored. |
 | `script.TextChatState` | 168 | 8 | yes | . | . | . | yes | Per-world singleton chat message state: the recent log, the client's queued sends, the authority's fan-out queue and its rate-limit record. A restored world starts with none. |
 | `script.Translator` | 32 | 8 | yes | . | . | . | . | The locale a `Translator` answers in. One row for each locale a script asked for. Transient and never replicated, because each run and each client makes its own. |
+| `script.VirtualDeviceActions` | 40 | 8 | yes | . | . | . | yes | Resource: which source of the named input actions each virtual device is, and what the actions were last told. Local to the client, and never saved or sent. |
+| `script.VirtualDeviceIngress` | 56 | 8 | yes | . | . | . | yes | Resource: raw samples scripts and host bridges pushed to virtual devices, waiting for the next tick of the script runtime that owns the device. Bounded, and never saved or sent. |
 | `script.WebSocket` | 72 | 8 | yes | . | . | . | . | What a `WebSocket` instance shows: its state, URL and peer. Transient and never replicated, because the connection belongs to one running script host. A restored one reads closed. |
 | `script.WebSocketServer` | 2 | 2 | yes | . | . | . | . | The port a `WebSocketServer` listens on, zero once closed. Transient and never replicated, as `script.WebSocket` is. |
+
+## `vegetation`
+
+| component | size | align | save | raw | pad | wire | hidden | what it is for |
+|---|---|---|---|---|---|---|---|---|
+| `vegetation.VegetationClearings` | 24 | 8 | yes | . | . | . | . | The spheres a layer's plants were removed from, by a harvest or an explosion. |
+| `vegetation.VegetationLayer` | 160 | 8 | yes | . | . | . | . | What grows on one painted mask: biome or species, seed, density, climate, season, wind and view distances. Every machine grows the plants from it. |
+| `vegetation.VegetationLog` | 32 | 8 | yes | . | . | . | yes | Per-world singleton: the last things that happened to layers, for script signals. Local derived state. |
+| `vegetation.VegetationRow` | 16 | 8 | yes | . | . | . | yes | Marks an instance vegetation streaming made, and which layer it belongs to. Local derived state. |
+| `vegetation.VegetationSpecies` | 32 | 8 | yes | . | . | . | . | A plant species recipe as JSON, used by its instance's name. |
+| `vegetation.VegetationState` | 16 | 8 | yes | . | . | . | yes | Per-world singleton holding grown plants, streamed chunks and work in flight. Local derived state. |
 
 ## `weather`
 
@@ -574,4 +599,4 @@ state until v0.19.
 
 ---
 
-485 components registered by the engine, 0 without a description.
+500 components registered by the engine, 0 without a description.

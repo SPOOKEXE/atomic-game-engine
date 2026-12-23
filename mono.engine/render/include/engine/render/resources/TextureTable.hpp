@@ -15,6 +15,7 @@
 
 #include <glm/vec4.hpp>
 
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <memory>

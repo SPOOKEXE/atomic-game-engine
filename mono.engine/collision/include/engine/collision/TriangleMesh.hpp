@@ -125,6 +125,13 @@ namespace engine::collision {
 	// @return How many were written, which is capped at `out.size()`.
 	size_t OverlapTriangles(const TriangleMesh &mesh, const core::AABB &box, std::span<uint32_t> out);
 
+	// Every triangle whose own bound overlaps `box`, however many there are, for a
+	// caller that must not lose one: `OverlapTriangles` drops what its buffer
+	// cannot hold.
+	//
+	// @param out Cleared, then filled in ascending order.
+	void CollectOverlaps(const TriangleMesh &mesh, const core::AABB &box, std::vector<uint32_t> &out);
+
 	// What `OverlapTriangles` does for one box.
 	struct OverlapCost {
 		// Hierarchy nodes and triangles whose bounds are tested.

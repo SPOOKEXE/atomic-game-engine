@@ -74,6 +74,7 @@
 namespace engine::script {
 	class DataScriptPackageContext;
 	struct RaycastParams;
+	class LuauBreakpoints;
 
 	// Everything one Luau runtime needs, hung off the state rather than a
 	// static.
@@ -235,6 +236,15 @@ namespace engine::script {
 		// while the world runs, and a copy taken at construction would be a
 		// second answer to what is armed.
 		Debugger *Breakpoints = nullptr;
+
+		// The editor `BreakpointService` also works on, read on each call.
+		BreakpointHost *const *BreakHost = nullptr;
+
+		// The breakpoints placed in this VM's code, made with the first one.
+		std::unique_ptr<LuauBreakpoints> Breaks;
+
+		// Whether an iteration is being measured, so a binding reports its call.
+		bool Measuring = false;
 
 		// one registry value per module and execution side. a combined host must
 		// keep client factories separate from callbacks compiled for the server.
@@ -515,6 +525,17 @@ namespace engine::script {
 		// recording depends on, so there is one implementation and each binding
 		// supplies only the resume. See `ChildWaiters.hpp`.
 		ChildWaiters Waiters;
+
+		// The device callbacks of this VM and how far it has read the world's
+		// device transitions. See `VirtualDeviceService.hpp`.
+		VirtualDeviceHost Devices;
+
+		// How many times this VM has been told that the host stopped automation.
+		uint64_t AutomationStops = 0;
+
+		// The handler thread that may not wait, while one of its kind runs. See
+		// `AnswersAtOnce`.
+		const lua_State *AnswersNow = nullptr;
 
 		// The bound character controller: registry refs to its functions and
 		// to the reused `ctx` tables, and the step frame `ctx`'s methods act on
@@ -1158,6 +1179,22 @@ namespace engine::script {
 	// Installs `game`, whose `GetService` is how a Roblox script reaches one.
 	void OpenGame(lua_State *state);
 
+	// Installs the metatables of the device and definition handles.
+	//
+	// @param state The VM.
+	// @since v0.28
+	void OpenVirtualDeviceHandles(lua_State *state);
+
+	// Runs this VM's share of the tick's device work, and of its emulated input. See
+	// `PumpVirtualDevices` and `PumpAutomation`.
+	//
+	// @param state The VM.
+	// @return An error message when a handler raised, or empty.
+	std::string PumpLuauDevices(lua_State *state);
+
+	// Ends the devices of a script that stopped, and lets go of the input it holds.
+	void StopLuauDevices(lua_State *state, ecs::Entity script);
+
 	// Installs the `Tween` metatable and the three methods on a tween handle.
 	//
 	// **The handle and not the service**, which is a `ServiceSurface` -
@@ -1242,9 +1279,9 @@ namespace engine::script {
 	// Installs `BreakpointService`, when this runtime is a studio's.
 	//
 	// **Absent outside a studio**, so `game:GetService("BreakpointService")`
-	// fails the way it does for any service this engine does not provide. Arming
-	// a breakpoint switches Luau's step mode on and costs the whole runtime its
-	// speed, which a shipped server has no business letting a game script do.
+	// fails the way it does for any service this engine does not provide. A
+	// capture copies every local it finds, which a shipped server has no
+	// business letting a game script do to another one.
 	//
 	// @param state The VM.
 	// @since v0.12

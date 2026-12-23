@@ -33,6 +33,18 @@ namespace {
 		return engine::core::Paths::Base().parent_path() / "server" / engine::core::Paths::Program("server");
 	}
 
+	// Connects to a server process that is still starting. A busy machine needs seconds
+	// to load one, so the wait is generous and ends as soon as the server listens.
+	void DialServer(asio::ip::tcp::socket &socket, uint16_t port, std::error_code &failure) {
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		do {
+			socket.connect({asio::ip::address_v4::loopback(), port}, failure);
+			if (!failure) return;
+			socket.close();
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		} while (std::chrono::steady_clock::now() < deadline);
+	}
+
 	uint16_t FreePort() {
 		asio::io_context context;
 		asio::ip::tcp::acceptor probe(context, {asio::ip::address_v4::loopback(), 0});
@@ -96,12 +108,7 @@ namespace {
 		asio::io_context context;
 		asio::ip::tcp::socket socket(context);
 		std::error_code failure;
-		for (int attempt = 0; attempt < 200; ++attempt) {
-			socket.connect({asio::ip::address_v4::loopback(), port}, failure);
-			if (!failure) break;
-			socket.close();
-			std::this_thread::sleep_for(std::chrono::milliseconds(10));
-		}
+		DialServer(socket, port, failure);
 		REQUIRE_FALSE(failure);
 
 		const json opened = Ask(socket, 1, "initialize");
@@ -170,12 +177,7 @@ TEST_CASE("server factory MCP packages survive reset and retirement", "[server][
 	asio::io_context context;
 	asio::ip::tcp::socket socket(context);
 	std::error_code failure;
-	for (int attempt = 0; attempt < 200; ++attempt) {
-		socket.connect({asio::ip::address_v4::loopback(), port}, failure);
-		if (!failure) break;
-		socket.close();
-		std::this_thread::sleep_for(std::chrono::milliseconds(10));
-	}
+	DialServer(socket, port, failure);
 	REQUIRE_FALSE(failure);
 	REQUIRE(Ask(socket, 1, "initialize").contains("result"));
 	int requestId = 1;
@@ -296,12 +298,7 @@ TEST_CASE("server replication observation MCP hook follows listener availability
 	asio::io_context context;
 	asio::ip::tcp::socket socket(context);
 	std::error_code failure;
-	for (int attempt = 0; attempt < 200; ++attempt) {
-		socket.connect({asio::ip::address_v4::loopback(), port}, failure);
-		if (!failure) break;
-		socket.close();
-		std::this_thread::sleep_for(std::chrono::milliseconds(10));
-	}
+	DialServer(socket, port, failure);
 	REQUIRE_FALSE(failure);
 
 	const json negotiated =
@@ -330,12 +327,7 @@ TEST_CASE("server MCP listener restarts with its reviewed normal manifest", "[se
 		asio::io_context context;
 		asio::ip::tcp::socket socket(context);
 		std::error_code failure;
-		for (int attempt = 0; attempt < 200; ++attempt) {
-			socket.connect({asio::ip::address_v4::loopback(), port}, failure);
-			if (!failure) break;
-			socket.close();
-			std::this_thread::sleep_for(std::chrono::milliseconds(10));
-		}
+		DialServer(socket, port, failure);
 		REQUIRE_FALSE(failure);
 
 		const json opened = Ask(socket, 1, "initialize");

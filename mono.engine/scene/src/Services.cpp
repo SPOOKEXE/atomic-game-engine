@@ -17,7 +17,9 @@
 #include <engine/scene/Localization.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/Teams.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/CharacterOutfits.hpp>
@@ -1413,7 +1415,8 @@ namespace engine::scene {
 				std::array{
 					ecs::Components::Of<EditableMesh>(),
 					ecs::Components::Of<EditableMeshFit>(),
-					ecs::Components::Of<TerrainChunk>()
+					ecs::Components::Of<TerrainChunk>(),
+					ecs::Components::Of<HostDerived>()
 				}
 			);
 			Classes::SetCreatable(terrainChunk, false);
@@ -1537,6 +1540,7 @@ namespace engine::scene {
 				TagProperty(workspace, property, property == "CurrentCamera" ? "Camera" : "Rendering");
 
 			RegisterLocalizationProperties(player);
+			RegisterSurfaceMaskProperties(Classes::Find(core::Name("BasePart")), terrain, workspace);
 			RegisterStreamingClasses(Classes::Find(core::Name("WorldStreamingService")));
 			RegisterVehicleClasses();
 			RegisterSeatClass();

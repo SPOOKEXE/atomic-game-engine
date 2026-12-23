@@ -1,4 +1,6 @@
-#include <engine/render/interface/DebugText.hpp>
+#include "MenuPanel.hpp"
+
+#include <engine/render/interface/Overlay.hpp>
 
 #include <algorithm>
 #include <array>
@@ -73,6 +75,8 @@ namespace client {
 				settings.Locale = last ? std::string() : *(held + 1);
 			return {SettingsMenuResult::Changed, {}};
 		}
+		case 5:
+			return {SettingsMenuResult::Controls, {}};
 		default:
 			break;
 		}
@@ -98,57 +102,21 @@ namespace client {
 			return;
 		}
 
-		const int scale = image.GetWidth() >= 2400 ? 3 : 2;
-		const int line = engine::render::DebugText::LineHeight(scale);
-		const int panelWidth = std::min(image.GetWidth() - 24 * scale, 260 * scale);
-		const size_t rowCount = SettingsMenu::FIXED_ROWS + actions.size();
-		const int panelHeight = static_cast<int>(rowCount + 4) * line;
-		const int left = (image.GetWidth() - panelWidth) / 2;
-		const int top = (image.GetHeight() - panelHeight) / 2;
-
-		image.Fill(0, 0, image.GetWidth(), image.GetHeight(), 0, 0, 0, 150);
-		image.Blend(left, top, panelWidth, panelHeight, 18, 24, 34, 245);
-		image.Blend(left, top, panelWidth, 2 * scale, 80, 170, 255, 255);
-
 		const std::array<std::string, SettingsMenu::BUILTIN_ROWS> builtin{
 			ToggleRow("EDITABLE MESH UPDATES", settings.EnableEditableMeshes),
 			ToggleRow("EDITABLE IMAGE UPDATES", settings.EnableEditableImages),
 			ToggleRow("PARTICLES", settings.EnableParticles),
 			ToggleRow("POST PROCESSING", settings.EnablePostProcessing),
 			menu.LanguageRow(settings),
+			"CONTROLS",
 		};
 		std::vector<std::string> rows(builtin.begin(), builtin.end());
-		rows.reserve(rowCount);
+		rows.reserve(SettingsMenu::FIXED_ROWS + actions.size());
 		for (const engine::gui::SettingsMenuAction &action : actions) {
 			rows.push_back(action.Label);
 		}
 		rows.push_back("RESUME");
 		rows.push_back("QUIT");
-
-		const int textLeft = left + 12 * scale;
-		int y = top + line;
-		engine::render::DebugText::Draw(image, textLeft, y, "SETTINGS", 130, 205, 255, scale);
-		y += line * 2;
-		for (size_t index = 0; index < rows.size(); index++) {
-			const bool active = index == menu.Selected(actions.size());
-			if (active) {
-				image.Blend(left + 6 * scale, y - scale, panelWidth - 12 * scale, line, 50, 90, 130, 220);
-			}
-			engine::render::DebugText::Draw(
-				image,
-				textLeft,
-				y,
-				(active ? "> " : "  ") + rows[index],
-				active ? 255 : 205,
-				active ? 255 : 215,
-				active ? 255 : 225,
-				scale
-			);
-			y += line;
-		}
-
-		engine::render::DebugText::Draw(
-			image, textLeft, top + panelHeight - line, "UP/DOWN  ENTER  ESC", 130, 145, 165, scale
-		);
+		DrawMenuPanel(image, "SETTINGS", rows, menu.Selected(actions.size()), "UP/DOWN  ENTER  ESC", 260);
 	}
 }

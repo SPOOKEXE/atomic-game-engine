@@ -52,6 +52,17 @@ namespace client {
 		// The loopback MCP port, or -1 when the control surface is disabled.
 		int ControlPort = -1;
 
+		// The loopback port programs outside the engine feed virtual devices through, or -1
+		// for closed. Zero lets the system choose.
+		int DeviceBridgePort = -1;
+
+		// Where the bridge's token is. Empty takes a private folder of this user.
+		std::string DeviceBridgeToken;
+
+		// Whether scripts may play through `AutomationService`. F11 changes it while
+		// the client runs.
+		bool AllowScriptInput = true;
+
 		// Runs one local world as a data-factory host. It installs the lifecycle
 		// and capture bridges but does not permit replicas or multi-world runs.
 		bool DataFactory = false;
@@ -78,6 +89,10 @@ namespace client {
 		// The locale the interface is shown in, as a canonical tag, or empty to
 		// follow the operating system.
 		std::string Locale;
+
+		// The folder this person's own controls are kept in, one file for each
+		// map, or empty to keep none.
+		std::filesystem::path InputProfiles;
 
 		// How many cubes the demo scene builds, per world.
 		uint32_t Entities = 2048;

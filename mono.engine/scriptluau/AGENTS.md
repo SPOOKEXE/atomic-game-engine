@@ -45,8 +45,13 @@ reads. A second name there needs its own argument.
   `SetHost` is the exception and unfreezes them for one assignment.
 - A C function is guaranteed only `LUA_MINSTACK` slots. Grow the stack before a
   recursive table walk, or a nested table ends in an illegal instruction.
-- `LuauTraceback.cpp` alone includes the VM's private headers. It keeps a frame's
-  mark in the high bits of `CallInfo::flags`, so check them when you bump Luau.
+- `LuauTraceback.cpp`, `LuauBreakpoints.cpp` and `LuauFrames.hpp` alone include the
+  VM's private headers. Check two things when you bump Luau. A traceback keeps a
+  frame's mark in the high bits of `CallInfo::flags`. A breakpoint writes `LOP_BREAK`
+  into `Proto::code` and keeps the true opcode in `Proto::debuginsn`.
+- A breakpoint goes into every loaded copy of a line's function, and comes out of all
+  of them. Native code cannot carry one, so a chunk with a breakpoint is not compiled
+  to native code and does not enter the shared chunk cache.
 - A field on a constant global table is resolved once (`GETIMPORT`), so a live
   value there reads as frozen. A service with live properties is a userdata.
 

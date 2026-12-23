@@ -9,6 +9,7 @@
 #include <lualib.h>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace engine::script {
 
@@ -464,7 +465,10 @@ namespace engine::script {
 			// would otherwise silently stop everything registered after it, and
 			// the symptom - half a scene animating - points nowhere near the
 			// cause.
+			const lua_State *outer =
+				std::exchange(context.AnswersNow, AnswersAtOnce(kind) ? thread : nullptr);
 			const int status = lua_resume(thread, state, arguments);
+			context.AnswersNow = outer;
 			if (status == LUA_YIELD && !ThreadIsScheduled(context, thread)) {
 				if (firstError.empty()) {
 					firstError = "a connection yielded without a deterministic resume source";
