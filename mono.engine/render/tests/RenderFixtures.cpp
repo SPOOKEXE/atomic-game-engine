@@ -2609,6 +2609,39 @@ TEST_CASE(
 	CHECK(peak <= budget);
 }
 
+TEST_CASE(
+	"a camera without a vanishing point asks for detail by its zoom, not its distance",
+	"[render][gpu][streaming][.]"
+) {
+	PlaneScene plane(core::Name("flat.wall"));
+	plane.Target = render::SceneTarget{256, 256};
+	plane.View.Camera.FarPlane = 128;
+	render::SetTextureStreaming(plane.Fixture.Render, 64 * 1024 * 1024, 64 * 1024 * 1024, 32);
+	REQUIRE(plane.Fixture.Render.AddTexture(core::Name("flat.wall"), Chained(1024, 180)));
+	// The wall is 5 units across and 4 ahead of the origin.
+	const auto asked = [&](float back, scene::CameraProjection projection, float size) {
+		plane.View.Camera.Projection = projection;
+		plane.View.Camera.OrthographicSize = size;
+		plane.View.CameraFrame.Position = {0, 0, -back};
+		for (int frame = 0; frame < 3; ++frame)
+			(void)plane.Capture();
+		return render::TextureStreaming(plane.Fixture.Render, core::Name("flat.wall")).Requested;
+	};
+	for (const auto projection : {scene::CameraProjection::Orthographic, scene::CameraProjection::Oblique}) {
+		// 1024 texels over 5 units and 256 pixels over `size`: 2.4, 9.6 and 38.4 texels a pixel.
+		for (const auto &[size, level] : {std::pair{3.0f, 1u}, std::pair{12.0f, 3u}, std::pair{48.0f, 5u}}) {
+			INFO("projection " << int(projection) << " size " << size);
+			CHECK(asked(0, projection, size) == level);
+			CHECK(asked(60, projection, size) == level);
+		}
+	}
+	// With one, distance counts.
+	CHECK(
+		asked(0, scene::CameraProjection::Perspective, 10) <
+		asked(60, scene::CameraProjection::Perspective, 10)
+	);
+}
+
 namespace {
 	// A fixture plane: `size` across, at `position`, facing `facing` (from +z).
 	scene::DrawInstance
