@@ -252,7 +252,9 @@ namespace assetc {
 						Place{0, static_cast<size_t>(walk->file_size(error)), walk->path()}
 					);
 				}
-				return true;
+				// Each step clears the error of the file before it, so this is a folder's.
+				if (error) failure = "cannot list " + root.string() + ": " + error.message();
+				return !error;
 			}
 
 			std::ifstream File;
