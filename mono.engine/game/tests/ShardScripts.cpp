@@ -492,7 +492,10 @@ TEST_CASE("nobody pushes out or speaks for a player of another shard", "[game][s
 	game.Tick(5);
 	game.Join(0, "ann", -25.0f);
 	game.Join(1, "bob", 60.0f);
-	const std::vector<std::string> crowd{"c0", "c1", "c2", "c3"};
+	// With such names a refusal is larger than what it answers, so more waits every tick.
+	std::vector<std::string> crowd;
+	for (const char *name : {"c0", "c1", "c2", "c3"})
+		crowd.push_back(name + std::string(120, 'c'));
 	for (const std::string &name : crowd)
 		game.Join(1, name, 70.0f);
 	game.Tick(20);
@@ -515,11 +518,10 @@ TEST_CASE("nobody pushes out or speaks for a player of another shard", "[game][s
 
 	// Four clients say what is refused, as fast as they can. What the home shard sends to
 	// others there still comes, once and in order.
-	const std::string refused(100, 'x');
 	for (int tick = 0; tick < 40; tick++) {
 		for (const std::string &name : crowd)
 			for (int line = 0; line < 256; line++)
-				chat(1, name, refused);
+				chat(1, name, "x");
 		if (tick >= 25 && tick < 30) chat(0, "ann", "line " + std::to_string(tick));
 		if (tick == 25) game.Say("ann", "Ring", {});
 		game.Tick();
