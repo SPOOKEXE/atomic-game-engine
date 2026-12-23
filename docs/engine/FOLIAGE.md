@@ -54,6 +54,14 @@ From C++, `scene/foliage/FoliageField.hpp` has `MakeFoliageInstance`,
 | Plants in one field | 1,048,576 |
 | Plants on the device at once | 8,388,608 |
 
+**Planned, not built:** a limit on the triangles of the plants one view draws. Nothing
+bounds them today but the plants on the device times the triangles of their meshes.
+The plan is a budget a view, counted before the device culls, with every plant at the
+finest level its batch can reach. Past it plants take coarser levels first, then the
+furthest batches are left out, and the log says so once. 32 million is the first
+proposal: MixedForest counts 6.3 million for its camera and 8.7 million with its
+shadows. The number waits for a larger scene and for the device's time at the limit.
+
 A batch is one culling box, so it should be small on the ground. `BatchFoliage`
 and `AddPlants` cut batches by 64 metre tiles.
 

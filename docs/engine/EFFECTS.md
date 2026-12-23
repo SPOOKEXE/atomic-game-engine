@@ -160,6 +160,12 @@ Each particle draws every triangle of its mesh. A thousand stones of twenty tria
 is cheap and a thousand of two thousand is not, so give `Mesh` something light and
 `FarMesh` something lighter.
 
+**Planned, not built:** a limit on those triangles for one view. Nothing bounds them
+today but the number of particles. Past the budget an emitter takes its `FarMesh` where
+it has one, then draws fewer particles, and the log says so once. 8 million is the first
+proposal: the `Effects` demo draws 146,952 with its shadows. The number waits for the
+device's time at the limit.
+
 An emitter without a mesh costs what it did before.
 
 ### Where they show
