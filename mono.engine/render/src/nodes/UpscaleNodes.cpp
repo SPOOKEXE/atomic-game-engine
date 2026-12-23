@@ -42,7 +42,7 @@ namespace engine::render {
 		// `temporal-hints.comp`.
 		struct HintUniforms {
 			glm::mat4 Reprojection{1.0f};
-			glm::vec4 Distance{0.0f}, Size{0.0f}, Jitter{0.0f};
+			glm::vec4 Distance{0.0f}, Size{0.0f}, Jitter{0.0f}, Marked{0.0f};
 		};
 
 		// `temporal-upscale.comp`.
@@ -209,6 +209,7 @@ namespace engine::render {
 		const auto depth = ReadPort(context, core::Name("depth"));
 		const auto velocity = ReadPort(context, core::Name("velocity"));
 		const auto opaque = ReadPort(context, core::Name("opaque"));
+		const auto mark = ReadPort(context, core::Name("mark"));
 		if (Prepared.Temporal == nullptr || !depth.IsValid() || !velocity.IsValid()) return false;
 		TemporalView &view = *Prepared.Temporal;
 		TemporalResources &temporal = *State->Temporal;
@@ -239,7 +240,8 @@ namespace engine::render {
 			view.Reprojection(),
 			{fromClip[0][3], fromClip[1][3], fromClip[2][3], fromClip[3][3]},
 			SizeAndReciprocal(width, height),
-			{view.Jitter.x, view.Jitter.y, history ? 1.0f : 0.0f, opaque.IsValid() ? 1.0f : 0.0f}
+			{view.Jitter.x, view.Jitter.y, history ? 1.0f : 0.0f, opaque.IsValid() ? 1.0f : 0.0f},
+			{mark.IsValid() ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}
 		};
 		{
 			const std::array<SDL_GPUStorageTextureReadWriteBinding, 2> writes{
@@ -249,7 +251,7 @@ namespace engine::render {
 			SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(Live.Command, writes.data(), 2, nullptr, 0);
 			if (pass == nullptr) return false;
 			SDL_BindGPUComputePipeline(pass, temporal.Hints);
-			const std::array<SDL_GPUTextureSamplerBinding, 5> reads{
+			const std::array<SDL_GPUTextureSamplerBinding, 6> reads{
 				SDL_GPUTextureSamplerBinding{source.Texture, nearest},
 				SDL_GPUTextureSamplerBinding{opaque.IsValid() ? opaque.Texture : source.Texture, nearest},
 				SDL_GPUTextureSamplerBinding{depth.Texture, nearest},
@@ -257,6 +259,7 @@ namespace engine::render {
 				SDL_GPUTextureSamplerBinding{
 					history ? view.Surface[before].Texture : State->FallbackTexture, nearest
 				},
+				SDL_GPUTextureSamplerBinding{mark.IsValid() ? mark.Texture : State->FallbackTexture, nearest},
 			};
 			SDL_BindGPUComputeSamplers(pass, 0, reads.data(), static_cast<uint32_t>(reads.size()));
 			SDL_PushGPUComputeUniformData(Live.Command, 0, &hints, sizeof(hints));
