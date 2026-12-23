@@ -137,12 +137,12 @@ TEST_CASE("scripts talk over real sockets, in either language", "[game][websocke
 
 	// What is not on the list is refused by name, with the option that allows it.
 	CHECK(
-		world.Refusal("sockets:Connect('ws://127.0.0.1:80/')", "sockets.Connect('ws://127.0.0.1:80/')")
-			.find("--websocket-connect 127.0.0.1:80") != std::string::npos
+		world.Refusal("sockets:Connect('ws://127.0.0.2:80/')", "sockets.Connect('ws://127.0.0.2:80/')")
+			.find("--websocket-connect 127.0.0.2:80") != std::string::npos
 	);
 	CHECK(
-		world.Refusal("sockets:Connect('ws://[::1]:80/')", "sockets.Connect('ws://[::1]:80/')")
-			.find("--websocket-connect [::1]:80") != std::string::npos
+		world.Refusal("sockets:Connect('ws://[::2]:80/')", "sockets.Connect('ws://[::2]:80/')")
+			.find("--websocket-connect [::2]:80") != std::string::npos
 	);
 	CHECK(
 		world.Refusal("sockets:Listen(8080)", "sockets.Listen(8080)").find("--websocket-listen 8080") !=

@@ -14,6 +14,10 @@ namespace engine::game {
 			return lowered;
 		}
 
+		bool IsThisMachine(std::string_view lowered) {
+			return lowered == "localhost" || lowered == "127.0.0.1" || lowered == "::1";
+		}
+
 		// A destination's port, with `*` as zero and nothing for one nobody has.
 		std::optional<uint16_t> ReadDestinationPort(std::string_view text) {
 			if (text == "*") return 0;
@@ -30,34 +34,41 @@ namespace engine::game {
 		return (bracketed ? "[" + Host + "]" : Host) + ":" + (Port == 0 ? "*" : std::to_string(Port));
 	}
 
-	bool
-	AddDestination(std::vector<Destination> &list, std::string_view text, uint16_t bare, std::string &error) {
-		const bool alone = bare != 0 && (text.find(':') == std::string_view::npos ||
-										 (text.starts_with('[') && text.ends_with(']')));
+	bool AddDestination(std::vector<Destination> &list, std::string_view text, std::string &error) {
+		const bool alone =
+			text.find(':') == std::string_view::npos || (text.starts_with('[') && text.ends_with(']'));
 		const size_t colon = alone ? text.size() : text.rfind(':');
 		std::string_view host = text.substr(0, std::min(colon, text.size()));
 		const bool bracketed = host.size() > 2 && host.front() == '[' && host.back() == ']';
 		if (bracketed) host = host.substr(1, host.size() - 2);
 
 		const std::optional<uint16_t> port =
-			alone ? bare : ReadDestinationPort(colon == std::string_view::npos ? "" : text.substr(colon + 1));
+			alone ? 0 : ReadDestinationPort(colon == std::string_view::npos ? "" : text.substr(colon + 1));
 		// A `*` host is refused with the rest: any host is every machine on this
 		// network, which nobody means by it.
 		if (host.empty() || host.find_first_of("/*@[] \t") != std::string_view::npos ||
 			(host.find(':') != std::string_view::npos) != bracketed || !port) {
 			error = "'" + std::string(text) +
-					"' is not a place scripts may reach: write HOST:PORT, or HOST:* for any port, without a "
-					"scheme such as https:// and with an IPv6 address in [ ]";
+					"' is not a place scripts may reach: write HOST, HOST:PORT, or HOST:* for any port, "
+					"without a scheme such as https:// and with an IPv6 address in [ ]";
 			return false;
 		}
-		list.push_back({LowerHost(host), *port});
+		const std::string lowered = LowerHost(host);
+		if (alone && !IsThisMachine(lowered)) {
+			list.push_back({lowered, 80});
+			list.push_back({lowered, 443});
+		} else {
+			list.push_back({lowered, *port});
+		}
 		return true;
 	}
 
 	bool Allows(const std::vector<Destination> &list, const Destination &wanted) {
 		const std::string host = LowerHost(wanted.Host);
+		const bool here = IsThisMachine(host);
 		return std::ranges::any_of(list, [&](const Destination &one) {
-			return one.Host == host && (one.Port == 0 || one.Port == wanted.Port);
+			return (one.Host == host || (here && IsThisMachine(one.Host))) &&
+				   (one.Port == 0 || one.Port == wanted.Port);
 		});
 	}
 }
