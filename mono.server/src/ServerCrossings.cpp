@@ -50,7 +50,7 @@ namespace server {
 		for (const auto &message : Worlds().TakePresentation(Following->Endpoint)) {
 			game::ShardFollowMessage asked;
 			if (message.To != Following->Endpoint || message.From.Channel != CHANNEL ||
-				!game::DecodeShardFollow(message.Payload, asked) || !IsShard(core::Name(message.From.World)))
+				!game::DecodeShardFollow(message.Payload, asked) || !Split->ShardNamed(message.From.World))
 				continue;
 			if (asked.Kind == game::ShardFollowKind::Ask && asked.World == mine.Text()) {
 				asked.Kind = game::ShardFollowKind::Route;
@@ -234,7 +234,7 @@ namespace server {
 		}
 		if (message.Kind == game::ShardFollowKind::Ready) {
 			const auto found = Players.find(client.Index);
-			const auto to = Split->ShardOf(core::Name(message.World));
+			const auto to = Split->ShardNamed(message.World);
 			if (found == Players.end() || found->second.Generation != client.Generation || !to) return true;
 			Worlds().Enter(PrimaryWorld, [&](ecs::Store &store) {
 				const auto *held = store.Get<scene::ShardPassenger>(found->second.Instance);

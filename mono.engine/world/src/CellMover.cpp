@@ -368,6 +368,10 @@ namespace engine::world {
 		if (shard == Asked.To && Step == Stage::Checking && answer.Operation == CellMoveOperation::Check) {
 			Step = Stage::Sealing;
 		} else if (shard == From && Step == Stage::Sealing && answer.Operation == CellMoveOperation::Seal) {
+			if (answer.Bytes == 0) {
+				Abort("it was sealed as nothing", false);
+				return;
+			}
 			Size = answer.Bytes;
 			ClosedAt = Ticks;
 			Failure.clear();

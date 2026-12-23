@@ -12,6 +12,14 @@
 #include <utility>
 
 namespace engine::world {
+	namespace {
+		// For a name as a host wrote it. A `core::Name` is kept for ever, so none is made of
+		// text that names no world.
+		WorldId FindNamed(const Universe &universe, std::string_view name) {
+			return core::Name::Exists(name) ? universe.Find(core::Name(name)) : WorldId{};
+		}
+	}
+
 	bool Driver::Distribute(const CellTable &table, ShardOpener opener) {
 		if (!Settings_.CoordinateHostTicks || table.Revision() == 0 || TableOf(table.World()) != nullptr)
 			return false;
@@ -148,7 +156,7 @@ namespace engine::world {
 		command.Moves.clear();
 		for (const ShardStamp &stamp : command.Shards) {
 			for (DistributedWorld &world : Distributed) {
-				const auto number = world.Table.ShardOf(core::Name(stamp.World));
+				const auto number = world.Table.ShardNamed(stamp.World);
 				if (!number) continue;
 				const GrantedShard &shard = world.Shards[*number];
 				if (!shard.Asked) {
@@ -204,7 +212,7 @@ namespace engine::world {
 		});
 		for (ShardOffer &offer : offers) {
 			for (DistributedWorld &world : Distributed) {
-				const auto from = world.Table.ShardOf(core::Name(offer.World));
+				const auto from = world.Table.ShardNamed(offer.World);
 				if (!from) continue;
 				if (offer.To >= world.Table.ShardCount() || !Transfers.Valid() || !Transfers.Check(offer)) {
 					Stats.ShardOffersRefused++;
@@ -267,7 +275,7 @@ namespace engine::world {
 				answer.Operation != asked.Operation)
 				return false;
 			for (DistributedWorld &world : Distributed) {
-				const auto number = world.Table.ShardOf(core::Name(asked.World));
+				const auto number = world.Table.ShardNamed(asked.World);
 				if (!number) continue;
 				if (asked.Operation == CellMoveOperation::Stage) {
 					GrantedShard &shard = world.Shards[*number];
@@ -275,10 +283,15 @@ namespace engine::world {
 					shard.StagedBytes = std::min(answer.Bytes, asked.Bytes);
 					shard.StagedWhole = answer.State == CellMoveState::Done && answer.Bytes == asked.Bytes;
 					const auto due = world.Log.CellDue(*number, shard.Applied);
-					// It was read by such a shard before it was decided.
-					if (due && due->Move == asked.Move && answer.State != CellMoveState::Done) {
+					// It was read by such a shard before it was decided. One that does not
+					// get further would be asked for ever, and nobody would tick.
+					if (due && due->Move == asked.Move &&
+						(answer.State != CellMoveState::Done ||
+						 shard.StagedBytes < asked.Offset + asked.Piece.size())) {
 						ENGINE_ERROR(
-							"shard '{}' cannot take a cell it was given: {}", asked.World, answer.Reason
+							"shard '{}' cannot take a cell it was given: {}",
+							asked.World,
+							answer.Reason.empty() ? "it has less of it than it was sent" : answer.Reason
 						);
 						return false;
 					}
@@ -292,7 +305,7 @@ namespace engine::world {
 			const ShardAnswer &answer = result.Shards[at];
 			if (answer.World != stamp.World || answer.Run != stamp.Run) return false;
 			for (DistributedWorld &world : Distributed) {
-				const auto number = world.Table.ShardOf(core::Name(stamp.World));
+				const auto number = world.Table.ShardNamed(stamp.World);
 				if (!number) continue;
 				// The same handle has to name the same thing in all of them.
 				if (world.Authored.value_or(answer.Authored) != answer.Authored) {
@@ -304,6 +317,10 @@ namespace engine::world {
 					return false;
 				}
 				world.Authored = answer.Authored;
+				if (answer.Applied > world.Log.LastFor(*number)) {
+					ENGINE_ERROR("shard '{}' has taken in more than ever came to it", stamp.World);
+					return false;
+				}
 				GrantedShard &shard = world.Shards[*number];
 				shard.Told = stamp.Revision;
 				shard.Applied = answer.Applied;
@@ -416,7 +433,7 @@ namespace engine::world {
 				if (record.World.empty() || record.Payload.size() > MAXIMUM_TICK_EXCHANGE_BYTES) return false;
 				bytes += sizeof(uint32_t) + record.World.size() + sizeof(uint32_t) + record.Payload.size();
 				if (bytes > MAXIMUM_TICK_EXCHANGE_BYTES) return false;
-				const WorldId world = Universe_.Find(core::Name(record.World));
+				const WorldId world = FindNamed(Universe_, record.World);
 				if (!world.IsValid() || Universe_.HostOf(world) != participant.Host) return false;
 			}
 			return true;
@@ -494,8 +511,14 @@ namespace engine::world {
 			std::vector<uint64_t> runs(world.Shards.size(), 0);
 			for (const auto &participant : participants)
 				for (const ShardStamp &stamp : participant.Command.Shards)
-					if (const auto number = world.Table.ShardOf(core::Name(stamp.World)))
+					if (const auto number = world.Table.ShardNamed(stamp.World))
 						runs[*number] = stamp.Run;
+			// What was loaded is measured by those that run. With none of them left, the
+			// next to answer is the measure.
+			bool measured = false;
+			for (size_t number = 0; number < runs.size(); number++)
+				measured = measured || (runs[number] != 0 && world.Shards[number].Asked);
+			if (!measured) world.Authored.reset();
 			world.Mover.Tick(world.Table, runs, !world.Log.HoldsCell());
 		}
 		// What came and went is told before anybody simulates, so no tick has a set in
@@ -533,7 +556,7 @@ namespace engine::world {
 					TickExchangeReply unavailable;
 					unavailable.Stamp = request.Stamp;
 					origin.ApplyReplies.push_back(std::move(unavailable));
-					const auto destination = Universe_.Find(core::Name(request.Stamp.DestinationWorld));
+					const auto destination = FindNamed(Universe_, request.Stamp.DestinationWorld);
 					if (!destination.IsValid()) continue;
 					const auto host = Universe_.HostOf(destination);
 					const auto target =
@@ -603,7 +626,7 @@ namespace engine::world {
 		std::vector<ShardOffer> offers;
 		for (auto &participant : participants) {
 			for (ShardOffer &offer : participant.Result.Offers) {
-				const WorldId world = Universe_.Find(core::Name(offer.World));
+				const WorldId world = FindNamed(Universe_, offer.World);
 				if (world.IsValid() && Universe_.HostOf(world) == participant.Host)
 					offers.push_back(std::move(offer));
 				else

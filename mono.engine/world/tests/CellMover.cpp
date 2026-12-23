@@ -132,6 +132,17 @@ TEST_CASE("a cell that cannot go is given back and its order says why", "[world]
 		CHECK(pair.Released == 1);
 		CHECK_FALSE(pair.Mover.Outcomes().back().Moved);
 	}
+	SECTION("it is said to be sealed and to be nothing") {
+		Pair pair(100);
+		pair.Spoil = [](CellMoveAnswer &answer) {
+			if (answer.Operation == CellMoveOperation::Seal) answer.Bytes = 0;
+		};
+		REQUIRE(pair.Mover.Ask(pair.Table, CELL, 0, reason).has_value());
+		for (int tick = 0; tick < 12; tick++)
+			pair.Tick();
+		CHECK(pair.Mover.Idle());
+		CHECK(pair.Released == 1);
+	}
 	SECTION("bytes are damaged on every way") {
 		Pair pair(2 * cell_move_limits::PIECE_BYTES);
 		pair.Spoil = [](CellMoveAnswer &answer) {

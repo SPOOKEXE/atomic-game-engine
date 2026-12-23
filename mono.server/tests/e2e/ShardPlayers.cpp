@@ -82,7 +82,20 @@ TEST_CASE("players of a split town go to the shard of their spawn and back when 
 			   player.Count("floor3") == 1 && player.Count("clock") == 1 && player.Count("pad") == 1;
 	};
 	const auto counted = [&] { return player.Attribute("clock", "Count").Double; };
-	REQUIRE(Until(driver, {&player}, [&] { return whole() && counted() > 60; }));
+	// While it waits it names a shard nobody has. A name is kept for ever, so none is
+	// made of that text.
+	game::ShardFollowMessage ready;
+	ready.Kind = game::ShardFollowKind::Ready;
+	ready.World = "a shard nobody has~1";
+	ready.Token.fill(std::byte{1});
+	bool said = false;
+	REQUIRE(Until(driver, {&player}, [&] {
+		if (!said && player.Port == driver.ListeningOn().Port && player.Link->Admitted())
+			said = player.Link->SendUser(game::EncodeShardFollow(ready), core::Clock::Seconds());
+		return whole() && counted() > 60;
+	}));
+	CHECK(said);
+	CHECK_FALSE(Name::Exists("a shard nobody has~1"));
 	CHECK(player.Port != driver.ListeningOn().Port);
 	CHECK(player.Lost == 0);
 	// The script has a world and no shard, and so has the client.
