@@ -12,7 +12,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <cmath>
+#include <string>
+#include <string_view>
 
 TEST_SUITE_ID("engine.vegetation.layer")
 TEST_DEPENDS("engine.vegetation.species")
@@ -83,6 +86,60 @@ TEST_CASE("a layer is saved whole and its settings are bounded", "[vegetation][l
 	CHECK(settings.Density == 1.0f);
 	CHECK(settings.Season == 0.75f);
 	CHECK(std::isfinite(settings.Climate.Temperature));
+}
+
+TEST_CASE("a layer from elsewhere is held to what its properties take", "[vegetation][layer]") {
+	Garden garden("vegetation_layer.elsewhere");
+	VegetationLayer sent;
+	sent.ViewDistance = 1e7f;
+	sent.GroundDistance = 1000.0f;
+	sent.DetailScale = 0.0f;
+	sent.Wind = std::nanf("");
+	sent.ClimateScale = -INFINITY;
+	sent.MossColour.G = std::nanf("");
+	sent.Species = std::string(MAXIMUM_RECIPE_BYTES + 1, 'x');
+	const VegetationLayer held = ThroughBytes(sent);
+	CHECK(held == held);
+	CHECK(held.ViewDistance == 1000.0f);
+	CHECK(held.GroundDistance == 250.0f);
+	CHECK(held.DetailScale == 0.1f);
+	CHECK(held.Wind == VegetationLayer{}.Wind);
+	CHECK(held.ClimateScale == VegetationLayer{}.ClimateScale);
+	CHECK(held.MossColour == VegetationLayer{}.MossColour);
+	CHECK(held.Species.empty());
+	// The properties hold to the same numbers.
+	garden.World.Set(garden.Layer, VegetationLayer{});
+	for (const std::string_view name :
+		 {"Density",
+		  "ViewDistance",
+		  "GroundDistance",
+		  "DetailScale",
+		  "Temperature",
+		  "TemperatureVariation",
+		  "Moisture",
+		  "MoistureVariation",
+		  "Fertility",
+		  "FertilityVariation",
+		  "ClimateScale",
+		  "LapseRate",
+		  "WaterLevel",
+		  "Season",
+		  "Wind",
+		  "BendStrength"})
+		for (const float value : {-1e9f, 1e9f}) {
+			CAPTURE(name, value);
+			REQUIRE(garden.World.SetProperty(garden.Layer, Name(name), &value, sizeof(value)));
+			const VegetationLayer now = *garden.World.Get<VegetationLayer>(garden.Layer);
+			CHECK(ThroughBytes(now) == now);
+		}
+
+	// Only as many names as a layer grows are looked at.
+	std::string names;
+	for (int index = 0; index < 40000; index++)
+		names += "n" + std::to_string(index) + ",";
+	const auto began = std::chrono::steady_clock::now();
+	CHECK(SplitSpecies(names).size() == MAXIMUM_LAYER_SPECIES);
+	CHECK(std::chrono::steady_clock::now() - began < std::chrono::milliseconds(500));
 }
 
 TEST_CASE("species are looked up over the built-in ones and stored by name", "[vegetation][layer]") {

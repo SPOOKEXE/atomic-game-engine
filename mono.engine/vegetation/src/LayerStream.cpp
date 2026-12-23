@@ -263,6 +263,13 @@ namespace engine::vegetation {
 	void LayerStream::Refit(
 		ecs::Store &store, VegetationRole role, const VegetationLayer &wanted, uint64_t species
 	) {
+		// A row with something that is no number never equals itself, and would be an
+		// edit every tick.
+		if (!(wanted == wanted)) {
+			VegetationLayer held = wanted;
+			ClampLayer(held);
+			return Refit(store, role, held, species);
+		}
 		const world::WorldPoint zero = world::WorldPointOf(store, {});
 		std::optional<scene::Terrain> ground;
 		uint64_t groundSignature = 0;

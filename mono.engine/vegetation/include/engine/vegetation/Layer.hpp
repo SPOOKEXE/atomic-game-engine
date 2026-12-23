@@ -132,6 +132,10 @@ namespace engine::vegetation {
 	ecs::ClassId VegetationLayerClass();
 	ecs::ClassId VegetationSpeciesClass();
 
+	// Puts every number of a layer in the range its property has, and its default in
+	// the place of one that is no number. A row from a file or a peer is held to it.
+	void ClampLayer(VegetationLayer &layer);
+
 	// The settings `PlacePlants` takes, with every number in its range.
 	PlacementSettings PlacementOf(const VegetationLayer &layer);
 
@@ -163,7 +167,8 @@ namespace engine::vegetation {
 	// `MAXIMUM_LAYER_SPECIES`. Names that mean nothing are skipped.
 	std::vector<SpeciesRecipe> SpeciesOfLayer(const ecs::Store &store, const VegetationLayer &layer);
 
-	// Splits a layer's comma separated names, trimmed, without repeats.
+	// Splits a layer's comma separated names, trimmed, without repeats: the first
+	// `MAXIMUM_LAYER_SPECIES` of them, which are all it grows.
 	std::vector<std::string> SplitSpecies(std::string_view text);
 
 	// Removes the plants whose roots are within `radius` of `centre`.
