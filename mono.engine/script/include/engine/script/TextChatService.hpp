@@ -17,6 +17,10 @@
 // the sender alone. A client host hands each delivered message to
 // `AcceptTextChatMessage`.
 //
+// In a split world every shard passes what its players and scripts say to the home
+// shard, which checks it, numbers it and tells each shard who hears it. So there is
+// one order and one rate, and each shard has the same log.
+//
 // What it deliberately is not: hosted moderation, block, report and direct
 // conversations from phase 6 of `docs/system-plans/session-and-social.md`.
 // A refusal never reaches anyone but its sender, and raw text is never
@@ -122,6 +126,8 @@ namespace engine::script {
 	struct TextChatDelivery {
 		TextChatMessage Message;
 		std::vector<ecs::Entity> Recipients;
+		// `WorldTime::Elapsed` of this world when it came in, for its expiry.
+		double QueuedAt = 0.0;
 	};
 
 	// One client send waiting for its host's transport.
@@ -171,6 +177,9 @@ namespace engine::script {
 	// The authority's send path for one player's message. On `Success` the
 	// message is logged and, with fan-out, queued for every member. A refusal
 	// is queued for the sender alone with fan-out, or logged locally without.
+	//
+	// In a split world the home shard decides, and the others are told. In one of
+	// those this asks it and answers `Sending`.
 	TextChatStatus
 	SubmitTextChat(ecs::Store &store, ecs::Entity player, std::string_view channel, std::string_view text);
 

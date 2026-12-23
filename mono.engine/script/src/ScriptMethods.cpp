@@ -60,10 +60,13 @@
 #include "ImageGraphReadback.hpp"
 #include "MeshDeformMethods.hpp"
 #include "MeshTrackerMethods.hpp"
+#include "MotionMethods.hpp"
+#include "ShardCalls.hpp"
 #include "SoundMethods.hpp"
 #include "StreamingMethods.hpp"
 #include "ToolMethods.hpp"
 #include "VehicleMethods.hpp"
+#include "WaterMethods.hpp"
 #include "WeatherMethods.hpp"
 #include "WetnessMethods.hpp"
 
@@ -414,6 +417,10 @@ namespace engine::script {
 			// is reading `player.Character` on the next line and hoping the
 			// assignment has landed - and a caller ignoring the answer reads
 			// exactly as Roblox's does.
+			//
+			// Null in a split world when another shard has the player or makes the
+			// character. It comes some ticks later, and `CharacterAdded` says so.
+			if (AskForCharacter(call.World(), call.Subject())) return call.ReturnInstance(ecs::NULL_ENTITY);
 			const Entity character = scene::LoadCharacter(call.World(), call.Subject());
 			if (character != ecs::NULL_ENTITY) {
 				(void)ResetPlayerGui(call.World(), call.Subject());
@@ -2974,8 +2981,12 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 205> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 229> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
+			{"GetSurfaceAt", WaterGetSurfaceAt},
+			{"GetVolume", WaterGetVolume},
+			{"AddWater", WaterAddWater},
+			{"GetWaterContact", PartGetWaterContact},
 			{"Splash", WetnessSplash},
 			{"Wipe", WetnessWipe},
 			{"SetDrops", WetnessSetDrops},
@@ -3100,6 +3111,27 @@ namespace engine::script {
 			{"GetMarkerReachedSignal", AnimationTrackGetMarkerReachedSignal},
 			{"SetMask", AnimationTrackSetMask},
 			{"GetMask", AnimationTrackGetMask},
+
+			{"BuildLocomotion", MotionDatabaseBuildLocomotion},
+			{"BuildFromClips", MotionDatabaseBuild},
+			{"GetClips", MotionDatabaseGetClips},
+			{"GetLocomotionRig", MotionDatabaseGetLocomotionRig},
+			{"LoadMotionMatcher", AnimatorLoadMotionMatcher},
+			{"GetMatchInfo", MotionMatcherGetMatchInfo},
+			{"MatchRigs", RetargetProfileMatchRigs},
+			{"SetBone", RetargetProfileSetBone},
+			{"GetBones", RetargetProfileGetBones},
+			{"RetargetClip", RetargetProfileRetarget},
+			{"CompressClip", AnimationBufferCompress},
+			{"SetMorphWeight", MorphSetWeight},
+			{"GetMorphWeight", MorphGetWeight},
+			{"GetMorphTargets", MorphGetTargets},
+			{"SetMorphTarget", MorphSetTarget},
+			{"SayLine", FaceSay},
+			{"IsSpeaking", FaceIsSpeaking},
+			{"SetPose", FaceSetPose},
+			{"GetPose", FaceGetPose},
+			{"GetPoses", FaceGetPoses},
 
 			{"Resize", EditableImageResize},
 			{"ToBuffer", EditableImageToBuffer},

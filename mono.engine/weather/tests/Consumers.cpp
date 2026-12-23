@@ -357,11 +357,16 @@ TEST_CASE("a weather's particle population is bounded by its authored rates alon
 	emission.BoundMillimetresPerHour = 1000;
 	CHECK(weather::PopulationMillimetresPerHour(emission, 1048576) == 256);
 	CHECK(weather::PopulationMillimetresPerHour(emission, 0) == 0);
+	CHECK(weather::PopulationParticles(emission, 1048576) == 1048576);
+	CHECK(weather::PopulationParticles(emission, 0) == 0);
 
 	emission = {.BoundMillimetresPerHour = 12, .SpawnSeed = 912};
 	const auto field = weather::BuildPrecipitationParticles(emission, {32, 64, 32});
 	REQUIRE(field);
 	CHECK(scene::ValidGpuParticleField(*field));
+	// Light rain is few drops at the look's own opacity, not a million that cannot be seen.
+	CHECK(weather::PopulationParticles(emission, 1048576) == 12 * 4096);
+	CHECK(field->Styles[0].Alpha > 0.3f);
 	CHECK(field->Enabled);
 	CHECK(field->Layers == 3);
 	emission.Hail = true;

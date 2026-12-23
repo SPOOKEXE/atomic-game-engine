@@ -14,6 +14,7 @@
 #include <engine/scene/deform/MeshDeformKernels.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/meshes/MorphTargets.hpp>
 #include <engine/scene/meshes/PosedMesh.hpp>
 
 #include <algorithm>
@@ -635,6 +636,25 @@ namespace engine::scene {
 			}
 			found->second.Cloth = cloth;
 		}
+		const auto morph = [&](ecs::Entity part) {
+			if (!store.Alive(part) || store.Get<Visual>(part) == nullptr ||
+				MorphShapesOf(store, part).empty())
+				return;
+			auto found = std::ranges::find(rows, part.Id, &std::pair<uint64_t, MeshDeformRow>::first);
+			if (found == rows.end()) {
+				rows.emplace_back(part.Id, MeshDeformRow{});
+				found = rows.end() - 1;
+				found->second.Part = part.Id;
+			}
+			const std::span<const MorphWeight> shown = ShownMorphWeights(store, part);
+			found->second.Morphs.assign(shown.begin(), shown.end());
+		};
+		store.Query<const MorphWeights>().Each([&](ecs::Entity part, const MorphWeights &row) {
+			if (!row.Targets.empty()) morph(part);
+		});
+		if (const MorphPoses *poses = store.Resource<MorphPoses>())
+			for (const auto &[part, weights] : poses->Parts)
+				morph(part);
 		std::sort(rows.begin(), rows.end(), [](const auto &l, const auto &r) { return l.first < r.first; });
 		for (auto &[id, row] : rows) {
 			std::sort(row.Steps.begin(), row.Steps.end(), [](const DeformStep &l, const DeformStep &r) {

@@ -1,0 +1,244 @@
+// Water in the pictures a view draws of the world itself: a mirror's, a doorway's and
+// a round mouth's, from above and from below.
+
+#include "../RenderFixture.hpp"
+
+#include <engine/ecs/Store.hpp>
+#include <engine/graph/PipelineDocument.hpp>
+#include <engine/render/pipeline/PipelineReaders.hpp>
+#include <engine/render/water/Water.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/testing/Suite.hpp>
+#include <engine/water/WaterStep.hpp>
+
+#include <SDL3/SDL_gpu.h>
+
+#include <array>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+TEST_SUITE_ID("engine.render.water-through-pictures")
+TEST_DEPENDS("engine.render.water")
+
+namespace {
+	using namespace engine;
+	using namespace engine::render;
+	using core::Vector3;
+
+	constexpr uint32_t WIDTH = 512, HEIGHT = 320;
+	const core::Name WORLD("water-pictures-world"), PIPELINE("water-pictures");
+
+	// The pixels water changed between two pictures of one place, and what they show.
+	struct Wet {
+		std::vector<uint8_t> Mask;
+		size_t Pixels = 0;
+		// Mean colour there, a byte a channel.
+		glm::dvec3 Before{}, After{};
+	};
+
+	Wet Compare(const test::CapturedImage &dry, const test::CapturedImage &wet) {
+		Wet result;
+		result.Mask.assign(size_t(WIDTH) * HEIGHT, 0);
+		for (uint32_t y = 0; y < HEIGHT; ++y)
+			for (uint32_t x = 0; x < WIDTH; ++x) {
+				glm::dvec3 colour[2];
+				double most = 0;
+				for (int channel = 0; channel < 3; ++channel) {
+					colour[0][channel] =
+						std::to_integer<int>(dry.Bytes[y * dry.RowStrideBytes + x * 4 + channel]);
+					colour[1][channel] =
+						std::to_integer<int>(wet.Bytes[y * wet.RowStrideBytes + x * 4 + channel]);
+					most = std::max(most, std::abs(colour[0][channel] - colour[1][channel]));
+				}
+				if (most <= 12) continue;
+				result.Mask[y * WIDTH + x] = 1;
+				result.Pixels++;
+				result.Before += colour[0];
+				result.After += colour[1];
+			}
+		result.Before /= double(std::max<size_t>(result.Pixels, 1));
+		result.After /= double(std::max<size_t>(result.Pixels, 1));
+		return result;
+	}
+}
+
+TEST_CASE("mirrors, doorways and mouths show water and not its bed", "[render][gpu][water][.]") {
+	test::FixtureDevice device;
+	device.Initialise();
+	graph::RenderGraph graph;
+	core::Name offender;
+	REQUIRE(graph::Build(graph::DefaultPbrDocument(), graph, offender) == graph::PipelineDocumentStatus::Ok);
+	REQUIRE(device.Render.SetPipeline(PIPELINE, graph));
+	RenderCounterReader work(device.Render);
+
+	ecs::Store store("water-pictures");
+	scene::RegisterSceneClasses();
+	water::RegisterWaterTypes();
+	const ecs::Entity workspace = scene::InstallServices(store);
+
+	SceneTarget target{WIDTH, HEIGHT};
+	OverlayImage overlay;
+	View view;
+	view.World = 734;
+	view.WorldName = WORLD;
+	view.Pipeline = PIPELINE;
+	view.Target = &target;
+	view.Camera.FarPlane = 400.0f;
+	view.CameraFrame = core::CFrame::LookAt({0, 3, 6}, {0, 2, 0});
+	view.OverrideLighting = true;
+	view.Lighting.Direct = {1.2f, 1.1f, 1.0f};
+	view.Lighting.Direction = Vector3{-0.4f, -0.8f, -0.45f}.Unit();
+	view.Lighting.Ambient = {0.25f, 0.27f, 0.3f};
+
+	// A red bed, which nothing blue in these scenes can be mistaken for.
+	const auto bed = [](uint64_t source, float x) {
+		scene::DrawInstance row;
+		row.Source = source;
+		row.Frame.Position = {x, -3.5f, 0};
+		row.HalfExtent = {60, 0.5f, 60};
+		row.Tint = {0.8f, 0.2f, 0.12f};
+		return row;
+	};
+	const auto take = [&](const std::vector<scene::DrawInstance> &rows, const std::string &name) {
+		view.Instances = rows;
+		view.Damage = {.Scene = true, .Objects = true, .Environment = true};
+		SyncWater(device.Render, store, WORLD);
+		for (int frame = 0; frame < 3; ++frame)
+			REQUIRE(device.Render.Render({&view, 1}, overlay, nullptr, false).Submitted);
+		REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(device.Render.Backend().Device)));
+		device.Render.PumpCompute();
+		auto image = test::CaptureSlot(device.Render, view.Slot, WIDTH, HEIGHT);
+		// Set to a folder, each picture is kept there to look at.
+		if (const char *folder = std::getenv("MONO_WATER_IMAGES"))
+			test::WriteImagePreview(std::filesystem::path(folder) / (name + ".ppm"), image.View());
+		return image;
+	};
+	// Fills and empties one lake 40 m across round `x`, `z`, its surface at `height`.
+	ecs::Entity lake;
+	const auto fill = [&](float x, float height, float z) {
+		lake = store.CreateInstance(scene::WaterBodyClass(), "Lake");
+		auto *body = store.GetMutable<scene::WaterBody>(lake);
+		body->Shape = scene::WaterShape::Rectangle;
+		body->Size = {40, height + 3.0f, 40};
+		store.GetMutable<scene::Transform>(lake)->Frame.Position = {x, height, z};
+		auto *waves = store.GetMutable<scene::WaterWaves>(lake);
+		waves->Height = 0.15f;
+		waves->Length = 5.0f;
+		REQUIRE(store.SetParent(lake, workspace));
+	};
+	struct Shown {
+		Wet Picture;
+		uint64_t Surfaces = 0;
+	};
+	const auto show =
+		[&](const std::vector<scene::DrawInstance> &rows, Vector3 place, const std::string &name) {
+			const auto dry = take(rows, name + "-dry");
+			const uint64_t before = work[RenderCounter::WaterSurfaces];
+			fill(place.X, place.Y, place.Z);
+			const auto wet = take(rows, name + "-wet");
+			store.DestroyInstance(lake);
+			return Shown{Compare(dry, wet), work[RenderCounter::WaterSurfaces] - before};
+		};
+	const auto waterAndNotBed = [](const Shown &shown) {
+		INFO(
+			shown.Picture.Pixels << " pixels went from " << shown.Picture.Before.x << ", "
+								 << shown.Picture.Before.z << " to " << shown.Picture.After.x << ", "
+								 << shown.Picture.After.z << " in red and blue"
+		);
+		CHECK(shown.Surfaces > 0);
+		CHECK(shown.Picture.Pixels > 2000);
+		CHECK(shown.Picture.Before.x > shown.Picture.Before.z * 1.5);
+		CHECK(shown.Picture.After.z > shown.Picture.After.x);
+	};
+
+	SECTION("a mirror shows the lake behind the camera") {
+		scene::SurfacePane pane;
+		pane.Centre = {0, 2, -3};
+		pane.Normal = {0, 0, 1};
+		pane.First = {5, 0, 0};
+		pane.Second = {0, 2, 0};
+		const auto eye = scene::ReflectCamera(pane, view.CameraFrame, {});
+		REQUIRE(eye.Renders);
+		SurfaceView surface;
+		surface.Frame = eye.Frame;
+		surface.Projection = scene::SurfaceProjection(eye.Lens, eye.Frame);
+		surface.PaneCentre = pane.Centre;
+		surface.PaneNormal = pane.Normal;
+		surface.PaneFirst = pane.First;
+		surface.PaneSecond = pane.Second;
+		surface.Width = 640;
+		surface.Height = 256;
+		view.Surfaces = {&surface, 1};
+		scene::DrawInstance mirror;
+		mirror.Source = 2;
+		mirror.Frame.Position = {0, 2, -3.05f};
+		mirror.HalfExtent = {5, 2, 0.05f};
+		mirror.Surface = 0;
+		waterAndNotBed(show({bed(1, 0), mirror}, {0, 0, 30}, "mirror"));
+		// Out of the mirror's sight there is nothing to draw.
+		CHECK(show({bed(1, 0), mirror}, {300, 0, 30}, "mirror-away").Surfaces == 0);
+	}
+
+	scene::WormholeState pair;
+	pair.FrameA = core::CFrame{Vector3{0, 2, 0}};
+	pair.FrameB = core::CFrame{Vector3{200, 2, 0}};
+	pair.EntityA = 71;
+	pair.EntityB = 72;
+	view.Lighting.WormholeCount = 1;
+	const std::vector<scene::DrawInstance> rows{bed(1, 0), bed(2, 200)};
+	SECTION("a doorway shows the surface the eye would see past it") {
+		pair.Shape = scene::WormholeShape::Box;
+		pair.Size = {3.0f, 1.9f, 0.01f};
+		pair.Depth = pair.Softness = 0.01f;
+		view.Lighting.Wormholes[0] = pair;
+		const Shown through = show(rows, {200, 0, -22}, "doorway");
+		waterAndNotBed(through);
+		// The same eye in the far place: the main surface lies on the same pixels
+		// and is not far from it in colour.
+		view.Lighting.WormholeCount = 0;
+		view.CameraFrame.Position.X += 200;
+		const Shown there = show(rows, {200, 0, -22}, "doorway-there");
+		size_t both = 0;
+		for (size_t at = 0; at < there.Picture.Mask.size(); ++at)
+			both += through.Picture.Mask[at] != 0 && there.Picture.Mask[at] != 0;
+		INFO(both << " of " << through.Picture.Pixels << " pixels are water without the doorway too");
+		CHECK(double(both) > double(through.Picture.Pixels) * 0.97);
+		INFO("blue " << through.Picture.After.z << " through it and " << there.Picture.After.z << " there");
+		CHECK(std::abs(through.Picture.After.z - there.Picture.After.z) < 40);
+	}
+	SECTION("a doorway into deep water shows its surface from below") {
+		pair.Shape = scene::WormholeShape::Box;
+		pair.Size = {3.0f, 1.9f, 0.01f};
+		pair.Depth = pair.Softness = 0.01f;
+		view.Lighting.Wormholes[0] = pair;
+		const Shown below = show(rows, {200, 4.6f, -12}, "below");
+		CHECK(below.Surfaces > 0);
+		CHECK(below.Picture.Pixels > 2000);
+		// Whole from its nearest row to its furthest, in every column.
+		size_t holes = 0;
+		for (uint32_t x = 0; x < WIDTH; ++x) {
+			uint32_t first = HEIGHT, last = 0, wet = 0;
+			for (uint32_t y = 0; y < HEIGHT; ++y)
+				if (below.Picture.Mask[y * WIDTH + x] != 0) {
+					first = std::min(first, y);
+					last = y;
+					wet++;
+				}
+			if (wet != 0) holes += last - first + 1 - wet;
+		}
+		INFO(holes << " dry pixels among " << below.Picture.Pixels << " of the surface overhead");
+		CHECK(double(holes) < double(below.Picture.Pixels) * 0.01);
+	}
+	SECTION("a round mouth shows it in its picture of the other side") {
+		pair.Shape = scene::WormholeShape::Sphere;
+		pair.Size = {1.7f, 1.7f, 1.7f};
+		pair.Depth = 0.3f;
+		pair.Softness = 0.1f;
+		view.Lighting.Wormholes[0] = pair;
+		waterAndNotBed(show(rows, {200, 0, -12}, "mouth"));
+	}
+}

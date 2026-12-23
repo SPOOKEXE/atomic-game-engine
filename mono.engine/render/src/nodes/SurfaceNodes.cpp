@@ -137,6 +137,7 @@ namespace engine::render {
 				}
 			}
 		}
+		PrepareWaterPictures();
 		// Plants have no tags, so a surface that shows only some shows none of them.
 		if (!Input.Source->Foliage.empty()) {
 			static thread_local std::vector<FoliageLook> looks;
@@ -544,6 +545,8 @@ namespace engine::render {
 			if (decals && !PaintCaptureDecals(picture, lighting, pass)) {
 				return false;
 			}
+			// Water has no tags either.
+			if (filter == 0) DrawWaterPicture(pass, frame, lighting, environment, entry.Height);
 			DrawCaptureSky(
 				pass,
 				environment,

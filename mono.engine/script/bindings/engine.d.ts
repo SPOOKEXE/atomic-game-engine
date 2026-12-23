@@ -943,6 +943,18 @@ declare interface RaycastResult {
 	readonly StartsInside: boolean;
 }
 
+// The water over or under a place. Heights are world Y; `RestHeight` leaves the
+// waves out, and `Depth` is from there to the bed. `Rapids` is 0 calm to 1 white.
+declare interface WaterSample {
+	readonly Body: Instance;
+	readonly Height: number;
+	readonly RestHeight: number;
+	readonly Depth: number;
+	readonly Normal: Vector3;
+	readonly Velocity: Vector3;
+	readonly Rapids: number;
+}
+
 declare interface EnumItem { readonly Name: string; readonly EnumType: string; Equals(other: EnumItem): boolean; }
 
 declare namespace Enum {
@@ -1086,6 +1098,8 @@ declare namespace Enum {
 	interface VirtualDeviceValueType extends EnumItem { readonly __enum: "VirtualDeviceValueType"; }
 	interface VolumeChannel extends EnumItem { readonly __enum: "VolumeChannel"; }
 	interface VolumeShape extends EnumItem { readonly __enum: "VolumeShape"; }
+	interface WaterShape extends EnumItem { readonly __enum: "WaterShape"; }
+	interface WaterWaveModel extends EnumItem { readonly __enum: "WaterWaveModel"; }
 	interface WeatherBoundary extends EnumItem { readonly __enum: "WeatherBoundary"; }
 	interface WeatherDomain extends EnumItem { readonly __enum: "WeatherDomain"; }
 	interface WeatherMode extends EnumItem { readonly __enum: "WeatherMode"; }
@@ -2042,6 +2056,18 @@ declare namespace Enum {
 		readonly Box: VolumeShape;
 		readonly Ellipsoid: VolumeShape;
 	};
+	const WaterShape: {
+		readonly Ocean: WaterShape;
+		readonly Rectangle: WaterShape;
+		readonly Ellipse: WaterShape;
+		readonly River: WaterShape;
+		readonly Simulated: WaterShape;
+	};
+	const WaterWaveModel: {
+		readonly Calm: WaterWaveModel;
+		readonly Swell: WaterWaveModel;
+		readonly WindSea: WaterWaveModel;
+	};
 	const WeatherBoundary: {
 		readonly Periodic: WeatherBoundary;
 		readonly Closed: WeatherBoundary;
@@ -2782,6 +2808,34 @@ declare interface Instance {
 	GetMarkerReachedSignal(name: string): MarkerReachedSignal;
 	SetMask(bones?: string[] | null, includeDescendants?: boolean): void;
 	GetMask(): string[];
+	/** MotionDatabase only. With no rig, the built-in walking's own. */
+	BuildLocomotion(rig?: Instance | null, maximumError?: number): void;
+	/** MotionDatabase only. Bakes its own Animation children. */
+	BuildFromClips(rig?: Instance | null, options?: MotionBuildOptions): void;
+	GetClips(): { Name: string; Duration: number; Looped: boolean; Frames: number }[];
+	GetLocomotionRig(): { Name: string; Parent: number; Rest: CFrame }[];
+	/** Animator only. The answer is an AnimationTrack that picks its own clip. */
+	LoadMotionMatcher(database: Instance): Instance;
+	GetMatchInfo(): MotionMatchInfo;
+	/** RetargetProfile only. Answers how many bones were paired. */
+	MatchRigs(source?: Instance | null, target?: Instance | null): number;
+	SetBone(source: string, target?: string | null, adjust?: CFrame): void;
+	GetBones(): { Source: string; Target: string; Adjust: CFrame }[];
+	RetargetClip(animation: Instance, parent?: Instance): Instance;
+	/** AnimationBuffer only. Answers the greatest error measured, in metres. */
+	CompressClip(rig?: Instance | null, maximumError?: number): number;
+	/** Any part with a mesh. No weight clears it. */
+	SetMorphWeight(target: string, weight?: number): void;
+	GetMorphWeight(target: string): number;
+	GetMorphTargets(): string[];
+	/** EditableMesh only. Positions and normals are changes from the vertex. */
+	SetMorphTarget(name: string, vertices?: number[], positions?: Vector3[], normals?: Vector3[]): void;
+	/** FaceController only. No cues stops talking. */
+	SayLine(cues?: { Time: number; Viseme: string; Weight?: number }[], duration?: number): void;
+	IsSpeaking(): boolean;
+	SetPose(name: string, weights?: { [target: string]: number }): void;
+	GetPose(name: string): { [target: string]: number };
+	GetPoses(): string[];
 	readonly DidLoop: AnimationTrackSignal;
 	readonly Stopped: AnimationTrackSignal;
 	GetParticles(): Vector3[];
@@ -2833,6 +2887,10 @@ declare interface Instance {
 	GetVertexPosition(vertex: number): Vector3 | undefined;
 	GetVertexPositions(): Vector3[];
 	GetTriangleVertices(triangle: number): number[] | undefined;
+	GetSurfaceAt(position: Vector3): WaterSample | null;
+	GetVolume(): number;
+	AddWater(cubicMetres: number, position?: Vector3, radius?: number): boolean;
+	GetWaterContact(): { Body: Instance; Submerged: number; SurfaceHeight: number; Impact: number } | null;
 	Splash(point: Vector3, radius: number, amount?: number): void;
 	Wipe(point: Vector3, radius: number): void;
 	SetDrops(drops: ArrayBuffer): void;
@@ -3355,6 +3413,8 @@ declare interface AnimationTrack extends Instance {
 	Animation: Instance;
 	BlendMode: Enum.AnimationBlendMode;
 	FadeTime: number;
+	InPlace: boolean;
+	Inertial: boolean;
 	IsPlaying: boolean;
 	readonly Length: number;
 	Looped: boolean;
@@ -4180,6 +4240,120 @@ declare interface FoliageSpecies extends Instance {
 	Translucency: number;
 	WindFlutter: number;
 	WindStrength: number;
+}
+
+declare interface WaterBody extends PVInstance {
+	Absorption: Color3;
+	AngularDrag: number;
+	BedRoughness: number;
+	Calming: number;
+	Catchment: number;
+	CellSize: number;
+	Color: Color3;
+	Density: number;
+	DynamicLevel: boolean;
+	Enabled: boolean;
+	Evaporation: number;
+	Fetch: number;
+	Filled: boolean;
+	Flow: Vector3;
+	Foam: number;
+	FoamColor: Color3;
+	FormDrag: number;
+	Headroom: number;
+	Inflow: number;
+	Level: number;
+	LinearDrag: number;
+	LowestLevel: number;
+	OpenEdges: boolean;
+	OverflowLevel: number;
+	RainScale: number;
+	Refraction: number;
+	Ripples: number;
+	Roughness: number;
+	Shape: Enum.WaterShape;
+	ShoreFade: number;
+	ShoreFoamDepth: number;
+	Size: Vector3;
+	Soak: number;
+	Turbidity: number;
+	WaveCount: number;
+	WaveDirection: number;
+	WaveHeight: number;
+	WaveLength: number;
+	WaveModel: Enum.WaterWaveModel;
+	WaveSeed: number;
+	WaveSpread: number;
+	WaveSteepness: number;
+	WetShore: number;
+	WindInfluence: number;
+	WindSpeed: number;
+}
+
+declare interface WaterPoint extends PVInstance {
+	Depth: number;
+	Speed: number;
+	Width: number;
+}
+
+declare interface WaterSource extends PVInstance {
+	Enabled: boolean;
+	Radius: number;
+	Rate: number;
+}
+
+declare interface WaterTile extends Instance {
+}
+
+declare interface Buoyancy extends Instance {
+	DragScale: number;
+	Enabled: boolean;
+	VolumeScale: number;
+}
+
+declare interface MotionDatabase extends Instance {
+	readonly DataSize: number;
+}
+
+declare interface MotionMatcher extends AnimationTrack {
+	ChangeThreshold: number;
+	Database: Instance;
+	DesiredFacing: Vector3;
+	DesiredVelocity: Vector3;
+	FollowCharacter: boolean;
+	Responsiveness: number;
+	SearchInterval: number;
+	TransitionTime: number;
+}
+
+declare interface RetargetProfile extends Instance {
+	readonly DataSize: number;
+}
+
+declare interface FaceController extends Instance {
+	BlinkRate: number;
+	BlinkSeed: number;
+	Enabled: boolean;
+	Expression: string;
+	ExpressionTime: number;
+	ExpressionWeight: number;
+	Viseme: string;
+	VisemeTime: number;
+	VisemeWeight: number;
+}
+
+declare interface FootLockController extends Instance {
+	BallOffset: Vector3;
+	BlendTime: number;
+	Enabled: boolean;
+	LeftContact: string;
+	LeftFoot: Instance;
+	LockFeet: boolean;
+	ReleaseDistance: number;
+	RightContact: string;
+	RightFoot: Instance;
+	StrideWarp: number;
+	Weight: number;
 }
 
 declare interface ShaderScript extends Instance {
@@ -5421,6 +5595,7 @@ declare interface Workspace extends WorldRoot {
 	BlockCast(from: CFrame, size: Vector3, motion: Vector3, params?: RaycastParams): Instance[];
 	SphereCast(from: Vector3, radius: number, motion: Vector3, params?: RaycastParams): Instance[];
 	// Every part a volume touches. `GetPartBoundsInBox` takes a turned box.
+	GetWaterAt(position: Vector3): WaterSample | null;
 	GetServerTimeNow(): number;
 }
 
@@ -5927,6 +6102,37 @@ declare interface WeatherSample {
 	HailGrowth: number;
 	Debris: number;
 	DamagePotential: number;
+}
+
+/** `MotionDatabase.BuildFromClips` options. `Looped` names the clips that repeat. */
+declare interface MotionBuildOptions {
+	Looped?: string[];
+	SampleRate?: number;
+	TrajectoryPositionWeight?: number;
+	TrajectoryDirectionWeight?: number;
+	FootPositionWeight?: number;
+	FootVelocityWeight?: number;
+	HipVelocityWeight?: number;
+	ContactWeight?: number;
+	EndingWeight?: number;
+	LeftFoot?: string;
+	RightFoot?: string;
+	Hips?: string;
+	LeftContact?: string;
+	RightContact?: string;
+}
+
+/** What a MotionMatcher's last search did, for a readout. */
+declare interface MotionMatchInfo {
+	Clip: string;
+	Time: number;
+	Cost: number;
+	Searches: number;
+	Compared: number;
+	Changes: number;
+	Speed: number;
+	/** The planned velocity now, on its way to the desired one. */
+	Velocity: Vector3;
 }
 
 // One tornado's own air at a position, at its layer's presented time. Influence is the share of the
@@ -8085,6 +8291,15 @@ declare const Instance: {
 		(className: "WeatherVortex", parent?: Instance): WeatherVortex;
 		(className: "FoliageField", parent?: Instance): FoliageField;
 		(className: "FoliageSpecies", parent?: Instance): FoliageSpecies;
+		(className: "WaterBody", parent?: Instance): WaterBody;
+		(className: "WaterPoint", parent?: Instance): WaterPoint;
+		(className: "WaterSource", parent?: Instance): WaterSource;
+		(className: "Buoyancy", parent?: Instance): Buoyancy;
+		(className: "MotionDatabase", parent?: Instance): MotionDatabase;
+		(className: "MotionMatcher", parent?: Instance): MotionMatcher;
+		(className: "RetargetProfile", parent?: Instance): RetargetProfile;
+		(className: "FaceController", parent?: Instance): FaceController;
+		(className: "FootLockController", parent?: Instance): FootLockController;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;

@@ -1,53 +1,49 @@
 #pragma once
 
-// A link that loses datagrams, so that losing one is something a suite states.
+// A real transport with a bad network in front of it.
 //
-// Every transport in this module either delivers or refuses **here and now**:
-// the loopback routes into a queue it owns and the socket hands the bytes to a
-// kernel, and both answer `Ok` for anything they let go of. The third outcome -
-// a datagram that left, was accepted, and never arrived - is the one the whole
-// design above this layer is built around, and nothing in the tree had ever
-// produced it. This produces it, under the caller's control.
+// Every transport in this module either delivers or refuses **here and now**,
+// and both answer `Ok` for anything they let go of. The third outcome - a
+// datagram that left, was accepted and arrived late, twice or never - is the
+// one the whole design above this layer is built around. This produces it,
+// under the caller's control.
 //
 // **A wrapper, not a third implementation of the interface.** It holds another
-// `Transport` and answers every call by delegating, so what it loses is real
-// datagrams carrying real framing over the loopback or a real socket. A third
-// implementation would be a third set of bugs, and the two paths only a routed
-// network produces - a sender this end has never heard of, and an address
-// nobody is listening on - would have to be built a second time to get them.
+// `Transport`, so what it mistreats is real datagrams carrying real framing. A
+// third implementation would be a third set of bugs.
 //
-// **Loss is applied on the way in, not on the way out, and that is what keeps
-// `Send` honest.** `Transport::Send` promises `Ok` means the datagram left and
-// distinguishes that from `Full`, `TooLarge`, `Unreachable` and `Closed`, which
-// are the sender's own business; a wrapper that decided to lose a datagram
-// before offering it would have to invent one of those statuses or hide one the
-// transport underneath would have given. So `Send` is pure delegation and the
-// datagram is discarded in flight, which is also where a network discards it.
-// **Wrap the end that receives.** To lose traffic in the other direction, wrap
-// the other end.
+// **Two directions, each its own.** What arrives is judged in `Receive` and
+// what leaves is judged in `Send`, so wrapping one end is enough to describe a
+// whole link. `Send` still answers `Ok` for a datagram the conditions took: it
+// left, and a sender on a real network is told nothing more. The statuses that
+// are the sender's own business - `TooLarge`, `Unreachable`, `Closed` - are
+// answered as before.
 //
-// **Deterministic, and that is this module's whole discipline.** No
-// `std::random_device`, no unordered iteration. A datagram is numbered by the
-// order it arrived, and whether it is lost, duplicated, reordered or delayed,
-// and for how long, is a pure function of that number and a seed the caller
-// states - `core::Random` is indexed rather than streamed for exactly this
-// reason. A failing case is reproducible from its seed alone. The only clock is
-// the one that says a stated delay is over, and a test can replace it.
+// **Each peer has its own link.** A server has one socket and many players,
+// and the bandwidth, the queue and the numbering of one of them are not the
+// others'.
 //
-// **Nominating one datagram is worth more than a percentage.** "The third
-// datagram never arrived" is a test; "ten percent loss" is a flake with a
-// plausible story attached. Both are offered and the first is the one to reach
-// for - `LossSettings::Drop` when the number is known in advance, `DropNext`
-// when the test knows what it just made the server send and not which arrival
-// that will be.
+// **Deterministic, and `Conditions.hpp` says exactly how far.** The nth
+// datagram of a direction has the same loss, duplicate, reorder and jitter for
+// one seed on every run. When it arrives follows the clock, which a test
+// replaces. Nothing here has a thread or a timer: a delayed datagram moves when
+// the owner next calls `Send` or `Receive`, so a delay is as fine as the
+// owner's polling.
+//
+// **Nominating one datagram is worth more than a percentage** in a test of one
+// behaviour. "The third datagram never arrived" is a test; "ten percent loss"
+// is a condition to survive. `LossSettings::Drop` when the number is known in
+// advance, `DropNext` when the test knows what it just made the server send.
 //
 // @tier L11 · shared
 
+#include <engine/net/Conditions.hpp>
 #include <engine/net/Transport.hpp>
 
 #include <cstddef>
 #include <cstdint>
-#include <deque>
+#include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -55,91 +51,80 @@
 
 namespace engine::net {
 
-	// Which arriving datagrams a lossy link mistreats, and how.
-	//
-	// Every number counts arrivals at this end from zero, so a nomination is a
-	// fact about the run rather than about the wall clock.
+	// How a link mistreats what crosses it.
 	//
 	// @since v0.5
 	struct LossSettings {
-		// Arrival numbers to discard. The sender is never told.
+		// Arrival numbers to discard, deliver twice, or deliver behind the
+		// arrival after them. Numbers count every arrival at this end from
+		// zero, whoever sent it.
+		//
+		// A held arrival with nothing behind it is released at the next poll
+		// that finds nothing waiting, so it is late and never lost.
+		//@{
 		std::vector<uint64_t> Drop;
-
-		// Arrival numbers to deliver twice, back to back.
-		//
-		// A duplicate is what a resend looks like when the acknowledgement for
-		// the original was the packet that got lost, and it is the case a
-		// receiver must not act on twice.
 		std::vector<uint64_t> Duplicate;
-
-		// Arrival numbers to hold back until one more datagram has been taken,
-		// so that the two are delivered in the other order.
-		//
-		// A held datagram is released as soon as the transport underneath has
-		// nothing more waiting, so a nomination with nothing behind it is a
-		// delay of one poll rather than a drop.
 		std::vector<uint64_t> Reorder;
+		//@}
 
-		// The chance that any one arrival is dropped, in `[0, 1)`.
-		//
-		// **Reach for `Drop` first.** This exists for the case where the point
-		// is that the link is bad rather than that one particular datagram went
-		// missing, and a suite that uses it is only reproducible because the
-		// answer comes from `Seed` and the arrival number and from nothing else.
-		// Zero, the default, loses nothing.
-		float LossChance = 0.0f;
+		// What happens to datagrams arriving at this end, and to those it sends.
+		//@{
+		DirectionConditions Inbound;
+		DirectionConditions Outbound;
+		//@}
 
-		// The chance that a surviving arrival is delivered twice, in `[0, 1)`.
-		//
-		// Drawn like `LossChance`, from the arrival number and `Seed`, so a
-		// seeded run duplicates the same arrivals every time.
-		float DuplicateChance = 0.0f;
-
-		// The chance that a surviving arrival is held behind the next one, in
-		// `[0, 1)`. Drawn like `LossChance`.
-		float ReorderChance = 0.0f;
-
-		// Seconds every surviving arrival waits before it is handed over.
-		//
-		// **The one place this file reads a clock, and only for *when*.**
-		// Whether an arrival is lost, duplicated or reordered, and how long it
-		// waits, are still functions of its number and `Seed`. The clock only
-		// says whether that wait is over. Applied on the receiving end, so a
-		// value equal to a round trip models that round trip.
-		double DelaySeconds = 0.0;
-
-		// Extra wait, uniform in `[0, JitterSeconds)` per arrival and drawn
-		// from its number and `Seed`. Unequal waits deliver arrivals out of
-		// order, which is what jitter does on a real path.
-		double JitterSeconds = 0.0;
-
-		// The clock the waits are measured on, in seconds. Null uses a steady
+		// The clock delays are measured on, in seconds. Empty uses a steady
 		// clock; a test passes its own so a delay is a step it controls.
-		double (*Now)() = nullptr;
+		std::function<double()> Now;
 
-		// The seed the chances are drawn against.
-		//
-		// Two runs with the same seed lose the same datagrams, so a failure is
-		// reported as a seed and reproduced from it.
+		// The seed every chance is drawn against. Each peer and each direction
+		// draws its own numbers from it, and peers are told apart by the order
+		// they were first heard of, so the ports of one run do not matter.
 		uint32_t Seed = 0;
 	};
 
-	// What a lossy link did to the traffic that reached it.
+	// Which end of the link a transport is, for reading a `NetworkProfile`.
+	//
+	// @since v0.28
+	enum class LinkEnd : uint8_t {
+		Client,
+		Server,
+	};
+
+	// The settings that put a profile on one end of a link.
+	//
+	// **On one end only.** The profile describes both directions, so a client
+	// and a server that both apply it make a link twice as bad.
+	//
+	// @since v0.28
+	LossSettings SettingsFor(const NetworkProfile &profile, LinkEnd end, uint32_t seed);
+
+	// What one direction did to the traffic offered to it.
 	//
 	// @since v0.5
 	struct LossStatistics {
-		// Datagrams taken from the transport underneath.
+		// Datagrams offered: taken from the transport underneath on the way in,
+		// or from the caller on the way out.
 		uint64_t Arrived = 0;
+		uint64_t ArrivedBytes = 0;
 
-		// Datagrams handed to the caller, counting a duplicate twice.
+		// Datagrams handed on, counting a duplicate twice.
 		uint64_t Delivered = 0;
+		uint64_t DeliveredBytes = 0;
 
-		// Datagrams discarded in flight.
+		// Datagrams lost, for any reason.
 		//
 		// **Assert this moved.** A case that meant to lose something and lost
-		// nothing passes for the wrong reason, which is the failure the loss
-		// counters in this repository exist to make visible.
+		// nothing passes for the wrong reason.
 		uint64_t Dropped = 0;
+
+		// Of those, the ones lost in a burst, at a full queue and while the
+		// link was interrupted. The rest were nominated or drawn one by one.
+		//@{
+		uint64_t DroppedInBurst = 0;
+		uint64_t DroppedInQueue = 0;
+		uint64_t DroppedInterrupted = 0;
+		//@}
 
 		// Datagrams delivered a second time.
 		uint64_t Duplicated = 0;
@@ -147,155 +132,204 @@ namespace engine::net {
 		// Datagrams held back and delivered behind a later one.
 		uint64_t Reordered = 0;
 
-		// Datagrams that waited out `DelaySeconds` or `JitterSeconds`.
+		// Datagrams that waited before they were handed on.
 		uint64_t Delayed = 0;
+
+		// Delayed datagrams the transport underneath then refused, which the
+		// sender could not be told.
+		uint64_t Refused = 0;
+
+		// Datagrams and bytes waiting now.
+		//@{
+		uint64_t Waiting = 0;
+		uint64_t WaitingBytes = 0;
+		//@}
 	};
 
-	// A transport that discards some of what arrives at it.
+	// A transport that mistreats what crosses it.
 	//
-	// Owns the transport underneath, because a lossy link that borrowed one
-	// would let a caller keep a reference that bypasses the loss - and the
-	// bypass would be invisible at the call site that mattered.
+	// Owns the transport underneath, because one that borrowed it would let a
+	// caller keep a reference that bypasses the conditions, invisibly at the
+	// call site that mattered.
 	//
 	// @since v0.5
 	class LossyTransport final : public Transport {
 	  public:
-		// Wraps a transport so that some of what arrives at it is lost.
+		// The most peers whose links are remembered, and the most bytes one
+		// direction holds back. Past the first the least recently heard peer
+		// starts again; past the second a datagram is lost as at a full queue.
+		// Both exist because a stranger can send to an open port.
+		//@{
+		static constexpr size_t MAXIMUM_LINKS = 4096;
+		static constexpr size_t MAXIMUM_WAITING_BYTES = 64 * 1024 * 1024;
+		//@}
+
+		// Wraps a transport.
 		//
 		// @param beneath The real link. Takes ownership; a null one makes every
-		//        call answer `Closed`, which is what a caller with no socket
-		//        already has to handle.
-		// @param settings Which arrivals to mistreat. The default loses
-		//        nothing, so a wrapper with no settings is the link underneath.
+		//        call answer `Closed`.
+		// @param settings What to do to it. The default does nothing, and then
+		//        this is the link underneath.
 		explicit LossyTransport(std::unique_ptr<Transport> beneath, const LossSettings &settings = {});
 
 		~LossyTransport() override;
 
-		// Sends one datagram, losing nothing.
+		// Sends one datagram, as far as the conditions let it go.
 		//
-		// **Pure delegation, deliberately** - see the note at the top of this
-		// file on why loss belongs on the receiving end.
-		//
-		// @param to The destination.
-		// @param datagram The bytes to send.
-		// @return Whatever the transport underneath answered.
+		// @return What the transport underneath answered, or `Ok` for a
+		//         datagram that was lost or delayed on the way.
 		TransportStatus Send(const Endpoint &to, std::span<const std::byte> datagram) override;
 
-		// Takes the next datagram that survived.
+		// Takes the next datagram that survived and is due.
 		//
-		// Drains the transport underneath past anything dropped, so a caller
-		// polling until `Empty` sees exactly the surviving traffic and never
-		// has to know that something was lost.
+		// Drains past anything lost, so a caller polling until `Empty` sees
+		// exactly the surviving traffic. Also sends what was delayed on the way
+		// out and is due now.
 		//
-		// @param[out] datagram Filled with the bytes. Untouched unless the
-		//        status is `Ok`.
-		// @return `Ok` and the sender, `Empty`, or `Closed`.
+		// @param[out] datagram Filled with the bytes. Its contents are
+		//        unspecified unless the status is `Ok`.
 		Inbound Receive(std::vector<std::byte> &datagram) override;
 
-		// The address this end receives on.
-		//
-		// @return The local endpoint of the transport underneath.
 		Endpoint Local() const override;
-
-		// Whether this end can still be used.
-		//
-		// @return `false` once closed, and for a null transport underneath.
 		bool Open() const override;
 
-		// Closes this end, dropping anything held back or still waiting.
+		// Closes this end. What had already been sent goes out now, because it
+		// had left: a goodbye that was delayed is early and not lost.
 		void Close() override;
 
-		// Loses the next `datagrams` arrivals, whatever their numbers turn out
-		// to be.
+		// Changes the conditions while the link runs. The numbering goes on, so
+		// a change made at the same datagram gives the same run again. What is
+		// already on its way arrives when it was going to, or after the longest
+		// wait of the new conditions when that is sooner, and still in order.
 		//
-		// **The form most cases want.** A test knows it has just made the
-		// server publish a creation; it does not know that the creation will be
-		// the ninth thing to reach the client, and a case that had to work that
-		// out would break the moment the join spent one more chunk.
+		// @since v0.28
+		void SetConditions(const DirectionConditions &inbound, const DirectionConditions &outbound);
+
+		// `SetConditions` with a profile's two directions, for this end.
 		//
-		// @param datagrams How many of the next arrivals to discard. Adds to
-		//        whatever is already armed.
+		// @since v0.28
+		void SetProfile(const NetworkProfile &profile, LinkEnd end);
+
+		// Loses everything in both directions for this long from now, whatever
+		// the conditions say.
+		//
+		// @since v0.28
+		void Interrupt(double seconds);
+
+		// Loses, repeats or holds back the next arrivals, whatever their numbers
+		// turn out to be. Adds to whatever is already armed.
+		//
+		// **The form most cases want.** A test knows it has just made the server
+		// publish a creation; it does not know that the creation will be the
+		// ninth thing to reach the client.
+		//@{
 		void DropNext(size_t datagrams);
-
-		// Delivers the next arrivals twice. Adds to any already armed duplicates.
-		//
-		// @param datagrams How many next arrivals to duplicate.
 		void DuplicateNext(size_t datagrams);
-
-		// Holds the next arrivals behind the datagram after each one. Adds to any
-		// already armed reorders.
-		//
-		// @param datagrams How many next arrivals to reorder.
 		void ReorderNext(size_t datagrams);
+		//@}
 
-		// Loses the arrival with this number.
-		//
-		// The same nomination `LossSettings::Drop` carries, for a case that
-		// learns the number after the link is built.
-		//
-		// @param number The arrival to discard, counting from zero.
+		// Loses the arrival with this number, counting from zero.
 		void DropAt(uint64_t number);
 
-		// Datagrams taken from the transport underneath so far.
-		//
-		// The number the next arrival will have.
-		//
-		// @return The count.
+		// Datagrams taken from the transport underneath so far, which is the
+		// number the next arrival will have.
 		uint64_t Arrived() const {
-			return Counters.Arrived;
+			return In.Counters.Arrived;
 		}
 
-		// What this link did to the traffic that reached it.
-		//
-		// @return The statistics.
+		// What happened to the traffic that arrived here.
 		const LossStatistics &Stats() const {
-			return Counters;
+			return In.Counters;
+		}
+
+		// What happened to the traffic sent from here.
+		//
+		// @since v0.28
+		const LossStatistics &OutboundStats() const {
+			return Out.Counters;
 		}
 
 	  private:
-		// One datagram waiting to be handed over, and who sent it.
+		// One datagram on its way, and the peer it is from or for.
 		struct Waiting {
-			Endpoint From;
+			Endpoint Peer;
 			std::vector<std::byte> Bytes;
-			// Arrival number, which also seeds this datagram's jitter.
-			uint64_t Number = 0;
+			double DueSeconds = 0.0;
+			// Breaks ties, so equal delays keep their order.
+			uint64_t Order = 0;
 		};
 
-		bool Loses(uint64_t number) const;
-		bool Chance(uint64_t number, float chance, uint32_t salt) const;
+		// One direction, over every peer.
+		struct Lane {
+			LossStatistics Counters;
+			// Not due yet, a heap with the earliest first.
+			std::vector<Waiting> Pending;
+			// Held behind the next datagram of the same peer, in the order held.
+			// `DueSeconds` is the earliest it may go.
+			std::vector<Waiting> Held;
+			uint64_t NextOrder = 0;
+			// Whether this direction's conditions change anything.
+			bool Active = false;
+
+			bool Idle() const {
+				return Pending.empty() && Held.empty();
+			}
+		};
+
+		// One peer's link.
+		struct PeerLink {
+			LinkConditioner Inbound;
+			LinkConditioner Outbound;
+			// When the last datagram each way arrives. The next comes no sooner.
+			double InboundDue = 0.0;
+			double OutboundDue = 0.0;
+			uint64_t UsedAt = 0;
+		};
+
 		double Clock() const;
-		void Deliver(Waiting survivor, uint64_t number);
-		void ReleaseDue();
+		// Brings what waits forward to `latestSeconds`, in the order it has.
+		static void Hasten(Lane &lane, double latestSeconds);
+		bool Interrupted(double nowSeconds);
+		PeerLink &LinkTo(const Endpoint &peer);
+		// Holds `fate` against one datagram: loses it, queues its copies, or
+		// answers that it goes straight on.
+		bool PassesNow(
+			Lane &lane,
+			const Endpoint &peer,
+			std::span<const std::byte> bytes,
+			const DatagramFate &fate,
+			double nowSeconds,
+			double &latestDue
+		);
+		void SendDue(double nowSeconds);
+
+		static void CountLoss(Lane &lane, LossCause cause);
+		static void
+		Queue(Lane &lane, const Endpoint &peer, std::span<const std::byte> bytes, double dueSeconds);
+		// Queues what is held for one peer behind a datagram due at `after`, or
+		// everything held when there is nothing behind it to wait for.
+		static void Overtake(Lane &lane, const Endpoint &peer, double after);
+		static void ReleaseHeld(Lane &lane);
+		static bool TakeDue(Lane &lane, double nowSeconds, Waiting &out);
 
 		std::unique_ptr<Transport> Inner;
-		LossSettings Settings;
-		LossStatistics Counters;
+		LossSettings Settings_;
+		Lane In;
+		Lane Out;
+		std::map<Endpoint, PeerLink> Links;
+		uint64_t LinksOpened = 0;
+		uint64_t LinkUses = 0;
+		// Set by `Interrupt` and cleared by the first datagram after it is over.
+		std::optional<double> InterruptedUntil;
 
-		// Arrivals to drop whatever their number, from `DropNext`. Counted down
-		// rather than turned into numbers at the call, because the number the
-		// next arrival will have is not the number it will still have once
-		// something before it is dropped.
+		// Arrivals to mistreat whatever their number. Counted down rather than
+		// turned into numbers at the call, because the number the next arrival
+		// will have is not the one it still has once something is dropped.
 		size_t Arming = 0;
 		size_t DuplicateArming = 0;
 		size_t ReorderArming = 0;
 
-		// Survivors in the order they go out, which is not the order they
-		// arrived once anything is duplicated or reordered.
-		std::deque<Waiting> Ready;
-
-		// The one datagram being held back behind the next.
-		std::optional<Waiting> Held;
-
-		// Survivors still waiting out their delay, in arrival order. Released
-		// to `Ready` in order of the time they become due.
-		struct Pending {
-			double DueSeconds = 0.0;
-			uint64_t Number = 0;
-			Waiting Datagram;
-		};
-		std::vector<Pending> Delaying;
-
-		// Whether Close has already reported a seeded impairment's counters.
+		// Whether Close has already reported the counters.
 		bool Reported = false;
 	};
 }

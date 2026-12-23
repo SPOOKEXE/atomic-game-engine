@@ -680,6 +680,13 @@ namespace engine::script {
 	// @since v0.13
 	bool IsPlayerOfService(const ecs::Store &store, ecs::Entity container, ecs::Entity instance);
 
+	// The same for the two signals. In a world split into shards a player who changes
+	// shard leaves this store or comes to it and has neither left nor joined.
+	//@{
+	bool HasPlayerJoined(const ecs::Store &store, ecs::Entity container, ecs::Entity instance);
+	bool IsPlayerLeaving(const ecs::Store &store, ecs::Entity container, ecs::Entity instance);
+	//@}
+
 	// Which player is about to lose the body being removed, or a null entity.
 	//
 	// **`IsPlayerOfService`'s shape for the other synchronous signal**, and the

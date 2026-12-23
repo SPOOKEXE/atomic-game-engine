@@ -1,14 +1,16 @@
 #include <engine/assets/Texture.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
-#include <limits>
 
 namespace engine::assets {
 
 	bool TextureData::IsValid() const {
-		const uint32_t pixelStride = BytesPerPixel(Format);
-		if (Width == 0 || Height == 0 || pixelStride == 0) {
+		// The dimension limit comes first, because the sizes below are products
+		// of the two sides.
+		if (Width == 0 || Height == 0 || Width > Texture::MAXIMUM_DIMENSION ||
+			Height > Texture::MAXIMUM_DIMENSION || LevelBytes(Format, 1, 1) == 0) {
 			return false;
 		}
 		const uint32_t side = FlipbookSide;
@@ -35,10 +37,7 @@ namespace engine::assets {
 		// **Computed in 64 bits and compared against the vector's size**, so a
 		// width and height whose product overflows 32 bits cannot describe a
 		// small buffer as a large image.
-		const uint64_t pixels = static_cast<uint64_t>(Width) * static_cast<uint64_t>(Height);
-		if (pixels > std::numeric_limits<uint64_t>::max() / pixelStride) return false;
-		const uint64_t expected = pixels * pixelStride;
-		if (expected != static_cast<uint64_t>(Pixels.size())) {
+		if (LevelBytes(Format, Width, Height) != static_cast<uint64_t>(Pixels.size())) {
 			return false;
 		}
 
@@ -50,11 +49,8 @@ namespace engine::assets {
 		}
 		for (size_t index = 0; index < Mips.size(); index++) {
 			const uint32_t level = static_cast<uint32_t>(index) + 1;
-			const uint64_t pixels = static_cast<uint64_t>(MipExtent(Width, level)) *
-									static_cast<uint64_t>(MipExtent(Height, level));
-			if (pixels > std::numeric_limits<uint64_t>::max() / pixelStride) return false;
-			const uint64_t bytes = pixels * pixelStride;
-			if (bytes != static_cast<uint64_t>(Mips[index].size())) {
+			if (LevelBytes(Format, MipExtent(Width, level), MipExtent(Height, level)) !=
+				static_cast<uint64_t>(Mips[index].size())) {
 				return false;
 			}
 		}
@@ -123,7 +119,7 @@ namespace engine::assets {
 		}
 
 		const uint8_t format = reader.ReadUInt8();
-		if (format > static_cast<uint8_t>(TextureFormat::RGBA4_SRGB)) {
+		if (format > static_cast<uint8_t>(LAST_TEXTURE_FORMAT)) {
 			// **Range-checked before the cast**, for `ReadMessage`'s reason: a
 			// cast of an out-of-range byte produces a value no switch handles,
 			// and every consumer downstream then reads something the type says
@@ -174,10 +170,12 @@ namespace engine::assets {
 		if (width == 0 || height == 0 || width > MAXIMUM_DIMENSION || height > MAXIMUM_DIMENSION) {
 			return false;
 		}
+		// No version had a grid of another side.
+		if (side != 0 && (side > 64 || !std::has_single_bit(side))) {
+			return false;
+		}
 		if (version >= 4 &&
-			((side != 0 && side != 1 && side != 2 && side != 4 && side != 8 && side != 16 && side != 32 &&
-			  side != 64) ||
-			 (side == 0 && frames != 0) || (side != 0 && (frames == 0 || frames > side * side)))) {
+			((side == 0 && frames != 0) || (side != 0 && (frames == 0 || frames > side * side)))) {
 			return false;
 		}
 
@@ -188,23 +186,21 @@ namespace engine::assets {
 			return false;
 		}
 
-		const uint32_t pixelStride = BytesPerPixel(static_cast<TextureFormat>(format));
-
 		// The whole chain, summed in 64 bits before a byte is allocated. This is
 		// the decompression-bomb check: a header claiming a gigabyte over a
 		// forty-byte file must cost a comparison rather than a gigabyte, and a
 		// chain makes that a sum rather than one product.
 		uint64_t total = 0;
 		for (uint32_t level = 0; level < levels; level++) {
-			total += static_cast<uint64_t>(MipExtent(width, level)) *
-					 static_cast<uint64_t>(MipExtent(height, level)) * static_cast<uint64_t>(pixelStride);
+			total += LevelBytes(
+				static_cast<TextureFormat>(format), MipExtent(width, level), MipExtent(height, level)
+			);
 		}
 		if (total > static_cast<uint64_t>(reader.Remaining())) {
 			return false;
 		}
 
-		const uint64_t bytes =
-			static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * static_cast<uint64_t>(pixelStride);
+		const uint64_t bytes = LevelBytes(static_cast<TextureFormat>(format), width, height);
 		const std::span<const std::byte> pixels = reader.ReadRawView(static_cast<size_t>(bytes));
 		if (reader.Failed()) {
 			return false;
@@ -215,8 +211,9 @@ namespace engine::assets {
 		std::vector<std::vector<std::byte>> mips;
 		mips.reserve(levels - 1u);
 		for (uint32_t level = 1; level < levels; level++) {
-			const size_t levelBytes = static_cast<size_t>(MipExtent(width, level)) *
-									  static_cast<size_t>(MipExtent(height, level)) * pixelStride;
+			const size_t levelBytes = static_cast<size_t>(LevelBytes(
+				static_cast<TextureFormat>(format), MipExtent(width, level), MipExtent(height, level)
+			));
 			const std::span<const std::byte> view = reader.ReadRawView(levelBytes);
 			if (reader.Failed()) {
 				return false;

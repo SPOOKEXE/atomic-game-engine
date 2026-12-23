@@ -9,11 +9,11 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 492
-classes = 251
-properties = 5329
-enums = 145
-functions = 299
+components = 524
+classes = 261
+properties = 5496
+enums = 147
+functions = 323
 
 services = 29
 service_methods = 329
@@ -1827,7 +1827,7 @@ size = 48
 alignment = 8
 trivial = true
 serialisable = true
-raw_serialisation = true
+raw_serialisation = false
 padded = false
 wire_size = 0
 described = false
@@ -1852,6 +1852,18 @@ alignment = 8
 trivial = true
 serialisable = true
 raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.AnimatorSamples"]
+name = "scene.AnimatorSamples"
+kind = "Data"
+size = 56
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
 padded = false
 wire_size = 0
 described = false
@@ -2048,6 +2060,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.Buoyancy"]
+name = "scene.Buoyancy"
+kind = "Data"
+size = 12
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.CFrameValue"]
 name = "scene.CFrameValue"
 kind = "Data"
@@ -2123,7 +2147,7 @@ described = false
 ["components"."scene.CellActivities"]
 name = "scene.CellActivities"
 kind = "Data"
-size = 96
+size = 104
 alignment = 8
 trivial = false
 serialisable = true
@@ -2768,6 +2792,54 @@ padded = true
 wire_size = 0
 described = false
 
+["components"."scene.FaceBlends"]
+name = "scene.FaceBlends"
+kind = "Data"
+size = 56
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.FaceController"]
+name = "scene.FaceController"
+kind = "Data"
+size = 36
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = true
+wire_size = 0
+described = false
+
+["components"."scene.FacePoses"]
+name = "scene.FacePoses"
+kind = "Data"
+size = 24
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.FaceSpeech"]
+name = "scene.FaceSpeech"
+kind = "Data"
+size = 40
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.FallHeight"]
 name = "scene.FallHeight"
 kind = "Data"
@@ -2837,6 +2909,30 @@ trivial = true
 serialisable = true
 raw_serialisation = false
 padded = true
+wire_size = 0
+described = false
+
+["components"."scene.FootLockController"]
+name = "scene.FootLockController"
+kind = "Data"
+size = 56
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = true
+wire_size = 0
+described = false
+
+["components"."scene.FootLocks"]
+name = "scene.FootLocks"
+kind = "Data"
+size = 56
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
 wire_size = 0
 described = false
 
@@ -3392,6 +3488,42 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.MorphPoses"]
+name = "scene.MorphPoses"
+kind = "Data"
+size = 64
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.MorphTargets"]
+name = "scene.MorphTargets"
+kind = "Data"
+size = 24
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.MorphWeights"]
+name = "scene.MorphWeights"
+kind = "Data"
+size = 24
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.Motion"]
 name = "scene.Motion"
 kind = "Data"
@@ -3402,6 +3534,42 @@ serialisable = true
 raw_serialisation = true
 padded = false
 wire_size = 12
+described = false
+
+["components"."scene.MotionDatabase"]
+name = "scene.MotionDatabase"
+kind = "Data"
+size = 32
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.MotionMatcher"]
+name = "scene.MotionMatcher"
+kind = "Data"
+size = 56
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = true
+wire_size = 0
+described = false
+
+["components"."scene.MotionMatcherState"]
+name = "scene.MotionMatcherState"
+kind = "Data"
+size = 68
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
 described = false
 
 ["components"."scene.MotorJoint"]
@@ -3968,6 +4136,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.RetargetProfile"]
+name = "scene.RetargetProfile"
+kind = "Data"
+size = 32
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.RigKeypoint"]
 name = "scene.RigKeypoint"
 kind = "Data"
@@ -4124,6 +4304,66 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.ShardCommons"]
+name = "scene.ShardCommons"
+kind = "Data"
+size = 376
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.ShardGhost"]
+name = "scene.ShardGhost"
+kind = "Data"
+size = 8
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.ShardNeighbours"]
+name = "scene.ShardNeighbours"
+kind = "Data"
+size = 104
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.ShardPassenger"]
+name = "scene.ShardPassenger"
+kind = "Data"
+size = 88
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.ShardPlayers"]
+name = "scene.ShardPlayers"
+kind = "Data"
+size = 56
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.Simulated"]
 name = "scene.Simulated"
 kind = "Tag"
@@ -4139,7 +4379,7 @@ described = false
 ["components"."scene.SimulatedSubtrees"]
 name = "scene.SimulatedSubtrees"
 kind = "Data"
-size = 480
+size = 504
 alignment = 8
 trivial = false
 serialisable = true
@@ -5036,6 +5276,114 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.WaterAppearance"]
+name = "scene.WaterAppearance"
+kind = "Data"
+size = 64
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.WaterBalance"]
+name = "scene.WaterBalance"
+kind = "Data"
+size = 24
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.WaterBody"]
+name = "scene.WaterBody"
+kind = "Data"
+size = 56
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.WaterCells"]
+name = "scene.WaterCells"
+kind = "Data"
+size = 28
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.WaterLedger"]
+name = "scene.WaterLedger"
+kind = "Data"
+size = 8
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.WaterPoint"]
+name = "scene.WaterPoint"
+kind = "Data"
+size = 12
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.WaterSource"]
+name = "scene.WaterSource"
+kind = "Data"
+size = 12
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.WaterTile"]
+name = "scene.WaterTile"
+kind = "Data"
+size = 514
+alignment = 2
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.WaterWaves"]
+name = "scene.WaterWaves"
+kind = "Data"
+size = 44
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.WeatherAcceptedDefinition"]
 name = "scene.WeatherAcceptedDefinition"
 kind = "Data"
@@ -5183,7 +5531,7 @@ described = false
 ["components"."scene.WorldShard"]
 name = "scene.WorldShard"
 kind = "Data"
-size = 112
+size = 248
 alignment = 8
 trivial = false
 serialisable = true
@@ -5552,6 +5900,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."script.ShardCalls"]
+name = "script.ShardCalls"
+kind = "Data"
+size = 96
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."script.SourceCache"]
 name = "script.SourceCache"
 kind = "Data"
@@ -5804,6 +6164,30 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."water.Regions"]
+name = "water.Regions"
+kind = "Data"
+size = 24
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."water.State"]
+name = "water.State"
+kind = "Data"
+size = 72
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."world.AuthorityTick"]
 name = "world.AuthorityTick"
 kind = "Data"
@@ -5867,12 +6251,12 @@ described = false
 ["components"."world.Replica"]
 name = "world.Replica"
 kind = "Data"
-size = 16
-alignment = 4
-trivial = true
+size = 40
+alignment = 8
+trivial = false
 serialisable = true
 raw_serialisation = false
-padded = true
+padded = false
 wire_size = 0
 described = false
 
@@ -6408,7 +6792,7 @@ name = "AnimationTrack"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.AnimationTrack"]
-property_count = 17
+property_count = 19
 
 ["classes"."AnimationTrack"."properties"."Parent"]
 name = "Parent"
@@ -6556,6 +6940,30 @@ writes = ["scene.AnimationTrack"]
 
 ["classes"."AnimationTrack"."properties"."IsPlaying"]
 name = "IsPlaying"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.AnimationTrack"]
+writes = ["scene.AnimationTrack"]
+
+["classes"."AnimationTrack"."properties"."InPlace"]
+name = "InPlace"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.AnimationTrack"]
+writes = ["scene.AnimationTrack"]
+
+["classes"."AnimationTrack"."properties"."Inertial"]
+name = "Inertial"
 type = "Bool"
 value_size = 1
 kind = "Field"
@@ -10266,6 +10674,109 @@ scriptable = true
 nullable = false
 reads = ["scene.BreakGroup"]
 writes = ["scene.BreakGroup"]
+
+["classes"."Buoyancy"]
+name = "Buoyancy"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Buoyancy"]
+property_count = 8
+
+["classes"."Buoyancy"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."Buoyancy"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."Buoyancy"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."Buoyancy"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."Buoyancy"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."Buoyancy"."properties"."VolumeScale"]
+name = "VolumeScale"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Buoyancy"]
+writes = ["scene.Buoyancy"]
+
+["classes"."Buoyancy"."properties"."DragScale"]
+name = "DragScale"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Buoyancy"]
+writes = ["scene.Buoyancy"]
+
+["classes"."Buoyancy"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Buoyancy"]
+writes = ["scene.Buoyancy"]
 
 ["classes"."CFrameValue"]
 name = "CFrameValue"
@@ -16518,6 +17029,181 @@ nullable = false
 reads = ["effects.EffectEvent"]
 writes = ["effects.EffectEvent"]
 
+["classes"."FaceController"]
+name = "FaceController"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.FaceController"]
+property_count = 14
+
+["classes"."FaceController"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."FaceController"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."FaceController"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."FaceController"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."FaceController"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."FaceController"."properties"."Expression"]
+name = "Expression"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FaceController"]
+writes = ["scene.FaceController"]
+
+["classes"."FaceController"."properties"."ExpressionWeight"]
+name = "ExpressionWeight"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FaceController"]
+writes = ["scene.FaceController"]
+
+["classes"."FaceController"."properties"."ExpressionTime"]
+name = "ExpressionTime"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FaceController"]
+writes = ["scene.FaceController"]
+
+["classes"."FaceController"."properties"."Viseme"]
+name = "Viseme"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FaceController"]
+writes = ["scene.FaceController"]
+
+["classes"."FaceController"."properties"."VisemeWeight"]
+name = "VisemeWeight"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FaceController"]
+writes = ["scene.FaceController"]
+
+["classes"."FaceController"."properties"."VisemeTime"]
+name = "VisemeTime"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FaceController"]
+writes = ["scene.FaceController"]
+
+["classes"."FaceController"."properties"."BlinkRate"]
+name = "BlinkRate"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FaceController"]
+writes = ["scene.FaceController"]
+
+["classes"."FaceController"."properties"."BlinkSeed"]
+name = "BlinkSeed"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FaceController"]
+writes = ["scene.FaceController"]
+
+["classes"."FaceController"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FaceController"]
+writes = ["scene.FaceController"]
+
 ["classes"."FaceInstance"]
 name = "FaceInstance"
 creatable = true
@@ -17455,6 +18141,205 @@ scriptable = true
 nullable = false
 reads = ["scene.FoliageSpecies"]
 writes = ["scene.FoliageSpecies"]
+
+["classes"."FootLockController"]
+name = "FootLockController"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.FootLockController"]
+property_count = 16
+
+["classes"."FootLockController"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."FootLockController"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."FootLockController"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."FootLockController"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."FootLockController"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."FootLockController"."properties"."LeftFoot"]
+name = "LeftFoot"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FootLockController"]
+writes = ["scene.FootLockController"]
+
+["classes"."FootLockController"."properties"."RightFoot"]
+name = "RightFoot"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FootLockController"]
+writes = ["scene.FootLockController"]
+
+["classes"."FootLockController"."properties"."LeftContact"]
+name = "LeftContact"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FootLockController"]
+writes = ["scene.FootLockController"]
+
+["classes"."FootLockController"."properties"."RightContact"]
+name = "RightContact"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FootLockController"]
+writes = ["scene.FootLockController"]
+
+["classes"."FootLockController"."properties"."BallOffset"]
+name = "BallOffset"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FootLockController"]
+writes = ["scene.FootLockController"]
+
+["classes"."FootLockController"."properties"."ReleaseDistance"]
+name = "ReleaseDistance"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FootLockController"]
+writes = ["scene.FootLockController"]
+
+["classes"."FootLockController"."properties"."BlendTime"]
+name = "BlendTime"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FootLockController"]
+writes = ["scene.FootLockController"]
+
+["classes"."FootLockController"."properties"."StrideWarp"]
+name = "StrideWarp"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FootLockController"]
+writes = ["scene.FootLockController"]
+
+["classes"."FootLockController"."properties"."Weight"]
+name = "Weight"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FootLockController"]
+writes = ["scene.FootLockController"]
+
+["classes"."FootLockController"."properties"."LockFeet"]
+name = "LockFeet"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FootLockController"]
+writes = ["scene.FootLockController"]
+
+["classes"."FootLockController"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FootLockController"]
+writes = ["scene.FootLockController"]
 
 ["classes"."Frame"]
 name = "Frame"
@@ -30945,6 +31830,430 @@ nullable = false
 reads = ["script.Disabled"]
 writes = ["script.Disabled"]
 
+["classes"."MotionDatabase"]
+name = "MotionDatabase"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.MotionDatabase"]
+property_count = 7
+
+["classes"."MotionDatabase"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."MotionDatabase"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."MotionDatabase"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."MotionDatabase"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."MotionDatabase"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."MotionDatabase"."properties"."Library"]
+name = "Library"
+type = "String"
+value_size = 32
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = false
+nullable = false
+reads = ["scene.MotionDatabase"]
+writes = ["scene.MotionDatabase"]
+
+["classes"."MotionDatabase"."properties"."DataSize"]
+name = "DataSize"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MotionDatabase"]
+writes = []
+
+["classes"."MotionMatcher"]
+name = "MotionMatcher"
+creatable = true
+inherits = "AnimationTrack"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.AnimationTrack", "scene.MotionMatcher"]
+property_count = 27
+
+["classes"."MotionMatcher"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."MotionMatcher"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."MotionMatcher"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."MotionMatcher"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."MotionMatcher"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."MotionMatcher"."properties"."Animation"]
+name = "Animation"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.AnimationTrack"]
+writes = ["scene.AnimationTrack"]
+
+["classes"."MotionMatcher"."properties"."TimePosition"]
+name = "TimePosition"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.AnimationTrack"]
+writes = ["scene.AnimationTrack"]
+
+["classes"."MotionMatcher"."properties"."Speed"]
+name = "Speed"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.AnimationTrack"]
+writes = ["scene.AnimationTrack"]
+
+["classes"."MotionMatcher"."properties"."WeightCurrent"]
+name = "WeightCurrent"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.AnimationTrack"]
+writes = ["scene.AnimationTrack"]
+
+["classes"."MotionMatcher"."properties"."WeightTarget"]
+name = "WeightTarget"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.AnimationTrack"]
+writes = ["scene.AnimationTrack"]
+
+["classes"."MotionMatcher"."properties"."FadeTime"]
+name = "FadeTime"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.AnimationTrack"]
+writes = ["scene.AnimationTrack"]
+
+["classes"."MotionMatcher"."properties"."Looped"]
+name = "Looped"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.AnimationTrack"]
+writes = ["scene.AnimationTrack"]
+
+["classes"."MotionMatcher"."properties"."IsPlaying"]
+name = "IsPlaying"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.AnimationTrack"]
+writes = ["scene.AnimationTrack"]
+
+["classes"."MotionMatcher"."properties"."InPlace"]
+name = "InPlace"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.AnimationTrack"]
+writes = ["scene.AnimationTrack"]
+
+["classes"."MotionMatcher"."properties"."Inertial"]
+name = "Inertial"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.AnimationTrack"]
+writes = ["scene.AnimationTrack"]
+
+["classes"."MotionMatcher"."properties"."Priority"]
+name = "Priority"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.AnimationTrack"]
+writes = ["scene.AnimationTrack"]
+enum = "AnimationPriority"
+
+["classes"."MotionMatcher"."properties"."BlendMode"]
+name = "BlendMode"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.AnimationTrack"]
+writes = ["scene.AnimationTrack"]
+enum = "AnimationBlendMode"
+
+["classes"."MotionMatcher"."properties"."SyncGroup"]
+name = "SyncGroup"
+type = "Name"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.AnimationTrackLayer"]
+writes = ["scene.AnimationTrackLayer"]
+
+["classes"."MotionMatcher"."properties"."Length"]
+name = "Length"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.AnimationTrack"]
+writes = []
+
+["classes"."MotionMatcher"."properties"."Database"]
+name = "Database"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MotionMatcher"]
+writes = ["scene.MotionMatcher"]
+
+["classes"."MotionMatcher"."properties"."DesiredVelocity"]
+name = "DesiredVelocity"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MotionMatcher"]
+writes = ["scene.MotionMatcher"]
+
+["classes"."MotionMatcher"."properties"."DesiredFacing"]
+name = "DesiredFacing"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MotionMatcher"]
+writes = ["scene.MotionMatcher"]
+
+["classes"."MotionMatcher"."properties"."SearchInterval"]
+name = "SearchInterval"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MotionMatcher"]
+writes = ["scene.MotionMatcher"]
+
+["classes"."MotionMatcher"."properties"."TransitionTime"]
+name = "TransitionTime"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MotionMatcher"]
+writes = ["scene.MotionMatcher"]
+
+["classes"."MotionMatcher"."properties"."Responsiveness"]
+name = "Responsiveness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MotionMatcher"]
+writes = ["scene.MotionMatcher"]
+
+["classes"."MotionMatcher"."properties"."ChangeThreshold"]
+name = "ChangeThreshold"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MotionMatcher"]
+writes = ["scene.MotionMatcher"]
+
+["classes"."MotionMatcher"."properties"."FollowCharacter"]
+name = "FollowCharacter"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MotionMatcher"]
+writes = ["scene.MotionMatcher"]
+
 ["classes"."Motor6D"]
 name = "Motor6D"
 creatable = true
@@ -42753,6 +44062,97 @@ predicted_writable = false
 scriptable = true
 nullable = false
 reads = ["scene.Service"]
+writes = []
+
+["classes"."RetargetProfile"]
+name = "RetargetProfile"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.RetargetProfile"]
+property_count = 7
+
+["classes"."RetargetProfile"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."RetargetProfile"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."RetargetProfile"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."RetargetProfile"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."RetargetProfile"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."RetargetProfile"."properties"."Profile"]
+name = "Profile"
+type = "String"
+value_size = 32
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = false
+nullable = false
+reads = ["scene.RetargetProfile"]
+writes = ["scene.RetargetProfile"]
+
+["classes"."RetargetProfile"."properties"."DataSize"]
+name = "DataSize"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.RetargetProfile"]
 writes = []
 
 ["classes"."RigKeypoint"]
@@ -67728,6 +69128,1071 @@ nullable = false
 reads = ["scene.Volume"]
 writes = ["scene.Volume"]
 
+["classes"."WaterBody"]
+name = "WaterBody"
+creatable = true
+inherits = "PVInstance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot", "scene.WaterBody", "scene.WaterWaves", "scene.WaterBalance", "scene.WaterLedger", "scene.WaterAppearance", "scene.WaterCells"]
+property_count = 55
+
+["classes"."WaterBody"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."WaterBody"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."WaterBody"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."WaterBody"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."WaterBody"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."WaterBody"."properties"."CFrame"]
+name = "CFrame"
+type = "CFrame"
+value_size = 28
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."WaterBody"."properties"."Position"]
+name = "Position"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."WaterBody"."properties"."Orientation"]
+name = "Orientation"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."WaterBody"."properties"."PivotOffset"]
+name = "PivotOffset"
+type = "CFrame"
+value_size = 28
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Pivot"]
+writes = ["scene.Pivot"]
+
+["classes"."WaterBody"."properties"."StreamingMode"]
+name = "StreamingMode"
+type = "Enum"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.StreamingOverride"]
+writes = ["scene.StreamingOverride"]
+enum = "StreamingMode"
+
+["classes"."WaterBody"."properties"."Shape"]
+name = "Shape"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterBody"]
+writes = ["scene.WaterBody"]
+enum = "WaterShape"
+
+["classes"."WaterBody"."properties"."Size"]
+name = "Size"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterBody"]
+writes = ["scene.WaterBody"]
+
+["classes"."WaterBody"."properties"."Flow"]
+name = "Flow"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterBody"]
+writes = ["scene.WaterBody"]
+
+["classes"."WaterBody"."properties"."Level"]
+name = "Level"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterBody"]
+writes = ["scene.WaterBody"]
+
+["classes"."WaterBody"."properties"."Density"]
+name = "Density"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterBody"]
+writes = ["scene.WaterBody"]
+
+["classes"."WaterBody"."properties"."FormDrag"]
+name = "FormDrag"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterBody"]
+writes = ["scene.WaterBody"]
+
+["classes"."WaterBody"."properties"."LinearDrag"]
+name = "LinearDrag"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterBody"]
+writes = ["scene.WaterBody"]
+
+["classes"."WaterBody"."properties"."AngularDrag"]
+name = "AngularDrag"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterBody"]
+writes = ["scene.WaterBody"]
+
+["classes"."WaterBody"."properties"."ShoreFade"]
+name = "ShoreFade"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterBody"]
+writes = ["scene.WaterBody"]
+
+["classes"."WaterBody"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterBody"]
+writes = ["scene.WaterBody"]
+
+["classes"."WaterBody"."properties"."WaveModel"]
+name = "WaveModel"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterWaves"]
+writes = ["scene.WaterWaves"]
+enum = "WaterWaveModel"
+
+["classes"."WaterBody"."properties"."WaveHeight"]
+name = "WaveHeight"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterWaves"]
+writes = ["scene.WaterWaves"]
+
+["classes"."WaterBody"."properties"."WaveLength"]
+name = "WaveLength"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterWaves"]
+writes = ["scene.WaterWaves"]
+
+["classes"."WaterBody"."properties"."WaveDirection"]
+name = "WaveDirection"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterWaves"]
+writes = ["scene.WaterWaves"]
+
+["classes"."WaterBody"."properties"."WaveSpread"]
+name = "WaveSpread"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterWaves"]
+writes = ["scene.WaterWaves"]
+
+["classes"."WaterBody"."properties"."WaveSteepness"]
+name = "WaveSteepness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterWaves"]
+writes = ["scene.WaterWaves"]
+
+["classes"."WaterBody"."properties"."WaveCount"]
+name = "WaveCount"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterWaves"]
+writes = ["scene.WaterWaves"]
+
+["classes"."WaterBody"."properties"."WaveSeed"]
+name = "WaveSeed"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterWaves"]
+writes = ["scene.WaterWaves"]
+
+["classes"."WaterBody"."properties"."WindSpeed"]
+name = "WindSpeed"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterWaves"]
+writes = ["scene.WaterWaves"]
+
+["classes"."WaterBody"."properties"."WindInfluence"]
+name = "WindInfluence"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterWaves"]
+writes = ["scene.WaterWaves"]
+
+["classes"."WaterBody"."properties"."Fetch"]
+name = "Fetch"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterWaves"]
+writes = ["scene.WaterWaves"]
+
+["classes"."WaterBody"."properties"."DynamicLevel"]
+name = "DynamicLevel"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterBalance"]
+writes = ["scene.WaterBalance"]
+
+["classes"."WaterBody"."properties"."Catchment"]
+name = "Catchment"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterBalance"]
+writes = ["scene.WaterBalance"]
+
+["classes"."WaterBody"."properties"."Inflow"]
+name = "Inflow"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterBalance"]
+writes = ["scene.WaterBalance"]
+
+["classes"."WaterBody"."properties"."Evaporation"]
+name = "Evaporation"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterBalance"]
+writes = ["scene.WaterBalance"]
+
+["classes"."WaterBody"."properties"."OverflowLevel"]
+name = "OverflowLevel"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterBalance"]
+writes = ["scene.WaterBalance"]
+
+["classes"."WaterBody"."properties"."LowestLevel"]
+name = "LowestLevel"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterBalance"]
+writes = ["scene.WaterBalance"]
+
+["classes"."WaterBody"."properties"."CellSize"]
+name = "CellSize"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterCells"]
+writes = ["scene.WaterCells"]
+
+["classes"."WaterBody"."properties"."Headroom"]
+name = "Headroom"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterCells"]
+writes = ["scene.WaterCells"]
+
+["classes"."WaterBody"."properties"."BedRoughness"]
+name = "BedRoughness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterCells"]
+writes = ["scene.WaterCells"]
+
+["classes"."WaterBody"."properties"."Calming"]
+name = "Calming"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterCells"]
+writes = ["scene.WaterCells"]
+
+["classes"."WaterBody"."properties"."Soak"]
+name = "Soak"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterCells"]
+writes = ["scene.WaterCells"]
+
+["classes"."WaterBody"."properties"."RainScale"]
+name = "RainScale"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterCells"]
+writes = ["scene.WaterCells"]
+
+["classes"."WaterBody"."properties"."OpenEdges"]
+name = "OpenEdges"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterCells"]
+writes = ["scene.WaterCells"]
+
+["classes"."WaterBody"."properties"."Filled"]
+name = "Filled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterCells"]
+writes = ["scene.WaterCells"]
+
+["classes"."WaterBody"."properties"."Color"]
+name = "Color"
+type = "Color3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterAppearance"]
+writes = ["scene.WaterAppearance"]
+
+["classes"."WaterBody"."properties"."Absorption"]
+name = "Absorption"
+type = "Color3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterAppearance"]
+writes = ["scene.WaterAppearance"]
+
+["classes"."WaterBody"."properties"."FoamColor"]
+name = "FoamColor"
+type = "Color3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterAppearance"]
+writes = ["scene.WaterAppearance"]
+
+["classes"."WaterBody"."properties"."Turbidity"]
+name = "Turbidity"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterAppearance"]
+writes = ["scene.WaterAppearance"]
+
+["classes"."WaterBody"."properties"."Foam"]
+name = "Foam"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterAppearance"]
+writes = ["scene.WaterAppearance"]
+
+["classes"."WaterBody"."properties"."ShoreFoamDepth"]
+name = "ShoreFoamDepth"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterAppearance"]
+writes = ["scene.WaterAppearance"]
+
+["classes"."WaterBody"."properties"."Refraction"]
+name = "Refraction"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterAppearance"]
+writes = ["scene.WaterAppearance"]
+
+["classes"."WaterBody"."properties"."Roughness"]
+name = "Roughness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterAppearance"]
+writes = ["scene.WaterAppearance"]
+
+["classes"."WaterBody"."properties"."Ripples"]
+name = "Ripples"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterAppearance"]
+writes = ["scene.WaterAppearance"]
+
+["classes"."WaterBody"."properties"."WetShore"]
+name = "WetShore"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterAppearance"]
+writes = ["scene.WaterAppearance"]
+
+["classes"."WaterPoint"]
+name = "WaterPoint"
+creatable = true
+inherits = "PVInstance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot", "scene.WaterPoint"]
+property_count = 13
+
+["classes"."WaterPoint"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."WaterPoint"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."WaterPoint"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."WaterPoint"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."WaterPoint"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."WaterPoint"."properties"."CFrame"]
+name = "CFrame"
+type = "CFrame"
+value_size = 28
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."WaterPoint"."properties"."Position"]
+name = "Position"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."WaterPoint"."properties"."Orientation"]
+name = "Orientation"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."WaterPoint"."properties"."PivotOffset"]
+name = "PivotOffset"
+type = "CFrame"
+value_size = 28
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Pivot"]
+writes = ["scene.Pivot"]
+
+["classes"."WaterPoint"."properties"."StreamingMode"]
+name = "StreamingMode"
+type = "Enum"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.StreamingOverride"]
+writes = ["scene.StreamingOverride"]
+enum = "StreamingMode"
+
+["classes"."WaterPoint"."properties"."Width"]
+name = "Width"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterPoint"]
+writes = ["scene.WaterPoint"]
+
+["classes"."WaterPoint"."properties"."Depth"]
+name = "Depth"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterPoint"]
+writes = ["scene.WaterPoint"]
+
+["classes"."WaterPoint"."properties"."Speed"]
+name = "Speed"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterPoint"]
+writes = ["scene.WaterPoint"]
+
+["classes"."WaterSource"]
+name = "WaterSource"
+creatable = true
+inherits = "PVInstance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot", "scene.WaterSource"]
+property_count = 13
+
+["classes"."WaterSource"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."WaterSource"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."WaterSource"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."WaterSource"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."WaterSource"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."WaterSource"."properties"."CFrame"]
+name = "CFrame"
+type = "CFrame"
+value_size = 28
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."WaterSource"."properties"."Position"]
+name = "Position"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."WaterSource"."properties"."Orientation"]
+name = "Orientation"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."WaterSource"."properties"."PivotOffset"]
+name = "PivotOffset"
+type = "CFrame"
+value_size = 28
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Pivot"]
+writes = ["scene.Pivot"]
+
+["classes"."WaterSource"."properties"."StreamingMode"]
+name = "StreamingMode"
+type = "Enum"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.StreamingOverride"]
+writes = ["scene.StreamingOverride"]
+enum = "StreamingMode"
+
+["classes"."WaterSource"."properties"."Rate"]
+name = "Rate"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterSource"]
+writes = ["scene.WaterSource"]
+
+["classes"."WaterSource"."properties"."Radius"]
+name = "Radius"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterSource"]
+writes = ["scene.WaterSource"]
+
+["classes"."WaterSource"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterSource"]
+writes = ["scene.WaterSource"]
+
+["classes"."WaterTile"]
+name = "WaterTile"
+creatable = false
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.WaterTile"]
+property_count = 5
+
+["classes"."WaterTile"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."WaterTile"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."WaterTile"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."WaterTile"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."WaterTile"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
 ["classes"."WeatherCompute"]
 name = "WeatherCompute"
 creatable = true
@@ -72364,6 +74829,13 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."AddWater"]
+name = "AddWater"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."AdjustSpeed"]
 name = "AdjustSpeed"
 owner = "Instance"
@@ -72422,6 +74894,20 @@ scriptable = true
 
 ["classes"."Instance"."functions"."BreakPiece"]
 name = "BreakPiece"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."BuildFromClips"]
+name = "BuildFromClips"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."BuildLocomotion"]
+name = "BuildLocomotion"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -72520,6 +75006,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."Close"]
 name = "Close"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."CompressClip"]
+name = "CompressClip"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -72833,6 +75326,13 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."GetBones"]
+name = "GetBones"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."GetCellInfo"]
 name = "GetCellInfo"
 owner = "Instance"
@@ -72870,6 +75370,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."GetChildren"]
 name = "GetChildren"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetClips"]
+name = "GetClips"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -73064,6 +75571,13 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."GetLocomotionRig"]
+name = "GetLocomotionRig"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."GetMarkerReachedSignal"]
 name = "GetMarkerReachedSignal"
 owner = "Instance"
@@ -73080,6 +75594,27 @@ scriptable = true
 
 ["classes"."Instance"."functions"."GetMask"]
 name = "GetMask"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetMatchInfo"]
+name = "GetMatchInfo"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetMorphTargets"]
+name = "GetMorphTargets"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetMorphWeight"]
+name = "GetMorphWeight"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -73204,6 +75739,20 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."GetPose"]
+name = "GetPose"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetPoses"]
+name = "GetPoses"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."GetPropertyChangedSignal"]
 name = "GetPropertyChangedSignal"
 owner = "Instance"
@@ -73269,6 +75818,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."GetStretch"]
 name = "GetStretch"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetSurfaceAt"]
+name = "GetSurfaceAt"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -73358,8 +75914,22 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."GetVolume"]
+name = "GetVolume"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."GetVolumeRatio"]
 name = "GetVolumeRatio"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetWaterContact"]
+name = "GetWaterContact"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -73449,6 +76019,13 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."IsSpeaking"]
+name = "IsSpeaking"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."IsTenFootInterface"]
 name = "IsTenFootInterface"
 owner = "Instance"
@@ -73491,8 +76068,22 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."LoadMotionMatcher"]
+name = "LoadMotionMatcher"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."LoadRegion"]
 name = "LoadRegion"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."MatchRigs"]
+name = "MatchRigs"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -73722,6 +76313,13 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."RetargetClip"]
+name = "RetargetClip"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."Sample"]
 name = "Sample"
 owner = "Instance"
@@ -73731,6 +76329,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."SampleVortex"]
 name = "SampleVortex"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."SayLine"]
+name = "SayLine"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -73787,6 +76392,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."SetAttribute"]
 name = "SetAttribute"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."SetBone"]
+name = "SetBone"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -74002,6 +76614,20 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."SetMorphTarget"]
+name = "SetMorphTarget"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."SetMorphWeight"]
+name = "SetMorphWeight"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."SetNetworkOwner"]
 name = "SetNetworkOwner"
 owner = "Instance"
@@ -74011,6 +76637,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."SetPoints"]
 name = "SetPoints"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."SetPose"]
+name = "SetPose"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -77245,6 +79878,14 @@ items = ["Fog", "Humidity", "Condensate", "Rain", "Debris"]
 ["enums"."VolumeShape"]
 name = "VolumeShape"
 items = ["Box", "Ellipsoid"]
+
+["enums"."WaterShape"]
+name = "WaterShape"
+items = ["Ocean", "Rectangle", "Ellipse", "River", "Simulated"]
+
+["enums"."WaterWaveModel"]
+name = "WaterWaveModel"
+items = ["Calm", "Swell", "WindSea"]
 
 ["enums"."WeatherBoundary"]
 name = "WeatherBoundary"

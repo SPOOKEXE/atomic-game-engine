@@ -168,6 +168,18 @@ TEST_CASE("system messages reach everybody and a client queues its sends", "[scr
 	CHECK(outgoing[0].Message.SenderUserId == 0);
 	CHECK(outgoing[0].Recipients.size() == 2);
 
+	// No message can carry a name that is too long, so the channel is nobody's.
+	const std::string longest(MAXIMUM_TEXT_CHAT_CHANNEL_BYTES, 'a'), over = longest + 'a';
+	for (const std::string &channel : {longest, over}) {
+		INFO(channel.size());
+		(void)engine::scene::AddChatChannel(room.World, channel, true);
+		const TextChatStatus wanted =
+			channel == over ? TextChatStatus::UnknownChannel : TextChatStatus::Success;
+		CHECK(SubmitTextChat(room.World, room.Alice, channel, "hey") == wanted);
+		CHECK(PostSystemMessage(room.World, channel, "hey") == wanted);
+		CHECK(ShowSystemMessage(room.World, channel, "hey") == wanted);
+	}
+
 	Store client("textchat.client");
 	CHECK(QueueTextChat(client, TEXT_CHAT_GENERAL, "  ") == TextChatStatus::Empty);
 	CHECK(QueueTextChat(client, TEXT_CHAT_GENERAL, " hey ") == TextChatStatus::Sending);

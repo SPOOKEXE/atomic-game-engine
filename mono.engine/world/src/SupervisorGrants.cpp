@@ -271,4 +271,9 @@ namespace engine::world {
 		const auto saved = Saved.find(world);
 		return saved == Saved.end() ? 0 : saved->second.State->Tick;
 	}
+
+	uint64_t Supervisor::CheckpointApplied(core::Name world) const {
+		const auto saved = Saved.find(world);
+		return saved == Saved.end() ? 0 : saved->second.State->Applied;
+	}
 }

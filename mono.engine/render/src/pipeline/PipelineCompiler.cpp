@@ -334,7 +334,9 @@ namespace engine::render {
 				std::string_view("spatial-overlay"),
 				std::string_view("surface-capture"),
 				std::string_view("transparent"),
-				std::string_view("transparent-layer")
+				std::string_view("transparent-layer"),
+				std::string_view("water-surface"),
+				std::string_view("water-underwater")
 			};
 			if (target.Kind == graph::ResourceKind::Storage) return OutputUse::Store;
 			return KindIn(node.Kind, blends) ? OutputUse::Blend : OutputUse::Draw;
@@ -816,6 +818,9 @@ namespace engine::render {
 				std::string_view("deferred-lighting"),
 				std::string_view("screen-space-reflections"),
 				std::string_view("authored-passes"),
+				std::string_view("water-simulate"),
+				std::string_view("water-surface"),
+				std::string_view("water-underwater"),
 				std::string_view("skybox-compute"),
 				std::string_view("clouds-compute"),
 				std::string_view("weather-residency"),

@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <vector>
@@ -61,12 +62,16 @@ namespace engine::render {
 	// @param worlds The worlds to include in the build.
 	// @param base The source mesh name.
 	// @param mesh The authored source mesh data.
+	// @param elsewhere Asked for each level by its artifact name. True means
+	//        somebody else supplies it, such as a manifest that holds it cooked,
+	//        and it is not built.
 	// @return Derived artifacts grouped by matching requested level.
 	std::vector<AutomaticMeshLodArtifact> BuildAutomaticMeshLods(
 		world::Universe &universe,
 		std::span<const world::WorldId> worlds,
 		const core::Name &base,
-		const assets::MeshData &mesh
+		const assets::MeshData &mesh,
+		const std::function<bool(const core::Name &)> &elsewhere = {}
 	);
 
 	// Uploads a built batch and records each admitted artifact in its worlds.

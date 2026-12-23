@@ -488,6 +488,10 @@ namespace engine::scene {
 
 	// The same, standing them wherever `FindSpawn` says for *them*.
 	//
+	// In a split world the home shard makes it. In any other shard this takes the
+	// body the player has, sends them there and is null. See
+	// `streaming/ShardBirths.hpp`.
+	//
 	// **The player is handed to `FindSpawn`, so a side decides where they
 	// appear** - see the two-argument overload of that function.
 	//
@@ -692,7 +696,8 @@ namespace engine::scene {
 	// The spawn `FindSpawn` would stand somebody on, by the same rules.
 	//
 	// For a caller asking whether the world has a spawn at all, which a frame
-	// cannot answer: with no pad, `FindSpawn` still returns somewhere to stand.
+	// cannot answer: with no pad, `FindSpawn` still returns somewhere to stand. In
+	// a shard it knows the pads that are here, and `FindSpawn` those of all.
 	//
 	// @param store  The world.
 	// @param player The `Player` about to be spawned, or a null entity.

@@ -3,9 +3,11 @@
 // The source world teleports its player to a place another host holds. The
 // destination rebuilds the player, answers over the world bus, and the source
 // hands the client a token. A fresh connection to the destination claims the
-// player with it, once, and is teleported back.
+// player with it, once, and is teleported back. What each server tells the player
+// just before it goes and just after it came is heard, with the parts it names.
 
 #include "fixtures/RouteAddresses.hpp"
+#include "fixtures/ShardTown.hpp"
 
 #include <engine/assets/Signature.hpp>
 #include <engine/core/Clock.hpp>
@@ -45,7 +47,18 @@ namespace {
 local Players = game:GetService("Players")
 local TeleportService = game:GetService("TeleportService")
 local MessagingService = game:GetService("MessagingService")
+local news = game:GetService("ReplicatedStorage").News
+local function tell(player, from, count)
+		for number = 1, count do
+			local part = Instance.new("Part")
+			part.Name = from .. number
+			part.Anchored = true
+			part.Parent = workspace
+			news:FireClient(player, from, number, part)
+		end
+end
 if game.JobId ~= "server.world" then
+		Players.PlayerAdded:Connect(function(player) tell(player, "after", 20) end)
 		MessagingService:SubscribeAsync("send-back", function()
 			for _, player in Players:GetPlayers() do
 				TeleportService:Teleport("server.world", player)
@@ -68,6 +81,7 @@ Players.PlayerAdded:Connect(function(player)
 			if state == Enum.TeleportState.InProgress then mark("Teleported", place) end
 		end)
 		task.wait(0.25)
+		tell(player, "before", 20)
 		TeleportService:Teleport("walk.destination", player, { Gold = 7 })
 end)
 TeleportService.TeleportInitFailed:Connect(function(player, result, message, place)
@@ -84,6 +98,10 @@ end)
 			const auto id = authored.Create({.Name = core::Name(name)});
 			authored.Enter(id, [&](ecs::Store &store) {
 				scene::InstallServices(store);
+				REQUIRE(store.SetParent(
+					store.CreateInstance(ecs::Classes::Find(core::Name("RemoteEvent")), "News"),
+					store.FindFirstRoot("ReplicatedStorage")
+				));
 				if (destinationFull && std::string_view(name) == "walk.destination")
 					store.GetMutable<scene::PlayersServiceComponent>(scene::PlayersOf(store))->MaxPlayers = 0;
 				script::SourceCache programs;
@@ -124,6 +142,8 @@ end)
 			ecs::Store Replica{"teleport-handoff-replica"};
 			std::vector<game::PortalSessionMessage> Replies;
 			std::vector<game::TeleportHandoff> Handoffs;
+			// Everything of the player's own, in order: "before 3", or what was wrong.
+			std::vector<std::string> Log;
 		};
 		std::vector<std::unique_ptr<Peer>> peers;
 		double now = core::Clock::Seconds();
@@ -142,8 +162,17 @@ end)
 				game::TeleportHandoff handoff;
 				if (game::DecodePortalSession(bytes, message))
 					received->Replies.push_back(std::move(message));
-				if (game::DecodeTeleportHandoff(bytes, handoff))
+				if (game::DecodeTeleportHandoff(bytes, handoff)) {
 					received->Handoffs.push_back(std::move(handoff));
+					received->Log.push_back("handoff");
+				}
+				for (const auto &event : shard_town::TakeEvents(received->Replica, bytes))
+					received->Log.push_back(
+						event.From + " " + std::to_string(event.Number) +
+						(event.Missing	? " names nothing"
+						 : event.Orphan ? " names an orphan"
+										: "")
+					);
 			});
 			peers.push_back(std::move(peer));
 			return *peers.back();
@@ -220,6 +249,12 @@ TEST_CASE(
 			CHECK(handoff.Place == "walk.destination");
 			CHECK(handoff.Port != 0);
 			CHECK(handoff.Port != host.ListeningOn().Port);
+			// The client drops this connection on the handoff, so it comes last.
+			std::vector<std::string> told;
+			for (int number = 1; number <= 20; number++)
+				told.push_back("before " + std::to_string(number));
+			told.push_back("handoff");
+			CHECK(source.Log == told);
 			// The player stays on the source until its client disconnects, and the
 			// source has said where it went.
 			for (int tick = 0; tick < 300 && marks("Teleported") == 0; ++tick)
@@ -245,6 +280,12 @@ TEST_CASE(
 				pump();
 			CHECK(carried());
 			CHECK(scene::PlayerCount(arrived.Replica) == 1);
+			for (int tick = 0; tick < 600 && arrived.Log.size() < 20; ++tick)
+				pump();
+			told.clear();
+			for (int number = 1; number <= 20; number++)
+				told.push_back("after " + std::to_string(number));
+			CHECK(arrived.Log == told);
 
 			// The token is spent: a second claim of it is refused.
 			auto &replay = connect(handoff.Port, handoff.Identity);

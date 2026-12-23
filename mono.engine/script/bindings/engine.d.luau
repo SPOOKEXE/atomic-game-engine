@@ -930,6 +930,18 @@ export type RaycastResult = {
 	StartsInside: boolean,
 }
 
+-- The water over or under a place. Heights are world Y; `RestHeight` leaves the
+-- waves out, and `Depth` is from there to the bed. `Rapids` is 0 calm to 1 white.
+export type WaterSample = {
+	Body: Instance,
+	Height: number,
+	RestHeight: number,
+	Depth: number,
+	Normal: Vector3,
+	Velocity: Vector3,
+	Rapids: number,
+}
+
 -- --- the enums ------------------------------------------------------------
 
 declare extern type EnumItem with
@@ -1355,6 +1367,12 @@ declare extern type Enum_VolumeChannel extends EnumItem with
 end
 
 declare extern type Enum_VolumeShape extends EnumItem with
+end
+
+declare extern type Enum_WaterShape extends EnumItem with
+end
+
+declare extern type Enum_WaterWaveModel extends EnumItem with
 end
 
 declare extern type Enum_WeatherBoundary extends EnumItem with
@@ -2327,6 +2345,18 @@ declare Enum: {
 		Box: Enum_VolumeShape,
 		Ellipsoid: Enum_VolumeShape,
 	},
+	WaterShape: {
+		Ocean: Enum_WaterShape,
+		Rectangle: Enum_WaterShape,
+		Ellipse: Enum_WaterShape,
+		River: Enum_WaterShape,
+		Simulated: Enum_WaterShape,
+	},
+	WaterWaveModel: {
+		Calm: Enum_WaterWaveModel,
+		Swell: Enum_WaterWaveModel,
+		WindSea: Enum_WaterWaveModel,
+	},
 	WeatherBoundary: {
 		Periodic: Enum_WeatherBoundary,
 		Closed: Enum_WeatherBoundary,
@@ -3033,6 +3063,34 @@ declare extern type Instance with
 	function GetMarkerReachedSignal(self, name: string): MarkerReachedSignal
 	function SetMask(self, bones: { string }?, includeDescendants: boolean?): ()
 	function GetMask(self): { string }
+	-- MotionDatabase only. With no rig, the built-in walking's own.
+	function BuildLocomotion(self, rig: Instance?, maximumError: number?): ()
+	-- MotionDatabase only. Bakes its own Animation children.
+	function BuildFromClips(self, rig: Instance?, options: MotionBuildOptions?): ()
+	function GetClips(self): { { Name: string, Duration: number, Looped: boolean, Frames: number } }
+	function GetLocomotionRig(self): { { Name: string, Parent: number, Rest: CFrame } }
+	-- Animator only. The answer is an AnimationTrack that picks its own clip.
+	function LoadMotionMatcher(self, database: Instance): Instance
+	function GetMatchInfo(self): MotionMatchInfo
+	-- RetargetProfile only. Answers how many bones were paired.
+	function MatchRigs(self, source: Instance?, target: Instance?): number
+	function SetBone(self, source: string, target: string?, adjust: CFrame?): ()
+	function GetBones(self): { { Source: string, Target: string, Adjust: CFrame } }
+	function RetargetClip(self, animation: Instance, parent: Instance?): Instance
+	-- AnimationBuffer only. Answers the greatest error measured, in metres.
+	function CompressClip(self, rig: Instance?, maximumError: number?): number
+	-- Any part with a mesh. A nil weight clears it.
+	function SetMorphWeight(self, target: string, weight: number?): ()
+	function GetMorphWeight(self, target: string): number
+	function GetMorphTargets(self): { string }
+	-- EditableMesh only. Positions and normals are changes from the vertex.
+	function SetMorphTarget(self, name: string, vertices: { number }?, positions: { Vector3 }?, normals: { Vector3 }?): ()
+	-- FaceController only. Nil stops talking.
+	function SayLine(self, cues: { { Time: number, Viseme: string, Weight: number? } }?, duration: number?): ()
+	function IsSpeaking(self): boolean
+	function SetPose(self, name: string, weights: { [string]: number }?): ()
+	function GetPose(self, name: string): { [string]: number }
+	function GetPoses(self): { string }
 	DidLoop: AnimationTrackSignal
 	Stopped: AnimationTrackSignal
 	function GetParticles(self): { Vector3 }
@@ -3084,6 +3142,10 @@ declare extern type Instance with
 	function GetVertexPosition(self, vertex: number): Vector3?
 	function GetVertexPositions(self): { Vector3 }
 	function GetTriangleVertices(self, triangle: number): { number }?
+	function GetSurfaceAt(self, position: Vector3): WaterSample?
+	function GetVolume(self): number
+	function AddWater(self, cubicMetres: number, position: Vector3?, radius: number?): boolean
+	function GetWaterContact(self): { Body: Instance, Submerged: number, SurfaceHeight: number, Impact: number }?
 	function Splash(self, point: Vector3, radius: number, amount: number?): ()
 	function Wipe(self, point: Vector3, radius: number): ()
 	function SetDrops(self, drops: buffer): ()
@@ -3651,6 +3713,8 @@ declare extern type AnimationTrack extends Instance with
 	Animation: Instance
 	BlendMode: Enum_AnimationBlendMode
 	FadeTime: number
+	InPlace: boolean
+	Inertial: boolean
 	IsPlaying: boolean
 	read Length: number
 	Looped: boolean
@@ -4507,6 +4571,124 @@ declare extern type FoliageSpecies extends Instance with
 	Translucency: number
 	WindFlutter: number
 	WindStrength: number
+end
+
+declare extern type WaterBody extends PVInstance with
+	Absorption: Color3
+	AngularDrag: number
+	BedRoughness: number
+	Calming: number
+	Catchment: number
+	CellSize: number
+	Color: Color3
+	Density: number
+	DynamicLevel: boolean
+	Enabled: boolean
+	Evaporation: number
+	Fetch: number
+	Filled: boolean
+	Flow: Vector3
+	Foam: number
+	FoamColor: Color3
+	FormDrag: number
+	Headroom: number
+	Inflow: number
+	Level: number
+	LinearDrag: number
+	LowestLevel: number
+	OpenEdges: boolean
+	OverflowLevel: number
+	RainScale: number
+	Refraction: number
+	Ripples: number
+	Roughness: number
+	Shape: Enum_WaterShape
+	ShoreFade: number
+	ShoreFoamDepth: number
+	Size: Vector3
+	Soak: number
+	Turbidity: number
+	WaveCount: number
+	WaveDirection: number
+	WaveHeight: number
+	WaveLength: number
+	WaveModel: Enum_WaterWaveModel
+	WaveSeed: number
+	WaveSpread: number
+	WaveSteepness: number
+	WetShore: number
+	WindInfluence: number
+	WindSpeed: number
+end
+
+declare extern type WaterPoint extends PVInstance with
+	Depth: number
+	Speed: number
+	Width: number
+end
+
+declare extern type WaterSource extends PVInstance with
+	Enabled: boolean
+	Radius: number
+	Rate: number
+end
+
+declare extern type WaterTile extends Instance with
+end
+
+declare extern type Buoyancy extends Instance with
+	DragScale: number
+	Enabled: boolean
+	VolumeScale: number
+end
+
+declare extern type MotionDatabase extends Instance with
+	read DataSize: number
+end
+
+declare extern type MotionMatcher extends AnimationTrack with
+	ChangeThreshold: number
+	Database: Instance
+	DesiredFacing: Vector3
+	DesiredVelocity: Vector3
+	FollowCharacter: boolean
+	Responsiveness: number
+	SearchInterval: number
+	TransitionTime: number
+end
+
+declare extern type RetargetProfile extends Instance with
+	read DataSize: number
+end
+
+declare extern type FaceController extends Instance with
+	BlinkRate: number
+	BlinkSeed: number
+	Enabled: boolean
+	read Expression: string
+	write Expression: string?
+	ExpressionTime: number
+	ExpressionWeight: number
+	read Viseme: string
+	write Viseme: string?
+	VisemeTime: number
+	VisemeWeight: number
+end
+
+declare extern type FootLockController extends Instance with
+	BallOffset: Vector3
+	BlendTime: number
+	Enabled: boolean
+	read LeftContact: string
+	write LeftContact: string?
+	LeftFoot: Instance
+	LockFeet: boolean
+	ReleaseDistance: number
+	read RightContact: string
+	write RightContact: string?
+	RightFoot: Instance
+	StrideWarp: number
+	Weight: number
 end
 
 declare extern type ShaderScript extends Instance with
@@ -5819,6 +6001,8 @@ declare extern type Workspace extends WorldRoot with
 	function GetClosestPoint(self, position: Vector3, radius: number, params: RaycastParams?): RaycastResult?
 	-- The surface name of what is at a point, or nil for open air.
 	function GetMaterialAt(self, position: Vector3, params: RaycastParams?): string?
+	-- The water over or under a point, waves included, or nil on dry land.
+	function GetWaterAt(self, position: Vector3): WaterSample?
 	function GetServerTimeNow(self): number
 	function GetRainExposure(self, position: Vector3): number
 	function GetWormholeArm(self, origin: Vector3, direction: Vector3): {
@@ -6462,6 +6646,35 @@ export type EditableMeshBufferLayout = {
 	Attribute1: EditableMeshBufferField?,
 	Attribute2: EditableMeshBufferField?,
 	Attribute3: EditableMeshBufferField?,
+}
+-- `MotionDatabase:BuildFromClips` options. `Looped` names the clips that repeat.
+export type MotionBuildOptions = {
+	Looped: { string }?,
+	SampleRate: number?,
+	TrajectoryPositionWeight: number?,
+	TrajectoryDirectionWeight: number?,
+	FootPositionWeight: number?,
+	FootVelocityWeight: number?,
+	HipVelocityWeight: number?,
+	ContactWeight: number?,
+	EndingWeight: number?,
+	LeftFoot: string?,
+	RightFoot: string?,
+	Hips: string?,
+	LeftContact: string?,
+	RightContact: string?,
+}
+-- What a MotionMatcher's last search did, for a readout.
+export type MotionMatchInfo = {
+	Clip: string,
+	Time: number,
+	Cost: number,
+	Searches: number,
+	Compared: number,
+	Changes: number,
+	Speed: number,
+	-- The planned velocity now, on its way to the desired one.
+	Velocity: Vector3,
 }
 export type MeshReadout = {
 	VertexCount: number,
@@ -8846,6 +9059,15 @@ type CreatableInstances = {
 	WeatherVortex: WeatherVortex,
 	FoliageField: FoliageField,
 	FoliageSpecies: FoliageSpecies,
+	WaterBody: WaterBody,
+	WaterPoint: WaterPoint,
+	WaterSource: WaterSource,
+	Buoyancy: Buoyancy,
+	MotionDatabase: MotionDatabase,
+	MotionMatcher: MotionMatcher,
+	RetargetProfile: RetargetProfile,
+	FaceController: FaceController,
+	FootLockController: FootLockController,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,

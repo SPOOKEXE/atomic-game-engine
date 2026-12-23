@@ -25,6 +25,7 @@
 
 #include <array>
 #include <assetc/Bake.hpp>
+#include <assetc/Options.hpp>
 #include <assetc/ResourcePack.hpp>
 #include <cdn/LocalPublish.hpp>
 #include <chrono>
@@ -234,6 +235,7 @@ int main(int argc, char **argv) {
 	);
 	arguments.Flag("publish", "Publish raw/ into processed/ once the imports are done");
 	arguments.Value("key", "HEX", "64 hex characters of Ed25519 seed. Defaults to the development key");
+	assetc::DeclareCookOptions(arguments);
 
 	const engine::core::Arguments::Result parsed = arguments.Parse(argc, argv);
 	if (!parsed.Ok) {
@@ -267,6 +269,15 @@ int main(int argc, char **argv) {
 	const engine::assets::LocalPaths paths =
 		root.has_value() ? engine::assets::LocalPathsUnder(std::filesystem::path(*root))
 						 : engine::assets::DefaultLocalPaths();
+
+	// Read before anything is imported, so a mistyped option changes nothing.
+	assetc::Settings baking;
+	baking.Cache = paths.Root / "cook";
+	std::string refused;
+	if (!assetc::ReadCookOptions(arguments, baking, refused)) {
+		std::fprintf(stderr, "%s\n", refused.c_str());
+		return 2;
+	}
 
 	if (!engine::assets::EnsureLocalStore(paths)) {
 		return 1;
@@ -351,7 +362,6 @@ int main(int argc, char **argv) {
 	// looked like. `assetc::Bake` is the one baker; this supplies it the two
 	// paths and nothing else, so a tree baked here and a tree baked by
 	// `assetc --input` are the same tree.
-	assetc::Settings baking;
 	baking.Input = paths.Raw;
 	baking.Output = paths.Baked;
 
@@ -411,14 +421,13 @@ int main(int argc, char **argv) {
 	const size_t shaders = BakeShaders(paths.Raw, paths.Baked);
 
 	std::string bakeFailure;
-	const assetc::Report baked = assetc::Bake(baking, bakeFailure);
+	assetc::Report baked = assetc::Bake(baking, bakeFailure);
 	if (!bakeFailure.empty()) {
 		ENGINE_ERROR("bake: {}", bakeFailure);
 		return 1;
 	}
-	ENGINE_INFO(
-		"baked {} asset(s), {} failed - {} bytes out", baked.Assets.size(), baked.Failures, baked.OutputBytes
-	);
+	assetc::NameImportedFiles(baked, paths);
+	if (!assetc::FinishCook(arguments, baked)) return 1;
 	if (shaders > 0) {
 		ENGINE_INFO("compiled {} shader(s) to SPIR-V", shaders);
 	}

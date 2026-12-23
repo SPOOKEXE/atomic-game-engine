@@ -121,7 +121,7 @@ namespace engine::script {
 						}
 					}
 
-					if (!IsPlayerOfService(*world, ancestor, leaving)) {
+					if (!IsPlayerLeaving(*world, ancestor, leaving)) {
 						return;
 					}
 

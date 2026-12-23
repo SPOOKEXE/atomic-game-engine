@@ -143,6 +143,11 @@ namespace client {
 					"Keep verified content here between runs"
 				);
 				built.Text(
+					"client.content-profile",
+					defaults.ContentProfile,
+					"Which copies of an asset to prefer: auto, base, desktop, mobile or vr"
+				);
+				built.Text(
 					"client.publisher-key",
 					defaults.ContentPublisherKey,
 					"64 hex characters - the key whose manifests this client trusts"
@@ -217,6 +222,7 @@ namespace client {
 		const std::span<const std::string> hosts = permitted.Items();
 		options.ContentAllowedHosts.assign(hosts.begin(), hosts.end());
 		options.ContentCache = std::filesystem::path(Flag("client.content-cache").Text());
+		options.ContentProfile = std::string(Flag("client.content-profile").Text());
 		options.ContentPublisherKey = std::string(Flag("client.publisher-key").Text());
 		options.AssetsDirectory = std::filesystem::path(Flag("client.assets-directory").Text());
 		options.SoundPath = std::filesystem::path(Flag("client.sound").Text());

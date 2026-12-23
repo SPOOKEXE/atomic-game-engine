@@ -121,9 +121,16 @@ TEST_CASE("authoritative mode removes what the sender no longer has", "[ecs]") {
 		entities.push_back(entity);
 	}
 
+	const Entity bare = authority.Create();
+	const Entity gone = authority.Create();
+
 	Store replica("replica");
 	REQUIRE(ApplyTo(replica, SnapshotOf(authority), ApplyMode::Authoritative));
 	REQUIRE(replica.CountMatching<Spot>() == 8);
+	// Their creation arrived and none of their rows did.
+	REQUIRE(replica.CreateAt(bare));
+	REQUIRE(replica.CreateAt(gone));
+	authority.Destroy(gone);
 
 	// Otherwise a replica accumulates state the authority no longer believes
 	// in, and nothing ever removes it.
@@ -140,6 +147,9 @@ TEST_CASE("authoritative mode removes what the sender no longer has", "[ecs]") {
 	REQUIRE(replica.CountMatching<Spot>() == 8);
 	REQUIRE_FALSE(replica.Alive(entities[3]));
 	REQUIRE(replica.Alive(replacement));
+	// Bare ones are part of the world as well.
+	REQUIRE_FALSE(replica.Alive(gone));
+	REQUIRE(replica.Alive(bare));
 	REQUIRE(replica.Get<Spot>(replacement)->X == 30.0f);
 	REQUIRE_FALSE(replica.Has<Drift>(replacement));
 	REQUIRE(replica.Has<Spot>(entities[5]));

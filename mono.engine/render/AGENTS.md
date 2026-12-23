@@ -203,6 +203,8 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - A pass that draws the world for another eye (`DrawWorldInto`) also has to show its
   plants: `PrepareFoliagePictures` before the pass opens, `DrawFoliagePicture` after
   `DrawWorldInto`. One set of pictures is held at a time.
+- Its water likewise: `PrepareWaterPictures`, then `DrawWaterPicture` after everything opaque
+  and before what blends. Both surfaces take their light and foam from `water-lighting.glsl`.
 
 ## Impostors
 

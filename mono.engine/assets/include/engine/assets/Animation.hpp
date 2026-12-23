@@ -114,7 +114,8 @@ namespace engine::assets {
 
 		// Writes a bounded animation payload in the asset binary format.
 		static bool Write(core::ByteWriter &writer, const AnimationData &data);
-		// Reads and validates one bounded animation payload from the asset binary format.
+		// Reads and validates one bounded animation payload from the asset binary format. A
+		// compressed clip (`CompressedAnimation`) is read too, and comes back as ordinary keys.
 		static bool Read(core::ByteReader &reader, AnimationData &out);
 		// `Read`, naming why a payload was refused. `out` is untouched on failure.
 		static AnimationReadError ReadChecked(core::ByteReader &reader, AnimationData &out);

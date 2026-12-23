@@ -34,6 +34,7 @@
 //
 // @tier L12 · shared
 
+#include <engine/net/ConnectionStats.hpp>
 #include <engine/net/Endpoint.hpp>
 #include <engine/net/Wire.hpp>
 
@@ -71,6 +72,17 @@ namespace engine::replication {
 		// @param nowSeconds The current time.
 		// @return The number of datagrams handed to the transport.
 		virtual size_t Flush(double nowSeconds) = 0;
+
+		// How many of the unreliable messages `Send` took the last `Flush` threw
+		// away because the path was full. They are the last ones sent.
+		//
+		// **The caller has to hear of them.** One that believed they went would
+		// wait for an answer to a tick that never left.
+		//
+		// @since v0.28
+		virtual size_t DroppedAtFlush() const {
+			return 0;
+		}
 
 		// Takes one datagram that arrived from this peer.
 		//
@@ -122,6 +134,12 @@ namespace engine::replication {
 		//
 		// @return The estimate in milliseconds. Zero means unknown, not instant.
 		virtual float RoundTripMilliseconds() const = 0;
+
+		// The counters of the connection underneath, in one form for both wires.
+		//
+		// @return The statistics.
+		// @since v0.28
+		virtual net::ConnectionStats LinkStats() const = 0;
 
 		// How many bytes this session will carry this tick.
 		//

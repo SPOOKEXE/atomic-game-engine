@@ -3,6 +3,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Chat.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
 
 #include <vector>
 
@@ -76,6 +77,8 @@ namespace engine::scene {
 
 	void JoinChatChannels(ecs::Store &store, ecs::Entity player) {
 		if (store.AdoptOnly()) return;
+		// The channels are outside cells, so the home shard makes the rows for everybody.
+		if (const auto *shard = store.Resource<WorldShard>(); shard != nullptr && !shard->IsHome()) return;
 		const ecs::Entity service = ChatServiceOf(store);
 		if (service == ecs::NULL_ENTITY || !store.Alive(player) || !store.IsA(player, PlayerClass())) return;
 		std::vector<ecs::Entity> channels;

@@ -274,13 +274,16 @@ static void CheckLightningBranches(render::test::FixtureDevice &fixture) {
 
 // What one weather's precipitation adds to the image of a level camera at `eye`, in pixels, with
 // nothing else of the weather drawn. Waits for the solver of a stateful weather to publish.
+// `shared` hands the lighting to the renderer and leaves the view's own unset, as the client does.
 static size_t PrecipitationPixels(
 	render::test::FixtureDevice &fixture,
 	ecs::Store &store,
 	ecs::Entity provider,
 	core::Vector3 eye,
-	std::span<const std::byte> checkpoint = {}
+	std::span<const std::byte> checkpoint = {},
+	bool shared = false
 ) {
+	const scene::WorldLighting before = fixture.Render.CurrentLighting();
 	render::SceneTarget target{129, 97};
 	render::View view;
 	view.Target = &target;
@@ -331,6 +334,11 @@ static size_t PrecipitationPixels(
 	for (auto &style : frame.Precipitation->Field.Styles)
 		style = {{1, 1, 1}, 1, 0.3f, {}};
 	view.WeatherParticles = std::span<const render::GpuParticleFieldView>(&*frame.Precipitation, 1);
+	if (shared) {
+		fixture.Render.SetLighting(view.Lighting);
+		view.Lighting = {};
+		view.OverrideLighting = false;
+	}
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	do {
 		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
@@ -348,6 +356,7 @@ static size_t PrecipitationPixels(
 				std::span(image.Bytes).subspan(offset, 3), std::span(empty.Bytes).subspan(offset, 3)
 			);
 		}
+	fixture.Render.SetLighting(before);
 	fixture.Render.ForgetWorld(view.World, view.WorldName);
 	return changed;
 }
@@ -395,6 +404,7 @@ static void CheckPrecipitationIsLocal(render::test::FixtureDevice &fixture) {
 		REQUIRE(wet);
 		REQUIRE(dry);
 		CHECK(PrecipitationPixels(fixture, store, provider, *wet) > 500);
+		CHECK(PrecipitationPixels(fixture, store, provider, *wet, {}, true) > 500);
 		CHECK(PrecipitationPixels(fixture, store, provider, *dry) == 0);
 	}
 	controls = {};
