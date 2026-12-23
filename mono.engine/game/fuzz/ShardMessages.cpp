@@ -292,7 +292,7 @@ namespace {
 		seed(Kind::CellMoves, 0, moves.Bytes());
 		world::TickExchangeResult result;
 		result.Operation = world::TickExchangeOperation::End;
-		result.Frame = result.Rounds = 1;
+		result.Frame = 1;
 		result.Success = true;
 		result.Offers = offers;
 		core::ByteWriter control;
