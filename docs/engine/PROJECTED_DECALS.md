@@ -38,6 +38,10 @@ follows that part.
 `decal:Stamp(place, part)` copies the decal to another place. With a `part` the
 stamp sticks to it and follows it. `decal:Clear()` removes every stamp.
 
+Smooth ground counts as one part. A stamp given any piece of it, which is what a raycast
+returns, or the `Terrain` itself stays in the world while the ground round it is dug,
+loaded and unloaded.
+
 A stamp is not an instance. It is a small row in a pool, so a gun can make
 hundreds. It takes its look from the decal it was stamped from, and changing that
 decal changes its stamps. A decal with `Enabled = false` paints nothing itself but

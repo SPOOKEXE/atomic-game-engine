@@ -344,7 +344,8 @@ namespace engine::effects {
 			}
 			if (auto *decals = store.ResourceMutable<DecalPool>()) {
 				for (DecalStamp &stamp : decals->Stamps)
-					if (stamp.Anchor == ecs::NULL_ENTITY) stamp.Frame.Position = stamp.Frame.Position + delta;
+					if (StaysInWorld(store, stamp.Anchor))
+						stamp.Frame.Position = stamp.Frame.Position + delta;
 			}
 			store.Each<TrailHistory>([&](ecs::Entity entity, TrailHistory &history) {
 				if (scene::HasOwnSpace(store, entity)) return;
