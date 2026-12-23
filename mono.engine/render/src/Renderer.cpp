@@ -17,6 +17,7 @@
 #include "resources/ShaderBinary.hpp"
 #include "resources/StartupCompilation.hpp"
 #include "terrain/TerrainDevice.hpp"
+#include "water/WaterGpu.hpp"
 #include "weather/RainGpu.hpp"
 
 #include <engine/assets/Builtin.hpp>
@@ -1008,9 +1009,10 @@ namespace engine::render {
 		// Its destructor releases the cubes, lens tables and sampler, so it goes
 		// while the device is still alive.
 		State->WormholeCache.reset();
-		// Rain maps, wetness states, reflections, masks, highlights, decals and
+		// Rain maps, wetness states, water, reflections, masks, highlights, decals and
 		// adornments, the same way and for the same reason.
 		State->Rain.reset();
+		State->Water.reset();
 		State->Reflections.reset();
 		State->Highlights.reset();
 		State->Decals.reset();

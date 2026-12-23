@@ -611,6 +611,8 @@ namespace engine::graph {
 				{"deferred-lighting", "colour", A::Unused, R::Positive},
 				{"screen-space-reflections", "colour", A::Unused, R::Positive},
 				{"authored-passes", "colour", A::Unused, R::Positive},
+				{"water-surface", "colour", A::Unused, R::Positive},
+				{"water-underwater", "colour", A::Unused, R::Positive},
 				{"sky", "colour", A::Unused, R::Positive},
 				{"fog", "colour", A::Unused, R::Positive},
 				{"particles", "colour", A::Unused, R::Positive},
@@ -779,6 +781,9 @@ namespace engine::graph {
 				 "deferred-lighting",
 				 "screen-space-reflections",
 				 "authored-passes",
+				 "water-simulate",
+				 "water-surface",
+				 "water-underwater",
 				 "sky",
 				 "fog",
 				 "wormholes",
@@ -2106,6 +2111,48 @@ namespace engine::graph {
 			 {{"colour", K::Colour, RGBA16, true, "The same image, drawn on in place."}},
 			 "Runs the world's `RenderPass` instances of one stage, in their order. Wire the output to "
 			 "the resource it reads. Free while the world has no pass of that stage."},
+
+			{"water-simulate",
+			 "Water simulation",
+			 C::Draw,
+			 S::View,
+			 {},
+			 // A token: the grids are the renderer's own, sized by their `WaterBody`.
+			 {{"cells", K::Buffer, F::R8, true, "The depth and motion of every simulated body's cells."}},
+			 "Steps the shallow water of each `Simulated` `WaterBody` toward what the authority sent, once "
+			 "a frame. Free while the world has none, or while they are still.",
+			 true},
+
+			{"water-surface",
+			 "Water surface",
+			 C::Composite,
+			 S::View,
+			 {{"colour", K::Colour, RGBA16, true, "The lit scene, which the water bends and mirrors."},
+			  {"depth", K::Depth, D24, true, "The scene depth the surface is hidden behind."},
+			  {"linear-depth", K::Colour, R32, true, "The same depth, which says how deep the water is."},
+			  {"environment", K::Texture, RGBA16, false, "The sky a reflection that hits nothing sees."},
+			  {"shadow", K::Texture, D32, false, "The sun's shadow map."},
+			  {"cells", K::Buffer, F::R8, false, "Simulated bodies' cells, if any were stepped."}},
+			 {{"colour", K::Colour, RGBA16, true, "The same image, drawn on in place."},
+			  {"depth", K::Depth, D24, true, "The same depth, with the surface in it."},
+			  {"linear-depth", K::Colour, R32, true, "The same linear depth, with the surface in it."}},
+			 "Draws the world's `WaterBody` surfaces over the lit scene with refraction, absorption, "
+			 "reflection and foam, and wets their shores. Wire each output to the resource it reads, "
+			 "before the sky. Free while no water is in view.",
+			 false,
+			 "water-surface.frag"},
+
+			{"water-underwater",
+			 "Underwater",
+			 C::Composite,
+			 S::View,
+			 {{"colour", K::Colour, RGBA16, true, "The scene as the eye would see it in air."},
+			  {"linear-depth", K::Texture, R32, true, "How much water is in front of it."}},
+			 {{"colour", K::Colour, RGBA16, true, "The same image, drawn on in place."}},
+			 "Absorbs and scatters light between an eye below a water surface and what it sees. Wire the "
+			 "output to the resource it reads. Free while the eye is out of the water.",
+			 false,
+			 "water-underwater.frag"},
 
 			{"adornments",
 			 "Adornments",

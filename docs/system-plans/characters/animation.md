@@ -472,6 +472,26 @@ A release profile of tracks sampled per frame and per tier, `Animate` time per
 character, graph updates that changed no weight, marker events, throttled
 samples, palette uploads and allocations per tick is later.
 
+## Beside the tracks
+
+Motion matching, retargeting, inertial transitions, compressed clips, held feet,
+morph targets and faces are planned in [new-addons.md](new-addons.md) and
+described for users in [MOTION.md](../../engine/MOTION.md). Each reads or writes
+the rows above and adds no second player:
+
+- A `MotionMatcher` is an `AnimationTrack` whose clip and time the authority
+  chooses.
+- An inertial transition is a property of a track. It replaces the crossfade,
+  carries bones and curves, and is worked out by whoever draws.
+- A `RetargetProfile` makes a new clip for the second rig.
+- `FootLockController` and `FaceController` read the curves of the clips that are
+  playing.
+
+Suites: `engine.assets.pose-database`, `engine.assets.compressed-animation`,
+`engine.assets.animation-retarget`, `engine.scene.footlock`,
+`engine.scene.faces`, `engine.game.motion-matching`, `engine.scripthost.motion`
+and `client.motion-demo`.
+
 ## Later
 
 ### Procedural animation and baking
@@ -484,16 +504,6 @@ tolerances, write a validated `AnimationBuffer`. Baking is an authoring job and
 may parallelise over bones or ranges with fixed merge order. Playback never
 bakes implicitly.
 
-### Retargeting
-
-`RigRetargetProfile` maps stable semantic joint names to `Bone`s with
-reference-pose corrections and optional rotation limits. R6 ships a six-joint
-profile; R15 and imported rigs bring their own. Clips name their source rig;
-the profile adapts to a different target. Compiled per clip, source profile
-revision and target profile revision. Proof: one locomotion set on two
-differently proportioned rigs, a hand on a weapon grip, feet on stairs (two-bone
-IK as `BoneControl`s).
-
 ### Tracked character poses
 
 Characters consume copied semantic pose targets; the
@@ -501,7 +511,7 @@ Characters consume copied semantic pose targets; the
 and the [VR plan](../vr-system.md) owns providers and calibration. Characters
 never hold a hardware handle or need a `Player`.
 
-- `TrackingRigProfile` (versioned asset) references a `RigRetargetProfile` and
+- `TrackingRigProfile` (versioned asset) references a `RetargetProfile` and
   declares per-slot channels, target chain, limits, priority and loss and
   recovery times. Missing optional bones disable an entry; missing required
   bones reject the profile and keep the last valid revision.
@@ -534,5 +544,5 @@ typed, counts are bounded, compile happens on edit, never in the tick, and
 results cache by content and clip, rig and mask revisions. Unknown nodes stay in
 the document and fail compilation by name; editor layout never affects the
 hash. Same-sample dataflow cycles fail; state cycles across ticks are legal.
-Motion matching, facial rigs and full cloth may later add nodes; none replaces
-the track path.
+Motion matchers, faces and full cloth may later add nodes; none replaces the
+track path.

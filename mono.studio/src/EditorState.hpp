@@ -11,6 +11,7 @@
 //
 // @tier L13 · client
 
+#include "AssetImport.hpp"
 #include "DeviceMonitor.hpp"
 #include "EffectTimeline.hpp"
 #include "FoliageBrush.hpp"
@@ -329,6 +330,8 @@ namespace studio {
 		// The document the Render Pipeline panel edits. Its canvas is drawn by
 		// `Editor::RenderPipelineCanvas`.
 		RenderPipelineWorkspace RenderPipelines;
+		// Every import of source art, whoever asked for it.
+		AssetImports Imports{engine::assets::DefaultLocalPaths()};
 		// The generation of `RenderPipelines` the canvas was last told about, and the
 		// document it showed then.
 		uint64_t RenderPipelineGeneration = 0;

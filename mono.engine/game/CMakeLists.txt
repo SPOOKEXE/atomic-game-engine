@@ -30,6 +30,7 @@ mono_add_library(game
 		Engine::physics
 		Engine::weather
 		Engine::vegetation
+		Engine::water
 
 		# L7. `scene::RegisterSceneClasses` is what makes `Part` a name a
 		# document can carry. Named rather than left to a caller: a reader that
@@ -132,4 +133,18 @@ mono_add_library(game
 # The suites stand up peers of their own, with certificates made on the spot.
 if(TARGET test_game)
 	target_link_libraries(test_game PRIVATE Vendor::asio Vendor::mbedtls)
+endif()
+
+option(MONO_FUZZ_SHARDS "Build the messages of split worlds with libFuzzer and sanitizers" OFF)
+if(MONO_FUZZ_SHARDS)
+	if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+		message(FATAL_ERROR "MONO_FUZZ_SHARDS requires Clang with libFuzzer")
+	endif()
+	# The readers are in four modules, so `just shard-fuzz` builds all of them with
+	# `-fsanitize=fuzzer-no-link,address,undefined`.
+	add_executable(fuzz_shard_messages fuzz/ShardMessages.cpp)
+	target_link_libraries(fuzz_shard_messages PRIVATE Engine::game)
+	target_link_options(fuzz_shard_messages PRIVATE -fsanitize=fuzzer,address,undefined)
+	set_target_properties(fuzz_shard_messages PROPERTIES
+		UNITY_BUILD OFF RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/fuzz")
 endif()

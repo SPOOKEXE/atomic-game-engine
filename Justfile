@@ -1205,6 +1205,23 @@ materials count="100": (build "contentimport")
         --out ~/Documents/atomic-game-engine/cdn/raw --count {{count}}
     ./{{build}}/tools/contentimport --publish
 
+# Cooks a folder of source art into a folder of assets. Only what changed is
+# cooked again when a cache is named. See docs/engine/ASSET_PIPELINE.md.
+#
+#   just cook ~/art baked --cache .cache/cook --profiles all --mesh-lods
+[group('run')]
+[doc("Cook a folder of source art into engine assets.")]
+cook input output *options: (build "assetc")
+    ./{{build}}/tools/assetc --input "{{input}}" --output "{{output}}" {{options}}
+
+# Brings files into the local content store, cooks what changed and publishes it.
+#
+#   just content-cook ~/art --profiles all --mesh-lods
+[group('run')]
+[doc("Import, cook and publish into the local content store.")]
+content-cook *options: (build "contentimport")
+    ./{{build}}/tools/contentimport --publish {{options}}
+
 # The editor, with its control surface open for a Model Context Protocol client.
 #
 # **Two processes and one port.** This starts the editor listening on loopback;
@@ -1803,8 +1820,29 @@ integrated-stress seconds="45" port="45100": (build "server") (build "cdn") (bui
 # WormholeLoop four times round. Reports land in .cache/portal-crowd/.
 [group('stress')]
 [doc("Walk clients through the doors between four worlds, then four times round a loop of two.")]
-portal-crowd clients="64" crossings="6" seconds="300": (build "server") (build "loadtest")
-    ./scripts/portal-crowd-test.sh {{build}} {{clients}} {{crossings}} {{seconds}}
+portal-crowd clients="64" crossings="6" seconds="300" networks="": (build "server") (build "loadtest")
+    ./scripts/portal-crowd-test.sh {{build}} {{clients}} {{crossings}} {{seconds}} "{{networks}}"
+
+# Whole games on simulated bad networks: prediction, congestion, streaming,
+# interruptions, a crowd of clients on every kind of link, teleports between
+# servers and a host that dies. Each one checks what must still be true. The
+# report lands in the build's network-lab/ folder. See
+# docs/engine/NETWORK_SIMULATION.md.
+#
+#   just network-lab
+#   just preset=release-tests network-lab 500
+[group('stress')]
+[doc("Run the multiplayer scenarios on simulated bad networks and write a report.")]
+network-lab clients="200" seed="1": (build "server") (build "loadtest") (build "netlab") (build "test_unified_tests")
+    ./scripts/network-lab.sh {{build}} {{clients}} {{seed}}
+
+# One scenario of the lab on any network, for finding out why.
+#
+#   just network-scenario streaming poor,loss-percent=20
+[group('stress')]
+[doc("Run one network lab scenario on one simulated network.")]
+network-scenario scenario network seed="1": (build "netlab")
+    ./{{build}}/tools/netlab --scenario {{scenario}} --net-profile {{network}} --net-seed {{seed}}
 
 # Loads the authored high-count point, spot, fog and environment course, then
 # proves its sixteen-volume GPU budget. The light collector's receiver-aware
@@ -1903,6 +1941,20 @@ presentation-fuzz runs="10000" compiler="clang++-21":
     "$fuzz_build/fuzz/fuzz_presentation" --write-seeds "$fuzz_build/fuzz/presentation-corpus"
     "$fuzz_build/fuzz/fuzz_presentation" "$fuzz_build/fuzz/presentation-corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/presentation-artifacts/"
 
+# Coverage-guided hostile messages between the shards of a split world: questions and
+# answers of every channel, offers, transfers, cells and the driver's control frames.
+[group('fuzz')]
+[doc("Fuzz the messages between the shards of a split world with libFuzzer, AddressSanitizer, and UBSan.")]
+shard-fuzz runs="10000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/shard-fuzz"
+    cmake --preset server -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DCMAKE_CXX_FLAGS="-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_SHARDS=ON
+    cmake --build "$fuzz_build" --target fuzz_shard_messages -j 4
+    mkdir -p "$fuzz_build/fuzz/corpus" "$fuzz_build/fuzz/artifacts"
+    "$fuzz_build/fuzz/fuzz_shard_messages" --write-seeds "$fuzz_build/fuzz/corpus"
+    "$fuzz_build/fuzz/fuzz_shard_messages" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=131072 -timeout=20 -rss_limit_mb=4096 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
+
 # Coverage-guided hostile GUI parsing under AddressSanitizer and UBSan. The
 # targets generate deterministic canonical documents, markup, a font package,
 # binding paths, and a bounded SVG before their bounded smoke run.
@@ -1965,6 +2017,20 @@ weather-fuzz runs="10000" compiler="clang++-21":
     "$fuzz_build/fuzz/fuzz_weather_checkpoint" --write-seeds "$fuzz_build/fuzz/corpus"
     "$fuzz_build/fuzz/fuzz_weather_checkpoint" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=2097152 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
 
+# Coverage-guided reading of the saved grids of simulated water. What the reader
+# takes is stepped once, so a number that would spread through the water is found.
+[group('fuzz')]
+[doc("Fuzz the saved water region reader with AddressSanitizer and UBSan.")]
+water-fuzz runs="20000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/water-fuzz"
+    cmake --preset server -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_WATER=ON
+    cmake --build "$fuzz_build" --target fuzz_water_region -j 4
+    mkdir -p "$fuzz_build/fuzz/corpus" "$fuzz_build/fuzz/artifacts"
+    "$fuzz_build/fuzz/fuzz_water_region" --write-seeds "$fuzz_build/fuzz/corpus"
+    "$fuzz_build/fuzz/fuzz_water_region" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
+
 # Coverage-guided reading of painted surface masks, as saved and as sent.
 [group('fuzz')]
 [doc("Fuzz the painted surface mask reader with AddressSanitizer and UBSan.")]
@@ -2021,6 +2087,27 @@ cell-fuzz runs="20000" compiler="clang++-21":
     mkdir -p "$fuzz_build/fuzz/corpus" "$fuzz_build/fuzz/artifacts"
     "$fuzz_build/fuzz/fuzz_cell_bundle" --write-seeds "$fuzz_build/fuzz/corpus"
     "$fuzz_build/fuzz/fuzz_cell_bundle" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
+
+# Coverage-guided reading of what content brings in: FBX, Blender and Photoshop
+# files, then cooked clips, pose libraries, meshes and block textures. The seeds
+# come from the builders the suites read back.
+[group('fuzz')]
+[doc("Fuzz the FBX, Blender and Photoshop importers and the clip, pose, mesh and texture readers with AddressSanitizer and UBSan.")]
+content-fuzz runs="20000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/content-fuzz"
+    cmake --preset server -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_BAKE=ON -DMONO_FUZZ_ASSETS=ON
+    cmake --build "$fuzz_build" --target fuzz_bake_importers fuzz_asset_formats -j 4
+    # A small stack, so a chain that fits in one input shows a reader that recurses on it.
+    ulimit -s 512
+    for target in fuzz_bake_importers fuzz_asset_formats; do
+        corpus="$fuzz_build/fuzz/$target-corpus"
+        artifacts="$fuzz_build/fuzz/$target-artifacts"
+        mkdir -p "$corpus" "$artifacts"
+        "$fuzz_build/fuzz/$target" --write-seeds "$corpus"
+        "$fuzz_build/fuzz/$target" "$corpus" -runs={{runs}} -max_len=131072 -timeout=10 -rss_limit_mb=2048 -artifact_prefix="$artifacts/"
+    done
 
 # Coverage-guided decoding of hostile video files. Wrapping arithmetic is what
 # the module builds the vendored decoder with, so signed overflow is not a find.
@@ -2253,6 +2340,16 @@ sims-bench suite *args:
     cmake --preset sims-bench > /dev/null
     cmake --build --preset sims-bench --target bench_{{suite}}
     ./.cache/build/sims-bench/bench/bench_{{suite}} {{args}}
+
+#   just water-bench                    # floating boxes, a river, a simulated body
+#
+# The `bench` preset, building only what water links.
+[group('bench-physics')]
+[doc("Measure the water step, a river and a simulated body.")]
+water-bench *args:
+    cmake --preset bench > /dev/null
+    nice -n 19 cmake --build --preset bench -j 4 --target bench_water
+    ./.cache/build/bench/bench/bench_water {{args}}
 
 # Painting named masks on a 32,768-triangle hill, sampling them, scattering over
 # them and collecting the Studio overlay's cells.
@@ -2728,6 +2825,23 @@ ordinary-particle-bench samples="1":
         echo "ordinary-particle-bench failed or exceeded its 300s device deadline" >&2
         exit 1
     fi
+# What a cook costs: a generated tree from nothing, the same tree with nothing
+# changed, and each texture encoder by pixel. Also prints the bytes each machine
+# is given.
+[group('bench')]
+[doc("Measure cold and warm asset cooks and the texture encoders.")]
+bench-asset-cook samples="5":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_assetc
+    ./.cache/build/bench/bench/bench_assetc --suite tool.assetc.bench.asset-cook --samples {{samples}}
+
+# What a simulated network costs a socket: nothing chosen, a delay, and every
+# condition at once, by datagram.
+[group('bench')]
+[doc("Measure the simulated network's cost for each datagram.")]
+bench-network-conditions samples="11":
+    cmake --build --preset bench --target bench_net
+    ./.cache/build/bench/bench/bench_net --suite engine.net.bench.conditions --samples {{samples}}
 
 # Projected decals: CPU recording and delayed Vulkan pass timings, from none to a full pool.
 [group('bench-render')]
@@ -2745,6 +2859,16 @@ projected-decal-bench samples="1":
 bench-mesh-lod samples="5":
     cmake --build --preset bench --target bench_assets
     ./.cache/build/bench/bench/bench_assets --suite engine.assets.bench.mesh-decimate --samples {{samples}}
+
+# What a motion matched character costs: finding its next frame in the built-in
+# clips and in eight times as many frames, and reading joints out of a
+# compressed clip. Also prints the rows compared and the bytes saved.
+[group('bench')]
+[doc("Measure pose search and compressed clip reads.")]
+bench-motion samples="7":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_assets
+    ./.cache/build/bench/bench/bench_assets --suite engine.assets.bench.motion --samples {{samples}}
 
 # What giving 50,000 parts their Material costs a frame: still, after one factor
 # write, after one part is pointed at another, and resolved on demand.
@@ -3637,6 +3761,23 @@ shard-tick-bench samples="31":
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target bench_server server
     ./.cache/build/bench/bench/bench_server --suite server.bench.shardtick --samples {{samples}}
+
+# What a thousand moving bodies near a border between two shards cost a tick, and how
+# many bytes they are.
+[group('bench-engine')]
+[doc("What a thousand moving bodies near a border between two shards cost a tick.")]
+shard-ghosts-bench samples="31":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_game
+    ./.cache/build/bench/bench/bench_game --suite engine.game.bench.shardghosts --samples {{samples}}
+
+# One busy town on one host, and cut over two.
+[group('bench-engine')]
+[doc("What a tick of one busy town costs on one host, and cut over two.")]
+shard-town-bench samples="31":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_server server
+    ./.cache/build/bench/bench/bench_server --suite server.bench.shardtown --samples {{samples}}
 
 # What 63 thousand, 250 thousand and a million instances in streaming cells cost a
 # server each tick while its players are in a few of them.

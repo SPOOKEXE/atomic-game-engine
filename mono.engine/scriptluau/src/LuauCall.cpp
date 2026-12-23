@@ -37,8 +37,10 @@
 #include <engine/script/EcsInstanceMethods.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/ScriptCall.hpp>
+#include <engine/script/ShardCopies.hpp>
 #include <engine/script/Subtree.hpp>
 #include <engine/script/WorldQueries.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <array>
 #include <cmath>
@@ -1136,6 +1138,7 @@ namespace engine::script {
 
 			void ReturnInstance(ecs::Entity value) override {
 				value = InstanceForScriptRead(*Context.World, value, Execution.Client && !Execution.Server);
+				if (world::IsArriving(*Context.World, value)) value = ecs::NULL_ENTITY;
 				// **Nil for a null, and `PushInstanceValue` does not do that.**
 				// It is the raw pusher: it makes a userdata whatever it is
 				// handed, so a null entity came out as an instance handle to
@@ -1342,7 +1345,9 @@ namespace engine::script {
 				int written = 0;
 				const bool client = Execution.Client && !Execution.Server;
 				for (const Entity value : values) {
-					if (!InstanceVisibleToScript(*Context.World, value, client)) continue;
+					if (!InstanceVisibleToScript(*Context.World, value, client) ||
+						world::IsArriving(*Context.World, value))
+						continue;
 					PushInstanceValue(State, value);
 					lua_rawseti(State, -2, ++written);
 				}
@@ -1448,6 +1453,9 @@ namespace engine::script {
 				RequireWorldWritable(state, name);
 
 			LuauCall call(state);
+			if (const std::string refusal = ShardCopyRefusal(call.World(), call.Subject(), name);
+				!refusal.empty())
+				call.Raise(refusal.c_str());
 			NeutralInstanceMethods()[static_cast<size_t>(row)].Function(call);
 
 			// **A yield is the return and cannot be anything else**, which is the

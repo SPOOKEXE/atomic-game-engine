@@ -15,7 +15,7 @@ namespace engine::ecs {
 
 namespace engine::world {
 	// Maximum requests or replies admitted in one exchange round.
-	inline constexpr size_t MAXIMUM_TICK_EXCHANGE_MESSAGES = 256;
+	inline constexpr size_t MAXIMUM_TICK_EXCHANGE_MESSAGES = 1024;
 	// Maximum aggregate payload bytes admitted in one exchange round.
 	inline constexpr size_t MAXIMUM_TICK_EXCHANGE_BYTES = 1024 * 1024;
 
@@ -102,6 +102,9 @@ namespace engine::world {
 			nullptr;
 		// Applies replies on the source world's owning lane.
 		void (*Apply)(ecs::Store &, std::span<const TickExchangeReply>) = nullptr;
+		// Whether a tick without an answer does no harm, because the next request covers
+		// it. A world with any other channel open faults when its tick is cancelled.
+		bool Repeats = false;
 	};
 
 	// Registers one globally named exchange channel before worlds tick.
@@ -112,6 +115,8 @@ namespace engine::world {
 	bool OpenTickExchange(ecs::Store &store, std::string_view channel, uint64_t incarnation);
 	// Reports whether the world has any open exchange channels.
 	bool HasTickExchanges(const ecs::Store &store);
+	// Reports whether an open channel cannot go without the answer it asked for.
+	bool NeedsTickExchangeAnswer(const ecs::Store &store);
 
 	// A failed collection is a failed logical round, never an empty clear path.
 	bool

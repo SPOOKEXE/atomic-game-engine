@@ -18,7 +18,7 @@
 #include <studio/Commands.hpp>
 
 TEST_SUITE_ID("studio.terrain_brush")
-TEST_DEPENDS("engine.scene.terrain")
+TEST_DEPENDS("engine.scene.smoothterrain")
 
 using engine::core::Name;
 using engine::core::Ray;

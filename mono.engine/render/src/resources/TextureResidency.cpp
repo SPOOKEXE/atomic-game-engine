@@ -173,12 +173,15 @@ namespace engine::render {
 				const assets::TextureData &image = *stream.Source;
 				const auto &level =
 					stream.IncomingLevel == 0 ? image.Pixels : image.Mips[stream.IncomingLevel - 1];
-				const size_t row = size_t(assets::MipExtent(image.Width, stream.IncomingLevel)) *
-								   assets::BytesPerPixel(image.Format);
+				// Bands are whole rows, of pixels or of blocks.
+				const uint32_t unit = assets::BytesPerBlock(image.Format) != 0 ? 4 : 1;
+				const auto row = static_cast<size_t>(assets::LevelBytes(
+					image.Format, assets::MipExtent(image.Width, stream.IncomingLevel), unit
+				));
 				staged = detail::CopyPixelsForUpload(
 					image.Format,
 					*detail::TextureStorageFor(band.Held->Format, band.Held->Layout),
-					std::span(level).subspan(row * band.Row, row * band.Rows),
+					std::span(level).subspan(row * (band.Row / unit), row * ((band.Rows + unit - 1) / unit)),
 					std::span(mapped + band.Offset, band.Bytes)
 				);
 			}
@@ -204,8 +207,10 @@ namespace engine::render {
 			SDL_GPUTextureTransferInfo source{};
 			source.transfer_buffer = transfer;
 			source.offset = static_cast<uint32_t>(band.Offset);
-			source.pixels_per_row = width;
-			source.rows_per_layer = band.Rows;
+			// A row of blocks is counted in the pixels it covers, whole blocks.
+			const uint32_t edge = assets::BytesPerBlock(stream.Source->Format) != 0 ? 3u : 0u;
+			source.pixels_per_row = (width + edge) & ~edge;
+			source.rows_per_layer = (band.Rows + edge) & ~edge;
 			SDL_GPUTextureRegion region{};
 			region.texture = stream.Incoming;
 			region.y = band.Row;
@@ -380,16 +385,23 @@ namespace engine::render {
 				IncomingBytes += bytes;
 			}
 			const uint32_t height = assets::MipExtent(entry.Height, stream.IncomingLevel);
-			const size_t rowBytes =
-				size_t(assets::MipExtent(entry.Width, stream.IncomingLevel)) * storageOf(entry).BytesPerPixel;
+			const auto storage = storageOf(entry);
+			// Rows of pixels, or of blocks four pixels high.
+			const uint32_t unit = storage.BytesPerBlock != 0 ? 4 : 1;
+			const auto rowBytes = static_cast<size_t>(
+				storage.LevelBytes(assets::MipExtent(entry.Width, stream.IncomingLevel), unit)
+			);
+			// A copy starts at a whole pixel or block, 16 bytes at most.
+			staged = (staged + 15) & ~size_t{15};
 			// At least a row, so a row wider than the allowance still arrives.
 			size_t rows = staged < StreamUploadPerFrame ? (StreamUploadPerFrame - staged) / rowBytes : 0;
 			if (rows == 0 && staged == 0) rows = 1;
-			rows = std::min<size_t>(rows, height - stream.IncomingRow);
+			rows = std::min<size_t>(rows, (height - stream.IncomingRow + unit - 1) / unit);
 			if (rows == 0) continue;
-			bands.push_back({&entry, stream.IncomingRow, uint32_t(rows), staged, rows * rowBytes});
+			const uint32_t pixelRows = std::min(uint32_t(rows) * unit, height - stream.IncomingRow);
+			bands.push_back({&entry, stream.IncomingRow, pixelRows, staged, rows * rowBytes});
 			staged += rows * rowBytes;
-			stream.IncomingRow += uint32_t(rows);
+			stream.IncomingRow += pixelRows;
 			if (stream.IncomingRow == height)
 				swaps.push_back({&entry, stream.Incoming, stream.IncomingLevel});
 		}

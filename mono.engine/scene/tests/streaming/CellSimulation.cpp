@@ -4,10 +4,12 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Tagging.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
@@ -220,6 +222,45 @@ TEST_CASE(
 	town.Run(4);
 	CHECK_FALSE(town.Rests(near));
 	CHECK_FALSE(store.HasResource<CellActivities>());
+}
+
+TEST_CASE(
+	"a cell that was away has its tags and its collision group by name", "[scene][streaming][simulation]"
+) {
+	RestingWorld town("UnloadWhenEmpty");
+	Store &store = town.World;
+	const Entity crate = town.Part("crate", {105.0f, 5.0f, 5.0f}, true);
+	const Entity ghost = town.Part("ghost", {106.0f, 5.0f, 8.0f}, true);
+	const Entity stays = town.Part("stays", {5.0f, 5.0f, 5.0f}, true);
+	(void)DeclareCells(store);
+	for (const char *group : {"First", "Second"})
+		REQUIRE(RegisterCollisionGroup(store, group) == CollisionGroupStatus::Ok);
+	town.Set(crate, "CollisionGroup", Name("First"));
+	town.Set(ghost, "CollisionGroup", Name("Second"));
+	REQUIRE(AddTag(store, crate, Name("Kept")));
+	REQUIRE(AddTag(store, stays, Name("Stays")));
+	(void)town.Watch({5.0f, 5.0f, 5.0f});
+	town.Run(56);
+	REQUIRE(town.At({10, 0, 0})->Ring == CellRing::Stored);
+
+	// Nothing in the world has the tag now, so its bit goes to another name, and the
+	// groups are not what they were.
+	for (int at = 0; at < 63; at++) {
+		REQUIRE(AddTag(store, stays, Name("Other" + std::to_string(at))));
+		if (at > 60) REQUIRE(RemoveTag(store, stays, Name("Other" + std::to_string(at))));
+	}
+	REQUIRE_FALSE(HasTag(store, stays, Name("Kept")));
+	REQUIRE(RemoveCollisionGroup(store, "First") == CollisionGroupStatus::Ok);
+	REQUIRE(SetCollisionGroupsCollidable(store, "Second", "Default", false) == CollisionGroupStatus::Ok);
+	WakeEveryCell(store);
+	REQUIRE(store.ClassOf(crate).IsValid());
+	CHECK(TagsOf(store).Describe(store.Get<Tags>(crate)->Mask) == std::vector<Name>{Name("Kept")});
+	const auto &groups = CollisionGroupsOf(store);
+	CHECK(CollisionGroupOf(store, *store.Get<Collider>(crate)) == Name("Default"));
+	CHECK(store.Get<Collider>(crate)->Mask == groups.MaskFor(0));
+	CHECK(CollisionGroupOf(store, *store.Get<Collider>(ghost)) == Name("Second"));
+	CHECK(store.Get<Collider>(ghost)->Mask == groups.MaskFor(groups.IndexOf(Name("Second"))));
+	CHECK_FALSE(groups.Collidable(Name("Second"), Name("Default")));
 }
 
 TEST_CASE("a cell nobody is in range of leaves the world and comes back", "[scene][streaming][simulation]") {

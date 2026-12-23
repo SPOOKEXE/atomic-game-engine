@@ -176,6 +176,7 @@ namespace engine::world {
 			writer.WriteUInt64(piece.Tick);
 			writer.WriteUInt64(piece.Total);
 			writer.WriteUInt64(piece.Offset);
+			writer.WriteUInt64(piece.Applied);
 			writer.WriteUInt32(static_cast<uint32_t>(piece.Bytes.size()));
 			writer.WriteRaw(piece.Bytes.data(), piece.Bytes.size());
 		}
@@ -185,6 +186,7 @@ namespace engine::world {
 			piece.Tick = reader.ReadUInt64();
 			piece.Total = reader.ReadUInt64();
 			piece.Offset = reader.ReadUInt64();
+			piece.Applied = reader.ReadUInt64();
 			const uint32_t size = reader.ReadUInt32();
 			if (reader.Failed() || size > CHECKPOINT_PIECE_BYTES || size != reader.Remaining()) {
 				return false;

@@ -1244,7 +1244,7 @@ namespace engine::world {
 			return;
 		}
 		if (HasTickExchangeEndpoints()) {
-			const int rounds = BeginTickExchangeFrame(frameSeconds);
+			const int rounds = BeginTickExchangeFrame(frameSeconds, clockSeconds);
 			if (rounds < 0) return;
 			for (int round = 0; round < rounds; ++round) {
 				std::vector<TickExchangeRequest> requests;

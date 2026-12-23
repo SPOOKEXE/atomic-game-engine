@@ -595,6 +595,26 @@ namespace engine::ecs {
 	//         NULL_ENTITY when that range has issued every index it owns.
 	Entity CreateEntity(StoreState &state, EntityRange range = EntityRange::Authoritative);
 
+	// Calls `body(Entity)` for each live entity in order of index. The body may not
+	// change the directory.
+	//
+	// The directory rather than the tables, because an entity carrying no
+	// components at all is in no table and is still an entity.
+	template <class Body> void EachLive(const SparseSet &directory, Body &&body) {
+		// Every region. Walking to `Capacity()` alone would miss the rest silently,
+		// since a directory with none behaves identically.
+		const auto walk = [&](uint32_t base, size_t issued) {
+			for (uint32_t local = 0; local < issued; local++) {
+				const uint32_t index = base + local;
+				if (directory.Live(index)) body(EntityId::Pack(index, directory.Generation(index)));
+			}
+		};
+		walk(0, directory.Capacity());
+		for (const SparseSet::BlockMark &mark : directory.BlockMarks())
+			walk(mark.Block * SparseSet::BLOCK_INDICES, mark.Issued);
+		walk(SparseSet::PREDICTED_BASE, directory.PredictedCapacity());
+	}
+
 	// Brackets a tree write whose root changes are attributed by
 	// `MarkRootChanged`. Opening folds any unattributed write since the last
 	// scope into `RootTracking::Unattributed`; closing records the columns'

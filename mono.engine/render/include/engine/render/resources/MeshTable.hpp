@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <unordered_map>
@@ -223,6 +224,10 @@ namespace engine::render {
 		// record of sixteen floats per vertex. Meaningless with no mask; see
 		// `MeshTable::AttributeValuesOf`.
 		uint32_t AttributeFirst = 0;
+
+		// The morph targets of this mesh, or null for one without any. Another
+		// pointer is another set, so a reader keeps what it built from one.
+		std::shared_ptr<const std::vector<assets::MorphTarget>> Morphs;
 
 		// Whether this entry uses the packed-vertex buffer.
 		bool Packed = false;

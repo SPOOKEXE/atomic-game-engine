@@ -46,6 +46,7 @@ add_subdirectory(inputactions) # L8 named typed actions over normalized controls
 add_subdirectory(imagecodec) # L8 bounded RGBA8, PNG and JPEG [shared]
 add_subdirectory(audiocodec) # L8 byte decoders and sample values [shared]
 add_subdirectory(videocodec) # L8 checked MPEG-1 video to pictures [shared]
+add_subdirectory(water)     # L9 waves, water bodies, buoyancy, shallow water [shared]
 add_subdirectory(deform)    # L9 cloth lattices and soft bodies [shared]
 add_subdirectory(script)    # L9 what a script may name, with no VM in it [shared]
 add_subdirectory(bakegraph) # L9 what a bake pipeline is, with no decoders [shared]

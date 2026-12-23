@@ -263,8 +263,26 @@ namespace engine::scene {
 		// by `AdjustWeight` keeps playing.
 		bool Stopping = false;
 
+		// Whether the clip's travel over the ground is left out of the pose
+		// without moving the body, because something else already moves it.
+		// `Animator.RootMotion` is the other answer: it hands the travel to
+		// the body.
+		bool InPlace = false;
+
+		// Whether this track's fades are inertialised. The weight then lands
+		// at once and `TransitionSerial` moves, and the evaluator carries the
+		// old pose's difference and speed out over the fade time. One pose is
+		// sampled through the change instead of two.
+		bool Inertial = false;
+
+		// Moves by one, wrapping, each time the track asks for a transition.
+		uint8_t TransitionSerial = 0;
+
+		// How long that transition lasts, in hundredths of a second.
+		uint8_t TransitionHundredths = 0;
+
 		// Explicit padding, for the reason `Components.hpp` opens with.
-		uint8_t Reserved[7] = {};
+		uint8_t Reserved[3] = {};
 	};
 
 	// Which bones a track reaches and which tracks it keeps time with, on an
@@ -342,6 +360,11 @@ namespace engine::scene {
 	// sending the same weight every tick does not restart its fade.
 	// @return `false` when the entity is not a track.
 	bool AdjustAnimationTrackWeight(ecs::Store &store, ecs::Entity track, float weight, float fadeTime);
+
+	// Asks the evaluator to carry the pose drawn now into whatever this track
+	// plays next over `seconds`, at most 2.55. Changes the row only; the caller
+	// stores it.
+	void RequestTransition(AnimationTrack &track, float seconds);
 
 	// Whether a track is this client's own: a predicted, client-local row that
 	// a script on this machine loaded (`LoadAnimation` on a replica makes

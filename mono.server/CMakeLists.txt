@@ -22,6 +22,7 @@ mono_add_library(server
 		# Register their stable names during server startup, before any world runs.
 		Engine::effects
 		Engine::inputactions
+		Engine::water
 		Engine::weather
 		Engine::vegetation
 

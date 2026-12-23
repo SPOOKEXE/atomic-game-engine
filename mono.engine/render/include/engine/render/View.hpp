@@ -171,6 +171,8 @@ namespace engine::render {
 		// Rate in mm/h the whole population stands for; heavier local rain shows no more particles.
 		// Zero leaves the packet to its spawn samples alone.
 		float BoundMillimetresPerHour = 0;
+		// How many of the population the bound is drawn with, or zero for as many as may be drawn.
+		uint32_t Particles = 0;
 		// Multiplies local rates before they are compared with the bound.
 		float Scale = 1;
 		// Wind the spawn samples were cleared of geometry along. Their own velocities exclude it.

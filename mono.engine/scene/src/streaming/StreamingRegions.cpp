@@ -12,7 +12,9 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -209,7 +211,8 @@ namespace engine::scene {
 		template <class Body> void EachRegionPlayer(const ecs::Store &store, Body &&body) {
 			static const ecs::ClassId players = ecs::Classes::Find(core::Name("Players"));
 			store.EachChild(ServiceOf(store, players), [&](Entity child) {
-				if (store.IsA(child, PlayerClass())) body(child);
+				// One in another shard is in no region here.
+				if (store.IsA(child, PlayerClass()) && !IsGhost(store, child)) body(child);
 			});
 		}
 
@@ -423,12 +426,28 @@ namespace engine::scene {
 		});
 		size_t passed = 0;
 		uint32_t next = 1;
+		uint32_t last = world::cell_limits::REGION_NUMBER;
+		const auto *shard = store.Resource<WorldShard>();
+		if (shard != nullptr) {
+			// Each shard numbers what is made in it from a span of its own, past what the
+			// file has. A number the table has an owner for stays with that one.
+			constexpr uint32_t SPAN =
+				world::cell_limits::REGION_NUMBER / (world::cell_table_limits::SHARDS + 1);
+			next = (shard->Shard + 1) * SPAN + 1;
+			last = next + SPAN - 1;
+		}
 		for (const Entity entity : unnamed) {
 			// The lowest free one, so the numbers never run out.
-			for (; passed < taken.size() && taken[passed] <= next; passed++)
-				if (taken[passed] == next) next++;
+			for (;; next++) {
+				while (passed < taken.size() && taken[passed] < next)
+					passed++;
+				const bool used = passed < taken.size() && taken[passed] == next;
+				if (next > last ||
+					(!used && (shard == nullptr || !shard->Table.Names(world::GroupCell(next)))))
+					break;
+			}
 			StreamingRegion region = *store.Get<StreamingRegion>(entity);
-			region.Number = next <= world::cell_limits::REGION_NUMBER ? next++ : 0;
+			region.Number = next <= last ? next++ : 0;
 			store.Set(entity, region);
 		}
 		return true;

@@ -1,8 +1,9 @@
 #include "ContentSequence.hpp"
 #include "FrameObservation.hpp"
 
-#include <engine/assets/Animation.hpp>
+#include <engine/assets/CompressedAnimation.hpp>
 #include <engine/assets/ContentForm.hpp>
+#include <engine/assets/DeliveryProfile.hpp>
 #include <engine/assets/Manifest.hpp>
 #include <engine/assets/Material.hpp>
 #include <engine/assets/Shader.hpp>
@@ -102,6 +103,19 @@ namespace client {
 		engine::delivery::DeliverySettings settings;
 		settings.CachePath = Settings.ContentCache;
 		settings.AllowedHosts = Settings.ContentAllowedHosts;
+		if (Settings.ContentProfile == "auto") {
+#if defined(__ANDROID__) || (defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
+			settings.Profile = engine::assets::DeliveryProfile::Mobile;
+#else
+			settings.Profile = engine::assets::DeliveryProfile::Desktop;
+#endif
+		} else if (const auto profile = engine::assets::DeliveryProfileOf(Settings.ContentProfile)) {
+			settings.Profile = *profile;
+		} else {
+			ENGINE_WARN(
+				"content: '{}' is no content profile, so plain assets are used", Settings.ContentProfile
+			);
+		}
 		// **A key pinned here is kept and a server's is only ever a fallback.** A
 		// pinned client refuses rather than downgrades, which is the same position
 		// `ConnectorSettings::ServerIdentity` takes one module along. The
@@ -420,8 +434,18 @@ namespace client {
 					// Newly admitted submesh references must join the next ECS demand scan.
 					content.ScannedAtRevision.clear();
 
+					// **A level the publisher already cooked is fetched, not
+					// built.** It arrives through this same branch under the name
+					// an automatic ladder looks for.
+					const engine::assets::Manifest *catalogue = content.Client->Catalogue();
+					const auto cooked = [&](const engine::core::Name &level) {
+						if (catalogue == nullptr || catalogue->Find(std::string(level.Text())) == nullptr)
+							return false;
+						RequestAsset(content, level);
+						return true;
+					};
 					const auto generated =
-						engine::render::BuildAutomaticMeshLods(*Universe_, worlds, name, mesh);
+						engine::render::BuildAutomaticMeshLods(*Universe_, worlds, name, mesh, cooked);
 					if (engine::render::PublishAutomaticMeshLods(
 							*Universe_, Renderer, content.Owners, generated
 						) > 0) {
@@ -472,7 +496,8 @@ namespace client {
 					// client and a server disagreeing about where a player is
 					// standing.
 					engine::scene::CollisionShapes arrived;
-					{
+					// Nothing collides with a level of detail.
+					if (engine::assets::IsAuthored(asset->Name)) {
 						ENGINE_PROFILE_CAT("mesh collision", engine::core::ProfileCategory::Assets);
 						engine::game::AddCollisionShapes(arrived, name, mesh);
 					}
@@ -650,8 +675,8 @@ namespace client {
 					ContentTextures++;
 					continue;
 				}
-				engine::assets::AnimationData animation;
-				if (!engine::assets::Animation::Read(reader, animation)) {
+				engine::assets::PlayableClip animation;
+				if (!engine::assets::PlayableClip::Read(reader, animation)) {
 					ENGINE_WARN("content: {} is not an animation this engine reads", asset->Name);
 					continue;
 				}
@@ -754,7 +779,7 @@ namespace client {
 		std::vector<engine::core::Name> meshes;
 		for (const engine::assets::AssetEntry *entry : catalogue->OfKind(engine::assets::AssetKind::Mesh)) {
 			if (entry != nullptr && engine::assets::IsRuntimeReadable(entry->Name) &&
-				allowed.AllowsName(entry->Name)) {
+				allowed.AllowsName(entry->Name) && engine::assets::IsAuthored(entry->Name)) {
 				meshes.emplace_back(entry->Name);
 			}
 		}

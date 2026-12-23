@@ -4,9 +4,11 @@
 // @tier L12 · client
 
 #include <engine/assets/Animation.hpp>
+#include <engine/assets/CompressedAnimation.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/AnimatorSamples.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -29,7 +31,7 @@ namespace engine::render {
 			// Whether this entry has completed a load attempt.
 			bool Loaded = false;
 			// Decoded clip, absent when the source was unavailable.
-			std::optional<assets::AnimationData> Clip;
+			std::optional<assets::PlayableClip> Clip;
 		};
 
 		// A track's mask compiled against the rig it last posed.
@@ -43,7 +45,7 @@ namespace engine::render {
 		};
 
 		// Decoded clips indexed by interned animation name.
-		std::unordered_map<uint32_t, assets::AnimationData> Clips;
+		std::unordered_map<uint32_t, assets::PlayableClip> Clips;
 		// Per-entity clip load state while content arrives.
 		std::unordered_map<ecs::Entity, BufferedClip> Buffers;
 		// Compiled masks by track entity. Local and never saved.
@@ -66,13 +68,47 @@ namespace engine::render {
 		uint64_t MembersStore = 0;
 		uint64_t MembersLayout = 0;
 		uint64_t MembersParents = 0;
+
+		// The last two poses drawn for an animator with inertialised tracks, and
+		// the difference being carried out since the last change.
+		struct InertialPose {
+			// How far a bone was from the pose that replaced its own, and how
+			// fast that was changing: a move and a turn as an axis times an angle.
+			struct Offset {
+				core::Vector3 Move, MoveRate, Turn, TurnRate;
+			};
+			// The bones the poses are of, in walk order.
+			std::vector<ecs::Entity> Bones;
+			// `AnimationTrack::TransitionSerial` of each track last frame.
+			std::vector<std::pair<ecs::Entity, uint8_t>> Serials;
+			// The poses drawn at `LatestAt` and, before it, `EarlierAt`.
+			std::vector<core::CFrame> Latest, Earlier;
+			double LatestAt = 0.0, EarlierAt = 0.0;
+			// Poses held: 0, 1 or 2.
+			uint32_t Held = 0;
+			std::vector<Offset> Offsets;
+			// How far a clip curve was from the one that replaced it.
+			struct CurveOffset {
+				core::Name Name;
+				float Value = 0.0f, Weight = 0.0f;
+			};
+			// The curves as last given out, and what is being carried out of them.
+			std::vector<scene::AnimatorCurve> Curves;
+			std::vector<CurveOffset> CurveOffsets;
+			double Started = 0.0;
+			float Duration = 0.0f;
+		};
+		// By animator. Local and never saved.
+		std::unordered_map<ecs::Entity, InertialPose> Inertial;
 	};
 
 	// Registers decoded clip data under a stable animation name, and its joint 0
 	// channel as the world's `scene::RootMotionClips` entry for that name.
 	bool RecordAnimation(ecs::Store &store, const core::Name &name, const assets::AnimationData &clip);
+	// The same for a clip in either form. A compressed one stays compressed.
+	bool RecordAnimation(ecs::Store &store, const core::Name &name, assets::PlayableClip clip);
 	// Finds a registered clip by name, or null when absent.
-	const assets::AnimationData *FindAnimation(const ecs::Store &store, const core::Name &name);
+	const assets::PlayableClip *FindAnimation(const ecs::Store &store, const core::Name &name);
 
 	// Samples due rigs at current track time and retains bones between evaluations.
 	// An animator with `RootMotion` on has `RootMotionWeight` of joint 0's planar

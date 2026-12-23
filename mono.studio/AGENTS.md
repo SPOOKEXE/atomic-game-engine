@@ -45,6 +45,9 @@ call `Enter` from a tree node.
 - The authority has the server role only, in Play and in Run. Play's clients are replicas with their own runtimes.
 - Each Play client is its own `PlayLink` and its own world, with its own name. Two views of one store cannot show a
   replication bug. Only the first is pinned to a viewport. The count is fixed at `BeginRun`.
+- A Play client hands messages straight to the authority until a network profile is chosen. Then they cross two real
+  sessions in `PlayWire`, on the play's own clock, until Stop. Every new message kind must take both ways: `PlayLink`
+  is the only place that knows which one is in use.
 - Undo commands hold entity handles, and Stop replaces the world's store. `BeginRun` calls `CommandLog::Forget(world)`,
   destroying a world does too, and opening another game calls `Clear`. Walk history with `Undo` and `Redo` only.
 - `HostRole::Studio` is true only for editor-hosted runtimes (runs, the command bar, plugins, control automation). It
@@ -109,6 +112,13 @@ call `Enter` from a tree node.
 - A Rojo model file must hold one top-level instance, and takes the file's name. An unknown class becomes a `Folder`
   and says so. A script's `Source` is staged into the world's `SourceCache`, or the script never runs. Properties this
   engine does not have are counted, not listed.
+
+## Asset imports
+
+- `AssetImports` runs `assetc::Bake` as one task on the background lane. The panel, the picker and the `asset_import`
+  tools share that one queue. Do not call `Bake` from the UI thread.
+- The worker reads, decodes and builds collision shapes. `PumpAssetImports` only registers, a bounded number of bytes a
+  frame, so it is the only half that touches the renderer or a world.
 
 ## Debugger
 

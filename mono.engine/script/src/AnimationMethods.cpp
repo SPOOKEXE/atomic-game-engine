@@ -28,20 +28,6 @@ namespace engine::script {
 		// Roblox's defaults for `Play`, `Stop` and `AdjustWeight`.
 		constexpr double DEFAULT_FADE_SECONDS = 0.1;
 
-		// `ScriptMethods.cpp`'s ownership rule, for the rows these methods write:
-		// a client changes only its own local instances, a server never a
-		// client's.
-		void RequireAnimationOwnership(ScriptCall &call, ecs::Entity instance) {
-			const bool client = call.Role().Client && !call.Role().Server;
-			if (!client && !call.World().AdoptOnly() && ecs::IsClientLocalInstance(call.World(), instance)) {
-				call.Raise("server scripts cannot change client-local instances");
-			}
-			if ((client || call.World().AdoptOnly()) &&
-				!(ecs::Store::IsPredicted(instance) && ecs::IsClientLocalInstance(call.World(), instance))) {
-				call.Raise("client scripts may only change their own local instances");
-			}
-		}
-
 		const scene::AnimationTrack &RequireAnimationTrack(ScriptCall &call, const char *method) {
 			const scene::AnimationTrack *track = call.World().Get<scene::AnimationTrack>(call.Subject());
 			if (track == nullptr) {
@@ -86,6 +72,17 @@ namespace engine::script {
 				if (key == name) return &value;
 			}
 			return nullptr;
+		}
+	}
+
+	void RequireAnimationOwnership(ScriptCall &call, ecs::Entity instance) {
+		const bool client = call.Role().Client && !call.Role().Server;
+		if (!client && !call.World().AdoptOnly() && ecs::IsClientLocalInstance(call.World(), instance)) {
+			call.Raise("server scripts cannot change client-local instances");
+		}
+		if ((client || call.World().AdoptOnly()) &&
+			!(ecs::Store::IsPredicted(instance) && ecs::IsClientLocalInstance(call.World(), instance))) {
+			call.Raise("client scripts may only change their own local instances");
 		}
 	}
 

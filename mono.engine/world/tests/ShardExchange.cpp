@@ -48,6 +48,34 @@ namespace {
 		return writer.TakeBytes();
 	}
 
+	// Shards that hold nothing but how much of the log they have taken in, and cells of
+	// three pieces.
+	ShardTransferCallbacks Moving(std::map<const engine::ecs::Store *, uint64_t> &applied) {
+		using engine::ecs::Store;
+		ShardTransferCallbacks calls;
+		calls.Offer = [](Store &, size_t, std::vector<ShardOffer> &) {};
+		calls.Release = [](Store &) {};
+		calls.Take = [&applied](Store &store, const ShardTransfer &transfer) {
+			applied[&store] = transfer.Sequence;
+			return true;
+		};
+		calls.Applied = [&applied](const Store &store) {
+			const auto known = applied.find(&store);
+			return known == applied.end() ? uint64_t{0} : known->second;
+		};
+		calls.Check = [](const ShardOffer &) { return true; };
+		calls.SealCell = [](Store &, const CellMoveCommand &, std::vector<std::byte> &bytes, std::string &) {
+			bytes.assign(2 * cell_move_limits::PIECE_BYTES + 1, std::byte{3});
+			return CellMoveState::Done;
+		};
+		calls.ReleaseCell = [](Store &) {};
+		calls.CheckCell = [](std::span<const std::byte>) { return true; };
+		calls.ListCell = [](std::span<const std::byte>) {
+			return std::optional<std::vector<uint64_t>>(std::vector<uint64_t>{});
+		};
+		return calls;
+	}
+
 	// A host on a thread of its own, as `mono.server` answers its link.
 	struct Host {
 		std::atomic<bool> Stop = false;
@@ -56,6 +84,11 @@ namespace {
 		std::atomic<uint64_t> Ticks = 0;
 		std::atomic<int> Opened = 0;
 		std::atomic<uint64_t> Digest = 77;
+		// Says it has none of the bytes of a cell it is given, and that it has taken in
+		// more of the log than there is.
+		std::atomic<bool> Stalls = false;
+		std::atomic<uint64_t> Ahead = 0;
+		std::map<const engine::ecs::Store *, uint64_t> Applied;
 		std::thread Thread;
 
 		Host(std::unique_ptr<engine::parallel::Channel> channel, const char *name) {
@@ -63,10 +96,13 @@ namespace {
 				HostLink link(std::move(far), Name(name));
 				Universe worlds;
 				TickExchangeHost exchange(worlds);
-				exchange.SetShardOpener([&](WorldId, const CellTable &, uint32_t) -> std::optional<uint64_t> {
-					Opened++;
-					return Digest.load();
-				});
+				exchange.SetShardOpener(
+					[&](WorldId, const CellTable &, uint32_t, uint32_t) -> std::optional<uint64_t> {
+						Opened++;
+						return Digest.load();
+					}
+				);
+				exchange.SetShardTransfers(Moving(Applied));
 				std::vector<HostFrame> frames;
 				while (!Stop) {
 					std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -85,6 +121,11 @@ namespace {
 							HostFrame answer;
 							answer.Signal = HostSignal::TickExchangeResult;
 							answer.ExchangeResult = exchange.Handle(frame.ExchangeCommand);
+							if (Stalls)
+								for (CellMoveAnswer &move : answer.ExchangeResult.Moves)
+									if (move.Operation == CellMoveOperation::Stage) move.Bytes = 0;
+							for (ShardAnswer &shard : answer.ExchangeResult.Shards)
+								shard.Applied += Ahead;
 							if (frame.ExchangeCommand.Operation == TickExchangeOperation::End &&
 								answer.ExchangeResult.Success)
 								Ticks++;
@@ -159,6 +200,8 @@ TEST_CASE("a host runs a shard only under the grant and the table the driver nam
 		command.Frame = ++frame;
 		command.FrameSeconds = 1.0f / 60.0f;
 		command.Shards = std::move(shards);
+		for (ShardStamp &stamp : command.Shards)
+			stamp.Block = static_cast<uint32_t>(stamp.Run);
 		if (told) command.Tables = {Encoded(table)};
 		const uint64_t before = worlds.StatisticsOf(town).Ticks;
 		const TickExchangeResult begun = host.Handle(command);
@@ -189,7 +232,7 @@ TEST_CASE("a host runs a shard only under the grant and the table the driver nam
 	// Without the table, and then with nothing here that could open a shard.
 	CHECK_FALSE(run({{"Town", 1, 1}}, false));
 	CHECK_FALSE(run({{"Town", 1, 1}}, true));
-	host.SetShardOpener([&](WorldId, const CellTable &, uint32_t shard) -> std::optional<uint64_t> {
+	host.SetShardOpener([&](WorldId, const CellTable &, uint32_t shard, uint32_t) -> std::optional<uint64_t> {
 		opened++;
 		return 10 + shard;
 	});
@@ -256,4 +299,59 @@ TEST_CASE("a host that was paused and replaced changes nothing when it goes on",
 	REQUIRE(rig.Until([&] { return wrong.Opened > 0 && wrong.Gone; }));
 	CHECK(wrong.Ticks == 0);
 	REQUIRE(rig.Until([&] { return !rig.Machine.Statistics().TickExchangeFailed; }));
+}
+
+TEST_CASE("a host whose answers cannot be true is closed and the others go on", "[world][shards]") {
+	std::map<const engine::ecs::Store *, uint64_t> here;
+	Rig rig;
+	REQUIRE(rig.Machine.Distribute(TownTable(), {}));
+	rig.Machine.SetShardTransfers(Moving(here));
+	REQUIRE(rig.Machine.Start({Named("Town"), Named("Town~1")}) == 0);
+	rig.Join("one");
+	Host &second = rig.Join("two");
+
+	SECTION("it takes in nothing of a cell it was given") {
+		REQUIRE(rig.Until([&] { return rig.Where(0).Run != 0 && rig.Where(1).Run != 0; }));
+		REQUIRE(rig.Where(1).Host == Name("two"));
+		std::string reason;
+		REQUIRE(rig.Machine.MoveCell(Name("Town"), {-4, 0, 0}, 1, reason).has_value());
+		REQUIRE(rig.Until([&] { return !rig.Machine.MovesOf(Name("Town"))->Outcomes().empty(); }));
+		REQUIRE(rig.Machine.MovesOf(Name("Town"))->Outcomes().back().Moved);
+		REQUIRE(rig.Tick(5) == 5);
+
+		// The next host has no copy of the world, so it is given the cell again.
+		Host &stalling = rig.Join("three");
+		stalling.Stalls = true;
+		second.Paused = true;
+		REQUIRE(rig.Until([&] { return rig.Where(1).Host == Name("three"); }));
+		for (int tick = 0; tick < 20 && !stalling.Gone; tick++)
+			(void)rig.Tick(1);
+		REQUIRE(stalling.Gone);
+		CHECK(stalling.Ticks == 0);
+		rig.Join("four");
+		REQUIRE(rig.Until([&] { return rig.Where(1).Host == Name("four"); }));
+		REQUIRE(rig.Until([&] { return !rig.Machine.Statistics().TickExchangeFailed; }));
+		CHECK(rig.Tick(30) == 30);
+	}
+	SECTION("it has taken in more of the log than there is") {
+		second.Ahead = 5;
+		for (int tick = 0; tick < 500 && !second.Gone; tick++)
+			(void)rig.Tick(1);
+		CHECK(second.Gone);
+		CHECK(second.Ticks == 0);
+	}
+	SECTION("what the first one loaded is not the measure once it is gone") {
+		Host &one = *rig.Hosts.at("one");
+		one.Digest = 78;
+		REQUIRE(rig.Until([&] { return one.Gone || second.Gone; }));
+		// Whichever answered first is still there, and the ones after it are like the other.
+		const bool wasOne = second.Gone;
+		rig.Hosts.erase(wasOne ? "one" : "two");
+		for (const char *name : {"three", "four"})
+			rig.Join(name).Digest = wasOne ? 77 : 78;
+		REQUIRE(rig.Until([&] {
+			return rig.Hosts.at("three")->Ticks > 30 && rig.Hosts.at("four")->Ticks > 30;
+		}));
+		CHECK(rig.Tick(30) == 30);
+	}
 }

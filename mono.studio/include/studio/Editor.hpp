@@ -28,8 +28,8 @@
 // exist; this program is the first caller with a reason to use them.
 
 #include <engine/angview/View.hpp>
-#include <engine/assets/Animation.hpp>
 #include <engine/assets/AssetKind.hpp>
+#include <engine/assets/CompressedAnimation.hpp>
 #include <engine/assets/LocalStore.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/control/HookClient.hpp>
@@ -231,6 +231,7 @@ namespace studio {
 	class ScriptEditWindow;
 	struct ImageComposerState;
 	struct AssetPipelineState;
+	struct ReadyAsset;
 	class ProceduralEditor;
 	struct ProceduralPanelState;
 	class DataFactoryHost;
@@ -524,6 +525,12 @@ namespace studio {
 		double TickRate = 60.0;
 		bool TickRateAuthored = false;
 
+		// The network every Play client is on, from `--net-profile` and its two
+		// companions. Off hands messages straight across.
+		//
+		// @since v0.28
+		engine::net::NetworkSetup Network;
+
 		// Everything imgui draws is multiplied by this. See
 		// `ui::InterfaceSettings::Scale`.
 		float Scale = 1.0f;
@@ -609,7 +616,7 @@ namespace studio {
 		// What a game's server scripts may reach while it runs or plays here.
 		// Nothing by default. Play's clients, plugins and the command bar reach
 		// nothing.
-		engine::game::ScriptNetwork Network;
+		engine::game::ScriptNetwork ScriptAccess;
 
 		// How many viewport panels are open at start-up, counting the main one.
 		//
@@ -1888,6 +1895,24 @@ namespace studio {
 		// @return `true` when a client was removed.
 		bool RemovePlayer(WorldId world);
 
+		// Puts every Play client on another simulated network, those playing now
+		// and those that join later.
+		//
+		// @since v0.28
+		void SimulateNetwork(const engine::net::NetworkProfile &profile);
+
+		// Loses everything between every Play client and its authority for this
+		// long. Does nothing to a client on a direct link.
+		//
+		// @since v0.28
+		void InterruptNetwork(double seconds);
+
+		// The client a network tool reads: the one the focused panel shows, or
+		// the first there is. Null with nobody playing.
+		//
+		// @since v0.28
+		const PlayLink *InspectedLink();
+
 		// Moves a client view to whichever world its player teleported into.
 		//
 		// **What makes `TeleportService` work in the studio without a second
@@ -2890,7 +2915,12 @@ namespace studio {
 		// Whether the picker is showing `raw/` rather than the manifest.
 		bool PickerShowRaw = false;
 
-		// Draws the raw half of the picker: unbaked sources, baked when picked.
+		// The raw source somebody picked, while it cooks. Its asset name exists
+		// only once the cook ends well.
+		uint64_t PickerImport = 0;
+		bool PickerImportConfirms = false;
+
+		// Draws the raw half of the picker: unbaked sources, cooked when picked.
 		void DrawRawPickerRows(engine::assets::AssetKind kind, std::string &chosen, bool &confirmed);
 
 		// The Use/Cancel/Clear row and the popup's close. Shared by both tabs.
@@ -2899,38 +2929,30 @@ namespace studio {
 		// A raw entry's path relative to `raw/`, which is what a baker takes.
 		static std::string RawRelativePath(const engine::assets::RawEntry &entry);
 
-		// Bakes one source out of `raw/` into `baked/`, now.
+		// Cooks sources out of the store's `raw/`, in the background.
 		//
-		// **On demand, because a whole-store bake is minutes.** A picker that
-		// republished to make one file selectable would be one nobody waits for
-		// - `assetc::Settings::Only` carries why it is a filter on the real walk
-		// rather than a second baker.
-		//
-		// @param relative The source's path under `raw/`.
-		// @param baked    Set to the baked name, which is what a scene writes.
-		// @return `false` when it could not be baked. `AssetStatus` says why.
-		bool BakeRawAsset(const std::string &relative, std::string &baked);
+		// @return The import's ticket, for `AssetImports::Find`.
+		uint64_t CookRawAssets(std::vector<std::string> sources);
 
-		// Bakes one file out of a raw folder and registers it here, now.
+		// Cooks files of a raw folder where they are, in the background.
 		//
-		// **The unprocessed half of the same idea, for a folder this editor does
-		// not own.** `BakeRawAsset` bakes out of the content store's `raw/`,
-		// which is a place files were *imported* to; this bakes out of somebody's
-		// art directory in place. `ContentSources::MemoryOnly` decides whether
-		// the result also lands in the store's `baked/` - on, which is the
-		// default, nothing is written anywhere.
+		// **For a folder this editor does not own.** `ContentSources::MemoryOnly`
+		// decides whether the results also land in the store's `baked/`. On,
+		// which is the default, nothing is written anywhere.
 		//
 		// **A model's textures are separate files and are not dragged in with
-		// it.** The bake rewrites its references to the names those files would
-		// have, so loading them afterwards - or with `Bake and load` - is what
-		// makes the model textured. Baking a model's whole dependency tree from
-		// one click would be a walk of the folder per asset.
+		// it.** The cook rewrites its references to the names those files would
+		// have, so loading them too is what makes the model textured.
 		//
-		// @param folder   The raw folder, as configured.
-		// @param relative The file inside it, as `RawFolderAssets` reported it.
-		// @return `false` when it could not be baked. `AssetStatus` says why.
-		// @since v0.14
-		bool LoadRawAsset(const std::filesystem::path &folder, const std::string &relative);
+		// @param folder  The raw folder, as configured.
+		// @param sources The files inside it, as `RawFolderAssets` reported them.
+		void LoadRawAssets(const std::filesystem::path &folder, std::vector<std::string> sources);
+
+		// Registers what the import job has ready, a bounded amount each frame.
+		void PumpAssetImports();
+
+		// The import job's row in the assets panel: options, progress, findings.
+		void DrawAssetImport();
 
 		// Hands a freshly baked file to this editor's renderer.
 		//
@@ -2938,8 +2960,8 @@ namespace studio {
 		// which is the whole point of baking on demand. Textures and meshes
 		// only; everything else reaches a runtime through a publish.
 		//@{
-		void RegisterBakedAsset(const std::filesystem::path &path, const std::string &name);
 		void RegisterBakedAsset(std::span<const std::byte> bytes, const std::string &name);
+		void RegisterReadyAsset(ReadyAsset &asset);
 		//@}
 
 		// Loads the staged engine examples that a fresh Studio install can use
@@ -3497,7 +3519,7 @@ namespace studio {
 		// Each world's project folder by world name, so a restored or reloaded
 		// world gets back the `SourceRoot` its snapshot does not carry.
 		std::unordered_map<std::string, std::string> SourceRoots;
-		std::unordered_map<uint32_t, engine::assets::AnimationData> ContentAnimationFacts;
+		std::unordered_map<uint32_t, engine::assets::PlayableClip> ContentAnimationFacts;
 		std::unordered_map<uint32_t, engine::scene::FlipbookFacts> &ContentTextureFacts;
 
 		// The collision geometry of every mesh this session has taken in.

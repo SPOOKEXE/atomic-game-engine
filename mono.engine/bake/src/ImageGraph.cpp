@@ -1,9 +1,11 @@
 #include "Decoders.hpp"
 
+#include <engine/assets/ContentForm.hpp>
 #include <engine/assets/ContentHash.hpp>
 #include <engine/assets/TexturePixel.hpp>
 #include <engine/bake/Image.hpp>
 #include <engine/bake/ImageGraph.hpp>
+#include <engine/bake/Importer.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/imagegraph/Reference.hpp>
 
@@ -37,9 +39,10 @@ namespace engine::bake {
 		}
 		// Inspect the decoder's dimension carriers before it allocates decoded pixels.
 		// Full format validation remains with the existing decoder, including CRCs.
-		bool RasterDimensions(std::span<const std::byte> bytes, ImageFormat format, std::string &failure) {
+		bool
+		RasterDimensions(std::span<const std::byte> bytes, assets::ContentForm format, std::string &failure) {
 			switch (format) {
-			case ImageFormat::Png: {
+			case assets::ContentForm::Png: {
 				size_t offset = 8;
 				bool found = false;
 				while (bytes.size() - std::min(offset, bytes.size()) >= 12) {
@@ -61,18 +64,18 @@ namespace engine::bake {
 				}
 				break;
 			}
-			case ImageFormat::Bmp:
+			case assets::ContentForm::Bmp:
 				if (bytes.size() >= 26) {
 					const uint32_t storedHeight = Unsigned(bytes, 22, false);
 					const uint32_t height = (storedHeight & 0x80000000u) ? 0u - storedHeight : storedHeight;
 					return Dimensions(Unsigned(bytes, 18, false), height, failure);
 				}
 				break;
-			case ImageFormat::Gif:
+			case assets::ContentForm::Gif:
 				if (bytes.size() >= 10)
 					return Dimensions(Unsigned(bytes, 6, false, 2), Unsigned(bytes, 8, false, 2), failure);
 				break;
-			case ImageFormat::Jpeg: {
+			case assets::ContentForm::Jpeg: {
 				size_t offset = 2;
 				bool found = false;
 				while (offset < bytes.size()) {
@@ -103,8 +106,11 @@ namespace engine::bake {
 				}
 				break;
 			}
-			case ImageFormat::Unknown:
-			case ImageFormat::Svg:
+			case assets::ContentForm::Psd:
+				if (bytes.size() >= 26)
+					return Dimensions(Unsigned(bytes, 18, true), Unsigned(bytes, 14, true), failure);
+				break;
+			default:
 				failure = "image graph source is not a supported static raster";
 				return false;
 			}
@@ -152,10 +158,12 @@ namespace engine::bake {
 					return false;
 				}
 			} else {
-				const auto format = ImageFormatOfBytes(encoded);
+				const Importer *row = ImporterRegistry::BuiltIn().For({}, encoded);
+				const assets::ContentForm format =
+					row != nullptr && row->Image ? row->Form : assets::ContentForm::Unknown;
 				if (!RasterDimensions(encoded, format, failure)) return false;
 				const bool imported =
-					format == ImageFormat::Gif
+					format == assets::ContentForm::Gif
 						? ReadGifBounded(
 							  encoded,
 							  imagegraph::Limits::MaximumDimension,

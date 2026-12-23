@@ -15,6 +15,7 @@
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/vegetation/Streaming.hpp>
+#include <engine/water/WaterStep.hpp>
 #include <engine/weather/Clock.hpp>
 
 #include <memory>
@@ -35,6 +36,7 @@ namespace client {
 		engine::scene::PrepareGravity(store);
 		engine::scene::RegisterGravitySystem(systems);
 		engine::scene::RegisterFallHeightSystem(systems);
+		engine::water::RegisterWaterSystem(systems);
 		// Presenting: lattices write their meshes for drawing.
 		engine::deform::RegisterClothSystem(systems, true);
 		engine::deform::RegisterSoftBodySystem(systems, true);

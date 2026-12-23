@@ -20,9 +20,12 @@
 // picker that browsed the filesystem would offer paths that mean nothing to a
 // manifest, and a name that is not in one is a name no client can fetch.
 
+#include "EditorState.hpp"
+
 #include <engine/assets/AssetKind.hpp>
 #include <engine/assets/Builtin.hpp>
 #include <engine/assets/ContentPolicy.hpp>
+#include <engine/assets/DeliveryProfile.hpp>
 #include <engine/assets/LocalStore.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Theme.hpp>
@@ -151,6 +154,7 @@ namespace studio {
 		if (ImGui::IsWindowAppearing()) {
 			RefreshPickerContents();
 			PickerFilter.clear();
+			PickerImport = 0;
 		}
 
 		ImGui::TextDisabled("%s", engine::assets::DefaultLocalPaths().Root.string().c_str());
@@ -414,6 +418,19 @@ namespace studio {
 		);
 		ImGui::PopStyleColor();
 
+		if (PickerImport != 0) {
+			if (const AssetImportResult *result = State->Imports.Find(PickerImport)) {
+				// A source's own asset is its last plain row.
+				for (const assetc::Baked &row : result->Report.Assets)
+					if (row.Failure.empty() && engine::assets::IsAuthored(row.Output)) chosen = row.Output;
+				confirmed = PickerImportConfirms && result->Stage == AssetImportStage::Done &&
+							result->Report.Failures == 0;
+				PickerImport = 0;
+			} else {
+				ImGui::TextUnformatted("cooking...");
+			}
+		}
+
 		// **Filtered into a list first, so the clipper below has a count.** The
 		// raw half of this store is 1,974 files; drawing all of them to find out
 		// how many matched is the stall the clipper exists to prevent.
@@ -456,14 +473,12 @@ namespace studio {
 				});
 
 				if (action != RowAction::None) {
-					// **Baked here and not on confirm**, so the name written into
+					// **Cooked here and not on confirm**, so the name written into
 					// the property is one that exists - a picker that handed back a
 					// raw name would put a `.png` on a `ColorMap`, which is the
 					// exact thing this store spent four versions doing.
-					if (std::string baked; BakeRawAsset(relative, baked)) {
-						chosen = baked;
-						confirmed = action == RowAction::Confirmed;
-					}
+					PickerImport = CookRawAssets({relative});
+					PickerImportConfirms = action == RowAction::Confirmed;
 				}
 
 				HoverPreview(relative, kind);
@@ -488,6 +503,11 @@ namespace studio {
 	void Editor::RefreshPickerContents() {
 		const engine::assets::LocalPaths paths = engine::assets::DefaultLocalPaths();
 		PickerContents = engine::assets::PublishedContents(paths);
+		// A machine's copy of an asset, or one of its levels, is not a thing to
+		// choose: delivery and the renderer choose those.
+		std::erase_if(PickerContents, [](const engine::assets::PublishedEntry &entry) {
+			return !engine::assets::IsAuthored(entry.Name);
+		});
 		PickerRaw = engine::assets::RawContents(paths);
 
 		// **The engine's own assets, at the top, and they are not in any

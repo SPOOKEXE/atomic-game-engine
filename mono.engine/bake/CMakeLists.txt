@@ -43,9 +43,16 @@ mono_add_library(bake
 		Engine::parallel
 	VENDOR
 		Vendor::json
+		# FBX arrays and older `.blend` files are DEFLATE streams.
+		Vendor::miniz
 		Vendor::roblox_files
 		Vendor::zstd
 )
+
+if(TARGET test_bake)
+	# The suites write compressed `.blend` and FBX files to read back.
+	target_link_libraries(test_bake PRIVATE Vendor::miniz Vendor::zstd)
+endif()
 
 option(MONO_FUZZ_BAKE "Build hostile bake importers with libFuzzer and sanitizers" OFF)
 if(MONO_FUZZ_BAKE)
@@ -63,4 +70,16 @@ if(MONO_FUZZ_BAKE)
 	target_link_options(fuzz_bake_svg PRIVATE -fsanitize=fuzzer,address,undefined)
 	set_target_properties(fuzz_bake_svg PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/fuzz")
 
+	# FBX, Blender and Photoshop files, through the registry. The seeds come from
+	# the builders the suites read back.
+	set_target_properties(engine_bake PROPERTIES UNITY_BUILD OFF)
+	add_executable(fuzz_bake_importers fuzz/Importers.cpp src/Blend.cpp src/BlendFile.cpp
+		src/Fbx.cpp src/FbxFile.cpp src/Importer.cpp src/Psd.cpp src/SceneBuilder.cpp)
+	target_include_directories(fuzz_bake_importers PRIVATE src tests)
+	target_link_libraries(fuzz_bake_importers PRIVATE Engine::bake Vendor::miniz Vendor::zstd)
+	target_compile_options(fuzz_bake_importers PRIVATE
+		${bake_fuzz_options} -fno-sanitize-recover=undefined)
+	target_link_options(fuzz_bake_importers PRIVATE -fsanitize=fuzzer,address,undefined)
+	set_target_properties(fuzz_bake_importers PROPERTIES
+		UNITY_BUILD OFF RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/fuzz")
 endif()

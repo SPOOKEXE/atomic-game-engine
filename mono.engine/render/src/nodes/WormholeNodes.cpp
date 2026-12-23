@@ -906,6 +906,9 @@ namespace engine::render {
 		if (remote && Input.Source != nullptr)
 			State->RecordPortalImports(Live.Command, *Input.Source, Input.TargetSlot);
 
+		// The water every cube and doorway below draws, uploaded here likewise.
+		PrepareWaterPictures();
+
 		// Cubes: one scene pass per stale cube, a viewport per face.
 		static thread_local CaptureSlotBounds worldBounds;
 		static thread_local std::vector<uint8_t> worldMask;
@@ -1194,6 +1197,7 @@ namespace engine::render {
 						)) {
 						return false;
 					}
+					DrawWaterPicture(pass, faceFrame, lighting, environment, cube->Face);
 					if (blendOrder.empty()) continue;
 					drawBlended(pass, faceFrame, lighting);
 					// The next face's opaque draws bind their own pipelines.
@@ -1451,6 +1455,7 @@ namespace engine::render {
 				if (!over) {
 					DrawTerrainPicture(pass, 0, lighting, camera);
 					DrawFoliagePicture(pass, 0, lighting, camera);
+					DrawWaterPicture(pass, camera, lighting, environment, output.Height);
 				}
 				drawBlended(pass, camera, lighting);
 				SDL_EndGPURenderPass(pass);

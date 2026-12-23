@@ -33,9 +33,47 @@ namespace loadtest {
 		return readings[std::min(rank, readings.size() - 1)];
 	}
 
+	namespace {
+		std::vector<NetworkGroup> GroupByNetwork(std::span<const SessionReport> reports) {
+			std::vector<NetworkGroup> groups;
+			for (const SessionReport &report : reports)
+				if (std::ranges::find(groups, report.Network, &NetworkGroup::Name) == groups.end())
+					groups.push_back({.Name = report.Network});
+			for (NetworkGroup &group : groups) {
+				std::vector<double> joined;
+				std::vector<double> roundTrips;
+				uint64_t sent = 0;
+				uint64_t lost = 0;
+				uint64_t applied = 0;
+				for (const SessionReport &report : reports) {
+					if (report.Network != group.Name) continue;
+					group.Sessions++;
+					if (report.Final == Stage::Playing) group.Playing++;
+					if (report.JoinSeconds > 0.0) joined.push_back(report.JoinSeconds);
+					if (report.RoundTripMilliseconds > 0.0)
+						roundTrips.push_back(report.RoundTripMilliseconds);
+					sent += report.PacketsSent;
+					lost += report.SendsLost;
+					applied += report.Applied;
+					group.BytesReceived += report.BytesReceived;
+					group.Incomplete += report.Incomplete;
+					if (report.CharacterMovement > 0.001) group.MovingCharacters++;
+				}
+				group.JoinP50Seconds = Percentile(joined, 0.50);
+				group.JoinP95Seconds = Percentile(joined, 0.95);
+				group.RoundTripP50Milliseconds = Percentile(roundTrips, 0.50);
+				group.SendsLostShare =
+					sent == 0 ? 0.0 : static_cast<double>(lost) / static_cast<double>(sent);
+				group.MeanApplied = static_cast<double>(applied) / static_cast<double>(group.Sessions);
+			}
+			return groups;
+		}
+	}
+
 	Summary Summarise(std::span<const SessionReport> reports, double seconds) {
 		Summary summary;
 		summary.Sessions = reports.size();
+		summary.Networks = GroupByNetwork(reports);
 		summary.Seconds = seconds;
 
 		std::vector<double> admitted;
@@ -82,6 +120,7 @@ namespace loadtest {
 			summary.PacketsSent += report.PacketsSent;
 			summary.PacketsReceived += report.PacketsReceived;
 			summary.PacketsLost += report.PacketsLost;
+			summary.SendsLost += report.SendsLost;
 
 			summary.InputsSent += report.InputsSent;
 			summary.InputsRefused += report.InputsRefused;
@@ -164,7 +203,48 @@ namespace loadtest {
 		Line(text, "bytes received per second", "%.0f", summary.ReceivedBytesPerSecond);
 		Count(text, "packets sent", summary.PacketsSent);
 		Count(text, "packets received", summary.PacketsReceived);
-		Count(text, "packets lost", summary.PacketsLost);
+		Count(text, "packets lost arriving", summary.PacketsLost);
+		Count(text, "packets lost leaving", summary.SendsLost);
+
+		// Only when there is something to tell apart from the totals.
+		if (summary.Networks.size() > 1 ||
+			(!summary.Networks.empty() && summary.Networks.front().Name != "off")) {
+			char row[256];
+			std::snprintf(
+				row,
+				sizeof(row),
+				"\nby simulated network\n  %-16s %7s %7s %8s %8s %7s %6s %9s %8s %7s\n",
+				"network",
+				"clients",
+				"playing",
+				"join p50",
+				"join p95",
+				"rtt ms",
+				"lost %",
+				"KiB down",
+				"applied",
+				"moving"
+			);
+			text += row;
+			for (const NetworkGroup &group : summary.Networks) {
+				std::snprintf(
+					row,
+					sizeof(row),
+					"  %-16s %7zu %7zu %8.3f %8.3f %7.1f %6.2f %9.0f %8.0f %7zu\n",
+					group.Name.c_str(),
+					group.Sessions,
+					group.Playing,
+					group.JoinP50Seconds,
+					group.JoinP95Seconds,
+					group.RoundTripP50Milliseconds,
+					group.SendsLostShare * 100.0,
+					static_cast<double>(group.BytesReceived) / 1024.0,
+					group.MeanApplied,
+					group.MovingCharacters
+				);
+				text += row;
+			}
+		}
 
 		text += "\nwhat the replicas did\n";
 		Count(text, "inputs sent", summary.InputsSent);

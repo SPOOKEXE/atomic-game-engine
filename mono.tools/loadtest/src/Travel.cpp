@@ -1,7 +1,9 @@
 #include <engine/core/Clock.hpp>
+#include <engine/core/Random.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/ViewerLocale.hpp>
+#include <engine/net/LossyTransport.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/replication/Connector.hpp>
 #include <engine/scene/Components.hpp>
@@ -52,9 +54,20 @@ namespace loadtest {
 		// A body is first seen on the far side some ticks after it came through,
 		// at 16 studs a second. Further than this and it came out elsewhere.
 		constexpr float NEAR_THE_DOOR = 16.0f;
+		// The second more a simulated network may take to show it.
+		constexpr float LATE_TO_THE_DOOR = 16.0f;
+
+		bool Simulated(const std::vector<net::NetworkProfile> &networks) {
+			return std::ranges::any_of(networks, [](const auto &network) { return network.Active(); });
+		}
 
 		// The source keeps a crossed body only until its next publication.
 		constexpr double GHOST_SECONDS = 5.0;
+
+		// How long after the last of them stopped everybody has to see everybody,
+		// and how long a client on a simulated network has for it.
+		constexpr double SETTLE_SECONDS = 2.0;
+		constexpr double SETTLE_SECONDS_SIMULATED = 15.0;
 
 		core::Vector3 Level(core::Vector3 of) {
 			of.Y = 0.0f;
@@ -217,6 +230,16 @@ namespace loadtest {
 		auto leg = std::make_unique<Leg>();
 		leg->Socket = net::MakeUdpTransport(0);
 		if (leg->Socket == nullptr) return nullptr;
+		if (!Options.Networks.empty()) {
+			leg->Socket = std::make_unique<net::LossyTransport>(
+				std::move(leg->Socket),
+				net::SettingsFor(
+					Options.Networks[Ordinal % Options.Networks.size()],
+					net::LinkEnd::Client,
+					core::Random::Bits(Ordinal * 256 + Dialled++, Options.NetworkSeed)
+				)
+			);
+		}
 		replication::ConnectorSettings settings;
 		settings.ClientIdentity = &*Identity;
 		settings.ServerIdentity = pinned;
@@ -461,7 +484,8 @@ namespace loadtest {
 			if (Next->World.Has<scene::WormholeRiding>(Next->Rig()->Root))
 				crossing.ArrivalDistance =
 					std::min(crossing.ArrivalDistance, (position - EntryMouth).Magnitude());
-			if (crossing.ArrivalDistance > NEAR_THE_DOOR)
+			if (crossing.ArrivalDistance >
+				NEAR_THE_DOOR + (Simulated(Options.Networks) ? LATE_TO_THE_DOOR : 0.0f))
 				Result.Faults.push_back(
 					between + "came out " + std::to_string(crossing.ArrivalDistance) + " studs from the door"
 				);
@@ -609,6 +633,34 @@ namespace loadtest {
 		return report;
 	}
 
+	namespace {
+		std::vector<TravelReport> ReportsOf(const std::vector<std::unique_ptr<Traveller>> &travellers) {
+			std::vector<TravelReport> reports;
+			for (const auto &traveller : travellers)
+				reports.push_back(traveller->Report());
+			return reports;
+		}
+
+		std::map<std::string, size_t> PopulationOf(const std::vector<TravelReport> &reports) {
+			std::map<std::string, size_t> population;
+			for (const TravelReport &report : reports)
+				population[report.World]++;
+			return population;
+		}
+
+		// The clients that see more or fewer people than are where they are.
+		std::vector<size_t> Miscounted(const std::vector<TravelReport> &reports) {
+			const auto population = PopulationOf(reports);
+			std::vector<size_t> out;
+			for (size_t index = 0; index < reports.size(); index++) {
+				const size_t with = population.at(reports[index].World);
+				if (reports[index].PlayersSeen != with || reports[index].BodiesSeen != with)
+					out.push_back(index);
+			}
+			return out;
+		}
+	}
+
 	bool RunTravel(const TravelOptions &options) {
 		RegisterReplicaTypes();
 		const auto clock = [] { return static_cast<double>(core::Clock::Nanoseconds()) / 1e9; };
@@ -617,6 +669,7 @@ namespace loadtest {
 
 		std::vector<std::unique_ptr<Traveller>> travellers;
 		double settledAt = 0.0;
+		const double lastWord = Simulated(options.Networks) ? SETTLE_SECONDS_SIMULATED : SETTLE_SECONDS;
 		double nextTick = started;
 		double busy = 0.0;
 		uint64_t ticks = 0;
@@ -647,22 +700,24 @@ namespace loadtest {
 				settledAt = 0.0;
 			else if (settledAt == 0.0)
 				settledAt = now;
-			// Two seconds for the last of them to reach everybody else's replica.
-			if ((settled && now - settledAt > 2.0) || now - started > options.Seconds) break;
+			// Time for the last of them to reach everybody else's replica. A bad
+			// network gets longer, and has to use it for that and nothing else.
+			const double waited = now - settledAt;
+			if (settled && waited > SETTLE_SECONDS &&
+				(waited > lastWord || Miscounted(ReportsOf(travellers)).empty()))
+				break;
+			if (now - started > options.Seconds) break;
 
 			nextTick = std::max(nextTick + step, now);
 			const double wait = nextTick - clock();
 			if (wait > 0.0) std::this_thread::sleep_for(std::chrono::duration<double>(wait));
 		}
 
-		std::vector<TravelReport> reports;
-		std::map<std::string, size_t> population;
-		for (const auto &traveller : travellers) {
-			reports.push_back(traveller->Report());
-			population[reports.back().World]++;
-		}
+		const std::vector<TravelReport> reports = ReportsOf(travellers);
+		const auto population = PopulationOf(reports);
+		const std::vector<size_t> miscounted = Miscounted(reports);
 
-		size_t finished = 0, crossings = 0, ghosts = 0, faults = 0, miscounted = 0;
+		size_t finished = 0, crossings = 0, ghosts = 0, faults = 0;
 		std::vector<double> crossed, held, arrivals;
 		std::map<std::string, size_t> doors;
 		std::map<std::string, uint32_t> refusals;
@@ -690,19 +745,16 @@ namespace loadtest {
 					report.Crossings.size(),
 					report.State.empty() ? "out of time" : report.State.c_str()
 				);
-			const size_t with = population[report.World];
-			if (report.PlayersSeen != with || report.BodiesSeen != with) {
-				miscounted++;
-				std::printf(
-					"MISCOUNT client %zu in '%s' sees %zu player(s) and %zu bodies, and %zu are there\n",
-					index,
-					report.World.c_str(),
-					report.PlayersSeen,
-					report.BodiesSeen,
-					with
-				);
-			}
 		}
+		for (const size_t index : miscounted)
+			std::printf(
+				"MISCOUNT client %zu in '%s' sees %zu player(s) and %zu bodies, and %zu are there\n",
+				index,
+				reports[index].World.c_str(),
+				reports[index].PlayersSeen,
+				reports[index].BodiesSeen,
+				population.at(reports[index].World)
+			);
 
 		std::printf(
 			"travel: %u client(s), %zu finished, %zu crossing(s) in %.1f s\n",
@@ -731,8 +783,8 @@ namespace loadtest {
 			std::printf("  ended in '%s'  %zu\n", world.c_str(), count);
 		for (const auto &[why, count] : refusals)
 			std::printf("  refused %u time(s): %s\n", count, why.c_str());
-		std::printf("  ghosts %zu, faults %zu, miscounts %zu\n", ghosts, faults, miscounted);
+		std::printf("  ghosts %zu, faults %zu, miscounts %zu\n", ghosts, faults, miscounted.size());
 
-		return finished == options.Clients && ghosts == 0 && faults == 0 && miscounted == 0;
+		return finished == options.Clients && ghosts == 0 && faults == 0 && miscounted.empty();
 	}
 }

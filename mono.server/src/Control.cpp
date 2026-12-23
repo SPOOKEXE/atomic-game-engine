@@ -293,5 +293,6 @@ namespace server {
 				},
 			}
 		);
+		RegisterShardTools(registration);
 	}
 }

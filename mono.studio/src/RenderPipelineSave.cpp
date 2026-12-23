@@ -177,6 +177,8 @@ namespace studio {
 			std::vector<size_t> Order;
 			// Resources whose line has to change or appear, by their new name.
 			std::unordered_map<uint32_t, Edit> Described;
+			// The `node` line of each of the document's nodes, also of those that are gone.
+			std::vector<size_t> LineOf;
 			// For each basis edit, the node whose block it is in, or NONE.
 			std::vector<size_t> Owner;
 			// The last edit that sets one thing, so only that one carries a change.
@@ -304,6 +306,7 @@ namespace studio {
 					uint32_t key = 0;
 					if (edit.Kind == EditKind::AddNode) {
 						authored = authored == NONE ? 0 : authored + 1;
+						LineOf.push_back(index);
 						const auto found = byAuthored.find(authored);
 						open = found == byAuthored.end() ? GONE : found->second;
 						openName = edit.Name;
@@ -394,6 +397,15 @@ namespace studio {
 				return false;
 			}
 
+			// Where a node stands among the document's: its own place, or the one a
+			// subsystem took over from the passes it holds. Nothing for any other new node.
+			static std::optional<double> PlaceOf(const Node &node) {
+				if (node.Authored != NONE) return static_cast<double>(node.Authored);
+				const auto place = node.Held->Params.find(PLACE_HINT);
+				if (place == node.Held->Params.end()) return std::nullopt;
+				return place->second.AsNumber(0.0);
+			}
+
 			bool NameResources() {
 				for (const RenderPipelineBoundaryPort &port : Inputs)
 					AddOutput(NONE, std::string(port.Name.Text()), port.Loaded);
@@ -401,7 +413,10 @@ namespace studio {
 				for (size_t index = 0; index < Nodes.size(); index++)
 					documentOrder[index] = index;
 				std::stable_sort(documentOrder.begin(), documentOrder.end(), [&](size_t left, size_t right) {
-					return Nodes[left].Authored < Nodes[right].Authored;
+					// Writers of one image run in this order, so a new subsystem has to be
+					// where its passes were and not behind those that follow them.
+					constexpr double last = std::numeric_limits<double>::infinity();
+					return PlaceOf(Nodes[left]).value_or(last) < PlaceOf(Nodes[right]).value_or(last);
 				});
 				for (const size_t index : documentOrder) {
 					const Node &node = Nodes[index];
@@ -699,11 +714,9 @@ namespace studio {
 				}
 				std::vector<bool> ranked(Nodes.size());
 				for (size_t index = 0; index < Nodes.size(); index++) {
-					ranked[index] = Nodes[index].Authored != NONE;
-					const auto place = Nodes[index].Held->Params.find(PLACE_HINT);
-					if (ranked[index] || place == Nodes[index].Held->Params.end()) continue;
-					ranked[index] = true;
-					key[index].second = place->second.AsNumber(0.0);
+					const std::optional<double> place = PlaceOf(Nodes[index]);
+					ranked[index] = place.has_value();
+					if (place) key[index].second = *place;
 				}
 				const auto settle = [&](bool before) {
 					const std::vector<bool> fixed = ranked;
@@ -1065,7 +1078,13 @@ namespace studio {
 					if (firstNode != NONE) flush(firstNode);
 					open();
 					Node &node = Nodes[index];
-					if (node.First != NONE) flush(node.First);
+					if (node.First != NONE)
+						flush(node.First);
+					else if (const std::optional<double> place = PlaceOf(node);
+							 place && *place >= 0.0 && *place < static_cast<double>(LineOf.size()))
+						// A subsystem stands below the lines its passes stood below, so it opens
+						// the layer they opened.
+						flush(LineOf[static_cast<size_t>(*place)]);
 					prepare(index);
 					if (node.First == NONE) {
 						EmitNew(index, out);
