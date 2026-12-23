@@ -1,9 +1,13 @@
 #include "resources/TextureResidencyPlan.hpp"
 
+#include <engine/testing/Suite.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <vector>
+
+TEST_SUITE_ID("engine.render.textureresidencyplan")
 
 using namespace engine::render::detail;
 
