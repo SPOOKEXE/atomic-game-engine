@@ -3,8 +3,8 @@
 One world whose cells are simulated by several hosts. It starts with cells that
 work alone, and adds interaction across borders one kind at a time.
 
-**Status: approved. Slice 1a is built in v0.27, and 1b, 2a, 2b and 3 in v0.28. The rest is
-v0.28.** "What exists" and the parts named "What slice ... does" describe the code.
+**Status: approved. Slice 1a is built in v0.27, and 1b, 2a, 2b, 3 and 4 in v0.28. The rest
+is v0.28.** "What exists" and the parts named "What slice ... does" describe the code.
 The rest is proposed unless it says otherwise.
 
 ## The idea
@@ -53,6 +53,7 @@ signal when it moves.
 | A cell as bytes | `ecs::Store::Shelve`, `world/CellSpill.hpp` | Keeps everything, velocities and handles too. Another shard of the same world reads it back too |
 | Cells for each client | `mono.server/src/CellInterest.cpp` | Each player is sent the cells near it |
 | Copies past the border | `scene/streaming/ShardGhosts.hpp` | What a neighbour has near the border, under the same handles: solid, seen, in queries, read-only |
+| Moving a cell | `world/CellMover.hpp`, `scene/streaming/ShardCells.cpp` | One cell of a running world to another shard, by `shard_move_cell` |
 | Origin | `world/WorldOrigin.hpp` | Whole steps. Cell names do not change when it moves |
 
 Gaps found while reading:
@@ -471,6 +472,25 @@ A body still changes shard 1 m past the border, and stands on the ghost of the f
 until then. So a floor may be cut exactly at the border, which 2b could not do.
 `ShardWalk.cpp` holds players at 0, 50 and 150 ms and a crate to that, both ways.
 
+## What slice 4 does
+
+`shard_move_cell` on the control port gives one cell or group to another shard, and
+`shard_status` says who owns what, what is on its way and what became of the last moves.
+`world/CellMover.hpp` is the driver's half.
+
+- **The steps are the eight above**, sent in Settle, ahead of each Begin. A cell passes the
+  driver in pieces of 256 KB, one a tick, and may have 64 MB and 65,536 instances.
+- **The decision is an entry of the transfer log** 2a made, written with the change of the
+  cell table. So a shard that comes back gets a cell as it gets a body, and there is one
+  journal and not two.
+- **Until then the source can take it back**, and does when a host dies, bytes do not match
+  or 1,800 ticks have passed. It is tried three times, and then the order ends with a
+  reason.
+- **While it is on its way** the cell is in no shard's world. Clients that look at it miss
+  it, and a body that comes to it stops at its edge.
+- **The driver dies**: the game is down, so nobody owns two of anything. The world starts
+  from its file with the split it was started with.
+
 ## Phases
 
 Each ends in something that can ship. Everything is off unless an operator asks.
@@ -482,7 +502,7 @@ Each ends in something that can ship. Everything is off unless an operator asks.
 | **2a** | Bodies cross. Transfer log | 1,000 crossings with loss and duplicates, hosts killed at each stage: every `BodyKey` is live once |
 | **2b** | Players cross and the client keeps its world | A client walks over the border and back at 0 to 150 ms. Every input counts once. A LocalScript counter survives 20 crossings, and it sees instances leave and arrive |
 | **3** | Copies past the border: seen, solid, in queries | A crate rests on a ghost floor. No cell inside the margin is missing while crossing |
-| 4 | Moving a resting cell, by an operator command | Kill source, destination and driver at each of the eight steps: one owner, nothing lost or doubled |
+| **4** | Moving a resting cell, by an operator command | Kill source, destination and driver at each of the eight steps: one owner, nothing lost or doubled |
 | 5a | Scripts outside cells, `Players`, remotes across shards | One game script passes the same checks on one host and on two |
 | 5b | Touching sets move together | A pile built across a border comes to rest, with total mass and body count unchanged |
 | 6 | Load balancing | Below |

@@ -87,6 +87,8 @@ namespace engine::world {
 		std::vector<std::vector<std::byte>> Tables;
 		// What came to its shards and left them, supplied only by Settle.
 		std::vector<ShardTransfer> Transfers;
+		// What its shards have to do for a cell on its way, supplied only by Settle.
+		std::vector<CellMoveCommand> Moves;
 		// Requests supplied only for the Serve operation.
 		std::vector<TickExchangeRequest> Requests;
 		// Replies supplied only for the Apply operation.
@@ -111,6 +113,8 @@ namespace engine::world {
 		std::vector<ShardAnswer> Shards;
 		// What the host's shards want to hand over, returned only by End.
 		std::vector<ShardOffer> Offers;
+		// One answer for each of the `Moves` of a Settle, in their order.
+		std::vector<CellMoveAnswer> Moves;
 		// Requests collected during the Collect operation.
 		std::vector<TickExchangeRequest> Requests;
 		// Replies produced during the Serve operation.
@@ -179,12 +183,15 @@ namespace engine::world {
 		bool AcceptShards(const TickExchangeCommand &command, std::vector<ShardAnswer> &answers);
 		// Takes in what a Settle brings, and says how far each shard has got.
 		bool TakeTransfers(std::span<const ShardTransfer> transfers, std::vector<ShardAnswer> &answers);
+		// Carries out what is asked for cells on their way.
+		bool MoveCells(std::span<const CellMoveCommand> commands, std::vector<CellMoveAnswer> &answers);
 		// Asks the shards what is to leave them.
 		void CollectOffers(uint64_t frame, std::vector<ShardOffer> &offers);
 
 		Universe &Worlds;
 		ShardOpener Opener;
 		ShardTransferCallbacks Transfers;
+		CellMoveShelf Moving;
 		std::vector<CellTable> Tables;
 		std::vector<HeldShard> Shards;
 		Phase Stage = Phase::Idle;

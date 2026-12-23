@@ -147,7 +147,7 @@ namespace engine::render {
 			view.Shadow = uniforms.Shadow;
 			view.FogColour = uniforms.FogColour;
 			view.Fog = uniforms.Fog;
-			view.Wind = {set.Wind.x, set.Wind.y, static_cast<float>(set.WakeCount), 0.0f};
+			view.Wind = {0.0f, 0.0f, static_cast<float>(set.WakeCount), 0.0f};
 			return view;
 		}
 	}

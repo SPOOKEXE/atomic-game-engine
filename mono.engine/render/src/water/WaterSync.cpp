@@ -139,6 +139,19 @@ namespace engine::render {
 			return draw;
 		}
 
+		// The wind that ripples `body`: the weather's over it, or in a world without
+		// any the one its own sea is sized by.
+		glm::vec2 WindOn(ecs::Store &store, const water::CompiledWater &body) {
+			// A river's points may be far from the body they belong to.
+			const Vector3 &place =
+				body.Channel.empty() ? body.Position : body.Channel[body.Channel.size() / 2].Centre;
+			if (const auto wind = water::WindOver(store, place)) return {wind->X, wind->Z};
+			const auto *waves = store.Get<scene::WaterWaves>(body.Body);
+			if (waves == nullptr || waves->Model != scene::WaterWaveModel::WindSea) return {};
+			const float heading = waves->Direction * std::numbers::pi_v<float> / 180.0f;
+			return glm::vec2{std::cos(heading), std::sin(heading)} * Within(waves->WindSpeed, 0.0f, 100.0f);
+		}
+
 		// The strongest wakes among the bodies in the water, strongest first.
 		uint32_t PackWakes(const water::WaterState *state, WaterWakes &wakes) {
 			if (state == nullptr) return 0;
@@ -193,8 +206,7 @@ namespace engine::render {
 		}
 
 		bool SamePicture(const WaterSet &a, const WaterSet &b) {
-			if (a.Seconds != b.Seconds || a.Wind != b.Wind || a.WakeCount != b.WakeCount ||
-				a.Bodies.size() != b.Bodies.size() ||
+			if (a.Seconds != b.Seconds || a.WakeCount != b.WakeCount || a.Bodies.size() != b.Bodies.size() ||
 				std::memcmp(a.Wakes.data(), b.Wakes.data(), sizeof(a.Wakes)) != 0 ||
 				!SameRows(a.Sections, b.Sections))
 				return false;
@@ -491,24 +503,14 @@ namespace engine::render {
 		next.Field = water::CompileWater(store, std::max(water::WaterSeconds(store) - behind, 0.0));
 		for (const water::CompiledWater &body : next.Field.Bodies) {
 			const auto *look = store.Get<scene::WaterAppearance>(body.Body);
-			next.Bodies.push_back(
-				Pack(body, look != nullptr ? *look : scene::WaterAppearance{}, next.Sections)
-			);
+			WaterDraw draw = Pack(body, look != nullptr ? *look : scene::WaterAppearance{}, next.Sections);
+			const glm::vec2 wind = WindOn(store, body);
+			draw.Row.Wind = {wind.x, wind.y, 0.0f, 0.0f};
+			next.Bodies.push_back(std::move(draw));
 		}
 		JoinRivers(next.Bodies, next.Field);
 		next.WakeCount = PackWakes(water::WaterStateOf(store), next.Wakes);
 		next.Seconds = static_cast<float>(std::fmod(next.Field.Seconds, WATER_CLOCK_SECONDS));
-		if (!next.Field.Bodies.empty()) {
-			const water::CompiledWater &first = next.Field.Bodies.front();
-			if (const auto wind = water::WindOver(store, first.Position)) {
-				next.Wind = {wind->X, wind->Z};
-			} else if (const auto *waves = store.Get<scene::WaterWaves>(first.Body);
-					   waves != nullptr && waves->Model == scene::WaterWaveModel::WindSea) {
-				const float heading = waves->Direction * std::numbers::pi_v<float> / 180.0f;
-				next.Wind =
-					glm::vec2{std::cos(heading), std::sin(heading)} * Within(waves->WindSpeed, 0.0f, 100.0f);
-			}
-		}
 
 		WaterSet &held = resources.Worlds[owner.Id()];
 		const bool sections = SameRows(held.Sections, next.Sections);

@@ -2075,7 +2075,7 @@ described = false
 ["components"."scene.CellActivities"]
 name = "scene.CellActivities"
 kind = "Data"
-size = 96
+size = 104
 alignment = 8
 trivial = false
 serialisable = true
@@ -5327,7 +5327,7 @@ described = false
 ["components"."scene.WorldShard"]
 name = "scene.WorldShard"
 kind = "Data"
-size = 184
+size = 232
 alignment = 8
 trivial = false
 serialisable = true

@@ -127,7 +127,9 @@
             "admission_list",
             "admission_allow",
             "admission_revoke",
-            "admission_open"
+            "admission_open",
+            "shard_status",
+            "shard_move_cell"
           ]
         },
         {
@@ -795,6 +797,38 @@
             "type": "object"
           },
           "name": "admission_open"
+        },
+        {
+          "input_schema": {
+            "type": "object"
+          },
+          "name": "shard_status"
+        },
+        {
+          "input_schema": {
+            "properties": {
+              "cell": {
+                "description": "The cell's place in the grid: its corner over CellSize",
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "shard": {
+                "description": "0 is the home shard",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "cell",
+              "shard"
+            ],
+            "type": "object"
+          },
+          "name": "shard_move_cell"
         },
         {
           "input_schema": {
@@ -5168,6 +5202,40 @@
         },
         "name": "seek_backward"
       },
+      "shard_move_cell": {
+        "description": "Gives one cell of a split world to another shard, while the game runs. It goes once all that is in it rests, so nobody may be near it, and is out of the world for some ticks. The answer is the number of the order. Ask shard_status what became of it.",
+        "inputSchema": {
+          "properties": {
+            "cell": {
+              "description": "The cell's place in the grid: its corner over CellSize",
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "shard": {
+              "description": "0 is the home shard",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "cell",
+            "shard"
+          ],
+          "type": "object"
+        },
+        "name": "shard_move_cell"
+      },
+      "shard_status": {
+        "description": "The world --split-world cut into shards: which host runs each one and under which grant, what has crossed between them, and the cells that move. Empty when no world is split.",
+        "inputSchema": {
+          "type": "object"
+        },
+        "name": "shard_status"
+      },
       "snapshot": {
         "description": "Retains one immutable world snapshot at a completed boundary.",
         "inputSchema": {
@@ -5590,7 +5658,9 @@
             "admission_list",
             "admission_allow",
             "admission_revoke",
-            "admission_open"
+            "admission_open",
+            "shard_status",
+            "shard_move_cell"
           ]
         }
       ],
@@ -6178,6 +6248,38 @@
             "type": "object"
           },
           "name": "admission_open"
+        },
+        {
+          "input_schema": {
+            "type": "object"
+          },
+          "name": "shard_status"
+        },
+        {
+          "input_schema": {
+            "properties": {
+              "cell": {
+                "description": "The cell's place in the grid: its corner over CellSize",
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "shard": {
+                "description": "0 is the home shard",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "cell",
+              "shard"
+            ],
+            "type": "object"
+          },
+          "name": "shard_move_cell"
         }
       ],
       "requested_channels": [
@@ -7171,6 +7273,40 @@
           "type": "object"
         },
         "name": "script_check"
+      },
+      "shard_move_cell": {
+        "description": "Gives one cell of a split world to another shard, while the game runs. It goes once all that is in it rests, so nobody may be near it, and is out of the world for some ticks. The answer is the number of the order. Ask shard_status what became of it.",
+        "inputSchema": {
+          "properties": {
+            "cell": {
+              "description": "The cell's place in the grid: its corner over CellSize",
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "shard": {
+              "description": "0 is the home shard",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "cell",
+            "shard"
+          ],
+          "type": "object"
+        },
+        "name": "shard_move_cell"
+      },
+      "shard_status": {
+        "description": "The world --split-world cut into shards: which host runs each one and under which grant, what has crossed between them, and the cells that move. Empty when no world is split.",
+        "inputSchema": {
+          "type": "object"
+        },
+        "name": "shard_status"
       },
       "test_result": {
         "description": "How the run test_run started is getting on. While it runs, that is all this says. When it has finished it carries the summary, every suite that failed, and how long it took; pass `full` for the whole generated report, which is tens of kilobytes of per-suite tables. A non-zero exit with no failed suites means the runner itself refused - read `summary`.",

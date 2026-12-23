@@ -72,14 +72,60 @@ namespace engine::world {
 			offer.Payload.size() > shard_transfer_limits::BYTES ||
 			!AreHandles(offer.Handles, shard_transfer_limits::HANDLES))
 			return ShardVerdict::Refused;
+		Entry entry;
+		entry.From = from;
+		entry.To = offer.To;
+		entry.Handles = std::move(offer.Handles);
+		entry.Payload = std::move(offer.Payload);
+		return Append(std::move(entry));
+	}
+
+	ShardVerdict ShardTransferLog::AdmitCell(
+		uint32_t from,
+		uint32_t to,
+		const CellUnit &unit,
+		uint64_t move,
+		uint64_t revision,
+		std::vector<uint64_t> handles,
+		std::vector<std::byte> payload
+	) {
+		if (to == from || to >= cell_table_limits::SHARDS || move == 0 || payload.empty() ||
+			payload.size() > cell_move_limits::BYTES ||
+			(!handles.empty() && !AreHandles(handles, cell_move_limits::INSTANCES)))
+			return ShardVerdict::Refused;
+		if (HoldsCell()) return ShardVerdict::Full;
+		Entry entry;
+		entry.From = from;
+		entry.To = to;
+		entry.Handles = std::move(handles);
+		entry.Payload = std::move(payload);
+		entry.Cell = unit;
+		entry.Move = move;
+		entry.Revision = revision;
+		return Append(std::move(entry));
+	}
+
+	bool ShardTransferLog::HoldsCell() const {
+		return std::ranges::any_of(Kept, [](const Entry &entry) { return entry.Cell.has_value(); });
+	}
+
+	std::optional<ShardTransferLog::DueCell> ShardTransferLog::CellDue(uint32_t shard, uint64_t after) const {
+		const auto next = std::ranges::find_if(Kept, [&](const Entry &entry) {
+			return entry.Sequence > after && (entry.From == shard || entry.To == shard);
+		});
+		if (next == Kept.end() || !next->Cell || next->To != shard) return std::nullopt;
+		return DueCell{*next->Cell, next->Move, next->Payload};
+	}
+
+	ShardVerdict ShardTransferLog::Append(Entry &&entry) {
 		size_t fresh = 0;
-		for (const uint64_t handle : offer.Handles) {
+		for (const uint64_t handle : entry.Handles) {
 			const bool loaded = ecs::Store::HandleBlockOf(ecs::Entity{handle}) == 0;
 			const std::optional<uint32_t> owner = OwnerOf(handle);
-			if (owner ? *owner != from : !loaded) return ShardVerdict::Refused;
+			if (owner ? *owner != entry.From : !loaded) return ShardVerdict::Refused;
 			fresh += Owners.contains(handle) ? 0 : 1;
 		}
-		Entry entry{Next, from, offer.To, std::move(offer.Handles), std::move(offer.Payload)};
+		entry.Sequence = Next;
 		if (HeldBytes + SizeOf(entry) > ByteLimit || Owners.size() + fresh > TrackedLimit)
 			return ShardVerdict::Full;
 		for (const uint64_t handle : entry.Handles)
@@ -97,7 +143,8 @@ namespace engine::world {
 		std::string_view world,
 		uint64_t after,
 		size_t bytes,
-		std::vector<ShardTransfer> &out
+		std::vector<ShardTransfer> &out,
+		uint64_t staged
 	) const {
 		const auto sizeOf = [](size_t handles, size_t payload) {
 			return handles * sizeof(uint64_t) + payload + 128;
@@ -112,17 +159,25 @@ namespace engine::world {
 		for (auto entry = first; entry != Kept.end(); ++entry) {
 			if (entry->From != shard && entry->To != shard) continue;
 			const bool arriving = entry->To == shard;
-			const size_t size = sizeOf(entry->Handles.size(), arriving ? entry->Payload.size() : 0);
+			const bool cell = entry->Cell.has_value();
+			if (cell && arriving && entry->Move != staged) return false;
+			const size_t size = cell && arriving
+									? sizeOf(0, 0)
+									: sizeOf(entry->Handles.size(), arriving ? entry->Payload.size() : 0);
 			if (used != 0 && (used + size > bytes || out.size() >= MAXIMUM_TICK_EXCHANGE_MESSAGES))
 				return false;
 			used += size;
-			out.push_back(
-				{std::string(world),
-				 entry->Sequence,
-				 arriving,
-				 entry->Handles,
-				 arriving ? entry->Payload : std::vector<std::byte>{}}
-			);
+			ShardTransfer &told = out.emplace_back();
+			told.World = world;
+			told.Sequence = entry->Sequence;
+			told.Arriving = arriving;
+			told.Cell = entry->Cell;
+			told.Move = entry->Move;
+			told.Revision = entry->Revision;
+			// What comes with a cell is in the bytes that are there already.
+			if (cell && arriving) continue;
+			told.Handles = entry->Handles;
+			if (arriving) told.Payload = entry->Payload;
 		}
 		return true;
 	}
@@ -207,7 +262,14 @@ namespace engine::world {
 		for (const ShardTransfer &transfer : transfers) {
 			writer.WriteString(transfer.World);
 			writer.WriteUInt64(transfer.Sequence);
-			writer.WriteUInt8(transfer.Arriving ? 1 : 0);
+			writer.WriteUInt8((transfer.Arriving ? 1 : 0) | (transfer.Cell ? 2 : 0));
+			if (transfer.Cell) {
+				writer.WriteInt32(transfer.Cell->X);
+				writer.WriteInt32(transfer.Cell->Y);
+				writer.WriteInt32(transfer.Cell->Z);
+				writer.WriteUInt64(transfer.Move);
+				writer.WriteUInt64(transfer.Revision);
+			}
 			WriteHandles(writer, transfer.Handles);
 			WriteSet(writer, transfer.Payload);
 		}
@@ -221,13 +283,25 @@ namespace engine::world {
 		for (ShardTransfer &transfer : read) {
 			transfer.World = reader.ReadString();
 			transfer.Sequence = reader.ReadUInt64();
-			const uint8_t arriving = reader.ReadUInt8();
-			transfer.Arriving = arriving == 1;
-			if (arriving > 1 || transfer.World.empty() || !ReadHandles(reader, transfer.Handles) ||
-				!ReadPayload(reader, transfer.Payload) ||
-				(transfer.Arriving ? !AreHandles(transfer.Handles, shard_transfer_limits::HANDLES) ||
-										 transfer.Payload.empty()
-								   : !transfer.Payload.empty()))
+			const uint8_t kind = reader.ReadUInt8();
+			transfer.Arriving = (kind & 1) != 0;
+			if ((kind & 2) != 0) {
+				CellUnit unit;
+				unit.X = reader.ReadInt32();
+				unit.Y = reader.ReadInt32();
+				unit.Z = reader.ReadInt32();
+				transfer.Cell = unit;
+				transfer.Move = reader.ReadUInt64();
+				transfer.Revision = reader.ReadUInt64();
+				if (!IsValid(unit) || transfer.Move == 0) return false;
+			}
+			if (kind > 3 || transfer.World.empty() || !ReadHandles(reader, transfer.Handles) ||
+				!ReadPayload(reader, transfer.Payload))
+				return false;
+			const bool brings = transfer.Arriving && !transfer.Cell;
+			if (brings ? !AreHandles(transfer.Handles, shard_transfer_limits::HANDLES) ||
+							 transfer.Payload.empty()
+					   : !transfer.Payload.empty())
 				return false;
 		}
 		out = std::move(read);

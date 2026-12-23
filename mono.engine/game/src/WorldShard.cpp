@@ -167,7 +167,7 @@ namespace engine::game {
 			for (const Entity row : elsewhere)
 				store.Set(row, script::Disabled{});
 		}
-		store.SetResource(scene::WorldShard{table, shard, authored, spawn, pad, 0, {}});
+		store.SetResource(scene::WorldShard{table, shard, authored, spawn, pad, 0, {}, table.Revision()});
 		if (!scene::OpenShardGhosts(store)) {
 			error = "the world cannot look past its border";
 			return std::nullopt;

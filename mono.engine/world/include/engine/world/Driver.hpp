@@ -299,6 +299,17 @@ namespace engine::world {
 		// The log of what went from shard to shard in a distributed world, or null.
 		const ShardTransferLog *TransfersOf(core::Name world) const;
 
+		// Has a cell of a distributed world moved to another shard. It goes when all
+		// that is in it rests, one cell at a time, and stays when that takes too long.
+		//
+		// @param world Any shard of the world.
+		// @return The number of the order, or nothing with a reason.
+		std::optional<uint64_t>
+		MoveCell(core::Name world, const CellUnit &unit, uint32_t shard, std::string &reason);
+
+		// What became of those orders, or null for a world that is not distributed.
+		const CellMover *MovesOf(core::Name world) const;
+
 		// The table of a distributed world, or null.
 		const CellTable *TableOf(core::Name world) const;
 
@@ -396,6 +407,10 @@ namespace engine::world {
 			uint64_t Applied = 0;
 			// What it is told first, because the log no longer goes back far enough.
 			std::vector<ShardTransfer> Repair;
+			// The cell it has staged, and how many bytes of that.
+			uint64_t StagedMove = 0;
+			uint64_t StagedBytes = 0;
+			bool StagedWhole = false;
 		};
 		struct DistributedWorld {
 			CellTable Table;
@@ -403,6 +418,7 @@ namespace engine::world {
 			// What the first shard to answer had loaded.
 			std::optional<uint64_t> Authored;
 			ShardTransferLog Log;
+			CellMover Mover;
 			// Blocks of handles given out. Never one twice.
 			uint32_t Blocks = 0;
 		};
@@ -415,6 +431,8 @@ namespace engine::world {
 		//
 		// @return Whether there is any reason to send it.
 		bool FillSettle(TickExchangeCommand &command);
+		// Decides about a cell both of its shards are ready to pass over.
+		void DecideCells();
 		// Decides about what the shards offered at the end of a tick.
 		void TakeOffers(std::vector<ShardOffer> &offers, const std::function<bool(core::Name)> &ticks);
 		// Forgets what no shard can lose any more.
