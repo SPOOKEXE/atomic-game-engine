@@ -188,6 +188,21 @@ namespace engine::inputactions {
 		bool On = false;
 	};
 
+	// What a modifier remembers for a person who may let go of it early.
+	//
+	// It counts as held while it is stuck or was just let go, and either way for as long
+	// as a chord it began is on. The end of that chord spends it.
+	//
+	// @since v0.28
+	struct ModifierState {
+		// When it was let go, in simulation time. Negative when that no longer matters.
+		double LeftAt = -1.0;
+		// Whether a tap left it held.
+		bool Stuck = false;
+		// Whether a chord went on with it since it was pressed.
+		bool Used = false;
+	};
+
 	// What one action remembers, and its latest answer.
 	//
 	// @since v0.28
@@ -242,6 +257,7 @@ namespace engine::inputactions {
 		//@{
 		std::vector<BindingState> Bindings;
 		std::vector<ActionState> Actions;
+		std::vector<ModifierState> Modifiers;
 		//@}
 		// Whether nothing here changes until an input or a commit does.
 		bool Settled = false;

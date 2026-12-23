@@ -15,10 +15,10 @@ properties = 4982
 enums = 137
 functions = 296
 
-services = 26
-service_methods = 274
+services = 27
+service_methods = 310
 service_properties = 14
-service_signals = 36
+service_signals = 46
 
 ["components"."ecs.AttributeTable"]
 name = "ecs.AttributeTable"
@@ -1415,7 +1415,7 @@ described = false
 ["components"."inputactions.WorldActions"]
 name = "inputactions.WorldActions"
 kind = "Data"
-size = 39600
+size = 40808
 alignment = 8
 trivial = false
 serialisable = true
@@ -70453,6 +70453,256 @@ languages = ["Luau", "JavaScript"]
 name = "UrlEncode"
 kind = "Method"
 languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"]
+name = "InputActionService"
+availability = "Always"
+languages = ["Luau", "JavaScript"]
+required_capabilities = ["input"]
+surface = true
+method_count = 36
+property_count = 0
+signal_count = 10
+
+["services"."InputActionService"."methods"."GetActionValue"]
+name = "GetActionValue"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."GetActionState"]
+name = "GetActionState"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."IsActionActive"]
+name = "IsActionActive"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."GetActionSignal"]
+name = "GetActionSignal"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."GetActions"]
+name = "GetActions"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."AddMap"]
+name = "AddMap"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."CreateAction"]
+name = "CreateAction"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."RemoveAction"]
+name = "RemoveAction"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."CreateContext"]
+name = "CreateContext"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."RemoveContext"]
+name = "RemoveContext"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."AddBinding"]
+name = "AddBinding"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."RemoveBinding"]
+name = "RemoveBinding"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."PushContext"]
+name = "PushContext"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."PopContext"]
+name = "PopContext"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."EnableContext"]
+name = "EnableContext"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."GetActiveContexts"]
+name = "GetActiveContexts"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."GetLocalPlayers"]
+name = "GetLocalPlayers"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."AddLocalPlayer"]
+name = "AddLocalPlayer"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."RemoveLocalPlayer"]
+name = "RemoveLocalPlayer"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."GetDevices"]
+name = "GetDevices"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."AssignDevice"]
+name = "AssignDevice"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."GetBindings"]
+name = "GetBindings"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."GetBindingDisplay"]
+name = "GetBindingDisplay"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."SetBinding"]
+name = "SetBinding"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."ResetBindings"]
+name = "ResetBindings"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."GetConflicts"]
+name = "GetConflicts"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."BeginRebind"]
+name = "BeginRebind"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."ResolveRebind"]
+name = "ResolveRebind"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."CancelRebind"]
+name = "CancelRebind"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."GetRebind"]
+name = "GetRebind"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."GetAccessibility"]
+name = "GetAccessibility"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."SetAccessibility"]
+name = "SetAccessibility"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."OpenControls"]
+name = "OpenControls"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."SetControl"]
+name = "SetControl"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."ReleaseControls"]
+name = "ReleaseControls"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."CloseControls"]
+name = "CloseControls"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."signals"."ActionStarted"]
+name = "ActionStarted"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+filter = "ActionStarted"
+
+["services"."InputActionService"."signals"."ActionPerformed"]
+name = "ActionPerformed"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+filter = "ActionPerformed"
+
+["services"."InputActionService"."signals"."ActionChanged"]
+name = "ActionChanged"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+filter = "ActionChanged"
+
+["services"."InputActionService"."signals"."ActionCompleted"]
+name = "ActionCompleted"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+filter = "ActionCompleted"
+
+["services"."InputActionService"."signals"."ActionCancelled"]
+name = "ActionCancelled"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+filter = "ActionCancelled"
+
+["services"."InputActionService"."signals"."DeviceAssigned"]
+name = "DeviceAssigned"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+filter = "DeviceAssigned"
+
+["services"."InputActionService"."signals"."DeviceUnassigned"]
+name = "DeviceUnassigned"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+filter = "DeviceUnassigned"
+
+["services"."InputActionService"."signals"."DeviceActivated"]
+name = "DeviceActivated"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+filter = "DeviceActivated"
+
+["services"."InputActionService"."signals"."BindingsChanged"]
+name = "BindingsChanged"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+filter = "BindingsChanged"
+
+["services"."InputActionService"."signals"."RebindChanged"]
+name = "RebindChanged"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+filter = "RebindChanged"
 
 ["services"."MaskService"]
 name = "MaskService"

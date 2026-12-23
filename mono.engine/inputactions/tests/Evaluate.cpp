@@ -574,11 +574,18 @@ TEST_CASE("one timed fixture gives one set of tick samples at every frame rate",
 			R"({"name": "A", "bindings": ["keyboard/a"]},
 			   {"name": "Double", "bindings": [{"control": "keyboard/a", "interaction": {"type": "MultiTap", "ticks": 6}}]},
 			   {"name": "Long", "bindings": [{"control": "keyboard/b", "interaction": {"type": "Hold", "ticks": 5}}]},
+			   {"name": "Late", "bindings": [{"control": "keyboard/b", "modifiers": ["keyboard/a"]}]},
 			   {"name": "Turn", "type": "Vector2", "bindings": ["mouse/delta"]})"
 		);
+		// A is up again before B goes down, which this person's settings allow for.
+		InputProfile early;
+		early.Access.ChordSeconds = 0.05f;
+		REQUIRE(bench.Actions.SetProfile(0, early));
+		bench.Tick();
 		const DeviceRegistry devices;
 		const double start = bench.Elapsed;
 		std::string samples;
+		bool late = false;
 		size_t next = 0;
 		double now = 0.0;
 		double accumulated = 0.0;
@@ -612,7 +619,8 @@ TEST_CASE("one timed fixture gives one set of tick samples at every frame rate",
 				accumulated -= TICK;
 				bench.Tick();
 				samples += std::to_string(bench.Actions.Tick()) + ":";
-				for (const char *name : {"A", "Double", "Long"})
+				late = late || bench.On("Late");
+				for (const char *name : {"A", "Double", "Long", "Late"})
 					samples +=
 						std::to_string(bench.Of(name).Performed) + std::to_string(bench.On(name)) + " ";
 				samples += std::to_string(bench.Of("Turn").Value.AsVector2().X) + "\n";
@@ -630,6 +638,31 @@ TEST_CASE("one timed fixture gives one set of tick samples at every frame rate",
 			CHECK(trace[row].WaitedSeconds > -1e-4);
 			CHECK(trace[row].WaitedSeconds < TICK + 1e-4);
 		}
+		CHECK(late);
+		// The spread is of those same waits, and a frame is all an event waits before a
+		// tick could take it, or a tick when frames are shorter.
+		const TracedWaits waits = bench.Actions.TraceWaits();
+		CHECK(waits.ToTickEnd.Events == traced);
+		CHECK(waits.ToTick.Events == traced);
+		CHECK(waits.ToTickEnd.Worst < TICK + 1e-4);
+		CHECK(waits.ToTick.Worst < 0.031 + TICK + 1e-4);
+		const auto check = [&](const WaitSpread &spread, double TracedEvent::*wait) {
+			CHECK(spread.P50 > 0.0);
+			CHECK(spread.P50 <= spread.P95);
+			CHECK(spread.P95 <= spread.P99);
+			CHECK(spread.P99 <= spread.Worst);
+			const auto within = [&](double limit) {
+				const auto count = std::ranges::count_if(trace, [&](const TracedEvent &event) {
+					return event.*wait >= 0.0 && event.*wait <= limit;
+				});
+				return static_cast<double>(count) / static_cast<double>(traced);
+			};
+			CHECK(within(spread.P95) >= 0.95);
+			CHECK(within(spread.P50) >= 0.5);
+			CHECK(within(spread.P50 * 0.999) < 0.51);
+		};
+		check(waits.ToTick, &TracedEvent::ReachedSeconds);
+		check(waits.ToTickEnd, &TracedEvent::WaitedSeconds);
 		// What every rate has reached.
 		return samples.substr(0, samples.find("\n125:"));
 	};
@@ -1095,6 +1128,211 @@ TEST_CASE("toggling is honoured where the author allowed it", "[inputactions]") 
 	CHECK(bench.Actions.EnableContext(0, "Gameplay", true));
 	bench.Tick();
 	CHECK_FALSE(bench.On("Crouch"));
+}
+
+TEST_CASE("each player's own chord settings decide when a modifier counts", "[inputactions]") {
+	// The same map and the same presses for two pads.
+	Bench bench(
+		R"({"name": "Special", "bindings": [{"control": "gamepad/button/east", "modifiers": ["gamepad/button/leftshoulder"]}]},
+		   {"name": "Slow", "bindings": [{"control": "gamepad/button/north", "modifiers": ["gamepad/trigger/left"],
+										  "interaction": {"type": "Hold", "ticks": 30}}]},
+		   {"name": "Block", "bindings": ["gamepad/button/leftshoulder"]})"
+	);
+	InputActions &actions = bench.Actions;
+	const auto rows = [&](const std::function<void(scene::ControllerSlot &)> &change) {
+		for (size_t index = 0; index < 2; index++)
+			change(bench.Pads.Slots[index]);
+		bench.Feed();
+	};
+	const auto bit = [](scene::ControllerButton button) { return 1u << static_cast<uint32_t>(button); };
+	const uint32_t east = bit(scene::ControllerButton::B);
+	const uint32_t north = bit(scene::ControllerButton::Y);
+	const uint32_t shoulder = bit(scene::ControllerButton::LeftShoulder);
+	const auto press = [&](uint32_t buttons, bool down) {
+		rows([&](scene::ControllerSlot &pad) {
+			pad.Buttons =
+				static_cast<decltype(pad.Buttons)>(down ? pad.Buttons | buttons : pad.Buttons & ~buttons);
+		});
+	};
+	const auto on = [&](std::string_view name) {
+		return std::pair(bench.Of(name, 0).Value.AsBoolean(), bench.Of(name, 1).Value.AsBoolean());
+	};
+	REQUIRE(actions.ActivateSlot(1));
+	rows([](scene::ControllerSlot &pad) { pad.Connected = pad.Mapped = true; });
+	REQUIRE(actions.AssignDevice(actions.Devices().At(FIRST_PAD_DEVICE).Handle, 0));
+	REQUIRE(actions.AssignDevice(actions.Devices().At(FIRST_PAD_DEVICE + 1).Handle, 1));
+	bench.Tick();
+	const auto tap = [&](uint32_t buttons) {
+		press(buttons, true);
+		bench.Tick(2);
+		press(buttons, false);
+		bench.Tick();
+	};
+	using Both = std::pair<bool, bool>;
+
+	SECTION("a tapped modifier stays for one chord") {
+		InputProfile sticky;
+		sticky.Access.StickyModifiers = true;
+		REQUIRE(actions.SetProfile(1, sticky));
+		bench.Tick();
+		tap(shoulder);
+		// A frame shows the tap itself, once.
+		actions.AdvanceFrame();
+		bench.Tick(200);
+		CHECK(on("Block") == Both{false, false});
+		press(east, true);
+		bench.Tick();
+		CHECK(on("Special") == Both{false, true});
+		actions.AdvanceFrame();
+		CHECK(on("Special") == Both{false, true});
+		bench.Tick(60);
+		CHECK(on("Special") == Both{false, true});
+		press(east, false);
+		bench.Tick();
+		CHECK(on("Special") == Both{false, false});
+		press(east, true);
+		bench.Tick();
+		CHECK(on("Special") == Both{false, false});
+		press(east, false);
+
+		// A second tap takes it back, and a chord pressed the usual way leaves none.
+		tap(shoulder);
+		tap(shoulder);
+		press(east, true);
+		bench.Tick();
+		CHECK(on("Special") == Both{false, false});
+		press(east, false);
+		press(shoulder, true);
+		press(east, true);
+		bench.Tick();
+		CHECK(on("Special") == Both{true, true});
+		press(east, false);
+		press(shoulder, false);
+		bench.Tick();
+		press(east, true);
+		bench.Tick();
+		CHECK(on("Special") == Both{false, false});
+		press(east, false);
+
+		// Losing the device or the focus lets go of it too.
+		tap(shoulder);
+		bench.Input.Focused = false;
+		bench.Feed();
+		bench.Input.Focused = true;
+		bench.Feed();
+		press(east, true);
+		bench.Tick();
+		CHECK(on("Special") == Both{false, false});
+	}
+	SECTION("a modifier let go early counts for its time and for the whole chord") {
+		InputProfile early;
+		early.Access.ChordSeconds = 0.2f;
+		REQUIRE(actions.SetProfile(0, early));
+		bench.Tick();
+		// Twelve ticks are 0.2 s. The tick after them is late.
+		for (const int wait : {11, 12}) {
+			INFO("ticks " << wait);
+			press(shoulder, true);
+			bench.Tick();
+			press(shoulder, false);
+			bench.Tick(1 + wait);
+			press(east, true);
+			bench.Tick();
+			CHECK(on("Special") == Both{wait < 12, false});
+			bench.Tick(40);
+			CHECK(on("Special") == Both{wait < 12, false});
+			press(east, false);
+			bench.Tick();
+			CHECK(on("Special") == Both{false, false});
+			press(east, true);
+			bench.Tick();
+			CHECK(on("Special") == Both{false, false});
+			press(east, false);
+			bench.Tick();
+		}
+		// A trigger is a modifier as well, and a hold as long as any other is reached.
+		rows([](scene::ControllerSlot &pad) { pad.Axes[4] = 1.0f; });
+		bench.Tick();
+		rows([](scene::ControllerSlot &pad) { pad.Axes[4] = 0.0f; });
+		bench.Tick(3);
+		press(north, true);
+		bench.Tick(29);
+		CHECK(on("Slow") == Both{false, false});
+		bench.Tick(5);
+		CHECK(on("Slow") == Both{true, false});
+		press(north, false);
+		bench.Tick();
+
+		// The context goes while the chord is on, and nothing of it is left over.
+		press(shoulder, true);
+		bench.Tick();
+		press(shoulder, false);
+		press(east, true);
+		bench.Tick();
+		CHECK(on("Special") == Both{true, false});
+		REQUIRE(actions.EnableContext(0, "Gameplay", false));
+		bench.Tick();
+		press(east, false);
+		REQUIRE(actions.EnableContext(0, "Gameplay", true));
+		bench.Tick(2);
+		press(east, true);
+		bench.Tick();
+		CHECK(on("Special") == Both{false, false});
+	}
+}
+
+TEST_CASE("an exact binding hears a modifier that was let go early", "[inputactions]") {
+	Bench bench(
+		R"({"name": "Save", "bindings": [{"control": "keyboard/s", "modifiers": ["keyboard/leftcontrol"]}]},
+		   {"name": "Back", "bindings": [{"control": "keyboard/s", "exact": true}]})"
+	);
+	InputProfile profile;
+	profile.Access.ChordSeconds = 0.1f;
+	REQUIRE(bench.Actions.SetProfile(0, profile));
+	bench.Tick();
+	(void)bench.Heard();
+	bench.Tap(KeyCode::LeftControl);
+	bench.Tick();
+	bench.Key(KeyCode::S, true);
+	// Past the time, the chord still has the key.
+	bench.Tick(30);
+	bench.Key(KeyCode::S, false);
+	bench.Tick(2);
+	CHECK(bench.Heard() == "Save:Started Save:Performed Save:Completed");
+	bench.Tap(KeyCode::S);
+	bench.Tick(2);
+	CHECK(bench.Heard() == "Back:Started Back:Performed Back:Completed");
+	// Nobody pressing anything, it has gone quiet again.
+	bench.Tap(KeyCode::LeftControl);
+	bench.Tick(20);
+	const uint64_t passes = bench.Actions.Counters().Passes;
+	bench.Tick(20);
+	CHECK(bench.Actions.Counters().Passes == passes);
+}
+
+TEST_CASE("an authored context is a one-handed scheme each player may have", "[inputactions]") {
+	// Another action holds the other keys, in a context that takes them first.
+	Bench bench(
+		R"({"name": "OneHandWalk", "type": "Vector2", "contexts": ["OneHanded"], "bindings": [
+			   {"scheme": "OneHanded", "up": "keyboard/i", "down": "keyboard/k", "left": "keyboard/j", "right": "keyboard/l"}]},
+		   {"name": "Walk", "type": "Vector2", "bindings": [
+			   {"up": "keyboard/w", "down": "keyboard/s", "left": "keyboard/a", "right": "keyboard/d"},
+			   {"action": "OneHandWalk"}]},
+		   {"name": "Kick", "bindings": ["keyboard/k"]})",
+		R"({"name": "Gameplay", "active": true}, {"name": "OneHanded", "priority": 5})"
+	);
+	bench.Key(KeyCode::K, true);
+	bench.Tick();
+	CHECK(bench.On("Kick"));
+	CHECK(bench.Of("Walk").Value.Magnitude() == 0.0f);
+	bench.Key(KeyCode::K, false);
+	bench.Tick();
+	REQUIRE(bench.Actions.EnableContext(0, "OneHanded", true));
+	bench.Tick();
+	bench.Key(KeyCode::K, true);
+	bench.Tick();
+	CHECK_FALSE(bench.On("Kick"));
+	CHECK(bench.Of("Walk").Value.AsVector2() == core::Vector2{0.0f, -1.0f});
 }
 
 TEST_CASE("a quiet player costs no evaluation", "[inputactions]") {

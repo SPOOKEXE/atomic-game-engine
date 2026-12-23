@@ -7423,6 +7423,8 @@ declare interface InputAccessibility {
 	InvertMouseY?: boolean;
 	HoldScale?: number;
 	RepeatScale?: number;
+	StickyModifiers?: boolean;
+	ChordSeconds?: number;
 }
 
 declare interface InputActionSignal {

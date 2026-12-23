@@ -21,7 +21,9 @@ namespace engine::inputactions {
 		}
 	}
 
-	Plan::Plan(MapDefinition map, std::span<const std::string> toggles) : Definition(std::move(map)) {
+	Plan::Plan(MapDefinition map, const Accessibility &access)
+		: StickyModifiers(access.StickyModifiers), ChordSeconds(static_cast<double>(access.ChordSeconds)),
+		  Definition(std::move(map)) {
 		for (auto &row : Digital)
 			row.fill(NO_INDEX);
 		KeyboardModifiers.fill(NO_INDEX);
@@ -42,13 +44,14 @@ namespace engine::inputactions {
 			row.Kind = action.Kind;
 			row.Combine = action.Combine;
 			row.Consume = action.Consume;
-			row.Toggled = action.Toggleable && std::ranges::count(toggles, action.Name) > 0;
+			row.Toggled = action.Toggleable && std::ranges::count(access.Toggles, action.Name) > 0;
 			row.FirstContext = static_cast<uint32_t>(ActionContexts.size());
 			row.ContextCount = static_cast<uint8_t>(action.Contexts.size());
 			for (const std::string &context : action.Contexts)
 				ActionContexts.push_back(FindContext(core::Name(context)));
 		}
 
+		const bool early = StickyModifiers || ChordSeconds > 0.0;
 		bool exact = false;
 		for (size_t index = 0; index < Definition.Actions.size(); index++) {
 			const ActionDefinition &action = Definition.Actions[index];
@@ -75,8 +78,13 @@ namespace engine::inputactions {
 						Parts.push_back(Intern(path));
 				}
 				row.ModifierCount = static_cast<uint8_t>(binding.Modifiers.size());
-				for (const std::string &path : binding.Modifiers)
-					Parts.push_back(Intern(path));
+				for (const std::string &path : binding.Modifiers) {
+					const uint16_t control = Intern(path);
+					Parts.push_back(control);
+					if (!early || control == NO_INDEX || Controls[control].Modifier != NO_INDEX) continue;
+					Controls[control].Modifier = static_cast<uint16_t>(Modifiers.size());
+					Modifiers.push_back(control);
+				}
 				row.FirstProcessor = static_cast<uint32_t>(Processors.size());
 				row.ProcessorCount = static_cast<uint8_t>(binding.Processors.size());
 				for (const ProcessorDefinition &processor : binding.Processors) {

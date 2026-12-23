@@ -34,11 +34,14 @@ namespace client {
 			bool Accessibility::*Flag = nullptr;
 			float Accessibility::*Number = nullptr;
 			std::span<const float> Steps{};
+			// Whether the number is a time. The others are parts of the game's own.
+			bool Seconds = false;
 		};
 		constexpr std::array<float, 6> DEADZONES{-1.0f, 0.05f, 0.1f, 0.2f, 0.3f, 0.4f};
 		constexpr std::array<float, 7> SENSITIVITIES{0.25f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 3.0f};
 		constexpr std::array<float, 5> STRETCHES{0.5f, 1.0f, 1.5f, 2.0f, 4.0f};
-		constexpr std::array<Setting, 8> SETTINGS{{
+		constexpr std::array<float, 6> CHORD_TIMES{0.0f, 0.1f, 0.2f, 0.3f, 0.5f, 1.0f};
+		constexpr std::array<Setting, 10> SETTINGS{{
 			{"SWAP STICKS", &Accessibility::SwapSticks},
 			{"INVERT STICK UP/DOWN", &Accessibility::InvertStickY},
 			{"INVERT MOUSE UP/DOWN", &Accessibility::InvertMouseY},
@@ -47,6 +50,8 @@ namespace client {
 			{"MOUSE SENSITIVITY", nullptr, &Accessibility::MouseSensitivity, SENSITIVITIES},
 			{"HOLD AND TAP TIME", nullptr, &Accessibility::HoldScale, STRETCHES},
 			{"REPEAT TIME", nullptr, &Accessibility::RepeatScale, STRETCHES},
+			{"TAP A MODIFIER TO HOLD IT", &Accessibility::StickyModifiers},
+			{"MODIFIER COUNTS AFTER RELEASE", nullptr, &Accessibility::ChordSeconds, CHORD_TIMES, true},
 		}};
 
 		std::string Upper(std::string_view text) {
@@ -60,9 +65,13 @@ namespace client {
 		std::string Shown(const Accessibility &access, const Setting &setting) {
 			if (setting.Flag != nullptr) return access.*setting.Flag ? "ON" : "OFF";
 			const float value = access.*setting.Number;
-			if (value < 0.0f) return "THE GAME'S";
+			if (value < 0.0f) return "GAME DEFAULT";
+			if (setting.Seconds && value == 0.0f) return "OFF";
 			char text[24];
-			(void)std::snprintf(text, sizeof(text), "%.0f%%", static_cast<double>(value) * 100.0);
+			if (setting.Seconds)
+				(void)std::snprintf(text, sizeof(text), "%.1f S", static_cast<double>(value));
+			else
+				(void)std::snprintf(text, sizeof(text), "%.0f%%", static_cast<double>(value) * 100.0);
 			return text;
 		}
 
@@ -243,7 +252,7 @@ namespace client {
 			break;
 		case Purpose::ResetAll:
 			(void)actions.SetProfile(Slot, {});
-			Said = "EVERYTHING IS THE GAME'S OWN AGAIN";
+			Said = "EVERYTHING IS THE GAME DEFAULT AGAIN";
 			break;
 		case Purpose::Back:
 			Shown = false;
@@ -315,7 +324,7 @@ namespace client {
 		for (const ControlsRow &row : menu.Rows())
 			rows.push_back(row.Text);
 		const std::string footer(
-			menu.Message().empty() ? std::string_view("UP/DOWN  ENTER  DELETE: THE GAME'S OWN  ESC")
+			menu.Message().empty() ? std::string_view("UP/DOWN  ENTER  DELETE: GAME DEFAULT  ESC")
 								   : menu.Message()
 		);
 		DrawMenuPanel(image, "CONTROLS", rows, menu.Selected(), footer, 420);

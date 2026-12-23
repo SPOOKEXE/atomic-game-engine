@@ -32,6 +32,8 @@ namespace engine::inputactions {
 			fields.Flag("invertMouseY", read.InvertMouseY);
 			fields.Number("holdScale", read.HoldScale);
 			fields.Number("repeatScale", read.RepeatScale);
+			fields.Flag("stickyModifiers", read.StickyModifiers);
+			fields.Number("chordSeconds", read.ChordSeconds);
 			fields.RefuseTheRest();
 			for (MapIssue &issue : found)
 				report.Warn(std::move(issue.Where), std::move(issue.Message));
@@ -142,6 +144,7 @@ namespace engine::inputactions {
 		within(access.MouseSensitivity, 0.05f, 10.0f, 1.0f);
 		within(access.HoldScale, 0.25f, 8.0f, 1.0f);
 		within(access.RepeatScale, 0.25f, 8.0f, 1.0f);
+		within(access.ChordSeconds, 0.0f, 2.0f, 0.0f);
 		return access;
 	}
 
@@ -242,6 +245,8 @@ namespace engine::inputactions {
 		flag("invertMouseY", access.InvertMouseY);
 		number("holdScale", access.HoldScale, plain.HoldScale);
 		number("repeatScale", access.RepeatScale, plain.RepeatScale);
+		flag("stickyModifiers", access.StickyModifiers);
+		number("chordSeconds", access.ChordSeconds, plain.ChordSeconds);
 		if (!settings.empty()) root["accessibility"] = std::move(settings);
 		root["bindings"] = Json::array();
 		for (const BindingOverride &changed : profile.Overrides) {

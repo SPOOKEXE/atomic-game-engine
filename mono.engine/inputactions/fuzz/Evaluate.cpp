@@ -27,6 +27,7 @@ namespace {
 			{"name": "Back", "contexts": ["Menu"], "bindings": [{"control": "keyboard/b", "modifiers": ["keyboard/leftshift"]}, "gamepad/button/east"]},
 			{"name": "Trick", "bindings": [{"sequence": ["keyboard/a", "keyboard/b", "keyboard/a"], "stepTicks": 20}]},
 			{"name": "Steer", "type": "Scalar", "aggregation": "Sum", "bindings": [{"control": "virtual/Pad/One/Stick"}, "gamepad/trigger/left"]},
+			{"name": "Dash", "bindings": [{"control": "keyboard/b", "modifiers": ["keyboard/a"]}, {"control": "gamepad/button/south", "modifiers": ["gamepad/trigger/left"], "exact": true}]},
 			{"name": "Echo", "bindings": [{"action": "Tap"}]}]})";
 
 	struct Reader {
@@ -92,7 +93,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 	};
 	while (in.Size > 0) {
 		const uint8_t step = in.Next();
-		switch (step % 14) {
+		switch (step % 15) {
 		case 0: {
 			PhysicalEvent event;
 			event.Device = {in.Next(), in.Next()};
@@ -165,6 +166,13 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 				(void)actions.DeactivateSlot(in.Next());
 			(void)actions.AssignDevice(actions.Devices().At(in.Next() % MAXIMUM_DEVICES).Handle, in.Next());
 			break;
+		case 13: {
+			InputProfile profile;
+			profile.Access.StickyModifiers = (step & 16) != 0;
+			profile.Access.ChordSeconds = in.Number();
+			(void)actions.SetProfile(in.Next() % MAXIMUM_SLOTS, std::move(profile));
+			break;
+		}
 		default:
 			if ((step & 16) != 0)
 				(void)actions.BeginRebind(0, "Tap", "", {.TimeoutTicks = in.Next()}, reason);

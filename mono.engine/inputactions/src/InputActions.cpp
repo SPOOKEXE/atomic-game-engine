@@ -446,6 +446,7 @@ namespace engine::inputactions {
 		}
 		for (uint8_t slot = 0; slot < Slots.size(); slot++) {
 			if (!Slots[slot].Active) continue;
+			std::ranges::fill(Slots[slot].Tick.Modifiers, ModifierState{});
 			Refresh(slot, false);
 			Pass(slot, false, {NO_INDEX, true});
 			Gate(Slots[slot]);
@@ -989,6 +990,7 @@ namespace engine::inputactions {
 				if (!Slots[slot].Active || !concerns(slot)) continue;
 				ActionView &view = frame ? Slots[slot].Frame : Slots[slot].Tick;
 				std::ranges::fill(view.Tapped, uint8_t{0});
+				std::ranges::fill(view.Modifiers, ModifierState{});
 				Refresh(slot, frame);
 				if (!frame) Pass(slot, false, {NO_INDEX, true});
 				// The tick has still to say what became of it.
@@ -1073,6 +1075,8 @@ namespace engine::inputactions {
 			const ActionValue level =
 				LevelOf(index, plan.Controls[control], frame ? FrameLevels : TickLevels);
 			if (level == view.Levels[control]) return;
+			if (!frame && plan.Controls[control].Modifier != NO_INDEX)
+				FollowModifier(view, plan, control, level, event.Kind == PhysicalEventKind::Cancel);
 			view.Levels[control] = level;
 			view.Settled = false;
 			changed = control;
@@ -1105,6 +1109,8 @@ namespace engine::inputactions {
 		const PhysicalEvent &event = queued.Event;
 		TracedEvent traced{event, TickNumber, NO_SLOT, false, queued.Processed};
 		if (queued.Due > 0.0) traced.WaitedSeconds = TickEnd - queued.Due;
+		if (event.Nanoseconds != 0 && PreviousNanoseconds >= event.Nanoseconds)
+			traced.ReachedSeconds = static_cast<double>(PreviousNanoseconds - event.Nanoseconds) * 1e-9;
 		if (event.Kind != PhysicalEventKind::FocusLost && event.Kind != PhysicalEventKind::FocusGained)
 			traced.Slot = Registry.At(event.Device.Index).Slot;
 		if (const SlotState *slot = Slot(traced.Slot); slot != nullptr && event.Control.IsValid()) {
@@ -1128,6 +1134,26 @@ namespace engine::inputactions {
 		Traced = on ? std::vector<TracedEvent>(TRACE_CAPACITY) : std::vector<TracedEvent>();
 	}
 
+	TracedWaits InputActions::TraceWaits() const {
+		const size_t held = std::min<size_t>(Traced.size(), TracedCount);
+		std::vector<double> waits;
+		waits.reserve(held);
+		const auto spread = [&](double TracedEvent::*wait) {
+			waits.clear();
+			for (const TracedEvent &event : std::span(Traced).first(held)) {
+				// A tick's grace may put an event a hair past its end.
+				if (event.*wait > -1e-4) waits.push_back(std::max(event.*wait, 0.0));
+			}
+			WaitSpread out;
+			if (waits.empty()) return out;
+			std::ranges::sort(waits);
+			const auto rank = [&](size_t percent) { return waits[(waits.size() * percent + 99) / 100 - 1]; };
+			out = {waits.size(), rank(50), rank(95), rank(99), waits.back()};
+			return out;
+		};
+		return {spread(&TracedEvent::ReachedSeconds), spread(&TracedEvent::WaitedSeconds)};
+	}
+
 	// --- committing ------------------------------------------------------------
 
 	void InputActions::Commit() {
@@ -1146,7 +1172,7 @@ namespace engine::inputactions {
 		slot.Orphans.clear();
 		MapDefinition applied = ApplyProfile(Merged, slot.Profile, slot.Orphans);
 		const std::shared_ptr<const Plan> before = std::move(slot.Compiled);
-		slot.Compiled = std::make_shared<const Plan>(std::move(applied), slot.Profile.Access.Toggles);
+		slot.Compiled = std::make_shared<const Plan>(std::move(applied), slot.Profile.Access);
 		const Plan &plan = *slot.Compiled;
 
 		ActionView old = std::move(slot.Tick);
@@ -1160,6 +1186,7 @@ namespace engine::inputactions {
 			view->Consumed.assign(controls, 0);
 			view->Bindings.assign(plan.Bindings.size(), {});
 			view->Actions.assign(plan.Actions.size(), {});
+			view->Modifiers.assign(plan.Modifiers.size(), {});
 			for (size_t control = 0; control < controls; control++) {
 				if (const ControlDescription *row = plan.Controls[control].Row; row != nullptr)
 					view->Motion[control].Kind = row->Kind;
@@ -1178,6 +1205,13 @@ namespace engine::inputactions {
 		Refresh(index, true);
 		if (before == nullptr) return;
 
+		for (size_t modifier = 0; modifier < before->Modifiers.size(); modifier++) {
+			const uint16_t now = plan.FindControl(before->Controls[before->Modifiers[modifier]].Id);
+			if (now == NO_INDEX || plan.Controls[now].Modifier == NO_INDEX) continue;
+			ModifierState &state = slot.Tick.Modifiers[plan.Controls[now].Modifier];
+			state = old.Modifiers[modifier];
+			state.Stuck = state.Stuck && plan.StickyModifiers;
+		}
 		// An action whose definition did not change goes on as it was, so adding one
 		// does not stop somebody walking.
 		for (size_t action = 0; action < before->Actions.size(); action++) {
@@ -1267,9 +1301,11 @@ namespace engine::inputactions {
 			const bool live = slot.Entry[action] != NOT_LIVE;
 			if (live == state.Live) continue;
 			const auto bindings = std::span(slot.Tick.Bindings).subspan(row.FirstBinding, row.BindingCount);
-			for (BindingState &binding : bindings) {
-				binding = {};
-				binding.Gated = true;
+			for (size_t offset = 0; offset < bindings.size(); offset++) {
+				if (bindings[offset].Down)
+					SpendModifiers(slot.Tick, plan, plan.Bindings[row.FirstBinding + offset]);
+				bindings[offset] = {};
+				bindings[offset].Gated = true;
 			}
 			const ActionState was = state;
 			state = {};
@@ -1308,6 +1344,7 @@ namespace engine::inputactions {
 			binding = {};
 			binding.Gated = true;
 		}
+		std::ranges::fill(slot.Tick.Modifiers, ModifierState{});
 		slot.Tick.Settled = false;
 	}
 
@@ -1403,6 +1440,7 @@ namespace engine::inputactions {
 			// Same sizes, so the copy reuses what is there.
 			view.Bindings = slot.Tick.Bindings;
 			view.Actions = slot.Tick.Actions;
+			view.Modifiers = slot.Tick.Modifiers;
 			if (slot.Rebind.Phase != RebindPhase::Capturing) Pass(index, true, {});
 			bool quiet = view.Settled;
 			for (size_t control = 0; control < plan.Controls.size(); control++) {

@@ -68,6 +68,13 @@ namespace engine::inputactions {
 		float HoldScale = 1.0f;
 		// Stretches the delay and the interval of every repeat.
 		float RepeatScale = 1.0f;
+		// A modifier that is tapped alone counts as held until the chord it is for has
+		// been pressed and let go, or until it is tapped again.
+		bool StickyModifiers = false;
+		// How long after it is let go a modifier still counts for a chord, in simulation
+		// time, for a person who cannot hold two controls at once. Zero wants them
+		// together.
+		float ChordSeconds = 0.0f;
 
 		// Whether two settings are the same.
 		bool operator==(const Accessibility &) const = default;

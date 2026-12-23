@@ -11,11 +11,11 @@
 #include <engine/core/Name.hpp>
 #include <engine/inputactions/Control.hpp>
 #include <engine/inputactions/Map.hpp>
+#include <engine/inputactions/Profile.hpp>
 
 #include <array>
 #include <cstdint>
 #include <optional>
-#include <span>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -33,6 +33,8 @@ namespace engine::inputactions {
 		ControlId Id;
 		// Its catalogue row, or null for a virtual one.
 		const ControlDescription *Row = nullptr;
+		// Its place in `Plan::Modifiers`, or `NO_INDEX`.
+		uint16_t Modifier = NO_INDEX;
 	};
 
 	// A processor with its curve points held by the plan.
@@ -135,8 +137,10 @@ namespace engine::inputactions {
 	  public:
 		// Compiles a normalized map.
 		//
-		// @param toggles Actions a person asked to toggle, honoured where allowed.
-		explicit Plan(MapDefinition map, std::span<const std::string> toggles = {});
+		// @param access What a person asked for: the actions to toggle, honoured where
+		//               allowed, and how a chord may be pressed. The rest of it is in
+		//               the map already, by `ApplyProfile`.
+		explicit Plan(MapDefinition map, const Accessibility &access = {});
 
 		// The definition this was made from, overrides included.
 		const MapDefinition &Source() const {
@@ -153,6 +157,15 @@ namespace engine::inputactions {
 		std::vector<uint16_t> Parts;
 		std::vector<uint16_t> ActionContexts;
 		std::vector<core::Vector2> Points;
+		//@}
+
+		// The controls some binding wants held with it, when this person may let go of
+		// one early. Empty for everybody else, who then pays nothing for it.
+		std::vector<uint16_t> Modifiers;
+		// `Accessibility`'s two ways to do that.
+		//@{
+		bool StickyModifiers = false;
+		double ChordSeconds = 0.0;
 		//@}
 
 		// The keyboard modifiers an `Exact` binding looks at, or `NO_INDEX`.

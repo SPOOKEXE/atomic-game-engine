@@ -103,8 +103,38 @@ namespace engine::inputactions {
 			return ActionValue::Neutral(kind);
 		}
 
+		std::span<const uint16_t> ModifiersOf(const Plan &plan, const PlanBinding &binding) {
+			return std::span(plan.Parts)
+				.subspan(binding.FirstPart + binding.PartCount, binding.ModifierCount);
+		}
+
 		uint8_t Saturated(uint8_t count, uint32_t more) {
 			return static_cast<uint8_t>(std::min<uint32_t>(count + more, MAXIMUM_TICK_COUNT));
+		}
+	}
+
+	void InputActions::FollowModifier(
+		ActionView &view, const Plan &plan, uint16_t control, const ActionValue &level, bool cancelled
+	) const {
+		ModifierState &state = view.Modifiers[plan.Controls[control].Modifier];
+		const bool down = level.Magnitude() >= RELEASE_LEVEL;
+		if (down == (view.Levels[control].Magnitude() >= RELEASE_LEVEL)) return;
+		// One that did its work, that somebody typed with, or that was tapped to let go
+		// of it is simply up.
+		const bool kept = !down && !state.Used && !state.Stuck && !cancelled && view.Processed[control] == 0;
+		if (!down) state.Stuck = kept && plan.StickyModifiers;
+		state.LeftAt = kept && plan.ChordSeconds > 0.0 ? TickEnd : -1.0;
+		state.Used = false;
+	}
+
+	void InputActions::SpendModifiers(ActionView &view, const Plan &plan, const PlanBinding &binding) {
+		if (view.Modifiers.empty()) return;
+		for (const uint16_t control : ModifiersOf(plan, binding)) {
+			if (control == NO_INDEX) continue;
+			// One that is still down has done its work, so letting go of it keeps nothing.
+			view.Modifiers[plan.Controls[control].Modifier] = {
+				-1.0, false, view.Levels[control].Magnitude() >= RELEASE_LEVEL
+			};
 		}
 	}
 
@@ -113,6 +143,8 @@ namespace engine::inputactions {
 		const Plan &Map;
 		ActionView &View;
 		uint64_t Tick;
+		// The end of that tick, in simulation time.
+		double Now;
 		Edge Cause;
 		uint32_t &NextOrder;
 		// Whether something here needs another look next tick.
@@ -150,20 +182,44 @@ namespace engine::inputactions {
 			return reading;
 		}
 
-		bool ModifiersHeld(const PlanBinding &binding, uint8_t entry) const {
-			const std::span<const uint16_t> wanted =
-				std::span(Map.Parts).subspan(binding.FirstPart + binding.PartCount, binding.ModifierCount);
+		// Whether a modifier that is up counts as held, for a person who may let go of
+		// it early.
+		bool Kept(uint16_t control) {
+			const uint16_t place = Map.Controls[control].Modifier;
+			if (place == NO_INDEX) return false;
+			const ModifierState &state = View.Modifiers[place];
+			if (state.Stuck) return true;
+			if (state.LeftAt < 0.0) return false;
+			if (state.Used) return true;
+			// Two sums of the same steps may differ in the last digits.
+			if (Now - state.LeftAt > Map.ChordSeconds + 1e-6) return false;
+			// It ends by itself, so somebody has to look.
+			Busy = true;
+			return true;
+		}
+
+		bool ModifiersHeld(const PlanBinding &binding, uint8_t entry) {
+			const std::span<const uint16_t> wanted = ModifiersOf(Map, binding);
 			for (const uint16_t control : wanted) {
 				const Reading reading = ReadPart(control, entry, binding.WhileProcessed);
-				if (!reading.Raw || reading.Hidden) return false;
+				if (reading.Hidden || control == NO_INDEX || (!reading.Raw && !Kept(control))) return false;
 			}
 			if (!binding.Exact) return true;
 			return std::ranges::none_of(Map.KeyboardModifiers, [&](uint16_t control) {
-				if (control == NO_INDEX || View.Levels[control].AsBoolean() == false) return false;
+				if (control == NO_INDEX || (!View.Levels[control].AsBoolean() && !Kept(control)))
+					return false;
 				// A binding to Shift itself does not forbid it.
 				const auto own = std::span(Map.Parts).subspan(binding.FirstPart, binding.PartCount);
 				return std::ranges::count(wanted, control) == 0 && std::ranges::count(own, control) == 0;
 			});
+		}
+
+		// Marks the modifiers of a chord that is on.
+		void UseModifiers(const PlanBinding &binding) {
+			if (View.Modifiers.empty()) return;
+			for (const uint16_t control : ModifiersOf(Map, binding)) {
+				if (control != NO_INDEX) View.Modifiers[Map.Controls[control].Modifier].Used = true;
+			}
 		}
 
 		// One direction less its opposite.
@@ -186,7 +242,7 @@ namespace engine::inputactions {
 		// Moves a sequence on by this pass's press.
 		//
 		// @return Whether the last step was just made.
-		bool StepSequence(const PlanBinding &binding, BindingState &state, uint8_t entry) const {
+		bool StepSequence(const PlanBinding &binding, BindingState &state, uint8_t entry) {
 			if (state.Count > 0 && Tick - state.MarkTick > binding.StepTicks) state.Count = 0;
 			if (Cause.Cancelling) state.Count = 0;
 			if (Cause.Control == NO_INDEX || Cause.Cancelling) return false;
@@ -346,6 +402,7 @@ namespace engine::inputactions {
 
 			if (binding.Shape == BindingShape::Sequence) {
 				if (stepped) {
+					SpendModifiers(View, Map, binding);
 					state.PulseTick = Tick;
 					out.Performed = 1;
 				}
@@ -373,6 +430,10 @@ namespace engine::inputactions {
 				}
 				const bool cancelled = Cause.Cancelling || hidden || state.Gated;
 				out.Cancelled = cancelled && state.Down && !level;
+				if (level)
+					UseModifiers(binding);
+				else if (state.Down)
+					SpendModifiers(View, Map, binding);
 				Interact(binding.Interaction, state, level, cancelled, out);
 				if (binding.Shape != BindingShape::Action) {
 					for (size_t part = 0; part < width && !out.Control.IsValid(); part++) {
@@ -391,9 +452,11 @@ namespace engine::inputactions {
 
 		void Take(const PlanBinding &binding, uint8_t entry) {
 			const size_t count = size_t{binding.PartCount} + binding.ModifierCount;
-			for (const uint16_t control : std::span(Map.Parts).subspan(binding.FirstPart, count)) {
+			for (size_t part = 0; part < count; part++) {
+				const uint16_t control = Map.Parts[binding.FirstPart + part];
 				if (control == NO_INDEX || View.Consumed[control] != 0) continue;
-				if (ReadPart(control, entry, true).Value.Magnitude() > 0.0f)
+				if (ReadPart(control, entry, true).Value.Magnitude() > 0.0f ||
+					(part >= binding.PartCount && Kept(control)))
 					View.Consumed[control] = static_cast<uint8_t>(entry + 1);
 			}
 		}
@@ -407,7 +470,7 @@ namespace engine::inputactions {
 		std::ranges::fill(view.Consumed, uint8_t{0});
 		if (!frame) slot.Frame.Settled = false;
 
-		Evaluation run{plan, view, TickNumber, edge, NextOrder};
+		Evaluation run{plan, view, TickNumber, TickEnd, edge, NextOrder};
 		for (const uint16_t at : slot.Order) {
 			const PlanAction &action = plan.Actions[at];
 			ActionState &state = view.Actions[at];

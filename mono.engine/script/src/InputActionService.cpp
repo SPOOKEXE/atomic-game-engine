@@ -46,7 +46,7 @@ namespace engine::script {
 		using inputactions::TransitionKind;
 		using inputactions::ValueKind;
 
-		[[noreturn]] void Refuse(ScriptCall &call, const std::string &message) {
+		[[noreturn]] void RefuseInput(ScriptCall &call, const std::string &message) {
 			call.Raise(message.c_str());
 			std::abort();
 		}
@@ -69,16 +69,16 @@ namespace engine::script {
 
 		// The options table of a method, with every field asked for by name so that
 		// a misspelt one is refused.
-		class Options {
+		class InputOptions {
 		  public:
-			Options(ScriptCall &call, size_t index, const char *method) : Call(call), Method(method) {
+			InputOptions(ScriptCall &call, size_t index, const char *method) : Call(call), Method(method) {
 				if (call.IsNil(index)) return;
 				CodecStatus why = CodecStatus::Ok;
 				ScriptValue read;
-				if (!call.ReadValue(index, read, why)) Refuse(call, Method + ": " + call.Refused(why));
+				if (!call.ReadValue(index, read, why)) RefuseInput(call, Method + ": " + call.Refused(why));
 				// An empty table is an array in one language and a map in the other.
 				if (read.Tag == ValueTag::Array && read.Items.empty()) return;
-				if (read.Tag != ValueTag::Map) Refuse(call, Method + " takes its options as a table");
+				if (read.Tag != ValueTag::Map) RefuseInput(call, Method + " takes its options as a table");
 				Entries = std::move(read.Entries);
 			}
 
@@ -132,11 +132,12 @@ namespace engine::script {
 
 			// Raises for whatever nobody asked for.
 			void Done() {
-				if (!Entries.empty()) Refuse(Call, Method + " has no option '" + Entries.front().first + "'");
+				if (!Entries.empty())
+					RefuseInput(Call, Method + " has no option '" + Entries.front().first + "'");
 			}
 
 			[[noreturn]] void Wrong(std::string_view name, std::string_view wanted) {
-				Refuse(Call, Method + ": " + std::string(name) + " must be " + std::string(wanted));
+				RefuseInput(Call, Method + ": " + std::string(name) + " must be " + std::string(wanted));
 			}
 
 		  private:
@@ -153,10 +154,10 @@ namespace engine::script {
 				const auto slot = static_cast<uint8_t>(number - 1.0);
 				if (actions.Slot(slot) != nullptr) return slot;
 			}
-			Refuse(call, "there is no such local player: GetLocalPlayers lists them, counted from 1");
+			RefuseInput(call, "there is no such local player: GetLocalPlayers lists them, counted from 1");
 		}
 
-		uint8_t Options::Player() {
+		uint8_t InputOptions::Player() {
 			const std::optional<double> number = Number("Player");
 			return number ? SlotFrom(Call, *number) : uint8_t{0};
 		}
@@ -173,7 +174,7 @@ namespace engine::script {
 		const ActionDefinition &ActionArgument(ScriptCall &call, size_t index, uint8_t slot) {
 			const std::string name = NameArgument(call, index);
 			const ActionDefinition *action = Actions(call).MapOf(slot).FindAction(name);
-			if (action == nullptr) Refuse(call, "there is no input action '" + name + "'");
+			if (action == nullptr) RefuseInput(call, "there is no input action '" + name + "'");
 			return *action;
 		}
 
@@ -195,7 +196,7 @@ namespace engine::script {
 			if (reading.Known) return reading;
 			const ActionDefinition *action = actions.Map().FindAction(name.Text());
 			if (action == nullptr)
-				Refuse(call, "there is no input action '" + std::string(name.Text()) + "'");
+				RefuseInput(call, "there is no input action '" + std::string(name.Text()) + "'");
 			reading.Value = ActionValue::Neutral(action->Kind);
 			return reading;
 		}
@@ -249,7 +250,7 @@ namespace engine::script {
 				if (Describe(static_cast<TransitionKind>(kind)) == name)
 					return static_cast<TransitionKind>(kind);
 			}
-			Refuse(call, "an action's signals are Started, Performed, Changed, Completed and Cancelled");
+			RefuseInput(call, "an action's signals are Started, Performed, Changed, Completed and Cancelled");
 		}
 
 		void GetActionSignal(ScriptCall &call) {
@@ -295,8 +296,9 @@ namespace engine::script {
 			ScriptValue value;
 			CodecStatus why = CodecStatus::Ok;
 			if (!call.ReadValue(index, value, why))
-				Refuse(call, std::string(method) + ": " + call.Refused(why));
-			if (value.Tag != ValueTag::Map) Refuse(call, std::string(method) + " takes a definition table");
+				RefuseInput(call, std::string(method) + ": " + call.Refused(why));
+			if (value.Tag != ValueTag::Map)
+				RefuseInput(call, std::string(method) + " takes a definition table");
 			EmptyTablesAreLists(value);
 			return value;
 		}
@@ -309,7 +311,7 @@ namespace engine::script {
 				message += ": " + issue.Where + (issue.Where.empty() ? "" : " ") + issue.Message;
 				break;
 			}
-			Refuse(call, message);
+			RefuseInput(call, message);
 		}
 
 		MapDefinition Parse(ScriptCall &call, const char *method, std::string_view source) {
@@ -384,7 +386,7 @@ namespace engine::script {
 
 			std::string source;
 			if (const std::string failure = WriteJsonText(root, source); !failure.empty())
-				Refuse(call, std::string(method) + ": " + failure);
+				RefuseInput(call, std::string(method) + ": " + failure);
 			const std::array layers{OwnLayer(call), Parse(call, method, source)};
 			SetOwnLayer(call, method, inputactions::MergeMaps(layers));
 		}
@@ -431,7 +433,7 @@ namespace engine::script {
 		ActionDefinition &OwnAction(ScriptCall &call, MapDefinition &layer, const std::string &name) {
 			const MapDefinition &map = Actions(call).Map();
 			const ActionDefinition *action = map.FindAction(name);
-			if (action == nullptr) Refuse(call, "there is no input action '" + name + "'");
+			if (action == nullptr) RefuseInput(call, "there is no input action '" + name + "'");
 			for (const std::string &context : action->Contexts) {
 				if (layer.FindContext(context) != nullptr) continue;
 				layer.Contexts.push_back(*map.FindContext(context));
@@ -448,10 +450,10 @@ namespace engine::script {
 			std::string source;
 			ScriptValue value;
 			CodecStatus why = CodecStatus::Ok;
-			if (!call.ReadValue(1, value, why)) Refuse(call, "AddBinding: " + call.Refused(why));
+			if (!call.ReadValue(1, value, why)) RefuseInput(call, "AddBinding: " + call.Refused(why));
 			EmptyTablesAreLists(value);
 			if (const std::string failure = WriteJsonText(value, source); !failure.empty())
-				Refuse(call, "AddBinding: " + failure);
+				RefuseInput(call, "AddBinding: " + failure);
 			std::vector<MapIssue> issues;
 			std::optional<BindingDefinition> binding = inputactions::ParseBinding(source, "binding", issues);
 			if (!binding) RefuseIssues(call, "AddBinding", issues);
@@ -480,13 +482,13 @@ namespace engine::script {
 		void PushContext(ScriptCall &call) {
 			InputActions &actions = Actions(call);
 			const std::string name = NameArgument(call, 0);
-			Options options(call, 1, "PushContext");
+			InputOptions options(call, 1, "PushContext");
 			const uint8_t slot = options.Player();
 			const std::optional<double> priority = options.Number("Priority");
 			options.Done();
 			const ecs::Entity owner = call.IsNil(2) ? ecs::NULL_ENTITY : call.AsInstance(2);
 			if (actions.Map().FindContext(name) == nullptr)
-				Refuse(call, "there is no input context '" + name + "'");
+				RefuseInput(call, "there is no input context '" + name + "'");
 			if (priority && std::abs(*priority) > 1e6)
 				call.Raise("a context's priority is within a million of zero");
 			KeepWhileRunning(call);
@@ -516,7 +518,7 @@ namespace engine::script {
 			const std::string name = NameArgument(call, 0);
 			const uint8_t slot = PlayerArgument(call, 2);
 			if (!Actions(call).EnableContext(slot, name, call.OptionalBoolean(1, true)))
-				Refuse(call, "there is no input context '" + name + "'");
+				RefuseInput(call, "there is no input context '" + name + "'");
 		}
 
 		void GetActiveContexts(ScriptCall &call) {
@@ -629,7 +631,7 @@ namespace engine::script {
 		}
 
 		void BeginRebind(ScriptCall &call) {
-			Options options(call, 1, "BeginRebind");
+			InputOptions options(call, 1, "BeginRebind");
 			const uint8_t slot = options.Player();
 			const ActionDefinition &action = ActionArgument(call, 0, slot);
 			const std::string id = options.Text("Binding").value_or("");
@@ -660,7 +662,7 @@ namespace engine::script {
 			options.Done();
 			std::string reason;
 			if (!Actions(call).BeginRebind(slot, action.Name, id, request, reason))
-				Refuse(call, "BeginRebind: " + reason);
+				RefuseInput(call, "BeginRebind: " + reason);
 		}
 
 		void ResolveRebind(ScriptCall &call) {
@@ -684,7 +686,7 @@ namespace engine::script {
 		}
 
 		void SetBinding(ScriptCall &call) {
-			Options options(call, 2, "SetBinding");
+			InputOptions options(call, 2, "SetBinding");
 			const uint8_t slot = options.Player();
 			const ActionDefinition &action = ActionArgument(call, 0, slot);
 			inputactions::BindingOverride changed;
@@ -698,7 +700,7 @@ namespace engine::script {
 			options.Done();
 			std::string reason;
 			if (!Actions(call).SetBinding(slot, std::move(changed), reason))
-				Refuse(call, "SetBinding: " + reason);
+				RefuseInput(call, "SetBinding: " + reason);
 		}
 
 		// `ResetBindings(action?, binding?, player?)`: the author's controls again.
@@ -750,6 +752,8 @@ namespace engine::script {
 				{"InvertMouseY", InputTruth(access.InvertMouseY)},
 				{"HoldScale", InputNumber(access.HoldScale)},
 				{"RepeatScale", InputNumber(access.RepeatScale)},
+				{"StickyModifiers", InputTruth(access.StickyModifiers)},
+				{"ChordSeconds", InputNumber(access.ChordSeconds)},
 			};
 			if (access.StickDeadzone >= 0.0f)
 				out.Entries.emplace_back("StickDeadzone", InputNumber(access.StickDeadzone));
@@ -759,7 +763,7 @@ namespace engine::script {
 		// Changes the settings it names and leaves the rest. What an author did not
 		// mark toggleable is refused rather than ignored.
 		void SetAccessibility(ScriptCall &call) {
-			Options options(call, 0, "SetAccessibility");
+			InputOptions options(call, 0, "SetAccessibility");
 			const uint8_t slot = options.Player();
 			InputActions &actions = Actions(call);
 			inputactions::InputProfile profile = actions.Slot(slot)->Profile;
@@ -768,7 +772,7 @@ namespace engine::script {
 				for (const std::string &name : *toggles) {
 					const ActionDefinition *action = actions.Map().FindAction(name);
 					if (action == nullptr || !action->Toggleable)
-						Refuse(
+						RefuseInput(
 							call,
 							"SetAccessibility: '" + name + "' is not an action the game lets a person toggle"
 						);
@@ -789,6 +793,8 @@ namespace engine::script {
 			number("MouseSensitivity", access.MouseSensitivity);
 			number("HoldScale", access.HoldScale);
 			number("RepeatScale", access.RepeatScale);
+			flag("StickyModifiers", access.StickyModifiers);
+			number("ChordSeconds", access.ChordSeconds);
 			options.Done();
 			(void)actions.SetProfile(slot, std::move(profile));
 		}
@@ -800,7 +806,7 @@ namespace engine::script {
 			inputactions::SourceDescription source;
 			source.Definition = NameArgument(call, 0);
 			source.Instance = NameArgument(call, 1);
-			Options fields(call, 2, "OpenControls");
+			InputOptions fields(call, 2, "OpenControls");
 			std::vector<std::string> names;
 			call.ReadFieldNames(2, names);
 			// Both languages hand a table over in their own order.
@@ -811,13 +817,13 @@ namespace engine::script {
 				if (!parsed) fields.Wrong(name, "Boolean, Scalar, Vector2, Vector3 or Pose");
 				source.Fields.push_back({name, *parsed});
 			}
-			Options options(call, 3, "OpenControls");
+			InputOptions options(call, 3, "OpenControls");
 			source.Slot = options.Player();
 			options.Done();
 			KeepWhileRunning(call);
 			const DeviceHandle opened = Actions(call).OpenSource(source, call.RuntimeIdentity());
 			if (!opened.IsValid())
-				Refuse(
+				RefuseInput(
 					call,
 					"OpenControls: '" + source.Definition + "/" + source.Instance +
 						"' is open already, has a bad name, or has none or more than 32 fields, or 32 "
@@ -840,10 +846,10 @@ namespace engine::script {
 			const DeviceHandle source = ControlsArgument(call);
 			const std::string name = NameArgument(call, 1);
 			const std::optional<uint8_t> field = actions.FieldOf(source, name);
-			if (!field) Refuse(call, "SetControl: there is no field '" + name + "'");
+			if (!field) RefuseInput(call, "SetControl: there is no field '" + name + "'");
 			ScriptValue value;
 			CodecStatus why = CodecStatus::Ok;
-			if (!call.ReadValue(2, value, why)) Refuse(call, "SetControl: " + call.Refused(why));
+			if (!call.ReadValue(2, value, why)) RefuseInput(call, "SetControl: " + call.Refused(why));
 			std::optional<ActionValue> typed;
 			if (value.Tag == ValueTag::True || value.Tag == ValueTag::False)
 				typed = ActionValue::Of(value.Tag == ValueTag::True);
@@ -859,7 +865,7 @@ namespace engine::script {
 				// A tracker that lost what it was following.
 				typed = ActionValue::Neutral(ValueKind::Pose);
 			if (!typed || !actions.Publish(source, *field, *typed))
-				Refuse(
+				RefuseInput(
 					call, "SetControl: '" + name + "' takes a finite value of the type it was opened with"
 				);
 		}

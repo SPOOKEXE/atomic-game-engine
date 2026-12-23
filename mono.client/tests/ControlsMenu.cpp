@@ -157,8 +157,8 @@ TEST_CASE(
 	person.Pick("SWAP STICKS: ON");
 	person.Pick("MOVE: RIGHT STICK");
 
-	person.Pick("STICK DEAD ZONE: THE GAME'S");
-	for (const char *expected : {"5%", "10%", "20%", "30%", "40%", "THE GAME'S"}) {
+	person.Pick("STICK DEAD ZONE: GAME DEFAULT");
+	for (const char *expected : {"5%", "10%", "20%", "30%", "40%", "GAME DEFAULT"}) {
 		person.Choose();
 		CHECK(person.Text() == std::string("STICK DEAD ZONE: ") + expected);
 	}
@@ -167,6 +167,14 @@ TEST_CASE(
 	CHECK(person.Actions.Slot(0)->Profile.Access.HoldScale == 1.5f);
 	person.Menu.Reset(person.Actions);
 	CHECK(person.Actions.Slot(0)->Profile.Access.HoldScale == 1.0f);
+	person.Pick("TAP A MODIFIER TO HOLD IT: OFF");
+	person.Choose();
+	CHECK(person.Actions.Slot(0)->Profile.Access.StickyModifiers);
+	person.Pick("MODIFIER COUNTS AFTER RELEASE: OFF");
+	person.Choose();
+	person.Choose();
+	CHECK(person.Text() == "MODIFIER COUNTS AFTER RELEASE: 0.2 S");
+	CHECK(person.Actions.Slot(0)->Profile.Access.ChordSeconds == 0.2f);
 
 	REQUIRE(person.Actions.ActivateSlot(3));
 	person.Frame();

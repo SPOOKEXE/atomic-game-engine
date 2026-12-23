@@ -203,6 +203,35 @@ namespace engine::inputactions {
 		// is the part of an input's delay this class adds. Negative for an event that
 		// came without a time.
 		double WaitedSeconds = -1.0;
+		// From the event to the host's last write before that tick ran, by the host's
+		// clock. A slow frame is in this one. Negative as above.
+		double ReachedSeconds = -1.0;
+	};
+
+	// How long a number of events waited, in seconds. Nearest rank, so each number is a
+	// wait that happened.
+	//
+	// @since v0.28
+	struct WaitSpread {
+		// Events that carried a time.
+		size_t Events = 0;
+		// What so many of a hundred events waited at most, and the longest.
+		//@{
+		double P50 = 0.0;
+		double P95 = 0.0;
+		double P99 = 0.0;
+		double Worst = 0.0;
+		//@}
+	};
+
+	// Both waits of the events a trace holds, the last `TRACE_CAPACITY` of them.
+	//
+	// @since v0.28
+	struct TracedWaits {
+		// `TracedEvent::ReachedSeconds`: until the tick could begin.
+		WaitSpread ToTick;
+		// `TracedEvent::WaitedSeconds`: until the end of the time the tick stands for.
+		WaitSpread ToTickEnd;
 	};
 
 	// The named actions of one client's players.
@@ -387,6 +416,8 @@ namespace engine::inputactions {
 		uint64_t TraceWritten() const {
 			return TracedCount;
 		}
+		// How long the events it holds waited. Sorts them, so ask when somebody looks.
+		TracedWaits TraceWaits() const;
 		//@}
 
 		// --- rebinding ---------------------------------------------------------
@@ -500,6 +531,14 @@ namespace engine::inputactions {
 		ActionValue LevelOf(uint8_t slot, const PlanControl &control, const Levels &levels) const;
 
 		// Committing.
+		// Notes what a modifier going up or down means for the chords it is for, before
+		// its new level is stored.
+		void FollowModifier(
+			ActionView &view, const Plan &plan, uint16_t control, const ActionValue &level, bool cancelled
+		) const;
+		// Ends what kept a chord's modifiers held after they were let go.
+		static void SpendModifiers(ActionView &view, const Plan &plan, const PlanBinding &binding);
+
 		void Commit();
 		void InstallPlan(uint8_t index);
 		void RebuildOrder(uint8_t index);

@@ -156,6 +156,8 @@ export type InputAccessibility = {
 	InvertMouseY: boolean?,
 	HoldScale: number?,
 	RepeatScale: number?,
+	StickyModifiers: boolean?,
+	ChordSeconds: number?,
 }
 
 declare extern type InputActionSignal with
@@ -464,6 +466,8 @@ declare interface InputAccessibility {
 	InvertMouseY?: boolean;
 	HoldScale?: number;
 	RepeatScale?: number;
+	StickyModifiers?: boolean;
+	ChordSeconds?: number;
 }
 
 declare interface InputActionSignal {
