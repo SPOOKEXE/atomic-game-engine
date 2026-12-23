@@ -8242,6 +8242,9 @@ declare const task: {
 			if (name == "VisualEffect") {
 				out << "\tPlay(): void;\n";
 				out << "\tStop(clear?: boolean): void;\n";
+				// Every instance type also has an animation track's form, and TypeScript
+				// wants an interface to keep what it extends.
+				out << "\tStop(fadeTime?: number): void;\n";
 			}
 			if (name == "Sound") {
 				for (const char *method : {"Play", "Pause", "Resume", "Stop"})

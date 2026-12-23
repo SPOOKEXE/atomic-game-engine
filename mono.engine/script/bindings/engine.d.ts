@@ -4524,6 +4524,7 @@ declare interface VisualEffect extends Attachment {
 	TimeScale: number;
 	Play(): void;
 	Stop(clear?: boolean): void;
+	Stop(fadeTime?: number): void;
 }
 
 declare interface EffectEvent extends Instance {
