@@ -181,6 +181,7 @@ namespace engine::render {
 				resting = viewer.Back * viewer.DetailScale() > resting ? 1e-6f : 0.0f;
 			scene.Sync(state, view, {});
 			if (!scene.Upload(state, frame.Command)) return false;
+			scene.AskMeans(state, frame.Command);
 			// A world still on its way in is worth drawing again for.
 			if (scene.Working()) temporal.Settle = std::max(temporal.Settle, 8u);
 			TemporalResources &pool = *state.Temporal;

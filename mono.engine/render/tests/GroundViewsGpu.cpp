@@ -187,3 +187,46 @@ TEST_CASE("ground looks the same in every kind of view", "[render][gpu][material
 		CHECK(shown.Spread > 0.3f * right.Spread);
 	}
 }
+// Rays hit triangles and read the material a row names. They cannot run a shader, so what an authored
+// surface sends on has to come from somewhere else.
+TEST_CASE("traced light takes on the colour of the ground", "[render][gpu][raytrace][ground][.]") {
+	GroundStage stage;
+	// The sun reaches the ground and not the wall behind it, so the wall shows what the ground sends up.
+	stage.View.Lighting.Direct = {3, 3, 3};
+	stage.View.Lighting.Direction = core::Vector3{0.1f, -0.9f, 0.3f}.Unit();
+	const float quarter = std::numbers::pi_v<float> / 2;
+	stage.Ground({0, -2, -4}, {16, 14}, 1.0f);
+	stage.Add({0, 1, -9}, glm::quat(1, 0, 0, 0), {16, 6}, {0.9f, 0.9f, 0.9f});
+	scene::DrawInstance &mirror = stage.Add(
+		{-4, 0, -6}, glm::angleAxis(quarter * 0.7f, glm::vec3(0, 1, 0)), {4, 4}, {0.95f, 0.95f, 0.95f}
+	);
+	mirror.RoughnessMap = core::Name("stage.black");
+	mirror.MetalnessMap = core::Name("stage.white");
+	mirror.SpecularFactor = 1.0f;
+	const scene::DrawInstance ground = stage.Rows[0];
+	const Part wall{130, 60, 230, 88}, all{0, 0, GROUND_WIDTH, GROUND_HEIGHT};
+
+	// Ground of the blue material alone looks like a plain floor with that material's picture.
+	scene::DrawInstance plain = ground;
+	plain.Shader = {};
+	plain.Texture = core::Name("ground.blue");
+	plain.MaterialTexture0 = plain.MaterialTexture1 = {};
+	for (const char *name : {"Ray Traced Quality", "Path Traced"}) {
+		stage.Use(Preset(name));
+		stage.Rows[0] = plain;
+		const HdrImage truth = stage.Picture(80);
+		truth.Save(std::string("ground-traced-truth-") + name);
+		stage.Rows[0] = ground;
+		const HdrImage seen = stage.Picture(80);
+		seen.Save(std::string("ground-traced-") + name);
+		const glm::vec3 right = LookOf(truth, wall).Mean, shown = LookOf(seen, wall).Mean;
+		UNSCOPED_INFO(
+			name << ": the wall is " << shown.r << "," << shown.g << "," << shown.b << " for " << right.r
+				 << "," << right.g << "," << right.b << ", picture off by " << ErrorIn(seen, truth, all)
+		);
+		CHECK(right.b > 0.05f);
+		CHECK(right.b > 5.0f * right.r);
+		CHECK(glm::distance(shown, right) < 0.1f * glm::length(right));
+		CHECK(ErrorIn(seen, truth, all) < 0.03f);
+	}
+}

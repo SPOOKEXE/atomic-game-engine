@@ -23,6 +23,10 @@
 #include <cstring>
 #include <deque>
 #include <limits>
+#include <map>
+#include <optional>
+#include <tuple>
+#include <utility>
 
 namespace engine::render {
 	namespace {
@@ -40,6 +44,9 @@ namespace engine::render {
 		constexpr std::array<uint32_t, 4> COARSE_CELLS{0, 64, 16, 4};
 		// Uses of a scene before one the device refused asks it again.
 		constexpr uint64_t REFUSED_USES = 600;
+		// Of white, what a surface shader is taken to send back until its average is
+		// known: middle grey.
+		constexpr float GUESSED_SHARE = 0.18f;
 		// `RowStates`.
 		constexpr uint8_t ROW_SAME = 0, ROW_CHANGED = 1, ROW_HIDDEN = 2;
 
@@ -290,6 +297,7 @@ namespace engine::render {
 		MissingRows = uint32_t(std::ranges::count_if(Unplaced, [this](uint32_t index) {
 			return !Parts[index].Settled;
 		}));
+		WearMeans(state);
 		KeepInBudget();
 		PoseParts(state, view, budget.RefitTriangles);
 		Progress = Geometry.Update(budget);
@@ -430,6 +438,13 @@ namespace engine::render {
 		for (Average &average : Averages) {
 			RayMaterial &material = Materials[average.Row];
 			if (Averaged(state, average, material)) MaterialsDirty = true;
+		}
+		for (Painted &paint : Paints) {
+			const uint64_t stamp = StampOf(state, paint);
+			if (stamp == paint.Stamp) continue;
+			paint.Stamp = stamp;
+			paint.Settled = false;
+			AskAgain = 0;
 		}
 		for (Band &band : Bands)
 			if (band.Owes) {
@@ -866,6 +881,7 @@ namespace engine::render {
 			std::erase_if(Sheets, mine);
 			std::erase_if(Averages, mine);
 			std::erase_if(Lacks, mine);
+			std::erase_if(Paints, [look](const Painted &paint) { return paint.Look == look; });
 			for (uint32_t row = look->First; row < look->First + look->Count; ++row) {
 				Geometry.SetCutout(row, {});
 				Materials[row] = {};
@@ -987,17 +1003,33 @@ namespace engine::render {
 			row.MetalnessChannel,
 			uint8_t(row.Alpha),
 			uint8_t(row.Resample),
-			uint8_t(mirror),
-			uint8_t(flat)
+			uint8_t(mirror)
 		};
 		Append(key, kinds);
+		// A cutout keeps the image its holes come from.
+		const float opacity = std::clamp(1.0f - row.Transparency, 0.0f, 1.0f);
+		const bool cutout = row.Alpha == scene::AlphaMode::Transparency && opacity >= 0.98f;
+		// Nor does a whole program have a colour to find, so its part stays as it is.
+		const core::Name shaderOwner = state.ShaderOwnerOf(view, row.SourceWorld);
+		const auto variant =
+			state.ShaderVariants.find(RendererAccess::Impl::ShaderVariantKey(row.Shader, shaderOwner));
+		const bool painted = row.Shader.IsValid() && !cutout &&
+							 (variant == state.ShaderVariants.end() || !variant->second.DrawnAhead());
+		Painted paint;
+		if (painted) {
+			const uint32_t shaded[] = {row.Shader.Id(), row.MaterialTexture0.Id(), row.MaterialTexture1.Id()};
+			Append(key, shaded);
+			paint.Kind = HashBytes(key.data(), key.size());
+			Append(key, row.MaterialParameters);
+			Append(key, row.MaterialParameterMask);
+			paint.Key = HashBytes(key.data(), key.size());
+		}
+		Append(key, flat);
 		if (const auto found = Looks.find(key); found != Looks.end()) return &found->second;
 
 		const core::Name shared[] = {
 			row.Texture, row.NormalMap, row.RoughnessMap, row.MetalnessMap, row.EmissiveMap, row.PackedPbrMap
 		};
-		const float opacity = std::clamp(1.0f - row.Transparency, 0.0f, 1.0f);
-		const bool cutout = row.Alpha == scene::AlphaMode::Transparency && opacity >= 0.98f;
 		const uint32_t runs = std::max<uint32_t>(uint32_t(mesh.Runs.size()), 1);
 		const auto colourOf = [&](uint32_t run) {
 			return row.Texture.IsValid()		? row.Texture
@@ -1013,8 +1045,8 @@ namespace engine::render {
 			};
 			if (cutout || mirror) return nullptr;
 			for (const core::Name &name : shared)
-				if (&name != &shared[1] && !has(name)) return nullptr;
-			for (uint32_t run = 0; run < runs; ++run)
+				if (&name != &shared[1] && !(painted && &name == &shared[0]) && !has(name)) return nullptr;
+			for (uint32_t run = 0; run < runs && !painted; ++run)
 				if (!has(colourOf(run))) return nullptr;
 		}
 
@@ -1050,7 +1082,9 @@ namespace engine::render {
 			maps[0] = colour;
 			if (flat) {
 				for (size_t map = 0; map < maps.size(); ++map) {
-					if (map == size_t(RayMap::Normal) || (map > 0 && !maps[map].IsValid())) continue;
+					if (map == size_t(RayMap::Normal) || (map > 0 && !maps[map].IsValid()) ||
+						(map == 0 && painted))
+						continue;
 					Average average{run, RayMap(map), {maps[map], owner, world, view.WorldName}};
 					average.Base =
 						RayMap(map) == RayMap::Emissive ? glm::vec4(material.Emission, 0.0f) : material.Base;
@@ -1069,6 +1103,7 @@ namespace engine::render {
 					&out.Colour, &out.Normal, &out.Roughness, &out.Metalness, &out.EmissiveMap, &out.Packed
 				};
 				for (size_t map = 0; map < maps.size(); ++map) {
+					if (map == 0 && painted) continue;
 					core::Name name = maps[map];
 					if (name.IsValid() && scene::IsTileSet(name.Text())) {
 						const std::vector<scene::UdimTile> &tiles = state.TileSetOf(name);
@@ -1122,7 +1157,7 @@ namespace engine::render {
 		}
 		if (!flat)
 			for (uint32_t run = 0; run < runs; ++run)
-				if (colourOf(run).IsValid() && made[run].TileRows == 0)
+				if (!painted && colourOf(run).IsValid() && made[run].TileRows == 0)
 					Sheets.push_back({look.First + run, {colourOf(run), owner, world, view.WorldName}});
 		HeldLook &held = Looks.emplace(std::move(key), std::move(look)).first->second;
 		for (Average &average : averages) {
@@ -1134,7 +1169,130 @@ namespace engine::render {
 			lack.Look = &held;
 			Lacks.push_back(lack);
 		}
+		if (painted) {
+			paint.Look = &held;
+			paint.Shader = row.Shader;
+			paint.ShaderOwner = shaderOwner;
+			paint.Owner = owner;
+			paint.World = world;
+			paint.ViewWorld = view.WorldName;
+			paint.Reads = {row.Texture, row.MaterialTexture0, row.MaterialTexture1};
+			paint.Stamp = StampOf(state, paint);
+			// Values that move every frame are never averaged in time, so the last
+			// colour of the kind stands in.
+			if (const auto like = RaysOf(state).Means.Like(paint.Kind)) {
+				Paint(held, *like);
+			} else {
+				// White would throw far more light than nearly any surface does, and
+				// what gathers rays over many frames is slow to forget it.
+				paint.Guessed = true;
+				Shade(held, GUESSED_SHARE);
+			}
+			Paints.push_back(paint);
+			AskAgain = 0;
+		}
 		return &held;
+	}
+
+	// --- Surface shaders ------------------------------------------------------
+
+	uint64_t RayScene::StampOf(RendererAccess::Impl &state, const Painted &paint) {
+		using Impl = RendererAccess::Impl;
+		const auto variant =
+			state.ShaderVariants.find(Impl::ShaderVariantKey(paint.Shader, paint.ShaderOwner));
+		if (variant == state.ShaderVariants.end()) return 0;
+		uint64_t stamp = HashBytes(&variant->second.CodeHash, sizeof(variant->second.CodeHash));
+		bool here = true;
+		const auto read = [&](const core::Name &name) {
+			const core::Name owner =
+				state.TextureContentOwnerWithFallback(name, paint.Owner, paint.World, paint.ViewWorld);
+			here =
+				here && (state.Textures.Peek(name, owner) != nullptr || !state.AwaitingTexture(name, owner));
+			stamp = scene::MixSignature(stamp, state.Textures.RevisionOf(name, owner));
+		};
+		for (const core::Name &name : paint.Reads) {
+			if (!name.IsValid()) continue;
+			if (scene::IsLayerSet(name.Text())) {
+				for (const core::Name &layer : scene::ExpandLayerSet(name.Text()))
+					read(layer);
+			} else if (scene::IsTileSet(name.Text())) {
+				for (const scene::UdimTile &tile : state.TileSetOf(name))
+					read(tile.Texture);
+			} else {
+				read(name);
+			}
+		}
+		return here ? stamp | 1 : 0;
+	}
+
+	void RayScene::Paint(HeldLook &look, const glm::vec3 &colour) {
+		for (uint32_t row = look.First; row < look.First + look.Count; ++row) {
+			RayMaterial &material = Materials[row];
+			// The shader was given the tint and has used it as it likes.
+			material.Tint = material.Surface = glm::vec3(1.0f);
+			material.Base = glm::vec4(colour, 1.0f);
+		}
+		MaterialsDirty = true;
+	}
+
+	void RayScene::Shade(HeldLook &look, float by) {
+		for (uint32_t row = look.First; row < look.First + look.Count; ++row)
+			Materials[row].Base = glm::vec4(glm::vec3(Materials[row].Base) * by, Materials[row].Base.a);
+		MaterialsDirty = true;
+	}
+
+	void RayScene::WearMeans(RendererAccess::Impl &state) {
+		AwaitsMeans = false;
+		for (Painted &paint : Paints) {
+			if (paint.Settled || paint.Stamp == 0) continue;
+			const SurfaceMeans::Answer *const answer = RaysOf(state).Means.Find(paint.Asks());
+			paint.Settled = answer != nullptr;
+			AwaitsMeans = AwaitsMeans || (answer == nullptr && Count >= AskAgain);
+			if (answer == nullptr) continue;
+			const bool guessed = std::exchange(paint.Guessed, false);
+			if (answer->Colour)
+				Paint(*paint.Look, *answer->Colour);
+			else if (guessed)
+				Shade(*paint.Look, 1.0f / GUESSED_SHARE);
+		}
+	}
+
+	void RayScene::AskMeans(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command) {
+		// Syncs between two searches for rows that are not drawn.
+		constexpr uint64_t REST = 30;
+		SurfaceMeans &means = RaysOf(state).Means;
+		means.Collect(state);
+		if (!AwaitsMeans || !means.Free()) return;
+		std::unordered_map<const HeldLook *, const Painted *> wanted;
+		for (const Painted &paint : Paints)
+			if (!paint.Settled && paint.Stamp != 0) wanted.emplace(paint.Look, &paint);
+		// One part of each look stands for all of them, and is looked up among the rows
+		// of this frame, which need not be the view's.
+		std::map<std::tuple<uint64_t, uint64_t, uint32_t>, const Painted *> models;
+		for (const uint32_t index : RowParts) {
+			if (wanted.empty()) break;
+			const Part &part = Parts[index];
+			const auto found = wanted.find(part.Look);
+			if (found == wanted.end()) continue;
+			models.emplace(
+				std::tuple(part.Row.Source, uint64_t(part.Row.Variant), part.Row.SourceWorld.Id()),
+				found->second
+			);
+			wanted.erase(found);
+		}
+		std::vector<SurfaceMeans::Subject> subjects;
+		const std::span<const scene::DrawInstance> rows = state.SceneInstances;
+		for (uint32_t row = 0; row < rows.size() && subjects.size() < models.size(); ++row) {
+			if (!rows[row].Shader.IsValid()) continue;
+			const auto found = models.find(
+				std::tuple(rows[row].Source, uint64_t(rows[row].Variant), rows[row].SourceWorld.Id())
+			);
+			if (found != models.end()) subjects.push_back({found->second->Asks(), found->second->Kind, row});
+		}
+		if (subjects.empty())
+			AskAgain = Count + REST;
+		else
+			means.Draw(state, command, subjects);
 	}
 
 	// --- Lights ---------------------------------------------------------------
@@ -1512,6 +1670,7 @@ namespace engine::render {
 			world.Scene->Lost = true;
 		for (auto &[key, picture] : Rays->Pictures)
 			picture->Signature = 0;
+		Rays->Means.Lose(Device);
 	}
 
 	void ReleaseRays(RendererAccess::Impl &state) {
@@ -1519,6 +1678,7 @@ namespace engine::render {
 		RayTraceState &rays = *state.Rays;
 		for (RayTraceState::World &world : rays.Worlds)
 			world.Scene->Release(state.Device);
+		rays.Means.Release(state.Device);
 		for (RayBatch &batch : rays.Batches)
 			ReleaseBatch(state.Device, batch);
 		if (rays.Sampler != nullptr) SDL_ReleaseGPUSampler(state.Device, rays.Sampler);
