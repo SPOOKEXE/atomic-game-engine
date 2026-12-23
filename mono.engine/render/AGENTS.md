@@ -82,6 +82,10 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - Parallel rays have no eye. Shade, fade and pick detail from `ViewInput::Viewer`, a
   point far behind the picture. A ray or a march in a shader starts at `RayOrigin`
   (`projection.glsl`), and the sky is looked up through `Prepared.SkyViewProjection`.
+- A place comes back from a depth through `projection.glsl` alone. Give
+  `WorldAtLinearDepth` the `LensMiddle` of the view: without it the place is metres off a
+  few kilometres out. Its matrix is `ClipToWorld`, inverted in doubles. Whether a pixel
+  is sky is `NothingDrawn`, never a depth compared with a number close to one.
 - Instance scale may be uneven. Normals are rotated against the reciprocal scale.
   An axis-aligned normal hides a mistake, so check a scaled sphere.
 

@@ -45,10 +45,9 @@ bool RayAt(vec2 uv, out vec3 origin, out vec3 ray) {
 	}
 	// Orthographic pixels start on the near plane; perspective rays start at Eye.
 	origin = ParallelRays(pass.InverseViewProjection) ? nearWorld : pass.Eye.xyz;
-	float originDepth = dot(pass.CameraDepth, vec4(origin, 1.0));
-	// An oblique far plane can cross infinity, so aim at a finite forward-depth target.
-	vec3 target = WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, uv, originDepth + 1.0);
-	vec3 direction = target - origin;
+	vec3 direction = PixelDirection(
+		pass.InverseViewProjection, pass.CameraDepth, LensMiddle(pass.ViewProjection), uv
+	);
 	if (any(isnan(direction)) || any(isinf(direction))) {
 		return false;
 	}
