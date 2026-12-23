@@ -92,6 +92,7 @@
 namespace engine::render {
 	struct BodyDevice;
 	class FoliageDevice;
+	class TerrainDevice;
 	class ImpostorLibrary;
 	class PartImpostors;
 	struct RayTraceState;
@@ -3899,6 +3900,8 @@ namespace engine::render {
 		std::shared_ptr<BodyDevice> Bodies;
 		// The plants of every world drawn; see foliage/FoliageDevice.hpp.
 		std::shared_ptr<FoliageDevice> Foliage;
+		// The smooth ground of every world drawn; see terrain/TerrainDevice.hpp.
+		std::shared_ptr<TerrainDevice> Terrain;
 		// The pictures far meshes end in; see impostor/ImpostorLibrary.hpp. Made
 		// with the first thing that may want one.
 		std::shared_ptr<ImpostorLibrary> Impostors;

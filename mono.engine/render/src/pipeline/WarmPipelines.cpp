@@ -27,6 +27,7 @@ namespace engine::render {
 		bool SurfacePass(core::Name kind) {
 			static const std::array kinds{
 				core::Name("gbuffer"),
+				core::Name("terrain"),
 				core::Name("foliage"),
 				core::Name("impostors"),
 				core::Name("particle-meshes")

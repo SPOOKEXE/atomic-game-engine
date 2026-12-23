@@ -70,6 +70,7 @@
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/NodeGraphService.hpp>
 #include <engine/script/PlayerGui.hpp>
@@ -1242,6 +1243,7 @@ namespace client {
 		store.Observe<engine::scene::FoliageField>();
 		store.Observe<engine::scene::FoliageBuilt>();
 		store.Observe<engine::scene::FoliageSpecies>();
+		store.Observe<engine::scene::TerrainRegion>();
 		// A species is found by its name and parent.
 		store.Observe<engine::ecs::InstanceName>();
 		store.Observe<engine::ecs::Hierarchy>();

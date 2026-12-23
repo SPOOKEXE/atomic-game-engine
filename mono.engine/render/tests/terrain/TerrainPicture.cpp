@@ -1,0 +1,492 @@
+// Smooth ground drawn: closed from near to the horizon while it streams, edited,
+// made of its layers, and the same in a mirror.
+
+#include "../RenderFixture.hpp"
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
+#include "terrain/TerrainDevice.hpp"
+
+#include <engine/assets/Texture.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
+#include <engine/graph/PipelineDocument.hpp>
+#include <engine/render/capture/FrameCapture.hpp>
+#include <engine/render/terrain/TerrainView.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/testing/Suite.hpp>
+#include <engine/world/WorldOrigin.hpp>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace engine;
+using namespace engine::render;
+
+TEST_SUITE_ID("engine.render.terrainpicture");
+
+namespace {
+	// Hills on hills, so there is a slope of every kind and no flat horizon.
+	float Rough(uint64_t, double x, double z) {
+		double sum = 0.0, height = 0.5, wave = 0.0004;
+		for (int octave = 0; octave < 8; ++octave, height *= 0.5, wave *= 2.03)
+			sum += height * std::sin(x * wave + 1.3 * octave) * std::cos(z * wave * 0.93 + 2.1 * octave);
+		return float(sum);
+	}
+
+	struct GroundWorld {
+		test::FixtureDevice Device;
+		ecs::Store Store{"terrain-picture"};
+		std::optional<TerrainView> Ground;
+		SceneTarget Target;
+		OverlayImage Overlay;
+		View Seen;
+
+		GroundWorld(int width, int height) : Target{uint32_t(width), uint32_t(height)} {
+			Device.Initialise();
+			graph::RenderGraph graph;
+			core::Name offender;
+			const core::Name pipeline("terrain-picture");
+			REQUIRE(
+				graph::Build(graph::DefaultPbrDocument(), graph, offender) ==
+				graph::PipelineDocumentStatus::Ok
+			);
+			REQUIRE(Device.Render.SetPipeline(pipeline, graph));
+			scene::RegisterSceneClasses();
+			scene::RegisterTerrainGenerator(core::Name("terrain_picture.Rough"), Rough);
+			scene::InstallServices(Store);
+			Settings().Smooth = true;
+			Seen.World = 81;
+			Seen.WorldName = core::Name("terrain-picture-world");
+			Seen.Pipeline = pipeline;
+			Seen.Target = &Target;
+			Seen.OverrideLighting = true;
+			Seen.Lighting.Direct = {1.6f, 1.5f, 1.3f};
+			Seen.Lighting.Direction = core::Vector3{-0.5f, -0.6f, -0.4f}.Unit();
+			Seen.Lighting.Ambient = {0.2f, 0.22f, 0.26f};
+		}
+
+		scene::SmoothTerrain &Settings() {
+			return *Store.GetMutable<scene::SmoothTerrain>(scene::TerrainInstanceOf(Store));
+		}
+		scene::Terrain &Recipe() {
+			return *Store.GetMutable<scene::Terrain>(scene::TerrainInstanceOf(Store));
+		}
+		void AddLayer(const char *name, scene::TerrainLayer layer) {
+			const ecs::Entity made =
+				Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainLayer")), name);
+			REQUIRE(Store.SetParent(made, scene::TerrainInstanceOf(Store)));
+			Store.Set(made, layer);
+		}
+		const TerrainDevice &Drawn() {
+			const auto &held = RendererAccess::State(Device.Render)->Terrain;
+			REQUIRE(held != nullptr);
+			return *held;
+		}
+		void Frame(bool wait = false) {
+			CollectTerrain(Store, Ground);
+			Seen.Terrain = Ground ? &*Ground : nullptr;
+			REQUIRE(Device.Render.Render({&Seen, 1}, Overlay, nullptr, wait).Submitted);
+		}
+		// Frames until everything the eye needs is on the device.
+		size_t Settle() {
+			size_t frames = 0;
+			do {
+				Frame();
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+				REQUIRE(++frames < 6000);
+			} while (!Drawn().Counts().Settled);
+			return frames;
+		}
+		std::vector<uint8_t> Take(const char *name) {
+			if (const char *folder = std::getenv("TERRAIN_PICTURES"))
+				RequestSceneCapture(Device.Render, std::filesystem::path(folder) / name, 0);
+			const uint64_t token = RequestSceneCapture(Device.Render, SceneCaptureRequest{.ViewSlot = 0});
+			Frame(true);
+			auto taken = TakeSceneCapture(Device.Render, token);
+			REQUIRE(taken);
+			return std::move(taken->Pixels);
+		}
+	};
+
+	size_t Count(const std::vector<uint8_t> &pixels, auto &&counts) {
+		size_t found = 0;
+		for (size_t at = 0; at < pixels.size(); at += 4)
+			found += counts(pixels[at], pixels[at + 1], pixels[at + 2]) ? 1 : 0;
+		return found;
+	}
+}
+
+TEST_CASE(
+	"smooth ground is closed to the horizon, also while it streams and is dug", "[render][terrain][gpu]"
+) {
+	GroundWorld world(640, 360);
+	world.Recipe().Generator = core::Name("terrain_picture.Rough");
+	world.Recipe().Enabled = true;
+	world.Recipe().VerticalExtent = 600.0f;
+	world.Settings().Horizon = 20000.0f;
+	world.Seen.Camera.FarPlane = 40000.0f;
+	world.Seen.Camera.NearPlane = 0.5f;
+	world.AddLayer("Grass", {.Colour = {0.1f, 0.35f, 0.05f}, .Index = 0});
+	world.AddLayer("Rock", {.Colour = {0.4f, 0.38f, 0.36f}, .MinimumSlope = 30.0f, .Index = 1});
+
+	// A bright plate far below shows through any crack.
+	scene::DrawInstance plate;
+	plate.Source = 1;
+	plate.Frame.Position = {0.0f, -2500.0f, 0.0f};
+	plate.HalfExtent = {30000.0f, 1.0f, 30000.0f};
+	plate.Tint = {1.0f, 0.0f, 1.0f};
+	plate.CastShadow = false;
+	world.Seen.Instances = {&plate, 1};
+	const auto cracks = [](const std::vector<uint8_t> &pixels) {
+		return Count(pixels, [](int red, int green, int blue) {
+			return red > green + 25 && blue > green + 25;
+		});
+	};
+
+	// Nothing is there at first, and the plate is seen.
+	const core::CFrame above = core::CFrame::LookAt({0.0f, 1500.0f, 0.0f}, {900.0f, 0.0f, 300.0f});
+	world.Seen.CameraFrame = above;
+	CHECK(cracks(world.Take("terrain-empty.bmp")) > 100'000);
+	const size_t frames = world.Settle();
+	INFO("settled in " << frames << " frames");
+	CHECK(cracks(world.Take("terrain-above.bmp")) == 0);
+	const TerrainCounts &counts = world.Drawn().Counts();
+	CHECK(counts.Chunks > 100);
+	CHECK(counts.Triangles > 100'000);
+	CHECK(counts.Drawn[size_t(TerrainEye::Camera)] < counts.Chunks);
+	CHECK(counts.Drawn[size_t(TerrainEye::SunNear)] > 0);
+
+	// Down to the ground and along it, a frame at a time, it never opens.
+	size_t open = 0;
+	for (int step = 0; step < 40; ++step) {
+		const float along = float(step) * 60.0f;
+		const float height = 1500.0f - float(step) * 20.0f;
+		world.Seen.CameraFrame = core::CFrame::LookAt({along, height, 0.0f}, {along + 500.0f, 0.0f, 160.0f});
+		open += cracks(world.Take("terrain-moving.bmp"));
+	}
+	CHECK(open == 0);
+
+	// A shaft appears where one is dug, within a few frames, and only there.
+	std::array<double, 3> spot{};
+	REQUIRE(
+		scene::TerrainHit(
+			scene::TerrainSnapshotOf(world.Store), {40.0, 2000.0, 10.0}, {0.0f, -1.0f, 0.0f}, 4000.0, spot
+		)
+	);
+	const core::Vector3 at{float(spot[0]), float(spot[1]), float(spot[2])};
+	world.Seen.CameraFrame = core::CFrame::LookAt(at + core::Vector3{-26.0f, 22.0f, -14.0f}, at);
+	world.Settle();
+	const auto whole = world.Take("terrain-whole.bmp");
+	REQUIRE(
+		scene::EditTerrain(
+			world.Store, {.Kind = scene::TerrainEditKind::Subtract, .Centre = spot, .Extent = {7, 7, 7}}
+		)
+	);
+	const size_t took = world.Settle();
+	INFO("the edit took " << took << " frames");
+	const auto dug = world.Take("terrain-dug.bmp");
+	size_t differ = 0;
+	for (size_t pixel = 0; pixel < dug.size(); pixel += 4)
+		differ += std::abs(int(dug[pixel + 1]) - int(whole[pixel + 1])) > 12 ? 1 : 0;
+	CHECK(differ > 4'000);
+	CHECK(differ < 120'000);
+	CHECK(cracks(dug) == 0);
+	// Still ground asks for no more frames.
+	world.Frame();
+	world.Frame();
+	CHECK(TerrainMotionSignature(*RendererAccess::State(world.Device.Render), 0.0) == 0);
+}
+
+TEST_CASE("layers lie by slope, height, distance and paint, near by and far off", "[render][terrain][gpu]") {
+	GroundWorld world(640, 360);
+	// A step of two flats with a wall between them.
+	const auto box = [&](std::array<double, 3> centre, core::Vector3 half, uint8_t layer) {
+		REQUIRE(
+			scene::EditTerrain(
+				world.Store,
+				{.Shape = scene::TerrainBrushShape::Box, .Centre = centre, .Extent = half, .Material = layer}
+			)
+		);
+	};
+	box({0, -8, 0}, {100, 8, 60}, scene::TERRAIN_NATURAL);
+	box({0, 10, -40}, {100, 10, 20}, scene::TERRAIN_NATURAL);
+	REQUIRE(
+		scene::EditTerrain(
+			world.Store,
+			{.Kind = scene::TerrainEditKind::Paint, .Centre = {30, 0, 10}, .Extent = {9, 9, 9}, .Material = 3}
+		)
+	);
+	// Red low flats, green high ones, blue walls and yellow paint.
+	world.AddLayer("Low", {.Colour = {0.7f, 0.02f, 0.02f}, .Index = 0});
+	world.AddLayer(
+		"High", {.Colour = {0.02f, 0.6f, 0.02f}, .MinimumHeight = 14.0f, .HeightBlend = 2.0f, .Index = 1}
+	);
+	world.AddLayer("Wall", {.Colour = {0.02f, 0.02f, 0.8f}, .MinimumSlope = 60.0f, .Index = 2});
+	world.AddLayer("Path", {.Colour = {0.8f, 0.7f, 0.02f}, .Index = 3, .Grows = false});
+	world.Seen.Camera.FarPlane = 4000.0f;
+	std::vector<uint8_t> last;
+	const auto shares = [&](const char *name) {
+		world.Settle();
+		last = world.Take(name);
+		const std::vector<uint8_t> &pixels = last;
+		return std::array{
+			Count(pixels, [](int r, int g, int b) { return r > 2 * g + 20 && r > 2 * b + 20; }),
+			Count(pixels, [](int r, int g, int b) { return g > 2 * r + 20 && g > 2 * b + 20; }),
+			Count(pixels, [](int r, int g, int b) { return b > 2 * r + 20 && b > 2 * g + 20; }),
+			Count(pixels, [](int r, int g, int b) {
+				return r > 2 * b + 20 && g > 2 * b + 20 && g * 3 > r * 2;
+			}),
+		};
+	};
+	for (const float away : {1.0f, 9.0f}) {
+		INFO("away " << away);
+		world.Seen.CameraFrame =
+			core::CFrame::LookAt(core::Vector3{0.0f, 45.0f, 75.0f} * away, {0.0f, 4.0f, -10.0f});
+		world.Seen.Camera.FieldOfViewRadians = away > 1.0f ? 0.13f : 1.1f;
+		const auto [low, high, wall, path] = shares(away > 1.0f ? "layers-far.bmp" : "layers-near.bmp");
+		CHECK(low > 10'000);
+		CHECK(high > 3'000);
+		CHECK(wall > 3'000);
+		CHECK(path > 800);
+		// Ground well inside a layer's range is that layer alone: the wall is blue
+		// with no red of the flats in it. Far off a cell is half as high as the wall,
+		// and its normal leans.
+		const size_t mixed = Count(last, [](int r, int g, int b) {
+			return r > 60 && b > 60 && r < 2 * b && b < 2 * r && g < 60;
+		});
+		if (away == 1.0f) CHECK(mixed < 300);
+	}
+}
+
+TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is", "[render][terrain][gpu]") {
+	GroundWorld world(640, 360);
+	const auto box = [&](std::array<double, 3> centre, core::Vector3 half) {
+		REQUIRE(
+			scene::EditTerrain(
+				world.Store, {.Shape = scene::TerrainBrushShape::Box, .Centre = centre, .Extent = half}
+			)
+		);
+	};
+	box({0, -8, 0}, {100, 8, 60});
+	box({0, 10, -40}, {100, 10, 20});
+	const auto upload = [&](const char *name, auto &&texel) {
+		assets::TextureData image;
+		image.Width = image.Height = 64;
+		image.Format = std::string_view(name).ends_with("colour") ? assets::TextureFormat::RGBA8
+																  : assets::TextureFormat::RGBA8_LINEAR;
+		for (int y = 0; y < 64; ++y)
+			for (int x = 0; x < 64; ++x)
+				for (const int part : std::array<int, 4>(texel(x, y)))
+					image.Pixels.push_back(std::byte(part));
+		REQUIRE(world.Device.Render.AddTexture(core::Name(name), image));
+	};
+	const core::Name tiles("terrain_picture.tiles");
+	scene::RecordMaterial(
+		world.Store,
+		tiles,
+		{.Colour = core::Name("terrain_picture.colour"), .Normal = core::Name("terrain_picture.normal")}
+	);
+	world.AddLayer("Floor", {.Material = tiles, .TileSize = 6.0f, .Index = 0});
+	world.AddLayer("Wall", {.Colour = {0.02f, 0.02f, 0.8f}, .MinimumSlope = 60.0f, .Index = 2});
+	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 22.0f, 40.0f}, {0.0f, 2.0f, 0.0f});
+	const auto counts = [&](const char *name) {
+		const std::vector<uint8_t> pixels = world.Take(name);
+		return std::array{
+			Count(pixels, [](int r, int g, int b) { return r > 2 * g + 20 && r > 2 * b + 20; }),
+			Count(pixels, [](int r, int g, int b) { return g > 2 * r + 20 && g > 2 * b + 20; }),
+			Count(pixels, [](int r, int g, int b) { return b > 2 * r + 20 && b > 2 * g + 20; }),
+		};
+	};
+
+	// Before its pictures arrive the layer is its colour, and the wall is as ever.
+	world.Settle();
+	{
+		const auto [red, green, blue] = counts("terrain-material-none.bmp");
+		CHECK(red == 0);
+		CHECK(green == 0);
+		CHECK(blue > 5'000);
+	}
+	upload("terrain_picture.colour", [](int x, int y) {
+		return (x < 32) == (y < 32) ? std::array{230, 20, 20, 255} : std::array{20, 200, 20, 255};
+	});
+	upload("terrain_picture.normal", [](int, int) { return std::array{128, 128, 255, 255}; });
+	world.Frame();
+	CHECK(world.Drawn().Counts().SlicesWritten == 2);
+	const auto flat = world.Take("terrain-material.bmp");
+	// Written once, and still ground asks for nothing more.
+	CHECK(world.Drawn().Counts().SlicesWritten == 0);
+	CHECK(world.Drawn().Counts().MapBytes > 0);
+	{
+		const auto [red, green, blue] = counts("terrain-material.bmp");
+		CHECK(red > 20'000);
+		CHECK(green > 20'000);
+		CHECK(blue > 5'000);
+	}
+
+	// Another place for the origin is the same picture: neither the maps nor the
+	// patches of light and dark slide.
+	const auto differ = [](const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
+		size_t found = 0;
+		for (size_t at = 0; at < a.size(); at += 4)
+			found += std::abs(int(a[at]) - int(b[at])) + std::abs(int(a[at + 1]) - int(b[at + 1])) > 24;
+		return found;
+	};
+	const float step = world::WorldOriginOf(world.Store).Step;
+	REQUIRE(world::ShiftWorldOrigin(world.Store, {3, 0, -5}));
+	const core::CFrame still = world.Seen.CameraFrame;
+	world.Seen.CameraFrame.Position = still.Position - core::Vector3{3.0f * step, 0.0f, -5.0f * step};
+	world.Settle();
+	const size_t slid = differ(flat, world.Take("terrain-material-shifted.bmp"));
+	INFO(slid << " pixels differ after the origin moved");
+	CHECK(slid < 400);
+	REQUIRE(world::ShiftWorldOrigin(world.Store, {-3, 0, 5}));
+	world.Seen.CameraFrame = still;
+
+	// A picture that changes is taken up, and one of bumps bends the light.
+	upload("terrain_picture.normal", [](int x, int) {
+		return std::array{x % 16 < 8 ? 210 : 46, 128, 200, 255};
+	});
+	world.Settle();
+	world.Frame();
+	const size_t bent = differ(flat, world.Take("terrain-material-bumps.bmp"));
+	INFO(bent << " pixels differ with bumps");
+	CHECK(bent > 20'000);
+
+	// So far off that a pixel holds many copies, it is the middle of its colours.
+	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 2200.0f, 4000.0f}, {0.0f, 2.0f, 0.0f});
+	world.Seen.Camera.FieldOfViewRadians = 0.02f;
+	world.Seen.Camera.FarPlane = 8000.0f;
+	world.Settings().Horizon = 8000.0f;
+	world.Settle();
+	const auto [red, green, blue] = counts("terrain-material-far.bmp");
+	CHECK(red < 300);
+	CHECK(green < 300);
+
+	// A world whose layers are colours again holds no maps.
+	world.Store.Each<const scene::TerrainLayer>([&](ecs::Entity entity, const scene::TerrainLayer &) {
+		world.Store.GetMutable<scene::TerrainLayer>(entity)->Material = {};
+	});
+	world.Frame();
+	CHECK(world.Drawn().Counts().MapBytes == 0);
+}
+
+TEST_CASE("a mirror shows the ground behind the camera", "[render][terrain][gpu]") {
+	GroundWorld world(512, 320);
+	REQUIRE(
+		scene::EditTerrain(
+			world.Store, {.Shape = scene::TerrainBrushShape::Box, .Centre = {0, -8, 0}, .Extent = {90, 8, 90}}
+		)
+	);
+	REQUIRE(scene::EditTerrain(world.Store, {.Centre = {0, 0, 40}, .Extent = {12, 12, 12}}));
+	world.AddLayer("Low", {.Colour = {0.1f, 0.1f, 0.5f}, .Index = 0});
+	world.AddLayer(
+		"High", {.Colour = {0.7f, 0.05f, 0.02f}, .MinimumHeight = 3.0f, .HeightBlend = 1.0f, .Index = 1}
+	);
+	scene::SurfacePane pane;
+	pane.Centre = {0.0f, 2.0f, -3.0f};
+	pane.Normal = {0.0f, 0.0f, 1.0f};
+	pane.First = {5.0f, 0.0f, 0.0f};
+	pane.Second = {0.0f, 2.0f, 0.0f};
+	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 2.0f, 6.0f}, {0.0f, 2.0f, 0.0f});
+	const auto eye = scene::ReflectCamera(pane, world.Seen.CameraFrame, {});
+	REQUIRE(eye.Renders);
+	SurfaceView surface;
+	surface.Frame = eye.Frame;
+	surface.Projection = scene::SurfaceProjection(eye.Lens, eye.Frame);
+	surface.PaneCentre = pane.Centre;
+	surface.PaneNormal = pane.Normal;
+	surface.PaneFirst = pane.First;
+	surface.PaneSecond = pane.Second;
+	surface.Width = 640;
+	surface.Height = 256;
+	scene::DrawInstance mirror;
+	mirror.Source = 2;
+	mirror.Frame.Position = {0.0f, 2.0f, -3.05f};
+	mirror.HalfExtent = {5.0f, 2.0f, 0.05f};
+	mirror.Surface = 0;
+	world.Seen.Instances = {&mirror, 1};
+	world.Seen.Surfaces = {&surface, 1};
+	world.Settle();
+	// The hill is behind the eye, so red is only ever in the mirror.
+	const auto red = [](int r, int g, int b) { return r > 2 * g + 20 && r > 2 * b + 20; };
+	CHECK(Count(world.Take("terrain-mirror.bmp"), red) > 2'000);
+}
+
+TEST_CASE("a projected decal follows the curve of the ground", "[render][terrain][gpu]") {
+	GroundWorld world(480, 480);
+	REQUIRE(
+		scene::EditTerrain(
+			world.Store, {.Shape = scene::TerrainBrushShape::Box, .Centre = {0, -8, 0}, .Extent = {90, 8, 90}}
+		)
+	);
+	// A round hill, and a round decal on its side as wide as the hill is curved.
+	const core::Vector3 hill{0.0f, -4.0f, 0.0f};
+	REQUIRE(scene::EditTerrain(world.Store, {.Centre = {hill.X, hill.Y, hill.Z}, .Extent = {16, 16, 16}}));
+	world.AddLayer("Ground", {.Colour = {0.3f, 0.3f, 0.3f}, .Index = 0});
+	const core::Vector3 out = core::Vector3{0.6f, 0.7f, 0.4f}.Unit();
+	const core::Vector3 middle = hill + out * 16.0f;
+	effects::DecalInstance ring;
+	ring.Frame = core::CFrame::LookAt(middle, middle + out);
+	ring.HalfExtent = {7.0f, 7.0f, 4.0f};
+	ring.Shape = effects::DecalShape::Ellipse;
+	ring.Colour = {0.9f, 0.02f, 0.02f};
+	ring.Emission = {0, 0, 0};
+	effects::DecalFrame decals;
+	decals.Instances = {ring};
+	decals.Revision = 1;
+	world.Seen.CameraFrame = core::CFrame::LookAt(middle + out * 40.0f, middle);
+	world.Seen.Camera.FieldOfViewRadians = 0.6f;
+	world.Settle();
+	const auto red = [](int r, int g, int b) { return r > 2 * g + 20 && r > 2 * b + 20; };
+	CHECK(Count(world.Take("terrain-decal-none.bmp"), red) == 0);
+	world.Seen.Decals = &decals;
+	// Seen along its axis a disc is a disc whatever it lies on: as full as one, with
+	// no part of it lost where the ground falls away under the edge or is dug out.
+	const auto disc = [&](const char *name) {
+		const std::vector<uint8_t> pixels = world.Take(name);
+		size_t found = 0;
+		int left = 480, right = -1, top = 480, bottom = -1;
+		for (int y = 0; y < 480; ++y)
+			for (int x = 0; x < 480; ++x) {
+				const uint8_t *const pixel = pixels.data() + (size_t(y) * 480 + size_t(x)) * 4;
+				if (!red(pixel[0], pixel[1], pixel[2])) continue;
+				++found;
+				left = std::min(left, x), right = std::max(right, x);
+				top = std::min(top, y), bottom = std::max(bottom, y);
+			}
+		INFO(name << " " << found << " in " << right - left + 1 << " by " << bottom - top + 1);
+		CHECK(right - left > 200);
+		CHECK(std::abs((right - left) - (bottom - top)) < 12);
+		const double full = double(found) / (double(right - left + 1) * double(bottom - top + 1));
+		CHECK(full > 0.74);
+		CHECK(full < 0.82);
+	};
+	disc("terrain-decal.bmp");
+	// A bowl, no steeper than the decal still paints.
+	const core::Vector3 rim = middle + out * 1.5f;
+	REQUIRE(
+		scene::EditTerrain(
+			world.Store,
+			{.Kind = scene::TerrainEditKind::Subtract,
+			 .Centre = {rim.X, rim.Y, rim.Z},
+			 .Extent = {3, 3, 3},
+			 .Blend = 1.0f}
+		)
+	);
+	world.Settle();
+	disc("terrain-decal-dug.bmp");
+}

@@ -34,6 +34,7 @@
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
 
@@ -1147,7 +1148,7 @@ namespace engine::scene {
 		constexpr ecs::PropertyDoc TERRAIN_PROPERTY_DOCS[] = {
 			{"Seed", "Seed that makes two runs generate the same ground."},
 			{"Generator",
-			 "The height function by name, such as Flat, Hills or Ridges; unknown names give none."},
+			 "The height function by name, such as Flat, Hills, Ridges or Island; unknown names give none."},
 			{"Enabled", "Whether the world has generated terrain; off keeps the other settings."},
 			{"ChunkExtent", "Width of one chunk, in metres, at most 1024."},
 			{"VerticalExtent", "How far above and below the origin the ground may reach, in metres."},
@@ -1397,8 +1398,11 @@ namespace engine::scene {
 
 			Classes::Computed(workspace, WorkspaceTerrainProperty());
 
-			const ClassId terrain =
-				Classes::Register("Terrain", instance, std::array{ecs::Components::Of<Terrain>()});
+			const ClassId terrain = Classes::Register(
+				"Terrain",
+				instance,
+				std::array{ecs::Components::Of<Terrain>(), ecs::Components::Of<SmoothTerrain>()}
+			);
 			Classes::SetCreatable(terrain, false);
 			Classes::Property<&Terrain::Seed>(terrain, "Seed");
 			Classes::Property<&Terrain::Generator>(terrain, "Generator");
@@ -1561,6 +1565,8 @@ namespace engine::scene {
 			Classes::Document(chatMember, CHAT_MEMBER_PROPERTY_DOCS);
 			Classes::Document(lighting, LIGHTING_PROPERTY_DOCS);
 			Classes::Document(soundService, SOUND_SERVICE_PROPERTY_DOCS);
+			// Appended to keep existing class ids.
+			RegisterTerrainClasses(instance, terrain);
 
 			return service;
 		}
