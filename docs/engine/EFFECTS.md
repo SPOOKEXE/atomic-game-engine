@@ -91,6 +91,7 @@ An effect is for the eye. Nothing in a game's rules may wait for one.
 | Limit | Value |
 |---|---|
 | Particles from one event at once | 1,000 |
+| Enabled events with a `Target` in one effect. One with more does not play, and the log names it. | 1,024 |
 | Particles followed for births and deaths in a world | 1,024 |
 | Lights standing where particles were | 32 |
 | Effects inside effects | 8 deep |

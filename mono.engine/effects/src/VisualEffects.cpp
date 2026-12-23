@@ -1,4 +1,5 @@
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -115,15 +116,21 @@ namespace engine::effects {
 			return static_cast<float>((z ^ (z >> 31)) >> 40) * (1.0f / 16777216.0f);
 		}
 
-		// The events of an effect in tree order.
-		void EventsOf(const ecs::Store &store, Entity effect, std::vector<Row> &rows) {
+		// The events of an effect in tree order, and whether that is all of them.
+		bool EventsOf(const ecs::Store &store, Entity effect, std::vector<Row> &rows) {
 			rows.clear();
+			bool all = true;
 			store.EachChild(effect, [&](Entity child) {
 				const EffectEvent *event = store.Get<EffectEvent>(child);
-				if (event != nullptr && event->Enabled && event->Target != ecs::NULL_ENTITY &&
-					store.Alive(event->Target))
+				if (event == nullptr || !event->Enabled || event->Target == ecs::NULL_ENTITY ||
+					!store.Alive(event->Target))
+					return;
+				if (rows.size() < MAX_EFFECT_EVENTS)
 					rows.push_back({child, *event, ActionOf(store, event->Target)});
+				else
+					all = false;
 			});
+			return all;
 		}
 
 		// Moves on when any effect or event is written, comes, goes or changes parent.
@@ -135,10 +142,23 @@ namespace engine::effects {
 		}
 
 		// Reads a run's events and length again when they may have changed.
-		void Refresh(const ecs::Store &store, Entity effect, EffectRuns::Run &run) {
+		void Refresh(const ecs::Store &store, EffectRuns &runs, Entity effect, EffectRuns::Run &run) {
 			const uint64_t version = AuthoredVersion(store);
 			if (std::exchange(run.Authored, version) == version) return;
-			EventsOf(store, effect, run.Rows);
+			if (!EventsOf(store, effect, run.Rows)) {
+				// Without rows or a length it is over at once, looped or not.
+				run.Rows.clear();
+				run.Length = 0.0;
+				if (!runs.Overfull.insert(effect.Id).second) return;
+				const core::Name name = store.InstanceNameOf(effect);
+				ENGINE_WARN(
+					"visual effect '{}' has more than {} events and does not play",
+					name.IsValid() ? name.Text() : "without a name",
+					MAX_EFFECT_EVENTS
+				);
+				return;
+			}
+			runs.Overfull.erase(effect.Id);
 			KnownLengths known;
 			run.Length = LengthWithin(store, effect, run.Depth, known);
 		}
@@ -307,7 +327,7 @@ namespace engine::effects {
 		) {
 			const auto found = runs.Runs.find(particle.Effect.Id);
 			if (found == runs.Runs.end() || !store.Alive(particle.Effect)) return;
-			Refresh(store, particle.Effect, found->second);
+			Refresh(store, runs, particle.Effect, found->second);
 			const std::vector<Row> &rows = found->second.Rows;
 			const Place place{particle.State.Position, particle.State.Velocity};
 			const uint64_t happening = uint64_t(particle.State.Generation) << 32 | particle.State.Seed;
@@ -419,7 +439,7 @@ namespace engine::effects {
 		// Ends what an effect has going at its parts.
 		void EndParts(ecs::Store &store, EffectRuns &runs, Entity effect, bool clear, int depth) {
 			std::vector<Row> rows;
-			EventsOf(store, effect, rows);
+			(void)EventsOf(store, effect, rows);
 			for (const Row &row : rows) {
 				const Entity target = row.Event.Target;
 				if (!store.Alive(target)) continue;
@@ -460,6 +480,7 @@ namespace engine::effects {
 				return !store.Alive(effect) || store.Get<VisualEffect>(effect) == nullptr ||
 					   store.Has<scene::OutsideWorld>(effect);
 			});
+			std::erase_if(runs.Overfull, [&](uint64_t effect) { return !store.Alive(Entity{effect}); });
 			if (auto *system = store.ResourceMutable<ParticleSystem>())
 				std::erase_if(system->Reserved, [&](const auto &entry) {
 					return !store.Alive(Entity{entry.first});
@@ -508,7 +529,7 @@ namespace engine::effects {
 				run.Done = true;
 				return;
 			}
-			Refresh(store, effect, run);
+			Refresh(store, runs, effect, run);
 			const double length = run.Length;
 			const bool looped = authored->Looped && length > 0.0;
 			const double speed = std::max(static_cast<double>(authored->TimeScale), 0.0);

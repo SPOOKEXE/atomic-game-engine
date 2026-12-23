@@ -582,6 +582,46 @@ TEST_CASE("repeats closer together than time can tell still end", "[effects][eve
 	CHECK(effects::testing::ThroughBytes("effects.EffectEvent", greedy).Repeat == 10000);
 }
 
+TEST_CASE(
+	"an effect with too many events is refused by name, and plays once it has fewer",
+	"[effects][events][hostile]"
+) {
+	World world;
+	const Entity emitter = world.Emitter(1.0f);
+	for (size_t at = 0; at < effects::MAX_EFFECT_EVENTS; ++at)
+		world.Event(emitter, 0.0f).Count = at < 3 ? 1 : 0;
+	// One that is off, and one aimed at nothing, are not in the way.
+	world.Event(emitter, 0.0f).Enabled = false;
+	(void)world.Event(ecs::NULL_ENTITY, 0.0f);
+	const auto refused = [&] {
+		return world.Rows.Resource<EffectRuns>()->Overfull.contains(world.Effect.Id);
+	};
+	REQUIRE(effects::PlayEffect(world.Rows, world.Effect));
+	world.Tick();
+	CHECK_FALSE(refused());
+	CHECK(world.LiveOf(emitter) == 3);
+
+	// Looped and with a length of its own, it still ends at once.
+	auto &authored = *world.Rows.GetMutable<VisualEffect>(world.Effect);
+	authored.Looped = true;
+	authored.Duration = 2.0f;
+	const Entity last = world.Make("EffectEvent", world.Effect);
+	world.Rows.GetMutable<EffectEvent>(last)->Target = emitter;
+	world.Tick(90);
+	REQUIRE(effects::PlayEffect(world.Rows, world.Effect));
+	world.Tick(2);
+	CHECK(refused());
+	CHECK_FALSE(effects::EffectPlaying(world.Rows, world.Effect));
+	CHECK(world.LiveOf(emitter) == 0);
+
+	REQUIRE(world.Rows.SetParent(last, world.Part));
+	REQUIRE(effects::PlayEffect(world.Rows, world.Effect));
+	world.Tick(2);
+	CHECK_FALSE(refused());
+	CHECK(effects::EffectPlaying(world.Rows, world.Effect));
+	CHECK(world.LiveOf(emitter) == 3);
+}
+
 TEST_CASE("room is kept for what a web of events may ask of each emitter", "[effects][events]") {
 	std::mt19937 random(13);
 	const auto below = [&](uint32_t limit) { return static_cast<int>(random() % limit); };
