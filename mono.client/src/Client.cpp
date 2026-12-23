@@ -3573,6 +3573,8 @@ namespace client {
 		if (PortalPrevious) visit(PortalPrevious->Socket.get());
 		for (const auto &copy : PortalCopies)
 			visit(copy->Socket.get());
+		for (const auto &beside : ShardsBeside)
+			visit(beside.Connection->Wire());
 	}
 
 	void Client::SimulateNetwork(const engine::net::NetworkProfile &profile) {
