@@ -12,8 +12,10 @@
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <random>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.decals")
@@ -345,4 +347,141 @@ TEST_CASE("many marked parts share a few classes, and too many paint nothing", "
 			(part == decal ? painted : stray) += Paints(plan, decals[decal], part);
 	CHECK(painted == render::DecalReceiverPlan::MAXIMUM - 1);
 	CHECK(stray == 0);
+}
+
+namespace {
+	// One owner of a random layout: its part, and a decal of its own beside it.
+	struct Marked {
+		core::Vector3 Place, Half, Decal, DecalHalf;
+		uint64_t Tags = 0;
+	};
+
+	// The rule `PlaceOwners` keeps, written out pair by pair: in the order they start
+	// on X, each takes the first class of its kind that nobody in reach of it has.
+	std::vector<uint32_t> ClassesByPairs(const std::vector<Marked> &marked) {
+		struct Box {
+			core::AABB Painted, Bounds;
+		};
+		std::vector<Box> boxes;
+		for (const Marked &one : marked) {
+			const float radius = one.Half.Magnitude();
+			boxes.push_back(
+				{core::AABB::FromCentre(one.Decal, one.DecalHalf),
+				 core::AABB::FromCentre(one.Place, {radius, radius, radius})}
+			);
+		}
+		std::vector<uint32_t> order(marked.size());
+		for (uint32_t index = 0; index < order.size(); ++index)
+			order[index] = index;
+		std::ranges::stable_sort(order, {}, [&](uint32_t index) {
+			return std::min(boxes[index].Painted.Minimum.X, boxes[index].Bounds.Minimum.X);
+		});
+		std::vector<uint32_t> classes(marked.size());
+		std::vector<uint64_t> kinds{0};
+		for (size_t at = 0; at < order.size(); ++at) {
+			const uint32_t own = order[at];
+			std::vector<bool> taken(render::DecalReceiverPlan::MAXIMUM + 2);
+			for (size_t before = 0; before < at; ++before) {
+				const Box &other = boxes[order[before]];
+				if (other.Painted.Overlaps(boxes[own].Bounds) || boxes[own].Painted.Overlaps(other.Bounds))
+					taken[classes[order[before]]] = true;
+			}
+			uint32_t held = 1;
+			while (held < kinds.size() && (taken[held] || kinds[held] != marked[own].Tags))
+				++held;
+			if (held == kinds.size() && held <= render::DecalReceiverPlan::MAXIMUM)
+				kinds.push_back(marked[own].Tags);
+			// The refused wear the last class, which then paints nothing.
+			classes[own] = held;
+		}
+		return classes;
+	}
+}
+
+TEST_CASE("marked parts get the classes a search of every pair gives them", "[render][decal]") {
+	std::mt19937 random(28);
+	const auto between = [&](float low, float high) {
+		return std::uniform_real_distribution<float>(low, high)(random);
+	};
+	size_t refused = 0, shared = 0, wrong = 0;
+	for (int layout = 0; layout < 400; ++layout) {
+		// From a few parts to hundreds, from far apart to all in one heap, flat along
+		// one axis or not, of like sizes or not, with their decals on them or away.
+		const auto count = static_cast<uint32_t>(between(0.0f, layout % 8 == 0 ? 600.0f : 80.0f));
+		const float side = layout % 16 == 0 ? 2.0f : 40.0f;
+		const core::Vector3 room{
+			between(0.0f, side) * float(layout % 3 != 0),
+			between(0.0f, side) * float(layout % 5 != 0),
+			between(0.0f, side) * float(layout % 7 != 0)
+		};
+		const float away = layout % 4 == 1 ? 12.0f : 0.2f;
+		const float grid = layout % 6 == 0 ? 1.0f : 0.0f;
+		std::vector<Marked> marked(count);
+		std::vector<scene::DrawInstance> rows(count);
+		std::vector<uint32_t> order(count);
+		std::vector<effects::DecalInstance> decals;
+		std::vector<render::VisibleDecal> visible;
+		for (uint32_t index = 0; index < count; ++index) {
+			Marked &one = marked[index];
+			one.Place = {between(0.0f, room.X), between(0.0f, room.Y), between(0.0f, room.Z)};
+			// Many equal starts and boxes that only touch.
+			if (grid > 0.0f)
+				one.Place = {std::round(one.Place.X), std::round(one.Place.Y), std::round(one.Place.Z)};
+			one.Half = grid > 0.0f ? core::Vector3{0.5f, 0.0f, 0.0f}
+								   : core::Vector3{between(0.1f, 2.0f), between(0.1f, 2.0f), 0.1f};
+			one.Decal = one.Place + core::Vector3{between(-away, away), between(-away, away), 0.0f};
+			one.DecalHalf = {between(0.1f, 2.0f), between(0.1f, 2.0f), between(0.1f, 8.0f)};
+			one.Tags = layout % 2 == 0 ? 0 : uint64_t{1} << (random() % 3);
+
+			order[index] = index;
+			rows[index].Source = index + 1;
+			rows[index].HalfExtent = one.Half;
+			rows[index].Frame.Position = one.Place;
+			rows[index].TagMask = one.Tags;
+			// Every part is within the reach of all decals, so each is judged.
+			decals.push_back(Decal(one.Decal));
+			decals.back().Receivers = effects::DecalReceivers::ParentOnly;
+			decals.back().Owner = index + 1;
+			decals.back().IgnoreTags = 8;
+			decals.back().ReceiverTags = one.Tags;
+			visible.push_back(
+				{.Index = index,
+				 .Opacity = 1.0f,
+				 .Axes = {},
+				 .Bounds = core::AABB::FromCentre(one.Decal, one.DecalHalf)}
+			);
+		}
+		if (count == 0) continue;
+		core::AABB reach = visible.front().Bounds;
+		for (const render::VisibleDecal &seen : visible)
+			reach = {reach.Minimum.Min(seen.Bounds.Minimum), reach.Maximum.Max(seen.Bounds.Maximum)};
+		// One the decals together do not reach has no class and is in nobody's way.
+		std::vector<uint32_t> judged;
+		std::vector<Marked> met;
+		for (uint32_t index = 0; index < count; ++index) {
+			const float radius = marked[index].Half.Magnitude();
+			if (!core::AABB::FromCentre(marked[index].Place, {radius, radius, radius}).Overlaps(reach))
+				continue;
+			judged.push_back(index);
+			met.push_back(marked[index]);
+		}
+		render::DecalReceiverPlan plan;
+		plan.Build(decals, visible, rows, order, {}, {});
+		const std::vector<uint32_t> expected = ClassesByPairs(met);
+		const std::span<const uint8_t> marks = plan.Marks();
+		REQUIRE(marks.size() == (met.empty() ? 0 : count));
+		size_t without = 0;
+		for (size_t at = 0; at < met.size(); ++at) {
+			const bool none = expected[at] > render::DecalReceiverPlan::MAXIMUM;
+			without += none;
+			wrong += marks[judged[at]] != (none ? render::DecalReceiverPlan::MAXIMUM : expected[at]);
+		}
+		CHECK(plan.Refused() == without);
+		refused += without;
+		shared += met.size() - without - std::min<size_t>(plan.Count(), met.size() - without);
+	}
+	CHECK(wrong == 0);
+	// The layouts have both ends: classes worn by many, and too few of them.
+	CHECK(refused > 100);
+	CHECK(shared > 1000);
 }

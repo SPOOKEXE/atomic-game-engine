@@ -6,7 +6,9 @@
 #include <glm/mat3x3.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace engine::render {
@@ -27,6 +29,12 @@ namespace engine::render {
 				 std::max(a.Maximum.Y, b.Maximum.Y),
 				 std::max(a.Maximum.Z, b.Maximum.Z)}
 			};
+		}
+
+		// What two boxes have in common, the wrong way round on an axis that parts them. A
+		// box that overlaps even that still overlaps both.
+		core::AABB Shared(const core::AABB &a, const core::AABB &b) {
+			return {a.Minimum.Max(b.Minimum), a.Maximum.Min(b.Maximum)};
 		}
 
 		// A frame's axes in the world, by the quaternion written out: this runs for
@@ -200,39 +208,112 @@ namespace engine::render {
 		return static_cast<uint32_t>(Classes.size()) - 1;
 	}
 
+	void DecalReceiverPlan::SeatOwners() {
+		const uint32_t leaves = std::bit_ceil(static_cast<uint32_t>(Sweep.size()));
+		constexpr float FAR = std::numeric_limits<float>::infinity();
+		const core::AABB none{{FAR, FAR, FAR}, {-FAR, -FAR, -FAR}};
+		const core::AABB all{{-FAR, -FAR, -FAR}, {FAR, FAR, FAR}};
+		Tree.assign(size_t(leaves) * 2, {none, none, all, all, {}});
+		LeafOf.resize(Owners.size());
+		Middles.resize(Owners.size());
+		for (const uint32_t index : Sweep)
+			Middles[index] = Joined(Owners[index].Painted, Owners[index].Bounds).Centre();
+
+		// Halves the owners along the axis they are spread furthest on, down to one.
+		std::vector<uint32_t> &order = Seats;
+		order = Sweep;
+		const auto seat = [&](auto &&self, uint32_t node, uint32_t size, std::span<uint32_t> group) -> void {
+			if (group.size() == 1) {
+				LeafOf[group.front()] = node * size;
+				return;
+			}
+			core::Vector3 low = Middles[group.front()], high = low;
+			for (const uint32_t index : group) {
+				low = low.Min(Middles[index]);
+				high = high.Max(Middles[index]);
+			}
+			const core::Vector3 spread = high - low;
+			const auto axis = spread.X >= spread.Y && spread.X >= spread.Z ? &core::Vector3::X
+							  : spread.Y >= spread.Z					   ? &core::Vector3::Y
+																		   : &core::Vector3::Z;
+			const size_t half = (group.size() + 1) / 2;
+			std::ranges::nth_element(group, group.begin() + std::ptrdiff_t(half), {}, [&](uint32_t index) {
+				return Middles[index].*axis;
+			});
+			self(self, node * 2, size / 2, group.first(half));
+			self(self, node * 2 + 1, size / 2, group.subspan(half));
+		};
+		if (!order.empty()) seat(seat, 1, leaves, order);
+	}
+
+	DecalReceiverPlan::ClassBits
+	DecalReceiverPlan::TakenAround(const Owner &owner, const ClassBits &wanted) const {
+		ClassBits left = wanted;
+		std::array<uint32_t, 40> open{1};
+		size_t count = 1;
+		while (count != 0) {
+			const uint32_t at = open[--count];
+			const Branch &node = Tree[at];
+			// Nothing in it, or nothing that is not known to be taken.
+			if ((node.Held[0] & left[0]) == 0 && (node.Held[1] & left[1]) == 0) continue;
+			if (!owner.Bounds.Overlaps(node.Painted) && !owner.Painted.Overlaps(node.Bounds)) continue;
+			// Reaching what they all share is reaching each.
+			if (at * 2 >= Tree.size() || owner.Bounds.Overlaps(node.AllPainted) ||
+				owner.Painted.Overlaps(node.AllBounds)) {
+				left[0] &= ~node.Held[0];
+				left[1] &= ~node.Held[1];
+				continue;
+			}
+			open[count++] = at * 2;
+			open[count++] = at * 2 + 1;
+		}
+		return {wanted[0] & ~left[0], wanted[1] & ~left[1]};
+	}
+
+	void DecalReceiverPlan::Hold(uint32_t index) {
+		const Owner &owner = Owners[index];
+		for (uint32_t at = LeafOf[index]; at != 0; at /= 2) {
+			Branch &node = Tree[at];
+			node.Painted = Joined(node.Painted, owner.Painted);
+			node.Bounds = Joined(node.Bounds, owner.Bounds);
+			node.AllPainted = Shared(node.AllPainted, owner.Painted);
+			node.AllBounds = Shared(node.AllBounds, owner.Bounds);
+			node.Held[owner.Class / 64] |= uint64_t{1} << (owner.Class % 64);
+		}
+	}
+
 	void DecalReceiverPlan::PlaceOwners() {
-		// By where each starts on X, so only owners that share a stretch of it are
-		// compared: a wall of marked parts has hundreds.
 		const auto start = [&](uint32_t index) {
 			return std::min(Owners[index].Painted.Minimum.X, Owners[index].Bounds.Minimum.X);
 		};
-		const auto end = [&](uint32_t index) {
-			return std::max(Owners[index].Painted.Maximum.X, Owners[index].Bounds.Maximum.X);
-		};
 		Sweep.clear();
-		Near.clear();
 		for (uint32_t index = 0; index < Owners.size(); ++index)
 			if (Owners[index].Seen) Sweep.push_back(index);
 		std::ranges::sort(Sweep, {}, [&](uint32_t index) { return std::pair{start(index), index}; });
+		SeatOwners();
+		// Each takes the first class that nobody it could be mistaken for has.
 		for (const uint32_t index : Sweep) {
 			Owner &owner = Owners[index];
-			std::erase_if(Near, [&](uint32_t other) { return end(other) < start(index); });
-			std::array<bool, MAXIMUM + 2> taken{};
-			for (const uint32_t other : Near)
-				if (Owners[other].Painted.Overlaps(owner.Bounds) ||
-					owner.Painted.Overlaps(Owners[other].Bounds))
-					taken[Owners[other].Class] = true;
-			Near.push_back(index);
-			owner.Class = 0;
-			for (uint32_t held = 1; held < Classes.size() && owner.Class == 0; ++held)
-				if (!taken[held] && Classes[held].Owners && Classes[held].Tags == owner.Tags &&
+			ClassBits wanted{};
+			for (uint32_t held = 1; held < Classes.size(); ++held)
+				if (Classes[held].Owners && Classes[held].Tags == owner.Tags &&
 					Classes[held].Character == owner.Character)
-					owner.Class = held;
-			if (owner.Class != 0) continue;
-			owner.Class = MAXIMUM + 1;
-			if (Classes.size() > MAXIMUM) continue;
-			owner.Class = static_cast<uint32_t>(Classes.size());
-			Classes.push_back({.Tags = owner.Tags, .Character = owner.Character, .Owners = true});
+					wanted[held / 64] |= uint64_t{1} << (held % 64);
+			const ClassBits taken = TakenAround(owner, wanted);
+			const ClassBits free{wanted[0] & ~taken[0], wanted[1] & ~taken[1]};
+			if (free[0] != 0)
+				owner.Class = static_cast<uint32_t>(std::countr_zero(free[0]));
+			else if (free[1] != 0)
+				owner.Class = 64 + static_cast<uint32_t>(std::countr_zero(free[1]));
+			else if (Classes.size() <= MAXIMUM) {
+				owner.Class = static_cast<uint32_t>(Classes.size());
+				Classes.push_back({.Tags = owner.Tags, .Character = owner.Character, .Owners = true});
+			} else {
+				// Without a class it can take none from another.
+				owner.Class = MAXIMUM + 1;
+				continue;
+			}
+			Hold(index);
 		}
 	}
 
