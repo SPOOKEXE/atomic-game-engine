@@ -1,8 +1,13 @@
 # WebSockets in scripts
 
 `WebSocketService` connects a game to a WebSocket server and lets a game be one,
-in Luau and in JavaScript. The server, the client and Studio's Run and Play have
-it. Studio plugins, the command bar and data-factory hosts do not.
+in Luau and in JavaScript.
+
+**Only server scripts have it**: on the `server` program, and in Studio on the
+server side of Run and Play. `Connect` and `Listen` raise in a `LocalScript`, in
+the client program even when it plays a game alone, in Studio plugins and the
+command bar, and in data-factory hosts. A client that needs something from outside
+asks its server with a RemoteEvent.
 
 ## Allowing it
 
@@ -14,8 +19,8 @@ server --game game.agame \
 ```
 
 [RUNNING.md](../../RUNNING.md#let-game-scripts-use-websockets) has every option
-and the settings-file names. A script, a game file and a server that a client
-joined cannot read or change the list. A call the list does not allow raises, and
+and the settings-file names. A script and a game file cannot read or change
+the list. A call the list does not allow raises, and
 the message names the option that would allow it.
 
 - A script must write the host as the list has it. Letter case does not matter.

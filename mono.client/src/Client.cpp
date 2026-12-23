@@ -35,7 +35,6 @@
 #include <engine/game/TeleportFollow.hpp>
 #include <engine/game/TextChat.hpp>
 #include <engine/game/ToolActivation.hpp>
-#include <engine/game/WebSockets.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/ImageLoads.hpp>
@@ -1203,7 +1202,6 @@ namespace client {
 		limits.NodeGraphs = PipelineGraphHost(RenderingProfiles);
 		limits.DataCapture = DataCapture;
 		limits.DataLifecycle = DataLifecycle;
-		limits.WebSockets = engine::game::MakeWebSocketFactory(Settings.WebSockets);
 
 		for (const engine::world::WorldId id : worlds) {
 			const engine::world::WorldSettings worldSettings = Universe_->SettingsOf(id);
@@ -1276,7 +1274,6 @@ namespace client {
 		limits.NodeGraphs = PipelineGraphHost(RenderingProfiles);
 		limits.DataCapture = DataCapture;
 		limits.DataLifecycle = DataLifecycle;
-		limits.WebSockets = engine::game::MakeWebSocketFactory(Settings.WebSockets);
 		for (uint32_t index = 0; index < worlds; index++) {
 			engine::world::WorldSettings world;
 
@@ -2216,7 +2213,6 @@ namespace client {
 				engine::script::RuntimeLimits limits;
 				limits.NodeGraphs = PipelineGraphHost(RenderingProfiles);
 				limits.Compute = compute;
-				limits.WebSockets = engine::game::MakeWebSocketFactory(Settings.WebSockets);
 
 				replicaScripts = BuildReplicatedWorld(store, systems, interpolation, limits);
 				if (replicaScripts) PendingReplicaLanguages.push_back({Replicated, limits});

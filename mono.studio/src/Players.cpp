@@ -23,7 +23,6 @@
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/TeleportFollow.hpp>
-#include <engine/game/WebSockets.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/scene/Components.hpp>
@@ -384,7 +383,6 @@ namespace studio {
 		}
 
 		auto link = std::make_unique<PlayLink>();
-		link->SetWebSockets(engine::game::MakeWebSocketFactory(Settings.WebSockets));
 		link->SetComputeHost([this](std::string worldName) {
 			return Renderer.ComputeForWorld(std::move(worldName));
 		});

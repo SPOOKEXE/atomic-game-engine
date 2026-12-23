@@ -8,16 +8,15 @@
 // which is a 1,200-line header with a 186-file include closure behind it, for a
 // struct of plain values. `docs/retired/ARCH_REVIEW.md` E3.
 //
-// **Its engine types have headers of their own, and stay that small.**
-// `render::ProfilerTab` is the one that needed it. `--profiler-tab` names a tab
-// and a default member initialiser needs the complete type, so the enum has to be
-// visible - but reaching it through `render/DebugPanels.hpp` dragged `core::FrameGraph`, `core::HeapProfile`
-// and `core::Metrics` in behind it, which is 92,484 preprocessed lines for one `uint8_t` enum.
-// `render/ProfilerTab.hpp` is what that split left.
+// **`render::ProfilerTab` is the only engine type in it, and it now has its own
+// header.** `--profiler-tab` names a tab and a default member initialiser needs
+// the complete type, so the enum has to be visible - but reaching it through
+// `render/DebugPanels.hpp` dragged `core::FrameGraph`, `core::HeapProfile` and
+// `core::Metrics` in behind it, which is 92,484 preprocessed lines for one
+// `uint8_t` enum. `render/ProfilerTab.hpp` is what that split left.
 //
 // @client
 
-#include <engine/game/WebSockets.hpp>
 #include <engine/render/diagnostics/ProfilerTab.hpp>
 
 #include <cstddef>
@@ -567,9 +566,5 @@ namespace client {
 		};
 		// Network conditions applied by the acceptance-run receive path.
 		NetworkImpairment Impairment;
-
-		// The WebSockets game scripts may open here. None by default, and a server
-		// this client joins has no say in it.
-		engine::game::WebSocketAccess WebSockets;
 	};
 }

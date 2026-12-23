@@ -9,6 +9,11 @@
 // to connect to and exact ports to listen on, and a listening port is on
 // loopback unless the option names another address.
 //
+// **Only a server has sockets.** A game's scripts run on every player's machine,
+// inside that player's network, and nobody there agreed to it. So a client, and a
+// single-player run that is both, refuses whatever its host passes:
+// `WebSockets::SetFactory` drops the factory.
+//
 // **The list is enforced where the socket is opened, not here.** This file checks
 // that a URL is a URL. `game::WebSocketAccess` holds the list and is the only
 // thing that calls `net`, so a mistake in this file cannot open an address the
@@ -73,6 +78,13 @@ namespace engine::script {
 		}
 
 		WebSocketBridge &RequireBridge(ScriptCall &call, const char *method) {
+			if (call.Role().Client || !call.Role().Server)
+				RefuseSocket(
+					call,
+					std::string(method) +
+						": only a server's scripts have WebSockets, and this is a client. Use a RemoteEvent "
+						"to have the server do it"
+				);
 			WebSocketBridge *bridge = call.Sockets().Bridge();
 			if (bridge == nullptr)
 				RefuseSocket(
@@ -82,13 +94,6 @@ namespace engine::script {
 						"--websocket-connect HOST:PORT and --websocket-listen PORT"
 				);
 			return *bridge;
-		}
-
-		WebSockets::Owner OwnerOf(ScriptCall &call) {
-			return {
-				.Source = call.Source(),
-				.Local = call.World().AdoptOnly() || (call.Role().Client && !call.Role().Server),
-			};
 		}
 
 		// A whole number from `least` to `most`, or a refusal that says so.
@@ -194,7 +199,7 @@ namespace engine::script {
 			const WebSocketHandle handle = bridge.Connect(request, error);
 			if (handle == 0) RefuseSocket(call, "WebSocketService:Connect: " + error);
 			const ecs::Entity socket = call.Sockets().AddSocket(
-				call.World(), OwnerOf(call), handle, {.State = WebSocketState::Connecting, .Url = url}
+				call.World(), call.Source(), handle, {.State = WebSocketState::Connecting, .Url = url}
 			);
 			if (socket == ecs::NULL_ENTITY) call.Raise("could not create a WebSocket in this world");
 			call.ReturnInstance(socket);
@@ -223,7 +228,7 @@ namespace engine::script {
 			uint16_t port = 0;
 			const WebSocketHandle handle = bridge.Listen(request, port, error);
 			if (handle == 0) RefuseSocket(call, "WebSocketService:Listen: " + error);
-			const ecs::Entity server = call.Sockets().AddServer(call.World(), OwnerOf(call), handle, port);
+			const ecs::Entity server = call.Sockets().AddServer(call.World(), call.Source(), handle, port);
 			if (server == ecs::NULL_ENTITY) call.Raise("could not create a WebSocketServer in this world");
 			call.ReturnInstance(server);
 		}
