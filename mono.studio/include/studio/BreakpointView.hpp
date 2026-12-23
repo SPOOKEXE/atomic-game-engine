@@ -1,5 +1,8 @@
 #pragma once
 
+// arch-waiver public-header: forward studio API. Debugger tooling and the panel
+// tests read the breakpoint panels' rules here without drawing them.
+//
 // What the breakpoint panels do, apart from drawing it.
 //
 // @tier L13 · client
