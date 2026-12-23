@@ -12,6 +12,7 @@
 // @tier L13 · client
 
 #include "EffectTimeline.hpp"
+#include "FoliageBrush.hpp"
 #include "LocalizationPanel.hpp"
 #include "MaterialGraphPanel.hpp"
 #include "PhysicsSettings.hpp"
@@ -255,6 +256,7 @@ namespace studio {
 		MaterialGraphPanel MaterialGraph;
 		EffectTimelinePanel EffectTimeline;
 		StreamingPanel Streaming;
+		FoliageBrushPanel FoliageBrush;
 		PhysicsSettingsPanel PhysicsSettings;
 		// The document the Render Pipeline panel edits. Its canvas is drawn by
 		// `Editor::RenderPipelineCanvas`.

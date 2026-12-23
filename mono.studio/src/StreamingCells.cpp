@@ -2,8 +2,10 @@
 
 #include <engine/ecs/Store.hpp>
 #include <engine/game/CellBake.hpp>
+#include <engine/game/CellProxies.hpp>
 #include <engine/game/Values.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/Teams.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
@@ -117,9 +119,12 @@ namespace studio {
 			engine::world::CellSimulation Simulation = engine::world::CellSimulation::Automatic;
 			float PriorityBias = 0.0f;
 			Entity Placeholder;
+			Entity FarPlaceholder;
 
 			static CellChoices Of(const engine::scene::StreamingCellDeclaration &cell) {
-				return {cell.Policy, cell.Simulation, cell.PriorityBias, cell.Placeholder};
+				return {
+					cell.Policy, cell.Simulation, cell.PriorityBias, cell.Placeholder, cell.FarPlaceholder
+				};
 			}
 			bool operator==(const CellChoices &) const = default;
 		};
@@ -270,6 +275,7 @@ namespace studio {
 				return !store.Has<engine::scene::CellMember>(subtree.Root);
 			}
 		));
+		const Entity proxies = engine::game::CellProxyFolder(store);
 		rows.reserve(index.Rows.size());
 		for (size_t at = 0; at < index.Rows.size(); at++) {
 			const Entity row = index.Rows[at];
@@ -317,6 +323,14 @@ namespace studio {
 					counters.Resting += activity->Ring == engine::scene::CellRing::Resting ? 1 : 0;
 					counters.Stored += activity->Ring == engine::scene::CellRing::Stored ? 1 : 0;
 				}
+			const auto stands = [&](Entity part) { return part != NULL_ENTITY && store.Alive(part); };
+			const Entity near = cell.Declaration.Placeholder;
+			if (!stands(near))
+				cell.Proxy = "-";
+			else
+				cell.Proxy = proxies != NULL_ENTITY && store.ParentOf(near) == proxies ? "cell" : "by hand";
+			if (stands(cell.Declaration.FarPlaceholder))
+				cell.Proxy = stands(near) ? cell.Proxy + ", block" : "block";
 			counters.Declared++;
 			counters.Baked += cell.Declaration.IsBaked() ? 1 : 0;
 			counters.AlwaysLoaded +=
@@ -346,8 +360,11 @@ namespace studio {
 		return rows;
 	}
 
-	std::vector<std::string>
-	ValidateStreaming(const Store &store, const std::function<bool(Name)> &worldExists) {
+	std::vector<std::string> ValidateStreaming(
+		Store &store,
+		const std::function<bool(Name)> &worldExists,
+		const std::function<bool(std::string_view)> &contentExists
+	) {
 		std::vector<std::string> issues;
 		const Entity service = engine::scene::WorldStreamingServiceOf(store);
 		if (service == NULL_ENTITY) return issues;
@@ -394,6 +411,18 @@ namespace studio {
 			if (cell->Placeholder != NULL_ENTITY && !store.Alive(cell->Placeholder))
 				issues.push_back(std::string(store.InstanceNameOf(row).Text()) + ": its placeholder is gone");
 		}
+		if (engine::game::CellProxyFolder(store) != NULL_ENTITY)
+			if (const size_t stale = engine::game::StaleCellProxies(store).size(); stale != 0)
+				issues.push_back(
+					std::to_string(stale) +
+					" cell(s) do not look like their proxy any more. Bake the proxies again"
+				);
+		if (const size_t missing = engine::game::MissingProxyContent(store, contentExists).size();
+			missing != 0)
+			issues.push_back(
+				std::to_string(missing) +
+				" file(s) of the proxies are not in the content store. Bake the proxies again"
+			);
 		if (unbaked != 0)
 			issues.push_back(
 				std::to_string(unbaked) + " streamed cell(s) have no bundle yet. Publishing bakes them"
@@ -451,13 +480,23 @@ namespace studio {
 
 		// What each new cell is set to. A declared cell with nothing set
 		// still stands against a sibling that was set.
+		const Entity proxies = engine::game::CellProxyFolder(store);
+		const auto ofBake = [&](Entity placeholder) {
+			return proxies != NULL_ENTITY && placeholder != NULL_ENTITY && store.Alive(placeholder) &&
+				   store.ParentOf(placeholder) == proxies;
+		};
 		const std::vector<Entity> before = CellDeclarationsOf(store);
 		std::map<CellCoordinate, CellChoices> choices;
 		for (const Entity row : before) {
 			const auto &cell = *store.Get<engine::scene::StreamingCellDeclaration>(row);
 			result.WasBaked |= cell.IsBaked();
 			const CellCoordinate at = cell.Coordinate;
-			const CellChoices chosen = CellChoices::Of(cell);
+			CellChoices chosen = CellChoices::Of(cell);
+			for (Entity *const standIn : {&chosen.Placeholder, &chosen.FarPlaceholder})
+				if (ofBake(*standIn)) {
+					*standIn = NULL_ENTITY;
+					result.HadProxies = true;
+				}
 			// A group is not cut from the grid.
 			if (engine::world::IsGroup(at)) {
 				choices.emplace(at, chosen);
@@ -512,11 +551,14 @@ namespace studio {
 		for (const Entity row : before) {
 			// A reference out of a row is not in what is kept of it, so it is an
 			// edit of its own, before the row goes and after it comes.
-			(void)WriteRecorded(
-				store, world, row, "Placeholder", ReferenceValue(NULL_ENTITY), description, commands
-			);
+			for (const std::string_view reference : {"Placeholder", "FarPlaceholder"})
+				(void)PointRecorded(store, world, row, reference, NULL_ENTITY, description, commands);
 			commands.RecordDestroy(store, world, row, description);
 			(void)store.DestroyAuthored(row);
+		}
+		if (proxies != NULL_ENTITY) {
+			commands.RecordDestroy(store, world, proxies, description);
+			(void)store.DestroyAuthored(proxies);
 		}
 		(void)WriteRecorded(store, world, service, "CellSize", size, description, commands);
 		(void)engine::scene::DeclareCells(store);
@@ -536,20 +578,74 @@ namespace studio {
 				store.Set(row, cell);
 			}
 			commands.RecordCreate(store, world, row, description);
-			if (chosen != choices.end() && chosen->second.Placeholder != NULL_ENTITY)
-				(void)WriteRecorded(
-					store,
-					world,
-					row,
-					"Placeholder",
-					ReferenceValue(chosen->second.Placeholder),
-					description,
-					commands
-				);
+			if (chosen == choices.end()) continue;
+			for (const auto &[reference, standIn] :
+				 {std::pair{"Placeholder", chosen->second.Placeholder},
+				  std::pair{"FarPlaceholder", chosen->second.FarPlaceholder}})
+				if (standIn != NULL_ENTITY)
+					(void)PointRecorded(store, world, row, reference, standIn, description, commands);
 		}
 		result.Before = before.size();
 		result.After = after.size();
 		return result;
+	}
+
+	bool PointRecorded(
+		Store &store,
+		engine::world::WorldId world,
+		Entity instance,
+		std::string_view property,
+		Entity target,
+		const char *description,
+		CommandLog &commands
+	) {
+		return WriteRecorded(store, world, instance, property, ReferenceValue(target), description, commands);
+	}
+
+	void ShowStandIns(Store &store, StandInPreview preview) {
+		engine::scene::StreamingIndex index;
+		engine::scene::BuildStreamingIndex(store, index);
+		std::set<CellCoordinate> hidden;
+		for (const Entity row : index.Rows) {
+			const auto cell = *store.Get<engine::scene::StreamingCellDeclaration>(row);
+			const auto stands = [&](Entity part) { return part != NULL_ENTITY && store.Alive(part); };
+			const bool far = preview == StandInPreview::Far && stands(cell.FarPlaceholder);
+			const bool near = preview != StandInPreview::Cells && !far && stands(cell.Placeholder);
+			if (far || near) hidden.insert(cell.Coordinate);
+			const auto reveal = [&](Entity root, bool shown) {
+				if (!stands(root)) return;
+				const auto one = [&](Entity part) {
+					const auto *visual = store.Get<engine::scene::Visual>(part);
+					if (visual != nullptr && !visual->Visible)
+						(void)engine::scene::SetLocalReveal(store, part, shown ? 1.0f : 0.0f);
+				};
+				one(root);
+				std::vector<Entity> below;
+				store.EachDescendant(root, [&](Entity part) { below.push_back(part); });
+				for (const Entity part : below)
+					one(part);
+			};
+			reveal(cell.Placeholder, near);
+			// Every cell of a block says the same of it, unless one has no other.
+			reveal(cell.FarPlaceholder, far);
+		}
+		std::vector<std::pair<Entity, bool>> members;
+		store.Each<const engine::scene::CellMember>([&](Entity root,
+														const engine::scene::CellMember &member) {
+			members.emplace_back(root, hidden.contains(member.Home));
+		});
+		for (const auto &[root, gone] : members) {
+			const float transparency = gone ? 1.0f : 0.0f;
+			const auto one = [&](Entity part) {
+				if (engine::scene::LocalTransparencyOf(store, part) != transparency)
+					(void)engine::scene::SetLocalTransparency(store, part, transparency);
+			};
+			one(root);
+			std::vector<Entity> below;
+			store.EachDescendant(root, [&](Entity part) { below.push_back(part); });
+			for (const Entity part : below)
+				one(part);
+		}
 	}
 
 	const char *Describe(CellBakeState state) {

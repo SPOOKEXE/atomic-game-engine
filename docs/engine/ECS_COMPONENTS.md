@@ -427,12 +427,12 @@ state until v0.19.
 | `scene.SpringBoneChain` | 48 | 8 | yes | yes | . | . | . | A SpringBoneController's swing: gravity, stiffness back to the animated pose, damping, an angle limit and a blend weight for the bone chain its IKHierarchyChain names, and the SkinMesh part it dual-quaternion skins onto that chain. |
 | `scene.StarsEffect` | 44 | 4 | yes | yes | . | . | . | On a child of `Lighting`: the procedural point-star field drawn per pixel in the sky pass, with density, size, brightness, tint, twinkle and horizon fade. |
 | `scene.StarterPlayer` | 16 | 8 | yes | yes | . | . | . | On the `StarterPlayer` service: whether a world without a `PlayerModule` gets the engine defaults, and the `ModuleScript` that drives characters. |
-| `scene.StreamingCellDeclaration` | 88 | 8 | yes | . | yes | . | . | On a `StreamingCell`: its grid position, policy, priority and placeholder, the cells its contents touch, and the name and content root of its baked bundle. |
+| `scene.StreamingCellDeclaration` | 96 | 8 | yes | . | yes | . | . | On a `StreamingCell`: its grid position, policy, priority and placeholder, the cells its contents touch, and the name and content root of its baked bundle. |
 | `scene.StreamingEvents` | 40 | 8 | yes | . | . | . | yes | Resource: cells that appeared, went or failed at the last publication barriers, read by each script runtime with a cursor. Never saved. |
 | `scene.StreamingLeases` | 32 | 8 | yes | . | . | . | yes | Resource: regions scripts asked to keep loaded, each with an owner and an expiry tick. |
 | `scene.StreamingOverride` | 1 | 1 | yes | yes | . | . | . | On an instance whose `StreamingMode` is not `Automatic`: kept out of every cell, or kept loaded with each child placed on its own. |
 | `scene.StreamingRegion` | 16 | 4 | yes | . | . | . | . | On a `StreamingRegion`: its number, shape, when it is loaded, and whether it is a cell of its own. |
-| `scene.StreamingSettings` | 68 | 4 | yes | . | . | . | . | On `WorldStreamingService`: the cell size, the load, leave and simulation ranges, what far cells do and the budgets. |
+| `scene.StreamingSettings` | 76 | 4 | yes | . | . | . | . | On `WorldStreamingService`: the cell size, the load, leave and simulation ranges, what far cells do and the budgets. |
 | `scene.Sun` | 24 | 4 | yes | yes | . | . | yes | Per-world singleton directional light: the direction it shines and the ambient standing in for sky on the faces it misses. |
 | `scene.Surface` | 4 | 4 | yes | . | . | . | . | The physical material name a part feels like, resolved against the world's `SurfaceTable` once per contact. Separate, on purpose, from what the part looks like. |
 | `scene.SurfaceAppearance` | 252 | 4 | yes | . | yes | . | . | How a drawable's surface is rendered: the tint, emission, alpha and shader values a part authors, and the maps, factors and shader `ResolveMaterials` derives from its `Material`, which are never saved or sent. |

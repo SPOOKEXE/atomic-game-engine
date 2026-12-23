@@ -497,6 +497,7 @@ namespace studio {
 		const char *RibbonToolName() const {
 			switch (Owner.CurrentTool) {
 			case Editor::ToolMode::None:
+			case Editor::ToolMode::Brush:
 				return "None";
 			case Editor::ToolMode::Select:
 				return "Select";

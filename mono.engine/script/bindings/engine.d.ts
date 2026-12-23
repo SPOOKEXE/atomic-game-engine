@@ -5397,6 +5397,7 @@ declare interface WorldStreamingService extends Service {
 	AudioRange: number;
 	CellSize: Vector3;
 	Enabled: boolean;
+	FarPlaceholderRange: number;
 	GraceSeconds: number;
 	LeaveRange: number;
 	LookaheadSeconds: number;
@@ -5404,6 +5405,7 @@ declare interface WorldStreamingService extends Service {
 	MemoryBudget: number;
 	NearRange: number;
 	OriginDistance: number;
+	PlaceholderFade: number;
 	Simulation: Enum.StreamingCellSimulation;
 	SimulationRange: number;
 	StagingBudget: number;
@@ -5516,6 +5518,7 @@ declare interface StreamingCell extends Instance {
 	Bundle: string;
 	BundleRoot: string;
 	Coordinate: Vector3;
+	FarPlaceholder: Instance;
 	Placeholder: Instance;
 	Policy: Enum.StreamingCellPolicy;
 	PriorityBias: number;
