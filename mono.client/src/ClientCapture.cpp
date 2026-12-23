@@ -54,6 +54,8 @@ namespace client {
 				{"delivered_textures", ContentTextures},
 				{"camera", pose(view.CameraFrame)},
 				{"field_of_view", view.Camera.FieldOfViewRadians},
+				{"projection", engine::scene::Describe(view.Camera.Projection)},
+				{"orthographic_size", view.Camera.OrthographicSize},
 				{"near", view.Camera.NearPlane},
 				{"far", view.Camera.FarPlane},
 				{"eye_image", view.EyeImage != 0},

@@ -1844,13 +1844,14 @@ namespace engine::render {
 			const core::Name frame = recursion[index].Graph;
 			if (!frame.IsValid()) continue;
 			const core::Name key = InnerPipelineKey(outer, source, frame);
-			const graph::PipelineDocument *document = profiles.Find(frame);
-			const bool usable = document != nullptr && !graph::IsSubgraph(*document);
+			const graph::PipelineDocument *document = graph::FindFrame(profiles, frame);
+			const bool usable = document != nullptr;
 			// A refused update leaves the last working one in.
 			if (usable) keeps.push_back(key);
 			std::string reason;
 			if (!usable) {
-				reason = document == nullptr ? "the set has no frame of that name" : "it is a subgraph";
+				reason =
+					profiles.Find(frame) == nullptr ? "there is no frame of that name" : "it is a subgraph";
 			} else if (source == graph::RecursionSource::Doorway) {
 				if (const auto picture = DoorwayDocument(*document, &profiles, reason);
 					picture && !renderer.SetPipelineDocument(key, *picture))
@@ -1925,8 +1926,10 @@ namespace engine::render {
 
 		std::vector<core::Name> candidates;
 		const auto addCandidate = [&](core::Name name) {
-			const graph::PipelineDocument *document = name.IsValid() ? available->Find(name) : nullptr;
-			if (document != nullptr && !graph::IsSubgraph(*document) &&
+			// `Default PBR` is what this device can draw, chosen last, unless the set has
+			// its own.
+			const bool known = name != core::Name("Default PBR") || available->Find(name) != nullptr;
+			if (known && graph::FindFrame(*available, name) != nullptr &&
 				std::find(candidates.begin(), candidates.end(), name) == candidates.end()) {
 				candidates.push_back(name);
 			}
@@ -1936,9 +1939,19 @@ namespace engine::render {
 		for (const core::Name name : available->Names()) {
 			addCandidate(name);
 		}
+		// `Default PBR` is every world's setting until somebody picks another.
+		if (selected.IsValid() && selected != core::Name("Default PBR") &&
+			graph::FindFrame(*available, selected) == nullptr)
+			ENGINE_WARN(
+				"no rendering profile is called '{}', in the game or in the engine; world {} is drawn with "
+				"'{}'",
+				selected.Text(),
+				world,
+				candidates.empty() ? "Default PBR" : candidates.front().Text()
+			);
 
 		for (const core::Name name : candidates) {
-			const graph::PipelineDocument *document = available->Find(name);
+			const graph::PipelineDocument *document = graph::FindFrame(*available, name);
 			assert(document != nullptr);
 
 			const core::Name key = WorldPipelineKey(name, world);
@@ -2147,7 +2160,13 @@ namespace engine::render {
 				scene::SurfaceLens lens;
 				core::CFrame frame = placement.Frame;
 				if (viewer != nullptr) {
-					const auto reflected = scene::ReflectCamera(pane, viewer->VisibilityCameraFrame(), {});
+					const scene::Viewer seen = viewer->SeenFrom();
+					core::CFrame eye = viewer->VisibilityCameraFrame();
+					eye.Position = seen.Position;
+					scene::SurfacePane behind = pane;
+					behind.NearPlane += seen.Back;
+					behind.FarPlane += seen.Back;
+					const auto reflected = scene::ReflectCamera(behind, eye, {});
 					if (!reflected.Renders) {
 						return;
 					}

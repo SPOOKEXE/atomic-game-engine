@@ -17,6 +17,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -306,4 +307,24 @@ TEST_CASE(
 	original.Runs.front().Count = UINT32_MAX;
 	CHECK_FALSE(effects::FaceRibbonVertices(original.Vertices, original.Runs, {}, child));
 	CHECK(child.front().Position == beforeRefusal);
+}
+
+TEST_CASE("a ribbon's curves hold no more keypoints than were sent", "[effects][hostile]") {
+	engine::effects::RegisterEffectComponents();
+	for (const char *component : {"effects.Beam", "effects.Trail"}) {
+		const TypeDescriptor &type = Components::Describe(Components::Find(Name(component)));
+		// The gradient comes first and the transparency after it.
+		for (const int huge : {0, 1}) {
+			INFO(component << " curve " << huge);
+			ByteWriter bytes;
+			if (huge == 1) bytes.WriteUInt32(0);
+			bytes.WriteUInt32(0xFFFFFFFFu);
+			alignas(Beam) alignas(Trail) std::byte row[std::max(sizeof(Beam), sizeof(Trail))];
+			type.DefaultConstruct(row, 1);
+			ByteReader reader(bytes.Bytes());
+			type.Read(reader, row, 1);
+			CHECK(reader.Failed());
+			type.Destruct(row, 1);
+		}
+	}
 }

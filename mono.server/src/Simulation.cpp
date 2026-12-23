@@ -28,6 +28,8 @@
 #include <engine/script/Nameplates.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/vegetation/Layer.hpp>
+#include <engine/vegetation/Streaming.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/weather/Runtime.hpp>
 #include <engine/world/Postbox.hpp>
@@ -104,6 +106,9 @@ namespace server {
 			scheduler, {.Viewed = false, .Spill = std::make_shared<engine::world::CellSpill>(spill)}
 		);
 		engine::scene::RegisterTerrainSystem(scheduler);
+		engine::vegetation::RegisterVegetationSystem(
+			scheduler, engine::vegetation::VegetationRole::Colliders
+		);
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);
 		engine::game::RegisterPhysicalParticleSystem(scheduler);
@@ -243,6 +248,7 @@ namespace server {
 		// Factory packages can open a script runtime after the server seals the
 		// component table. Its effect probes need these stable ids beforehand.
 		engine::effects::RegisterEffectComponents();
+		engine::vegetation::RegisterVegetationComponents();
 
 		// `PhysicsWorld` is a resource, and a resource is keyed by a component
 		// id like any other - so one never registered here is minted by the

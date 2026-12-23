@@ -18,16 +18,18 @@ server --game game.agame \
   --websocket-connect bots.example.com:9001 --websocket-listen 8080
 ```
 
-[RUNNING.md](../../RUNNING.md#let-game-scripts-use-websockets) has every option
+[RUNNING.md](../../RUNNING.md#let-game-scripts-reach-other-machines) has every option
 and the settings-file names. A script and a game file cannot read or change
 the list. A call the list does not allow raises, and
 the message names the option that would allow it.
 
-- A script must write the host as the list has it. Letter case does not matter.
-  `localhost` and `127.0.0.1` are two hosts.
-- `localhost` is this machine and is not looked up. Another name is looked up
+- `bots.example.com` alone allows `ws://` on port 80 and `wss://` on port 443.
+  `localhost` alone allows every port of this machine, and `localhost`, `127.0.0.1`
+  and `[::1]` are the same host.
+- A script must write any other host as the list has it. Letter case does not matter.
+- `localhost` is not looked up. Another name is looked up
   once for each connection, and is refused when it resolves to this machine, a
-  link-local address or a multicast address. A private address such as
+  link-local or multicast address, or a cloud's metadata service. A private address such as
   `10.0.0.5` is allowed.
 - A listening port is on `127.0.0.1` unless the option names another address.
 - `--websocket-listen` allows a port to every world. Two worlds, or two host
@@ -35,9 +37,11 @@ the message names the option that would allow it.
 - A web page can reach a port on the machine of the person viewing it. A browser
   sends the page's origin, and a server refuses every origin that
   `--websocket-origin` does not name.
-- `wss://` raises. The engine cannot check a public certificate and does not
-  connect without doing so. Put a TLS proxy next to the server and use `ws://` to
-  the proxy.
+- `wss://` checks the server's certificate the way
+  [`https://` does](SCRIPT_HTTP.md#certificates). Nothing turns that off. The port
+  is 443 when the URL has none.
+- `Listen` speaks plain `ws://`. For clients outside this machine, put a TLS proxy
+  such as nginx or Caddy in front of the port and give them its `wss://` address.
 
 ## A server
 
@@ -76,7 +80,7 @@ server.ClientConnected.Connect((client) => {
 ## A client
 
 ```lua
-local socket = WebSocketService:Connect("ws://bots.example.com:9001/game?id=7")
+local socket = WebSocketService:Connect("wss://bots.example.com:9001/game?id=7")
 
 socket.Opened:Connect(function()
 	socket:Send("hello")
@@ -99,7 +103,7 @@ end)
 ```
 
 ```js
-const socket = WebSocketService.Connect("ws://bots.example.com:9001/game?id=7");
+const socket = WebSocketService.Connect("wss://bots.example.com:9001/game?id=7");
 
 socket.Opened.Connect(() => {
 	socket.Send("hello");
@@ -157,7 +161,7 @@ A script may ask for less than these, not for more.
 | Received and waiting for `Heartbeat` | 4 MiB a connection | The connection is closed with 1013. |
 | The same, for the whole world | 16 MiB | Only a connection with nothing waiting is heard. |
 | Sent and not yet taken by the peer | 4 MiB a connection, 32 MiB a server | The connection is closed with 1013. |
-| Time to connect | 10 seconds | `Error`, then `Closed` with 1006. |
+| Time to connect, TLS included | 10 seconds | `Error`, then `Closed` with 1006. |
 | Time for a peer to finish its handshake | 5 seconds | It is dropped. |
 | Silence | 30 seconds | A ping. After 30 seconds more the connection is closed with 1006. |
 

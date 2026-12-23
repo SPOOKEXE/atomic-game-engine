@@ -192,12 +192,14 @@ namespace engine::render {
 			// Project at the view's far distance so an ordinary short camera still sees its sun.
 			const float distance =
 				std::max(Prepared.DrawCamera.NearPlane * 2.0f, Prepared.DrawCamera.FarPlane * 0.99f);
-			Live.GodRayClip = Prepared.OutputMatrices.ViewProjection * glm::vec4{
-																		   eye.X - State->Sun.x * distance,
-																		   eye.Y - State->Sun.y * distance,
-																		   eye.Z - State->Sun.z * distance,
-																		   1.0f
-																	   };
+			const glm::mat4 &sky = Input.Viewer.Back > 0.0f ? Prepared.SkyViewProjection
+															: Prepared.OutputMatrices.ViewProjection;
+			Live.GodRayClip = sky * glm::vec4{
+										eye.X - State->Sun.x * distance,
+										eye.Y - State->Sun.y * distance,
+										eye.Z - State->Sun.z * distance,
+										1.0f
+									};
 			Live.Activity.GodRays = Live.GodRayClip.w > 0.0f &&
 									std::abs(Live.GodRayClip.x) <= Live.GodRayClip.w &&
 									std::abs(Live.GodRayClip.y) <= Live.GodRayClip.w &&
@@ -449,9 +451,8 @@ namespace engine::render {
 							 << ",\"view_slot\":" << Input.TargetSlot
 							 << ",\"eye_handle\":" << Input.Source->EyeImage
 							 << ",\"stage_ran\":" << (Result.Ran(context.Name) ? "true" : "false")
-							 << ",\"camera_position\":[" << Input.Source->CameraFrame.Position.X << ","
-							 << Input.Source->CameraFrame.Position.Y << ","
-							 << Input.Source->CameraFrame.Position.Z << "]"
+							 << ",\"camera_position\":[" << Input.CameraFrame.Position.X << ","
+							 << Input.CameraFrame.Position.Y << "," << Input.CameraFrame.Position.Z << "]"
 							 << ",\"before\":" << (before ? "true" : "false")
 							 << ",\"node_accepted\":" << (accepted ? "true" : "false");
 					if (State->StageProbe.TransitionMode())

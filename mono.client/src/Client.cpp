@@ -44,6 +44,8 @@
 #include <engine/gui/Typing.hpp>
 #include <engine/gui/WorldLocalization.hpp>
 #include <engine/input/Translate.hpp>
+#include <engine/inputactions/ProfileKeeper.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/net/LossyTransport.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
@@ -224,6 +226,11 @@ namespace client {
 			addFloat(view.Camera.FieldOfViewRadians);
 			addFloat(view.Camera.NearPlane);
 			addFloat(view.Camera.FarPlane);
+			signature = MixCameraTemporal(signature, static_cast<uint64_t>(view.Camera.Projection));
+			addFloat(view.Camera.OrthographicSize);
+			addFloat(view.Camera.ObliqueAngleRadians);
+			addFloat(view.Camera.ObliqueDepth);
+			addFloat(view.Camera.ObliqueDistance);
 			signature = MixCameraTemporal(signature, view.Camera.ImageWidth);
 			signature = MixCameraTemporal(signature, view.Camera.ImageHeight);
 			signature = MixCameraTemporal(signature, view.Target == nullptr ? 0 : view.Target->Width);
@@ -363,6 +370,8 @@ namespace client {
 		}
 	}
 
+	Client::Client() = default;
+
 	Client::~Client() {
 		// Destroying the owner from its own callback would invalidate the active call.
 		if (InterfaceDeliveryDepth != 0) std::terminate();
@@ -391,10 +400,13 @@ namespace client {
 		if (!BeginClientFrameObservation(*this)) return false;
 		BundledFontsAttempted = false;
 		Settings = options;
+		ScriptInput.Allowed = Settings.AllowScriptInput;
 		if (Settings.ParentProcess != 0 && !engine::parallel::WatchParent(Settings.ParentProcess)) {
 			ENGINE_ERROR("the process this client was told to follow has already ended");
 			return false;
 		}
+		if (!Settings.InputProfiles.empty())
+			InputProfiles = std::make_unique<engine::inputactions::ProfileKeeper>(Settings.InputProfiles);
 		Input.EnablePresentationInput();
 		SubmittedMoveTick = SubmittedPoseTick = 0;
 		InputLocalEpoch = InputSequenceEpoch = 0;
@@ -1054,6 +1066,20 @@ namespace client {
 				return false;
 			}
 		}
+		if (!Settings.RenderingProfile.empty()) {
+			const engine::core::Name wanted(Settings.RenderingProfile);
+			if (engine::graph::FindFrame(RenderingProfiles, wanted) == nullptr) {
+				std::string names;
+				for (const engine::core::Name name : engine::graph::BuiltinFrames())
+					names += (names.empty() ? "" : ", ") + std::string(name.Text());
+				ENGINE_ERROR(
+					"--rendering-profile '{}' is not one of the game's profiles or a built-in: {}",
+					Settings.RenderingProfile,
+					names
+				);
+				return false;
+			}
+		}
 
 		// The first is the one the panels report on and the one the composed
 		// camera comes from. A client draws one world's worth of camera however
@@ -1458,6 +1484,14 @@ namespace client {
 			}
 		}
 
+		if (Settings.DeviceBridgePort >= 0) {
+			std::string failure;
+			if (!Devices.Start(
+					{static_cast<uint16_t>(Settings.DeviceBridgePort), Settings.DeviceBridgeToken}, failure
+				))
+				ENGINE_ERROR("devices: {}", failure);
+		}
+
 		Running = true;
 		return true;
 	}
@@ -1853,9 +1887,11 @@ namespace client {
 			return;
 		}
 		InterfaceShutdownPending = false;
+		InputProfiles.reset();
 		CloseClientFrameObservation(*this, Renderer);
 		// Stop dependants before renderer and SDL teardown.
 		ControlServer.Stop();
+		Devices.Stop();
 		InputControlHook.reset();
 		VisibilityObservationHook.reset();
 		PhysicsObservationHook.reset();
@@ -2474,6 +2510,34 @@ namespace client {
 		return true;
 	}
 
+	void Client::SyncControls(const engine::world::WorldId world, const bool navigates) {
+		const bool shown = Controls.IsOpen();
+		if (!shown && InputProfiles == nullptr) return;
+		bool found = false;
+		if (world.IsValid()) {
+			Universe_->Enter(world, [&](engine::ecs::Store &store) {
+				auto *actions = engine::inputactions::ActionsOf(store);
+				if (actions == nullptr) return;
+				found = true;
+				if (shown) {
+					if (navigates) {
+						if (Actions.Fired(Action::ToggleSettings)) Controls.Leave(*actions);
+						if (Actions.Fired(Action::SettingsUp)) Controls.Move(-1);
+						if (Actions.Fired(Action::SettingsDown)) Controls.Move(1);
+						if (Actions.Fired(Action::SettingsActivate)) Controls.Activate(*actions);
+						if (Actions.Fired(Action::SettingsClear)) Controls.Reset(*actions);
+					}
+					Controls.Follow(*actions, !Input.State().Down.Any());
+				}
+				if (InputProfiles != nullptr)
+					InputProfiles->Follow(store.Identity(), *actions, engine::core::Clock::Seconds());
+			});
+		}
+		// The world went while its page was open.
+		if (shown && !found) Controls.Close();
+		if (shown) PresentationInvalidated = true;
+	}
+
 	void Client::WriteInput(engine::ecs::Store &store) {
 		// Before the input, so a script that asks on its first frame reads the
 		// emulated device.
@@ -2556,6 +2620,7 @@ namespace client {
 		if (auto *touches = store.ResourceMutable<engine::scene::TouchState>(); touches != nullptr) {
 			*touches = Input.Touches();
 		}
+		bool movable = true;
 		if (WaitingForPortalViews() && store.Resource<engine::world::Replica>()) {
 			// Both prediction and network input read this state. Camera look and zoom remain live.
 			using engine::scene::KeyCode;
@@ -2579,7 +2644,17 @@ namespace client {
 					slot.PressedButtons &= ~(1u << static_cast<uint8_t>(engine::scene::ControllerButton::A));
 				}
 			}
+			// The rows above are what may be held, so nothing else may say otherwise.
+			movable = false;
 		}
+
+		engine::inputactions::HardwareInput hardware;
+		hardware.Sources[0].Devices = &Input.Devices().Devices();
+		hardware.Sources[0].Events = Input.Devices().Events();
+		hardware.Keyboard = movable;
+		hardware.Gamepads = movable;
+		hardware.Nanoseconds = SDL_GetTicksNS();
+		engine::inputactions::FeedInputActions(store, hardware);
 	}
 
 	std::optional<uint64_t> Client::InputTickAt(uint64_t localTick) const {
@@ -2938,7 +3013,7 @@ namespace client {
 		fresh.swap(PendingControlInput);
 		for (auto &event : fresh)
 			automated.push_back(std::move(event));
-		const uint32_t windowId = Window == nullptr ? 0 : SDL_GetWindowID(Window);
+		const engine::input::AutomationSurface surface = AutomationSurface();
 		struct ClickPress {
 			engine::control::InputAutomationKind Kind;
 			std::string Name;
@@ -2947,64 +3022,9 @@ namespace client {
 		std::vector<ClickPress> clicksThisPump;
 		for (const auto &input : automated) {
 			SDL_Event event{};
-			event.common.timestamp = SDL_GetTicksNS();
-			switch (input.Kind) {
-			case engine::control::InputAutomationKind::MouseMove:
-				event.type = SDL_EVENT_MOUSE_MOTION;
-				event.motion.windowID = windowId;
-				event.motion.x = input.X;
-				event.motion.y = input.Y;
-				if (ControlPointer.has_value()) {
-					event.motion.xrel = input.X - ControlPointer->X;
-					event.motion.yrel = input.Y - ControlPointer->Y;
-				}
-				ControlPointer = engine::core::Vector2{input.X, input.Y};
-				break;
-			case engine::control::InputAutomationKind::MouseButton:
-				event.type = input.State == engine::control::InputAutomationState::Up
-								 ? SDL_EVENT_MOUSE_BUTTON_UP
-								 : SDL_EVENT_MOUSE_BUTTON_DOWN;
-				event.button.windowID = windowId;
-				event.button.button = input.Button == "right"	 ? SDL_BUTTON_RIGHT
-									  : input.Button == "middle" ? SDL_BUTTON_MIDDLE
-																 : SDL_BUTTON_LEFT;
-				event.button.down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
-				event.button.clicks = 1;
-				event.button.x = input.X;
-				event.button.y = input.Y;
-				break;
-			case engine::control::InputAutomationKind::MouseWheel:
-				event.type = SDL_EVENT_MOUSE_WHEEL;
-				event.wheel.windowID = windowId;
-				event.wheel.y = input.Wheel;
-				break;
-			case engine::control::InputAutomationKind::Key: {
-				event.type = input.State == engine::control::InputAutomationState::Up ? SDL_EVENT_KEY_UP
-																					  : SDL_EVENT_KEY_DOWN;
-				event.key.windowID = windowId;
-				event.key.key = SDL_GetKeyFromName(input.Key.c_str());
-				event.key.scancode = SDL_GetScancodeFromName(input.Key.c_str());
-				SDL_Keymod modifiers = SDL_KMOD_NONE;
-				for (const std::string &name : input.Modifiers) {
-					if (name == "shift") modifiers = static_cast<SDL_Keymod>(modifiers | SDL_KMOD_SHIFT);
-					if (name == "control") modifiers = static_cast<SDL_Keymod>(modifiers | SDL_KMOD_CTRL);
-					if (name == "alt") modifiers = static_cast<SDL_Keymod>(modifiers | SDL_KMOD_ALT);
-					if (name == "gui") modifiers = static_cast<SDL_Keymod>(modifiers | SDL_KMOD_GUI);
-				}
-				if (event.key.scancode == SDL_SCANCODE_UNKNOWN)
-					event.key.scancode = SDL_GetScancodeFromKey(event.key.key, &modifiers);
-				if (event.key.key == SDLK_UNKNOWN)
-					event.key.key = SDL_GetKeyFromScancode(event.key.scancode, modifiers, true);
-				event.key.mod = event.type == SDL_EVENT_KEY_UP ? SDL_KMOD_NONE : modifiers;
-				event.key.down = event.type == SDL_EVENT_KEY_DOWN;
-				break;
-			}
-			case engine::control::InputAutomationKind::Text:
-				event.type = SDL_EVENT_TEXT_INPUT;
-				event.text.windowID = windowId;
-				event.text.text = input.Text.c_str();
-				break;
-			}
+			engine::core::Vector2 pointer = ControlPointer.value_or(engine::core::Vector2{input.X, input.Y});
+			if (!engine::input::BuildAutomationEvent(input, surface, pointer, event)) continue;
+			if (input.Kind == engine::control::InputAutomationKind::MouseMove) ControlPointer = pointer;
 			const bool click = input.State == engine::control::InputAutomationState::Click &&
 							   (input.Kind == engine::control::InputAutomationKind::MouseButton ||
 								input.Kind == engine::control::InputAutomationKind::Key);
@@ -3065,30 +3085,9 @@ namespace client {
 			for (auto &touch : PendingControlTouch)
 				touches.push_back(touch);
 			PendingControlTouch.clear();
-			int width = Settings.Width;
-			int height = Settings.Height;
-			if (Window != nullptr) (void)SDL_GetWindowSize(Window, &width, &height);
 			for (const auto &touch : touches) {
 				SDL_Event event{};
-				event.common.timestamp = SDL_GetTicksNS();
-				switch (touch.Phase) {
-				case engine::control::TouchAutomationPhase::Tap:
-				case engine::control::TouchAutomationPhase::Down:
-					event.type = SDL_EVENT_FINGER_DOWN;
-					break;
-				case engine::control::TouchAutomationPhase::Move:
-					event.type = SDL_EVENT_FINGER_MOTION;
-					break;
-				case engine::control::TouchAutomationPhase::Up:
-					event.type = SDL_EVENT_FINGER_UP;
-					break;
-				}
-				event.tfinger.touchID = 1;
-				event.tfinger.fingerID = touch.Finger + 1;
-				event.tfinger.x = width > 0 ? touch.X / static_cast<float>(width) : 0.0f;
-				event.tfinger.y = height > 0 ? touch.Y / static_cast<float>(height) : 0.0f;
-				event.tfinger.pressure = event.type == SDL_EVENT_FINGER_UP ? 0.0f : 1.0f;
-				event.tfinger.windowID = windowId;
+				engine::input::BuildAutomationTouch(touch, surface, event);
 				if (!SDL_PushEvent(&event)) {
 					ENGINE_ERROR("control: could not queue touch: {}", SDL_GetError());
 					continue;
@@ -3342,7 +3341,9 @@ namespace client {
 			AppliedPointerIcon = pointerIcon;
 		}
 
-		if (Actions.Fired(Action::ToggleSettings)) {
+		// The controls page has the menu's keys while it is shown.
+		const bool controlsShown = Controls.IsOpen();
+		if (!controlsShown && Actions.Fired(Action::ToggleSettings)) {
 			Menu.Toggle();
 			PresentationInvalidated = true;
 		}
@@ -3358,25 +3359,28 @@ namespace client {
 			});
 		}
 
-		if (Menu.IsOpen() && Actions.Fired(Action::SettingsUp)) {
+		if (Menu.IsOpen() && !controlsShown && Actions.Fired(Action::SettingsUp)) {
 			Menu.Move(-1, MenuActions.size());
 			PresentationInvalidated = true;
 		}
-		if (Menu.IsOpen() && Actions.Fired(Action::SettingsDown)) {
+		if (Menu.IsOpen() && !controlsShown && Actions.Fired(Action::SettingsDown)) {
 			Menu.Move(1, MenuActions.size());
 			PresentationInvalidated = true;
 		}
-		if (Menu.IsOpen() && Actions.Fired(Action::SettingsActivate)) {
+		if (Menu.IsOpen() && !controlsShown && Actions.Fired(Action::SettingsActivate)) {
 			const SettingsMenuActivation activated = Menu.Activate(Settings, MenuActions);
 			if (activated.Result == SettingsMenuResult::Action) {
 				if (engine::script::Runtime *runtime = RuntimeOf(menuWorld); runtime != nullptr) {
 					runtime->DeliverSettingsMenuAction(activated.Action);
 				}
+			} else if (activated.Result == SettingsMenuResult::Controls) {
+				Controls.Open();
 			} else if (activated.Result == SettingsMenuResult::Quit) {
 				Running = false;
 			}
 			PresentationInvalidated = true;
 		}
+		SyncControls(menuWorld, controlsShown);
 
 		SyncLocale(engine::core::Clock::Seconds());
 
@@ -3394,10 +3398,15 @@ namespace client {
 
 		// A settings key is a host command, not game input. Releasing the raw
 		// state also prevents a key held before opening the menu from continuing
-		// to drive a character behind it.
-		if (Menu.IsOpen()) {
+		// to drive a character behind it. The page that waits for a new control has to
+		// hear it.
+		if (Menu.IsOpen() && !Controls.Listening()) {
 			Input.ReleaseAll();
 		}
+
+		if (Actions.Fired(Action::ToggleScriptInput)) ScriptInput.Toggle(Clock.Now());
+		DriveScriptInput();
+		Devices.Serve(*Universe_, InterfaceWorld(), Clock.Now());
 
 		if (Actions.Fired(Action::Quit)) {
 			Running = false;
@@ -4195,7 +4204,14 @@ namespace client {
 			RibbonRuns = {};
 
 			const auto installWorldPipeline = [&](engine::world::WorldId id) {
-				const engine::core::Name selectedProfile = Universe_->SettingsOf(id).RenderingProfile;
+				// The command line's, then what the world's `Lighting` says, then the
+				// world's own setting.
+				engine::core::Name selectedProfile(Settings.RenderingProfile);
+				if (!selectedProfile.IsValid())
+					Universe_->Enter(id, [&selectedProfile](engine::ecs::Store &store) {
+						selectedProfile = engine::scene::RenderingProfileOf(store);
+					});
+				if (!selectedProfile.IsValid()) selectedProfile = Universe_->SettingsOf(id).RenderingProfile;
 				auto installed = std::find_if(
 					InstalledWorldPipelines.begin(),
 					InstalledWorldPipelines.end(),
@@ -4555,7 +4571,8 @@ namespace client {
 				PanelsShown != (Settings.ShowStatistics || Settings.ShowNetwork || Settings.ShowFrameGraph) ||
 				SettingsMenuDrawn != Menu.IsOpen() || PanelTab != Settings.Tab ||
 				PanelScroll != ProfilerScroll || PanelDepth != ProfilerDepth || PanelWidth != pixelWidth ||
-				PanelHeight != pixelHeight || ScreenshotToastDrawn != (Clock.Now() < ScreenshotToastUntil);
+				PanelHeight != pixelHeight || ScreenshotToastDrawn != (Clock.Now() < ScreenshotToastUntil) ||
+				ScriptInputDrawn != ScriptInput.Text();
 
 			const bool redraw =
 				Menu.IsOpen() || settingsChanged || Clock.Now() - PanelsDrawn >= PANEL_UPDATE_SECONDS;
@@ -4570,6 +4587,7 @@ namespace client {
 				PanelWidth = pixelWidth;
 				PanelHeight = pixelHeight;
 				ScreenshotToastDrawn = Clock.Now() < ScreenshotToastUntil;
+				ScriptInputDrawn = ScriptInput.Text();
 			}
 
 			if (!redraw) {
@@ -4659,7 +4677,10 @@ namespace client {
 				Overlay.Resize(pixelWidth, pixelHeight);
 				engine::render::DrawDebugPanels(Overlay, panels);
 				if (Menu.IsOpen()) {
-					DrawSettingsMenu(Overlay, Settings, Menu, MenuActions);
+					if (Controls.IsOpen())
+						DrawControlsMenu(Overlay, Controls);
+					else
+						DrawSettingsMenu(Overlay, Settings, Menu, MenuActions);
 				}
 			} else {
 				// Nothing drawn means nothing uploaded and no overlay pass.
@@ -4672,6 +4693,20 @@ namespace client {
 				Overlay.Resize(pixelWidth, pixelHeight);
 				Overlay.Fill(0, 0, pixelWidth, 16, 0, 0, 0, 255);
 				engine::render::DebugText::Draw(Overlay, 4, 4, "Loading portals", 255, 255, 255, 1);
+			}
+
+			// Said for as long as a script plays, whatever the game draws.
+			if (redraw && !ScriptInputDrawn.empty() && pixelWidth > 0 && pixelHeight > 0) {
+				const int scale = pixelWidth >= 2400 ? 3 : 2;
+				const int pad = 4 * scale;
+				const int width = engine::render::DebugText::Measure(ScriptInputDrawn, scale) + pad * 2;
+				const int height = engine::render::DebugText::LineHeight(scale) + pad * 2;
+				const int y = pixelHeight - height - pad;
+				Overlay.Resize(pixelWidth, pixelHeight);
+				Overlay.Fill(pad, y, width, height, 0, 0, 0, 255);
+				engine::render::DebugText::Draw(
+					Overlay, pad * 2, y + pad, ScriptInputDrawn, 255, 255, 255, scale
+				);
 			}
 
 			// The toast is host overlay, drawn after the scene capture reads
@@ -5154,16 +5189,13 @@ namespace client {
 					  !Input.State().IsButtonDown(engine::scene::MouseButton::Right))) &&
 					request.Display.Width > 0.0f && request.Display.Height > 0.0f) {
 					const float aspect = request.Display.Width / request.Display.Height;
-					const float slope = std::tan(Views.Camera().FieldOfViewRadians * 0.5f);
-					const float x = (2.0f * Input.State().MousePosition.X / request.Display.Width - 1.0f) *
-									aspect * slope;
-					const float y =
-						(1.0f - 2.0f * Input.State().MousePosition.Y / request.Display.Height) * slope;
-					engine::render::AdornmentPointer adornment;
-					adornment.Ray = engine::core::Ray{
-						Views.CameraFrame().Position,
-						Views.CameraFrame().VectorToWorldSpace(engine::core::Vector3{x, y, -1.0f}).Unit(),
+					const engine::core::Vector2 point{
+						2.0f * Input.State().MousePosition.X / request.Display.Width - 1.0f,
+						1.0f - 2.0f * Input.State().MousePosition.Y / request.Display.Height
 					};
+					engine::render::AdornmentPointer adornment;
+					adornment.Ray =
+						engine::scene::CameraRay(Views.CameraFrame(), Views.Camera(), aspect, point);
 					adornment.Position = Input.State().MousePosition;
 					adornment.PrimaryDown = Input.State().IsButtonDown(engine::scene::MouseButton::Left);
 					adornment.SecondaryDown = Input.State().IsButtonDown(engine::scene::MouseButton::Right);

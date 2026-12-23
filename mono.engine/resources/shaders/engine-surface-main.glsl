@@ -74,6 +74,7 @@ vec3 ShadeAuthored(SurfaceOutput s) {
 
 void main() {
 	if (OutsideUdimTile(inTexCoord, lighting.Flipbook.w)) discard;
+	if (RevealHides(inAppearance)) discard;
 	SurfaceInput i;
 	i.MeshUV = inTexCoord;
 	i.UV = fract(inTexCoord) * lighting.Flipbook.x + lighting.Flipbook.yz;

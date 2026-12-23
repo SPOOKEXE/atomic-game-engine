@@ -79,6 +79,9 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   stays culled.
 - View and projection come from `scene::ResolveCamera`. A second derivation
   disagrees about handedness or depth and shows up as z-fighting.
+- Parallel rays have no eye. Shade, fade and pick detail from `ViewInput::Viewer`, a
+  point far behind the picture. A ray or a march in a shader starts at `RayOrigin`
+  (`projection.glsl`), and the sky is looked up through `Prepared.SkyViewProjection`.
 - Instance scale may be uneven. Normals are rotated against the reciprocal scale.
   An axis-aligned normal hides a mistake, so check a scaled sphere.
 

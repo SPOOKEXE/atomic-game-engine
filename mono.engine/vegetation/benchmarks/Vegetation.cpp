@@ -1,0 +1,155 @@
+// What a plant and a chunk cost, without graphics.
+
+#include "../src/PlantGeometry.hpp"
+#include "../src/Publisher.hpp"
+
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/content/Terrain.hpp>
+#include <engine/testing/Bench.hpp>
+#include <engine/vegetation/Biomes.hpp>
+#include <engine/vegetation/Growth.hpp>
+#include <engine/vegetation/Layer.hpp>
+#include <engine/vegetation/Placement.hpp>
+#include <engine/vegetation/Species.hpp>
+#include <engine/vegetation/Streaming.hpp>
+
+#include <array>
+#include <memory>
+#include <span>
+#include <string_view>
+#include <vector>
+
+TEST_SUITE_ID("engine.vegetation.bench")
+
+namespace {
+	using namespace engine::vegetation;
+
+	std::vector<SpeciesRecipe> SpeciesOf(std::string_view biome) {
+		std::vector<SpeciesRecipe> species;
+		for (const std::string_view name : FindBiome(biome)->Species)
+			species.push_back(*FindBuiltInSpecies(name));
+		return species;
+	}
+
+	// One 16 m chunk on level ground, with its sites laid out beforehand.
+	struct Chunk {
+		std::vector<SpeciesRecipe> Species;
+		PlacementArea Area{{0.0f, 0.0f}, {16.0f, 16.0f}};
+		std::array<std::vector<PlantSite>, STRATUM_COUNT> Sites;
+		PlacementSettings Settings;
+
+		explicit Chunk(std::string_view biome) : Species(SpeciesOf(biome)) {
+			const auto demands = DemandOf(Species, 1.0f);
+			for (size_t stratum = 0; stratum < STRATUM_COUNT; ++stratum) {
+				const float spacing = demands[stratum].Spacing;
+				if (spacing <= 0.0f) continue;
+				const PlacementArea reach = Area.Grown(demands[stratum].Margin);
+				uint64_t key = stratum << 40;
+				for (float z = reach.Minimum.Y; z < reach.Maximum.Y; z += spacing)
+					for (float x = reach.Minimum.X; x < reach.Maximum.X; x += spacing)
+						Sites[stratum].push_back({.Position = {x, 0.0f, z}, .Key = ++key});
+			}
+		}
+		std::vector<PlantInstance> Place() const {
+			std::vector<PlantInstance> plants;
+			PlacePlants(Species, Settings, {Sites[0], Sites[1], Sites[2]}, Area, plants);
+			return plants;
+		}
+	};
+
+	const Chunk &Forest() {
+		static const Chunk chunk("Temperate Forest");
+		return chunk;
+	}
+	const Chunk &Meadow() {
+		static const Chunk chunk("Meadow");
+		return chunk;
+	}
+
+	void Grow(std::string_view name, size_t iterations) {
+		const SpeciesRecipe &recipe = *FindBuiltInSpecies(name);
+		for (size_t iteration = 0; iteration < iterations; ++iteration)
+			engine::testing::Consume(GrowPlant(recipe, {.Seed = iteration + 1}));
+	}
+}
+
+BENCH("grow an oak at every level", 8) {
+	Grow("Oak", 8);
+}
+
+BENCH("grow a pine at every level", 8) {
+	Grow("Pine", 8);
+}
+
+BENCH("grow a tuft of meadow grass at every level", 256) {
+	Grow("Meadow Grass", 256);
+}
+
+BENCH("place one chunk of temperate forest", 8) {
+	for (size_t iteration = 0; iteration < 8; ++iteration)
+		engine::testing::Consume(Forest().Place());
+}
+
+BENCH("place one chunk of meadow", 8) {
+	for (size_t iteration = 0; iteration < 8; ++iteration)
+		engine::testing::Consume(Meadow().Place());
+}
+
+BENCH("pack one chunk of meadow into batches", 8) {
+	static const std::vector<PlantInstance> plants = Meadow().Place();
+	for (size_t iteration = 0; iteration < 8; ++iteration) {
+		std::vector<engine::scene::FoliageBatch> batches;
+		for (const PackedPlants &packed : PackPlants(plants, {}))
+			AppendBatches(engine::core::Name("bench"), packed.Plants, {}, 1.0f, batches);
+		engine::testing::Consume(batches);
+	}
+}
+
+BENCH("mesh an oak's four levels for the renderer", 4) {
+	static const SpeciesRecipe &oak = *FindBuiltInSpecies("Oak");
+	static const Plant plant = GrowPlant(oak, {.Seed = 1});
+	for (size_t iteration = 0; iteration < 4; ++iteration)
+		engine::testing::Consume(FoliageMeshesOf(oak, plant));
+}
+
+// What a tick costs the owner's thread once everything stands.
+BENCH("a tick of a settled layer on generated hills", 256) {
+	static const auto world = [] {
+		using namespace engine::scene;
+		auto store = std::make_unique<engine::ecs::Store>("vegetation.bench");
+		RegisterVegetationClasses();
+		InstallServices(*store);
+		const engine::ecs::Entity eye = store->Create();
+		store->Set(eye, Transform{});
+		store->SetResource(ActiveCamera{eye});
+		Terrain &terrain = TerrainOf(*store);
+		terrain.Seed = 3;
+		terrain.Generator = engine::core::Name("Hills");
+		terrain.VerticalExtent = 20.0f;
+		terrain.Enabled = true;
+		const engine::ecs::Entity layer = store->CreateInstance(VegetationLayerClass(), "Layer");
+		VegetationLayer settings;
+		settings.ViewDistance = 64.0f;
+		settings.GroundDistance = 24.0f;
+		store->Set(layer, settings);
+		store->SetParent(
+			layer, ServiceOf(*store, engine::ecs::Classes::Find(engine::core::Name("Workspace")))
+		);
+		for (int tick = 0; tick < 20000; ++tick) {
+			store->AdvanceTick(1.0f / 60.0f);
+			StreamVegetation(
+				*store, VegetationRole::Presented, {.Chunks = 400, .Individuals = 64, .Plants = 1u << 24}
+			);
+			if (tick > 12 && StatsOf(*store, layer).Waiting == 0) break;
+		}
+		return store;
+	}();
+	for (size_t iteration = 0; iteration < 256; ++iteration) {
+		world->AdvanceTick(1.0f / 60.0f);
+		StreamVegetation(*world, VegetationRole::Presented);
+	}
+}

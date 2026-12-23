@@ -380,7 +380,7 @@ namespace engine::render {
 				// coming*. `ChooseTexture` is the rule and carries the argument;
 				// it is a free function so a suite can state it without a
 				// device.
-				SDL_GPUTexture *const found = Textures.Find(texture, textureOwner);
+				SDL_GPUTexture *const found = Textures.FindWorn(texture, textureOwner);
 				const TextureChoice choice = ChooseTexture(
 					found != nullptr, texture.IsValid(), AwaitingTexture(texture, textureOwner)
 				);
@@ -411,7 +411,7 @@ namespace engine::render {
 						SlotImageGraphWorld[slot],
 						SlotImageGraphFallbackWorld[slot]
 					);
-					SDL_GPUTexture *foundMap = Textures.Find(name, mapOwner);
+					SDL_GPUTexture *foundMap = Textures.FindWorn(name, mapOwner);
 					if (foundMap != nullptr) {
 						return foundMap;
 					}
@@ -449,7 +449,7 @@ namespace engine::render {
 				// A missing packed map must leave each semantic on its legacy map or
 				// scalar. Treating the missing marker as data would overwrite all of
 				// them with magenta-channel values.
-				SDL_GPUTexture *const packedPbr = Textures.Find(
+				SDL_GPUTexture *const packedPbr = Textures.FindWorn(
 					names.PackedPbr,
 					TextureContentOwnerWithFallback(
 						names.PackedPbr,
@@ -458,10 +458,13 @@ namespace engine::render {
 						SlotImageGraphFallbackWorld[slot]
 					)
 				);
-				SDL_GPUSampler *const materialSampler =
-					SlotResample[slot] == scene::SurfaceResampleMode::Pixelated
-						? Textures.PixelSampler()
-						: Textures.BiasedSampler(MaterialMipBias);
+				const bool pixelated = SlotResample[slot] == scene::SurfaceResampleMode::Pixelated;
+				const auto worn = [&](SDL_GPUTexture *map) -> SDL_GPUTextureSamplerBinding {
+					return {
+						map != nullptr ? map : FallbackTexture,
+						pixelated ? Textures.PixelSampler() : Textures.SamplerFor(map, MaterialMipBias),
+					};
+				};
 				SDL_GPUSampler *const fallbackSampler =
 					surfaceSampler != nullptr ? surfaceSampler : Textures.Sampler();
 				SDL_GPUSampler *const sampledShadowSampler =
@@ -482,15 +485,15 @@ namespace engine::render {
 				const SDL_GPUTextureSamplerBinding samplers[] = {
 					{shadow != nullptr ? shadow : FallbackTexture, sampledShadowSampler},
 					{surface != nullptr ? surface : FallbackTexture, fallbackSampler},
-					{sampled != nullptr ? sampled : FallbackTexture, materialSampler},
+					worn(sampled),
 					{BeamTexture != nullptr ? BeamTexture : FallbackTexture, sampledBeamSampler},
-					{normal != nullptr ? normal : FallbackTexture, materialSampler},
-					{roughness != nullptr ? roughness : FallbackTexture, materialSampler},
-					{occlusion != nullptr ? occlusion : FallbackTexture, materialSampler},
-					{emissive != nullptr ? emissive : FallbackTexture, materialSampler},
-					{height != nullptr ? height : FallbackTexture, materialSampler},
-					{metalness != nullptr ? metalness : FallbackTexture, materialSampler},
-					{packedPbr != nullptr ? packedPbr : FallbackTexture, materialSampler},
+					worn(normal),
+					worn(roughness),
+					worn(occlusion),
+					worn(emissive),
+					worn(height),
+					worn(metalness),
+					worn(packedPbr),
 					{RefractionTexture != nullptr ? RefractionTexture : FallbackTexture,
 					 RefractionSampler != nullptr ? RefractionSampler : fallbackSampler},
 					{RefractionGuardTexture != nullptr ? RefractionGuardTexture : FallbackTexture,
@@ -504,8 +507,8 @@ namespace engine::render {
 							(arraySlots & bit) != 0 ? EnsureFallbackArrayTexture() : nullptr;
 						return array != nullptr ? array : FallbackTexture;
 					};
-					authored[11] = {material0 != nullptr ? material0 : standIn(1), materialSampler};
-					authored[12] = {material1 != nullptr ? material1 : standIn(2), materialSampler};
+					authored[11] = worn(material0 != nullptr ? material0 : standIn(1));
+					authored[12] = worn(material1 != nullptr ? material1 : standIn(2));
 					encoder.FragmentSamplers(0, authored, 13);
 					if (!layerPass) {
 						SDL_GPUTexture *array = EnsureFallbackArrayTexture();
@@ -620,7 +623,7 @@ namespace engine::render {
 				// Depth only, with the colour map bound so a clipped surface casts
 				// its authored silhouette. Needs only the compact shadow block
 				// rather than all lighting.
-				SDL_GPUTexture *const found = Textures.Find(texture, textureOwner);
+				SDL_GPUTexture *const found = Textures.FindWorn(texture, textureOwner);
 				const TextureChoice choice = ChooseTexture(
 					found != nullptr, texture.IsValid(), AwaitingTexture(texture, textureOwner)
 				);
@@ -629,8 +632,9 @@ namespace engine::render {
 																				   : Textures.Default();
 				const SDL_GPUTextureSamplerBinding sampler{
 					sampled != nullptr ? sampled : FallbackTexture,
-					SlotResample[slot] == scene::SurfaceResampleMode::Pixelated ? Textures.PixelSampler()
-																				: Textures.Sampler(),
+					SlotResample[slot] == scene::SurfaceResampleMode::Pixelated
+						? Textures.PixelSampler()
+						: Textures.SamplerFor(sampled),
 				};
 				encoder.FragmentSamplers(0, &sampler, 1);
 

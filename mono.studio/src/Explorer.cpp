@@ -324,6 +324,12 @@ namespace studio {
 			engine::core::CFrame::Angles(pitch, yaw, 0.0f)
 				.VectorToWorldSpace(engine::core::Vector3{0.0f, 0.0f, -1.0f});
 
+		if (ViewportFlatness &flatness = FlatnessOf(panel); flatness.Flat) {
+			// The pose is the middle of a flat picture, so the size does the framing.
+			flatness.Height = 2.0f * radius * PADDING;
+			frame = engine::core::CFrame(centre, frame.Rotation());
+			return true;
+		}
 		frame = engine::core::CFrame(centre - forward * distance, frame.Rotation());
 		return true;
 	}

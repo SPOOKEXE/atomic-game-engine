@@ -301,6 +301,15 @@ namespace studio {
 		}
 		if (all || DrawingBuiltinTool == BuiltinStudioTool::ScaleMode) {
 			tool(ToolMode::Scale, "Scale", "drag an axis to grow the selection along it");
+			if (all) {
+				ImGui::SameLine();
+			}
+		}
+		if (all || DrawingBuiltinTool == BuiltinStudioTool::PaintMaskMode) {
+			const bool held = CurrentTool == ToolMode::PaintMask;
+			tool(ToolMode::PaintMask, "Paint", "drag over a surface to paint a named mask");
+			// The panel says what the brush paints.
+			if (!held && CurrentTool == ToolMode::PaintMask) ShowSurfaceMasks = true;
 		}
 
 		if (all) {

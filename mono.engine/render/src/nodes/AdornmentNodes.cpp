@@ -36,6 +36,7 @@ namespace engine::render {
 		struct AdornmentFrame {
 			glm::mat4 ViewProjection;
 			glm::vec4 Eye;
+			glm::vec4 Pull;
 		};
 
 		// `adornment.frag`'s.
@@ -158,12 +159,13 @@ namespace engine::render {
 			context.Reads.size() > 1 ? GraphTexture(context.Reads[1], context, false) : Impl::NamedTexture{};
 		const float width = static_cast<float>(target.Width);
 		const float height = static_cast<float>(target.Height);
-		const core::Vector3 eye = Input.CameraFrame.Position;
+		const core::Vector3 eye = Input.Viewer.Position;
 		const AdornmentFrame frame{
 			Prepared.OutputMatrices.ViewProjection,
 			glm::vec4{
 				eye.X, eye.Y, eye.Z, 2.0f / (height * std::abs(Prepared.OutputMatrices.Projection[1][1]))
 			},
+			glm::vec4{Input.Viewer.DistanceScale(), 0.0f, 0.0f, 0.0f},
 		};
 		AdornmentPass pass{glm::vec4{0.0f}};
 		if (depth.IsValid())

@@ -67,6 +67,15 @@ namespace engine::scene {
 			return (running ^ Scramble(term)) * GOLDEN;
 		}
 
+		// Whether a row's own state says it is drawn: authored so, or shown on this
+		// machine alone.
+		bool IsShown(const Store &store, Entity entity, const Visual &visual) {
+			if (visual.Visible) return true;
+			// A restored row reads 0 until its viewer shows it again.
+			const LocalReveal *reveal = store.Get<LocalReveal>(entity);
+			return reveal != nullptr && reveal->Share != 0.0f;
+		}
+
 		// Every input to the walk and to Workspace's class-based root lookup.
 		// The memo is world-owned, so no store address belongs in its key.
 		uint64_t Signature(Store &store) {
@@ -82,14 +91,15 @@ namespace engine::scene {
 			stamp = Fold(stamp, store.ComponentMembershipVersion<Hierarchy>());
 			stamp = Fold(stamp, store.ComponentChangeVersion<Visual>());
 			stamp = Fold(stamp, store.ComponentMembershipVersion<Visual>());
+			stamp = Fold(stamp, store.ComponentMembershipVersion<LocalReveal>());
 			stamp = Fold(stamp, store.ComponentChangeVersion<ecs::InstanceClass>());
 			stamp = Fold(stamp, store.ComponentMembershipVersion<ecs::InstanceClass>());
 			return stamp;
 		}
 
 		// The inputs that decide which entities are Workspace descendants
-		// carrying a `Visual`: everything in `Signature` but `Visual` writes.
-		// While this holds still, only a `Visible` flag can change the answer.
+		// carrying a `Visual`: everything in `Signature` but `Visual` writes and
+		// reveals. While this holds still, only `IsShown` can change the answer.
 		uint64_t Structure(Store &store) {
 			uint64_t stamp = 0;
 			stamp = Fold(stamp, store.ComponentChangeVersion<Hierarchy>());
@@ -126,7 +136,7 @@ namespace engine::scene {
 		// Gives one entity the tag its own `Visual` and ancestry call for.
 		void Reconcile(Store &store, Entity entity, bool underWorkspace) {
 			const Visual *visual = store.Get<Visual>(entity);
-			const bool wanted = underWorkspace && visual != nullptr && visual->Visible;
+			const bool wanted = underWorkspace && visual != nullptr && IsShown(store, entity, *visual);
 			const bool tagged = store.Has<Rendered>(entity);
 			if (wanted && !tagged)
 				Appear(store, entity, 0);
@@ -144,10 +154,10 @@ namespace engine::scene {
 			static thread_local std::vector<Entity> show;
 			show.clear();
 			store.Each<const Visual>([&](Entity entity, const Visual &visual) {
-				const bool tagged = store.Has<Rendered>(entity);
-				if (tagged && !visual.Visible)
+				const bool tagged = store.Has<Rendered>(entity), shown = IsShown(store, entity, visual);
+				if (tagged && !shown)
 					hide.push_back(entity);
-				else if (!tagged && visual.Visible)
+				else if (!tagged && shown)
 					show.push_back(entity);
 			});
 			for (const Entity entity : hide) {
@@ -237,7 +247,8 @@ namespace engine::scene {
 			}
 
 			if (store.ComponentMembershipVersion<Visual>() != memo.VisualMembership ||
-				store.ComponentChangeVersion<Visual>() != memo.VisualWrites)
+				store.ComponentChangeVersion<Visual>() != memo.VisualWrites ||
+				store.ComponentMembershipVersion<LocalReveal>() != memo.RevealMembership)
 				ReconcileFlags(store, workspace);
 			// A row that lost `Visual` or `Hierarchy` reports no change of its own.
 			if ((store.ComponentMembershipVersion<Hierarchy>() != memo.HierarchyMembership ||
@@ -262,6 +273,7 @@ namespace engine::scene {
 			memo.ClassWrites = store.ComponentChangeVersion<ecs::InstanceClass>();
 			memo.HierarchyMembership = store.ComponentMembershipVersion<Hierarchy>();
 			memo.VisualMembership = store.ComponentMembershipVersion<Visual>();
+			memo.RevealMembership = store.ComponentMembershipVersion<LocalReveal>();
 		}
 
 	}
@@ -406,7 +418,7 @@ namespace engine::scene {
 				// `Visual`. They are walked *through* - their children may well
 				// be parts - and not marked.
 				const Visual *visual = store.Get<Visual>(current);
-				if (visual == nullptr || !visual->Visible) {
+				if (visual == nullptr || !IsShown(store, current, *visual)) {
 					continue;
 				}
 

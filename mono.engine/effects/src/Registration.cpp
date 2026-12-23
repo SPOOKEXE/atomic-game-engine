@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <string_view>
 
 namespace engine::effects {
@@ -47,31 +48,38 @@ namespace engine::effects {
 			}
 		}
 
-		void ReadSequence(core::ByteReader &reader, core::NumberSequence &sequence) {
-			sequence = core::NumberSequence{};
+		// Reads a curve's keypoints, each `bytes` long, with `next`.
+		//
+		// **Dropped past capacity rather than refused**, which is the
+		// opposite of what the script constructor does and is right for
+		// the opposite reason: a script writing twenty-one keypoints has
+		// made a mistake worth reporting, and a file holding twenty-one
+		// was written by a build whose cap was higher. Refusing would make
+		// the whole world unloadable over one gradient. A count the buffer
+		// cannot hold is not a curve at all, and fails.
+		template <class Sequence, class Next>
+		void ReadKeypoints(core::ByteReader &reader, Sequence &sequence, size_t bytes, const Next &next) {
+			sequence = Sequence{};
 			const uint32_t count = reader.ReadUInt32();
-			for (uint32_t index = 0; index < count; index++) {
+			if (count > reader.Remaining() / bytes) return reader.Fail();
+			for (uint32_t index = 0; index < count; index++)
+				(void)sequence.Add(next());
+			// The curve loads shorter than it was saved and the effect
+			// looks subtly wrong, with nothing to tie it to the load.
+			if (sequence.Count < count)
+				ENGINE_WARN(
+					"a saved curve of {} keypoints is past this build's capacity; {} were dropped",
+					count,
+					count - sequence.Count
+				);
+		}
+
+		void ReadSequence(core::ByteReader &reader, core::NumberSequence &sequence) {
+			ReadKeypoints(reader, sequence, 3 * sizeof(float), [&reader] {
 				const float time = reader.ReadFloat();
 				const float value = reader.ReadFloat();
-				const float envelope = reader.ReadFloat();
-
-				// **Dropped past capacity rather than refused**, which is the
-				// opposite of what the script constructor does and is right for
-				// the opposite reason: a script writing twenty-one keypoints has
-				// made a mistake worth reporting, and a file holding twenty-one
-				// was written by a build whose cap was higher. Refusing would make
-				// the whole world unloadable over one gradient.
-				if (!sequence.Add(core::NumberKeypoint{time, value, envelope})) {
-					// The curve loads shorter than it was saved and the effect
-					// looks subtly wrong, with nothing to tie it to the load.
-					ENGINE_WARN(
-						"a saved curve of {} keypoints is past this build's capacity; {} were dropped",
-						count,
-						count - sequence.Count
-					);
-					break;
-				}
-			}
+				return core::NumberKeypoint{time, value, reader.ReadFloat()};
+			});
 		}
 
 		void WriteGradient(core::ByteWriter &writer, const core::ColorSequence &sequence) {
@@ -85,15 +93,12 @@ namespace engine::effects {
 		}
 
 		void ReadGradient(core::ByteReader &reader, core::ColorSequence &sequence) {
-			sequence = core::ColorSequence{};
-			const uint32_t count = reader.ReadUInt32();
-			for (uint32_t index = 0; index < count; index++) {
+			ReadKeypoints(reader, sequence, 4 * sizeof(float), [&reader] {
 				const float time = reader.ReadFloat();
 				const float red = reader.ReadFloat();
 				const float green = reader.ReadFloat();
-				const float blue = reader.ReadFloat();
-				(void)sequence.Add(core::ColorKeypoint{time, core::Color3{red, green, blue}});
-			}
+				return core::ColorKeypoint{time, core::Color3{red, green, reader.ReadFloat()}};
+			});
 		}
 
 		void WriteRange(core::ByteWriter &writer, const core::NumberRange &range) {
@@ -272,15 +277,14 @@ namespace engine::effects {
 				ParticleMesh mesh;
 				mesh.Mesh = reader.ReadName();
 				mesh.FarMesh = reader.ReadName();
-				for (float *value :
-					 {&mesh.SpinAxis.X,
-					  &mesh.SpinAxis.Y,
-					  &mesh.SpinAxis.Z,
-					  &mesh.FarDistance,
-					  &mesh.MaxDistance,
-					  &mesh.Roughness,
-					  &mesh.Metalness})
-					*value = reader.ReadFloat();
+				constexpr float ANY = std::numeric_limits<float>::max();
+				for (float *axis : {&mesh.SpinAxis.X, &mesh.SpinAxis.Y, &mesh.SpinAxis.Z})
+					*axis = reader.ReadFloatWithin(-ANY, ANY, 0.0f);
+				// Held to what the properties allow.
+				for (float *distance : {&mesh.FarDistance, &mesh.MaxDistance})
+					*distance = reader.ReadFloatWithin(0.0f, 100000.0f, *distance);
+				for (float *share : {&mesh.Roughness, &mesh.Metalness})
+					*share = reader.ReadFloatWithin(0.0f, 1.0f, *share);
 				mesh.CastShadow = reader.ReadBool();
 				meshes[index] = mesh;
 			}
@@ -464,7 +468,9 @@ namespace engine::effects {
 			ecs::Components::Register<EffectEvent>(
 				"effects.EffectEvent", WriteEffectEvents, ReadEffectEvents
 			);
-			ecs::Components::Register<EffectPlayback>("effects.EffectPlayback");
+			ecs::Components::Register<EffectPlayback>(
+				"effects.EffectPlayback", WriteEffectPlaybacks, ReadEffectPlaybacks, sizeof(EffectPlayback)
+			);
 			// What one machine has going, so a load plays its effects again from their rows.
 			ecs::Components::Register<EffectRuns>(
 				"effects.EffectRuns",

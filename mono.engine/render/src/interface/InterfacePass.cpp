@@ -2,6 +2,7 @@
 #include "pipeline/TargetPipelines.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/Primitives.hpp"
+#include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderBinary.hpp"
 
 #include <engine/core/Log.hpp>
@@ -12,6 +13,7 @@
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/resources/Shaders.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 
 #include <SDL3/SDL_gpu.h>
 
@@ -548,6 +550,14 @@ namespace engine::render {
 		auto *gpu = static_cast<SDL_GPUDevice *>(Device);
 		const ShaderBinary binary = ShaderBinaryFor(gpu);
 
+		// The fragment samples one image and reads the collector-space clip block.
+		// SDL's pushed uniform data still needs a declared shader buffer slot.
+		constexpr ShaderSlots SLOTS{.Samplers = 1, .Uniforms = 1};
+		if (const auto refused = AdmitShaderSlots(spirv, ShaderStage::Fragment, SLOTS)) {
+			ENGINE_ERROR("interface shader '{}': {}", name.Text(), *refused);
+			return false;
+		}
+
 		// **The runtime translation `Renderer::Impl::AddShaderVariant` does,
 		// for its own reason**: a `ShaderScript` does not exist when the
 		// build stages MSL, so a Metal device gets nothing at all unless this
@@ -573,10 +583,8 @@ namespace engine::render {
 		fragmentInfo.format = binary.Format;
 		fragmentInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
 
-		// The fragment samples one image and reads the collector-space clip block.
-		// SDL's pushed uniform data still needs a declared shader buffer slot.
-		fragmentInfo.num_samplers = 1;
-		fragmentInfo.num_uniform_buffers = 1;
+		fragmentInfo.num_samplers = SLOTS.Samplers;
+		fragmentInfo.num_uniform_buffers = SLOTS.Uniforms;
 
 		SDL_GPUShader *fragment = SDL_CreateGPUShader(gpu, &fragmentInfo);
 		if (fragment == nullptr) {
@@ -1986,6 +1994,7 @@ namespace engine::render {
 		auto *pass = static_cast<SDL_GPURenderPass *>(capture.Pass);
 		const glm::mat4 &viewProjection = capture.ViewProjection;
 		const core::CFrame &camera = capture.Camera;
+		const scene::Viewer viewer = scene::ViewerOf(camera, viewProjection * camera.ToMatrix());
 		const core::Color3 &ambient = capture.Ambient;
 		const core::Vector3 &sun = capture.Sun;
 		const uint32_t height = capture.Height;
@@ -2058,8 +2067,8 @@ namespace engine::render {
 			core::Vector3 axisX = spatial.AxisX;
 			core::Vector3 axisY = spatial.AxisY;
 			core::Vector3 normal = spatial.Normal;
-			const core::Vector3 toCamera = camera.Position - spatial.Origin;
-			const float distance = toCamera.Magnitude();
+			const core::Vector3 toCamera = viewer.Position - spatial.Origin;
+			const float distance = toCamera.Magnitude() * viewer.DistanceScale();
 
 			if (spatial.MaxDistance > 0.0f && distance > spatial.MaxDistance) {
 				continue;

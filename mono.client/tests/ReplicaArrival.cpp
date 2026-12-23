@@ -42,12 +42,15 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/vegetation/Layer.hpp>
+#include <engine/vegetation/Streaming.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -116,6 +119,7 @@ namespace {
 			engine::physics::RegisterPhysicsComponents();
 			(void)engine::gui::RegisterGuiClasses();
 			engine::effects::RegisterEffectClasses();
+			engine::vegetation::RegisterVegetationClasses();
 			(void)engine::script::ScriptClass();
 
 			REQUIRE(engine::scene::InstallServices(World) != NULL_ENTITY);
@@ -452,6 +456,8 @@ TEST_CASE("every interface, script and effect component is classified", "[client
 		// addressed to its recipients, never as the authority's whole log.
 		// `RemoteEvent` calls wait in queues that belong to one end of one link.
 		// `game` has no entity to replicate, so its attributes are each world's own.
+		// Raw device samples wait in the process whose scripts or bridge pushed them, and
+		// a virtual device's place among the input actions is that machine's player's.
 		// A socket belongs to the runtime that opened it, and its address is not a
 		// client's business.
 		const bool excluded =
@@ -478,6 +484,7 @@ TEST_CASE("every interface, script and effect component is classified", "[client
 			name == "script.CharacterControllerHost" || name == "gui.LocalizationCache" ||
 			name == "gui.LayoutMemory" || name == "gui.ScreenAreas" || name == "script.Translator" ||
 			name == "script.RemoteTraffic" || name == "script.DataModelAttributes" ||
+			name == "script.VirtualDeviceIngress" || name == "script.VirtualDeviceActions" ||
 			name == "script.WebSocket" || name == "script.WebSocketServer" ||
 			// What each machine that draws makes for itself.
 			name == "effects.EmitterSlot" || name == "effects.ParticleSystem" ||
@@ -728,6 +735,70 @@ TEST_CASE("a 2D emitter of a hostile server arrives with values in range", "[cli
 	arrived = link.Replica.Get<engine::effects::InterfaceEmitter>(emitter);
 	CHECK(arrived->Spread == 50.0f);
 	CHECK(arrived->Blend == engine::effects::ParticleBlend::Normal);
+}
+
+// Plants never cross: the recipe does, and a harvest does.
+TEST_CASE(
+	"a planted layer arrives as its recipe and a harvest follows it", "[client][replication][vegetation]"
+) {
+	using namespace engine::vegetation;
+	Link link;
+	const Entity workspace = engine::scene::WorkspaceOf(link.World);
+	const Entity layer = link.World.CreateInstance(VegetationLayerClass(), "Copse");
+	REQUIRE(link.World.SetParent(layer, workspace));
+	link.World.GetMutable<VegetationLayer>(layer)->Species = "Garden Birch";
+	link.World.GetMutable<VegetationLayer>(layer)->Seed = 12;
+	SpeciesRecipe birch = *FindBuiltInSpecies("Birch");
+	birch.Name = "Garden Birch";
+	birch.Height = 7.5f;
+	REQUIRE(StoreSpecies(link.World, birch) != NULL_ENTITY);
+	// What the authority streams for itself must stay there.
+	const Entity trunk = link.World.Create();
+	link.World.Set(trunk, VegetationRow{layer, 77});
+	const Entity field = link.World.CreateInstance(engine::ecs::Classes::Find(Name("VegetationField")));
+	REQUIRE(field != NULL_ENTITY);
+	REQUIRE(
+		engine::scene::SetFoliageBatches(
+			link.World,
+			field,
+			engine::scene::BatchFoliage(Name("Vegetation.1"), {engine::scene::FoliageInstance{}})
+		)
+	);
+	REQUIRE(link.World.SetParent(field, layer));
+
+	REQUIRE(link.Join());
+	link.Settle();
+	REQUIRE(link.Replica.Get<VegetationLayer>(layer) != nullptr);
+	CHECK(*link.Replica.Get<VegetationLayer>(layer) == *link.World.Get<VegetationLayer>(layer));
+	SpeciesRecipe held;
+	REQUIRE(FindSpecies(link.Replica, "Garden Birch", held));
+	CHECK(held.Height == 7.5f);
+	const auto nothing = [&] {
+		CHECK(link.Replica.Query<const VegetationRow>().Count() == 0);
+		CHECK(link.Replica.Query<const engine::scene::FoliageField>().Count() == 0);
+		CHECK(Mirrored(link.Replica, layer, "VegetationField") == NULL_ENTITY);
+	};
+	nothing();
+
+	const engine::core::Vector3 taken{4.0f, 1.0f, -3.0f};
+	REQUIRE(ClearVegetation(link.World, layer, taken, 5.0f));
+	link.World.GetMutable<VegetationLayer>(layer)->Season = 0.5f;
+	// A field that changes while somebody watches is no more theirs than before.
+	REQUIRE(
+		engine::scene::SetFoliageBatches(
+			link.World,
+			field,
+			engine::scene::BatchFoliage(Name("Vegetation.2"), {engine::scene::FoliageInstance{}})
+		)
+	);
+	link.Settle();
+	nothing();
+	REQUIRE(link.Replica.Get<VegetationClearings>(layer) != nullptr);
+	CHECK(IsCleared(*link.Replica.Get<VegetationClearings>(layer), taken));
+	CHECK(link.Replica.Get<VegetationLayer>(layer)->Season == 0.5f);
+	REQUIRE(RestoreVegetation(link.World, layer) == 1);
+	link.Settle();
+	CHECK_FALSE(IsCleared(*link.Replica.Get<VegetationClearings>(layer), taken));
 }
 
 TEST_CASE("a ScreenGui authored on the authority arrives drawable", "[client][replication][gui]") {
@@ -1184,6 +1255,7 @@ TEST_CASE("every row a class holds crosses or is declared local", "[client][repl
 	engine::scene::RegisterSceneClasses();
 	(void)engine::gui::RegisterGuiClasses();
 	engine::effects::RegisterEffectClasses();
+	engine::vegetation::RegisterVegetationClasses();
 	(void)engine::script::ScriptClass();
 	std::vector<std::string_view> crossing;
 	for (const engine::replication::ReplicatedComponent &row :

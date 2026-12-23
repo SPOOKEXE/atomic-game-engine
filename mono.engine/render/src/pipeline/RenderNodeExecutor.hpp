@@ -57,6 +57,8 @@ namespace engine::render {
 			"camera-motion",
 			"velocity",
 			"upscale",
+			"ray-trace",
+			"path-trace",
 			"depth-compose",
 			"ambient-response",
 			"ambient-merge",

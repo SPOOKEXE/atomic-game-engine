@@ -1,3 +1,4 @@
+#include "reveal.glsl"
 #include "udim.glsl"
 
 layout(location = 0) in vec3 inNormal;
@@ -417,6 +418,7 @@ void shadeSurface() {
 	// without this a coordinate of 1.2 would land two cells further along and a
 	// GIF on a tiled surface would show several frames at once.
 	if (OutsideUdimTile(inTexCoord, lighting.Flipbook.w)) discard;
+	if (RevealHides(inAppearance)) discard;
 	vec2 localUv = fract(inTexCoord);
 	vec2 cellUv = localUv * lighting.Flipbook.x + lighting.Flipbook.yz;
 	if ((features & FEATURE_DISPLACEMENT) != 0u && lighting.Surface.z > 0.5) {

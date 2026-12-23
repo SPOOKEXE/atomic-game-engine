@@ -285,11 +285,14 @@ namespace engine::render {
 	// the farther the eye is from the origin, and the sky shakes as it moves.
 	glm::mat4 ClipToEye(const glm::mat4 &viewProjection, const glm::vec3 &eye);
 
-	// The sky and weather fallback pass block: `ClipToEye`, the PbrUniforms
-	// members after its inverse through Shadow, then the resolved StarsEffect.
+	// The sky and weather fallback pass block: `ClipToEye`, `ClipToScene`, the
+	// PbrUniforms members from Planes through Shadow, then the resolved StarsEffect.
+	//
+	// The two matrices differ only for a view with parallel rays. Its scene has no
+	// vanishing point, and its sky is seen through the camera's field of view.
 	struct SkyUniforms {
 		glm::mat4 ClipToEye{1.0f};
-		glm::mat4 LightViewProjection{1.0f};
+		glm::mat4 ClipToScene{1.0f};
 		glm::vec4 Planes{};
 		glm::vec4 Target{};
 		glm::vec4 Direction{};

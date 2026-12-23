@@ -1,5 +1,7 @@
 #include "raytrace/GeometryScene.hpp"
 
+#include "raytrace/RayMesh.hpp"
+
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -303,6 +305,56 @@ TEST_CASE("a small geometry budget spreads the work and ends in the same scene",
 		CHECK(sliced.MeshRevision(walkers[index]) > before[index]);
 }
 
+TEST_CASE(
+	"an instance no ray sees is out of the way and comes back without a new tree", "[render][raytrace]"
+) {
+	const GeometryMesh mesh = Triangles(40, 31);
+	GeometryScene scene;
+	const uint32_t held = scene.AddMesh(mesh);
+	std::mt19937 random(12);
+	std::vector<Placement> placed;
+	for (uint32_t index = 0; index < 200; ++index) {
+		placed.push_back({RandomPlace(random, held, index), &mesh});
+		REQUIRE(scene.AddInstance(placed.back().Instance) == index);
+	}
+	while (!scene.Update({}).Complete()) {}
+	const auto boxOf = [&scene](uint32_t slot) {
+		return std::find_if(
+				   scene.InstanceNodes().begin(), scene.InstanceNodes().end(), [&](const BvhNode &node) {
+					   return node.Count > 0 && node.First == slot;
+				   }
+		)->Minimum;
+	};
+	for (uint32_t index = 0; index < 200; index += 3) {
+		GeometryInstance off = placed[index].Instance;
+		off.Mask = 0;
+		scene.SetInstance(index, off);
+	}
+	GeometryUpdate report = scene.Update({});
+	CHECK(report.Complete());
+	CHECK_FALSE(report.InstanceTreeRebuilt);
+	CHECK(boxOf(3).x > 1e29f);
+	CHECK(boxOf(4).x < 1e3f);
+	uint32_t wrong = 0;
+	for (uint32_t index = 0; index < 400; ++index) {
+		const GeometryHit hit = scene.Closest(RandomRay(random, 50.0f));
+		wrong += hit.Found && hit.Instance % 3 == 0 ? 1 : 0;
+	}
+	CHECK(wrong == 0);
+	const uint64_t asked = scene.AskedMoves();
+	for (uint32_t index = 0; index < 200; index += 3) {
+		placed[index].Instance.Frame.Position.X += 5.0f;
+		scene.SetInstance(index, placed[index].Instance);
+	}
+	CHECK(scene.AskedMoves() == asked + 67);
+	CHECK(scene.MadeMoves() == asked);
+	report = scene.Update({});
+	CHECK(report.Complete());
+	CHECK_FALSE(report.InstanceTreeRebuilt);
+	CHECK(scene.MadeMoves() == scene.AskedMoves());
+	CHECK(Compare(scene, placed, 500, 50.0f).Wrong == 0);
+}
+
 TEST_CASE("scene rays see cutouts, masks, skewed meshes and refuse bad input", "[render][raytrace]") {
 	GeometryScene scene;
 	const uint32_t square = scene.AddMesh(Square());
@@ -433,4 +485,66 @@ TEST_CASE("no ray slips between two triangles that share an edge", "[render][ray
 	// Normals survive packing.
 	for (const glm::vec3 normal : {glm::vec3(0, 0, 1), glm::vec3(0, 0, -1), glm::vec3(0.6f, -0.8f, 0)})
 		CHECK(glm::dot(UnpackNormal(PackNormal(normal)), normal) > 0.9999f);
+}
+
+TEST_CASE("a coarser mesh stays within a cell of the surface and keeps its runs", "[render][raytrace]") {
+	// A ball of two runs, one for each half.
+	GeometryMesh ball;
+	constexpr uint32_t AROUND = 96, DOWN = 48;
+	for (uint32_t y = 0; y <= DOWN; ++y)
+		for (uint32_t x = 0; x <= AROUND; ++x) {
+			const float turn = float(x % AROUND) / AROUND * 6.2831853f, fall = float(y) / DOWN * 3.1415927f;
+			const glm::vec3 way(
+				std::sin(fall) * std::cos(turn), std::cos(fall), std::sin(fall) * std::sin(turn)
+			);
+			ball.Positions.push_back(way * 2.0f);
+			ball.Normals.push_back(way);
+			ball.TexCoords.push_back({float(x) / AROUND, float(y) / DOWN});
+		}
+	for (uint32_t y = 0; y < DOWN; ++y)
+		for (uint32_t x = 0; x < AROUND; ++x) {
+			const uint32_t a = y * (AROUND + 1) + x, b = a + AROUND + 1;
+			for (const uint32_t corner : {a, a + 1, b, a + 1, b + 1, b})
+				ball.Indices.push_back(corner);
+			ball.Runs.insert(ball.Runs.end(), 2, y < DOWN / 2 ? 0u : 1u);
+		}
+	size_t before = ball.Indices.size();
+	for (const uint32_t cells : {64u, 16u, 4u}) {
+		GeometryMesh coarse = ball;
+		CoarsenMesh(coarse, cells);
+		INFO(cells << " cells leave " << coarse.Indices.size() / 3 << " of " << ball.Indices.size() / 3);
+		CHECK(coarse.Indices.size() < before);
+		before = coarse.Indices.size();
+		REQUIRE(coarse.Runs.size() == coarse.Indices.size() / 3);
+		REQUIRE(coarse.Normals.size() == coarse.Positions.size());
+		REQUIRE(coarse.TexCoords.size() == coarse.Positions.size());
+		CHECK(std::count(coarse.Runs.begin(), coarse.Runs.end(), 0u) > 0);
+		CHECK(std::count(coarse.Runs.begin(), coarse.Runs.end(), 1u) > 0);
+		const float cell = 4.0f / float(cells);
+		float most = 0.0f, turned = 1.0f;
+		for (size_t index = 0; index < coarse.Positions.size(); ++index) {
+			most = std::max(most, std::abs(glm::length(coarse.Positions[index]) - 2.0f));
+			turned =
+				std::min(turned, glm::dot(coarse.Normals[index], glm::normalize(coarse.Positions[index])));
+		}
+		CHECK(most < cell);
+		CHECK(turned > 0.5f);
+
+		// No ray from the middle finds a way out, so it lets no light through.
+		GeometryScene scene;
+		scene.AddInstance({.Mesh = scene.AddMesh(coarse)});
+		scene.Update(UNBOUNDED);
+		std::mt19937 random(5);
+		uint32_t out = 0;
+		for (int ray = 0; ray < 500; ++ray)
+			out += scene.Any({glm::vec3(0.0f), glm::normalize(RandomRay(random, 1.0f).Direction)}) ? 0 : 1;
+		CHECK(out == 0);
+	}
+	GeometryMesh nothing, dot;
+	CoarsenMesh(nothing, 16);
+	CHECK(nothing.Indices.empty());
+	dot.Positions = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}};
+	dot.Indices = {0, 1, 2};
+	CoarsenMesh(dot, 16);
+	CHECK(dot.Indices.size() == 3);
 }

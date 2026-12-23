@@ -69,4 +69,12 @@ The surface has no authentication, so a tool that took a command line would turn
 - asio stays behind the pimpl in `Server.hpp`, so that no program linking this
   module compiles a networking library. The JSON library is the only public vendor.
 
+## The device bridge
+
+- `DeviceBridge` is the second port and keeps the same rules: `127.0.0.1`, closed
+  unless the program is asked, and a token in a file that only the user reads.
+- It has no thread. `Poll` does the socket work without waiting, and `Deliver` is the
+  only part that touches a store.
+- Samples and ends share one queue, so an end cannot pass a sample sent before it.
+
 Suites: `engine.control.*`, mainly `engine.control.surface`.

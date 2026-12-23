@@ -1204,6 +1204,33 @@ namespace studio {
 		Push(std::move(command));
 	}
 
+	bool CommandLog::RecordFoliage(
+		const Store &store,
+		WorldId world,
+		Entity field,
+		std::vector<engine::scene::FoliageBatch> before,
+		std::string description
+	) {
+		const auto *now = store.Get<engine::scene::FoliageField>(field);
+		if (now == nullptr) return false;
+		// A batch's key follows its plants.
+		if (std::ranges::equal(
+				before, now->Batches, {}, &engine::scene::FoliageBatch::Key, &engine::scene::FoliageBatch::Key
+			))
+			return false;
+		auto edit = std::make_shared<Command::FoliageEdit>();
+		edit->Before = std::move(before);
+		edit->After = now->Batches;
+		Command command;
+		command.Kind = CommandKind::Foliage;
+		command.World = world;
+		command.Subject = Track(world, field);
+		command.Plants = std::move(edit);
+		command.Description = std::move(description);
+		Push(std::move(command));
+		return true;
+	}
+
 	void CommandLog::RecordProceduralAuthority(
 		WorldId world, std::vector<std::byte> before, std::vector<std::byte> after, std::string description
 	) {
@@ -1710,6 +1737,15 @@ namespace studio {
 				return;
 			}
 
+			case CommandKind::Foliage: {
+				const Entity subject = Resolve(command.Subject);
+				if (command.Plants == nullptr || subject == NULL_ENTITY || !store.Alive(subject)) return;
+				landed = engine::scene::SetFoliageBatches(
+					store, subject, forward ? command.Plants->After : command.Plants->Before
+				);
+				return;
+			}
+
 			case CommandKind::RenameWorld:
 			case CommandKind::RenderingProfile:
 				return;
@@ -1791,11 +1827,11 @@ namespace studio {
 		std::vector<Command> &publication, const Command &command, bool forward
 	) {
 		// World renames, UI component edits, procedural authority, rendering
-		// profiles, attributes and physics tables are not part of the peer protocol.
+		// profiles, attributes, physics tables and plants are not part of the peer protocol.
 		if (Universe == nullptr || !command.World.IsValid() || command.Kind == CommandKind::RenameWorld ||
 			command.Kind == CommandKind::UiComponent || command.Kind == CommandKind::ProceduralAuthority ||
 			command.Kind == CommandKind::RenderingProfile || command.Kind == CommandKind::Attribute ||
-			command.Kind == CommandKind::WorldPhysics)
+			command.Kind == CommandKind::WorldPhysics || command.Kind == CommandKind::Foliage)
 			return;
 		const auto subjectPath = [&](Command &published) {
 			published.PublicationSubject.clear();

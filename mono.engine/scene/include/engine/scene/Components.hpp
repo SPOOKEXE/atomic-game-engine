@@ -736,6 +736,19 @@ namespace engine::scene {
 		float Value = 0.0f;
 	};
 
+	// On a part whose `Visible` is off: this machine draws it all the same.
+	//
+	// What stands in for something that is not loaded is hidden in the world and
+	// shown by whichever viewer needs it. Optional, so a part nobody reveals costs
+	// nothing. Never saved or sent, and written through `scene::SetLocalReveal`.
+	struct LocalReveal {
+		// How much of it is drawn: 1 is all of it, and less leaves pixels out in a
+		// fixed pattern, so it stays opaque and needs no sorting. Below 0 draws the
+		// pixels the positive share would leave: `s` and `s - 1` cover each pixel
+		// once between them.
+		float Share = 1.0f;
+	};
+
 	// The text a `StringValue` or a `LocalizationTable` carries.
 	//
 	// One component serves both because both are instances whose whole content

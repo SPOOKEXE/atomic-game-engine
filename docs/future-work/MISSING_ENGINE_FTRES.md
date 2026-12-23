@@ -452,19 +452,21 @@ is an authoring reference, not evidence that Atomic lacks GPU particles.
 
 ### R05. HLOD, impostors, and foliage authoring
 
-P2. Extension. Automatic mesh LOD, resident cluster pages, GPU selection, and
-occlusion already exist. The remaining workflow is aggregation and residency
-across large authored regions, plus vegetation authoring.
+P2. Extension. Foliage, its brush and proxies for unloaded cells are built:
 
-Generate region proxies, merged material atlases or impostors, foliage
-placements, and stable transitions. Keep distant visual proxies separate from
-collision, AI, and replication fidelity. Add wind and interaction only through
-the existing field inputs where they fit.
+- `FoliageField` draws plants by the hundred thousand with wind, culled on the GPU,
+  and Studio paints them. See [Foliage](../engine/FOLIAGE.md).
+- Bake proxies merges each streamed cell, and each block of 64, into one coarse mesh
+  with one picture that shows while the cells are not loaded. Collision, AI and
+  replication do not read it. See [HLOD](../engine/HLOD.md), which has the forest
+  and village measured: triangles, draws, memory and popping.
 
-First useful slice: a forest and village remain visible when their detailed
-cells are unloaded. Measure draw/instance work, residency, and visible popping.
-Unreal's [World Partition HLOD](https://dev.epicgames.com/documentation/en-us/unreal-engine/world-partition---hierarchical-level-of-detail-in-unreal-engine)
-shows a distinct benefit beyond per-mesh triangle reduction.
+The comparison was Unreal's
+[World Partition HLOD](https://dev.epicgames.com/documentation/en-us/unreal-engine/world-partition---hierarchical-level-of-detail-in-unreal-engine).
+
+What remains is impostors, which turn with the viewer where a proxy's cards do
+not, and a smaller proxy: it is about 1 MiB a cell without block compressed
+pictures.
 
 ### R06. View-driven mip residency before virtual texturing
 
@@ -493,7 +495,9 @@ the motion of the camera and of parts that moved, posed or deformed. Each view
 keeps its own history, which starts over after a cut, a teleport or a resize.
 Translucent effects count as reactive, and the interface stays at display size.
 [RENDERING_PRESETS.md](../engine/RENDERING_PRESETS.md) has the settings, costs and
-errors, and why NVIDIA DLSS and Intel XeSS cannot run on SDL_GPU.
+errors, and why NVIDIA DLSS and Intel XeSS cannot run on SDL_GPU. The shipped
+frames `Raster Upscaled`, `Ray Traced Performance`, `Ray Traced Quality` and `Path
+Traced` all use it.
 
 Still missing: a controller that picks the scale from measured device time, with a
 smallest allowed quality. It needs a time that does not follow the card's power
@@ -525,6 +529,14 @@ same arrays and find the same hit.
   these, a white furnace, the trees against brute force, and the picture against
   the rasteriser where light arrives straight.
 
+- The `ray-trace` and `path-trace` nodes (`raytrace/RayLighting.hpp`) use the same
+  trees and paths in real time. Four frames ship with the engine and are picked with
+  `Lighting.RenderingProfile`, `--rendering-profile` or Studio. What they trace is
+  thinned by distance and held to a budget of triangles, and foliage enters as boxes of
+  haze, which holds over 131,072 things on sixteen kilometres.
+  [RENDERING_PRESETS.md](../engine/RENDERING_PRESETS.md) has the settings, costs and
+  errors against the reference.
+
 `just ray-trace-bench 25`, Ryzen 9 9900X and RTX 4090, the fastest of 25 samples in
 each of two runs on a machine busy with other builds:
 
@@ -541,7 +553,9 @@ What it leaves out: portals, particles, fog, bending through glass, authored
 surface shaders, device-only deformers and parallax are not traced. It samples at
 most 64 local lights and 65,536 emissive triangles. Smooth normals lose a little
 energy at grazing angles. The rasteriser's highlights are not energy conserving,
-so only its diffuse light is comparable. A Nanite-like geometry system stays a
+so only its diffuse light is comparable. The real-time nodes light opaque surfaces
+alone, reuse no paths between pixels (ReSTIR), and do not see the shadows of clouds in
+`path-trace`. A Nanite-like geometry system stays a
 separate program: Unreal's
 [Nanite description](https://dev.epicgames.com/documentation/en-us/unreal-engine/nanite-virtualized-geometry-in-unreal-engine)
 includes hierarchical clusters, fine-grained streaming, and a specialised draw

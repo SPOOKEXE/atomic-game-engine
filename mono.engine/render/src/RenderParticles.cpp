@@ -774,7 +774,7 @@ namespace engine::render {
 	) const {
 		const core::Name source = sourceWorld.IsValid() ? sourceWorld : authoredWorld;
 		const core::Name owner = TextureContentOwner(name, contentOwner, source);
-		if (owner != source || source == authoredWorld || Textures.Find(name, owner) != nullptr) return owner;
+		if (owner != source || source == authoredWorld || Textures.Peek(name, owner) != nullptr) return owner;
 		return TextureContentOwner(name, contentOwner, authoredWorld);
 	}
 
@@ -1803,6 +1803,7 @@ namespace engine::render {
 		SDL_GPURenderPass *pass,
 		const glm::mat4 &viewProjection,
 		const core::CFrame &eye,
+		const scene::Viewer &viewer,
 		uint64_t &triangles,
 		uint32_t &particlesDrawn,
 		uint32_t &culled,
@@ -1828,6 +1829,7 @@ namespace engine::render {
 															  pass,
 															  viewProjection,
 															  eye,
+															  viewer,
 															  triangles,
 															  particlesDrawn,
 															  lights,
@@ -1859,7 +1861,7 @@ namespace engine::render {
 		// `scene::NormalOf` states. Taken here rather than negated in the shader,
 		// so the convention lives in one place.
 		uniforms.CameraForward = axis(0.0f, 0.0f, -1.0f);
-		uniforms.Eye = {eye.Position.X, eye.Position.Y, eye.Position.Z, 1.0f};
+		uniforms.Eye = {viewer.Position.X, viewer.Position.Y, viewer.Position.Z, 1.0f};
 
 		SDL_GPUBufferBinding vertexBinding{};
 		vertexBinding.buffer = ActiveParticleWorld->Buffer;
@@ -2024,12 +2026,12 @@ namespace engine::render {
 				};
 			}
 			material.Fog = glm::vec4{
-				FogStart,
-				FogEnd,
+				FogStart + viewer.Back,
+				FogEnd + viewer.Back,
 				static_cast<float>(state.Effect),
 				static_cast<float>(std::fmod(AnimationSeconds, 1000.0))
 			};
-			material.Eye = glm::vec4{eye.Position.X, eye.Position.Y, eye.Position.Z, captureCorner};
+			material.Eye = glm::vec4{viewer.Position.X, viewer.Position.Y, viewer.Position.Z, captureCorner};
 			SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
 			// Local lights and their shadow atlas sit after the transparent
 			// layer's capture block and samplers when those are bound.
@@ -2072,7 +2074,16 @@ namespace engine::render {
 
 		if (layer == TransparentLayerPhase::None) {
 			draws += DrawGpuParticleField(
-				command, pass, viewProjection, eye, triangles, particlesDrawn, lights, target, captureCorner
+				command,
+				pass,
+				viewProjection,
+				eye,
+				viewer,
+				triangles,
+				particlesDrawn,
+				lights,
+				target,
+				captureCorner
 			);
 		}
 		return draws;
@@ -2473,6 +2484,7 @@ namespace engine::render {
 		SDL_GPURenderPass *pass,
 		const glm::mat4 &viewProjection,
 		const core::CFrame &eye,
+		const scene::Viewer &viewer,
 		uint64_t &triangles,
 		uint32_t &particlesDrawn,
 		const LightUniforms &lights,
@@ -2485,7 +2497,16 @@ namespace engine::render {
 			ActiveGpuParticleFieldWorld = &GpuParticleFieldWorlds[index];
 			weather = weather || ActiveGpuParticleFieldWorld->Weather;
 			draws += DrawOneGpuParticleField(
-				command, pass, viewProjection, eye, triangles, particlesDrawn, lights, target, captureCorner
+				command,
+				pass,
+				viewProjection,
+				eye,
+				viewer,
+				triangles,
+				particlesDrawn,
+				lights,
+				target,
+				captureCorner
 			);
 		}
 		if (weather && Rain && pass != nullptr) draws += DrawRainSplashes(command, pass, viewProjection, eye);
@@ -2497,6 +2518,7 @@ namespace engine::render {
 		SDL_GPURenderPass *pass,
 		const glm::mat4 &viewProjection,
 		const core::CFrame &eye,
+		const scene::Viewer &viewer,
 		uint64_t &triangles,
 		uint32_t &particlesDrawn,
 		const LightUniforms &lights,
@@ -2557,12 +2579,12 @@ namespace engine::render {
 							1}
 				: glm::vec4{lighting.FogColor.R, lighting.FogColor.G, lighting.FogColor.B, 1},
 			// z: the field's grade. w: the clock its grain moves on.
-			{lighting.FogStart,
-			 lighting.FogEnd,
+			{lighting.FogStart + viewer.Back,
+			 lighting.FogEnd + viewer.Back,
 			 static_cast<float>(state.Effect),
 			 static_cast<float>(std::fmod(AnimationSeconds, 1000.0))},
 			// w: a capture atlas cell's corner, for the grade's pixel.
-			vector(eye.Position, captureCorner)
+			vector(viewer.Position, captureCorner)
 		};
 		SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
 		SDL_PushGPUFragmentUniformData(command, 1, &lights, sizeof(lights));
@@ -2684,6 +2706,7 @@ namespace engine::render {
 		SDL_GPURenderPass *pass,
 		const glm::mat4 &viewProjection,
 		const core::CFrame &eye,
+		const scene::Viewer &viewer,
 		std::span<const effects::RibbonRun> runs,
 		uint64_t &triangles,
 		WorldColourTarget target,
@@ -2743,8 +2766,9 @@ namespace engine::render {
 					blendedBound = true;
 				}
 
-				uniforms.CameraForward.w = run.EyePull;
-				uniforms.Options = glm::vec4{run.ZOffset, eye.Position.X, eye.Position.Y, eye.Position.Z};
+				uniforms.CameraForward.w = run.EyePull * viewer.DistanceScale();
+				uniforms.Options =
+					glm::vec4{run.ZOffset, viewer.Position.X, viewer.Position.Y, viewer.Position.Z};
 				SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
 
 				SDL_GPUTexture *const texture = Textures.Find(

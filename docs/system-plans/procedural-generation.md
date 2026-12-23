@@ -5,6 +5,11 @@
 This document defines future procedural generation work. It does not describe a
 complete runtime that exists today.
 
+Surface scatter over painted masks exists, as `scene::ScatterMask` and
+`MaskService:Scatter`: see [SURFACE_MASKS.md](../engine/SURFACE_MASKS.md). It
+has the seed, minimum distance, density, slope and bounds filters below, and a
+key for each place. It is not a recipe tool of this plan yet.
+
 The system provides one deterministic request, scheduling, cache, and
 publication contract for generation work. Terrain, animation, VFX, navigation,
 audio, materials, and gameplay remain owners of their own data, compilers, and

@@ -895,6 +895,56 @@ TEST_CASE("particle force controls survive component serialisation", "[effects]"
 	CHECK(restored.FlipbookFrames == 256);
 }
 
+TEST_CASE("an emitter's curves hold no more keypoints than were sent", "[effects][hostile]") {
+	engine::effects::RegisterEffectComponents();
+	const auto &type = engine::ecs::Components::Describe(
+		engine::ecs::Components::Find(engine::core::Name("effects.ParticleEmitter"))
+	);
+	// Four curves lead a row: three of numbers, then the colours.
+	for (const int huge : {0, 3}) {
+		INFO("curve " << huge);
+		engine::core::ByteWriter bytes;
+		for (int curve = 0; curve <= huge; ++curve)
+			bytes.WriteUInt32(curve == huge ? 0xFFFFFFFFu : 0u);
+		ParticleEmitter emitter;
+		engine::core::ByteReader reader(bytes.Bytes());
+		type.Read(reader, &emitter, 1);
+		CHECK(reader.Failed());
+	}
+
+	// More than fit are dropped, and what follows them is still read in its place.
+	ParticleEmitter plain;
+	plain.Size = {};
+	plain.Transparency = {};
+	plain.Squash = {};
+	plain.Colour = {};
+	plain.MaxParticles = 321;
+	plain.FlipbookFrames = 77;
+	engine::core::ByteWriter tail, bytes;
+	type.Write(tail, &plain, 1);
+	constexpr size_t EMPTY_CURVES = 4 * sizeof(uint32_t);
+	constexpr uint32_t KEYPOINTS = engine::core::SEQUENCE_CAPACITY + 5;
+	for (const int numbers : {3, 3, 3, 4}) {
+		bytes.WriteUInt32(KEYPOINTS);
+		for (uint32_t key = 0; key < KEYPOINTS; ++key) {
+			bytes.WriteFloat(static_cast<float>(key) / KEYPOINTS);
+			for (int number = 1; number < numbers; ++number)
+				bytes.WriteFloat(0.5f);
+		}
+	}
+	const auto rest = tail.Bytes().subspan(EMPTY_CURVES);
+	bytes.WriteRaw(rest.data(), rest.size());
+	ParticleEmitter restored;
+	engine::core::ByteReader reader(bytes.Bytes());
+	type.Read(reader, &restored, 1);
+	CHECK_FALSE(reader.Failed());
+	CHECK(reader.Remaining() == 0);
+	CHECK(restored.Size.Count == engine::core::SEQUENCE_CAPACITY);
+	CHECK(restored.Colour.Count == engine::core::SEQUENCE_CAPACITY);
+	CHECK(restored.MaxParticles == 321);
+	CHECK(restored.FlipbookFrames == 77);
+}
+
 TEST_CASE("a spawn point lands inside the parent's own volume", "[effects]") {
 	Store store("effects_test");
 	const Entity emitter = MakeEmitter(store);

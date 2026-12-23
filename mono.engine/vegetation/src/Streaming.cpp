@@ -1,0 +1,212 @@
+#include "LayerStream.hpp"
+#include "Seeds.hpp"
+#include "StreamState.hpp"
+
+#include <engine/core/FrameGraph.hpp>
+#include <engine/core/Profiling.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Scheduler.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/streaming/Viewers.hpp>
+#include <engine/vegetation/Streaming.hpp>
+
+#include <algorithm>
+#include <iterator>
+#include <map>
+#include <memory>
+
+namespace engine::vegetation {
+
+	namespace {
+		using core::Vector3;
+
+		// A viewer moves this far before what is wanted is worked out again.
+		constexpr float VIEWER_STEP = 1.0f;
+		constexpr size_t REMEMBERED_EVENTS = 512;
+	}
+
+	void NoteEvent(ecs::Store &store, VegetationEvent event) {
+		if (!store.HasResource<VegetationLog>()) store.SetResource(VegetationLog{});
+		auto *log = store.ResourceMutable<VegetationLog>();
+		event.Sequence = log->Next++;
+		if (log->Recent.size() >= REMEMBERED_EVENTS) log->Recent.erase(log->Recent.begin());
+		log->Recent.push_back(event);
+	}
+
+	// Every layer of one world.
+	class Streamer {
+	  public:
+		explicit Streamer(uint64_t world) : World(world) {}
+
+		uint64_t World;
+
+		void Step(ecs::Store &store, VegetationRole role, const VegetationBudget &budget) {
+			std::erase_if(Ending, [](const std::unique_ptr<Batch> &batch) {
+				batch->Scope.Poll();
+				return batch->Scope.Outstanding() == 0;
+			});
+			std::vector<Vector3> viewers = scene::ViewerPositions(store);
+			const bool moved = !std::ranges::equal(viewers, Viewers, [](const Vector3 &a, const Vector3 &b) {
+				return (a - b).MagnitudeSquared() < VIEWER_STEP * VIEWER_STEP;
+			});
+			if (moved) Viewers = viewers;
+			// In entity order, so every machine starts the same work first.
+			std::vector<ecs::Entity> layers;
+			store.Each<const VegetationLayer>([&](ecs::Entity entity, const VegetationLayer &layer) {
+				if (layer.Enabled && !store.Has<scene::OutsideWorld>(entity) && InWorkspace(store, entity))
+					layers.push_back(entity);
+			});
+			std::ranges::sort(layers, {}, &ecs::Entity::Id);
+			for (auto layer = Layers.begin(); layer != Layers.end();) {
+				if (std::ranges::binary_search(layers, layer->first.Id, {}, &ecs::Entity::Id)) {
+					++layer;
+					continue;
+				}
+				End(store, *layer->second);
+				layer = Layers.erase(layer);
+			}
+			// A species is known by its instance's name, so a rename is an edit too.
+			uint64_t species = Combine(
+				store.ComponentChangeVersion<VegetationSpecies>(),
+				store.ComponentMembershipVersion<VegetationSpecies>()
+			);
+			store.Each<const VegetationSpecies>([&](ecs::Entity entity, const VegetationSpecies &) {
+				species = Combine(species, store.InstanceNameOf(entity).Id());
+			});
+			for (const ecs::Entity entity : layers) {
+				std::unique_ptr<LayerStream> &layer = Layers[entity];
+				const bool fresh = layer == nullptr;
+				if (fresh) {
+					// A cloned layer brings its model's plants along.
+					Sweep(store, entity);
+					layer = std::make_unique<LayerStream>(entity);
+				}
+				if (layer->TakeAdrift()) layer->TakeBatches(Ending);
+				layer->Step(store, Pool, role, budget, Viewers, moved || fresh, species);
+			}
+		}
+
+		void Refresh(ecs::Entity which) {
+			for (const auto &[entity, layer] : Layers)
+				if (which == ecs::NULL_ENTITY || which == entity) layer->Refresh();
+		}
+
+		void Shift(const Vector3 &delta) {
+			for (Vector3 &viewer : Viewers)
+				viewer = viewer + delta;
+			for (const auto &[entity, layer] : Layers)
+				layer->Shift(delta);
+		}
+
+		VegetationStats Stats(ecs::Entity which) const {
+			const auto layer = Layers.find(which);
+			return layer == Layers.end() ? VegetationStats{} : layer->second->Stats();
+		}
+
+		bool Empty() const {
+			return Layers.empty() && Ending.empty();
+		}
+
+	  private:
+		struct ByIdentity {
+			bool operator()(ecs::Entity a, ecs::Entity b) const {
+				return a.Id < b.Id;
+			}
+		};
+
+		static bool InWorkspace(const ecs::Store &store, ecs::Entity entity) {
+			const ecs::Entity workspace =
+				scene::ServiceOf(store, ecs::Classes::Find(core::Name("Workspace")));
+			for (ecs::Entity at = entity; at != ecs::NULL_ENTITY; at = store.ParentOf(at))
+				if (at == workspace) return true;
+			return false;
+		}
+
+		static void Sweep(ecs::Store &store, ecs::Entity layer) {
+			std::vector<ecs::Entity> leftovers;
+			store.EachChild(layer, [&](ecs::Entity child) {
+				if (store.Has<VegetationRow>(child)) leftovers.push_back(child);
+			});
+			for (const ecs::Entity child : leftovers)
+				store.DestroyInstance(child);
+		}
+
+		void End(ecs::Store &store, LayerStream &layer) {
+			layer.Clear(store, Pool);
+			layer.TakeBatches(Ending);
+		}
+
+		FieldPool Pool;
+		std::vector<Vector3> Viewers;
+		std::map<ecs::Entity, std::unique_ptr<LayerStream>, ByIdentity> Layers;
+		// Cancelled work that has not stopped yet.
+		Batches Ending;
+	};
+
+	void StreamVegetation(ecs::Store &store, VegetationRole role, const VegetationBudget &budget) {
+		ENGINE_PROFILE("vegetation");
+		auto *state = store.ResourceMutable<VegetationState>();
+		if (state == nullptr) {
+			if (store.CountMatching<VegetationLayer>() == 0) return;
+			store.Observe<VegetationSpecies>();
+			store.SetResource(VegetationState{});
+			state = store.ResourceMutable<VegetationState>();
+		}
+		if (state->Held == nullptr || state->Held->World != store.Identity())
+			state->Held = std::make_shared<Streamer>(store.Identity());
+		// Held here, because a resource may move while instances are made.
+		const std::shared_ptr<Streamer> streamer = state->Held;
+		streamer->Step(store, role, budget);
+	}
+
+	void RegisterVegetationSystem(ecs::Scheduler &scheduler, VegetationRole role) {
+		// After the terrain's chunks, whose paint it reads, and before physics takes
+		// in the trunks.
+		scheduler.Add(
+			"vegetation.stream",
+			ecs::Phase::PreSimulation,
+			[role](ecs::Store &store) { StreamVegetation(store, role); },
+			ecs::SystemOrder{{}, {"scene.terrain"}, {"physics.editable-mesh"}}
+		);
+		scheduler.SetCategory("vegetation.stream", core::ProfileCategory::Terrain);
+	}
+
+	VegetationStats StatsOf(const ecs::Store &store, ecs::Entity layer) {
+		const auto *state = store.Resource<VegetationState>();
+		return state == nullptr || state->Held == nullptr ? VegetationStats{} : state->Held->Stats(layer);
+	}
+
+	uint64_t NextVegetationEvent(const ecs::Store &store) {
+		const auto *log = store.Resource<VegetationLog>();
+		return log == nullptr ? 1 : log->Next;
+	}
+
+	std::vector<VegetationEvent> TakeVegetationEvents(const ecs::Store &store, uint64_t &cursor) {
+		std::vector<VegetationEvent> out;
+		const auto *log = store.Resource<VegetationLog>();
+		if (log == nullptr || log->Next == cursor) return out;
+		std::ranges::copy_if(log->Recent, std::back_inserter(out), [&](const VegetationEvent &event) {
+			return event.Sequence >= cursor;
+		});
+		cursor = log->Next;
+		return out;
+	}
+
+	void RefreshVegetation(ecs::Store &store, ecs::Entity layer) {
+		if (auto *state = store.ResourceMutable<VegetationState>();
+			state != nullptr && state->Held != nullptr)
+			state->Held->Refresh(layer);
+	}
+
+	void ShiftVegetation(ecs::Store &store, const Vector3 &delta) {
+		store.Each<VegetationClearings>([&](ecs::Entity, VegetationClearings &clearings) {
+			for (VegetationClearing &clearing : clearings.Spheres)
+				clearing.Centre = clearing.Centre + delta;
+		});
+		if (auto *state = store.ResourceMutable<VegetationState>();
+			state != nullptr && state->Held != nullptr)
+			state->Held->Shift(delta);
+	}
+}

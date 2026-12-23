@@ -16,6 +16,16 @@ layout(set = 2, binding = 4) uniform sampler2D depthImage;
 layout(set = 2, binding = 5) uniform sampler2D occlusionImage;
 layout(set = 2, binding = 6) uniform sampler2D shadowImage;
 
+// `ray-trace`'s results. The last channel of each, and blue of the visibility for
+// the sun, is how much it counts for against the rasteriser's own answer.
+#ifdef RAY_LIGHTING
+layout(set = 2, binding = 9) uniform sampler2D rayVisibilityImage;
+layout(set = 2, binding = 10) uniform sampler2D rayBounceImage;
+layout(set = 2, binding = 11) uniform sampler2D rayReflectionImage;
+#include "environment-brdf.glsl"
+#include "plant-shadow.glsl"
+#endif
+
 #define PORTAL_BEAM_SAMPLER_BINDING 7
 #include "portal-shadow-beams.glsl"
 
@@ -33,7 +43,7 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 FogColour;
 	// x: fog start. y: fog end.
 	vec4 Fog;
-	// x: shadow map present. y: one shadow texel.
+	// x: shadow map present. y: one shadow texel. w: how far off it shows plants, or 0.
 	vec4 Shadow;
 }
 pass;
@@ -152,6 +162,23 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	unshadowedDirect += albedo.rgb * through * pass.Direct.rgb;
 	float shadowVisibility =
 		ShadowFactor(world, through > 0.0 && dot(normal, toLight) < 0.0 ? -normal : normal, toLight);
+#ifdef RAY_LIGHTING
+	ivec2 rayTexel = ivec2(gl_FragCoord.xy);
+	vec4 seen = texelFetch(rayVisibilityImage, rayTexel, 0);
+	vec4 bounced = texelFetch(rayBounceImage, rayTexel, 0);
+	vec4 reflected = texelFetch(rayReflectionImage, rayTexel, 0);
+	float sun = min(seen.r, mix(1.0, shadowVisibility, PlantsMapped(depth, pass.Shadow.wz)));
+	shadowVisibility = mix(shadowVisibility, sun, seen.b);
+	// Traced occlusion takes the place of the screen's; baked occlusion stays.
+	vec3 open = (pass.Ambient.rgb + pass.OutdoorAmbient.rgb * max(normal.y, 0.0)) *
+		mix(occlusion, seen.g * material.b, seen.a);
+	vec3 response = LayerReflectance(baseReflectance, roughness, max(dot(normal, viewDirection), 0.0));
+	// Bounced light stands for the ambient of both layers, and a reflection then
+	// for the specular one's. With neither this is `AmbientRadiance`.
+	vec3 specularAmbient = mix(mix(vec3(0.04), albedo.rgb, metalness) * metalness * open, response * bounced.rgb, bounced.a);
+	ambient = albedo.rgb * (1.0 - metalness) * mix(open, bounced.rgb, bounced.a) +
+		mix(specularAmbient, response * reflected.rgb, reflected.a);
+#endif
 	vec3 transmittedDirect = unshadowedDirect * WeatherShadowFactor(world);
 	vec3 direct = transmittedDirect * shadowVisibility;
 	vec3 lit = ambient + direct + LocalLight(world, normal, diffuse) + emissive;

@@ -202,6 +202,7 @@ namespace engine::render {
 			PackingSource Source;
 			float Transparency = 0.0f;
 			float AlphaCutoff = 0.5f;
+			float Reveal = 0.0f;
 			uint32_t FeatureEnable = 0;
 			uint32_t FeatureDisable = 0;
 			uint32_t ObjectLabel = 0;
