@@ -37,6 +37,7 @@ namespace engine::ecs {
 
 namespace engine::game {
 
+	// The limits of the proxies a world is baked with.
 	struct CellProxyOptions {
 		// The most triangles and the longest picture side of one cell's proxy.
 		uint32_t CellTriangles = 4096;
@@ -94,6 +95,7 @@ namespace engine::game {
 		uint32_t Side = 0;
 	};
 
+	// What a proxy bake made, kept and could not make.
 	struct CellProxyReport {
 		std::vector<BakedProxy> Baked;
 		// Proxies that still stand for what is in their cells.
