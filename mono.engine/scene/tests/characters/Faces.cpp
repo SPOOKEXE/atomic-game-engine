@@ -12,6 +12,7 @@
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/AnimatorSamples.hpp>
 #include <engine/scene/characters/Faces.hpp>
+#include <engine/scene/characters/MotionMatching.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/meshes/MorphTargets.hpp>
@@ -25,6 +26,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <set>
 #include <vector>
 
@@ -233,6 +235,55 @@ TEST_CASE("morph targets move a mesh, and bad rows are refused", "[animation][fa
 	row.Expression = Name("Sad");
 	row.BlinkRate = 12.0f;
 	whole(row);
+
+	// A script cannot set these, so a row that has them comes back as if one had
+	// tried: a weight past one, a time that runs backwards, blinks without end.
+	scene::FaceController far = row, kept;
+	far.ExpressionWeight = std::numeric_limits<float>::infinity();
+	far.VisemeWeight = -1e30f;
+	far.ExpressionTime = -1.0f;
+	far.VisemeTime = 1e30f;
+	far.BlinkRate = 1e30f;
+	REQUIRE(ReadBack(Written(far), kept));
+	CHECK(kept.ExpressionWeight == 1.0f);
+	CHECK(kept.VisemeWeight == 0.0f);
+	CHECK(kept.ExpressionTime == 0.0f);
+	CHECK(kept.VisemeTime == 10.0f);
+	CHECK(kept.BlinkRate == 120.0f);
+	far.VisemeTime = NAN;
+	CHECK_FALSE(ReadBack(Written(far), kept));
+
+	// The same for a motion matching track.
+	scene::MotionMatcher matcher;
+	matcher.Database = head.Part;
+	matcher.DesiredVelocity = {1, 2, 3};
+	matcher.DesiredFacing = {4, 5, 6};
+	matcher.FollowCharacter = false;
+	whole(matcher);
+	matcher.SearchInterval = -1.0f;
+	matcher.TransitionTime = 1e30f;
+	matcher.Responsiveness = 0.0f;
+	matcher.ChangeThreshold = -std::numeric_limits<float>::infinity();
+	scene::MotionMatcher followed;
+	REQUIRE(ReadBack(Written(matcher), followed));
+	CHECK(followed.Database == head.Part);
+	CHECK(followed.DesiredFacing.Z == 6.0f);
+	CHECK_FALSE(followed.FollowCharacter);
+	CHECK(followed.SearchInterval == 0.0f);
+	CHECK(followed.TransitionTime == 2.0f);
+	CHECK(followed.Responsiveness == 0.01f);
+	CHECK(followed.ChangeThreshold == 0.0f);
+	matcher.Responsiveness = NAN;
+	CHECK_FALSE(ReadBack(Written(matcher), followed));
+
+	// Bytes never come without a revision, which says nothing was decoded yet.
+	const scene::MotionDatabase unnumbered{{std::byte{1}, std::byte{2}}, 0};
+	scene::MotionDatabase library;
+	REQUIRE(ReadBack(Written(unnumbered), library));
+	CHECK(library.Data == unnumbered.Data);
+	CHECK(library.Revision == 1);
+	REQUIRE(ReadBack(Written(scene::MotionDatabase{}), library));
+	CHECK(library.Revision == 0);
 
 	scene::MorphWeights wild{{{Name("jawOpen"), std::numeric_limits<float>::infinity()}}};
 	scene::MorphWeights back;

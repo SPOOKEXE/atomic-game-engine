@@ -60,7 +60,6 @@ namespace engine::scene {
 		// humanoid's move direction and walk speed, and the facing its intent
 		// asks for.
 		bool FollowCharacter = true;
-		uint8_t Reserved[7] = {};
 	};
 
 	// What the search is doing, for the machine doing it. Never saved or sent.

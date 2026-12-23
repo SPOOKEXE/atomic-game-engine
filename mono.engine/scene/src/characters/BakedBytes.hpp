@@ -1,7 +1,8 @@
 #pragma once
 
 // What the components holding one baked block of bytes share: their snapshot
-// codec, their saved text and their size, each a `Data` and a `Revision`.
+// codec, their saved text and their size, each a `Data` and a `Revision`. Also
+// the small reading helpers of the character components.
 
 #include "../editable/SavedBlob.hpp"
 
@@ -11,12 +12,29 @@
 #include <engine/ecs/Store.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace engine::scene::detail {
+
+	// The lowest and highest value a property takes, for its setter and its
+	// reader both.
+	struct FloatRange {
+		float Low = 0.0f, High = 0.0f;
+	};
+
+	// Reads what `ClampedProperty` would have stored, so a row off the wire holds
+	// nothing a script could not set.
+	// @return `false`, with `value` as it was, for what is no number.
+	inline bool ReadClamped(core::ByteReader &reader, float &value, const FloatRange &range) {
+		const float read = reader.ReadFloat();
+		if (reader.Failed() || std::isnan(read)) return false;
+		value = std::clamp(read, range.Low, range.High);
+		return true;
+	}
 
 	template <class T> void RegisterBakedBytes(const char *name) {
 		ecs::Components::Register<T>(
@@ -42,7 +60,10 @@ namespace engine::scene::detail {
 					}
 					row.Data.resize(bytes);
 					reader.ReadRaw(row.Data.data(), row.Data.size());
+					// 0 is what a user holds before its first decode, so bytes never
+					// carry it: they would be decoded again on every tick.
 					row.Revision = reader.ReadUInt32();
+					if (!row.Data.empty()) row.Revision = std::max(row.Revision, 1u);
 				}
 			}
 		);

@@ -26,6 +26,8 @@ namespace engine::scene {
 		constexpr double LONGEST_FACE_STEP = 0.25;
 		// Seconds a blink takes to shut, and to open.
 		constexpr double BLINK_SHUT = 0.07, BLINK_OPEN = 0.13;
+		// What a `FaceController` holds: shares, seconds and blinks a minute.
+		constexpr detail::FloatRange SHARE{0.0f, 1.0f}, PACE{0.0f, 10.0f}, BLINKS{0.0f, 120.0f};
 
 		bool ValidMorphWeight(const MorphWeight &weight) {
 			return weight.Target.IsValid() && std::isfinite(weight.Weight) &&
@@ -155,15 +157,12 @@ namespace engine::scene {
 			row.Expression = reader.ReadName();
 			row.Viseme = reader.ReadName();
 			row.BlinkSeed = reader.ReadInt32();
-			for (float *value :
-				 {&row.ExpressionWeight,
-				  &row.VisemeWeight,
-				  &row.ExpressionTime,
-				  &row.VisemeTime,
-				  &row.BlinkRate}) {
-				*value = reader.ReadFloat();
-				if (!std::isfinite(*value)) return false;
-			}
+			if (!detail::ReadClamped(reader, row.ExpressionWeight, SHARE) ||
+				!detail::ReadClamped(reader, row.VisemeWeight, SHARE) ||
+				!detail::ReadClamped(reader, row.ExpressionTime, PACE) ||
+				!detail::ReadClamped(reader, row.VisemeTime, PACE) ||
+				!detail::ReadClamped(reader, row.BlinkRate, BLINKS))
+				return false;
 			row.Enabled = reader.ReadUInt8() != 0;
 			return !reader.Failed();
 		}
@@ -341,7 +340,8 @@ namespace engine::scene {
 
 	float BlinkAt(int32_t seed, float blinksPerMinute, double seconds) {
 		if (!(blinksPerMinute > 0.0f) || !(seconds >= 0.0)) return 0.0f;
-		const double period = std::max(60.0 / static_cast<double>(std::min(blinksPerMinute, 120.0f)), 0.5);
+		const double period =
+			std::max(60.0 / static_cast<double>(std::min(blinksPerMinute, BLINKS.High)), 0.5);
 		// One blink a period, somewhere in it that the period's number decides.
 		const double cycle = std::floor(seconds / period);
 		const double room = period - BLINK_SHUT - BLINK_OPEN;
@@ -475,12 +475,16 @@ namespace engine::scene {
 		const ecs::ClassId face =
 			Classes::Register("FaceController", instance, std::array{ecs::Components::Of<FaceController>()});
 		Classes::Property<&FaceController::Expression>(face, "Expression");
-		Classes::ClampedProperty<&FaceController::ExpressionWeight, 0.0f, 1.0f>(face, "ExpressionWeight");
-		Classes::ClampedProperty<&FaceController::ExpressionTime, 0.0f, 10.0f>(face, "ExpressionTime");
+		Classes::ClampedProperty<&FaceController::ExpressionWeight, SHARE.Low, SHARE.High>(
+			face, "ExpressionWeight"
+		);
+		Classes::ClampedProperty<&FaceController::ExpressionTime, PACE.Low, PACE.High>(
+			face, "ExpressionTime"
+		);
 		Classes::Property<&FaceController::Viseme>(face, "Viseme");
-		Classes::ClampedProperty<&FaceController::VisemeWeight, 0.0f, 1.0f>(face, "VisemeWeight");
-		Classes::ClampedProperty<&FaceController::VisemeTime, 0.0f, 10.0f>(face, "VisemeTime");
-		Classes::ClampedProperty<&FaceController::BlinkRate, 0.0f, 120.0f>(face, "BlinkRate");
+		Classes::ClampedProperty<&FaceController::VisemeWeight, SHARE.Low, SHARE.High>(face, "VisemeWeight");
+		Classes::ClampedProperty<&FaceController::VisemeTime, PACE.Low, PACE.High>(face, "VisemeTime");
+		Classes::ClampedProperty<&FaceController::BlinkRate, BLINKS.Low, BLINKS.High>(face, "BlinkRate");
 		Classes::Property<&FaceController::BlinkSeed>(face, "BlinkSeed");
 		Classes::Property<&FaceController::Enabled>(face, "Enabled");
 		TagDeclaredProperties(face, core::Name("Animation"));

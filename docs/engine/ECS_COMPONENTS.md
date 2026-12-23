@@ -235,7 +235,7 @@ state until v0.19.
 | `scene.Bounds` | 12 | 4 | yes | yes | . | . | . | Half the extent of a part on each local axis. Render culling reads it every frame, the broad phase every tick, and the `Size` property writes it. |
 | `scene.BreakGroup` | 12 | 4 | yes | yes | . | . | . | How a structure of welded pieces comes apart: whether it breaks by itself, how many fallen pieces it may have and how long they stay. |
 | `scene.BreakLimits` | 12 | 4 | yes | yes | . | . | . | The push from one part and the sustained force from all of them that a part stands before physics reports it broken. Read when a step publishes its contacts. |
-| `scene.Buoyancy` | 12 | 4 | yes | yes | . | . | . | Under a part, how that part answers water: its displaced volume, its drag, or nothing at all. |
+| `scene.Buoyancy` | 12 | 4 | yes | . | . | . | . | Under a part, how that part answers water: its displaced volume, its drag, or nothing at all. |
 | `scene.CFrameValue` | 28 | 4 | yes | yes | . | . | . | The coordinate frame stored by a `CFrameValue` instance. |
 | `scene.Camera` | 80 | 8 | yes | . | . | . | . | The lens: its projection, how much it sees, near and far planes, and the tags it shows and hides. It deliberately holds no aspect ratio, because that is a fact about a window and not about the world; plain Camera instances are local to their viewer. |
 | `scene.CameraBodyPose` | 88 | 8 | yes | . | . | . | yes | Local last-presented body rows, joint palette and root pose retained while a replica's source rows retire. |
@@ -494,15 +494,15 @@ state until v0.19.
 | `scene.Volume` | 60 | 4 | yes | yes | . | . | . | A placed participating medium: coloured, bounded density with extinction, falloff, noise and ray-march controls. `ResolveVolumes` copies enabled instances into a bounded value snapshot for the renderer. |
 | `scene.VolumeFieldSample` | 4 | 4 | . | . | . | . | yes | The density factor a field-sourced `Volume` last sampled, written each tick by `weather.volumes` and multiplied in by `ResolveVolumes`. Derived on both sides, so never saved or replicated. |
 | `scene.VolumeSource` | 16 | 8 | yes | . | . | . | . | On a `Volume`: the `WeatherCompute` whose sample at the volume's centre scales its density each tick, the channel read (fog, humidity, condensate, rain or debris) and a scale. A `WeatherVortex` shapes the medium point by point instead. |
-| `scene.WaterAppearance` | 64 | 4 | yes | yes | . | . | . | How a WaterBody looks: colour, absorption, foam, refraction and the wet band on its shore. |
-| `scene.WaterBalance` | 24 | 4 | yes | yes | . | . | . | What fills and empties a WaterBody: catchment, inflow, evaporation and the levels it stays between. |
-| `scene.WaterBody` | 56 | 4 | yes | yes | . | . | . | A body of water: its shape, size, level, current, density and how hard it pushes. `engine::water` floats bodies in it and the renderer draws it. |
-| `scene.WaterCells` | 28 | 4 | yes | yes | . | . | . | How a Simulated WaterBody is stepped as shallow water: its cells, its ground, its edges and what soaks away. |
-| `scene.WaterLedger` | 8 | 8 | yes | yes | . | . | . | The authority's running account of one WaterBody: rain and inflow not yet worth a change of level. Saved, never sent. |
-| `scene.WaterPoint` | 12 | 4 | yes | yes | . | . | . | One point a river runs through: width, depth and speed there. |
-| `scene.WaterSource` | 12 | 4 | yes | yes | . | . | . | A spring or a drain: cubic metres a second into the water it stands in. |
+| `scene.WaterAppearance` | 64 | 4 | yes | . | . | . | . | How a WaterBody looks: colour, absorption, foam, refraction and the wet band on its shore. |
+| `scene.WaterBalance` | 24 | 4 | yes | . | . | . | . | What fills and empties a WaterBody: catchment, inflow, evaporation and the levels it stays between. |
+| `scene.WaterBody` | 56 | 4 | yes | . | . | . | . | A body of water: its shape, size, level, current, density and how hard it pushes. `engine::water` floats bodies in it and the renderer draws it. |
+| `scene.WaterCells` | 28 | 4 | yes | . | . | . | . | How a Simulated WaterBody is stepped as shallow water: its cells, its ground, its edges and what soaks away. |
+| `scene.WaterLedger` | 8 | 8 | yes | . | . | . | . | The authority's running account of one WaterBody: rain and inflow not yet worth a change of level. Saved, never sent. |
+| `scene.WaterPoint` | 12 | 4 | yes | . | . | . | . | One point a river runs through: width, depth and speed there. |
+| `scene.WaterSource` | 12 | 4 | yes | . | . | . | . | A spring or a drain: cubic metres a second into the water it stands in. |
 | `scene.WaterTile` | 514 | 2 | yes | yes | . | . | . | Sixteen by sixteen cells of a Simulated WaterBody's depth, made and sent by the authority. |
-| `scene.WaterWaves` | 44 | 4 | yes | yes | . | . | . | The waves on a WaterBody: calm, an authored swell or a sea raised by the weather's wind. Physics and the picture sum the same waves. |
+| `scene.WaterWaves` | 44 | 4 | yes | . | . | . | . | The waves on a WaterBody: calm, an authored swell or a sea raised by the weather's wind. Physics and the picture sum the same waves. |
 | `scene.WeatherAcceptedDefinition` | 416 | 8 | yes | . | . | . | yes | Canonical accepted weather controls for unfinished ticks; pending desired edits remain on the authored provider. |
 | `scene.WeatherClock` | 136 | 8 | yes | . | yes | . | yes | Accepted per-provider weather epoch, integer tick, phase and cumulative wind anchor, independent of local world elapsed time. |
 | `scene.WeatherClockEstimate` | 200 | 8 | yes | . | yes | . | yes | Local-only receipt and RTT estimate for weather display time; saved state resets it and canonical weather clocks remain authoritative. |
@@ -596,7 +596,7 @@ state until v0.19.
 | `world.FarPlace` | 40 | 8 | yes | . | . | . | . | Where a row the origin left far behind is from the true zero, in double, so it is back to the bit when the origin returns. Kept by a shift and never sent. |
 | `world.Inbox` | 24 | 8 | yes | . | . | . | yes | Per-world singleton holding what reached this world at the last barrier, sorted by sender and sequence, and replaced wholesale each barrier rather than appended to. |
 | `world.Outbox` | 40 | 8 | yes | . | . | . | yes | Per-world singleton holding bus requests this world has made and not yet handed to the driver, in order, with the ticket and sequence counters that number them. |
-| `world.Replica` | 16 | 4 | yes | . | yes | . | yes | Marks a world as a mirror of one the server owns, naming the world it mirrors and whose copy it is. A replica may read its inbox but must never write to a bus. |
+| `world.Replica` | 40 | 8 | yes | . | . | . | yes | Marks a world as a mirror of one the server owns, naming the world it mirrors and whose copy it is. A replica may read its inbox but must never write to a bus. |
 | `world.ServerClock` | 16 | 8 | yes | yes | . | . | yes | The authority's Unix time at tick zero and its tick delta, replicated so a client reads the server's date. Rewritten only when the tick rate changes. |
 | `world.TickExchangeEndpoints` | 24 | 8 | yes | . | . | . | yes | Named tick-exchange channels opened by this world, with incarnations retained across snapshots to reject stale deliveries. |
 | `world.WallClock` | 24 | 8 | yes | . | . | . | yes | Per-world anchor to real time: the Unix time and UTC offset read once at creation, and the os.clock() sample of the current tick, which snapshots leave out. |
