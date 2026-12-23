@@ -155,7 +155,7 @@ namespace engine::script {
 			for (const scene::TerrainPlacedBrick &brick : ground.Volume->Bricks())
 				none.push_back({brick.Key, nullptr, 0});
 		scene::SetTerrainBricks(call.World(), none);
-		call.ReturnNil();
+		call.ReturnBoolean(!none.empty());
 	}
 
 	std::span<const InstanceMethod> TerrainInstanceMethods() {

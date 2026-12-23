@@ -77,7 +77,10 @@ check(raises(() => workspace.DigBall(Vector3.zero, 4)), 'class');
 		CHECK_FALSE(ground.Volume->Empty());
 		store.SetAdoptOnly(false);
 		REQUIRE(runtime->Run(
-			language == Language::Luau ? "workspace.Terrain:Clear()" : "workspace.Terrain.Clear();",
+			language == Language::Luau
+				? "assert(workspace.Terrain:Clear() == true) assert(workspace.Terrain:Clear() == false)"
+				: "if (workspace.Terrain.Clear() !== true || workspace.Terrain.Clear() !== false) throw new "
+				  "Error('Clear');",
 			"terrain-clear"
 		));
 		CHECK(scene::TerrainSnapshotOf(store).Volume->Empty());

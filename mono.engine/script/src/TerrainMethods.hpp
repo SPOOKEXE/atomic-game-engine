@@ -30,7 +30,8 @@ namespace engine::script {
 	//   length first meets the ground, however far from any viewer.
 	std::span<const InstanceMethod> TerrainInstanceMethods();
 
-	// `Clear()` on a Terrain: puts the ground back as its recipe makes it. Called by
+	// `Clear()` on a Terrain: puts the ground back as its recipe makes it. True
+	// when there was an edit to take away, as with every other `Clear`. Called by
 	// the `Clear` that every class with one shares.
 	void ClearTerrain(ScriptCall &call);
 }

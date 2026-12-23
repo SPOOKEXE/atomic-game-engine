@@ -31,6 +31,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <set>
 #include <thread>
@@ -461,6 +462,32 @@ TEST_CASE("only what an edit touched is grown again", "[vegetation][streaming]")
 		CHECK(tree.Kind.CullDistance * tree.Plant.Scale <= 23.0f);
 	}
 	garden.Change([](VegetationLayer &layer) { layer.ViewDistance = 24.0f; });
+
+	// So is how much their leaves shade each other, and nothing is grown for it.
+	garden.Settle();
+	const auto grownBefore = StatsOf(store, garden.Layer).Individuals;
+	const auto standing = garden.Picture();
+	for (const auto &[given, told] : std::initializer_list<std::pair<float, float>>{
+			 {1.0f, 1.0f},
+			 {0.5f, 0.5f},
+			 {7.0f, 1.0f},
+			 {std::numeric_limits<float>::infinity(), 0.0f},
+			 {0.0f, 0.0f}
+		 }) {
+		INFO("given " << given);
+		garden.Change([given](VegetationLayer &layer) { layer.CrownShade = given; });
+		garden.Settle();
+		CHECK(garden.Trees() == trees);
+		CHECK(garden.Picture() == standing);
+		CHECK(StatsOf(store, garden.Layer).Individuals == grownBefore);
+		size_t seen = 0;
+		for (const bool woody : {true, false})
+			for (const Garden::Drawn &plant : garden.Plants(woody)) {
+				CHECK(plant.Kind.CrownShade == told);
+				++seen;
+			}
+		CHECK(seen > 0);
+	}
 
 	// A species edited in the world is grown by the layers that use it.
 	const size_t individuals = StatsOf(store, garden.Layer).Individuals;

@@ -63,7 +63,9 @@ void main() {
 	}
 	vec4 material = texelFetch(materialImage, pixel, 0);
 	float leaf = material.g;
+	float sunlit = SurfaceSunlit(packed_.a, material.a);
 	material.g = SurfaceMetalness(packed_.a, material.g);
+	material.a = SurfaceSpecular(packed_.a, material.a);
 	vec3 normal = normalize(packed_.xyz * 2.0 - 1.0);
 	int scale = values.Size.z;
 	ivec2 traced = (values.Size.xy + scale - 1) / scale;
@@ -92,6 +94,8 @@ void main() {
 		mapped = SunCascade(mapped, near.xyz / max(near.w, 1e-6), world, 1.0 - dot(facing, values.ToSun.xyz));
 		seen = min(seen, vec3(mix(1.0, mapped, plants)));
 	}
+	// What shows plants shows a crown too coarsely to shade itself.
+	seen = min(seen, vec3(sunlit));
 	light += shone * values.Sun.rgb * seen;
 	float fog = FogShare(values.Fog.xy, distance(world, values.Viewer.xyz));
 	imageStore(lit, pixel, vec4(min(mix(light, values.Background.rgb, fog), vec3(65000.0)), albedo.a));

@@ -34,6 +34,19 @@
 
 namespace loadtest {
 
+	// Where a body will be when the moves on their way to the server have been played.
+	//
+	// A player steers by this and not by the place last heard, because a client
+	// predicts its own body. One that steers by the heard place runs past its goal by
+	// what it walks in a round trip, and circles it for ever on a slow, regular link.
+	//
+	// @param at          The place last heard.
+	// @param moves       The directions sent since the last one that place has in it.
+	// @param stepSeconds How long each of them is walked.
+	engine::core::Vector3 WalkedOn(
+		const engine::core::Vector3 &at, std::span<const engine::core::Vector3> moves, double stepSeconds
+	);
+
 	// How a cohort of travellers is shaped.
 	struct TravelOptions {
 		uint32_t Clients = 64;
@@ -43,7 +56,7 @@ namespace loadtest {
 		std::vector<uint16_t> Ports;
 
 		// How many doors each client goes through at least. All of them walk on
-		// until the last has been through this many.
+		// until the last has been through this many, or until it is `TimeToStop`.
 		uint32_t Crossings = 6;
 
 		double TickRate = 30.0;
@@ -74,6 +87,17 @@ namespace loadtest {
 	std::optional<size_t> NextDoor(
 		std::span<const std::string> doors, const std::map<std::string, uint32_t> &visits, uint32_t ordinal
 	);
+
+	// How far from its door a body may be when its client first holds it there.
+	//
+	// It walks on while the client asks the far server for it, which takes two round
+	// trips and one more for each message lost. So on a simulated network it may be
+	// as far as it can have walked in that time. Further, and it came out elsewhere.
+	//
+	// @param secondsSince Since the client heard that it went through.
+	// @param simulated    Whether any client is on a simulated network.
+	// @return The distance in studs.
+	float FurthestFromDoor(double secondsSince, bool simulated);
 
 	// Where to walk to go through a door: to a point square in front of its
 	// right-hand half first, then straight on and out of the other side.
@@ -116,8 +140,12 @@ namespace loadtest {
 		double HeldSeconds = 0.0;
 		//@}
 
-		// How far from the far door the body was when first seen there.
+		// How far from the far door the body was when first seen there, and how long
+		// after this client heard that it had gone through.
+		//@{
 		float ArrivalDistance = 0.0f;
+		double ArrivalSeconds = 0.0;
+		//@}
 	};
 
 	// What one traveller did.
@@ -141,13 +169,22 @@ namespace loadtest {
 		size_t BodiesSeen = 0;
 		//@}
 
-		// Whether every crossing asked for was made and the body walked clear of
-		// the last door.
+		// Whether it was told to stop and walked clear of the last door.
 		bool Finished = false;
 
-		// What it was doing, for one that did not finish.
+		// What ended it, for one that failed.
 		std::string State;
 	};
+
+	// Whether everybody has to stop, though somebody has not been through enough
+	// doors. What is left of the run is for coming to a stand and being counted, so
+	// one slow client answers for itself and not for everyone who walked on with it.
+	bool TimeToStop(double elapsedSeconds, double runSeconds);
+
+	// Why one client did not do what was asked, or nothing when it did.
+	//
+	// @param crossings How many doors were asked for.
+	std::string WhyUnfinished(const TravelReport &report, uint32_t crossings);
 
 	// One virtual client, wherever it is.
 	class Traveller {
@@ -192,6 +229,9 @@ namespace loadtest {
 
 		TravelOptions Options;
 		uint32_t Ordinal = 0;
+		// Moves made so far, on whichever server. Each has its own number, so what
+		// the server has played says which are still on their way.
+		uint64_t Moves = 0;
 		// Servers dialled so far, so no two links repeat each other's losses.
 		uint32_t Dialled = 0;
 		std::optional<engine::assets::SigningKey> Identity;
@@ -245,6 +285,23 @@ namespace loadtest {
 		bool Failed = false;
 		bool Halted = false;
 	};
+
+	// Which way to walk to go through a door, for a body heard at one place that will
+	// be at another. One that will be through already keeps straight on: a door it has
+	// not been heard to enter yet is not one it missed.
+	//
+	// @param at     The place last heard.
+	// @param ahead  Where it will be, as `WalkedOn` says.
+	// @param mouth  The middle of the door.
+	// @param normal The way the door looks. Either sign.
+	// @return A level unit direction.
+	engine::core::Vector3 SteerToDoor(
+		const engine::core::Vector3 &at,
+		const engine::core::Vector3 &ahead,
+		const engine::core::Vector3 &mouth,
+		const engine::core::Vector3 &normal,
+		std::span<const Obstacle> obstacles
+	);
 
 	// Runs a cohort to the end and prints what happened.
 	//

@@ -148,7 +148,7 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	vec3 viewDirection = normalize(pass.Eye.xyz - world);
 	vec3 halfway = normalize(viewDirection + toLight);
 	float lambert = max(dot(normal, toLight), 0.0);
-	vec3 baseReflectance = mix(vec3(0.04), albedo.rgb, metalness) * clamp(material.a, 0.0, 1.0);
+	vec3 baseReflectance = mix(vec3(0.04), albedo.rgb, metalness) * SurfaceSpecular(packed.a, material.a);
 	vec3 fresnel = FresnelSchlick(max(dot(halfway, viewDirection), 0.0), baseReflectance);
 	float distribution = DistributionGGX(normal, halfway, roughness);
 	float geometry = GeometrySchlickGGX(max(dot(normal, viewDirection), 0.0), roughness) *
@@ -186,6 +186,8 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	ambient = albedo.rgb * (1.0 - metalness) * mix(open, bounced.rgb, bounced.a) +
 		mix(specularAmbient, response * reflected.rgb, reflected.a);
 #endif
+	// A map that is fine enough shows the same leaves again, so the darker one counts.
+	shadowVisibility = min(shadowVisibility, SurfaceSunlit(packed.a, material.a));
 	vec3 transmittedDirect = unshadowedDirect * WeatherShadowFactor(world);
 	vec3 direct = transmittedDirect * shadowVisibility;
 	vec3 lit = ambient + direct + LocalLight(world, normal, diffuse) + emissive;

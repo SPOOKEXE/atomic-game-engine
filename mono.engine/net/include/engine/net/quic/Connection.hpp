@@ -346,12 +346,13 @@ namespace engine::net::quic {
 		// @since v0.19
 		bool IsServer() const;
 
-		// Whether the far end said it does not speak QUIC.
+		// Whether the far end said it does not speak QUIC, or not this protocol.
 		//
 		// **A refusal is not a timeout and a caller must not treat it as one.**
 		// A Version Negotiation packet listing nothing this build offers is the
 		// far end answering in one round trip, so a client that reads this falls
-		// back now instead of waiting out a handshake deadline.
+		// back now instead of waiting out a handshake deadline. So does a server
+		// that serves none of the `TlsSettings::Protocol` this end offers.
 		//
 		// @return `true` once such a packet has arrived.
 		// @since v0.19

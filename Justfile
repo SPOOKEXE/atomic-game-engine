@@ -2867,8 +2867,9 @@ bench-mesh-lod samples="5":
 [doc("Measure pose search and compressed clip reads.")]
 bench-motion samples="7":
     cmake --preset bench > /dev/null
-    cmake --build --preset bench --target bench_assets
+    cmake --build --preset bench --target bench_assets bench_render
     ./.cache/build/bench/bench/bench_assets --suite engine.assets.bench.motion --samples {{samples}}
+    ./.cache/build/bench/bench/bench_render --suite engine.render.bench.animators --samples {{samples}}
 
 # What giving 50,000 parts their Material costs a frame: still, after one factor
 # write, after one part is pointed at another, and resolved on demand.
@@ -3771,13 +3772,14 @@ shard-ghosts-bench samples="31":
     cmake --build --preset bench --target bench_game
     ./.cache/build/bench/bench/bench_game --suite engine.game.bench.shardghosts --samples {{samples}}
 
-# One busy town on one host, and cut over two.
+# One busy town on one host, and cut over two. Every host has `workers` threads for its
+# work, so two hosts have twice as many, as two machines have.
 [group('bench-engine')]
 [doc("What a tick of one busy town costs on one host, and cut over two.")]
-shard-town-bench samples="31":
+shard-town-bench samples="31" workers="4":
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target bench_server server
-    ./.cache/build/bench/bench/bench_server --suite server.bench.shardtown --samples {{samples}}
+    ATOMIC_ENGINE_JOBS_WORKERS={{workers}} ./.cache/build/bench/bench/bench_server --suite server.bench.shardtown --samples {{samples}}
 
 # What 63 thousand, 250 thousand and a million instances in streaming cells cost a
 # server each tick while its players are in a few of them.
