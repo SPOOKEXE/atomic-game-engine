@@ -3,6 +3,7 @@
 
 #include "RendererState.hpp"
 
+#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -11,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <mutex>
 #include <vector>
@@ -19,7 +21,8 @@ namespace engine::render {
 	namespace {
 		// How many frames ahead of a moving camera detail is asked for. Half a second at sixty.
 		constexpr float LOOKAHEAD_FRAMES = 30;
-		// A step longer than this many of the last ones, and than this many units, is a jump.
+		// A step longer than this many of the last ones, and than this many units, is a jump. The
+		// step after a jump is measured against it, so steady flight at any speed is no jump.
 		constexpr float JUMP_STEPS = 16, JUMP_UNITS = 8;
 		// An authored shader may lay a texture its own way, so one is taken to stretch
 		// over this many units at least.
@@ -178,23 +181,34 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("texture demand", core::ProfileCategory::Assets);
 		const uint64_t frame = ++DemandFrame;
 		std::vector<Eye> eyes;
+		std::vector<uint64_t> basis;
+		size_t rowsRead = 0;
 		// Ranges of rows are read at once, each into its own list, and asked for in order.
-		struct Ask {
-			TextureTable::StreamHandle Texture;
-			float Texels, Worth, Soon;
-		};
-		std::vector<std::vector<Ask>> asks;
+		std::vector<std::vector<DetailAsk>> asks;
 		std::mutex tileSets;
 		for (const View &view : views) {
 			if (view.Target == nullptr || view.Target->Height == 0) continue;
 			eyes.clear();
+			basis.clear();
+			const auto look = [&](const core::CFrame &frame, const glm::mat4 &projection, uint32_t height) {
+				eyes.push_back(EyeOf(frame, projection, height));
+				const auto note = [&](const float *values, size_t count) {
+					for (size_t index = 0; index < count; ++index)
+						basis.push_back(std::bit_cast<uint32_t>(values[index]));
+				};
+				for (const core::Vector3 &axis :
+					 {frame.Position, frame.LookVector(), frame.RightVector(), frame.UpVector()})
+					note(std::array{axis.X, axis.Y, axis.Z}.data(), 3);
+				note(&projection[0][0], 16);
+				basis.push_back(height);
+			};
 			const float aspect = float(std::max(view.Target->Width, 1u)) / float(view.Target->Height);
 			const glm::mat4 projection =
 				view.Projection ? *view.Projection
 								: scene::ResolveCamera(view.CameraFrame, view.Camera, aspect).Projection;
-			eyes.push_back(EyeOf(view.CameraFrame, projection, view.Target->Height));
+			look(view.CameraFrame, projection, view.Target->Height);
 			for (const SurfaceView &surface : view.Surfaces)
-				eyes.push_back(EyeOf(surface.Frame, surface.Projection, surface.Height));
+				look(surface.Frame, surface.Projection, surface.Height);
 
 			// Where this camera will be soon, from how far it came since it was last drawn.
 			const uint64_t camera = std::hash<std::string>{}(view.CameraTemporalId) ^
@@ -205,9 +219,38 @@ namespace engine::render {
 			const bool jumped =
 				track.Frame == 0 || view.CameraCut || moved > std::max(track.Speed * JUMP_STEPS, JUMP_UNITS);
 			track.Position = view.CameraFrame.Position;
+			track.Speed = track.Frame == 0 || view.CameraCut ? 0.0f : moved;
 			track.Frame = frame;
-			track.Speed = jumped ? 0.0f : moved;
-			if (!jumped && moved > 1e-4f) eyes.front().Sweep = step * LOOKAHEAD_FRAMES;
+			track.World = view.World;
+			track.WorldName = view.WorldName;
+			const bool sweeps = !jumped && moved > 1e-4f;
+			if (sweeps) eyes.front().Sweep = step * LOOKAHEAD_FRAMES;
+
+			// The same rows seen from the same places ask for the same, so nothing is read again.
+			// A revision of zero says that nobody knows whether the rows are the same.
+			const bool still = !sweeps && view.InstanceRevision != 0;
+			if (still) {
+				const auto rows = reinterpret_cast<uintptr_t>(view.Instances.data());
+				basis.insert(
+					basis.end(),
+					{uint64_t(rows),
+					 view.Instances.size(),
+					 view.InstanceRevision,
+					 ResourceEpoch,
+					 Textures.TimingRevision(),
+					 view.WorldName.Id(),
+					 view.ContentOwner.Id()}
+				);
+				for (const auto &foreign : view.ForeignContentOwners)
+					basis.insert(basis.end(), {foreign.World.Id(), foreign.Owner.Id()});
+				if (const auto known = std::ranges::find(track.Answers, basis, &EyeTrack::Answer::Basis);
+					known != track.Answers.end()) {
+					for (const DetailAsk &ask : known->Asks)
+						Textures.RequestDetail(ask.Texture, ask.Texels, ask.Worth, ask.Soon);
+					continue;
+				}
+			}
+			rowsRead += view.Instances.size();
 
 			struct Worn {
 				TextureTable::StreamHandle Texture;
@@ -221,7 +264,7 @@ namespace engine::render {
 			};
 			const auto read = [&](const scene::DrawInstance &instance,
 								  std::vector<Worn> &worn,
-								  std::vector<Ask> &asked) {
+								  std::vector<DetailAsk> &asked) {
 				const std::array names{
 					instance.Texture,
 					instance.NormalMap,
@@ -307,9 +350,32 @@ namespace engine::render {
 				2 * READ_GRAIN
 			);
 			for (const auto &list : asks)
-				for (const Ask &ask : list)
+				for (const DetailAsk &ask : list)
 					Textures.RequestDetail(ask.Texture, ask.Texels, ask.Worth, ask.Soon);
+			if (!still) continue;
+			// The finest ask for a texture is the one that counts, so one for each is kept.
+			EyeTrack::Answer &answer = track.Answers[track.Oldest];
+			track.Oldest = (track.Oldest + 1) % track.Answers.size();
+			answer.Basis = basis;
+			std::vector<DetailAsk> &all = answer.Asks;
+			all.clear();
+			for (const auto &list : asks)
+				all.insert(all.end(), list.begin(), list.end());
+			std::ranges::sort(all, {}, &DetailAsk::Texture);
+			size_t kept = 0;
+			for (const DetailAsk &ask : all) {
+				if (kept == 0 || all[kept - 1].Texture != ask.Texture) {
+					all[kept++] = ask;
+					continue;
+				}
+				DetailAsk &one = all[kept - 1];
+				one.Texels = std::min(one.Texels, ask.Texels);
+				one.Worth = std::max(one.Worth, ask.Worth);
+				one.Soon = std::min(one.Soon, ask.Soon);
+			}
+			all.resize(kept);
 		}
+		core::Metrics::SetGauge("textures.streaming.rows_read", double(rowsRead));
 		if (frame % 256 == 0)
 			std::erase_if(EyeTracks, [&](const auto &track) { return track.second.Frame + 256 < frame; });
 	}

@@ -362,7 +362,7 @@ namespace engine::render {
 					State->SlotImageGraphWorld[entry.Instance],
 					State->SlotImageGraphFallbackWorld[entry.Instance]
 				);
-				SDL_GPUTexture *found = State->Textures.Find(texture, owner);
+				SDL_GPUTexture *found = State->Textures.FindWorn(texture, owner);
 				const TextureChoice choice = ChooseTexture(
 					found != nullptr, texture.IsValid(), State->AwaitingTexture(texture, owner)
 				);
@@ -377,7 +377,7 @@ namespace engine::render {
 						State->SlotImageGraphWorld[entry.Instance],
 						State->SlotImageGraphFallbackWorld[entry.Instance]
 					);
-					SDL_GPUTexture *map = State->Textures.Find(name, mapOwner);
+					SDL_GPUTexture *map = State->Textures.FindWorn(name, mapOwner);
 					if (map != nullptr) return map;
 					if (name.IsValid() && !State->AwaitingTexture(name, mapOwner))
 						return State->Textures.Missing();
@@ -392,7 +392,7 @@ namespace engine::render {
 				// Keep legacy semantic maps active while the packed texture is still
 				// loading or is absent. `dataMap` would turn that state into a marker.
 				const core::Name packedName = pick(State->SlotPackedPbrMap[entry.Instance]);
-				SDL_GPUTexture *packedPbr = State->Textures.Find(
+				SDL_GPUTexture *packedPbr = State->Textures.FindWorn(
 					packedName,
 					State->TextureContentOwnerWithFallback(
 						packedName,

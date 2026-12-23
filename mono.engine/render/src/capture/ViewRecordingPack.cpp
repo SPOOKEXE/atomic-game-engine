@@ -505,7 +505,7 @@ namespace engine::render {
 					State->SlotImageGraphFallbackWorld[slot]
 				);
 				const bool billboardResident =
-					billboard.IsValid() && State->Textures.Find(billboard, billboardOwner) != nullptr;
+					billboard.IsValid() && State->Textures.FindWorn(billboard, billboardOwner) != nullptr;
 				const MeshEntry *billboardMesh = nullptr;
 				scene::DrawInstance billboardInstance;
 				const uint32_t meshLimit = billboardResident ? wanted - 1 : wanted;

@@ -806,15 +806,29 @@ namespace engine::render {
 		return true;
 	}
 
+	namespace {
+		// Read first: many threads mark one texture, and a store takes the line from all of them.
+		void MarkRead(bool &mark) {
+			if (std::atomic_ref shared(mark); !shared.load(std::memory_order_relaxed))
+				shared.store(true, std::memory_order_relaxed);
+		}
+	}
+
 	SDL_GPUTexture *TextureTable::Find(const core::Name &name, core::Name owner) const {
 		if (!name.IsValid()) {
 			return nullptr;
 		}
 		const auto found = Textures.find(TextureKey(name, owner));
 		if (found == Textures.end()) return nullptr;
-		if (const auto &stream = found->second.Stream; stream != nullptr)
-			if (std::atomic_ref touched(stream->Touched); !touched.load(std::memory_order_relaxed))
-				touched.store(true, std::memory_order_relaxed);
+		if (const auto &stream = found->second.Stream; stream != nullptr) MarkRead(stream->Touched);
+		return found->second.Texture;
+	}
+
+	SDL_GPUTexture *TextureTable::FindWorn(const core::Name &name, core::Name owner) const {
+		if (!name.IsValid()) return nullptr;
+		const auto found = Textures.find(TextureKey(name, owner));
+		if (found == Textures.end()) return nullptr;
+		if (const auto &stream = found->second.Stream; stream != nullptr) MarkRead(stream->Worn);
 		return found->second.Texture;
 	}
 

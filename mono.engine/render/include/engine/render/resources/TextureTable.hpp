@@ -190,6 +190,8 @@ namespace engine::render {
 			explicit operator bool() const {
 				return Held != nullptr;
 			}
+			// One order for all handles, so asks for one texture can be brought together.
+			auto operator<=>(const StreamHandle &) const = default;
 
 		  private:
 			friend class TextureTable;
@@ -380,11 +382,14 @@ namespace engine::render {
 		// @param owner The exact content namespace, or empty for shared content.
 		// @return The texture, or null.
 		//
-		// A streamed texture that is found and never asked for with
-		// `RequestDetail` is brought in whole: whoever reads it cannot say how
-		// large it draws. `Peek` is for a reader that wants what is there.
+		// `Find` brings a streamed texture in whole, whatever else asks for it:
+		// an interface, a particle or a decal cannot say how large it draws.
+		// `FindWorn` is for a surface of a view, which has asked through
+		// `RequestDetail`; only one that no view asked for is brought in whole.
+		// `Peek` asks for nothing, for a reader that wants what is there.
 		//@{
 		SDL_GPUTexture *Find(const core::Name &name, core::Name owner = {}) const;
+		SDL_GPUTexture *FindWorn(const core::Name &name, core::Name owner = {}) const;
 		SDL_GPUTexture *Peek(const core::Name &name, core::Name owner = {}) const;
 		//@}
 
@@ -657,8 +662,10 @@ namespace engine::render {
 				uint32_t Tail = 0;
 				// Levels the sampler holds back; see `SamplerFor`.
 				float Fade = 0;
-				// Set by any `Find`, from recording threads, through `std::atomic_ref`.
+				// Set by `Find` and by `FindWorn`, from recording threads, through
+				// `std::atomic_ref`.
 				bool Touched = false;
+				bool Worn = false;
 				// The next finer chain while its new level arrives in bands.
 				SDL_GPUTexture *Incoming = nullptr;
 				uint32_t IncomingLevel = 0;

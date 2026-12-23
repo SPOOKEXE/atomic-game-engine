@@ -287,8 +287,10 @@ namespace engine::render {
 			}
 			auto &stream = *entry.Stream;
 			// Something drew it without saying how large, as an interface image or a particle does.
-			if (std::atomic_ref(stream.Touched).exchange(false, std::memory_order_relaxed) &&
-				stream.LastRequested + 1 < StreamFrame) {
+			// A surface has said so, unless its view could not ask.
+			const bool touched = std::atomic_ref(stream.Touched).exchange(false, std::memory_order_relaxed);
+			const bool worn = std::atomic_ref(stream.Worn).exchange(false, std::memory_order_relaxed);
+			if (touched || (worn && stream.LastRequested + 1 < StreamFrame)) {
 				stream.Wanted = stream.Soon = 0;
 				stream.Priority = WHOLE_PRIORITY;
 				stream.LastRequested = StreamFrame;

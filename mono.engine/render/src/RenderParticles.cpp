@@ -774,7 +774,7 @@ namespace engine::render {
 	) const {
 		const core::Name source = sourceWorld.IsValid() ? sourceWorld : authoredWorld;
 		const core::Name owner = TextureContentOwner(name, contentOwner, source);
-		if (owner != source || source == authoredWorld || Textures.Find(name, owner) != nullptr) return owner;
+		if (owner != source || source == authoredWorld || Textures.Peek(name, owner) != nullptr) return owner;
 		return TextureContentOwner(name, contentOwner, authoredWorld);
 	}
 
