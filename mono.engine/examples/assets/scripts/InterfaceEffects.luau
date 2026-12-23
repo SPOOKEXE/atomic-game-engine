@@ -479,7 +479,7 @@ banner.Face = Enum.NormalId.Back
 banner.SizingMode = Enum.SurfaceSizingMode.PixelsPerStud
 banner.PixelsPerStud = 64
 banner.LightInfluence = 0.2
-banner.Parent = workspace:FindFirstChild("BannerBoard")
+banner.Parent = assert(workspace:FindFirstChild("BannerBoard"), "the banner board is missing")
 local cloth = frame("Cloth", banner, UDim2.new(0, 12, 0, 12), UDim2.new(1, -24, 1, -24), Color3.fromRGB(34, 8, 16), 10)
 cloth.ClipsDescendants = true
 outline(cloth, GOLD, 4)
