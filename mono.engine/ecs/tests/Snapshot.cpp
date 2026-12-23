@@ -804,7 +804,10 @@ TEST_CASE("snapshot names retain old views and preserve load failure semantics",
 	CHECK(original == "original name");
 }
 
-TEST_CASE("an authoritative snapshot reports what it brings, moves and takes in the tree", "[ecs][snapshot][changes]") {
+TEST_CASE(
+	"an authoritative snapshot reports what it brings, moves and takes in the tree",
+	"[ecs][snapshot][changes]"
+) {
 	const auto instance = engine::ecs::Classes::RegisterInstanceRoot();
 	Store authority("authority");
 	const Entity here = authority.CreateInstance(instance, "Here");
@@ -826,11 +829,12 @@ TEST_CASE("an authoritative snapshot reports what it brings, moves and takes in 
 		receiver.TakeTreeChanges(changes);
 		return changes;
 	};
-	const auto told = [](const std::vector<engine::ecs::TreeChange> &changes, Entity which, Entity from, Entity to) {
-		return std::count_if(changes.begin(), changes.end(), [&](const auto &change) {
-			return change.Instance == which && change.From == from && change.To == to;
-		});
-	};
+	const auto told =
+		[](const std::vector<engine::ecs::TreeChange> &changes, Entity which, Entity from, Entity to) {
+			return std::count_if(changes.begin(), changes.end(), [&](const auto &change) {
+				return change.Instance == which && change.From == from && change.To == to;
+			});
+		};
 
 	const auto first = applied();
 	for (const Entity child : {still, moving, going})

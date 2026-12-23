@@ -39,7 +39,9 @@ TEST_CASE("a script reads a copy of another shard and may not write it", "[scrip
 	const ecs::Entity copy = make("Copy", workspace);
 	const ecs::Entity below = make("Below", copy);
 	store.SetResource(
-		scene::WorldShard{*world::CellTable::Create(core::Name("Town"), *world::ParseCellSplit("x:0")), 0, 1, {}, {}, 0, {}}
+		scene::WorldShard{
+			*world::CellTable::Create(core::Name("Town"), *world::ParseCellSplit("x:0")), 0, 1, {}, {}, 0, {}
+		}
 	);
 	for (const ecs::Entity row : {copy, below}) {
 		store.Set(row, scene::ShardGhost{1, 0});
@@ -65,7 +67,7 @@ local clone = copy:Clone()
 clone.Name = "Mine"
 clone.Parent = workspace
 )"
-											 : R"(
+										 : R"(
 const copy = workspace.WaitForChild('Copy');
 if (!copy.FindFirstChild('Below') || copy.Transparency !== 0) throw new Error('it cannot be read');
 function refused(what) {

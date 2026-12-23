@@ -59,7 +59,9 @@ end)
 )";
 }
 
-TEST_CASE("crates cross a border whose hosts are killed and none is lost or doubled", "[server][hosts][shards]") {
+TEST_CASE(
+	"crates cross a border whose hosts are killed and none is lost or doubled", "[server][hosts][shards]"
+) {
 	if (!std::filesystem::exists(ServerProgram())) SKIP("the server program was not built into this preset");
 	const auto game = SaveTown(
 		"server-e2e-shard-crossings.agame",

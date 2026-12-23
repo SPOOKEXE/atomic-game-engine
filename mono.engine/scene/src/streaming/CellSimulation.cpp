@@ -1,3 +1,5 @@
+#include "ShardSets.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -22,8 +24,6 @@
 #include <engine/scene/streaming/WorldOrigin.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/world/Postbox.hpp>
-
-#include "ShardSets.hpp"
 
 #include <algorithm>
 #include <array>
@@ -476,8 +476,9 @@ namespace engine::scene {
 				if (placed == nullptr || shard.Owns(cell, Space)) return std::nullopt;
 				for (int axis = 0; axis < 6; axis++) {
 					core::Vector3 near = placed->Frame.Position;
-					(axis / 2 == 0 ? near.X : axis / 2 == 1 ? near.Y : near.Z) +=
-						axis % 2 == 0 ? SHARD_BAND : -SHARD_BAND;
+					(axis / 2 == 0	 ? near.X
+					 : axis / 2 == 1 ? near.Y
+									 : near.Z) += axis % 2 == 0 ? SHARD_BAND : -SHARD_BAND;
 					const auto beside = Space.OwnerOf(near);
 					if (beside && shard.Owns(*beside, Space)) return std::nullopt;
 				}
@@ -780,7 +781,9 @@ namespace engine::scene {
 				// they may come in.
 				std::vector<uint32_t> played;
 				if (!Space.Groups().empty())
-					EachPlayedSubtree([&](size_t at, Entity) { played.push_back(static_cast<uint32_t>(at)); });
+					EachPlayedSubtree([&](size_t at, Entity) {
+						played.push_back(static_cast<uint32_t>(at));
+					});
 				const auto touch =
 					[&](Entity body, const core::Vector3 &from, const core::Vector3 &to, float around) {
 						if (!Space.Groups().empty()) {
@@ -1318,7 +1321,8 @@ namespace engine::scene {
 			// A player goes with its body, with all it carries.
 			store.EachChild(PlayersOf(store), [&](Entity player) {
 				const Entity body = StreamedRootOf(store, CharacterOf(store, player));
-				if (body != NULL_ENTITY && std::find(set.Roots.begin(), set.Roots.end(), body) != set.Roots.end())
+				if (body != NULL_ENTITY &&
+					std::find(set.Roots.begin(), set.Roots.end(), body) != set.Roots.end())
 					set.Roots.push_back(player);
 			});
 

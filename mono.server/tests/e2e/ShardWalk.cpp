@@ -129,8 +129,14 @@ TEST_CASE("players walk over the border of a split town and back", "[server][hos
 		Put(store, pad, "Size", Vector3{4.0f, 1.0f, 4.0f});
 		Put(store, pad, "Position", Vector3{-12.0f, 1.1f, 10.0f});
 		Put(store, pad, "Anchored", true);
-		const Entity crate =
-			Block(store, "crate", workspace, {-2.0f, static_cast<float>(CRATE_RESTS), 30.0f}, {2.0f, 2.0f, 2.0f}, false);
+		const Entity crate = Block(
+			store,
+			"crate",
+			workspace,
+			{-2.0f, static_cast<float>(CRATE_RESTS), 30.0f},
+			{2.0f, 2.0f, 2.0f},
+			false
+		);
 		(void)Script(store, crate, "slide.luau", SLIDE);
 		(void)Block(store, "west", workspace, {-15.0f, 4.0f, 2.0f}, {1.0f, 1.0f, 1.0f});
 		(void)Block(store, "east", workspace, {15.0f, 4.0f, 2.0f}, {1.0f, 1.0f, 1.0f});
@@ -185,17 +191,25 @@ TEST_CASE("players walk over the border of a split town and back", "[server][hos
 		30
 	));
 
-	const bool walked = run(
-		[&] { return std::ranges::all_of(walkers, [](const Walker &walker) { return walker.Done; }); },
-		[&] {
-			for (Walker &walker : walkers)
-				walker.Step();
-		},
-		90
-	);
+	const bool walked =
+		run([&] { return std::ranges::all_of(walkers, [](const Walker &walker) { return walker.Done; }); },
+			[&] {
+				for (Walker &walker : walkers)
+					walker.Step();
+			},
+			90);
 	for (const Walker &walker : walkers) {
 		const auto at = walker.At().value_or(Vector3{});
-		CAPTURE(walker.Client.World, walker.Client.Crossings, walker.Client.Inputs, at.X, at.Y, at.Z, walker.Side, walker.Widest);
+		CAPTURE(
+			walker.Client.World,
+			walker.Client.Crossings,
+			walker.Client.Inputs,
+			at.X,
+			at.Y,
+			at.Z,
+			walker.Side,
+			walker.Widest
+		);
 		CAPTURE(walker.Lowest);
 		CHECK(walker.Client.Crossings >= CROSSINGS);
 		CHECK(walker.Client.Lost == 0);
@@ -206,7 +220,10 @@ TEST_CASE("players walk over the border of a split town and back", "[server][hos
 	}
 	// Each of them saw the crate cross and never without a floor.
 	for (const Walker &walker : walkers) {
-		CAPTURE(walker.Client.Attribute("crate", "LowestAt").Double, walker.Client.Attribute("crate", "LowestStart").Double);
+		CAPTURE(
+			walker.Client.Attribute("crate", "LowestAt").Double,
+			walker.Client.Attribute("crate", "LowestStart").Double
+		);
 		CHECK(walker.Client.Count("crate") == 1);
 		CHECK(walker.Client.Attribute("crate", "Starts").Double >= 4.0);
 		CHECK(walker.Client.Attribute("crate", "Lowest").Double > CRATE_RESTS - 0.1);
@@ -219,7 +236,8 @@ TEST_CASE("players walk over the border of a split town and back", "[server][hos
 		[&] {
 			return std::ranges::all_of(passengers(), [&](const auto &held) {
 				return std::ranges::any_of(walkers, [&](const Walker &walker) {
-					return walker.Client.Self.Id == held.first && held.second.InputThrough == walker.Client.Inputs;
+					return walker.Client.Self.Id == held.first &&
+						   held.second.InputThrough == walker.Client.Inputs;
 				});
 			});
 		},

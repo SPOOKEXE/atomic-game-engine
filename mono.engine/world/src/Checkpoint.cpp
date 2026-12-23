@@ -27,8 +27,7 @@ namespace engine::world {
 
 		const bool follows = piece.World.IsValid() && piece.World == Gathered.World &&
 							 piece.Tick == Gathered.Tick && piece.Applied == Gathered.Applied &&
-							 piece.Total == Total &&
-							 piece.Offset == Gathered.State.size();
+							 piece.Total == Total && piece.Offset == Gathered.State.size();
 		if (!follows || Total == 0 || Total > MAXIMUM_CHECKPOINT_BYTES || piece.Bytes.empty() ||
 			piece.Bytes.size() > Total - piece.Offset) {
 			Gathered = {};

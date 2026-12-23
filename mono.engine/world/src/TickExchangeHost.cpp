@@ -339,9 +339,8 @@ namespace engine::world {
 
 		for (Wanted &next : wanted) {
 			if (next.Shard.Revision != next.Table->Revision()) {
-				const auto authored =
-					Opener ? Opener(next.Shard.Id, *next.Table, next.Number, next.Block)
-						   : std::optional<uint64_t>{};
+				const auto authored = Opener ? Opener(next.Shard.Id, *next.Table, next.Number, next.Block)
+											 : std::optional<uint64_t>{};
 				if (!authored) return false;
 				next.Shard.Authored = *authored;
 				next.Shard.Revision = next.Table->Revision();
@@ -419,7 +418,9 @@ namespace engine::world {
 			return left->World.Text() < right->World.Text();
 		});
 		// Another one first each tick, so a busy shard does not take all the room.
-		std::rotate(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(frame % order.size()), order.end());
+		std::rotate(
+			order.begin(), order.begin() + static_cast<std::ptrdiff_t>(frame % order.size()), order.end()
+		);
 		size_t bytes = 0;
 		for (const HeldShard *shard : order) {
 			// What is left has to hold the largest set there may be.

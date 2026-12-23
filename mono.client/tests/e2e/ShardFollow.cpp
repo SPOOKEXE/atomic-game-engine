@@ -22,12 +22,12 @@
 #include <spdlog/sinks/callback_sink.h>
 #include <spdlog/spdlog.h>
 
-#include <atomic>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
-#include <cstdio>
 #include <client/Client.hpp>
 #include <client/Options.hpp>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -95,17 +95,21 @@ end)
 		std::vector<std::string> Turns;
 		spdlog::sink_ptr Sink;
 		LogWatch() {
-			Sink = std::make_shared<spdlog::sinks::callback_sink_mt>([this](const spdlog::details::log_msg &entry) {
-				const std::string_view message(entry.payload.data(), entry.payload.size());
-				const auto says = [&](std::string_view phrase) { return message.find(phrase) != std::string_view::npos; };
-				if (says("walk-start")) Starts++;
-				if (says("client: now served")) Crossings++;
-				if (says("client: this is player")) Joins++;
-				if (const size_t at = message.find("walk-turn"); at != std::string_view::npos) {
-					const std::lock_guard lock(Lock);
-					Turns.emplace_back(message.substr(at));
+			Sink = std::make_shared<spdlog::sinks::callback_sink_mt>(
+				[this](const spdlog::details::log_msg &entry) {
+					const std::string_view message(entry.payload.data(), entry.payload.size());
+					const auto says = [&](std::string_view phrase) {
+						return message.find(phrase) != std::string_view::npos;
+					};
+					if (says("walk-start")) Starts++;
+					if (says("client: now served")) Crossings++;
+					if (says("client: this is player")) Joins++;
+					if (const size_t at = message.find("walk-turn"); at != std::string_view::npos) {
+						const std::lock_guard lock(Lock);
+						Turns.emplace_back(message.substr(at));
+					}
 				}
-			});
+			);
 			core::Log::Logger().sinks().push_back(Sink);
 		}
 		~LogWatch() {
@@ -117,7 +121,8 @@ end)
 		}
 	};
 
-	template <class T> void Put(ecs::Store &store, ecs::Entity row, std::string_view property, const T &value) {
+	template <class T>
+	void Put(ecs::Store &store, ecs::Entity row, std::string_view property, const T &value) {
 		REQUIRE(store.SetProperty(row, core::Name(property), &value, sizeof(T)));
 	}
 
@@ -132,7 +137,9 @@ end)
 	}
 }
 
-TEST_CASE("[client] a client keeps its world while its player changes shard twenty times", "[client][shards]") {
+TEST_CASE(
+	"[client] a client keeps its world while its player changes shard twenty times", "[client][shards]"
+) {
 	const auto programs = core::Paths::Base().parent_path();
 	const auto serverProgram = programs / "server" / core::Paths::Program("server");
 	if (!std::filesystem::exists(serverProgram)) SKIP("the server program was not built");
@@ -163,8 +170,7 @@ TEST_CASE("[client] a client keeps its world while its player changes shard twen
 		script::SourceCache sources;
 		sources.Set(core::Name("walk.luau"), WALK);
 		store.SetResource(sources);
-		const ecs::Entity walk =
-			store.CreateInstance(ecs::Classes::Find(core::Name("LocalScript")), "Walk");
+		const ecs::Entity walk = store.CreateInstance(ecs::Classes::Find(core::Name("LocalScript")), "Walk");
 		Put(store, walk, "Source", core::Name("walk.luau"));
 		REQUIRE(store.SetParent(
 			walk, store.FindFirstChild(store.FindFirstRoot("StarterPlayer"), "StarterPlayerScripts")

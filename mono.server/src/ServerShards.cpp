@@ -11,8 +11,8 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/streaming/ShardCrossing.hpp>
-#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/ShardPassenger.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/script/Teleport.hpp>
 
@@ -149,7 +149,8 @@ namespace server {
 		if (!Split || nowSeconds < SpawnRetryAt) return;
 		Worlds().Enter(PrimaryWorld, [&](ecs::Store &store) {
 			const auto *settings = store.Get<scene::PlayersServiceComponent>(scene::PlayersOf(store));
-			if (!store.HasResource<scene::WorldShard>() || (settings != nullptr && !settings->CharacterAutoLoads))
+			if (!store.HasResource<scene::WorldShard>() ||
+				(settings != nullptr && !settings->CharacterAutoLoads))
 				return;
 			for (const auto &[index, occupant] : Players) {
 				const ecs::Entity player = occupant.Instance;

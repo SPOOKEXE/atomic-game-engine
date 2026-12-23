@@ -63,10 +63,12 @@ namespace {
 				HostLink link(std::move(far), Name(name));
 				Universe worlds;
 				TickExchangeHost exchange(worlds);
-				exchange.SetShardOpener([&](WorldId, const CellTable &, uint32_t, uint32_t) -> std::optional<uint64_t> {
-					Opened++;
-					return Digest.load();
-				});
+				exchange.SetShardOpener(
+					[&](WorldId, const CellTable &, uint32_t, uint32_t) -> std::optional<uint64_t> {
+						Opened++;
+						return Digest.load();
+					}
+				);
 				std::vector<HostFrame> frames;
 				while (!Stop) {
 					std::this_thread::sleep_for(std::chrono::milliseconds(1));

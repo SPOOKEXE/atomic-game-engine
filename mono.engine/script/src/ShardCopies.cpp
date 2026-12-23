@@ -18,12 +18,21 @@ namespace engine::script {
 		if (!scene::IsGhost(store, instance)) return {};
 		// Beside `Get`, `Find` and the like. `Clone` makes something of this shard's own.
 		constexpr std::array<std::string_view, 12> READS{
-			"WaitForChild", "Clone",  "To",         "From",      "Raycast",     "Overlap",
-			"Blockcast",    "Sphere", "Shapecast",  "Capsule",   "Query",       "Sample"
+			"WaitForChild",
+			"Clone",
+			"To",
+			"From",
+			"Raycast",
+			"Overlap",
+			"Blockcast",
+			"Sphere",
+			"Shapecast",
+			"Capsule",
+			"Query",
+			"Sample"
 		};
-		if (ReadOnlyMethodName(method) || std::ranges::any_of(READS, [&](std::string_view prefix) {
-				return method.starts_with(prefix);
-			}))
+		if (ReadOnlyMethodName(method) ||
+			std::ranges::any_of(READS, [&](std::string_view prefix) { return method.starts_with(prefix); }))
 			return {};
 		return ShardCopyRefusal(store, instance);
 	}

@@ -4279,7 +4279,8 @@ declare task: {
 				out << "\tfunction SetMorphTarget(self, name: string, vertices: { number }?, positions: { "
 					   "Vector3 }?, normals: { Vector3 }?): ()\n";
 				out << "\t-- FaceController only. Nil stops talking.\n";
-				out << "\tfunction SayLine(self, cues: { { Time: number, Viseme: string, Weight: number? } }?, "
+				out << "\tfunction SayLine(self, cues: { { Time: number, Viseme: string, Weight: number? } "
+					   "}?, "
 					   "duration: number?): ()\n";
 				out << "\tfunction IsSpeaking(self): boolean\n";
 				out << "\tfunction SetPose(self, name: string, weights: { [string]: number }?): ()\n";

@@ -497,7 +497,8 @@ namespace client {
 		// @return Whether the connection was changed or is about to be.
 		bool PumpShards(double nowSeconds);
 		bool OpenShard(const engine::game::ShardFollowMessage &route, double nowSeconds);
-		void AdoptShard(ShardBeside &beside, const engine::game::ShardFollowMessage &answer, double nowSeconds);
+		void
+		AdoptShard(ShardBeside &beside, const engine::game::ShardFollowMessage &answer, double nowSeconds);
 		// Starts the picture again when the first of the new shard has come.
 		void LandInShard(engine::ecs::Store &store);
 		bool ReceivePortalSession(const engine::game::PortalSessionMessage &message);

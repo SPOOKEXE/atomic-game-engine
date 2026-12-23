@@ -1,3 +1,5 @@
+#include "ShardSets.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -19,8 +21,6 @@
 #include <engine/world/CellDemand.hpp>
 #include <engine/world/ShardTransfer.hpp>
 #include <engine/world/TickExchange.hpp>
-
-#include "ShardSets.hpp"
 
 #include <algorithm>
 #include <array>
@@ -182,7 +182,8 @@ namespace engine::scene {
 			}
 			writer.Clear();
 			const ecs::AttributeTable attributes = ecs::SelectAttributes(store, rows);
-			ecs::Components::Describe(ecs::Components::Of<ecs::AttributeTable>()).Write(writer, &attributes, 1);
+			ecs::Components::Describe(ecs::Components::Of<ecs::AttributeTable>())
+				.Write(writer, &attributes, 1);
 			add(writer.Bytes());
 			return print;
 		}
@@ -207,7 +208,8 @@ namespace engine::scene {
 		}
 
 		// Reads a copy into a world of its own, so what is wrong with it shows there.
-		bool ReadTree(std::span<const std::byte> bytes, ecs::Store &scratch, const std::vector<Entity> &rows) {
+		bool
+		ReadTree(std::span<const std::byte> bytes, ecs::Store &scratch, const std::vector<Entity> &rows) {
 			if (std::any_of(rows.begin(), rows.end(), [](Entity row) {
 					return row == NULL_ENTITY || ecs::Store::IsPredicted(row);
 				}))
@@ -273,7 +275,9 @@ namespace engine::scene {
 				const size_t dropped = reader.Near.size() - limits::SUBTREES;
 				core::Metrics::Count("shard.ghosts.dropped", static_cast<double>(dropped));
 				ENGINE_WARN_EVERY(
-					30.0, "shard: {} subtrees near a border are not shown past it, because there are too many", dropped
+					30.0,
+					"shard: {} subtrees near a border are not shown past it, because there are too many",
+					dropped
 				);
 				reader.Near.resize(limits::SUBTREES);
 			}
@@ -300,10 +304,11 @@ namespace engine::scene {
 			source.HorizonSeconds = reader.ReadFloat();
 			source.EnterRange = reader.ReadFloat();
 			source.LeaveRange = reader.ReadFloat();
-			const bool good = !reader.Failed() && IsFiniteVector(source.Position) && IsFiniteVector(source.HalfExtent) &&
-							  IsFiniteVector(source.Velocity) && source.HorizonSeconds >= 0.0f &&
-							  source.HorizonSeconds <= 60.0f && source.EnterRange >= 0.0f &&
-							  source.LeaveRange >= 0.0f && source.EnterRange <= world::cell_limits::RANGE &&
+			const bool good = !reader.Failed() && IsFiniteVector(source.Position) &&
+							  IsFiniteVector(source.HalfExtent) && IsFiniteVector(source.Velocity) &&
+							  source.HorizonSeconds >= 0.0f && source.HorizonSeconds <= 60.0f &&
+							  source.EnterRange >= 0.0f && source.LeaveRange >= 0.0f &&
+							  source.EnterRange <= world::cell_limits::RANGE &&
 							  source.LeaveRange <= world::cell_limits::RANGE;
 			return good ? std::optional(source) : std::nullopt;
 		}
@@ -320,7 +325,8 @@ namespace engine::scene {
 			if (!store.HasResource<ShardNeighbours>()) store.SetResource(ShardNeighbours{});
 			const auto &sources = store.Resource<ShardNeighbours>()->Sources;
 			for (uint32_t other = 0; other < shard->Table.ShardCount(); other++) {
-				if (other == shard->Shard || !shard->Table.AreNear(shard->Shard, other, space, margin)) continue;
+				if (other == shard->Shard || !shard->Table.AreNear(shard->Shard, other, space, margin))
+					continue;
 				world::TickExchangeRequest request;
 				request.Stamp.DestinationWorld = shard->Table.NameOf(other).Text();
 				const auto known = sources.find(other);
@@ -369,9 +375,10 @@ namespace engine::scene {
 			const auto *placed = store.Get<Transform>(sent.Row);
 			if (placed == nullptr) return false;
 			const auto *motion = store.Get<Motion>(sent.Row);
-			const bool same = SameFrame(placed->Frame, sent.Placed.Frame) && (motion != nullptr) == sent.Moves &&
-							  (motion == nullptr || (motion->Linear == sent.Moving.Linear &&
-													 motion->Angular == sent.Moving.Angular));
+			const bool same =
+				SameFrame(placed->Frame, sent.Placed.Frame) && (motion != nullptr) == sent.Moves &&
+				(motion == nullptr ||
+				 (motion->Linear == sent.Moving.Linear && motion->Angular == sent.Moving.Angular));
 			if (same) return false;
 			sent.Placed = *placed;
 			sent.Moves = motion != nullptr;
@@ -423,7 +430,8 @@ namespace engine::scene {
 			}
 			const Mark before = reader.At;
 			reader.At = {store.HandleBlock(), before.Sequence + 1};
-			if (reader.LookedAt == 0 || tick - reader.LookedAt >= LOOK_TICKS || reader.Taken != shard->Applied) {
+			if (reader.LookedAt == 0 || tick - reader.LookedAt >= LOOK_TICKS ||
+				reader.Taken != shard->Applied) {
 				Look(store, *shard, *other, reader);
 				reader.LookedAt = tick;
 				reader.Taken = shard->Applied;
@@ -488,7 +496,8 @@ namespace engine::scene {
 			bool all = true;
 			const auto copy = [&](uint64_t id) {
 				const Entity root{id};
-				if (!store.Alive(root) || !store.ClassOf(root).IsValid() || store.Has<ShardGhost>(root)) return;
+				if (!store.Alive(root) || !store.ClassOf(root).IsValid() || store.Has<ShardGhost>(root))
+					return;
 				const std::vector<Entity> rows = TreeOf(store, root);
 				SentTree tree;
 				tree.ComparedAt = tick;
@@ -609,8 +618,9 @@ namespace engine::scene {
 				pose.Linear = ReadOne<core::Vector3>(reader);
 				pose.Angular = ReadOne<core::Vector3>(reader);
 				const core::CFrame &frame = pose.Frame;
-				const float length = frame.QuaternionX * frame.QuaternionX + frame.QuaternionY * frame.QuaternionY +
-									 frame.QuaternionZ * frame.QuaternionZ + frame.QuaternionW * frame.QuaternionW;
+				const float length =
+					frame.QuaternionX * frame.QuaternionX + frame.QuaternionY * frame.QuaternionY +
+					frame.QuaternionZ * frame.QuaternionZ + frame.QuaternionW * frame.QuaternionW;
 				if (moves > 1 || !IsFiniteVector(pose.Frame.Position) || !(std::abs(length - 1.0f) < 0.1f) ||
 					!IsFiniteVector(pose.Linear) || !IsFiniteVector(pose.Angular))
 					return std::nullopt;
@@ -628,7 +638,8 @@ namespace engine::scene {
 				for (uint32_t at = 0; at < rows; at++)
 					copy.Rows.push_back(Entity{reader.ReadUInt64()});
 				const uint32_t bytes = reader.ReadUInt32();
-				if (reader.Failed() || bytes > limits::BYTES || bytes > reader.Remaining()) return std::nullopt;
+				if (reader.Failed() || bytes > limits::BYTES || bytes > reader.Remaining())
+					return std::nullopt;
 				copy.Bytes = payload.subspan(reader.Position(), bytes);
 				(void)reader.Skip(bytes);
 				answer.Copies.push_back(std::move(copy));
@@ -653,7 +664,8 @@ namespace engine::scene {
 			for (const Entity row : rows) {
 				const auto each = [&](const ecs::Store &world, const auto &body) {
 					const auto *table = world.Resource<ecs::AttributeTable>();
-					const auto *held = table == nullptr ? nullptr : table->Find(static_cast<uint32_t>(row.Id));
+					const auto *held =
+						table == nullptr ? nullptr : table->Find(static_cast<uint32_t>(row.Id));
 					if (held == nullptr) return;
 					std::vector<core::Name> names;
 					for (const ecs::AttributeSlot &slot : held->Slots)
@@ -663,7 +675,8 @@ namespace engine::scene {
 				};
 				each(store, [&](core::Name name) {
 					ecs::AttributeValue value;
-					if (ecs::GetAttribute(store, row, name, value) && !ecs::GetAttribute(from, row, name, value))
+					if (ecs::GetAttribute(store, row, name, value) &&
+						!ecs::GetAttribute(from, row, name, value))
 						(void)ecs::SetAttribute(store, row, name, {});
 				});
 				each(from, [&](core::Name name) {
@@ -703,7 +716,8 @@ namespace engine::scene {
 					const auto held = store.ComponentsOf(row);
 					const std::vector<ecs::ComponentId> now(held.begin(), held.end());
 					for (const ecs::ComponentId id : now)
-						if (IsCopied(id) && scratch.GetComponent(row, id) == nullptr) store.RemoveComponent(row, id);
+						if (IsCopied(id) && scratch.GetComponent(row, id) == nullptr)
+							store.RemoveComponent(row, id);
 					for (const ecs::ComponentId id : scratch.ComponentsOf(row)) {
 						if (!IsCopied(id)) continue;
 						const void *is = store.GetComponent(row, id);
@@ -765,7 +779,8 @@ namespace engine::scene {
 			});
 			for (const Entity joint : joints) {
 				ENGINE_WARN(
-					"'{}' joins a part to one in another shard, so it is turned off. Bring both to one side first",
+					"'{}' joins a part to one in another shard, so it is turned off. Bring both to one side "
+					"first",
 					store.InstanceNameOf(joint).Text()
 				);
 				core::Metrics::Count("shard.ghosts.joints_refused", 1.0);

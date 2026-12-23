@@ -88,10 +88,12 @@ end
 
 type Vertex = {
 	Position: Vector3,
-	Normal: Vector3,
-	Color: Color3,
-	Joints: { number },
-	Weights: { number },
+	Normal: Vector3?,
+	Color: Color3?,
+	UV: Vector2?,
+	Alpha: number?,
+	Joints: { number }?,
+	Weights: { number }?,
 }
 type Builder = {
 	Vertices: { Vertex },
@@ -576,7 +578,7 @@ local humanoid = runner:FindFirstChildWhichIsA("Humanoid") :: Humanoid
 CharacterService:SetImportant(runner, true)
 for _, child in runner:GetChildren() do
 	if child:IsA("BasePart") then
-		child.Transparency = 1
+		(child :: BasePart).Transparency = 1
 	end
 end
 
@@ -715,7 +717,7 @@ face.BlinkSeed = 7
 face.Parent = bust
 
 -- "Hello, I pick my own steps", as mouth shapes. Times are seconds.
-local LINE_SAID = {
+local LINE_SAID: { { Time: number, Viseme: string, Weight: number? } } = {
 	{ Time = 0.0, Viseme = "kk", Weight = 0.5 },
 	{ Time = 0.08, Viseme = "E" },
 	{ Time = 0.2, Viseme = "nn" },

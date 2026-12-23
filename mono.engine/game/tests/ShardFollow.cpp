@@ -77,9 +77,13 @@ TEST_CASE("each message of a border crossing survives the wire and nothing else 
 	CHECK_FALSE(Reads(claim.Bytes()));
 }
 
-TEST_CASE("a client is ready for the shards it was told of and claims where its player went", "[game][shards]") {
+TEST_CASE(
+	"a client is ready for the shards it was told of and claims where its player went", "[game][shards]"
+) {
 	ShardFollower follower;
-	const auto route = [](const char *world) { return EncodeShardFollow(Whole(ShardFollowKind::Route, world)); };
+	const auto route = [](const char *world) {
+		return EncodeShardFollow(Whole(ShardFollowKind::Route, world));
+	};
 	CHECK_FALSE(follower.Hear({}, 0.0));
 	REQUIRE(follower.Hear(route("Town~1"), 0.0));
 	REQUIRE(follower.Hear(route("Town~2"), 0.0));

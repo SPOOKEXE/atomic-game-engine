@@ -34,22 +34,21 @@
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Animation.hpp>
-#include <engine/scene/characters/Faces.hpp>
-#include <engine/scene/characters/MotionMatching.hpp>
-#include <engine/scene/characters/Retargeting.hpp>
-#include <engine/scene/meshes/MorphTargets.hpp>
 #include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/CharacterOutfits.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Device.hpp>
+#include <engine/scene/characters/Faces.hpp>
 #include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
+#include <engine/scene/characters/MotionMatching.hpp>
 #include <engine/scene/characters/MotorRigs.hpp>
 #include <engine/scene/characters/Ragdoll.hpp>
+#include <engine/scene/characters/Retargeting.hpp>
 #include <engine/scene/characters/RootMotion.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/characters/Tools.hpp>
@@ -83,8 +82,8 @@
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
-#include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/environment/VectorField.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
 #include <engine/scene/environment/WeatherVortex.hpp>
@@ -96,6 +95,7 @@
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/materials/SurfaceTable.hpp>
+#include <engine/scene/meshes/MorphTargets.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
@@ -2522,7 +2522,8 @@ namespace engine::scene {
 		 "On a `MotionDatabase` instance: the baked pose library a `MotionMatcher` searches. Stays with the "
 		 "authority."},
 		{"scene.MotionMatcher",
-		 "The searching half of a `MotionMatcher` track: which library, what movement to follow and how often "
+		 "The searching half of a `MotionMatcher` track: which library, what movement to follow and how "
+		 "often "
 		 "to look."},
 		{"scene.MotionMatcherState",
 		 "What a `MotionMatcher` is doing on the machine that searches: its planned movement, its last cost "
@@ -2532,19 +2533,27 @@ namespace engine::scene {
 		 "On a `RetargetProfile` instance: two rigs and the bones that follow each other, for baking one "
 		 "rig's clips for the other."},
 		{"scene.MorphTargets",
-		 "Beside an `EditableMesh`: the shapes it can move toward, each the vertices it moves and by how much."},
+		 "Beside an `EditableMesh`: the shapes it can move toward, each the vertices it moves and by how "
+		 "much."},
 		{"scene.MorphWeights",
 		 "The morph target weights authored on a part; a target not listed keeps the mesh's own default."},
 		{"scene.FaceController",
 		 "On a `FaceController` under a part: its expression, mouth shape and blinking."},
-		{"scene.FacePoses", "The face shapes one `FaceController` adds to or puts in place of the built-in ones."},
+		{"scene.FacePoses",
+		 "The face shapes one `FaceController` adds to or puts in place of the built-in ones."},
 		{"scene.FaceSpeech", "The line a `FaceController` is saying: timed mouth shapes from a tick."},
-		{"scene.FaceBlends", "How far each shape of each face has come in, between frames; never saved.", true},
-		{"scene.MorphPoses", "The morph target weights each part shows this frame; never saved or sent.", true},
+		{"scene.FaceBlends",
+		 "How far each shape of each face has come in, between frames; never saved.",
+		 true},
+		{"scene.MorphPoses",
+		 "The morph target weights each part shows this frame; never saved or sent.",
+		 true},
 		{"scene.FootLockController",
 		 "On a `FootLockController`: keeps planted feet where they landed and fits the stride to the body's "
 		 "speed."},
-		{"scene.FootLocks", "Where each `FootLockController` is holding each foot; never saved or sent.", true},
+		{"scene.FootLocks",
+		 "Where each `FootLockController` is holding each foot; never saved or sent.",
+		 true},
 		{"scene.AnimationTrackLayer",
 		 "A track's optional bone mask (saved bone names and their revision) and sync group, on tracks "
 		 "that use either."},

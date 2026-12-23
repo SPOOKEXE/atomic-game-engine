@@ -1322,7 +1322,8 @@ namespace engine::script {
 				RequireWorldWritable(state, name);
 
 			LuauCall call(state);
-			if (const std::string refusal = ShardCopyRefusal(call.World(), call.Subject(), name); !refusal.empty())
+			if (const std::string refusal = ShardCopyRefusal(call.World(), call.Subject(), name);
+				!refusal.empty())
 				call.Raise(refusal.c_str());
 			NeutralInstanceMethods()[static_cast<size_t>(row)].Function(call);
 

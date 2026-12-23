@@ -426,7 +426,9 @@ TEST_CASE(
 
 TEST_CASE("a cancelled tick ends alone when all its channels ask again", "[world][tick-exchange]") {
 	ecs::Components::Register<PhaseTrace>("test.TickExchangePhaseTrace");
-	REQUIRE(world::RegisterTickExchangeChannel({"phase.repeats", CollectPhase, ServePhase, ApplyPhase, true}));
+	REQUIRE(
+		world::RegisterTickExchangeChannel({"phase.repeats", CollectPhase, ServePhase, ApplyPhase, true})
+	);
 	CHECK_FALSE(world::RegisterTickExchangeChannel({"phase.repeats", CollectPhase, ServePhase, ApplyPhase}));
 	// Cancelled ahead of the questions, with them asked, and with them answered.
 	for (int stage = 0; stage < 4; stage++) {

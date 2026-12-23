@@ -247,7 +247,7 @@ TEST_CASE("morph targets round-trip, and a malformed one is refused", "[assets][
 TEST_CASE("a packed mesh keeps everything but the last digits", "[assets][mesh]") {
 	MeshData source = Triangle();
 	source.Morphs.push_back({"jawOpen", 0.25f, {{0, {0, -1, 0}, {0, 0, 0.5f}}, {2, {0, -2, 0}, {}}}});
-	source.Submeshes = {{.FirstIndex = 0, .IndexCount = 3, .Material = "skin"}};
+	source.Submeshes = {{.FirstIndex = 0, .IndexCount = 3, .Material = "skin", .Texture = {}}};
 	source.ComputeBounds();
 	ByteWriter writer;
 	REQUIRE(Mesh::WritePacked(writer, source));

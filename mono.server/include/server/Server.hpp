@@ -1023,7 +1023,8 @@ namespace server {
 		// Gives a client the player it claims, once that is here.
 		//
 		// @return Whether the claim is settled.
-		bool GivePassenger(engine::replication::ClientId client, const engine::game::ShardFollowMessage &request);
+		bool
+		GivePassenger(engine::replication::ClientId client, const engine::game::ShardFollowMessage &request);
 		// Counts an input of a player, unless the shard before this one had it.
 		bool TakesInput(engine::ecs::Store &store, engine::ecs::Entity player, uint64_t tick);
 		// On a host that runs a shard: lets its clients go once the driver has begun no

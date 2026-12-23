@@ -216,6 +216,10 @@ Content processing, scripting and transport services.
 
   `mono.engine/script/`
 
+- @subpage md_mono_8engine_2water_2AGENTS "water"
+
+  `mono.engine/water/`
+
 - @subpage md_mono_8engine_2scriptjs_2AGENTS "scriptjs"
 
   `mono.engine/scriptjs/`

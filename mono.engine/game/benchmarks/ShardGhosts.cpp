@@ -64,9 +64,14 @@ namespace shardghosts_bench {
 				for (int at = 0; at < BODIES; at++) {
 					const Entity body = store->CreateInstance(ecs::Classes::Find(Name("Part")), "body");
 					(void)store->SetParent(body, scene::WorkspaceOf(*store));
-					store->Set(body, scene::Transform{core::CFrame(Vector3{
-										 1.5f + static_cast<float>(at % 50), 5.0f, static_cast<float>(at / 50) * 2.0f
-									 })});
+					store->Set(
+						body,
+						scene::Transform{core::CFrame(
+							Vector3{
+								1.5f + static_cast<float>(at % 50), 5.0f, static_cast<float>(at / 50) * 2.0f
+							}
+						)}
+					);
 					store->Set(body, scene::Motion{});
 					Bodies.push_back(body);
 				}
@@ -85,7 +90,8 @@ namespace shardghosts_bench {
 			if (ghosts != BODIES) Refuse(std::to_string(ghosts) + " bodies are shown");
 			Move();
 			Serve();
-			std::cerr << "shard ghosts bench: " << Reply.Payload.size() << " bytes for " << BODIES << " bodies\n";
+			std::cerr << "shard ghosts bench: " << Reply.Payload.size() << " bytes for " << BODIES
+					  << " bodies\n";
 			Apply();
 		}
 
@@ -102,7 +108,8 @@ namespace shardghosts_bench {
 			Clock.Tick(Home, 1.0f / 60.0f);
 			Clock.Tick(Other, 1.0f / 60.0f);
 			std::vector<world::TickExchangeRequest> asked;
-			if (!world::CollectTickExchanges(Home, "Town", asked) || asked.size() != 1) Refuse("nothing was asked");
+			if (!world::CollectTickExchanges(Home, "Town", asked) || asked.size() != 1)
+				Refuse("nothing was asked");
 			Reply = world::ServeTickExchange(Other, asked.front());
 			if (Reply.Status != world::TickExchangeStatus::Complete) Refuse("it was not answered");
 		}

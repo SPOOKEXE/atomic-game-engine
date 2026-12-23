@@ -413,7 +413,8 @@ namespace server {
 			core::Metrics::Count("server.checkpoint.bytes", static_cast<double>(writer.Size()));
 			Departing = {Worlds().NameOf(id), tick, writer.TakeBytes()};
 			(void)Worlds().Enter(id, [this](ecs::Store &store) {
-				if (const auto *shard = store.Resource<scene::WorldShard>()) Departing.Applied = shard->Applied;
+				if (const auto *shard = store.Resource<scene::WorldShard>())
+					Departing.Applied = shard->Applied;
 			});
 			DepartingOffset = 0;
 			return;

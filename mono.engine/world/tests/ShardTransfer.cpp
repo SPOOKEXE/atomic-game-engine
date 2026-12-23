@@ -98,7 +98,8 @@ TEST_CASE("a full log makes the next set wait", "[world][shards]") {
 TEST_CASE("transfer messages that nobody writes are refused", "[world][shards]") {
 	const std::vector<ShardOffer> offers{Offer(1, {Handle(1, 1), Handle(1, 2)}, 40)};
 	const std::vector<ShardTransfer> transfers{
-		{"Town", 4, true, {Handle(1, 1)}, std::vector<std::byte>(24)}, {"Town~1", 4, false, {Handle(1, 1)}, {}}
+		{"Town", 4, true, {Handle(1, 1)}, std::vector<std::byte>(24)},
+		{"Town~1", 4, false, {Handle(1, 1)}, {}}
 	};
 	ByteWriter sent, told;
 	REQUIRE(WriteShardOffers(sent, offers));

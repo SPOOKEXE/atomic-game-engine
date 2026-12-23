@@ -1,3 +1,5 @@
+#include "ShardSets.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -12,8 +14,6 @@
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
-
-#include "ShardSets.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -34,7 +34,8 @@ namespace engine::scene {
 			return entities;
 		}
 
-		void Admitted(ecs::Store &store, const std::vector<Entity> &handles, const std::vector<Entity> &roots) {
+		void
+		Admitted(ecs::Store &store, const std::vector<Entity> &handles, const std::vector<Entity> &roots) {
 			const world::CellSpace space = StreamingSpaceOf(store);
 			for (const Entity handle : handles)
 				if (store.Has<Suspended>(handle)) store.Remove<Suspended>(handle);
@@ -189,7 +190,8 @@ namespace engine::scene {
 	}
 
 	bool CheckShardOffer(const world::ShardOffer &offer) {
-		if (offer.Handles.empty() || offer.Handles.size() > world::shard_transfer_limits::HANDLES) return false;
+		if (offer.Handles.empty() || offer.Handles.size() > world::shard_transfer_limits::HANDLES)
+			return false;
 		// Read into a world of its own, so what is wrong with it shows here.
 		ecs::Store scratch("shard-offer");
 		(void)scratch.SplitHandles(1);

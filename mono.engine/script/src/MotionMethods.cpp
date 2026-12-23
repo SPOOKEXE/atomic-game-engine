@@ -1,8 +1,9 @@
 // See `MotionMethods.hpp`.
 
+#include "MotionMethods.hpp"
+
 #include "AnimationMethods.hpp"
 #include "MotionDatabases.hpp"
-#include "MotionMethods.hpp"
 
 #include <engine/assets/AnimationRetarget.hpp>
 #include <engine/assets/CompressedAnimation.hpp>

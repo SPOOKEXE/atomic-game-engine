@@ -208,7 +208,8 @@ namespace engine::world {
 			ShardTransfer &piece = pieces.emplace_back();
 			piece.World = world;
 			piece.Handles.assign(
-				gone.begin() + static_cast<std::ptrdiff_t>(at), gone.begin() + static_cast<std::ptrdiff_t>(end)
+				gone.begin() + static_cast<std::ptrdiff_t>(at),
+				gone.begin() + static_cast<std::ptrdiff_t>(end)
 			);
 			at = end;
 		} while (at < gone.size());
