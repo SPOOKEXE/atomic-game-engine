@@ -31,6 +31,8 @@ Lighting.ClockTime = 15.5
 Lighting.GeographicLatitude = 48
 Lighting.Brightness = 1.4
 Lighting.OutdoorAmbient = Color3.fromRGB(172, 184, 198)
+-- Light off the ground, for what faces down.
+Lighting.Ambient = Color3.fromRGB(84, 88, 78)
 
 local haze = Instance.new("FogEffect")
 haze.Name = "Meadow Haze"

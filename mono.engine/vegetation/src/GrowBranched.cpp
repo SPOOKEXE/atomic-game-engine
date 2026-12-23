@@ -467,8 +467,11 @@ namespace engine::vegetation {
 				if (leaf.Rank >= kept || drawn >= room) continue;
 				++drawn;
 				const float depth = CrownDepth(skeleton, leaf.Base);
-				const Vector3 outward =
-					((leaf.Base - skeleton.CrownCentre) / skeleton.CrownHalf + UP * 0.35f).Unit();
+				// Out of the crown, but never down: sky light reaches what faces up, and
+				// `Occlusion` already darkens the underside once.
+				Vector3 outward = (leaf.Base - skeleton.CrownCentre) / skeleton.CrownHalf;
+				outward.Y = std::max(outward.Y, -1.0f) * 0.45f + 0.75f;
+				outward = outward.Unit();
 				LeafTraits traits;
 				// Crowns are dark inside and underneath, which is what gives them form.
 				const float lifted = (leaf.Base.Y - skeleton.CrownCentre.Y) / skeleton.CrownHalf.Y;

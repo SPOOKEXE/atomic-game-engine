@@ -25,6 +25,8 @@ Lighting.ClockTime = 9.2
 Lighting.GeographicLatitude = 50
 Lighting.Brightness = 1.4
 Lighting.OutdoorAmbient = Color3.fromRGB(172, 184, 198)
+-- Light off the ground, for what faces down.
+Lighting.Ambient = Color3.fromRGB(84, 88, 78)
 
 local mist = Instance.new("FogEffect")
 mist.Name = "Morning Mist"

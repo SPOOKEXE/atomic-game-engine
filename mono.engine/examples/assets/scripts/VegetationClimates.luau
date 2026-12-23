@@ -25,6 +25,8 @@ Lighting.ClockTime = 10.5
 Lighting.GeographicLatitude = 40
 Lighting.Brightness = 1.4
 Lighting.OutdoorAmbient = Color3.fromRGB(172, 184, 198)
+-- Light off the ground, for what faces down.
+Lighting.Ambient = Color3.fromRGB(84, 88, 78)
 
 local sky = Instance.new("SkyboxCompute")
 sky.Name = "Climate Sky"

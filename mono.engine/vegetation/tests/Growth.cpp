@@ -94,7 +94,7 @@ TEST_CASE("every species grows sound geometry inside its budgets", "[vegetation]
 		}
 }
 
-TEST_CASE("a grass and its seed heads face the sky from every side", "[vegetation][growth]") {
+TEST_CASE("leaves, blades and seed heads face the sky from every side", "[vegetation][growth]") {
 	const Plant plant = GrowPlant(*FindBuiltInSpecies("Feather Grass"), {.Seed = 5});
 	size_t heads = 0;
 	float lowest = 1.0f;
@@ -105,6 +105,22 @@ TEST_CASE("a grass and its seed heads face the sky from every side", "[vegetatio
 	REQUIRE(heads > 0);
 	// A blade's own facing would leave half of them unlit, black against the rest.
 	CHECK(lowest > 0.4f);
+
+	// Outdoor light falls on what faces up, so a crown's underside faces up too
+	// and is dark by its occlusion alone.
+	for (const char *name : {"Spruce", "Oak"}) {
+		INFO(name);
+		const Plant tree = GrowPlant(*FindBuiltInSpecies(name), {.Seed = 5});
+		size_t leaves = 0;
+		size_t down = 0;
+		for (const PlantVertex &vertex : tree.Levels[0].Vertices) {
+			if (vertex.Tissue != PlantTissue::Leaf) continue;
+			++leaves;
+			down += vertex.Normal.Y < 0.0f ? 1 : 0;
+		}
+		REQUIRE(leaves > 1000);
+		CHECK(down * 50 < leaves);
+	}
 }
 
 TEST_CASE("one request grows the same plant on every thread", "[vegetation][growth]") {
