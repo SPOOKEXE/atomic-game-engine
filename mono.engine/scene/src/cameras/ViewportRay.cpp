@@ -15,14 +15,15 @@ namespace engine::scene {
 			presented != nullptr && presented->Camera == camera && presented->Size.X > 0.0f &&
 			presented->Size.Y > 0.0f) {
 			viewport.Frame = presented->Frame;
-			viewport.FieldOfViewRadians = presented->FieldOfViewRadians > 0.0f ? presented->FieldOfViewRadians
-																			   : lens->FieldOfViewRadians;
+			viewport.Lens = *lens;
+			if (presented->FieldOfViewRadians > 0.0f)
+				viewport.Lens.FieldOfViewRadians = presented->FieldOfViewRadians;
 			viewport.Size = presented->Size;
 			return true;
 		}
 
 		if (!ResolveViewEye(store, camera, viewport.Frame)) return false;
-		viewport.FieldOfViewRadians = lens->FieldOfViewRadians;
+		viewport.Lens = *lens;
 		viewport.Size = {};
 		const auto *active = store.Resource<ActiveCamera>();
 		if (active != nullptr && active->Entity == camera && active->ViewportHeight > 0 &&
@@ -38,17 +39,14 @@ namespace engine::scene {
 	}
 
 	core::Ray ViewportPointToRay(const CameraViewport &viewport, core::Vector2 point, float depth) {
-		core::Vector3 local{0.0f, 0.0f, -1.0f};
-		if (viewport.Size.X > 0.0f && viewport.Size.Y > 0.0f && viewport.FieldOfViewRadians > 0.0f) {
-			// Normalised device coordinates, Y up, then scaled onto the plane one
-			// metre in front of the eye.
-			const float halfHeight = std::tan(viewport.FieldOfViewRadians * 0.5f);
-			const float aspect = viewport.Size.X / viewport.Size.Y;
-			const float x = point.X / viewport.Size.X * 2.0f - 1.0f;
-			const float y = 1.0f - point.Y / viewport.Size.Y * 2.0f;
-			local = core::Vector3{x * halfHeight * aspect, y * halfHeight, -1.0f};
+		core::Vector2 at;
+		float aspect = 1.0f;
+		if (viewport.Size.X > 0.0f && viewport.Size.Y > 0.0f && ValidLens(viewport.Lens)) {
+			aspect = viewport.Size.X / viewport.Size.Y;
+			at = {point.X / viewport.Size.X * 2.0f - 1.0f, 1.0f - point.Y / viewport.Size.Y * 2.0f};
 		}
-		const core::Vector3 direction = viewport.Frame.VectorToWorldSpace(local).Unit();
-		return core::Ray{viewport.Frame.Position + direction * depth, direction};
+		core::Ray ray = CameraRay(viewport.Frame, viewport.Lens, aspect, at);
+		ray.Origin = ray.Origin + ray.Direction * depth;
+		return ray;
 	}
 }

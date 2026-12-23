@@ -1395,6 +1395,42 @@ namespace engine::scene {
 				values[index] = TerrainChunk{};
 		}
 
+		// **A camera, in the form old snapshots hold.** The first forty bytes are what
+		// `Camera` was before it had a projection and tag filters. The first reserved
+		// byte was always zero there, so a one says the rest follows. A plain
+		// perspective camera is still written as it always was.
+		constexpr size_t PLAIN_CAMERA_BYTES = offsetof(Camera, ShowTags);
+		constexpr size_t LENS_BYTES = sizeof(Camera) - PLAIN_CAMERA_BYTES;
+		static_assert(PLAIN_CAMERA_BYTES == 40);
+
+		void WriteCameras(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *cameras = static_cast<const Camera *>(source);
+			static const Camera PLAIN;
+			for (size_t index = 0; index < count; index++) {
+				Camera camera = cameras[index];
+				const std::byte *lens = reinterpret_cast<const std::byte *>(&camera) + PLAIN_CAMERA_BYTES;
+				const bool whole =
+					std::memcmp(
+						lens, reinterpret_cast<const std::byte *>(&PLAIN) + PLAIN_CAMERA_BYTES, LENS_BYTES
+					) != 0;
+				camera.Reserved[0] = whole ? 1 : 0;
+				writer.WriteRaw(&camera, whole ? sizeof(Camera) : PLAIN_CAMERA_BYTES);
+			}
+		}
+
+		void ReadCameras(core::ByteReader &reader, void *destination, size_t count) {
+			auto *cameras = static_cast<Camera *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				Camera camera;
+				auto *bytes = reinterpret_cast<std::byte *>(&camera);
+				reader.ReadRaw(bytes, PLAIN_CAMERA_BYTES);
+				if (camera.Reserved[0] == 1) reader.ReadRaw(bytes + PLAIN_CAMERA_BYTES, LENS_BYTES);
+				if (camera.Reserved[0] > 1 || camera.Projection > CameraProjection::Oblique) reader.Fail();
+				camera.Reserved[0] = 0;
+				cameras[index] = reader.Failed() ? Camera{} : camera;
+			}
+		}
+
 		void WriteLocalTransparencies(core::ByteWriter &, const void *, size_t) {}
 
 		void ReadLocalTransparencies(core::ByteReader &, void *destination, size_t count) {
@@ -2524,9 +2560,9 @@ namespace engine::scene {
 		 "One joint of a rig on a `Bone` instance: its rest frame, the animated offset on top of it, its "
 		 "inverse bind frame, its resolved world frame, and its palette slot and parent slot."},
 		{"scene.Camera",
-		 "The lens: vertical field of view, near plane and far plane. It deliberately holds no aspect "
-		 "ratio, because that is a fact about a window and not about the world; plain Camera instances "
-		 "are local to their viewer."},
+		 "The lens: its projection, how much it sees, near and far planes, and the tags it shows and "
+		 "hides. It deliberately holds no aspect ratio, because that is a fact about a window and not "
+		 "about the world; plain Camera instances are local to their viewer."},
 		{"scene.CameraSubject",
 		 "The camera's follow target, chosen explicitly or automatically from the local player's "
 		 "Humanoid. Each camera keeps its own selection before and after becoming current."},
@@ -3454,7 +3490,7 @@ namespace engine::scene {
 		// holds a `std::string` and is therefore not trivially copyable -
 		// `DescribeType` offers raw serialisation only for a type that is.
 		ecs::Components::Register<TextContent>("scene.TextContent", WriteTexts, ReadTexts);
-		ecs::Components::Register<Camera>("scene.Camera");
+		ecs::Components::Register<Camera>("scene.Camera", WriteCameras, ReadCameras, sizeof(Camera));
 		ecs::Components::Register<CameraSubject>("scene.CameraSubject");
 
 		// A name again, so a hand-written pair again. See `WriteSounds`.

@@ -102,7 +102,7 @@ subgraph. Its ports are that subgraph's boundary names:
 
 ```
 node "post" "composite" view
-set "graph" "engine.post"
+set "graph" "engine.image"
 reads "wormholed" "colour"
 writes "tonemapped" "result"
 ```
@@ -111,7 +111,7 @@ writes "tonemapped" "result"
   `RenderGraph`, the compiler, the schedule and the renderer see one flat graph
   and pay nothing for the structure.
 - **Lookup**: the document's own pipeline set first, then the built-in library.
-  A set that holds a pipeline named `engine.post` therefore replaces that
+  A set that holds a pipeline named `engine.image` therefore replaces that
   subsystem everywhere it is used.
 - **Names**: a bound boundary resource takes the caller's resource and
   descriptor. An inner name keeps its own spelling while it is free and becomes
@@ -139,11 +139,13 @@ the frame that was authored flat before:
 | `engine.lighting` | view | ssao, ssao-upsample, deferred-lighting, screen-space-reflections, lighting-passes |
 | `engine.atmosphere` | view | sky, weather-integrate, weather-history, weather-reconstruct, fog |
 | `engine.translucency` | view | mirror-overlay, transparent, highlights, transparent-passes, wormholes |
-| `engine.post` | view | shader-lenses, dof, god-rays, bloom, tonemap, adornments |
+| `engine.image` | view | shader-lenses, dof, god-rays, bloom, tonemap |
 | `engine.output` | frame | present, interface, overlay, output-image |
 
 `local-shadows` stands in the main graph between visibility and reflections,
 because the reflections, atmosphere and translucency subgraphs all read it.
+`adornments` stands there too, as a layer of its own. `engine.post` is
+`engine.image` with the adornments over it, kept for frames that name it.
 
 ### Subgraphs as assets
 
@@ -201,6 +203,91 @@ because scene damage cuts it.
 
 Material and image graphs can use the same words later. They have another document
 type, and their timing rules stay their own.
+
+### Layers
+
+`graph/FrameLayers.hpp`. A frame is also a list of named layers in the order they
+draw. A `layer` line opens one, and the nodes under it are in it until the next line:
+
+```
+layer "background" "lit" "volume-lit"
+node "atmosphere" "composite" view
+...
+layer "world-transparent" "volume-lit" "wormholed"
+```
+
+The two names are the picture the layer takes and the one it makes, so the layers of a
+frame are a chain. The default frame has seven:
+
+| Layer | Takes | Makes | Holds |
+|---|---|---|---|
+| `prepare` | | | world work, shadows, visibility, reflections |
+| `world-opaque` | | `lit` | geometry, lighting |
+| `background` | `lit` | `volume-lit` | sky, weather, fog |
+| `world-transparent` | `volume-lit` | `wormholed` | mirrors over glass, transparent things, highlights, wormholes |
+| `post` | `wormholed` | `tonemapped` | `engine.image` |
+| `world-overlay` | `tonemapped` | `tonemapped` | adornments |
+| `interface` | `tonemapped` | `composed-image` | present, interface, overlay, output |
+
+An **effect** is a node or a composite with an `at` line. It says where it goes and
+needs no wire for the picture:
+
+```
+node "glow" "composite" view
+set "graph" "my.glow"
+at "post" before "tonemap"
+```
+
+The point is `start`, `end`, `before "node"` or `after "node"`. A node inside a
+composite is named as the frame runs it. Several effects at one point run in the order
+of their lines.
+
+- **What is wired.** The picture goes into the effect's first free image input called
+  `colour`, `source`, `image` or `scene`, and its first image output takes its place
+  for everything that read the picture after that point. An input whose name is an
+  image of the frame, `linear-depth` for example, is wired by name as for any
+  composite.
+- **Hidden** (`layer "post" "a" "b" hidden`): its nodes are off and the next layer gets
+  the picture this one would have taken. A layer whose shared work others read cannot
+  be hidden, and the refusal names who reads it.
+- **Order.** Moving a layer moves its nodes and wires both neighbours again. An order
+  that reads something before it is made is refused with both layers named.
+- **`closed`** folds the layer's nodes to their headers on Studio's canvas. It is not
+  part of a revision.
+- **A frame without layer lines** runs as before. **Add Layers** in Studio's Layers tab
+  gives one made of the built-in subgraphs in the default order its seven layers.
+- **Frames only.** A subgraph has no layers. Expansion turns layers and effects into
+  plain nodes in plain order, so the renderer pays nothing for them.
+
+Studio shows the layer under every node and edits all of this in the **Layers** tab.
+Plugins have `GetLayers`, `AddLayer`, `MoveLayer`, `RemoveLayer`, `SetLayerHidden`,
+`AddEffect` and `MoveEffect` on `RenderPipelineService`.
+
+**What Godot does, and what is taken from it.** A Godot `CompositorEffect` names one
+of five fixed callback points: before the opaque pass, after it, after the sky, before
+the transparent pass and after it, which is before the built-in post effects
+([class_compositoreffect](https://docs.godotengine.org/en/4.3/classes/class_compositoreffect.html)).
+Here those points are the ends of the layers, and because layers are lines in the
+document the list can grow and an effect can also stand between two passes of a layer.
+
+### Which instances a camera draws
+
+Godot gives a `VisualInstance3D` a mask of twenty layers and a camera a cull mask that
+has to share a bit with it
+([class_visualinstance3d](https://docs.godotengine.org/en/stable/classes/class_visualinstance3d.html)).
+The engine already has named tags on every part, so they do this job and there is no
+second mask:
+
+- `Camera.ShowTags` and `Camera.HideTags` take tag names separated by commas. An empty
+  `ShowTags` draws everything, and a hidden tag wins. The `cull-frustum` node applies
+  them, so they reach everything that draws the visible list. Foliage and particles
+  are not in that list and are always drawn.
+- An instance a camera leaves out still casts its shadow and still shows in a mirror. A
+  mirror and a monitor have their own `TagFilter`.
+- A tag is a bit of the world that named it. A picture through a doorway into another
+  world does not use the camera's tags there.
+- For one layer rather than a whole camera, put a `filter-tag` node between
+  `order-draw` and the pass, with its `mask` set.
 
 ## 4. Easy to write
 

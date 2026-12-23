@@ -22,7 +22,7 @@ using studio::RenderPipelineWorkspace;
 
 namespace {
 	const Name FRAME("Default PBR");
-	const Name POST("engine.post");
+	const Name POST("engine.image");
 
 	// Stands in for the renderer: a frame has to build, a subgraph to expand.
 	bool Admit(const PipelineDocument &document, const PipelineSet &set, std::string &error) {
@@ -110,7 +110,7 @@ TEST_CASE("editing a built-in subgraph copies it into the set", "[studio][pipeli
 
 	panel.Set("god-rays", "precision", ang::Value("float32"));
 	panel.Saves();
-	CHECK(panel.Work.Status.find("copied the built-in \"engine.post\"") != std::string::npos);
+	CHECK(panel.Work.Status.find("copied the built-in \"engine.image\"") != std::string::npos);
 	CHECK(panel.Work.ShowsCopy());
 	// The canvas still knows every node it shows.
 	for (const ang::NodeInstance &node : panel.Work.Canvas().Nodes())
@@ -429,6 +429,91 @@ TEST_CASE("make subsystem and expand keep the frame", "[studio][pipeline]") {
 		CHECK_FALSE(panel.Work.MakeSubsystem(std::vector<std::string>{"post"}, POST));
 		CHECK(panel.Save() == RenderPipelineWorkspace::SaveResult::Unchanged);
 	}
+}
+
+TEST_CASE("layers and effects are edited on the canvas and as layers", "[studio][pipeline][layers]") {
+	Panel panel;
+	std::string why;
+	const auto edit = [&](const RenderPipelineWorkspace::LayerChange &change) {
+		return panel.Work.EditLayers(change, "done");
+	};
+	const auto effect = [&](const char *name, EffectPlace place) {
+		place.Node = Name(name);
+		return edit([place](PipelineDocument &document, const PipelineSet &set, std::string &error) {
+			return AddEffect(document, &set, place, Name("engine.image"), error);
+		});
+	};
+	const std::string before = panel.Text(FRAME);
+
+	// Every node says its layer, and nothing is an edit yet.
+	const auto &captions = panel.Work.LayerCaptions();
+	CHECK(captions.at("geometry").find("world-opaque") != std::string::npos);
+	CHECK(captions.at("adornments").find("world-overlay") != std::string::npos);
+	CHECK(panel.Save() == RenderPipelineWorkspace::SaveResult::Unchanged);
+
+	// Hidden and shut are the layer's own, and the canvas shows both.
+	REQUIRE(edit([](PipelineDocument &document, const PipelineSet &, std::string &error) {
+		return HideLayer(document, Name("background"), true, error) &&
+			   CloseLayer(document, Name("prepare"), true, error);
+	}));
+	CHECK(panel.Work.Status == "done");
+	CHECK(captions.at("atmosphere").find("hidden") != std::string::npos);
+	panel.Saves();
+	CHECK(panel.Text(FRAME).find("layer \"background\" \"lit\" \"volume-lit\" hidden") != std::string::npos);
+	const std::string closedNode = [&] {
+		for (const FrameLayer &layer : LayersOf(panel.Work.Document()))
+			if (layer.Name == Name("prepare")) return panel.Work.CanvasNode(layer.Nodes.front());
+		return std::string();
+	}();
+	REQUIRE(panel.Work.Canvas().FindNode(closedNode) != nullptr);
+	CHECK(panel.Work.Canvas().FindNode(closedNode)->Collapsed);
+
+	// An order that cannot run is refused with a reason and leaves the frame.
+	const std::string kept = panel.Text(FRAME);
+	CHECK_FALSE(edit([](PipelineDocument &document, const PipelineSet &, std::string &error) {
+		return MoveLayer(document, Name("world-opaque"), 3, error);
+	}));
+	CHECK(panel.Work.Status.find("world-opaque") != std::string::npos);
+	CHECK(panel.Save() == RenderPipelineWorkspace::SaveResult::Unchanged);
+	CHECK(panel.Text(FRAME) == kept);
+
+	// An effect arrives without a wire, keeps its line through edits of the canvas,
+	// and a pass beside it keeps its own place.
+	REQUIRE(effect("extra", {{}, Name("post"), LayerPoint::Before, Name("dof")}));
+	CHECK(captions.at("extra").find("before dof") != std::string::npos);
+	panel.Saves();
+	CHECK(panel.Text(FRAME).find("at \"post\" before \"dof\"") != std::string::npos);
+	const std::string withEffect = Frame(*panel.Profiles.Find(FRAME), panel.Profiles);
+	REQUIRE(panel.Work.Apply(ang::edit::MoveNode{"extra", {40.0f, 60.0f}}));
+	panel.Saves();
+	CHECK(Frame(*panel.Profiles.Find(FRAME), panel.Profiles) == withEffect);
+	CHECK(panel.Text(FRAME).find("at \"post\" before \"dof\"") != std::string::npos);
+	panel.Set("extra", "enabled", false);
+	panel.Saves();
+	CHECK(Frame(*panel.Profiles.Find(FRAME), panel.Profiles) != withEffect);
+	panel.Set("extra", "enabled", true);
+	panel.Saves();
+	CHECK(Frame(*panel.Profiles.Find(FRAME), panel.Profiles) == withEffect);
+
+	// The node an effect stands beside can go into a subgraph and come out again.
+	REQUIRE(panel.Work.Expand("post"));
+	panel.Saves();
+	CHECK(panel.Text(FRAME).find("at \"post\" before") != std::string::npos);
+	CHECK(LayersOf(*panel.Profiles.Find(FRAME)).size() == 7);
+	panel.Makes({"dof", "god-rays"}, "optics");
+	panel.Saves();
+	CHECK_FALSE(panel.Work.MakeSubsystem(std::vector<std::string>{"extra", "bloom"}, Name("both")));
+	CHECK(panel.Work.Status.find("extra") != std::string::npos);
+	CHECK_FALSE(panel.Work.Expand("extra"));
+
+	// A name that is taken gets a number.
+	CHECK(panel.Work.FreeNodeName("extra") != Name("extra"));
+	CHECK(panel.Work.FreeNodeName("fresh") == Name("fresh"));
+
+	while (panel.Work.CanUndo())
+		REQUIRE(panel.Work.Undo());
+	panel.Save();
+	CHECK(panel.Text(FRAME) == before);
 }
 
 TEST_CASE("canvas nodes are followed into the frame by name", "[studio][pipeline]") {

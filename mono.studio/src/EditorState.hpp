@@ -51,6 +51,7 @@
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 
+#include <array>
 #include <atomic>
 #include <client/Videos.hpp>
 #include <studio/Editor.hpp>
@@ -147,6 +148,18 @@ namespace studio {
 	};
 
 	// What the name typed in the Render Pipeline panel's dialog is for.
+	// What the Layers tab of the pipeline panel has chosen.
+	struct RenderPipelineLayerForm {
+		engine::core::Name Layer;
+		// The effect being moved. Invalid while a new one is described.
+		engine::core::Name Effect;
+		engine::graph::LayerPoint Point = engine::graph::LayerPoint::End;
+		engine::core::Name Anchor;
+		// The subgraph a new effect is.
+		engine::core::Name Graph;
+		std::array<char, 64> NewLayer{};
+	};
+
 	enum class RenderPipelineNaming : uint8_t { None, NewProfile, SaveAs, MakeSubsystem };
 
 	struct EditorState {
@@ -251,6 +264,7 @@ namespace studio {
 		RenderPipelineNaming RenderPipelineNamed = RenderPipelineNaming::None;
 		// Whether the open name dialog has a refusal to show.
 		bool RenderPipelineNameRefused = false;
+		RenderPipelineLayerForm RenderPipelineLayerEdit;
 		// What the Properties panel offers an effect component.
 		render_pipeline::EffectNodeCache RenderEffects;
 	};

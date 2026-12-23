@@ -262,6 +262,8 @@ namespace engine::render {
 			View view;
 			view.CameraFrame = shot.Eye;
 			view.Camera = frame.Lens;
+			// A tag's bit means something only in the world that named it.
+			if (shot.Into != 0) view.Camera.ShowTags = view.Camera.HideTags = 0;
 			view.Projection = shot.Projection;
 			view.Target = &target;
 			view.Slot = entry->Slot;

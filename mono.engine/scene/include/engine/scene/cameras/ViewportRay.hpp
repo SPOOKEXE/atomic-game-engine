@@ -14,6 +14,7 @@
 #include <engine/core/types/Ray.hpp>
 #include <engine/core/types/Vector2.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/scene/Components.hpp>
 
 namespace engine::ecs {
 	class Store;
@@ -40,7 +41,8 @@ namespace engine::scene {
 		// Where the presented image was drawn from.
 		core::CFrame Frame;
 
-		// Vertical field of view of the presented image, in radians.
+		// Vertical field of view of the presented image, in radians. Zero takes the
+		// camera's own lens.
 		float FieldOfViewRadians = 0.0f;
 
 		// The presented image's size, in the pixels `GetMouseLocation` reports.
@@ -52,8 +54,8 @@ namespace engine::scene {
 		// The eye.
 		core::CFrame Frame;
 
-		// Vertical field of view, in radians.
-		float FieldOfViewRadians = 0.0f;
+		// The lens.
+		Camera Lens;
 
 		// The image size in pixels. Zero when nothing has drawn this camera.
 		core::Vector2 Size;
@@ -76,7 +78,8 @@ namespace engine::scene {
 	//
 	// Pixels count from the top-left. The origin sits `depth` metres along the
 	// ray from the eye and the direction is unit length, which is Roblox's
-	// `Camera:ViewportPointToRay`. An image of zero size gives the look ray.
+	// `Camera:ViewportPointToRay`. An image of zero size gives the look ray. A camera
+	// without a vanishing point gives parallel rays from the plane of the eye.
 	//
 	// @param viewport The resolved view.
 	// @param point    The pixel.

@@ -70,6 +70,19 @@ TEST_CASE(
 	CHECK(ray.Direction.X == Approx(-std::sqrt(0.5f)));
 	CHECK(store.Get<scene::Transform>(camera)->Frame.Position.X == 1.0f);
 
+	// Without a vanishing point the rays run side by side, half a picture height out at
+	// the top edge.
+	scene::Camera flat = lens;
+	flat.Projection = scene::CameraProjection::Orthographic;
+	flat.OrthographicSize = 8.0f;
+	store.Set(camera, flat);
+	REQUIRE(scene::ResolveCameraViewport(store, camera, viewport));
+	ray = scene::ViewportPointToRay(viewport, core::Vector2{50, 0}, 3.0f);
+	CHECK(ray.Direction.Z == Approx(-1.0f));
+	CHECK(ray.Origin.X == Approx(13.0f));
+	CHECK(ray.Origin.Y == Approx(4.0f));
+	CHECK(ray.Origin.Z == Approx(-3.0f));
+
 	const ecs::Entity plain = store.Create();
 	CHECK_FALSE(scene::ResolveCameraViewport(store, plain, viewport));
 }

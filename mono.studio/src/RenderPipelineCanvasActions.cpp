@@ -1,4 +1,5 @@
 #include "EditorState.hpp"
+#include "RenderPipelineLayers.hpp"
 #include "RenderPipelineRecursion.hpp"
 
 #include <engine/graph/PipelineCatalogue.hpp>
@@ -50,6 +51,9 @@ namespace studio {
 		RenderPipelineCanvas->CustomPaint = [this](engine::angview::DrawList &list, const auto &view) {
 			if (const RenderPipelineTrace *trace = State->RenderPipelines.Trace())
 				PaintRenderRecursion(list, RenderPipelineCanvas->Geometry(), view, *trace);
+			PaintRenderLayers(
+				list, RenderPipelineCanvas->Geometry(), view, State->RenderPipelines.LayerCaptions()
+			);
 		};
 	}
 

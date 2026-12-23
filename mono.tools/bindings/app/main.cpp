@@ -3358,6 +3358,9 @@ declare extern type RenderPipelineService with
 	function GetNodeKinds(self): { RenderPipelineNodeKind }
 	-- Every composite that names a subgraph, in every profile.
 	function GetInstances(self, subgraph: string): { RenderPipelineInstance }
+	-- The layers of a frame in the order they draw. Empty for one without layers,
+	-- nil for an unknown profile.
+	function GetLayers(self, profile: string): { RenderPipelineLayer }?
 	-- Adds a copy of a subgraph that never changes, called `name@version`, and
 	-- answers that name. Raises when that version is published with other content.
 	function PublishSubgraph(self, subgraph: string): string
@@ -3383,6 +3386,21 @@ declare extern type RenderPipelineService with
 	function ConnectPorts(self, profile: string, from: string, output: string, to: string, input: string): string
 	-- Leaves one port's row empty.
 	function DisconnectPort(self, profile: string, node: string, port: string): ()
+	-- Adds an empty layer in front of the layer `before`, or last without one.
+	function AddLayer(self, profile: string, name: string, before: string?): ()
+	-- Moves a layer with everything in it. Raises when the frame cannot run in that
+	-- order.
+	function MoveLayer(self, profile: string, name: string, before: string?): ()
+	-- Removes a layer that holds nothing.
+	function RemoveLayer(self, profile: string, name: string): ()
+	-- What a hidden layer would have drawn on goes to the next one unchanged.
+	function SetLayerHidden(self, profile: string, name: string, hidden: boolean): ()
+	-- Puts a composite of `subgraph` into a layer, wired to the picture there. `point`
+	-- is `start`, `end`, `before` or `after`, `end` without one, and the last two take
+	-- the name of a node of that layer as `GetNodes` lists it:
+	-- `AddEffect(profile, "glow", "my.glow", "post", "before", "tonemap")`.
+	function AddEffect(self, profile: string, name: string, subgraph: string, layer: string, point: string?, node: string?): ()
+	function MoveEffect(self, profile: string, name: string, layer: string, point: string?, node: string?): ()
 end
 
 -- One port binding of a pipeline node.
@@ -3452,6 +3470,19 @@ export type RenderPipelineInstance = {
 	Profile: string,
 	Path: string,
 	Version: number?,
+}
+
+-- One layer of a frame. `Takes` is the image it draws on and `Makes` the one it
+-- hands on.
+export type RenderPipelineLayer = {
+	Name: string,
+	Hidden: boolean,
+	-- Whether the canvas shows its nodes collapsed.
+	Closed: boolean,
+	Takes: string?,
+	Makes: string?,
+	Nodes: { string },
+	Effects: { { Node: string, Point: string, Anchor: string? } },
 }
 
 -- `DockWidgetPluginGuiInfo.new(...)`, a plain table here rather than a userdata.
@@ -7452,6 +7483,9 @@ declare interface RenderPipelineService {
 	GetNodeKinds(): RenderPipelineNodeKind[];
 	// Every composite that names a subgraph, in every profile.
 	GetInstances(subgraph: string): RenderPipelineInstance[];
+	// The layers of a frame in the order they draw. Empty for one without layers,
+	// null for an unknown profile.
+	GetLayers(profile: string): RenderPipelineLayer[] | null;
 	// Adds a copy of a subgraph that never changes, called `name@version`, and
 	// returns that name. Throws when that version is published with other content.
 	PublishSubgraph(subgraph: string): string;
@@ -7477,6 +7511,20 @@ declare interface RenderPipelineService {
 	ConnectPorts(profile: string, from: string, output: string, to: string, input: string): string;
 	// Leaves one port's row empty.
 	DisconnectPort(profile: string, node: string, port: string): void;
+	// Adds an empty layer in front of the layer `before`, or last without one.
+	AddLayer(profile: string, name: string, before?: string | null): void;
+	// Moves a layer with everything in it. Throws when the frame cannot run in that
+	// order.
+	MoveLayer(profile: string, name: string, before?: string | null): void;
+	// Removes a layer that holds nothing.
+	RemoveLayer(profile: string, name: string): void;
+	// What a hidden layer would have drawn on goes to the next one unchanged.
+	SetLayerHidden(profile: string, name: string, hidden: boolean): void;
+	// Puts a composite of `subgraph` into a layer, wired to the picture there. `point`
+	// is `end` when absent, and `before` and `after` take the name of a node of that
+	// layer as `GetNodes` lists it.
+	AddEffect(profile: string, name: string, subgraph: string, layer: string, point?: "start" | "end" | "before" | "after" | null, node?: string | null): void;
+	MoveEffect(profile: string, name: string, layer: string, point?: "start" | "end" | "before" | "after" | null, node?: string | null): void;
 }
 
 // One port binding of a pipeline node. `Resource` is absent for an empty row.
@@ -7549,6 +7597,19 @@ declare interface RenderPipelineInstance {
 	Profile: string;
 	Path: string;
 	Version?: number;
+}
+
+// One layer of a frame. `Takes` is the image it draws on and `Makes` the one it
+// hands on.
+declare interface RenderPipelineLayer {
+	Name: string;
+	Hidden: boolean;
+	// Whether the canvas shows its nodes collapsed.
+	Closed: boolean;
+	Takes?: string;
+	Makes?: string;
+	Nodes: string[];
+	Effects: { Node: string; Point: string; Anchor?: string }[];
 }
 
 declare const RenderPipelineService: RenderPipelineService;

@@ -985,6 +985,9 @@ end
 declare extern type Enum_CameraMode extends EnumItem with
 end
 
+declare extern type Enum_CameraProjection extends EnumItem with
+end
+
 declare extern type Enum_CameraType extends EnumItem with
 end
 
@@ -1436,6 +1439,11 @@ declare Enum: {
 	CameraMode: {
 		Classic: Enum_CameraMode,
 		LockFirstPerson: Enum_CameraMode,
+	},
+	CameraProjection: {
+		Perspective: Enum_CameraProjection,
+		Orthographic: Enum_CameraProjection,
+		Oblique: Enum_CameraProjection,
 	},
 	CameraType: {
 		Fixed: Enum_CameraType,
@@ -3320,13 +3328,22 @@ declare extern type Camera extends PVInstance with
 	CameraType: Enum_CameraType
 	FarPlaneZ: number
 	FieldOfView: number
+	read HideTags: string
+	write HideTags: string?
 	ImageHeight: number
 	ImageWidth: number
 	MaxImageHeight: number
 	MaxImageWidth: number
 	NearPlaneZ: number
+	ObliqueAngle: number
+	ObliqueDepth: number
+	ObliqueDistance: number
+	OrthographicSize: number
+	Projection: Enum_CameraProjection
 	RenderFeatureDisableMask: number
 	RenderFeatureEnableMask: number
+	read ShowTags: string
+	write ShowTags: string?
 	SurfaceSize: Vector3
 	read ViewportSize: Vector2
 end
@@ -7409,6 +7426,9 @@ declare extern type RenderPipelineService with
 	function GetNodeKinds(self): { RenderPipelineNodeKind }
 	-- Every composite that names a subgraph, in every profile.
 	function GetInstances(self, subgraph: string): { RenderPipelineInstance }
+	-- The layers of a frame in the order they draw. Empty for one without layers,
+	-- nil for an unknown profile.
+	function GetLayers(self, profile: string): { RenderPipelineLayer }?
 	-- Adds a copy of a subgraph that never changes, called `name@version`, and
 	-- answers that name. Raises when that version is published with other content.
 	function PublishSubgraph(self, subgraph: string): string
@@ -7434,6 +7454,21 @@ declare extern type RenderPipelineService with
 	function ConnectPorts(self, profile: string, from: string, output: string, to: string, input: string): string
 	-- Leaves one port's row empty.
 	function DisconnectPort(self, profile: string, node: string, port: string): ()
+	-- Adds an empty layer in front of the layer `before`, or last without one.
+	function AddLayer(self, profile: string, name: string, before: string?): ()
+	-- Moves a layer with everything in it. Raises when the frame cannot run in that
+	-- order.
+	function MoveLayer(self, profile: string, name: string, before: string?): ()
+	-- Removes a layer that holds nothing.
+	function RemoveLayer(self, profile: string, name: string): ()
+	-- What a hidden layer would have drawn on goes to the next one unchanged.
+	function SetLayerHidden(self, profile: string, name: string, hidden: boolean): ()
+	-- Puts a composite of `subgraph` into a layer, wired to the picture there. `point`
+	-- is `start`, `end`, `before` or `after`, `end` without one, and the last two take
+	-- the name of a node of that layer as `GetNodes` lists it:
+	-- `AddEffect(profile, "glow", "my.glow", "post", "before", "tonemap")`.
+	function AddEffect(self, profile: string, name: string, subgraph: string, layer: string, point: string?, node: string?): ()
+	function MoveEffect(self, profile: string, name: string, layer: string, point: string?, node: string?): ()
 end
 
 -- One port binding of a pipeline node.
@@ -7503,6 +7538,19 @@ export type RenderPipelineInstance = {
 	Profile: string,
 	Path: string,
 	Version: number?,
+}
+
+-- One layer of a frame. `Takes` is the image it draws on and `Makes` the one it
+-- hands on.
+export type RenderPipelineLayer = {
+	Name: string,
+	Hidden: boolean,
+	-- Whether the canvas shows its nodes collapsed.
+	Closed: boolean,
+	Takes: string?,
+	Makes: string?,
+	Nodes: { string },
+	Effects: { { Node: string, Point: string, Anchor: string? } },
 }
 
 -- `DockWidgetPluginGuiInfo.new(...)`, a plain table here rather than a userdata.

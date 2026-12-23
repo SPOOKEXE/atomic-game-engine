@@ -14,7 +14,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <numbers>
 
 namespace engine::scene {
 	namespace {
@@ -32,10 +31,7 @@ namespace engine::scene {
 
 		bool Valid(const CameraContinuation &value) {
 			return (!value.SubjectCleared || !value.Automatic) && FiniteFrame(value.Frame) &&
-				   std::isfinite(value.Lens.FieldOfViewRadians) && value.Lens.FieldOfViewRadians > 0 &&
-				   value.Lens.FieldOfViewRadians < std::numbers::pi_v<float> &&
-				   std::isfinite(value.Lens.NearPlane) && value.Lens.NearPlane > 0 &&
-				   std::isfinite(value.Lens.FarPlane) && value.Lens.FarPlane > value.Lens.NearPlane &&
+				   ValidLens(value.Lens) &&
 				   static_cast<unsigned>(value.Lens.Type) <= static_cast<unsigned>(CameraType::Scriptable);
 		}
 	}
@@ -75,6 +71,8 @@ namespace engine::scene {
 		if (mapped.Arm) mapped.Arm = through.Carry(*mapped.Arm);
 		mapped.Lens.NearPlane *= through.Scale;
 		mapped.Lens.FarPlane *= through.Scale;
+		mapped.Lens.OrthographicSize *= through.Scale;
+		mapped.Lens.ObliqueDistance *= through.Scale;
 		if (!Valid(mapped)) return false;
 		camera = mapped;
 		return true;
@@ -91,7 +89,12 @@ namespace engine::scene {
 				root = humanoid->RootPart;
 		}
 		if (!continuation.SubjectCleared && !store.Has<Transform>(root)) return false;
-		store.Set(camera, continuation.Lens);
+		// A tag's bit means something only in the world that named it, so the camera
+		// keeps the filters it was given here.
+		Camera lens = continuation.Lens;
+		lens.ShowTags = store.Get<Camera>(camera)->ShowTags;
+		lens.HideTags = store.Get<Camera>(camera)->HideTags;
+		store.Set(camera, lens);
 		core::CFrame frame = continuation.Frame;
 		if (core::CFrame drawn; continuation.Arm && RenderFrameOf(store, root, drawn)) {
 			frame.Position = drawn.Position + *continuation.Arm;

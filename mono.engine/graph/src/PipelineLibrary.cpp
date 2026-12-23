@@ -4,6 +4,7 @@
 // a kind of its own.
 
 #include <engine/core/Assert.hpp>
+#include <engine/graph/FrameLayers.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 
 #include <algorithm>
@@ -196,6 +197,35 @@ parameter "camera-scale" "gbuffer" "recursion.camera.scale"
 parameter "camera-graph" "gbuffer" "recursion.camera.graph"
 )"},
 
+			{"engine.image", R"(renderpipeline 4
+resource "colour" colour RGBA16F
+resource "linear-depth" colour R32F
+input "colour"
+input "linear-depth"
+output "result"
+node "shader-lenses" view
+reads "colour" "colour"
+reads "linear-depth" "depth"
+writes "lens-b" "colour"
+writes "lens-scratch" "scratch"
+node "dof" view
+reads "lens-b" "colour"
+reads "linear-depth" "depth"
+writes "dof" "colour"
+node "god-rays" view
+reads "dof" "colour"
+reads "linear-depth" "depth"
+writes "god-rays" "colour"
+node "bloom" view
+reads "god-rays" "source"
+writes "bloom" "bloom"
+resource "result" colour RGBA8_SRGB
+node "tonemap" view
+reads "god-rays" "colour"
+reads "bloom" "bloom"
+writes "result" "colour"
+)"},
+
 			{"engine.lighting", R"(renderpipeline 4
 resource "albedo" colour RGBA8_SRGB
 resource "normal" colour RGB10A2
@@ -369,6 +399,8 @@ reads "composed-image" "image"
 
 			// Adornments draw in place on the display image, so no tone or temporal pass
 			// sees them.
+			// `engine.image` with the adornments over it, as frames wired it before the two
+			// were layers of their own.
 			{"engine.post", R"(renderpipeline 4
 resource "colour" colour RGBA16F
 resource "linear-depth" colour R32F
@@ -377,27 +409,11 @@ input "colour"
 input "linear-depth"
 input "depth" optional
 output "result"
-node "shader-lenses" view
-reads "colour" "colour"
-reads "linear-depth" "depth"
-writes "lens-b" "colour"
-writes "lens-scratch" "scratch"
-node "dof" view
-reads "lens-b" "colour"
-reads "linear-depth" "depth"
-writes "dof" "colour"
-node "god-rays" view
-reads "dof" "colour"
-reads "linear-depth" "depth"
-writes "god-rays" "colour"
-node "bloom" view
-reads "god-rays" "source"
-writes "bloom" "bloom"
-resource "result" colour RGBA8_SRGB
-node "tonemap" view
-reads "god-rays" "colour"
-reads "bloom" "bloom"
-writes "result" "colour"
+node "image" "composite" view
+set "graph" "engine.image"
+reads "colour"
+reads "linear-depth"
+writes "result"
 node "adornments" view
 reads "result" "colour"
 reads "depth" "depth"
@@ -762,11 +778,14 @@ writes "wormholed" "result"
 )";
 
 		constexpr const char *POST_AND_OUTPUT = R"(node "post" "composite" view
-set "graph" "engine.post"
+set "graph" "engine.image"
 reads "wormholed" "colour"
 reads "linear-depth"
-reads "depth"
 writes "tonemapped" "result"
+node "adornments" view
+reads "tonemapped" "colour"
+reads "depth" "depth"
+writes "tonemapped" "colour"
 node "output" "composite" frame
 set "graph" "engine.output"
 reads "tonemapped" "colour"
@@ -789,9 +808,15 @@ writes "composed-image"
 	}
 
 	PipelineDocument DefaultPbrDocument() {
-		static const PipelineDocument document = Parsed(
-			std::string(WORLD_PARTS) + GEOMETRY_PARTS + LIGHTING_PART + FINISHING_PARTS + POST_AND_OUTPUT
-		);
+		static const PipelineDocument document = [] {
+			PipelineDocument frame = Parsed(
+				std::string(WORLD_PARTS) + GEOMETRY_PARTS + LIGHTING_PART + FINISHING_PARTS + POST_AND_OUTPUT
+			);
+			const bool layered = StateDefaultLayers(frame);
+			ENGINE_ASSERT(layered);
+			static_cast<void>(layered);
+			return frame;
+		}();
 		return document;
 	}
 

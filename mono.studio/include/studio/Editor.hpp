@@ -2362,6 +2362,8 @@ namespace studio {
 		// How deep a pass looks into the world again, and what each level cost.
 		void DrawRenderPipelineRecursion(const std::string &id);
 		void DrawRenderPipelineSchedule();
+		// The frame's layers in the order they draw, and the effects put into them.
+		void DrawRenderPipelineLayers();
 		void DrawRenderPipelineLighting();
 		void DrawPipelineProfile();
 		void DrawRojoSync();
