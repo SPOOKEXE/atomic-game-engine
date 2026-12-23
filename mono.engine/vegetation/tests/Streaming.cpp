@@ -19,6 +19,7 @@
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/vegetation/Layer.hpp>
 #include <engine/vegetation/Streaming.hpp>
@@ -776,6 +777,99 @@ TEST_CASE("the world's origin moves under a wood and nothing in it changes", "[v
 	CHECK(
 		store.Get<VegetationClearings>(garden.Layer)->Spheres[0].Centre == Vector3{-1019.0f, 0.0f, 2053.0f}
 	);
+}
+
+// Ground that is worked out is asked for by its place in the world, and the plants
+// on it are written down from the world's zero, wherever that has gone.
+TEST_CASE("plants on generated ground stay on it when the origin moves", "[vegetation][streaming]") {
+	RegisterSceneClasses();
+	for (const bool smooth : {false, true}) {
+		INFO((smooth ? "smooth" : "a grid"));
+		Garden garden(smooth ? "vegetation_streaming.moved-smooth" : "vegetation_streaming.moved-grid");
+		Store &store = garden.World;
+		garden.Hills();
+		if (smooth) {
+			SmoothTerrain settings = SmoothTerrainSettings(store);
+			settings.Smooth = true;
+			store.Set(TerrainInstanceOf(store), settings);
+		}
+		// Every plant by where it is in the world, and how far off the ground.
+		const auto look = [&](float &off) {
+			const Terrain recipe = TerrainSettings(store);
+			const auto height = FindTerrainGenerator(recipe.Generator);
+			std::set<std::array<int64_t, 3>> places;
+			off = 0.0f;
+			for (const bool woody : {true, false})
+				for (const Garden::Drawn &plant : garden.Plants(woody)) {
+					const auto at = engine::world::WorldPointOf(store, plant.At);
+					const double ground = height(recipe.Seed, at.X, at.Z) * recipe.VerticalExtent;
+					off = std::max(off, static_cast<float>(std::abs(at.Y - ground)));
+					places.insert(
+						{std::llround(at.X * 20.0), std::llround(at.Y * 20.0), std::llround(at.Z * 20.0)}
+					);
+				}
+			return places;
+		};
+		garden.Settle();
+		float off = 0.0f;
+		const auto before = look(off);
+		REQUIRE(before.size() > 500);
+		CHECK(off < 1.0f);
+
+		REQUIRE(engine::world::ShiftWorldOrigin(store, {1, 0, -2}));
+		garden.Settle();
+		const auto after = look(off);
+		CHECK(off < 1.0f);
+		// A place on the edge between two of the numbers may round to the other.
+		size_t missing = 0;
+		for (const auto &place : before)
+			missing += after.contains(place) ? 0 : 1;
+		CHECK(missing < before.size() / 50);
+		// Two that stand exactly as close as they may can go either way.
+		CHECK(std::abs(static_cast<int>(after.size()) - static_cast<int>(before.size())) <= 5);
+	}
+}
+
+TEST_CASE("plants go down with smooth ground that is dug and no others move", "[vegetation][streaming]") {
+	RegisterSceneClasses();
+	Garden garden("vegetation_streaming.dug");
+	Store &store = garden.World;
+	Terrain &recipe = TerrainOf(store);
+	recipe.Generator = Name("Flat");
+	recipe.Enabled = true;
+	SmoothTerrain settings = SmoothTerrainSettings(store);
+	settings.Smooth = true;
+	store.Set(TerrainInstanceOf(store), settings);
+	garden.Settle();
+	const auto count = [&](float low, float high) {
+		size_t plants = 0;
+		for (const Garden::Drawn &plant : garden.Plants(false))
+			plants += plant.At.Y >= low && plant.At.Y < high ? 1 : 0;
+		return plants;
+	};
+	const size_t level = count(-0.5f, 0.5f);
+	REQUIRE(level > 200);
+	REQUIRE(count(-50.0f, -0.5f) == 0);
+
+	TerrainEdit hole;
+	hole.Kind = TerrainEditKind::Subtract;
+	hole.Centre = {3.0, 0.0, 2.0};
+	REQUIRE(EditTerrain(store, hole));
+	garden.Settle();
+	const size_t sunk = count(-50.0f, -0.5f);
+	CHECK(sunk > 10);
+	CHECK(count(-0.5f, 0.5f) + sunk > level * 8 / 10);
+	CHECK(count(0.5f, 50.0f) == 0);
+	// None hangs where the ground was.
+	for (const Garden::Drawn &plant : garden.Plants(false)) {
+		TerrainFooting footing;
+		REQUIRE(TerrainFootingAt(TerrainSnapshotOf(store), plant.At.X, plant.At.Z, footing));
+		CHECK(std::abs(plant.At.Y - footing.Height) < 0.5);
+	}
+	garden.World.AdvanceTick(1.0f / 60.0f);
+	const auto same = garden.Picture();
+	garden.Settle();
+	CHECK(garden.Picture() == same);
 }
 
 TEST_CASE("what a foliage field cannot hold is left out and counted", "[vegetation][streaming][limits]") {

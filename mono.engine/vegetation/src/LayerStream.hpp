@@ -56,7 +56,7 @@ namespace engine::vegetation {
 		std::array<StratumDemand, STRATUM_COUNT> WoodyDemands;
 		std::array<StratumDemand, STRATUM_COUNT> Demands;
 		// The generated ground, when the layer names no mask.
-		std::optional<scene::Terrain> Ground;
+		std::optional<GeneratedGround> Ground;
 		// Names each individual by what it is grown from, at
 		// `species * PLANT_VARIANTS + variant`. Two generations share those that
 		// did not change.
@@ -230,6 +230,7 @@ namespace engine::vegetation {
 		void Refit(ecs::Store &store, VegetationRole role, const VegetationLayer &wanted, uint64_t species);
 		void RecheckIn(const core::AABB &box);
 		void WatchPaint(ecs::Store &store);
+		void WatchDigging(ecs::Store &store);
 		void WatchClearings(ecs::Store &store);
 		void MarkCleared(const VegetationClearing &clearing);
 		void Survey(ecs::Store &store, VegetationRole role, std::span<const core::Vector3> viewers);
@@ -269,6 +270,8 @@ namespace engine::vegetation {
 		// The generation individuals were last pruned for.
 		std::shared_ptr<const Generation> Pruned;
 		PaintWatch Paint;
+		// What was dug from and heaped on smooth ground, as chunks last heard of it.
+		std::shared_ptr<const scene::TerrainVolume> Dug;
 
 		std::map<ChunkKey, Chunk> Chunks;
 		// Nearest first, over the ground.

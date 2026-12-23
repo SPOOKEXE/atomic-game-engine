@@ -32,7 +32,8 @@ layer.Parent = workspace
 `Biome` names a built-in set: Boreal Forest, Desert, Meadow, Savanna, Temperate
 Forest, Tropical Shore or Wetland. `Species` lists names separated by commas and
 is used in place of the biome. A layer grows at most 48 species. With `Mask`
-empty the layer grows on the generated terrain.
+empty the layer grows on the generated terrain. On smooth terrain, digging
+or heaping up the ground grows only the plants there again.
 
 The weight of the paint is the share of a full stand that grows: a mask at 0.25
 carries about a quarter of the plants a mask at 1 does.

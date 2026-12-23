@@ -32,22 +32,30 @@ namespace engine::vegetation {
 		// two triangles between them, so roots meet the drawn surface.
 		class Ground {
 		  public:
-			explicit Ground(const scene::Terrain &terrain) : Recipe(terrain) {
+			Ground(const GeneratedGround &ground, const world::WorldPoint &zero)
+				: Recipe(ground.Recipe), Smooth(ground.Smooth), Zero(zero) {
+				if (Smooth) return;
 				Height =
 					scene::GeneratesGround(Recipe) ? scene::FindTerrainGenerator(Recipe.Generator) : nullptr;
 				Step =
 					static_cast<double>(Recipe.ChunkExtent) / std::max<uint32_t>(Recipe.ChunkResolution, 1);
 			}
 			bool Exists() const {
+				if (Smooth)
+					return Smooth->Height != nullptr ||
+						   (Smooth->Volume != nullptr && !Smooth->Volume->Empty());
 				return Height != nullptr && Step > 0.0;
 			}
 			// Remembers the corners under `area`. Dozens of sites share each, and
 			// working a height out is most of what a site costs.
 			void Hold(const PlacementArea &area) {
-				First[0] = static_cast<int64_t>(std::floor(area.Minimum.X / Step));
-				First[1] = static_cast<int64_t>(std::floor(area.Minimum.Y / Step));
-				const double wide = std::floor(area.Maximum.X / Step) - static_cast<double>(First[0]) + 3.0;
-				const double deep = std::floor(area.Maximum.Y / Step) - static_cast<double>(First[1]) + 3.0;
+				if (Smooth) return;
+				First[0] = static_cast<int64_t>(std::floor((area.Minimum.X + Zero.X) / Step));
+				First[1] = static_cast<int64_t>(std::floor((area.Minimum.Y + Zero.Z) / Step));
+				const double wide =
+					std::floor((area.Maximum.X + Zero.X) / Step) - static_cast<double>(First[0]) + 3.0;
+				const double deep =
+					std::floor((area.Maximum.Y + Zero.Z) / Step) - static_cast<double>(First[1]) + 3.0;
 				Wide = Deep = 0;
 				Held.clear();
 				if (!(wide * deep <= MAXIMUM_CORNERS)) return;
@@ -55,7 +63,15 @@ namespace engine::vegetation {
 				Deep = static_cast<int64_t>(deep);
 				Held.assign(static_cast<size_t>(Wide * Deep), std::numeric_limits<float>::quiet_NaN());
 			}
-			void At(double x, double z, PlantSite &site) {
+			// Puts a site on the ground at a place of the world, or says there is none.
+			bool At(double x, double z, PlantSite &site) {
+				if (Smooth) {
+					scene::TerrainFooting footing;
+					if (!scene::TerrainFootingAt(*Smooth, x, z, footing)) return false;
+					Set(site, x, footing.Height, z);
+					site.Normal = footing.Normal;
+					return true;
+				}
 				const double column = std::floor(x / Step);
 				const double row = std::floor(z / Step);
 				const auto u = static_cast<float>(x / Step - column);
@@ -71,11 +87,22 @@ namespace engine::vegetation {
 				const float height =
 					low ? a + alongX * u + alongZ * v : d - alongX * (1.0f - u) - alongZ * (1.0f - v);
 				const auto step = static_cast<float>(Step);
-				site.Position = {static_cast<float>(x), height, static_cast<float>(z)};
+				Set(site, x, height, z);
 				site.Normal = Vector3{-alongX / step, 1.0f, -alongZ / step}.Unit();
+				return true;
+			}
+			const world::WorldPoint &Origin() const {
+				return Zero;
 			}
 
 		  private:
+			void Set(PlantSite &site, double x, double y, double z) const {
+				site.Position = {
+					static_cast<float>(x - Zero.X),
+					static_cast<float>(y - Zero.Y),
+					static_cast<float>(z - Zero.Z)
+				};
+			}
 			float Sample(double column, double row) {
 				const int64_t x = static_cast<int64_t>(column) - First[0];
 				const int64_t z = static_cast<int64_t>(row) - First[1];
@@ -91,6 +118,8 @@ namespace engine::vegetation {
 			}
 
 			scene::Terrain Recipe;
+			std::optional<scene::TerrainSnapshot> Smooth;
+			world::WorldPoint Zero;
 			scene::TerrainHeightFunction Height = nullptr;
 			double Step = 1.0;
 			// A rectangle of the lattice, a corner not yet worked out being NaN.
@@ -107,11 +136,13 @@ namespace engine::vegetation {
 			uint64_t seed,
 			std::vector<PlantSite> &out
 		) {
+			// Cells are the world's, so a moved origin leaves every site its key.
 			const double cell = spacing;
-			const auto firstX = static_cast<int64_t>(std::floor(area.Minimum.X / cell));
-			const auto lastX = static_cast<int64_t>(std::floor(area.Maximum.X / cell));
-			const auto firstZ = static_cast<int64_t>(std::floor(area.Minimum.Y / cell));
-			const auto lastZ = static_cast<int64_t>(std::floor(area.Maximum.Y / cell));
+			const world::WorldPoint &zero = ground.Origin();
+			const auto firstX = static_cast<int64_t>(std::floor((area.Minimum.X + zero.X) / cell));
+			const auto lastX = static_cast<int64_t>(std::floor((area.Maximum.X + zero.X) / cell));
+			const auto firstZ = static_cast<int64_t>(std::floor((area.Minimum.Y + zero.Z) / cell));
+			const auto lastZ = static_cast<int64_t>(std::floor((area.Maximum.Y + zero.Z) / cell));
 			if (static_cast<double>(lastX - firstX + 1) * static_cast<double>(lastZ - firstZ + 1) >
 				MAXIMUM_SITES)
 				return;
@@ -123,10 +154,10 @@ namespace engine::vegetation {
 					// One site in each cell, kept off its edges so two seldom touch.
 					const double at = 0.12 + 0.76 * static_cast<double>(random.Unit());
 					const double across = 0.12 + 0.76 * static_cast<double>(random.Unit());
-					ground.At(
+					const bool stands = ground.At(
 						(static_cast<double>(x) + at) * cell, (static_cast<double>(z) + across) * cell, site
 					);
-					if (area.Contains(site.Position)) out.push_back(site);
+					if (stands && area.Contains(site.Position)) out.push_back(site);
 				}
 		}
 
@@ -193,15 +224,26 @@ namespace engine::vegetation {
 		);
 	}
 
+	uint64_t GeneratedGround::Signature() const {
+		return Smooth ? Combine(Smooth->Recipe, 1) : scene::TerrainRecipeSignature(Recipe);
+	}
+
+	GeneratedGround GroundOf(ecs::Store &store) {
+		GeneratedGround ground{scene::TerrainSettings(store), {}};
+		if (scene::HasSmoothTerrain(store)) ground.Smooth = scene::TerrainSnapshotOf(store);
+		return ground;
+	}
+
 	GatheredSites GatherGenerated(
-		const scene::Terrain &terrain,
+		const GeneratedGround &generated,
+		const world::WorldPoint &zero,
 		const PlacementArea &area,
 		const std::array<StratumDemand, STRATUM_COUNT> &demands,
 		uint64_t seed,
 		bool ground
 	) {
 		ENGINE_PROFILE("vegetation.sites-generated");
-		Ground height(terrain);
+		Ground height(generated, zero);
 		if (!height.Exists()) return {};
 		return EachStratum(
 			area, demands, seed, ground, [&](const auto &reach, float spacing, uint64_t own, auto &out) {

@@ -149,6 +149,7 @@ namespace engine::vegetation {
 	) {
 		Refit(store, role, *store.Get<VegetationLayer>(Layer), species);
 		WatchPaint(store);
+		WatchDigging(store);
 		WatchClearings(store);
 		// Before publishing, which waits for the chunks this finds solid.
 		if (moved || Unsurveyed) Survey(store, role, viewers);
@@ -271,11 +272,11 @@ namespace engine::vegetation {
 			return Refit(store, role, held, species);
 		}
 		const world::WorldPoint zero = world::WorldPointOf(store, {});
-		std::optional<scene::Terrain> ground;
+		std::optional<GeneratedGround> ground;
 		uint64_t groundSignature = 0;
 		if (!wanted.Mask.IsValid()) {
-			ground = scene::TerrainSettings(store);
-			groundSignature = scene::TerrainRecipeSignature(*ground);
+			ground = GroundOf(store);
+			groundSignature = ground->Signature();
 		}
 		const bool edited = Now == nullptr || !(wanted == Settings);
 		const bool shifted =
@@ -348,6 +349,24 @@ namespace engine::vegetation {
 		if (!Settings.Mask.IsValid()) return;
 		for (const core::AABB &box : Paint.Changes(store, Settings.Mask))
 			RecheckIn(box);
+	}
+
+	// Looks again at the chunks where smooth ground was dug or heaped up.
+	void LayerStream::WatchDigging(ecs::Store &store) {
+		const bool smooth = Now->Ground && Now->Ground->Smooth;
+		const auto before = std::exchange(Dug, smooth ? scene::TerrainSnapshotOf(store).Volume : nullptr);
+		if (before == Dug) return;
+		// Ground that has just become smooth, or no longer is, is a new generation.
+		if (before == nullptr || Dug == nullptr) return;
+		const float voxel = Now->Ground->Smooth->VoxelSize;
+		std::array<double, 2> low{};
+		std::array<double, 2> high{};
+		if (!scene::ChangedTerrainArea(*before, *Dug, voxel, low, high)) return;
+		const world::WorldPoint &zero = Now->Settings.Zero;
+		RecheckIn(
+			{{static_cast<float>(low[0] - zero.X), 0.0f, static_cast<float>(low[1] - zero.Z)},
+			 {static_cast<float>(high[0] - zero.X), 0.0f, static_cast<float>(high[1] - zero.Z)}}
+		);
 	}
 
 	void LayerStream::WatchClearings(ecs::Store &store) {
@@ -561,6 +580,8 @@ namespace engine::vegetation {
 			// A stroke marks more than it touches: the same sites under the same
 			// rules grow the same plants.
 			if (painted != nullptr && placed && HashSites(*painted, covers) == planting.Sites) return;
+			std::optional<GeneratedGround> ground = from->Ground;
+			if (ground && ground->Smooth) ground->Smooth->Volume = Dug;
 			planting.Working = true;
 			const std::atomic<bool> &cancelled = batch.Scope.CancelFlag();
 			batch.Places.push_back(
@@ -568,14 +589,17 @@ namespace engine::vegetation {
 				 from,
 				 covers,
 				 batch.Scope.Start(
-					 "vegetation.place", [from, area, frame, painted, covers, draws, &demands, &cancelled] {
+					 "vegetation.place",
+					 [from, area, frame, painted, ground, covers, draws, &demands, &cancelled] {
 						 if (painted != nullptr)
 							 return Place(*from, area, frame, *painted, covers, draws, cancelled);
 						 return Place(
 							 *from,
 							 area,
 							 frame,
-							 GatherGenerated(*from->Ground, area, demands, from->Settings.Seed, covers),
+							 GatherGenerated(
+								 *ground, from->Settings.Zero, area, demands, from->Settings.Seed, covers
+							 ),
 							 covers,
 							 draws,
 							 cancelled
