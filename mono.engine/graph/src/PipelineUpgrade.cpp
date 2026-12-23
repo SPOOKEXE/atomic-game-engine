@@ -269,7 +269,7 @@ namespace engine::graph {
 				split(node, "transparent");
 		}
 
-		// The default frame draws foliage and mesh particles into the surface planes
+		// The default frame draws foliage, impostors and mesh particles into the surface planes
 		// straight after the geometry pass, and a saved copy of an older one gains
 		// those passes with it.
 		void AddSurfacePasses(Upgrade &upgrade) {
@@ -300,6 +300,7 @@ namespace engine::graph {
 						written.push_back(Writes(plane->Target, port));
 				lines.insert(lines.end(), written.begin(), written.end());
 				upgrade.Insert(geometry.End, geometry, "foliage", "foliage", lines);
+				upgrade.Insert(geometry.End, geometry, "impostors", "impostors", lines);
 				upgrade.Insert(
 					geometry.End, geometry, "particle-meshes", "particle-meshes", std::move(lines)
 				);

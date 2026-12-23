@@ -859,6 +859,7 @@ namespace engine::render {
 			State->DrawOrder.resize(kept);
 			Prepared.OpaqueCount = opaqueKept;
 		}
+		ChoosePartImpostors();
 		Prepared.InstanceCount = static_cast<uint32_t>(State->DrawOrder.size());
 		return worldBounds;
 	}

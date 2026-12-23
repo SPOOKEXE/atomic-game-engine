@@ -156,7 +156,8 @@ TEST_CASE("an edge joins a reader to the node that wrote what it reads", "[graph
 	CHECK(Joined(graph, layout, "shadow", "surface-capture", "shadow"));
 	CHECK(Joined(graph, layout, "shadow", "deferred-lighting", "shadow"));
 	CHECK(Joined(graph, layout, "surface-capture", "mirror-overlay", "mirror-views"));
-	CHECK(Joined(graph, layout, "foliage", "particle-meshes", "albedo"));
+	CHECK(Joined(graph, layout, "foliage", "impostors", "albedo"));
+	CHECK(Joined(graph, layout, "impostors", "particle-meshes", "albedo"));
 	CHECK(Joined(graph, layout, "particle-meshes", "depth-linearise", "depth"));
 	CHECK(Joined(graph, layout, "particle-meshes", "decals", "normal"));
 	CHECK(Joined(graph, layout, "decals", "deferred-lighting", "normal"));

@@ -116,7 +116,7 @@ namespace engine::render {
 		SurfaceBakes,
 		FoliagePlantsUploaded,
 		FoliagePlantsTested,
-		FoliageImpostorBakes,
+		ImpostorBakes,
 		PortalImportUploads,
 		PortalImportUploadBytes,
 

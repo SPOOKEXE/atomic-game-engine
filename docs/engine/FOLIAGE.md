@@ -76,7 +76,8 @@ Windows, Engine, Foliage opens the brush.
 A dab plants the level it points at. Under a roof, a bridge or in a cave it stays
 under what is overhead, and it plants neither inside solid parts nor below them. In
 the open, ground up to half a radius above the point belongs to the dab too, so a
-wide brush beside a low roof also plants the roof.
+wide brush beside a low roof also plants the roof. Under a roof that slopes with the
+ground, one dab covers less on the uphill side. Another dab further up fills it.
 
 A field holds up to 1,048,576 plants in 2,048 batches. The panel says so when a
 stroke did not fit.
@@ -132,6 +133,12 @@ Levels start at the species' `Lod1Distance` and so on, for a plant of scale one.
 Zero derives them from the plant's size: 9, 24 and 60 times its longest side.
 A plant between two levels is drawn as both, each with the pixels the other
 leaves, so nothing pops.
+
+Past its last mesh a plant is drawn as its impostor, one square that looks like the
+plant from every side. That starts where the last mesh would have more triangles
+than its size on the screen is worth, or at the species' `ImpostorDistance`, and
+minus one never does it. A species whose impostor would not look like it, such as a
+bare tree, keeps its last mesh. See [Impostors](IMPOSTORS.md).
 
 Mirrors, surface cameras, flat doorways and the pictures inside a wormhole's
 mouth show plants too, culled and levelled for their own eye and lit like the
