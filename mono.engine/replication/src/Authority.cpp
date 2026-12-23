@@ -3081,10 +3081,19 @@ namespace engine::replication {
 	}
 
 	namespace {
-		// The block of an entity's index, and its place in that.
-		std::pair<uint32_t, uint32_t> PoseSeatOf(ecs::Entity entity) {
+		constexpr uint32_t POSE_PAGE = 1024;
+
+		// Where `PoseSlotOf` has an entity's index.
+		struct PoseSeat {
+			uint32_t Block = 0;
+			uint32_t Page = 0;
+			uint32_t Index = 0;
+		};
+
+		PoseSeat PoseSeatOf(ecs::Entity entity) {
 			const uint32_t index = static_cast<uint32_t>(entity.Id);
-			return {index >> ecs::SparseSet::BLOCK_BITS, index % ecs::SparseSet::BLOCK_INDICES};
+			const uint32_t within = index % ecs::SparseSet::BLOCK_INDICES;
+			return {index >> ecs::SparseSet::BLOCK_BITS, within / POSE_PAGE, within % POSE_PAGE};
 		}
 	}
 
@@ -3094,11 +3103,13 @@ namespace engine::replication {
 		Client::PoseSent sent;
 		sent.Code = code;
 
-		const auto [block, index] = PoseSeatOf(entity);
-		if (client.PoseSlotOf.size() <= block) client.PoseSlotOf.resize(block + size_t{1});
-		std::vector<uint32_t> &slots = client.PoseSlotOf[block];
-		if (slots.size() <= index) slots.resize(index + size_t{1}, NO_POSE);
-		uint32_t &held = slots[index];
+		const PoseSeat seat = PoseSeatOf(entity);
+		if (client.PoseSlotOf.size() <= seat.Block) client.PoseSlotOf.resize(seat.Block + size_t{1});
+		auto &pages = client.PoseSlotOf[seat.Block];
+		if (pages.size() <= seat.Page) pages.resize(seat.Page + size_t{1});
+		std::vector<uint32_t> &page = pages[seat.Page];
+		if (page.empty()) page.assign(POSE_PAGE, NO_POSE);
+		uint32_t &held = page[seat.Index];
 		if (held == NO_POSE) {
 			if (!client.FreePoseSlots.empty()) {
 				held = client.FreePoseSlots.back();
@@ -3132,9 +3143,11 @@ namespace engine::replication {
 
 	void Authority::ReleasePoses(Client &client, std::span<const ecs::Entity> entities) {
 		for (const ecs::Entity entity : entities) {
-			const auto [block, index] = PoseSeatOf(entity);
-			if (block >= client.PoseSlotOf.size() || index >= client.PoseSlotOf[block].size()) continue;
-			const uint32_t slot = std::exchange(client.PoseSlotOf[block][index], NO_POSE);
+			const PoseSeat seat = PoseSeatOf(entity);
+			if (seat.Block >= client.PoseSlotOf.size()) continue;
+			auto &pages = client.PoseSlotOf[seat.Block];
+			if (seat.Page >= pages.size() || pages[seat.Page].empty()) continue;
+			const uint32_t slot = std::exchange(pages[seat.Page][seat.Index], NO_POSE);
 			if (slot == NO_POSE) continue;
 			client.PoseSlots[slot] = Client::PoseSlot{};
 			client.FreePoseSlots.push_back(slot);

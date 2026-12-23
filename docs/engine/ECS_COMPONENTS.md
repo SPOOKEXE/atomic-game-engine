@@ -377,6 +377,7 @@ state until v0.19.
 | `scene.NumberValue` | 8 | 8 | yes | yes | . | . | . | The double-precision number stored by a `NumberValue` instance. |
 | `scene.ObjectValue` | 8 | 8 | yes | yes | . | . | . | The entity reference stored by an `ObjectValue` instance. |
 | `scene.ObservationTrace` | 8 | 8 | yes | . | . | . | . | Optional caller-chosen id stamped on observation records about this body. It travels with the body through wormholes, so one id follows a player across worlds and processes. |
+| `scene.OfferedPiles` | 24 | 8 | yes | . | . | . | . | Piles over a border that go to another shard at the end of this tick. Never saved. |
 | `scene.OutsideWorld` | 0 | 1 | . | . | . | . | yes | Tag on an instance that is not `Workspace` or below it. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated. |
 | `scene.ParkedMotion` | 64 | 8 | yes | . | . | . | yes | Resource: which moving bodies physics leaves out of the tick under way because their region is over its quota, so gravity does not speed them up either. Empty between ticks. |
 | `scene.ParticleCollisionLog` | 88 | 8 | . | . | . | . | yes | Recent `PhysicalParticleField` hits, appended by `particles.physical` and read by each script runtime past its own cursor as `OnParticleCollision`. Bounded, local to each machine, never saved or replicated. |
@@ -432,13 +433,15 @@ state until v0.19.
 | `scene.ShaderLens` | 32 | 4 | yes | . | . | . | . | A placed spherical HDR image-warp region. It only bends what is behind it and adds no colour. Its lens shader name and numeric controls are authored world data; the renderer resolves a bounded value snapshot before presentation. |
 | `scene.ShaderSource` | 40 | 8 | yes | . | . | . | . | The fragment-stage GLSL a `ShaderScript` holds, verbatim and not interned, with a revision bumped on every write so a compiler knows when to rebuild. |
 | `scene.ShapedColliders` | 248 | 8 | yes | . | . | . | yes | Resource: the colliders whose shape is built from an editable mesh, and the geometry wanted as a compound, kept from what changed. Derived from the colliders. Never saved or sent. |
+| `scene.ShardBirth` | 4 | 4 | yes | yes | . | . | yes | On a `Player` of a distributed world from the end of one character until the next one stands: how far the way over the home shard is, which makes it. Saved and never sent to a client. |
 | `scene.ShardCommons` | 376 | 8 | yes | . | . | . | . | Resource: the instances outside cells and the players this shard tells the others about, and what changed of them. Neither saved nor sent. |
 | `scene.ShardGhost` | 8 | 4 | yes | yes | . | . | . | On every instance of a copy that a shard holds of what is past its border: the shard that has the real one. Saved and never sent. |
+| `scene.ShardGuest` | 24 | 8 | yes | yes | . | . | . | On the root of a subtree another shard simulates here because it touches bodies of this shard. It goes home once it has touched none of them for a second. |
 | `scene.ShardNeighbours` | 104 | 8 | yes | . | . | . | . | Resource: what a shard last told and heard from each of its neighbours about what is near the border. Neither saved nor sent. |
 | `scene.ShardPassenger` | 88 | 8 | yes | yes | . | . | yes | On a `Player` in a shard: the secret its client claims it with in the next shard, whether the client can go there yet, and the last input it had. Saved and never sent. |
-| `scene.ShardPlayers` | 56 | 8 | yes | . | . | . | . | Resource: players who came from or went to another shard, so a script hears of each of them once. Saved and never sent. |
+| `scene.ShardPlayers` | 32 | 8 | yes | . | . | . | . | Resource: players who came from or went to another shard, so a script hears of each of them once. Saved and never sent. |
 | `scene.Simulated` | 0 | 1 | . | . | . | . | yes | Tag meaning physics owns this body's motion. `Anchored = false` adds it and `Anchored = true` removes it; every dynamic query filters on its presence. |
-| `scene.SimulatedSubtrees` | 504 | 8 | yes | . | . | . | yes | Resource: the subtrees that simulate, which of them joints connect, and the cell list they are checked against. Derived from the tree. Never saved or sent. |
+| `scene.SimulatedSubtrees` | 552 | 8 | yes | . | . | . | yes | Resource: the subtrees that simulate, which of them joints connect, and the cell list they are checked against. Derived from the tree. Never saved or sent. |
 | `scene.Skeleton` | 12 | 4 | yes | . | . | . | . | On a skinned drawable: what the file called the rig, and how many palette slots the mesh's vertex joint indices may name. `Bone` rows under it are the joints. |
 | `scene.SkinContact` | 56 | 4 | yes | . | . | . | . | Makes its parent part's skin dent where contactors press it: softness, falloff, rim bulge, recovery, self contact and the pressure and memory channels it writes. |
 | `scene.SkinContactLog` | 32 | 8 | . | . | . | . | yes | Resource: contactors that began touching a SkinContact, numbered so every script runtime fires `Touched` once for each. Not saved. |
@@ -534,7 +537,7 @@ state until v0.19.
 | `scene.WheelState` | 64 | 8 | yes | yes | . | . | yes | What physics last found of a wheel: what it stands on, how far it is turned, how fast it rolls, what its suspension carries and how much it slips. Not sent to clients. |
 | `scene.WorldBounds` | 4 | 4 | yes | yes | . | . | yes | Resource: how far the world reaches from the origin on each axis. Camera framing, the bounce loop and wire quantisation all read it. |
 | `scene.WorldMembershipMemo` | 112 | 8 | yes | . | . | . | yes | Resource: what `SyncWorldMembership` last compared the tree against. Saves nothing and loads empty, so the first sync after a load walks the tree. |
-| `scene.WorldShard` | 248 | 8 | yes | . | . | . | yes | Resource: which shard of a distributed world this is and who owns every cell. Saved and never sent. |
+| `scene.WorldShard` | 256 | 8 | yes | . | . | . | yes | Resource: which shard of a distributed world this is and who owns every cell. Saved and never sent. |
 | `scene.Wormhole` | 48 | 8 | yes | . | yes | . | . | One wormhole mouth: the other mouth it pairs with (this one is side A), the far world's name (which makes the other mouth a stand-in for that world's), the mouth shape and size, and the throat's depth, squash, rim softness and lens radius. Resolved into a bounded pair snapshot the renderer lenses and captures from. |
 | `scene.WormholeCrossingLog` | 32 | 8 | . | . | . | . | yes | The authority protocol steps (Offer, Commit, Cancel) recorded at throat centres since the last read, capped so an unread log stays bounded. |
 | `scene.WormholeFarCasts` | 2320 | 8 | . | . | yes | . | yes | Camera-arm pieces past a cross-world mouth that a world's scripts asked to be cast in the far world, and the host's answers from the last frame. |
@@ -570,7 +573,7 @@ state until v0.19.
 | `script.Program` | 40 | 8 | yes | . | . | . | yes | The mirrored text of the source a client-runnable script points at, with the path it was read for as the freshness key. Written only by the mirror pass. |
 | `script.RemoteTraffic` | 264 | 8 | yes | . | . | . | yes | Per-world singleton queues of `RemoteEvent` calls: a client's requests, the authority's pushes for each player, and arrivals no script listens to yet. A restored world starts with none. |
 | `script.ScriptClock` | 24 | 8 | yes | yes | . | . | yes | Per-world singleton script clock: the update rate, simulated time owed but not yet spent, and which world tick was last observed. |
-| `script.ShardCalls` | 96 | 8 | yes | . | . | . | yes | Per-world singleton remote calls of a split world on their way to another shard, and how many of each other shard's were heard. Never saved, so a shard that dies loses the ones it held. |
+| `script.ShardCalls` | 144 | 8 | yes | . | . | . | yes | Per-world singleton remote calls of a split world on their way to another shard, and how many of each other shard's were heard. Never saved, so a shard that dies loses the ones it held. |
 | `script.SourceCache` | 40 | 8 | yes | . | . | . | yes | Per-world singleton table of script text keyed by asset path, in the order programs were first set, with a write counter that makes noticing a change cheap. |
 | `script.SourceRoot` | 32 | 8 | . | . | . | . | yes | Per-world singleton folder that relative script source paths are read from on a cache miss, set from a Rojo project file's folder. |
 | `script.TeleportBaggage` | 64 | 8 | yes | . | . | . | yes | Per-client singleton of what a leaving client keeps: the chosen and arrived teleport guis and the SetTeleportSetting values. The host copies it into the world the client arrives in. |
@@ -636,4 +639,4 @@ state until v0.19.
 
 ---
 
-532 components registered by the engine, 0 without a description.
+535 components registered by the engine, 0 without a description.
