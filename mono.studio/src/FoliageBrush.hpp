@@ -51,7 +51,7 @@ namespace studio {
 	};
 
 	// Drops every point straight down for `reach` metres. Nothing where there is no
-	// ground.
+	// ground, or where the point is inside something solid.
 	using FoliageGroundUnder = std::function<
 		std::vector<std::optional<FoliageGround>>(std::span<const engine::core::Vector3> from, float reach)>;
 
@@ -71,8 +71,11 @@ namespace studio {
 	// The plants a scatter dab adds round a world point.
 	//
 	// Every spot of ground is decided by the seed and its place alone, so the edge
-	// of one dab and the start of the next agree.
+	// of one dab and the start of the next agree. Points are dropped from half the
+	// headroom over the ground that `at` is part of, so a dab under a roof, a bridge
+	// or in a cave stays under it.
 	//
+	// @param headroom Free metres above `at`. A radius or more is open sky.
 	// @param standing The field's batches. Plants of the same species keep their
 	//                 distance from the new ones.
 	std::vector<engine::scene::FoliageInstance> ScatterFoliage(
@@ -80,7 +83,8 @@ namespace studio {
 		engine::core::Name name,
 		const engine::core::CFrame &field,
 		std::span<const engine::scene::FoliageBatch> standing,
-		const engine::core::Vector3 &centre,
+		const FoliageGround &at,
+		float headroom,
 		const FoliageBrushSettings &settings,
 		const FoliageGroundUnder &ground
 	);
@@ -104,13 +108,25 @@ namespace studio {
 			std::vector<engine::scene::FoliageBatch> Before;
 			size_t Added = 0;
 			size_t Erased = 0;
+			// Whether the field had no room for some of it.
+			bool Refused = false;
+
+			// What the panel says of it, or nothing when it did nothing.
+			std::string Describe() const;
 		} Held;
 	};
 
+	// What one dab did.
+	struct FoliageDab {
+		size_t Added = 0;
+		size_t Erased = 0;
+		// Whether there were plants to add and the field took none of them, because
+		// they would pass the most plants or batches a field holds.
+		bool Refused = false;
+	};
+
 	// Makes one dab of a stroke in the world.
-	//
-	// @return Plants added, and plants erased.
-	std::pair<size_t, size_t> DabFoliage(
+	FoliageDab DabFoliage(
 		engine::ecs::Store &store,
 		engine::ecs::Entity field,
 		engine::ecs::Entity species,

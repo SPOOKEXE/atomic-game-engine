@@ -90,7 +90,7 @@ TEST_CASE("a foliage stroke plants the ground once and undo takes it back", "[st
 		studio::FoliageBrushSettings brush;
 		brush.Radius = 12.0f;
 		const auto dab = [&](Entity species, const Vector3 &at) {
-			std::pair<size_t, size_t> did;
+			studio::FoliageDab did;
 			universe.Enter(world, [&](Store &store) {
 				did = studio::DabFoliage(store, field, species, {at, {0.0f, 1.0f, 0.0f}}, brush);
 			});
@@ -102,7 +102,7 @@ TEST_CASE("a foliage stroke plants the ground once and undo takes it back", "[st
 			return out;
 		};
 
-		const size_t first = dab(pine, {}).first;
+		const size_t first = dab(pine, {}).Added;
 		// A disc of 24 m holds between a loose and a tight packing of 2 m discs.
 		CHECK(first > 60);
 		CHECK(first < 131);
@@ -116,9 +116,9 @@ TEST_CASE("a foliage stroke plants the ground once and undo takes it back", "[st
 		}
 		// Over the same ground again adds nothing, another kind grows between, and
 		// a neighbouring dab keeps the distance across the edge.
-		CHECK(dab(pine, {}).first == 0);
-		CHECK(dab(fern, {}).first > first);
-		CHECK(dab(pine, {10.0f, 0.0f, 0.0f}).first > 0);
+		CHECK(dab(pine, {}).Added == 0);
+		CHECK(dab(fern, {}).Added > first);
+		CHECK(dab(pine, {10.0f, 0.0f, 0.0f}).Added > 0);
 		std::vector<Vector3> pines;
 		universe.Enter(world, [&](Store &store) {
 			for (const auto &batch : store.Get<FoliageField>(field)->Batches)
@@ -133,8 +133,8 @@ TEST_CASE("a foliage stroke plants the ground once and undo takes it back", "[st
 		CHECK(nearest > 1.99f);
 
 		// Nothing in the air and nothing on the cliff.
-		CHECK(dab(pine, {0.0f, 0.0f, 300.0f}).first == 0);
-		CHECK(dab(pine, {90.0f, 0.0f, 0.0f}).first == 0);
+		CHECK(dab(pine, {0.0f, 0.0f, 300.0f}).Added == 0);
+		CHECK(dab(pine, {90.0f, 0.0f, 0.0f}).Added == 0);
 		universe.Enter(world, [&](Store &store) {
 			store.GetMutable<FoliageSpecies>(pine)->MaximumSlope = 80.0f;
 			store.GetMutable<FoliageSpecies>(pine)->AlignToGround = 1.0f;
@@ -143,7 +143,7 @@ TEST_CASE("a foliage stroke plants the ground once and undo takes it back", "[st
 		universe.Enter(world, [&](Store &store) {
 			const Vector3 lean = CFrame::Angles(0.0f, 0.0f, 1.0f).VectorToWorldSpace({0.0f, 1.0f, 0.0f});
 			const size_t before = Standing(store, field).size();
-			CHECK(studio::DabFoliage(store, field, pine, {{90.0f, 0.0f, 0.0f}, lean}, brush).first == 1);
+			CHECK(studio::DabFoliage(store, field, pine, {{90.0f, 0.0f, 0.0f}, lean}, brush).Added == 1);
 			const auto now = Standing(store, field);
 			REQUIRE(now.size() == before + 1);
 			const auto leans = std::ranges::count_if(now, [&](const CFrame &plant) {
@@ -158,10 +158,10 @@ TEST_CASE("a foliage stroke plants the ground once and undo takes it back", "[st
 		universe.Enter(world, [&](Store &store) { was = store.Get<FoliageField>(field)->Batches; });
 		brush.Mode = studio::FoliageBrushMode::Erase;
 		brush.Radius = 5.0f;
-		const size_t gone = dab(pine, {}).second;
+		const size_t gone = dab(pine, {}).Erased;
 		CHECK(gone > 5);
 		brush.OnlySpecies = false;
-		CHECK(dab(pine, {}).second > gone);
+		CHECK(dab(pine, {}).Erased > gone);
 		universe.Enter(world, [&](Store &store) {
 			CHECK(commands.RecordFoliage(store, world, field, was, "Erase foliage"));
 			CHECK_FALSE(commands.RecordFoliage(
@@ -180,15 +180,116 @@ TEST_CASE("a foliage stroke plants the ground once and undo takes it back", "[st
 			REQUIRE(engine::scene::SetFoliageBatches(store, field, {}));
 		});
 		brush = {.Radius = 12.0f};
-		const size_t full = dab(fern, {}).first;
+		const size_t full = dab(fern, {}).Added;
 		universe.Enter(world, [&](Store &store) {
 			REQUIRE(engine::scene::SetFoliageBatches(store, field, {}));
 		});
 		brush.Density = 0.3f;
-		const size_t thin = dab(fern, {}).first;
+		const size_t thin = dab(fern, {}).Added;
 		CHECK(thin > full / 4);
 		CHECK(thin < full * 3 / 4);
-		CHECK(dab(fern, {}).first == 0);
+		CHECK(dab(fern, {}).Added == 0);
+	}
+	engine::parallel::Jobs::Stop();
+}
+
+TEST_CASE("a foliage dab stays on the level it points at", "[studio][foliage]") {
+	engine::parallel::Jobs::Start(1);
+	engine::game::RegisterGameClasses();
+	engine::physics::RegisterPhysicsComponents();
+	{
+		engine::world::Universe universe;
+		const auto world = universe.Create({.Name = Name("Village")});
+		universe.Enter(world, [&](Store &store) {
+			engine::physics::PreparePhysicsWorld(store);
+			const Entity workspace = engine::scene::InstallServices(store);
+			const auto slab = [&](CFrame frame, Vector3 size) {
+				const Entity part = Make(store, "Part", "Slab", workspace);
+				store.GetMutable<engine::scene::Transform>(part)->Frame = frame;
+				REQUIRE(store.SetProperty(part, Name("Size"), &size, sizeof(size)));
+				const bool still = true;
+				REQUIRE(store.SetProperty(part, Name("Anchored"), &still, sizeof(still)));
+			};
+			// A street: a roof on nothing, a bridge that is narrower than the brush, a
+			// house of solid stone, and a hill with a flat roof over it. Each far from
+			// the others, all on ground at zero.
+			slab(CFrame(Vector3{0.0f, -1.0f, 0.0f}), {200.0f, 2.0f, 60.0f});
+			slab(CFrame(Vector3{-60.0f, 4.0f, 0.0f}), {30.0f, 0.4f, 30.0f});
+			slab(CFrame(Vector3{0.0f, 3.0f, 0.0f}), {6.0f, 0.4f, 40.0f});
+			slab(CFrame(Vector3{60.0f, 4.0f, 0.0f}), {6.0f, 8.0f, 6.0f});
+			CFrame hill = CFrame::Angles(0.0f, 0.0f, 0.35f);
+			const Vector3 lean = hill.VectorToWorldSpace({0.0f, 1.0f, 0.0f});
+			hill.Position = Vector3{0.0f, 0.0f, 200.0f} - lean;
+			slab(hill, {60.0f, 2.0f, 60.0f});
+			slab(CFrame(Vector3{0.0f, 5.2f, 200.0f}), {60.0f, 0.4f, 60.0f});
+
+			const Entity field = Make(store, "FoliageField", "Wood", workspace);
+			const Entity fern = Make(store, "FoliageSpecies", "Fern", field);
+			store.GetMutable<FoliageSpecies>(fern)->Spacing = 1.0f;
+			store.GetMutable<FoliageSpecies>(fern)->Sink = 0.0f;
+			const studio::FoliageBrushSettings brush{.Radius = 10.0f};
+			const auto dab = [&](const Vector3 &at, const Vector3 &normal = {0.0f, 1.0f, 0.0f}) {
+				REQUIRE(engine::scene::SetFoliageBatches(store, field, {}));
+				const auto did = studio::DabFoliage(store, field, fern, {at, normal}, brush);
+				CHECK_FALSE(did.Refused);
+				const std::vector<CFrame> out = Standing(store, field);
+				CHECK(out.size() == did.Added);
+				return out;
+			};
+			const auto low = [](const CFrame &plant) { return std::abs(plant.Position.Y) < 0.05f; };
+
+			// The open ground says how many plants a whole dab is.
+			const size_t whole = dab({30.0f, 0.0f, 0.0f}).size();
+			CHECK(whole > 150);
+			for (const Vector3 &under : {Vector3{-60.0f, 0.0f, 0.0f}, Vector3{0.0f, 0.0f, 0.0f}}) {
+				const std::vector<CFrame> plants = dab(under);
+				INFO("under " << under.X);
+				CHECK(std::ranges::all_of(plants, low));
+				CHECK(plants.size() > whole * 9 / 10);
+			}
+			// From above the same brush plants the roof.
+			const std::vector<CFrame> roof = dab({-60.0f, 4.2f, 0.0f});
+			CHECK(roof.size() > whole * 9 / 10);
+			CHECK(std::ranges::none_of(roof, low));
+			// Beside the house: neither on it nor in it.
+			const std::vector<CFrame> beside = dab({54.0f, 0.0f, 0.0f});
+			CHECK(beside.size() > whole / 2);
+			CHECK(std::ranges::all_of(beside, low));
+			CHECK(std::ranges::none_of(beside, [](const CFrame &plant) {
+				return std::abs(plant.Position.X - 60.0f) < 3.0f && std::abs(plant.Position.Z) < 3.0f;
+			}));
+			// Up and down the hill, and never on what is over it.
+			const std::vector<CFrame> slope = dab({0.0f, 0.0f, 200.0f}, lean);
+			CHECK(slope.size() > whole * 9 / 10);
+			CHECK(std::ranges::all_of(slope, [&](const CFrame &plant) {
+				return std::abs((plant.Position - Vector3{0.0f, 0.0f, 200.0f}).Dot(lean)) < 0.05f;
+			}));
+			// A stone in the middle that leans does not tilt the ground round it.
+			CHECK(dab({30.0f, 0.0f, 0.0f}, lean).size() == whole);
+
+			// A field with no room left says so, and keeps what it has.
+			std::vector<engine::scene::FoliageInstance> many(
+				engine::scene::MAX_FOLIAGE_BATCH_INSTANCES,
+				engine::scene::MakeFoliageInstance(CFrame(Vector3{0.0f, 0.0f, 0.0f}), 1.0f)
+			);
+			const std::vector<engine::scene::FoliageBatch> full(
+				engine::scene::MAX_FOLIAGE_INSTANCES / engine::scene::MAX_FOLIAGE_BATCH_INSTANCES,
+				engine::scene::MakeFoliageBatch(Name("Fern"), std::move(many))
+			);
+			REQUIRE(engine::scene::SetFoliageBatches(store, field, full));
+			const auto refused =
+				studio::DabFoliage(store, field, fern, {{30.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}}, brush);
+			CHECK(refused.Refused);
+			CHECK(refused.Added == 0);
+			CHECK(engine::scene::FoliageCount(store, field) == engine::scene::MAX_FOLIAGE_INSTANCES);
+
+			studio::FoliageBrushPanel::Stroke stroke;
+			CHECK(stroke.Describe().empty());
+			stroke.Refused = true;
+			CHECK(stroke.Describe().starts_with("This field is full"));
+			stroke.Added = 12;
+			CHECK(stroke.Describe().starts_with("12 planted. This field is full"));
+		});
 	}
 	engine::parallel::Jobs::Stop();
 }

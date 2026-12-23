@@ -75,10 +75,8 @@ namespace studio {
 					stroke.Added != 0 ? "Paint foliage" : "Erase foliage"
 				);
 		});
-		if (!changed) return;
-		MarkModified();
-		panel.Status = stroke.Added != 0 ? std::to_string(stroke.Added) + " planted"
-										 : std::to_string(stroke.Erased) + " erased";
+		if (changed) MarkModified();
+		if (changed || stroke.Refused) panel.Status = stroke.Describe();
 	}
 
 	void Editor::DrawFoliagePanel() {
@@ -230,9 +228,12 @@ namespace studio {
 								(*panel.Held.Last - under->Position).Magnitude() > settings.Radius * 0.25f);
 			if (!moved) return;
 			panel.Held.Last = under->Position;
-			const auto [added, erased] = DabFoliage(store, panel.Held.Field, panel.Species, *under, settings);
-			panel.Held.Added += added;
-			panel.Held.Erased += erased;
+			const FoliageDab dab = DabFoliage(store, panel.Held.Field, panel.Species, *under, settings);
+			panel.Held.Added += dab.Added;
+			panel.Held.Erased += dab.Erased;
+			panel.Held.Refused |= dab.Refused;
+			// At once, because a stroke into a full field shows nothing else.
+			if (dab.Refused) panel.Status = panel.Held.Describe();
 		});
 		if (!under || viewport >= Overlays.size() || Overlays[viewport].List == nullptr) return;
 

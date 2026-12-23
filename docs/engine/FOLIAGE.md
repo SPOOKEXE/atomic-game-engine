@@ -73,6 +73,14 @@ Windows, Engine, Foliage opens the brush.
 | Place | One plant for a click. |
 | Erase | Takes plants away: the picked species, or every one with the box unticked. |
 
+A dab plants the level it points at. Under a roof, a bridge or in a cave it stays
+under what is overhead, and it plants neither inside solid parts nor below them. In
+the open, ground up to half a radius above the point belongs to the dab too, so a
+wide brush beside a low roof also plants the roof.
+
+A field holds up to 1,048,576 plants in 2,048 batches. The panel says so when a
+stroke did not fit.
+
 Plants stand on what a raycast in a script would hit, so the ground needs
 `CanQuery`. Plants of one species keep their distance from each other and none from
 other species, so grass grows under trees. The same seed strews the same ground the

@@ -82,9 +82,17 @@ namespace studio {
 			engine::physics::RaycastBatch(store, rays, {}, hits);
 			std::vector<std::optional<FoliageGround>> out(rays.size());
 			for (size_t at = 0; at < hits.size(); at++)
-				if (hits[at]) out[at] = FoliageGround{hits[at]->Position, hits[at]->Normal};
+				if (hits[at] && hits[at]->Distance > 0.0f)
+					out[at] = FoliageGround{hits[at]->Position, hits[at]->Normal};
 			return out;
 		};
+	}
+
+	std::string FoliageBrushPanel::Stroke::Describe() const {
+		constexpr const char *FULL = "This field is full. Erase some plants or paint into another field";
+		if (Added != 0) return std::to_string(Added) + " planted" + (Refused ? std::string(". ") + FULL : "");
+		if (Erased != 0) return std::to_string(Erased) + " erased";
+		return Refused ? FULL : "";
 	}
 
 	FoliageInstance StandFoliage(
@@ -113,10 +121,12 @@ namespace studio {
 		engine::core::Name name,
 		const CFrame &field,
 		std::span<const FoliageBatch> standing,
-		const Vector3 &centre,
+		const FoliageGround &at,
+		float headroom,
 		const FoliageBrushSettings &settings,
 		const FoliageGroundUnder &ground
 	) {
+		const Vector3 &centre = at.Position;
 		const float radius = std::max(settings.Radius, 0.0f);
 		const float apart = std::max(species.Spacing, 0.05f);
 
@@ -149,6 +159,17 @@ namespace studio {
 			uint64_t Order;
 			uint64_t Key;
 			Vector3 At;
+			// How low its ground may be.
+			float Lowest;
+		};
+		// The ground goes on as it lies here, more or less: it may rise by half the
+		// headroom and drop by a radius. A normal of one stone in the middle tilts
+		// neither the start on its low side nor the end on its high side.
+		const float lift = std::max(std::min(headroom, radius) * 0.5f, 0.02f);
+		const float ceiling = headroom < radius ? std::max(headroom * 0.95f, lift) : radius * 2.0f;
+		const auto rises = [&](float x, float z) {
+			const float along = -(at.Normal.X * (x - centre.X) + at.Normal.Z * (z - centre.Z));
+			return std::clamp(along / std::max(at.Normal.Y, 0.01f), -radius, radius);
 		};
 		std::vector<Place> places;
 		const auto low = [&](float along) {
@@ -162,13 +183,18 @@ namespace studio {
 				const uint64_t key = PlaceKey(x, z) * 0xD6E8FEB86659FD93ull + settings.Seed;
 				Dice dice{key};
 				if (dice() >= settings.Density) continue;
-				const Vector3 at{
-					(static_cast<float>(x) + dice()) * square,
-					centre.Y + radius,
-					(static_cast<float>(z) + dice()) * square
+				Vector3 from{
+					(static_cast<float>(x) + dice()) * square, 0.0f, (static_cast<float>(z) + dice()) * square
 				};
-				if (std::hypot(at.X - centre.X, at.Z - centre.Z) > radius) continue;
-				places.push_back({static_cast<uint64_t>(dice() * static_cast<float>(1u << 24)), key, at});
+				if (std::hypot(from.X - centre.X, from.Z - centre.Z) > radius) continue;
+				const float rise = rises(from.X, from.Z);
+				from.Y = centre.Y + std::min(std::max(rise, 0.0f) + lift, ceiling);
+				places.push_back(
+					{static_cast<uint64_t>(dice() * static_cast<float>(1u << 24)),
+					 key,
+					 from,
+					 centre.Y + std::min(rise, 0.0f) - radius}
+				);
 			}
 		std::ranges::sort(places, {}, [](const Place &place) { return std::pair(place.Order, place.Key); });
 
@@ -176,23 +202,25 @@ namespace studio {
 		from.reserve(places.size());
 		for (const Place &place : places)
 			from.push_back(place.At);
-		// As far below the middle as above it, so a brush on a slope covers it.
-		const std::vector<std::optional<FoliageGround>> found = ground(from, radius * 2.0f);
+		const std::vector<std::optional<FoliageGround>> found = ground(from, radius * 4.0f);
 
 		const float level =
 			std::cos(std::clamp(species.MaximumSlope, 0.0f, 180.0f) * std::numbers::pi_v<float> / 180.0f);
 		std::vector<FoliageInstance> out;
-		for (size_t at = 0; at < places.size() && at < found.size(); at++) {
-			if (!found[at] || found[at]->Normal.Y < level || neighbours.Crowds(found[at]->Position)) continue;
-			neighbours.Add(found[at]->Position);
+		for (size_t place = 0; place < places.size() && place < found.size(); place++) {
+			const std::optional<FoliageGround> &spot = found[place];
+			if (!spot || spot->Position.Y < places[place].Lowest || spot->Normal.Y < level ||
+				neighbours.Crowds(spot->Position))
+				continue;
+			neighbours.Add(spot->Position);
 			out.push_back(
-				StandFoliage(species, field, *found[at], static_cast<uint32_t>(places[at].Key >> 16))
+				StandFoliage(species, field, *spot, static_cast<uint32_t>(places[place].Key >> 16))
 			);
 		}
 		return out;
 	}
 
-	std::pair<size_t, size_t> DabFoliage(
+	FoliageDab DabFoliage(
 		Store &store,
 		Entity field,
 		Entity species,
@@ -207,8 +235,7 @@ namespace studio {
 		if (settings.Mode == FoliageBrushMode::Erase) {
 			if (settings.OnlySpecies && look == nullptr) return {};
 			return {
-				0,
-				engine::scene::EraseFoliage(
+				.Erased = engine::scene::EraseFoliage(
 					store,
 					field,
 					at.Position,
@@ -231,18 +258,26 @@ namespace studio {
 			);
 			plants.push_back(StandFoliage(kind, frame, at, seed + settings.Seed));
 		} else {
+			const FoliageGroundUnder ground = FoliageGroundOf(store);
+			const auto over = engine::physics::Raycast(
+				store,
+				engine::core::Ray(at.Position + at.Normal * 0.02f, Vector3{0.0f, 1.0f, 0.0f}),
+				settings.Radius
+			);
 			plants = ScatterFoliage(
 				kind,
 				name,
 				frame,
 				store.Get<engine::scene::FoliageField>(field)->Batches,
-				at.Position,
+				at,
+				over ? over->Distance : settings.Radius,
 				settings,
-				FoliageGroundOf(store)
+				ground
 			);
 		}
 		const size_t count = plants.size();
-		if (count == 0 || !engine::scene::AddFoliage(store, field, name, std::move(plants))) return {};
-		return {count, 0};
+		if (count == 0) return {};
+		if (!engine::scene::AddFoliage(store, field, name, std::move(plants))) return {.Refused = true};
+		return {.Added = count};
 	}
 }
