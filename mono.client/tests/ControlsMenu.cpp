@@ -228,6 +228,11 @@ TEST_CASE(
 	CHECK(person.Text() == "MODIFIER COUNTS AFTER RELEASE: 0.2 S");
 	CHECK(person.Actions.Slot(0)->Profile.Access.ChordSeconds == 0.2f);
 
+	person.Pick("RUMBLE: 100%");
+	person.Choose();
+	CHECK(person.Text() == "RUMBLE: OFF");
+	CHECK(person.Actions.Slot(0)->Profile.Access.RumbleStrength == 0.0f);
+
 	REQUIRE(person.Actions.ActivateSlot(3));
 	person.Frame();
 	person.Pick("PLAYER: 1");

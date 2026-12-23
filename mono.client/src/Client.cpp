@@ -1979,6 +1979,7 @@ namespace client {
 		DisplayedInterfaceStatus = engine::render::SpatialSnapshotStatus::NotRequested;
 		Debug.Shutdown();
 		Renderer.Shutdown();
+		Rumble.Stop();
 		for (SDL_Gamepad *gamepad : Gamepads) {
 			SDL_CloseGamepad(gamepad);
 		}
@@ -2636,6 +2637,20 @@ namespace client {
 		hardware.Gamepads = movable;
 		hardware.Nanoseconds = SDL_GetTicksNS();
 		engine::inputactions::FeedInputActions(store, hardware);
+	}
+
+	void Client::DriveRumble() {
+		engine::inputactions::RumbleOrder order;
+		if (const engine::world::WorldId world = InterfaceWorld(); world.IsValid()) {
+			Universe_->Enter(world, [&](engine::ecs::Store &store) {
+				auto *actions = engine::inputactions::ActionsOf(store);
+				if (actions == nullptr) return;
+				// Nobody plays behind the menu.
+				if (Menu.IsOpen()) actions->StopRumbles();
+				order = actions->Rumble();
+			});
+		}
+		Rumble.Drive(Input.Devices(), order, SDL_GetTicksNS());
 	}
 
 	std::optional<uint64_t> Client::InputTickAt(uint64_t localTick) const {
@@ -3840,6 +3855,7 @@ namespace client {
 			ENGINE_PROFILE_CAT("simulation", engine::core::ProfileCategory::Simulation);
 			Universe_->Tick(delta);
 		}
+		DriveRumble();
 		// A replica's runtime starts before the server's scripts say which
 		// language they are in; switch it, between ticks, once they have.
 		AdoptReplicaLanguages();

@@ -42,7 +42,8 @@ namespace client {
 		constexpr std::array<float, 7> SENSITIVITIES{0.25f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 3.0f};
 		constexpr std::array<float, 5> STRETCHES{0.5f, 1.0f, 1.5f, 2.0f, 4.0f};
 		constexpr std::array<float, 6> CHORD_TIMES{0.0f, 0.1f, 0.2f, 0.3f, 0.5f, 1.0f};
-		constexpr std::array<Setting, 10> SETTINGS{{
+		constexpr std::array<float, 5> STRENGTHS{0.0f, 0.25f, 0.5f, 0.75f, 1.0f};
+		constexpr std::array<Setting, 11> SETTINGS{{
 			{"SWAP STICKS", &Accessibility::SwapSticks},
 			{"INVERT STICK UP/DOWN", &Accessibility::InvertStickY},
 			{"INVERT MOUSE UP/DOWN", &Accessibility::InvertMouseY},
@@ -53,6 +54,7 @@ namespace client {
 			{"REPEAT TIME", nullptr, &Accessibility::RepeatScale, STRETCHES},
 			{"TAP A MODIFIER TO HOLD IT", &Accessibility::StickyModifiers},
 			{"MODIFIER COUNTS AFTER RELEASE", nullptr, &Accessibility::ChordSeconds, CHORD_TIMES, true},
+			{"RUMBLE", nullptr, &Accessibility::RumbleStrength, STRENGTHS},
 		}};
 
 		std::string Upper(std::string_view text) {
@@ -67,7 +69,7 @@ namespace client {
 			if (setting.Flag != nullptr) return access.*setting.Flag ? "ON" : "OFF";
 			const float value = access.*setting.Number;
 			if (value < 0.0f) return "GAME DEFAULT";
-			if (setting.Seconds && value == 0.0f) return "OFF";
+			if (value == 0.0f && setting.Steps.front() == 0.0f) return "OFF";
 			char text[24];
 			if (setting.Seconds)
 				(void)std::snprintf(text, sizeof(text), "%.1f S", static_cast<double>(value));
