@@ -5945,6 +5945,22 @@ interface NpcCoverPoint { id: string; position: Vector3; distance: number; shiel
 interface AffordancePoint { id: string; position: Vector3; distance: number; }
 type AffordanceInteractionResult = "interacted" | "unknown_affordance" | "no_character" | "out_of_range";
 
+// What `VegetationService` takes and answers. `docs/engine/VEGETATION.md` lists
+// a recipe's fields.
+type VegetationRecipe = Record<string, unknown>;
+interface VegetationPlantOptions { Seed?: number; Age?: number; Season?: number; CFrame?: CFrame;
+	Collide?: boolean; }
+interface VegetationMeshOptions { Seed?: number; Age?: number; Season?: number; Level?: number; }
+interface VegetationQueryOptions { Ground?: boolean; Species?: string; MaxPlants?: number; }
+interface VegetationPlant { Layer: Instance; Species: string; Position: Vector3; Up: Vector3; Height: number;
+	Distance: number; }
+interface VegetationClimate { Temperature: number; Moisture: number; Fertility: number; Slope: number;
+	WaterDistance: number; }
+interface VegetationArea { Layer: Instance; Position: Vector3; Radius: number; }
+interface VegetationStats { Chunks: number; Waiting: number; Trees: number; GroundPlants: number;
+	Trunks: number; Undrawn: number; Individuals: number; Triangles: number; MeshBytes: number;
+	PlantBytes: number; PlaceMilliseconds: number; GrowMilliseconds: number; }
+
 // Node graphs a script builds, runs and draws. See NodeGraphService.hpp.
 type NodeGraphHandle = number;
 interface NodeGraphNodeReport { Status: string; Note: string; Milliseconds: number; Bytes: number; }
@@ -6200,6 +6216,43 @@ declare interface AffordanceService {
 	GetNearestInteractable(character: Instance): AffordancePoint | null;
 	Interact(character: Instance, id: string): AffordanceInteractionResult;
 	GetClimbing(character: Instance): string | null;
+}
+
+// Plants grown from recipes. See the Luau half for what each method promises.
+declare interface VegetationService {
+	GetSpecies(): string[];
+	GetBiomes(): Record<string, string[]>;
+	GetRecipe(species: string): VegetationRecipe;
+	SetRecipe(species: string, recipe: VegetationRecipe): Instance;
+
+	CreatePlant(species: string, options?: VegetationPlantOptions): Model;
+	CreatePlantMesh(species: string, options?: VegetationMeshOptions): EditableMesh;
+
+	GetPlantsNear(
+		position: Vector3, radius: number, layer?: Instance | null, options?: VegetationQueryOptions
+	): VegetationPlant[];
+	Harvest(
+		position: Vector3, radius: number, layer?: Instance | null, options?: VegetationQueryOptions
+	): VegetationPlant[];
+	Clear(position: Vector3, radius: number, layer?: Instance | null): boolean;
+	Restore(layer?: Instance | null): number;
+
+	SampleClimate(layer: Instance, position: Vector3, normal?: Vector3): VegetationClimate;
+	GetGroundColor(layer: Instance, position: Vector3, normal?: Vector3): Color3;
+	Refresh(layer?: Instance | null): void;
+	GetStats(layer: Instance): VegetationStats;
+
+	readonly PlantsCleared: VegetationAreaSignal;
+	readonly PlantsRestored: VegetationAreaSignal;
+	readonly LayerGrown: VegetationLayerSignal;
+}
+declare interface VegetationAreaSignal {
+	Connect(handler: (area: VegetationArea) => void): RBXScriptConnection;
+	Once(handler: (area: VegetationArea) => void): RBXScriptConnection;
+}
+declare interface VegetationLayerSignal {
+	Connect(handler: (grown: { Layer: Instance }) => void): RBXScriptConnection;
+	Once(handler: (grown: { Layer: Instance }) => void): RBXScriptConnection;
 }
 
 // One row of a LocalizationTable. Key or Source names it; Values holds a
@@ -7042,6 +7095,7 @@ declare const UpdateCadenceService: UpdateCadenceService;
 declare const AffordanceService: AffordanceService;
 declare const VirtualDeviceService: VirtualDeviceService;
 declare const AutomationService: AutomationService;
+declare const VegetationService: VegetationService;
 declare const NodeGraphService: NodeGraphService;
 declare const ProceduralService: ProceduralService;
 declare const DataSceneService: DataSceneService;
@@ -7639,6 +7693,7 @@ declare const game: Instance & {
 		(service: "AffordanceService"): AffordanceService;
 		(service: "VirtualDeviceService"): VirtualDeviceService;
 		(service: "AutomationService"): AutomationService;
+		(service: "VegetationService"): VegetationService;
 		(service: "ProceduralService"): ProceduralService;
 		(service: "DataSceneService"): DataSceneService;
 		(service: "MessagingService"): MessagingService;

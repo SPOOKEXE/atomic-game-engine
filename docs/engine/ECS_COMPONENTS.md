@@ -543,6 +543,17 @@ state until v0.19.
 | `script.VirtualDeviceActions` | 40 | 8 | yes | . | . | . | yes | Resource: which source of the named input actions each virtual device is, and what the actions were last told. Local to the client, and never saved or sent. |
 | `script.VirtualDeviceIngress` | 56 | 8 | yes | . | . | . | yes | Resource: raw samples scripts and host bridges pushed to virtual devices, waiting for the next tick of the script runtime that owns the device. Bounded, and never saved or sent. |
 
+## `vegetation`
+
+| component | size | align | save | raw | pad | wire | hidden | what it is for |
+|---|---|---|---|---|---|---|---|---|
+| `vegetation.VegetationClearings` | 24 | 8 | yes | . | . | . | . | The spheres a layer's plants were removed from, by a harvest or an explosion. |
+| `vegetation.VegetationLayer` | 160 | 8 | yes | . | . | . | . | What grows on one painted mask: biome or species, seed, density, climate, season, wind and view distances. Every machine grows the plants from it. |
+| `vegetation.VegetationLog` | 32 | 8 | yes | . | . | . | yes | Per-world singleton: the last things that happened to layers, for script signals. Local derived state. |
+| `vegetation.VegetationRow` | 16 | 8 | yes | . | . | . | yes | Marks an instance vegetation streaming made, and which layer it belongs to. Local derived state. |
+| `vegetation.VegetationSpecies` | 32 | 8 | yes | . | . | . | . | A plant species recipe as JSON, used by its instance's name. |
+| `vegetation.VegetationState` | 16 | 8 | yes | . | . | . | yes | Per-world singleton holding grown plants, streamed chunks and work in flight. Local derived state. |
+
 ## `weather`
 
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
@@ -574,4 +585,4 @@ state until v0.19.
 
 ---
 
-480 components registered by the engine, 0 without a description.
+486 components registered by the engine, 0 without a description.
