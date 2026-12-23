@@ -163,7 +163,9 @@ TEST_CASE("entity lists refuse excessive counts before reading rows", "[replicat
 TEST_CASE("a delta names no more components than its bytes hold", "[replication][protocol][hostile]") {
 	const auto front = [](uint32_t components) {
 		ByteWriter writer;
-		WriteMessage(writer, engine::replication::Delta{.Tick = 1});
+		engine::replication::Delta empty;
+		empty.Tick = 1;
+		WriteMessage(writer, empty);
 		std::vector<std::byte> bytes = writer.TakeBytes();
 		// An empty delta ends with its component count.
 		bytes.resize(bytes.size() - sizeof(uint32_t));
@@ -181,7 +183,8 @@ TEST_CASE("a delta names no more components than its bytes hold", "[replication]
 	CHECK_FALSE(reads(front(engine::replication::MAXIMUM_ENTRIES)));
 
 	// The least a component can be still reads.
-	engine::replication::Delta least{.Tick = 1};
+	engine::replication::Delta least;
+	least.Tick = 1;
 	for (int index = 0; index < 3; ++index)
 		least.Components.emplace_back().Component = engine::core::Name("a");
 	ByteWriter writer;

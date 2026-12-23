@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
+#include <string_view>
 
 TEST_SUITE_ID("engine.script.textchat")
 
@@ -80,7 +81,10 @@ TEST_CASE("refusals reach only the sender and are not logged", "[script][textcha
 	Room room;
 	CHECK(SubmitTextChat(room.World, room.Bob, TEXT_CHAT_GENERAL, "   ") == TextChatStatus::Empty);
 	CHECK(SubmitTextChat(room.World, room.Bob, TEXT_CHAT_SYSTEM, "spoof") == TextChatStatus::NotMember);
-	CHECK(SubmitTextChat(room.World, room.Bob, "Nowhere", "hi") == TextChatStatus::UnknownChannel);
+	// The channel is a client's text, and a name is kept as long as the process.
+	constexpr std::string_view MADE_UP = "a channel nobody made";
+	CHECK(SubmitTextChat(room.World, room.Bob, MADE_UP, "hi") == TextChatStatus::UnknownChannel);
+	CHECK_FALSE(engine::core::Name::Exists(MADE_UP));
 	CHECK(
 		SubmitTextChat(
 			room.World, room.Bob, TEXT_CHAT_GENERAL, std::string(MAXIMUM_TEXT_CHAT_SCALARS + 1, 'x')

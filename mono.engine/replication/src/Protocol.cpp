@@ -262,7 +262,12 @@ namespace engine::replication {
 		writer.WriteUInt8(applied.Lanes);
 	}
 
-	bool ReadMessage(core::ByteReader &reader, Message &message) {
+	bool ReadMessage(core::ByteReader &reader, Message &message, MessageNames names) {
+		// An invalid name is one this message may not bring.
+		const auto nameOf = [names](std::string_view text) {
+			return names == MessageNames::Any || core::Name::Exists(text) ? core::Name(text) : core::Name{};
+		};
+
 		if (reader.ReadUInt16() != PROTOCOL_VERSION) {
 			return false;
 		}
@@ -290,7 +295,8 @@ namespace engine::replication {
 				return false;
 			read.Schema.Bytes.resize(count);
 			reader.ReadRaw(read.Schema.Bytes.data(), count);
-			read.Schema.Component = core::Name(name);
+			read.Schema.Component = nameOf(name);
+			if (!read.Schema.Component.IsValid()) return false;
 			break;
 		}
 
@@ -344,7 +350,7 @@ namespace engine::replication {
 			read.Delta.Components.reserve(components);
 			for (uint32_t index = 0; index < components; index++) {
 				ComponentDelta component;
-				component.Component = reader.ReadName();
+				component.Component = nameOf(reader.ReadString());
 				if (reader.Failed() || !component.Component.IsValid()) {
 					return false;
 				}
@@ -413,7 +419,7 @@ namespace engine::replication {
 
 			read.Signatures.Components.reserve(components);
 			for (uint32_t index = 0; index < components; index++) {
-				const core::Name component = reader.ReadName();
+				const core::Name component = nameOf(reader.ReadString());
 				if (reader.Failed() || !component.IsValid()) {
 					return false;
 				}

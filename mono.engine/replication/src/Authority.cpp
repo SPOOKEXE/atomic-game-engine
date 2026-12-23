@@ -3987,7 +3987,7 @@ namespace engine::replication {
 
 		core::ByteReader reader(message);
 		Message read;
-		if (!ReadMessage(reader, read)) {
+		if (!ReadMessage(reader, read, MessageNames::Known)) {
 			Stats_.Refused++;
 			if (Observations != nullptr)
 				Observations->Record({
@@ -4240,10 +4240,13 @@ namespace engine::replication {
 		for (Delta &delta : found->Submitted) {
 			uint32_t values = 0;
 			size_t refused = 0;
-			for (const ComponentDelta &component : delta.Components) {
+			for (ComponentDelta &component : delta.Components) {
 				values += static_cast<uint32_t>(component.Entities.size());
-				if (refuseComponent(component))
-					refused += component.Entities.size() + component.Removed.size();
+				if (refuseComponent(component)) refused += component.Entities.size();
+				// An owner says how its body is and never that it has no place.
+				// `BuildSubmission` names nothing here.
+				refused += component.Removed.size();
+				component.Removed.clear();
 			}
 			std::erase_if(delta.Components, refuseComponent);
 			// A claim made before the client heard of a move is relative to
