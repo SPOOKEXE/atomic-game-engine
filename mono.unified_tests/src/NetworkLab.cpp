@@ -34,8 +34,10 @@
 #include <client/Replicated.hpp>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <limits>
 #include <loadtest/Session.hpp>
+#include <loadtest/Travel.hpp>
 #include <map>
 #include <memory>
 #include <nlohmann/json.hpp>
@@ -119,6 +121,8 @@ namespace unified {
 			// By client slot. Ordered, because the order players are made in is
 			// what numbers them.
 			std::map<uint32_t, Player> Players;
+			// Told of each input the world is given.
+			std::function<void(const engine::replication::Input &)> HeardInput;
 
 			// @param rate    Ticks a second.
 			// @param clients How many transports to make beside the server's.
@@ -218,6 +222,7 @@ namespace unified {
 					const auto found = Players.find(submission.Client.Index);
 					if (found == Players.end()) continue;
 					for (const engine::replication::Input &input : submission.Inputs) {
+						if (HeardInput) HeardInput(input);
 						engine::game::MoveInput move;
 						if (engine::game::DecodeMoveInput(input.Bytes, move))
 							(void)engine::game::ApplyMoveInput(
@@ -468,6 +473,123 @@ namespace unified {
 			Expect(result, totals.Corrections > 0, "the client was never corrected, so nothing was tested");
 			Note(result, "round_trip_ms", client.Wire->LinkStats().RoundTripMilliseconds);
 			NoteNetwork(result, client.Link);
+			result.SimulatedSeconds = host.Now;
+			result.Digest = digest.Of();
+		}
+
+		// ------------------------------------------------------------------ steering
+
+		// How old something was each time it was used.
+		struct Ages {
+			std::vector<double> Seen;
+
+			double At(double share) {
+				if (Seen.empty()) return 0.0;
+				const auto place = Seen.begin() + static_cast<ptrdiff_t>(share * double(Seen.size() - 1));
+				std::ranges::nth_element(Seen, place);
+				return *place;
+			}
+		};
+
+		// A client walks from post to post by where its body will be, as the load
+		// test's does. A correction says that both ends agree and not how late they do,
+		// so this measures the age of what each end goes by: the place the client holds
+		// and the move the server walks the body with.
+		void RunSteering(const LabSettings &settings, const NetworkProfile &profile, LabResult &result) {
+			Host host(30.0, 1);
+			Store world{"lab.steered"};
+			world.SetAdoptOnly(true);
+			auto conditions = engine::net::SettingsFor(profile, engine::net::LinkEnd::Client, settings.Seed);
+			conditions.Now = [&host] { return host.Now; };
+			engine::net::LossyTransport link(std::move(host.Ends[1]), conditions);
+			engine::replication::ConnectorSettings joining;
+			joining.Quic.Connection.ScheduleSeed = 2;
+			Connector wire(link, host.Ends[0]->Local(), host.Now, joining);
+			Entity player;
+			wire.OnUserMessage([&](std::span<const std::byte> message) {
+				engine::game::JoinNotice notice;
+				if (engine::game::DecodeJoinNotice(message, notice)) player = notice.Player;
+			});
+
+			// When each move was sent, by its number, and each tick published.
+			std::vector<double> sent{0.0}, published{0.0};
+			uint64_t playing = 0;
+			Ages moves, places;
+			bool asked = false;
+			size_t reached = 0;
+			Fingerprint digest;
+			constexpr float REACH = 12.0f;
+			const Vector3 posts[] = {{REACH, 0, 0}, {REACH, 0, REACH}, {0, 0, REACH}, {0, 0, 0}};
+			double began = 0.0;
+			const double joined = 60.0, walking = 120.0;
+			while (began == 0.0 ? host.Now < joined : host.Now - began < walking) {
+				host.HeardInput = [&](const engine::replication::Input &input) {
+					playing = std::max(playing, input.Sequence);
+				};
+				host.Simulate();
+				host.Publish();
+				published.push_back(host.Now);
+				if (playing != 0 && began != 0.0) moves.Seen.push_back(host.Now - sent[playing]);
+
+				wire.Poll(world, host.Now);
+				if (!asked && wire.Admitted()) {
+					engine::game::PortalSessionMessage fresh;
+					fresh.Kind = engine::game::PortalSessionKind::Fresh;
+					fresh.Attempt = 1;
+					asked = wire.SendUser(engine::game::EncodePortalSession(fresh), host.Now);
+				}
+				const Entity root = player == NULL_ENTITY ? NULL_ENTITY : host.RootOf(player);
+				const Transform *at =
+					root != NULL_ENTITY && world.Alive(root) ? world.Get<Transform>(root) : nullptr;
+				if (at != nullptr) {
+					if (began == 0.0) began = host.Now;
+					places.Seen.push_back(host.Now - published[wire.Applied()]);
+					std::vector<Vector3> under;
+					for (const engine::replication::Input &input : wire.Unconfirmed())
+						if (engine::game::MoveInput made; engine::game::DecodeMoveInput(input.Bytes, made))
+							under.push_back(made.Direction);
+					Vector3 way = posts[reached % std::size(posts)] -
+								  loadtest::WalkedOn(at->Frame.Position, under, host.Step);
+					way.Y = 0.0f;
+					if (way.Magnitude() < 1.5f) reached++;
+					engine::game::MoveInput move;
+					move.Direction = way.Unit();
+					move.PossessionRevision = engine::scene::PossessionRevisionOf(world, player);
+					if (wire.Submit(sent.size(), engine::game::EncodeMoveInput(move), host.Now))
+						sent.push_back(host.Now);
+					digest.Add(at->Frame.Position);
+				}
+				wire.Advance(host.Now);
+				wire.ClearForgotten();
+			}
+			Expect(result, began != 0.0, "the client never got a body");
+			Note(result, "posts_reached", static_cast<double>(reached));
+			Note(result, "move_age_ms", 1000.0 * moves.At(0.5));
+			Note(result, "move_age_p95_ms", 1000.0 * moves.At(0.95));
+			Note(result, "move_age_worst_ms", 1000.0 * moves.At(1.0));
+			Note(result, "place_age_ms", 1000.0 * places.At(0.5));
+			Note(result, "place_age_p95_ms", 1000.0 * places.At(0.95));
+			Note(result, "place_age_worst_ms", 1000.0 * places.At(1.0));
+			for (const auto &peer : host.Server->Links())
+				Note(
+					result,
+					"inputs_filled",
+					static_cast<double>(host.Server->Authority().StatusOf(peer.Client).InputsFilled)
+				);
+			NoteNetwork(result, link);
+			// Past one lost in ten a message is lost, and lost again when it is resent.
+			constexpr float HEAVY_LOSS = 0.1f;
+			if (profile.Up.LossChance < HEAVY_LOSS && profile.Down.LossChance < HEAVY_LOSS) {
+				// Sent, received and used take up to a tick each. A lost move that no
+				// repeat could bring comes a round trip later.
+				const double turns = 3.0 * host.Step;
+				const double up = profile.Up.LatencySeconds + profile.Up.JitterSeconds + turns;
+				const double down = profile.Down.LatencySeconds + profile.Down.JitterSeconds + turns;
+				Expect(result, moves.At(0.5) <= up, "the server walks a body by moves older than the link");
+				Expect(result, moves.At(0.95) <= up + up + down, "a lost move came later than a resend");
+				Expect(result, places.At(0.95) <= down, "the client holds places older than the link");
+				Expect(result, reached >= 140, "the client did not steer to its posts");
+			}
 			result.SimulatedSeconds = host.Now;
 			result.Digest = digest.Of();
 		}
@@ -1056,6 +1178,11 @@ namespace unified {
 			 "a character moves on its own key press and ends where the server put it",
 			 EVERY_LINK,
 			 RunPrediction},
+			{"steering",
+			 "the move a body is walked by and the place its client holds are no older than the link makes "
+			 "them",
+			 EVERY_LINK,
+			 RunSteering},
 			{"congestion",
 			 "a world too big for the link stays current and ends equal, inside the link's queue",
 			 NARROW,
