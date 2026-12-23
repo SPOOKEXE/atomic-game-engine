@@ -319,6 +319,22 @@
                 "description": "The entity id.",
                 "type": "integer"
               },
+              "ids": {
+                "description": "Entity ids, in place of `id`.",
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 256,
+                "minItems": 1,
+                "type": "array"
+              },
+              "properties": {
+                "description": "Names of the properties to read. One a class lacks is left out.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "store": {
                 "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
                 "type": "integer"
@@ -326,22 +342,6 @@
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
-              },
-              "ids": {
-                "type": "array",
-                "items": {
-                  "type": "integer"
-                },
-                "minItems": 1,
-                "maxItems": 256,
-                "description": "Entity ids, in place of `id`."
-              },
-              "properties": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "Names of the properties to read. One a class lacks is left out."
               }
             },
             "type": "object"
@@ -807,6 +807,10 @@
         {
           "input_schema": {
             "properties": {
+              "busy": {
+                "description": "Whether players may be in it",
+                "type": "boolean"
+              },
               "cell": {
                 "description": "The cell's place in the grid: its corner over CellSize",
                 "items": {
@@ -5786,6 +5790,22 @@
                 "description": "The entity id.",
                 "type": "integer"
               },
+              "ids": {
+                "description": "Entity ids, in place of `id`.",
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 256,
+                "minItems": 1,
+                "type": "array"
+              },
+              "properties": {
+                "description": "Names of the properties to read. One a class lacks is left out.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "store": {
                 "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
                 "type": "integer"
@@ -5793,22 +5813,6 @@
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
-              },
-              "ids": {
-                "type": "array",
-                "items": {
-                  "type": "integer"
-                },
-                "minItems": 1,
-                "maxItems": 256,
-                "description": "Entity ids, in place of `id`."
-              },
-              "properties": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "Names of the properties to read. One a class lacks is left out."
               }
             },
             "type": "object"
@@ -6274,6 +6278,10 @@
         {
           "input_schema": {
             "properties": {
+              "busy": {
+                "description": "Whether players may be in it",
+                "type": "boolean"
+              },
               "cell": {
                 "description": "The cell's place in the grid: its corner over CellSize",
                 "items": {
