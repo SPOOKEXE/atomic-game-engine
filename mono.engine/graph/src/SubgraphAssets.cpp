@@ -84,6 +84,8 @@ namespace engine::graph {
 			return core::Name(std::string(name.Text()) + '@' + std::to_string(version));
 		}
 
+		// Stops at what one frame may hold: subgraphs inside subgraphs multiply, and a
+		// frame past that limit is never expanded.
 		void Instances(
 			const PipelineSet &set,
 			core::Name document,
@@ -94,6 +96,7 @@ namespace engine::graph {
 		) {
 			if (depth > MAXIMUM_SUBGRAPH_DEPTH) return;
 			for (SubgraphInstance placed : CompositesOf(source)) {
+				if (out.size() >= RenderGraph::MAXIMUM_NODES) return;
 				const PipelineDocument *inner = Held(&set, placed.Graph);
 				const std::string path = prefix + std::string(placed.Path.Text());
 				placed.Document = document;

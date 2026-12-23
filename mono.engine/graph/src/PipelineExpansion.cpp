@@ -721,13 +721,16 @@ namespace engine::graph {
 
 				// Subgraphs inside subgraphs multiply, so the graph's own limits are
 				// applied at every level rather than once at the end.
+				// Composites count by themselves, since one need not hold any node.
 				if (out.Nodes.size() > RenderGraph::MAXIMUM_NODES ||
+					out.Composites.size() > RenderGraph::MAXIMUM_NODES ||
 					out.Resources.size() > RenderGraph::MAXIMUM_RESOURCES)
 					return Deny(
 						Status::Refused,
 						name,
 						who + " takes the document past " + std::to_string(RenderGraph::MAXIMUM_NODES) +
-							" nodes or " + std::to_string(RenderGraph::MAXIMUM_RESOURCES) + " resources"
+							" nodes or composites, or " + std::to_string(RenderGraph::MAXIMUM_RESOURCES) +
+							" resources"
 					);
 				return Status::Ok;
 			}
@@ -898,21 +901,58 @@ namespace engine::graph {
 			return placed;
 		}
 
-		// Whether a parameter of a subgraph ends in a setting that names a frame.
-		bool ParameterNamesFrame(
-			const PipelineSet &set, core::Name subgraph, core::Name parameter, size_t depth = 0
-		) {
-			const PipelineDocument *document = set.Find(subgraph);
-			if (document == nullptr) document = BuiltinSubgraph(subgraph);
-			if (document == nullptr || depth > MAXIMUM_SUBGRAPH_DEPTH) return false;
-			const auto placed = PlacedSubgraphs(*document);
-			return std::any_of(document->Edits().begin(), document->Edits().end(), [&](const Edit &edit) {
-				if (edit.Kind != EditKind::Parameter || edit.Name != parameter) return false;
-				const auto inner = placed.find(edit.Target.Id());
-				return inner == placed.end() ? NamesRecursionGraph(edit.Key)
-											 : ParameterNamesFrame(set, inner->second, edit.Key, depth + 1);
-			});
-		}
+		// Which subgraph parameters end in a setting that names a frame. Worked out
+		// backwards from those settings, so each line is looked at once however the
+		// subgraphs place one another.
+		class FrameParameters {
+		  public:
+			explicit FrameParameters(const PipelineSet &set) {
+				const auto names = set.Names();
+				std::vector<core::Name> open(names.begin(), names.end());
+				std::unordered_set<uint32_t> seen;
+				for (const core::Name name : open)
+					seen.insert(name.Id());
+				std::unordered_map<uint64_t, std::vector<uint64_t>> drivenBy;
+				std::vector<uint64_t> found;
+				while (!open.empty()) {
+					const core::Name name = open.back();
+					open.pop_back();
+					const PipelineDocument *document = set.Find(name);
+					if (document == nullptr) document = BuiltinSubgraph(name);
+					if (document == nullptr) continue;
+					const auto placed = PlacedSubgraphs(*document);
+					for (const auto &[composite, graph] : placed)
+						if (seen.insert(graph.Id()).second) open.push_back(graph);
+					for (const Edit &edit : document->Edits()) {
+						if (edit.Kind != EditKind::Parameter) continue;
+						const uint64_t own = KeyOf(name, edit.Name);
+						const auto inner = placed.find(edit.Target.Id());
+						if (inner != placed.end())
+							drivenBy[KeyOf(inner->second, edit.Key)].push_back(own);
+						else if (NamesRecursionGraph(edit.Key) && Naming.insert(own).second)
+							found.push_back(own);
+					}
+				}
+				while (!found.empty()) {
+					const auto outer = drivenBy.find(found.back());
+					found.pop_back();
+					if (outer == drivenBy.end()) continue;
+					for (const uint64_t parameter : outer->second)
+						if (Naming.insert(parameter).second) found.push_back(parameter);
+				}
+			}
+
+			bool Names(core::Name subgraph, core::Name parameter) const {
+				return Naming.contains(KeyOf(subgraph, parameter));
+			}
+
+		  private:
+			static uint64_t KeyOf(core::Name subgraph, core::Name parameter) {
+				return static_cast<uint64_t>(subgraph.Id()) << 32 | parameter.Id();
+			}
+
+			std::unordered_set<uint64_t> Naming;
+		};
 	}
 
 	core::Name
@@ -961,6 +1001,7 @@ namespace engine::graph {
 
 		// The edits that name another document: the subgraph of a composite, and the
 		// frame of a node's inner views, set on the node or through a parameter.
+		const FrameParameters frames(from);
 		const auto eachReference = [&](core::Name document, std::vector<Edit> &edits, const auto &visit) {
 			const auto placed = PlacedSubgraphs(*from.Find(document));
 			core::Name open;
@@ -970,7 +1011,7 @@ namespace engine::graph {
 				const auto composite = placed.find((edit.Name.IsValid() ? edit.Name : open).Id());
 				if (composite == placed.end() ? NamesRecursionGraph(edit.Key)
 											  : edit.Key == core::Name(COMPOSITE_GRAPH_SETTING) ||
-													ParameterNamesFrame(from, composite->second, edit.Key))
+													frames.Names(composite->second, edit.Key))
 					visit(edit);
 			}
 		};
