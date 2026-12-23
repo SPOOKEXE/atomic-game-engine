@@ -11,7 +11,7 @@ source = "runtime registries"
 ["reference"."counts"]
 components = 534
 classes = 263
-properties = 5525
+properties = 5526
 enums = 147
 functions = 332
 
@@ -2879,11 +2879,11 @@ described = false
 ["components"."scene.FogEffect"]
 name = "scene.FogEffect"
 kind = "Data"
-size = 24
+size = 28
 alignment = 4
 trivial = true
 serialisable = true
-raw_serialisation = true
+raw_serialisation = false
 padded = false
 wire_size = 0
 described = false
@@ -17396,7 +17396,7 @@ name = "FogEffect"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.FogEffect"]
-property_count = 9
+property_count = 10
 
 ["classes"."FogEffect"."properties"."Parent"]
 name = "Parent"
@@ -17484,6 +17484,18 @@ writes = ["scene.FogEffect"]
 
 ["classes"."FogEffect"."properties"."End"]
 name = "End"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FogEffect"]
+writes = ["scene.FogEffect"]
+
+["classes"."FogEffect"."properties"."HazeDistance"]
+name = "HazeDistance"
 type = "Float"
 value_size = 4
 kind = "Field"

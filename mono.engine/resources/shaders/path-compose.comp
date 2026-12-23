@@ -11,6 +11,7 @@
 #include "path-scatter.glsl"
 #include "surface-planes.glsl"
 #include "plant-shadow.glsl"
+#include "fog.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -92,6 +93,6 @@ void main() {
 		seen = min(seen, vec3(mix(1.0, mapped, plants)));
 	}
 	light += shone * values.Sun.rgb * seen;
-	float fog = clamp((distance(world, values.Viewer.xyz) - values.Fog.x) / max(values.Fog.y - values.Fog.x, 1e-4), 0.0, 1.0);
+	float fog = FogShare(values.Fog.xy, distance(world, values.Viewer.xyz));
 	imageStore(lit, pixel, vec4(min(mix(light, values.Background.rgb, fog), vec3(65000.0)), albedo.a));
 }

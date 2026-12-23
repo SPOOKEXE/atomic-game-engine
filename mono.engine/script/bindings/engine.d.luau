@@ -3963,6 +3963,7 @@ declare extern type FogEffect extends Instance with
 	Color: Color3
 	Enabled: boolean
 	End: number
+	HazeDistance: number
 	Start: number
 end
 

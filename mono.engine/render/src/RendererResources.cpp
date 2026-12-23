@@ -437,6 +437,7 @@ namespace engine::render {
 		State->FogColour = glm::vec4{lighting.FogColor.R, lighting.FogColor.G, lighting.FogColor.B, 1.0f};
 		State->FogStart = std::max(lighting.FogStart, 0.0f);
 		State->FogEnd = std::max(lighting.FogEnd, State->FogStart);
+		State->HazeDistance = std::max(lighting.HazeDistance, 0.0f);
 		State->BloomThreshold = std::max(lighting.BloomThreshold, 0.0f);
 		State->BloomIntensity = std::max(lighting.BloomIntensity, 0.0f);
 		State->BloomRadius = std::max(lighting.BloomRadius, 0.0f);
@@ -482,6 +483,7 @@ namespace engine::render {
 		lighting.FogColor = core::Color3{State->FogColour.x, State->FogColour.y, State->FogColour.z};
 		lighting.FogStart = State->FogStart;
 		lighting.FogEnd = State->FogEnd;
+		lighting.HazeDistance = State->HazeDistance;
 		lighting.BloomThreshold = State->BloomThreshold;
 		lighting.BloomIntensity = State->BloomIntensity;
 		lighting.BloomRadius = State->BloomRadius;

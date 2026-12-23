@@ -2041,6 +2041,7 @@
 				{"name": "Color", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.FogEffect"], "writes": ["scene.FogEffect"]},
 				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.FogEffect"], "writes": ["scene.FogEffect"]},
 				{"name": "End", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FogEffect"], "writes": ["scene.FogEffect"]},
+				{"name": "HazeDistance", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FogEffect"], "writes": ["scene.FogEffect"]},
 				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
 				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},

@@ -3653,6 +3653,7 @@ declare interface FogEffect extends Instance {
 	Color: Color3;
 	Enabled: boolean;
 	End: number;
+	HazeDistance: number;
 	Start: number;
 }
 

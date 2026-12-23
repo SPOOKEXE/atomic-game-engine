@@ -613,6 +613,7 @@ namespace engine::render {
 				  lighting.FogColor.B,
 				  lighting.FogStart,
 				  lighting.FogEnd,
+				  lighting.HazeDistance,
 				  lighting.BloomThreshold,
 				  lighting.BloomIntensity,
 				  lighting.BloomRadius,

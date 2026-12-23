@@ -778,10 +778,8 @@ namespace engine::render {
 		light.Ambient = lighting.Ambient;
 		light.OutdoorAmbient = lighting.OutdoorAmbient;
 		light.FogColour = lighting.FogColour;
-		light.Eye = glm::vec4(
-			glm::vec3(lighting.Eye) - Eye, 1.0f / std::max(lighting.Fog.y - lighting.Fog.x, 0.0001f)
-		);
-		light.Fog = {lighting.Fog.x, lighting.Flags.y, 0.0f, 0.0f};
+		light.Eye = glm::vec4(glm::vec3(lighting.Eye) - Eye, 0.0f);
+		light.Fog = {lighting.Fog.x, lighting.Fog.y, lighting.Flags.y, 0.0f};
 		SDL_PushGPUFragmentUniformData(command, 2, &light, sizeof(light));
 		return DrawCalls(command, pass, Inner, picture, Inner.Views[picture]);
 	}

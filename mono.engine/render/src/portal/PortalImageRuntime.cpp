@@ -60,6 +60,7 @@ namespace engine::render {
 		view.Lighting.FogColor = colour(lighting.FogColour);
 		view.Lighting.FogStart = lighting.FogStart;
 		view.Lighting.FogEnd = lighting.FogEnd;
+		view.Lighting.HazeDistance = lighting.HazeDistance;
 		view.Lights = storage.first(lighting.LightCount);
 		view.OverrideLighting = true;
 		return true;
