@@ -7,6 +7,7 @@
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Accessories.hpp>
@@ -24,8 +25,11 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <limits>
+#include <optional>
+#include <vector>
 
 TEST_SUITE_ID("engine.script.portaltransfer")
 TEST_DEPENDS("engine.scene.portaltransfer")
@@ -1536,22 +1540,28 @@ TEST_CASE(
 	});
 }
 
+namespace {
+	// A free-motion case needs an intangible hat, like the built-in limbs. A solid
+	// handle overlaps the root and correctly blocks the catch-up sweep.
+	void LetHatThrough(Pair &pair) {
+		pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+			const auto hat = store.FindFirstChild(scene::CharacterOf(store, pair.Player), "hat");
+			const auto handle = store.FindFirstChild(hat, "Handle");
+			REQUIRE(store.Has<scene::Collider>(handle));
+			auto collider = *store.Get<scene::Collider>(handle);
+			collider.Layer = spatial::LayerMask::None();
+			collider.Mask = spatial::LayerMask::None();
+			store.Set(handle, collider);
+		});
+	}
+}
+
 TEST_CASE(
 	"a committed body catches up with input forwarded while its source was frozen",
 	"[script][portal-transfer][portal-observation][portal-catch-up]"
 ) {
 	Pair pair;
-	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
-		// This free-motion case needs an intangible hat, like the built-in limbs.
-		// A solid handle overlaps the root and correctly blocks the catch-up sweep.
-		const auto hat = store.FindFirstChild(scene::CharacterOf(store, pair.Player), "hat");
-		const auto handle = store.FindFirstChild(hat, "Handle");
-		REQUIRE(store.Has<scene::Collider>(handle));
-		auto collider = *store.Get<scene::Collider>(handle);
-		collider.Layer = spatial::LayerMask::None();
-		collider.Mask = spatial::LayerMask::None();
-		store.Set(handle, collider);
-	});
+	LetHatThrough(pair);
 	pair.Worlds.Enter(pair.Destination, [](ecs::Store &store) { physics::PreparePhysicsWorld(store); });
 	const auto id = pair.Begin();
 	pair.Tick(9);
@@ -1588,6 +1598,107 @@ TEST_CASE(
 			CHECK(inputs[index] == std::pair{PortalInputRoute::CaughtUp, 9100 + index});
 		CHECK(inputs[11] == std::pair{PortalInputRoute::Forwarded, uint64_t{9111}});
 	});
+}
+
+TEST_CASE(
+	"late forwarded input is moved through a crowded place in parts and never only counted",
+	"[script][portal-transfer][portal-move][portal-catch-up]"
+) {
+	// One sweep takes 256 colliders. The crowd ahead is more than that along the
+	// whole move and fewer along a part of it; the crowd around is too many for
+	// any move until the body is somewhere else.
+	enum class Crowd { Ahead, Around, Staying };
+	const auto crowd = GENERATE(Crowd::Ahead, Crowd::Around, Crowd::Staying);
+	CAPTURE(static_cast<int>(crowd));
+	Pair pair;
+	LetHatThrough(pair);
+	pair.Worlds.Enter(pair.Destination, [](ecs::Store &store) { physics::PreparePhysicsWorld(store); });
+	const auto id = pair.Begin();
+	pair.Tick(9);
+	constexpr uint64_t FIRST = 9100;
+	constexpr uint64_t ROWS = 12;
+	ecs::Entity player;
+	scene::Character rig;
+	core::Vector3 before;
+	float walkSpeed = 0;
+	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+		player = PortalTransferPlayer(store, id);
+		REQUIRE(player != ecs::NULL_ENTITY);
+		rig = *store.Get<scene::Character>(scene::CharacterOf(store, player));
+		before = store.Get<scene::Transform>(rig.Root)->Frame.Position;
+		walkSpeed = store.Get<scene::Humanoid>(rig.Humanoid)->WalkSpeed;
+		const float reach = ROWS * walkSpeed / 60;
+		for (int index = 0; index < 300; ++index) {
+			scene::PartDesc desc;
+			const float along = crowd == Crowd::Ahead ? -.7f - (reach - .3f) * index / 300 : 0;
+			desc.Frame = core::CFrame{before + core::Vector3{0, 0, along}};
+			desc.Size = {.05f, .05f, .05f};
+			const auto part = scene::MakePart(store, desc);
+			store.SetParent(part, scene::WorkspaceOf(store));
+			store.GetMutable<scene::Collider>(part)->Trigger = true;
+		}
+		IntentOf(store, rig.Humanoid).MoveDirection = {1, 0, 0};
+		IntentOf(store, rig.Humanoid).Jump = false;
+		ClosePortalPlayerMoveForwarding(store, player, FIRST + ROWS);
+	});
+	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+		// Sent to the source before the client's first native tick, one with a jump,
+		// and one that is native control's already.
+		for (uint64_t row = 0; row <= ROWS; ++row)
+			REQUIRE(ForwardPortalPlayerMove(store, pair.Player, {0, 0, -1}, row == 1, FIRST + row, 1.0 / 60));
+	});
+	const auto applied = [&] {
+		std::vector<uint64_t> ticks;
+		pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+			for (const auto &record : CopyPortalObservations(store).Inputs)
+				if (record.InputTick >= FIRST && record.Route == PortalInputRoute::CaughtUp)
+					ticks.push_back(record.InputTick);
+		});
+		return ticks;
+	};
+	const auto closed = [&]() -> std::optional<uint64_t> {
+		std::optional<uint64_t> tick;
+		pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+			for (const auto &record : CopyPortalObservations(store).Handoffs)
+				if (record.Event == PortalHandoffEvent::InputClosed) tick = record.InputTick;
+		});
+		return tick;
+	};
+	pair.Tick(10);
+	if (crowd != Crowd::Ahead) {
+		CHECK(applied().empty());
+		CHECK_FALSE(closed());
+	}
+	if (crowd == Crowd::Staying) {
+		// It ends all the same, and says which input it got to.
+		pair.Tick(60);
+		CHECK(applied().empty());
+		REQUIRE(closed());
+		CHECK(*closed() < FIRST);
+		return;
+	}
+	if (crowd == Crowd::Around) {
+		pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+			before = before + core::Vector3{0, 50, 0};
+			store.Set(rig.Root, scene::Transform{core::CFrame{before}});
+		});
+		pair.Tick(3);
+	}
+	std::vector<uint64_t> every;
+	for (uint64_t row = 0; row < ROWS; ++row)
+		every.push_back(FIRST + row);
+	CHECK(applied() == every);
+	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+		const auto moved = store.Get<scene::Transform>(rig.Root)->Frame.Position - before;
+		CHECK(moved.Z == Catch::Approx(-static_cast<float>(ROWS) * walkSpeed / 60).margin(.01f));
+		CHECK(std::abs(moved.X) < .01f);
+		// Native control keeps the direction. The jump is the player's all the same.
+		CHECK(IntentOf(store, rig.Humanoid).MoveDirection == core::Vector3{1, 0, 0});
+		CHECK(IntentOf(store, rig.Humanoid).Jump);
+	});
+	pair.Tick(60);
+	CHECK(closed());
+	CHECK(applied() == every);
 }
 
 TEST_CASE(

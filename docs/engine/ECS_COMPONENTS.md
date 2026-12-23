@@ -355,7 +355,7 @@ state until v0.19.
 | `scene.MorphWeights` | 24 | 8 | yes | . | . | . | . | The morph target weights authored on a part; a target not listed keeps the mesh's own default. |
 | `scene.Motion` | 24 | 4 | yes | yes | . | 12 | . | Linear and angular velocity in world space. Physics integrates it every tick for every body carrying `Simulated`; gravity and the control pass write it. |
 | `scene.MotionDatabase` | 32 | 8 | yes | . | . | . | . | On a `MotionDatabase` instance: the baked pose library a `MotionMatcher` searches. Stays with the authority. |
-| `scene.MotionMatcher` | 56 | 8 | yes | yes | . | . | . | The searching half of a `MotionMatcher` track: which library, what movement to follow and how often to look. |
+| `scene.MotionMatcher` | 56 | 8 | yes | . | yes | . | . | The searching half of a `MotionMatcher` track: which library, what movement to follow and how often to look. |
 | `scene.MotionMatcherState` | 68 | 4 | yes | . | . | . | yes | What a `MotionMatcher` is doing on the machine that searches: its planned movement, its last cost and how often it has changed clip. |
 | `scene.MotorJoint` | 8 | 8 | yes | yes | . | . | . | On a `Motor6D`: the `Bone` its animated rig moves the joined part with, or null while the motor is a plain weld. |
 | `scene.MotorRigState` | 24 | 8 | yes | . | . | . | yes | Resource: the joint table versions the last motor rig scan saw. Never saved or replicated. |
@@ -421,7 +421,7 @@ state until v0.19.
 | `scene.ShardGhost` | 8 | 4 | yes | yes | . | . | . | On every instance of a copy that a shard holds of what is past its border: the shard that has the real one. Saved and never sent. |
 | `scene.ShardNeighbours` | 104 | 8 | yes | . | . | . | . | Resource: what a shard last told and heard from each of its neighbours about what is near the border. Neither saved nor sent. |
 | `scene.ShardPassenger` | 88 | 8 | yes | yes | . | . | yes | On a `Player` in a shard: the secret its client claims it with in the next shard, whether the client can go there yet, and the last input it had. Saved and never sent. |
-| `scene.ShardPlayers` | 32 | 8 | yes | . | . | . | . | Resource: players who came from or went to another shard, so a script hears of each of them once. Saved and never sent. |
+| `scene.ShardPlayers` | 56 | 8 | yes | . | . | . | . | Resource: players who came from or went to another shard, so a script hears of each of them once. Saved and never sent. |
 | `scene.Simulated` | 0 | 1 | . | . | . | . | yes | Tag meaning physics owns this body's motion. `Anchored = false` adds it and `Anchored = true` removes it; every dynamic query filters on its presence. |
 | `scene.SimulatedSubtrees` | 504 | 8 | yes | . | . | . | yes | Resource: the subtrees that simulate, which of them joints connect, and the cell list they are checked against. Derived from the tree. Never saved or sent. |
 | `scene.Skeleton` | 12 | 4 | yes | . | . | . | . | On a skinned drawable: what the file called the rig, and how many palette slots the mesh's vertex joint indices may name. `Bone` rows under it are the joints. |

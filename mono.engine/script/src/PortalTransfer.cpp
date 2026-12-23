@@ -1092,12 +1092,33 @@ namespace engine::script {
 		// after that tick is native control's and is dropped. Forwarding closes after
 		// one second of native control, which is the reject-through fence: a row that
 		// had not arrived by then is never applied.
+		//
+		// A long move can pass more colliders than one sweep takes, where a shorter
+		// one does not, so as many rows as fit go at once and the rest stay for the
+		// next tick. A row is acknowledged only when it was moved through.
 		void ApplyLateForwardedRows(ecs::Store &store, TransferState &state, Incoming &record) {
 			const auto patience = static_cast<uint64_t>(
 				std::ceil(1.0 / std::max(static_cast<double>(store.Time().Delta), 1e-3))
 			);
+			const auto late = static_cast<size_t>(
+				std::ranges::find_if(
+					record.PendingMoves,
+					[&](const ForwardMove &move) {
+						return move.InputTick == 0 || move.InputTick >= record.NativeFrom;
+					}
+				) -
+				record.PendingMoves.begin()
+			);
 			if (store.Time().Tick >= record.NativeSince + patience) {
 				record.InputClosed = true;
+				if (late != 0) {
+					core::Metrics::Count("world.portal.move.unapplied", late);
+					ENGINE_WARN(
+						"{} inputs from {} were not applied: the body could not be moved through them",
+						late,
+						record.Id.SourceWorld
+					);
+				}
 				AcknowledgeMove(store, state, record);
 				portal_observation::Handoff(
 					store,
@@ -1111,21 +1132,26 @@ namespace engine::script {
 				return;
 			}
 			if (record.PendingMoves.empty()) return;
-			size_t late = 0;
-			while (late < record.PendingMoves.size() && record.PendingMoves[late].InputTick != 0 &&
-				   record.PendingMoves[late].InputTick < record.NativeFrom)
-				++late;
-			// Rows that cannot be moved through now are dropped like the rest: native
-			// control owns the body.
-			if (late != 0) (void)MoveThroughRows(store, record, late);
-			const auto &last = record.PendingMoves.back();
+			size_t moved = late;
+			while (moved != 0 && !MoveThroughRows(store, record, moved))
+				moved /= 2;
+			if (late != 0 && moved == 0) return;
+			// With every late row moved through, those behind them are native control's.
+			const size_t taken = moved == late ? record.PendingMoves.size() : moved;
+			if (moved != 0 && record.PendingMoves[moved - 1].JumpSequence > record.AppliedJump) {
+				const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, record.Subject));
+				auto *intent = store.GetMutable<scene::CharacterIntent>(rig->Humanoid);
+				if (intent != nullptr && scene::PlayerDriverOf(store, rig->Humanoid, record.Subject) != 0)
+					intent->Jump = true;
+			}
+			const auto last = record.PendingMoves[taken - 1];
 			record.Move = last;
 			record.AppliedMove = last.Sequence;
 			record.AppliedJump = last.JumpSequence;
 			record.AppliedInputTick = std::max(record.AppliedInputTick, last.InputTick);
-			core::Metrics::Count("world.portal.move.late", late);
-			core::Metrics::Count("world.portal.move.rejected", record.PendingMoves.size() - late);
-			record.PendingMoves.clear();
+			core::Metrics::Count("world.portal.move.late", moved);
+			core::Metrics::Count("world.portal.move.rejected", taken - moved);
+			record.PendingMoves.erase(record.PendingMoves.begin(), record.PendingMoves.begin() + taken);
 			AcknowledgeMove(store, state, record);
 		}
 		// Whether this world has a cross-world wormhole pair to `world`.
