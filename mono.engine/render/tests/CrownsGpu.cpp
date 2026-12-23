@@ -265,6 +265,28 @@ namespace {
 			return {};
 		}
 
+		// How many pixels the lighting takes for a leaf that lets light through or is
+		// shaded by its own plant. The normal plane's alpha says it, in its top two bits.
+		size_t LeavesMarked() {
+			Use(Raster() + ExportNode("normal-export", "normal"));
+			(void)Settled();
+			const CapturedImage normals = CaptureResource(
+				Fixture.Render,
+				core::Name("normal"),
+				View.Slot,
+				Target.Width,
+				Target.Height,
+				ImageFormat::Rgba8Unorm
+			);
+			size_t leaves = 0;
+			for (uint32_t y = 0; y < normals.Height; ++y)
+				for (uint32_t x = 0; x < normals.Width; ++x) {
+					const std::byte alpha = normals.Bytes[y * normals.RowStrideBytes + x * 4 + 3];
+					leaves += std::to_integer<uint32_t>(alpha) >> 6 == 2;
+				}
+			return leaves;
+		}
+
 		HdrImage Settled() {
 			for (int frame = 0; frame < 900; ++frame) {
 				Draw();
@@ -460,6 +482,22 @@ TEST_CASE("a crown shades itself where its species says so", "[render][crowns][g
 	INFO("mirrored plain " << mirrored[0] << ", shaded " << mirrored[1]);
 	CHECK(mirrored[0] > 0.0f);
 	CHECK(std::abs(mirrored[1] / mirrored[0] - light[2][0] / light[0][0]) < 0.12f);
+}
+
+TEST_CASE("only what is shaded or lets light through is lit as a leaf", "[render][crowns][gpu]") {
+	const CrownPlant plant{.Name = "shape", .Mesh = FoliageTreeShape(60).Mesh, .Size = 2.0f};
+	CrownStage stage(960, 540, plant, 20.0f);
+	stage.Light(true, true);
+	for (const bool impostor : {false, true}) {
+		INFO((impostor ? "impostor" : "mesh"));
+		stage.ShowPlants(0.5f, 0.0f, impostor);
+		CHECK(stage.LeavesMarked() > 8000);
+		stage.ShowPlants(0.0f, 1.0f, impostor);
+		CHECK(stage.LeavesMarked() > 8000);
+		// Between corners that are not shaded nothing is, down to the last bit.
+		stage.ShowPlants(0.0f, 0.0f, impostor);
+		CHECK(stage.LeavesMarked() == 0);
+	}
 }
 
 // Where rays light a plant too, its own shade must not count twice.
