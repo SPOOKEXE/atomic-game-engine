@@ -176,7 +176,7 @@ void main() {
 		// What is behind, unbent first to know how far the bend may go.
 		float straight = SceneDepthAt(uv);
 		float behind = max(straight - axial, 0.0);
-		vec2 bend = normal.xz * body.Row.Look.x * 0.12 * min(behind, 2.0) / (1.0 + axial * 0.12);
+		vec2 bend = normal.xz * body.Row.Look.x * 0.12 * min(behind, 2.0) / (1.0 + WaterAway(axial) * 0.12);
 		vec2 seen = clamp(uv + bend, vec2(0.001), vec2(0.999));
 		float solid = SceneDepthAt(seen);
 		if (solid < axial) {
@@ -185,7 +185,7 @@ void main() {
 			solid = straight;
 		}
 		bool open = solid >= view.Row.Screen.z * 0.99;
-		float thickness = open ? DEEPEST : (solid - axial) * distance_ / max(axial, 1e-4);
+		float thickness = open ? DEEPEST : (solid - axial) / max(dot(view.Row.CameraDepth.xyz, -eye), 1e-4);
 		vec3 bed = WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, seen, solid);
 		float below = open ? DEEPEST : max(inWorld.y - bed.y, 0.0);
 		vec3 passed = exp(-body.Row.Absorption.rgb * (thickness + 0.5 * below));
@@ -193,7 +193,7 @@ void main() {
 		vec3 through = open ? vec3(0.0) : textureLod(sceneImage, seen, 0.0).rgb * passed;
 		through = through * (1.0 - scattered) + within * scattered;
 
-		vec3 reflected = Reflected(inWorld, reflect(-eye, normal), distance_, spread);
+		vec3 reflected = Reflected(inWorld, reflect(-eye, normal), WaterAway(distance_), spread);
 		colour = mix(through, reflected, fresnel);
 
 		// The sun's glitter: ripples a pixel cannot hold spread it instead.
