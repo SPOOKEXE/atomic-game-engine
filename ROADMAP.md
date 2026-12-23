@@ -109,8 +109,8 @@ ENGINE:
 - [x] AutomationService lets a client script play the game with mouse, keyboard, gamepad and touch, with an on-screen notice and F11 to stop it ([guide](docs/engine/AUTOMATION.md))
 - [x] breakpoint history list per-script: every breakpoint keeps its iterations, with changed values marked, number plots, a two-iteration diff and text or CSV export ([guide](docs/engine/BREAKPOINTS.md))
 - [x] breakpoints and line spans profile each iteration: total compute, memory allocated and memory released, with time and allocation flame graphs ([guide](docs/engine/BREAKPOINTS.md))
-- [_] Ability to "paint" locations with a "mask" which are tagged like collection service tags that allow us to generate off that surface. e.g. we paint an area red, mark as "Vegetation", then we can generate grass and flowers from it using noise maps for temperature to decide the type of vegetation and color mixing of grass/moss.
-- [_] Full procedural vegetation generator.
+- [x] surface masks: paint named areas such as "Vegetation" on parts and terrain, from Studio or a script, and grow from the paint, with noise maps for temperature choosing the plants and blending grass into moss ([guide](docs/engine/SURFACE_MASKS.md))
+- [x] procedural vegetation: trees, shrubs, ferns, grass, flowers, moss, cacti and mushrooms from recipes, chosen by temperature, moisture and fertility, on painted masks or generated terrain ([guide](docs/engine/VEGETATION.md))
 - [_] Security audit of script WebSockets: the RFC 6455 parser and handshake that untrusted peers reach (`mono.engine/net/src/websocket`), and the allow list and limits that hold scripts to what the host named (`game/WebSockets.hpp`). See the [guide](docs/engine/SCRIPT_WEBSOCKETS.md).
 
 RENDERING:
