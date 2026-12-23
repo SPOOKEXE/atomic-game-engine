@@ -13,9 +13,12 @@
 #include <engine/core/Name.hpp>
 #include <engine/render/resources/Flipbook.hpp>
 
+#include <glm/vec4.hpp>
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -514,6 +517,12 @@ namespace engine::render {
 		// @return The transform, or the identity for a still or an absent name.
 		// @since v0.10
 		FlipbookCell CellOf(const core::Name &name, double seconds, core::Name owner = {}) const;
+
+		// The average colour of an image in linear light, from up to 4,096 of its
+		// pixels, or of the default sheet for an empty name. Nothing for an image that
+		// is not here or whose pixels `Copy` could not give.
+		// @since v0.28
+		std::optional<glm::vec4> MeanOf(const core::Name &name, core::Name owner = {}) const;
 
 		// Empty for a fixed-rate sheet or missing name. The span remains valid
 		// until this texture is replaced or dropped.

@@ -3682,6 +3682,8 @@ namespace engine::render {
 		TargetPipeline AmbientResponsePipeline;
 		TargetPipeline DeferredLightingBaselinePipeline;
 		TargetPipeline DeferredLightingDirectionalPipeline;
+		// The lighting pass that mixes in what the `ray-trace` node found.
+		TargetPipeline DeferredLightingRaysPipeline;
 		TargetPipeline DeferredLocalLightPipeline;
 		TargetPipeline DeferredLocalLightAccumulationPipeline;
 		TargetPipeline AmbientMergePipeline;

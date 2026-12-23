@@ -400,6 +400,50 @@ namespace engine::graph {
 					NumberParam("sample-target", "Sample target", "4096", 1.0, 1'048'576.0)
 				);
 			}
+			if (spec.Kind == core::Name("ray-trace")) {
+				// The ranges and defaults of `render::RayLightingSettings`.
+				const std::initializer_list<const char *> sizes{"off", "full", "half", "quarter"};
+				spec.Params.push_back(SelectParam("shadows", "Sun shadows", "full", sizes));
+				spec.Params.push_back(NumberParam("shadow-rays", "Shadow rays", "1", 1.0, 16.0));
+				spec.Params.push_back(SelectParam("indirect", "Indirect light", "half", sizes));
+				spec.Params.push_back(
+					SelectParam("indirect-kind", "Indirect kind", "bounce", {"occlusion", "bounce"})
+				);
+				spec.Params.push_back(NumberParam("indirect-rays", "Indirect rays", "1", 1.0, 16.0));
+				spec.Params.push_back(NumberParam("bounces", "Bounces", "1", 1.0, 8.0));
+				spec.Params.push_back(
+					NumberParam("occlusion-distance", "Occlusion distance", "3", 0.01, 1000.0)
+				);
+				spec.Params.push_back(SelectParam("reflections", "Reflections", "half", sizes));
+				spec.Params.push_back(NumberParam("reflection-rays", "Reflection rays", "1", 1.0, 16.0));
+				spec.Params.push_back(
+					NumberParam("reflection-roughness", "Roughest reflection", "0.6", 0.1, 1.0)
+				);
+			}
+			if (spec.Kind == core::Name("path-trace")) {
+				spec.Params.push_back(
+					SelectParam("scale", "Traced size", "full", {"full", "half", "quarter"})
+				);
+				spec.Params.push_back(NumberParam("rays", "Paths a pixel", "1", 1.0, 64.0));
+				spec.Params.push_back(NumberParam("bounces", "Bounces", "3", 1.0, 16.0));
+			}
+			if (Named(spec.Kind, {"ray-trace", "path-trace"})) {
+				spec.Params.push_back(NumberParam("sun-size", "Sun size in degrees", "0.53", 0.0, 45.0));
+				spec.Params.push_back(
+					NumberParam("distance", "Traced distance, 0 for all", "0", 0.0, 100'000.0)
+				);
+				spec.Params.push_back(NumberParam(
+					"rest-distance", "Every other pixel rests past, 0 for never", "100", 0.0, 100'000.0
+				));
+				spec.Params.push_back(NumberParam("far-detail", "Detail of far things", "1", 0.1, 1000.0));
+				spec.Params.push_back(
+					NumberParam("most-triangles", "Most triangles held", "1048576", 65'536.0, 4'194'304.0)
+				);
+				spec.Params.push_back(NumberParam("brightest-ray", "Brightest ray", "32", 0.1, 65'000.0));
+				spec.Params.push_back(NumberParam("history", "Frames averaged", "32", 1.0, 256.0));
+				spec.Params.push_back(NumberParam("blur", "Blur passes", "5", 1.0, 6.0));
+				spec.Params.push_back(NumberParam("seed", "Seed", "0", 0.0, 4'294'967'295.0));
+			}
 			if (spec.Kind == core::Name("upscale")) {
 				spec.Params.push_back(
 					SelectParam("method", "Method", "temporal", {"temporal", "fsr1", "fsr2"})
@@ -580,6 +624,7 @@ namespace engine::graph {
 				{"god-rays", "colour", A::Unused, R::Positive},
 				{"motion-blur", "colour", A::Unused, R::Positive},
 				{"upscale", "colour", A::Unused, R::Positive},
+				{"path-trace", "colour", A::Unused, R::Positive},
 				{"bloom", "bloom", A::Unused, R::Positive},
 				// The same scene after the tone map.
 				{"tonemap", "colour", A::Unused, R::Unit},
@@ -701,6 +746,8 @@ namespace engine::graph {
 				 "camera-motion",
 				 "velocity",
 				 "upscale",
+				 "ray-trace",
+				 "path-trace",
 				 "depth-compose",
 				 "ambient-response",
 				 "ambient-merge",
@@ -800,7 +847,8 @@ namespace engine::graph {
 				spec.Kind == core::Name("dispatch") || spec.Kind == core::Name("pack-channels");
 			// The reflections draw over their image after the dispatches that trace them.
 			// The upscaler accumulates in compute and sharpens into its output.
-			const bool traces = Named(spec.Kind, {"screen-space-reflections", "upscale"});
+			const bool traces =
+				Named(spec.Kind, {"screen-space-reflections", "upscale", "ray-trace", "path-trace"});
 			spec.Needs.Compute = spec.Queue == ExecutionQueue::Compute || traces;
 			spec.Needs.StorageTextures =
 				traces ||
@@ -1439,7 +1487,14 @@ namespace engine::graph {
 			   K::Texture,
 			   RGBA16,
 			   false,
-			   "Cloud optical depth by height band for directional transmission."}},
+			   "Cloud optical depth by height band for directional transmission."},
+			  {"ray-visibility",
+			   K::Texture,
+			   RGBA8,
+			   false,
+			   "`ray-trace`'s shadows and occlusion. The three come together or not at all."},
+			  {"ray-bounce", K::Texture, RGBA16, false, "`ray-trace`'s bounced light."},
+			  {"ray-reflections", K::Texture, RGBA16, false, "`ray-trace`'s reflections."}},
 			 {{"colour", K::Colour, RGBA16, true, "The lit frame."},
 			  {"lighting-baseline",
 			   K::Colour,
@@ -1569,6 +1624,53 @@ namespace engine::graph {
 			 "It has no acceleration structure or off-screen hits.",
 			 false,
 			 "pathtrace.comp"},
+
+			{"ray-trace",
+			 "Ray trace",
+			 C::Composite,
+			 S::View,
+			 {{"depth", K::Texture, R32, true, "Linear depth."},
+			  {"normal", K::Texture, LDR, true, "World normals."},
+			  {"material", K::Texture, RGBA8, true, "Roughness and metalness."},
+			  {"albedo", K::Texture, RGBA8, true, "Base colour, which is a metal's reflectance."},
+			  {"velocity", K::Texture, RG16, true, "Screen motion, which old light is followed by."},
+			  {"environment",
+			   K::Texture,
+			   RGBA16,
+			   false,
+			   "The sky or cloud image. Without it the sky is the world's even ambient light."}},
+			 {{"visibility", K::Storage, RGBA8, true, "Of the sun and of the surroundings."},
+			  {"bounce", K::Storage, RGBA16, true, "Light off the surroundings."},
+			  {"reflections", K::Storage, RGBA16, true, "What a smooth surface shows."}},
+			 "Rays through the world's real geometry for sun shadows, light bounced off the surroundings "
+			 "and reflections, on screen or not. Each has its own size and rays, is averaged over frames "
+			 "and blurred along surfaces. `deferred-lighting` shades with all three in place of the "
+			 "shadow map, the ambient light and `screen-space-reflections`.",
+			 false,
+			 "ray-lighting.comp"},
+
+			{"path-trace",
+			 "Path trace",
+			 C::Composite,
+			 S::View,
+			 {{"depth", K::Texture, R32, true, "Linear depth."},
+			  {"normal", K::Texture, LDR, true, "World normals."},
+			  {"material", K::Texture, RGBA8, true, "Roughness and metalness."},
+			  {"albedo", K::Texture, RGBA8, true, "Base colour."},
+			  {"emissive", K::Texture, RGBA16, true, "Surface emission in linear HDR."},
+			  {"velocity", K::Texture, RG16, true, "Screen motion, which old light is followed by."},
+			  {"environment",
+			   K::Texture,
+			   RGBA16,
+			   false,
+			   "The sky or cloud image. Without it the sky is the world's even ambient light."},
+			  {"shadow", K::Texture, D32, false, "The sun's maps, for the plants no ray meets."}},
+			 {{"colour", K::Storage, RGBA16, true, "The lit frame."}},
+			 "Lights the G-buffer by following paths through the world's real geometry, in real time: a "
+			 "few paths a pixel, averaged over frames and blurred along surfaces. The same tracer as "
+			 "`reference-trace`, which takes its time instead. Stands where `deferred-lighting` would.",
+			 false,
+			 "ray-lighting.comp"},
 
 			{"reference-trace",
 			 "Reference path trace",

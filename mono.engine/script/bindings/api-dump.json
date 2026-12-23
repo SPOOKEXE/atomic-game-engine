@@ -3465,6 +3465,7 @@
 				{"kind":"property","name":"PostProcessShader","type":"string","writable":true,"valueType":"Name","storage":"resource"},
 				{"kind":"property","name":"RenderFeatureDisableMask","type":"number","writable":true,"valueType":"int32","storage":"computed"},
 				{"kind":"property","name":"RenderFeatureEnableMask","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"RenderingProfile","type":"string","writable":true,"valueType":"Name","storage":"computed"},
 				{"kind":"property","name":"ScreenSpaceReflections","type":"Enum.ScreenSpaceReflectionsQuality","writable":true,"valueType":"Enum.ScreenSpaceReflectionsQuality","storage":"computed"}
 			]
 		},

@@ -1055,6 +1055,32 @@ namespace engine::scene {
 			return property;
 		}
 
+		// `Lighting.RenderingProfile`. Any name is kept: which frames exist is the
+		// drawing host's to know, and a server has none of them.
+		PropertyDescriptor RenderingProfileProperty() {
+			PropertyDescriptor property;
+			property.Name = core::Name("RenderingProfile");
+			property.Type = PropertyType::Name;
+			property.Size = sizeof(core::Name);
+			property.Kind = PropertyKind::Computed;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<RenderingProfileSettings>()});
+			property.Writes = property.Reads;
+			property.Get = [](const Store &store, Entity instance, void *out) -> bool {
+				const auto *settings = store.Get<RenderingProfileSettings>(instance);
+				*static_cast<core::Name *>(out) = settings == nullptr ? core::Name{} : settings->Profile;
+				return true;
+			};
+			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
+				const RenderingProfileSettings chosen{*static_cast<const core::Name *>(value)};
+				if (auto *settings = store.GetMutable<RenderingProfileSettings>(instance))
+					*settings = chosen;
+				else
+					store.Set(instance, chosen);
+				return true;
+			};
+			return property;
+		}
+
 		// **`Lighting`'s reach, and `SurfaceBouncesProperty`'s exact shape** -
 		// `scene::PostProcessing` is a resource for `ActiveCamera`'s reason,
 		// so `instance` is unread here too.
@@ -1189,6 +1215,8 @@ namespace engine::scene {
 			{"AmbientOcclusionQuality",
 			 "Full traces every pixel; Half traces a quarter and upsamples by depth."},
 			{"ScreenSpaceReflections", "Screen-space reflection quality: Off, Half or Full."},
+			{"RenderingProfile",
+			 "Frame this world is drawn with, such as Ray Traced Quality; empty uses the world's setting."},
 		};
 
 		ClassId RegisterServiceTree() {
@@ -1445,6 +1473,7 @@ namespace engine::scene {
 				LightingRenderFeatureMaskProperty<&RenderFeaturePolicy::Disable>("RenderFeatureDisableMask")
 			);
 			Classes::Computed(lighting, PostProcessShaderProperty());
+			Classes::Computed(lighting, RenderingProfileProperty());
 			ecs::EnumTable::Register("AmbientOcclusionQuality", AMBIENT_OCCLUSION_QUALITIES);
 			Classes::Computed(lighting, AmbientOcclusionQualityProperty());
 			ecs::EnumTable::Register("ScreenSpaceReflectionsQuality", SCREEN_SPACE_REFLECTION_QUALITIES);
@@ -1487,7 +1516,8 @@ namespace engine::scene {
 				  "RenderFeatureDisableMask",
 				  "PostProcessShader",
 				  "AmbientOcclusionQuality",
-				  "ScreenSpaceReflections"})
+				  "ScreenSpaceReflections",
+				  "RenderingProfile"})
 				TagProperty(lighting, property, "Rendering");
 			for (const std::string_view property :
 				 {"CurrentCamera", "SurfaceBounces", "MaxSurfaces", "Terrain", "RainExposureExtent"})
@@ -1636,6 +1666,12 @@ namespace engine::scene {
 
 	Entity StarterPlayerOf(const Store &store) {
 		return ServiceOf(store, Classes::Find(core::Name("StarterPlayer")));
+	}
+
+	core::Name RenderingProfileOf(const Store &store) {
+		static const core::Name LIGHTING("Lighting");
+		const auto *settings = store.Get<RenderingProfileSettings>(ServiceOf(store, Classes::Find(LIGHTING)));
+		return settings == nullptr ? core::Name{} : settings->Profile;
 	}
 
 	Entity SoundServiceOf(const Store &store) {

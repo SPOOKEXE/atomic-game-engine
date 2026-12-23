@@ -5,6 +5,7 @@
 #include <engine/graph/PipelineProfile.hpp>
 #include <engine/graph/Schedule.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/NodeGraphPainter.hpp>
 #include <engine/ui/Theme.hpp>
@@ -560,6 +561,16 @@ namespace studio {
 				"The selected profile is missing. The renderer will use its fallback."
 			);
 		}
+
+		engine::core::Name authored;
+		Universe->Enter(Active, [&authored](engine::ecs::Store &store) {
+			authored = engine::scene::RenderingProfileOf(store);
+		});
+		if (authored.IsValid())
+			ImGui::TextDisabled(
+				"Lighting.RenderingProfile draws this world with %s instead.",
+				std::string(authored.Text()).c_str()
+			);
 
 		if (ImGui::Button("Edit Rendering Profiles")) {
 			LoadRenderPipeline(Active, settings.RenderingProfile);

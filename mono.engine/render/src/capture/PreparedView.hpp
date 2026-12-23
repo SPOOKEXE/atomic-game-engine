@@ -131,6 +131,9 @@ namespace engine::render {
 		// the near map's edge. Only meaningful while `SunCascade` is set.
 		glm::mat4 FarLightViewProjection{1.0f};
 		bool SunCascade = false;
+		// Rays shade everything opaque, so the far cascade holds plants alone. What
+		// still reads the maps, such as glass, keeps the near one whole.
+		bool SunTraced = false;
 		core::AABB DirectionalShadowBounds;
 
 		// The draw list after `scene::KeepLoaded`.

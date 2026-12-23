@@ -1059,6 +1059,20 @@ namespace client {
 				return false;
 			}
 		}
+		if (!Settings.RenderingProfile.empty()) {
+			const engine::core::Name wanted(Settings.RenderingProfile);
+			if (engine::graph::FindFrame(RenderingProfiles, wanted) == nullptr) {
+				std::string names;
+				for (const engine::core::Name name : engine::graph::BuiltinFrames())
+					names += (names.empty() ? "" : ", ") + std::string(name.Text());
+				ENGINE_ERROR(
+					"--rendering-profile '{}' is not one of the game's profiles or a built-in: {}",
+					Settings.RenderingProfile,
+					names
+				);
+				return false;
+			}
+		}
 
 		// The first is the one the panels report on and the one the composed
 		// camera comes from. A client draws one world's worth of camera however
@@ -4200,7 +4214,14 @@ namespace client {
 			RibbonRuns = {};
 
 			const auto installWorldPipeline = [&](engine::world::WorldId id) {
-				const engine::core::Name selectedProfile = Universe_->SettingsOf(id).RenderingProfile;
+				// The command line's, then what the world's `Lighting` says, then the
+				// world's own setting.
+				engine::core::Name selectedProfile(Settings.RenderingProfile);
+				if (!selectedProfile.IsValid())
+					Universe_->Enter(id, [&selectedProfile](engine::ecs::Store &store) {
+						selectedProfile = engine::scene::RenderingProfileOf(store);
+					});
+				if (!selectedProfile.IsValid()) selectedProfile = Universe_->SettingsOf(id).RenderingProfile;
 				auto installed = std::find_if(
 					InstalledWorldPipelines.begin(),
 					InstalledWorldPipelines.end(),

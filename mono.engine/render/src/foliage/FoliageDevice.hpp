@@ -40,6 +40,9 @@ namespace engine::render {
 	// The most plants one frame uploads. The rest follow in the next frames, so a
 	// forest that appears whole costs several frames a little and none a lot.
 	inline constexpr uint32_t MAXIMUM_PLANTS_UPLOADED = 1u << 20;
+	// How far from the eye plants widen the sun's fit, in metres. The near map
+	// reaches 96; past this the far map's texels are coarser than a crown.
+	inline constexpr float FOLIAGE_SHADOW_REACH = 512.0f;
 	// Plants one group of `foliage-cull.comp` looks at.
 	inline constexpr uint32_t FOLIAGE_CHUNK = 64;
 

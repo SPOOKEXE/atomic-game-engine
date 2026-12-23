@@ -11,6 +11,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <client/Client.hpp>
 #include <client/Scene.hpp>
@@ -248,6 +249,32 @@ TEST_CASE("an empty profile library installs the engine default graph", "[client
 		client::InstallRenderingProfiles(profiles, renderer, 3, Name("Default PBR")) == Name("Default PBR#3")
 	);
 	CHECK(renderer.Pipelines() == std::vector<Name>{Name("Default PBR#3")});
+}
+
+TEST_CASE("a built-in frame is picked by name unless the game has its own", "[client][pipeline]") {
+	for (const Name name : engine::graph::BuiltinFrames()) {
+		INFO(name.Text());
+		Renderer renderer;
+		const Name key = engine::render::WorldPipelineKey(name, 5);
+		CHECK(client::InstallRenderingProfiles({}, renderer, 5, name) == key);
+		CHECK(renderer.Pipelines() == std::vector<Name>{key});
+	}
+
+	const Name preset("Ray Traced Quality");
+	PipelineSet own;
+	REQUIRE(own.Set(preset, engine::graph::DefaultPbrDocument()));
+	Renderer renderer;
+	const Name key = client::InstallRenderingProfiles(own, renderer, 5, preset);
+	const auto drawn = renderer.DescribePipeline(key, 640, 360);
+	REQUIRE(drawn);
+	CHECK(std::ranges::none_of(drawn->Compiled.PerView, [&](const engine::graph::NodeId id) {
+		return drawn->Graph.Find(id)->Kind == Name("upscale");
+	}));
+
+	client::Options options;
+	options.RenderingProfile = "No Such Frame";
+	client::Client client;
+	CHECK_FALSE(client.Initialise(options));
 }
 
 TEST_CASE("capability tiers fall through with reasons and runnable documents", "[client][pipeline]") {

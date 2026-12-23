@@ -239,8 +239,23 @@ TEST_CASE("every projection draws what its rays meet, in every frame", "[render]
 	fixture.Initialise();
 	render::Renderer &renderer = fixture.Render;
 	graph::RegisterRenderNodeKinds();
-	for (const Name frame : graph::BuiltinFrames())
-		REQUIRE(renderer.SetPipelineDocument(frame, *graph::BuiltinFrame(frame)));
+	// The frames that draw a part of the size draw the whole of it here, since a ray a
+	// pixel is what is counted. They gather light and edges over frames.
+	const auto upscales = [](Name frame) {
+		return graph::Write(*graph::BuiltinFrame(frame)).find("\"upscaled\"") != std::string::npos;
+	};
+	for (const Name frame : graph::BuiltinFrames()) {
+		graph::PipelineDocument document = *graph::BuiltinFrame(frame);
+		if (upscales(frame)) {
+			Name refused;
+			REQUIRE(
+				graph::Read(
+					graph::Write(document) + "set \"scale\" \"1\" \"upscale\"\n", document, refused
+				) == graph::PipelineDocumentStatus::Ok
+			);
+		}
+		REQUIRE(renderer.SetPipelineDocument(frame, document));
+	}
 
 	for (const bool mirror : {false, true})
 		for (const auto projection :
@@ -287,21 +302,37 @@ TEST_CASE("every projection draws what its rays meet, in every frame", "[render]
 					continue;
 				}
 				if (mirror) world.Reflect();
-				const CapturedImage image = Draw(renderer, world, frame);
+				const bool smooth = upscales(frame);
+				const CapturedImage image = Draw(renderer, world, frame, smooth ? 32 : 5);
+				Save(
+					image,
+					"every-" + std::string(scene::Describe(projection)) + "-" + std::string(frame.Text()) +
+						(mirror ? "-mirror" : "")
+				);
 
 				std::array<size_t, 5> met{}, right{};
 				size_t wrong = 0, darkSky = 0;
 				double lit = 0, shaded = 0;
 				size_t litCount = 0, shadedCount = 0;
 				const Vector3 toSun = world.View.Lighting.Direction * -1.0f;
+				const auto look = [&](float x, float y) {
+					const core::Vector2 point{
+						(x + 0.5f) / WIDTH * 2.0f - 1.0f, 1.0f - (y + 0.5f) / HEIGHT * 2.0f
+					};
+					return Cast(
+						scene::CameraRay(world.View.CameraFrame, world.View.Camera, ASPECT, point), mirror
+					);
+				};
 				for (uint32_t y = 0; y < HEIGHT; ++y)
 					for (uint32_t x = 0; x < WIDTH; ++x) {
-						const core::Vector2 point{
-							(float(x) + 0.5f) / WIDTH * 2.0f - 1.0f, 1.0f - (float(y) + 0.5f) / HEIGHT * 2.0f
-						};
-						const core::Ray ray =
-							scene::CameraRay(world.View.CameraFrame, world.View.Camera, ASPECT, point);
-						const Seen seen = Cast(ray, mirror);
+						const Seen seen = look(float(x), float(y));
+						// An upscaled frame has smooth edges, so a pixel over one is of no
+						// single colour.
+						if (smooth && (look(float(x) - 1, float(y)).Box != seen.Box ||
+									   look(float(x) + 1, float(y)).Box != seen.Box ||
+									   look(float(x), float(y) - 1).Box != seen.Box ||
+									   look(float(x), float(y) + 1).Box != seen.Box))
+							continue;
 						const auto rgb = Texel(image, x, y);
 						const int expected = seen.Box > 0 ? seen.Box : NOTHING;
 						const int shown = Shown(rgb);
@@ -323,7 +354,7 @@ TEST_CASE("every projection draws what its rays meet, in every frame", "[render]
 						   << ", blue " << right[3] << "/" << met[3]
 				);
 				for (const size_t block : {1u, 2u, 3u}) {
-					CHECK(met[block] > 60);
+					CHECK(met[block] > (smooth ? 40 : 60));
 					CHECK(right[block] * 100 > met[block] * 88);
 				}
 				CHECK(wrong < WIDTH * HEIGHT / 60);
@@ -335,8 +366,8 @@ TEST_CASE("every projection draws what its rays meet, in every frame", "[render]
 					INFO("shadow over light " << ratio);
 					if (flat)
 						CHECK(ratio > 0.97);
-					else
-						CHECK(ratio < 0.85);
+					else // The sky itself fills a traced shadow, and it is brighter than the ambient.
+						CHECK(ratio < (smooth ? 0.89 : 0.85));
 				}
 			}
 }

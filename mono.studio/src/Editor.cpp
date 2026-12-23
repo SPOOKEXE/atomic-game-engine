@@ -3198,8 +3198,8 @@ namespace studio {
 			ShowParticleEmitters && (!clientPresentation || ClientSettings.EnableParticles);
 		if (visual.IsValid() && !remoteEye) {
 			ENGINE_PROFILE_CAT("viewport collect scene", engine::core::ProfileCategory::Render);
-			const Name selectedProfile = Universe->SettingsOf(visual).RenderingProfile;
-			Universe->Enter(visual, [&, selectedProfile](Store &store) {
+			const Name worldProfile = Universe->SettingsOf(visual).RenderingProfile;
+			Universe->Enter(visual, [&](Store &store) {
 				{
 					ENGINE_PROFILE_CAT("viewport world sources", engine::core::ProfileCategory::Render);
 					// Lighting is authored per world and Studio presents worlds without
@@ -3482,7 +3482,12 @@ namespace studio {
 					}
 				}
 
-				if (PipelineSelected.find(visual.Index) == PipelineSelected.end()) {
+				const Name authored = engine::scene::RenderingProfileOf(store);
+				const Name selectedProfile = authored.IsValid() ? authored : worldProfile;
+				Name &installedProfile = PipelineRequested[visual.Index];
+				if (PipelineSelected.find(visual.Index) == PipelineSelected.end() ||
+					installedProfile != selectedProfile) {
+					installedProfile = selectedProfile;
 					PipelineSelected[visual.Index] = engine::render::InstallWorldPipeline(
 						RenderingProfiles, Renderer, visual.Index, selectedProfile
 					);

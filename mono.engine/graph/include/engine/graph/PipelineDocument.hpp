@@ -486,6 +486,10 @@ namespace engine::graph {
 	// - `Default 2D`, lit surfaces, a sky, blended surfaces, bloom and nothing else, with
 	//   the camera on whole pixels. `sort` on its `visibility` node set to `y` puts what
 	//   stands lower on the screen in front.
+	// - `Raster Upscaled`, a world in 3D drawn small and brought up to size.
+	// - `Ray Traced Performance` and `Ray Traced Quality`, that with rays for its shadows,
+	//   bounced light and reflections.
+	// - `Path Traced`, that with paths for all of its light.
 	//
 	// Any of them draws any camera.
 	//

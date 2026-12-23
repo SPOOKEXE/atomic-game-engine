@@ -5689,6 +5689,8 @@ declare extern type Lighting extends Service with
 	write PostProcessShader: string?
 	RenderFeatureDisableMask: number
 	RenderFeatureEnableMask: number
+	read RenderingProfile: string
+	write RenderingProfile: string?
 	ScreenSpaceReflections: Enum_ScreenSpaceReflectionsQuality
 end
 

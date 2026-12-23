@@ -4582,6 +4582,10 @@ namespace studio {
 		// worlds whose authored pipeline names are identical.
 		std::unordered_map<uint32_t, engine::core::Name> PipelineSelected;
 
+		// The profile each of those was installed for, which a script can change
+		// through `Lighting.RenderingProfile` at any time.
+		std::unordered_map<uint32_t, engine::core::Name> PipelineRequested;
+
 		// One world's run, for as long as it is running.
 		//
 		// **A universe is a collection of scenes, so running is per scene.**
