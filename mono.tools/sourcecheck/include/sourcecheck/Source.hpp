@@ -204,6 +204,10 @@ namespace sourcecheck {
 		// relative to the root.
 		std::vector<std::string> NoUnity;
 
+		// Module directories whose `tests/` the test runner builds: their
+		// `CMakeLists.txt` calls `mono_add_library` or `mono_add_tests`.
+		std::vector<std::string> TestTargets;
+
 		// `MONO_UNITY_BATCH` from the root `CMakeLists.txt`: sources per
 		// concatenated translation unit.
 		size_t UnityBatch = 8;
@@ -286,7 +290,8 @@ namespace sourcecheck {
 	//
 	// Also reads the root `CMakeLists.txt` for the unity batch size, and each
 	// `CMakeLists.txt` beside a `src/` for whether it is a unity target and what
-	// it keeps out of the batches.
+	// it keeps out of the batches, and each one beside a `tests/` for whether
+	// the test runner builds it.
 	//
 	// @param root The tree to read.
 	// @return Every file, sorted by path, and the unity layout.
