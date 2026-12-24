@@ -225,6 +225,8 @@ tagged cases took 2,067 of the 2,519 case-seconds in the full run.
 | `materials [count]` | Fetch and publish PBR materials. Default: `100`. |
 | `demo-check [frames]` | Run staged scripts and worlds headlessly, then validate BMP captures. Default: `120`. |
 | `demo-profile [seconds] [interval] [only]` | Profile every staged demo on the release build with one frame-graph snapshot per interval, then rank the top spans per demo and across demos. Defaults: `10`, `1`, all demos. Output: `.cache/build/release/demo-profile/`. |
+| `demo-frame-rates [demo] [options]` | Report the frame rate of each demo in the release client at 2560x1440 and a cap of 240, with the costliest passes and CPU parts of every demo below 238. A report and never a gate. Goes on where it was stopped. Options: `--minutes N`, `--heavy`, `--again`, `--report-only`, `--instruments`. Output: `.cache/demo-frame-rates/`. |
+| `demo-frame-rates-check` | Check how that report reads and judges its files. Needs no GPU. |
 | `mcp [port] [args...]` | Run Studio's MCP bridge. Defaults: `8738`, `--width 1600`. |
 | `luau-lsp` | Build the vendored Luau language server. |
 | `unified [args...]` | Run unified client/server arrangements. |
