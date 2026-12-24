@@ -220,6 +220,8 @@ TEST_CASE("a layer near water keeps to the bed and the banks of a river", "[rend
 	world.Recipe().VerticalExtent = 2400.0f;
 	world.Recipe().Enabled = true;
 	world.Settings().RiverCatchment = 16.0f;
+	// All of the picture lies within 200 metres.
+	world.Settings().Horizon = 500.0f;
 	world.AddLayer("Ground", {.Colour = {0.7f, 0.1f, 0.05f}, .Index = 0});
 	world.AddLayer("Stones", {.Colour = {0.05f, 0.1f, 0.8f}, .NearWater = NEAR, .Index = 1});
 	const scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(world.Store);
