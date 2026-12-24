@@ -128,7 +128,7 @@ What each `Renderer::Render` call did: records per world, view, graph node and p
 | `render.weather` | Weather fields, rays, history, wetness and rain maps |
 | `render.weather-shadow` | The cloud shadow map: dispatches, rebuilds and refusals |
 | `render.weather-simulation` | The stateful weather cells stepped on the device |
-| `render.particles` | Particle emission and integration, and the bytes they uploaded |
+| `render.particles` | Particle emission and integration, the bytes they uploaded, and the mesh particles over the limit |
 | `render.composite` | Clears, copies, transparency, overlays and the other full-screen work |
 | `render.capture` | Scene and data capture readbacks |
 | `render.image-release` | A resource, portal or capture tree image was asked to leave, frame or not |

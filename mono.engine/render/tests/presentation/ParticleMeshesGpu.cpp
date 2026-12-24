@@ -2,8 +2,10 @@
 // solid in the surface images, turned, faded, shadowed and swapped as asked.
 
 #include "../RenderFixture.hpp"
+#include "nodes/MeshParticleLimit.hpp"
 
 #include <engine/assets/Builtin.hpp>
+#include <engine/core/Metrics.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
@@ -23,6 +25,7 @@
 #include <cmath>
 #include <memory>
 #include <span>
+#include <string_view>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.particlemeshesgpu")
@@ -349,6 +352,78 @@ TEST_CASE("an emitter with a mesh draws solids", "[render][gpu][particles][parti
 		const Region squashed = Find(draw("albedo", 1.0f / 60.0f), Red);
 		CHECK(squashed.Width() < flying.Width());
 		CHECK(squashed.Height() > flying.Height());
+	}
+
+	SECTION("too many triangles cost the furthest emitter its mesh, then its particles") {
+		// The cube with each face cut into enough triangles for the test, so what is drawn
+		// looks the same.
+		assets::MeshData dense = assets::MakeBuiltin(assets::BuiltinMesh::Cube);
+		const std::vector<uint32_t> once = dense.Indices;
+		constexpr uint32_t FACES = 5'000;
+		while (dense.Indices.size() < FACES * 3)
+			dense.Indices.insert(dense.Indices.end(), once.begin(), once.end());
+		const core::Name heavy("particle-mesh-test.Heavy");
+		REQUIRE(fixture.Render.AddMesh(heavy, dense));
+		// The near one stands on the left and the far one, green, on the right.
+		description.Frame.Position = {8, 0, -16};
+		const ecs::Entity behind = scene::MakePart(store, description);
+		const ecs::Entity other = store.CreateInstance(ecs::Classes::Find(core::Name("ParticleEmitter")));
+		REQUIRE(store.SetParent(other, behind));
+		*store.GetMutable<effects::ParticleEmitter>(other) = settings();
+		store.GetMutable<effects::ParticleEmitter>(other)->Colour =
+			core::ColorSequence{core::Color3{0, 1, 0}};
+		store.GetMutable<scene::Transform>(part)->Frame.Position = {-4, 0, -10};
+		effects::ClearParticles(store, emitter);
+		(void)draw("albedo");
+		const auto green = [](const Pixel &pixel) { return pixel.G > 150 && pixel.R < 60 && pixel.B < 60; };
+		const auto mesh = [&](ecs::Entity of, core::Name near, core::Name far) {
+			effects::ParticleMesh wanted;
+			wanted.Mesh = near;
+			wanted.FarMesh = far;
+			wanted.FarDistance = 1000.0f;
+			wanted.SpinAxis = {0, 1, 0};
+			store.Set(of, wanted);
+		};
+		constexpr uint32_t EACH = 600;
+		for (const ecs::Entity one : {emitter, other}) {
+			mesh(one, cube, {});
+			REQUIRE(effects::EmitParticles(store, one, EACH));
+		}
+		(void)draw("albedo", 1.0f / 60.0f);
+		const CapturedImage light = draw("albedo");
+		const size_t reds = Find(light, Red).Count, greens = Find(light, green).Count;
+		CHECK(reds > 1000);
+		CHECK(greens > 400);
+		const uint32_t everything = frame.ParticlesDrawn, culled = frame.Culled;
+		const auto counted = [](std::string_view name) {
+			const auto counter = core::Metrics::Get(name);
+			return counter ? uint64_t(counter->Value) : uint64_t(0);
+		};
+		const uint64_t cutBefore = counted("render.particles.mesh_cut"),
+					   farBefore = counted("render.particles.mesh_made_far");
+		CHECK(everything >= 2 * EACH);
+
+		// Too many for one picture: the near one is whole and the far one is not.
+		mesh(emitter, heavy, {});
+		mesh(other, heavy, {});
+		const CapturedImage cut = draw("albedo");
+		INFO(everything << " particles, then " << frame.ParticlesDrawn << " of " << frame.Triangles);
+		CHECK(Find(cut, Red).Count == reds);
+		CHECK(frame.ParticlesDrawn < everything);
+		CHECK(frame.Culled + frame.ParticlesDrawn == culled + everything);
+		CHECK(frame.Triangles <= render::MAXIMUM_MESH_PARTICLE_TRIANGLES + 1000);
+		// The numbers an author reads say how many, once for each picture over the limit.
+		const uint64_t cutAfter = counted("render.particles.mesh_cut");
+		CHECK(cutAfter - cutBefore >= everything - frame.ParticlesDrawn);
+		CHECK(counted("render.particles.mesh_made_far") == farBefore);
+
+		// With a cheap mesh for afar it is whole again.
+		mesh(other, heavy, cube);
+		const CapturedImage swapped = draw("albedo");
+		CHECK(Find(swapped, Red).Count == reds);
+		CHECK(Find(swapped, green).Count == greens);
+		CHECK(counted("render.particles.mesh_cut") == cutAfter);
+		CHECK(counted("render.particles.mesh_made_far") >= farBefore + EACH);
 	}
 
 	SECTION("it shades the wall behind it") {

@@ -1,0 +1,46 @@
+#include "nodes/MeshParticleLimit.hpp"
+
+#include <algorithm>
+#include <numeric>
+
+namespace engine::render {
+	MeshParticleCut
+	LimitMeshParticles(std::span<MeshParticleShare> shares, uint64_t limit, std::vector<uint32_t> &order) {
+		const auto cost = [](const MeshParticleShare &share) -> uint64_t {
+			return share.Far ? share.FarTriangles : share.NearTriangles;
+		};
+		uint64_t total = 0;
+		for (const MeshParticleShare &share : shares)
+			total += cost(share) * share.Count;
+		MeshParticleCut cut;
+		if (total <= limit) return cut;
+
+		order.resize(shares.size());
+		std::iota(order.begin(), order.end(), 0u);
+		// Of two as far away the later one goes first, so they do not take turns.
+		std::ranges::sort(order, [&](uint32_t left, uint32_t right) {
+			const float a = shares[left].Distance, b = shares[right].Distance;
+			return a != b ? a > b : left > right;
+		});
+		for (const uint32_t index : order) {
+			MeshParticleShare &share = shares[index];
+			if (share.Far || share.FarTriangles >= share.NearTriangles) continue;
+			total -= uint64_t(share.NearTriangles - share.FarTriangles) * share.Count;
+			share.Far = true;
+			cut.MadeFar += share.Count;
+			if (total <= limit) return cut;
+		}
+		for (const uint32_t index : order) {
+			MeshParticleShare &share = shares[index];
+			const uint64_t each = cost(share);
+			if (each == 0) continue;
+			const uint32_t gone =
+				uint32_t(std::min<uint64_t>(share.Count, (total - limit + each - 1) / each));
+			share.Count -= gone;
+			cut.Gone += gone;
+			total -= each * gone;
+			if (total <= limit) break;
+		}
+		return cut;
+	}
+}
