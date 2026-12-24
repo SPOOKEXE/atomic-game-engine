@@ -32,9 +32,11 @@ namespace engine::render {
 		// The first call after construction or `SetRate` is due immediately.
 		bool Due(TimePoint now);
 
-		// Consumes the current opportunity and advances to the first future one.
+		// Consumes the current opportunity. The next one is an interval after its
+		// deadline, or now when that has passed already.
 		//
-		// Missed intervals are dropped rather than replayed in a burst.
+		// So a frame a little over the interval costs only its own time, and missed
+		// intervals are dropped rather than replayed in a burst.
 		void Consume(TimePoint now);
 
 		// Time remaining before the next presentation opportunity.
