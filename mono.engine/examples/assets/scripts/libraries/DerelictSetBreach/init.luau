@@ -138,7 +138,7 @@ local function build(parent: Instance, frame: CFrame)
 		end,
 	}
 	for shot, hoist in {
-		[10] = at(2.9, 2.42, -1.35) * turned(0.06, 0.25, -0.05),
+		[10] = at(2.9, 2.36, -1.35) * turned(0.06, 0.25, -0.05),
 		[11] = at(3.35, 2.95, -8.9) * turned(-0.05, -0.15, 0.07),
 	} do
 		table.insert(jobs, function()
@@ -287,8 +287,8 @@ local BREACH: Types.SetModule = {
 		{
 			Id = 10, Seconds = 5, Look = "BreachNight",
 			Keys = {
-				key(HULL, 0, v(1.7, 1.95, 2.1), v(2.05, 1.42, -2.3), 48, 1.5, 4.2),
-				key(HULL, 1, v(2.0, 1.85, 1.6), v(2.35, 1.42, -2.4), 48, 0, 4),
+				key(HULL, 0, v(1.55, 1.95, 2.9), v(2.1, 1.42, -2.3), 46, 1.5, 5),
+				key(HULL, 1, v(1.85, 1.85, 2.3), v(2.35, 1.4, -2.4), 46, 0, 4.6),
 			},
 			Cues = { { At = 0, Clip = "GuideCrate", From = HULL * GUIDE } },
 		},
@@ -305,8 +305,8 @@ local BREACH: Types.SetModule = {
 		{
 			Id = 12, Seconds = 6.6, Look = "Workbench",
 			Keys = {
-				key(SHOP, 0, v(-1.0, 1.5, -0.72), v(0.05, 1.32, -0.43), 46, 0, 0.95),
-				key(SHOP, 1, v(-0.78, 1.42, -0.62), v(0.03, 1.24, -0.46), 46, 0, 0.75),
+				key(SHOP, 0, v(-1.12, 1.47, -0.7), v(0.05, 1.37, -0.44), 50, 0, 1.0),
+				key(SHOP, 1, v(-0.86, 1.4, -0.62), v(0.03, 1.21, -0.46), 50, 0, 0.8),
 			},
 			Cues = { { At = 0, Clip = "FitChip", From = SHOP * FIT } },
 		},

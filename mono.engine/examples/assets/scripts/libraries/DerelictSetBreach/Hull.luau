@@ -228,7 +228,7 @@ local function frames(batch: Batch, dressed: Batch)
 end
 
 -- Bays whose orange panel is off its screws, and bays with nothing over it.
-local PEELED: { [number]: boolean } = { [4] = true, [7] = true, [8] = true, [13] = true }
+local PEELED: { [number]: boolean } = { [3] = true, [7] = true, [8] = true, [13] = true }
 local BARE: { [number]: boolean } = { [2] = true, [5] = true, [7] = true, [9] = true, [12] = true }
 
 -- The left wall between two frames: a kicking panel, the orange band, a pale panel above and
@@ -551,7 +551,7 @@ local function lobby(batch: Batch)
 end
 
 -- The bays whose foot lamp still burns, two thirds of them do not.
-local ALIVE: { [number]: boolean } = { [2] = true, [3] = true, [6] = true, [10] = true, [11] = true, [15] = true }
+local ALIVE: { [number]: boolean } = { [2] = true, [4] = true, [5] = true, [9] = true, [10] = true, [15] = true }
 
 export type Lamps = { Foot: { PointLight }, Far: { Light } }
 
@@ -646,7 +646,7 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	-- A work light on the ribs behind the camera, for the crate and whoever moves it.
 	spot(v(-0.45, 3.55, 1.95), v(2.6, 1.1, -2), Color3.fromRGB(255, 214, 172), 48, 3, 9)
 	-- What the planet throws up through the tear: the blue edge on suit, crate and ribs.
-	spot(v(8.5, -0.6, -5.5), v(0.8, 1.6, -4.5), Color3.fromRGB(104, 158, 255), 74, 9, 13)
+	spot(v(8.5, -0.6, -5.5), v(0.8, 1.6, -4.5), Color3.fromRGB(116, 164, 255), 74, 45, 16)
 	return lamps
 end
 
