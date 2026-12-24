@@ -184,8 +184,8 @@ namespace engine::scene {
 		std::array<core::Name, FOLIAGE_LODS> Meshes{};
 		// Metres at which levels one to three take over for a plant of scale one, seen
 		// through a lens of 70 degrees in a picture of 1440 lines or more. Fewer lines
-		// bring them nearer: at 1080 to three quarters. Zero derives the distance from the
-		// plant's size on screen.
+		// bring them nearer: at 1080 to three quarters, at 720 and below to half. Zero
+		// derives the distance from the plant's size on screen.
 		std::array<float, FOLIAGE_LODS - 1> LodDistances{};
 		// Metres at which the impostor takes over. Zero derives it, below zero never.
 		float ImpostorDistance = 0.0f;

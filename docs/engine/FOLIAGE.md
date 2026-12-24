@@ -199,10 +199,11 @@ Zero derives them from the plant's size: 9, 24 and 60 times its longest side.
 These distances, set or derived, are meant for a lens of 70 degrees and a picture 1440
 lines high. A longer lens moves them out. Fewer lines bring them nearer, because a plant
 then covers fewer pixels: at 1080 lines level one of a species with a `Lod1Distance` of
-40 metres starts at 30. More than 1440 lines move nothing. Under an `upscale` node that
-draws a share of the lines, the root of that share counts, as the finished picture shows
-more than one frame draws. `CullDistance` and an `ImpostorDistance` above zero do not
-move, and a level that would start behind that `ImpostorDistance` is left out.
+40 metres starts at 30. Half the distance, at 720 lines, is the nearest they come. More
+than 1440 lines move nothing. Under an `upscale` node that draws a share of the lines,
+the root of that share counts, as the finished picture shows more than one frame draws.
+`CullDistance` and an `ImpostorDistance` above zero do not move, and a level that would
+start behind that `ImpostorDistance` is left out.
 A plant between two levels is drawn as both, each with the pixels the other
 leaves, so nothing pops.
 

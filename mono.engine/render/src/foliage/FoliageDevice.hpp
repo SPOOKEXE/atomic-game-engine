@@ -165,15 +165,18 @@ namespace engine::render {
 	};
 
 	// How much nearer coarser levels start in a picture of fewer lines than their
-	// distances are meant for. More lines keep those, so 4K draws no more triangles.
+	// distances are meant for. More lines keep those, so 4K draws no more triangles. Half the
+	// distance is the least: a small picture is cheap, and with less a bush right before
+	// the camera takes its coarsest mesh.
 	//
 	// @param shown Lines of the finished picture.
 	// @param scale The share of them the profile draws. The finished picture is built up
 	//        from several frames and shows more than one, so the lines that count lie
 	//        between the two.
 	inline float FoliageDetail(uint32_t shown, float scale) {
-		constexpr float MEANT_FOR = 1440.0f;
-		return std::min(float(shown) * std::sqrt(std::clamp(scale, 0.0f, 1.0f)) / MEANT_FOR, 1.0f);
+		constexpr float MEANT_FOR = 1440.0f, LEAST = 0.5f;
+		const float lines = float(shown) * std::sqrt(std::clamp(scale, 0.0f, 1.0f));
+		return std::clamp(lines / MEANT_FOR, LEAST, 1.0f);
 	}
 
 	// Everything a frame's foliage is prepared from.

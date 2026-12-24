@@ -792,9 +792,8 @@ namespace engine::scene {
 			{"Lod3MeshId", "The coarsest mesh."},
 			{"Lod1Distance",
 			 "Metres at which level one takes over, through a lens of 70 degrees in a picture of 1440 lines "
-			 "or "
-			 "more. Fewer lines bring it nearer: at 1080 to three quarters. 0 works it out from size on "
-			 "screen."},
+			 "or more. Fewer lines bring it nearer: at 1080 to three quarters, at 720 and below to half. 0 "
+			 "works it out from size on screen."},
 			{"Lod2Distance", "The same for level two; 0 works it out."},
 			{"Lod3Distance", "The same for level three; 0 works it out."},
 			{"ImpostorDistance", "Metres at which a flat image takes over; 0 works it out, -1 never."},
