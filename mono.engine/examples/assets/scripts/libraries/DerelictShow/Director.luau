@@ -39,11 +39,12 @@ type Scene = { Shot: Types.Shot, Set: Set }
 local Director = { SETTLE_TICKS = 3 }
 Director.__index = Director
 
--- What a set off screen must not have: lamps, which take the places of those on screen, and
--- shadows, which are drawn even of what a camera leaves out by a tag.
+-- What a set off screen must not have: lamps, which take the places of those on screen,
+-- volumes of haze, which the card walks through wherever they are, and shadows, which are
+-- drawn even of what a camera leaves out by a tag.
 type Power = {
-	-- Every lamp, and whether the set itself has it on.
-	Lamps: { [Light]: boolean },
+	-- Every lamp and volume, and whether the set itself has it on.
+	Lamps: { [Light | Volume]: boolean },
 	Casters: { BasePart },
 }
 
@@ -52,6 +53,8 @@ local function powerOf(root: Instance): Power
 	for _, instance in root:GetDescendants() do
 		if instance:IsA("Light") then
 			power.Lamps[instance :: Light] = (instance :: Light).Enabled
+		elseif instance:IsA("Volume") then
+			power.Lamps[instance :: Volume] = (instance :: Volume).Enabled
 		elseif instance:IsA("BasePart") and (instance :: BasePart).CastShadow then
 			table.insert(power.Casters, instance :: BasePart)
 		end
@@ -85,6 +88,13 @@ local function shade(figure: Types.Figure, casts: boolean)
 		if instance:IsA("BasePart") then
 			(instance :: BasePart).CastShadow = casts
 		end
+	end
+end
+
+-- Sets an attribute that has another value. The engine passes on every write, equal or not.
+function Director.Put(on: Instance, name: string, value: any)
+	if on:GetAttribute(name) ~= value then
+		on:SetAttribute(name, value)
 	end
 end
 
@@ -123,6 +133,7 @@ function Director.new(sets: { Set }, space: Types.SpaceModule, figures: { Types.
 			end
 		end
 		shade(figure, false)
+		figure:Pose("Float", 0, AWAY)
 	end
 	table.sort(scenes, function(a: Scene, b: Scene)
 		return a.Shot.Id < b.Shot.Id
@@ -162,11 +173,11 @@ local function pose(self: Director, scene: Scene, seconds: number, figure: Types
 		module.Step(scene.Shot.Id, seconds)
 	end
 	local clip, second, frame = CameraPath.CueAt(scene.Shot, seconds)
-	if clip ~= nil then
-		figure:Pose(clip, second, scene.Set.Origin * frame)
-	else
-		figure:Pose("Float", 0, AWAY)
+	-- In a shot without an astronaut both stay where their last cut has put them.
+	if clip == nil then
+		return
 	end
+	figure:Pose(clip, second, scene.Set.Origin * frame)
 	if module.Follow ~= nil then
 		module.Follow(scene.Shot.Id, seconds, figure)
 	end
@@ -207,13 +218,13 @@ local function show(self: Director)
 	local view = CameraPath.At(scene.Shot, self.Seconds, look.Hand)
 	local film = self.Film
 	local frame = scene.Set.Origin * view.Frame
-	film:SetAttribute("View", frame)
-	film:SetAttribute("From", self.Eye or frame.Position)
+	Director.Put(film, "View", frame)
+	Director.Put(film, "From", self.Eye or frame.Position)
 	self.Eye = frame.Position
-	film:SetAttribute("Fov", view.Fov)
-	film:SetAttribute("Shot", scene.Shot.Id)
-	film:SetAttribute("Seconds", self.Seconds)
-	film:SetAttribute("Held", self.Hold and self.Stood >= Director.SETTLE_TICKS)
+	Director.Put(film, "Fov", view.Fov)
+	Director.Put(film, "Shot", scene.Shot.Id)
+	Director.Put(film, "Seconds", self.Seconds)
+	Director.Put(film, "Held", self.Hold and self.Stood >= Director.SETTLE_TICKS)
 	Looks.Focus(look, view.Focus)
 	if self.Space.Step ~= nil then
 		self.Space.Step(self.Seconds, frame)

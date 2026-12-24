@@ -78,7 +78,9 @@ function Score.Step(shot: number, seconds: number, open: number)
 	beds.Air.Volume = mix.Air * open * 4
 	beds.Creak.Volume = mix.Creak * open * 2
 	beds.Breath.Volume = mix.Breath * open * breathing(seconds) * 5
-	local since = if shot == lastShot and seconds >= lastSeconds then lastSeconds else -1
+	-- A cut lands up to a tenth of a second into its shot. What lies further back in a shot that
+	-- is entered late has been and is not heard.
+	local since = if shot == lastShot and seconds >= lastSeconds then lastSeconds else seconds - 0.11
 	local boom = thud
 	for _, hit in mix.Thuds or {} do
 		if boom ~= nil and hit.At > since and hit.At <= seconds then
