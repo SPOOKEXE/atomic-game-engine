@@ -195,38 +195,9 @@ end
 
 export type Cut = { X: number, Y: number, W: number, H: number }
 
--- Every mesh waits a tick or two for the engine to take its geometry, so they are started
--- together and waited for once, with `Ready`.
-local waiting = 0
-local fault: string? = nil
-
--- Runs `give` beside the others. It answers whether it went well.
-function Forms.Start(name: string, give: () -> boolean)
-	waiting += 1
-	task.spawn(function()
-		local fine, answer = pcall(give)
-		if fault == nil and not (fine and answer) then
-			fault = if fine then `{name}: the geometry was refused` else `{name}: {answer}`
-		end
-		waiting -= 1
-	end)
-end
-
--- Waits for all that was started, and throws the first fault among them. A fault in a thread
--- of its own would reach nobody, and the film has a grey set for a build that throws.
-function Forms.Ready()
-	while waiting > 0 do
-		task.wait()
-	end
-	local first = fault
-	fault = nil
-	if first ~= nil then
-		error(first, 0)
-	end
-end
-
 -- One sheet of paper as a part of its own, a hand's breadth curled. `front` and `back` are
--- pieces of the papers' picture, from 0 to 1. The picture side is +Z.
+-- pieces of the papers' picture, from 0 to 1. The picture side is +Z. It waits a tick or two for
+-- the engine to take the mesh, so call it from a job.
 function Forms.Sheet(name: string, wide: number, tall: number, curl: number, front: Cut, back: Cut?): MeshPart
 	local columns, rows = 10, 6
 	local mesh = Instance.new("EditableMesh")
@@ -264,9 +235,7 @@ function Forms.Sheet(name: string, wide: number, tall: number, curl: number, fro
 			end
 		end
 	end
-	Forms.Start(name, function()
-		return mesh:SetGeometry(vertices, indices)
-	end)
+	assert(mesh:SetGeometry(vertices, indices), `{name}: the geometry was refused`)
 	local part = Instance.new("MeshPart")
 	part.Name = name
 	part.Anchored = true

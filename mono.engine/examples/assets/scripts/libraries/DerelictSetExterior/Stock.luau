@@ -14,8 +14,8 @@ export type MakeOptions = {
 	-- 1 beside the camera, 0.5 and 0.25 further off.
 	Detail: number?,
 	Seed: number?,
-	-- False keeps bare metal bare on a thing of low detail, for what stands near the camera.
-	Painted: boolean?,
+	-- Paint on kit surfaces in place of their metal. Things of low detail have grey on all of it.
+	Paint: { [string]: Color3 }?,
 	-- What the parts of a kit surface wear instead of it.
 	Wear: { [string]: Look }?,
 }
@@ -41,7 +41,7 @@ local PAINT: { [string]: Color3 } = {
 	Copper = Color3.fromRGB(150, 116, 88),
 }
 
-type Order = { Batch: Kit.Batch, Name: string, Wear: { [string]: Look }?, Item: Item, Far: boolean, Painted: boolean }
+type Order = { Batch: Kit.Batch, Name: string, Wear: { [string]: Look }?, Item: Item, Far: boolean, Paint: { [string]: Color3 }? }
 type Wish = { Item: Item, Parent: Instance, Frame: CFrame, Scale: number, Placed: { [BasePart]: CFrame } }
 -- What was built and placed since the last Finish.
 local orders: { Order } = {}
@@ -56,7 +56,7 @@ function Stock.Make(name: string, build: (batch: Kit.Batch) -> (), options: Make
 	build(batch)
 	Stock.Triangles += Kit.Triangles(batch)
 	local item: Item = { Pieces = {}, Members = {} }
-	table.insert(orders, { Batch = batch, Name = name, Wear = choice.Wear, Item = item, Far = batch.Detail <= 0.5, Painted = batch.Detail <= 0.5 and choice.Painted ~= false })
+	table.insert(orders, { Batch = batch, Name = name, Wear = choice.Wear, Item = item, Far = batch.Detail <= 0.5, Paint = choice.Paint or (if batch.Detail <= 0.5 then PAINT else nil) })
 	return item
 end
 
@@ -126,7 +126,7 @@ function Stock.Finish()
 	for index, parts in Kit.PlaceAll(list) do
 		local order = orders[index]
 		for surface, part in parts do
-			local paint = if order.Painted then PAINT[surface] else nil
+			local paint = if order.Paint ~= nil then order.Paint[surface] else nil
 			if paint ~= nil then
 				Kit.Apply(part, "White", { Tint = paint })
 			end
@@ -143,8 +143,8 @@ function Stock.Finish()
 			table.insert(order.Item.Pieces, { Part = part, Offset = part.CFrame })
 		end
 	end
-	-- The renderer draws parts in the order they were made and joins only neighbours that wear the
-	-- same mesh. So all copies of a piece stand up one after the other, whichever item they are of.
+	-- All copies of a piece stand up one after the other, whichever item they are of. The renderer
+	-- joins neighbours of one look into one draw, and sorts by look itself only when there are many.
 	local places: { Place } = {}
 	for _, wish in wishes do
 		gather(wish.Item, wish, CFrame.identity, places)

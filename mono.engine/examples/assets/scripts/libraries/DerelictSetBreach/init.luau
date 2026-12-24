@@ -53,7 +53,12 @@ local shop: Shop.Shop? = nil
 type Load = { Shot: number, Parts: { [BasePart]: CFrame }, Cable: BasePart, Drone: Drone.Drone, Hoist: CFrame }
 local loads: { Load } = {}
 -- What throws a shadow, and in which shots.
-local casters: { { Part: BasePart, First: number, Last: number } } = {}
+type Caster = { Part: BasePart, First: number, Last: number }
+local casters: { Caster } = {}
+-- The first of each place and each load: they tell whether the rest stand right.
+local witnesses: { Caster } = {}
+-- The shot everything is lit and shown for.
+local dressed: number? = nil
 local drifting: { { Part: BasePart, From: CFrame, Way: Vector3, Spin: Vector3 } } = {}
 -- What the suit's library says, or a push of the same size without it.
 local pushed: (seconds: number) -> number = function(seconds)
@@ -108,13 +113,18 @@ local function debris(parent: Instance)
 	Forms.Together(jobs)
 end
 
--- Tells the astronaut's clips where the things they touch stand, when that library is there.
+-- Tells the astronaut's clips where the things they touch stand, when that library is there
+-- and loads. Without it a grey figure plays, which touches nothing.
 local function touch(robot: Robot.Robot)
 	local module = script.Parent:FindFirstChild("DerelictAstronaut")
 	if module == nil then
 		return
 	end
-	local astronaut = require(module :: any) :: any
+	local loaded, astronaut = pcall(require, module :: any)
+	if not loaded then
+		warn(`DerelictSetBreach: no astronaut to reach for things: {astronaut}`)
+		return
+	end
 	pushed = astronaut.Pushed
 	local guide = origin * HULL * GUIDE
 	astronaut.Places("GuideCrate", {
@@ -122,7 +132,7 @@ local function touch(robot: Robot.Robot)
 		Rail = guide * at(-0.36, 0.1, -0.2) * turned(0, rad(-90), 0),
 	})
 	astronaut.Places("FitChip", {
-		Slot = robot.Origin * Robot.SLOT * turned(0, 0, math.pi),
+		Slot = robot.Origin * Robot.SLOT,
 		-- Flat on the corner of its deck that is next to the astronaut, fingers across the brow.
 		Steady = CFrame.fromMatrix(robot.Origin:PointToWorldSpace(v(0.06, 0.262, 0.115)), (origin * SHOP):VectorToWorldSpace(v(0.8, 0, -0.6)), robot.Origin.YVector),
 	})
@@ -168,7 +178,12 @@ local function build(parent: Instance, frame: CFrame)
 	touch(assert(shop).Robot)
 	local function cast(part: Instance, first: number, last: number)
 		if part:IsA("BasePart") and (part :: BasePart).CastShadow then
-			table.insert(casters, { Part = part :: BasePart, First = first, Last = last })
+			local caster = { Part = part :: BasePart, First = first, Last = last }
+			local before = casters[#casters]
+			if before == nil or before.First ~= first or before.Last ~= last then
+				table.insert(witnesses, caster)
+			end
+			table.insert(casters, caster)
 		end
 	end
 	for _, part in assert(parent:FindFirstChild("Hull")):GetDescendants() do
@@ -212,82 +227,102 @@ local function waking(seconds: number): number
 	return math.min(1, 0.25 + (t - 0.62) * 1.7) * (1 + 0.05 * math.sin(t * 31) * math.exp(-t))
 end
 
+-- Hangs a crate on its hauler as they are at a second of their shot.
+local function hang(load: Load, seconds: number)
+	local place = origin * HULL * crateAt(load.Shot, seconds)
+	for part, rest in load.Parts do
+		part.CFrame = place * rest
+	end
+	local low = place:PointToWorldSpace(Crate.RING + v(0, 0.1, 0))
+	-- The hauler hovers: it gives a little to its load.
+	local hoist = origin * HULL * load.Hoist * at(0.015 * math.sin(seconds * 0.8), 0.02 * math.sin(seconds * 1.1), 0) * turned(0, 0.03 * math.sin(seconds * 0.6), 0.02 * math.sin(seconds * 0.9))
+	for part, rest in load.Drone.Parts do
+		part.CFrame = hoist * rest
+	end
+	local high = hoist.Position
+	load.Cable.CFrame = CFrame.lookAt((low + high) / 2, high, Vector3.xAxis) * turned(rad(-90), 0, 0)
+	load.Cable.Size = v(0.01, (high - low).Magnitude, 0.01)
+end
+
+-- Shows and lights what a shot has, and puts out the rest. A load that is hidden waits where
+-- its shot begins, so that it does not jump when the shot comes.
+local function dress(shot: number, hull: Hull.Lamps, room: Shop.Shop)
+	dressed = shot
+	local outside = shot <= 11
+	for _, lamps in { hull.Foot :: { Light }, hull.Far } do
+		for _, lamp in lamps do
+			lamp.Enabled = outside
+		end
+	end
+	for _, lamp in room.Lights do
+		lamp.Enabled = not outside
+	end
+	-- In shot 13 it stands behind the camera and is all that lights the near side of the arm.
+	room.Lights[5].Brightness = if shot == 13 then 0.45 else 0.18
+	for _, eye in room.Robot.Eyes do
+		eye.Beam.Enabled = not outside
+	end
+	room.Robot.Glow.Enabled = not outside
+	for _, load in loads do
+		local shown = load.Shot == shot
+		load.Cable.Visible = shown
+		for _, parts in { load.Parts, load.Drone.Parts } do
+			for part in parts do
+				part.Visible = shown
+			end
+		end
+		for _, light in load.Drone.Lights do
+			light.Enabled = shown
+		end
+		if not shown then
+			hang(load, 0)
+		end
+	end
+	if shot == 13 then
+		room.Robot.Chip.CFrame = room.Robot.Origin * Robot.SLOT
+	end
+end
+
+-- A light with shadows draws all that casts them, however far off, so hull and workshop take
+-- turns. The film turns every caster on when it comes back to this set, after the first step
+-- for the new shot, so one part of each place is asked on every step.
+local function shade(shot: number)
+	local right = true
+	for _, caster in witnesses do
+		right = right and caster.Part.CastShadow == (shot >= caster.First and shot <= caster.Last)
+	end
+	if right then
+		return
+	end
+	for _, caster in casters do
+		caster.Part.CastShadow = shot >= caster.First and shot <= caster.Last
+	end
+end
+
 local function step(shot: number, seconds: number)
 	local hull, room = lamps, shop
 	if hull == nil or room == nil then
 		return
 	end
-	local outside = shot <= 11
-	-- A light with shadows draws all that casts them, however far off, so hull and workshop take
-	-- turns. Asked on every step, as the film turns all of them on when it comes back to this set.
-	for _, caster in casters do
-		local on = shot >= caster.First and shot <= caster.Last
-		if caster.Part.CastShadow ~= on then
-			caster.Part.CastShadow = on
-		end
+	if dressed ~= shot then
+		dress(shot, hull, room)
 	end
-	for index, lamp in hull.Foot do
-		lamp.Enabled = outside
-		-- The second is loose and dips now and then.
-		local dip = if index == 2 then math.max(0, math.sin(seconds * 2.3) * math.sin(seconds * 7.1) - 0.55) * 1.4 else 0
-		lamp.Brightness = 3.2 * (1 - dip)
-	end
-	for _, lamp in hull.Far do
-		lamp.Enabled = outside
-	end
-	for _, lamp in room.Lights do
-		lamp.Enabled = not outside
-	end
-	if outside then
+	shade(shot)
+	if shot <= 11 then
+		-- The second lamp is loose and dips now and then.
+		local dip = math.max(0, math.sin(seconds * 2.3) * math.sin(seconds * 7.1) - 0.55) * 1.4
+		hull.Foot[2].Brightness = 3.2 * (1 - dip)
 		for _, load in loads do
-			local shown = load.Shot == shot
-			load.Cable.Visible = shown
-			local place = origin * HULL * crateAt(load.Shot, if shown then seconds else 0)
-			for part, rest in load.Parts do
-				part.Visible = shown
-				part.CFrame = place * rest
+			if load.Shot == shot then
+				hang(load, seconds)
 			end
-			local low = place:PointToWorldSpace(Crate.RING + v(0, 0.1, 0))
-			-- The hauler hovers: it gives a little to its load.
-			local time = if shown then seconds else 0
-			local hoist = origin * HULL * load.Hoist * at(0.015 * math.sin(time * 0.8), 0.02 * math.sin(time * 1.1), 0) * turned(0, 0.03 * math.sin(time * 0.6), 0.02 * math.sin(time * 0.9))
-			for part, rest in load.Drone.Parts do
-				part.Visible = shown
-				part.CFrame = hoist * rest
-			end
-			for _, light in load.Drone.Lights do
-				light.Enabled = shown
-			end
-			local high = hoist.Position
-			load.Cable.CFrame = CFrame.lookAt((low + high) / 2, high, Vector3.xAxis) * turned(rad(-90), 0, 0)
-			load.Cable.Size = v(0.01, (high - low).Magnitude, 0.01)
 		end
 		for _, piece in drifting do
 			local spin = piece.Spin * seconds
 			piece.Part.CFrame = origin * (piece.From + piece.Way * seconds) * turned(spin.X, spin.Y, spin.Z)
 		end
-		for _, eye in room.Robot.Eyes do
-			eye.Beam.Enabled = false
-		end
-		room.Robot.Glow.Enabled = false
-		return
-	end
-	for _, load in loads do
-		for _, light in load.Drone.Lights do
-			light.Enabled = false
-		end
-	end
-	for _, eye in room.Robot.Eyes do
-		eye.Beam.Enabled = true
-	end
-	room.Robot.Glow.Enabled = true
-	-- In shot 13 it stands behind the camera and is all that lights the near side of the arm.
-	room.Lights[5].Brightness = if shot == 13 then 0.45 else 0.18
-	if shot == 12 then
-		local awake = waking(seconds)
-		Robot.Look(room.Robot, nil, 0, awake, if seconds > WAKES - 0.15 then 1 else 0.12)
-	else
-		room.Robot.Chip.CFrame = room.Robot.Origin * Robot.SLOT
+	elseif shot == 12 then
+		Robot.Look(room.Robot, nil, 0, waking(seconds), if seconds > WAKES - 0.15 then 1 else 0.12)
 	end
 end
 
@@ -298,10 +333,7 @@ local function follow(shot: number, seconds: number, figure: Types.Figure)
 		return
 	end
 	local t = math.clamp((seconds - 1.0) / 0.7, 0, 1)
-	local face = if (figure :: any).At ~= nil
-		then (figure :: any):At("Visor").Position
-		else (origin * SHOP * READ):PointToWorldSpace(v(0, 0.78, 0))
-	Robot.Look(room.Robot, face, t * t * (3 - 2 * t), 1, 1)
+	Robot.Look(room.Robot, figure:At("Visor").Position, t * t * (3 - 2 * t), 1, 1)
 end
 
 local BREACH: Types.SetModule = {

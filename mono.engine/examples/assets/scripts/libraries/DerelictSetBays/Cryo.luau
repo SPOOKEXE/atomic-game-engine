@@ -5,7 +5,6 @@
 -- foot in the middle of the floor line under its front, +Z out of its glass and Y up, before it
 -- leans back.
 local Frost = require(script.Parent.Frost)
-local lamp = require(script.Parent.Lamp)
 local Kit = require(script.Parent.Parent.DerelictKit)
 local Mesh = require(script.Parent.Parent.DerelictKit.Mesh)
 
@@ -37,31 +36,6 @@ local DOOR_WIDE, DOOR_TALL = 1.42, 2.12
 function Cryo.Pod(side: number, index: number): CFrame
 	local z = FIRST_POD - (index - 1) * APART + (if side > 0 then 0.35 else 0)
 	return CFrame.new(X + side * FOOT, 0, z) * CFrame.Angles(0, -side * (math.pi / 2 - rad(YAW)), 0) * CFrame.Angles(-rad(LEAN), 0, 0)
-end
-
--- Copies of parts already placed share their meshes, so a row of pods is drawn as one.
-local function again(parts: { [string]: MeshPart }, from: CFrame, parent: Instance, to: CFrame): { [string]: MeshPart }
-	local copies: { [string]: MeshPart } = {}
-	for surface, part in parts do
-		local copy = Instance.new("MeshPart")
-		copy.Name = part.Name
-		copy.Anchored = true
-		copy.CanCollide = false
-		copy.CanQuery = false
-		copy.CanTouch = false
-		copy.CastShadow = part.CastShadow
-		copy.MeshId = part.MeshId
-		copy.Size = part.Size
-		copy.Color = part.Color
-		copy.Transparency = part.Transparency
-		copy.EmissiveStrength = part.EmissiveStrength
-		copy.EmissiveTint = part.EmissiveTint
-		copy.MaterialInstance = part.MaterialInstance
-		copy.CFrame = to * from:ToObjectSpace(part.CFrame)
-		copy.Parent = parent
-		copies[surface] = copy
-	end
-	return copies
 end
 
 -- The quilted bed in a pod, as one bent sheet: fat rolls round the rim, small diamonds in the
@@ -254,8 +228,8 @@ end
 local floorMist: Volume? = nil
 local floorMistAt = CFrame.identity
 local base = CFrame.identity
-local rimLight: BasePart? = nil
-local bounce: PointLight? = nil
+local rimLight: (PointLight | SpotLight)? = nil
+local bounce: (PointLight | SpotLight)? = nil
 
 function Cryo.Build(parent: Instance, origin: CFrame)
 	local Shape = Kit.Shape
@@ -395,12 +369,12 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 			local at = origin * Cryo.Pod(side, index)
 			local empty = side < 0 and index == EMPTY
 			if at ~= nearest then
-				local copies = again(placed[1], nearest, parent, at)
+				local copies = Kit.Copy(placed[1], parent, nearest, at)
 				if empty then
 					copies.Quilt.Color = bright
 				end
 				if not empty then
-					again(placed[2], nearest, parent, at)
+					Kit.Copy(placed[2], parent, nearest, at)
 				end
 			end
 			local pane = panes[(index + (if side > 0 then 1 else 0)) % 2 + 1]
@@ -415,21 +389,21 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	local down = CFrame.Angles(-math.pi / 2, 0, 0)
 	-- The room is dark: one strip shines into the empty pod, one far on, and the rest is what glows
 	-- at the pods' feet.
-	lamp(parent, origin * CFrame.lookAt(v(X + 0.1, CEILING - 0.3, -0.1), v(X - 1.55, 0.95, -0.75)), "SpotLight", COLD, 6, 5, { Angle = 62, Shadows = true })
-	lamp(parent, origin * CFrame.new(X - 0.7, CEILING - 0.35, -5.6) * down, "SpotLight", COLD, 1.6, 5, { Angle = 100 })
+	Kit.Lamp(parent, origin * CFrame.lookAt(v(X + 0.1, CEILING - 0.3, -0.1), v(X - 1.55, 0.95, -0.75)), COLD, 6, 5, { Angle = 62, Shadows = true })
+	Kit.Lamp(parent, origin * CFrame.new(X - 0.7, CEILING - 0.35, -5.6) * down, COLD, 1.6, 5, { Angle = 100 })
 	for step = 0, 2 do
-		lamp(parent, origin * CFrame.new(X - 0.9, 0.2, 0.7 - step * 2.7), "PointLight", ICY, 0.55, 1.9)
-		lamp(parent, origin * CFrame.new(X + 0.9, 0.2, -0.6 - step * 2.7), "PointLight", ICY, 0.55, 1.9)
+		Kit.Lamp(parent, origin * CFrame.new(X - 0.9, 0.2, 0.7 - step * 2.7), ICY, 0.55, 1.9)
+		Kit.Lamp(parent, origin * CFrame.new(X + 0.9, 0.2, -0.6 - step * 2.7), ICY, 0.55, 1.9)
 	end
-	lamp(parent, origin * CFrame.new(X, 1.95, LAST - 0.9), "PointLight", AMBER, 2.6, 5)
-	lamp(parent, origin * CFrame.lookAt(v(X, 1.8, LAST - 0.6), v(X, 0.2, LAST + 5)), "SpotLight", AMBER, 11, 11, { Angle = 60 })
+	Kit.Lamp(parent, origin * CFrame.new(X, 1.95, LAST - 0.9), AMBER, 2.6, 5)
+	Kit.Lamp(parent, origin * CFrame.lookAt(v(X, 1.8, LAST - 0.6), v(X, 0.2, LAST + 5)), AMBER, 11, 11, { Angle = 60 })
 
 	-- Two that go with the walker, or the suit is a black hole in the picture: a narrow cold one from
 	-- the ceiling at the left, too short to draw a moving disc on the pods behind, and what the frost
 	-- throws back of the torch.
 	base = origin
-	rimLight = lamp(parent, origin, "SpotLight", COLD, 5.5, 2.3, { Angle = 56 })
-	bounce = lamp(parent, origin, "PointLight", Color3.fromRGB(226, 236, 255), 0.5, 1.7):FindFirstChildOfClass("PointLight") :: PointLight
+	rimLight = Kit.Lamp(parent, origin, COLD, 5.5, 2.3, { Angle = 56 })
+	bounce = Kit.Lamp(parent, origin, Color3.fromRGB(226, 236, 255), 0.5, 1.7)
 	Cryo.Step(0)
 
 	mist(parent, origin * CFrame.new(X, 1.4, middle), v(HALF, 1.8, long / 2), 0.004, 0.6, 1.1, 0, 24)
@@ -451,7 +425,7 @@ function Cryo.Step(seconds: number)
 	end
 	local at = Cryo.Walker(seconds)
 	if rimLight ~= nil then
-		rimLight.CFrame = base * CFrame.lookAt(at + v(-1.0, 1.4, -0.3), at + v(0, 0.35, 0))
+		(rimLight.Parent :: BasePart).CFrame = base * CFrame.lookAt(at + v(-1.0, 1.4, -0.3), at + v(0, 0.35, 0))
 	end
 	if bounce ~= nil then
 		(bounce.Parent :: BasePart).CFrame = base * CFrame.new(at + v(0.5, 0.3, -0.75))

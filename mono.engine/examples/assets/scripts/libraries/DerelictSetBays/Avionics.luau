@@ -439,7 +439,7 @@ type Moving = { Part: BasePart, Offset: CFrame }
 local moving: { Moving } = {}
 local lamps: MeshPart? = nil
 local lampPower = 0
-local lampLight: PointLight? = nil
+local lampLight: (PointLight | SpotLight)? = nil
 local home = CFrame.identity
 local wallFace = 0
 
@@ -507,22 +507,7 @@ function Avionics.Build(parent: Instance, origin: CFrame)
 	table.insert(moving, { Part = glass, Offset = home:ToObjectSpace(glass.CFrame) })
 
 	-- The lamps in the slot light the glass until they go out.
-	local holder = Instance.new("Part")
-	holder.Name = "SlotLight"
-	holder.Size = Vector3.one * 0.03
-	holder.CFrame = origin * CFrame.new(FACE + 0.0, OPEN_HIGH - 0.05, SLOT_Z)
-	holder.Transparency = 1
-	holder.Anchored = true
-	holder.CanCollide = false
-	holder.CastShadow = false
-	local light = Instance.new("PointLight")
-	light.Color = Color3.fromRGB(255, 170, 70)
-	light.Brightness = 1.4
-	light.Range = 1.6
-	light.Shadows = false
-	light.Parent = holder
-	holder.Parent = parent
-	lampLight = light
+	lampLight = Kit.Lamp(parent, origin * CFrame.new(FACE, OPEN_HIGH - 0.05, SLOT_Z), Color3.fromRGB(255, 170, 70), 1.4, 1.6, { Name = "SlotLight" })
 end
 
 -- `out` is how far the module has come, in metres.
