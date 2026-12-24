@@ -2578,6 +2578,15 @@ ray-arrival-bench samples="1":
         exit 1
     fi
 
+[group('bench-render')]
+[doc("Measure building trees and posing meshes for rays, without a device.")]
+ray-build-bench samples="20":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    ./.cache/build/bench/bench/bench_render --suite engine.render.bench.raybuild --samples {{samples}}
+
 # Builds the device-owning benchmark without running it, then proves every
 # compiled resource shader was staged beside that benchmark.
 [group('bench-render')]

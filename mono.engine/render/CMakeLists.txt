@@ -113,6 +113,16 @@ if(TARGET engine_render)
 	target_sources(engine_render PRIVATE "${embedded_shaders}")
 endif()
 
+# Trees and poses for rays are worked out four floats at a time and are the same to the
+# byte as a plain loop. Compilers for targets with an FMA fuse `a * b + c` by default and
+# would round the two differently.
+if(NOT MSVC)
+	set(ray_sources src/raytrace/Bvh.cpp src/raytrace/RayMesh.cpp tests/raytrace/BvhBuild.cpp
+		benchmarks/RayBuild.cpp)
+	list(TRANSFORM ray_sources PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+	set_source_files_properties(${ray_sources} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+
 foreach(queue_target engine_render test_render bench_render)
 	if(TARGET ${queue_target})
 		target_include_directories(${queue_target} PRIVATE
