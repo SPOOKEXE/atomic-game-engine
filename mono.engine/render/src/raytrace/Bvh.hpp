@@ -57,9 +57,10 @@ namespace engine::render {
 
 	// The deepest any node sits below the root. Traversal keeps at most one
 	// pending sibling per level, so this bounds the stack: `ray-scene.glsl`
-	// holds 48 entries. Splitting by area over a skewed input (centres spaced
-	// geometrically) peels one item a level; the builder switches to halving
-	// while enough levels remain, so no leaf is ever over size.
+	// holds 96 entries for the scene's tree and a mesh's together. Splitting by
+	// area over a skewed input (centres spaced geometrically) peels one item a
+	// level; the builder switches to halving while enough levels remain, so no
+	// leaf is ever over size.
 	inline constexpr uint32_t BVH_MAX_DEPTH = 45;
 
 	// Builds a tree with binned surface-area splits, a bounded amount of work
