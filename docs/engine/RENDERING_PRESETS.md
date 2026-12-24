@@ -210,6 +210,8 @@ takes 0.03 to 0.4 ms in the middle frame and 1.5 ms at worst, on one thread of a
   middle map a tree or a house has no shadow, and a hill has one.
 - In the middle and the far map a heavy mesh a few texels wide casts a coarse copy of
   itself, of about the same outline.
+- `fsr2` loses posts and wires thinner than a pixel while the lens zooms, most of all with
+  parallel rays. They come back when it holds still. `temporal` softens them and keeps them.
 - Rays run as compute shaders on any device. SDL_GPU has no hardware tracing.
 - When more things come than can be hung into the rays' tree one by one, a new tree is
   built beside it over some frames and then put on show in one. With 300 things jumping far
