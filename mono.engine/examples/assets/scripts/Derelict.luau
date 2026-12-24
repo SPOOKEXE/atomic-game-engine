@@ -21,6 +21,7 @@
 -- | `Sheet` | seconds to stand in the middle of each shot, one after the other, for a contact sheet |
 -- | `Cuts` | seconds to play to either side of each cut, leaving out the rest of the shots |
 -- | `Traced` | the rendering profile for the shots with traced light, to compare the cost of two |
+-- | `Contact` | false leaves out the shade where things touch, to see and to time what it does |
 -- | `Alone` | true builds only the set `Shot` is in, for a quick look or a measurement of one shot |
 -- | `Lamps` | true prints at each cut how many lamps are on and how many parts throw a shadow |
 -- | `StandIns` | true shows the grey sets even where a finished one is there |

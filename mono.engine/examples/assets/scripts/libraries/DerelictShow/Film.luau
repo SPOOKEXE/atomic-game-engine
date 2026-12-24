@@ -5,6 +5,7 @@ local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
+local Contact = require(script.Parent.Contact)
 local Director = require(script.Parent.Director)
 local Figure = require(script.Parent.Figure)
 local Looks = require(script.Parent.Looks)
@@ -130,6 +131,9 @@ local function build(scene: Instance)
 	task.wait()
 	local started = os.clock()
 	Looks.Build()
+	if scene:GetAttribute("Contact") ~= false then
+		Contact.Build()
+	end
 	Score.Build()
 	-- All are loaded before any is built, as they share the kit and a module loads once.
 	local space: Types.SpaceModule = library(scene, "DerelictSpace") or StandIns.Space

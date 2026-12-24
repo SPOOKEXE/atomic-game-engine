@@ -418,10 +418,10 @@ local Exterior: Types.SetModule = {
 		},
 		{
 			-- From below, so that the station stands over the planet's edge. The turn of the look puts
-			-- the sun on that edge in the gap between the two far rings. The middle ring stands left of
-			-- the lettering's second line, which lies on the dark between it and the torn one.
+			-- the sun on that edge in the gap between the two far rings, all through the drift. The
+			-- middle ring stands left of the lettering's second line, which lies just above the edge.
 			Id = 14, Seconds = 10, Look = "Sunrise",
-			Keys = drift(v3(14, -88, 345), v3(26, -86, 352), v3(63, -41, 0), v3(69, -41, 0), 47, 14),
+			Keys = drift(v3(14, -88, 345), v3(26, -86, 352), v3(63, -43, 0), v3(69, -43, 0), 47, 15),
 		},
 	},
 }
