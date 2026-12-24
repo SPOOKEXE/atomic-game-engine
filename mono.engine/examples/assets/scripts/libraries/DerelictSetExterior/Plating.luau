@@ -31,6 +31,14 @@ float Dice(vec3 cell) {
 	n = (n ^ (n >> 15)) * 2246822519u;
 	return float((n ^ (n >> 13)) & 0xffffffu) / 16777215.0;
 }
+// Smooth noise with one cell to a unit, -1 to 1. Its slope has no steps, which a height needs: read
+// from a picture, the slope jumps at every texel and the light on it breaks into blocks.
+float Swell(vec2 at, float part) {
+	vec2 cell = floor(at), t = at - cell;
+	t = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+	return mix(mix(Dice(vec3(cell, part)), Dice(vec3(cell + vec2(1.0, 0.0), part)), t.x),
+			   mix(Dice(vec3(cell + vec2(0.0, 1.0), part)), Dice(vec3(cell + 1.0, part)), t.x), t.y) * 2.0 - 1.0;
+}
 // How much of a pixel `wide` across lies within `reach` of a line that is `off` away.
 float Cover(float off, float reach, float wide) {
 	return max(min(off + wide * 0.5, reach) - max(off - wide * 0.5, -reach), 0.0) / wide;
@@ -161,10 +169,22 @@ Plates Plating(vec2 p, float part, float burnt, vec3 normal, vec3 at) {
 	colour = mix(colour, mix(vec3(0.115, 0.083, 0.045), vec3(0.03, 0.025, 0.02), smoothstep(0.55, 1.0, burnt + (mid.r - 0.5) * 0.8)), soot * 0.92);
 	rough = mix(rough, 0.85, soot);
 
-	// Plates do not lie flat: each leans a little, sags in its middle and has a dent or two.
+	// Near by the sheet shows what was dragged along it: hairs a finger wide, brighter and smoother
+	// than the rest. They are gone before a pixel is as wide as they are.
+	float close = 1.0 - smoothstep(0.015, 0.05, pixel);
+	if (close > 0.0) {
+		float hair = smoothstep(0.62, 0.82, texture(grime, vec2(p.x / 60.0, p.y / 5.0) + tone).g) * smoothstep(0.35, 0.7, mid.r) * close;
+		colour = mix(colour, colour * 1.2, hair * (1.0 - rust) * (1.0 - soot));
+		rough = mix(rough, 0.34, hair * 0.6);
+	}
+
+	// Sheet metal: a plate leans a little and sags between its frames, and here and there it has a dent
+	// as wide as a man and a finger deep. The seam is a groove as long as a pixel can show it.
 	float lean = (tone - 0.5) * inTile * 0.006 + (kind - 0.5) * inHigh * 0.008;
-	float dent = smoothstep(0.60, 0.8, mid.g) * 0.03 + broad.g * 0.35;
-	float relief = lean - 0.028 * exp(-off * off / 0.0016) - dent - rust * 0.01 * fine.g - gone * 0.05;
+	float sag = sin(3.14159 * inTile / width) * sin(3.14159 * inHigh / high) * (0.006 + 0.016 * tone);
+	float dent = smoothstep(0.35, 1.0, Swell(p / 1.7, part + 61.0)) * 0.03 + Swell(p / 3.1, part + 67.0) * 0.01;
+	float groove = 0.028 * exp(-off * off / 0.0016) * close;
+	float relief = lean - sag - dent - groove - gone * 0.05;
 	o.Normal = mix(normal, Bent(normal, at, relief), 1.0 - smoothstep(0.12, 0.5, pixel));
 	o.Albedo = colour;
 	o.Emissive = light;
