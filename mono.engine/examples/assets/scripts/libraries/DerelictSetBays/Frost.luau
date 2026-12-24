@@ -46,7 +46,7 @@ vec3 Lamp(LightSample l, vec4 torch, float others) {
 }
 ]]
 
--- What both ice shaders share besides: the small mirrors.
+-- What ice stands on besides: the small mirrors.
 local SHARED = TORCH .. [[
 #pragma parameter float glint = 1
 #pragma parameter vec3 deep = 0.42, 0.62, 0.74
@@ -69,8 +69,15 @@ float Glints(vec3 place, vec3 halfway, vec3 normal, float pixel) {
 }
 ]]
 
+-- Crystals and frozen panes are one shader, told apart by `pane`: the driver compiles every shader ten
+-- times over while the film loads, and a value costs nothing.
 local ICE = SHARED .. [[
-void Surface(SurfaceInput i, inout SurfaceOutput o) {
+#pragma parameter vec4 door = 0, 0, 0, 0 // middle in the world, w half its width
+#pragma parameter vec4 strips = 0, 0, 0, 0 // x of both, height, first z; w how long
+#pragma parameter vec3 outline = 0.4, 0.86, 0.2 // half its width and height, and its round corners
+#pragma parameter float pane = 0 // 1 for the glass of a pod
+
+void CrystalSurface(SurfaceInput i, inout SurfaceOutput o) {
 	vec4 grain = i.Attributes[0];
 	vec3 place = i.Attributes[1].xyz;
 	float slow = LookNoise(place * 46.0);
@@ -87,7 +94,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Custom[2] = Torch(i.WorldPosition);
 }
 
-vec3 Light(SurfaceOutput s, LightSample l) {
+vec3 CrystalLight(SurfaceOutput s, LightSample l) {
 	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
 	float side = dot(s.Normal, l.Direction);
 	float front = max(side, 0.0), back = max(-side, 0.0);
@@ -99,15 +106,10 @@ vec3 Light(SurfaceOutput s, LightSample l) {
 	float flash = Glints(s.Custom[0].xyz, normalize(view + l.Direction), s.Normal, s.Custom[0].w);
 	return (scattered * open + flash * 14.0 * glint) * Lamp(l, s.Custom[2], 1.0);
 }
-]]
 
--- The glass. `Attribute0` is metres from the rim, a number for the pane, then across and up in
--- metres from its middle. It reflects the warm door and the cold strips by asking where the
--- mirrored ray meets them, since see-through things get no reflections of their own.
-local GLASS = SHARED .. [[
-#pragma parameter vec4 door = 0, 0, 0, 0 // middle in the world, w half its width
-#pragma parameter vec4 strips = 0, 0, 0, 0 // x of both, height, first z; w how long
-#pragma parameter vec3 outline = 0.4, 0.86, 0.2 // half its width and height, and its round corners
+// The glass. `Attribute0` is metres from the rim, a number for the pane, then across and up in
+// metres from its middle. It reflects the warm door and the cold strips by asking where the
+// mirrored ray meets them, since see-through things get no reflections of their own.
 
 // How much of a ceiling strip is lit `along` metres behind the first: one every 2.2 m, 0.9 long, and
 // alive are number 0 and 3 at the left, 1 and 4 at the right, as Cryo builds them.
@@ -144,7 +146,7 @@ float Needles(vec2 on, float apart, float reach, float seed, float pixel) {
 	return best;
 }
 
-void Surface(SurfaceInput i, inout SurfaceOutput o) {
+void PaneSurface(SurfaceInput i, inout SurfaceOutput o) {
 	float rim = i.Attributes[0].x, seed = i.Attributes[0].y * 91.0;
 	vec2 p = i.Attributes[0].zw;
 	vec3 at = vec3(p, seed);
@@ -200,7 +202,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Custom[3] = vec4(facing, 0.0);
 }
 
-vec3 Light(SurfaceOutput s, LightSample l) {
+vec3 PaneLight(SurfaceOutput s, LightSample l) {
 	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
 	float ice = s.Custom[1].x;
 	float side = dot(s.Normal, l.Direction);
@@ -214,6 +216,15 @@ vec3 Light(SurfaceOutput s, LightSample l) {
 	float open = max(1.0 - ice * 2.0, 0.0);
 	float bright = side > 0.0 ? min(BrdfGgx(s.Custom[3].xyz, view, l.Direction, 0.07) * 0.05, 0.3) * open * open : 0.0;
 	return (scattered + (flash + bright) / max(s.Custom[1].y, 0.05)) * lamp;
+}
+
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	if (pane > 0.5) PaneSurface(i, o);
+	else CrystalSurface(i, o);
+}
+
+vec3 Light(SurfaceOutput s, LightSample l) {
+	return pane > 0.5 ? PaneLight(s, l) : CrystalLight(s, l);
 }
 ]]
 
@@ -370,24 +381,23 @@ vec3 Light(SurfaceOutput s, LightSample l) {
 }
 ]]
 
--- Print on a panel: faded and rubbed, but never through, so that thin strokes stay whole from afar.
-local PRINT = [[
+-- What on the avionics wall has to show the lamps, for the engine's own surfaces have no highlight of a
+-- lamp: brushed steel, and the copper and the blue glass of the module. `kind` tells them apart in one
+-- shader, for each shader more is ten more compilations while the film loads.
+local BENCH = [[
 #include "engine/look"
+#pragma parameter float kind = 0 // 0 steel, 1 copper, 2 glass
+#pragma parameter float span = 1 // steel: metres that one of the texture coordinates covers
+#pragma parameter float lamps = 1 // glass: how bright the row of lamps in the slot is
+// The middle of the module's glass in the world, and in w the wall's face, for behind it no lamp of the
+// room gets at the module.
+#pragma parameter vec4 place = 0, 0, 0, 1000
 
-void Surface(SurfaceInput i, inout SurfaceOutput o) {
-	float rubbed = LookFbm(vec3(i.MeshUV * 30.0, i.Attributes[0].x * 9.0));
-	o.Albedo = inColour.rgb * (0.8 + 0.5 * rubbed);
-	o.Roughness = 0.6;
-}
-]]
+const vec3 TINT = vec3(0.05, 0.14, 0.62);
 
--- Brushed steel that shows the lamps: a long glint across the brush lines, scratches and the dull
--- marks of hands. No lamp's shadow falls on it, so it is for plates that stand in the open.
-local BRUSHED = [[
-#include "engine/look"
-#pragma parameter float span = 1
-
-void Surface(SurfaceInput i, inout SurfaceOutput o) {
+// Brushed steel that shows the lamps: a long glint across the brush lines, scratches and the dull
+// marks of hands. No lamp's shadow falls on it, so it is for plates that stand in the open.
+void SteelSurface(SurfaceInput i, inout SurfaceOutput o) {
 	vec4 piece = i.Attributes[0];
 	vec2 p = i.MeshUV * span + piece.x * vec2(3.0, 7.0);
 	float pixel = max(fwidth(p.x), fwidth(p.y));
@@ -401,19 +411,100 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Normal = normalize(i.Normal + along * (lines - 0.5) * 0.5);
 }
 
-vec3 Light(SurfaceOutput s, LightSample l) {
+vec3 SteelLight(SurfaceOutput s, LightSample l) {
 	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
 	float side = max(dot(s.Normal, l.Direction), 0.0);
 	return (s.Albedo * side * 0.8 + vec3(0.5, 0.48, 0.45) * min(BrdfGgx(s.Normal, view, l.Direction, s.Roughness), 2.5)) * l.Colour * l.Shadow;
 }
+
+// Enamelled copper wire: each turn has a bright line, darker where hands and heat were.
+void CopperSurface(SurfaceInput i, inout SurfaceOutput o) {
+	vec4 piece = i.Attributes[0];
+	float heat = LookFbm(vec3(i.WorldPosition.z * 9.0, i.WorldPosition.y * 9.0, 3.0));
+	float turn = LookHash(vec3(piece.x * 91.0, 3.0, 1.0));
+	vec3 bright = mix(vec3(0.80, 0.36, 0.17), vec3(0.90, 0.50, 0.26), turn);
+	o.Albedo = mix(bright, vec3(0.24, 0.10, 0.07), smoothstep(0.45, 0.75, heat) * 0.7) * (1.0 - 0.6 * piece.z);
+	o.Roughness = 0.26 + 0.2 * heat;
+	// The key hangs close above, so the turns shine most in their upper half.
+	float down = (place.y - i.WorldPosition.y) / 0.3;
+	o.Custom[0] = vec4(smoothstep(place.w + 0.03, place.w - 0.02, i.WorldPosition.x), 0.25 + 1.6 * exp(-pow((down - 0.3) / 0.24, 2.0)), 0.0, 0.0);
+}
+
+// Upright turns: a lamp runs up and down them as one long streak, wherever it stands, and what is left
+// of it round them is a soft sheen.
+vec3 CopperLight(SurfaceOutput s, LightSample l) {
+	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
+	float side = max(dot(s.Normal, l.Direction), 0.0);
+	vec3 halfway = normalize(view + l.Direction);
+	vec3 flat_ = normalize(vec3(halfway.x, halfway.y * 0.25, halfway.z));
+	float streak = pow(max(dot(s.Normal, flat_), 0.0), 90.0) * exp(-halfway.y * halfway.y * 1.2) * smoothstep(0.0, 0.2, side) * s.Custom[0].y;
+	float shine = min(BrdfGgx(s.Normal, view, l.Direction, s.Roughness), 2.0);
+	vec3 metal = s.Albedo * (side * 0.3 + shine * 0.6 + streak * 1.6) + vec3(1.0, 0.8, 0.62) * streak * 0.35;
+	return metal * s.Custom[0].x * l.Colour * l.Shadow;
+}
+
+// Thick blue glass over windings: the eye looks two centimetres down into it.
+void GlassSurface(SurfaceInput i, inout SurfaceOutput o) {
+	vec3 bent = refract(-i.View, i.Normal, 0.66);
+	vec2 on = vec2(i.WorldPosition.z - place.z, place.x - i.WorldPosition.x);
+	vec2 deep = on + vec2(bent.z, -bent.x) / max(-bent.y, 0.25) * 0.024;
+	float top = smoothstep(0.6, 0.9, i.Normal.y);
+	float board = abs(fract(deep.x / 0.126 + 0.5) - 0.5) * 0.126;
+	float wound = abs(sin(deep.y * 3.14159 / 0.0085));
+	float pixel = clamp(fwidth(deep.y) / 0.0085, 0.0, 1.0);
+	wound = mix(wound, 0.64, pixel);
+	float round_ = sqrt(max(1.0 - pow(board / 0.052, 2.0), 0.0));
+	float coil = smoothstep(0.054, 0.05, board) * (0.25 + 0.75 * wound) * (0.35 + 0.65 * round_);
+	float bar = smoothstep(0.0045, 0.0035, abs(deep.x)) + smoothstep(0.006, 0.005, abs(abs(deep.y) - 0.17));
+	vec3 inside = vec3(0.75, 0.5, 0.36) * coil + vec3(0.55) * clamp(bar, 0.0, 1.0);
+	float way = 1.0 / max(-bent.y, 0.3);
+	float dust = LookFbm(vec3(on * 14.0, 1.0));
+	float wipe = smoothstep(0.35, 0.7, LookNoise(vec3(on.x * 22.0 + on.y * 9.0, on.y * 5.0, 2.0)));
+	o.Albedo = mix(TINT * 0.4, inside * pow(TINT * 1.5, vec3(way * 0.75)), top);
+	o.Custom[0] = vec4(dust * wipe * 0.05 + 0.012 * smoothstep(0.25, 0.262, max(abs(on.x), abs(on.y))), smoothstep(place.w + 0.03, place.w - 0.02, i.WorldPosition.x), 0.0, 0.0);
+	o.Roughness = 0.07 + 0.12 * dust * wipe;
+	// The row of lamps in the slot stands mirrored in it, 0.17 over it and at the wall.
+	vec3 ray = reflect(-i.View, i.Normal);
+	float mirror = 0.05 + 0.95 * pow(1.0 - clamp(dot(i.Normal, i.View), 0.0, 1.0), 5.0);
+	float run = (place.w + 0.05 - i.WorldPosition.x) / max(ray.x, 0.02);
+	vec2 hit = vec2(i.WorldPosition.z - place.z + ray.z * run, i.WorldPosition.y - place.y + ray.y * run);
+	float row = step(0.02, ray.x) * smoothstep(0.022, 0.008, abs(hit.y - 0.145)) * step(abs(hit.x), 0.13) * smoothstep(0.2, 0.4, abs(fract(hit.x / 0.0155) - 0.5));
+	o.Emissive = vec3(1.0, 0.5, 0.12) * 4.0 * row * mirror * lamps * top;
+}
+
+vec3 GlassLight(SurfaceOutput s, LightSample l) {
+	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
+	float side = max(dot(s.Normal, l.Direction), 0.0);
+	float shine = BrdfGgx(s.Normal, view, l.Direction, max(s.Roughness, 0.09)) * 0.05;
+	return (s.Albedo * side + s.Custom[0].x * side + shine) * s.Custom[0].y * l.Colour * l.Shadow;
+}
+
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	if (kind > 1.5) GlassSurface(i, o);
+	else if (kind > 0.5) CopperSurface(i, o);
+	else SteelSurface(i, o);
+}
+
+vec3 Light(SurfaceOutput s, LightSample l) {
+	if (kind > 1.5) return GlassLight(s, l);
+	return kind > 0.5 ? CopperLight(s, l) : SteelLight(s, l);
+}
 ]]
 
 -- Dirt as a thin film before a wall. `Attribute0` is the place on the piece in metres from its
--- middle and half its size; a height below zero says that the piece is round, for a fitting.
+-- middle and half its size; a height below zero says that the piece is round, for a fitting. With `print` it is lettering instead:
+-- faded and rubbed, but never through, so that thin strokes stay whole from afar.
 local GRIME = [[
 #include "engine/look"
+#pragma parameter float print = 0 // 1 for lettering
 
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	if (print > 0.5) {
+		float rubbed = LookFbm(vec3(i.MeshUV * 30.0, i.Attributes[0].x * 9.0));
+		o.Albedo = inColour.rgb * (0.8 + 0.5 * rubbed);
+		o.Roughness = 0.6;
+		return;
+	}
 	vec4 a = i.Attributes[0];
 	vec3 at = i.Attributes[1].xyz;
 	vec2 size = abs(a.zw);
@@ -445,19 +536,29 @@ store.Name = "DerelictSetBays"
 store.Parent = ReplicatedStorage
 local made: { [string]: Material } = {}
 
--- The material of a shader of this set, made once for each name.
-function Frost.Look(name: string, source: string): Material
+local shaders: { [string]: boolean } = {}
+
+-- The material `name`, made once. Any number of them share the shader `shader` and differ in `values`,
+-- which cost nothing, while the driver compiles each shader when the film loads.
+function Frost.Look(name: string, shader: string, source: string, values: { [string]: any }?): Material
 	local ready = made[name]
 	if ready ~= nil then
 		return ready
 	end
-	local shader = Instance.new("ShaderScript")
-	shader.Name = name
-	shader.Source = source
-	shader.Parent = store
+	if not shaders[shader] then
+		shaders[shader] = true
+		local program = Instance.new("ShaderScript")
+		program.Name = shader
+		program.Source = source
+		program.Parent = store
+	end
 	local material = Instance.new("Material")
 	material.Name = name
-	material.Shader = name
+	material.Shader = shader
+	for key, value in values or {} do
+		-- The method is not in the type of a material.
+		(material :: any):SetMaterialParameter(key, value)
+	end
 	material.Parent = store
 	made[name] = material
 	return material
@@ -467,33 +568,37 @@ end
 -- of the texture coordinates covers, `folds` how creased a cloth is, 0 to 1.
 function Frost.Bed(gloss: number, weave: number, folds: number?): Material
 	local deep = folds or 0
-	local material = Frost.Look(`BaysBed{math.round(gloss * 10)}{if deep > 0 then "Creased" else ""}`, BED)
-	;(material :: any):SetMaterialParameter("folds", deep)
-	;(material :: any):SetMaterialParameter("gloss", gloss)
-	;(material :: any):SetMaterialParameter("weave", weave)
-	return material
+	return Frost.Look(`BaysBed {gloss} {weave} {deep}`, "BaysBed", BED, { gloss = gloss, weave = weave, folds = deep })
 end
 
 function Frost.WetFloor(): Material
-	return Frost.Look("BaysWetFloor", FLOOR)
+	return Frost.Look("BaysWetFloor", "BaysWetFloor", FLOOR)
 end
 
 function Frost.Grating(span: number): Material
-	local material = Frost.Look("BaysGrating", GRATING)
-	-- The property is not in the type of a material.
-	;(material :: any):SetMaterialParameter("span", span)
-	return material
+	return Frost.Look("BaysGrating", "BaysGrating", GRATING, { span = span })
 end
 
 function Frost.Print(): Material
-	return Frost.Look("BaysPrint", PRINT)
+	return Frost.Look("BaysPrint", "BaysPaint", GRIME, { print = 1 })
 end
 
 -- `span` is the metres that one picture of the surface it takes the place of covers.
 function Frost.Brushed(span: number): Material
-	local material = Frost.Look("BaysBrushed", BRUSHED)
-	;(material :: any):SetMaterialParameter("span", span)
-	return material
+	return Frost.Look("BaysBrushed", "BaysBench", BENCH, { kind = 0, span = span })
+end
+
+-- The module's own surfaces. Both want to be told their `place`.
+function Frost.Copper(): Material
+	return Frost.Look("BaysModuleCopper", "BaysBench", BENCH, { kind = 1 })
+end
+
+function Frost.BlueGlass(): Material
+	return Frost.Look("BaysModuleGlass", "BaysBench", BENCH, { kind = 2 })
+end
+
+local function FrozenPane(): Material
+	return Frost.Look("BaysFrostGlass", "BaysIce", ICE, { pane = 1 })
 end
 
 -- Geometry ------------------------------------------------------------------
@@ -768,7 +873,7 @@ function Frost.Grow(name: string, line: Line, options: GrowOptions?): Piece
 			needle(root, way, side.Unit, length, dice:NextNumber())
 		end
 	end
-	return Finish(sheet, name, Frost.Look("BaysIce", ICE), 0)
+	return Finish(sheet, name, Frost.Look("BaysIce", "BaysIce", ICE), 0)
 end
 
 -- A pane with a rounded outline that bulges `dome` metres to +Z.
@@ -799,7 +904,7 @@ function Frost.Pane(name: string, width: number, height: number, corner: number,
 			Face(sheet, a, d + 1, d)
 		end
 	end
-	local glass = Frost.Look("BaysFrostGlass", GLASS)
+	local glass = FrozenPane()
 	;(glass :: any):SetMaterialParameter("outline", Vector3.new(w, h, corner))
 	return Finish(sheet, name, glass, 0.5)
 end
@@ -821,12 +926,12 @@ function Frost.Grime(name: string, soils: { Soil }): Piece
 		Face(sheet, first, first + 1, first + 2)
 		Face(sheet, first, first + 2, first + 3)
 	end
-	return Finish(sheet, name, Frost.Look("BaysGrime", GRIME), 0.5)
+	return Finish(sheet, name, Frost.Look("BaysGrime", "BaysPaint", GRIME), 0.5)
 end
 
 -- Tells the panes and the floor what stands in the room to be mirrored, in the world.
 function Frost.Mirrors(door: Vector3, doorHalf: number, stripX: number, stripY: number, firstZ: number, long: number)
-	for _, material in { Frost.Look("BaysFrostGlass", GLASS), Frost.WetFloor() } do
+	for _, material in { FrozenPane(), Frost.WetFloor() } do
 		(material :: any):SetMaterialParameter("door", Rect.new(door.X, door.Y, door.Z, doorHalf))
 		;(material :: any):SetMaterialParameter("strips", Rect.new(stripX, stripY, firstZ, long))
 	end

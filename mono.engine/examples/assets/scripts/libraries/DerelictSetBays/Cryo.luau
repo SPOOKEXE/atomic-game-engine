@@ -550,7 +550,7 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	}
 	for surface, part in placed[2] do
 		part.Color = dressed[surface]
-		part.MaterialInstance = Frost.Bed(if surface == "Metal" then 0.4 else 0, 2, if surface == "Quilt" then 1 elseif surface == "Cloth" then 0.6 else 0)
+		part.MaterialInstance = Frost.Bed(if surface == "Metal" then 0.4 else 0, 2, if surface == "Quilt" or surface == "Cloth" then 0.6 else 0)
 	end
 	local quilt = placed[3].Quilt
 	local made, bright = quilt.MaterialInstance, quilt.Color
