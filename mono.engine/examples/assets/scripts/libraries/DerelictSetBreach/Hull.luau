@@ -27,7 +27,7 @@ local UNSEEN = -0.5
 -- The first bay of the left wall that a camera sees.
 local FIRST_BAY = 6
 
-local Hull = { Radius = RADIUS, Axis = AXIS, Bay = BAY, Far = FAR, FootBright = { [10] = 4.4, [11] = 2.8 } }
+local Hull = { Radius = RADIUS, Axis = AXIS, Bay = BAY, Far = FAR, FootBright = { [10] = 4.4, [11] = 2 } }
 
 -- A place on the hull: degrees round, metres along, metres in from the skin.
 local function on(degrees: number, z: number, inwards: number): Vector3

@@ -94,7 +94,7 @@ local LOOKS: { [string]: Look } = {
 	Machinery = {
 		Profile = TRACED, Space = "Night", Near = 0.05, Far = 400, Hand = 0.18,
 		Ambient = Color3.fromRGB(14, 17, 24),
-		Exposure = 0.2, Contrast = 1.08, Saturation = 1,
+		Exposure = -0.1, Contrast = 1.08, Saturation = 1,
 		Shadows = Vector3.new(0.9, 0.98, 1.14), Highlights = Vector3.new(1.06, 1, 0.92),
 		Vignette = 0.35, Grain = 0.34,
 		Bloom = { Intensity = 0.26, Radius = 7, Threshold = 0.95 },

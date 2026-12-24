@@ -37,15 +37,15 @@ local TEAR_HIGH, TEAR_LOW = -20, -80
 local PORT = Head.Port
 local FLIGHTS: { [number]: { From: CFrame, To: CFrame, Clip: string, Title: string, Pace: number } } = {
 	[4] = {
-		-- The nose stands up in both, so the station lies low in the glass for a camera that also
-		-- looks down on the hands.
-		From = CFrame.lookAt(PORT + v3(7, 15, 140), PORT + v3(-3, 47, 0)),
-		To = CFrame.lookAt(PORT + v3(4, 10, 108), PORT + v3(-1, 36, 0)),
+		-- The nose stands up a little in both, so the station lies in the middle of the glass and not
+		-- at its top for a camera that also sees the hands.
+		From = CFrame.lookAt(PORT + v3(7, 15, 140), PORT + v3(-3, 27, 0)),
+		To = CFrame.lookAt(PORT + v3(4, 10, 108), PORT + v3(-1, 20, 0)),
 		Clip = "Fly", Title = "KR-209 / MOTH 6", Pace = 6.6,
 	},
 	[5] = {
-		From = C(PORT + v3(0.6, 0.4, 48)) * CFrame.Angles(rad(23), rad(0.6), 0),
-		To = C(PORT + v3(0.1, -0.9, 2)) * CFrame.Angles(rad(23), 0, 0),
+		From = C(PORT + v3(0.6, 0.4, 48)) * CFrame.Angles(rad(14), rad(0.6), 0),
+		To = C(PORT + v3(0.1, -0.9, 2)) * CFrame.Angles(rad(14), 0, 0),
 		Clip = "Fly", Title = "CORRIDOR LIMIT 10.0", Pace = 9.2,
 	},
 }
@@ -404,23 +404,24 @@ local Exterior: Types.SetModule = {
 			Keys = aboard(GANTRY, GANTRY, v3(1.4, 1.98, 1.72), v3(1.24, 2.02, 1.66), v3(-0.16, 1.5, -1.6), v3(-0.16, 1.62, -1.6), 50, 2.1, -8),
 			Cues = { { At = 0, Clip = "GripRail", From = GANTRY * HIPS } },
 		},
-		-- 4 and 5: over one shoulder and then the other, high enough to see both forearms down to
-		-- the sticks past the helmet.
+		-- 4 and 5: beside the right shoulder, so that helmet, arm, stick and display are all seen
+		-- below the glass, and the helmet stays on one side over the cut.
 		{
 			Id = 4, Seconds = 5, Look = "CockpitDay",
-			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, v3(0.4, 1.2, 0.2), v3(0.36, 1.2, 0.14), v3(-0.09, 0.42, -0.8), v3(-0.09, 0.39, -0.8), 70, 1.3, 0),
+			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, v3(0.62, 1.12, 0.5), v3(0.58, 1.11, 0.42), v3(0.05, 0.4, -0.9), v3(0.05, 0.4, -0.9), 66, 1.3, 0),
 			Cues = { { At = 0, Clip = "Fly", From = FLIGHTS[4].From, To = FLIGHTS[4].To } },
 		},
 		{
 			Id = 5, Seconds = 5, Look = "CockpitTunnel",
-			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, v3(-0.41, 1.2, 0.21), v3(-0.37, 1.2, 0.15), v3(0.09, 0.42, -0.8), v3(0.09, 0.39, -0.8), 70, 1.3, 0),
+			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, v3(0.6, 1.14, 0.48), v3(0.54, 1.13, 0.36), v3(0.02, 0.44, -0.9), v3(0.02, 0.44, -0.9), 66, 1.3, 0),
 			Cues = { { At = 0, Clip = "Fly", From = FLIGHTS[5].From, To = FLIGHTS[5].To } },
 		},
 		{
 			-- From below, so that the station stands over the planet's edge. The turn of the look puts
-			-- the sun on that edge in the gap between the two far rings, clear of the title.
+			-- the sun on that edge in the gap between the two far rings. The middle ring stands left of
+			-- the lettering's second line, which lies on the dark between it and the torn one.
 			Id = 14, Seconds = 10, Look = "Sunrise",
-			Keys = drift(v3(14, -88, 345), v3(26, -86, 352), v3(-12, -24, 0), v3(-6, -24, 0), 47, 14),
+			Keys = drift(v3(14, -88, 345), v3(26, -86, 352), v3(63, -41, 0), v3(69, -41, 0), 47, 14),
 		},
 	},
 }

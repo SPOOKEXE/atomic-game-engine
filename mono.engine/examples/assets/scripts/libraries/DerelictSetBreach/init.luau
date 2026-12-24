@@ -273,7 +273,7 @@ local function dress(shot: number, hull: Hull.Lamps, room: Shop.Shop)
 	end
 	-- In shot 13 it stands behind the camera and is all that lights the near side of the arm.
 	local behind = room.Lights[5]
-	behind.Brightness = if shot == 13 then 0.6 else 0.24
+	behind.Brightness = if shot == 13 then 1.1 else 0.7
 	behind.Color = if shot == 13 then Color3.fromRGB(255, 222, 186) else Color3.fromRGB(190, 205, 215)
 	-- Shot 12 lives by the work lamp on the hands, shot 13 looks past it at the arm.
 	room.Lights[1].Brightness = if shot == 13 then 3.2 else 2.2
