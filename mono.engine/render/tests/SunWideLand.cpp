@@ -1,6 +1,7 @@
 // The sun's shadows over sixteen kilometres of hills with a forest and a village on
 // them: that a tree or a house some hundred metres off still darkens the ground.
 
+#include "PassCosts.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "StageFixture.hpp"
@@ -177,6 +178,25 @@ TEST_CASE("pictures of a forest and a village in a wide land", "[.][render][sunl
 			stage.Capture("image-export").Save(std::string(place.Name) + (texels > 0.0f ? "-now" : "-all"));
 		}
 		stage.Truth().Save(std::string(place.Name) + "-truth");
+	}
+}
+
+// Each pass of the usual frame, from a street and from above the roofs.
+TEST_CASE("what each pass of a village costs", "[.][render][passcost][gpu]") {
+	WideStage stage(2560, 1440);
+	stage.Use(graph::Write(graph::DefaultPbrDocument()));
+	stage.View.Camera.NearPlane = 0.1f;
+	PassCosts costs(stage.Fixture.Render);
+	for (const auto &[name, up] : {std::pair{"village-street", 1.7f}, {"village-above", 55.0f}}) {
+		stage.Look(std::numbers::pi_v<float>, up);
+		stage.Settle();
+		for (int frame = 0; frame < 260; ++frame) {
+			REQUIRE(stage.Draw().Submitted);
+			REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(stage.Fixture.Render.Backend().Device)));
+			costs.Take(frame >= 60);
+		}
+		CHECK(costs.Frames() > 0);
+		costs.Print(name);
 	}
 }
 

@@ -1,6 +1,7 @@
 // What smooth ground costs, printed for a person to read. Hidden, because times say
 // nothing on a busy machine: run it alone with `[terraincost]`.
 
+#include "../PassCosts.hpp"
 #include "../RenderFixture.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
@@ -53,7 +54,7 @@ namespace {
 		test::FixtureDevice Device;
 		ecs::Store Store{"terrain-cost"};
 		std::optional<TerrainView> Ground;
-		SceneTarget Target{1920, 1080};
+		SceneTarget Target;
 		OverlayImage Overlay;
 		View Eye;
 		std::optional<RenderPassTimes> Times;
@@ -61,7 +62,7 @@ namespace {
 		// the device, and every pass together.
 		GroundTimes Call, Terrain, Shadow, All;
 
-		GroundCost() {
+		explicit GroundCost(uint32_t width = 1920, uint32_t height = 1080) : Target{width, height} {
 			Device.Initialise();
 			graph::RenderGraph graph;
 			core::Name offender;
@@ -258,6 +259,40 @@ TEST_CASE("what smooth ground costs to look at, walk on and dig", "[.][render][t
 		);
 		std::printf("one dab is shown after %.1f ms\n", ground.Settle(false));
 		CHECK(ground.Counts().Triangles > 0);
+	}
+}
+
+// Each pass of the usual frame on an island of smooth ground, from its shore and from the air.
+TEST_CASE("what each pass of an island costs", "[.][render][passcost][gpu]") {
+	struct Workers {
+		Workers() {
+			parallel::Jobs::Start(4);
+		}
+		~Workers() {
+			parallel::Jobs::Stop();
+		}
+	} workers;
+	GroundCost ground(2560, 1440);
+	auto &recipe = *ground.Store.GetMutable<scene::Terrain>(scene::TerrainInstanceOf(ground.Store));
+	recipe.Generator = core::Name("Island");
+	recipe.Seed = 7;
+	recipe.VerticalExtent = 2400.0f;
+	recipe.Enabled = true;
+	auto &smooth = *ground.Store.GetMutable<scene::SmoothTerrain>(scene::TerrainInstanceOf(ground.Store));
+	smooth.Smooth = true;
+	smooth.Horizon = 120'000.0f;
+	ground.Eye.Camera.NearPlane = 0.1f;
+	ground.Eye.Camera.FarPlane = 160'000.0f;
+	test::PassCosts costs(ground.Device.Render);
+	for (const auto &[name, up] : {std::pair{"island-shore", 1.8}, {"island-above", 200.0}}) {
+		ground.Look({3600.0, ground.Under(3600.0, -17600.0) + up, -17600.0}, 0.785f);
+		ground.Settle(false);
+		for (int frame = 0; frame < 260; ++frame) {
+			ground.Frame(false);
+			costs.Take(frame >= 60);
+		}
+		CHECK(costs.Frames() > 0);
+		costs.Print(name);
 	}
 }
 
