@@ -153,6 +153,13 @@ namespace engine::render {
 		// Set after a job's allocation fails, so the retry does not run every frame.
 		std::chrono::steady_clock::time_point JobRetryAt{};
 		VulkanTimestamps Timestamps;
+		// What each timed submission evaluated, for the content work log.
+		struct TimedWork {
+			core::Name Asset;
+			uint64_t SubmittedNanoseconds = 0;
+			uint64_t Bytes = 0;
+		};
+		std::array<TimedWork, VulkanTimestamps::SLOTS> TimedWorks{};
 		std::array<uint64_t, VulkanTimestamps::SLOTS> TimingSequences{};
 		ImageGraphStatistics Profile;
 		uint64_t Sequence = 0;

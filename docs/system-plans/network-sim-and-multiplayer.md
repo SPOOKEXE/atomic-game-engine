@@ -234,12 +234,29 @@ shown the body standing in the throat. It now moves a body half a second of walk
 crowd test's client walked on without seeing its body, with moves that gave no time. It now lets go after 1.5 seconds,
 as a player would, and gives the time as a real client does. A client that falls ends and says where.
 
+Walks of the hub on `wifi`, `mobile`, `poor` and `satellite` found two more faults, both fixed:
+
+- A player who had come through a door lost its controls for good once the server had lost a second of ticks in total.
+  Every later move was "past the horizon", 6,703 of them in one run. The server now plays such a move on its next tick,
+  and takes back the wait that has built up since the first second.
+- A body that began a tick inside a door was lost on its first step, put back and caught again without end, 927 times in
+  one run. It now starts from the nearest point it could have come in by.
+
+Six rounds after both (16 clients, about 2,490 crossings) had no stuck client, no refused move and no lost body.
+
 Open:
 
+- One client in those six rounds, on `satellite`, walked off the island: it first saw its body 2.9 s after the door had
+  let it out, 49 studs on, and the edge is 44 from the door. The same happens on `extreme`, below. That its word to stop
+  came too late is deduced from the times and not seen in a trace.
 - On `extreme` (20 percent loss and bursts, 600 ms round trip) a connection can go nearly silent for around ten
   seconds: 3 of 12 seeds, mostly while joining. The slowest of ten clients took 33.6 s to join and about 20 s more to
   be current. QUIC's own retry and rate rules are behind it by the datagram counts. That is deduced and not proved,
   and nothing in the engine shortens it yet.
+- The teleport row with 16 clients all on `extreme` is red: 3, 3 and 1 of them did not finish in three runs, against 9
+  to 14 before the slow door was fixed. One client lost its connection while it joined, in all three runs. Two bodies
+  walked off the island at walking speed while their clients had not seen them for up to 3.2 s. The other two ran out
+  of time.
 - The teleport row with a profile on every client is still red when a host is started again. That happens when it is
   more than a second late in a tick exchange, and a busy machine does it to a whole server: 6 of the 20 rounds above.
   Two servers beside each other lose a host in the same tenth of a second. That the cause is a pause of the disk or

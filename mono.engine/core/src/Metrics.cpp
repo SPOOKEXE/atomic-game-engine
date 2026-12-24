@@ -256,6 +256,12 @@ namespace engine::core {
 		return drained;
 	}
 
+	std::vector<Counter> Metrics::Counters() {
+		auto &sink = MetricSink();
+		std::lock_guard lock(sink.Guard);
+		return sink.Counters;
+	}
+
 	MetricsSnapshot Metrics::Snapshot() {
 		auto &sink = MetricSink();
 		MetricsSnapshot taken;

@@ -62,6 +62,12 @@ namespace engine::script {
 		// (the horizon in `SchedulePortalPlayerMove`), so this holds one second of
 		// input at 240 Hz.
 		constexpr size_t MAXIMUM_NATIVE_INPUTS = 256;
+		// How much longer than at first queued moves may come to wait, in seconds.
+		constexpr double NATIVE_DRIFT_SECONDS = 0.1;
+		// The furthest ahead of its world an input clock is believed, in seconds. A world
+		// that stood still longer than this has lost its clients, so a move past it comes
+		// from a corrupt or hostile clock.
+		constexpr double NATIVE_LEAP_SECONDS = 60.0;
 		// Forwarded input is held from the offer until the destination commits and
 		// acknowledges it, so this bounds how long a handoff may last before input
 		// is refused: about four seconds at 240 Hz, past a 300 ms round trip.
@@ -106,6 +112,12 @@ namespace engine::script {
 			double WorldStep = 0;
 			uint64_t AppliedInputTick = 0;
 			uint64_t LastQueuedInputTick = 0;
+			// How many moves were queued since the queue was last looked over, and the
+			// fewest world ticks any of them had to wait.
+			uint64_t Heard = 0;
+			uint64_t LeastWait = 0;
+			// That fewest for the first second of moves, or 0 before it is over.
+			uint64_t FirstWait = 0;
 			bool Native = false;
 			size_t Begin = 0;
 			size_t Count = 0;
@@ -2045,6 +2057,27 @@ namespace engine::script {
 				ClosePortalPlayerMoveForwarding(store, applied.Player, applied.InputTick);
 		}
 
+		// Makes every queued move play `ticks` world ticks sooner, the next tick at the
+		// soonest. Moves that then share a tick become one, as when they are queued.
+		void PlaySooner(PlayerInputClock &clock, uint64_t now, uint64_t ticks) {
+			std::array<ScheduledMove, MAXIMUM_NATIVE_INPUTS> kept{};
+			size_t count = 0;
+			for (size_t index = 0; index < clock.Count; ++index) {
+				ScheduledMove move = clock.Pending[(clock.Begin + index) % MAXIMUM_NATIVE_INPUTS];
+				move.PhysicsTick = std::max(now + 1, move.PhysicsTick - std::min(move.PhysicsTick, ticks));
+				if (count != 0 && kept[count - 1].PhysicsTick == move.PhysicsTick) {
+					move.Jump |= kept[count - 1].Jump;
+					kept[count - 1] = move;
+					core::Metrics::Count("world.portal.native.coalesced", 1);
+				} else {
+					kept[count++] = move;
+				}
+			}
+			clock.Pending = kept;
+			clock.Begin = 0;
+			clock.Count = count;
+		}
+
 		void WriteInputClocks(ByteWriter &writer, const void *values, size_t count) {
 			const auto *clocks = static_cast<const PlayerInputClock *>(values);
 			for (size_t index = 0; index < count; ++index) {
@@ -2057,6 +2090,9 @@ namespace engine::script {
 				writer.WriteDouble(clock.WorldStep);
 				writer.WriteUInt64(clock.AppliedInputTick);
 				writer.WriteUInt64(clock.LastQueuedInputTick);
+				writer.WriteUInt64(clock.Heard);
+				writer.WriteUInt64(clock.LeastWait);
+				writer.WriteUInt64(clock.FirstWait);
 				writer.WriteBool(clock.Native);
 				writer.WriteUInt32(static_cast<uint32_t>(clock.Count));
 				for (size_t offset = 0; offset < clock.Count; ++offset) {
@@ -2082,6 +2118,9 @@ namespace engine::script {
 				clock.WorldStep = reader.ReadDouble();
 				clock.AppliedInputTick = reader.ReadUInt64();
 				clock.LastQueuedInputTick = reader.ReadUInt64();
+				clock.Heard = reader.ReadUInt64();
+				clock.LeastWait = reader.ReadUInt64();
+				clock.FirstWait = reader.ReadUInt64();
 				clock.Native = StrictBool(reader);
 				clock.Count = reader.ReadUInt32();
 				if (clock.Count > MAXIMUM_NATIVE_INPUTS || !std::isfinite(clock.InputStep) ||
@@ -3322,15 +3361,38 @@ namespace engine::script {
 			offset >= static_cast<long double>(std::numeric_limits<uint64_t>::max() - clock->AnchorWorldTick))
 			return refuse("world.portal.native.refused.offset");
 		uint64_t due = std::max(now + 1, clock->AnchorWorldTick + static_cast<uint64_t>(offset));
-		// A corrupt or incompatible input clock cannot reserve an unbounded future.
+		// Taken, it would be the last input tick heard, and every honest move after it stale.
+		if (static_cast<long double>(due - now) * clock->WorldStep > NATIVE_LEAP_SECONDS)
+			return refuse("world.portal.native.refused.leap");
+		// The two clocks drift: a world that loses ticks on a busy machine falls behind
+		// a client that does not, so each move would wait longer than the last. A second
+		// of moves that all waited longer than those of the first shows it, and half of
+		// what was added is taken off. The first wait stays: it is how much sooner the
+		// client reaches this world than the forwarded moves did.
+		uint64_t sooner = 0;
+		clock->LeastWait = clock->Heard == 0 ? due - now : std::min(clock->LeastWait, due - now);
+		if (static_cast<double>(++clock->Heard) * clock->InputStep >= 1.0) {
+			if (clock->FirstWait == 0) clock->FirstWait = clock->LeastWait;
+			const uint64_t added = clock->LeastWait - std::min(clock->LeastWait, clock->FirstWait);
+			if (static_cast<double>(added) * clock->WorldStep > NATIVE_DRIFT_SECONDS)
+				sooner = (added + 1) / 2;
+			clock->Heard = 0;
+		}
+		// No input clock reserves more than a second of the future. A move past that
+		// plays next tick: refused, every later one would be too, and the body would
+		// walk on with the last it took. Forwarded input that lags the client's own
+		// clock at takeover ends here as well.
 		if (static_cast<long double>(due - now) * clock->WorldStep >
 			std::max(1.0L, static_cast<long double>(clock->WorldStep)) + 1e-6L) {
-			if (clock->Native) return refuse("world.portal.native.refused.horizon");
-			// Forwarded input can lag the authenticated client's clock at takeover.
-			// Re-anchor once, then keep the ordinary horizon for every native move.
-			clock->AnchorWorldTick = now;
+			sooner = due - now - 1;
+			clock->FirstWait = 1;
+		}
+		if (sooner != 0) {
+			due -= sooner;
+			PlaySooner(*clock, now, sooner);
+			clock->Heard = 0;
+			clock->AnchorWorldTick = due;
 			clock->AnchorInputTick = inputTick;
-			due = now + 1;
 			core::Metrics::Count("world.portal.native.reanchored", 1);
 		}
 		if (clock->Count != 0 &&

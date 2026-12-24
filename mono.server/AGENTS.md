@@ -83,6 +83,8 @@ ephemeral one and logs it.
 - `just stress` reads the `tick ms` log line. Keep its form.
 - Control tools are registered as hooks in `ControlHooks.cpp`. `engine_info` here is this program's own row, so do not
   also add the shared one. `host_link` and `host_players` fail with a message when the server is not listening.
+- `--graph` and the control tool `frame_statistics` share `FrameProfiler`. Only the driver reads its keys: a child host
+  has the same terminal. Reports cover this process alone.
 
 ## Hosts in other processes
 

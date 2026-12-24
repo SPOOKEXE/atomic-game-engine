@@ -68,7 +68,11 @@ int main(int argc, char **argv) {
 	engine::core::Config::DeclareOptions(arguments);
 
 	arguments.Flag("unpaced", "Tick back to back instead of pacing to the tick rate");
-	arguments.Flag("graph", "Collect the frame graph (for a Tracy capture)");
+	arguments.Flag(
+		"graph",
+		"Collect the frame graph. In a terminal, Q and E print the last ten ticks as raw, q50, q90 or max, "
+		"and F1 saves all four"
+	);
 	arguments.Flag("verbose", "Log at trace level");
 	arguments.Flag(
 		"force-serial-compute",
@@ -568,7 +572,9 @@ int main(int argc, char **argv) {
 		return 2;
 	}
 
-	engine::core::FrameGraph::SetEnabled(arguments.Has("graph"));
+	options.WatchFrames = arguments.Has("graph");
+	// Before startup, whose spans a Tracy capture wants as well.
+	engine::core::FrameGraph::SetEnabled(options.WatchFrames);
 
 	server::Server host;
 	if (!host.Initialise(options)) {

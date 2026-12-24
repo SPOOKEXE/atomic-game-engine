@@ -2854,6 +2854,15 @@ bench-asset-cook samples="5":
     cmake --build --preset bench --target bench_assetc
     ./.cache/build/bench/bench/bench_assetc --suite tool.assetc.bench.asset-cook --samples {{samples}}
 
+# What the content work log costs a piece of work, and what an open panel costs
+# by reading it.
+[group('bench')]
+[doc("Measure recording and reading content work.")]
+bench-work-log samples="11":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_assets
+    ./.cache/build/bench/bench/bench_assets --suite engine.assets.bench.work-log --samples {{samples}}
+
 # What a simulated network costs a socket: nothing chosen, a delay, and every
 # condition at once, by datagram.
 [group('bench')]

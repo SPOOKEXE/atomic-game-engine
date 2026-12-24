@@ -46,7 +46,8 @@ namespace engine::wormhole {
 		bool Lost = false;
 	};
 
-	// Starts a rider from a 3D position and velocity on one side. Empty when the
+	// Starts a rider from a 3D position and velocity on one side. One inside the
+	// mouth starts from the nearest point it could have come in by. Empty when the
 	// velocity is normal to the surface there.
 	std::optional<WormholeRider>
 	EnterRider(const WormholeShape &shape, MouthSide side, Double3 position, Double3 velocity);

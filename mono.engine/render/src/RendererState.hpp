@@ -2431,7 +2431,8 @@ namespace engine::render {
 			uint32_t &particlesDrawn,
 			const LightUniforms &lights,
 			WorldColourTarget target,
-			float captureCorner
+			float captureCorner,
+			bool underWater
 		);
 		void ReleaseGpuParticleField();
 		// The splashes rain left where it landed, over the weather's falling
@@ -2820,6 +2821,7 @@ namespace engine::render {
 		//        in its page, packed as `CapturePixel` reads it, so content
 		//        grades land where they would in a texture of the capture's
 		//        own. Zero for every other target.
+		// @param underWater Whether the eye is in water, which no rain reaches.
 		// @return How many draw calls were issued.
 		uint32_t DrawParticles(
 			SDL_GPUCommandBuffer *command,
@@ -2833,7 +2835,8 @@ namespace engine::render {
 			const LightUniforms &lights,
 			WorldColourTarget target = WorldColourTarget::Display,
 			TransparentLayerPhase layer = TransparentLayerPhase::None,
-			float captureCorner = 0.0f
+			float captureCorner = 0.0f,
+			bool underWater = false
 		);
 
 		// Whether the prepared particles hold any mesh, or any that casts a shadow.

@@ -94,6 +94,12 @@ fails on a missing root so that a bad deployment does not look like many missing
 - It holds no clock. `app/main.cpp` gives it `steady_clock`, and gives grants wall time.
 - Raw mode swallows Ctrl-C on purpose and decodes it as `Key::Quit`. With the signal on, the shell is left in raw mode.
 
+## Work
+
+- `/work` names assets, so it is off unless configured, needs the ingest key and answers 404 while off. Keep all three.
+- A request for `/work` records nothing, or a reader measures itself.
+- A group's cost stays under one name. Dividing it between its assets would be a number nobody measured.
+
 ## Not here
 
 Deployment infrastructure and large sample content live in other repositories.

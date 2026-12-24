@@ -1,5 +1,6 @@
 #include <engine/assets/DeliveryProfile.hpp>
 #include <engine/assets/Texture.hpp>
+#include <engine/assets/WorkLog.hpp>
 #include <engine/core/Arguments.hpp>
 #include <engine/core/Log.hpp>
 
@@ -36,6 +37,26 @@ namespace assetc {
 			// One order, so two spellings of a list share their cooks.
 			std::sort(out.begin(), out.end());
 			return true;
+		}
+
+		// Names the sources that took the most processor time, for a run that no
+		// Studio panel can watch because it is a process of its own.
+		void LogDearest() {
+			constexpr size_t NAMED = 5;
+			const engine::assets::WorkPage page = engine::assets::WorkLog::Process().Read(0);
+			const engine::assets::WorkBreakdown cost =
+				engine::assets::BreakDown(page.Samples, {0, UINT64_MAX});
+			std::string named;
+			for (size_t index = 0; index < std::min(NAMED, cost.Assets.size()); index++) {
+				const engine::assets::WorkAssetCost &asset = cost.Assets[index];
+				named += (named.empty() ? "" : ", ") + asset.Asset + " " +
+						 std::to_string(static_cast<uint64_t>(asset.Total.CpuNanoseconds / 1e6)) + " ms";
+			}
+			if (named.empty()) return;
+			const bool whole = page.Samples.size() < engine::assets::WorkLog::SAMPLES;
+			ENGINE_INFO(
+				"bake: most processor time{}: {}", whole ? "" : " among the last pieces of work", named
+			);
 		}
 	}
 
@@ -84,6 +105,7 @@ namespace assetc {
 			report.Failures,
 			report.Refused
 		);
+		if (report.Cooked > 0) LogDearest();
 		const auto path = arguments.Get("report");
 		if (!path) return true;
 		const std::string text = ReportJson(report);

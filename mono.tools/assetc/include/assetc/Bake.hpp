@@ -67,6 +67,12 @@ namespace assetc {
 		// @since v0.28
 		std::function<bool(size_t done, size_t total, std::string_view source)> Progress;
 
+		// What a person calls a source, for the work log. Unset uses the path
+		// relative to `Input`, which in an imported store is a hash.
+		//
+		// @since v0.28
+		std::function<std::string(std::string_view source)> Called;
+
 		// Empty selects the sole authored image graph output.
 		std::string ImageGraphOutput;
 

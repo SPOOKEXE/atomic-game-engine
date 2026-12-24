@@ -207,6 +207,12 @@ namespace engine::core {
 		// readings.
 		static std::vector<Counter> Drain();
 
+		// Every counter as it stands, resetting nothing. For a reader that asks
+		// each frame and has no use for the percentiles `Snapshot` works out.
+		//
+		// @since v0.28
+		static std::vector<Counter> Counters();
+
 		// Everything in the sink, resetting nothing.
 		//
 		// The shape a periodic report and an exporter both want: a drain would

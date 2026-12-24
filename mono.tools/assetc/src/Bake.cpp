@@ -10,6 +10,7 @@
 #include <engine/assets/MeshOptimize.hpp>
 #include <engine/assets/Resample.hpp>
 #include <engine/assets/TextureSequence.hpp>
+#include <engine/assets/WorkLog.hpp>
 #include <engine/bake/Flipbook.hpp>
 #include <engine/bake/GifSequence.hpp>
 #include <engine/bake/GltfPack.hpp>
@@ -46,6 +47,8 @@ namespace assetc {
 		using engine::assets::Hasher;
 		using engine::assets::TextureData;
 		using engine::assets::TextureFormat;
+		using engine::assets::WorkScope;
+		using engine::assets::WorkStage;
 		using engine::bake::Importer;
 		using engine::bake::ImportSeverity;
 
@@ -191,9 +194,15 @@ namespace assetc {
 		// a function of what it reads.
 		class Cook {
 		  public:
-			Cook(const Settings &settings, const Roles &roles, const std::string &relative)
-				: Options(settings), Role(roles), Relative(relative), Extension(ExtensionOf(relative)),
-				  Registry(RegistryOf(settings)) {}
+			// @param called What the work log calls the source.
+			Cook(
+				const Settings &settings,
+				const Roles &roles,
+				const std::string &relative,
+				const std::string &called
+			)
+				: Options(settings), Role(roles), Relative(relative), Called(called),
+				  Extension(ExtensionOf(relative)), Registry(RegistryOf(settings)) {}
 
 			CookResult Run() {
 				if (Options.LiveImageGraphs && Relative.starts_with(GRAPH_SOURCES))
@@ -301,6 +310,7 @@ namespace assetc {
 			// The size cap, then the mip chain. Everything before this changes the
 			// pixels the levels are filtered from.
 			bool Finish(TextureData &texture, std::string &reason) const {
+				const WorkScope work(Called, WorkStage::Mips);
 				if (!Cap(texture, reason)) return false;
 				if (Options.Mipmaps && texture.Mips.empty() && !engine::assets::BuildMipChain(texture)) {
 					reason = "the mip chain cannot be built";
@@ -340,6 +350,7 @@ namespace assetc {
 				std::vector<std::byte> &out,
 				std::string &reason
 			) const {
+				const WorkScope work(Called, WorkStage::Encode);
 				const TextureData *from = &texture;
 				TextureData shaped;
 
@@ -407,6 +418,7 @@ namespace assetc {
 			void Graph() {
 				if (!Options.Content.Allows(engine::assets::FormOfName(Relative)))
 					return Refuse("refused: image graph project content is turned off");
+				const WorkScope work(Called, WorkStage::Graph);
 				const fs::path project = Options.Input / Relative;
 				engine::imagegraph::Document document;
 				std::string reason;
@@ -563,6 +575,7 @@ namespace assetc {
 
 			// Pixels at the size they are kept at.
 			bool Decode(const Importer &row, const std::vector<std::byte> &bytes, TextureData &texture) {
+				const WorkScope work(Called, WorkStage::Decode);
 				engine::bake::ImportNote refused;
 				if (row.Drawing) {
 					// **Drawn again at the cap rather than filtered down to it.**
@@ -586,6 +599,7 @@ namespace assetc {
 			// A GIF of more frames than a sheet holds becomes an ordered sequence
 			// with each source delay intact. False when it failed.
 			bool Sequence(const std::vector<std::byte> &bytes, bool material, bool &taken) {
+				const WorkScope work(Called, WorkStage::Decode);
 				engine::assets::TextureSequenceData sequence;
 				std::string reason;
 				if (!engine::bake::ReadGifSequence(bytes, sequence, reason))
@@ -731,22 +745,26 @@ namespace assetc {
 				engine::bake::ImportedModel model;
 				engine::bake::ImportNote refused;
 				std::vector<std::byte> joined;
-				if (row.Form == engine::assets::ContentForm::Gltf &&
-					!engine::bake::PackGltf(
-						bytes,
-						[this](const std::string &uri, std::vector<std::byte> &out) {
-							std::string path;
-							if (!Locate(Options, Relative, uri, path) || !SourceExists(Options.Input / path))
-								return false;
-							out = ReadSource(Options.Input / path);
-							return true;
-						},
-						joined,
-						refused.Reason
-					))
-					return Fail(refused.Reason);
-				if (!row.Model(joined.empty() ? bytes : joined, model, refused))
-					return Fail(refused.Reason, refused.Node);
+				{
+					const WorkScope work(Called, WorkStage::Decode);
+					if (row.Form == engine::assets::ContentForm::Gltf &&
+						!engine::bake::PackGltf(
+							bytes,
+							[this](const std::string &uri, std::vector<std::byte> &out) {
+								std::string path;
+								if (!Locate(Options, Relative, uri, path) ||
+									!SourceExists(Options.Input / path))
+									return false;
+								out = ReadSource(Options.Input / path);
+								return true;
+							},
+							joined,
+							refused.Reason
+						))
+						return Fail(refused.Reason);
+					if (!row.Model(joined.empty() ? bytes : joined, model, refused))
+						return Fail(refused.Reason, refused.Node);
+				}
 				for (engine::bake::ImportNote &note : model.Notes)
 					Tell(note.Severity, std::move(note.Node), std::move(note.Reason));
 				if (Options.ModelSize > 0.0f && !engine::bake::FitMesh(model.Mesh, Options.ModelSize))
@@ -780,6 +798,7 @@ namespace assetc {
 					if (!AddMaterial(name, material)) return;
 
 				const std::string output = NameIn(Registry, Relative);
+				const WorkScope work(Called, WorkStage::Mesh);
 				if (!engine::assets::OptimizeMesh(model.Mesh))
 					return Fail("the imported mesh is not one the format can hold");
 				if (Options.MeshLods) Levels(output, model.Mesh);
@@ -792,6 +811,7 @@ namespace assetc {
 			// The levels an automatic `LODAuto` asks for as it is first created,
 			// under the names a client looks for.
 			void Levels(const std::string &output, const engine::assets::MeshData &mesh) {
+				const WorkScope work(Called, WorkStage::Levels);
 				const engine::scene::LODAuto automatic;
 				const engine::core::Name base(output);
 				for (size_t slot = 0; slot + 1 < engine::scene::LOD_LEVELS; slot++) {
@@ -900,6 +920,7 @@ namespace assetc {
 					);
 					return nullptr;
 				}
+				const WorkScope work(Called, WorkStage::Decode);
 				engine::bake::ImportNote refused;
 				TextureData pixels;
 				if (row->Image ? !row->Image(bytes, pixels, refused)
@@ -967,6 +988,7 @@ namespace assetc {
 			const Settings &Options;
 			const Roles &Role;
 			const std::string &Relative;
+			const std::string &Called;
 			const std::string Extension;
 			const engine::bake::ImporterRegistry &Registry;
 			std::map<std::string, Known> Images;
@@ -1316,6 +1338,9 @@ namespace assetc {
 				break;
 			}
 
+			// Named as a person knows it, for the work log.
+			const std::string called = settings.Called ? settings.Called(relative) : relative;
+			WorkScope work(called, cache ? WorkStage::Check : WorkStage::Cook);
 			ContentHash damaged;
 			ContentHash action;
 			if (cache) {
@@ -1323,6 +1348,7 @@ namespace assetc {
 				action = ActionKey(settings, roles, relative, state(itself));
 				if (auto found = cache->Find(action, state)) {
 					if (delivery.Take(*found, &*cache, damaged)) {
+						work.In(found->SourceBytes);
 						report.Reused++;
 						continue;
 					}
@@ -1330,9 +1356,14 @@ namespace assetc {
 				}
 			}
 
+			work.Become(WorkStage::Cook);
 			const SourceReads reads(settings.Input);
-			CookResult made = Cook(settings, roles, relative).Run();
+			CookResult made = Cook(settings, roles, relative, called).Run();
 			report.Cooked++;
+			work.In(made.SourceBytes);
+			for (const Baked &row : made.Rows)
+				work.Out(row.Bytes);
+			const WorkScope keeping(called, WorkStage::Store);
 			if (cache && made.Failures == 0 && made.Refused == 0 &&
 				!cache->Store(action, reads.Found(), made))
 				made.Notes.push_back(

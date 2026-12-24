@@ -1811,7 +1811,8 @@ namespace engine::render {
 		const LightUniforms &lights,
 		WorldColourTarget target,
 		TransparentLayerPhase layer,
-		float captureCorner
+		float captureCorner,
+		bool underWater
 	) {
 		TargetPipeline selectedPipeline =
 			target == WorldColourTarget::Hdr ? HdrParticlePipeline : ParticlePipeline;
@@ -1835,7 +1836,8 @@ namespace engine::render {
 															  particlesDrawn,
 															  lights,
 															  target,
-															  captureCorner
+															  captureCorner,
+															  underWater
 														  )
 														: 0;
 		}
@@ -2083,7 +2085,8 @@ namespace engine::render {
 				particlesDrawn,
 				lights,
 				target,
-				captureCorner
+				captureCorner,
+				underWater
 			);
 		}
 		return draws;
@@ -2500,12 +2503,15 @@ namespace engine::render {
 		uint32_t &particlesDrawn,
 		const LightUniforms &lights,
 		WorldColourTarget target,
-		float captureCorner
+		float captureCorner,
+		bool underWater
 	) {
 		uint32_t draws = 0;
 		bool weather = false;
 		for (const size_t index : ActiveGpuParticleFieldIndices) {
 			ActiveGpuParticleFieldWorld = &GpuParticleFieldWorlds[index];
+			// Rain ends at the surface, and an eye below it has none in front of it.
+			if (underWater && ActiveGpuParticleFieldWorld->Weather) continue;
 			weather = weather || ActiveGpuParticleFieldWorld->Weather;
 			draws += DrawOneGpuParticleField(
 				command,

@@ -293,6 +293,27 @@ TEST_CASE("water is drawn over, through and under", "[render][gpu][water][.]") {
 	CHECK(std::fabs(over.Red - under.Red) < 8.0);
 	CHECK(std::fabs(over.Sum() - under.Sum()) < 24.0);
 
+	// Rain is in front of an eye above the water, and never in front of one in it.
+	GpuParticleFieldView rain;
+	rain.Source = ecs::Entity{6};
+	rain.DefinitionRevision = 1;
+	rain.Field.RequestedCount = 4096;
+	rain.Field.Layers = 1;
+	rain.Field.HalfExtent = {32, 32, 32};
+	rain.Field.VelocityResponse = 0;
+	rain.Field.Styles[0] = {{1, 1, 1}, 1, 0.3f, {}};
+	for (uint32_t index = 0; index < 96; ++index)
+		rain.Field.SpawnSamples.push_back(
+			{{float(index % 12) - 5.5f, 3.0f - float(index / 12) * 0.75f, -2}, 2, {0, -9, 0}, 0}
+		);
+	scene.Seen.Lighting.EnvironmentState.Clock.WorldPaused = true;
+	scene.Seen.WeatherParticles = std::span<const GpuParticleFieldView>(&rain, 1);
+	CHECK(Apart(below, scene.Draw("below-rain")) < 0.05);
+	scene.Seen.CameraFrame = core::CFrame::LookAt({0, 3, 6}, {0, 0, -8});
+	const test::CapturedImage raining = scene.Draw("above-rain");
+	scene.Seen.WeatherParticles = {};
+	CHECK(Apart(raining, scene.Draw("above-dry")) > 0.2);
+
 	// A sea to the horizon, and a river with a fall in it.
 	scene.Store.DestroyInstance(lake);
 	scene.Add(scene::WaterShape::Ocean, {1, 3, 1});

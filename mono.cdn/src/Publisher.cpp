@@ -4,6 +4,7 @@
 #include <engine/assets/ContentForm.hpp>
 #include <engine/assets/DeliveryProfile.hpp>
 #include <engine/assets/Manifest.hpp>
+#include <engine/assets/WorkLog.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/delivery/GroupCodec.hpp>
@@ -30,6 +31,8 @@ namespace cdn {
 		using engine::assets::ContentHash;
 		using engine::assets::Hasher;
 		using engine::assets::Manifest;
+		using engine::assets::WorkScope;
+		using engine::assets::WorkStage;
 
 		// How many small files are sampled to train the dictionary.
 		//
@@ -209,6 +212,8 @@ namespace cdn {
 				continue;
 			}
 
+			WorkScope work(name, WorkStage::Hash);
+			work.In(bytes->size());
 			std::vector<ChunkEntry> chunks;
 			for (const ChunkSpan &span : chunker.Split(*bytes)) {
 				const std::span<const std::byte> piece(bytes->data() + span.Offset, span.Bytes);
@@ -271,7 +276,12 @@ namespace cdn {
 			for (const std::vector<std::byte> &sample : samples) {
 				views.push_back(sample);
 			}
+			// Belongs to no asset, so it is named for what it makes.
+			WorkScope work("compression dictionary", WorkStage::Train);
+			for (const std::vector<std::byte> &sample : samples)
+				work.In(sample.size());
 			if (auto dictionary = engine::delivery::Dictionary::Train(views, settings.DictionaryBytes)) {
+				work.Out(dictionary->Bytes().size());
 				if (store->WriteDictionary(dictionary->Bytes())) {
 					report.DictionaryTrained = true;
 				}
