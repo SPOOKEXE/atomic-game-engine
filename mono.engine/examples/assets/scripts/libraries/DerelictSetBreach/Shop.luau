@@ -22,6 +22,13 @@ local PORT_RADIUS = 0.27
 local LAMP = at(0.93, 1.72, BACK + 0.03)
 local SCREEN = at(0.36, 1.52, BACK + 0.02)
 local RACK = ENDWALL * at(0.38, 1.42, 0.01)
+-- A second one beside the screen, an arm's length from the camera of shot 12.
+local NEAR_RACK = at(-0.115, 1.47, BACK + 0.012)
+-- The wall at the astronaut's back, of which shot 12 sees a strip past the backpack.
+local FRONT = at(0, 0, 1.75) * turned(0, math.pi, 0)
+-- Lamps that burn behind what is filmed: on that wall, and under the lip of the bench for shot 13.
+local WALL_LAMP = FRONT * at(-0.9, 1.72, 0.01)
+local LOW_LAMP = at(0.43, 0.768, BENCH_FRONT - 0.01)
 
 local Shop = {
 	-- The robot's foot. It looks past the astronaut's left hand, to the camera of shot 12.
@@ -126,6 +133,14 @@ local function room(batch: Batch)
 			Shape.Collar(batch, "Aluminium", v(-0.5 + step * 0.6 + index * 0.03, y, BACK + 0.12), Vector3.xAxis, radius * 1.05, 0.035)
 		end
 	end
+	boards(batch, FRONT, -RIGHT, -0.3, 0, TOP)
+	post(batch, FRONT, -1.28, 0)
+	rail(batch, FRONT, -1.24, -0.32, 1.3)
+	Kit.Piece(batch)
+	local locker = Shape.FlatPatch(FRONT * at(-0.86, 0.8, 0.01), 0.56, 0.8)
+	Shape.Plate(batch, "Orange", locker, 0, 0, locker.Width, locker.Height, 0.16, 0.015)
+	Kit.Greeble.Vent(batch, "Metal", Kit.Greeble.Part(locker, 0.08, 0.1, 0.48, 0.34, 0.16), 0.03)
+	Mark.Label(batch, Kit.Greeble.Part(locker, 0, 0, locker.Width, locker.Height, 0.16), 0.28, 0.6, "SPARES", { Height = 0.06, Plate = "Black" })
 	-- What the cameras have at their back is only there to give back light.
 	Kit.Piece(batch)
 	Shape.Box(batch, "Sage", at(LEFT - 0.03, TOP / 2, 0.35), v(0.06, TOP, 2.8), 0.01)
@@ -242,13 +257,20 @@ local function screen(parent: Instance, origin: CFrame)
 	lift(lines, { Shadow = false, Name = "Screen", Glows = { LampCold = 2.4 }, Tints = { LampCold = Color3.fromRGB(190, 255, 235) } })
 end
 
--- The rack: a dark cloth with a strap, and tools of unequal length in it.
-local function rack(parent: Instance, origin: CFrame)
-	local batch = Kit.Batch(1, 77)
+-- A rack: a dark cloth with a strap, and tools of unequal length in it.
+--
+-- @param order Which tools hang there, by their number below, from left to right.
+local function rack(parent: Instance, origin: CFrame, seed: number, detail: number, order: { number })
+	local batch = Kit.Batch(detail, seed)
 	local base = CFrame.identity
 	Kit.Piece(batch)
-	Shape.Box(batch, "Cloth", base * at(0, 0.4, 0.1), v(6.6, 5.4, 0.12), 0.05)
-	for x = -3.1, 3.1, 1.55 do
+	local gaps = { 0.8, 0.75, 0.85, 1.05, 0.95, 1.1, 0.9 }
+	local wide = 0.2
+	for _, index in order do
+		wide += gaps[index]
+	end
+	Shape.Box(batch, "Cloth", base * at(0, 0.4, 0.1), v(wide, 5.4, 0.12), 0.05)
+	for _, x in { 0.25 - wide / 2, 0, wide / 2 - 0.25 } do
 		Shape.Screw(batch, "Metal", base * at(x, 2.85, 0.16), 0.09)
 	end
 	local tools = {
@@ -274,8 +296,9 @@ local function rack(parent: Instance, origin: CFrame)
 			Tools.Spanner(batch, place, 2.3)
 		end,
 	}
-	local x = -2.75
-	for index, tool in tools do
+	local x = 0.5 - wide / 2
+	for _, index in order do
+		local tool = tools[index]
 		local place = base * at(x, 0.3 + 0.12 * (index % 3), 0.42) * turned(0, 0, ({ 0.03, -0.04, 0.02, 0, -0.03, 0.02, 0.06 })[index])
 		tool(place)
 		Kit.Piece(batch)
@@ -284,9 +307,9 @@ local function rack(parent: Instance, origin: CFrame)
 			Shape.Box(batch, "Rubber", base * at(x + side * 0.38, -0.12, 0.3) * turned(0, side * 0.9, 0), v(0.52, 0.42, 0.06), 0.02)
 			Shape.Screw(batch, "Copper", base * at(x + side * 0.46, -0.12, 0.2), 0.05)
 		end
-		x += ({ 0.8, 0.75, 0.85, 1.05, 0.95, 1.1, 0 })[index]
+		x += gaps[index]
 	end
-	Forms.Put(batch, parent, origin * RACK, { Scale = 0.1, Grain = 2, Name = "Rack", Tints = { Cloth = Color3.fromRGB(96, 98, 84) } })
+	Forms.Put(batch, parent, origin, { Scale = 0.1, Grain = 2, Name = "Rack", Tints = { Cloth = Color3.fromRGB(96, 98, 84) } })
 end
 
 -- The station far outside, seen through the pane: three rings on a spine, one of them torn.
@@ -329,11 +352,17 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 		Forms.Turned(pane, "Glass", ENDWALL * at(PORT + v(0, 0, -0.12)) * turned(QUARTER, 0, 0), { PORT_RADIUS, 0, 0, 0 }, 0.001, 48)
 		Forms.Put(pane, model, origin, { Shadow = false, Name = "Pane" })
 	end)
-	for _, make in { mat, screen, rack } do
+	for _, make in { mat, screen } do
 		table.insert(jobs, function()
 			make(model, origin)
 		end)
 	end
+	table.insert(jobs, function()
+		rack(model, origin * RACK, 77, 0.5, { 1, 2, 3, 4, 5, 6, 7 })
+	end)
+	table.insert(jobs, function()
+		rack(model, origin * NEAR_RACK, 79, 0.8, { 6, 1, 4 })
+	end)
 
 	local function set(name: string, seed: number, place: CFrame, build: (batch: Batch) -> (), tints: { [string]: Color3 }?)
 		table.insert(jobs, function()
@@ -343,7 +372,7 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 		end)
 	end
 	local top = BENCH + 0.0045
-	set("Meter", 81, at(-0.36, BENCH, -0.78) * turned(0, -0.7, 0), function(batch)
+	set("Meter", 81, at(-0.15, BENCH, -0.78) * turned(0, -0.7, 0), function(batch)
 		Tools.Meter(batch, CFrame.identity)
 		-- Its leads lie over the mat and end by the robot.
 		for side = -1, 1, 2 do
@@ -380,10 +409,20 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 		end
 	end)
 
-	-- The lamp: housing, glass, and the one light that everything here lives by.
+	-- The lamps: housings and glasses. The first is the one the bench lives by.
 	local housing, glass = Kit.Batch(1, 87), Kit.Batch(1, 88)
+	-- All are built in decimetres in the frame of the first.
+	local function inFirst(place: CFrame): CFrame
+		local from = LAMP:ToObjectSpace(place)
+		return from.Rotation + from.Position * 10
+	end
 	local middle = Tools.CagedLamp(housing, CFrame.identity)
+	housing.Detail = 0.4
+	local far = Tools.CagedLamp(housing, inFirst(WALL_LAMP))
 	Tools.LampGlass(glass, middle)
+	Tools.LampGlass(glass, far)
+	Shape.Box(housing, "Black", inFirst(LOW_LAMP) * at(0, 0.1, -0.05), v(2.2, 0.16, 0.3), 0.03)
+	Shape.Box(glass, "LampWhite", inFirst(LOW_LAMP) * at(0, -0.04, 0), v(1.9, 0.2, 0.22), 0.05)
 	local bulb: BasePart? = nil
 	table.insert(jobs, function()
 		Forms.Put(housing, model, origin * LAMP, { Scale = 0.1, Grain = 2, Name = "Lamp" })
@@ -392,7 +431,7 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 		bulb = Forms.Put(glass, model, origin * LAMP, { Scale = 0.1, Shadow = false, Name = "Lamp", Tints = { LampWhite = Color3.fromRGB(255, 206, 140) }, Glows = { LampWhite = 7 } }).LampWhite
 	end)
 
-	local function light(class: "PointLight" | "SpotLight", place: Vector3, colour: Color3, bright: number, range: number, shadows: boolean): Light
+	local function light(class: "PointLight" | "SpotLight", place: Vector3, colour: Color3, bright: number, range: number, shadows: boolean, aim: Vector3?): Light
 		local holder = Instance.new("Part")
 		holder.Name = "LightHolder"
 		holder.Size = Vector3.one * 0.01
@@ -400,23 +439,29 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 		holder.Anchored = true
 		holder.CanCollide = false
 		holder.CastShadow = false
-		holder.CFrame = origin * at(place)
+		holder.CFrame = origin * (if aim ~= nil then CFrame.lookAt(place, aim, Vector3.xAxis) else at(place))
 		holder.Parent = model
 		local made = Instance.new(class :: any) :: Light
 		made.Color, made.Brightness, made.Range, made.Shadows = colour, bright, range, shadows
+		if class == "SpotLight" then
+			local cone = made :: SpotLight
+			cone.Face, cone.Angle = Enum.NormalId.Front, 124
+		end
 		made.Parent = holder
 		return made
 	end
-	local source = (LAMP * at(middle * 0.1)).Position
+	local WARM = Color3.fromRGB(255, 208, 156)
 	local lights = {
-		-- In front of the cage, whose bars would else throw a shadow map's worth of stripes.
-		light("PointLight", source + v(0, -0.02, 0.07), Color3.fromRGB(255, 208, 156), 2.6, 2.6, true),
+		-- None but the work light has shadows: a point light draws the whole set six times for them.
+		light("PointLight", LAMP:PointToWorldSpace(middle * 0.1) + v(0, -0.02, 0.07), WARM, 3.6, 3, false),
+		light("PointLight", LAMP:PointToWorldSpace(far * 0.1) - v(0, 0.02, 0.07), WARM, 1.9, 2.4, false),
+		light("PointLight", LOW_LAMP.Position + v(0, -0.04, 0.08), WARM, 0.9, 1.2, false),
 		-- What the planet sends in by the porthole.
 		light("PointLight", (ENDWALL * at(PORT + v(0, 0, 0.14))).Position, Color3.fromRGB(120, 170, 230), 0.4, 1.6, false),
 		-- A weak lamp behind, so the back of the suit is not black.
 		light("PointLight", v(-1.1, 1.9, -0.3), Color3.fromRGB(190, 205, 215), 0.18, 2.6, false),
 		-- The work light over the bench, above every picture: the key on hands and robot.
-		light("PointLight", v(0.1, 1.98, -0.82), Color3.fromRGB(255, 220, 182), 2.2, 2.0, true),
+		light("SpotLight", v(0.1, 1.98, -0.82), Color3.fromRGB(255, 220, 182), 2.6, 2.2, true, v(0.12, 0.9, -0.45)),
 	}
 	table.insert(jobs, function()
 		outside(model, origin * at(230, 13, 14) * turned(0, rad(112), 0) * turned(rad(-7), 0, 0))
