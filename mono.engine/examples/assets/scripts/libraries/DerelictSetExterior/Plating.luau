@@ -61,6 +61,8 @@ vec3 Edge(vec3 normal, vec3 view) {
 	vec3 to = dawn / power;
 	float turned = pow(1.0 - clamp(dot(normal, view), 0.0, 1.0), 2.5);
 	float before = smoothstep(0.3, 0.95, dot(-view, to));
+	// Where the hull turns away wholly it would burn a white bow into the picture.
+	turned *= 1.15 / (1.0 + turned);
 	return vec3(1.0, 0.52, 0.22) * power * turned * before * smoothstep(-0.45, 0.1, dot(normal, to));
 }
 
@@ -117,7 +119,9 @@ Plates Plating(vec2 p, float part, float burnt, vec3 normal, vec3 at) {
 	// Neighbours are all but one white: what tells plates apart is the seam. Dirt lies in wide soft
 	// fields that know nothing of the plates and go on over their seams.
 	vec3 colour = mix(vec3(0.456, 0.437, 0.403), vec3(0.496, 0.477, 0.443), tone);
-	if (kind > 0.93) colour *= vec3(0.86, 0.87, 0.88);
+	// One in ten came from another yard or another year.
+	if (kind > 0.94) colour *= vec3(0.74, 0.77, 0.81);
+	else if (kind > 0.89) colour *= vec3(0.96, 0.88, 0.74);
 	colour *= mix(vec3(1.06), vec3(0.76, 0.735, 0.69), smoothstep(0.15, 0.95, broad.g * 0.7 + broad.r * 0.3));
 	colour *= mix(vec3(1.0), vec3(0.90, 0.87, 0.81), smoothstep(0.40, 1.0, mid.r));
 	colour *= 0.94 + 0.12 * fine.r;
@@ -139,7 +143,7 @@ Plates Plating(vec2 p, float part, float burnt, vec3 normal, vec3 at) {
 	// Broad streaks of old dirt across the tread, for the eye that is too far off for the thin ones.
 	float streak = smoothstep(0.52, 0.78, texture(grime, vec2(p.y / 11.0, p.x / 71.0) + part * 0.21).r);
 	streak = mix(streak, 0.3, smoothstep(0.6, 2.2, pixel)) * (0.35 + 0.65 * dirty);
-	colour = mix(colour, colour * vec3(0.60, 0.56, 0.49), streak * 0.5);
+	colour = mix(colour, colour * mix(vec3(0.60, 0.56, 0.49), vec3(0.62, 0.40, 0.25), place), streak * (0.5 + 0.35 * place));
 
 	float rough = 0.46 + 0.16 * tone + 0.14 * dirty + 0.3 * rust + (fine.g - 0.5) * 0.2;
 	float metal = 0.0;

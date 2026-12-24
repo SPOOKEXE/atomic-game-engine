@@ -372,7 +372,7 @@ local function build(parent: Instance, origin: CFrame)
 		if not line.Along then
 			-- Its far end is a hundred metres off and would be thinner than half a pixel.
 			for index, part in line.Parts do
-				local thick = line.Radius * 2 * (1 + 2 * index / #line.Parts)
+				local thick = line.Radius * (1.4 + 1.8 * index / #line.Parts)
 				part.Size = v3(thick, thick, thick)
 			end
 		end
@@ -521,7 +521,7 @@ local Exterior: Types.SetModule = {
 		-- and the whole name on the hull, and the helmet no more than a fifth of the width.
 		{
 			Id = 4, Seconds = 5, Look = "CockpitDay",
-			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, v3(0.72, 1.3, 0.35), v3(0.69, 1.3, 0.29), v3(0.12, 0.52, -0.85), v3(0.24, 0.52, -0.85), 73, 1.6, 0),
+			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, v3(0.72, 1.3, 0.35), v3(0.69, 1.3, 0.29), v3(0.16, 0.6, -0.85), v3(0.24, 0.58, -0.85), 78, 1.6, 0),
 			Cues = { { At = 0, Clip = "Fly", From = FLIGHTS[4].From, To = FLIGHTS[4].To } },
 		},
 		-- Through the pilot's own eyes, both gloves under the glass. The lens is inside the helmet, so
