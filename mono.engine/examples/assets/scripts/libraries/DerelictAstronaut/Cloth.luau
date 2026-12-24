@@ -71,6 +71,8 @@ local function Lift(folds: { Fold }, angle: number, along: number): number
 			local kept = 1 - share * share
 			if kept > 0 then
 				local x = (near - fold.Tilt * turn) / fold.Width
+				-- Cloth hangs over a fold: one side of it is steep. Without that every fold is a soft wave.
+				x *= if x > 0 then 1.35 else 0.85
 				if x < 3.2 and x > -3.2 then
 					local ridge = math.exp(-x * x)
 					local beside = math.exp(-(x - 1.45) * (x - 1.45) * 1.7) + math.exp(-(x + 1.45) * (x + 1.45) * 1.7)
