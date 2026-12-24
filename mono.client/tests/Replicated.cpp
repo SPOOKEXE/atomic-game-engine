@@ -364,6 +364,25 @@ TEST_CASE(
 	CHECK(store.Get<Transform>(root)->Frame.Position == authority.Position);
 }
 
+TEST_CASE("a client's own part in a joined world is read where it is drawn", "[client][replica][camera]") {
+	Replica replica;
+	auto &store = replica.World;
+	const Entity part = replica.Spawn();
+	// As `Instance.new("Part")` makes it: with a last tick nobody writes here.
+	store.Set(part, engine::scene::PreviousTransform{});
+	store.GetMutable<Transform>(part)->Frame = CFrame(Vector3{8, 0, 0});
+	// Every world a client joins.
+	store.SetAdoptOnly(true);
+	for (const float alpha : {0.0f, 0.5f, 1.0f}) {
+		INFO("alpha " << alpha);
+		store.SetFrame(1.0f / 240.0f, alpha);
+		replica.Systems.RunPhases(store, Phase::PreRender, Phase::PreRender);
+		CFrame frame;
+		REQUIRE(engine::scene::RenderFrameOf(store, part, frame));
+		CHECK(frame.Position.X == Approx(replica.Drawn()));
+	}
+}
+
 TEST_CASE("a character that is carried is not predicted until it is let go", "[client][prediction]") {
 	Replica replica;
 	auto &store = replica.World;
