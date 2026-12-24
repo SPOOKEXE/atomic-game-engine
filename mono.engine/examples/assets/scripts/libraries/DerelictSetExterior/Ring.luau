@@ -162,8 +162,8 @@ end
 
 export type Wear = { [string]: any }
 -- Sectors of 30 degrees, their first ends at 0 of the kit. Three skins and three half streets
--- make six, so a ring does not show where it repeats.
-function Ring.Sectors(wear: Wear): { Stock.Item }
+-- make six, so a ring does not show where it repeats. The half streets come along for the tear.
+function Ring.Sectors(wear: Wear): ({ Stock.Item }, { Stock.Item })
 	local streets: { Stock.Item }, skins: { Stock.Item } = {}, {}
 	for kind = 1, 3 do
 		streets[kind] = Stock.Make("Street" .. kind, function(batch)
@@ -183,7 +183,7 @@ function Ring.Sectors(wear: Wear): { Stock.Item }
 			{ Item = streets[mix[3]], At = CFrame.Angles(0, 0, math.rad(SECTOR / 2)) },
 		})
 	end
-	return sectors
+	return sectors, streets
 end
 
 -- Metres round the section, and the place and the way out of the shell there.
@@ -228,13 +228,17 @@ end
 
 -- What is left of the ring where it broke off: the last degrees of shell, plates that bend
 -- away from the edge in three layers, and the decks behind them with all that was in them.
-function Ring.Broken(name: string, seed: number, from: number, degrees: number, way: number, wear: Wear): Stock.Item
+-- `bare` degrees of it, those far from the edge, have a street from elsewhere.
+function Ring.Broken(name: string, seed: number, from: number, degrees: number, way: number, bare: number, wear: Wear): Stock.Item
 	return Stock.Make(name, function(batch)
 		local random = batch.Random
 		local edge = if way > 0 then from + degrees else from
 		shell(batch, from, degrees)
 		batch.Detail = 0.25
-		street(batch, from, degrees, 3)
+		if bare > 0 then
+			dress(batch, from, degrees, true)
+		end
+		street(batch, if way > 0 then from + bare else from, degrees - bare, 3)
 		batch.Detail = 0.3
 		S.Torn(batch, "Hull", rim(edge, way, 0), { Reach = 3.6, Curl = 0.75, Thickness = 0.1, BackSurface = "Burnt" })
 		S.Torn(batch, "Hull", rim(edge, way, 0.05), { Reach = 1.7, Curl = 0.5, Thickness = 0.08, BackSurface = "Burnt" })

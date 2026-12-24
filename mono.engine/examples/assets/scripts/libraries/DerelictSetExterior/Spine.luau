@@ -215,7 +215,8 @@ function Spine.Hub(): Stock.Item
 	return Stock.Group(members)
 end
 
--- A tank in gold foil: ribs along all of it, dark bands and white end caps.
+-- A tank in gold foil: ribs along all of it, dark bands and white end caps. It lies along Z on two
+-- saddles, whose struts go down -Y as far as the hull it is put on.
 function Spine.Tank(radius: number, long: number): Stock.Item
 	return Stock.Make("Tank", function(batch)
 		local lying = CFrame.Angles(math.pi / 2, 0, 0)
@@ -238,6 +239,18 @@ function Spine.Tank(radius: number, long: number): Stock.Item
 		for _, share in { -0.2, 0.16 } do
 			S.Cylinder(batch, "Metal", C(0, 0, share * long) * lying, radius * 1.04, 0.8, { Bevel = 0.1, Sides = 28 })
 		end
+		for _, share in { -0.2, 0.16 } do
+			Kit.Piece(batch)
+			local z = share * long
+			for _, side in { -1, 1 } do
+				S.Pipe(batch, "Metal", { v3(side * radius * 1.04, radius * 0.1, z), v3(side * radius * 0.98, -radius * 0.75, z), v3(side * radius * 0.5, -radius * 1.8, z) }, 0.34, { Bend = 0.8 })
+				S.Pipe(batch, "Metal", { v3(side * radius * 0.7, -radius * 0.85, z), v3(-side * radius * 0.5, -radius * 1.8, z) }, 0.22, { Caps = false })
+				S.Pipe(batch, "Metal", { v3(side * radius * 0.5, -radius * 1.6, z), v3(side * radius * 0.5, -radius * 0.9, z * 0.35) }, 0.2, { Caps = false })
+			end
+			S.Box(batch, "Aluminium", C(0, -radius * 1.42, z), v3(radius * 1.5, 0.5, 1.6), 0.08)
+		end
+		-- The line that feeds it.
+		S.Pipe(batch, "Aluminium", { v3(0, 0, long / 2 + radius * 0.6), v3(0, -radius * 0.2, long / 2 + radius * 1.05), v3(0, -radius * 1.8, long / 2 + radius * 0.9) }, 0.26, { Bend = 0.9 })
 		-- The cradle.
 		for _, degrees in { 60, 180, 300 } do
 			S.Pipe(batch, "Metal", { out(degrees, radius * 1.12, -long / 2), out(degrees, radius * 1.12, long / 2) }, 0.24, { Caps = true })
