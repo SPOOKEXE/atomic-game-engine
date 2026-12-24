@@ -32,8 +32,12 @@ namespace engine::script {
 		//@{
 		uint32_t Map = 0;
 		std::array<uint32_t, inputactions::MAXIMUM_SLOTS> Profiles{};
+		std::array<uint32_t, inputactions::MAXIMUM_SLOTS> Models{};
 		std::array<uint32_t, inputactions::MAXIMUM_SLOTS> Rebinds{};
 		//@}
+		// The language and the words, as `InputNames::Revision` has them. Zero until
+		// somebody listens.
+		uint64_t Names = 0;
 	};
 
 	// One signal to fire, and what it passes.
@@ -48,7 +52,7 @@ namespace engine::script {
 	// What happened since `cursor`, in order. Copied, because a handler may change
 	// the map. Empty while nothing of the service is connected.
 	std::vector<InputActionNews>
-	TakeInputActionNews(const ecs::Store &store, const SignalTable &signals, InputActionCursor &cursor);
+	TakeInputActionNews(ecs::Store &store, const SignalTable &signals, InputActionCursor &cursor);
 
 	// The connection filter of `GetActionSignal(action, state)`.
 	core::Name InputActionSignal(std::string_view action, inputactions::TransitionKind kind);

@@ -1,6 +1,6 @@
 #include <engine/collision/CompoundHull.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/water/Buoyancy.hpp>
 
 #include <algorithm>
@@ -177,11 +177,14 @@ namespace engine::water {
 	}
 
 	void CutIntoCells(
-		const scene::Collider &collider, const scene::CollisionShapes *shapes, std::vector<FloatCell> &cells
+		const scene::Collider &collider,
+		const scene::ColliderShapes &shapes,
+		ecs::Entity owner,
+		std::vector<FloatCell> &cells
 	) {
 		static const RoundShares SHARES;
 		cells.clear();
-		const float volume = scene::VolumeOf(collider, shapes);
+		const float volume = scene::VolumeOf(collider, shapes, owner);
 		if (!(volume > 0.0f) || !std::isfinite(volume)) return;
 		Vector3 half{
 			std::max(collider.Extent.X, 0.0f),
@@ -225,8 +228,7 @@ namespace engine::water {
 			return;
 		}
 		case scene::ShapeKind::Compound: {
-			const collision::CompoundHull *compound =
-				shapes == nullptr ? nullptr : shapes->FindCompound(collider.Geometry);
+			const collision::CompoundHull *compound = shapes.Of(owner, collider).Compound;
 			if (compound == nullptr || compound->Hulls.empty()) break;
 			const size_t count = std::min(compound->Hulls.size(), MAXIMUM_HULLS);
 			float held = 0.0f;

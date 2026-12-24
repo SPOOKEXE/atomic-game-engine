@@ -105,6 +105,11 @@ namespace engine::vegetation {
 			return layer == Layers.end() ? VegetationStats{} : layer->second->Stats();
 		}
 
+		std::span<const ecs::Entity> Moving(ecs::Entity which) const {
+			const auto layer = Layers.find(which);
+			return layer == Layers.end() ? std::span<const ecs::Entity>{} : layer->second->Moving();
+		}
+
 		bool Empty() const {
 			return Layers.empty() && Ending.empty();
 		}
@@ -176,6 +181,12 @@ namespace engine::vegetation {
 	VegetationStats StatsOf(const ecs::Store &store, ecs::Entity layer) {
 		const auto *state = store.Resource<VegetationState>();
 		return state == nullptr || state->Held == nullptr ? VegetationStats{} : state->Held->Stats(layer);
+	}
+
+	std::span<const ecs::Entity> MovingGround(const ecs::Store &store, ecs::Entity layer) {
+		const auto *state = store.Resource<VegetationState>();
+		if (state == nullptr || state->Held == nullptr) return {};
+		return state->Held->Moving(layer);
 	}
 
 	uint64_t NextVegetationEvent(const ecs::Store &store) {

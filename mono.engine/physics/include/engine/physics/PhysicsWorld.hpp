@@ -883,7 +883,7 @@ namespace engine::physics {
 		//
 		// @return `true` when the static set is known to be out of date.
 		bool StaticDirty() const {
-			return StaticStale;
+			return StaticStale || !Reshaped.empty();
 		}
 
 		// The store version observed by the last broadphase sync. A read query
@@ -1216,6 +1216,10 @@ namespace engine::physics {
 
 		// The sleepers woken since the static index was last looked at.
 		std::vector<ecs::Entity> Woken;
+
+		// Colliders whose geometry was fitted anew since then. The index still
+		// points at what they had.
+		std::vector<ecs::Entity> Reshaped;
 
 		// Set when the static set or the exclusions changed, so `Publish` asks
 		// again whether each pair with a sleeper may still touch. Pairs at rest

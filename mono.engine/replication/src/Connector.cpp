@@ -37,7 +37,8 @@ namespace engine::replication {
 
 	void Connector::Begin(net::WireKind wire, double nowSeconds) {
 		Attempting = wire;
-		AttemptStartedAt = nowSeconds;
+		Listened = 0.0;
+		ListenedAt = nowSeconds;
 		Tried++;
 
 		// Everything an attempt accumulated goes with it. A half-finished key
@@ -151,8 +152,13 @@ namespace engine::replication {
 			return;
 		}
 
+		// The most one gap between two polls adds. A longer one is this end being
+		// busy, loading a world for instance, and says nothing about the server.
+		constexpr double LONGEST_GAP_SECONDS = 0.5;
+		Listened += std::clamp(nowSeconds - ListenedAt, 0.0, LONGEST_GAP_SECONDS);
+		ListenedAt = nowSeconds;
 		const double patience = Settings.AttemptSeconds * (QuicServed ? PATIENT_ATTEMPTS : 1.0);
-		if (nowSeconds - AttemptStartedAt >= patience) {
+		if (Listened >= patience) {
 			QuicSilent = Attempting == net::WireKind::Quic;
 			Fallback(nowSeconds, "no answer");
 		}

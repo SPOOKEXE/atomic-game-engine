@@ -29,7 +29,16 @@ decides what a key means.
   `BuildAutomationEvent`, so an emulated key is one key whoever asked. The events go
   to a translator and never to the operating system.
 - Nothing here logs or keeps a device path, and a serial number only as a hash
-  salted for this run.
+  salted with a number the host gives (`SetSalt`), or with one of this run.
+- A pen is a device of its own and the mouse as well, because the platform sends both.
+  The mouse's copy is marked `FromPen`, and the finger copy is dropped.
+
+## Motors
+
+- `RumbleOutput` is the only code that runs a pad's motors. What they should do is
+  `InputActions::Rumble`'s to say.
+- SDL is given short holds that are renewed, never a long one, so a host that hangs
+  leaves nothing running.
 
 ## Edges need a roll
 
@@ -68,4 +77,5 @@ decides what a key means.
 - `ReleaseAll` and `CancelSyntheticInput` end fingers with `Ended`, or a held
   thumbstick sticks.
 
-`engine.input.translate`, `engine.input.devices` and `engine.input.automation` cover all of this without a window.
+`engine.input.translate`, `engine.input.devices`, `engine.input.rumble` and
+`engine.input.automation` cover all of this without a window or a device.

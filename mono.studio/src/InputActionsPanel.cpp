@@ -8,11 +8,13 @@
 #include "InputActionsPanel.hpp"
 
 #include "EditorState.hpp"
+#include "TouchLayoutPanel.hpp"
 
 #include <engine/core/Clock.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/inputactions/Control.hpp>
+#include <engine/inputactions/Trace.hpp>
 #include <engine/inputactions/World.hpp>
 #include <engine/ui/Fields.hpp>
 #include <engine/ui/Metrics.hpp>
@@ -33,6 +35,21 @@
 #include <vector>
 
 namespace studio {
+	std::optional<std::string>
+	DraftText(InputActionsPanel &panel, const char *label, const std::string &id, const std::string &held) {
+		const bool editing = panel.DraftField == id;
+		std::string shown = editing ? panel.Draft : held;
+		(void)engine::ui::TextField(label, shown);
+		const bool finished = ImGui::IsItemDeactivatedAfterEdit();
+		if (ImGui::IsItemActive()) {
+			panel.DraftField = id;
+			panel.Draft = shown;
+		} else if (editing) {
+			panel.DraftField.clear();
+		}
+		return finished && shown != held ? std::optional(std::move(shown)) : std::nullopt;
+	}
+
 	namespace {
 		using engine::core::Name;
 		using engine::ecs::Entity;
@@ -48,10 +65,6 @@ namespace studio {
 		// How long a test waits for the played view to get the input.
 		constexpr uint8_t TEST_WAIT_FRAMES = 30;
 
-		struct MapEdit {
-			std::string Description;
-			std::function<bool(MapDefinition &)> Apply;
-		};
 		using Edited = std::optional<MapEdit>;
 
 		// An edit of one action, or of one binding of it, by name.
@@ -79,22 +92,6 @@ namespace studio {
 					}};
 		}
 		//@}
-
-		// A text that counts once somebody is done with it.
-		std::optional<std::string>
-		Text(InputActionsPanel &panel, const char *label, const std::string &id, const std::string &held) {
-			const bool editing = panel.DraftField == id;
-			std::string shown = editing ? panel.Draft : held;
-			(void)engine::ui::TextField(label, shown);
-			const bool finished = ImGui::IsItemDeactivatedAfterEdit();
-			if (ImGui::IsItemActive()) {
-				panel.DraftField = id;
-				panel.Draft = shown;
-			} else if (editing) {
-				panel.DraftField.clear();
-			}
-			return finished && shown != held ? std::optional(std::move(shown)) : std::nullopt;
-		}
 
 		// Every name of an enumeration that counts itself.
 		template <class Kind> std::optional<Kind> Choose(const char *label, Kind held) {
@@ -193,12 +190,9 @@ namespace studio {
 				}
 				if (ImGui::BeginPopupContextItem()) {
 					if (ImGui::Selectable("Remove action"))
-						edit =
-							MapEdit{"Remove an input action", [name = action.Name](MapDefinition &map) {
-										return std::erase_if(map.Actions, [&](const ActionDefinition &row) {
-												   return row.Name == name;
-											   }) > 0;
-									}};
+						edit = MapEdit{"Remove an input action", [name = action.Name](MapDefinition &map) {
+										   return RemoveAction(map, name);
+									   }};
 					ImGui::EndPopup();
 				}
 				ImGui::TableNextColumn();
@@ -235,7 +229,7 @@ namespace studio {
 				ImGui::TableNextRow();
 				ImGui::TableNextColumn();
 				ImGui::SetNextItemWidth(-1.0f);
-				if (auto renamed = Text(panel, "##name", "context " + name, name))
+				if (auto renamed = DraftText(panel, "##name", "context " + name, name))
 					edit = MapEdit{"Rename an input context", [name, to = *renamed](MapDefinition &map) {
 									   return RenameContext(map, name, to);
 								   }};
@@ -267,6 +261,48 @@ namespace studio {
 				ImGui::PopID();
 			}
 			ImGui::EndTable();
+			return edit;
+		}
+
+		// How people join: by which action, how many, and whether the first pad waits.
+		Edited DrawJoin(const InputActionsPanel &panel) {
+			Edited edit;
+			const std::optional<JoinDefinition> &held = panel.Rows.Join;
+			const auto change = [&](std::function<void(MapDefinition &)> how) {
+				edit = MapEdit{"Change how players join", [how = std::move(how)](MapDefinition &map) {
+								   how(map);
+								   return true;
+							   }};
+			};
+			ImGui::SetNextItemWidth(engine::ui::Scaled(160.0f));
+			if (ImGui::BeginCombo("Join action", held ? held->Action.c_str() : "none")) {
+				if (ImGui::Selectable("none", !held) && held)
+					change([](MapDefinition &map) { map.Join.reset(); });
+				for (const std::string &name : JoinActions(panel.Rows)) {
+					if (!ImGui::Selectable(name.c_str(), held && held->Action == name)) continue;
+					change([name](MapDefinition &map) {
+						if (!map.Join) map.Join.emplace();
+						map.Join->Action = name;
+					});
+				}
+				ImGui::EndCombo();
+			}
+			ImGui::SetItemTooltip("a pad that has no player joins by a button of this action");
+			if (!held) return edit;
+			ImGui::SameLine();
+			ImGui::SetNextItemWidth(engine::ui::Scaled(90.0f));
+			int players = held->Players;
+			if (ImGui::InputInt("Players", &players, 1, 1, ImGuiInputTextFlags_EnterReturnsTrue) &&
+				players != held->Players)
+				change([players](MapDefinition &map) {
+					map.Join->Players =
+						static_cast<uint8_t>(std::clamp(players, 2, static_cast<int>(MAXIMUM_SLOTS)));
+				});
+			ImGui::SameLine();
+			bool waits = held->FirstPadWaits;
+			if (ImGui::Checkbox("First pad waits", &waits))
+				change([waits](MapDefinition &map) { map.Join->FirstPadWaits = waits; });
+			ImGui::SetItemTooltip("for a game whose first player is at the keyboard");
 			return edit;
 		}
 
@@ -362,10 +398,10 @@ namespace studio {
 			};
 
 			ImGui::SetNextItemWidth(width);
-			if (auto name = Text(panel, "Id", id + "id", binding.Id))
+			if (auto name = DraftText(panel, "Id", id + "id", binding.Id))
 				change([value = *name](BindingDefinition &row) { row.Id = value; });
 			ImGui::SetNextItemWidth(width);
-			if (auto scheme = Text(panel, "Scheme", id + "scheme", binding.Scheme))
+			if (auto scheme = DraftText(panel, "Scheme", id + "scheme", binding.Scheme))
 				change([value = *scheme](BindingDefinition &row) { row.Scheme = value; });
 
 			ImGui::SetNextItemWidth(width);
@@ -548,7 +584,7 @@ namespace studio {
 			};
 
 			ImGui::SetNextItemWidth(width);
-			if (auto name = Text(panel, "Name", action.Name + "/name", action.Name))
+			if (auto name = DraftText(panel, "Name", action.Name + "/name", action.Name))
 				edit =
 					MapEdit{"Rename an input action", [from = action.Name, to = *name](MapDefinition &map) {
 								return RenameAction(map, from, to);
@@ -561,10 +597,10 @@ namespace studio {
 				ImGui::TextDisabled("before: %s", aliases.c_str());
 			}
 			ImGui::SetNextItemWidth(width);
-			if (auto shown = Text(panel, "Display name", action.Name + "/display", action.DisplayName))
+			if (auto shown = DraftText(panel, "Display name", action.Name + "/display", action.DisplayName))
 				change([value = *shown](ActionDefinition &row) { row.DisplayName = value; });
 			ImGui::SetNextItemWidth(width);
-			if (auto group = Text(panel, "Category", action.Name + "/category", action.Category))
+			if (auto group = DraftText(panel, "Category", action.Name + "/category", action.Category))
 				change([value = *group](ActionDefinition &row) { row.Category = value; });
 			ImGui::SetNextItemWidth(width);
 			if (auto kind = Choose("Type", action.Kind))
@@ -627,16 +663,48 @@ namespace studio {
 
 		void DrawConflicts(InputActionsPanel &panel) {
 			ImGui::TextDisabled("With the engine's own map underneath. A hard one does both at one press.");
+			const ConflictTable &cells = panel.ConflictCells;
+			const int columns = static_cast<int>(cells.Schemes.size()) + 1;
+			if (!cells.Contexts.empty() &&
+				ImGui::BeginTable("##cells", columns, TABLE & ~ImGuiTableFlags_ScrollY)) {
+				ImGui::TableSetupColumn("Hard / told apart");
+				for (const std::string &scheme : cells.Schemes)
+					ImGui::TableSetupColumn(scheme.empty() ? "no scheme" : scheme.c_str());
+				ImGui::TableHeadersRow();
+				for (size_t index = 0; index < cells.Cells.size(); index++) {
+					if (index % cells.Schemes.size() == 0) {
+						ImGui::TableNextColumn();
+						ImGui::TextUnformatted(cells.Contexts[index / cells.Schemes.size()].c_str());
+					}
+					ImGui::TableNextColumn();
+					const auto [hard, soft] = cells.Cells[index];
+					if (hard + soft == 0) continue;
+					ImGui::PushID(static_cast<int>(index));
+					ImGui::PushStyleColor(ImGuiCol_Text, hard > 0 ? WRONG : QUIET);
+					const std::string text = std::to_string(hard) + " / " + std::to_string(soft);
+					if (ImGui::Selectable(text.c_str(), panel.ConflictCell == index))
+						panel.ConflictCell =
+							panel.ConflictCell == index ? std::nullopt : std::optional<size_t>(index);
+					ImGui::PopStyleColor();
+					ImGui::PopID();
+				}
+				ImGui::EndTable();
+			}
+			std::vector<size_t> shown;
+			for (size_t index = 0; index < panel.Conflicts.size(); index++) {
+				if (!panel.ConflictCell || std::ranges::count(cells.CellsOf[index], *panel.ConflictCell) != 0)
+					shown.push_back(index);
+			}
 			if (!ImGui::BeginTable("##conflicts", 4, TABLE)) return;
 			ImGui::TableSetupScrollFreeze(0, 1);
 			for (const char *title : {"Control", "Action", "Other action", "Kind"})
 				ImGui::TableSetupColumn(title);
 			ImGui::TableHeadersRow();
 			ImGuiListClipper clipper;
-			clipper.Begin(static_cast<int>(panel.Conflicts.size()));
+			clipper.Begin(static_cast<int>(shown.size()));
 			while (clipper.Step()) {
 				for (int line = clipper.DisplayStart; line < clipper.DisplayEnd; line++) {
-					const BindingConflict &row = panel.Conflicts[static_cast<size_t>(line)];
+					const BindingConflict &row = panel.Conflicts[shown[static_cast<size_t>(line)]];
 					ImGui::PushID(line);
 					ImGui::TableNextRow();
 					ImGui::TableNextColumn();
@@ -743,37 +811,30 @@ namespace studio {
 		// profile when somebody put a row back.
 		std::optional<InputProfile> DrawProfile(const InputActionsPanel &panel) {
 			std::optional<InputProfile> changed;
-			if (panel.Profile.Overrides.empty())
-				ImGui::TextDisabled("This player's bindings are the game's own.");
+			if (panel.Changed.empty()) ImGui::TextDisabled("This player's bindings are the game's own.");
 			if (ImGui::SmallButton("Reset everything")) changed = InputProfile{};
-			if (!ImGui::BeginTable("##profile", 4, TABLE)) return changed;
+			if (!ImGui::BeginTable("##profile", 5, TABLE)) return changed;
 			ImGui::TableSetupScrollFreeze(0, 1);
-			for (const char *title : {"Action", "Binding", "Controls", ""})
+			for (const char *title : {"Action", "Binding", "Controls", "Only on", ""})
 				ImGui::TableSetupColumn(title);
 			ImGui::TableHeadersRow();
-			for (size_t index = 0; index < panel.Profile.Overrides.size(); index++) {
-				const BindingOverride &row = panel.Profile.Overrides[index];
-				const auto orphan = std::ranges::find(panel.Orphans, index, &OrphanedOverride::Index);
-				BindingDefinition shown;
-				shown.Controls = row.Controls;
-				shown.Modifiers = row.Modifiers;
+			for (size_t index = 0; index < panel.Changed.size(); index++) {
+				const ChangedBinding &row = panel.Changed[index];
 				ImGui::PushID(static_cast<int>(index));
 				ImGui::TableNextRow();
-				ImGui::TableNextColumn();
-				ImGui::TextUnformatted(row.Action.c_str());
-				ImGui::TableNextColumn();
-				ImGui::TextUnformatted(row.Binding.c_str());
-				ImGui::TableNextColumn();
-				const std::string controls = DisplayOf(shown);
-				ImGui::TextUnformatted(controls.empty() ? "unbound" : controls.c_str());
+				for (const std::string *text : {&row.Action, &row.Binding, &row.Controls, &row.Pad}) {
+					ImGui::TableNextColumn();
+					ImGui::TextUnformatted(text->c_str());
+				}
 				ImGui::TableNextColumn();
 				if (ImGui::SmallButton("reset")) {
 					changed = panel.Profile;
-					(void)changed->Reset(row.Action, row.Binding);
+					(void)changed->Reset(row.Action, row.Binding, row.Model);
+					changed->Tidy();
 				}
-				if (orphan != panel.Orphans.end()) {
+				if (!row.Problem.empty()) {
 					ImGui::SameLine();
-					ImGui::TextColored(WRONG, "%s", orphan->Reason.c_str());
+					ImGui::TextColored(WRONG, "%s", row.Problem.c_str());
 				}
 				ImGui::PopID();
 			}
@@ -794,9 +855,21 @@ namespace studio {
 				});
 			panel.Tracing.reset();
 		};
+		// Lets go of what a trace holds, when it does not end by itself.
+		const auto stopPlayback = [&](std::string status) {
+			if (!panel.Playback) return;
+			const bool begun = panel.Playback->Next > 0;
+			panel.Playback.reset();
+			panel.Status = std::move(status);
+			if (begun && Universe->NameOf(panel.TestWorld).IsValid())
+				Universe->Enter(panel.TestWorld, [](Store &store) {
+					engine::scene::EnsureAutomation(store).Cancel("the trace was stopped");
+				});
+		};
 		if (!ShowInputActions) {
 			stopTracing();
 			panel.Test.reset();
+			stopPlayback("");
 			return;
 		}
 		// Asked for in an earlier frame. The played view has to have the input first, and
@@ -811,6 +884,21 @@ namespace studio {
 			if (taken || panel.TestFrames-- == 0) {
 				panel.Status = taken ? "" : "not tested: " + std::string(engine::scene::Describe(refusal));
 				panel.Test.reset();
+			}
+		}
+		if (panel.Playback) {
+			TracePlayback &playback = *panel.Playback;
+			auto refusal = engine::scene::AutomationRefusal::NoHost;
+			if (Universe->NameOf(panel.TestWorld).IsValid())
+				Universe->Enter(panel.TestWorld, [&](Store &store) { refusal = FeedTrace(store, playback); });
+			if (refusal != engine::scene::AutomationRefusal::None) {
+				if (playback.Next > 0 || panel.TestFrames-- == 0)
+					stopPlayback("trace stopped: " + std::string(engine::scene::Describe(refusal)));
+			} else if (playback.Next >= playback.Steps.size()) {
+				panel.Status = std::to_string(playback.Steps.size()) + " steps played";
+				if (playback.LeftOut > 0)
+					panel.Status += ", " + std::to_string(playback.LeftOut) + " left out";
+				panel.Playback.reset();
 			}
 		}
 		if (!BeginPanel("Input Actions", &ShowInputActions)) {
@@ -837,6 +925,8 @@ namespace studio {
 				panel.Read = panel.Map;
 				panel.Version = version;
 				panel.Conflicts.clear();
+				panel.ConflictCells = {};
+				panel.ConflictCell.reset();
 				panel.Signature.clear();
 				panel.Readable = panel.Map != NULL_ENTITY &&
 								 ReadInputActionMap(store, panel.Map, panel.Rows, panel.Issues);
@@ -851,7 +941,9 @@ namespace studio {
 					}
 				}
 				const std::array layers{DefaultMap(), panel.Rows};
-				panel.Conflicts = FindConflicts(MergeMaps(layers));
+				const MapDefinition merged = MergeMaps(layers);
+				panel.Conflicts = FindConflicts(merged);
+				panel.ConflictCells = ConflictTableOf(merged, panel.Conflicts);
 				panel.Signature = SignatureOf(panel.Rows);
 			});
 
@@ -862,6 +954,8 @@ namespace studio {
 		Edited edit;
 		bool openImport = false;
 		bool openExport = false;
+		bool openSaveTrace = false;
+		bool openPlayTrace = false;
 		ImGui::SetNextItemWidth(engine::ui::Scaled(240.0f));
 		if (ImGui::BeginCombo("##map", held ? selected->second.c_str() : "no map")) {
 			for (const auto &[instance, path] : maps) {
@@ -917,7 +1011,7 @@ namespace studio {
 				panel.Trace = actions->Tracing() ? TraceRows(*actions, TRACE_ROWS) : std::vector<TraceRow>();
 				panel.Waits = WaitRows(*actions);
 				panel.Profile = actions->Slot(panel.Slot)->Profile;
-				panel.Orphans = actions->Slot(panel.Slot)->Orphans;
+				panel.Changed = ChangedBindings(*actions, panel.Slot);
 			});
 		};
 		const auto live = [&]() {
@@ -967,12 +1061,13 @@ namespace studio {
 				}
 				ImGui::SameLine();
 				ImGui::SetNextItemWidth(engine::ui::Scaled(160.0f));
-				if (auto name = Text(panel, "Name", "map/name", panel.Rows.Name))
+				if (auto name = DraftText(panel, "Name", "map/name", panel.Rows.Name))
 					edit = {"Rename an input action map", [value = *name](MapDefinition &map) {
 								map.Name = value;
 								return true;
 							}};
 				if (!panel.Signature.empty()) ImGui::SetItemTooltip("signature %s", panel.Signature.c_str());
+				if (auto changed = DrawJoin(panel)) edit = std::move(changed);
 
 				if (ImGui::BeginTable(
 						"##split", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV
@@ -988,6 +1083,12 @@ namespace studio {
 					ImGui::EndChild();
 					ImGui::EndTable();
 				}
+				ImGui::EndDisabled();
+				ImGui::EndTabItem();
+			}
+			if (ImGui::BeginTabItem("Touch")) {
+				ImGui::BeginDisabled(!ready);
+				if (auto changed = DrawTouchLayout(panel)) edit = std::move(changed);
 				ImGui::EndDisabled();
 				ImGui::EndTabItem();
 			}
@@ -1009,6 +1110,7 @@ namespace studio {
 						return known;
 					};
 					if (auto test = DrawMonitor(panel, tests)) {
+						stopPlayback("");
 						panel.Test = std::move(test);
 						panel.TestWorld = played;
 						panel.TestFrames = TEST_WAIT_FRAMES;
@@ -1026,6 +1128,17 @@ namespace studio {
 							Universe->Enter(played, [](Store &store) { ActionsOf(store)->SetTracing(true); });
 							panel.Tracing = played;
 						}
+					}
+					ImGui::SameLine();
+					ImGui::BeginDisabled(panel.Trace.empty());
+					openSaveTrace = ImGui::Button("Save");
+					ImGui::EndDisabled();
+					ImGui::SetItemTooltip("Holds every key the game heard, but none the interface took");
+					ImGui::SameLine();
+					if (panel.Playback) {
+						if (ImGui::Button("Stop")) stopPlayback("trace stopped");
+					} else {
+						openPlayTrace = ImGui::Button("Play a file");
 					}
 					DrawTrace(panel);
 				}
@@ -1076,6 +1189,39 @@ namespace studio {
 			panel.Status = WriteInputActionFile(panel.FilePath, panel.Rows, error)
 							   ? std::to_string(panel.Rows.Actions.size()) + " actions exported"
 							   : error;
+		}
+
+		if (openSaveTrace) ImGui::OpenPopup("Save an input trace");
+		if (openPlayTrace) ImGui::OpenPopup("Play an input trace");
+		if (engine::ui::FilePrompt("Save an input trace", panel.TracePath, "Save", {".json"}, false) &&
+			playing) {
+			InputTrace trace;
+			Universe->Enter(played, [&](Store &store) {
+				trace = CaptureTrace(*ActionsOf(store), panel.Slot);
+			});
+			std::string error;
+			panel.Status = WritePickedFile(panel.TracePath, WriteTrace(trace), error)
+							   ? std::to_string(trace.Steps.size()) + " steps saved"
+							   : error;
+		}
+		if (engine::ui::FilePrompt("Play an input trace", panel.TracePath, "Play", {".json"}, true) &&
+			playing) {
+			std::vector<MapIssue> wrong;
+			const auto text = ReadPickedFile(panel.TracePath, MAXIMUM_MAP_BYTES, wrong);
+			const auto trace = text ? ParseTrace(*text, wrong) : std::nullopt;
+			if (!trace) {
+				panel.Status = wrong.front().Where + " " + wrong.front().Message;
+			} else {
+				bool same = false;
+				Universe->Enter(played, [&](Store &store) {
+					same = SignatureOf(ActionsOf(store)->Map()) == trace->Map;
+				});
+				panel.Playback = PlaybackOf(*trace);
+				panel.Status = same ? "playing" : "playing, on a map that has changed since";
+				panel.TestWorld = played;
+				panel.TestFrames = TEST_WAIT_FRAMES;
+				ImGui::SetWindowFocus(ViewportIdentity(FocusedViewport));
+			}
 		}
 
 		// --- write --------------------------------------------------------------

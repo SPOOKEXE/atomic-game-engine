@@ -19,10 +19,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -405,8 +407,15 @@ TEST_CASE(
 		CHECK_FALSE(again.Resource<CellActivities>()->Find({10, 0, 0})->Contents.empty());
 		engine::ecs::Scheduler systems;
 		RegisterCellSimulationSystem(systems, {.Viewed = true, .Spill = spill});
-		for (int tick = 0; tick < 8; tick++)
+		// The disk is written on another thread, which a busy machine keeps waiting.
+		const auto givenUp = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		const auto written = [&] {
+			return again.Resource<CellActivities>()->Find({10, 0, 0})->Contents.empty() && filesIn() == 8;
+		};
+		for (int tick = 0; tick < 8 || (!written() && std::chrono::steady_clock::now() < givenUp); tick++) {
 			systems.Tick(again, STEP);
+			if (tick >= 8) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
 		CHECK(again.Resource<CellActivities>()->Find({10, 0, 0})->Contents.empty());
 		CHECK(filesIn() == 8);
 		WakeEveryCell(again);

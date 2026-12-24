@@ -252,6 +252,7 @@ namespace engine::script {
 		if (existing != Bound.end()) {
 			released = existing->Callback;
 			replaced = true;
+			Orphans.push_back(existing->Button);
 			*existing = std::move(action);
 		} else {
 			Bound.push_back(std::move(action));
@@ -274,19 +275,25 @@ namespace engine::script {
 		}
 
 		released = found->Callback;
+		Orphans.push_back(found->Button);
 		Bound.erase(found);
 		return true;
 	}
 
 	bool ActionStack::DropCallback(CallbackRef callback) {
 		const size_t previous = Bound.size();
-		std::erase_if(Bound, [callback](const BoundAction &action) { return action.Callback == callback; });
+		std::erase_if(Bound, [this, callback](const BoundAction &action) {
+			if (action.Callback != callback) return false;
+			Orphans.push_back(action.Button);
+			return true;
+		});
 		return Bound.size() != previous;
 	}
 
 	void ActionStack::UnbindAll(std::vector<CallbackRef> &released) {
 		for (const BoundAction &action : Bound) {
 			released.push_back(action.Callback);
+			Orphans.push_back(action.Button);
 		}
 		Bound.clear();
 	}
@@ -330,6 +337,14 @@ namespace engine::script {
 			}
 		}
 		return nullptr;
+	}
+
+	BoundAction *ActionStack::FindMutable(std::string_view name) {
+		return const_cast<BoundAction *>(Find(name));
+	}
+
+	std::vector<ecs::Entity> ActionStack::TakeOrphans() {
+		return std::exchange(Orphans, {});
 	}
 
 	std::span<const BoundAction> ActionStack::Entries() const {

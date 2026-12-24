@@ -56,6 +56,10 @@ guide for someone using it.
 - `Publisher.cpp` is the only file that knows how a plant reaches the renderer.
 - A paint edit dirties the chunks its tiles touch and no others. `PaintWatch.cpp`
   finds them by comparing tiles with the copy it kept.
+- Generated ground is asked for by its place in the world, and a site is written down
+  from the world's zero. Sampling it at a local position works until the origin moves.
+- Digging smooth ground dirties the chunks it reaches. It is no part of a
+  `Generation`, or every stroke would grow the whole layer again.
 
 ## Recipes
 

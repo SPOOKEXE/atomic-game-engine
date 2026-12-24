@@ -927,6 +927,7 @@ namespace studio {
 		LoadConfiguration();
 		State->InputProfiles =
 			std::make_unique<engine::inputactions::ProfileKeeper>(studio::InputProfileFolder());
+		PlayedInput->Translator.SaltDevices(State->InputProfiles->Salt());
 
 		// **After the configuration, because the scale lives in it.** The
 		// preferences page writes an interface scale and this is the only place
@@ -1381,6 +1382,7 @@ namespace studio {
 		for (const engine::core::Name texture : remainingPreviewTextures)
 			ReleaseRetiredProceduralPreviewTexture(texture);
 		Renderer.Shutdown();
+		PlayedInput->Rumble.Stop();
 		for (SDL_Gamepad *gamepad : PlayedInput->Gamepads)
 			SDL_CloseGamepad(gamepad);
 		PlayedInput->Gamepads.clear();
@@ -3529,6 +3531,7 @@ namespace studio {
 						const size_t baked = engine::scene::RefreshEditableMeshCollision(store) +
 											 engine::scene::RefreshCompoundShapes(store);
 						if (baked != 0) engine::physics::MarkCollisionShapesChanged(store);
+						(void)engine::physics::SyncFittedCollision(store);
 					}
 				}
 

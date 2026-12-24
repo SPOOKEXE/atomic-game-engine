@@ -24,6 +24,7 @@
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/MotorRigs.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/content/ShapedColliders.hpp>
 
 #include <glm/gtc/quaternion.hpp>
@@ -126,17 +127,18 @@ namespace engine::physics {
 
 		// What the part weighs, in its root's axes.
 		void Weigh(
-			const ecs::Store &store, const scene::CollisionShapes *shapes, AssemblyMember &member, bool &turns
+			const ecs::Store &store, const scene::ColliderShapes &shapes, AssemblyMember &member, bool &turns
 		) {
 			member.Centre = member.Local.Position;
 			const scene::RigidBody *body = store.Get<scene::RigidBody>(member.Part);
 			const scene::Collider *collider = store.Get<scene::Collider>(member.Part);
 			if (body == nullptr || collider == nullptr || body->Kind != scene::BodyKind::Dynamic) return;
-			const float mass =
-				scene::MassOf(*collider, *body, store.Get<scene::PhysicsProperties>(member.Part), shapes);
+			const float mass = scene::MassOf(
+				*collider, *body, store.Get<scene::PhysicsProperties>(member.Part), shapes, member.Part
+			);
 			if (!(mass > 0.0f) || !std::isfinite(mass)) return;
 			member.Mass = mass;
-			if (const collision::CompoundHull *compound = CompoundOf(*collider, shapes)) {
+			if (const collision::CompoundHull *compound = CompoundOf(shapes, member.Part, *collider)) {
 				float inertia[6];
 				CompoundInertia(*compound, mass, inertia);
 				TurnTensor(inertia, member.Local, member.Inertia);
@@ -447,15 +449,16 @@ namespace engine::physics {
 
 			// Parts whose centre of mass is not where their frame is.
 			std::vector<Entity> alone;
-			const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
-			if (shapes != nullptr && shapes->CompoundCount() != 0) {
+			const scene::CollisionShapes *named = scene::CollisionShapesOf(store);
+			const scene::ColliderShapes shapes(store);
+			if (named != nullptr && named->CompoundCount() != 0) {
 				const std::span<const Entity> owners = scene::ShapedCollidersOf(store).CompoundOwners();
 				for (const Entity part : owners) {
 					const auto *body = store.Get<scene::RigidBody>(part);
 					if (body == nullptr || body->Kind != scene::BodyKind::Dynamic ||
 						!store.Has<scene::Simulated>(part) || store.Has<scene::CharacterRoot>(part) ||
 						store.Get<scene::Transform>(part) == nullptr || !InScope(store, part, scope) ||
-						CompoundOf(*store.Get<scene::Collider>(part), shapes) == nullptr)
+						CompoundOf(shapes, part, *store.Get<scene::Collider>(part)) == nullptr)
 						continue;
 					ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
 					alone.push_back(part);

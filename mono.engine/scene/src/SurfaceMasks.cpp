@@ -297,6 +297,7 @@ namespace engine::scene {
 		const Worn worn = WornBy(store, surface, mask);
 		if (worn.Layer == nullptr) return measure;
 		double area = 0.0;
+		const detail::PaintedColumns columns(*worn.Layer);
 		EachPaintedTriangle(
 			store,
 			worn,
@@ -311,7 +312,7 @@ namespace engine::scene {
 				const double across = std::abs(triangle.Normal[plane.Axis]);
 				const double metres =
 					2.0 * core::math::triangles::Area(corners) / across * space.Cell * space.Cell;
-				detail::EachCoveredCell(
+				columns.EachCell(
 					triangle,
 					space.Cell,
 					-EVERYWHERE,
@@ -388,6 +389,7 @@ namespace engine::scene {
 		out.clear();
 		const Worn worn = WornBy(store, surface, mask);
 		if (worn.Layer == nullptr || maximum == 0) return;
+		const detail::PaintedColumns columns(*worn.Layer);
 		EachPaintedTriangle(
 			store,
 			worn,
@@ -421,7 +423,7 @@ namespace engine::scene {
 							highU = std::max(highU, at[axisU]);
 							highV = std::max(highV, at[axisV]);
 						}
-				detail::EachCoveredCell(
+				columns.EachCell(
 					triangle,
 					space.Cell,
 					lowU,

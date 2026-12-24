@@ -6,11 +6,13 @@
 #include "InputActionMaps.hpp"
 #include "InputActionTest.hpp"
 
+#include <engine/core/types/Vector2.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/inputactions/Profile.hpp>
 #include <engine/world/World.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -30,6 +32,11 @@ namespace studio {
 
 		// The pairs of bindings one control drives in `Rows` over the engine's own map.
 		std::vector<engine::inputactions::BindingConflict> Conflicts;
+		// The same by context and scheme, and the cell the list is narrowed to.
+		//@{
+		ConflictTable ConflictCells;
+		std::optional<size_t> ConflictCell;
+		//@}
 		std::string Signature;
 
 		// What the detail pane shows: an action or a context.
@@ -43,6 +50,7 @@ namespace studio {
 		std::string Filter;
 		std::string ControlFilter;
 		std::string FilePath;
+		std::string TracePath;
 		std::string Status;
 
 		// The player the monitor, the trace and the profile show.
@@ -57,7 +65,7 @@ namespace studio {
 		std::array<WaitRow, 2> Waits;
 		std::string Counters;
 		engine::inputactions::InputProfile Profile;
-		std::vector<engine::inputactions::OrphanedOverride> Orphans;
+		std::vector<ChangedBinding> Changed;
 
 		// The world that records its events for this panel, so that closing it stops.
 		std::optional<engine::world::WorldId> Tracing;
@@ -68,5 +76,36 @@ namespace studio {
 		engine::world::WorldId TestWorld;
 		uint8_t TestFrames = 0;
 		//@}
+
+		// The trace file being played, once its world's view has the focus. `TestWorld` and
+		// `TestFrames` are the same as a test's: only one of them runs.
+		std::optional<TracePlayback> Playback;
+
+		// The Touch tab: the control that is picked, and the screen it is shown on.
+		//@{
+		std::string TouchControl;
+		size_t TouchPreset = 0;
+		bool TouchUpright = false;
+		// Whether a change is for that sort of screen alone.
+		bool TouchOnly = false;
+		// Whether the places of the buttons scripts ask for are shown.
+		bool TouchButtons = false;
+		// From the pointer to the centre of the control it holds, and whether it moved.
+		std::optional<engine::core::Vector2> TouchDrag;
+		bool TouchDragged = false;
+		//@}
 	};
+
+	// One change somebody made to the map shown, applied once its world is entered to
+	// write.
+	struct MapEdit {
+		std::string Description;
+		std::function<bool(engine::inputactions::MapDefinition &)> Apply;
+	};
+
+	// A text field that answers once somebody is done with it.
+	//
+	// @param id Which field it is, among all of the panel's.
+	std::optional<std::string>
+	DraftText(InputActionsPanel &panel, const char *label, const std::string &id, const std::string &held);
 }

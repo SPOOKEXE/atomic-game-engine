@@ -292,6 +292,11 @@ namespace engine::input {
 			return Adapter;
 		}
 
+		// See `DeviceAdapter::SetSalt`. Before the first event.
+		void SaltDevices(uint64_t salt) {
+			Adapter.SetSalt(salt);
+		}
+
 	  private:
 		// arch-waiver ecs-copy: this is where the frame's input is *built*, before
 		// any world has one. `Translate.hpp`'s whole job is turning SDL events into

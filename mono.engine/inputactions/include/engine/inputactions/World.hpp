@@ -73,6 +73,11 @@ namespace engine::inputactions {
 	const InputActions *ActionsOf(const ecs::Store &store);
 	//@}
 
+	// The screen a world is shown on, for its touch controls, without what its player set.
+	//
+	// @return One with no size where nobody shows the world.
+	TouchScreen TouchScreenOf(const ecs::Store &store);
+
 	// Pops a context at the first tick that finds `holder` gone, so a menu that is
 	// destroyed gives the controls back.
 	void TieContext(ecs::Store &store, uint64_t token, ecs::Entity holder);

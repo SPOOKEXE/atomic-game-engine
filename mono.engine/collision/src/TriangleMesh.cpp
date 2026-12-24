@@ -294,4 +294,22 @@ namespace engine::collision {
 		}
 		return written;
 	}
+
+	TriangleMesh
+	RefitMesh(const TriangleMesh &mesh, const core::Vector3 &centre, const core::Vector3 &stretch) {
+		TriangleMesh fitted = mesh;
+		for (core::Vector3 &vertex : fitted.Vertices)
+			vertex = (vertex - centre) * stretch;
+		// A corner of a box is moved as the vertex it came from is, so each box is
+		// still exactly the one around its triangles.
+		const auto refit = [&](core::AABB &box) {
+			box = core::AABB{(box.Minimum - centre) * stretch, (box.Maximum - centre) * stretch};
+		};
+		for (core::AABB &bounds : fitted.TriangleBounds)
+			refit(bounds);
+		for (TriangleBvhNode &node : fitted.Hierarchy)
+			refit(node.Bounds);
+		refit(fitted.Bounds);
+		return fitted;
+	}
 }

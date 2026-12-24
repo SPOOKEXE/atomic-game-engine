@@ -34,10 +34,81 @@ namespace engine::inputactions {
 			fields.Number("repeatScale", read.RepeatScale);
 			fields.Flag("stickyModifiers", read.StickyModifiers);
 			fields.Number("chordSeconds", read.ChordSeconds);
+			fields.Number("rumbleStrength", read.RumbleStrength);
+			fields.Number("touchScale", read.TouchScale);
+			fields.Number("touchOpacity", read.TouchOpacity);
+			fields.Flag("touchMirrored", read.TouchMirrored);
 			fields.RefuseTheRest();
 			for (MapIssue &issue : found)
 				report.Warn(std::move(issue.Where), std::move(issue.Message));
 			access = ClampAccessibility(std::move(read));
+		}
+
+		void ReadPadSettings(const Json &value, const std::string &where, PadProfile &pad, Reporter &report) {
+			if (!value.is_object()) return report.Fail(where + ".settings", "must be an object");
+			Fields fields(value, where + ".settings", report);
+			Accessibility read;
+			PadSettings &settings = pad.Settings;
+			// One that is not what it should be is named and leaves the general one.
+			const auto flag = [&](const char *name, bool Accessibility::*from, std::optional<bool> &to) {
+				const Json *given = fields.Find(name);
+				fields.Flag(name, read.*from);
+				if (given != nullptr && given->is_boolean()) to = read.*from;
+			};
+			const auto number = [&](const char *name, float Accessibility::*from, std::optional<float> &to) {
+				const Json *given = fields.Find(name);
+				fields.Number(name, read.*from);
+				if (given != nullptr && given->is_number()) to = ClampAccessibility(read).*from;
+			};
+			flag("swapSticks", &Accessibility::SwapSticks, settings.SwapSticks);
+			number("stickDeadzone", &Accessibility::StickDeadzone, settings.StickDeadzone);
+			number("stickSensitivity", &Accessibility::StickSensitivity, settings.StickSensitivity);
+			flag("invertStickY", &Accessibility::InvertStickY, settings.InvertStickY);
+			number("rumbleStrength", &Accessibility::RumbleStrength, settings.RumbleStrength);
+			fields.RefuseTheRest();
+		}
+
+		// Reads each override of a list that makes sense, with where it stood.
+		template <typename Take>
+		void ReadOverrides(Fields &fields, std::string_view name, Reporter &report, Take &&take) {
+			fields.Rows(name, MAXIMUM_OVERRIDES, [&](const Json &row, size_t index) {
+				const std::string where = Indexed(fields.At(name), index);
+				if (!row.is_object()) return report.Fail(where, "must be an object");
+				std::vector<MapIssue> own;
+				Reporter rowReport(own);
+				Fields entry(row, where, rowReport);
+				BindingOverride changed;
+				entry.Text("action", changed.Action, MAXIMUM_NAME_BYTES);
+				entry.Text("binding", changed.Binding, MAXIMUM_NAME_BYTES);
+				// An empty list unbinds, so a missing one must not.
+				if (entry.Find("controls") == nullptr) rowReport.Fail(where, "needs its controls");
+				entry.Texts("controls", changed.Controls, MAXIMUM_SEQUENCE_STEPS);
+				entry.Texts("modifiers", changed.Modifiers, MAXIMUM_MODIFIERS);
+				for (const auto *paths : {&changed.Controls, &changed.Modifiers}) {
+					for (const std::string &path : *paths) {
+						if (!path.empty() && !FindControl(path).IsValid())
+							rowReport.Fail(where, "'" + path + "' is not a control");
+					}
+				}
+				if (!IsValidName(changed.Action) || !IsValidName(changed.Binding))
+					rowReport.Fail(where, "needs an action and a binding");
+				for (MapIssue &issue : own)
+					report.Fail(std::move(issue.Where), std::move(issue.Message));
+				if (!rowReport.Fatal) take(std::move(changed), where);
+			});
+		}
+
+		Json WriteOverrides(const std::vector<BindingOverride> &overrides) {
+			Json rows = Json::array();
+			for (const BindingOverride &changed : overrides) {
+				Json row = Json::object();
+				row["action"] = changed.Action;
+				row["binding"] = changed.Binding;
+				row["controls"] = changed.Controls;
+				if (!changed.Modifiers.empty()) row["modifiers"] = changed.Modifiers;
+				rows.push_back(std::move(row));
+			}
+			return rows;
 		}
 
 		// The base path and the axis suffix, if any.
@@ -124,6 +195,18 @@ namespace engine::inputactions {
 		}
 	}
 
+	bool IsForPads(const BindingOverride &changed) {
+		for (const auto *paths : {&changed.Controls, &changed.Modifiers}) {
+			for (const std::string &path : *paths) {
+				const ControlDescription *row = DescriptionOf(FindControl(path));
+				const bool pad = row != nullptr &&
+								 (row->Device == DeviceKind::Gamepad || row->Device == DeviceKind::Joystick);
+				if (!path.empty() && !pad) return false;
+			}
+		}
+		return true;
+	}
+
 	void SwapStick(std::string &path) {
 		const bool left = OnControl(path, LEFT_STICK);
 		if (!left && !OnControl(path, RIGHT_STICK)) return;
@@ -145,29 +228,86 @@ namespace engine::inputactions {
 		within(access.HoldScale, 0.25f, 8.0f, 1.0f);
 		within(access.RepeatScale, 0.25f, 8.0f, 1.0f);
 		within(access.ChordSeconds, 0.0f, 2.0f, 0.0f);
+		within(access.RumbleStrength, 0.0f, 1.0f, 1.0f);
+		within(access.TouchScale, 0.5f, 2.0f, 1.0f);
+		// Never so faint that nobody finds them.
+		within(access.TouchOpacity, 0.1f, 1.0f, 1.0f);
 		return access;
 	}
 
-	const BindingOverride *InputProfile::Find(std::string_view action, std::string_view binding) const {
-		const auto found = std::ranges::find_if(Overrides, [&](const BindingOverride &row) {
-			return row.Action == action && row.Binding == binding;
-		});
-		return found == Overrides.end() ? nullptr : &*found;
+	Accessibility PadSettings::Over(Accessibility access) const {
+		access.SwapSticks = SwapSticks.value_or(access.SwapSticks);
+		access.StickDeadzone = StickDeadzone.value_or(access.StickDeadzone);
+		access.StickSensitivity = StickSensitivity.value_or(access.StickSensitivity);
+		access.InvertStickY = InvertStickY.value_or(access.InvertStickY);
+		access.RumbleStrength = RumbleStrength.value_or(access.RumbleStrength);
+		return ClampAccessibility(std::move(access));
 	}
 
-	void InputProfile::Set(BindingOverride changed) {
-		for (BindingOverride &row : Overrides) {
+	const PadProfile *InputProfile::PadOf(std::string_view model) const {
+		if (model.empty()) return nullptr;
+		const auto found = std::ranges::find(Pads, model, &PadProfile::Model);
+		return found == Pads.end() ? nullptr : &*found;
+	}
+
+	PadProfile *InputProfile::EditPad(std::string_view model, std::string_view name) {
+		const auto found = std::ranges::find(Pads, model, &PadProfile::Model);
+		if (found != Pads.end()) return &*found;
+		if (!IsModel(model) || Pads.size() >= MAXIMUM_PAD_MODELS) return nullptr;
+		return &Pads.emplace_back(PadProfile{std::string(model), SanitizedDeviceName(name), {}, {}});
+	}
+
+	InputProfile InputProfile::For(std::string_view model) const {
+		InputProfile result{MapName, Signature, Overrides, Access, {}};
+		const PadProfile *pad = PadOf(model);
+		if (pad == nullptr) return result;
+		for (const BindingOverride &row : pad->Overrides)
+			result.Set(row);
+		result.Access = pad->Settings.Over(std::move(result.Access));
+		return result;
+	}
+
+	const BindingOverride *
+	InputProfile::Find(std::string_view action, std::string_view binding, std::string_view model) const {
+		const PadProfile *pad = PadOf(model);
+		if (!model.empty() && pad == nullptr) return nullptr;
+		const std::vector<BindingOverride> &rows = pad == nullptr ? Overrides : pad->Overrides;
+		const auto found = std::ranges::find_if(rows, [&](const BindingOverride &row) {
+			return row.Action == action && row.Binding == binding;
+		});
+		return found == rows.end() ? nullptr : &*found;
+	}
+
+	void InputProfile::Set(BindingOverride changed, std::string_view model) {
+		std::vector<BindingOverride> *rows = &Overrides;
+		if (!model.empty()) {
+			const auto pad = std::ranges::find(Pads, model, &PadProfile::Model);
+			if (pad == Pads.end()) return;
+			rows = &pad->Overrides;
+		}
+		for (BindingOverride &row : *rows) {
 			if (row.Action != changed.Action || row.Binding != changed.Binding) continue;
 			row = std::move(changed);
 			return;
 		}
-		if (Overrides.size() < MAXIMUM_OVERRIDES) Overrides.push_back(std::move(changed));
+		if (rows->size() < MAXIMUM_OVERRIDES) rows->push_back(std::move(changed));
 	}
 
-	bool InputProfile::Reset(std::string_view action, std::string_view binding) {
-		return std::erase_if(Overrides, [&](const BindingOverride &row) {
-				   return row.Action == action && row.Binding == binding;
-			   }) > 0;
+	bool InputProfile::Reset(std::string_view action, std::string_view binding, std::string_view model) {
+		const auto erase = [&](std::vector<BindingOverride> &rows) {
+			return std::erase_if(rows, [&](const BindingOverride &row) {
+					   return row.Action == action && row.Binding == binding;
+				   }) > 0;
+		};
+		if (model.empty()) return erase(Overrides);
+		const auto pad = std::ranges::find(Pads, model, &PadProfile::Model);
+		return pad != Pads.end() && erase(pad->Overrides);
+	}
+
+	void InputProfile::Tidy() {
+		std::erase_if(Pads, [](const PadProfile &pad) {
+			return pad.Overrides.empty() && pad.Settings == PadSettings{};
+		});
 	}
 
 	std::optional<InputProfile> ParseProfile(std::string_view source, std::vector<MapIssue> &issues) {
@@ -191,31 +331,28 @@ namespace engine::inputactions {
 		fields.Text("signature", profile.Signature);
 		if (const Json *access = fields.Find("accessibility"))
 			ReadAccessibility(*access, profile.Access, report);
-		fields.Rows("bindings", MAXIMUM_OVERRIDES, [&](const Json &row, size_t index) {
-			const std::string where = Indexed("bindings", index);
-			if (!row.is_object()) return inner.Fail(where, "must be an object");
-			std::vector<MapIssue> own;
-			Reporter rowReport(own);
-			Fields entry(row, where, rowReport);
-			BindingOverride changed;
-			entry.Text("action", changed.Action, MAXIMUM_NAME_BYTES);
-			entry.Text("binding", changed.Binding, MAXIMUM_NAME_BYTES);
-			// An empty list unbinds, so a missing one must not.
-			if (entry.Find("controls") == nullptr) rowReport.Fail(where, "needs its controls");
-			entry.Texts("controls", changed.Controls, MAXIMUM_SEQUENCE_STEPS);
-			entry.Texts("modifiers", changed.Modifiers, MAXIMUM_MODIFIERS);
-			for (const auto *paths : {&changed.Controls, &changed.Modifiers}) {
-				for (const std::string &path : *paths) {
-					if (!path.empty() && !FindControl(path).IsValid())
-						rowReport.Fail(where, "'" + path + "' is not a control");
-				}
-			}
-			if (!IsValidName(changed.Action) || !IsValidName(changed.Binding))
-				rowReport.Fail(where, "needs an action and a binding");
-			for (MapIssue &issue : own)
-				inner.Fail(std::move(issue.Where), std::move(issue.Message));
-			if (!rowReport.Fatal) profile.Set(std::move(changed));
+		ReadOverrides(fields, "bindings", inner, [&](BindingOverride changed, const std::string &) {
+			profile.Set(std::move(changed));
 		});
+		fields.Rows("pads", MAXIMUM_PAD_MODELS, [&](const Json &row, size_t index) {
+			const std::string where = Indexed("pads", index);
+			if (!row.is_object()) return inner.Fail(where, "must be an object");
+			Fields entry(row, where, inner);
+			std::string model;
+			std::string name;
+			entry.Text("model", model, MAXIMUM_MODEL_BYTES);
+			entry.Text("name", name);
+			if (!IsModel(model)) return inner.Fail(where, "needs the model of a pad");
+			if (profile.PadOf(model) != nullptr) return inner.Fail(where, "names a model twice");
+			PadProfile &pad = *profile.EditPad(model, name);
+			if (const Json *settings = entry.Find("settings")) ReadPadSettings(*settings, where, pad, inner);
+			ReadOverrides(entry, "bindings", inner, [&](BindingOverride changed, const std::string &at) {
+				if (!IsForPads(changed)) return inner.Fail(at, "is not all on a pad");
+				profile.Set(std::move(changed), model);
+			});
+			entry.RefuseTheRest();
+		});
+		profile.Tidy();
 		fields.RefuseTheRest();
 		for (MapIssue &issue : found)
 			report.Warn(std::move(issue.Where), std::move(issue.Message));
@@ -247,15 +384,26 @@ namespace engine::inputactions {
 		number("repeatScale", access.RepeatScale, plain.RepeatScale);
 		flag("stickyModifiers", access.StickyModifiers);
 		number("chordSeconds", access.ChordSeconds, plain.ChordSeconds);
+		number("rumbleStrength", access.RumbleStrength, plain.RumbleStrength);
+		number("touchScale", access.TouchScale, plain.TouchScale);
+		number("touchOpacity", access.TouchOpacity, plain.TouchOpacity);
+		flag("touchMirrored", access.TouchMirrored);
 		if (!settings.empty()) root["accessibility"] = std::move(settings);
-		root["bindings"] = Json::array();
-		for (const BindingOverride &changed : profile.Overrides) {
+		root["bindings"] = WriteOverrides(profile.Overrides);
+		for (const PadProfile &pad : profile.Pads) {
 			Json row = Json::object();
-			row["action"] = changed.Action;
-			row["binding"] = changed.Binding;
-			row["controls"] = changed.Controls;
-			if (!changed.Modifiers.empty()) row["modifiers"] = changed.Modifiers;
-			root["bindings"].push_back(std::move(row));
+			row["model"] = pad.Model;
+			if (!pad.Name.empty()) row["name"] = pad.Name;
+			Json own = Json::object();
+			const PadSettings &changed = pad.Settings;
+			if (changed.SwapSticks) own["swapSticks"] = *changed.SwapSticks;
+			if (changed.StickDeadzone) own["stickDeadzone"] = Shortest(*changed.StickDeadzone);
+			if (changed.StickSensitivity) own["stickSensitivity"] = Shortest(*changed.StickSensitivity);
+			if (changed.InvertStickY) own["invertStickY"] = *changed.InvertStickY;
+			if (changed.RumbleStrength) own["rumbleStrength"] = Shortest(*changed.RumbleStrength);
+			if (!own.empty()) row["settings"] = std::move(own);
+			if (!pad.Overrides.empty()) row["bindings"] = WriteOverrides(pad.Overrides);
+			root["pads"].push_back(std::move(row));
 		}
 		return root.dump(2, ' ', false, Json::error_handler_t::replace) + "\n";
 	}

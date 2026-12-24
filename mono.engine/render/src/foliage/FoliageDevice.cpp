@@ -37,14 +37,14 @@ namespace engine::render {
 		// `Frame` of `foliage-plant.glsl`.
 		struct FoliageDrawUniforms {
 			glm::mat4 ViewProjection{1.0f};
-			glm::vec4 Wind{0.0f};
-			glm::vec4 Clock{0.0f};
 			glm::vec4 Sun{0.0f};
+			FoliageBreeze Bent;
 		};
+		static_assert(sizeof(FoliageBreeze) == 48 + 32 * MAXIMUM_FOLIAGE_TREADS);
 		// `Motion` of `foliage-velocity.vert`.
 		struct FoliageMotionUniforms {
 			glm::mat4 Current{1.0f}, Previous{1.0f};
-			glm::vec4 Wind{0.0f}, Clock{0.0f};
+			FoliageBreeze Before;
 		};
 		// `Material` of `foliage-cutout.glsl`.
 		struct FoliageMaterialUniforms {
@@ -81,6 +81,21 @@ namespace engine::render {
 		// how fast a lean and a shake go at most, in shares of their reach a second.
 		constexpr float FOLIAGE_LEAST_MOTION = 0.05f;
 		constexpr float FOLIAGE_LEAN_RATE = 3.0f, FOLIAGE_SHAKE_RATE = 10.0f;
+		// Characters further from the eye than this bend nothing, and in the last
+		// share of it ever less.
+		constexpr float FOLIAGE_TREAD_REACH = 60.0f;
+		constexpr float FOLIAGE_TREAD_FADE = 0.25f;
+		// Seconds the trail takes to come most of the way after the feet, and how
+		// long it may get.
+		constexpr float FOLIAGE_TREAD_RISE = 0.45f;
+		constexpr float FOLIAGE_TREAD_LONGEST = 4.0f;
+		// Seconds in which a character that comes or goes does so.
+		constexpr float FOLIAGE_TREAD_ARRIVE = 0.15f;
+		// Feet that go further than this in one frame did not walk.
+		constexpr float FOLIAGE_TREAD_JUMP = 6.0f;
+		// How far a push takes a plant's middle at most, in distances from its root:
+		// twice the sine of half of `FOLIAGE_TREAD_TURN` in `foliage-plant.glsl`.
+		constexpr float FOLIAGE_TREAD_LEAN = 1.2f;
 		// Groups in one row of a dispatch, under the device's limit of 65535.
 		constexpr uint32_t FOLIAGE_GROUP_ROW = 32768;
 		// Frames a field nobody shows keeps its plants.
@@ -118,6 +133,13 @@ namespace engine::render {
 
 		glm::vec3 FoliageVector(const core::Vector3 &v) {
 			return {v.X, v.Y, v.Z};
+		}
+
+		// The eye levels are chosen from, as the shaders have it.
+		glm::vec4 FoliageEyeOf(const FoliageLook &look) {
+			return glm::vec4(
+				FoliageVector(look.Eye), look.Away > 0.0f ? -(look.Away * look.Lens) : look.Lens
+			);
 		}
 
 		// The planes of a clip matrix, six of them, pointing in.
@@ -583,6 +605,8 @@ namespace engine::render {
 				: glm::vec4(
 					  std::max(species.WindStrength, 0.0f), std::max(species.WindFlutter, 0.0f), 0.0f, 0.0f
 				  );
+		row.Wind.z = std::clamp(species.BendStrength, 0.0f, 1.0f);
+		row.Wind.w = row.Wind.z * FOLIAGE_TREAD_LEAN * glm::length(centre);
 		if (const float shade = scene::FoliageShadeOf(species.CrownShade); shade > 0.0f) {
 			const FoliageCrown &crown = CrownOf(state, view, ladder);
 			row.Crown = glm::vec4(crown.Centre, crown.Density * shade);
@@ -626,7 +650,8 @@ namespace engine::render {
 			const scene::FoliageBatch &source = field.Batches[batch];
 			const FoliageSpeciesRow &row = ladder.Row;
 			const float middle = glm::length(glm::vec3(row.Centre)) * source.LargestScale;
-			const float reach = middle + (row.Centre.w + row.Wind.x + row.Wind.y) * source.LargestScale;
+			const float reach =
+				middle + (row.Centre.w + row.Wind.x + row.Wind.y + row.Wind.w) * source.LargestScale;
 			const glm::vec3 low = FoliageVector(source.Minimum) - reach;
 			const glm::vec3 high = FoliageVector(source.Maximum) + reach;
 			const auto levelAt = [&](float away) {
@@ -709,7 +734,7 @@ namespace engine::render {
 							ladder.ImpostorStart * (1.0f - FOLIAGE_FADE_SHARE) / looks[index].Lens
 						);
 						// The square leans and does not shake.
-						call.Sway = {ladder.Row.Wind.x, 0.0f};
+						call.Sway = {ladder.Row.Wind.x, 0.0f, 0.0f};
 						eye.Draws.push_back(call);
 						eye.TableRows.push_back({bucket, 6, 0, 0});
 						continue;
@@ -751,7 +776,9 @@ namespace engine::render {
 									   : ladder.Row.Starts[level - 1] * (1.0f - FOLIAGE_FADE_SHARE) /
 											 looks[index].Lens
 						);
-						call.Sway = glm::vec2(ladder.Row.Wind);
+						call.Sway = {
+							ladder.Row.Wind.x, ladder.Row.Wind.y, ladder.Row.Wind.z * ladder.Row.Shape.x
+						};
 						eye.Draws.push_back(call);
 						eye.TableRows.push_back(
 							{bucket,
@@ -908,8 +935,7 @@ namespace engine::render {
 			if (eye.Draws.empty()) continue;
 			FoliageCullUniforms uniforms;
 			uniforms.Planes = FoliagePlanes(look);
-			uniforms.Eye =
-				glm::vec4(FoliageVector(look.Eye), look.Away > 0.0f ? -(look.Away * look.Lens) : look.Lens);
+			uniforms.Eye = FoliageEyeOf(look);
 			const uint32_t chunks = uint32_t(eye.ChunkRows.size());
 			uniforms.Counts = {chunks, FOLIAGE_GROUP_ROW, look.Skip, look.Fades ? 1u : 0u};
 			{
@@ -1011,11 +1037,113 @@ namespace engine::render {
 		if (!ready)
 			for (Eye &eye : tables.Eyes)
 				eye.Draws.clear();
-		else if (Wind.w > 0.0f && std::ranges::any_of(tables.Ladders, [](const Ladder &ladder) {
-					 return ladder.Nearest < FOLIAGE_NEVER && ladder.Row.Wind.x + ladder.Row.Wind.y > 0.0f;
+		else if (std::ranges::any_of(tables.Ladders, [&](const Ladder &ladder) {
+					 const glm::vec4 &sway = ladder.Row.Wind;
+					 return ladder.Nearest < FOLIAGE_NEVER &&
+							((Bent.Wind.w > 0.0f && sway.x + sway.y > 0.0f) || (Trodden && sway.z > 0.0f));
 				 }))
 			MovedFrame = state.FrameCounter;
 		return ready;
+	}
+
+	bool FoliageDevice::FollowCharacters(const View &view, const core::Vector3 &eye, double seconds) {
+		const auto [world, name] = FoliageWorldOf(view);
+		auto found = std::ranges::find_if(Trails, [&](const Trail &trail) {
+			return trail.World == world && trail.Name == name;
+		});
+		const bool fresh = found == Trails.end();
+		if (fresh) {
+			Trail &made = Trails.emplace_back();
+			made.World = world;
+			made.Name = name;
+			made.Seconds = seconds;
+			made.Origin = view.ParticleOrigin;
+			found = std::prev(Trails.end());
+		}
+		Trail &trail = *found;
+		trail.Seen = Serial;
+		// Two views of one world step it once: the second finds no time gone.
+		const auto passed = float(std::clamp(seconds - trail.Seconds, 0.0, 0.25));
+		const bool later = seconds != trail.Seconds;
+		if (later) trail.Moved = false;
+		trail.Seconds = seconds;
+		const auto shifted = [&](size_t axis) {
+			return float(
+				double(trail.Origin.Steps[axis]) * double(trail.Origin.Step) -
+				double(view.ParticleOrigin.Steps[axis]) * double(view.ParticleOrigin.Step)
+			);
+		};
+		const glm::vec3 by(shifted(0), shifted(1), shifted(2));
+		for (Tread &tread : trail.Treads) {
+			tread.Feet += by;
+			tread.End += by;
+		}
+		trail.Origin = view.ParticleOrigin;
+
+		for (Tread &tread : trail.Treads) {
+			tread.Here = false;
+			tread.Walks = tread.Walks && !later;
+		}
+		for (const FoliageBender &bender : view.FoliageBenders) {
+			const glm::vec3 feet = FoliageVector(bender.Feet);
+			auto known = std::ranges::find(trail.Treads, bender.Source, &Tread::Source);
+			if (known == trail.Treads.end()) {
+				if (glm::distance(feet, FoliageVector(eye)) > FOLIAGE_TREAD_REACH) continue;
+				trail.Treads.push_back({.Source = bender.Source, .Feet = feet, .End = feet});
+				known = std::prev(trail.Treads.end());
+				known->Force = fresh ? 1.0f : 0.0f;
+			}
+			if (glm::distance(feet, known->Feet) > FOLIAGE_TREAD_JUMP) known->End = feet;
+			known->Walks = known->Walks || known->Feet != feet;
+			trail.Moved = trail.Moved || known->Walks;
+			known->Feet = feet;
+			known->Reach = bender.Reach;
+			known->Here = true;
+		}
+		const float rise = 1.0f - std::exp(-passed / FOLIAGE_TREAD_RISE);
+		const float arrive = passed / FOLIAGE_TREAD_ARRIVE;
+		std::vector<std::pair<float, const Tread *>> near;
+		for (Tread &tread : trail.Treads) {
+			const std::pair before(tread.End, tread.Force);
+			tread.End += (tread.Feet - tread.End) * rise;
+			const glm::vec3 behind = tread.End - tread.Feet;
+			const float length = glm::length(behind);
+			// It arrives, so a picture nothing else moves in comes to rest. Not behind
+			// feet on their way, which go less than that in a frame.
+			if (!tread.Walks && length < 0.01f) tread.End = tread.Feet;
+			if (length > FOLIAGE_TREAD_LONGEST)
+				tread.End = tread.Feet + behind * (FOLIAGE_TREAD_LONGEST / length);
+			// What nobody stands on any more rises as slowly as a trail does.
+			tread.Force = tread.Here ? std::min(tread.Force + arrive, 1.0f)
+									 : tread.Force - passed / (2.0f * FOLIAGE_TREAD_RISE);
+			trail.Moved = trail.Moved || before != std::pair(tread.End, tread.Force);
+			near.emplace_back(glm::distance(tread.Feet, FoliageVector(eye)), &tread);
+		}
+		std::ranges::sort(near, {}, [](const auto &entry) {
+			return std::pair(entry.first, entry.second->Source.Id);
+		});
+		// The first one left out sets how far the others count, so nobody is cut off
+		// at full force.
+		float furthest = FOLIAGE_TREAD_REACH;
+		if (near.size() > MAXIMUM_FOLIAGE_TREADS)
+			furthest = std::clamp(near[MAXIMUM_FOLIAGE_TREADS].first, 0.01f, furthest);
+		Bent.Treads = {};
+		size_t count = 0;
+		for (const auto &[away, tread] : near) {
+			if (count == MAXIMUM_FOLIAGE_TREADS) break;
+			const float force =
+				tread->Force * std::clamp((furthest - away) / (FOLIAGE_TREAD_FADE * furthest), 0.0f, 1.0f);
+			if (force <= 0.0f) continue;
+			Bent.Treads[2 * count] = glm::vec4(tread->Feet, tread->Reach);
+			Bent.Treads[2 * count + 1] = glm::vec4(tread->End, force);
+			++count;
+		}
+		Bent.Clock.w = float(count);
+		std::erase_if(trail.Treads, [&](const Tread &tread) {
+			return tread.Force <= 0.0f ||
+				   glm::distance(tread.Feet, FoliageVector(eye)) > 2.0f * FOLIAGE_TREAD_REACH;
+		});
+		return trail.Moved;
 	}
 
 	void FoliageDevice::Prepare(
@@ -1029,12 +1157,14 @@ namespace engine::render {
 		Last = {};
 		Own.Clear(frame.Looks.size());
 		Uploads.clear();
+		Trodden = false;
 		if (Serial % 64 == 0)
 			std::erase_if(Fields, [&](const auto &entry) {
 				if (entry.second.Seen + FOLIAGE_KEPT_FRAMES >= Serial) return false;
 				DropField(entry.second);
 				return true;
 			});
+		std::erase_if(Trails, [&](const Trail &trail) { return trail.Seen + FOLIAGE_KEPT_FRAMES < Serial; });
 		Impostors = frame.Impostors && state.Impostors != nullptr;
 		if (view.Foliage.empty() || !Load(state)) return;
 		if (!SquareSent && Square.Handle != nullptr) {
@@ -1044,12 +1174,13 @@ namespace engine::render {
 			Uploads.clear();
 		}
 		const float speed = glm::length(FoliageVector(frame.Wind));
-		Wind = speed > 0.01f ? glm::vec4(FoliageVector(frame.Wind) / speed, speed / 10.0f) : glm::vec4(0.0f);
+		Bent.Wind =
+			speed > 0.01f ? glm::vec4(FoliageVector(frame.Wind) / speed, speed / 10.0f) : glm::vec4(0.0f);
 		Sun = glm::vec4(FoliageVector(frame.ToSun), 0.0f);
 		// The clock wraps after some hours, at a moment no wave can hide. The gusts
 		// start from the world's zero, so they stay where they are when it moves.
 		const world::WorldOrigin &origin = view.ParticleOrigin;
-		Clock = {
+		Bent.Clock = {
 			float(std::fmod(frame.Seconds, 16384.0)),
 			float(std::fmod(double(origin.Steps[0]) * double(origin.Step), 65536.0)),
 			float(std::fmod(double(origin.Steps[2]) * double(origin.Step), 65536.0)),
@@ -1057,7 +1188,10 @@ namespace engine::render {
 		};
 
 		const auto [world, name] = FoliageWorldOf(view);
-		const core::Vector3 &eye = frame.Looks[size_t(FoliageEye::Camera)].Eye;
+		const FoliageLook &camera = frame.Looks[size_t(FoliageEye::Camera)];
+		const core::Vector3 &eye = camera.Eye;
+		Bent.Eye = FoliageEyeOf(camera);
+		Trodden = FollowCharacters(view, eye, frame.Seconds);
 		// The nearest field first, so what arrives first is what stands closest.
 		std::vector<const FoliageFieldView *> order;
 		order.reserve(view.Foliage.size());
@@ -1183,7 +1317,7 @@ namespace engine::render {
 			state.Meshes.Attributes()
 		};
 		SDL_BindGPUVertexStorageBuffers(pass, 0, storage, uint32_t(std::size(storage)));
-		const FoliageDrawUniforms uniforms{viewProjection, Wind, Clock, Sun};
+		const FoliageDrawUniforms uniforms{viewProjection, Sun, Bent};
 		SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
 	}
 
@@ -1268,16 +1402,18 @@ namespace engine::render {
 		if (!Draws(FoliageEye::Camera)) return 0;
 		const Eye &eye = Own.Eyes[size_t(FoliageEye::Camera)];
 		// The clock wraps after some hours, which is no motion.
-		const float seconds = Clock.x - motion.Before.Clock.x;
+		const float seconds = Bent.Clock.x - motion.Before.Clock.x;
 		if (seconds < 0.0f || seconds > 1.0f) return 0;
-		const float speed = std::max(Wind.w, motion.Before.Wind.w);
+		const float speed = std::max(Bent.Wind.w, motion.Before.Wind.w);
 		// The wind itself may have changed, which moves a plant as time does.
-		const bool changed = Wind != motion.Before.Wind;
+		const bool changed = Bent.Wind != motion.Before.Wind;
+		const bool trodden = Bent.Clock.w != motion.Before.Clock.w || Bent.Treads != motion.Before.Treads;
 		const auto moves = [&](const DrawCall &call) {
-			const float reach = changed
+			const float blown = changed
 									? speed * (call.Sway.x + call.Sway.y)
 									: seconds * (FOLIAGE_LEAN_RATE * speed * call.Sway.x +
 												 FOLIAGE_SHAKE_RATE * std::min(speed, 2.0f) * call.Sway.y);
+			const float reach = blown + (trodden ? call.Sway.z : 0.0f);
 			return reach * motion.Focal > FOLIAGE_LEAST_MOTION * std::max(call.Nearest, 0.01f);
 		};
 		if (std::ranges::none_of(eye.Draws, moves)) return 0;
@@ -1328,9 +1464,7 @@ namespace engine::render {
 				SDL_PushGPUFragmentUniformData(command, 0, &views, sizeof(views));
 				return;
 			}
-			const FoliageMotionUniforms before{
-				motion.Current, motion.Previous, motion.Before.Wind, motion.Before.Clock
-			};
+			const FoliageMotionUniforms before{motion.Current, motion.Previous, motion.Before};
 			SDL_PushGPUVertexUniformData(command, 1, &before, sizeof(before));
 		};
 		return DrawCalls(state, command, pass, eye, motion.Drawn, turn, moves);
@@ -1372,6 +1506,7 @@ namespace engine::render {
 	}
 
 	void FoliageDevice::Forget(uint64_t world, const core::Name &name) {
+		std::erase_if(Trails, [&](const Trail &trail) { return trail.World == world && trail.Name == name; });
 		std::erase_if(Fields, [&](const auto &entry) {
 			if (entry.second.World != world || entry.second.Name != name) return false;
 			DropField(entry.second);

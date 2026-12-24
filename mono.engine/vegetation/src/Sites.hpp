@@ -5,8 +5,12 @@
 
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/vegetation/Layer.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
+#include <optional>
+#include <span>
 #include <vector>
 
 namespace engine::vegetation {
@@ -15,21 +19,38 @@ namespace engine::vegetation {
 
 	// The sites `PlacePlants` needs for `area`, each stratum with its margin, on
 	// what is painted with `mask`. Reads the world, so on its owner's thread.
+	//
+	// @param moving Surfaces to leave out, because they are in motion.
 	GatheredSites GatherPainted(
 		const ecs::Store &store,
 		const core::Name &mask,
 		const PlacementArea &area,
 		const std::array<StratumDemand, STRATUM_COUNT> &demands,
 		uint64_t seed,
-		bool ground
+		bool ground,
+		std::span<const ecs::Entity> moving = {}
 	);
 
-	// The same on the ground a terrain recipe generates, on the very triangles
-	// its chunks are built of.
+	// The ground of a world at one moment, for a worker to keep.
+	struct GeneratedGround {
+		// arch-waiver ecs-copy: a worker places plants from it while the world goes on.
+		scene::Terrain Recipe;
+		// Set when the ground is smooth. Digging and filling are in it.
+		std::optional<scene::TerrainSnapshot> Smooth;
+
+		// What of it shapes every chunk, so not the digging.
+		uint64_t Signature() const;
+	};
+	GeneratedGround GroundOf(ecs::Store &store);
+
+	// The same on the ground a world generates: on the very triangles its chunks
+	// are built of, or on its surface when it is smooth.
 	//
+	// @param zero Where the zero of `area` and of the sites is in the world.
 	// @threadsafe
 	GatheredSites GatherGenerated(
-		const scene::Terrain &terrain,
+		const GeneratedGround &generated,
+		const world::WorldPoint &zero,
 		const PlacementArea &area,
 		const std::array<StratumDemand, STRATUM_COUNT> &demands,
 		uint64_t seed,

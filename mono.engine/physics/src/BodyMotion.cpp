@@ -13,12 +13,12 @@
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 
 #include <algorithm>
 #include <array>
@@ -122,10 +122,11 @@ namespace engine::physics {
 			const core::CFrame &frame,
 			const scene::Collider &collider,
 			float mass,
-			const scene::CollisionShapes *shapes,
+			const scene::ColliderShapes &shapes,
+			ecs::Entity body,
 			const core::Vector3 &impulse
 		) {
-			if (const collision::CompoundHull *compound = CompoundOf(collider, shapes)) {
+			if (const collision::CompoundHull *compound = CompoundOf(shapes, body, collider)) {
 				float inertia[6], inverse[6] = {};
 				CompoundInertia(*compound, mass, inertia);
 				InvertSymmetric(inertia, inverse);
@@ -154,18 +155,18 @@ namespace engine::physics {
 			if (rigidBody == nullptr || rigidBody->Kind != scene::BodyKind::Dynamic || collider == nullptr ||
 				transform == nullptr)
 				return false;
-			const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
+			const scene::ColliderShapes shapes(store);
 			const float mass =
-				scene::MassOf(*collider, *rigidBody, store.Get<scene::PhysicsProperties>(body), shapes);
+				scene::MassOf(*collider, *rigidBody, store.Get<scene::PhysicsProperties>(body), shapes, body);
 			if (!(mass > 0.0f) || !std::isfinite(mass)) return false;
 			// `Motion` is at the frame's origin, and a compound's weight is not.
 			const core::CFrame &frame = transform->Frame;
 			core::Vector3 centre = frame.Position;
-			if (const collision::CompoundHull *compound = CompoundOf(*collider, shapes))
+			if (const collision::CompoundHull *compound = CompoundOf(shapes, body, *collider))
 				centre = frame.PointToWorldSpace(compound->Mass.Centre);
 			core::Vector3 turning = angular;
 			if (position != nullptr) turning = turning + (*position - centre).Cross(impulse);
-			const core::Vector3 spin = SpinFrom(frame, *collider, mass, shapes, turning);
+			const core::Vector3 spin = SpinFrom(frame, *collider, mass, shapes, body, turning);
 			const core::Vector3 push = impulse / mass + spin.Cross(frame.Position - centre);
 			if (!Finite(spin) || !Finite(push)) return false;
 			PhysicsWorld *world = WorldOfBodyMutable(store, body);
@@ -490,7 +491,7 @@ namespace engine::physics {
 			store.Set<scene::Motion>(entity, scene::Motion{});
 		}
 		const PhysicsWorkBudget *budget = scope.Budget;
-		const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
+		const scene::ColliderShapes shapes(store);
 		// Each row writes its own motion, so rows run on workers. The few that are
 		// loaded are noted, because waking one is the owner's to do.
 		static thread_local std::vector<ecs::Entity> ownerLoaded;
@@ -505,7 +506,7 @@ namespace engine::physics {
 			scope
 		)
 			.EachParallel(
-				[&reader, &scope, &loaded, &loadedGuard, delta, budget, shapes](
+				[&reader, &scope, &loaded, &loadedGuard, delta, budget, &shapes](
 					ecs::Entity entity,
 					scene::Motion &motion,
 					const scene::Transform &transform,
@@ -527,15 +528,16 @@ namespace engine::physics {
 					if (body.AngularDamping > 0.0f) {
 						motion.Angular = motion.Angular * std::exp(-body.AngularDamping * delta);
 					}
-					const float mass =
-						scene::MassOf(collider, body, reader.Get<scene::PhysicsProperties>(entity), shapes);
+					const float mass = scene::MassOf(
+						collider, body, reader.Get<scene::PhysicsProperties>(entity), shapes, entity
+					);
 					if (!(mass > 0.0f) || !std::isfinite(mass)) {
 						return;
 					}
 					motion.Linear = motion.Linear + body.AppliedForce * (delta / mass);
 					motion.Angular =
 						motion.Angular +
-						SpinFrom(transform.Frame, collider, mass, shapes, body.AppliedTorque * delta);
+						SpinFrom(transform.Frame, collider, mass, shapes, entity, body.AppliedTorque * delta);
 				},
 				LOAD_GRAIN
 			);

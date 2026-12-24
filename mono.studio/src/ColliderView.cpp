@@ -25,9 +25,11 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/physics/Pipeline.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -190,6 +192,9 @@ namespace studio {
 			// Resolved once for the walk, not per part - the same decision
 			// `physics::NarrowPhase` makes about the same table.
 			const engine::scene::CollisionShapes *shapes = engine::scene::CollisionShapesOf(store);
+			// The view asks how each part draws its mesh, and a world that is not
+			// ticking has nobody else to keep that.
+			(void)engine::physics::SyncFittedCollision(store);
 			const Vector3 around = panel.Around();
 
 			store.Each<
@@ -206,6 +211,14 @@ namespace studio {
 
 				const auto tint = static_cast<uint32_t>(part.Id);
 				const CFrame &frame = placement.Frame;
+				// Baked shapes are placed here rather than read as fitted, because
+				// the ones the part does not collide as have no fitted copy.
+				const engine::scene::MeshFit fit = engine::scene::NamesBakedShape(collider.Shape)
+													   ? engine::scene::DrawnFitOf(store, part)
+													   : engine::scene::MeshFit{};
+				const auto placed = [&](const Vector3 &point) {
+					return frame.Position + frame.VectorToWorldSpace(fit.Place(point));
+				};
 
 				const engine::collision::TriangleMesh *soup =
 					shapes != nullptr ? shapes->FindMesh(collider.Geometry) : nullptr;
@@ -275,9 +288,7 @@ namespace studio {
 						Vector3 polygon[8];
 						const size_t corners = std::min<size_t>(loop.IndexCount, 8);
 						for (size_t corner = 0; corner < corners; corner++) {
-							polygon[corner] =
-								frame.Position +
-								frame.VectorToWorldSpace(shape.Points[shape.Loops[loop.FirstIndex + corner]]);
+							polygon[corner] = placed(shape.Points[shape.Loops[loop.FirstIndex + corner]]);
 						}
 						if (corners == loop.IndexCount) {
 							face(polygon, corners, colour);
@@ -287,11 +298,7 @@ namespace studio {
 							const Vector3 &from = shape.Points[shape.Loops[loop.FirstIndex + corner]];
 							const Vector3 &to =
 								shape.Points[shape.Loops[loop.FirstIndex + (corner + 1) % loop.IndexCount]];
-							segment(
-								frame.Position + frame.VectorToWorldSpace(from),
-								frame.Position + frame.VectorToWorldSpace(to),
-								colour
-							);
+							segment(placed(from), placed(to), colour);
 						}
 					}
 
@@ -303,11 +310,7 @@ namespace studio {
 					if (!shape.Solid()) {
 						const ImU32 colour = ColourOf(tint, piece.value_or(0));
 						for (size_t at = 0; at + 1 < shape.Points.size(); at++) {
-							segment(
-								frame.Position + frame.VectorToWorldSpace(shape.Points[at]),
-								frame.Position + frame.VectorToWorldSpace(shape.Points[at + 1]),
-								colour
-							);
+							segment(placed(shape.Points[at]), placed(shape.Points[at + 1]), colour);
 						}
 					}
 				};
@@ -494,9 +497,9 @@ namespace studio {
 						const ImU32 colour = ColourOf(tint, static_cast<uint32_t>(triangle));
 
 						const Vector3 points[3]{
-							frame.Position + frame.VectorToWorldSpace(corners.A),
-							frame.Position + frame.VectorToWorldSpace(corners.B),
-							frame.Position + frame.VectorToWorldSpace(corners.C),
+							placed(corners.A),
+							placed(corners.B),
+							placed(corners.C),
 						};
 						face(points, 3, colour);
 						segment(points[0], points[1], colour);

@@ -22,6 +22,7 @@
 
 #include <engine/scene/characters/Device.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/script/ContextButtons.hpp>
 #include <engine/script/InputEdges.hpp>
 
 #include <cstddef>
@@ -332,6 +333,44 @@ namespace engine::script {
 			}
 		}
 
+		// Calls one bound action's handler.
+		//
+		// @param action Not to be read afterwards: the handler may unbind it.
+		// @return Whether it answered `Pass`.
+		bool CallBoundAction(
+			lua_State *state, const BoundAction &action, const InputReport &report, std::string &firstError
+		) {
+			PushLuauValue(state, action.Callback);
+			lua_pushstring(state, action.Name.c_str());
+			PushEnumItem(state, core::Name("UserInputState"), report.State);
+
+			// **An `InputObject` where this used to push an `Enum.KeyCode`.**
+			// Roblox's third argument has always been an `InputObject`, the
+			// generated declarations said `Enum_KeyCode`, and a handler copied
+			// from a Roblox place read `input.KeyCode` off an `EnumItem` and
+			// got nil. A behaviour change, and a stated one.
+			PushInputObject(state, report);
+
+			// One that waits has not answered, which sinks as nil does.
+			std::string failure = ResumeLuauValue(state, 3, 1, "a bound action failed");
+			if (!failure.empty()) {
+				if (firstError.empty()) firstError = std::move(failure);
+				lua_pop(state, 1);
+				return false;
+			}
+
+			// **Anything that is not `Pass` sinks**, which covers `Sink`, nil
+			// and whatever else a handler happened to return - `ReadEnumValue`
+			// answers false for all three. Roblox's default is to sink and a
+			// stray return value must not silently change which script gets a
+			// key.
+			core::Name answer;
+			const bool pass = ReadEnumValue(state, -1, core::Name("ContextActionResult"), answer) &&
+							  answer == core::Name("Pass");
+			lua_pop(state, 1);
+			return pass;
+		}
+
 		// Hands one input down the claims until one of them sinks it.
 		//
 		// **The highest claim decides, and until v0.16 it was the only one that
@@ -362,51 +401,27 @@ namespace engine::script {
 					return;
 				}
 
-				PushLuauValue(state, action->Callback);
-				lua_pushstring(state, action->Name.c_str());
-				PushEnumItem(state, core::Name("UserInputState"), report.State);
-
-				// **An `InputObject` where this used to push an `Enum.KeyCode`.**
-				// Roblox's third argument has always been an `InputObject`, the
-				// generated declarations said `Enum_KeyCode`, and a handler copied
-				// from a Roblox place read `input.KeyCode` off an `EnumItem` and
-				// got nil. A behaviour change, and a stated one.
-				PushInputObject(state, report);
-
-				// One that waits has not answered, which sinks as nil does.
-				std::string failure = ResumeLuauValue(state, 3, 1, "a bound action failed");
-				if (!failure.empty()) {
-					if (firstError.empty()) firstError = std::move(failure);
-					lua_pop(state, 1);
-					return;
-				}
-
-				// **Anything that is not `Pass` sinks**, which covers `Sink`, nil
-				// and whatever else a handler happened to return - `ReadEnumValue`
-				// answers false for all three. Roblox's default is to sink and a
-				// stray return value must not silently change which script gets a
-				// key.
-				core::Name answer;
-				const bool pass = ReadEnumValue(state, -1, core::Name("ContextActionResult"), answer) &&
-								  answer == core::Name("Pass");
-				lua_pop(state, 1);
-
-				if (!pass) {
-					return;
-				}
+				if (!CallBoundAction(state, *action, report, firstError)) return;
 			}
 		}
 	}
 
 	std::string PumpInput(lua_State *state, std::span<const gui::GuiEvent> interface) {
+		std::string firstError;
+		{
+			LuauContext &live = ContextOf(state);
+			KeepTouchButtons(*live.World, live.Actions);
+			for (const gui::GuiEvent &event : interface)
+				if (const auto press = ButtonPressOf(*live.World, live.Actions, event))
+					(void)CallBoundAction(state, *press->Action, press->Report, firstError);
+		}
 		const InputState *input = StateOf(state);
 		const scene::ControllerState *controllers = ControllersOf(state);
 		const scene::TouchState *touches = ContextOf(state).World->Resource<scene::TouchState>();
 		const scene::HeadsetState *headset = ContextOf(state).World->Resource<scene::HeadsetState>();
 		if (input == nullptr && controllers == nullptr && touches == nullptr && headset == nullptr) {
-			return {};
+			return firstError;
 		}
-		std::string firstError;
 		InputEdges &edges = ContextOf(state).ReportedInput;
 		for (const core::Name changed :
 			 edges.TakeChangedProperties(ReadInputDevices(*ContextOf(state).World)))
