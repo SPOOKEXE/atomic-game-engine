@@ -288,10 +288,6 @@ namespace engine::render {
 	// matrix holds it exactly, while the inverse loses it beside the eye's place.
 	glm::vec2 LensMiddle(const glm::mat4 &viewProjection);
 
-	// One over the distance straight ahead at which a depth of one lies, as the matrix has it: the
-	// `beyond` of `CameraDepthAt`. Zero for parallel rays, which do not use it.
-	float FarthestDepth(const glm::mat4 &viewProjection);
-
 	// The sky and weather fallback pass block: `ClipToEye`, `ClipToScene`, the
 	// PbrUniforms members from Planes through Crowns, then the resolved StarsEffect.
 	//

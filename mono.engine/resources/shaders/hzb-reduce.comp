@@ -3,11 +3,12 @@
 // One pyramid level from the level above it: the greatest depth over the
 // source texels each destination texel covers, or the least when `Mode.x`
 // is 1. Which of the two is the farthest is up to the image: of a scene's
-// depth it is the least, see `SceneDepth::KEEP_FARTHEST`. An odd source size folds its last row and column into the edge
-// texel, so no source texel escapes the pyramid - a texel the reduction missed
-// could hide geometry behind it, which is the one error conservative culling
-// may never make. Culling wants the farthest; a reflection trace skipping
-// empty space wants the nearest.
+// depth it is the least, see `SceneDepth::KEEP_FARTHEST`. An odd source size
+// folds its last row and column into the edge texel, so no source texel
+// escapes the pyramid - a texel the reduction missed could hide geometry
+// behind it, which is the one error conservative culling may never make.
+// Culling wants the farthest; a reflection trace skipping empty space wants
+// the nearest.
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(set = 0, binding = 0) uniform sampler2D source;

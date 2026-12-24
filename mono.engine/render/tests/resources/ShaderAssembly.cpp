@@ -197,6 +197,34 @@ TEST_CASE("engine/ground reads the arrays and rows its user names", "[render][sh
 	));
 }
 
+// No guide offers a surface the stored depth of its pixel, and which way it runs has changed once.
+// The library warns whoever uses it, so a use is found through a module too, and a comment is none.
+TEST_CASE("a script drawn into a scene that uses its stored depth is told apart", "[render][shader]") {
+	const auto surface = [](std::string body, std::string before = {}) {
+		return before + "void Surface(SurfaceInput i, inout SurfaceOutput o) { " + body + " }\n";
+	};
+	const auto modules = From({{"deep", "float Deep() { return gl_FragCoord.z; }\n"}});
+	const auto of = [&](const std::string &source) {
+		return AssembleShader("s", source, modules).StoredDepth;
+	};
+	CHECK(of(surface("o.Roughness = gl_FragCoord.z;")) == "gl_FragCoord.z");
+	CHECK(of(surface("o.Albedo.xy = gl_FragCoord . wz;")) == "gl_FragCoord.z");
+	CHECK(of(surface("o.Roughness = Deep();", "#include \"deep\"\n")) == "gl_FragCoord.z");
+	CHECK(
+		of("#version 450\nlayout(location = 0) out vec4 c;\n"
+		   "void main() { c = vec4(1); gl_FragDepth = 0.5; }\n") == "gl_FragDepth"
+	);
+	CHECK(of(surface("o.Albedo.xy = gl_FragCoord.xy / gl_FragCoord.w;")).empty());
+	CHECK(of(surface("o.Albedo.xy = gl_FragCoord.xy; // not gl_FragCoord.z\n")).empty());
+	CHECK(of(surface("vec2 my_gl_FragCoord_z = vec2(0); /* gl_FragDepth */")).empty());
+	// A pass covers the picture and has no place in the scene.
+	CHECK(of("vec4 Pass(PassInput i) { return vec4(gl_FragCoord.z); }\n").empty());
+	for (const char *name : {"engine/ground", "engine/look", "engine/raindrops", "engine/wrinkle"}) {
+		INFO(name);
+		CHECK(of(surface("", "#include \"" + std::string(name) + "\"\n")).empty());
+	}
+}
+
 TEST_CASE("includes resolve world modules once and name the author's file and line", "[render][shader]") {
 	const auto modules = From(
 		{{"a", "#include \"b\"\nfloat A() { return B(); }\n"},

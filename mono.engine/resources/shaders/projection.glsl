@@ -68,15 +68,15 @@ vec3 WorldAtLinearDepth(mat4 inverseViewProjection, vec4 cameraDepth, vec2 middl
 	return eye + ray * ((distance - dot(cameraDepth, vec4(eye, 1.0))) / dot(cameraDepth.xyz, ray));
 }
 
-// The camera depth of a stored one. `beyond` is one over the distance straight ahead at which the
-// stored depth is the farthest, which the matrix holds only as a small difference of large numbers.
+// The camera depth of a stored one. The far plane is where the stored depth is nought, so the last
+// column alone says how far off it is, and nothing is lost there.
 float CameraDepthAt(
-	mat4 inverseViewProjection, vec4 cameraDepth, vec2 middle, float beyond, vec2 uv, float raw
+	mat4 inverseViewProjection, vec4 cameraDepth, vec2 middle, vec2 uv, float raw
 ) {
 	if (ParallelRays(inverseViewProjection))
 		return dot(cameraDepth, vec4(WorldAtHardwareDepth(inverseViewProjection, uv, raw), 1.0));
 	vec2 clip = ClipCoordinates(uv);
-	float along = 1.0 / (beyond + raw * inverseViewProjection[2].w +
+	float along = 1.0 / (inverseViewProjection[3].w + raw * inverseViewProjection[2].w +
 		clip.x * inverseViewProjection[0].w + clip.y * inverseViewProjection[1].w);
 	vec3 eye = inverseViewProjection[2].xyz / inverseViewProjection[2].w;
 	return dot(cameraDepth, vec4(eye, 1.0)) +
@@ -86,7 +86,8 @@ float CameraDepthAt(
 // How many metres a camera depth may be off that was read back from the depth image: two of the
 // image's own steps where that depth is stored, one lost when it is worked out for a pixel and
 // one when it is stored, and what the sum of `CameraDepthAt` rounds away. That sum is of small
-// numbers for a plain lens, and of large ones for the lens of a mirror or a portal. Zero for parallel rays, whose steps are the same small ones everywhere.
+// numbers for a plain lens, and of large ones for the lens of a mirror or a portal. Zero for
+// parallel rays, whose steps are the same small ones everywhere.
 //
 // `quantum` is the step of an image of whole numbers, and zero for one of floats, whose step is
 // the way to the next float. So this follows the near plane, the format and which end is fine.

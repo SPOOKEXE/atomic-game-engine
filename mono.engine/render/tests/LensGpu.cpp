@@ -43,7 +43,7 @@ namespace {
 	struct LensUniforms {
 		glm::mat4 ViewProjection, Inverse, FloatInverse;
 		glm::vec4 CameraDepth;
-		// xy: `LensMiddle`. z: `FarthestDepth`.
+		// xy: `LensMiddle`.
 		glm::vec4 Lens;
 		// xy: where on the picture. z: the camera depth. w: the stored one.
 		std::array<glm::vec4, POINTS> Points;
@@ -85,7 +85,7 @@ void main() {
 	results.Values[row] = vec4(WorldAtLinearDepth(inputs.Inverse, inputs.CameraDepth, inputs.Lens.xy, at.xy, at.z), 0.0);
 	results.Values[row + 1u] = vec4(WorldAtLinearDepth(inputs.FloatInverse, inputs.CameraDepth, at.xy, at.z), 0.0);
 	results.Values[row + 2u] = vec4(
-		CameraDepthAt(inputs.Inverse, inputs.CameraDepth, inputs.Lens.xy, inputs.Lens.z, at.xy, at.w),
+		CameraDepthAt(inputs.Inverse, inputs.CameraDepth, inputs.Lens.xy, at.xy, at.w),
 		dot(inputs.CameraDepth, vec4(WorldAtHardwareDepth(inputs.FloatInverse, at.xy, at.w), 1.0)), 0.0, 0.0);
 	results.Values[row + 3u] = vec4(PixelDirection(inputs.Inverse, inputs.CameraDepth, inputs.Lens.xy, at.xy), 0.0);
 	results.Values[row + 4u] = vec4(LensMiddle(inputs.ViewProjection),
@@ -247,7 +247,7 @@ TEST_CASE("a pixel's surface is where it was drawn, through every lens", "[rende
 				.Inverse = PassUnclip::OfScene(viewProjection).Matrix(),
 				.FloatInverse = glm::inverse(drawn),
 				.CameraDepth = {glm::vec3(look), -eye.LookVector().Dot(eye.Position)},
-				.Lens = {LensMiddle(viewProjection), FarthestDepth(viewProjection), 0.0f},
+				.Lens = {LensMiddle(viewProjection), 0.0f, 0.0f},
 				.Points = {},
 			};
 			const bool flat = lens.Projection[2][3] == 0.0f;
@@ -338,7 +338,7 @@ TEST_CASE("a pixel's surface is where it was drawn, through every lens", "[rende
 		.Inverse = glm::mat4(glm::inverse(glm::dmat4(reversed))),
 		.FloatInverse = glm::inverse(reversed),
 		.CameraDepth = {glm::vec3(look), -eye.LookVector().Dot(eye.Position)},
-		.Lens = {LensMiddle(reversed), FarthestDepth(reversed), 0.0f},
+		.Lens = {LensMiddle(reversed), 0.0f, 0.0f},
 		.Points = {},
 	};
 	uniforms.Points.fill({0.5f, 0.5f, 60'000.0f, 0.0f});

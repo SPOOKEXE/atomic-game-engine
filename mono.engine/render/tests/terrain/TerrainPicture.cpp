@@ -630,8 +630,8 @@ TEST_CASE("a hill kilometres off casts its shadow on the ground", "[render][terr
 	CHECK(shadow < 20'000);
 }
 
-// The stored depth of a slope six kilometres off is tens of metres coarse with a near plane of
-// 0.1 metres. The slope must not shade itself for that.
+// The sun's share of a slope is found from the depth that was stored for it. The nearer the near plane,
+// the more metres one step of that depth is worth, and the slope must not shade itself for that.
 TEST_CASE("sunlit slopes kilometres off have no specks of shadow", "[render][terrain][gpu]") {
 	GroundWorld world(640, 360);
 	world.Recipe().Generator = core::Name("terrain_picture.Rough");

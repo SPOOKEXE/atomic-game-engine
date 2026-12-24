@@ -1285,7 +1285,6 @@ namespace engine::render {
 		linearUniforms.Target.y = static_cast<float>(depth.Height);
 		linearUniforms.Target.z = linearUniforms.Target.w = 1;
 		linearUniforms.Direction.w = 1;
-		linearUniforms.Planes.w = FarthestDepth(Prepared.Matrices.ViewProjection);
 		const std::array linearBindings{
 			SDL_GPUTextureSamplerBinding{z.Texture, Prepared.DepthBindings[0].sampler}
 		};

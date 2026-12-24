@@ -53,6 +53,37 @@ namespace engine::render {
 			return false;
 		}
 
+		// What comment-free code reads or writes the stored depth of its pixel through, or nothing.
+		std::string_view StoredDepthIn(std::string_view code) {
+			constexpr std::string_view WRITTEN = "gl_FragDepth", READ = "gl_FragCoord";
+			const auto each = [code](std::string_view word, auto &&found) {
+				for (size_t at = code.find(word); at != std::string_view::npos;
+					 at = code.find(word, at + word.size())) {
+					const size_t end = at + word.size();
+					if ((at == 0 || !IsWord(code[at - 1])) && (end >= code.size() || !IsWord(code[end])) &&
+						found(end))
+						return true;
+				}
+				return false;
+			};
+			if (each(WRITTEN, [](size_t) { return true; })) return WRITTEN;
+			// The third component, by any of its names, alone or among others.
+			const bool read = each(READ, [code](size_t at) {
+				const auto skip = [&] {
+					while (at < code.size() && std::isspace(static_cast<unsigned char>(code[at])))
+						++at;
+				};
+				skip();
+				if (at >= code.size() || code[at] != '.') return false;
+				++at;
+				skip();
+				for (; at < code.size() && IsWord(code[at]); ++at)
+					if (code[at] == 'z' || code[at] == 'b' || code[at] == 'p') return true;
+				return false;
+			});
+			return read ? std::string_view("gl_FragCoord.z") : std::string_view();
+		}
+
 		std::string_view Trim(std::string_view text) {
 			while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())))
 				text.remove_prefix(1);
@@ -288,6 +319,7 @@ namespace engine::render {
 			result.Error = std::move(expansion.Error);
 			return result;
 		}
+		if (!result.Pass) result.StoredDepth = StoredDepthIn(WithoutComments(expansion.Out));
 		// A Light can live in a module the script includes.
 		if (result.Surface && !result.Lit)
 			result.Lit = Declares(WithoutComments(expansion.Out), "vec3", "Light");

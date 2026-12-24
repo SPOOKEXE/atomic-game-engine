@@ -104,6 +104,9 @@ namespace engine::render {
 		bool Lit = false;
 		// The named images a pass reads, in binding order.
 		std::vector<std::string> Images;
+		// The builtin through which a script that is drawn into a scene reads or writes the
+		// stored depth, or empty. A pass is not drawn into one.
+		std::string_view StoredDepth;
 		// Why there is no text; empty on success.
 		std::string Error;
 	};

@@ -12,6 +12,7 @@
 #include <engine/msl/Translate.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
+#include <engine/scene/cameras/ViewportRay.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <SDL3/SDL_gpu.h>
@@ -25,7 +26,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.scene-depth")
@@ -509,6 +512,117 @@ TEST_CASE("a game's own shader reads the depth it was promised", "[render][gpu]"
 		CHECK(wrong == 0);
 		// The sun's map is nobody's scene, and nothing stands in its corner.
 		CHECK(said.Pixels[0].z == 1.0f);
+	}
+}
+
+// A click is a ray worked out on the CPU, and a screenshot of the depth is metres worked out on the GPU
+// from what the picture stored. So what the ray of a pixel hits is as far ahead as the screenshot says,
+// from a hand's breadth to eighteen kilometres, and a click on the sky hits nothing.
+TEST_CASE("a click reaches what the picture and its depth show there", "[render][gpu]") {
+	constexpr uint32_t WIDTH = 320, HEIGHT = 192;
+	test::Stage stage(WIDTH, HEIGHT);
+	stage.Use(
+		graph::Write(graph::DefaultPbrDocument()) +
+		"node \"click-export\" \"capture\" frame\nreads \"wormholed\" \"source\"\n"
+		"reads \"linear-depth\" \"depth\"\nset \"capture.mode\" \"every-frame\"\n"
+	);
+	struct Box {
+		core::Vector3 Middle, Half;
+	};
+	const std::array boxes{
+		Box{{-0.2f, 0.1f, -0.7f}, {0.1f, 0.1f, 0.1f}},
+		Box{{3, 0, -30}, {4, 5, 2}},
+		Box{{-140, 0, -1000}, {110, 150, 40}},
+		Box{{4000, 500, -18000}, {3000, 2500, 300}},
+	};
+	for (const Box &box : boxes) {
+		scene::DrawInstance row;
+		row.Source = stage.Rows.size() + 1;
+		row.Frame.Position = box.Middle;
+		row.HalfExtent = box.Half;
+		stage.Rows.push_back(row);
+	}
+	const core::CFrame eye = core::CFrame::LookAt({0.1f, 0.4f, 0.2f}, {0.6f, 0.2f, -9});
+	stage.View.CameraFrame = eye;
+	for (const scene::CameraProjection projection :
+		 {scene::CameraProjection::Perspective, scene::CameraProjection::Orthographic}) {
+		const bool parallel = projection == scene::CameraProjection::Orthographic;
+		INFO((parallel ? "parallel rays" : "an eye"));
+		scene::Camera &lens = stage.View.Camera;
+		lens.FieldOfViewRadians = 1.0f;
+		lens.NearPlane = 0.1f, lens.FarPlane = 100'000.0f;
+		lens.Projection = projection, lens.OrthographicSize = 12.0f;
+		for (int frame = 0; frame < 3; ++frame)
+			REQUIRE(stage.Draw().Submitted);
+		const uint64_t token = QueueResourceImage(
+			stage.Fixture.Render, stage.View.Pipeline, core::Name("click-export"), stage.View.Slot
+		);
+		REQUIRE(token != 0);
+		REQUIRE(stage.Draw().Submitted);
+		std::optional<ResourceImage> shot;
+		for (int tries = 0; tries < 10000 && !shot; ++tries) {
+			shot = TakeResourceImage(stage.Fixture.Render, token);
+			if (!shot) SDL_Delay(1);
+		}
+		REQUIRE(shot);
+		REQUIRE(shot->Status == ResourceImageStatus::Ok);
+		REQUIRE(shot->Depth.size() == size_t(WIDTH) * HEIGHT * sizeof(float));
+		std::vector<float> metres(size_t(WIDTH) * HEIGHT);
+		std::memcpy(metres.data(), shot->Depth.data(), shot->Depth.size());
+
+		const scene::CameraViewport viewport{eye, lens, {float(WIDTH), float(HEIGHT)}};
+		// The box a point of the image shows, none for the sky, and how far ahead it is.
+		const auto click = [&](float x, float y) {
+			const core::Ray ray = scene::ViewportPointToRay(viewport, {x, y});
+			std::pair<size_t, float> hit{boxes.size(), lens.FarPlane};
+			for (size_t index = 0; index < boxes.size(); ++index) {
+				const core::Vector3 from = boxes[index].Middle - ray.Origin;
+				float enter = 0.0f, leave = 1e9f;
+				for (const auto &[middle, half, way] :
+					 {std::array{from.X, boxes[index].Half.X, ray.Direction.X},
+					  std::array{from.Y, boxes[index].Half.Y, ray.Direction.Y},
+					  std::array{from.Z, boxes[index].Half.Z, ray.Direction.Z}}) {
+					const float one = (middle - half) / way, other = (middle + half) / way;
+					enter = std::max(enter, std::min(one, other));
+					leave = std::min(leave, std::max(one, other));
+				}
+				const float ahead = (ray.Origin + ray.Direction * enter - eye.Position).Dot(eye.LookVector());
+				if (enter < leave && ahead > lens.NearPlane && ahead < hit.second) hit = {index, ahead};
+			}
+			return hit;
+		};
+		std::array<size_t, boxes.size() + 1> seen{};
+		size_t wrong = 0;
+		float worst = 0.0f;
+		for (uint32_t y = 0; y < HEIGHT; ++y)
+			for (uint32_t x = 0; x < WIDTH; ++x) {
+				const float left = float(x), top = float(y);
+				const auto [box, ahead] = click(left + 0.5f, top + 0.5f);
+				// An edge that runs through the pixel is for neither to say.
+				if (click(left - 0.5f, top - 0.5f).first != box ||
+					click(left + 1.5f, top - 0.5f).first != box ||
+					click(left - 0.5f, top + 1.5f).first != box ||
+					click(left + 1.5f, top + 1.5f).first != box)
+					continue;
+				++seen[box];
+				const float off = std::abs(metres[size_t(y) * WIDTH + x] - ahead);
+				worst = std::max(worst, off / ahead);
+				// Parallel rays have the same steps everywhere, a hundred kilometres of them.
+				wrong += off > ahead * 1e-4f + (parallel ? 0.02f : 0.001f);
+			}
+		INFO(
+			"pixels of each box and the sky " << seen[0] << ' ' << seen[1] << ' ' << seen[2] << ' ' << seen[3]
+											  << ' ' << seen[4] << ", " << wrong
+											  << " wrong, the worst off by " << worst << " of its distance"
+		);
+		CHECK(wrong == 0);
+		CHECK(seen[0] > 50);
+		CHECK(seen[1] > 1000);
+		CHECK(seen[4] > 1000);
+		if (!parallel) {
+			CHECK(seen[2] > 200);
+			CHECK(seen[3] > 200);
+		}
 	}
 }
 

@@ -1,8 +1,8 @@
 # Reversed scene depth plan
 
-**Status: decided. Step 1, the names, is built; the direction has not turned.** The scene's depth image will hold 1 at
-the near plane and 0 at the far plane. Today it is the other way round. Numbers below are marked measured, calculated,
-target or guess. What is measured is today's depth, before the change.
+**Status: built.** The scene's depth image holds 1 at the near plane and 0 at the far plane. Before v0.28 it was the
+other way round, and "today" below means that. Numbers are marked measured, calculated, target or guess. What is
+measured is the depth before the change.
 
 ## Goal
 
@@ -62,8 +62,9 @@ Bending plants and new water shaders belong to the left column, if they have lan
 - **Shared pipeline bases.** The shadow pipelines of parts, plants, mesh particles and smooth ground are copies of the
   scene's. They would flip silently, so each states its own compare.
 - **Oblique near planes.** They are built unflipped and flipped last. `ObliqueProjection` does not change.
-- **Far plane.** Flipping a float matrix moves it by 0.14% at 120 km and 16% at 500 km (calculated). The flipped row is
-  built in doubles from the lens where there is one.
+- **Far plane.** Flipping a float matrix moves it by 0.14% at 120 km and 16% at 500 km (calculated). A camera's matrix
+  of floats has moved it by as much already, so there is nothing to win from a second way in from the lens. The flip
+  is worked out in doubles, which adds no error of its own, and the way back is the inverse of the same doubles.
 - **Flat cameras.** Their depth is linear. The flip neither gains nor loses there.
 - **Occlusion pyramid.** Farthest becomes min, nearest becomes max, and "nothing drawn" becomes 0. `hzb-reduce.comp`
   also serves reflections on linear depth, and that use stays.
@@ -78,8 +79,9 @@ Bending plants and new water shaders belong to the left column, if they have lan
   filter, and so does D16. `MONO_DEPTH_FORMAT` set to `D24` or `D16` forces a format, and a test runs all three.
 - **Matrices of the sky.** The weather passes use `ClipToEye`, made from `SkyViewProjection`, together with the scene's
   depth. So the sky's matrix is flipped as well, though the sky itself has no depth.
-- **Depth into metres.** Two formulas know the direction by themselves. `CameraDepthAt` in `projection.glsl` swaps `raw`
-  and `1 - raw`. `CubeStripDistance` in `wormhole.frag` becomes `near * far / (near + raw * (far - near))`.
+- **Depth into metres.** Two formulas know the direction by themselves. `CameraDepthAt` in `projection.glsl` counts from
+  the far plane, whose distance is the last column of the inverse. `CubeStripDistance` in `wormhole.frag` becomes
+  `near * far / (near + raw * (far - near))`.
 - **Near and far written as 0 and 1.** `projection.glsl`, `grid.glsl`, `lens-pass.glsl`, `wormhole-pass.glsl`,
   `ssr-composite.frag`, `weather-fallback.frag` and `weather-temporal.comp`.
 - **Upscaling.** The nearest neighbour is the greatest value. FSR 2 has `FFX_FSR2_OPTION_INVERTED_DEPTH`; the engine's

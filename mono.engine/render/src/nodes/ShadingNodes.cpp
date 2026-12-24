@@ -613,7 +613,6 @@ namespace engine::render {
 		uniforms.Target.x = static_cast<float>(target.Width);
 		uniforms.Target.y = static_cast<float>(target.Height);
 		uniforms.Direction.w = zeroBackground ? 1.f : 0.f;
-		uniforms.Planes.w = FarthestDepth(Prepared.Matrices.ViewProjection);
 		if (Live.EmptyHardwareDepth != nullptr &&
 			Prepared.DepthBindings.front().texture == Live.EmptyHardwareDepth) {
 			if (!ClearImage(
@@ -2192,12 +2191,6 @@ namespace engine::render {
 		return glm::vec2(
 			glm::dvec2(glm::dot(glm::dvec3(rows[0]), ahead), glm::dot(glm::dvec3(rows[1]), ahead)) / along
 		);
-	}
-
-	float FarthestDepth(const glm::mat4 &viewProjection) {
-		const glm::dmat4 inverse = glm::inverse(glm::dmat4(viewProjection));
-		if (std::abs(inverse[2].w) < 1e-6) return 0.0f;
-		return static_cast<float>(inverse[2].w + inverse[3].w);
 	}
 
 	SkyUniforms SkyUniformsOf(

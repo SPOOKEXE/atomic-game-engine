@@ -308,6 +308,18 @@ image. The camera's motion comes from the depth. Opaque parts that moved, posed
 their joints or deformed are drawn over it with where they were. It does nothing
 when no node reads its image.
 
+## Depth in a frame of your own
+
+- Read `linear-depth`. It holds metres straight ahead of the camera, and is right to a centimetre tens of kilometres
+  off. A `Pass` gets the same as `i.Depth` and `Depth(uv)`.
+- A `raster` or `dispatch` node with a shader of its own may read `depth` too. It gets a copy that runs from 0 at the
+  near plane to 1 at the far one, and matrices that agree with it. The copy costs an image and a pass, and it is
+  coarse far off: with a near plane of 0.1 m a step of it is 0.6 m at 1 km and 190 m at 18 km.
+- The engine itself keeps the depth of a scene the other way round, 1 at the near plane and 0 at the far one. A
+  preview of `depth` in the Studio shows that image, which is black but for what is close to the camera. Only a
+  `ShaderScript` on a part that uses `gl_FragCoord.z` or writes `gl_FragDepth` meets that. No guide offers it, a
+  script from before v0.28 that does it draws wrong now, and the log warns once and names the script.
+
 ## What each view remembers
 
 Each view, portal, viewport and render camera keeps its own history. It starts over
