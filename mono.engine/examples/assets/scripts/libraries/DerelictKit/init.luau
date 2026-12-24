@@ -1,6 +1,6 @@
 --!strict
 -- The kit all sets of DERELICT are built from: worn surfaces, bevelled shapes, machinery
--- (greebles), lettering and screens. One unit is one metre.
+-- (greebles) and lettering. One unit is one metre.
 --
 --	local Kit = require(path.DerelictKit)
 --	local batch = Kit.Batch(1, 7) -- detail 1, 0.5 or 0.25, and a seed
@@ -23,7 +23,7 @@
 --
 -- PLACES
 -- `at` is a CFrame, `surface` a name from the list below. Cylinder and Tank stand along
--- the Y axis of `at`, Ring turns round its Z axis, panels, plates, doorways, screens and
+-- the Y axis of `at`, Ring turns round its Z axis, panels, plates, doorways and
 -- marks face its +Z. A patch is ground with u to the right and v up in metres from its
 -- lower left; what is made on a patch stands on its outside and bends with it.
 --
@@ -53,7 +53,7 @@
 --	                                 `to`. Copies share the mesh and are drawn with the first.
 --	Together({ job, job, .. }, patience?)   runs functions side by side and returns when all
 --	                                 are done; raises the first fault, or after 120 seconds.
---	                                 Place, PlaceAll and Screen may be called inside a job.
+--	                                 Place and PlaceAll may be called inside a job.
 --	Lamp(parent, at, colour, brightness, range, { Angle, Shadows, Name }) -> light
 --	                                 a light with an unseen holder. Angle makes it a cone
 --	                                 along the look of `at`. Shadows are off: they cost most.
@@ -64,9 +64,6 @@
 --	                                 picture over each face: use Shape.Box instead.
 --	Span(name) -> metres one picture covers
 --	Label(batch, patch, u, v, text, { Height, Ink, Plate, Band })
---	Screen(batch, parent, origin, at, width, height, layout, { Color, Power, Fault, Rim, Case })
---	                                 -> the glass. Layouts: Status, Log, Traces, Radar, Alarm;
---	                                 they move by themselves. Fault 0 to 1 tears the picture.
 --
 -- SHAPES, Kit.Shape.* (triangles at Detail 1 / 0.5)
 --	Box(batch, surface, at, size, bevel?)                                          140 / 44
@@ -110,7 +107,6 @@ local Greebles = require(script.Greebles)
 local Marks = require(script.Marks)
 local Mesh = require(script.Mesh)
 local Parts = require(script.Parts)
-local Screens = require(script.Screens)
 local Shapes = require(script.Shapes)
 local Surfaces = require(script.Surfaces)
 
@@ -130,7 +126,6 @@ return {
 	Greeble = Greebles,
 	Mark = Marks,
 	Label = Marks.Label,
-	Screen = Screens.Screen,
 	Surface = Surfaces.Material,
 	Span = Surfaces.Span,
 	Surfaces = Surfaces.Names,
