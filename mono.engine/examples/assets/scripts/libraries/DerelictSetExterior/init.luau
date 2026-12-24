@@ -35,17 +35,18 @@ local TEAR_HIGH, TEAR_LOW = -31.5, -78
 -- Flights of the tug: the frame of its pilot's hips at both ends. A shot has a cabin of its
 -- own, as one that jumped at the cut would be seen half way for a tick.
 local PORT = Head.Port
+-- The nose hangs a little, so the port lies over the desk and not behind the radar.
+local NOSE = CFrame.Angles(rad(-7), 0, 0)
 local FLIGHTS: { [number]: { From: CFrame, To: CFrame, Clip: string, Title: string, Pace: number } } = {
 	[4] = {
-		From = CFrame.lookAt(PORT + v3(7, 15, 140), PORT + v3(-3, 4, 0)),
-		To = CFrame.lookAt(PORT + v3(4, 10, 108), PORT + v3(-1, 2, 0)),
+		From = CFrame.lookAt(PORT + v3(7, 15, 140), PORT + v3(-3, 4, 0)) * NOSE,
+		To = CFrame.lookAt(PORT + v3(4, 10, 108), PORT + v3(-1, 2, 0)) * NOSE,
 		Clip = "Fly", Title = "KR-209 / MOTH 6", Pace = 6.6,
 	},
 	[5] = {
-		-- The nose stands up a little, so the port lies in the middle of the glass and not at its top.
-		From = C(PORT + v3(0.6, 0.4, 48)) * CFrame.Angles(rad(9), rad(0.6), 0),
-		To = C(PORT + v3(0.1, -0.9, 2)) * CFrame.Angles(rad(9), 0, 0),
-		Clip = "FlyLean", Title = "CORRIDOR LIMIT 10.0", Pace = 9.2,
+		From = C(PORT + v3(0.6, 0.4, 48)) * CFrame.Angles(0, rad(0.6), 0) * NOSE,
+		To = C(PORT + v3(0.1, -0.9, 2)) * NOSE,
+		Clip = "Fly", Title = "CORRIDOR LIMIT 10.0", Pace = 9.2,
 	},
 }
 -- The platform of shot 3, and its camera in the platform's own space.
@@ -293,7 +294,7 @@ end
 local function fly(shot: number, seconds: number)
 	local flight = FLIGHTS[shot]
 	local hips = flightAt(shot, seconds)
-	local way = hips:PointToObjectSpace((home * C(PORT)).Position)
+	local way = (hips * NOSE:Inverse()):PointToObjectSpace((home * C(PORT)).Position)
 	Tug.Step(cabins[shot], hips, flight.Clip, seconds, flight.Title, flight.Pace, v3(way.X, way.Y, math.max(-way.Z + 34, 0)))
 end
 
@@ -372,6 +373,10 @@ local function aboard(from: CFrame, to: CFrame, eye: Vector3, eyeTo: Vector3, ai
 end
 
 local HIPS = C(0, 0.97, 0)
+-- The flights are seen by the pilot: both sleeves on the sticks, the radar between them. True eyes
+-- would see little but knees, so the lens sits in the back of the figure and the near plane cuts
+-- the body away up to the wrists' side of the chest.
+local PILOT, CUT = v3(0, 0.45, 0.28), 0.52
 local Exterior: Types.SetModule = {
 	Name = "Exterior",
 	Build = build,
@@ -394,13 +399,15 @@ local Exterior: Types.SetModule = {
 		},
 		{
 			Id = 4, Seconds = 5, Look = "CockpitDay",
-			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, v3(0.5, 1.14, 0.64), v3(0.48, 1.13, 0.59), v3(-0.02, 0.62, -0.8), v3(-0.02, 0.62, -0.8), 58, 1.3, 0),
+			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, PILOT, PILOT + v3(0, 0, -0.015), PILOT + v3(0, -0.15, -1.14), PILOT + v3(0, -0.15, -1.14), 66, 1.1, 0),
+			Near = CUT,
 			Cues = { { At = 0, Clip = "Fly", From = FLIGHTS[4].From, To = FLIGHTS[4].To } },
 		},
 		{
 			Id = 5, Seconds = 5, Look = "CockpitTunnel",
-			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, v3(-0.36, 1.2, 0.68), v3(-0.34, 1.19, 0.62), v3(0.01, 0.67, -0.8), v3(0.01, 0.67, -0.8), 62, 1.3, 0),
-			Cues = { { At = 0, Clip = "FlyLean", From = FLIGHTS[5].From, To = FLIGHTS[5].To } },
+			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, PILOT, PILOT + v3(0, 0, -0.015), PILOT + v3(0, -0.15, -1.14), PILOT + v3(0, -0.12, -1.14), 66, 1.1, 0),
+			Near = CUT,
+			Cues = { { At = 0, Clip = "Fly", From = FLIGHTS[5].From, To = FLIGHTS[5].To } },
 		},
 		{
 			Id = 14, Seconds = 10, Look = "Sunrise",

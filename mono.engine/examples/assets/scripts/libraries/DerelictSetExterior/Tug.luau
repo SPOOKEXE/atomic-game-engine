@@ -354,6 +354,9 @@ end
 
 export type Goods = { Cabin: Stock.Item, Glass: Stock.Item, Left: Stock.Item, Right: Stock.Item, Radar: Stock.Item }
 
+-- The plates of the desk are painted: bare ones show the black windows and no lamp on them.
+local DESK = { Metal = Color3.fromRGB(112, 108, 100) }
+
 -- What every cabin is made of, built once.
 function Tug.Stock(): Goods
 	-- The small machinery on the walls and the roof lies in the dark, so half the detail does.
@@ -362,16 +365,16 @@ function Tug.Stock(): Goods
 			Scale = 0.36, Density = 0.55, Height = 0.18, Ground = "", Panels = { "Black", "Metal", "Black" }, Blocks = { "Black", "Metal", "Aluminium" },
 			Pipes = { "Rubber", "Hose" }, LampChance = 0.1,
 		})
-	end, { Detail = 0.5, Seed = 65, Painted = false })
+	end, { Detail = 0.5, Seed = 65, Paint = DESK })
 	local roof = Stock.Make("TugRoof", function(batch)
 		G.Cover(batch, S.FlatPatch(CFrame.identity, 1.2, 0.8), {
 			Scale = 0.3, Density = 0.6, Height = 0.16, Ground = "", Panels = { "Black", "Metal" }, Blocks = { "Black", "Metal", "Aluminium" },
 			Pipes = { "Rubber", "Hose" }, LampChance = 0.5, Lamps = { "LampAmber" },
 		})
-	end, { Detail = 0.5, Seed = 66, Painted = false })
+	end, { Detail = 0.5, Seed = 66, Paint = DESK })
 	return {
 		Cabin = Stock.Group({
-			{ Item = Stock.Make("Tug", cabin, { Detail = 1, Seed = 61 }), At = CFrame.identity },
+			{ Item = Stock.Make("Tug", cabin, { Detail = 1, Seed = 61, Paint = DESK }), At = CFrame.identity },
 			{ Item = wall, At = C(1.195, -0.02, -0.5) * CFrame.Angles(0, -math.pi / 2, 0) },
 			{ Item = wall, At = C(-1.195, -0.02, -0.5) * CFrame.Angles(0, math.pi / 2, 0) },
 			{ Item = roof, At = C(0, 1.365, -0.28) * CFrame.Angles(rad(90), 0, 0) },
@@ -427,13 +430,13 @@ function Tug.Build(parent: Instance, goods: Goods): Cabin
 		parts[part] = frame
 	end
 
-	-- What lights the sleeves: the amber box over the glass from above, the radar from ahead and
-	-- the keys of both consoles from the sides.
-	local amber = Color3.fromRGB(255, 170, 84)
+	-- What lights the sleeves and the desk: the amber box over the glass from above, the radar from
+	-- ahead, and over each console the glow of its keys, high enough to spread on the plates.
+	local amber = Color3.fromRGB(255, 212, 164)
 	parts[lamp(parent, "BrowLamp", Color3.fromRGB(255, 206, 150), 5, 2.6, 80)] = CFrame.lookAt(v3(0, 1.2, -0.66), v3(0, 0.1, -0.36))
 	parts[lamp(parent, "RadarGlow", Color3.fromRGB(70, 255, 150), 1.1, 1.5)] = SCREEN * C(0, 0, 0.2)
 	for _, side in { -1, 1 } do
-		parts[lamp(parent, "KeyGlow", amber, 0.9, 1.1)] = C(side * 0.62, 0.28, -0.52)
+		parts[lamp(parent, "KeyGlow", amber, 1.9, 1.7)] = C(side * 0.56, 0.62, -0.4)
 	end
 	return { Parts = parts, Sticks = sticks, Picture = picture, Last = -1, Shown = true }
 end
