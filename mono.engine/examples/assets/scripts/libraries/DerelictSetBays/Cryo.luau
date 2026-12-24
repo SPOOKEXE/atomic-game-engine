@@ -646,21 +646,23 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	-- The room is dark: one strip shines into the empty pod, two farther on draw the white shells out
 	-- of the wall, and the rest is what glows at the pods' feet and in the mist.
 	Kit.Lamp(parent, origin * CFrame.lookAt(v(X + 0.1, CEILING - 0.3, -0.1), v(X - 1.55, 0.95, -0.75)), COLD, 6, 5, { Angle = 62, Shadows = true })
-	Kit.Lamp(parent, origin * CFrame.new(X - 0.1, CEILING - 0.35, -2.7) * down, COLD, 3.6, 4.6, { Angle = 130 })
-	Kit.Lamp(parent, origin * CFrame.new(X - 0.4, CEILING - 0.35, -5.8) * down, COLD, 3.6, 5, { Angle = 130 })
+	Kit.Lamp(parent, origin * CFrame.new(X - 0.1, CEILING - 0.35, -2.7) * down, COLD, 2.3, 4.6, { Angle = 130 })
+	Kit.Lamp(parent, origin * CFrame.new(X - 0.4, CEILING - 0.35, -5.8) * down, COLD, 2.3, 5, { Angle = 130 })
 	for step = 0, 2 do
 		Kit.Lamp(parent, origin * CFrame.new(X - 0.9, 0.2, 0.7 - step * 2.7), ICY, 1.1, 2.4)
 		Kit.Lamp(parent, origin * CFrame.new(X + 0.9, 0.2, -0.6 - step * 2.7), ICY, 1.1, 2.4)
 	end
 	-- A hand's breadth from the inner door and high: hot at the lamp and brown at the foot.
 	Kit.Lamp(parent, origin * CFrame.new(X - 0.35, 1.76, LAST - 1.43), AMBER, 3.3, 3.2)
-	Kit.Lamp(parent, origin * CFrame.lookAt(v(X, 1.8, LAST - 0.6), v(X, 0.2, LAST + 5)), AMBER, 11, 11, { Angle = 44 })
+	-- What the lit lock throws on the floor. The edge of a cone shows as an arc in the shine of the wet
+	-- steel, so this one is wide: below it ends behind the sill, and above level with the lamp.
+	Kit.Lamp(parent, origin * CFrame.new(X, 1.8, LAST - 0.6) * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(-rad(44), 0, 0), AMBER, 11, 11, { Angle = 88 })
 
 	-- Two that go with the walker, or the suit is a black hole in the picture: a narrow cold one from
 	-- the ceiling at the left, too short to draw a moving disc on the pods behind, and what the frost
 	-- throws back of the torch.
 	base = origin
-	rimLight = Kit.Lamp(parent, origin, COLD, 5.5, 2.3, { Angle = 56 })
+	rimLight = Kit.Lamp(parent, origin, COLD, 4.2, 2.3, { Angle = 56 })
 	bounce = Kit.Lamp(parent, origin, Color3.fromRGB(226, 236, 255), 0.5, 1.7)
 	Cryo.Step(0)
 

@@ -474,12 +474,15 @@ void GlassSurface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Albedo = mix(TINT * 0.4, inside * pow(TINT * 1.5, vec3(way * 0.75)), top);
 	o.Custom[0] = vec4(dust * wipe * 0.05 + 0.012 * smoothstep(0.25, 0.262, max(abs(on.x), abs(on.y))), smoothstep(place.w - 0.03, place.w - 0.13, i.WorldPosition.x), 0.0, 0.0);
 	o.Roughness = 0.07 + 0.12 * dust * wipe;
-	// The row of lamps in the slot stands mirrored in it, 0.17 over it and at the wall.
+	// The row of lamps in the slot lies mirrored in it as a streak. A true mirror would show it a hand's
+	// breadth deeper in the wall, where the frame hides it from the camera.
 	vec3 ray = reflect(-i.View, i.Normal);
 	float mirror = 0.05 + 0.95 * pow(1.0 - clamp(dot(i.Normal, i.View), 0.0, 1.0), 5.0);
 	float run = (place.w + 0.05 - i.WorldPosition.x) / max(ray.x, 0.02);
 	vec2 hit = vec2(i.WorldPosition.z - place.z + ray.z * run, i.WorldPosition.y - place.y + ray.y * run);
-	float row = step(0.02, ray.x) * smoothstep(0.022, 0.008, abs(hit.y - 0.145)) * step(abs(hit.x), 0.13) * smoothstep(0.2, 0.4, abs(fract(hit.x / 0.0155) - 0.5));
+	float off = abs(hit.y - 0.066 - 0.006 * (dust - 0.5)), ends = smoothstep(0.36, 0.26, abs(hit.x + 0.28));
+	float cells = 0.55 + 0.45 * smoothstep(0.12, 0.3, abs(fract(hit.x / 0.042) - 0.5));
+	float row = step(0.02, ray.x) * ends * (smoothstep(0.016, 0.007, off) * cells + 0.1 * exp(-off * off / 0.0012));
 	o.Emissive = vec3(1.0, 0.5, 0.12) * 4.0 * row * mirror * lamps * top;
 }
 

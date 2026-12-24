@@ -422,7 +422,7 @@ local function wall(batch: Batch, plates: Batch)
 	Greeble.Cover(batch, Shape.FlatPatch(CFrame.new(FACE + 0.75, TOP / 2, FAR_END - 0.06) * CFrame.Angles(0, math.pi, 0), 1.4, TOP), { Scale = 0.8, Density = 0.4, Height = 0.2, LampChance = 0 })
 end
 
--- Inside the slot: a dark box with two rails. The lamps are a batch of their own, for they go out.
+-- Inside the slot: a dark box with two rails. The lamps are a batch of their own, for they flicker.
 local function cavity(batch: Batch, lamps: Batch)
 	local Shape, Greeble = Kit.Shape, Kit.Greeble
 	local middle = (OPEN_LOW + OPEN_HIGH) / 2
@@ -599,7 +599,7 @@ function Avionics.Build(parent: Instance, origin: CFrame)
 	glass.Parent = parent
 	table.insert(moving, { Part = glass, Offset = home:ToObjectSpace(glass.CFrame) })
 
-	-- The lamps in the slot light the glass until they go out.
+	-- The lamps in the slot light the glass.
 	lampLight = Kit.Lamp(parent, origin * CFrame.new(FACE, OPEN_HIGH - 0.05, SLOT_Z), Color3.fromRGB(255, 170, 70), 1.4, 1.6, { Name = "SlotLight" })
 end
 
@@ -609,9 +609,10 @@ function Avionics.Step(seconds: number, out: number)
 	for _, piece in moving do
 		piece.Part.CFrame = at * piece.Offset
 	end
-	-- The contacts part after the first centimetres: the lamps flicker twice and are out.
+	-- The contacts part after the first centimetres: the lamps flicker twice and go on weaker, from the
+	-- battery of the bay. They are what the blue glass mirrors.
 	local since = out - 0.045
-	local power = if since < 0 then 1 elseif since < 0.05 then (if math.floor(seconds * 14) % 2 == 0 then 0.25 else 0.9) else 0
+	local power = if since < 0 then 1 elseif since < 0.05 then (if math.floor(seconds * 14) % 2 == 0 then 0.25 else 0.9) else 0.6
 	tell(out, power)
 	if lamps ~= nil then
 		lamps.EmissiveStrength = lampPower * power
