@@ -281,8 +281,9 @@ in smoke and particles, old frames count for less, because a particle has no
 motion of its own to follow.
 
 `mark` is an optional image that says the same outright, for `temporal` and `fsr2`:
-0 where old frames count as always, 1 where they count least. A pass that draws
-something whose surface moves without motion vectors can write it.
+0 where old frames count as always, 1 where next to nothing is left of them. A pass
+that draws something whose surface moves without motion vectors can write it.
+`water-motion` writes it for [water](WATER.md).
 
 ## The `velocity` node
 

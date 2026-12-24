@@ -33,11 +33,6 @@ float WaterLostSlope(int count, float fade, vec4 grain) {
 	return lost;
 }
 
-// The slope of the surface at rest and of the waves on it, together.
-vec3 WaterWaveNormal(vec3 rest, vec3 wave) {
-	return normalize(normalize(rest) / max(rest.y, 0.05) + vec3(wave.x, 0.0, wave.z) / max(wave.y, 0.05));
-}
-
 vec3 SkyAlong(vec3 direction) {
 	if (view.Row.Images.x < 0.5) return view.Row.Ambient.rgb * mix(1.0, 1.6, clamp(direction.y, 0.0, 1.0));
 	// The sky pass's equirect lookup.

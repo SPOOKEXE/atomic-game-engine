@@ -959,6 +959,14 @@ writes "depth"
 writes "linear-depth"
 )";
 
+		// What an upscaler is told of the water, over the motion drawn before.
+		constexpr const char *WATER_MOTION_PART = R"(node "water-motion" view
+reads "linear-depth" "linear-depth"
+reads "velocity" "velocity"
+writes "water-mark" "mark"
+writes "velocity" "velocity"
+)";
+
 		// For a document that has no compute pass to draw the sky image with.
 		constexpr const char *WATER_PART_WITHOUT_SKY = R"(node "water" "composite" view
 set "graph" "engine.water"
@@ -998,15 +1006,12 @@ reads "emissive"
 writes "wormholed" "result"
 )";
 
-		// The scene so far is `wormholed`, drawn small, and `upscaled` at full size.
-		constexpr const char *UPSCALE_PART = R"(node "temporal" "composite" view
-set "graph" "engine.upscale"
-reads "wormholed" "colour"
-reads "volume-lit" "opaque"
-reads "depth"
-reads "ordered-entities"
-reads "lod-instances"
-writes "upscaled" "result"
+		// After the solid world and its water.
+		constexpr const char *VELOCITY_PART = R"(node "velocity" view
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "velocity" "velocity"
 )";
 
 		constexpr const char *POST_AND_OUTPUT = R"(node "post" "composite" view
@@ -1063,12 +1068,13 @@ writes "path-lit" "lit"
 writes "velocity"
 )";
 
-		// As `UPSCALE_PART`, with the motion the lighting already drew.
-		constexpr const char *TRACED_UPSCALE_PART = R"(node "upscale" view
+		// The scene so far is `wormholed`, drawn small, and `upscaled` at full size.
+		constexpr const char *UPSCALE_PART = R"(node "upscale" view
 reads "wormholed" "source"
 reads "depth" "depth"
 reads "velocity" "velocity"
 reads "volume-lit" "opaque"
+reads "water-mark" "mark"
 writes "upscaled" "colour"
 set "method" "fsr2"
 )";
@@ -1331,10 +1337,10 @@ writes "composed-image"
 			open("node \"geometry\" ", "\"world-opaque\" \"\" " + quoted);
 			open("node \"atmosphere\" ", "\"background\" " + quoted + " \"volume-lit\"");
 			open("node \"translucency\" ", "\"world-transparent\" \"volume-lit\" \"wormholed\"");
-			// The raster frame's comes with the pass that draws the motion.
-			const bool inside = text.find("node \"temporal\" ") != std::string::npos;
+			// The raster frame draws its motion there, and the others have theirs from the light.
+			const bool raster = text.find("node \"velocity\" ") != std::string::npos;
 			open(
-				inside ? "node \"temporal\" " : "node \"upscale\" ", "\"upscale\" \"wormholed\" \"upscaled\""
+				raster ? "node \"velocity\" " : "node \"upscale\" ", "\"upscale\" \"wormholed\" \"upscaled\""
 			);
 			open("node \"post\" ", "\"post\" \"upscaled\" \"tonemapped\"");
 			open("node \"adornments\" ", "\"world-overlay\" \"tonemapped\" \"tonemapped\"");
@@ -1346,7 +1352,7 @@ writes "composed-image"
 		PipelineDocument UpscaledFrame() {
 			return ScaledFrame(
 				std::string(WORLD_PARTS) + GEOMETRY_PARTS + LIGHTING_PART + WATER_PART + FINISHING_PARTS +
-					UPSCALE_PART + "set \"method\" \"fsr2\" \"upscale\"\n" + UPSCALED_POST_AND_OUTPUT,
+					VELOCITY_PART + WATER_MOTION_PART + UPSCALE_PART + UPSCALED_POST_AND_OUTPUT,
 				"lit"
 			);
 		}
@@ -1360,8 +1366,8 @@ writes "composed-image"
 			return ScaledFrame(
 				std::string(WORLD_PARTS) + geometry +
 					"node \"lighting\" \"composite\" view\nset \"graph\" \"engine.lighting.rays\"\n" + rays +
-					TRACED_LIGHTING_READS + RAY_LIGHTING_PART + WATER_PART + FINISHING_PARTS +
-					TRACED_UPSCALE_PART + upscale + UPSCALED_POST_AND_OUTPUT,
+					TRACED_LIGHTING_READS + RAY_LIGHTING_PART + WATER_PART + WATER_MOTION_PART +
+					FINISHING_PARTS + UPSCALE_PART + upscale + UPSCALED_POST_AND_OUTPUT,
 				"lit"
 			);
 		}
@@ -1380,7 +1386,7 @@ writes "composed-image"
 		// And with paths for all of it.
 		PipelineDocument PathTracedFrame() {
 			// What the paths lit goes where the raster frames have `lit`.
-			std::string finishing = std::string(WATER_PART) + FINISHING_PARTS;
+			std::string finishing = std::string(WATER_PART) + WATER_MOTION_PART + FINISHING_PARTS;
 			for (const auto &[raster, paths] : {
 					 std::pair<std::string_view, std::string_view>{
 						 "reads \"lit\"\n", "reads \"path-lit\" \"lit\"\n"
@@ -1396,7 +1402,7 @@ writes "composed-image"
 				std::string(WORLD_PARTS) + LighterCameras() +
 					"node \"lighting\" \"composite\" view\nset \"graph\" \"engine.lighting.paths\"\n"
 					"set \"bounces\" \"5\" \"path-trace\"\n" +
-					TRACED_LIGHTING_READS + PATH_LIGHTING_PART + finishing + TRACED_UPSCALE_PART +
+					TRACED_LIGHTING_READS + PATH_LIGHTING_PART + finishing + UPSCALE_PART +
 					UPSCALED_POST_AND_OUTPUT,
 				"path-lit"
 			);

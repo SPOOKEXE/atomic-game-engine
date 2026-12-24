@@ -46,4 +46,9 @@ float WaterRippleFootprint(float distance_, vec3 eye) {
 	return WaterAway(distance_) * view.Row.Images.z / max(abs(eye.y), 0.0005);
 }
 
+// The slope of the surface at rest and of the waves on it, together.
+vec3 WaterWaveNormal(vec3 rest, vec3 wave) {
+	return normalize(normalize(rest) / max(rest.y, 0.05) + vec3(wave.x, 0.0, wave.z) / max(wave.y, 0.05));
+}
+
 #endif

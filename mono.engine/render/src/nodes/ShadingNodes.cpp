@@ -122,6 +122,8 @@ namespace engine::render {
 
 		frameNodes.Set(core::Name("water-surface"), &ViewRecording::RecordNodeWaterSurface);
 
+		frameNodes.Set(core::Name("water-motion"), &ViewRecording::RecordNodeWaterMotion);
+
 		frameNodes.Set(core::Name("water-underwater"), &ViewRecording::RecordNodeWaterUnderwater);
 
 		frameNodes.Set(core::Name("weather-residency"), &ViewRecording::RecordNodeWeatherResidency);
