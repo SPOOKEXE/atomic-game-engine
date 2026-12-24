@@ -199,6 +199,79 @@ if(scopeReadelf)
 endif()
 message(STATUS "compiler-cache-check: cross-checkout and cross-preset sharing and relative debug paths verified")
 
+# A superseded entry goes only when nobody else has read it. checkout-a stored
+# the shared object and checkout-b hit it, so an edit in either must leave it;
+# the edited object has one reader, so a second edit removes it.
+function(edit_workspace workspace value)
+	file(WRITE "${scopeRoot}/${workspace}/Probe.cpp" "int Value() { return ${value}; }\n")
+	execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1)
+	compile_workspace(${workspace} preset-one)
+endfunction()
+function(entry_of object variable)
+	file(STRINGS "${object}.ccache-key" key)
+	string(REGEX REPLACE "^(.)(.)(.*)$" "${scopeRoot}/cache/\\1/\\2/\\3" entry "${key}")
+	set(${variable} "${entry}" PARENT_SCOPE)
+endfunction()
+set(objectA "${scopeRoot}/checkout-a/preset-one/Probe.o")
+set(objectB "${scopeRoot}/checkout-b/preset-one/Probe.o")
+entry_of("${objectA}" sharedEntry)
+if(NOT EXISTS "${sharedEntry}")
+	message(FATAL_ERROR "The launcher recorded no entry for the object it stored: ${sharedEntry}")
+endif()
+if(EXISTS "${objectB}.ccache-key")
+	message(FATAL_ERROR "A cache hit claimed an entry another checkout stored")
+endif()
+edit_workspace(checkout-b 42)
+edit_workspace(checkout-a 43)
+if(NOT EXISTS "${sharedEntry}")
+	message(FATAL_ERROR "An edit deleted a cache entry another checkout uses")
+endif()
+entry_of("${objectA}" privateEntry)
+edit_workspace(checkout-a 44)
+if(EXISTS "${privateEntry}")
+	message(FATAL_ERROR "A superseded entry with one reader was kept")
+endif()
+message(STATUS "compiler-cache-check: shared entries survive edits, private ones are removed")
+
+# A nearly full cache gives up older entries before it stops the build. The
+# stand-in answers with a size that drops once entries of the age named in
+# `frees` go, and records what it was asked to evict.
+set(guardRoot "${testRoot}/guard")
+file(REMOVE_RECURSE "${guardRoot}")
+file(MAKE_DIRECTORY "${guardRoot}")
+file(WRITE "${guardRoot}/ccache" [=[#!/bin/sh
+here=$(dirname "$0")
+if [ "$1" = --evict-older-than ]; then
+	echo "$2" >> "$here/evicted"
+	exit 0
+fi
+size=99
+grep -qx "$(cat "$here/frees")" "$here/evicted" && size=80
+printf 'cache_size_kibibyte\t%s\nmax_cache_size_kibibyte\t100\n' "$size"
+]=])
+file(CHMOD "${guardRoot}/ccache" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+function(check_guard frees passes expectedAges)
+	file(WRITE "${guardRoot}/frees" "${frees}\n")
+	file(REMOVE "${guardRoot}/evicted" "${guardRoot}/ccache-evicted.stamp")
+	unset(ENV{MONO_CCACHE_FULL_OK})
+	execute_process(COMMAND "${CMAKE_COMMAND}" -P "${sourceRoot}/mono.build/CompilerCacheGuard.cmake"
+		"${guardRoot}/ccache" WORKING_DIRECTORY "${guardRoot}"
+		RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE error)
+	file(STRINGS "${guardRoot}/evicted" ages)
+	set(passed OFF)
+	if(status STREQUAL "0")
+		set(passed ON)
+	endif()
+	if(passed STREQUAL passes AND ages STREQUAL expectedAges)
+		return()
+	endif()
+	message(FATAL_ERROR "Guard with ${frees}: status ${status}, evicted '${ages}': ${output}${error}")
+endfunction()
+check_guard(48h ON "48h")
+check_guard(12h ON "48h;24h;12h")
+check_guard(never OFF "48h;24h;12h;6h")
+message(STATUS "compiler-cache-check: the guard evicts by age before it stops a build")
+
 set(ENV{CCACHE_DIR} "${testRoot}/cache")
 set(ENV{CCACHE_STATSLOG} "${testRoot}/stats.log")
 file(REMOVE "$ENV{CCACHE_STATSLOG}")
