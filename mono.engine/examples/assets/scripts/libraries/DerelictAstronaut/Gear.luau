@@ -275,10 +275,10 @@ function Gear.Chest(sheet: Sheet.Sheet)
 	end
 	-- One thin hose to the neck ring.
 	HoseBetween({
-		Vector3.new(-0.045, 1.384, -0.2),
-		Vector3.new(-0.05, 1.43, -0.21),
-		Vector3.new(-0.066, 1.482, -0.178),
-		Vector3.new(-0.075, 1.508, -0.134),
+		Vector3.new(-0.062, 1.384, -0.19),
+		Vector3.new(-0.064, 1.43, -0.184),
+		Vector3.new(-0.072, 1.474, -0.162),
+		Vector3.new(-0.084, 1.506, -0.13),
 	}, 0.0085, Surfaces.Rubber, Surfaces.Steel)
 
 	-- On the belt: a buckle, two pouches, and an eye with a hook for the tether.
