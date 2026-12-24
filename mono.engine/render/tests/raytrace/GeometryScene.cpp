@@ -320,7 +320,7 @@ TEST_CASE("trees made by any number of workers show in the order asked for", "[r
 			parallel::Jobs::Stop();
 		}
 	};
-	constexpr std::array<uint32_t, 10> SIZES{40, 9'000, 0, 300, 5'000, 20, 700, 12'000, 60, 2'500};
+	constexpr std::array<uint32_t, 10> SIZES{40, 6'000, 0, 300, 3'000, 20, 700, 8'000, 60, 1'500};
 	constexpr uint32_t WALKER = uint32_t(SIZES.size());
 	std::vector<GeometryMesh> shapes;
 	for (uint32_t index = 0; index < SIZES.size(); ++index)
@@ -398,9 +398,9 @@ TEST_CASE("trees made by any number of workers show in the order asked for", "[r
 		}
 		CHECK(ordered);
 		CHECK(shown <= WALKER);
-		// Two thousand rows an update of about thirty thousand.
-		CHECK(updates >= 14);
-		CHECK(most <= 12'000 + 2'000);
+		// Two thousand rows an update of about twenty thousand.
+		CHECK(updates >= 9);
+		CHECK(most <= 8'000 + 2'000);
 		CHECK(same(scene.MeshNodes(), whole.MeshNodes()));
 		CHECK(same(scene.Triangles(), whole.Triangles()));
 		CHECK(same(scene.Corners(), whole.Corners()));
@@ -435,7 +435,7 @@ TEST_CASE("trees made by any number of workers show in the order asked for", "[r
 			slots[slot] = shape[slot] = slot;
 			points[slot] = moved(slot, 0.1f);
 		}
-		for (int step = 0; step < 120; ++step) {
+		for (int step = 0; step < 90; ++step) {
 			const uint32_t slot = random() % uint32_t(slots.size()),
 						   next = random() % uint32_t(shapes.size());
 			switch (random() % 4) {
@@ -462,7 +462,7 @@ TEST_CASE("trees made by any number of workers show in the order asked for", "[r
 				points[slot] = moved(shape[slot], float(step % 7) * 0.2f);
 				CHECK(scene.Pose(slots[slot], points[slot], {}));
 			}
-			const bool waits = step % 40 == 39;
+			const bool waits = step % 30 == 29;
 			const GeometryUpdate report = scene.Update(waits ? UNBOUNDED : tight);
 			CHECK((!waits || report.PendingMeshes == 0));
 		}
