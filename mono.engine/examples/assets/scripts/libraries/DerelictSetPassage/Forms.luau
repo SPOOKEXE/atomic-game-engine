@@ -198,19 +198,30 @@ export type Cut = { X: number, Y: number, W: number, H: number }
 -- Every mesh waits a tick or two for the engine to take its geometry, so they are started
 -- together and waited for once, with `Ready`.
 local waiting = 0
+local fault: string? = nil
 
+-- Runs `give` beside the others. It answers whether it went well.
 function Forms.Start(name: string, give: () -> boolean)
 	waiting += 1
 	task.spawn(function()
-		local taken = give()
+		local fine, answer = pcall(give)
+		if fault == nil and not (fine and answer) then
+			fault = if fine then `{name}: the geometry was refused` else `{name}: {answer}`
+		end
 		waiting -= 1
-		assert(taken, `{name}: the geometry was refused`)
 	end)
 end
 
+-- Waits for all that was started, and throws the first fault among them. A fault in a thread
+-- of its own would reach nobody, and the film has a grey set for a build that throws.
 function Forms.Ready()
 	while waiting > 0 do
 		task.wait()
+	end
+	local first = fault
+	fault = nil
+	if first ~= nil then
+		error(first, 0)
 	end
 end
 

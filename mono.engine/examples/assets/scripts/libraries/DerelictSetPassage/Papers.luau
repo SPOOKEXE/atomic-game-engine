@@ -117,11 +117,22 @@ function Papers.Material(): Material
 					)
 				end
 				local a, b = at(stroke[index]), at(stroke[index + 1])
-				for thick = 0, math.max(math.floor(height / 14), 1) do
+				for thick = 0, math.max(math.floor(height / 9), 2) do
 					image:DrawLine(a + Vector2.new(thick, 0), b + Vector2.new(thick, 0), colour, 0.15)
 					image:DrawLine(a + Vector2.new(0, thick), b + Vector2.new(0, thick), colour, 0.15)
 				end
 			end
+		end
+	end
+
+	-- A line with a width. The picture has no smaller copies of itself, so on a sheet across the
+	-- corridor anything thinner than some four pixels is lost.
+	local function rule(a: Vector2, b: Vector2, colour: Color3, wide: number)
+		local side = Vector2.new(a.Y - b.Y, b.X - a.X)
+		side = if side.Magnitude > 0 then side.Unit else Vector2.xAxis
+		for step = 0, wide * 2 do
+			local shift = side * (step / 2 - wide / 2)
+			image:DrawLine(a + shift, b + shift, colour, 0.1)
 		end
 	end
 
@@ -184,61 +195,53 @@ function Papers.Material(): Material
 
 	-- The ring from above, with its spokes, its measures and a block of small print.
 	local plan = PLACES.Plan
-	local blue = Color3.fromRGB(58, 66, 84)
-	write(plan, 26, 56, "KR-209 HALCYON", 26, blue)
-	write(plan, 26, 82, "RING B / DECK 2", 14, blue)
-	local middle = v(plan[1] + 210, plan[2] + 270)
-	for _, radius in { 168, 164, 140, 136, 44, 40, 14 } do
-		local last: Vector2? = nil
-		for step = 0, 96 do
-			local angle = step / 96 * math.pi * 2
-			local at = middle + v(math.cos(angle), math.sin(angle)) * radius
-			if last ~= nil then
-				image:DrawLine(last, at, blue, 0.2)
-			end
-			last = at
+	local blue, red = Color3.fromRGB(48, 56, 78), Color3.fromRGB(168, 44, 36)
+	write(plan, 26, 64, "KR-209", 46, blue)
+	write(plan, 26, 100, "RING B  DECK 2", 22, blue)
+	local middle = v(plan[1] + 210, plan[2] + 290)
+	for _, one in { { 166, 5 }, { 134, 3 }, { 46, 4 } } do
+		for step = 0, 71 do
+			local a, b = step / 72 * math.pi * 2, (step + 1) / 72 * math.pi * 2
+			rule(middle + v(math.cos(a), math.sin(a)) * one[1], middle + v(math.cos(b), math.sin(b)) * one[1], blue, one[2])
 		end
 	end
-	for spoke = 0, 47 do
-		local angle = spoke / 48 * math.pi * 2
+	for spoke = 0, 23 do
+		local angle = spoke / 24 * math.pi * 2
 		local out = v(math.cos(angle), math.sin(angle))
-		image:DrawLine(middle + out * 140, middle + out * 164, blue, 0.35)
-		if spoke % 8 == 3 then
-			image:DrawLine(middle + out * 44 + v(-out.Y, out.X) * 5, middle + out * 136 + v(-out.Y, out.X) * 5, blue, 0.2)
-			image:DrawLine(middle + out * 44 - v(-out.Y, out.X) * 5, middle + out * 136 - v(-out.Y, out.X) * 5, blue, 0.2)
+		rule(middle + out * 134, middle + out * 166, blue, 2)
+		if spoke % 4 == 1 then
+			rule(middle + out * 46, middle + out * 134, blue, 6)
 		end
 	end
-	image:DrawLine(middle + v(100, -130), middle + v(196, -190), Color3.fromRGB(168, 44, 36), 0)
-	write(plan, 330, 74, "HERE", 18, Color3.fromRGB(168, 44, 36), 1.5)
-	for row = 0, 11 do
-		local long = dice:NextNumber(90, 176)
+	rule(middle + v(104, -124), middle + v(150, -196), red, 4)
+	write(plan, 320, 84, "HERE", 30, red, 1.5)
+	for row = 0, 6 do
 		for word = 0, 1 do
-			local x = plan[1] + 26 + word * 204
-			image:DrawLine(v(x, plan[2] + 462 + row * 10), v(x + long, plan[2] + 462 + row * 10), blue, 0.35)
+			local x, y = plan[1] + 26 + word * 204, plan[2] + 484 + row * 14
+			rule(v(x, y), v(x + dice:NextNumber(90, 176), y), blue, 4)
 		end
 	end
-	write(plan, 372, 588, "B2", 24, blue)
 
 	local roster = PLACES.Roster
 	write(roster, 34, 48, "DUTY LIST", 24, INK)
 	for row = 0, 11 do
 		local y = roster[2] + 72 + row * 27
-		image:DrawLine(v(roster[1] + 18, y), v(roster[1] + 242, y), INK, 0.3)
+		rule(v(roster[1] + 18, y), v(roster[1] + 242, y), INK, 2)
 		if row < 11 and dice:NextNumber() < 0.8 then
-			write(roster, 26, y - roster[2] + 21, ({ "OKORO", "LIND", "VARGA", "SATO", "BREN", "ILIC", "MOSS", "TARN", "OKORO", "LIND", "SATO" })[row + 1], 12, Color3.fromRGB(56, 60, 96), 1)
+			write(roster, 26, y - roster[2] + 22, ({ "OKORO", "LIND", "VARGA", "SATO", "BREN", "ILIC", "MOSS", "TARN", "OKORO", "LIND", "SATO" })[row + 1], 15, Color3.fromRGB(56, 60, 96), 1)
 		end
 	end
 	for _, x in { 18, 118, 160, 202, 242 } do
-		image:DrawLine(v(roster[1] + x, roster[2] + 72), v(roster[1] + x, roster[2] + 369), INK, 0.3)
+		rule(v(roster[1] + x, roster[2] + 72), v(roster[1] + x, roster[2] + 369), INK, 2)
 	end
 
-	write(PLACES.NoteA, 24, 58, "FILTER 3", 26, Color3.fromRGB(40, 48, 90), 2)
-	write(PLACES.NoteA, 24, 104, "STILL LEAKS", 22, Color3.fromRGB(40, 48, 90), 2)
-	write(PLACES.NoteA, 24, 150, "- V.", 22, Color3.fromRGB(40, 48, 90), 2)
+	write(PLACES.NoteA, 24, 58, "FILTER 3", 34, Color3.fromRGB(40, 48, 90), 2)
+	write(PLACES.NoteA, 24, 104, "STILL LEAKS", 23, Color3.fromRGB(40, 48, 90), 2)
+	write(PLACES.NoteA, 24, 150, "- V.", 30, Color3.fromRGB(40, 48, 90), 2)
 	local other = PLACES.NoteB
 	ring(other, v(90, 92), 46, INK, 4)
 	for row = 0, 5 do
-		image:DrawLine(v(other[1] + 156, other[2] + 48 + row * 18), v(other[1] + 156 + dice:NextNumber(60, 116), other[2] + 48 + row * 18), INK, 0.4)
+		rule(v(other[1] + 156, other[2] + 48 + row * 18), v(other[1] + 156 + dice:NextNumber(60, 116), other[2] + 48 + row * 18), INK, 5)
 	end
 	write(PLACES.Tape, 22, 42, "M. OKORO", 20, INK, 1)
 	write(PLACES.Tag, 16, 34, "HALCYON", 16, INK)

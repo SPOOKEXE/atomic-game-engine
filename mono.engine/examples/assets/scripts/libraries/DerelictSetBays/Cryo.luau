@@ -416,13 +416,13 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	-- The room is dark: one strip shines into the empty pod, one far on, and the rest is what glows
 	-- at the pods' feet.
 	lamp(parent, origin * CFrame.lookAt(v(X + 0.1, CEILING - 0.3, -0.1), v(X - 1.55, 0.95, -0.75)), "SpotLight", COLD, 6, 5, { Angle = 62, Shadows = true })
-	lamp(parent, origin * CFrame.new(X - 0.7, CEILING - 0.35, -5.6) * down, "SpotLight", COLD, 1.6, 5, { Angle = 100, Shadows = true })
+	lamp(parent, origin * CFrame.new(X - 0.7, CEILING - 0.35, -5.6) * down, "SpotLight", COLD, 1.6, 5, { Angle = 100 })
 	for step = 0, 2 do
 		lamp(parent, origin * CFrame.new(X - 0.9, 0.2, 0.7 - step * 2.7), "PointLight", ICY, 0.55, 1.9)
 		lamp(parent, origin * CFrame.new(X + 0.9, 0.2, -0.6 - step * 2.7), "PointLight", ICY, 0.55, 1.9)
 	end
 	lamp(parent, origin * CFrame.new(X, 1.95, LAST - 0.9), "PointLight", AMBER, 2.6, 5)
-	lamp(parent, origin * CFrame.lookAt(v(X, 1.8, LAST - 0.6), v(X, 0.2, LAST + 5)), "SpotLight", AMBER, 11, 11, { Angle = 70, Shadows = true })
+	lamp(parent, origin * CFrame.lookAt(v(X, 1.8, LAST - 0.6), v(X, 0.2, LAST + 5)), "SpotLight", AMBER, 11, 11, { Angle = 60 })
 
 	-- Two that go with the walker, or the suit is a black hole in the picture: a narrow cold one from
 	-- the ceiling at the left, too short to draw a moving disc on the pods behind, and what the frost

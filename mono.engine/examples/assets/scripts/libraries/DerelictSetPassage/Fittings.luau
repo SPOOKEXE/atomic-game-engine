@@ -153,7 +153,7 @@ local function rack(batch: Batch, bay: number)
 end
 
 -- The white hatch by the camera: a thick leaf with a wheel in its dish, a rail and plates.
-local function hatch(batch: Batch)
+local function hatch(batch: Batch, parent: Instance, origin: CFrame)
 	local near, far = Shell.Ends(0)
 	-- The wall round it.
 	local wall = Forms.Wall(true, FRONT - 0.09, near, far, 0.1, HIGH)
@@ -201,6 +201,12 @@ local function hatch(batch: Batch)
 	Mark.Label(batch, face, leaf.Width * 0.6, leaf.Height * 0.3, "CLOSE SLOWLY", { Height = 0.03, Plate = "Aluminium" })
 	Mark.Arrow(batch, "InkRed", face, leaf.Width * 0.84, leaf.Height * 0.42, 0.11, 0)
 	Mark.Warning(batch, "InkRed", face, leaf.Width * 0.32, leaf.Height * 0.2, 0.12)
+	-- What the crew left on it, on the half that the camera sees.
+	for _, sheet in {
+		{ "Tape", 0.86, 1.6, 0.17, -2 }, { "NoteA", 1.17, 1.7, 0.2, 4 }, { "Tag", 1.2, 1.5, 0.13, -1 }, { "Roster", 1.18, 1.22, 0.19, -3 }, { "NoteB", 0.72, 0.86, 0.2, 5 },
+	} do
+		pin(parent, origin, face, sheet[1] :: string, sheet[2] :: number, sheet[3] :: number, sheet[4] :: number, sheet[5] :: number)
+	end
 	-- Beside the hatch towards the camera: out of the picture, so it only has to throw light
 	-- back and stand in the visor as something.
 	local detail = batch.Detail
@@ -254,7 +260,7 @@ end
 -- Dresses the left side of a bay.
 function Fittings.Bay(batch: Batch, parent: Instance, origin: CFrame, bay: number)
 	if bay == 0 then
-		hatch(batch)
+		hatch(batch, parent, origin)
 		return
 	end
 	gap(batch, bay)

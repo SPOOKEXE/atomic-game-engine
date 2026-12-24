@@ -50,6 +50,8 @@ local shop: Shop.Shop? = nil
 -- ticks, so one that jumped at the cut would streak across the first frame.
 type Load = { Shot: number, Parts: { [BasePart]: CFrame }, Cable: BasePart, Drone: Drone.Drone, Hoist: CFrame }
 local loads: { Load } = {}
+-- What throws a shadow, and in which shots.
+local casters: { { Part: BasePart, First: number, Last: number } } = {}
 local drifting: { { Part: BasePart, From: CFrame, Way: Vector3, Spin: Vector3 } } = {}
 -- What the suit's library says, or a push of the same size without it.
 local pushed: (seconds: number) -> number = function(seconds)
@@ -162,6 +164,25 @@ local function build(parent: Instance, frame: CFrame)
 	end
 	Forms.Together(jobs)
 	touch(assert(shop).Robot)
+	local function cast(part: Instance, first: number, last: number)
+		if part:IsA("BasePart") and (part :: BasePart).CastShadow then
+			table.insert(casters, { Part = part :: BasePart, First = first, Last = last })
+		end
+	end
+	for _, part in assert(parent:FindFirstChild("Hull")):GetDescendants() do
+		cast(part, 10, 11)
+	end
+	for _, part in assert(parent:FindFirstChild("Workshop")):GetDescendants() do
+		cast(part, 12, 13)
+	end
+	for _, load in loads do
+		cast(load.Cable, load.Shot, load.Shot)
+		for _, parts in { load.Parts, load.Drone.Parts } do
+			for part in parts do
+				cast(part, load.Shot, load.Shot)
+			end
+		end
+	end
 	local total = 0
 	local lines: { string } = {}
 	for name, count in Forms.Tally do
@@ -195,6 +216,14 @@ local function step(shot: number, seconds: number)
 		return
 	end
 	local outside = shot <= 11
+	-- A light with shadows draws all that casts them, however far off, so hull and workshop take
+	-- turns. Asked on every step, as the film turns all of them on when it comes back to this set.
+	for _, caster in casters do
+		local on = shot >= caster.First and shot <= caster.Last
+		if caster.Part.CastShadow ~= on then
+			caster.Part.CastShadow = on
+		end
+	end
 	for index, lamp in hull.Foot do
 		lamp.Enabled = outside
 		-- The second is loose and dips now and then.
@@ -287,16 +316,18 @@ local BREACH: Types.SetModule = {
 		{
 			Id = 10, Seconds = 5, Look = "BreachNight",
 			Keys = {
-				key(HULL, 0, v(1.55, 1.95, 2.9), v(2.1, 1.42, -2.3), 46, 1.5, 5),
-				key(HULL, 1, v(1.85, 1.85, 2.3), v(2.35, 1.4, -2.4), 46, 0, 4.6),
+				-- Close to the crate, with the whole hull behind the one who guides it.
+				key(HULL, 0, v(0.9, 1.2, 0.6), v(2.4, 1.35, -2.6), 48, 0, 3.2),
+				key(HULL, 1, v(1.05, 1.25, 0.3), v(2.45, 1.36, -2.6), 48, 0, 3),
 			},
 			Cues = { { At = 0, Clip = "GuideCrate", From = HULL * GUIDE } },
 		},
 		{
 			Id = 11, Seconds = 5, Look = "BreachNight",
 			Keys = {
-				key(HULL, 0, v(0.3, 1.75, 0.1), v(1.35, 1.0, -7), 50, 0, 3),
-				key(HULL, 1, v(0.2, 1.7, -2.6), v(1.75, 0.95, -10), 50, 0, 3.6),
+				-- Out over the open edge at first, then along it into the hull.
+				key(HULL, 0, v(-1.2, 1.5, -1.5), v(2.4, 1.0, -3.5), 50, 0, 2.4),
+				key(HULL, 1, v(-1.35, 1.55, -2.4), v(2.5, 0.95, -6.2), 50, 0, 3.6),
 			},
 			Cues = {
 				{ At = 0, Clip = "RailWalk", From = HULL * at(WALK_FROM), To = HULL * at(WALK_FROM - v(0, 0, PACE * WALK_SECONDS)) },
@@ -313,8 +344,9 @@ local BREACH: Types.SetModule = {
 		{
 			Id = 13, Seconds = 5, Look = "Workbench",
 			Keys = {
-				key(SHOP, 0, READ:PointToWorldSpace(v(0.28, 0.77, -0.11)), READ:PointToWorldSpace(v(-0.08, 0.44, -0.32)), 31, 9, 0.43),
-				key(SHOP, 1, READ:PointToWorldSpace(v(0.25, 0.74, -0.14)), READ:PointToWorldSpace(v(-0.06, 0.44, -0.31)), 27, 9, 0.39),
+				-- Just ahead of the visor, which from beside it would fill the picture's edge.
+				key(SHOP, 0, READ:PointToWorldSpace(v(0.28, 0.76, -0.2)), READ:PointToWorldSpace(v(-0.05, 0.44, -0.35)), 31, 12, 0.45),
+				key(SHOP, 1, READ:PointToWorldSpace(v(0.25, 0.73, -0.22)), READ:PointToWorldSpace(v(-0.045, 0.435, -0.35)), 31, 12, 0.41),
 			},
 			Cues = { { At = 0, Clip = "ReadWrist", From = SHOP * READ } },
 		},

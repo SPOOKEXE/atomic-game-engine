@@ -20,7 +20,7 @@ local Tug = {}
 local WIDE, HIGH = 576, 336
 local SCREEN = C(0, 0.235, -0.86) * CFrame.Angles(rad(-24), 0, 0)
 -- The foot of the two sticks is this far under the fist, as the astronaut's clips have it.
-local FISTS = { Left = v3(-0.25, 0.11, -0.42), Right = v3(0.25, 0.11, -0.42) }
+local FISTS = { Left = v3(-0.37, 0.25, -0.53), Right = v3(0.37, 0.25, -0.53) }
 
 -- The corners of the windscreen: sill and brow.
 local SILL, BROW = v3(1.02, 0.4, -1.32), v3(0.6, 1.3, -0.86)

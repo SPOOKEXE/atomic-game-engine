@@ -376,7 +376,7 @@ local HIPS = C(0, 0.97, 0)
 -- The flights are seen by the pilot: both sleeves on the sticks, the radar between them. True eyes
 -- would see little but knees, so the lens sits in the back of the figure and the near plane cuts
 -- the body away up to the wrists' side of the chest.
-local PILOT, CUT = v3(0, 0.45, 0.28), 0.52
+local PILOT, AHEAD, CUT = v3(0, 0.5, 0.1), v3(0, -0.23, -1), 0.4
 local Exterior: Types.SetModule = {
 	Name = "Exterior",
 	Build = build,
@@ -399,19 +399,21 @@ local Exterior: Types.SetModule = {
 		},
 		{
 			Id = 4, Seconds = 5, Look = "CockpitDay",
-			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, PILOT, PILOT + v3(0, 0, -0.015), PILOT + v3(0, -0.15, -1.14), PILOT + v3(0, -0.15, -1.14), 66, 1.1, 0),
+			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, PILOT, PILOT, PILOT + AHEAD, PILOT + AHEAD, 72, 1, 0),
 			Near = CUT,
 			Cues = { { At = 0, Clip = "Fly", From = FLIGHTS[4].From, To = FLIGHTS[4].To } },
 		},
 		{
 			Id = 5, Seconds = 5, Look = "CockpitTunnel",
-			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, PILOT, PILOT + v3(0, 0, -0.015), PILOT + v3(0, -0.15, -1.14), PILOT + v3(0, -0.12, -1.14), 66, 1.1, 0),
+			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, PILOT, PILOT, PILOT + AHEAD, PILOT + AHEAD, 72, 1, 0),
 			Near = CUT,
 			Cues = { { At = 0, Clip = "Fly", From = FLIGHTS[5].From, To = FLIGHTS[5].To } },
 		},
 		{
+			-- From below, so that the station stands over the planet's edge. The turn of the look puts
+			-- the sun on that edge in the gap between the two far rings, clear of the title.
 			Id = 14, Seconds = 10, Look = "Sunrise",
-			Keys = drift(v3(172, 34, 214), v3(180, 36, 224), v3(14, -46, 0), v3(16, -46, 0), 46, 13),
+			Keys = drift(v3(14, -88, 345), v3(26, -86, 352), v3(-12, -24, 0), v3(-6, -24, 0), 47, 14),
 		},
 	},
 }

@@ -24,8 +24,6 @@ export type Shown = {
 	Page: number?,
 }
 export type Clip = {
-	Seconds: number, -- the length of the action; most clips go on quietly after it
-	Pace: number?, -- metres a second the feet are made for
 	Places: Places,
 	Act: (time: number, at: (string) -> CFrame) -> Shown,
 }
@@ -191,7 +189,6 @@ local all: { [string]: Clip } = {}
 Clips.All = all
 
 all.Stand = {
-	Seconds = 6,
 	Places = {},
 	Act = function(time: number): Shown
 		local shift = Motion.Wander(time, 7, 0.07)
@@ -203,7 +200,6 @@ all.Stand = {
 }
 
 all.Float = {
-	Seconds = 8,
 	Places = {},
 	Act = function(time: number): Shown
 		local drift = Motion.Wander3(time, 13, 0.06)
@@ -216,7 +212,6 @@ all.Float = {
 
 -- One hand on the tether, now and then a slow pull that the body answers late.
 all.Tether = {
-	Seconds = 5,
 	Places = {
 		Line = CFrame.fromMatrix(v(0.13, 0.2, -0.45), v(-0.55, -0.32, -0.77).Unit, v(0.86, -0.32, -0.4).Unit),
 	},
@@ -251,7 +246,6 @@ all.Tether = {
 -- --- shot 3: the rail -------------------------------------------------------------------
 
 all.GripRail = {
-	Seconds = 5,
 	Places = { Rail = CFrame.new(0.2, 0.1, -0.44) },
 	Act = function(time: number, at: (string) -> CFrame): Shown
 		local rail = at("Rail")
@@ -285,23 +279,38 @@ all.GripRail = {
 
 -- --- shots 4 and 5: the cockpit -----------------------------------------------------------
 
--- How far a stick is tipped at a moment: small corrections, each put on and taken off. X is ahead
--- and back, Z is left and right. A cockpit turns its own sticks by the same.
-function Clips.Stick(clip: string, side: Rig.Side, time: number): CFrame
-	local seed = (if side == "Right" then 5 else 19) + (if clip == "FlyLean" then 7 else 0)
-	local much = if clip == "FlyLean" then 1.35 else 1
+-- One pilot's correction: tipped from second `At` on, let go `Held` seconds later.
+type Nudge = { At: number, Held: number, Ahead: number, Across: number }
+local function Nudges(seed: number): { Nudge }
 	local random = Random.new(seed)
-	local x, z = 0, 0
+	local nudges: { Nudge } = {}
 	local start = 0.2
 	for _ = 1, 14 do
 		local ahead, across = random:NextNumber(-0.1, 0.1), random:NextNumber(-0.11, 0.11)
 		local held = random:NextNumber(0.25, 0.6)
-		local on = Motion.Come((time - start) / 0.38) - Motion.Come((time - start - held) / 0.55)
-		x += ahead * on
-		z += across * on
+		table.insert(nudges, { At = start, Held = held, Ahead = ahead, Across = across })
 		start += held + random:NextNumber(0.15, 0.6)
 	end
-	return CFrame.Angles(x * much, 0, z * much)
+	return nudges
+end
+local CALM = { Much = 1, Left = Nudges(19), Right = Nudges(5) }
+local BUSY = { Much = 1.35, Left = Nudges(26), Right = Nudges(12) }
+
+-- How far a stick is tipped at a moment: small corrections, each put on and taken off. X is ahead
+-- and back, Z is left and right. A cockpit turns its own sticks by the same.
+function Clips.Stick(clip: string, side: Rig.Side, time: number): CFrame
+	local hand = if clip == "FlyLean" then BUSY else CALM
+	local x, z = 0, 0
+	for _, nudge in if side == "Right" then hand.Right else hand.Left do
+		-- The rest of them are still to come.
+		if time <= nudge.At then
+			break
+		end
+		local on = Motion.Come((time - nudge.At) / 0.38) - Motion.Come((time - nudge.At - nudge.Held) / 0.55)
+		x += nudge.Ahead * on
+		z += nudge.Across * on
+	end
+	return CFrame.Angles(x * hand.Much, 0, z * hand.Much)
 end
 
 -- Seated in a chair whose seat is under the hips, both fists on sticks.
@@ -327,12 +336,11 @@ end
 -- The fist on an upright stick: thumb up, the back of the hand outward.
 local function StickPlace(sign: number): CFrame
 	local back = v(sign, 0.22, 0.05).Unit
-	return Hand(v(sign * 0.25, 0.11, -0.42), v(-sign * 0.16, 0.05, -1), back)
+	return Hand(v(sign * 0.37, 0.25, -0.53), v(-sign * 0.16, 0.05, -1), back)
 end
 local STICKS = { LeftStick = StickPlace(-1), RightStick = StickPlace(1) }
 
 all.Fly = {
-	Seconds = 5,
 	Places = STICKS,
 	Act = Flying("Fly", function()
 		return 0
@@ -345,7 +353,6 @@ all.Fly = {
 }
 
 all.FlyLean = {
-	Seconds = 5,
 	Places = STICKS,
 	Act = Flying("FlyLean", function(time)
 		return Motion.Number(time, { { At = 0, To = 0.1 }, { At = 0.5, To = 1, Over = 2.1, Past = 0.04 }, { At = 3.8, To = 0.84, Over = 1.5 } })
@@ -361,7 +368,6 @@ all.FlyLean = {
 
 -- The photo hangs in the air, is taken at 1.95 s, brought before the visor and turned over.
 all.CatchPhoto = {
-	Seconds = 5,
 	Places = { Photo = CFrame.new(0.1, 0.47, -0.62) * CFrame.Angles(rad(-8), rad(14), rad(10)) },
 	Act = function(time: number, at: (string) -> CFrame): Shown
 		local TAKEN = 1.95
@@ -406,7 +412,6 @@ all.CatchPhoto = {
 
 -- Folds up against the lockers on the left, pushes off with hand and boot, glides out long.
 all.PushOff = {
-	Seconds = 3.3,
 	Places = { Wall = CFrame.fromMatrix(v(-0.4, 0.12, 0.05), v(0, 0.42, 0.9).Unit, v(1, 0, 0)) },
 	Act = function(time: number, at: (string) -> CFrame): Shown
 		local gather = Motion.Number(time, { { At = 0, To = 0.55 }, { At = 0, To = 1, Over = 0.55 }, { At = 0.62, To = 0, Over = 0.7 } })
@@ -466,7 +471,6 @@ function Clips.Pulled(time: number): number
 end
 
 all.PullModule = {
-	Seconds = 6.7,
 	Places = {
 		Handle = CFrame.new(0.1, 0.3, -0.56),
 		Brace = CFrame.fromMatrix(v(-0.29, 0.47, -0.59), v(0.98, -0.2, 0).Unit, v(0, 0, 1)),
@@ -578,8 +582,6 @@ local RAIL_GAIT = { Pace = 0.72, Cycle = 1.3, Lift = 0.06, Heavy = 0.85, Wide = 
 
 -- Walks in, sweeps the light over a pod on the right, then settles it on the door ahead.
 all.TorchWalk = {
-	Seconds = 6.7,
-	Pace = TORCH_GAIT.Pace,
 	Places = { Pod = CFrame.new(1.5, 0.15, -2.4), Door = CFrame.new(0.1, 0.35, -7) },
 	Act = function(time: number, at: (string) -> CFrame): Shown
 		local walked, leftLeg, rightLeg, turn = Walk(time, TORCH_GAIT)
@@ -621,8 +623,6 @@ all.TorchWalk = {
 
 -- Magnet boots along a rail on the right: the hand slides on, grips, and the body passes it.
 all.RailWalk = {
-	Seconds = 5,
-	Pace = RAIL_GAIT.Pace,
 	Places = { Rail = CFrame.new(0.37, 0.06, -0.2) * CFrame.Angles(0, rad(90), 0) },
 	Act = function(time: number, at: (string) -> CFrame): Shown
 		local walked, leftLeg, rightLeg, turn = Walk(time, RAIL_GAIT)
@@ -677,7 +677,6 @@ function Clips.Pushed(time: number): number
 end
 
 all.GuideCrate = {
-	Seconds = 5,
 	Places = {
 		Rail = CFrame.new(-0.36, 0.1, -0.2) * CFrame.Angles(0, rad(-90), 0),
 		Crate = CFrame.fromMatrix(v(0.26, 0.4, -0.5), v(1, 0, 0), v(0, 0, 1)),
@@ -729,7 +728,6 @@ all.GuideCrate = {
 Clips.CHIP_IN = 3.15
 
 all.FitChip = {
-	Seconds = 6.6,
 	Places = {
 		-- Where the chip ends up: X along its long side, Z toward the astronaut's thumb.
 		Slot = CFrame.new(0.03, 0.17, -0.47) * CFrame.Angles(0, 0, rad(180)),
@@ -787,7 +785,6 @@ Clips.TAP = 3.05
 
 local wristSolved: Rig.Solved = { Frames = {}, Flex = {}, Missed = 0 }
 all.ReadWrist = {
-	Seconds = 5,
 	Places = {},
 	Act = function(time: number): Shown
 		local up = Motion.Number(time, { { At = 0, To = 0 }, { At = 0.1, To = 1, Over = 1.35, Past = 0.03 } })

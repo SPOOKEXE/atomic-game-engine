@@ -18,8 +18,8 @@ local Shell = require(script.Shell)
 
 local v = Vector3.new
 
--- The bays the camera passes are made one by one. Further on three of them stand twice.
-local NEAR, REPEAT = 2, 3
+-- The last bay the camera comes near to; those after it are made coarser.
+local NEAR = 2
 -- Where the left hand pushes off, and the hips above it.
 local PUSH = CFrame.new(-0.76, 1.08, -1.85)
 
@@ -50,7 +50,8 @@ end
 local beacon: Part? = nil
 local home = CFrame.identity
 
-local function lamp(parent: Instance, name: string, at: Vector3, colour: Color3, brightness: number, range: number): Part
+-- An unseen part at `at` that carries a light.
+local function holder(parent: Instance, name: string, at: Vector3, light: Light): Part
 	local part = Instance.new("Part")
 	part.Name = name
 	part.Size = Vector3.one * 0.02
@@ -59,13 +60,17 @@ local function lamp(parent: Instance, name: string, at: Vector3, colour: Color3,
 	part.Anchored = true
 	part.CanCollide, part.CastShadow = false, false
 	part.Parent = parent
+	light.Parent = part
+	return part
+end
+
+local function lamp(parent: Instance, name: string, at: Vector3, colour: Color3, brightness: number, range: number)
 	local light = Instance.new("PointLight")
 	light.Color = colour
 	light.Brightness = brightness
 	light.Range = range
 	light.Shadows = false
-	light.Parent = part
-	return part
+	holder(parent, name, at, light)
 end
 
 local function build(parent: Instance, origin: CFrame)
@@ -77,8 +82,7 @@ local function build(parent: Instance, origin: CFrame)
 		table.insert(work, { Batch = batch, Parent = parent, Origin = origin * CFrame.new(shift), Options = { Name = name } })
 		after[#work] = then_ or function() end
 	end
-	-- Bays from `first` to `last`; `again` metres further on they stand once more.
-	local function bays(first: number, last: number, detail: number, name: string, again: number)
+	local function bays(first: number, last: number, detail: number, name: string)
 		local batch, straps = Kit.Batch(detail, 60 + first), Kit.Batch(detail, 70 + first)
 		for bay = first, last do
 			Shell.Bay(batch, straps, bay)
@@ -93,15 +97,9 @@ local function build(parent: Instance, origin: CFrame)
 				lamp(parent, "RedLamp", at, Color3.fromRGB(255, 34, 20), 0.55, 1.5)
 			end
 		end
-		local function twice(parts: { [string]: MeshPart })
-			if again > 0 then
-				Shell.Again(parts, parent, v(0, 0, -again))
-			end
-		end
-		put(batch, name, Vector3.zero, twice)
+		put(batch, name, Vector3.zero)
 		put(straps, name .. "Straps", Vector3.zero, function(parts)
 			Kit.Apply(parts.Cloth, "Cloth", { Tint = Color3.fromRGB(190, 58, 26) })
-			twice(parts)
 		end)
 		task.wait()
 	end
@@ -116,8 +114,8 @@ local function build(parent: Instance, origin: CFrame)
 		end)
 	end
 
-	bays(0, NEAR, 1, "Near", 0)
-	bays(NEAR + 1, NEAR + REPEAT, 0.5, "Far", Plan.Bay * REPEAT)
+	bays(0, NEAR, 1, "Near")
+	bays(NEAR + 1, Plan.Doors - 1, 0.5, "Far")
 	doors(0, NEAR, 1, "Door")
 	doors(NEAR + 1, Plan.Doors - 1, 0.5, "FarDoor")
 	local room = Kit.Batch(0.25, 90)
@@ -135,15 +133,10 @@ local function build(parent: Instance, origin: CFrame)
 	end
 	lamp(parent, "Fill", v(-0.5, 2.15, 3.5), Color3.fromRGB(255, 226, 192), 1, 4.5)
 	local far = -Plan.Bay * (Plan.Doors - 1)
-	lamp(parent, "RoomCold", v(-1.1, 1.7, far - 1.6), Color3.fromRGB(176, 214, 255), 4, 6)
-	lamp(parent, "RoomWarm", v(1.2, 1.6, far - 2.2), Color3.fromRGB(255, 190, 110), 4, 6)
+	lamp(parent, "RoomCold", v(-0.7, 1.9, far - 1.5), Color3.fromRGB(186, 218, 255), 12, 7)
+	lamp(parent, "RoomWarm", v(1.4, 1.2, far - 2), Color3.fromRGB(255, 196, 124), 4, 4)
 
 	-- The lamp that turns, on the bulkhead of the first doorway.
-	local turning = lamp(parent, "Beacon", v(-1.24, 1.98, -Plan.Bay + 0.33), Color3.new(), 0, 0.1)
-	local old = turning:FindFirstChildOfClass("PointLight")
-	if old ~= nil then
-		old:Destroy()
-	end
 	local spot = Instance.new("SpotLight")
 	spot.Color = Color3.fromRGB(255, 34, 20)
 	spot.Angle = 80
@@ -151,20 +144,26 @@ local function build(parent: Instance, origin: CFrame)
 	spot.Brightness = 5
 	spot.Shadows = true
 	spot.Face = Enum.NormalId.Front
-	spot.Parent = turning
-	beacon = turning
+	beacon = holder(parent, "Beacon", v(-1.24, 1.98, -Plan.Bay + 0.33), spot)
 
-	Beams.Build(parent, origin)
-	Forms.Ready()
-
+	-- Without the astronaut, or with a broken one, the passage stands all the same.
 	local astronaut = script.Parent:FindFirstChild("DerelictAstronaut")
 	if astronaut ~= nil then
-		local places = (require(astronaut :: any) :: any).Places
-		-- The palm lies on the third locker, fingers up and ahead.
-		local palm = CFrame.fromMatrix(v(-1.146, PUSH.Y + 0.12, PUSH.Z + 0.05), v(0, 0.42, 0.9).Unit, Vector3.xAxis)
-		places("PushOff", { Wall = origin * palm })
-		places("CatchPhoto", { Photo = origin * PICTURE })
+		local fine, problem = pcall(function()
+			local places = (require(astronaut :: any) :: any).Places
+			-- The palm lies on the third locker, fingers up and ahead.
+			local palm = CFrame.fromMatrix(v(-1.146, PUSH.Y + 0.12, PUSH.Z + 0.05), v(0, 0.42, 0.9).Unit, Vector3.xAxis)
+			places("PushOff", { Wall = origin * palm })
+			places("CatchPhoto", { Photo = origin * PICTURE })
+		end)
+		if not fine then
+			warn(`Derelict: the passage has no astronaut to place: {problem}`)
+		end
 	end
+
+	Forms.Ready()
+	-- Last, because the pass lives in Lighting: it must not outlive a build that failed.
+	Beams.Build(parent, origin)
 end
 
 local function step(shot: number, seconds: number)
@@ -193,9 +192,9 @@ local SET: Types.SetModule = {
 		{
 			Id = 6, Seconds = 5, Look = "PassageSun",
 			Keys = {
-				{ At = 0, Eye = v(-0.36, 1.6, 3.02), Aim = v(0.06, 1.42, 1.3), Fov = 52, Roll = 6, Focus = 1.1 },
-				{ At = 0.45, Eye = v(-0.32, 1.57, 2.88), Aim = v(0.1, 1.42, 1.2), Fov = 52, Roll = 4, Focus = 0.95 },
-				{ At = 1, Eye = v(-0.27, 1.55, 2.76), Aim = v(0.16, 1.45, 1.1), Fov = 52, Roll = 2, Focus = 1 },
+				{ At = 0, Eye = v(-0.36, 1.6, 3.02), Aim = v(-0.05, 1.42, 1.3), Fov = 52, Roll = 6, Focus = 1.1 },
+				{ At = 0.45, Eye = v(-0.32, 1.57, 2.88), Aim = v(-0.01, 1.42, 1.2), Fov = 52, Roll = 4, Focus = 0.95 },
+				{ At = 1, Eye = v(-0.27, 1.55, 2.76), Aim = v(0.05, 1.45, 1.1), Fov = 52, Roll = 2, Focus = 1 },
 			},
 			Cues = {
 				{ At = 0, Clip = "CatchPhoto", From = CATCH + v(0.16, -0.05, 0.02), To = CATCH + v(0.1, -0.03, 0.0) },
