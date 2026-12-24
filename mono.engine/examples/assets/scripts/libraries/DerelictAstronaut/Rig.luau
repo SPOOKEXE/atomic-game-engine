@@ -356,6 +356,14 @@ local function Trace(number: number, bends: { number }): { Vector3 }
 	return points
 end
 
+-- The middle of a right fingertip's round end for some bends, in the hand's frame, and its radius.
+function Rig.Tip(number: number, bends: { number }): (Vector3, number)
+	local finger = Rig.FINGERS[number]
+	local points = Trace(number, bends)
+	local round_ = finger.Radii[4]
+	return points[9] + (points[8] - points[9]).Unit * round_ * 0.55, round_
+end
+
 -- Lowers `cost` by stepping one bend at a time, with a smaller step each round.
 local function Settle(bends: { number }, low: { number }, high: { number }, cost: ({ number }) -> number): { number }
 	local best = cost(bends)
@@ -390,15 +398,16 @@ local function ThumbRound(radius: number): { number }
 	return Settle({ 0.3, 0.4, 0.4, 0 }, { -0.5, 0, 0, -1.1 }, { 1.2, 1.1, 1.2, 1.1 }, function(bends)
 		local points = Trace(1, bends)
 		local total = (points[9] - goal).Magnitude ^ 2 * 4
-		for _, point in points do
+		for number, point in points do
 			local off = (point - Rig.GRIP) * Vector3.new(0, 1, 1)
-			total += math.max(clear - off.Magnitude, 0) ^ 2 * 30
+			local bone = (number - 1) // 3 + 1
+			total += math.max(radius + finger.Radii[bone + 1] - off.Magnitude, 0) ^ 2 * 60
 		end
 		return total + (bends[2] - bends[3]) ^ 2 * 2e-5
 	end)
 end
 
--- Thumb, index and middle finger meeting on a thing `gap` metres thick, the rest half closed.
+-- Thumb, index and middle finger meeting on a thing `gap` metres thick, the other two tucked away.
 -- `Rig.PINCH` is where they meet, in the hand's frame.
 Rig.PINCH = Vector3.new(-0.026, -0.058, -0.122)
 -- A thing between the fingers: Z looks at the thumb and Y away from the hand.
@@ -408,29 +417,84 @@ Rig.PINCHED = CFrame.fromMatrix(
 	Vector3.new(0, -0.89, -0.456),
 	Vector3.new(0, -0.456, 0.89)
 )
--- The palm laid flat on a thing: Y is out of the back of the hand.
-Rig.PALM = CFrame.new(0, -0.024, -0.075)
+-- The palm laid flat on a thing: Y is out of the back of the hand. The heel of the thumb gives 4 mm.
+Rig.PALM = CFrame.new(0, -0.04, -0.075)
+-- The bends that lay the pads of all fingers on the thing under the palm.
+function Rig.Pressed(): Fingers
+	local bends: Fingers = {}
+	local ground = Rig.PALM.Y
+	for number = 1, 5 do
+		local radii = Rig.FINGERS[number].Radii
+		local thumb = number == 1
+		bends[number] = Settle(
+			if thumb then { 0, 0.1, 0.1, 0.3 } else { 0.15, 0.15, 0 },
+			{ -0.5, -0.1, -0.35, -0.6 },
+			{ 0.8, 0.8, 0.6, 0.6 },
+			function(try)
+				local points = Trace(number, try)
+				local tip = points[9].Y - radii[4] * 0.9 - ground
+				local joint = points[6].Y - radii[3] * 0.95 - ground
+				-- The joint before the last stands a little off, as the fingers are arched.
+				local total = tip * tip + (joint - (if thumb then 0 else 0.003)) ^ 2
+				return total + (try[1] * try[1] + try[2] * try[2] + try[3] * try[3]) * 1e-7 + (if thumb then (try[4] - 0.35) ^ 2 * 1e-6 else 0)
+			end
+		)
+	end
+	return bends
+end
 function Rig.Pinched(gap: number): Fingers
 	local bends: Fingers = {}
 	for number = 1, 3 do
 		local finger = Rig.FINGERS[number]
-		local pad = finger.Radii[4] * 0.9 + gap / 2
+		local pad = finger.Radii[4] * 0.96 + gap / 2
 		-- The thumb comes from the palm's side, the fingers from the far side.
 		local side = if number == 1 then Vector3.new(0, -0.45, 0.89) else Vector3.new(0, 0.5, -0.86)
-		local across = if number == 3 then Vector3.new(0.016, 0.002, 0) else Vector3.zero
+		local across = Vector3.new(0.018, 0.002, 0) * math.max(number - 2, 0)
 		local goal = Rig.PINCH + side * pad + across
 		bends[number] = Settle(
 			if number == 1 then { 0.3, 0.3, 0.3, 0 } else { 0.6, 0.6, 0.4 },
 			{ -0.5, 0, 0, -1.1 },
 			{ 1.4, 1.5, 1.1, 1.1 },
 			function(try)
-				local points = Trace(number, try)
-				return (points[9] - goal).Magnitude ^ 2 + (try[2] - try[3] - 0.15) ^ 2 * 1e-6
+				return ((Rig.Tip(number, try)) - goal).Magnitude ^ 2 + (try[2] - try[3] - 0.15) ^ 2 * 1e-6
 			end
 		)
 	end
-	bends[4] = { 0.75, 0.85, 0.5 }
-	bends[5] = { 0.85, 0.9, 0.5 }
+	bends[4] = { 1.15, 1.35, 0.7 }
+	bends[5] = { 1.25, 1.35, 0.7 }
+	return bends
+end
+
+-- A sheet of paper held up out of the hand, so that the forearm comes from under it: the thumb on
+-- its face and long fingers behind it. Z looks at the thumb and Y up the sheet, away from the hand.
+local LEAN = math.rad(11)
+Rig.SHEET = CFrame.fromMatrix(
+	Vector3.new(-0.026, -0.037, -0.128),
+	Vector3.new(0, -math.sin(LEAN), -math.cos(LEAN)):Cross(Vector3.new(0, -math.cos(LEAN), math.sin(LEAN))),
+	Vector3.new(0, -math.sin(LEAN), -math.cos(LEAN)),
+	Vector3.new(0, -math.cos(LEAN), math.sin(LEAN))
+)
+-- The bends that lay the last bone of every finger along the back of the sheet, the thumb before it.
+function Rig.Sheet(): Fingers
+	local bends: Fingers = {}
+	for number = 1, 5 do
+		local radii = Rig.FINGERS[number].Radii
+		local thumb = number == 1
+		bends[number] = Settle(
+			if thumb then { 0.3, 0.3, 0.3, 0 } else { 0.3, 0.3, 0.2 },
+			{ -0.5, 0, 0, -1.1 },
+			{ 1.4, 1.5, 1.1, 1.1 },
+			function(try)
+				local tip = Rig.SHEET:PointToObjectSpace((Rig.Tip(number, try)))
+				if thumb then
+					return (tip - Vector3.new(0, 0, radii[4] * 0.96)).Magnitude ^ 2 + (try[2] - try[3] - 0.15) ^ 2 * 1e-6
+				end
+				-- The joint before the last stands off a little more, as the finger is arched.
+				local joint = Rig.SHEET:PointToObjectSpace(Trace(number, try)[6])
+				return (tip.Z + radii[4] * 0.96) ^ 2 + (joint.Z + radii[3] + 0.003) ^ 2 + (try[1] ^ 2 + try[2] ^ 2) * 1e-7
+			end
+		)
+	end
 	return bends
 end
 
@@ -472,15 +536,17 @@ function Rig.Closed(radius: number): Fingers
 	return bends
 end
 
--- Bends part of the way from `a` to `b`.
+-- Bends part of the way from `a` to `b`, the thumb's swing with them.
 function Rig.Between(a: Fingers, b: Fingers, share: number): Fingers
 	local mixed: Fingers = {}
 	for number = 1, 5 do
 		local from, to = a[number], b[number]
+		local swing = from[4] or 0
 		mixed[number] = {
 			from[1] + (to[1] - from[1]) * share,
 			from[2] + (to[2] - from[2]) * share,
 			from[3] + (to[3] - from[3]) * share,
+			swing + ((to[4] or 0) - swing) * share,
 		}
 	end
 	return mixed

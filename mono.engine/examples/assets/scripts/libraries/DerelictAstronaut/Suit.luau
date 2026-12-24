@@ -41,6 +41,10 @@ local SOURCE = [[
 #pragma parameter float torch = 0
 #pragma parameter float page = 0
 #pragma parameter float painted = 1
+#pragma parameter float roomKind = 0
+#pragma parameter vec3 roomX = 1, 0, 0
+#pragma parameter vec3 roomZ = 0, 0, 1
+#pragma parameter vec4 heldAhead = 0, 0, -1, 0
 #pragma texture screen
 
 const int CLOTH = 0, ORANGE = 1, GLOVE = 2, RUBBER = 3, BLUE = 4, STEEL = 5, SHELL = 6, VISOR = 7;
@@ -184,17 +188,111 @@ float Scratches(vec3 p) {
 	return smoothstep(0.80, 0.95, max(n, m)) * smoothstep(0.35, 0.7, LookNoise(p * 40.0));
 }
 
-// A room for the visor to mirror where no ray brings the real one: a dark floor, a soft horizon with
-// shapes on it, and two broken rows of lamps on a ceiling. `way` is where the mirrored look goes.
-float PaintedRoom(vec3 way) {
-	float shapes = 0.7 + 0.6 * LookNoise(way * vec3(4.0, 1.5, 4.0) + 2.3);
-	float floor_ = mix(0.10, 0.42, smoothstep(-0.8, -0.03, way.y));
-	float above = mix(1.05, 0.20, smoothstep(0.0, 0.65, way.y));
-	float room = mix(floor_, above * shapes, smoothstep(-0.07, 0.06, way.y));
-	vec2 ceiling = way.xz / max(way.y, 0.12);
-	float row = 1.0 - smoothstep(0.03, 0.17, abs(abs(ceiling.x + 0.22) - 0.75));
-	float lit = smoothstep(0.10, 0.18, abs(fract(ceiling.y * 0.42 + 0.2) - 0.5));
-	return room + 4.0 * row * lit * smoothstep(0.24, 0.46, way.y);
+// How far a place on a box is from the nearest edge of the face it is on. `half_` is half its size.
+float FromEdge(vec3 p, vec3 half_) {
+	vec3 off = half_ - abs(p);
+	return max(min(off.x, off.y), min(max(off.x, off.y), off.z));
+}
+
+// 1 where the edge of a hard box is rubbed bare: ragged, wider on a big box, gone in places.
+float Bare(vec3 p, vec3 half_) {
+	float thin = min(half_.x, min(half_.y, half_.z));
+	if (thin < 0.0008) return 0.0;
+	float reach = clamp(thin * 0.33, 0.0004, 0.0065);
+	float ragged = LookNoise(p * 0.3 / reach + 6.3) * 0.7 + LookNoise(p * 1.4 / reach + 1.9) * 0.45;
+	return 1.0 - smoothstep(0.75, 1.0, FromEdge(p, half_) / (reach * max(ragged * 2.6 - 0.45, 0.02)));
+}
+
+// 1 inside an upright box about the origin, with an edge `soft` wide.
+float Pane(vec2 at, vec2 half_, float soft) {
+	vec2 q = smoothstep(-vec2(soft), vec2(soft), half_ - abs(at));
+	return q.x * q.y;
+}
+
+// The passage of the station round a head that floats in it, as `DerelictSetPassage` builds it:
+// windows on +X with the sun behind them, its patches on the lockers across, lamps on the ceiling,
+// a dark frame every three metres and a bright room at the far end of -Z.
+float Passage(vec3 way) {
+	vec3 head = vec3(0.55, 1.6, 1.7);
+	vec3 wall = (mix(vec3(-1.15, 0.0, -40.0), vec3(1.55, 2.5, 4.6), step(0.0, way)) - head) / (way + (step(0.0, way) * 2.0 - 1.0) * 1e-4);
+	float far = min(wall.x, min(wall.y, wall.z));
+	vec3 at = head + way * far;
+	float bay = (fract(at.z / 3.0) - 0.5) * 3.0;
+	float soft = 0.03 + 0.03 * far;
+	float seen;
+	if (far == wall.x && way.x > 0.0) {
+		float bars = smoothstep(0.02, 0.02 + soft, abs(abs(bay) - 0.21));
+		seen = 0.40 + 8.0 * Pane(vec2(bay, at.y - 1.74), vec2(0.62, 0.19), soft) * (0.35 + 0.65 * bars);
+	} else if (far == wall.x) {
+		float doors = smoothstep(0.0, 0.05 + soft, abs(fract(at.z / 0.42) - 0.5));
+		seen = 0.20 * (0.5 + 0.5 * doors) + 4.5 * Pane(vec2(bay + 0.68, at.y - 0.88), vec2(0.60, 0.19), soft);
+	} else if (far == wall.y) {
+		seen = way.y > 0.0 ? 0.16 + 3.4 * Pane(vec2(at.x, bay), vec2(0.16, 0.5), soft) : 0.13;
+	} else {
+		seen = 0.18 + 0.16 * LookNoise(at * 5.0);
+	}
+	if (far != wall.z) seen *= 0.2 + 0.8 * smoothstep(0.14, 0.18 + soft, 1.5 - abs(bay));
+	return mix(seen, 1.1, smoothstep(7.0, 17.0, far));
+}
+
+// Outside the station: the planet under the horizon and the sky over it, with the hull toward +Z.
+// By day the sea and clouds are bright and the hull is lit. By night there are towns, the green and
+// red of the aurora over the edge of the planet, and lamps on the hull.
+vec3 Orbit(vec3 way, bool night) {
+	float over = way.y + 0.339;
+	vec3 sky = vec3(0.0), ground;
+	if (night) {
+		float curtain = 0.45 + 0.9 * LookNoise(vec3(way.xz * 7.0, 2.0));
+		sky = vec3(0.10, 1.5, 0.62) * Bump((over - 0.07) / 0.065) * curtain + vec3(0.75, 0.10, 0.5) * Bump((over - 0.24) / 0.14) * 0.5 * curtain;
+		vec2 map = way.xz / max(-way.y, 0.2);
+		float towns = smoothstep(0.62, 0.80, LookNoise(vec3(map * 15.0, 3.0))) * smoothstep(0.35, 0.6, LookNoise(vec3(map * 4.0, 8.0)));
+		ground = vec3(0.02, 0.10, 0.17) + vec3(2.6, 1.7, 0.7) * towns;
+	} else {
+		float cloud = smoothstep(0.42, 0.68, LookFbm(vec3(way.xz / max(-way.y, 0.2) * 3.0, 1.0)));
+		ground = mix(vec3(0.12, 0.30, 0.62), vec3(1.15), cloud * 0.8) + vec3(0.3, 0.6, 1.0) * Bump(over / 0.04);
+	}
+	vec3 seen = mix(ground, sky, smoothstep(-0.02, 0.02, over));
+	// The hull fills most of one side, in rings along it.
+	float hull = smoothstep(0.30, 0.38, way.z) * smoothstep(-0.62, -0.50, way.y);
+	vec2 on = vec2(way.x / max(way.z, 0.2), way.y / max(way.z, 0.2));
+	float ribs = smoothstep(0.05, 0.2, abs(fract(on.x * 2.2) - 0.5));
+	vec3 plate = vec3(night ? 0.10 : 0.85) * (0.45 + 0.55 * ribs) * (0.7 + 0.6 * LookNoise(vec3(on * 6.0, 4.0)));
+	if (night) plate += vec3(4.5, 2.7, 1.0) * Pane(vec2(fract(on.x * 1.1) - 0.5, on.y + 0.35), vec2(0.07, 0.05), 0.03);
+	return mix(seen, plate, hull);
+}
+
+// What the gold visor and the glass on the wrist mirror where no ray brings the real room. `way` is
+// where the mirrored look goes, in the world. `roomKind` is 0 for any room (a dark floor, a soft horizon
+// with shapes on it, two broken rows of lamps on a ceiling), 1 for the passage, 2 and 3 for outside
+// by day and by night; its axes are `roomX` and `roomZ`. `heldAhead` is the way to a thing held before the
+// glass and half its height at a distance of 1: the back of a picture inside, a crate outside.
+vec3 PaintedRoom(vec3 way) {
+	vec3 roomY = cross(roomZ, roomX);
+	vec3 in_ = vec3(dot(way, roomX), dot(way, roomY), dot(way, roomZ));
+	vec3 seen;
+	if (roomKind > 1.5) {
+		seen = Orbit(in_, roomKind > 2.5);
+	} else if (roomKind > 0.5) {
+		seen = vec3(1.0, 0.97, 0.90) * Passage(in_);
+	} else {
+		float shapes = 0.7 + 0.6 * LookNoise(way * vec3(4.0, 1.5, 4.0) + 2.3);
+		float floor_ = mix(0.10, 0.42, smoothstep(-0.8, -0.03, way.y));
+		float above = mix(1.05, 0.20, smoothstep(0.0, 0.65, way.y));
+		float plain = mix(floor_, above * shapes, smoothstep(-0.07, 0.06, way.y));
+		vec2 ceiling = way.xz / max(way.y, 0.12);
+		float row = 1.0 - smoothstep(0.03, 0.17, abs(abs(ceiling.x + 0.22) - 0.75));
+		float lit = smoothstep(0.10, 0.18, abs(fract(ceiling.y * 0.42 + 0.2) - 0.5));
+		seen = vec3(plain + 4.0 * row * lit * smoothstep(0.24, 0.46, way.y));
+	}
+	float ahead = dot(way, heldAhead.xyz);
+	if (heldAhead.w > 0.0 && ahead > 0.1) {
+		vec3 off = way / ahead - heldAhead.xyz;
+		vec2 at = vec2(dot(off, normalize(cross(roomY, heldAhead.xyz))), dot(off, roomY)) / heldAhead.w;
+		vec3 thing = roomKind > 1.5 ? mix(vec3(0.02), vec3(0.62, 0.36, 0.03), Pane(at, vec2(1.0, 0.72), 0.05)) : vec3(1.45, 1.40, 1.26);
+		seen = mix(seen, thing, Pane(at, vec2(1.35, 1.0), 0.07));
+	}
+	// Under the glass is the wearer's own bright chest.
+	return mix(seen, vec3(0.34), smoothstep(0.80, 0.94, -in_.y));
 }
 
 // The wrist picture, averaged over the pixel: a script's image has no smaller copies of itself. Its
@@ -221,6 +319,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec3 p = i.Attributes[1].xyz;
 	// How far off the seams that run along the limb and round it, below 0 on one side of them.
 	vec2 seams = vec2(i.Attributes[1].w, i.MeshUV.x);
+	// A hard box has half its size in the same three numbers.
+	bool boxed = kind != CLOTH && kind != ORANGE && fold > 0.0;
+	float bare = boxed ? Bare(p, vec3(seams, fold)) : 0.0;
 
 	// The turn from uncut cloth to the world, from how both change over the screen.
 	vec3 clothX = dFdx(p), clothY = dFdy(p), worldX = dFdx(i.WorldPosition), worldY = dFdy(i.WorldPosition);
@@ -313,22 +414,38 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float facing = clamp(dot(i.Normal, i.View), 0.0, 1.0);
 		float rim = pow(1.0 - facing, 3.0);
 		vec3 around = max(lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * 0.5 + lighting.Direct.rgb * 0.03, vec3(0.012));
-		float room = PaintedRoom(reflect(-i.View, i.Normal)) * (1.0 - dust * 1.5) * mix(0.62, 1.0, rim);
-		o.Emissive = around * mix(o.Albedo, vec3(1.0, 0.80, 0.50), rim) * (room + 1.4 * rim) * 2.5 * painted;
+		vec3 seen = PaintedRoom(reflect(-i.View, i.Normal)) * (1.0 - dust * 1.5) * mix(0.62, 1.0, rim);
+		o.Emissive = around * mix(o.Albedo, vec3(1.0, 0.80, 0.50), rim) * (seen + 1.4 * rim) * 2.5 * painted;
 		o.Occlusion *= 1.0 - 0.75 * painted;
 	} else if (kind == SHELL) {
-		float worn = Scratches(p) + smoothstep(0.70, 0.78, LookFbm(p * 48.0)) * 0.8 * smoothstep(0.42, 0.62, broad + dirt * 0.3);
-		float grime = clamp(dirt * (0.3 + blot) + smoothstep(0.55, 0.8, broad) * 0.35, 0.0, 1.0);
-		vec3 paint = mix(vec3(0.62, 0.60, 0.54), vec3(0.20, 0.16, 0.115), grime * 0.55);
-		o.Albedo = mix(paint, vec3(0.20, 0.20, 0.19), clamp(worn, 0.0, 1.0) * 0.8);
-		o.Roughness = mix(0.42 + 0.2 * grime + 0.08 * blot, 0.5, clamp(worn, 0.0, 1.0));
+		// White paint after years outside: polished here and rubbed dull there, scuffed in patches,
+		// with grime that ran down it and lies in the joins.
+		float rubbed = smoothstep(0.44, 0.62, LookFbm(p * 12.0 + 3.7));
+		// Two slants that belong to no edge of the box, or the scuffs would draw a grid.
+		vec3 slant = vec3(dot(p, vec3(0.80, 0.42, 0.43)), dot(p, vec3(-0.53, 0.82, 0.19)), dot(p, vec3(-0.27, -0.38, 0.88)));
+		vec3 other = vec3(dot(p, vec3(0.36, -0.76, 0.54)), dot(p, vec3(0.91, 0.42, -0.02)), dot(p, vec3(-0.21, 0.50, 0.84)));
+		float scuff = max(LookNoise(slant * vec3(24.0, 330.0, 46.0) + 8.1), LookNoise(other * vec3(30.0, 250.0, 60.0) + 2.9));
+		scuff = smoothstep(0.76, 0.88, scuff) * rubbed;
+		float chips = smoothstep(0.66, 0.72, LookFbm(p * 48.0)) * smoothstep(0.42, 0.62, broad + dirt * 0.3);
+		float worn = clamp(Scratches(slant) + chips + bare, 0.0, 1.0);
+		float ran = smoothstep(0.52, 0.86, LookNoise(vec3(p.x * 85.0, p.y * 6.0, p.z * 85.0) + 4.4)) * smoothstep(0.35, 0.7, LookNoise(p * 8.0 + 1.3));
+		float grime = clamp(dirt * (0.25 + blot) + smoothstep(0.55, 0.8, broad) * 0.35 + ran * 0.55 + rubbed * 0.12, 0.0, 1.0);
+		grime = max(grime, smoothstep(0.5, 1.0, dirt));
+		vec3 paint = mix(vec3(0.62, 0.60, 0.54), vec3(0.15, 0.12, 0.085), grime * 0.68);
+		paint = mix(paint, vec3(0.27, 0.26, 0.24), scuff * 0.75);
+		o.Albedo = mix(paint, vec3(0.23, 0.225, 0.21), worn * 0.85);
+		o.Metalness = 0.7 * bare;
+		o.Roughness = mix(0.30 + 0.30 * rubbed + 0.25 * grime + 0.1 * scuff, 0.44, worn);
 		o.Normal = normalize(i.Normal + (LookHash3(floor(p * 1400.0)) - 0.5) * 0.02 * (1.0 - smoothstep(0.0004, 0.001, pixel)));
 	} else if (kind == BLUE || kind == STEEL || kind == COPPER) {
 		float worn = clamp(Scratches(p * 1.3) * 0.9 + smoothstep(0.62, 0.72, LookFbm(p * 70.0)) * 0.55 + dirt * 0.3, 0.0, 1.0);
 		vec3 finish = kind == BLUE ? vec3(0.030, 0.105, 0.40) : kind == COPPER ? vec3(0.72, 0.35, 0.15) : vec3(0.44, 0.43, 0.41);
+		// The flat of a plate is dull and dark with handling, its edges are polished by it.
+		if (boxed && kind == STEEL) finish *= 0.62 + 0.3 * blot;
 		o.Albedo = mix(finish, kind == BLUE ? vec3(0.42, 0.43, 0.45) : vec3(0.16, 0.14, 0.12), worn * 0.7);
+		o.Albedo = mix(o.Albedo, vec3(0.72, 0.71, 0.68), bare * 0.9);
 		o.Metalness = 0.95;
-		o.Roughness = (kind == BLUE ? 0.30 : 0.36) + 0.22 * blot + 0.1 * worn;
+		o.Roughness = mix((kind == BLUE ? 0.30 : 0.36) + 0.22 * blot + 0.1 * worn, 0.24, bare);
 	} else if (kind == SCREEN) {
 		// The chest pack and the lamps ask two heights further down and always get the first page.
 		// `UV` has lost its whole numbers by now, `MeshUV` has them.
@@ -336,14 +453,21 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		at = at.y > 1.5 ? vec2(at.x * 0.5, at.y - 2.0) : vec2(clamp(at.x, 0.002, 0.998) * 0.5 + 0.5 * page, at.y);
 		at.y *= PAGES;
 		float line = 0.93 + 0.07 * sin(i.MeshUV.y * 900.0);
-		o.Albedo = vec3(0.012, 0.016, 0.018);
-		o.Roughness = 0.16 + 0.12 * blot;
-		o.Emissive = Picture(at) * 1.6 * line;
+		// Glass over it: the smear of a glove, and a weak picture of the room that is strong only at
+		// a flat angle. Traced light brings the real one.
+		float smear = smoothstep(0.42, 0.7, LookFbm(vec3(i.MeshUV * vec2(5.0, 3.0) + i.MeshUV.yx * 2.0, 1.7)));
+		float flat_ = pow(1.0 - clamp(dot(i.Normal, i.View), 0.0, 1.0), 5.0);
+		vec3 around = max(lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * 0.5 + lighting.Direct.rgb * 0.03, vec3(0.012));
+		vec3 seen = PaintedRoom(reflect(-i.View, i.Normal)) * (0.05 + 0.95 * flat_);
+		o.Albedo = vec3(0.012, 0.016, 0.018) + 0.02 * smear;
+		o.Roughness = 0.07 + 0.22 * smear;
+		o.Emissive = Picture(at) * 1.6 * line + around * seen * (1.0 - 0.5 * smear) * painted;
 	} else if (kind == LABEL || kind == RED) {
 		float worn = Scratches(p * 1.7) * 0.6;
 		float ink = kind == LABEL ? Picture(i.MeshUV).r * (0.75 + 0.25 * blot) : 0.0;
 		vec3 paint = kind == RED || p.z > 0.5 ? vec3(0.42, 0.035, 0.018) : vec3(0.035, 0.034, 0.032);
 		o.Albedo = mix(mix(paint, vec3(0.20, 0.17, 0.13), 0.12 * blot + worn), vec3(0.66, 0.62, 0.52), ink);
+		o.Albedo = mix(o.Albedo, vec3(0.45, 0.40, 0.36), bare * 0.7);
 		o.Roughness = 0.45 + 0.2 * blot;
 	} else if (kind == LAMP) {
 		o.Albedo = vec3(0.7, 0.72, 0.75);
@@ -356,6 +480,12 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float dusty = clamp(smoothstep(0.4, 0.8, blot) * 0.5 + dirt * 0.5, 0.0, 1.0);
 		o.Albedo = mix(kind == RUBBER ? vec3(0.062, 0.062, 0.064) : vec3(0.022, 0.023, 0.025), vec3(0.20, 0.18, 0.15), dusty * 0.4);
 		o.Roughness = (kind == RUBBER ? 0.68 : 0.42) + 0.2 * dusty + grain * 0.08;
+		// The black of a housing is a coat on metal, and its edges have lost it.
+		if (kind == PLASTIC) {
+			o.Albedo = mix(o.Albedo, vec3(0.46, 0.45, 0.43), bare);
+			o.Metalness = 0.85 * bare;
+			o.Roughness = mix(o.Roughness, 0.34, bare);
+		}
 		o.Specular = 0.8;
 	}
 }

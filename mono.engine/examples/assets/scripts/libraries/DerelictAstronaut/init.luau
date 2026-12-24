@@ -24,35 +24,38 @@
 -- Float         any   adrift, turns a little, arms and legs loose
 -- Tether        5 s   adrift; right hand on a line. Line (0.13, 0.20, -0.45), a bar along the line.
 --                     The line is tied at `figure:At("Tether")`. Pulls at 1.1 s, comes after to 3 s.
--- GripRail      5 s   feet down; the right hand takes Rail (0.20, 0.10, -0.44), a bar across, by
+-- GripRail      5 s   feet down; the right hand takes Rail (0.40, 0.10, -0.44), a bar across, by
 --                     1.0 s; from 2.2 s the head goes up to about 25 degrees.
 -- Fly           5 s   seated, seat under the hips, boots 0.5 under and 0.5 ahead of them; LeftStick
 --                     and RightStick (+-0.37, 0.25, -0.53), upright grips. `Astronaut.Stick(clip,
 --                     side, seconds)` is the tilt of a stick about a foot 0.12 under the grip.
 -- FlyLean       5 s   the same, and leans to the glass from 0.5 to 2.6 s.
 -- CatchPhoto    5 s   adrift; Photo (0.10, 0.47, -0.62) is the middle of the picture as it hangs in
---                     the air, face on +Z. Taken at 1.95 s, before the visor at 3.3 s, turned by
---                     4.4 s. Hold it as "Photo" from the start: the clip moves it all the way.
+--                     the air, 0.2 wide and 0.14 high, one side on +Z. Taken by a corner at
+--                     1.95 s from below, thumb on the side away from the astronaut, before the
+--                     visor at 3.0 s, turned by 4.4 s. The hips glide 0.25 ahead and 0.1 down to
+--                     it. Hold it as "Photo" from the start: the clip moves it all the way.
 -- PushOff      3.3 s  adrift; left palm on Wall (-0.40, 0.12, 0.05), a flat place. Push from 0.6 s;
 --                     move the frame 3 to 5 m from there on.
 -- PullModule   6.7 s  feet down; right hand on Handle (0.10, 0.30, -0.56), a bar across whose +Z is
---                     the way out; left palm on Brace (-0.29, 0.47, -0.59), flat on the wall, off it by 3.5 s. The
---                     handle is `Astronaut.Pulled(seconds)` metres out: 0.02 at 1.9 s, 0.13 by 3.3 s,
---                     0.34 at 4.9 s.
+--                     the way out; left palm on Brace (-0.29, 0.47, -0.59), flat on the wall until
+--                     3.65 s. The handle is `Astronaut.Pulled(seconds)` metres out: 0.02 at 1.9 s,
+--                     0.13 by 3.3 s, 0.34 at 4.9 s.
 -- TorchWalk    6.7 s  walks at 0.54 m/s; the torch in the right hand lights Pod (1.5, 0.15, -2.4) from
 --                     0.7 to 3.8 s and then Door (0.1, 0.35, -7). Torch and light are the figure's own.
 -- GuideCrate    5 s   feet down; left hand on Rail (-0.36, 0.10, -0.20), a bar along; right palm on
---                     Crate (0.26, 0.40, -0.50), a flat place whose -Y is the way it is pushed. The
---                     crate is `Astronaut.Pushed(seconds)` metres on: 0 to 1.2 s, 0.17 at 3.6 s.
--- RailWalk      5 s   walks in magnet boots at 0.72 m/s; right hand on Rail (0.37, 0.06), a bar along
---                     the way at any point of it.
+--                     the end of a crate 1.2 long, from 0.9 to 3.35 s. Crate (0.12, 0.33, -1.10) is
+--                     the middle of the crate at rest, -Z the way it is pushed. It must then stand at
+--                     `crate * Astronaut.Crate(seconds)`, or the palm comes off it.
+-- RailWalk      5 s   walks in magnet boots at 0.72 m/s, turned to what lies on the right; the right
+--                     hand runs along Rail (0.37, 0.06), a bar along the way at any point of it.
 -- FitChip      6.6 s  stands at a bench; Slot (0.03, 0.17, -0.47) is where the chip ends, in the head
 --                     of a robot; left hand on Steady (-0.17, 0.13, -0.45), flat on the robot's side.
---                     The chip is in at 2.65 s and let go at 3.15 s, hands are back at 5.7 s. Hold it
---                     as "Chip" from the start.
+--                     The chip is 36 mm wide between finger and thumb, in at 2.65 s, pressed and let
+--                     go at 4.0 s; hands are back at 5.9 s. Hold it as "Chip" from the start.
 -- ReadWrist     5 s   feet down; the left forearm comes up before the visor by 1.4 s with its glass
---                     square to the eyes. The right index comes in from the right at 2.5 s, taps the
---                     corner of the unit at 3.05 s, the page changes and the hand clears it.
+--                     square to the eyes. The right index comes up from below at 1.9 s, presses the
+--                     red key at 2.5 s, the page changes and the hand clears it.
 --
 -- Times past the length are fine: the figure stays alive in its last pose. Walks go on for ever. A
 -- walk whose frame goes at another pace than the one given here slides on its feet.
@@ -87,6 +90,8 @@ type State = {
 	_page: number,
 	_lit: number,
 	_painted: number,
+	_room: Clips.Mirrored?,
+	_near: number,
 }
 export type Astronaut = typeof(setmetatable({} :: State, Astronaut))
 
@@ -115,8 +120,9 @@ end
 Astronaut.Stick = Clips.Stick
 -- Metres the handle of `PullModule` has come out.
 Astronaut.Pulled = Clips.Pulled
--- Metres the crate of `GuideCrate` has gone on.
+-- Metres the crate of `GuideCrate` has gone on, and how it stands from its place at rest.
 Astronaut.Pushed = Clips.Pushed
+Astronaut.Crate = Clips.Crate
 
 local function Still(part: BasePart)
 	part.Anchored = true
@@ -183,6 +189,8 @@ function Astronaut.new(parent: Instance): Astronaut
 			_page = -1,
 			_lit = -1,
 			_painted = -1,
+			_room = nil,
+			_near = 0,
 		} :: State,
 		Astronaut
 	)
@@ -198,6 +206,24 @@ local function InHand(solved: Rig.Solved, side: Rig.Side, pinched: boolean): CFr
 		return hand * (if side == "Right" then Rig.PINCHED else Rig.Mirrored(Rig.PINCHED))
 	end
 	return hand * CFrame.new(Rig.GRIP)
+end
+
+-- Tells the shader what the visor mirrors. `thing` is what the right hand holds, from the hips.
+function Astronaut._Mirror(self: Astronaut, room: Clips.Room?, frame: CFrame, thing: CFrame?)
+	local suit = self._suit :: any
+	local was = self._room
+	local seen = Clips.Mirrored(room, frame, self._solved.Frames[Rig.Index.Head], thing)
+	-- A picture on a small curved glass: a turn of half a degree is not seen.
+	if not was or was.Kind ~= seen.Kind or was.X:Dot(seen.X) < 0.99996 or was.Z:Dot(seen.Z) < 0.99996 then
+		suit:SetMaterialParameter("roomKind", seen.Kind)
+		suit:SetMaterialParameter("roomX", seen.X)
+		suit:SetMaterialParameter("roomZ", seen.Z)
+		self._room = seen
+	end
+	if seen.Half > 0 or self._near > 0 then
+		self._near = seen.Half
+		suit:SetMaterialParameter("heldAhead", Rect.new(seen.Way.X, seen.Way.Y, seen.Way.Z, seen.Half))
+	end
 end
 
 -- Stands the figure at one second of a clip with its hips at `frame`.
@@ -244,6 +270,8 @@ function Astronaut.Pose(self: Astronaut, clip: string, seconds: number, frame: C
 		self._painted = painted;
 		(self._suit :: any):SetMaterialParameter("painted", painted)
 	end
+
+	self:_Mirror(found.Room, frame, if shown.Pinch then shown.Lies or InHand(solved, "Right", true) * shown.Pinch else nil)
 
 	for _, held in self._held do
 		local place = InHand(solved, held.Side, false)

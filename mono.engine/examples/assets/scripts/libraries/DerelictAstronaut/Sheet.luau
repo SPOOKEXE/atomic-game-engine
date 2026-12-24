@@ -4,6 +4,8 @@
 --   Attribute0  surface number, fold height -1..1, ambient light kept 0..1, dirt 0..1
 --   Attribute1  place on the uncut cloth in metres (xyz), distance off the seams along the limb (w)
 --   UV          distance off the seams round the limb (x). A screen or label has its picture place here.
+-- A box of a hard surface has no seams or folds: it carries half its size there instead (x in the
+-- seams along, y in the seams round, z in the fold), so that the shader can wear its edges.
 -- Distances to a seam are below 0 on one side of it, so that a line between two vertices is exact.
 
 local Surfaces = require(script.Parent.Suit).Surfaces
@@ -28,6 +30,8 @@ export type Profile = { { number } }
 
 local Sheet = {}
 
+-- What is sewn. The shader looks for seams on these.
+local SOFT = { [Surfaces.Cloth] = true, [Surfaces.Orange] = true, [Surfaces.Glove] = true, [Surfaces.Strap] = true }
 local NO_SEAM = 1
 local TAU = 2 * math.pi
 
@@ -177,6 +181,8 @@ function Sheet.Box(
 	local dirt, shade = options and options.Dirt or 0, options and options.Shade or 1
 	local taper = options and options.Taper or 1
 	local half = size / 2
+	local soft = SOFT[surface]
+	local wide, tall, deep = if soft then NO_SEAM else half.X, if soft then NO_SEAM else half.Y, if soft then 0 else half.Z
 	round = if steps == 0 then 0 else math.min(round, half.X * 0.999, half.Y * 0.999, half.Z * 0.999)
 	local core = half - Vector3.one * round
 	-- Stops along an edge: the round, the flat, the round. The value is core sign and turn.
@@ -208,16 +214,41 @@ function Sheet.Box(
 						lean = Vector3.new(a[2], b[2], sign).Unit
 					end
 					local at = inner + lean * round
+					local place = at
 					if taper ~= 1 then
 						local narrow = 1 + (taper - 1) * (at.Y / size.Y + 0.5)
 						at = Vector3.new(at.X * narrow, at.Y, at.Z * narrow)
 					end
-					Sheet.Add(sheet, frame:PointToWorldSpace(at), frame:VectorToWorldSpace(lean), surface, skin, at, 0, shade, dirt)
+					Sheet.Add(sheet, frame:PointToWorldSpace(at), frame:VectorToWorldSpace(lean), surface, skin, place, deep, shade, dirt, wide, tall)
 				end
 			end
 			Sheet.Join(sheet, first, count, count, false, sign < 0)
 		end
 	end
+end
+
+-- The dirt and the shade in the corner where something stands on a flat face: a thin band on the
+-- face round that thing. `inner` and `outer` are loops of as many points, counter-clockwise as seen
+-- from outside, inner ones under the thing. Points and `normal` are in `frame`, whose places the
+-- paint of the face follows.
+function Sheet.Grime(sheet: Sheet, frame: CFrame, inner: { Vector3 }, outer: { Vector3 }, normal: Vector3, surface: number, skin: Skin, dirt: number)
+	local first = sheet.Count
+	for row, loop in { outer, inner } do
+		for _, at in loop do
+			Sheet.Add(
+				sheet,
+				frame:PointToWorldSpace(at + normal * 0.0012),
+				frame:VectorToWorldSpace(normal),
+				surface,
+				skin,
+				at,
+				0,
+				if row == 1 then 1 else 0.35,
+				if row == 1 then dirt else 1
+			)
+		end
+	end
+	Sheet.Join(sheet, first, 2, #inner, true)
 end
 
 -- A hose along points, with `sides` around it. `radiusAt` takes metres from the start, for ribs.
