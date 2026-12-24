@@ -540,12 +540,16 @@ namespace studio {
 		};
 
 		constexpr ShaderWord SHADER_BUILTINS[] = {
-			{"gl_FragCoord", "fragment window coordinate", CompletionKind::Builtin},
+			{"gl_FragCoord",
+			 "fragment window coordinate; z is 1 at the near plane and 0 at the far one",
+			 CompletionKind::Builtin},
 			{"gl_FrontFacing",
 			 "whether this fragment belongs to a front-facing primitive",
 			 CompletionKind::Builtin},
 			{"gl_PointCoord", "coordinate within a point primitive", CompletionKind::Builtin},
-			{"gl_FragDepth", "fragment depth output", CompletionKind::Builtin},
+			{"gl_FragDepth",
+			 "fragment depth output, 1 at the near plane and 0 at the far one",
+			 CompletionKind::Builtin},
 			{"gl_PrimitiveID", "the rasterized primitive's identifier", CompletionKind::Builtin},
 			{"gl_SampleID", "the current sample identifier", CompletionKind::Builtin},
 			{"gl_SamplePosition", "the current sample position", CompletionKind::Builtin},
