@@ -54,7 +54,10 @@ Waves fade out over `ShoreFade` metres toward the edge of a `Rectangle` or an `E
 
 Each `WaterPoint` is the middle of the surface at one place, with a `Width`, a `Depth` and a `Speed`. The channel is a
 smooth line through them. Water turns white where it is steep and fast, so a waterfall is two points close together with
-a drop between them.
+a drop between them. The sheet falls straight from the one to the other, however far the points before and after them are.
+
+A river may be as long as you like. It is made, sent to the graphics card and drawn in pieces, and only those within 4 km of
+an eye. A part that floats finds its river through a grid, so many rivers cost it no more than one.
 
 ## What floats
 

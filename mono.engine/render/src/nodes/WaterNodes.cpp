@@ -208,6 +208,10 @@ namespace engine::render {
 			return water.Motion != nullptr;
 		}
 
+		Vector3 LensOf(const PbrUniforms &uniforms) {
+			return {uniforms.Eye.x, uniforms.Eye.y, uniforms.Eye.z};
+		}
+
 		// The rows of the world `source` shows, which has some.
 		WaterSet &WorldOf(WaterResources &water, const View &source) {
 			return water.Worlds
@@ -265,6 +269,33 @@ namespace engine::render {
 			return std::nullopt;
 		}
 
+		// Runs `draw(run, row)` for what a view sees of the river that is body `index`, with
+		// the body's row filled in for that run.
+		template <typename Draw>
+		void EachRun(
+			const WaterSet &set,
+			size_t index,
+			const glm::mat4 &viewProjection,
+			const Vector3 &eye,
+			bool flat,
+			const Draw &draw
+		) {
+			const auto river = std::ranges::find(set.Rivers, index, &WaterRiver::Body);
+			WaterBodyRow row = set.Bodies[index].Row;
+			uint32_t joined = UINT32_MAX;
+			for (const RiverRun &run : RunsInView(set, *river, viewProjection, eye, flat)) {
+				if (std::exchange(joined, run.Stretch) != run.Stretch)
+					row.Joins = JoinsOf(set.Bodies, set.Field, *river, run.Stretch);
+				row.Rows = {
+					static_cast<float>(run.Steps + 1),
+					static_cast<float>(run.Quads[0]),
+					static_cast<float>(run.Quads[1]),
+					static_cast<float>(run.FirstRow)
+				};
+				draw(run, row);
+			}
+		}
+
 		// Draws every body in sight of `view` into `pass`, whose pipeline, samplers,
 		// viewport and fourth fragment block are set. Rivers last, over the water their
 		// mouths fade into.
@@ -288,7 +319,7 @@ namespace engine::render {
 			SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 			SDL_PushGPUVertexUniformData(command, 0, &view, sizeof(view));
 			SDL_PushGPUFragmentUniformData(command, 0, &view, sizeof(view));
-			uint64_t surfaces = 0, triangles = 0;
+			uint64_t surfaces = 0, draws = 0, triangles = 0;
 			std::vector<size_t> order(set.Bodies.size());
 			std::iota(order.begin(), order.end(), size_t{0});
 			std::ranges::stable_partition(order, [&](size_t index) {
@@ -305,16 +336,33 @@ namespace engine::render {
 						: PlaceWaterGrid(
 							  row, draw.Kind, WaterEye(view.ViewProjection, eye, row.Place.y, flat)
 						  );
-				SDL_PushGPUVertexUniformData(command, 1, &row, sizeof(row));
-				SDL_PushGPUFragmentUniformData(command, 1, &row, sizeof(row));
 				SDL_PushGPUVertexUniformData(command, 2, draw.Waves.data(), sizeof(draw.Waves));
 				SDL_PushGPUFragmentUniformData(command, 2, draw.Waves.data(), sizeof(draw.Waves));
-				uint32_t corners;
 				if (river) {
-					corners = (static_cast<uint32_t>(row.Rows.x) - 1u) * RIVER_QUADS_ALONG *
-							  RIVER_QUADS_ACROSS * 6u;
-					SDL_DrawGPUPrimitives(pass, corners, 1, 0, 0);
-				} else if (simulated) {
+					uint32_t drawn = 0;
+					EachRun(
+						set,
+						index,
+						view.ViewProjection,
+						eye,
+						flat,
+						[&](const RiverRun &run, const WaterBodyRow &piece) {
+							SDL_PushGPUVertexUniformData(command, 1, &piece, sizeof(piece));
+							SDL_PushGPUFragmentUniformData(command, 1, &piece, sizeof(piece));
+							const uint32_t corners = run.Steps * run.Quads[0] * run.Quads[1] * 6u;
+							SDL_DrawGPUPrimitives(pass, corners, 1, 0, 0);
+							triangles += corners / 3u;
+							drawn++;
+						}
+					);
+					surfaces += drawn > 0 ? 1 : 0;
+					draws += drawn;
+					continue;
+				}
+				SDL_PushGPUVertexUniformData(command, 1, &row, sizeof(row));
+				SDL_PushGPUFragmentUniformData(command, 1, &row, sizeof(row));
+				uint32_t corners;
+				if (simulated) {
 					const auto cells =
 						std::ranges::find(set.Cells, set.Field.Bodies[index].Body, &WaterCells::Body);
 					corners = static_cast<uint32_t>((cells->CellsX - 1) * (cells->CellsZ - 1)) * 6u;
@@ -325,9 +373,10 @@ namespace engine::render {
 					SDL_DrawGPUIndexedPrimitives(pass, corners, 1, water.GridFirst[grid], 0, 0);
 				}
 				surfaces++;
+				draws++;
 				triangles += corners / 3u;
 			}
-			result.DrawCalls += static_cast<uint32_t>(surfaces);
+			result.DrawCalls += static_cast<uint32_t>(draws);
 			result.Triangles += triangles;
 			Count(RenderCounter::WaterSurfaces, surfaces);
 			Count(RenderCounter::WaterTriangles, triangles);
@@ -451,7 +500,14 @@ namespace engine::render {
 		EnterNamedPass(context.Name);
 		const View &source = *Input.Source;
 		WaterSet &set = WorldOf(water, source);
-		if (!water.EnsureBuffers(Live.Command) || !water.UploadSections(Live.Command, set)) return true;
+		if (!water.EnsureBuffers(Live.Command) || !water.UploadSections(
+													  Live.Command,
+													  set,
+													  Prepared.Matrices.ViewProjection,
+													  LensOf(Prepared.Uniforms),
+													  State->FrameCounter
+												  ))
+			return true;
 		for (WaterCells &cells : set.Cells) {
 			// Stepped this frame, or drawn as it was sent.
 			if (cells.StepFrame == State->FrameCounter) continue;
@@ -506,8 +562,26 @@ namespace engine::render {
 			SDL_BindGPUVertexStorageBuffers(pass, 0, &sections, 1);
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &view, sizeof(view));
 			SDL_PushGPUFragmentUniformData(Live.Command, 0, &view, sizeof(view));
-			for (const WaterDraw &draw : set.Bodies) {
+			for (size_t index = 0; index < set.Bodies.size(); index++) {
+				const WaterDraw &draw = set.Bodies[index];
 				if (shoreless(draw) || !WaterInView(draw.Bounds, view.ViewProjection, eye, flat)) continue;
+				const auto box = [&](uint32_t pieces, const WaterBodyRow &row) {
+					SDL_PushGPUVertexUniformData(Live.Command, 1, &row, sizeof(row));
+					SDL_PushGPUFragmentUniformData(Live.Command, 1, &row, sizeof(row));
+					SDL_DrawGPUPrimitives(pass, 36, pieces, 0, 0);
+					++Result.DrawCalls;
+				};
+				if (draw.Kind == WaterKind::River) {
+					EachRun(
+						set,
+						index,
+						view.ViewProjection,
+						eye,
+						flat,
+						[&](const RiverRun &run, const WaterBodyRow &row) { box(run.Steps, row); }
+					);
+					continue;
+				}
 				WaterBodyRow row = draw.Row;
 				if (draw.Kind == WaterKind::Ocean) {
 					// The box goes with the eye.
@@ -517,12 +591,7 @@ namespace engine::render {
 					row.Axes = {1.0f, 0.0f, 0.0f, 1.0f};
 					row.Extent.x = row.Extent.y = OCEAN_REACH_METRES;
 				}
-				SDL_PushGPUVertexUniformData(Live.Command, 1, &row, sizeof(row));
-				SDL_PushGPUFragmentUniformData(Live.Command, 1, &row, sizeof(row));
-				const uint32_t pieces =
-					draw.Kind == WaterKind::River ? static_cast<uint32_t>(row.Rows.x) - 1u : 1u;
-				SDL_DrawGPUPrimitives(pass, 36, pieces, 0, 0);
-				++Result.DrawCalls;
+				box(1, row);
 			}
 			SDL_EndGPURenderPass(pass);
 		}
@@ -635,7 +704,13 @@ namespace engine::render {
 		WaterSet &set = WorldOf(water, *Input.Source);
 		set.PicturesFrame = 0;
 		if (!EnsurePicturePipeline(*State, water) || !water.EnsureBuffers(Live.Command) ||
-			!water.UploadSections(Live.Command, set))
+			!water.UploadSections(
+				Live.Command,
+				set,
+				Prepared.Matrices.ViewProjection,
+				LensOf(Prepared.Uniforms),
+				State->FrameCounter
+			))
 			return;
 		for (WaterCells &cells : set.Cells) {
 			const auto body = std::ranges::find(set.Field.Bodies, cells.Body, &water::CompiledWater::Body);

@@ -100,11 +100,11 @@ namespace engine::water {
 				key.Mix(water.Settings.Size);
 				key.Mix(water.Position);
 				key.Mix(water.AxisX);
-				for (const ChannelSection &section : water.Channel) {
-					key.Mix(section.Centre.X);
-					key.Mix(section.Centre.Y - water.Settings.Level);
-					key.Mix(section.Centre.Z);
-					key.Mix(section.HalfWidth);
+				if (water.Rivers == nullptr) continue;
+				key.Mix(water.RiversZero);
+				for (const ChannelPoint &point : water.Rivers->Points()) {
+					key.Mix(point.Position);
+					key.Mix(point.Shape.Width);
 				}
 			}
 			return key.Value;

@@ -16,6 +16,10 @@ namespace engine::water {
 		std::vector<std::shared_ptr<WaterRegion>> Regions;
 	};
 
+	// The world's `WaterState`, made when there is none. Null when its type is not
+	// registered.
+	WaterState *EnsureWaterState(ecs::Store &store);
+
 	// Registers `water.Regions`.
 	void RegisterRegionTypes();
 

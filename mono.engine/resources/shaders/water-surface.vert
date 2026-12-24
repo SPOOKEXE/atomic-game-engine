@@ -38,9 +38,6 @@ layout(location = 2) out vec4 outFlow;
 layout(location = 3) out vec3 outWater;
 layout(location = 4) out vec3 outNormal;
 
-// Quads along a river between two cross-sections, and across it.
-const int RIVER_ALONG = 4;
-const int RIVER_ACROSS = 16;
 // Metres a river's mouth is kept over the waves of the water it opens into.
 const float MOUTH_CLEARANCE = 0.15;
 // Metres before the shore of that water at which it starts.
@@ -70,14 +67,16 @@ void main() {
 	vec3 flow = body.Row.Flow.xyz;
 	outNormal = vec3(0.0, 1.0, 0.0);
 	if (kind == WATER_RIVER) {
+		// Quads along the river between two cross-sections, and across it.
+		int alongs = int(body.Row.Rows.y), acrosses = int(body.Row.Rows.z);
 		int quad = gl_VertexIndex / 6;
 		vec2 corner = CornerOf(gl_VertexIndex % 6);
-		int across = quad % RIVER_ACROSS;
-		int along = quad / RIVER_ACROSS;
-		float share = (float(along % RIVER_ALONG) + corner.y) / float(RIVER_ALONG);
-		int first = int(body.Row.Rows.w) + along / RIVER_ALONG;
+		int across = quad % acrosses;
+		int along = quad / acrosses;
+		float share = (float(along % alongs) + corner.y) / float(alongs);
+		int first = int(body.Row.Rows.w) + along / alongs;
 		WaterSection a = sections.Row[first], b = sections.Row[first + 1];
-		float side = (float(across) + corner.x) / float(RIVER_ACROSS) * 2.0 - 1.0;
+		float side = (float(across) + corner.x) / float(acrosses) * 2.0 - 1.0;
 		vec4 centre = mix(a.Centre, b.Centre, share);
 		vec2 right = normalize(mix(a.Right.xy, b.Right.xy, share));
 		rest = centre.xz + right * side * centre.w;
