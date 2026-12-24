@@ -471,8 +471,8 @@ vec3 Stars(vec3 ray) {
 }
 
 // The air at the edge at night: sunlight that comes round the planet, and the air's own faint glow.
-// `passes` is how high above the ground the ray goes by.
-vec3 Dusk(vec3 ray, float passes) {
+// `passes` is how high above the ground the ray goes by, `pixel` how much of that a pixel spans.
+vec3 Dusk(vec3 ray, float passes, float pixel) {
 	vec2 way = ray.xz / max(length(ray.xz), 1e-5);
 	float eye = RADIUS + ALTITUDE;
 	// The highest ground under the ray stands this far round from below the eye.
@@ -487,7 +487,10 @@ vec3 Dusk(vec3 ray, float passes) {
 	// alone, then nothing.
 	float aside = acos(clamp(dot(way, normalize(sun.xz)), -1.0, 1.0));
 	float warm = exp(-aside * 4.2) + 0.1 * exp(-aside * 1.4), cool = exp(-aside * 2.1);
-	vec3 colour = vec3(1.7, 0.82, 0.27) * Bell((height - 0.5) / 2.7) * warm;
+	// The gold line is 3 km thick. Where a pixel is wider the line widens with it and dims as much, or
+	// it would come out in stairs.
+	float widened = sqrt(1.0 + 0.096 * pixel * pixel);
+	vec3 colour = vec3(1.7, 0.82, 0.27) * Bell((height - 0.5) / (2.7 * widened)) * warm / widened;
 	colour += vec3(0.035, 0.27, 0.62) * Bell((height - 9.5) / 6.5) * cool;
 	// Dust far up, brown.
 	colour += vec3(0.085, 0.045, 0.028) * Bell((height - 40.0) / 20.0) * (0.7 * cool + 0.6 * warm);
@@ -495,7 +498,7 @@ vec3 Dusk(vec3 ray, float passes) {
 	// Airglow, 90 km up, all around.
 	colour += vec3(0.007, 0.0065, 0.0035) * Bell((height - 90.0) / 9.0);
 	colour += vec3(0.004, 0.022, 0.055) * exp(-height / 16.0);
-	return colour * smoothstep(-9.0, 0.0, passes);
+	return colour * smoothstep(-9.0 - pixel, pixel, passes);
 }
 
 // How much of the sun's disc is over the ground's edge and not behind a wall.
@@ -565,7 +568,7 @@ vec4 Pass(PassInput i) {
 		colour += vec3(0.27, 0.285, 0.3) * (1.0 - exp(-0.017 * airmass)) * ground;
 	} else {
 		colour += vec3(0.003, 0.012, 0.017) * (1.0 - exp(-RAYLEIGH * AIR * 2.0 * airmass)) * ground;
-		colour += Dusk(ray, passes);
+		colour += Dusk(ray, passes, max(pixel, 0.0));
 		colour += Aurora(ray, reach, ground > 0.5);
 		colour += Stars(ray) * (1.0 - ground) * smoothstep(20.0, 90.0, passes);
 	}
