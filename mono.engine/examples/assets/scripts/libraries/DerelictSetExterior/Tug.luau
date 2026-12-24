@@ -671,10 +671,11 @@ function Tug.Build(parent: Instance, goods: Goods, title: string, outside: boole
 
 	-- What lights the sleeves and the desk: the amber box over the glass from above, the radar from
 	-- ahead, and over each console the glow of its keys, high enough to spread on the plates. The
-	-- radar's is a cone out of the glass: one that hangs before it would light the black of it.
+	-- radar's is a cone out of the glass: one that hangs before it would light the black of it,
+	-- and a wider one ends in a green patch on the beam over the window.
 	local amber = Color3.fromRGB(255, 212, 164)
 	parts[lamp(parent, "BrowLamp", Color3.fromRGB(255, 206, 150), 3, 2.6, 80)] = CFrame.lookAt(v3(0, 1.2, -0.66), v3(0, 0.1, -0.36))
-	parts[lamp(parent, "RadarGlow", Color3.fromRGB(70, 255, 150), 2.4, 1.7, 130)] = SCREEN * C(0, 0, 0.03) * CFrame.Angles(0, math.pi, 0)
+	parts[lamp(parent, "RadarGlow", Color3.fromRGB(70, 255, 150), 2.4, 1.7, 108)] = SCREEN * C(0, 0, 0.03) * CFrame.Angles(0, math.pi, 0)
 	-- These are cones that look down: the pane leans over the desk, and a pilot saw two lamps that
 	-- shine all round as white dots in it, out in front of the port.
 	for _, side in { -1, 1 } do
