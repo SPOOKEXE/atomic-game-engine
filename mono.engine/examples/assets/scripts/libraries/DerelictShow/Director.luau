@@ -93,6 +93,8 @@ function Director.new(sets: { Set }, space: Types.SpaceModule, figures: { Types.
 		Figures = figures,
 		Film = film,
 		Cuts = 0,
+		-- What each of them has in hand.
+		Held = { {}, {} } :: { { [string]: BasePart } },
 		-- Which of the two astronauts is on, 1 or 2.
 		Turn = 1,
 		Index = 0,
@@ -118,6 +120,25 @@ local function pose(self: Director, scene: Scene, seconds: number, figure: Types
 		figure:Pose(clip, second, scene.Set.Origin * frame)
 	else
 		figure:Pose("Float", 0, AWAY)
+	end
+	if module.Follow ~= nil then
+		module.Follow(scene.Shot.Id, seconds, figure)
+	end
+end
+
+-- Gives an astronaut what a shot has it hold, and takes from it what it had.
+local function equip(self: Director, turn: number, scene: Scene?)
+	local figure, had = self.Figures[turn], self.Held[turn]
+	for name in had do
+		figure:Hold(name, nil)
+	end
+	table.clear(had)
+	local held = if scene ~= nil then scene.Set.Module.Held else nil
+	if scene ~= nil and held ~= nil then
+		for name, part in held(scene.Shot.Id) do
+			figure:Hold(name, part)
+			had[name] = part
+		end
 	end
 end
 
@@ -158,9 +179,11 @@ function Director.Cut(self: Director, index: number, seconds: number)
 	self.Seconds = seconds
 	-- The one that was on leaves by its tag, as it would be blended on its way out, and
 	-- goes away for its shadow's sake.
+	equip(self, self.Turn, nil)
 	self.Figures[self.Turn]:Pose("Float", 0, AWAY)
 	local hidden = { FIGURE_TAG .. self.Turn }
 	self.Turn = 3 - self.Turn
+	equip(self, self.Turn, scene)
 	if self.Lit ~= scene.Set then
 		if self.Lit ~= nil then
 			for _, light in self.Lights[self.Lit] do
@@ -214,6 +237,10 @@ function Director.Step(self: Director, delta: number): boolean
 	end
 	if left <= READY_BEFORE and not self.Hold then
 		local following = self.Scenes[after]
+		-- In a loop the part is still in the other one's hand.
+		if following ~= scene then
+			equip(self, 3 - self.Turn, following)
+		end
 		-- A set two shots share is on screen and cannot be made ready for the second.
 		pose(self, following, 0, self.Figures[3 - self.Turn], following.Set ~= scene.Set)
 	end
