@@ -204,7 +204,7 @@ local function console(batch: Batch, number: string)
 	Kit.Mark.Warning(batch, "InkBlack", Kit.Greeble.Part(face, 0, 0, 0.3, 1.9, 0.006), 0.15, 1.565, 0.075)
 end
 
-local COLD, ICY, AMBER = Color3.fromRGB(150, 205, 255), Color3.fromRGB(72, 178, 255), Color3.fromRGB(255, 124, 38)
+local COLD, ICY, AMBER = Color3.fromRGB(150, 205, 255), Color3.fromRGB(72, 178, 255), Color3.fromRGB(255, 96, 18)
 
 local function mist(parent: Instance, at: CFrame, half: Vector3, density: number, noise: number, scale: number, falloff: number, steps: number): Volume
 	local cloud = Instance.new("Volume")
@@ -395,7 +395,8 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 		Kit.Lamp(parent, origin * CFrame.new(X - 0.9, 0.2, 0.7 - step * 2.7), ICY, 0.55, 1.9)
 		Kit.Lamp(parent, origin * CFrame.new(X + 0.9, 0.2, -0.6 - step * 2.7), ICY, 0.55, 1.9)
 	end
-	Kit.Lamp(parent, origin * CFrame.new(X, 1.95, LAST - 0.9), AMBER, 2.6, 5)
+	-- Close to the inner door and high: hot at the lamp and deep orange below it.
+	Kit.Lamp(parent, origin * CFrame.new(X - 0.3, 2.0, LAST - 1.25), AMBER, 2.2, 3.4)
 	Kit.Lamp(parent, origin * CFrame.lookAt(v(X, 1.8, LAST - 0.6), v(X, 0.2, LAST + 5)), AMBER, 11, 11, { Angle = 60 })
 
 	-- Two that go with the walker, or the suit is a black hole in the picture: a narrow cold one from
