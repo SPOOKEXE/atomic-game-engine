@@ -45,9 +45,11 @@ local FLIGHTS: { [number]: { From: CFrame, To: CFrame, Clip: string, Title: stri
 		Clip = "Fly", Title = "KR-209 / MOTH 6", Pace = 6.6,
 	},
 	[5] = {
-		From = C(PORT + v3(0.6, 0.4, 48)) * CFrame.Angles(rad(14), rad(0.6), 0),
-		To = C(PORT + v3(0.1, -0.9, 2)) * CFrame.Angles(rad(14), 0, 0),
-		Clip = "Fly", Title = "CORRIDOR LIMIT 10.0", Pace = 9.2,
+		-- The whole ring of the port stands between sill and roof until the last seconds. The way is
+		-- as long as five seconds of the speed on the screen.
+		From = C(PORT + v3(0.6, 0.4, 92)) * CFrame.Angles(rad(12), rad(0.6), 0),
+		To = C(PORT + v3(0.1, -0.9, 32)) * CFrame.Angles(rad(12), 0, 0),
+		Clip = "Fly", Title = "CORRIDOR LIMIT 12.5", Pace = 12,
 	},
 }
 -- The platform of shot 3, and its camera in the platform's own space.

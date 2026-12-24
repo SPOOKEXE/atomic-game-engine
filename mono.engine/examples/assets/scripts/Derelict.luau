@@ -5,7 +5,7 @@
 --
 -- Features:
 -- - a director that plays shots by one clock, with hard cuts between far apart sets
--- - a look for each shot: rendering profile, exposure, grade, bloom, depth of field, fog
+-- - a look for each shot: exposure, grade, bloom, depth of field, fog, shade where things touch
 -- - geometry, textures and lettering made in Luau at load, and no asset from a file
 --
 -- Run it with `client --script Derelict.luau`. On a keyboard, right and left step through
@@ -20,7 +20,7 @@
 -- | `Loop` | true plays that shot over and over |
 -- | `Sheet` | seconds to stand in the middle of each shot, one after the other, for a contact sheet |
 -- | `Cuts` | seconds to play to either side of each cut, leaving out the rest of the shots |
--- | `Traced` | the rendering profile for the shots with traced light, to compare the cost of two |
+-- | `Traced` | a rendering profile for shots 4 to 13, such as `"Ray Traced Performance"`, to compare it with the raster one of the film |
 -- | `Contact` | false leaves out the shade where things touch, to see and to time what it does |
 -- | `Alone` | true builds only the set `Shot` is in, for a quick look or a measurement of one shot |
 -- | `Lamps` | true prints at each cut how many lamps are on and how many parts throw a shadow |

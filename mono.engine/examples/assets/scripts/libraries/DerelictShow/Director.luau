@@ -15,8 +15,7 @@
 -- before each frame. The attributes: `View` in the world, `From` for where the eye was a
 -- tick ago, `Fov`, `Near`, `Far`, `Hide` for
 -- the tags to leave out, `Cut` which goes up by one at each cut, and `Shot`, `Seconds` and
--- `Held` for whoever wants to know. `Noisy` says that the look's light is traced, so its
--- first frames are rough.
+-- `Held` for whoever wants to know.
 local CollectionService = game:GetService("CollectionService")
 local CameraPath = require(script.Parent.CameraPath)
 local Looks = require(script.Parent.Looks)
@@ -270,8 +269,6 @@ function Director.Cut(self: Director, index: number, seconds: number, ready: boo
 	film:SetAttribute("Hide", table.concat(hidden, ", "))
 	film:SetAttribute("Near", scene.Shot.Near or look.Near)
 	film:SetAttribute("Far", look.Far)
-	local _, traced = Looks.ProfileOf(look)
-	film:SetAttribute("Noisy", traced)
 	show(self)
 	film:SetAttribute("Cut", self.Cuts)
 end
