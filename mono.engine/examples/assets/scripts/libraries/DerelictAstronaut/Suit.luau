@@ -149,7 +149,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		o.Metalness = 0.95;
 		o.Roughness = (kind == BLUE ? 0.30 : 0.36) + 0.22 * blot + 0.1 * worn;
 	} else if (kind == SCREEN) {
-		vec4 shown = texture(screen, vec2(clamp(i.UV.x, 0.002, 0.998) * 0.5 + 0.5 * page, i.UV.y));
+		// The chest pack asks two heights further down and always gets the first page.
+		vec2 at = i.UV.y > 1.5 ? vec2(i.UV.x * 0.5, i.UV.y - 2.0) : vec2(clamp(i.UV.x, 0.002, 0.998) * 0.5 + 0.5 * page, i.UV.y);
+		vec4 shown = texture(screen, at);
 		float line = 0.93 + 0.07 * sin(i.MeshUV.y * 900.0);
 		o.Albedo = vec3(0.012, 0.016, 0.018);
 		o.Roughness = 0.16 + 0.12 * blot;
