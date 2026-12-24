@@ -218,11 +218,13 @@ kept to 56 metres from a viewer.
 ## Cost
 
 - A plant has at most 36000, 10000, 2600 and 640 triangles at its four levels.
-- The two coarsest levels of a tree or shrub have a few large leaves that lie flat on the
-  crown. They are lit as they grew, so the crown shines against the sun as it does close
-  by. A species with a `LeafWidth` under 0.45 or with three stems or more is lit by the way
-  its leaves lie: its coarse levels show less bark, and would be too bright. Where the
-  third level takes over, oaks and acacias get about a tenth brighter.
+- The two coarsest levels of a tree or shrub have a few large leaves that lie flat on
+  the crown. Needles stay needles there: each spray is two long spikes. The fronds of
+  palms and ferns keep a few pointed leaflets. Crown leaves are lit as they grew, so the
+  crown shines against the sun as it does close by. A species with a `LeafWidth` under
+  0.45 or with three stems or more is lit by the way its leaves lie: its coarse levels
+  show less bark, and would be too bright. Where the third level takes over, oaks and
+  acacias get about a tenth brighter.
 - A plant is 32 bytes: every species has six individuals, and each plant is one of
   them, turned, scaled and tinted. The graphics device picks the plants in view and
   the level of each.
@@ -242,3 +244,22 @@ kept to 56 metres from a viewer.
 `GetStats(layer)` counts chunks, plants, triangles, bytes and milliseconds. Its
 `Undrawn` is above zero when a layer asks for more plants than can be drawn.
 `just vegetation-bench` measures growing and placing.
+
+How much a coarser level covers, of what the finer one covers where it takes over: the
+mean of eight plants from four sides, at age 0.54 (young) and 1 (grown).
+`a crown covers as much where its coarser level takes over` in `tests/Growth.cpp` keeps
+each of these between 78 and 122 %, with four plants from one side.
+
+| Species | 2 of 1, young | 2 of 1, grown | 3 of 2, young | 3 of 2, grown |
+|---------|---------------|---------------|---------------|---------------|
+| Acacia  | 107 %         | 102 %         | 107 %         | 114 %         |
+| Beech   | 106 %         | 102 %         | 102 %         | 109 %         |
+| Birch   | 108 %         | 103 %         | 104 %         | 108 %         |
+| Fern    | 94 %          | 103 %         | 102 %         | 102 %         |
+| Gorse   | 114 %         | 107 %         | 97 %          | 97 %          |
+| Hazel   | 108 %         | 102 %         | 106 %         | 111 %         |
+| Oak     | 99 %          | 94 %          | 104 %         | 106 %         |
+| Palm    | 87 %          | 97 %          | 97 %          | 95 %          |
+| Pine    | 104 %         | 100 %         | 103 %         | 106 %         |
+| Spruce  | 111 %         | 99 %          | 105 %         | 111 %         |
+| Willow  | 119 %         | 109 %         | 104 %         | 109 %         |

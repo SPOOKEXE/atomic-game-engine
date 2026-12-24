@@ -862,6 +862,7 @@ namespace engine::render {
 			part.LastPosed = Count;
 		}
 		PosesWaiting = uint32_t(waiting.size() - done);
+		Done.Poses += done;
 	}
 
 	std::shared_ptr<const std::vector<RayScene::Identity>> RayScene::Identities() {

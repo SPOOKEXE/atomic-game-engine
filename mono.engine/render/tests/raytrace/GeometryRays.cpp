@@ -331,6 +331,7 @@ TEST_CASE("only bodies that move are posed for rays", "[render][gpu][raytrace][.
 		const GeometryRayBatch device = world.Ask(rays);
 		const RayScene::Tally after = scene.Done;
 		const GeometryRayBatch host = TraceGeometryRays(renderer, world.Now(), rays, WHOLE);
+		CHECK(after.Poses - before.Poses == bodies);
 		CHECK(after.Refits - before.Refits == bodies);
 		CHECK(after.Refitted - before.Refitted == triangles);
 		uint32_t unlike = 0, hits = 0;

@@ -7,10 +7,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <random>
 #include <thread>
+#include <vector>
 
 TEST_SUITE_ID("engine.vegetation.growth")
 TEST_DEPENDS("engine.vegetation.species")
@@ -65,6 +67,43 @@ namespace {
 		return lift / area;
 	}
 
+	// How many pixels of a picture a level covers, seen from the side. Leaves are drawn
+	// from both sides, as the engine draws them.
+	//
+	// @param metre How many pixels a metre is.
+	float Cover(const PlantMesh &mesh, float metre) {
+		// Four samples a pixel, or thin needles fall between them.
+		constexpr int SIDE = 700;
+		std::vector<uint8_t> hit(size_t{SIDE} * SIDE);
+		const float scale = metre * 2.0f;
+		for (size_t index = 0; index + 2 < mesh.Indices.size(); index += 3) {
+			std::array<float, 3> x{}, y{};
+			for (size_t corner = 0; corner < 3; ++corner) {
+				const Vector3 &at = mesh.Vertices[mesh.Indices[index + corner]].Position;
+				x[corner] = SIDE * 0.5f + at.X * scale;
+				y[corner] = 20.0f + at.Y * scale;
+			}
+			const auto [low, high] = std::ranges::minmax(y);
+			for (int row = std::max(0, int(low)); row <= std::min(SIDE - 1, int(high)); ++row) {
+				// The row is covered between the two edges it crosses.
+				const float middle = float(row) + 0.5f;
+				float left = SIDE, right = 0.0f;
+				for (size_t corner = 0; corner < 3; ++corner) {
+					const size_t next = (corner + 1) % 3;
+					if ((y[corner] <= middle) == (y[next] <= middle)) continue;
+					const float way = (middle - y[corner]) / (y[next] - y[corner]);
+					const float cross = x[corner] + (x[next] - x[corner]) * way;
+					left = std::min(left, cross);
+					right = std::max(right, cross);
+				}
+				const int first = std::max(0, int(std::ceil(left - 0.5f)));
+				const int count = std::min(SIDE, int(std::ceil(right - 0.5f))) - first;
+				if (count > 0) std::fill_n(hit.begin() + row * SIDE + first, count, uint8_t{1});
+			}
+		}
+		return float(std::ranges::count(hit, uint8_t{1})) * 0.25f;
+	}
+
 	void CheckSound(const Plant &plant) {
 		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
 			const PlantMesh &mesh = plant.Levels[level];
@@ -108,6 +147,41 @@ TEST_CASE("every species grows sound geometry inside its budgets", "[vegetation]
 				CHECK(LeafArea(plant.Levels[2]) > area * 0.2f);
 			}
 		}
+}
+
+// A crown that suddenly covers more is seen from across a valley. A broad sheet for each
+// spray of needles made a spruce cover half as much again and look like ivy, and so did a
+// strip for each frond of a fern.
+TEST_CASE("a crown covers as much where its coarser level takes over", "[vegetation][growth]") {
+	// The pixels a plant is high where levels two and three start: 1028 is the lens of a
+	// picture 1440 lines high at 70 degrees, the rest is `WOODY_LEVELS`.
+	constexpr std::array<float, 2> HIGH{1028.0f / 3.5f, 1028.0f / 9.0f};
+	for (const SpeciesRecipe &recipe : BuiltInSpecies()) {
+		if (recipe.Layer == Stratum::Ground || recipe.Leaf == LeafShape::None) continue;
+		if (recipe.Form > PlantForm::Fern) continue;
+		// Each age for itself: a young plant that thins is not made good by a grown one.
+		for (const float age : {0.54f, 1.0f}) {
+			std::array<float, 2> fine{}, coarse{};
+			for (const uint64_t seed : {11, 12, 13, 14}) {
+				const Plant plant = GrowPlant(recipe, {.Seed = seed, .Age = age});
+				const Vector3 side = plant.Maximum - plant.Minimum;
+				for (size_t step = 0; step < HIGH.size(); ++step) {
+					const float metre = HIGH[step] / std::max({side.X, side.Y, side.Z});
+					fine[step] += Cover(plant.Levels[step + 1], metre);
+					coarse[step] += Cover(plant.Levels[step + 2], metre);
+				}
+			}
+			for (size_t step = 0; step < HIGH.size(); ++step) {
+				const float share = coarse[step] / fine[step];
+				INFO(
+					recipe.Name << " at " << age << " from level " << step + 1 << ": " << share
+								<< " of the cover"
+				);
+				CHECK(share > 0.78f);
+				CHECK(share < 1.22f);
+			}
+		}
+	}
 }
 
 TEST_CASE("leaves, blades and seed heads face the sky from every side", "[vegetation][growth]") {

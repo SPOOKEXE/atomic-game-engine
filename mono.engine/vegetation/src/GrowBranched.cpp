@@ -460,7 +460,10 @@ namespace engine::vegetation {
 			PlantBuilder &builder
 		) {
 			if (skeleton.Leaves.empty()) return;
-			const LeafShape shape = plan.Outer ? LeafShape::Ovate : recipe.Leaf;
+			// Needles stay needles: a sheet for each spray turned a spruce into a broadleaf
+			// tree and covered half as much again.
+			const LeafShape shape =
+				plan.Outer && recipe.Leaf != LeafShape::Needle ? LeafShape::Ovate : recipe.Leaf;
 			const size_t each = plan.Outer ? 2 : shape == LeafShape::Ovate ? 4 : 8;
 			const size_t room = budget > builder.Triangles() ? (budget - builder.Triangles()) / each : 0;
 			const float fit = static_cast<float>(room) / static_cast<float>(skeleton.Leaves.size());
@@ -470,7 +473,12 @@ namespace engine::vegetation {
 			// stand out from the crown.
 			const float half = std::min({skeleton.CrownHalf.X, skeleton.CrownHalf.Y, skeleton.CrownHalf.Z});
 			const float full = recipe.LeafLength * (0.55f + 0.45f * ageScale);
-			const float length = std::min(full / std::sqrt(kept), std::max(half * 0.75f, full));
+			const float whole = full / std::sqrt(kept);
+			const float length = std::min(whole, std::max(half * 0.75f, full));
+			// Needles have the room to get back in width what that limit takes off their
+			// length. A young gorse covered a quarter less at the last level without it.
+			const bool needles = plan.Outer && shape == LeafShape::Needle;
+			const float widen = needles ? (whole * whole) / (length * length) : 1.0f;
 			size_t drawn = 0;
 			for (const LeafSite &leaf : skeleton.Leaves) {
 				if (leaf.Rank >= kept || drawn >= room) continue;
@@ -519,7 +527,7 @@ namespace engine::vegetation {
 					along,
 					facing,
 					size,
-					size * std::max(recipe.LeafWidth, plan.Outer ? OUTER_LEAF_WIDTH : 0.0f),
+					size * widen * std::max(recipe.LeafWidth, plan.Outer ? OUTER_LEAF_WIDTH : 0.0f),
 					traits
 				);
 			}

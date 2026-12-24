@@ -102,7 +102,7 @@ namespace engine::vegetation {
 		);
 
 		// A blade that narrows to a point along `path`. `side` is the direction
-		// of its width.
+		// of its width. A one-sided blade has a `path` of two points.
 		void Blade(
 			std::span<const core::Vector3> path,
 			const core::Vector3 &side,

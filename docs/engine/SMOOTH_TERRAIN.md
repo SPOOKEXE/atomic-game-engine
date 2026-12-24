@@ -68,8 +68,9 @@ beside itself: patches of the ground read the maps from different places, and on
 also turned. Where a copy is less than about 96 pixels wide on the screen, copies 8 times
 as large take over from it, and 8 times larger ones from those, so a mountain far off
 does not show the same stone again and again. The larger copies are paler, and on level
-ground softer. Where two layers meet, the height maps decide which one shows, so grass
-fills the gaps between stones first.
+ground softer. Bumps too small to see far off make the ground rougher there instead, so
+it has no bright patch towards the sun. Where two layers meet, the height maps decide
+which one shows, so grass fills the gaps between stones first.
 
 A layer without a material is its plain `Color`. Until the maps of a named material arrive,
 and where it was never published, the `Color` tints a plain brown of the usual brightness
@@ -110,7 +111,9 @@ side, about once in eleven of its widths. Other recipes have no sea all round, s
 no rivers.
 
 The beds are dry until a `WaterBody` with the `Shape` `Terrain` fills them all.
-`docs/engine/WATER.md` has its settings.
+`docs/engine/WATER.md` has its settings. Water is drawn within 4 km of the eye. Past that the
+ground is painted with the rivers in the colour of that body, until a pixel covers a hundred
+metres of ground and they fade out.
 
 A `TerrainLayer` with `NearWater` puts gravel or sand in the beds and along the banks.
 Plants of a `VegetationLayer` keep out of the water, all but those that like it, such as

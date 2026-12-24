@@ -176,6 +176,17 @@ namespace engine::vegetation {
 			constexpr std::array<Vector2, 4> SPIKES{
 				{{-0.5f, 0.72f}, {-0.17f, 1.0f}, {0.2f, 0.94f}, {0.5f, 0.66f}}
 			};
+			// One-sided sprays are the few large ones of a far crown. Two spikes of the same
+			// width keep its outline and cover as much of the sky as the finer sprays do.
+			if (traits.OneSided) {
+				for (const float way : {-1.0f, 1.0f}) {
+					const uint32_t left = corner(way * 0.12f - 0.13f, 0.0f, 0.0f, 0.0f);
+					const uint32_t right = corner(way * 0.12f + 0.13f, 0.0f, 0.0f, 0.0f);
+					const uint32_t tip = corner(way * 0.42f, way > 0.0f ? 1.0f : 0.8f, 0.05f, 1.0f);
+					Triangle(left, right, tip);
+				}
+				return;
+			}
 			for (size_t spike = 0; spike < SPIKES.size(); ++spike) {
 				const Vector2 &end = SPIKES[spike];
 				const float raise = spike % 2 == 0 ? 0.1f : -0.05f;
@@ -251,7 +262,10 @@ namespace engine::vegetation {
 				vertex.Position = path[index];
 				vertex.UV = {0.5f, 1.0f};
 				const uint32_t tip = Vertex(vertex);
-				Both(previous, previous + 1, tip);
+				if (traits.OneSided)
+					Triangle(previous, previous + 1, tip);
+				else
+					Both(previous, previous + 1, tip);
 				return;
 			}
 			// Widest a third of the way up, as a grass blade is.

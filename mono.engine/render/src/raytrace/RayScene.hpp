@@ -283,6 +283,7 @@ namespace engine::render {
 			uint64_t Plants = 0;	// Walks over every batch of plants.
 			uint64_t Emitters = 0;	// Lists of emissive triangles.
 			uint64_t Materials = 0; // Looks for changed material rows.
+			uint64_t Poses = 0;		// Bodies whose joints moved, and whose corners were worked out again.
 			uint64_t Refits = 0;	// Meshes that took a new pose.
 			uint64_t Refitted = 0;	// The triangles of those.
 			uint64_t Bytes = 0;		// Sent to the device's buffers.
