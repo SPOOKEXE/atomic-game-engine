@@ -165,7 +165,7 @@ function Ring.Sectors(wear: Wear): { Stock.Item }
 	local streets: { Stock.Item }, skins: { Stock.Item } = {}, {}
 	for kind = 1, 3 do
 		streets[kind] = Stock.Make("Street" .. kind, function(batch)
-			street(batch, 0, SECTOR / 2, 3.5)
+			street(batch, 0, SECTOR / 2, 4.6)
 		end, { Detail = 0.25, Seed = kind })
 		task.wait()
 		skins[kind] = Stock.Make("Skin" .. kind, function(batch)

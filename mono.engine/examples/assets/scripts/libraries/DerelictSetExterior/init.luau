@@ -42,9 +42,10 @@ local FLIGHTS: { [number]: { From: CFrame, To: CFrame, Clip: string, Title: stri
 		Clip = "Fly", Title = "KR-209 / MOTH 6", Pace = 6.6,
 	},
 	[5] = {
-		From = CFrame.lookAt(PORT + v3(0.5, 0.6, 25), PORT + v3(0, -0.4, -12)),
-		To = CFrame.lookAt(PORT + v3(0.1, -0.2, -4), PORT + v3(0, -0.6, -40)),
-		Clip = "FlyLean", Title = "CORRIDOR LIMIT 6.0", Pace = 5.8,
+		-- The nose stands up a little, so the port lies in the middle of the glass and not at its top.
+		From = C(PORT + v3(0.6, 0.4, 48)) * CFrame.Angles(rad(9), rad(0.6), 0),
+		To = C(PORT + v3(0.1, -0.9, 2)) * CFrame.Angles(rad(9), 0, 0),
+		Clip = "FlyLean", Title = "CORRIDOR LIMIT 10.0", Pace = 9.2,
 	},
 }
 -- The platform of shot 3, and its camera in the platform's own space.
@@ -119,7 +120,7 @@ local function rings(parent: Instance, origin: CFrame)
 end
 
 local function spine(parent: Instance, origin: CFrame)
-	local modules = Spine.Modules("Module", 3.6)
+	local modules = Spine.Modules("Module", 4.6)
 	task.wait()
 	local random = Random.new(14)
 	local last = 0
@@ -380,7 +381,7 @@ local Exterior: Types.SetModule = {
 		},
 		{
 			Id = 5, Seconds = 5, Look = "CockpitTunnel",
-			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, v3(-0.36, 1.26, 0.7), v3(-0.34, 1.24, 0.62), v3(0.01, 0.54, -0.8), v3(0.01, 0.54, -0.8), 62, 1.3, 0),
+			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, v3(-0.36, 1.2, 0.68), v3(-0.34, 1.19, 0.62), v3(0.01, 0.67, -0.8), v3(0.01, 0.67, -0.8), 62, 1.3, 0),
 			Cues = { { At = 0, Clip = "FlyLean", From = FLIGHTS[5].From, To = FLIGHTS[5].To } },
 		},
 		{

@@ -27,7 +27,10 @@ local BLOCKS = { "Metal", "Metal", "Metal", "Black", "Metal", "Metal", "Aluminiu
 
 local Stock = { Triangles = 0, Placed = 0, Draws = 0, Dark = DARK, Blocks = BLOCKS }
 
-type Order = { Batch: Kit.Batch, Name: string, Wear: { [string]: Look }?, Item: Item }
+-- Thin trim. On all that stands far off its shadow is smaller than a pixel and still one more draw.
+local TRIM: { [string]: boolean } = { Rubber = true, Hose = true, Copper = true, Aluminium = true, Sage = true, Red = true, Cloth = true, Yellow = true, Orange = true }
+
+type Order = { Batch: Kit.Batch, Name: string, Wear: { [string]: Look }?, Item: Item, Far: boolean }
 type Wish = { Item: Item, Parent: Instance, Frame: CFrame, Scale: number, Placed: { [BasePart]: CFrame } }
 -- What was built and placed since the last Finish.
 local orders: { Order } = {}
@@ -42,7 +45,7 @@ function Stock.Make(name: string, build: (batch: Kit.Batch) -> (), options: Make
 	build(batch)
 	Stock.Triangles += Kit.Triangles(batch)
 	local item: Item = { Pieces = {}, Members = {} }
-	table.insert(orders, { Batch = batch, Name = name, Wear = choice.Wear, Item = item })
+	table.insert(orders, { Batch = batch, Name = name, Wear = choice.Wear, Item = item, Far = batch.Detail <= 0.5 })
 	return item
 end
 
@@ -108,7 +111,7 @@ function Stock.Finish()
 				part.EmissiveStrength = look.Glow or 0
 			end
 			-- Lamps and paint are thin things on something that throws the same shadow already.
-			if string.find(surface, "Lamp", 1, true) ~= nil or string.find(surface, "Ink", 1, true) ~= nil then
+			if string.find(surface, "Lamp", 1, true) ~= nil or string.find(surface, "Ink", 1, true) ~= nil or (order.Far and TRIM[surface]) then
 				part.CastShadow = false
 			end
 			table.insert(order.Item.Pieces, { Part = part, Offset = part.CFrame })

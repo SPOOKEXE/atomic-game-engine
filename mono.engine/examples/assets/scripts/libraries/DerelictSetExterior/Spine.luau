@@ -169,7 +169,7 @@ function Spine.Hub(): Stock.Item
 		local wall = S.ArcPatch(ID, radius, 0, 90, long)
 		wall.Step = 1
 		G.Cover(batch, wall, {
-			Scale = 3.4, Density = 0.55, Height = 0.32, Panels = Stock.Dark, Blocks = MIXED,
+			Scale = 4.8, Density = 0.55, Height = 0.32, Panels = Stock.Dark, Blocks = MIXED,
 			Lamps = { "LampAmber", "LampWhite" }, LampChance = 0.8,
 		})
 		for band = 0, 1 do
@@ -229,7 +229,7 @@ function Spine.Tank(radius: number, long: number): Stock.Item
 			table.insert(outline, { X = radius * (0.93 + 0.07 * wave), Y = (t - 0.5) * long, NX = math.sqrt(1 - ny * ny), NY = ny, Edge = 0 })
 		end
 		Kit.Piece(batch)
-		S.Lathe(batch, "Foil", lying, outline, 28)
+		S.Lathe(batch, "Foil", lying, outline, 22)
 		for _, side in { -1, 1 } do
 			Kit.Piece(batch)
 			S.Tank(batch, "White", C(0, 0, side * long / 2) * lying, radius * 0.94, radius * 1.5, 24)
@@ -242,7 +242,7 @@ function Spine.Tank(radius: number, long: number): Stock.Item
 		for _, degrees in { 60, 180, 300 } do
 			S.Pipe(batch, "White", { out(degrees, radius * 1.12, -long / 2), out(degrees, radius * 1.12, long / 2) }, 0.14, { Caps = true })
 		end
-	end, { Detail = 0.75, Seed = 5 })
+	end, { Detail = 0.5, Seed = 5 })
 end
 
 -- A wing of solar cells, its middle at the origin, facing +Z, on an arm down -Y.
