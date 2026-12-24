@@ -2463,7 +2463,7 @@ size = 836
 alignment = 4
 trivial = true
 serialisable = true
-raw_serialisation = true
+raw_serialisation = false
 padded = false
 wire_size = 0
 described = false
@@ -5939,7 +5939,7 @@ described = false
 ["components"."script.PortalPlayerInput"]
 name = "script.PortalPlayerInput"
 kind = "Data"
-size = 8280
+size = 8304
 alignment = 8
 trivial = true
 serialisable = true
