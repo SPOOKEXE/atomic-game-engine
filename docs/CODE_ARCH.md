@@ -69,7 +69,7 @@ outside `mono.engine/`; `mono.cdn` is a program-band entry the `server` links.
 | `contentimport` | brings named content into the local store, repeatably | no, client-gated |
 | `loadtest` | many real replication clients in one process | yes |
 | `bindings` | generates the script binding manifest and `engine.d.luau` / `engine.d.ts` | no |
-| `scriptcheck` | the Luau type checker over the generated declarations; the only target linking `Luau.Analysis` | no |
+| `scriptcheck` | the Luau type checker over the generated declarations; the only target linking `Luau.Analysis` | yes |
 | `componentdoc` | the ECS component catalogue, from the registry | no |
 | `schemadump` | dumps the runtime API reference as TOML (`docs/schema.toml`) | no |
 | `shadercheck` | reads compiled SPIR-V against `SDL_CreateGPUShader`'s contract | yes, links nothing |
@@ -80,7 +80,7 @@ outside `mono.engine/`; `mono.cdn` is a program-band entry the `server` links.
 | `apidump` | the script API declarations as `api-dump.json`, written by `bindings` | yes |
 | `cachemiss` | the hashed input behind a ccache miss, for `just cachemiss` | yes, links nothing |
 | `deadcode` | functions no program reaches, from object-file relocations | yes, links nothing |
-| `buildoverlap` | sources compiled more than once, in one tree or across trees, from `ninja -t commands` | yes, links nothing |
+| `buildoverlap` | code compiled more than once, in one tree or across trees, from `ninja -t commands`; `--check` runs in every native Ninja build of `all` | yes, links `sourcecheck` |
 | `smellscan` | string-comparison chains and integer dispatch, for `just smellscan` | yes, links nothing |
 | `emdash` | fixtures for `just em-dash-check` | no target |
 
@@ -161,7 +161,7 @@ checks it.
 | 11 | `resources` `msl` | client | built-in GLSL, SPIR-V to MSL |
 | 11 | `scripthost` | shared | which VM to open |
 | 10 | `scriptluau` `scriptjs` | shared | one adapter each, and neither names the other |
-| 9 | `script` `graph` `bake` `bakegraph` `deform` `imagegraph` | shared | what a script may name, what is drawn, what bends, importing |
+| 9 | `script` `graph` `bake` `bakegraph` `deform` `imagegraph` `water` | shared | what a script may name, what is drawn, what bends, importing, water |
 | 8 | `assets` `audiocodec` `effects` `imagecodec` `inputactions` `physics` `vegetation` `videocodec` `weather` | shared | content addressing, codecs, simulation, named input, plants |
 | 7 | `scene` `gui` | shared | what a thing in a world is, what a 2D thing is |
 | 6 | `spatial` | shared | where things are |
@@ -171,7 +171,7 @@ checks it.
 | 2 | `graphcore` `parallel` `wormhole` | shared | shared dependency compilation, jobs, threads, processes, ipc, wormhole lensing |
 | 1 | `core` | shared | platform and values |
 
-The current graph has 68 module entries: 49 layered entries and 19 entries in
+The current graph has 69 module entries: 50 layered entries and 19 entries in
 the program band.
 
 **`testing` is L3 and linked by no program.** It owns scenario observations
@@ -186,8 +186,9 @@ sit above both adapters. Nothing but the program band links either module, so
 the move cost two `layer` fields and no edge - which is what §4's "a layer is a
 ceiling, not a slot" is for.
 
-Above L13 are 13 **program-band entries**: `assetc`, `cdn`, `client`, `docgen`,
-`launcher`, `linecount`, `loadtest`, `server`, `shadercheck`, `sourcecheck`,
+Above L13 are 19 **program-band entries**: `apidump`, `assetc`, `buildoverlap`,
+`cachemiss`, `cdn`, `client`, `deadcode`, `docgen`, `launcher`, `linecount`,
+`loadtest`, `scriptcheck`, `server`, `shadercheck`, `smellscan`, `sourcecheck`,
 `studio`, `testrunner`, and `unified_tests`. These have no layer,
 and that absence is itself checked: **nothing that has a layer may link
 something that has not.** A program-band entry is the thing that links modules
@@ -286,7 +287,7 @@ does not create it either. The trigger is a third one.
 ## 5 · Tiers
 
 Three tiers, checked at configure time by `mono_check_all_tiers` in
-`mono.build/MonoLibrary.cmake:893`, which fails the build with the offending edge
+`mono.build/MonoLibrary.cmake`, which fails the build with the offending edge
 named.
 
 | Tier | May link | Means |
@@ -318,16 +319,21 @@ tier check refuses, the design is saying something.
 An edge from a module at L*n* may go to any module at a layer strictly below
 *n*. An edge to a module at L*n* itself is a **lateral edge**, and lateral edges
 are allowed only where the module's `lateral` array in `expected_graph.json`
-names the target. Four exist:
+names the target. Nine exist:
 
 | Edge | Why |
 |---|---|
 | `bake` → `bakegraph` L9 | `bake` runs the pipeline `bakegraph` describes. The split is that `bakegraph` carries no decoders, so a game file's bake pipelines travel without them |
 | `bake` → `imagegraph` L9 | bounded pixel adapters: `bake` runs image graphs over decoded images |
+| `computegraph` → `ang` L3 | `ang` orders the passes and holds the payload budget |
+| `procedural` → `ang` L3 | `ang` runs the recipe graph |
+| `script` → `deform` L9 | `ClothLattice` methods read and nudge the particles `deform` simulates |
+| `script` → `imagegraph` L9 | `ImageGraph:SetGraphDocument` refuses a bad graph with the same reader, at the call |
+| `script` → `water` L9 | `script` binds water's methods, and `water` takes no script type |
 | `delivery` → `net` L11 | `delivery` frames its fetches with `net::Packet` rather than inventing a second framing |
 | `ui` → `render` L12 | `ui` implements `render::FrameOverlayHook`. Both are `client`, and `mono.engine/ui/CMakeLists.txt:24` argues the case at the edge |
 
-Adding a fifth means editing a checked-in file, which puts it in front of a
+Adding another means editing a checked-in file, which puts it in front of a
 reviewer. That is the entire mechanism.
 
 ### 6.2 · Three edges that are load-bearing and easy to break
@@ -678,7 +684,7 @@ This is the current honest accounting.
 
 | Rule | Checked by | When |
 |---|---|---|
-| Tier edges | `mono_check_all_tiers`, `mono.build/MonoLibrary.cmake:893` | configure |
+| Tier edges | `mono_check_all_tiers`, `mono.build/MonoLibrary.cmake` | configure |
 | Module set, tiers, exact link sets | `mono.tools/architecture/CheckTargetGraph.cmake` | `just test-architecture` |
 | **Layer edges: downward, or lateral by name** | the same file, `_check_layers` | `just test-architecture` |
 | **A layered module linking the program band** | the same | `just test-architecture` |
@@ -688,6 +694,7 @@ This is the current honest accounting.
 | **A `core::Name` serialized as its `Id()`** | the same, rule `name-id` | `just source-check` |
 | **A public header nothing outside its module includes** | the same, rule `public-header`. **Reports; does not gate** | `just source-check` |
 | That the source-text checks still bite | `mono.tools/sourcecheck/tests/fixtures/`, thirteen fixtures | `just source-check` |
+| **No code compiles twice**: a source in two targets, an included `.cpp`, a flag that names the checkout, a build time macro | `buildoverlap --check`, which lists every occurrence | a build of `all` with native Ninja; `just build-overlap --check` |
 | The server stages no shaders | `just check-server-is-headless` | manual |
 | The cdn stays bare | `just check-cdn-is-bare` | manual |
 | Every object records its headers | `just deps-check` | manual |
