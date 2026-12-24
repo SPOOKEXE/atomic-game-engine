@@ -112,8 +112,9 @@ namespace engine::scene {
 		// Multiplies the weather's wind before `WindSea` reads it.
 		float WindInfluence = 1.0f;
 		uint32_t Seed = 1;
-		// Waves summed, 1 to `MAX_WATER_WAVES`.
-		int32_t Count = 8;
+		// Waves summed, 1 to `MAX_WATER_WAVES`. With 8 the few crests line up and a sea
+		// seen from above looks like ribbed cloth.
+		int32_t Count = 12;
 		WaterWaveModel Model = WaterWaveModel::Swell;
 		uint8_t Reserved[3] = {};
 	};
