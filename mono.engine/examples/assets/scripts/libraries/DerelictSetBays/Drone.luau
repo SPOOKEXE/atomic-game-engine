@@ -4,7 +4,7 @@ local Kit = require(script.Parent.Parent.DerelictKit)
 
 local v = Vector3.new
 
-export type Drone = { Parts: { { Part: BasePart, Offset: CFrame } }, Eyes: PointLight }
+export type Drone = { Parts: { { Part: BasePart, Offset: CFrame } } }
 
 local Drone = {}
 
@@ -86,7 +86,7 @@ function Drone.Pair(parent: Instance, origin: CFrame): { Drone }
 		eyes.Parent = holder
 		holder.Parent = parent
 		table.insert(parts, { Part = holder :: BasePart, Offset = CFrame.new(0, 0, 0.3) })
-		table.insert(pair, { Parts = parts, Eyes = eyes })
+		table.insert(pair, { Parts = parts })
 	end
 	return pair
 end
