@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <numeric>
 #include <vector>
 
 using namespace engine;
@@ -372,16 +373,24 @@ TEST_CASE("plants give way to who walks through them and stand up after", "[rend
 		}
 		return pixels;
 	};
-	// How many pixels changed left and right of the middle.
-	const auto sides = [&](const std::vector<uint8_t> &pixels) {
-		std::array<size_t, 2> count{};
+	// How many pixels changed in each column.
+	const auto columns = [&](const std::vector<uint8_t> &pixels) {
+		std::vector<size_t> count(pictures.Target.Width);
 		for (size_t pixel = 0; pixel < still.size() / 4; ++pixel) {
 			bool differs = false;
 			for (size_t channel = 0; channel < 3; ++channel)
 				differs |= std::abs(int(still[pixel * 4 + channel]) - int(pixels[pixel * 4 + channel])) > 12;
-			count[pixel % pictures.Target.Width >= pictures.Target.Width / 2] += differs;
+			count[pixel % count.size()] += differs;
 		}
 		return count;
+	};
+	// And left and right of the middle.
+	const auto sides = [&](const std::vector<uint8_t> &pixels) {
+		const std::vector<size_t> count = columns(pixels);
+		const auto middle = count.begin() + std::ptrdiff_t(count.size() / 2);
+		return std::array{
+			std::accumulate(count.begin(), middle, size_t(0)), std::accumulate(middle, count.end(), size_t(0))
+		};
 	};
 
 	SECTION("only round the feet, and rising in their own time") {
@@ -391,12 +400,18 @@ TEST_CASE("plants give way to who walks through them and stand up after", "[rend
 		CHECK(left[0] > 800);
 		CHECK(left[1] == 0);
 		CHECK_FALSE(quiet());
-		const auto right = sides(walk(3.0f, 60, "bend-right.bmp"));
-		CHECK(right[1] > 800);
-		// The trail behind is still down, and gone when they rest.
-		const auto rested = sides(take(300, "bend-rested.bmp"));
+		const auto walked = walk(3.0f, 60, "bend-right.bmp");
+		CHECK(sides(walked)[1] > 800);
+		// The trail behind is still down, and gone when they rest. So it is what lies left of
+		// all that the resting feet bend.
+		const auto resting = take(300, "bend-rested.bmp");
+		const auto rested = sides(resting);
 		CHECK(rested[1] > 800);
-		CHECK(rested[0] < right[0]);
+		const std::vector<size_t> bent = columns(resting), before = columns(walked);
+		const auto feet = std::ranges::find_if(bent, [](size_t count) { return count != 0; }) - bent.begin();
+		const size_t trail = std::accumulate(before.begin(), before.begin() + feet, size_t(0));
+		INFO(trail << " pixels of the trail are left of column " << feet);
+		CHECK(trail > 40);
 		CHECK(quiet());
 		// They are gone. The plants rise, and stand exactly as before.
 		view.FoliageBenders = {};
