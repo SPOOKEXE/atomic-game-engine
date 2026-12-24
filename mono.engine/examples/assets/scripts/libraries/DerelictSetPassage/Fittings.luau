@@ -57,7 +57,23 @@ local function handled(w: number, h: number, reach: number): Forms.Wear
 		end
 		local by = math.exp(-((u - 0.14) / 0.075) ^ 2 - ((y - reach) / 0.17) ^ 2)
 		local edge = math.exp(-(math.min(u, w - u) / 0.03) ^ 2 - ((y - reach) / 0.34) ^ 2)
-		return math.max(by, edge) * 1.3, dirt + by * 0.8
+		-- Boots knock the foot of a door, more in some places than in others.
+		local boots = math.exp(-((y - 0.2) / 0.13) ^ 2) * (0.75 + 1.1 * math.noise(u * 9 + w * 40, y * 5, reach))
+		return math.max(by, edge, boots) * 1.3, dirt + by * 0.8
+	end
+end
+
+-- What years of passing left on a door: black rubber of boots low down, scratches of tools and
+-- buckles about the height of a hand, longest where bags were dragged by.
+local function scuffs(batch: Batch, face: Patch, w: number, reach: number, number: number)
+	-- Chance of their own, so that marks never move what is built after them.
+	local random = Random.new(number)
+	for _ = 1, 9 do
+		Forms.Scuff(batch, "InkBlack", face, random:NextNumber(0.07, w - 0.07), 0.05 + 0.42 * random:NextNumber() ^ 1.6, random:NextNumber(0.04, 0.13), random:NextNumber(0.003, 0.008), random:NextNumber(-34, 34))
+	end
+	for index = 1, 12 do
+		local high = if index <= 4 then random:NextNumber(0.08, 0.5) else reach + random:NextNumber(-0.26, 0.24)
+		Forms.Scuff(batch, "Aluminium", face, random:NextNumber(0.07, w - 0.07), high, random:NextNumber(0.03, 0.15), random:NextNumber(0.0014, 0.0035), random:NextNumber(-16, 16) + (if index % 5 == 0 then 70 else 0))
 	end
 end
 
@@ -82,6 +98,10 @@ local function door(batch: Batch, patch: Patch, surface: string, number: number,
 		Shape.Cylinder(batch, "Metal", patch.At(w - 0.006, y, 0.028), 0.011, 0.12, { Sides = 8 })
 	end
 	if batch.Detail >= 1 then
+		-- A strip of bare metal takes the kicks.
+		Kit.Piece(batch)
+		Shape.Plate(batch, "Aluminium", face, 0.02, 0.018, w - 0.02, 0.1, 0.004, 0.0015)
+		scuffs(batch, face, w, h * 0.52, number)
 		-- The plate of the locker, held by two rivets.
 		local plate = Greeble.Part(face, w * 0.54 - 0.1, h - 0.425, w * 0.54 + 0.1, h - 0.365)
 		Kit.Piece(batch)
