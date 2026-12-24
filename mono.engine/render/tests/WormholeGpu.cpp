@@ -2444,3 +2444,111 @@ TEST_CASE("a still camera on a still marched mouth keeps its exits", "[render][g
 	WormholeDevice device;
 	KeptExits(device);
 }
+
+// Every ray of a flat camera starts at its own place on the near plane, so a mouth is as large on
+// the picture from ten metres as from a hundred and shows the same far wall.
+TEST_CASE("a mouth is as large and shows the same however far a flat camera stands", "[render][gpu]") {
+	WormholeDevice device;
+	Renderer &renderer = device.Fixture.Render;
+	constexpr uint32_t SIDE = 64;
+	constexpr float ACROSS = 12.0f;
+	const core::Vector3 mouthB{200.0f, 0.0f, 0.0f};
+	// Grey behind the near mouth, green all round the far one.
+	std::array<scene::DrawInstance, 2> rows{};
+	for (size_t row = 0; row < rows.size(); ++row) {
+		rows[row].Source = 10 + row;
+		rows[row].CastShadow = false;
+	}
+	rows[0].Mesh = device.Card;
+	rows[0].Frame.Position = {0.0f, 0.0f, -20.0f};
+	rows[0].HalfExtent = {60.0f, 60.0f, 0.01f};
+	rows[0].Tint = {0.5f, 0.5f, 0.5f};
+	rows[1].Mesh = device.Card;
+	rows[1].Frame.Position = mouthB + core::Vector3{0.0f, 0.0f, -10.0f};
+	rows[1].HalfExtent = {80.0f, 80.0f, 0.01f};
+	rows[1].Tint = {0.05f, 1.0f, 0.05f};
+	SceneTarget target{SIDE, SIDE};
+	View view;
+	view.World = 4490;
+	view.WorldName = core::Name("wormhole.gpu.flat.world");
+	view.Pipeline = device.Pipeline;
+	view.Target = &target;
+	view.Camera.Projection = scene::CameraProjection::Orthographic;
+	view.Camera.OrthographicSize = ACROSS;
+	view.Camera.NearPlane = 0.05f;
+	view.Camera.FarPlane = 400.0f;
+	view.Instances = std::span(rows);
+	view.OverrideLighting = true;
+	view.Lighting.Ambient = {1.0f, 1.0f, 1.0f};
+	scene::WormholeState pair;
+	pair.FrameB = core::CFrame{mouthB};
+	pair.EntityA = 1;
+	pair.EntityB = 2;
+	pair.Size = {1.0f, 1.0f, 1.0f};
+	pair.Depth = 0.25f;
+	pair.Softness = 0.1f;
+	view.Lighting.Wormholes[0] = pair;
+	const auto render = [&](float away, bool mouth) {
+		view.CameraFrame = core::CFrame::LookAt({0.0f, 0.0f, away}, {0.0f, 0.0f, 0.0f});
+		view.Lighting.WormholeCount = mouth ? 1 : 0;
+		view.Damage.Scene = true;
+		OverlayImage overlay;
+		for (int frame = 0; frame < 3; ++frame)
+			(void)renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+		return CaptureHalf(renderer, OUTPUT, SIDE, SIDE);
+	};
+	const wormhole::WormholeShape shape = wormhole::Sanitized(
+		{.Kind = wormhole::ShapeKind::Sphere, .Size = {1.0, 1.0, 1.0}, .Depth = 0.25, .Softness = 0.1}
+	);
+	const double lens = wormhole::DefaultLensRadius(shape);
+	REQUIRE(lens < ACROSS / 2);
+	// Which pixels see the green wall, by the CPU's own march of a ray that starts beside the lens.
+	std::vector<uint8_t> green(size_t(SIDE) * SIDE);
+	size_t expected = 0;
+	const wormhole::Double3 reflection = wormhole::ChartReflection(shape.Kind);
+	for (uint32_t y = 0; y < SIDE; ++y)
+		for (uint32_t x = 0; x < SIDE; ++x) {
+			const double metres = double(ACROSS) / SIDE;
+			const wormhole::MarchExit exit = wormhole::March(
+				shape,
+				lens,
+				{wormhole::MouthSide::A,
+				 {(x + 0.5 - SIDE / 2.0) * metres, (SIDE / 2.0 - y - 0.5) * metres, 10.0},
+				 {0.0, 0.0, -1.0}},
+				wormhole::ReferenceSettings(shape)
+			);
+			if (exit.Lost || exit.Side != wormhole::MouthSide::B) continue;
+			const double heading = reflection.Z * exit.Direction.Z;
+			const double t = heading < -1e-6 ? (-10.0 - reflection.Z * exit.Position.Z) / heading : -1.0;
+			if (t < 0.0 || std::abs(exit.Position.X + exit.Direction.X * t) > 80.0 ||
+				std::abs(exit.Position.Y + exit.Direction.Y * t) > 80.0)
+				continue;
+			green[size_t(y) * SIDE + x] = 1, ++expected;
+		}
+	REQUIRE(expected > 20);
+	std::vector<glm::vec4> first;
+	for (const float away : {10.0f, 40.0f, 100.0f}) {
+		INFO(away << " metres away");
+		const auto bare = render(away, false), seen = render(away, true);
+		if (first.empty()) first = seen;
+		size_t through = 0, wrong = 0, outside = 0, apart = 0;
+		for (uint32_t y = 0; y < SIDE; ++y)
+			for (uint32_t x = 0; x < SIDE; ++x) {
+				const size_t at = size_t(y) * SIDE + x;
+				const double metre = double(SIDE) / double(ACROSS);
+				const double off = std::hypot(x + 0.5 - SIDE / 2.0, y + 0.5 - SIDE / 2.0) / metre;
+				through += Green(seen[at]);
+				wrong += Green(seen[at]) != (green[at] != 0);
+				outside += off > lens + 2 / metre && glm::length(seen[at] - bare[at]) > 0.02f;
+				apart += glm::length(glm::vec3(seen[at] - first[at])) > 0.1f;
+			}
+		INFO(
+			through << " pixels through the mouth of " << expected << ", " << wrong << " of them wrong, "
+					<< outside << " changed beside it, " << apart << " apart"
+		);
+		// The ring where one sees past the edge of the wall is a pixel wide.
+		CHECK(wrong <= expected / 4);
+		CHECK(outside == 0);
+		CHECK(apart < 20);
+	}
+}

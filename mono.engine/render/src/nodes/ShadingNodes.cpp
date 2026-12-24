@@ -682,12 +682,7 @@ namespace engine::render {
 		CameraMotionUniforms uniforms{
 			Prepared.Uniforms.InverseViewProjection,
 			history ? pbr.PreviousCameraMotionViewProjection : Prepared.OutputMatrices.ViewProjection,
-			glm::vec4{
-				float(target.Width),
-				float(target.Height),
-				float(Prepared.SceneWidth) / float(depth.Width),
-				float(Prepared.SceneHeight) / float(depth.Height)
-			}
+			glm::vec4{float(target.Width), float(target.Height), 0.0f, 0.0f}
 		};
 		const SDL_GPUTextureSamplerBinding binding{depth.Texture, Live.Sampler};
 		Fullscreen(
