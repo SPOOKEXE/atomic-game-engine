@@ -62,25 +62,16 @@ const float PAD[5] = float[5](@PAD@);
 
 // Threads over and under, faded out once a pixel covers one. Height in metres.
 float Weave(vec2 at, float pitch, float pixel) {
-	float seen = 1.0 - smoothstep(pitch * 0.2, pitch * 0.55, pixel);
+	float seen = 1.0 - smoothstep(pitch * 0.18, pitch * 0.55, pixel);
 	if (seen <= 0.0) return 0.0;
 	vec2 thread = at / pitch * 3.14159265;
 	float over = sin(thread.x) * sin(thread.y);
 	float round = abs(sin(thread.x)) * step(0.0, over) + abs(sin(thread.y)) * step(over, 0.0);
-	return round * pitch * 0.1 * seen;
+	return round * pitch * 0.034 * seen;
 }
 
 float Bump(float x) {
 	return exp(-x * x);
-}
-
-// The stout cords woven through suit cloth in squares, which stop a tear. 0 to 1. A cord thinner than
-// a pixel is drawn wider and weaker, and squares a camera cannot tell apart are gone.
-float Cords(vec2 at, float pixel) {
-	const float SQUARE = 0.0085, CORD = 0.0006;
-	float wide = max(CORD, pixel * 0.55);
-	vec2 off = (fract(at / SQUARE) - 0.5) * SQUARE / wide;
-	return max(Bump(off.x), Bump(off.y)) * CORD / wide * (1.0 - smoothstep(SQUARE * 0.3, SQUARE * 0.6, pixel));
 }
 
 // Folds of slack cloth, too small for the mesh: long across the limb, short along it (z), wandering,
@@ -172,7 +163,9 @@ float GloveHeight(vec3 p, int n, float pixel) {
 	float rubber = GloveRubber(p, q, n);
 	// Rubber stands on the cloth, with ribs across it.
 	height += rubber * (0.0007 + 0.00013 * sin((q.z > 0.0 ? q.z : p.z) * 2244.0) * (1.0 - smoothstep(0.0009, 0.0018, pixel)));
-	return height + (1.0 - rubber) * (0.0011 * Folds(p * 1.5) * (1.0 - smoothstep(0.0, 0.01, q.z)) + Crumple(p, pixel) * 0.55);
+	// Creases of the closed hand stay in the leather: deep behind the knuckles, weak down the fingers.
+	float creased = mix(0.0036, 0.0009, smoothstep(-0.004, 0.012, q.z));
+	return height + (1.0 - rubber) * (creased * Folds(p * 1.5) + Crumple(p, pixel) * 0.9);
 }
 
 // Drops of oil: at most one in each cell of a grid, kept off its walls. 1 in the middle of a drop.
@@ -183,18 +176,34 @@ float Drops(vec3 p, float ragged) {
 	return step(0.8, dice.x) * (1.0 - smoothstep(wide * 0.4, wide, length(p - cell - 0.3 - 0.4 * dice.yzx) + 0.08 * ragged));
 }
 
-// The flat place on the cloth: the two ways that lie in it.
-vec2 Laid(vec3 p, vec3 flat_) {
+// The place on the cloth in metres, along its two threads. A sleeve, a leg and the body are tubes of
+// two pieces sewn together, so there it is the way round from the middle of a piece, and the way
+// down: no thread is stretched, and the jump from one piece to the other is under the seam.
+vec2 Laid(vec3 p, vec3 flat_, float round) {
+	if (round > 0.0) {
+		vec2 out_ = round > 0.5 ? p.xy : p.yx;
+		return vec2(atan(out_.y, abs(out_.x)) * fract(round), p.z);
+	}
 	return flat_.x > max(flat_.y, flat_.z) ? p.zy : flat_.y > flat_.z ? p.xz : p.xy;
 }
 
-float ClothHeight(vec3 p, vec3 flat_, int kind, int finger, float pixel) {
-	float pitch = kind == GLOVE ? 0.0009 : kind == STRAP ? 0.0022 : 0.0016;
-	vec2 at = Laid(p, flat_);
-	float weave = Weave(at, pitch, pixel);
+// Cloth is a little longer than the thread it is sewn with, so it gathers in short creases that end
+// at the seam. `off` is how far away the seam is, `along` the way it runs.
+float Pucker(float off, float along) {
+	float wander = LookNoise(vec3(along * 62.0, off * 40.0, 3.0)) * 5.0;
+	return sin(along * 560.0 + wander) * exp(-abs(off) * 95.0) * smoothstep(0.15, 0.7, LookNoise(vec3(along * 31.0, 7.0, 1.0)));
+}
+
+// `sewn` is how far off the seams along and round the limb are, and the radius of the tube. `thread` is
+// the pixel as the weave sees it.
+float ClothHeight(vec3 p, vec3 flat_, int kind, int finger, vec3 sewn, float pixel, float thread) {
+	float pitch = kind == STRAP ? 0.0022 : 0.0009;
+	vec2 at = Laid(p, flat_, sewn.z);
+	float weave = Weave(at, pitch, thread);
 	if (kind == GLOVE) return weave + GloveHeight(p, finger, pixel);
 	if (kind == STRAP) return weave + Crumple(p, pixel) * 0.08;
-	return weave + Cords(at, pixel) * 0.00014 + (Folds(p) * 0.0078 + Crumple(p, pixel) * 1.5) * (kind == ORANGE ? 0.55 : 1.0);
+	float gathered = (Pucker(sewn.x, at.y) + Pucker(sewn.y, at.x)) * 0.00062;
+	return weave + gathered + (Folds(p) * 0.0078 + Crumple(p, pixel) * 1.5) * (kind == ORANGE ? 0.55 : 1.0);
 }
 
 float Scratches(vec3 p) {
@@ -363,9 +372,19 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		vec2 slope = vec2(0.0);
 		if (near > 0.0) {
 			float reach = max(pixel * 0.7, 0.00022);
-			float height = ClothHeight(p, abs(lay), kind, finger, pixel);
-			slope.x = ClothHeight(p + along * reach, abs(lay), kind, finger, pixel) - height;
-			slope.y = ClothHeight(p + aside * reach, abs(lay), kind, finger, pixel) - height;
+			// At a bent elbow the skin pulls the mesh one way and pushes it together the other. Threads
+			// drawn out like that are a smear, so there they go. `wide` over `narrow` is the most and the
+			// least that a metre of cloth has become.
+			float stepX = max(length(clothX), 1e-9), back = dot(clothY, aside);
+			vec3 pullX = worldX / stepX;
+			vec3 pullY = (worldY - pullX * dot(clothY, along)) / (abs(back) > 1e-9 ? back : 1e-9);
+			float sum = dot(pullX, pullX) + dot(pullY, pullY), area = length(cross(pullX, pullY));
+			float wide = 0.5 * (sum + sqrt(max(sum * sum - 4.0 * area * area, 0.0)));
+			float thread = pixel * (1.0 + 3.0 * smoothstep(1.25, 1.9, wide / max(area, 1e-6)));
+			vec3 sewn = vec3(seams, i.MeshUV.y);
+			float height = ClothHeight(p, abs(lay), kind, finger, sewn, pixel, thread);
+			slope.x = ClothHeight(p + along * reach, abs(lay), kind, finger, sewn, pixel, thread) - height;
+			slope.y = ClothHeight(p + aside * reach, abs(lay), kind, finger, sewn, pixel, thread) - height;
 			slope /= reach;
 		}
 		float valley = clamp(-fold, 0.0, 1.0);
@@ -376,10 +395,14 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			rubber = GloveRubber(p, q, finger);
 			stitches = Stitches(abs(seam.x) - 0.0028, seam.y, pixel) * (1.0 - rubber);
 			o.Occlusion *= 1.0 - 0.6 * Bump(seam.x / max(0.0012, pixel * 0.6)) * near;
+			// What the hand held is still there: along the seams, in the pleats and on the fingertips.
+			float used = 0.75 * Bump(seam.x / 0.004) + smoothstep(0.5, 1.0, q.z / JOINTS[finger].z) * 0.5;
+			for (int joint = 0; joint < 2; joint++) used += 0.4 * Bump((q.z - JOINTS[finger][joint]) / 0.007);
+			dirt = min(dirt + used * (0.25 + 0.6 * blot), 1.0);
 		} else if (kind != STRAP) {
 			hollow = Folds(p) - 0.5;
 			// Two pieces of cloth meet: a step up, a groove at its foot, and stitches on the upper one.
-			vec2 runs = vec2(p.z, p.x + p.y);
+			vec2 runs = Laid(p, abs(lay), i.MeshUV.y).yx;
 			for (int way = 0; way < 2; way++) {
 				float off = seams[way];
 				if (abs(off) > 0.02) continue;
@@ -411,11 +434,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		colour *= 1.0 - 0.45 * Drops(p * 17.0, blot);
 		colour = mix(colour, colour * 0.45 + 0.02, stitches);
 		if (kind == CLOTH) {
-			// Threads are not all one thickness, and the cords hold dirt. Both show from farther off in
-			// the colour than in the height.
-			vec2 at = Laid(p, abs(lay));
-			float threads = LookNoise(vec3(at.x * 470.0, at.y * 75.0, 1.0)) + LookNoise(vec3(at.x * 75.0, at.y * 470.0, 6.0)) - 1.0;
-			colour *= 1.0 + 0.20 * threads * (1.0 - smoothstep(0.0018, 0.0055, pixel)) - 0.11 * Cords(at, pixel);
+			// The nap: the same in every way, so that no thread shows from farther off than the weave does.
+			colour *= 1.0 + 0.12 * (LookNoise(p * 620.0) - 0.5) * (1.0 - smoothstep(0.0008, 0.002, pixel));
 		}
 		// Dirt keeps to the hollows of the small folds, and less light gets there.
 		colour *= 1.0 + 0.36 * hollow;

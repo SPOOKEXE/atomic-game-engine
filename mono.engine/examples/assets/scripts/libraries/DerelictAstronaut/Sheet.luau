@@ -3,7 +3,8 @@
 -- Every vertex carries what `Suit.luau` (the surface shader) reads:
 --   Attribute0  surface number, fold height -1..1, ambient light kept 0..1, dirt 0..1
 --   Attribute1  place on the uncut cloth in metres (xyz), distance off the seams along the limb (w)
---   UV          distance off the seams round the limb (x). A screen or label has its picture place here.
+--   UV          distance off the seams round the limb (x), and the mean radius of a cloth tube there, plus
+--               1 when its long seams are on the Y axis (y). A screen or label has its picture place here.
 -- A box of a hard surface has no seams or folds: it carries half its size there instead (x in the
 -- seams along, y in the seams round, z in the fold), so that the shader can wear its edges.
 -- Distances to a seam are below 0 on one side of it, so that a line between two vertices is exact.
@@ -22,6 +23,7 @@ export type Sheet = {
 	Cloth: { Vector3 },
 	Seam: { number },
 	Ring: { number },
+	Round: { number },
 	Skin: { Skin },
 	Indices: { number },
 }
@@ -47,6 +49,7 @@ function Sheet.new(): Sheet
 		Cloth = {},
 		Seam = {},
 		Ring = {},
+		Round = {},
 		Skin = {},
 		Indices = {},
 	}
@@ -64,7 +67,8 @@ function Sheet.Add(
 	shade: number?,
 	dirt: number?,
 	seam: number?,
-	ring: number?
+	ring: number?,
+	round: number?
 ): number
 	local at = sheet.Count + 1
 	sheet.Count = at
@@ -78,6 +82,7 @@ function Sheet.Add(
 	sheet.Dirt[at] = dirt or 0
 	sheet.Seam[at] = seam or NO_SEAM
 	sheet.Ring[at] = ring or NO_SEAM
+	sheet.Round[at] = round or 0
 	return at - 1
 end
 
@@ -357,7 +362,8 @@ function Sheet.Mirror(sheet: Sheet, source: Sheet, other: { number })
 			source.Shade[index],
 			source.Dirt[index],
 			source.Seam[index],
-			source.Ring[index]
+			source.Ring[index],
+			source.Round[index]
 		)
 	end
 	for index = 1, #source.Indices, 3 do
@@ -382,7 +388,8 @@ function Sheet.Copy(sheet: Sheet, source: Sheet)
 			source.Shade[index],
 			source.Dirt[index],
 			source.Seam[index],
-			source.Ring[index]
+			source.Ring[index],
+			source.Round[index]
 		)
 	end
 	for _, vertex in source.Indices do
@@ -427,7 +434,7 @@ function Sheet.Commit(sheet: Sheet, half: number, middle: Vector3, name: string)
 		local surface = sheet.Surface[index]
 		local pictured = surface == Surfaces.Screen or surface == Surfaces.Label
 		writef32(vertices, base + 80, if pictured then c.X else sheet.Ring[index])
-		writef32(vertices, base + 84, if pictured then c.Y else 0)
+		writef32(vertices, base + 84, if pictured then c.Y else sheet.Round[index])
 	end
 	local indices = buffer.create(#sheet.Indices * 4)
 	for index, vertex in sheet.Indices do
