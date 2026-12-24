@@ -1125,13 +1125,13 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	-- In 11 it comes from further ahead, so that it draws only the edge of who walks away from the
 	-- camera. Nothing stands between it and the walkway, so it needs no shadow.
 	spot(11, v(6.4, 1.5, -8.6), v(0.6, 1.15, -4.8), Color3.fromRGB(116, 164, 255), 40, 65, 14, false)
-	-- The key of 11: a warm lamp on the left wall behind the crate, at the height of the chest. It
-	-- looks a little up, so that its cone meets the deck only where the boots are and leaves the
-	-- walkway before them dark. The astronaut steps out of the crate's shadow into it.
-	spot(11, v(-1.25, 1.45, -4.4), v(0.63, 1.9, -4.4), Color3.new(1, 0.66, 0.38), 100, 3.4, 7, true)
-	-- The lamp beside the camera of 11 that makes the crate its bright thing. Nearly white, or its
-	-- yellow turns to brown.
-	spot(11, v(0.45, 2.1, -0.8), v(-0.76, 1.42, -3), Color3.new(1, 0.86, 0.67), 36, 3.5, 6, false)
+	-- The key of 11: a warm lamp behind the crate and above it, that looks over its edge at whoever
+	-- holds it. So visor, chest and hands are lit from where they face, and the crate's front is not.
+	spot(11, v(-0.75, 2.5, -4.2), v(0.2, 0.75, -3.5), Color3.new(1, 0.66, 0.38), 62, 3.4, 7, true)
+	-- The lamp beside the camera of 11 that makes the crate its bright thing, and reaches the one who
+	-- holds it. Its cone meets the deck only at the boots. Nearly white, or the crate's yellow turns
+	-- to brown.
+	spot(11, v(0.45, 2.1, -0.8), v(-0.42, 1.16, -3.1), Color3.new(1, 0.86, 0.67), 54, 3.5, 6, false)
 	return lamps
 end
 
