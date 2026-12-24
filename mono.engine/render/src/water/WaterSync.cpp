@@ -27,6 +27,8 @@ namespace engine::render {
 		// Seconds the clock the shaders see runs before it starts over. Their
 		// ripple and foam rates are whole turns of it.
 		constexpr double WATER_CLOCK_SECONDS = 1024.0;
+		// The most the clock goes on in a frame, in seconds. A larger step is a jump.
+		constexpr double LONGEST_WATER_STEP = 1.0;
 		// Frames a world's water, or a view's copies, outlive their last use.
 		constexpr uint64_t KEPT_FRAMES = 600;
 
@@ -547,6 +549,11 @@ namespace engine::render {
 		const bool sections = SameRows(held.Sections, next.Sections);
 		next.Moving = !SamePicture(held, next);
 		next.Revision = next.Moving ? ++resources.Revisions : held.Revision;
+		// A second sync in one frame finds the clock where the first left it.
+		const double step = next.Field.Seconds - held.Field.Seconds;
+		next.Step = held.SyncedFrame == state->FrameCounter	   ? held.Step
+					: step > 0.0 && step <= LONGEST_WATER_STEP ? static_cast<float>(step)
+															   : 0.0f;
 		next.SyncedFrame = state->FrameCounter;
 		next.SectionRows = held.SectionRows;
 		next.SectionBytes = held.SectionBytes;

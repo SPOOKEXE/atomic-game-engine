@@ -29,6 +29,7 @@ namespace engine::render {
 				KindStage{core::Name("wormholes"), RenderBoundary::Wormholes},
 				KindStage{core::Name("water-simulate"), RenderBoundary::Water},
 				KindStage{core::Name("water-surface"), RenderBoundary::Water},
+				KindStage{core::Name("water-motion"), RenderBoundary::Water},
 				KindStage{core::Name("water-underwater"), RenderBoundary::Water},
 				KindStage{core::Name("weather-residency"), RenderBoundary::Weather},
 				KindStage{core::Name("weather-field"), RenderBoundary::Weather},

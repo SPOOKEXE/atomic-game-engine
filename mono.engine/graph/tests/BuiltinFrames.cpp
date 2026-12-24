@@ -130,6 +130,20 @@ TEST_CASE("every frame draws water once the solid world is lit and before the sk
 		// picture, by the depth the surface is in.
 		CHECK(sky->Reads.front() == water->Writes.front());
 		CHECK(std::ranges::find(sky->Reads, water->Writes[1]) != sky->Reads.end());
+		// An upscaler hears where the water moves, and nobody else pays to find out.
+		const Node *upscale = OfKind(graph, "upscale"), *motion = OfKind(graph, "water-motion");
+		REQUIRE((upscale != nullptr) == (motion != nullptr));
+		if (motion != nullptr) {
+			CHECK(motion->Reads.front() == water->Writes[2]);
+			const auto mark = std::ranges::find(upscale->ReadPorts, Name("mark"));
+			REQUIRE(mark != upscale->ReadPorts.end());
+			CHECK(upscale->Reads[size_t(mark - upscale->ReadPorts.begin())] == motion->Writes.front());
+			// The motion it follows has the water in it.
+			const auto velocity = std::ranges::find(upscale->ReadPorts, Name("velocity"));
+			REQUIRE(velocity != upscale->ReadPorts.end());
+			REQUIRE(motion->Writes.size() == 2);
+			CHECK(upscale->Reads[size_t(velocity - upscale->ReadPorts.begin())] == motion->Writes.back());
+		}
 		CompiledGraph compiled;
 		Name offender;
 		REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);

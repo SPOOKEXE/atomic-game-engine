@@ -35,10 +35,12 @@ layout(set = 2, binding = 0) uniform Upscale {
 } upscale;
 
 // The most weight a history holds: about how many frames a still pixel averages,
-// how many a moving one does and how many a translucent one does.
+// how many a moving one does, how many a translucent one does and how many one does
+// that is marked all over.
 const float STILL = 32.0;
 const float MOVING = 10.0;
 const float TRANSLUCENT = 3.0;
+const float MARKED = 0.05;
 
 // How much of the way the remembered box closes on this frame's, still and moving.
 // The still one is slow enough that a wire a quarter of a drawn pixel wide, which
@@ -114,7 +116,8 @@ void main() {
 
 	vec4 hints = texelFetch(hintsImage, clamp(nearest, ivec2(0), last), 0);
 	// Translucency spreads a pixel, because it has no motion of its own.
-	float translucent = max(hints.w, textureLod(hintsImage, uv, 0.0).w);
+	float alone = max(hints.w, textureLod(hintsImage, uv, 0.0).w);
+	float translucent = min(alone, 1.0), marked = max(alone - 1.0, 0.0);
 	vec2 before = uv - hints.xy;
 	bool inside = all(greaterThanEqual(before, vec2(0.0))) && all(lessThanEqual(before, vec2(1.0)));
 	float kept = upscale.Jitter.z > 0.5 && inside ? 1.0 - hints.z : 0.0;
@@ -134,7 +137,9 @@ void main() {
 
 	vec4 history = History(before);
 	float added = history.a * kept;
-	added = min(added, mix(mix(STILL, MOVING, moving), TRANSLUCENT, translucent));
+	// A half marked pixel is nearer to one that keeps nothing: even a frame or two of
+	// ripples that have moved on is a blur.
+	added = min(added, mix(mix(STILL, MOVING, moving), TRANSLUCENT, translucent) * pow(MARKED / TRANSLUCENT, marked));
 
 	// Trimmed to the colours around the pixel lately, not only in this frame: a wire
 	// thinner than a drawn pixel is missed by most frames, and this frame's colours

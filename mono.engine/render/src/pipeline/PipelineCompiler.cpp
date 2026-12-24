@@ -821,6 +821,7 @@ namespace engine::render {
 				std::string_view("authored-passes"),
 				std::string_view("water-simulate"),
 				std::string_view("water-surface"),
+				std::string_view("water-motion"),
 				std::string_view("water-underwater"),
 				std::string_view("skybox-compute"),
 				std::string_view("clouds-compute"),

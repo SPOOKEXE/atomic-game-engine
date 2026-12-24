@@ -648,6 +648,7 @@ namespace engine::graph {
 				{"impostors", "mesh-uv", A::Unused, R::Signed},
 				{"particle-meshes", "mesh-uv", A::Unused, R::Signed},
 				{"velocity", "velocity", A::Unused, R::Signed},
+				{"water-motion", "velocity", A::Unused, R::Signed},
 				{"camera-motion", "velocity", A::Unused, R::Signed},
 				{"mix", "colour", A::Full, R::Signed},
 				// The author writes the shader or the constant, so nothing is ruled out.
@@ -783,6 +784,7 @@ namespace engine::graph {
 				 "authored-passes",
 				 "water-simulate",
 				 "water-surface",
+				 "water-motion",
 				 "water-underwater",
 				 "sky",
 				 "fog",
@@ -2141,6 +2143,24 @@ namespace engine::graph {
 			 "before the sky. Free while no water is in view.",
 			 false,
 			 "water-surface.frag"},
+
+			{"water-motion",
+			 "Water motion",
+			 C::Composite,
+			 S::View,
+			 {{"linear-depth", K::Texture, R32, true, "The depth `water-surface` drew its surfaces into."},
+			  {"velocity", K::Colour, RG16, false, "Screen motion drawn before the water was."}},
+			 {{"mark",
+			   K::Colour,
+			   F::R8,
+			   true,
+			   "How much of a pixel moves with no motion vector to follow, for the `mark` of `upscale`."},
+			  {"velocity", K::Colour, RG16, false, "The same motion, with the surfaces in it."}},
+			 "Tells an upscaler where water moves by itself: ripples and waves that are seen and have "
+			 "moved on. Wire `velocity` to the resource it reads where the motion was drawn before the "
+			 "water. Clears its mark and draws nothing while no water is in view.",
+			 false,
+			 "water-motion.frag"},
 
 			{"water-underwater",
 			 "Underwater",

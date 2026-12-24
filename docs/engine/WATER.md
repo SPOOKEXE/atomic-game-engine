@@ -116,8 +116,14 @@ Mirrors, portals and wormholes show a plainer surface on the same waves. It mirr
 nothing, and works out what shows through it from the body's depth, not from its bed. So a lake seen in one has no foam
 along its shore or round what floats in it, and no pale shallows.
 
-With [`engine.upscale`](RENDERING_PRESETS.md) the waves leave no trails, but `temporal` and `fsr2` soften the small
-ripples, because a wave has no motion for them to follow. `fsr1` keeps more of them.
+In a frame that is [drawn small and built back up](RENDERING_PRESETS.md#the-upscale-node), `water-motion` draws the surfaces
+once more for the upscaler. It writes how far the waves lifted each pixel's water since the last frame, on the clock the
+surface is drawn by. Ripples and crests run on over the water faster than that and have no motion to follow, so it also
+marks where they are seen and have moved on. There `temporal` and `fsr2` count old frames least, and keep most of the
+ripples that `fsr1` does. Calm water, a stopped clock and water too far off to show a ripple are not marked and keep their
+history. The raster and traced frames that upscale have the node. In a frame of your own, put it after `water-surface` and
+wire its `mark` to `upscale`; without it both methods blur moving water. A current's drift and the rise of a simulated body
+are in the mark alone.
 
 ### Ripples
 

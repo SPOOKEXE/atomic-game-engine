@@ -60,6 +60,13 @@ namespace engine::render {
 		glm::vec4 Wind{};
 	};
 
+	// What `water-motion.frag` reads beside the view.
+	struct WaterMotionRow {
+		glm::mat4 Now{1.0f};
+		glm::mat4 Before{1.0f};
+		glm::vec4 Clock{};
+	};
+
 	// Still water one end of a river runs into.
 	struct WaterJoin {
 		glm::vec4 Place{};
@@ -162,6 +169,8 @@ namespace engine::render {
 		uint64_t Revision = 0;
 		// Whether the last sync moved it.
 		bool Moving = false;
+		// Seconds `Field` went on since the frame before, zero while it stands or jumps.
+		float Step = 0.0f;
 		uint64_t SyncedFrame = 0;
 		// The frame its rows were last made ready for pictures on, else zero.
 		uint64_t PicturesFrame = 0;
@@ -198,12 +207,14 @@ namespace engine::render {
 		// The plainer surface of a mirror's or a doorway's picture.
 		TargetPipeline Picture;
 		TargetPipeline Shore;
+		TargetPipeline Motion;
 		TargetPipeline Absorb;
 		TargetPipeline Scatter;
 		SDL_GPUComputePipeline *Simulate = nullptr;
 		bool SimulateTried = false;
 		bool SurfaceTried = false;
 		bool PictureTried = false;
+		bool MotionTried = false;
 		bool UnderwaterTried = false;
 		// Whether a view whose images do not line up has been reported.
 		bool MismatchReported = false;
