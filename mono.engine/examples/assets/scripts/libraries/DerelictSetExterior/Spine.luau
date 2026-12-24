@@ -66,6 +66,12 @@ local function drum(batch: Batch, radius: number, scale: number)
 		Panels = Stock.Dark, Blocks = MIXED,
 		Lamps = { "LampAmber", "LampWhite", "LampWhite" }, LampChance = 0.35,
 	})
+	-- Two blankets of foil, crooked, over what must not freeze.
+	for blanket = 0, 1 do
+		local u, v = wall.Width * (0.1 + blanket * 0.5 + batch.Random:NextNumber(0, 0.2)), batch.Random:NextNumber(1, LONG - 6)
+		Kit.Piece(batch)
+		S.Plate(batch, "FoilSun", wall, u, v, u + batch.Random:NextNumber(2.2, 4), v + batch.Random:NextNumber(1.8, 3.4), 0.5, 0.14)
+	end
 	for band = 0, 1 do
 		Spine.Windows(batch, wall, wall.Width * (band + 0.1) / 2, wall.Width * (band + 0.55) / 2, batch.Random:NextNumber(2, LONG - 4), 0.42, 0.6)
 	end

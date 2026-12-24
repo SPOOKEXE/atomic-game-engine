@@ -14,7 +14,7 @@ local SOURCE = [==[
 // The engine takes 64 bytes of parameters and these fill them.
 #pragma parameter vec4 turn = 0, 0, 0, 1 // the camera's rotation in the set
 #pragma parameter vec3 eye = 0, 0, 0
-#pragma parameter float dust = 0.06
+#pragma parameter float dust = 0.2
 #pragma parameter vec4 ball0 = 0, 0, 0, 0 // what stands in the light: middle and radius
 #pragma parameter vec4 ball1 = 0, 0, 0, 0
 
@@ -128,11 +128,14 @@ vec4 Pass(PassInput i) {
 	tall = vec2(max(tall.x, 0.0), min(tall.y, end));
 	vec2 dark0 = ball0.w > 0.0 ? Shade(ball0, way) : vec2(1e6), dark1 = ball1.w > 0.0 ? Shade(ball1, way) : vec2(1e6);
 
+	// One window lights the air: the second one ahead of the camera, past the next doorway. That
+	// shaft is seen from its side against the dark. The nearer ones cross close to the lens, where
+	// a beam has no edge in the picture and is only a grey veil, and behind the shaft a third and
+	// a fourth would fill the dark beside it.
+	float middle = MIDDLE.y - BAY * (eye.z > 1.0 ? 1.0 : 2.0);
 	float light = 0.0;
-	if (tall.y > tall.x) for (int window = 0; window < WINDOWS; ++window) {
-		float middle = MIDDLE.y - BAY * float(window);
-		vec2 whole = Between(from.y, speed.y, middle - mouth.y, middle + mouth.y);
-		if (Overlap(whole, tall) <= 0.0) continue;
+	vec2 whole = Between(from.y, speed.y, middle - mouth.y, middle + mouth.y);
+	if (Overlap(whole, tall) > 0.0) {
 		float wide = 2.0 * SIDES.y / float(PANES);
 		for (int pane = 0; pane < PANES; ++pane) {
 			float low = -SIDES.y + wide * float(pane) + (pane > 0 ? BAR * 0.5 : 0.0) - over.y;
@@ -142,16 +145,16 @@ vec4 Pass(PassInput i) {
 			float length_ = lit.y - lit.x;
 			if (length_ <= 0.0) continue;
 			length_ -= max(Overlap(lit, dark0), Overlap(lit, dark1));
-			// Dust hangs in slow veils.
 			vec3 at = eye + way * mix(lit.x, lit.y, 0.3), to = eye + way * mix(lit.x, lit.y, 0.7);
+			// Dust hangs in slow veils, and dirt on the glass draws lines through the whole shaft.
 			float veil = 0.5 * (Cloud(at * vec3(1.6, 2.6, 2.6) + 7.0) + Cloud(to * vec3(1.6, 2.6, 2.6) + 7.0));
-			veil = 0.45 + 1.1 * veil * veil + 0.35 * Cloud(at * 7.0);
+			vec2 pierced = from + speed * 0.5 * (lit.x + lit.y);
+			veil = (0.55 + 0.9 * veil * veil) * (0.55 + 0.9 * Cloud(vec3(pierced * 22.0, 3.0)));
 			// Further from the window more has been lost to the dust on the way.
 			float across = clamp((WALL - 0.5 * (at.x + to.x)) / (2.0 * WALL), 0.0, 1.0);
-			// From inside, all beams lie one behind the other. The far ones fade, or they add up to
-			// one grey veil in which nothing is a beam.
-			float faded = exp(-0.5 * (lit.x + lit.y) * metres / 4.0);
-			light += max(length_, 0.0) * veil * mix(1.15, 0.6, across) * faded;
+			// Never a veil on the lens, should a camera come to the shaft.
+			float clear = smoothstep(1.0, 2.5, 0.5 * (lit.x + lit.y) * metres);
+			light += max(length_, 0.0) * veil * mix(1.5, 0.5, across) * clear;
 		}
 	}
 	// Dust throws light on along its way more than back.

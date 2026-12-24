@@ -20,7 +20,7 @@ local rad = math.rad
 
 local HULL = turned(rad(-10), 0, 0)
 -- Leans the way the cameras of the workshop look, through the porthole in its end wall.
-local SHOP = at(60, 0, 0) * turned(0, 0, rad(-18))
+local SHOP = at(60, 0, 0) * turned(0, 0, rad(-21.5))
 
 -- Shot 10: the astronaut stands at the end of the ledge and looks out to +X.
 local GUIDE = at(1.62, 0.97, -1.92) * turned(0, rad(-90), 0)
@@ -90,8 +90,8 @@ local function debris(parent: Instance)
 		local batch = Kit.Batch(0.6, 900 + index)
 		local near = index <= 12
 		local size = random:NextNumber(0.03, if near then 0.12 else 0.42)
-		if index % 5 == 0 then
-			Forms.Crumple(batch, "Foil", CFrame.identity, size, size * 1.3, size * 0.12)
+		if index == 15 or index == 25 then
+			Forms.Blanket(batch, CFrame.identity, size + 0.35, size + 0.5)
 		else
 			Forms.Shard(batch, if index % 3 == 0 then "Burnt" else "White", if index % 3 == 0 then "Burnt" else "White", CFrame.identity, size, size * random:NextNumber(0.3, 0.8), 0.006)
 		end
@@ -101,7 +101,7 @@ local function debris(parent: Instance)
 		local from = HULL * at(place) * turned(random:NextNumber(0, 6), random:NextNumber(0, 6), 0)
 		local way, spin = Forms.Anywhere(random) * random:NextNumber(0.01, 0.05), Forms.Anywhere(random) * random:NextNumber(0.05, 0.4)
 		table.insert(jobs, function()
-			for _, part in Forms.Put(batch, model, origin * from, { Shadow = false, Name = "Debris" }) do
+			for _, part in Forms.Put(batch, model, origin * from, { Shadow = false, Name = "Debris", Tints = Hull.Worn.Rags }) do
 				table.insert(drifting, {
 					Part = part,
 					From = from * (origin * from):ToObjectSpace(part.CFrame),
@@ -114,9 +114,9 @@ local function debris(parent: Instance)
 	-- A length of hull with its frames, far out over the planet: the size of what broke.
 	table.insert(jobs, function()
 		local batch = Kit.Batch(0.45, 940)
-		Hull.Torn(batch)
 		local from = HULL * at(15.2, 3.9, -8.6) * turned(0.35, -0.75, 0.9)
-		for _, part in Forms.Put(batch, model, origin * from, { Shadow = false, Name = "Debris" }) do
+		Hull.Torn(batch, from:PointToObjectSpace(HULL:PointToWorldSpace(Hull.Lens)))
+		for _, part in Forms.Put(batch, model, origin * from, { Shadow = false, Name = "Debris", Tints = Hull.Worn.Rags }) do
 			table.insert(drifting, {
 				Part = part,
 				From = from * (origin * from):ToObjectSpace(part.CFrame),

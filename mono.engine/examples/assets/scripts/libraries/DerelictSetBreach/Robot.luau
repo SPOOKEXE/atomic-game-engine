@@ -112,6 +112,44 @@ local function body(batch: Batch)
 	end
 end
 
+-- Fourteen years of work on its shell: bare metal at the corners, long scratches, and dirt that
+-- gathered round the screws and ran down from them. Each side is a patch whose rim is an edge.
+local function age(batch: Batch)
+	local random = batch.Random
+	local LOW, HIGH = 0.006, 0.009
+	local function side(patch: Kit.Patch, corners: { Vector2 }, bolts: { Vector2 }, scratches: { Vector2 })
+		for _, bolt in bolts do
+			Forms.Stain(batch, "InkOrange", patch, bolt.X, bolt.Y, 0.27, 0.25, LOW)
+			Forms.Stain(batch, "InkOrange", patch, bolt.X + 0.02, bolt.Y - 0.2, 0.05, 0.34, LOW)
+		end
+		-- Along each edge between two corners, thickest at the corners themselves.
+		for index, corner in corners do
+			local after = corners[index % #corners + 1]
+			for step = 0, 3 do
+				local t = (step / 4) ^ 1.6 * 0.5 + random:NextNumber(0, 0.06)
+				local size = random:NextNumber(0.03, 0.12) * (1.3 - t)
+				local place = if step % 2 == 0 then corner:Lerp(after, t) else after:Lerp(corner, t)
+				local flat = math.abs(after.X - corner.X) > math.abs(after.Y - corner.Y)
+				Forms.Stain(batch, "Metal", patch, place.X, place.Y, if flat then size * 2.4 else size * 0.7, if flat then size * 0.7 else size * 2.4, HIGH, 0.4)
+			end
+		end
+		for _, place in scratches do
+			Forms.Stain(batch, "Metal", patch, place.X, place.Y, random:NextNumber(0.3, 0.6), 0.012, HIGH)
+			Forms.Stain(batch, "Metal", patch, place.X + 0.07, place.Y - 0.05, random:NextNumber(0.12, 0.25), 0.009, HIGH)
+			Forms.Stain(batch, "InkOrange", patch, place.X - 0.1, place.Y + 0.02, 0.3, 0.16, LOW)
+		end
+	end
+	local p = Vector2.new
+	-- The front, whose middle the black face covers.
+	side(Shape.FlatPatch(at(0, 1.5, 1.47), 3.7, 2.1), { p(0.5, 0.03), p(3.2, 0.03), p(3.67, 0.5), p(3.67, 1.68), p(3.28, 2.07), p(0.42, 2.07), p(0.03, 1.68), p(0.03, 0.5) }, { p(0.23, 1.73), p(3.47, 1.73), p(0.23, 0.27), p(3.47, 0.27) }, { p(0.75, 1.86), p(2.75, 0.13), p(3.3, 1.8) })
+	-- The deck before the opening.
+	side(Shape.FlatPatch(at(0, 2.58, 1.12) * turned(-math.pi / 2, 0, 0), 2.5, 0.6), { p(0.02, 0.02), p(2.48, 0.02), p(2.48, 0.58), p(0.02, 0.58) }, { p(0.17, 0.12), p(1.25, 0.12), p(2.33, 0.12) }, { p(0.7, 0.35), p(1.8, 0.28) })
+	for way = -1, 1, 2 do
+		local cheek = at(way * 1.78, 1.32, 0) * turned(0, way * math.pi / 2, 0) * at(0, 0, 0.44)
+		side(Shape.FlatPatch(cheek, 2.7, 1.5), { p(0.36, 0.1), p(2.34, 0.1), p(2.6, 0.38), p(2.6, 1.12), p(2.3, 1.4), p(0.4, 1.4), p(0.1, 1.12), p(0.1, 0.38) }, { p(0.27, 1.25), p(2.43, 1.25), p(0.27, 0.25), p(2.43, 0.25) }, { p(1.7, 1.25), p(1.2, 0.2) })
+	end
+end
+
 -- An arm that rests on the mat, from its shoulder forward.
 local function arm(batch: Batch, side: number)
 	local shoulder: Vector3 = v(side * 2.05, 0.72, 0.62)
@@ -247,19 +285,13 @@ local function eye(ring: Batch, lens: Batch)
 	Kit.Piece(ring)
 	local round = turned(math.pi / 2, 0, 0)
 	Forms.Turned(ring, "Black", round, { 0.3, -0.1, 0.52, -0.1, 0.52, 0.16, 0.48, 0.16, 0.48, 0.24, 0.41, 0.24, 0.36, 0.1, 0.36, 0.0 }, 0.012, 48)
-	-- Fine teeth on the focus ring.
-	for step = 0, 35 do
-		local spin = round * turned(0, step / 36 * math.pi * 2, 0)
-		Shape.Box(ring, "Black", spin * at(0.52, 0.04, 0), v(0.035, 0.15, 0.045), 0.008)
-	end
-	Forms.Turned(ring, "Aluminium", round * at(0, 0.03, 0), { 0.37, 0.08, 0.3, 0.02, 0.3, -0.04 }, 0.006, 48)
-	for step = 0, 15 do
-		local spin = round * turned(0, step / 16 * math.pi * 2, 0)
-		Shape.Box(ring, "Aluminium", spin * at(0.27, 0.01, 0) * turned(0, 0, 0.6), v(0.09, 0.012, 0.055), 0.003)
-	end
+	-- A bright rim round the glass and a smooth dish behind it. Teeth and spokes made it a wheel.
+	Forms.Turned(ring, "Aluminium", round, { 0.52, 0.1, 0.525, 0.2, 0.46, 0.27, 0.4, 0.25, 0.4, 0.18 }, 0.012, 48)
+	Forms.Turned(ring, "Aluminium", round * at(0, 0.03, 0), { 0.385, 0.1, 0.35, 0.03, 0.27, -0.02, 0.25, -0.05 }, 0.008, 48)
 	-- The lamp is a small bright square in a dimmer dish, as a diode behind glass is.
 	Forms.Turned(lens, "LampWhite", round * at(0, -0.06, 0), { 0.25, 0.05, 0.12, 0.0, 0, 0 }, 0.004, 32)
 	Forms.Prism(lens, "LampCold", at(0, 0, -0.04), Forms.Octagon(0.17, 0.17, 0.02), 0.05, 0.01)
+	Forms.Turned(lens, "Glass", round, { 0.4, 0.19, 0.3, 0.225, 0.15, 0.245, 0, 0.25 }, 0.002, 32)
 end
 
 -- @param origin Where its foot stands, in the world.
@@ -274,11 +306,17 @@ function Robot.Build(parent: Instance, origin: CFrame): Robot
 	arm(shell, -1)
 	arm(shell, 1)
 	inside(shell)
-	Forms.Put(shell, model, origin, put)
+	age(shell)
+	local worn = Forms.Put(shell, model, origin, { Scale = SCALE, Grain = GRAIN, Name = "Robot", Tints = { InkOrange = Color3.new(0.17, 0.135, 0.095) } })
 
 	local cover = Kit.Batch(1, 12)
 	lid(cover)
-	Forms.Put(cover, model, origin * at(0, 0.262, -0.142) * turned(rad(-32), 0, 0), put)
+	local over = Forms.Put(cover, model, origin * at(0, 0.262, -0.142) * turned(rad(-32), 0, 0), put)
+	-- More bare edges and more stains than the kit gives a wall.
+	for _, part in { worn.White, worn.Yellow, over.White } do
+		part:SetMaterialParameter("chip", 0.85)
+		part:SetMaterialParameter("dirt", 0.95)
+	end
 
 	local bar = Kit.Batch(1, 3)
 	for step = -4, 4 do
@@ -304,6 +342,8 @@ function Robot.Build(parent: Instance, origin: CFrame): Robot
 				parts[part] = rest:ToObjectSpace(part.CFrame)
 				if name == "LampWhite" then
 					lamp = part
+				elseif name == "Glass" then
+					Forms.Clean(part)
 				end
 			end
 		end

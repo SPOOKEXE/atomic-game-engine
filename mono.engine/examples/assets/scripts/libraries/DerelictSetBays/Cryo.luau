@@ -38,7 +38,7 @@ function Cryo.Pod(side: number, index: number): CFrame
 	return CFrame.new(X + side * FOOT, 0, z) * CFrame.Angles(0, -side * (math.pi / 2 - rad(YAW)), 0) * CFrame.Angles(-rad(LEAN), 0, 0)
 end
 
--- The quilted bed in a pod, as one bent sheet: fat rolls round the rim, small diamonds in the
+-- The quilted bed in a pod, as one bent sheet: a bolster round the rim, small diamonds in the
 -- middle and a pillow at the head.
 local function padding(batch: Batch)
 	local COLUMNS, ROWS = 32, 68
@@ -51,9 +51,10 @@ local function padding(batch: Batch)
 		local along = if side < ends then y else x
 		local roll = 0.13
 		if rim < roll then
+			-- A flat bolster, drawn in by a seam now and then.
 			local across = (rim / roll) * 2 - 1
-			local part = math.abs(math.sin(along * math.pi / 0.17))
-			return 0.025 + 0.085 * math.sqrt(math.max(1 - across * across, 0)) * (0.55 + 0.45 * part ^ 0.35)
+			local seam = math.abs((along / 0.29) % 1 - 0.5) * 0.29
+			return 0.028 + (0.046 + 0.008 * math.noise(x * 8, y * 8, 6.1)) * math.max(1 - across ^ 4, 0) ^ 0.6 * (1 - 0.4 * math.exp(-(seam / 0.017) ^ 2))
 		end
 		local a, b = math.abs(math.sin((x + y) * math.pi / 0.13)), math.abs(math.sin((x - y) * math.pi / 0.13))
 		local quilt = 0.028 * (a * b) ^ 0.4 + 0.006 * math.noise(x * 9, y * 9, 3.3)
@@ -216,8 +217,8 @@ local function face(x: number, y: number): (number, number)
 	-- The nose gets wider and higher down to its tip and ends short.
 	local down = math.clamp((0.036 - y) / 0.05, 0, 1)
 	local short = 1 - math.clamp((-0.014 - y) / 0.008, 0, 1)
-	z += (0.006 + 0.019 * down) * math.exp(-(x / (0.007 + 0.006 * down)) ^ 2) * short * math.clamp((0.05 - y) / 0.02, 0, 1)
-	z += 0.007 * lump(0.026, 0.047, 0.022, 0.008) - 0.015 * lump(0.031, 0.027, 0.018, 0.013) + 0.011 * lump(0.031, 0.024, 0.012, 0.009)
+	z += (0.005 + 0.013 * down) * math.exp(-(x / (0.009 + 0.006 * down)) ^ 2) * short * math.clamp((0.05 - y) / 0.02, 0, 1)
+	z += 0.004 * lump(0.026, 0.047, 0.024, 0.011) - 0.009 * lump(0.031, 0.027, 0.019, 0.015) + 0.008 * lump(0.031, 0.024, 0.013, 0.01)
 	z += 0.003 * lump(0.042, -0.008, 0.02, 0.022) - 0.006 * lump(0.048, -0.044, 0.018, 0.024) + 0.009 * lump(0, -0.079, 0.02, 0.013)
 	-- The corners of the mouth hang, or it would smile in its sleep.
 	local mouth = -0.0445 - 10 * x * x
@@ -294,7 +295,7 @@ local function sleeper(batch: Batch)
 		Shape.Collar(batch, "Metal", wrist, way, 0.04, 0.02)
 		Shape.Tank(batch, "Cloth", CFrame.lookAt(wrist + way * 0.055, wrist + way) * CFrame.Angles(math.pi / 2, 0, 0), 0.036, 0.11)
 	end
-	-- The head on the pillow: a soft hood with a steel rim round the face, and an air hose from the chin.
+	-- The head on the pillow: a soft hood with a padded edge round the face, and an air hose from the chin.
 	local head = CFrame.new(0, OPEN_MIDDLE + 0.535, -0.135) * CFrame.Angles(0.12, 0.1, 0.06)
 	Kit.Piece(batch)
 	Shape.Tank(batch, "Cloth", head, 0.115, 0.27)
@@ -309,9 +310,11 @@ local function sleeper(batch: Batch)
 			local a, b = column / ACROSS * 2 - 1, row / UP * 2 - 1
 			local x, y = 0.086 * a * math.sqrt(1 - b * b / 2), 0.1 * b * math.sqrt(1 - a * a / 2)
 			local high, shade = face(x, y)
+			-- One eye with its brow, and the side of the nose down to the lips, stay free of frost.
+			local clear = math.max(math.exp(-((x - 0.028) / 0.036) ^ 2 - ((y - 0.026) / 0.03) ^ 2), 0.9 * math.exp(-((x - 0.006) / 0.026) ^ 2 - ((y + 0.036) / 0.026) ^ 2))
 			local e = 0.0015
 			local normal = v(face(x - e, y) - face(x + e, y), (face(x, y - e)) - face(x, y + e), 2 * e).Unit
-			Mesh.Vertex(skin, open:PointToWorldSpace(v(x, y, high)), open:VectorToWorldSpace(normal), x, y, batch.Seed, 0, shade)
+			Mesh.Vertex(skin, open:PointToWorldSpace(v(x, y, high)), open:VectorToWorldSpace(normal), x, y, batch.Seed, -clear, shade)
 		end
 	end
 	for row = 0, UP - 1 do
@@ -326,7 +329,7 @@ local function sleeper(batch: Batch)
 		local angle = step / 20 * math.pi * 2
 		rim[step + 1] = head:PointToWorldSpace(v(math.cos(angle) * 0.089, -0.005 + math.sin(angle) * 0.102, 0.05))
 	end
-	Shape.Pipe(batch, "Metal", rim, 0.009, { Bend = 0.01, Sides = 6, Caps = false })
+	Shape.Pipe(batch, "Cloth", rim, 0.015, { Bend = 0.01, Sides = 6, Caps = false })
 	local chin = head:PointToWorldSpace(v(0, -0.115, 0.075))
 	Shape.Pipe(batch, "Black", { chin, chin + v(0.05, -0.05, 0.015), on(0.15, 0.3, 0.02), on(0.25, 0.27, 0.02), v(0.33, OPEN_MIDDLE + 0.3, -0.24) }, 0.013, { Bend = 0.03, Sides = 7 })
 	Shape.Cylinder(batch, "Metal", CFrame.new(chin) * CFrame.Angles(math.pi / 2, 0, 0), 0.02, 0.02)
@@ -417,7 +420,10 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	leads(left)
 	task.wait()
 	local rim = Frost.Rim(OPEN_WIDE + 0.06, OPEN_TALL + 0.06, CORNER + 0.03, 0.012)
-	local ice = Frost.Grow("RimIce", rim, { Seed = 3, Many = 2300, Long = 0.017, Crust = 0.0065 })
+	local ices = {
+		Frost.Grow("RimIce", rim, { Seed = 3, Many = 2300, Long = 0.017, Crust = 0.0065 }),
+		Frost.Grow("RimIceB", rim, { Seed = 8, Many = 2100, Long = 0.02, Crust = 0.0055 }),
+	}
 	task.wait()
 	local panes = {
 		Frost.Pane("Pane", OPEN_WIDE + 0.03, OPEN_TALL + 0.03, CORNER, 0.07, 0.31),
@@ -545,16 +551,16 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	end
 	-- What lies behind a pane has a surface that knows it. Colours are light, not a picker's.
 	local dressed = {
-		Quilt = Color3.new(0.1, 0.13, 0.16), Cloth = Color3.new(0.42, 0.42, 0.4), Rubber = Color3.new(0.4, 0.3, 0.25),
+		Quilt = Color3.new(0.1, 0.13, 0.16), Cloth = Color3.new(0.42, 0.42, 0.4), Rubber = Color3.new(0.29, 0.25, 0.232),
 		Black = Color3.new(0.035, 0.035, 0.038), Metal = Color3.new(0.2, 0.21, 0.22), Yellow = Color3.new(0.5, 0.24, 0.02),
 	}
 	for surface, part in placed[2] do
 		part.Color = dressed[surface]
-		part.MaterialInstance = Frost.Bed(if surface == "Metal" then 0.4 else 0, 2, if surface == "Quilt" then 1 elseif surface == "Cloth" then 0.6 else 0)
+		part.MaterialInstance = Frost.Bed(if surface == "Metal" then 0.4 else 0, 2, if surface == "Quilt" or surface == "Cloth" then 0.6 else 0, ({ Rubber = 0.95, Cloth = 0.6, Quilt = 0.4 })[surface])
 	end
 	local quilt = placed[3].Quilt
 	local made, bright = quilt.MaterialInstance, quilt.Color
-	quilt.MaterialInstance = Frost.Bed(0, 2)
+	quilt.MaterialInstance = Frost.Bed(0, 2, 0.5, 0.3)
 	quilt.Color = Color3.new(0.17, 0.185, 0.2)
 	-- The other pods wear the meshes of the first.
 	for side = -1, 1, 2 do
@@ -573,11 +579,11 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 			end
 			local pane = panes[(index + (if side > 0 then 1 else 0)) % 2 + 1]
 			local middle = at * CFrame.new(0, OPEN_MIDDLE, 0.045)
-			Frost.Place(ice, parent, middle)
+			Frost.Place(ices[(index + (if side > 0 then 0 else 1)) % 2 + 1], parent, middle)
 			Frost.Place(pane, parent, if empty then lid else middle)
 		end
 	end
-	Frost.Place(ice, parent, lid * CFrame.new(0, 0, -0.03) * CFrame.Angles(0, math.pi, 0))
+	Frost.Place(ices[1], parent, lid * CFrame.new(0, 0, -0.03) * CFrame.Angles(0, math.pi, 0))
 
 	-- Light: cold strips from above, the glow at the pods' feet, and the warm lock.
 	local down = CFrame.Angles(-math.pi / 2, 0, 0)
@@ -606,8 +612,8 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	-- own, which would spread the steps over twelve metres: cold mist lies on the floor, and a box of
 	-- haze goes with the torch and shows its beam.
 	floorMistAt = origin * CFrame.new(X, 0.05, middle)
-	floorMist = mist(parent, floorMistAt, v(HALF + 0.6, 0.5, long / 2 + 0.6), 0.16, 1, 1.5, 0.9, 24)
-	beam = mist(parent, origin, v(0.62, 0.62, 1.6), 0.055, 0.45, 3, 0.6, 24)
+	floorMist = mist(parent, floorMistAt, v(HALF + 0.6, 0.4, long / 2 + 0.6), 0.13, 1, 1.5, 0.9, 24)
+	beam = mist(parent, origin, v(0.66, 0.66, 1.75), 0.07, 0.5, 3, 0.6, 24)
 	Cryo.Step(0)
 	local door = origin:PointToWorldSpace(v(X, DOOR_TALL / 2, LAST))
 	Frost.Mirrors(door, DOOR_WIDE / 2, 1.15, origin.Y + CEILING - 0.3, origin.Z + FIRST - 1.9, FIRST - LAST)

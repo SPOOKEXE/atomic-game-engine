@@ -31,8 +31,10 @@ Avionics.Brace = CFrame.new(FACE - 0.13, 1.42, -1.85) * OUT * CFrame.Angles(math
 
 -- Where dirt lies on the wall; panels and fittings add theirs as they are built.
 local soils: { Frost.Soil } = {}
-local function soil(patch: Patch, u: number, w: number, width: number, height: number, round: boolean?)
-	table.insert(soils, { At = patch.At(u, w, if round then 0.003 else 0.0018), Width = width, Height = height, Round = round })
+local function soil(patch: Patch, u: number, w: number, width: number, height: number, kind: ("Fitting" | "Handled" | "Shine")?)
+	-- Under the tags that stand on the panels, but for what hangs from a fitting.
+	local high = if kind == "Fitting" then 0.003 else 0.0018
+	table.insert(soils, { At = patch.At(u, w, high), Width = width, Height = height, Kind = kind })
 end
 
 -- Large type for the station's name: the kit's letters as one band of paint each, mitred where they turn
@@ -105,7 +107,8 @@ end
 -- An amber level of small lamps in a dark housing, with a switch plate beside it.
 local function level(batch: Batch, patch: Patch, u: number, w: number, lit: number)
 	local Shape, Greeble = Kit.Shape, Kit.Greeble
-	soil(patch, u + 0.01, w - 0.05, 0.36, 0.4, true)
+	soil(patch, u + 0.01, w - 0.05, 0.36, 0.4, "Fitting")
+	soil(patch, u + 0.1, w - 0.06, 0.42, 0.56, "Shine")
 	Kit.Piece(batch)
 	Shape.Plate(batch, "White", patch, u - 0.1, w - 0.08, u - 0.03, w + 0.09, 0.014, 0.004)
 	Shape.Box(batch, "Metal", patch.At(u - 0.065, w + 0.01, 0.022), v(0.026, 0.018, 0.018), 0.004)
@@ -124,7 +127,7 @@ local function socket(batch: Batch, patch: Patch, u: number, w: number, radius: 
 	local Shape = Kit.Shape
 	local at = patch.At(u, w, 0)
 	local out = at * CFrame.Angles(math.pi / 2, 0, 0)
-	soil(patch, u, w - radius, radius * 5, radius * 8, true)
+	soil(patch, u, w - radius, radius * 5, radius * 8, "Fitting")
 	Kit.Piece(batch)
 	Shape.Cylinder(batch, "Metal", out * CFrame.new(0, 0.008, 0), radius * 1.35, 0.016)
 	Shape.Cylinder(batch, surface, out * CFrame.new(0, 0.035, 0), radius, 0.05)
@@ -219,7 +222,13 @@ local function wall(batch: Batch, plates: Batch)
 	soil(slot, SLOT_Z - FAR_END, (OPEN_HIGH + 1.654) / 2, c[4] - c[3] - 0.02, 1.65 - OPEN_HIGH)
 	soil(slot, SLOT_Z - FAR_END, (OPEN_LOW + 0.866) / 2, OPEN_WIDE, OPEN_LOW - 0.874)
 	soil(slot, b + 0.12 - FAR_END, 1.26, c[4] - b - 0.014, 0.78)
-	soil(slot, b + 0.09 - FAR_END, 1.2, 0.2, 0.5, true)
+	soil(slot, b + 0.09 - FAR_END, 1.2, 0.2, 0.5, "Fitting")
+	-- The drawer comes out many times a year, and its plugs with it.
+	soil(slot, SLOT_Z - FAR_END, (OPEN_LOW + 0.87) / 2, b - a, OPEN_LOW - 0.87, "Handled")
+	soil(slot, SLOT_Z - FAR_END, (OPEN_HIGH + 1.65) / 2, b - a, 1.65 - OPEN_HIGH, "Handled")
+	soil(slot, (b + c[4]) / 2 - FAR_END, 1.27, c[4] - b - 0.02, 0.74, "Handled")
+	soil(slot, (a + c[3]) / 2 - FAR_END, 1.27, a - c[3] - 0.02, 0.74, "Handled")
+	soil(slot, SLOT_Z - 0.14 - FAR_END, 0.89, 0.62, 0.3, "Shine")
 	-- Steel straps cover the joints of the columns near the lamp, and brackets the frame's upper edge.
 	for _, z in { c[4], c[5], c[6] } do
 		Kit.Piece(plates)
@@ -265,7 +274,7 @@ local function wall(batch: Batch, plates: Batch)
 		local z, y = b + 0.18, 1.46 - plug * 0.115
 		local at = slot.At(z - FAR_END, y, 0)
 		local out = at * CFrame.Angles(math.pi / 2, 0, 0)
-		soil(slot, z - FAR_END, y - 0.02, 0.16, 0.2, true)
+		soil(slot, z - FAR_END, y - 0.02, 0.16, 0.2, "Fitting")
 		Kit.Piece(batch)
 		Shape.Cylinder(batch, "Aluminium", out * CFrame.new(0, 0.008, 0), 0.034, 0.016)
 		Shape.Cylinder(batch, if plug == 1 then "Orange" else "Black", out * CFrame.new(0, 0.035, 0), 0.024, 0.045)
@@ -293,7 +302,8 @@ local function wall(batch: Batch, plates: Batch)
 	end
 	Mark.Text(batch, bay, 0.38, 0.47, "DATA CORE", { Height = 0.04 })
 	Mark.Text(batch, bay, 0.38, 0.41, "BAY 02", { Height = 0.04 })
-	soil(bay, 0.38, 0.6, 0.76, 0.42, true)
+	soil(bay, 0.38, 0.6, 0.76, 0.42, "Fitting")
+	soil(bay, 0.3, 0.56, 0.74, 0.6, "Handled")
 	Mark.Stripes(batch, "InkBlack", bay, 0.09, 0.25, 0.67, 0.3)
 	Shape.Box(batch, "Black", bay.At(0.38, 0.09, 0.05), v(0.68, 0.03, 0.12), 0.008)
 	for index, kind in { "Metal", "Aluminium", "Orange", "Black" } do
@@ -454,83 +464,6 @@ local function module(batch: Batch)
 	end
 end
 
--- Lamps give the engine's own surfaces no highlight, and glass and copper are nothing without one,
--- so both bring their own `Light`. `place` is the middle of the glass in the world, and in w the
--- wall's face, for behind it no lamp of the room gets at the module.
-local GLASS = [[
-#include "engine/look"
-#pragma parameter vec4 place = 0, 0, 0, 1000
-#pragma parameter vec3 tint = 0.05, 0.14, 0.62
-#pragma parameter float lamps = 1
-
-// Thick blue glass over windings: the eye looks two centimetres down into it.
-void Surface(SurfaceInput i, inout SurfaceOutput o) {
-	vec3 bent = refract(-i.View, i.Normal, 0.66);
-	vec2 on = vec2(i.WorldPosition.z - place.z, place.x - i.WorldPosition.x);
-	vec2 deep = on + vec2(bent.z, -bent.x) / max(-bent.y, 0.25) * 0.024;
-	float top = smoothstep(0.6, 0.9, i.Normal.y);
-	float board = abs(fract(deep.x / 0.126 + 0.5) - 0.5) * 0.126;
-	float wound = abs(sin(deep.y * 3.14159 / 0.0085));
-	float pixel = clamp(fwidth(deep.y) / 0.0085, 0.0, 1.0);
-	wound = mix(wound, 0.64, pixel);
-	float round_ = sqrt(max(1.0 - pow(board / 0.052, 2.0), 0.0));
-	float coil = smoothstep(0.054, 0.05, board) * (0.25 + 0.75 * wound) * (0.35 + 0.65 * round_);
-	float bar = smoothstep(0.0045, 0.0035, abs(deep.x)) + smoothstep(0.006, 0.005, abs(abs(deep.y) - 0.17));
-	vec3 inside = vec3(0.75, 0.5, 0.36) * coil + vec3(0.55) * clamp(bar, 0.0, 1.0);
-	float way = 1.0 / max(-bent.y, 0.3);
-	float dust = LookFbm(vec3(on * 14.0, 1.0));
-	float wipe = smoothstep(0.35, 0.7, LookNoise(vec3(on.x * 22.0 + on.y * 9.0, on.y * 5.0, 2.0)));
-	o.Albedo = mix(tint * 0.4, inside * pow(tint * 1.5, vec3(way * 0.75)), top);
-	o.Custom[0] = vec4(dust * wipe * 0.05 + 0.012 * smoothstep(0.25, 0.262, max(abs(on.x), abs(on.y))), smoothstep(place.w + 0.03, place.w - 0.02, i.WorldPosition.x), 0.0, 0.0);
-	o.Roughness = 0.07 + 0.12 * dust * wipe;
-	// The row of lamps in the slot stands mirrored in it, 0.17 over it and at the wall.
-	vec3 ray = reflect(-i.View, i.Normal);
-	float mirror = 0.05 + 0.95 * pow(1.0 - clamp(dot(i.Normal, i.View), 0.0, 1.0), 5.0);
-	float run = (place.w + 0.05 - i.WorldPosition.x) / max(ray.x, 0.02);
-	vec2 hit = vec2(i.WorldPosition.z - place.z + ray.z * run, i.WorldPosition.y - place.y + ray.y * run);
-	float row = step(0.02, ray.x) * smoothstep(0.022, 0.008, abs(hit.y - 0.145)) * step(abs(hit.x), 0.13) * smoothstep(0.2, 0.4, abs(fract(hit.x / 0.0155) - 0.5));
-	o.Emissive = vec3(1.0, 0.5, 0.12) * 4.0 * row * mirror * lamps * top;
-}
-
-vec3 Light(SurfaceOutput s, LightSample l) {
-	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
-	float side = max(dot(s.Normal, l.Direction), 0.0);
-	float shine = BrdfGgx(s.Normal, view, l.Direction, max(s.Roughness, 0.09)) * 0.05;
-	return (s.Albedo * side + s.Custom[0].x * side + shine) * s.Custom[0].y * l.Colour * l.Shadow;
-}
-]]
-
-local COPPER = [[
-#include "engine/look"
-#pragma parameter vec4 place = 0, 0, 0, 1000
-
-// Enamelled copper wire: each turn has a bright line, darker where hands and heat were.
-void Surface(SurfaceInput i, inout SurfaceOutput o) {
-	vec4 piece = i.Attributes[0];
-	float heat = LookFbm(vec3(i.WorldPosition.z * 9.0, i.WorldPosition.y * 9.0, 3.0));
-	float turn = LookHash(vec3(piece.x * 91.0, 3.0, 1.0));
-	vec3 bright = mix(vec3(0.80, 0.36, 0.17), vec3(0.90, 0.50, 0.26), turn);
-	o.Albedo = mix(bright, vec3(0.24, 0.10, 0.07), smoothstep(0.45, 0.75, heat) * 0.7) * (1.0 - 0.6 * piece.z);
-	o.Roughness = 0.26 + 0.2 * heat;
-	// The key hangs close above, so the turns shine most in their upper half.
-	float down = (place.y - i.WorldPosition.y) / 0.3;
-	o.Custom[0] = vec4(smoothstep(place.w + 0.03, place.w - 0.02, i.WorldPosition.x), 0.25 + 1.6 * exp(-pow((down - 0.3) / 0.24, 2.0)), 0.0, 0.0);
-}
-
-// Upright turns: a lamp runs up and down them as one long streak, wherever it stands, and what is left
-// of it round them is a soft sheen.
-vec3 Light(SurfaceOutput s, LightSample l) {
-	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
-	float side = max(dot(s.Normal, l.Direction), 0.0);
-	vec3 halfway = normalize(view + l.Direction);
-	vec3 flat_ = normalize(vec3(halfway.x, halfway.y * 0.25, halfway.z));
-	float streak = pow(max(dot(s.Normal, flat_), 0.0), 90.0) * exp(-halfway.y * halfway.y * 1.2) * smoothstep(0.0, 0.2, side) * s.Custom[0].y;
-	float shine = min(BrdfGgx(s.Normal, view, l.Direction, s.Roughness), 2.0);
-	vec3 metal = s.Albedo * (side * 0.3 + shine * 0.6 + streak * 1.6) + vec3(1.0, 0.8, 0.62) * streak * 0.35;
-	return metal * s.Custom[0].x * l.Colour * l.Shadow;
-}
-]]
-
 type Moving = { Part: BasePart, Offset: CFrame }
 local moving: { Moving } = {}
 local lamps: MeshPart? = nil
@@ -543,7 +476,7 @@ local wallFace = 0
 local function tell(out: number, power: number)
 	local middle = home:PointToWorldSpace(v(0, TALL / 2 + 0.008, out - 0.03 - LONG / 2))
 	local place = Rect.new(middle.X, middle.Y, middle.Z, wallFace)
-	local glass, copper = Frost.Look("BaysModuleGlass", GLASS) :: any, Frost.Look("BaysModuleCopper", COPPER) :: any
+	local glass, copper = Frost.BlueGlass() :: any, Frost.Copper() :: any
 	glass:SetMaterialParameter("place", place)
 	glass:SetMaterialParameter("lamps", power)
 	copper:SetMaterialParameter("place", place)
@@ -594,7 +527,7 @@ function Avionics.Build(parent: Instance, origin: CFrame)
 	lampPower = parts[2].LampAmber.EmissiveStrength
 	for surface, part in parts[3] do
 		if surface == "Copper" then
-			part.MaterialInstance = Frost.Look("BaysModuleCopper", COPPER)
+			part.MaterialInstance = Frost.Copper()
 		end
 		table.insert(moving, { Part = part, Offset = home:ToObjectSpace(part.CFrame) })
 	end
@@ -604,7 +537,7 @@ function Avionics.Build(parent: Instance, origin: CFrame)
 	glass.CanCollide = false
 	glass.Size = v(WIDE - 0.075, 0.012, LONG - 0.075)
 	glass.Color = Color3.fromRGB(14, 32, 130)
-	glass.MaterialInstance = Frost.Look("BaysModuleGlass", GLASS)
+	glass.MaterialInstance = Frost.BlueGlass()
 	glass.CFrame = home * CFrame.new(0, TALL / 2 + 0.002, -0.03 - LONG / 2)
 	glass.Parent = parent
 	table.insert(moving, { Part = glass, Offset = home:ToObjectSpace(glass.CFrame) })

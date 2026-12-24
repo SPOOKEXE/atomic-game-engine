@@ -82,14 +82,15 @@ local top, bottom = sheet("TopBar", 4), sheet("BottomBar", 4)
 bottom.AnchorPoint = Vector2.new(0, 1)
 bottom.Position = UDim2.fromScale(0, 1)
 
--- A line of type in the middle, wide set with thin spaces between the letters.
+-- A line of type, wide set with thin spaces between the letters. It stands to the right, where shot
+-- 14 has empty sky under the head of the station, clear of the broken ring and above the aurora.
 local function lettering(name: string, attribute: string, y: number, height: number, gap: string, colour: Color3): TextLabel
 	local label = Instance.new("TextLabel")
 	label.Name = name
 	label.BackgroundTransparency = 1
 	label.AnchorPoint = Vector2.new(0.5, 0.5)
-	label.Position = UDim2.fromScale(0.5, y)
-	label.Size = UDim2.fromScale(0.9, height)
+	label.Position = UDim2.fromScale(0.8, y)
+	label.Size = UDim2.fromScale(0.4, height)
 	label.TextColor3 = colour
 	label.TextTransparency = 1
 	label.TextStrokeTransparency = 1
@@ -99,8 +100,8 @@ local function lettering(name: string, attribute: string, y: number, height: num
 	label.Parent = overlay
 	return label
 end
-local title = lettering("Title", "TitleText", 0.49, 0.12, "  ", Color3.fromRGB(226, 228, 230))
-local line = lettering("Line", "LineText", 0.58, 0.05, " ", Color3.fromRGB(214, 126, 48))
+local title = lettering("Title", "TitleText", 0.41, 0.12, "  ", Color3.fromRGB(226, 228, 230))
+local line = lettering("Line", "LineText", 0.49, 0.05, " ", Color3.fromRGB(242, 190, 126))
 overlay.Parent = playerGui
 
 local wanted = script:GetAttribute("Bars")
@@ -179,7 +180,7 @@ RunService.RenderStepped:Connect(function()
 		local bar = if shape > 0 then math.max((1 - size.X / size.Y / shape) / 2, 0) else 0
 		top.Size, bottom.Size = UDim2.fromScale(1, bar), UDim2.fromScale(1, bar)
 		title.TextSize = math.round(size.Y * 0.075)
-		line.TextSize = math.round(size.Y * 0.03)
+		line.TextSize = math.round(size.Y * 0.032)
 		if size.Y ~= lastHeight and control ~= nil then
 			lastHeight = size.Y
 			control:FireServer("Height", size.Y)

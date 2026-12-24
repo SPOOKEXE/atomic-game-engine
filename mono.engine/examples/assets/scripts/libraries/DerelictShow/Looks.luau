@@ -57,10 +57,11 @@ export type Look = {
 local RASTER = "Raster Upscaled"
 
 -- Over the camera's shoulder in the shots of the whole station.
-local STATION_SUN = Vector3.new(0.12, 0.55, 0.83)
+local STATION_SUN = Vector3.new(-0.42, 0.62, 0.66)
 -- What the planet sends back onto the sides the sun does not reach, by day. Space alone leaves
--- them black. The second is what faces that look up go without, as the planet lies below.
-local FILL, FILL_ABOVE = Color3.new(0.15, 0.2, 0.29), Color3.new(-0.055, -0.08, -0.12)
+-- them black, and too much of it makes the dark side one flat blue. The second is what faces that
+-- look up go without, as the planet lies below.
+local FILL, FILL_ABOVE = Color3.new(0.075, 0.1, 0.145), Color3.new(-0.0275, -0.04, -0.06)
 
 local LOOKS: { [string]: Look } = {
 	-- Hard sun, no air: deep blacks and a cool lift from the planet.
@@ -94,13 +95,13 @@ local LOOKS: { [string]: Look } = {
 		-- The windows are on the right, +X, and the beam falls on the floor and the lockers.
 		SunFrom = Vector3.new(0.915, 0.29, 0.232),
 		Ambient = Color3.fromRGB(26, 27, 26),
-		Exposure = 0.66, Contrast = 1.05, Saturation = 0.92,
+		Exposure = 0.66, Contrast = 1.08, Saturation = 0.92,
 		Shadows = Vector3.new(0.97, 1.01, 1), Highlights = Vector3.new(1.05, 1.01, 0.92),
 		Vignette = 0.4, Grain = 0.4,
 		Bloom = { Intensity = 0.3, Radius = 8, Threshold = 0.9 },
 		Lens = { Radius = 3, Range = 1.2 },
 		Rays = { Intensity = 0.35, Radius = 160, Threshold = 1 },
-		Fog = { Color = Color3.new(0.19, 0.177, 0.139), Start = 1, HazeDistance = 180 },
+		Fog = { Color = Color3.new(0.19, 0.177, 0.139), Start = 1, HazeDistance = 320 },
 		Contact = { Radius = 0.18, Strength = 0.85 },
 	},
 	Machinery = {
@@ -128,10 +129,11 @@ local LOOKS: { [string]: Look } = {
 	BreachNight = {
 		Inside = true, Space = "Night", Turn = 0, Near = 0.05, Far = 14000, Hand = 0.16,
 		Ambient = Color3.fromRGB(9, 11, 16),
-		Exposure = 0.95, Contrast = 1.15, Saturation = 1.12,
+		Exposure = 0.95, Contrast = 1.08, Saturation = 1.12,
 		Shadows = Vector3.new(1.03, 1, 0.97), Highlights = Vector3.new(1.16, 1, 0.78),
 		Vignette = 0.48, Grain = 0.28,
-		Bloom = { Intensity = 0.34, Radius = 8, Threshold = 0.85 },
+		-- A white suit under a lamp is no lamp, so it is under what glows.
+		Bloom = { Intensity = 0.2, Radius = 7, Threshold = 1.2 },
 		Contact = { Radius = 0.22, Strength = 0.9 },
 	},
 	Workbench = {

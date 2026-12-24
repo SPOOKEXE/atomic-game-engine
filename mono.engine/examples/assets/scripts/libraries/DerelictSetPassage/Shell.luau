@@ -33,11 +33,26 @@ local function floor(batch: Batch, bay: number)
 	for _, piece in { { 0, cut }, { cut, long } } do
 		Kit.Piece(batch)
 		local plate = Greeble.Part(ground, 0.72 + gap, piece[1] + gap, HALF * 2 - 0.72 - gap, piece[2] - gap)
-		-- Feet wore a way down the middle when there was weight; the dirt lies beside it.
-		Forms.Leaf(batch, "Metal", plate, 0.03, 0.004, 0.28, function(u: number, y: number): (number, number)
-			local aside = math.abs(u - plate.Width / 2) / (plate.Width / 2)
-			return 0.75 * (1 - aside) ^ 2, Forms.Joins(plate.Width, plate.Height, u, y) + 0.7 * aside ^ 3
-		end)
+		-- Feet wore two lanes to bare metal when there was weight, one for each way, and they
+		-- wander a little. The dirt lies between them and beside them.
+		Forms.Leaf(batch, "Metal", plate, 0.03, 0.004, 0.34, function(u: number, y: number): (number, number)
+			local away = near - piece[1] - y
+			local aside = u - plate.Width / 2 - 0.14 * math.noise(away * 0.6, 3.7)
+			local lane = math.exp(-((math.abs(aside) - 0.27) / 0.17) ^ 2)
+			return lane * (1.25 + 0.5 * math.noise(away * 1.7, aside * 2, 8.1)), Forms.Joins(plate.Width, plate.Height, u, y) + 1.05 * (1 - lane)
+		end, 0.17)
+		if batch.Detail >= 1 then
+			local top = Greeble.Part(plate, 0, 0, plate.Width, plate.Height, 0.03)
+			local random = Random.new(100 + bay * 2 + (if piece[1] == 0 then 0 else 1))
+			-- Soles leave rubber along the way, and what was dragged leaves long scratches.
+			for index = 1, 34 do
+				local rubber = index <= 20
+				Forms.Scuff(
+					batch, if rubber then "InkBlack" else "Aluminium", top, plate.Width / 2 + random:NextNumber(-0.62, 0.62), random:NextNumber(0.1, plate.Height - 0.1),
+					if rubber then random:NextNumber(0.05, 0.16) else random:NextNumber(0.1, 0.42), if rubber then random:NextNumber(0.006, 0.014) else random:NextNumber(0.002, 0.005), 90 + random:NextNumber(-1, 1) * (if rubber then 26 else 13)
+				)
+			end
+		end
 	end
 	for side = 0, 1 do
 		local u0 = if side == 0 then 0 else HALF * 2 - 0.72
@@ -292,7 +307,7 @@ local function rightWall(batch: Batch, straps: Batch, bay: number)
 	Shape.Pipe(batch, "Metal", { v(x + 0.03, low + 0.09, before), v(x + 0.03, low + 0.09, after) }, 0.007, { Caps = false })
 
 	-- Padding in fields between black rails, over and under the window.
-	local fine = if bay == 0 or bay == 1 then 0.037 elseif bay < 4 then 0.06 else 0.2
+	local fine = if bay == 0 then 0.037 elseif bay == 1 then 0.042 elseif bay < 4 then 0.06 else 0.2
 	local long = near - far
 	local fields = if bay == 0 then { near, near - 1.3, before + 0.5, middle - 0.1, far } else { near, middle, far }
 	for index = 1, #fields - 1 do

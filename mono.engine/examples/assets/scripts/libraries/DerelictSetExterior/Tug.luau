@@ -1,11 +1,12 @@
 --!strict
 --!native
--- The cabin of the tug MOTH 6, as seen by a camera beside its pilot in shots 4 and 5. All of it
+-- The cabin of the tug MOTH 6, as seen from behind its pilot in shot 4 and by the pilot in shot 5. All of it
 -- is built round the pilot's hips, who looks to -Z, so the cabin rides on the frame of the
 -- astronaut's cue and the hands stay on the sticks. Nothing is behind the seat but a wall.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Kit = require(script.Parent.Parent.DerelictKit)
 local Mesh = require(script.Parent.Parent.DerelictKit.Mesh)
+local Machine = require(script.Parent.Machine)
 local Stock = require(script.Parent.Stock)
 
 type Batch = Kit.Batch
@@ -34,6 +35,9 @@ local tip = tips()
 
 local Tug = {}
 
+-- The distance on the screen, in metres, from which the radar holds on to the port.
+Tug.LockAt = 50
+
 -- What bolts, clips and corner plates are of: nothing else in the cabin is copper, so that kit
 -- surface is painted gunmetal for them. Bright ones look like snow on the black frame.
 local BOLT = "Copper"
@@ -56,7 +60,8 @@ local function face(at: Vector3, towards: Vector3, up: Vector3, width: number, h
 end
 
 -- A bar with a square section between two points, with bolts along the side that looks inwards.
-local function beam(batch: Batch, surface: string, from: Vector3, to: Vector3, wide: number, deep: number, inwards: Vector3)
+-- Answers the middle of that side, +Y along the bar.
+local function beam(batch: Batch, surface: string, from: Vector3, to: Vector3, wide: number, deep: number, inwards: Vector3): CFrame
 	local way = (to - from).Unit
 	local z = (inwards - way * inwards:Dot(way)).Unit
 	local at = CFrame.fromMatrix((from + to) / 2, way:Cross(z), way, z)
@@ -73,6 +78,19 @@ local function beam(batch: Batch, surface: string, from: Vector3, to: Vector3, w
 		if bolt % 8 == 1 then
 			S.Box(batch, BOLT, at * C(-x, y + 0.02, deep / 2 + 0.012), v3(0.022, 0.03, 0.012), 0.003)
 		end
+	end
+	return at * C(0, 0, deep / 2 + 0.009)
+end
+
+-- A slip of paper taped on, with a line or two of a hand on it.
+local function note(batch: Batch, paper: string, at: CFrame, width: number, height: number, lines: { string })
+	S.Box(batch, paper, at, v3(width, height, 0.0014), 0.0004)
+	S.Box(batch, "Aluminium", at * C(0, height / 2 - 0.004, 0.001) * CFrame.Angles(0, 0, rad(3)), v3(width * 0.5, 0.013, 0.0008), 0.0003)
+	local patch = S.FlatPatch(at * C(0, 0, 0.0009), width, height)
+	for index, line in lines do
+		-- A letter is about as wide as it is high.
+		local tall = math.min((height - 0.02) / #lines * 0.62, width * 0.9 / #line)
+		M.Text(batch, patch, width / 2, height - 0.012 - index * (height - 0.016) / (#lines + 0.5), line, { Height = tall, Ink = "InkBlack" })
 	end
 end
 
@@ -157,7 +175,11 @@ local function cabin(batch: Batch)
 		local function at(p: Vector3): Vector3
 			return v3(p.X * side, p.Y, p.Z)
 		end
-		beam(batch, "Black", at(SILL), at(BROW), 0.085, 0.07, middle - at(SILL))
+		local post = beam(batch, "Black", at(SILL), at(BROW), 0.085, 0.07, middle - at(SILL))
+		M.Label(batch, S.FlatPatch(post * C(0, -0.24, 0.004), 0.06, 0.05), 0.03, 0.025, if side < 0 then "A1" else "A2", { Height = 0.022, Plate = "White" })
+		for bar = -1, 1 do
+			S.Box(batch, if bar == 0 then "Black" else "Yellow", post * C(bar * 0.011, 0.1, 0.004) * CFrame.Angles(0, 0, rad(-28)), v3(0.008, 0.036, 0.003), 0.0008)
+		end
 		beam(batch, "Black", at(REAR_SILL), at(REAR_BROW), 0.1, 0.08, v3(-side, 0, 0))
 		beam(batch, "Black", at(BROW), at(REAR_BROW), 0.09, 0.08, v3(-side, -0.6, 0))
 		beam(batch, "Black", at(SILL), at(REAR_SILL), 0.08, 0.09, v3(-side * 0.5, 1, 0))
@@ -206,6 +228,15 @@ local function cabin(batch: Batch)
 				S.Screw(batch, "Aluminium", at * C(-side * 0.08, 0.024, -0.19) * CFrame.Angles(rad(-90), 0, 0), 0.008)
 			end
 		end
+		-- A bed roll under the window, held by two straps, and a pad on the shelf.
+		Kit.Piece(batch)
+		local roll = C(side * 1.06, 0.06, -0.3) * CFrame.Angles(rad(90), 0, 0)
+		S.Cylinder(batch, "Cloth", roll, 0.081, 0.56, { Sides = 14, Bevel = 0.03 })
+		for _, strap in { -0.17, 0.17 } do
+			S.Cylinder(batch, "Orange", roll * C(0, strap, 0), 0.085, 0.032, { Sides = 14 })
+			S.Box(batch, "Aluminium", roll * C(-side * 0.086, strap, 0), v3(0.008, 0.042, 0.04), 0.002)
+		end
+		S.Box(batch, "Cloth", C(side * 0.62, -0.012, 0.33), v3(0.25, 0.05, 0.4), 0.02)
 		-- The armrest shelf beside the seat.
 		Kit.Piece(batch)
 		S.Box(batch, "Metal", C(side * 0.62, -0.08, 0.1), v3(0.3, 0.1, 0.9), 0.02)
@@ -266,9 +297,19 @@ local function cabin(batch: Batch)
 		local plate = console(batch, panel, 0.14)
 		bank(batch, plate, 0.012, 0.232, { side < 0, true }, "LampAmber")
 		keys(batch, plate, 0.02, 0.182, 2, 0.036, { false, side > 0 }, "LampAmber")
-		dial(batch, plate, 0.074, 0.12, 0.032)
-		toggles(batch, plate, 0.032, 0.052, 3)
-		M.Text(batch, plate, 0.074, 0.018, if side < 0 then "TRIM" else "RCS", { Height = 0.026, Ink = "InkWhite" })
+		dial(batch, plate, 0.074, 0.128, 0.03)
+		toggles(batch, plate, 0.032, 0.066, 3)
+		M.Text(batch, plate, 0.074, 0.02, if side < 0 then "TRIM" else "RCS", { Height = 0.022, Ink = "InkWhite" })
+		-- Between it and the console a junction box shows, and all that is plugged into it.
+		Kit.Piece(batch)
+		S.Box(batch, "Metal", C(side * 0.69, 0.2, -1.03), v3(0.3, 0.17, 0.06), 0.012)
+		M.Label(batch, S.FlatPatch(C(side * 0.735, 0.255, -0.999), 0.24, 0.05), 0.12, 0.025, if side < 0 then "SEAL VISOR" else "VENT FIRST", { Height = 0.02, Plate = "Red", Ink = "InkWhite" })
+		for plug = 0, 4 do
+			local from = v3(side * (0.585 + plug * 0.052), 0.155 + plug % 2 * 0.045, -1)
+			S.Cylinder(batch, "Aluminium", C(from) * CFrame.Angles(rad(90), 0, 0), 0.017, 0.03, { Sides = 10 })
+			local low = v3(from.X + side * random:NextNumber(-0.06, 0.05), 0.11 - plug % 3 * 0.03, -0.9 + random:NextNumber(-0.02, 0.03))
+			S.Cable(batch, ({ "Rubber", "Orange", "Rubber", "Copper", "Red" })[plug + 1], { from, from + v3(0, 0, 0.05), low, v3(side * (0.47 + plug * 0.1), -0.1, -0.9) }, 0.0065 + plug % 3 * 0.002)
+		end
 		-- The hood wing over it, as wide as the sill.
 		local wing = C(side * 0.72, 0.37, -1.02) * CFrame.Angles(0, side * rad(-24), side * rad(-7))
 		S.Box(batch, "Metal", wing, v3(0.72, 0.042, 0.2), 0.012)
@@ -284,6 +325,14 @@ local function cabin(batch: Batch)
 	dial(batch, strip, 0.53, 0.044, 0.034)
 	Kit.Piece(batch)
 	S.Box(batch, "Black", C(0, -0.32, -0.95), v3(1.5, 0.5, 0.2), 0.02)
+	-- A fire bottle in two clamps under the keys.
+	Kit.Piece(batch)
+	S.Cylinder(batch, "Red", C(0.02, -0.19, -0.8) * CFrame.Angles(0, 0, rad(90)), 0.042, 0.3, { Sides = 18, Bevel = 0.018 })
+	S.Cylinder(batch, "Aluminium", C(-0.15, -0.19, -0.8) * CFrame.Angles(0, 0, rad(90)), 0.016, 0.05, { Sides = 10 })
+	for _, x in { -0.06, 0.1 } do
+		S.Cylinder(batch, "Metal", C(x, -0.19, -0.8) * CFrame.Angles(0, 0, rad(90)), 0.046, 0.022, { Sides = 18 })
+	end
+	S.Cable(batch, "Hose", { v3(-0.62, -0.12, -0.84), v3(-0.36, -0.27, -0.8), v3(-0.17, -0.2, -0.8) }, 0.014)
 	-- The nose behind it all, up to the sill.
 	S.Box(batch, "Black", C(0, -0.13, -1.4), v3(2.5, 1, 0.08), 0.02)
 	S.Box(batch, "Black", C(0, -0.62, -0.4), v3(2.5, 0.08, 2.2), 0.02)
@@ -295,9 +344,11 @@ local function cabin(batch: Batch)
 		S.Pipe(batch, "Aluminium", { v3(x, -0.4, 0.34), v3(x, 0.2, 0.38), v3(x, 0.72, 0.48) }, 0.018, { Bend = 0.1 })
 	end
 	S.Box(batch, "Black", C(0, 0.4, 1.15), v3(2.6, 2.2, 0.1), 0.03)
-	-- Notes the crew left: tape and a tag on the frame.
-	S.Box(batch, "White", C(-0.8, 0.372, -1.05) * CFrame.Angles(rad(-86), 0, rad(9)), v3(0.075, 0.075, 0.002), 0.0005)
-	S.Box(batch, "Yellow", C(0.36, 0.45, -0.985) * CFrame.Angles(rad(-15), 0, rad(4)), v3(0.06, 0.045, 0.002), 0.0005)
+	-- Notes the crew left on the hood and the frame.
+	Kit.Piece(batch)
+	note(batch, "White", C(-0.62, 0.393, -1.03) * CFrame.Angles(rad(-72), 0, rad(24)) * CFrame.Angles(0, 0, rad(-9)), 0.15, 0.085, { "PORT IS OPEN", "GO SLOW" })
+	note(batch, "Yellow", C(0.38, 0.468, -0.985) * CFrame.Angles(rad(-15), 0, rad(4)), 0.085, 0.06, { "10 LEFT" })
+	note(batch, "White", C(0.8, 0.385, -0.985) * CFrame.Angles(rad(-72), 0, rad(-24)) * CFrame.Angles(0, 0, rad(6)), 0.13, 0.07, { "CHECK SEAL", "TWICE" })
 end
 
 -- One stick about its foot: a ribbed grip, a head with a trigger and a lit cap.
@@ -487,7 +538,9 @@ local function draw(radar: Radar, metres: number, pace: number, off: Vector2, se
 	write(on, string.format("%.1f", pace), WIDE - SIDE, 156, 62, 4.2, PALE)
 	write(on, string.format("X %+.1f", off.X), SIDE, 256, 29, 1.7, PALE)
 	write(on, string.format("Y %+.1f", off.Y), WIDE - SIDE, 256, 29, 1.7, PALE)
-	write(on, string.format("KR-209  LOCK %d", if metres < 75 then 1 else 0), CX, HIGH - 24, 32, 1.8, GREEN)
+	-- The port takes hold of the tug two seconds into shot 5, and the line lights up.
+	local locked = metres < Tug.LockAt
+	write(on, string.format("KR-209  LOCK %d", if locked then 1 else 0), CX, HIGH - 24, 32, 1.8, if locked then PALE else GREEN)
 	radar.Image:FromBuffer(on.Pixels)
 end
 
@@ -542,11 +595,25 @@ function Tug.Stock(): Goods
 	}
 end
 
+-- The kit's glass with the dust of years on it: a copy, so that no other pane gets it.
+local dust: Material? = nil
+local function dusty(clean: Material): Material
+	if dust == nil then
+		local copy = clean:Clone() :: Material
+		copy.Name = "DerelictGlassTug"
+		copy:SetMaterialParameter("dirt", 0.3)
+		copy.Parent = ReplicatedStorage
+		dust = copy
+	end
+	return dust :: Material
+end
+
 -- Puts one cabin together, once Stock.Finish has made its parts. `title` heads its radar.
 function Tug.Build(parent: Instance, goods: Goods, title: string): Cabin
 	local parts = Stock.Put(goods.Cabin, parent, CFrame.identity)
 	for part, frame in Stock.Put(goods.Glass, parent, CFrame.identity) do
 		part.CastShadow = false
+		part.MaterialInstance = dusty(part.MaterialInstance :: Material)
 		parts[part] = frame
 	end
 	-- Lamps an arm's length from the lens are dim ones, or they burn holes in the picture.
@@ -595,6 +662,9 @@ end
 function Tug.Step(self: Cabin, hips: CFrame, clip: string, seconds: number, pace: number, off: Vector3)
 	for part, frame in self.Parts do
 		part.CFrame = hips * frame
+	end
+	if self.Shown then
+		Machine.Screen(hips * SCREEN, 0.09)
 	end
 	for side, parts in self.Sticks do
 		local foot = hips * C(FISTS[side] - v3(0, 0.12, 0)) * tip(clip, side, seconds)

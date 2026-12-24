@@ -34,6 +34,8 @@ end
 local POSTURES: { [string]: Posture } = {
 	Float = ADRIFT,
 	Tether = ADRIFT,
+	Scout = ADRIFT,
+	Signal = ADRIFT,
 	GripRail = standing(Vector3.new(-0.2, 0.15, -0.6), Vector3.new(0.45, 0.02, 0.05), 6),
 	Fly = SEATED,
 	FlyLean = {
@@ -121,6 +123,7 @@ end
 -- Places on the body, near enough to those of the real one.
 local MARKS: { [string]: CFrame } = {
 	Tether = CFrame.new(0, 0.05, -0.2),
+	Line = CFrame.new(-0.3, 0.1, -0.2),
 	Visor = CFrame.new(0, 0.78, -0.17),
 	WristUnit = CFrame.new(-0.15, 0.45, -0.4),
 }
