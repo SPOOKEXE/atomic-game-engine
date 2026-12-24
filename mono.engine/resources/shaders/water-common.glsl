@@ -74,7 +74,8 @@ struct WaterBodyRow {
 	// x cells along X, y cells along Z, z metres a cell, w first row. A river: x sections,
 	// y quads along each stretch between two sections, z quads across.
 	vec4 Rows;
-	// xy the wind over it along X and Z in metres a second, zw unused.
+	// xy the wind over it along X and Z in metres a second, z metres its waves wash up a
+	// shore, w unused.
 	vec4 Wind;
 	// A river's first end and its last.
 	WaterJoin Joins[2];

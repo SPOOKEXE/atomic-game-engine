@@ -382,6 +382,47 @@ TEST_CASE("a long river is sent and drawn by the pieces an eye is near", "[rende
 	CHECK(work[RenderCounter::WaterSurfaces] == 7);
 }
 
+TEST_CASE("a shore foams as far as its waves and current wash", "[render][gpu][water][.]") {
+	Scene scene;
+	// A beach that rises one in five away from the eye and leaves the water at Z -8.
+	scene.Rows[0].Frame = core::CFrame{Vector3{0, -0.5f, -8}} * core::CFrame::Angles(0.1974f, 0, 0);
+	scene.Rows[0].Tint = {.2f, .2f, .2f};
+	scene.Rows[1].Frame.Position = {0, 0, 500};
+	scene.Seen.CameraFrame = core::CFrame::LookAt({0, 3, 0}, {0, 0, -7});
+	const ecs::Entity lake = scene.Add(scene::WaterShape::Rectangle, {60, 6, 60});
+	auto *waves = scene.Store.GetMutable<scene::WaterWaves>(lake);
+	auto *look = scene.Store.GetMutable<scene::WaterAppearance>(lake);
+	const auto white = [&](const char *name) {
+		scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+		const test::CapturedImage image = scene.Draw(name);
+		size_t count = 0;
+		for (uint32_t y = 0; y < image.Height; y++)
+			for (uint32_t x = 0; x < image.Width; x++) {
+				const std::byte *pixel = image.Bytes.data() + y * image.RowStrideBytes + x * 4;
+				count += std::to_integer<int>(pixel[0]) > 200 ? 1 : 0;
+			}
+		return count;
+	};
+	waves->Model = scene::WaterWaveModel::Calm;
+	look->ShoreFoamDepth = 0.0f;
+	const size_t none = white("no foam");
+	look->ShoreFoamDepth = 0.35f;
+	const size_t calm = white("calm");
+	scene.Store.GetMutable<scene::WaterBody>(lake)->Flow = {2.0f, 0, 0};
+	const size_t running = white("running");
+	scene.Store.GetMutable<scene::WaterBody>(lake)->Flow = {};
+	waves->Model = scene::WaterWaveModel::Swell;
+	waves->Height = 0.1f;
+	const size_t ripple = white("ripple");
+	waves->Height = 0.3f;
+	const size_t swell = white("swell");
+	CAPTURE(none, calm, running, ripple, swell);
+	CHECK(calm == none);
+	CHECK(running > none + 100);
+	CHECK(ripple > none);
+	CHECK(swell > ripple * 2);
+}
+
 TEST_CASE("each body of water has the wind over it", "[render][gpu][water][.]") {
 	Scene scene;
 	const auto pond = [&](float x, float heading) {
@@ -397,12 +438,12 @@ TEST_CASE("each body of water has the wind over it", "[render][gpu][water][.]") 
 	const auto winds = [&] {
 		REQUIRE(SyncWater(scene.Fixture.Render, scene.Store, WORLD) == 2);
 		const auto &bodies = RendererAccess::State(scene.Fixture.Render)->Water->Find(WORLD)->Bodies;
-		return std::array{bodies[0].Row.Wind, bodies[1].Row.Wind};
+		return std::array{glm::vec2{bodies[0].Row.Wind}, glm::vec2{bodies[1].Row.Wind}};
 	};
 	// Without weather, the wind each sea is authored with.
 	const auto authored = winds();
-	CHECK(glm::length(authored[0] - glm::vec4{8, 0, 0, 0}) < 0.001f);
-	CHECK(glm::length(authored[1] - glm::vec4{0, 8, 0, 0}) < 0.001f);
+	CHECK(glm::length(authored[0] - glm::vec2{8, 0}) < 0.001f);
+	CHECK(glm::length(authored[1] - glm::vec2{0, 8}) < 0.001f);
 
 	// A tornado between the two blows opposite ways over them.
 	weather::RegisterWeatherRuntimeComponents();

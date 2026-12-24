@@ -137,6 +137,13 @@ float WakeCover(vec2 place) {
 	return cover;
 }
 
+// Metres of water over the bed that still foam at the shore. Water washes up no
+// further than its waves are high and its current can climb, so a still pond and
+// the bank of a creek stay clear while a rock in a race does not.
+float WashedMetres(vec2 flow) {
+	return min(body.Row.Foam.a, body.Row.Wind.z + dot(flow, flow) / 19.62);
+}
+
 // How white the water is, in `a`, and the colour of that white: where the bed is close,
 // where crests crowd, where it runs steep, and round what moves in it.
 //
@@ -148,8 +155,10 @@ vec4 WaterFoam(
 	vec3 toSun
 ) {
 	float lap = 0.75 + 0.25 * sin(view.Row.Eye.w * 1.1780972 + world.x * 0.35 + world.z * 0.27);
-	float shore = body.Row.Foam.a > 0.0
-					  ? (1.0 - smoothstep(0.0, body.Row.Foam.a * lap, shoreDepth)) * step(0.0, shoreDepth) * 0.6
+	float washed = WashedMetres(flow.xz);
+	float shore = washed > 0.0
+					  ? (1.0 - smoothstep(0.0, washed * lap, shoreDepth)) * step(0.0, shoreDepth) * 0.6 *
+							smoothstep(0.03, 0.15, washed)
 					  : 0.0;
 	float crest = smoothstep(0.32, 0.7, crowding) * share;
 	float cover = max(max(shore, crest), WakeCover(world.xz));

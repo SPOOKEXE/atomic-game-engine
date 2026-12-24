@@ -44,6 +44,8 @@ layout(set = 3, binding = 3) uniform Wakes {
 
 // The furthest any solid is taken to be behind the water, in metres.
 const float DEEPEST = 400.0;
+// Metres of water over the bed that show in full. A flood spreads in a thinner film.
+const float FILM = 0.04, FLOOD_FILM = 0.01;
 // Steps a mirrored ray takes over the picture, each 1.4 times the last.
 const int REFLECTED_STEPS = 20;
 // How steeply a mirrored ray climbs before what it meets is taken at its word.
@@ -229,6 +231,10 @@ void main() {
 		if (straight < view.Row.Screen.z * 0.99)
 			shoreDepth = inWorld.y -
 				WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, middle, uv, straight).y;
+		// A film of water ends in no line. Far off the bed is not known that well, and the
+		// film is under a pixel wide.
+		float film = int(body.Row.Extent.w) == WATER_CELLS ? FLOOD_FILM : FILM;
+		shown *= mix(smoothstep(0.0, film, shoreDepth), 1.0, smoothstep(20.0, 60.0, WaterAway(distance_)));
 		vec4 foam =
 			WaterFoam(inWorld, inWater.x, inFlow, waveNormal, wave.Crowding, shoreDepth, sunlight, toSun);
 		colour = mix(colour, foam.rgb, foam.a);

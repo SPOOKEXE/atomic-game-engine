@@ -56,6 +56,9 @@ Each `WaterPoint` is the middle of the surface at one place, with a `Width`, a `
 smooth line through them. Water turns white where it is steep and fast, so a waterfall is two points close together with
 a drop between them. The sheet falls straight from the one to the other, however far the points before and after them are.
 
+To dig a bed for it from a script, take the same line: `Spline.new(places, "CatmullRom")` with every `Y` at 0, and the
+height, width and depth straight between two points by the same share. `Water.luau` does.
+
 A river may be as long as you like. It is made, sent to the graphics card and drawn in pieces, and only those within 4 km of
 an eye. A part that floats finds its river through a grid, so many rivers cost it no more than one.
 
@@ -108,7 +111,7 @@ The box stands level with the world's axes. A change of its size, cell size or p
 |---|---|
 | `Absorption` | Share of red, green and blue lost for each metre of water. High red makes deep water blue. |
 | `Color`, `Turbidity` | The light deep water scatters back, and how soon it hides the bed. |
-| `Foam`, `ShoreFoamDepth`, `FoamColor` | White water at shores, crests, rapids and round moving parts. |
+| `Foam`, `ShoreFoamDepth`, `FoamColor` | White water at shores, crests, rapids and round moving parts. `ShoreFoamDepth` is the most metres of water that foam at a shore. Waves wash up it no further than one and a half times their height, and a current no further than it could climb, so a calm pond and the banks of a creek stay clear. |
 | `Refraction`, `Roughness`, `Ripples` | How far the bed bends, how wide the sun's glitter is, and the waves too small to feel. |
 | `WetShore` | Metres above the water line the ground stays dark and wet. |
 

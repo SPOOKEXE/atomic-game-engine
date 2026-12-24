@@ -111,7 +111,8 @@ local COURSE: { Bend } = {}
 do
 	local places = {}
 	for _, bend in RIVER do
-		table.insert(places, bend.At)
+		-- The channel is a curve on the map. Its heights have no say in where it runs.
+		table.insert(places, Vector3.new(bend.At.X, 0, bend.At.Z))
 	end
 	local line = Spline.new(places, "CatmullRom")
 	local PIECES = 6
