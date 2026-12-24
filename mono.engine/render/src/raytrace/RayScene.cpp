@@ -362,6 +362,8 @@ namespace engine::render {
 			std::numeric_limits<uint64_t>::max(),
 			std::numeric_limits<uint32_t>::max(),
 			std::numeric_limits<uint64_t>::max(),
+			GeometryBudget{}.RebuildCost,
+			std::numeric_limits<uint32_t>::max(),
 		};
 		// Each pass reads a bounded share of the meshes and at least one.
 		do {

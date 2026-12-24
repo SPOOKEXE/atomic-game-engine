@@ -234,6 +234,67 @@ TEST_CASE("the device finds the hits the CPU finds", "[render][gpu][raytrace][.]
 	}
 }
 
+// The tree over the things is changed where it stands, and the device is only sent the rows
+// that changed, into a buffer that grows on the way.
+TEST_CASE("the device follows a world that streams", "[render][gpu][raytrace][.]") {
+	World world;
+	std::mt19937 random(9);
+	std::uniform_real_distribution<float> where(-60.0f, 60.0f), size(0.5f, 2.0f);
+	uint64_t made = 0;
+	const auto fresh = [&] {
+		scene::DrawInstance row;
+		row.Source = ++made;
+		row.Frame = core::CFrame(core::Vector3{where(random), where(random) * 0.1f, where(random)});
+		row.HalfExtent = {size(random), size(random), size(random)};
+		return row;
+	};
+	for (int count = 0; count < 1500; ++count)
+		world.Rows.push_back(fresh());
+	std::vector<Ray> rays(1024);
+	for (Ray &ray : rays)
+		ray = Towards(
+			{where(random), where(random) * 0.1f, where(random)},
+			glm::normalize(glm::vec3(where(random), where(random) * 0.2f, where(random)))
+		);
+
+	// Things are replaced and moved in every frame, and in the middle twice as many come.
+	uint32_t unlike = 0, hits = 0;
+	for (int frame = 0; frame < 40; ++frame) {
+		for (int change = 0; change < 40; ++change)
+			world.Rows[random() % world.Rows.size()] = fresh();
+		for (int change = 0; change < 40; ++change)
+			world.Rows[random() % world.Rows.size()].Frame.Position.X += size(random);
+		if (frame >= 15 && frame < 25)
+			for (int count = 0; count < 150; ++count)
+				world.Rows.push_back(fresh());
+		if (frame == 32) world.Rows.resize(600);
+		const GeometryRayBatch device = world.Ask(rays);
+		if (frame % 4 != 3) continue;
+		const GeometryRayBatch host = TraceGeometryRays(world.Fixture.Render, world.Now(), rays, WHOLE);
+		CHECK(device.Complete);
+		for (size_t index = 0; index < rays.size(); ++index) {
+			const GeometryRayResult &a = device.Results[index], &b = host.Results[index];
+			hits += b.Found ? 1 : 0;
+			unlike += a.Found != b.Found || a.Source != b.Source ? 1 : 0;
+		}
+	}
+	INFO(hits << " hits, " << unlike << " unlike");
+	CHECK(hits > 2000);
+	CHECK(unlike <= 2);
+
+	// The host walks the same tree, so a world that never saw any of it has the last word.
+	World still;
+	still.Rows = world.Rows;
+	const GeometryRayBatch device = world.Ask(rays);
+	const GeometryRayBatch host = TraceGeometryRays(still.Fixture.Render, still.Now(), rays, WHOLE);
+	unlike = 0;
+	for (size_t index = 0; index < rays.size(); ++index) {
+		const GeometryRayResult &a = device.Results[index], &b = host.Results[index];
+		unlike += a.Found != b.Found || a.Source != b.Source ? 1 : 0;
+	}
+	CHECK(unlike <= 1);
+}
+
 TEST_CASE("geometry rays follow moves, edits, poses and cutouts", "[render][gpu][raytrace][.]") {
 	World world;
 	Renderer &renderer = world.Fixture.Render;
