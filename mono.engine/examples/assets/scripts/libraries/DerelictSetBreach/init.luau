@@ -257,12 +257,12 @@ local function dress(shot: number, hull: Hull.Lamps, room: Shop.Shop)
 	for _, lamp in room.Lights do
 		lamp.Enabled = not outside
 	end
+	-- In shot 13 it stands behind the camera and is all that lights the near side of the arm.
+	room.Lights[5].Brightness = if shot == 13 then 0.45 else 0.18
 	for _, eye in room.Robot.Eyes do
 		eye.Beam.Enabled = not outside
 	end
 	room.Robot.Glow.Enabled = not outside
-	-- In shot 13 it stands behind the camera and is all that lights the near side of the arm.
-	room.Lights[5].Brightness = if shot == 13 then 0.45 else 0.18
 	for _, load in loads do
 		local shown = load.Shot == shot
 		load.Cable.Visible = shown
