@@ -228,6 +228,12 @@ A crowd of 200 clients, each on its own preset, passed in a release build (`netl
 saw everybody 23.9 s later. The 83.0 simulated seconds took 143.8 s of a machine with 24 cores and a load of 9 to 16
 from other work.
 
+A body that came out of a slow door and fell off the island had two causes, seen in a trace on `extreme`. The far world
+played everything its player had sent while the handoff hung, up to 84 studs of it in one tick, though the client had
+shown the body standing in the throat. It now moves a body half a second of walking at most as it comes out. And the
+crowd test's client walked on without seeing its body, with moves that gave no time. It now lets go after 1.5 seconds,
+as a player would, and gives the time as a real client does. A client that falls ends and says where.
+
 Open:
 
 - On `extreme` (20 percent loss and bursts, 600 ms round trip) a connection can go nearly silent for around ten
@@ -238,8 +244,7 @@ Open:
   more than a second late in a tick exchange, and a busy machine does it to a whole server: 6 of the 20 rounds above.
   Two servers beside each other lose a host in the same tenth of a second. That the cause is a pause of the disk or
   the scheduler is deduced from that, not proved.
-- A connection on `wifi` got nearly nothing for 8 seconds, once in 730 crossings, and the body walked on with its last
-  move until it fell off the island. Why is not known. The server walks a body on while its client is silent.
+- A connection on `wifi` got nearly nothing for 8 seconds, once in 730 crossings. Why is not known.
 - A QUIC flush puts each message in a packet of its own, so a client's tick is about three packets. ngtcp2 can put them
   in one. That would leave more of a small window free, and is not done.
 
