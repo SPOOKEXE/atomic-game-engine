@@ -55,7 +55,7 @@ most 16. They lie over each other in the order of `Index`.
 | `SlopeBlend`, `HeightBlend` | How wide the ends of those ranges are. |
 | `From` | Metres from the camera at which it starts to show. |
 | `CrownSize` | Metres between the tree tops drawn on a layer with a `From`. 0 is an even cover. |
-| `NearWater` | Metres from the edge of a river or pond that it covers, with the bed. At most 5. 0 is everywhere. |
+| `NearWater` | Metres from the edge of a river or pond that it covers, with the bed. The strip is narrower in some places and wider in others. At most 5. 0 is everywhere. |
 | `Grows` | Off leaves the layer to brushes and scripts. |
 
 The edges of a layer wander by some metres, so no contour line shows. Its colour is a

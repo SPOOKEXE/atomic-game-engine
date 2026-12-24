@@ -90,7 +90,12 @@ void TerrainWeightsWide(
 		float cover = min(rule.Slope.w, 1.0) *
 			TerrainRange(slope, rule.Slope.x, rule.Slope.y, rule.Slope.z, wander) *
 			TerrainRange(height, rule.Height.x, rule.Height.y, rule.Height.z, wander);
-		if (rule.Height.w < 0.0) cover *= TerrainEnd(1.0 - rule.Height.w - shore, wander);
+		if (rule.Height.w < 0.0) {
+			// Less than half as wide in one place and twice in another, as gravel lies. No
+			// wider than the 6 metres from a river for which `shore` is known.
+			float reach = 1.0 - rule.Height.w;
+			cover *= TerrainEnd(reach - max(shore, 0.0) * max(exp2(wander), reach / 6.0), wander);
+		}
 		shares[index] = 0.0;
 		if (rule.Height.w > 0.0) {
 			// In patches, as woods are, but for a layer that draws its own trees.
