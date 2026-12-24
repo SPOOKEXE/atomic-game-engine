@@ -435,7 +435,8 @@ namespace engine::scene {
 	// @param out Cleared, then filled in ascending key order.
 	// @return How many points were written. None for a spacing below
 	//         `MINIMUM_SCATTER_SPACING` or a request that would look at more than
-	//         `MAXIMUM_SCATTER_CANDIDATES` places; ask by smaller boxes.
+	//         `MAXIMUM_SCATTER_CANDIDATES` places; ask by smaller boxes. Nor over a
+	//         large area of more than about six parts lying almost on each other.
 	size_t ScatterMask(
 		const ecs::Store &store,
 		const core::Name &mask,

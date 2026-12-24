@@ -13,6 +13,8 @@
 --
 --   * Click the ground to paint, or hold Shift and click to erase. Only the ground
 --     under the brush grows again.
+--   * Walk through it, or watch who does: grass and flowers bend away and rise
+--     again behind. `BendStrength` on `Workspace.Meadow` says how far.
 --   * Set `ShowMask` on the hill to see the paint in red.
 --   * Change `Temperature`, `Season` or `Density` on `Workspace.Meadow`.
 --
@@ -87,8 +89,10 @@ for row = 0, CELLS do
 		low = math.min(low, place.Y)
 		high = math.max(high, place.Y)
 		table.insert(places, place)
-		table.insert(ids, mesh:AddVertex(place, NormalAt(x, z)))
 	end
+end
+for _, place in places do
+	table.insert(ids, mesh:AddVertex(place, NormalAt(place.X, place.Z)))
 end
 for row = 0, CELLS - 1 do
 	for column = 1, CELLS do
@@ -99,14 +103,18 @@ for row = 0, CELLS - 1 do
 	end
 end
 
--- The mesh is fitted to the part's size about its middle, so a part of the mesh's
--- own size at that middle leaves every vertex where it was made.
+-- The mesh is fitted to the part's size with its middle on the part, drawn and
+-- solid alike, so a part of the mesh's own size in the middle of it leaves every
+-- vertex where it was made.
 local hill = Instance.new("MeshPart")
 hill.Name = "PaintedMeadow"
 hill.Anchored = true
 hill.Size = Vector3.new(SIDE, high - low, SIDE)
 hill.Position = Vector3.new(0, (low + high) / 2, 0)
 hill.MeshId = mesh.ContentId
+-- People and the brush meet the slope and not the box round it.
+hill.CollisionShape = Enum.ShapeKind.Mesh
+hill.CollisionGeometry = mesh.ContentId
 hill.Parent = workspace
 
 -- --- the paint ---------------------------------------------------------------
@@ -182,6 +190,30 @@ for index = 1, 5 do
 	rock.Color = Color3.fromRGB(126, 122, 116)
 	rock.Parent = workspace
 end
+
+-- Somebody out for a walk, in a ring over the near slope.
+local RING = Vector3.new(8, 0, 26)
+local REACH = 7
+-- The slope is solid once its mesh has been read, a tick after it was made.
+task.delay(0.5, function()
+	local start = RING + Vector3.new(REACH, 0, 0)
+	local walker = game:GetService("CharacterService"):CreateCharacter({
+		Name = "Walker",
+		CFrame = CFrame.new(start + UP * (Height(start.X, start.Z) + 0.3)),
+	})
+	local humanoid = walker and walker:FindFirstChildOfClass("Humanoid") :: Humanoid?
+	local root = humanoid and humanoid.RootPart :: BasePart?
+	if humanoid == nil or root == nil then
+		return
+	end
+	humanoid.WalkSpeed = 4
+	game:GetService("RunService").Heartbeat:Connect(function()
+		local out = root.Position - RING
+		local radius = Vector3.new(out.X, 0, out.Z)
+		local along = radius.Unit:Cross(UP)
+		humanoid:Move((along + radius.Unit * (REACH - radius.Magnitude) * 0.5).Unit)
+	end)
+end)
 
 local UserInputService = game:GetService("UserInputService")
 UserInputService.InputBegan:Connect(function(input, handled)

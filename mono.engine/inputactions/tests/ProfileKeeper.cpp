@@ -222,3 +222,81 @@ TEST_CASE("a profile's file name is safe wherever it is written", "[inputactions
 	CHECK(ProfileFileName(std::string(5000, 'x'), 7).size() < 80);
 	CHECK(ProfileFileName("", 0).ends_with(".json"));
 }
+
+TEST_CASE("what is known of a pad is one file for every game", "[inputactions][profile]") {
+	const Scratch folder;
+	const std::string file(KNOWN_DEVICES_FILE);
+	const PadCalibration worn{"045e:0b13", "Worn", {{"gamepad/stick/left/x", {-0.7f, 0.3f, 1.0f}}}};
+	{
+		ProfileKeeper keeper(folder.Path);
+		auto quest = Playing(FIRST);
+		keeper.Follow(1, *quest, 0.0);
+		quest->SetCalibrations({worn});
+		keeper.Follow(1, *quest, 1.0);
+		CHECK(folder.Files() == 0);
+		keeper.Follow(1, *quest, 1.6);
+		CHECK(folder.Text(file).find("045e:0b13") != std::string::npos);
+		CHECK(folder.Files() == 1);
+		// The next world has it before it was asked.
+		auto racer = Playing(OTHER);
+		keeper.Follow(2, *racer, 2.0);
+		CHECK(racer->Calibrations() == std::vector{worn});
+		racer->SetCalibrations({});
+		keeper.Follow(2, *racer, 3.0);
+	}
+	CHECK(folder.Text(file).find("045e:0b13") == std::string::npos);
+
+	// One a person broke: what can be read is, and the rest is put aside.
+	folder.Put(file, R"({"version": 1, "calibrations": [7, {"model": "045e:0b13", "axes": [
+		{"control": "gamepad/stick/left/x", "low": -0.7, "rest": 0.3, "high": 1}]}]})");
+	ProfileKeeper keeper(folder.Path);
+	auto quest = Playing(FIRST);
+	keeper.Follow(3, *quest, 0.0);
+	CHECK(quest->Calibrations().size() == 1);
+	CHECK_FALSE(keeper.Problem().empty());
+	quest->SetCalibrations({worn});
+	keeper.Follow(3, *quest, 1.0);
+	keeper.Flush();
+	CHECK(folder.Text(file).find("Worn") != std::string::npos);
+	CHECK(folder.Text(file + ".bak").find("[7,") != std::string::npos);
+}
+
+TEST_CASE(
+	"whose a pad is outlives the game, with nothing in the file to know it by", "[inputactions][profile]"
+) {
+	const Scratch folder;
+	const std::string file(KNOWN_DEVICES_FILE);
+	const std::vector<PadSeat> seats{{0xfedcba9876543210ull, "045e:0b13", 1}, {0, "054c:0ce6", 2}};
+	uint64_t salt = 0;
+	{
+		ProfileKeeper keeper(folder.Path);
+		salt = keeper.Salt();
+		CHECK(salt != 0);
+		auto quest = Playing(FIRST);
+		keeper.Follow(1, *quest, 0.0);
+		keeper.Flush();
+		// Nothing to remember is no file.
+		CHECK(folder.Files() == 0);
+		quest->SetSeats(seats);
+		keeper.Follow(1, *quest, 1.0);
+	}
+	CHECK(folder.Files() == 1);
+	{
+		ProfileKeeper keeper(folder.Path);
+		// The same salt, or a pad's fingerprint would be another one.
+		CHECK(keeper.Salt() == salt);
+		auto racer = Playing(OTHER);
+		keeper.Follow(1, *racer, 0.0);
+		CHECK(racer->Seats() == seats);
+		CHECK(keeper.Problem().empty());
+	}
+
+	folder.Put(file, R"({"version": 1, "salt": "not one", "seats": [7, {"player": 3}, {"model": "045e:0b13",
+		"player": 9}, {"fingerprint": "ff", "player": 2}, {"fingerprint": "ff", "player": 3}]})");
+	ProfileKeeper keeper(folder.Path);
+	CHECK(keeper.Salt() != 0);
+	CHECK_FALSE(keeper.Problem().empty());
+	auto quest = Playing(FIRST);
+	keeper.Follow(1, *quest, 0.0);
+	CHECK(quest->Seats() == std::vector<PadSeat>{{0, "045e:0b13", 0}, {0xff, "", 1}});
+}

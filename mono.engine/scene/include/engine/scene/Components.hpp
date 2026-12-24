@@ -408,6 +408,12 @@ namespace engine::scene {
 		// identified by its string. Whoever loads content resolves it once,
 		// into `scene::CollisionShapes`.
 		//
+		// **Placed as the part draws its mesh.** The shape gets the centre and the
+		// stretch of the part's `Visual::Mesh`, so what is hit is what is seen at
+		// any size. A simpler mesh named here is authored over the drawn one, in
+		// its space. A part that draws no mesh keeps the shape as authored. See
+		// `scene::FittedShapes`.
+		//
 		// **A name nothing has baked collides as the part's bound**, which is
 		// the fallback `physics` applies and is stated here because it is the
 		// behaviour an author sees. The alternative - a part that silently stops

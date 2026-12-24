@@ -3,7 +3,7 @@
 
 #include "PartInternal.hpp"
 
-#include <engine/scene/CollisionShapes.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 
 namespace engine::scene::part_detail {
 
@@ -347,8 +347,9 @@ namespace engine::scene::part_detail {
 				*static_cast<float *>(out) = 0.0f;
 				return true;
 			}
-			*static_cast<float *>(out) =
-				MassOf(*collider, *body, store.Get<PhysicsProperties>(instance), CollisionShapesOf(store));
+			*static_cast<float *>(out) = MassOf(
+				*collider, *body, store.Get<PhysicsProperties>(instance), ColliderShapes(store), instance
+			);
 			return true;
 		};
 

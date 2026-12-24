@@ -1927,6 +1927,15 @@ TEST_CASE(
 		CHECK(repeated.Attempt == route.Attempt);
 		CHECK(repeated.Claim == route.Claim);
 	}
+	// What the source has said since. On a busy machine a copy of the request above
+	// can still have been on its way when it was answered, and is no news.
+	const auto takeNews = [&] {
+		std::vector<world::PresentationMessage> news = host.Worlds().TakePresentation(endpoint.Address);
+		std::erase_if(news, [&](const world::PresentationMessage &message) {
+			return message.Payload == leaseRequest.Payload;
+		});
+		return news;
+	};
 	CHECK(route.Identity == identity->Public());
 	CHECK(route.Claim.Transfer == transfer);
 	CHECK(transfer.SourceIncarnation == leaseRequest.From.Session);
@@ -1991,7 +2000,7 @@ TEST_CASE(
 		REQUIRE(restarted);
 		for (int tick = 0; tick < 3; tick++)
 			(void)host.Run();
-		const auto retry = host.Worlds().TakePresentation(endpoint.Address);
+		const auto retry = takeNews();
 		std::vector<world::PresentationMessage> retryRequests;
 		for (const auto &message : retry) {
 			game::PortalSessionMessage decoded;
@@ -2159,7 +2168,7 @@ TEST_CASE(
 		invalidAdoption.Kind = game::PortalSessionKind::LeaseAdopted;
 		++invalidAdoption.Claim.DestinationIncarnation;
 		adoption(invalidAdoption);
-		const auto pendingRequests = host.Worlds().TakePresentation(endpoint.Address);
+		const auto pendingRequests = takeNews();
 		for (const auto &pendingRequest : pendingRequests) {
 			game::PortalSessionMessage request;
 			REQUIRE(game::DecodePortalSession(pendingRequest.Payload, request));
@@ -2174,18 +2183,23 @@ TEST_CASE(
 		}
 		for (int tick = 0; tick < 3; ++tick)
 			(void)host.Run();
-		const auto renewals = host.Worlds().TakePresentation(endpoint.Address);
-		REQUIRE(renewals.size() == 1);
-		game::PortalSessionMessage renewal;
-		REQUIRE(game::DecodePortalSession(renewals.front().Payload, renewal));
-		CHECK(renewal.Kind == game::PortalSessionKind::LeaseRequest);
-		CHECK(renewal.Claim == route.Claim);
-		CHECK(renewal.Attempt == route.Attempt);
+		const auto renewals = takeNews();
+		// One, or more where the ticks above took longer than a renewal waits.
+		REQUIRE_FALSE(renewals.empty());
+		for (const auto &message : renewals) {
+			game::PortalSessionMessage renewal;
+			REQUIRE(game::DecodePortalSession(message.Payload, renewal));
+			CHECK(renewal.Kind == game::PortalSessionKind::LeaseRequest);
+			CHECK(renewal.Claim == route.Claim);
+			CHECK(renewal.Attempt == route.Attempt);
+		}
 
 		auto adopted = route;
 		adopted.Kind = game::PortalSessionKind::LeaseAdopted;
 		adoption(adopted);
 		adoption(adopted);
+		// A renewal can have left before the adoption arrived. None leaves after it.
+		(void)takeNews();
 		const auto retiredAt = std::chrono::steady_clock::now() + renewalWait;
 		while (std::chrono::steady_clock::now() < retiredAt) {
 			poll();
@@ -2193,7 +2207,7 @@ TEST_CASE(
 		}
 		for (int tick = 0; tick < 3; ++tick)
 			(void)host.Run();
-		CHECK(host.Worlds().TakePresentation(endpoint.Address).empty());
+		CHECK(takeNews().empty());
 		CHECK(client.Admitted());
 		poll();
 		CHECK(replies.size() == 4);

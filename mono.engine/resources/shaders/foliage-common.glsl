@@ -24,7 +24,8 @@ struct FoliageSpecies {
 	// Height, reach from the trunk, metres past which it is hidden, and the share
 	// of a level's distance it fades over.
 	vec4 Shape;
-	// Metres of lean and of flutter in a wind of 10 m/s.
+	// Metres of lean and of flutter in a wind of 10 m/s, how far a character pushes
+	// it over, 0 to 1, and how far that takes it out of its sphere.
 	vec4 Wind;
 	// How many levels there are, the first one's bucket, and how many of them are
 	// meshes. One more than those is the impostor.
@@ -40,6 +41,8 @@ struct FoliageSpecies {
 // whether it is the level coming in.
 const uint FOLIAGE_BATCH_MASK = 0xFFFFFu;
 const uint FOLIAGE_FADE_STEPS = 63u;
+// `render::MAXIMUM_FOLIAGE_TREADS`.
+const uint FOLIAGE_TREADS = 16u;
 
 vec4 FoliageRotation(uvec4 packed) {
 	return normalize(vec4(unpackSnorm2x16(packed.x), unpackSnorm2x16(packed.y)));

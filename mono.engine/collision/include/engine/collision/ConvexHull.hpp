@@ -180,4 +180,16 @@ namespace engine::collision {
 	//                  outside it. Zero or below takes `HULL_WELD_DISTANCE`.
 	// @return The hull.
 	ConvexHull BuildConvexHull(std::span<const core::Vector3> points, float tolerance = 0.0f);
+
+	// A copy of a hull with every point moved to `(point - centre) * stretch`.
+	//
+	// The same corners and faces under the same numbers, so it costs a fraction
+	// of a build.
+	//
+	// @param hull    The hull to copy.
+	// @param centre  The point that lands on the origin.
+	// @param stretch What each axis is multiplied by. All above zero: a mirrored
+	//                hull would be inside out.
+	// @since v0.28
+	ConvexHull RefitHull(const ConvexHull &hull, const core::Vector3 &centre, const core::Vector3 &stretch);
 }

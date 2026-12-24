@@ -37,6 +37,18 @@ namespace engine::scene::detail {
 		}
 	}
 
+	PaintedColumns::PaintedColumns(const SurfaceMaskLayer &layer) {
+		for (const uint64_t key : layer.Keys) {
+			const TilePlace place = PlaceOfTile(key);
+			Columns[place.Facing].push_back({place.U, place.V});
+		}
+		for (auto &columns : Columns) {
+			std::ranges::sort(columns);
+			const auto rest = std::ranges::unique(columns);
+			columns.erase(rest.begin(), rest.end());
+		}
+	}
+
 	FacingPlane FacingPlane::Through(const GridPoint &point, const GridPoint &normal) {
 		FacingPlane plane;
 		const size_t axis = MainAxis(normal);

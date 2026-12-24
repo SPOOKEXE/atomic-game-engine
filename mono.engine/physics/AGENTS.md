@@ -33,6 +33,9 @@ Same binary, same platform, same result. Nothing more is promised.
   contacts and reports nothing.
 - Indexes are built from `Collider`, not `Bounds`: one is what it collides as,
   the other what it is drawn at, and nothing keeps them equal.
+- Ask `scene::ColliderShapes` for a collider's baked shape, with the part it is
+  on. `CollisionShapes` by name is the shape as authored, which lies beside the
+  drawn mesh.
 
 ## The two sets
 
@@ -107,7 +110,8 @@ knows that:
 - `ClosestPoints` with `beyond` may return a lower bound. Pass it only when you
   throw such a pair away.
 - Charge a pair for the hulls that can meet, not for all of them.
-- A compound's mass is off its frame. Pass the shape table to `scene::MassOf`.
+- A compound's mass is off its frame. Pass the shapes and the part to
+  `scene::MassOf`.
 
 ## The solver
 

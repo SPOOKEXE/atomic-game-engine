@@ -1,6 +1,7 @@
 #include "StreamState.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Property.hpp>
@@ -28,32 +29,54 @@ namespace engine::vegetation {
 		using ecs::Components;
 		using ecs::PropertyDescriptor;
 
-		// Calls `field` with every number and colour of a layer, in file order. The
-		// order is the format.
+		// A number of a layer and what its property is held to.
+		struct LayerNumber {
+			float VegetationLayer::*Member;
+			float Low;
+			float High;
+		};
+		// In file order, which is the format.
+		constexpr LayerNumber LAYER_NUMBERS[] = {
+			{&VegetationLayer::Density, 0.0f, 4.0f},
+			{&VegetationLayer::ViewDistance, 0.0f, 1000.0f},
+			{&VegetationLayer::GroundDistance, 0.0f, 250.0f},
+			{&VegetationLayer::DetailScale, 0.1f, 8.0f},
+			{&VegetationLayer::Temperature, -60.0f, 60.0f},
+			{&VegetationLayer::TemperatureVariation, 0.0f, 60.0f},
+			{&VegetationLayer::Moisture, 0.0f, 1.0f},
+			{&VegetationLayer::MoistureVariation, 0.0f, 1.0f},
+			{&VegetationLayer::Fertility, 0.0f, 1.0f},
+			{&VegetationLayer::FertilityVariation, 0.0f, 1.0f},
+			{&VegetationLayer::ClimateScale, 4.0f, 100000.0f},
+			{&VegetationLayer::LapseRate, 0.0f, 100.0f},
+			{&VegetationLayer::WaterLevel, -10000.0f, 10000.0f},
+			{&VegetationLayer::Season, 0.0f, 1.0f},
+			{&VegetationLayer::Wind, 0.0f, 4.0f},
+			{&VegetationLayer::BendStrength, 0.0f, 1.0f},
+			{&VegetationLayer::CrownShade, 0.0f, 1.0f},
+		};
+		constexpr core::Color3 VegetationLayer::*LAYER_COLOURS[] = {
+			&VegetationLayer::LushColour,
+			&VegetationLayer::DryColour,
+			&VegetationLayer::MossColour,
+			&VegetationLayer::ColdColour,
+		};
+
+		// Registers the property of one of the numbers with the range it has there.
+		template <float VegetationLayer::*Member> void NumberProperty(ClassId layer, std::string_view name) {
+			constexpr LayerNumber NUMBER = [] {
+				for (const LayerNumber &number : LAYER_NUMBERS)
+					if (number.Member == Member) return number;
+				throw "not a number of a layer";
+			}();
+			Classes::ClampedProperty<Member, NUMBER.Low, NUMBER.High>(layer, name);
+		}
+
+		// Calls `field` with every number and colour of a layer, in file order.
 		template <class Layer, class Field> void EachNumber(Layer &layer, Field field) {
-			for (auto member :
-				 {&VegetationLayer::Density,
-				  &VegetationLayer::ViewDistance,
-				  &VegetationLayer::GroundDistance,
-				  &VegetationLayer::DetailScale,
-				  &VegetationLayer::Temperature,
-				  &VegetationLayer::TemperatureVariation,
-				  &VegetationLayer::Moisture,
-				  &VegetationLayer::MoistureVariation,
-				  &VegetationLayer::Fertility,
-				  &VegetationLayer::FertilityVariation,
-				  &VegetationLayer::ClimateScale,
-				  &VegetationLayer::LapseRate,
-				  &VegetationLayer::WaterLevel,
-				  &VegetationLayer::Season,
-				  &VegetationLayer::Wind,
-				  &VegetationLayer::CrownShade})
-				field(layer.*member);
-			for (auto member :
-				 {&VegetationLayer::LushColour,
-				  &VegetationLayer::DryColour,
-				  &VegetationLayer::MossColour,
-				  &VegetationLayer::ColdColour}) {
+			for (const LayerNumber &number : LAYER_NUMBERS)
+				field(layer.*number.Member);
+			for (const auto member : LAYER_COLOURS) {
 				field((layer.*member).R);
 				field((layer.*member).G);
 				field((layer.*member).B);
@@ -69,6 +92,7 @@ namespace engine::vegetation {
 				writer.WriteString(layer.Species);
 				writer.WriteInt32(layer.Seed);
 				EachNumber(layer, [&](float value) { writer.WriteFloat(value); });
+				writer.WriteBool(layer.Bend);
 				writer.WriteBool(layer.Collide);
 				writer.WriteBool(layer.Enabled);
 			}
@@ -83,9 +107,22 @@ namespace engine::vegetation {
 				layer.Species = reader.ReadString();
 				layer.Seed = reader.ReadInt32();
 				EachNumber(layer, [&](float &value) { value = reader.ReadFloat(); });
-				layer.CrownShade = scene::FoliageShadeOf(layer.CrownShade);
+				layer.Bend = reader.ReadBool();
 				layer.Collide = reader.ReadBool();
 				layer.Enabled = reader.ReadBool();
+				ClampLayer(layer);
+				// More than its property takes.
+				if (layer.Species.size() > MAXIMUM_RECIPE_BYTES) {
+					ENGINE_WARN(
+						"the vegetation layer over '{}' grows the plants of its biome: its own species are "
+						"{} "
+						"bytes of text and {} is the most",
+						layer.Mask.Text(),
+						layer.Species.size(),
+						MAXIMUM_RECIPE_BYTES
+					);
+					layer.Species.clear();
+				}
 			}
 		}
 
@@ -251,6 +288,8 @@ namespace engine::vegetation {
 			{"Season", "Time of year: 0 spring, 0.25 summer, 0.5 autumn, 0.75 winter."},
 			{"Wind",
 			 "How far the world's wind moves the plants; 1 is what a species is made for and 0 is still."},
+			{"Bend", "Whether grass, ferns, flowers and small shrubs bend away from characters."},
+			{"BendStrength", "How far a character pushes them over, 0 to 1."},
 			{"LushColor", "Ground cover colour where it is mild and wet."},
 			{"DryColor", "Ground cover colour where it is hot or dry."},
 			{"MossColor", "Ground cover colour in damp shade."},
@@ -284,31 +323,27 @@ namespace engine::vegetation {
 			Classes::Property<&VegetationLayer::Biome>(layer, "Biome");
 			Classes::Computed(layer, TextProperty<VegetationLayer, &VegetationLayer::Species>("Species"));
 			Classes::Property<&VegetationLayer::Seed>(layer, "Seed");
-			Classes::ClampedProperty<&VegetationLayer::Density, 0.0f, 4.0f>(layer, "Density");
-			Classes::ClampedProperty<&VegetationLayer::ViewDistance, 0.0f, 1000.0f>(layer, "ViewDistance");
-			Classes::ClampedProperty<&VegetationLayer::GroundDistance, 0.0f, 250.0f>(layer, "GroundDistance");
-			Classes::ClampedProperty<&VegetationLayer::DetailScale, 0.1f, 8.0f>(layer, "DetailScale");
+			NumberProperty<&VegetationLayer::Density>(layer, "Density");
+			NumberProperty<&VegetationLayer::ViewDistance>(layer, "ViewDistance");
+			NumberProperty<&VegetationLayer::GroundDistance>(layer, "GroundDistance");
+			NumberProperty<&VegetationLayer::DetailScale>(layer, "DetailScale");
+			NumberProperty<&VegetationLayer::Temperature>(layer, "Temperature");
+			NumberProperty<&VegetationLayer::TemperatureVariation>(layer, "TemperatureVariation");
+			NumberProperty<&VegetationLayer::Moisture>(layer, "Moisture");
+			NumberProperty<&VegetationLayer::MoistureVariation>(layer, "MoistureVariation");
+			NumberProperty<&VegetationLayer::Fertility>(layer, "Fertility");
+			NumberProperty<&VegetationLayer::FertilityVariation>(layer, "FertilityVariation");
+			NumberProperty<&VegetationLayer::ClimateScale>(layer, "ClimateScale");
+			NumberProperty<&VegetationLayer::LapseRate>(layer, "LapseRate");
+			NumberProperty<&VegetationLayer::WaterLevel>(layer, "WaterLevel");
+			NumberProperty<&VegetationLayer::Season>(layer, "Season");
+			NumberProperty<&VegetationLayer::Wind>(layer, "Wind");
+			Classes::Property<&VegetationLayer::Bend>(layer, "Bend");
+			NumberProperty<&VegetationLayer::BendStrength>(layer, "BendStrength");
 			Classes::Computed(
 				layer,
 				scene::FoliageShadeProperty<VegetationLayer, &VegetationLayer::CrownShade>("CrownShade")
 			);
-			Classes::ClampedProperty<&VegetationLayer::Temperature, -60.0f, 60.0f>(layer, "Temperature");
-			Classes::ClampedProperty<&VegetationLayer::TemperatureVariation, 0.0f, 60.0f>(
-				layer, "TemperatureVariation"
-			);
-			Classes::ClampedProperty<&VegetationLayer::Moisture, 0.0f, 1.0f>(layer, "Moisture");
-			Classes::ClampedProperty<&VegetationLayer::MoistureVariation, 0.0f, 1.0f>(
-				layer, "MoistureVariation"
-			);
-			Classes::ClampedProperty<&VegetationLayer::Fertility, 0.0f, 1.0f>(layer, "Fertility");
-			Classes::ClampedProperty<&VegetationLayer::FertilityVariation, 0.0f, 1.0f>(
-				layer, "FertilityVariation"
-			);
-			Classes::ClampedProperty<&VegetationLayer::ClimateScale, 4.0f, 100000.0f>(layer, "ClimateScale");
-			Classes::ClampedProperty<&VegetationLayer::LapseRate, 0.0f, 100.0f>(layer, "LapseRate");
-			Classes::ClampedProperty<&VegetationLayer::WaterLevel, -10000.0f, 10000.0f>(layer, "WaterLevel");
-			Classes::ClampedProperty<&VegetationLayer::Season, 0.0f, 1.0f>(layer, "Season");
-			Classes::ClampedProperty<&VegetationLayer::Wind, 0.0f, 4.0f>(layer, "Wind");
 			Classes::Property<&VegetationLayer::LushColour>(layer, "LushColor");
 			Classes::Property<&VegetationLayer::DryColour>(layer, "DryColor");
 			Classes::Property<&VegetationLayer::MossColour>(layer, "MossColor");
@@ -332,7 +367,8 @@ namespace engine::vegetation {
 				 "ClimateScale",
 				 "LapseRate",
 				 "WaterLevel"});
-			tag("Appearance", {"LushColor", "DryColor", "MossColor", "ColdColor", "Wind"});
+			tag("Appearance",
+				{"LushColor", "DryColor", "MossColor", "ColdColor", "Wind", "Bend", "BendStrength"});
 			tag("Rendering", {"ViewDistance", "GroundDistance", "DetailScale", "CrownShade"});
 			tag("Behavior", {"Enabled", "Collide", "Clearings"});
 
@@ -401,6 +437,20 @@ namespace engine::vegetation {
 			return true;
 		}();
 		(void)registered;
+	}
+
+	void ClampLayer(VegetationLayer &layer) {
+		static const VegetationLayer DEFAULTS;
+		for (const LayerNumber &number : LAYER_NUMBERS) {
+			float &value = layer.*number.Member;
+			value =
+				std::isfinite(value) ? std::clamp(value, number.Low, number.High) : DEFAULTS.*number.Member;
+		}
+		for (const auto member : LAYER_COLOURS) {
+			const core::Color3 &colour = layer.*member;
+			if (!std::isfinite(colour.R) || !std::isfinite(colour.G) || !std::isfinite(colour.B))
+				layer.*member = DEFAULTS.*member;
+		}
 	}
 
 	void RegisterVegetationClasses() {

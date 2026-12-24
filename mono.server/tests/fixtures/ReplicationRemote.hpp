@@ -470,7 +470,7 @@ namespace server_replication_test {
 		// @param ready What is being waited for.
 		// @param ticks The wait's length in ticks, as an idle machine would run
 		//        them.
-		// @return Whatever `ready` says at the end.
+		// @return Whether `ready` came true in that time.
 		bool Wait(const std::function<bool()> &ready, int ticks) {
 			constexpr int STEP_MILLISECONDS = 1;
 			constexpr int SLACK = 4;
@@ -478,7 +478,11 @@ namespace server_replication_test {
 			const auto deadline = std::chrono::steady_clock::now() +
 								  std::chrono::milliseconds(ticks * STEP_MILLISECONDS * SLACK);
 
-			while (!ready() && std::chrono::steady_clock::now() < deadline) {
+			// Asked once a round and believed the first time it is true: a
+			// predicate may act on the world each time it is asked, and one that
+			// has come true may be false again a moment later.
+			while (!ready()) {
+				if (std::chrono::steady_clock::now() >= deadline) return false;
 				Tick();
 
 				// Real time, because the far side is a real process running at
@@ -486,7 +490,7 @@ namespace server_replication_test {
 				std::this_thread::sleep_for(std::chrono::milliseconds(STEP_MILLISECONDS));
 			}
 
-			return ready();
+			return true;
 		}
 
 		// Ticks until `ready`, a refusal, the end of the server's process, or `seconds`.

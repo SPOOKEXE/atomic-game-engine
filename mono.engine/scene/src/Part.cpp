@@ -1,6 +1,6 @@
 #include "PartInternal.hpp"
 
-#include <engine/scene/CollisionShapes.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 
 #include <algorithm>
 #include <array>
@@ -128,7 +128,11 @@ namespace engine::scene {
 		return true;
 	}
 
-	float VolumeOf(const Collider &collider, const CollisionShapes *shapes) {
+	float VolumeOf(const Collider &collider) {
+		return VolumeOf(collider, ColliderShapes{}, ecs::NULL_ENTITY);
+	}
+
+	float VolumeOf(const Collider &collider, const ColliderShapes &shapes, ecs::Entity owner) {
 		// Half-extents, as everywhere else in this module - `InverseInertiaOf`
 		// reads the same field the same way.
 		const float x = std::max(collider.Extent.X, 0.0f);
@@ -153,8 +157,7 @@ namespace engine::scene {
 		case ShapeKind::Compound:
 			// The box of a bowl or a ring is mostly air, so a compound weighs
 			// what its hulls do.
-			if (const collision::CompoundHull *compound =
-					shapes == nullptr ? nullptr : shapes->FindCompound(collider.Geometry))
+			if (const collision::CompoundHull *compound = shapes.Of(owner, collider).Compound)
 				return compound->Mass.Volume;
 			return 8.0f * x * y * z;
 
@@ -174,11 +177,16 @@ namespace engine::scene {
 		return 0.0f;
 	}
 
+	float MassOf(const Collider &collider, const RigidBody &body, const PhysicsProperties *properties) {
+		return MassOf(collider, body, properties, ColliderShapes{}, ecs::NULL_ENTITY);
+	}
+
 	float MassOf(
 		const Collider &collider,
 		const RigidBody &body,
 		const PhysicsProperties *properties,
-		const CollisionShapes *shapes
+		const ColliderShapes &shapes,
+		ecs::Entity owner
 	) {
 		if (properties == nullptr || !properties->Custom) {
 			return std::max(body.Mass, 0.0f);
@@ -188,7 +196,7 @@ namespace engine::scene {
 		// weightless.** A part with no extent is a scene being built rather than
 		// a thing with no substance, and a mass of zero is what the solver reads
 		// as immovable - the opposite of what a density of nearly nothing means.
-		const float volume = VolumeOf(collider, shapes);
+		const float volume = VolumeOf(collider, shapes, owner);
 		if (!(volume > 0.0f) || !(properties->Density > 0.0f)) {
 			return std::max(body.Mass, 0.0f);
 		}

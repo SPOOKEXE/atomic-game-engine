@@ -10,10 +10,10 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/BodyPush.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
@@ -421,7 +421,7 @@ namespace engine::water {
 		Gather(store, field, candidates);
 		const auto *weight = store.Resource<scene::Gravity>();
 		const float gravity = weight == nullptr ? 0.0f : std::max(-weight->Acceleration.Y, 0.0f);
-		const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
+		const scene::ColliderShapes shapes(store);
 
 		std::vector<float> volumes(field.Bodies.size(), 0.0f);
 		const auto displace = [&](const WetBody &row) {
@@ -439,7 +439,7 @@ namespace engine::water {
 		for (Candidate &candidate : candidates) {
 			// Gravity has already pulled this tick, which is not motion yet.
 			if (authority && candidate.Moving) candidate.Velocity.Y += gravity * seconds;
-			CutIntoCells(candidate.Collider, shapes, cells);
+			CutIntoCells(candidate.Collider, shapes, candidate.Part, cells);
 			const WetPart part = Submerge(field, candidate.Frame, cells);
 			if (!(part.Submerged > 0.0f)) continue;
 			const float height = std::max(part.SurfaceY - part.Centre.Y, 0.0f) * 2.0f;

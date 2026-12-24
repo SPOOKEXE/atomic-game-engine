@@ -2,10 +2,10 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Shapes.hpp>
 #include <engine/render/bodies/GpuBodies.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/materials/SurfaceTable.hpp>
 
@@ -152,7 +152,7 @@ namespace engine::render {
 		if (time.Tick == obstacles.Tick && changes == obstacles.Changes && signature == obstacles.Regions)
 			return;
 
-		const scene::CollisionShapes *const baked = scene::CollisionShapesOf(store);
+		const scene::ColliderShapes baked(store);
 		const scene::SurfaceTable *const surfaces = store.Resource<scene::SurfaceTable>();
 		std::vector<GpuBodyObstacles::Held> kept;
 		std::vector<GpuBodyObstacle> rows;
@@ -169,15 +169,7 @@ namespace engine::render {
 			[&](ecs::Entity entity, const scene::Collider &collider, const scene::Transform &transform) {
 				if (collider.Trigger) return;
 				const core::CFrame &frame = transform.Frame;
-				const collision::ConvexHull *hull = nullptr;
-				const collision::TriangleMesh *mesh = nullptr;
-				const collision::CompoundHull *compound = nullptr;
-				if (baked != nullptr) {
-					if (collider.Shape == scene::ShapeKind::Hull) hull = baked->FindHull(collider.Geometry);
-					if (collider.Shape == scene::ShapeKind::Mesh) mesh = baked->FindMesh(collider.Geometry);
-					if (collider.Shape == scene::ShapeKind::Compound)
-						compound = baked->FindCompound(collider.Geometry);
-				}
+				auto [hull, mesh, compound] = baked.Of(entity, collider);
 				core::AABB local;
 				if (hull != nullptr && hull->Solid())
 					local = hull->Bounds;

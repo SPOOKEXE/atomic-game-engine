@@ -1872,6 +1872,9 @@ namespace studio {
 		// editor.
 		void ReleaseViewportInput();
 
+		// Runs the pads' motors as the effects of the played world ask.
+		void DriveRumble();
+
 		// Adds a client to whatever run the given world belongs to.
 		//
 		// **What turns Run into Play one player at a time.** A `RunMode::Server`

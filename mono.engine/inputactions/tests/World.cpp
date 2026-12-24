@@ -1,6 +1,7 @@
 // Named actions in a world: the systems, the project's map instances and the
 // interface that takes a press first.
 
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
@@ -8,13 +9,19 @@
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/inputactions/Names.hpp>
 #include <engine/inputactions/World.hpp>
+#include <engine/scene/Localization.hpp>
+#include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <spdlog/logger.h>
+#include <spdlog/sinks/ringbuffer_sink.h>
 
+#include <memory>
 #include <string>
 
 TEST_SUITE_ID("engine.inputactions.world")
@@ -82,6 +89,8 @@ TEST_CASE("rows alone drive a world's actions, and maps lie over them by name", 
 		"A",
 		R"({"version": 1, "actions": [{"name": "Dash", "bindings": [{"control": "keyboard/g"}]}]})"
 	);
+	const auto sink = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(64);
+	core::Log::Logger().sinks().push_back(sink);
 	// Not a map, which costs nobody else theirs.
 	(void)world.Map(storage, "C", "{");
 	world.Tick();
@@ -95,6 +104,24 @@ TEST_CASE("rows alone drive a world's actions, and maps lie over them by name", 
 
 	const uint32_t revision = ActionsOf(world.Store)->MapRevision();
 	world.Tick();
+	CHECK(ActionsOf(world.Store)->MapRevision() == revision);
+	// Text written elsewhere reads no map again: the broken one warns once for each
+	// time it is written, not once a tick.
+	const auto warned = [&] {
+		size_t count = 0;
+		for (const std::string &line : sink->last_formatted())
+			count += line.find("'ReplicatedStorage.C' is ignored") != std::string::npos ? 1 : 0;
+		return count;
+	};
+	CHECK(warned() == 1);
+	const ecs::Entity other = world.Make(ecs::Classes::Find(core::Name("StringValue")), "Score", storage);
+	for (int tick = 0; tick < 5; tick++) {
+		std::string score = std::to_string(tick);
+		REQUIRE(world.Store.SetProperty(other, core::Name("Value"), &score, sizeof(score)));
+		world.Tick();
+	}
+	CHECK(warned() == 1);
+	std::erase(core::Log::Logger().sinks(), sink);
 	CHECK(ActionsOf(world.Store)->MapRevision() == revision);
 	world.Store.DestroyInstance(second);
 	world.Rows().Down.Set(KeyCode::F, false);
@@ -155,4 +182,58 @@ TEST_CASE("a world nobody plays has no actions", "[inputactions]") {
 	CHECK(ActionsOf(store) == nullptr);
 	FeedInputActions(store, {});
 	CHECK(InputActionMaps(store).empty());
+}
+
+TEST_CASE("actions and controls read in the viewer's language", "[inputactions][localization]") {
+	scene::RegisterSceneClasses();
+	World world;
+	(void)world.Map(
+		world.Store.FindFirstRoot("ReplicatedStorage"),
+		"Controls",
+		R"({"version": 1, "actions": [
+			{"name": "Leap", "displayName": "Jump", "category": "Moves", "bindings": [
+				{"id": "Key", "control": "keyboard/space", "modifiers": ["keyboard/leftshift"]}]},
+			{"name": "Hop", "displayName": "Jump", "bindings": [{"control": "keyboard/h"}]}]})"
+	);
+	REQUIRE(scene::InstallLocalizationViewer(world.Store, "en"));
+	world.Tick();
+	const ActionDefinition leap = *ActionsOf(world.Store)->Map().FindAction("Leap");
+	const ActionDefinition hop = *ActionsOf(world.Store)->Map().FindAction("Hop");
+	const std::string written = DisplayOf(leap.Bindings[0]);
+	const std::string space = DisplayOf(FindControl("keyboard/space"));
+
+	// With no table everything reads as it is written.
+	const InputNames plain(world.Store);
+	CHECK(plain.Action(leap) == "Jump");
+	CHECK(plain.Category(leap) == "Moves");
+	CHECK(plain.Category(hop).empty());
+	CHECK(plain.Binding(leap.Bindings[0]) == written);
+	CHECK(plain.Revision() == InputNames(world.Store).Revision());
+
+	const ecs::Entity table = world.Make(
+		ecs::Classes::Find(core::Name("LocalizationTable")),
+		"Words",
+		scene::LocalizationServiceOf(world.Store)
+	);
+	std::string rows = "Key,Source,de\ninput.Leap,Jump,Springen\ninput.Hop,Jump,Hopsen\n,Moves,Bewegung\n," +
+					   space + ",Leertaste\n";
+	REQUIRE(world.Store.SetProperty(table, core::Name("Value"), &rows, sizeof(rows)));
+	const InputNames english(world.Store);
+	CHECK(english.Revision() != plain.Revision());
+	CHECK(english.Action(hop) == "Jump");
+
+	REQUIRE(scene::SetViewerLocale(world.Store, "de"));
+	const InputNames german(world.Store);
+	CHECK(german.Revision() != english.Revision());
+	CHECK(german.Action(leap) == "Springen");
+	// Keys of their own tell two alike apart.
+	CHECK(german.Action(hop) == "Hopsen");
+	CHECK(german.Category(leap) == "Bewegung");
+	CHECK(german.Control(FindControl("keyboard/space")) == "Leertaste");
+	// The modifier has no row, and stays as it is.
+	const std::string binding = german.Binding(leap.Bindings[0]);
+	CHECK(binding.find("Leertaste") != std::string::npos);
+	CHECK(binding.size() == written.size() - space.size() + std::string("Leertaste").size());
+	// Names made earlier keep what they were made with.
+	CHECK(english.Action(leap) == "Jump");
 }

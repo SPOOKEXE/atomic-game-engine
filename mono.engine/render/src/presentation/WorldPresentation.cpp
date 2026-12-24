@@ -925,6 +925,12 @@ namespace engine::render {
 				objects = FoldPresentation(objects, foliage.Revision);
 				objects = FoldCFrame(objects, foliage.Frame);
 			}
+			if (!view.Foliage.empty())
+				for (const FoliageBender &bender : view.FoliageBenders) {
+					objects = FoldPresentation(objects, bender.Source.Id);
+					objects = FoldPresentationObject(objects, bender.Feet);
+					objects = FoldPresentationObject(objects, bender.Reach);
+				}
 			if (const TerrainView *const ground = view.Terrain; ground != nullptr) {
 				objects = FoldPresentation(objects, ground->Ground.Recipe);
 				objects = FoldPresentation(objects, ground->EditsKey);

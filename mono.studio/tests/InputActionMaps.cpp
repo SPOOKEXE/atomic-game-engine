@@ -89,6 +89,11 @@ TEST_CASE("an action map is created, edited, renamed and undone", "[studio][inpu
 		use.Name = "Use";
 		use.Contexts = {"Menu"};
 		use.Bindings.emplace_back().Controls = {"keyboard/e"};
+		use.Bindings.emplace_back().Controls = {"gamepad/button/start"};
+		map.Join = JoinDefinition{"Use", 4, false};
+		TouchControlDefinition &button = map.Touch.emplace_back();
+		button.Name = "UseButton";
+		button.Action = "Use";
 		ActionDefinition &again = map.Actions.emplace_back();
 		again.Name = "UseAgain";
 		BindingDefinition &from = again.Bindings.emplace_back();
@@ -106,6 +111,15 @@ TEST_CASE("an action map is created, edited, renamed and undone", "[studio][inpu
 	REQUIRE(map.FindAction("Interact") != nullptr);
 	CHECK(map.FindAction("Interact")->Aliases == std::vector<std::string>{"Use"});
 	CHECK(map.FindAction("Interact")->Contexts == std::vector<std::string>{"Shop"});
+	REQUIRE(map.Join.has_value());
+	CHECK(map.Join->Action == "Interact");
+	CHECK(map.Touch.at(0).Action == "Interact");
+	CHECK(studio::JoinActions(map) == std::vector<std::string>{"Interact"});
+	MapDefinition without = map;
+	std::erase_if(without.Actions, [](const ActionDefinition &row) { return row.Name == "UseAgain"; });
+	CHECK(studio::RemoveAction(without, "Interact"));
+	CHECK_FALSE(without.Join.has_value());
+	CHECK_FALSE(studio::RemoveAction(without, "Interact"));
 	CHECK(map.FindAction("UseAgain")->Bindings[0].Controls[0] == "Interact");
 	CHECK_FALSE(edit([](MapDefinition &rows) { return studio::RenameAction(rows, "Interact", "UseAgain"); }));
 	CHECK_FALSE(edit([](MapDefinition &rows) { return studio::RenameAction(rows, "UseAgain", "Use"); }));
@@ -192,6 +206,37 @@ TEST_CASE("a binding keeps its controls through a change of shape", "[studio][in
 		  }) == "Action3");
 }
 
+TEST_CASE("conflicts are counted by context and scheme", "[studio][input]") {
+	std::vector<MapIssue> issues;
+	const auto map = ParseMap(
+		R"({"version": 1, "name": "C",
+		"contexts": [{"name": "Foot", "active": true}, {"name": "Car", "active": true}, {"name": "Menu"}],
+		"actions": [
+			{"name": "Jump", "contexts": ["Foot"], "bindings": ["keyboard/space", "gamepad/button/south"]},
+			{"name": "Roll", "contexts": ["Foot", "Car"], "bindings": ["keyboard/space"]},
+			{"name": "Brake", "contexts": ["Car"], "bindings": ["gamepad/button/south"]}]})",
+		issues
+	);
+	REQUIRE(map.has_value());
+	const std::vector<BindingConflict> conflicts = FindConflicts(*map);
+	REQUIRE(conflicts.size() == 2);
+	const studio::ConflictTable table = studio::ConflictTableOf(*map, conflicts);
+	// The menu has none, so it has no row.
+	REQUIRE(table.Contexts == std::vector<std::string>{"Car", "Foot"});
+	REQUIRE(table.Schemes.size() == 2);
+	const auto pad = static_cast<size_t>(std::ranges::find(table.Schemes, "Gamepad") - table.Schemes.begin());
+	REQUIRE(pad < 2);
+	const size_t keys = 1 - pad;
+	// Both hear the space bar on foot. The pad's two never meet, so each context has it.
+	CHECK(table.Cells[2 + keys].Hard == 1);
+	CHECK(table.Cells[keys].Hard + table.Cells[keys].Soft == 0);
+	CHECK(table.Cells[pad].Soft == 1);
+	CHECK(table.Cells[2 + pad].Soft == 1);
+	CHECK(table.CellsOf[0] == std::vector<size_t>{2 + keys});
+	CHECK(table.CellsOf[1].size() == 2);
+	CHECK(studio::ConflictTableOf(*map, {}).Cells.empty());
+}
+
 TEST_CASE("the monitor and the trace say what the players of a world do", "[studio][input]") {
 	InputActions actions;
 	engine::scene::InputState input;
@@ -259,6 +304,23 @@ TEST_CASE("the monitor and the trace say what the players of a world do", "[stud
 		return device.starts_with("Keyboard") && device.find("player 1") != std::string::npos;
 	}));
 	CHECK(studio::CounterText(actions.Counters()).find("events") != std::string::npos);
+
+	// What the player changed, for every device and for a pad that is not here.
+	InputProfile profile;
+	profile.Set({"Jump", "Key", {"keyboard/j"}, {}});
+	profile.Set({"Gone", "Key", {}, {}});
+	REQUIRE(profile.EditPad("045e:0b13", "Pad One") != nullptr);
+	profile.Set({"Jump", "Pad", {"gamepad/button/east"}, {}}, "045e:0b13");
+	REQUIRE(actions.SetProfile(0, profile));
+	frame();
+	const auto changed = studio::ChangedBindings(actions, 0);
+	REQUIRE(changed.size() == 3);
+	CHECK(changed[0].Controls == "J");
+	CHECK(changed[0].Problem.empty());
+	CHECK(changed[1].Controls == "unbound");
+	CHECK(changed[1].Problem.find("Gone") != std::string::npos);
+	CHECK(changed[2].Pad == "Pad One");
+	CHECK(changed[2].Problem.empty());
 	CHECK(studio::CounterText({}).empty());
 	CHECK(studio::ShowValue(ActionValue::Neutral(ValueKind::Pose)) == "lost");
 }

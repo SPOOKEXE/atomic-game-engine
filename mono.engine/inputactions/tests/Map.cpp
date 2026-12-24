@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <string>
 
 TEST_SUITE_ID("engine.inputactions.map")
@@ -145,8 +146,47 @@ TEST_CASE("a bad map is refused with the place and the reason", "[inputactions]"
 	refuses(R"({"version": 1, "version": 1})", "version", "twice");
 	refuses(R"({"version": 1, "extra": 0})", "extra", "not a field");
 	refuses(std::string(40, '['), "", "nested deeper");
+	// As many names as fit in a map, in one object and in one of its rows. Reading
+	// them looks through all that came before for each, which is most of a minute
+	// for one map, so the refusal has to come before that.
+	{
+		std::string wide;
+		for (size_t name = 0; wide.size() + 16 < MAXIMUM_MAP_BYTES; name++)
+			wide += (wide.empty() ? "\"" : ",\"") + std::to_string(name) + "\":0";
+		const auto started = std::chrono::steady_clock::now();
+		CHECK_FALSE(Parse("{" + wide + "}", issues).has_value());
+		CHECK(Names(issues, "", "more than 64 fields"));
+		wide.resize(wide.size() - 200);
+		wide.resize(wide.rfind(','));
+		CHECK_FALSE(Parse(Actions("{" + wide + "}"), issues).has_value());
+		CHECK(Names(issues, "", "more than 64 fields"));
+		CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(2));
+	}
+	// A colon in a text is no field.
+	CHECK(Parse(Actions(R"({"name": "A", "displayName": ")" + std::string(200, ':') + R"("})"), issues));
 	refuses(std::string(MAXIMUM_MAP_BYTES + 1, ' '), "", "larger than");
 	refuses(Actions(R"({"name": "A"}, {"name": "A"})"), "actions.A", "declared twice");
+	const auto joins = [](std::string_view rule, std::string_view binding) {
+		return R"({"version": 1, "join": )" + std::string(rule) +
+			   R"(, "actions": [{"name": "A", "bindings": [)" + std::string(binding) + "]}]}";
+	};
+	refuses(joins("7", ""), "join", "must be an object");
+	refuses(joins(R"({"action": "B"})", ""), "join.action", "names no action 'B'");
+	refuses(
+		joins(R"({"action": "A"})", R"("keyboard/e", "gamepad/trigger/left")"), "join.action", "pad button"
+	);
+	refuses(
+		joins(
+			R"({"action": "A"})",
+			R"({"control": "gamepad/button/south", "modifiers": ["gamepad/button/leftshoulder"]})"
+		),
+		"join.action",
+		"without a modifier"
+	);
+	refuses(joins(R"({"action": "A", "players": 9})", R"("gamepad/button/south")"), "join.players", "");
+	refuses(
+		joins(R"({"action": "A", "seats": 2})", R"("gamepad/button/south")"), "join.seats", "not a field"
+	);
 	refuses(Actions(R"({"bindings": []})"), "actions[0].name", "missing");
 	refuses(Actions(R"({"name": "a/b"})"), "actions[0].name", "not a valid name");
 	refuses(Actions(R"({"name": "A", "type": "Text"})"), "actions.A.type", "Boolean");
@@ -307,7 +347,7 @@ TEST_CASE("a profile keeps what it can, names what it cannot and survives a new 
 	issues.clear();
 	const auto profile = ParseProfile(
 		R"({"version": 1, "map": "Game", "future": true,
-			"accessibility": {"swapSticks": true, "stickDeadzone": 0.4, "holdScale": 2, "stickyModifiers": true, "chordSeconds": 99, "toggles": ["Hop"], "mouseSensitivity": "fast"},
+			"accessibility": {"swapSticks": true, "stickDeadzone": 0.4, "holdScale": 2, "stickyModifiers": true, "chordSeconds": 99, "rumbleStrength": 0.25, "toggles": ["Hop"], "mouseSensitivity": "fast"},
 			"bindings": [
 				{"action": "Jump", "binding": "Key", "controls": ["keyboard/j"]},
 				{"action": "Move", "binding": "Keys", "controls": ["keyboard/up", "keyboard/down", "keyboard/left", "keyboard/right"]},
@@ -332,6 +372,7 @@ TEST_CASE("a profile keeps what it can, names what it cannot and survives a new 
 	CHECK(profile->Access.MouseSensitivity == 1.0f);
 	CHECK(profile->Access.StickyModifiers);
 	CHECK(profile->Access.ChordSeconds == 2.0f);
+	CHECK(profile->Access.RumbleStrength == 0.25f);
 
 	std::vector<MapIssue> rewritten;
 	const auto same = ParseProfile(WriteProfile(*profile), rewritten);

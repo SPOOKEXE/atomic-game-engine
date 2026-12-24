@@ -692,4 +692,34 @@ namespace engine::collision {
 		);
 		return hull;
 	}
+
+	ConvexHull RefitHull(const ConvexHull &hull, const core::Vector3 &centre, const core::Vector3 &stretch) {
+		ConvexHull fitted = hull;
+		for (core::Vector3 &point : fitted.Points)
+			point = (point - centre) * stretch;
+		fitted.Bounds = core::AABB{
+			(hull.Bounds.Minimum - centre) * stretch,
+			(hull.Bounds.Maximum - centre) * stretch,
+		};
+		for (HullFace &face : fitted.Faces) {
+			// A normal is divided where a point is multiplied. In double, because a
+			// flat part divides by next to nothing.
+			const double x = double(face.Normal.X) / stretch.X;
+			const double y = double(face.Normal.Y) / stretch.Y;
+			const double z = double(face.Normal.Z) / stretch.Z;
+			const double length = std::sqrt(x * x + y * y + z * z);
+			if (length > 0.0 && std::isfinite(length))
+				face.Normal = core::Vector3{
+					static_cast<float>(x / length),
+					static_cast<float>(y / length),
+					static_cast<float>(z / length),
+				};
+			// The corner furthest out, so rounding leaves none of them outside.
+			face.Offset = -std::numeric_limits<float>::infinity();
+			for (uint32_t at = 0; at < face.IndexCount; at++)
+				face.Offset =
+					std::max(face.Offset, face.Normal.Dot(fitted.Points[fitted.Loops[face.FirstIndex + at]]));
+		}
+		return fitted;
+	}
 }

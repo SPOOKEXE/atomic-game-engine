@@ -392,6 +392,23 @@ TEST_CASE("a silent server costs two attempts and no more", "[replication][negot
 
 // --- over a link that loses things ------------------------------------------
 
+TEST_CASE("a client that freezes while it dials still gets in", "[replication][negotiation]") {
+	// Four seconds without a poll, after each step of the dial in turn. The answer is in
+	// the client's socket by then, and it is longer than an attempt may stay silent.
+	const auto mode = GENERATE(WireMode::Datagram, WireMode::Quic);
+	const int before = GENERATE(0, 1, 2);
+	CAPTURE(static_cast<int>(mode), before);
+	Field field(mode);
+	field.Connect({});
+	for (int tick = 1; tick <= before; tick++)
+		field.Tick(static_cast<uint64_t>(tick));
+	field.Server->Poll(field.Now);
+	field.Server->Advance(field.Now);
+	field.Now += 4.0;
+	CHECK(field.Admit());
+	CHECK(field.Client->Wire() == (mode == WireMode::Quic ? WireKind::Quic : WireKind::Datagram));
+}
+
 TEST_CASE("a lost refusal costs the deadline and not the connection", "[replication][negotiation]") {
 	// **The case the timeout exists for.** The refusal is one datagram and one
 	// datagram can go missing, so a client that only ever fell back on an

@@ -428,6 +428,99 @@ TEST_CASE("plants the wind bends carry their motion and do not smear", "[render]
 	}
 }
 
+TEST_CASE("plants a walker pushes over carry their motion", "[render][gpu][upscale][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	stage.View.Lighting.Ambient = stage.View.Lighting.OutdoorAmbient = {0.5f, 0.5f, 0.5f};
+	stage.View.Lighting.Direct = {1.0f, 1.0f, 0.9f};
+	stage.View.Lighting.Direction = {0.4f, -0.8f, -0.45f};
+	stage.Add({0, 0, -14}, glm::quat(1, 0, 0, 0), {60, 40}, {0.75f, 0.8f, 0.85f});
+	stage.Add({0, -2, -6}, UPWARDS, {40, 16}, {0.35f, 0.3f, 0.22f});
+
+	scene::RegisterSceneClasses();
+	ecs::Store store("upscale-trodden");
+	const ecs::Entity field = store.CreateInstance(scene::FoliageFieldClass(), "Field");
+	store.Set(field, scene::Transform{});
+	const ecs::Entity grass = store.CreateInstance(scene::FoliageSpeciesClass(), "Grass");
+	store.SetParent(grass, field);
+	auto &look = *store.GetMutable<scene::FoliageSpecies>(grass);
+	look.AlphaCutoff = look.WindStrength = look.WindFlutter = 0.0f;
+	look.BendStrength = 1.0f;
+	look.Meshes[0] = core::Name("upscale-trodden.Reed");
+	// A row of broad reeds, banded so that no two parts of one look alike.
+	FoliageShape reed;
+	constexpr int BANDS = 8;
+	constexpr float WIDE = 0.12f, TALL = 0.2f;
+	FoliageChance chance{3};
+	for (int band = 0; band < BANDS; ++band) {
+		const float low = float(band) * TALL, high = low + TALL;
+		reed.Quad(
+			{core::Vector3{-WIDE, low, 0}, {WIDE, low, 0}, {WIDE, high, 0}, {-WIDE, high, 0}},
+			{chance(0.05f, 1.0f), chance(0.05f, 1.0f), chance(0.05f, 1.0f)},
+			true
+		);
+	}
+	REQUIRE(stage.Fixture.Render.AddMesh(look.Meshes[0], reed.Finish().Mesh));
+	std::vector<scene::FoliageInstance> plants;
+	for (int plant = 0; plant < 22; ++plant)
+		plants.push_back(
+			scene::MakeFoliageInstance(core::CFrame({-6.3f + 0.6f * float(plant), -2.0f, -5.0f}), 1.0f)
+		);
+	REQUIRE(scene::AddFoliage(store, field, core::Name("Grass"), plants));
+	std::vector<FoliageFieldView> fields;
+	CollectFoliage(store, fields);
+	stage.View.Foliage = fields;
+	stage.View.Wind = core::Vector3{};
+
+	double seconds = 40.0;
+	std::vector<FoliageBender> walker{{ecs::Entity{77}, {-1.0f, -2.0f, -5.0f}, 1.7f}};
+	stage.View.FoliageBenders = walker;
+	const auto step = [&](float along) {
+		stage.Fixture.Render.SetAnimationTime(seconds += 1.0 / 60.0);
+		walker[0].Feet.X += along;
+	};
+	stage.Use(Frame("temporal", 1.0f));
+	for (int frame = 0; frame < 60; ++frame) {
+		step(0.02f);
+		stage.Draw();
+	}
+	const HdrImage before = Truth(stage);
+	stage.Use(Frame("temporal", 1.0f));
+	stage.Draw();
+	step(0.3f);
+	const HdrImage motion = stage.Capture("velocity-export");
+	const HdrImage after = Truth(stage);
+	before.Save("upscale-trodden-before");
+	after.Save("upscale-trodden-after");
+	REQUIRE(motion.Width == after.Width);
+	REQUIRE(motion.Height == after.Height);
+
+	// Neither the camera nor the wind moves, so what does is near the feet, and it
+	// is found again in the last frame where its motion says it was.
+	const glm::vec2 size(motion.Width, motion.Height);
+	size_t moving = 0, elsewhere = 0;
+	float most = 0.0f, followed = 0.0f, stayed = 0.0f;
+	for (uint32_t y = 0; y < motion.Height; ++y)
+		for (uint32_t x = 0; x < motion.Width; ++x) {
+			const glm::vec2 went = glm::vec2(motion.At(x, y)) * size;
+			const float pixels = glm::length(went);
+			most = std::max(most, pixels);
+			elsewhere += pixels > 0.05f && (x < motion.Width / 5 || x > motion.Width * 4 / 5);
+			if (pixels < 1.5f) continue;
+			const glm::vec2 from = glm::clamp(glm::round(glm::vec2(x, y) - went), glm::vec2(0), size - 1.0f);
+			const glm::vec3 now(after.At(x, y));
+			++moving;
+			followed += glm::distance(now, glm::vec3(before.At(uint32_t(from.x), uint32_t(from.y))));
+			stayed += glm::distance(now, glm::vec3(before.At(x, y)));
+		}
+	INFO(
+		"followed " << followed << ", stayed " << stayed << ", moving " << moving << ", most " << most
+					<< ", elsewhere " << elsewhere
+	);
+	CHECK(moving > 100);
+	CHECK(elsewhere == 0);
+	CHECK(followed < 0.5f * stayed);
+}
+
 // A picture that slides over a still wall has no motion vectors, as a wave has none.
 // The mark image is how a pass that draws such a thing says so.
 TEST_CASE("what is marked follows its picture and nothing else changes", "[render][gpu][upscale][.]") {

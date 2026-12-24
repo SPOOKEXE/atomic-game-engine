@@ -24,7 +24,7 @@
 #include <cstddef>
 
 namespace engine::scene {
-	struct CollisionShapes;
+	class ColliderShapes;
 }
 
 namespace engine::physics {
@@ -51,13 +51,13 @@ namespace engine::physics {
 	//
 	// @param expected How many there should be, counted from the archetypes. A
 	//                 difference after the edits gathers them all again.
-	// @param baked    The shape table, or null.
+	// @param baked    What geometry each collider has.
 	void SyncStaticColliders(
 		ecs::Store &store,
 		const PhysicsScope &scope,
 		const ColliderAdmission &admitted,
 		size_t expected,
-		const scene::CollisionShapes *baked
+		const scene::ColliderShapes &baked
 	);
 
 	// Takes what changed under the ViewportFrame roots since their last step, in

@@ -22,6 +22,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/deform/DeviceCloth.hpp>
@@ -3947,7 +3948,8 @@ namespace {
 				*Store.Get<scene::Collider>(part),
 				*Store.Get<scene::RigidBody>(part),
 				Store.Get<scene::PhysicsProperties>(part),
-				scene::CollisionShapesOf(Store)
+				scene::ColliderShapes(Store),
+				part
 			));
 		}
 

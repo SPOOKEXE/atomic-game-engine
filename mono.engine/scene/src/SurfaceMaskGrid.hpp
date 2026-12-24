@@ -15,6 +15,7 @@
 #include <engine/core/math/Shapes.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/SurfaceMasks.hpp>
+#include <engine/scene/meshes/MeshFit.hpp>
 
 #include <algorithm>
 #include <array>
@@ -104,6 +105,13 @@ namespace engine::scene::detail {
 	};
 	TilePlace PlaceOfTile(uint64_t key);
 
+	// A slice or tile place held to the grid, and a little past it: `TileKey` has
+	// none there, and a whole number has room for no more.
+	inline int64_t PlaceOnGrid(double place) {
+		constexpr double EDGE = 1e6;
+		return static_cast<int64_t>(std::clamp(place, -EDGE, EDGE));
+	}
+
 	// Whether `key` is one `TileKey` makes.
 	bool IsTileKey(uint64_t key);
 
@@ -115,6 +123,14 @@ namespace engine::scene::detail {
 	// Whether a place across a triangle's facing lies on it. Two triangles that
 	// share an edge never both answer yes and never both no.
 	bool Covers(const GridTriangle &triangle, double u, double v);
+
+	// The size paint is laid over on a part of `size`: none of its sides is so thin
+	// that nothing can be told apart across it, as none is where it is drawn.
+	inline core::Vector3 PaintedSizeFor(const core::Vector3 &size) {
+		return {
+			std::max(size.X, THINNEST_SIDE), std::max(size.Y, THINNEST_SIDE), std::max(size.Z, THINNEST_SIDE)
+		};
+	}
 
 	// The world an instance's paint is laid out in.
 	struct MaskSpace {
@@ -282,6 +298,61 @@ namespace engine::scene::detail {
 			}
 		}
 	}
+
+	// The columns of tiles a layer has under each facing, whatever their depth.
+	//
+	// The grid under a triangle can hold any number of cells, because a row says by
+	// itself how large the part was when painted. Only a cell in a column can have
+	// paint, and there are no more columns than tiles.
+	class PaintedColumns {
+	  public:
+		explicit PaintedColumns(const SurfaceMaskLayer &layer);
+
+		// Calls `body` as `EachCoveredCell` does, for no cell twice and for every
+		// one that can have paint.
+		template <class Body>
+		void EachCell(
+			const GridTriangle &triangle,
+			double cell,
+			double lowU,
+			double lowV,
+			double highU,
+			double highV,
+			Body &&body
+		) const {
+			const std::vector<std::array<int64_t, 2>> &columns = Columns[triangle.Plane.Facing()];
+			const size_t axisU = AcrossU(triangle.Plane.Axis), axisV = AcrossV(triangle.Plane.Axis);
+			const auto &c = triangle.Corners;
+			const double fromU = std::max(std::min({c[0][axisU], c[1][axisU], c[2][axisU]}), lowU);
+			const double fromV = std::max(std::min({c[0][axisV], c[1][axisV], c[2][axisV]}), lowV);
+			const double toU = std::min(std::max({c[0][axisU], c[1][axisU], c[2][axisU]}), highU);
+			const double toV = std::min(std::max({c[0][axisV], c[1][axisV], c[2][axisV]}), highV);
+			if (columns.empty() || !(fromU <= toU) || !(fromV <= toV)) return;
+			constexpr double CELLS = static_cast<double>(MASK_TILE_CELLS) * MASK_TILE_CELLS;
+			const double walked = ((toU - fromU) / cell + 1.0) * ((toV - fromV) / cell + 1.0);
+			if (walked <= static_cast<double>(columns.size()) * CELLS)
+				return EachCoveredCell(triangle, cell, fromU, fromV, toU, toV, body);
+			const double tile = cell * MASK_TILE_CELLS;
+			for (const auto &[tileU, tileV] : columns) {
+				// From the middle of a column's first cell to that of its last.
+				const double leastU = (static_cast<double>(tileU) * MASK_TILE_CELLS + 0.5) * cell;
+				const double leastV = (static_cast<double>(tileV) * MASK_TILE_CELLS + 0.5) * cell;
+				EachCoveredCell(
+					triangle,
+					cell,
+					std::max(fromU, leastU),
+					std::max(fromV, leastV),
+					std::min(toU, leastU + tile - cell),
+					std::min(toV, leastV + tile - cell),
+					body
+				);
+			}
+		}
+
+	  private:
+		// By U and then V, for each facing.
+		std::array<std::vector<std::array<int64_t, 2>>, 6> Columns;
+	};
 
 	// The layer of a mask to write, added in text order when it is new. Null when
 	// the instance carries as many as it may.

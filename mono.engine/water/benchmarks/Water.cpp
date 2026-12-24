@@ -10,6 +10,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <utility>
 
 TEST_SUITE_ID("engine.water.bench.water")
 
@@ -18,13 +19,19 @@ namespace {
 	using water::testing::TICK;
 	using water::testing::WaterWorld;
 
+	scene::WaterWaves SwellOf(int waves) {
+		scene::WaterWaves settings;
+		settings.Count = waves;
+		return settings;
+	}
+
 	// Boxes afloat on a swell, which never fall asleep.
-	WaterWorld &Afloat(int boxes) {
-		static std::map<int, std::unique_ptr<WaterWorld>> worlds;
-		auto &world = worlds[boxes];
+	WaterWorld &Afloat(int boxes, int waves) {
+		static std::map<std::pair<int, int>, std::unique_ptr<WaterWorld>> worlds;
+		auto &world = worlds[{boxes, waves}];
 		if (world != nullptr) return *world;
 		world = std::make_unique<WaterWorld>();
-		world->Lake({400.0f, 20.0f, 400.0f});
+		world->Lake({400.0f, 20.0f, 400.0f}, SwellOf(waves));
 		const int across = static_cast<int>(std::ceil(std::sqrt(static_cast<float>(boxes))));
 		for (int box = 0; box < boxes; box++) {
 			const float x = static_cast<float>(box % across - across / 2) * 3.0f;
@@ -35,10 +42,25 @@ namespace {
 		return *world;
 	}
 
-	void StepBoxes(int boxes, size_t iterations) {
-		WaterWorld &world = Afloat(boxes);
+	void StepBoxes(int boxes, int waves, size_t iterations) {
+		WaterWorld &world = Afloat(boxes, waves);
 		for (size_t iteration = 0; iteration < iterations; iteration++)
 			water::StepWater(world.Store);
+	}
+
+	// How high the water stands over places on a swell.
+	void AskHeights(int waves, int places) {
+		static std::map<int, water::WaterField> fields;
+		auto found = fields.find(waves);
+		if (found == fields.end()) {
+			WaterWorld world;
+			world.Lake({400.0f, 20.0f, 400.0f}, SwellOf(waves));
+			found = fields.emplace(waves, water::CompileWater(world.Store, 1.0)).first;
+		}
+		for (int place = 0; place < places; place++)
+			testing::Consume(found->second.At(
+				{static_cast<float>(place % 97) - 48.0f, 0.0f, static_cast<float>(place % 89) - 44.0f}
+			));
 	}
 
 	// 128 points, 20 metres apart, winding and falling.
@@ -83,16 +105,28 @@ namespace {
 	}
 }
 
-BENCH("water step: 100 floating boxes, 8 waves", 100) {
-	StepBoxes(100, 100);
+BENCH("water step: 100 floating boxes, 12 waves", 100) {
+	StepBoxes(100, 12, 100);
 }
 
 BENCH("water step: 1,000 floating boxes, 8 waves", 20) {
-	StepBoxes(1000, 20);
+	StepBoxes(1000, 8, 20);
 }
 
-BENCH("water step: 4,000 floating boxes, 8 waves", 5) {
-	StepBoxes(4000, 5);
+BENCH("water step: 1,000 floating boxes, 12 waves", 20) {
+	StepBoxes(1000, 12, 20);
+}
+
+BENCH("water step: 4,000 floating boxes, 12 waves", 5) {
+	StepBoxes(4000, 12, 5);
+}
+
+BENCH("height of a swell of 8 waves over a place", 10000) {
+	AskHeights(8, 10000);
+}
+
+BENCH("height of a swell of 12 waves over a place", 10000) {
+	AskHeights(12, 10000);
 }
 
 BENCH("water step: a world without water", 10000) {

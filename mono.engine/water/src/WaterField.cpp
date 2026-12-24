@@ -301,28 +301,21 @@ namespace engine::water {
 		float restX = place.X, restZ = place.Z;
 		WavePoint point;
 		if (Waves.Count > 0) {
+			bool found = false;
 			for (int step = 0; step < INVERSE_STEPS; step++) {
 				point = EvaluateWaves(Waves, restX, restZ, rest->Fade);
 				const float missX = restX + point.Offset.X - place.X;
 				const float missZ = restZ + point.Offset.Z - place.Z;
-				if (std::fabs(missX) + std::fabs(missZ) < 1.0e-4f) break;
-				float xx = 1.0f, xz = 0.0f, zz = 1.0f;
-				for (int32_t index = 0; index < Waves.Count; index++) {
-					const Wave &wave = Waves.Waves[index];
-					const float angle =
-						wave.WaveNumber * (wave.DirectionX * restX + wave.DirectionZ * restZ) + wave.Phase;
-					const float squeeze =
-						wave.Amplitude * rest->Fade * wave.Sharpness * wave.WaveNumber * std::cos(angle);
-					xx -= squeeze * wave.DirectionX * wave.DirectionX;
-					xz -= squeeze * wave.DirectionX * wave.DirectionZ;
-					zz -= squeeze * wave.DirectionZ * wave.DirectionZ;
-				}
-				const float determinant = std::max(xx * zz - xz * xz, 0.05f);
-				restX -= (zz * missX - xz * missZ) / determinant;
-				restZ -= (xx * missZ - xz * missX) / determinant;
+				found = std::fabs(missX) + std::fabs(missZ) < 1.0e-4f;
+				if (found) break;
+				const float determinant =
+					std::max(point.XAlongX * point.ZAlongZ - point.XAlongZ * point.XAlongZ, 0.05f);
+				restX -= (point.ZAlongZ * missX - point.XAlongZ * missZ) / determinant;
+				restZ -= (point.XAlongX * missZ - point.XAlongZ * missX) / determinant;
 			}
-			const float height = rest->SurfaceY + point.Offset.Y;
-			point = EvaluateWaves(Waves, restX, restZ, rest->Fade, std::max(height - place.Y, 0.0f));
+			// Only the velocity under the surface is still to ask for.
+			const float below = std::max(rest->SurfaceY + point.Offset.Y - place.Y, 0.0f);
+			if (!found || below > 0.0f) point = EvaluateWaves(Waves, restX, restZ, rest->Fade, below);
 		}
 		WaterSample sample;
 		sample.Body = Body;
