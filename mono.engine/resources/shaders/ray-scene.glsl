@@ -85,6 +85,10 @@ float hazeBegins = 1e30;
 vec3 hazeSeen = vec3(0.0);
 // The part of a ray like that which its own plant stops, with `hazeSums`.
 float hazeOwn = 0.0;
+#ifdef RAY_STEPS
+// How many nodes `TraceScene` has read.
+uint raySteps = 0u;
+#endif
 
 // That part, where plants hide `hides` of themselves. It is what lies in the dark of the
 // side one sees of a ball, lit from where the ray goes.
@@ -200,6 +204,9 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 	if (!RayBox(origin, inverse, instanceNodes.Data[0].Low.xyz, instanceNodes.Data[0].High.xyz, nearest, hit.Distance, entry)) return false;
 	uint at = 0u;
 	while (true) {
+#ifdef RAY_STEPS
+		++raySteps;
+#endif
 		RayNode node = instanceNodes.Data[at];
 		uint first = floatBitsToUint(node.Low.w), count = floatBitsToUint(node.High.w);
 		bool descended = false;
@@ -260,6 +267,9 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 			uint inner = root;
 			bool inside = RayBox(from, over, meshNodes.Data[root].Low.xyz, meshNodes.Data[root].High.xyz, nearest, hit.Distance, entry);
 			while (inside) {
+#ifdef RAY_STEPS
+				++raySteps;
+#endif
 				RayNode mesh = meshNodes.Data[inner];
 				uint meshFirst = floatBitsToUint(mesh.Low.w), meshCount = floatBitsToUint(mesh.High.w);
 				if (meshCount == 0u) {

@@ -11,6 +11,7 @@
 #include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -198,6 +199,8 @@ namespace engine::render {
 			batch.Results.assign(held->Count, {});
 			for (uint32_t index = 0; index < held->Count; ++index) {
 				const Answer &answer = answers[index];
+				const uint32_t steps = std::bit_cast<uint32_t>(answer.At.w);
+				batch.Results[index].Steps = steps;
 				if (answer.Where.x == 0 || answer.Where.y >= held->Rows->size()) continue;
 				batch.Results[index] = Describe(
 					held->Asked[index],
@@ -208,6 +211,7 @@ namespace engine::render {
 					{answer.At.y, answer.At.z},
 					glm::vec3(answer.Normal)
 				);
+				batch.Results[index].Steps = steps;
 			}
 			SDL_UnmapGPUTransferBuffer(State->Device, held->Readback);
 		}

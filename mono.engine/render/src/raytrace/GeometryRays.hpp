@@ -103,6 +103,9 @@ namespace engine::render {
 		glm::vec3 Normal{0.0f};
 		// The surface turned towards the ray was its back.
 		bool BackFace = false;
+		// How many nodes of the trees the device read for it, found or not. Zero from
+		// `TraceGeometryRays`.
+		uint32_t Steps = 0;
 	};
 
 	// Answers for one batch, in the order asked.
