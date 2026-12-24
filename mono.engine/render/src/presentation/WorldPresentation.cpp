@@ -1712,6 +1712,7 @@ namespace engine::render {
 				batch.Additive = emitter.Additive;
 				batch.Orientation = emitter.Orientation;
 				batch.SoftParticles = emitter.SoftParticles;
+				batch.DepthFade = emitter.DepthFade;
 				batch.Effect = scene::ContentEffectOf(store, entity);
 				batch.Shader = scene::ContentShaderOf(store, entity);
 				if (const auto *mesh = store.Get<effects::ParticleMesh>(entity);

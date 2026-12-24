@@ -125,7 +125,11 @@ namespace engine::effects {
 				writer.WriteBool(emitter.LockedToPart);
 				writer.WriteBool(emitter.Enabled);
 				writer.WriteBool(emitter.Additive);
-				writer.WriteBool(emitter.SoftParticles);
+				// The second bit says that a fade follows, so an emitter without one is written
+				// as it was before there was a fade.
+				const bool fades = emitter.DepthFade > 0.0f;
+				writer.WriteUInt8((emitter.SoftParticles ? 1 : 0) | (fades ? 2 : 0));
+				if (fades) writer.WriteFloat(emitter.DepthFade);
 			}
 		}
 
@@ -185,7 +189,9 @@ namespace engine::effects {
 				emitter.LockedToPart = reader.ReadBool();
 				emitter.Enabled = reader.ReadBool();
 				emitter.Additive = reader.ReadBool();
-				emitter.SoftParticles = reader.ReadBool();
+				const uint8_t soft = reader.ReadUInt8();
+				emitter.SoftParticles = (soft & 1) != 0;
+				if ((soft & 2) != 0) number(emitter.DepthFade, 0.0f, 100.0f);
 			}
 		}
 

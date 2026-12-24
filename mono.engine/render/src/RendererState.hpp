@@ -2822,6 +2822,17 @@ namespace engine::render {
 		ParticlePreparation
 		PrepareParticles(const View &view, SDL_GPUCommandBuffer *command, uint32_t timingSlot);
 
+		// The solid scene and its water behind what is blended over them, for particles with a
+		// `DepthFade`. Null where there is no such image, and then none fades.
+		struct SceneBehind {
+			// Metres along the lens.
+			SDL_GPUTexture *LinearDepth;
+			// How many texels of it one pixel is wide and high.
+			glm::vec2 TexelsPerPixel;
+			// The plane that gives a point's depth along the lens.
+			glm::vec4 Ahead;
+		};
+
 		// Draws what the step wrote.
 		//
 		// @param triangles Added to, rather than set - `DrawSlots` takes the
@@ -2845,7 +2856,8 @@ namespace engine::render {
 			WorldColourTarget target = WorldColourTarget::Display,
 			TransparentLayerPhase layer = TransparentLayerPhase::None,
 			float captureCorner = 0.0f,
-			bool underWater = false
+			bool underWater = false,
+			const SceneBehind *behind = nullptr
 		);
 
 		// Whether the prepared particles hold any mesh, or any that casts a shadow.

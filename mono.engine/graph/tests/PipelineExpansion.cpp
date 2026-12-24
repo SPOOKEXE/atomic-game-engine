@@ -196,13 +196,18 @@ TEST_CASE(
 	"a saved version 3 frame opens with every pass its nodes used to run inside", "[graph][composite]"
 ) {
 	const PipelineSet saved = GoldenFrames("DefaultFramesVersion3.pipelines");
-	// Its captures work the sky out, because the wire to the sky's image came later.
+	// Its captures work the sky out and its particles never fade, because the wires to the
+	// sky's image and to the depth came later.
 	const auto unwired = [](const PipelineDocument &document) {
 		std::string frame = Frame(document);
-		const std::string wire = "reads \"environment-clouds\" \"environment\"\n";
-		const size_t at = frame.find(wire, frame.find("node \"surface-capture\""));
-		REQUIRE(at < frame.find("writes \"mirror-views\""));
-		return frame.erase(at, wire.size());
+		const auto cut = [&](const char *node, const std::string &wire) {
+			const size_t from = frame.find(node), at = frame.find(wire, from);
+			REQUIRE(at < frame.find("writes ", from));
+			frame.erase(at, wire.size());
+		};
+		cut("node \"surface-capture\"", "reads \"environment-clouds\" \"environment\"\n");
+		cut("node \"transparent\"", "reads \"linear-depth\" \"linear-depth\"\n");
+		return frame;
 	};
 	CHECK(unwired(WithoutWater(DefaultPbrDocument())) == Frame(*saved.Find(Name("default"))));
 	CHECK(unwired(WithoutWater(DefaultPbrDataCaptureDocument())) == Frame(*saved.Find(Name("capture"))));

@@ -1629,6 +1629,13 @@ namespace engine::render {
 			// would require a resource edge and an independently executable
 			// backend operation, not another fixed pass label in this body.
 			if (Prepared.ParticleCount > 0) {
+				const Impl::NamedTexture linear = ReadPort(context, core::Name("linear-depth"));
+				const Impl::SceneBehind behind{
+					linear.Texture,
+					{static_cast<float>(linear.Width) / static_cast<float>(Prepared.SceneWidth),
+					 static_cast<float>(linear.Height) / static_cast<float>(Prepared.SceneHeight)},
+					Prepared.Uniforms.CameraDepth
+				};
 				Result.DrawCalls += State->DrawParticles(
 					Live.Command,
 					pass,
@@ -1642,7 +1649,8 @@ namespace engine::render {
 					worldTarget,
 					TransparentLayerPhase::None,
 					0.0f,
-					EyeInWater()
+					EyeInWater(),
+					linear.IsValid() ? &behind : nullptr
 				);
 			}
 

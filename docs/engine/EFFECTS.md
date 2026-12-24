@@ -1,7 +1,7 @@
 # Effects
 
-Two things: an effect made of several parts that happen in time, and particles that
-are solids.
+Three things: an effect made of several parts that happen in time, particles that meet the
+ground without a line, and particles that are solids.
 
 ## Effects made of parts
 
@@ -126,6 +126,25 @@ In a joined world the bodies of others are drawn from smoothed ticks, behind the
 received. What hangs on them, a beam or a trail too, is at the received tick, so it is
 ahead by more.
 
+## Particles that meet ground, walls and water
+
+A particle is a flat picture. Where it sinks into the ground, the ground cuts it off in a straight line, and one sees that
+the smoke is made of cards. `DepthFade` on the `ParticleEmitter` takes the line away: each picture fades over that many
+metres in front of what stands behind it. Half a metre to two metres is right for smoke, dust and mist that touch the
+ground. The default 0 turns it off, and what is small or never touches anything needs none.
+
+```lua
+emitter.DepthFade = 1.5
+```
+
+`SoftParticles` sounds alike and does something else. It rounds a particle that has no `Texture`, so that it is a soft disc
+and not a square, and it knows nothing of the scene. A particle may have both.
+
+The fade follows whatever is solid, smooth terrain and the surface of water. Glass and other particles do not count. It is
+missing in mirrors, portals and the pictures a `transparent-layer` node takes, and a mesh particle has none. In a frame of
+your own, wire the `linear-depth` the water writes to the `transparent` node; a frame saved before v0.28 has no such wire,
+and its particles keep their line until you add it.
+
 ## Particles that are solids
 
 A `ParticleEmitter` draws flat pictures
@@ -164,8 +183,8 @@ stones.Parent = hopper
 | `MeshMaxDistance` | Beyond this the emitter's particles are not drawn. 0 has no limit. |
 
 The other curves, shapes, forces, noise and limits work as they do for pictures.
-`ContentShader`, `Effect`, `Additive`, `ZOffset`, `SoftParticles` and flipbooks are for
-pictures and do nothing to a mesh.
+`ContentShader`, `Effect`, `Additive`, `ZOffset`, `SoftParticles`, `DepthFade` and flipbooks
+are for pictures and do nothing to a mesh.
 
 ### Distance and cost
 

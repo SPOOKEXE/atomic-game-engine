@@ -25,11 +25,12 @@
 // contiguous bytes per particle instead of striding over the twenty-eight it does
 // not want, and the step never pulls a colour into cache to ignore it.
 //
-// ## Blocks, and why a particle never moves between them
+// ## Blocks, and why no particle goes to another emitter's
 //
-// Each emitter owns a **contiguous capacity block**, sized when it first emits
-// and never resized. Inside a block the live particles are a prefix; a particle
-// that dies is swapped with the last live one and the count drops.
+// Each emitter owns a **contiguous capacity block**, sized when it first emits. One
+// that comes to need more rows moves to a larger block and takes its particles along.
+// Inside a block the live particles are a prefix; a particle that dies is swapped with the
+// last live one and the count drops.
 //
 // **A swap inside a block rather than a global compaction**, and that is the
 // decision the whole parallel step rests on: a global compaction is a data

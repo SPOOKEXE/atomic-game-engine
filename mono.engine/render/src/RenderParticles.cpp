@@ -1245,6 +1245,12 @@ namespace engine::render {
 			glm::vec4 FogColour;
 			glm::vec4 Fog;
 			glm::vec4 Eye;
+
+			// What the quad fades in front of. xyz and w: the plane that gives a point's depth
+			// along the lens.
+			glm::vec4 Ahead;
+			// x: one over the metres it fades over, or 0. yz: texels of the depth to a pixel.
+			glm::vec4 Fade;
 		};
 
 		// The ribbon fragment shader deliberately keeps the older one-vector
@@ -1294,7 +1300,8 @@ namespace engine::render {
 				   left.SoftParticles == right.SoftParticles && left.Texture == right.Texture &&
 				   left.FlipbookSide == right.FlipbookSide && left.ZOffset == right.ZOffset &&
 				   left.LightEmission == right.LightEmission && left.LightInfluence == right.LightInfluence &&
-				   left.Effect == right.Effect && left.Shader == right.Shader;
+				   left.DepthFade == right.DepthFade && left.Effect == right.Effect &&
+				   left.Shader == right.Shader;
 		}
 	}
 
@@ -1484,6 +1491,9 @@ namespace engine::render {
 						}
 						if (a.ZOffset != b.ZOffset) {
 							return a.ZOffset < b.ZOffset;
+						}
+						if (a.DepthFade != b.DepthFade) {
+							return a.DepthFade < b.DepthFade;
 						}
 						if (a.LightEmission != b.LightEmission) {
 							return a.LightEmission < b.LightEmission;
@@ -1822,7 +1832,8 @@ namespace engine::render {
 		WorldColourTarget target,
 		TransparentLayerPhase layer,
 		float captureCorner,
-		bool underWater
+		bool underWater,
+		const SceneBehind *behind
 	) {
 		TargetPipeline selectedPipeline =
 			target == WorldColourTarget::Hdr ? HdrParticlePipeline : ParticlePipeline;
@@ -2044,6 +2055,10 @@ namespace engine::render {
 				static_cast<float>(std::fmod(AnimationSeconds, 1000.0))
 			};
 			material.Eye = glm::vec4{viewer.Position.X, viewer.Position.Y, viewer.Position.Z, captureCorner};
+			if (behind != nullptr && state.DepthFade > 0.0f) {
+				material.Ahead = behind->Ahead;
+				material.Fade = glm::vec4{1.0f / state.DepthFade, behind->TexelsPerPixel, 0.0f};
+			}
 			SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
 			// Local lights and their shadow atlas sit after the transparent
 			// layer's capture block and samplers when those are bound.
@@ -2064,6 +2079,12 @@ namespace engine::render {
 			SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
 			const SDL_GPUTextureSamplerBinding shadowAtlas = LocalShadowAtlasBinding();
 			SDL_BindGPUFragmentSamplers(pass, layer == TransparentLayerPhase::None ? 1 : 3, &shadowAtlas, 1);
+			if (layer == TransparentLayerPhase::None) {
+				const SDL_GPUTextureSamplerBinding depth{
+					behind != nullptr ? behind->LinearDepth : FallbackTexture, Textures.PixelSampler()
+				};
+				SDL_BindGPUFragmentSamplers(pass, 2, &depth, 1);
+			}
 
 			// Four vertices a particle, as a strip. `first_instance` selects each
 			// surviving contiguous slice of the shared buffer.

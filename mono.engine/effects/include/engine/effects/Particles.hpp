@@ -440,6 +440,13 @@ namespace engine::effects {
 		// dust and fog a resource-free soft sprite without changing the visible
 		// square fallback used to diagnose a missing texture.
 		bool SoftParticles = false;
+
+		// Metres in front of a surface over which a picture fades away, so that ground,
+		// a wall or water cuts no line through it. 0 draws it whole up to the surface.
+		//
+		// Not `SoftParticles`: that rounds the outline of a picture without a texture and
+		// knows nothing of the scene. This works on any picture and leaves its outline.
+		float DepthFade = 0.0f;
 	};
 
 	// Where in its box a `ParticleEmitter2D` makes its particles.

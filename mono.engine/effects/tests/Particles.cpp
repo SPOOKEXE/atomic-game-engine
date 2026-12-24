@@ -30,14 +30,17 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
 #include <map>
 #include <set>
+#include <span>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 TEST_SUITE_ID("engine.effects.particles")
 
@@ -380,6 +383,11 @@ TEST_CASE("an emitter edit moves the layout only when a batch field changes", "[
 	REQUIRE(store.SetProperty(emitter, engine::core::Name("Effect"), &thermal, sizeof(thermal)));
 	Frame(store, 0.0f);
 	CHECK(store.Resource<ParticleSystem>()->LayoutRevision == layout + 2);
+
+	store.ClearChanges();
+	Settings(store, emitter).DepthFade = 0.5f;
+	Frame(store, 0.0f);
+	CHECK(store.Resource<ParticleSystem>()->LayoutRevision == layout + 3);
 }
 
 TEST_CASE("a pool that is full refuses blocks rather than overlapping them", "[effects]") {
@@ -1087,6 +1095,7 @@ TEST_CASE("an emitter's numbers arrive as a script could set them", "[effects][h
 		 {&Row::LightInfluence, "LightInfluence"},
 		 {&Row::Brightness, "Brightness"},
 		 {&Row::ShapePartial, "ShapePartial"},
+		 {&Row::DepthFade, "DepthFade"},
 		 {&Row::TimeScale, "TimeScale"}},
 		{{&Row::MaxParticles, "MaxParticles"}}
 	);
@@ -1144,6 +1153,40 @@ TEST_CASE("an emitter's numbers arrive as a script could set them", "[effects][h
 	CHECK(named.Flipbook == Row{}.Flipbook);
 	CHECK(named.FlipbookPlayback == Row{}.FlipbookPlayback);
 	CHECK(named.FlipbookFrames == 4096);
+}
+
+TEST_CASE("an emitter without a DepthFade is saved as it was before there was one", "[effects][emitter]") {
+	engine::effects::RegisterEffectClasses();
+	const auto &type =
+		engine::ecs::Components::Describe(engine::ecs::Components::Of<engine::effects::ParticleEmitter>());
+	std::array<ParticleEmitter, 3> rows;
+	rows[0].SoftParticles = true;
+	rows[1].DepthFade = 1.5f;
+	rows[2].Rate = 7.0f;
+	const auto written = [&](std::span<const ParticleEmitter> some) {
+		engine::core::ByteWriter bytes;
+		type.Write(bytes, some.data(), some.size());
+		return std::vector<std::byte>(bytes.Bytes().begin(), bytes.Bytes().end());
+	};
+	// A row used to end in one byte, whether its particles are soft.
+	const auto soft = written({&rows[0], 1}), plain = written({&rows[2], 1}), fading = written({&rows[1], 1});
+	CHECK(soft.back() == std::byte{1});
+	CHECK(plain.back() == std::byte{0});
+	CHECK(soft.size() == plain.size());
+	CHECK(fading.size() == plain.size() + sizeof(float));
+
+	const auto all = written(rows);
+	std::array<ParticleEmitter, 3> back;
+	back[0].DepthFade = 9.0f;
+	engine::core::ByteReader reader(all);
+	type.Read(reader, back.data(), back.size());
+	CHECK_FALSE(reader.Failed());
+	CHECK(reader.Remaining() == 0);
+	for (size_t row = 0; row < rows.size(); ++row) {
+		CHECK(back[row].DepthFade == rows[row].DepthFade);
+		CHECK(back[row].SoftParticles == rows[row].SoftParticles);
+		CHECK(back[row].Rate == rows[row].Rate);
+	}
 }
 
 TEST_CASE("an emitter of huge numbers fills its block and no more", "[effects][hostile]") {

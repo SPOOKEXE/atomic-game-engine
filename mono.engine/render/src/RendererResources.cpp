@@ -1111,10 +1111,10 @@ namespace engine::render {
 		if (held != State->ContentVariants.end() && held->second.CodeHash == hash) return true;
 
 		Impl::ContentVariant variant{.CodeHash = hash};
-		// Both particle programs bind a texture and the shadow atlas, and push
-		// the material, lights and local shadows.
+		// Both particle programs bind a texture and the shadow atlas, and push the material,
+		// lights and local shadows. An emitter's reads the depth behind it as well.
 		SDL_GPUShader *particle =
-			ContentFragment(State->Device, State->Binary, name, spirv[0], {.Samplers = 2, .Uniforms = 3});
+			ContentFragment(State->Device, State->Binary, name, spirv[0], {.Samplers = 3, .Uniforms = 3});
 		SDL_GPUShader *field =
 			ContentFragment(State->Device, State->Binary, name, spirv[1], {.Samplers = 2, .Uniforms = 3});
 		if (particle != nullptr && field != nullptr) {
