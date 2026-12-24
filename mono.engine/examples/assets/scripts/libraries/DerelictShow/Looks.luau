@@ -113,7 +113,7 @@ local LOOKS: { [string]: Look } = {
 		Fog = { Color = Color3.fromRGB(20, 30, 42), Start = 1, HazeDistance = 34 },
 	},
 	BreachNight = {
-		Profile = TRACED, Space = "Night", Turn = -55, Near = 0.05, Far = 14000, Hand = 0.16,
+		Profile = TRACED, Space = "Night", Turn = 0, Near = 0.05, Far = 14000, Hand = 0.16,
 		Ambient = Color3.fromRGB(9, 11, 16),
 		Exposure = 0.6, Contrast = 1.08, Saturation = 1.05,
 		Shadows = Vector3.new(0.88, 0.99, 1.14), Highlights = Vector3.new(1.08, 1, 0.88),
