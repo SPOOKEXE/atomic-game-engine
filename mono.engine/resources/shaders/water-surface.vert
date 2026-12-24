@@ -37,6 +37,9 @@ layout(location = 2) out vec4 outFlow;
 // x the wave share, y metres to the bed at rest, z the surface at rest.
 layout(location = 3) out vec3 outWater;
 layout(location = 4) out vec3 outNormal;
+// On a river, x metres along it and y across it from its middle, z metres fallen from a
+// lip, w foam from upstream. Zero elsewhere.
+layout(location = 5) out vec4 outChannel;
 
 // Metres a river's mouth is kept over the waves of the water it opens into.
 const float MOUTH_CLEARANCE = 0.15;
@@ -66,6 +69,7 @@ void main() {
 	float surface = body.Row.Place.y, depth = body.Row.Place.w, fade = 1.0, spacing = 0.0, white = 0.0;
 	vec3 flow = body.Row.Flow.xyz;
 	outNormal = vec3(0.0, 1.0, 0.0);
+	outChannel = vec4(0.0);
 	if (kind == WATER_RIVER) {
 		// Quads along the river between two cross-sections, and across it.
 		int alongs = int(body.Row.Rows.y), acrosses = int(body.Row.Rows.z);
@@ -88,6 +92,8 @@ void main() {
 		flow += along3 *
 				(mix(a.Right.w, b.Right.w, share) * (1.0 - 0.7 * side * side));
 		white = mix(a.Along.w, b.Along.w, share);
+		vec4 way = mix(a.Way, b.Way, share);
+		outChannel = vec4(way.x, side * centre.w, way.yz);
 	} else if (kind == WATER_CELLS) {
 		ivec2 size = ivec2(body.Row.Rows.xy);
 		int quad = gl_VertexIndex / 6;

@@ -17,6 +17,7 @@ layout(location = 1) in vec2 inRest;
 layout(location = 2) in vec4 inFlow;
 layout(location = 3) in vec3 inWater;
 layout(location = 4) in vec3 inNormal;
+layout(location = 5) in vec4 inChannel;
 
 // Premultiplied: a is the share of the picture behind that it hides.
 layout(location = 0) out vec4 outColour;
@@ -56,7 +57,10 @@ void main() {
 	vec4 grain = WaterGrain(distance_, eye, footprint);
 	WaterSurface wave = WaterWaves(inRest, int(body.Row.Flow.w), inWater.x, grain);
 	vec3 waveNormal = WaterWaveNormal(inNormal, wave.Normal);
-	bool under = dot(waveNormal, eye) < 0.0 && view.Row.Eye.y < inWorld.y + 0.02;
+	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y);
+	shown *= sheet.Cover;
+	if (shown < 0.004) discard;
+	bool under = WaterFromInside(waveNormal, eye, inWorld, inWater.y, sheet);
 	vec3 normal = WaterMicroNormal(inWorld, waveNormal, inFlow.xz, body.Row.Wind.xy, view.Row.Images.y,
 		view.Row.Eye.w, rippled, body.Row.Look.z * (1.0 + inFlow.w * 2.0));
 
@@ -96,7 +100,8 @@ void main() {
 		bool lake = kind == WATER_RECTANGLE || kind == WATER_ELLIPSE;
 		float below = inWater.y;
 		if (lake) below = min(below, WaterEdge(body.Row, WaterToLocal(body.Row, inRest)) * BANK);
-		float thickness = below / max(eye.y, 0.05);
+		float thickness = mix(below / max(eye.y, 0.05), sheet.Thickness, sheet.Share);
+		below *= 1.0 - sheet.Share;
 		float scattered = 1.0 - exp(-body.Row.Colour.a * thickness);
 		vec3 passed = exp(-body.Row.Absorption.rgb * (thickness + 0.5 * below)) * (1.0 - scattered) * (1.0 - fresnel);
 		// One share for every colour is all a blend can take. The rest of the light a
@@ -110,7 +115,7 @@ void main() {
 		colour += SkyAlong(normalize(vec3(mirror.x, max(abs(mirror.y), 0.004), mirror.z))) * fresnel;
 		colour += sunlight * SunGlitter(normal, eye, toSun, lit, roughness);
 
-		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, waveNormal, wave.Crowding,
+		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, wave.Crowding,
 			lake ? inWater.y : below, sunlight, toSun);
 		colour = mix(colour, foam.rgb, foam.a);
 		hidden = mix(hidden, 1.0, foam.a);

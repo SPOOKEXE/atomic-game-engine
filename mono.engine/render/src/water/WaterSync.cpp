@@ -435,7 +435,8 @@ namespace engine::render {
 						rows.push_back(
 							{{centre.X, centre.Y, centre.Z, section.HalfWidth},
 							 {section.Right.X, section.Right.Z, section.Depth, section.Speed},
-							 {section.Along.X, section.Along.Y, section.Along.Z, section.Rapids}}
+							 {section.Along.X, section.Along.Y, section.Along.Z, section.Rapids},
+							 {section.Way, section.Fallen, section.Foam, 0.0f}}
 						);
 					}
 				}

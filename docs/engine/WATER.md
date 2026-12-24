@@ -54,10 +54,14 @@ Waves fade out over `ShoreFade` metres toward the edge of a `Rectangle` or an `E
 
 Each `WaterPoint` is the middle of the surface at one place, with a `Width`, a `Depth` and a `Speed`. The channel is a
 smooth line through them. Water turns white where it is steep and fast, so a waterfall is two points close together with
-a drop between them. The sheet falls straight from the one to the other, however far the points before and after them are.
+a drop between them. The water leaves the first of them level and falls in an arc to the second, however far the points
+before and after them are. It is clear at the lip, whitens as it falls and tears into strands: early where little water
+comes down, late where much does. The foam it beats up floats on for a few metres past the foot. A long slide with points on
+its way down is bent only over its lip and follows its points below that.
 
 To dig a bed for it from a script, take the same line: `Spline.new(places, "CatmullRom")` with every `Y` at 0, and the
-height, width and depth straight between two points by the same share. `Water.luau` does.
+height, width and depth straight between two points by the same share. `Water.luau` does. Under a fall that bed lies behind
+the arc of the water, never in front of it.
 
 A river may be as long as you like. It is made, sent to the graphics card and drawn in pieces, and only those within 4 km of
 an eye. A part that floats finds its river through a grid, so many rivers cost it no more than one.

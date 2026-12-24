@@ -102,6 +102,9 @@ struct WaterSection {
 	vec4 Right;
 	// xyz the way it runs, w white water.
 	vec4 Along;
+	// x metres along the river, y metres below the lip of the fall it is part of or comes
+	// from, z foam brought down from there, w unused.
+	vec4 Way;
 };
 
 vec2 WaterToWorld(WaterBodyRow body, vec2 local) {
