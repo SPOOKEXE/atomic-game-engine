@@ -2,6 +2,7 @@
 #include "resources/TextureBand.hpp"
 
 #include <engine/assets/Texture.hpp>
+#include <engine/assets/WorkLog.hpp>
 #include <engine/core/Float16.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/imagegraph/Document.hpp>
@@ -14,6 +15,7 @@
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <initializer_list>
@@ -720,11 +722,22 @@ TEST_CASE(
 			.Bindings = {}
 		};
 		const std::array bindings{render::ImageGraphSourceBinding{"colour.png", source, owner}};
+		const uint64_t before = assets::WorkLog::Process().Read(0).Next;
 		Publishes(fixture.Render, owner, graph, document, bindings, output, pixels, 1.0 / 255);
 		const auto profile = render::ImageGraphProfile(fixture.Render);
 		CHECK(profile.HasGpuTimings);
 		CHECK(profile.GpuTimingSequence > 0);
 		CHECK(profile.GpuMicroseconds > 0);
+
+		// The content work log has the same time under the name it publishes.
+		const assets::WorkPage work = assets::WorkLog::Process().Read(before);
+		const auto timed =
+			std::ranges::find(work.Samples, assets::WorkStage::GpuGraph, &assets::WorkSample::Stage);
+		REQUIRE(timed != work.Samples.end());
+		CHECK(timed->Asset == output.Text());
+		CHECK(timed->GpuNanoseconds > 0);
+		CHECK(timed->CpuNanoseconds == 0);
+		CHECK(timed->EndNanoseconds > timed->StartNanoseconds);
 	}
 }
 

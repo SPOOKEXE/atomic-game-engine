@@ -2,6 +2,8 @@
 #include "RendererState.hpp"
 #include "compute/ImageGraphGpu.hpp"
 
+#include <engine/assets/WorkLog.hpp>
+#include <engine/core/Clock.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
@@ -596,6 +598,17 @@ namespace engine::render {
 					Profile.GpuTimingSequence = TimingSequences[slot];
 					Profile.GpuMicroseconds = microseconds;
 				}
+				// The passes ran somewhere between the submission and this reading of
+				// their timestamps, which is all the processor's clock knows.
+				const TimedWork &timed = TimedWorks[slot];
+				assets::WorkSample work;
+				work.Asset = timed.Asset.Text();
+				work.Stage = assets::WorkStage::GpuGraph;
+				work.StartNanoseconds = timed.SubmittedNanoseconds;
+				work.EndNanoseconds = core::Clock::Nanoseconds();
+				work.GpuNanoseconds = static_cast<uint64_t>(microseconds * 1000.0);
+				work.BytesOut = timed.Bytes;
+				assets::WorkLog::Process().Record(std::move(work));
 			}
 			TimingSequences[slot] = 0;
 		}
@@ -1530,7 +1543,12 @@ namespace engine::render {
 			}
 			pending->Fence = fence;
 			state.Timestamps.Submitted(timingSlot);
-			if (timingSlot < VulkanTimestamps::SLOTS) state.TimingSequences[timingSlot] = ++state.Sequence;
+			if (timingSlot < VulkanTimestamps::SLOTS) {
+				state.TimingSequences[timingSlot] = ++state.Sequence;
+				state.TimedWorks[timingSlot] = {
+					publishedTexture, core::Clock::Nanoseconds(), published.Extent.Bytes
+				};
+			}
 			const auto retire = [&](SDL_GPUTexture *texture, size_t bytes) {
 				if (!texture) return;
 				pending->Retired[pending->Count] = texture;
