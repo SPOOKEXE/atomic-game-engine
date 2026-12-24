@@ -284,7 +284,9 @@
     },
     "buildoverlap": {
       "tier": "shared",
-      "links": []
+      "links": [
+        "sourcecheck"
+      ]
     },
     "cachemiss": {
       "tier": "shared",
