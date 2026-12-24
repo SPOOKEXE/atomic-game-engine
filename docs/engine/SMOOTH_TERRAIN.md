@@ -104,7 +104,9 @@ kilometres comes together, a stream begins. With 2 the island of seed 7 has abou
 km of them, from the mountains to the sea, and 390 ponds. Fewer square kilometres are
 more and smaller streams. A stream gets wider with the land it drains and joins larger
 ones. It runs downhill everywhere, falls where the land is steep, and ends in the sea or
-in a pond. Other recipes have no sea all round, so they have no rivers.
+in a pond. Along its way it is wider here and narrower there, with high banks where it is
+narrow, and the valley under a fall opens downstream. Other recipes have no sea all
+round, so they have no rivers.
 
 The beds are dry until a `WaterBody` with the `Shape` `Terrain` fills them all.
 `docs/engine/WATER.md` has its settings.
