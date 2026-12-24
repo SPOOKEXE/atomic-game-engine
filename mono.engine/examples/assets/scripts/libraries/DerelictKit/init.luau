@@ -39,8 +39,7 @@
 --	Quilt         white padding               Cloth         suit cloth
 --	DiamondPlate  floor                       Grating       floor with real holes
 --	Frost         ice over metal              Burnt         torn and heat-stained metal
---	Glass, GlassDirty, GlassFrosted           see-through; use thin boxes, never as a last
---	                                          layer in front of other glass
+--	Glass         see-through; use thin boxes, never as a last layer in front of other glass
 --	LampAmber, LampWhite, LampCold, LampGreen, LampRed, LampOff   glowing; they light
 --	                                          nothing, put a light in front of them
 --	InkBlack, InkWhite, InkYellow, InkOrange, InkRed              thin worn paint for marks
@@ -68,14 +67,12 @@
 --	Screen(batch, parent, origin, at, width, height, layout, { Color, Power, Fault, Rim, Case })
 --	                                 -> the glass. Layouts: Status, Log, Traces, Radar, Alarm;
 --	                                 they move by themselves. Fault 0 to 1 tears the picture.
---	SetScreen(part, layout, options) another layout on it
 --
 -- SHAPES, Kit.Shape.* (triangles at Detail 1 / 0.5)
 --	Box(batch, surface, at, size, bevel?)                                          140 / 44
 --	Cylinder(.., at, radius, height, { Bevel, Sides, Open, Top })                  450 / 220
 --	Tank(.., at, radius, length)                                                   900 / 220
 --	Pipe(.., points, radius, { Bend, Sides, Caps, Flanges, FlangeSurface })        350 / 130
---	Elbow(.., at, radius, bend, degrees)                                           320 / 80
 --	Cable(.., points, radius, sag?, down?)                                         180 / 50 a span
 --	Collar(.., middle, way, radius, long)          a clamp on a pipe
 --	Ring(.., at, radius, width, depth, { From, Degrees, Corner, Relief, ReliefSurface, Caps })
@@ -134,7 +131,6 @@ return {
 	Mark = Marks,
 	Label = Marks.Label,
 	Screen = Screens.Screen,
-	SetScreen = Screens.Set,
 	Surface = Surfaces.Material,
 	Span = Surfaces.Span,
 	Surfaces = Surfaces.Names,

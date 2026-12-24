@@ -128,21 +128,17 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 local GLASS = [[
 #pragma texture grime
 #pragma parameter float dirt = 0.1
-#pragma parameter float ice = 0
 #pragma parameter float body = 0.1
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec2 shift = i.Attributes[0].x * vec2(7.31, 3.77);
 	vec3 broad = texture(grime, i.MeshUV / 2.3 + shift).rgb;
 	vec3 fine = texture(grime, i.MeshUV / 0.5 + shift).rgb;
 	float smear = clamp(smoothstep(0.35, 0.95, broad.r) * 0.6 + smoothstep(0.55, 1.0, broad.b) * 0.5 + fine.g * 0.25, 0.0, 1.0) * dirt;
-	float frost = ice * clamp(0.55 + broad.r * 0.5 + (fine.g - 0.5) * 0.5, 0.0, 1.0);
 	float rim = pow(1.0 - clamp(abs(dot(i.Normal, i.View)), 0.0, 1.0), 5.0);
-	vec3 coat = mix(vec3(0.30, 0.27, 0.22), vec3(0.72, 0.8, 0.86), ice > 0.0 ? 1.0 : 0.0);
-	float cover = clamp(smear + frost, 0.0, 1.0);
-	o.Albedo = mix(inColour.rgb, coat, cover);
-	o.Roughness = mix(0.05, 0.65, cover);
+	o.Albedo = mix(inColour.rgb, vec3(0.30, 0.27, 0.22), smear);
+	o.Roughness = mix(0.05, 0.65, smear);
 	o.Metalness = 0.0;
-	o.Alpha = clamp(body + cover * 0.85 + rim * 0.7, 0.0, 0.98);
+	o.Alpha = clamp(body + smear * 0.85 + rim * 0.7, 0.0, 0.98);
 }
 ]]
 
@@ -167,8 +163,6 @@ local SPECIAL: { [string]: Special } = {
 	LampRed = { Shader = "DerelictLamp", Color = Color3.fromRGB(255, 40, 22), Glow = 6 },
 	LampOff = { Shader = "DerelictLamp", Color = Color3.fromRGB(150, 146, 136), Glow = 0 },
 	Glass = { Shader = "DerelictGlass", Color = Color3.fromRGB(18, 24, 26), Transparency = 0.5, Values = { dirt = 0.12, body = 0.1 } },
-	GlassDirty = { Shader = "DerelictGlass", Color = Color3.fromRGB(24, 26, 24), Transparency = 0.5, Values = { dirt = 0.75, body = 0.16 } },
-	GlassFrosted = { Shader = "DerelictGlass", Color = Color3.fromRGB(150, 176, 190), Transparency = 0.5, Values = { dirt = 0.1, ice = 0.95, body = 0.3 } },
 }
 local SOURCES: { [string]: string } = { DerelictInk = INK, DerelictLamp = LAMP, DerelictGlass = GLASS }
 

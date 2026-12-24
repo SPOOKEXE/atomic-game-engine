@@ -754,18 +754,6 @@ function Shapes.Collar(batch: Batch, surface: string, middle: Vector3, way: Vect
 	Shapes.Lathe(batch, surface, frame, outline, SidesFor(batch, radius))
 end
 
--- A bent piece of pipe: it starts along +Z of `at` and turns `degrees` towards +X.
-function Shapes.Elbow(batch: Batch, surface: string, at: CFrame, radius: number, bend: number, degrees: number)
-	local steps = math.max(2, math.ceil(degrees / 9 * batch.Detail))
-	local frames: { CFrame }, along: { number } = {}, {}
-	for step = 0, steps do
-		local angle = math.rad(degrees) * step / steps
-		frames[step + 1] = at * CFrame.new(bend, 0, 0) * CFrame.Angles(0, angle, 0) * CFrame.new(-bend, 0, 0)
-		along[step + 1] = angle * bend
-	end
-	Shapes.Sweep(batch, surface, frames, along, CircleOutline(radius, SidesFor(batch, radius)))
-end
-
 -- A cable through `points`, soft between them, each span hanging `sag` metres down the
 -- batch's -Y (or `down`). 8 steps a span; about 160 tris a span for a thin cable.
 function Shapes.Cable(batch: Batch, surface: string, points: { Vector3 }, radius: number, sag: number?, down: Vector3?)

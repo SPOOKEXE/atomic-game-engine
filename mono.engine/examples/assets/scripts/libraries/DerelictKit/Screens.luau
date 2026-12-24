@@ -229,9 +229,33 @@ export type ScreenOptions = {
 	Case: string?,
 }
 
+-- Puts a layout on a part.
+local function Show(part: BasePart, layout: string, options: ScreenOptions?)
+	local choice: ScreenOptions = options or {}
+	if not made then
+		made = true
+		local shader = Instance.new("ShaderScript")
+		shader.Name = "DerelictScreen"
+		shader.Source = SHADER
+		shader.Parent = Surfaces.Store
+	end
+	count += 1
+	local material = Instance.new("Material")
+	material.Name = `DerelictScreen{count}`
+	material.Shader = "DerelictScreen"
+	material:SetMaterialTexture("sheet", Sheet(layout))
+	material:SetMaterialTexture("grime", Surfaces.Grime())
+	material:SetMaterialParameter("phase", count * 0.618 % 1)
+	material:SetMaterialParameter("fault", choice.Fault or 0)
+	material:SetMaterialParameter("power", choice.Power or 3)
+	material.Parent = Surfaces.Store
+	part.Color = choice.Color or Color3.fromRGB(255, 170, 70)
+	part.MaterialInstance = material
+end
+
 -- A screen `width` by `height` in its housing, facing the +Z of `at`. The housing goes in the
 -- batch (about 400 tris), the glass is a part of its own under `parent`, which this answers:
--- put its light source in front of it, or call Set on it later. `origin` is the CFrame the
+-- put its light source in front of it. `origin` is the CFrame the
 -- batch will be placed with.
 -- Layouts: Status, Log, Traces, Radar, Alarm.
 function Screens.Screen(batch: Batch, parent: Instance, origin: CFrame, at: CFrame, width: number, height: number, layout: string, options: ScreenOptions?): Part
@@ -255,33 +279,9 @@ function Screens.Screen(batch: Batch, parent: Instance, origin: CFrame, at: CFra
 	glass.CastShadow = false
 	glass.Size = Vector3.new(width, height, 0.004)
 	glass.CFrame = origin * batch.Frame * at * CFrame.new(0, 0, 0.003)
-	Screens.Set(glass, layout, choice)
+	Show(glass, layout, choice)
 	glass.Parent = parent
 	return glass
-end
-
--- Puts a layout on a part, also on one that already shows another.
-function Screens.Set(part: BasePart, layout: string, options: ScreenOptions?)
-	local choice: ScreenOptions = options or {}
-	if not made then
-		made = true
-		local shader = Instance.new("ShaderScript")
-		shader.Name = "DerelictScreen"
-		shader.Source = SHADER
-		shader.Parent = Surfaces.Store
-	end
-	count += 1
-	local material = Instance.new("Material")
-	material.Name = `DerelictScreen{count}`
-	material.Shader = "DerelictScreen"
-	material:SetMaterialTexture("sheet", Sheet(layout))
-	material:SetMaterialTexture("grime", Surfaces.Grime())
-	material:SetMaterialParameter("phase", count * 0.618 % 1)
-	material:SetMaterialParameter("fault", choice.Fault or 0)
-	material:SetMaterialParameter("power", choice.Power or 3)
-	material.Parent = Surfaces.Store
-	part.Color = choice.Color or Color3.fromRGB(255, 170, 70)
-	part.MaterialInstance = material
 end
 
 return Screens
