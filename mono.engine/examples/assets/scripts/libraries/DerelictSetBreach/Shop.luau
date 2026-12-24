@@ -408,6 +408,10 @@ local function rack(parent: Instance, origin: CFrame, seed: number, detail: numb
 	Forms.Put(batch, parent, origin, { Scale = 0.1, Grain = 2, Name = "Rack", Shadow = casts, Tints = { Cloth = Color3.fromRGB(96, 98, 84) } })
 end
 
+-- Towards the sun for the station outside, in the world: that of space by day, but further to one
+-- side of the porthole, so that both the lit and the black half of a ring are seen from it.
+local SUN = v(-0.12, 0.72, 0.68).Unit
+
 -- The station far outside, seen through the pane: three rings on a spine, one of them torn.
 local function outside(parent: Instance, origin: CFrame)
 	local batch = Kit.Batch(0.1, 78)
@@ -437,9 +441,19 @@ local function outside(parent: Instance, origin: CFrame)
 	for _, x in { -8, -20 } do
 		Shape.Box(batch, "Solar", place * at(x, -1.8, 4), v(3.4, 0.08, 6), 0.01)
 	end
-	-- Dark enough that the sun does not wash out the side it lights, so the other side shows.
-	local DUSK = Color3.new(0.3, 0.3, 0.32)
-	Forms.Put(batch, parent, origin, { Shadow = false, Name = "Outside", Tints = { Hull = DUSK, White = DUSK, Yellow = Color3.new(0.5, 0.5, 0.6) } })
+	local lit = Forms.Sunlit(batch, origin:VectorToObjectSpace(SUN))
+	-- Its few lit windows, on both long sides.
+	for index = 0, 8 do
+		local x = -22 + index * 4.7
+		Forms.Prism(lit, "LampAmber", at(x, if index % 3 == 0 then -0.5 else 0.25, 1.15), Forms.Octagon(if index % 4 == 0 then 0.9 else 0.45, 0.32, 0.05), 0.12, 0.01)
+		Forms.Prism(lit, "LampAmber", at(x, if index % 3 == 0 then -0.5 else 0.25, -1.15) * turned(0, math.pi, 0), Forms.Octagon(if index % 4 == 0 then 0.9 else 0.45, 0.32, 0.05), 0.12, 0.01)
+	end
+	Forms.Put(lit, parent, origin, {
+		Shadow = false,
+		Name = "Outside",
+		Tints = { LampWhite = Color3.new(1, 0.95, 0.87), LampCold = Color3.new(0.62, 0.72, 0.9), LampAmber = Color3.new(1, 0.62, 0.25) },
+		Glows = { LampWhite = 0.75, LampCold = 0.14, LampAmber = 2.2 },
+	})
 end
 
 export type Shop = { Robot: Robot.Robot, Lamp: PointLight, Glass: BasePart, Lights: { Light }, AirUnit: { [string]: MeshPart } }
@@ -464,7 +478,7 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 	table.insert(jobs, function()
 		local pane = Kit.Batch(1, 70)
 		Forms.Turned(pane, "Glass", ENDWALL * at(PORT + v(0, 0, -0.12)) * turned(QUARTER, 0, 0), { PORT_RADIUS, 0, 0, 0 }, 0.001, 48)
-		Forms.Put(pane, model, origin, { Shadow = false, Name = "Pane" })
+		Forms.Clean(Forms.Put(pane, model, origin, { Shadow = false, Name = "Pane" }).Glass)
 	end)
 	for _, make in { mat, screen } do
 		table.insert(jobs, function()
@@ -599,7 +613,8 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 		light("SpotLight", WORK_AT + (WORK_ON - WORK_AT).Unit * 0.05, Color3.fromRGB(255, 214, 168), 2.7, 2.4, true, WORK_ON),
 	}
 	table.insert(jobs, function()
-		outside(model, origin * at(230, 13, 14) * turned(0, rad(112), 0) * turned(rad(-7), 0, 0))
+		-- Five degrees up from the bench: over the planet's edge, and under the rim of the porthole.
+		outside(model, origin * at(230, 21.5, 14) * turned(0, rad(112), 0) * turned(rad(-7), 0, 0))
 	end)
 
 	local robot: Robot.Robot? = nil

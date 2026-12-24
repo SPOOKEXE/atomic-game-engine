@@ -27,7 +27,7 @@ local UNSEEN = -0.5
 -- The first bay of the left wall that a camera sees.
 local FIRST_BAY = 3
 
-local Hull = { Radius = RADIUS, Axis = AXIS, Bay = BAY, Far = FAR, FootBright = { [10] = 2.6, [11] = 1 } }
+local Hull = { Radius = RADIUS, Axis = AXIS, Bay = BAY, Far = FAR, FootBright = { [10] = 3, [11] = 2.4 } }
 
 -- Colours laid over the kit's paints, as light. Fourteen years of soot and frost lie on the hull,
 -- and its frames were dark to begin with, so that the plates between them stand out.
@@ -35,16 +35,20 @@ local PALE, FRAME = Color3.new(0.62, 0.59, 0.53), Color3.new(0.3, 0.29, 0.275)
 local OCHRE, RUST, LEAD = Color3.new(0.5, 0.5, 0.9), Color3.new(0.55, 0.52, 0.6), Color3.new(0.4, 0.75, 0.8)
 -- Stains are a shade darker than what they lie on: black ones would be holes.
 local GRIME = Color3.new(0.17, 0.145, 0.115)
+-- About where the cameras of both shots stand.
+local LENS = v(0.4, 1.75, 0.3)
+-- Foil under the planet's blue light turns olive unless it starts out as copper.
+local GOLD = Color3.new(1, 0.68, 0.42)
 local WORN: { [string]: { [string]: Color3 } } = {
 	Shell = { Hull = PALE, White = PALE },
 	Frames = { White = FRAME },
-	Rags = { White = PALE, Orange = RUST, Red = LEAD, Foil = Color3.new(0.6, 0.6, 0.7) },
+	Rags = { White = PALE, Orange = RUST, Red = LEAD, Foil = GOLD, Cloth = Color3.new(0.55, 0.53, 0.5) },
 	Lining = { White = PALE, Hull = PALE, Orange = RUST, Red = LEAD, Yellow = OCHRE, InkOrange = GRIME },
 	Deck = { White = PALE, Hull = Color3.new(0.25, 0.245, 0.235), Yellow = OCHRE, Red = LEAD, Hazard = Color3.new(0.5, 0.5, 0.6) },
 	Tread = { White = Color3.new(0.4, 0.385, 0.36), Hazard = Color3.new(0.5, 0.5, 0.6), InkOrange = Color3.new(0.095, 0.082, 0.067) },
 	Near = { White = PALE, Orange = RUST, Red = LEAD, Yellow = OCHRE },
 }
-Hull.Worn = WORN
+Hull.Worn, Hull.Lens = WORN, LENS
 
 -- A place on the hull: degrees round, metres along, metres in from the skin.
 local function on(degrees: number, z: number, inwards: number): Vector3
@@ -276,8 +280,8 @@ local function frames(batch: Batch, dressed: Batch)
 				Forms.Shard(dressed, "White", "Burnt", at(tip + Forms.Anywhere(random) * 0.2) * turned(random:NextNumber(0, 6), random:NextNumber(0, 6), 0), random:NextNumber(0.25, 0.55), random:NextNumber(0.15, 0.3), 0.012)
 			end
 			Forms.Wires(dressed, "Rubber", tip, v(0.4, -1, 0.2), 0.9, 0.7, 5, 0.006, "Copper")
-			if index % 3 == 1 then
-				Forms.Crumple(dressed, "Foil", at(tip) * turned(0, random:NextNumber(0, 6), math.pi), 0.5, 0.6, 0.05)
+			if index % 6 == 4 then
+				Forms.Blanket(dressed, Forms.Facing(tip, LENS, 0.6, 0.2), 0.9, 1.3)
 			end
 		else
 			frame(batch, z, 70, 430)
@@ -656,9 +660,10 @@ local function ledge(batch: Batch, dressed: Batch)
 	dressed.Detail = 1
 	for index = 0, 1 do
 		local z = LEDGE_FAR + 0.3 + index * 0.95
-		Forms.Crumple(dressed, "Foil", at(LEDGE_RIGHT - 0.1, -0.06, z) * turned(0, random:NextNumber(-0.5, 0.5), 0) * turned(0, 0, -math.pi / 2 - random:NextNumber(0, 0.9)), 0.55, random:NextNumber(0.3, 0.6), 0.05)
 		Forms.Wires(dressed, "Rubber", v(LEDGE_RIGHT - 0.05, -0.05, z), v(1, 0.35, 0), 0.8, 0.9, 4, 0.005, "Copper")
 	end
+	-- A length of insulation that slid half over the edge.
+	Forms.Blanket(dressed, at(LEDGE_RIGHT - 0.35, 0.06, LEDGE_FAR + 0.75) * turned(0, math.pi / 2 - 0.45, 0) * turned(-1.0, 0, 0), 0.85, 1.0)
 	-- The thick red bundle that lies over the plates and goes off the edge.
 	dressed.Detail = 0.5
 	for strand = 0, 8 do
@@ -719,9 +724,10 @@ local function litter(batch: Batch, dressed: Batch)
 		Forms.Shard(dressed, "White", "Burnt", place, one[3], one[3] * random:NextNumber(0.4, 0.8), 0.012)
 	end
 	for _, one in { { -0.6, -5.9 }, { 0.45, -10.2 }, { -0.75, -10.7 } } do
-		Forms.Crumple(dressed, "Foil", at(one[1], 0.02, one[2]) * turned(0, random:NextNumber(0, 6), 0) * turned(-1.2, 0, 0), 0.42, 0.4, 0.07)
 		Forms.Wires(dressed, "Rubber", v(one[1], 0.05, one[2]), v(0.2, 0.5, 0.3), 0.5, 0.9, 4, 0.006, "Copper")
 	end
+	-- Insulation off the wall, in a heap against its foot.
+	Forms.Blanket(dressed, at(-1.12, 0.5, -10.4) * turned(0, 1.1, 0) * turned(-0.55, 0, 0.2), 1.1, 0.9)
 	dressed.Detail = 1
 	-- The work light: a box on two feet, two round-cornered lamps deep in it behind a grille,
 	-- and a hood. Bars and gaps are wide enough to be seen from eight metres.
@@ -805,7 +811,9 @@ end
 
 -- A torn length of hull seen from far off: curved plate, three frames and what hung on them.
 -- Its middle is at the origin, the inside of the curve faces +Z.
-function Hull.Torn(batch: Batch)
+--
+-- @param eye Where it is seen from, in its own frame: its gold side is turned that way.
+function Hull.Torn(batch: Batch, eye: Vector3)
 	local random = batch.Random
 	local function bent(x: number, y: number, inwards: number): Vector3
 		local angle = (y - 0.5) * 1.25
@@ -830,8 +838,10 @@ function Hull.Torn(batch: Batch)
 	for _, one in { { 0.24, 0.02 }, { 0.5, 1 }, { 0.74, 0.03 }, { 0.95, 0.5 } } do
 		local tip = bent(one[1], one[2], 0.15)
 		Forms.Wires(batch, "Rubber", tip, v(random:NextNumber(-1, 1), 1, 0.4), 1.6, 0.8, 4, 0.014)
-		Forms.Crumple(batch, "Foil", at(tip) * turned(random:NextNumber(0, 6), 0, random:NextNumber(0, 6)), 0.8, 0.9, 0.1)
 	end
+	-- What lined it: one long sheet that still hangs on a frame, and a short one.
+	Forms.Blanket(batch, Forms.Facing(bent(0.3, 0.86, 0.3), eye, 0.6, 0.5), 1.25, 1.6)
+	Forms.Blanket(batch, Forms.Facing(bent(0.72, 0.2, 0.3), eye, -0.6, 0.9), 0.9, 1.0)
 end
 
 -- What stands close to the lens of shot 11 alone, right of the astronaut: a tongue of hull
@@ -884,7 +894,6 @@ local function nearWreck(batch: Batch)
 		Forms.Chip(batch, if index % 3 == 0 then "Burnt" else "Metal", v(1.12, 1.03, -0.1):Lerp(v(1.44, 1.03, -1.5), t), v(-0.223, 0, 0.975), v(-0.8, random:NextNumber(-0.2, 1.2), -0.18).Unit, 0.0265, random:NextNumber(0.04, 0.14), random:NextNumber(0.4, 1.1))
 	end
 	Forms.Wires(batch, "Rubber", v(0.72, 1.0, -2.02), v(0.2, 1, -0.4), 0.45, 0.8, 5, 0.004, "Copper")
-	Forms.Crumple(batch, "Foil", at(2.45, -0.05, -3.9) * turned(0, 1.2, 0.3), 0.32, 0.3, 0.05)
 end
 
 -- Cables, ducts and loops under the ceiling on the left, some of them down.
@@ -937,17 +946,18 @@ local function lobby(batch: Batch)
 	Shape.Box(batch, "DiamondPlate", at(AXIS.X, -0.03, FAR + 1.6), v(7.2, 0.05, 3.2), 0.01)
 end
 
--- The bays whose foot lamp is dead.
-local DEAD: { [number]: boolean } = { [11] = true, [16] = true }
+-- The bays whose foot lamp burns: every other one, so that dark deck lies between their pools.
+local LIT: { [number]: boolean } = { [4] = true, [6] = true, [8] = true, [10] = true, [12] = true, [14] = true, [17] = true }
 -- The bays whose lamp also lights what is round it, by shot. The film may burn 16 lamps at
--- once, so each shot has those it sees and the rest only glow.
-local BURNS: { [number]: { number } } = { [10] = { 5, 8, 9, 10, 12, 14, 17 }, [11] = { 3, 4, 6, 7 } }
+-- once, so each shot has those it sees and the rest only glow. The third is out of the picture of 11
+-- and lights the face of the crate.
+local BURNS: { [number]: { number } } = { [10] = { 4, 6, 8, 10, 12, 14, 17 }, [11] = { 3, 4, 6, 8 } }
 -- The same for the lamps on the right wall past the tear, counted from there.
 local FAR_BURNS: { [number]: { number } } = { [10] = {}, [11] = { 1, 2, 4, 6 } }
 -- Past this one the tubes are dead: from the walkway they lie one behind the other, and
 -- together burn a hole in the picture.
 local FAR_LIT = 2
-local AMBER = Color3.fromRGB(255, 166, 90)
+local AMBER = Color3.new(1, 0.56, 0.25)
 
 -- A lamp of the hull and the one shot it burns in, or none for both.
 export type Lamp = { Light: Light, Shot: number? }
@@ -978,8 +988,8 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 		lining.Detail = if index < FIRST_BAY then 0.3 elseif z > -14 then 0.5 else 0.3
 		bay(lining, index, z, z - BAY)
 		local foot = v(WALK_LEFT + 0.1, 0, z - BAY / 2)
-		footLamp(lining, at(foot), not DEAD[index])
-		feet[index] = foot + v(0.35, 0.35, 0)
+		footLamp(lining, at(foot), LIT[index] == true)
+		feet[index] = foot + v(0.24, 0.22, 0)
 		if z <= TEAR_END then
 			past += 1
 			lining.Detail = 0.5
@@ -1033,7 +1043,7 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	end
 	for shot, bays in BURNS do
 		for order, number in bays do
-			local light = lamp(shot, feet[number], AMBER, Hull.FootBright[shot], 4.2)
+			local light = lamp(shot, feet[number], AMBER, Hull.FootBright[shot], if shot == 10 then 2.8 else 2.3)
 			if order == 2 then
 				table.insert(lamps.Loose, light)
 			end
@@ -1056,7 +1066,7 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	-- What the far wreck of shot 11 catches.
 	lamp(11, v(10.5, 5.5, -5), Color3.fromRGB(190, 214, 255), 14, 11)
 	-- A work light on the ribs behind the camera, for the crate and whoever moves it.
-	spot(10, v(-0.45, 3.55, 1.95), v(2.0, 0.6, -2), Color3.fromRGB(255, 214, 172), 64, 6, 9, false)
+	spot(10, v(-0.45, 3.55, 1.95), v(2.0, 0.6, -2), Color3.new(1, 0.72, 0.46), 64, 2.2, 9, false)
 	-- What the planet throws up through the tear: the blue edge on suit, crate and ribs.
 	spot(nil, v(8.5, -0.6, -5.5), v(0.8, 1.6, -4.5), Color3.fromRGB(116, 164, 255), 74, 45, 16, true)
 	return lamps

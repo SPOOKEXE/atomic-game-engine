@@ -206,19 +206,23 @@ function Forms.Sooty(batch: Batch, surface: string, patch: Patch, u0: number, v0
 end
 
 -- A blot of ink with a soft uneven outline, for soot, scorch and spilt oil. 14 tris.
-function Forms.Stain(batch: Batch, ink: string, patch: Patch, u: number, w: number, wide: number, high: number)
+--
+-- @param lift How far it lies off the patch, 0.0012 unless said.
+-- @param rough How ragged its outline is, 0.12 unless said; 0.4 is flaked paint.
+function Forms.Stain(batch: Batch, ink: string, patch: Patch, u: number, w: number, wide: number, high: number, lift: number?, rough: number?)
 	local random = batch.Random
 	Kit.Piece(batch)
 	local bag = Mesh.Bag(batch, ink)
 	local function put(x: number, y: number): number
-		local place = batch.Frame * patch.At(math.clamp(x, 0, patch.Width), math.clamp(y, 0, patch.Height), 0.0012)
+		local place = batch.Frame * patch.At(math.clamp(x, 0, patch.Width), math.clamp(y, 0, patch.Height), lift or 0.0012)
 		return Mesh.Vertex(bag, place.Position, place.ZVector, x, y, batch.Seed, 0, 0)
 	end
 	local middle = put(u, w)
+	local shake = rough or 0.12
 	local lean, waist = random:NextNumber(0, 6), random:NextNumber(0.1, 0.3)
 	for step = 0, 13 do
 		local angle = step / 14 * math.pi * 2
-		local reach = (0.75 + waist * math.sin(angle * 2 + lean) + random:NextNumber(-0.12, 0.12)) / 2
+		local reach = (0.75 + waist * math.sin(angle * 2 + lean) + random:NextNumber(-shake, shake)) / 2
 		put(u + math.cos(angle) * reach * wide, w + math.sin(angle) * reach * high)
 	end
 	for step = 0, 13 do
@@ -559,6 +563,65 @@ function Forms.Crumple(batch: Batch, surface: string, at: CFrame, wide: number, 
 		local h = (ridge + fine * 0.4) * deep * (0.3 + y)
 		return at:PointToWorldSpace(v((x - 0.5) * wide * (1 - 0.3 * y) + fine * deep * 0.3, y * tall * ragged[column], h + curl * y * y * tall * 0.6))
 	end, 0.002, nil)
+end
+
+-- A torn sheet of the hull's insulation that hangs from the top edge of `at`: gold foil on one
+-- side, which looks along +Z, grey felt on the other, in deep folds that open towards its loose
+-- end.
+function Forms.Blanket(batch: Batch, at: CFrame, wide: number, tall: number)
+	local random = batch.Random
+	local offset, curl = random:NextNumber(0, 40), random:NextNumber(0.25, 0.6) * (if random:NextNumber() < 0.5 then -1 else 1)
+	Forms.Rag(batch, "Cloth", "Foil", 15, 9, function(x: number, y: number): Vector3
+		-- Folds gather the sheet as they deepen, so its outline is never the plate it was cut from.
+		local deep = 0.3 + 0.7 * y
+		local turn = x * 13 + offset + math.sin(y * 3 + offset) * 0.9
+		local gather = (x - 0.5) * (1 - 0.35 * y) + math.cos(turn) * 0.035 * deep
+		return at:PointToWorldSpace(v((gather + 0.16 * y * y * curl) * wide, -y * tall * (1 - 0.12 * y), (math.sin(turn) * 0.14 * deep + curl * y * y * 0.7) * wide))
+	end, 0.008, 0.8, 0.075 * wide)
+end
+
+-- A frame at `place` whose +Z looks towards `eye`, turned `aside` radians past it.
+function Forms.Facing(place: Vector3, eye: Vector3, aside: number, roll: number): CFrame
+	return CFrame.lookAt(place, eye) * CFrame.Angles(0, math.pi + aside, 0) * CFrame.Angles(0, 0, roll)
+end
+
+-- Glass that is all but clean: the kit's own carries dust, which a lamp beside it turns into a
+-- brown veil over whatever is dark behind.
+function Forms.Clean(pane: MeshPart)
+	pane.Color = Color3.new(0.004, 0.005, 0.006)
+	pane:SetMaterialParameter("dirt", 0.012)
+	pane:SetMaterialParameter("body", 0.015)
+end
+
+-- What the sun makes of a batch far off in space: every face is lit, half lit or black by where it
+-- looks. For things seen from a room, whose own weak sun and ambient light would paint them grey.
+--
+-- @param sun Towards the sun, in the batch's own frame.
+function Forms.Sunlit(batch: Batch, sun: Vector3): Batch
+	local lit = Kit.Batch(1, 1)
+	for name, bag in batch.Bags do
+		-- Dark metal and cells of the sun's wing stay a step darker than paint.
+		local dull = name == "Metal" or name == "Solar"
+		for corner = 0, bag.IndexCount - 3, 3 do
+			local places: { Vector3 } = {}
+			local normal = Vector3.zero
+			for step = 0, 2 do
+				local from = buffer.readu32(bag.Indices, (corner + step) * 4) * 48
+				table.insert(places, v(buffer.readf32(bag.Vertices, from), buffer.readf32(bag.Vertices, from + 4), buffer.readf32(bag.Vertices, from + 8)))
+				normal += v(buffer.readf32(bag.Vertices, from + 12), buffer.readf32(bag.Vertices, from + 16), buffer.readf32(bag.Vertices, from + 20))
+			end
+			normal = if normal.Magnitude > 1e-9 then normal.Unit else Vector3.yAxis
+			local share = normal:Dot(sun)
+			local bright = share > 0.5 and not dull
+			local into = Mesh.Bag(lit, if bright then "LampWhite" elseif share > 0.12 then "LampCold" else "Black")
+			local first = into.VertexCount
+			for _, place in places do
+				Mesh.Vertex(into, place, normal, place.X, place.Y, 0, 0, 0)
+			end
+			Mesh.Triangle(into, first, first + 1, first + 2)
+		end
+	end
+	return lit
 end
 
 -- Loose wires that leave `from` about `way` and curl. About 120 tris each.
