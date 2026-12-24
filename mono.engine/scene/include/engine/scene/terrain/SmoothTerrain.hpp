@@ -104,6 +104,9 @@ namespace engine::scene {
 		// Metres from the eye at which it starts to show, for what stands on the
 		// ground near by and is only a colour far off, such as a forest.
 		float From = 0.0f;
+		// Metres between the crowns of the wood that a layer with `From` stands
+		// for, or zero for an even cover.
+		float CrownSize = 0.0f;
 		// Which layer it is, which is what a painted corner stores.
 		uint8_t Index = 0;
 		// Off leaves the layer to brushes and scripts.

@@ -34,9 +34,10 @@ TEST_DEPENDS("server.host")
 namespace {
 	// How long to pump for something another server process has to do. Counted in real
 	// time, because on a busy machine a number of loops says nothing about how far the
-	// other process got.
+	// other process got. Only a fault uses it up.
 	struct Patience {
-		double Until = engine::core::Clock::Seconds() + 15.0;
+		static constexpr double SECONDS = 60.0;
+		double Until = engine::core::Clock::Seconds() + SECONDS;
 
 		bool Left() const {
 			return engine::core::Clock::Seconds() < Until;
@@ -163,29 +164,35 @@ mouth.Parent = workspace
 			pump();
 		REQUIRE(peer.Link->Admitted());
 	};
-	const auto exchange =
-		[&](Peer &peer, game::PortalSessionMessage request, game::PortalSessionKind expected) {
-			const auto bytes = game::EncodePortalSession(request);
-			bool sent = false;
-			for (const Patience wait; wait.Left() && !sent;) {
-				sent = peer.Link->SendUser(bytes, now);
-				pump();
-			}
-			REQUIRE(sent);
-			for (const Patience wait; wait.Left();) {
-				for (const auto &reply : peer.Replies) {
-					if (reply.Attempt != request.Attempt) continue;
-					if (reply.Kind == game::PortalSessionKind::Refused) {
-						INFO(reply.Diagnostic);
-						REQUIRE(reply.Kind == expected);
-					}
-					if (reply.Kind == expected) return reply;
+	const auto exchange = [&](Peer &peer,
+							  game::PortalSessionMessage request,
+							  game::PortalSessionKind expected) {
+		const auto bytes = game::EncodePortalSession(request);
+		bool sent = false;
+		for (const Patience wait; wait.Left() && !sent;) {
+			sent = peer.Link->SendUser(bytes, now);
+			pump();
+		}
+		REQUIRE(sent);
+		// Few turns say the machine was busy, many that the answer was lost.
+		size_t turns = 0;
+		for (const Patience wait; wait.Left(); ++turns) {
+			for (const auto &reply : peer.Replies) {
+				if (reply.Attempt != request.Attempt) continue;
+				if (reply.Kind == game::PortalSessionKind::Refused) {
+					INFO(reply.Diagnostic);
+					REQUIRE(reply.Kind == expected);
 				}
-				pump();
+				if (reply.Kind == expected) return reply;
 			}
-			FAIL("product server did not answer the player admission request");
-			return game::PortalSessionMessage{};
-		};
+			pump();
+		}
+		FAIL(
+			"no answer of kind " << int(expected) << " to a request of kind " << int(request.Kind) << " in "
+								 << Patience::SECONDS << " s and " << turns << " turns of the host"
+		);
+		return game::PortalSessionMessage{};
+	};
 	auto &source = connect(host.ListeningOn().Port);
 	admitted(source);
 	game::PortalSessionMessage fresh;

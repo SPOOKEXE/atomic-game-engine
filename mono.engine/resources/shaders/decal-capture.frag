@@ -49,9 +49,9 @@ void main() {
 	if (NothingDrawn(depth)) discard;
 	vec3 point = PointAt(gl_FragCoord.xy, depth);
 	vec3 local = DecalLocal(row, point, pass.Eye.xyz);
-	if (!DecalReaches(local)) discard;
-	if (pass.Eye.w > 0.5 && !DecalTakes(row, uint(texelFetch(receiverMask, texel, 0).r * 255.0 + 0.5)))
+	if (pass.Eye.w > 0.5 && !DecalTakes(row, uint(texelFetch(receiverMask, texel, 0).r * 255.0 + 0.5), local))
 		discard;
+	if (!DecalReaches(local)) discard;
 
 	vec3 across = cross(StepAlong(texel, ivec2(1, 0), point), StepAlong(texel, ivec2(0, 1), point));
 	float size = length(across);

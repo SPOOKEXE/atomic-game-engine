@@ -365,6 +365,7 @@ TEST_CASE("ground from a file or the wire keeps to what a script may set", "[sce
 		sent.SlopeBlend = -1.0f;
 		sent.HeightBlend = 1.0e30f;
 		sent.From = -5.0f;
+		sent.CrownSize = 1.0e30f;
 		sent.TileSize = 0.0f;
 		sent.Material = core::Name("rock.amaterial");
 		sent.Index = 250;
@@ -385,6 +386,7 @@ TEST_CASE("ground from a file or the wire keeps to what a script may set", "[sce
 		CHECK(got.SlopeBlend == 0.0f);
 		CHECK(got.HeightBlend == 100000.0f);
 		CHECK(got.From == 0.0f);
+		CHECK(got.CrownSize == 1024.0f);
 		CHECK(got.TileSize == 0.05f);
 		CHECK(got.Material == sent.Material);
 		CHECK(got.Index == MAXIMUM_TERRAIN_LAYERS - 1);

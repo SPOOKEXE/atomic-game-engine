@@ -25,12 +25,15 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <functional>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <set>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -40,6 +43,17 @@ namespace shard_rig {
 	using engine::ecs::Store;
 	using namespace engine;
 	using namespace engine::world;
+
+	// What a town's functions use in place of `REQUIRE`. They run on the threads of
+	// two hosts at once, and Catch's assertions abort when two threads make one.
+	inline void Need(bool held, std::string_view what) {
+		if (held) return;
+		std::cerr << "shard rig: not held: " << what << '\n';
+		std::abort();
+	}
+	template <class T> void Set(Store &store, Entity row, std::string_view property, const T &value) {
+		Need(store.SetProperty(row, Name(property), &value, sizeof(T)), property);
+	}
 
 	// One body as one shard ticked it.
 	struct Seen {

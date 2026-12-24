@@ -2324,7 +2324,8 @@ namespace engine::render {
 		// names, not the possibly larger target.
 		const uint32_t sceneWidth = std::min(Prepared.SceneWidth, target.Width);
 		const uint32_t sceneHeight = std::min(Prepared.SceneHeight, target.Height);
-		if (!State->EnsureFogMedium(*Prepared.Pbr, (sceneWidth + 1) / 2, (sceneHeight + 1) / 2)) return false;
+		if (!State->EnsureLightImage(Prepared.Pbr->FogMedium, (sceneWidth + 1) / 2, (sceneHeight + 1) / 2))
+			return false;
 		const auto &medium = Prepared.Pbr->FogMedium;
 		ReadLocalShadows(context);
 		EnterNamedPass(context.Name);
@@ -2484,43 +2485,6 @@ namespace engine::render {
 		auto history = context;
 		if (passCount == 1) history.Writes = std::span<const graph::ResourceId>(&targetId, 1);
 		StageHistoryWrites(history, Live.Command);
-		return true;
-	}
-
-	bool ViewRecording::RecordNodeBloom(const graph::RunContext &context) {
-		if (context.Reads.size() != 1 || context.Writes.size() != 1) return false;
-		const Impl::NamedTexture source = GraphTexture(context.Reads.front(), context, false);
-		const Impl::NamedTexture target = GraphTexture(context.Writes.front(), context, true);
-		if (!source.IsValid() || !target.IsValid() || !HoldsLight(source.Format) ||
-			!HoldsLight(target.Format) || source.Width != target.Width || source.Height != target.Height)
-			return false;
-
-		if (State->BloomIntensity <= 0.0f || State->BloomRadius <= 0.0f)
-			return ClearImage(context.Name, target, SDL_FColor{});
-		if (!State->EnsureFullscreen(State->BloomPipeline, "bloom.frag", 1, 1, std::array{target.Format}))
-			return false;
-
-		const BloomUniforms uniforms{
-			.Settings = glm::vec4{State->BloomIntensity, State->BloomThreshold, State->BloomRadius, 0.0f},
-			.Target = glm::vec4{
-				static_cast<float>(target.Width),
-				static_cast<float>(target.Height),
-				1.0f / static_cast<float>(target.Width),
-				1.0f / static_cast<float>(target.Height),
-			},
-		};
-		const std::array bindings{SDL_GPUTextureSamplerBinding{source.Texture, Live.Sampler}};
-		Fullscreen(
-			context.Name,
-			State->BloomPipeline,
-			target,
-			bindings,
-			nullptr,
-			nullptr,
-			SDL_FColor{},
-			&uniforms,
-			sizeof(uniforms)
-		);
 		return true;
 	}
 

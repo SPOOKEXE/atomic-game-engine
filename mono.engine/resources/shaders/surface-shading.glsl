@@ -1,5 +1,6 @@
 #include "reveal.glsl"
 #include "udim.glsl"
+#include "fog.glsl"
 
 layout(location = 0) in vec3 inNormal;
 layout(location = 1) in vec4 inColour;
@@ -217,8 +218,7 @@ vec3 Encode(vec3 lit) {
 }
 
 float FogFactor() {
-	float interval = max(lighting.Fog.y - lighting.Fog.x, 0.0001);
-	return clamp((distance(inWorldPosition, lighting.Eye.xyz) - lighting.Fog.x) / interval, 0.0, 1.0);
+	return FogShare(lighting.Fog.xy, distance(inWorldPosition, lighting.Eye.xyz));
 }
 
 #include "surface-effect.glsl"

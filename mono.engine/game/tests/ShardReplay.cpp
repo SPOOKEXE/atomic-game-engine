@@ -41,10 +41,6 @@ namespace {
 	constexpr int CRATES = 12;
 	constexpr CellUnit SHED{7, 0, 0};
 
-	template <class T> void Set(Store &store, Entity row, std::string_view property, const T &value) {
-		REQUIRE(store.SetProperty(row, Name(property), &value, sizeof(T)));
-	}
-
 	void BuildTown(Store &store) {
 		scene::RegisterSceneComponents();
 		scene::RegisterSceneClasses();
@@ -74,7 +70,7 @@ namespace {
 		lease.Centre = {0.0f, 5.0f, 5.0f};
 		lease.HalfExtent = {35.0f, 5.0f, 5.0f};
 		lease.Needs = world::CellNeed::Simulation;
-		REQUIRE(scene::TakeStreamingLease(store, lease, 600.0f) != 0);
+		Need(scene::TakeStreamingLease(store, lease, 600.0f) != 0, "a lease");
 	}
 
 	// To and fro over the border between two walls.

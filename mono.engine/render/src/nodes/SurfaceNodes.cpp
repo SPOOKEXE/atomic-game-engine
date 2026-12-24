@@ -553,7 +553,8 @@ namespace engine::render {
 					{.Depth = target.Depth,
 					 .Area = {int(cornerX), int(cornerY), int(entry.Width), int(entry.Height)},
 					 .ViewProjection = entry.Matrices.ViewProjection,
-					 .TagFilter = filter},
+					 .TagFilter = filter,
+					 .GroundLook = size_t(&entry - captures.Entries.data())},
 				.Colour = target.Colour,
 				.Viewer = seen
 			};

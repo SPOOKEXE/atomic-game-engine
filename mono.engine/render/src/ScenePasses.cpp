@@ -12,6 +12,7 @@
 // before v0.15, so every bug in one was available to the other.
 
 #include "DisplayColour.hpp"
+#include "FogRange.hpp"
 #include "SceneDepth.hpp"
 #include "SsaoSettings.hpp"
 #include "capture/ViewRecording.hpp"
@@ -638,8 +639,11 @@ namespace engine::render {
 			WorkingFromDisplay(worldLighting.FogColor.B),
 			1.0f,
 		};
-		lighting.Fog =
-			glm::vec4{worldLighting.FogStart + viewer.Back, worldLighting.FogEnd + viewer.Back, 0.0f, 0.0f};
+		lighting.Fog = glm::vec4{
+			FogRangeOf(worldLighting.FogStart, worldLighting.FogEnd, worldLighting.HazeDistance, viewer.Back),
+			0.0f,
+			0.0f
+		};
 		lighting.Eye = glm::vec4{viewer.Position.X, viewer.Position.Y, viewer.Position.Z, 0.0f};
 		lighting.RenderFeatures = glm::uvec4{
 			SupportedRenderFeatures(State->Caps),

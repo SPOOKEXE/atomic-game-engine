@@ -3,6 +3,7 @@
 #include "projection.glsl"
 #include "ambient-lighting.glsl"
 #include "surface-planes.glsl"
+#include "fog.glsl"
 layout(location = 0) in vec2 inUv;
 layout(location = 0) out vec4 outResponse;
 layout(set = 2, binding = 0) uniform sampler2D albedoImage;
@@ -38,8 +39,7 @@ void main() {
     vec3 albedo = texture(albedoImage, geometryUv).rgb;
     vec3 material = texture(materialImage, geometryUv).rgb;
     vec3 world = WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, pass.Fog.zw, inUv, depth);
-    float fog = clamp((distance(world, pass.Eye.xyz) - pass.Fog.x) /
-                      max(pass.Fog.y - pass.Fog.x, 0.0001), 0.0, 1.0);
+    float fog = FogShare(pass.Fog.xy, distance(world, pass.Eye.xyz));
     outResponse.rgb = AmbientRadiance(albedo, SurfaceMetalness(packed.a, material.g), normal,
                                      pass.Ambient.rgb, pass.OutdoorAmbient.rgb, material.b) * (1.0 - fog);
 }

@@ -7,6 +7,7 @@
 // a value to forget to publish.
 
 #include "DisplayColour.hpp"
+#include "FogRange.hpp"
 #include "SceneDepth.hpp"
 #include "bodies/BodyField.hpp"
 #include "capture/ViewPreparation.hpp"
@@ -1761,8 +1762,9 @@ namespace engine::render {
 			1.0f,
 		};
 		const glm::vec2 middle = LensMiddle(Prepared.Matrices.ViewProjection);
-		Prepared.Uniforms.Fog =
-			glm::vec4{State->FogStart + viewer.Back, State->FogEnd + viewer.Back, middle.x, middle.y};
+		Prepared.Uniforms.Fog = glm::vec4{
+			FogRangeOf(State->FogStart, State->FogEnd, State->HazeDistance, viewer.Back), middle.x, middle.y
+		};
 		const bool plantsCast = State->Foliage != nullptr && (State->Foliage->Draws(FoliageEye::SunNear) ||
 															  State->Foliage->Draws(FoliageEye::SunFar));
 		// The maps have the plants around the eye, or around what a camera with parallel
