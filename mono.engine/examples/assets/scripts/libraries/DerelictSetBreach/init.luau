@@ -380,11 +380,13 @@ local BREACH: Types.SetModule = {
 		{
 			Id = 13, Seconds = 5, Look = "Workbench",
 			Keys = {
-				-- The eyes of the astronaut, just ahead of the visor. Sharp on the robot until the arm is up.
-				key(SHOP, 0, READ:PointToWorldSpace(v(0.05, 0.6, -0.15)), READ:PointToWorldSpace(v(0.01, 0.495, -0.6)), 48, 0, 1.1),
-				key(SHOP, 0.2, READ:PointToWorldSpace(v(0.05, 0.598, -0.154)), READ:PointToWorldSpace(v(0.01, 0.494, -0.6)), 48, 0, 0.8),
-				key(SHOP, 0.34, READ:PointToWorldSpace(v(0.05, 0.5965, -0.157)), READ:PointToWorldSpace(v(0.01, 0.4933, -0.6)), 48, 0, 0.36),
-				key(SHOP, 1, READ:PointToWorldSpace(v(0.05, 0.59, -0.17)), READ:PointToWorldSpace(v(0.01, 0.49, -0.6)), 48, 0, 0.33),
+				-- The eyes of the astronaut, just ahead of the visor, with the whole wrist unit in the
+				-- picture. Sharp on the robot until the arm is up, then from the glass, 0.18 away, to the hand.
+				key(SHOP, 0, READ:PointToWorldSpace(v(0.045, 0.6, -0.135)), READ:PointToWorldSpace(v(0.005, 0.506, -0.6)), 57, 0, 1.1),
+				key(SHOP, 0.2, READ:PointToWorldSpace(v(0.045, 0.6, -0.138)), READ:PointToWorldSpace(v(0.005, 0.5054, -0.6)), 57, 0, 0.7),
+				key(SHOP, 0.34, READ:PointToWorldSpace(v(0.045, 0.6, -0.14)), READ:PointToWorldSpace(v(0.005, 0.505, -0.6)), 57, 0, 0.25),
+				key(SHOP, 0.5, READ:PointToWorldSpace(v(0.045, 0.6, -0.1425)), READ:PointToWorldSpace(v(0.005, 0.5045, -0.6)), 57, 0, 0.2),
+				key(SHOP, 1, READ:PointToWorldSpace(v(0.045, 0.6, -0.15)), READ:PointToWorldSpace(v(0.005, 0.503, -0.6)), 57, 0, 0.2),
 			},
 			Cues = { { At = 0, Clip = "ReadWrist", From = SHOP * READ } },
 		},
