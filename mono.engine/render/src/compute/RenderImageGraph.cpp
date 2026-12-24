@@ -582,7 +582,7 @@ namespace engine::render {
 		}
 		const auto now = std::chrono::steady_clock::now();
 		std::erase_if(Scratches, [&](const Scratch &scratch) {
-			if (now - scratch.Used < JOB_IDLE) return false;
+			if (now - scratch.Used < Bound.Idle) return false;
 			imagegraph_gpu_detail::Release(device, scratch.Texture, scratch.Image.Extent.Bytes, *this);
 			return true;
 		});
@@ -643,14 +643,14 @@ namespace engine::render {
 		SDL_GPUDevice *device, const ImageGraphGpuDocument &keep, size_t wanted
 	) {
 		const auto fits = [&] {
-			return Profile.ResidentBytes <= imagegraph::Limits::MaximumRetainedBytes &&
-				   wanted <= imagegraph::Limits::MaximumRetainedBytes - Profile.ResidentBytes;
+			return Profile.ResidentBytes <= Bound.Resident &&
+				   wanted <= Bound.Resident - Profile.ResidentBytes;
 		};
 		if (fits()) return;
 		const auto now = std::chrono::steady_clock::now();
 		std::vector<std::pair<uint64_t, ImageGraphGpuDocument *>> resting;
 		for (auto &[key, graph] : Documents) {
-			if (&graph == &keep || now - graph.Changed < JOB_IDLE) continue;
+			if (&graph == &keep || now - graph.Changed < Bound.Idle) continue;
 			if (std::any_of(graph.Nodes.begin(), graph.Nodes.end(), [](const auto &node) {
 					return node.Texture != nullptr;
 				}))
@@ -900,14 +900,14 @@ namespace engine::render {
 		const auto now = std::chrono::steady_clock::now();
 		const auto fail = [&](std::string_view node, std::string_view message) {
 			state.AbandonJob(Device);
-			state.JobRetryAt = now + ImageGraphGpuState::JOB_IDLE;
+			state.JobRetryAt = now + state.Bound.Idle;
 			Refuse(diagnostic, node, message);
 			return ImageGraphEvaluation::Refused;
 		};
 		const bool mine = job.Graph == &graph && job.Published == request.Published;
 		if (mine) job.Touched = now;
 		if (job.Graph && !mine) {
-			if (now - job.Touched < ImageGraphGpuState::JOB_IDLE) return ImageGraphEvaluation::Pending;
+			if (now - job.Touched < state.Bound.Idle) return ImageGraphEvaluation::Pending;
 			state.AbandonJob(Device);
 		}
 		if (state.JobFence) {
@@ -975,7 +975,7 @@ namespace engine::render {
 			SDL_CancelGPUCommandBuffer(command);
 			return fail(node, message);
 		};
-		uint64_t budget = ImageGraphGpuState::JOB_SLICE_WORK, dispatches = 0;
+		uint64_t budget = state.Bound.SliceWork, dispatches = 0;
 		while (budget > 0 && job.Position < job.Execution.Order.size()) {
 			const size_t index = job.Execution.Order[job.Position];
 			const auto &node = graph.Document.Nodes[index];
@@ -1415,11 +1415,11 @@ namespace engine::render {
 			}
 			// A graph that keeps changing stays resident and redraws only its moving cone, rather
 			// than being sliced from nothing every frame, while a still one holds the budget.
-			if (execution.PixelWork <= ImageGraphGpuState::RESIDENT_WORK)
+			if (execution.PixelWork <= state.Bound.ResidentWork)
 				state.EvictResting(State->Device, graph, newBytes);
-			if (execution.PixelWork > ImageGraphGpuState::RESIDENT_WORK ||
-				state.Profile.ResidentBytes > imagegraph::Limits::MaximumRetainedBytes ||
-				newBytes > imagegraph::Limits::MaximumRetainedBytes - state.Profile.ResidentBytes) {
+			if (execution.PixelWork > state.Bound.ResidentWork ||
+				state.Profile.ResidentBytes > state.Bound.Resident ||
+				newBytes > state.Bound.Resident - state.Profile.ResidentBytes) {
 				const uint64_t signature = Fold(publicationSignature, executionSignature);
 				const auto result = State->AdvanceImageGraphJob(
 					{graph, publishedTexture, signature, publicationSignature, outputIndex},

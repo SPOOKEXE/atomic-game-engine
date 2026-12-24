@@ -1,4 +1,6 @@
 #include "../RenderFixture.hpp"
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
 #include "resources/TextureBand.hpp"
 
 #include <engine/assets/Texture.hpp>
@@ -838,7 +840,7 @@ TEST_CASE(
 
 namespace {
 	// CPU reference for a document with no sources, published as linear RGBA8.
-	assets::TextureData Reference(const imagegraph::Document &document) {
+	assets::TextureData OnProcessor(const imagegraph::Document &document) {
 		imagegraph::Plan plan;
 		imagegraph::Diagnostic diagnostic;
 		REQUIRE(imagegraph::Compile(document, plan, diagnostic));
@@ -1048,7 +1050,7 @@ TEST_CASE(
 			INFO(step.Name);
 			const core::Name graph(std::string("nodes ") + step.Name),
 				output(std::string("nodes ") + step.Name + ".png");
-			const auto expected = Reference(step.Graph);
+			const auto expected = OnProcessor(step.Graph);
 			Diagnostic diagnostic;
 			REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, step.Graph, {}, diagnostic));
 			INFO(diagnostic.Message);
@@ -1094,7 +1096,7 @@ TEST_CASE(
 				render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic) ==
 				render::ImageGraphEvaluation::Updated
 			);
-			const auto expected = Reference(document);
+			const auto expected = OnProcessor(document);
 			const auto actual = CaptureTexture(fixture.Render, output, owner);
 			render::test::ImageTolerance allowed;
 			allowed.Absolute = 2.0 / 255;
@@ -1430,23 +1432,29 @@ namespace {
 	}
 }
 
-// Large graphs share one device. Each step retires its owner, so the residency budget
-// each later step sees holds no earlier outputs.
+// The graphs share one device. Each step retires its owner, so the residency budget
+// each later step sees holds no earlier outputs. All but the last are 256 pixels wide under
+// a sixty-fourth of the shipped bounds, which cuts them as graphs of 2048 pixels are.
 TEST_CASE(
 	"GPU graphs past the residency budget publish in slices, follow editable factors and reach 8192 tiles",
-	"[render][gpu][imagegraph][slow][.]"
+	"[render][gpu][imagegraph][.]"
 ) {
 	render::test::FixtureDevice fixture;
 	fixture.Initialise();
+	render::ImageGraphGpuState::Bounds &bound =
+		render::RendererAccess::State(fixture.Render)->ImageGraphs.Bound;
+	bound.Resident /= 64;
+	bound.ResidentWork /= 64;
+	bound.SliceWork /= 64;
 
 	{
 		// A graph past the residency budget publishes in slices and matches the CPU.
 		const core::Name owner("gpu-imagegraph-sliced"), height("height.png"), normal("normal.png");
 		imagegraph::Diagnostic diagnostic;
 		size_t calls = 0;
-		// Twenty-five coloured nodes of 32 MiB and forty-four grey ones of 8 MiB would keep
-		// 1.1 GiB resident.
-		const auto document = DetailGraph(2048, 22);
+		// Twenty-five coloured nodes of 512 KiB and forty-four grey ones of 128 KiB
+		// would keep 18 MiB resident, and 16 fit.
+		const auto document = DetailGraph(256, 22);
 		const core::Name graph("sliced");
 		REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, document, {}, diagnostic));
 		const auto before = render::ImageGraphProfile(fixture.Render);
@@ -1463,7 +1471,7 @@ TEST_CASE(
 		// Only the two outputs stay resident.
 		CHECK(
 			render::ImageGraphProfile(fixture.Render).ResidentBytes - before.ResidentBytes ==
-			size_t(2048) * 2048 * 4 * 2
+			size_t(256) * 256 * 4 * 2
 		);
 		CHECK(
 			render::EvaluateImageGraph(fixture.Render, owner, graph, "normal", normal, diagnostic) ==
@@ -1475,13 +1483,13 @@ TEST_CASE(
 		REQUIRE(imagegraph::Evaluate(document, plan, "height", {}, expected, diagnostic));
 		const auto actual = CaptureTexture(fixture.Render, height, owner);
 		size_t wrong = 0;
-		for (size_t row = 0; row < 2048; ++row)
-			for (size_t byte = 0; byte < 2048 * 4; ++byte) {
+		for (size_t row = 0; row < 256; ++row)
+			for (size_t byte = 0; byte < 256 * 4; ++byte) {
 				const int a = std::to_integer<int>(actual.Bytes[row * actual.RowStrideBytes + byte]);
-				const int b = std::to_integer<int>(expected.Pixels[row * 2048 * 4 + byte]);
+				const int b = std::to_integer<int>(expected.Pixels[row * 256 * 4 + byte]);
 				wrong += std::abs(a - b) > 2;
 			}
-		CHECK(wrong < 2048);
+		CHECK(wrong < 256);
 		fixture.Render.DropContentOwner(owner);
 	}
 
@@ -1491,8 +1499,8 @@ TEST_CASE(
 		const core::Name owner("gpu-imagegraph-resting"), still("still"), live("live"),
 			stillOutput("still.png"), liveOutput("live.png");
 		imagegraph::Diagnostic diagnostic;
-		// Each keeps thirteen coloured nodes of 32 MiB and twenty grey ones of 8 MiB: two do not fit.
-		const auto document = DetailGraph(2048, 10);
+		// Each keeps thirteen coloured nodes of 512 KiB and twenty grey ones of 128 KiB: two do not fit.
+		const auto document = DetailGraph(256, 10);
 		REQUIRE(render::SetImageGraph(fixture.Render, owner, still, document, {}, diagnostic));
 		REQUIRE(render::SetImageGraph(fixture.Render, owner, live, document, {}, diagnostic));
 		const auto evaluate = [&](core::Name graph, std::string_view output, core::Name published) {
@@ -1501,12 +1509,11 @@ TEST_CASE(
 		REQUIRE(evaluate(still, "height", stillOutput) == render::ImageGraphEvaluation::Updated);
 		INFO(diagnostic.Message);
 		CHECK(evaluate(live, "height", liveOutput) == render::ImageGraphEvaluation::Pending);
-		SDL_Delay(2100);
+		// Now everything but the graph in work has rested long enough.
+		const auto idle = std::exchange(bound.Idle, std::chrono::milliseconds(0));
 		REQUIRE(evaluate(live, "height", liveOutput) == render::ImageGraphEvaluation::Updated);
-		CHECK(
-			render::ImageGraphProfile(fixture.Render).ResidentBytes <=
-			imagegraph::Limits::MaximumRetainedBytes
-		);
+		CHECK(render::ImageGraphProfile(fixture.Render).ResidentBytes <= bound.Resident);
+		bound.Idle = idle;
 		CHECK(evaluate(still, "height", stillOutput) == render::ImageGraphEvaluation::Reused);
 		CHECK(
 			CaptureTexture(fixture.Render, stillOutput, owner).Bytes ==
@@ -1527,7 +1534,7 @@ TEST_CASE(
 		// An editable image factor leaves the other image unchanged and follows its edits.
 		using namespace engine::imagegraph;
 		scene::RegisterSceneClasses();
-		for (const uint32_t size : {256u, 2048u}) {
+		for (const uint32_t size : {64u, 256u}) {
 			ecs::Store store("imagegraph.editable.factor");
 			const core::Name owner("gpu-imagegraph-factor-" + std::to_string(size)), graph("factor"),
 				output("albedo.png");
@@ -1554,8 +1561,8 @@ TEST_CASE(
 			offset.Value = {0.25, 0.25, 0.25, 0};
 			Channels pick;
 			pick.Picks = {{{0, 1}, {0, 1}, {0, 1}, {-2, 0}}};
-			// Twelve extra nodes of detail put the 2048 graph past the residency budget.
-			Document document = DetailGraph(size, 13);
+			// So much detail puts the larger graph past the residency budget, and the smaller one not.
+			Document document = DetailGraph(size, 22);
 			document.Nodes.push_back({"detail", Source{path, SourceInterpretation::Data}, {}, {}});
 			document.Nodes.push_back({"pick", pick, {"detail"}, {}});
 			document.Nodes.push_back({"scaled", darken, {"pick"}, {}});
@@ -1574,6 +1581,7 @@ TEST_CASE(
 					Settle(fixture.Render, owner, graph, "albedo", output, diagnostic, calls) ==
 					render::ImageGraphEvaluation::Updated
 				);
+				CHECK((calls > 1) == (size == 256));
 				Plan plan;
 				Image expected;
 				REQUIRE(Compile(document, plan, diagnostic));
@@ -1603,22 +1611,19 @@ TEST_CASE(
 	}
 
 	{
-		// Graphs publish 4096 and 8192 tiles.
-		const core::Name owner("gpu-imagegraph-tiers");
-		for (const uint32_t size : {4096u, 8192u}) {
-			const core::Name graph("tier" + std::to_string(size)),
-				output("tier" + std::to_string(size) + ".png");
-			imagegraph::Diagnostic diagnostic;
-			REQUIRE(
-				render::SetImageGraph(fixture.Render, owner, graph, DetailGraph(size, 24), {}, diagnostic)
-			);
-			size_t calls = 0;
-			const auto result = Settle(fixture.Render, owner, graph, "normal", output, diagnostic, calls);
-			INFO(size << " after " << calls << " calls: " << diagnostic.Message);
-			REQUIRE(result == render::ImageGraphEvaluation::Updated);
-			uint32_t width = 0, rows = 0;
-			REQUIRE(fixture.Render.TextureSize(output, width, rows, owner));
-			CHECK(width == size);
-		}
+		// A tile of 8192 pixels is published, past the shipped bounds.
+		bound = {};
+		const core::Name owner("gpu-imagegraph-tiers"), graph("tier"), output("tier.png");
+		constexpr uint32_t size = 8192;
+		imagegraph::Diagnostic diagnostic;
+		REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, DetailGraph(size, 2), {}, diagnostic));
+		size_t calls = 0;
+		const auto result = Settle(fixture.Render, owner, graph, "normal", output, diagnostic, calls);
+		INFO(size << " after " << calls << " calls: " << diagnostic.Message);
+		REQUIRE(result == render::ImageGraphEvaluation::Updated);
+		uint32_t width = 0, rows = 0;
+		REQUIRE(fixture.Render.TextureSize(output, width, rows, owner));
+		CHECK(width == size);
+		CHECK(calls > 1);
 	}
 }
