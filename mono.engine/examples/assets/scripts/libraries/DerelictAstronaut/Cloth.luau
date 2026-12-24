@@ -101,7 +101,7 @@ local function Scatter(random: Random, knots: Knots, count: number, finest: numb
 				Arc = 0.55 + 1.5 * random:NextNumber() * (0.5 + 0.5 * big),
 				Tilt = random:NextNumber(-0.021, 0.021),
 				Width = finest + 0.0075 * big,
-				Height = Read(knots, along, 3) * (0.35 + 0.75 * big),
+				Height = Read(knots, along, 3) * (0.4 + 0.95 * big),
 			})
 		end
 	end
@@ -156,6 +156,8 @@ local function Draw(
 	out: number?
 ): number
 	local first = sheet.Count
+	-- Long seams are on the X axis of a tube or on its Y axis. The shader starts its count of threads there.
+	local upright = if math.abs(math.sin(tube.SeamAngle)) > 0.5 then 1 else 0
 	for row = 0, rows - 1 do
 		local along = from + (to - from) * row / (rows - 1)
 		local skin = Carried(tube.Carry, along)
@@ -179,7 +181,8 @@ local function Draw(
 				1,
 				tube.Dirt(angle, along),
 				seam,
-				ring
+				ring,
+				mean + upright
 			)
 		end
 	end
