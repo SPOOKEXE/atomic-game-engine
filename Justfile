@@ -390,10 +390,12 @@ test-pr *args: (test "--gpu-tests" "--slow" "skip" args)
 [group('test')]
 [doc("Run only the `[slow]` cases, GPU included.")]
 test-slow *args: (test "--gpu-tests" "--slow" "only" args)
+    @echo "Left out here: the long cloth cases of engine.deform.clothsystem. \`just sims-test deform\` runs them, optimised."
 
 # Physics and deform suites without the rest of the engine.
 #
 #   just sims-test                        # both, without [slow] cases
+#   just sims-test deform "[sims]"        # the long cloth cases, which no `dev` test runs
 #   just sims-test deform "[tear]"        # one suite, any Catch2 filter
 #   just sims-test physics "[slow]"
 #

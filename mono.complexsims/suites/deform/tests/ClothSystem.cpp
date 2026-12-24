@@ -36,6 +36,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 
 #include <algorithm>
 #include <array>
@@ -60,10 +61,40 @@
 TEST_SUITE_ID("engine.deform.clothsystem")
 TEST_DEPENDS("engine.deform.lattice")
 
+// The tags of a case that takes far too long unoptimised and proves nothing on a smaller
+// scene. An unoptimised build runs it only when `[sims]` is asked for.
+#ifdef __OPTIMIZE__
+#define SIMS_CASE "[deform][sims]"
+#else
+#define SIMS_CASE "[.][deform][sims]"
+#endif
+
 using namespace engine;
 using Catch::Approx;
 
 namespace {
+	// Whether cases run at their whole size: every combination of solver, tick rate and
+	// settings, on cloth as large as in the demos. An optimised build does, which is what
+	// `just sims-test` makes. Unoptimised a step costs many times as much, so there a case
+	// has less cloth and a few combinations that hold each value at least once.
+#ifdef __OPTIMIZE__
+	constexpr bool WHOLE = true;
+#else
+	constexpr bool WHOLE = false;
+#endif
+
+	// How a case steps its world.
+	struct Stepping {
+		scene::ClothSolver Solver = scene::ClothSolver::XPBD;
+		int Rate = 60;
+	};
+
+	std::vector<Stepping> Steppings() {
+		using enum scene::ClothSolver;
+		if (WHOLE) return {{XPBD, 60}, {XPBD, 30}, {VBD, 60}, {VBD, 30}};
+		return {{XPBD, 60}, {VBD, 30}};
+	}
+
 	struct Scene {
 		ecs::Store Store{"cloth"};
 		ecs::Entity Group, Lattice, Anchor, Pole;
@@ -1177,20 +1208,31 @@ TEST_CASE("CollideParticles off lets a sheet through a ball and on pushes it bac
 namespace {
 	// ClothBench's tablecloth: a table, a cloth on it hanging a stud past its
 	// edge under four cups, its right edge held by a handle: cloth and physics
-	// stepped together by the scheduler, as a game runs them.
+	// stepped together by the scheduler, as a game runs them. Unless `WHOLE`, a strip of
+	// it under two cups, pulled half as far.
 	struct Tablecloth {
 		ecs::Store Store{"tablecloth"};
 		ecs::Scheduler Scheduler;
 		ecs::Entity Group, Cloth, Puller, Top;
-		std::array<ecs::Entity, 4> Cups{};
-		// Where the handle begins, 2 short of where the slow pull leaves it.
-		static constexpr float START = -2.0f;
-		static constexpr std::array<core::Vector3, 4> PLACES{
-			core::Vector3(START - 2, 0, -1.2f),
-			core::Vector3(START - 2, 0, 1.2f),
-			core::Vector3(START + 1, 0, -1.2f),
-			core::Vector3(START + 1, 0, 1.2f)
-		};
+		static constexpr size_t CUPS = WHOLE ? 4 : 2;
+		std::array<ecs::Entity, CUPS> Cups{};
+		// Studs the slow pull takes the handle.
+		static constexpr float PULL = WHOLE ? 2.0f : 1.0f;
+		// Where it begins, so that the pull ends at 0.
+		static constexpr float START = -PULL;
+		static constexpr float LENGTH = WHOLE ? 9.0f : 7.0f, WIDTH = WHOLE ? 6.0f : 1.5f;
+		// From the middle of the cloth's place to its held edge.
+		static constexpr float HANDLE = LENGTH * 0.5f + 0.5f;
+		// Seconds the cups come to rest in, stand after the pull and have after the yank.
+		static constexpr float REST = WHOLE ? 1.0f : 0.5f, STAND = WHOLE ? 0.25f : 0.1f,
+							   AFTER = WHOLE ? 1.0f : 0.4f;
+		// Where cup `k` stands: on the middle line, or on both sides of it.
+		static constexpr core::Vector3 PlaceOf(size_t k) {
+			if constexpr (WHOLE)
+				return {START + (k < 2 ? -2.0f : 1.0f), 0, k % 2 == 0 ? -1.2f : 1.2f};
+			else
+				return {START + (k < 1 ? -1.5f : 1.0f), 0, 0};
+		}
 
 		template <typename T> void Write(ecs::Entity part, const char *property, const T &value) {
 			REQUIRE(Store.SetProperty(part, core::Name(property), &value, sizeof(T)));
@@ -1243,10 +1285,11 @@ namespace {
 			Cloth = Store.CreateInstance(scene::ClothLatticeClass());
 			Store.SetParent(Cloth, Group);
 			auto *lattice = Store.GetMutable<scene::ClothLattice>(Cloth);
-			lattice->Columns = 36;
-			lattice->Rows = 24;
-			lattice->Width = 9;
-			lattice->Height = 6;
+			// As dense either way, a particle every quarter of a stud.
+			lattice->Columns = int32_t(LENGTH * 4);
+			lattice->Rows = int32_t(WIDTH * 4);
+			lattice->Width = LENGTH;
+			lattice->Height = WIDTH;
 			lattice->Origin =
 				core::CFrame(core::Vector3(START + 0.5f, 4.1f, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
 			if (Spring) {
@@ -1254,7 +1297,8 @@ namespace {
 				tuning->StretchMode = scene::ClothStretchMode::Spring;
 				tuning->StretchStrength = 100.0f;
 			}
-			Puller = Part(core::Vector3(START + 5, 4.1f, 0), core::Vector3(0.3f, 0.3f, 0.3f), true, 0.5f);
+			Puller =
+				Part(core::Vector3(HANDLE + START, 4.1f, 0), core::Vector3(0.3f, 0.3f, 0.3f), true, 0.5f);
 			Write(Puller, "CanCollide", false);
 			const ecs::Entity anchor = Store.CreateInstance(scene::ClothAnchorClass());
 			Store.SetParent(anchor, Cloth);
@@ -1262,10 +1306,10 @@ namespace {
 			edge->Target = Puller;
 			edge->Edge = scene::ClothEdge::Right;
 			for (size_t k = 0; k < Cups.size(); ++k) {
-				Cups[k] = Part(PLACES[k], core::Vector3(1.0f, 0.8f, 0.8f), false, 1.0f);
+				Cups[k] = Part(PlaceOf(k), core::Vector3(1.0f, 0.8f, 0.8f), false, 1.0f);
 				if (faces) Write(Cups[k], "Shape", core::Name("Cylinder"));
 				// A stud tall, set down 4.65 up over its place, standing.
-				const core::CFrame at(PLACES[k] + core::Vector3(0, 4.65f, 0));
+				const core::CFrame at(PlaceOf(k) + core::Vector3(0, 4.65f, 0));
 				Write(Cups[k], "CFrame", at * core::CFrame::Angles(0, 0, 1.5707963f));
 			}
 		}
@@ -1273,7 +1317,7 @@ namespace {
 		// No assertions from here to `Pull`: each table runs on its own thread,
 		// and Catch2 takes results from one.
 		void PullTo(float x) {
-			const core::CFrame at(core::Vector3(5 + x, 4.1f, 0));
+			const core::CFrame at(core::Vector3(HANDLE + x, 4.1f, 0));
 			if (!Store.SetProperty(Puller, core::Name("CFrame"), &at, sizeof(at))) Wild++;
 		}
 		void Run(float seconds, float from, float to) {
@@ -1287,16 +1331,19 @@ namespace {
 		core::Vector3 Cup(size_t k) const {
 			return Store.Get<scene::Transform>(Cups[k])->Frame.Position;
 		}
-		std::array<core::Vector3, 4> Placed() const {
-			return {Cup(0), Cup(1), Cup(2), Cup(3)};
+		std::array<core::Vector3, CUPS> Placed() const {
+			std::array<core::Vector3, CUPS> places;
+			for (size_t k = 0; k < CUPS; ++k)
+				places[k] = Cup(k);
+			return places;
 		}
 		// The whole pull, with the cups read where the test looks at them.
 		void Pull() {
-			Run(1.0f, START, START);
+			Run(REST, START, START);
 			Rested = Placed();
 			const std::span<const core::Vector3> rest = deform::ParticlesOf(Store, Cloth)->Positions;
 			const std::vector<core::Vector3> laid(rest.begin(), rest.end());
-			Run(4.0f, START, 0);
+			Run(2.0f * PULL, START, 0);
 			Ridden = Placed();
 			// How far each cup ran ahead of or behind the cloth under it: the
 			// particle nearest it now, against where that particle lay at rest.
@@ -1311,11 +1358,11 @@ namespace {
 				Slip[k] = std::abs((Ridden[k].X - Rested[k].X) - (pulled[nearest].X - laid[nearest].X));
 			}
 			// Stood still a moment, so what moves next is the yank's.
-			Run(0.25f, 0, 0);
+			Run(STAND, 0, 0);
 			Stood = Placed();
 			// A yank of 9 studs in a tenth of a second: the cloth leaves the cups.
 			Run(0.1f, 0, 9);
-			Run(1.0f, 9, 9);
+			Run(AFTER, 9, 9);
 			Yanked = Placed();
 		}
 		// The server's tick rate. Substeps count per 1/60 s, so a 30 tick
@@ -1323,8 +1370,8 @@ namespace {
 		int TicksPerSecond = 60;
 		// Spring cloth, which stretches as far as the handle draws it.
 		bool Spring = false;
-		std::array<core::Vector3, 4> Rested, Ridden, Stood, Yanked;
-		std::array<float, 4> Slip{};
+		std::array<core::Vector3, CUPS> Rested, Ridden, Stood, Yanked;
+		std::array<float, CUPS> Slip{};
 		// Ticks that ended with something thrown.
 		int Wild = 0;
 		// Nothing thrown: every cup slow and above the floor, the cloth whole.
@@ -1333,13 +1380,14 @@ namespace {
 				if (std::sqrt(physics::LinearVelocity(Store, cup).MagnitudeSquared()) > 25.0f) return false;
 				if (Store.Get<scene::Transform>(cup)->Frame.Position.Y < 0.0f) return false;
 			}
-			// The cloth is 9 by 6, held by its right edge: none of it further
+			// The cloth is held by its right edge: none of it further
 			// from the handle than its diagonal and a quarter, unless it is
 			// Spring cloth, which stretches to what draws it.
+			constexpr float MOST = WHOLE ? 12.0f : 9.0f;
 			const core::Vector3 handle = Store.Get<scene::Transform>(Puller)->Frame.Position;
 			const auto particles = deform::ParticlesOf(Store, Cloth);
 			for (const core::Vector3 &p : particles->Positions)
-				if ((!Spring && std::sqrt((p - handle).MagnitudeSquared()) > 12.0f) ||
+				if ((!Spring && std::sqrt((p - handle).MagnitudeSquared()) > MOST) ||
 					!std::isfinite(p.X + p.Y + p.Z))
 					return false;
 			return true;
@@ -1359,10 +1407,17 @@ TEST_CASE(
 	std::vector<Table> tables;
 	for (const int ticksPerSecond : {60, 30})
 		for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
-			for (const bool edge : {false, true})
-				tables.push_back(
-					{solver, edge, ticksPerSecond, std::make_unique<Tablecloth>(solver, edge, ticksPerSecond)}
-				);
+			for (const bool edge : {false, true}) {
+				// Of three settings with two values each, these four hold every pair.
+				const bool fewest = ((ticksPerSecond == 30) != (solver == scene::ClothSolver::VBD)) == edge;
+				if (WHOLE || fewest)
+					tables.push_back(
+						{solver,
+						 edge,
+						 ticksPerSecond,
+						 std::make_unique<Tablecloth>(solver, edge, ticksPerSecond)}
+					);
+			}
 	{
 		std::vector<engine::testing::JoiningThread> threads;
 		for (const Table &table : tables)
@@ -1379,21 +1434,28 @@ TEST_CASE(
 			<< (table.Edge ? " edge" : " point") << " at " << table.TicksPerSecond << " ticks a second"
 		);
 		CHECK(world.Wild == 0);
-		for (size_t k = 0; k < 4; ++k) {
-			INFO("cup " << k);
+		for (size_t k = 0; k < world.Cups.size(); ++k) {
+			INFO(
+				"cup " << k << ", rode " << world.Ridden[k].X - Tablecloth::PlaceOf(k).X << ", slipped "
+					   << world.Slip[k]
+			);
 			// Resting on the cloth, which rests on the table: the cloth's
 			// thickness twice over the table top (4) and the cup's half, less a
 			// tick's fall.
 			CHECK(world.Rested[k].Y > 4.57f);
 			CHECK(world.Rested[k].Y < 4.65f);
-			// A slow pull of 2 studs: the grippy cups ride the cloth along and
+			// The slow pull: the grippy cups ride the cloth along and
 			// stay on it, never ahead of it, and slip on the cloth under them
 			// by under 0.1 under XPBD (0.051 measured; 0.86 at 30 ticks when
 			// a tick took the substeps of a 60 tick one) and 0.35 under VBD,
-			// whose contacts give (0.32).
-			CHECK(world.Ridden[k].X - Tablecloth::PLACES[k].X > 1.5f);
-			CHECK(world.Ridden[k].X - Tablecloth::PLACES[k].X < 2.2f);
-			CHECK(world.Slip[k] < (table.Solver == scene::ClothSolver::VBD ? 0.35f : 0.1f));
+			// whose contacts give (0.32). How much they give hangs on where a cup
+			// stands: on the strip 0.23 to 0.5 for cups a little to either side, so
+			// there VBD is held to half the pull.
+			const bool vbd = table.Solver == scene::ClothSolver::VBD;
+			const float ride = vbd && !WHOLE ? 0.5f : 0.75f, slip = vbd ? (WHOLE ? 0.35f : 0.5f) : 0.1f;
+			CHECK(world.Ridden[k].X - Tablecloth::PlaceOf(k).X > ride * Tablecloth::PULL);
+			CHECK(world.Ridden[k].X - Tablecloth::PlaceOf(k).X < 1.1f * Tablecloth::PULL);
+			CHECK(world.Slip[k] < slip);
 			CHECK(world.Ridden[k].Y > 4.57f);
 			CHECK(std::abs(world.Yanked[k].X - world.Stood[k].X) < 1.5f);
 			CHECK(world.Yanked[k].Y > 4.3f);
@@ -1408,7 +1470,7 @@ TEST_CASE(
 // the cups nearest the handle 0.6 to 3.2 studs under XPBD carried, 1.5 to
 // 4.3 under the old coupling and up to 10.8 under VBD (S12 status). At every
 // `Bounciness` a Spring sheet takes (unset, 0, 0.5, 1; S14).
-TEST_CASE("cups on a Spring tablecloth ride a slow pull and are never thrown", "[deform][slow]") {
+TEST_CASE("cups on a Spring tablecloth ride a slow pull and are never thrown", SIMS_CASE) {
 	struct Table {
 		scene::ClothSolver Solver;
 		bool Edge;
@@ -1447,19 +1509,19 @@ TEST_CASE("cups on a Spring tablecloth ride a slow pull and are never thrown", "
 								   << " ticks a second, Bounciness " << table.Bounciness
 		);
 		CHECK(world.Wild == 0);
-		for (size_t k = 0; k < 4; ++k) {
+		for (size_t k = 0; k < world.Cups.size(); ++k) {
 			INFO(
 				"cup " << k << ": rested at " << world.Rested[k].Y << ", rode "
-					   << world.Ridden[k].X - Tablecloth::PLACES[k].X << " slipping " << world.Slip[k]
+					   << world.Ridden[k].X - Tablecloth::PlaceOf(k).X << " slipping " << world.Slip[k]
 			);
-			// As on the Fixed cloth: resting on it, riding the 2 stud pull
+			// As on the Fixed cloth: resting on it, riding the slow pull
 			// along at its height, slipping on the cloth under them by under
 			// 0.2 under XPBD (0.13 measured) and 0.6 under VBD, whose
 			// contacts give more on Spring cloth (0.53).
 			CHECK(world.Rested[k].Y > 4.57f);
 			CHECK(world.Rested[k].Y < 4.65f);
-			CHECK(world.Ridden[k].X - Tablecloth::PLACES[k].X > 1.5f);
-			CHECK(world.Ridden[k].X - Tablecloth::PLACES[k].X < 2.2f);
+			CHECK(world.Ridden[k].X - Tablecloth::PlaceOf(k).X > 0.75f * Tablecloth::PULL);
+			CHECK(world.Ridden[k].X - Tablecloth::PlaceOf(k).X < 1.1f * Tablecloth::PULL);
 			CHECK(world.Slip[k] < (vbd ? 0.6f : 0.2f));
 			CHECK(world.Ridden[k].Y > 4.57f);
 		}
@@ -1525,7 +1587,7 @@ namespace {
 	};
 }
 
-TEST_CASE("a ball shot through a net tears it without throwing its particles", "[deform][slow]") {
+TEST_CASE("a ball shot through a net tears it without throwing its particles", SIMS_CASE) {
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	const float speed = GENERATE(15.0f, 80.0f);
 	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << " at " << speed);
@@ -1666,8 +1728,12 @@ TEST_CASE("a ball shot through a net tears it without throwing its particles", "
 // (cloth-pieces.md PS12), so it is never drawn red then; the case holds the
 // ends of the sides that tear among the reddest tenth of the net instead.
 TEST_CASE("ShowStress draws a net white at rest and its torn edge among its reddest", "[deform]") {
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	const float speed = GENERATE(15.0f, 80.0f);
+	if (!WHOLE && (solver == scene::ClothSolver::VBD) != (speed > 50.0f)) return;
+	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << " at " << speed);
 	// Never tearing, at rest, it reads white too: red is at twice the rest.
-	{
+	if (speed > 50.0f) {
 		TearWall still(scene::ClothSolver::XPBD);
 		still.Store.GetMutable<scene::ClothLattice>(still.Net)->TearStretch = 0.0f;
 		still.Store.GetMutable<scene::ClothGroup>(still.Group)->ShowStress = true;
@@ -1676,9 +1742,6 @@ TEST_CASE("ShowStress draws a net white at rest and its torn edge among its redd
 		const std::vector<float> strains = Strains(still.Store, still.Net, 2.0f);
 		CHECK(*std::max_element(strains.begin(), strains.end()) < 0.1f);
 	}
-	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
-	const float speed = GENERATE(15.0f, 80.0f);
-	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << " at " << speed);
 	TearWall wall(solver);
 	ecs::Store &store = wall.Store;
 	const ecs::Entity net = wall.Net;
@@ -1748,7 +1811,7 @@ TEST_CASE("ShowStress draws a net white at rest and its torn edge among its redd
 		CHECK(float(reddest) >= 0.8f * float(ends));
 }
 
-TEST_CASE("a piece falling from a torn net gathers only the parts near it", "[deform][slow]") {
+TEST_CASE("a piece falling from a torn net gathers only the parts near it", SIMS_CASE) {
 	// cloth-pieces.md P5: each piece of a torn group gathers the parts round
 	// itself, so a scrap falling away does not stretch the rim's reach down
 	// to everything it passes. What the ball tears off is particles alone,
@@ -1863,7 +1926,7 @@ TEST_CASE("a piece falling from a torn net gathers only the parts near it", "[de
 	CHECK(lowest < -60.0f);
 }
 
-TEST_CASE("a particle a tear leaves alone is dropped where it is, not flung", "[deform][slow]") {
+TEST_CASE("a particle a tear leaves alone is dropped where it is, not flung", SIMS_CASE) {
 	// cloth-pieces.md D7: a tear that leaves a free particle no whole cell
 	// side or seam drops it as the step ends, frozen where it was, so no speck
 	// flies off; a scrap of more than one is a script's to drop.
@@ -2223,7 +2286,7 @@ namespace {
 // stretching the sheet more than the last, and only the heaviest tears it and
 // falls through, the rim keeping every anchored particle in one held piece
 // and no torn-off speck flying.
-TEST_CASE("a trampoline takes heavier balls until one tears through", "[deform][slow]") {
+TEST_CASE("a trampoline takes heavier balls until one tears through", SIMS_CASE) {
 	const std::vector<LadderSheet> sheets = LadderSheets();
 	const auto rungs = ClimbLadders(sheets);
 	for (size_t k = 0; k < sheets.size(); ++k) {
@@ -2537,7 +2600,7 @@ namespace {
 // (cloth-remake.md D13). At the group defaults (Damping 0.98) it comes back
 // at 15.6% from 15 studs/s under XPBD and 26.7% under VBD at 60 ticks (S9),
 // the net's links giving back what the ball stretched them by.
-TEST_CASE("ball thrown into an anchored net is caught", "[deform][slow]") {
+TEST_CASE("ball thrown into an anchored net is caught", SIMS_CASE) {
 	// The posts hold the edges, the middle takes the ball's speed, and the
 	// ball comes back out slowly if at all (P1 to P3).
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
@@ -2560,12 +2623,15 @@ TEST_CASE("ball thrown into an anchored net is caught", "[deform][slow]") {
 }
 
 namespace {
-	// Where a brick lies 4 seconds after it was dropped tipped and spinning
-	// on a 4 stud sheet held on all four sides, and how fast it still goes.
+	// Where a brick lies 4 seconds after it was dropped tipped and spinning on a 4 stud
+	// sheet held on all four sides, and how fast it still goes. Unless `WHOLE`, it is read
+	// as soon as the brick was still for a quarter of a second.
 	struct Dropped {
 		core::CFrame At;
 		float Turning = 0.0f, Moving = 0.0f;
 	};
+	// Slower than these, in radians and studs a second, a brick lies still.
+	constexpr float STILL_TURNING = 0.5f, STILL_MOVING = 0.3f;
 
 	// A Spring sheet is a taut one, StretchStrength 100. `bounciness` is the
 	// group's (below 0 unset).
@@ -2620,13 +2686,17 @@ namespace {
 		const bool anchored = false;
 		REQUIRE(store.SetProperty(brick, core::Name("Anchored"), &anchored, sizeof(anchored)));
 		REQUIRE(physics::SetAngularVelocity(store, brick, core::Vector3(0, 12, 0)));
-		for (int tick = 0; tick < rate * 4; ++tick)
+		Dropped dropped;
+		for (int tick = 0, still = 0; tick < rate * 4 && (WHOLE || still < rate / 4); ++tick) {
 			scheduler.Tick(store, 1.0f / float(rate));
-		return {
-			store.Get<scene::Transform>(brick)->Frame,
-			std::sqrt(physics::AngularVelocity(store, brick).MagnitudeSquared()),
-			std::sqrt(physics::LinearVelocity(store, brick).MagnitudeSquared())
-		};
+			dropped = {
+				store.Get<scene::Transform>(brick)->Frame,
+				physics::AngularVelocity(store, brick).Magnitude(),
+				physics::LinearVelocity(store, brick).Magnitude()
+			};
+			still = dropped.Turning < STILL_TURNING && dropped.Moving < STILL_MOVING ? still + 1 : 0;
+		}
+		return dropped;
 	}
 
 	// Still, on the sheet near where it fell, and lying on a face within
@@ -2643,8 +2713,8 @@ namespace {
 					   << at.Position.Z
 		);
 		CHECK((anyFace ? std::max({right, up, back}) : up) > 0.98f);
-		CHECK(dropped.Turning < 0.5f);
-		CHECK(dropped.Moving < 0.3f);
+		CHECK(dropped.Turning < STILL_TURNING);
+		CHECK(dropped.Moving < STILL_MOVING);
 		CHECK(std::abs(at.Position.X) < 1.5f);
 		CHECK(std::abs(at.Position.Z) < 1.5f);
 		CHECK(at.Position.Y > 4.0f);
@@ -2663,11 +2733,13 @@ TEST_CASE("a brick dropped tipped and spinning on a sheet comes to lie flat and 
 // lands tumbling (its spin grows from 12 to 13.3 at 60 ticks and 14.0 at 30
 // as it meets the sheet on a corner) and bounces, so it may come to rest on
 // any face: at 30 ticks under XPBD, its 0.6 by 0.3 one. At every
-// `Bounciness` a Spring sheet takes (unset, 0, 0.5, 1; S14).
+// `Bounciness` a Spring sheet takes (unset, 0, 0.5, 1; S14); unless `WHOLE`, unset under
+// XPBD and 1 under VBD.
 TEST_CASE("a brick dropped tipped and spinning on a Spring sheet comes to rest still on a face", "[deform]") {
-	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
-	const int rate = GENERATE(60, 30);
-	const float bounciness = GENERATE(-1.0f, 0.0f, 0.5f, 1.0f);
+	const std::vector<float> each{-1.0f, 0.0f, 0.5f, 1.0f};
+	const auto [solver, rate] = GENERATE(from_range(Steppings()));
+	const std::vector<float> one{solver == scene::ClothSolver::VBD ? 1.0f : -1.0f};
+	const float bounciness = GENERATE_COPY(from_range(WHOLE ? each : one));
 	INFO(
 		(solver == scene::ClothSolver::VBD ? "VBD" : "XPBD")
 		<< " at " << rate << " ticks, Bounciness " << bounciness
@@ -2934,7 +3006,7 @@ namespace {
 	}
 }
 
-TEST_CASE("a heap at rest on a trampoline stays where it lies", "[deform][slow]") {
+TEST_CASE("a heap at rest on a trampoline stays where it lies", SIMS_CASE) {
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD"));
 	CheckHeapStays(HeapOnTrampoline(solver, scene::ClothStretchMode::Fixed, 60));
@@ -2946,7 +3018,7 @@ TEST_CASE("a heap at rest on a trampoline stays where it lies", "[deform][slow]"
 // still 5 seconds after it is set down (S19): under XPBD by the contact loss,
 // under VBD by its dashpot. Unset, the sheet bounces it at its own rebound
 // for longer.
-TEST_CASE("a heap at rest on a Spring trampoline stays where it lies", "[deform][slow]") {
+TEST_CASE("a heap at rest on a Spring trampoline stays where it lies", SIMS_CASE) {
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	const int rate = GENERATE(60, 30);
 	const float bounciness = GENERATE(-1.0f, 0.0f, 0.5f, 1.0f);
@@ -3268,7 +3340,7 @@ namespace {
 	}
 }
 
-TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "[deform][slow]") {
+TEST_CASE("bricks fired at a trampoline from all sides never pass through it", SIMS_CASE) {
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	const int hz = GENERATE(60, 30);
 	const Fired fired = FireAtTrampoline(solver, scene::ClothStretchMode::Fixed, hz);
@@ -3283,8 +3355,7 @@ TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "
 // and every brick that meets it falling thrown back, at every `Bounciness` a
 // Spring sheet takes (unset, 0, 0.5, 1; S14), 0 judged on catching only.
 TEST_CASE(
-	"bricks fired into a Spring trampoline from all sides never pass through and are thrown back",
-	"[deform][slow]"
+	"bricks fired into a Spring trampoline from all sides never pass through and are thrown back", SIMS_CASE
 ) {
 	const int hz = GENERATE(60, 30);
 	const float bounciness = GENERATE(-1.0f, 0.0f, 0.5f, 1.0f);
@@ -3317,7 +3388,7 @@ TEST_CASE(
 // Bounciness 1.
 TEST_CASE(
 	"bricks fired into a Spring trampoline under VBD from all sides never pass through and are thrown back",
-	"[deform][slow][!mayfail]"
+	SIMS_CASE "[!mayfail]"
 ) {
 	const int hz = GENERATE(60, 30);
 	const float bounciness = GENERATE(-1.0f, 0.0f, 0.5f, 1.0f);
@@ -3773,9 +3844,11 @@ TEST_CASE("cloths that may reach one moving part are one island, solved alike on
 		return last.Hash;
 	};
 	const uint64_t alone = hash(std::nullopt);
-	CHECK(hash(1u) == alone);
 	CHECK(hash(3u) == alone);
-	CHECK(hash(0u) == alone);
+	if (WHOLE) {
+		CHECK(hash(1u) == alone);
+		CHECK(hash(0u) == alone);
+	}
 
 	// With the nets tearing under the ball, which slits them, and a particle
 	// of the first dragged far off its middle, which frees a scrap: the same
@@ -3804,9 +3877,11 @@ TEST_CASE("cloths that may reach one moving part are one island, solved alike on
 		return std::pair(last.Hash, last.PieceHash);
 	};
 	const std::pair<uint64_t, uint64_t> tornAlone = torn(std::nullopt);
-	CHECK(torn(1u) == tornAlone);
-	CHECK(torn(3u) == tornAlone);
 	CHECK(torn(0u) == tornAlone);
+	if (WHOLE) {
+		CHECK(torn(1u) == tornAlone);
+		CHECK(torn(3u) == tornAlone);
+	}
 }
 namespace {
 	// The most the steps of a closed island may make, summed from its start,
@@ -3962,8 +4037,9 @@ namespace {
 TEST_CASE("the cloth energy meter changes no bit", "[deform]") {
 	// A sheet that catches a ball, metered or not, leaves the same bits
 	// every step: its particles, the ball's frame and speeds.
-	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
-	const int rate = GENERATE(60, 30);
+	const auto stepping = GENERATE(from_range(Steppings()));
+	const scene::ClothSolver solver = stepping.Solver;
+	const int rate = stepping.Rate;
 	INFO("solver " << int(solver) << " at " << rate << " ticks");
 	auto hashes = [&](bool metered) {
 		Watch islands;
@@ -3997,8 +4073,8 @@ TEST_CASE("the cloth energy meter changes no bit", "[deform]") {
 TEST_CASE("a ClothGroup's Bounciness below 0 leaves its Damping as typed", "[deform]") {
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	INFO("solver " << int(solver));
-	// A held sheet catching a ball for half a second at `rate` ticks, its
-	// group's Damping typed or Bounciness written as a script would: the hash
+	// A held sheet catching a ball for half a second at `rate` ticks (a third of one unless
+	// `WHOLE`), its group's Damping typed or Bounciness written as a script would: the hash
 	// every tick.
 	auto hashes = [&](float damping, std::optional<float> bounciness, int rate = 60) {
 		Watch islands;
@@ -4009,7 +4085,7 @@ TEST_CASE("a ClothGroup's Bounciness below 0 leaves its Damping as typed", "[def
 				sheet.Store.SetProperty(sheet.Group, core::Name("Bounciness"), &*bounciness, sizeof(float))
 			);
 		std::vector<uint64_t> each;
-		for (int tick = 0; tick < rate / 2; ++tick) {
+		for (int tick = 0; tick < rate / (WHOLE ? 2 : 3); ++tick) {
 			sheet.Tick(rate);
 			each.push_back(deform::ClothIslandsOf(sheet.Store)->Hash);
 		}
@@ -4043,7 +4119,7 @@ TEST_CASE("a ClothGroup's Bounciness below 0 leaves its Damping as typed", "[def
 	CHECK(read() == -1.0f);
 }
 
-TEST_CASE("a ClothGroup's Bounciness is how fast a ball thrown into its net comes back", "[deform][slow]") {
+TEST_CASE("a ClothGroup's Bounciness is how fast a ball thrown into its net comes back", SIMS_CASE) {
 	// cloth-remake.md P11 at 60 and 30 ticks: at 15 studs/s the ball comes
 	// back within 0.03 of Bounciness held to the band Damping reaches at that
 	// rate, the sweep's ends (S10, S15); a higher Bounciness never brings it
@@ -4084,7 +4160,7 @@ TEST_CASE("a ClothGroup's Bounciness is how fast a ball thrown into its net come
 	}
 }
 
-TEST_CASE("a closed cloth step makes no energy", "[deform][slow]") {
+TEST_CASE("a closed cloth step makes no energy", SIMS_CASE) {
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	const int rate = GENERATE(60, 30);
 	INFO("solver " << int(solver) << " at " << rate << " ticks");
@@ -4114,7 +4190,7 @@ TEST_CASE("a closed cloth step makes no energy", "[deform][slow]") {
 	CHECK(tally.MostMade <= CLOSED_GROWTH);
 }
 
-TEST_CASE("a ball dropped into a closed net makes no energy", "[deform][slow]") {
+TEST_CASE("a ball dropped into a closed net makes no energy", SIMS_CASE) {
 	// A free ball of 1.6 studs let go 2.4 studs over the middle of the
 	// settled, closed catch net.
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
@@ -4217,11 +4293,11 @@ namespace {
 	}
 }
 
-TEST_CASE("a ball thrown into an elastic sheet comes back as its material says", "[deform][slow]") {
+TEST_CASE("a ball thrown into an elastic sheet comes back as its material says", SIMS_CASE) {
 	CheckFling(scene::ClothSolver::XPBD, true, true);
 }
 
-TEST_CASE("a ball thrown into an elastic sheet makes no energy under VBD", "[deform][slow]") {
+TEST_CASE("a ball thrown into an elastic sheet makes no energy under VBD", SIMS_CASE) {
 	CheckFling(scene::ClothSolver::VBD, true, false);
 }
 
@@ -4271,18 +4347,14 @@ namespace {
 	}
 }
 
-TEST_CASE(
-	"a Spring sheet's Bounciness is how fast a ball thrown into it comes back under XPBD", "[deform][slow]"
-) {
+TEST_CASE("a Spring sheet's Bounciness is how fast a ball thrown into it comes back under XPBD", SIMS_CASE) {
 	CheckSpringBounciness(scene::ClothSolver::XPBD);
 }
 
 // Unset, VBD brings the ball back at 0.66 of its speed (S13); its P14 is
 // kept at Bounciness 1, which steps an elastic VBD sheet at 1.5 times its
 // substeps (S14).
-TEST_CASE(
-	"a Spring sheet's Bounciness is how fast a ball thrown into it comes back under VBD", "[deform][slow]"
-) {
+TEST_CASE("a Spring sheet's Bounciness is how fast a ball thrown into it comes back under VBD", SIMS_CASE) {
 	CheckSpringBounciness(scene::ClothSolver::VBD);
 }
 
@@ -4643,9 +4715,7 @@ namespace {
 // links short of MaxStretch 3, and gives the heaviest back at least half its
 // drop (XPBD 0.91 to 0.92 measured, VBD 0.52 to 0.53); a Net and Silk take
 // every ball and keep it; a Canvas tears under the heaviest alone.
-TEST_CASE(
-	"a never-tearing fabric takes every ball of the ladder and a Canvas only the heaviest", "[deform][slow]"
-) {
+TEST_CASE("a never-tearing fabric takes every ball of the ladder and a Canvas only the heaviest", SIMS_CASE) {
 	for (const scene::ClothFabric fabric :
 		 {scene::ClothFabric::RubberMat,
 		  scene::ClothFabric::Net,
@@ -4729,7 +4799,7 @@ TEST_CASE("fabric probe: every fabric on the weight ladder", "[.][fabric-probe]"
 // short of 3, never passes, the edges hold within 0.001, no hit makes energy
 // (P13), and the sheet gives the ball back at 0.7 of its speed or more under
 // XPBD (0.757 to 0.848 measured) and 0.6 under VBD (0.629 to 0.665).
-TEST_CASE("a MaxStretch stops a thrown ball short of it and gives it back", "[deform][slow]") {
+TEST_CASE("a MaxStretch stops a thrown ball short of it and gives it back", SIMS_CASE) {
 	for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
 		for (const int rate : {60, 30})
 			for (const float speed : {15.0f, 40.0f}) {
@@ -4781,8 +4851,8 @@ TEST_CASE("cap probe: P14's sheet with a MaxStretch", "[.][cap-probe]") {
 }
 
 namespace {
-	// A 12 x 12 sheet hung by its top edge and stepped 30 ticks at 60 a
-	// second, its lattice and group set by `dress`: where its particles end.
+	// A 12 x 12 sheet hung by its top edge and stepped 30 ticks (15 unless `WHOLE`) at 60
+	// a second, its lattice and group set by `dress`: where its particles end.
 	std::vector<core::Vector3> HangDressed(
 		scene::ClothSolver solver,
 		const std::function<void(scene::ClothGroup &, scene::ClothLattice &, scene::ClothLatticeTuning &)>
@@ -4805,7 +4875,7 @@ namespace {
 		const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
 		store.SetParent(anchor, sheet);
 		dress(*settings, *lattice, *store.GetMutable<scene::ClothLatticeTuning>(sheet));
-		for (int tick = 0; tick < 30; ++tick)
+		for (int tick = 0; tick < (WHOLE ? 30 : 15); ++tick)
 			scheduler.Tick(store, 1.0f / 60.0f);
 		const auto particles = deform::ParticlesOf(store, sheet);
 		REQUIRE(particles);
@@ -4824,6 +4894,7 @@ TEST_CASE("a lattice's Fabric steps it as its preset's settings typed, writing n
 	using Tuning = scene::ClothLatticeTuning;
 	for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD}) {
 		INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD"));
+		const auto plain = HangDressed(solver, [](Group &, Lattice &, Tuning &) {});
 		for (const scene::ClothFabric fabric :
 			 {scene::ClothFabric::RubberMat,
 			  scene::ClothFabric::Net,
@@ -4845,7 +4916,6 @@ TEST_CASE("a lattice's Fabric steps it as its preset's settings typed, writing n
 				group.Bounciness = preset.Bounciness;
 			});
 			CHECK(byFabric == typed);
-			const auto plain = HangDressed(solver, [](Group &, Lattice &, Tuning &) {});
 			CHECK(byFabric != plain);
 			// The group's own Bounciness, set, is used over the fabric's.
 			const auto own = HangDressed(solver, [&](Group &group, Lattice &, Tuning &tuning) {
@@ -4866,7 +4936,7 @@ TEST_CASE("a lattice's Fabric steps it as its preset's settings typed, writing n
 		// MaxStretch is a Spring lattice's: on a Fixed one it changes nothing.
 		const auto fixedCapped =
 			HangDressed(solver, [](Group &, Lattice &, Tuning &tuning) { tuning.MaxStretch = 1.5f; });
-		CHECK(fixedCapped == HangDressed(solver, [](Group &, Lattice &, Tuning &) {}));
+		CHECK(fixedCapped == plain);
 	}
 	// Setting a Fabric writes none of the lattice's own settings.
 	ecs::Store store{"fabric"};
@@ -4889,7 +4959,7 @@ TEST_CASE("a lattice's Fabric steps it as its preset's settings typed, writing n
 // sent it out, the contact loss took that hair for its way in, and the loss
 // then acted sideways. At the group's Bounciness 0.5 as well, every mass
 // comes back at its share.
-TEST_CASE("a Canvas gives a ball back its Bounciness at any mass near 1 kg", "[deform][slow]") {
+TEST_CASE("a Canvas gives a ball back its Bounciness at any mass near 1 kg", SIMS_CASE) {
 	const float bounciness = GENERATE(-1.0f, 0.5f);
 	const float mass = GENERATE(0.9f, 0.99f, 0.999f, 1.0f, 1.001f, 1.01f, 1.1f);
 	LadderSheet how = FabricLadder(scene::ClothFabric::Canvas, scene::ClothSolver::XPBD, 60);
@@ -5027,7 +5097,7 @@ namespace {
 // of the drop under XPBD, -0.05 to -0.89 under VBD) and the ball goes
 // across at most half as fast as it fell (0.4 to 6.9 studs/s measured, for
 // 19.8).
-TEST_CASE("a ball dropped on a Spring sheet's held rim stands on it and makes no energy", "[deform][slow]") {
+TEST_CASE("a ball dropped on a Spring sheet's held rim stands on it and makes no energy", SIMS_CASE) {
 	const float fell = std::sqrt(2.0f * 9.81f * LADDER_DROP);
 	for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
 		for (const int rate : {60, 30})
@@ -5612,8 +5682,8 @@ TEST_CASE("split probe: free pieces' share of a torn group's solve and gather", 
 }
 
 namespace {
-	// cloth-pieces.md PS13: a 12 x 12 sheet 4 studs square hanging from its
-	// top edge over a floor, its bottom half cut off (pinned 1.5 studs off
+	// cloth-pieces.md PS13: a 12 x 12 sheet (10 x 10 unless `WHOLE`) 4 studs square
+	// hanging from its top edge over a floor, its bottom half cut off (pinned 1.5 studs off
 	// for two steps, as the shredder cuts) to fall a stud and lie on the
 	// floor as a free scrap. With `second`, a free 6 x 6 sheet 2 studs
 	// square lies flat on a shelf 2 studs over where the scrap lies, until
@@ -5624,7 +5694,7 @@ namespace {
 		ecs::Scheduler Scheduler;
 		ecs::Entity Group, Sheet, Second, Shelf, Ball;
 		int Rate = 60;
-		static constexpr uint32_t SIDE = 12;
+		static constexpr uint32_t SIDE = WHOLE ? 12 : 10;
 		static constexpr core::Vector3 SHELF{0, 4.0f, 1.8f};
 		// The scrap's particles in the sheet, by column and row.
 		std::vector<std::pair<uint32_t, uint32_t>> Scrap;
@@ -5769,12 +5839,11 @@ namespace {
 
 	// One run of `SleepWorld`: the scrap cut, then at tick `at` after the
 	// cut the ball dropped 2.5 studs over the scrap's middle (`ball`) or the
-	// shelf pulled, then a second and a half more. With `base`, the ball
-	// drops where it did there, so a scrap that crept a hair does not move
-	// it. With `twin` too (and sleep off), the twin of that run: on each
-	// tick the scrap or the second sheet woke there, it is placed, at rest,
-	// where it slept, so from then on the two start from the same places
-	// and speeds, or with the scrap `nudge` off them.
+	// shelf pulled, then a second and a half more. Unless `WHOLE`, 1 s after the ball, which
+	// falls for 0.4 s, and 0.8 s after the shelf. With `base`, the ball drops where it did there, so a scrap
+	// that crept a hair does not move it. With `twin` too (and sleep off), the twin of that run: on each tick
+	// the scrap or the second sheet woke there, it is placed, at rest, where it slept, so from then on the
+	// two start from the same places and speeds, or with the scrap `nudge` off them.
 	struct SleepRun {
 		// Per tick after the cut: the scrap's and the second sheet's sleeping
 		// particles and their places.
@@ -5812,7 +5881,7 @@ namespace {
 		auto woke = [&](const std::vector<size_t> &sleeping, int tick) {
 			return tick > 0 && sleeping[size_t(tick) - 1] > 0 && sleeping[size_t(tick)] == 0;
 		};
-		const int end = at + 3 * rate / 2;
+		const int end = at + (WHOLE ? 3 * rate / 2 : ball ? rate : rate * 4 / 5);
 		for (int tick = 0; tick < end; ++tick) {
 			if (tick == at && ball) {
 				run.DroppedFrom =
@@ -5880,10 +5949,10 @@ namespace {
 				deform::SetClothSleep(true);
 			}
 		} restore;
-		// The ball or the falling sheet comes 1.2 s after the cut, by when the
-		// still scrap has long slept.
+		// The ball or the falling sheet comes 1.2 s after the cut (1 s unless `WHOLE`), by
+		// when the still scrap has slept for a while.
 		deform::SetClothSleep(true);
-		const int at = rate * 6 / 5;
+		const int at = WHOLE ? rate * 6 / 5 : rate;
 		deform::WatchClothEnergy();
 		const SleepRun on = RunSleep(solver, rate, ball, at);
 		deform::SetClothSleep(false);
@@ -5895,11 +5964,14 @@ namespace {
 		size_t slept = 0;
 		while (slept < size_t(at) && on.Sleeping[slept] != scrap)
 			++slept;
-		REQUIRE(slept + size_t(rate) / 4 < size_t(at));
+		REQUIRE(slept + size_t(rate) / (WHOLE ? 4 : 6) < size_t(at));
 		for (size_t t = slept; t < size_t(at); ++t)
 			CHECK(on.Sleeping[t] == scrap);
-		for (const std::optional<unsigned> workers :
-			 {std::optional<unsigned>(), std::optional<unsigned>(1u), std::optional<unsigned>(3u)}) {
+		// Where one is captured below, it stands for a pool of three.
+		std::vector<std::optional<unsigned>> pools;
+		if (WHOLE) pools = {std::nullopt, 1u};
+		if (solver != scene::ClothSolver::XPBD) pools.emplace_back(3u);
+		for (const std::optional<unsigned> workers : pools) {
 			const PoolOf pool(workers);
 			CHECK(RunSleep(solver, rate, ball, at).Hash == on.Hash);
 		}
@@ -5919,15 +5991,16 @@ namespace {
 		REQUIRE(moved < off.Places.size());
 		CHECK(woke <= moved);
 		CHECK(on.Sleeping[moved] == 0);
-		// From the wake on, for a second, the woken scrap moves as its twin that
-		// never slept but started from the same places and speeds.
-		const size_t to = woke + size_t(rate);
+		// From the wake on, for a second (half of one unless `WHOLE`), the woken scrap
+		// moves as its twin that never slept but started from the same places and speeds.
+		const size_t to = woke + size_t(rate) / (WHOLE ? 1 : 2);
+		REQUIRE(to <= on.Places.size());
 		// XPBD keeps nothing from step to step but places and speeds, which the
 		// twin is given, so the two run the same sums: not a bit apart.
 		// VBD also keeps what its links and contacts learned (warm start),
 		// which no script can give the twin: the woken scrap starts within
 		// 1e-4 studs of it, an eight hundredth of its thickness. Contact then
-		// grows any such gap, so for the rest of the second it is held to what
+		// grows any such gap, so for the rest of that time it is held to what
 		// three twins nudged that far grow to.
 		const size_t met = std::max(moved, woke) + 1;
 		const float sameStart = Apart(on, twin, woke, to), untilMet = Apart(on, twin, woke, met);
@@ -5952,7 +6025,7 @@ namespace {
 		std::printf(
 			"sleep wake: %s %d ticks %s: asleep %.3f s after the cut, woke %d ticks before it moved, moved "
 			"%.3f studs "
-			"in the second after; from its twin %.7f studs until met and %.7f over the second (nudged twins "
+			"in the time after; from its twin %.7f studs until met and %.7f over it all (nudged twins "
 			"%.5f); "
 			"%.5f from the scrap never slept\n",
 			solver == scene::ClothSolver::VBD ? "VBD" : "XPBD",
@@ -5977,7 +6050,10 @@ namespace {
 		// multipliers are not captured, so its steps do not replay so.
 		if (solver != scene::ClothSolver::XPBD) return;
 		const std::filesystem::path directory = StartCapture("sleep-wake");
-		const SleepRun captured = RunSleep(solver, rate, ball, at);
+		const SleepRun captured = [&] {
+			const PoolOf pool(3u);
+			return RunSleep(solver, rate, ball, at);
+		}();
 		const std::vector<deform::StepInput> steps = EndCapture(directory);
 		CHECK(captured.Hash == on.Hash);
 		const size_t first = steps.size() - on.Places.size();
@@ -5996,18 +6072,23 @@ namespace {
 	}
 }
 
+TEST_CASE("a still scrap of torn cloth sleeps, and a ball wakes it as one that never slept", "[deform]") {
+	CheckSleepWake(scene::ClothSolver::XPBD, 60, true);
+	if (WHOLE) CheckSleepWake(scene::ClothSolver::XPBD, 30, true);
+}
+
 TEST_CASE(
-	"a still scrap of torn cloth sleeps, wakes the step a ball or a falling piece reaches it and moves as "
-	"one never slept",
+	"a still scrap of torn cloth sleeps, and a piece that falls on it wakes it as one that never slept",
 	"[deform]"
 ) {
-	CheckSleepWake(scene::ClothSolver::XPBD, GENERATE(60, 30), GENERATE(true, false));
+	CheckSleepWake(scene::ClothSolver::XPBD, 30, false);
+	if (WHOLE) CheckSleepWake(scene::ClothSolver::XPBD, 60, false);
 }
 
 TEST_CASE(
 	"a still scrap of VBD cloth sleeps, wakes the step a ball or a falling piece reaches it and moves as "
 	"one never slept",
-	"[deform][slow]"
+	SIMS_CASE
 ) {
 	CheckSleepWake(scene::ClothSolver::VBD, GENERATE(60, 30), GENERATE(true, false));
 }

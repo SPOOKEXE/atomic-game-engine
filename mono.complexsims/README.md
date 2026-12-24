@@ -6,6 +6,7 @@ modules. They run against the engine's own solvers:
 ```
 just sims-test                     # both suites, without [slow] cases
 just sims-test deform "[tear]"     # one suite, any Catch2 filter
+just sims-test deform "[sims]"     # the long cloth cases, which no `dev` test runs
 just sims-bench deform --suite engine.deform.bench.cloth-solvers
 ```
 
