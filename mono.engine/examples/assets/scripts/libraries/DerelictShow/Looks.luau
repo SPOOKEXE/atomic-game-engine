@@ -3,16 +3,16 @@
 --
 -- Everything a look changes is a value the next frame reads. Nothing is made, taken away
 -- or compiled at a cut, so none can flash or come late: the effects stand under `Lighting`
--- from the start, and the grade is one shader whose parameters change. The exception is
--- the rendering profile, whose images are made on first use, so `Film.luau` shows each
--- look once behind black before the film starts.
+-- from the start, and the grade is one shader whose parameters change. All shots are drawn
+-- with one raster profile. The shade near things and the picture in the visor, which it does
+-- not give, are painted: by `Contact.luau` and by the suit's own shader.
 local Lighting = game:GetService("Lighting")
 local Contact = require(script.Parent.Contact)
 local Types = require(script.Parent.Types)
 
 export type Look = {
-	-- One of the engine's frames, `docs/engine/RENDERING_PRESETS.md`.
-	Profile: string,
+	-- A near shot, which the attribute `Traced` draws with a traced profile to compare.
+	Inside: boolean?,
 	-- What is outside, and how far it is turned about the world's up in degrees.
 	Space: string,
 	Turn: number?,
@@ -21,6 +21,7 @@ export type Look = {
 	-- The sun and the ambient light, for a set where those of space are wrong. The outdoor
 	-- one comes on top for what looks up, and is none where only `Ambient` is given.
 	Sun: number?,
+	-- The engine takes a `Color3` as light and not as a picture's colour, so half is 0.21, not 128.
 	Ambient: Color3?,
 	OutdoorAmbient: Color3?,
 	-- The camera's near and far plane, in metres.
@@ -51,52 +52,59 @@ export type Look = {
 	Contact: Contact.Look?,
 }
 
--- The cheaper traced preset, as the film has to hold a frame rate through every cut.
-local TRACED, RASTER = "Ray Traced Performance", "Raster Upscaled"
+-- One of the engine's frames, `docs/engine/RENDERING_PRESETS.md`. The cheaper traced one costs
+-- more than ten times as much in the cockpit and looks no better there.
+local RASTER = "Raster Upscaled"
 
 -- Over the camera's shoulder in the shots of the whole station.
 local STATION_SUN = Vector3.new(0.12, 0.55, 0.83)
+-- What the planet sends back onto the sides the sun does not reach, by day. Space alone leaves
+-- them black. The second is what faces that look up go without, as the planet lies below.
+local FILL, FILL_ABOVE = Color3.new(0.15, 0.2, 0.29), Color3.new(-0.055, -0.08, -0.12)
 
 local LOOKS: { [string]: Look } = {
 	-- Hard sun, no air: deep blacks and a cool lift from the planet.
 	OrbitDay = {
-		Profile = RASTER, Space = "Day", Turn = 20, SunFrom = STATION_SUN, Near = 0.2, Far = 14000, Hand = 0.05,
-		Exposure = -0.38, Contrast = 1.03, Saturation = 1.04,
+		Space = "Day", Turn = 20, SunFrom = STATION_SUN, Near = 0.2, Far = 14000, Hand = 0.05,
+		Ambient = FILL, OutdoorAmbient = FILL_ABOVE,
+		Exposure = -0.18, Contrast = 0.98, Saturation = 1.04,
 		Shadows = Vector3.new(0.94, 1, 1.1), Highlights = Vector3.new(1.03, 1, 0.96),
 		Vignette = 0.25, Grain = 0.25,
 		Bloom = { Intensity = 0.14, Radius = 6, Threshold = 1.1 },
 	},
 	CockpitDay = {
-		Profile = TRACED, Space = "Day", Turn = 20, SunFrom = STATION_SUN, Near = 0.05, Far = 14000, Hand = 0.16,
-		Exposure = -0.2, Contrast = 1.06, Saturation = 1,
+		Inside = true, Space = "Day", Turn = 20, SunFrom = STATION_SUN, Near = 0.05, Far = 14000, Hand = 0.16,
+		Ambient = FILL, OutdoorAmbient = FILL_ABOVE,
+		Exposure = -0.2, Contrast = 1, Saturation = 1,
 		Shadows = Vector3.new(0.95, 1, 1.06), Highlights = Vector3.new(1.04, 1, 0.95),
 		Vignette = 0.35, Grain = 0.3,
 		Bloom = { Intensity = 0.2, Radius = 6, Threshold = 1 },
 	},
 	CockpitTunnel = {
-		Profile = TRACED, Space = "Day", Turn = 20, SunFrom = STATION_SUN, Near = 0.05, Far = 14000, Hand = 0.2,
-		Exposure = -0.25, Contrast = 1.08, Saturation = 1,
+		Inside = true, Space = "Day", Turn = 20, SunFrom = STATION_SUN, Near = 0.05, Far = 14000, Hand = 0.2,
+		Ambient = FILL, OutdoorAmbient = FILL_ABOVE,
+		Exposure = -0.2, Contrast = 1, Saturation = 1,
 		Shadows = Vector3.new(0.96, 1, 1.04), Highlights = Vector3.new(1.08, 1, 0.88),
 		Vignette = 0.4, Grain = 0.32,
 		Bloom = { Intensity = 0.28, Radius = 7, Threshold = 0.9 },
 	},
 	-- Sun through one window into dusty air, everything else pale and tired.
 	PassageSun = {
-		Profile = TRACED, Space = "Day", Turn = 0, Near = 0.05, Far = 14000, Hand = 0.22,
+		Inside = true, Space = "Day", Turn = 0, Near = 0.05, Far = 14000, Hand = 0.22,
 		-- The windows are on the right, +X, and the beam falls on the floor and the lockers.
 		SunFrom = Vector3.new(0.915, 0.29, 0.232),
 		Ambient = Color3.fromRGB(26, 27, 26),
-		Exposure = 0.48, Contrast = 1.05, Saturation = 0.92,
+		Exposure = 0.66, Contrast = 1.05, Saturation = 0.92,
 		Shadows = Vector3.new(0.97, 1.01, 1), Highlights = Vector3.new(1.05, 1.01, 0.92),
 		Vignette = 0.4, Grain = 0.4,
 		Bloom = { Intensity = 0.3, Radius = 8, Threshold = 0.9 },
 		Lens = { Radius = 3, Range = 1.2 },
 		Rays = { Intensity = 0.35, Radius = 160, Threshold = 1 },
-		Fog = { Color = Color3.fromRGB(120, 116, 104), Start = 1, HazeDistance = 90 },
+		Fog = { Color = Color3.new(0.19, 0.177, 0.139), Start = 1, HazeDistance = 180 },
 		Contact = { Radius = 0.18, Strength = 0.85 },
 	},
 	Machinery = {
-		Profile = TRACED, Space = "Night", Near = 0.05, Far = 400, Hand = 0.18,
+		Inside = true, Space = "Night", Near = 0.05, Far = 400, Hand = 0.18,
 		Ambient = Color3.fromRGB(14, 17, 24),
 		Exposure = -0.1, Contrast = 1.08, Saturation = 1,
 		Shadows = Vector3.new(0.9, 0.98, 1.14), Highlights = Vector3.new(1.06, 1, 0.92),
@@ -108,17 +116,17 @@ local LOOKS: { [string]: Look } = {
 	},
 	-- Blue cold and one warm door.
 	Cryo = {
-		Profile = TRACED, Space = "Night", Near = 0.05, Far = 200, Hand = 0.2,
+		Inside = true, Space = "Night", Near = 0.05, Far = 200, Hand = 0.2,
 		Ambient = Color3.fromRGB(8, 12, 19),
-		Exposure = 0.75, Contrast = 1.1, Saturation = 0.84,
+		Exposure = 1.05, Contrast = 1.08, Saturation = 0.84,
 		Shadows = Vector3.new(0.92, 0.99, 1.1), Highlights = Vector3.new(1.05, 1, 0.94),
 		Vignette = 0.5, Grain = 0.3,
 		Bloom = { Intensity = 0.4, Radius = 9, Threshold = 0.8 },
 		Lens = { Radius = 3, Range = 1.5 },
-		Fog = { Color = Color3.fromRGB(20, 30, 42), Start = 1, HazeDistance = 60 },
+		Fog = { Color = Color3.new(0.045, 0.07, 0.1), Start = 1, HazeDistance = 60 },
 	},
 	BreachNight = {
-		Profile = TRACED, Space = "Night", Turn = 0, Near = 0.05, Far = 14000, Hand = 0.16,
+		Inside = true, Space = "Night", Turn = 0, Near = 0.05, Far = 14000, Hand = 0.16,
 		Ambient = Color3.fromRGB(9, 11, 16),
 		Exposure = 0.95, Contrast = 1.15, Saturation = 1.12,
 		Shadows = Vector3.new(1.03, 1, 0.97), Highlights = Vector3.new(1.16, 1, 0.78),
@@ -127,17 +135,18 @@ local LOOKS: { [string]: Look } = {
 		Contact = { Radius = 0.22, Strength = 0.9 },
 	},
 	Workbench = {
-		Profile = TRACED, Space = "Day", Turn = 0, Sun = 0.4, Near = 0.04, Far = 14000, Hand = 0.12,
+		Inside = true, Space = "Day", Turn = 0, Sun = 0.4, Near = 0.04, Far = 14000, Hand = 0.12,
 		Ambient = Color3.fromRGB(21, 18, 15),
-		Exposure = 0.45, Contrast = 1.13, Saturation = 1.08,
+		Exposure = 0.57, Contrast = 1.02, Saturation = 1.08,
 		Shadows = Vector3.new(1.02, 0.99, 0.97), Highlights = Vector3.new(1.1, 1, 0.87),
 		Vignette = 0.42, Grain = 0.32,
 		Bloom = { Intensity = 0.3, Radius = 7, Threshold = 0.95 },
 		Lens = { Radius = 4.5, Range = 0.5 },
-		Contact = { Radius = 0.12, Strength = 0.7 },
+		Contact = { Radius = 0.12, Strength = 0.35 },
 	},
 	Sunrise = {
-		Profile = RASTER, Space = "Sunrise", Turn = -16, Near = 0.2, Far = 14000, Hand = 0.04,
+		Space = "Sunrise", Turn = -16, Near = 0.2, Far = 14000, Hand = 0.04,
+		Ambient = Color3.new(0.04, 0.055, 0.076), OutdoorAmbient = Color3.new(-0.012, -0.024, -0.036),
 		Exposure = 0.2, Contrast = 1.1, Saturation = 1.05,
 		Shadows = Vector3.new(1, 1, 1), Highlights = Vector3.new(1.08, 1, 0.9),
 		Vignette = 0.45, Grain = 0.2,
@@ -168,8 +177,8 @@ vec4 Pass(PassInput i) {
 }
 ]]
 
--- `Traced` is the profile that stands in for the looks' own traced one, to compare two.
-local Looks = { All = LOOKS, Traced = TRACED }
+-- `Traced` is the profile that near shots are drawn with in a run that compares, or nil.
+local Looks = { All = LOOKS, Traced = nil :: string? }
 
 local bloom: BloomEffect? = nil
 local lens: DepthOfFieldEffect? = nil
@@ -267,10 +276,9 @@ function Looks.Set(name: string, space: Types.SpaceModule): Look
 	return look
 end
 
--- The profile a look is drawn with, and whether its light is traced.
-function Looks.ProfileOf(look: Look): (string, boolean)
-	local profile = if look.Profile == TRACED then Looks.Traced else look.Profile
-	return profile, string.find(profile, "Traced") ~= nil
+-- The profile a look is drawn with.
+function Looks.ProfileOf(look: Look): string
+	return if look.Inside == true then Looks.Traced or RASTER else RASTER
 end
 
 -- Moves the sharp distance, for a look that has one.
