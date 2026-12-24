@@ -63,29 +63,11 @@ function Drone.Pair(parent: Instance, origin: CFrame): { Drone }
 	local pair: { Drone } = {}
 	for index = 1, 2 do
 		local parts = {}
-		for _, part in first do
-			local mine: MeshPart = part
-			if index == 2 then
-				mine = (part:Clone() :: any) :: MeshPart
-				mine.Parent = parent
-			end
-			table.insert(parts, { Part = mine :: BasePart, Offset = origin:ToObjectSpace(part.CFrame) })
+		for _, part in if index == 1 then first else Kit.Copy(first, parent, origin, origin) do
+			table.insert(parts, { Part = part :: BasePart, Offset = origin:ToObjectSpace(part.CFrame) })
 		end
-		local holder = Instance.new("Part")
-		holder.Name = "DroneEyes"
-		holder.Size = Vector3.one * 0.03
-		holder.Transparency = 1
-		holder.Anchored = true
-		holder.CanCollide = false
-		holder.CastShadow = false
-		local eyes = Instance.new("PointLight")
-		eyes.Color = Color3.fromRGB(255, 240, 220)
-		eyes.Brightness = 1.2
-		eyes.Range = 2.5
-		eyes.Shadows = false
-		eyes.Parent = holder
-		holder.Parent = parent
-		table.insert(parts, { Part = holder :: BasePart, Offset = CFrame.new(0, 0, 0.3) })
+		local eyes = Kit.Lamp(parent, origin, Color3.fromRGB(255, 240, 220), 1.2, 2.5, { Name = "DroneEyes" })
+		table.insert(parts, { Part = eyes.Parent :: BasePart, Offset = CFrame.new(0, 0, 0.3) })
 		table.insert(pair, { Parts = parts })
 	end
 	return pair
