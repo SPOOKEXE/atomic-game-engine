@@ -30,10 +30,10 @@ export type Shown = {
 -- What the visor mirrors when no light is traced, as `PaintedRoom` in `Suit.luau` draws it. Ways are
 -- in the frame of the hips. A passage stands upright in the world whatever the hips do.
 export type Room = {
-	Kind: "Passage" | "Day" | "Night",
+	Kind: "Passage" | "Day" | "Night" | "Bay",
 	-- Away from the planet, for the two outside.
 	Up: Vector3?,
-	-- Back along the passage, or toward the hull.
+	-- Back along the passage, toward the hull, or away from the wall of the bay.
 	Back: Vector3,
 	-- The way to a thing before the glass, and half its height at a distance of 1. In a passage the
 	-- thing in the right hand is there by itself.
@@ -56,7 +56,7 @@ end
 -- The numbers of `PaintedRoom` in the shader: the kind of room, its axes in the world, and the way to
 -- the thing before the glass with half its height at a distance of 1, or 0 for none.
 export type Mirrored = { Kind: number, X: Vector3, Z: Vector3, Way: Vector3, Half: number }
-local KINDS = { Passage = 1, Day = 2, Night = 3 }
+local KINDS = { Passage = 1, Day = 2, Night = 3, Bay = 4 }
 -- What a visor mirrors with the hips at `frame`. `head` and `thing`, which the right hand holds, are
 -- in the frame of the hips.
 function Clips.Mirrored(room: Room?, frame: CFrame, head: CFrame, thing: CFrame?): Mirrored
@@ -531,7 +531,7 @@ all.CatchPhoto = {
 		-- Taken from below by its lower right corner, the forearm under the hand and the palm turned to
 		-- the film: the thumb lies on the drawing's lower edge, and the fingers are bent behind it. The
 		-- set's sheet is bowed: the last numbers are where its face is at the thumb and how it leans there.
-		local corner = CFrame.new(0.03, -0.052, -0.0037) * CFrame.Angles(-0.055, -0.076, 0) * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(0, 0, rad(6))
+		local corner = CFrame.new(0.063, -0.05, -0.0037) * CFrame.Angles(-0.055, -0.076, 0) * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(0, 0, rad(16))
 		local function OnSheet(place: CFrame): CFrame
 			return place * corner * Rig.SHEET:Inverse()
 		end
@@ -644,6 +644,7 @@ all.PullModule = {
 		Handle = CFrame.new(0.1, 0.3, -0.56),
 		Brace = CFrame.fromMatrix(v(-0.29, 0.47, -0.59), v(0.98, -0.2, 0).Unit, v(0, 0, 1)),
 	},
+	Room = { Kind = "Bay", Back = v(0, 0, 1) },
 	Act = function(time: number, at: At): Shown
 		local out = Clips.Pulled(time)
 		local strain = Motion.Number(time, { { At = 0, To = 0 }, { At = 1.25, To = 1, Over = 0.6 }, { At = 2.5, To = 0.6, Over = 0.7 }, { At = 3.4, To = 0.9, Over = 0.6 }, { At = 4.7, To = 0.1, Over = 1.2 } })
@@ -909,8 +910,9 @@ all.GuideCrate = {
 
 -- --- shot 11: the crate again ---------------------------------------------------------------------
 
--- Stands at the end of a hanging crate, one hand round its corner post and one on its end, holds it
--- back a little and goes along with it in slow sidesteps.
+-- Leans on the end of a hanging crate with both palms and long arms, one foot far behind, and goes
+-- along with it in slow sidesteps with a small push in each. From the side the hands stand against the
+-- crate's edge, so a lens there sees that they touch.
 all.SteadyCrate = {
 	Places = {
 		-- The end with the hands on +Z.
@@ -927,7 +929,7 @@ all.SteadyCrate = {
 			return v(off.X, 0, off.Z)
 		end
 		local crate = at("Crate")
-		local hold = Motion.Number(time, { { At = 0, To = 0.45 }, { At = 0.9, To = 1, Over = 1.3 }, { At = 3.4, To = 0.55, Over = 1.4 } })
+		local hold = Motion.Number(time, { { At = 0, To = 0.45 }, { At = 0.9, To = 1, Over = 1.3 }, { At = 3.4, To = 0.8, Over = 1.4 } })
 		-- The boot that is on the way takes the weight off the other side.
 		local STEPS: { [string]: { number } } = { Right = { 0.7, 2.7 }, Left = { 1.7, 3.8 } }
 		local OVER = 0.75
@@ -943,20 +945,24 @@ all.SteadyCrate = {
 			lean += (if side == "Left" then 1 else -1) * lift
 			return { Foot = Foot(place.X, FLOOR + ANKLE + 0.045 * lift, place.Z, rad(-7) * lift, rad(out)), Pole = KNEE[side] }
 		end
-		local leftLeg, rightLeg = Leg("Left", v(-0.17, 0, -0.1), 14), Leg("Right", v(0.17, 0, 0.12), -16)
+		local leftLeg, rightLeg = Leg("Left", v(-0.2, 0, 0.42), 12), Leg("Right", v(0.08, 0, -0.04), -10)
 		local along = Gone(time)
+		-- The body turns with the end it leans on, or the far hand would come off.
+		local faced = at("Crate", 0):VectorToObjectSpace(crate.LookVector)
+		local yaw = math.atan2(-faced.X, -faced.Z)
+		-- The push of a step comes from the foot that stands, up through the body into the arms.
+		local push = 0.75 * hold + 0.4 * math.abs(lean)
 		local trunk = Trunk(
 			time,
-			CFrame.new(along.X * 0.95 + 0.022 * lean, TALL * 0.2 - 0.03 * hold, along.Z - 0.02 - 0.12 * hold) * CFrame.Angles(rad(-4) * hold, rad(2), rad(-1.5) * lean),
-			v(-0.05 - 0.1 * hold, -0.03, 0.02),
-			0.8
+			CFrame.new(along.X * 0.95 - 0.07 + 0.016 * lean, TALL * 0.2 - 0.05 - 0.012 * push, along.Z + 0.2 - 0.05 * push) * CFrame.Angles(0, yaw, 0) * CFrame.Angles(rad(-9) - rad(4) * push, rad(-2), rad(-1.2) * lean),
+			v(-0.1 - 0.07 * push, -0.05, 0.02),
+			0.6
 		)
-		-- Beside the latch the corner is bare: the heel is on the post and the fingers reach over it.
-		local round = OnHeel(crate * CFrame.fromMatrix(v(-0.4175, -0.09, 0.532), v(0, 1, 0), v(-1, 0, 0)) * CFrame.Angles(0, rad(-12), 0))
-		local flat_ = OnHeel(crate * CFrame.fromMatrix(v(0.375, 0.04, 0.5975), v(1, 0, 0), v(0, 0, 1)) * CFrame.Angles(0, rad(-8), 0))
+		local left = OnPalm(crate * CFrame.fromMatrix(v(-0.38, 0.01, 0.5975), v(1, 0, 0), v(0, 0, 1)) * CFrame.Angles(0, rad(4), 0))
+		local flat_ = OnPalm(crate * CFrame.fromMatrix(v(0.095, -0.03, 0.613), v(1, 0, 0), v(0, 0, 1)) * CFrame.Angles(0, rad(-8), 0))
 		local right = Motion.Frame(time, {
-			{ At = 0, To = flat_ * CFrame.new(0.02, 0.1, 0.05) * CFrame.Angles(rad(-22), 0, 0) },
-			{ At = 0.05, To = flat_, Over = 0.9 },
+			{ At = 0, To = flat_ * CFrame.new(0.02, 0.07, 0.03) * CFrame.Angles(rad(-18), 0, 0) },
+			{ At = 0.05, To = flat_, Over = 0.8 },
 		})
 		-- From the crate up its sling to what carries it, and back to the hands.
 		local low, high = LookAt(trunk.Chest, crate:PointToWorldSpace(v(-0.2, 0.05, 0.3))), LookAt(trunk.Chest, crate:PointToWorldSpace(v(0, 1.0, 0)))
@@ -969,8 +975,8 @@ all.SteadyCrate = {
 			Body = Compose(
 				trunk,
 				look + HeadLife(time),
-				ArmOf(round, "Left", BRACE, v(-0.8, -0.9, 0.3)),
-				ArmOf(right, "Right", Fingers(time, { { At = 0, To = OPEN }, { At = 0.15, To = BRACE, Over = 0.7 } }), v(0.45, -1, 0.1)),
+				ArmOf(left, "Left", PRESS, v(-0.35, -1, 0.1)),
+				ArmOf(right, "Right", Fingers(time, { { At = 0, To = OPEN }, { At = 0.15, To = PRESS, Over = 0.7 } }), v(0.4, -1, 0.1)),
 				leftLeg,
 				rightLeg
 			),

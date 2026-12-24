@@ -75,24 +75,21 @@ float Weave(vec2 at, float pitch, float pixel) {
 	return seen <= 0.0 ? 0.0 : Threads(at, pitch) * pitch * 0.034 * seen;
 }
 
-// The heavy yarns of a sleeve's outer cloth, each a bundle of the threads above: 0 in the mean, more on the
-// back of a yarn. The film is drawn smaller than it is shown, so of a sleeve that fills the picture these
-// are what is left. They are gone before a yarn is a pixel and a half wide, or they would crawl when the
-// arm moves. Their number round the arm is the same everywhere: counted in metres they would run in
-// rings where the sleeve is wide at the elbow. `round` tells a sleeve.
-const float YARN = 0.0017;
-
-float NearYarns(float pixel) {
-	return 1.0 - smoothstep(YARN * 0.46, YARN * 0.68, pixel);
+// How much of what only a camera a hand's breadth away can see is left, from the size of a pixel. The film
+// is drawn at two thirds of its size, so a thread of the weave is lost even there.
+float NearCloth(float pixel) {
+	return 1.0 - smoothstep(0.0008, 0.00115, pixel);
 }
 
-float Yarns(vec3 p, float round, float pixel) {
-	float seen = round < 0.5 ? 0.0 : NearYarns(pixel);
+// What is left of a weave whose threads are finer than a pixel: some threads are thicker than others, so
+// faint short streaks run both ways. A regular pattern would crawl or read as a basket. 0 in the mean.
+// Its count round the arm is the same everywhere, or it would run in rings at the wide elbow. `round`
+// tells a sleeve.
+float Grain(vec3 p, float round, float pixel) {
+	float seen = round < 0.5 ? 0.0 : NearCloth(pixel);
 	if (seen <= 0.0) return 0.0;
-	vec2 yarn = vec2(atan(p.y, p.x) * 0.068, p.z) / YARN * 3.14159265;
-	vec2 back = sin(yarn);
-	float over = smoothstep(-0.25, 0.25, back.x * back.y);
-	return (mix(back.y * back.y, back.x * back.x, over) - 0.5) * seen;
+	vec2 at = vec2(atan(p.y, p.x) * 0.068, p.z);
+	return (LookNoise(vec3(at * vec2(900.0, 110.0), 2.0)) + LookNoise(vec3(at * vec2(110.0, 900.0), 9.0)) - 1.0) * seen;
 }
 
 float Bump(float x) {
@@ -131,13 +128,13 @@ float Drag(vec2 at, vec2 from, vec2 to, float bow, float pixel) {
 	if (t <= 0.0 || t >= 1.0) return 0.0;
 	float off = (at.x - from.x) * run.y - (at.y - from.y) * run.x + bow * 4.0 * t * (1.0 - t)
 		+ 0.004 * (LookNoise(vec3(at * 60.0, 5.0)) - 0.5);
-	return exp(-abs(off) / max(off > 0.0 ? 0.0022 : 0.0100, pixel)) * smoothstep(0.0, 0.22, t) * (1.0 - smoothstep(0.45, 1.0, t));
+	return exp((0.0015 - length(vec2(off, 0.0015))) / max(off > 0.0 ? 0.0030 : 0.0100, pixel)) * smoothstep(0.0, 0.22, t) * (1.0 - smoothstep(0.45, 1.0, t));
 }
 
 // The folds that the wrist device and the bent elbow pull into a sleeve. The mesh has the broad ones.
-// These are for a camera a hand's breadth away and go out with the yarns.
+// These are for a camera a hand's breadth away and go out with the grain.
 float Dragged(vec3 p, float round, float pixel) {
-	float seen = NearYarns(pixel);
+	float seen = NearCloth(pixel);
 	if (seen <= 0.0 || round < 0.5 || p.z < 0.22 || p.z > 0.36) return 0.0;
 	vec2 at = vec2(atan(p.y, p.x) * 0.06, p.z);
 	float fold = Drag(at, vec2(0.082, 0.350), vec2(0.046, 0.246), 0.006, pixel);
@@ -266,7 +263,7 @@ float ClothHeight(vec3 p, vec3 flat_, int kind, int finger, vec3 sewn, float pix
 	if (kind == STRAP) return weave + Crumple(p, pixel) * 0.08;
 	float gathered = (Pucker(sewn.x, at.y) + Pucker(sewn.y, at.x)) * 0.00062;
 	float pressed = kind == CLOTH ? Pinches(p, pixel) * 0.0040 + Dragged(p, sewn.z, pixel) * 0.0075 : 0.0;
-	if (kind == CLOTH) weave += Yarns(p, sewn.z, thread) * YARN * 0.055;
+	if (kind == CLOTH) weave += Grain(p, sewn.z, thread) * 0.00007;
 	return weave + gathered - pressed + (Folds(p) * 0.0078 + Crumple(p, pixel) * 1.5) * (kind == ORANGE ? 0.55 : 1.0);
 }
 
@@ -370,16 +367,43 @@ vec3 Orbit(vec3 way, bool night) {
 	return mix(seen, plate, hull);
 }
 
+// The bay of the electronics before a head an arm's length from its wall, as `DerelictSetBays` builds it.
+// The wall is toward -Z: a yellow band above the eyes, amber lamps to the left of it and a pale drawer
+// under them that comes out. Behind is the tall hall, dim below and warm with girders and lamps above. Its
+// blue is kept pale, because gold turns a strong blue into green.
+vec3 Bay(vec3 way) {
+	float far = 0.60 / max(-way.z, 0.02);
+	vec2 at = way.xy * far;
+	float soft = 0.02 + 0.03 * far;
+	float seams = smoothstep(0.0, soft, abs(fract(at.x / 0.62 + 0.3) - 0.5) * 0.62);
+	vec3 wall = vec3(0.46, 0.45, 0.43) * (0.55 + 0.45 * seams) * (0.75 + 0.5 * LookNoise(vec3(at * 5.0, 6.0))) * mix(1.0, 0.35, smoothstep(0.5, 1.6, -at.y));
+	wall = mix(wall, vec3(2.3, 1.45, 0.20), Pane(at - vec2(0.75, 0.165), vec2(1.05, 0.065), soft));
+	float rows = smoothstep(0.10, 0.26, abs(fract(at.y / 0.075) - 0.5));
+	wall = mix(wall, vec3(0.04), Pane(at - vec2(-0.80, 0.31), vec2(0.17, 0.21), soft));
+	wall += vec3(6.5, 3.9, 1.1) * Pane(at - vec2(-0.80, 0.31), vec2(0.05, 0.17), soft) * rows;
+	// The drawer is nearer than the wall, so it is larger than it would be on it.
+	vec2 box = way.xy * 0.42 / max(-way.z, 0.02) - vec2(0.10, -0.36);
+	wall = mix(wall, vec3(1.35, 1.32, 1.22), Pane(box, vec2(0.25, 0.15), soft));
+	wall = mix(wall, vec3(2.0, 1.1, 0.10), Pane(box + vec2(0.02, 0.03), vec2(0.09, 0.035), soft));
+	float round = atan(way.x, max(way.z, 0.02));
+	float girder = smoothstep(0.05, 0.12, abs(fract(round * 1.9) - 0.5));
+	vec3 hall = mix(vec3(0.42, 0.40, 0.52), vec3(1.15, 0.80, 0.48), smoothstep(-0.25, 0.45, way.y)) * (0.35 + 0.65 * girder);
+	hall += vec3(5.0, 4.2, 3.0) * Pane(vec2(fract(round * 1.3 + 0.2) - 0.5, way.y - 0.34), vec2(0.07, 0.03), 0.03);
+	return mix(wall, hall, smoothstep(-0.16, -0.06, way.z));
+}
+
 // What the gold visor and the glass on the wrist mirror where no ray brings the real room. `way` is
 // where the mirrored look goes, in the world. `roomKind` is 0 for any room (a dark floor, a soft horizon
 // with shapes on it, two broken rows of lamps on a ceiling), 1 for the passage, 2 and 3 for outside
-// by day and by night; its axes are `roomX` and `roomZ`. `heldAhead` is the way to a thing held before the
+// by day and by night, 4 for the bay; its axes are `roomX` and `roomZ`. `heldAhead` is the way to a thing held before the
 // glass and half its height at a distance of 1: the back of a picture inside, a crate outside.
 vec3 PaintedRoom(vec3 way) {
 	vec3 roomY = cross(roomZ, roomX);
 	vec3 in_ = vec3(dot(way, roomX), dot(way, roomY), dot(way, roomZ));
 	vec3 seen;
-	if (roomKind > 1.5) {
+	if (roomKind > 3.5) {
+		seen = Bay(in_);
+	} else if (roomKind > 1.5) {
 		seen = Orbit(in_, roomKind > 2.5);
 	} else if (roomKind > 0.5) {
 		seen = vec3(1.0, 0.97, 0.90) * Passage(in_);
@@ -475,7 +499,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			slope /= reach;
 		}
 		float valley = clamp(-fold, 0.0, 1.0), pinch = kind == CLOTH ? max(Pinches(p, pixel), Dragged(p, i.MeshUV.y, pixel)) : 0.0;
-		float stitches = 0.0, rubber = 0.0, hollow = 0.0, sewnIn = 0.0;
+		float stitches = 0.0, rubber = 0.0, hollow = 0.0, sewnIn = 0.0, beside = 0.0;
 		if (kind == GLOVE) {
 			vec3 q = OnFinger(p, finger);
 			vec2 seam = GloveSeam(p, q, finger);
@@ -494,8 +518,13 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 				float off = seams[way];
 				if (abs(off) > 0.02) continue;
 				float groove = Bump(off / max(0.0013, pixel * 0.6));
-				sewnIn = max(sewnIn, groove);
-				o.Occlusion *= 1.0 - 0.6 * groove * near;
+				// From farther off a seam is narrower than a pixel, so its line gets paler, and it comes and
+				// goes: a dark line all along looks drawn. The gathers beside it tell the seam. One that runs
+				// round the limb cuts straight across a panel, and has its shade alone.
+				float kept = min(1.0, 0.0022 / max(pixel, 0.0022)) * smoothstep(0.30, 0.70, LookNoise(p * 19.0 + 40.0));
+				if (way == 0) sewnIn = max(sewnIn, groove * kept);
+				beside = max(beside, Bump(off / 0.009));
+				o.Occlusion *= 1.0 - 0.6 * groove * near * kept;
 				stitches = max(stitches, Stitches(off - 0.0042, runs[way], pixel));
 				// How the distance grows along the two ways the slope is told in.
 				float stepX = max(length(clothX), 1e-7), offY = dFdy(off), offX = dFdx(off);
@@ -514,10 +543,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			: kind == STRAP ? vec3(0.19, 0.18, 0.155) : vec3(0.575, 0.555, 0.500);
 		// Sun and scrubbing leave cloth uneven, and dirt settles into the folds.
 		colour *= 0.86 + 0.26 * broad;
-		colour = mix(colour, colour * vec3(1.02, 0.99, 0.92), smoothstep(0.45, 0.75, blot));
-		float grime = clamp(dirt * (0.25 + 0.9 * blot) + valley * 0.30 + smoothstep(0.66, 0.8, broad) * 0.10, 0.0, 1.0);
+		colour = mix(colour, colour * vec3(0.97, 0.93, 0.84), smoothstep(0.45, 0.75, blot));
+		float grime = clamp(dirt * (0.35 + 1.1 * blot) + valley * 0.34 + smoothstep(0.58, 0.8, broad) * 0.26 + beside * (0.10 + 0.35 * blot), 0.0, 1.0);
 		grime *= 0.55 + 0.75 * LookNoise(p * 260.0);
-		colour = mix(colour, vec3(0.135, 0.122, 0.103), clamp(grime, 0.0, 1.0) * 0.42);
+		colour = mix(colour, vec3(0.128, 0.116, 0.098), grime * 0.62);
 		// Small dark spots of oil.
 		colour *= 1.0 - 0.45 * Drops(p * 17.0, blot);
 		colour = mix(colour, colour * 0.45 + 0.02, stitches);
@@ -531,8 +560,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			float seen = 1.0 - smoothstep(pitch * 0.25, pitch * 0.75, drawn);
 			if (seen > 0.0) colour *= 1.0 + 0.17 * seen * (1.0 - rubber) * (Threads(Laid(p, abs(lay), kind == GLOVE ? 0.0 : i.MeshUV.y), pitch) - 0.62);
 		}
-		if (kind == CLOTH) colour *= 1.0 + 0.16 * Yarns(p, i.MeshUV.y, drawn);
-		colour *= 1.0 - 0.38 * max(sewnIn, 0.55 * pinch);
+		if (kind == CLOTH) colour *= 1.0 + 0.10 * Grain(p, i.MeshUV.y, drawn);
+		colour *= 1.0 - 0.13 * max(sewnIn, pinch);
 		o.Occlusion *= 1.0 - 0.35 * pinch;
 		// Dirt keeps to the hollows of the small folds, and less light gets there.
 		colour *= 1.0 + 0.36 * hollow;
@@ -564,18 +593,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// and in joins, and thins out over a wide edge. Bare metal is on edges only. All borders on the
 		// faces are soft, because hard ones in two tones look like camouflage.
 		float rubbed = smoothstep(0.35, 0.65, LookFbm(p * 9.0 + 3.7));
-		// Fine scratches of three slants that belong to no edge, most of them where the part was knocked and
-		// slid along something, and there a rub of many short ones beside each other.
-		vec3 runA = vec3(0.80, 0.42, 0.43), overA = vec3(-0.53, 0.82, 0.19);
-		vec3 runB = vec3(-0.27, -0.38, 0.88), overB = vec3(0.62, 0.62, 0.46);
-		vec3 struck = vec3(LookNoise(p * 9.0 + 1.3), LookNoise(p * 10.0 + 17.9), LookNoise(p * 12.0 + 31.1));
-		vec3 share = 0.07 + 0.55 * smoothstep(vec3(0.46), vec3(0.74), struck);
-		float scratch = Hairs(p, lay, runA, overA, 95.0, 0.085, share.x, pixel);
-		scratch = max(scratch, Hairs(p, lay, runB, overB, 80.0, 0.060, share.y, pixel));
-		scratch = max(scratch, 0.8 * Hairs(p, lay, overA, runB, 130.0, 0.035, share.z, pixel));
-		float rub = smoothstep(0.56, 0.72, LookNoise(p * 17.0 + 21.0));
-		if (rub > 0.0) scratch = max(scratch, 0.7 * rub * Hairs(p, lay, runA, overA, 420.0, 0.030, 0.6, pixel));
-		float join = smoothstep(0.32, 0.88, dirt + 0.22 * (blot - 0.5));
+		// A few short faint scratches. Long ones look drawn on a shell this smooth.
+		float scratch = Hairs(p, lay, vec3(0.80, 0.42, 0.43), vec3(-0.53, 0.82, 0.19), 55.0, 0.045, 0.10, pixel);
+		float join = smoothstep(0.32, 0.88, dirt + 0.45 * (blot - 0.5));
 		// Two halves of a round shell meet in a groove, with dirt beside it.
 		float groove = 0.0;
 		if (!boxed) {
@@ -584,13 +604,14 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			o.Occlusion *= 1.0 - 0.6 * groove;
 		}
 		float ran = smoothstep(0.55, 0.95, LookNoise(vec3(p.x * 85.0, p.y * 5.0, p.z * 85.0) + 4.4)) * (0.3 + 0.7 * join);
-		// Years of gloves and lockers: a thin grey film that is a little darker close to the edges of a box.
-		// Spots and smears of it look like clouds on a part this smooth, so the wear is in the scratches.
+		// Years of gloves and lockers. A soft grey film lies where hands do not wipe it off, darker toward the
+		// edges of a box, with a few smears across the faces.
 		float edge = boxed ? FromEdge(p, vec3(seams, fold)) : 0.03;
-		float film = smoothstep(0.30, 0.72, LookFbm(p * vec3(7.0, 4.5, 7.0) + 1.7));
-		float rim = exp(-max(edge, 0.0) * 130.0) * (0.45 + 0.6 * blot);
-		float grime = clamp(0.10 + 0.14 * dirt + 0.12 * film + 0.40 * rim * float(boxed) + 0.12 * ran + 0.85 * join, 0.0, 1.0);
-		vec3 paint = mix(vec3(0.57, 0.555, 0.505), vec3(0.13, 0.105, 0.075), grime * 0.85);
+		float film = smoothstep(0.36, 0.66, LookFbm(p * vec3(7.0, 4.5, 7.0) + 1.7));
+		float rim = exp(-max(edge, 0.0) * 75.0) * (0.35 + 0.9 * blot);
+		float smear = smoothstep(0.50, 0.74, LookFbm(p * vec3(12.0, 34.0, 26.0) + 2.2)) * smoothstep(0.38, 0.60, broad);
+		float grime = clamp(0.12 * dirt + 0.40 * film + 0.44 * rim * float(boxed) + 0.38 * smear + 0.30 * ran + 0.85 * join, 0.0, 1.0);
+		vec3 paint = mix(vec3(0.57, 0.555, 0.505), vec3(0.135, 0.122, 0.102), grime * 0.62);
 		// Paint in the sun turns yellow, unevenly.
 		paint *= mix(vec3(1.0), vec3(1.0, 0.95, 0.83), 0.45 * smoothstep(0.25, 0.8, LookFbm(p * 4.0 + 8.2)));
 		// Knocks took off chips of paint a few millimetres wide, most of them near an edge. Under it is
@@ -604,7 +625,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float deep = LookNoise(p * 210.0) * 0.55 + LookNoise(p * 95.0 + 3.0) * 0.45 - 0.82 + 0.26 * knocked;
 		float chip = smoothstep(0.0, 0.06, deep) * seenChip * step(0.04, knocked);
 		bare = max(bare, smoothstep(0.09, 0.16, deep) * ridge * seenChip);
-		paint *= (1.0 - 0.50 * scratch) * (1.0 - 0.65 * groove);
+		paint *= (1.0 - 0.28 * scratch) * (1.0 - 0.65 * groove);
 		paint = mix(paint, vec3(0.20, 0.195, 0.185), chip * 0.8);
 		o.Albedo = mix(paint, vec3(0.23, 0.225, 0.21), bare * 0.85);
 		o.Metalness = 0.7 * bare;
