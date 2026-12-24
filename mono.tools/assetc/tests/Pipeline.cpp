@@ -341,6 +341,45 @@ TEST_CASE("a cook is the same bytes every time, and a broken cache is only a mis
 	CHECK(cooked >= held.size() - 1);
 }
 
+TEST_CASE("a flipbook file cuts the picture beside it into frames", "[assetc][cache]") {
+	const Tree tree;
+	tree.Write("fx/fire.bmp", Bitmap(16, 16, 1));
+	tree.Write("fx/smoke.bmp", Bitmap(16, 16, 2));
+	tree.Write("fx/fire.flipbook", "# Four by four.\nside = 4\r\nframes = 14 # two are empty\n\nfps=12.5\n");
+	const Settings settings = tree.Cooked("out");
+	const Report cold = Run(settings);
+	CHECK(cold.Failures == 0);
+	auto files = Files(settings.Output);
+	// The file is about the picture. It is no asset itself.
+	CHECK(files.size() == 2);
+	const auto fire = LoadTexture(files.at("fx/fire.atex"));
+	CHECK(fire.FlipbookSide == 4);
+	CHECK(fire.FlipbookFrames == 14);
+	CHECK(fire.FlipbookFrameRate == 12.5f);
+	CHECK(LoadTexture(files.at("fx/smoke.atex")).FlipbookFrames == 0);
+	CHECK(Run(settings).Cooked == 0);
+
+	// The picture is cooked again for a changed file, and its neighbour is not.
+	tree.Write("fx/fire.flipbook", "side = 2\nframes = 4\nfps = 24\n");
+	Report touched = Run(settings);
+	CHECK(touched.Written == 1);
+	CHECK(LoadTexture(Read(settings.Output / "fx/fire.atex")).FlipbookSide == 2);
+	// One that arrives later is seen too.
+	tree.Write("fx/smoke.flipbook", "side = 1\nframes = 1\nfps = 1\n");
+	CHECK(Run(settings).Written == 1);
+	CHECK(LoadTexture(Read(settings.Output / "fx/smoke.atex")).FlipbookFrames == 1);
+
+	// A wrong one fails its picture and says which line.
+	for (const char *line : {"sides = 2", "side = 300", "frames", "fps = fast"}) {
+		tree.Write("fx/fire.flipbook", std::string("side = 2\nframes = 4\nfps = 24\n") + line + "\n");
+		touched = Run(settings);
+		CHECK(touched.Failures == 1);
+		CHECK(Says(touched, ImportSeverity::Error, "fx/fire.flipbook", line));
+	}
+	tree.Write("fx/fire.flipbook", "side = 3\nframes = 4\nfps = 24\n");
+	CHECK(Run(settings).Failures == 1);
+}
+
 TEST_CASE("an output whose source is gone is taken away, and nothing else is", "[assetc][cache]") {
 	const Tree tree;
 	tree.Write("a.bmp", Bitmap(8, 8, 1));

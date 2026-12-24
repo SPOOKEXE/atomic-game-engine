@@ -1,4 +1,5 @@
 #include "CookCache.hpp"
+#include "FlipbookSource.hpp"
 #include "MaterialSource.hpp"
 #include "ModelParts.hpp"
 #include "SourceReads.hpp"
@@ -54,13 +55,16 @@ namespace assetc {
 
 		// Raised when this tool gives other bytes for the same source and
 		// settings, so no older cook answers for a newer one.
-		constexpr uint32_t COOKER_VERSION = 1;
+		constexpr uint32_t COOKER_VERSION = 2;
 
 		// Extensions recognized by the runtime asset catalogue.
 		constexpr std::string_view MESH_EXTENSION = ".amesh";
 		constexpr std::string_view TEXTURE_EXTENSION = ".atex";
 		constexpr std::string_view SEQUENCE_EXTENSION = ".aseq";
 		constexpr std::string_view MATERIAL_EXTENSION = ".amat";
+
+		// A source that only describes the picture beside it.
+		constexpr std::string_view FLIPBOOK_EXTENSION = ".flipbook";
 
 		// Names that are the hash of what they hold.
 		constexpr std::string_view GRAPH_SOURCES = "__imagegraph_sources/";
@@ -202,7 +206,8 @@ namespace assetc {
 				const std::string &called
 			)
 				: Options(settings), Role(roles), Relative(relative), Called(called),
-				  Extension(ExtensionOf(relative)), Registry(RegistryOf(settings)) {}
+				  Extension(ExtensionOf(relative)), Registry(RegistryOf(settings)),
+				  Layout{settings.FlipbookSide, settings.FlipbookFrames, settings.FlipbookFps} {}
 
 			CookResult Run() {
 				if (Options.LiveImageGraphs && Relative.starts_with(GRAPH_SOURCES))
@@ -218,7 +223,19 @@ namespace assetc {
 
 		  private:
 			bool StaticFlipbook() const {
-				return Options.FlipbookSide != 0 || Options.FlipbookFrames != 0;
+				return Layout.Side != 0 || Layout.Frames != 0;
+			}
+
+			// What a `.flipbook` beside the picture says goes before the settings of
+			// the run, so one folder can hold sheets of different shapes. False when
+			// it failed.
+			bool ReadLayout() {
+				const std::string beside = WithoutExtension(Relative) + std::string(FLIPBOOK_EXTENSION);
+				if (!SourceExists(Options.Input / beside)) return true;
+				std::string reason;
+				if (!ReadFlipbookSource(ReadSource(Options.Input / beside), Layout, reason))
+					return Fail(reason, beside), false;
+				return true;
 			}
 
 			void Tell(ImportSeverity severity, std::string node, std::string reason) {
@@ -446,9 +463,9 @@ namespace assetc {
 				if (Role.Display.contains(Relative) && !engine::assets::IsSRGB(texture.Format))
 					return Fail("image graph display material maps need an explicit sRGB output");
 				if (StaticFlipbook()) {
-					texture.FlipbookSide = Options.FlipbookSide;
-					texture.FlipbookFrames = Options.FlipbookFrames;
-					texture.FlipbookFrameRate = Options.FlipbookFps;
+					texture.FlipbookSide = Layout.Side;
+					texture.FlipbookFrames = Layout.Frames;
+					texture.FlipbookFrameRate = Layout.Fps;
 				}
 				if (!Finish(texture, reason) || !AddTexture(NameIn(Registry, Relative), texture, reason))
 					Fail("image graph: " + reason);
@@ -518,6 +535,8 @@ namespace assetc {
 				// of another is refused for what it is.
 				if (!Admits(engine::assets::FormOfName(Relative))) return;
 				if (IsMaterial(Extension)) return Material(bytes);
+				// Facts about the picture beside it, which reads them itself.
+				if (Extension == FLIPBOOK_EXTENSION) return;
 
 				const Importer *named = Registry.ForName(Relative);
 				if (named == nullptr || named->Scene) {
@@ -545,6 +564,7 @@ namespace assetc {
 				const bool display = Role.Display.contains(Relative);
 				if (numeric && display)
 					return Fail("a texture cannot be both display colour and numeric material data");
+				if (!ReadLayout()) return;
 				std::string reason;
 				if (row.Name == "gif") {
 					bool taken = false;
@@ -558,12 +578,9 @@ namespace assetc {
 				// Metadata after the resize: the grid must divide the size it is
 				// kept at.
 				if (StaticFlipbook()) {
-					if (!engine::bake::MarkFlipbook(
-							texture, Options.FlipbookSide, Options.FlipbookFrames, Options.FlipbookFps, reason
-						))
+					if (!engine::bake::MarkFlipbook(texture, Layout.Side, Layout.Frames, Layout.Fps, reason))
 						return Fail(reason);
-				} else if (Options.FlipbookFps > 0.0f &&
-						   !engine::bake::RetimeFlipbook(texture, Options.FlipbookFps, reason)) {
+				} else if (Layout.Fps > 0.0f && !engine::bake::RetimeFlipbook(texture, Layout.Fps, reason)) {
 					return Fail(reason);
 				}
 				// The same bytes, read as numbers.
@@ -611,13 +628,10 @@ namespace assetc {
 				if (Options.MaximumTexture != 0 &&
 					std::max(sequence.Width, sequence.Height) > Options.MaximumTexture)
 					return Fail("GIF sequence exceeds the frame dimension limit"), false;
-				if (Options.FlipbookFps != 0.0f || !std::isfinite(Options.FlipbookFps)) {
-					if (!std::isfinite(Options.FlipbookFps) || Options.FlipbookFps <= 0.0f ||
-						Options.FlipbookFps >= 1000.0f)
+				if (Layout.Fps != 0.0f || !std::isfinite(Layout.Fps)) {
+					if (!std::isfinite(Layout.Fps) || Layout.Fps <= 0.0f || Layout.Fps >= 1000.0f)
 						return Fail("GIF sequence needs FPS in (0, 1000)"), false;
-					sequence.FrameDurations.assign(
-						sequence.FrameDurations.size(), 1.0f / Options.FlipbookFps
-					);
+					sequence.FrameDurations.assign(sequence.FrameDurations.size(), 1.0f / Layout.Fps);
 				}
 				engine::core::ByteWriter writer;
 				if (!engine::assets::TextureSequence::Write(writer, sequence))
@@ -991,6 +1005,7 @@ namespace assetc {
 			const std::string &Called;
 			const std::string Extension;
 			const engine::bake::ImporterRegistry &Registry;
+			FlipbookSource Layout;
 			std::map<std::string, Known> Images;
 			CookResult Out;
 		};

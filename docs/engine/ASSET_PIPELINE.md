@@ -22,6 +22,7 @@ and a client read. Studio does the same in the background from its Assets panel.
 | `.obj` with `.mtl`, `.pmx` | meshes, colour maps |
 | `.png` `.jpg` `.bmp` `.gif` `.svg` `.psd` `.psb` | pictures. Photoshop files give their saved composite |
 | `.mat`, `.imagegraph`, `.rga` | materials, image graphs, procedural scenes |
+| `.flipbook` | how the picture of the same name is cut into frames. See [demo assets](DEMO_ASSETS.md#sheets-of-frames) |
 
 A `.blend` holds the mesh before its modifiers. Each modifier that would change
 it is a warning that names the object, so apply it or export glTF. Animation
