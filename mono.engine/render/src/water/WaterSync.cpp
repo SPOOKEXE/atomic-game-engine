@@ -127,6 +127,19 @@ namespace engine::render {
 			return draw;
 		}
 
+		// How far up a shore its waves wash, in metres: one and a half times the
+		// significant height.
+		float WashOf(const water::CompiledWater &body) {
+			// Water in cells has no waves.
+			if (body.Cells != nullptr) return 0.0f;
+			float energy = 0.0f;
+			for (int32_t index = 0; index < body.Waves.Count; index++) {
+				const float rise = body.Waves.Waves[static_cast<size_t>(index)].Amplitude;
+				energy += 0.5f * rise * rise;
+			}
+			return 1.5f * 4.0f * std::sqrt(energy);
+		}
+
 		// The wind that ripples `body`: the weather's over it, or in a world without
 		// any the one its own sea is sized by.
 		glm::vec2 WindOn(ecs::Store &store, const water::CompiledWater &body) {
@@ -425,7 +438,8 @@ namespace engine::render {
 						rows.push_back(
 							{{centre.X, centre.Y, centre.Z, section.HalfWidth},
 							 {section.Right.X, section.Right.Z, section.Depth, section.Speed},
-							 {section.Along.X, section.Along.Y, section.Along.Z, section.Rapids}}
+							 {section.Along.X, section.Along.Y, section.Along.Z, section.Rapids},
+							 {section.Way, section.Fallen, section.Foam, 0.0f}}
 						);
 					}
 				}
@@ -654,7 +668,7 @@ namespace engine::render {
 			const auto *look = store.Get<scene::WaterAppearance>(body.Body);
 			WaterDraw draw = Pack(body, look != nullptr ? *look : scene::WaterAppearance{});
 			const glm::vec2 wind = WindOn(store, body);
-			draw.Row.Wind = {wind.x, wind.y, 0.0f, 0.0f};
+			draw.Row.Wind = {wind.x, wind.y, WashOf(body), 0.0f};
 			if (body.Rivers != nullptr)
 				next.Rivers.push_back(
 					{next.Bodies.size(),

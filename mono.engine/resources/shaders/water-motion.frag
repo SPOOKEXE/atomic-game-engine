@@ -19,6 +19,7 @@ layout(location = 1) in vec2 inRest;
 layout(location = 2) in vec4 inFlow;
 layout(location = 3) in vec3 inWater;
 layout(location = 4) in vec3 inNormal;
+layout(location = 5) in vec4 inChannel;
 
 layout(location = 0) out float outMark;
 layout(location = 1) out vec2 outVelocity;
@@ -101,7 +102,7 @@ void main() {
 	}
 	outMark = smoothstep(CALM, ROUGH, sqrt(slopes));
 	// White water and the rings of rain come and go within a few frames.
-	outMark = max(outMark, inFlow.w * Turned(4.0));
+	outMark = max(outMark, max(inFlow.w, inChannel.w) * Turned(4.0));
 	outMark = max(outMark, min(view.Row.Images.y, 1.0) * min(body.Row.Look.z, 1.0) *
 							   clamp(0.057 / max(rippled, 1e-4) - 1.0, 0.0, 1.0));
 }

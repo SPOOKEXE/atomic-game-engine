@@ -79,7 +79,14 @@ and no boat jumps. A part that floats in the box costs about three times as much
 
 Each `WaterPoint` is the middle of the surface at one place, with a `Width`, a `Depth` and a `Speed`. The channel is a
 smooth line through them. Water turns white where it is steep and fast, so a waterfall is two points close together with
-a drop between them. The sheet falls straight from the one to the other, however far the points before and after them are.
+a drop between them. The water leaves the first of them level and falls in an arc to the second, however far the points
+before and after them are. It is clear at the lip, whitens as it falls and tears into strands: early where little water
+comes down, late where much does. The foam it beats up floats on for a few metres past the foot. A long slide with points on
+its way down is bent only over its lip and follows its points below that.
+
+To dig a bed for it from a script, take the same line: `Spline.new(places, "CatmullRom")` with every `Y` at 0, and the
+height, width and depth straight between two points by the same share. `Water.luau` does. Under a fall that bed lies behind
+the arc of the water, never in front of it.
 
 A river may be as long as you like. It is made, sent to the graphics card and drawn in pieces, and only those within 4 km of
 an eye. A part that floats finds its river through a grid, so many rivers cost it no more than one.
@@ -133,7 +140,7 @@ The box stands level with the world's axes. A change of its size, cell size or p
 |---|---|
 | `Absorption` | Share of red, green and blue lost for each metre of water. High red makes deep water blue. |
 | `Color`, `Turbidity` | The light deep water scatters back, and how soon it hides the bed. |
-| `Foam`, `ShoreFoamDepth`, `FoamColor` | White water at shores, crests, rapids and round moving parts. |
+| `Foam`, `ShoreFoamDepth`, `FoamColor` | White water at shores, crests, rapids and round moving parts. `ShoreFoamDepth` is the most metres of water that foam at a shore. Waves wash up it no further than one and a half times their height, and a current no further than it could climb, so a calm pond and the banks of a creek stay clear. |
 | `Refraction`, `Roughness`, `Ripples` | How far the bed bends, how wide the sun's glitter is, and the waves too small to feel. |
 | `WetShore` | Metres above the water line the ground stays dark and wet. |
 

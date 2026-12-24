@@ -34,6 +34,10 @@ guide.
 - The line through the points is `core::CatmullRomPoint` in plan, and height, width
   and depth run straight between two points by the same share. Whoever digs a bed
   uses the same. With heights in the curve a fall runs out past its foot and back.
+- Only the surface of a fall leaves that line. It follows the arc of falling water,
+  which is over the straight line everywhere, so a bed dug on the line stays behind it.
+- `Way`, `Fallen` and `Foam` are the same in both pieces that share a cross-section.
+  Refuse one that is counted from the start of a piece.
 - A piece makes its sections when it is first asked, on any thread. They depend on
   the points alone, so two threads that make them at once make the same. Refuse
   anything there that depends on who asked, when, or on the length of the whole.
