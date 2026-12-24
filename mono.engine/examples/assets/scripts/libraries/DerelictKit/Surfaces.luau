@@ -48,14 +48,22 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float away = smoothstep(1.2, 5.0, footprint);
 	vec4 colour = texture(colourMap, i.MeshUV);
 	vec3 packed = vec3(PackedPbrValue(i.MeshUV, 0.0), PackedPbrValue(i.MeshUV, 1.0), PackedPbrValue(i.MeshUV, 2.0));
-	vec3 relief = texture(normalMap, i.MeshUV).xyz;
+	vec3 relief = textureLod(normalMap, i.MeshUV, 0.0).xyz;
+	if (footprint > 1.2 && footprint < 14.0) {
+		// Four places inside the pixel, so creases and seams last three times as far.
+		vec2 across = dFdx(i.MeshUV) * 0.25, down = dFdy(i.MeshUV) * 0.25;
+		relief = 0.25 * (textureLod(normalMap, i.MeshUV + across + down, 0.0).xyz + textureLod(normalMap, i.MeshUV + across - down, 0.0).xyz +
+						 textureLod(normalMap, i.MeshUV - across + down, 0.0).xyz + textureLod(normalMap, i.MeshUV - across - down, 0.0).xyz);
+	}
 	vec4 small = texture(far, i.MeshUV);
 	HOLES
 	vec3 albedo = mix(colour.rgb, small.rgb, away);
 	float rough = mix(packed.r, small.a, away);
 	float metal = packed.g;
 	float open = mix(packed.b, 0.9, away);
-	relief = mix(relief, vec3(0.5, 0.5, 1.0), away);
+	relief = mix(relief, vec3(0.5, 0.5, 1.0), smoothstep(4.0, 14.0, footprint));
+	// Creases too small to see still scatter the light: slopes that cancel out make it rougher.
+	rough = clamp(rough + (1.0 - length(relief * 2.0 - 1.0)) * 0.9, 0.05, 1.0);
 
 	// Two sizes of stain that never line up with the picture's own repeat.
 	vec2 shift = piece.x * vec2(7.31, 3.77);
@@ -69,9 +77,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 
 	// Paint leaves an edge in flakes.
 	float flake = texture(grime, metres / 0.9 + shift).g * 0.7 + close.g * 0.3;
-	float gone = smoothstep(1.0 - chip, 1.12 - chip, piece.y * (0.35 + flake * 0.8));
-	albedo = mix(albedo, bare * (0.6 + 0.6 * flake), gone);
-	metal = mix(metal, 0.9, gone);
+	float gone = smoothstep(1.0 - chip * 0.85, 1.08 - chip * 0.85, piece.y * (0.1 + flake * 0.95));
+	albedo = mix(albedo, bare * (0.7 + 0.6 * flake), gone);
+	// Not all metal: a bare edge in a dark room would be a black one.
+	metal = mix(metal, 0.65, gone);
 	rough = mix(rough, 0.32 + 0.3 * flake, gone);
 
 	o.Albedo = albedo * inColour.rgb;
@@ -91,8 +100,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float slow = texture(grime, i.MeshUV / 4.1 + shift).r;
 	float footprint = max(fwidth(i.MeshUV.x), fwidth(i.MeshUV.y)) * 2200.0;
 	float loss = fine * 0.62 + slow * 0.45;
-	if (footprint < 6.0 && loss > 0.8) discard;
-	o.Albedo = inColour.rgb * (1.0 - 0.35 * smoothstep(0.35, 0.8, loss));
+	if (footprint < 6.0 && loss > 0.94) discard;
+	o.Albedo = inColour.rgb * (1.0 - 0.35 * smoothstep(0.45, 0.94, loss));
 	o.Roughness = 0.5 + 0.35 * fine;
 	o.Metalness = 0.0;
 }

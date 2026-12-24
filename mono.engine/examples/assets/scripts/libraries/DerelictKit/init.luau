@@ -16,7 +16,8 @@
 -- Parts have no collision. A texture is painted when the first part wears its surface.
 -- Mesh.Piece: call Kit.Piece(batch) before a thing that should have its own tone and dirt;
 -- the shapes with several pieces do it themselves.
--- Costs on the dev build: about 0.6 s for 100,000 triangles, so keep Detail 1 for what the
+-- Costs on the dev build: about 0.1 s for 100,000 triangles and 5 ms for each surface a set is
+-- the first to use. Triangles cost more in the picture, so keep Detail 1 for what the
 -- camera passes within some 5 m, 0.5 to 40 m and 0.25 beyond.
 --
 -- PLACES
@@ -48,6 +49,14 @@
 --	PlaceAll({ { Batch, Parent, Origin?, Options? } })   many batches at once. The engine takes
 --	                                 a mesh over some two ticks later; Place waits once for a
 --	                                 batch, PlaceAll once for all, so end a set's Build with it.
+--	Copy(parts, parent, from, to, scale?) -> parts   what Place answered for `from`, again at
+--	                                 `to`. Copies share the mesh and are drawn with the first.
+--	Together({ job, job, .. }, patience?)   runs functions side by side and returns when all
+--	                                 are done; raises the first fault, or after 120 seconds.
+--	                                 Place, PlaceAll and Screen may be called inside a job.
+--	Lamp(parent, at, colour, brightness, range, { Angle, Shadows, Name }) -> light
+--	                                 a light with an unseen holder. Angle makes it a cone
+--	                                 along the look of `at`. Shadows are off: they cost most.
 --	Piece(batch)                     Triangles(batch) -> count
 --	Surface(name) -> Material        Surfaces() -> all names
 --	Apply(part, name, { Tint, Glow })   a surface on a MeshPart of your own, whose UVs must
@@ -72,7 +81,7 @@
 --	                                                                             8,600 / 4,300 whole
 --	Panel(.., at, width, height, { Depth, Bevel, Screws, ScrewSize, Rim, RimSurface })  380 / 42
 --	Doorway(batch, at, width, height, { Corner, Frame, Depth, Surface, SealSurface, Bolts })
---	                                                                             6,700 / 1,500
+--	                                                                             7,400 / 1,900
 --	Corridor(batch, at, length, width, height, { Corner, WallSurface, FloorSurface,
 --	    CeilingSurface, Bay, Without = { Left = true } })                        3,100 / 220 a metre
 --	Truss(.., from, to, width, { Radius, Bays, Sides, Joints })                  1,000 / 77 a bay
@@ -102,6 +111,7 @@
 local Greebles = require(script.Greebles)
 local Marks = require(script.Marks)
 local Mesh = require(script.Mesh)
+local Parts = require(script.Parts)
 local Screens = require(script.Screens)
 local Shapes = require(script.Shapes)
 local Surfaces = require(script.Surfaces)
@@ -113,6 +123,9 @@ return {
 	Batch = Mesh.Batch,
 	Place = Mesh.Place,
 	PlaceAll = Mesh.PlaceAll,
+	Copy = Parts.Copy,
+	Together = Parts.Together,
+	Lamp = Parts.Lamp,
 	Piece = Mesh.Piece,
 	Triangles = Mesh.Triangles,
 	Shape = Shapes,

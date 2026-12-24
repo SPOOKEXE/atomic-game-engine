@@ -183,13 +183,16 @@ function Paint.Shake(s: Sheet, cells: number, octaves: number, seed: number): st
 	)
 end
 
--- What runs down from the white parts of `image`: `doublings` steps, each twice as long as the last.
-function Paint.Run(s: Sheet, image: string, stride: number, doublings: number, keep: number): string
-	local down = Make(s, "solid", nil, { colour = { X = 0.5, Y = 0, Z = 0, W = 1 } })
+-- What runs down from the white parts of `image` and fades over about `length` pixels.
+-- Shapes measure v upwards, so down on a wall is towards the first row. Each step doubles the
+-- reach, and starts at one pixel so that no row is left out.
+function Paint.Run(s: Sheet, image: string, length: number): string
+	local down = Make(s, "solid", nil, { colour = { X = 0.5, Y = 1, Z = 0, W = 1 } })
 	local result = image
-	for _ = 1, doublings do
+	local stride = 1
+	while stride < length * 1.5 do
 		local moved = Add(s, "warp", { result, down }, { strength = stride * 2, seamless = true })
-		result = Paint.Math(s, "maximum", result, Paint.Math(s, "multiply", moved, keep))
+		result = Paint.Math(s, "maximum", result, Paint.Math(s, "multiply", moved, math.exp(-stride / length)))
 		stride *= 2
 	end
 	return result
@@ -198,10 +201,6 @@ end
 -- The surface of a height: `depth` is how many pixels 0 to 1 stands for.
 function Paint.Normal(s: Sheet, height: string, depth: number): string
 	return Add(s, "normal", { height }, { strength = depth, height = "red", seamless = true })
-end
-
-function Paint.NormalBlend(s: Sheet, base: string, detail: string, strength: number?): string
-	return Add(s, "normal_blend", { base, detail }, { strength = strength or 1 })
 end
 
 -- A copy with `levels` halvings, each kind of map averaged as it needs.
