@@ -48,7 +48,11 @@ namespace engine::scene {
 		constexpr ecs::PropertyDoc FOG_EFFECT_PROPERTY_DOCS[] = {
 			{"Color", "Fog colour at full strength."},
 			{"Start", "Camera distance where fog begins, in metres."},
-			{"End", "Camera distance where fog reaches full strength, in metres."},
+			{"End",
+			 "Camera distance where fog reaches full strength, in metres. Unused with a HazeDistance."},
+			{"HazeDistance",
+			 "Metres of haze, as air has: past Start it takes 63 percent of what is left of a thing's colour "
+			 "every so many metres and never all of it. 0 fades in a line up to End."},
 			{"Enabled", "Whether this effect applies; the first one under Lighting wins even when off."},
 		};
 
@@ -981,6 +985,9 @@ namespace engine::scene {
 			ecs::Classes::Property<&FogEffect::Color>(fogEffect, "Color");
 			ecs::Classes::Property<&FogEffect::Start>(fogEffect, "Start");
 			ecs::Classes::Property<&FogEffect::End>(fogEffect, "End");
+			ecs::Classes::ClampedProperty<&FogEffect::HazeDistance, 0.0f, MAXIMUM_HAZE_DISTANCE>(
+				fogEffect, "HazeDistance"
+			);
 			ecs::Classes::Property<&FogEffect::Enabled>(fogEffect, "Enabled");
 			ecs::Classes::Document(bloomEffect, BLOOM_EFFECT_PROPERTY_DOCS);
 			ecs::Classes::Document(depthOfFieldEffect, DEPTH_OF_FIELD_EFFECT_PROPERTY_DOCS);
@@ -990,7 +997,7 @@ namespace engine::scene {
 				TagDeclaredProperties(effect, core::Name("Rendering"));
 				TagProperty(effect, "Enabled", "Behavior");
 			}
-			for (const std::string_view property : {"Color", "Start", "End"})
+			for (const std::string_view property : {"Color", "Start", "End", "HazeDistance"})
 				TagProperty(fogEffect, property, "Lighting");
 
 			// Append new classes so existing authored class ids retain their order.

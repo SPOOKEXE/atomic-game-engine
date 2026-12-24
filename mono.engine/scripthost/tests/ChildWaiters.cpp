@@ -453,10 +453,16 @@ TEST_CASE("a wait finds a child whose name nothing had when it began", "[scripti
 	Store store = Fresh("waitforchild_new_name");
 	const Entity parent = Container(store);
 	const std::string text = "waited for before it was a name";
-	const size_t before = engine::core::Name::Count();
 	ChildWaiters waiters;
-	const auto waiter = waiters.Add(parent, text, store.Time().Tick + 1000);
 	std::vector<ChildWaiters::Resumption> ready;
+	// The first look of a process makes names of the engine's own, once. Cases run in any order,
+	// so one wait goes ahead of the count.
+	const auto warm = waiters.Add(parent, "waited for ahead of the count", store.Time().Tick + 1000);
+	waiters.Advance(store, store.Time().Tick, ready);
+	REQUIRE(waiters.Cancel(warm));
+
+	const size_t before = engine::core::Name::Count();
+	const auto waiter = waiters.Add(parent, text, store.Time().Tick + 1000);
 	waiters.Advance(store, store.Time().Tick, ready);
 	CHECK(ready.empty());
 	CHECK(engine::core::Name::Count() == before);

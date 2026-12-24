@@ -176,7 +176,8 @@ The build cannot refuse most of these, so they are conventions.
   distance with the one from `Viewer::Afar`, times its `DistanceScale`: position and
   scale from the same viewer. None of them asks which projection it is.
 - Zero `SurfaceBounces` means the world has no opinion.
-- `FogEffect` is the one linear fog; `Atmosphere` is scattering.
+- `FogEffect` is the one distance fog, a line or haze ([FOG.md](../../docs/engine/FOG.md)); `Atmosphere` is
+  scattering.
 
 ## Surface masks
 

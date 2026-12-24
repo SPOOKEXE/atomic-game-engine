@@ -15,6 +15,7 @@
 
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
+#include "SceneDepth.hpp"
 #include "capture/ViewRecording.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "water/WaterGpu.hpp"
@@ -26,6 +27,7 @@
 #include <algorithm>
 #include <array>
 #include <numeric>
+#include <optional>
 
 namespace engine::render {
 	namespace {
@@ -104,7 +106,7 @@ namespace engine::render {
 				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 				info.depth_stencil_state.enable_depth_test = true;
 				info.depth_stencil_state.enable_depth_write = true;
-				info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+				info.depth_stencil_state.compare_op = SceneDepth::NEARER;
 				info.target_info.color_target_descriptions = targets.data();
 				info.target_info.num_color_targets = static_cast<Uint32>(targets.size());
 				info.target_info.has_depth_stencil_target = true;
@@ -161,7 +163,7 @@ namespace engine::render {
 				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 				info.depth_stencil_state.enable_depth_test = true;
 				info.depth_stencil_state.enable_depth_write = true;
-				info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+				info.depth_stencil_state.compare_op = SceneDepth::NEARER;
 				info.target_info.color_target_descriptions = &target;
 				info.target_info.num_color_targets = 1;
 				info.target_info.has_depth_stencil_target = true;
@@ -181,21 +183,17 @@ namespace engine::render {
 				->second;
 		}
 
-		// Metres one pixel of a picture `height` high covers a metre from `eye`, which
-		// for parallel rays stands far behind it.
-		float PixelMetres(const glm::mat4 &viewProjection, const Vector3 &eye, uint32_t height) {
+		// What the shaders size water by, for a picture `height` pixels high: x the metres a
+		// pixel covers a metre from the eye, and y how far off all water counts as in a
+		// flat picture, whose eye stands far behind it, or 0.
+		glm::vec2
+		PixelMetres(const glm::mat4 &viewProjection, const Vector3 &eye, uint32_t height, bool flat) {
 			// Set by eye with a 70 degree lens, where a pixel is 1.4 over the height.
-			constexpr float SHOWN = 1.2f / 1.4f;
-			const auto row = [&](int index) {
-				return glm::vec3{
-					viewProjection[0][index], viewProjection[1][index], viewProjection[2][index]
-				};
-			};
-			const float pixel = SHOWN * 2.0f / (glm::length(row(1)) * static_cast<float>(height));
-			if (glm::length(row(3)) > 1.0e-6f) return pixel;
-			const glm::vec4 middle = glm::inverse(viewProjection)[3];
-			const glm::vec3 away = glm::vec3{middle} / middle.w - glm::vec3{eye.X, eye.Y, eye.Z};
-			return pixel / std::max(glm::length(away), 1.0e-3f);
+			constexpr float LENS_70 = 1.2f;
+			const float pixel = LENS_70 / static_cast<float>(height);
+			if (flat) return {pixel, WaterEye(viewProjection, eye, 0.0f, true).Y};
+			const glm::vec3 up{viewProjection[0][1], viewProjection[1][1], viewProjection[2][1]};
+			return {pixel * 2.0f / (1.4f * glm::length(up)), 0.0f};
 		}
 
 		WaterViewRow
@@ -216,6 +214,25 @@ namespace engine::render {
 			return view;
 		}
 
+		// The water the lens is in or just over. With parallel rays the lens is as large as
+		// the picture, so its middle and its corners are asked, and only what is in the
+		// water of them counts.
+		std::optional<water::WaterSample>
+		LensWater(const WaterSet &set, const glm::vec4 &eye, const glm::mat4 &viewProjection) {
+			const auto at = [&](const Vector3 &place) {
+				auto water = set.Field.At(place);
+				if (water && place.Y >= water->Height + LENS_REACH) water.reset();
+				return water;
+			};
+			if (HasEye(viewProjection)) return at({eye.x, eye.y, eye.z});
+			const glm::mat4 back = glm::inverse(viewProjection);
+			for (const glm::vec2 corner : {glm::vec2{0, 0}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}}) {
+				const glm::vec4 place = back * glm::vec4{corner.x, corner.y, 0.0f, 1.0f};
+				if (auto water = at({place.x / place.w, place.y / place.w, place.z / place.w})) return water;
+			}
+			return std::nullopt;
+		}
+
 		// Draws every body in sight of `view` into `pass`, whose pipeline, samplers and
 		// viewport are set. Rivers last, over the water their mouths fade into.
 		void DrawSurfaces(
@@ -227,6 +244,7 @@ namespace engine::render {
 			FrameResult &result
 		) {
 			const Vector3 eye{view.Eye.x, view.Eye.y, view.Eye.z};
+			const bool flat = view.Images.w > 0.0f;
 			SDL_GPUBuffer *const sections = set.SectionRows != nullptr ? set.SectionRows : water.NoRows;
 			const auto bindRows = [&](SDL_GPUBuffer *cells) {
 				const std::array<SDL_GPUBuffer *, 2> rows{sections, cells};
@@ -246,10 +264,15 @@ namespace engine::render {
 			});
 			for (const size_t index : order) {
 				const WaterDraw &draw = set.Bodies[index];
-				if (!WaterInView(draw.Bounds, view.ViewProjection, eye)) continue;
+				if (!WaterInView(draw.Bounds, view.ViewProjection, eye, flat)) continue;
 				WaterBodyRow row = draw.Row;
 				const bool river = draw.Kind == WaterKind::River, simulated = draw.Kind == WaterKind::Cells;
-				const size_t grid = river || simulated ? 0 : PlaceWaterGrid(row, draw.Kind, eye);
+				const size_t grid =
+					river || simulated
+						? 0
+						: PlaceWaterGrid(
+							  row, draw.Kind, WaterEye(view.ViewProjection, eye, row.Place.y, flat)
+						  );
 				SDL_PushGPUVertexUniformData(command, 1, &row, sizeof(row));
 				SDL_PushGPUFragmentUniformData(command, 1, &row, sizeof(row));
 				SDL_PushGPUVertexUniformData(command, 2, draw.Waves.data(), sizeof(draw.Waves));
@@ -293,16 +316,18 @@ namespace engine::render {
 		if (set == nullptr) return false;
 		const glm::vec4 &eye = Prepared.Uniforms.Eye;
 		return std::ranges::any_of(set->Bodies, [&](const WaterDraw &draw) {
-			return WaterInView(draw.Bounds, Prepared.Matrices.ViewProjection, {eye.x, eye.y, eye.z});
+			return WaterInView(
+				draw.Bounds,
+				Prepared.Matrices.ViewProjection,
+				{eye.x, eye.y, eye.z},
+				!HasEye(Prepared.Matrices.ViewProjection)
+			);
 		});
 	}
 
 	bool ViewRecording::EyeInWater() const {
 		const WaterSet *set = WaterOf();
-		if (set == nullptr) return false;
-		const glm::vec4 &eye = Prepared.Uniforms.Eye;
-		const auto water = set->Field.At({eye.x, eye.y, eye.z});
-		return water && eye.y < water->Height + LENS_REACH;
+		return set != nullptr && LensWater(*set, Prepared.Uniforms.Eye, Prepared.Matrices.ViewProjection);
 	}
 
 	bool ViewRecording::RecordNodeWaterSimulate(const graph::RunContext &context) {
@@ -414,14 +439,18 @@ namespace engine::render {
 			Prepared.Uniforms.Planes.x
 		};
 		const RainWorld *rain = State->ActiveRain;
+		const glm::vec2 pixel = PixelMetres(
+			view.ViewProjection,
+			{view.Eye.x, view.Eye.y, view.Eye.z},
+			lit.Height,
+			!HasEye(view.ViewProjection)
+		);
 		view.Images = {
-			environment.IsValid() ? 1.0f : 0.0f,
-			rain != nullptr ? rain->Rate : 0.0f,
-			PixelMetres(view.ViewProjection, {view.Eye.x, view.Eye.y, view.Eye.z}, lit.Height),
-			0.0f
+			environment.IsValid() ? 1.0f : 0.0f, rain != nullptr ? rain->Rate : 0.0f, pixel.x, pixel.y
 		};
 		if (!shadow.IsValid()) view.Shadow.x = 0.0f;
 		const Vector3 eye{view.Eye.x, view.Eye.y, view.Eye.z};
+		const bool flat = view.Images.w > 0.0f;
 		const SDL_GPUViewport viewport{
 			0, 0, static_cast<float>(lit.Width), static_cast<float>(lit.Height), 0, 1
 		};
@@ -446,12 +475,13 @@ namespace engine::render {
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &view, sizeof(view));
 			SDL_PushGPUFragmentUniformData(Live.Command, 0, &view, sizeof(view));
 			for (const WaterDraw &draw : set.Bodies) {
-				if (shoreless(draw) || !WaterInView(draw.Bounds, view.ViewProjection, eye)) continue;
+				if (shoreless(draw) || !WaterInView(draw.Bounds, view.ViewProjection, eye, flat)) continue;
 				WaterBodyRow row = draw.Row;
 				if (draw.Kind == WaterKind::Ocean) {
 					// The box goes with the eye.
-					row.Place.x = eye.X;
-					row.Place.z = eye.Z;
+					const Vector3 over = WaterEye(view.ViewProjection, eye, row.Place.y, flat);
+					row.Place.x = over.X;
+					row.Place.z = over.Z;
 					row.Axes = {1.0f, 0.0f, 0.0f, 1.0f};
 					row.Extent.x = row.Extent.y = OCEAN_REACH_METRES;
 				}
@@ -538,8 +568,9 @@ namespace engine::render {
 			!GraphEnabled(core::Name("water-surface")))
 			return;
 		const Vector3 eye{lighting.Eye.x, lighting.Eye.y, lighting.Eye.z};
+		const bool flat = !HasEye(Prepared.Matrices.ViewProjection);
 		if (std::ranges::none_of(set->Bodies, [&](const WaterDraw &draw) {
-				return WaterInView(draw.Bounds, frame.ViewProjection, eye);
+				return WaterInView(draw.Bounds, frame.ViewProjection, eye, flat);
 			}))
 			return;
 		ENGINE_PROFILE_CAT("water picture", core::ProfileCategory::Portals);
@@ -553,11 +584,9 @@ namespace engine::render {
 		view.ViewProjection = frame.ViewProjection;
 		view.LightViewProjection = Prepared.LightViewProjection;
 		view.Eye = {eye.X, eye.Y, eye.Z, set->Seconds};
+		const glm::vec2 pixel = PixelMetres(frame.ViewProjection, eye, height, flat);
 		view.Images = {
-			environment.IsValid() ? 1.0f : 0.0f,
-			rain != nullptr ? rain->Rate : 0.0f,
-			PixelMetres(frame.ViewProjection, eye, height),
-			0.0f
+			environment.IsValid() ? 1.0f : 0.0f, rain != nullptr ? rain->Rate : 0.0f, pixel.x, pixel.y
 		};
 		view.Sun = lighting.Direction;
 		view.SunColour = lighting.Direct;
@@ -599,8 +628,8 @@ namespace engine::render {
 		if (water.Absorb == nullptr || water.Scatter == nullptr) return true;
 
 		const WaterSet &set = *WaterOf();
-		const glm::vec4 &eye = Prepared.Uniforms.Eye;
-		const auto found = set.Field.At({eye.x, eye.y, eye.z});
+		const auto found = LensWater(set, Prepared.Uniforms.Eye, Prepared.Matrices.ViewProjection);
+		if (!found) return true;
 		size_t body = 0;
 		while (body < set.Field.Bodies.size() && set.Field.Bodies[body].Body != found->Body)
 			body++;
@@ -613,6 +642,8 @@ namespace engine::render {
 			Prepared.Uniforms.Planes.y,
 			Prepared.Uniforms.Planes.x
 		};
+		// Not zero: with parallel rays each pixel looks from its own place on the lens.
+		view.Images.w = HasEye(view.ViewProjection) ? 0.0f : 1.0f;
 
 		InvalidateBackgroundTexture(image.Texture, context.Kind);
 		EnterNamedPass(context.Name);

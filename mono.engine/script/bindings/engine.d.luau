@@ -3973,6 +3973,7 @@ declare extern type FogEffect extends Instance with
 	Color: Color3
 	Enabled: boolean
 	End: number
+	HazeDistance: number
 	Start: number
 end
 
@@ -6424,6 +6425,7 @@ end
 
 declare extern type TerrainLayer extends Instance with
 	Color: Color3
+	CrownSize: number
 	From: number
 	Grows: boolean
 	HeightBlend: number

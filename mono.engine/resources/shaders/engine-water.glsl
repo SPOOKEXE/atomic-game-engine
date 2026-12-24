@@ -26,10 +26,19 @@ struct WaterSurface {
 	float Crowding;
 };
 
+// How much of a wave is left where the surface is sampled every `grain.w` metres, and
+// every `grain.z` metres along the unit direction `grain.xy`: half at three samples a
+// wave, nothing at two. Coarser samples would only alias it.
+float WaterWaveSeen(vec2 direction, float waveNumber, vec4 grain) {
+	float across = direction.x * grain.y - direction.y * grain.x;
+	float spacing = length(vec2(dot(direction, grain.xy) * grain.z, across * grain.w));
+	return clamp(6.2831853 / max(waveNumber * spacing, 1e-6) - 2.0, 0.0, 1.0);
+}
+
 // The surface point that rests at `rest` (world X and Z), every amplitude scaled
-// by `fade`, for the first `count` waves. A wave shorter than two `spacing`s is
-// left out, since a grid that coarse would only alias it.
-WaterSurface WaterWaves(vec2 rest, int count, float fade, float spacing) {
+// by `fade`, for the first `count` waves, those left out that samples of `grain`
+// cannot show.
+WaterSurface WaterWaves(vec2 rest, int count, float fade, vec4 grain) {
 	WaterSurface surface;
 	surface.Offset = vec3(0.0);
 	surface.Velocity = vec3(0.0);
@@ -38,8 +47,7 @@ WaterSurface WaterWaves(vec2 rest, int count, float fade, float spacing) {
 		WaterWave wave = WATER_WAVE(index);
 		vec2 direction = wave.Shape.xy;
 		float waveNumber = wave.Shape.z;
-		// Half gone at three spacings a wave, all gone at two.
-		float seen = clamp(6.2831853 / max(waveNumber * spacing, 1e-6) - 2.0, 0.0, 1.0);
+		float seen = WaterWaveSeen(direction, waveNumber, grain);
 		float angle = waveNumber * dot(direction, rest) + wave.Motion.z;
 		float sine = sin(angle);
 		float cosine = cos(angle);
@@ -62,6 +70,11 @@ WaterSurface WaterWaves(vec2 rest, int count, float fade, float spacing) {
 	surface.Normal = normalize(normal);
 	surface.Crowding = clamp(1.0 - normal.y, 0.0, 1.0);
 	return surface;
+}
+
+// The same with samples `spacing` metres apart every way.
+WaterSurface WaterWaves(vec2 rest, int count, float fade, float spacing) {
+	return WaterWaves(rest, count, fade, vec4(1.0, 0.0, spacing, spacing));
 }
 
 // The share of the authored wave height `edge` metres from the shore, the twin

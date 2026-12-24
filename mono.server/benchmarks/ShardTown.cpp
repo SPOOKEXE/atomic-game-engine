@@ -83,7 +83,9 @@ end)
 		// Everything runs, with nobody there.
 		const Entity all = store.CreateInstance(scene::StreamingRegionClass(), "all");
 		store.Set(all, scene::Transform{core::CFrame(Vector3{0.0f, 0.0f, 0.0f})});
-		store.Set(all, scene::Bounds{Vector3{YARD * static_cast<float>(yards), YARD * 2.0f, YARD * 2.0f}});
+		// No wider than it has to be: a region may be 8,192 metres on an axis.
+		const float half = YARD * 0.5f * static_cast<float>(yards + 2);
+		store.Set(all, scene::Bounds{Vector3{half, YARD * 2.0f, YARD * 2.0f}});
 		store.Set(all, scene::StreamingRegion{});
 		(void)store.SetParent(all, workspace);
 		const Name source("throw.luau");

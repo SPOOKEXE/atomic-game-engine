@@ -14,6 +14,7 @@ layout(location = 0) out vec4 outColour;
 #define TERRAIN_COLOURS 1
 #define TERRAIN_MAPS 1
 #include "terrain-cover.glsl"
+#include "fog.glsl"
 
 layout(set = 2, binding = 0) uniform sampler2D sunMap;
 
@@ -27,9 +28,9 @@ layout(set = 3, binding = 2) uniform Light {
 	vec4 Ambient;
 	vec4 OutdoorAmbient;
 	vec4 FogColour;
-	// The picture's own eye from that one, and in w one over the fog's depth.
+	// The picture's own eye from that one.
 	vec4 Eye;
-	// x: where fog starts. y: one texel of the sun map.
+	// xy: the fog, as `FogShare` reads it. z: one texel of the sun map.
 	vec4 Fog;
 } light;
 
@@ -42,7 +43,7 @@ float SunShare(vec3 normal, vec3 toLight) {
 	float bias = 0.0015 + 0.0045 * (1.0 - max(dot(normal, toLight), 0.0)), lit = 0.0;
 	for (int tap = 0; tap < 4; ++tap) {
 		vec2 step = vec2(tap & 1, tap >> 1) - 0.5;
-		lit += at.z - bias <= texture(sunMap, uv + step * light.Fog.y).r ? 0.25 : 0.0;
+		lit += at.z - bias <= texture(sunMap, uv + step * light.Fog.z).r ? 0.25 : 0.0;
 	}
 	return lit;
 }
@@ -55,7 +56,7 @@ void main() {
 	vec3 lit = surface.Colour *
 		((light.Ambient.rgb + light.OutdoorAmbient.rgb * max(normal.y, 0.0)) * surface.Openness +
 		 light.Direct.rgb * lambert * SunShare(normal, toLight));
-	float fog = clamp((distance(inPlace, light.Eye.xyz) - light.Fog.x) * light.Eye.w, 0.0, 1.0);
+	float fog = FogShare(light.Fog.xy, distance(inPlace, light.Eye.xyz));
 	lit = mix(lit, light.FogColour.rgb, fog);
 	if (light.Direct.w > 0.5) {
 		lit = max(lit, vec3(0.0));

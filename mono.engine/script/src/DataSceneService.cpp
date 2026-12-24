@@ -2905,6 +2905,7 @@ namespace engine::script {
 					  {"fog_color_rgb", Colour(lighting.FogColor)},
 					  {"fog_start_metres", Number(lighting.FogStart)},
 					  {"fog_end_metres", Number(lighting.FogEnd)},
+					  {"haze_distance_metres", Number(lighting.HazeDistance)},
 					  {"provenance",
 					   Map({
 						   {"lighting_service", String(serviceSource)},

@@ -7,7 +7,10 @@
 //
 // The shared point follows Bruneton and Neyret, "Real-time Realistic Rendering
 // and Lighting of Forests", section 5.
+//
+// A shadow map defines IMPOSTOR_SHADOW: its depth does not run the way a scene's does.
 #include "impostor-common.glsl"
+#include "scene-depth.glsl"
 
 layout(location = 0) in vec3 inPoint;
 layout(location = 1) flat in vec4 inEye;
@@ -136,5 +139,9 @@ vec3 ImpostorWorld(ImpostorHit hit) {
 // The depth of a point under a camera, never in front of the square.
 float ImpostorDepth(mat4 viewProjection, vec3 world) {
 	vec4 clip = viewProjection * vec4(world, 1.0);
+#ifdef IMPOSTOR_SHADOW
 	return max(clip.z / clip.w, gl_FragCoord.z);
+#else
+	return FartherOf(clip.z / clip.w, gl_FragCoord.z);
+#endif
 }

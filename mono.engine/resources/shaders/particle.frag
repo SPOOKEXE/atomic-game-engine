@@ -33,6 +33,7 @@ layout(set = 3, binding = 0) uniform Material {
 #include "medium-lighting.glsl"
 #include "surface-effect.glsl"
 #include "content-hook.glsl"
+#include "fog.glsl"
 
 layout(location = 0) out vec4 outColour;
 
@@ -52,8 +53,7 @@ void main() {
 		result, inTexCoord, inWorldPosition, normalize(inWorldPosition - material.Eye.xyz), material.Fog.w
 	);
 
-	float fogInterval = max(material.Fog.y - material.Fog.x, 0.0001);
-	float fog = clamp((distance(inWorldPosition, material.Eye.xyz) - material.Fog.x) / fogInterval, 0.0, 1.0);
+	float fog = FogShare(material.Fog.xy, distance(inWorldPosition, material.Eye.xyz));
 	result.rgb = mix(result.rgb, material.FogColour.rgb, fog);
 	result.rgb = ContentGrade(result.rgb, CapturePixel(gl_FragCoord.xy, material.Eye.w), material.Fog.z, material.Fog.w);
 

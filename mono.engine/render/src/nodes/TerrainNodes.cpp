@@ -15,9 +15,10 @@
 
 namespace engine::render {
 	namespace {
-		// How far from the eye the ground widens the sun's fit, in metres, and the
-		// steps the fitted box follows the eye in, as `FoliageNodes.cpp` has them.
-		constexpr double TERRAIN_SHADOW_REACH = 512.0, TERRAIN_SHADOW_STEP = 64.0;
+		// How far from the eye the ground widens the sun's fit at most, in metres, and
+		// the steps the fitted box follows the eye in. As far as a low sun carries the
+		// shadow of a mountain; what is nearer has the sun's two finer maps.
+		constexpr double TERRAIN_SHADOW_REACH = 8192.0, TERRAIN_SHADOW_STEP = 64.0;
 	}
 
 	void ViewRecording::RegisterTerrainNodes(ContextNodeTable<ViewRecording> &frameNodes) {
@@ -64,6 +65,23 @@ namespace engine::render {
 		SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
 	}
 
+	void ViewRecording::DrawGroundMask(
+		SDL_GPURenderPass *pass, const MaskedPicture &picture, uint8_t mark, const core::AABB &within
+	) {
+		if (State->Terrain == nullptr) return;
+		Result.DrawCalls += State->Terrain->DrawMask(
+			*State,
+			Live.Command,
+			pass,
+			picture.GroundLook,
+			picture.ViewProjection,
+			mark,
+			within,
+			PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R8_UNORM, picture.Depth.Format)
+		);
+		State->ActivePipeline = {};
+	}
+
 	void ViewPreparation::FitTerrainShadow() {
 		const View &source = *Input.Source;
 		if (source.Terrain == nullptr || !Recording.GraphEnabled(core::Name("terrain"))) return;
@@ -74,17 +92,15 @@ namespace engine::render {
 		const core::Vector3 &eye = Input.CameraFrame.Position;
 		const double sea = world::WorldPointOf(ground.Origin, {}).Y;
 		const std::array<double, 2> heights = ground.Ground.Heights();
+		const double reach =
+			std::min(TERRAIN_SHADOW_REACH, std::max<double>(ground.Horizon, TERRAIN_SHADOW_STEP));
 		// The ground above and below the eye, no further than along it.
-		const double low = std::max(heights[0] - sea, step(eye.Y) - TERRAIN_SHADOW_REACH);
-		const double high = std::min(heights[1] - sea, step(eye.Y) + TERRAIN_SHADOW_REACH);
+		const double low = std::max(heights[0] - sea, step(eye.Y) - reach);
+		const double high = std::min(heights[1] - sea, step(eye.Y) + reach);
 		if (low >= high) return;
 		const core::AABB bounds(
-			{float(step(eye.X) - TERRAIN_SHADOW_REACH),
-			 float(low),
-			 float(step(eye.Z) - TERRAIN_SHADOW_REACH)},
-			{float(step(eye.X) + TERRAIN_SHADOW_REACH),
-			 float(high),
-			 float(step(eye.Z) + TERRAIN_SHADOW_REACH)}
+			{float(step(eye.X) - reach), float(low), float(step(eye.Z) - reach)},
+			{float(step(eye.X) + reach), float(high), float(step(eye.Z) + reach)}
 		);
 		Prepared.DirectionalShadowBounds = Prepared.Instances.empty() && source.Foliage.empty()
 											   ? bounds

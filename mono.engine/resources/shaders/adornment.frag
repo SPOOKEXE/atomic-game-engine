@@ -28,7 +28,7 @@ void main() {
 	float onePixel = max(fwidth(inEdge.x), 1e-6);
 	if (inAlwaysOnTop == 0u && pass.Depth.z > 0.5) {
 		float scene = texelFetch(sceneDepth, ivec2(gl_FragCoord.xy * pass.Depth.xy), 0).r;
-		if (!NothingDrawn(scene) && gl_FragCoord.z > scene) discard;
+		if (!NothingDrawn(scene) && Nearer(scene, gl_FragCoord.z)) discard;
 	}
 	float coverage = clamp((inEdge.y - abs(inEdge.x)) / onePixel + 0.5, 0.0, 1.0);
 	outColour = vec4(inColour.rgb, inColour.a * coverage);

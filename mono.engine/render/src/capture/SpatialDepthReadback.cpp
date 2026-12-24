@@ -18,6 +18,24 @@ namespace engine::render {
 				Busy = false;
 			}
 		};
+
+		// The depth in one downloaded pixel, from 0 to 1.
+		float DepthOfPixel(SDL_GPUTextureFormat format, const void *pixel) {
+			if (format == SDL_GPU_TEXTUREFORMAT_D16_UNORM) {
+				uint16_t steps = 0;
+				std::memcpy(&steps, pixel, sizeof steps);
+				return static_cast<float>(steps) / 65535.0f;
+			}
+			if (format == SDL_GPU_TEXTUREFORMAT_D24_UNORM) {
+				// The low 24 bits of a word. The others hold nothing that is defined.
+				uint32_t steps = 0;
+				std::memcpy(&steps, pixel, sizeof steps);
+				return static_cast<float>(steps & 0xFFFFFFu) / 16777215.0f;
+			}
+			float depth = 0.0f;
+			std::memcpy(&depth, pixel, sizeof depth);
+			return depth;
+		}
 	}
 	uint64_t SpatialDepthReadback::Queue(
 		SDL_GPUDevice *device,
@@ -60,8 +78,8 @@ namespace engine::render {
 		region.w = region.h = region.d = 1;
 		SDL_GPUTextureTransferInfo target{};
 		target.transfer_buffer = slot.Transfer;
-		slot.Short = format == SDL_GPU_TEXTUREFORMAT_D16_UNORM;
-		const uint32_t pixel = slot.Short ? 2 : 4;
+		slot.Format = format;
+		const uint32_t pixel = SDL_GPUTextureFormatTexelBlockSize(format);
 		target.pixels_per_row = 256 / pixel; // A 256-byte row pitch.
 		target.rows_per_layer = 1;
 		gpu::DownloadTexture(pass, &region, &target, pixel, "spatial depth readback");
@@ -95,13 +113,7 @@ namespace engine::render {
 		if (!slot.Cancelled) {
 			const auto *mapped = SDL_MapGPUTransferBuffer(device, slot.Transfer, false);
 			if (mapped) {
-				if (slot.Short) {
-					uint16_t depth = 0;
-					std::memcpy(&depth, mapped, sizeof depth);
-					result.Depth = static_cast<float>(depth) / 65535.0f;
-				} else {
-					std::memcpy(&result.Depth, mapped, sizeof result.Depth);
-				}
+				result.Depth = DepthOfPixel(slot.Format, mapped);
 				SDL_UnmapGPUTransferBuffer(device, slot.Transfer);
 				if (std::isfinite(result.Depth) && result.Depth >= 0 && result.Depth <= 1)
 					result.Status = SpatialDepthReadbackStatus::Ready;

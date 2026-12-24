@@ -8,6 +8,7 @@
 
 #include "../EnvironmentModes.hpp"
 #include "../RendererTestHooks.hpp"
+#include "../SecondSurfaceDepth.hpp"
 #include "../SsaoSettings.hpp"
 #include "capture/LocalShadowFaces.hpp"
 #include "capture/ViewRecording.hpp"
@@ -849,6 +850,10 @@ namespace engine::render {
 		Impl::PbrSlot &pbr = *Prepared.Pbr;
 		SDL_GPUSampler *const sampler = Live.Sampler;
 		WeatherShadowLightingUniforms weatherShadowLighting;
+		// w: the `quantum` of `DepthSlack` for the image the depth came from.
+		PbrUniforms uniforms = Prepared.Uniforms;
+		const auto stored = SecondSurfaceRule(Live.DepthFormat);
+		uniforms.Planes.w = stored ? stored->SourceQuantum : 0.0f;
 		const auto clearOcclusion = [this] {
 			const uint32_t resolved = scene::ResolveRenderFeatures(
 										  scene::ALL_RENDER_FEATURES,
@@ -1189,9 +1194,7 @@ namespace engine::render {
 				SDL_BindGPUFragmentSamplers(
 					pass, 0, spillBindings.data(), static_cast<uint32_t>(spillBindings.size())
 				);
-				SDL_PushGPUFragmentUniformData(
-					Live.Command, 0, &Prepared.Uniforms, sizeof(Prepared.Uniforms)
-				);
+				SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 				SDL_PushGPUFragmentUniformData(
 					Live.Command, 1, &Prepared.SceneLights, sizeof(Prepared.SceneLights)
 				);
@@ -1373,7 +1376,7 @@ namespace engine::render {
 				State->DeferredLightingRaysPipeline,
 				pbr.Lit,
 				bindings,
-				&Prepared.Uniforms,
+				&uniforms,
 				&Prepared.SceneLights,
 				SDL_FColor{State->FogColour.r, State->FogColour.g, State->FogColour.b, 1.0f},
 				&State->Beams
@@ -1386,7 +1389,7 @@ namespace engine::render {
 			State->DeferredLightingPipeline,
 			pbr.Lit,
 			spillBindings,
-			&Prepared.Uniforms,
+			&uniforms,
 			&Prepared.SceneLights,
 			SDL_FColor{State->FogColour.r, State->FogColour.g, State->FogColour.b, 1.0f},
 			&State->Beams
@@ -2326,7 +2329,8 @@ namespace engine::render {
 		// names, not the possibly larger target.
 		const uint32_t sceneWidth = std::min(Prepared.SceneWidth, target.Width);
 		const uint32_t sceneHeight = std::min(Prepared.SceneHeight, target.Height);
-		if (!State->EnsureFogMedium(*Prepared.Pbr, (sceneWidth + 1) / 2, (sceneHeight + 1) / 2)) return false;
+		if (!State->EnsureLightImage(Prepared.Pbr->FogMedium, (sceneWidth + 1) / 2, (sceneHeight + 1) / 2))
+			return false;
 		const auto &medium = Prepared.Pbr->FogMedium;
 		ReadLocalShadows(context);
 		EnterNamedPass(context.Name);
@@ -2486,43 +2490,6 @@ namespace engine::render {
 		auto history = context;
 		if (passCount == 1) history.Writes = std::span<const graph::ResourceId>(&targetId, 1);
 		StageHistoryWrites(history, Live.Command);
-		return true;
-	}
-
-	bool ViewRecording::RecordNodeBloom(const graph::RunContext &context) {
-		if (context.Reads.size() != 1 || context.Writes.size() != 1) return false;
-		const Impl::NamedTexture source = GraphTexture(context.Reads.front(), context, false);
-		const Impl::NamedTexture target = GraphTexture(context.Writes.front(), context, true);
-		if (!source.IsValid() || !target.IsValid() || !HoldsLight(source.Format) ||
-			!HoldsLight(target.Format) || source.Width != target.Width || source.Height != target.Height)
-			return false;
-
-		if (State->BloomIntensity <= 0.0f || State->BloomRadius <= 0.0f)
-			return ClearImage(context.Name, target, SDL_FColor{});
-		if (!State->EnsureFullscreen(State->BloomPipeline, "bloom.frag", 1, 1, std::array{target.Format}))
-			return false;
-
-		const BloomUniforms uniforms{
-			.Settings = glm::vec4{State->BloomIntensity, State->BloomThreshold, State->BloomRadius, 0.0f},
-			.Target = glm::vec4{
-				static_cast<float>(target.Width),
-				static_cast<float>(target.Height),
-				1.0f / static_cast<float>(target.Width),
-				1.0f / static_cast<float>(target.Height),
-			},
-		};
-		const std::array bindings{SDL_GPUTextureSamplerBinding{source.Texture, Live.Sampler}};
-		Fullscreen(
-			context.Name,
-			State->BloomPipeline,
-			target,
-			bindings,
-			nullptr,
-			nullptr,
-			SDL_FColor{},
-			&uniforms,
-			sizeof(uniforms)
-		);
 		return true;
 	}
 

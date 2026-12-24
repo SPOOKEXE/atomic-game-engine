@@ -2,6 +2,7 @@
 #include "projection.glsl"
 #include "ambient-lighting.glsl"
 #include "surface-planes.glsl"
+#include "fog.glsl"
 // The deferred set's weather sampler follows the portal beam sampler.
 #define WEATHER_SHADOW_SAMPLER_BINDING 8
 #include "weather-shadow-lighting.glsl"
@@ -32,6 +33,7 @@ layout(set = 2, binding = 11) uniform sampler2D rayReflectionImage;
 layout(set = 3, binding = 0) uniform Pass {
 	mat4 InverseViewProjection;
 	mat4 LightViewProjection;
+	// w: the `quantum` of `DepthSlack`.
 	vec4 Planes;
 	vec4 Target;
 	vec4 Direction;
@@ -160,8 +162,13 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	// Light through a leaf comes from its far side, so the shadow is asked there.
 	float through = SurfaceTransmission(packed.a, material.g, normal, viewDirection, toLight);
 	unshadowedDirect += albedo.rgb * through * pass.Direct.rgb;
-	float shadowVisibility =
-		ShadowFactor(world, through > 0.0 && dot(normal, toLight) < 0.0 ? -normal : normal, toLight);
+	// Kilometres off the place may lie metres under the surface it is on, which would shade
+	// itself. So the shadow is asked as much nearer to the sun as that can be.
+	float buried = DepthSlack(pass.InverseViewProjection, pass.Planes.w, inUv, depth) *
+		max(abs(dot(normal, viewDirection)), 0.1) / max(abs(dot(normal, toLight)), 0.1);
+	float shadowVisibility = ShadowFactor(
+		world + toLight * buried, through > 0.0 && dot(normal, toLight) < 0.0 ? -normal : normal, toLight
+	);
 #ifdef RAY_LIGHTING
 	ivec2 rayTexel = ivec2(gl_FragCoord.xy);
 	vec4 seen = texelFetch(rayVisibilityImage, rayTexel, 0);
@@ -184,8 +191,7 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	vec3 transmittedDirect = unshadowedDirect * WeatherShadowFactor(world);
 	vec3 direct = transmittedDirect * shadowVisibility;
 	vec3 lit = ambient + direct + LocalLight(world, normal, diffuse) + emissive;
-	float fogRange = max(pass.Fog.y - pass.Fog.x, 0.0001);
-	float fog = clamp((distance(world, pass.Eye.xyz) - pass.Fog.x) / fogRange, 0.0, 1.0);
+	float fog = FogShare(pass.Fog.xy, distance(world, pass.Eye.xyz));
 	// Fog attenuates the directional term; its own colour does not change with shadows.
 	directionalResponse = vec4(transmittedDirect * (1.0 - fog), shadowVisibility);
 	return vec4(mix(lit, pass.FogColour.rgb, fog), albedo.a);

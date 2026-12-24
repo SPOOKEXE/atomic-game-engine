@@ -1,16 +1,14 @@
 // Smooth ground drawn: closed from near to the horizon while it streams, edited,
 // made of its layers, and the same in a mirror.
 
-#include "../RenderFixture.hpp"
-#include "RendererAccess.hpp"
-#include "RendererState.hpp"
-#include "terrain/TerrainDevice.hpp"
+#include "GroundWorld.hpp"
 
 #include <engine/assets/Texture.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ProjectedDecals.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/terrain/TerrainView.hpp>
 #include <engine/scene/Registration.hpp>
@@ -24,110 +22,49 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
 
 using namespace engine;
 using namespace engine::render;
+using namespace engine::render::test;
 
 TEST_SUITE_ID("engine.render.terrainpicture");
 
 namespace {
-	// Hills on hills, so there is a slope of every kind and no flat horizon.
-	float Rough(uint64_t, double x, double z) {
-		double sum = 0.0, height = 0.5, wave = 0.0004;
-		for (int octave = 0; octave < 8; ++octave, height *= 0.5, wave *= 2.03)
-			sum += height * std::sin(x * wave + 1.3 * octave) * std::cos(z * wave * 0.93 + 2.1 * octave);
-		return float(sum);
+	// Holds whoever asks for a height while it is shut. It gives up after some seconds, so
+	// a frame that does wait fails the test and does not hang it.
+	struct {
+		std::atomic<bool> Open{true};
+		std::atomic<int> Inside{0};
+	} Gate;
+	float Gated(uint64_t seed, double x, double z) {
+		if (!Gate.Open) {
+			++Gate.Inside;
+			for (int waited = 0; !Gate.Open && waited < 10'000; ++waited)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			Gate.Open = true;
+			--Gate.Inside;
+		}
+		return Rough(seed, x, z);
 	}
 
-	struct GroundWorld {
-		test::FixtureDevice Device;
-		ecs::Store Store{"terrain-picture"};
-		std::optional<TerrainView> Ground;
-		SceneTarget Target;
-		OverlayImage Overlay;
-		View Seen;
-
-		GroundWorld(int width, int height) : Target{uint32_t(width), uint32_t(height)} {
-			Device.Initialise();
-			graph::RenderGraph graph;
-			core::Name offender;
-			const core::Name pipeline("terrain-picture");
-			REQUIRE(
-				graph::Build(graph::DefaultPbrDocument(), graph, offender) ==
-				graph::PipelineDocumentStatus::Ok
-			);
-			REQUIRE(Device.Render.SetPipeline(pipeline, graph));
-			scene::RegisterSceneClasses();
-			scene::RegisterTerrainGenerator(core::Name("terrain_picture.Rough"), Rough);
-			scene::InstallServices(Store);
-			Settings().Smooth = true;
-			Seen.World = 81;
-			Seen.WorldName = core::Name("terrain-picture-world");
-			Seen.Pipeline = pipeline;
-			Seen.Target = &Target;
-			Seen.OverrideLighting = true;
-			Seen.Lighting.Direct = {1.6f, 1.5f, 1.3f};
-			Seen.Lighting.Direction = core::Vector3{-0.5f, -0.6f, -0.4f}.Unit();
-			Seen.Lighting.Ambient = {0.2f, 0.22f, 0.26f};
+	struct Workers {
+		Workers() {
+			parallel::Jobs::Start(4);
 		}
-
-		scene::SmoothTerrain &Settings() {
-			return *Store.GetMutable<scene::SmoothTerrain>(scene::TerrainInstanceOf(Store));
-		}
-		scene::Terrain &Recipe() {
-			return *Store.GetMutable<scene::Terrain>(scene::TerrainInstanceOf(Store));
-		}
-		void AddLayer(const char *name, scene::TerrainLayer layer) {
-			const ecs::Entity made =
-				Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainLayer")), name);
-			REQUIRE(Store.SetParent(made, scene::TerrainInstanceOf(Store)));
-			Store.Set(made, layer);
-		}
-		const TerrainDevice &Drawn() {
-			const auto &held = RendererAccess::State(Device.Render)->Terrain;
-			REQUIRE(held != nullptr);
-			return *held;
-		}
-		void Frame(bool wait = false) {
-			CollectTerrain(Store, Ground);
-			Seen.Terrain = Ground ? &*Ground : nullptr;
-			REQUIRE(Device.Render.Render({&Seen, 1}, Overlay, nullptr, wait).Submitted);
-		}
-		// Frames until everything the eye needs is on the device.
-		size_t Settle() {
-			size_t frames = 0;
-			do {
-				Frame();
-				std::this_thread::sleep_for(std::chrono::milliseconds(2));
-				REQUIRE(++frames < 6000);
-			} while (!Drawn().Counts().Settled);
-			return frames;
-		}
-		std::vector<uint8_t> Take(const char *name) {
-			if (const char *folder = std::getenv("TERRAIN_PICTURES"))
-				RequestSceneCapture(Device.Render, std::filesystem::path(folder) / name, 0);
-			const uint64_t token = RequestSceneCapture(Device.Render, SceneCaptureRequest{.ViewSlot = 0});
-			Frame(true);
-			auto taken = TakeSceneCapture(Device.Render, token);
-			REQUIRE(taken);
-			return std::move(taken->Pixels);
+		~Workers() {
+			parallel::Jobs::Stop();
 		}
 	};
-
-	size_t Count(const std::vector<uint8_t> &pixels, auto &&counts) {
-		size_t found = 0;
-		for (size_t at = 0; at < pixels.size(); at += 4)
-			found += counts(pixels[at], pixels[at + 1], pixels[at + 2]) ? 1 : 0;
-		return found;
-	}
 }
 
 TEST_CASE(
@@ -411,6 +348,63 @@ TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is
 	CHECK(world.Drawn().Counts().MapBytes == 0);
 }
 
+// A layer that stands for a wood shows tree tops where a pixel can hold them. Over
+// all of them it is as bright as without, so nothing changes where they fade out.
+TEST_CASE("a layer far off shows the crowns of its wood", "[render][terrain][gpu]") {
+	GroundWorld world(640, 360);
+	world.Recipe().Generator = core::Name("terrain_picture.Rough");
+	world.Recipe().Enabled = true;
+	world.Recipe().VerticalExtent = 300.0f;
+	world.Settings().Horizon = 20'000.0f;
+	world.AddLayer("Turf", {.Colour = {0.3f, 0.3f, 0.3f}, .Index = 0});
+	world.AddLayer("Wood", {.Colour = {0.1f, 0.4f, 0.05f}, .From = 100.0f, .Index = 1});
+	const ecs::Entity wood = world.Store.FindFirstChild(scene::TerrainInstanceOf(world.Store), "Wood");
+	REQUIRE(world.Store.Get<scene::TerrainLayer>(wood) != nullptr);
+	world.Seen.Camera.FarPlane = 20'000.0f;
+	// Ground on both sides of the world's zero.
+	const auto picture = [&](float height, float crown, const char *name) {
+		world.Store.GetMutable<scene::TerrainLayer>(wood)->CrownSize = crown;
+		world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, height, 0.0f}, {0.0f, 0.0f, -height * 0.3f});
+		world.Settle();
+		return world.Take(name);
+	};
+	// How much light it gives, and how much two neighbours differ.
+	const auto measure = [](const std::vector<uint8_t> &pixels) {
+		double sum = 0.0, step = 0.0;
+		for (size_t at = 4; at < pixels.size(); at += 4) {
+			sum += std::pow(double(pixels[at + 1]) / 255.0, 2.2);
+			step += std::abs(int(pixels[at + 1]) - int(pixels[at - 3]));
+		}
+		return std::array{sum / double(pixels.size() / 4), step / double(pixels.size() / 4)};
+	};
+	// Without crowns the layer lies in patches with the turf between them, and with crowns
+	// it is closed.
+	const auto turf = [](int r, int g, int) { return r * 10 > g * 9; };
+	const size_t bare = Count(picture(400.0f, 0.0f, "crowns-off.bmp"), turf);
+	const size_t closed = Count(picture(400.0f, 0.01f, "crowns-closed.bmp"), turf);
+	INFO(bare << " pixels of turf without crowns, " << closed << " with");
+	CHECK(bare > 10'000);
+	CHECK(closed < bare / 10);
+	// Crowns too small for any pixel: the same closed wood without them.
+	constexpr float UNSEEN = 0.01f;
+	const auto [evenLight, evenStep] = measure(picture(400.0f, UNSEEN, "crowns-none.bmp"));
+	for (const float size : {9.0f, 16.0f}) {
+		const auto [light, step] =
+			measure(picture(400.0f, size, size < 10.0f ? "crowns-9.bmp" : "crowns-16.bmp"));
+		INFO(
+			size << " m: light " << light << ", step " << step << "; even " << evenLight << ", " << evenStep
+		);
+		CHECK(step > evenStep * 4.0);
+		CHECK(std::abs(light - evenLight) < evenLight * 0.2);
+	}
+	// From so high that a pixel holds many crowns, there is nothing left of them.
+	const auto [highLight, highStep] = measure(picture(6'000.0f, UNSEEN, "crowns-high-none.bmp"));
+	const auto [light, step] = measure(picture(6'000.0f, 9.0f, "crowns-high.bmp"));
+	INFO("high: light " << light << ", step " << step << "; even " << highLight << ", " << highStep);
+	CHECK(step < highStep * 1.25);
+	CHECK(std::abs(light - highLight) < highLight * 0.08);
+}
+
 TEST_CASE("a mirror shows the ground behind the camera", "[render][terrain][gpu]") {
 	GroundWorld world(512, 320);
 	REQUIRE(
@@ -451,6 +445,39 @@ TEST_CASE("a mirror shows the ground behind the camera", "[render][terrain][gpu]
 	// The hill is behind the eye, so red is only ever in the mirror.
 	const auto red = [](int r, int g, int b) { return r > 2 * g + 20 && r > 2 * b + 20; };
 	CHECK(Count(world.Take("terrain-mirror.bmp"), red) > 2'000);
+}
+
+TEST_CASE("no frame waits for a mesh that is being made when its world is left", "[render][terrain][gpu]") {
+	const Workers workers;
+	GroundWorld world(320, 180);
+	scene::RegisterTerrainGenerator(core::Name("terrain_picture.Gated"), Gated);
+	world.Recipe().Generator = core::Name("terrain_picture.Gated");
+	world.Recipe().VerticalExtent = 600.0f;
+	world.Recipe().Enabled = true;
+	world.Settings().Horizon = 2000.0f;
+	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 700.0f, 0.0f}, {1.0f, 699.5f, 0.0f});
+	Gate.Open = false;
+	for (int frames = 0; Gate.Inside == 0 && frames < 2000; ++frames) {
+		world.Frame();
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	// A task stands in the middle of its mesh, and still does once the world is left.
+	REQUIRE(Gate.Inside > 0);
+	world.Device.Render.ForgetWorld(world.Seen.World, world.Seen.WorldName);
+	CHECK(Gate.Inside > 0);
+	CHECK(world.Drawn().Ending() == 1);
+	for (int frame = 0; frame < 5; ++frame)
+		world.Frame();
+	CHECK(Gate.Inside > 0);
+	// The same world again starts from nothing, and the old one ends by itself.
+	Gate.Open = true;
+	world.Settle();
+	for (int tries = 0; world.Drawn().Ending() != 0 && tries < 2000; ++tries) {
+		world.Frame();
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	CHECK(world.Drawn().Ending() == 0);
+	CHECK(world.Drawn().Counts().Chunks > 20);
 }
 
 TEST_CASE("a projected decal follows the curve of the ground", "[render][terrain][gpu]") {
@@ -556,4 +583,77 @@ TEST_CASE("ground sixty kilometres off is ground, not sky", "[render][terrain][g
 	CHECK(fogged[2] > far[2] + 20.0);
 	CHECK(fogged[0] > far[0] * 0.4);
 	CHECK(fogged[0] < far[0] - 10.0);
+}
+
+TEST_CASE("a hill kilometres off casts its shadow on the ground", "[render][terrain][gpu]") {
+	GroundWorld world(640, 360);
+	world.Recipe().Generator = core::Name("Flat");
+	world.Recipe().Enabled = true;
+	world.Settings().Horizon = 8000.0f;
+	world.AddLayer("Ground", {.Colour = {0.6f, 0.6f, 0.6f}, .Index = 0});
+	world.Seen.Camera.FarPlane = 8000.0f;
+	world.Seen.Camera.FieldOfViewRadians = 0.25f;
+	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 1600.0f, 2600.0f}, {0.0f, 0.0f, 0.0f});
+	// The sun shines on every side of the tower this eye sees, so what is dark is shadow.
+	const auto dark = [&](const char *name) {
+		world.Settle();
+		return Count(world.Take(name), [](int r, int g, int b) { return r + g + b < 450; });
+	};
+	CHECK(dark("terrain-shadow-none.bmp") == 0);
+	REQUIRE(
+		scene::EditTerrain(
+			world.Store,
+			{.Shape = scene::TerrainBrushShape::Box, .Centre = {0.0, 60.0, 0.0}, .Extent = {110, 120, 110}}
+		)
+	);
+	const size_t shadow = dark("terrain-shadow-far.bmp");
+	INFO(shadow << " pixels in shadow");
+	CHECK(shadow > 2'000);
+	CHECK(shadow < 20'000);
+}
+
+// The stored depth of a slope six kilometres off is tens of metres coarse with a near plane of
+// 0.1 metres. The slope must not shade itself for that.
+TEST_CASE("sunlit slopes kilometres off have no specks of shadow", "[render][terrain][gpu]") {
+	GroundWorld world(640, 360);
+	world.Recipe().Generator = core::Name("terrain_picture.Rough");
+	world.Recipe().Enabled = true;
+	world.Recipe().VerticalExtent = 1200.0f;
+	world.Settings().Horizon = 8000.0f;
+	world.Settings().VoxelSize = 4.0f;
+	world.AddLayer("Ground", {.Colour = {0.6f, 0.6f, 0.6f}, .Index = 0});
+	world.Seen.Camera.FarPlane = 12'000.0f;
+	world.Seen.Camera.FieldOfViewRadians = 0.35f;
+	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 1500.0f, 0.0f}, {0.0f, 0.0f, -6000.0f});
+	// Low, so it grazes many slopes.
+	world.Seen.Lighting.Direction = core::Vector3{-0.7f, -0.4f, -0.3f}.Unit();
+	const auto picture = [&](float nearPlane, const char *name) {
+		world.Seen.Camera.NearPlane = nearPlane;
+		world.Settle();
+		return world.Take(name);
+	};
+	const auto light = [](const std::vector<uint8_t> &pixels, size_t at) {
+		return int(pixels[at]) + pixels[at + 1] + pixels[at + 2];
+	};
+	// With ten metres to the near plane the depth is fine enough all the way.
+	const std::vector<uint8_t> fine = picture(10.0f, "terrain-specks-fine.bmp");
+	for (const float nearPlane : {0.5f, 0.1f}) {
+		const std::vector<uint8_t> coarse =
+			picture(nearPlane, nearPlane < 0.3f ? "terrain-specks-01.bmp" : "terrain-specks-05.bmp");
+		size_t ground = 0, specks = 0, lost = 0;
+		for (size_t at = 0; at < fine.size(); at += 4) {
+			// The sky is black.
+			ground += light(fine, at) > 30;
+			specks += light(coarse, at) < light(fine, at) - 90;
+			lost += light(coarse, at) > light(fine, at) + 90;
+		}
+		std::ostringstream said;
+		said << "near plane " << nearPlane << ": " << ground << " of ground, " << specks << " specks, "
+			 << lost << " lost";
+		INFO(said.str());
+		if (std::getenv("TERRAIN_PICTURES") != nullptr) WARN(said.str());
+		CHECK(ground > 50'000);
+		CHECK(specks < ground / 3'000);
+		CHECK(lost < ground / 500);
+	}
 }

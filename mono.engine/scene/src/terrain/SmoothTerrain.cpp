@@ -46,6 +46,7 @@ namespace engine::scene {
 		constexpr std::array<float, 2> LAYER_HEIGHT_BLEND{0.0f, 100000.0f};
 		constexpr std::array<float, 2> LAYER_FROM{0.0f, MAXIMUM_TERRAIN_HORIZON};
 		constexpr std::array<float, 2> LAYER_TILE{0.05f, 100000.0f};
+		constexpr std::array<float, 2> LAYER_CROWN{0.0f, 1024.0f};
 		//@}
 		// Metres up and down a recipe may reach.
 		constexpr float MAXIMUM_VERTICAL = 100000.0f;
@@ -162,6 +163,7 @@ namespace engine::scene {
 					  layer.SlopeBlend,
 					  layer.HeightBlend,
 					  layer.From,
+					  layer.CrownSize,
 					  layer.TileSize})
 					writer.WriteFloat(value);
 				writer.WriteUInt8(layer.Index);
@@ -190,6 +192,7 @@ namespace engine::scene {
 					  Number{&layer.SlopeBlend, LAYER_SLOPE_BLEND},
 					  Number{&layer.HeightBlend, LAYER_HEIGHT_BLEND},
 					  Number{&layer.From, LAYER_FROM},
+					  Number{&layer.CrownSize, LAYER_CROWN},
 					  Number{&layer.TileSize, LAYER_TILE}}) {
 					const float read = reader.ReadFloat();
 					// A number a script could not set is brought into its range, and one that
@@ -926,6 +929,9 @@ namespace engine::scene {
 			layer, "HeightBlend"
 		);
 		Classes::ClampedProperty<&TerrainLayer::From, LAYER_FROM[0], LAYER_FROM[1]>(layer, "From");
+		Classes::ClampedProperty<&TerrainLayer::CrownSize, LAYER_CROWN[0], LAYER_CROWN[1]>(
+			layer, "CrownSize"
+		);
 		Classes::Property<&TerrainLayer::Grows>(layer, "Grows");
 		TagDeclaredProperties(layer, core::Name("Terrain"));
 		constexpr ecs::PropertyDoc LAYER_DOCS[] = {
@@ -942,6 +948,7 @@ namespace engine::scene {
 			{"HeightBlend", "Metres over which it fades out at the ends of its heights."},
 			{"From",
 			 "Metres from the eye at which it starts to show, for a forest that is trees near by; 0 always."},
+			{"CrownSize", "Metres between the tree tops drawn on a layer with a From; 0 for an even cover."},
 			{"Grows", "Whether it covers ground by itself; off leaves it to brushes and scripts."},
 		};
 		Classes::Document(layer, LAYER_DOCS);

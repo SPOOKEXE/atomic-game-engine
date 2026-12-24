@@ -1,5 +1,6 @@
 #include "FoliageDevice.hpp"
 
+#include "SceneDepth.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "raytrace/RayMesh.hpp"
 #include "resources/GpuHeap.hpp"
@@ -216,7 +217,7 @@ namespace engine::render {
 		}
 		SDL_GPUGraphicsPipelineCreateInfo info = FoliagePipeline(Vertex, Fragment);
 		info.depth_stencil_state.enable_depth_write = true;
-		info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+		info.depth_stencil_state.compare_op = SceneDepth::NEARER;
 		info.target_info.color_target_descriptions = state.VariantGBufferTargets.data();
 		info.target_info.num_color_targets = Uint32(state.VariantGBufferTargets.size());
 		info.target_info.depth_stencil_format = state.DepthFormat;
@@ -227,6 +228,7 @@ namespace engine::render {
 		shadow.fragment_shader = ShadowFragment;
 		// A caster nearer the sun than the map still lands in it, as a part does.
 		shadow.rasterizer_state.enable_depth_clip = false;
+		shadow.depth_stencil_state.compare_op = OwnDepth::NEARER;
 		shadow.target_info.color_target_descriptions = nullptr;
 		shadow.target_info.num_color_targets = 0;
 		shadow.target_info.depth_stencil_format = state.ShadowFormat;
@@ -268,6 +270,7 @@ namespace engine::render {
 			for (size_t image = 0; image < images.size(); ++image)
 				images[image].format = IMPOSTOR_FORMATS[image];
 			SDL_GPUGraphicsPipelineCreateInfo info = surface;
+			info.depth_stencil_state.compare_op = OwnDepth::NEARER;
 			info.vertex_shader = bakeVertex;
 			info.fragment_shader = bakeFragment;
 			info.target_info.color_target_descriptions = images.data();
@@ -1423,12 +1426,8 @@ namespace engine::render {
 				SDL_GPUColorTargetDescription colour{};
 				colour.format = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
 				SDL_GPUGraphicsPipelineCreateInfo info = FoliagePipeline(vertex, fragment);
-				// Pulled a little nearer, as `velocity.vert`'s rows are: another shader
-				// rounds the same vertex otherwise.
-				info.rasterizer_state.enable_depth_bias = true;
-				info.rasterizer_state.depth_bias_constant_factor = -4.0f;
-				info.rasterizer_state.depth_bias_slope_factor = -1.0f;
-				info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+				SceneDepth::PullNearer(info.rasterizer_state);
+				info.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
 				info.target_info.color_target_descriptions = &colour;
 				info.target_info.num_color_targets = 1;
 				info.target_info.depth_stencil_format = state.DepthFormat;
@@ -1443,7 +1442,7 @@ namespace engine::render {
 				colour.format = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
 				SDL_GPUGraphicsPipelineCreateInfo info = FoliagePipeline(farVertex, farFragment);
 				info.vertex_input_state = {};
-				info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+				info.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
 				info.target_info.color_target_descriptions = &colour;
 				info.target_info.num_color_targets = 1;
 				info.target_info.depth_stencil_format = state.DepthFormat;

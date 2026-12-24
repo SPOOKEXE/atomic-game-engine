@@ -42,8 +42,7 @@ namespace engine::render {
 			SDL_GPUFence *Fence = nullptr;
 			SpatialDepthFrameKey Frame;
 			uint64_t Token = 0;
-			// The pixel is a sixteen-bit fraction of one, not a float.
-			bool Short = false;
+			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
 			bool Cancelled = false;
 		};
 		std::array<Slot, CAPACITY> Slots{};
