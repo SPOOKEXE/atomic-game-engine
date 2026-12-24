@@ -48,7 +48,8 @@ export type Look = {
 	Fog: { Color: Color3, Start: number, HazeDistance: number }?,
 }
 
-local TRACED, RASTER = "Ray Traced Quality", "Raster Upscaled"
+-- The cheaper traced preset, as the film has to hold a frame rate through every cut.
+local TRACED, RASTER = "Ray Traced Performance", "Raster Upscaled"
 
 -- Over the camera's shoulder in the shots of the whole station.
 local STATION_SUN = Vector3.new(0.12, 0.55, 0.83)
