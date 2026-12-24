@@ -30,6 +30,7 @@ local function GrimeMap(): string
 end
 
 local WORN = [[
+#define SOFTEST 2.0
 #pragma texture far
 #pragma texture grime
 #pragma parameter vec3 bare = 0.3, 0.3, 0.3
@@ -145,6 +146,13 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	metal = mix(metal, 0.45, gone);
 	rough = mix(rough, 0.24 + 0.22 * flake, gone);
 
+	// A lamp is a point to the engine, and a point in a smooth sheet is a burnt dot. So the lobe of each
+	// surface is widened as a lamp of some size would, and more the more it reflects: in the middle of its
+	// highlight nothing sends back over SOFTEST times what white paper would. Rough places hardly change,
+	// so no finish loses its variation. Foil for the sun needs its sparks and keeps them.
+	float mirrors = mix(0.04, max(albedo.r, max(albedo.g, albedo.b)), metal) * (1.0 - smoothstep(0.75, 0.95, metal));
+	rough = sqrt(sqrt(rough * rough * rough * rough + mirrors * 0.25 / SOFTEST));
+
 	// A room is more than its lamps, and what has nothing to mirror is as flat as clay. Metal and gloss get
 	// the soft picture of a room, laid on their colour: it moves with the eye, and is dark where no light
 	// falls. Metal has it whole and paint only as far as it is smooth, so enamel, plastic, rubber and
@@ -209,7 +217,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float smear = clamp(smoothstep(0.35, 0.95, broad.r) * 0.6 + smoothstep(0.55, 1.0, broad.b) * 0.5 + fine.g * 0.25, 0.0, 1.0) * dirt;
 	float rim = pow(1.0 - clamp(abs(dot(i.Normal, i.View)), 0.0, 1.0), 5.0);
 	o.Albedo = mix(inColour.rgb, vec3(0.30, 0.27, 0.22), smear);
-	o.Roughness = mix(0.05, 0.65, smear);
+	// A lamp is a point to the engine, and in a clear pane that is a white dot. As a soft patch it would
+	// fog half the window at full strength, so the pane reflects less as well.
+	o.Roughness = mix(0.17, 0.65, smear);
+	o.Specular *= 0.3;
 	o.Metalness = 0.0;
 	o.Alpha = clamp(body + smear * 0.85 + rim * 0.7, 0.0, 0.98);
 }
