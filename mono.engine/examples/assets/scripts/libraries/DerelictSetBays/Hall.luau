@@ -48,8 +48,9 @@ local function turbine(batch: Batch, at: CFrame, radius: number, long: number, g
 		Vector2.new(0, -0.1), Vector2.new(radius * 0.82, -0.1), Vector2.new(radius * 0.82, 0), Vector2.new(radius * 0.3, 0.12),
 		Vector2.new(radius * 0.26, 0.42), Vector2.new(radius * 0.1, 0.55), Vector2.new(0, 0.55),
 	}, 0.03, false), 32)
-	Shape.Lathe(batch, glow, turn * CFrame.new(0, -0.12, 0), Shape.BevelledOutline({
-		Vector2.new(radius * 0.74, -0.04), Vector2.new(radius * 0.78, -0.04), Vector2.new(radius * 0.78, 0.04), Vector2.new(radius * 0.74, 0.04),
+	-- A small ring of light at the hub: one round the rim would pull the eye from the module.
+	Shape.Lathe(batch, glow, turn * CFrame.new(0, 0.18, 0), Shape.BevelledOutline({
+		Vector2.new(radius * 0.31, -0.04), Vector2.new(radius * 0.35, -0.04), Vector2.new(radius * 0.35, 0.04), Vector2.new(radius * 0.31, 0.04),
 	}, 0.01, false), 40)
 	Kit.Piece(batch)
 	for blade = 0, 27 do
@@ -200,17 +201,17 @@ end
 -- ones that say how far away the towers are.
 function Hall.Light(parent: Instance, origin: CFrame, lamp: (Instance, CFrame, "PointLight" | "SpotLight", Color3, number, number, { Angle: number?, Shadows: boolean? }?) -> BasePart)
 	local blue, amber, ember = Color3.fromRGB(80, 150, 255), Color3.fromRGB(255, 160, 74), Color3.fromRGB(255, 120, 44)
-	-- Cool light only far down and far off.
+	-- Cool light far down and far off, so the orange lattices stand against blue.
 	lamp(parent, origin * CFrame.new(-6, FLOOR + 1.6, -11), "PointLight", blue, 34, 9)
-	lamp(parent, origin * CFrame.new(-12, FLOOR + 2, -20), "PointLight", blue, 48, 11)
-	lamp(parent, origin * CFrame.new(-1, FLOOR + 4, -36), "PointLight", blue, 60, 15)
+	lamp(parent, origin * CFrame.new(-11, -2.5, -25.5), "PointLight", blue, 90, 14)
+	lamp(parent, origin * CFrame.new(-3, 1.5, -34.5), "PointLight", blue, 105, 17)
 	-- One work lamp high in the hall cuts the towers and barrels out of the dark.
 	lamp(parent, origin * CFrame.lookAt(v(1.5, ROOF - 2, -9), v(-9, -3, -17)), "SpotLight", amber, 190, 24, { Angle = 64, Shadows = true })
 	-- One over the catwalk past the wall, so its rails and plates lead the eye into the hall.
 	lamp(parent, origin * CFrame.new(-0.1, 2.5, -5.4), "PointLight", amber, 3.2, 4.6)
 	-- Smaller warm ones hang where people worked.
 	lamp(parent, origin * CFrame.new(-3.6, 2.2, -10.6), "PointLight", ember, 7, 8)
-	lamp(parent, origin * CFrame.new(-8.5, 2.6, -24), "PointLight", ember, 26, 13)
+	lamp(parent, origin * CFrame.new(-8.5, 2.6, -19), "PointLight", ember, 9, 8)
 
 	-- Haze takes the light of all of them, so what is far sinks into blue.
 	local haze = Instance.new("Volume")

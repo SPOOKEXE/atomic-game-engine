@@ -40,8 +40,9 @@ function Cryo.Pod(side: number, index: number): CFrame
 end
 
 -- Copies of parts already placed share their meshes, so a row of pods is drawn as one.
-local function again(parts: { [string]: MeshPart }, from: CFrame, parent: Instance, to: CFrame)
-	for _, part in parts do
+local function again(parts: { [string]: MeshPart }, from: CFrame, parent: Instance, to: CFrame): { [string]: MeshPart }
+	local copies: { [string]: MeshPart } = {}
+	for surface, part in parts do
 		local copy = Instance.new("MeshPart")
 		copy.Name = part.Name
 		copy.Anchored = true
@@ -58,7 +59,9 @@ local function again(parts: { [string]: MeshPart }, from: CFrame, parent: Instan
 		copy.MaterialInstance = part.MaterialInstance
 		copy.CFrame = to * from:ToObjectSpace(part.CFrame)
 		copy.Parent = parent
+		copies[surface] = copy
 	end
+	return copies
 end
 
 -- The quilted bed in a pod, as one bent sheet: fat rolls round the rim, small diamonds in the
@@ -227,7 +230,7 @@ local function console(batch: Batch, number: string)
 	Kit.Mark.Warning(batch, "InkBlack", Kit.Greeble.Part(face, 0, 0, 0.3, 1.9, 0.006), 0.15, 1.565, 0.075)
 end
 
-local COLD, ICY, AMBER = Color3.fromRGB(150, 205, 255), Color3.fromRGB(72, 178, 255), Color3.fromRGB(255, 142, 48)
+local COLD, ICY, AMBER = Color3.fromRGB(150, 205, 255), Color3.fromRGB(72, 178, 255), Color3.fromRGB(255, 124, 38)
 
 local function mist(parent: Instance, at: CFrame, half: Vector3, density: number, noise: number, scale: number, falloff: number, steps: number): Volume
 	local cloud = Instance.new("Volume")
@@ -315,7 +318,8 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 		Shape.Box(room, "Metal", CFrame.new(X, CEILING - 0.12, FIRST - 1.4 - beam * 2.2), v(HALF * 2, 0.24, 0.12), 0.01)
 		for side = -1, 1, 2 do
 			local under = Shape.FlatPatch(CFrame.new(X + side * 1.15, CEILING - 0.26, FIRST - 2.4 - beam * 2.2) * CFrame.Angles(math.pi / 2, 0, 0), 0.12, 0.9)
-			Kit.Greeble.Lamp(room, "LampCold", under, 0, 0, 0.12, 0.9, 0.03)
+			-- Most of them died long ago. The panes and the floor mirror the same pattern.
+			Kit.Greeble.Lamp(room, if beam % 3 == (if side < 0 then 0 else 1) then "LampCold" else "LampOff", under, 0, 0, 0.12, 0.9, 0.03)
 		end
 	end
 	-- The end wall leaves room for the door.
@@ -377,13 +381,24 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 			end
 		end
 	end
+	-- A lamp's light goes through a pane as if no ice were there. So what lies behind one is darker
+	-- cloth, or the torch would burn a white hole into the pod.
+	local quilt = placed[1].Quilt
+	local bright = quilt.Color
+	quilt.Color = bright:Lerp(Color3.new(), 0.72)
+	for _, part in placed[2] do
+		part.Color = part.Color:Lerp(Color3.new(), 0.72)
+	end
 	-- The other pods wear the meshes of the first.
 	for side = -1, 1, 2 do
 		for index = 1, PODS do
 			local at = origin * Cryo.Pod(side, index)
 			local empty = side < 0 and index == EMPTY
 			if at ~= nearest then
-				again(placed[1], nearest, parent, at)
+				local copies = again(placed[1], nearest, parent, at)
+				if empty then
+					copies.Quilt.Color = bright
+				end
 				if not empty then
 					again(placed[2], nearest, parent, at)
 				end
@@ -403,10 +418,10 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	lamp(parent, origin * CFrame.lookAt(v(X + 0.1, CEILING - 0.3, -0.1), v(X - 1.55, 0.95, -0.75)), "SpotLight", COLD, 6, 5, { Angle = 62, Shadows = true })
 	lamp(parent, origin * CFrame.new(X - 0.7, CEILING - 0.35, -5.6) * down, "SpotLight", COLD, 1.6, 5, { Angle = 100, Shadows = true })
 	for step = 0, 2 do
-		lamp(parent, origin * CFrame.new(X - 0.9, 0.2, 0.7 - step * 2.7), "PointLight", ICY, 0.85, 2.1)
-		lamp(parent, origin * CFrame.new(X + 0.9, 0.2, -0.6 - step * 2.7), "PointLight", ICY, 0.85, 2.1)
+		lamp(parent, origin * CFrame.new(X - 0.9, 0.2, 0.7 - step * 2.7), "PointLight", ICY, 0.55, 1.9)
+		lamp(parent, origin * CFrame.new(X + 0.9, 0.2, -0.6 - step * 2.7), "PointLight", ICY, 0.55, 1.9)
 	end
-	lamp(parent, origin * CFrame.new(X, 1.95, LAST - 0.9), "PointLight", AMBER, 3.4, 5)
+	lamp(parent, origin * CFrame.new(X, 1.95, LAST - 0.9), "PointLight", AMBER, 2.6, 5)
 	lamp(parent, origin * CFrame.lookAt(v(X, 1.8, LAST - 0.6), v(X, 0.2, LAST + 5)), "SpotLight", AMBER, 11, 11, { Angle = 70, Shadows = true })
 
 	-- Two that go with the walker, or the suit is a black hole in the picture: a narrow cold one from
@@ -417,9 +432,9 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	bounce = lamp(parent, origin, "PointLight", Color3.fromRGB(226, 236, 255), 0.5, 1.7):FindFirstChildOfClass("PointLight") :: PointLight
 	Cryo.Step(0)
 
-	mist(parent, origin * CFrame.new(X, 1.4, middle), v(HALF, 1.8, long / 2), 0.011, 0.6, 1.1, 0, 24)
+	mist(parent, origin * CFrame.new(X, 1.4, middle), v(HALF, 1.8, long / 2), 0.004, 0.6, 1.1, 0, 24)
 	floorMistAt = origin * CFrame.new(X, 0.05, middle)
-	floorMist = mist(parent, floorMistAt, v(HALF + 0.6, 0.42, long / 2 + 0.6), 0.09, 0.95, 2.1, 0.9, 24)
+	floorMist = mist(parent, floorMistAt, v(HALF + 0.6, 0.42, long / 2 + 0.6), 0.055, 0.95, 2.1, 0.9, 24)
 	local door = origin:PointToWorldSpace(v(X, DOOR_TALL / 2, LAST))
 	Frost.Mirrors(door, DOOR_WIDE / 2, 1.15, origin.Y + CEILING - 0.3, origin.Z + FIRST - 1.9, FIRST - LAST)
 end
