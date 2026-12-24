@@ -200,8 +200,21 @@ island demo changes up to 720 boxes of plants a frame, most of them only in size
 takes 0.03 to 0.4 ms in the middle frame and 1.5 ms at worst, on one thread of a Ryzen 9
 9900X. A cut to another place takes one frame of 5 ms.
 
+A skinned thing takes a new pose for rays once the last one looks wrong: when a corner could
+be more than half a pixel from where the picture has it, or more than an eighth of one after
+four frames. One that only walks keeps its pose. Past 32,768 triangles a frame
+
+- the nearest that move, as many as fit together in half of that and at least one, are never
+  more than half a pixel behind their picture
+- the largest errors come next
+- nothing waits longer than four frames and then `4 * W / 32768` more, where W is the
+  triangles of all that have been due as long as it has, its own among them. A crowd of 200
+  with 2,592 triangles each takes its turn within 68 frames
+
 ## Known limits
 
+- How wrong a pose looks is taken straight from the eye. A mirror that enlarges, and the long
+  shadow of a far crowd that ends close by, can show one that is a few frames old.
 - A world too large for one map of the sun has a near map, 96 metres each way from the
   eye, and a far one over all of it. A world of more than 4 kilometres from corner to
   corner has a middle map between them, 1,000 metres each way. Each is 2,048 texels wide,

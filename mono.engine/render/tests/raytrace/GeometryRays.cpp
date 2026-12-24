@@ -366,6 +366,103 @@ TEST_CASE("only bodies that move are posed for rays", "[render][gpu][raytrace][.
 	CHECK(look(0, 0) == 0);
 }
 
+// A scene with an eye poses a body once it is off by enough to see, the near one always.
+TEST_CASE("bodies are posed for an eye by how far off they look", "[render][gpu][raytrace][.]") {
+	World world;
+	Renderer &renderer = world.Fixture.Render;
+	RendererAccess::Impl &state = *RendererAccess::State(renderer);
+	constexpr uint32_t FAR = 24;
+	// Three or four far ones fit into one update, and five in one that has saved up for it.
+	constexpr uint32_t SIDE = 60;
+	constexpr uint64_t TRIANGLES = uint64_t(SIDE) * SIDE * 2;
+	constexpr float PIXELS = 500.0f;
+	REQUIRE(renderer.AddMesh(core::Name("rays.body"), Sheet(12, 0.0f, true)));
+	REQUIRE(renderer.AddMesh(core::Name("rays.far"), Sheet(SIDE, 0.0f, true)));
+	for (uint32_t index = 0; index <= FAR; ++index) {
+		scene::DrawInstance &row = world.Add(
+			index == 0 ? "rays.body" : "rays.far",
+			core::CFrame(
+				{index == 0 ? 0.0f : float(index) * 2.0f - 25.0f,
+				 index == 0 ? 0.0f : 6.0f,
+				 index == 0 ? -4.0f : -50.0f}
+			),
+			core::Vector3{2, 2, 1}
+		);
+		row.SkinFirst = index * 2;
+		row.SkinCount = 2;
+	}
+	world.Joints.assign((FAR + 1) * 2, {});
+	RayScene &scene = RaySceneFor(state, world.Now(), RayUse::Light);
+	const auto sync = [&] {
+		const uint64_t before = scene.Done.Poses;
+		scene.Thin({}, 0, {0, 0, 0}, PIXELS);
+		scene.Sync(state, world.Now(), {});
+		// What was chosen is not made to wait again.
+		if (scene.Done.Poses > FAR + 1) CHECK(scene.Progress.PendingPoses == 0);
+		return scene.Done.Poses - before;
+	};
+	const auto swing = [&](uint32_t index, float by) { world.Joints[index * 2 + 1].Position.Z = by; };
+	const auto edge = [&](uint32_t slot) {
+		// Straight at the middle of the edge the second joint moves.
+		const GeometryHit hit = scene.Geometry.Closest(Towards(
+			{slot == 0 ? 0.9999f : float(slot) * 2.0f - 25.0f + 0.9999f, slot == 0 ? 0.05f : 6.05f, 0},
+			{0, 0, -1}
+		));
+		return hit.Found ? hit.Distance : 0.0f;
+	};
+	for (int update = 0; update < 200 && (!scene.Placed() || update < 20); ++update) {
+		sync();
+		// Trees may be built on other threads.
+		SDL_Delay(1);
+	}
+	REQUIRE(scene.Placed());
+	CHECK(scene.Done.Poses == FAR + 1);
+	const float nearRest = edge(0), farRest = edge(5);
+	REQUIRE(nearRest > 3.0f);
+	REQUIRE(farRest > 48.0f);
+
+	// Still, and shifted by less than an eighth of a pixel: nothing to do.
+	CHECK(sync() == 0);
+	for (uint32_t index = 0; index <= FAR; ++index)
+		swing(index, 1e-4f);
+	for (int update = 0; update < 8; ++update)
+		CHECK(sync() == 0);
+	CHECK(scene.Placed());
+
+	// Two centimetres are four pixels near by and a fifth of one far off, where the bodies
+	// were posed long ago: due at once, and as many as there is room for.
+	for (uint32_t index = 0; index <= FAR; ++index)
+		swing(index, -0.02f);
+	uint64_t posed = sync();
+	CHECK(posed >= 4);
+	CHECK(posed <= 6);
+	CHECK(edge(0) - nearRest > 0.015f);
+	CHECK(scene.Placing());
+	for (int update = 0; update < 20 && scene.Placing(); ++update)
+		posed += sync();
+	CHECK(posed == FAR + 1);
+	CHECK(std::abs(edge(5) - farRest - 0.02f) < 2e-3f);
+
+	// A body in front that never rests does not lose a turn to all those behind it, and they
+	// get theirs.
+	const uint64_t before = scene.Done.Refitted;
+	constexpr int UPDATES = 60;
+	for (int update = 0; update < UPDATES; ++update) {
+		const float by = 0.4f * std::sin(float(update) * 0.3f);
+		for (uint32_t index = 0; index <= FAR; ++index)
+			swing(index, by);
+		sync();
+		CHECK(std::abs(edge(0) - (nearRest - by)) * PIXELS / 2.5f <= pose_error::SEEN + 0.05f);
+	}
+	CHECK(scene.Done.Refitted - before <= UPDATES * GeometryBudget{}.RefitTriangles + TRIANGLES);
+	// Then all come to rest where they are, without a limit all at once.
+	scene.Settle(state, world.Now());
+	const float by = 0.4f * std::sin(float(UPDATES - 1) * 0.3f);
+	for (uint32_t index = 1; index <= FAR; ++index)
+		CHECK(std::abs(edge(index) - (farRest - by)) < 2e-3f);
+	CHECK(sync() == 0);
+}
+
 TEST_CASE("geometry rays follow moves, edits, poses and cutouts", "[render][gpu][raytrace][.]") {
 	World world;
 	Renderer &renderer = world.Fixture.Render;
