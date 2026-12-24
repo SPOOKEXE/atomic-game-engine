@@ -164,7 +164,9 @@ local function motes(parent: Instance, origin: CFrame)
 	local count = 2600
 	local low, high = v(-1.1, 0.1, -10), v(Plan.Half, 2.3, 3)
 	local stride = 40
-	local vertices, indices = buffer.create(count * 4 * stride), buffer.create(count * 12 * 4)
+	-- Two vertices more than the motes have: the corners of the box, which no triangle uses, so
+	-- that size and place of the part are known.
+	local vertices, indices = buffer.create((count * 4 + 2) * stride), buffer.create(count * 12 * 4)
 	for mote = 0, count - 1 do
 		-- Most of them near the camera's path.
 		local at = v(
@@ -186,16 +188,15 @@ local function motes(parent: Instance, origin: CFrame)
 			buffer.writeu32(indices, (mote * 12 + index - 1) * 4, mote * 4 + corner)
 		end
 	end
-	-- Two corners of the box, so that size and place of the part are known.
 	for index, corner in { low, high } do
 		for axis, value in { corner.X, corner.Y, corner.Z } do
-			buffer.writef32(vertices, (index - 1) * stride + (axis - 1) * 4, value)
+			buffer.writef32(vertices, (count * 4 + index - 1) * stride + (axis - 1) * 4, value)
 		end
 	end
 	local mesh = Instance.new("EditableMesh")
 	mesh.Name = "Dust"
 	Forms.Start("Dust", function()
-		return mesh:SetGeometryFromBuffer({ VertexCount = count * 4, IndexFormat = "u32", Stride = stride, Position = 0, Normal = 12, Attribute0 = 24 }, vertices, indices)
+		return mesh:SetGeometryFromBuffer({ VertexCount = count * 4 + 2, IndexFormat = "u32", Stride = stride, Position = 0, Normal = 12, Attribute0 = 24 }, vertices, indices)
 	end)
 	local shader = Instance.new("ShaderScript")
 	shader.Name = "DerelictMotes"
