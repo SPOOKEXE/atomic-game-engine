@@ -204,7 +204,7 @@ local function console(batch: Batch, number: string)
 	Kit.Mark.Warning(batch, "InkBlack", Kit.Greeble.Part(face, 0, 0, 0.3, 1.9, 0.006), 0.15, 1.565, 0.075)
 end
 
-local COLD, ICY, AMBER = Color3.fromRGB(150, 205, 255), Color3.fromRGB(72, 178, 255), Color3.fromRGB(255, 96, 18)
+local COLD, ICY, AMBER = Color3.fromRGB(150, 205, 255), Color3.fromRGB(72, 178, 255), Color3.fromRGB(255, 94, 3)
 
 local function mist(parent: Instance, at: CFrame, half: Vector3, density: number, noise: number, scale: number, falloff: number, steps: number): Volume
 	local cloud = Instance.new("Volume")
@@ -310,33 +310,40 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 		end
 	end
 	Shape.Box(room, "Black", CFrame.new(X, (CEILING + DOOR_TALL + 0.1) / 2, LAST - 0.1), v(DOOR_WIDE + 0.2, CEILING - DOOR_TALL - 0.1, 0.2), 0.01)
-	Shape.Doorway(room, CFrame.new(X, DOOR_TALL / 2 + 0.03, LAST), DOOR_WIDE, DOOR_TALL, { Corner = 0.24, Frame = 0.17, Depth = 0.24 })
+	Shape.Doorway(room, CFrame.new(X, DOOR_TALL / 2 + 0.03, LAST), DOOR_WIDE, DOOR_TALL, { Corner = 0.24, Frame = 0.17, Depth = 0.24, Surface = "Metal" })
 	local over = Shape.FlatPatch(CFrame.new(X, DOOR_TALL + 0.17, LAST + 0.12), 0.36, 0.11)
 	Kit.Greeble.Lamp(room, "LampWhite", over, 0, 0, 0.17, 0.11, 0.05)
 	Kit.Greeble.Lamp(room, "LampWhite", over, 0.19, 0, 0.36, 0.11, 0.05)
 
-	-- Behind it a lit lock with a second door.
-	local lock = CFrame.new(X, 1.2, LAST - 1.7)
-	Shape.Corridor(room, lock, 1.6, 2.0, 2.36, { Corner = 0.3, Bay = 0.8 })
-	Shape.Box(room, "White", lock * CFrame.new(0, 0, -0.08), v(2.3, 2.6, 0.1), 0.01)
+	-- Behind it a lit lock with a second door: two narrow leaves in a black wall, and a lamp over
+	-- them. Everything here is a batch of its own, because its paint is darker.
+	local lock = Kit.Batch(1, 51)
+	local back = CFrame.new(X, 1.2, LAST - 1.7)
+	Shape.Corridor(lock, back, 1.6, 2.0, 2.36, { Corner = 0.3, Bay = 0.8, WallSurface = "Metal", CeilingSurface = "Black" })
+	Shape.Box(lock, "Black", back * CFrame.new(0, 0, -0.08), v(2.3, 2.6, 0.1), 0.01)
 	for hand = -1, 1, 2 do
-		local leaf = Shape.FlatPatch(lock * CFrame.new(hand * 0.4, -0.08, -0.03), 0.78, 2.02)
-		Kit.Piece(room)
-		Shape.Plate(room, "White", leaf, 0, 0, 0.78, 2.02, 0.05, 0.02)
-		local on = Kit.Greeble.Part(leaf, 0, 0, 0.78, 2.02, 0.05)
-		Shape.Plate(room, "Black", on, 0.14, 1.42, 0.64, 1.62, 0.01)
-		Kit.Greeble.Vent(room, "Metal", Kit.Greeble.Part(on, 0.14, 0.3, 0.64, 0.58), 0.014)
-		Kit.Mark.Text(room, on, 0.39, 1.36, "KR-209", { Height = 0.05 })
-		Shape.Pipe(room, "Metal", { on.At(if hand < 0 then 0.7 else 0.08, 0.85, 0.05).Position, on.At(if hand < 0 then 0.7 else 0.08, 1.15, 0.05).Position }, 0.014)
+		local wide, tall = 0.56, 1.74
+		local leaf = Shape.FlatPatch(back * CFrame.new(-0.2 + hand * 0.3, tall / 2 - 1.07, -0.03), wide, tall)
+		Kit.Piece(lock)
+		Shape.Plate(lock, "White", leaf, 0, 0, wide, tall, 0.05, 0.02)
+		local on = Kit.Greeble.Part(leaf, 0, 0, wide, tall, 0.05)
+		-- A window with a rim, a vent at the foot and a handle at the gap.
+		Shape.Plate(lock, "Metal", on, 0.05, 1.24, wide - 0.05, 1.52, 0.012, 0.006)
+		Shape.Plate(lock, "Black", on, 0.075, 1.265, wide - 0.075, 1.495, 0.016)
+		Kit.Greeble.Vent(lock, "Black", Kit.Greeble.Part(on, 0.05, 0.16, wide - 0.05, 0.46), 0.014)
+		Kit.Mark.Text(lock, on, wide / 2, 1.16, "KR-209", { Height = 0.04 })
+		local grip = if hand < 0 then wide - 0.08 else 0.08
+		Shape.Plate(lock, "Black", on, grip - 0.035, 0.68, grip + 0.035, 1.04, 0.012)
+		Shape.Pipe(lock, "Metal", { on.At(grip, 0.73, 0.05).Position, on.At(grip, 0.99, 0.05).Position }, 0.014)
 	end
-	local glow = Shape.FlatPatch(lock * CFrame.new(0, 1.1, 0.7) * CFrame.Angles(math.pi / 2, 0, 0), 0.9, 0.12)
-	Kit.Greeble.Lamp(room, "LampAmber", glow, 0, 0, 0.9, 0.12, 0.03)
+	local header = Shape.FlatPatch(back * CFrame.new(-0.2, 0.86, -0.03), 0.8, 0.1)
+	Kit.Greeble.Lamp(lock, "LampAmber", header, 0.05, 0.02, 0.5, 0.06, 0.03)
 	-- The sliding leaf stands half open.
 	local leaf = Shape.FlatPatch(CFrame.new(X + DOOR_WIDE / 2 - 0.2, DOOR_TALL / 2 + 0.03, LAST - 0.14), 0.62, DOOR_TALL)
-	Kit.Piece(room)
-	Shape.Plate(room, "White", leaf, 0, 0, 0.62, DOOR_TALL, 0.05, 0.025)
-	Kit.Mark.Band(room, "InkYellow", Kit.Greeble.Part(leaf, 0, 0, 0.62, DOOR_TALL, 0.05), 0.08, 0.84, 0.58, 1.02)
-	Kit.Mark.Stripes(room, "InkBlack", Kit.Greeble.Part(leaf, 0, 0, 0.62, DOOR_TALL, 0.051), 0.08, 0.84, 0.58, 1.02)
+	Kit.Piece(lock)
+	Shape.Plate(lock, "White", leaf, 0, 0, 0.62, DOOR_TALL, 0.05, 0.025)
+	Kit.Mark.Band(lock, "InkYellow", Kit.Greeble.Part(leaf, 0, 0, 0.62, DOOR_TALL, 0.05), 0.08, 0.84, 0.58, 1.02)
+	Kit.Mark.Stripes(lock, "InkBlack", Kit.Greeble.Part(leaf, 0, 0, 0.62, DOOR_TALL, 0.051), 0.08, 0.84, 0.58, 1.02)
 	local placed = Kit.PlaceAll({
 		{ Batch = pod, Parent = parent, Origin = nearest, Options = { Name = "Pod" } },
 		{ Batch = someone, Parent = parent, Origin = nearest, Options = { Name = "Sleeper", Shadow = false } },
@@ -344,9 +351,12 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 		{ Batch = shell, Parent = parent, Origin = origin, Options = { Name = "CryoShell" } },
 		{ Batch = room, Parent = parent, Origin = origin, Options = { Name = "Cryo" } },
 		{ Batch = ground, Parent = parent, Origin = origin, Options = { Name = "Floor" } },
+		{ Batch = lock, Parent = parent, Origin = origin, Options = { Name = "Lock", Shadow = false } },
 	})
 	Frost.Settle()
 	placed[6].Metal.MaterialInstance = Frost.WetFloor()
+	-- White paint would take as much of the room's blue as of the lamp, and turn grey low down.
+	placed[7].White.Color = Color3.new(0.52, 0.42, 0.29)
 	-- The kit's lamps are made for bright rooms. In this one the strips would burn holes.
 	for _, parts in placed do
 		for surface, part in parts do
@@ -395,8 +405,8 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 		Kit.Lamp(parent, origin * CFrame.new(X - 0.9, 0.2, 0.7 - step * 2.7), ICY, 0.55, 1.9)
 		Kit.Lamp(parent, origin * CFrame.new(X + 0.9, 0.2, -0.6 - step * 2.7), ICY, 0.55, 1.9)
 	end
-	-- Close to the inner door and high: hot at the lamp and deep orange below it.
-	Kit.Lamp(parent, origin * CFrame.new(X - 0.3, 2.0, LAST - 1.25), AMBER, 2.2, 3.4)
+	-- A hand's breadth from the inner door and high: hot at the lamp and brown at the foot.
+	Kit.Lamp(parent, origin * CFrame.new(X - 0.35, 1.76, LAST - 1.43), AMBER, 3.3, 3.2)
 	Kit.Lamp(parent, origin * CFrame.lookAt(v(X, 1.8, LAST - 0.6), v(X, 0.2, LAST + 5)), AMBER, 11, 11, { Angle = 60 })
 
 	-- Two that go with the walker, or the suit is a black hole in the picture: a narrow cold one from
