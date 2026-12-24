@@ -254,6 +254,31 @@ end
 
 -- Boxes and plates -----------------------------------------------------------
 
+-- The six ways out of a box: X, Y, Z and, three further on, the way against each.
+type Edge = { Side: number, Other: number, Turned: boolean }
+type Face = { Across: number, Up: number, Out: number, Edges: { Edge } }
+
+-- What is the same for every box: each face with two ways across it whose cross product
+-- points out, and the edges it makes. An edge lies between two faces and is made by one.
+local function BoxFaces(): { Face }
+	local ways = { Vector3.xAxis, Vector3.yAxis, Vector3.zAxis, -Vector3.xAxis, -Vector3.yAxis, -Vector3.zAxis }
+	local order = Vector3.new(1, 2, 4)
+	local faces: { Face } = {}
+	for _, face in { { 1, 2, 3 }, { 4, 2, 6 }, { 3, 2, 4 }, { 6, 2, 1 }, { 1, 3, 5 }, { 1, 6, 2 } } do
+		local across, up, out = face[1], face[2], face[3]
+		local edges: { Edge } = {}
+		for _, turn in { { across, up }, { up, across }, { (across + 2) % 6 + 1, up }, { (up + 2) % 6 + 1, across } } do
+			local side, other = turn[1], turn[2]
+			if ways[out]:Dot(order) < ways[side]:Dot(order) then
+				table.insert(edges, { Side = side, Other = other, Turned = ways[other]:Cross(ways[side]):Dot(ways[out]) < 0 })
+			end
+		end
+		table.insert(faces, { Across = across, Up = up, Out = out, Edges = edges })
+	end
+	return faces
+end
+local BOX = BoxFaces()
+
 -- A box with every edge bevelled, its middle at `at`. 44 tris, or 140 when it is big
 -- enough to wear at its edges; 12 without bevels below Detail 0.5.
 function Shapes.Box(batch: Batch, surface: string, at: CFrame, size: Vector3, bevel: number?)
@@ -263,32 +288,23 @@ function Shapes.Box(batch: Batch, surface: string, at: CFrame, size: Vector3, be
 	local least = math.min(size.X, size.Y, size.Z)
 	local cut = math.min(bevel or math.clamp(least * 0.08, 0.002, 0.04), least * 0.45)
 	local worn = batch.Detail >= 1 and least > cut * 11
-	local half = size / 2
-	-- Each face has two axes across it whose cross product points out of the box.
-	local faces = {
-		{ Vector3.xAxis, Vector3.yAxis, Vector3.zAxis },
-		{ -Vector3.xAxis, Vector3.yAxis, -Vector3.zAxis },
-		{ Vector3.zAxis, Vector3.yAxis, -Vector3.xAxis },
-		{ -Vector3.zAxis, Vector3.yAxis, Vector3.xAxis },
-		{ Vector3.xAxis, Vector3.zAxis, -Vector3.yAxis },
-		{ Vector3.xAxis, -Vector3.zAxis, Vector3.yAxis },
-	}
-	local function vertex(p: Vector3, normal: Vector3, u: number, v: number, edge: number): number
-		return Mesh.Vertex(bag, frame:PointToWorldSpace(p), frame:VectorToWorldSpace(normal), u, v, seed, edge, 0)
-	end
-	for index, face in faces do
-		local a, b, normal = face[1], face[2], face[3]
-		local wide = math.abs(half:Dot(a:Abs()))
-		local tall = math.abs(half:Dot(b:Abs()))
-		local deep = math.abs(half:Dot(normal:Abs()))
+	local x, y, z, middle = frame.XVector, frame.YVector, frame.ZVector, frame.Position
+	local ways = { x, y, z, -x, -y, -z }
+	local halfX, halfY, halfZ = size.X / 2, size.Y / 2, size.Z / 2
+	local reach = { halfX, halfY, halfZ, halfX, halfY, halfZ }
+	for index, face in BOX do
+		local a, b, normal = ways[face.Across], ways[face.Up], ways[face.Out]
+		local wide, tall, deep = reach[face.Across], reach[face.Up], reach[face.Out]
+		local ground = middle + normal * deep
+		-- Each face reads another part of the picture.
+		local shift = index * 1.37
 		-- Far off a bevel is thinner than a pixel.
 		if batch.Detail < 0.5 then
-			local shift = index * 1.37
-			local one = vertex(-a * wide - b * tall + normal * deep, normal, shift - wide, -tall, 0.15)
-			local two = vertex(a * wide - b * tall + normal * deep, normal, shift + wide, -tall, 0.15)
-			local three = vertex(a * wide + b * tall + normal * deep, normal, shift + wide, tall, 0.15)
-			local four = vertex(-a * wide + b * tall + normal * deep, normal, shift - wide, tall, 0.15)
-			Mesh.Quad(bag, one, two, three, four)
+			local one = Mesh.Vertex(bag, ground - a * wide - b * tall, normal, shift - wide, -tall, seed, 0.15, 0)
+			Mesh.Vertex(bag, ground + a * wide - b * tall, normal, shift + wide, -tall, seed, 0.15, 0)
+			Mesh.Vertex(bag, ground + a * wide + b * tall, normal, shift + wide, tall, seed, 0.15, 0)
+			Mesh.Vertex(bag, ground - a * wide + b * tall, normal, shift - wide, tall, seed, 0.15, 0)
+			Mesh.Quad(bag, one, one + 1, one + 2, one + 3)
 			continue
 		end
 		local us, vs, edges: { number }
@@ -301,11 +317,10 @@ function Shapes.Box(batch: Batch, surface: string, at: CFrame, size: Vector3, be
 		end
 		local columns = #us
 		local first = bag.VertexCount
-		-- Each face reads another part of the picture.
-		local shift = index * 1.37
 		for row, v in vs do
+			local line = ground + b * v
 			for column, u in us do
-				vertex(a * u + b * v + normal * deep, normal, u + shift, v, math.max(edges[row], edges[column]))
+				Mesh.Vertex(bag, line + a * u, normal, u + shift, v, seed, math.max(edges[row], edges[column]), 0)
 			end
 		end
 		for row = 0, columns - 2 do
@@ -314,40 +329,35 @@ function Shapes.Box(batch: Batch, surface: string, at: CFrame, size: Vector3, be
 				Mesh.Quad(bag, corner, corner + 1, corner + columns + 1, corner + columns)
 			end
 		end
-		-- The cut to the face on this one's +a side; each edge is made once.
-		for _, turn in { { a, b, wide, tall }, { b, a, tall, wide }, { -a, b, wide, tall }, { -b, a, tall, wide } } :: { { any } } do
-			local side, other: Vector3 = turn[1], turn[2]
-			local reach, long: number = turn[3], turn[4]
-			local owns = normal:Dot(Vector3.new(1, 2, 4)) < side:Dot(Vector3.new(1, 2, 4))
-			if not owns then
-				continue
-			end
-			local p1 = normal * deep + side * (reach - cut) - other * (long - cut)
-			local p2 = normal * deep + side * (reach - cut) + other * (long - cut)
-			local q1 = normal * (deep - cut) + side * reach - other * (long - cut)
-			local q2 = normal * (deep - cut) + side * reach + other * (long - cut)
-			local one = vertex(p1, normal, -long, 0, 1)
-			local two = vertex(p2, normal, long, 0, 1)
-			local three = vertex(q1, side, -long, cut * 1.4, 1)
-			local four = vertex(q2, side, long, cut * 1.4, 1)
-			if (p2 - p1):Cross(q2 - p1):Dot(normal + side) > 0 then
-				Mesh.Quad(bag, one, two, four, three)
-			else
+		for _, edge in face.Edges do
+			local side = ways[edge.Side]
+			local far, long = reach[edge.Side], reach[edge.Other]
+			local along = ways[edge.Other] * (long - cut)
+			local near = ground + side * (far - cut)
+			local low = ground + side * far - normal * cut
+			local one = Mesh.Vertex(bag, near - along, normal, -long, 0, seed, 1, 0)
+			local two = Mesh.Vertex(bag, near + along, normal, long, 0, seed, 1, 0)
+			local three = Mesh.Vertex(bag, low - along, side, -long, cut * 1.4, seed, 1, 0)
+			local four = Mesh.Vertex(bag, low + along, side, long, cut * 1.4, seed, 1, 0)
+			if edge.Turned then
 				Mesh.Quad(bag, one, three, four, two)
+			else
+				Mesh.Quad(bag, one, two, four, three)
 			end
 		end
 	end
 	if batch.Detail < 0.5 then
 		return
 	end
-	for x = -1, 1, 2 do
-		for y = -1, 1, 2 do
-			for z = -1, 1, 2 do
-				local inner = Vector3.new(x * (half.X - cut), y * (half.Y - cut), z * (half.Z - cut))
-				local one = vertex(inner + Vector3.new(x * cut, 0, 0), Vector3.new(x, 0, 0), 0, 0, 1)
-				local two = vertex(inner + Vector3.new(0, y * cut, 0), Vector3.new(0, y, 0), cut, 0, 1)
-				local three = vertex(inner + Vector3.new(0, 0, z * cut), Vector3.new(0, 0, z), 0, cut, 1)
-				if x * y * z > 0 then
+	for signX = -1, 1, 2 do
+		for signY = -1, 1, 2 do
+			for signZ = -1, 1, 2 do
+				local inner = middle + x * (signX * (halfX - cut)) + y * (signY * (halfY - cut)) + z * (signZ * (halfZ - cut))
+				local outX, outY, outZ = x * signX, y * signY, z * signZ
+				local one = Mesh.Vertex(bag, inner + outX * cut, outX, 0, 0, seed, 1, 0)
+				local two = Mesh.Vertex(bag, inner + outY * cut, outY, cut, 0, seed, 1, 0)
+				local three = Mesh.Vertex(bag, inner + outZ * cut, outZ, 0, cut, seed, 1, 0)
+				if signX * signY * signZ > 0 then
 					Mesh.Triangle(bag, one, two, three)
 				else
 					Mesh.Triangle(bag, one, three, two)
@@ -1112,14 +1122,27 @@ function Shapes.Torn(batch: Batch, surface: string, patch: Patch, options: TornO
 		local lean = random:NextNumber(-0.3, 0.3) * wide
 		Mesh.Piece(batch)
 		local seed = batch.Seed
-		local function place(column: number, row: number): Vector3
+		-- Every place is worked out once: each is read a dozen times for the slopes of its
+		-- neighbours and for both sides.
+		local lengths: { number } = {}
+		local places: { Vector3 } = {}
+		local function reckon(column: number, row: number): Vector3
 			local t, s = column / columns, row / rows
-			local away = ragged(start + t * wide) * s
+			local away = lengths[column + 1] * s
 			local bent = math.min((away / long) ^ 1.6, 2)
 			local crease = math.noise(t * 3 + seed * 20, s * 2, phase) * 0.16 * bent * long
 			-- Cracks open towards the tip.
 			local tight = 1 - 0.12 * bent
 			return (batch.Frame * patch.At(start + wide * (0.5 + (t - 0.5) * tight) + lean * bent, patch.Height + away * (1 - 0.2 * bent), lift * bent + crease)).Position
+		end
+		for column = 0, columns do
+			lengths[column + 1] = ragged(start + column / columns * wide)
+			for row = 0, rows do
+				places[column * (rows + 1) + row + 1] = reckon(column, row)
+			end
+		end
+		local function place(column: number, row: number): Vector3
+			return places[column * (rows + 1) + row + 1]
 		end
 		for _, side in { 1, -1 } do
 			local bag = if side == 1 then front else back
@@ -1137,7 +1160,7 @@ function Shapes.Torn(batch: Batch, surface: string, patch: Patch, options: TornO
 						at + normal * (side * thin),
 						normal * side,
 						u + column / columns * wide,
-						patch.Height + ragged(start + column / columns * wide) * row / rows,
+						patch.Height + lengths[column + 1] * row / rows,
 						seed,
 						(row / rows) ^ 2 * 1.2,
 						if side == 1 then 0 else 0.4

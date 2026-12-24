@@ -19,8 +19,6 @@ export type Bag = {
 	VertexCount: number,
 	Indices: buffer,
 	IndexCount: number,
-	Low: Vector3,
-	High: Vector3,
 }
 export type Batch = {
 	Bags: { [string]: Bag },
@@ -57,8 +55,6 @@ function Mesh.Bag(batch: Batch, surface: string): Bag
 			VertexCount = 0,
 			Indices = buffer.create(4 * 4096),
 			IndexCount = 0,
-			Low = Vector3.one * math.huge,
-			High = Vector3.one * -math.huge,
 		}
 		batch.Bags[surface] = bag
 	end
@@ -96,8 +92,6 @@ function Mesh.Vertex(bag: Bag, at: Vector3, normal: Vector3, u: number, v: numbe
 	buffer.writef32(b, offset + 36, edge)
 	buffer.writef32(b, offset + 40, shelter)
 	bag.VertexCount = index + 1
-	bag.Low = bag.Low:Min(at)
-	bag.High = bag.High:Max(at)
 	return index
 end
 
@@ -144,10 +138,16 @@ local function JobsOf(batch: Batch, parent: Instance, origin: CFrame?, options: 
 		local size = bag.VertexCount * STRIDE
 		local vertices = bag.Vertices
 		local across = 1 / Surfaces.Span(surface)
-		for offset = 24, size - 1, STRIDE do
-			buffer.writef32(vertices, offset, buffer.readf32(vertices, offset) * across)
-			buffer.writef32(vertices, offset + 4, buffer.readf32(vertices, offset + 4) * across)
+		local lowX, lowY, lowZ = math.huge, math.huge, math.huge
+		local highX, highY, highZ = -math.huge, -math.huge, -math.huge
+		for offset = 0, size - 1, STRIDE do
+			local x, y, z = buffer.readf32(vertices, offset), buffer.readf32(vertices, offset + 4), buffer.readf32(vertices, offset + 8)
+			lowX, lowY, lowZ = math.min(lowX, x), math.min(lowY, y), math.min(lowZ, z)
+			highX, highY, highZ = math.max(highX, x), math.max(highY, y), math.max(highZ, z)
+			buffer.writef32(vertices, offset + 24, buffer.readf32(vertices, offset + 24) * across)
+			buffer.writef32(vertices, offset + 28, buffer.readf32(vertices, offset + 28) * across)
 		end
+		local low, high = Vector3.new(lowX, lowY, lowZ), Vector3.new(highX, highY, highZ)
 		local exact = buffer.create(size)
 		buffer.copy(exact, 0, vertices, 0, size)
 		local order = buffer.create(bag.IndexCount * 4)
@@ -181,8 +181,8 @@ local function JobsOf(batch: Batch, parent: Instance, origin: CFrame?, options: 
 			part.CastShadow = choice.Shadow ~= false
 			part.MeshId = mesh.ContentId
 			-- A flat mesh still needs some size on its thin side.
-			part.Size = (bag.High - bag.Low):Max(Vector3.one * 1e-4)
-			part.CFrame = at * CFrame.new((bag.High + bag.Low) * 0.5)
+			part.Size = (high - low):Max(Vector3.one * 1e-4)
+			part.CFrame = at * CFrame.new((high + low) * 0.5)
 			if choice.Hide ~= nil then
 				part.LODHideDistance = choice.Hide
 			end
