@@ -23,6 +23,30 @@ local STRETCHES = { { 0, 2, 1 }, { 3, 4, 0.5 }, { 5, Plan.Doors - 1, 0.25 } }
 -- Where the left hand pushes off, and the hips above it.
 local PUSH = CFrame.new(-0.76, 1.08, -1.85)
 
+-- Hips of the astronaut in shot 6, who looks back past the camera.
+local CATCH = CFrame.lookAlong(v(0.62, 1.0, 1.7), v(-0.9, 0, 0.43))
+-- The picture hangs before the dark of the corridor, turned half to the camera and half to
+-- the astronaut.
+local PICTURE = CFrame.new(-0.02, 1.46, 1.93) * CFrame.Angles(math.rad(6), math.rad(130), math.rad(-9))
+
+-- One push: the glide gains speed while the arm is on the wall and then keeps it.
+local function glide(): { Types.Cue }
+	local from, turn = PUSH, CFrame.Angles(0, 0, math.rad(-12))
+	local cues: { Types.Cue } = { { At = 0, Clip = "PushOff", From = from } }
+	local function gone(seconds: number): CFrame
+		local since = math.max(seconds - 0.6, 0)
+		local metres = 1.95 * (since - 0.6 * (1 - math.exp(-since / 0.6)))
+		return CFrame.new(v(0.17, 0.02, -1).Unit * metres) * from * CFrame.identity:Lerp(turn, math.clamp(metres / 3, 0, 1))
+	end
+	local at = 0.6
+	while at < 3.3 do
+		local after = if at < 2.35 then at + 0.1 else 3.3
+		table.insert(cues, { At = at, Clip = "PushOff", From = gone(at), To = gone(after) })
+		at = after
+	end
+	return cues
+end
+
 local beacon: Part? = nil
 local home = CFrame.identity
 
@@ -104,6 +128,7 @@ local function build(parent: Instance, origin: CFrame)
 		-- The palm lies on the third locker, fingers up and ahead.
 		local palm = CFrame.fromMatrix(v(-1.146, PUSH.Y + 0.12, PUSH.Z + 0.05), v(0, 0.42, 0.9).Unit, Vector3.xAxis)
 		places("PushOff", { Wall = origin * palm })
+		places("CatchPhoto", { Photo = origin * PICTURE })
 	end
 end
 
@@ -114,9 +139,6 @@ local function step(shot: number, seconds: number)
 		beacon.CFrame = home * CFrame.new(-1.24, 1.98, -Plan.Bay + 0.36) * CFrame.Angles(0, -math.rad(seconds * 225 + shot * 40), 0) * CFrame.Angles(math.rad(-8), 0, 0)
 	end
 end
-
--- Hips of the astronaut in shot 6, who looks back past the camera.
-local CATCH = CFrame.lookAlong(v(0.6, 1.0, 1.72), v(-0.82, 0, 0.57))
 
 local SET: Types.SetModule = {
 	Name = "Passage",
@@ -152,10 +174,7 @@ local SET: Types.SetModule = {
 				{ At = 0.4, Eye = v(-0.24, 1.47, -0.7), Aim = v(-0.5, 1.26, -3.4), Fov = 56, Roll = -2, Focus = 2 },
 				{ At = 1, Eye = v(-0.02, 1.42, -1.9), Aim = v(-0.05, 1.26, -6.4), Fov = 56, Roll = 3, Focus = 3.4 },
 			},
-			Cues = {
-				{ At = 0, Clip = "PushOff", From = PUSH },
-				{ At = 0.6, Clip = "PushOff", From = PUSH, To = CFrame.new(-0.02, 1.16, -6.1) * CFrame.Angles(0, 0, math.rad(-10)) },
-			},
+			Cues = glide(),
 		},
 	},
 }

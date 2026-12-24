@@ -231,7 +231,7 @@ function Adrift.Build(parent: Instance, origin: CFrame)
 		[7] = { At = turned(0.55, 0.62, -7.4, 30, 60, 20), Go = v(-0.02, 0.01, 0.02), Axis = v(0.2, 0.9, 0.4), Turn = 7 },
 	})
 	thing(parent, { Papers.Sheet("Plan", 0.2, 0.02) }, {
-		[6] = { At = turned(-0.6, 1.13, 2.02, -38, 26, -14), Go = v(0.008, 0.012, 0.006), Axis = v(0.3, 0.2, 0.9), Turn = 3 },
+		[6] = { At = turned(-0.78, 1.82, 1.2, 12, 34, -14), Go = v(0.008, 0.012, 0.006), Axis = v(0.3, 0.2, 0.9), Turn = 3 },
 		[7] = { At = turned(0.45, 1.05, -3.9, 24, -36, 30), Go = v(0.02, -0.012, 0.03), Axis = v(0.6, 0.6, 0.3), Turn = 14 },
 	})
 	thing(parent, pen(parent), {

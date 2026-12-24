@@ -11,9 +11,10 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Plan = require(script.Parent.Plan)
 
 local SOURCE = [==[
+// The engine takes 64 bytes of parameters and these fill them.
 #pragma parameter vec4 turn = 0, 0, 0, 1 // the camera's rotation in the set
 #pragma parameter vec3 eye = 0, 0, 0
-#pragma parameter float dust = 1
+#pragma parameter float dust = 0.05
 #pragma parameter vec4 ball0 = 0, 0, 0, 0 // what stands in the light: middle and radius
 #pragma parameter vec4 ball1 = 0, 0, 0, 0
 
@@ -63,6 +64,23 @@ vec2 Shade(vec4 ball, vec3 way) {
 
 float Overlap(vec2 a, vec2 b) { return max(min(a.y, b.y) - max(a.x, b.x), 0.0); }
 
+// The old glass at the outer end of a slot: dust and fine scratches on it catch the sun.
+vec3 Glass(vec3 way, float metres, float depth) {
+	if (way.x <= 0.0) return vec3(0.0);
+	float t = (WALL + DEEP - eye.x) / way.x;
+	if (t > depth * 1.01) return vec3(0.0);
+	vec3 at = eye + way * t;
+	float along = mod(at.z - MIDDLE.y + 0.5 * BAY, BAY) - 0.5 * BAY;
+	vec2 inside = SIDES - abs(vec2(at.y - MIDDLE.x, along));
+	if (min(inside.x, inside.y) < 0.0) return vec3(0.0);
+	// Dirt gathers along the seal, and a cloth has left arcs in the rest.
+	float dirt = 0.5 + 0.9 * Cloud(at * 9.0) * Cloud(at * 31.0 + 4.0);
+	dirt += 0.9 * exp(-min(inside.x, inside.y) * 42.0);
+	dirt += 0.35 * smoothstep(0.62, 0.9, Cloud(vec3(length(at.yz - vec2(MIDDLE.x - 0.5, floor(at.z))) * 70.0, along * 2.0, 1.0)));
+	float ahead = max(dot(way / metres, SUN), 0.0);
+	return vec3(1.0, 0.96, 0.88) * dirt * (0.35 + 1.5 * pow(ahead, 6.0));
+}
+
 vec4 Pass(PassInput i) {
 	vec3 seen = vec3((i.UV - 0.5) * lighting.Target.xy * vec2(1.0, -1.0) / lighting.View.y, -1.0);
 	vec3 way = Spun(turn, seen);
@@ -106,7 +124,7 @@ vec4 Pass(PassInput i) {
 	float ahead = dot(way / metres, SUN);
 	float phase = 0.75 + 0.6 * max(ahead, 0.0) * max(ahead, 0.0);
 	vec3 air = vec3(1.0, 0.95, 0.86) * light * metres * phase * dust;
-	return vec4(Colour(i.UV).rgb + air, 1.0);
+	return vec4(Colour(i.UV).rgb + air + Glass(way, metres, i.Depth), 1.0);
 }
 ]==]
 
