@@ -71,6 +71,17 @@ fills the gaps between stones first.
 
 Until the maps arrive, a layer is its plain colour.
 
+The `Island` demo names four materials of Poly Haven, which are in the public domain.
+This downloads them and puts them into your content store:
+
+```sh
+just build contentimport
+python3 scripts/fetch-materials.py --out ~/Documents/atomic-game-engine/cdn/raw \
+	--sources polyhaven \
+	--names leafy_grass,forest_ground_04,coast_sand_01,aerial_rocks_02
+.cache/build/dev/tools/contentimport --publish
+```
+
 `From` is for what is a thing near by and only a colour far off. A forest of
 `FoliageField` plants with a dark green layer behind it, `From` the distance where the
 plants end, goes on to the horizon. Set `CrownSize` to about the distance between two
