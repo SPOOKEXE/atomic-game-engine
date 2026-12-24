@@ -3,6 +3,7 @@
 -- the haze is seen, never its make, so things get coarser with their distance and the big round
 -- ones and the yellow lattices do the work.
 local Greebles = require(script.Parent.Parent.DerelictKit.Greebles)
+local Frost = require(script.Parent.Frost)
 local Kit = require(script.Parent.Parent.DerelictKit)
 
 type Batch = Kit.Batch
@@ -74,8 +75,23 @@ local function turbine(batch: Batch, at: CFrame, radius: number, long: number, g
 	end
 end
 
-local function lamp(batch: Batch, at: CFrame, kind: string, wide: number, tall: number)
-	Kit.Greeble.Lamp(batch, kind, Shape.FlatPatch(at, wide, tall), 0, 0, wide, tall, 0.06)
+-- A work lamp whose light leaves along +Z of `at`: a pale tray with a hood and two lenses, on an arm
+-- that reaches `arm` metres back to what carries it.
+local function lamp(batch: Batch, at: CFrame, kind: string, arm: number)
+	Kit.Piece(batch)
+	Shape.Box(batch, "Aluminium", at * CFrame.new(0, 0, -0.07), v(0.62, 0.34, 0.12), 0.02)
+	Shape.Box(batch, "Yellow", at * CFrame.new(0, 0.18, 0.03), v(0.66, 0.03, 0.3), 0.006)
+	Shape.Box(batch, "Metal", at * CFrame.new(0, -0.05, -0.13 - arm / 2), v(0.09, 0.09, arm), 0.01)
+	for hand = -1, 1, 2 do
+		Kit.Greeble.Lamp(batch, kind, Shape.FlatPatch(at * CFrame.new(hand * 0.145, 0, -0.01), 0.22, 0.16), 0, 0, 0.22, 0.16, 0.03)
+	end
+end
+
+-- A trough with a strip of light on the floor of the hall.
+local function trough(batch: Batch, at: CFrame)
+	Kit.Piece(batch)
+	Shape.Box(batch, "Metal", at * CFrame.new(0, 0, -0.2), v(1.7, 0.42, 0.4), 0.03)
+	Kit.Greeble.Lamp(batch, "LampCold", Shape.FlatPatch(at, 1.3, 0.1), 0, 0, 1.3, 0.1, 0.03)
 end
 
 function Hall.Build(parent: Instance, origin: CFrame)
@@ -163,23 +179,24 @@ function Hall.Build(parent: Instance, origin: CFrame)
 		local high = dice:NextNumber(5, 10)
 		Shape.Cable(mid, if cable % 5 == 0 then "Red" else "Rubber", { v(x, high, z), v(x + dice:NextNumber(3, 7), high + dice:NextNumber(-2, 2), z + dice:NextNumber(-3, 3)) }, dice:NextNumber(0.02, 0.05), dice:NextNumber(0.6, 2.4))
 	end
-	-- Work lamps on the lattices: small, and in rows into the depth.
+	-- Work lamps on the lattices, turned to the walkways, and troughs in rows into the depth.
 	for index, tower in towers do
-		for level = -2, 1 do
-			local at = CFrame.new(tower + v(0.1, level * 4.2 + index % 3 * 1.1, 0.5))
+		-- Far back every other one is enough.
+		for level = -2, 1, if tower.Z < -25 then 2 else 1 do
+			local at = CFrame.new(tower + v(0, level * 4.2 + index % 3 * 1.1, 0.62)) * CFrame.Angles(0.3, (index % 3 - 1) * 0.35, 0)
 			local kind = if (index + level) % 3 == 0 then "LampWhite" elseif (index + level) % 3 == 1 then "LampAmber" else "LampCold"
-			lamp(mid, at, kind, 0.5, 0.18)
+			lamp(mid, at, kind, 0.12)
 		end
 	end
-	for row = 0, 9 do
-		for lane = 0, 2 do
-			lamp(mid, CFrame.new(-3 - lane * 5.5 + row % 2, FLOOR + 0.6, -6 - row * 3.4) * CFrame.Angles(-math.pi / 2, 0, 0.5), "LampCold", 1.5, 0.14)
+	for row = 0, 5 do
+		for lane = 0, 1 do
+			trough(mid, CFrame.new(-3.5 - lane * 7 + row % 2, FLOOR + 0.6, -6 - row * 4) * CFrame.Angles(-math.pi / 2, 0, 0.5))
 		end
 	end
 	task.wait()
 
 	-- The shell far round it all.
-	local wall: Greebles.CoverOptions = { Scale = 7, Density = 0.5, Height = 0.3, Panels = { "Black", "Metal", "Black", "Orange" }, Blocks = { "Metal", "Black", "Black", "Orange" }, LampChance = 0.25 }
+	local wall: Greebles.CoverOptions = { Scale = 7, Density = 0.5, Height = 0.3, Panels = { "Black", "Metal", "Black", "Orange" }, Blocks = { "Metal", "Black", "Black", "Orange" }, LampChance = 0.08 }
 	local wide, high, long = RIGHT - LEFT, ROOF - FLOOR, 4 - FAR
 	Kit.Greeble.Cover(far, Shape.FlatPatch(CFrame.new((LEFT + RIGHT) / 2, (FLOOR + ROOF) / 2, FAR), wide, high), wall)
 	Kit.Greeble.Cover(far, Shape.FlatPatch(CFrame.new(LEFT, (FLOOR + ROOF) / 2, 4 - long / 2) * CFrame.Angles(0, math.pi / 2, 0), long, high), wall)
@@ -195,6 +212,10 @@ function Hall.Build(parent: Instance, origin: CFrame)
 	-- The rings of light are large: at the kit's strength they would draw the eye from the module.
 	parts[2].LampCold.EmissiveStrength *= 0.35
 	parts[3].LampCold.EmissiveStrength *= 0.35
+	-- The ribs of the drums and the blades answer the lamps, or they would be clay.
+	parts[2].Aluminium.MaterialInstance = Frost.Brushed(Kit.Span("Aluminium"))
+	parts[3].Aluminium.MaterialInstance = Frost.Brushed(Kit.Span("Aluminium"))
+	parts[1].Grating.MaterialInstance = Frost.Grating(Kit.Span("Grating"))
 end
 
 -- The hall's own lamps, all from set places: blue light that rises from below, and the few warm
@@ -207,6 +228,8 @@ function Hall.Light(parent: Instance, origin: CFrame)
 	Kit.Lamp(parent, origin * CFrame.new(-3, 1.5, -34.5), blue, 105, 17)
 	-- One work lamp high in the hall cuts the towers and barrels out of the dark.
 	Kit.Lamp(parent, origin * CFrame.lookAt(v(1.5, ROOF - 2, -9), v(-9, -3, -17)), amber, 190, 24, { Angle = 64, Shadows = true })
+	-- A low one beside the big drum rakes over its ribs from the right and leaves its left to the blue.
+	Kit.Lamp(parent, origin * CFrame.new(-0.6, 3.6, -15.5), amber, 34, 9)
 	-- One over the catwalk past the wall, so its rails and plates lead the eye into the hall.
 	Kit.Lamp(parent, origin * CFrame.new(-0.1, 2.5, -5.4), amber, 3.2, 4.6)
 	-- A smaller warm one hangs where people worked.

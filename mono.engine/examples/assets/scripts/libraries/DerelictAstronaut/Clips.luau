@@ -425,7 +425,7 @@ all.CatchPhoto = {
 		local waiting = free * CFrame.new(0, 0.012 * spin, 0.008 * spin) * CFrame.Angles(0.05 * spin, 0.14 * spin, 0.06 * spin)
 		-- Taken from below by its lower right corner, the forearm under the hand and the palm turned to
 		-- the film: the thumb lies on the drawing, and the fingers behind it look out past its edge.
-		local corner = CFrame.new(0.084, -0.036, 0) * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(0, 0, rad(-18))
+		local corner = CFrame.new(0.06, -0.026, 0) * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(0, 0, rad(-18))
 		local function OnSheet(place: CFrame): CFrame
 			return place * corner * Rig.SHEET:Inverse()
 		end
@@ -474,9 +474,10 @@ all.PushOff = {
 		-- The left hand stays on the wall until the arm is long, then trails.
 		local trail = trunk.Chest * Hand(v(-0.42, -0.3, 0.0), v(-0.35, -1, -0.35), v(-0.85, 0.3, 0.5))
 		local left = Motion.Frame(time, { { At = 0, To = wall }, { At = 0.92, To = trail, Over = 1.2, Bow = v(-0.03, 0, 0) } })
-		-- The right one leads, up and ahead.
+		-- The right one leads, long and out to the side: straight ahead, the arm would hide the glove
+		-- from whoever looks after them.
 		local tucked = trunk.Chest * Hand(v(0.25, -0.1, -0.29), v(-0.3, 0.25, -1), v(0.7, 0.75, 0))
-		local ahead = trunk.Chest * Hand(v(0.27, 0.42, -0.36), v(-0.12, 0.75, -0.7), v(0.35, 0.6, 0.7))
+		local ahead = trunk.Chest * Hand(v(0.6, 0.42, -0.12), v(0.75, 0.62, 0.1), v(0, -0.5, 0.86))
 		local right = Motion.Frame(time, { { At = 0, To = tucked }, { At = 0.45, To = ahead, Over = 1.2, Bow = v(0.05, -0.03, 0) } })
 		-- Knees drawn up, then the legs run out behind, one after the other.
 		local function Leg(sign: number, late: number): Rig.Leg
