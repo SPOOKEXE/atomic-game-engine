@@ -10,8 +10,10 @@ local lamp = require(script.Lamp)
 
 local v = Vector3.new
 local X = Cryo.X
--- Where the hips are while the module is pulled: 0.97 over the catwalk, facing the wall.
-local PULL = v(0.262, 0.97, -1.5)
+-- Where the hips are while the module is pulled: 0.97 over the catwalk, facing the wall. They give
+-- way as it comes, or the hand would end at the chest. Both ends were found by trying: hand and
+-- palm stay on their places all the way.
+local PULL_FROM, PULL_TO = v(0.34, 0.97, -1.52), v(0.1, 0.97, -1.52)
 
 -- A person whose hips are at `at` and who looks towards `towards`.
 local function stand(at: Vector3, towards: Vector3): CFrame
@@ -70,6 +72,21 @@ local function sort(parent: Instance, origin: CFrame)
 	end
 end
 
+-- Paint, lamps and screws throw no shadow anyone would miss, and each part that does is drawn once
+-- more for every lamp that reaches it.
+local function quiet(parent: Instance)
+	local still = { "Ink", "Lamp", "Copper", "Aluminium", "Rubber", "Cloth", "Red", "BaysIce", "RimIce", "Floor" }
+	for _, thing in parent:GetDescendants() do
+		if thing:IsA("MeshPart") then
+			for _, word in still do
+				if string.find(thing.Name, word) then
+					(thing :: any).CastShadow = false
+				end
+			end
+		end
+	end
+end
+
 local BAYS: Types.SetModule = {
 	Name = "Bays",
 	Build = function(parent: Instance, origin: CFrame)
@@ -87,6 +104,7 @@ local BAYS: Types.SetModule = {
 		places(origin)
 		hover(0)
 		sort(parent, origin)
+		quiet(parent)
 	end,
 	Step = function(shot: number, seconds: number)
 		for _, glow in glows do
@@ -110,7 +128,7 @@ local BAYS: Types.SetModule = {
 				{ At = 0, Eye = v(-0.02, 1.74, 0.16), Aim = v(0.12, 1.24, -1.75), Fov = 58, Focus = 1.7 },
 				{ At = 1, Eye = v(0.26, 1.68, -0.08), Aim = v(0.13, 1.23, -1.75), Fov = 60, Focus = 1.4 },
 			},
-			Cues = { { At = 0, Clip = "PullModule", From = stand(PULL, v(1, 0, 0)) } },
+			Cues = { { At = 0, Clip = "PullModule", From = stand(PULL_FROM, v(1, 0, 0)), To = stand(PULL_TO, v(1, 0, 0)) } },
 		},
 		{
 			Id = 9,

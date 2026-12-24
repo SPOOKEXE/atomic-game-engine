@@ -26,7 +26,7 @@ local OUT = CFrame.Angles(0, -math.pi / 2, 0)
 Avionics.Front = CFrame.new(FACE - 0.045, SLOT_Y, SLOT_Z) * OUT
 -- The middle of the grip, and the plate for the other hand.
 Avionics.Handle = Avionics.Front * CFrame.new(0, -0.005, 0.082)
-Avionics.Brace = CFrame.new(FACE - 0.075, 1.47, -1.87) * OUT * CFrame.Angles(math.pi / 2, 0, 0)
+Avionics.Brace = CFrame.new(FACE - 0.13, 1.42, -1.85) * OUT * CFrame.Angles(math.pi / 2, 0, 0)
 
 -- A white panel with screws between two corners given as set Z and height.
 local function panel(batch: Batch, wall: Patch, z0: number, y0: number, z1: number, y1: number, surface: string?, depth: number?): Patch
@@ -127,8 +127,6 @@ local function wall(batch: Batch)
 	level(batch, left, 0.6, 0.26, 7)
 	Mark.Text(batch, left, 0.26, 0.62, "HEAT EXCH 3", { Height = 0.035 })
 	local push = panel(batch, face, c[2], 0.86, c[3], 1.66)
-	Kit.Piece(batch)
-	Shape.Plate(batch, "Aluminium", push, 0.44, 0.44, 0.655, 0.75, 0.045, 0.012)
 	Mark.Text(batch, push, 0.22, 0.66, "NAV BUS", { Height = 0.038 })
 	Mark.Text(batch, push, 0.22, 0.6, "A4 - 02", { Height = 0.026 })
 	socket(batch, push, 0.13, 0.42, 0.042, "Copper", face.At(-2.9 - FAR_END, 1.86, 0.06))
@@ -153,6 +151,10 @@ local function wall(batch: Batch)
 			Shape.Screw(batch, "Metal", slot.At(z - FAR_END, y, 0), 0.022)
 		end
 	end
+	-- The pad for the other hand, on the frame's far side.
+	Kit.Piece(batch)
+	Shape.Box(batch, "White", CFrame.new(FACE - 0.075, 1.42, -1.85), v(0.075, 0.27, 0.17), 0.014)
+	Shape.Box(batch, "Rubber", CFrame.new(FACE - 0.121, 1.42, -1.85), v(0.018, 0.23, 0.135), 0.008)
 	-- An orange latch at its near side, and small print.
 	Kit.Piece(batch)
 	Shape.Plate(batch, "Orange", slot, b + 0.055 - FAR_END, 1.17, b + 0.125 - FAR_END, 1.4, 0.05, 0.012)
@@ -459,6 +461,11 @@ function Avionics.Build(parent: Instance, origin: CFrame)
 	-- The catwalk under the feet, with its kerb, and the yellow rail to the hall.
 	local Shape = Kit.Shape
 	Shape.Box(front, "Grating", CFrame.new(-0.05, -0.02, -0.82), v(1.92, 0.04, 6.96), 0.002)
+	-- A walked-on tread plate lies in the grating's middle.
+	for plate = 0, 3 do
+		Kit.Piece(front)
+		Shape.Box(front, "DiamondPlate", CFrame.new(0.1, 0.006, 1.5 - plate * 1.42), v(0.86, 0.012, 1.38), 0.003)
+	end
 	for beam = 0, 5 do
 		Shape.Box(front, "Metal", CFrame.new(-0.05, -0.1, 2.4 - beam * 1.3), v(1.92, 0.12, 0.07), 0.006)
 	end
