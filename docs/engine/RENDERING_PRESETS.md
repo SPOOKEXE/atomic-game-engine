@@ -201,6 +201,8 @@ goes takes 30 ms there.
   middle map a tree or a house has no shadow, and a hill has one.
 - In the middle and the far map a heavy mesh a few texels wide casts a coarse copy of
   itself, of about the same outline.
+- Under a sun 5 to 15 degrees high, a strip of ground about two and a half texels of the
+  middle or the far map wide stays lit behind a ball, between it and its shadow.
 - Rays run as compute shaders on any device. SDL_GPU has no hardware tracing.
 - A part with a shader or a ground material is one plain colour to a ray: the average of
   what it shows from its six sides. The light it throws on other things is right on the
