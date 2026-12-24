@@ -412,12 +412,13 @@ end
 -- side of the porthole, so that both the lit and the black half of a ring are seen from it.
 local SUN = v(-0.12, 0.72, 0.68).Unit
 
--- The station far outside, seen through the pane: three rings on a spine, one of them torn.
+-- The station far outside, seen through the pane: three rings on a spine.
 local function outside(parent: Instance, origin: CFrame)
-	local batch = Kit.Batch(0.1, 78)
+	local batch = Kit.Batch(0.07, 78)
 	local place = at(0, 0, 0)
-	for index, x in { -15, -1, 13 } do
-		Shape.Ring(batch, "Hull", place * at(x, 0, 0) * turned(0, QUARTER, 0), 6, 1.5, 0.5, { From = if index == 3 then 250 else 0, Degrees = if index == 3 then 320 else 360 })
+	for _, x in { -15, -1, 13 } do
+		-- A plain hoop: the kit's ring has four thousand triangles, and this one is a finger wide.
+		Forms.Turned(batch, "Hull", place * at(x, 0, 0) * turned(0, 0, QUARTER), { 5.5, -0.75, 6, -0.75, 6, 0.75, 5.5, 0.75, 5.5, -0.75 }, 0.05, 72)
 		for spoke = 0, 3 do
 			local angle = spoke / 4 * math.pi * 2 + 0.4
 			Shape.Pipe(batch, "Metal", { v(x, 0, 0), v(x, math.cos(angle) * 5.6, math.sin(angle) * 5.6) }, 0.1, { Sides = 6 })
@@ -451,8 +452,9 @@ local function outside(parent: Instance, origin: CFrame)
 	Forms.Put(lit, parent, origin, {
 		Shadow = false,
 		Name = "Outside",
-		Tints = { LampWhite = Color3.new(1, 0.95, 0.87), LampCold = Color3.new(0.62, 0.72, 0.9), LampAmber = Color3.new(1, 0.62, 0.25) },
-		Glows = { LampWhite = 0.75, LampCold = 0.14, LampAmber = 2.2 },
+		Tints = { LampWhite = Color3.new(1, 0.95, 0.87), LampCold = Color3.new(0.62, 0.72, 0.9), LampGreen = Color3.new(0.5, 0.66, 0.95), LampAmber = Color3.new(1, 0.62, 0.25) },
+		-- Far under what the bloom takes, so that the rings stay thin and whole.
+		Glows = { LampWhite = 0.32, LampCold = 0.1, LampGreen = 0.02, LampAmber = 0.8 },
 	})
 end
 
@@ -614,7 +616,8 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 	}
 	table.insert(jobs, function()
 		-- Five degrees up from the bench: over the planet's edge, and under the rim of the porthole.
-		outside(model, origin * at(230, 21.5, 14) * turned(0, rad(112), 0) * turned(rad(-7), 0, 0))
+		-- To the side and no nearer, so that it fits whole into the strip of sky that both shots see.
+		outside(model, origin * at(440, 40, 38) * turned(0, rad(112), 0) * turned(rad(-7), 0, 0))
 	end)
 
 	local robot: Robot.Robot? = nil

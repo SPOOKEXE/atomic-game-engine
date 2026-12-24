@@ -183,7 +183,7 @@ local function build(parent: Instance, frame: CFrame)
 			local world = frame * HULL
 			local drone = Drone.Build(parent, world * hoist, {
 				-- The load and whoever is at it, and the torn plates over and beyond them.
-				world:PointToWorldSpace(if shot == 10 then v(2.2, 1.2, -1.9) else v(-0.72, 1.3, -3.3)),
+				world:PointToWorldSpace(if shot == 10 then v(2.3, 1.0, -1.7) else v(-0.72, 1.3, -3.3)),
 				world:PointToWorldSpace(if shot == 10 then v(3.9, 1.2, -13) else v(2.2, 3, -9)),
 			}, if shot == 10 then world:PointToWorldSpace(v(1.98, 2.5, -1.75)) else nil)
 			table.insert(loads, { Shot = shot, Parts = rests, Cable = cable, Drone = drone, Hoist = hoist })
@@ -273,9 +273,10 @@ local function dress(shot: number, hull: Hull.Lamps, room: Shop.Shop)
 	for _, lamp in room.Lights do
 		lamp.Enabled = not outside
 	end
-	-- In shot 13 it stands behind the camera and is all that lights the near side of the arm.
+	-- It stands behind both cameras. In shot 12 it is what shows the robot's face as white paint, in
+	-- shot 13 all that lights the near side of the arm.
 	local behind = room.Lights[5]
-	behind.Brightness = if shot == 13 then 1.1 else 0.7
+	behind.Brightness = 1.1
 	behind.Color = if shot == 13 then Color3.fromRGB(255, 222, 186) else Color3.fromRGB(190, 205, 215)
 	-- Shot 12 lives by the work lamp on the hands, shot 13 looks past it at the arm.
 	room.Lights[1].Brightness = if shot == 13 then 3.2 else 2.2
@@ -408,9 +409,10 @@ local BREACH: Types.SetModule = {
 		{
 			Id = 12, Seconds = 6.6, Look = "Workbench",
 			Keys = {
-				-- Down at the bench before the robot's face, with the hands and the open lid over it.
-				key(SHOP, 0, v(-1.0, 1.32, -0.55), v(-0.05, 1.145, -0.55), 46, 0, 0.86),
-				key(SHOP, 1, v(-0.92, 1.29, -0.51), v(-0.05, 1.14, -0.55), 46, 0, 0.78),
+				-- Down at the bench before the robot's face, with the hands and the open lid over it. It
+				-- looks to the wall side, so that the one at work is arms and a shoulder at the edge.
+				key(SHOP, 0, v(-0.98, 1.27, -0.5), v(-0.05, 1.095, -0.66), 46, 0, 0.86),
+				key(SHOP, 1, v(-0.9, 1.25, -0.47), v(-0.05, 1.09, -0.655), 46, 0, 0.78),
 			},
 			Cues = { { At = 0, Clip = "FitChip", From = SHOP * FIT } },
 		},
