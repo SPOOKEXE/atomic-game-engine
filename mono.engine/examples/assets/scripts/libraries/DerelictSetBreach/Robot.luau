@@ -56,7 +56,7 @@ local function body(batch: Batch)
 			Shape.Box(batch, "Metal", cheek * at(slat * 0.18, -0.02, 0.5) * turned(0, 0.5, 0), v(0.13, 0.58, 0.03), 0.01)
 		end
 		screws(batch, { cheek * at(-1.08, 0.5, 0.44), cheek * at(1.08, 0.5, 0.44), cheek * at(-1.08, -0.5, 0.44), cheek * at(1.08, -0.5, 0.44) }, 0.075)
-		Kit.Mark.Text(batch, Shape.FlatPatch(cheek * at(0, 0, 0.44), 2.6, 1.4), 0.75, 1.16, "D-7", { Height = 0.3, Ink = "InkBlack", Lift = 0.01 })
+		Kit.Mark.Text(batch, Shape.FlatPatch(cheek * at(0, 0, 0.44), 2.6, 1.4), 0.75, 1.16, "D-7", { Height = 0.26, Weight = 0.2, Ink = "InkBlack", Lift = 0.01 })
 		-- Yellow corners of the deck.
 		for _, z in { -0.86, 0.84 } do
 			Kit.Piece(batch)
@@ -222,8 +222,19 @@ local function lid(batch: Batch)
 	Kit.Mark.Barcode(batch, "InkBlack", { Width = 2.4, Height = 1.4, Step = math.huge, At = function(u, w, h) return back.At(u, w, h + 0.03) end }, 0.46, 0.36, 0.8, 0.16)
 	Kit.Mark.Warning(batch, "InkYellow", back, 1.86, 0.74, 0.44)
 	local front = Shape.FlatPatch(plate * at(0, 0, 0.16), 2.9, 1.9)
-	Kit.Mark.Text(batch, front, 1.45, 1.05, "D-7", { Height = 0.5, Lift = 0.01 })
-	Kit.Mark.Text(batch, front, 1.45, 0.6, "HALCYON DECK CREW", { Height = 0.12, Lift = 0.01 })
+	-- A printed label: a dark plate with corner marks, white letters and the number of the board.
+	Shape.Plate(batch, "Black", front, 0.24, 0.24, 2.66, 1.66, 0.03, 0.01)
+	local label = Kit.Greeble.Part(front, 0, 0, 2.9, 1.9, 0.031)
+	for _, u in { 0.36, 2.54 } do
+		for _, w in { 0.36, 1.54 } do
+			local x, y = if u < 1 then 1 else -1, if w < 1 then 1 else -1
+			Kit.Mark.Band(batch, "InkWhite", label, math.min(u, u + 0.2 * x), w - 0.01, math.max(u, u + 0.2 * x), w + 0.01)
+			Kit.Mark.Band(batch, "InkWhite", label, u - 0.01, math.min(w, w + 0.2 * y), u + 0.01, math.max(w, w + 0.2 * y))
+		end
+	end
+	Kit.Mark.Text(batch, label, 1.45, 1.12, "D-7", { Height = 0.46, Weight = 0.2, Ink = "InkWhite", Lift = 0.002 })
+	Kit.Mark.Band(batch, "InkOrange", label, 0.62, 0.755, 2.28, 0.785)
+	Kit.Mark.Text(batch, label, 1.45, 0.58, "HALCYON DECK CREW", { Height = 0.115, Weight = 0.16, Ink = "InkWhite", Lift = 0.002 })
 	for side = -1, 1, 2 do
 		Shape.Cylinder(batch, "Metal", at(side * 0.95, 0, 0.02) * turned(0, 0, math.pi / 2), 0.09, 0.5, { Bevel = 0.015 })
 	end
@@ -349,9 +360,9 @@ function Robot.Look(robot: Robot, target: Vector3?, turn: number, power: number,
 		for part, offset in one.Parts do
 			part.CFrame = frame * offset
 			if part.Name == "LampWhite" then
-				part.EmissiveStrength = 1.6 * power
+				part.EmissiveStrength = 0.5 * power
 			elseif part.Name == "LampCold" then
-				part.EmissiveStrength = 16 * power
+				part.EmissiveStrength = 6 * power
 			end
 		end
 		one.Beam.Brightness = 1.6 * power
