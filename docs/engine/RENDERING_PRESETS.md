@@ -194,6 +194,12 @@ the traced scene up to date then took 19 ms in the middle frame, 60 ms in one of
 and 177 ms at worst, in a development build on a busy machine. One thing that comes or
 goes takes 30 ms there.
 
+Things that come, go and jump change the rays' tree where it stands, up to 256 of them a
+frame, those that rays do not meet yet first. An eye that walks, runs or flies over the
+island demo changes up to 720 boxes of plants a frame, most of them only in size. That
+takes 0.03 to 0.4 ms in the middle frame and 1.5 ms at worst, on one thread of a Ryzen 9
+9900X. A cut to another place takes one frame of 5 ms.
+
 ## Known limits
 
 - A world too large for one map of the sun has a near map, 96 metres each way from the
@@ -206,7 +212,13 @@ goes takes 30 ms there.
   itself, of about the same outline.
 - Under a sun 5 to 15 degrees high, a strip of ground about two and a half texels of the
   middle or the far map wide stays lit behind a ball, between it and its shadow.
+- `fsr2` loses posts and wires thinner than a pixel while the lens zooms, most of all with
+  parallel rays. They come back when it holds still. `temporal` softens them and keeps them.
 - Rays run as compute shaders on any device. SDL_GPU has no hardware tracing.
+- When more things come than can be hung into the rays' tree one by one, a new tree is
+  built beside it over some frames and then put on show in one. With 300 things jumping far
+  away in every frame, that frame takes 17 ms among 21,000 things and 50 to 70 ms among
+  100,000. With 100 a frame no new tree is built and the worst frame is 1 to 4 ms.
 - A part with a shader or a ground material is one plain colour to a ray: the average of
   what it shows from its six sides. The light it throws on other things is right on the
   whole, but in a traced mirror and in the `reference-trace` frame its pattern is missing.

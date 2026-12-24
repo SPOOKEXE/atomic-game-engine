@@ -9,7 +9,9 @@
 
 #include <glm/vec4.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -34,6 +36,16 @@ namespace engine::render {
 		float ProjectionPixelsPerRadian = 960.0f;
 		float MaximumDistanceMetres = 32768.0f;
 	};
+
+	// The revision of a view whose clouds are chosen anew at once and not at the next
+	// maintenance: after a cut, and for each half that a lens makes things larger. A lens
+	// that zooms slowly must not ask every frame.
+	//
+	// @param cut Differs from one cut to the next, zero for a view that goes on.
+	[[nodiscard]] inline uint64_t WeatherViewRevision(uint64_t cut, float pixelsPerRadian) {
+		const float step = std::log(std::max(pixelsPerRadian, 1.0f)) / std::log(1.5f);
+		return (cut << 8) + static_cast<uint64_t>(std::lround(step));
+	}
 
 	struct WeatherResidencyCache {
 		weather::MaintenanceStamp Maintenance;

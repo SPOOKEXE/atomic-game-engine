@@ -7,6 +7,7 @@
 #include "RendererState.hpp"
 #include "Truth.hpp"
 #include "WideLand.hpp"
+#include "raytrace/GeometryRays.hpp"
 #include "raytrace/PathTracer.hpp"
 #include "raytrace/RayLighting.hpp"
 #include "raytrace/RayScene.hpp"
@@ -24,9 +25,15 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
 #include <numbers>
 #include <string>
+#include <thread>
 #include <utility>
 
 TEST_SUITE_ID("engine.render.raytrace.realtime")
@@ -127,6 +134,55 @@ namespace {
 			stage.Draw();
 		return scene;
 	}
+
+	// A surface shader that paints a part as bright as its first parameter.
+	core::Name AddLevelShader(Stage &stage) {
+		const core::Name name("traced.level");
+		ShaderCompiler compiler;
+		const auto assembled = AssembleShader(
+			"traced.level",
+			"#pragma parameter float level = 0\n"
+			"void Surface(SurfaceInput i, inout SurfaceOutput o) {\n	o.Albedo = vec3(level);\n}\n",
+			{}
+		);
+		INFO(assembled.Error);
+		REQUIRE(assembled.Error.empty());
+		const auto forward = compiler.Compile(assembled.Forward, ShaderStage::Fragment, "traced.level");
+		const auto gbuffer = compiler.Compile(assembled.GBuffer, ShaderStage::Fragment, "traced.level");
+		INFO(forward.Error << gbuffer.Error);
+		REQUIRE(stage.Fixture.Render.AddMaterialShader(name, forward.SpirV, {}, gbuffer.SpirV));
+		return name;
+	}
+
+	// Ends the program when what it stands for takes longer than `most`, as a loop that
+	// never ends has no other way to fail.
+	class EndsWithin {
+	  public:
+		EndsWithin(std::chrono::seconds most, const char *what)
+			: Watch([this, most, what] {
+				  std::unique_lock lock(Guard);
+				  if (Ended.wait_for(lock, most, [this] { return Done; })) return;
+				  std::fprintf(stderr, "still not done after %lld s: %s\n", (long long)most.count(), what);
+				  std::fflush(stderr);
+				  std::_Exit(EXIT_FAILURE);
+			  }) {}
+		~EndsWithin() {
+			{
+				const std::lock_guard lock(Guard);
+				Done = true;
+			}
+			Ended.notify_one();
+			Watch.join();
+		}
+		EndsWithin(const EndsWithin &) = delete;
+		EndsWithin &operator=(const EndsWithin &) = delete;
+
+	  private:
+		std::mutex Guard;
+		std::condition_variable Ended;
+		bool Done = false;
+		std::thread Watch;
+	};
 
 	// How far a picture is from the reference where it shows a surface. The sky is
 	// none, and only the reference draws one in a world without.
@@ -331,6 +387,25 @@ TEST_CASE("each traced effect can be switched off by itself", "[render][gpu][ray
 	const glm::vec3 wall = bounced.At(WIDTH / 8, HEIGHT / 3);
 	CHECK(wall.r > raster.At(WIDTH / 8, HEIGHT / 3).r + 0.05f);
 	CHECK(wall.r > shut.At(WIDTH / 8, HEIGHT / 3).r + 0.05f);
+}
+
+// No frame was drawn, so nobody has worked out the colour the part's shader gives it.
+TEST_CASE("rays that ask for the whole world do not wait for a frame", "[render][gpu][raytrace][.]") {
+	Stage stage(32, 32);
+	scene::DrawInstance &wall = stage.Add({0, 0, -4}, AHEAD, {4, 4}, {1, 1, 1});
+	wall.Shader = AddLevelShader(stage);
+	wall.MaterialParameters[0] = 0.5f;
+	wall.MaterialParameterMask = 1;
+	stage.View.Instances = stage.Rows;
+	const EndsWithin limit(std::chrono::seconds(10), "a whole query beside a surface shader");
+	const Ray ray{.Direction = {0, 0, -1}, .Maximum = 100.0f};
+	const GeometryRayBatch met =
+		TraceGeometryRays(stage.Fixture.Render, stage.View, {&ray, 1}, {.Whole = true});
+	REQUIRE(met.Results.size() == 1);
+	CHECK(met.Complete);
+	CHECK(std::abs(met.Results[0].Distance - 4.0f) < 1e-3f);
+	std::vector<float> pixels;
+	CHECK(TraceReference(stage.Fixture.Render, stage.View, 1, pixels));
 }
 
 TEST_CASE("a world's own effect draws over traced light", "[render][gpu][raytrace][.]") {

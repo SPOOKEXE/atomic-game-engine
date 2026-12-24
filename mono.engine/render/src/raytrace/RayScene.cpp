@@ -240,6 +240,7 @@ namespace engine::render {
 							  rows.size() == RowParts.size() && view.EyeRig == EyeRig &&
 							  view.EyeHiddenRows.size() == HiddenRows;
 		if (!sameRows) {
+			ENGINE_PROFILE_CAT("ray scene rows", core::ProfileCategory::Render);
 			++Done.Rows;
 			InstanceRevision = view.InstanceRevision;
 			RowData = rows.data();
@@ -362,6 +363,8 @@ namespace engine::render {
 			std::numeric_limits<uint64_t>::max(),
 			std::numeric_limits<uint32_t>::max(),
 			std::numeric_limits<uint64_t>::max(),
+			GeometryBudget{}.RebuildCost,
+			std::numeric_limits<uint32_t>::max(),
 		};
 		// Each pass reads a bounded share of the meshes and at least one.
 		do {
@@ -369,7 +372,7 @@ namespace engine::render {
 			Coarsening.Join();
 			// The ground's own work is on other threads and only looked at by `Sync`.
 			if (Ground.Working()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		} while (Working());
+		} while (Placing());
 	}
 
 	void RayScene::MatchRows(std::span<const scene::DrawInstance> rows) {
@@ -438,6 +441,7 @@ namespace engine::render {
 	// --- What looks small ------------------------------------------------------
 
 	bool RayScene::RefreshResources(RendererAccess::Impl &state) {
+		ENGINE_PROFILE_CAT("ray scene resources", core::ProfileCategory::Render);
 		bool same = true;
 		for (auto &[key, source] : Sources) {
 			Source now = source;
@@ -528,6 +532,7 @@ namespace engine::render {
 	}
 
 	void RayScene::Regrade(RendererAccess::Impl &state, const View &view, size_t &read) {
+		ENGINE_PROFILE_CAT("ray scene grades", core::ProfileCategory::Render);
 		// Parts looked at again in one `Sync`, which is about a millisecond.
 		constexpr size_t MOST = 2048;
 		const size_t eyes = Eyes.size();
@@ -771,6 +776,7 @@ namespace engine::render {
 	}
 
 	void RayScene::PoseParts(RendererAccess::Impl &state, const View &view, uint64_t budget) {
+		ENGINE_PROFILE_CAT("ray scene poses", core::ProfileCategory::Render);
 		struct Waiting {
 			uint64_t LastPosed;
 			uint32_t Part;
@@ -1360,6 +1366,7 @@ namespace engine::render {
 
 	bool RayScene::GatherEmitters() {
 		if (EmitterSignature() == EmittersOf) return false;
+		ENGINE_PROFILE_CAT("ray scene emitters", core::ProfileCategory::Render);
 		++Done.Emitters;
 
 		// Emissive triangles by the material row they wear, taken row by row while

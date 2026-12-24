@@ -16,6 +16,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.upscale")
@@ -97,6 +98,44 @@ TEST_CASE("a cut is a jump or a turn no player makes in one frame", "[render][up
 	CHECK(IsCameraCut(here, core::CFrame({30, 0, 0}, glm::quat(1, 0, 0, 0))));
 	CHECK_FALSE(IsCameraCut(here, turned(20)));
 	CHECK(IsCameraCut(here, turned(120)));
+}
+
+TEST_CASE("a zoom keeps the last picture and a scope does not", "[render][upscale]") {
+	const auto lens = [](float degrees) {
+		return glm::perspectiveRH_ZO(glm::radians(degrees), 1.6f, 0.1f, 2000.0f);
+	};
+	CHECK_FALSE(IsLensCut(lens(70), lens(70)));
+	// A zoom to a quarter in a fifth of a second at 60 frames, there and back, and a lens
+	// that widens with speed.
+	for (float degrees = 70; degrees > 18; degrees *= 0.9f) {
+		INFO(degrees);
+		CHECK_FALSE(IsLensCut(lens(degrees), lens(degrees * 0.9f)));
+		CHECK_FALSE(IsLensCut(lens(degrees * 0.9f), lens(degrees)));
+	}
+	CHECK(IsLensCut(lens(70), lens(20)));
+	CHECK(IsLensCut(lens(20), lens(70)));
+	// Planes that move show the same picture.
+	CHECK_FALSE(IsLensCut(lens(70), glm::perspectiveRH_ZO(glm::radians(70.0f), 1.6f, 0.5f, 90.0f)));
+
+	const auto parallel = [](float high, float right = 0.0f) {
+		return glm::orthoRH_ZO(
+			right - high * 0.8f, right + high * 0.8f, -high * 0.5f, high * 0.5f, 0.1f, 2000.0f
+		);
+	};
+	CHECK_FALSE(IsLensCut(parallel(20), parallel(22)));
+	CHECK(IsLensCut(parallel(20), parallel(45)));
+	CHECK(IsLensCut(parallel(45), parallel(20)));
+	// A script's own window that slides, and one that jumps to another place.
+	CHECK_FALSE(IsLensCut(parallel(20), parallel(20, 4)));
+	CHECK(IsLensCut(parallel(20), parallel(20, 40)));
+	// What leans a little further keeps what is near, however far the far plane lies.
+	glm::mat4 leaning = parallel(20);
+	leaning[2][0] = 0.01f;
+	CHECK_FALSE(IsLensCut(parallel(20), leaning));
+	// Another kind of projection, and one that no longer is any.
+	glm::mat4 broken = lens(70);
+	broken[0][0] = std::numeric_limits<float>::quiet_NaN();
+	CHECK(IsLensCut(lens(70), broken));
 }
 
 TEST_CASE("only rows that changed since the last frame are motion", "[render][upscale]") {

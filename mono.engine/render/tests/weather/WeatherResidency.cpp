@@ -15,6 +15,21 @@ TEST_SUITE_ID("engine.render.weatherresidency")
 TEST_DEPENDS("engine.weather.assemblies")
 TEST_DEPENDS("engine.weather.residency")
 
+TEST_CASE("clouds are chosen anew after a cut and not in every frame of a zoom", "[render][weather]") {
+	using engine::render::WeatherViewRevision;
+	CHECK(WeatherViewRevision(0, 900) == WeatherViewRevision(0, 905));
+	CHECK(WeatherViewRevision(3, 900) != WeatherViewRevision(0, 900));
+	CHECK(WeatherViewRevision(3, 900) != WeatherViewRevision(4, 900));
+	CHECK(WeatherViewRevision(0, 900) != WeatherViewRevision(0, 3600));
+	// A zoom to four times as large over 40 frames asks a few times.
+	int asked = 0;
+	for (int frame = 0; frame < 40; ++frame)
+		asked += WeatherViewRevision(0, 900 * std::pow(4.0f, frame / 40.0f)) !=
+				 WeatherViewRevision(0, 900 * std::pow(4.0f, (frame + 1) / 40.0f));
+	CHECK(asked >= 3);
+	CHECK(asked <= 4);
+}
+
 TEST_CASE(
 	"empty pages carry no field payload, uniform pages half, and revisions invalidate immediately",
 	"[render][weather]"

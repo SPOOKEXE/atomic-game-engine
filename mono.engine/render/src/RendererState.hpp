@@ -2882,6 +2882,8 @@ namespace engine::render {
 			uint64_t ContentSignature = 0;
 			// `WaterSet::Revision` of the water this slot shows, zero for none.
 			uint64_t WaterRevision = 0;
+			// The projection its scene was last drawn with, unjittered.
+			std::optional<glm::mat4> Lens;
 			static constexpr uint32_t NO_RETAINED_FRAME = UINT32_MAX;
 			PassActivity Activity;
 			core::Name ForwardPipeline;

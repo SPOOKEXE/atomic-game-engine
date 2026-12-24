@@ -217,35 +217,6 @@ namespace client {
 			return true;
 		}
 
-		uint64_t MixCameraTemporal(uint64_t state, uint64_t value) {
-			return (state ^ value) * 1099511628211ull;
-		}
-
-		uint64_t CameraProjectionSignature(const engine::render::View &view) {
-			uint64_t signature = 1469598103934665603ull;
-			const auto addFloat = [&signature](float value) {
-				signature = MixCameraTemporal(signature, std::bit_cast<uint32_t>(value));
-			};
-			addFloat(view.Camera.FieldOfViewRadians);
-			addFloat(view.Camera.NearPlane);
-			addFloat(view.Camera.FarPlane);
-			signature = MixCameraTemporal(signature, static_cast<uint64_t>(view.Camera.Projection));
-			addFloat(view.Camera.OrthographicSize);
-			addFloat(view.Camera.ObliqueAngleRadians);
-			addFloat(view.Camera.ObliqueDepth);
-			addFloat(view.Camera.ObliqueDistance);
-			signature = MixCameraTemporal(signature, view.Camera.ImageWidth);
-			signature = MixCameraTemporal(signature, view.Camera.ImageHeight);
-			signature = MixCameraTemporal(signature, view.Target == nullptr ? 0 : view.Target->Width);
-			signature = MixCameraTemporal(signature, view.Target == nullptr ? 0 : view.Target->Height);
-			if (!view.Projection) return MixCameraTemporal(signature, 0);
-			signature = MixCameraTemporal(signature, 1);
-			for (size_t column = 0; column < 4; ++column)
-				for (size_t row = 0; row < 4; ++row)
-					addFloat((*view.Projection)[column][row]);
-			return signature;
-		}
-
 		// Parses an exact-length hexadecimal value into `out`.
 		bool ParseHex(std::string_view text, std::span<std::byte> out) {
 			if (text.size() != out.size() * 2) {
@@ -3767,40 +3738,6 @@ namespace client {
 		}
 	}
 
-	void Client::StampCameraTemporalSamples(std::span<engine::render::View> views) {
-		for (engine::render::View &view : views) {
-			if (view.CameraTemporalId.empty()) {
-				view.CameraTemporalSequence = 0;
-				view.CameraCut = true;
-				continue;
-			}
-
-			uint64_t worldEpoch = 0;
-			if (DataFactory && view.WorldName.IsValid()) {
-				const auto current = DataFactory->Inspect(view.WorldName.Text());
-				if (current.Status == engine::world::DataFactoryStatus::Ok) worldEpoch = current.WorldEpoch;
-			}
-			const uint64_t projection = CameraProjectionSignature(view);
-			// Each output slot retains its own history. A capture and the displayed
-			// view can sample one camera in one renderer batch without skipping each
-			// other's sequence.
-			const std::string sampleId = view.CameraTemporalId + "/" + std::to_string(view.Slot);
-			auto [found, inserted] = CameraTemporalSamples.try_emplace(sampleId);
-			CameraTemporalSample &sample = found->second;
-			const auto source = CameraTemporalSources.find(view.Slot);
-			const bool rebound =
-				source == CameraTemporalSources.end() || source->second != view.CameraTemporalId;
-			const bool discontinuity = inserted || rebound || sample.WorldEpoch != worldEpoch ||
-									   sample.Projection != projection || sample.Sequence == UINT64_MAX;
-			if (discontinuity) sample.Sequence = 0;
-			view.CameraTemporalSequence = ++sample.Sequence;
-			view.CameraCut = view.CameraCut || discontinuity;
-			sample.WorldEpoch = worldEpoch;
-			sample.Projection = projection;
-			CameraTemporalSources[view.Slot] = view.CameraTemporalId;
-		}
-	}
-
 	float Client::PresentationAlpha(engine::world::WorldId world) const {
 		if (ObservationEnabled(*this, Settings.CaptureSequence) && Settings.CaptureAlpha)
 			return *Settings.CaptureAlpha;
@@ -5939,7 +5876,12 @@ namespace client {
 					return true;
 				},
 				[&](std::span<engine::render::View> cameraBatch) {
-					StampCameraTemporalSamples(cameraBatch);
+					CameraSamples.Stamp(cameraBatch, [this](engine::core::Name world) -> uint64_t {
+						if (!DataFactory) return 0;
+						const auto current = DataFactory->Inspect(world.Text());
+						return current.Status == engine::world::DataFactoryStatus::Ok ? current.WorldEpoch
+																					  : 0;
+					});
 					if (const size_t slot = ActiveScenes.ScreenshotSlot(); slot != 0) {
 						ScreenshotToken = engine::render::RequestSceneCapture(
 							Renderer, engine::render::SceneCaptureRequest{.ViewSlot = slot}

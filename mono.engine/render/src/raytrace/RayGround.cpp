@@ -77,6 +77,8 @@ namespace engine::render {
 			world::LocalPositionOf(Origin, {piece.Corner[0], piece.Corner[1], piece.Corner[2]});
 		placed.FirstMaterial = Material;
 		placed.Mask = shown ? ray_mask::GROUND : 0u;
+		// A set shows all at once.
+		placed.Early = true;
 		return placed;
 	}
 

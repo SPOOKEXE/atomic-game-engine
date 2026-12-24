@@ -1000,13 +1000,7 @@ namespace client {
 		std::erase_if(Runtimes, [world](const auto &runtime) { return runtime.first == world; });
 		ForgetWorldPipeline(world);
 		// Camera histories are keyed by world name, and each hop names a new world.
-		const std::string prefix = "native/" + std::string(Universe_->NameOf(world).Text()) + "/";
-		std::erase_if(CameraTemporalSamples, [&](const auto &entry) {
-			return entry.first.starts_with(prefix);
-		});
-		std::erase_if(CameraTemporalSources, [&](const auto &entry) {
-			return entry.second.starts_with(prefix);
-		});
+		CameraSamples.Forget("native/" + std::string(Universe_->NameOf(world).Text()) + "/");
 		(void)Universe_->Destroy(world);
 	}
 

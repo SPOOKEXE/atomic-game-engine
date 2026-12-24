@@ -50,6 +50,13 @@ namespace engine::render {
 	// before showed says nothing about this one.
 	bool IsCameraCut(const core::CFrame &before, const core::CFrame &after);
 
+	// Whether a lens changed further in one frame than its last picture carries: a scope
+	// put to the eye, and not a zoom, a lens that widens with speed or a script's own
+	// projection that creeps. Those are reprojected with last frame's matrix.
+	//
+	// @param before Last frame's projection, unjittered, and `after` this frame's.
+	bool IsLensCut(const glm::mat4 &before, const glm::mat4 &after);
+
 	// What a history belongs to. Any difference starts it over.
 	struct TemporalIdentity {
 		uint64_t World = 0;
