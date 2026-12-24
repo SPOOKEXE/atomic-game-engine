@@ -167,16 +167,19 @@ Cloud Clouds(vec2 q, float pixel, int octaves) {
 	cloud.Tall = cloud.Cover * clamp(0.4 + 0.3 * rough + 0.75 * bands, 0.05, 0.8);
 	// Heaps come in lines along the wind and in flocks, and thickest where the storm's arms draw in air.
 	vec2 lane = Turned(loose, 0.5);
-	float flock = Noise(lane / vec2(210.0, 48.0), 46u).x * 1.15 + 0.35 * wide.y + 0.6 * Noise(lane / vec2(70.0, 15.0), 47u).x;
+	float flock = Noise(lane / vec2(210.0, 48.0), 46u).x * 1.15 + 0.35 * wide.y + 0.6 * Noise(lane / vec2(70.0, 15.0), 47u).x +
+		0.45 * Noise(lane / vec2(27.0, 7.0), 48u).x;
 	float feeds = Bell((x - 0.85) * 1.9);
 	flock += feeds * (0.05 + 0.9 * bands + 0.2 * arms + 0.55 * middle.x) - 0.5 * (1.0 - smoothstep(0.3, 0.75, x));
 	// Seen from the station a far heap is pressed flat into a dash. So the heaps are drawn out away from
 	// the point below it, the more the farther they lie, and look about as high as wide from up there.
 	float distant = max(length(q), 1.0);
 	vec2 heaps = loose + Turned(q * (1050.0 * atan(distant / 1050.0) / distant - 1.0), 0.25);
-	float puff = Rough(heaps, 13.0, max(octaves - 2, 1), pixel, 45u) + 1.1 * flock - 0.33;
+	float puff = 0.8 * Rough(heaps, 11.0, max(octaves - 2, 1), pixel, 45u) + 1.05 * flock + 0.3 * rough - 0.3;
 	// At the edge they are thinner than a pixel and would stand there as a row of dots.
-	float small = smoothstep(0.0, 0.35, puff) * (1.0 - smoothstep(1500.0, 2050.0, distant));
+	// Thick in the middle and thin all round: most of a small one lets the sea show through.
+	float body = max(puff + 0.12, 0.0);
+	float small = (1.0 - exp(-2.4 * body * sqrt(body))) * (1.0 - smoothstep(1500.0, 2050.0, distant));
 	cloud.Tall = max(cloud.Tall, small * 1.25 * (1.0 - exp(-0.3 - 0.8 * max(puff, 0.0))) * (0.9 + 0.35 * rough));
 	cloud.Cover = max(cloud.Cover, small);
 	// The wall around the eye, and the hole.
@@ -268,10 +271,13 @@ vec2 leaning = vec2(0.0, 1.0);
 float pressed = 1.0;
 vec2 Seen(vec2 between) { return between - leaning * dot(between, leaning) * (1.0 - pressed); }
 
-// A light `wide` km across at `away`, never narrower than the pixel, with its power kept.
-float Lamp(float away, float wide, float pixel) {
-	float drawn = max(wide, pixel * 0.75);
-	return exp(-away * away / (drawn * drawn)) * (wide * wide) / (drawn * drawn);
+// A light `wide` km across at `away`: a core and the faint glow of the air around it. It is never
+// narrower than `spread`, a pixel of the picture, or it would be drawn as a square. Its power is kept.
+float spread = 1.0;
+float Lamp(float away, float wide) {
+	float drawn = max(wide, spread);
+	float off = 1.0 + away * away / (drawn * drawn) * 0.8;
+	return (wide * wide) / (drawn * drawn * off * off * off);
 }
 
 // Where the town of a cell stands, in cells, and its two chances.
@@ -281,17 +287,18 @@ vec4 TownOf(ivec2 cell, uint seed) {
 }
 
 // A road between two towns, lit at its ends and all but dark half way.
-float Link(vec2 at, vec2 from, vec2 to, float size, float road, float pixel) {
+float Link(vec2 at, vec2 from, vec2 to, float size, float road) {
 	vec2 along = Seen(to - from), off = Seen(at - from);
 	float part = clamp(dot(off, along) / dot(along, along), 0.0, 1.0);
 	float end = abs(2.0 * part - 1.0);
-	return Lamp(length(off - along * part) * size, road, pixel) * (0.12 + 0.88 * end * end * end);
+	// A line that is drawn wider loses by its width alone, where a point loses by the square of it.
+	return Lamp(length(off - along * part) * size, road) * max(1.0, 0.6 * spread / road) * (0.2 + 0.8 * end * end);
 }
 
 // Towns on a grid of `size` km, and the roads that join each to its neighbours. x the towns,
 // y the roads, z the share of the towns that burns white. `rough` frays the edges of towns, and
 // `least` is what the smallest of them gives beside the greatest.
-vec3 Network(vec2 q, float size, float wide, float road, float share, float rough, float least, float pixel, uint seed) {
+vec3 Network(vec2 q, float size, float wide, float road, float share, float rough, float least, uint seed) {
 	vec2 at = q / size;
 	ivec2 home = ivec2(floor(at));
 	vec4 town[16];
@@ -300,16 +307,16 @@ vec3 Network(vec2 q, float size, float wide, float road, float share, float roug
 	for (int n = 0; n < 16; n++) {
 		int x = n & 3, y = n >> 2;
 		if (x < 3 && y < 3) {
-			float power = town[n].z < share ? least + 2.6 * pow(town[n].w, 5.0) : 0.0;
-			float lamp = power * Lamp(length(Seen(at - town[n].xy)) * size * rough, wide * (0.4 + town[n].w), pixel);
+			float power = town[n].z < share ? least + 3.4 * pow(town[n].w, 7.0) : 0.0;
+			float lamp = power * Lamp(length(Seen(at - town[n].xy)) * size * rough, wide * (0.4 + town[n].w));
 			sum.x += lamp;
 			sum.z += lamp * step(0.88, fract(town[n].w * 53.0));
 		}
 		// A link is lit less the less there is at its ends.
 		if (x < 3 && town[n].z < share * 1.15)
-			sum.y += Link(at, town[n].xy, town[n + 1].xy, size, road, pixel) * step(0.3, fract(town[n].z * 91.0));
+			sum.y += Link(at, town[n].xy, town[n + 1].xy, size, road) * step(0.3, fract(town[n].z * 91.0));
 		if (y < 3 && town[n].w < 0.75)
-			sum.y += Link(at, town[n].xy, town[n + 4].xy, size, road, pixel) * step(town[n].z, share * 1.15);
+			sum.y += Link(at, town[n].xy, town[n + 4].xy, size, road) * step(town[n].z, share * 1.15);
 	}
 	return sum;
 }
@@ -339,10 +346,10 @@ vec3 Cities(vec2 q, float pixel, float land) {
 		float here = smoothstep(0.45, 0.65, crowd + 0.8 * city.z) * smoothstep(0.0, 0.3, min(rim.x, rim.y));
 		if (here <= 0.0) continue;
 		vec2 away = Seen(at - city.xy) * 112.0;
-		float size = 5.0 + 16.0 * city.w * city.w;
+		float size = 4.0 + 13.0 * city.w * city.w;
 		float far = length(away) / size;
 		vec2 side = away / max(length(away), 0.1);
-		float ragged = 0.7 * bend.x + 1.0 * streets.x + 0.45 * Noise(side * 1.9 + city.zw * 40.0, 131u).x;
+		float ragged = 0.7 * bend.x + 1.0 * streets.x + 0.8 * Noise(side * 2.3 + city.zw * 40.0, 131u).x;
 		float arms = far * max(0.45, 1.0 + ragged);
 		core += here * exp(-arms * arms * 7.0) * (0.5 + city.w);
 		suburbs += here * exp(-1.05 * max(arms, 0.0)) * (0.45 + city.w);
@@ -360,30 +367,31 @@ vec3 Cities(vec2 q, float pixel, float land) {
 	// This glow lies on the ground and has no middle to be round about, so it goes where that lies flat.
 	merged *= merged * (0.35 + 1.1 * grain * grain) * smoothstep(0.24, 0.6, pressed);
 	float frayed = clamp(1.0 + 0.9 * streets.x + 0.3 * bend.x, 0.6, 2.0);
-	vec3 trunk = Network(q + bend.yz * 3.0, 46.0, 2.3, 0.42, 0.25 + 0.6 * near, frayed, 0.22, pixel, 140u);
-	vec3 local = Network(bent, 14.0, 0.95, 0.42, 0.12 + 0.86 * near, frayed, 0.2, pixel, 120u);
-	vec3 small = Network(bent + 5.0, 5.2, 0.42, 0.2, clamp(near * near * 0.95 + 0.45 * coast, 0.0, 0.9), 1.0, 0.3, pixel, 121u);
+	vec3 trunk = Network(q + bend.yz * 3.0, 46.0, 2.3, 0.42, 0.25 + 0.6 * near, frayed, 0.12, 140u);
+	vec3 local = Network(bent, 14.0, 0.95, 0.42, 0.12 + 0.86 * near, frayed, 0.1, 120u);
+	vec3 small = Network(bent + 5.0, 5.2, 0.42, 0.2, clamp(near * near * (0.3 + 0.7 * bend.x) + 0.35 * coast, 0.0, 0.8), 1.0, 0.12, 121u);
 	float dust = max(Noise(q / 1.7, 108u).x, 0.0) * Shown(1.7, pixel) * near * near;
 	float beads = clamp(0.4 + 3.4 * Noise(q / 2.6, 107u).x, 0.04, 2.4);
 	float sprawl = clamp(0.35 + 0.9 * grain, 0.0, 1.8);
-	float towns = (local.x * 1.7 * sprawl + small.x * 1.3) * clamp(0.16 + 0.84 * peopled + 0.5 * coast, 0.0, 1.0);
+	float towns = (local.x * 1.7 * sprawl + small.x * 0.8) * clamp(0.16 + 0.84 * peopled + 0.5 * coast, 0.0, 1.0);
 	float roads = (trunk.y * 0.85 + local.y * near * (0.55 + 1.1 * min(suburbs, 1.0)) + small.y * 0.6 * near * near) *
-		beads * (0.35 + 0.65 * peopled);
-	vec3 lights = vec3(1.0, 0.63, 0.31) * (towns + roads + suburbs * suburbs * grain * grain * 0.4 +
-		dust * 0.3 * peopled * peopled + merged * 1.8 * peopled + 0.03 * near * peopled);
-	lights += vec3(0.8, 0.9, 1.0) * (trunk.z * 0.8 + local.z * 0.7 + small.z) * 0.8;
+		beads * 1.1 * (0.35 + 0.65 * peopled);
+	vec3 lights = vec3(1.0, 0.7, 0.42) * (towns + roads + suburbs * suburbs * grain * 0.3 +
+		dust * 0.2 * peopled * peopled + merged * 0.35 * peopled + 0.03 * near * peopled);
+	lights += vec3(0.95, 0.92, 0.8) * (trunk.z * 0.5 + local.z * 0.5 + small.z) * 0.5;
 	// Towns of the middle size are what one sees most of: small, nearly white, all over the land.
-	lights += vec3(0.98, 0.95, 0.74) * trunk.x * (0.5 + 0.8 * grain);
-	lights += vec3(1.0, 0.8, 0.52) * core * (0.15 + 1.1 * grain * grain) * 1.9;
+	lights += vec3(0.98, 0.95, 0.74) * trunk.x * (0.8 + 0.6 * grain);
+	lights += vec3(1.0, 0.86, 0.64) * core * (0.4 + 0.9 * grain) * 1.5;
 	// Each country has its own lamps: old sodium, or the green white of mercury and new diodes.
 	float lamps = smoothstep(0.05, 0.4, Noise(q / 210.0 + 3.3, 109u).x);
 	lights = mix(lights, dot(lights, vec3(0.4, 0.45, 0.15)) * vec3(0.92, 1.12, 0.95), 0.75 * lamps);
 	return lights * shore * (0.5 + 1.05 * near);
 }
 
-vec3 NightGround(vec2 q, vec3 normal, vec3 view, float pixel) {
+// `pixel` is the width of one look into a pixel and `whole` that of the pixel itself.
+vec3 NightGround(vec2 q, vec3 normal, vec3 view, float pixel, float whole) {
 	float land = Land(q, pixel);
-	vec3 ground = mix(vec3(0.0005, 0.013, 0.0245), vec3(0.0013, 0.0125, 0.0195), smoothstep(-0.01, 0.02, land));
+	vec3 ground = mix(vec3(0.0016, 0.0085, 0.0145), vec3(0.0022, 0.008, 0.0115), smoothstep(-0.01, 0.02, land));
 	// Near the edge a pixel is many times deeper than it is wide, and towns would break up into dots.
 	// The long way through the air dims them there as well, before a town is flatter than a pixel and
 	// shows as a dash.
@@ -391,14 +399,18 @@ vec3 NightGround(vec2 q, vec3 normal, vec3 view, float pixel) {
 	leaning = view.xz - normal.xz * dot(normal, view);
 	leaning /= max(length(leaning), 1e-4);
 	pressed = max(level, 0.22);
+	spread = whole;
 	vec3 lights = Cities(q, pixel * pow(level, -0.15), land) * smoothstep(0.07, 0.36, level) * (0.5 + 0.5 * pressed);
 	Cloud cloud = Clouds(q + CLOUDS_AT_NIGHT, pixel, 5);
 	// Small clouds are too thin for the moon and would lie among the towns like ash.
-	float cover = cloud.Cover * mix(0.04, 0.95, smoothstep(0.25, 1.0, cloud.Tall));
+	float cover = cloud.Cover * mix(0.04, 0.95, smoothstep(0.22, 0.85, cloud.Tall));
 	// The moon stands high. Thin cloud lets the towns through and glows with them.
 	float lit = clamp(1.0 + 3.0 * (cloud.Tall - Clouds(q + CLOUDS_AT_NIGHT + vec2(2.2, -1.2), pixel, 5).Tall), 0.25, 1.6);
 	vec3 colour = ground + lights * (1.0 - cover);
-	return mix(colour, vec3(0.042, 0.062, 0.082) * lit * (0.4 + cloud.Tall) + lights * 0.12, cover);
+	colour = mix(colour, vec3(0.042, 0.062, 0.082) * lit * (0.4 + cloud.Tall) + lights * 0.12, cover);
+	// Thin high cloud, grey under the moon, dims the towns below it and takes a little of their light.
+	float veil = Veil(q + CLOUDS_AT_NIGHT, max(pixel, 3.0));
+	return mix(colour, vec3(0.02, 0.034, 0.04) + lights * 0.25, 0.9 * veil * (1.0 - cover));
 }
 
 // Curtains of light 100 to 300 km up. Each hangs along a line around the pole at its own distance,
@@ -575,7 +587,7 @@ vec4 Pass(PassInput i) {
 			// where what is finer would break up into dots.
 			float fine = pixel / sqrt(looks) * pow(max(level, 0.03), mix(-0.9, -0.5, smoothstep(0.2, 0.6, level)));
 			slant = 1.0 / (level + 0.0134 * exp(-level * 11.0) + 0.012);
-			vec3 there = look < 0.5 ? DayGround(q, at, near, fine) : NightGround(q + NIGHT_AT, at, near, fine);
+			vec3 there = look < 0.5 ? DayGround(q, at, near, fine) : NightGround(q + NIGHT_AT, at, near, fine, pixel * 0.95);
 			colour += there * exp(-(RAYLEIGH * AIR * 0.55 + 0.03) * slant * (look < 0.5 ? 1.0 : 0.5));
 		}
 		colour /= looks;
@@ -593,7 +605,7 @@ vec4 Pass(PassInput i) {
 		haze += vec3(0.085, 0.075, 0.065) * Bell((-passes - 34.0) / 26.0);
 		colour += mix(above, haze, ground);
 	} else {
-		colour += vec3(0.003, 0.012, 0.017) * (1.0 - exp(-RAYLEIGH * AIR * 2.0 * airmass)) * ground;
+		colour += vec3(0.0035, 0.0095, 0.0135) * (1.0 - exp(-RAYLEIGH * AIR * 2.0 * airmass)) * ground;
 		colour += Dusk(ray, passes, max(pixel, 0.0));
 		colour += Aurora(ray, reach, ground > 0.5);
 		colour += Stars(ray) * (1.0 - ground) * smoothstep(20.0, 90.0, passes) * smoothstep(0.12, 0.5, fromSun);
@@ -601,7 +613,10 @@ vec4 Pass(PassInput i) {
 	if (passes > 0.0) colour += Disc(fromSun) * (1.0 - ground);
 	colour += Glare(fromSun) * seen;
 	// Glass, smoke and dust were drawn before this. What they added stays over the planet.
-	vec3 over = max(before.rgb - Backdrop(ray), vec3(0.0));
+	// A pane lets only part of the backdrop through, so its blue would be missing from what is left and
+	// clear glass turn brown. What is no brighter than that error is left out.
+	vec3 behind = Backdrop(ray);
+	vec3 over = max(before.rgb - behind - 0.2 * behind.b, vec3(0.0));
 	// The engine's sky has a sun of its own, never smaller than this and drawn in coarse steps.
 	// At night it is parked straight below.
 	float fromDisc = look > 0.5 && look < 1.5 ? acos(clamp(-dot(ray, up), -1.0, 1.0)) : fromSun;
