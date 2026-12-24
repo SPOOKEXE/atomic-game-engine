@@ -229,7 +229,7 @@ function Spine.Tank(radius: number, long: number): Stock.Item
 			table.insert(outline, { X = radius * (0.93 + 0.07 * wave), Y = (t - 0.5) * long, NX = math.sqrt(1 - ny * ny), NY = ny, Edge = 0 })
 		end
 		Kit.Piece(batch)
-		S.Lathe(batch, "Foil", lying, outline, 22)
+		S.Lathe(batch, "FoilSun", lying, outline, 22)
 		for _, side in { -1, 1 } do
 			Kit.Piece(batch)
 			S.Tank(batch, "White", C(0, 0, side * long / 2) * lying, radius * 0.94, radius * 1.5, 24)
