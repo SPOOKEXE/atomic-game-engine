@@ -661,7 +661,9 @@ namespace engine::render {
 		const double behind =
 			(1.0 - static_cast<double>(std::clamp(time.Alpha, 0.0f, 1.0f))) * static_cast<double>(time.Delta);
 		WaterSet next;
-		next.Field = water::CompileWater(store, std::max(water::WaterSeconds(store) - behind, 0.0));
+		next.Field = water::CompileWater(
+			store, std::max(water::WaterSeconds(store) - behind, 0.0), scene::TerrainWait::Never
+		);
 		for (const water::CompiledWater &body : next.Field.Bodies) {
 			const auto *look = store.Get<scene::WaterAppearance>(body.Body);
 			WaterDraw draw = Pack(body, look != nullptr ? *look : scene::WaterAppearance{});

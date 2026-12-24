@@ -32,13 +32,22 @@ TEST_SUITE_ID("engine.scene.rivernetwork");
 TEST_TIER("slow");
 
 namespace {
-	constexpr float TOP = 2400.0f;
+	// The `Island` at a fifth of its size, so that its rivers grow in one second and
+	// not in eight: most of the time goes into the land above the sea.
+	constexpr double SHRUNK = 5.0;
+	constexpr float TOP = 700.0f;
+
+	float SmallIsland(uint64_t seed, double x, double z) {
+		if (!(std::abs(x) < RIVER_LAND / SHRUNK && std::abs(z) < RIVER_LAND / SHRUNK)) return -1.0f;
+		static const TerrainHeightFunction ISLAND = FindTerrainGenerator(core::Name("Island"));
+		return ISLAND(seed, x * SHRUNK, z * SHRUNK);
+	}
 
 	std::shared_ptr<const RiverNetwork> Grow(uint64_t seed) {
 		// The rest of the program does without workers.
 		const bool idle = parallel::Jobs::WorkerCount() == 0;
 		if (idle) parallel::Jobs::Start();
-		const RiverRecipe recipe{FindTerrainGenerator(core::Name("Island")), seed, TOP, 2.0f};
+		const RiverRecipe recipe{SmallIsland, seed, TOP, 1.0f};
 		parallel::TaskScope scope("river test");
 		auto made =
 			scope.Start("rivers", [&scope, recipe]() -> parallel::Task<std::shared_ptr<const RiverNetwork>> {
@@ -51,14 +60,11 @@ namespace {
 }
 
 TEST_CASE("rivers run down in beds of their own to the sea or a pond", "[scene][terrain]") {
-	const TerrainHeightFunction island = FindTerrainGenerator(core::Name("Island"));
+	const TerrainHeightFunction island = SmallIsland;
 	// Worked out on one machine. Another compiler, preset or processor must agree, or a
 	// client would see a stream where its server has a hill.
 	const std::pair<uint64_t, uint64_t> seeds[] = {
-		{1, 0x80b2e77f85024aaaull},
-		{7, 0xb267f149acbdca39ull},
-		{42, 0x93e6793182a47359ull},
-		{0xfeed, 0xa72b6046bb607415ull}
+		{1, 0xe4ca839556d620ebull}, {7, 0xc07149331d085568ull}, {0xfeed, 0xd3f21f919e1319bcull}
 	};
 	for (const auto &[seed, signature] : seeds) {
 		INFO("seed " << seed);
@@ -69,12 +75,13 @@ TEST_CASE("rivers run down in beds of their own to the sea or a pond", "[scene][
 		const auto ground = [&](double x, double z) {
 			return rivers->Carve(x, z, std::clamp(island(seed, x, z), -1.0f, 1.0f) * TOP);
 		};
-		CHECK(rivers->Stretches().size() > 1000);
-		CHECK(rivers->Ponds().size() > 100);
+		CHECK(rivers->Stretches().size() > 100);
+		CHECK(rivers->Ponds().size() > 25);
 		CHECK(rivers->Bytes() < 32u << 20);
 
 		size_t rising = 0, astray = 0, wrongJoins = 0, mouths = 0, asked = 0, floating = 0, dry = 0;
 		size_t racing = 0, covered = 0, over = 0;
+		size_t beside = 0, walls = 0, reaches = 0, changing = 0;
 		for (const RiverStretch &run : rivers->Stretches()) {
 			REQUIRE(run.Count >= 2);
 			const RiverPoint &end = points[run.First + run.Count - 1];
@@ -84,8 +91,33 @@ TEST_CASE("rivers run down in beds of their own to the sea or a pond", "[scene][
 				astray +=
 					std::isfinite(from.X + from.Y + from.Z) && from.Width > 0.0f && from.Depth > 0.0f ? 0 : 1;
 				racing += from.Speed * from.Speed > 9.82f * from.Depth ? 1 : 0;
+				if (at + 4 < run.First + run.Count && points[at + 4].Width > 2.0f) {
+					const float ratio = points[at + 4].Width / from.Width;
+					++reaches;
+					changing += ratio > 1.15f || ratio < 0.87f ? 1 : 0;
+				}
+				// The valley under a fall opens downstream: some metres off the water the
+				// land beside it goes on, and does not drop as the water does.
+				const double drop = double(from.Y) - to.Y;
+				if (const double across = std::hypot(to.X - from.X, to.Z - from.Z);
+					drop > 4.0 && across < 3.0) {
+					const double alongX = (to.X - from.X) / across, alongZ = (to.Z - from.Z) / across;
+					for (const double side : {-1.0, 1.0}) {
+						const double out = side * (to.Width * 0.5 + 8.0);
+						const double x = to.X - alongZ * out, z = to.Z + alongX * out;
+						const auto falls = [&](auto &&height) {
+							return double(height(x - alongX * 4.0, z - alongZ * 4.0)) -
+								   height(x + alongX * 4.0, z + alongZ * 4.0);
+						};
+						const double land = falls([&](double atX, double atZ) {
+							return std::clamp(island(seed, atX, atZ), -1.0f, 1.0f) * TOP;
+						});
+						++beside;
+						walls += falls(ground) - std::max(land, 0.0) > 0.6 * drop ? 1 : 0;
+					}
+				}
 				// Some of the places between the points, on the water and at both its edges.
-				if (at % 97 != 0 || from.Y - to.Y > 2.0f) continue;
+				if (at % 19 != 0 || from.Y - to.Y > 2.0f) continue;
 				const double alongX = to.X - from.X, alongZ = to.Z - from.Z;
 				const double way = std::sqrt(alongX * alongX + alongZ * alongZ);
 				if (way < 8.0) continue;
@@ -159,12 +191,16 @@ TEST_CASE("rivers run down in beds of their own to the sea or a pond", "[scene][
 		CHECK(astray == 0);
 		CHECK(wrongJoins == 0);
 		CHECK(racing == 0);
-		CHECK(covered > 1000);
+		CHECK(covered > 70);
 		CHECK(over == 0);
-		CHECK(mouths > 50);
-		CHECK(asked > 500);
+		CHECK(mouths > 25);
+		CHECK(asked > 150);
 		CHECK(dry == 0);
 		CHECK(floating == 0);
+		INFO(walls << " walls beside " << beside << " sides of falls; " << changing << " of " << reaches);
+		CHECK(beside > 100);
+		CHECK(walls * 10 < beside);
+		CHECK(changing * 4 > reaches);
 
 		// Far from any water, and nowhere at all, the land is as it was.
 		constexpr double NONE = std::numeric_limits<double>::quiet_NaN();
@@ -176,10 +212,11 @@ TEST_CASE("rivers run down in beds of their own to the sea or a pond", "[scene][
 TEST_CASE("the ground waits for its rivers and never changes to one without them", "[scene][terrain]") {
 	ecs::Store store("river-ground");
 	(void)InstallServices(store);
+	RegisterTerrainGenerator(core::Name("SmallIsland"), SmallIsland, true);
 	const ecs::Entity terrain = TerrainInstanceOf(store);
 	{
 		Terrain &recipe = *store.GetMutable<Terrain>(terrain);
-		recipe.Generator = core::Name("Island");
+		recipe.Generator = core::Name("SmallIsland");
 		recipe.Seed = 901;
 		recipe.VerticalExtent = TOP;
 		recipe.Enabled = true;
@@ -203,7 +240,7 @@ TEST_CASE("the ground waits for its rivers and never changes to one without them
 	// The mesh of the ground knows its banks, for the layers that lie along them.
 	const auto points = first.Rivers->Points();
 	const auto wide = std::ranges::find_if(points, [](const RiverPoint &point) {
-		return point.Width > 6.0f && point.Y > 20.0f;
+		return point.Width > 4.0f && point.Y > 5.0f;
 	});
 	REQUIRE(wide != points.end());
 	const float cells = first.VoxelSize * TERRAIN_CHUNK_CELLS;

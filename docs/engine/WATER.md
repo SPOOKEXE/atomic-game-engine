@@ -47,7 +47,8 @@ Water moves in a running world. In a place that is being edited it is drawn, sta
 
 `WaveCount` is 12 for a new body. 16, the most, looks a little less regular still. 8 or 4 are the cheap choice where
 many parts float, because every one of them asks for the height of the waves, but a wide sea of them looks like ribbed
-cloth from above.
+cloth from above. A part does not feel waves shorter than itself, for they lift one side as much as they let the other
+down, so small ripples cost a boat nothing.
 
 Waves fade out over `ShoreFade` metres toward the edge of a `Rectangle` or an `Ellipse`.
 
@@ -70,7 +71,8 @@ an eye. A part that floats finds its river through a grid, so many rivers cost i
 The shape `Terrain` needs no points: one body fills the beds of the rivers and the hollows of the ponds that smooth ground
 has of its own. `docs/engine/SMOOTH_TERRAIN.md` says how to get them. `Position`, `Size` and `Level` do not matter to it,
 for the water lies where the ground was cut. Rain and floating parts do not raise it, and `AddWater` answers false. The
-water of a `Simulated` box runs off into it. `Rectangle`, `Ellipse` and `River` bodies of your own work beside it.
+water of a `Simulated` box runs off into it. When a frame meets new rivers it does not stop for them: they fill some
+frames later. `Rectangle`, `Ellipse` and `River` bodies of your own work beside it.
 
 ## What floats
 

@@ -106,6 +106,10 @@ namespace engine::scene {
 	  public:
 		// How far from every edge `ShoreAt` finds the water, at least, in metres.
 		static constexpr float SHORE = 6.0f;
+		// The squares its water is filed under: metres along a side, and how many lie side by
+		// side. The first begins at `-RIVER_LAND` on both axes, and rows run along x.
+		static constexpr float SQUARE_METRES = 128.0f;
+		static constexpr uint32_t SQUARES_ACROSS = uint32_t(2.0 * RIVER_LAND / SQUARE_METRES);
 
 		std::span<const RiverPoint> Points() const {
 			return Line;
@@ -116,6 +120,16 @@ namespace engine::scene {
 		}
 		std::span<const RiverPond> Ponds() const {
 			return Still;
+		}
+		// Where the entries of each square begin in `SquareEntries`, and one more that ends
+		// the last.
+		std::span<const uint32_t> SquareStarts() const {
+			return SquareStart;
+		}
+		// All water that is or shapes the land in a square: the point a piece of stream starts
+		// at, or past the points a pond.
+		std::span<const uint32_t> SquareEntries() const {
+			return SquareItems;
 		}
 
 		// The ground with beds and banks in it.
@@ -159,6 +173,8 @@ namespace engine::scene {
 			double Away, Surface, Bed, Cut, Half;
 			// Metres of water that lie under the bank there.
 			double Spare;
+			// Which share of its width the water has there.
+			double Narrow;
 		};
 		// The nearest place of a curve that has `narrow` of its width there. False when
 		// that is too far to matter.

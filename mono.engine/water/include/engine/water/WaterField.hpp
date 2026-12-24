@@ -14,6 +14,7 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/water/RiverChannels.hpp>
 #include <engine/water/Waves.hpp>
 
@@ -105,10 +106,27 @@ namespace engine::water {
 
 	// Every body of water in a world, ready to be asked about places at one moment.
 	struct WaterField {
+		// The ponds of one ground: a run of `Bodies` in the order of the network's own.
+		struct GroundPonds {
+			size_t First = 0, Count = 0;
+			std::shared_ptr<const scene::RiverNetwork> Network;
+			// Where the world's zero is from the origin.
+			core::Vector3 Zero;
+		};
+
 		// In entity order.
 		std::vector<CompiledWater> Bodies;
+		// In the order of `Bodies`.
+		std::vector<GroundPonds> Ponds;
 		// The clock the waves were taken at, in seconds.
 		double Seconds = 0.0;
+
+		// The authored body `body`, which for the ground is its rivers and not a pond. Null when
+		// it is not here.
+		[[nodiscard]] const CompiledWater *Of(ecs::Entity body) const;
+
+		// Whether any of the water can reach into `box`, as `CompiledWater::Reaches` says.
+		[[nodiscard]] bool Reaches(const core::AABB &box) const;
 
 		// The water at `place`: of the bodies that reach it, the one whose
 		// surface stands highest. Nothing when `place` is under every bed or no
@@ -126,7 +144,10 @@ namespace engine::water {
 	//
 	// @param store Mutable because a weather query prepares its layers, and because
 	//              the channels of each river are kept in it until its points change.
-	[[nodiscard]] WaterField CompileWater(ecs::Store &store, double seconds);
+	// @param wait  `Never` where a frame must not stop for the first channels of the ground's
+	//              rivers. They are there some frames later, as later ones always are.
+	[[nodiscard]] WaterField
+	CompileWater(ecs::Store &store, double seconds, scene::TerrainWait wait = scene::TerrainWait::Start);
 
 	// Metres per second the world's weather blows over `place`, or nothing in a
 	// world without any.

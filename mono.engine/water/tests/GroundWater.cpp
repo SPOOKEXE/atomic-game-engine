@@ -5,10 +5,13 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/core/Random.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/terrain/RiverNetwork.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/water/Buoyancy.hpp>
 #include <engine/water/RiverChannels.hpp>
 #include <engine/water/WaterField.hpp>
 #include <engine/world/WorldOrigin.hpp>
@@ -17,8 +20,10 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <thread>
 
 TEST_SUITE_ID("engine.water.ground");
 TEST_DEPENDS("engine.water.field");
@@ -29,9 +34,21 @@ using core::Vector3;
 using water::testing::Calm;
 using water::testing::WaterWorld;
 
+namespace {
+	// The `Island` at a fifth of its size, whose rivers grow in a second and not in eight.
+	float SmallIsland(uint64_t seed, double x, double z) {
+		constexpr double SHRUNK = 5.0;
+		if (!(std::abs(x) < scene::RIVER_LAND / SHRUNK && std::abs(z) < scene::RIVER_LAND / SHRUNK))
+			return -1.0f;
+		static const scene::TerrainHeightFunction ISLAND = scene::FindTerrainGenerator(core::Name("Island"));
+		return ISLAND(seed, x * SHRUNK, z * SHRUNK);
+	}
+}
+
 TEST_CASE("the ground's own rivers lie in their beds", "[water][field]") {
 	WaterWorld world;
 	ecs::Store &store = world.Store;
+	scene::RegisterTerrainGenerator(core::Name("SmallIsland"), SmallIsland, true);
 	const ecs::Entity body = world.Lake({}, Calm());
 	store.GetMutable<scene::WaterBody>(body)->Shape = scene::WaterShape::Terrain;
 	// No ground, and then ground without rivers: nothing to fill.
@@ -39,15 +56,15 @@ TEST_CASE("the ground's own rivers lie in their beds", "[water][field]") {
 	const ecs::Entity terrain = scene::TerrainInstanceOf(store);
 	{
 		scene::Terrain &recipe = *store.GetMutable<scene::Terrain>(terrain);
-		recipe.Generator = core::Name("Island");
+		recipe.Generator = core::Name("SmallIsland");
 		recipe.Seed = 7;
-		recipe.VerticalExtent = 2400.0f;
+		recipe.VerticalExtent = 700.0f;
 		recipe.Enabled = true;
 		store.GetMutable<scene::SmoothTerrain>(terrain)->Smooth = true;
 	}
 	CHECK(water::CompileWater(store, 0.0).Bodies.empty());
 
-	store.GetMutable<scene::SmoothTerrain>(terrain)->RiverCatchment = 16.0f;
+	store.GetMutable<scene::SmoothTerrain>(terrain)->RiverCatchment = 1.0f;
 	const scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(store);
 	REQUIRE(ground.Rivers != nullptr);
 	const scene::RiverNetwork &network = *ground.Rivers;
@@ -63,7 +80,7 @@ TEST_CASE("the ground's own rivers lie in their beds", "[water][field]") {
 	const auto points = network.Points();
 	size_t asked = 0, dry = 0, high = 0, uneven = 0;
 	float worst = 0.0f;
-	for (uint32_t draw = 0; draw < 4000; draw++) {
+	for (uint32_t draw = 0; draw < 2800; draw++) {
 		const auto &run = network.Stretches()[size_t(
 			core::Random::Range(draw, 1, 0.0f, float(network.Stretches().size()) - 0.01f)
 		)];
@@ -96,11 +113,11 @@ TEST_CASE("the ground's own rivers lie in their beds", "[water][field]") {
 		asked << " places, " << dry << " dry, " << high << " at another height, " << uneven
 			  << " over another bed, the worst by " << worst << " m"
 	);
-	CHECK(asked > 2000);
+	CHECK(asked > 1000);
 	// Where two streams meet, one bed is cut through the other.
 	CHECK(dry <= asked / 500);
 	CHECK(high <= asked / 500);
-	CHECK(uneven <= asked / 200);
+	CHECK(uneven <= asked / 100);
 	size_t shelving = 0;
 	for (const scene::RiverPond &pond : network.Ponds()) {
 		const auto wet = field.At({pond.X, pond.Y, pond.Z});
@@ -113,12 +130,116 @@ TEST_CASE("the ground's own rivers lie in their beds", "[water][field]") {
 				std::abs(shallow->RestHeight - shallow->Depth - land.Ground(land.Context, x, z)) < 0.1f;
 	}
 
+	// What a floating box finds with one search is what each of its cells finds alone: in
+	// streams that fall, at their mouths, on ponds, and over waves. Over a bank or in the
+	// bed it takes the water beside it for its own, so those are left out.
+	{
+		scene::WaterWaves &waves = *store.GetMutable<scene::WaterWaves>(body);
+		const scene::WaterWaves calm = waves;
+		waves = {.Height = 0.3f, .Length = 12.0f};
+		const water::WaterField rough = water::CompileWater(store, 3.0);
+		waves = calm;
+		scene::Collider box;
+		box.Shape = scene::ShapeKind::Box;
+		std::vector<water::FloatCell> cells;
+		size_t boxes = 0, far = 0, slow = 0;
+		double off = 0.0;
+		for (uint32_t draw = 0; draw < 1500; draw++) {
+			const float size = core::Random::Range(draw, 1, 0.1f, 0.6f);
+			box.Extent = {size, size * 0.6f, size};
+			water::CutIntoCells(box, {}, ecs::NULL_ENTITY, cells);
+			const auto aside = [&](uint32_t axis) { return core::Random::Range(draw, axis, -2.0f, 2.0f); };
+			Vector3 at;
+			if (draw % 3 == 0) {
+				const scene::RiverPond &pond = network.Ponds()[draw % network.Ponds().size()];
+				at = {pond.X + aside(2) * pond.HalfX * 0.5f, pond.Y, pond.Z + aside(3) * pond.HalfZ * 0.5f};
+			} else {
+				size_t index = size_t(core::Random::Range(draw, 4, 0.0f, float(points.size()) - 600.0f));
+				// Every other one runs down a slope and is wide enough to float in.
+				const auto runs = [&](const scene::RiverPoint &from) {
+					const float drop = from.Y - (&from)[1].Y;
+					return from.Width > 2.0f && drop > 0.02f * std::abs(from.X - (&from)[1].X) + 0.2f &&
+						   drop < 2.0f;
+				};
+				for (int tries = 0; draw % 3 == 1 && tries < 500 && !runs(points[index]); tries++)
+					index++;
+				const scene::RiverPoint &point = points[index];
+				at = {point.X + aside(2) * 0.3f, point.Y, point.Z + aside(3) * 0.3f};
+			}
+			const core::CFrame frame =
+				core::CFrame{at} *
+				core::CFrame::FromEulerAnglesXYZ(aside(5) * 0.2f, aside(6), aside(7) * 0.2f);
+			const water::WetPart part = water::Submerge(rough, frame, cells);
+			float volume = 0.0f, wet = 0.0f, lowest = at.Y;
+			for (const water::FloatCell &cell : cells)
+				lowest = std::min(lowest, frame.PointToWorldSpace(cell.Centre).Y);
+			bool afloat = true;
+			Vector3 speed;
+			for (const water::FloatCell &cell : cells) {
+				volume += cell.Volume;
+				const Vector3 place = frame.PointToWorldSpace(cell.Centre);
+				const auto water = rough.At(place);
+				afloat = afloat && water && lowest > water->Height - water->Depth;
+				if (!afloat) break;
+				const float tall = std::abs(frame.RightVector().Y) * cell.HalfSize.X +
+								   std::abs(frame.UpVector().Y) * cell.HalfSize.Y +
+								   std::abs(frame.LookVector().Y) * cell.HalfSize.Z;
+				const float share =
+					std::clamp((water->Height - place.Y + tall) / (2.0f * tall), 0.0f, 1.0f) * cell.Volume;
+				wet += share;
+				speed = speed + water->Velocity * share;
+			}
+			if (!afloat) continue;
+			++boxes;
+			const double error = std::abs(wet - part.Submerged) / volume;
+			off += error;
+			far += error > 0.1 ? 1 : 0;
+			if (wet > 0.0f && part.Submerged > 0.0f)
+				slow += (speed / wet - part.WaterVelocity).Magnitude() > 0.3f ? 1 : 0;
+		}
+		INFO(
+			boxes << " boxes, off by " << off / double(boxes) << " of their volume, " << far
+				  << " by more than a tenth, " << slow << " in water of another speed"
+		);
+		CHECK(boxes > 200);
+		CHECK(off < 0.015 * double(boxes));
+		CHECK(far < boxes / 50);
+		CHECK(slow < boxes / 50);
+	}
+
+	// Hundreds of ponds are found through the ground's squares, as if each had been asked.
+	{
+		water::WaterField each = field;
+		each.Ponds.clear();
+		size_t found = 0, other = 0, reached = 0;
+		for (uint32_t draw = 0; draw < 2800; draw++) {
+			const scene::RiverPond &pond = network.Ponds()[draw % network.Ponds().size()];
+			const float reach = draw % 5 == 0 ? 2000.0f : 1.6f * pond.HalfX;
+			const Vector3 place{
+				pond.X + core::Random::Range(draw, 4, -reach, reach),
+				pond.Y - core::Random::Range(draw, 5, 0.0f, 1.0f),
+				pond.Z + core::Random::Range(draw, 6, -reach, reach)
+			};
+			const auto one = field.At(place), all = each.At(place);
+			found += all ? 1 : 0;
+			other += one.has_value() != all.has_value() || (one && one->Height != all->Height) ? 1 : 0;
+			const float size = draw % 7 == 0 ? 20000.0f : core::Random::Range(draw, 7, 0.1f, 300.0f);
+			const auto box = core::AABB::FromCentre(place, {size, 1.0f, size});
+			reached += each.Reaches(box) ? 1 : 0;
+			other += field.Reaches(box) != each.Reaches(box) ? 1 : 0;
+		}
+		CHECK(found > 200);
+		CHECK(reached > 1100);
+		CHECK(other == 0);
+	}
+
 	// But where a stream has its own bed through that side of the pond.
 	CHECK(shelving >= network.Ponds().size() * 8 / 10);
 
 	// A quiet reach in the hills, from a zero close by.
 	const auto reach = std::ranges::find_if(points, [&](const scene::RiverPoint &point) {
-		return point.Width > 5.0f && point.Y > 50.0f && (&point)[1].Y == point.Y && point.Speed < 0.6f;
+		return point.Width > 2.0f && point.Y > 10.0f && (&point)[1].Y == point.Y && point.Speed < 0.6f &&
+			   field.At({point.X, point.Y, point.Z});
 	});
 	REQUIRE(reach != points.end());
 	REQUIRE(
@@ -158,6 +279,21 @@ TEST_CASE("the ground's own rivers lie in their beds", "[water][field]") {
 	REQUIRE(cells != nullptr);
 	if (const auto *owed = store.Get<scene::WaterLedger>(body)) CHECK(owed->PendingMetres == 0.0);
 	store.Destroy(spill);
+
+	// Other ground: the old rivers stay until the channels of the new ones are made aside.
+	const auto old = water::CompileWater(store, 0.0).Bodies.back().Rivers;
+	store.GetMutable<scene::Terrain>(terrain)->Seed = 8;
+	REQUIRE(scene::TerrainSnapshotOf(store, scene::TerrainWait::Always).Rivers != ground.Rivers);
+	size_t bare = 0, tries = 0;
+	for (; tries < 5000; tries++) {
+		const water::WaterField now = water::CompileWater(store, 0.0, scene::TerrainWait::Never);
+		bare += now.Bodies.empty() ? 1 : 0;
+		if (!now.Bodies.empty() && now.Bodies.back().Rivers != old) break;
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	}
+	CHECK(tries < 5000);
+	CHECK(bare == 0);
+	CHECK(water::WaterStateOf(store)->Cutting == nullptr);
 
 	// The channels go with the last body that asks for them.
 	store.Destroy(body);

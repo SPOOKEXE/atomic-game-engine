@@ -1,3 +1,5 @@
+#include "WaterPatch.hpp"
+
 #include <engine/collision/CompoundHull.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/content/FittedShapes.hpp>
@@ -18,8 +20,6 @@ namespace engine::water {
 		// Hulls of a compound that get cells of their own; the rest add their
 		// volume to the last one.
 		constexpr size_t MAXIMUM_HULLS = 32;
-		// Surface samples a side over a part, for one that spans several waves.
-		constexpr int MAXIMUM_SAMPLES = 5;
 
 		// The share of a unit ball, and of a unit disc, in each cell of the box
 		// round it, found once by counting.
@@ -96,83 +96,6 @@ namespace engine::water {
 							 cell,
 							 each}
 						);
-		}
-
-		// The surface over a part: a grid of samples, each a tangent plane, mixed
-		// by nearness. One sample does for a part much smaller than the waves.
-		struct SurfacePatch {
-			struct Point {
-				WaterSample Water;
-				float X = 0.0f, Z = 0.0f;
-				bool Wet = false;
-			};
-			std::array<Point, MAXIMUM_SAMPLES * MAXIMUM_SAMPLES> Points{};
-			int Side = 1;
-			float LowX = 0.0f, LowZ = 0.0f, StepX = 1.0f, StepZ = 1.0f;
-			bool Any = false;
-
-			// Mixes the wet samples round (`x`, `z`). False when all are dry.
-			bool At(float x, float z, float &height, Vector3 &velocity, const WaterSample *&nearest) const {
-				const float u = Side > 1 ? std::clamp((x - LowX) / StepX, 0.0f, float(Side - 1)) : 0.0f;
-				const float v = Side > 1 ? std::clamp((z - LowZ) / StepZ, 0.0f, float(Side - 1)) : 0.0f;
-				const int column = std::min(static_cast<int>(u), std::max(Side - 2, 0));
-				const int row = std::min(static_cast<int>(v), std::max(Side - 2, 0));
-				float total = 0.0f, best = -1.0f;
-				height = 0.0f;
-				velocity = {};
-				const int across = Side > 1 ? 2 : 1;
-				for (int i = 0; i < across; i++)
-					for (int j = 0; j < across; j++) {
-						const Point &point = Points[(column + i) * Side + row + j];
-						if (!point.Wet) continue;
-						const float shareU = i == 0 ? 1.0f - (u - float(column)) : u - float(column);
-						const float shareV = j == 0 ? 1.0f - (v - float(row)) : v - float(row);
-						const float share = Side > 1 ? shareU * shareV + 1.0e-6f : 1.0f;
-						const Vector3 &normal = point.Water.Normal;
-						const float tilt =
-							(normal.X * (x - point.X) + normal.Z * (z - point.Z)) / std::max(normal.Y, 0.2f);
-						height += (point.Water.Height - tilt) * share;
-						velocity = velocity + point.Water.Velocity * share;
-						total += share;
-						if (share > best) {
-							best = share;
-							nearest = &point.Water;
-						}
-					}
-				if (!(total > 0.0f)) return false;
-				height /= total;
-				velocity = velocity / total;
-				return true;
-			}
-		};
-
-		SurfacePatch PatchOver(const WaterField &field, const Vector3 &centre, float reach) {
-			SurfacePatch patch;
-			float shortest = 1.0e9f;
-			for (const CompiledWater &water : field.Bodies)
-				if (water.Waves.Count > 0) shortest = std::min(shortest, water.Waves.ShortestLength);
-			// A plane fits a sixth of a wave; past that take more of them. Edges
-			// of the water need samples too, so a large part always does.
-			patch.Side = reach > shortest * 0.8f				   ? MAXIMUM_SAMPLES
-						 : reach > shortest / 6.0f || reach > 1.0f ? 3
-																   : 1;
-			if (patch.Side > 1) {
-				patch.LowX = centre.X - reach;
-				patch.LowZ = centre.Z - reach;
-				patch.StepX = patch.StepZ = 2.0f * reach / static_cast<float>(patch.Side - 1);
-			}
-			for (int column = 0; column < patch.Side; column++)
-				for (int row = 0; row < patch.Side; row++) {
-					SurfacePatch::Point &point = patch.Points[column * patch.Side + row];
-					point.X =
-						patch.Side > 1 ? patch.LowX + patch.StepX * static_cast<float>(column) : centre.X;
-					point.Z = patch.Side > 1 ? patch.LowZ + patch.StepZ * static_cast<float>(row) : centre.Z;
-					if (const auto water = field.At({point.X, centre.Y, point.Z})) {
-						point.Water = *water;
-						point.Wet = patch.Any = true;
-					}
-				}
-			return patch;
 		}
 	}
 
@@ -256,15 +179,18 @@ namespace engine::water {
 		if (cells.empty() || field.Bodies.empty()) return part;
 		const Vector3 axisX = frame.RightVector(), axisY = frame.UpVector(),
 					  axisZ = frame.VectorToWorldSpace(Vector3::ZAxis);
+		const auto worldOf = [&](const Vector3 &at) {
+			return frame.Position + axisX * at.X + axisY * at.Y + axisZ * at.Z;
+		};
 		Vector3 low{1.0e30f, 1.0e30f, 1.0e30f}, high{-1.0e30f, -1.0e30f, -1.0e30f};
 		for (const FloatCell &cell : cells) {
-			const Vector3 at = frame.PointToWorldSpace(cell.Centre);
+			const Vector3 at = worldOf(cell.Centre);
 			low = {std::min(low.X, at.X), std::min(low.Y, at.Y), std::min(low.Z, at.Z)};
 			high = {std::max(high.X, at.X), std::max(high.Y, at.Y), std::max(high.Z, at.Z)};
 			part.Volume += cell.Volume;
 		}
 		const Vector3 middle = (low + high) * 0.5f;
-		const SurfacePatch patch =
+		const WaterPatch patch =
 			PatchOver(field, {middle.X, low.Y, middle.Z}, std::max(high.X - low.X, high.Z - low.Z) * 0.5f);
 		if (!patch.Any) return part;
 
@@ -277,7 +203,7 @@ namespace engine::water {
 		const WaterSample *nearest = nullptr;
 		for (const FloatCell &cell : cells) {
 			if (!(cell.Volume > 0.0f)) continue;
-			const Vector3 at = frame.PointToWorldSpace(cell.Centre);
+			const Vector3 at = worldOf(cell.Centre);
 			// Half the height of the turned cell.
 			const float tall = std::fabs(axisX.Y) * cell.HalfSize.X + std::fabs(axisY.Y) * cell.HalfSize.Y +
 							   std::fabs(axisZ.Y) * cell.HalfSize.Z;
