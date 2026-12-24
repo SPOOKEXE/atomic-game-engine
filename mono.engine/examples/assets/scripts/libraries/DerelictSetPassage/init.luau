@@ -70,10 +70,15 @@ end
 
 local function build(parent: Instance, origin: CFrame)
 	home = origin
-	local function put(batch: any, name: string, shift: Vector3?): { [string]: MeshPart }
-		return Kit.Place(batch, parent, origin * CFrame.new(shift or Vector3.zero), { Name = name })
+	-- What is made is placed in one go at the end, which waits once for all of it.
+	local work: { any } = {}
+	local after: { ({ [string]: MeshPart }) -> () } = {}
+	local function put(batch: any, name: string, shift: Vector3, then_: (({ [string]: MeshPart }) -> ())?)
+		table.insert(work, { Batch = batch, Parent = parent, Origin = origin * CFrame.new(shift), Options = { Name = name } })
+		after[#work] = then_ or function() end
 	end
-	local function bays(first: number, last: number, detail: number, name: string): { { [string]: MeshPart } }
+	-- Bays from `first` to `last`; `again` metres further on they stand once more.
+	local function bays(first: number, last: number, detail: number, name: string, again: number)
 		local batch, straps = Kit.Batch(detail, 60 + first), Kit.Batch(detail, 70 + first)
 		for bay = first, last do
 			Shell.Bay(batch, straps, bay)
@@ -88,31 +93,40 @@ local function build(parent: Instance, origin: CFrame)
 				lamp(parent, "RedLamp", at, Color3.fromRGB(255, 34, 20), 0.55, 1.5)
 			end
 		end
-		local belts = put(straps, name .. "Straps")
-		Kit.Apply(belts.Cloth, "Cloth", { Tint = Color3.fromRGB(190, 58, 26) })
-		local made = { put(batch, name), belts }
+		local function twice(parts: { [string]: MeshPart })
+			if again > 0 then
+				Shell.Again(parts, parent, v(0, 0, -again))
+			end
+		end
+		put(batch, name, Vector3.zero, twice)
+		put(straps, name .. "Straps", Vector3.zero, function(parts)
+			Kit.Apply(parts.Cloth, "Cloth", { Tint = Color3.fromRGB(190, 58, 26) })
+			twice(parts)
+		end)
 		task.wait()
-		return made
 	end
 	-- Doorways from `first` to `last`, one made and the rest copied.
 	local function doors(first: number, last: number, detail: number, name: string)
 		local batch = Kit.Batch(detail, 80 + first)
 		Shell.Door(batch)
-		local made = put(batch, name, v(0, 0, -Plan.Bay * first))
-		for door = first + 1, last do
-			Shell.Again(made, parent, v(0, 0, -Plan.Bay * (door - first)))
-		end
+		put(batch, name, v(0, 0, -Plan.Bay * first), function(parts)
+			for door = first + 1, last do
+				Shell.Again(parts, parent, v(0, 0, -Plan.Bay * (door - first)))
+			end
+		end)
 	end
 
-	bays(0, NEAR, 1, "Near")
-	for _, made in bays(NEAR + 1, NEAR + REPEAT, 0.5, "Far") do
-		Shell.Again(made, parent, v(0, 0, -Plan.Bay * REPEAT))
-	end
+	bays(0, NEAR, 1, "Near", 0)
+	bays(NEAR + 1, NEAR + REPEAT, 0.5, "Far", Plan.Bay * REPEAT)
 	doors(0, NEAR, 1, "Door")
 	doors(NEAR + 1, Plan.Doors - 1, 0.5, "FarDoor")
 	local room = Kit.Batch(0.25, 90)
 	Shell.Room(room)
-	put(room, "Room")
+	put(room, "Room", Vector3.zero)
+	Adrift.Build(parent, origin)
+	for index, parts in Kit.PlaceAll(work) do
+		after[index](parts)
+	end
 
 	-- The strip lamps are tired: a pool of warm light under each doorway and no more.
 	for door = 0, Plan.Doors - 2 do
@@ -138,7 +152,6 @@ local function build(parent: Instance, origin: CFrame)
 	spot.Parent = turning
 	beacon = turning
 
-	Adrift.Build(parent, origin)
 	Beams.Build(parent, origin)
 	Forms.Ready()
 
