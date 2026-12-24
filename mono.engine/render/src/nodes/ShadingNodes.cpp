@@ -2618,7 +2618,14 @@ namespace engine::render {
 				bindings,
 				nullptr,
 				nullptr,
-				Live.ColourTarget.clear_color
+				Live.ColourTarget.clear_color,
+				nullptr,
+				0,
+				nullptr,
+				nullptr,
+				nullptr,
+				// The near plane of a scene, which a `ShaderScript` reads as 0.
+				1.0f
 			);
 		} else {
 			const Impl::NamedTexture bloom = context.Reads.size() > 1

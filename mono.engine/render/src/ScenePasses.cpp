@@ -915,7 +915,8 @@ namespace engine::render {
 		size_t rawUniformBytes,
 		const BeamUniforms *passBeams,
 		SDL_GPUBuffer *fragmentStorage,
-		const WeatherShadowLightingUniforms *weatherShadows
+		const WeatherShadowLightingUniforms *weatherShadows,
+		float depth
 	) {
 
 		EnterNamedPass(name);
@@ -948,7 +949,7 @@ namespace engine::render {
 			SDL_PushGPUFragmentUniformData(Live.Command, 3, weatherShadows, sizeof(*weatherShadows));
 		}
 		const SDL_GPUViewport viewport{
-			0.0f, 0.0f, static_cast<float>(target.Width), static_cast<float>(target.Height), 0.0f, 1.0f
+			0.0f, 0.0f, static_cast<float>(target.Width), static_cast<float>(target.Height), depth, 1.0f
 		};
 		const SDL_Rect scissor{0, 0, static_cast<int>(target.Width), static_cast<int>(target.Height)};
 		SDL_SetGPUViewport(pass, &viewport);

@@ -97,8 +97,11 @@ Bending plants and new water shaders belong to the left column, if they have lan
   as in v0.27.0. The engine gives such a node a copy, `1 - raw`, and unflipped matrices. The copy is made only when a
   graph has such a node, and costs one full-screen pass and one R32F image, 8.3 MB at 1080p. It is no finer than today,
   so the guides point to `linear-depth`.
-- A `ShaderScript` for a surface that uses `gl_FragCoord.z` or writes `gl_FragDepth` breaks. No guide offers either. The
-  engine warns once, by the shader's name, and the release notes say it.
+- A `ShaderScript` keeps `gl_FragCoord.z` and `gl_FragDepth` at 0 near and 1 far for good. `AssembleShader` puts the
+  turned value where the text names `gl_FragCoord`, and a program that names `gl_FragDepth` gets a `main` around its own
+  that turns what was written. Others compile from the same text as before. A screen interface and the shader of
+  `PostProcessShader` have no scene depth, so their draws lie at the near plane to read 0 as they did. Words compiled
+  outside the engine (`atomic.material.v1`) cannot be turned; nothing in this repository makes them.
 
 ## D24 and D16
 

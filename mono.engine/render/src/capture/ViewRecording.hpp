@@ -408,6 +408,7 @@ namespace engine::render {
 		// @param passUniforms Fragment set 0, or null.
 		// @param passLights   Fragment set 1, or null.
 		// @param clear        The clear colour.
+		// @param depth        What the shader finds in `gl_FragCoord.z`.
 		void Fullscreen(
 			core::Name name,
 			const TargetPipeline &pipeline,
@@ -420,7 +421,8 @@ namespace engine::render {
 			size_t rawUniformBytes = 0,
 			const BeamUniforms *passBeams = nullptr,
 			SDL_GPUBuffer *fragmentStorage = nullptr,
-			const WeatherShadowLightingUniforms *weatherShadows = nullptr
+			const WeatherShadowLightingUniforms *weatherShadows = nullptr,
+			float depth = 0.0f
 		);
 
 		bool UploadCloudDensity();

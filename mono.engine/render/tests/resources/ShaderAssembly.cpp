@@ -197,32 +197,73 @@ TEST_CASE("engine/ground reads the arrays and rows its user names", "[render][sh
 	));
 }
 
-// No guide offers a surface the stored depth of its pixel, and which way it runs has changed once.
-// The library warns whoever uses it, so a use is found through a module too, and a comment is none.
-TEST_CASE("a script drawn into a scene that uses its stored depth is told apart", "[render][shader]") {
-	const auto surface = [](std::string body, std::string before = {}) {
-		return before + "void Surface(SurfaceInput i, inout SurfaceOutput o) { " + body + " }\n";
+// Which way the engine stores depth has changed once, and a script must not notice. What it reads
+// is turned where it stands, what it writes is turned after its own `main`.
+TEST_CASE("a script's own depth runs from the near plane to the far one", "[render][shader]") {
+	const std::string turned = "vec4(gl_FragCoord.xy, 1.0 - gl_FragCoord.z, gl_FragCoord.w)";
+	const std::string head = "#version 450\nlayout(location = 0) out vec4 c;\n";
+	ShaderCompiler compiler;
+	const auto whole = [&](const std::string &source, const ShaderModuleResolver &modules = {}) {
+		const auto assembled = AssembleShader("whole", source, modules);
+		REQUIRE(assembled.Error.empty());
+		for (const bool optimised : {false, true}) {
+			compiler.SetOptimise(optimised);
+			const auto compiled = compiler.Compile(assembled.Forward, ShaderStage::Fragment, "whole");
+			INFO(assembled.Forward << compiled.Error);
+			REQUIRE_FALSE(compiled.Failed);
+		}
+		return assembled.Forward;
 	};
-	const auto modules = From({{"deep", "float Deep() { return gl_FragCoord.z; }\n"}});
-	const auto of = [&](const std::string &source) {
-		return AssembleShader("s", source, modules).StoredDepth;
-	};
-	CHECK(of(surface("o.Roughness = gl_FragCoord.z;")) == "gl_FragCoord.z");
-	CHECK(of(surface("o.Albedo.xy = gl_FragCoord . wz;")) == "gl_FragCoord.z");
-	CHECK(of(surface("o.Roughness = Deep();", "#include \"deep\"\n")) == "gl_FragCoord.z");
 	CHECK(
-		of("#version 450\nlayout(location = 0) out vec4 c;\n"
-		   "void main() { c = vec4(1); gl_FragDepth = 0.5; }\n") == "gl_FragDepth"
+		whole(head + "void main() { vec4 all = gl_FragCoord; c = vec4(gl_FragCoord . z, all.z, 0, 1); }\n") ==
+		head + "void main() { vec4 all = " + turned + "; c = vec4(" + turned + " . z, all.z, 0, 1); }\n"
 	);
-	CHECK(of(surface("o.Albedo.xy = gl_FragCoord.xy / gl_FragCoord.w;")).empty());
-	CHECK(of(surface("o.Albedo.xy = gl_FragCoord.xy; // not gl_FragCoord.z\n")).empty());
-	CHECK(of(surface("vec2 my_gl_FragCoord_z = vec2(0); /* gl_FragDepth */")).empty());
+	// Longer names, comments and a declaration read nothing.
+	for (const std::string &same :
+		 {head +
+			  "void main() { float my_gl_FragCoord = 1.0; c = vec4(my_gl_FragCoord); } // gl_FragCoord.z\n",
+		  head + "/* gl_FragDepth */ layout(origin_upper_left) in vec4 gl_FragCoord;\n"
+				 "void main() { c = vec4(1); }\n"})
+		CHECK(whole(same) == same);
+	// Every way out of the author's `main` ends in the engine's, and a promise turns with the value.
+	const std::string written = whole(
+		head + "layout(depth_less) out float gl_FragDepth;\n#define DEPTH gl_FragDepth\n"
+			   "void main(void) { c = vec4(1); if (gl_FragCoord.x < 4.0) return; DEPTH = 0.5; }"
+	);
+	CHECK(written.find("layout(depth_greater) out float gl_FragDepth;") != std::string::npos);
+	CHECK(written.find("void engineAuthorMain(void)") != std::string::npos);
+	CHECK(written.find("engineAuthorMain();") > written.find("DEPTH = 0.5"));
+	// Through a module, and in a surface for each of its passes.
+	const auto modules = From(
+		{{"deep", "float Deep() { return gl_FragCoord.z; }\nvoid Sink(float to) { gl_FragDepth = to; }\n"}}
+	);
+	const std::string through = whole(
+		"#version 450\n#include \"deep\"\n" + head.substr(13) +
+			"void main() { Sink(Deep()); c = vec4(1); }\n",
+		modules
+	);
+	CHECK(through.find("return " + turned + ".z;") != std::string::npos);
+	CHECK(through.find("engineAuthorMain();") != std::string::npos);
+	const auto surface = AssembleShader(
+		"sunk",
+		"#include \"deep\"\nvoid Surface(SurfaceInput i, inout SurfaceOutput o) { Sink(Deep()); }\n",
+		modules
+	);
+	Compiles(surface);
+	CHECK(surface.GBuffer.find("engineAuthorMain();") != std::string::npos);
+	const auto plain = AssembleShader("plain", PLAIN, {});
+	CHECK(plain.Forward.find("engineAuthorMain") == std::string::npos);
 	// A pass covers the picture and has no place in the scene.
-	CHECK(of("vec4 Pass(PassInput i) { return vec4(gl_FragCoord.z); }\n").empty());
-	for (const char *name : {"engine/ground", "engine/look", "engine/raindrops", "engine/wrinkle"}) {
-		INFO(name);
-		CHECK(of(surface("", "#include \"" + std::string(name) + "\"\n")).empty());
-	}
+	const auto pass = AssembleShader("p", "vec4 Pass(PassInput i) { return vec4(gl_FragCoord.z); }\n", {});
+	CHECK(pass.Forward.find("return vec4(gl_FragCoord.z);") != std::string::npos);
+	// The line in an error is the author's.
+	const auto wrong = AssembleShader(
+		"mine", head + "void main() {\n	gl_FragDepth = gl_FragCoord.z;\n	c = nope;\n}\n", {}
+	);
+	const auto failed = compiler.Compile(wrong.Forward, ShaderStage::Fragment, "mine");
+	REQUIRE(failed.Failed);
+	INFO(failed.Error);
+	CHECK(failed.Error.find("mine:5:") != std::string::npos);
 }
 
 TEST_CASE("includes resolve world modules once and name the author's file and line", "[render][shader]") {

@@ -12,6 +12,7 @@
 #include <engine/msl/Translate.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
+#include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/cameras/ViewportRay.hpp>
 #include <engine/testing/Suite.hpp>
@@ -806,4 +807,85 @@ TEST_CASE("sheets two millimetres apart stay whole kilometres from the origin", 
 	}
 	INFO("pixels of the lower sheets through the upper ones, in three pictures" << told);
 	CHECK(torn == 0);
+}
+
+// A `ShaderScript` from before the engine turned its depth round draws the picture it always drew.
+TEST_CASE("a script drawn into a scene keeps the depth it was written for", "[render][gpu]") {
+	constexpr uint32_t WIDTH = 120, HEIGHT = 80;
+	constexpr float NEAR_PLANE = 0.5f, FAR_PLANE = 50.0f;
+	test::Stage stage(WIDTH, HEIGHT);
+	stage.Use(test::Raster());
+	stage.View.Camera.NearPlane = NEAR_PLANE, stage.View.Camera.FarPlane = FAR_PLANE;
+	stage.View.Lighting.Ambient = stage.View.Lighting.OutdoorAmbient = {1, 1, 1};
+	ShaderCompiler compiler;
+	const auto script = [&](const char *name, const std::string &source) {
+		const ShaderAssembly assembled = AssembleShader(name, source, {});
+		REQUIRE(assembled.Error.empty());
+		const auto forward = compiler.Compile(assembled.Forward, ShaderStage::Fragment, name);
+		INFO(forward.Error);
+		REQUIRE_FALSE(forward.Failed);
+		std::vector<uint32_t> gbuffer;
+		if (assembled.Surface) {
+			const auto compiled = compiler.Compile(assembled.GBuffer, ShaderStage::Fragment, name);
+			INFO(compiled.Error);
+			REQUIRE_FALSE(compiled.Failed);
+			gbuffer = compiled.SpirV;
+		}
+		REQUIRE(stage.Fixture.Render.AddMaterialShader(core::Name(name), forward.SpirV, {}, gbuffer));
+	};
+	const std::string head = "#version 450\nlayout(location = 0) out vec4 c;\n";
+	script("reads", head + "void main() { vec4 at = gl_FragCoord; c = vec4(gl_FragCoord.z, at.z, 0, 1); }\n");
+	// From behind the wall: its left third comes to the front, its middle returns early and stays, and
+	// its right third says the depth it has.
+	script(
+		"writes",
+		head + "layout(depth_less) out float gl_FragDepth;\nvoid main() {\n	c = vec4(0, 0, 1, 1);\n"
+			   "	if (gl_FragCoord.x < 40.0) { gl_FragDepth = 0.1; return; }\n"
+			   "	if (gl_FragCoord.x < 80.0) return;\n	gl_FragDepth = gl_FragCoord.z;\n}\n"
+	);
+	// From in front of it: its lower half sinks behind.
+	script(
+		"sinks",
+		"void Surface(SurfaceInput i, inout SurfaceOutput o) {\n	o.Albedo = vec3(0);\n"
+		"	o.Emissive = vec3(0, 1, 0);\n	if (gl_FragCoord.y > 40.0) gl_FragDepth = 0.99;\n}\n"
+	);
+	const glm::quat facing(1, 0, 0, 0);
+	const auto draw = [&](const char *name) {
+		for (int frame = 0; frame < 3; ++frame)
+			REQUIRE(stage.Draw().Submitted);
+		const test::HdrImage image = stage.Capture("image-export");
+		image.Save(name);
+		return image;
+	};
+	const auto promised = [](float ahead) {
+		return FAR_PLANE / (FAR_PLANE - NEAR_PLANE) * (1.0f - NEAR_PLANE / ahead);
+	};
+	for (const float ahead : {1.0f, 2.0f, 10.0f, 40.0f}) {
+		stage.Rows.clear();
+		stage.Add({0, 0, -ahead}, facing, {4 * ahead, 4 * ahead}, {1, 1, 1}).Shader = core::Name("reads");
+		const glm::vec3 found = draw("script-reads").At(WIDTH / 2, HEIGHT / 2);
+		INFO(ahead << " m: " << found.r << " and " << found.g << " for " << promised(ahead));
+		CHECK(std::abs(found.r - promised(ahead)) < 0.001f);
+		CHECK(found.g == found.r);
+	}
+	const auto wall = [&] {
+		stage.Rows.clear();
+		stage.Add({0, 0, -5}, facing, {40, 40}, {1, 0.05f, 0.05f});
+	};
+	wall();
+	stage.Add({0, 0, -8}, facing, {60, 60}, {1, 1, 1}).Shader = core::Name("writes");
+	const test::HdrImage written = draw("script-writes");
+	wall();
+	stage.Add({0, 0, -3}, facing, {30, 30}, {1, 1, 1}).Shader = core::Name("sinks");
+	const test::HdrImage sunk = draw("script-sinks");
+	size_t wrongWritten = 0, wrongSunk = 0;
+	for (uint32_t y = 0; y < HEIGHT; ++y)
+		for (uint32_t x = 0; x < WIDTH; ++x) {
+			// The colour of the edge between two parts is for neither to say.
+			const glm::vec3 one = written.At(x, y), other = sunk.At(x, y);
+			if (x != 39 && x != 40) wrongWritten += (one.b > 2 * one.r) != (x < 40);
+			if (y != 39 && y != 40) wrongSunk += (other.g > 2 * other.r) != (y < 40);
+		}
+	CHECK(wrongWritten == 0);
+	CHECK(wrongSunk == 0);
 }

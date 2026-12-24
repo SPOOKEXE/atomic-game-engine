@@ -27,7 +27,6 @@
 #include <mutex>
 #include <span>
 #include <string>
-#include <unordered_set>
 #include <utility>
 
 namespace engine::render {
@@ -143,9 +142,6 @@ namespace engine::render {
 		// The programs of the `BakeMaterialGraph` assets installed, by owner and
 		// asset name. The empty owner's serve every world.
 		std::unordered_map<uint64_t, BakedPrograms> Baked;
-
-		// The scripts already told that they use the stored depth.
-		std::unordered_set<uint32_t> ToldOfDepth;
 
 		// When a shader first waited for the bake its graph names.
 		std::unordered_map<uint64_t, std::chrono::steady_clock::time_point> Waiting;
@@ -481,14 +477,6 @@ namespace engine::render {
 			const scene::ShaderText &text = pending.Text;
 			ShaderAssembly &assembled = pending.Assembled;
 			CompiledAssembly &out = pending.Output;
-
-			if (!assembled.StoredDepth.empty() && State->ToldOfDepth.insert(name.Id()).second)
-				ENGINE_WARN(
-					"shader '{}': uses {}, and the stored depth of a scene runs from 1 at the near plane "
-					"to 0 at the far one. Work with distances in metres instead",
-					name.Text(),
-					assembled.StoredDepth
-				);
 
 			// The first failure in compile order is the one reported, and a
 			// failed script keeps none of its stages.
