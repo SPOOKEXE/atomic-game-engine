@@ -107,6 +107,25 @@ thousandths of a second. Add event lists the parts it can act on. The rest of an
 in Properties. Play shows it in the viewport without running the game, and leaves nothing
 in the saved world.
 
+## On a part that moves
+
+A part is drawn between the last tick and this one, and what hangs on it should be too:
+
+| On the part | Where it is |
+|---|---|
+| `Beam`, `Decal`, `Texture`, `ProjectedDecal`, the newest end of a `Trail` | Where the part is drawn. |
+| A `ParticleEmitter`, its `LockedToPart` particles, a light, a `LightEmitter` | At the tick, so ahead of the part by up to one tick of way. |
+
+A part with `Visible` off has no drawn place, so what hangs on it is at the tick too.
+
+One tick of way is 0.27 studs at the default `WalkSpeed` of 16 and grows with the speed.
+An emitter's place also decides births, `RateOverDistance` and locked particles, on the
+processor and on the device, so it cannot be moved for the picture alone.
+
+In a joined world the bodies of others are drawn from smoothed ticks, behind the last one
+received. What hangs on them, a beam or a trail too, is at the received tick, so it is
+ahead by more.
+
 ## Particles that are solids
 
 A `ParticleEmitter` draws flat pictures

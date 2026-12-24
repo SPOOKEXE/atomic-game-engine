@@ -116,9 +116,14 @@ namespace engine::effects {
 			out.push_back(RibbonVertex{bottom, Vector2{along, 1.0f}, colour});
 		}
 
+		// @param recording Whether the trail still follows its attachments. Its
+		//                  newest point is where they are drawn then, not where
+		//                  the last tick recorded them.
 		void BuildTrail(
+			const ecs::Store &store,
 			const Trail &trail,
 			const TrailHistory &history,
+			bool recording,
 			const Vector3 &eye,
 			std::vector<RibbonVertex> &out
 		) {
@@ -138,8 +143,11 @@ namespace engine::effects {
 
 			for (uint32_t index = 0; index < history.Recorded; index++) {
 				const uint32_t at = (history.Head + index) % TRAIL_POINTS;
-				const Vector3 top = history.Top[at];
-				const Vector3 bottom = history.Bottom[at];
+				const bool newest = index == 0 && recording;
+				const Vector3 top =
+					newest ? scene::DrawnAttachment(store, trail.Attachment0).Position : history.Top[at];
+				const Vector3 bottom =
+					newest ? scene::DrawnAttachment(store, trail.Attachment1).Position : history.Bottom[at];
 				const Vector3 centre = (top + bottom) * 0.5f;
 
 				if (index + 1 < history.Recorded) {
@@ -224,16 +232,17 @@ namespace engine::effects {
 			std::vector<RibbonVertex> &out
 		) {
 			const ecs::Entity parent = store.ParentOf(instance);
-			const auto *transform = store.Get<scene::Transform>(parent);
+			CFrame drawn;
 			const auto *bounds = store.Get<scene::Bounds>(parent);
-			if (transform == nullptr || bounds == nullptr || image.Transparency >= 1.0f) {
+			if (bounds == nullptr || image.Transparency >= 1.0f ||
+				!scene::DrawnCarrier(store, parent, drawn)) {
 				return false;
 			}
 
 			const FaceBasis basis = BasisOf(image.Face, *bounds);
-			const Vector3 centre = transform->Frame.PointToWorldSpace(basis.Normal * basis.Depth);
-			const Vector3 right = transform->Frame.VectorToWorldSpace(basis.Right) * basis.HalfWidth;
-			const Vector3 up = transform->Frame.VectorToWorldSpace(basis.Up) * basis.HalfHeight;
+			const Vector3 centre = drawn.PointToWorldSpace(basis.Normal * basis.Depth);
+			const Vector3 right = drawn.VectorToWorldSpace(basis.Right) * basis.HalfWidth;
+			const Vector3 up = drawn.VectorToWorldSpace(basis.Up) * basis.HalfHeight;
 			const uint32_t colour = beam_geometry::PackRibbonRgba(image.Colour, 1.0f - image.Transparency);
 
 			out.push_back(RibbonVertex{centre - right + up, Vector2{u0, v0}, colour});
@@ -307,7 +316,8 @@ namespace engine::effects {
 		store.Query<const Trail, const TrailHistory>().Without<scene::OutsideWorld>().Each(
 			[&](ecs::Entity entity, const Trail &trail, const TrailHistory &history) {
 				const auto first = static_cast<uint32_t>(buffer->Vertices.size());
-				BuildTrail(trail, history, eye, buffer->Vertices);
+				const bool recording = trail.Enabled || EffectLevel(effects, entity) > 0.0f;
+				BuildTrail(store, trail, history, recording, eye, buffer->Vertices);
 
 				RibbonRun run;
 				run.First = first;
