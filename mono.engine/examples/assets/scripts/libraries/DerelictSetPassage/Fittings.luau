@@ -256,9 +256,17 @@ local function hatch(batch: Batch, pins: Pins)
 	Shape.Cylinder(batch, "Metal", hub * CFrame.new(0, 0, 0.068) * CFrame.Angles(math.pi / 2, 0, 0), 0.036, 0.034, { Bevel = 0.006 })
 	Shell.Handle(batch, face.At(0.26, leaf.Height * 0.79, 0), face.At(0.26, leaf.Height * 0.36, 0), 0.095)
 	Mark.Label(batch, face, leaf.Width * 0.58, leaf.Height * 0.83, "KR-209", { Height = 0.052, Plate = "Black" })
-	Mark.Label(batch, face, leaf.Width * 0.6, leaf.Height * 0.3, "CLOSE SLOWLY", { Height = 0.03, Plate = "Aluminium" })
 	Mark.Arrow(batch, "InkRed", face, leaf.Width * 0.84, leaf.Height * 0.42, 0.11, 0)
-	Mark.Warning(batch, "InkRed", face, leaf.Width * 0.32, leaf.Height * 0.2, 0.12)
+	-- A kick plate, under the dogs too, where the sun of shot 6 falls: white paint there burns out
+	-- below the bag.
+	local kick = Greeble.Part(face, 0.075, 0.18, leaf.Width - 0.075, 0.76)
+	Kit.Piece(batch)
+	Forms.Leaf(batch, "Sage", kick, 0.008, 0.003, 0.09, function(u: number, y: number): (number, number)
+		return 1.1 * math.exp(-y / 0.12), Forms.Joins(kick.Width, kick.Height, u, y) + math.exp(-y / 0.2)
+	end)
+	local front = Greeble.Part(kick, 0, 0, kick.Width, kick.Height, 0.008)
+	Mark.Label(batch, front, kick.Width * 0.6, kick.Height - 0.1, "CLOSE SLOWLY", { Height = 0.03, Plate = "Black" })
+	Mark.Warning(batch, "InkRed", front, kick.Width * 0.27, kick.Height * 0.42, 0.12)
 	-- What the crew left on it, on the half that the camera sees.
 	for _, sheet in {
 		{ "Tape", 0.86, 1.6, 0.17, -2 }, { "NoteA", 1.17, 1.7, 0.2, 4 }, { "Tag", 1.2, 1.5, 0.13, -1 }, { "Roster", 1.18, 1.22, 0.19, -3 }, { "NoteB", 0.72, 0.86, 0.2, 5 },
