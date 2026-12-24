@@ -15,6 +15,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <string>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.upscalegpu")
@@ -214,6 +216,39 @@ TEST_CASE("a still scene drawn small settles on the large picture", "[render][gp
 		CHECK(errors[2] < 0.6f * errors[0]);
 		CHECK(errors[1] < native);
 	}
+}
+
+// Nothing here moves the clock, so what FSR 2 eases by time stays as it began.
+TEST_CASE("fsr2 that began in the dark settles as it does in the light", "[render][gpu][upscale][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	Dress(stage);
+	const auto lighting = stage.View.Lighting;
+	stage.View.Lighting.Ambient = stage.View.Lighting.OutdoorAmbient = {0.0f, 0.0f, 0.0f};
+	stage.View.Lighting.Direct = {0.0f, 0.0f, 0.0f};
+	stage.Use(Frame("fsr2", 0.5f));
+	for (int frame = 0; frame < 20; ++frame)
+		stage.Draw();
+	const HdrImage dark = stage.Capture("image-export");
+	stage.View.Lighting = lighting;
+	for (int frame = 0; frame < 120; ++frame)
+		stage.Draw();
+	const HdrImage after = stage.Capture("image-export");
+	// The same view under another slot, which has no history.
+	stage.View.Slot += 3;
+	for (int frame = 0; frame < 120; ++frame)
+		stage.Draw();
+	const HdrImage fresh = stage.Capture("image-export");
+	after.Save("upscale-from-dark");
+	fresh.Save("upscale-from-light");
+	REQUIRE(dark.At(WIDTH / 2, HEIGHT - 10).g < 0.05f * fresh.At(WIDTH / 2, HEIGHT - 10).g);
+	size_t darker = 0;
+	for (uint32_t y = 0; y < HEIGHT; ++y)
+		for (uint32_t x = 0; x < WIDTH; ++x)
+			darker += after.At(x, y).g < 0.7f * fresh.At(x, y).g;
+	const float apart = DisplayError(after, fresh);
+	std::printf("fsr2 from the dark: %.4f apart, %zu pixels darker\n", apart, darker);
+	CHECK(darker < 10);
+	CHECK(apart < 0.015f);
 }
 
 TEST_CASE("what a moving thing uncovers is not smeared", "[render][gpu][upscale][.]") {
