@@ -32,6 +32,10 @@ local rad = math.rad
 local RINGS = { 130, -20, -170 }
 -- The torn ends of ring 1, in degrees above the side that looks to +Z.
 local TEAR_HIGH, TEAR_LOW = -20, -80
+-- How far the skin reaches past those ends: metres along the station from the ring's middle, metres
+-- of hull. The upper end lost all of its far side, the lower one is nearly level.
+local BITE_HIGH = { Vector2.new(-13.5, -9), Vector2.new(-6.4, -7.4), Vector2.new(-5.2, -3), Vector2.new(0.6, -1.6), Vector2.new(1.8, 3), Vector2.new(8, 5.4), Vector2.new(13.5, 2.4) }
+local BITE_LOW = { Vector2.new(-13.5, 0.6), Vector2.new(-5, 2.4), Vector2.new(-3.6, -1.4), Vector2.new(5, -2.6), Vector2.new(6.4, 0.8), Vector2.new(13.5, 1.8) }
 
 -- Flights of the tug: the frame of its pilot's hips at both ends. A shot has a cabin of its
 -- own, as one that jumped at the cut would be seen half way for a tick.
@@ -120,9 +124,9 @@ local function rings(parent: Instance, origin: CFrame)
 	local high, low = 180 - TEAR_HIGH, 180 - TEAR_LOW
 	local middle = origin * C(RINGS[1], 0, 0) * Ring.Stand
 	Stock.Put(streets[2], parent, middle * CFrame.Angles(0, 0, rad(180)))
-	Stock.Put(Ring.Broken("TornHigh", 11, 180, high - 180, 1, 15, wear), parent, middle)
+	Stock.Put(Ring.Broken("TornHigh", 11, 180, high - 180, 1, BITE_HIGH, false, wear), parent, middle)
 	task.wait()
-	Stock.Put(Ring.Broken("TornLow", 12, low, 270 - low, -1, 0, wear), parent, middle)
+	Stock.Put(Ring.Broken("TornLow", 12, low, 270 - low, -1, BITE_LOW, true, wear), parent, middle)
 	Stock.Put(Ring.Strands("Strands", high, low), parent, middle)
 	task.wait()
 
@@ -137,6 +141,13 @@ local function rings(parent: Instance, origin: CFrame)
 	end
 	for kind = 1, 3 do
 		local scrap = Ring.Scrap("Scrap" .. kind, 20 + kind, 1.4 + kind * 1.1, wear)
+		-- Small pieces hang close to both wounds.
+		for piece = 1, 4 do
+			local angle = if piece % 2 == 0 then TEAR_LOW + random:NextNumber(3, 11) else TEAR_HIGH - random:NextNumber(-5, 9)
+			local at = Ring.Out(angle) * random:NextNumber(57, 71) + v3(RINGS[1] + random:NextNumber(-15, 8), 0, 0)
+			local frame = C(at) * CFrame.Angles(random:NextNumber(0, 6), random:NextNumber(0, 6), 0)
+			table.insert(movers, { Parts = Stock.Put(scrap, parent, origin * frame, random:NextNumber(0.12, 0.34)), At = frame, Axis = way(), Turn = random:NextNumber(-0.12, 0.12), Drift = way() * 0.06 })
+		end
 		for _ = 1, 5 do
 			local angle = random:NextNumber(TEAR_LOW - 4, TEAR_HIGH + 6)
 			local at = Ring.Out(angle) * random:NextNumber(58, 76) + v3(RINGS[1] + random:NextNumber(-20, 18), 0, 0)
@@ -264,6 +275,9 @@ local function fleet(parent: Instance, origin: CFrame)
 	end, { Detail = 0.25, Seed = 90 })
 	Stock.Put(ship, parent, origin * C(-2550, 900, -2250) * CFrame.Angles(0, rad(74), rad(4)))
 	Stock.Put(ship, parent, origin * C(-2900, 260, -2500) * CFrame.Angles(rad(8), rad(64), 0), 0.9)
+	-- The two that shot 3 sees left of the far ring, above the edge of the planet.
+	Stock.Put(ship, parent, origin * C(-4905, 332, -922) * CFrame.Angles(rad(-6), rad(28), rad(5)), 0.55)
+	Stock.Put(ship, parent, origin * C(-5653, -471, -1207) * CFrame.Angles(rad(4), rad(20), rad(-3)), 0.55)
 end
 
 -- The lamps of the port: what lights the tunnel, and slides over the cabin. Only the shots that
