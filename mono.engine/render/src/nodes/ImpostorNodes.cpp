@@ -37,6 +37,59 @@ namespace engine::render {
 		return true;
 	}
 
+	PartPictureLook ViewRecording::PartPictureLookOf(
+		const glm::mat4 &viewProjection,
+		const core::Vector3 &eye,
+		float scale,
+		uint32_t height,
+		std::span<const uint8_t> drawn
+	) const {
+		return {
+			.Used = true,
+			.ViewProjection = viewProjection,
+			.Eye =
+				{.Position = eye,
+				 .Focal = 0.5f * float(height) * std::abs(scale),
+				 .Flat = ImpostorEye(viewProjection).w == 0.0f},
+			.Drawn = drawn,
+		};
+	}
+
+	void ViewRecording::PreparePartPictures(std::span<const PartPictureLook> looks) {
+		if (State->PartImpostorDraws == nullptr || !GraphEnabled(core::Name("impostors")) ||
+			!Input.Source->ObjectLabels.empty())
+			return;
+		State->PartImpostorDraws->SelectPictures(
+			*State, Live.Command, *Input.Source, Prepared.SceneReflected, looks
+		);
+	}
+
+	void ViewRecording::HidePartPicture(size_t picture, std::vector<uint8_t> &mask) const {
+		if (State->PartImpostorDraws != nullptr)
+			State->PartImpostorDraws->Hide(picture, Prepared.SceneReflected, mask);
+	}
+
+	void ViewRecording::DrawPartPicture(
+		SDL_GPURenderPass *pass, size_t picture, const LightingUniforms &lighting, const FrameUniforms &frame
+	) {
+		PartImpostors *const parts = State->PartImpostorDraws.get();
+		if (parts == nullptr || !parts->DrawsPicture(picture)) return;
+		const TargetFormats formats = State->ActiveFormats;
+		Result.DrawCalls += parts->DrawPicture(
+			*State,
+			Live.Command,
+			pass,
+			picture,
+			frame.ViewProjection,
+			LightForwardPicture(frame.ViewProjection, lighting),
+			formats
+		);
+		Result.Triangles += uint64_t(parts->ShownInPicture(picture)) * 2;
+		State->ActivePipeline = {};
+		PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr, formats);
+		SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
+	}
+
 	bool ViewRecording::ImpostorsIdle() const {
 		return State->Impostors == nullptr ||
 			   (!State->Impostors->Pending() &&

@@ -211,8 +211,8 @@ bare tree, keeps its last mesh. In the sun's middle and far maps it may still ca
 the shade of its impostor. See [Impostors](IMPOSTORS.md#shade-alone).
 
 Mirrors, surface cameras, flat doorways and the pictures inside a wormhole's
-mouth show plants too, culled and levelled for their own eye and lit like the
-parts beside them. That costs one more cull and one more set of draws a picture,
+mouth show plants too, culled and levelled for their own eye, down to the impostor, and
+lit like the parts beside them. That costs one more cull and one more set of draws a picture,
 and only in a frame that redraws the picture. A mirror whose plants move in the
 wind is redrawn every frame.
 

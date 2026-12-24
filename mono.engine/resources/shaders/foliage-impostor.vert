@@ -44,5 +44,5 @@ void main() {
 	vec3 sway = vec3(FoliageOwnSway(kind, root, still, scale, 0.0).x, 0.0, 0.0);
 	vec3 world = FoliageLean(kind, sway, root, still, scale, wind.x, wind.y, frame.Wind, frame.Clock);
 	outLean = world - still;
-	gl_Position = frame.ViewProjection * vec4(world, 1.0);
+	gl_Position = ProjectImpostor(frame.ViewProjection, world);
 }

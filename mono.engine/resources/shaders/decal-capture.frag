@@ -73,7 +73,7 @@ void main() {
 	float roughness = mix(0.65, paint.Roughness, row.Emission.w);
 	float metalness = mix(0.0, paint.Metalness, row.Emission.w);
 	vec3 view = -point / away;
-	vec3 lit = PictureLight(world, normal, surface, view, paint.Colour, roughness, metalness);
+	vec3 lit = PictureLight(world, normal, surface, view, paint.Colour, roughness, metalness, 1.0, 1.0);
 	float fog = PictureFog(away);
 	float cover = paint.Opacity * row.Colour.w;
 	outColour = vec4(

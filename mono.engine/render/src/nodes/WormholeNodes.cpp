@@ -74,6 +74,7 @@
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "impostor/PartImpostors.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "portal/SurfaceCapturePlan.hpp"
 #include "portal/WormholeLens.hpp"
@@ -1117,6 +1118,18 @@ namespace engine::render {
 					return (slot.Slot < cubeFree.size() && cubeFree[slot.Slot] == 0) ||
 						   (doorwayRows && doorway[index][mouth][slot.Slot] != 0);
 				});
+				{
+					std::array<PartPictureLook, CUBE_FACES> looks;
+					for (size_t face = 0; face < CUBE_FACES; ++face)
+						looks[face] = PartPictureLookOf(
+							CubeFaceViewProjection(mouthFrame, CubeFace(face), CUBE_NEAR, farPlane),
+							mouthFrame.Position,
+							1.0f,
+							cube->Face,
+							cubeFree
+						);
+					PreparePartPictures(looks);
+				}
 				if (!Input.Source->Foliage.empty()) {
 					std::array<FoliageLook, CUBE_FACES> looks;
 					for (size_t face = 0; face < CUBE_FACES; ++face)
@@ -1170,14 +1183,16 @@ namespace engine::render {
 						);
 						for (size_t slot = 0; slot < cubeFree.size() && slot < worldMask.size(); ++slot)
 							worldMask[slot] &= cubeFree[slot];
-						State->SecondarySlotMask = worldMask;
-					} else if (!cubeFree.empty()) {
-						State->SecondarySlotMask = cubeFree;
+					} else {
+						worldMask = cubeFree;
 					}
+					HidePartPicture(face, worldMask);
+					State->SecondarySlotMask = worldMask;
 					DrawWorldInto(pass, lighting, 0);
 					State->SecondarySlotMask = {};
 					DrawTerrainPicture(pass, face, lighting, faceFrame);
 					DrawFoliagePicture(pass, face, lighting, faceFrame);
+					DrawPartPicture(pass, face, lighting, faceFrame);
 					if (!PaintCaptureDecals(
 							{.Rows =
 								 {.Depth =
@@ -1408,10 +1423,10 @@ namespace engine::render {
 			const LightingUniforms lighting = LightingAt({.Position = beyond}, 0, 1);
 			const SDL_GPUViewport whole{0, 0, float(output.Width), float(output.Height), 0, 1};
 			const SDL_Rect opening{view.Rect.X, view.Rect.Y, view.Rect.Width, view.Rect.Height};
-			// One pass over the layer: the opaque slots in `mask`, then the
-			// blended rows `blends` keeps, far to near.
+			// One pass over the layer: the opaque slots in `mask`, which loses those
+			// an impostor stands for, then the blended rows `blends` keeps, far to near.
 			const auto draw = [&](const glm::mat4 &viewProjection,
-								  std::span<const uint8_t> mask,
+								  std::vector<uint8_t> &mask,
 								  bool over,
 								  const auto &blends) {
 				if (!OrderCaptureTransparency(
@@ -1426,6 +1441,13 @@ namespace engine::render {
 				std::erase_if(blendOrder, [&](const CaptureBlendSlot &slot) { return !blends(slot); });
 				// Alpha 0 where nothing is drawn: the sky shows there.
 				const SDL_FColor clear{0.0f, 0.0f, 0.0f, 0.0f};
+				if (!over) {
+					const PartPictureLook look = PartPictureLookOf(
+						viewProjection, beyond, Prepared.Matrices.Projection[1][1], output.Height, mask
+					);
+					PreparePartPictures(std::span(&look, 1));
+					HidePartPicture(0, mask);
+				}
 				if (!over && !Input.Source->Foliage.empty()) {
 					const FoliageLook look = FoliagePictureLook(
 						viewProjection, beyond, Prepared.Matrices.Projection[1][1], output.Height
@@ -1458,6 +1480,7 @@ namespace engine::render {
 				if (!over) {
 					DrawTerrainPicture(pass, 0, lighting, camera);
 					DrawFoliagePicture(pass, 0, lighting, camera);
+					DrawPartPicture(pass, 0, lighting, camera);
 					DrawWaterPicture(pass, camera, lighting, environment, output.Height);
 				}
 				drawBlended(pass, camera, lighting);
@@ -1832,6 +1855,12 @@ namespace engine::render {
 		Count(RenderCounter::WormholeMouths, drawCount);
 		Count(RenderCounter::WormholeLensPixels, lensPixels);
 		StageHistoryWrites(context, Live.Command);
+		// An atlas that only a mouth or a doorway wants was asked for after the impostors'
+		// own node, and has to be worked on in the frame that asks. It works once a frame.
+		if (State->Impostors != nullptr && GraphEnabled(core::Name("impostors"))) {
+			State->Impostors->Step(*State, Live.Command);
+			State->ActivePipeline = {};
+		}
 		return true;
 	}
 }

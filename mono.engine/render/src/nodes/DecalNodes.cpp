@@ -556,10 +556,22 @@ namespace engine::render {
 				 .CloudShadow = clouds != nullptr ? *clouds : WeatherShadowLightingUniforms{}},
 			.Lights = &Prepared.SceneLights,
 			.Shadow = {shadow.Texture, shadow.Sampler},
-			.Clouds = {
-				clouds != nullptr ? weather->Shadows.Texture : State->FallbackTexture, State->WeatherSampler
+			.Clouds =
+				{clouds != nullptr ? weather->Shadows.Texture : State->FallbackTexture,
+				 State->WeatherSampler},
+			.WideSun = {
+				State->BeamTexture != nullptr ? State->BeamTexture : State->FallbackTexture, shadow.Sampler
 			},
 		};
+	}
+
+	PictureLighting ViewRecording::LightForwardPicture(
+		const glm::mat4 &viewProjection, const LightingUniforms &lighting
+	) const {
+		ForwardPicture picture;
+		picture.Rows.ViewProjection = viewProjection;
+		picture.Viewer.Position = {lighting.Eye.x, lighting.Eye.y, lighting.Eye.z};
+		return LightForwardPicture(picture, lighting);
 	}
 
 	bool ViewRecording::PaintCaptureDecals(
