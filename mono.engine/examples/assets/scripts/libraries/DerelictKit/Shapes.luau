@@ -63,9 +63,12 @@ function Shapes.BevelledOutline(points: { Vector2 }, bevel: number, closed: bool
 		local cut = math.min(bevel, long * 0.45)
 		local first = if closed or index > 1 then cut else 0
 		local last = if closed or index < count - 1 then cut else 0
-		put(first, if first > 0 then 1 else 0)
-		-- The worn band beside a bevel is three times as wide as it.
-		if long > cut * 9 then
+		-- The worn band beside a bevel is three times as wide as it. A side too narrow for two
+		-- bands is all edge, and wears less, or it would lose its paint from end to end.
+		local wide = long > cut * 9
+		local worn = if wide then 1 else 0.8
+		put(first, if first > 0 then worn else 0)
+		if wide then
 			if first > 0 then
 				put(cut * 4, 0)
 			end
@@ -73,7 +76,7 @@ function Shapes.BevelledOutline(points: { Vector2 }, bevel: number, closed: bool
 				put(long - cut * 4, 0)
 			end
 		end
-		put(long - last, if last > 0 then 1 else 0)
+		put(long - last, if last > 0 then worn else 0)
 	end
 	return outline
 end

@@ -75,10 +75,14 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	albedo *= 0.94 + 0.12 * piece.x;
 	rough = clamp(rough + (close.g - 0.5) * 0.18 + stain * dirt * 0.14, 0.05, 1.0);
 
-	// Paint leaves an edge in flakes.
+	// Paint leaves an edge in flakes, many where the piece was knocked and next to none between.
 	float flake = texture(grime, metres / 0.9 + shift).g * 0.7 + close.g * 0.3;
-	float gone = smoothstep(1.0 - chip * 0.85, 1.08 - chip * 0.85, piece.y * (0.1 + flake * 0.95));
+	float knocked = smoothstep(0.42, 0.72, texture(grime, metres / 1.9 + shift.yx).r);
+	float reach = chip * (0.4 + 0.45 * knocked) * 0.85;
+	float gone = smoothstep(1.0 - reach, 1.08 - reach, piece.y * (0.1 + flake * 0.95));
 	albedo = mix(albedo, bare * (0.7 + 0.6 * flake), gone);
+	// Rust creeps under the rim of what is left.
+	albedo = mix(albedo, vec3(0.15, 0.07, 0.035), gone * (1.0 - gone) * 2.4);
 	// Not all metal: a bare edge in a dark room would be a black one.
 	metal = mix(metal, 0.45, gone);
 	rough = mix(rough, 0.32 + 0.3 * flake, gone);

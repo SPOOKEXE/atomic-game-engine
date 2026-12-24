@@ -133,6 +133,48 @@ local function room(batch: Batch)
 			Shape.Collar(batch, "Aluminium", v(-0.5 + step * 0.6 + index * 0.03, y, BACK + 0.12), Vector3.xAxis, radius * 1.05, 0.035)
 		end
 	end
+	-- High up a black and a copper pipe run along the back wall, turn the corner and cross the
+	-- end wall over the porthole. Bolted posts and a rail carry them.
+	for index, pipe in { { "Black", 1.96, 0.026 }, { "Copper", 2.035, 0.02 } } do
+		local y, radius = pipe[2] :: number, pipe[3] :: number
+		local out = 0.1
+		Kit.Piece(batch)
+		Shape.Pipe(batch, pipe[1] :: string, { v(LEFT, y, BACK + out), v(RIGHT - out, y, BACK + out), v(RIGHT - out, y, 1.76) }, radius, { Sides = 18, Bend = 0.09 })
+		for step = 0, 3 do
+			Shape.Collar(batch, "Aluminium", v(-0.75 + step * 0.62 + index * 0.05, y, BACK + out), Vector3.xAxis, radius * 1.25, 0.045)
+			Shape.Collar(batch, "Aluminium", v(RIGHT - out, y, -0.78 + step * 0.52 + index * 0.05), Vector3.zAxis, radius * 1.25, 0.045)
+		end
+	end
+	rail(batch, ENDWALL, -0.95, 1.6, 1.915)
+	-- A louvred air unit on the wall beside the visor of shot 13, between two posts.
+	Kit.Piece(batch)
+	local unit = Shape.FlatPatch(backWall * at(-0.63, 1.5, 0), 0.5, 0.62)
+	Shape.Plate(batch, "Sage", unit, 0, 0, unit.Width, unit.Height, 0.035, 0.008)
+	Kit.Greeble.Vent(batch, "Sage", Kit.Greeble.Part(unit, 0.04, 0.05, 0.46, 0.42, 0.035), 0.022)
+	Mark.Label(batch, Kit.Greeble.Part(unit, 0, 0, unit.Width, unit.Height, 0.035), 0.3, 0.52, "AIR B1", { Height = 0.04, Plate = "Black" })
+	for _, u in { 0.03, 0.47 } do
+		for _, w in { 0.03, 0.59 } do
+			Shape.Screw(batch, "Metal", unit.At(u, w, 0.035), 0.009)
+		end
+	end
+	post(batch, backWall, -0.93, BENCH)
+	-- The strip between porthole and rack: a conduit with its boxes.
+	Kit.Piece(batch)
+	Shape.Pipe(batch, "Aluminium", { ENDWALL:PointToWorldSpace(v(0.055, 1.02, 0.035)), ENDWALL:PointToWorldSpace(v(0.055, 1.9, 0.035)) }, 0.011, { Sides = 12, Caps = false })
+	for _, y in { 1.16, 1.78 } do
+		Shape.Box(batch, "Black", ENDWALL * at(0.055, y, 0.035), v(0.055, 0.08, 0.05), 0.006)
+	end
+	-- Under the rack: a fuse box, a small vent, and the cables between them.
+	Kit.Piece(batch)
+	local low = Shape.FlatPatch(ENDWALL * at(0.38, 1.0, 0.01), 0.66, 0.2)
+	Shape.Plate(batch, "Black", low, 0.02, 0.02, 0.25, 0.19, 0.05, 0.006)
+	for index = 0, 3 do
+		Shape.Box(batch, if index == 1 then "Red" else "Aluminium", low.At(0.06 + index * 0.05, 0.12, 0.056), v(0.022, 0.05, 0.02), 0.003)
+	end
+	Kit.Greeble.Vent(batch, "Aluminium", Kit.Greeble.Part(low, 0.4, 0.02, 0.64, 0.19), 0.03)
+	for index = 0, 2 do
+		Shape.Cable(batch, if index == 1 then "Red" else "Rubber", { low.At(0.25, 0.05 + index * 0.04, 0.02).Position, low.At(0.32, 0.03 + index * 0.05, 0.035).Position, low.At(0.4, 0.06 + index * 0.04, 0.02).Position }, 0.006)
+	end
 	boards(batch, FRONT, -RIGHT, -0.3, 0, TOP)
 	post(batch, FRONT, -1.28, 0)
 	rail(batch, FRONT, -1.24, -0.32, 1.3)
@@ -474,7 +516,7 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 	table.insert(jobs, function()
 		robot = Robot.Build(model, origin * Shop.RobotAt)
 	end)
-	Forms.Together(jobs)
+	Kit.Together(jobs)
 	return { Robot = assert(robot), Lamp = lights[1] :: PointLight, Glass = assert(bulb), Lights = lights }
 end
 
