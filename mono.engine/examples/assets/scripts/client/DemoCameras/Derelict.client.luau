@@ -103,7 +103,7 @@ local function lettering(name: string, attribute: string, y: number, height: num
 	return label
 end
 local title = lettering("Title", "TitleText", 0.49, 0.12, "  ", Color3.fromRGB(226, 228, 230))
-local line = lettering("Line", "LineText", 0.59, 0.05, " ", Color3.fromRGB(214, 126, 48))
+local line = lettering("Line", "LineText", 0.58, 0.05, " ", Color3.fromRGB(214, 126, 48))
 overlay.Parent = playerGui
 
 local wanted = script:GetAttribute("Bars")

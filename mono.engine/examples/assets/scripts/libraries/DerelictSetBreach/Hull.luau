@@ -794,6 +794,16 @@ local function nearWreck(batch: Batch)
 			v(2.5, 0.1 + random:NextNumber(-0.3, 0.3), -2.7) + off * 5,
 		}, random:NextNumber(0.007, 0.013))
 	end
+	-- A rail that runs from beside the lens to where it was torn off, on one post.
+	Kit.Piece(batch)
+	Shape.Pipe(batch, "Yellow", { v(1.12, 1.03, -0.1), v(1.44, 1.03, -1.5), v(1.52, 1.05, -1.82), v(1.49, 1.17, -2.02) }, 0.026, { Bend = 0.1 })
+	Forms.Shard(batch, "Metal", "Burnt", at(1.485, 1.185, -2.03) * turned(0.4, 0.3, 0.5), 0.1, 0.05, 0.003)
+	Shape.Pipe(batch, "Yellow", { v(1.41, 0, -1.37), v(1.41, 1.03, -1.37) }, 0.022)
+	Shape.Box(batch, "Metal", at(1.41, 0.008, -1.37), v(0.14, 0.016, 0.14), 0.004)
+	for index = 1, 9 do
+		local t = 0.25 + index * 0.08
+		Forms.Chip(batch, if index % 3 == 0 then "Burnt" else "Metal", v(1.12, 1.03, -0.1):Lerp(v(1.44, 1.03, -1.5), t), v(-0.223, 0, 0.975), v(-0.8, random:NextNumber(-0.2, 1.2), -0.18).Unit, 0.0265, random:NextNumber(0.04, 0.14), random:NextNumber(0.4, 1.1))
+	end
 	Forms.Wires(batch, "Rubber", v(0.72, 1.0, -2.02), v(0.2, 1, -0.4), 0.45, 0.8, 5, 0.004, "Copper")
 	Forms.Crumple(batch, "Foil", at(2.45, -0.05, -3.9) * turned(0, 1.2, 0.3), 0.32, 0.3, 0.05)
 end
