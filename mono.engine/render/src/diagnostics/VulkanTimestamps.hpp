@@ -83,6 +83,9 @@ namespace engine::render {
 		uint32_t Capacities[SLOTS]{};
 		// Capacity the slot's pool is remade at on its next `Begin`.
 		uint32_t Wanted[SLOTS]{};
+		// The first tick `Collect` last read from the slot's pool. Until the device has
+		// run the next command's reset, the pool still answers with those.
+		uint64_t LastTicks[SLOTS]{};
 		double Period = 0.0;
 		uint64_t TimestampMask = ~uint64_t{0};
 		uint32_t Queue = 0;

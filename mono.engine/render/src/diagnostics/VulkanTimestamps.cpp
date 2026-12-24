@@ -262,6 +262,7 @@ namespace engine::render {
 		Pools[slot] = pool;
 		Capacities[slot] = capacity;
 		Wanted[slot] = capacity;
+		LastTicks[slot] = 0;
 		return true;
 	}
 
@@ -285,6 +286,8 @@ namespace engine::render {
 		if (status != VK_SUCCESS) {
 			return false;
 		}
+		if (wanted > 0 && ticks[0] == LastTicks[slot]) return false;
+		LastTicks[slot] = ticks[0];
 		const uint64_t first = ticks[0] & TimestampMask;
 		for (uint32_t index = 0; index < wanted; index++) {
 			const uint64_t elapsed = (ticks[index] - first) & TimestampMask;

@@ -4,6 +4,7 @@
 
 #include "../StageFixture.hpp"
 #include "raytrace/PathTracer.hpp"
+#include "raytrace/ReferencePicture.hpp"
 
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
@@ -48,6 +49,16 @@ namespace {
 		ReferenceState State() const {
 			return ReferenceStateOf(Fixture.Render, View.Slot, NODE);
 		}
+		// Draws until the picture is done, and returns how many frames that took.
+		int Finish(int most = 5000) {
+			int frames = 0;
+			do
+				Draw();
+			while (State().Phase != ReferencePhase::Converged && ++frames < most);
+			INFO("phase " << int(State().Phase) << " with " << State().Samples << " samples");
+			REQUIRE(State().Phase == ReferencePhase::Converged);
+			return frames;
+		}
 	};
 }
 
@@ -66,10 +77,10 @@ TEST_CASE("the reference node builds the same picture a frame at a time", "[rend
 		"set \"noise-target\" \"0\"\nset \"sample-target\" \"64\"\n"
 	);
 	stage.Draw();
-	CHECK(stage.State().Samples == 3);
+	CHECK(stage.State().Samples < 3);
+	CHECK(stage.State().Tiles > 0);
 	CHECK(stage.State().Phase == ReferencePhase::Accumulating);
-	for (int frame = 0; frame < 40; ++frame)
-		stage.Draw();
+	stage.Finish();
 	const ReferenceState done = stage.State();
 	CHECK(done.Samples == 64);
 	CHECK(done.Phase == ReferencePhase::Converged);
@@ -95,7 +106,8 @@ TEST_CASE("the reference node builds the same picture a frame at a time", "[rend
 	// A move starts it again.
 	stage.Rows[1].Frame.Position.X = 1.0f;
 	stage.Draw();
-	CHECK(stage.State().Samples == 3);
+	CHECK(stage.State().Samples <= 3);
+	CHECK(stage.State().Phase == ReferencePhase::Accumulating);
 	CHECK(stage.State().Restarts == 1);
 
 	// Stopping by noise ends at the same count however the frames fell.
@@ -107,8 +119,7 @@ TEST_CASE("the reference node builds the same picture a frame at a time", "[rend
 			"\"\nset \"max-bounces\" \"4\"\nset \"noise-target\" \"0.003\"\n"
 		);
 		stage.View.Slot = 1 + run;
-		for (int frame = 0; frame < 5000 && stage.State().Phase != ReferencePhase::Converged; ++frame)
-			stage.Draw();
+		stage.Finish();
 		const ReferenceState settled = stage.State();
 		REQUIRE(settled.Phase == ReferencePhase::Converged);
 		CHECK(settled.Noise <= 0.003f);
@@ -120,6 +131,130 @@ TEST_CASE("the reference node builds the same picture a frame at a time", "[rend
 	CHECK(ends[0] == ends[1]);
 	CHECK(noises[0] == noises[1]);
 	CHECK(ends[0] > 16);
+}
+
+// A budget of a thousandth of a millisecond keeps a frame to the fewest tiles there are,
+// and one of fifteen lets it take several samples at once.
+TEST_CASE("a reference drawn in small pieces is the same picture", "[render][gpu][raytrace][.]") {
+	ReferenceStage stage;
+	stage.View.Lighting.Ambient = {0.3f, 0.3f, 0.4f};
+	stage.View.Lighting.Direct = {1, 1, 1};
+	stage.View.Lighting.Direction = {0.4f, -0.8f, -0.4f};
+	stage.Add({0, -1, -4}, UPWARDS, {10, 10}, {0.8f, 0.8f, 0.8f});
+	stage.Add({1.5f, 0, -5}, glm::quat(1, 0, 0, 0), {2, 2}, {0.9f, 0.1f, 0.1f});
+	const std::string common = "set \"samples-per-frame\" \"3\"\nset \"max-bounces\" \"3\"\n"
+							   "set \"noise-target\" \"0\"\nset \"sample-target\" \"6\"\n";
+	stage.Use(common + "set \"most-milliseconds\" \"15\"\n");
+	const int few = stage.Finish();
+	CHECK(stage.State().Samples == 6);
+	const HdrImage whole = stage.Capture("reference-export");
+
+	stage.View.Slot = 1;
+	stage.Use(common + "set \"most-milliseconds\" \"0.001\"\n");
+	stage.Draw();
+	// The first piece of any picture is a single tile, of the 36 there are.
+	CHECK(stage.State().Samples == 0);
+	CHECK(stage.State().Tiles == 1);
+	const HdrImage begun = stage.Capture("reference-export");
+	uint32_t dark = 0, apart = 0;
+	for (uint32_t y = 0; y < EXTENT; ++y)
+		for (uint32_t x = 0; x < EXTENT; ++x)
+			dark += glm::length(begun.At(x, y)) == 0.0f ? 1 : 0;
+	// What has no sample yet is black.
+	CHECK(dark >= EXTENT * EXTENT - 4 * 64);
+	CHECK(dark < EXTENT * EXTENT);
+	const int many = stage.Finish();
+	INFO(few << " frames, and " << many << " in small pieces");
+	CHECK(many > 100);
+	CHECK(many > 4 * few);
+	CHECK(stage.State().Samples == 6);
+	CHECK(stage.State().Tiles == 0);
+	const HdrImage pieces = stage.Capture("reference-export");
+	REQUIRE(pieces.Pixels.size() == whole.Pixels.size());
+	for (size_t index = 0; index < whole.Pixels.size(); ++index)
+		apart += pieces.Pixels[index] == whole.Pixels[index] ? 0 : 1;
+	CHECK(apart == 0);
+
+	// `TraceReference` waits, and not longer at a time.
+	std::vector<float> slow, fast;
+	stage.View.Slot = 3;
+	ReferenceSettings settings{.Bounces = 3, .NoiseTarget = 0, .MostMilliseconds = 0.01f};
+	REQUIRE(TraceReference(stage.Fixture.Render, stage.View, 4, slow, settings));
+	stage.View.Slot = 4;
+	settings.MostMilliseconds = 15.0f;
+	REQUIRE(TraceReference(stage.Fixture.Render, stage.View, 4, fast, settings));
+	CHECK(slow == fast);
+}
+
+// Fed with times, since a scene that makes the brake grip would freeze the desktop.
+TEST_CASE("a reference gives up after one piece no smaller one can shorten", "[render][raytrace]") {
+	constexpr double MOST = 4.0;
+	{
+		INFO("the first tile of a scene no ray gets through in time");
+		TraceRate rate;
+		CHECK(rate.Tiles == 1);
+		CHECK(rate.Ready(0));
+		// Nothing is known yet, so nothing else goes until the first has answered.
+		CHECK_FALSE(rate.Ready(1));
+		rate.Learn(543.0, 1, MOST);
+		CHECK(rate.Stopped);
+		CHECK_FALSE(rate.Ready(0));
+		// For good, wherever the camera goes.
+		rate.Restart();
+		CHECK_FALSE(rate.Ready(0));
+	}
+	{
+		INFO("a scene that turns slow under way");
+		TraceRate rate;
+		for (int piece = 0; piece < 8; ++piece)
+			rate.Learn(0.05, rate.Tiles, MOST);
+		const uint32_t quick = rate.Tiles;
+		CHECK(quick > 10'000);
+		// A larger piece than any so far waits for the last one, and one like it does not.
+		CHECK_FALSE(rate.Ready(1));
+		rate.Learn(3.5, quick, MOST);
+		CHECK(rate.Tiles == quick);
+		CHECK(rate.Ready(3));
+		rate.Learn(180.0, quick, MOST);
+		CHECK_FALSE(rate.Stopped);
+		CHECK(rate.Tiles < quick / 40);
+		CHECK_FALSE(rate.Ready(1));
+		CHECK(rate.Ready(0));
+		// However small, it stays slow: the first single tile is the last piece.
+		int slow = 0;
+		for (; !rate.Stopped && slow < 100; ++slow)
+			rate.Learn(180.0, rate.Tiles, MOST);
+		CHECK(rate.Stopped);
+		CHECK(slow <= 5);
+	}
+	{
+		INFO("another program on the device while one tile was traced");
+		TraceRate rate;
+		rate.Learn(3.0, 1, MOST);
+		rate.Learn(20.0, 1, MOST);
+		CHECK_FALSE(rate.Stopped);
+		CHECK(rate.Tiles == 1);
+		rate.Learn(20.0, 1, MOST);
+		CHECK(rate.Stopped);
+	}
+	// Scenes whose first path takes `first` ms, and every thousand tiles `more`.
+	for (const double first : {0.01, 0.5, 2.7, 6.0})
+		for (const double more : {0.02, 1.0, 40.0, 300.0}) {
+			INFO(first << " ms and " << more << " for each thousand tiles");
+			TraceRate rate;
+			double longest = 0.0, last = 0.0;
+			for (int piece = 0; piece < 60; ++piece) {
+				const uint32_t traced = std::min(rate.Tiles, 14'400u);
+				last = first + more * traced / 1000.0;
+				longest = std::max(longest, last);
+				rate.Learn(last, traced, MOST);
+			}
+			CHECK_FALSE(rate.Stopped);
+			CHECK(longest < TraceRate::BRAKE);
+			// Either the whole picture goes at once, or the time is used.
+			const bool all = rate.Tiles >= 14'400;
+			CHECK((all || last > 0.5 * MOST));
+		}
 }
 
 TEST_CASE("the reference node is lit by the frame's sky", "[render][gpu][raytrace][.]") {
@@ -136,8 +271,7 @@ TEST_CASE("the reference node is lit by the frame's sky", "[render][gpu][raytrac
 		"set \"sample-target\" \"1024\"\n",
 		true
 	);
-	for (int frame = 0; frame < 20; ++frame)
-		stage.Draw();
+	stage.Finish();
 	const ReferenceState state = stage.State();
 	CHECK(state.Phase == ReferencePhase::Converged);
 	CHECK(state.Restarts <= 1);
@@ -201,8 +335,7 @@ TEST_CASE(
 		// Parallel rays from straight ahead would see the floor edge on.
 		if (projection != scene::CameraProjection::Perspective)
 			stage.View.CameraFrame = core::CFrame::LookAt({0, 3, 1}, {0, -0.5f, -4.5f});
-		for (int frame = 0; frame < 8; ++frame)
-			stage.Draw();
+		stage.Finish();
 		const HdrImage reference = stage.Capture("reference-export"), raster = stage.Capture("raster-export");
 		REQUIRE(raster.Width == EXTENT);
 		uint32_t compared = 0, apart = 0;

@@ -10,13 +10,57 @@
 // not depend on how late the device was.
 
 #include "RendererAccess.hpp"
+#include "diagnostics/VulkanTimestamps.hpp"
 #include "raytrace/PathTracer.hpp"
 
 #include <SDL3/SDL_gpu.h>
+#include <glm/vec4.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
+#include <memory>
 
 namespace engine::render {
+	// The block of path-tiles.glsl. See there for the order.
+	struct PathTiles {
+		static constexpr uint32_t SIZE = 8, ACROSS = 256;
+		uint32_t Across = 0, All = 0, Step = 1, Unused = 0;
+		uint32_t First = 0, Count = 0, Ahead = 0, Unused2 = 0;
+
+		// The order of a picture of this size.
+		static PathTiles Of(uint32_t width, uint32_t height);
+	};
+	static_assert(sizeof(PathTiles) == 32);
+
+	// How many tiles the next piece of a picture may trace, found by trying, and the brake
+	// on a scene that no piece is small enough for.
+	//
+	// It starts with one tile and grows while pieces are short. A few tiles take as long as
+	// their longest path while the rest of the device idles, so their time says nothing
+	// about many, and twice as many may take no longer.
+	struct TraceRate {
+		// No piece may hold the device longer: the desktop stands still for that long.
+		static constexpr double BRAKE = 15.0;
+		uint32_t Tiles = 1;
+		// The most tiles that came back in time since the last restart or slow piece.
+		uint32_t Proven = 0;
+		// One tile alone took too long, so the picture is given up.
+		bool Stopped = false;
+
+		void Restart() {
+			Tiles = 1;
+			Proven = 0;
+		}
+		// Whether another piece may go while `waiting` have not told their time. Only a size
+		// that was quick before may, so a slow one is known before the next is asked for.
+		bool Ready(uint32_t waiting) const {
+			return !Stopped && (waiting == 0 || Tiles <= Proven);
+		}
+		// Takes what a piece of `traced` tiles took. `most` is what one should take.
+		void Learn(double milliseconds, uint32_t traced, double most);
+	};
+
 	struct ReferencePicture {
 		ReferenceState Progress;
 		uint32_t Width = 0, Height = 0;
@@ -28,6 +72,19 @@ namespace engine::render {
 		// Everything the picture depends on, and zero before the first.
 		uint64_t Signature = 0;
 		uint64_t LastUsed = 0;
+
+		TraceRate Rate;
+		// What the measured pieces of this picture took, and how many tiles they were.
+		double Spent = 0.0;
+		uint64_t SpentTiles = 0;
+		// What the rate was learned from: where the eye was, which way it looked, and
+		// how much there was to see.
+		glm::vec4 RateEye{0.0f}, RateForward{0.0f};
+		size_t RateInstances = 0;
+		// The device's clock around each piece, and how many tiles that was. Without
+		// timestamps nothing is learned, and every piece is `UNTIMED_TILES`.
+		std::unique_ptr<VulkanTimestamps> Clock;
+		std::array<uint32_t, VulkanTimestamps::SLOTS> Timed{};
 
 		// The measurement under way: written by one frame, copied out by a later
 		// one, and read when its fence is passed.
