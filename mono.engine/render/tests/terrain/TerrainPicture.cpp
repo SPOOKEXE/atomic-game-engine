@@ -11,6 +11,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ProjectedDecals.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/terrain/TerrainView.hpp>
 #include <engine/scene/Registration.hpp>
@@ -24,6 +25,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -47,6 +49,32 @@ namespace {
 			sum += height * std::sin(x * wave + 1.3 * octave) * std::cos(z * wave * 0.93 + 2.1 * octave);
 		return float(sum);
 	}
+
+	// Holds whoever asks for a height while it is shut. It gives up after some seconds, so
+	// a frame that does wait fails the test and does not hang it.
+	struct {
+		std::atomic<bool> Open{true};
+		std::atomic<int> Inside{0};
+	} Gate;
+	float Gated(uint64_t seed, double x, double z) {
+		if (!Gate.Open) {
+			++Gate.Inside;
+			for (int waited = 0; !Gate.Open && waited < 10'000; ++waited)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			Gate.Open = true;
+			--Gate.Inside;
+		}
+		return Rough(seed, x, z);
+	}
+
+	struct Workers {
+		Workers() {
+			parallel::Jobs::Start(4);
+		}
+		~Workers() {
+			parallel::Jobs::Stop();
+		}
+	};
 
 	struct GroundWorld {
 		test::FixtureDevice Device;
@@ -511,6 +539,38 @@ TEST_CASE("a mirror shows the ground behind the camera", "[render][terrain][gpu]
 	CHECK(Count(world.Take("terrain-mirror.bmp"), red) > 2'000);
 }
 
+TEST_CASE("no frame waits for a mesh that is being made when its world is left", "[render][terrain][gpu]") {
+	const Workers workers;
+	GroundWorld world(320, 180);
+	scene::RegisterTerrainGenerator(core::Name("terrain_picture.Gated"), Gated);
+	world.Recipe().Generator = core::Name("terrain_picture.Gated");
+	world.Recipe().VerticalExtent = 600.0f;
+	world.Recipe().Enabled = true;
+	world.Settings().Horizon = 2000.0f;
+	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 700.0f, 0.0f}, {1.0f, 699.5f, 0.0f});
+	Gate.Open = false;
+	for (int frames = 0; Gate.Inside == 0 && frames < 2000; ++frames) {
+		world.Frame();
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	// A task stands in the middle of its mesh, and still does once the world is left.
+	REQUIRE(Gate.Inside > 0);
+	world.Device.Render.ForgetWorld(world.Seen.World, world.Seen.WorldName);
+	CHECK(Gate.Inside > 0);
+	CHECK(world.Drawn().Ending() == 1);
+	for (int frame = 0; frame < 5; ++frame)
+		world.Frame();
+	CHECK(Gate.Inside > 0);
+	// The same world again starts from nothing, and the old one ends by itself.
+	Gate.Open = true;
+	world.Settle();
+	for (int tries = 0; world.Drawn().Ending() != 0 && tries < 2000; ++tries) {
+		world.Frame();
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	CHECK(world.Drawn().Ending() == 0);
+	CHECK(world.Drawn().Counts().Chunks > 20);
+}
 TEST_CASE("a projected decal follows the curve of the ground", "[render][terrain][gpu]") {
 	GroundWorld world(480, 480);
 	REQUIRE(

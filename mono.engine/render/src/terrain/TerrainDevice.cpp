@@ -345,6 +345,11 @@ namespace engine::render {
 			if (arena->Store.Handle != nullptr) gpu::ReleaseBuffer(state.Device, arena->Store.Handle);
 	}
 
+	void TerrainDevice::LetGo(RendererAccess::Impl &state, std::unique_ptr<Held> held) {
+		DropHeld(state, *held);
+		Ends.Start("end terrain", [held = std::move(held)]() mutable { held.reset(); });
+	}
+
 	void TerrainDevice::SendChunks(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, Held &held) {
 		ENGINE_PROFILE_CAT("send terrain chunks", core::ProfileCategory::Render);
 		for (const TerrainChunks::Chunk &chunk : held.Chunks.TakeDropped()) {
@@ -616,6 +621,7 @@ namespace engine::render {
 		++Serial;
 		Last = {};
 		Shown = nullptr;
+		if (Ends.Outstanding() != 0) Ends.Poll();
 		// Quiet frames keep no staging of the last burst.
 		if (Burst != nullptr && Serial - BurstUsed > TERRAIN_KEPT_FRAMES) {
 			gpu::ReleaseTransferBuffer(state.Device, std::exchange(Burst, nullptr));
@@ -629,7 +635,7 @@ namespace engine::render {
 			});
 			std::erase_if(Grounds, [&](auto &entry) {
 				if (entry.second->Seen + TERRAIN_KEPT_FRAMES >= Serial) return false;
-				DropHeld(state, *entry.second);
+				LetGo(state, std::move(entry.second));
 				return true;
 			});
 		}
@@ -789,7 +795,7 @@ namespace engine::render {
 	void TerrainDevice::Forget(RendererAccess::Impl &state, uint64_t world, const core::Name &name) {
 		std::erase_if(Grounds, [&](auto &entry) {
 			if (entry.second->World != world || entry.second->Name != name) return false;
-			DropHeld(state, *entry.second);
+			LetGo(state, std::move(entry.second));
 			return true;
 		});
 		std::erase_if(Covers, [&](auto &entry) {
