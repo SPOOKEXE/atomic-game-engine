@@ -454,7 +454,7 @@ TEST_CASE("rays let go of a world without a wait", "[render][gpu][raytrace][rayg
 	stage.Settle(5);
 	const auto sceneOf = [&]() -> RayScene * {
 		for (const RayTraceState::World &held : state.Rays->Worlds)
-			if (held.Thinned) return held.Scene.get();
+			if (held.Use == RayUse::Light) return held.Scene.get();
 		return nullptr;
 	};
 	REQUIRE(sceneOf() != nullptr);
@@ -589,7 +589,7 @@ TEST_CASE("what smooth ground costs rays", "[.][raygroundcost][gpu]") {
 		spent["gpu all"].push_back(all);
 	};
 	const auto print = [&](const std::string &what) {
-		const RayScene &scene = RaySceneFor(state, stage.View, true);
+		const RayScene &scene = RaySceneFor(state, stage.View, RayUse::Light);
 		const GeometryScene &trees = scene.Geometry;
 		const size_t bytes = trees.Triangles().size() * 48 + trees.Corners().size() * 16 +
 							 trees.MeshNodes().size() * 32 + trees.Instances().size() * 80;
@@ -616,7 +616,7 @@ TEST_CASE("what smooth ground costs rays", "[.][raygroundcost][gpu]") {
 			frame();
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			REQUIRE(++frames < 20'000);
-		} while (!state.Terrain->Counts().Settled || RaySceneFor(state, stage.View, true).Working());
+		} while (!state.Terrain->Counts().Settled || RaySceneFor(state, stage.View, RayUse::Light).Working());
 	};
 	std::array<double, 3> load{};
 	(void)getloadavg(load.data(), int(load.size()));
@@ -709,7 +709,7 @@ TEST_CASE("what smooth ground costs rays", "[.][raygroundcost][gpu]") {
 			frame();
 			std::this_thread::sleep_for(std::chrono::milliseconds(8));
 			if (drawn == 0 && state.Terrain->Counts().Settled) drawn = count;
-			if (traced == 0 && drawn != 0 && !RaySceneFor(state, stage.View, true).Ground.Working())
+			if (traced == 0 && drawn != 0 && !RaySceneFor(state, stage.View, RayUse::Light).Ground.Working())
 				traced = count;
 		}
 		std::printf("one dab: drawn after %d frames, traced after %d\n", drawn, traced);

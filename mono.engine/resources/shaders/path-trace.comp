@@ -9,6 +9,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 
 #define RAY_SCENE_COLOUR 0
 #define RAY_SCENE_BUFFER 3
+#define RAY_PLANTS
 #include "path-common.glsl"
 #include "camera-rays.glsl"
 

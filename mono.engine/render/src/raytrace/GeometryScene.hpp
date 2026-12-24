@@ -80,6 +80,9 @@ namespace engine::render {
 		std::vector<uint32_t> Indices;
 		// The material run of each triangle, or empty for run zero.
 		std::vector<uint32_t> Runs;
+		// One per position, or empty for none: a linear colour, and in w the share of it
+		// that is leaf, which takes the instance's tint and lets light through.
+		std::vector<glm::vec4> Paint;
 	};
 
 	// A mesh placed in the world. A mesh point `p` lands at
@@ -92,6 +95,8 @@ namespace engine::render {
 		// The material of the mesh's run zero; run `n` uses `FirstMaterial + n`.
 		uint32_t FirstMaterial = 0;
 		uint32_t Mask = ray_mask::EVERYTHING;
+		// RGBA8 in linear light, red lowest, for materials that say they are a plant's.
+		uint32_t Tint = 0;
 
 		bool operator==(const GeometryInstance &other) const;
 	};
@@ -175,15 +180,17 @@ namespace engine::render {
 		glm::vec3 B{0.0f};
 		uint32_t Run = 0;
 		glm::vec3 C{0.0f};
-		uint32_t Reserved = 0;
+		// Zero for a mesh without `Paint`, else one more than its leaf in steps of 254.
+		uint32_t Leaf = 0;
 	};
 	static_assert(sizeof(TracedTriangle) == 48);
 
-	// One corner of a triangle: texture coordinate and octahedral normal.
+	// One corner of a triangle: texture coordinate, octahedral normal, and its paint as
+	// three mantissas of nine bits and one exponent.
 	struct TracedCorner {
 		glm::vec2 TexCoord{0.0f};
 		uint32_t Normal = 0;
-		uint32_t Reserved = 0;
+		uint32_t Paint = 0;
 	};
 	static_assert(sizeof(TracedCorner) == 16);
 
@@ -195,7 +202,7 @@ namespace engine::render {
 		uint32_t FirstTriangle = 0;
 		uint32_t FirstMaterial = 0;
 		uint32_t Mask = 0;
-		uint32_t Reserved = 0;
+		uint32_t Tint = 0;
 	};
 	static_assert(sizeof(TracedInstance) == 80);
 	//@}

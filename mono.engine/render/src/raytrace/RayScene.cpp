@@ -299,8 +299,8 @@ namespace engine::render {
 		}
 		if (Thins) {
 			Regrade(state, view, read);
-			SyncPlants(state, view);
 		}
+		if (Thins || PlantEye) SyncPlants(state, view);
 		if (GroundRules) SyncGround(state, view);
 		MissingRows = uint32_t(std::ranges::count_if(Unplaced, [this](uint32_t index) {
 			return !Parts[index].Settled;
@@ -1660,12 +1660,12 @@ namespace engine::render {
 		}
 
 		RayScene &
-		RaySceneOf(RendererAccess::Impl &state, uint64_t id, core::Name name, uint64_t eye, bool thinned) {
+		RaySceneOf(RendererAccess::Impl &state, uint64_t id, core::Name name, uint64_t eye, RayUse use) {
 			constexpr size_t MOST_WORLDS = 4;
 			RayTraceState &rays = RaysOf(state);
 			const uint64_t now = ++rays.Uses;
 			for (RayTraceState::World &world : rays.Worlds)
-				if (world.Id == id && world.Name == name && world.Eye == eye && world.Thinned == thinned) {
+				if (world.Id == id && world.Name == name && world.Eye == eye && world.Use == use) {
 					if (world.Scene->Lost && world.RetryAt == 0) {
 						// What it held goes now; building it all again waits.
 						EndScene(state, std::exchange(world.Scene, std::make_unique<RayScene>()));
@@ -1690,27 +1690,20 @@ namespace engine::render {
 				rays.Worlds.erase(oldest);
 			}
 			rays.Worlds.push_back(
-				{id, eye, now, state.FrameCounter, name, thinned, std::make_unique<RayScene>()}
+				{id, eye, now, state.FrameCounter, name, use, std::make_unique<RayScene>()}
 			);
 			rays.Worlds.back().Scene->Serial = now;
 			return *rays.Worlds.back().Scene;
 		}
 	}
 
-	RayScene &RaySceneFor(RendererAccess::Impl &state, const View &view, bool thinned) {
+	RayScene &RaySceneFor(RendererAccess::Impl &state, const View &view, RayUse use) {
 		const uint64_t eye = view.EyeRig != 0 ? view.EyeRig : view.EyeHiddenRows.empty() ? 0 : ~0ull;
-		return RaySceneOf(state, view.World, view.WorldName, eye, thinned);
+		return RaySceneOf(state, view.World, view.WorldName, eye, use);
 	}
 
 	RayScene &RaySceneFor(RendererAccess::Impl &state, uint64_t world, core::Name name) {
-		return RaySceneOf(state, world, name, 0, false);
-	}
-
-	void RayScene::RestGround() {
-		if (!GroundRules || ++GroundIdle <= RAYS_KEPT_FRAMES) return;
-		Ground.Sync(Geometry, nullptr, {}, *GroundRules, 0, false);
-		GroundHead.reset();
-		GroundRules.reset();
+		return RaySceneOf(state, world, name, 0, RayUse::Measure);
 	}
 
 	void RestRays(RendererAccess::Impl &state) {
@@ -1718,10 +1711,7 @@ namespace engine::render {
 		RayTraceState &rays = *state.Rays;
 		if (rays.Ends.Outstanding() > 0) rays.Ends.Poll();
 		std::erase_if(rays.Worlds, [&](RayTraceState::World &held) {
-			if (!held.Thinned) {
-				held.Scene->RestGround();
-				return false;
-			}
+			if (held.Use == RayUse::Measure) return false;
 			if (held.LastFrame + RAYS_KEPT_FRAMES >= state.FrameCounter) return false;
 			EndScene(state, std::move(held.Scene));
 			return true;

@@ -52,6 +52,9 @@ namespace engine::render {
 		inline constexpr uint32_t HAZE = 64;
 		// Smooth ground, whose layers have the rows after this one.
 		inline constexpr uint32_t LAYERS = 128;
+		// A plant's mesh, whose corners have a colour and whose instances have a tint. Its
+		// transmission is what a leaf scatters out of its far side, not what goes straight on.
+		inline constexpr uint32_t PLANT = 256;
 	}
 
 	// One material run of one look, as `ray-scene.glsl` reads it.
@@ -172,10 +175,18 @@ namespace engine::render {
 		// `Sync` by whoever traces with `ray_mask::GROUND`.
 		void MeetGround(const RayGroundRules &rules) {
 			GroundRules = rules;
-			GroundIdle = 0;
 		}
-		// Called once a frame: lets the ground go once nobody has traced it for a while.
-		void RestGround();
+
+		// Has the scene hold plants leaf by leaf as they stand without wind, whole batches
+		// and the nearest first, from now on. Those past its room or `reach` are the haze a
+		// thinned scene has. Called before each `Sync`.
+		//
+		// @param eye   Where nearest is counted from.
+		// @param reach Metres from there within which plants are held.
+		void GrowPlants(const glm::vec3 &eye, float reach = std::numeric_limits<float>::infinity()) {
+			PlantEye = eye;
+			PlantReach = reach;
+		}
 
 		// Brings the scene up to `view`'s rows and lights.
 		void Sync(RendererAccess::Impl &state, const View &view, const GeometryBudget &budget);
@@ -247,6 +258,9 @@ namespace engine::render {
 		uint32_t LightCount = 0, EmitterCount = 0;
 		// The emitters' area times radiance, summed.
 		float EmitterPower = 0.0f;
+
+		// Plants held leaf by leaf, and those `GrowPlants` asked for that had no room.
+		size_t PlantsGrown = 0, PlantsRefused = 0;
 
 		// The world's smooth ground, and the material row that heads those of its layers,
 		// or nothing in a world without.
@@ -406,7 +420,7 @@ namespace engine::render {
 		// What the list of emissive triangles was, or would be, made of.
 		uint64_t EmitterSignature() const;
 
-		// RayPlants.cpp: a thinned scene's boxes of plants.
+		// RayPlants.cpp: plants as boxes of haze and leaf by leaf.
 		//@{
 		// One plant of scale one: its box, its colour, and the shadow it casts in
 		// square metres, on average over directions.
@@ -418,9 +432,29 @@ namespace engine::render {
 			glm::vec3 Low{0.0f}, High{0.0f}, Colour{0.0f};
 			float Shade = 0.0f;
 		};
+		// One batch: a box of haze and its material row, or an instance for each plant.
 		struct HeldPlants {
 			uint32_t Slot = NO_GEOMETRY, Row = 0;
+			std::vector<uint32_t> Grown;
+			// What `Grown` was made of.
+			uint64_t Stamp = 0;
 			uint64_t LastSeen = 0;
+		};
+		// The finest mesh of a species with its materials.
+		struct PlantModel {
+			uint64_t Revision = 0;
+			uint32_t Mesh = NO_GEOMETRY;
+			uint32_t First = 0, Count = 0;
+			std::vector<int32_t> Layers;
+			// Differs from that of every other model made.
+			uint64_t Serial = 0;
+			uint64_t LastSeen = 0;
+		};
+		// Material rows and layers to give back once `Geometry` has made so many moves.
+		struct FreedPlants {
+			uint32_t First = 0, Count = 0;
+			std::vector<int32_t> Layers;
+			uint64_t Moves = 0;
 		};
 		void SyncPlants(RendererAccess::Impl &state, const View &view);
 		// Changes with a species' mesh and the images on it, and with nothing else.
@@ -429,12 +463,31 @@ namespace engine::render {
 		// Null for a species whose mesh is not here.
 		const PlantLook *
 		PlantOf(RendererAccess::Impl &state, const View &view, const scene::FoliageSpecies &species);
+		// Null for a species whose mesh is not here or found no room.
+		const PlantModel *
+		ModelOf(RendererAccess::Impl &state, const View &view, const scene::FoliageSpecies &species);
+		// Stands every plant of a batch where it is.
+		void Grow(
+			HeldPlants &held,
+			const core::CFrame &field,
+			const scene::FoliageBatch &batch,
+			const PlantModel &model,
+			bool casts
+		);
+		void Fell(HeldPlants &held);
+		void DropHaze(HeldPlants &held);
 		// By mesh and owner.
 		std::map<std::pair<uint32_t, uint32_t>, PlantLook> PlantLooks;
+		// By mesh, owner, cutoff, translucency and roughness.
+		std::map<std::array<uint32_t, 5>, PlantModel> PlantModels;
 		// By field and batch.
 		std::map<std::pair<uint64_t, uint64_t>, HeldPlants> Plants;
-		// Material rows to give back, and the moves `Geometry` must have made first.
-		std::vector<std::pair<uint32_t, uint64_t>> PlantRowsFreed;
+		std::vector<FreedPlants> PlantsFreed;
+		// `GrowPlants`' eye, where it was when batches were last chosen, and how often
+		// that was.
+		std::optional<glm::vec3> PlantEye, PlantsChosenFrom;
+		float PlantReach = 0.0f;
+		uint64_t PlantChoices = 0, PlantSerial = 0;
 		uint32_t PlantBox = NO_GEOMETRY;
 		uint64_t PlantSignature = 1, PlantCount = 0;
 		// What the fields were and the resource epoch when the stamps of their species
@@ -446,8 +499,6 @@ namespace engine::render {
 		void SyncGround(RendererAccess::Impl &state, const View &view);
 		void CoverRayGround(RendererAccess::Impl &state, const View &view, uint32_t head);
 		std::optional<RayGroundRules> GroundRules;
-		// Frames since `MeetGround`.
-		uint32_t GroundIdle = 0;
 		// Kept for the next ground once claimed.
 		std::optional<uint32_t> GroundRows;
 		uint64_t GroundCovered = 0, GroundEpoch = ~0ull;
@@ -593,6 +644,16 @@ namespace engine::render {
 		SDL_GPUFence *Fence = nullptr;
 	};
 
+	// What a scene is for. Each has its own, as each holds other things.
+	enum class RayUse : uint8_t {
+		// Rays that measure and pick: everything as it is, and neither ground nor plants.
+		Measure,
+		// The traced presets: thinned.
+		Light,
+		// The reference picture: everything as it is, with ground and plants.
+		Reference,
+	};
+
 	// Everything rays keep on a renderer.
 	struct RayTraceState {
 		struct World {
@@ -600,7 +661,7 @@ namespace engine::render {
 			// The frame it was last asked for in.
 			uint64_t LastFrame = 0;
 			core::Name Name;
-			bool Thinned = false;
+			RayUse Use = RayUse::Measure;
 			std::unique_ptr<RayScene> Scene;
 			// The use at which a scene the device refused may try again.
 			uint64_t RetryAt = 0;
@@ -608,6 +669,8 @@ namespace engine::render {
 		std::vector<World> Worlds;
 		SurfaceMeans Means;
 		uint64_t Uses = 0;
+		// The log has said that some plants of a reference picture are haze.
+		bool ToldOfHaze = false;
 		// Repeats and blends, for every layer and the sky.
 		SDL_GPUSampler *Sampler = nullptr;
 
@@ -640,15 +703,12 @@ namespace engine::render {
 	// The scene of a view's world, made on first use. An eye that hides its own
 	// body has one of its own. Worlds seen longest ago give theirs up when there
 	// are more than a few.
-	//
-	// @param thinned A scene of its own that may be thinned, rather than the one that
-	//                holds everything as it is.
-	RayScene &RaySceneFor(RendererAccess::Impl &state, const View &view, bool thinned = false);
+	RayScene &RaySceneFor(RendererAccess::Impl &state, const View &view, RayUse use = RayUse::Measure);
 	// The scene of a world as an eye that hides nothing sees it.
 	RayScene &RaySceneFor(RendererAccess::Impl &state, uint64_t world, core::Name name);
 
-	// Called once a frame. Lets go of what no view has traced for a few seconds: the scene
-	// of the traced presets, and the ground in the others.
+	// Called once a frame. Lets go of the scenes that light pictures once no view has traced
+	// them for a few seconds.
 	void RestRays(RendererAccess::Impl &state);
 
 	// Gives back what rays hold of one world, and everything before the device goes.

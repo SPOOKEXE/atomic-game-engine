@@ -137,6 +137,15 @@ namespace engine::render {
 			picture.Progress.Noise = 1.0f;
 		}
 
+		// The scene the picture is traced in, told what to hold.
+		RayScene &SceneOf(RendererAccess::Impl &state, const View &view) {
+			RayScene &scene = RaySceneFor(state, view, RayUse::Reference);
+			scene.MeetGround(REFERENCE_GROUND);
+			const core::Vector3 eye = view.SeenFrom().Position;
+			scene.GrowPlants({eye.X, eye.Y, eye.Z});
+			return scene;
+		}
+
 		// The sample count at which the noise is measured next.
 		uint32_t NextMeasure(const ReferenceState &progress, uint32_t target) {
 			const uint32_t next = progress.NoiseSamples == 0
@@ -236,8 +245,7 @@ namespace engine::render {
 			!LoadPipelines(state, rays) ||
 			!SizePicture(state.Device, picture, uniforms.Size.x, uniforms.Size.y))
 			return false;
-		RayScene &scene = RaySceneFor(state, view);
-		scene.MeetGround(REFERENCE_GROUND);
+		RayScene &scene = SceneOf(state, view);
 		scene.Sync(state, view, {});
 		if (!scene.Upload(state, frame.Command)) return false;
 		scene.AskMeans(state, frame.Command);
@@ -331,8 +339,7 @@ namespace engine::render {
 		if (!DescribeTrace(view, view.Target->Width, view.Target->Height, uniforms) ||
 			!LoadPipelines(*State, rays) || !SizePicture(device, picture, uniforms.Size.x, uniforms.Size.y))
 			return false;
-		RayScene &scene = RaySceneFor(*State, view);
-		scene.MeetGround(REFERENCE_GROUND);
+		RayScene &scene = SceneOf(*State, view);
 		scene.Settle(*State, view);
 
 		const uint32_t bytes = uniforms.Size.x * uniforms.Size.y * 16;

@@ -23,6 +23,9 @@ struct Surface {
 	uint Flags;
 	float MirrorShare;
 	float Away; // how far the ray that found it had come
+#ifdef RAY_PLANTS
+	float Through; // light a leaf scatters out of its far side, for each part off this one
+#endif
 };
 
 void Basis(vec3 n, out vec3 t, out vec3 b) {
@@ -69,6 +72,14 @@ struct Lobes {
 Lobes EvaluateLobes(Surface surface, vec3 view, vec3 light) {
 	Lobes lobes = Lobes(vec3(0.0), vec3(0.0), 0.0, 0.0);
 	float nl = dot(surface.Normal, light), nv = dot(surface.Normal, view);
+#ifdef RAY_PLANTS
+	float behind = surface.Through / (1.0 + surface.Through);
+	if (behind > 0.0 && nl < 0.0 && nv > 0.0 && dot(surface.Facing, light) < 0.0) {
+		lobes.Diffuse = (1.0 - Fresnel(surface, nv)) * surface.Albedo * surface.Through * -nl / PI;
+		lobes.DiffuseDensity = behind * -nl / PI;
+		return lobes;
+	}
+#endif
 	if (nl <= 0.0 || nv <= 0.0 || dot(surface.Facing, light) <= 0.0) return lobes;
 	vec3 h = normalize(view + light);
 	float nh = max(dot(surface.Normal, h), 0.0), vh = max(dot(view, h), 0.0);
@@ -81,6 +92,9 @@ Lobes EvaluateLobes(Surface surface, vec3 view, vec3 light) {
 	lobes.Diffuse = (1.0 - fresnel) * (1.0 - surface.Metal) * surface.Albedo * nl / PI;
 	lobes.SpecularDensity = GgxMasking(nv, surface.Alpha) * distribution / (4.0 * nv);
 	lobes.DiffuseDensity = nl / PI;
+#ifdef RAY_PLANTS
+	lobes.DiffuseDensity *= 1.0 - behind;
+#endif
 	return lobes;
 }
 
@@ -122,6 +136,16 @@ vec3 ScatterLobe(Surface surface, vec3 view, bool specular, vec2 point) {
 
 // A direction to carry on in.
 vec3 Scatter(Surface surface, vec3 view, float lobe, vec2 point) {
+#ifdef RAY_PLANTS
+	float behind = surface.Through / (1.0 + surface.Through);
+	if (behind > 0.0 && lobe >= SpecularChance(surface, dot(surface.Normal, view))) {
+		// One number says which side of the leaf, and then how far round.
+		bool passes = point.x < behind;
+		point.x = passes ? point.x / behind : (point.x - behind) / (1.0 - behind);
+		vec3 direction = ScatterLobe(surface, view, false, point);
+		return passes ? -direction : direction;
+	}
+#endif
 	return ScatterLobe(surface, view, lobe < SpecularChance(surface, dot(surface.Normal, view)), point);
 }
 
@@ -146,5 +170,8 @@ Surface DrawnSurface(vec3 position, vec3 normal, vec3 view, vec3 albedo, vec4 ma
 	surface.Flags = 0u;
 	surface.MirrorShare = 0.0;
 	surface.Away = 0.0;
+#ifdef RAY_PLANTS
+	surface.Through = 0.0;
+#endif
 	return surface;
 }

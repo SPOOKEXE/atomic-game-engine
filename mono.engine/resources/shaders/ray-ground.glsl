@@ -80,5 +80,8 @@ Surface GroundSurface(SceneHit hit, vec3 origin, vec3 direction, vec3 eye) {
 	surface.Emission = vec3(0.0);
 	surface.Passing = 0.0;
 	surface.MirrorShare = 0.0;
+#ifdef RAY_PLANTS
+	surface.Through = 0.0;
+#endif
 	return surface;
 }
