@@ -45,7 +45,7 @@ float Grain(vec2 p, float wide) {
 void Used(vec2 m, float wide, vec4 piece, SurfaceInput i, inout SurfaceOutput s) {
 	float broad = Grain(m * 5.0, wide * 5.0), hand = Grain(m * 23.0, wide * 23.0);
 	float fine = 0.6 * Grain(m * grain, wide * grain) + 0.4 * Grain(m * grain * 3.1, wide * grain * 3.1);
-	vec3 albedo = inColour.rgb * (0.8 + 0.4 * piece.x) * (0.78 + 0.44 * broad);
+	vec3 albedo = inColour.rgb * (0.56 + 0.34 * piece.x) * (0.78 + 0.44 * broad);
 	float rough = 0.58 + 0.2 * (hand - 0.5);
 	// Where palms and sleeves rub, the paint is dark and shines.
 	float oily = smoothstep(0.56, 0.78, broad * 0.7 + hand * 0.3);
@@ -69,7 +69,7 @@ void Used(vec2 m, float wide, vec4 piece, SurfaceInput i, inout SurfaceOutput s)
 	float gone = clamp(max(rubbed * 0.85, chip) + scratch + rivet * 0.45, 0.0, 1.0);
 	// Dust lies on what looks up, dirt in the corners.
 	float dust = smoothstep(0.35, 0.95, i.Normal.y) * (0.25 + 0.75 * hand) * 0.5;
-	albedo = mix(albedo, vec3(0.17, 0.15, 0.125), dust);
+	albedo = mix(albedo, vec3(0.095, 0.09, 0.082), dust);
 	albedo *= (1.0 - 0.6 * piece.z) * (1.0 - 0.75 * joint);
 	albedo = mix(albedo, bare * (0.75 + 0.5 * fine), gone);
 	s.Albedo = albedo;
