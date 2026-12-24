@@ -16,6 +16,7 @@
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/HeapProfile.hpp>
+#include <engine/core/Metrics.hpp>
 
 #include <array>
 #include <chrono>
@@ -25,6 +26,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::core {
@@ -94,7 +96,9 @@ namespace engine::core {
 	// Keeps whole frames, tree and all, and reads one statistic out of them.
 	class FrameWindow {
 	  public:
-		// Copies `frame` in, over the oldest once the window is full.
+		// Copies `frame` in, over the oldest once the window is full. One that drew
+		// nothing is held back and becomes part of the next that did, where equal
+		// spans add up.
 		void Add(const AnalysedFrame &frame);
 
 		// Spans are matched between frames by their path: the parent, then name,
@@ -108,6 +112,7 @@ namespace engine::core {
 		}
 		void Clear() {
 			Held = 0;
+			Building.Clear();
 		}
 
 	  private:
@@ -125,6 +130,8 @@ namespace engine::core {
 		// Names are kept as places in `Text`, so a window can be copied.
 		struct Frame {
 			std::string Text;
+			// Where the rows of each pass begin, whose parents are theirs alone.
+			std::vector<size_t> Passes;
 			std::vector<Row> Rows;
 			std::vector<CountRow> Counts;
 			float Milliseconds = 0.0f;
@@ -132,6 +139,9 @@ namespace engine::core {
 			float UnmarkedMilliseconds = 0.0f;
 			std::array<float, static_cast<size_t>(ProfileCategory::Count)> Categories{};
 			size_t Dropped = 0;
+
+			// Empties it and keeps the buffers.
+			void Clear();
 		};
 		// The frame `back` frames before the newest.
 		const Frame &Back(size_t back) const {
@@ -139,6 +149,8 @@ namespace engine::core {
 		}
 
 		std::array<Frame, FRAME_WINDOW_FRAMES> Ring;
+		// The passes since the last drawn frame.
+		Frame Building;
 		size_t Next = 0;
 		size_t Held = 0;
 	};
@@ -157,14 +169,24 @@ namespace engine::core {
 	class FrameRowWindow {
 	  public:
 		void Add(std::vector<FrameRow> rows);
+		// One frame's drained counters.
+		void Add(std::span<const Counter> counters);
+		// The same for a program that never drains them: what each grew by since
+		// the call before. The first call after a `Clear` adds no frame.
+		void AddTotals(std::span<const Counter> totals);
 		std::vector<FrameRow> Read(FrameStatistic statistic) const;
 		void Clear() {
 			Frames.clear();
+			Totals.clear();
+			HasTotals = false;
 		}
 
 	  private:
 		// Newest first.
 		std::deque<std::vector<FrameRow>> Frames;
+		// What `AddTotals` was last given, by name id.
+		std::unordered_map<uint32_t, Counter> Totals;
+		bool HasTotals = false;
 	};
 
 	// The renderer's own account of what it holds on the device.

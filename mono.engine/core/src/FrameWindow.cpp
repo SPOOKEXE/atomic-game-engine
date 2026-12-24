@@ -110,25 +110,31 @@ namespace engine::core {
 		return sorted[rank - 1];
 	}
 
-	void FrameWindow::Add(const AnalysedFrame &frame) {
-		// Over the frame that falls out, whose buffers a steady program fits.
-		Frame &into = Ring[Next];
-		Next = (Next + 1) % FRAME_WINDOW_FRAMES;
-		Held = std::min(Held + 1, FRAME_WINDOW_FRAMES);
+	void FrameWindow::Frame::Clear() {
+		Text.clear();
+		Passes.clear();
+		Rows.clear();
+		Counts.clear();
+		Milliseconds = 0.0f;
+		IdleMilliseconds = 0.0f;
+		UnmarkedMilliseconds = 0.0f;
+		Categories.fill(0.0f);
+		Dropped = 0;
+	}
 
-		into.Text.clear();
-		into.Rows.clear();
-		into.Counts.clear();
-		into.Categories.fill(0.0f);
+	void FrameWindow::Add(const AnalysedFrame &frame) {
+		Frame &into = Building;
 		const auto keep = [&into](std::string_view name) {
 			const auto at = static_cast<uint32_t>(into.Text.size());
 			into.Text.append(name);
 			return at;
 		};
-		into.Rows.reserve(frame.Spans.size());
+		into.Passes.push_back(into.Rows.size());
+		into.Rows.reserve(into.Rows.size() + frame.Spans.size());
 		for (const FrameSpan &span : frame.Spans) {
 			Row row{span, keep(span.Name), static_cast<uint32_t>(span.Name.size())};
 			row.Span.Name = {};
+			row.Span.StartMilliseconds += into.Milliseconds;
 			into.Rows.push_back(row);
 			// As `FrameGraph::CategoryMilliseconds` counts them.
 			const auto category = static_cast<size_t>(span.Category);
@@ -139,10 +145,18 @@ namespace engine::core {
 			into.Counts.push_back(
 				{count.Category, count.Value, keep(count.Name), static_cast<uint32_t>(count.Name.size())}
 			);
-		into.Milliseconds = frame.Milliseconds;
-		into.IdleMilliseconds = frame.IdleMilliseconds;
-		into.UnmarkedMilliseconds = frame.UnmarkedMilliseconds;
-		into.Dropped = frame.Dropped;
+		into.Milliseconds += frame.Milliseconds;
+		into.IdleMilliseconds += frame.IdleMilliseconds;
+		into.UnmarkedMilliseconds += frame.UnmarkedMilliseconds;
+		into.Dropped += frame.Dropped;
+		// The bound is for a program that never draws again.
+		if (!frame.Drew && into.Rows.size() < FrameGraph::MAXIMUM_SPANS) return;
+
+		// The frame that falls out leaves its buffers to the next one.
+		std::swap(Ring[Next], Building);
+		Building.Clear();
+		Next = (Next + 1) % FRAME_WINDOW_FRAMES;
+		Held = std::min(Held + 1, FRAME_WINDOW_FRAMES);
 	}
 
 	FrameReading FrameWindow::Read(FrameStatistic statistic) const {
@@ -179,13 +193,21 @@ namespace engine::core {
 			const Frame &frame = Back(back);
 			out.Dropped += frame.Dropped;
 			placed.assign(frame.Rows.size(), NO_NODE);
-			lastChild.assign(nodes.size(), NO_NODE);
 			uint32_t lastRoot = NO_NODE;
-			seen.clear();
+			size_t pass = 0;
+			size_t first = 0;
 			for (size_t index = 0; index < frame.Rows.size(); index++) {
+				// Passes that recorded nothing begin where the next one does.
+				for (; pass < frame.Passes.size() && frame.Passes[pass] == index; pass++) {
+					first = index;
+					lastChild.assign(nodes.size(), NO_NODE);
+					lastRoot = NO_NODE;
+					seen.clear();
+				}
 				const Row &row = frame.Rows[index];
+				const size_t parent = first + row.Span.Parent;
 				SpanKey key{
-					.Parent = row.Span.Parent < index ? placed[row.Span.Parent] : NO_NODE,
+					.Parent = parent < index ? placed[parent] : NO_NODE,
 					.Name = std::string_view(frame.Text).substr(row.NameAt, row.NameLength),
 					.Category = row.Span.Category,
 					.Reported = row.Span.Reported,
@@ -197,8 +219,8 @@ namespace engine::core {
 				if (added) {
 					Node node{.Newest = &row.Span, .Name = key.Name, .Parent = key.Parent};
 					node.InNewest = back == 0;
-					uint32_t &first = key.Parent == NO_NODE ? firstRoot : nodes[key.Parent].FirstChild;
-					uint32_t &link = before == NO_NODE ? first : nodes[before].NextSibling;
+					uint32_t &eldest = key.Parent == NO_NODE ? firstRoot : nodes[key.Parent].FirstChild;
+					uint32_t &link = before == NO_NODE ? eldest : nodes[before].NextSibling;
 					node.NextSibling = link;
 					link = id;
 					before = id;
@@ -209,9 +231,9 @@ namespace engine::core {
 				}
 				placed[index] = id;
 				Node &node = nodes[id];
-				node.Busy[back] = std::max(row.Span.Milliseconds - row.Span.IdleMilliseconds, 0.0f);
-				node.Idle[back] = row.Span.IdleMilliseconds;
-				node.Self[back] = row.Span.SelfMilliseconds;
+				node.Busy[back] += std::max(row.Span.Milliseconds - row.Span.IdleMilliseconds, 0.0f);
+				node.Idle[back] += row.Span.IdleMilliseconds;
+				node.Self[back] += row.Span.SelfMilliseconds;
 			}
 		}
 
@@ -244,7 +266,8 @@ namespace engine::core {
 				FrameSpan span = *node.Newest;
 				span.Name = out.Names.emplace_back(node.Name);
 				span.Parent = node.Parent == NO_NODE ? FrameGraph::NO_PARENT : placedAt[node.Parent];
-				if (statistic != FrameStatistic::Raw) {
+				// One pass of one frame is copied as it was.
+				if (statistic != FrameStatistic::Raw || Back(0).Passes.size() > 1) {
 					span.Milliseconds = figures.Busy + figures.Idle;
 					span.IdleMilliseconds = figures.Idle;
 					span.SelfMilliseconds = figures.Self;
@@ -283,7 +306,7 @@ namespace engine::core {
 					return sum.Category == row.Category && sum.Name == name;
 				});
 				if (same == counts.end()) same = counts.insert(counts.end(), CountSum{name, row.Category});
-				same->Values[back] = row.Value;
+				same->Values[back] += row.Value;
 			}
 		}
 		for (const CountSum &sum : counts)
@@ -298,6 +321,36 @@ namespace engine::core {
 	void FrameRowWindow::Add(std::vector<FrameRow> rows) {
 		Frames.push_front(std::move(rows));
 		if (Frames.size() > FRAME_WINDOW_FRAMES) Frames.pop_back();
+	}
+
+	void FrameRowWindow::Add(std::span<const Counter> counters) {
+		std::vector<FrameRow> rows;
+		rows.reserve(counters.size());
+		for (const Counter &counter : counters)
+			rows.push_back(
+				{std::string(counter.Name.Text()),
+				 counter.IsTime ? counter.Value / 1'000'000.0 : counter.Value,
+				 counter.Samples,
+				 counter.IsTime}
+			);
+		Add(std::move(rows));
+	}
+
+	void FrameRowWindow::AddTotals(std::span<const Counter> totals) {
+		std::vector<Counter> grown;
+		for (const Counter &counter : totals) {
+			const auto [last, added] = Totals.try_emplace(counter.Name.Id(), counter);
+			Counter change = counter;
+			// Fewer samples than before means somebody emptied the sink.
+			if (!added && last->second.Samples <= counter.Samples) {
+				change.Value -= last->second.Value;
+				change.Samples -= last->second.Samples;
+			}
+			last->second = counter;
+			if (change.Samples > 0) grown.push_back(change);
+		}
+		if (HasTotals) Add(grown);
+		HasTotals = true;
 	}
 
 	std::vector<FrameRow> FrameRowWindow::Read(FrameStatistic statistic) const {

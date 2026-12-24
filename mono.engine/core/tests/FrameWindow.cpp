@@ -182,6 +182,39 @@ TEST_CASE("Spans of different frames meet by their place in the tree", "[core][f
 	}
 }
 
+TEST_CASE("Passes that drew nothing join the next drawn frame", "[core][framewindow]") {
+	FrameWindow window;
+	const std::array glyphs{FrameCount{"glyphs", ProfileCategory::Interface, 3}};
+	for (int frame = 0; frame < 10; frame++) {
+		for (int pass = 0; pass < 4; pass++) {
+			const std::vector<FrameSpan> spans{Span("poll", ROOT, 0, 1, 0), Span("wait", 0, 1, 1, 1, 1)};
+			window.Add(
+				{.Spans = spans, .Counts = glyphs, .Milliseconds = 1, .IdleMilliseconds = 1, .Drew = false}
+			);
+			CHECK(window.Frames() == static_cast<size_t>(frame));
+		}
+		const std::vector<FrameSpan> drawn{
+			Span("poll", ROOT, 0, 1, 1), Span("tick", ROOT, 0, 2, 2), Span("draw", ROOT, 0, 3, 3)
+		};
+		window.Add(Frame(drawn, 6));
+	}
+	for (const FrameStatistic statistic : STATISTICS) {
+		const FrameReading reading = window.Read(statistic);
+		INFO(GetFrameStatisticName(statistic));
+		CHECK(Order(reading) == "poll .wait tick draw ");
+		CHECK(reading.FrameMilliseconds == 10);
+		CHECK(reading.IdleMilliseconds == 4);
+		CHECK(Find(reading, "poll")->SelfMilliseconds == 1);
+		CHECK(Find(reading, "wait")->IdleMilliseconds == 4);
+		CHECK(reading.Counts.front().Value == 12);
+	}
+	// What waits for a drawn frame goes with the rest.
+	window.Add({.Spans = {}, .Counts = {}, .Milliseconds = 5, .Drew = false});
+	window.Clear();
+	window.Add(Frame({Span("draw", ROOT, 0, 1, 1)}, 1));
+	CHECK(window.Read(FrameStatistic::Raw).FrameMilliseconds == 1);
+}
+
 TEST_CASE("Rows and heap samples are read the same way", "[core][framewindow]") {
 	FrameRowWindow rows;
 	HeapWindow heap;
@@ -221,6 +254,34 @@ TEST_CASE("Rows and heap samples are read the same way", "[core][framewindow]") 
 	// It was there in one of ten samples.
 	CHECK(sampled.Rows[1].InclusiveBytes == 0);
 	CHECK(heap.Read(FrameStatistic::Raw).Totals.LiveBytes == 11000);
+}
+
+TEST_CASE("Counters nobody drains are read as what they grew by", "[core][framewindow]") {
+	const Name draws("test.framewindow.draws");
+	const Name late("test.framewindow.late");
+	const Name spent("test.framewindow.spent");
+	FrameRowWindow rows;
+	std::vector<Counter> totals{{draws, 500, 50, false}};
+	rows.AddTotals(totals);
+	CHECK(rows.Read(FrameStatistic::Raw).empty());
+
+	totals = {{draws, 530, 52, false}, {spent, 4'000'000, 1, true}};
+	rows.AddTotals(totals);
+	std::vector<FrameRow> raw = rows.Read(FrameStatistic::Raw);
+	REQUIRE(raw.size() == 2);
+	CHECK(raw[0].Value == 30);
+	CHECK(raw[0].Samples == 2);
+	CHECK(raw[1].IsTime);
+	CHECK(raw[1].Value == 4);
+
+	// Unchanged ones have no row, and a sink emptied in between starts over.
+	totals = {{draws, 7, 1, false}, {late, 3, 1, false}, {spent, 4'000'000, 1, true}};
+	rows.AddTotals(totals);
+	raw = rows.Read(FrameStatistic::Raw);
+	REQUIRE(raw.size() == 2);
+	CHECK(raw[0].Value == 7);
+	CHECK(raw[1].Name == "test.framewindow.late");
+	CHECK(rows.Read(FrameStatistic::Maximum).front().Value == 30);
 }
 
 TEST_CASE("The graph keeps whole frames only while it is asked to", "[core][framewindow]") {
@@ -282,7 +343,7 @@ TEST_CASE("The report has a section for every statistic", "[core][framewindow]")
 		frames.Add({.Spans = spans, .Counts = counts, .Milliseconds = cost});
 		device.Add(Frame({Span("pass", ROOT, 0, cost / 2, cost / 2)}, cost / 2));
 		systems.Add({{.Name = "move|all", .Value = cost / 4, .IsTime = true}});
-		counters.Add({});
+		counters.Add(std::vector<FrameRow>{});
 		HeapFigures figures;
 		figures.Totals.LiveBytes = int64_t{frame} << 20;
 		figures.Rows.push_back({.Node = 1, .Name = "world", .Depth = 1, .InclusiveBytes = 2048});

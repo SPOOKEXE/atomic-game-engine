@@ -29,6 +29,8 @@ namespace engine::core {
 		// Where the calls that filled it were measured from.
 		uint64_t StartNanoseconds = 0;
 		uint64_t EndNanoseconds = 0;
+		// What `EndFrame` was told.
+		bool Drew = true;
 
 		std::vector<FrameSpan> Spans;
 		std::vector<size_t> Open;
@@ -1139,6 +1141,7 @@ namespace engine::core {
 					.UnmarkedMilliseconds = record.UnmarkedMilliseconds,
 					.Dropped = record.Dropped(),
 					.Hit = record.Hit.has_value() ? &*record.Hit : nullptr,
+					.Drew = record.Drew,
 				};
 			};
 			{
@@ -1228,7 +1231,7 @@ namespace engine::core {
 		return Get().Skipped;
 	}
 
-	void FrameGraph::EndFrame() {
+	void FrameGraph::EndFrame(bool drew) {
 		auto &state = Get();
 		if (!state.Recording.load(std::memory_order_relaxed)) {
 			return;
@@ -1237,6 +1240,7 @@ namespace engine::core {
 
 		FrameRecord &record = *state.Building;
 		record.EndNanoseconds = Clock::Nanoseconds();
+		record.Drew = drew;
 		const float total = MillisecondsBetween(record.StartNanoseconds, record.EndNanoseconds);
 
 		// A scope still open at EndFrame is a missing destructor, or an early
@@ -1372,10 +1376,11 @@ namespace engine::core {
 
 	void FrameGraph::SetRecentKept(bool kept) {
 		State &state = Get();
+		// Only this thread writes it, so asking again every frame takes no lock.
+		if (state.RecentKept == kept) return;
 		// A frame handed over before this call is not part of the window.
 		Flush();
 		const std::lock_guard window(state.WindowGuard);
-		if (state.RecentKept == kept) return;
 		state.RecentKept = kept;
 		state.Recent.Clear();
 	}
