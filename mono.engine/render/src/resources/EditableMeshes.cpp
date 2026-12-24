@@ -2,6 +2,8 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/resources/EditableMeshes.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/meshes/MorphTargets.hpp>
 
@@ -467,6 +469,12 @@ namespace engine::render {
 			// A split collision cell is a piece of its owner's mesh for physics
 			// only: positions and indices, never drawn.
 			if (store.Has<engine::scene::SplitCollisionCell>(entity)) return;
+			// Smooth ground is drawn from its own chunks, and these only stop things. A
+			// table that took them would grow for as long as somebody travels.
+			if (store.Has<engine::scene::TerrainChunk>(entity)) {
+				const auto *visual = store.Get<engine::scene::Visual>(entity);
+				if (visual != nullptr && !visual->Visible) return;
+			}
 			const UploadScope::Revision revision{mesh.Revision, mesh.Packing.Revision};
 			const auto found = uploadedRevisions.find(entity.Id);
 			if (found != uploadedRevisions.end() && found->second == revision) {

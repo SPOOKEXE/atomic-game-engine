@@ -10,6 +10,7 @@
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/testing/Suite.hpp>
@@ -85,6 +86,29 @@ TEST_CASE(
 		CHECK(trianglesFrom(world) > 0);
 		// Another world's view never reaches it, even though the name is the same.
 		CHECK(trianglesFrom(core::Name("editable.other-world")) == 0);
+	}
+
+	// Ground that only stops things takes no room on the device until it is shown.
+	{
+		ecs::Store store("editable.ground");
+		const auto ground = store.CreateInstance(scene::EditableMeshClass(), "ground");
+		REQUIRE(scene::AddVertex(store, ground, {-1, 0, -1}));
+		REQUIRE(scene::AddVertex(store, ground, {1, 0, -1}));
+		REQUIRE(scene::AddVertex(store, ground, {0, 0, 1}));
+		REQUIRE(scene::AddTriangle(store, ground, 0, 2, 1));
+		store.Set(ground, scene::TerrainChunk{});
+		scene::Visual visual;
+		visual.Visible = false;
+		store.Set(ground, visual);
+		const core::Name owner("editable:ground"), name = scene::EditableMeshContentName(store, ground);
+		render::EditableMeshUploader uploader;
+		core::Vector3 extent;
+		CHECK(uploader.Refresh(store, fixture.Render, owner) == 0);
+		CHECK_FALSE(fixture.Render.MeshExtentOf(name, extent, owner));
+		visual.Visible = true;
+		store.Set(ground, visual);
+		CHECK(uploader.Refresh(store, fixture.Render, owner) == 1);
+		CHECK(fixture.Render.MeshExtentOf(name, extent, owner));
 	}
 
 	// Two stores whose entity handles collide upload under their own owners.
