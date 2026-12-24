@@ -88,7 +88,8 @@ plants end, goes on to the horizon. Set `CrownSize` to about the distance betwee
 trees, and the layer is a closed wood of tree tops with dark gaps between them, without
 the bare patches other far layers have. Give it the slopes and heights the plants grow
 at, or it paints a wood where none is. The tops are shading only, so the edge of a hill
-stays smooth. They fade to their mean brightness before one is as small as two pixels.
+stays smooth. They fade to their mean brightness before one is as small as two pixels,
+and close by where the eye looks along the ground and not down on it.
 Stands some hundred metres wide differ in their green and in how dark they are.
 
 ## From a script

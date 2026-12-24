@@ -144,7 +144,10 @@ TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4]) {
 			// the eye. Gone before a crown is as small as two pixels, so none shimmers, and on
 			// ground too steep to stand on.
 			float covers = sqrt(length(cross(placeX, placeY)) * max(facing, 0.0));
-			float crowned = (1.0 - smoothstep(0.2, 0.5, covers / size)) * smoothstep(0.05, 0.12, facing) *
+			// Seen flat, a small bend of the ground tears a crown into bands. That shows on
+			// crowns many pixels wide, so those want the ground to face the eye more.
+			float squarely = facing / mix(2.5, 1.0, smoothstep(0.04, 0.2, covers / size));
+			float crowned = (1.0 - smoothstep(0.2, 0.5, covers / size)) * smoothstep(0.05, 0.12, squarely) *
 				smoothstep(0.2, 0.4, normal.y);
 			float shade = TERRAIN_WOOD;
 			if (crowned * share > 0.0) {
