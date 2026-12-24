@@ -109,6 +109,7 @@ export type Clip =
 	| "PullModule" -- pulls a box out of a wall by its handle, both feet down
 	| "TorchWalk" -- walks slowly, a torch in the right hand
 	| "GuideCrate" -- one hand on a rail, the other held out to a load
+	| "SteadyCrate" -- both hands on the end of a hanging load, goes along with it in small steps
 	| "RailWalk" -- walks, right hand along a rail
 	| "FitChip" -- stands at a bench, both hands at work
 	| "ReadWrist" -- stands, left wrist up before the visor
