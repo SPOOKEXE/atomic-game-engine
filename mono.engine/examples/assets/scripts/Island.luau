@@ -7,6 +7,9 @@
 -- cover it by slope and height, a `VegetationLayer` grows on it, and an `Ocean`
 -- lies round it.
 --
+-- `OriginDistance` moves the world's zero after whoever looks. Without it, places twenty
+-- kilometres out are coarse numbers: a step there is two millimetres.
+--
 -- Run it: `client --script Island.luau --stats`
 -- The layers are plain colours until their materials are in the content store.
 -- `docs/engine/SMOOTH_TERRAIN.md` says how to get them.
@@ -44,6 +47,8 @@ air.Name = "Sea Air"
 air.Density = 0.25
 air.Haze = 0.8
 air.Parent = Lighting
+
+game:GetService("WorldStreamingService").OriginDistance = 1024
 
 -- --- the ground --------------------------------------------------------------
 
