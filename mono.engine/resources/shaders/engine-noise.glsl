@@ -20,9 +20,14 @@ float LookNoise(vec3 p) {
 	f = f * f * (3.0 - 2.0 * f);
 	vec4 near = vec4(LookHash(cell), LookHash(cell + vec3(1, 0, 0)), LookHash(cell + vec3(0, 1, 0)), LookHash(cell + vec3(1, 1, 0)));
 	vec4 far = vec4(LookHash(cell + vec3(0, 0, 1)), LookHash(cell + vec3(1, 0, 1)), LookHash(cell + vec3(0, 1, 1)), LookHash(cell + vec3(1, 1, 1)));
-	vec4 z = mix(near, far, f.z);
-	vec2 y = mix(z.xy, z.zw, f.y);
-	return mix(y.x, y.y, f.x);
+	// Not `mix`, and `precise`: a driver may join the last step of the hashes with what
+	// follows them, and not for all corners alike. A corner then has another value in each
+	// of the two cells that share it, now and then 0 in one and 1 in the other, and the
+	// noise ends there in a line.
+	precise vec4 z = near + (far - near) * f.z;
+	precise vec2 y = z.xy + (z.zw - z.xy) * f.y;
+	precise float value = y.x + (y.y - y.x) * f.x;
+	return value;
 }
 
 // How far a rock's cut faces leave of the radius along the unit `direction`.
