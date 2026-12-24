@@ -12,8 +12,8 @@
 --
 -- **The view is told, not set.** A camera belongs to whoever watches, so this writes where
 -- it should be on a folder, and `client/DemoCameras/Derelict.client.luau` follows just
--- before each frame. The attributes: `View` in the world, `From` for where the eye was a
--- tick ago, `Fov`, `Near`, `Far`, `Hide` for
+-- before each frame. The attributes: `View` in the world, `From` for where the eye is blended
+-- from between two ticks, `Fov`, `Near`, `Far`, `Hide` for
 -- the tags to leave out, `Cut` which goes up by one at each cut, and `Shot`, `Seconds` and
 -- `Held` for whoever wants to know.
 local CollectionService = game:GetService("CollectionService")
@@ -139,6 +139,7 @@ function Director.new(sets: { Set }, space: Types.SpaceModule, figures: { Types.
 	end)
 	local self = setmetatable({
 		Scenes = scenes,
+		Sets = sets,
 		Powers = powers,
 		Tags = tags,
 		Space = space,
@@ -218,8 +219,13 @@ local function show(self: Director)
 	local film = self.Film
 	local frame = scene.Set.Origin * view.Frame
 	Director.Put(film, "View", frame)
-	Director.Put(film, "From", self.Eye or frame.Position)
+	Director.Put(film, "From", if scene.Set.Module.See == nil and self.Eye ~= nil then self.Eye else frame.Position)
 	self.Eye = frame.Position
+	for _, set in self.Sets do
+		if set.Module.See ~= nil then
+			set.Module.See(if set == scene.Set then frame else nil)
+		end
+	end
 	Director.Put(film, "Fov", view.Fov)
 	Director.Put(film, "Shot", scene.Shot.Id)
 	Director.Put(film, "Seconds", self.Seconds)

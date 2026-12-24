@@ -188,6 +188,7 @@ local SET: Types.SetModule = {
 		local head = visor:PointToWorldSpace(v(0, 0, 0.16))
 		Beams.Block(head, 0.18, head - visor.YVector * 0.42 + visor.ZVector * 0.06, 0.27)
 	end,
+	See = Beams.See,
 	Shots = {
 		{
 			Id = 6, Seconds = 5, Look = "PassageSun",
