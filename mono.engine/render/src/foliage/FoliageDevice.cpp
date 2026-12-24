@@ -588,6 +588,13 @@ namespace engine::render {
 						row.Starts[rung - 1] = FOLIAGE_AT_ONCE;
 				++ladder.Count;
 				++Last.Impostors;
+			} else if (const ImpostorAtlas *const shade =
+						   state.Impostors->FindShade(ladder.ImpostorKey, *ladder.Meshes[0])) {
+				// It stands after the last mesh at no distance at all, so no camera reaches
+				// it. The coarse sun maps take the last level whatever the distance is.
+				ladder.Impostor = shade;
+				++ladder.Count;
+				++Last.ImpostorShades;
 			}
 		}
 		row.Shape = {
@@ -695,6 +702,7 @@ namespace engine::render {
 					drawn(levelAt(look.Fades ? furthest / (1.0f - FOLIAGE_FADE_SHARE) : furthest));
 				if (!look.Casts && ladder.ImpostorKey != 0 && furthest > ladder.ImpostorStart)
 					ladder.Beyond += run->Count;
+				if (look.Casts && look.Skip >= scene::FOLIAGE_LODS) ladder.Shading += run->Count;
 				if (into.BucketRows.size() < tables.BucketCount) into.BucketRows.resize(tables.BucketCount);
 				for (uint32_t level = first; level <= last; ++level)
 					into.BucketRows[row.Levels[1] + level][2] += run->Count;
@@ -806,6 +814,7 @@ namespace engine::render {
 			FoliageMaterialUniforms Material;
 		};
 		for (const Ladder &ladder : Own.Ladders) {
+			if (ladder.Shading > 0 && ladder.ImpostorKey != 0) state.Impostors->KeepShade(ladder.ImpostorKey);
 			if (ladder.Beyond == 0) continue;
 			const MeshEntry &mesh = *ladder.Meshes[0];
 			std::vector<BakeRun> runs;

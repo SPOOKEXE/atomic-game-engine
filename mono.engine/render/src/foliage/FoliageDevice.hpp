@@ -147,6 +147,8 @@ namespace engine::render {
 		std::array<uint32_t, size_t(FoliageEye::Count)> Draws{};
 		// Species whose far plants are impostors.
 		uint32_t Impostors = 0;
+		// Species that are never shown as one, and cast its shade far away.
+		uint32_t ImpostorShades = 0;
 		// The same for all of its pictures together, and how many saw a plant.
 		uint32_t Pictures = 0;
 		uint32_t PictureCandidates = 0;
@@ -316,6 +318,8 @@ namespace engine::render {
 			// Where the impostor takes over, and the camera's plants past it.
 			float ImpostorStart = 0.0f;
 			uint64_t Beyond = 0;
+			// Plants the sun's middle and far maps draw.
+			uint64_t Shading = 0;
 			// The world that asked, for its textures.
 			core::Name ContentOwner;
 			FoliageSpeciesRow Row;
