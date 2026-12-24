@@ -80,6 +80,12 @@ namespace engine::script {
 		// an outage whose rows then arrive together.
 		constexpr double STARTING_MOVE_SECONDS = 1.0;
 		constexpr double MAXIMUM_MOVE_SECONDS = 4.0;
+		// How far a body may be moved at once as it comes out of a wormhole, in
+		// seconds of walking. Until the commit it stood in the throat and its client
+		// showed it there, so what the player held meanwhile leads nowhere: played
+		// in full, it throws the body across the far world. This much hides an
+		// ordinary handoff.
+		constexpr double THROAT_CATCH_UP_SECONDS = 0.5;
 		// The step of a row past that allowance. It counts and may jump, but moves
 		// nothing. Not zero, which says that the client gave no time: such a row
 		// takes a whole world step of its own.
@@ -223,11 +229,13 @@ namespace engine::script {
 			bool MotionReplyPending = false;
 			bool InputClosed = false;
 			PortalTransferFence Fence;
-			// Seconds this record may still move its body through at once. It is added
-			// to only by the time between the seal and the commit, when the body stood
-			// still. Neither is saved: a loaded record starts at the cap.
+			// Seconds this record may still move its body through at once. Only time in
+			// which the body stood still adds to it: between the seal and the commit,
+			// or, for one out of a wormhole, after the commit while no input came.
+			// None of the three is saved: a loaded record starts at the cap.
 			double CatchUpSeconds = MAXIMUM_MOVE_SECONDS;
 			uint64_t SealedAt = 0;
+			bool FromThroat = false;
 		};
 		struct Peer {
 			std::string World;
@@ -1139,7 +1147,9 @@ namespace engine::script {
 		//
 		// The source holds its consumed input at H while frozen
 		// (`FrozenPortalPlayerInput`), so the client predicted every one of these
-		// rows and this lands the body where the client showed it.
+		// rows and this lands the body where the client showed it. A client keeps a
+		// body in a wormhole's throat instead, so there the rows past a short
+		// allowance count and move nothing (`THROAT_CATCH_UP_SECONDS`).
 		bool CatchUpForwardedMoves(ecs::Store &store, Incoming &record, double step) {
 			if (!record.Committed || record.InputClosed || record.PendingMoves.empty() || step <= 0)
 				return false;
@@ -1173,6 +1183,18 @@ namespace engine::script {
 			record.PendingMoves.erase(record.PendingMoves.begin(), record.PendingMoves.begin() + overdue);
 			core::Metrics::Count("world.portal.move.caught-up", overdue);
 			return true;
+		}
+
+		// Lets a body that came out of a wormhole make up for a tick it stood still
+		// in, because none of its input had arrived. One still in the throat, or
+		// walking on with its last input, has nothing to make up for.
+		void AllowCatchUp(const ecs::Store &store, Incoming &record, double step) {
+			if (!record.FromThroat || record.InputClosed || !store.Alive(record.Subject)) return;
+			const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, record.Subject));
+			if (!rig || !store.Has<scene::Collider>(rig->Root)) return;
+			const auto *intent = store.Get<scene::CharacterIntent>(rig->Humanoid);
+			if (intent && intent->MoveDirection != core::Vector3{}) return;
+			record.CatchUpSeconds = std::min(record.CatchUpSeconds + step, MAXIMUM_MOVE_SECONDS);
 		}
 
 		bool AcknowledgeMove(ecs::Store &store, const TransferState &state, const Incoming &record) {
@@ -1847,7 +1869,10 @@ namespace engine::script {
 				}
 				found->Committed = true;
 				found->Body.clear();
-				if (found->SealedAt != 0)
+				if (body.Wormhole) {
+					found->FromThroat = true;
+					found->CatchUpSeconds = THROAT_CATCH_UP_SECONDS;
+				} else if (found->SealedAt != 0)
 					found->CatchUpSeconds +=
 						static_cast<double>(store.Time().Tick - found->SealedAt) * store.Time().Delta;
 				ApplyForwardMove(store, *found);
@@ -3010,7 +3035,10 @@ namespace engine::script {
 			}
 			const bool caughtUp = CatchUpForwardedMoves(store, record, step);
 			if (record.PendingMoves.empty()) {
-				if (caughtUp) AcknowledgeMove(store, *state, record);
+				if (caughtUp)
+					AcknowledgeMove(store, *state, record);
+				else
+					AllowCatchUp(store, record, step);
 				continue;
 			}
 			size_t consumed = 0;
