@@ -15,6 +15,7 @@
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/meshes/MeshFit.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
@@ -25,9 +26,6 @@
 namespace engine::scene {
 	namespace detail {
 		namespace {
-			// The least size a side is drawn at, so a flat mesh divides by something.
-			constexpr float THINNEST = 1e-4f;
-
 			// The cube a part without a mesh is drawn as, one metre a side. Also
 			// what stands for a built-in shape in a world nobody gave shapes.
 			const collision::TriangleMesh &UnitCube() {
@@ -52,16 +50,6 @@ namespace engine::scene {
 				core::AABB box{triangle.A, triangle.A};
 				box = box.Union({triangle.B, triangle.B});
 				return box.Union({triangle.C, triangle.C});
-			}
-
-			// The box a script's mesh is fitted by: the one it names, else the one
-			// around every vertex, used or not, as the uploader measures it.
-			core::AABB FitOf(const EditableMesh &mesh, const EditableMeshFit *fit) {
-				if (fit != nullptr) return {fit->Minimum, fit->Maximum};
-				core::AABB box{mesh.Positions.front(), mesh.Positions.front()};
-				for (const core::Vector3 &position : mesh.Positions)
-					box = box.Union({position, position});
-				return box;
 			}
 		}
 
@@ -122,12 +110,12 @@ namespace engine::scene {
 			placed.Holder = MaskHolderOf(store, surface);
 			placed.Frame = transform->Frame;
 			placed.Size = {
-				std::max(bounds->HalfExtent.X * 2.0f, THINNEST),
-				std::max(bounds->HalfExtent.Y * 2.0f, THINNEST),
-				std::max(bounds->HalfExtent.Z * 2.0f, THINNEST)
+				std::max(bounds->HalfExtent.X * 2.0f, THINNEST_SIDE),
+				std::max(bounds->HalfExtent.Y * 2.0f, THINNEST_SIDE),
+				std::max(bounds->HalfExtent.Z * 2.0f, THINNEST_SIDE)
 			};
 
-			core::AABB fit;
+			core::AABB box;
 			uint64_t instance = 0;
 			if (visual->Mesh.IsValid()) {
 				// A mesh a script made is measured from its own arrays, because its
@@ -137,7 +125,7 @@ namespace engine::scene {
 					mesh = store.Get<EditableMesh>(ecs::Entity{instance});
 				if (mesh != nullptr) {
 					if (mesh->Positions.empty() || mesh->Indices.size() < 3) return std::nullopt;
-					fit = FitOf(*mesh, store.Get<EditableMeshFit>(ecs::Entity{instance}));
+					box = DrawnBoxOf(*mesh, store.Get<EditableMeshFit>(ecs::Entity{instance}));
 				}
 				const CollisionShapes *shapes = CollisionShapesOf(store);
 				placed.Shape = shapes != nullptr ? shapes->FindMesh(visual->Mesh) : nullptr;
@@ -154,21 +142,17 @@ namespace engine::scene {
 				}();
 				if (placed.Shape != nullptr && (placed.Shape->Indices.empty() || !current))
 					placed.Shape = nullptr;
-				if (placed.Shape != nullptr && mesh == nullptr) fit = placed.Shape->Bounds;
+				if (placed.Shape != nullptr && mesh == nullptr) box = placed.Shape->Bounds;
 				if (placed.Shape == nullptr) placed.Mesh = mesh;
 			}
 			if (placed.Shape == nullptr && placed.Mesh == nullptr) {
 				placed.Shape = &UnitCube();
-				fit = placed.Shape->Bounds;
+				box = placed.Shape->Bounds;
 			}
 
-			placed.Centre = fit.Centre();
-			const core::Vector3 across = fit.Size();
-			placed.Stretch = {
-				placed.Size.X / std::max(across.X, THINNEST),
-				placed.Size.Y / std::max(across.Y, THINNEST),
-				placed.Size.Z / std::max(across.Z, THINNEST)
-			};
+			const MeshFit fit = FitMesh(box, placed.Size);
+			placed.Centre = fit.Centre;
+			placed.Stretch = fit.Stretch;
 			return placed;
 		}
 
@@ -195,7 +179,7 @@ namespace engine::scene {
 				space.Origin = {zero.X, zero.Y, zero.Z};
 				return space;
 			}
-			space.Scale = masks.PaintedSize / surface.Size;
+			space.Scale = PaintedSizeFor(masks.PaintedSize) / surface.Size;
 			return space;
 		}
 
@@ -355,6 +339,9 @@ namespace engine::scene {
 			const core::AABB box{half * -1.0f, half};
 			const core::Vector3 local = placed->Frame.PointToObjectSpace(position);
 			const float outside = (box.ClosestPoint(local) - local).Magnitude();
+			// Nothing is near a place, a part or a size that is no number, and the
+			// search below would look for it without end.
+			if (!std::isfinite(outside + placed->Size.Magnitude())) continue;
 			if (nearest && outside >= nearest->Distance) continue;
 
 			// Twice the reach until something is met, so a small question of a large

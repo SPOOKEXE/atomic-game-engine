@@ -28,6 +28,8 @@
 #include <algorithm>
 #include <bit>
 #include <numbers>
+#include <numeric>
+#include <optional>
 
 namespace engine::scene {
 	namespace {
@@ -102,6 +104,12 @@ namespace engine::scene {
 			bool Holds(const GridPoint &point) const {
 				for (size_t axis = 0; axis < 3; axis++)
 					if (point[axis] < Low[axis] || point[axis] >= High[axis]) return false;
+				return true;
+			}
+			// Whether another box lies in this one.
+			bool Around(const GridBox &other) const {
+				for (size_t axis = 0; axis < 3; axis++)
+					if (other.Low[axis] < Low[axis] || other.High[axis] > High[axis]) return false;
 				return true;
 			}
 			GridBox Grown(double by) const {
@@ -230,7 +238,13 @@ namespace engine::scene {
 					wanted.Low[axis] = std::max(wanted.Low[axis], gathered.Asked.Low[axis]);
 					wanted.High[axis] = std::min(wanted.High[axis], gathered.Asked.High[axis]);
 				}
-				gathered.Wanted.push_back(wanted.Grown(REACH * request.Spacing));
+				const GridBox grown = wanted.Grown(REACH * request.Spacing);
+				// A box inside an earlier one asks for nothing more, and parts stacked in
+				// one place would each ask for all of them.
+				if (std::ranges::none_of(gathered.Wanted, [&](const GridBox &held) {
+						return held.Around(grown);
+					}))
+					gathered.Wanted.push_back(grown);
 			}
 			return gathered;
 		}
@@ -354,13 +368,58 @@ namespace engine::scene {
 			}
 		}
 
+		// Leaves one of the candidates that share a place and a normal, which is what
+		// parts lying on each other give. The one left outranks the rest and crowds
+		// whatever they do, so none of them could stay or change what does.
+		void DropTwins(std::vector<Candidate> &candidates) {
+			const auto normalOf = [](const Candidate &at) {
+				return std::array{at.Normal.X, at.Normal.Y, at.Normal.Z};
+			};
+			const auto twins = [&](const Candidate &one, const Candidate &other) {
+				return one.Cell == other.Cell && one.At == other.At && one.Normal == other.Normal;
+			};
+			std::vector<uint32_t> order(candidates.size());
+			std::iota(order.begin(), order.end(), 0u);
+			std::ranges::sort(order, [&](uint32_t left, uint32_t right) {
+				const Candidate &one = candidates[left], &other = candidates[right];
+				if (one.Cell != other.Cell) return one.Cell < other.Cell;
+				if (one.At != other.At) return one.At < other.At;
+				if (!(one.Normal == other.Normal)) return normalOf(one) < normalOf(other);
+				if (one.Surface != other.Surface) return one.Surface.Id < other.Surface.Id;
+				return left > right;
+			});
+			std::vector<bool> twin(candidates.size());
+			bool any = false;
+			for (size_t at = 1; at < order.size(); at++)
+				if (twins(candidates[order[at - 1]], candidates[order[at]])) any = twin[order[at]] = true;
+			if (!any) return;
+			size_t kept = 0;
+			for (size_t index = 0; index < candidates.size(); index++)
+				if (!twin[index]) candidates[kept++] = candidates[index];
+			candidates.resize(kept);
+		}
+
+		// The most pairs of candidates one call compares, to a candidate and in all, and
+		// the most it finds within a spacing. The largest request over open ground has
+		// 43 and 9 to a candidate, and each part lying almost on another adds as many
+		// again: six deep are thinned and more are refused. What `ALWAYS_COMPARED` pairs
+		// cost is not worth a refusal, however few candidates they are between.
+		constexpr size_t COMPARED_TO_EACH = 256;
+		constexpr size_t ALWAYS_COMPARED = size_t{1} << 24;
+		constexpr size_t MAXIMUM_COMPARED = size_t{1} << 29;
+		constexpr size_t MAXIMUM_CROWDED = size_t{1} << 27;
+		// One candidate in this many is counted before any is compared, so what will be
+		// refused is refused before the work and not after it.
+		constexpr size_t COUNTED_FIRST = 61;
+
 		// Which candidates crowd each other: for each, the others within a spacing.
 		struct Neighbours {
 			std::vector<uint32_t> First;
 			std::vector<uint32_t> Others;
 		};
 
-		Neighbours FindNeighbours(const std::vector<Candidate> &candidates, double spacing) {
+		// @return Nothing when there are too many pairs.
+		std::optional<Neighbours> FindNeighbours(const std::vector<Candidate> &candidates, double spacing) {
 			const auto count = static_cast<uint32_t>(candidates.size());
 			// Buckets of one spacing a side, so what is in reach is in the 27 around.
 			const size_t buckets = std::bit_ceil(candidates.size() + 1);
@@ -385,13 +444,8 @@ namespace engine::scene {
 			for (uint32_t index = 0; index < count; index++)
 				placed[next[bucket[index]]++] = index;
 
-			Neighbours neighbours;
-			neighbours.First.reserve(candidates.size() + 1);
-			neighbours.First.push_back(0);
-			neighbours.Others.reserve(candidates.size() * 9);
-			const double reach = spacing * spacing;
-			for (uint32_t index = 0; index < count; index++) {
-				const Candidate &one = candidates[index];
+			// Calls `each` with where the candidates near one start and end in `placed`.
+			const auto around = [&](const Candidate &one, const auto &each) {
 				const int64_t x = cellOf(one, 0), y = cellOf(one, 1), z = cellOf(one, 2);
 				std::array<size_t, 27> looked;
 				size_t seen = 0;
@@ -401,7 +455,28 @@ namespace engine::scene {
 					const auto end = looked.begin() + static_cast<std::ptrdiff_t>(seen);
 					if (std::find(looked.begin(), end, near) != end) continue;
 					looked[seen++] = near;
-					for (uint32_t at = starts[near]; at < starts[near + 1]; at++) {
+					each(starts[near], starts[near + 1]);
+				}
+			};
+			const size_t most =
+				std::min(std::max(candidates.size() * COMPARED_TO_EACH, ALWAYS_COMPARED), MAXIMUM_COMPARED);
+			size_t expected = 0;
+			for (size_t index = 0; index < candidates.size(); index += COUNTED_FIRST)
+				around(candidates[index], [&](uint32_t from, uint32_t to) { expected += to - from; });
+			if (expected * COUNTED_FIRST > most) return std::nullopt;
+
+			Neighbours neighbours;
+			neighbours.First.reserve(candidates.size() + 1);
+			neighbours.First.push_back(0);
+			neighbours.Others.reserve(candidates.size() * 9);
+			const double reach = spacing * spacing;
+			size_t compared = 0;
+			for (uint32_t index = 0; index < count; index++) {
+				if (compared > most || neighbours.Others.size() > MAXIMUM_CROWDED) return std::nullopt;
+				const Candidate &one = candidates[index];
+				around(one, [&](uint32_t start, uint32_t end) {
+					compared += end - start;
+					for (uint32_t at = start; at < end; at++) {
 						const uint32_t other = placed[at];
 						if (other == index) continue;
 						const GridPoint &from = one.At, &to = candidates[other].At;
@@ -410,16 +485,18 @@ namespace engine::scene {
 						if (one.Normal.Dot(candidates[other].Normal) <= SAME_SIDE) continue;
 						neighbours.Others.push_back(other);
 					}
-				}
+				});
 				neighbours.First.push_back(static_cast<uint32_t>(neighbours.Others.size()));
 			}
 			return neighbours;
 		}
 
-		// Decides which candidates stay.
-		std::vector<bool> Thin(const std::vector<Candidate> &candidates, double spacing) {
+		// Decides which candidates stay. Nothing when there are too many pairs.
+		std::optional<std::vector<bool>> Thin(const std::vector<Candidate> &candidates, double spacing) {
 			enum class State : uint8_t { Undecided, Kept, Struck };
-			const Neighbours neighbours = FindNeighbours(candidates, spacing);
+			const std::optional<Neighbours> found = FindNeighbours(candidates, spacing);
+			if (!found) return std::nullopt;
+			const Neighbours &neighbours = *found;
 			std::vector<State> states(candidates.size(), State::Undecided);
 			std::vector<uint32_t> undecided(candidates.size()), kept;
 			for (uint32_t index = 0; index < undecided.size(); index++)
@@ -467,15 +544,19 @@ namespace engine::scene {
 		if (!mask.IsValid() || !Acceptable(request) || request.MaximumPoints == 0) return 0;
 		const Gathered gathered = Gather(store, mask, request);
 		if (gathered.Wanted.empty()) return 0;
-		if (CandidatesFor(gathered, request.Spacing) > MAXIMUM_SCATTER_CANDIDATES) {
+		const auto refuse = [&]() -> size_t {
 			ENGINE_WARN("scattering over '{}' was asked for too much at once and gave nothing", mask.Text());
 			return 0;
-		}
+		};
+		if (CandidatesFor(gathered, request.Spacing) > MAXIMUM_SCATTER_CANDIDATES) return refuse();
 
 		std::vector<Candidate> candidates;
 		for (const Painted &part : gathered.Parts)
 			AddCandidates(gathered, part, request, candidates);
-		const std::vector<bool> stays = Thin(candidates, request.Spacing);
+		DropTwins(candidates);
+		const std::optional<std::vector<bool>> thinned = Thin(candidates, request.Spacing);
+		if (!thinned) return refuse();
+		const std::vector<bool> &stays = *thinned;
 
 		// Steepness as the height of the unit normal.
 		constexpr float RADIANS = std::numbers::pi_v<float> / 180.0f;

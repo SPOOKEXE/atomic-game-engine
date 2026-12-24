@@ -55,6 +55,7 @@
 #include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/PublishedCatalogue.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
@@ -3037,6 +3038,11 @@ namespace engine::scene {
 		{"scene.RegionVisits",
 		 "Resource: which player's character is in which region. Saved and never sent.",
 		 true},
+		{"scene.FittedShapes",
+		 "Resource: the baked collision geometry of each part that draws its mesh centred or stretched, "
+		 "placed the same way. Derived from the colliders, the parts and `CollisionShapes`. Never saved or "
+		 "sent.",
+		 true},
 		{"scene.ShapedColliders",
 		 "Resource: the colliders whose shape is built from an editable mesh, and the geometry wanted as "
 		 "a "
@@ -3567,8 +3573,8 @@ namespace engine::scene {
 		 "empty, so the first sync after a load walks the tree.",
 		 true},
 		{"scene.SplitCollisionCell",
-		 "One cell of a split mesh collider: the owning part, the `EditableMesh` it names and the "
-		 "revision it was cut from. Cells bake on their own, only when a body is near.",
+		 "One cell of a split mesh collider: the owning part, the `EditableMesh` it names, and the "
+		 "revision and the fit it was cut at. Cells bake on their own, only when a body is near.",
 		 true},
 		{"scene.SurfaceWetness",
 		 "Asks the renderer for a UV-space water state over its parent part (film, soak, drops, dry "
@@ -3900,10 +3906,8 @@ namespace engine::scene {
 			[](core::ByteWriter &, const void *, size_t) {},
 			[](core::ByteReader &, void *destination, size_t count) {
 				auto *tables = static_cast<CollisionShapes *>(destination);
-				for (size_t index = 0; index < count; index++) {
-					tables[index].Hulls.clear();
-					tables[index].Meshes.clear();
-				}
+				for (size_t index = 0; index < count; index++)
+					tables[index] = CollisionShapes{};
 			}
 		);
 		// **The bake ledger beside the table it fills.** Which revision of each
@@ -4628,6 +4632,8 @@ namespace engine::scene {
 		RegisterMorphTargetComponents();
 		// Appended for the same reason: ground that is a field.
 		RegisterTerrainComponents();
+		// Appended for the same reason: baked shapes placed as their parts draw them.
+		RegisterFittedShapes();
 	}
 
 	void RegisterSceneClasses() {

@@ -23,7 +23,7 @@
 #include <vector>
 
 namespace engine::scene {
-	struct CollisionShapes;
+	class ColliderShapes;
 }
 
 namespace engine::water {
@@ -37,8 +37,14 @@ namespace engine::water {
 
 	// The cells of a collider, which together hold exactly the volume
 	// `scene::VolumeOf` gives it.
+	//
+	// @param shapes The world's baked shapes, placed as their parts draw them.
+	// @param owner  The part, or null for a collider that is no part's.
 	void CutIntoCells(
-		const scene::Collider &collider, const scene::CollisionShapes *shapes, std::vector<FloatCell> &cells
+		const scene::Collider &collider,
+		const scene::ColliderShapes &shapes,
+		ecs::Entity owner,
+		std::vector<FloatCell> &cells
 	);
 
 	// What the water does to one part, summed over its cells.

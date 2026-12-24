@@ -122,8 +122,14 @@ namespace engine::water {
 					const float omega = wave.AngularFrequency;
 					const float band = omega * (1.0f / std::sqrt(step) - std::sqrt(step)) * 0.5f;
 					const float along = (wave.DirectionX * wind.X + wave.DirectionZ * wind.Z) / speed;
-					// cos^2 round the wind averages a quarter over all headings.
-					const float aimed = along > 0.0f ? 4.0f * along * along : 0.0f;
+					// One that would run against the wind runs the other way. It has no height
+					// where it turns, so a turning wind never makes the sea jump.
+					if (along < 0.0f) {
+						wave.DirectionX = -wave.DirectionX;
+						wave.DirectionZ = -wave.DirectionZ;
+					}
+					// cos^2 round the wind averages a half over the headings that are left.
+					const float aimed = 2.0f * along * along;
 					wave.Amplitude =
 						std::sqrt(2.0f * JonswapDensity(omega, peak, alpha) * std::max(band, 0.0f) * aimed);
 				}
@@ -191,7 +197,8 @@ namespace engine::water {
 			xy -= slope * wave.DirectionX;
 			zy -= slope * wave.DirectionZ;
 			// Water circles less the deeper it is.
-			const float turning = wave.AngularFrequency * std::exp(-wave.WaveNumber * below);
+			const float turning =
+				wave.AngularFrequency * (below > 0.0f ? std::exp(-wave.WaveNumber * below) : 1.0f);
 			point.Velocity.X += wave.DirectionX * reach * turning * cosine;
 			point.Velocity.Y += rise * turning * sine;
 			point.Velocity.Z += wave.DirectionZ * reach * turning * cosine;
@@ -202,6 +209,9 @@ namespace engine::water {
 		};
 		point.Normal = normal.Unit();
 		point.Crowding = std::clamp(1.0f - normal.Y, 0.0f, 1.0f);
+		point.XAlongX = 1.0f + xx;
+		point.XAlongZ = xz;
+		point.ZAlongZ = 1.0f + zz;
 		return point;
 	}
 }

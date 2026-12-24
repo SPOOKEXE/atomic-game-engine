@@ -53,6 +53,9 @@ namespace engine::scene {
 
 			// The hull itself.
 			collision::ConvexHull Shape;
+
+			// Which bake of it this is, from `NextEdition`.
+			uint64_t Edition = 0;
 		};
 
 		// One named triangle mesh.
@@ -62,6 +65,9 @@ namespace engine::scene {
 
 			// The mesh itself.
 			collision::TriangleMesh Shape;
+
+			// Which bake of it this is, from `NextEdition`.
+			uint64_t Edition = 0;
 		};
 
 		// One named set of convex hulls.
@@ -71,6 +77,9 @@ namespace engine::scene {
 
 			// The hulls and the tree over them.
 			collision::CompoundHull Shape;
+
+			// Which bake of it this is, from `NextEdition`.
+			uint64_t Edition = 0;
 		};
 
 		// **A vector and a linear search, not a map**, which is `SurfaceTable`'s
@@ -95,7 +104,8 @@ namespace engine::scene {
 		// already had.
 		//
 		// @param name  What a `Collider::Geometry` will say.
-		// @param shape The hull, in the part's own object space.
+		// @param shape The hull, in the space the drawn mesh is authored in. A
+		//              part that draws it fits it to its size: `FittedShapes`.
 		void SetHull(core::Name name, collision::ConvexHull shape);
 
 		// Adds or replaces a triangle mesh, per `SetHull`.
@@ -104,13 +114,13 @@ namespace engine::scene {
 		// this replaces, and `RefreshCompoundShapes` splits the new one.
 		//
 		// @param name  What a `Collider::Geometry` will say.
-		// @param shape The mesh, in the part's own object space.
+		// @param shape The mesh, in the space of the drawn mesh, per `SetHull`.
 		void SetMesh(core::Name name, collision::TriangleMesh shape);
 
 		// Adds or replaces a compound, per `SetHull`.
 		//
 		// @param name  What a `Collider::Geometry` will say.
-		// @param shape The hulls, in the part's own object space.
+		// @param shape The hulls, in the space of the drawn mesh, per `SetHull`.
 		// @since v0.27
 		void SetCompound(core::Name name, collision::CompoundHull shape);
 
@@ -158,6 +168,21 @@ namespace engine::scene {
 		// @since v0.19
 		void Forget(core::Name name);
 
+		// A number that grows with every shape set or forgotten. No two tables of a
+		// process share one unless one is a copy of the other.
+		// @since v0.28
+		uint64_t Edition() const {
+			return Changes.empty() ? ChangesFrom : Changes.back().Edition;
+		}
+
+		// Lists the names set or forgotten since `Edition` was `seen`.
+		//
+		// @param names Added to, with a name once for each change.
+		// @return False when that is not known: the table is not the one `seen` was
+		//         read from, or too much has happened since.
+		// @since v0.28
+		bool ChangedSince(uint64_t seen, std::vector<core::Name> &names) const;
+
 		// How many shapes of each kind are registered.
 		//@{
 		size_t HullCount() const {
@@ -172,6 +197,19 @@ namespace engine::scene {
 			return Compounds.size();
 		}
 		//@}
+
+	  private:
+		struct Change {
+			core::Name Name;
+			uint64_t Edition = 0;
+		};
+
+		static uint64_t NextEdition();
+		uint64_t Note(core::Name name);
+
+		// The latest changes, oldest first, and the edition before the first.
+		std::vector<Change> Changes;
+		uint64_t ChangesFrom = NextEdition();
 	};
 
 	// Bakes a hull and a triangle mesh from one set of points and indices.
@@ -195,7 +233,7 @@ namespace engine::scene {
 	//
 	// @param into    The table to write into.
 	// @param name    What a `Collider::Geometry` will say.
-	// @param points  The vertices, in the part's own object space.
+	// @param points  The vertices, in the space of the drawn mesh.
 	// @param indices Three per triangle, into `points`.
 	// @since v0.19
 	void BakeCollisionShapes(

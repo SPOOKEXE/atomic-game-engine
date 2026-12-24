@@ -163,6 +163,49 @@ TEST_CASE("a far part is drawn as the impostor of its mesh", "[render][impostor]
 	CHECK(DisplayError(half, mesh) <= DisplayError(drawn, mesh) + 0.002f);
 }
 
+// An impostor is drawn on a square in front of the sphere round its mesh. A wall between the square
+// and the mesh hides the mesh, so it has to hide the impostor too.
+TEST_CASE("an impostor is as far as its mesh and not as its square", "[render][impostor][gpu]") {
+	PartImpostorStage stage(256, 160);
+	stage.Know("impostor.crate", FoliageCrateShape());
+	stage.Add({0, 0, -40}, glm::quat(1, 0, 0, 0), {200, 120}, {0.5f, 0.6f, 0.75f});
+	// Three quarters of a metre before the middle of a crate whose face is half a metre before it.
+	stage.Add({0, 0, -9.25f}, glm::quat(1, 0, 0, 0), {40, 30}, {0.7f, 0.7f, 0.7f});
+	stage.Stand("impostor.crate", {0, 0, -10}, glm::quat(1, 0, 0, 0), {0.5f, 0.5f, 0.5f});
+	// And one of the same size whose middle the wall cuts.
+	stage.Stand("impostor.crate", {2.5f, 0, -9.25f}, glm::quat(1, 0, 0, 0), {0.5f, 0.5f, 0.5f});
+	const auto draw = [&](float distance) {
+		stage.Rows[2].LodImpostorDistance = stage.Rows[3].LodImpostorDistance = distance;
+		stage.Settle();
+		return stage.Capture("image-export");
+	};
+	const HdrImage mesh = draw(-1.0f), drawn = draw(1.0f);
+	CHECK(stage.Counts().Shown == 2);
+	stage.Rows.resize(2);
+	const HdrImage wall = stage.Capture("image-export");
+	mesh.Save("impostor-depth-mesh");
+	drawn.Save("impostor-depth");
+	size_t behind = 0, cutMesh = 0, cutDrawn = 0;
+	for (uint32_t y = 0; y < wall.Height; ++y)
+		for (uint32_t x = 0; x < wall.Width; ++x) {
+			const auto shows = [&](const HdrImage &image) {
+				return glm::length(image.At(x, y) - wall.At(x, y)) > 0.02f;
+			};
+			// The cut crate starts seventeen pixels right of the middle.
+			if (x < wall.Width / 2 + 12)
+				behind += shows(drawn);
+			else
+				cutMesh += shows(mesh), cutDrawn += shows(drawn);
+		}
+	INFO(
+		behind << " pixels of the one behind, " << cutDrawn << " of the cut one, " << cutMesh << " as a mesh"
+	);
+	CHECK(behind == 0);
+	CHECK(cutMesh > 30);
+	CHECK(cutDrawn > cutMesh * 3 / 4);
+	CHECK(cutDrawn < cutMesh * 5 / 4);
+}
+
 TEST_CASE("walking away, nothing shows where impostors take over", "[render][impostor][gpu]") {
 	constexpr int STEPS = 48;
 	PartImpostorStage stage(640, 360);

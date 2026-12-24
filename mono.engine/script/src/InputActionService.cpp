@@ -16,6 +16,7 @@
 #include "Json.hpp"
 
 #include <engine/ecs/Store.hpp>
+#include <engine/inputactions/Names.hpp>
 #include <engine/inputactions/World.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/InputActionSignals.hpp>
@@ -130,6 +131,14 @@ namespace engine::script {
 			// The local player a call is about.
 			uint8_t Player();
 
+			// The model of pad a call is about, or empty for every device.
+			std::string Model() {
+				const std::string model = Text("Model").value_or("");
+				if (!model.empty() && !inputactions::IsModel(model))
+					Wrong("Model", "a device's Model from GetDevices");
+				return model;
+			}
+
 			// Raises for whatever nobody asked for.
 			void Done() {
 				if (!Entries.empty())
@@ -168,6 +177,15 @@ namespace engine::script {
 
 		std::string NameArgument(ScriptCall &call, size_t index) {
 			return call.AsBoundedString(index, inputactions::MAXIMUM_PATH_BYTES);
+		}
+
+		// A model of pad, empty for every device, or nothing when it was left out.
+		std::optional<std::string> ModelArgument(ScriptCall &call, size_t index) {
+			if (call.IsNil(index)) return std::nullopt;
+			std::string model = NameArgument(call, index);
+			if (!model.empty() && !inputactions::IsModel(model))
+				call.Raise("a model is a device's Model from GetDevices, or empty for every device");
+			return model;
 		}
 
 		// The action a call names, as the player has it bound.
@@ -263,14 +281,15 @@ namespace engine::script {
 		}
 
 		void GetActions(ScriptCall &call) {
+			const inputactions::InputNames names(call.World());
 			ScriptValue out(ValueTag::Array);
 			for (const ActionDefinition &action : Actions(call).Map().Actions) {
 				ScriptValue row(ValueTag::Map);
 				row.Entries = {
 					{"Name", InputText(action.Name)},
 					{"Type", InputText(Describe(action.Kind))},
-					{"DisplayName", InputText(action.DisplayName.empty() ? action.Name : action.DisplayName)},
-					{"Category", InputText(action.Category)},
+					{"DisplayName", InputText(names.Action(action))},
+					{"Category", InputText(names.Category(action))},
 					{"Contexts", InputTexts(action.Contexts)},
 					{"Rebindable", InputTruth(action.Rebindable)},
 					{"Toggleable", InputTruth(action.Toggleable)},
@@ -330,7 +349,7 @@ namespace engine::script {
 		void SetOwnLayer(ScriptCall &call, const char *method, MapDefinition layer) {
 			InputActions &actions = Actions(call);
 			const std::string owner = InputActionLayer(call.RuntimeIdentity());
-			if (layer.Actions.empty() && layer.Contexts.empty()) {
+			if (layer.Actions.empty() && layer.Contexts.empty() && layer.Touch.empty()) {
 				(void)actions.RemoveLayer(owner);
 				return;
 			}
@@ -578,8 +597,14 @@ namespace engine::script {
 
 		void GetBindings(ScriptCall &call) {
 			const uint8_t slot = PlayerArgument(call, 1);
-			const ActionDefinition &action = ActionArgument(call, 0, slot);
-			const inputactions::InputProfile &profile = Actions(call).Slot(slot)->Profile;
+			const InputActions &actions = Actions(call);
+			const std::string &played = actions.Slot(slot)->Model;
+			const std::string model = ModelArgument(call, 2).value_or(played);
+			const ActionDefinition &now = ActionArgument(call, 0, slot);
+			const MapDefinition other = model == played ? MapDefinition{} : actions.MapFor(slot, model);
+			const ActionDefinition &action = model == played ? now : *other.FindAction(now.Name);
+			const inputactions::InputProfile profile = actions.Slot(slot)->Profile.For(model);
+			const inputactions::InputNames names(call.World());
 			ScriptValue out(ValueTag::Array);
 			for (const BindingDefinition &binding : action.Bindings) {
 				ScriptValue parts(ValueTag::Array);
@@ -592,7 +617,7 @@ namespace engine::script {
 					{"Controls", InputTexts(binding.Controls)},
 					{"Parts", std::move(parts)},
 					{"Modifiers", InputTexts(binding.Modifiers)},
-					{"Display", InputText(inputactions::DisplayOf(binding))},
+					{"Display", InputText(names.Binding(binding))},
 					{"Changed", InputTruth(profile.Find(action.Name, binding.Id) != nullptr)},
 				};
 				out.Items.push_back(std::move(row));
@@ -610,9 +635,10 @@ namespace engine::script {
 				const std::string_view preferred = ReadInputDevices(call.World()).Preferred;
 				scheme = preferred == "KeyboardAndMouse" ? "KeyboardMouse" : std::string(preferred);
 			}
+			const inputactions::InputNames names(call.World());
 			for (const BindingDefinition &binding : action.Bindings) {
 				if (binding.Scheme != scheme) continue;
-				const std::string display = inputactions::DisplayOf(binding);
+				const std::string display = names.Binding(binding);
 				if (!display.empty()) return call.ReturnString(display);
 			}
 			call.ReturnNil();
@@ -659,6 +685,7 @@ namespace engine::script {
 				}
 			}
 			request.EscapeCancels = options.Flag("EscapeCancels").value_or(true);
+			request.Model = options.Model();
 			options.Done();
 			std::string reason;
 			if (!Actions(call).BeginRebind(slot, action.Name, id, request, reason))
@@ -695,25 +722,34 @@ namespace engine::script {
 			const auto binding = std::ranges::find(action.Bindings, changed.Binding, &BindingDefinition::Id);
 			if (binding == action.Bindings.end()) call.Raise("the action has no such binding");
 			if (!action.Rebindable) call.Raise("the game does not let this action be rebound");
+			const std::string model = options.Model();
 			changed.Controls = options.Texts("Controls").value_or(binding->Controls);
 			changed.Modifiers = options.Texts("Modifiers").value_or(binding->Modifiers);
 			options.Done();
 			std::string reason;
-			if (!Actions(call).SetBinding(slot, std::move(changed), reason))
+			if (!Actions(call).SetBinding(slot, std::move(changed), reason, model))
 				RefuseInput(call, "SetBinding: " + reason);
 		}
 
-		// `ResetBindings(action?, binding?, player?)`: the author's controls again.
+		// `ResetBindings(action?, binding?, player?, model?)`: the author's controls again.
+		// With a model, or an empty one, only what is kept for it or for every device.
 		void ResetBindings(ScriptCall &call) {
 			const uint8_t slot = PlayerArgument(call, 2);
 			InputActions &actions = Actions(call);
 			inputactions::InputProfile profile = actions.Slot(slot)->Profile;
 			const std::string action = call.IsNil(0) ? std::string() : NameArgument(call, 0);
 			const std::string binding = call.IsNil(1) ? std::string() : NameArgument(call, 1);
-			std::erase_if(profile.Overrides, [&](const inputactions::BindingOverride &row) {
-				return (action.empty() || row.Action == action) &&
-					   (binding.empty() || row.Binding == binding);
-			});
+			const std::optional<std::string> model = ModelArgument(call, 3);
+			const auto reset = [&](std::vector<inputactions::BindingOverride> &rows) {
+				std::erase_if(rows, [&](const inputactions::BindingOverride &row) {
+					return (action.empty() || row.Action == action) &&
+						   (binding.empty() || row.Binding == binding);
+				});
+			};
+			if (!model || model->empty()) reset(profile.Overrides);
+			for (inputactions::PadProfile &pad : profile.Pads)
+				if (!model || *model == pad.Model) reset(pad.Overrides);
+			profile.Tidy();
 			(void)actions.SetProfile(slot, std::move(profile));
 		}
 
@@ -740,8 +776,10 @@ namespace engine::script {
 		// --- accessibility -------------------------------------------------------
 
 		void GetAccessibility(ScriptCall &call) {
-			const inputactions::Accessibility &access =
-				Actions(call).Slot(PlayerArgument(call, 0))->Profile.Access;
+			const inputactions::Accessibility access = Actions(call)
+														   .Slot(PlayerArgument(call, 0))
+														   ->Profile.For(ModelArgument(call, 1).value_or(""))
+														   .Access;
 			ScriptValue out(ValueTag::Map);
 			out.Entries = {
 				{"Toggles", InputTexts(access.Toggles)},
@@ -754,10 +792,58 @@ namespace engine::script {
 				{"RepeatScale", InputNumber(access.RepeatScale)},
 				{"StickyModifiers", InputTruth(access.StickyModifiers)},
 				{"ChordSeconds", InputNumber(access.ChordSeconds)},
+				{"RumbleStrength", InputNumber(access.RumbleStrength)},
+				{"TouchScale", InputNumber(access.TouchScale)},
+				{"TouchOpacity", InputNumber(access.TouchOpacity)},
+				{"TouchMirrored", InputTruth(access.TouchMirrored)},
 			};
 			if (access.StickDeadzone >= 0.0f)
 				out.Entries.emplace_back("StickDeadzone", InputNumber(access.StickDeadzone));
 			call.ReturnValue(out);
+		}
+
+		// The settings one model of pad may have of its own. `Reset` names the ones that go
+		// back to those for every pad.
+		void SetPadSettings(
+			ScriptCall &call,
+			InputOptions &options,
+			const InputActions &actions,
+			inputactions::InputProfile &profile,
+			const std::string &model
+		) {
+			std::string name;
+			for (const inputactions::DeviceRecord &device : actions.Devices().All())
+				if (device.Connected && ModelOf(device) == model) name = device.DisplayName;
+			inputactions::PadProfile *pad = profile.EditPad(model, name);
+			if (pad == nullptr) call.Raise("too many models of pad have their own settings");
+			inputactions::PadSettings &settings = pad->Settings;
+			for (const std::string &field : options.Texts("Reset").value_or(std::vector<std::string>{})) {
+				if (field == "SwapSticks")
+					settings.SwapSticks.reset();
+				else if (field == "StickDeadzone")
+					settings.StickDeadzone.reset();
+				else if (field == "StickSensitivity")
+					settings.StickSensitivity.reset();
+				else if (field == "InvertStickY")
+					settings.InvertStickY.reset();
+				else if (field == "RumbleStrength")
+					settings.RumbleStrength.reset();
+				else
+					options.Wrong("Reset", "names of settings a model of pad can have");
+			}
+			if (const auto value = options.Flag("SwapSticks")) settings.SwapSticks = value;
+			if (const auto value = options.Flag("InvertStickY")) settings.InvertStickY = value;
+			const auto number = [&](std::string_view field, std::optional<float> &out) {
+				if (const auto value = options.Number(field)) out = static_cast<float>(*value);
+			};
+			number("StickDeadzone", settings.StickDeadzone);
+			number("StickSensitivity", settings.StickSensitivity);
+			number("RumbleStrength", settings.RumbleStrength);
+			// The values as they count, so that what is read back is what plays.
+			const inputactions::Accessibility counts = settings.Over(profile.Access);
+			if (settings.StickDeadzone) settings.StickDeadzone = counts.StickDeadzone;
+			if (settings.StickSensitivity) settings.StickSensitivity = counts.StickSensitivity;
+			if (settings.RumbleStrength) settings.RumbleStrength = counts.RumbleStrength;
 		}
 
 		// Changes the settings it names and leaves the rest. What an author did not
@@ -767,6 +853,13 @@ namespace engine::script {
 			const uint8_t slot = options.Player();
 			InputActions &actions = Actions(call);
 			inputactions::InputProfile profile = actions.Slot(slot)->Profile;
+			if (const std::string model = options.Model(); !model.empty()) {
+				SetPadSettings(call, options, actions, profile, model);
+				options.Done();
+				profile.Tidy();
+				(void)actions.SetProfile(slot, std::move(profile));
+				return;
+			}
 			inputactions::Accessibility &access = profile.Access;
 			if (auto toggles = options.Texts("Toggles")) {
 				for (const std::string &name : *toggles) {
@@ -795,8 +888,104 @@ namespace engine::script {
 			number("RepeatScale", access.RepeatScale);
 			flag("StickyModifiers", access.StickyModifiers);
 			number("ChordSeconds", access.ChordSeconds);
+			number("RumbleStrength", access.RumbleStrength);
+			number("TouchScale", access.TouchScale);
+			number("TouchOpacity", access.TouchOpacity);
+			flag("TouchMirrored", access.TouchMirrored);
 			options.Done();
 			(void)actions.SetProfile(slot, std::move(profile));
+		}
+
+		// --- rumble --------------------------------------------------------------
+
+		// `PlayRumble({ Low = 0.8, High = 0.2, Seconds = 0.3 })`.
+		void PlayRumble(ScriptCall &call) {
+			InputOptions options(call, 0, "PlayRumble");
+			const uint8_t slot = options.Player();
+			DeviceHandle device;
+			if (const std::optional<double> id = options.Number("Device")) {
+				device = InputDeviceFrom(*id);
+				if (Actions(call).Devices().Find(device) == nullptr)
+					call.Raise("that device is gone, or never was one: GetDevices lists them");
+			}
+			inputactions::RumbleEffect effect;
+			const auto strength = [&](std::string_view name, float &out) {
+				const double asked = options.Number(name).value_or(0.0);
+				if (asked < 0.0 || asked > 1.0) options.Wrong(name, "from 0 to 1");
+				out = static_cast<float>(asked);
+			};
+			strength("Low", effect.Levels.Low);
+			strength("High", effect.Levels.High);
+			strength("LeftTrigger", effect.Levels.LeftTrigger);
+			strength("RightTrigger", effect.Levels.RightTrigger);
+			const std::optional<double> seconds = options.Number("Seconds");
+			if (!seconds || *seconds <= 0.0 || *seconds > inputactions::MAXIMUM_RUMBLE_SECONDS)
+				options.Wrong("Seconds", "above 0 and at most 5");
+			effect.Seconds = static_cast<float>(*seconds);
+			options.Done();
+			KeepWhileRunning(call);
+			const uint64_t token = Actions(call).PlayRumble(slot, effect, device, call.RuntimeIdentity());
+			if (token == 0) return call.ReturnNil();
+			call.ReturnNumber(static_cast<double>(token));
+		}
+
+		// `StopRumble(token?, player?)`: one effect, or all of a player's.
+		void StopRumble(ScriptCall &call) {
+			InputActions &actions = Actions(call);
+			if (call.IsNil(0)) return actions.StopRumbles(PlayerArgument(call, 1));
+			const double token = call.AsNumber(0);
+			if (token >= 1.0 && token < 9007199254740992.0)
+				(void)actions.StopRumble(static_cast<uint64_t>(token));
+		}
+
+		// --- the map's touch controls --------------------------------------------
+
+		void GetTouchControls(ScriptCall &call) {
+			const auto point = [](const core::Vector2 &value) {
+				return InputActionValue(ActionValue::Of(value));
+			};
+			const InputActions &actions = Actions(call);
+			const SlotState *slot = actions.Slot(actions.Devices().At(inputactions::TOUCH_DEVICE).Slot);
+			const float opacity = slot == nullptr ? 1.0f : slot->Profile.Access.TouchOpacity;
+			ScriptValue out(ValueTag::Array);
+			for (const inputactions::TouchControlState &control : actions.Touch().Controls()) {
+				const bool stick = control.Definition.Kind == inputactions::TouchControlKind::Stick;
+				ScriptValue row(ValueTag::Map);
+				row.Entries = {
+					{"Name", InputText(control.Definition.Name)},
+					{"Type", InputText(Describe(control.Definition.Kind))},
+					{"Action", InputText(control.Definition.Action)},
+					{"Label", InputText(control.Definition.Label)},
+					{"Icon", InputText(control.Definition.Icon)},
+					{"Position",
+					 point(stick && control.Fingers != 0 ? control.Origin : control.Place.Centre)},
+					{"Size", InputNumber(control.Place.Size)},
+					{"Shown", InputTruth(control.Shown)},
+					{"Floating", InputTruth(control.Place.HasArea)},
+					{"Held", InputTruth(control.Fingers != 0)},
+					{"Value", point(control.Value)},
+					{"Opacity", InputNumber(opacity)},
+				};
+				out.Items.push_back(std::move(row));
+			}
+			call.ReturnValue(out);
+		}
+
+		// `SetTouchControls({ Enabled = true, FixedSticks = false, Hidden = { "Jump" } })`.
+		void SetTouchControls(ScriptCall &call) {
+			InputActions &actions = Actions(call);
+			InputOptions options(call, 0, "SetTouchControls");
+			inputactions::TouchOptions asked = actions.Touch().Options();
+			asked.Enabled = options.Flag("Enabled").value_or(asked.Enabled);
+			asked.FixedSticks = options.Flag("FixedSticks").value_or(asked.FixedSticks);
+			if (auto hidden = options.Texts("Hidden")) asked.Hidden = std::move(*hidden);
+			options.Done();
+			KeepWhileRunning(call);
+			actions.SetTouchOptions(std::move(asked), call.RuntimeIdentity());
+		}
+
+		void IsTouchControl(ScriptCall &call) {
+			call.ReturnBoolean(Actions(call).Touch().Owns(call.ReadTouch(0)));
 		}
 
 		// --- on-screen controls --------------------------------------------------
@@ -880,7 +1069,7 @@ namespace engine::script {
 	}
 
 	const ServiceSurface &InputActionServiceSurface() {
-		static constexpr std::array<ServiceMethod, 36> METHODS{{
+		static constexpr std::array<ServiceMethod, 41> METHODS{{
 			{"GetActionValue", GetActionValue},
 			{"GetActionState", GetActionState},
 			{"IsActionActive", IsActionActive},
@@ -913,6 +1102,11 @@ namespace engine::script {
 			{"GetRebind", GetRebind},
 			{"GetAccessibility", GetAccessibility},
 			{"SetAccessibility", SetAccessibility},
+			{"PlayRumble", PlayRumble},
+			{"StopRumble", StopRumble},
+			{"GetTouchControls", GetTouchControls},
+			{"SetTouchControls", SetTouchControls},
+			{"IsTouchControl", IsTouchControl},
 			{"OpenControls", OpenControls},
 			{"SetControl", SetControl},
 			{"ReleaseControls", ReleaseControls},

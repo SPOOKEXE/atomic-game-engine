@@ -480,7 +480,7 @@ weather-metal:
 # Every check except the [slow] cases. Run before a pull request; pre-push runs it.
 [group('check')]
 [doc("Run the pull-request gate: static checks and `test-pr`. The pre-push hook runs it.")]
-check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check ninja-lock-check compiler-cache-check header-batching-check patched-imgui-check luau-bump-check device-feed-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check
+check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check ninja-lock-check compiler-cache-check header-batching-check patched-imgui-check luau-bump-check device-feed-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check apple-library-check
     @echo "check-pr ok - format, em dashes, build profile, build cleanup, compiler cache, header batching, Luau bump, shader cache, client-only configuration, build, tests without [slow], architecture, source rules, shaders, bindings, typecheck, editor, determinism, replay, orphans"
 
 # Every check there is: `check-pr`, then the [slow] cases it leaves out.
@@ -706,6 +706,25 @@ orphan-check: build
         exit 1
     fi
     echo "orphans ok - every output in {{build}} is still produced by the build"
+
+# What this standard library has and Apple's lacks: reading a decimal number with
+# `std::from_chars`, and `std::jthread`.
+#
+# The first is told by the symbol in each object, because the source line looks
+# the same for a whole number. `core/Chars.hpp` is the one place that may use it.
+[group('check')]
+[doc("Check for standard library calls that Apple does not have.")]
+apple-library-check: build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    decimals=$(grep -rlE --include='*.o' '_ZSt10from_charsPKcS0_R[fde]' {{build}}/mono.* | grep -v '/src/Chars\.cpp\.o$' || true)
+    threads=$(git grep -nE '^[^/]*std::(jthread|stop_token)' -- 'mono.*' ':!mono.vendor' || true)
+    if [ -n "$decimals$threads" ]; then
+        [ -z "$decimals" ] || printf 'use engine::core::FromChars in:\n%s\n' "$decimals"
+        [ -z "$threads" ] || printf 'use std::thread and join it, or engine::testing::JoiningThread:\n%s\n' "$threads"
+        exit 1
+    fi
+    echo "apple library ok - nothing calls what Apple's standard library lacks"
 
 # First-party functions that no program can reach.
 #

@@ -23,8 +23,15 @@ namespace engine::render {
 		constexpr SDL_GPUTextureFormat SHADE = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 		constexpr uint32_t RAY_GROUP = 8;
 
-		// `ray-lighting.comp`'s jobs.
+		// `ray-lighting.glsl`'s jobs, and the program that does each.
 		enum class RayJob : uint32_t { Shadow = 0, Occlusion = 1, Bounce = 2, Reflect = 3, Path = 4 };
+		constexpr std::array<const char *, 5> JOB_SHADERS{
+			"ray-lighting-shadow.comp",
+			"ray-lighting-occlusion.comp",
+			"ray-lighting-bounce.comp",
+			"ray-lighting-reflect.comp",
+			"ray-lighting-path.comp"
+		};
 
 		struct GuideUniforms {
 			glm::ivec4 Size{0};
@@ -92,13 +99,21 @@ namespace engine::render {
 				return pipeline != nullptr;
 			};
 			return LoadSkyShares(state, rays) && load(rays.GuidePipeline, "ray-guide.comp", 3, 0, 1, 1) &&
-				   load(rays.LightingPipeline, "ray-lighting.comp", 7, 8, 2, 2) &&
 				   load(rays.AccumulatePipeline, "ray-accumulate.comp", 7, 0, 3, 1) &&
 				   load(rays.FilterPipeline, "ray-filter.comp", 3, 0, 1, 1) &&
 				   load(rays.AccumulateShadowPipeline, "ray-accumulate-shadow.comp", 6, 0, 2, 1) &&
 				   load(rays.FilterShadowPipeline, "ray-filter-shadow.comp", 3, 0, 1, 1) &&
 				   (paths ? load(rays.ComposePipeline, "path-compose.comp", 11, 0, 1, 2)
 						  : load(rays.AnswerPipeline, "ray-resolve.comp", 9, 0, 3, 1));
+		}
+
+		// The program that does a job, made on first use, or null.
+		SDL_GPUComputePipeline *PipelineOf(RendererAccess::Impl &state, RayTraceState &rays, RayJob job) {
+			SDL_GPUComputePipeline *&pipeline = rays.LightingPipelines[size_t(job)];
+			if (pipeline == nullptr)
+				pipeline =
+					state.LoadComputePipeline(JOB_SHADERS[size_t(job)], 7, 8, 2, 0, RAY_GROUP, RAY_GROUP, 2);
+			return pipeline;
 		}
 
 		// One compute pass over an image. Nothing is cycled: the device runs these
@@ -166,7 +181,7 @@ namespace engine::render {
 			uint32_t &dispatches
 		) {
 			RayTraceState &rays = RaysOf(state);
-			RayScene &scene = RaySceneFor(state, view, true);
+			RayScene &scene = RaySceneFor(state, view, RayUse::Light);
 			const scene::Viewer viewer = view.SeenFrom();
 			scene.Thin(
 				settings.Thinning,
@@ -174,6 +189,7 @@ namespace engine::render {
 				{viewer.Position.X, viewer.Position.Y, viewer.Position.Z},
 				float(frame.Height) * 0.5f * viewer.Zoom
 			);
+			scene.MeetGround({});
 			// Rays rest by how small a pixel's surface is, which with parallel rays is the
 			// same all over the picture.
 			float resting = settings.Rests;
@@ -293,6 +309,8 @@ namespace engine::render {
 						if (!pool.Ensure(images.Unused, RAY_GROUP, RAY_GROUP, LIGHT)) return false;
 						second = images.Unused.Texture;
 					}
+					SDL_GPUComputePipeline *const program = PipelineOf(state, rays, question.Job);
+					if (program == nullptr) return false;
 					std::array<SDL_GPUStorageTextureReadWriteBinding, 2> writes{};
 					writes[0].texture = raw.Texture;
 					writes[1].texture = second;
@@ -301,7 +319,7 @@ namespace engine::render {
 					SDL_GPUComputePass *pass =
 						SDL_BeginGPUComputePass(frame.Command, writes.data(), 2, nullptr, 0);
 					if (pass == nullptr) return false;
-					SDL_BindGPUComputePipeline(pass, rays.LightingPipeline);
+					SDL_BindGPUComputePipeline(pass, program);
 					const std::array<SDL_GPUTextureSamplerBinding, 7> reads{
 						SDL_GPUTextureSamplerBinding{scene.Colours.Texture, rays.Sampler},
 						SDL_GPUTextureSamplerBinding{scene.Data.Texture, rays.Sampler},
@@ -324,7 +342,7 @@ namespace engine::render {
 					sized.Counts.x = question.Effect.Rays;
 					SDL_PushGPUComputeUniformData(frame.Command, 0, &sized, sizeof(sized));
 					const RayLightingUniforms job{
-						{uint32_t(question.Job), scale, frame.Width, frame.Height},
+						{0u, scale, frame.Width, frame.Height},
 						{temporal.Jitter.x,
 						 temporal.Jitter.y,
 						 frame.Far,

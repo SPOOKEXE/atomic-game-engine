@@ -9,11 +9,11 @@
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Query.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -252,7 +252,8 @@ namespace engine::deform::detail {
 						*collider,
 						*body,
 						store.Get<scene::PhysicsProperties>(entity),
-						scene::CollisionShapesOf(store)
+						scene::ColliderShapes(store),
+						entity
 					),
 					1e-6f
 				);

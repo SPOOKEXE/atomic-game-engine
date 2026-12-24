@@ -9,14 +9,14 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 534
+components = 535
 classes = 263
-properties = 5529
+properties = 5533
 enums = 147
 functions = 332
 
 services = 29
-service_methods = 329
+service_methods = 339
 service_properties = 14
 service_signals = 49
 
@@ -1559,7 +1559,7 @@ described = false
 ["components"."inputactions.WorldActions"]
 name = "inputactions.WorldActions"
 kind = "Data"
-size = 40808
+size = 46152
 alignment = 8
 trivial = false
 serialisable = true
@@ -1643,7 +1643,7 @@ described = false
 ["components"."physics.PhysicsWorld"]
 name = "physics.PhysicsWorld"
 kind = "Data"
-size = 6416
+size = 6440
 alignment = 8
 trivial = false
 serialisable = true
@@ -2543,7 +2543,7 @@ described = false
 ["components"."scene.CollisionShapes"]
 name = "scene.CollisionShapes"
 kind = "Data"
-size = 72
+size = 104
 alignment = 8
 trivial = false
 serialisable = true
@@ -2876,6 +2876,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.FittedShapes"]
+name = "scene.FittedShapes"
+kind = "Data"
+size = 352
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.FogEffect"]
 name = "scene.FogEffect"
 kind = "Data"
@@ -2915,7 +2927,7 @@ described = false
 ["components"."scene.FoliageSpecies"]
 name = "scene.FoliageSpecies"
 kind = "Data"
-size = 92
+size = 96
 alignment = 4
 trivial = true
 serialisable = true
@@ -4655,7 +4667,7 @@ described = false
 ["components"."scene.SplitCollisionCell"]
 name = "scene.SplitCollisionCell"
 kind = "Data"
-size = 32
+size = 56
 alignment = 8
 trivial = true
 serialisable = true
@@ -6227,7 +6239,7 @@ described = false
 ["components"."vegetation.VegetationLayer"]
 name = "vegetation.VegetationLayer"
 kind = "Data"
-size = 160
+size = 168
 alignment = 8
 trivial = false
 serialisable = true
@@ -17948,7 +17960,7 @@ name = "FoliageSpecies"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.FoliageSpecies"]
-property_count = 28
+property_count = 29
 
 ["classes"."FoliageSpecies"."properties"."Parent"]
 name = "Parent"
@@ -18132,6 +18144,18 @@ writes = ["scene.FoliageSpecies"]
 
 ["classes"."FoliageSpecies"."properties"."WindFlutter"]
 name = "WindFlutter"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."FoliageSpecies"."properties"."BendStrength"]
+name = "BendStrength"
 type = "Float"
 value_size = 4
 kind = "Field"
@@ -65256,7 +65280,7 @@ name = "VegetationKind"
 creatable = false
 inherits = "FoliageSpecies"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.FoliageSpecies", "vegetation.VegetationRow"]
-property_count = 28
+property_count = 29
 
 ["classes"."VegetationKind"."properties"."Parent"]
 name = "Parent"
@@ -65450,6 +65474,18 @@ nullable = false
 reads = ["scene.FoliageSpecies"]
 writes = ["scene.FoliageSpecies"]
 
+["classes"."VegetationKind"."properties"."BendStrength"]
+name = "BendStrength"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
 ["classes"."VegetationKind"."properties"."AlphaCutoff"]
 name = "AlphaCutoff"
 type = "Float"
@@ -65599,7 +65635,7 @@ name = "VegetationLayer"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "vegetation.VegetationLayer", "vegetation.VegetationClearings"]
-property_count = 32
+property_count = 34
 
 ["classes"."VegetationLayer"."properties"."Parent"]
 name = "Parent"
@@ -65757,18 +65793,6 @@ nullable = false
 reads = ["vegetation.VegetationLayer"]
 writes = ["vegetation.VegetationLayer"]
 
-["classes"."VegetationLayer"."properties"."CrownShade"]
-name = "CrownShade"
-type = "Float"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["vegetation.VegetationLayer"]
-writes = ["vegetation.VegetationLayer"]
-
 ["classes"."VegetationLayer"."properties"."Temperature"]
 name = "Temperature"
 type = "Float"
@@ -65891,6 +65915,42 @@ writes = ["vegetation.VegetationLayer"]
 
 ["classes"."VegetationLayer"."properties"."Wind"]
 name = "Wind"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."Bend"]
+name = "Bend"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."BendStrength"]
+name = "BendStrength"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."CrownShade"]
+name = "CrownShade"
 type = "Float"
 value_size = 4
 kind = "Field"
@@ -77988,7 +78048,7 @@ availability = "Always"
 languages = ["Luau", "JavaScript"]
 required_capabilities = ["input"]
 surface = true
-method_count = 6
+method_count = 11
 property_count = 0
 signal_count = 0
 
@@ -78009,6 +78069,31 @@ languages = ["Luau", "JavaScript"]
 
 ["services"."ContextActionService"."methods"."UnbindAllActions"]
 name = "UnbindAllActions"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."ContextActionService"."methods"."SetTitle"]
+name = "SetTitle"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."ContextActionService"."methods"."SetDescription"]
+name = "SetDescription"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."ContextActionService"."methods"."SetImage"]
+name = "SetImage"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."ContextActionService"."methods"."SetPosition"]
+name = "SetPosition"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."ContextActionService"."methods"."GetButton"]
+name = "GetButton"
 kind = "Method"
 languages = ["Luau", "JavaScript"]
 
@@ -78293,7 +78378,7 @@ availability = "Always"
 languages = ["Luau", "JavaScript"]
 required_capabilities = ["input"]
 surface = true
-method_count = 36
+method_count = 41
 property_count = 0
 signal_count = 10
 
@@ -78454,6 +78539,31 @@ languages = ["Luau", "JavaScript"]
 
 ["services"."InputActionService"."methods"."SetAccessibility"]
 name = "SetAccessibility"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."PlayRumble"]
+name = "PlayRumble"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."StopRumble"]
+name = "StopRumble"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."GetTouchControls"]
+name = "GetTouchControls"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."SetTouchControls"]
+name = "SetTouchControls"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."InputActionService"."methods"."IsTouchControl"]
+name = "IsTouchControl"
 kind = "Method"
 languages = ["Luau", "JavaScript"]
 

@@ -7,11 +7,11 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/BodyInspection.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -21,7 +21,7 @@ namespace engine::physics {
 	std::vector<BodyMass> InspectBodyMasses(ecs::Store &store) {
 		std::vector<BodyMass> rows;
 		const PhysicsWorld *world = HasPhysicsWorld(store) ? store.Resource<PhysicsWorld>() : nullptr;
-		const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
+		const scene::ColliderShapes shapes(store);
 
 		if (world != nullptr)
 			for (const RigidAssembly &assembly : PipelineInternals::Solver(*world).Assemblies.List) {
@@ -51,13 +51,13 @@ namespace engine::physics {
 			// A part of an assembly is counted with it, or is held by its root.
 			if (world != nullptr && world->RigidAssemblyRoot(part) != ecs::NULL_ENTITY) return;
 			const float mass =
-				scene::MassOf(*collider, *body, store.Get<scene::PhysicsProperties>(part), shapes);
+				scene::MassOf(*collider, *body, store.Get<scene::PhysicsProperties>(part), shapes, part);
 			if (!(mass > 0.0f) || !std::isfinite(mass)) return;
 			BodyMass row;
 			row.Root = part;
 			row.Centre = placed->Frame.Position;
 			row.Mass = mass;
-			if (const collision::CompoundHull *compound = CompoundOf(*collider, shapes)) {
+			if (const collision::CompoundHull *compound = CompoundOf(shapes, part, *collider)) {
 				float inertia[6];
 				CompoundInertia(*compound, mass, inertia);
 				TurnTensor(inertia, placed->Frame, row.Inertia);

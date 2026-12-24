@@ -1,4 +1,4 @@
-// The open sea far off: that nothing in it ends at a line.
+// The open sea far off: how far it reaches, and that nothing in it ends at a line.
 
 #include "../RenderFixture.hpp"
 
@@ -17,7 +17,7 @@
 TEST_SUITE_ID("engine.render.water-far-sea")
 TEST_DEPENDS("engine.render.water")
 
-TEST_CASE("the sun's path has no line across it far off", "[render][gpu][water][.]") {
+TEST_CASE("the sea runs to the horizon without a line in it", "[render][gpu][water][.]") {
 	using namespace engine;
 	using namespace engine::render;
 	using core::Vector3;
@@ -41,7 +41,7 @@ TEST_CASE("the sun's path has no line across it far off", "[render][gpu][water][
 	view.WorldName = world;
 	view.Pipeline = name;
 	view.Target = &target;
-	view.Camera.FarPlane = 6000;
+	view.Camera.FarPlane = 400000;
 	view.Camera.FieldOfViewRadians = 1.0471976f;
 	view.OverrideLighting = true;
 	view.Lighting.Direct = {1.6f, 1.5f, 1.3f};
@@ -70,11 +70,24 @@ TEST_CASE("the sun's path has no line across it far off", "[render][gpu][water][
 		return std::to_integer<int>(image.Bytes[at]) + std::to_integer<int>(image.Bytes[at + 1]) +
 			   std::to_integer<int>(image.Bytes[at + 2]);
 	};
+	// The first row, from the top, that water covers from side to side.
+	const auto shoreRow = [&](const test::CapturedImage &dry, const test::CapturedImage &wet) {
+		uint32_t row = HEIGHT;
+		while (row > 0) {
+			uint32_t covered = 0;
+			for (uint32_t x = 0; x < WIDTH; ++x)
+				covered += std::abs(value(dry, x, row - 1) - value(wet, x, row - 1)) > 6 ? 1 : 0;
+			if (covered < WIDTH * 9 / 10) break;
+			row--;
+		}
+		return row;
+	};
 	// The row where a direction so many degrees under level is, `down` being the middle.
 	const auto rowOf = [](float under, float down) {
 		return HEIGHT * 0.5f * (1.0f + std::tan((under - down) * 0.01745329f) / 0.57735f);
 	};
 
+	const auto dryHigh = take("dry-high", 5000, 20), dryLow = take("dry-low", 1.7f, 4);
 	const ecs::Entity sea = store.CreateInstance(scene::WaterBodyClass(), "Sea");
 	store.GetMutable<scene::WaterBody>(sea)->Shape = scene::WaterShape::Ocean;
 	auto *waves = store.GetMutable<scene::WaterWaves>(sea);
@@ -83,6 +96,31 @@ TEST_CASE("the sun's path has no line across it far off", "[render][gpu][water][
 	waves->Fetch = 20;
 	waves->Length = 40;
 	REQUIRE(store.SetParent(sea, workspace));
+
+	// From five kilometres up a sea that ended at the reach of its waves would lie under
+	// the camera only, 51 degrees down.
+	const auto high = take("high", 5000, 20);
+	const float ends = std::atan(5000.0f / 200000.0f) / 0.01745329f;
+	const uint32_t highRow = shoreRow(dryHigh, high), lowRow = shoreRow(dryLow, take("low", 1.7f, 4));
+	INFO("rows " << highRow << " and " << lowRow);
+	CHECK(float(highRow) < rowOf(ends, 20));
+	CHECK(std::fabs(float(lowRow) - rowOf(0, 4)) < 4.0f);
+
+	// A bed just under it 50 km off, where the depth image holds them in one step and may
+	// take either for the nearer.
+	std::vector<scene::DrawInstance> bed(1);
+	bed[0].Source = 10;
+	bed[0].Frame.Position = {0, -1.5f, -50000};
+	bed[0].HalfExtent = {30000, 1, 20000};
+	bed[0].Tint = {0.8f, 0.7f, 0.5f};
+	view.Instances = bed;
+	const auto shoal = take("shoal", 5000, 8);
+	size_t dead = 0;
+	for (uint32_t y = uint32_t(rowOf(2, 8)); y < HEIGHT; ++y)
+		for (uint32_t x = 0; x < WIDTH; ++x)
+			dead += value(shoal, x, y) == 0 ? 1 : 0;
+	CHECK(dead == 0);
+	view.Instances = {};
 
 	// Rows between two angles under level, from 15 m up.
 	const auto band = [&](float from, float to, const auto &of) {

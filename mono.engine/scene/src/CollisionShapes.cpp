@@ -1,6 +1,8 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 
+#include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <utility>
 
@@ -12,14 +14,16 @@ namespace engine::scene {
 		// Written once as a template because the two tables differ only in what
 		// they hold, and two copies of a replace-or-append are two places for a
 		// duplicate row to creep in.
-		template <class Row, class Shape> void Place(std::vector<Row> &rows, core::Name name, Shape shape) {
+		template <class Row, class Shape>
+		void Place(std::vector<Row> &rows, core::Name name, Shape shape, uint64_t edition) {
 			for (Row &row : rows) {
 				if (row.Name == name) {
 					row.Shape = std::move(shape);
+					row.Edition = edition;
 					return;
 				}
 			}
-			rows.push_back(Row{name, std::move(shape)});
+			rows.push_back(Row{name, std::move(shape), edition});
 		}
 
 		template <class Row> const auto *Look(const std::vector<Row> &rows, core::Name name) {
@@ -56,16 +60,16 @@ namespace engine::scene {
 	}
 
 	void CollisionShapes::SetHull(core::Name name, collision::ConvexHull shape) {
-		Place(Hulls, name, std::move(shape));
+		Place(Hulls, name, std::move(shape), Note(name));
 	}
 
 	void CollisionShapes::SetMesh(core::Name name, collision::TriangleMesh shape) {
-		Place(Meshes, name, std::move(shape));
+		Place(Meshes, name, std::move(shape), Note(name));
 		Drop(Compounds, name);
 	}
 
 	void CollisionShapes::SetCompound(core::Name name, collision::CompoundHull shape) {
-		Place(Compounds, name, std::move(shape));
+		Place(Compounds, name, std::move(shape), Note(name));
 	}
 
 	const collision::ConvexHull *CollisionShapes::FindHull(core::Name name) const {
@@ -97,6 +101,37 @@ namespace engine::scene {
 		Drop(Hulls, name);
 		Drop(Meshes, name);
 		Drop(Compounds, name);
+		(void)Note(name);
+	}
+
+	uint64_t CollisionShapes::NextEdition() {
+		// One count for the process, so a table put in the place of another is told
+		// apart from it.
+		static std::atomic<uint64_t> last{0};
+		return last.fetch_add(1, std::memory_order_relaxed) + 1;
+	}
+
+	uint64_t CollisionShapes::Note(core::Name name) {
+		constexpr size_t MOST = 4096;
+		if (Changes.size() >= MOST) {
+			ChangesFrom = Changes[MOST / 2 - 1].Edition;
+			Changes.erase(Changes.begin(), Changes.begin() + MOST / 2);
+		}
+		Changes.push_back(Change{name, NextEdition()});
+		return Changes.back().Edition;
+	}
+
+	bool CollisionShapes::ChangedSince(uint64_t seen, std::vector<core::Name> &names) const {
+		if (seen == Edition()) return true;
+		auto from = Changes.begin();
+		if (seen != ChangesFrom) {
+			from = std::ranges::lower_bound(Changes, seen, {}, &Change::Edition);
+			if (from == Changes.end() || from->Edition != seen) return false;
+			++from;
+		}
+		for (; from != Changes.end(); ++from)
+			names.push_back(from->Name);
+		return true;
 	}
 
 	void BakeCollisionShapes(

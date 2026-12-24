@@ -35,7 +35,9 @@ void main() {
 	vec2 uv = gl_FragCoord.xy * view.Row.Screen.xy;
 	float axial = textureLod(sceneDepth, uv, 0.0).r;
 	if (axial >= view.Row.Screen.z * 0.99) discard;
-	vec3 world = WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, uv, axial);
+	vec3 world = WorldAtLinearDepth(
+		view.Row.InverseViewProjection, view.Row.CameraDepth, LensMiddle(view.Row.ViewProjection), uv, axial
+	);
 	float surface = body.Row.Place.y, joined = 0.0;
 	if (int(body.Row.Extent.w) == WATER_RIVER) {
 		WaterSection a = sections.Row[inPiece], b = sections.Row[inPiece + 1];

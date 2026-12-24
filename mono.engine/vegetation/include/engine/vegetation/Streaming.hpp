@@ -163,7 +163,7 @@ namespace engine::vegetation {
 	// @param layer  One layer, or null for all.
 	// @param ground Whether grass, flowers and other ground cover count.
 	std::vector<PlantNear> PlantsNear(
-		const ecs::Store &store,
+		ecs::Store &store,
 		const core::Vector3 &centre,
 		float radius,
 		ecs::Entity layer = ecs::NULL_ENTITY,

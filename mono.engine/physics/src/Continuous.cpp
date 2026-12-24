@@ -20,10 +20,10 @@
 #include <engine/physics/Integrate.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Shapes.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/spatial/HashGrid.hpp>
 #include <engine/spatial/Query.hpp>
@@ -175,7 +175,7 @@ namespace engine::physics {
 			return;
 		}
 
-		const scene::CollisionShapes *baked = scene::CollisionShapesOf(store);
+		const scene::ColliderShapes baked(store);
 		std::vector<spatial::Proxy> &proxies = PipelineInternals::ContinuousProxies(*world);
 		std::vector<ColliderRecord> &records = PipelineInternals::ContinuousRecords(*world);
 		std::vector<PlacedCollider> &shapes = PipelineInternals::ContinuousShapes(*world);
@@ -273,14 +273,9 @@ namespace engine::physics {
 						const scene::Collider &collider = colliders[row];
 						const core::CFrame from =
 							Advanced(transform.Frame, -motion.Linear, -motion.Angular, delta);
-						const collision::ConvexHull *movingHull =
-							baked != nullptr && collider.Shape == scene::ShapeKind::Hull
-								? baked->FindHull(collider.Geometry)
-								: nullptr;
-						const collision::CompoundHull *movingCompound =
-							baked != nullptr && collider.Shape == scene::ShapeKind::Compound
-								? baked->FindCompound(collider.Geometry)
-								: nullptr;
+						const scene::ColliderGeometry geometry = baked.Of(entities[row], collider);
+						const collision::ConvexHull *movingHull = geometry.Hull;
+						const collision::CompoundHull *movingCompound = geometry.Compound;
 						const ShapeInstance moving{
 							from, collider.Extent, collider.Shape, movingHull, nullptr, movingCompound
 						};
@@ -358,17 +353,14 @@ namespace engine::physics {
 					if ((windowed || sharedRows) &&
 						(PhysicsBodyParked(budget, entity) || !InScopeRow(store, entity, scope)))
 						return;
+					const scene::ColliderGeometry geometry = baked.Of(entity, collider);
 					const ShapeInstance standing{
 						transform.Frame,
 						collider.Extent,
 						collider.Shape,
-						baked != nullptr && collider.Shape == scene::ShapeKind::Hull
-							? baked->FindHull(collider.Geometry)
-							: nullptr,
+						geometry.Hull,
 						nullptr,
-						baked != nullptr && collider.Shape == scene::ShapeKind::Compound
-							? baked->FindCompound(collider.Geometry)
-							: nullptr,
+						geometry.Compound,
 					};
 					const core::AABB bounds = ShapeReach(standing);
 					const float radius = std::max(

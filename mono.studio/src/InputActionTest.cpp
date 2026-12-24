@@ -16,6 +16,11 @@ namespace studio {
 	using namespace engine::inputactions;
 
 	namespace {
+		// Ticks of a trace that are queued ahead, so that a slow frame leaves no gap.
+		constexpr uint64_t TRACE_AHEAD = 30;
+		// The most steps of a trace that wait at once, which leaves scripts some room.
+		constexpr size_t TRACE_WAITING = engine::scene::MAXIMUM_AUTOMATION_QUEUE / 2;
+
 		// How long a plain press is held: long enough to be seen in the monitor.
 		constexpr uint64_t HELD_TICKS = 15;
 		// Pixels a tick a tested pointer moves.
@@ -96,6 +101,7 @@ namespace studio {
 		std::pair<uint32_t, uint64_t> PressesOf(const InteractionDefinition &interaction) {
 			switch (interaction.Kind) {
 			case InteractionKind::Hold:
+			case InteractionKind::SlowPress:
 				return {1, interaction.Ticks + HELD_TICKS};
 			case InteractionKind::Tap:
 				return {1, 1};
@@ -178,5 +184,94 @@ namespace studio {
 		if (refusal == engine::scene::AutomationRefusal::None)
 			state.Queue("input actions panel", std::move(test.Steps), 1, tick, {});
 		return refusal;
+	}
+
+	TracePlayback PlaybackOf(const InputTrace &trace) {
+		TracePlayback playback;
+		// What is down, and how it is let go. A key is said twice, by its letter and by its
+		// place, and is pressed once.
+		struct Held {
+			std::string Control;
+			InputAutomationEvent Release;
+		};
+		std::vector<Held> held;
+		constexpr std::string_view PLACE = "keyboard/scancode/";
+		const TraceStep *before = nullptr;
+		uint64_t last = 0;
+		for (const TraceStep &step : trace.Steps) {
+			const TraceStep *earlier = std::exchange(before, &step);
+			last = step.Tick;
+			if (step.Control.starts_with(PLACE) && earlier != nullptr && earlier->Tick == step.Tick &&
+				earlier->Value == step.Value && earlier->Control.starts_with("keyboard/") &&
+				!earlier->Control.starts_with(PLACE))
+				continue;
+			// Where the pointer is follows from its motion.
+			if (step.Control == "mouse/position") continue;
+			// A trigger says that it was pulled, and that it clicks.
+			if (step.Control == "gamepad/button/lefttrigger" || step.Control == "gamepad/button/righttrigger")
+				continue;
+			std::optional<Emulated> emulated = EmulatedOf(step.Control);
+			if (!emulated) {
+				playback.LeftOut++;
+				continue;
+			}
+			const ControlDescription &control = *DescriptionOf(FindControl(step.Control));
+			const engine::core::Vector2 at = step.Value.AsVector2();
+			InputAutomationEvent &press = emulated->Press;
+			if (press.Kind == InputAutomationKind::MouseWheel) {
+				press.Wheel = control.Storage == ControlStorage::RelativePair ? at.Y : at.X;
+			} else if (press.Kind == InputAutomationKind::MouseMove) {
+				press.X = control.Index == 0 ? at.X : 0.0f;
+				press.Y = control.Storage == ControlStorage::RelativePair ? at.Y
+						  : control.Index == 1							  ? at.X
+																		  : 0.0f;
+			} else if (press.Kind == InputAutomationKind::GamepadAxis) {
+				// Up is positive for a control and negative for a pad.
+				press.X = at.X;
+				press.Y = 0.0f - at.Y;
+			}
+			if (emulated->Release) {
+				const auto down = std::ranges::find(held, step.Control, &Held::Control);
+				if (step.Value.Magnitude() == 0.0f) {
+					// The start of a trace may have missed the press.
+					if (down == held.end()) continue;
+					held.erase(down);
+					press = *emulated->Release;
+				} else if (down == held.end()) {
+					held.push_back({step.Control, *emulated->Release});
+				}
+			}
+			playback.Steps.push_back({step.Tick, press});
+		}
+		for (const Held &control : held)
+			playback.Steps.push_back({last + 1, control.Release});
+		return playback;
+	}
+
+	engine::scene::AutomationRefusal FeedTrace(engine::ecs::Store &store, TracePlayback &playback) {
+		using engine::scene::AutomationRefusal;
+		AutomationState &state = engine::scene::EnsureAutomation(store);
+		if (state.Blocked() != AutomationRefusal::None) return state.Blocked();
+		const uint64_t tick = store.Time().Tick;
+		const uint64_t start = playback.Start.value_or(tick);
+		const size_t room = TRACE_WAITING - std::min(TRACE_WAITING, state.Waiting());
+		std::vector<AutomationState::Step> next;
+		for (size_t at = playback.Next; at < playback.Steps.size() && next.size() < room; at++) {
+			const uint64_t due = std::max(start + playback.Steps[at].Offset, tick);
+			if (due > tick + TRACE_AHEAD) break;
+			next.push_back({due - tick, playback.Steps[at].What});
+		}
+		if (next.empty()) return AutomationRefusal::None;
+		const AutomationRefusal refusal = state.Admit(tick, next.size());
+		// Somebody else's requests are in the way for now.
+		if (refusal == AutomationRefusal::QueueFull || refusal == AutomationRefusal::RateLimited)
+			return AutomationRefusal::None;
+		if (refusal != AutomationRefusal::None) return refusal;
+		// A lane of its own each time, so that no part waits for the one before to end.
+		const std::string lane = "input trace " + std::to_string(playback.Next);
+		playback.Start = start;
+		playback.Next += next.size();
+		state.Queue(lane, std::move(next), 0, tick, {});
+		return AutomationRefusal::None;
 	}
 }

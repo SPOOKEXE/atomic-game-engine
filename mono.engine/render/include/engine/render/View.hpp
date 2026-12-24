@@ -561,6 +561,8 @@ namespace engine::render {
 		const GpuBodyObstacles *BodyObstacles = nullptr;
 		// Borrowed: the world's plants, from `CollectFoliage`.
 		std::span<const FoliageFieldView> Foliage;
+		// Borrowed: who walks through them, from `CollectFoliageBenders`.
+		std::span<const FoliageBender> FoliageBenders;
 		// Borrowed: the world's smooth ground, from `CollectTerrain`, or none.
 		const TerrainView *Terrain = nullptr;
 		// The wind at the eye in metres a second, which bends them. Without one they

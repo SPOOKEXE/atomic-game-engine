@@ -58,6 +58,7 @@
 #include <engine/ecs/ClassId.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/editable/EditablePacking.hpp>
+#include <engine/scene/meshes/MeshFit.hpp>
 
 #include <array>
 #include <cstddef>
@@ -721,7 +722,7 @@ namespace engine::scene {
 
 	// Mesh colliders over this many triangles collide through cells instead.
 	inline constexpr size_t SPLIT_COLLISION_TRIANGLES = 8'192;
-	// Side of one collision cell, in the mesh's own units.
+	// Side of one collision cell, in metres of the part and not units of the mesh.
 	inline constexpr float SPLIT_COLLISION_CELL = 512.0f;
 
 	// One cell of a split mesh collider: a bare row (no instance class, never
@@ -743,6 +744,9 @@ namespace engine::scene {
 		// The `EditableMesh` it names, and the revision the cell was cut from.
 		ecs::Entity Source;
 		uint32_t Revision = 0;
+		// How the owner drew its mesh when the cell was cut. A cell's vertices are
+		// already placed by it, so its own collider is used as it is.
+		MeshFit Fit;
 		// The cell's centre in the owner's space. The cell's vertices are
 		// relative to it and its `Transform` is the owner's moved by it, so
 		// its collider's `Extent` bounds the cell alone.
@@ -762,7 +766,7 @@ namespace engine::scene {
 
 	// Keeps every split mesh collider's cells current: cuts them for a static
 	// `Mesh` collider naming a mesh that splits, recuts them when the mesh's
-	// revision moves, follows the owner's `Transform` and collider settings,
+	// revision or the size it is drawn at moves, follows the owner's `Transform` and collider settings,
 	// and destroys cells whose owner is gone or no longer splits. A collider
 	// with `Motion` is not split. Runs before the collision refresh.
 	//

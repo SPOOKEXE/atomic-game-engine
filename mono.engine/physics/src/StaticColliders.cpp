@@ -12,15 +12,16 @@
 #include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace engine::physics {
@@ -44,8 +45,7 @@ namespace engine::physics {
 			ecs::Store &Store;
 			const PhysicsScope &Scope;
 			const ColliderAdmission &Admitted;
-			// arch-waiver ecs-copy: a view of the store's baked shapes for one sync.
-			const scene::CollisionShapes *Baked;
+			const scene::ColliderShapes &Baked;
 			// arch-waiver ecs-copy: a view of the root's own state for one sync.
 			PhysicsWorld &World;
 			std::vector<ColliderRecord> &Records = PipelineInternals::StaticRecords(World);
@@ -418,7 +418,7 @@ namespace engine::physics {
 		const PhysicsScope &scope,
 		const ColliderAdmission &admitted,
 		size_t expected,
-		const scene::CollisionShapes *baked
+		const scene::ColliderShapes &baked
 	) {
 		ENGINE_PROFILE_CAT("physics.sync-statics", core::ProfileCategory::Physics);
 		PhysicsWorld &world = *scope.World;
@@ -426,6 +426,10 @@ namespace engine::physics {
 		editor.Disturbed.clear();
 		std::vector<ecs::Entity> &woken = PipelineInternals::Woken(world);
 		statics::SortUnique(woken);
+
+		// Fitted anew and not written, so no change record lists them. One that is
+		// not this root's is left alone below.
+		const std::vector<ecs::Entity> reshaped = std::exchange(PipelineInternals::Reshaped(world), {});
 
 		static thread_local std::vector<ecs::Entity> changed;
 		bool whole = !statics::TakeChanges(editor, changed) || PipelineInternals::StaticStale(world);
@@ -438,6 +442,7 @@ namespace engine::physics {
 			const size_t moved = changed.size();
 			ChargePhysicsWork(scope, PhysicsWorkStage::BroadphaseSync, moved);
 			statics::ListWritten(editor, changed);
+			changed.insert(changed.end(), reshaped.begin(), reshaped.end());
 			statics::SortUnique(changed);
 			for (const ecs::Entity entity : changed)
 				membership = editor.Edit(entity) || membership;

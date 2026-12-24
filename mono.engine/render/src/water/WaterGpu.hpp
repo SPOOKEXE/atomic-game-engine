@@ -35,8 +35,11 @@ namespace engine::render {
 	// `water-surface.vert` has them.
 	inline constexpr uint32_t RIVER_QUADS_ALONG = 4;
 	inline constexpr uint32_t RIVER_QUADS_ACROSS = 16;
-	// Metres from the eye an ocean is drawn to.
+	// Metres from the eye a surface has waves to. No bounded one is drawn further.
 	inline constexpr float OCEAN_REACH_METRES = 4096.0f;
+	// Metres from the eye an ocean ends at, flat from where its waves do. From five
+	// kilometres up that is a third of a degree under the horizon.
+	inline constexpr float OCEAN_END_METRES = 1.0e6f;
 	// Quads along one side of a surface grid.
 	inline constexpr std::array<uint32_t, 4> WATER_GRID_SIDES{32, 64, 128, 256};
 
@@ -55,6 +58,13 @@ namespace engine::render {
 		glm::vec4 FogColour{};
 		glm::vec4 Fog{};
 		glm::vec4 Wind{};
+	};
+
+	// What `water-motion.frag` reads beside the view.
+	struct WaterMotionRow {
+		glm::mat4 Now{1.0f};
+		glm::mat4 Before{1.0f};
+		glm::vec4 Clock{};
 	};
 
 	// Still water one end of a river runs into.
@@ -159,6 +169,8 @@ namespace engine::render {
 		uint64_t Revision = 0;
 		// Whether the last sync moved it.
 		bool Moving = false;
+		// Seconds `Field` went on since the frame before, zero while it stands or jumps.
+		float Step = 0.0f;
 		uint64_t SyncedFrame = 0;
 		// The frame its rows were last made ready for pictures on, else zero.
 		uint64_t PicturesFrame = 0;
@@ -195,12 +207,14 @@ namespace engine::render {
 		// The plainer surface of a mirror's or a doorway's picture.
 		TargetPipeline Picture;
 		TargetPipeline Shore;
+		TargetPipeline Motion;
 		TargetPipeline Absorb;
 		TargetPipeline Scatter;
 		SDL_GPUComputePipeline *Simulate = nullptr;
 		bool SimulateTried = false;
 		bool SurfaceTried = false;
 		bool PictureTried = false;
+		bool MotionTried = false;
 		bool UnderwaterTried = false;
 		// Whether a view whose images do not line up has been reported.
 		bool MismatchReported = false;
@@ -275,7 +289,8 @@ namespace engine::render {
 	WaterEye(const glm::mat4 &viewProjection, const core::Vector3 &eye, float surface, bool flat);
 
 	// Lays a grid over the part of a surface an eye can see: even near the eye and
-	// stretched toward the far shore. Writes `Grid` and `Stretch`.
+	// stretched toward the far shore. Writes `Grid` and `Stretch`, and for an ocean how
+	// far its last vertices stand, as `Extent`.
 	//
 	// @param eye What `WaterEye` gives.
 	// @return The index into `WATER_GRID_SIDES` to draw.

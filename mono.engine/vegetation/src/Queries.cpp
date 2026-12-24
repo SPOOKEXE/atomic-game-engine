@@ -1,5 +1,6 @@
 #include "Seeds.hpp"
 #include "Sites.hpp"
+#include "StreamState.hpp"
 
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -17,7 +18,7 @@ namespace engine::vegetation {
 		using core::Vector3;
 
 		void AppendNear(
-			const ecs::Store &store,
+			ecs::Store &store,
 			ecs::Entity entity,
 			const VegetationLayer &layer,
 			const Vector3 &centre,
@@ -35,8 +36,10 @@ namespace engine::vegetation {
 				PlacementArea{{centre.X, centre.Z}, {centre.X, centre.Z}}.Grown(radius + 1.0f);
 			const GatheredSites sites =
 				layer.Mask.IsValid()
-					? GatherPainted(store, layer.Mask, area, demands, settings.Seed, ground)
-					: GatherGenerated(scene::TerrainSettings(store), area, demands, settings.Seed, ground);
+					? GatherPainted(
+						  store, layer.Mask, area, demands, settings.Seed, ground, MovingGround(store, entity)
+					  )
+					: GatherGenerated(GroundOf(store), settings.Zero, area, demands, settings.Seed, ground);
 			std::vector<PlantInstance> plants;
 			PlacePlants(species, settings, {sites[0], sites[1], sites[2]}, area, plants, ground);
 			const VegetationClearings *clearings = store.Get<VegetationClearings>(entity);
@@ -53,7 +56,7 @@ namespace engine::vegetation {
 	}
 
 	std::vector<PlantNear>
-	PlantsNear(const ecs::Store &store, const Vector3 &centre, float radius, ecs::Entity layer, bool ground) {
+	PlantsNear(ecs::Store &store, const Vector3 &centre, float radius, ecs::Entity layer, bool ground) {
 		ENGINE_PROFILE("vegetation.plants-near");
 		std::vector<PlantNear> out;
 		const bool finite = std::isfinite(centre.X) && std::isfinite(centre.Y) && std::isfinite(centre.Z);

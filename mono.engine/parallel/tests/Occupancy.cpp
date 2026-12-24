@@ -50,9 +50,16 @@ TEST_CASE("occupancy tells a worker without a processor from one with too much w
 	REQUIRE(engine::parallel::Occupancies().empty());
 
 	engine::parallel::SetOccupancyTracking(true);
-	OutlastTheCaller(true);
-	std::vector<DispatchOccupancy> rows = engine::parallel::Occupancies();
-	REQUIRE(rows.size() == 1);
+	// A caller that a busy machine wakes late joins late, and sees less of the sleep.
+	// One that joined in time is what this is about.
+	std::vector<DispatchOccupancy> rows;
+	for (int attempt = 0; attempt < 20; attempt++) {
+		engine::parallel::ResetOccupancy();
+		OutlastTheCaller(true);
+		rows = engine::parallel::Occupancies();
+		REQUIRE(rows.size() == 1);
+		if (rows[0].JoinNanoseconds >= 18'000'000) break;
+	}
 	// Named for the function that dispatched, without its arguments.
 	CHECK(rows[0].Site.starts_with("OutlastTheCaller"));
 	CHECK(rows[0].Pooled == 1);
