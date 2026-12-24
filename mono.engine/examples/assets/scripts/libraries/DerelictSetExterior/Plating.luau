@@ -9,7 +9,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Paint = require(script.Parent.Parent.DerelictKit.Paint)
 
--- Metres of the outer side of a ring. The tiles are a twelfth part of 30 degrees long.
+-- Metres of the outer side of a ring. The tiles are an 88th part of the way round.
 local RADIUS = 66
 -- Metres one unit of the mesh's texture coordinate stands for: the kit's `Hull` picture.
 local SPAN = 16
@@ -17,8 +17,8 @@ local SPAN = 16
 local COMMON = [[
 #pragma texture grime
 // Metres of a row of tiles, and of a tile along it.
-#pragma parameter float tall = 2.58
-#pragma parameter float span = 3.14159
+#pragma parameter float tall = 3.4
+#pragma parameter float span = 4.71239
 // Whether there are rows of ports, and how bright a lit one is.
 #pragma parameter float ports = 1
 #pragma parameter float glow = 3
@@ -88,34 +88,34 @@ Plates Plating(vec2 p, float part, float burnt, vec3 normal, vec3 at) {
 	float dirty = smoothstep(0.42, 0.72, broad.r);
 	float halo = exp(-off * off / (0.012 + 0.09 * wear * dirty)) * (0.25 + 0.75 * dirty);
 
-	vec3 colour = mix(vec3(0.47, 0.455, 0.42), vec3(0.67, 0.655, 0.615), sqrt(tone));
-	if (kind > 0.93) colour *= vec3(0.70, 0.73, 0.77);
+	vec3 colour = mix(vec3(0.535, 0.518, 0.480), vec3(0.625, 0.610, 0.570), sqrt(tone));
+	if (kind > 0.93) colour *= vec3(0.84, 0.86, 0.88);
 	colour *= mix(1.0, 0.80, smoothstep(0.40, 0.75, broad.g));
-	colour = mix(colour, colour * vec3(0.80, 0.70, 0.55), smoothstep(0.50, 0.85, mid.r) * 0.6);
+	colour = mix(colour, colour * vec3(0.80, 0.70, 0.55), smoothstep(0.50, 0.85, mid.r) * 0.75);
 	colour *= 0.94 + 0.12 * fine.r;
 	colour = mix(colour, vec3(0.10, 0.082, 0.062), halo * 0.55);
 
 	// Rust eats outwards from the seams, in a few places only.
-	float place = smoothstep(0.66, 0.80, broad.b);
+	float place = smoothstep(0.54, 0.74, broad.b);
 	float bite = smoothstep(0.40, 0.56, wear * 1.25 - off * 2.4 + place * 0.10);
 	float rust = place * bite;
 	vec3 rusty = mix(vec3(0.030, 0.011, 0.007), vec3(0.135, 0.034, 0.014), fine.b * 0.6 + mid.b * 0.4);
 	colour = mix(colour, rusty, rust * 0.92);
 	// What ran off it and dried.
-	float run = smoothstep(0.52, 0.8, texture(grime, vec2(p.y / 2.6, p.x / 41.0)).r) * smoothstep(0.46, 0.62, broad.b);
-	colour = mix(colour, vec3(0.14, 0.085, 0.045), run * 0.42);
+	float run = smoothstep(0.52, 0.8, texture(grime, vec2(p.y / 2.6, p.x / 41.0)).r) * smoothstep(0.40, 0.60, broad.b);
+	colour = mix(colour, vec3(0.14, 0.085, 0.045), run * 0.5);
 
 	float rough = 0.46 + 0.16 * tone + 0.14 * dirty + 0.3 * rust + (fine.g - 0.5) * 0.2;
 	float metal = 0.0;
 	vec3 light = vec3(0.0);
 
 	// A tile that is gone shows what is under it.
-	float gone = step(0.982, kind) * Cover(max(0.0, 0.12 - off), 0.06, pixel);
+	float gone = step(0.996, kind) * Cover(max(0.0, 0.12 - off), 0.06, pixel);
 	colour = mix(colour, vec3(0.018, 0.017, 0.016), gone);
 
 	// Rows of ports, a hand high, in runs of a dozen metres, and few of them still lit.
 	float band = floor(p.x / (span * 4.0));
-	float runs = step(Dice(vec3(row, part, 31.0)), 0.34) * step(Dice(vec3(band, row, part + 37.0)), 0.62) * ports;
+	float runs = step(Dice(vec3(row, part, 31.0)), 0.17) * step(Dice(vec3(band, row, part + 37.0)), 0.62) * ports;
 	if (runs > 0.0) {
 		float pitch = span / 4.0;
 		float port = floor(p.x / pitch);

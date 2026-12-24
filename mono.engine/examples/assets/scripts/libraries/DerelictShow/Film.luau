@@ -123,9 +123,18 @@ local function build(scene: Instance)
 	-- All are loaded before any is built, as they share the kit and a module loads once.
 	local space: Types.SpaceModule = library(scene, "DerelictSpace") or StandIns.Space
 	local figures: Types.FigureModule = library(scene, "DerelictAstronaut") or Figure
-	local modules: { Types.SetModule } = {}
-	for index, place in PLACES do
-		modules[index] = library(scene, "DerelictSet" .. place.Name) or StandIns.Sets[place.Name]
+	local only = if scene:GetAttribute("Alone") == true then scene:GetAttribute("Shot") or 1 else nil
+	local places: typeof(PLACES), modules: { Types.SetModule } = {}, {}
+	for _, place in PLACES do
+		local module: Types.SetModule = library(scene, "DerelictSet" .. place.Name) or StandIns.Sets[place.Name]
+		local wanted = only == nil
+		for _, shot in module.Shots do
+			wanted = wanted or shot.Id == only
+		end
+		if wanted then
+			table.insert(places, place)
+			table.insert(modules, module)
+		end
 	end
 
 	local sets: { Director.Set } = {}
@@ -150,7 +159,7 @@ local function build(scene: Instance)
 			end,
 		},
 	}
-	for index, place in PLACES do
+	for index, place in places do
 		table.insert(pieces, {
 			Name = "set " .. place.Name,
 			Make = function()
@@ -176,6 +185,37 @@ end
 local function numberOf(scene: Instance, name: string): number?
 	local value = scene:GetAttribute(name)
 	return if type(value) == "number" then value else nil
+end
+
+-- Tells how many lamps are on in the whole world, how many of them throw shadows, and how
+-- many parts do, in the set on screen and in the others.
+local function tellLamps(director: Director.Director)
+	local on, throwing, here, elsewhere = 0, 0, 0, 0
+	for _, instance in workspace:GetDescendants() do
+		if instance:IsA("Light") and (instance :: Light).Enabled then
+			on += 1
+			throwing += if (instance :: Light).Shadows then 1 else 0
+		end
+	end
+	local shown = director.Scenes[director.Index]
+	local counted: { [Instance]: boolean } = {}
+	for _, scene in director.Scenes do
+		local root = scene.Set.Root
+		if counted[root] then
+			continue
+		end
+		counted[root] = true
+		for _, instance in root:GetDescendants() do
+			if instance:IsA("BasePart") and (instance :: BasePart).CastShadow then
+				if scene.Set == shown.Set then
+					here += 1
+				else
+					elsewhere += 1
+				end
+			end
+		end
+	end
+	print(`Derelict: shot {shown.Shot.Id} has {on} lamps on, {throwing} with shadows; {here} parts of its set cast, {elsewhere} of the others`)
 end
 
 local Film = {}
@@ -211,6 +251,14 @@ function Film.Run(scene: Instance)
 		film:SetAttribute("Tick", math.floor(director.Seconds * 24))
 	end
 
+	local counts, counted = scene:GetAttribute("Lamps") == true, 0
+	local function count()
+		if counts and director.Cuts ~= counted then
+			counted = director.Cuts
+			tellLamps(director)
+		end
+	end
+
 	local sheet = numberOf(scene, "Sheet")
 	if sheet ~= nil then
 		director.Hold = true
@@ -218,6 +266,7 @@ function Film.Run(scene: Instance)
 			-- The last shot at its title and the rest in the middle.
 			director:Cut(index, shown.Shot.Seconds * 0.55)
 			tell()
+			count()
 			print(`Derelict: sheet shot {shown.Shot.Id}`)
 			-- In ticks, so a slow card draws as many frames of each shot as a fast one.
 			for _ = 1, math.round(sheet * 60) + Director.SETTLE_TICKS do
@@ -231,6 +280,7 @@ function Film.Run(scene: Instance)
 		director.Hold = numberOf(scene, "Time") ~= nil
 		director.Loop = scene:GetAttribute("Loop") == true
 		tell()
+		count()
 		print("Derelict: the film starts")
 	end
 
@@ -257,6 +307,7 @@ function Film.Run(scene: Instance)
 		end
 		director:Step(delta)
 		tell()
+		count()
 	end)
 end
 

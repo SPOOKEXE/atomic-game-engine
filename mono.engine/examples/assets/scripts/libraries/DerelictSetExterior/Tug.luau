@@ -5,6 +5,7 @@
 -- astronaut's cue and the hands stay on the sticks. Nothing is behind the seat but a wall.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Kit = require(script.Parent.Parent.DerelictKit)
+local Mesh = require(script.Parent.Parent.DerelictKit.Mesh)
 local Astronaut = require(script.Parent.Parent.DerelictAstronaut) :: any
 local Stock = require(script.Parent.Stock)
 
@@ -258,8 +259,9 @@ export type Cabin = {
 	Shown: boolean,
 }
 
-local GREEN, PALE, DIM = Color3.fromRGB(38, 226, 118), Color3.fromRGB(196, 255, 216), Color3.fromRGB(12, 84, 46)
-local GROUND = Color3.fromRGB(1, 12, 7)
+-- The screen's light is read as it is stored, without a curve, so the dark tones are far down.
+local GREEN, PALE, DIM = Color3.fromRGB(8, 190, 74), Color3.fromRGB(120, 255, 170), Color3.fromRGB(2, 40, 17)
+local GROUND = Color3.fromRGB(0, 2, 1)
 
 -- Letters as strokes, for the picture and in its pixels.
 local function write(image: EditableImage, text: string, x: number, y: number, height: number, colour: Color3, centred: boolean)
@@ -281,7 +283,7 @@ end
 local function draw(image: EditableImage, title: string, metres: number, pace: number, off: Vector2, seconds: number)
 	image:DrawRectangle(Vector2.zero, Vector2.new(WIDE, HIGH), GROUND)
 	for line = 0, HIGH, 4 do
-		image:DrawLine(Vector2.new(0, line), Vector2.new(WIDE, line), Color3.fromRGB(0, 6, 4))
+		image:DrawLine(Vector2.new(0, line), Vector2.new(WIDE, line), Color3.fromRGB(0, 1, 0))
 	end
 	local function line(x0: number, y0: number, x1: number, y1: number, colour: Color3)
 		image:DrawLine(Vector2.new(x0, y0), Vector2.new(x1, y1), colour)
@@ -327,17 +329,25 @@ local function draw(image: EditableImage, title: string, metres: number, pace: n
 	write(image, string.format("KR-209  LOCK %d", if metres < 45 then 1 else 0), cx, HIGH - 28, 20, GREEN, true)
 end
 
--- A light without a body.
-local function lamp(parent: Instance, name: string, colour: Color3, brightness: number, range: number, shadows: boolean): BasePart
+-- A light without a body. It throws no shadow: a light that does draws everything that stands
+-- in the film six times over, twice.
+local function lamp(parent: Instance, name: string, colour: Color3, brightness: number, range: number, angle: number?): BasePart
 	local bulb = Instance.new("Part")
 	bulb.Name = name
 	bulb.Anchored, bulb.CanCollide, bulb.CanQuery, bulb.CanTouch = true, false, false, false
 	bulb.CastShadow = false
 	bulb.Visible = false
 	bulb.Size = Vector3.one * 0.02
-	local light = Instance.new("PointLight")
-	light.Color, light.Brightness, light.Range, light.Shadows = colour, brightness, range, shadows
-	light.Parent = bulb
+	if angle ~= nil then
+		local spot = Instance.new("SpotLight")
+		spot.Face = Enum.NormalId.Front
+		spot.Color, spot.Brightness, spot.Range, spot.Angle, spot.Shadows = colour, brightness, range, angle, false
+		spot.Parent = bulb
+	else
+		local light = Instance.new("PointLight")
+		light.Color, light.Brightness, light.Range, light.Shadows = colour, brightness, range, false
+		light.Parent = bulb
+	end
 	bulb.Parent = parent
 	return bulb
 end
@@ -352,13 +362,13 @@ function Tug.Stock(): Goods
 			Scale = 0.36, Density = 0.55, Height = 0.18, Ground = "", Panels = { "Black", "Metal", "Black" }, Blocks = { "Black", "Metal", "Aluminium" },
 			Pipes = { "Rubber", "Hose" }, LampChance = 0.1,
 		})
-	end, { Detail = 0.5, Seed = 65 })
+	end, { Detail = 0.5, Seed = 65, Painted = false })
 	local roof = Stock.Make("TugRoof", function(batch)
 		G.Cover(batch, S.FlatPatch(CFrame.identity, 1.2, 0.8), {
 			Scale = 0.3, Density = 0.6, Height = 0.16, Ground = "", Panels = { "Black", "Metal" }, Blocks = { "Black", "Metal", "Aluminium" },
 			Pipes = { "Rubber", "Hose" }, LampChance = 0.5, Lamps = { "LampAmber" },
 		})
-	end, { Detail = 0.5, Seed = 66 })
+	end, { Detail = 0.5, Seed = 66, Painted = false })
 	return {
 		Cabin = Stock.Group({
 			{ Item = Stock.Make("Tug", cabin, { Detail = 1, Seed = 61 }), At = CFrame.identity },
@@ -370,7 +380,14 @@ function Tug.Stock(): Goods
 		Left = Stock.Make("StickLeft", function(batch) stick(batch, "LampAmber") end, { Detail = 1, Seed = 63 }),
 		Right = Stock.Make("StickRight", function(batch) stick(batch, "LampGreen") end, { Detail = 1, Seed = 64 }),
 		Radar = Stock.Make("Radar", function(batch)
-			S.Ground(batch, "LampGreen", S.FlatPatch(SCREEN * C(0, 0, 0.004), 0.53, 0.3))
+			-- Coordinates of the picture and not metres: it fills the glass once, its first row on top.
+			local bag = Mesh.Bag(batch, "LampGreen")
+			local first = bag.VertexCount
+			for _, corner in { { 0, 1 }, { 1, 1 }, { 1, 0 }, { 0, 0 } } do
+				local place = SCREEN * C((corner[1] - 0.5) * 0.53, (0.5 - corner[2]) * 0.3, 0.004)
+				Mesh.Vertex(bag, place.Position, place.ZVector, corner[1], corner[2], 0, 0, 0)
+			end
+			Mesh.Quad(bag, first, first + 1, first + 2, first + 3)
 		end),
 	}
 end
@@ -410,9 +427,14 @@ function Tug.Build(parent: Instance, goods: Goods): Cabin
 		parts[part] = frame
 	end
 
-	-- Two lamps of the cabin: the amber box over the glass and the glow of the radar.
-	parts[lamp(parent, "BrowLamp", Color3.fromRGB(255, 178, 88), 0.7, 3, true)] = C(0, 1.18, -0.62)
-	parts[lamp(parent, "RadarGlow", Color3.fromRGB(70, 255, 150), 0.22, 1.6, false)] = SCREEN * C(0, 0, 0.16)
+	-- What lights the sleeves: the amber box over the glass from above, the radar from ahead and
+	-- the keys of both consoles from the sides.
+	local amber = Color3.fromRGB(255, 170, 84)
+	parts[lamp(parent, "BrowLamp", Color3.fromRGB(255, 206, 150), 5, 2.6, 80)] = CFrame.lookAt(v3(0, 1.2, -0.66), v3(0, 0.1, -0.36))
+	parts[lamp(parent, "RadarGlow", Color3.fromRGB(70, 255, 150), 1.1, 1.5)] = SCREEN * C(0, 0, 0.2)
+	for _, side in { -1, 1 } do
+		parts[lamp(parent, "KeyGlow", amber, 0.9, 1.1)] = C(side * 0.62, 0.28, -0.52)
+	end
 	return { Parts = parts, Sticks = sticks, Picture = picture, Last = -1, Shown = true }
 end
 

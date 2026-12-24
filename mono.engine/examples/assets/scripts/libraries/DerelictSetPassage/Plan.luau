@@ -11,8 +11,9 @@ local Plan = {
 	Locker = 0.4,
 	High = 2.5,
 	Bay = 3,
-	-- Doorways, and bay 0 to its back wall.
-	Doors = 9,
+	-- Doorways, and bay 0 to its back wall. No more than this, or the bright room at the end
+	-- is too small to draw the eye.
+	Doors = 6,
 	Back = 4.6,
 	-- The opening of a doorway, and how thick the bulkhead round it is.
 	DoorWide = 1.9,
@@ -28,6 +29,8 @@ local Plan = {
 	WindowDeep = 0.16,
 	Panes = 3,
 	Bar = 0.035,
+	-- How much wider than its glass a slot is at each side; the frame of the glass stands there.
+	Reveal = 0.035,
 	-- Towards the sun. Low enough that a patch lies at the height of a hand on the far wall,
 	-- and a little behind the camera, so patches go on ahead of the window they come from.
 	Sun = Vector3.new(0.915, 0.29, 0.232).Unit,

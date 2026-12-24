@@ -486,7 +486,8 @@ all.PullModule = {
 		local shake = Motion.Wander3(time, 71, 2.2) * 0.0022 * strain
 		local handle = at("Handle")
 		-- The way out of the wall is the handle's own +Z.
-		local grip = OnBar(handle * CFrame.new(0, 0, out) * CFrame.Angles(rad(8), rad(4), 0)) + shake
+		-- The fist leans back on the bar, in line with a forearm that comes up from below.
+		local grip = OnBar(handle * CFrame.new(0, 0, out) * CFrame.Angles(rad(36), rad(4), 0)) + shake
 		local right = Motion.Frame(time, {
 			{ At = 0, To = Idle(time, trunk.Chest, "Right", 0.55).Hand },
 			{ At = 0.05, To = grip * CFrame.new(0, 0.03, 0.075), Over = 0.85, Bow = v(0.05, 0.02, 0.03) },
