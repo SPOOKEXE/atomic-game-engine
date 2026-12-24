@@ -53,6 +53,8 @@ local shop: Shop.Shop? = nil
 -- ticks, so one that jumped at the cut would streak across the first frame.
 type Load = { Shot: number, Parts: { [BasePart]: CFrame }, Cable: BasePart, Drone: Drone.Drone, Hoist: CFrame }
 local loads: { Load } = {}
+-- The dark round the palm that lies on the crate of shot 10.
+local veils: { { Part: MeshPart, Clear: number } } = {}
 -- What throws a shadow, and in which shots.
 type Caster = { Part: BasePart, First: number, Last: number }
 local casters: { Caster } = {}
@@ -76,7 +78,14 @@ local function crateAt(shot: number, seconds: number): CFrame
 	-- It turns slowly about its cable, and goes on after the hand has let go of it.
 	local on = pushed(seconds) + math.max(0, seconds - 3.6) * 0.07
 	local turn = 0.1 * math.max(0, seconds - 0.8)
-	return CRATE_AT * at(0, 0.02 * math.sin(seconds * 1.1), -on) * turned(0, rad(90) + 0.12 + turn, 0) * turned(0.02 * math.sin(seconds * 0.9), 0, 0.025 * math.sin(seconds * 0.7 + 1))
+	-- The palm is below the hook, so the bottom goes first while it pushes. Let go, the crate swings
+	-- back through its rest, slowly, as what is heavy does.
+	local lean = 0.035 * math.sin(math.pi * math.clamp((seconds - 1.2) / 2.4, 0, 1)) * math.clamp((seconds - 1.2) / 0.6, 0, 1)
+	if seconds > 3.6 then
+		lean = -0.035 * math.sin((seconds - 3.6) * 1.31) * math.exp(-0.25 * (seconds - 3.6))
+	end
+	return CRATE_AT * at(0, 0.02 * math.sin(seconds * 1.1), -on) * turned(0, rad(90) + 0.12 + turn, 0)
+		* at(Crate.RING) * turned(0.02 * math.sin(seconds * 0.9), 0, 0.025 * math.sin(seconds * 0.7 + 1) + lean) * at(-Crate.RING)
 end
 
 -- Small wreckage adrift beyond the tear, never where it would cross a face or a lamp.
@@ -175,6 +184,12 @@ local function build(parent: Instance, frame: CFrame)
 			local rests: { [BasePart]: CFrame } = {}
 			for _, part in Crate.Build(parent, place) do
 				rests[part] = place:ToObjectSpace(part.CFrame)
+			end
+			if shot == 10 then
+				veils = Crate.Touch(parent, place)
+				for _, veil in veils do
+					rests[veil.Part] = place:ToObjectSpace(veil.Part.CFrame)
+				end
 			end
 			-- The cable is a metre long, and the step stretches it from the crate to its hoist.
 			local thread = Kit.Batch(1, 5)
@@ -285,6 +300,10 @@ local function dress(shot: number, hull: Hull.Lamps, room: Shop.Shop)
 	for _, part in hull.Near do
 		part.Visible = shot == 11
 	end
+	-- Shot 10 lives by its warm lamps, and has half of it.
+	for _, side in hull.Fill do
+		side.Part.EmissiveStrength = if shot == 11 then side.Glow else side.Glow / 2
+	end
 	for _, part in room.AirUnit do
 		part.Visible = shot == 13
 	end
@@ -350,6 +369,13 @@ local function step(shot: number, seconds: number)
 		for _, load in loads do
 			if load.Shot == shot then
 				hang(load, seconds)
+			end
+		end
+		if shot == 10 then
+			-- The dark round the palm comes as it nears the crate and goes as it lifts off.
+			local near = math.clamp((seconds - 0.55) / 0.5, 0, 1) * math.clamp((3.75 - seconds) / 0.4, 0, 1)
+			for _, veil in veils do
+				veil.Part.Transparency = 1 - (1 - veil.Clear) * near
 			end
 		end
 		-- Scrap drifts on over the cut between the two shots.
