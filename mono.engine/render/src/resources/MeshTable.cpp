@@ -251,7 +251,24 @@ namespace engine::render {
 			return offset;
 		}
 
-		return NOWHERE;
+		// **Gaps left on different frames join here, once both are old enough**, which
+		// `Release` cannot do without making the older one wait again. Only where nothing
+		// fits, because the table would grow otherwise.
+		size_t kept = 0;
+		for (size_t at = 1; at < blocks.size(); at++) {
+			FreeBlock &before = blocks[kept];
+			const FreeBlock &block = blocks[at];
+			if (before.Offset + before.Count == block.Offset &&
+				generation >= std::max(before.FreedAt, block.FreedAt) + DEFERRED_FRAMES) {
+				before.Count += block.Count;
+				before.FreedAt = std::max(before.FreedAt, block.FreedAt);
+			} else {
+				blocks[++kept] = block;
+			}
+		}
+		if (blocks.empty() || kept + 1 == blocks.size()) return NOWHERE;
+		blocks.resize(kept + 1);
+		return Claim(blocks, count, generation);
 	}
 
 	void MeshTable::Release(std::vector<FreeBlock> &blocks, size_t offset, size_t count, size_t generation) {
@@ -280,9 +297,8 @@ namespace engine::render {
 		// this whole change exists to remove, reintroduced by the tidying meant
 		// to help it.
 		//
-		// What is given up is merging neighbours of different ages. They stay
-		// separate blocks and each becomes reusable on its own, which costs a
-		// larger mesh the chance to span them and costs nothing else. Runs freed
+		// Neighbours of different ages stay separate blocks and each becomes
+		// reusable on its own. `Claim` joins them once both are old enough. Runs freed
 		// together - a chunk replacing several meshes at once - still merge,
 		// which is the case that fragments.
 		if (at + 1 < blocks.size() && blocks[at].Offset + blocks[at].Count == blocks[at + 1].Offset &&
@@ -790,6 +806,10 @@ namespace engine::render {
 
 			VertexCapacity = vertices;
 			IndexCapacity = indices;
+			core::Metrics::SetGauge(
+				"render.mesh.resident_bytes",
+				static_cast<double>(vertexInfo.size) + static_cast<double>(indexInfo.size)
+			);
 			recreated = true;
 		}
 		if (!HostPackedVertices.empty() &&

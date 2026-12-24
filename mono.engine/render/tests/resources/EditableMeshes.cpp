@@ -1,7 +1,10 @@
 // Host conversion and device upload checks for editable resource ownership.
 
 #include "../RenderFixture.hpp"
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
 
+#include <engine/assets/Builtin.hpp>
 #include <engine/assets/Mesh.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -12,6 +15,7 @@
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -109,6 +113,99 @@ TEST_CASE(
 		store.Set(ground, visual);
 		CHECK(uploader.Refresh(store, fixture.Render, owner) == 1);
 		CHECK(fixture.Render.MeshExtentOf(name, extent, owner));
+	}
+
+	// A mesh leaves the device with its entity, unless something still draws it.
+	{
+		ecs::Store store("editable.gone");
+		const core::Name owner("editable:gone");
+		render::EditableMeshUploader uploader;
+		const auto make = [&](const char *called) {
+			const auto mesh = store.CreateInstance(scene::EditableMeshClass(), called);
+			REQUIRE(scene::AddVertex(store, mesh, {-1, 0, -1}));
+			REQUIRE(scene::AddVertex(store, mesh, {1, 0, -1}));
+			REQUIRE(scene::AddVertex(store, mesh, {0, 0, 1}));
+			REQUIRE(scene::AddTriangle(store, mesh, 0, 2, 1));
+			return mesh;
+		};
+		const auto resident = [&](core::Name name) {
+			core::Vector3 extent;
+			return fixture.Render.MeshExtentOf(name, extent, owner);
+		};
+		const auto refresh = [&](int times) {
+			for (int time = 0; time < times; ++time)
+				(void)uploader.Refresh(store, fixture.Render, owner);
+		};
+		const auto left = make("left"), kept = make("kept"), plant = make("plant"), alone = make("alone");
+		const core::Name leftName = scene::EditableMeshContentName(store, left),
+						 keptName = scene::EditableMeshContentName(store, kept),
+						 plantName = scene::EditableMeshContentName(store, plant),
+						 aloneName = scene::EditableMeshContentName(store, alone);
+		const ecs::Entity part = store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")), "part");
+		scene::Visual visual;
+		visual.Mesh = keptName;
+		store.Set(part, visual);
+		const ecs::Entity grower = store.Create();
+		scene::FoliageSpecies species;
+		species.Meshes[1] = plantName;
+		store.Set(grower, species);
+		refresh(1);
+		REQUIRE(resident(leftName));
+		REQUIRE(resident(aloneName));
+
+		// Held by a script with no parent, and drawn by nobody: it is still there.
+		REQUIRE(store.SetParent(alone, ecs::NULL_ENTITY));
+		store.DestroyInstance(left);
+		store.DestroyInstance(kept);
+		store.DestroyInstance(plant);
+		refresh(1);
+		// The view of that frame may have been collected before.
+		CHECK(resident(leftName));
+		refresh(3);
+		CHECK_FALSE(resident(leftName));
+		CHECK(resident(keptName));
+		CHECK(resident(plantName));
+		CHECK(resident(aloneName));
+
+		// The last row that draws one takes it along, whichever kind of row it is.
+		visual.Mesh = aloneName;
+		store.Set(part, visual);
+		refresh(2);
+		CHECK_FALSE(resident(keptName));
+		CHECK(resident(plantName));
+		species.Meshes[1] = {};
+		store.Set(grower, species);
+		refresh(2);
+		CHECK_FALSE(resident(plantName));
+
+		// Given up and taken up by a part in one frame, it never leaves.
+		const auto late = make("late");
+		const core::Name lateName = scene::EditableMeshContentName(store, late);
+		refresh(1);
+		store.DestroyInstance(late);
+		visual.Mesh = lateName;
+		store.Set(part, visual);
+		refresh(4);
+		CHECK(resident(lateName));
+		CHECK(resident(aloneName));
+		// And the renderer takes a name back in the frame it let it go.
+		assets::MeshData again = assets::MakeBuiltin(assets::BuiltinMesh::Cube);
+		REQUIRE(fixture.Render.DropMesh(lateName, owner));
+		REQUIRE(fixture.Render.AddMesh(lateName, again, owner));
+		CHECK(resident(lateName));
+
+		// Travelling: what comes in takes the place of what went.
+		const size_t before = render::RendererAccess::State(fixture.Render)->Meshes.Count();
+		std::vector<ecs::Entity> chunks;
+		for (int step = 0; step < 40; ++step) {
+			chunks.push_back(make("chunk"));
+			if (chunks.size() > 4) {
+				store.DestroyInstance(chunks.front());
+				chunks.erase(chunks.begin());
+			}
+			refresh(1);
+		}
+		CHECK(render::RendererAccess::State(fixture.Render)->Meshes.Count() <= before + 6);
 	}
 
 	// Two stores whose entity handles collide upload under their own owners.
