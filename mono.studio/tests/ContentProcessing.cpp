@@ -17,10 +17,12 @@
 #include <array>
 #include <cdn/Origin.hpp>
 #include <cdn/Service.hpp>
+#include <cdn/WorkPage.hpp>
 #include <cmath>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <studio/Editor.hpp>
 
 TEST_SUITE_ID("studio.content_processing")
@@ -218,7 +220,8 @@ TEST_CASE("the content processing panel follows the pointer and holds what a cli
 }
 
 TEST_CASE("Studio reads an origin's work with its key and says why it cannot", "[studio][work]") {
-	// An origin with an empty store on a free port.
+	// An origin with an empty store on a free port. What it shares is the record of
+	// this whole process, with all that other cases left in it.
 	struct Host {
 		std::filesystem::path Root;
 		std::unique_ptr<cdn::Origin> Serving;
@@ -257,6 +260,13 @@ TEST_CASE("Studio reads an origin's work with its key and says why it cannot", "
 		}
 	};
 
+	// More than one answer holds, so the reader has to go on by itself.
+	constexpr size_t EARLIER = 1100;
+	STATIC_REQUIRE(EARLIER > cdn::WORK_PAGE_ENTRIES);
+	for (size_t piece = 0; piece < EARLIER; piece++) {
+		engine::assets::WorkScope work("meshes/earlier.mesh", WorkStage::Serve);
+	}
+
 	Host host(true);
 	const auto source = Named(host.Address(), KEY);
 	{
@@ -267,9 +277,24 @@ TEST_CASE("Studio reads an origin's work with its key and says why it cannot", "
 	poll(remote, host, source);
 	REQUIRE(remote.State() == RemoteWorkState::Reading);
 	CHECK(history.Cursor > 0);
-	CHECK(std::ranges::any_of(history.Pieces, [](const auto &piece) {
-		return piece.Asset == "meshes/remote.mesh";
-	}));
+	// The rest follows without waiting for the interval, page after page.
+	const auto unread = [&] {
+		const WorkPage rest = WorkLog::Process().Read(history.Cursor);
+		return !rest.Samples.empty() || !rest.Memory.empty();
+	};
+	for (int turn = 0; turn < 20000 && unread(); turn++) {
+		host.Listening->Pump(3'000'000);
+		remote.Poll(source, now, history);
+	}
+	REQUIRE_FALSE(unread());
+	CHECK(host.Listening->Counters().WorkPages > 1);
+	const auto named = [&](std::string_view asset) {
+		return static_cast<size_t>(
+			std::ranges::count(history.Pieces, asset, &engine::assets::WorkSample::Asset)
+		);
+	};
+	CHECK(named("meshes/earlier.mesh") == EARLIER);
+	CHECK(named("meshes/remote.mesh") == 1);
 	// The origin's clock runs on between two answers.
 	CHECK(remote.ClockAt(now + SECOND, history) == history.Now + SECOND);
 
@@ -289,6 +314,7 @@ TEST_CASE("Studio reads an origin's work with its key and says why it cannot", "
 	settle();
 	CHECK(host.Listening->Counters().WorkPages == pages + 1);
 	CHECK(history.Pieces.size() == pieces + 1);
+	CHECK(named("meshes/next.mesh") == 1);
 
 	// Every way it can fail is told apart, and none of them empties the graph.
 	studio::RemoteWork wrong, closed, lost, bad, silent;
