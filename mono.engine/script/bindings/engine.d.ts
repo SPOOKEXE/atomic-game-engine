@@ -4281,6 +4281,7 @@ declare interface WaterBody extends PVInstance {
 	ShoreWaves: boolean;
 	Size: Vector3;
 	Soak: number;
+	Spray: number;
 	Turbidity: number;
 	WaveCount: number;
 	WaveDirection: number;
@@ -4600,6 +4601,7 @@ declare interface ParticleEmitter extends Instance {
 	Brightness: number;
 	Color: ColorSequence;
 	ContentShader: string;
+	DepthFade: number;
 	Drag: number;
 	Effect: Enum.SurfaceEffect;
 	EmissionDirection: Enum.NormalId;

@@ -4622,6 +4622,7 @@ declare extern type WaterBody extends PVInstance with
 	ShoreWaves: boolean
 	Size: Vector3
 	Soak: number
+	Spray: number
 	Turbidity: number
 	WaveCount: number
 	WaveDirection: number
@@ -4958,6 +4959,7 @@ declare extern type ParticleEmitter extends Instance with
 	Color: ColorSequence
 	read ContentShader: string
 	write ContentShader: string?
+	DepthFade: number
 	Drag: number
 	Effect: Enum_SurfaceEffect
 	EmissionDirection: Enum_NormalId
