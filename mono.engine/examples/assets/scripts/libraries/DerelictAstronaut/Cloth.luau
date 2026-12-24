@@ -305,11 +305,14 @@ local function Simulated(sheet: Sheet.Sheet, tube: Tube, cap: { number }, last: 
 	return { Vertices = vertices, Moves = bent }
 end
 
+-- In place of how a fold lies, on cloth whose folds are all in the mesh: the shader draws none there.
+Cloth.OWN_FOLDS = 2
+
 -- The place of the ring on the sleeve, metres from the shoulder.
 Cloth.SLEEVE_END = 0.512
 
 -- One sleeve from inside the shoulder to the wrist ring, its orange band, and its bent folds. `near`
--- draws the left one for a lens a hand's breadth away: four times the triangles, with the folds of `Folds.luau`.
+-- draws the left one for a lens a hand's breadth away: the same folds on a grid so fine that no flat face shows.
 function Cloth.Sleeve(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Morph }, near: boolean?)
 	local right = side == "Right"
 	local random = Random.new(if right then 7 else 19)
@@ -358,7 +361,7 @@ function Cloth.Sleeve(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Mo
 		Dirt = function(angle, along)
 			-- The outer elbow and the last of the sleeve rub on everything.
 			local outer = math.max(0, math.cos(angle) * (if right then 1 else -1))
-			return 0.16 + 0.55 * outer * Bump((along - elbow) / 0.05) + 0.4 * Bump((along - 0.5) / 0.03)
+			return 0.16 + (if near then 0.1 else 0.55) * outer * Bump((along - elbow) / 0.05) + 0.4 * Bump((along - 0.5) / 0.03)
 		end,
 		Lump = 0.0085,
 		Seed = if right then 3.7 else 11.2,
@@ -372,10 +375,14 @@ function Cloth.Sleeve(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Mo
 	local columns = 42
 	local inside = if right then math.pi else 0
 	if near then
-		local moves = Folds.Read(Folds.LeftSleeve)
-		columns = moves.Columns
-		-- The cap of the shoulder lies in the body, and over it the cloth is plain.
-		morphs[side .. "Elbow"] = Simulated(sheet, tube, Rings(-0.135, { { -0.03, 6 }, { -0.004, 6 } }), Cloth.SLEEVE_END, moves)
+		-- Its folds are few and large, and the lamps alone shade them: the shader draws and stains none here.
+		columns = 132
+		local rings = Rings(-0.135, { { -0.03, 6 }, { 0.2, 34 }, { Cloth.SLEEVE_END, 96 } })
+		local first = Draw(sheet, tube, rings, columns, Surfaces.Cloth)
+		morphs[side .. "Elbow"] = BendMorph(sheet, first, columns, tube, rings, inside, elbow, 0.062)
+		for vertex = first + 1, sheet.Count do
+			sheet.Fold[vertex] = Cloth.OWN_FOLDS
+		end
 	elseif right then
 		local rings = Rings(-0.135, { { -0.03, 6 }, { Cloth.SLEEVE_END, 62 } })
 		local first = Draw(sheet, tube, rings, columns, Surfaces.Cloth)
