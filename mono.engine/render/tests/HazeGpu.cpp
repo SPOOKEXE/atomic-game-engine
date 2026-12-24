@@ -19,6 +19,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/water/WaterStep.hpp>
 
@@ -276,7 +277,7 @@ TEST_CASE("the haze over a post is one line, however the post is drawn", "[rende
 TEST_CASE("no shader has a fog line of its own", "[render][haze]") {
 	CHECK(FogRangeOf(10.0f, 90.0f, 0.0f, 5.0f) == glm::vec2(15.0f, 95.0f));
 	CHECK(FogRangeOf(10.0f, 90.0f, 400.0f, 5.0f) == glm::vec2(15.0f, -400.0f));
-	const std::filesystem::path root = std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine";
+	const std::filesystem::path root = engine::testing::SourceRoot() / "mono.engine";
 	// Taking the start of a fog from something is what every such line does.
 	const std::regex own(R"(-\s*[\w.]*[Ff]og\w*\.x\b)");
 	REQUIRE(std::regex_search(std::string("(away - pass.Fog.x) / 4.0"), own));

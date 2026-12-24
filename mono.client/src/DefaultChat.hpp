@@ -8,10 +8,11 @@
 // `GuiService.MenuIsOpen`. The log wraps long lines, keeps the last hundred
 // and scrolls. It draws under the game's own
 // screens, so a full-screen menu covers it. A game hides the window with
-// `PlayerGui.Chat.Enabled`. Channel tabs come from the replicated
-// `ChatService` tree. The client and Studio Play install the same script, in
-// Luau or in JavaScript to match the world, because one world runs one
-// language.
+// `PlayerGui.Chat.Enabled`. A player hides it with the default `PlayerModule`'s
+// `ToggleChat` action, Tab, which flips `Window.Visible`; "/" shows it again.
+// Channel tabs come from the replicated `ChatService` tree. The client and
+// Studio Play install the same script, in Luau or in JavaScript to match the
+// world, because one world runs one language.
 // @tier L13 · client
 
 #include <engine/ecs/Entity.hpp>
