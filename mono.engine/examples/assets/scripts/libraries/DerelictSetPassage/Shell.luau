@@ -1,0 +1,334 @@
+--!strict
+-- What the corridor is made of: floor, ceiling, bulkheads with their doorways, the padded
+-- wall with the windows, and the bright room at its end. `Fittings.luau` has what hangs on it.
+local Kit = require(script.Parent.Parent.DerelictKit) :: any
+local Forms = require(script.Parent.Forms)
+local Plan = require(script.Parent.Plan)
+
+local Shape, Greeble, Mark = Kit.Shape, Kit.Greeble, Kit.Mark
+type Batch = any
+
+local v = Vector3.new
+local HALF, HIGH = Plan.Half, Plan.High
+local DOOR = Plan.DoorDeep / 2
+-- Where the ceiling panels hang; above them is the dark with the pipes.
+local PANELS = HIGH - 0.09
+
+local Shell = {}
+
+-- Where bay `n` begins and ends, between the faces of its bulkheads.
+function Shell.Ends(bay: number): (number, number)
+	local middle = Plan.Middle(bay)
+	return if bay == 0 then Plan.Back else middle + Plan.Bay / 2 - DOOR, middle - Plan.Bay / 2 + DOOR
+end
+
+local function floor(batch: Batch, bay: number)
+	local near, far = Shell.Ends(bay)
+	local ground = Forms.Floor(-HALF, HALF, near, far, -0.03)
+	Shape.Ground(batch, "Black", ground, 0.8)
+	local long = ground.Height
+	local gap = 0.006
+	-- A walkway down the middle in two plates, and a darker strip at either side.
+	local cut = long * batch.Random:NextNumber(0.42, 0.62)
+	for _, piece in { { 0, cut }, { cut, long } } do
+		Kit.Piece(batch)
+		Shape.Plate(batch, "Metal", ground, 0.72 + gap, piece[1] + gap, HALF * 2 - 0.72 - gap, piece[2] - gap, 0.03, 0.004)
+	end
+	for side = 0, 1 do
+		local u0 = if side == 0 then 0 else HALF * 2 - 0.72
+		local v0 = 0
+		while v0 < long - 0.2 do
+			local v1 = math.min(v0 + batch.Random:NextNumber(0.8, 1.5), long)
+			if long - v1 < 0.35 then
+				v1 = long
+			end
+			Kit.Piece(batch)
+			local grate = batch.Random:NextNumber() < 0.35
+			Shape.Plate(batch, if grate then "Grating" else "Metal", ground, u0 + gap, v0 + gap, u0 + 0.72 - gap, v1 - gap, if grate then 0.02 else 0.028, 0.004)
+			v0 = v1
+		end
+	end
+	local top = Greeble.Part(ground, 0, 0, ground.Width, long, 0.03)
+	-- Sunk vents and the short stripes beside them, in pairs along the walkway.
+	local pairs_ = math.max(2, math.floor(long / 0.95))
+	for index = 0, pairs_ - 1 do
+		local at = (index + 0.5) / pairs_ * long
+		for side = -1, 1, 2 do
+			local u = HALF + side * 0.55
+			Kit.Piece(batch)
+			Shape.Plate(batch, "Black", top, u - 0.12, at - 0.17, u + 0.12, at + 0.17, 0.003, 0.002)
+			if batch.Detail >= 0.5 then
+				for slot = 0, 5 do
+					Mark.Band(batch, "InkBlack", Greeble.Part(top, 0, 0, top.Width, long, 0.0035), u - 0.09, at - 0.13 + slot * 0.05, u + 0.09, at - 0.11 + slot * 0.05)
+				end
+			end
+			if (index + bay) % 2 == 0 then
+				for stripe = 0, 3 do
+					local v0 = at - 0.15 + stripe * 0.08
+					Mark.Band(batch, "InkYellow", Greeble.Part(top, 0, 0, top.Width, long, 0.001), u - side * 0.2 - 0.05, v0, u - side * 0.2 + 0.05, v0 + 0.042)
+				end
+			end
+		end
+	end
+	if batch.Detail >= 1 then
+		for _, u in { 0.76, HALF, HALF * 2 - 0.76 } do
+			for step = 0, math.floor(long / 0.5) do
+				Shape.Screw(batch, "Metal", top.At(u, math.min(0.05 + step * 0.5, long - 0.05), 0), 0.009)
+			end
+		end
+	end
+end
+
+local function ceiling(batch: Batch, bay: number)
+	local near, far = Shell.Ends(bay)
+	Shape.Ground(batch, "Black", Forms.Ceiling(-HALF, HALF, near, far, HIGH + 0.28), 0.9)
+	local long = near - far
+	local low = Forms.Ceiling(-HALF, HALF, near, far, PANELS + 0.03)
+	-- Two rows of light panels in the middle; one here and there is gone.
+	local count = math.max(2, math.round(long / 1.35))
+	for index = 0, count - 1 do
+		local v0, v1 = long * index / count, long * (index + 1) / count
+		for side = 0, 1 do
+			if batch.Random:NextNumber() < 0.09 and bay > 0 then
+				continue
+			end
+			local u0 = HALF - 0.62 + side * 0.62
+			Kit.Piece(batch)
+			Shape.Plate(batch, "White", low, u0 + 0.008, v0 + 0.03, u0 + 0.612, v1 - 0.03, 0.03, 0.006)
+			local face = Greeble.Part(low, u0, v0, u0 + 0.62, v1, 0.03)
+			Shape.Plate(batch, "Black", face, 0.14, 0.12, 0.48, 0.19, 0.006, 0.003)
+			if batch.Detail >= 0.5 then
+				Shape.Plate(batch, "Black", face, 0.22, 0.26, 0.4, 0.275, 0.004, 0.002)
+				Shape.Plate(batch, "White", face, 0.05, 0.05, 0.57, face.Height - 0.09, 0.004, 0.003)
+			end
+		end
+		-- The beam that carries them.
+		Kit.Piece(batch)
+		Shape.Box(batch, "Metal", CFrame.new(0, PANELS + 0.05, near - v1), v(HALF * 2, 0.07, 0.05), 0.006)
+	end
+	-- Pipes and ducts run through every bay along both sides.
+	local runs = if batch.Detail >= 1 then 6 elseif batch.Detail >= 0.5 then 4 else 2
+	for side = -1, 1, 2 do
+		for index = 0, runs - 1 do
+			local x = side * (0.74 + index * 0.13)
+			local radius = ({ 0.034, 0.022, 0.045, 0.026, 0.038, 0.018 })[index + 1]
+			local y = HIGH + 0.05 + 0.06 * ((index * 7 + bay * 3) % 3)
+			Kit.Piece(batch)
+			Shape.Pipe(batch, ({ "Metal", "Copper", "Metal", "Red", "Rubber", "Copper" })[index + 1], { v(x, y, near + 0.1), v(x, y, far - 0.1) }, radius, { Caps = false, Flanges = if index % 2 == 0 then 1.4 else nil })
+		end
+		Kit.Piece(batch)
+		Shape.Box(batch, "Metal", CFrame.new(side * 0.655, PANELS + 0.03, (near + far) / 2), v(0.04, 0.08, long), 0.006)
+	end
+	if batch.Detail >= 0.5 then
+		-- A red cable that came off its clips.
+		local random = batch.Random
+		local line = {}
+		for index = 0, 4 do
+			table.insert(line, v(-0.78 - random:NextNumber(0, 0.3), HIGH - random:NextNumber(0.02, 0.16), near - long * index / 4))
+		end
+		Shape.Cable(batch, "Red", line, 0.011, 0.03)
+	end
+end
+
+-- The bulkhead of a doorway at z = 0, seen from the camera's side, and the lamp over it. All
+-- doorways are this one, so what tells them apart is in `Numbers`.
+function Shell.Door(batch: Batch)
+	local z = 0
+	local middle = v(0, Plan.DoorLow + Plan.DoorHigh / 2, z)
+	local wide, tall = Plan.DoorWide / 2, Plan.DoorHigh / 2
+	Forms.Bulkhead(batch, "White", CFrame.new(middle), wide * 2 + 0.2, tall * 2 + 0.2, Plan.DoorCorner + 0.1, Vector2.new(-HALF - 0.05, -middle.Y - 0.03), Vector2.new(HALF + 0.05, HIGH + 0.3 - middle.Y), Plan.DoorDeep)
+	Shape.Doorway(batch, CFrame.new(middle), wide * 2, tall * 2, {
+		Corner = Plan.DoorCorner, Frame = 0.17, Depth = Plan.DoorDeep + 0.06, Surface = "Metal", Bolts = 0.17,
+	})
+	-- A black rubber collar inside, so the opening reads as one thick dark line.
+	Shape.Doorway(batch, CFrame.new(middle), wide * 2 + 0.06, tall * 2 + 0.06, {
+		Corner = Plan.DoorCorner + 0.03, Frame = 0.09, Depth = Plan.DoorDeep + 0.13, Surface = "Black", SealSurface = "Black", Bolts = 0,
+	})
+	-- The step: a plate of stripes between two bright edges, before and behind.
+	local low = Plan.DoorLow
+	for side = -1, 1, 2 do
+		local at = z + side * (DOOR + 0.13)
+		Kit.Piece(batch)
+		Shape.Box(batch, "Metal", CFrame.new(0, 0.02, at), v(1.36, 0.045, 0.2), 0.008)
+		local plate = Forms.Floor(-0.64, 0.64, at + 0.07, at - 0.07, 0.043)
+		Mark.Band(batch, "InkBlack", plate, 0, 0, plate.Width, plate.Height)
+		Mark.Stripes(batch, "InkOrange", Greeble.Part(plate, 0, 0, plate.Width, plate.Height, 0.0006), 0.01, 0.012, plate.Width - 0.01, plate.Height - 0.012)
+	end
+	Kit.Piece(batch)
+	Shape.Box(batch, "DiamondPlate", CFrame.new(0, low - 0.012, z), v(1.3, 0.03, Plan.DoorDeep), 0.006)
+
+	-- The strip lamp hangs from the frame, white between two amber ends.
+	local lamp = Forms.Facing(-0.3, 0.3, low + Plan.DoorHigh + 0.0, low + Plan.DoorHigh + 0.13, z + DOOR + 0.03)
+	Kit.Piece(batch)
+	Shape.Plate(batch, "Metal", lamp, 0, 0, lamp.Width, lamp.Height, 0.1, 0.012)
+	local face = Greeble.Part(lamp, 0, 0, lamp.Width, lamp.Height, 0.1)
+	Greeble.Lamp(batch, "LampWhite", face, 0.13, 0.025, 0.47, 0.105, 0.016)
+	Greeble.Lamp(batch, "LampAmber", face, 0.03, 0.035, 0.115, 0.095, 0.014)
+	Greeble.Lamp(batch, "LampAmber", face, 0.485, 0.035, 0.57, 0.095, 0.014)
+
+	-- Right of the opening: the number of the deck, and a green plate with a rail.
+	local right = Forms.Facing(wide + 0.17, HALF, 0, HIGH, z + DOOR)
+	local wideRight = right.Width
+	Kit.Piece(batch)
+	Shape.Plate(batch, "Sage", right, wideRight - 0.3, 0.42, wideRight - 0.02, 1.78, 0.012, 0.006)
+	if batch.Detail >= 0.5 then
+		local plate = Greeble.Part(right, wideRight - 0.3, 0.42, wideRight - 0.02, 1.78, 0.012)
+		Greeble.Vent(batch, "White", Greeble.Part(plate, 0.06, 1.02, 0.22, 1.12), 0.012)
+		Greeble.Vent(batch, "Metal", Greeble.Part(plate, 0.04, 0.04, 0.24, 0.2), 0.012)
+	end
+	Shell.Handle(batch, right.At(wideRight - 0.16, 1.36, 0.012), right.At(wideRight - 0.16, 0.68, 0.012), 0.085)
+end
+
+-- The lettering of doorway `door`, and left of all but the first a rail near the opening.
+function Shell.Numbers(batch: Batch, door: number)
+	local z = -Plan.Bay * door + DOOR
+	local wide = Plan.DoorWide / 2 + 0.17
+	local right, left = Forms.Facing(wide, HALF, 0, HIGH, z), Forms.Facing(-HALF, -wide, 0, HIGH, z)
+	local along = right.Width
+	Mark.Text(batch, right, along - 0.17, 2.06, "209", { Height = 0.1, Ink = "InkBlack" })
+	Mark.Arrow(batch, "InkBlack", right, along - 0.17, 1.91, 0.13, 90)
+	local plate = Greeble.Part(right, along - 0.3, 0.42, along - 0.02, 1.78, 0.012)
+	Mark.Label(batch, plate, 0.14, 1.24, string.format("LOCK %02d", door + 2), { Height = 0.032, Plate = "Black" })
+	Mark.Text(batch, left, left.Width - 0.16, 2.2, string.format("C%02d", door + 3), { Height = 0.07, Ink = "InkBlack" })
+	if door > 0 then
+		Shell.Handle(batch, left.At(left.Width - 0.07, 1.5, 0), left.At(left.Width - 0.07, 0.72, 0), 0.08)
+	end
+end
+
+-- Stands placed parts up once more, `shift` from where they are. The copies share the
+-- geometry, which is what costs time to make.
+function Shell.Again(parts: { [string]: MeshPart }, parent: Instance, shift: Vector3)
+	for _, part in parts do
+		local mesh = part:FindFirstChildOfClass("EditableMesh")
+		if mesh ~= nil then
+			(mesh :: any).Parent = nil
+		end
+		local copy = part:Clone() :: MeshPart
+		if mesh ~= nil then
+			mesh.Parent = part
+		end
+		copy.CFrame = part.CFrame + shift
+		copy.Parent = parent
+	end
+end
+
+-- A yellow handrail between two feet; the frames' +Z is the way out of the wall.
+function Shell.Handle(batch: Batch, from: CFrame, to: CFrame, out: number)
+	Kit.Piece(batch)
+	Shape.Pipe(batch, "Yellow", { from.Position, (from * CFrame.new(0, 0, out)).Position, (to * CFrame.new(0, 0, out)).Position, to.Position }, 0.019, { Bend = 0.05, Sides = if batch.Detail >= 1 then 14 else 7 })
+	for _, foot in { from, to } do
+		Kit.Piece(batch)
+		Shape.Box(batch, "Black", foot * CFrame.new(0, 0, 0.012), v(0.075, 0.095, 0.03), 0.008)
+	end
+	local way = (to.Position - from.Position).Unit
+	for _, share in { 0.3, 0.72 } do
+		Shape.Collar(batch, "Metal", (from * CFrame.new(0, 0, out)).Position:Lerp((to * CFrame.new(0, 0, out)).Position, share), way, 0.019, 0.022)
+	end
+end
+
+-- The padded wall on the right with its window.
+local function rightWall(batch: Batch, straps: Batch, bay: number)
+	local near, far = Shell.Ends(bay)
+	local middle = Plan.Middle(bay)
+	local x = HALF
+	local low, high = Plan.WindowY - Plan.WindowHigh / 2, Plan.WindowY + Plan.WindowHigh / 2
+	local before, after = middle + Plan.WindowWide / 2, middle - Plan.WindowWide / 2
+	local deep = Plan.WindowDeep
+	-- The wall itself, in the thickness the sun has to come through.
+	local function solid(surface: string, z0: number, z1: number, y0: number, y1: number)
+		Kit.Piece(batch)
+		Shape.Box(batch, surface, CFrame.new(x + deep / 2 + 0.002, (y0 + y1) / 2, (z0 + z1) / 2), v(deep, y1 - y0, z0 - z1), 0.004)
+	end
+	solid("Metal", near, far, 0, low)
+	solid("Metal", near, far, high, HIGH + 0.3)
+	solid("White", near, before, low, high)
+	solid("White", after, far, low, high)
+	-- The slot: a bright rim, bars at its outer side.
+	local rim = 0.035
+	for _, y in { low - rim / 2, high + rim / 2 } do
+		Kit.Piece(batch)
+		Shape.Box(batch, "Aluminium", CFrame.new(x - 0.012, y, middle), v(0.05, rim, Plan.WindowWide + rim * 2), 0.007)
+	end
+	for _, z in { before + rim / 2, after - rim / 2 } do
+		Kit.Piece(batch)
+		Shape.Box(batch, "Aluminium", CFrame.new(x - 0.012, Plan.WindowY, z), v(0.05, Plan.WindowHigh, rim), 0.007)
+	end
+	for bar = 1, Plan.Panes - 1 do
+		local z = before - Plan.WindowWide * bar / Plan.Panes
+		Kit.Piece(batch)
+		Shape.Box(batch, "Metal", CFrame.new(x + deep - 0.02, Plan.WindowY, z), v(0.04, Plan.WindowHigh, Plan.Bar), 0.005)
+	end
+	Kit.Piece(batch)
+	Shape.Pipe(batch, "Metal", { v(x + 0.03, low + 0.09, before), v(x + 0.03, low + 0.09, after) }, 0.007, { Caps = false })
+
+	-- Padding in fields between black rails, over and under the window.
+	local fine = if bay == 0 or bay == 1 then 0.03 elseif bay < 4 then 0.06 else 0.2
+	local long = near - far
+	local fields = if bay == 0 then { near, near - 1.3, before + 0.5, middle - 0.1, far } else { near, middle, far }
+	for index = 1, #fields - 1 do
+		local z0, z1 = fields[index] - 0.045, fields[index + 1] + 0.045
+		local split = 0.72 + 0.05 * ((index + bay) % 3)
+		for _, span in { { 0.1, split }, { split + 0.015, low - 0.075 }, { high + 0.075, HIGH - 0.02 } } do
+			Forms.Pad(batch, "Quilt", Forms.Wall(false, x, z0, z1, span[1], span[2]), 0.045, 0.022, fine)
+		end
+		-- A strap across each field, pulled into the padding.
+		for _, y in { 0.36 + 0.06 * ((index + bay) % 2), 2.24 } do
+			Kit.Piece(straps)
+			Shape.Box(straps, "Cloth", CFrame.new(x - 0.071, y, (z0 + z1) / 2) * CFrame.Angles(math.rad(if index % 2 == 0 then 1.2 else -0.8), 0, 0), v(0.007, 0.085, z0 - z1 + 0.06), 0.002)
+		end
+	end
+	for index = 1, #fields do
+		local z = if index == 1 then fields[index] - 0.02 elseif index == #fields then fields[index] + 0.02 else fields[index]
+		for _, span in { { 0.05, low - 0.06 }, { high + 0.06, HIGH } } do
+			Kit.Piece(batch)
+			Shape.Box(batch, "Black", CFrame.new(x - 0.045, (span[1] + span[2]) / 2, z), v(0.05, span[2] - span[1], 0.028), 0.006)
+			Shape.Box(batch, "Black", CFrame.new(x - 0.03, (span[1] + span[2]) / 2, z), v(0.05, span[2] - span[1], 0.066), 0.006)
+			if batch.Detail >= 0.5 then
+				for step = 1, math.floor((span[2] - span[1]) / 0.3) do
+					Kit.Piece(batch)
+					local clip = CFrame.new(x - 0.075, span[1] + step * 0.3, z)
+					Shape.Box(batch, "Metal", clip, v(0.022, 0.05, 0.075), 0.005)
+				end
+			end
+		end
+	end
+	-- A dark skirting with a lip.
+	Kit.Piece(batch)
+	Shape.Box(batch, "Metal", CFrame.new(x - 0.03, 0.045, (near + far) / 2), v(0.08, 0.1, long), 0.01)
+	Kit.Piece(batch)
+	Shape.Box(batch, "White", CFrame.new(x - 0.02, low - 0.052, (near + far) / 2), v(0.06, 0.034, long), 0.006)
+	Shape.Box(batch, "White", CFrame.new(x - 0.02, high + 0.052, (near + far) / 2), v(0.06, 0.034, long), 0.006)
+end
+
+function Shell.Bay(batch: Batch, straps: Batch, bay: number)
+	floor(batch, bay)
+	ceiling(batch, bay)
+	rightWall(batch, straps, bay)
+	-- Behind what stands on the left.
+	local near, far = Shell.Ends(bay)
+	Shape.Ground(batch, "Black", Forms.Wall(true, -HALF, near, far, 0, HIGH + 0.3), 0.8)
+end
+
+-- The wall behind the camera, which only throws light back.
+function Shell.Back(batch: Batch)
+	Kit.Piece(batch)
+	Shape.Box(batch, "White", CFrame.new(0, HIGH / 2, Plan.Back + 0.05), v(HALF * 2 + 0.4, HIGH + 0.6, 0.1), 0.004)
+end
+
+-- The room at the end: white panels in lamp light, all a viewer makes out from here.
+function Shell.Room(batch: Batch)
+	local near = -Plan.Bay * (Plan.Doors - 1) - DOOR
+	local far = near - 4
+	local wide, tall = 1.9, 2.75
+	Shape.Ground(batch, "Metal", Forms.Floor(-wide, wide, near, far, 0), 0.3)
+	Shape.Ground(batch, "Metal", Forms.Ceiling(-wide, wide, near, far, tall), 0.3)
+	local options = { Scale = 0.8, Density = 0.5, Height = 0.2, Panels = { "White", "White", "White", "Aluminium" }, Blocks = { "Black", "White", "Metal", "Yellow" }, Lamps = { "LampAmber", "LampCold" }, LampChance = 0.5 }
+	Greeble.Cover(batch, Forms.Facing(-wide, wide, 0, tall, far), options)
+	-- The sides are seen almost edge on.
+	options.Scale, options.Density = 1.4, 0.4
+	Greeble.Cover(batch, Forms.Wall(true, -wide, near, far, 0, tall), options)
+	Greeble.Cover(batch, Forms.Wall(false, wide, near, far, 0, tall), options)
+	Shell.Handle(batch, CFrame.new(0.95, 0.4, far + 0.03), CFrame.new(0.95, 2.2, far + 0.03), 0.12)
+end
+
+return Shell

@@ -28,6 +28,8 @@ const float PI = 3.14159265;
 
 const vec2 STORM = vec2(70.0, -540.0);
 const float STORM_SIZE = 330.0;
+const vec2 NIGHT_AT = vec2(3050.0, 500.0); // the part of the map the night flies over
+const vec2 CLOUDS_AT_NIGHT = vec2(-3300.0, 700.0); // other weather than the day's
 
 vec3 Spun(vec4 by, vec3 v) { return v + 2.0 * cross(by.xyz, cross(by.xyz, v) + by.w * v); }
 
@@ -72,6 +74,8 @@ vec3 Noise(vec2 p, uint seed) {
 	return vec3(value, slope);
 }
 
+float Bell(float x) { return exp(-x * x); }
+
 // How much of a pattern `size` km wide a pixel `pixel` km wide can show.
 float Shown(float size, float pixel) { return smoothstep(1.6, 4.0, size / pixel); }
 
@@ -99,7 +103,7 @@ vec3 Detail(vec2 q, float size, float fall, int octaves, float pixel, uint seed)
 }
 
 // Fibres that run outwards from the storm's middle. The pattern closes on itself around it.
-vec3 Fibre(vec2 from, float radius, float pixel) {
+float Fibre(vec2 from, float radius, float pixel) {
 	const int AROUND = 210;
 	float turnAt = (atan(from.y, from.x) / (2.0 * PI) + 0.5) * float(AROUND);
 	float outAt = log(max(radius, 5.0)) * 3.0;
@@ -111,23 +115,22 @@ vec3 Fibre(vec2 from, float radius, float pixel) {
 	float c = Unit2(Cell(ivec2(cell.x, cell.y + 1), 40u)).x, d = Unit2(Cell(ivec2(next, cell.y + 1), 40u)).x;
 	float wide = 2.0 * PI * radius / float(AROUND);
 	float fade = smoothstep(0.35, 0.8, radius / STORM_SIZE) * Shown(wide, pixel);
-	float along = mix(b - a, d - c, u.y) * 6.0 * f.x * (1.0 - f.x);
-	vec2 side = vec2(-from.y, from.x) / max(radius, 1.0);
-	return vec3(mix(mix(a, b, u.x), mix(c, d, u.x), u.y) * 2.0 - 1.0, side * along) * fade;
+	return (mix(mix(a, b, u.x), mix(c, d, u.x), u.y) * 2.0 - 1.0) * fade;
 }
 
 // Where the land is: above zero is land, about 1 deep inland. The storm stands over open sea.
 float Land(vec2 q, float pixel) {
 	vec2 bent = q + 60.0 * Noise(q / 310.0, 71u).yz;
-	float land = Noise(bent / 900.0 + 0.37, 70u).x * 1.5 + Detail(bent, 260.0, 0.55, 8, pixel, 74u).x * 0.32;
+	// Bays and capes: without a bend of this size a coast can run straight for 200 km.
+	bent += 17.0 * Noise(Turned(q, 0.6) / 83.0, 72u).yz;
+	float land = Noise(bent / 900.0 + 0.37, 70u).x * 1.5 + Detail(bent, 260.0, 0.6, 8, pixel, 74u).x * 0.36;
 	float far = length((q - STORM) * vec2(1.0, 0.8)) / 1000.0;
 	return land - 0.42 + 0.42 * smoothstep(0.55, 1.6, far);
 }
 
 struct Cloud {
 	float Cover; // 0 to 1, what is hidden below
-	float Thick; // 0 a veil, 1 a tower
-	vec2 Slope; // of the top, for the light
+	float Tall; // 0 the sea, 1 the top of a tower: a height for the light, whatever the cover
 };
 
 // The clouds over `q`. `octaves` is how fine they are, fewer for a shadow.
@@ -140,54 +143,66 @@ Cloud Clouds(vec2 q, float pixel, int octaves) {
 	float wound = 2.3 * min(reach, 0.95);
 	vec2 s = Turned(from, wound);
 
-	vec3 wide = Noise(s / 560.0, 1u);
+	vec3 wide = Noise(s / 640.0, 1u);
 	vec3 middle = Noise(s / 190.0 + 4.7, 2u);
 	vec2 bent = s + 30.0 * middle.zy * vec2(-1.0, 1.0);
 	vec3 coarse = Detail(bent, 84.0, 0.7, 2, pixel, 10u);
 	// Towers are too young to be wound up, so what is smaller than 25 km keeps its own shape.
 	vec2 loose = q + 9.0 * coarse.x * vec2(1.0, -0.6);
-	vec3 fine = Detail(loose, 24.0, 0.66, octaves, pixel, 20u);
+	vec3 fine = Detail(loose, 27.0, 0.7, octaves, pixel, 20u);
 
-	float edge = radius / STORM_SIZE + 0.55 * middle.x + 0.35 * wide.x + 0.3 * coarse.x + 0.16 * fine.x;
-	float shield = 1.0 - smoothstep(0.42, 1.05, edge);
-	float ring = exp(-pow((radius / STORM_SIZE - 1.35) * 1.3, 2.0));
-	float weather = -0.36 + 0.9 * wide.x + 0.6 * middle.x + 0.3 * ring;
-	float raw = weather + 0.62 * coarse.x + 0.66 * fine.x;
+	// Whole seas are clear and others are crowded, so the clumps have no one size.
+	float ring = Bell((radius / STORM_SIZE - 1.3) * 1.4);
+	float weather = -0.5 + 1.5 * wide.x + 0.75 * middle.x + 0.42 * ring;
+	float raw = weather + 0.62 * coarse.x + 0.7 * fine.x;
+	float dense = max(raw + 0.06, 0.0);
 
 	Cloud cloud;
-	cloud.Cover = smoothstep(0.0, 0.2, raw);
-	cloud.Thick = smoothstep(-0.05, 0.62, raw);
-	cloud.Slope = fine.yz;
-	if (octaves > 6) {
-		// Fair weather clouds a few kilometres wide in flocks, and ice too thin to hide the sea.
-		vec3 small = Detail(q + 5.0 * fine.yx, 6.5, 0.72, 5, pixel, 45u);
-		float flock = smoothstep(-0.16, 0.3, Noise(s / 300.0 + 8.0, 46u).x + 0.35 * middle.x + 0.3 * coarse.x);
-		float puff = smoothstep(0.1, 0.4, small.x * 0.95 + flock * 0.42 - 0.36);
-		cloud.Thick = max(cloud.Thick, puff * (0.35 + 0.45 * small.x));
-		cloud.Slope += small.yz * puff * (1.0 - cloud.Cover) * 0.5;
-		cloud.Cover = max(cloud.Cover, puff * 0.9);
-		float ice = clamp(0.1 + 0.9 * Noise(Turned(s, 0.6) / vec2(420.0, 90.0), 47u).x + 0.5 * coarse.x + 0.25 * fine.x, 0.0, 0.42);
-		cloud.Cover = max(cloud.Cover, ice);
+	// Thin at the rim and solid only where it is deep.
+	cloud.Cover = 1.0 - exp(-dense * dense * 26.0);
+	cloud.Tall = 1.0 - exp(-1.25 * dense);
+	if (octaves > 5) {
+		// Fair weather clouds a few kilometres wide, in flocks.
+		vec3 small = Detail(q + 5.0 * fine.yx, 8.0, 0.78, octaves - 3, pixel, 45u);
+		float flock = smoothstep(-0.12, 0.42, 1.1 * wide.x + 0.7 * Noise(s / 260.0 + 8.0, 46u).x + 0.5 * coarse.x + 0.3 * fine.x);
+		float puff = max(0.95 * small.x + 0.5 * flock - 0.4, 0.0) * smoothstep(0.0, 0.2, flock);
+		cloud.Tall = max(cloud.Tall, 0.7 * puff);
+		cloud.Cover = max(cloud.Cover, 1.0 - exp(-puff * puff * 26.0));
 	}
+
+	float edge = radius / STORM_SIZE + 0.62 * middle.x + 0.4 * wide.x + 0.45 * coarse.x + 0.22 * fine.x;
+	float shield = 1.0 - smoothstep(0.5, 1.02, edge);
 	if (shield > 0.0) {
-		// Storms within the storm: heaps that stand out of the smooth shield along its arms.
-		float heap = smoothstep(0.0, 0.42, middle.x + 0.7 * coarse.x + 0.25 * fine.x) * smoothstep(40.0, 130.0, radius);
-		// Streaks wound tighter than the arms, and fibres of ice blown outwards across them.
+		// Bands wound tighter than the arms, each broken along its length and frayed by the towers in it.
 		float tight = 3.7 * reach;
-		vec3 streak = Detail(Turned(from, tight) + 14.0 * fine.yx, 78.0, 0.55, min(octaves, 5), pixel * 1.5, 30u);
-		vec3 fibre = Fibre(from, radius, pixel);
-		float veil = 0.52 + 0.3 * streak.x + 0.5 * coarse.x + 0.36 * middle.x + 0.12 * fibre.x + heap * (0.36 + 0.5 * fine.x);
-		veil += 0.2 * exp(-pow((radius - 34.0) / 26.0, 2.0));
-		cloud.Thick = mix(cloud.Thick, clamp(veil, 0.0, 1.15), shield);
-		cloud.Cover = mix(cloud.Cover, 1.0, shield);
-		vec2 smoothSlope = Turned(streak.yz, -tight) * 0.32 + Turned(coarse.yz, -wound) * 0.35 + fibre.yz * 0.5;
-		cloud.Slope = mix(cloud.Slope, cloud.Slope * (0.08 + 0.85 * heap) + smoothSlope, shield);
-		float eye = radius + 6.0 * streak.x + 3.0 * fine.x;
-		cloud.Cover *= radius < 60.0 ? 0.25 + 0.75 * smoothstep(9.0, 13.0, eye) : 1.0;
+		// Only its broad octaves are wound: fine ones would draw rings like the grain of wood.
+		vec2 band = Turned(from, tight) + 34.0 * coarse.yx + 16.0 * fine.yx;
+		vec3 streak = Detail(band, 104.0, 0.5, 3, pixel, 30u);
+		float calm = smoothstep(45.0, 150.0, radius);
+		float heap = smoothstep(-0.12, 0.5, 0.8 * middle.x + 0.75 * coarse.x + 0.5 * streak.x + 0.3 * fine.x) * calm;
+		float tall = 0.46 + 0.42 * streak.x + 0.3 * coarse.x + 0.25 * middle.x + fine.x * mix(0.13, 0.5, heap) + 0.2 * heap;
+		tall += 0.05 * Fibre(from, radius, pixel) + 0.16 * Bell((radius - 36.0) / 24.0);
 		// The wall that falls into the eye.
-		cloud.Slope -= from / max(radius, 1.0) * 1.7 * exp(-pow((radius - 16.0) / 7.0, 2.0));
+		float eye = radius + 6.0 * streak.x + 3.0 * fine.x;
+		tall *= smoothstep(6.0, 24.0, eye);
+		// Dark lanes between the bands, more of them outwards, where the sea shows.
+		float gap = smoothstep(0.02, 0.34, tall - 0.2 * smoothstep(0.35, 0.95, radius / STORM_SIZE));
+		float cover = mix(0.3, 1.0, gap) * (radius < 60.0 ? 0.25 + 0.75 * smoothstep(9.0, 13.0, eye) : 1.0);
+		cloud.Tall = mix(cloud.Tall, clamp(tall, 0.0, 1.2), shield);
+		cloud.Cover = mix(cloud.Cover, cover, shield);
 	}
 	return cloud;
+}
+
+// Ice high above the other clouds, never solid: long fibres that bend with the wind.
+float Veil(vec2 q, float pixel) {
+	vec2 from = q - STORM;
+	vec2 s = Turned(from, 0.8 * min(log(max(length(from), 40.0) / STORM_SIZE), 1.1));
+	vec3 bend = Noise(s / 330.0 + 2.0, 50u);
+	vec2 along = Turned(s, 0.7) + 60.0 * bend.x * vec2(0.3, 1.0) + 12.0 * Noise(s / 70.0, 53u).x;
+	float patchy = smoothstep(-0.1, 0.55, Noise(s / 520.0 + 5.0, 51u).x + 0.4 * bend.x);
+	float hair = Detail(along / vec2(3.2, 1.0), 38.0, 0.62, 5, pixel, 52u).x;
+	return patchy * clamp(0.32 + 0.75 * hair, 0.0, 0.75);
 }
 
 vec3 Water(vec3 normal, vec3 view, float rough) {
@@ -202,9 +217,10 @@ vec3 Water(vec3 normal, vec3 view, float rough) {
 
 vec3 DayGround(vec2 q, vec3 normal, vec3 view, float pixel) {
 	float land = Land(q, pixel);
-	vec3 sea = mix(vec3(0.002, 0.009, 0.026), vec3(0.003, 0.016, 0.042), 0.5 + 0.8 * Noise(q / 330.0, 60u).x);
+	vec3 sea = mix(vec3(0.002, 0.009, 0.021), vec3(0.004, 0.018, 0.036), 0.5 + 0.8 * Noise(q / 330.0, 60u).x);
 	sea += vec3(0.004, 0.05, 0.05) * smoothstep(-0.09, 0.0, land);
-	sea += Water(normal, view, 0.045) * 0.5;
+	// The sun's glint, and the wide pale sheen that swell and haze make of it.
+	sea += Water(normal, view, 0.045) * 0.5 + Water(normal, view, 0.3) * 0.35;
 	vec3 ground = sea;
 	if (land > -0.02) {
 		vec3 rough = Detail(q, 120.0, 0.7, 8, pixel, 90u);
@@ -215,17 +231,31 @@ vec3 DayGround(vec2 q, vec3 normal, vec3 view, float pixel) {
 		soil *= 1.0 - 0.12 * dot(rough.yz, sun.xz);
 		ground = mix(sea, soil, smoothstep(-0.004, 0.012, land));
 	}
-	// A shadow lies away from the sun, by the height of the cloud.
-	Cloud above = Clouds(q + sun.xz / max(sun.y, 0.2) * 7.0, max(pixel, 1.2), 5);
-	ground *= 1.0 - 0.72 * above.Cover * above.Thick;
-
+	// Clouds have height: a slanting ray meets a tower before it meets the ground behind it.
+	float level = max(-dot(normal, view), 0.0);
+	vec2 onward = view.xz - normal.xz * dot(normal, view);
+	vec2 lean = onward / max(length(onward), 1e-4) * min(sqrt(max(1.0 - level * level, 0.0)) / max(level, 0.05), 2.6);
+	float over = Clouds(q, max(pixel, 0.8), 6).Tall;
+	over = 0.5 * (over + Clouds(q - lean * 9.0 * over, max(pixel, 0.8), 6).Tall);
+	q -= lean * 9.0 * over;
 	Cloud cloud = Clouds(q, pixel, 9);
-	vec3 top = normalize(vec3(-cloud.Slope.x * 0.5, 1.0, -cloud.Slope.y * 0.5));
-	float lit = max(dot(top, sun), 0.0) / max(sun.y, 0.3);
-	float white = mix(0.2, 0.98, cloud.Thick) * mix(0.28, 1.0, clamp(lit, 0.0, 1.3));
-	// Ice too thin to be white takes the blue of the air below it.
-	vec3 colour = white * mix(vec3(0.5, 0.86, 1.2), vec3(0.93, 0.98, 1.09), smoothstep(0.0, 0.4, cloud.Thick)) + vec3(0.006, 0.02, 0.045);
-	return mix(ground, colour, cloud.Cover * mix(0.5, 1.0, cloud.Thick));
+	// Light from the side: what stands higher towards the sun, close by and a tower's shadow away.
+	vec2 way = sun.xz / max(length(sun.xz), 0.1);
+	float step1 = max(pixel * 1.5, 1.1);
+	Cloud near = Clouds(q + way * step1, pixel, 8);
+	Cloud far = Clouds(q + way * 11.0, max(pixel, 1.5), 5);
+	float shade = smoothstep(0.05, 0.75, far.Cover * far.Tall - 0.6 * cloud.Tall * cloud.Cover);
+	ground *= 1.0 - 0.8 * smoothstep(0.02, 0.6, far.Cover * far.Tall);
+	float slope = (cloud.Tall - near.Tall) / pow(step1, 0.75);
+	// A thin rim lets the light through and takes no shape from it.
+	float lit = clamp(0.72 + 2.6 * slope * smoothstep(0.15, 0.8, cloud.Cover), 0.2, 1.2) * (1.0 - 0.5 * shade);
+	float white = mix(0.26, 0.86, smoothstep(0.0, 0.85, cloud.Tall)) * lit;
+	// What the sun does not reach is lit by the sky, and cloud too thin to be white takes its blue.
+	vec3 colour = white * mix(vec3(0.7, 0.92, 1.12), vec3(0.97, 0.98, 1.02), smoothstep(0.0, 0.4, cloud.Tall));
+	colour += vec3(0.03, 0.05, 0.085) * (0.4 + 0.6 * cloud.Tall);
+	colour = mix(ground, colour, cloud.Cover);
+	float veil = Veil(q, pixel);
+	return mix(colour, vec3(0.4, 0.46, 0.54), 0.45 * veil * (1.0 - 0.6 * cloud.Cover));
 }
 
 // A light `wide` km across at `away`, never narrower than the pixel, with its power kept.
@@ -240,14 +270,18 @@ vec4 TownOf(ivec2 cell, uint seed) {
 	return vec4(vec2(cell) + 0.5 + (Unit2(h) - 0.5) * 0.86, Unit2(Mix(h + 77u)));
 }
 
-float Link(vec2 at, vec2 from, vec2 to) {
+// A road between two towns, lit at its ends and all but dark half way.
+float Link(vec2 at, vec2 from, vec2 to, float size, float road, float pixel) {
 	vec2 along = to - from, off = at - from;
-	return length(off - along * clamp(dot(off, along) / dot(along, along), 0.0, 1.0));
+	float part = clamp(dot(off, along) / dot(along, along), 0.0, 1.0);
+	float end = abs(2.0 * part - 1.0);
+	return Lamp(length(off - along * part) * size, road, pixel) * (0.12 + 0.88 * end * end * end);
 }
 
 // Towns on a grid of `size` km, and the roads that join each to its neighbours. x the towns,
-// y the roads, z the share of the towns that burns white. `rough` frays the edges of towns.
-vec3 Network(vec2 q, float size, float wide, float road, float share, float rough, float pixel, uint seed) {
+// y the roads, z the share of the towns that burns white. `rough` frays the edges of towns, and
+// `least` is what the smallest of them gives beside the greatest.
+vec3 Network(vec2 q, float size, float wide, float road, float share, float rough, float least, float pixel, uint seed) {
 	vec2 at = q / size;
 	ivec2 home = ivec2(floor(at));
 	vec4 town[16];
@@ -256,25 +290,26 @@ vec3 Network(vec2 q, float size, float wide, float road, float share, float roug
 	for (int n = 0; n < 16; n++) {
 		int x = n & 3, y = n >> 2;
 		if (x < 3 && y < 3) {
-			float power = town[n].z < share ? 0.1 + 2.2 * pow(town[n].w, 6.0) : 0.0;
+			float power = town[n].z < share ? least + 2.2 * pow(town[n].w, 6.0) : 0.0;
 			float lamp = power * Lamp(length(at - town[n].xy) * size * rough, wide * (0.4 + town[n].w), pixel);
 			sum.x += lamp;
-			sum.z += lamp * step(0.8, fract(town[n].w * 53.0));
+			sum.z += lamp * step(0.88, fract(town[n].w * 53.0));
 		}
 		// A link is lit less the less there is at its ends.
 		if (x < 3 && town[n].z < share * 1.15)
-			sum.y += Lamp(Link(at, town[n].xy, town[n + 1].xy) * size, road, pixel) * step(0.3, fract(town[n].z * 91.0));
+			sum.y += Link(at, town[n].xy, town[n + 1].xy, size, road, pixel) * step(0.3, fract(town[n].z * 91.0));
 		if (y < 3 && town[n].w < 0.75)
-			sum.y += Lamp(Link(at, town[n].xy, town[n + 4].xy) * size, road, pixel) * step(town[n].z, share * 1.15);
+			sum.y += Link(at, town[n].xy, town[n + 4].xy, size, road, pixel) * step(town[n].z, share * 1.15);
 	}
 	return sum;
 }
 
 vec3 Cities(vec2 q, float pixel, float land) {
-	if (land < -0.02) return vec3(0.0);
-	float shore = smoothstep(-0.006, 0.006, land);
+	float soft = 0.006 + 0.005 * pixel;
+	if (land < -soft) return vec3(0.0);
+	float shore = smoothstep(-soft, soft, land);
 	// People live by the sea and along rivers, and hardly at all in between.
-	float crowd = 0.52 + 1.2 * Noise(q / 430.0 + 9.1, 100u).x + 0.8 * Noise(q / 120.0, 101u).x + 0.35 * exp(-land * 12.0);
+	float crowd = 0.6 + 1.3 * Noise(q / 430.0 + 9.1, 100u).x + 0.9 * Noise(q / 120.0, 101u).x + 0.5 * exp(-land * 14.0);
 	crowd = clamp(crowd, 0.02, 1.0) * shore;
 
 	vec3 bend = Noise(q / 21.0, 104u);
@@ -288,42 +323,63 @@ vec3 Cities(vec2 q, float pixel, float land) {
 	ivec2 home = ivec2(floor(at - 0.5));
 	for (int n = 0; n < 4; n++) {
 		vec4 city = TownOf(home + ivec2(n & 1, n >> 1), 130u);
-		if (crowd + 0.8 * city.z < 0.5) continue;
+		// Both ends fade out, or the light would stop at a line across the land.
+		vec2 rim = 1.0 - abs(at - vec2(home + ivec2(n & 1, n >> 1)) - 0.5);
+		float here = smoothstep(0.45, 0.65, crowd + 0.8 * city.z) * smoothstep(0.0, 0.3, min(rim.x, rim.y));
+		if (here <= 0.0) continue;
 		vec2 away = (at - city.xy) * 165.0;
 		float size = 6.0 + 17.0 * city.w * city.w;
 		float far = length(away) / size;
 		vec2 side = away / max(length(away), 0.1);
-		float arms = far * max(0.45, 1.0 + 0.9 * bend.x + 0.8 * streets.x + 0.9 * Noise(side * 1.9 + city.zw * 40.0, 131u).x);
-		core += exp(-arms * arms * 7.0) * (0.5 + city.w);
-		suburbs += exp(-1.05 * max(arms, 0.0)) * (0.45 + city.w);
+		float ragged = 0.9 * bend.x + 0.8 * streets.x + 0.9 * Noise(side * 1.9 + city.zw * 40.0, 131u).x;
+		float arms = far * max(0.45, 1.0 + ragged);
+		core += here * exp(-arms * arms * 7.0) * (0.5 + city.w);
+		suburbs += here * exp(-1.05 * max(arms, 0.0)) * (0.45 + city.w);
 	}
 
-	float near = clamp(crowd * 0.85 + suburbs, 0.0, 1.0);
+	// Hills, forest and farmland are dark for 100 km at a time, whatever lies around them.
+	float peopled = Noise(Turned(q, 0.9) / 170.0 + 6.1, 112u).x + 0.6 * Noise(q / 62.0 + 2.4, 113u).x + 0.3 * bend.x;
+	peopled = clamp(smoothstep(-0.34, 0.26, peopled) + 0.8 * suburbs, 0.0, 1.0);
+	float near = clamp(crowd * 0.95 * (0.2 + 0.8 * peopled) + suburbs, 0.0, 1.0);
+	// Where towns have grown into one another the land itself glows, in a few ragged patches that
+	// follow the crowd and leave dark country between them.
+	float patchy = Noise(q / 58.0 + 1.7, 106u).x * 1.1 + 0.8 * bend.x + 0.42 * streets.x;
+	float merged = smoothstep(0.12, 0.9, patchy + 0.75 * (crowd - 0.75));
+	merged *= merged * (0.35 + 1.1 * grain * grain);
 	float frayed = clamp(1.0 + 1.6 * streets.x + 0.5 * bend.x, 0.45, 2.6);
-	vec3 trunk = Network(q + bend.yz * 3.0, 78.0, 2.4, 0.42, 0.55 + 0.45 * crowd, frayed, pixel, 140u);
-	vec3 local = Network(bent, 17.0, 0.95, 0.2, 0.2 + 0.75 * near, frayed, pixel, 120u);
-	vec3 small = Network(bent + 5.0, 5.2, 0.42, 0.14, near * near * 0.85, 1.0, pixel, 121u);
+	vec3 trunk = Network(q + bend.yz * 3.0, 46.0, 2.3, 0.42, 0.45 + 0.45 * crowd, frayed, 0.6, pixel, 140u);
+	vec3 local = Network(bent, 17.0, 0.95, 0.2, 0.2 + 0.75 * near, frayed, 0.1, pixel, 120u);
+	vec3 small = Network(bent + 5.0, 5.2, 0.42, 0.14, near * near * 0.85, 1.0, 0.1, pixel, 121u);
 	float dust = max(Noise(q / 1.7, 108u).x, 0.0) * Shown(1.7, pixel) * near * near;
 	float beads = clamp(0.55 + 2.6 * Noise(q / 2.6, 107u).x, 0.12, 1.8);
 	float sprawl = clamp(0.35 + 0.9 * grain, 0.0, 1.8);
-	float towns = (trunk.x * 1.5 + local.x * 1.7) * sprawl + small.x * 1.3;
-	float roads = (trunk.y * 0.34 + local.y * (0.05 + 0.3 * near) + small.y * 0.22 * near) * beads;
-	vec3 lights = vec3(1.0, 0.57, 0.23) * (towns + roads + suburbs * grain * grain * 0.5 + dust * 0.7);
-	lights += vec3(0.8, 0.9, 1.0) * (trunk.z * 0.4 + local.z * 0.7 + small.z) * 0.8;
+	float towns = (local.x * 1.7 * sprawl + small.x * 1.3) * (0.1 + 0.9 * peopled);
+	float roads = (trunk.y * 0.2 + local.y * 0.24 * near + small.y * 0.16 * near) * beads * (0.2 + 0.8 * peopled);
+	vec3 lights = vec3(1.0, 0.63, 0.31) * (towns + roads + suburbs * suburbs * grain * grain * 0.4 +
+		dust * 0.3 * peopled * peopled + merged * 1.2 * peopled);
+	lights += vec3(0.8, 0.9, 1.0) * (trunk.z * 0.8 + local.z * 0.7 + small.z) * 0.8;
+	// Towns of the middle size are what one sees most of: small, nearly white, all over the land.
+	lights += vec3(0.98, 0.95, 0.74) * trunk.x * (0.7 + 0.9 * grain);
 	lights += vec3(1.0, 0.8, 0.52) * core * (0.45 + 0.9 * grain) * 2.2;
-	return lights * shore * (0.3 + 0.7 * near);
+	// Each country has its own lamps: old sodium, or the green white of mercury and new diodes.
+	float lamps = smoothstep(0.05, 0.4, Noise(q / 210.0 + 3.3, 109u).x);
+	lights = mix(lights, dot(lights, vec3(0.4, 0.45, 0.15)) * vec3(0.92, 1.12, 0.95), 0.75 * lamps);
+	return lights * shore * (0.5 + 1.05 * near);
 }
 
 vec3 NightGround(vec2 q, vec3 normal, vec3 view, float pixel) {
 	float land = Land(q, pixel);
-	vec3 ground = mix(vec3(0.0004, 0.0125, 0.0245), vec3(0.0022, 0.0125, 0.02), smoothstep(-0.01, 0.02, land));
-	vec3 lights = Cities(q, pixel, land);
-	Cloud cloud = Clouds(q + vec2(900.0, -2100.0), pixel, 7);
-	float cover = cloud.Cover * mix(0.35, 0.95, cloud.Thick);
+	vec3 ground = mix(vec3(0.0006, 0.0175, 0.032), vec3(0.0018, 0.0185, 0.0285), smoothstep(-0.01, 0.02, land));
+	// Near the edge a pixel is many times deeper than it is wide, and towns would break up into dots.
+	// The long way through the air dims them there as well.
+	float level = max(-dot(normal, view), 0.02);
+	vec3 lights = Cities(q, pixel * pow(level, -0.15), land) * smoothstep(0.03, 0.17, level);
+	Cloud cloud = Clouds(q + CLOUDS_AT_NIGHT, pixel, 5);
+	float cover = cloud.Cover * mix(0.1, 0.95, cloud.Tall);
 	// The moon stands high. Thin cloud lets the towns through and glows with them.
-	float lit = clamp(1.0 - 0.45 * dot(cloud.Slope, vec2(0.6, -0.35)), 0.25, 1.6);
+	float lit = clamp(1.0 + 3.0 * (cloud.Tall - Clouds(q + CLOUDS_AT_NIGHT + vec2(2.2, -1.2), pixel, 5).Tall), 0.25, 1.6);
 	vec3 colour = ground + lights * (1.0 - cover);
-	return mix(colour, vec3(0.018, 0.04, 0.058) * lit * (0.4 + cloud.Thick) + lights * 0.12, cover);
+	return mix(colour, vec3(0.042, 0.062, 0.082) * lit * (0.4 + cloud.Tall) + lights * 0.12, cover);
 }
 
 // Curtains of light 100 to 300 km up. Each hangs along a line around the pole at its own distance,
@@ -334,49 +390,66 @@ vec3 Aurora(vec3 ray, float reach, bool hits) {
 	vec3 sum = vec3(0.0);
 	for (int i = 0; i < 4; i++) {
 		float n = float(i);
-		vec3 fold = Noise(way * (2.6 + n) + n * 7.0, 140u + uint(i));
+		vec3 fold = Noise(way * (2.6 + n) + n * 7.0 + drift * 0.0009, 140u + uint(i));
 		vec3 ripple = Noise(way * (11.0 + 3.0 * n), 150u + uint(i));
-		float away = 1620.0 + 270.0 * n + 420.0 * fold.x + 60.0 * ripple.x;
+		float away = 1980.0 + 250.0 * n + 420.0 * fold.x + 60.0 * ripple.x;
 		float along = away / across;
 		if (hits && along > reach) continue;
 		float height = ALTITUDE + ray.y * along + away * away / (2.0 * RADIUS);
-		float foot = 104.0 + 10.0 * ripple.x;
+		float foot = 94.0 + 10.0 * ripple.x;
 		float rise = max(height - foot, 0.0);
 		// Rays stand in the curtain, sharp in places and washed out in others.
-		float sharp = clamp(0.4 + 1.6 * Noise(way * 6.0 + n, 180u + uint(i)).x, 0.0, 1.0);
-		float pleats = 0.75 + sharp * (0.8 * Noise(way * 38.0 + n * 3.0, 160u + uint(i)).x +
+		float sharp = clamp(0.4 + 1.6 * Noise(way * 6.0 + n - drift * 0.002, 180u + uint(i)).x, 0.0, 1.0);
+		float pleats = 0.75 + sharp * (1.1 * Noise(way * 38.0 + n * 3.0 + drift * 0.009, 160u + uint(i)).x +
 			0.6 * Noise(way * 120.0, 164u + uint(i)).x * exp(-rise / 60.0));
 		float sheet = clamp(0.35 + 1.9 * Noise(way * 3.1 + 3.0 * n, 170u + uint(i)).x, 0.0, 1.2);
-		float low = smoothstep(foot - 14.0, foot + 12.0, height);
-		vec3 light = vec3(0.08, 0.72, 0.32) * exp(-rise / 30.0) + vec3(0.02, 0.2, 0.12) * exp(-rise / 75.0);
-		light += vec3(0.17, 0.01, 0.07) * exp(-rise / 110.0) * smoothstep(30.0, 130.0, rise);
-		sum += light * low * pleats * sheet;
+		float low = smoothstep(foot - 30.0, foot + 18.0, height);
+		vec3 light = vec3(0.1, 0.62, 0.33) * exp(-rise / 40.0) + vec3(0.02, 0.15, 0.09) * exp(-rise / 58.0);
+		light += vec3(1.1, 0.015, 0.52) * exp(-rise / 62.0) * smoothstep(15.0, 130.0, rise);
+		// Under the foot the air is only faintly lit, down to the edge of the planet.
+		light = light * low * pleats + vec3(0.085, 0.12, 0.09) * exp(-abs(height - foot) / 50.0);
+		sum += light * sheet;
 	}
 	// It stands around the pole, which lies to one side of the sunrise.
 	float side = dot(way, normalize(vec2(0.86, -0.5)));
 	return sum * smoothstep(0.25, 0.85, side) * 0.4;
 }
 
+// How bright the picture is in front of the stars. An eye or a camera set for a lit wall sees none.
+float Dazzle() {
+	float sum = 0.0;
+	for (int n = 0; n < 25; n++) {
+		vec3 there = Colour(vec2(n % 5, n / 5) * 0.2 + 0.1).rgb;
+		sum += min(dot(there, vec3(0.3, 0.6, 0.1)), 1.0);
+	}
+	return sum / 25.0;
+}
+
+// A few bright stars and a few dozen faint ones to a view, each a point no wider than a pixel.
 vec3 Stars(vec3 ray) {
 	vec3 a = abs(ray);
 	int axis = a.x > a.y && a.x > a.z ? 0 : a.y > a.z ? 1 : 2;
 	vec2 face = axis == 0 ? ray.yz / a.x : axis == 1 ? ray.xz / a.y : ray.xy / a.z;
 	uint seed = 200u + uint(axis) * 2u + (ray[axis] > 0.0 ? 1u : 0u);
 	vec3 sum = vec3(0.0);
-	float wide = 0.75 / lighting.View.y;
+	float wide = 0.6 / lighting.View.y;
+	// A point gives a pixel less the more sky the pixel takes in. Without this a small picture is
+	// full of snow. 1200 is the lens of a picture 1080 high.
+	float share = min(lighting.View.y * lighting.View.y / (1200.0 * 1200.0), 1.6);
 	for (int layer = 0; layer < 2; layer++) {
-		float cells = layer == 0 ? 23.0 : 61.0;
+		float cells = layer == 0 ? 9.0 : 31.0;
 		vec2 at = face * cells;
 		ivec2 cell = ivec2(floor(at));
 		uint h = Cell(cell, seed + uint(layer) * 16u);
 		vec2 more = Unit2(Mix(h + 9u));
-		if (more.x > 0.24) continue;
+		if (more.x > (layer == 0 ? 0.16 : 0.1)) continue;
 		float away = length(at - vec2(cell) - 0.06 - 0.88 * Unit2(h)) / cells;
-		float power = layer == 0 ? 0.05 + 1.1 * pow(more.y, 7.0) : 0.02 + 0.07 * more.y;
-		vec3 tint = mix(vec3(1.0, 0.8, 0.62), vec3(0.7, 0.83, 1.0), fract(more.x * 71.0));
+		float power = layer == 0 ? 0.08 + 0.34 * more.y * more.y : 0.012 + 0.05 * more.y * more.y;
+		vec3 tint = mix(vec3(1.0, 0.8, 0.62), vec3(0.7, 0.83, 1.0), fract(more.x * 710.0));
 		sum += tint * power * exp(-away * away / (wide * wide));
 	}
-	return sum * stars;
+	if (sum.g < 1e-4) return vec3(0.0);
+	return sum * stars * share / (1.0 + 14.0 * Dazzle());
 }
 
 // The air at the edge at night: sunlight that comes round the planet, and the air's own faint glow.
@@ -391,20 +464,19 @@ vec3 Dusk(vec3 ray, float passes) {
 	// Where the sun is down at that place, only air above the planet's shadow is lit.
 	float down = max(-dot(at, sun), 0.0);
 	float shadow = RADIUS * (1.0 / sqrt(max(1.0 - down * down, 0.05)) - 1.0);
-	float thick = 70.7 * exp(-height / AIR);
-	vec3 depth = RAYLEIGH * AIR * thick;
-	// Low light is red for all the air it came through; higher up blue comes through.
-	vec3 light = (1.0 - exp(-depth * vec3(1.0, 1.4, 1.9))) * exp(-depth * vec3(0.9, 1.25, 1.0)) * vec3(0.34, 0.86, 2.3);
-	light += vec3(1.5, 0.6, 0.14) * exp(-pow((height - 1.0) / 4.2, 2.0)) * 0.8;
-	light += vec3(0.42, 0.44, 0.46) * exp(-pow((height - 9.0) / 5.0, 2.0)) * 0.8;
 	float lit = exp(-shadow / 15.0);
-	float glow = pow(max(dot(way, normalize(sun.xz)), 0.0), 7.0);
-	vec3 colour = light * lit * (0.34 + 1.5 * glow);
-	// Dust far up, brown towards the sun.
-	colour += vec3(0.055, 0.026, 0.017) * exp(-pow((height - 58.0) / 30.0, 2.0)) * lit * (0.35 + 1.5 * glow);
+	// Warmth and light both die away along the edge: orange within a few widths of the glow, then blue
+	// alone, then nothing.
+	float aside = acos(clamp(dot(way, normalize(sun.xz)), -1.0, 1.0));
+	float warm = exp(-aside * 4.2) + 0.1 * exp(-aside * 1.4), cool = exp(-aside * 2.1);
+	vec3 colour = vec3(1.7, 0.82, 0.27) * Bell((height - 0.5) / 2.7) * warm;
+	colour += vec3(0.035, 0.27, 0.62) * Bell((height - 9.5) / 6.5) * cool;
+	// Dust far up, brown.
+	colour += vec3(0.085, 0.045, 0.028) * Bell((height - 40.0) / 20.0) * (0.7 * cool + 0.6 * warm);
+	colour *= lit;
 	// Airglow, 90 km up, all around.
-	colour += vec3(0.007, 0.0065, 0.0035) * exp(-pow((height - 90.0) / 9.0, 2.0));
-	colour += vec3(0.003, 0.010, 0.022) * exp(-height / 14.0);
+	colour += vec3(0.007, 0.0065, 0.0035) * Bell((height - 90.0) / 9.0);
+	colour += vec3(0.004, 0.022, 0.055) * exp(-height / 16.0);
 	return colour * smoothstep(-9.0, 0.0, passes);
 }
 
@@ -438,7 +510,7 @@ vec3 Backdrop(vec3 ray) {
 
 vec4 Pass(PassInput i) {
 	bool empty = IsSky(i.UV);
-	float seen = look < 1.5 ? 0.0 : SunSeen();
+	float seen = look < 0.5 ? 0.0 : SunSeen();
 	if (!empty && seen <= 0.0) return vec4(0.0);
 	vec3 ray = RayAt(i.UV);
 	float fromSun = acos(clamp(dot(ray, sun), -1.0, 1.0));
@@ -460,17 +532,21 @@ vec4 Pass(PassInput i) {
 		vec2 q = at.xz / max(flatLength, 1e-6) * atan(flatLength, at.y) * RADIUS;
 		q.y -= drift;
 		float level = max(-dot(at, ray), 0.0);
-		float fine = pixel / sqrt(max(level, 0.05));
+		// Between the pixel's width and its depth over slanting ground, nearer to the depth far out,
+		// where what is finer would break up into dots.
+		float fine = pixel * pow(max(level, 0.03), mix(-0.8, -0.5, smoothstep(0.1, 0.4, level)));
 		float slant = 1.0 / (level + 0.0134 * exp(-level * 11.0) + 0.012);
-		colour = look < 0.5 ? DayGround(q, at, ray, fine) : NightGround(q + vec2(2600.0, 900.0), at, ray, fine);
-		colour *= exp(-RAYLEIGH * AIR * slant * (look < 0.5 ? 1.0 : 0.5));
+		colour = look < 0.5 ? DayGround(q, at, ray, fine) : NightGround(q + NIGHT_AT, at, ray, fine);
+		colour *= exp(-(RAYLEIGH * AIR + 0.03) * slant * (look < 0.5 ? 1.0 : 0.5));
 		airmass = mix(airmass, slant, ground);
 	}
 	colour *= ground;
 	if (look < 0.5) {
-		colour += vec3(0.56, 0.75, 0.88) * 0.56 * (1.0 - exp(-RAYLEIGH * AIR * 0.5 * airmass));
+		colour += vec3(0.33, 0.42, 0.45) * (1.0 - exp(-RAYLEIGH * AIR * 0.5 * airmass));
+		// Haze by the ground, grey, and only seen where the way through it is long.
+		colour += vec3(0.2, 0.235, 0.26) * (1.0 - exp(-0.014 * airmass)) * ground;
 	} else {
-		colour += vec3(0.004, 0.015, 0.024) * (1.0 - exp(-RAYLEIGH * AIR * 2.0 * airmass)) * ground;
+		colour += vec3(0.003, 0.012, 0.017) * (1.0 - exp(-RAYLEIGH * AIR * 2.0 * airmass)) * ground;
 		colour += Dusk(ray, passes);
 		colour += Aurora(ray, reach, ground > 0.5);
 		colour += Stars(ray) * (1.0 - ground) * smoothstep(20.0, 90.0, passes);
@@ -479,8 +555,8 @@ vec4 Pass(PassInput i) {
 	colour += Glare(fromSun) * seen;
 	// Glass, smoke and dust were drawn before this. What they added stays over the planet.
 	vec3 over = max(before.rgb - Backdrop(ray), vec3(0.0));
-	if (fromSun < 0.06) over = min(over, vec3(1.0));
-	colour += over;
+	// The engine's sky has a sun of its own, never smaller than this and drawn in coarse steps.
+	colour += over * smoothstep(0.052, 0.066, fromSun);
 	// Half a step of the screen's 256, or the dark air shows as rings.
 	float grain = Unit2(Cell(ivec2(gl_FragCoord.xy), 250u)).x - 0.5;
 	colour = max(colour + 0.012 * grain * pow(max(colour, vec3(1e-5)), vec3(0.55)), vec3(0.0));

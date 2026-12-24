@@ -11,6 +11,9 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
 local GRAIN_SIDE = 256
+-- Traced light starts rough after a cut, as it has no frames before to average with. For so
+-- many frames the picture is dimmed by up to this share, and has this much more grain.
+local SETTLE_FRAMES, SETTLE_DIM, SETTLE_GRAIN = 4, 0.3, 0.5
 
 local player = Players.LocalPlayer :: Player?
 if player == nil then
@@ -129,6 +132,7 @@ workspace.CurrentCamera = cameras[1]
 cameras[1].CameraType, cameras[2].CameraType = Enum.CameraType.Scriptable, Enum.CameraType.Scriptable
 
 local lastCut = 0
+local framesSinceCut = 0
 -- After the tick that moved the scene and before the frame that shows it, so camera and
 -- scene are of one moment.
 RunService:BindToRenderStep("DerelictCamera", Enum.RenderPriority.Camera, function()
@@ -138,16 +142,21 @@ RunService:BindToRenderStep("DerelictCamera", Enum.RenderPriority.Camera, functi
 		return
 	end
 	local camera = cameras[cut % 2 + 1]
+	framesSinceCut += 1
 	if cut ~= lastCut then
 		lastCut = cut
+		framesSinceCut = 0
 		camera.NearPlaneZ, camera.FarPlaneZ = read("Near"), read("Far")
 		local hide = film:GetAttribute("Hide")
 		camera.HideTags = if type(hide) == "string" then hide else ""
 		workspace.CurrentCamera = camera
 	end
-	-- `CutTo` keeps the engine from blending the camera between two ticks. The planet is
-	-- drawn by a pass that knows the view of the tick alone and would swim against a blend.
-	camera:CutTo(view)
+	-- The engine draws every part on its way from the last tick to this one, so the eye goes
+	-- the same way, or a cockpit that flies along shakes. It turns by whole ticks: the planet
+	-- is drawn by a pass that knows only the turn of the tick and would swim against a blend.
+	local from = film:GetAttribute("From")
+	camera:CutTo(view.Rotation + (if typeof(from) == "Vector3" then from else view.Position))
+	camera.CFrame = view
 	camera.FieldOfView = read("Fov")
 	-- `client --capture-sequence` writes these beside each frame, which says what it is of.
 	camera:SetAttribute("Shot", read("Shot"))
@@ -164,10 +173,11 @@ RunService.RenderStepped:Connect(function()
 		title.TextSize = math.round(size.Y * 0.075)
 		line.TextSize = math.round(size.Y * 0.021)
 	end
-	black.BackgroundTransparency = 1 - read("Black")
+	local rough = if film:GetAttribute("Noisy") == true then math.max(1 - framesSinceCut / SETTLE_FRAMES, 0) else 0
+	black.BackgroundTransparency = 1 - math.max(read("Black"), rough * SETTLE_DIM)
 	title.TextTransparency = 1 - read("Title")
 	line.TextTransparency = 1 - read("Line")
-	grain.ImageTransparency = 1 - read("Grain") * 0.16
+	grain.ImageTransparency = 1 - (read("Grain") + rough * SETTLE_GRAIN) * 0.16
 	local tick = read("Tick")
 	if tick ~= lastTick then
 		lastTick = tick

@@ -1,6 +1,7 @@
 --!strict
 -- Builds the film out of its libraries and runs it. `Derelict.luau` says how to use it.
 local Players = game:GetService("Players")
+local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
@@ -29,6 +30,9 @@ local PLACES: { { Name: string, Origin: CFrame } } = {
 -- profile, the shadow maps and the textures of a set are made on first sight, and no cut
 -- should pay for them.
 local WARM_TICKS = 4
+-- As many more for a shot with traced light. The engine builds what rays meet a little each
+-- frame, and the sun shines through a wall that has none yet. 0 once it does so in time.
+local WARM_TICKS_FOR_RAYS = 30
 
 -- What the picture's own script needs to know goes over as attributes of this folder.
 local film = Instance.new("Folder")
@@ -178,11 +182,19 @@ local Film = {}
 
 -- @param scene The script the libraries hang under, whose attributes choose what is shown.
 function Film.Run(scene: Instance)
+	-- What rays meet is built while traced light is drawn and at no other time.
+	Lighting.RenderingProfile = Looks.Traced
 	local director = build(scene)
 
-	for index in director.Scenes do
-		director:Cut(index, director.Scenes[index].Shot.Seconds / 2)
-		for _ = 1, WARM_TICKS do
+	-- One held shot needs no other to be ready.
+	local first, only = numberOf(scene, "Shot"), numberOf(scene, "Time") ~= nil or scene:GetAttribute("Loop") == true
+	for index, shown in director.Scenes do
+		if only and shown.Shot.Id ~= (first or 1) then
+			continue
+		end
+		director:Cut(index, shown.Shot.Seconds / 2)
+		local _, traced = Looks.ProfileOf(Looks.All[shown.Shot.Look])
+		for _ = 1, WARM_TICKS + (if traced then WARM_TICKS_FOR_RAYS else 0) do
 			task.wait()
 		end
 	end

@@ -1,0 +1,251 @@
+--!strict
+-- The white plating of the rings and the head module, worked out in a shader and not painted.
+--
+-- The same plates are seen from 5 m and from 600 m. A painted picture is too coarse at one end
+-- and crawls at the other, so each seam, port and stain here is told how wide a pixel is and
+-- covers its true share of it. It also reads where in the world it is, so the sectors of a ring
+-- share one mesh and no two of them have the same tiles or the same rust. That is why the
+-- station has to stand at the origin of the world, along X.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Paint = require(script.Parent.Parent.DerelictKit.Paint)
+
+-- Metres of the outer side of a ring. The tiles are a twelfth part of 30 degrees long.
+local RADIUS = 66
+-- Metres one unit of the mesh's texture coordinate stands for: the kit's `Hull` picture.
+local SPAN = 16
+
+local COMMON = [[
+#pragma texture grime
+// Metres of a row of tiles, and of a tile along it.
+#pragma parameter float tall = 2.58
+#pragma parameter float span = 3.14159
+// Whether there are rows of ports, and how bright a lit one is.
+#pragma parameter float ports = 1
+#pragma parameter float glow = 3
+
+float Dice(vec3 cell) {
+	uvec3 q = uvec3(ivec3(floor(cell)) + 65536) * uvec3(1597334677u, 3812015801u, 2798796415u);
+	uint n = (q.x ^ q.y ^ q.z) * 1597334677u;
+	n = (n ^ (n >> 15)) * 2246822519u;
+	return float((n ^ (n >> 13)) & 0xffffffu) / 16777215.0;
+}
+// How much of a pixel `wide` across lies within `reach` of a line that is `off` away.
+float Cover(float off, float reach, float wide) {
+	return max(min(off + wide * 0.5, reach) - max(off - wide * 0.5, -reach), 0.0) / wide;
+}
+// The normal that a height in metres bends the surface to. Any height will do, as only its
+// difference to the next pixel is asked for.
+vec3 Bent(vec3 normal, vec3 at, float height) {
+	vec3 px = dFdx(at), py = dFdy(at);
+	vec3 r1 = cross(py, normal), r2 = cross(normal, px);
+	float area = dot(px, r1);
+	vec3 slope = sign(area) * (dFdx(height) * r1 + dFdy(height) * r2);
+	return normalize(max(abs(area), 1e-9) * normal - slope);
+}
+
+struct Plates { vec3 Albedo; vec3 Emissive; vec3 Normal; float Roughness; float Metalness; float Occlusion; };
+
+// `p` is metres along and across, `part` a number of the hull it is on, `burnt` 0 to 1.
+Plates Plating(vec2 p, float part, float burnt, vec3 normal, vec3 at) {
+	Plates o;
+	// The steps of `p` jump where the angle round the axis starts over.
+	vec2 wide = min(fwidth(p), vec2(4.0)) + 1e-4;
+	float pixel = max(wide.x, wide.y);
+
+	float row = floor(p.y / tall);
+	float inRow = p.y - row * tall;
+	// Half the rows stand half a tile further on, and some tiles are joined or cut in two.
+	float along = p.x + (Dice(vec3(row, part, 3.0)) < 0.5 ? 0.5 * span : 0.0);
+	float column = floor(along / span);
+	float pair = floor(column * 0.5);
+	float inTile = along - column * span, width = span;
+	if (Dice(vec3(pair, row, part + 11.0)) < 0.42) {
+		column = pair * 2.0;
+		inTile = along - column * span;
+		width = 2.0 * span;
+	}
+	float high = tall, inHigh = inRow, half_ = 0.0;
+	if (Dice(vec3(column, row, part + 23.0)) < 0.16) {
+		half_ = step(tall * 0.5, inRow);
+		high = tall * 0.5;
+		inHigh = inRow - half_ * high;
+	}
+	vec3 tile = vec3(column, row + half_ * 0.5 * 512.0, part);
+	float offX = min(inTile, width - inTile), offY = min(inHigh, high - inHigh);
+	float off = min(offX, offY);
+	float tone = Dice(tile), kind = Dice(tile + 57.0);
+
+	vec3 broad = texture(grime, p / 71.0 + part * 0.37).rgb;
+	vec3 mid = texture(grime, p.yx / 19.0 + part * 0.13).rgb;
+	float near = 1.0 - smoothstep(0.02, 0.09, pixel);
+	vec3 fine = mix(vec3(0.5), texture(grime, p / 3.7).rgb, near);
+
+	// Seams of three strengths, so that the grid is not a grid.
+	float strong = 0.018 + 0.05 * pow(Dice(vec3(column, row, part + 5.0)), 3.0);
+	float seam = max(Cover(offX, strong, wide.x), Cover(offY, 0.022, wide.y));
+	float wear = mid.g * 0.62 + fine.g * 0.38;
+	// Dirt creeps out of a seam where the hull is dirty.
+	float dirty = smoothstep(0.42, 0.72, broad.r);
+	float halo = exp(-off * off / (0.012 + 0.09 * wear * dirty)) * (0.25 + 0.75 * dirty);
+
+	vec3 colour = mix(vec3(0.47, 0.455, 0.42), vec3(0.67, 0.655, 0.615), sqrt(tone));
+	if (kind > 0.93) colour *= vec3(0.70, 0.73, 0.77);
+	colour *= mix(1.0, 0.80, smoothstep(0.40, 0.75, broad.g));
+	colour = mix(colour, colour * vec3(0.80, 0.70, 0.55), smoothstep(0.50, 0.85, mid.r) * 0.6);
+	colour *= 0.94 + 0.12 * fine.r;
+	colour = mix(colour, vec3(0.10, 0.082, 0.062), halo * 0.55);
+
+	// Rust eats outwards from the seams, in a few places only.
+	float place = smoothstep(0.66, 0.80, broad.b);
+	float bite = smoothstep(0.40, 0.56, wear * 1.25 - off * 2.4 + place * 0.10);
+	float rust = place * bite;
+	vec3 rusty = mix(vec3(0.030, 0.011, 0.007), vec3(0.135, 0.034, 0.014), fine.b * 0.6 + mid.b * 0.4);
+	colour = mix(colour, rusty, rust * 0.92);
+	// What ran off it and dried.
+	float run = smoothstep(0.52, 0.8, texture(grime, vec2(p.y / 2.6, p.x / 41.0)).r) * smoothstep(0.46, 0.62, broad.b);
+	colour = mix(colour, vec3(0.14, 0.085, 0.045), run * 0.42);
+
+	float rough = 0.46 + 0.16 * tone + 0.14 * dirty + 0.3 * rust + (fine.g - 0.5) * 0.2;
+	float metal = 0.0;
+	vec3 light = vec3(0.0);
+
+	// A tile that is gone shows what is under it.
+	float gone = step(0.982, kind) * Cover(max(0.0, 0.12 - off), 0.06, pixel);
+	colour = mix(colour, vec3(0.018, 0.017, 0.016), gone);
+
+	// Rows of ports, a hand high, in runs of a dozen metres, and few of them still lit.
+	float band = floor(p.x / (span * 4.0));
+	float runs = step(Dice(vec3(row, part, 31.0)), 0.34) * step(Dice(vec3(band, row, part + 37.0)), 0.62) * ports;
+	if (runs > 0.0) {
+		float pitch = span / 4.0;
+		float port = floor(p.x / pitch);
+		float shape = Cover(abs(p.x - (port + 0.5) * pitch), 0.2, wide.x);
+		shape = mix(shape, 0.4 / pitch, smoothstep(0.5, 1.2, wide.x / pitch));
+		shape *= Cover(abs(inRow - tall * 0.5), 0.15, wide.y);
+		colour = mix(colour, vec3(0.012), shape);
+		float on = step(Dice(vec3(band, row, part + 41.0)), 0.5) * step(Dice(vec3(port, row, part + 43.0)), 0.72);
+		light = mix(vec3(1.0, 0.72, 0.42), vec3(0.9, 0.95, 1.0), step(0.6, Dice(vec3(band, row, part + 47.0)))) * shape * on * glow;
+	}
+	colour = mix(colour, vec3(0.022, 0.019, 0.016), seam * 0.92);
+
+	// Soot and heat by a tear.
+	float soot = burnt * smoothstep(0.15, 0.75, burnt + wear * 0.7 - 0.25);
+	colour = mix(colour, mix(vec3(0.115, 0.083, 0.045), vec3(0.03, 0.025, 0.02), smoothstep(0.55, 1.0, burnt)), soot * 0.85);
+	rough = mix(rough, 0.85, soot);
+
+	// Plates do not lie flat: each leans a little, sags in its middle and has a dent or two.
+	float lean = (tone - 0.5) * inTile * 0.006 + (kind - 0.5) * inHigh * 0.008;
+	float dent = smoothstep(0.60, 0.8, mid.g) * 0.03 + broad.g * 0.35;
+	float relief = lean - 0.028 * exp(-off * off / 0.0016) - dent - rust * 0.01 * fine.g - gone * 0.05;
+	o.Normal = mix(normal, Bent(normal, at, relief), 1.0 - smoothstep(0.12, 0.5, pixel));
+	o.Albedo = colour;
+	o.Emissive = light;
+	o.Roughness = clamp(rough, 0.2, 1.0);
+	o.Metalness = metal;
+	o.Occlusion = 1.0 - 0.45 * halo * near;
+	return o;
+}
+]]
+
+local RING = COMMON .. [[
+#pragma parameter vec3 tear = 0, 0, -10 // degrees of the two torn ends, and which ring
+void Surface(SurfaceInput i, inout SurfaceOutput s) {
+	vec3 at = i.WorldPosition;
+	float angle = atan(at.y, at.z);
+	float ring = floor((at.x + 500.0) / 150.0);
+	float burnt = 0.0;
+	if (abs(ring - tear.z) < 0.5) {
+		float degrees_ = degrees(angle);
+		float away = min(abs(degrees_ - tear.x), abs(degrees_ - tear.y));
+		burnt = 1.0 - smoothstep(0.0, 11.0, away);
+	}
+	Plates o = Plating(vec2(angle * 66.0, i.MeshUV.y * 16.0), ring, burnt, i.Normal, at);
+	s.Albedo = o.Albedo * inColour.rgb;
+	s.Emissive = o.Emissive;
+	s.Normal = o.Normal;
+	s.Roughness = o.Roughness;
+	s.Metalness = o.Metalness;
+	s.Occlusion = o.Occlusion;
+}
+]]
+
+-- The head is a cylinder of 21 m, greyer and with smaller tiles.
+local HEAD = COMMON .. [[
+void Surface(SurfaceInput i, inout SurfaceOutput s) {
+	vec3 at = i.WorldPosition;
+	Plates o = Plating(vec2(at.x, atan(at.y, at.z) * 21.0 + 400.0), 9.0, 0.0, i.Normal, at);
+	s.Albedo = o.Albedo * inColour.rgb;
+	s.Emissive = o.Emissive;
+	s.Normal = o.Normal;
+	s.Roughness = o.Roughness;
+	s.Metalness = o.Metalness;
+	s.Occlusion = o.Occlusion;
+}
+]]
+
+local Plating = { Radius = RADIUS, Span = SPAN }
+
+-- Three noises that share no size: red and green clouds, blue spots.
+local function grime(): string
+	local s = Paint.New(1024)
+	local graph = Instance.new("ImageGraph")
+	graph.Name = "DerelictPlatingGrime"
+	graph.InstanceKey = graph.Name
+	graph.Parent = ReplicatedStorage
+	s.Graph:SetOutput(
+		"grime",
+		Paint.Pick(
+			s,
+			"0.r 1.r 2.r one",
+			Paint.Levels(s, Paint.Noise(s, 5, 7, 171, 0.56), 0.28, 0.72),
+			Paint.Levels(s, Paint.Noise(s, 13, 6, 172, 0.62), 0.28, 0.72),
+			Paint.Levels(s, Paint.Noise(s, 7, 6, 173, 0.6), 0.28, 0.72)
+		),
+		{ Space = "linear" }
+	)
+	s.Graph:CommitTo(graph)
+	return graph:GetImage("grime")
+end
+
+local picture = ""
+local made: { [string]: Material } = {}
+
+local function material(name: string, source: string): Material
+	local ready = made[name]
+	if ready ~= nil then
+		return ready
+	end
+	if picture == "" then
+		picture = grime()
+	end
+	local shader = Instance.new("ShaderScript")
+	shader.Name = name
+	shader.Source = source
+	shader.Parent = ReplicatedStorage
+	local new = Instance.new("Material")
+	new.Name = name
+	new.Shader = name
+	new:SetMaterialTexture("grime", picture)
+	new.Parent = ReplicatedStorage
+	made[name] = new
+	return new
+end
+
+-- The plating of the rings. `from` and `to` are the torn ends in degrees above the side that
+-- looks to +Z, on ring number `ring`, counted from x = -500 in steps of 150 m.
+function Plating.Ring(from: number, to: number, ring: number): Material
+	local new = material("DerelictRingPlating", RING)
+	new:SetMaterialParameter("tear", Vector3.new(from, to, ring))
+	return new
+end
+
+-- The plating of the head module, whose tiles run along the station.
+function Plating.Head(): Material
+	local new = material("DerelictHeadPlating", HEAD)
+	new:SetMaterialParameter("tall", 1.9)
+	new:SetMaterialParameter("span", 2.75)
+	new:SetMaterialParameter("ports", 0)
+	return new
+end
+
+return Plating

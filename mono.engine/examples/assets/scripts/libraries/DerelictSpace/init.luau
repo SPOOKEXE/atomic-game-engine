@@ -64,7 +64,9 @@ local LOOKS: { [LookName]: Look } = {
 	Night = {
 		Index = 1,
 		Sun = Vector3.new(-0.45, -0.4274, -0.785).Unit,
-		Down = -Vector3.yAxis,
+		-- The planet's true edge lies 20 degrees below level, out of sight of most cameras inside a
+		-- station. It leans 15 degrees towards what is ahead, so that the towns fill the lower half.
+		Down = Vector3.new(0, -0.966, -0.259).Unit,
 		Direct = 0,
 		Under = Color3.new(0.008, 0.02, 0.034),
 		Every = Color3.new(0.004, 0.006, 0.01),

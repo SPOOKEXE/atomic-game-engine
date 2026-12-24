@@ -234,7 +234,8 @@ function Director.Cut(self: Director, index: number, seconds: number, ready: boo
 	film:SetAttribute("Hide", table.concat(hidden, ", "))
 	film:SetAttribute("Near", scene.Shot.Near or look.Near)
 	film:SetAttribute("Far", look.Far)
-	film:SetAttribute("Noisy", string.find(look.Profile, "Traced") ~= nil)
+	local _, traced = Looks.ProfileOf(look)
+	film:SetAttribute("Noisy", traced)
 	show(self)
 	film:SetAttribute("Cut", self.Cuts)
 end

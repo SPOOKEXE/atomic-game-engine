@@ -81,7 +81,7 @@ local LOOKS: { [string]: Look } = {
 	PassageSun = {
 		Profile = TRACED, Space = "Day", Turn = 0, Near = 0.05, Far = 14000, Hand = 0.22,
 		-- The windows are on the right, +X, and the beam falls on the floor and the lockers.
-		SunFrom = Vector3.new(0.915, 0.33, 0.232),
+		SunFrom = Vector3.new(0.915, 0.29, 0.232),
 		Ambient = Color3.fromRGB(26, 27, 26),
 		Exposure = 0.4, Contrast = 1.05, Saturation = 0.84,
 		Shadows = Vector3.new(0.97, 1.01, 1), Highlights = Vector3.new(1.05, 1.01, 0.92),
@@ -216,7 +216,7 @@ function Looks.Set(name: string, space: Types.SpaceModule): Look
 	if look.Ambient ~= nil or look.OutdoorAmbient ~= nil then
 		Lighting.OutdoorAmbient = look.OutdoorAmbient or Color3.new()
 	end
-	Lighting.RenderingProfile = if look.Profile == TRACED then Looks.Traced else look.Profile
+	Lighting.RenderingProfile = Looks.ProfileOf(look)
 
 	local size = pictureScale()
 	bloom.Intensity, bloom.Threshold = look.Bloom.Intensity, look.Bloom.Threshold
@@ -241,6 +241,12 @@ function Looks.Set(name: string, space: Types.SpaceModule): Look
 	grade:SetMaterialParameter("shadows", look.Shadows)
 	grade:SetMaterialParameter("highlights", look.Highlights)
 	return look
+end
+
+-- The profile a look is drawn with, and whether its light is traced.
+function Looks.ProfileOf(look: Look): (string, boolean)
+	local profile = if look.Profile == TRACED then Looks.Traced else look.Profile
+	return profile, string.find(profile, "Traced") ~= nil
 end
 
 -- Moves the sharp distance, for a look that has one.
