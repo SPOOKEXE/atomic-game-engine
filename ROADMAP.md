@@ -135,9 +135,9 @@ RENDERING:
 
 PIPELINES:
 - [x] [asset-pipelines](docs/system-plans/asset-pipelines.md)
-- [_] [network-sim-and-multiplayer](docs/system-plans/network-sim-and-multiplayer.md)
+- [x] [network-sim-and-multiplayer](docs/system-plans/network-sim-and-multiplayer.md)
 - [x] [native-water-and-fluid-sim](docs/system-plans/native-water-and-fluid-sim.md)
-- [_] [distributed-world-sim](docs/system-plans/distributed-world-sim.md), every slice after 1a.
+- [x] [distributed-world-sim](docs/system-plans/distributed-world-sim.md), every slice after 1a.
 - [x] [character-addons](docs/system-plans/characters/new-addons.md)
 
 ### v0.29

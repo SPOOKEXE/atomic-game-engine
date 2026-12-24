@@ -21,6 +21,7 @@ using loadtest::FurthestFromDoor;
 using loadtest::NextDoor;
 using loadtest::Obstacle;
 using loadtest::RoundObstacles;
+using loadtest::SecondsThrough;
 
 TEST_CASE("three crossings see every one of four worlds, and a cohort spreads over the doors", "[loadtest]") {
 	const std::array<std::string, 4> worlds{"a", "b", "c", "d"};
@@ -50,6 +51,36 @@ TEST_CASE("a body may be as far from its door as it can have walked since", "[lo
 	CHECK(FurthestFromDoor(0.5, true) < 36.2f);
 	// With no network in the way it is there within a second, however long that took.
 	CHECK(FurthestFromDoor(2.25, false) == 16.0f);
+	// Word that it went through came 1.6 s late, and the body had walked 31 studs.
+	const double late = SecondsThrough(10.0, 9.33, 7.8);
+	CHECK(FurthestFromDoor(10.0 - 9.33, true) < 31.1f);
+	CHECK(FurthestFromDoor(late, true) > 31.1f);
+	// A source that still shows a body it was said to have sent off adds nothing.
+	CHECK(SecondsThrough(10.0, 9.33, 9.9) == 10.0 - 9.33);
+	// One drawn at the other door, a hundred studs away, is caught however late.
+	CHECK(FurthestFromDoor(late, true) < 100.0f);
+	CHECK(FurthestFromDoor(SecondsThrough(10.0, 8.6, 5.0), true) < 100.0f);
+}
+
+TEST_CASE("a body nobody sees comes out of its door and stops on the far plaza", "[loadtest]") {
+	constexpr double STEP = 1.0 / 30.0;
+	// Walked at 16 studs a second for as long as it is told to. It went through at
+	// zero, the source's last tick with it came then, and the far side is first seen
+	// after `silence`. `heardAt` is when word came that it is through.
+	const auto walked = [&](double silence, double heardAt) {
+		double studs = 0.0;
+		for (double now = 0.0; now < silence; now += STEP)
+			if (loadtest::WalksOnUnseen(SecondsThrough(now, now < heardAt ? now : heardAt, 0.0)))
+				studs += 16.0 * STEP;
+		return studs;
+	};
+	// Seen soon, it does not stop on the way.
+	CHECK(walked(1.0, 0.5) > 15.0);
+	// The hub's far edge is 76 studs from a door, and one walked 98 in 6.57 s.
+	CHECK(walked(6.57, 0.7) > 16.0);
+	CHECK(walked(6.57, 0.7) < 40.0);
+	// Nor does it matter that word itself was held up as long.
+	CHECK(walked(6.57, 6.5) == walked(6.57, 0.7));
 }
 
 TEST_CASE("a client steers through a door however old the place it hears", "[loadtest]") {

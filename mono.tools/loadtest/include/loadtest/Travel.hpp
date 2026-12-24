@@ -94,10 +94,30 @@ namespace loadtest {
 	// trips and one more for each message lost. So on a simulated network it may be
 	// as far as it can have walked in that time. Further, and it came out elsewhere.
 	//
-	// @param secondsSince Since the client heard that it went through.
+	// @param secondsSince Since it can have gone through, as `SecondsThrough` counts.
 	// @param simulated    Whether any client is on a simulated network.
 	// @return The distance in studs.
 	float FurthestFromDoor(double secondsSince, bool simulated);
+
+	// The longest a body can have been through its door.
+	//
+	// Word of it can be late, because one lost message holds back the ones after it.
+	// But it cannot have gone before the source sent the last tick that shows it there.
+	//
+	// @param now     The time now, in seconds, as the other two.
+	// @param heardAt When the client heard that it went through.
+	// @param shownAt When the client got the last tick with the body still in the source.
+	double SecondsThrough(double now, double heardAt, double shownAt);
+
+	// Whether a body its client cannot see is still told to walk on.
+	//
+	// For a moment it is, or it would stop in every doorway and in the way of everybody
+	// else. But a player who sees nothing for longer lets go. One that does not walks
+	// across the world on the far side and off its other edge.
+	//
+	// @param secondsUnseen Since the last place heard, or since it went through a door
+	//                      as `SecondsThrough` counts.
+	bool WalksOnUnseen(double secondsUnseen);
 
 	// Where to walk to go through a door: to a point square in front of its
 	// right-hand half first, then straight on and out of the other side.
@@ -140,8 +160,8 @@ namespace loadtest {
 		double HeldSeconds = 0.0;
 		//@}
 
-		// How far from the far door the body was when first seen there, and how long
-		// after this client heard that it had gone through.
+		// How far from the far door the body was when first seen there, and the
+		// longest it can have been through it by then.
 		//@{
 		float ArrivalDistance = 0.0f;
 		double ArrivalSeconds = 0.0;
@@ -220,6 +240,8 @@ namespace loadtest {
 			double nowSeconds
 		);
 		void Walk(double nowSeconds);
+		void Go(const engine::core::Vector3 &way, double nowSeconds);
+		bool Fell(const engine::core::Vector3 &at, double nowSeconds);
 		void Offered(double nowSeconds);
 		void HandOver(double nowSeconds);
 		void Arrive(double nowSeconds);
@@ -248,6 +270,12 @@ namespace loadtest {
 		double OfferedAt = 0.0;
 		double CrossedAt = 0.0;
 		double RetryAt = 0.0;
+		// The last tick that showed the body in the world it is leaving, and when
+		// it came.
+		uint64_t ShownTick = 0;
+		double ShownAt = 0.0;
+		// Longest wait for such a tick since it came into this world.
+		double LongestUnseen = 0.0;
 		bool Proceeded = false;
 		bool Resumed = false;
 		bool Committing = false;
@@ -269,12 +297,20 @@ namespace loadtest {
 		uint32_t HaltedDetours = 0;
 		// The world its chosen door leads to.
 		std::string Toward;
+		// The middle of the door it last came by.
 		std::optional<engine::core::Vector3> ArrivedAt;
 		engine::core::Vector3 EntryMouth;
 		std::optional<engine::core::Vector3> ExitMouth;
 		std::string Door;
 		// Where the body last stood outside a door.
 		std::optional<engine::core::Vector3> Free;
+		// Where the body last stood and not fell, when that was, and how high it was
+		// last seen.
+		//@{
+		std::optional<engine::core::Vector3> Stood;
+		double StoodAt = 0.0;
+		float SeenHeight = 0.0f;
+		//@}
 		// Whether the door it is in is one it entered from this world.
 		bool Aimed = false;
 		//@}
