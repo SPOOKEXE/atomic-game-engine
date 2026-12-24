@@ -550,12 +550,80 @@ local function lamp(parent: Instance, name: string, colour: Color3, brightness: 
 	return Kit.Lamp(parent, CFrame.identity, colour, brightness, range, { Angle = angle, Name = name }).Parent :: BasePart
 end
 
-export type Goods = { Cabin: Stock.Item, Glass: Stock.Item, Left: Stock.Item, Right: Stock.Item, Radar: Stock.Item }
+export type Goods = { Cabin: Stock.Item, Sides: Stock.Item, Glass: Stock.Item, Left: Stock.Item, Right: Stock.Item, Radar: Stock.Item }
 
 -- The plates of the desk are painted: bare ones show the black windows and no lamp on them.
 local DESK = { Metal = Stock.Shade(88, 86, 82), Aluminium = Stock.Shade(126, 122, 114), Black = Stock.Shade(58, 56, 54), [BOLT] = Stock.Shade(122, 119, 113), White = Stock.Shade(196, 191, 180), Yellow = Stock.Shade(214, 158, 44) }
 -- The walls have one dark grey: pale plates between black ones are a chequer beside the pilot.
 local WALL = { Metal = Stock.Shade(76, 74, 71), Aluminium = Stock.Shade(98, 95, 90), Black = Stock.Shade(66, 64, 61), White = Stock.Shade(186, 181, 170), Yellow = Stock.Shade(206, 152, 44) }
+
+-- What is screwed to both side walls. Only the lens behind the pilot sees them so near that bare
+-- covers are flat sheets: on the left they stand upright under the sill, on the right it looks down.
+local function sides(batch: Batch)
+	-- The covers of the left ledge, from the seat forward: their middle, 33 by 11 cm.
+	local function upright(piece: number): Kit.Patch
+		local ledge = CFrame.lookAt(v3(-1.1, 0.29, -0.5), v3(-1.0, 0.29, -1.5))
+		local at = ledge * C(0.132, 0.005, 0.58 - piece * 0.385)
+		return face(at.Position, at.XVector, Vector3.yAxis, 0.33, 0.11)
+	end
+	local near, far = upright(0), upright(1)
+	S.Panel(batch, "Aluminium", near.At(0.225, 0.055, 0), 0.17, 0.088, { Depth = 0.007, Screws = 0.07, ScrewSize = 0.0045 })
+	G.Vent(batch, "Metal", G.Part(near, 0.165, 0.024, 0.225, 0.086, 0.007), 0.007)
+	M.Label(batch, G.Part(near, 0, 0, near.Width, near.Height, 0.007), 0.268, 0.066, "AIR 2", { Height = 0.012, Plate = "White" })
+	S.Plate(batch, "LampAmber", near, 0.25, 0.028, 0.285, 0.038, 0.01, 0.002)
+	S.Panel(batch, "Metal", near.At(0.07, 0.055, 0), 0.1, 0.088, { Depth = 0.012, Screws = 0.08, ScrewSize = 0.0045 })
+	toggles(batch, G.Part(near, 0, 0, near.Width, near.Height, 0.012), 0.05, 0.055, 2)
+	-- A grab rail on two feet.
+	Kit.Piece(batch)
+	S.Pipe(batch, "Aluminium", { far.At(0.05, 0.055, 0).Position, far.At(0.05, 0.055, 0.04).Position, far.At(0.28, 0.055, 0.04).Position, far.At(0.28, 0.055, 0).Position }, 0.009, { Bend = 0.018, Sides = 10 })
+	for _, u in { 0.05, 0.28 } do
+		S.Plate(batch, "Metal", far, u - 0.022, 0.03, u + 0.022, 0.08, 0.006, 0.002)
+		S.Screw(batch, BOLT, far.At(u, 0.038, 0.006), 0.004)
+		S.Screw(batch, BOLT, far.At(u, 0.072, 0.006), 0.004)
+	end
+	-- Under the ledge: two lines on clamps, and a box they end in.
+	for index, line in { { 0.17, 0.011, "Aluminium" }, { 0.135, 0.008, "Hose" } } :: { { any } } do
+		Kit.Piece(batch)
+		S.Pipe(batch, line[3], { v3(-1.125, line[1], 0.36), v3(-1.125, line[1], -0.5) }, line[2], { Sides = 10 })
+		for clamp = 0, 3 do
+			S.Box(batch, "Metal", C(-1.13, line[1], 0.28 - clamp * 0.17 - index * 0.02), v3(0.035, line[2] * 2 + 0.012, 0.018), 0.003)
+		end
+	end
+	local box = face(v3(-1.115, 0.02, 0.16), Vector3.xAxis, Vector3.yAxis, 0.26, 0.17)
+	Kit.Piece(batch)
+	S.Box(batch, "Metal", box.At(0.13, 0.085, -0.03), v3(0.26, 0.17, 0.06), 0.008)
+	S.Panel(batch, "Aluminium", box.At(0.13, 0.085, 0), 0.22, 0.13, { Depth = 0.006, Screws = 0.1, ScrewSize = 0.005 })
+	M.Label(batch, G.Part(box, 0, 0, box.Width, box.Height, 0.006), 0.13, 0.12, "HEATER", { Height = 0.014, Plate = "White" })
+	G.Vent(batch, "Metal", G.Part(box, 0.07, 0.03, 0.19, 0.09, 0.006), 0.006)
+
+	-- The covers on top of the right ledge, seen from above with the nose of the tug up.
+	local function flat(piece: number): Kit.Patch
+		local ledge = CFrame.lookAt(v3(1.1, 0.29, -0.5), v3(1.0, 0.29, -1.5))
+		return face((ledge * C(0, 0.097, 0.58 - piece * 0.385)).Position, Vector3.yAxis, ledge.LookVector, 0.2, 0.36)
+	end
+	local mid, front = flat(1), flat(2)
+	-- The bar of the window hides the outer half of them.
+	S.Panel(batch, "Aluminium", mid.At(0.05, 0.19, 0), 0.084, 0.27, { Depth = 0.007, Screws = 0.12, ScrewSize = 0.0045 })
+	local lid = G.Part(mid, 0.008, 0.055, 0.092, 0.325, 0.007)
+	M.Label(batch, lid, 0.03, 0.225, "F 3", { Height = 0.011, Plate = "White" })
+	for fuse = 0, 2 do
+		Kit.Piece(batch)
+		S.Plate(batch, "Black", lid, 0.016, 0.175 - fuse * 0.03, 0.068, 0.198 - fuse * 0.03, 0.013, 0.003)
+		S.Plate(batch, if fuse == 1 then "LampAmber" else "White", lid, 0.054, 0.18 - fuse * 0.03, 0.061, 0.193 - fuse * 0.03, 0.0145, 0.0006)
+	end
+	G.Vent(batch, "Metal", G.Part(lid, 0.012, 0.03, 0.072, 0.1), 0.007)
+	S.Panel(batch, "Metal", front.At(0.05, 0.16, 0), 0.084, 0.2, { Depth = 0.01, Screws = 0.09, ScrewSize = 0.0045 })
+	S.Plate(batch, "Yellow", front, 0.012, 0.2, 0.088, 0.21, 0.0115, 0.001)
+	S.Pipe(batch, "Aluminium", { front.At(0.05, 0.09, 0.01).Position, front.At(0.05, 0.09, 0.035).Position, front.At(0.05, 0.18, 0.035).Position, front.At(0.05, 0.18, 0.01).Position }, 0.006, { Bend = 0.012, Sides = 8 })
+	-- A plate on the bar itself, between its bolts.
+	local bar = face(v3(1.083, 0.45, -0.4), v3(-0.44, 0.9, 0.04), -Vector3.zAxis, 0.056, 0.2)
+	S.Panel(batch, "Aluminium", bar.At(0.028, 0.1, 0), 0.056, 0.2, { Depth = 0.008, Screws = 0.16, ScrewSize = 0.004 })
+	local cover = G.Part(bar, 0, 0, 0.056, 0.2, 0.008)
+	M.Label(batch, cover, 0.028, 0.14, "W 2", { Height = 0.012, Plate = "White" })
+	for slot = 0, 3 do
+		S.Plate(batch, "Black", cover, 0.012, 0.04 + slot * 0.016, 0.044, 0.048 + slot * 0.016, 0.003, 0.001)
+	end
+end
 
 -- What every cabin is made of, built once.
 function Tug.Stock(): Goods
@@ -602,6 +670,7 @@ function Tug.Stock(): Goods
 			{ Item = wall, At = C(-1.195, -0.02, -0.5) * CFrame.Angles(0, math.pi / 2, 0) },
 			{ Item = roof, At = C(0, 1.365, -0.28) * CFrame.Angles(rad(90), 0, 0) },
 		}),
+		Sides = Stock.Make("TugSides", sides, { Detail = 1, Seed = 67, Near = true, Paint = DESK }),
 		Glass = Stock.Make("TugGlass", glass, { Detail = 1, Seed = 62 }),
 		Left = Stock.Make("StickLeft", function(batch) stick(batch, "LampAmber") end, { Detail = 1, Seed = 63 }),
 		Right = Stock.Make("StickRight", function(batch) stick(batch, "LampGreen") end, { Detail = 1, Seed = 64 }),
@@ -639,6 +708,11 @@ function Tug.Build(parent: Instance, goods: Goods, title: string, outside: boole
 		part.CastShadow = false
 		part.MaterialInstance = dusty(part.MaterialInstance :: Material)
 		parts[part] = frame
+	end
+	if outside then
+		for part, frame in Stock.Put(goods.Sides, parent, CFrame.identity) do
+			parts[part] = frame
+		end
 	end
 	-- Lamps an arm's length from the lens are dim ones, or they burn holes in the picture.
 	for part in parts do

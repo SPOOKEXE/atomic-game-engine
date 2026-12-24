@@ -109,7 +109,9 @@ local RIM_AT = v3(-2.57, 1.16, -2.55)
 local home = CFrame.identity
 
 local function rings(parent: Instance, origin: CFrame)
-	local wear = { Hull = { Material = Plating.Ring(TEAR_HIGH, TEAR_LOW, 4) } }
+	-- The clamps and hatches on the skin wear it too: in clean white they burn in the low sun.
+	local skin = Plating.Ring(TEAR_HIGH, TEAR_LOW, 4)
+	local wear = { Hull = { Material = skin }, White = { Material = skin, Color = Color3.new(0.85, 0.85, 0.85) } }
 	local sectors, streets = Ring.Sectors(wear)
 	local hub = Spine.Hub()
 	task.wait()
