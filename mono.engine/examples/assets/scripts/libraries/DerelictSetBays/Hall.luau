@@ -209,9 +209,8 @@ function Hall.Light(parent: Instance, origin: CFrame)
 	Kit.Lamp(parent, origin * CFrame.lookAt(v(1.5, ROOF - 2, -9), v(-9, -3, -17)), amber, 190, 24, { Angle = 64, Shadows = true })
 	-- One over the catwalk past the wall, so its rails and plates lead the eye into the hall.
 	Kit.Lamp(parent, origin * CFrame.new(-0.1, 2.5, -5.4), amber, 3.2, 4.6)
-	-- Smaller warm ones hang where people worked.
+	-- A smaller warm one hangs where people worked.
 	Kit.Lamp(parent, origin * CFrame.new(-3.6, 2.2, -10.6), ember, 7, 8)
-	Kit.Lamp(parent, origin * CFrame.new(-8.5, 2.6, -19), ember, 9, 8)
 
 	-- Haze takes the light of all of them, so what is far sinks into blue.
 	local haze = Instance.new("Volume")

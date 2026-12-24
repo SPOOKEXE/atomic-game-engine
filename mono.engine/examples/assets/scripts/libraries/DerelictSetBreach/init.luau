@@ -249,8 +249,9 @@ local function hang(load: Load, seconds: number)
 		part.CFrame = place * rest
 	end
 	local low = place:PointToWorldSpace(Crate.RING + v(0, 0.1, 0))
-	-- The hauler hovers: it gives a little to its load.
-	local hoist = origin * HULL * load.Hoist * at(0.015 * math.sin(seconds * 0.8), 0.02 * math.sin(seconds * 1.1), 0) * turned(0, 0.03 * math.sin(seconds * 0.6), 0.02 * math.sin(seconds * 0.9))
+	-- The hauler follows its load, a little late, and gives to it as it hovers.
+	local gone = (crateAt(load.Shot, seconds).Position - crateAt(load.Shot, 0).Position) * 0.85
+	local hoist = origin * HULL * at(gone) * load.Hoist * at(0.015 * math.sin(seconds * 0.8), 0.02 * math.sin(seconds * 1.1), 0) * turned(0, 0.03 * math.sin(seconds * 0.6), 0.02 * math.sin(seconds * 0.9))
 	for part, rest in load.Drone.Parts do
 		part.CFrame = hoist * rest
 	end

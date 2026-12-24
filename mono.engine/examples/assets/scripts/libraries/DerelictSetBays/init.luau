@@ -39,7 +39,8 @@ local function places(origin: CFrame)
 	end
 	Astronaut.Places("PullModule", { Handle = origin * Avionics.Handle, Brace = origin * Avionics.Brace })
 	Astronaut.Places("TorchWalk", {
-		Pod = origin * Cryo.Pod(1, 4) * CFrame.new(0, 1.25, 0.05),
+		-- The light ends 0.3 lower and 0.35 farther than this, on the sleeper's chest and face plate.
+		Pod = CFrame.new(v(0, 0.15, 0.2)) * origin * Cryo.Pod(1, 4) * CFrame.new(0, 1.5, -0.1),
 		Door = origin * CFrame.new(Cryo.Door),
 	})
 	pulled = Astronaut.Pulled
@@ -105,10 +106,12 @@ local BAYS: Types.SetModule = {
 		drones = Drone.Pair(parent, origin)
 		Hall.Build(parent, origin)
 		Hall.Light(parent, origin)
-		-- One hard warm key from high at the left rakes along the wall and leaves its ends in the dark;
-		-- cold light from the hall catches the backs of things.
-		Kit.Lamp(parent, origin * CFrame.lookAt(v(-0.85, 2.95, 0.35), v(0.7, 1.22, -1.55)), Color3.fromRGB(255, 205, 146), 9, 7, { Angle = 58, Shadows = true })
-		Kit.Lamp(parent, origin * CFrame.lookAt(v(-3.2, 2.4, -5.4), v(0.3, 1.1, -1.4)), Color3.fromRGB(110, 165, 255), 9, 9, { Angle = 50 })
+		-- One hard warm key from high behind the camera and close to the wall rakes along it, so that
+		-- every joint and fitting has a lit and a dark side. Cold light from the hall catches the backs
+		-- of things, and a weak warm one from the catwalk opens the shadow under the module.
+		Kit.Lamp(parent, origin * CFrame.lookAt(v(0.05, 2.85, 0.7), v(0.75, 1.3, -1.5)), Color3.fromRGB(255, 206, 150), 12, 7, { Angle = 66, Shadows = true })
+		Kit.Lamp(parent, origin * CFrame.lookAt(v(-3.2, 2.4, -5.4), v(0.3, 1.1, -1.4)), Color3.fromRGB(135, 175, 240), 6, 9, { Angle = 50 })
+		Kit.Lamp(parent, origin * CFrame.new(-0.3, 0.5, -0.8), Color3.fromRGB(255, 190, 130), 0.42, 2.7)
 		places(origin)
 		hover(0)
 		sort(parent, origin)

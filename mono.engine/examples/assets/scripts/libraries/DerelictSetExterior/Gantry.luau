@@ -133,8 +133,8 @@ local function loose(seconds: number): { Vector3 }
 		local t = step / LINE
 		local sway = t * t
 		table.insert(points, v3(
-			RIGHT - 0.12 + t * 1.1 + math.sin(t * 5.2 + seconds * 0.5) * 0.24 * t,
-			RAIL_Y - 0.1 + math.sin(t * 4.1 + 0.4 + seconds * 0.36) * 0.5 * t + sway * 0.7,
+			RIGHT - 0.12 + t * 1.1 + math.sin(t * 6.4 + seconds * 0.4) * 0.5 * t,
+			RAIL_Y - 0.1 - math.sin(t * 4.4 + seconds * 0.3) * 0.62 * t ^ 0.7 + sway * 0.5,
 			RAIL_Z - 0.03 - t * 3.6 + math.sin(t * 6 + seconds * 0.42) * 0.3 * sway
 		))
 	end
@@ -197,7 +197,7 @@ function Gantry.Build(parent: Instance, origin: CFrame, stock: Stock.Item): Buil
 	local parts = Stock.Put(stock, parent, origin)
 	local lamp = Kit.Lamp(parent, origin * C(LEFT + 0.17, RAIL_Y + 0.34, RAIL_Z), Color3.fromRGB(255, 164, 70), 1.1, 3, { Name = "GantryLamp" })
 	parts[lamp.Parent :: BasePart] = CFrame.identity
-	local line = Gantry.Tubes("LooseLine", parent, 56, 0.0085, Color3.fromRGB(196, 180, 150))
+	local line = Gantry.Tubes("LooseLine", parent, 56, 0.007, Stock.Shade(126, 113, 92))
 	for _, part in line do
 		parts[part] = CFrame.identity
 	end
