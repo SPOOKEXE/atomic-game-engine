@@ -11,6 +11,7 @@
 -- number, how much of an edge it is (paint chips there), how sheltered it is (dirt
 -- stays there), and a free one that is 0.
 
+local Parts = require(script.Parent.Parts)
 local Surfaces = require(script.Parent.Surfaces)
 
 export type Bag = {
@@ -125,20 +126,14 @@ export type PlaceOptions = {
 	Name: string?,
 }
 
-type Pending = {
-	Parts: { [string]: MeshPart },
-	-- Meshes the engine has not answered for yet.
-	Open: number,
-	Fault: string?,
-}
+type Made = { [string]: MeshPart }
 
--- The engine takes a mesh over in a later tick, whatever its size. So every mesh is handed
--- over at once and Finish waits for all of them together; one after another, a set of two
--- hundred meshes stood still for seven seconds.
-local function Begin(batch: Batch, parent: Instance, origin: CFrame?, options: PlaceOptions?): Pending
+-- Empties the batch into one job for each surface, for Together to run. The parts appear in
+-- the answered table as their jobs end.
+local function JobsOf(batch: Batch, parent: Instance, origin: CFrame?, options: PlaceOptions?, jobs: { () -> () }): Made
 	local at = origin or CFrame.identity
 	local choice: PlaceOptions = options or {}
-	local pending: Pending = { Parts = {}, Open = 0 }
+	local made: Made = {}
 	-- The batch is empty from here on, so other threads may fill it again meanwhile.
 	local bags = batch.Bags
 	batch.Bags = {}
@@ -158,7 +153,7 @@ local function Begin(batch: Batch, parent: Instance, origin: CFrame?, options: P
 		local order = buffer.create(bag.IndexCount * 4)
 		buffer.copy(order, 0, bag.Indices, 0, bag.IndexCount * 4)
 
-		local function build()
+		table.insert(jobs, function()
 			local mesh = Instance.new("EditableMesh")
 			mesh.Name = surface
 			assert(
@@ -194,37 +189,20 @@ local function Begin(batch: Batch, parent: Instance, origin: CFrame?, options: P
 			mesh.Parent = part
 			Surfaces.Wear(part, surface)
 			part.Parent = parent
-			pending.Parts[surface] = part
-		end
-		pending.Open += 1
-		task.spawn(function()
-			-- A refusal belongs to the caller, who would wait for ever if this thread just died.
-			local fine, fault = pcall(build)
-			if not fine then
-				pending.Fault = pending.Fault or tostring(fault)
-			end
-			pending.Open -= 1
+			made[surface] = part
 		end)
 	end
-	return pending
-end
-
-local function Finish(pending: Pending): { [string]: MeshPart }
-	-- The engine ends a scene script that yields with nothing of its own set to wake it.
-	while pending.Open > 0 do
-		task.wait()
-	end
-	if pending.Fault ~= nil then
-		error(pending.Fault, 0)
-	end
-	return pending.Parts
+	return made
 end
 
 -- Makes the parts, one for each surface, and empties the batch. Batch space becomes
 -- `origin`. Answers the parts by surface name. It waits some two ticks, once for the whole
 -- batch; several threads may call it at the same time.
 function Mesh.Place(batch: Batch, parent: Instance, origin: CFrame?, options: PlaceOptions?): { [string]: MeshPart }
-	return Finish(Begin(batch, parent, origin, options))
+	local jobs: { () -> () } = {}
+	local made = JobsOf(batch, parent, origin, options, jobs)
+	Parts.Together(jobs)
+	return made
 end
 
 export type Placing = {
@@ -237,14 +215,12 @@ export type Placing = {
 -- Places many batches and waits once for all: what a set should do with everything it has
 -- built. Answers the parts of each in the same order.
 function Mesh.PlaceAll(list: { Placing }): { { [string]: MeshPart } }
-	local begun: { Pending } = {}
+	local jobs: { () -> () } = {}
+	local answers: { Made } = {}
 	for index, item in list do
-		begun[index] = Begin(item.Batch, item.Parent, item.Origin, item.Options)
+		answers[index] = JobsOf(item.Batch, item.Parent, item.Origin, item.Options, jobs)
 	end
-	local answers: { { [string]: MeshPart } } = {}
-	for index, pending in begun do
-		answers[index] = Finish(pending)
-	end
+	Parts.Together(jobs)
 	return answers
 end
 
