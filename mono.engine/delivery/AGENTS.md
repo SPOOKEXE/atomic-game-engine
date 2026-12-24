@@ -28,6 +28,15 @@ it. A relay moves bytes and not the trust boundary. An unset publisher key is re
 Verify with `assets::VerifyAsset` only. An asset root is a tree over chunk hashes, so `Hasher::Of(bytes)` is right for
 some small assets and wrong for the rest.
 
+## Names the program ships
+
+`demoassets/` names are answered from `DeliverySettings::Packaged` before the cache and every source, and from nowhere
+else. They are unsigned because they came with the program, so nothing that travels may reach them:
+
+- `Resolve`, `RequestRoot` and `RequestKind` skip a manifest entry with such a name. A new way to deliver one must too.
+- They need no manifest and no source. `MakeAssetClient` takes settings with neither when `Packaged` is set.
+- They are still read in `Pump`, a bounded number of bytes each time. A missing one is logged once.
+
 ## Sources
 
 - The order of the list is the whole policy: stop at the first source that answers. Do not add a strategy or a mode
