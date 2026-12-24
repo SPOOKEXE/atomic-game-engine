@@ -38,6 +38,15 @@ local WORN = [[
 #pragma parameter float chip = 0.4
 #pragma parameter float dirt = 0.6
 
+// The grime over `size` metres, for a pixel that covers `wide` of them. The map has one level
+// too, so each channel settles to its mean when its own grain is finer than the pixel: else
+// every far pixel picks paint or bare metal by chance, and the hull sparkles.
+vec3 Grime(vec2 at, float size, float wide) {
+	float texels = wide / size * 1024.0;
+	vec3 lost = smoothstep(vec3(48.0, 8.0, 3.0), vec3(256.0, 48.0, 18.0), vec3(texels));
+	return mix(texture(grime, at).rgb, vec3(0.5, 0.5, 0.38), lost);
+}
+
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec4 piece = i.Attributes[0];
 	vec2 metres = i.MeshUV * span;
@@ -45,17 +54,26 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	// The maps have one level, so far off the small map takes over and the relief goes flat.
 	vec2 slope = fwidth(i.MeshUV) * pixels;
 	float footprint = max(slope.x, slope.y);
+	vec2 across = dFdx(i.MeshUV) * 0.25, down = dFdy(i.MeshUV) * 0.25;
 	float away = smoothstep(1.2, 5.0, footprint);
 	vec4 colour = texture(colourMap, i.MeshUV);
 	vec3 packed = vec3(PackedPbrValue(i.MeshUV, 0.0), PackedPbrValue(i.MeshUV, 1.0), PackedPbrValue(i.MeshUV, 2.0));
 	vec3 relief = textureLod(normalMap, i.MeshUV, 0.0).xyz;
 	if (footprint > 1.2 && footprint < 14.0) {
 		// Four places inside the pixel, so creases and seams last three times as far.
-		vec2 across = dFdx(i.MeshUV) * 0.25, down = dFdy(i.MeshUV) * 0.25;
 		relief = 0.25 * (textureLod(normalMap, i.MeshUV + across + down, 0.0).xyz + textureLod(normalMap, i.MeshUV + across - down, 0.0).xyz +
 						 textureLod(normalMap, i.MeshUV - across + down, 0.0).xyz + textureLod(normalMap, i.MeshUV - across - down, 0.0).xyz);
 	}
 	vec4 small = texture(far, i.MeshUV);
+	if (footprint > 8.0) {
+		// Farther still the small map is too fine as well: the mean of sixteen places, spread in
+		// the end over two pixels, so that plates smaller than a pixel do not sparkle.
+		float spread = 1.0 + smoothstep(8.0, 32.0, footprint);
+		small = vec4(0.0);
+		for (int k = 0; k < 16; k++)
+			small += textureLod(far, i.MeshUV + spread * (across * (float(k % 4) - 1.5) + down * (float(k / 4) - 1.5)), 0.0);
+		small /= 16.0;
+	}
 	HOLES
 	vec3 albedo = mix(colour.rgb, small.rgb, away);
 	float rough = mix(packed.r, small.a, away);
@@ -67,8 +85,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 
 	// Two sizes of stain that never line up with the picture's own repeat.
 	vec2 shift = piece.x * vec2(7.31, 3.77);
-	vec3 broad = texture(grime, metres / 37.0 + shift).rgb;
-	vec3 close = texture(grime, metres / 5.3 + shift.yx).rgb;
+	float wide = footprint * span / pixels;
+	vec3 broad = Grime(metres / 37.0 + shift, 37.0, wide);
+	vec3 close = Grime(metres / 5.3 + shift.yx, 5.3, wide);
 	float stain = smoothstep(0.35, 0.9, broad.r * 0.65 + close.r * 0.35 + piece.z * 0.5);
 	albedo *= mix(vec3(1.0), vec3(0.62, 0.56, 0.48), stain * dirt);
 	albedo *= 1.0 - 0.3 * dirt * smoothstep(0.55, 1.0, broad.b) * (0.5 + close.g * 0.5);
@@ -76,8 +95,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	rough = clamp(rough + (close.g - 0.5) * 0.18 + stain * dirt * 0.14, 0.05, 1.0);
 
 	// Paint leaves an edge in flakes, many where the piece was knocked and next to none between.
-	float flake = texture(grime, metres / 0.9 + shift).g * 0.7 + close.g * 0.3;
-	float knocked = smoothstep(0.42, 0.72, texture(grime, metres / 1.9 + shift.yx).r);
+	float flake = Grime(metres / 0.9 + shift, 0.9, wide).g * 0.7 + close.g * 0.3;
+	float knocked = smoothstep(0.42, 0.72, Grime(metres / 1.9 + shift.yx, 1.9, wide).r);
 	float reach = chip * (0.4 + 0.45 * knocked) * 0.85;
 	float gone = smoothstep(1.0 - reach, 1.08 - reach, piece.y * (0.1 + flake * 0.95));
 	albedo = mix(albedo, bare * (0.7 + 0.6 * flake), gone);
@@ -103,6 +122,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float fine = texture(grime, i.MeshUV / 0.45 + shift).g;
 	float slow = texture(grime, i.MeshUV / 4.1 + shift).r;
 	float footprint = max(fwidth(i.MeshUV.x), fwidth(i.MeshUV.y)) * 2200.0;
+	// The grain is lost to its mean before it can sparkle.
+	fine = mix(fine, 0.5, smoothstep(8.0, 48.0, footprint));
+	slow = mix(slow, 0.5, smoothstep(400.0, 2300.0, footprint));
 	float loss = fine * 0.62 + slow * 0.45;
 	if (footprint < 6.0 && loss > 0.94) discard;
 	o.Albedo = inColour.rgb * (1.0 - 0.35 * smoothstep(0.45, 0.94, loss));
