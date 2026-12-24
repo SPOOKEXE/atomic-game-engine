@@ -16,9 +16,10 @@
 -- Parts have no collision. A texture is painted when the first part wears its surface.
 -- Mesh.Piece: call Kit.Piece(batch) before a thing that should have its own tone and dirt;
 -- the shapes with several pieces do it themselves.
--- Costs on the dev build: about 0.1 s for 100,000 triangles and 5 ms for each surface a set is
--- the first to use. Triangles cost more in the picture, so keep Detail 1 for what the
--- camera passes within some 5 m, 0.5 to 40 m and 0.25 beyond.
+-- Costs on the dev build: about 0.1 s for 100,000 triangles and 20 ms for each surface that is
+-- used for the first time. What stands more than once is cheapest as a Copy. Triangles cost
+-- more in the picture, so keep Detail 1 for what the camera passes within some 5 m, 0.5 to
+-- 40 m and 0.25 beyond.
 --
 -- PLACES
 -- `at` is a CFrame, `surface` a name from the list below. Cylinder and Tank stand along

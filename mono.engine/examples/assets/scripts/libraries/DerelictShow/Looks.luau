@@ -48,7 +48,8 @@ export type Look = {
 	Fog: { Color: Color3, Start: number, HazeDistance: number }?,
 }
 
-local TRACED, RASTER = "Ray Traced Quality", "Raster Upscaled"
+-- The cheaper traced preset, as the film has to hold a frame rate through every cut.
+local TRACED, RASTER = "Ray Traced Performance", "Raster Upscaled"
 
 -- Over the camera's shoulder in the shots of the whole station.
 local STATION_SUN = Vector3.new(0.12, 0.55, 0.83)
@@ -71,7 +72,7 @@ local LOOKS: { [string]: Look } = {
 	},
 	CockpitTunnel = {
 		Profile = TRACED, Space = "Day", Turn = 20, SunFrom = STATION_SUN, Near = 0.05, Far = 14000, Hand = 0.2,
-		Exposure = 0.2, Contrast = 1.08, Saturation = 1,
+		Exposure = -0.15, Contrast = 1.08, Saturation = 1,
 		Shadows = Vector3.new(0.96, 1, 1.04), Highlights = Vector3.new(1.08, 1, 0.88),
 		Vignette = 0.4, Grain = 0.32,
 		Bloom = { Intensity = 0.28, Radius = 7, Threshold = 0.9 },
@@ -82,7 +83,7 @@ local LOOKS: { [string]: Look } = {
 		-- The windows are on the right, +X, and the beam falls on the floor and the lockers.
 		SunFrom = Vector3.new(0.915, 0.29, 0.232),
 		Ambient = Color3.fromRGB(26, 27, 26),
-		Exposure = 0.4, Contrast = 1.05, Saturation = 0.84,
+		Exposure = 0.48, Contrast = 1.05, Saturation = 0.92,
 		Shadows = Vector3.new(0.97, 1.01, 1), Highlights = Vector3.new(1.05, 1.01, 0.92),
 		Vignette = 0.4, Grain = 0.4,
 		Bloom = { Intensity = 0.3, Radius = 8, Threshold = 0.9 },
@@ -104,9 +105,9 @@ local LOOKS: { [string]: Look } = {
 	Cryo = {
 		Profile = TRACED, Space = "Night", Near = 0.05, Far = 200, Hand = 0.2,
 		Ambient = Color3.fromRGB(8, 12, 19),
-		Exposure = 0.45, Contrast = 1.1, Saturation = 0.96,
-		Shadows = Vector3.new(0.84, 0.98, 1.2), Highlights = Vector3.new(1.05, 1, 0.94),
-		Vignette = 0.5, Grain = 0.42,
+		Exposure = 0.75, Contrast = 1.1, Saturation = 0.84,
+		Shadows = Vector3.new(0.92, 0.99, 1.1), Highlights = Vector3.new(1.05, 1, 0.94),
+		Vignette = 0.5, Grain = 0.3,
 		Bloom = { Intensity = 0.4, Radius = 9, Threshold = 0.8 },
 		Lens = { Radius = 3, Range = 1.5 },
 		Fog = { Color = Color3.fromRGB(20, 30, 42), Start = 1, HazeDistance = 60 },
@@ -114,25 +115,25 @@ local LOOKS: { [string]: Look } = {
 	BreachNight = {
 		Profile = TRACED, Space = "Night", Turn = 0, Near = 0.05, Far = 14000, Hand = 0.16,
 		Ambient = Color3.fromRGB(9, 11, 16),
-		Exposure = 0.45, Contrast = 1.15, Saturation = 1.05,
-		Shadows = Vector3.new(0.94, 1, 1.05), Highlights = Vector3.new(1.12, 1, 0.82),
-		Vignette = 0.48, Grain = 0.4,
+		Exposure = 0.95, Contrast = 1.15, Saturation = 1.12,
+		Shadows = Vector3.new(1.03, 1, 0.97), Highlights = Vector3.new(1.16, 1, 0.78),
+		Vignette = 0.48, Grain = 0.28,
 		Bloom = { Intensity = 0.34, Radius = 8, Threshold = 0.85 },
 	},
 	Workbench = {
 		Profile = TRACED, Space = "Day", Turn = 0, Sun = 0.4, Near = 0.04, Far = 14000, Hand = 0.12,
-		Ambient = Color3.fromRGB(28, 25, 21),
-		Exposure = 0.3, Contrast = 1.06, Saturation = 0.98,
-		Shadows = Vector3.new(0.98, 1, 1), Highlights = Vector3.new(1.08, 1.01, 0.88),
+		Ambient = Color3.fromRGB(21, 18, 15),
+		Exposure = 0.45, Contrast = 1.13, Saturation = 1.08,
+		Shadows = Vector3.new(1.02, 0.99, 0.97), Highlights = Vector3.new(1.1, 1, 0.87),
 		Vignette = 0.42, Grain = 0.32,
 		Bloom = { Intensity = 0.3, Radius = 7, Threshold = 0.95 },
 		Lens = { Radius = 4.5, Range = 0.5 },
 	},
 	Sunrise = {
 		Profile = RASTER, Space = "Sunrise", Turn = -11, Near = 0.2, Far = 14000, Hand = 0.04,
-		Exposure = 0.2, Contrast = 1.06, Saturation = 1.05,
+		Exposure = 0.2, Contrast = 1.1, Saturation = 1.05,
 		Shadows = Vector3.new(1, 1, 1), Highlights = Vector3.new(1.08, 1, 0.9),
-		Vignette = 0.45, Grain = 0.35,
+		Vignette = 0.45, Grain = 0.2,
 		Bloom = { Intensity = 0.45, Radius = 10, Threshold = 0.8 },
 	},
 }

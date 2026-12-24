@@ -29,7 +29,9 @@ local WALK_FROM, PACE = v(0.63, 0.97, -2.6), 0.72
 local WALK_SECONDS = 5
 -- Shots 12 and 13: at the bench.
 local FIT = at(0, 0.97, 0)
-local READ = at(-0.75, 0.97, 0.12) * turned(0, rad(-93), 0)
+-- In shot 13 only the arms are seen. The body stands where the arm falls between eye, robot and
+-- porthole, with its shoulder in the wall and its feet in the floor.
+local READ = at(-1.2, 0.87, -0.83) * turned(0, rad(-92), 0)
 
 -- Seconds of shot 12 at which the chip is let go, and after which the robot wakes.
 local WAKES = 3.3
@@ -255,6 +257,8 @@ local function dress(shot: number, hull: Hull.Lamps, room: Shop.Shop)
 	for _, lamp in room.Lights do
 		lamp.Enabled = not outside
 	end
+	-- In shot 13 it stands behind the camera and is all that lights the near side of the arm.
+	room.Lights[5].Brightness = if shot == 13 then 0.45 else 0.18
 	for _, eye in room.Robot.Eyes do
 		eye.Beam.Enabled = not outside
 	end
@@ -376,9 +380,11 @@ local BREACH: Types.SetModule = {
 		{
 			Id = 13, Seconds = 5, Look = "Workbench",
 			Keys = {
-				-- Just ahead of the visor, which from beside it would fill the picture's edge.
-				key(SHOP, 0, READ:PointToWorldSpace(v(0.28, 0.76, -0.2)), READ:PointToWorldSpace(v(-0.05, 0.44, -0.35)), 31, 12, 0.45),
-				key(SHOP, 1, READ:PointToWorldSpace(v(0.25, 0.73, -0.22)), READ:PointToWorldSpace(v(-0.045, 0.435, -0.35)), 31, 12, 0.41),
+				-- The eyes of the astronaut, just ahead of the visor. Sharp on the robot until the arm is up.
+				key(SHOP, 0, READ:PointToWorldSpace(v(0.05, 0.6, -0.15)), READ:PointToWorldSpace(v(0.01, 0.495, -0.6)), 48, 0, 1.1),
+				key(SHOP, 0.2, READ:PointToWorldSpace(v(0.05, 0.598, -0.154)), READ:PointToWorldSpace(v(0.01, 0.494, -0.6)), 48, 0, 0.8),
+				key(SHOP, 0.34, READ:PointToWorldSpace(v(0.05, 0.5965, -0.157)), READ:PointToWorldSpace(v(0.01, 0.4933, -0.6)), 48, 0, 0.36),
+				key(SHOP, 1, READ:PointToWorldSpace(v(0.05, 0.59, -0.17)), READ:PointToWorldSpace(v(0.01, 0.49, -0.6)), 48, 0, 0.33),
 			},
 			Cues = { { At = 0, Clip = "ReadWrist", From = SHOP * READ } },
 		},
