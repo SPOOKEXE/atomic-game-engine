@@ -197,13 +197,14 @@ float PaintedRoom(vec3 way) {
 	return room + 4.0 * row * lit * smoothstep(0.24, 0.46, way.y);
 }
 
-// The wrist picture, averaged over the pixel: a script's image has no smaller copies of itself.
+// The wrist picture, averaged over the pixel: a script's image has no smaller copies of itself. Its
+// edges are kept apart, because the picture repeats past them.
 vec3 Picture(vec2 at) {
 	vec2 right = dFdx(at) / 3.0, down = dFdy(at) / 3.0;
 	vec3 sum = vec3(0.0);
 	for (int row = -1; row <= 1; row++)
 		for (int column = -1; column <= 1; column++)
-			sum += texture(screen, at + right * float(column) + down * float(row)).rgb;
+			sum += texture(screen, clamp(at + right * float(column) + down * float(row), 0.0012, 0.9988)).rgb;
 	return sum / 9.0;
 }
 
@@ -329,8 +330,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		o.Metalness = 0.95;
 		o.Roughness = (kind == BLUE ? 0.30 : 0.36) + 0.22 * blot + 0.1 * worn;
 	} else if (kind == SCREEN) {
-		// The chest pack asks two heights further down and always gets the first page.
-		vec2 at = i.UV.y > 1.5 ? vec2(i.UV.x * 0.5, i.UV.y - 2.0) : vec2(clamp(i.UV.x, 0.002, 0.998) * 0.5 + 0.5 * page, i.UV.y);
+		// The chest pack and the lamps ask two heights further down and always get the first page.
+		// `UV` has lost its whole numbers by now, `MeshUV` has them.
+		vec2 at = i.MeshUV;
+		at = at.y > 1.5 ? vec2(at.x * 0.5, at.y - 2.0) : vec2(clamp(at.x, 0.002, 0.998) * 0.5 + 0.5 * page, at.y);
 		at.y *= PAGES;
 		float line = 0.93 + 0.07 * sin(i.MeshUV.y * 900.0);
 		o.Albedo = vec3(0.012, 0.016, 0.018);
@@ -338,7 +341,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		o.Emissive = Picture(at) * 1.6 * line;
 	} else if (kind == LABEL || kind == RED) {
 		float worn = Scratches(p * 1.7) * 0.6;
-		float ink = kind == LABEL ? Picture(i.UV).r * (0.75 + 0.25 * blot) : 0.0;
+		float ink = kind == LABEL ? Picture(i.MeshUV).r * (0.75 + 0.25 * blot) : 0.0;
 		vec3 paint = kind == RED || p.z > 0.5 ? vec3(0.42, 0.035, 0.018) : vec3(0.035, 0.034, 0.032);
 		o.Albedo = mix(mix(paint, vec3(0.20, 0.17, 0.13), 0.12 * blot + worn), vec3(0.66, 0.62, 0.52), ink);
 		o.Roughness = 0.45 + 0.2 * blot;
