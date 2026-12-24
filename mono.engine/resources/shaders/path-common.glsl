@@ -11,6 +11,7 @@
 //
 // Define RAY_SCENE_COLOUR as 0 and RAY_SCENE_BUFFER as the number of samplers,
 // which are the colour array, the data array, the sky and then the pass's own.
+// Define RAY_PLANTS where the scene holds plants leaf by leaf.
 
 #include "ray-scene.glsl"
 #include "ray-environment.glsl"
@@ -138,6 +139,28 @@ vec3 CornerNormal(uint row, uint corner) {
 	return RayUnpackNormal(rayCorners.Data[row * 3u + corner].z);
 }
 
+#ifdef RAY_PLANTS
+// The paint of a corner, as `glm::packF3x9_E1x5` packs it.
+vec3 CornerPaint(uint row, uint corner) {
+	uint bits = rayCorners.Data[row * 3u + corner].w;
+	return vec3(bits & 511u, bits >> 9 & 511u, bits >> 18 & 511u) * exp2(float(bits >> 27) - 24.0);
+}
+
+// Colours a plant's surface by its corners and its own tint, and lets light through its
+// leaves, never more of it than there is.
+void PaintPlant(inout Surface surface, SceneHit hit, float passes) {
+	uint painted = floatBitsToUint(rayTriangles.Data[hit.Row].C.w);
+	float leaf = painted == 0u ? 1.0 : float(painted - 1u) / 254.0;
+	if (painted != 0u)
+		surface.Albedo *= CornerPaint(hit.Row, 0u) * (1.0 - hit.Weights.x - hit.Weights.y) +
+			CornerPaint(hit.Row, 1u) * hit.Weights.x + CornerPaint(hit.Row, 2u) * hit.Weights.y;
+	surface.Albedo *= mix(vec3(1.0), unpackUnorm4x8(rayInstances.Data[hit.Instance].Where.w).rgb, leaf);
+	surface.Through = passes * leaf;
+	surface.Albedo = min(surface.Albedo, vec3(1.0 / (1.0 + surface.Through)));
+	surface.Passing = 0.0;
+}
+#endif
+
 // How much of the surface is there at a hit, and what goes straight through.
 void SurfaceCover(SceneHit hit, vec3 origin, vec3 direction, out float opacity, out vec3 through) {
 	vec2 uv = RayTexCoord(hit.Row, hit.Weights);
@@ -230,6 +253,10 @@ Surface SurfaceAt(SceneHit hit, vec3 origin, vec3 direction) {
 	if (material.More.x >= 0) surface.Emission *= RayTexel(colourLayers, material.More.x, at, pixelated).rgb;
 	surface.Passing = material.Values.y * (1.0 - surface.Metal);
 	surface.MirrorShare = (flags & RAY_MIRROR) != 0u ? material.Cell.w : 0.0;
+#ifdef RAY_PLANTS
+	surface.Through = 0.0;
+	if ((flags & RAY_PLANT) != 0u) PaintPlant(surface, hit, material.Values.y);
+#endif
 	return surface;
 }
 

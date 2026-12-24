@@ -5,6 +5,7 @@
 
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
+#include <glm/gtc/packing.hpp>
 
 #include <algorithm>
 #include <array>
@@ -90,6 +91,7 @@ namespace engine::render {
 			if (!mesh.Normals.empty() && mesh.Normals.size() != corners) return false;
 			if (!mesh.TexCoords.empty() && mesh.TexCoords.size() != corners) return false;
 			if (!mesh.Runs.empty() && mesh.Runs.size() != indices / 3) return false;
+			if (!mesh.Paint.empty() && mesh.Paint.size() != corners) return false;
 			return std::all_of(mesh.Indices.begin(), mesh.Indices.end(), [corners](uint32_t index) {
 				return index < corners;
 			});
@@ -140,6 +142,15 @@ namespace engine::render {
 					const glm::vec3 smooth = normals.empty() ? glm::vec3(0.0f) : normals[index[corner]];
 					out.Normal = PackNormal(glm::dot(smooth, smooth) > 0.0f ? smooth : flat);
 				}
+				if (shape.Paint.empty()) continue;
+				float leaf = 0.0f;
+				for (size_t corner = 0; corner < 3; ++corner) {
+					const glm::vec4 &paint = shape.Paint[index[corner]];
+					rows[row * 3 + corner].Paint =
+						glm::packF3x9_E1x5(glm::clamp(glm::vec3(paint), glm::vec3(0.0f), glm::vec3(64.0f)));
+					leaf += std::clamp(paint.w, 0.0f, 1.0f) / 3.0f;
+				}
+				triangle.Leaf = 1u + uint32_t(leaf * 254.0f + 0.5f);
 			}
 		}
 	}
@@ -195,7 +206,7 @@ namespace engine::render {
 			   Frame.QuaternionX == other.Frame.QuaternionX && Frame.QuaternionY == other.Frame.QuaternionY &&
 			   Frame.QuaternionZ == other.Frame.QuaternionZ && Frame.QuaternionW == other.Frame.QuaternionW &&
 			   Scale == other.Scale && Centre == other.Centre && FirstMaterial == other.FirstMaterial &&
-			   Mask == other.Mask;
+			   Mask == other.Mask && Tint == other.Tint;
 	}
 
 	uint32_t RowRanges::Claim(uint32_t count) {
@@ -627,6 +638,7 @@ namespace engine::render {
 			row.FirstTriangle = mesh->Tree.First;
 			row.FirstMaterial = source.FirstMaterial;
 			row.Mask = source.Mask;
+			row.Tint = source.Tint;
 
 			const BvhNode &root = BottomNodes[mesh->Nodes.First];
 			const glm::vec3 middle = root.Minimum * 0.5f + root.Maximum * 0.5f;
@@ -646,7 +658,8 @@ namespace engine::render {
 		TracedInstance &held = Rows[slot];
 		const bool rowChanged = row.Rows[0] != held.Rows[0] || row.Rows[1] != held.Rows[1] ||
 								row.Rows[2] != held.Rows[2] || row.Position != held.Position ||
-								row.FirstMaterial != held.FirstMaterial || row.Mask != held.Mask;
+								row.FirstMaterial != held.FirstMaterial || row.Mask != held.Mask ||
+								row.Tint != held.Tint;
 		if (rowChanged && part.Leaf != NO_GEOMETRY && (row.Mask != 0 || held.Mask != 0)) ++Version;
 		held = row;
 		Note(Changes.Instances, slot, 1);

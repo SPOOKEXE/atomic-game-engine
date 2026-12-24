@@ -218,8 +218,13 @@ goes takes 30 ms there.
 - Clouds shadow the ground in the `ray-trace` frames, not in `Path Traced`.
 - The camera sees every plant as the raster frame draws it. A traced mirror shows a wood
   as the boxes of haze rays meet, in the colour of its leaves, with no trunks or crowns.
-- `reference-trace` has no plants at all, neither in sight nor in shadow or bounced light.
-  Compare a profile with it where none stand.
+- `reference-trace` has every plant itself, in the finest mesh of its species, as it stands
+  without wind. Compare a profile with it in still air. It has no distance past which a
+  species is hidden, and a leaf's light through is even on all sides, where the raster one is
+  brighter against the sun.
+- It holds up to 196,608 plants, in whole batches and the nearest first. The rest are boxes of haze
+  there too, and the log says once how many. The plants are held only while such a frame is
+  drawn, and for 240 frames after.
 - Smooth ground shows a ray the average colour of each layer's images, with the layers in
   the same places as the drawn ground has them. Two views of one world share one copy,
   which is finest around the first of them.

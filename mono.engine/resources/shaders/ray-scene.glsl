@@ -16,12 +16,12 @@ struct RayNode {
 struct RayInstance {
 	vec4 Rows[3];
 	vec4 Position; // w the mesh's first node (bits)
-	uvec4 Where;   // first triangle, first material, mask, unused
+	uvec4 Where;   // first triangle, first material, mask, a plant's tint
 };
 struct RayTriangle {
 	vec4 A; // w the triangle's index in its mesh (bits)
 	vec4 B; // w its material run (bits)
-	vec4 C;
+	vec4 C; // w how much of it is leaf (bits), 0 for a mesh without paint
 };
 // Matched by `RayMaterial` in RayScene.hpp.
 struct RayMaterial {
@@ -46,12 +46,16 @@ const uint RAY_HAZE = 64u;
 // Smooth ground: the row heads the rows of its layers, as `RayScene::SyncGround` lays
 // them out.
 const uint RAY_LAYERS = 128u;
+#ifdef RAY_PLANTS
+// A plant's mesh, with paint on its corners and a tint on its instances.
+const uint RAY_PLANT = 256u;
+#endif
 
 layout(set = 0, binding = RAY_SCENE_BUFFER + 0, std430) readonly buffer RayInstanceNodes { RayNode Data[]; } instanceNodes;
 layout(set = 0, binding = RAY_SCENE_BUFFER + 1, std430) readonly buffer RayInstances { RayInstance Data[]; } rayInstances;
 layout(set = 0, binding = RAY_SCENE_BUFFER + 2, std430) readonly buffer RayMeshNodes { RayNode Data[]; } meshNodes;
 layout(set = 0, binding = RAY_SCENE_BUFFER + 3, std430) readonly buffer RayTriangles { RayTriangle Data[]; } rayTriangles;
-// xy texture coordinate (bits), z octahedral normal.
+// xy texture coordinate (bits), z octahedral normal, w paint.
 layout(set = 0, binding = RAY_SCENE_BUFFER + 4, std430) readonly buffer RayCorners { uvec4 Data[]; } rayCorners;
 layout(set = 0, binding = RAY_SCENE_BUFFER + 5, std430) readonly buffer RayMaterials { RayMaterial Data[]; } rayMaterials;
 layout(set = 0, binding = RAY_SCENE_COLOUR) uniform sampler2DArray colourLayers;

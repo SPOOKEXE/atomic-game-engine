@@ -181,7 +181,7 @@ namespace engine::render {
 			uint32_t &dispatches
 		) {
 			RayTraceState &rays = RaysOf(state);
-			RayScene &scene = RaySceneFor(state, view, true);
+			RayScene &scene = RaySceneFor(state, view, RayUse::Light);
 			const scene::Viewer viewer = view.SeenFrom();
 			scene.Thin(
 				settings.Thinning,

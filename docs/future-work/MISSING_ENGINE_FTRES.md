@@ -527,7 +527,8 @@ same arrays and find the same hit.
 - `TraceReference` (`raytrace/PathTracer.hpp`) and the `reference-trace` node draw
   the reference picture: diffuse and GGX surfaces under the sun, point, spot,
   emissive and sky light. Emissive and sky light are sampled both from the light and
-  from the surface and weighed together. It starts again only when
+  from the surface and weighed together. Plants are in it leaf by leaf, in a scene that
+  lasts as long as the picture is drawn. It starts again only when
   something it shows changed, and stops at a noise or sample target that
   `ReferenceStateOf` reports. One seed gives one picture.
 - The `PathTracedRoom` demo shows an object behind the camera in a mirror, a shadow
