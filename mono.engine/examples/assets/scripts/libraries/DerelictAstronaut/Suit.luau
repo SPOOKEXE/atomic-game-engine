@@ -258,17 +258,18 @@ float Pucker(float off, float along) {
 }
 
 // `sewn` is how far off the seams along and round the limb are, and the radius of the tube. `thread` is
-// the pixel as the weave sees it.
-float ClothHeight(vec3 p, vec3 flat_, int kind, int finger, vec3 sewn, float pixel, float thread) {
+// the pixel as the weave sees it. `shaped` is under 1 on the sleeve
+// whose folds are all in the mesh: only the soft ones are drawn on it, and no pinches.
+float ClothHeight(vec3 p, vec3 flat_, int kind, int finger, vec3 sewn, float pixel, float thread, float shaped) {
 	float pitch = kind == STRAP ? 0.0022 : kind == GLOVE ? 0.0007 : 0.0008;
 	vec2 at = Laid(p, flat_, sewn.z);
 	float weave = Weave(at, pitch, thread);
 	if (kind == GLOVE) return weave + GloveHeight(p, finger, pixel);
 	if (kind == STRAP) return weave + Crumple(p, pixel) * 0.08;
 	float gathered = (Pucker(sewn.x, at.y) + Pucker(sewn.y, at.x)) * 0.00062;
-	float pressed = kind == CLOTH ? Pinches(p, pixel) * 0.0040 : 0.0;
+	float pressed = kind == CLOTH && shaped == 1.0 ? Pinches(p, pixel) * 0.0040 : 0.0;
 	if (kind == CLOTH) weave += Grain(p, sewn.z, thread) * 0.00007;
-	return weave + gathered - pressed + (Folds(p) * 0.0078 + Crumple(p, pixel) * 1.5) * (kind == ORANGE ? 0.55 : 1.0);
+	return weave + gathered - pressed + (Folds(p) * 0.0078 + Crumple(p, pixel) * 1.5 * shaped) * (kind == ORANGE ? 0.55 : 1.0);
 }
 
 float Scratches(vec3 p) {
@@ -482,6 +483,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// A far figure has these bumps smaller than a pixel and goes without them.
 		float near = 1.0 - smoothstep(0.003, 0.012, pixel);
 		int finger = kind == GLOVE ? NearestFinger(p) : 0;
+		// Over 1 it is no fold but the mark of the sleeve that a lens comes close to. Its folds are all in the
+		// mesh and get their shade from the lamps: a dark colour in them would be a stain.
+		float shaped = fold > 1.5 ? 0.6 : 1.0;
 		vec2 slope = vec2(0.0);
 		float drawn = pixel;
 		if (near > 0.0) {
@@ -497,12 +501,12 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			float thread = pixel * (1.0 + 3.0 * smoothstep(1.35, 2.2, wide / max(area, 1e-6)));
 			drawn = thread;
 			vec3 sewn = vec3(seams, i.MeshUV.y);
-			float height = ClothHeight(p, abs(lay), kind, finger, sewn, pixel, thread);
-			slope.x = ClothHeight(p + along * reach, abs(lay), kind, finger, sewn, pixel, thread) - height;
-			slope.y = ClothHeight(p + aside * reach, abs(lay), kind, finger, sewn, pixel, thread) - height;
+			float height = ClothHeight(p, abs(lay), kind, finger, sewn, pixel, thread, shaped);
+			slope.x = ClothHeight(p + along * reach, abs(lay), kind, finger, sewn, pixel, thread, shaped) - height;
+			slope.y = ClothHeight(p + aside * reach, abs(lay), kind, finger, sewn, pixel, thread, shaped) - height;
 			slope /= reach;
 		}
-		float valley = clamp(-fold, 0.0, 1.0), pinch = kind == CLOTH ? Pinches(p, pixel) : 0.0;
+		float valley = clamp(-fold, 0.0, 1.0), pinch = kind == CLOTH && shaped == 1.0 ? Pinches(p, pixel) : 0.0;
 		float stitches = 0.0, rubber = 0.0, hollow = 0.0, sewnIn = 0.0, beside = 0.0;
 		if (kind == GLOVE) {
 			vec3 q = OnFinger(p, finger);
@@ -516,7 +520,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			for (int joint = 0; joint < 2; joint++) used += 0.55 * Bump((q.z - JOINTS[finger][joint]) / 0.009);
 			dirt = min(dirt + used * (0.35 + 0.8 * blot), 1.0);
 		} else if (kind != STRAP) {
-			hollow = Folds(p) - 0.5;
+			hollow = shaped == 1.0 ? Folds(p) - 0.5 : 0.0;
 			// Two pieces of cloth meet: a step up, a groove at its foot, and stitches on the upper one.
 			vec2 runs = Laid(p, abs(lay), i.MeshUV.y).yx;
 			for (int way = 0; way < 2; way++) {
@@ -633,9 +637,20 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		bare = max(bare, smoothstep(0.09, 0.16, deep) * ridge * seenChip);
 		paint *= (1.0 - 0.28 * scratch) * (1.0 - 0.65 * groove);
 		paint = mix(paint, vec3(0.20, 0.195, 0.185), chip * 0.8);
+		// What is still seen from three metres off, where a pixel is wider than a chip and the sun bleaches a
+		// soft film away. Dust thickens toward the edges of a box and thins out over its faces with no outline,
+		// because patches with one look like camouflage. Scuffs come in groups. The rounded edges of a box have
+		// lost their paint in lengths.
+		float mottled = LookFbm(p * 62.0 + 5.5), region = LookFbm(p * 4.5 + 11.3);
+		float dusted = smoothstep(0.24, 0.82, region + 0.42 * (mottled - 0.5) + (boxed ? 0.42 * exp(-max(edge, 0.0) * 32.0) : 0.0));
+		float scuffed = smoothstep(0.47, 0.72, LookFbm(p * vec3(30.0, 46.0, 38.0) + 2.6)) * smoothstep(0.46, 0.64, LookFbm(p * 7.5 + 21.0)) * smoothstep(0.30, 0.62, mottled);
+		float lost = boxed ? max(ridge, exp(-max(edge, 0.0) * 130.0)) * smoothstep(0.45, 0.58, LookFbm(p * 33.0 + 14.0) + 0.25 * (mottled - 0.5)) : 0.0;
+		paint = mix(paint, vec3(0.165, 0.151, 0.125), 0.74 * dusted);
+		paint = mix(paint, vec3(0.140, 0.134, 0.120), 0.60 * scuffed);
+		paint = mix(paint, vec3(0.070, 0.068, 0.064), 0.90 * lost);
 		o.Albedo = mix(paint, vec3(0.23, 0.225, 0.21), bare * 0.85);
 		o.Metalness = 0.7 * bare;
-		o.Roughness = clamp(mix(0.24 + 0.34 * rubbed + 0.40 * grime + 0.12 * scratch + 0.2 * chip, 0.40, bare), 0.2, 0.9);
+		o.Roughness = clamp(mix(0.22 + 0.20 * rubbed + 0.25 * grime + 0.12 * scratch + 0.2 * chip + 0.42 * dusted + 0.20 * scuffed, 0.40, bare), 0.2, 0.9);
 		o.Normal = normalize(i.Normal + (LookHash3(floor(p * 1400.0)) - 0.5) * 0.02 * (1.0 - smoothstep(0.0004, 0.001, pixel)));
 	} else if (kind == BLUE || kind == STEEL || kind == COPPER) {
 		float worn = clamp(Scratches(p * 1.3) * 0.9 + smoothstep(0.62, 0.72, LookFbm(p * 70.0)) * 0.55 + dirt * 0.3, 0.0, 1.0);
