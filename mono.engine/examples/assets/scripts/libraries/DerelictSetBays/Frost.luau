@@ -350,6 +350,65 @@ vec3 Light(SurfaceOutput s, LightSample l) {
 }
 ]]
 
+-- Brushed steel that shows the lamps: a long glint across the brush lines, scratches and the dull
+-- marks of hands. No lamp's shadow falls on it, so it is for plates that stand in the open.
+local BRUSHED = [[
+#include "engine/look"
+#pragma parameter float span = 1
+
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	vec4 piece = i.Attributes[0];
+	vec2 p = i.MeshUV * span + piece.x * vec2(3.0, 7.0);
+	float pixel = max(fwidth(p.x), fwidth(p.y));
+	float lines = mix(LookNoise(vec3(p.x * 1400.0, p.y * 9.0, 1.0)), 0.5, clamp(pixel * 900.0, 0.0, 1.0));
+	float broad = LookFbm(vec3(p * 5.0, 2.0));
+	float hands = smoothstep(0.45, 0.75, LookFbm(vec3(p * 13.0, 3.0)));
+	float edge = smoothstep(0.55, 1.0, piece.y);
+	o.Albedo = vec3(0.19, 0.185, 0.175) * (0.7 + 0.35 * lines + 0.3 * broad) * (1.0 - 0.45 * hands) * (1.0 - 0.6 * piece.z) + 0.12 * edge;
+	o.Roughness = 0.36 + 0.24 * hands + 0.1 * broad;
+	vec3 along = normalize(cross(i.Normal, abs(i.Normal.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+	o.Normal = normalize(i.Normal + along * (lines - 0.5) * 0.5);
+}
+
+vec3 Light(SurfaceOutput s, LightSample l) {
+	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
+	float side = max(dot(s.Normal, l.Direction), 0.0);
+	return (s.Albedo * side * 0.8 + vec3(0.5, 0.48, 0.45) * min(BrdfGgx(s.Normal, view, l.Direction, s.Roughness), 2.5)) * l.Colour * l.Shadow;
+}
+]]
+
+-- Dirt as a thin film before a wall. `Attribute0` is the place on the piece in metres from its
+-- middle and half its size; a height below zero says that the piece is round, for a fitting.
+local GRIME = [[
+#include "engine/look"
+
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	vec4 a = i.Attributes[0];
+	vec3 at = i.Attributes[1].xyz;
+	vec2 size = abs(a.zw);
+	float broad = LookFbm(at * 6.0);
+	float fine = LookFbm(at * 45.0 + 4.0);
+	float across = at.x + at.z;
+	float runs = smoothstep(0.52, 0.85, LookNoise(vec3(across * 75.0, at.y * 4.0, 2.0)) * 0.7 + LookNoise(vec3(across * 210.0, at.y * 6.0, 5.0)) * 0.3);
+	float dirt;
+	if (a.w > 0.0) {
+		// A panel: dark in its joints, with threads that water drew down from the upper one.
+		vec2 left = size - abs(a.xy);
+		float joint = min(left.x, left.y);
+		dirt = exp(-joint / (0.006 + 0.03 * broad * broad)) * (0.45 + 0.7 * fine);
+		dirt += 0.75 * runs * smoothstep(0.35, 0.65, broad) * exp(-(size.y - a.y) / 0.17);
+		dirt += 0.5 * smoothstep(0.5, 0.75, broad) * fine + 0.3 * smoothstep(0.2, 0.0, a.y + size.y) * fine;
+	} else {
+		float near = length(a.xy / size);
+		dirt = smoothstep(1.0, 0.25, near + (fine - 0.5) * 0.7) * (0.5 + 0.6 * fine);
+		dirt += 1.1 * runs * smoothstep(0.9, 0.2, abs(a.x) / size.x) * smoothstep(-size.y, 0.0, a.y) * step(a.y, 0.0);
+	}
+	o.Albedo = mix(vec3(0.03, 0.026, 0.022), vec3(0.075, 0.045, 0.024), smoothstep(0.4, 0.7, broad));
+	o.Roughness = 0.9;
+	o.Alpha = clamp(dirt * 0.72, 0.0, 0.85);
+}
+]]
+
 local store = Instance.new("Folder")
 store.Name = "DerelictSetBays"
 store.Parent = ReplicatedStorage
@@ -389,6 +448,13 @@ end
 function Frost.Tread(span: number): Material
 	local material = Frost.Look("BaysTread", TREAD)
 	-- The property is not in the type of a material.
+	;(material :: any):SetMaterialParameter("span", span)
+	return material
+end
+
+-- `span` is the metres that one picture of the surface it takes the place of covers.
+function Frost.Brushed(span: number): Material
+	local material = Frost.Look("BaysBrushed", BRUSHED)
 	;(material :: any):SetMaterialParameter("span", span)
 	return material
 end
@@ -699,6 +765,26 @@ function Frost.Pane(name: string, width: number, height: number, corner: number,
 	local glass = Frost.Look("BaysFrostGlass", GLASS)
 	;(glass :: any):SetMaterialParameter("outline", Vector3.new(w, h, corner))
 	return Finish(sheet, name, glass, 0.5)
+end
+
+-- A patch of dirt: the middle, +Z out of the wall, and its size in metres.
+export type Soil = { At: CFrame, Width: number, Height: number, Round: boolean? }
+
+-- All dirt of a wall in one mesh, 2 tris a patch.
+function Frost.Grime(name: string, soils: { Soil }): Piece
+	local sheet = NewSheet(#soils * 4, #soils * 6)
+	for _, soil in soils do
+		local w, h = soil.Width / 2, soil.Height / 2
+		local kind = if soil.Round then -h else h
+		local first = sheet.Count
+		for _, corner in { Vector2.new(-1, -1), Vector2.new(1, -1), Vector2.new(1, 1), Vector2.new(-1, 1) } do
+			local x, y = corner.X * w, corner.Y * h
+			Put(sheet, soil.At:PointToWorldSpace(Vector3.new(x, y, 0)), soil.At.ZVector, x, y, w, kind)
+		end
+		Face(sheet, first, first + 1, first + 2)
+		Face(sheet, first, first + 2, first + 3)
+	end
+	return Finish(sheet, name, Frost.Look("BaysGrime", GRIME), 0.5)
 end
 
 -- Tells the panes and the floor what stands in the room to be mirrored, in the world.
