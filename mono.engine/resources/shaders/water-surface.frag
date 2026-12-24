@@ -21,7 +21,8 @@ layout(location = 5) in vec4 inChannel;
 
 // Alpha is how much of it covers the water a river has run into.
 layout(location = 0) out vec4 outColour;
-layout(location = 1) out float outDepth;
+// The distance in x and one in w: Mesa's processor driver blends this target like the first one.
+layout(location = 1) out vec4 outDepth;
 
 layout(set = 2, binding = 0) uniform sampler2D sceneImage;
 layout(set = 2, binding = 1) uniform sampler2D sceneDepth;
@@ -260,5 +261,5 @@ void main() {
 	}
 
 	outColour = vec4(mix(colour, view.Row.FogColour.rgb * (1.0 - clear), WaterHaze(distance_)) + pictured, shown);
-	outDepth = axial;
+	outDepth = vec4(axial, 0.0, 0.0, 1.0);
 }
