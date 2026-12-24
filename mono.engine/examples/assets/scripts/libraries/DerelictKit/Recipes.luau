@@ -287,7 +287,7 @@ local function PaintedMetal(new: string, loss: number, seed: number, gloss: numb
 	end
 end
 
-local STEEL = Vector3.new(0.4, 0.385, 0.365)
+local STEEL = Vector3.new(0.6, 0.585, 0.56)
 
 -- Yellow safety paint on steel, for rails and lift points.
 RECIPES.Yellow = {
@@ -350,7 +350,7 @@ RECIPES.Metal = {
 	Size = 1024,
 	Chip = 0.4,
 	Grime = 0.6,
-	Bare = Vector3.new(0.34, 0.33, 0.32),
+	Bare = Vector3.new(0.52, 0.505, 0.485),
 	Paint = function(s: Sheet): Painted
 		local broad = Paint.Noise(s, 4, 7, 301, 0.58)
 		local fine = Paint.Noise(s, 60, 5, 302, 0.62)
@@ -621,7 +621,7 @@ RECIPES.DiamondPlate = {
 	Size = 1024,
 	Chip = 0.5,
 	Grime = 0.7,
-	Bare = Vector3.new(0.42, 0.41, 0.4),
+	Bare = Vector3.new(0.56, 0.55, 0.53),
 	Paint = function(s: Sheet): Painted
 		local function bar(x: number, y: number, cx: number, cy: number, turn: number): number
 			local dx, dy = (x - cx + 0.5) % 1 - 0.5, (y - cy + 0.5) % 1 - 0.5
@@ -674,7 +674,7 @@ RECIPES.Grating = {
 	Size = 512,
 	Chip = 0.4,
 	Grime = 0.5,
-	Bare = Vector3.new(0.4, 0.39, 0.38),
+	Bare = Vector3.new(0.56, 0.55, 0.53),
 	Cut = true,
 	Paint = function(s: Sheet): Painted
 		local layout = Repeated(
