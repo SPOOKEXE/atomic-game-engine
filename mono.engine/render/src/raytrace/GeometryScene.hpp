@@ -67,6 +67,12 @@ namespace engine::render {
 		// The world's smooth ground, for the rays that light pictures. Its copy here is
 		// coarser than the drawn one, so rays that measure and pick never see it.
 		inline constexpr uint32_t GROUND = 1u << 7;
+		// Boxes of haze that stand for plants. `TraceScene` in ray-scene.glsl takes such an
+		// instance for the unit box in its frame and picks how deep in it a ray stops.
+		// `Closest` would find the box's sides, so no ray that is answered here asks for one.
+		inline constexpr uint32_t CAMERA_HAZE = 1u << 8;
+		inline constexpr uint32_t BOUNCE_HAZE = 1u << 9;
+		inline constexpr uint32_t SHADOW_HAZE = 1u << 10;
 	}
 
 	// A mesh's geometry, in its own space.

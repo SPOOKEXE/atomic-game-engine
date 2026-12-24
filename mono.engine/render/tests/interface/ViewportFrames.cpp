@@ -5,12 +5,16 @@
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
+#include <engine/effects/Registration.hpp>
 #include <engine/gui/DrawList.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/render/interface/ViewportFramePolicy.hpp>
 #include <engine/render/interface/ViewportFrames.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -18,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <numbers>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.viewportframes");
@@ -297,6 +302,57 @@ TEST_CASE(
 
 		store.Set(card, scene::Transform{core::CFrame{core::Vector3{20, 0, 0}}});
 		CHECK(centre()[0] < 200);
+	}
+
+	{
+		// A frame leaves projected decals out, its own and those of the world around it,
+		// and one inside a frame does not paint that world either.
+		effects::RegisterEffectClasses();
+		ecs::Store store("viewport.decals");
+		const auto workspace = scene::InstallServices(store);
+		const auto viewport = store.CreateInstance(gui::GuiClass("ViewportFrame"), "Preview");
+		const auto camera = store.CreateInstance(Classes::Find(Name("Camera")), "Camera");
+		REQUIRE(store.SetParent(camera, viewport));
+		store.Set(camera, scene::Transform{core::CFrame::LookAt({0, 0, 6}, {0, 0, 0})});
+		gui::Viewport settings;
+		settings.CurrentCamera = camera;
+		settings.UpdateMode = gui::ViewportUpdateMode::EveryFrame;
+		store.Set(viewport, settings);
+		// Two equal cards at one place, one in the frame and one in the world.
+		const auto card = [&](Entity parent) {
+			scene::PartDesc desc;
+			desc.Size = {3, 3, 0.1f};
+			desc.Simulated = false;
+			const auto made = scene::MakePart(store, desc);
+			store.GetMutable<scene::Visual>(made)->Tint = {0.0f, 1.0f, 0.0f};
+			REQUIRE(store.SetParent(made, parent));
+			return made;
+		};
+		const auto mark = [&](Entity part) {
+			const auto decal = store.CreateInstance(Classes::Find(Name("ProjectedDecal")), "Mark");
+			REQUIRE(store.SetParent(decal, part));
+			store.GetMutable<scene::Attachment>(decal)->Frame =
+				core::CFrame::Angles(0.0f, std::numbers::pi_v<float>, 0.0f);
+			auto *look = store.GetMutable<effects::ProjectedDecal>(decal);
+			look->Size = {3, 3, 1};
+			look->Colour = {1, 0, 0};
+			return decal;
+		};
+		const auto inside = card(viewport), outside = card(workspace);
+		const gui::DrawList commands = commandsFor(viewport);
+		render::ViewportFrames frames;
+		const auto bare = capture(frames, store, commands, viewport, {});
+		const size_t centre = 32 * bare.RowStrideBytes + 32 * 4;
+		CHECK(std::to_integer<int>(bare.Bytes[centre + 1]) > 150);
+
+		(void)mark(inside);
+		const auto world = mark(outside);
+		(void)scene::SyncWorldMembership(store);
+		effects::DecalFrame collected;
+		effects::CollectDecals(store, collected);
+		REQUIRE(collected.Instances.size() == 1);
+		CHECK(collected.Instances.front().Id == world.Id);
+		CHECK(capture(frames, store, commands, viewport, {}).Bytes == bare.Bytes);
 	}
 
 	{

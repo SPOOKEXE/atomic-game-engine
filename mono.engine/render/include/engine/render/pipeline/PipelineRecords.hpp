@@ -234,6 +234,8 @@ namespace engine::render {
 		ParticlesCurveUploadBytes,
 		GpuParticleFieldSamplePrepareBytes,
 		GpuParticleFieldSampleUploadBytes,
+		MeshParticlesCut,
+		MeshParticlesMadeFar,
 
 		// On `Composite` records.
 		ColourClearCommands,
@@ -285,7 +287,7 @@ namespace engine::render {
 	};
 
 	// How many counters there are, and the most any one boundary carries.
-	inline constexpr size_t RENDER_COUNTER_COUNT = 153;
+	inline constexpr size_t RENDER_COUNTER_COUNT = 155;
 	inline constexpr size_t RENDER_COUNTERS_PER_BOUNDARY = 41;
 
 	// The `core::Metrics` name a counter reports under.

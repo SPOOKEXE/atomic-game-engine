@@ -42,23 +42,17 @@ layout(set = PORTAL_BEAM_UNIFORM_SET, binding = PORTAL_BEAM_UNIFORM_BINDING) uni
 } beams;
 
 #include "sun-cascade-coverage.glsl"
+#include "sun-margin.glsl"
 
 // What one of the wide maps says of a receiver, 1 where it does not reach.
 //
-// The bias is counted in texels, because a wide map is as deep as it is wide: a fixed
-// share of the depth is thirty metres in a world of sixteen kilometres, and nothing
-// smaller than that would shadow the ground it stands on. The four taps read up to one
-// texel to either side, and over so far a slanted surface rises by the slant.
-//
-// @param projected The receiver in the map's clip space.
-// @param slope     1 - N.L.
-float SunWideLit(vec3 projected, vec4 region, float slope) {
-	vec2 uv = vec2(projected.x * 0.5 + 0.5, 0.5 - projected.y * 0.5);
-	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || projected.z > 1.0) return 1.0;
+// @param normal The receiver's, of either side.
+float SunWideLit(mat4 light, vec4 region, vec3 world, vec3 normal) {
+	vec3 projected = (light * vec4(world, 1.0)).xyz;
+	if (any(greaterThan(abs(projected.xy), vec2(1.0))) || projected.z > 1.0) return 1.0;
 	float texel = beams.SunCascade.y;
-	float facing = clamp(1.0 - slope, 0.1, 1.0);
-	float slant = sqrt(1.0 - facing * facing) / facing;
-	float bias = texel * min(0.5 + 1.5 * slant, 12.0);
+	vec3 at = SunReceiver(light, projected, normal, texel);
+	vec2 uv = vec2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5);
 	// Taps stay inside the map's own block.
 	vec2 lowest = vec2(texel);
 	vec2 highest = vec2(1.0 - texel);
@@ -67,7 +61,7 @@ float SunWideLit(vec3 projected, vec4 region, float slope) {
 		vec2 offset = vec2((index & 1) == 0 ? -0.5 : 0.5, (index & 2) == 0 ? -0.5 : 0.5) * texel;
 		vec2 tap = clamp(uv + offset, lowest, highest);
 		float closest = texture(beamMap, tap * region.xy + region.zw).r;
-		lit += (projected.z - bias) <= closest ? 1.0 : 0.0;
+		lit += at.z <= closest ? 1.0 : 0.0;
 	}
 	return lit * 0.25;
 }
@@ -82,8 +76,8 @@ float SunWideLit(vec3 projected, vec4 region, float slope) {
 // @param nearVisibility What the near map answered, 1 outside it.
 // @param nearProjected  The receiver in the near map's clip space.
 // @param world          The receiver.
-// @param slope          1 - N.L.
-float SunCascade(float nearVisibility, vec3 nearProjected, vec3 world, float slope) {
+// @param normal         Its normal, of either side.
+float SunCascade(float nearVisibility, vec3 nearProjected, vec3 world, vec3 normal) {
 	if (beams.SunCascade.x < 0.5) {
 		return nearVisibility;
 	}
@@ -95,10 +89,10 @@ float SunCascade(float nearVisibility, vec3 nearProjected, vec3 world, float slo
 	if (beams.SunCascade.z > 0.5) {
 		vec3 projected = (beams.SunMiddle * vec4(world, 1.0)).xyz;
 		held = SunNearCoverage(projected);
-		if (held > 0.0) middle = SunWideLit(projected, beams.SunMiddleRegion, slope);
+		if (held > 0.0) middle = SunWideLit(beams.SunMiddle, beams.SunMiddleRegion, world, normal);
 	}
 	float beyond = middle;
 	if (held < 1.0)
-		beyond = mix(SunWideLit((beams.SunFar * vec4(world, 1.0)).xyz, beams.SunFarRegion, slope), middle, held);
+		beyond = mix(SunWideLit(beams.SunFar, beams.SunFarRegion, world, normal), middle, held);
 	return mix(beyond, nearVisibility, coverage);
 }

@@ -101,8 +101,9 @@ namespace engine::scene {
 		float Length = 12.0f;
 		// The way the waves travel, in degrees from +X toward +Z.
 		float Direction = 30.0f;
-		// Degrees either side of `Direction` the waves spread over.
-		float Spread = 35.0f;
+		// Degrees either side of `Direction` a `Swell`'s waves fan out over. Much under
+		// this the crests join into rows as straight as ribbed cloth.
+		float Spread = 45.0f;
 		// 0 is a rounded surface and 1 crests as sharp as water holds.
 		float Steepness = 0.6f;
 		// Metres per second at 10 m, for `WindSea` without weather.

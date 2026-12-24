@@ -6,6 +6,7 @@
 #include "StageFixture.hpp"
 #include "foliage/FoliageDevice.hpp"
 #include "foliage/FoliageShapes.hpp"
+#include "foliage/GrownSpecies.hpp"
 #include "impostor/ImpostorLibrary.hpp"
 #include "raytrace/GeometryScene.hpp"
 #include "raytrace/Truth.hpp"
@@ -17,8 +18,6 @@
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/testing/Suite.hpp>
-#include <engine/vegetation/Authoring.hpp>
-#include <engine/vegetation/Species.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -60,20 +59,7 @@ namespace {
 
 	// The finest level of a species the engine grows.
 	CrownPlant Grown(const char *species, float gap) {
-		const vegetation::SpeciesRecipe *const recipe = vegetation::FindBuiltInSpecies(species);
-		REQUIRE(recipe != nullptr);
-		const scene::EditableMeshGeometry grown =
-			vegetation::GrowPlantMesh(*recipe, {.Seed = 3, .Frame = {}}, 0).Mesh.Geometry;
-		CrownPlant plant{.Name = species, .Gap = gap};
-		for (size_t at = 0; at < grown.Positions.size(); ++at) {
-			const core::Vector3 &point = grown.Positions[at], &normal = grown.Normals[at];
-			plant.Mesh.Vertices.push_back({{point.X, point.Y, point.Z}, {normal.X, normal.Y, normal.Z}, {}});
-			for (const size_t channel : {0, 1})
-				plant.Mesh.Attributes[channel].push_back(grown.Attributes[channel][at]);
-		}
-		plant.Mesh.Indices.assign(grown.Indices.begin(), grown.Indices.end());
-		plant.Mesh.ComputeBounds();
-		return plant;
+		return {.Name = species, .Mesh = GrownSpecies(species), .Gap = gap};
 	}
 
 	// From a crown that no light gets through to grass that takes a seventh of it.

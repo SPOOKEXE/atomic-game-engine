@@ -293,3 +293,93 @@ TEST_CASE("a wood past the reference's room is haze from there on", "[render][gp
 	REQUIRE(scene != nullptr);
 	rests(*scene, -1025.0f);
 }
+
+// Rays meet boxes of haze where plants stand, which hold no leaf anybody could know. What
+// has to be right is how light it is where a wood is and what is seen past it.
+TEST_CASE("a wood is as light to rays as it stands", "[render][gpu][raytrace][foliage][.]") {
+	constexpr uint32_t WIDTH = 320, HEIGHT = 180;
+	Stage stage(WIDTH, HEIGHT);
+	Daylight(stage);
+	stage.View.Lighting.Direction = {0.35f, -0.62f, -0.7f};
+	stage.View.Camera.FarPlane = 2000.0f;
+	stage.View.Camera.FieldOfViewRadians = 1.1f;
+	stage.Add({0, 0, 0}, UPWARDS, {2000, 2000}, {0.3f, 0.32f, 0.2f});
+	const core::Name mesh("ray-plants.tree");
+	REQUIRE(stage.Fixture.Render.AddMesh(mesh, FoliageTreeShape(60).Mesh));
+	Wood wood(mesh);
+	wood.Look().Translucency = 0.5f;
+	FoliageChance chance{5};
+	// Tiles of twelve metres, a tree every three.
+	for (int tile = 0; tile < 8 * 12; ++tile) {
+		std::vector<scene::FoliageInstance> trees;
+		for (int tree = 0; tree < 16; ++tree) {
+			core::CFrame frame = core::CFrame::Angles(0.0f, chance(0.0f, 6.28f), 0.0f);
+			frame.Position = {
+				float(tile % 8 * 4 + tree % 4 - 16) * 3.0f + chance(-1, 1),
+				0.0f,
+				6.5f + float(tile / 8 * 4 + tree / 4) * 3.0f + chance(-1, 1)
+			};
+			trees.push_back(scene::MakeFoliageInstance(frame, chance(0.8f, 1.6f)));
+		}
+		wood.Plant(std::move(trees));
+	}
+	wood.Show(stage);
+
+	const auto shade = [](const HdrImage &of, uint32_t from, uint32_t to) {
+		double sum = 0.0;
+		for (uint32_t y = from; y < to; ++y)
+			for (uint32_t x = 0; x < of.Width; ++x)
+				sum += glm::dot(of.At(x, y), glm::vec3(1.0f / 3.0f));
+		return float(sum / ((to - from) * of.Width));
+	};
+	const auto look = [&](const std::string &name) {
+		stage.View.Slot = 2;
+		const HdrImage truth = TracedTruth(stage, 128, 5, 8, 1, 4000);
+		truth.Save("plants-" + name + "-reference");
+		stage.View.Slot = stage.View.Slot + (name == "mirror" ? 1 : 2);
+		stage.Use(Preset("Ray Traced Quality"));
+		for (int frame = 0; frame < 90; ++frame)
+			stage.Draw();
+		const HdrImage image = stage.Capture("image-export");
+		image.Save("plants-" + name + "-haze");
+		return std::pair(truth, image);
+	};
+
+	// Under the trees, where the sky and the sun come to a leaf past the rest of its own
+	// crown. Haze is about four times as light as the wood there, and six without that.
+	stage.View.CameraFrame = core::CFrame::Angles(0.0f, 3.14159265f, 0.0f);
+	stage.View.CameraFrame.Position = {0.0f, 1.7f, 30.0f};
+	{
+		const auto [truth, image] = look("inside");
+		const float real = shade(truth, 0, HEIGHT / 2), hazed = shade(image, 0, HEIGHT / 2);
+		INFO("under the trees " << real << ", by haze " << hazed);
+		CHECK(hazed < 5.3f * real);
+	}
+
+	// And from outside, in a mirror as large as the view.
+	stage.View.CameraFrame = core::CFrame::Angles(0.0f, 0.0f, 0.0f);
+	stage.View.CameraFrame.Position = {0.0f, 1.7f, 3.5f};
+	scene::DrawInstance &mirror = stage.Add({0, 2, 0}, glm::quat(1, 0, 0, 0), {8, 4}, {0.95f, 0.95f, 0.95f});
+	mirror.RoughnessMap = core::Name("stage.black");
+	mirror.MetalnessMap = core::Name("stage.white");
+	mirror.SpecularFactor = 1.0f;
+	const auto [truth, image] = look("mirror");
+	const auto rows = [](uint32_t from, uint32_t to) {
+		return [=](uint32_t, uint32_t y) { return y >= from && y < to; };
+	};
+	const float apart = DisplayError(image, truth, rows(0, HEIGHT * 3 / 4));
+	// Between the crowns and the ground a wood is dark, and no way through to the sky.
+	float slit = 0.0f, dark = 0.0f;
+	for (uint32_t y = HEIGHT * 2 / 5; y < HEIGHT * 3 / 5; ++y) {
+		slit = std::max(slit, shade(image, y, y + 1));
+		dark = std::max(dark, shade(truth, y, y + 1));
+	}
+	const float sky = shade(truth, 0, HEIGHT / 10), seen = shade(image, 0, HEIGHT / 10);
+	INFO(
+		"mirrored: apart " << apart << ", lightest row " << slit << " for " << dark << ", sky " << seen
+						   << " for " << sky
+	);
+	CHECK(apart < 0.165f);
+	CHECK(slit < 2.0f * dark + 0.02f);
+	CHECK(seen > 0.5f * sky);
+}

@@ -3,7 +3,8 @@
 // A forest is far more leaves than a thinned scene's tree of boxes should hold, so
 // no ray meets one there. Each batch is a box of haze instead: as much leaf in a
 // cubic metre as its plants have, in their average colour, so a ray gets as far
-// through it as one gets through the plants on average.
+// through it as one gets through the plants on average. What stands below the crowns
+// has a box of its own, far thinner and in the colour of the stems.
 //
 // The reference picture's scene has the plants themselves: one copy of the finest
 // mesh of each species, and an instance for each plant.
@@ -35,6 +36,11 @@ namespace engine::render {
 		// Plants one scene holds leaf by leaf. The rest of its instances are for parts that
 		// arrive later and for haze.
 		constexpr size_t MOST_GROWN = MAXIMUM_SCENE_INSTANCES / 4 * 3;
+		// Half the side of an even box over how far its inside strays from the middle.
+		constexpr float EVEN_REACH = 1.7320508f;
+		// What of its surface a thing shows from any one side, on average over all of them:
+		// a closed one a quarter, a leaf half.
+		constexpr float CLOSED_SHOWS = 0.25f, LEAF_SHOWS = 0.5f;
 		// Metres an eye goes before the nearest plants are looked for again.
 		constexpr float CHOICE_STEP = 16.0f;
 		// How much light `SurfaceTransmission` in surface-planes.glsl sends through a leaf
@@ -171,8 +177,21 @@ namespace engine::render {
 		const std::span<const float> painted = (entry.AttributeMask & 1u) != 0
 												   ? state.Meshes.AttributeValuesOf(entry)
 												   : std::span<const float>();
+		// What is leaf and what is wood, as `ModelOf` reads it.
+		const std::span<const float> kinds = (entry.AttributeMask & 2u) != 0
+												 ? state.Meshes.AttributeValuesOf(entry)
+												 : std::span<const float>();
+		struct Piece {
+			glm::vec3 Colour;
+			float Area, Bottom, Top;
+			bool Leaf;
+		};
+		std::vector<Piece> pieces;
+		pieces.reserve(mesh.Indices.size() / 3);
 		glm::vec3 low(std::numeric_limits<float>::max()), high(-low), colour(0.0f);
-		double leaf = 0.0;
+		// Its surface, the part of that which is leaf, and how it lies about the stem.
+		float surface = 0.0f, leaf = 0.0f, middle = 0.0f;
+		glm::vec3 squares(0.0f);
 		for (size_t triangle = 0; triangle < mesh.Indices.size() / 3; ++triangle) {
 			const uint32_t *corners = &mesh.Indices[triangle * 3];
 			const glm::vec3 a = mesh.Positions[corners[0]], b = mesh.Positions[corners[1]],
@@ -186,14 +205,55 @@ namespace engine::render {
 			glm::vec3 paint(1.0f);
 			if (const size_t first = size_t(corners[0]) * 16; first + 3 <= painted.size())
 				paint = {painted[first], painted[first + 1], painted[first + 2]};
-			leaf += area;
-			colour += glm::vec3(mean) * paint * area;
+			const size_t kind = size_t(corners[0]) * 16 + 7;
+			const Piece piece{
+				glm::vec3(mean) * paint,
+				area,
+				std::min({a.y, b.y, c.y}),
+				std::max({a.y, b.y, c.y}),
+				kind >= kinds.size() || (kinds[kind] > 0.95f && kinds[kind] < 1.5f)
+			};
+			pieces.push_back(piece);
+			surface += area;
+			if (piece.Leaf) leaf += area;
+			colour += piece.Colour * area;
+			middle += (a.y + b.y + c.y) / 3.0f * area;
+			squares += (a * a + b * b + c * c + a * b + b * c + c * a) / 6.0f * area;
 		}
-		if (leaf <= 0.0) return &look;
-		look.Low = low;
-		look.High = high;
-		look.Colour = glm::clamp(colour / float(leaf), glm::vec3(0.0f), glm::vec3(1.0f));
+		if (surface <= 0.0f) return &look;
+		squares /= surface;
+		middle /= surface;
+		// The box in which its surface would stray as far from the stem and from its own
+		// middle if it were even there. One round all of it would be mostly corners.
+		look.Reach = EVEN_REACH * std::sqrt((squares.x + squares.z) * 0.5f);
+		const float strays = EVEN_REACH * std::sqrt(std::max(squares.y - middle * middle, 0.0f));
+		look.Bottom = std::max(middle - strays, low.y);
+		look.Top = std::min(middle + strays, high.y);
+		look.Foot = low.y;
+		look.Colour = glm::clamp(colour / surface, glm::vec3(0.0f), glm::vec3(1.0f));
+		look.Leaf = leaf / surface;
 		look.Shade = ShadeOf(mesh, means, low, high);
+		// What of it would show if none of it were behind the rest.
+		const float shown = leaf * LEAF_SHOWS + (surface - leaf) * CLOSED_SHOWS;
+		look.Hides = std::clamp(1.0f - look.Shade / shown, 0.0f, 1.0f);
+
+		// And what stands below it, which is the stem of most trees.
+		float stem = 0.0f, stemLeaf = 0.0f;
+		glm::vec3 bark(0.0f);
+		for (const Piece &piece : pieces) {
+			const float tall = piece.Top - piece.Bottom;
+			const float part = tall > 0.0f ? std::clamp((look.Bottom - piece.Bottom) / tall, 0.0f, 1.0f)
+										   : float(piece.Bottom < look.Bottom);
+			const float area = piece.Area * part;
+			stem += area;
+			if (piece.Leaf) stemLeaf += area;
+			bark += piece.Colour * area;
+		}
+		if (stem <= 0.0f) return &look;
+		look.StemColour = glm::clamp(bark / stem, glm::vec3(0.0f), glm::vec3(1.0f));
+		look.StemLeaf = stemLeaf / stem;
+		look.StemShade = std::min(stemLeaf * LEAF_SHOWS + (stem - stemLeaf) * CLOSED_SHOWS, look.Shade);
+		look.Shade -= look.StemShade;
 		return &look;
 	}
 
@@ -399,7 +459,7 @@ namespace engine::render {
 				);
 			}
 			std::ranges::stable_sort(batches, {}, &Batch::Away);
-			const size_t others = Geometry.InstanceCount() - PlantsGrown + batches.size();
+			const size_t others = Geometry.InstanceCount() - PlantsGrown + batches.size() * 2;
 			size_t room = std::min(
 				MOST_GROWN, MAXIMUM_SCENE_INSTANCES - std::min<size_t>(others, MAXIMUM_SCENE_INSTANCES)
 			);
@@ -436,67 +496,104 @@ namespace engine::render {
 			};
 			if (chosen.Model != nullptr) {
 				if (!hold()) continue;
-				DropHaze(held->second);
+				DropHaze(held->second.Crown);
+				DropHaze(held->second.Stems);
 				Grow(held->second, field.Frame, batch, *chosen.Model, species.CastShadow);
 				continue;
 			}
 			const PlantLook *look = PlantOf(state, view, species);
-			if (look == nullptr || look->Shade <= 0.0f) continue;
+			if (look == nullptr || look->Shade + look->StemShade <= 0.0f) continue;
 
-			// Every so many plants, for their tint and the square of their scale.
+			// Every so many plants, for their tint and for powers of their scale.
 			const size_t step = (batch.Count() + PLANTS_ASKED - 1) / PLANTS_ASKED;
 			glm::vec3 tint(0.0f);
-			float squares = 0.0f, asked = 0.0f;
+			float squares = 0.0f, fourths = 0.0f, asked = 0.0f;
 			for (size_t plant = 0; plant < batch.Count(); plant += step) {
 				const scene::FoliageInstance &one = (*batch.Instances)[plant];
 				tint += glm::vec3(one.Tint & 255u, one.Tint >> 8 & 255u, one.Tint >> 16 & 255u) / 255.0f;
 				squares += one.Scale * one.Scale;
+				fourths += one.Scale * one.Scale * one.Scale * one.Scale;
 				asked += 1.0f;
 			}
-			const float largest = std::max(batch.LargestScale, 0.0f);
-			const float reach = std::max({-look->Low.x, look->High.x, -look->Low.z, look->High.z}) * largest;
-			const glm::vec3 low = glm::vec3(batch.Minimum.X, batch.Minimum.Y, batch.Minimum.Z) +
-								  glm::vec3(-reach, std::min(look->Low.y, 0.0f) * largest, -reach);
-			const glm::vec3 high = glm::vec3(batch.Maximum.X, batch.Maximum.Y, batch.Maximum.Z) +
-								   glm::vec3(reach, std::max(look->High.y, 0.01f) * largest, reach);
-			const glm::vec3 size = glm::max(high - low, glm::vec3(0.01f)), centre = (low + high) * 0.5f;
-			const float shade = look->Shade * squares / asked * float(batch.Count());
-
+			if (squares <= 0.0f) continue;
+			// How far leaf strays goes with a plant's scale, and how much leaf it has with the
+			// square of that.
+			const float scale = std::sqrt(fourths / squares);
+			tint /= asked;
+			squares /= asked;
+			const float reach = look->Reach * scale;
 			if (!hold()) continue;
-			if (held->second.Slot == NO_GEOMETRY) {
-				held->second.Row = MaterialRanges.Claim(1);
-				if (Materials.size() < MaterialRanges.End()) Materials.resize(MaterialRanges.End());
-			}
+			// Brings one of the batch's boxes to a colour, and to `shade` square metres of
+			// plant between two heights over the plants' feet.
+			const auto fill = [&](HeldPlants::Box &box,
+								  float bottom,
+								  float top,
+								  const glm::vec3 &colour,
+								  float shade,
+								  float leaf,
+								  float hides) {
+				const glm::vec3 low(
+					batch.Minimum.X - reach, batch.Minimum.Y + bottom * scale, batch.Minimum.Z - reach
+				);
+				const glm::vec3 high(
+					batch.Maximum.X + reach, batch.Maximum.Y + top * scale, batch.Maximum.Z + reach
+				);
+				const glm::vec3 size = glm::max(high - low, glm::vec3(0.01f)), centre = (low + high) * 0.5f;
+				if (shade <= 0.0f) return DropHaze(box);
+				if (box.Slot == NO_GEOMETRY) {
+					box.Row = MaterialRanges.Claim(1);
+					if (Materials.size() < MaterialRanges.End()) Materials.resize(MaterialRanges.End());
+				}
+				RayMaterial material;
+				material.Flags = ray_material::HAZE;
+				material.Base = glm::vec4(colour * tint, 1.0f);
+				// Leaf a cubic metre, where a cutout has its cutoff.
+				material.Cutoff = shade * squares * float(batch.Count()) / (size.x * size.y * size.z);
+				material.Specular = hides;
+				material.Transmission = std::clamp(species.Translucency, 0.0f, 1.0f) * LEAF_PASSES * leaf;
+				Materials[box.Row] = material;
+				MaterialsDirty = true;
 
-			RayMaterial material;
-			material.Flags = ray_material::HAZE;
-			material.Base = glm::vec4(look->Colour * tint / asked, 1.0f);
-			// Leaf a cubic metre, where a cutout has its cutoff.
-			material.Cutoff = shade / (size.x * size.y * size.z);
-			material.Specular = 0.0f;
-			Materials[held->second.Row] = material;
-			MaterialsDirty = true;
-
-			GeometryInstance placed;
-			placed.Mesh = PlantBox;
-			placed.Frame = field.Frame * core::CFrame(core::Vector3(centre.x, centre.y, centre.z));
-			placed.Scale = size;
-			placed.FirstMaterial = held->second.Row;
-			placed.Mask = ray_mask::BOUNCE_BLENDED | (species.CastShadow ? ray_mask::SHADOW_BLENDED : 0u);
-			// A thinned scene's camera sees plants as they are drawn.
-			if (PlantEye && !Thins) placed.Mask |= ray_mask::CAMERA_BLENDED;
-			if (held->second.Slot == NO_GEOMETRY)
-				held->second.Slot = Geometry.AddInstance(placed);
-			else
-				Geometry.SetInstance(held->second.Slot, placed);
-			// Its row goes back, as nothing says it is taken.
-			if (held->second.Slot == NO_GEOMETRY) MaterialRanges.Release(held->second.Row, 1);
+				GeometryInstance placed;
+				placed.Mesh = PlantBox;
+				placed.Frame = field.Frame * core::CFrame(core::Vector3(centre.x, centre.y, centre.z));
+				placed.Scale = size;
+				placed.FirstMaterial = box.Row;
+				placed.Mask = ray_mask::BOUNCE_HAZE | (species.CastShadow ? ray_mask::SHADOW_HAZE : 0u);
+				// A thinned scene's camera sees plants as they are drawn.
+				if (PlantEye && !Thins) placed.Mask |= ray_mask::CAMERA_HAZE;
+				if (box.Slot == NO_GEOMETRY)
+					box.Slot = Geometry.AddInstance(placed);
+				else
+					Geometry.SetInstance(box.Slot, placed);
+				// Its row goes back, as nothing says it is taken.
+				if (box.Slot == NO_GEOMETRY) MaterialRanges.Release(box.Row, 1);
+			};
+			fill(
+				held->second.Crown,
+				look->Bottom,
+				look->Top,
+				look->Colour,
+				look->Shade,
+				look->Leaf,
+				look->Hides
+			);
+			fill(
+				held->second.Stems,
+				look->Foot,
+				look->Bottom,
+				look->StemColour,
+				look->StemShade,
+				look->StemLeaf,
+				0.0f
+			);
 		}
 		std::erase_if(Plants, [&](auto &entry) {
 			HeldPlants &held = entry.second;
 			if (held.LastSeen == PlantCount) return false;
 			Fell(held);
-			DropHaze(held);
+			DropHaze(held.Crown);
+			DropHaze(held.Stems);
 			return true;
 		});
 		std::erase_if(PlantModels, [&](auto &entry) {
@@ -519,10 +616,10 @@ namespace engine::render {
 			);
 	}
 
-	void RayScene::DropHaze(HeldPlants &held) {
-		if (held.Slot == NO_GEOMETRY) return;
-		Geometry.RemoveInstance(held.Slot);
-		held.Slot = NO_GEOMETRY;
-		PlantsFreed.push_back({held.Row, 1, {}, Geometry.AskedMoves() + 1});
+	void RayScene::DropHaze(HeldPlants::Box &box) {
+		if (box.Slot == NO_GEOMETRY) return;
+		Geometry.RemoveInstance(box.Slot);
+		box.Slot = NO_GEOMETRY;
+		PlantsFreed.push_back({box.Row, 1, {}, Geometry.AskedMoves() + 1});
 	}
 }

@@ -11,6 +11,9 @@ namespace engine::water {
 		// Turns between one wind-sea wave and the next. The golden angle never
 		// lines up, so few waves still cover every heading.
 		constexpr float GOLDEN_ANGLE = 2.39996323f;
+		// The golden ratio less one. Steps of it, each less its whole part, fill a
+		// line evenly for any number of waves.
+		constexpr float GOLDEN_SHARE = 0.61803399f;
 		// Sum of slopes past which a trochoid folds over itself is 1. Kept under
 		// it so the inverse in `WaterField.cpp` always has one answer.
 		constexpr float SLOPE_LIMIT = 0.85f;
@@ -81,9 +84,10 @@ namespace engine::water {
 			float energy = 0.0f;
 			for (int32_t index = 0; index < set.Count; index++) {
 				Wave &wave = set.Waves[index];
-				// The longest wave keeps the heading; shorter ones stray further.
-				const float stray = set.Count > 1 ? static_cast<float>(index) / (set.Count - 1) : 0.0f;
-				const float turn = (Random(settings.Seed, index, 1) * 2.0f - 1.0f) * spread * stray;
+				// The longest wave keeps the heading and the rest fan out evenly on both
+				// sides of it, the long ones too. Those are all that shows from afar, and
+				// were they to run side by side the crests would join into straight rows.
+				const float turn = (std::fmod(0.5f + index * GOLDEN_SHARE, 1.0f) * 2.0f - 1.0f) * spread;
 				Aim(wave, length, heading + turn, conditions);
 				wave.Amplitude = length;
 				energy += 0.5f * wave.Amplitude * wave.Amplitude;

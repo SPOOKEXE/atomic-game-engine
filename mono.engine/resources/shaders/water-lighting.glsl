@@ -43,7 +43,7 @@ vec3 SkyAlong(vec3 direction) {
 
 vec3 WaterSunlight(vec3 world, vec3 toSun) {
 	return view.Row.SunColour.rgb * DirectionalShadowVisibility(shadowImage, view.Row.LightViewProjection,
-		view.Row.Shadow, world, vec3(0.0, 1.0, 0.0), toSun);
+		view.Row.Shadow, world, vec3(0.0, 1.0, 0.0));
 }
 
 // Light that has gone into the water and is on its way out again.

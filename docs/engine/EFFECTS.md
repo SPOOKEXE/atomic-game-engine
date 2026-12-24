@@ -160,11 +160,29 @@ Each particle draws every triangle of its mesh. A thousand stones of twenty tria
 is cheap and a thousand of two thousand is not, so give `Mesh` something light and
 `FarMesh` something lighter.
 
-**Planned, not built:** a limit on those triangles for one view. Nothing bounds them
-today but the number of particles. Past the budget an emitter takes its `FarMesh` where
-it has one, then draws fewer particles, and the log says so once. 8 million is the first
-proposal: the `Effects` demo draws 146,952 with its shadows. The number waits for the
-device's time at the limit.
+One picture draws at most 4 million of those triangles. The view, its sun shadow and each
+mirror are a picture each. Past that the furthest emitters take their `FarMesh` first,
+whatever `MeshFarDistance` says. If that is not enough, the furthest lose particles, and
+the nearest are the last to lose any. The `Effects` demo draws 146,952 with its shadows.
+
+The log says once that a picture went over. How much was lost stands beside the other
+particle numbers, each frame it happens:
+
+| Profiler, `Particles` | Metric | What it counts |
+|---|---|---|
+| `mesh particles cut` | `render.particles.mesh_cut` | Particles that were not drawn |
+| `mesh particles made far` | `render.particles.mesh_made_far` | Particles whose emitter took its `FarMesh` early |
+
+Each picture over its limit adds its own, so a particle lost in the view and in the
+shadow counts twice. The MCP tool `metrics_read` reads the metrics.
+
+What they cost at 1920x1080 on an RTX 4090. A shadow costs the same again:
+
+| Triangles | Small particles | Large particles |
+|---|---|---|
+| 2.2 million | 0.41 ms | 0.18 ms |
+| 4 million, the limit | 0.42 ms | 0.24 ms |
+| 8 million, before there was a limit | 0.76 ms | 0.40 ms |
 
 An emitter without a mesh costs what it did before.
 
