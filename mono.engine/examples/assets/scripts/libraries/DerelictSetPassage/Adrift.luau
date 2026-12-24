@@ -206,7 +206,7 @@ local function motes(parent: Instance, origin: CFrame)
 		MIDDLE = string.format("%.4f", Plan.Middle(0)),
 		BAY = string.format("%.4f", Plan.Bay),
 		HIGH = string.format("%.4f", Plan.WindowY),
-		TALL = string.format("%.4f", Plan.WindowHigh / 2 - 0.02),
+		TALL = string.format("%.4f", Plan.WindowHigh / 2 - 0.04),
 		LONG = string.format("%.4f", Plan.WindowWide / 2 - 0.02),
 	})
 	shader.Parent = parent

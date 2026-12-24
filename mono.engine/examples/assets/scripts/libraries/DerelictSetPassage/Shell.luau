@@ -234,6 +234,16 @@ local function rightWall(batch: Batch, straps: Batch, bay: number)
 	local low, high = Plan.WindowY - Plan.WindowHigh / 2, Plan.WindowY + Plan.WindowHigh / 2
 	local before, after = middle + Plan.WindowWide / 2, middle - Plan.WindowWide / 2
 	local deep = Plan.WindowDeep
+	-- The frame of the glass: black rubber with round corners, set back at the end of the slot.
+	local detail = batch.Detail
+	batch.Detail = math.min(detail, 0.5)
+	Shape.Doorway(batch, Forms.Wall(false, x + deep - 0.03, before, after, low, high).At(Plan.WindowWide / 2, Plan.WindowHigh / 2, 0), Plan.WindowWide, Plan.WindowHigh, {
+		Corner = 0.055, Frame = 0.05, Depth = 0.05, Surface = "Black", SealSurface = "Black", Bolts = 0,
+	})
+	batch.Detail = detail
+	-- The slot round it is wider than the glass.
+	low, high = low - Plan.Reveal, high + Plan.Reveal
+	before, after = before + Plan.Reveal, after - Plan.Reveal
 	-- The wall itself, in the thickness the sun has to come through.
 	local function solid(surface: string, z0: number, z1: number, y0: number, y1: number)
 		Kit.Piece(batch)
@@ -247,14 +257,14 @@ local function rightWall(batch: Batch, straps: Batch, bay: number)
 	local rim = 0.035
 	for _, y in { low - rim / 2, high + rim / 2 } do
 		Kit.Piece(batch)
-		Shape.Box(batch, "Aluminium", CFrame.new(x - 0.012, y, middle), v(0.05, rim, Plan.WindowWide + rim * 2), 0.007)
+		Shape.Box(batch, "Aluminium", CFrame.new(x - 0.012, y, middle), v(0.05, rim, before - after + rim * 2), 0.007)
 	end
 	for _, z in { before + rim / 2, after - rim / 2 } do
 		Kit.Piece(batch)
-		Shape.Box(batch, "Aluminium", CFrame.new(x - 0.012, Plan.WindowY, z), v(0.05, Plan.WindowHigh, rim), 0.007)
+		Shape.Box(batch, "Aluminium", CFrame.new(x - 0.012, Plan.WindowY, z), v(0.05, high - low, rim), 0.007)
 	end
 	for bar = 1, Plan.Panes - 1 do
-		local z = before - Plan.WindowWide * bar / Plan.Panes
+		local z = middle + Plan.WindowWide * (0.5 - bar / Plan.Panes)
 		Kit.Piece(batch)
 		Shape.Box(batch, "Metal", CFrame.new(x + deep - 0.02, Plan.WindowY, z), v(0.04, Plan.WindowHigh, Plan.Bar), 0.005)
 	end
@@ -268,7 +278,7 @@ local function rightWall(batch: Batch, straps: Batch, bay: number)
 	for index = 1, #fields - 1 do
 		local z0, z1 = fields[index] - 0.045, fields[index + 1] + 0.045
 		local split = 0.72 + 0.05 * ((index + bay) % 3)
-		for _, span in { { 0.1, split }, { split + 0.015, low - 0.075 }, { high + 0.075, HIGH - 0.02 } } do
+		for _, span in { { 0.1, split }, { split + 0.015, low - 0.045 }, { high + 0.045, HIGH - 0.02 } } do
 			Forms.Pad(batch, "Quilt", Forms.Wall(false, x, z0, z1, span[1], span[2]), 0.045, 0.022, fine)
 		end
 		-- A strap across each field, pulled into the padding.
@@ -279,7 +289,7 @@ local function rightWall(batch: Batch, straps: Batch, bay: number)
 	end
 	for index = 1, #fields do
 		local z = if index == 1 then fields[index] - 0.02 elseif index == #fields then fields[index] + 0.02 else fields[index]
-		for _, span in { { 0.05, low - 0.06 }, { high + 0.06, HIGH } } do
+		for _, span in { { 0.05, low - 0.04 }, { high + 0.04, HIGH } } do
 			Kit.Piece(batch)
 			Shape.Box(batch, "Black", CFrame.new(x - 0.045, (span[1] + span[2]) / 2, z), v(0.05, span[2] - span[1], 0.028), 0.006)
 			Shape.Box(batch, "Black", CFrame.new(x - 0.03, (span[1] + span[2]) / 2, z), v(0.05, span[2] - span[1], 0.066), 0.006)
@@ -296,8 +306,8 @@ local function rightWall(batch: Batch, straps: Batch, bay: number)
 	Kit.Piece(batch)
 	Shape.Box(batch, "Metal", CFrame.new(x - 0.03, 0.045, (near + far) / 2), v(0.08, 0.1, long), 0.01)
 	Kit.Piece(batch)
-	Shape.Box(batch, "White", CFrame.new(x - 0.02, low - 0.052, (near + far) / 2), v(0.06, 0.034, long), 0.006)
-	Shape.Box(batch, "White", CFrame.new(x - 0.02, high + 0.052, (near + far) / 2), v(0.06, 0.034, long), 0.006)
+	Shape.Box(batch, "White", CFrame.new(x - 0.02, low - 0.045, (near + far) / 2), v(0.06, 0.034, long), 0.006)
+	Shape.Box(batch, "White", CFrame.new(x - 0.02, high + 0.045, (near + far) / 2), v(0.06, 0.034, long), 0.006)
 end
 
 function Shell.Bay(batch: Batch, straps: Batch, bay: number)
@@ -315,20 +325,27 @@ function Shell.Back(batch: Batch)
 	Shape.Box(batch, "White", CFrame.new(0, HIGH / 2, Plan.Back + 0.05), v(HALF * 2 + 0.4, HIGH + 0.6, 0.1), 0.004)
 end
 
--- The room at the end: white panels in lamp light, all a viewer makes out from here.
+-- The room at the end: a wall of white panels under cold light, bright enough to draw the eye
+-- down the dark corridor. Its light panels shine by themselves, whatever lamps reach it.
 function Shell.Room(batch: Batch)
 	local near = -Plan.Bay * (Plan.Doors - 1) - DOOR
-	local far = near - 4
+	local far = near - 3
 	local wide, tall = 1.9, 2.75
 	Shape.Ground(batch, "Metal", Forms.Floor(-wide, wide, near, far, 0), 0.3)
-	Shape.Ground(batch, "Metal", Forms.Ceiling(-wide, wide, near, far, tall), 0.3)
-	local options = { Scale = 0.8, Density = 0.5, Height = 0.2, Panels = { "White", "White", "White", "Aluminium" }, Blocks = { "Black", "White", "Metal", "Yellow" }, Lamps = { "LampAmber", "LampCold" }, LampChance = 0.5 }
-	Greeble.Cover(batch, Forms.Facing(-wide, wide, 0, tall, far), options)
+	Shape.Ground(batch, "White", Forms.Ceiling(-wide, wide, near, far, tall), 0.2)
+	local options = { Scale = 0.8, Density = 0.5, Height = 0.16, Panels = { "White", "White", "White", "Aluminium" }, Blocks = { "Black", "White", "Metal", "Yellow" }, Lamps = { "LampAmber", "LampCold" }, LampChance = 0.4 }
+	local back = Forms.Facing(-wide, wide, 0, tall, far)
+	Greeble.Cover(batch, back, options)
+	-- Two upright light panels and one across the top, parted by dark ribs.
+	for _, place in { { 0.98, 0.5, 1.2, 2.0 }, { wide * 2 - 1.2, 0.5, wide * 2 - 0.98, 2.0 }, { 1.3, 2.1, wide * 2 - 1.3, 2.24 } } do
+		Kit.Piece(batch)
+		Shape.Plate(batch, "Black", back, place[1] - 0.05, place[2] - 0.05, place[3] + 0.05, place[4] + 0.05, 0.19, 0.01)
+		Greeble.Lamp(batch, "LampCold", Greeble.Part(back, 0, 0, back.Width, back.Height, 0.19), place[1], place[2], place[3], place[4], 0.012)
+	end
 	-- The sides are seen almost edge on.
 	options.Scale, options.Density = 1.4, 0.4
 	Greeble.Cover(batch, Forms.Wall(true, -wide, near, far, 0, tall), options)
 	Greeble.Cover(batch, Forms.Wall(false, wide, near, far, 0, tall), options)
-	Shell.Handle(batch, CFrame.new(0.95, 0.4, far + 0.03), CFrame.new(0.95, 2.2, far + 0.03), 0.12)
 end
 
 return Shell

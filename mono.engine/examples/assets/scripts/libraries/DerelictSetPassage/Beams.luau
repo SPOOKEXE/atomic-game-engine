@@ -19,7 +19,7 @@ local SOURCE = [==[
 #pragma parameter vec4 ball1 = 0, 0, 0, 0
 
 const vec3 SUN = vec3(@SUN);
-const float WALL = @WALL, DEEP = @DEEP, BAY = @BAY, BAR = @BAR;
+const float WALL = @WALL, DEEP = @DEEP, BAY = @BAY, BAR = @BAR, REVEAL = @REVEAL;
 const vec2 MIDDLE = vec2(@MIDDLE), SIDES = vec2(@SIDES); // height, and along the wall
 const int PANES = @PANES, WINDOWS = @WINDOWS;
 
@@ -64,25 +64,37 @@ vec2 Shade(vec4 ball, vec3 way) {
 
 float Overlap(vec2 a, vec2 b) { return max(min(a.y, b.y) - max(a.x, b.x), 0.0); }
 
-// The old glass at the outer end of a slot: dust and fine scratches on it catch the sun.
+// What stands outside, 4 m off and out of focus: a girder of the station with its lattice,
+// dark against sunlit haze. 1 is open, 0 is girder.
+float Outside(vec3 way) {
+	vec2 at = eye.yz + way.yz / way.x * (WALL + 4.0 - eye.x);
+	float up = (at.x - 1.72) / 0.72; // 0 at the lower boom and 1 at the upper
+	float zigzag = abs(fract(at.y / 1.5) * 2.0 - 1.0);
+	float away = min(abs(at.x - 1.72), abs(at.x - 2.44)) - 0.045;
+	if (up > 0.0 && up < 1.0) away = min(away, min(abs(up - zigzag) * 0.52 - 0.02, abs(fract(at.y / 1.5) - 0.5) * 1.5 - 0.03));
+	return smoothstep(-0.015, 0.05, away);
+}
+
+// The old glass at the outer end of a slot, and the glare about it.
 vec3 Glass(vec3 way, float metres, float depth) {
 	if (way.x <= 0.0) return vec3(0.0);
 	float t = (WALL + DEEP - eye.x) / way.x;
-	if (t > depth * 1.01) return vec3(0.0);
+	// The wall round a slot is nearer than the glass by the depth of the slot.
+	if (t - (DEEP + 0.12) / way.x > depth) return vec3(0.0);
 	vec3 at = eye + way * t;
+	if (at.z < MIDDLE.y - BAY * (float(WINDOWS) - 0.5)) return vec3(0.0); // the far room has none
 	float along = mod(at.z - MIDDLE.y + 0.5 * BAY, BAY) - 0.5 * BAY;
 	vec2 inside = SIDES - abs(vec2(at.y - MIDDLE.x, along));
-	if (min(inside.x, inside.y) < 0.0) return vec3(0.0);
+	vec3 warm = vec3(1.0, 0.96, 0.88);
+	float rim = min(inside.x, inside.y);
+	if (rim < 0.0 || t > depth * 1.01) return warm * 0.22 * exp(-length(max(-inside, 0.0)) * 13.0);
 	// Dirt gathers along the seal, and a cloth has left arcs in the rest.
-	float dirt = 0.5 + 0.9 * Cloud(at * 9.0) * Cloud(at * 31.0 + 4.0);
-	dirt += 0.9 * exp(-min(inside.x, inside.y) * 42.0);
-	dirt += 0.35 * smoothstep(0.62, 0.9, Cloud(vec3(length(at.yz - vec2(MIDDLE.x - 0.5, floor(at.z))) * 70.0, along * 2.0, 1.0)));
+	float dirt = 0.12 * Cloud(at * 9.0) + 0.1 * Cloud(at * 31.0 + 4.0) + 0.3 * exp(-rim * 38.0);
+	dirt += 0.1 * smoothstep(0.62, 0.9, Cloud(vec3(length(at.yz - vec2(MIDDLE.x - 0.5, floor(at.z))) * 70.0, along * 2.0, 1.0)));
 	float ahead = max(dot(way / metres, SUN), 0.0);
-	// Behind it the frame of the station, out of focus, stands dark against the glare.
-	vec2 out_ = way.yz / way.x * 3.0 + eye.yz * 0.3;
-	float strut = smoothstep(0.05, 0.13, abs(fract(out_.y * 0.8 + out_.x * 0.55) - 0.5));
-	strut *= smoothstep(0.04, 0.12, abs(fract(out_.x * 0.9 + 0.2) - 0.5));
-	return vec3(1.0, 0.96, 0.88) * dirt * mix(0.45, 1.0, strut) * (1.3 + 2.0 * pow(ahead, 6.0));
+	// Haze outside is brightest towards the sun; what the dirt throws lies over the girder too.
+	float haze = 0.75 + 0.5 * smoothstep(-0.25, 0.3, way.y / way.x) + 1.6 * pow(ahead, 6.0);
+	return warm * (haze * mix(0.16, 1.0, Outside(way)) + dirt);
 }
 
 vec4 Pass(PassInput i) {
@@ -95,22 +107,22 @@ vec4 Pass(PassInput i) {
 	// Height and place along the wall where the sun's way from a point meets the wall.
 	vec2 rise = SUN.yz / SUN.x;
 	vec2 from = eye.yz + rise * (WALL - eye.x), speed = way.yz - rise * way.x;
-	// The far side of a deep slot covers part of the near one.
-	vec2 over = rise * DEEP;
-	vec2 tall = Between(from.x, speed.x, MIDDLE.x - SIDES.x + max(-over.x, 0.0), MIDDLE.x + SIDES.x - max(over.x, 0.0));
+	// Light has to pass the glass, and `over` further on the wider mouth of the slot.
+	vec2 over = rise * DEEP, mouth = SIDES + REVEAL;
+	vec2 tall = Between(from.x, speed.x, MIDDLE.x + max(-SIDES.x - over.x, -mouth.x), MIDDLE.x + min(SIDES.x - over.x, mouth.x));
 	tall = vec2(max(tall.x, 0.0), min(tall.y, end));
 	vec2 dark0 = ball0.w > 0.0 ? Shade(ball0, way) : vec2(1e6), dark1 = ball1.w > 0.0 ? Shade(ball1, way) : vec2(1e6);
 
 	float light = 0.0;
 	if (tall.y > tall.x) for (int window = 0; window < WINDOWS; ++window) {
 		float middle = MIDDLE.y - BAY * float(window);
-		vec2 whole = Between(from.y, speed.y, middle - SIDES.y, middle + SIDES.y);
+		vec2 whole = Between(from.y, speed.y, middle - mouth.y, middle + mouth.y);
 		if (Overlap(whole, tall) <= 0.0) continue;
 		float wide = 2.0 * SIDES.y / float(PANES);
 		for (int pane = 0; pane < PANES; ++pane) {
-			float low = middle - SIDES.y + wide * float(pane) + (pane > 0 ? BAR * 0.5 : 0.0) + (pane == 0 ? max(-over.y, 0.0) : 0.0);
-			float high = middle - SIDES.y + wide * float(pane + 1) - (pane < PANES - 1 ? BAR * 0.5 : 0.0) - (pane == PANES - 1 ? max(over.y, 0.0) : 0.0);
-			vec2 lit = Between(from.y, speed.y, low, high);
+			float low = -SIDES.y + wide * float(pane) + (pane > 0 ? BAR * 0.5 : 0.0) - over.y;
+			float high = -SIDES.y + wide * float(pane + 1) - (pane < PANES - 1 ? BAR * 0.5 : 0.0) - over.y;
+			vec2 lit = Between(from.y, speed.y, middle + max(low, -mouth.y), middle + min(high, mouth.y));
 			lit = vec2(max(lit.x, tall.x), min(lit.y, tall.y));
 			float length_ = lit.y - lit.x;
 			if (length_ <= 0.0) continue;
@@ -161,10 +173,11 @@ function Beams.Build(parent: Instance, origin: CFrame)
 		DEEP = numbers(Plan.WindowDeep),
 		BAY = numbers(Plan.Bay),
 		BAR = numbers(Plan.Bar),
+		REVEAL = numbers(Plan.Reveal),
 		MIDDLE = numbers(Plan.WindowY, Plan.Middle(0)),
 		SIDES = numbers(Plan.WindowHigh / 2, Plan.WindowWide / 2),
 		PANES = tostring(Plan.Panes),
-		WINDOWS = tostring(Plan.Doors + 1),
+		WINDOWS = tostring(Plan.Doors),
 	}
 	local shader = Instance.new("ShaderScript")
 	shader.Name = "DerelictBeams"
