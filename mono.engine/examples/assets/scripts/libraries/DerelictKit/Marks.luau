@@ -16,7 +16,7 @@ local LETTERS: { [string]: string } = {
 	A = "000416364440 0242|4",
 	B = "00063645443303 3342413000|4",
 	C = "4536160501103041|4",
-	D = "000626444220 00|4",
+	D = "00063645413000|4",
 	E = "46060040 0333|4",
 	F = "000646 0333|4",
 	G = "45361605011030414323|4",
@@ -39,7 +39,7 @@ local LETTERS: { [string]: string } = {
 	X = "0046 0640|4",
 	Y = "062346 2320|4",
 	Z = "06460040|4",
-	["0"] = "103041453616050110 1234|4",
+	["0"] = "103041453616050110|4",
 	["1"] = "052620 1030|3",
 	["2"] = "05163645440040|4",
 	["3"] = "0516364544334241301001 1333|4",
@@ -110,32 +110,137 @@ local function Lift(size: number): number
 	return 0.0008 + size * 0.006
 end
 
--- A flat piece of paint with corners in order, turning left.
-local function Paint(batch: Batch, ink: string, patch: Patch, points: { Vector2 }, high: number)
+-- A flat piece of paint with corners in order, turning left. `tall` is the height of the mark it
+-- belongs to: the ink flakes only where that is many pixels.
+local function Paint(batch: Batch, ink: string, patch: Patch, points: { Vector2 }, high: number, tall: number)
 	local bag = Mesh.Bag(batch, ink)
 	local first = bag.VertexCount
 	for _, point in points do
 		local place = batch.Frame * patch.At(point.X, point.Y, high)
-		Mesh.Vertex(bag, place.Position, place.ZVector, point.X, point.Y, batch.Seed, 0, 0)
+		Mesh.Vertex(bag, place.Position, place.ZVector, point.X, point.Y, batch.Seed, tall, 0)
 	end
 	for corner = 1, #points - 2 do
 		Mesh.Triangle(bag, first, first + corner, first + corner + 1)
 	end
 end
 
--- A line of paint `wide` across, square at its ends.
-local function Line(batch: Batch, ink: string, patch: Patch, a: Vector2, b: Vector2, wide: number, high: number)
-	local way = (b - a).Unit
-	local half = way * wide / 2
-	local side = Vector2.new(-way.Y, way.X) * wide / 2
-	-- Pieces short enough for bent ground.
-	local long = (b - a).Magnitude + wide
-	local pieces = math.max(1, math.ceil(math.abs(b.X - a.X) / patch.Step))
-	for piece = 0, pieces - 1 do
-		local from = a - half + way * (long * piece / pieces)
-		local to = a - half + way * (long * (piece + 1) / pieces)
-		Paint(batch, ink, patch, { from - side, to - side, to + side, from + side }, high)
+-- The part of a shape with corners in order where `at` along `way` is not past `limit`.
+local function Cut(points: { Vector2 }, way: Vector2, limit: number): { Vector2 }
+	local kept: { Vector2 } = {}
+	for index, point in points do
+		local after = points[index % #points + 1]
+		local here, there = point:Dot(way) - limit, after:Dot(way) - limit
+		if here <= 0 then
+			table.insert(kept, point)
+		end
+		if (here < 0 and there > 0) or (here > 0 and there < 0) then
+			table.insert(kept, point:Lerp(after, here / (here - there)))
+		end
 	end
+	return kept
+end
+
+-- A flat shape in pieces short enough for bent ground.
+local function Bent(batch: Batch, ink: string, patch: Patch, points: { Vector2 }, high: number, tall: number)
+	local low = points[1].X
+	local top = low
+	for _, point in points do
+		low = math.min(low, point.X)
+		top = math.max(top, point.X)
+	end
+	local pieces = math.max(1, math.ceil((top - low) / patch.Step))
+	if pieces == 1 then
+		Paint(batch, ink, patch, points, high, tall)
+		return
+	end
+	for piece = 0, pieces - 1 do
+		local from, to = low + (top - low) * piece / pieces, low + (top - low) * (piece + 1) / pieces
+		local part = Cut(Cut(points, Vector2.xAxis, to), -Vector2.xAxis, -from)
+		if #part > 2 then
+			Paint(batch, ink, patch, part, high, tall)
+		end
+	end
+end
+
+-- Takes the gentle corners of a line down to half their turn, so that an O is round and an E stays square.
+local function Rounded(line: Stroke, closed: boolean): Stroke
+	local count = if closed then #line - 1 else #line
+	local round: Stroke = {}
+	for index = 1, count do
+		local here = line[index]
+		local before = if index > 1 then line[index - 1] elseif closed then line[count] else nil
+		local after = if index < count then line[index + 1] elseif closed then line[1] else nil
+		if before == nil or after == nil or (here - before).Unit:Dot((after - here).Unit) < 0.6 then
+			table.insert(round, here)
+			continue
+		end
+		local back, on = before - here, after - here
+		table.insert(round, here + back.Unit * math.min(0.35, back.Magnitude * 0.4))
+		table.insert(round, here + on.Unit * math.min(0.35, on.Magnitude * 0.4))
+	end
+	if closed then
+		table.insert(round, round[1])
+	end
+	return round
+end
+
+-- The solid shape of a line `wide` across: one piece for each step of it, joined without a gap or a
+-- bump. Loose ends are square, and a point such as that of a V runs on until `low` and `high` cut it flat.
+local function Solid(line: Stroke, wide: number, low: Vector2, high: Vector2): { { Vector2 } }
+	local half, count = wide / 2, #line
+	local closed = count > 2 and (line[1] - line[count]).Magnitude < 1e-6
+	local lefts: { Vector2 }, rights: { Vector2 } = {}, {}
+	for index = 1, count do
+		local here = line[index]
+		local before = if index > 1 then line[index - 1] elseif closed then line[count - 1] else nil
+		local after = if index < count then line[index + 1] elseif closed then line[2] else nil
+		if before ~= nil and after ~= nil then
+			local a, b = (here - before).Unit, (after - here).Unit
+			local middle = Vector2.new(-a.Y - b.Y, a.X + b.X).Unit
+			local reach = middle * half / math.max(middle:Dot(Vector2.new(-a.Y, a.X)), 0.2)
+			lefts[index], rights[index] = here + reach, here - reach
+			continue
+		end
+		local way = if after ~= nil then (after - here).Unit else (here - (before :: Vector2)).Unit
+		local out = if after ~= nil then -way else way
+		-- A slanted end that meets another stroke stops there; one at the rim runs on and is cut.
+		local slanted = math.abs(way.X) > 0.01 and math.abs(way.Y) > 0.01
+		local rim = here.Y - half < low.Y + 1e-3 or here.Y + half > high.Y - 1e-3 or here.X - half < low.X + 1e-3
+		local tip = here + out * (if not slanted then half elseif rim then wide * 1.5 else 0)
+		local side = Vector2.new(-way.Y, way.X) * half
+		lefts[index], rights[index] = tip + side, tip - side
+	end
+	local shapes: { { Vector2 } } = {}
+	for index = 1, count - 1 do
+		local shape = { rights[index], rights[index + 1], lefts[index + 1], lefts[index] }
+		shape = Cut(Cut(shape, Vector2.xAxis, high.X), -Vector2.xAxis, -low.X)
+		shape = Cut(Cut(shape, Vector2.yAxis, high.Y), -Vector2.yAxis, -low.Y)
+		if #shape > 2 then
+			table.insert(shapes, shape)
+		end
+	end
+	return shapes
+end
+
+-- The solid letters made so far, by letter and weight, on the grid of the strokes.
+local letters: { [string]: { { Vector2 } } } = {}
+local function Letter(letter: string, weight: number, round: boolean): { { Vector2 } }
+	local key = `{letter}{weight}{round}`
+	local ready = letters[key]
+	if ready ~= nil then
+		return ready
+	end
+	local glyph = glyphs[letter]
+	local wide = weight * 6
+	local low = Vector2.new(-wide / 2, -wide / 2)
+	local high = Vector2.new(glyph.Width + wide / 2, 6 + wide / 2)
+	local shapes: { { Vector2 } } = {}
+	for _, stroke in glyph.Strokes do
+		local closed = #stroke > 2 and stroke[1] == stroke[#stroke]
+		table.move(Solid(if round then Rounded(stroke, closed) else stroke, wide, low, high), 1, 32, #shapes + 1, shapes)
+	end
+	letters[key] = shapes
+	return shapes
 end
 
 export type TextOptions = {
@@ -143,7 +248,8 @@ export type TextOptions = {
 	Height: number?,
 	-- InkBlack, InkWhite, InkYellow, InkOrange or InkRed.
 	Ink: string?,
-	-- Stroke width as a share of the height, 0.13 unless said.
+	-- Stroke width as a share of the height, 0.19 unless said and never under 0.17: a thinner stroke
+	-- is less than a pixel of the film in most shots, and breaks up.
 	Weight: number?,
 	-- "Left" (the middle of the text otherwise) puts the start at u.
 	From: string?,
@@ -151,19 +257,32 @@ export type TextOptions = {
 	Lift: number?,
 }
 
--- Paints a text with its middle at (u, v). Answers its width. About 11 tris a letter.
+-- Paints a text with its middle at (u, v), in a plain solid type. Answers its width. About 13 tris
+-- a letter, and twice that from 4 cm up, where round letters are rounder.
 function Marks.Text(batch: Batch, patch: Patch, u: number, v: number, text: string, options: TextOptions?): number
 	local choice: TextOptions = options or {}
 	local height = choice.Height or 0.05
-	local strokes, width = Marks.Strokes(text, height)
+	local _, width = Marks.Strokes(text, height)
 	local start = if choice.From == "Left" then u else u - width / 2
-	local wide = height * (choice.Weight or 0.13)
+	-- The smallest texts are heavier, as on real labels.
+	local weight = math.max(choice.Weight or (if height < 0.03 then 0.21 else 0.19), 0.17)
 	local high = Lift(height) + (choice.Lift or 0)
-	for _, stroke in strokes do
-		for index = 1, #stroke - 1 do
-			local offset = Vector2.new(start, v - height / 2)
-			Line(batch, choice.Ink or "InkBlack", patch, stroke[index] + offset, stroke[index + 1] + offset, wide, high)
+	local grid = height / 6
+	local x = 0
+	for index = 1, #text do
+		local letter = string.upper(string.sub(text, index, index))
+		if glyphs[letter] == nil then
+			letter = " "
 		end
+		local corner = Vector2.new(start + x * grid, v - height / 2)
+		for _, shape in Letter(letter, weight, height >= 0.04 and batch.Detail >= 0.5) do
+			local points: { Vector2 } = {}
+			for at, point in shape do
+				points[at] = corner + point * grid
+			end
+			Bent(batch, choice.Ink or "InkBlack", patch, points, high, height)
+		end
+		x += glyphs[letter].Width + 1.9
 	end
 	return width
 end
@@ -173,7 +292,7 @@ function Marks.Band(batch: Batch, ink: string, patch: Patch, u0: number, v0: num
 	local pieces = math.max(1, math.ceil((u1 - u0) / patch.Step))
 	for piece = 0, pieces - 1 do
 		local a, b = u0 + (u1 - u0) * piece / pieces, u0 + (u1 - u0) * (piece + 1) / pieces
-		Paint(batch, ink, patch, { Vector2.new(a, v0), Vector2.new(b, v0), Vector2.new(b, v1), Vector2.new(a, v1) }, 0.0006 + (v1 - v0) * 0.001)
+		Paint(batch, ink, patch, { Vector2.new(a, v0), Vector2.new(b, v0), Vector2.new(b, v1), Vector2.new(a, v1) }, 0.0006 + (v1 - v0) * 0.001, v1 - v0)
 	end
 end
 
@@ -189,7 +308,7 @@ function Marks.Stripes(batch: Batch, ink: string, patch: Patch, u0: number, v0: 
 			Vector2.new(u + step * 0.5, v0),
 			Vector2.new(u + step * 0.5 + tall, v1),
 			Vector2.new(u + tall, v1),
-		}, Lift(tall))
+		}, Lift(tall), tall)
 	end
 end
 
@@ -198,12 +317,18 @@ function Marks.Warning(batch: Batch, ink: string, patch: Patch, u: number, v: nu
 	local a = Vector2.new(u - size * 0.56, v - size * 0.45)
 	local b = Vector2.new(u + size * 0.56, v - size * 0.45)
 	local c = Vector2.new(u, v + size * 0.5)
-	local wide, high = size * 0.09, Lift(size)
-	Line(batch, ink, patch, a, b, wide, high)
-	Line(batch, ink, patch, b, c, wide, high)
-	Line(batch, ink, patch, c, a, wide, high)
-	Line(batch, ink, patch, Vector2.new(u, v - size * 0.08), Vector2.new(u, v + size * 0.14), wide, high)
-	Line(batch, ink, patch, Vector2.new(u, v - size * 0.26), Vector2.new(u, v - size * 0.25), wide, high)
+	local wide, high = size * 0.11, Lift(size)
+	local far = Vector2.one * size
+	local lines: { Stroke } = {
+		{ a, b, c, a },
+		{ Vector2.new(u, v - size * 0.08), Vector2.new(u, v + size * 0.13) },
+		{ Vector2.new(u, v - size * 0.26), Vector2.new(u, v - size * 0.25) },
+	}
+	for _, line in lines do
+		for _, shape in Solid(line, wide, c - far * 2, c + far * 2) do
+			Bent(batch, ink, patch, shape, high, size)
+		end
+	end
 end
 
 -- An arrow `size` long round (u, v), pointing `degrees` left of +u. 3 tris.
@@ -216,8 +341,8 @@ function Marks.Arrow(batch: Batch, ink: string, patch: Patch, u: number, v: numb
 		)
 	end
 	local high = Lift(size)
-	Paint(batch, ink, patch, { turned(-0.5, -0.12), turned(0.05, -0.12), turned(0.05, 0.12), turned(-0.5, 0.12) }, high)
-	Paint(batch, ink, patch, { turned(0.05, -0.34), turned(0.5, 0), turned(0.05, 0.34) }, high)
+	Paint(batch, ink, patch, { turned(-0.5, -0.12), turned(0.05, -0.12), turned(0.05, 0.12), turned(-0.5, 0.12) }, high, size)
+	Paint(batch, ink, patch, { turned(0.05, -0.34), turned(0.5, 0), turned(0.05, 0.34) }, high, size)
 end
 
 -- A bar code from (u, v) to the right, `width` by `height`. 2 tris a bar, about 30 bars.
@@ -230,7 +355,7 @@ function Marks.Barcode(batch: Batch, ink: string, patch: Patch, u: number, v: nu
 			Vector2.new(u + at + wide, v),
 			Vector2.new(u + at + wide, v + height),
 			Vector2.new(u + at, v + height),
-		}, Lift(height) * 0.5)
+		}, Lift(height) * 0.5, height)
 		at += wide + unit * batch.Random:NextInteger(1, 3)
 	end
 end
