@@ -1,7 +1,10 @@
 // Portal producer depth, retirement, primary body selection, lighting profile and layer capture tests.
 #include "PortalImageRuntimeFixtures.hpp"
 
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/render/portal/PortalImageQueue.hpp>
+
+#include <numbers>
 
 TEST_SUITE_ID("engine.render.portalimageruntimeproducer")
 TEST_DEPENDS("engine.render.portalimageruntime")
@@ -385,6 +388,86 @@ static void CheckOpaqueLighting(render::test::FixtureDevice &fixture) {
 			}
 		}
 	}
+}
+
+// A decal of the captured world is in every kind of picture sent out of it.
+static void CheckDecals(render::test::FixtureDevice &fixture) {
+	RuntimeWorlds worlds;
+	scene::RegisterSceneClasses();
+	effects::RegisterEffectClasses();
+	ecs::Entity decal;
+	worlds.Universe.Enter(worlds.Destination, [&](ecs::Store &store) {
+		const auto workspace = scene::InstallServices(store);
+		scene::PartDesc desc;
+		desc.Frame.Position = {0, 0, -4};
+		desc.Size = {8, 8, .1f};
+		desc.Simulated = false;
+		const auto wall = scene::MakePart(store, desc);
+		REQUIRE(store.SetParent(wall, workspace));
+		store.GetMutable<scene::Visual>(wall)->Tint = {.4f, .4f, .4f};
+		store.SetResource(scene::Sun{{0, 0, 1}, {.5f, .5f, .5f}});
+		// An attachment looks along its part's -Z; turned about, it faces the eye.
+		decal = store.CreateInstance(ecs::Classes::Find(core::Name("ProjectedDecal")), "Mark");
+		REQUIRE(decal != ecs::NULL_ENTITY);
+		REQUIRE(store.SetParent(decal, wall));
+		store.GetMutable<scene::Attachment>(decal)->Frame =
+			core::CFrame::Angles(0.0f, std::numbers::pi_v<float>, 0.0f);
+		auto *look = store.GetMutable<effects::ProjectedDecal>(decal);
+		look->Size = {8, 8, 1};
+		look->Colour = {1, 0, 0};
+	});
+	PortalImageProducer producer(worlds.Universe, fixture.Render, worlds.Destination, worlds.Requests);
+	uint64_t sequence = 0;
+	for (const int captureMode : {0, 1, 2})
+		for (const bool enabled : {false, true}) {
+			CAPTURE(captureMode, enabled);
+			worlds.Universe.Enter(worlds.Destination, [&](ecs::Store &store) {
+				store.GetMutable<effects::ProjectedDecal>(decal)->Enabled = enabled;
+			});
+			worlds.Universe.Tick(.01f);
+			auto request = Request();
+			request.Key.RequestId = ++sequence;
+			request.Scope =
+				captureMode == 1 ? PortalImageScope::CompleteWorld : PortalImageScope::OpaqueLighting;
+			request.OrderedLayers = captureMode == 2;
+			request.Width = request.Height = 17;
+			request.PixelBudget = (request.OrderedLayers ? 4 : 1) * 17 * 17;
+			std::vector<std::byte> bytes;
+			std::string error;
+			REQUIRE(EncodePortalImageRequest(request, bytes, error));
+			REQUIRE(
+				worlds.Universe.SendPresentation(
+					worlds.Source, worlds.Replies, worlds.Requests, sequence, bytes
+				) == world::PresentationStatus::Ok
+			);
+			std::vector<world::PresentationMessage> replies;
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			while (replies.empty() && std::chrono::steady_clock::now() < deadline) {
+				producer.Pump(0, 0, START);
+				replies = worlds.Universe.TakePresentation(worlds.Replies);
+				if (replies.empty()) SDL_Delay(1);
+			}
+			REQUIRE(replies.size() == 1);
+			PortalImageReply reply;
+			if (request.OrderedLayers) {
+				PortalImageLayerSet layers;
+				REQUIRE(DecodePortalImageLayerSet(replies[0].Payload, layers, error));
+				reply = std::move(layers.Opaque);
+			} else {
+				REQUIRE(DecodePortalImageReply(replies[0].Payload, reply, error));
+			}
+			INFO(reply.Diagnostic);
+			REQUIRE(reply.Status == PortalImageStatus::Ok);
+			size_t red = 0;
+			core::ByteReader pixels(reply.Pixels);
+			while (!pixels.AtEnd()) {
+				const auto first = glm::unpackHalf2x16(pixels.ReadUInt32());
+				pixels.ReadUInt32();
+				red += first.x > .02f && first.x > 3.0f * first.y;
+			}
+			// Seen at a slant the wall's own gloss may whiten a corner.
+			CHECK((enabled ? red > 17 * 17 * 9 / 10 : red == 0));
+		}
 }
 
 // Portal producer captures ordered layers and refuses visible overflow.
@@ -871,6 +954,7 @@ TEST_CASE(
 	for (const bool copied : {false, true})
 		CheckPrimaryBodySelection(fixture, copied);
 	CheckOpaqueLighting(fixture);
+	CheckDecals(fixture);
 	// Mode 0 has no spatial layers; modes 6 and up add a top layer; 2, 3, 8 and 9 cut the red layer.
 	for (int layerMode = 0; layerMode < 10; ++layerMode)
 		CheckOrderedLayers(fixture, layerMode);

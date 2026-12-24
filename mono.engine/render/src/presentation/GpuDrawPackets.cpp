@@ -66,6 +66,9 @@ namespace engine::render {
 			case Kind::FragmentSamplers:
 				SDL_BindGPUFragmentSamplers(pass, a[0], SamplerBindings.data() + a[1], a[2]);
 				break;
+			case Kind::FragmentStorage:
+				SDL_BindGPUFragmentStorageBuffers(pass, a[0], StorageBindings.data() + a[1], a[2]);
+				break;
 			case Kind::VertexUniform:
 				SDL_PushGPUVertexUniformData(command, a[0], Uniforms.data() + a[1], a[2]);
 				break;
@@ -122,6 +125,15 @@ namespace engine::render {
 	}
 	void DrawEncoder::VertexStorage(uint32_t first, SDL_GPUBuffer *const *buffers, uint32_t count) {
 		if (!Packet) return SDL_BindGPUVertexStorageBuffers(Pass, first, buffers, count);
+		Storage(GpuDrawPacket::Kind::VertexStorage, first, buffers, count);
+	}
+	void DrawEncoder::FragmentStorage(uint32_t first, SDL_GPUBuffer *const *buffers, uint32_t count) {
+		if (!Packet) return SDL_BindGPUFragmentStorageBuffers(Pass, first, buffers, count);
+		Storage(GpuDrawPacket::Kind::FragmentStorage, first, buffers, count);
+	}
+	void DrawEncoder::Storage(
+		GpuDrawPacket::Kind stage, uint32_t first, SDL_GPUBuffer *const *buffers, uint32_t count
+	) {
 		CheckBindingRange(first, count, 8, Packet->StorageBindings.size());
 		const auto offset = static_cast<uint32_t>(Packet->StorageBindings.size());
 		for (uint32_t index = 0; index < count; ++index)
@@ -130,7 +142,7 @@ namespace engine::render {
 					Packet->Resources.Freeze(ATOMIC_GPU_RESOURCE_BUFFER, buffers[index])
 				)
 			);
-		Packet->Append({GpuDrawPacket::Kind::VertexStorage, {first, offset, count}});
+		Packet->Append({stage, {first, offset, count}});
 	}
 	void DrawEncoder::FragmentSamplers(
 		uint32_t first, const SDL_GPUTextureSamplerBinding *bindings, uint32_t count

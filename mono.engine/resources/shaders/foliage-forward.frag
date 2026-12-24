@@ -33,12 +33,12 @@ void main() {
 		GeometrySchlickGGX(lambert, roughness) / max(4.0 * facing * lambert, 1e-4);
 	vec3 diffuse = albedo * (1.0 - fresnel);
 	float passed = SurfaceTransmission(through > 0.0 ? 2.0 / 3.0 : 1.0, through, normal, toEye, toLight);
-	// Light through a leaf comes from its far side, so the shadow is asked there.
-	float shadow = ShadowFactor(passed > 0.0 && dot(normal, toLight) < 0.0 ? -normal : normal, toLight);
+	float shadow = ShadowFactor(normal, toLight);
 	shadow = min(shadow, 1.0 - inSurfacePosition.y);
 	vec3 direct = (diffuse * lambert + fresnel * specular + albedo * passed) * lighting.Direct.rgb;
-	vec3 ambient =
-		albedo * (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * max(normal.y, 0.0)) * inColour.a;
+	float sky = max(normal.y, 0.0) *
+		(through > 0.0 ? CrownSkyOnLeaf(inWorldPosition, inColour.a) : CrownSky(inWorldPosition));
+	vec3 ambient = albedo * (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * sky) * inColour.a;
 	vec3 lit = ambient + direct * shadow * WeatherShadowFactor(inWorldPosition) + diffuse * LocalLight(normal);
 	outColour = vec4(Encode(mix(lit, lighting.FogColour.rgb, FogFactor())), 1.0);
 }

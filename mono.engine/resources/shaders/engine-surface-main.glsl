@@ -38,7 +38,7 @@ vec3 Light(SurfaceOutput s, LightSample l) {
 
 vec3 ShadeAuthored(SurfaceOutput s) {
 	vec3 base = mix(vec3(0.04), s.Albedo, s.Metalness) * clamp(s.Specular, 0.0, 1.0);
-	float sky = max(s.Normal.y, 0.0);
+	float sky = max(s.Normal.y, 0.0) * CrownSky(inWorldPosition);
 	vec3 lit = mix(s.Albedo, base, s.Metalness) *
 			   (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * sky) * s.Occlusion + s.Emissive;
 	LightSample sun;

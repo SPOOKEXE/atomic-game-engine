@@ -261,6 +261,8 @@ namespace engine::render {
 		// xy: where the fog starts and ends. zw: `LensMiddle`.
 		glm::vec4 Fog{};
 		glm::vec4 Shadow{};
+		// `CrownMap::Window`.
+		glm::vec4 Crowns{};
 
 		// The local participating media selected from the scene. Each entry is
 		// seven vec4 values so the CPU and GLSL layouts remain explicit and the
@@ -299,7 +301,7 @@ namespace engine::render {
 	float FarthestDepth(const glm::mat4 &viewProjection);
 
 	// The sky and weather fallback pass block: `ClipToEye`, `ClipToScene`, the
-	// PbrUniforms members from Planes through Shadow, then the resolved StarsEffect.
+	// PbrUniforms members from Planes through Crowns, then the resolved StarsEffect.
 	//
 	// The two matrices differ only for a view with parallel rays. Its scene has no
 	// vanishing point, and its sky is seen through the camera's field of view.
@@ -317,6 +319,7 @@ namespace engine::render {
 		glm::vec4 FogColour{};
 		glm::vec4 Fog{};
 		glm::vec4 Shadow{};
+		glm::vec4 Crowns{};
 
 		// x: density, y: radius in screen pixels, z: brightness, w: seed bits.
 		glm::vec4 StarShape{};
@@ -326,7 +329,7 @@ namespace engine::render {
 		glm::vec4 StarMotion{};
 	};
 	static_assert(offsetof(SkyUniforms, StarShape) == offsetof(PbrUniforms, Volumes));
-	static_assert(offsetof(SkyUniforms, Shadow) == offsetof(PbrUniforms, Shadow));
+	static_assert(offsetof(SkyUniforms, Crowns) == offsetof(PbrUniforms, Crowns));
 
 	// The sky pass uniforms for one view: `pass` supplies the shared members and
 	// `stars` the star field. A disabled field leaves StarMotion.w at zero, and

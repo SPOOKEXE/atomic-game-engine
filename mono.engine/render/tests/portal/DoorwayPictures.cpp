@@ -6,6 +6,7 @@
 #include "portal/DoorwayImage.hpp"
 #include "portal/WormholeLens.hpp"
 
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/portal/DoorwayPictures.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
@@ -180,6 +181,7 @@ namespace {
 		DoorwayPictures Doors;
 		std::array<std::vector<scene::DrawInstance>, 2> Rows;
 		std::array<std::vector<scene::WormholeState>, 2> Pairs;
+		std::array<effects::DecalFrame, 2> Paint;
 		View Display;
 		SceneTarget Target;
 		size_t Drawn = 0;
@@ -226,6 +228,7 @@ namespace {
 				view.World = 9100 + world;
 				view.WorldName = world == 0 ? ONE : TWO;
 				view.Instances = Rows[world];
+				view.Decals = &Paint[world];
 				Light(view, world);
 				return DoorwayPictures::Bound{true, nullptr, 0.0};
 			});
@@ -234,6 +237,7 @@ namespace {
 		std::vector<glm::vec4> Shown(const core::CFrame &eye) {
 			Display.CameraFrame = eye;
 			Display.Instances = Rows[0];
+			Display.Decals = &Paint[0];
 			Display.DoorwayPictures = Doors.In(ONE);
 			Light(Display, 0);
 			OverlayImage overlay;
@@ -249,6 +253,7 @@ namespace {
 			view.CameraFrame = eye;
 			view.Projection = projection;
 			view.Instances = Rows[world];
+			view.Decals = &Paint[world];
 			view.DoorwayPictures = {};
 			Light(view, world, false);
 			OverlayImage overlay;
@@ -402,6 +407,92 @@ TEST_CASE("doorways inside a picture show pictures, round a loop", "[render][gpu
 	CHECK(reds >= 3);
 	CHECK(blues >= 2);
 	CHECK(DefectsOf(settled).Garbage == 0);
+}
+
+TEST_CASE(
+	"a doorway shows the far world's decals, and no decal reaches through it",
+	"[render][gpu][wormhole][doorway][decal][.]"
+) {
+	WormholeDevice device;
+	Rooms rooms(device, 320, 192);
+	// Both doors stand at the same place of their worlds, so a decal's box covers the
+	// same metres on either side and only the opening keeps it out.
+	const core::CFrame door = At(0, 3, 0);
+	rooms.Pairs[0] = {Door(1, door, TWO, door)};
+	rooms.Pairs[1] = {Door(2, door, ONE, door)};
+	const auto floor = [&](uint64_t id) {
+		return Block(device.Box, id, {0, -0.1f, 0}, {30, 0.1f, 30}, {0.4f, 0.4f, 0.4f});
+	};
+	rooms.Rows[0] = {floor(1)};
+	rooms.Rows[1] = {floor(2), Block(device.Box, 3, {0, 3, -8}, {10, 3, 0.2f}, {0.4f, 0.4f, 0.4f})};
+	const core::CFrame eye = core::CFrame::LookAt({0, 3, 7}, {0, 2.4f, 0});
+	const auto red = [](const glm::vec4 &p) { return p.r > 0.05f && p.r > 3.0f * p.g; };
+
+	const auto mark = [](const core::CFrame &frame, const core::Vector3 &half) {
+		effects::DecalFrame paint;
+		paint.Revision = 1;
+		effects::DecalInstance &row = paint.Instances.emplace_back();
+		row.Id = 1;
+		row.Frame = frame;
+		row.HalfExtent = half;
+		row.Colour = {1, 0, 0};
+		row.Emission = {0, 0, 0};
+		row.DepthFade = 0;
+		return paint;
+	};
+	// One lies on the floor from five metres before the door to five behind it. The
+	// other hangs upright and is as deep, so the pane of the door is inside it too.
+	const effects::DecalFrame lying =
+		mark(core::CFrame::LookAt({0, 0, 0}, {0, 1, 0}, {0, 0, -1}), {1.5f, 5.0f, 0.5f});
+	const effects::DecalFrame upright =
+		mark(core::CFrame::LookAt({0, 3, 0}, {0, 3, 1}, {0, 1, 0}), {1.5f, 2.0f, 5.0f});
+	const effects::DecalFrame onWall =
+		mark(core::CFrame::LookAt({0, 3, -7.8f}, {0, 3, 0}, {0, 1, 0}), {1, 1, 0.5f});
+	const effects::DecalFrame none;
+
+	struct Seen {
+		size_t Before = 0, Behind = 0;
+	};
+	// Red pixels of the near floor and of what the opening shows. Its lower edge is half
+	// a metre up, so the floor before the door lies under it.
+	const auto look = [&](const effects::DecalFrame &near, const effects::DecalFrame &far) {
+		rooms.Paint = {near, far};
+		const auto pixels = rooms.Frame(eye);
+		REQUIRE(rooms.Drawn == 1);
+		CHECK(DefectsOf(pixels).Garbage == 0);
+		const glm::mat4 projection = Lens(rooms.Display.Camera, 320.0f / 192.0f);
+		const glm::mat4 seen = scene::ResolveSurfaceCamera(eye, projection).ViewProjection;
+		const auto edge = [&](float x, float y) {
+			const glm::vec4 at = seen * glm::vec4(x, y, 0, 1);
+			return glm::vec2((0.5f + 0.5f * at.x / at.w) * 320.0f, (0.5f - 0.5f * at.y / at.w) * 192.0f);
+		};
+		const glm::vec2 low = edge(-2.0f, 5.5f), high = edge(2.0f, 0.5f);
+		Seen counted;
+		for (size_t index = 0; index < pixels.size(); ++index) {
+			const float x = float(index % 320) + 0.5f, y = float(index / 320) + 0.5f;
+			const bool inside = x > low.x && x < high.x && y > low.y && y < high.y;
+			(inside ? counted.Behind : counted.Before) += red(pixels[index]);
+		}
+		return counted;
+	};
+
+	const Seen bare = look(none, none);
+	CHECK(bare.Before == 0);
+	CHECK(bare.Behind == 0);
+	const Seen wall = look(none, onWall);
+	CHECK(wall.Before == 0);
+	CHECK(wall.Behind > 100);
+	const Seen near = look(lying, none);
+	CHECK(near.Before > 100);
+	CHECK(near.Behind == 0);
+	const Seen far = look(none, lying);
+	CHECK(far.Before == 0);
+	CHECK(far.Behind > 100);
+	const Seen pane = look(upright, none);
+	CHECK(pane.Before == 0);
+	CHECK(pane.Behind == 0);
+	std::cout << "doorway decals: wall " << wall.Behind << ", near floor " << near.Before << ", far floor "
+			  << far.Behind << " red pixels\n";
 }
 
 TEST_CASE("the edge of a world held in part fades into its sky", "[render][gpu][wormhole][doorway][.]") {

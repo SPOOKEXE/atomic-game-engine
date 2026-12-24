@@ -3,15 +3,19 @@
 #include "../RenderFixture.hpp"
 
 #include <engine/assets/Texture.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/resources/EditableImages.hpp>
 #include <engine/render/resources/TextureStreaming.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/content/TileSets.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
+#include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <string>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.editableimages")
@@ -188,4 +192,87 @@ TEST_CASE("compact image policies report unsupported storage before upload", "[r
 		engine::render::EditableImagePackingSupportOf(image) ==
 		engine::render::EditableImagePackingSupport::NativeRGBA8
 	);
+}
+
+TEST_CASE(
+	"an image leaves the device with its entity, unless something names it", "[render][gpu][editable-owner]"
+) {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	ecs::Store store("editable.gone");
+	const core::Name owner("editable:gone");
+	EditableImage image;
+	image.Width = image.Height = 4;
+	image.Pixels.assign(64, 90);
+	const auto made = [&] {
+		const ecs::Entity entity = store.CreateInstance(scene::EditableImageClass(), "image");
+		store.Set(entity, image);
+		return entity;
+	};
+	const auto name = [&](ecs::Entity entity) { return scene::EditableImageContentName(store, entity); };
+	const auto there = [&](core::Name content) {
+		return fixture.Render.TextureHandle(content, owner) != nullptr;
+	};
+	render::EditableImageUploader uploader;
+	const auto refresh = [&](uint32_t times) {
+		for (uint32_t time = 0; time < times; ++time)
+			(void)uploader.Refresh(store, fixture.Render, owner);
+	};
+	constexpr uint32_t LONG = render::EditableImageUploader::NAMES_EVERY + 2;
+
+	const ecs::Entity plain = made(), worn = made(), layer = made(), taken = made(), kept = made();
+	// Nobody shows it and a script still has it: it has no parent, and it is not gone.
+	store.SetParent(kept, ecs::NULL_ENTITY);
+	const core::Name plainName = name(plain), wornName = name(worn), layerName = name(layer),
+					 takenName = name(taken), keptName = name(kept);
+	const ecs::Entity look = store.CreateInstance(ecs::Classes::Find(core::Name("Material")), "look");
+	const auto wear = [&](const char *slot, core::Name content) {
+		return store.SetProperty(look, core::Name(slot), &content, sizeof(content));
+	};
+	const ecs::Entity graph = store.CreateInstance(scene::ImageGraphClass(), "graph");
+	REQUIRE(wear("ColorMap", wornName));
+	const core::Name layers(scene::ComposeLayerSet(std::vector{keptName, layerName}));
+	REQUIRE(layers.IsValid());
+	REQUIRE(wear("MaterialTexture0", layers));
+	scene::ImageGraphInput input;
+	input.Name = core::Name("picture");
+	input.Kind = scene::ImageGraphInputKind::String;
+	input.String = std::string(takenName.Text());
+	REQUIRE(scene::SetImageGraphInput(store, graph, input));
+	refresh(LONG);
+	CHECK(there(plainName));
+	for (const ecs::Entity entity : {plain, worn, layer, taken})
+		store.DestroyInstance(entity);
+	// A frame's view may be collected before its images are sent, so not at once.
+	refresh(1);
+	CHECK(there(plainName));
+	refresh(1);
+	CHECK_FALSE(there(plainName));
+	refresh(LONG);
+	for (const core::Name content : {wornName, layerName, takenName, keptName})
+		CHECK(there(content));
+	REQUIRE(wear("ColorMap", core::Name()));
+	REQUIRE(wear("MaterialTexture0", core::Name()));
+	REQUIRE(scene::ResetImageGraphInput(store, graph, input.Name));
+	refresh(LONG);
+	for (const core::Name content : {wornName, layerName, takenName})
+		CHECK_FALSE(there(content));
+	CHECK(there(keptName));
+
+	// One new image a frame, as a film would be shown: they do not pile up.
+	std::vector<core::Name> shown;
+	ecs::Entity last = made();
+	for (uint32_t frame = 0; frame < 4 * LONG; ++frame) {
+		refresh(1);
+		shown.push_back(name(last));
+		store.DestroyInstance(last);
+		last = made();
+	}
+	size_t resident = 0;
+	for (const core::Name content : shown)
+		resident += there(content);
+	INFO(resident << " of " << shown.size() << " images are still on the device");
+	CHECK(resident <= LONG);
 }

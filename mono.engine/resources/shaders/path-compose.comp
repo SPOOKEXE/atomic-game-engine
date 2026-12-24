@@ -87,11 +87,9 @@ void main() {
 	vec3 seen = texelFetch(sunLight, pixel, 0).rgb;
 	float plants = PlantsMapped(depth, values.Shadow.wz);
 	if (plants > 0.0) {
-		// Light through a leaf comes from its far side, so the shadow is asked there.
-		vec3 facing = dot(normal, values.ToSun.xyz) < 0.0 ? -normal : normal;
 		vec4 near = values.LightViewProjection * vec4(world, 1.0);
-		float mapped = DirectionalShadowVisibility(shadowImage, values.LightViewProjection, values.Shadow, world, facing, values.ToSun.xyz);
-		mapped = SunCascade(mapped, near.xyz / max(near.w, 1e-6), world, 1.0 - dot(facing, values.ToSun.xyz));
+		float mapped = DirectionalShadowVisibility(shadowImage, values.LightViewProjection, values.Shadow, world, normal);
+		mapped = SunCascade(mapped, near.xyz / max(near.w, 1e-6), world, normal);
 		seen = min(seen, vec3(mix(1.0, mapped, plants)));
 	}
 	// What shows plants shows a crown too coarsely to shade itself.

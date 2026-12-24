@@ -152,7 +152,8 @@ What rays meet is thinned by how large it looks from the camera:
 - each batch of foliage is a box of haze, as thick as its crowns on average, over a thinner
   one in the colour of its stems. A leaf in it is hidden by its own plant as much as the
   mesh hides itself, and lets light through as its species does. Within 512 metres plants'
-  shadows come from the sun's maps, leaf by leaf
+  shadows come from the sun's maps, leaf by leaf in the near one and from
+  [impostors](IMPOSTORS.md#shade-alone) where a map is coarse
 - a camera with parallel rays sees everything at one size, so there all of this goes by
   how much its picture holds
 - where rays see the sun, the sun's middle and far maps hold plants alone. Glass,

@@ -27,7 +27,7 @@ namespace engine::render {
 		struct TerrainLightUniforms {
 			glm::mat4 Sun{1.0f};
 			glm::vec4 Direction{0.0f}, Direct{0.0f}, Ambient{0.0f}, OutdoorAmbient{0.0f}, FogColour{0.0f},
-				Eye{0.0f}, Fog{0.0f};
+				Eye{0.0f}, Fog{0.0f}, Origin{0.0f};
 		};
 
 		// `Maps` of `terrain-layer.frag`.
@@ -238,7 +238,7 @@ namespace engine::render {
 		Fragment = state.LoadShader("terrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 2);
 		ShadowVertex = state.LoadShader("terrain-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
 		ShadowFragment = state.LoadShader("terrain-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
-		PictureFragment = state.LoadShader("terrain-forward.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3);
+		PictureFragment = state.LoadShader("terrain-forward.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3, 1);
 		MaskFragment = state.LoadShader("terrain-mask.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
 		Whole = state.LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
 		LayerFragment =
@@ -799,7 +799,7 @@ namespace engine::render {
 		const glm::mat4 &lightViewProjection,
 		TargetFormats formats
 	) {
-		if (!DrawsPicture(picture) || !Draws(TerrainEye::Camera)) return 0;
+		if (!DrawsPicture(picture)) return 0;
 		state.Graphics.Bind(pass, Picture, formats);
 		const SDL_GPUTextureSamplerBinding maps[]{sun, {Maps[0], Tiled}, {Maps[1], Tiled}};
 		SDL_BindGPUFragmentSamplers(pass, 0, maps, uint32_t(std::size(maps)));
@@ -814,6 +814,9 @@ namespace engine::render {
 		light.FogColour = lighting.FogColour;
 		light.Eye = glm::vec4(glm::vec3(lighting.Eye) - Eye, 0.0f);
 		light.Fog = {lighting.Fog.x, lighting.Fog.y, lighting.Flags.y, 0.0f};
+		light.Origin = glm::vec4(glm::vec3(Eye), 0.0f);
+		SDL_GPUBuffer *const crowns = state.CrownRowsBound();
+		SDL_BindGPUFragmentStorageBuffers(pass, 0, &crowns, 1);
 		SDL_PushGPUFragmentUniformData(command, 2, &light, sizeof(light));
 		return DrawCalls(command, pass, Inner, picture, Inner.Views[picture]);
 	}

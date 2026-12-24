@@ -25,6 +25,9 @@ layout(set = 2, binding = 10) uniform sampler2D rayBounceImage;
 layout(set = 2, binding = 11) uniform sampler2D rayReflectionImage;
 #include "environment-brdf.glsl"
 #include "plant-shadow.glsl"
+#else
+// The crowns from above. Rays find the light of the sky themselves.
+layout(set = 2, binding = 9) uniform sampler2D crownImage;
 #endif
 
 #define PORTAL_BEAM_SAMPLER_BINDING 7
@@ -47,8 +50,16 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 Fog;
 	// x: shadow map present. y: one shadow texel. w: how far off it shows plants, or 0.
 	vec4 Shadow;
+	// The window of `CrownSky`. z: 0 when no crown shades this view.
+	vec4 Crowns;
 }
 pass;
+
+#ifndef RAY_LIGHTING
+#define CROWN_IMAGE crownImage
+#define CROWN_WINDOW pass.Crowns
+#include "crown-sky.glsl"
+#endif
 
 layout(set = 3, binding = 1) uniform Lights {
 	vec4 Position[MAX_LIGHTS];
@@ -82,15 +93,15 @@ vec3 WorldAt(vec2 uv, float distance) {
 
 #include "directional-shadow.glsl"
 
-float ShadowFactor(vec3 world, vec3 normal, vec3 toLight) {
+float ShadowFactor(vec3 world, vec3 normal) {
     float nearVisibility =
-        DirectionalShadowVisibility(shadowImage, pass.LightViewProjection, pass.Shadow, world, normal, toLight);
+        DirectionalShadowVisibility(shadowImage, pass.LightViewProjection, pass.Shadow, world, normal);
     if (pass.Shadow.x < 0.5) {
         return nearVisibility;
     }
     vec4 lightPosition = pass.LightViewProjection * vec4(world, 1.0);
     vec3 nearProjected = lightPosition.xyz / max(lightPosition.w, 1e-6);
-    return SunCascade(nearVisibility, nearProjected, world, 1.0 - max(dot(normal, toLight), 0.0));
+    return SunCascade(nearVisibility, nearProjected, world, normal);
 }
 
 vec3 LocalLight(vec3 world, vec3 normal, vec3 albedo) {
@@ -156,19 +167,21 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	vec3 specular =
 		distribution * geometry * fresnel / max(4.0 * max(dot(normal, viewDirection), 0.0) * lambert, 1e-4);
 	vec3 diffuse = albedo.rgb * (1.0 - fresnel) * (1.0 - metalness);
+	vec3 outdoor = pass.OutdoorAmbient.rgb;
+#ifndef RAY_LIGHTING
+	outdoor *= SurfaceLetsThrough(packed.a) ? CrownSkyOnLeaf(world, material.b) : CrownSky(world);
+#endif
 	vec3 ambient = AmbientRadiance(albedo.rgb, metalness, normal, pass.Ambient.rgb,
-		pass.OutdoorAmbient.rgb, occlusion);
+		outdoor, occlusion);
 	vec3 unshadowedDirect = (diffuse * lambert + specular) * pass.Direct.rgb;
-	// Light through a leaf comes from its far side, so the shadow is asked there.
+	// Light through a leaf comes from its far side.
 	float through = SurfaceTransmission(packed.a, material.g, normal, viewDirection, toLight);
 	unshadowedDirect += albedo.rgb * through * pass.Direct.rgb;
 	// Kilometres off the place may lie metres under the surface it is on, which would shade
 	// itself. So the shadow is asked as much nearer to the sun as that can be.
 	float buried = DepthSlack(pass.InverseViewProjection, pass.Planes.w, inUv, depth) *
 		max(abs(dot(normal, viewDirection)), 0.1) / max(abs(dot(normal, toLight)), 0.1);
-	float shadowVisibility = ShadowFactor(
-		world + toLight * buried, through > 0.0 && dot(normal, toLight) < 0.0 ? -normal : normal, toLight
-	);
+	float shadowVisibility = ShadowFactor(world + toLight * buried, normal);
 #ifdef RAY_LIGHTING
 	ivec2 rayTexel = ivec2(gl_FragCoord.xy);
 	vec4 seen = texelFetch(rayVisibilityImage, rayTexel, 0);

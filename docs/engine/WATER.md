@@ -35,7 +35,10 @@ Water moves in a running world. In a place that is being edited it is drawn, sta
 
 - `Calm` has none.
 - `Swell` is one swell of `WaveHeight` and `WaveLength`, spread over `WaveCount` waves within `WaveSpread` degrees of
-  `WaveDirection`. The height is the mean of the highest third, from trough to crest.
+  `WaveDirection`. The longest wave runs that way exactly, and the rest fan out evenly on both sides of it. With the
+  default of 45 a crest is about twice as long as the gap to the next. 20 gives long straight rows, as of a swell from
+  far off, and 0 gives rows without an end. The height is the mean of the highest third, from trough to crest, and the
+  spread does not change it.
 - `WindSea` is sized by the wind of the world's `WeatherCompute`, times `WindInfluence`, over `Fetch` kilometres of open
   water. Without weather it reads `WindSpeed`. `WaveLength` is the longest wave it can hold. Every one of its waves runs
   with the wind, and the sea turns with it without a jump. Wind of 14 m/s over 20 km with a `WaveLength` of 40 raises

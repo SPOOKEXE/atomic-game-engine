@@ -297,6 +297,9 @@ namespace engine::render {
 			if (directional && index == 6)
 				bindings[index].sampler = State->ShadowSampler ? State->ShadowSampler : Live.Sampler;
 		}
+		// The response has the crowns after its images.
+		const size_t samplerCount = inputCount + (response ? 1 : 0);
+		if (response) bindings[inputCount] = CrownBinding();
 		const auto output = [&](const char *port) {
 			const auto found = std::find(node->WritePorts.begin(), node->WritePorts.end(), core::Name(port));
 			return found == node->WritePorts.end()
@@ -359,7 +362,7 @@ namespace engine::render {
 				: merge		  ? "ambient-merge.frag"
 				: directional ? "ambient-directional-correct.frag"
 							  : "ambient-correct.frag",
-				static_cast<uint32_t>(inputCount),
+				static_cast<uint32_t>(samplerCount),
 				response || merge || directional ? 1 : 0,
 				std::span(formats).first(merge ? 2 : 1)
 			))
@@ -398,7 +401,7 @@ namespace engine::render {
 			SDL_PushGPUFragmentUniformData(Live.Command, 0, &parameters, sizeof(parameters));
 		}
 		State->Graphics.Bind(pass, pipeline, PackTargetFormats(std::span(formats).first(merge ? 2 : 1)));
-		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(inputCount));
+		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(samplerCount));
 		const SDL_GPUViewport viewport{0, 0, float(first.Width), float(first.Height), 0, 1};
 		const SDL_Rect scissor{0, 0, int(first.Width), int(first.Height)};
 		SDL_SetGPUViewport(pass, &viewport);
@@ -904,7 +907,7 @@ namespace engine::render {
 		// expression`. `tuple_size_v` asks the type and never mentions the
 		// object at all.
 		constexpr size_t SPILL_BINDINGS =
-			std::tuple_size_v<std::remove_cvref_t<decltype(Prepared.LightingBindings)>> + 2;
+			std::tuple_size_v<std::remove_cvref_t<decltype(Prepared.LightingBindings)>> + 3;
 		std::array<SDL_GPUTextureSamplerBinding, SPILL_BINDINGS> spillBindings{};
 		std::copy(Prepared.LightingBindings.begin(), Prepared.LightingBindings.end(), spillBindings.begin());
 
@@ -916,6 +919,7 @@ namespace engine::render {
 		const auto *node = Prepared.Pipeline->Graph.Find(context.Node);
 		if (!node) return false;
 		spillBindings[8] = {State->FallbackTexture, sampler};
+		spillBindings[9] = CrownBinding();
 		const auto cloudShadowPort =
 			std::find(node->ReadPorts.begin(), node->ReadPorts.end(), core::Name("weather-shadow"));
 		const auto cloudGeneration = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
@@ -1149,7 +1153,7 @@ namespace engine::render {
 					pipeline,
 					directionalRequested ? "deferred-lighting-directional.frag"
 										 : "deferred-lighting-baseline.frag",
-					9,
+					10,
 					4,
 					std::span(formats).first(directionalRequested ? 3 : 2)
 				))
@@ -1355,8 +1359,9 @@ namespace engine::render {
 			ReadPort(context, core::Name("ray-reflections")),
 		};
 		if (std::ranges::all_of(traced, &Impl::NamedTexture::IsValid)) {
-			std::array<SDL_GPUTextureSamplerBinding, SPILL_BINDINGS + std::size(traced)> bindings{};
-			const auto rays = std::ranges::copy(spillBindings, bindings.begin()).out;
+			// They take the place of the crowns.
+			std::array<SDL_GPUTextureSamplerBinding, SPILL_BINDINGS - 1 + std::size(traced)> bindings{};
+			const auto rays = std::copy_n(spillBindings.begin(), SPILL_BINDINGS - 1, bindings.begin());
 			std::ranges::transform(traced, rays, [sampler](const Impl::NamedTexture &image) {
 				return SDL_GPUTextureSamplerBinding{image.Texture, sampler};
 			});
@@ -2219,6 +2224,7 @@ namespace engine::render {
 			.FogColour = pass.FogColour,
 			.Fog = pass.Fog,
 			.Shadow = pass.Shadow,
+			.Crowns = pass.Crowns,
 		};
 		if (!stars.Enabled) return sky;
 		sky.StarShape = {stars.Density, stars.Size, stars.Brightness, std::bit_cast<float>(stars.Seed)};
