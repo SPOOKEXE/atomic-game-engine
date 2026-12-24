@@ -573,7 +573,9 @@ vec4 Pass(PassInput i) {
 	// Glass, smoke and dust were drawn before this. What they added stays over the planet.
 	vec3 over = max(before.rgb - Backdrop(ray), vec3(0.0));
 	// The engine's sky has a sun of its own, never smaller than this and drawn in coarse steps.
-	colour += over * smoothstep(0.052, 0.066, fromSun);
+	// At night it is parked straight below.
+	float fromDisc = look > 0.5 && look < 1.5 ? acos(clamp(-dot(ray, up), -1.0, 1.0)) : fromSun;
+	colour += over * smoothstep(0.052, 0.066, fromDisc);
 	// Half a step of the screen's 256, or the dark air shows as rings.
 	float grain = Unit2(Cell(ivec2(gl_FragCoord.xy), 250u)).x - 0.5;
 	colour = max(colour + 0.012 * grain * pow(max(colour, vec3(1e-5)), vec3(0.55)), vec3(0.0));
