@@ -280,6 +280,8 @@ local function dress(shot: number, hull: Hull.Lamps, room: Shop.Shop)
 	behind.Color = if shot == 13 then Color3.fromRGB(255, 222, 186) else Color3.fromRGB(190, 205, 215)
 	-- Shot 12 lives by the work lamp on the hands, shot 13 looks past it at the arm.
 	room.Lights[1].Brightness = if shot == 13 then 3.2 else 2.2
+	-- The lamp of the wall behind, which the end wall mirrors into the lens of shot 13.
+	room.Lights[2].Brightness = if shot == 13 then 0.4 else 1.3
 	for _, part in hull.Near do
 		part.Visible = shot == 11
 	end

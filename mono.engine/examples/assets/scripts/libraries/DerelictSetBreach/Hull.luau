@@ -460,22 +460,23 @@ end
 
 -- A caged lamp that lies at the foot of the wall: a dark trough with a tube in it, open to the
 -- room behind five bars. The tube is a part of its own surface, so all lamps are one draw.
-local function footLamp(batch: Batch, place: CFrame, burns: boolean)
+local function footLamp(batch: Batch, place: CFrame, burns: boolean, dull: boolean?)
+	local dish, bare = if dull then "Rubber" else "Aluminium", if dull then "Rubber" else "Metal"
 	Kit.Piece(batch)
 	Shape.Box(batch, "Black", place * at(0.0, 0.025, 0), v(0.18, 0.05, 0.42), 0.01)
 	Shape.Box(batch, "Black", place * at(-0.07, 0.12, 0), v(0.03, 0.2, 0.42), 0.008)
-	Shape.Box(batch, "Metal", place * at(-0.02, 0.215, 0) * turned(0, 0, -0.25), v(0.15, 0.014, 0.42), 0.004)
+	Shape.Box(batch, bare, place * at(-0.02, 0.215, 0) * turned(0, 0, -0.25), v(0.15, 0.014, 0.42), 0.004)
 	-- The dish behind the tube, and the two caps that hold it.
-	Shape.Box(batch, "Aluminium", place * at(-0.045, 0.12, 0) * turned(0, 0, 0.18), v(0.01, 0.13, 0.36), 0.003)
+	Shape.Box(batch, dish, place * at(-0.045, 0.12, 0) * turned(0, 0, 0.18), v(0.01, 0.13, 0.36), 0.003)
 	for side = -1, 1, 2 do
 		Shape.Box(batch, "Black", place * at(0, 0.115, side * 0.185), v(0.09, 0.15, 0.03), 0.006)
 	end
 	Shape.Pipe(batch, if burns then "LampAmber" else "Black", { (place * at(0.0, 0.118, -0.165)).Position, (place * at(0.0, 0.118, 0.165)).Position }, 0.02, { Sides = 10 })
 	for step = -2, 2 do
 		local z = step * 0.07
-		Shape.Pipe(batch, "Metal", { (place * at(0.045, 0.2, z)).Position, (place * at(0.085, 0.045, z)).Position }, 0.0065, { Sides = 6 })
+		Shape.Pipe(batch, bare, { (place * at(0.045, 0.2, z)).Position, (place * at(0.085, 0.045, z)).Position }, 0.0065, { Sides = 6 })
 	end
-	Shape.Pipe(batch, "Metal", { (place * at(0.068, 0.12, -0.19)).Position, (place * at(0.068, 0.12, 0.19)).Position }, 0.0065, { Sides = 6 })
+	Shape.Pipe(batch, bare, { (place * at(0.068, 0.12, -0.19)).Position, (place * at(0.068, 0.12, 0.19)).Position }, 0.0065, { Sides = 6 })
 end
 
 -- Painted plates with slots or rows of holes in them. The holes are paint: they are seen from
@@ -957,11 +958,12 @@ local function lobby(batch: Batch)
 	for index = 0, 2 do
 		Shape.Box(batch, "LampOff", at(1.6 + index * 1.4, 3.9, FAR + 0.7), v(0.9, 0.05, 0.12), 0.02)
 	end
-	-- A sooty plate behind the lamp beside the door: on the bare metal its light would stand as a
-	-- white ball, mirrored straight into the lens of shot 10.
+	-- A sooty plate behind the lamp beside the door: the bare metal would mirror its light straight
+	-- into the lens of shot 10.
 	Shape.Box(batch, "Burnt", at(-1.05, 0.8, FAR + 0.12), v(0.95, 1.6, 0.06), 0.01)
 	for _, x in LOBBY_LAMPS do
-		footLamp(batch, at(x, 0, back + 0.25) * turned(0, -math.pi / 2, 0), true)
+		-- These two look into the lens, and a bright dish would mirror their own light into it.
+		footLamp(batch, at(x, 0, back + 0.25) * turned(0, -math.pi / 2, 0), true, true)
 	end
 	Shape.Box(batch, "DiamondPlate", at(AXIS.X, -0.03, FAR + 1.6), v(7.2, 0.05, 3.2), 0.01)
 end
@@ -1079,8 +1081,9 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	for index, x in LOBBY_LAMPS do
 		lamp(if index == 1 then nil else 10, v(x, 0.4, FAR + 1.3), Color3.fromRGB(255, 166, 88), 2.2, 2.9)
 	end
-	-- The work light on the deck.
-	for shot, bright in { [10] = 3, [11] = 0.4 } do
+	-- The work light on the deck. It lies low and looks at the camera, so nearly all it gives the deck
+	-- is glare: weak, or the slots and stripes before it are lost.
+	for shot, bright in { [10] = 1, [11] = 0.4 } do
 		spot(shot, (FLOODLIGHT * at(0, 0.2, 0.06)).Position, (FLOODLIGHT * at(0, 0.1, 1)).Position, Color3.fromRGB(255, 226, 190), 130, bright, 6, false)
 	end
 	-- A lost one that lies in the bottom of the hull and lights the torn shell.

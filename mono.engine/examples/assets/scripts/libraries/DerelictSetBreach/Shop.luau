@@ -99,7 +99,8 @@ local function rail(batch: Batch, wall: CFrame, from: number, to: number, y: num
 end
 
 local function porthole(batch: Batch)
-	-- A square plate, a bolted ring, and a deep dark throat with the pane in it.
+	-- A square plate, a bolted ring and a deep dark throat. It has no pane: a clean one is not seen,
+	-- but it mirrors the lamps of the room as false suns in the sky.
 	local side = 0.4
 	Kit.Piece(batch)
 	Forms.Web(batch, "Black", function(u: number, w: number, h: number): Vector3
@@ -412,7 +413,7 @@ end
 -- side of the porthole, so that both the lit and the black half of a ring are seen from it.
 local SUN = v(-0.12, 0.72, 0.68).Unit
 
--- The station far outside, seen through the pane: three rings on a spine.
+-- The station far outside, seen through the porthole: three rings on a spine.
 local function outside(parent: Instance, origin: CFrame)
 	local batch = Kit.Batch(0.07, 78)
 	local place = at(0, 0, 0)
@@ -476,11 +477,6 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 		local batch = Kit.Batch(1, 80)
 		airUnit(batch)
 		unit = Forms.Put(batch, model, origin, { Grain = 1.6, Name = "AirUnit", Shadow = false, Tints = { Sage = OLIVE } })
-	end)
-	table.insert(jobs, function()
-		local pane = Kit.Batch(1, 70)
-		Forms.Turned(pane, "Glass", ENDWALL * at(PORT + v(0, 0, -0.12)) * turned(QUARTER, 0, 0), { PORT_RADIUS, 0, 0, 0 }, 0.001, 48)
-		Forms.Clean(Forms.Put(pane, model, origin, { Shadow = false, Name = "Pane" }).Glass)
 	end)
 	for _, make in { mat, screen } do
 		table.insert(jobs, function()
