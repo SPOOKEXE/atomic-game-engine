@@ -3,6 +3,7 @@
 // Reading and writing bounded JSON with every mistake named. Shared by the map
 // and the profile, and private to this module.
 
+#include <engine/core/Chars.hpp>
 #include <engine/inputactions/Control.hpp>
 #include <engine/inputactions/Map.hpp>
 
@@ -218,7 +219,7 @@ namespace engine::inputactions::json {
 		std::array<char, 32> text{};
 		const auto end = std::to_chars(text.data(), text.data() + text.size(), value).ptr;
 		double result = value;
-		(void)std::from_chars(text.data(), end, result);
+		(void)core::FromChars(text.data(), end, result);
 		return result;
 	}
 }
