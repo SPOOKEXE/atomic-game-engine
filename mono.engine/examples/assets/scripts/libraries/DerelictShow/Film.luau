@@ -30,13 +30,12 @@ local PLACES: { { Name: string, Origin: CFrame } } = {
 -- Seconds a piece may take to build before the grey one stands in for it. A busy machine has
 -- been seen to need half a minute.
 local BUILD_LIMIT = 120
--- Frames each shot is drawn behind black before the film starts. The images of a rendering
--- profile, the shadow maps and the textures of a set are made on first sight, and no cut
--- should pay for them.
+-- Frames each shot is drawn behind black before the film starts. The shadow maps and the
+-- textures of a set are made on first sight, and no cut should pay for them.
 local WARM_FRAMES = 4
--- As many more for a shot with traced light. The engine builds what rays meet a little each
--- frame, and the sun shines through a wall that has none yet. 0 once it does so in time.
-local WARM_FRAMES_FOR_RAYS = 30
+-- As many in a run with traced shots, `Traced`. The engine builds what rays meet a little each
+-- frame, and the sun shines through a wall that has none yet.
+local WARM_FRAMES_TRACED = 34
 -- Ticks one shot waits at most for those frames, and all of them together for a first word
 -- of any picture. A server nobody watches gets none and goes on by its ticks.
 local WARM_LIMIT, WORD_LIMIT = 600, 120
@@ -245,8 +244,9 @@ function Film.Run(scene: Instance)
 	if type(traced) == "string" then
 		Looks.Traced = traced
 	end
-	-- What rays meet is built while traced light is drawn and at no other time.
-	Lighting.RenderingProfile = Looks.Traced
+	-- From the start, as the images of a profile are made on first use and what rays meet only
+	-- while a traced one is on.
+	Lighting.RenderingProfile = Looks.ProfileOf(Looks.All.CockpitDay)
 	local director = build(scene)
 	local running = false
 	-- The frames the watcher has drawn since the present cut.
@@ -282,14 +282,13 @@ function Film.Run(scene: Instance)
 
 	-- One held shot needs no other to be ready.
 	local first, only = numberOf(scene, "Shot"), numberOf(scene, "Time") ~= nil or scene:GetAttribute("Loop") == true
+	local wanted = if Looks.Traced ~= nil then WARM_FRAMES_TRACED else WARM_FRAMES
 	local silent = 0
 	for index, shown in director.Scenes do
 		if only and shown.Shot.Id ~= (first or 1) then
 			continue
 		end
 		director:Cut(index, shown.Shot.Seconds / 2)
-		local _, traced = Looks.ProfileOf(Looks.All[shown.Shot.Look])
-		local wanted = WARM_FRAMES + (if traced then WARM_FRAMES_FOR_RAYS else 0)
 		for tick = 1, WARM_LIMIT do
 			task.wait()
 			if not heard then
@@ -308,7 +307,7 @@ function Film.Run(scene: Instance)
 		Director.Put(film, "Black", card.Black)
 		Director.Put(film, "Title", card.Title)
 		Director.Put(film, "Line", card.Line)
-		Score.Step(shot, director.Seconds, 1 - card.Black)
+		Score.Step(shot, director.Seconds, card.Sound)
 		Director.Put(film, "Grain", Looks.All[director.Scenes[director.Index].Shot.Look].Grain)
 		-- What the grain is dealt by, so a frame has the same grain each time.
 		Director.Put(film, "Tick", math.floor(director.Seconds * 24))

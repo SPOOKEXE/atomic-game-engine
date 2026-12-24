@@ -11,9 +11,6 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
 local GRAIN_SIDE = 256
--- Traced light starts rough after a cut, as it has no frames before to average with. For so
--- many frames the picture is dimmed by up to this share, and has this much more grain.
-local SETTLE_FRAMES, SETTLE_DIM, SETTLE_GRAIN = 4, 0.3, 0.5
 
 local player = Players.LocalPlayer :: Player?
 if player == nil then
@@ -188,11 +185,10 @@ RunService.RenderStepped:Connect(function()
 			control:FireServer("Height", size.Y)
 		end
 	end
-	local rough = if film:GetAttribute("Noisy") == true then math.max(1 - framesSinceCut / SETTLE_FRAMES, 0) else 0
-	black.BackgroundTransparency = 1 - math.max(read("Black"), rough * SETTLE_DIM)
+	black.BackgroundTransparency = 1 - read("Black")
 	title.TextTransparency = 1 - read("Title")
 	line.TextTransparency = 1 - read("Line")
-	grain.ImageTransparency = 1 - (read("Grain") + rough * SETTLE_GRAIN) * 0.16
+	grain.ImageTransparency = 1 - read("Grain") * 0.16
 	local tick = read("Tick")
 	if tick ~= lastTick then
 		lastTick = tick
