@@ -21,8 +21,10 @@ local SOURCE = [[
 // The way to a low sun, and how strong the light is that the walls of the port throw at each other.
 #pragma parameter vec3 dawn = 0, 0, 0
 #pragma parameter float bounce = 0
-// The mouth of the port.
+// The mouth of the port; near the lens the middle of the tug's screen, whose way out is `dawn` then.
 #pragma parameter vec3 port = 0, 0, 0
+// 1 for what stands an arm's length from the lens.
+#pragma parameter float near = 0
 
 float Dice(vec2 cell) {
 	uvec2 q = uvec2(ivec2(cell) + 65536) * uvec2(1597334677u, 3812015801u);
@@ -39,21 +41,84 @@ float Grain(vec2 p, float wide) {
 	return mix(n, 0.5, smoothstep(0.3, 1.0, wide));
 }
 
+// Paint that hands have used for years: `m` is metres on it.
+void Used(vec2 m, float wide, vec4 piece, SurfaceInput i, inout SurfaceOutput s) {
+	float broad = Grain(m * 5.0, wide * 5.0), hand = Grain(m * 23.0, wide * 23.0);
+	float fine = 0.6 * Grain(m * grain, wide * grain) + 0.4 * Grain(m * grain * 3.1, wide * grain * 3.1);
+	vec3 albedo = inColour.rgb * (0.8 + 0.4 * piece.x) * (0.78 + 0.44 * broad);
+	float rough = 0.58 + 0.2 * (hand - 0.5);
+	// Where palms and sleeves rub, the paint is dark and shines.
+	float oily = smoothstep(0.56, 0.78, broad * 0.7 + hand * 0.3);
+	albedo *= 1.0 - 0.35 * oily;
+	rough = mix(rough, 0.33, oily);
+	// Large faces are sheets with a dark joint now and then, and rivets beside it.
+	vec2 sheet = vec2(0.41, 0.29), at = m / sheet, cell = floor(at), in_ = (at - cell) * sheet;
+	float joint = 0.0, rivet = 0.0;
+	if (Dice(vec2(cell.x, 7.0)) < 0.6) {
+		joint = 1.0 - smoothstep(0.0012, 0.0012 + wide, in_.x);
+		rivet = 1.0 - smoothstep(0.0032, 0.0032 + wide, length(vec2(in_.x - 0.013, mod(m.y, 0.05) - 0.025)));
+	}
+	if (Dice(vec2(cell.y, 19.0)) < 0.6) joint = max(joint, 1.0 - smoothstep(0.0012, 0.0012 + wide, in_.y));
+	// Fine scratches in two ways, in patches.
+	float line = max(Grain(vec2(m.x * 5.0 + m.y, m.y * 330.0 - m.x * 70.0), wide * 330.0), Grain(vec2(m.y * 7.0, m.x * 290.0 + m.y * 110.0), wide * 290.0));
+	float scratch = smoothstep(0.86, 0.96, line) * smoothstep(0.45, 0.7, hand) * 0.7;
+	// An edge is rubbed to a thin bright line, broken here and there, with chips behind it.
+	float rubbed = smoothstep(0.72, 0.97, piece.y) * smoothstep(0.22, 0.55, hand);
+	float reach = worn * (0.45 + 1.1 * broad);
+	float chip = smoothstep(1.0 - reach, 1.1 - reach, piece.y * (0.2 + 0.85 * fine));
+	float gone = clamp(max(rubbed * 0.85, chip) + scratch + rivet * 0.45, 0.0, 1.0);
+	// Dust lies on what looks up, dirt in the corners.
+	float dust = smoothstep(0.35, 0.95, i.Normal.y) * (0.25 + 0.75 * hand) * 0.5;
+	albedo = mix(albedo, vec3(0.17, 0.15, 0.125), dust);
+	albedo *= (1.0 - 0.6 * piece.z) * (1.0 - 0.75 * joint);
+	albedo = mix(albedo, bare * (0.75 + 0.5 * fine), gone);
+	s.Albedo = albedo;
+	s.Roughness = mix(mix(rough, 0.85, dust), 0.3, gone);
+	// The screen is a soft lamp on all that stands round it.
+	vec3 to = port - i.WorldPosition;
+	float far2 = dot(to, to);
+	to /= sqrt(far2 + 1e-6);
+	s.Emissive = albedo * vec3(0.05, 1.0, 0.42) * bounce * (0.3 + 0.7 * max(dot(i.Normal, to), 0.0)) * (0.35 + 0.65 * max(-dot(to, dawn), 0.0)) / (far2 + 0.05);
+	s.Metalness = 0.0;
+	s.Occlusion = 1.0 - 0.6 * piece.z;
+}
+
 void Surface(SurfaceInput i, inout SurfaceOutput s) {
 	vec4 piece = i.Attributes[0];
 	vec2 metres = i.MeshUV * 2.0 + piece.x * vec2(7.31, 3.77);
 	float wide = max(fwidth(metres.x), fwidth(metres.y));
-	float broad = Grain(metres * 1.7, wide * 1.7);
+	if (near > 0.5) {
+		Used(metres, wide, piece, i, s);
+		return;
+	}
+	float broad = Grain(metres * 1.7, wide * 1.7), slow = Grain(metres * 0.27, wide * 0.27);
 	float fine = 0.6 * Grain(metres * grain, wide * grain) + 0.4 * Grain(metres * grain * 3.1, wide * grain * 3.1);
 
-	vec3 albedo = inColour.rgb * (0.82 + 0.36 * piece.x) * (0.8 + 0.4 * broad) * (1.0 - 0.4 * piece.z);
+	vec3 paint = inColour.rgb;
+	vec3 deep = i.WorldPosition - port;
+	bool inside = bounce > 0.0 && deep.z < 0.2 && deep.z > -42.0 && dot(deep.xy, deep.xy) < 81.0;
+	// Along the spine each piece was made in another yard and burnt in another year. The streets of
+	// the rings stay one dark mass: beside it the white of the hull is white.
+	if (!inside && i.WorldPosition.x < 150.0 && i.WorldPosition.y * i.WorldPosition.y + i.WorldPosition.z * i.WorldPosition.z < 520.0) {
+		float kind = fract(piece.x * 17.0 + 0.37);
+		if (kind < 0.13) paint = vec3(0.40, 0.375, 0.325);
+		else if (kind < 0.20) paint = vec3(0.21, 0.135, 0.065);
+		else if (kind < 0.29) paint = vec3(0.05, 0.034, 0.025);
+		else if (kind < 0.47) paint *= 0.36;
+		else if (kind < 0.58) paint *= vec3(1.65, 1.75, 1.85);
+		paint *= mix(0.62, 1.2, smoothstep(0.25, 0.7, slow));
+	}
+	// Forty years of thrusters blew into the port: its lining is dull and sooty, in patches.
+	float soot = inside ? 0.3 + 0.7 * smoothstep(0.3, 0.72, 0.65 * slow + 0.35 * fract(piece.x * 23.0)) : 1.0;
+	paint *= soot;
+	vec3 albedo = paint * (0.82 + 0.36 * piece.x) * (0.8 + 0.4 * broad) * (1.0 - 0.4 * piece.z);
 	float reach = worn * (0.45 + 1.1 * broad);
 	float gone = smoothstep(1.0 - reach, 1.1 - reach, piece.y * (0.2 + 0.85 * fine));
+	if (inside) gone *= 0.45 * soot;
 	albedo = mix(albedo, bare * (0.7 + 0.6 * fine), gone);
 
 	vec3 light = sky * (0.55 - 0.45 * i.Normal.y);
-	vec3 deep = i.WorldPosition - port;
-	if (bounce > 0.0 && deep.z < 0.2 && deep.z > -42.0 && dot(deep.xy, deep.xy) < 81.0) {
+	if (inside) {
 		// White at the mouth, amber at the lock, and more on what looks at the middle of the way.
 		float inner = smoothstep(6.0, 36.0, -deep.z);
 		vec3 middle = normalize(vec3(-deep.xy, 2.0));
@@ -70,7 +135,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput s) {
 	}
 	s.Albedo = albedo;
 	s.Emissive = albedo * light + edge;
-	s.Roughness = mix(0.62 + 0.2 * (broad - 0.5), 0.4, gone);
+	s.Roughness = mix((inside ? 0.8 : 0.62) + 0.2 * (broad - 0.5), 0.4, gone);
 	s.Metalness = 0.0;
 	s.Occlusion = 1.0 - 0.6 * piece.z;
 }
@@ -114,7 +179,17 @@ function Machine.Port(at: Vector3, bounce: number)
 	local near = material("DerelictMachineNear")
 	near:SetMaterialParameter("worn", 0.21)
 	near:SetMaterialParameter("grain", 170)
-	near:SetMaterialParameter("bare", Vector3.new(0.19, 0.185, 0.175))
+	near:SetMaterialParameter("bare", Vector3.new(0.36, 0.345, 0.32))
+	near:SetMaterialParameter("near", 1)
+end
+
+-- Where the middle of the tug's screen is and which way it looks, in the world: it is a soft green
+-- lamp on the desk round it, and costs no light. `strength` is what reaches a face a metre off.
+function Machine.Screen(at: CFrame, strength: number)
+	local near = material("DerelictMachineNear")
+	near:SetMaterialParameter("port", at.Position)
+	near:SetMaterialParameter("dawn", at.ZVector)
+	near:SetMaterialParameter("bounce", strength)
 end
 
 -- The light of a shot: what the planet gives to a face that looks down at it, and the way to a

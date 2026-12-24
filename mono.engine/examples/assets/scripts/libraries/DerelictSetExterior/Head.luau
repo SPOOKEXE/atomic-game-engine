@@ -396,12 +396,14 @@ local function port(batch: Batch)
 		for _, radius in { 7.95, 10.15 } do
 			for bolt = 0, 1 do
 				local angle = a0 + (a1 - a0) * (0.15 + 0.7 * bolt)
-				S.Cylinder(batch, "Metal", mouth * C(math.cos(angle) * radius, math.sin(angle) * radius, 0) * LYING, 0.07, 0.12, { Sides = 6 })
+				-- A peg: a cylinder's bevels are thinner than a pixel here, and there are 112 of these.
+				local head = PORT + v3(math.cos(angle) * radius, math.sin(angle) * radius, 0)
+				S.Pipe(batch, "Metal", { head - v3(0, 0, 0.06), head + v3(0, 0, 0.06) }, 0.07, { Sides = 6 })
 			end
 		end
 	end
 	local lip = S.BevelledOutline({ Vector2.new(7.75, -0.3), Vector2.new(7.75, 0.5), Vector2.new(MOUTH, 0.5), Vector2.new(MOUTH, -2) }, 0.12, false)
-	S.Lathe(batch, "Aluminium", out, lip, 72)
+	S.Lathe(batch, "Metal", out, lip, 72)
 	local rimmed = S.BevelledOutline({ Vector2.new(10.9, -0.6), Vector2.new(10.9, 0.35), Vector2.new(10.45, 0.35), Vector2.new(10.45, -0.6) }, 0.08, false)
 	S.Lathe(batch, "Metal", out, rimmed, 72)
 
@@ -435,7 +437,7 @@ local function port(batch: Batch)
 	for beam = 0, 5 do
 		local angle = (beam + 0.35) / 6 * math.pi * 2
 		local way = v3(math.cos(angle), math.sin(angle), 0)
-		S.Truss(batch, if beam % 3 == 1 then "Orange" else "Metal", PORT + way * (throat(-1) - 0.1) + v3(0, 0, -1), PORT + way * (throat(-Head.Deep) - 0.6) + v3(0, 0, -Head.Deep + 1), 0.8, { Radius = 0.07, Sides = 3, Bays = 16, Joints = false })
+		S.Truss(batch, if beam % 3 == 1 then "Orange" else "Metal", PORT + way * (throat(-1) - 0.1) + v3(0, 0, -1), PORT + way * (throat(-Head.Deep) - 0.6) + v3(0, 0, -Head.Deep + 1), 0.8, { Radius = 0.07, Sides = 3, Bays = 13, Joints = false })
 	end
 	for line = 0, 33 do
 		local angle = (line + random:NextNumber(-0.3, 0.3)) / 34 * math.pi * 2
