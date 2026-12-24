@@ -65,8 +65,9 @@ namespace {
 	}
 
 	// How light a picture is over `patch`, in bytes a channel: a tenth of its pixels are
-	// darker than the first number, and half of them than the second.
-	std::array<double, 2> Light(const test::CapturedImage &image, const Patch &patch) {
+	// darker than the first number, half of them than the second, and a tenth is lighter
+	// than the third.
+	std::array<double, 3> Light(const test::CapturedImage &image, const Patch &patch) {
 		std::vector<double> pixels;
 		for (auto y = static_cast<uint32_t>(patch.Top * HEIGHT); y < patch.Bottom * HEIGHT; y++)
 			for (auto x = static_cast<uint32_t>(patch.Left * WIDTH); x < patch.Right * WIDTH; x++) {
@@ -76,7 +77,7 @@ namespace {
 				pixels.push_back(pixel / 3.0);
 			}
 		std::ranges::sort(pixels);
-		return {pixels[pixels.size() / 10], pixels[pixels.size() / 2]};
+		return {pixels[pixels.size() / 10], pixels[pixels.size() / 2], pixels[pixels.size() * 9 / 10]};
 	}
 }
 
@@ -260,14 +261,20 @@ TEST_CASE("the sea runs up a drawn beach and leaves it dry", "[render][gpu][wate
 	// is thick it is lighter.
 	const Patch wash = strip(10.8f, 12.2f);
 	const double bare = Light(sand, wash)[1];
-	double wetted = 1e9, foamed = 0.0;
+	double wetted = 1e9, foamed = 0.0, left = 1e9;
 	for (const test::CapturedImage &image : beach) {
 		wetted = std::min(wetted, Light(image, wash)[0]);
 		foamed = std::max(foamed, Light(image, wash)[1]);
+		left = std::min(left, Light(image, strip(11.0f, 12.0f))[2]);
 	}
-	INFO("light of the washed sand: dry " << bare << ", wet " << wetted << ", under foam " << foamed);
+	INFO(
+		"light of the washed sand: dry " << bare << ", wet " << wetted << ", under foam " << foamed
+										 << ", strings a wave left " << left
+	);
 	CHECK(wetted < 0.85 * bare);
 	CHECK(foamed > 1.15 * bare);
+	// Strings of it lie on the sand while the wave is away too. The ground pass alone draws those.
+	CHECK(left > 1.1 * bare);
 
 	// Past the box the sea is the one there was, to the byte.
 	const core::CFrame outward = core::CFrame::LookAt({-70.0f, 6.0f, 0.0f}, {-200.0f, -8.0f, 0.0f});
