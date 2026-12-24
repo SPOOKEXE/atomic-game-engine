@@ -345,15 +345,15 @@ function Shell.Back(batch: Batch)
 	Shape.Box(batch, "White", CFrame.new(0, HIGH / 2, Plan.Back + 0.05), v(HALF * 2 + 0.4, HIGH + 0.6, 0.1), 0.004)
 end
 
--- The room at the end: a wall of white panels under cold light, bright enough to draw the eye
--- down the dark corridor. Its light panels shine by themselves, whatever lamps reach it.
+-- The room at the end: a wall of panels and dark units under cold light, brighter than the
+-- corridor so that it draws the eye. Its light panels shine by themselves, whatever lamps reach it.
 function Shell.Room(batch: Batch)
 	local near = -Plan.Bay * (Plan.Doors - 1) - DOOR
 	local far = near - 3
 	local wide, tall = 1.9, 2.75
 	Shape.Ground(batch, "Metal", Forms.Floor(-wide, wide, near, far, 0), 0.3)
 	Shape.Ground(batch, "White", Forms.Ceiling(-wide, wide, near, far, tall), 0.2)
-	local options = { Scale = 0.8, Density = 0.5, Height = 0.16, Panels = { "White", "White", "White", "Aluminium" }, Blocks = { "Black", "White", "Metal", "Yellow" }, Lamps = { "LampAmber", "LampCold" }, LampChance = 0.4 }
+	local options = { Scale = 0.8, Density = 0.62, Height = 0.16, Panels = { "White", "White", "Sage", "Metal" }, Blocks = { "Black", "Black", "Metal", "Yellow" }, Lamps = { "LampAmber", "LampCold" }, LampChance = 0.4 }
 	local back = Forms.Facing(-wide, wide, 0, tall, far)
 	Greeble.Cover(batch, back, options)
 	-- Two upright light panels and one across the top, parted by dark ribs.

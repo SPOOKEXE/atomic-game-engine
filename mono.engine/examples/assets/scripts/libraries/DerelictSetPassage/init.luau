@@ -48,7 +48,12 @@ local function glide(): { Types.Cue }
 	return cues
 end
 
-local beacon: BasePart? = nil
+-- Deep red as light. More green or blue in it turns white paint pink.
+local RED = Color3.new(1, 0.018, 0.006)
+-- The middle of the round that the beacon's light goes, before its lamp.
+local BEACON = v(-1.25, Plan.RedLampY, -Plan.Bay + 0.42)
+
+local beacon: PointLight? = nil
 local home = CFrame.identity
 
 local function build(parent: Instance, origin: CFrame)
@@ -78,9 +83,9 @@ local function build(parent: Instance, origin: CFrame)
 		end
 		if first == 0 then
 			Shell.Back(batch)
-			for _, at in Fittings.RedLamps(batch, { 1, 2 }) do
-				lamp("RedLamp", at, Color3.fromRGB(255, 34, 20), 0.55, 1.5)
-			end
+			-- The first is the beacon, which has a light of its own.
+			local places = Fittings.RedLamps(batch, { 1, 2 })
+			lamp("RedLamp", places[2], RED, 0.42, 1.25)
 		end
 		put(batch, name, Vector3.zero)
 		put(straps, name .. "Straps", Vector3.zero, function(parts)
@@ -105,7 +110,9 @@ local function build(parent: Instance, origin: CFrame)
 	doors(NEAR + 1, Plan.Doors - 1, 0.5, "FarDoor")
 	local room = Kit.Batch(0.25, 90)
 	Shell.Room(room)
-	put(room, "Room", Vector3.zero)
+	put(room, "Room", Vector3.zero, function(parts)
+		Kit.Apply(parts.LampCold, "LampCold", { Glow = 2.2 })
+	end)
 	Adrift.Build(parent, origin, jobs)
 	table.insert(jobs, function()
 		for index, parts in Kit.PlaceAll(work) do
@@ -123,12 +130,13 @@ local function build(parent: Instance, origin: CFrame)
 	end
 	lamp("Fill", v(-0.5, 2.15, 3.5), Color3.fromRGB(255, 226, 192), 1, 4.5)
 	local far = -Plan.Bay * (Plan.Doors - 1)
-	lamp("RoomCold", v(-0.7, 1.9, far - 1.5), Color3.fromRGB(186, 218, 255), 12, 7)
-	lamp("RoomWarm", v(1.4, 1.2, far - 2), Color3.fromRGB(255, 196, 124), 4, 4)
+	-- No more than this, or the wall of the room is one white patch in which nothing is seen.
+	lamp("RoomCold", v(-0.7, 1.9, far - 1.5), Color3.fromRGB(186, 218, 255), 4, 7)
+	lamp("RoomWarm", v(1.4, 1.2, far - 2), Color3.fromRGB(255, 196, 124), 2.4, 4)
 
-	-- The lamp that turns, on the bulkhead of the first doorway.
-	local spot = Kit.Lamp(parent, origin * CFrame.new(-1.24, Plan.RedLampY, -Plan.Bay + 0.33), Color3.fromRGB(255, 34, 20), 5, 6, { Angle = 80, Shadows = true, Name = "Beacon" })
-	beacon = spot.Parent :: BasePart
+	-- The lamp that turns, on the bulkhead of the first doorway. A cone of the engine ends in a
+	-- hard rim, which on the wall beside the lamp is a disc, so this is a point that goes round.
+	beacon = Kit.Lamp(parent, origin * CFrame.new(BEACON), RED, 1, 1.25, { Name = "Beacon" })
 
 	-- Without the astronaut, or with a broken one, the passage stands all the same.
 	local astronaut = script.Parent:FindFirstChild("DerelictAstronaut")
@@ -152,8 +160,10 @@ end
 local function step(shot: number, seconds: number)
 	Adrift.Step(shot, seconds)
 	if beacon ~= nil then
-		-- Level, one turn in 1.6 seconds, and from the wall it only ever shows one half of it.
-		beacon.CFrame = home * CFrame.new(-1.24, Plan.RedLampY, -Plan.Bay + 0.36) * CFrame.Angles(0, -math.rad(seconds * 225 + shot * 40), 0) * CFrame.Angles(math.rad(-8), 0, 0)
+		-- One turn in 1.6 seconds. Turned to the wall it is weak, and never quite out.
+		local turn = math.rad(seconds * 225 + shot * 40)
+		beacon.Brightness = 0.42 + 0.3 * math.cos(turn);
+		(beacon.Parent :: BasePart).CFrame = home * CFrame.new(BEACON + v(math.sin(turn) * 0.1, 0, math.cos(turn) * 0.08))
 	end
 end
 
