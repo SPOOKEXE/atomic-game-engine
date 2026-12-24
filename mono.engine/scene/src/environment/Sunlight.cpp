@@ -155,6 +155,10 @@ namespace engine::scene {
 						if (effect->Enabled) {
 							lighting.FogColor = effect->Color;
 							ResolveFogRange(effect->Start, effect->End, lighting.FogStart, lighting.FogEnd);
+							lighting.HazeDistance =
+								effect->HazeDistance > 0.0f
+									? std::min(effect->HazeDistance, MAXIMUM_HAZE_DISTANCE)
+									: 0.0f;
 						}
 					}
 				}

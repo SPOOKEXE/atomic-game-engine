@@ -1874,6 +1874,7 @@ namespace engine::render {
 		glm::vec4 FogColour{0.05f, 0.06f, 0.09f, 1.0f};
 		float FogStart = 100000.0f;
 		float FogEnd = 100001.0f;
+		float HazeDistance = 0.0f;
 		float BloomThreshold = 1.0f;
 		float BloomIntensity = 0.0f;
 		float BloomRadius = 6.0f;

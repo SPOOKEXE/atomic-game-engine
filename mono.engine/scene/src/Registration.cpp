@@ -523,6 +523,35 @@ namespace engine::scene {
 			}
 		}
 
+		// The largest `FogEffect` row, which is one with haze.
+		constexpr uint32_t FOG_BYTES = 28;
+
+		// A row without haze has the bytes it had before there was any. The byte after
+		// `Enabled`, which was always zero, says that a haze distance follows.
+		void WriteFogEffects(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *rows = static_cast<const FogEffect *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const FogEffect &row = rows[index];
+				const bool haze = row.HazeDistance != 0.0f;
+				for (const float value : {row.Color.R, row.Color.G, row.Color.B, row.Start, row.End})
+					writer.WriteFloat(value);
+				writer.WriteUInt32((row.Enabled ? 1u : 0u) | (haze ? 0x100u : 0u));
+				if (haze) writer.WriteFloat(row.HazeDistance);
+			}
+		}
+
+		void ReadFogEffects(core::ByteReader &reader, void *destination, size_t count) {
+			auto *rows = static_cast<FogEffect *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				FogEffect &row = rows[index];
+				for (float *value : {&row.Color.R, &row.Color.G, &row.Color.B, &row.Start, &row.End})
+					*value = reader.ReadFloat();
+				const uint32_t flags = reader.ReadUInt32();
+				row.Enabled = (flags & 0xffu) != 0;
+				row.HazeDistance = (flags & 0xff00u) != 0 ? reader.ReadFloat() : 0.0f;
+			}
+		}
+
 		// The word a `Constraint` row opens with. A row from before the actuator
 		// fields opens with its first attachment's id instead, and no entity has
 		// this one.
@@ -2948,8 +2977,8 @@ namespace engine::scene {
 		 "On a child of `Lighting`: whether depth of field contributes and its blur intensity, focus "
 		 "distance, focus range and radius."},
 		{"scene.FogEffect",
-		 "On a child of `Lighting`: whether distance fog contributes, its colour and the start and end "
-		 "distances of its linear fade."},
+		 "On a child of `Lighting`: whether distance fog contributes, its colour, the start and end "
+		 "distances of its linear fade, and the distance of the haze that can take its place."},
 		{"scene.GodRaysEffect",
 		 "On a child of `Lighting`: whether sun shafts contribute and their intensity, brightness "
 		 "threshold and spread radius."},
@@ -4370,7 +4399,7 @@ namespace engine::scene {
 		ecs::Components::Register<BloomEffect>("scene.BloomEffect");
 		ecs::Components::Register<DepthOfFieldEffect>("scene.DepthOfFieldEffect");
 		ecs::Components::Register<GodRaysEffect>("scene.GodRaysEffect");
-		ecs::Components::Register<FogEffect>("scene.FogEffect");
+		ecs::Components::Register<FogEffect>("scene.FogEffect", WriteFogEffects, ReadFogEffects, FOG_BYTES);
 
 		// Weather definitions append without renumbering existing snapshot components.
 		ecs::Components::Register<WeatherCompute>(

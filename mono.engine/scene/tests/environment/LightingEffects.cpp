@@ -11,6 +11,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -73,6 +75,7 @@ namespace {
 		CHECK(actual->Color == expected.Color);
 		CHECK(actual->Start == expected.Start);
 		CHECK(actual->End == expected.End);
+		CHECK(actual->HazeDistance == expected.HazeDistance);
 		CHECK(actual->Enabled == expected.Enabled);
 	}
 }
@@ -152,6 +155,18 @@ TEST_CASE("effect property bounds and raw component writes resolve correctly", "
 	const auto infinite = LightingOf(store);
 	CHECK(infinite.FogStart == extreme.FogStart);
 	CHECK(infinite.FogEnd == extreme.FogEnd);
+	CHECK(infinite.HazeDistance == 0.0f);
+	REQUIRE(store.SetProperty(fog, Name("HazeDistance"), &low, sizeof(low)));
+	CHECK(store.Get<FogEffect>(fog)->HazeDistance == 0.0f);
+	const float haze = 26000.0f;
+	REQUIRE(store.SetProperty(fog, Name("HazeDistance"), &haze, sizeof(haze)));
+	CHECK(LightingOf(store).HazeDistance == haze);
+	for (const float wrong : {-5.0f, std::numeric_limits<float>::quiet_NaN()}) {
+		store.GetMutable<FogEffect>(fog)->HazeDistance = wrong;
+		CHECK(LightingOf(store).HazeDistance == 0.0f);
+	}
+	store.GetMutable<FogEffect>(fog)->HazeDistance = std::numeric_limits<float>::infinity();
+	CHECK(LightingOf(store).HazeDistance == engine::scene::MAXIMUM_HAZE_DISTANCE);
 }
 
 TEST_CASE("first descendant of each effect kind wins until moved or destroyed", "[scene][lighting-effects]") {
@@ -244,6 +259,7 @@ TEST_CASE("effect children survive a store snapshot and a subtree clone", "[scen
 	fogValues.Color = {0.2f, 0.3f, 0.4f};
 	fogValues.Start = 18.0f;
 	fogValues.End = 82.0f;
+	fogValues.HazeDistance = 4500.0f;
 	source.Set(bloom, bloomValues);
 	source.Set(depth, depthValues);
 	source.Set(rays, raysValues);
@@ -275,6 +291,44 @@ TEST_CASE("effect children survive a store snapshot and a subtree clone", "[scen
 	CHECK(LightingOf(restored).DepthOfFieldFocusDistance == 31.0f);
 	CHECK(LightingOf(restored).GodRayIntensity == 0.0f);
 	CHECK(LightingOf(restored).FogStart == 18.0f);
+	CHECK(LightingOf(restored).HazeDistance == 4500.0f);
+}
+
+// Worlds were saved before a fog had haze: five numbers, whether it applies, and three
+// bytes of zero.
+TEST_CASE(
+	"a fog saved before haze loads, and one without haze is saved the same", "[scene][lighting-effects]"
+) {
+	engine::scene::RegisterSceneClasses();
+	const auto &type = engine::ecs::Components::Describe(engine::ecs::Components::Of<FogEffect>());
+	engine::core::ByteWriter old;
+	for (const float value : {0.2f, 0.3f, 0.4f, 18.0f, 82.0f})
+		old.WriteFloat(value);
+	old.WriteUInt8(1);
+	for (int zero = 0; zero < 3; ++zero)
+		old.WriteUInt8(0);
+	std::array<FogEffect, 2> read;
+	read[0].HazeDistance = 7.0f;
+	engine::core::ByteReader reader(old.Bytes());
+	type.Read(reader, read.data(), 1);
+	CHECK_FALSE(reader.Failed());
+	CHECK(reader.Remaining() == 0);
+	CheckValues(&read[0], FogEffect{.Color = {0.2f, 0.3f, 0.4f}, .Start = 18.0f, .End = 82.0f});
+	engine::core::ByteWriter again;
+	type.Write(again, read.data(), 1);
+	CHECK(std::ranges::equal(again.Bytes(), old.Bytes()));
+
+	// One with haze and one without in a row.
+	std::array<FogEffect, 2> rows{read[0], read[0]};
+	rows[0].HazeDistance = 900.0f;
+	rows[0].Enabled = false;
+	engine::core::ByteWriter both;
+	type.Write(both, rows.data(), rows.size());
+	engine::core::ByteReader back(both.Bytes());
+	type.Read(back, read.data(), read.size());
+	CHECK_FALSE(back.Failed());
+	CheckValues(&read[0], rows[0]);
+	CheckValues(&read[1], rows[1]);
 }
 
 TEST_CASE("stars effect defaults, property clamps and resolution", "[scene][lighting-effects]") {

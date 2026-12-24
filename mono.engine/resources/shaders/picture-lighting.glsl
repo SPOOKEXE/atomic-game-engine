@@ -39,6 +39,7 @@ layout(set = 3, binding = 0) uniform Pass {
 #include "directional-shadow.glsl"
 #define MEDIUM_LIGHTS_BINDING 1
 #include "medium-lighting.glsl"
+#include "fog.glsl"
 
 // The forward shader's GGX lobe, without its Fresnel term.
 float SunGloss(vec3 normal, vec3 view, vec3 toSun, vec3 halfway, float roughness) {
@@ -82,5 +83,5 @@ vec3 PictureLight(
 
 // How much of the picture's fog lies in front of something `away` metres off.
 float PictureFog(float away) {
-	return clamp((away - pass.Fog.x) / max(pass.Fog.y - pass.Fog.x, 0.0001), 0.0, 1.0);
+	return FogShare(pass.Fog.xy, away);
 }

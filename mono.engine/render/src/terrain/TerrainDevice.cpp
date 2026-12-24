@@ -367,6 +367,11 @@ namespace engine::render {
 			if (arena->Store.Handle != nullptr) gpu::ReleaseBuffer(state.Device, arena->Store.Handle);
 	}
 
+	void TerrainDevice::LetGo(RendererAccess::Impl &state, std::unique_ptr<Held> held) {
+		DropHeld(state, *held);
+		Ends.Start("end terrain", [held = std::move(held)]() mutable { held.reset(); });
+	}
+
 	void TerrainDevice::SendChunks(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, Held &held) {
 		ENGINE_PROFILE_CAT("send terrain chunks", core::ProfileCategory::Render);
 		for (const TerrainChunks::Chunk &chunk : held.Chunks.TakeDropped()) {
@@ -443,8 +448,9 @@ namespace engine::render {
 		TerrainRulesUniforms rules;
 		uint32_t count = 0;
 		for (const scene::TerrainLayer &layer : layers) {
+			const float grows = !layer.Grows ? 0.0f : layer.CrownSize > 0.0f ? 2.0f : 1.0f;
 			rules.Rows[layer.Index] = {
-				{layer.MinimumSlope, layer.MaximumSlope, layer.SlopeBlend, layer.Grows ? 1.0f : 0.0f},
+				{layer.MinimumSlope, layer.MaximumSlope, layer.SlopeBlend, grows},
 				{layer.MinimumHeight, layer.MaximumHeight, layer.HeightBlend, layer.From}
 			};
 			count = std::max(count, uint32_t(layer.Index) + 1);
@@ -474,6 +480,7 @@ namespace engine::render {
 			for (int axis = 0; axis < 3; ++axis)
 				colours.Wraps[index][axis] =
 					Wrapped(std::floor(anchor[size_t(axis)] / tile / TERRAIN_MAP_WRAP), TERRAIN_MAP_WRAPS);
+			colours.Wraps[index][3] = layer.CrownSize;
 		}
 		return colours;
 	}
@@ -636,6 +643,7 @@ namespace engine::render {
 		++Serial;
 		Last = {};
 		Shown = nullptr;
+		if (Ends.Outstanding() != 0) Ends.Poll();
 		// Quiet frames keep no staging of the last burst.
 		if (Burst != nullptr && Serial - BurstUsed > TERRAIN_KEPT_FRAMES) {
 			gpu::ReleaseTransferBuffer(state.Device, std::exchange(Burst, nullptr));
@@ -649,7 +657,7 @@ namespace engine::render {
 			});
 			std::erase_if(Grounds, [&](auto &entry) {
 				if (entry.second->Seen + TERRAIN_KEPT_FRAMES >= Serial) return false;
-				DropHeld(state, *entry.second);
+				LetGo(state, std::move(entry.second));
 				return true;
 			});
 		}
@@ -804,10 +812,8 @@ namespace engine::render {
 		light.Ambient = lighting.Ambient;
 		light.OutdoorAmbient = lighting.OutdoorAmbient;
 		light.FogColour = lighting.FogColour;
-		light.Eye = glm::vec4(
-			glm::vec3(lighting.Eye) - Eye, 1.0f / std::max(lighting.Fog.y - lighting.Fog.x, 0.0001f)
-		);
-		light.Fog = {lighting.Fog.x, lighting.Flags.y, 0.0f, 0.0f};
+		light.Eye = glm::vec4(glm::vec3(lighting.Eye) - Eye, 0.0f);
+		light.Fog = {lighting.Fog.x, lighting.Fog.y, lighting.Flags.y, 0.0f};
 		SDL_PushGPUFragmentUniformData(command, 2, &light, sizeof(light));
 		return DrawCalls(command, pass, Inner, picture, Inner.Views[picture]);
 	}
@@ -870,7 +876,7 @@ namespace engine::render {
 	void TerrainDevice::Forget(RendererAccess::Impl &state, uint64_t world, const core::Name &name) {
 		std::erase_if(Grounds, [&](auto &entry) {
 			if (entry.second->World != world || entry.second->Name != name) return false;
-			DropHeld(state, *entry.second);
+			LetGo(state, std::move(entry.second));
 			return true;
 		});
 		std::erase_if(Covers, [&](auto &entry) {
