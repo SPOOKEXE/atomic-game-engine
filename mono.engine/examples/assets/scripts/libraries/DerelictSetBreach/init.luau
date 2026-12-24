@@ -56,8 +56,10 @@ type Load = { Shot: number, Parts: { [BasePart]: CFrame }, Cable: BasePart, Dron
 local loads: { Load } = {}
 -- The dark round the palm that lies on the crate of shot 10.
 local veils: { Forms.Veil } = {}
--- The dark under each boot of shot 11, by the joint it goes with.
-local soles: { [string]: { Forms.Veil } } = {}
+-- The dark under each boot of shots 10 and 11, by the joint it goes with. Each shot has its own pair,
+-- and `Start` is where the ankle is as the shot begins: a pair that jumped at the cut would streak.
+type Sole = { Shot: number, Joint: string, Veils: { Forms.Veil }, Start: CFrame }
+local soles: { Sole } = {}
 -- What throws a shadow, and in which shots.
 type Caster = { Part: BasePart, First: number, Last: number }
 local casters: { Caster } = {}
@@ -196,10 +198,15 @@ local function build(parent: Instance, frame: CFrame)
 			debris(parent)
 		end,
 		function()
-			-- They wait where the boots are as the shot begins, or they would streak across its first frame.
-			for side, x in { LeftFoot = -0.17, RightFoot = 0.17 } :: { [string]: number } do
-				soles[side] = Forms.Veils(parent, CFrame.identity, "Soles", SOLE, { { 0.002, 0.45 }, { 0.03, 0.62 }, { 0.075, 0.78 } })
-				tread(soles[side], STEADY * at(x, -0.85, 0))
+			for _, one in {
+				{ Shot = 10, Joint = "LeftFoot", Start = GUIDE * at(-0.14, -0.85, -0.18) },
+				{ Shot = 10, Joint = "RightFoot", Start = GUIDE * at(0.15, -0.85, 0.06) },
+				{ Shot = 11, Joint = "LeftFoot", Start = STEADY * at(-0.17, -0.85, 0) },
+				{ Shot = 11, Joint = "RightFoot", Start = STEADY * at(0.17, -0.85, 0) },
+			} do
+				local dark = Forms.Veils(parent, CFrame.identity, "Soles", SOLE, { { 0.002, 0.45 }, { 0.03, 0.62 }, { 0.075, 0.78 } })
+				table.insert(soles, { Shot = one.Shot, Joint = one.Joint, Veils = dark, Start = one.Start })
+				tread(dark, one.Start)
 			end
 		end,
 		function()
@@ -336,8 +343,11 @@ local function dress(shot: number, hull: Hull.Lamps, room: Shop.Shop)
 		side.Part.EmissiveStrength = if shot == 11 then side.Glow else side.Glow / 2
 	end
 	for _, sole in soles do
-		for _, veil in sole do
-			veil.Part.Visible = shot == 11
+		for _, veil in sole.Veils do
+			veil.Part.Visible = shot == sole.Shot
+		end
+		if shot ~= sole.Shot then
+			tread(sole.Veils, sole.Start)
 		end
 	end
 	for _, part in room.AirUnit do
@@ -423,12 +433,14 @@ local function step(shot: number, seconds: number)
 	end
 end
 
--- What goes with the figure: the dark under its boots in shot 11, and in shot 13 the robot that
+-- What goes with the figure: the dark under its boots in shots 10 and 11, and in shot 13 the robot that
 -- looks up at the visor, once the arm is up.
 local function follow(shot: number, seconds: number, figure: Types.Figure)
-	if shot == 11 then
-		for side, sole in soles do
-			tread(sole, (origin * HULL):ToObjectSpace(figure:At(side)))
+	if shot <= 11 then
+		for _, sole in soles do
+			if sole.Shot == shot then
+				tread(sole.Veils, (origin * HULL):ToObjectSpace(figure:At(sole.Joint)))
+			end
 		end
 		return
 	end
