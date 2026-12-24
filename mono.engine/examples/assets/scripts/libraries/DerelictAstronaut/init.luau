@@ -32,9 +32,9 @@
 -- FlyLean       5 s   the same, and leans to the glass from 0.5 to 2.6 s.
 -- CatchPhoto    5 s   adrift; Photo (0.10, 0.47, -0.62) is the middle of the picture as it hangs in
 --                     the air, 0.2 wide and 0.14 high, one side on +Z. Taken by a corner at
---                     1.95 s, thumb on the side away from the astronaut, before the visor at
---                     3.3 s, turned by 4.4 s. Hold it as "Photo" from the start: the clip moves it
---                     all the way.
+--                     1.95 s from below, thumb on the side away from the astronaut, before the
+--                     visor at 3.0 s, turned by 4.4 s. The hips glide 0.25 ahead and 0.1 down to
+--                     it. Hold it as "Photo" from the start: the clip moves it all the way.
 -- PushOff      3.3 s  adrift; left palm on Wall (-0.40, 0.12, 0.05), a flat place. Push from 0.6 s;
 --                     move the frame 3 to 5 m from there on.
 -- PullModule   6.7 s  feet down; right hand on Handle (0.10, 0.30, -0.56), a bar across whose +Z is
