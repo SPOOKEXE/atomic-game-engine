@@ -640,12 +640,23 @@ local function litter(batch: Batch, dressed: Batch)
 		Forms.Wires(dressed, "Rubber", v(one[1], 0.05, one[2]), v(0.2, 0.5, 0.3), 0.5, 0.9, 4, 0.006, "Copper")
 	end
 	dressed.Detail = 1
-	-- The work light: a flat box on two feet, with a handle.
+	-- The work light: a box on two feet, two round-cornered lamps deep in it behind a grille,
+	-- and a hood. Bars and gaps are wide enough to be seen from eight metres.
 	batch.Detail = 1
 	Kit.Piece(batch)
-	Shape.Box(batch, "Yellow", FLOODLIGHT * at(0, 0.17, -0.04), v(0.4, 0.23, 0.1), 0.02)
-	Shape.Box(batch, "Black", FLOODLIGHT * at(0, 0.17, 0.015), v(0.37, 0.2, 0.03), 0.01)
-	Shape.Box(batch, "LampWhite", FLOODLIGHT * at(0, 0.17, 0.028), v(0.32, 0.15, 0.02), 0.006)
+	Shape.Box(batch, "Yellow", FLOODLIGHT * at(0, 0.17, -0.06), v(0.42, 0.25, 0.1), 0.02)
+	Shape.Box(batch, "Black", FLOODLIGHT * at(0, 0.17, 0.0), v(0.39, 0.22, 0.03), 0.01)
+	for _, rim in { { 0, 0.283, 0.42, 0.024 }, { 0, 0.057, 0.42, 0.024 }, { -0.198, 0.17, 0.024, 0.2 }, { 0.198, 0.17, 0.024, 0.2 }, { 0, 0.17, 0.034, 0.2 } } do
+		Shape.Box(batch, "Yellow", FLOODLIGHT * at(rim[1], rim[2], 0.03), v(rim[3], rim[4], 0.09), 0.006)
+	end
+	for side = -1, 1, 2 do
+		local cell = FLOODLIGHT * at(side * 0.1015, 0.17, 0.016)
+		Forms.Prism(batch, "LampWhite", cell, Forms.Octagon(0.125, 0.145, 0.035), 0.012, 0.004)
+		for bar = -1, 1 do
+			Shape.Box(batch, "Black", cell * at(0, bar * 0.052, 0.05), v(0.17, 0.014, 0.012), 0.003)
+		end
+		Shape.Box(batch, "Black", cell * at(0, 0, 0.044), v(0.014, 0.2, 0.012), 0.003)
+	end
 	for side = -1, 1, 2 do
 		Shape.Pipe(batch, "Metal", { (FLOODLIGHT * at(side * 0.23, 0.17, -0.04)).Position, (FLOODLIGHT * at(side * 0.23, 0.015, -0.04)).Position }, 0.012, { Sides = 8 })
 		Shape.Box(batch, "Metal", FLOODLIGHT * at(side * 0.23, 0.012, -0.02), v(0.04, 0.02, 0.3), 0.005)
@@ -798,7 +809,7 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 		-- which casts for both, and nothing stands behind the lobby.
 		local casts = name ~= "Lining" and name ~= "Lobby" and name ~= "Tread"
 		table.insert(jobs, function()
-			Forms.Put(batch, model, origin, { Name = name, Shadow = casts, Tints = if name == "Tread" then { White = Color3.fromRGB(146, 141, 132) } else nil })
+			Forms.Put(batch, model, origin, { Name = name, Shadow = casts, Tints = if name == "Tread" then { White = Color3.fromRGB(146, 141, 132) } else nil, Glows = if name == "Deck" then { LampWhite = 3 } else nil })
 		end)
 	end
 	Kit.Together(jobs)

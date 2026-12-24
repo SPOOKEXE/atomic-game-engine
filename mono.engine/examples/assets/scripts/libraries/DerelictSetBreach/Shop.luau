@@ -146,17 +146,6 @@ local function room(batch: Batch)
 		end
 	end
 	rail(batch, ENDWALL, -0.95, 1.6, 1.915)
-	-- A louvred air unit on the wall beside the visor of shot 13, between two posts.
-	Kit.Piece(batch)
-	local unit = Shape.FlatPatch(backWall * at(-0.63, 1.5, 0), 0.5, 0.62)
-	Shape.Plate(batch, "Sage", unit, 0, 0, unit.Width, unit.Height, 0.035, 0.008)
-	Kit.Greeble.Vent(batch, "Sage", Kit.Greeble.Part(unit, 0.04, 0.05, 0.46, 0.42, 0.035), 0.022)
-	Mark.Label(batch, Kit.Greeble.Part(unit, 0, 0, unit.Width, unit.Height, 0.035), 0.3, 0.52, "AIR B1", { Height = 0.04, Plate = "Black" })
-	for _, u in { 0.03, 0.47 } do
-		for _, w in { 0.03, 0.59 } do
-			Shape.Screw(batch, "Metal", unit.At(u, w, 0.035), 0.009)
-		end
-	end
 	post(batch, backWall, -0.93, BENCH)
 	-- The strip between porthole and rack: a conduit with its boxes.
 	Kit.Piece(batch)
@@ -199,6 +188,21 @@ local function room(batch: Batch)
 			v(SCREEN.X - 0.2 + index * 0.02, 1.28 - index * 0.012, z),
 			v(SCREEN.X, 1.265 - index * 0.012, BACK + 0.04),
 		}, 0.0075)
+	end
+end
+
+-- A louvred air unit on the wall beside the visor of shot 13. The frame of shot 12 would cut
+-- through its slats, so it is a batch of its own that only shot 13 shows.
+local function airUnit(batch: Batch)
+	Kit.Piece(batch)
+	local unit = Shape.FlatPatch(at(-0.63, 1.5, BACK), 0.5, 0.62)
+	Shape.Plate(batch, "Sage", unit, 0, 0, unit.Width, unit.Height, 0.035, 0.008)
+	Kit.Greeble.Vent(batch, "Sage", Kit.Greeble.Part(unit, 0.04, 0.05, 0.46, 0.42, 0.035), 0.022)
+	Mark.Label(batch, Kit.Greeble.Part(unit, 0, 0, unit.Width, unit.Height, 0.035), 0.3, 0.52, "AIR B1", { Height = 0.04, Plate = "Black" })
+	for _, u in { 0.03, 0.47 } do
+		for _, w in { 0.03, 0.59 } do
+			Shape.Screw(batch, "Metal", unit.At(u, w, 0.035), 0.009)
+		end
 	end
 end
 
@@ -377,7 +381,7 @@ local function outside(parent: Instance, origin: CFrame)
 	Forms.Put(batch, parent, origin, { Shadow = false, Name = "Outside" })
 end
 
-export type Shop = { Robot: Robot.Robot, Lamp: PointLight, Glass: BasePart, Lights: { Light } }
+export type Shop = { Robot: Robot.Robot, Lamp: PointLight, Glass: BasePart, Lights: { Light }, AirUnit: { [string]: MeshPart } }
 
 function Shop.Build(parent: Instance, origin: CFrame): Shop
 	local model = Instance.new("Model")
@@ -389,6 +393,12 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 		room(shell)
 		bench(shell)
 		Forms.Put(shell, model, origin, { Grain = 1.6, Name = "Shop" })
+	end)
+	local unit: { [string]: MeshPart } = {}
+	table.insert(jobs, function()
+		local batch = Kit.Batch(1, 80)
+		airUnit(batch)
+		unit = Forms.Put(batch, model, origin, { Grain = 1.6, Name = "AirUnit", Shadow = false })
 	end)
 	table.insert(jobs, function()
 		local pane = Kit.Batch(1, 70)
@@ -517,7 +527,7 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 		robot = Robot.Build(model, origin * Shop.RobotAt)
 	end)
 	Kit.Together(jobs)
-	return { Robot = assert(robot), Lamp = lights[1] :: PointLight, Glass = assert(bulb), Lights = lights }
+	return { Robot = assert(robot), Lamp = lights[1] :: PointLight, Glass = assert(bulb), Lights = lights, AirUnit = unit }
 end
 
 return Shop
