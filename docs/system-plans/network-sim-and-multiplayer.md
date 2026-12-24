@@ -240,6 +240,10 @@ Open:
   seconds: 3 of 12 seeds, mostly while joining. The slowest of ten clients took 33.6 s to join and about 20 s more to
   be current. QUIC's own retry and rate rules are behind it by the datagram counts. That is deduced and not proved,
   and nothing in the engine shortens it yet.
+- The teleport row with 16 clients all on `extreme` is red: 3, 3 and 1 of them did not finish in three runs, against 9
+  to 14 before the slow door was fixed. One client lost its connection while it joined, in all three runs. Two bodies
+  walked off the island at walking speed while their clients had not seen them for up to 3.2 s. The other two ran out
+  of time.
 - The teleport row with a profile on every client is still red when a host is started again. That happens when it is
   more than a second late in a tick exchange, and a busy machine does it to a whole server: 6 of the 20 rounds above.
   Two servers beside each other lose a host in the same tenth of a second. That the cause is a pause of the disk or
