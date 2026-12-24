@@ -55,15 +55,22 @@ local function library(scene: Instance, name: string): any
 	return result
 end
 
+-- Says how long a piece took. The clock is read once a tick, so it waits for the next one,
+-- and what a piece makes the first frame with it do is counted in.
+local function took(what: string, since: number)
+	task.wait()
+	print(string.format("Derelict: %s %.2f s", what, os.clock() - since))
+end
+
 -- Builds everything and gives a director that has it.
 local function build(scene: Instance)
-	-- The clock is read once a tick, so each time below is taken after a wait.
 	task.wait()
 	local started = os.clock()
 	Looks.Build()
 	Score.Build()
 	local space: Types.SpaceModule = library(scene, "DerelictSpace") or StandIns.Space
 	space.Build(workspace)
+	took("planet", started)
 	local sets: { Director.Set } = {}
 	for _, place in PLACES do
 		local since = os.clock()
@@ -81,12 +88,12 @@ local function build(scene: Instance)
 		end
 		root.Parent = workspace
 		table.insert(sets, { Module = module, Origin = place.Origin, Root = root })
-		task.wait()
-		print(string.format("Derelict: set %s %.2f s", place.Name, os.clock() - since))
+		took("set " .. place.Name, since)
 	end
+	local since = os.clock()
 	local figures: Types.FigureModule = library(scene, "DerelictAstronaut") or Figure
 	local pair = { figures.new(workspace), figures.new(workspace) }
-	task.wait()
+	took("astronauts", since)
 	print(string.format("Derelict: built in %.2f s", os.clock() - started))
 	return Director.new(sets, space, pair, film)
 end
