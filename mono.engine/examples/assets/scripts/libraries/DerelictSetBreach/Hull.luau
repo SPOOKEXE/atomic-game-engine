@@ -204,7 +204,7 @@ local function frames(batch: Batch, dressed: Batch)
 	local z = NEAR - 0.8
 	while z > FAR + 0.5 do
 		index += 1
-		batch.Detail = if z > -7 then 0.75 elseif z > -13 then 0.5 else 0.3
+		batch.Detail = if z > -5 then 0.75 elseif z > -11 then 0.5 else 0.3
 		dressed.Detail = if z > -7 then 1 else 0.5
 		if z > TEAR_END then
 			-- Broken a little past the skin. Every third one hangs far out over the planet.
@@ -343,8 +343,8 @@ local function floor(batch: Batch)
 	local row = 0
 	while z - tile > FAR do
 		row += 1
-		local near = z > -8
-		batch.Detail = if near then 1 else 0.5
+		local near = z > -6.5
+		batch.Detail = if near then 1 else 0.3
 		local columns = { { WALK_LEFT, -0.45, "Grating" }, { -0.45, 0.35, "DiamondPlate" }, { 0.35, WALK_RIGHT, "Grating" } }
 		for index, column in columns do
 			local left, right, surface = column[1] :: number, column[2] :: number, column[3] :: string
@@ -383,8 +383,8 @@ local function floor(batch: Batch)
 		end
 		z -= tile
 	end
-	-- Beams along the way.
-	batch.Detail = 0.5
+	-- Beams along the way, seen only through the grating.
+	batch.Detail = 0.3
 	for _, x in { WALK_LEFT + 0.03, -0.45, 0.35, WALK_RIGHT - 0.02 } do
 		Kit.Piece(batch)
 		local long = NEAR - FAR
@@ -532,7 +532,6 @@ end
 -- The end of the whole tunnel: a wall with a warm door in it, and cold tubes over it.
 local function lobby(batch: Batch)
 	local back = FAR + 0.3
-	batch.Detail = 0.5
 	Kit.Piece(batch)
 	Shape.Box(batch, "White", at(AXIS.X, AXIS.Y, FAR), v(8, 8, 0.2), 0.02)
 	local door = at(0, 1.05, back)
@@ -574,7 +573,7 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	local places: { Vector3 } = {}
 	while z - BAY > FAR do
 		index += 1
-		lining.Detail = if z > -8 then 1 elseif z > -16 then 0.5 else 0.25
+		lining.Detail = if z > -7 then 1 elseif z > -14 then 0.5 else 0.25
 		bay(lining, index, z, z - BAY)
 		local place = v(WALK_LEFT + 0.1, 0.0, z - BAY / 2)
 		footLamp(lining, at(place), ALIVE[index] == true)
@@ -591,7 +590,7 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	rails(deck)
 	overhead(deck, rags)
 	wreck(rags)
-	local hall = Kit.Batch(0.5, 36)
+	local hall = Kit.Batch(0.3, 36)
 	lobby(hall)
 	local jobs: { () -> () } = {}
 	local batches: { [string]: Batch } = { Shell = shell, Frames = ribs, Lining = lining, Deck = deck, Lobby = hall, Rags = rags }
