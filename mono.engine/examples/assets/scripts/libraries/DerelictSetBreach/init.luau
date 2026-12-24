@@ -34,8 +34,8 @@ local FIT = at(0, 0.97, 0)
 -- porthole, with its shoulder in the wall and its feet in the floor.
 local READ = at(-1.2, 0.87, -0.83) * turned(0, rad(-92), 0)
 
--- Seconds of shot 12 at which the chip is let go, and after which the robot wakes.
-local WAKES = 3.3
+-- Second of shot 12 at which the robot wakes: just after the hand has let go of the chip at 4.0.
+local WAKES = 4.15
 
 -- A camera key in the frame of one of the places, with the roll that keeps its floor level.
 local function key(place: CFrame, moment: number, eye: Vector3, aim: Vector3, fov: number, roll: number?, focus: number?): Types.CameraKey
