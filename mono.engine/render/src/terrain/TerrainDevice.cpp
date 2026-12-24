@@ -663,6 +663,8 @@ namespace engine::render {
 		++Serial;
 		Last = {};
 		Shown = nullptr;
+		// Nobody asks for pictures of the ground where the graph draws none.
+		Inner.Counts.clear();
 		if (Ends.Outstanding() != 0) Ends.Poll();
 		// Quiet frames keep no staging of the last burst.
 		if (Burst != nullptr && Serial - BurstUsed > TERRAIN_KEPT_FRAMES) {

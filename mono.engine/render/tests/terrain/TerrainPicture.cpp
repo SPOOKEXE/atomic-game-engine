@@ -531,6 +531,22 @@ TEST_CASE("a mirror shows the ground behind the camera", "[render][terrain][gpu]
 	// The hill is behind the eye, so red is only ever in the mirror.
 	const auto red = [](int r, int g, int b) { return r > 2 * g + 20 && r > 2 * b + 20; };
 	CHECK(Count(world.Take("terrain-mirror.bmp"), red) > 2'000);
+
+	// It does not keep the ground of the frame before, where the graph draws none or the
+	// world has none.
+	graph::PipelineDocument document = graph::DefaultPbrDocument();
+	document.Record({.Kind = graph::EditKind::Enable, .Name = core::Name("terrain"), .Enabled = false});
+	graph::RenderGraph groundless;
+	core::Name offender;
+	REQUIRE(graph::Build(document, groundless, offender) == graph::PipelineDocumentStatus::Ok);
+	const core::Name whole = world.Seen.Pipeline, without("terrain-picture-groundless");
+	REQUIRE(world.Device.Render.SetPipeline(without, groundless));
+	world.Seen.Pipeline = without;
+	CHECK(Count(world.Take("terrain-mirror-groundless.bmp"), red) == 0);
+	world.Seen.Pipeline = whole;
+	CHECK(Count(world.Take("terrain-mirror-again.bmp"), red) > 2'000);
+	world.Settings().Smooth = false;
+	CHECK(Count(world.Take("terrain-mirror-gone.bmp"), red) == 0);
 }
 
 TEST_CASE("no frame waits for a mesh that is being made when its world is left", "[render][terrain][gpu]") {

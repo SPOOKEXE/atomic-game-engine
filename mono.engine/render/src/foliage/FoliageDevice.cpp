@@ -1199,6 +1199,8 @@ namespace engine::render {
 		++Serial;
 		Last = {};
 		Own.Clear(frame.Looks.size());
+		// Nobody asks for the pictures of a view without plants, so the last view's go here.
+		Inner.Clear(0);
 		Uploads.clear();
 		Trodden = false;
 		if (Serial % 64 == 0)

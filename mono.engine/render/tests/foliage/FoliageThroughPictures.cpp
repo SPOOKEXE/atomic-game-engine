@@ -271,6 +271,9 @@ TEST_CASE(
 		}
 		// A doorway shows the front of a part that goes through it another way.
 		if (!cut) agree("plants and parts", meshes[1], meshes[0], 0.75, 0.09);
+		// A world without a field does not show the plants of the frame before.
+		fields.clear();
+		CHECK(Compare(empty, take(land, Impostors::None, name + "-gone"), empty).First == 0);
 	};
 
 	const std::vector<scene::DrawInstance> lands{Ground(1, 0.0f), Ground(2, 200.0f)};
