@@ -1,0 +1,410 @@
+--!strict
+--!native
+-- The near end of the station: the ribbed neck behind the torn ring, the white head with its
+-- orange name band, and the round port on the side the tug comes from, with the tunnel in it.
+-- Places are in set space: the head lies along X round the axis, the port looks to +Z.
+local Kit = require(script.Parent.Parent.DerelictKit)
+local Mesh = require(script.Parent.Parent.DerelictKit.Mesh)
+local Spine = require(script.Parent.Spine)
+local Stock = require(script.Parent.Stock)
+
+type Batch = Kit.Batch
+type Patch = Kit.Patch
+local S, G, M = Kit.Shape, Kit.Greeble, Kit.Mark
+local v3, C = Vector3.new, CFrame.new
+local LYING = CFrame.Angles(math.pi / 2, 0, 0)
+
+local Head = {
+	Radius = 21,
+	From = 160,
+	To = 262,
+	-- The middle of the port's mouth, its radius, and how deep the tunnel goes.
+	Port = v3(173, -1.5, 29),
+	Mouth = 7,
+	Deep = 40,
+}
+local RADIUS, PORT, MOUTH = Head.Radius, Head.Port, Head.Mouth
+
+-- Ground of the head between two angles, 0 to +Z and 90 up, from `x0` on for `long` metres:
+-- u runs along the station and v up.
+local function side(radius: number, x0: number, long: number, from: number, to: number): Patch
+	return {
+		Width = long,
+		Height = math.rad(to - from) * radius,
+		Step = 6,
+		At = function(u: number, v: number, h: number): CFrame
+			local angle = math.rad(from) + v / radius
+			local out = v3(0, math.sin(angle), math.cos(angle))
+			return CFrame.fromMatrix(v3(x0 + u, 0, 0) + out * (radius + h), Vector3.xAxis, out:Cross(Vector3.xAxis), out)
+		end,
+	}
+end
+
+-- A text of the hull in strokes that are cut into short pieces, so they lie on bent ground.
+local function lettering(batch: Batch, ink: string, patch: Patch, u: number, v: number, text: string, height: number, weight: number, gaps: boolean): number
+	local strokes, width = M.Strokes(text, height)
+	local bag = Mesh.Bag(batch, ink)
+	Mesh.Piece(batch)
+	for _, stroke in strokes do
+		for index = 1, #stroke - 1 do
+			local a, b = stroke[index], stroke[index + 1]
+			local way = (b - a).Unit
+			local across = Vector2.new(-way.Y, way.X) * weight / 2
+			local start, finish = a - way * weight / 2, b + way * weight / 2
+			local pieces = math.max(1, math.ceil((finish - start).Magnitude / 0.8))
+			for piece = 0, pieces - 1 do
+				-- A stencil has bridges, or its middles would fall out.
+				if gaps and pieces >= 5 and piece == pieces // 2 then
+					continue
+				end
+				local p, q = start:Lerp(finish, piece / pieces), start:Lerp(finish, (piece + 1) / pieces)
+				local first = bag.VertexCount
+				for _, point in { p - across, q - across, q + across, p + across } do
+					local place = batch.Frame * patch.At(u + point.X, v + point.Y, 0.02)
+					Mesh.Vertex(bag, place.Position, place.ZVector, u + point.X, v + point.Y, batch.Seed, 0, 0)
+				end
+				Mesh.Quad(bag, first, first + 1, first + 2, first + 3)
+			end
+		end
+	end
+	return width
+end
+
+-- A strip of small machines along the head between two angles.
+local function strip(batch: Batch, x0: number, long: number, from: number, to: number, scale: number, density: number)
+	G.Cover(batch, side(RADIUS, x0, long, from, to), {
+		Scale = scale, Density = density, Height = 0.3, Ground = "",
+		Panels = { "White", "Metal", "White", "White", "Black" }, Blocks = { "White", "Metal", "Aluminium", "Black" },
+		Pipes = { "Metal", "Aluminium" }, Lamps = { "LampWhite", "LampAmber" }, LampChance = 0.5,
+	})
+end
+
+local function neck(batch: Batch)
+	-- A dome of long ribs that widens from the hub to the head.
+	local outline = {}
+	for step = 0, 10 do
+		local t = step / 10
+		local angle = t * math.pi / 2
+		table.insert(outline, { X = 11 + 9.4 * math.sin(angle), Y = 144 + 16 * t, NX = math.cos(angle * 0.8), NY = -math.sin(angle * 0.8) * 0.4 - 0.3, Edge = 0 })
+	end
+	-- The lathe turns round Y, which is laid along X here.
+	local along = CFrame.fromMatrix(Vector3.zero, -Vector3.yAxis, Vector3.xAxis, Vector3.zAxis)
+	Kit.Piece(batch)
+	S.Lathe(batch, "Black", along, outline, 64)
+	for rib = 0, 59 do
+		local angle = rib / 60 * math.pi * 2
+		if math.sin(angle) * 0.7 + math.cos(angle) < -0.55 then
+			continue
+		end
+		local line: { Vector3 } = {}
+		for step = 0, 10, 2 do
+			local corner = outline[step + 1]
+			table.insert(line, v3(corner.Y, math.sin(angle) * (corner.X + 0.15), math.cos(angle) * (corner.X + 0.15)))
+		end
+		Kit.Piece(batch)
+		S.Pipe(batch, if rib % 5 == 0 then "Aluminium" else "Metal", line, if rib % 5 == 0 then 0.34 else 0.2, { Sides = 6, Caps = false })
+	end
+	for band = 1, 3 do
+		local corner = outline[1 + band * 3]
+		Kit.Piece(batch)
+		S.Cylinder(batch, "Metal", C(corner.Y, 0, 0) * CFrame.Angles(0, 0, math.pi / 2), corner.X + 0.75, 0.5, { Bevel = 0.1, Sides = 64 })
+	end
+	local random = batch.Random
+	for _ = 1, 46 do
+		local angle = math.rad(random:NextNumber(-60, 120))
+		local t = random:NextNumber(0.15, 0.9)
+		local radius = 11.7 + 9.4 * math.sin(t * math.pi / 2)
+		local out = v3(0, math.sin(angle), math.cos(angle))
+		local at = CFrame.fromMatrix(v3(144 + 16 * t, 0, 0) + out * radius, Vector3.xAxis, out:Cross(Vector3.xAxis), out)
+		S.Box(batch, if random:NextNumber() < 0.5 then "LampWhite" else "LampAmber", at, v3(0.5, 0.24, 0.2), 0.02)
+	end
+end
+
+local function hull(batch: Batch)
+	local from, long = Head.From, Head.To - Head.From
+	Kit.Piece(batch)
+	local skin = side(RADIUS, from, long, -180, 180)
+	-- The bare skin, in strips narrow enough to look round.
+	local bag = Mesh.Bag(batch, "Hull")
+	local first = bag.VertexCount
+	for step = 0, 72 do
+		local angle = step / 72 * skin.Height
+		for x = 0, 1 do
+			local place = skin.At(x * long, angle, 0)
+			Mesh.Vertex(bag, place.Position, place.ZVector, x * long, angle, batch.Seed, 0, 0)
+		end
+	end
+	for step = 0, 71 do
+		-- The port goes through the skin, and its own collar covers the edge of the hole.
+		local middle = (step + 0.5) * 5 - 180
+		local a = first + step * 2
+		if math.abs(middle) < 24 then
+			local low, high = skin.At(0, step / 72 * skin.Height, 0), skin.At(0, (step + 1) / 72 * skin.Height, 0)
+			for _, span in { Vector2.new(0, PORT.X - from - MOUTH - 2), Vector2.new(PORT.X - from + MOUTH + 2, long) } do
+				local start = bag.VertexCount
+				for corner = 0, 3 do
+					local x = if corner == 1 or corner == 2 then span.Y else span.X
+					local place = (if corner < 2 then low else high) * C(x, 0, 0)
+					Mesh.Vertex(bag, place.Position, place.ZVector, x, 0, batch.Seed, 0, 0)
+				end
+				Mesh.Quad(bag, start, start + 1, start + 2, start + 3)
+			end
+			continue
+		end
+		Mesh.Quad(bag, a, a + 1, a + 3, a + 2)
+	end
+	-- The end that looks away along the station.
+	Kit.Piece(batch)
+	S.Cylinder(batch, "White", C(Head.To + 1, 0, 0) * CFrame.Angles(0, 0, -math.pi / 2), RADIUS + 0.5, 3, { Bevel = 1.2, Sides = 72 })
+	S.Cylinder(batch, "Metal", C(Head.To + 4, 0, 0) * CFrame.Angles(0, 0, -math.pi / 2), RADIUS * 0.6, 6, { Bevel = 1, Sides = 48 })
+	S.Cylinder(batch, "Metal", C(from + 0.4, 0, 0) * CFrame.Angles(0, 0, -math.pi / 2), RADIUS + 0.6, 1.4, { Bevel = 0.25, Sides = 72 })
+end
+
+-- What stands on the skin, from the bottom to the top.
+local function rows(batch: Batch)
+	local random = batch.Random
+	local from, long = Head.From + 1.5, Head.To - Head.From - 2.5
+	local past = PORT.X + 13
+	-- Below the port, in the shade: dense and dark.
+	strip(batch, from, long, -96, -44, 4.2, 0.6)
+	strip(batch, from, long, -43, -28, 2.8, 0.75)
+	-- The long dark channel with the windows, broken by the port.
+	for _, span in { { from, PORT.X - 12 - from }, { past, Head.To - past - 1 } } do
+		if span[2] < 3 then
+			continue
+		end
+		local channel = side(RADIUS, span[1], span[2], -14, -2)
+		Kit.Piece(batch)
+		S.Plate(batch, "Black", channel, 0, 0, channel.Width, channel.Height, 0.15, 0.05)
+		for _, v in { 0.2, channel.Height - 0.5 } do
+			S.Plate(batch, "White", channel, 0, v, channel.Width, v + 0.3, 0.9, 0.08)
+		end
+		Spine.Windows(batch, G.Part(channel, 0, 0, channel.Width, channel.Height, 0.15), 0.4, channel.Width - 0.4, channel.Height * 0.62, 0.46, 0.5)
+		Spine.Windows(batch, G.Part(channel, 0, 0, channel.Width, channel.Height, 0.15), 0.4, channel.Width - 0.4, channel.Height * 0.28, 0.24, 0.3)
+		local u = 1
+		while u < channel.Width - 1 do
+			Kit.Piece(batch)
+			S.Plate(batch, if random:NextNumber() < 0.12 then "Orange" else "Metal", channel, u, 0.3, u + 0.35, channel.Height - 0.3, 0.8, 0.05)
+			u += random:NextNumber(4, 9)
+		end
+		strip(batch, span[1], span[2], -27, -15, 2.4, 0.7)
+	end
+	-- The name band. Its lettering is ours: KR-209 HALCYON.
+	local band = side(RADIUS, past, 72, 2, 34)
+	local pieces = 9
+	for piece = 0, pieces - 1 do
+		for row = 0, 7 do
+			Kit.Piece(batch)
+			S.Plate(batch, "Orange", band, band.Width * piece / pieces + 0.03, band.Height * row / 8 + (if row % 4 == 0 then 0.03 else 0), band.Width * (piece + 1) / pieces - 0.03, band.Height * (row + 1) / 8 - (if row % 4 == 3 then 0.03 else 0), 0.22, 0.03)
+		end
+	end
+	local paint = G.Part(band, 0, 0, band.Width, band.Height, 0.22)
+	local middle = band.Height / 2
+	-- The triangle, its mark, the name and the slashes.
+	local size = 7.4
+	for _, stroke in { { -0.56, -0.45, 0.56, -0.45 }, { 0.56, -0.45, 0, 0.5 }, { 0, 0.5, -0.56, -0.45 }, { 0, -0.08, 0, 0.16 }, { 0, -0.27, 0, -0.25 } } do
+		local a = Vector2.new(6.5 + stroke[1] * size, middle + stroke[2] * size)
+		local b = Vector2.new(6.5 + stroke[3] * size, middle + stroke[4] * size)
+		local way = (b - a).Unit
+		local across = Vector2.new(-way.Y, way.X) * 0.42
+		local bag = Mesh.Bag(batch, "InkBlack")
+		local count = math.max(1, math.ceil((b - a).Magnitude / 0.7))
+		for piece = 0, count - 1 do
+			local p, q = a:Lerp(b, piece / count) - way * 0.3, a:Lerp(b, (piece + 1) / count) + way * 0.3
+			local start = bag.VertexCount
+			for _, point in { p - across, q - across, q + across, p + across } do
+				local place = batch.Frame * paint.At(point.X, point.Y, 0.02)
+				Mesh.Vertex(bag, place.Position, place.ZVector, point.X, point.Y, batch.Seed, 0, 0)
+			end
+			Mesh.Quad(bag, start, start + 1, start + 2, start + 3)
+		end
+	end
+	local width = lettering(batch, "InkBlack", paint, 13.5, middle - 2.2, "KR-209", 5.6, 1.05, true)
+	lettering(batch, "InkBlack", paint, 13.7, middle - 4.6, "HALCYON", 1.3, 0.24, false)
+	for slash = 0, 5 do
+		local u = 13.5 + width + 3 + slash * 1.7
+		lettering(batch, "InkBlack", paint, u, middle - 2.2, "/", 5.2, 0.7, false)
+	end
+	-- Above the band: long shelves with vents and small windows, then the calm back.
+	strip(batch, PORT.X - 11, 23, 14, 38, 2.6, 0.55)
+	strip(batch, from, long, 36, 47, 2.4, 0.7)
+	local row = side(RADIUS, from, long, 48, 56)
+	Spine.Windows(batch, row, 1, row.Width - 1, 1.2, 0.36, 0.35)
+	strip(batch, from, long, 57, 70, 3.2, 0.6)
+	strip(batch, from, long, 72, 118, 4.6, 0.5)
+end
+
+-- The round port: a white barrel out of the head, a ring of orange plates, and the tunnel.
+local function port(batch: Batch)
+	local random = batch.Random
+	local mouth = C(PORT)
+	-- The kit's lathes turn round Y, laid along +Z here; their Y is then metres out of the hull.
+	local out = mouth * LYING
+	local barrel = S.BevelledOutline({
+		Vector2.new(15.5, -12), Vector2.new(14.6, -7), Vector2.new(12.6, -1.4), Vector2.new(10.9, 0), Vector2.new(10.5, 0),
+	}, 0.5, false)
+	Kit.Piece(batch)
+	S.Lathe(batch, "White", out, barrel, 72)
+	-- Seams of the barrel stand out as ribs, and boxes sit between them.
+	for rib = 0, 23 do
+		local angle = rib / 24 * math.pi * 2
+		local way = v3(math.cos(angle), math.sin(angle), 0)
+		S.Pipe(batch, "Metal", { PORT + way * 15.3 + v3(0, 0, -11), PORT + way * 14.7 + v3(0, 0, -7), PORT + way * 12.7 + v3(0, 0, -1.4), PORT + way * 11 + v3(0, 0, 0) }, 0.07, { Bend = 0.6 })
+		if random:NextNumber() < 0.6 then
+			local at = PORT + v3(math.cos(angle + 0.13), math.sin(angle + 0.13), 0) * 13.9 + v3(0, 0, -4)
+			local face = CFrame.lookAt(at, at - way, Vector3.zAxis)
+			Kit.Piece(batch)
+			S.Box(batch, if random:NextNumber() < 0.6 then "White" else "Metal", face, v3(random:NextNumber(0.6, 1.8), random:NextNumber(0.8, 2.6), 0.7), 0.06)
+		end
+	end
+	-- The orange ring, a plate and a gap 28 times round, and small things on each.
+	for plate = 0, 27 do
+		local a0, a1 = (plate + 0.02) / 28 * math.pi * 2, (plate + 0.98) / 28 * math.pi * 2
+		local middle = (a0 + a1) / 2
+		local face: Patch = {
+			Width = 10.4 - 7.7,
+			Height = 1,
+			Step = math.huge,
+			-- u outwards, v round the ring.
+			At = function(u: number, v: number, h: number): CFrame
+				local angle = a0 + (a1 - a0) * v
+				local way = v3(math.cos(angle), math.sin(angle), 0)
+				return mouth * CFrame.fromMatrix(way * (7.7 + u) + v3(0, 0, h - 0.15), way, Vector3.zAxis:Cross(way), Vector3.zAxis)
+			end,
+		}
+		local bag = Mesh.Bag(batch, "Orange")
+		Mesh.Piece(batch)
+		local start = bag.VertexCount
+		for step = 0, 3 do
+			for u = 0, 3 do
+				local metres = ({ 0, 0.06, face.Width - 0.06, face.Width })[u + 1]
+				local rim = u == 0 or u == 3 or step == 0 or step == 3
+				local share = ({ 0, 0.03, 0.97, 1 })[step + 1]
+				local place = batch.Frame * face.At(metres, share, if rim then 0 else 0.12)
+				Mesh.Vertex(bag, place.Position, place.ZVector, metres + plate * 0.7, share * 2, batch.Seed, if rim then 1 else 0.6, 0)
+			end
+		end
+		for step = 0, 2 do
+			for u = 0, 2 do
+				local c = start + step * 4 + u
+				Mesh.Quad(bag, c, c + 1, c + 5, c + 4)
+			end
+		end
+		local seat = mouth * CFrame.fromMatrix(v3(math.cos(middle), math.sin(middle), 0) * 9.05 + v3(0, 0, 0.05), v3(-math.sin(middle), math.cos(middle), 0), v3(-math.cos(middle), -math.sin(middle), 0), Vector3.zAxis)
+		local kind = plate % 4
+		if kind == 0 then
+			M.Label(batch, S.FlatPatch(seat, 1.4, 1), 0.7, 0.5, "K" .. (plate // 4 + 1), { Height = 0.34, Plate = "White" })
+		elseif kind == 2 then
+			Kit.Piece(batch)
+			S.Box(batch, "Black", seat * C(0, 0, 0.1), v3(0.5, 1.4, 0.4), 0.05)
+			S.Pipe(batch, "Aluminium", { (seat * C(-0.1, -0.9, 0.2)).Position, (seat * C(-0.1, 0.9, 0.2)).Position }, 0.06)
+		elseif kind == 3 and random:NextNumber() < 0.7 then
+			Kit.Piece(batch)
+			S.Box(batch, "Metal", seat, v3(0.9, 0.5, 0.3), 0.04)
+		end
+		for _, radius in { 7.95, 10.15 } do
+			for bolt = 0, 1 do
+				local angle = a0 + (a1 - a0) * (0.15 + 0.7 * bolt)
+				S.Cylinder(batch, "Metal", mouth * C(math.cos(angle) * radius, math.sin(angle) * radius, 0) * LYING, 0.07, 0.12, { Sides = 6 })
+			end
+		end
+	end
+	local lip = S.BevelledOutline({ Vector2.new(7.75, -0.3), Vector2.new(7.75, 0.5), Vector2.new(MOUTH, 0.5), Vector2.new(MOUTH, -2) }, 0.12, false)
+	S.Lathe(batch, "Aluminium", out, lip, 72)
+	local rimmed = S.BevelledOutline({ Vector2.new(10.9, -0.6), Vector2.new(10.9, 0.35), Vector2.new(10.45, 0.35), Vector2.new(10.45, -0.6) }, 0.08, false)
+	S.Lathe(batch, "Metal", out, rimmed, 72)
+
+	-- The tunnel. A dark tube, ribs, long rails and pipes between them, lamps on the ribs.
+	local tube = S.Inward({ { X = MOUTH + 1.6, Y = -Head.Deep, NX = 1, NY = 0, Edge = 0 }, { X = MOUTH + 1.6, Y = 0, NX = 1, NY = 0, Edge = 0 } })
+	S.Lathe(batch, "Black", out, tube, 48)
+	for rib = 0, 12 do
+		local z = -1.6 - rib * 2.9
+		local thin = if rib % 3 == 0 then 0.55 else 0.3
+		local inner = MOUTH + (if rib % 3 == 0 then 0 else 0.45)
+		Kit.Piece(batch)
+		S.Lathe(batch, if rib % 3 == 0 then "White" else "Metal", out, S.BevelledOutline({
+			Vector2.new(MOUTH + 1.6, z + thin), Vector2.new(inner, z + thin), Vector2.new(inner, z - thin), Vector2.new(MOUTH + 1.6, z - thin),
+		}, 0.07, false), 56)
+		for lamp = 0, 23 do
+			if random:NextNumber() < 0.52 - rib * 0.015 then
+				local angle = (lamp + 0.5) / 24 * math.pi * 2
+				local way = v3(math.cos(angle), math.sin(angle), 0)
+				local at = mouth * CFrame.fromMatrix(way * (inner - 0.02) + v3(0, 0, z), Vector3.zAxis:Cross(way), Vector3.zAxis, way:Cross(Vector3.zAxis):Cross(Vector3.zAxis))
+				S.Box(batch, if random:NextNumber() < 0.72 then "LampWhite" else "LampAmber", at, v3(random:NextNumber(0.5, 0.95), 0.2, 0.08), 0.02)
+			end
+		end
+	end
+	for line = 0, 33 do
+		local angle = (line + random:NextNumber(-0.3, 0.3)) / 34 * math.pi * 2
+		local radius = MOUTH + random:NextNumber(0.55, 1.3)
+		local way = v3(math.cos(angle), math.sin(angle), 0) * radius
+		Kit.Piece(batch)
+		S.Pipe(batch, ({ "Copper", "Metal", "Aluminium", "Rubber" })[random:NextInteger(1, 4)], { PORT + way + v3(0, 0, -1 - random:NextNumber(0, 9)), PORT + way + v3(0, 0, -Head.Deep + random:NextNumber(1, 12)) }, random:NextNumber(0.05, 0.16))
+	end
+	-- Boxes on the walls between the ribs.
+	for bay = 0, 11 do
+		for _ = 1, 9 do
+			local angle = random:NextNumber(0, math.pi * 2)
+			local way = v3(math.cos(angle), math.sin(angle), 0)
+			local at = mouth * CFrame.fromMatrix(way * (MOUTH + 1.1) + v3(0, 0, -3 - bay * 2.9), Vector3.zAxis:Cross(way), Vector3.zAxis, Vector3.zAxis:Cross(way):Cross(Vector3.zAxis))
+			Kit.Piece(batch)
+			S.Box(batch, ({ "Metal", "Black", "White", "Orange", "Metal" })[random:NextInteger(1, 5)], at, v3(random:NextNumber(0.5, 1.7), random:NextNumber(0.6, 1.9), random:NextNumber(0.4, 1.1)), 0.05)
+		end
+	end
+	-- Struts from the walls to the lock at the end, and cables that came loose.
+	for strut = 0, 9 do
+		local angle = (strut + 0.5) / 10 * math.pi * 2
+		local way = v3(math.cos(angle), math.sin(angle), 0)
+		S.Pipe(batch, if strut % 3 == 0 then "Orange" else "Metal", { PORT + way * (MOUTH + 0.8) + v3(0, 0, -24 - strut % 2 * 4), PORT + way * 4.6 + v3(0, 0, -Head.Deep + 1) }, 0.13)
+	end
+	for _ = 1, 9 do
+		local angle = random:NextNumber(0.1, math.pi - 0.1)
+		local z = -random:NextNumber(3, 30)
+		local a = PORT + v3(math.cos(angle), math.sin(angle), 0) * (MOUTH + 0.5) + v3(0, 0, z)
+		local b = a + v3(-math.cos(angle) * random:NextNumber(0.5, 2.6), -random:NextNumber(1.5, 4.5), -random:NextNumber(-2, 3))
+		local c = PORT + v3(math.cos(angle + 0.5), math.sin(angle + 0.5), 0) * (MOUTH + 0.5) + v3(0, 0, z - random:NextNumber(2, 6))
+		S.Cable(batch, if random:NextNumber() < 0.7 then "Rubber" else "Copper", { a, b, c }, random:NextNumber(0.03, 0.08))
+	end
+	-- The end wall: a frame of machines round a lock with an amber ring.
+	local wall = mouth * C(0, 0, -Head.Deep)
+	Kit.Piece(batch)
+	S.Cylinder(batch, "Black", wall * LYING, MOUTH + 1.6, 0.4, { Sides = 48 })
+	G.Cover(batch, S.FlatPatch(wall * C(0, 0, 0.2), 10.6, 9.4), {
+		Scale = 1.7, Density = 0.85, Height = 0.4, Panels = { "Metal", "Black", "White" }, Blocks = { "Metal", "White", "Black", "Aluminium" }, LampChance = 0.9,
+	})
+	Kit.Piece(batch)
+	S.Box(batch, "White", wall * C(0, 0, 0.7), v3(6.4, 6.4, 1.2), 0.3)
+	S.Box(batch, "Metal", wall * C(0, 0, 1.2), v3(5, 5, 0.8), 0.2)
+	S.Cylinder(batch, "Black", wall * C(0, 0, 1.8) * LYING, 2, 0.6, { Bevel = 0.12 })
+	S.Cylinder(batch, "LampAmber", wall * C(0, 0, 2) * LYING, 1.55, 0.34, { Bevel = 0.05 })
+	S.Cylinder(batch, "Metal", wall * C(0, 0, 2.05) * LYING, 1.3, 0.5, { Bevel = 0.1 })
+	for _, x in { -2.9, 2.9 } do
+		for row = 0, 3 do
+			S.Box(batch, "LampAmber", wall * C(x, -1.8 + row * 1.2, 1.35), v3(0.16, 0.7, 0.1), 0.02)
+		end
+	end
+end
+
+-- The grey tank and the masts on its back.
+local function back(batch: Batch)
+	Kit.Piece(batch)
+	S.Tank(batch, "White", C(218, RADIUS + 5.4, -3) * CFrame.Angles(0, 0, math.pi / 2), 3.9, 46, 32)
+	for _, x in { 200, 209, 218, 227, 236 } do
+		Kit.Piece(batch)
+		S.Cylinder(batch, "Metal", C(x, RADIUS + 5.4, -3) * CFrame.Angles(0, 0, math.pi / 2), 4.05, 0.4, { Bevel = 0.08, Sides = 32 })
+		S.Box(batch, "Metal", C(x, RADIUS + 0.6, -3), v3(1.2, 4, 5), 0.1)
+		S.Box(batch, "White", C(x + 2, RADIUS + 9.5, -3), v3(1.6, 0.8, 1), 0.1)
+	end
+end
+
+export type Wear = { [string]: any }
+function Head.Build(parent: Instance, origin: CFrame, wear: Wear)
+	Stock.Build("Neck", parent, origin, neck, { Detail = 0.5, Seed = 31 })
+	Stock.Build("Head", parent, origin, hull, { Detail = 1, Seed = 32, Wear = wear })
+	Stock.Build("HeadRows", parent, origin, rows, { Detail = 0.5, Seed = 33 })
+	task.wait()
+	Stock.Build("Port", parent, origin, port, { Detail = 0.75, Seed = 34 })
+	Stock.Build("Back", parent, origin, back, { Detail = 1, Seed = 35 })
+end
+
+return Head
