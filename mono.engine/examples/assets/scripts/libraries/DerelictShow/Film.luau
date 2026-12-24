@@ -329,10 +329,6 @@ function Film.Run(scene: Instance)
 	end
 	running = true
 
-	RunService.RenderStepped:Connect(function()
-		director:Draw()
-	end)
-
 	local around = numberOf(scene, "Cuts")
 	RunService.Heartbeat:Connect(function(delta: number)
 		-- Far enough past the last cut to go straight to the next one.
