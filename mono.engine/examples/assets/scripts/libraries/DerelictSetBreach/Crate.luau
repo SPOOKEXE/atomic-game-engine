@@ -10,7 +10,7 @@ local Shape, Mark = Kit.Shape, Kit.Mark
 
 local SIZE = v(1.2, 0.84, 0.84)
 -- Where the cable takes hold, over the middle.
-local RING = v(0, 0.82, 0)
+local RING = v(0, 0.66, 0)
 
 local Crate = { SIZE = SIZE, RING = RING }
 
@@ -88,13 +88,21 @@ function Crate.Build(parent: Instance, origin: CFrame): { BasePart }
 		end
 	end
 	Shape.Box(batch, "LampGreen", at(-0.32, 0.4, half.Z - 0.005), v(0.12, 0.014, 0.02), 0.004)
-	-- The sling: four orange straps to a ring.
+	-- The sling: four flat straps of grey webbing from shackles on the lid to a steel ring.
 	for _, a in { -1, 1 } do
 		for _, b in { -1, 1 } do
 			Kit.Piece(batch)
-			local foot = v(a * 0.46, half.Y - 0.01, b * 0.3)
-			Shape.Pipe(batch, "Orange", { foot, RING - v(-a * 0.02, 0.03, 0) }, 0.011, { Sides = 8 })
-			Shape.Box(batch, "Metal", at(foot), v(0.07, 0.04, 0.05), 0.01)
+			local foot = v(a * 0.46, half.Y + 0.035, b * 0.3)
+			local head = RING - v(-a * 0.025, 0.035, -b * 0.01)
+			local along = head - foot
+			-- Flat towards the outside, with a sewn loop at either end.
+			local strap = CFrame.lookAt((foot + head) / 2, head, v(a, 1, b))
+			Shape.Box(batch, "Cloth", strap, v(0.042, 0.006, along.Magnitude), 0.002)
+			for _, reach in { -0.5, 0.5 } do
+				Shape.Box(batch, "Cloth", strap * at(0, 0, reach * (along.Magnitude - 0.11)), v(0.044, 0.013, 0.11), 0.003)
+			end
+			Shape.Box(batch, "Metal", at(foot - v(0, 0.035, 0)), v(0.08, 0.03, 0.06), 0.008)
+			Shape.Pipe(batch, "Metal", { foot + v(0, -0.03, -0.028), foot + v(0, 0.02, -0.028), foot + v(0, 0.02, 0.028), foot + v(0, -0.03, 0.028) }, 0.007, { Bend = 0.018, Sides = 8 })
 		end
 	end
 	Shape.Cylinder(batch, "Metal", at(RING), 0.045, 0.05)
@@ -104,7 +112,7 @@ function Crate.Build(parent: Instance, origin: CFrame): { BasePart }
 	model.Name = "Crate"
 	model.Parent = parent
 	local parts = {}
-	for _, part in Forms.Put(batch, model, origin, { Grain = 1.3, Name = "Crate" }) do
+	for _, part in Forms.Put(batch, model, origin, { Grain = 1.3, Name = "Crate", Tints = { Cloth = Color3.new(0.26, 0.24, 0.2) } }) do
 		table.insert(parts, part)
 	end
 	return parts
