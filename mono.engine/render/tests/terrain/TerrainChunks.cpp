@@ -222,3 +222,42 @@ TEST_CASE("no chunk is taken for another, out to a far horizon", "[render][terra
 	CHECK(crossed > 500);
 	CHECK(missing == 0);
 }
+
+// The sums of `terrain-chunk.glsl`, for vertices that two chunks at one border both have.
+TEST_CASE("chunks that share a vertex draw it in one place", "[render][terrain]") {
+	// Of a voxel, in steps no float holds.
+	const auto part = [](int at) { return std::fmod(at * 0.61803398875, 1.0); };
+	const auto place = [](const std::array<float, 4> &row, size_t axis, int32_t steps, float voxel) {
+		return (row[axis] + float(steps) * (row[3] / scene::TERRAIN_VERTEX_STEPS)) * voxel;
+	};
+	size_t apart = 0, moved = 0;
+	int at = 0;
+	for (const float voxel : {0.3f, 1.0f, 1.7f})
+		for (uint8_t level = 0; level < 11; ++level)
+			for (int spot = 0; spot < 60; ++spot, ++at) {
+				const std::array<double, 3> eye{
+					(part(at) - 0.5) * 90'000.0, part(at + 7) * 900.0, (part(at + 13) - 0.5) * 90'000.0
+				};
+				const std::array<double, 3> anchor = TerrainAnchorOf(eye, voxel);
+				const double side = double(scene::TERRAIN_CHUNK_CELLS) * double(1u << level);
+				scene::TerrainChunkKey key;
+				key.Level = level;
+				// As far from the eye as chunks of a level are shown.
+				key.X = int32_t(std::floor(anchor[0] / side)) + spot % 13 - 6;
+				key.Y = int32_t(std::floor(anchor[1] / side)) - spot % 2;
+				key.Z = int32_t(std::floor(anchor[2] / side)) + spot % 11 - 5;
+				for (size_t axis = 0; axis < 3; ++axis) {
+					moved += std::abs(anchor[axis] - eye[axis] / voxel) > 0.01 ? 1 : 0;
+					scene::TerrainChunkKey next = key;
+					(axis == 0 ? next.X : axis == 1 ? next.Y : next.Z) += 1;
+					const auto here = TerrainChunkRow(key, anchor), there = TerrainChunkRow(next, anchor);
+					constexpr int32_t ACROSS =
+						scene::TERRAIN_CHUNK_CELLS * int32_t(scene::TERRAIN_VERTEX_STEPS);
+					for (int32_t steps = -256; steps <= 256; steps += 7)
+						apart += place(here, axis, ACROSS + steps, voxel) != place(there, axis, steps, voxel);
+				}
+			}
+	INFO(apart << " vertices are in two places, " << moved << " anchors are too far from the eye");
+	CHECK(apart == 0);
+	CHECK(moved == 0);
+}
