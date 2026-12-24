@@ -62,7 +62,9 @@ BENCH("one reading of the process's memory", 100) {
 
 BENCH("Read with nothing new", PIECES) {
 	WorkLog &log = Full();
-	const uint64_t next = log.Read(0, 1).Next + WorkLog::SAMPLES * 1000;
+	// Past everything the other rows record. Reading it from the log would be the
+	// dearest thing here.
+	constexpr uint64_t next = UINT64_MAX;
 	for (size_t read = 0; read < PIECES; read++)
 		engine::testing::Consume(log.Read(next).Next);
 }
