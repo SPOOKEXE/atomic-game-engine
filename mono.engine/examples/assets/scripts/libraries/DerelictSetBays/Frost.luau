@@ -1,7 +1,7 @@
 --!strict
 --!native
--- Ice for the cryo bay: crystals that stand on edges, the rime they grow out of, and glass
--- that has frozen over from its rim.
+-- Ice for the cryo bay: crystals that stand on edges, the rime they grow out of, glass that has
+-- frozen over from its rim, and the cold cloth behind it.
 --
 -- Local lamps give the engine's own surfaces no highlight and nothing shines through them, and
 -- frost is nothing but those two. So ice brings its own `Light`: it scatters to all sides, lets a
@@ -17,9 +17,37 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Frost = {}
 
--- What both ice shaders share: the small mirrors and how light scatters.
-local SHARED = [[
+-- What the shaders of the pods share: the figure's torch with a soft edge.
+--
+-- A cone of the engine ends in a line, and on a pod the torch would be a white disc cut out of
+-- paper. `Torch` finds its cones among the lamps by their reach of 26 metres, which no other lamp
+-- here has, and answers the way to it with the factor that makes one soft spot of their sum. `Lamp`
+-- is the light of a sample with that factor.
+local TORCH = [[
 #include "engine/look"
+
+vec4 Torch(vec3 place) {
+	vec3 toward = vec3(0.0);
+	float middle = 0.0, here = 0.0, away = 0.0;
+	for (int index = 0; index < int(lights.Count.x); index++) {
+		if (lights.Position[index].w < 25.5) continue;
+		toward = normalize(lights.Position[index].xyz - place);
+		float edge = lights.Direction[index].w, bright = lights.Colour[index].g;
+		float aligned = dot(-toward, normalize(lights.Direction[index].xyz));
+		away = acos(clamp(aligned, -1.0, 1.0));
+		middle += bright;
+		here += bright * smoothstep(edge, mix(edge, 1.0, 0.1), aligned);
+	}
+	return vec4(toward, exp(-pow(away / 0.15, 2.0)) * middle / max(here, 0.05));
+}
+
+vec3 Lamp(LightSample l, vec4 torch, float others) {
+	return l.Colour * l.Shadow * (dot(l.Direction, torch.xyz) > 0.99999 ? torch.w : others);
+}
+]]
+
+-- What both ice shaders share besides: the small mirrors.
+local SHARED = TORCH .. [[
 #pragma parameter float glint = 1
 #pragma parameter vec3 deep = 0.42, 0.62, 0.74
 
@@ -56,6 +84,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Occlusion = 1.0 - 0.65 * grain.z;
 	o.Custom[0] = vec4(place, length(fwidth(place)) * 0.6);
 	o.Custom[1] = vec4(grain.x, grain.z, 0.0, 0.0);
+	o.Custom[2] = Torch(i.WorldPosition);
 }
 
 vec3 Light(SurfaceOutput s, LightSample l) {
@@ -68,7 +97,7 @@ vec3 Light(SurfaceOutput s, LightSample l) {
 	float toward = pow(max(dot(-view, l.Direction), 0.0), 6.0);
 	scattered += vec3(0.8, 0.93, 1.0) * toward * 0.6 * s.Custom[1].x;
 	float flash = Glints(s.Custom[0].xyz, normalize(view + l.Direction), s.Normal, s.Custom[0].w);
-	return (scattered * open + flash * 26.0 * glint) * l.Colour * l.Shadow;
+	return (scattered * open + flash * 14.0 * glint) * Lamp(l, s.Custom[2], 1.0);
 }
 ]]
 
@@ -78,7 +107,7 @@ vec3 Light(SurfaceOutput s, LightSample l) {
 local GLASS = SHARED .. [[
 #pragma parameter vec4 door = 0, 0, 0, 0 // middle in the world, w half its width
 #pragma parameter vec4 strips = 0, 0, 0, 0 // x of both, height, first z; w how long
-#pragma parameter float cover = 1
+#pragma parameter vec3 outline = 0.4, 0.86, 0.2 // half its width and height, and its round corners
 
 // How much of a ceiling strip is lit `along` metres behind the first: one every 2.2 m, 0.9 long, and
 // alive are number 0 and 3 at the left, 1 and 4 at the right, as Cryo builds them.
@@ -89,24 +118,39 @@ float Strip(float along, bool left, float soft) {
 	return alive * (1.0 - smoothstep(-soft, soft, off));
 }
 
-// Flowers of ice: six arms with barbs from the middle of each cell. `grow` is how far they got.
-float Flowers(vec2 p, float seed, float grow) {
-	vec2 cell = floor(p);
-	float best = 0.0;
-	for (int y = -1; y <= 1; y++)
-		for (int x = -1; x <= 1; x++) {
-			vec2 at = cell + vec2(x, y);
-			vec3 random = LookHash3(vec3(at, seed));
-			vec2 q = p - (at + 0.5 + (random.xy - 0.5) * 0.8);
-			float angle = atan(q.y, q.x) + random.z * 6.2832;
-			angle = mod(angle + 0.5236, 1.0472) - 0.5236;
-			vec2 arm = length(q) * vec2(cos(angle), abs(sin(angle)));
-			float reach = (0.45 + 0.75 * random.z) * grow;
-			float stem = smoothstep(0.03, 0.008, arm.y) * step(arm.x, reach);
-			float from = arm.x - arm.y * 0.62;
-			float barb = smoothstep(0.3, 0.12, abs(fract(from * 13.0) - 0.5)) * step(arm.y, (reach - from) * 0.42) * step(0.0, from);
-			best = max(best, max(stem, barb * 0.75) * smoothstep(reach * 1.05, reach * 0.4, arm.x));
-		}
+// The outline of the pane as one line: x how far along it the nearest point of the rim is, with 0 in
+// the middle of the right side, and y how far away.
+vec2 Along(vec2 p, float rim) {
+	vec2 straight = outline.xy - outline.z, q = abs(p) - straight;
+	float bend = outline.z * 1.5708, quarter = straight.y + bend + straight.x;
+	float on = q.x > 0.0 && q.y > 0.0 ? straight.y + outline.z * atan(q.y, q.x) : q.x > q.y ? abs(p.y) : quarter - abs(p.x);
+	on = p.x < 0.0 ? 2.0 * quarter - on : on;
+	return vec2(p.y < 0.0 ? -on : on, rim);
+}
+
+// Feathers of frost: quills that root on the rim about every `apart` metres, lean and bend, and
+// carry barbs that get shorter to the tip. The longest reach `reach` metres into the glass.
+float Feathers(vec2 on, float apart, float reach, float seed, float pixel) {
+	float cell = floor(on.x / apart), best = 0.0;
+	for (int k = -2; k <= 2; k++) {
+		vec3 random = LookHash3(vec3(cell + float(k) + 300.0, seed, 7.0));
+		float lean = (random.y - 0.5) * 1.5;
+		float tall = reach * (0.3 + 0.7 * random.z * random.z);
+		vec2 q = on - vec2((cell + float(k) + 0.5 + (random.x - 0.5) * 0.9) * apart, 0.0);
+		q.x -= (random.x - 0.5) * 1.6 * q.y * q.y / tall;
+		vec2 way = normalize(vec2(lean, 1.0));
+		float up = dot(q, way), off = abs(q.x * way.y - q.y * way.x), left = tall - up;
+		if (left < 0.0) continue;
+		float thin = 0.0007 + 0.0022 * left / tall;
+		float quill = 1.0 - smoothstep(thin, thin + pixel, off);
+		// A barb leaves the quill at some fifty degrees, each as long as it likes, and shorter to the tip.
+		float gap = 0.004 + 0.003 * random.y, from = up - off * 0.8;
+		float own = LookHash(vec3(floor(from / gap), cell + float(k), q.x > 0.0 ? 3.0 : 8.0));
+		float comb = smoothstep(0.36, 0.12, abs(fract(from / gap) - 0.5));
+		comb = mix(comb, 0.4, clamp(pixel / gap * 1.6, 0.0, 1.0));
+		float vane = smoothstep(0.0, 0.5, 1.0 - off / max((tall - from) * 0.3 * (0.35 + 0.65 * own), 1e-4)) * step(0.0, from);
+		best = max(best, max(quill, vane * (0.14 + 0.75 * comb)) * smoothstep(0.0, 0.5, left / tall));
+	}
 	return best;
 }
 
@@ -116,21 +160,20 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec3 at = vec3(p, seed);
 	float broad = LookFbm(at * 4.0);
 	float close = LookFbm(at * 21.0 + 3.0);
-	// Ice comes from the rim, and most from the foot, where the cold air lies.
-	float cold = exp(-rim / 0.085) + 0.5 * exp(-rim / 0.3) + 0.32 * smoothstep(0.1, -0.95, p.y);
-	cold = (cold + (broad - 0.5) * 1.1) * cover;
-	// A white fringe grows inwards from the rim in tongues, hard at its front.
-	float reach = 0.018 + 0.075 * LookFbm(vec3(p * 7.0, seed + 2.0)) * (1.35 - 0.6 * clamp(p.y + 0.5, 0.0, 1.0));
-	float comb = LookNoise(vec3(p * 330.0, seed)) * 0.5 + LookNoise(vec3(p * 95.0, seed + 1.0)) * 0.5;
-	float bloom = smoothstep(reach * (0.75 + 0.7 * comb), reach * 0.3, rim) * cover;
-	float grow = clamp(cold * 1.5, 0.0, 1.0);
-	float flowers = max(Flowers(p * 9.0 + close * 0.25, seed, grow), 0.8 * Flowers(p * 21.0 + 5.0 + close * 0.4, seed + 5.0, grow));
-	float rime = smoothstep(0.62, 1.12, cold + (close - 0.5) * 0.7);
-	float film = (0.1 + 0.3 * smoothstep(0.35, 0.75, broad)) * smoothstep(0.0, 0.5, cold + 0.25);
-	// Drops ran down it once and left clear threads.
-	float thread = smoothstep(0.72, 0.8, LookNoise(vec3(p.x * 60.0, p.y * 1.3, seed)));
-	film *= 1.0 - 0.7 * thread;
-	float ice = clamp(max(bloom, max(rime * (0.75 + 0.25 * close), max(flowers * 0.72 * smoothstep(0.08, 0.4, cold), film))), 0.0, 1.0);
+	// Ice grows from the rim, in patches, and most from the foot, where the cold air lies.
+	float cold = (0.55 + 0.75 * smoothstep(0.1, -0.8, p.y)) * (0.55 + 0.9 * smoothstep(0.3, 0.7, broad));
+	float pixel = length(fwidth(p)) * 0.7;
+	vec2 on = Along(p, rim) + (close - 0.5) * 0.012;
+	float feathers = max(Feathers(on, 0.036, 0.3 * cold, seed, pixel), 0.9 * Feathers(on, 0.015, 0.17 * cold, seed + 5.0, pixel));
+	// Where the quills root they have closed to a white crust with a torn front.
+	float torn = LookNoise(vec3(p * 330.0, seed)) * 0.4 + LookNoise(vec3(p * 95.0, seed + 1.0)) * 0.6;
+	float reach = 0.018 + 0.045 * cold;
+	float crust = smoothstep(reach * (0.7 + 0.8 * torn), reach * 0.3, rim);
+	// A breath of white hangs round the ice and leaves the middle clear, but for the threads that
+	// drops drew when they ran down.
+	float breath = 0.3 * exp(-rim / (0.05 + 0.09 * cold)) * (0.5 + broad);
+	breath *= 1.0 - 0.6 * smoothstep(0.72, 0.8, LookNoise(vec3(p.x * 60.0, p.y * 1.3, seed)));
+	float ice = clamp(max(crust, max(feathers * (0.75 + 0.25 * close), breath)), 0.0, 1.0);
 
 	vec3 facing = dot(i.Normal, i.View) < 0.0 ? -i.Normal : i.Normal;
 	vec3 rough = LookHash3(floor(vec3(p, seed) / 0.0018)) - 0.5;
@@ -141,7 +184,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float mirror = (0.05 + 0.95 * grazing) * (1.0 - 0.85 * ice);
 
 	// What the pane mirrors: the door on the far wall and the strips under the ceiling.
-	vec3 ray = reflect(-i.View, normalize(facing + rough * 0.05 + (LookFbm(at * 9.0) - 0.5) * 0.04));
+	vec3 ray = reflect(-i.View, normalize(facing + rough * 0.05 * ice + (LookFbm(at * 9.0) - 0.5) * 0.04));
 	vec3 seen = vec3(0.0);
 	float soft = 0.12 + ice * 0.8;
 	if (ray.z < -0.02) {
@@ -158,21 +201,57 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Alpha = clamp(max(ice * 0.93, mirror) + 0.07, 0.0, 0.97);
 	o.Emissive = seen * mirror / max(o.Alpha, 0.05);
 	o.Custom[0] = vec4(p, seed, length(fwidth(p)) * 0.6);
-	o.Custom[1] = vec4(ice, o.Alpha, rime, 0.0);
+	o.Custom[1] = vec4(ice, o.Alpha, crust, 0.0);
+	o.Custom[2] = Torch(i.WorldPosition);
 }
 
 vec3 Light(SurfaceOutput s, LightSample l) {
 	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
 	float ice = s.Custom[1].x;
 	float side = dot(s.Normal, l.Direction);
+	vec3 lamp = Lamp(l, s.Custom[2], 1.0);
 	// Ice close to a lamp glows without burning out; only its glints take the whole light.
-	float close = max(l.Colour.r, max(l.Colour.g, l.Colour.b)) * l.Shadow;
+	float close = max(lamp.r, max(lamp.g, lamp.b));
 	vec3 scattered = s.Albedo * (max(side, 0.0) * 0.75 + 0.14 + max(-side, 0.0) * 0.6) * ice / (1.0 + 0.9 * close);
 	vec3 halfway = normalize(view + l.Direction);
-	float flash = Glints(s.Custom[0].xyz, halfway, s.Normal, s.Custom[0].w) * 22.0 * glint * smoothstep(0.1, 0.4, ice);
+	float flash = Glints(s.Custom[0].xyz, halfway, s.Normal, s.Custom[0].w) * 7.0 * glint * s.Custom[1].z;
 	// The lamp itself, mirrored in the clean glass.
 	float bright = side > 0.0 ? BrdfGgx(s.Normal, view, l.Direction, max(s.Roughness, 0.09)) * 0.05 * (1.0 - ice) : 0.0;
-	return (scattered + (flash + bright) / max(s.Custom[1].y, 0.05)) * l.Colour * l.Shadow;
+	return (scattered + (flash + bright) / max(s.Custom[1].y, 0.05)) * lamp;
+}
+]]
+
+-- Cloth, straps and plates in a closed pod. A lamp's light goes through a pane as if no ice were
+-- there, and through the tub as well: so the torch is dimmed here and holds its highlights back, and
+-- the other lamps count for little. Hoar lies on what is turned up. The part's colour is the paint.
+local BED = TORCH .. [[
+#pragma parameter float gloss = 0
+#pragma parameter float weave = 1
+
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	vec4 piece = i.Attributes[0];
+	vec3 at = vec3(i.MeshUV * weave, piece.x * 9.0);
+	float broad = LookFbm(at * 5.0);
+	float thread = LookNoise(vec3(at.xy * vec2(900.0, 260.0), 1.0)) + LookNoise(vec3(at.xy * vec2(260.0, 900.0), 2.0));
+	thread = mix(thread * 0.5, 0.5, clamp(length(fwidth(at.xy)) * 700.0, 0.0, 1.0));
+	float hoar = smoothstep(0.45, 0.8, broad + 0.35 * i.Normal.y) * (1.0 - gloss) * (1.0 - piece.z);
+	o.Albedo = mix(inColour.rgb * (0.72 + 0.4 * thread) * (0.75 + 0.5 * broad), vec3(0.5, 0.56, 0.6), hoar * 0.45);
+	o.Roughness = mix(0.75, 0.12, gloss);
+	o.Occlusion = 1.0 - 0.8 * piece.z;
+	o.Custom[1].x = o.Occlusion;
+	// A face plate mirrors the pale rim of the pod where it bends away.
+	o.Emissive = vec3(0.03, 0.045, 0.06) * gloss * pow(1.0 - clamp(dot(i.Normal, i.View), 0.0, 1.0), 2.0);
+	o.Custom[2] = Torch(i.WorldPosition);
+}
+
+vec3 Light(SurfaceOutput s, LightSample l) {
+	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
+	vec3 lamp = Lamp(l, s.Custom[2], 0.3) * 0.55;
+	float side = max(dot(s.Normal, l.Direction) * 0.9 + 0.1, 0.0);
+	vec3 lit = lamp * side * s.Custom[1].x;
+	lit /= 1.0 + 0.55 * max(lit.r, max(lit.g, lit.b));
+	float shine = gloss > 0.0 && side > 0.0 ? BrdfGgx(s.Normal, view, l.Direction, s.Roughness) * 0.06 * gloss : 0.0;
+	return s.Albedo * lit + lamp * min(shine, 3.0);
 }
 ]]
 
@@ -291,6 +370,15 @@ function Frost.Look(name: string, source: string): Material
 	material.Shader = name
 	material.Parent = store
 	made[name] = material
+	return material
+end
+
+-- Things in a closed pod: `gloss` 0 for cloth and 1 for a face plate. `weave` is the metres that one
+-- of the texture coordinates covers.
+function Frost.Bed(gloss: number, weave: number): Material
+	local material = Frost.Look(`BaysBed{math.round(gloss * 10)}`, BED)
+	;(material :: any):SetMaterialParameter("gloss", gloss)
+	;(material :: any):SetMaterialParameter("weave", weave)
 	return material
 end
 
@@ -608,7 +696,9 @@ function Frost.Pane(name: string, width: number, height: number, corner: number,
 			Face(sheet, a, d + 1, d)
 		end
 	end
-	return Finish(sheet, name, Frost.Look("BaysFrostGlass", GLASS), 0.5)
+	local glass = Frost.Look("BaysFrostGlass", GLASS)
+	;(glass :: any):SetMaterialParameter("outline", Vector3.new(w, h, corner))
+	return Finish(sheet, name, glass, 0.5)
 end
 
 -- Tells the panes and the floor what stands in the room to be mirrored, in the world.

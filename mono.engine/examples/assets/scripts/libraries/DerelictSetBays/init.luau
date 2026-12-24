@@ -39,7 +39,8 @@ local function places(origin: CFrame)
 	end
 	Astronaut.Places("PullModule", { Handle = origin * Avionics.Handle, Brace = origin * Avionics.Brace })
 	Astronaut.Places("TorchWalk", {
-		Pod = origin * Cryo.Pod(1, 4) * CFrame.new(0, 1.25, 0.05),
+		-- The light ends 0.3 lower and 0.35 farther than this, on the sleeper's chest and face plate.
+		Pod = CFrame.new(v(0, 0.15, 0.2)) * origin * Cryo.Pod(1, 4) * CFrame.new(0, 1.5, -0.1),
 		Door = origin * CFrame.new(Cryo.Door),
 	})
 	pulled = Astronaut.Pulled
