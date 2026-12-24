@@ -61,6 +61,11 @@ export type SetModule = {
 	-- For what hangs on the astronaut, such as a line on the belt. It is called with the
 	-- figure of the shot each time that has been posed, so after `Step`.
 	Follow: ((shot: number, seconds: number, figure: Figure) -> ())?,
+	-- For a pass of the set's own that must know the camera. It is called on every tick with
+	-- the view in the world, or with nil while a shot of another set is on, and has to act at
+	-- once: a changed signal of the film's `View` comes a tick late. The eye of such a set is not
+	-- blended between ticks, as the pass knows only where it is on the tick.
+	See: ((view: CFrame?) -> ())?,
 }
 
 -- What the astronaut can be asked for. `DerelictAstronaut` returns `{ new = ... }` and so

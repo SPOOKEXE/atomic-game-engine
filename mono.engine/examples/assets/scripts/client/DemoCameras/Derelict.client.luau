@@ -131,6 +131,25 @@ cameras[1].CameraType, cameras[2].CameraType = Enum.CameraType.Scriptable, Enum.
 
 local control = film:WaitForChild("Control", 10) :: RemoteEvent?
 
+-- The engine draws a part on its way from the last tick to this one and a camera where it was put.
+-- An eye that flies along with a cockpit has to go the same way, or the cockpit shakes. How far on
+-- its way a frame is nobody says, so a part no one sees steps a metre to and fro, once a tick,
+-- and is asked where it is drawn.
+local pace = Instance.new("Part")
+pace.Name = "DerelictPace"
+pace.Anchored, pace.Visible, pace.CastShadow = true, false, false
+pace.CanCollide, pace.CanQuery, pace.CanTouch = false, false, false
+pace.CFrame = CFrame.new(0, -900, 9000)
+pace.Parent = workspace
+RunService.Heartbeat:Connect(function()
+	pace.CFrame = CFrame.new(if pace.CFrame.X > 0.5 then 0 else 1, -900, 9000)
+end)
+
+-- How much of its way from the last tick to this one a part has gone in this frame, 0 to 1.
+local function gone(): number
+	return 1 - math.clamp(math.abs(pace:GetRenderCFrame().X - pace.CFrame.X), 0, 1)
+end
+
 local lastCut = 0
 local framesSinceCut = 0
 local turn = 1
@@ -156,12 +175,11 @@ RunService:BindToRenderStep("DerelictCamera", Enum.RenderPriority.Camera, functi
 		camera.HideTags = if type(hide) == "string" then hide else ""
 		workspace.CurrentCamera = camera
 	end
-	-- The engine draws every part on its way from the last tick to this one, so the eye goes
-	-- the same way, or a cockpit that flies along shakes. It turns by whole ticks: the planet
-	-- is drawn by a pass that knows only the turn of the tick and would swim against a blend.
+	-- The eye goes with the parts and turns by whole ticks: the planet is drawn by a pass that
+	-- knows only the turn of the tick and would swim against a blend.
 	local from = film:GetAttribute("From")
-	camera:CutTo(view.Rotation + (if typeof(from) == "Vector3" then from else view.Position))
-	camera.CFrame = view
+	local eye = if typeof(from) == "Vector3" then from:Lerp(view.Position, gone()) else view.Position
+	camera.CFrame = view.Rotation + eye
 	camera.FieldOfView = read("Fov")
 	-- `client --capture-sequence` writes these beside each frame, which says what it is of.
 	camera:SetAttribute("Shot", read("Shot"))

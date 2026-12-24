@@ -6,8 +6,6 @@
 -- lights of it is one stretch that is found exactly: no steps through the air, no noise.
 -- The astronaut keeps the sun off the air behind, as a few balls do.
 local Lighting = game:GetService("Lighting")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
 
 local Plan = require(script.Parent.Plan)
 
@@ -191,8 +189,7 @@ local function quaternion(frame: CFrame): Rect
 	return Rect.new(axis.X * s, axis.Y * s, axis.Z * s, math.cos(angle / 2))
 end
 
--- Stands the pass up for a set at `origin`. It follows the film's camera and is off
--- wherever that is not in the passage.
+-- Stands the pass up for a set at `origin`. It is off until `See` tells it of a camera.
 function Beams.Build(parent: Instance, origin: CFrame)
 	home = origin
 	local values = {
@@ -218,42 +215,21 @@ function Beams.Build(parent: Instance, origin: CFrame)
 	drawn.Enabled = false
 	drawn.Parent = Lighting
 	pass = drawn
-
-	-- The film writes its view in a Heartbeat of its own. A changed signal is heard a tick later,
-	-- which at a cut shows the panes and the shaft of the shot before for one tick, so the view is
-	-- read each tick. Handlers run in the order they were connected, and the film connects its own
-	-- in the tick it ends `Warm`: this one steps behind it then.
-	local film = ReplicatedStorage:FindFirstChild("DerelictFilm")
-	if film ~= nil then
-		local last: CFrame? = nil
-		local function follow()
-			local view = film:GetAttribute("View")
-			if typeof(view) == "CFrame" and view ~= last then
-				last = view
-				Beams.See(view)
-			end
-		end
-		local beat = RunService.Heartbeat:Connect(follow)
-		film:GetAttributeChangedSignal("Warm"):Connect(function()
-			beat:Disconnect()
-			beat = RunService.Heartbeat:Connect(follow)
-		end)
-	end
 end
 
--- Tells the pass where the camera is in the world.
-function Beams.See(view: CFrame)
+-- Tells the pass where the camera is in the world, or with nil that it is in another set.
+function Beams.See(view: CFrame?)
 	local drawn = pass
 	if drawn == nil then
 		return
 	end
-	local seen = home:ToObjectSpace(view)
-	local at = seen.Position
-	local inside = math.abs(at.X) < 4 and math.abs(at.Y) < 6 and at.Z < 10 and at.Z > -40
-	drawn.Enabled = inside
-	if inside then
+	if drawn.Enabled ~= (view ~= nil) then
+		drawn.Enabled = view ~= nil
+	end
+	if view ~= nil then
+		local seen = home:ToObjectSpace(view)
 		drawn:SetMaterialParameter("turn", quaternion(seen))
-		drawn:SetMaterialParameter("eye", at)
+		drawn:SetMaterialParameter("eye", seen.Position)
 	end
 end
 
