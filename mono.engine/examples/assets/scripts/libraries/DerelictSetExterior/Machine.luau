@@ -133,12 +133,22 @@ void Surface(SurfaceInput i, inout SurfaceOutput s) {
 		paint *= mix(0.62, 1.2, smoothstep(0.25, 0.7, slow));
 	}
 	// Forty years of thrusters blew into the port: its lining is dull and sooty, in patches.
+	// The rim round it is what ships knock against: soot in streaks from the middle, and patches where
+	// the paint is off.
+	float wide2 = dot(deep.xy, deep.xy), bared = 0.0;
+	if (bounce > 0.0 && deep.z > -0.7 && deep.z < 1.4 && wide2 > 44.0 && wide2 < 123.0) {
+		float reach2 = sqrt(wide2);
+		vec2 round2 = vec2(atan(deep.y, deep.x) * 9.0, reach2);
+		paint *= mix(0.42, 1.12, Grain(round2 * vec2(2.6, 0.35), wide * 2.6)) * mix(0.6, 1.0, smoothstep(6.8, 7.6, reach2));
+		bared = smoothstep(0.66, 0.74, 0.6 * Grain(round2 * 1.3 + 9.0, wide * 1.3) + 0.4 * Grain(round2 * 6.1, wide * 6.1));
+	}
 	float soot = inside ? 0.3 + 0.7 * smoothstep(0.3, 0.72, 0.65 * slow + 0.35 * fract(piece.x * 23.0)) : 1.0;
 	paint *= soot;
 	vec3 albedo = paint * (0.82 + 0.36 * piece.x) * (0.8 + 0.4 * broad) * (1.0 - 0.4 * piece.z);
 	float reach = worn * (0.45 + 1.1 * broad);
 	float gone = smoothstep(1.0 - reach, 1.1 - reach, piece.y * (0.2 + 0.85 * fine));
 	if (inside) gone *= 0.45 * soot;
+	gone = max(gone, bared * 0.8);
 	albedo = mix(albedo, bare * (0.7 + 0.6 * fine), gone);
 
 	vec3 light = sky * (0.55 - 0.45 * i.Normal.y);

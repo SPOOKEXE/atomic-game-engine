@@ -508,6 +508,31 @@ local function port(batch: Batch)
 	end
 end
 
+-- Small things on the rim of the port: patches on the orange ring, latches and studs on the lip. They
+-- are a mesh of their own, as one more throw of the port's dice would build another tunnel.
+local function trim(batch: Batch)
+	local mouth = C(PORT)
+	for plate = 1, 25, 4 do
+		local angle = (plate + 0.5) / 28 * math.pi * 2
+		local way = v3(math.cos(angle), math.sin(angle), 0)
+		local seat = mouth * CFrame.fromMatrix(way * 9.05 + v3(0, 0, 0.05), v3(-way.Y, way.X, 0), -way, Vector3.zAxis)
+		Kit.Piece(batch)
+		S.Box(batch, if plate % 8 == 1 then "Orange" else "Metal", seat * C(0.3, -0.25, 0.02), v3(1, 0.8, 0.1), 0.03)
+		S.Pipe(batch, "Black", { (seat * C(-0.7, 0.8, 0.05)).Position, (seat * C(-0.6, -0.1, 0.09)).Position, (seat * C(-0.2, -0.3, 0.1)).Position }, 0.045, { Sides = 6 })
+	end
+	for latch = 0, 11 do
+		local angle = (latch + 0.5) / 12 * math.pi * 2
+		local seat = mouth * CFrame.Angles(0, 0, angle) * C(7.3, 0, 0.5)
+		Kit.Piece(batch)
+		S.Box(batch, if latch % 3 == 0 then "Black" else "Metal", seat, v3(0.62, 0.5, 0.36), 0.05)
+		S.Box(batch, "Metal", seat * C(0.05, 0.55, -0.04), v3(0.34, 0.3, 0.24), 0.04)
+		for stud = 1, 3 do
+			local at = mouth * CFrame.Angles(0, 0, angle + stud / 48 * math.pi * 2 + 0.03)
+			S.Pipe(batch, "Black", { (at * C(7.45, 0, 0.45)).Position, (at * C(7.45, 0, 0.57)).Position }, 0.06, { Sides = 6 })
+		end
+	end
+end
+
 -- The grey tank and the masts on its back.
 local function back(batch: Batch)
 	Kit.Piece(batch)
@@ -541,6 +566,7 @@ function Head.Build(parent: Instance, origin: CFrame, wear: Wear)
 		end
 	end
 	Stock.Build("Port", parent, origin, port, { Detail = 0.5, Seed = 34, Paint = DOCK })
+	Stock.Build("PortTrim", parent, origin, trim, { Detail = 0.25, Seed = 36, Paint = DOCK })
 	Stock.Build("Back", parent, origin, back, { Detail = 1, Seed = 35 })
 end
 
