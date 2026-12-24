@@ -59,6 +59,9 @@ and the server all keep the last ten frames and read them four ways:
   Use the retained history, an event-scheduler rule or a written snapshot for
   intermittent spikes. An interval average is useful for steady cost and can
   hide the single bad frame.
+- `client --profile-folded PATH` writes every span under the ones around it, as Studio
+  does, for `scripts/flamegraph.py`. `--profile-folded-from FRAME` leaves the frames out
+  in which a scene still loads.
 - Separate inclusive duration, self time and idle time. Category totals use
   self time, while the actionable share of a frame is busy time. Adding nested
   inclusive spans double-counts work.

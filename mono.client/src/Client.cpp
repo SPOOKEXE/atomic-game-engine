@@ -1087,10 +1087,7 @@ namespace client {
 		// `--profile-snapshot` and nothing else recorded nothing, then reported
 		// that it could not write the document.
 		if (Settings.ShowDebugPanel && Window != nullptr) (void)Debug.Toggle(Renderer, Window);
-		FrameGraph::SetEnabled(
-			Settings.ShowFrameGraph || Debug.RecordsCpu() || !Settings.ProfileSnapshot.empty() ||
-			!Settings.BenchmarkReport.empty()
-		);
+		FrameGraph::SetEnabled(Settings.ShowFrameGraph || Debug.RecordsCpu() || Settings.RecordsSpans());
 		FrameGraph::SetRecentKept(Settings.ShowFrameGraph);
 
 		// **Sampled from the start of the run rather than from when the panel
@@ -3101,10 +3098,7 @@ namespace client {
 		}
 
 		const auto refreshFrameGraphCollection = [this]() {
-			FrameGraph::SetEnabled(
-				Settings.ShowFrameGraph || Debug.RecordsCpu() || !Settings.ProfileSnapshot.empty() ||
-				!Settings.BenchmarkReport.empty()
-			);
+			FrameGraph::SetEnabled(Settings.ShowFrameGraph || Debug.RecordsCpu() || Settings.RecordsSpans());
 			HeapProfile::SetSamplingEnabled(
 				Settings.ShowFrameGraph || Debug.IsOpen() || !Settings.HeapReport.empty() ||
 				Settings.HeapGrowthLimit > 0.0
@@ -4861,10 +4855,7 @@ namespace client {
 		// records while its tab (or F5, or a report) reads it; the GPU graph,
 		// and with it every renderer timestamp, only while its tab is on show
 		// and enabled. A frame-timings file still needs device totals.
-		FrameGraph::SetEnabled(
-			Settings.ShowFrameGraph || Debug.RecordsCpu() || !Settings.ProfileSnapshot.empty() ||
-			!Settings.BenchmarkReport.empty()
-		);
+		FrameGraph::SetEnabled(Settings.ShowFrameGraph || Debug.RecordsCpu() || Settings.RecordsSpans());
 		FrameGraph::SetRecentKept(Settings.ShowFrameGraph);
 		engine::core::GpuFrameGraph::SetEnabled(Debug.RecordsGpu());
 		engine::core::GpuFrameGraph::SetPrecise(Debug.GpuPrecise());
@@ -6157,6 +6148,8 @@ namespace client {
 		// `--profile-snapshot-interval`: the next interval snapshot's number and due time.
 		int intervalSnapshot = 1;
 		double nextIntervalSnapshot = Settings.ProfileSnapshotInterval;
+		// The frames drawn when folding began, for `--profile-folded`.
+		int64_t foldedFrom = -1;
 
 		while (Running) {
 			if (Settings.ParentProcess != 0 && engine::parallel::ParentGone()) {
@@ -6165,6 +6158,11 @@ namespace client {
 			}
 			if (!PumpPresentationHost()) break;
 			if (benchmarking) LastFrame = {};
+			if (!Settings.ProfileFolded.empty() && foldedFrom < 0 &&
+				FramesDrawn >= Settings.ProfileFoldedFrom) {
+				foldedFrom = FramesDrawn;
+				FrameGraph::SetFoldingEnabled(true);
+			}
 			Step();
 			if (benchmarking && !benchmarkMeasurementStarted) {
 				// The joining frame contains bootstrap work. Start after it and
@@ -6364,6 +6362,19 @@ namespace client {
 				ENGINE_INFO("frame graph written to {}", Settings.ProfileSnapshot.string());
 			} else {
 				ENGINE_ERROR("could not write {}", Settings.ProfileSnapshot.string());
+				profileArtifactsWritten = false;
+			}
+		}
+
+		if (!Settings.ProfileFolded.empty()) {
+			if (foldedFrom >= 0 && FrameGraph::WriteFolded(Settings.ProfileFolded)) {
+				ENGINE_INFO(
+					"folded frame graph of {} drawn frames written to {}",
+					FramesDrawn - foldedFrom,
+					Settings.ProfileFolded.string()
+				);
+			} else {
+				ENGINE_ERROR("could not write {}", Settings.ProfileFolded.string());
 				profileArtifactsWritten = false;
 			}
 		}
