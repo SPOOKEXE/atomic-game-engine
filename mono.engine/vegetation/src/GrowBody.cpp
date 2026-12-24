@@ -128,7 +128,7 @@ namespace engine::vegetation {
 		const float scale = AgeScale(request.Age);
 		const auto count = static_cast<size_t>(recipe.Stems);
 		constexpr std::array<uint32_t, PLANT_LEVELS> CAP_SIDES{16, 10, 6, 4};
-		constexpr std::array<uint32_t, PLANT_LEVELS> STEM_SIDES{8, 5, 3, 0};
+		constexpr std::array<uint32_t, PLANT_LEVELS> STEM_SIDES{8, 5, 3, 3};
 		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
 			PlantBuilder builder(plant.Levels[level]);
 			for (size_t index = 0; index < count; ++index) {
@@ -146,22 +146,20 @@ namespace engine::vegetation {
 				const Vector3 lean =
 					across * (std::sin(Radians(recipe.Lean)) * random.Range(0.2f, 1.0f) * height);
 				const Vector3 neck = base + UP * height + lean;
-				if (STEM_SIDES[level] > 0) {
-					std::vector<Ring> rings(3);
-					rings[0] = {
-						base - UP * (stem * 0.8f),
-						stem * (1.0f + recipe.RootFlare),
-						recipe.BarkAccent,
-						0.7f,
-						0.0f,
-						0.0f
-					};
-					rings[1] = {
-						base + UP * (height * 0.45f) + lean * 0.3f, stem, recipe.BarkColour, 1.0f, 0.1f, 0.0f
-					};
-					rings[2] = {neck, stem * 0.85f, recipe.BarkColour, 0.6f, 0.2f, 0.0f};
-					builder.Tube(rings, STEM_SIDES[level], false);
-				}
+				std::vector<Ring> rings(3);
+				rings[0] = {
+					base - UP * (stem * 0.8f),
+					stem * (1.0f + recipe.RootFlare),
+					recipe.BarkAccent,
+					0.7f,
+					0.0f,
+					0.0f
+				};
+				rings[1] = {
+					base + UP * (height * 0.45f) + lean * 0.3f, stem, recipe.BarkColour, 1.0f, 0.1f, 0.0f
+				};
+				rings[2] = {neck, stem * 0.85f, recipe.BarkColour, 0.6f, 0.2f, 0.0f};
+				builder.Tube(rings, STEM_SIDES[level], false);
 				const Vector3 axis = (UP + lean * (0.8f / std::max(height, 0.001f))).Unit();
 				const float tall = cap * recipe.CapHeight;
 				LeafTraits traits;
