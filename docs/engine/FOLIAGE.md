@@ -147,6 +147,32 @@ and does not shade itself. A frame of your own that has traced occlusion but no 
 bounce multiplies that occlusion by the crown's own sky shade, so its sky light is
 darkened twice. None of the engine's frames is built that way.
 
+## The light of the sky under crowns
+
+A species with a `CrownShade` also takes the light of the sky from what stands under it:
+the ground, trunks, walls, parts and other plants. At 1 it stops as much as its mesh does,
+at 0 nothing, and a wood where every species is at 0 looks as it did before. Under a dense
+wood at 1 about 2% of the light of the sky is left. The engine does not adapt the eye, so
+such a wood is nearly black away from its sunlit patches. A game often wants 0.3 to 0.6.
+
+How much a species stops comes from its finest mesh, seen from straight above and from two
+sides at 60 degrees. A leaf's holes and what lies behind another leaf are left out. Each
+view then has a map of the crowns round its eye from above. It is drawn again only when a
+plant, a shade or a field changed or the eye went on 32 metres. A point looks up through
+four rings of that map. A leaf takes the darker of this and its own crown's shade, not
+both.
+
+- It counts in every raster frame, and in its mirrors, doorways and glass. It is off in
+  `Ray Traced Performance`, `Ray Traced Quality` and `Path Traced`, where rays find the
+  light of the sky themselves. A frame of your own has it unless it holds the `ray-trace`
+  or the `path-trace` node.
+- Only `OutdoorAmbient` is taken. `Ambient`, the sun and lamps are not.
+- It reaches 256 metres from the eye and fades out over the last 32. A plant past its
+  `CullDistance` still shades, as it still casts a shadow.
+- Plants whose crown is less than half a metre across, such as grass, take nothing.
+- Roofs and trees placed as parts are not in the map. A room is as bright as before, but
+  for the crowns over it.
+
 ## Growing plants from a seed
 
 A field whose `Generator` names a registered function builds its plants from its

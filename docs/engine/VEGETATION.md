@@ -196,9 +196,9 @@ kept to 56 metres from a viewer.
 - `GroundDistance` sets how far grass and flowers reach. They thin on the way, and
   this is the number to lower first. `DetailScale` moves the distances at which
   coarser levels take over.
-- `CrownShade` darkens crowns as their own leaves would, 0 to 1, and starts at 0. A
-  change is told to the plants that stand and grows nothing again. See
-  [Foliage](FOLIAGE.md).
+- `CrownShade` darkens crowns as their own leaves would and takes the light of the sky
+  from what is under them, 0 to 1, and starts at 0. A change is told to the plants that
+  stand and grows nothing again. See [Foliage](FOLIAGE.md).
 - Work runs on the job workers and is published a few chunks at a time, nearest
   first.
 

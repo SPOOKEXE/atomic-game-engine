@@ -1115,6 +1115,7 @@ namespace engine::render {
 		if (State->FallbackTexture) {
 			gpu::ReleaseTexture(device, State->FallbackTexture);
 		}
+		if (State->NoCrowns) gpu::ReleaseBuffer(device, State->NoCrowns);
 		if (State->FallbackArrayTexture) gpu::ReleaseTexture(device, State->FallbackArrayTexture);
 		ReleaseRays(*State);
 		ReleaseBodies(*State);

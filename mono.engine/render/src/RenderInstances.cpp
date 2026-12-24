@@ -163,6 +163,8 @@ namespace engine::render {
 			WeatherSampler
 		};
 		encoder.FragmentSamplers(15, &cloudMap, 1);
+		SDL_GPUBuffer *const crowns = CrownRowsBound();
+		encoder.FragmentStorage(0, &crowns, 1);
 		const bool layerPass = base == TransparentLayerPipeline || base == TransparentLayerColourPipeline ||
 							   base == PackedTransparentLayerPipeline ||
 							   base == PackedTransparentLayerColourPipeline;
@@ -1136,11 +1138,24 @@ namespace engine::render {
 			}
 		}
 
-		// One texel, and the transfer buffer is temporary because nothing
-		// rewrites it.
+		// A window of no size and no texels.
+		constexpr uint32_t NO_CROWNS_BYTES = sizeof(glm::vec4) * 3;
+		{
+			SDL_GPUBufferCreateInfo info{};
+			info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+			info.size = NO_CROWNS_BYTES;
+			NoCrowns = gpu::CreateBuffer(Device, &info);
+			if (NoCrowns == nullptr) {
+				ENGINE_ERROR("no crowns buffer: {}", SDL_GetError());
+				return false;
+			}
+		}
+
+		// One texel and the empty rows, and the transfer buffer is temporary because
+		// nothing rewrites them.
 		SDL_GPUTransferBufferCreateInfo transferInfo{};
 		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-		transferInfo.size = OverlayImage::BYTES_PER_PIXEL;
+		transferInfo.size = NO_CROWNS_BYTES + OverlayImage::BYTES_PER_PIXEL;
 
 		SDL_GPUTransferBuffer *transfer = gpu::CreateTransferBuffer(Device, &transferInfo);
 		if (!transfer) {
@@ -1155,7 +1170,8 @@ namespace engine::render {
 		constexpr uint8_t FALLBACK_TEXEL[OverlayImage::BYTES_PER_PIXEL] = {255, 255, 255, 255};
 
 		auto *mapped = static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(Device, transfer, false));
-		std::memcpy(mapped, FALLBACK_TEXEL, sizeof(FALLBACK_TEXEL));
+		std::memset(mapped, 0, NO_CROWNS_BYTES);
+		std::memcpy(mapped + NO_CROWNS_BYTES, FALLBACK_TEXEL, sizeof(FALLBACK_TEXEL));
 		SDL_UnmapGPUTransferBuffer(Device, transfer);
 
 		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(Device);
@@ -1163,7 +1179,7 @@ namespace engine::render {
 
 		SDL_GPUTextureTransferInfo texel{};
 		texel.transfer_buffer = transfer;
-		texel.offset = 0;
+		texel.offset = NO_CROWNS_BYTES;
 		texel.pixels_per_row = 1;
 		texel.rows_per_layer = 1;
 
@@ -1173,6 +1189,9 @@ namespace engine::render {
 		texelTarget.h = 1;
 		texelTarget.d = 1;
 		gpu::UploadTexture(copy, &texel, &texelTarget, false, sizeof(FALLBACK_TEXEL), "fallback texture");
+		const SDL_GPUTransferBufferLocation empty{transfer, 0};
+		const SDL_GPUBufferRegion rows{NoCrowns, 0, NO_CROWNS_BYTES};
+		gpu::UploadBuffer(copy, &empty, &rows, false, "no crowns");
 
 		SDL_EndGPUCopyPass(copy);
 		SDL_SubmitGPUCommandBuffer(command);

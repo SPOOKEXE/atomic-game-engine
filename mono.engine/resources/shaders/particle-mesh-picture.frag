@@ -14,6 +14,7 @@ layout(location = 0) out vec4 outColour;
 #include "particle-mesh-surface.glsl"
 layout(set = 2, binding = 1) uniform sampler2D shadowImage;
 #define WEATHER_SHADOW_SAMPLER_BINDING 2
+#define CROWN_ROWS_BINDING 3
 #include "picture-lighting.glsl"
 
 layout(set = 3, binding = 2) uniform Material {

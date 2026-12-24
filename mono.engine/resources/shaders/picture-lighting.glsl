@@ -2,7 +2,8 @@
 // that add to one: projected decals and mesh particles. The terms are those of
 // `surface-shading.glsl`.
 //
-// Before this, define `shadowImage` and `WEATHER_SHADOW_SAMPLER_BINDING`.
+// Before this, define `shadowImage`, `WEATHER_SHADOW_SAMPLER_BINDING` and
+// `CROWN_ROWS_BINDING`.
 
 struct WeatherShadowState {
 	vec4 Regions[4];
@@ -40,6 +41,7 @@ layout(set = 3, binding = 0) uniform Pass {
 #define MEDIUM_LIGHTS_BINDING 1
 #include "medium-lighting.glsl"
 #include "fog.glsl"
+#include "crown-sky.glsl"
 
 // The forward shader's GGX lobe, without its Fresnel term.
 float SunGloss(vec3 normal, vec3 view, vec3 toSun, vec3 halfway, float roughness) {
@@ -68,7 +70,7 @@ vec3 PictureLight(
 	vec3 diffuse = colour * (1.0 - fresnel) * (1.0 - metalness);
 	float cosine = max(dot(normal, toSun), 0.0);
 	vec3 lit = mix(colour, base, metalness) *
-		(pass.Ambient.rgb + pass.OutdoorAmbient.rgb * max(normal.y, 0.0));
+		(pass.Ambient.rgb + pass.OutdoorAmbient.rgb * (max(normal.y, 0.0) * CrownSky(world)));
 	lit += (diffuse * cosine + fresnel * SunGloss(normal, view, toSun, halfway, roughness)) * pass.Direct.rgb *
 		DirectionalShadowVisibility(shadowImage, pass.LightViewProjection, pass.Shadow, world, ground) *
 		WeatherShadowFactor(world);

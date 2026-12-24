@@ -56,6 +56,10 @@ layout(set = 2, binding = 14) uniform sampler2D reservedLayerPrevious;
 #endif
 #endif
 
+// Every sampler is taken, so the crowns come as a buffer.
+#define CROWN_ROWS_BINDING 16
+#include "crown-sky.glsl"
+
 struct WeatherShadowState {
 	vec4 Regions[4];
 	vec4 Controls;
@@ -469,7 +473,7 @@ void shadeSurface() {
 		max(4.0 * max(dot(normal, viewDirection), 0.0) * lambert, 1e-4);
 	vec3 diffuse = albedo * (1.0 - fresnel) * (1.0 - metalness);
 	vec3 ambientAlbedo = mix(albedo, baseReflectance, metalness);
-	vec3 ambient = ambientAlbedo * (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * sky) * occlusion;
+	vec3 ambient = ambientAlbedo * (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * (sky * CrownSky(inWorldPosition))) * occlusion;
 	vec3 direct = (diffuse * lambert + specular) * lighting.Direct.rgb * shadow * WeatherShadowFactor(inWorldPosition);
 	vec3 lit = ambient + direct + diffuse * LocalLight(normal) + emissive;
 	lit = mix(lit, lighting.FogColour.rgb, FogFactor());
