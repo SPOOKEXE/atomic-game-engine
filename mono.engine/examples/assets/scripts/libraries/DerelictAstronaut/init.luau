@@ -51,8 +51,9 @@
 --                     of a robot; left hand on Steady (-0.17, 0.13, -0.45), flat on the robot's side.
 --                     The chip is in at 2.65 s and let go at 3.15 s, hands are back at 5.7 s. Hold it
 --                     as "Chip" from the start.
--- ReadWrist     5 s   feet down; the left forearm comes up before the visor by 1.4 s, the right index
---                     taps the glass at 3.05 s and the page changes.
+-- ReadWrist     5 s   feet down; the left forearm comes up before the visor by 1.4 s with its glass
+--                     square to the eyes. The right index comes in from the right at 2.5 s, taps the
+--                     corner of the unit at 3.05 s, the page changes and the hand clears it.
 --
 -- Times past the length are fine: the figure stays alive in its last pose. Walks go on for ever. A
 -- walk whose frame goes at another pace than `Astronaut.Pace(clip)` slides on its feet, so give the

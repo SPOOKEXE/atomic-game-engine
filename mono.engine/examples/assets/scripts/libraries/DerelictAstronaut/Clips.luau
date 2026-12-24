@@ -625,7 +625,7 @@ all.RailWalk = {
 	Places = { Rail = CFrame.new(0.37, 0.06, -0.2) * CFrame.Angles(0, rad(90), 0) },
 	Act = function(time: number, at: (string) -> CFrame): Shown
 		local walked, leftLeg, rightLeg, turn = Walk(time, RAIL_GAIT)
-		local trunk = Trunk(time, walked * CFrame.new(0.02, -0.006, 0), v(-0.13, -0.1 * math.cos(turn - 0.4) - 0.05, -0.03 + 0.035 * math.sin(turn)), 0.6)
+		local trunk = Trunk(time, walked * CFrame.new(0.02, -0.014, 0), v(-0.13, -0.1 * math.cos(turn - 0.4) - 0.05, -0.03 + 0.035 * math.sin(turn)), 0.6)
 		local rail = at("Rail")
 		local along = rail.RightVector
 		if along.Z > 0 then
@@ -663,7 +663,7 @@ all.RailWalk = {
 			{ At = 3.2, To = v(-0.1, -0.06, 0), Over = 1.3 },
 		})
 		return {
-			Body = Compose(trunk, look + HeadLife(time) + v(0.015 * math.cos(2 * turn), 0, 0), loose, ArmOf(right, "Right", bends, v(1, 0.1, 0.75)), leftLeg, rightLeg),
+			Body = Compose(trunk, look + HeadLife(time) + v(0.015 * math.cos(2 * turn), 0, 0), loose, ArmOf(right, "Right", bends, v(0.6, -0.15, 1)), leftLeg, rightLeg),
 		}
 	end,
 }
@@ -792,7 +792,7 @@ all.ReadWrist = {
 		local up = Motion.Number(time, { { At = 0, To = 0 }, { At = 0.1, To = 1, Over = 1.35, Past = 0.03 } })
 		local trunk = Trunk(time, CFrame.new(0, TALL, 0), v(-0.05 - 0.06 * up, 0.06 * up, 0.02), 0.9)
 		-- The forearm lies across the chest with the unit's face to the visor.
-		local shown = trunk.Chest * Hand(v(0.12, 0.05, -0.34), v(1, 0.1, -0.05), v(-0.1, 0.66, 0.74))
+		local shown = trunk.Chest * Hand(v(0.12, 0.12, -0.335), v(1, 0.06, -0.05), v(0, 0.2, 0.98))
 		local low = Idle(time, trunk.Chest, "Left", 0.85)
 		local touch = Motion.Number(time, { { At = 0, To = 0 }, { At = Clips.TAP - 0.22, To = 1, Over = 0.24 }, { At = Clips.TAP + 0.12, To = 0, Over = 0.4 } })
 		-- The arm gives a little under the tap.
@@ -810,22 +810,26 @@ all.ReadWrist = {
 		local unit = solved.Frames[Rig.Index.LeftForearmB] * Gear.GLASS
 		local finger = Rig.FINGERS[2]
 		local tip = (finger.Base * CFrame.new(0, -0.006, -(finger.Lengths[1] + finger.Lengths[2] + finger.Lengths[3]) * 0.98)).Position
-		local spot = unit * CFrame.new(0.014, 0.0095, -0.012)
+		local spot = unit * CFrame.new(0.03, 0.004, -0.04)
 		-- The finger comes down on the glass at a slant from the right.
 		local fingersWay = trunk.Chest:VectorToWorldSpace(v(-0.8, -0.44, -0.12)).Unit
 		local tapping = Hand(Vector3.zero, fingersWay, (unit.UpVector * 0.7 + v(0.25, 0.5, 0)).Unit)
 		local onGlass = tapping + (spot.Position - tapping:VectorToWorldSpace(tip))
-		local hover = onGlass + unit.UpVector * 0.055 + v(0.02, 0, 0)
+		local hover = onGlass + unit.UpVector * 0.05 + v(0.03, 0, 0)
+		-- After the tap it clears the page at once, off to the right.
+		local aside = onGlass + trunk.Chest:VectorToWorldSpace(v(0.2, -0.06, 0.05))
 		body.Right = ArmOf(
 			Motion.Frame(time, {
 				{ At = 0, To = rest.Hand },
-				{ At = 1.55, To = hover, Over = 1.25, Bow = v(0.06, -0.02, -0.05) },
+				-- By way of the ribs, so that the hand turns over in one sense only.
+				{ At = 1.35, To = trunk.Chest * Hand(v(0.31, -0.12, -0.3), v(-0.35, -0.45, -0.8), v(0.55, 0.75, -0.2)), Over = 1.0 },
+				{ At = 1.95, To = hover, Over = 0.95, Bow = v(0.05, 0, -0.03) },
 				{ At = Clips.TAP - 0.22, To = onGlass, Over = 0.24 },
-				{ At = Clips.TAP + 0.12, To = hover, Over = 0.45 },
-				{ At = Clips.TAP + 0.75, To = rest.Hand, Over = 1.5, Bow = v(0.06, 0, -0.04) },
+				{ At = Clips.TAP + 0.12, To = aside, Over = 0.6 },
+				{ At = Clips.TAP + 0.5, To = rest.Hand, Over = 1.4, Bow = v(0.05, 0, -0.04) },
 			}),
 			"Right",
-			Fingers(time, { { At = 0, To = LOOSE }, { At = 1.7, To = POINT, Over = 0.8 }, { At = Clips.TAP + 0.8, To = LOOSE, Over = 0.8 } }),
+			Fingers(time, { { At = 0, To = LOOSE }, { At = 2.0, To = POINT, Over = 0.7 }, { At = Clips.TAP + 0.8, To = LOOSE, Over = 0.8 } }),
 			trunk.Chest:VectorToWorldSpace(v(1, -0.75, 0.15))
 		)
 		local eyes = LookAt(trunk.Chest, unit.Position)
