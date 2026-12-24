@@ -10,8 +10,10 @@
 //     const GeometryHit hit = scene.Closest({origin, direction});
 //
 // **`Update` is where every tree is built or refitted, inside a budget.** A
-// mesh past the budget waits its turn: until then its instances are absent,
-// or keep their last shape when they had one, and the report says so. Moving
+// mesh past the budget is built by background tasks and shown by a later `Update`,
+// meshes in the order they were asked for: until then its instances are absent,
+// or keep their last shape when they had one, and the report says so. What is
+// there at the end does not depend on how many workers there are. Moving
 // an instance refits the boxes above it. The instance tree is rebuilt only
 // when instances it does not hold arrive, or refitting has made it poor.
 //
@@ -28,16 +30,19 @@
 #include "raytrace/Bvh.hpp"
 
 #include <engine/core/types/CFrame.hpp>
+#include <engine/parallel/Tasks.hpp>
 
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -149,8 +154,10 @@ namespace engine::render {
 	// triangles once. On a 2020s desktop core the defaults come to about 2 ms
 	// for each of the four.
 	struct GeometryBudget {
-		// Box visits spent building mesh trees; a mesh of n triangles costs
-		// about n log2(n).
+		// Box visits that `Update` may wait for mesh trees; a mesh of n triangles costs
+		// about n log2(n). One that costs more is built in the background, and showing it
+		// costs four visits a triangle. With the largest number there is, `Update` waits for
+		// every mesh.
 		uint64_t MeshWork = 1u << 17;
 		// Triangles of deforming meshes refitted.
 		uint64_t RefitTriangles = 1u << 15;
@@ -403,6 +410,8 @@ namespace engine::render {
 			float BuiltCost = 0.0f;
 			uint64_t Revision = 0;
 			bool BuildQueued = false, PoseQueued = false;
+			// It is in `Makings`, once at most.
+			bool UnderWay = false;
 			// Slots that place it.
 			std::vector<uint32_t> Users;
 		};
@@ -426,16 +435,41 @@ namespace engine::render {
 		void QueueBuild(uint32_t mesh);
 		void QueuePose(uint32_t mesh);
 		void QueueMove(uint32_t slot);
+		// A mesh whose tree is on its way.
+		struct Making {
+			uint32_t Mesh = NO_GEOMETRY;
+			// A mesh whose tree it copies if that still has the same shape by then.
+			uint32_t Twin = NO_GEOMETRY;
+			// The shape, then all of it.
+			BuiltGeometry Built;
+			// Where `Built` comes from when a task makes it, and what tells that task to stop.
+			std::optional<parallel::Arrival<BuiltGeometry>> Arrives;
+			std::shared_ptr<std::atomic<bool>> Unwanted;
+			// Its rows, written a few at a time beside the old ones, and how many are.
+			GeometryRange Tree;
+			uint32_t Row = 0;
+			// The boxes are not those of the rows: a pose's, or a twin's.
+			bool Posed = false;
+			// Its cost was taken from the budget when it was built.
+			bool Paid = false;
+		};
 		void BuildMeshes(uint64_t work, GeometryUpdate &report);
-		// Starts on a mesh's tree: boxes for a fresh build, or its twin's tree.
-		void BeginBuild(uint32_t mesh);
-		// Puts the finished tree on show in place of the mesh's old one.
-		void Publish();
-		// Room for a tree's rows and for its nodes.
-		//@{
-		GeometryRange ClaimTriangles(uint32_t count);
+		// Takes the first mesh out of the queue.
+		Making NextBuild();
+		// Builds what `work` has room for from the front of the queue, on every thread, and
+		// waits for it.
+		void BuildNow(uint64_t &work);
+		// Has a background task build one.
+		void BuildBehind(Making &making);
+		// Copies rows of a finished tree, and puts it on show after the last. False when there
+		// is more to do.
+		bool Show(Making &making, uint64_t &work);
+		// Puts a finished tree on show in place of the mesh's old one.
+		void Publish(Making &making);
+		// Makes the triangle rows reach to `end`.
+		void HoldRows(uint32_t end);
+		// Claims room for a tree's nodes and writes them.
 		GeometryRange ClaimNodes(std::span<const BvhNode> nodes);
-		//@}
 		// Writes the mesh's triangles where its corners are now, and refits its
 		// boxes.
 		void Refit(Mesh &mesh);
@@ -485,17 +519,8 @@ namespace engine::render {
 		std::vector<Mesh> Meshes;
 		std::vector<uint32_t> FreeMeshes;
 		std::deque<uint32_t> BuildQueue, PoseQueue;
-		// The mesh being built: its shape, then its finished order and boxes while
-		// its rows are written a few at a time beside the old ones.
-		uint32_t Building = NO_GEOMETRY;
-		BvhBuilder MeshBuilder;
-		std::shared_ptr<const GeometryMesh> BuildingShape;
-		std::shared_ptr<const std::vector<uint32_t>> BuildingOrder;
-		std::vector<BvhNode> BuildingNodes;
-		GeometryRange BuildingTree;
-		uint32_t BuildingRow = 0;
-		// The boxes are not those of the rows: a pose's, or a twin's.
-		bool BuildingPosed = false;
+		// Meshes under way, shown from the front.
+		std::deque<Making> Makings;
 
 		std::vector<Placed> Parts;
 		// Used again in the order they came free, so that a leaf left behind is gone by then.
@@ -527,6 +552,11 @@ namespace engine::render {
 		size_t HeldTriangles = 0;
 		uint32_t CameBuilt = 0;
 		uint64_t Version = 1;
+
+		// Last, so that it is over before the rest goes.
+		parallel::TaskScope Builds{
+			"ray scene trees", parallel::TaskLane::Background, core::ProfileCategory::Render
+		};
 	};
 
 	// A unit vector in 32 bits, and back.
