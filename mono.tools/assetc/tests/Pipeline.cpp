@@ -6,6 +6,7 @@
 #include <engine/assets/Material.hpp>
 #include <engine/assets/Mesh.hpp>
 #include <engine/assets/Texture.hpp>
+#include <engine/assets/WorkLog.hpp>
 #include <engine/bake/Importer.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
@@ -27,6 +28,7 @@
 TEST_SUITE_ID("tools.assetc.pipeline")
 TEST_DEPENDS("engine.bake.importer")
 TEST_DEPENDS("engine.assets.texture-block")
+TEST_DEPENDS("engine.assets.work_log")
 
 namespace {
 	namespace fs = std::filesystem;
@@ -651,4 +653,71 @@ TEST_CASE("a run can be stopped between sources", "[assetc][cache]") {
 	CHECK_FALSE(rest.Cancelled);
 	CHECK(rest.Reused == 2);
 	CHECK(rest.Cooked == 3);
+}
+
+TEST_CASE("a cook leaves what each source cost, by stage", "[assetc][work]") {
+	using engine::assets::WorkLog;
+	using engine::assets::WorkSample;
+	using engine::assets::WorkStage;
+
+	Tree tree;
+	tree.Write("picture.bmp", Bitmap(128, 128, 3));
+	tree.Write("sheet.obj", Sheet(16, "usemtl a\n"));
+	tree.Write("broken.png", "not a picture");
+	Settings settings = tree.Cooked("out");
+	settings.Profiles = {DeliveryProfile::Desktop};
+	settings.MeshLods = true;
+	settings.Called = [](std::string_view source) { return "my " + std::string(source); };
+
+	// What this process recorded since the last time it was asked.
+	uint64_t cursor = WorkLog::Process().Read(0).Next;
+	const auto fresh = [&cursor] {
+		const engine::assets::WorkPage page = WorkLog::Process().Read(cursor);
+		cursor = page.Next;
+		CHECK(page.Open.empty());
+		std::map<std::string, std::map<WorkStage, WorkSample>> out;
+		for (const WorkSample &sample : page.Samples) {
+			CHECK(sample.EndNanoseconds >= sample.StartNanoseconds);
+			// The cook has no GPU pass, so nothing may claim one.
+			CHECK(sample.GpuNanoseconds == 0);
+			out[sample.Asset][sample.Stage] = sample;
+		}
+		return out;
+	};
+
+	const Report cold = Run(settings);
+	CHECK(cold.Cooked == 3);
+	auto cost = fresh();
+	REQUIRE(cost.size() == 3);
+
+	auto &picture = cost["my picture.bmp"];
+	for (const WorkStage stage :
+		 {WorkStage::Cook, WorkStage::Decode, WorkStage::Mips, WorkStage::Encode, WorkStage::Store}) {
+		INFO(engine::assets::Describe(stage));
+		CHECK(picture.contains(stage));
+	}
+	CHECK(picture[WorkStage::Encode].CpuNanoseconds > 0);
+	// Bytes are counted once, by the cook: the source in, its rows out.
+	uint64_t given = 0;
+	for (const assetc::Baked &row : cold.Assets)
+		if (row.Source == "picture.bmp") given += row.Bytes;
+	CHECK(picture[WorkStage::Cook].BytesIn == fs::file_size(tree.Root / "in" / "picture.bmp"));
+	CHECK(picture[WorkStage::Cook].BytesOut == given);
+	CHECK(picture[WorkStage::Encode].BytesOut == 0);
+
+	auto &sheet = cost["my sheet.obj"];
+	CHECK(sheet.contains(WorkStage::Decode));
+	CHECK(sheet.contains(WorkStage::Mesh));
+	CHECK(sheet.contains(WorkStage::Levels));
+	CHECK(sheet[WorkStage::Levels].StartNanoseconds >= sheet[WorkStage::Mesh].StartNanoseconds);
+	CHECK(cost["my broken.png"].contains(WorkStage::Decode));
+
+	// A source that is reused leaves one sample and not a cook.
+	const Report warm = Run(settings);
+	CHECK(warm.Reused == 2);
+	cost = fresh();
+	CHECK(cost["my picture.bmp"].size() == 1);
+	CHECK(cost["my picture.bmp"].contains(WorkStage::Check));
+	CHECK(cost["my sheet.obj"].size() == 1);
+	CHECK(cost["my broken.png"].contains(WorkStage::Cook));
 }

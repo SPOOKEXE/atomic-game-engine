@@ -161,6 +161,10 @@ namespace engine::assets {
 		// @param maximum The most samples and readings together.
 		WorkPage Read(uint64_t after, size_t maximum = SIZE_MAX) const;
 
+		// Copies what ended in the last stretch of time, for a reader that keeps
+		// nothing itself.
+		WorkPage ReadLast(uint64_t nanoseconds) const;
+
 	  private:
 		friend class WorkScope;
 		static constexpr size_t NOWHERE = SIZE_MAX;
@@ -169,6 +173,8 @@ namespace engine::assets {
 		size_t Open(std::string_view asset, WorkStage stage, uint64_t start);
 		void Close(size_t slot);
 		void Remember(uint64_t now);
+		// The page without its samples and readings. The caller holds the lock.
+		WorkPage Header() const;
 
 		struct Slot : OpenWork {
 			bool Taken = false;

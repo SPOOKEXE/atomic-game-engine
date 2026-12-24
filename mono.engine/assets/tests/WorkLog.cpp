@@ -142,6 +142,15 @@ TEST_CASE("the log keeps its newest samples and says from when it is whole", "[a
 	CHECK(log.Read(UINT64_MAX).Samples.empty());
 	CHECK(log.Read(0, 0).Next == 0);
 	CHECK(WorkLog().Read(0).Run != 0);
+
+	// The last stretch leaves out what ended before it, and one longer than the
+	// clock has run is everything.
+	CHECK(log.ReadLast(UINT64_MAX).Samples.size() == 4);
+	std::this_thread::sleep_for(std::chrono::milliseconds(20));
+	log.Record(Piece("late", WorkStage::Hash, begun, engine::core::Clock::Nanoseconds(), 1));
+	const WorkPage last = log.ReadLast(15 * MILLISECOND);
+	REQUIRE(last.Samples.size() == 1);
+	CHECK(last.Samples[0].Asset == "late");
 }
 
 TEST_CASE("a name is cut at a whole character and a backwards time is empty", "[assets][work]") {

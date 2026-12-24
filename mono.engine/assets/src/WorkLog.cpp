@@ -49,17 +49,14 @@ namespace engine::assets {
 			return std::string(name);
 		}
 
-		// Appends what is newer than the cursor to `out`, oldest first.
-		template <class T>
-		void CopyAfter(const std::vector<T> &ring, size_t head, uint64_t after, std::vector<T> &out) {
-			size_t fresh = 0;
-			while (fresh < ring.size()) {
-				const size_t newest = (head + ring.size() - 1 - fresh) % ring.size();
-				if (ring[newest].Sequence <= after) break;
-				fresh++;
-			}
-			out.reserve(fresh);
-			for (size_t index = ring.size() - fresh; index < ring.size(); index++)
+		// Copies the newest entries that `fresh` accepts to `out`, oldest first.
+		template <class T, class Fresh>
+		void CopyNewest(const std::vector<T> &ring, size_t head, std::vector<T> &out, const Fresh &fresh) {
+			size_t count = 0;
+			while (count < ring.size() && fresh(ring[(head + ring.size() - 1 - count) % ring.size()]))
+				count++;
+			out.reserve(count);
+			for (size_t index = ring.size() - count; index < ring.size(); index++)
 				out.push_back(ring[(head + index) % ring.size()]);
 		}
 
@@ -135,15 +132,37 @@ namespace engine::assets {
 		Remember(ended);
 	}
 
-	WorkPage WorkLog::Read(uint64_t after, size_t maximum) const {
+	WorkPage WorkLog::Header() const {
 		WorkPage page;
-		page.NowNanoseconds = core::Clock::Nanoseconds();
-		std::lock_guard lock(Guard);
 		page.Run = Run;
+		// Read under the lock, so nothing on the page ended after it.
+		page.NowNanoseconds = core::Clock::Nanoseconds();
 		page.CompleteFrom = CompleteFrom;
 		page.Next = Last;
-		CopyAfter(Samples, SampleHead, after, page.Samples);
-		CopyAfter(Readings, ReadingHead, after, page.Memory);
+		for (const Slot &slot : Running)
+			if (slot.Taken) page.Open.push_back(slot);
+		return page;
+	}
+
+	WorkPage WorkLog::ReadLast(uint64_t nanoseconds) const {
+		std::lock_guard lock(Guard);
+		WorkPage page = Header();
+		const uint64_t from = page.NowNanoseconds - std::min(page.NowNanoseconds, nanoseconds);
+		CopyNewest(Samples, SampleHead, page.Samples, [from](const WorkSample &sample) {
+			return sample.EndNanoseconds >= from;
+		});
+		CopyNewest(Readings, ReadingHead, page.Memory, [from](const WorkMemory &reading) {
+			return reading.AtNanoseconds >= from;
+		});
+		return page;
+	}
+
+	WorkPage WorkLog::Read(uint64_t after, size_t maximum) const {
+		std::lock_guard lock(Guard);
+		WorkPage page = Header();
+		const auto fresh = [after](const auto &entry) { return entry.Sequence > after; };
+		CopyNewest(Samples, SampleHead, page.Samples, fresh);
+		CopyNewest(Readings, ReadingHead, page.Memory, fresh);
 		if (page.Samples.size() + page.Memory.size() > maximum) {
 			// Both lists rise in one sequence, so the cut is one sequence number.
 			size_t samples = 0, readings = 0;
@@ -158,8 +177,6 @@ namespace engine::assets {
 			page.Memory.resize(readings);
 			page.More = true;
 		}
-		for (const Slot &slot : Running)
-			if (slot.Taken) page.Open.push_back(slot);
 		return page;
 	}
 
