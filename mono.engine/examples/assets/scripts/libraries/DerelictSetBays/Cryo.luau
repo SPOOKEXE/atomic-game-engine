@@ -250,6 +250,9 @@ end
 
 local floorMist: Volume? = nil
 local floorMistAt = CFrame.identity
+local base = CFrame.identity
+local rimLight: BasePart? = nil
+local bounce: PointLight? = nil
 
 function Cryo.Build(parent: Instance, origin: CFrame)
 	local Shape = Kit.Shape
@@ -257,10 +260,8 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	local pod = Kit.Batch(1, 11)
 	body(pod)
 	local nearest = origin * Cryo.Pod(-1, 1)
-	local parts = Kit.Place(pod, parent, nearest, { Name = "Pod" })
 	local someone = Kit.Batch(0.5, 12)
 	sleeper(someone)
-	local asleep = Kit.Place(someone, parent, nearest, { Name = "Sleeper", Shadow = false })
 	task.wait()
 	local rim = Frost.Rim(OPEN_WIDE + 0.06, OPEN_TALL + 0.06, CORNER + 0.03, 0.012)
 	local ice = Frost.Grow("RimIce", rim, { Seed = 3, Many = 2300, Long = 0.021, Crust = 0.0085 })
@@ -269,31 +270,10 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 		Frost.Pane("Pane", OPEN_WIDE + 0.03, OPEN_TALL + 0.03, CORNER, 0.07, 0.31),
 		Frost.Pane("PaneB", OPEN_WIDE + 0.03, OPEN_TALL + 0.03, CORNER, 0.07, 0.77),
 	}
-	for side = -1, 1, 2 do
-		for index = 1, PODS do
-			local at = origin * Cryo.Pod(side, index)
-			if at ~= nearest then
-				again(parts, nearest, parent, at)
-				if side > 0 or index ~= EMPTY then
-					again(asleep, nearest, parent, at)
-				end
-			end
-			local which = (index + (if side > 0 then 1 else 0)) % 2 + 1
-			local middle = at * CFrame.new(0, OPEN_MIDDLE, 0.045)
-			Frost.Place(ice, parent, middle)
-			if not (side < 0 and index == EMPTY) then
-				Frost.Place(panes[which], parent, middle)
-			else
-				-- The lid of the empty pod stands open, up and out over the aisle.
-				local lid = at * CFrame.new(0, OPEN_MIDDLE + OPEN_TALL / 2 + 0.06, 0.05) * CFrame.Angles(-rad(72), 0, 0) * CFrame.new(0, -OPEN_TALL / 2 - 0.06, 0.03)
-				local frame = Kit.Batch(1, 21)
-				Shape.Doorway(frame, CFrame.identity, OPEN_WIDE, OPEN_TALL, { Corner = CORNER, Frame = 0.08, Depth = 0.07, Bolts = 0.2 })
-				Kit.Place(frame, parent, lid, { Name = "Lid" })
-				Frost.Place(panes[which], parent, lid)
-				Frost.Place(ice, parent, lid * CFrame.new(0, 0, -0.03) * CFrame.Angles(0, math.pi, 0))
-			end
-		end
-	end
+	-- The lid of the empty pod stands open, up and out over the aisle.
+	local lid = origin * Cryo.Pod(-1, EMPTY) * CFrame.new(0, OPEN_MIDDLE + OPEN_TALL / 2 + 0.06, 0.05) * CFrame.Angles(-rad(72), 0, 0) * CFrame.new(0, -OPEN_TALL / 2 - 0.06, 0.03)
+	local frame = Kit.Batch(1, 21)
+	Shape.Doorway(frame, CFrame.identity, OPEN_WIDE, OPEN_TALL, { Corner = CORNER, Frame = 0.08, Depth = 0.07, Bolts = 0.2 })
 	task.wait()
 
 	-- Room: floor, walls, ceiling with its pipes, and the wall with the door.
@@ -379,19 +359,42 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	Shape.Plate(room, "White", leaf, 0, 0, 0.62, DOOR_TALL, 0.05, 0.025)
 	Kit.Mark.Band(room, "InkYellow", Kit.Greeble.Part(leaf, 0, 0, 0.62, DOOR_TALL, 0.05), 0.08, 0.84, 0.58, 1.02)
 	Kit.Mark.Stripes(room, "InkBlack", Kit.Greeble.Part(leaf, 0, 0, 0.62, DOOR_TALL, 0.051), 0.08, 0.84, 0.58, 1.02)
-	Kit.Place(shell, parent, origin, { Name = "CryoShell" })
-	Kit.Place(room, parent, origin, { Name = "Cryo" })
-	Kit.Place(ground, parent, origin, { Name = "Floor" }).Metal.MaterialInstance = Frost.WetFloor()
-	task.wait()
-
+	local placed = Kit.PlaceAll({
+		{ Batch = pod, Parent = parent, Origin = nearest, Options = { Name = "Pod" } },
+		{ Batch = someone, Parent = parent, Origin = nearest, Options = { Name = "Sleeper", Shadow = false } },
+		{ Batch = frame, Parent = parent, Origin = lid, Options = { Name = "Lid" } },
+		{ Batch = shell, Parent = parent, Origin = origin, Options = { Name = "CryoShell" } },
+		{ Batch = room, Parent = parent, Origin = origin, Options = { Name = "Cryo" } },
+		{ Batch = ground, Parent = parent, Origin = origin, Options = { Name = "Floor" } },
+	})
+	Frost.Settle()
+	placed[6].Metal.MaterialInstance = Frost.WetFloor()
 	-- The kit's lamps are made for bright rooms. In this one the strips would burn holes.
-	for _, thing in parent:GetDescendants() do
-		local part = thing :: any
-		if thing:IsA("MeshPart") and part.EmissiveStrength > 1 then
-			local broad = string.find(thing.Name, "Cold") ~= nil or string.find(thing.Name, "White") ~= nil
-			part.EmissiveStrength *= if broad then 0.3 else 0.55
+	for _, parts in placed do
+		for surface, part in parts do
+			if part.EmissiveStrength > 1 then
+				part.EmissiveStrength *= if surface == "LampCold" or surface == "LampWhite" then 0.3 else 0.55
+			end
 		end
 	end
+	-- The other pods wear the meshes of the first.
+	for side = -1, 1, 2 do
+		for index = 1, PODS do
+			local at = origin * Cryo.Pod(side, index)
+			local empty = side < 0 and index == EMPTY
+			if at ~= nearest then
+				again(placed[1], nearest, parent, at)
+				if not empty then
+					again(placed[2], nearest, parent, at)
+				end
+			end
+			local pane = panes[(index + (if side > 0 then 1 else 0)) % 2 + 1]
+			local middle = at * CFrame.new(0, OPEN_MIDDLE, 0.045)
+			Frost.Place(ice, parent, middle)
+			Frost.Place(pane, parent, if empty then lid else middle)
+		end
+	end
+	Frost.Place(ice, parent, lid * CFrame.new(0, 0, -0.03) * CFrame.Angles(0, math.pi, 0))
 
 	-- Light: cold strips from above, the glow at the pods' feet, and the warm lock.
 	local down = CFrame.Angles(-math.pi / 2, 0, 0)
@@ -406,6 +409,14 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	lamp(parent, origin * CFrame.new(X, 1.95, LAST - 0.9), "PointLight", AMBER, 3.4, 5)
 	lamp(parent, origin * CFrame.lookAt(v(X, 1.8, LAST - 0.6), v(X, 0.2, LAST + 5)), "SpotLight", AMBER, 11, 11, { Angle = 70, Shadows = true })
 
+	-- Two that go with the walker, or the suit is a black hole in the picture: a narrow cold one from
+	-- the ceiling at the left, too short to draw a moving disc on the pods behind, and what the frost
+	-- throws back of the torch.
+	base = origin
+	rimLight = lamp(parent, origin, "SpotLight", COLD, 5.5, 2.3, { Angle = 56 })
+	bounce = lamp(parent, origin, "PointLight", Color3.fromRGB(226, 236, 255), 0.5, 1.7):FindFirstChildOfClass("PointLight") :: PointLight
+	Cryo.Step(0)
+
 	mist(parent, origin * CFrame.new(X, 1.4, middle), v(HALF, 1.8, long / 2), 0.011, 0.6, 1.1, 0, 24)
 	floorMistAt = origin * CFrame.new(X, 0.05, middle)
 	floorMist = mist(parent, floorMistAt, v(HALF + 0.6, 0.5, long / 2 + 0.6), 0.2, 0.95, 2.1, 0.9, 24)
@@ -413,10 +424,24 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	Frost.Mirrors(door, DOOR_WIDE / 2, 1.15, origin.Y + CEILING - 0.3, origin.Z + FIRST - 1.9, FIRST - LAST)
 end
 
+-- Where the walker's hips are: TorchWalk's own pace, down the aisle.
+function Cryo.Walker(seconds: number): Vector3
+	return v(X + 0.2, 0.97, -0.6 - 0.54 * seconds)
+end
+
 function Cryo.Step(seconds: number)
 	local cloud = floorMist
 	if cloud ~= nil then
 		cloud.CFrame = floorMistAt * CFrame.new(0.1 * math.sin(seconds * 0.3), 0, 0.09 * seconds - 0.3)
+	end
+	local at = Cryo.Walker(seconds)
+	if rimLight ~= nil then
+		rimLight.CFrame = base * CFrame.lookAt(at + v(-1.0, 1.4, -0.3), at + v(0, 0.35, 0))
+	end
+	if bounce ~= nil then
+		(bounce.Parent :: BasePart).CFrame = base * CFrame.new(at + v(0.5, 0.3, -0.75))
+		-- The torch leaves the pods for the door at the end.
+		bounce.Brightness = 0.5 - 0.35 * math.clamp((seconds - 3.6) / 1.2, 0, 1)
 	end
 end
 

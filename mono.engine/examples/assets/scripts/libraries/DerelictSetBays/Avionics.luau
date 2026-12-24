@@ -474,17 +474,21 @@ function Avionics.Build(parent: Instance, origin: CFrame)
 		Shape.Box(front, "Metal", CFrame.new(x, -0.05, -0.82), v(0.05, 0.2, 6.96), 0.008)
 	end
 	Shape.Rail(front, "Yellow", { v(-1.03, 0, 2.6), v(-1.03, 0, FAR_END - 0.35) }, 1.08, { Radius = 0.024, Apart = 1.45 })
-	Kit.Place(front, parent, origin, { Name = "Avionics" })
-	local lit = Kit.Place(glow, parent, origin, { Name = "SlotLamps", Shadow = false })
-	lamps = lit.LampAmber
-	lampPower = lit.LampAmber.EmissiveStrength
 	task.wait()
 
 	home = origin * Avionics.Front
 	local box = Kit.Batch(1, 93)
 	module(box)
 	wallFace = origin.X + FACE
-	for surface, part in Kit.Place(box, parent, home, { Name = "Module" }) do
+	local parts = Kit.PlaceAll({
+		{ Batch = front, Parent = parent, Origin = origin, Options = { Name = "Avionics" } },
+		{ Batch = glow, Parent = parent, Origin = origin, Options = { Name = "SlotLamps", Shadow = false } },
+		{ Batch = box, Parent = parent, Origin = home, Options = { Name = "Module" } },
+	})
+	parts[1].DiamondPlate.MaterialInstance = Frost.Tread(Kit.Span("DiamondPlate"))
+	lamps = parts[2].LampAmber
+	lampPower = parts[2].LampAmber.EmissiveStrength
+	for surface, part in parts[3] do
 		if surface == "Copper" then
 			part.MaterialInstance = Frost.Look("BaysModuleCopper", COPPER)
 		end

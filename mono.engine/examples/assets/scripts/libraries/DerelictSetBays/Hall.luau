@@ -117,7 +117,6 @@ function Hall.Build(parent: Instance, origin: CFrame)
 	Kit.Mark.Stripes(near, "InkBlack", side, 0.05, 0.08, 0.55, 0.15)
 	local lid = Shape.FlatPatch(load * CFrame.new(0, 0.31, 0) * CFrame.Angles(-math.pi / 2, 0, 0), 0.6, 0.6)
 	Kit.Greeble.Cover(near, lid, { Scale = 0.25, Density = 0.8, Height = 0.5, Ground = "", LampChance = 0.6, Lamps = { "LampGreen", "LampAmber" } })
-	Kit.Place(near, parent, origin, { Name = "HallNear" })
 	task.wait()
 
 	local mid, far = Kit.Batch(0.5, 82), Kit.Batch(0.25, 83)
@@ -176,7 +175,6 @@ function Hall.Build(parent: Instance, origin: CFrame)
 			lamp(mid, CFrame.new(-3 - lane * 5.5 + row % 2, FLOOR + 0.6, -6 - row * 3.4) * CFrame.Angles(-math.pi / 2, 0, 0.5), "LampCold", 1.5, 0.14)
 		end
 	end
-	Kit.Place(mid, parent, origin, { Name = "HallMid" })
 	task.wait()
 
 	-- The shell far round it all.
@@ -188,13 +186,19 @@ function Hall.Build(parent: Instance, origin: CFrame)
 	Kit.Greeble.Cover(far, Shape.FlatPatch(CFrame.new((LEFT + RIGHT) / 2, FLOOR, 4 - long / 2) * CFrame.Angles(-math.pi / 2, 0, 0), wide, long), wall)
 	Kit.Greeble.Cover(far, Shape.FlatPatch(CFrame.new((LEFT + RIGHT) / 2, ROOF, 4 - long / 2) * CFrame.Angles(math.pi / 2, 0, 0), wide, long), wall)
 	Shape.Box(far, "Black", CFrame.new((LEFT - 0.95) / 2, (FLOOR + ROOF) / 2, 4.2), v(-LEFT, high, 0.4), 0.05)
-	Kit.Place(far, parent, origin, { Name = "HallFar", Shadow = false })
-	task.wait()
+	local parts = Kit.PlaceAll({
+		{ Batch = near, Parent = parent, Origin = origin, Options = { Name = "HallNear" } },
+		{ Batch = mid, Parent = parent, Origin = origin, Options = { Name = "HallMid" } },
+		{ Batch = far, Parent = parent, Origin = origin, Options = { Name = "HallFar", Shadow = false } },
+	})
+	-- The rings of light are large: at the kit's strength they would draw the eye from the module.
+	parts[2].LampCold.EmissiveStrength *= 0.35
+	parts[3].LampCold.EmissiveStrength *= 0.35
 end
 
 -- The hall's own lamps, all from set places: blue light that rises from below, and the few warm
 -- ones that say how far away the towers are.
-function Hall.Light(parent: Instance, origin: CFrame, lamp: (Instance, CFrame, "PointLight" | "SpotLight", Color3, number, number, { Angle: number?, Shadows: boolean? }?) -> ())
+function Hall.Light(parent: Instance, origin: CFrame, lamp: (Instance, CFrame, "PointLight" | "SpotLight", Color3, number, number, { Angle: number?, Shadows: boolean? }?) -> BasePart)
 	local blue, amber, ember = Color3.fromRGB(80, 150, 255), Color3.fromRGB(255, 160, 74), Color3.fromRGB(255, 120, 44)
 	-- Cool light only far down and far off.
 	lamp(parent, origin * CFrame.new(-6, FLOOR + 1.6, -11), "PointLight", blue, 34, 9)
@@ -202,6 +206,8 @@ function Hall.Light(parent: Instance, origin: CFrame, lamp: (Instance, CFrame, "
 	lamp(parent, origin * CFrame.new(-1, FLOOR + 4, -36), "PointLight", blue, 60, 15)
 	-- One work lamp high in the hall cuts the towers and barrels out of the dark.
 	lamp(parent, origin * CFrame.lookAt(v(1.5, ROOF - 2, -9), v(-9, -3, -17)), "SpotLight", amber, 190, 24, { Angle = 64, Shadows = true })
+	-- One over the catwalk past the wall, so its rails and plates lead the eye into the hall.
+	lamp(parent, origin * CFrame.new(-0.1, 2.5, -5.4), "PointLight", amber, 3.2, 4.6)
 	-- Smaller warm ones hang where people worked.
 	lamp(parent, origin * CFrame.new(-3.6, 2.2, -10.6), "PointLight", ember, 7, 8)
 	lamp(parent, origin * CFrame.new(-8.5, 2.6, -24), "PointLight", ember, 26, 13)

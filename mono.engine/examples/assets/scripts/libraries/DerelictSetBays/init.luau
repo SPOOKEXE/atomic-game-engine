@@ -91,7 +91,6 @@ local BAYS: Types.SetModule = {
 	Name = "Bays",
 	Build = function(parent: Instance, origin: CFrame)
 		base = origin
-		-- First, for it dims the lamps of all that stands by then.
 		Cryo.Build(parent, origin)
 		Avionics.Build(parent, origin)
 		drones = Drone.Pair(parent, origin)
@@ -139,7 +138,7 @@ local BAYS: Types.SetModule = {
 				{ At = 0.5, Eye = v(X - 0.72, 1.49, 0.4), Aim = v(X + 0.32, 0.98, -5.5), Fov = 50, Focus = 3.5 },
 				{ At = 1, Eye = v(X - 0.6, 1.46, -1.1), Aim = v(X + 0.12, 1.0, -7), Fov = 48, Focus = 5 },
 			},
-			Cues = { { At = 0, Clip = "TorchWalk", From = stand(v(X + 0.2, 0.97, -0.6), v(0, 0, -1)), To = stand(v(X + 0.2, 0.97, -0.6 - 0.54 * 6.7), v(0, 0, -1)) } },
+			Cues = { { At = 0, Clip = "TorchWalk", From = stand(Cryo.Walker(0), v(0, 0, -1)), To = stand(Cryo.Walker(6.7), v(0, 0, -1)) } },
 		},
 	},
 }

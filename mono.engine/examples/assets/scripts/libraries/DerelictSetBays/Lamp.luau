@@ -1,8 +1,9 @@
 --!strict
--- A light of the set: an unseen part with one lamp in it. A spot shines along the -Z of `at`.
+-- A light of the set: an unseen part with one lamp in it, which it answers. A spot shines along the
+-- -Z of `at`.
 export type Options = { Angle: number?, Shadows: boolean? }
 
-return function(parent: Instance, at: CFrame, kind: "PointLight" | "SpotLight", colour: Color3, brightness: number, range: number, options: Options?)
+return function(parent: Instance, at: CFrame, kind: "PointLight" | "SpotLight", colour: Color3, brightness: number, range: number, options: Options?): BasePart
 	local part = Instance.new("Part")
 	part.Name = "Light"
 	part.Size = Vector3.one * 0.05
@@ -22,4 +23,5 @@ return function(parent: Instance, at: CFrame, kind: "PointLight" | "SpotLight", 
 	end
 	light.Parent = part
 	part.Parent = parent
+	return part
 end

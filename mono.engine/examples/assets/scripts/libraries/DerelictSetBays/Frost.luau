@@ -176,15 +176,51 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float mid = LookFbm(vec3(p * 9.0, 2.0));
 	float fine = LookNoise(vec3(p * 160.0, 3.0));
 	float scuff = LookNoise(vec3(p.x * 14.0, p.y * 210.0, 4.0));
-	float wet = smoothstep(0.42, 0.56, broad + (mid - 0.5) * 0.25 - piece.y * 0.1);
+	float wet = smoothstep(0.34, 0.5, broad + (mid - 0.5) * 0.25 - piece.y * 0.1);
 	float stain = smoothstep(0.35, 0.8, mid);
-	o.Albedo = mix(vec3(0.075, 0.08, 0.085), vec3(0.035, 0.035, 0.035), stain) * (0.8 + 0.4 * fine) * mix(1.0, 0.55, wet);
-	o.Roughness = mix(0.3 + 0.2 * fine + 0.14 * scuff, 0.05 + 0.05 * mid, wet);
-	o.Metalness = mix(0.55, 0.1, wet);
+	o.Albedo = mix(vec3(0.30, 0.32, 0.34), vec3(0.14, 0.135, 0.13), stain * (1.0 - 0.6 * wet)) * (0.8 + 0.4 * fine);
+	o.Roughness = mix(0.24 + 0.16 * fine + 0.14 * scuff, 0.05 + 0.05 * mid, wet);
+	o.Metalness = mix(0.72, 0.86, wet);
 	o.Occlusion = 1.0 - 0.6 * piece.z;
 	float e = 0.02;
 	vec2 slope = vec2(LookNoise(vec3((p + vec2(e, 0.0)) * 30.0, 5.0)), LookNoise(vec3((p + vec2(0.0, e)) * 30.0, 5.0))) - LookNoise(vec3(p * 30.0, 5.0));
 	o.Normal = normalize(i.Normal + vec3(slope.x, 0.0, slope.y) * mix(0.09, 0.012, wet));
+}
+]]
+
+-- A tread plate worn bright on its lozenges, for a catwalk that only lamps light: the engine's own
+-- metal shows no lamp and lies there black. Its texture coordinates are the kit's DiamondPlate.
+local TREAD = [[
+#include "engine/look"
+#pragma parameter float span = 1
+
+float Lozenge(vec2 p) {
+	vec2 cell = fract(p) - 0.5;
+	float turn = mod(floor(p.x) + floor(p.y), 2.0) < 0.5 ? 1.0 : -1.0;
+	vec2 q = vec2(cell.x + cell.y * turn, cell.y - cell.x * turn) * 0.7071;
+	return smoothstep(0.42, 0.24, length(q * vec2(1.0, 3.6)));
+}
+
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	vec4 piece = i.Attributes[0];
+	vec2 p = i.MeshUV * span;
+	vec2 grid = p / 0.036;
+	float e = 0.12;
+	float raised = Lozenge(grid);
+	vec2 slope = vec2(Lozenge(grid + vec2(e, 0.0)), Lozenge(grid + vec2(0.0, e))) - raised;
+	float seen = 1.0 - smoothstep(0.35, 0.9, max(fwidth(grid.x), fwidth(grid.y)));
+	float worn = LookFbm(vec3(p * 2.3, piece.x * 9.0));
+	float dirt = LookFbm(vec3(p * 8.0, 4.0 + piece.x));
+	float bright = raised * smoothstep(0.35, 0.6, worn);
+	o.Albedo = mix(vec3(0.085, 0.08, 0.075), vec3(0.34, 0.33, 0.31), mix(0.25, bright, seen)) * (1.0 - 0.55 * smoothstep(0.4, 0.75, dirt) * (1.0 - bright));
+	o.Roughness = mix(0.55, 0.3, bright) + 0.15 * dirt;
+	o.Normal = normalize(i.Normal - vec3(slope.x, 0.0, slope.y) * 1.1 * seen);
+}
+
+vec3 Light(SurfaceOutput s, LightSample l) {
+	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
+	float side = max(dot(s.Normal, l.Direction), 0.0);
+	return s.Albedo * (side * 0.6 + BrdfGgx(s.Normal, view, l.Direction, s.Roughness) * 0.8) * l.Colour * l.Shadow;
 }
 ]]
 
@@ -213,6 +249,13 @@ end
 
 function Frost.WetFloor(): Material
 	return Frost.Look("BaysWetFloor", FLOOR)
+end
+
+function Frost.Tread(span: number): Material
+	local material = Frost.Look("BaysTread", TREAD)
+	-- The property is not in the type of a material.
+	;(material :: any):SetMaterialParameter("span", span)
+	return material
 end
 
 -- Geometry ------------------------------------------------------------------
@@ -261,6 +304,19 @@ local function Face(sheet: Sheet, a: number, b: number, c: number)
 	sheet.Corners += 3
 end
 
+-- Meshes the engine has not taken over yet, and the first refusal.
+local open = 0
+local fault: string? = nil
+
+-- Waits for all meshes handed over so far. Call it before Place: a mesh takes some two ticks, so
+-- all of them wait together.
+function Frost.Settle()
+	while open > 0 do
+		task.wait()
+	end
+	assert(fault == nil, fault)
+end
+
 -- A mesh once made is worn by any number of parts.
 export type Piece = { Mesh: EditableMesh, Size: Vector3, Middle: CFrame, Material: Material, Transparency: number, Triangles: number }
 
@@ -271,7 +327,7 @@ local function Finish(sheet: Sheet, name: string, material: Material, transparen
 	buffer.copy(vertices, 0, sheet.Vertices, 0, sheet.Count * STRIDE)
 	local indices = buffer.create(sheet.Corners * 4)
 	buffer.copy(indices, 0, sheet.Indices, 0, sheet.Corners * 4)
-	local taken = mesh:SetGeometryFromBuffer({
+	local layout: EditableMeshBufferLayout = {
 		VertexCount = sheet.Count,
 		IndexFormat = "u32",
 		Stride = STRIDE,
@@ -279,9 +335,18 @@ local function Finish(sheet: Sheet, name: string, material: Material, transparen
 		Normal = 12,
 		Attribute0 = 24,
 		Attribute1 = 40,
-	}, vertices, indices)
-	assert(taken, `{name}: the geometry was refused`)
-	mesh.Parent = store
+	}
+	open += 1
+	task.spawn(function()
+		local fine, taken = pcall(function()
+			return mesh:SetGeometryFromBuffer(layout, vertices, indices)
+		end)
+		if not (fine and taken) then
+			fault = fault or `{name}: the geometry was refused`
+		end
+		mesh.Parent = store
+		open -= 1
+	end)
 	return {
 		Mesh = mesh,
 		Size = (sheet.High - sheet.Low):Max(Vector3.one * 1e-4),
