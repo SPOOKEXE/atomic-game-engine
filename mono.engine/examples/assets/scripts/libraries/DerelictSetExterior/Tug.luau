@@ -651,8 +651,10 @@ function Tug.Build(parent: Instance, goods: Goods, title: string): Cabin
 	local amber = Color3.fromRGB(255, 212, 164)
 	parts[lamp(parent, "BrowLamp", Color3.fromRGB(255, 206, 150), 3, 2.6, 80)] = CFrame.lookAt(v3(0, 1.2, -0.66), v3(0, 0.1, -0.36))
 	parts[lamp(parent, "RadarGlow", Color3.fromRGB(70, 255, 150), 2.4, 1.7, 130)] = SCREEN * C(0, 0, 0.03) * CFrame.Angles(0, math.pi, 0)
+	-- These are cones that look down: the pane leans over the desk, and a pilot saw two lamps that
+	-- shine all round as white dots in it, out in front of the port.
 	for _, side in { -1, 1 } do
-		parts[lamp(parent, "KeyGlow", amber, 1.2, 1.7)] = C(side * 0.56, 0.62, -0.4)
+		parts[lamp(parent, "KeyGlow", amber, 1.2, 1.7, 150)] = C(side * 0.56, 0.62, -0.4) * CFrame.Angles(rad(-90), 0, 0)
 	end
 	return { Parts = parts, Sticks = sticks, Radar = radar, Last = -1, Shown = true }
 end

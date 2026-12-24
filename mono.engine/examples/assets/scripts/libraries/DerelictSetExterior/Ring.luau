@@ -273,7 +273,9 @@ local function flaps(batch: Batch, edge: number, way: number, base: number, bite
 		local rows = flat + 4
 		local teeth: { number } = {}
 		for column = 0, columns do
-			teeth[column + 1] = random:NextNumber(-1, 0.55) * math.min(1.1, curl * 0.45)
+			-- One in four is a deep notch, the others are shallow: teeth of one size are a saw.
+			local bitten = random:NextNumber(-1, 0.55)
+			teeth[column + 1] = bitten * (if bitten < -0.6 then 1.7 else 0.65) * math.min(1.1, curl * 0.45)
 		end
 		local places: { Vector3 }, share: { number } = {}, {}
 		for row = 0, rows do
