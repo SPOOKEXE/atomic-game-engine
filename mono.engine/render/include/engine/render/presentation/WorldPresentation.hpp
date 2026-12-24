@@ -177,6 +177,10 @@ namespace engine::render {
 
 		// What the skinned rows wore on their last ticks, by source entity.
 		std::unordered_map<uint64_t, SkinPose> SkinPoses;
+		// The rows whose source has a `Skeleton`, found by the last collection
+		// that looked at every row. A `Skeleton` added or taken off moves
+		// `Revisions.Skeleton.Membership`, and that makes the next one look again.
+		std::vector<uint32_t> SkinnedRows;
 		// Counts palette collections, to find the poses no row wears any more.
 		uint64_t SkinCollections = 0;
 
@@ -201,6 +205,9 @@ namespace engine::render {
 		bool DrawableSourcesReady = false;
 		// Whether the draw list was built from interpolated tick state.
 		bool HasInterpolation = false;
+		// Whether a skinned pose may look different in the next picture of the
+		// same tick. The rows stand, and only the palettes are built again.
+		bool PosesMove = false;
 		// Whether any source rows use a visibility filter.
 		bool HasFilteredSources = false;
 	};
@@ -348,8 +355,11 @@ namespace engine::render {
 	// not drawn before, and a pose written anew for every picture, are drawn as
 	// they are.
 	//
-	// @param alpha How far the picture is from the last tick to this one.
-	void CollectSkinPalettes(ecs::Store &store, DrawList &drawList, float alpha = 1.0f);
+	// @param alpha    How far the picture is from the last tick to this one.
+	// @param sameRows Whether the rows and who has a `Skeleton` are as they were
+	//                 at the last collection. Only the skinned ones are visited then.
+	void
+	CollectSkinPalettes(ecs::Store &store, DrawList &drawList, float alpha = 1.0f, bool sameRows = false);
 
 	// Copies the palettes referenced by copied rows into their destination and
 	// rewrites every offset. An invalid source range becomes an unskinned row.

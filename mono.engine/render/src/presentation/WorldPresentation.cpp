@@ -1252,6 +1252,10 @@ namespace engine::render {
 			// Rows past the source prefix are last collection's derived rows.
 			bool changed = drawList->Instances.size() != drawList->BaseInstanceCount;
 			drawList->Instances.resize(drawList->BaseInstanceCount);
+			if (drawList->PosesMove) {
+				CollectSkinPalettes(store, *drawList, alpha, true);
+				changed = true;
+			}
 			engine::core::Metrics::Count("render.instances", static_cast<double>(drawList->Instances.size()));
 			{
 				ENGINE_PROFILE_CAT("reuse draw list.derived", engine::core::ProfileCategory::Simulation);
@@ -1280,8 +1284,9 @@ namespace engine::render {
 				if (skeletons == 0) {
 					drawList->JointFrames.clear();
 					drawList->SkinPoses.clear();
+					drawList->PosesMove = false;
 				} else {
-					CollectSkinPalettes(store, *drawList, alpha);
+					CollectSkinPalettes(store, *drawList, alpha, true);
 				}
 				{
 					ENGINE_PROFILE_CAT(
@@ -1528,6 +1533,7 @@ namespace engine::render {
 		if (skeletons == 0) {
 			drawList->JointFrames.clear();
 			drawList->SkinPoses.clear();
+			drawList->PosesMove = false;
 		} else {
 			CollectSkinPalettes(store, *drawList, alpha);
 		}
@@ -2024,7 +2030,9 @@ namespace engine::render {
 					lists[index].DrawableSourceIds.clear();
 					lists[index].DrawableSourceOrder.clear();
 					lists[index].HasInterpolation = false;
+					lists[index].PosesMove = false;
 					lists[index].SkinPoses.clear();
+					lists[index].SkinnedRows.clear();
 				}
 			}
 		);

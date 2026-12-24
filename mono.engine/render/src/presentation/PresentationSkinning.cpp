@@ -63,15 +63,27 @@ namespace engine::render {
 		}
 	}
 
-	void CollectSkinPalettes(ecs::Store &store, DrawList &drawList, float alpha) {
+	void CollectSkinPalettes(ecs::Store &store, DrawList &drawList, float alpha, bool sameRows) {
 		ENGINE_PROFILE_CAT("build skin palettes", engine::core::ProfileCategory::Bones);
 		drawList.JointFrames.clear();
+		drawList.PosesMove = false;
 		const uint64_t tick = store.Time().Tick;
 		const uint64_t collection = ++drawList.SkinCollections;
 		size_t worn = 0;
 		// An editor's previewed bones are skinned from the preview's frames.
 		const auto *preview = store.Resource<scene::AnimationPreview>();
-		for (scene::DrawInstance &instance : drawList.Instances) {
+		if (!sameRows) {
+			drawList.SkinnedRows.clear();
+			for (uint32_t row = 0; row < drawList.Instances.size(); row++) {
+				scene::DrawInstance &instance = drawList.Instances[row];
+				instance.SkinFirst = 0;
+				instance.SkinCount = 0;
+				if (store.Get<scene::Skeleton>(ecs::Entity(instance.Source)) != nullptr)
+					drawList.SkinnedRows.push_back(row);
+			}
+		}
+		for (const uint32_t row : drawList.SkinnedRows) {
+			scene::DrawInstance &instance = drawList.Instances[row];
 			instance.SkinFirst = 0;
 			instance.SkinCount = 0;
 			const ecs::Entity source(instance.Source);
@@ -125,7 +137,7 @@ namespace engine::render {
 			worn++;
 			const auto joints =
 				std::span(drawList.JointFrames).subspan(instance.SkinFirst, instance.SkinCount);
-			if (BlendSkinPose(pose, joints, tick, alpha)) drawList.HasInterpolation = true;
+			if (BlendSkinPose(pose, joints, tick, alpha)) drawList.PosesMove = true;
 		}
 		if (drawList.SkinPoses.size() != worn)
 			std::erase_if(drawList.SkinPoses, [collection](const auto &entry) {

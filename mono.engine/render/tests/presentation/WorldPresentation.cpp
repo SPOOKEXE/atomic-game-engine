@@ -1309,7 +1309,7 @@ TEST_CASE("a skinned pose is drawn between ticks", "[render][presentation][skinn
 		ticks(1);
 		CHECK(near(drawn(0.5f), 3.0f));
 		const auto *list = store.Resource<render::DrawList>();
-		CHECK_FALSE(list->HasInterpolation);
+		CHECK_FALSE(list->PosesMove);
 		const uint64_t rows = list->RowsRevision;
 		CHECK(near(drawn(0.75f), 3.0f));
 		CHECK(store.Resource<render::DrawList>()->RowsRevision == rows);
@@ -1378,6 +1378,82 @@ TEST_CASE("a skinned pose is drawn between ticks", "[render][presentation][skinn
 		ticks(1);
 		CHECK(near(drawn(0.5f), 5.0f));
 	}
+}
+
+TEST_CASE("skinned rows are found again when bodies come and go", "[render][presentation][skinning]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("skinned-rows");
+	store.SetResource(render::DrawList{});
+	const ecs::Entity workspace = scene::InstallServices(store);
+	const auto placed = [&] {
+		const ecs::Entity part = scene::MakePart(store, scene::PartDesc{});
+		REQUIRE(store.SetParent(part, workspace));
+		return part;
+	};
+	const auto bone = [&](ecs::Entity part) {
+		const ecs::Entity made = store.CreateInstance(scene::BoneClass(), "Root");
+		REQUIRE(store.SetParent(made, part));
+		scene::Bone row;
+		row.Joint = 0;
+		row.ParentJoint = scene::NO_JOINT;
+		store.Set(made, row);
+	};
+	const std::array parts{placed(), placed(), placed()};
+	for (const size_t rig : {0u, 2u})
+		bone(parts[rig]);
+	const auto wear = [&](size_t rig) { store.Set(parts[rig], scene::Skeleton{Name("rows.Rig"), 1, {}}); };
+	constexpr size_t NONE = 3;
+	const auto check = [&](size_t worn, const std::string &when) {
+		// Twice in a tick, so the second takes the way that keeps the rows.
+		for (const float alpha : {0.25f, 0.75f}) {
+			INFO(when << ", alpha " << alpha);
+			store.SetFrame(1.0f / 240.0f, alpha);
+			(void)scene::ResolveBones(store);
+			(void)scene::SyncRendered(store);
+			render::CollectInstances(store);
+			const auto *list = store.Resource<render::DrawList>();
+			REQUIRE(list->Instances.size() == parts.size());
+			CHECK(list->JointFrames.size() == (worn == NONE ? 0u : 1u));
+			for (const scene::DrawInstance &row : list->Instances)
+				CHECK(row.SkinCount == (worn != NONE && row.Source == parts[worn].Id ? 1u : 0u));
+		}
+	};
+	wear(0);
+	// Something moves on every tick, so no list is used twice.
+	const auto tick = [&] {
+		store.AdvanceTick(1.0f / 60.0f);
+		const core::CFrame before = store.Get<scene::Transform>(parts[1])->Frame;
+		store.Set(parts[1], scene::PreviousTransform{before});
+		store.Set(parts[1], scene::Transform{before * core::CFrame(core::Vector3(1, 0, 0))});
+	};
+	check(0, "at first");
+	tick();
+	check(0, "beside a part that moves");
+	// One goes and one comes in the same tick, so their number stays.
+	tick();
+	store.Remove<scene::Skeleton>(parts[0]);
+	wear(2);
+	check(2, "after a change of bodies");
+	tick();
+	check(2, "and after that");
+
+	// The same in a world that stands still, where nothing but the skeletons
+	// themselves can tell.
+	store.Set(parts[1], scene::PreviousTransform{store.Get<scene::Transform>(parts[1])->Frame});
+	check(2, "standing still");
+	const auto rows = [&] { return store.Resource<render::DrawList>()->RowsRevision; };
+	const uint64_t kept = rows();
+	check(2, "still standing still");
+	CHECK(rows() == kept);
+	store.Remove<scene::Skeleton>(parts[2]);
+	wear(0);
+	check(0, "after a change of bodies in a still world");
+	store.Remove<scene::Skeleton>(parts[0]);
+	check(NONE, "with no body left");
+	wear(2);
+	check(2, "with a plain part rigged");
 }
 
 TEST_CASE("copied skin palettes are rebased and malformed runs are disabled", "[render][skinning]") {
