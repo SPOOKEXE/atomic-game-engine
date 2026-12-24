@@ -94,6 +94,21 @@ namespace engine::water {
 		core::Vector3 Place;
 	};
 
+	// The foot of a fall of a river.
+	struct RiverFall {
+		// The piece it is in.
+		uint32_t Piece = 0;
+		// The middle of the water there.
+		core::Vector3 Foot;
+		// Unit, level, the way the water runs on.
+		core::Vector3 Along;
+		float HalfWidth = 0.0f;
+		// Metres from the lip down to it.
+		float Height = 0.0f;
+		// The power the falling water brings down for each metre of width.
+		float Watts = 0.0f;
+	};
+
 	// A river under or over one place.
 	struct RiverSpot {
 		float SurfaceY = 0.0f;
@@ -141,6 +156,10 @@ namespace engine::water {
 		[[nodiscard]] std::span<const RiverPiece> Pieces() const {
 			return Cut;
 		}
+		// In the order of their pieces.
+		[[nodiscard]] std::span<const RiverFall> RiverFalls() const {
+			return Drops;
+		}
 		// Everything the pieces cover.
 		[[nodiscard]] const core::AABB &Bounds() const {
 			return Whole;
@@ -184,6 +203,7 @@ namespace engine::water {
 		using Sections = std::vector<ChannelSection>;
 
 		void CutStretch(uint32_t stretch);
+		void FindFalls(uint32_t stretch, uint32_t firstPiece);
 		core::Vector3 Heading(const RiverStretch &run, uint32_t segment) const;
 		std::unique_ptr<const Sections> Make(const RiverPiece &piece) const;
 
@@ -195,6 +215,7 @@ namespace engine::water {
 		std::vector<float> Ways;
 		//@}
 		std::vector<RiverPiece> Cut;
+		std::vector<RiverFall> Drops;
 		// One for each piece, null until it is asked for.
 		std::unique_ptr<std::atomic<const Sections *>[]> Made;
 		// The pieces' bounds without their heights. A piece's index is its id.

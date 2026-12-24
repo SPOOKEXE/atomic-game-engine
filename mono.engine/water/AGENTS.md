@@ -101,6 +101,22 @@ guide.
   cell, and leaves through `WaterLedger` as a lake's level on every machine.
   `just water-fuzz` covers the reader and one step of what it takes.
 
+## Spray
+
+- `SprayCollector` belongs to a machine that draws. Refuse one on a server, and refuse
+  a particle type here: `water` does not link `effects`.
+- It moves nothing and is read by nothing that moves. Its sources may differ from one
+  machine to the next.
+- A strike is found by how fast the water rises at the face and by the way the wave
+  runs a little further out. The forward speed at the face is no test: it is a quarter
+  of a period off where a wall stands.
+- A new wave has to grow from its low point. Without that the tail of one wave counts
+  as the next.
+- `ShoreMap::Sheet` says how steep the ground is and misses rocks a cell or two wide.
+  Depth of water close in front of the still line finds both.
+- `Asked` stays zero for a calm pond and a slow river. The tests hold it to that,
+  because `Spray` is 1 for every body.
+
 ## Not here
 
 Swimming, and water carried inside a moving body.

@@ -224,8 +224,11 @@ namespace engine::water {
 		}
 		Before.resize(Kept.size());
 		Ways.resize(Kept.size());
-		for (uint32_t stretch = 0; stretch < Runs.size(); stretch++)
+		for (uint32_t stretch = 0; stretch < Runs.size(); stretch++) {
+			const auto first = static_cast<uint32_t>(Cut.size());
 			CutStretch(stretch);
+			FindFalls(stretch, first);
+		}
 		for (const ChannelPoint &point : Kept)
 			Bed = std::max(Bed, point.Shape.Depth + Rise);
 
@@ -312,6 +315,36 @@ namespace engine::water {
 		close();
 		Before[run.First + run.Count - 1] = sections;
 		Ways[run.First + run.Count - 1] = static_cast<float>(way);
+	}
+
+	void RiverChannels::FindFalls(uint32_t stretch, uint32_t firstPiece) {
+		constexpr float WATER_WEIGHT = 9810.0f;
+		const RiverStretch run = Runs[stretch];
+		const std::span<const ChannelPoint> points = std::span(Kept).subspan(run.First, run.Count);
+		uint32_t piece = firstPiece;
+		for (uint32_t lip = 0; lip + 1 < run.Count; lip++) {
+			if (!Falls(points, lip)) continue;
+			uint32_t foot = lip + 1;
+			while (foot + 1 < run.Count && Falls(points, foot))
+				foot++;
+			while (piece + 1 < Cut.size() && Cut[piece + 1].From <= Before[run.First + foot])
+				piece++;
+			const scene::WaterPoint &above = points[lip].Shape, &below = points[foot].Shape;
+			const float height = points[lip].Position.Y - points[foot].Position.Y;
+			// The pool at the foot may be wider than the water that falls into it.
+			const float width = std::min(above.Width, below.Width);
+			const float brought =
+				std::fabs(above.Speed) * std::max(above.Depth + Rise, 0.0f) * above.Width / width;
+			Drops.push_back(
+				{.Piece = piece,
+				 .Foot = points[foot].Position + Vector3{0.0f, Rise, 0.0f},
+				 .Along = HeadingAt(run.First + foot),
+				 .HalfWidth = width * 0.5f,
+				 .Height = height,
+				 .Watts = WATER_WEIGHT * brought * height}
+			);
+			lip = foot - 1;
+		}
 	}
 
 	bool RiverChannels::MadeFrom(std::span<const ChannelPoint> points, float level) const {

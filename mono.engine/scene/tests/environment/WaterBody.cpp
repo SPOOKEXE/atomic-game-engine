@@ -153,7 +153,9 @@ TEST_CASE("water from a file or another machine keeps to what a script may write
 		);
 		CheckFields<WaterAppearance>(
 			WaterBodyClass(),
-			{{"Turbidity", &WaterAppearance::Turbidity}, {"WetShore", &WaterAppearance::WetShore}},
+			{{"Turbidity", &WaterAppearance::Turbidity},
+			 {"WetShore", &WaterAppearance::WetShore},
+			 {"Spray", &WaterAppearance::Spray}},
 			sent
 		);
 		CheckFields<WaterPoint>(
