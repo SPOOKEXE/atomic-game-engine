@@ -13,7 +13,7 @@ local Marks = {}
 -- Each letter is strokes on a grid 4 wide and 6 high from the lower left; a stroke is
 -- pairs of digits, strokes are parted by spaces. The number after | is the letter's width.
 local LETTERS: { [string]: string } = {
-	A = "0004153544 40 0242|4",
+	A = "000416364440 0242|4",
 	B = "00063645443303 3342413000|4",
 	C = "4536160501103041|4",
 	D = "000626444220 00|4",
@@ -245,7 +245,9 @@ function Marks.SerialPlate(batch: Batch, patch: Patch, u: number, v: number, wid
 	for _, x in { -0.45, 0.45 } do
 		Shapes.Screw(batch, "Metal", patch.At(u + x * width, v, thick), width * 0.02)
 	end
-	local letter = width * 0.085
+	local _, long = Marks.Strokes(title, 1)
+	local _, longer = Marks.Strokes(number, 0.75)
+	local letter = math.min(width * 0.085, width * 0.78 / math.max(long, longer))
 	Marks.Text(batch, patch, u - width * 0.38, v + height * 0.24, title, { Height = letter, From = "Left", Lift = thick })
 	Marks.Text(batch, patch, u - width * 0.38, v - height * 0.02, number, { Height = letter * 0.75, From = "Left", Lift = thick })
 	local raised: Patch = {
