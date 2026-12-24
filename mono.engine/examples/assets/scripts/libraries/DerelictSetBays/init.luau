@@ -11,8 +11,8 @@ local lamp = require(script.Lamp)
 local v = Vector3.new
 local X = Cryo.X
 -- Where the hips are while the module is pulled: 0.97 over the catwalk, facing the wall. They give
--- way as it comes, or the hand would end at the chest. Both ends were found by trying: hand and
--- palm stay on their places all the way.
+-- way as it comes, or the hand would end at the chest. Between these two places the arms reach the
+-- handle and the brace all the way.
 local PULL_FROM, PULL_TO = v(0.34, 0.97, -1.52), v(0.1, 0.97, -1.52)
 
 -- A person whose hips are at `at` and who looks towards `towards`.
@@ -31,7 +31,12 @@ local function places(origin: CFrame)
 	if folder == nil then
 		return
 	end
-	local Astronaut = (require :: any)(folder)
+	-- A library that does not load costs the film its astronaut, not this set.
+	local fine, Astronaut = pcall(require :: any, folder)
+	if not fine then
+		warn(`Derelict: the bays go without the astronaut's places: {Astronaut}`)
+		return
+	end
 	Astronaut.Places("PullModule", { Handle = origin * Avionics.Handle, Brace = origin * Avionics.Brace })
 	Astronaut.Places("TorchWalk", {
 		Pod = origin * Cryo.Pod(1, 4) * CFrame.new(0, 1.25, 0.05),
@@ -99,7 +104,7 @@ local BAYS: Types.SetModule = {
 		-- One hard warm key from high at the left rakes along the wall and leaves its ends in the dark;
 		-- cold light from the hall catches the backs of things.
 		lamp(parent, origin * CFrame.lookAt(v(-0.85, 2.95, 0.35), v(0.7, 1.22, -1.55)), "SpotLight", Color3.fromRGB(255, 205, 146), 9, 7, { Angle = 58, Shadows = true })
-		lamp(parent, origin * CFrame.lookAt(v(-3.2, 2.4, -5.4), v(0.3, 1.1, -1.4)), "SpotLight", Color3.fromRGB(110, 165, 255), 9, 9, { Angle = 50, Shadows = true })
+		lamp(parent, origin * CFrame.lookAt(v(-3.2, 2.4, -5.4), v(0.3, 1.1, -1.4)), "SpotLight", Color3.fromRGB(110, 165, 255), 9, 9, { Angle = 50 })
 		places(origin)
 		hover(0)
 		sort(parent, origin)
