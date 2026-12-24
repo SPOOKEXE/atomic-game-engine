@@ -278,7 +278,7 @@ local function build(parent: Instance, origin: CFrame)
 	local made = os.clock()
 	Stock.Finish()
 	gantry = Gantry.Build(parent, origin * GANTRY, rig)
-	tether = Gantry.Tubes("Tether", parent, 84, 0.03, Color3.fromRGB(210, 196, 168))
+	tether = Gantry.Tubes("Tether", parent, 84, 0.03, Stock.Shade(214, 202, 178))
 	for shot, flight in FLIGHTS do
 		cabins[shot] = Tug.Build(parent, stock, flight.Title)
 	end
