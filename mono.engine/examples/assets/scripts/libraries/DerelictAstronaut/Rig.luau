@@ -407,8 +407,7 @@ local function ThumbRound(radius: number): { number }
 	end)
 end
 
--- Thumb, index and middle finger meeting on a thing `gap` metres thick. The other two are tucked
--- away, or lie beside them behind a `sheet`.
+-- Thumb, index and middle finger meeting on a thing `gap` metres thick, the other two tucked away.
 -- `Rig.PINCH` is where they meet, in the hand's frame.
 Rig.PINCH = Vector3.new(-0.026, -0.058, -0.122)
 -- A thing between the fingers: Z looks at the thumb and Y away from the hand.
@@ -443,9 +442,9 @@ function Rig.Pressed(): Fingers
 	end
 	return bends
 end
-function Rig.Pinched(gap: number, sheet: boolean?): Fingers
+function Rig.Pinched(gap: number): Fingers
 	local bends: Fingers = {}
-	for number = 1, if sheet then 5 else 3 do
+	for number = 1, 3 do
 		local finger = Rig.FINGERS[number]
 		local pad = finger.Radii[4] * 0.96 + gap / 2
 		-- The thumb comes from the palm's side, the fingers from the far side.
@@ -461,9 +460,40 @@ function Rig.Pinched(gap: number, sheet: boolean?): Fingers
 			end
 		)
 	end
-	if not sheet then
-		bends[4] = { 1.15, 1.35, 0.7 }
-		bends[5] = { 1.25, 1.35, 0.7 }
+	bends[4] = { 1.15, 1.35, 0.7 }
+	bends[5] = { 1.25, 1.35, 0.7 }
+	return bends
+end
+
+-- A sheet of paper held up out of the hand, so that the forearm comes from under it: the thumb on
+-- its face and long fingers behind it. Z looks at the thumb and Y up the sheet, away from the hand.
+local LEAN = math.rad(11)
+Rig.SHEET = CFrame.fromMatrix(
+	Vector3.new(-0.026, -0.037, -0.128),
+	Vector3.new(0, -math.sin(LEAN), -math.cos(LEAN)):Cross(Vector3.new(0, -math.cos(LEAN), math.sin(LEAN))),
+	Vector3.new(0, -math.sin(LEAN), -math.cos(LEAN)),
+	Vector3.new(0, -math.cos(LEAN), math.sin(LEAN))
+)
+-- The bends that lay the last bone of every finger along the back of the sheet, the thumb before it.
+function Rig.Sheet(): Fingers
+	local bends: Fingers = {}
+	for number = 1, 5 do
+		local radii = Rig.FINGERS[number].Radii
+		local thumb = number == 1
+		bends[number] = Settle(
+			if thumb then { 0.3, 0.3, 0.3, 0 } else { 0.3, 0.3, 0.2 },
+			{ -0.5, 0, 0, -1.1 },
+			{ 1.4, 1.5, 1.1, 1.1 },
+			function(try)
+				local tip = Rig.SHEET:PointToObjectSpace((Rig.Tip(number, try)))
+				if thumb then
+					return (tip - Vector3.new(0, 0, radii[4] * 0.96)).Magnitude ^ 2 + (try[2] - try[3] - 0.15) ^ 2 * 1e-6
+				end
+				-- The joint before the last stands off a little more, as the finger is arched.
+				local joint = Rig.SHEET:PointToObjectSpace(Trace(number, try)[6])
+				return (tip.Z + radii[4] * 0.96) ^ 2 + (joint.Z + radii[3] + 0.003) ^ 2 + (try[1] ^ 2 + try[2] ^ 2) * 1e-7
+			end
+		)
 	end
 	return bends
 end

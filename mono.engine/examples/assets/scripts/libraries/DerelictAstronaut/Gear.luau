@@ -336,13 +336,51 @@ function Gear.Backpack(sheet: Sheet.Sheet)
 	local function Box(x: number, y: number, z: number, size: Vector3, round: number, surface: number, dirt: number?)
 		Sheet.Box(sheet, On(x, y, z), size, round, surface, chest, { Dirt = dirt or 0.35 })
 	end
-	Sheet.Box(sheet, On(0, 0.02, 0), Vector3.new(0.36, 0.5, 0.15), 0.024, Surfaces.Shell, chest, { Dirt = 0.4, Taper = 0.94 })
+	local body = On(0, 0.02, 0)
+	Sheet.Box(sheet, body, Vector3.new(0.36, 0.5, 0.15), 0.024, Surfaces.Shell, chest, { Dirt = 0.4, Taper = 0.94 })
 	Box(0, 0.02, -0.072, Vector3.new(0.3, 0.46, 0.05), 0.012, Surfaces.Rubber, 0.4)
 	-- The upper cover with its seam, a lower unit, and side tanks in clamps.
 	Sheet.Box(sheet, On(0, 0.13, 0.066), Vector3.new(0.3, 0.23, 0.05), 0.014, Surfaces.Shell, chest, { Dirt = 0.3, Taper = 0.94 })
 	Box(0, -0.105, 0.07, Vector3.new(0.31, 0.17, 0.045), 0.01, Surfaces.Shell, 0.5)
 	Box(0, 0.006, 0.074, Vector3.new(0.3, 0.02, 0.024), 0.004, Surfaces.Orange, 0.3)
 	Box(0, 0.262, 0.01, Vector3.new(0.17, 0.05, 0.1), 0.012, Surfaces.Plastic, 0.4)
+	-- Dirt in the joins: round both covers and between them, round the plates and the filler cap.
+	-- `flat` is how far the face goes before its edge turns away: no dirt hangs in the air there.
+	local function Joined(frame: CFrame, from: Vector2, to: Vector2, reach: number, flat: Vector2, faceAt: (number) -> number)
+		local function Loop(out: number): { Vector3 }
+			local left, right = math.max(from.X - out, -flat.X), math.min(to.X + out, flat.X)
+			local low, high = math.max(from.Y - out, -flat.Y), math.min(to.Y + out, flat.Y)
+			return {
+				Vector3.new(left, low, faceAt(low)),
+				Vector3.new(right, low, faceAt(low)),
+				Vector3.new(right, high, faceAt(high)),
+				Vector3.new(left, high, faceAt(high)),
+			}
+		end
+		Sheet.Grime(sheet, frame, Loop(-0.007), Loop(reach), Vector3.new(0, faceAt(0) - faceAt(1), 1).Unit, Surfaces.Shell, chest, 0.4)
+	end
+	-- The back of the body leans in with its taper.
+	local function Back(y: number): number
+		return 0.075 * (1 - 0.06 * (y / 0.5 + 0.5))
+	end
+	local face = Vector2.new(0.149, 0.224)
+	Joined(body, Vector2.new(-0.144, 0), Vector2.new(0.144, 0.224), 0.018, face, Back)
+	Joined(body, Vector2.new(-0.149, -0.21), Vector2.new(0.149, -0.04), 0.018, face, Back)
+	local lower = On(0, -0.105, 0.07)
+	local function Flat(): number
+		return 0.0225
+	end
+	local plate = Vector2.new(0.144, 0.074)
+	Joined(lower, Vector2.new(-0.13, -0.05), Vector2.new(-0.01, 0.05), 0.011, plate, Flat)
+	Joined(lower, Vector2.new(0.025, -0.0475), Vector2.new(0.125, -0.0025), 0.011, plate, Flat)
+	local cap: { { Vector3 } } = { {}, {} }
+	for step = 0, 15 do
+		for row, radius in { 0.032, 0.05 } do
+			local angle = step / 16 * TAU
+			table.insert(cap[row], Vector3.new(-0.078 + math.cos(angle) * radius, -0.018 + math.sin(angle) * radius, 0.0247))
+		end
+	end
+	Sheet.Grime(sheet, On(0, 0.13, 0.066), cap[1], cap[2], Vector3.new(0, 0.0065, 1).Unit, Surfaces.Shell, chest, 0.3)
 	for _, sign in { -1, 1 } do
 		local tank = On(sign * 0.198, -0.045, 0.012)
 		Sheet.Lathe(sheet, tank, {

@@ -32,9 +32,9 @@
 -- FlyLean       5 s   the same, and leans to the glass from 0.5 to 2.6 s.
 -- CatchPhoto    5 s   adrift; Photo (0.10, 0.47, -0.62) is the middle of the picture as it hangs in
 --                     the air, 0.2 wide and 0.14 high, one side on +Z. Taken by a corner at
---                     1.95 s, thumb on the side away from the astronaut, before the visor at
---                     3.3 s, turned by 4.4 s. Hold it as "Photo" from the start: the clip moves it
---                     all the way.
+--                     1.95 s from below, thumb on the side away from the astronaut, before the
+--                     visor at 3.0 s, turned by 4.4 s. The hips glide 0.25 ahead and 0.1 down to
+--                     it. Hold it as "Photo" from the start: the clip moves it all the way.
 -- PushOff      3.3 s  adrift; left palm on Wall (-0.40, 0.12, 0.05), a flat place. Push from 0.6 s;
 --                     move the frame 3 to 5 m from there on.
 -- PullModule   6.7 s  feet down; right hand on Handle (0.10, 0.30, -0.56), a bar across whose +Z is
@@ -90,6 +90,8 @@ type State = {
 	_page: number,
 	_lit: number,
 	_painted: number,
+	_room: Clips.Mirrored?,
+	_near: number,
 }
 export type Astronaut = typeof(setmetatable({} :: State, Astronaut))
 
@@ -187,6 +189,8 @@ function Astronaut.new(parent: Instance): Astronaut
 			_page = -1,
 			_lit = -1,
 			_painted = -1,
+			_room = nil,
+			_near = 0,
 		} :: State,
 		Astronaut
 	)
@@ -202,6 +206,24 @@ local function InHand(solved: Rig.Solved, side: Rig.Side, pinched: boolean): CFr
 		return hand * (if side == "Right" then Rig.PINCHED else Rig.Mirrored(Rig.PINCHED))
 	end
 	return hand * CFrame.new(Rig.GRIP)
+end
+
+-- Tells the shader what the visor mirrors. `thing` is what the right hand holds, from the hips.
+function Astronaut._Mirror(self: Astronaut, room: Clips.Room?, frame: CFrame, thing: CFrame?)
+	local suit = self._suit :: any
+	local was = self._room
+	local seen = Clips.Mirrored(room, frame, self._solved.Frames[Rig.Index.Head], thing)
+	-- A picture on a small curved glass: a turn of half a degree is not seen.
+	if not was or was.Kind ~= seen.Kind or was.X:Dot(seen.X) < 0.99996 or was.Z:Dot(seen.Z) < 0.99996 then
+		suit:SetMaterialParameter("roomKind", seen.Kind)
+		suit:SetMaterialParameter("roomX", seen.X)
+		suit:SetMaterialParameter("roomZ", seen.Z)
+		self._room = seen
+	end
+	if seen.Half > 0 or self._near > 0 then
+		self._near = seen.Half
+		suit:SetMaterialParameter("heldAhead", Rect.new(seen.Way.X, seen.Way.Y, seen.Way.Z, seen.Half))
+	end
 end
 
 -- Stands the figure at one second of a clip with its hips at `frame`.
@@ -248,6 +270,8 @@ function Astronaut.Pose(self: Astronaut, clip: string, seconds: number, frame: C
 		self._painted = painted;
 		(self._suit :: any):SetMaterialParameter("painted", painted)
 	end
+
+	self:_Mirror(found.Room, frame, if shown.Pinch then shown.Lies or InHand(solved, "Right", true) * shown.Pinch else nil)
 
 	for _, held in self._held do
 		local place = InHand(solved, held.Side, false)
