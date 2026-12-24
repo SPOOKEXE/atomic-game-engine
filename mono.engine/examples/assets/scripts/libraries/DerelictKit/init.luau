@@ -45,6 +45,9 @@
 --
 -- FUNCTIONS
 --	Batch(detail?, seed?)            Place(batch, parent, origin?, { Shadow, Hide, Name })
+--	PlaceAll({ { Batch, Parent, Origin?, Options? } })   many batches at once. The engine takes
+--	                                 a mesh over some two ticks later; Place waits once for a
+--	                                 batch, PlaceAll once for all, so end a set's Build with it.
 --	Piece(batch)                     Triangles(batch) -> count
 --	Surface(name) -> Material        Surfaces() -> all names
 --	Apply(part, name, { Tint, Glow })   a surface on a MeshPart of your own, whose UVs must
@@ -109,6 +112,7 @@ export type Patch = Shapes.Patch
 return {
 	Batch = Mesh.Batch,
 	Place = Mesh.Place,
+	PlaceAll = Mesh.PlaceAll,
 	Piece = Mesh.Piece,
 	Triangles = Mesh.Triangles,
 	Shape = Shapes,
