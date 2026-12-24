@@ -24,6 +24,12 @@
 -- Float         any   adrift, turns a little, arms and legs loose
 -- Tether        5 s   adrift; right hand on a line. Line (0.13, 0.20, -0.45), a bar along the line.
 --                     The line is tied at `figure:At("Tether")`. Pulls at 1.1 s, comes after to 3 s.
+-- Scout         5 s   adrift; the left fist holds the own safety line by the hip, at
+--                     `figure:At("Line")`, X along it. Lead a line from "Tether" through there. The
+--                     right hand shades the visor from 1.2 s, and points ahead from 3.8 s.
+-- Signal       10 s   the same line; the right arm goes up by 1.3 s, waves twice and is half down
+--                     and still from 5 s on.
+--                     In both the lamps on helmet and pack burn.
 -- GripRail      5 s   feet down; the right hand takes Rail (0.40, 0.10, -0.44), a bar across, by
 --                     1.0 s; from 2.2 s the head goes up to about 25 degrees.
 -- Fly           5 s   seated, seat under the hips, boots 0.5 under and 0.5 ahead of them; LeftStick
@@ -89,6 +95,7 @@ type State = {
 	_frame: CFrame,
 	_page: number,
 	_lit: number,
+	_lamps: number,
 	_painted: number,
 	_room: Clips.Mirrored?,
 	_near: number,
@@ -188,6 +195,7 @@ function Astronaut.new(parent: Instance): Astronaut
 			_frame = CFrame.identity,
 			_page = -1,
 			_lit = -1,
+			_lamps = -1,
 			_painted = -1,
 			_room = nil,
 			_near = 0,
@@ -256,6 +264,11 @@ function Astronaut.Pose(self: Astronaut, clip: string, seconds: number, frame: C
 		end;
 		(self._glass :: any):SetMaterialParameter("torch", 14 * lit)
 	end
+	local lamps = shown.Lamps or 0
+	if lamps ~= self._lamps then
+		self._lamps = lamps;
+		(self._suit :: any):SetMaterialParameter("torch", 9 * lamps)
+	end
 	local page = shown.Page or 0
 	if page ~= self._page then
 		self._page = page;
@@ -298,12 +311,14 @@ function Astronaut.Hold(self: Astronaut, name: string, part: BasePart?)
 end
 
 -- The world frame of a joint by its name in `Rig.luau`, or of "Tether" (where the line is tied to
--- the belt), "Visor" (the middle of the glass) and "WristUnit" (its screen, +Y out of the glass).
+-- the belt), "Line" (the middle of the left fist, X along what it holds), "Visor" (the middle of the
+-- glass) and "WristUnit" (its screen, +Y out of the glass).
 -- For cameras that follow a hand or a face.
 function Astronaut.At(self: Astronaut, name: string): CFrame
 	local frames, index = self._solved.Frames, Rig.Index
 	local frame = if name == "Tether"
 		then frames[index.Hips] * CFrame.new(Gear.TETHER)
+		elseif name == "Line" then InHand(self._solved, "Left", false)
 		elseif name == "Visor" then frames[index.Head] * CFrame.new(0, 0.12, -0.17)
 		elseif name == "WristUnit" then frames[index.LeftForearmB] * Gear.GLASS
 		else frames[index[name] or error(`the astronaut has no joint "{name}"`, 2)]
