@@ -437,6 +437,64 @@ TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is
 	CHECK(world.Drawn().Counts().MapBytes == 0);
 }
 
+// Bumps that are too small to see far off still scatter the sun, so ground made of them
+// has no bright patch where a smooth one mirrors it.
+TEST_CASE("bumps too far off to see still scatter the light", "[render][terrain][gpu]") {
+	GroundWorld world(320, 180);
+	world.Recipe().Generator = core::Name("Flat");
+	world.Recipe().Enabled = true;
+	const auto upload = [&](const char *name, assets::TextureFormat format, auto &&texel) {
+		assets::TextureData image;
+		image.Width = image.Height = 64;
+		image.Format = format;
+		for (int at = 0; at < 64 * 64; ++at)
+			for (const int part : std::array<int, 4>(texel(at % 64, at / 64)))
+				image.Pixels.push_back(std::byte(part));
+		REQUIRE(world.Device.Render.AddTexture(core::Name(name), image));
+	};
+	const core::Name material("terrain_picture.scatter");
+	const char *const normal = "terrain_picture.scatter-normal";
+	const auto even = [](int, int) { return std::array{128, 128, 255, 255}; };
+	upload("terrain_picture.scatter-colour", assets::TextureFormat::RGBA8, [](int, int) {
+		return std::array{60, 60, 60, 255};
+	});
+	upload(normal, assets::TextureFormat::RGBA8_LINEAR, even);
+	scene::RecordMaterial(
+		world.Store,
+		material,
+		{.Colour = core::Name("terrain_picture.scatter-colour"), .Normal = core::Name(normal)}
+	);
+	world.AddLayer("Floor", {.Material = material, .TileSize = 6.0f, .Roughness = 0.45f, .Index = 0});
+	const core::Vector3 sun = world.Seen.Lighting.Direction;
+	world.Seen.CameraFrame =
+		core::CFrame::LookAt(core::Vector3{sun.X, -sun.Y, sun.Z} * 140.0f, {0.0f, 0.0f, 0.0f});
+	// How much brighter the brightest square is than the picture's middle one of all.
+	const auto patch = [&](const char *name) {
+		world.Settle();
+		const std::vector<uint8_t> pixels = world.Take(name);
+		std::vector<double> squares;
+		for (size_t y = 0; y + 20 <= 180; y += 20)
+			for (size_t x = 0; x + 20 <= 320; x += 20) {
+				double sum = 0.0;
+				for (size_t at = 0; at < 400; ++at)
+					sum += pixels[((y + at / 20) * 320 + x + at % 20) * 4 + 1] / 400.0;
+				squares.push_back(sum);
+			}
+		std::ranges::sort(squares);
+		return squares.back() - squares[squares.size() / 2];
+	};
+	const double mirrored = patch("terrain-scatter-smooth.bmp");
+	upload(normal, assets::TextureFormat::RGBA8_LINEAR, [](int x, int y) {
+		return std::array{x % 2 == 0 ? 192 : 64, y % 2 == 0 ? 192 : 64, 218, 255};
+	});
+	const double scattered = patch("terrain-scatter-bumps.bmp");
+	INFO("the patch stands out by " << mirrored << " without bumps and " << scattered << " with them");
+	CHECK(mirrored > 20.0);
+	// In the picture's own values the patch keeps 0.54 of itself, and 0.93 where the smaller
+	// levels of a map forget the bumps. The limit lies between the two.
+	CHECK(scattered < mirrored * 0.7);
+}
+
 // A layer that stands for a wood shows tree tops where a pixel can hold them. Over
 // all of them it is as bright as without, so nothing changes where they fade out.
 TEST_CASE("a layer far off shows the crowns of its wood", "[render][terrain][gpu]") {

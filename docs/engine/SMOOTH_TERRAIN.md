@@ -68,8 +68,9 @@ beside itself: patches of the ground read the maps from different places, and on
 also turned. Where a copy is less than about 96 pixels wide on the screen, copies 8 times
 as large take over from it, and 8 times larger ones from those, so a mountain far off
 does not show the same stone again and again. The larger copies are paler, and on level
-ground softer. Where two layers meet, the height maps decide which one shows, so grass
-fills the gaps between stones first.
+ground softer. Bumps too small to see far off make the ground rougher there instead, so
+it has no bright patch towards the sun. Where two layers meet, the height maps decide
+which one shows, so grass fills the gaps between stones first.
 
 A layer without a material is its plain `Color`. Until the maps of a named material arrive,
 and where it was never published, the `Color` tints a plain brown of the usual brightness

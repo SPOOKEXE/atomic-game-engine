@@ -299,13 +299,20 @@ namespace engine::render {
 			size_t look,
 			const glm::mat4 &fromEye
 		);
+		// Makes the smaller levels of some slices of `cover.Reliefs`.
+		void ShrinkReliefs(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			const Cover &cover,
+			std::span<const uint32_t> slices
+		);
 		void BindChunks(SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass, const glm::mat4 &fromEye);
 		bool Tried = false, Ready = false;
 		SDL_GPUShader *Vertex = nullptr, *Fragment = nullptr, *ShadowVertex = nullptr,
 					  *ShadowFragment = nullptr, *PictureFragment = nullptr, *Whole = nullptr,
-					  *LayerFragment = nullptr, *MaskFragment = nullptr;
+					  *LayerFragment = nullptr, *ReliefFragment = nullptr, *MaskFragment = nullptr;
 		TargetPipeline Surface, Shadow, Picture, Mask;
-		SDL_GPUGraphicsPipeline *LayerPipeline = nullptr;
+		SDL_GPUGraphicsPipeline *LayerPipeline = nullptr, *ReliefPipeline = nullptr;
 		SDL_GPUSampler *Tiled = nullptr;
 		// For ground without maps, which reads neither.
 		SDL_GPUTexture *Blank = nullptr;
