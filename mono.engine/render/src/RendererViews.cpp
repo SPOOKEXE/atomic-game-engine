@@ -729,12 +729,20 @@ namespace engine::render {
 		SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(marker);
 		if (fence == nullptr) return;
 		HeadlessFrames.push_back(fence);
-		while (HeadlessFrames.size() > AllowedFramesInFlight) {
-			SDL_GPUFence *oldest = HeadlessFrames.front();
-			HeadlessFrames.pop_front();
-			(void)gpu::WaitForFences(Device, true, &oldest, 1, "headless frames in flight");
-			SDL_ReleaseGPUFence(Device, oldest);
-		}
+		const auto waitFor = [this](size_t left) {
+			while (HeadlessFrames.size() > left) {
+				SDL_GPUFence *oldest = HeadlessFrames.front();
+				HeadlessFrames.pop_front();
+				(void)gpu::WaitForFences(Device, true, &oldest, 1, "headless frames in flight");
+				SDL_ReleaseGPUFence(Device, oldest);
+			}
+		};
+		const auto from = PresentationSchedule::Clock::now();
+		waitFor(AllowedFramesInFlight);
+		if (!Pace.Active()) return;
+		// A rest is one only when nothing is still on the device.
+		if (Pace.Long(PresentationSchedule::Clock::now() - from)) waitFor(0);
+		Pace.Rest(PresentationSchedule::Clock::now() - from);
 	}
 
 	void Renderer::Impl::ReleaseHeadlessFrames() {
