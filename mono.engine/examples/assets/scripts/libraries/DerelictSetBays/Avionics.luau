@@ -480,6 +480,7 @@ function Avionics.Build(parent: Instance, origin: CFrame)
 	local box = Kit.Batch(1, 93)
 	module(box)
 	wallFace = origin.X + FACE
+	table.clear(moving)
 	local parts = Kit.PlaceAll({
 		{ Batch = front, Parent = parent, Origin = origin, Options = { Name = "Avionics" } },
 		{ Batch = glow, Parent = parent, Origin = origin, Options = { Name = "SlotLamps", Shadow = false } },
