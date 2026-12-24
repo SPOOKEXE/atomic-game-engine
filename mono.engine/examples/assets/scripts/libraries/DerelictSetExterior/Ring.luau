@@ -165,7 +165,7 @@ function Ring.Sectors(wear: Wear): { Stock.Item }
 	local streets: { Stock.Item }, skins: { Stock.Item } = {}, {}
 	for kind = 1, 3 do
 		streets[kind] = Stock.Make("Street" .. kind, function(batch)
-			street(batch, 0, SECTOR / 2, 3.5)
+			street(batch, 0, SECTOR / 2, 4.6)
 		end, { Detail = 0.25, Seed = kind })
 		task.wait()
 		skins[kind] = Stock.Make("Skin" .. kind, function(batch)
@@ -233,7 +233,7 @@ function Ring.Broken(name: string, seed: number, from: number, degrees: number, 
 		shell(batch, from, degrees)
 		batch.Detail = 0.25
 		street(batch, from, degrees, 3)
-		batch.Detail = 0.5
+		batch.Detail = 0.3
 		S.Torn(batch, "Hull", rim(edge, way, 0), { Reach = 3.6, Curl = 0.75, Thickness = 0.1, BackSurface = "Burnt" })
 		S.Torn(batch, "Hull", rim(edge, way, 0.05), { Reach = 1.7, Curl = 0.5, Thickness = 0.08, BackSurface = "Burnt" })
 		S.Torn(batch, "Metal", rim(edge, way, 0.5), { Reach = 3, Curl = 0.5, Thickness = 0.08, BackSurface = "Burnt" })
@@ -325,7 +325,7 @@ function Ring.Broken(name: string, seed: number, from: number, degrees: number, 
 			local surface = ({ "Rubber", "Copper", "Metal", "Rubber", "Aluminium" })[random:NextInteger(1, 5)]
 			S.Cable(batch, surface, { inside(-5, radius, z), inside(0, radius, z), inside(long * 0.6, radius + fall * 0.3, z + side * 0.3), inside(long, radius + fall, z + side) }, random:NextNumber(0.03, 0.13))
 		end
-	end, { Detail = 0.5, Seed = seed, Wear = wear })
+	end, { Detail = 0.3, Seed = seed, Wear = wear })
 end
 
 -- Lattice and cables that still hold the two torn ends together. Places are angles of the kit

@@ -201,7 +201,7 @@ local function rows(batch: Batch)
 			S.Plate(batch, if random:NextNumber() < 0.12 then "Orange" else "Metal", channel, u, 0.3, u + 0.35, channel.Height - 0.3, 0.8, 0.05)
 			u += random:NextNumber(4, 9)
 		end
-		strip(batch, span[1], span[2], -27, -15, 2.7, 0.7)
+		strip(batch, span[1], span[2], -27, -15, 3.4, 0.7)
 	end
 	-- The name band. Its lettering is ours: KR-209 HALCYON.
 	local band, ground = side(RADIUS, past, 72, 2, 34), round(RADIUS, past, 72, 2, 34)
@@ -240,8 +240,8 @@ local function rows(batch: Batch)
 		lettering(batch, "InkBlack", paint, u, middle - 2.2, "/", 5.2, 0.7, false)
 	end
 	-- Above the band: long shelves with vents and small windows, then the calm back.
-	strip(batch, PORT.X - 11, 23, 14, 35, 3, 0.55)
-	strip(batch, from, long, 35, 47, 2.8, 0.7)
+	strip(batch, PORT.X - 11, 23, 14, 35, 3.6, 0.55)
+	strip(batch, from, long, 35, 47, 3.5, 0.7)
 	local row = side(RADIUS, from, long, 48, 56)
 	Spine.Windows(batch, row, 1, row.Width - 1, 1.2, 0.36, 0.35)
 end
@@ -362,7 +362,7 @@ local function port(batch: Batch)
 		local thin = if rib % 3 == 0 then 0.55 else 0.3
 		local inner = MOUTH + (if rib % 3 == 0 then 0 else 0.45)
 		Kit.Piece(batch)
-		S.Lathe(batch, if rib % 3 == 0 then "White" else "Metal", out, S.BevelledOutline({
+		S.Lathe(batch, if rib % 3 == 0 then "Metal" else "Black", out, S.BevelledOutline({
 			Vector2.new(MOUTH + 1.6, z + thin), Vector2.new(inner, z + thin), Vector2.new(inner, z - thin), Vector2.new(MOUTH + 1.6, z - thin),
 		}, 0.07, false), 56)
 		for lamp = 0, 23 do
@@ -379,7 +379,7 @@ local function port(batch: Batch)
 		local radius = MOUTH + random:NextNumber(0.55, 1.3)
 		local way = v3(math.cos(angle), math.sin(angle), 0) * radius
 		Kit.Piece(batch)
-		S.Pipe(batch, ({ "Copper", "Metal", "Aluminium", "Rubber" })[random:NextInteger(1, 4)], { PORT + way + v3(0, 0, -1 - random:NextNumber(0, 9)), PORT + way + v3(0, 0, -Head.Deep + random:NextNumber(1, 12)) }, random:NextNumber(0.05, 0.16))
+		S.Pipe(batch, ({ "Copper", "Metal", "Aluminium", "Rubber" })[random:NextInteger(1, 4)], { PORT + way + v3(0, 0, -1 - random:NextNumber(0, 9)), PORT + way + v3(0, 0, -Head.Deep + random:NextNumber(1, 12)) }, random:NextNumber(0.05, 0.16), { Sides = 6, Caps = false })
 	end
 	-- Boxes on the walls between the ribs.
 	for bay = 0, 11 do
@@ -388,7 +388,7 @@ local function port(batch: Batch)
 			local way = v3(math.cos(angle), math.sin(angle), 0)
 			local at = mouth * CFrame.fromMatrix(way * (MOUTH + 1.1) + v3(0, 0, -3 - bay * 2.9), Vector3.zAxis:Cross(way), Vector3.zAxis, Vector3.zAxis:Cross(way):Cross(Vector3.zAxis))
 			Kit.Piece(batch)
-			S.Box(batch, ({ "Metal", "Black", "White", "Orange", "Metal" })[random:NextInteger(1, 5)], at, v3(random:NextNumber(0.5, 1.7), random:NextNumber(0.6, 1.9), random:NextNumber(0.4, 1.1)), 0.05)
+			S.Box(batch, ({ "Metal", "Black", "Metal", "Black", "Metal", "Aluminium", "Orange" })[random:NextInteger(1, 7)], at, v3(random:NextNumber(0.5, 1.7), random:NextNumber(0.6, 1.9), random:NextNumber(0.4, 1.1)), 0.05)
 		end
 	end
 	-- Struts from the walls to the lock at the end, and cables that came loose.
@@ -410,11 +410,11 @@ local function port(batch: Batch)
 	Kit.Piece(batch)
 	S.Cylinder(batch, "Black", wall * LYING, MOUTH + 1.6, 0.4, { Sides = 48 })
 	G.Cover(batch, S.FlatPatch(wall * C(0, 0, 0.2), 10.6, 9.4), {
-		Scale = 1.7, Density = 0.85, Height = 0.4, Panels = { "Metal", "Black", "White" }, Blocks = { "Metal", "White", "Black", "Aluminium" }, LampChance = 0.9,
+		Scale = 1.7, Density = 0.85, Height = 0.4, Panels = Stock.Dark, Blocks = Stock.Blocks, LampChance = 0.9,
 	})
 	Kit.Piece(batch)
-	S.Box(batch, "White", wall * C(0, 0, 0.7), v3(6.4, 6.4, 1.2), 0.3)
-	S.Box(batch, "Metal", wall * C(0, 0, 1.2), v3(5, 5, 0.8), 0.2)
+	S.Box(batch, "Metal", wall * C(0, 0, 0.7), v3(6.4, 6.4, 1.2), 0.3)
+	S.Box(batch, "Black", wall * C(0, 0, 1.2), v3(5, 5, 0.8), 0.2)
 	S.Cylinder(batch, "Black", wall * C(0, 0, 1.8) * LYING, 2, 0.6, { Bevel = 0.12 })
 	S.Cylinder(batch, "LampAmber", wall * C(0, 0, 2) * LYING, 1.55, 0.34, { Bevel = 0.05 })
 	S.Cylinder(batch, "Metal", wall * C(0, 0, 2.05) * LYING, 1.3, 0.5, { Bevel = 0.1 })

@@ -42,9 +42,10 @@ local FLIGHTS: { [number]: { From: CFrame, To: CFrame, Clip: string, Title: stri
 		Clip = "Fly", Title = "KR-209 / MOTH 6", Pace = 6.6,
 	},
 	[5] = {
-		From = CFrame.lookAt(PORT + v3(0.5, 0.6, 25), PORT + v3(0, -0.4, -12)),
-		To = CFrame.lookAt(PORT + v3(0.1, -0.2, -4), PORT + v3(0, -0.6, -40)),
-		Clip = "FlyLean", Title = "CORRIDOR LIMIT 6.0", Pace = 5.8,
+		-- The nose stands up a little, so the port lies in the middle of the glass and not at its top.
+		From = C(PORT + v3(0.6, 0.4, 48)) * CFrame.Angles(rad(9), rad(0.6), 0),
+		To = C(PORT + v3(0.1, -0.9, 2)) * CFrame.Angles(rad(9), 0, 0),
+		Clip = "FlyLean", Title = "CORRIDOR LIMIT 10.0", Pace = 9.2,
 	},
 }
 -- The platform of shot 3, and its camera in the platform's own space.
@@ -119,7 +120,7 @@ local function rings(parent: Instance, origin: CFrame)
 end
 
 local function spine(parent: Instance, origin: CFrame)
-	local modules = Spine.Modules("Module", 3.6)
+	local modules = Spine.Modules("Module", 4.6)
 	task.wait()
 	local random = Random.new(14)
 	local last = 0
@@ -247,6 +248,7 @@ local function lamps(parent: Instance, origin: CFrame)
 end
 
 local function build(parent: Instance, origin: CFrame)
+	local began = os.clock()
 	home, dressed = origin, -1
 	table.clear(movers)
 	rings(parent, origin)
@@ -255,14 +257,16 @@ local function build(parent: Instance, origin: CFrame)
 	fleet(parent, origin)
 	lamps(parent, origin)
 	task.wait()
-	gantry = Gantry.Build(parent, origin * GANTRY)
+	local rig, stock = Gantry.Stock(), Tug.Stock()
+	local made = os.clock()
+	Stock.Finish()
+	gantry = Gantry.Build(parent, origin * GANTRY, rig)
 	tether = Gantry.Tubes("Tether", parent, 60, 0.02, Color3.fromRGB(210, 196, 168))
-	task.wait()
-	local stock = Tug.Stock()
 	for shot in FLIGHTS do
 		cabins[shot] = Tug.Build(parent, stock)
 	end
-	print(string.format("Derelict: exterior built %d triangles, %d stand in %d parts", Stock.Triangles, Stock.Placed, Stock.Draws))
+	print(string.format("Derelict: exterior built %d triangles in %.2f s and placed them in %.2f s, %d stand in %d parts",
+		Stock.Triangles, made - began, os.clock() - made, Stock.Placed, Stock.Draws))
 end
 
 local function flightAt(shot: number, seconds: number): CFrame
@@ -372,12 +376,12 @@ local Exterior: Types.SetModule = {
 		},
 		{
 			Id = 4, Seconds = 5, Look = "CockpitDay",
-			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, v3(0.78, 0.84, 0.38), v3(0.76, 0.83, 0.34), v3(-0.08, 0.5, -0.9), v3(-0.08, 0.5, -0.9), 58, 1.1, 0),
+			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, v3(0.5, 1.14, 0.64), v3(0.48, 1.13, 0.59), v3(-0.02, 0.62, -0.8), v3(-0.02, 0.62, -0.8), 58, 1.3, 0),
 			Cues = { { At = 0, Clip = "Fly", From = FLIGHTS[4].From, To = FLIGHTS[4].To } },
 		},
 		{
 			Id = 5, Seconds = 5, Look = "CockpitTunnel",
-			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, v3(-0.78, 0.84, 0.38), v3(-0.75, 0.83, 0.33), v3(-0.2, 0.54, -0.9), v3(-0.2, 0.54, -0.9), 60, 1.1, 0),
+			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, v3(-0.36, 1.2, 0.68), v3(-0.34, 1.19, 0.62), v3(0.01, 0.67, -0.8), v3(0.01, 0.67, -0.8), 62, 1.3, 0),
 			Cues = { { At = 0, Clip = "FlyLean", From = FLIGHTS[5].From, To = FLIGHTS[5].To } },
 		},
 		{
