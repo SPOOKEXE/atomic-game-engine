@@ -635,7 +635,8 @@ TEST_CASE(
 		fixture.Render.SetLighting(lighting);
 		const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 		REQUIRE(frame.Submitted);
-		CHECK(frame.DrawCalls == disabled.DrawCalls + (enabled ? 3 : 0));
+		// Four passes of bloom, one of depth of field and one of god rays.
+		CHECK(frame.DrawCalls == disabled.DrawCalls + (enabled ? 6 : 0));
 		if (!enabled) {
 			const auto repeated = CaptureResource(
 				fixture.Render, core::Name("tonemapped"), view.Slot, 41, 31, ImageFormat::Rgba8Unorm
