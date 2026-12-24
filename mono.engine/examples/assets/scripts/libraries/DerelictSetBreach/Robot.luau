@@ -40,9 +40,9 @@ end
 local function body(batch: Batch)
 	Kit.Piece(batch)
 	-- The box, open at its top, as four walls and a floor.
-	Forms.Prism(batch, "White", at(0, 1.5, 1.05), Forms.Octagon(3.7, 2.1, 0.42, 0.5), 0.42, 0.06)
+	Forms.Prism(batch, "White", at(0, 1.5, 1.05), Forms.Octagon(3.7, 2.1, 0.42, 0.5), 0.42, 0.06, false, 0.55)
 	Kit.Piece(batch)
-	Forms.Prism(batch, "White", at(0, 1.5, -1.05) * turned(0, math.pi, 0), Forms.Octagon(3.7, 2.1, 0.42, 0.5), 0.42, 0.06)
+	Forms.Prism(batch, "White", at(0, 1.5, -1.05) * turned(0, math.pi, 0), Forms.Octagon(3.7, 2.1, 0.42, 0.5), 0.42, 0.06, false, 0.55)
 	Shape.Box(batch, "White", at(0, 0.6, 0), v(3.6, 0.3, 2.1), 0.04)
 	for side = -1, 1, 2 do
 		Kit.Piece(batch)
@@ -50,7 +50,7 @@ local function body(batch: Batch)
 		-- The shoulder: a chamfered block that stands out, with a yellow cap and a vent.
 		Kit.Piece(batch)
 		local cheek = at(side * 1.78, 1.32, 0) * turned(0, side * math.pi / 2, 0)
-		Forms.Prism(batch, "White", cheek, Forms.Octagon(2.7, 1.5, 0.35, 0.3), 0.44, 0.07)
+		Forms.Prism(batch, "White", cheek, Forms.Octagon(2.7, 1.5, 0.35, 0.3), 0.44, 0.07, false, 0.55)
 		Forms.Prism(batch, "Black", cheek * at(0, -0.02, 0.4), Forms.Octagon(1.5, 0.75, 0.16), 0.09, 0.03)
 		for slat = -3, 3 do
 			Shape.Box(batch, "Metal", cheek * at(slat * 0.18, -0.02, 0.5) * turned(0, 0.5, 0), v(0.13, 0.58, 0.03), 0.01)
@@ -112,8 +112,8 @@ local function body(batch: Batch)
 	end
 end
 
--- Fourteen years of work on its shell, which is kept clean: bare metal at the corners, a few long
--- scratches and a little dirt under the screws. Each side is a patch whose rim is an edge.
+-- Fourteen years of work on its shell: paint knocked off at the corners, a few long scratches and a
+-- little dirt under the screws. Each side is a patch whose rim is an edge.
 local function age(batch: Batch)
 	local random = batch.Random
 	local LOW, HIGH = 0.006, 0.009
@@ -124,17 +124,18 @@ local function age(batch: Batch)
 		-- Along each edge between two corners, thickest at the corners themselves.
 		for index, corner in corners do
 			local after = corners[index % #corners + 1]
-			for step = 0, 1 do
-				local t = random:NextNumber(0, 0.09)
-				local size = random:NextNumber(0.02, 0.075)
+			for step = 0, 2 do
+				local t = random:NextNumber(0, 0.09 + 0.12 * step)
+				local size = random:NextNumber(0.3, 1) ^ 1.6 * 0.26
 				local place = if step % 2 == 0 then corner:Lerp(after, t) else after:Lerp(corner, t)
-				local flat = math.abs(after.X - corner.X) > math.abs(after.Y - corner.Y)
-				Forms.Stain(batch, "Metal", patch, place.X, place.Y, if flat then size * 2.4 else size * 0.7, if flat then size * 0.7 else size * 2.4, HIGH, 0.4)
+				local way = after - corner
+				Forms.Flake(batch, "InkRed", "Metal", patch, place.X, place.Y, size, size * random:NextNumber(0.3, 0.55), math.atan2(way.Y, way.X) + random:NextNumber(-0.25, 0.25), HIGH)
 			end
 		end
 		for _, place in scratches do
-			Forms.Stain(batch, "Metal", patch, place.X, place.Y, random:NextNumber(0.3, 0.6), 0.012, HIGH)
-			Forms.Stain(batch, "Metal", patch, place.X + 0.07, place.Y - 0.05, random:NextNumber(0.12, 0.25), 0.009, HIGH)
+			local turn = random:NextNumber(-0.35, 0.35)
+			Forms.Scratch(batch, "InkRed", patch, place.X, place.Y, random:NextNumber(0.35, 0.7), 0.014, turn, HIGH)
+			Forms.Scratch(batch, "Metal", patch, place.X + 0.07, place.Y - 0.05, random:NextNumber(0.15, 0.3), 0.011, turn, HIGH)
 		end
 	end
 	local p = Vector2.new
@@ -165,6 +166,16 @@ local function arm(batch: Batch, side: number)
 		Shape.Pipe(batch, "Metal", { a, b }, 0.1)
 		Forms.Prism(batch, "White", frame * at(0, 0, long * 0.26), Forms.Octagon(0.4, 0.4, 0.09), long * 0.42, 0.04, true)
 		Forms.Prism(batch, "Yellow", frame * at(0, 0, long * 0.69), Forms.Octagon(0.42, 0.42, 0.09), 0.1, 0.02, true)
+		-- What the joints throw out lies on the sleeve next to them, and its ends have lost their paint.
+		local random = batch.Random
+		for quarter = -1, 1 do
+			local patch = Shape.FlatPatch(frame * at(0, 0, long * 0.47) * turned(0, 0, quarter * math.pi / 2) * turned(-math.pi / 2, 0, 0) * at(0, 0, 0.2), 0.22, long * 0.42 - 0.08)
+			for _, w in { 0, patch.Height } do
+				Forms.Stain(batch, "InkOrange", patch, random:NextNumber(0.05, 0.17), w, random:NextNumber(0.12, 0.26), random:NextNumber(0.05, 0.13), 0.005, 0.3)
+				Forms.Flake(batch, "InkRed", "Metal", patch, random:NextNumber(0, 0.22), w, random:NextNumber(0.05, 0.12), random:NextNumber(0.03, 0.05), random:NextNumber(-0.4, 0.4), 0.008)
+			end
+			Forms.Scratch(batch, "InkRed", patch, 0.11, patch.Height * random:NextNumber(0.3, 0.7), random:NextNumber(0.12, 0.25), 0.012, random:NextNumber(0.6, 1.4), 0.008)
+		end
 	end
 	-- The claw: a knuckle and three jointed fingers.
 	local hand = CFrame.lookAt(wrist, wrist + v(-side * 0.35, -0.05, 1)) * turned(0, math.pi, 0)
@@ -308,15 +319,15 @@ function Robot.Build(parent: Instance, origin: CFrame): Robot
 	arm(shell, 1)
 	inside(shell)
 	age(shell)
-	local worn = Forms.Put(shell, model, origin, { Scale = SCALE, Grain = GRAIN, Name = "Robot", Tints = { InkOrange = Color3.new(0.17, 0.135, 0.095) } })
+	local worn = Forms.Put(shell, model, origin, { Scale = SCALE, Grain = GRAIN, Name = "Robot", Tints = { InkOrange = Color3.new(0.17, 0.135, 0.095), InkRed = Color3.new(0.075, 0.066, 0.056) } })
 
 	local cover = Kit.Batch(1, 12)
 	lid(cover)
 	local over = Forms.Put(cover, model, origin * at(0, 0.262, -0.142) * turned(rad(-32), 0, 0), put)
-	-- Crisp paint: fewer bare edges and stains than the kit gives a wall.
+	-- Handled every day: as many bare edges as a wall has, and dull and greasy places, but fewer stains.
 	for _, part in { worn.White, worn.Yellow, over.White } do
-		part:SetMaterialParameter("chip", 0.3)
-		part:SetMaterialParameter("dirt", 0.22)
+		part:SetMaterialParameter("chip", 0.5)
+		part:SetMaterialParameter("dirt", 0.42)
 	end
 
 	local bar = Kit.Batch(1, 3)

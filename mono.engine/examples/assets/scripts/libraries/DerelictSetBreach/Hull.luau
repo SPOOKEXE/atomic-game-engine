@@ -602,7 +602,7 @@ end
 
 -- The loading ledge on the right of the walkway: two rows of plates that end at the tear.
 local LEDGE_FAR, LEDGE_NEAR, LEDGE_RIGHT = -2.3, 4.2, 2.35
-local function ledge(batch: Batch, dressed: Batch)
+local function ledge(batch: Batch, dressed: Batch, foil: Batch)
 	local random = batch.Random
 	batch.Detail = 1
 	local tile = 0.65
@@ -664,7 +664,7 @@ local function ledge(batch: Batch, dressed: Batch)
 		Forms.Wires(dressed, "Rubber", v(LEDGE_RIGHT - 0.05, -0.05, z), v(1, 0.35, 0), 0.8, 0.9, 4, 0.005, "Copper")
 	end
 	-- A length of insulation that slid half over the edge.
-	Forms.Blanket(dressed, at(LEDGE_RIGHT - 0.35, 0.06, LEDGE_FAR + 0.75) * turned(0, math.pi / 2 - 0.45, 0) * turned(-1.0, 0, 0), 0.85, 1.0)
+	Forms.Blanket(foil, at(LEDGE_RIGHT - 0.35, 0.06, LEDGE_FAR + 0.75) * turned(0, math.pi / 2 - 0.45, 0) * turned(-1.0, 0, 0), 0.85, 1.0, 0.13)
 	-- The thick red bundle that lies over the plates and goes off the edge.
 	dressed.Detail = 0.5
 	for strand = 0, 8 do
@@ -1029,7 +1029,11 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 
 	local deck, tread = Kit.Batch(1, 35), Kit.Batch(1, 37)
 	floor(deck, tread)
-	ledge(deck, rags)
+	-- The foil before the feet of shot 10 lies under its key lamp, so it is a part of its own that can be
+	-- darker. It shares the numbers of the rags, or all that comes after it would break another way.
+	local foil = Kit.Batch(1, 39)
+	foil.Random = rags.Random
+	ledge(deck, rags, foil)
 	rails(deck)
 	overhead(deck, rags)
 	task.wait()
@@ -1070,6 +1074,10 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	-- The plates of the roof stay under the ribs, and the walls have lamps enough.
 	glows(lining, "Lining", 0.15, 2, 0.012, function(normal: Vector3, place: Vector3): number
 		return if normal.Y < -0.3 then gets(normal, place) else 0
+	end)
+	table.insert(jobs, function()
+		local sheet = Forms.Put(foil, model, origin, { Name = "Rags", Tints = { Foil = Color3.new(0.5, 0.34, 0.2), Cloth = Color3.new(0.3, 0.29, 0.27), Burnt = Color3.new(0.8, 0.8, 0.8) } })
+		sheet.Foil:SetMaterialParameter("dirt", 1)
 	end)
 	local near: { [string]: MeshPart } = {}
 	table.insert(jobs, function()

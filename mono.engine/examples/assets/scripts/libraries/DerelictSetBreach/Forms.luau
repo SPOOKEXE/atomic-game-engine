@@ -99,15 +99,19 @@ end
 
 -- A convex plate: `points` turn left seen from +Z of `at`, which is the middle of its back.
 -- Its front edge is bevelled, its back only if `both`. 10 tris a corner.
-function Forms.Prism(batch: Batch, surface: string, at: CFrame, points: { Vector2 }, depth: number, bevel: number?, both: boolean?)
+--
+-- @param soil How much dirt lies along its rim, 0 to 1, more of it in the lower half; none unless said.
+function Forms.Prism(batch: Batch, surface: string, at: CFrame, points: { Vector2 }, depth: number, bevel: number?, both: boolean?, soil: number?)
 	local cut = math.min(bevel or depth * 0.12, depth * 0.45)
 	local frame = batch.Frame * at
 	local bag = Mesh.Bag(batch, surface)
 	local seed = batch.Seed
 	local small = Inset(points, cut)
 	local count = #points
-	local function put(p: Vector2, z: number, normal: Vector3, u: number, w: number, edge: number): number
-		return Mesh.Vertex(bag, frame:PointToWorldSpace(v(p.X, p.Y, z)), frame:VectorToWorldSpace(normal), u, w, seed, edge, 0)
+	local dirt = soil or 0
+	local function put(p: Vector2, z: number, normal: Vector3, u: number, w: number, edge: number, clean: boolean?): number
+		local lies = if clean then 0 else dirt * (if p.Y < 0 then 1 else 0.45)
+		return Mesh.Vertex(bag, frame:PointToWorldSpace(v(p.X, p.Y, z)), frame:VectorToWorldSpace(normal), u, w, seed, edge, lies)
 	end
 	-- The front, with a worn band along its rim.
 	local function face(z: number, way: number, worn: boolean)
@@ -127,9 +131,9 @@ function Forms.Prism(batch: Batch, surface: string, at: CFrame, points: { Vector
 			local p = band[index]
 			local fits = (p - centre):Dot(small[index] - centre) > 0
 			local at2 = if fits then p else centre
-			table.insert(inner, put(at2, z, normal, at2.X, at2.Y, 0))
+			table.insert(inner, put(at2, z, normal, at2.X, at2.Y, 0, true))
 		end
-		local middle = put(centre, z, normal, centre.X, centre.Y, 0)
+		local middle = put(centre, z, normal, centre.X, centre.Y, 0, true)
 		for index = 1, count do
 			local after = index % count + 1
 			if way > 0 then
@@ -227,6 +231,108 @@ function Forms.Stain(batch: Batch, ink: string, patch: Patch, u: number, w: numb
 	end
 	for step = 0, 13 do
 		Mesh.Triangle(bag, middle, middle + 1 + step, middle + 1 + (step + 1) % 14)
+	end
+end
+
+-- A flake of paint gone from a flat sheet: the old primer, and off its middle what of it went down to
+-- the steel. Small ones show primer only. 8 or 14 tris.
+--
+-- @param turn How far its length is turned from u, in radians.
+function Forms.Flake(batch: Batch, primer: string, steel: string, patch: Patch, u: number, w: number, long: number, wide: number, turn: number, lift: number)
+	local random = batch.Random
+	Kit.Piece(batch)
+	local along, across = Vector2.new(math.cos(turn), math.sin(turn)), Vector2.new(-math.sin(turn), math.cos(turn))
+	local function skin(surface: string, corners: number, middle: Vector2, size: number, high: number)
+		local bag = Mesh.Bag(batch, surface)
+		local function put(p: Vector2): number
+			local place = batch.Frame * patch.At(math.clamp(p.X, 0, patch.Width), math.clamp(p.Y, 0, patch.Height), high)
+			return Mesh.Vertex(bag, place.Position, place.ZVector, p.X, p.Y, batch.Seed, 0, 0)
+		end
+		local hub = put(middle)
+		for corner = 0, corners - 1 do
+			local angle = (corner + random:NextNumber(-0.3, 0.3)) / corners * math.pi * 2
+			local reach = random:NextNumber(0.4, 1.25) * size / 2
+			put(middle + along * (math.cos(angle) * reach * long) + across * (math.sin(angle) * reach * wide))
+		end
+		for corner = 0, corners - 1 do
+			Mesh.Triangle(bag, hub, hub + 1 + corner, hub + 1 + (corner + 1) % corners)
+		end
+	end
+	local middle = Vector2.new(u, w)
+	skin(primer, 8, middle, 1, lift)
+	if long > patch.Width * 0.012 then
+		skin(steel, 6, middle + along * (random:NextNumber(-0.14, 0.14) * long) + across * (random:NextNumber(-0.1, 0.1) * wide), 0.62, lift * 1.4)
+	end
+end
+
+-- A scratch on a flat sheet: thin, a little bent, thickest before its middle. 4 tris.
+function Forms.Scratch(batch: Batch, surface: string, patch: Patch, u: number, w: number, long: number, wide: number, turn: number, lift: number)
+	Kit.Piece(batch)
+	local bag = Mesh.Bag(batch, surface)
+	local along, across = Vector2.new(math.cos(turn), math.sin(turn)), Vector2.new(-math.sin(turn), math.cos(turn))
+	local bend = batch.Random:NextNumber(-0.05, 0.05) * long
+	local function put(t: number, side: number): number
+		local p = Vector2.new(u, w) + along * ((t - 0.5) * long) + across * (bend * 4 * t * (1 - t) + side * wide / 2)
+		local place = batch.Frame * patch.At(math.clamp(p.X, 0, patch.Width), math.clamp(p.Y, 0, patch.Height), lift)
+		return Mesh.Vertex(bag, place.Position, place.ZVector, p.X, p.Y, batch.Seed, 0, 0)
+	end
+	local start = put(0, 0)
+	local lowA, highA = put(0.3, -1), put(0.3, 1)
+	local lowB, highB = put(0.7, -0.7), put(0.7, 0.7)
+	local stop = put(1, 0)
+	Mesh.Triangle(bag, start, lowA, highA)
+	Mesh.Quad(bag, lowA, lowB, highB, highA)
+	Mesh.Triangle(bag, lowB, stop, highB)
+end
+
+-- `Rest` is where it lies on the ground they were made for.
+export type Veil = { Part: MeshPart, Clear: number, Rest: CFrame }
+
+-- The dark that a thing makes round itself where it touches a sheet, closer than any shadow map
+-- draws it: veils of black ink over each other, each wider than the last. They lie on the ground of
+-- `origin`, whose +Z looks away from the sheet.
+--
+-- @param outline Round the thing, turning left; its corners are cut round.
+-- @param steps How far each veil goes beyond it, and how clear it is while the thing touches.
+function Forms.Veils(parent: Instance, origin: CFrame, name: string, outline: { Vector2 }, steps: { { number } }): { Veil }
+	local middle = Vector2.zero
+	for _, corner in outline do
+		middle += corner / #outline
+	end
+	local line = outline
+	for _ = 1, 2 do
+		local round = {}
+		for index, corner in line do
+			local after = line[index % #line + 1]
+			table.insert(round, corner:Lerp(after, 0.25))
+			table.insert(round, corner:Lerp(after, 0.75))
+		end
+		line = round
+	end
+	local veils: { Veil } = {}
+	for index, step in steps do
+		local batch = Kit.Batch(1, 62)
+		local bag = Mesh.Bag(batch, "InkBlack")
+		local function put(place: Vector2): number
+			return Mesh.Vertex(bag, v(place.X, place.Y, 0.0009 * index), Vector3.zAxis, place.X, place.Y, 0.5, 0, 0)
+		end
+		local hub = put(middle)
+		for _, corner in line do
+			put(corner + (corner - middle).Unit * step[1])
+		end
+		for corner = 0, #line - 1 do
+			Mesh.Triangle(bag, hub, hub + 1 + corner, hub + 1 + (corner + 1) % #line)
+		end
+		local part = Forms.Put(batch, parent, origin, { Shadow = false, Name = name }).InkBlack
+		table.insert(veils, { Part = part, Clear = step[2], Rest = origin:ToObjectSpace(part.CFrame) })
+	end
+	return veils
+end
+
+-- Shows veils by how near the thing is, 0 to 1.
+function Forms.Darken(veils: { Veil }, near: number)
+	for _, veil in veils do
+		veil.Part.Transparency = 1 - (1 - veil.Clear) * near
 	end
 end
 
@@ -568,7 +674,9 @@ end
 -- A torn sheet of the hull's insulation that hangs from the top edge of `at`: gold foil on one
 -- side, which looks along +Z, grey felt on the other, in deep folds that open towards its loose
 -- end.
-function Forms.Blanket(batch: Batch, at: CFrame, wide: number, tall: number)
+--
+-- @param crush How deep its creases are for its width, 0.075 unless said.
+function Forms.Blanket(batch: Batch, at: CFrame, wide: number, tall: number, crush: number?)
 	local random = batch.Random
 	local offset, curl = random:NextNumber(0, 40), random:NextNumber(0.25, 0.6) * (if random:NextNumber() < 0.5 then -1 else 1)
 	Forms.Rag(batch, "Cloth", "Foil", 15, 9, function(x: number, y: number): Vector3
@@ -577,7 +685,7 @@ function Forms.Blanket(batch: Batch, at: CFrame, wide: number, tall: number)
 		local turn = x * 13 + offset + math.sin(y * 3 + offset) * 0.9
 		local gather = (x - 0.5) * (1 - 0.35 * y) + math.cos(turn) * 0.035 * deep
 		return at:PointToWorldSpace(v((gather + 0.16 * y * y * curl) * wide, -y * tall * (1 - 0.12 * y), (math.sin(turn) * 0.14 * deep + curl * y * y * 0.7) * wide))
-	end, 0.008, 0.8, 0.075 * wide)
+	end, 0.008, 0.8, (crush or 0.075) * wide)
 end
 
 -- A frame at `place` whose +Z looks towards `eye`, turned `aside` radians past it.
