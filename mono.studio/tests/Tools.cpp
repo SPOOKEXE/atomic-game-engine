@@ -11,6 +11,7 @@
 #include "EditorState.hpp"
 #include "ExternalEditor.hpp"
 #include "ImageComposer.hpp"
+#include "PanelPicture.hpp"
 #include "RenderPipelineDocumentAdapter.hpp"
 #include "StreamedWorlds.hpp"
 
@@ -1452,6 +1453,10 @@ namespace studio {
 
 		static void DrawViewMenu(Editor &editor) {
 			editor.DrawTopbarMenu("View");
+		}
+
+		static void DrawDemosMenu(Editor &editor) {
+			editor.DrawTopbarMenu("Demos");
 		}
 
 		static bool UiAuthoringOpen(const Editor &editor) {
@@ -7728,6 +7733,68 @@ TEST_CASE(
 		selectSecond();
 		CHECK(studio::ToolsProbe::GamePath(editor) == first);
 	}
+}
+
+TEST_CASE("the demos menu lists the games last", "[studio][tools][demos_menu]") {
+	TemporaryConfig config;
+	struct RestoreAssets {
+		std::filesystem::path Previous = engine::core::Paths::Assets();
+		~RestoreAssets() {
+			engine::core::Paths::SetAssetsOverride(Previous);
+		}
+	} restoreAssets;
+	engine::core::Paths::SetAssetsOverride(config.Root);
+	const auto stage = [&](const char *kind, const char *name) {
+		std::filesystem::create_directories(config.Root / "examples" / kind);
+		std::ofstream(config.Root / "examples" / kind / name) << "\n";
+	};
+	studio::Editor editor;
+	studio::ToolsProbe::PrepareRecentMenu(editor, config.Root / "missing.age");
+
+	// The dropdown's text, a line a row. ImGui does not clip what it logs, so
+	// this also reads rows below the end of the scrolled list.
+	const auto rows = [&] {
+		const panelpicture::Context context;
+		std::string text;
+		panelpicture::Frame([&] {
+			ImGui::Begin("Demos test");
+			ImGui::LogToBuffer();
+			studio::ToolsProbe::DrawDemosMenu(editor);
+			text = GImGui->LogBuffer.c_str();
+			ImGui::LogFinish();
+			ImGui::End();
+		});
+		return text;
+	};
+
+	stage("scripts", "Rings.luau");
+	CHECK(rows() == "--- Script demos\nRings.luau");
+
+	stage("worlds", "Arena.aworld");
+	stage("scripts", "Island.luau");
+	stage("scripts", "Rally.luau");
+	stage("scripts", "Zeta.luau");
+	CHECK(
+		rows() == "--- Authored worlds\nArena.aworld\n--- Script demos\nRings.luau\nZeta.luau\n"
+				  "--- Games\nIsland.luau\nRally.luau"
+	);
+
+	// The same list, opened from the menu bar.
+	const panelpicture::Context context;
+	const auto bar = [&] { studio::ToolsProbe::DrawMenuBar(editor); };
+	panelpicture::Frame([&] {
+		if (ImGui::BeginMainMenuBar()) {
+			ImGui::OpenPopup("Demos");
+			ImGui::EndMainMenuBar();
+		}
+		bar();
+	});
+	for (int frame = 0; frame < 3; frame++)
+		panelpicture::Frame(bar);
+	const ImGuiWindow *menu = ImGui::FindWindowByName("Demos###Menu_00");
+	REQUIRE(menu != nullptr);
+	CHECK(menu->Active);
+	panelpicture::SavePanelPicture("demos-menu");
 }
 
 TEST_CASE("active toolbar tools can leave the viewport to the running game", "[studio][tools][viewport]") {
