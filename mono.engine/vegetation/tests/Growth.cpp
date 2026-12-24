@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <random>
@@ -47,6 +48,21 @@ namespace {
 			area += u.Cross(v).Magnitude() * 0.5f;
 		}
 		return area;
+	}
+
+	// How far the leaves of a level face up by their shading, averaged over their area.
+	float LeafLift(const PlantMesh &mesh) {
+		float area = 0.0f, lift = 0.0f;
+		for (size_t index = 0; index + 2 < mesh.Indices.size(); index += 3) {
+			const PlantVertex &a = mesh.Vertices[mesh.Indices[index]];
+			const PlantVertex &b = mesh.Vertices[mesh.Indices[index + 1]];
+			const PlantVertex &c = mesh.Vertices[mesh.Indices[index + 2]];
+			if (a.Tissue != PlantTissue::Leaf) continue;
+			const float share = (b.Position - a.Position).Cross(c.Position - a.Position).Magnitude();
+			area += share;
+			lift += share * (a.Normal.Y + b.Normal.Y + c.Normal.Y) / 3.0f;
+		}
+		return lift / area;
 	}
 
 	void CheckSound(const Plant &plant) {
@@ -120,6 +136,38 @@ TEST_CASE("leaves, blades and seed heads face the sky from every side", "[vegeta
 		}
 		REQUIRE(leaves > 1000);
 		CHECK(down * 50 < leaves);
+	}
+}
+
+TEST_CASE("coarse crowns are lit as the finest one is", "[vegetation][growth]") {
+	for (const char *name : {"Pine", "Spruce", "Beech", "Birch", "Oak", "Acacia"}) {
+		const Plant plant = GrowPlant(*FindBuiltInSpecies(name), {.Seed = 3});
+		for (size_t level = 1; level < PLANT_LEVELS; ++level) {
+			INFO(name << " level " << level);
+			CHECK(std::abs(LeafLift(plant.Levels[level]) - LeafLift(plant.Levels[0])) < 0.03f);
+		}
+	}
+	// Where a coarse crown shows less wood than the finest, it stays darker.
+	const auto dimmed = [](const SpeciesRecipe &recipe) {
+		const Plant plant = GrowPlant(recipe, {.Seed = 3});
+		return LeafLift(plant.Levels[3]) < LeafLift(plant.Levels[0]) - 0.1f;
+	};
+	SpeciesRecipe pine = *FindBuiltInSpecies("Pine");
+	CHECK_FALSE(dimmed(pine));
+	pine.LeafWidth = 0.3f;
+	CHECK(dimmed(pine));
+	pine = *FindBuiltInSpecies("Pine");
+	pine.Stems = 4.0f;
+	CHECK(dimmed(pine));
+}
+
+TEST_CASE("a mushroom keeps its stem at every level", "[vegetation][growth]") {
+	const Plant plant = GrowPlant(*FindBuiltInSpecies("Fly Agaric"), {.Seed = 3});
+	for (size_t level = 0; level < PLANT_LEVELS; ++level) {
+		INFO("level " << level);
+		CHECK(std::ranges::any_of(plant.Levels[level].Vertices, [](const PlantVertex &vertex) {
+			return vertex.Tissue == PlantTissue::Wood;
+		}));
 	}
 }
 
