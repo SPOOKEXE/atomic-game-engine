@@ -194,7 +194,7 @@ local function rows(batch: Batch)
 			S.Plate(batch, "White", channel, 0, v, channel.Width, v + 0.3, 0.9, 0.08)
 		end
 		Spine.Windows(batch, G.Part(channel, 0, 0, channel.Width, channel.Height, 0.15), 0.4, channel.Width - 0.4, channel.Height * 0.62, 0.46, 0.5)
-		Spine.Windows(batch, G.Part(channel, 0, 0, channel.Width, channel.Height, 0.15), 0.4, channel.Width - 0.4, channel.Height * 0.28, 0.24, 0.3)
+		Spine.Windows(batch, G.Part(channel, 0, 0, channel.Width, channel.Height, 0.15), 0.4, channel.Width - 0.4, channel.Height * 0.28, 0.4, 0.22)
 		local u = 1
 		while u < channel.Width - 1 do
 			Kit.Piece(batch)
@@ -243,7 +243,7 @@ local function rows(batch: Batch)
 	strip(batch, PORT.X - 11, 23, 14, 35, 3.6, 0.55)
 	strip(batch, from, long, 35, 47, 3.5, 0.7)
 	local row = side(RADIUS, from, long, 48, 56)
-	Spine.Windows(batch, row, 1, row.Width - 1, 1.2, 0.36, 0.35)
+	Spine.Windows(batch, row, 1, row.Width - 1, 1.2, 0.46, 0.3)
 end
 
 -- The round port: a white barrel out of the head, a ring of orange plates, and the tunnel.

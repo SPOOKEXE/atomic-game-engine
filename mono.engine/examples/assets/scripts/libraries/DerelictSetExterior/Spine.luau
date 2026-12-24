@@ -64,7 +64,7 @@ local function drum(batch: Batch, radius: number, scale: number)
 	G.Cover(batch, wall, {
 		Scale = scale, Density = 0.62, Height = 0.4,
 		Panels = Stock.Dark, Blocks = MIXED,
-		Lamps = { "LampAmber", "LampWhite", "LampWhite" }, LampChance = 0.7,
+		Lamps = { "LampAmber", "LampWhite", "LampWhite" }, LampChance = 0.35,
 	})
 	for band = 0, 1 do
 		Spine.Windows(batch, wall, wall.Width * (band + 0.1) / 2, wall.Width * (band + 0.55) / 2, batch.Random:NextNumber(2, LONG - 4), 0.42, 0.4)
@@ -80,7 +80,7 @@ local function frame(batch: Batch, half: number, scale: number)
 		G.Cover(batch, patch, {
 			Scale = scale, Density = 0.75, Height = 0.55,
 			Panels = Stock.Dark, Blocks = MIXED,
-			Lamps = { "LampAmber", "LampWhite" }, LampChance = 0.6,
+			Lamps = { "LampAmber", "LampWhite" }, LampChance = 0.3,
 		})
 	end
 	for corner = 0, 1 do
@@ -105,7 +105,7 @@ local function shielded(batch: Batch, radius: number, scale: number)
 	core.Step = 1
 	G.Cover(batch, core, {
 		Scale = scale * 1.2, Density = 0.5, Height = 0.3, Panels = { "Black", "Metal", "Black" }, Blocks = { "Metal", "Black", "Aluminium" },
-		LampChance = 0.5, Lamps = { "LampAmber", "LampWhite" },
+		LampChance = 0.25, Lamps = { "LampAmber", "LampWhite" },
 	})
 	local degrees = batch.Random:NextNumber(0, 14)
 	while degrees < 164 do
@@ -170,7 +170,7 @@ function Spine.Hub(): Stock.Item
 		wall.Step = 1
 		G.Cover(batch, wall, {
 			Scale = 4.8, Density = 0.55, Height = 0.32, Panels = Stock.Dark, Blocks = MIXED,
-			Lamps = { "LampAmber", "LampWhite" }, LampChance = 0.8,
+			Lamps = { "LampAmber", "LampWhite" }, LampChance = 0.35,
 		})
 		for band = 0, 1 do
 			Spine.Windows(batch, G.Part(wall, 0, 0, wall.Width, wall.Height, 0.5), wall.Width * (band + 0.1) / 2, wall.Width * (band + 0.8) / 2, batch.Random:NextNumber(4, long - 4), 0.5, 0.5)
@@ -197,9 +197,9 @@ function Spine.Hub(): Stock.Item
 			end
 		end
 		local from, to = radius + 5, Ring.Street - 1
-		S.Truss(batch, "Metal", out(0, from, 0), out(0, to, 0), 4.2, { Radius = 0.3, Bays = 8, Joints = false })
+		S.Truss(batch, "Metal", out(0, from, 0), out(0, to, 0), 4.2, { Radius = 0.42, Bays = 6, Joints = false })
 		for _, z in { -0.7, 0.7 } do
-			S.Pipe(batch, "Aluminium", { out(0, from, z), out(0, to, z) }, 0.22, { Caps = false })
+			S.Pipe(batch, "Aluminium", { out(0, from, z), out(0, to, z) }, 0.3, { Caps = false })
 		end
 		Kit.Piece(batch)
 		S.Box(batch, "Orange", foot * C(0, 0, to - radius - 0.4), v3(6, 6, 0.9), 0.1)
@@ -240,7 +240,7 @@ function Spine.Tank(radius: number, long: number): Stock.Item
 		end
 		-- The cradle.
 		for _, degrees in { 60, 180, 300 } do
-			S.Pipe(batch, "White", { out(degrees, radius * 1.12, -long / 2), out(degrees, radius * 1.12, long / 2) }, 0.14, { Caps = true })
+			S.Pipe(batch, "White", { out(degrees, radius * 1.12, -long / 2), out(degrees, radius * 1.12, long / 2) }, 0.24, { Caps = true })
 		end
 	end, { Detail = 0.5, Seed = 5 })
 end
@@ -269,20 +269,21 @@ function Spine.Wing(width: number, height: number): Stock.Item
 	end, { Detail = 0.25, Seed = 9 })
 end
 
--- A mast on three legs with a lamp on its tip, along +Y.
+-- A mast on three legs with a lamp on its tip, along +Y. Shot 14 sees it from 400 m, where a
+-- pixel is a quarter of a metre, so nothing on it is thinner than that, nor on the aerials.
 function Spine.Mast(high: number): Stock.Item
 	return Stock.Make("Mast", function(batch)
 		local waist = high * 0.62
 		for leg = 0, 2 do
 			local angle = leg * math.pi * 2 / 3
 			local foot = v3(math.cos(angle) * high * 0.2, 0, math.sin(angle) * high * 0.2)
-			S.Pipe(batch, "Metal", { foot, v3(0, waist, 0) + foot * 0.1 }, 0.22, { Caps = false })
+			S.Pipe(batch, "Metal", { foot, v3(0, waist, 0) + foot * 0.1 }, 0.3, { Caps = false })
 		end
-		S.Truss(batch, "White", Vector3.zero, v3(0, high * 0.8, 0), 1.3, { Radius = 0.13, Sides = 3, Joints = false })
+		S.Truss(batch, "White", Vector3.zero, v3(0, high * 0.8, 0), 1.8, { Radius = 0.3, Sides = 3, Bays = 14, Joints = false })
 		for step, share in { 0.34, 0.62, 0.8 } do
 			S.Box(batch, "White", C(0, high * share, 0), v3(3.1 - step * 0.6, 0.45, 3.1 - step * 0.6), 0.06)
 		end
-		S.Pipe(batch, "Metal", { v3(0, high * 0.8, 0), v3(0, high, 0) }, 0.09)
+		S.Pipe(batch, "Metal", { v3(0, high * 0.8, 0), v3(0, high, 0) }, 0.2)
 		S.Box(batch, "LampAmber", C(0, high, 0), v3(0.7, 0.7, 0.7), 0.1)
 	end, { Detail = 0.5, Seed = 3 })
 end
@@ -291,18 +292,18 @@ end
 function Spine.Aerial(high: number, seed: number): Stock.Item
 	return Stock.Make("Aerial", function(batch)
 		local random = batch.Random
-		S.Pipe(batch, "Metal", { Vector3.zero, v3(0, high, 0) }, high * 0.012, { Caps = true })
+		S.Pipe(batch, "Metal", { Vector3.zero, v3(0, high, 0) }, math.max(high * 0.012, 0.2), { Caps = true })
 		local y, size = high * 0.04, high * 0.26
 		while y < high * 0.86 do
 			Kit.Piece(batch)
-			S.Box(batch, if random:NextNumber() < 0.5 then "Metal" else "White", C(0, y, 0) * CFrame.Angles(0, random:NextNumber(0, 1), 0), v3(size, high * random:NextNumber(0.015, 0.05), size * random:NextNumber(0.6, 1)), 0.04)
+			S.Box(batch, if random:NextNumber() < 0.5 then "Metal" else "White", C(0, y, 0) * CFrame.Angles(0, random:NextNumber(0, 1), 0), v3(size, math.max(high * random:NextNumber(0.015, 0.05), 0.4), size * random:NextNumber(0.6, 1)), 0.04)
 			y += high * random:NextNumber(0.05, 0.11)
 			size *= 0.84
 		end
 		for _ = 1, 4 do
 			local at = high * random:NextNumber(0.2, 0.7)
 			local reach = high * random:NextNumber(0.06, 0.16)
-			S.Pipe(batch, "Metal", { v3(-reach, at, 0), v3(reach, at, 0) }, high * 0.006)
+			S.Pipe(batch, "Metal", { v3(-reach, at, 0), v3(reach, at, 0) }, 0.18)
 		end
 	end, { Detail = 0.5, Seed = seed })
 end

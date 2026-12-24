@@ -129,12 +129,13 @@ local function dress(batch: Batch, from: number, degrees: number, track: boolean
 			G.Pipes(batch, "Metal", G.Part(tread, 0, 0, wide, high, 0.22), start, start + random:NextNumber(8, wide * 0.55), high / 2 + side * (high / 2 - 0.1), 0.05, 1)
 		end
 	end
-	-- Boxes and vents on the sides, along the inner rim.
+	-- Boxes and vents on the sides, along the inner rim. They are broad and flat: the low sun of
+	-- shot 14 draws a long black shadow behind anything that stands out from the lit rim.
 	for _, side in { -1, 1 } do
-		for _ = 1, 5 do
+		for _ = 1, 4 do
 			local angle = 180 - (from + random:NextNumber(3, degrees - 3))
-			local place = Ring.Frame(0, angle, RADIUS - random:NextNumber(6.4, 9), side * (WIDTH / 2 + 0.05))
-			local size = Vector3.new(random:NextNumber(0.25, 0.7), random:NextNumber(0.8, 2), random:NextNumber(0.8, 3.2))
+			local place = Ring.Frame(0, angle, RADIUS - random:NextNumber(6.4, 9), side * (WIDTH / 2 - 0.05))
+			local size = Vector3.new(random:NextNumber(0.2, 0.34), random:NextNumber(1.2, 2.6), random:NextNumber(1.6, 4.4))
 			Kit.Piece(batch)
 			S.Box(batch, "White", STAND:Inverse() * place, size, 0.06)
 		end
@@ -346,7 +347,7 @@ function Ring.Strands(name: string, from: number, to: number): Stock.Item
 				local share = step / 9 * (if strand == 0 then 1 else 0.55)
 				local point = at(share, radius + math.sin(share * 5 + strand) * 2.6 - share * 2, z + math.sin(share * 7 + strand * 2) * 2.2)
 				if last ~= nil then
-					S.Truss(batch, "Metal", last, point, 1.1, { Radius = 0.07, Bays = 3, Joints = false })
+					S.Truss(batch, "Metal", last, point, 1.3, { Radius = 0.15, Bays = 2, Joints = false })
 				end
 				last = point
 			end
