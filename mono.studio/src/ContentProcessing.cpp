@@ -473,7 +473,7 @@ namespace studio {
 			draw->AddRectFilled({xOf(oldest.StartNanoseconds), from.y}, to, PARTIAL);
 		}
 		for (int quarter = 1; quarter < 4; quarter++) {
-			const float x = std::floor(from.x + (to.x - from.x) * static_cast<float>(quarter) / 4.0f) + 0.5f;
+			const float x = std::floor(from.x + (to.x - from.x) * static_cast<float>(quarter) / 4.0f);
 			draw->AddLine({x, from.y}, {x, to.y}, HAIRLINE);
 		}
 		for (size_t lane = 0; lane < LANES; lane++) {
@@ -506,7 +506,7 @@ namespace studio {
 			const float left = xOf(span.From), right = std::max(xOf(span.To), left + 1.0f);
 			if (pinned)
 				draw->AddRectFilled({left, from.y}, {right, to.y}, (accent & 0x00FFFFFFu) | 0x50000000u);
-			const float middle = std::floor((left + right) * 0.5f) + 0.5f;
+			const float middle = std::floor((left + right) * 0.5f);
 			draw->AddLine({middle, from.y}, {middle, to.y}, accent);
 		}
 		draw->PopClipRect();
