@@ -8,7 +8,8 @@
 --     Space.Step(shotSeconds, view)     -- every heartbeat: the shot's clock and the camera's frame
 --
 -- The planet is a sky, drawn by one render pass over every pixel no wall is in front of, so it
--- looks the same from sets that stand kilometres apart. `Sky.luau` says why and holds the shader.
+-- looks the same from every set, however far apart they stand.
+-- `Sky.luau` says why and holds the shader.
 --
 -- **What owns what.** This library sets the sun and the ambient light of `Lighting`, and adds one
 -- `SkyboxCompute` and one `RenderPass` to it. Do not add a second sky or stars to the world.
@@ -28,8 +29,6 @@ export type Options = {
 	Turn: number?,
 	-- Towards the sun, in the world, in place of the look's own.
 	Sun: Vector3?,
-	-- Kilometres a second the ground passes. The real 7.7 is the default.
-	Speed: number?,
 }
 export type Look = {
 	Index: number,
@@ -94,9 +93,10 @@ local Space = { Looks = LOOKS }
 
 local pass: RenderPass? = nil
 local sky: SkyboxCompute? = nil
--- The planet's frame in the world, and what the present shot asked for.
+-- The planet's frame in the world.
 local planet = CFrame.identity
-local speed = 7.7
+-- Kilometres a second the ground passes under a station this high.
+local SPEED = 7.7
 
 -- The shortest arc between two directions, as a rotation.
 local function Between(from: Vector3, to: Vector3): CFrame
@@ -153,7 +153,6 @@ function Space.Set(name: LookName, options: Options?)
 	local asked: Options = options or {}
 	local turned = CFrame.Angles(0, math.rad(asked.Turn or 0), 0)
 	planet = turned * Between(-Vector3.yAxis, look.Down)
-	speed = asked.Speed or 7.7
 	local sun = if asked.Sun ~= nil then asked.Sun.Unit else planet:VectorToWorldSpace(look.Sun)
 
 	-- The engine finds the sun from an hour and a latitude, and dims it by its height.
@@ -162,6 +161,10 @@ function Space.Set(name: LookName, options: Options?)
 		Lighting.GeographicLatitude = math.deg(math.atan2(sun.Z, math.max(sun.Y, 1e-3)))
 		Lighting.Brightness = look.Direct / math.max(sun.Y, 0.02)
 	else
+		-- The engine draws its sun's disc at any brightness, and metal would mirror it. Straight below
+		-- the station is where the fewest faces look. `Sky.luau` takes the disc out of the sky there.
+		Lighting.ClockTime = 0
+		Lighting.GeographicLatitude = 0
 		Lighting.Brightness = 0
 	end
 	local under, every = look.Under, look.Every
@@ -186,7 +189,7 @@ function Space.Step(seconds: number, view: CFrame?)
 	if drawn == nil then
 		return
 	end
-	drawn:SetMaterialParameter("drift", seconds * speed)
+	drawn:SetMaterialParameter("drift", seconds * SPEED)
 	local camera = workspace.CurrentCamera :: Camera?
 	local frame = view or (if camera ~= nil then camera.CFrame else nil)
 	if frame ~= nil then

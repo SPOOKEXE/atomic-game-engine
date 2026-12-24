@@ -363,7 +363,7 @@ function Frost.Settle()
 end
 
 -- A mesh once made is worn by any number of parts.
-export type Piece = { Mesh: EditableMesh, Size: Vector3, Middle: CFrame, Material: Material, Transparency: number, Triangles: number }
+export type Piece = { Mesh: EditableMesh, Size: Vector3, Middle: CFrame, Material: Material, Transparency: number }
 
 local function Finish(sheet: Sheet, name: string, material: Material, transparency: number): Piece
 	local mesh = Instance.new("EditableMesh")
@@ -398,7 +398,6 @@ local function Finish(sheet: Sheet, name: string, material: Material, transparen
 		Middle = CFrame.new((sheet.High + sheet.Low) / 2),
 		Material = material,
 		Transparency = transparency,
-		Triangles = sheet.Corners // 3,
 	}
 end
 
