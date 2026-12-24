@@ -83,7 +83,8 @@ namespace engine::render {
 
 		// A script reads and writes the depth of its pixel as 0 at the near plane and 1 at the far one,
 		// for good. The engine's own runs the other way, see `SceneDepth`. No line is added, so an error
-		// still names the author's.
+		// still names the author's. The engine modules a script includes are part of `text`, so none of them
+		// may name the depth of its pixel.
 		//
 		// @return Whether the text writes its depth, which `TurnWrittenDepth` then has to finish.
 		bool KeepAuthorDepth(std::string &text) {

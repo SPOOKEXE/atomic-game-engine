@@ -102,6 +102,8 @@ Bending plants and new water shaders belong to the left column, if they have lan
   that turns what was written. Others compile from the same text as before. A screen interface and the shader of
   `PostProcessShader` have no scene depth, so their draws lie at the near plane to read 0 as they did. Words compiled
   outside the engine (`atomic.material.v1`) cannot be turned; nothing in this repository makes them.
+  The `engine/...` modules a script includes are turned with it, so none of them may name the depth of its pixel. The
+  test "no engine module a script includes names the depth of its pixel" holds that.
 
 ## D24 and D16
 

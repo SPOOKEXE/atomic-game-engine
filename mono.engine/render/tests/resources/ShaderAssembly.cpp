@@ -14,11 +14,14 @@
 #include <engine/scene/materials/MaterialLayers.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <filesystem>
 #include <map>
+#include <regex>
 
 TEST_SUITE_ID("engine.render.shaderassembly")
 
@@ -264,6 +267,28 @@ TEST_CASE("a script's own depth runs from the near plane to the far one", "[rend
 	REQUIRE(failed.Failed);
 	INFO(failed.Error);
 	CHECK(failed.Error.find("mine:5:") != std::string::npos);
+}
+
+// The text of an included engine module is turned with the script around it. One that read or wrote
+// its pixel's depth the engine's own way would come out wrong, so none may.
+TEST_CASE("no engine module a script includes names the depth of its pixel", "[render][shader]") {
+	const std::regex depth(R"(\bgl_FragDepth\b|\bgl_FragCoord\b(?!\.(x|y|xy)\b))");
+	for (const char *named : {"gl_FragCoord.z", "gl_FragCoord.xyz", "gl_FragCoord;", "gl_FragDepth = 1.0;"})
+		CHECK(std::regex_search(named, depth));
+	size_t modules = 0;
+	for (const auto &file : std::filesystem::directory_iterator(
+			 engine::testing::SourceRoot() / "mono.engine/resources/shaders"
+		 )) {
+		const std::string stem = file.path().stem().string();
+		if (!stem.starts_with("engine-")) continue;
+		const auto text = EngineShaderModule("engine/" + stem.substr(7));
+		if (!text) continue;
+		++modules;
+		std::match_results<std::string_view::const_iterator> found;
+		INFO(stem);
+		CHECK_FALSE(std::regex_search(text->begin(), text->end(), found, depth));
+	}
+	CHECK(modules >= 9);
 }
 
 TEST_CASE("includes resolve world modules once and name the author's file and line", "[render][shader]") {
