@@ -76,6 +76,40 @@ local function beam(batch: Batch, surface: string, from: Vector3, to: Vector3, w
 	end
 end
 
+-- A console: a deep body with a raised rim all round and a dark floor in it, so what stands on the
+-- floor lies in the metal and not on it. Answers the floor, which begins `RIM` inside the patch.
+local RIM = 0.026
+local function console(batch: Batch, patch: Kit.Patch, deep: number): Kit.Patch
+	local w, h = patch.Width, patch.Height
+	Kit.Piece(batch)
+	S.Box(batch, "Metal", patch.At(w / 2, h / 2, -deep / 2), v3(w, h, deep), 0.02)
+	for _, bar in { { 0, 0, w, RIM }, { 0, h - RIM, w, h }, { 0, RIM, RIM, h - RIM }, { w - RIM, RIM, w, h - RIM } } do
+		Kit.Piece(batch)
+		S.Plate(batch, "Metal", patch, bar[1], bar[2], bar[3], bar[4], 0.024, 0.007)
+	end
+	S.Plate(batch, "Rubber", patch, RIM, RIM, w - RIM, h - RIM, 0.004, 0.001)
+	for _, x in { RIM / 2, w - RIM / 2 } do
+		for _, y in { RIM / 2, h - RIM / 2 } do
+			S.Screw(batch, BOLT, patch.At(x, y, 0.024), 0.0075)
+		end
+	end
+	return G.Part(patch, RIM, RIM, w - RIM, h - RIM, 0.004)
+end
+
+-- Large lit keys side by side in a frame of their own: what the eye finds first on a console.
+local function bank(batch: Batch, patch: Kit.Patch, u: number, v: number, lit: { boolean }, light: string)
+	local wide, high, gap = 0.05, 0.044, 0.008
+	local w = #lit * (wide + gap) + gap
+	Kit.Piece(batch)
+	S.Plate(batch, "Metal", patch, u, v, u + w, v + high + gap * 2, 0.012, 0.004)
+	local top = G.Part(patch, u, v, u + w, v + high + gap * 2, 0.012)
+	for key, on in lit do
+		local x = gap + (key - 1) * (wide + gap)
+		S.Plate(batch, "Black", top, x, gap, x + wide, gap + high, 0.003, 0.001)
+		S.Plate(batch, if on then light else "Metal", top, x + 0.005, gap + 0.005, x + wide - 0.005, gap + high - 0.005, 0.009, 0.003)
+	end
+end
+
 -- A row of square keys, some lit from behind, each with its own mark.
 local function keys(batch: Batch, patch: Kit.Patch, u: number, v: number, count: number, size: number, lit: { boolean }, light: string)
 	for key = 0, count - 1 do
@@ -146,13 +180,32 @@ local function cabin(batch: Batch)
 		-- The side console, tilted to the pilot.
 		local slope = face(v3(side * 0.74, 0.08, -0.72), v3(-side * 0.42, 0.72, 0.62), v3(0, 1, -0.6), 0.5, 0.3)
 		Kit.Piece(batch)
-		S.Box(batch, "Metal", slope.At(0.25, 0.15, -0.09), v3(0.54, 0.34, 0.18), 0.015)
-		S.Panel(batch, "Metal", slope.At(0.25, 0.15, 0), 0.5, 0.3, { Depth = 0.012, Screws = 0.24, ScrewSize = 0.008, Rim = 0.016, RimSurface = "Aluminium" })
-		local top = G.Part(slope, 0, 0, 0.5, 0.3, 0.012)
-		keys(batch, top, 0.075, 0.2, 7, 0.036, { true, true, false, true, side > 0, false, true }, "LampAmber")
-		keys(batch, top, 0.075, 0.12, 5, 0.044, { false, false, random:NextNumber() < 0.5, false, true }, "LampAmber")
-		toggles(batch, top, 0.08, 0.055, 7)
-		M.Text(batch, top, 0.4, 0.055, if side < 0 then "PUMPS" else "VALVES", { Height = 0.02, Ink = "InkYellow" })
+		local top = console(batch, slope, 0.2)
+		bank(batch, top, 0.02, 0.155, { true, true, side > 0 }, "LampAmber")
+		dial(batch, top, 0.265, 0.19, 0.028)
+		G.Vent(batch, "Metal", G.Part(top, 0.32, 0.145, 0.43, 0.235), 0.01)
+		keys(batch, top, 0.03, 0.085, 6, 0.034, { false, true, false, false, side < 0, false }, "LampAmber")
+		toggles(batch, top, 0.33, 0.1, 3)
+		M.Text(batch, top, 0.1, 0.035, if side < 0 then "PUMPS" else "VALVES", { Height = 0.02, Ink = "InkYellow" })
+		M.Text(batch, top, 0.35, 0.035, if side < 0 then "BUS A" else "BUS B", { Height = 0.014, Ink = "InkWhite" })
+		-- The block it stands on, down to the floor, and the thick sill that ties it to the frame.
+		Kit.Piece(batch)
+		S.Box(batch, "Metal", C(side * 0.88, -0.33, -0.76), v3(0.6, 0.58, 0.5), 0.03)
+		S.Box(batch, "Black", C(side * 0.575, -0.33, -0.76), v3(0.02, 0.4, 0.38), 0.008)
+		local ledge = CFrame.lookAt(v3(side * 1.1, 0.29, -0.5), v3(side * 1.0, 0.29, -1.5))
+		Kit.Piece(batch)
+		S.Box(batch, "Metal", ledge, v3(0.24, 0.17, 1.6), 0.028)
+		for piece = 0, 3 do
+			-- Covers with gaps between them, and a clamp over every other gap.
+			local at = ledge * C(0, 0.085, 0.58 - piece * 0.385)
+			Kit.Piece(batch)
+			S.Box(batch, "Metal", at, v3(0.2, 0.024, 0.36), 0.009)
+			S.Box(batch, "Metal", at * C(-side * 0.123, -0.08, 0), v3(0.018, 0.11, 0.33), 0.007)
+			if piece % 2 == 0 then
+				S.Box(batch, BOLT, at * C(-side * 0.08, 0.004, -0.19), v3(0.075, 0.04, 0.045), 0.008)
+				S.Screw(batch, "Aluminium", at * C(-side * 0.08, 0.024, -0.19) * CFrame.Angles(rad(-90), 0, 0), 0.008)
+			end
+		end
 		-- The armrest shelf beside the seat.
 		Kit.Piece(batch)
 		S.Box(batch, "Metal", C(side * 0.62, -0.08, 0.1), v3(0.3, 0.1, 0.9), 0.02)
@@ -168,7 +221,7 @@ local function cabin(batch: Batch)
 			S.Cylinder(batch, "Rubber", C(foot - v3(0, 0.012 + ring * 0.018, 0)), 0.036 + ring * 0.008, 0.017, { Sides = 24, Bevel = 0.006 })
 		end
 		S.Cylinder(batch, "Aluminium", C(foot - v3(0, 0.125, 0)), 0.1, 0.02, { Sides = 28, Bevel = 0.004 })
-		S.Box(batch, "Black", C(foot - v3(0, 0.29, 0)), v3(0.22, 0.32, 0.26), 0.02)
+		S.Box(batch, "Metal", C(foot - v3(0, 0.29, 0)), v3(0.24, 0.32, 0.28), 0.028)
 	end
 	beam(batch, "Black", v3(-SILL.X, SILL.Y, SILL.Z), SILL, 0.09, 0.08, v3(0, 1, 0.6))
 	beam(batch, "Black", v3(-BROW.X, BROW.Y, BROW.Z), BROW, 0.13, 0.09, v3(0, -0.7, 0.7))
@@ -190,7 +243,7 @@ local function cabin(batch: Batch)
 	for tag = 0, 6 do
 		S.Box(batch, BOLT, C(-0.84 + tag * 0.28, 0.31, -0.945), v3(0.03, 0.05, 0.012), 0.003)
 	end
-	S.Box(batch, "Black", SCREEN * C(0, 0, -0.11), v3(0.66, 0.42, 0.2), 0.02)
+	S.Box(batch, "Metal", SCREEN * C(0, 0, -0.11), v3(0.66, 0.42, 0.2), 0.026)
 	S.Box(batch, "Metal", SCREEN * C(0, 0.225, -0.05), v3(0.64, 0.05, 0.16), 0.01)
 	local bezel = S.FlatPatch(SCREEN * C(0, 0, -0.012), 0.6, 0.37)
 	for _, strip in { { 0, 0, 0.6, 0.035 }, { 0, 0.335, 0.6, 0.37 }, { 0, 0.035, 0.035, 0.335 }, { 0.565, 0.035, 0.6, 0.335 } } do
@@ -210,21 +263,25 @@ local function cabin(batch: Batch)
 	for _, side in { -1, 1 } do
 		local panel = face(v3(side * 0.44, 0.235, -0.87), v3(-side * 0.3, 0.42, 1), Vector3.yAxis, 0.2, 0.36)
 		Kit.Piece(batch)
-		S.Panel(batch, "Metal", panel.At(0.1, 0.18, -0.01), 0.2, 0.36, { Depth = 0.014, Screws = 0.17, ScrewSize = 0.006 })
-		keys(batch, panel, 0.025, 0.29, 2, 0.042, { side < 0, true }, "LampAmber")
-		keys(batch, panel, 0.025, 0.235, 2, 0.042, { false, side > 0 }, "LampAmber")
-		dial(batch, panel, 0.1, 0.15, 0.036)
-		toggles(batch, panel, 0.04, 0.075, 4)
-		M.Text(batch, panel, 0.1, 0.03, if side < 0 then "TRIM" else "RCS", { Height = 0.018, Ink = "InkWhite" })
+		local plate = console(batch, panel, 0.14)
+		bank(batch, plate, 0.012, 0.232, { side < 0, true }, "LampAmber")
+		keys(batch, plate, 0.02, 0.182, 2, 0.036, { false, side > 0 }, "LampAmber")
+		dial(batch, plate, 0.074, 0.12, 0.032)
+		toggles(batch, plate, 0.032, 0.052, 3)
+		M.Text(batch, plate, 0.074, 0.018, if side < 0 then "TRIM" else "RCS", { Height = 0.018, Ink = "InkWhite" })
 		-- The hood wing over it, as wide as the sill.
-		S.Box(batch, "Black", C(side * 0.72, 0.37, -1.02) * CFrame.Angles(0, side * rad(-24), side * rad(-7)), v3(0.72, 0.03, 0.2), 0.008)
+		local wing = C(side * 0.72, 0.37, -1.02) * CFrame.Angles(0, side * rad(-24), side * rad(-7))
+		S.Box(batch, "Metal", wing, v3(0.72, 0.042, 0.2), 0.012)
+		for _, x in { -0.27, 0.06, 0.29 } do
+			S.Box(batch, BOLT, wing * C(x, 0.006, 0.098), v3(0.036, 0.062, 0.024), 0.006)
+		end
 	end
 	-- Under the radar: the row of lettered keys and the trim wheel, then the knee wall.
 	local low = face(v3(0, -0.04, -0.79), v3(0, 0.36, 1), Vector3.yAxis, 0.64, 0.14)
 	Kit.Piece(batch)
-	S.Panel(batch, "Metal", low.At(0.32, 0.07, -0.012), 0.64, 0.14, { Depth = 0.016, Rim = 0.012, RimSurface = "Aluminium", Screws = 0.3, ScrewSize = 0.007 })
-	keys(batch, G.Part(low, 0, 0, 0.64, 0.14, 0.004), 0.035, 0.045, 7, 0.05, { true, false, false, true, false, false, true }, "LampAmber")
-	dial(batch, low, 0.565, 0.07, 0.04)
+	local strip = console(batch, low, 0.12)
+	keys(batch, strip, 0.02, 0.022, 7, 0.046, { true, false, false, true, false, false, true }, "LampAmber")
+	dial(batch, strip, 0.53, 0.044, 0.034)
 	Kit.Piece(batch)
 	S.Box(batch, "Black", C(0, -0.32, -0.95), v3(1.5, 0.5, 0.2), 0.02)
 	-- The nose behind it all, up to the sill.
@@ -443,7 +500,7 @@ end
 export type Goods = { Cabin: Stock.Item, Glass: Stock.Item, Left: Stock.Item, Right: Stock.Item, Radar: Stock.Item }
 
 -- The plates of the desk are painted: bare ones show the black windows and no lamp on them.
-local DESK = { Metal = Color3.new(0.337, 0.325, 0.302), [BOLT] = Stock.Shade(74, 73, 71) }
+local DESK = { Metal = Color3.new(0.115, 0.111, 0.102), Aluminium = Stock.Shade(126, 122, 114), [BOLT] = Stock.Shade(74, 73, 71) }
 -- The walls have one dark grey: pale plates between black ones are a chequer beside the pilot.
 local WALL = { Metal = Stock.Shade(58, 57, 55), Aluminium = Stock.Shade(72, 70, 67) }
 

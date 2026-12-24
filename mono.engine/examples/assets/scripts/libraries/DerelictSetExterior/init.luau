@@ -30,7 +30,7 @@ local rad = math.rad
 
 local RINGS = { 130, -20, -170 }
 -- The torn ends of ring 1, in degrees above the side that looks to +Z.
-local TEAR_HIGH, TEAR_LOW = -31.5, -78
+local TEAR_HIGH, TEAR_LOW = -20, -80
 
 -- Flights of the tug: the frame of its pilot's hips at both ends. A shot has a cabin of its
 -- own, as one that jumped at the cut would be seen half way for a tick.
@@ -52,9 +52,14 @@ local FLIGHTS: { [number]: { From: CFrame, To: CFrame, Clip: string, Title: stri
 -- The platform of shot 3, and its camera in the platform's own space.
 local GANTRY = C(168.6, -6, 159) * CFrame.Angles(0, rad(16), 0)
 
--- Shot 2: where the astronaut hangs, and where the line is tied to the ring.
-local TETHERED = CFrame.lookAt(v3(58.9, 27.3, 104.4), v3(0, 34, 60)) * CFrame.Angles(0, 0, rad(-14))
+-- Shot 2: where the astronaut hangs, before the dark inside of the ring and drifting along with
+-- the camera, and where the line is tied to the ring.
+local FACING = CFrame.lookAt(v3(58.9, 27.3, 104.4), v3(0, 34, 60)).Rotation * CFrame.Angles(0, 0, rad(-14))
+local TETHERED, TETHERED_TO = C(61, 25.4, 118.2) * FACING, C(53.4, 24.4, 116.3) * FACING * CFrame.Angles(rad(3), rad(-7), rad(4))
 local ANCHOR = v3(-7, 20, 62.4)
+
+-- Shot 14: the way to the sun of the look, as long as the edge it draws on the rings is bright.
+local DAWN = v3(-0.35, -0.01, -0.93) * 1.6
 
 type Mover = { Parts: { [BasePart]: CFrame }, At: CFrame, Axis: Vector3, Turn: number, Drift: Vector3 }
 local movers: { Mover } = {}
@@ -69,7 +74,7 @@ local home = CFrame.identity
 
 local function rings(parent: Instance, origin: CFrame)
 	local wear = { Hull = { Material = Plating.Ring(TEAR_HIGH, TEAR_LOW, 4) } }
-	local sectors = Ring.Sectors(wear)
+	local sectors, streets = Ring.Sectors(wear)
 	local hub = Spine.Hub()
 	task.wait()
 	-- Which sector stands where, so that no two alike meet and no ring repeats another.
@@ -79,8 +84,8 @@ local function rings(parent: Instance, origin: CFrame)
 		Stock.Put(hub, parent, middle)
 		for place = 0, 11 do
 			local from = place * 30
-			-- 210 to 270 degrees of the kit hold the tear.
-			if index == 1 and (from == 210 or from == 240) then
+			-- 180 to 270 degrees of the kit hold the tear.
+			if index == 1 and from >= 180 and from < 270 then
 				continue
 			end
 			local kind = tonumber(string.sub(order[index], place + 1, place + 1)) :: number
@@ -90,15 +95,16 @@ local function rings(parent: Instance, origin: CFrame)
 	-- The kit counts its angles the other way round and from the back.
 	local high, low = 180 - TEAR_HIGH, 180 - TEAR_LOW
 	local middle = origin * C(RINGS[1], 0, 0) * Ring.Stand
-	Stock.Put(Ring.Broken("TornHigh", 11, 210, high - 210, 1, wear), parent, middle)
+	Stock.Put(streets[2], parent, middle * CFrame.Angles(0, 0, rad(180)))
+	Stock.Put(Ring.Broken("TornHigh", 11, 180, high - 180, 1, 15, wear), parent, middle)
 	task.wait()
-	Stock.Put(Ring.Broken("TornLow", 12, low, 270 - low, -1, wear), parent, middle)
+	Stock.Put(Ring.Broken("TornLow", 12, low, 270 - low, -1, 0, wear), parent, middle)
 	Stock.Put(Ring.Strands("Strands", high, low), parent, middle)
 	task.wait()
 
-	-- A slab of the ring hangs out of the upper end, turned half about, and swings by a hair.
-	local slab = C(RINGS[1] - 9, 0, 0) * Ring.Stand * CFrame.Angles(0, 0, rad(180 + 46)) * C(67.5, 0, 3) * CFrame.Angles(rad(24), rad(-38), rad(17))
-	table.insert(movers, { Parts = Stock.Put(Ring.Slab(wear), parent, origin * slab), At = slab, Axis = Vector3.xAxis, Turn = 0.008, Drift = v3(-0.03, -0.05, 0.02) })
+	-- A slab of the ring came loose and drifts beside the gap, turned half about.
+	local slab = C(RINGS[1] - 21, 0, 0) * Ring.Stand * CFrame.Angles(0, 0, rad(180 + 40)) * C(69, 0, 3) * CFrame.Angles(rad(24), rad(-38), rad(17))
+	table.insert(movers, { Parts = Stock.Put(Ring.Slab(wear), parent, origin * slab, 0.5), At = slab, Axis = Vector3.xAxis, Turn = 0.008, Drift = v3(-0.03, -0.05, 0.02) })
 
 	-- Scrap that drifts in and round the gap.
 	local random = Random.new(8)
@@ -166,16 +172,19 @@ local function spine(parent: Instance, origin: CFrame)
 	Stock.Put(mains, parent, origin * C(RINGS[3], 0, 0) * CFrame.Angles(rad(25), 0, 0))
 	task.wait()
 
+	-- Tanks in clusters: metres along the station, degrees above the side that looks to +Z, metres
+	-- from the axis, size. Each stands on its own saddles, close enough for those to reach the hull.
 	local tank = Spine.Tank(4.2, 27)
 	local big, small = 1, 0.64
-	local along = Ring.Stand
 	for _, place in {
-		{ big, v3(98, 17, 7) }, { big, v3(98, 17.5, -2.4) }, { big, v3(74, 9.5, 14.5) }, { big, v3(62, 21, 1) },
-		{ small, v3(62, -17, 9) }, { small, v3(28, -14, 12) }, { small, v3(-48, 13, 9) }, { small, v3(-48, 15.5, 2.5) },
-		{ big, v3(-74, -15, 8) }, { small, v3(-120, 14, 6) }, { small, v3(-122, -13, 10) }, { small, v3(-200, 13, 7) }, { small, v3(-228, -9, 9) },
-		{ small, v3(150, 20.5, 6) }, { small, v3(150, 22, -0.5) }, { small, v3(151, 17, 12) }, { small, v3(150, -17, 11) }, { small, v3(152, -20, 5) },
-	} :: { { any } } do
-		Stock.Put(tank, parent, origin * C(place[2] :: Vector3) * along, place[1])
+		{ 99, 98, 17, big }, { 99, 65, 17, big }, { 99, 32, 17, big }, { 64, 86, 17, big }, { 64, 53, 17, big },
+		{ 62, -62, 15, small }, { 28, -49, 15, small }, { -48, 55, 15, small }, { -48, 80, 15, small },
+		{ -74, -62, 17, big }, { -120, 67, 15, small }, { -122, -52, 15, small }, { -200, 62, 13.6, small }, { -228, -45, 12.6, small },
+		{ 150, 74, 20.6, small }, { 150, 92, 20.6, small }, { 151, 55, 20.6, small }, { 150, -57, 20, small }, { 152, -76, 20.4, small },
+	} do
+		local out = Ring.Out(place[2])
+		local at = v3(place[1], 0, 0) + out * place[3]
+		Stock.Put(tank, parent, origin * CFrame.fromMatrix(at, out:Cross(Vector3.xAxis), out, Vector3.xAxis), place[4])
 	end
 	local wide, tall = Spine.Wing(36, 26), Spine.Wing(26, 18)
 	for _, wing in {
@@ -211,15 +220,22 @@ local function fleet(parent: Instance, origin: CFrame)
 			S.Ring(batch, "White", C(0, 0, z), 60, 18, 12, {})
 			for arm = 0, 3 do
 				local way = v3(math.cos(arm * math.pi / 2), math.sin(arm * math.pi / 2), 0)
-				S.Pipe(batch, "Metal", { C(0, 0, z).Position, C(0, 0, z).Position + way * 50 }, 2, { Sides = 4, Caps = false })
+				S.Pipe(batch, "White", { C(0, 0, z).Position, C(0, 0, z).Position + way * 50 }, 3, { Sides = 4, Caps = false })
 			end
 		end
-		S.Cylinder(batch, "White", C(0, 0, 0) * lying, 9, 260, { Sides = 12 })
-		S.Cylinder(batch, "White", C(0, 0, 130) * lying, 17, 60, { Sides = 14 })
-		S.Cylinder(batch, "Metal", C(0, 0, -150) * lying, 5, 90, { Sides = 8 })
+		S.Cylinder(batch, "White", lying, 13, 260, { Sides = 12 })
+		S.Cylinder(batch, "White", C(0, 0, 130) * lying, 20, 60, { Sides = 14 })
+		S.Cylinder(batch, "White", C(0, 0, -150) * lying, 7, 90, { Sides = 8 })
 		S.Box(batch, "White", C(0, 40, 90), v3(4, 60, 44), 1)
 		for step = -5, 5 do
-			S.Box(batch, "Metal", C(0, 0, step * 22), v3(26, 14, 8), 1)
+			S.Box(batch, "Metal", C(0, 0, step * 22), v3(30, 14, 8), 1)
+		end
+		-- From the breach a ring is fifteen pixels high at night. Without lit decks all along the body
+		-- the rings stand there alone, as two noughts.
+		for side = 0, 3 do
+			local turned = CFrame.Angles(0, 0, side * math.pi / 2 + rad(45))
+			S.Box(batch, "LampWhite", turned * C(13.2, 0, 6), v3(1, 3, 226), 0.2)
+			S.Box(batch, "LampAmber", turned * C(20.2, 0, 130), v3(1, 4, 50), 0.2)
 		end
 	end, { Detail = 0.25, Seed = 90 })
 	Stock.Put(ship, parent, origin * C(-2550, 900, -2250) * CFrame.Angles(0, rad(74), rad(4)))
@@ -238,11 +254,11 @@ local function lamps(parent: Instance, origin: CFrame)
 		table.insert(portLamps, { Light = lamp, Only = if towards ~= nil then 5 else nil })
 	end
 	local amber, white = Color3.fromRGB(255, 160, 66), Color3.fromRGB(255, 232, 204)
-	light(v3(-4.8, 4.6, -4), white, 9, 16)
+	light(v3(-4.8, 4.6, -4), white, 7, 14)
 	light(v3(5.2, 4.6, -10), amber, 22, 30, v3(0, 0.5, 6))
-	light(v3(-5, -3.5, -17), amber, 10, 17)
-	light(v3(4.4, 4.4, -24), white, 8, 16)
-	light(v3(0, 0.6, -34), amber, 12, 18)
+	light(v3(-4.4, -3.5, -17), amber, 16, 17)
+	light(v3(4, 3.6, -25), amber, 14, 15)
+	light(v3(0, 0.6, -35), amber, 30, 17)
 	light(v3(8, 11, 3), amber, 5, 9)
 	light(v3(-11.5, 2, 1.5), amber, 5, 9)
 end
@@ -262,7 +278,7 @@ local function build(parent: Instance, origin: CFrame)
 	local made = os.clock()
 	Stock.Finish()
 	gantry = Gantry.Build(parent, origin * GANTRY, rig)
-	tether = Gantry.Tubes("Tether", parent, 60, 0.02, Color3.fromRGB(210, 196, 168))
+	tether = Gantry.Tubes("Tether", parent, 84, 0.03, Stock.Shade(214, 202, 178))
 	for shot, flight in FLIGHTS do
 		cabins[shot] = Tug.Build(parent, stock, flight.Title)
 	end
@@ -303,6 +319,7 @@ local function dress(shot: number)
 	for _, part in tether do
 		part.Visible = shot == 2
 	end
+	Plating.Dawn(if shot == 14 then DAWN else Vector3.zero)
 end
 
 local function step(shot: number, seconds: number)
@@ -323,20 +340,22 @@ local function step(shot: number, seconds: number)
 	end
 end
 
--- The line of shot 2 runs from the belt to a rail of the ring and hangs in slow bows.
+-- The line of shot 2 runs from the belt to a rail of the ring. Nothing pulls on it, so it lies in
+-- wide slow bows, tighter ones near the belt.
 local function follow(shot: number, seconds: number, figure: Types.Figure)
 	if shot ~= 2 then
 		return
 	end
 	local belt = home:PointToObjectSpace((figure :: any):At("Tether").Position)
 	local points: { Vector3 } = {}
-	for index = 0, 8 do
-		local t = index / 8
-		local slack = math.sin(t * math.pi)
+	for index = 0, 16 do
+		-- Closer together near the belt, where the lens sees each bend.
+		local t = (index / 16) ^ 1.5
+		local slack = math.sin(t * math.pi) ^ 0.7
 		table.insert(points, belt:Lerp(ANCHOR, t) + v3(
-			math.sin(t * 7 + seconds * 0.4) * 0.8,
-			-1.9 + math.sin(t * 5 + 1 + seconds * 0.5) * 0.7,
-			math.cos(t * 6 + seconds * 0.3) * 0.9
+			math.sin(t * 9 + seconds * 0.22) * 3.4,
+			-5.5 * slack + math.sin(t * 11 + 1 + seconds * 0.3) * 2.2,
+			math.cos(t * 7 + seconds * 0.18) * 3
 		) * slack)
 	end
 	Gantry.Lay(tether, points, home)
@@ -372,7 +391,7 @@ local Exterior: Types.SetModule = {
 		{
 			Id = 2, Seconds = 5, Look = "OrbitDay",
 			Keys = drift(v3(68, 26, 134), v3(61, 25, 133), v3(4, -8, 0), v3(1, -8, 0), 46, -9, -10),
-			Cues = { { At = 0, Clip = "Tether", From = TETHERED, To = TETHERED * C(0.5, 0.2, -1.2) } },
+			Cues = { { At = 0, Clip = "Tether", From = TETHERED, To = TETHERED_TO } },
 		},
 		{
 			Id = 3, Seconds = 5, Look = "OrbitDay",

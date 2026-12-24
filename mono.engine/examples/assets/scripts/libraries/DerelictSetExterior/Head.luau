@@ -96,6 +96,50 @@ local function strip(batch: Batch, x0: number, long: number, from: number, to: n
 	})
 end
 
+-- A quarter of the shaded side: large panels, most of them bare, pipe runs along the hull, and
+-- machines in only a few places. `long` metres of 34 degrees.
+local function belly(batch: Batch, long: number)
+	local random = batch.Random
+	local ground, along = round(RADIUS, 0, long, 0, 34), side(RADIUS, 0, long, 0, 34)
+	local across = { 0, 0.3, 0.42, 0.72, 1 }
+	for lane = 1, 4 do
+		local u0, u1 = ground.Width * across[lane], ground.Width * across[lane + 1]
+		-- The narrow lane is the trench of the pipes.
+		if lane == 2 then
+			S.Plate(batch, "Black", ground, u0, 0, u1, long, 0.04, 0.02)
+			local middle = along.Height * (across[2] + across[3]) / 2
+			G.Pipes(batch, "Metal", along, 0.2, long - 0.2, middle, 0.2, 3)
+			G.Pipes(batch, "Aluminium", along, 0.2, long - 0.2, middle + 0.95, 0.12, 1)
+			continue
+		end
+		local v = 0
+		while v < long - 0.5 do
+			local high = random:NextNumber(4.5, 9)
+			if long - v - high < 3 then
+				high = long - v
+			end
+			local rise = random:NextNumber(0.16, 0.34)
+			local surface = ({ "Metal", "Metal", "Metal", "Aluminium", "White", "Metal" })[random:NextInteger(1, 6)]
+			Kit.Piece(batch)
+			S.Plate(batch, surface, ground, u0 + 0.09, v + 0.09, u1 - 0.09, v + high - 0.09, rise, 0.08)
+			local top = G.Part(ground, u0 + 0.5, v + 0.5, u1 - 0.5, v + high - 0.5, rise)
+			local kind = random:NextNumber()
+			if kind < 0.28 then
+				G.Cover(batch, top, {
+					Scale = 1.7, Density = 0.55, Height = 0.4, Ground = "", Panels = Stock.Dark, Blocks = Stock.Blocks,
+					Pipes = { "Metal", "Aluminium" }, Lamps = { "LampAmber" }, LampChance = 0.15,
+				})
+			elseif kind < 0.55 then
+				-- One hatch or one vent on it, off its middle.
+				local w, t = top.Width * random:NextNumber(0.3, 0.5), top.Height * random:NextNumber(0.2, 0.4)
+				local x, y = random:NextNumber(0, top.Width - w), random:NextNumber(0, top.Height - t)
+				S.Plate(batch, if random:NextNumber() < 0.5 then "Black" else "Aluminium", top, x, y, x + w, y + t, 0.2, 0.06)
+			end
+			v += high
+		end
+	end
+end
+
 local function neck(batch: Batch)
 	-- A dome of long ribs that widens from the hub to the head.
 	local outline = {}
@@ -201,7 +245,7 @@ local function rows(batch: Batch)
 			S.Plate(batch, if random:NextNumber() < 0.12 then "Orange" else "Metal", channel, u, 0.3, u + 0.35, channel.Height - 0.3, 0.8, 0.05)
 			u += random:NextNumber(4, 9)
 		end
-		strip(batch, span[1], span[2], -27, -15, 3.4, 0.7)
+		strip(batch, span[1], span[2], -27, -15, 4.6, 0.38)
 	end
 	-- The name band. Its lettering is ours: KR-209 HALCYON.
 	local band, ground = side(RADIUS, past, 72, 2, 34), round(RADIUS, past, 72, 2, 34)
@@ -357,22 +401,34 @@ local function port(batch: Batch)
 	-- The tunnel. A dark tube, ribs, long rails and pipes between them, lamps on the ribs.
 	local tube = S.Inward({ { X = MOUTH + 1.6, Y = -Head.Deep, NX = 1, NY = 0, Edge = 0 }, { X = MOUTH + 1.6, Y = 0, NX = 1, NY = 0, Edge = 0 } })
 	S.Lathe(batch, "Black", out, tube, 48)
+	-- The ribs step inwards from the mouth to the lock, so each is seen past the one before it. Cold
+	-- lamps burn near the mouth and warm ones deep inside.
+	local function throat(z: number): number
+		return MOUTH + 0.35 + z / Head.Deep * 1.7
+	end
 	for rib = 0, 12 do
 		local z = -1.6 - rib * 2.9
-		local thin = if rib % 3 == 0 then 0.55 else 0.3
-		local inner = MOUTH + (if rib % 3 == 0 then 0 else 0.45)
+		local broad = rib % 3 == 0
+		local thin = if broad then 0.55 else 0.26
+		local inner = throat(z) - (if broad then 0.35 else 0)
 		Kit.Piece(batch)
-		S.Lathe(batch, if rib % 3 == 0 then "Metal" else "Black", out, S.BevelledOutline({
+		S.Lathe(batch, "Metal", out, S.BevelledOutline({
 			Vector2.new(MOUTH + 1.6, z + thin), Vector2.new(inner, z + thin), Vector2.new(inner, z - thin), Vector2.new(MOUTH + 1.6, z - thin),
-		}, 0.07, false), 56)
+		}, 0.07, false), 48)
 		for lamp = 0, 23 do
-			if random:NextNumber() < 0.52 - rib * 0.015 then
+			if random:NextNumber() < (if broad then 0.6 else 0.3) - rib * 0.012 then
 				local angle = (lamp + 0.5) / 24 * math.pi * 2
 				local way = v3(math.cos(angle), math.sin(angle), 0)
 				local at = mouth * CFrame.fromMatrix(way * (inner - 0.02) + v3(0, 0, z), Vector3.zAxis:Cross(way), Vector3.zAxis, way:Cross(Vector3.zAxis):Cross(Vector3.zAxis))
-				S.Box(batch, if random:NextNumber() < 0.72 then "LampWhite" else "LampAmber", at, v3(random:NextNumber(0.5, 0.95), 0.2, 0.08), 0.02)
+				S.Box(batch, if random:NextNumber() < 0.85 - rib * 0.11 then "LampWhite" else "LampAmber", at, v3(random:NextNumber(0.5, 0.95), 0.2, 0.08), 0.02)
 			end
 		end
+	end
+	-- Lattice beams run in along the ribs and meet at the lock.
+	for beam = 0, 5 do
+		local angle = (beam + 0.35) / 6 * math.pi * 2
+		local way = v3(math.cos(angle), math.sin(angle), 0)
+		S.Truss(batch, if beam % 3 == 1 then "Orange" else "Metal", PORT + way * (throat(-1) - 0.1) + v3(0, 0, -1), PORT + way * (throat(-Head.Deep) - 0.6) + v3(0, 0, -Head.Deep + 1), 0.8, { Radius = 0.07, Sides = 3, Bays = 16, Joints = false })
 	end
 	for line = 0, 33 do
 		local angle = (line + random:NextNumber(-0.3, 0.3)) / 34 * math.pi * 2
@@ -397,13 +453,22 @@ local function port(batch: Batch)
 		local way = v3(math.cos(angle), math.sin(angle), 0)
 		S.Pipe(batch, if strut % 3 == 0 then "Orange" else "Metal", { PORT + way * (MOUTH + 0.8) + v3(0, 0, -24 - strut % 2 * 4), PORT + way * 4.6 + v3(0, 0, -Head.Deep + 1) }, 0.13)
 	end
-	for _ = 1, 9 do
-		local angle = random:NextNumber(0.1, math.pi - 0.1)
-		local z = -random:NextNumber(3, 30)
-		local a = PORT + v3(math.cos(angle), math.sin(angle), 0) * (MOUTH + 0.5) + v3(0, 0, z)
-		local b = a + v3(-math.cos(angle) * random:NextNumber(0.5, 2.6), -random:NextNumber(1.5, 4.5), -random:NextNumber(-2, 3))
-		local c = PORT + v3(math.cos(angle + 0.5), math.sin(angle + 0.5), 0) * (MOUTH + 0.5) + v3(0, 0, z - random:NextNumber(2, 6))
-		S.Cable(batch, if random:NextNumber() < 0.7 then "Rubber" else "Copper", { a, b, c }, random:NextNumber(0.03, 0.08))
+	for cable = 1, 15 do
+		-- Loops that came off the ceiling, the thick ones near the mouth.
+		local angle = random:NextNumber(0.15, math.pi - 0.15)
+		local z = -1.5 - cable * 1.9
+		local edge = throat(z)
+		local a = PORT + v3(math.cos(angle), math.sin(angle), 0) * edge + v3(0, 0, z)
+		local turn = angle + random:NextNumber(0.35, 0.8) * (if angle > math.pi / 2 then -1 else 1)
+		local c = PORT + v3(math.cos(turn), math.sin(turn), 0) * edge + v3(0, 0, z - random:NextNumber(1, 5))
+		local b = (a + c) / 2 - v3(0, random:NextNumber(1.6, 4.2), 0)
+		local loose = random:NextNumber() < 0.35
+		if loose then
+			-- Torn off at one end: it hangs into the way and curls.
+			c = a + v3(random:NextNumber(-0.8, 0.8), -random:NextNumber(2.5, 4.6), random:NextNumber(-1, 2))
+			b = a:Lerp(c, 0.5) + v3(random:NextNumber(-0.7, 0.7), 0.3, random:NextNumber(-0.6, 0.6))
+		end
+		S.Cable(batch, ({ "Rubber", "Rubber", "Copper", "Orange" })[random:NextInteger(1, 4)], { a, b, c }, random:NextNumber(0.045, 0.1))
 	end
 	-- The end wall: a frame of machines round a lock with an amber ring.
 	local wall = mouth * C(0, 0, -Head.Deep)
@@ -414,6 +479,13 @@ local function port(batch: Batch)
 	})
 	Kit.Piece(batch)
 	S.Box(batch, "Metal", wall * C(0, 0, 0.7), v3(6.4, 6.4, 1.2), 0.3)
+	-- The door stands in a lit frame: it is what the eye goes to at the end of the way in.
+	for _, side in { -1, 1 } do
+		S.Box(batch, "Metal", wall * C(side * 3.75, 0, 1.1), v3(1, 7.6, 1.6), 0.15)
+		S.Box(batch, "Metal", wall * C(0, side * 3.75, 1.1), v3(8.4, 1, 1.6), 0.15)
+		S.Box(batch, "LampAmber", wall * C(side * 3.2, 0, 1.75), v3(0.2, 5.4, 0.12), 0.03)
+		S.Box(batch, "LampAmber", wall * C(0, side * 3.2, 1.75), v3(3.6, 0.2, 0.12), 0.03)
+	end
 	S.Box(batch, "Black", wall * C(0, 0, 1.2), v3(5, 5, 0.8), 0.2)
 	S.Cylinder(batch, "Black", wall * C(0, 0, 1.8) * LYING, 2, 0.6, { Bevel = 0.12 })
 	S.Cylinder(batch, "LampAmber", wall * C(0, 0, 2) * LYING, 1.55, 0.34, { Bevel = 0.05 })
@@ -448,7 +520,7 @@ function Head.Build(parent: Instance, origin: CFrame, wear: Wear)
 	local tiles: { Stock.Item } = {}
 	for kind = 1, 3 do
 		tiles[kind] = Stock.Make("HeadTile" .. kind, function(batch)
-			strip(batch, 0, long, 0, 34, 3.6, 0.5 + kind * 0.06)
+			belly(batch, long)
 		end, { Detail = 0.25, Seed = 70 + kind })
 		task.wait()
 	end
