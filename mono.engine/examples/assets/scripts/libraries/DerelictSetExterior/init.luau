@@ -231,26 +231,11 @@ end
 -- a light with shadows draws all that stands in the film twice.
 local function lamps(parent: Instance, origin: CFrame)
 	local function light(at: Vector3, colour: Color3, brightness: number, range: number, towards: Vector3?)
-		local bulb = Instance.new("Part")
-		bulb.Name = "PortLamp"
-		bulb.Anchored, bulb.CanCollide, bulb.CanQuery, bulb.CanTouch = true, false, false, false
-		bulb.CastShadow, bulb.Visible = false, false
-		bulb.Size = Vector3.one * 0.1
-		bulb.CFrame = origin * C(PORT + at)
-		if towards ~= nil then
-			bulb.CFrame = origin * CFrame.lookAt(PORT + at, PORT + towards)
-			local spot = Instance.new("SpotLight")
-			spot.Face = Enum.NormalId.Front
-			spot.Color, spot.Brightness, spot.Range, spot.Angle, spot.Shadows, spot.Enabled = colour, brightness, range, 90, true, false
-			spot.Parent = bulb
-			table.insert(portLamps, { Light = spot, Only = 5 })
-		else
-			local ball = Instance.new("PointLight")
-			ball.Color, ball.Brightness, ball.Range, ball.Shadows, ball.Enabled = colour, brightness, range, false, false
-			ball.Parent = bulb
-			table.insert(portLamps, { Light = ball })
-		end
-		bulb.Parent = parent
+		local place = PORT + at
+		local lamp = Kit.Lamp(parent, origin * (if towards ~= nil then CFrame.lookAt(place, PORT + towards) else C(place)), colour, brightness, range,
+			{ Name = "PortLamp", Angle = if towards ~= nil then 90 else nil, Shadows = towards ~= nil })
+		lamp.Enabled = false
+		table.insert(portLamps, { Light = lamp, Only = if towards ~= nil then 5 else nil })
 	end
 	local amber, white = Color3.fromRGB(255, 160, 66), Color3.fromRGB(255, 232, 204)
 	light(v3(-4.8, 4.6, -4), white, 9, 16)
