@@ -26,6 +26,8 @@ layout(set = 2, binding = 0) uniform sampler2D environmentImage;
 layout(set = 2, binding = 1) uniform sampler2D shadowImage;
 layout(set = 2, binding = 2) uniform sampler2DArray shoreNow;
 layout(set = 2, binding = 3) uniform sampler2DArray shoreLast;
+layout(set = 2, binding = 4) uniform sampler2D shoreMemory;
+layout(set = 2, binding = 5) uniform sampler2D shoreDrift;
 
 layout(set = 3, binding = 0) uniform View {
 	WaterView Row;
@@ -41,6 +43,14 @@ layout(set = 3, binding = 3) uniform Wakes {
 } wakes;
 
 #include "water-lighting.glsl"
+#include "water-shore-memory.glsl"
+
+// The foam the waves of a shore left at `rest` and the place of its pattern, for `WaterFoam`.
+vec3 WaterLeft(WaterShoreSurface over, vec2 rest) {
+	if (!over.IsShore) return vec3(0.0);
+	vec2 at = WaterShorePlace(body.Row.Shore, rest);
+	return vec3(textureLod(shoreMemory, at, 0.0).r, rest - textureLod(shoreDrift, at, 0.0).rg);
+}
 
 // Light a bed sends back, for want of the bed itself: it only tints what passes.
 const float BED = 0.3;
@@ -119,7 +129,7 @@ void main() {
 		colour += sunlight * SunGlitter(normal, eye, toSun, lit, roughness);
 
 		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, over,
-			lake ? inWater.y : below, sunlight, toSun);
+			WaterLeft(over, inRest), footprint, lake ? inWater.y : below, sunlight, toSun);
 		colour = mix(colour, foam.rgb, foam.a);
 		hidden = mix(hidden, 1.0, foam.a);
 	}

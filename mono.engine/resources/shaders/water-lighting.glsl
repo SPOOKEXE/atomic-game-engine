@@ -10,6 +10,8 @@
 
 #include "engine-noise.glsl"
 #include "fog.glsl"
+#include "rain-common.glsl"
+#include "water-lace.glsl"
 #include "directional-shadow.glsl"
 
 #include "water-shape.glsl"
@@ -226,10 +228,11 @@ float WashedMetres(vec2 flow) {
 // @param channel The place in a river, as `water-surface.vert` hands it over.
 // @param sheet The fall there.
 // @param over The waves there.
+// @param left The foam waves have left there, 0 to 1, and the place of its pattern.
 // @param shoreDepth Metres straight down to the bed.
 vec4 WaterFoam(
 	vec3 world, float share, vec4 flow, vec4 channel, WaterSheet sheet, vec3 waveNormal, WaterShoreSurface over,
-	float shoreDepth, vec3 sunlight, vec3 toSun
+	vec3 left, float footprint, float shoreDepth, vec3 sunlight, vec3 toSun
 ) {
 	float lap = 0.75 + 0.25 * sin(view.Row.Eye.w * 1.1780972 + world.x * 0.35 + world.z * 0.27);
 	float washed = WashedMetres(flow.xz);
@@ -238,12 +241,29 @@ vec4 WaterFoam(
 							smoothstep(0.03, 0.15, washed)
 					  : 0.0;
 	// A shore the waves break on foams where they do, and not all along its edge.
-	if (over.IsShore) shore = WaterBreakerFoam(over);
+	float broken = over.IsShore ? max(WaterBreakerFoam(over), left.x) : 0.0;
+	if (over.IsShore) shore = 0.0;
 	float crest = smoothstep(0.32, 0.7, over.Wave.Crowding) * share;
 	// What was beaten into the water at the foot of a fall floats off and thins out.
 	float cover = max(max(shore * (1.0 - sheet.Share), crest), max(WakeCover(world.xz), channel.w * 0.8));
 	float foam = FoamOver(clamp(cover * body.Row.Absorption.a, 0.0, 1.0), Carried(world.xz, flow.xz, 2.2));
-	vec3 white = body.Row.Foam.rgb * (view.Row.Ambient.rgb + sunlight * max(dot(waveNormal, toSun), 0.0));
+	vec3 facing = waveNormal;
+	float open = 1.0;
+	if (broken > 0.01) {
+		foam = max(foam, WaterLace(left.yz, clamp(broken * body.Row.Absorption.a, 0.0, 1.0), footprint));
+		// A front that tumbles is all lumps, and dark at its foot, under the lip.
+		float tumbles = over.Broken * step(0.0, over.Phase.y);
+		if (tumbles > 0.01 && footprint < 0.6) {
+			vec3 lump = vec3(world.xz * 1.7, view.Row.Eye.w * 0.75 + world.y * 2.0);
+			float here = LookNoise(lump) + 0.5 * LookNoise(lump * 2.3);
+			vec2 beside = vec2(LookNoise(lump + vec3(0.25, 0.0, 0.0)) + 0.5 * LookNoise((lump + vec3(0.25, 0.0, 0.0)) * 2.3),
+				LookNoise(lump + vec3(0.0, 0.25, 0.0)) + 0.5 * LookNoise((lump + vec3(0.0, 0.25, 0.0)) * 2.3));
+			facing.xz -= (beside - here) * 2.2 * tumbles * (1.0 - smoothstep(0.2, 0.6, footprint));
+			facing = normalize(facing);
+		}
+		open = 1.0 - 0.45 * tumbles * (1.0 - smoothstep(-0.9, 0.7, over.Phase.x));
+	}
+	vec3 white = body.Row.Foam.rgb * (view.Row.Ambient.rgb * open + sunlight * max(dot(facing, toSun), 0.0));
 	if (flow.w > 0.0) {
 		// Streaks drawn out along the fall, thin enough between them to see
 		// the water behind, and shaded so the sheet is not one flat white.

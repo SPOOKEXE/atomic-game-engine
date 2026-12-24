@@ -2,6 +2,7 @@
 // against and the open sea past the box, all in one scene that is made once.
 
 #include "../RenderFixture.hpp"
+#include "water/WaterGpu.hpp"
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -62,6 +63,21 @@ namespace {
 				}
 		return total / count;
 	}
+
+	// How light a picture is over `patch`, in bytes a channel: a tenth of its pixels are
+	// darker than the first number, and half of them than the second.
+	std::array<double, 2> Light(const test::CapturedImage &image, const Patch &patch) {
+		std::vector<double> pixels;
+		for (auto y = static_cast<uint32_t>(patch.Top * HEIGHT); y < patch.Bottom * HEIGHT; y++)
+			for (auto x = static_cast<uint32_t>(patch.Left * WIDTH); x < patch.Right * WIDTH; x++) {
+				double pixel = 0;
+				for (uint32_t channel = 0; channel < 3; channel++)
+					pixel += std::to_integer<int>(image.Bytes[y * image.RowStrideBytes + x * 4 + channel]);
+				pixels.push_back(pixel / 3.0);
+			}
+		std::ranges::sort(pixels);
+		return {pixels[pixels.size() / 10], pixels[pixels.size() / 2]};
+	}
 }
 
 TEST_CASE("the sea runs up a drawn beach and leaves it dry", "[render][gpu][water][shore][.]") {
@@ -101,7 +117,8 @@ TEST_CASE("the sea runs up a drawn beach and leaves it dry", "[render][gpu][wate
 		rows[index].Source = index + 1;
 		rows[index].Frame = frames[index];
 		rows[index].HalfExtent = sizes[index] * 0.5f;
-		rows[index].Tint = index == 0 ? core::Color3{.75f, .65f, .45f} : core::Color3{.5f, .3f, .3f};
+		// Dark enough for foam to be lighter than it is dry.
+		rows[index].Tint = index == 0 ? core::Color3{.3f, .26f, .18f} : core::Color3{.5f, .3f, .3f};
 	}
 	const ecs::Entity sea = store.CreateInstance(scene::WaterBodyClass(), "Sea");
 	REQUIRE(store.SetParent(sea, workspace));
@@ -129,6 +146,7 @@ TEST_CASE("the sea runs up a drawn beach and leaves it dry", "[render][gpu][wate
 	seen.Lighting.Ambient = {.35f, .35f, .35f};
 	seen.Lighting.OutdoorAmbient = seen.Lighting.Ambient;
 	size_t shot = 0;
+	uint32_t dispatches = 0;
 	// Down on the beach: the sea to the left, sand to the right.
 	const core::CFrame above =
 		core::CFrame::LookAt({WATERLINE, 24.0f, 0.0f}, {WATERLINE, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
@@ -136,7 +154,9 @@ TEST_CASE("the sea runs up a drawn beach and leaves it dry", "[render][gpu][wate
 		seen.CameraFrame = eye;
 		seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
 		SyncWater(fixture.Render, store, world);
-		REQUIRE(fixture.Render.Render(std::span(&seen, 1), overlay, nullptr, false).Submitted);
+		const auto drawn = fixture.Render.Render(std::span(&seen, 1), overlay, nullptr, false);
+		REQUIRE(drawn.Submitted);
+		dispatches = drawn.ComputeDispatches;
 		REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device)));
 		fixture.Render.PumpCompute();
 		auto image = test::CaptureSlot(fixture.Render, seen.Slot, WIDTH, HEIGHT);
@@ -181,6 +201,28 @@ TEST_CASE("the sea runs up a drawn beach and leaves it dry", "[render][gpu][wate
 	CHECK(frames_ > 2);
 	CHECK(frames_ < 8);
 	CHECK(Apart(last, draw(above, "still"), {0, 0, 1, 1}) == 0.0);
+	// What the waves left is carried on with the clock and not with the frames.
+	const uint32_t resting = dispatches;
+	systems.Tick(store, TICK);
+	draw(above, "a tick on");
+	CHECK(dispatches == resting + 1);
+
+	// Only where waves reach is worked on: every piece is listed once, theirs first.
+	std::vector<uint32_t> pieces;
+	constexpr uint32_t ACROSS = 440, ALONG = 360;
+	const size_t reached = ShorePiecesOf(std::array{shore.Map.get()}, ACROSS, ALONG, pieces);
+	const auto placeOf = [&](float x, float z) {
+		const auto column = static_cast<uint32_t>((x + 55.0f) * 4.0f) / SHORE_PIECE;
+		const auto row = static_cast<uint32_t>((z + 45.0f) * 4.0f) / SHORE_PIECE;
+		return static_cast<size_t>(std::ranges::find(pieces, row << 16u | column) - pieces.begin());
+	};
+	INFO("pieces that waves reach: " << reached << " of " << pieces.size());
+	CHECK(pieces.size() == ACROSS / SHORE_PIECE * (ALONG / SHORE_PIECE));
+	CHECK(placeOf(WATERLINE, 0.0f) < reached);
+	CHECK(placeOf(40.0f, 0.0f) >= reached);
+	CHECK(placeOf(40.0f, 0.0f) < pieces.size());
+	std::ranges::sort(pieces);
+	CHECK(std::ranges::adjacent_find(pieces) == pieces.end());
 
 	// Six seconds, more than one wave, and the sand without any sea.
 	std::vector<test::CapturedImage> beach;
@@ -214,10 +256,26 @@ TEST_CASE("the sea runs up a drawn beach and leaves it dry", "[render][gpu][wate
 	CHECK(washed[1] > 3.0);
 	CHECK(dry[0] == 0.0);
 	CHECK(dry[1] == 0.0);
+	// The wet sand between the strings of foam is darker than dry sand, and where the foam
+	// is thick it is lighter.
+	const Patch wash = strip(10.8f, 12.2f);
+	const double bare = Light(sand, wash)[1];
+	double wetted = 1e9, foamed = 0.0;
+	for (const test::CapturedImage &image : beach) {
+		wetted = std::min(wetted, Light(image, wash)[0]);
+		foamed = std::max(foamed, Light(image, wash)[1]);
+	}
+	INFO("light of the washed sand: dry " << bare << ", wet " << wetted << ", under foam " << foamed);
+	CHECK(wetted < 0.85 * bare);
+	CHECK(foamed > 1.15 * bare);
 
 	// Past the box the sea is the one there was, to the byte.
 	const core::CFrame outward = core::CFrame::LookAt({-70.0f, 6.0f, 0.0f}, {-200.0f, -8.0f, 0.0f});
+	for (int tick = 0; tick < 2; tick++)
+		systems.Tick(store, TICK);
 	const test::CapturedImage open = draw(outward, "open sea");
+	// Nobody sees the shore from here, so nothing is done for it.
+	CHECK(dispatches <= resting);
 	store.GetMutable<scene::WaterBody>(sea)->ShoreWaves = false;
 	const test::CapturedImage before = draw(outward, "open sea before");
 	CHECK(Apart(open, before, {0, 0, 1, 1}) < 0.02);

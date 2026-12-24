@@ -35,6 +35,8 @@ struct WaterShoreSurface {
 	// zero where it is dry.
 	float Ground;
 	float Film;
+	// How the ground climbs along X and Z.
+	vec2 Slope;
 	// How far the wave is broken, 0 to 1.
 	float Broken;
 	// Metres from the middle of the wave to its crest there.
@@ -269,6 +271,7 @@ WaterShoreSurface WaterShoreWaves(WaterShore shore, vec2 rest, int count, vec4 g
 	velocity.xz = velocity.xz * (amplitude.x * one.x * (1.0 - isLand.x)) + ground.yz * climb * share;
 	result.Wave.Velocity = velocity;
 	result.Ground = ground.x;
+	result.Slope = ground.yz;
 	result.Film = film.x > 0.0 ? film.x * keeps.x : film.x;
 	result.Broken = broken.x;
 	result.Height = amplitude.x;

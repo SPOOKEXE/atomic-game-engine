@@ -30,6 +30,7 @@ WaterShoreSurface WaterWavesOver(vec2 rest, float fade, vec4 grain, float later)
 	open.IsShore = false;
 	open.Ground = -body.Row.Place.w;
 	open.Film = body.Row.Place.w + open.Wave.Offset.y;
+	open.Slope = vec2(0.0);
 	open.Broken = 0.0;
 	open.Height = 0.0;
 	open.Lost = 0.0;

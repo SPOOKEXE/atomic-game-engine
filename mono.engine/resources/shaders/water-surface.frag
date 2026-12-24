@@ -30,6 +30,8 @@ layout(set = 2, binding = 2) uniform sampler2D environmentImage;
 layout(set = 2, binding = 3) uniform sampler2D shadowImage;
 layout(set = 2, binding = 4) uniform sampler2DArray shoreNow;
 layout(set = 2, binding = 5) uniform sampler2DArray shoreLast;
+layout(set = 2, binding = 6) uniform sampler2D shoreMemory;
+layout(set = 2, binding = 7) uniform sampler2D shoreDrift;
 
 layout(set = 3, binding = 0) uniform View {
 	WaterView Row;
@@ -45,6 +47,14 @@ layout(set = 3, binding = 3) uniform Wakes {
 } wakes;
 
 #include "water-lighting.glsl"
+#include "water-shore-memory.glsl"
+
+// The foam the waves of a shore left at `rest` and the place of its pattern, for `WaterFoam`.
+vec3 WaterLeft(WaterShoreSurface over, vec2 rest) {
+	if (!over.IsShore) return vec3(0.0);
+	vec2 at = WaterShorePlace(body.Row.Shore, rest);
+	return vec3(textureLod(shoreMemory, at, 0.0).r, rest - textureLod(shoreDrift, at, 0.0).rg);
+}
 
 // The furthest any solid is taken to be behind the water, in metres.
 const float DEEPEST = 400.0;
@@ -257,7 +267,7 @@ void main() {
 		shown *= mix(smoothstep(0.0, film, shoreDepth), 1.0,
 			max(smoothstep(20.0, 60.0, WaterAway(distance_)), max(sheet.Share, sheet.Bent)));
 		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, over,
-			shoreDepth, sunlight, toSun);
+			WaterLeft(over, inRest), footprint, shoreDepth, sunlight, toSun);
 		colour = mix(colour, foam.rgb, foam.a);
 		pictured *= 1.0 - foam.a;
 		clear *= 1.0 - foam.a;

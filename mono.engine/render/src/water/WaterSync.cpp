@@ -238,9 +238,11 @@ namespace engine::render {
 		for (const WaterShoreImage &shore : Shores)
 			gpu::ReleaseTexture(Device, shore.Rows);
 		if (NoShore != nullptr) gpu::ReleaseTexture(Device, NoShore);
+		if (NoMemory != nullptr) gpu::ReleaseTexture(Device, NoMemory);
 		if (GridIndices != nullptr) gpu::ReleaseBuffer(Device, GridIndices);
 		if (NoRows != nullptr) gpu::ReleaseBuffer(Device, NoRows);
 		if (Simulate != nullptr) SDL_ReleaseGPUComputePipeline(Device, Simulate);
+		if (Remember != nullptr) SDL_ReleaseGPUComputePipeline(Device, Remember);
 	}
 
 	const WaterSet *WaterResources::Find(core::Name owner) const {
@@ -261,6 +263,9 @@ namespace engine::render {
 		for (WaterCells &cells : set.Cells)
 			Release(cells);
 		set.Cells.clear();
+		for (WaterShoreMemory &memory : set.Memories)
+			Release(memory);
+		set.Memories.clear();
 	}
 
 	void WaterResources::Release(WaterCells &cells) {
@@ -700,6 +705,7 @@ namespace engine::render {
 					: step > 0.0 && step <= LONGEST_WATER_STEP ? static_cast<float>(step)
 															   : 0.0f;
 		next.SyncedFrame = state->FrameCounter;
+		next.Memories = std::move(held.Memories);
 		next.SectionRows = held.SectionRows;
 		next.SectionCapacity = held.SectionCapacity;
 		next.SectionsUsed = held.SectionsUsed;
