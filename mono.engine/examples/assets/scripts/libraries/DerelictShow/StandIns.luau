@@ -240,7 +240,7 @@ local function buildPassage(parent: Instance, origin: CFrame)
 	for index = 0, 9 do
 		make.Box("Locker", v(0.45, 2.05, 0.72), CFrame.new(-1.13, 1.1, -5.3 - index * 0.76), GREEN)
 	end
-	make.Lamp("RedLamp", v(-1.05, 2.3, -7.2), Color3.fromRGB(255, 40, 24), 3, 4)
+	make.Lamp("RedLamp", v(-1.05, 2.3, -7.2), Color3.fromRGB(255, 40, 24), 0.7, 1.6)
 	make.Box("End", v(2.7, 2.7, 0.2), CFrame.new(0, 1.3, -34), PALE)
 	make.Tube("Bag", 0.17, v(-0.95, 1.15, -0.5), v(-0.4, 1.02, -0.7), Color3.fromRGB(150, 20, 26))
 end
@@ -257,7 +257,10 @@ local PASSAGE: Types.SetModule = {
 		{
 			Id = 7, Seconds = 3.3, Look = "PassageSun",
 			Keys = drift(v(0.72, 1.35, -3.6), v(0.62, 1.4, -6.2), v(-0.55, 1.25, -7.4), v(-0.25, 1.3, -11.6), 52, -4),
-			Cues = { { At = 0, Clip = "PushOff", From = stand(v(-0.3, 1.05, -5.8), v(0.15, 0, -1)), To = stand(v(0, 1.15, -10.2), v(0.05, 0, -1)) } },
+			Cues = {
+				{ At = 0, Clip = "PushOff", From = stand(v(-0.3, 1.05, -5.6), v(0.15, 0, -1)) },
+				{ At = 0.6, Clip = "PushOff", From = stand(v(-0.3, 1.05, -5.6), v(0.15, 0, -1)), To = stand(v(0, 1.15, -9.8), v(0.05, 0, -1)) },
+			},
 		},
 	},
 }

@@ -118,8 +118,18 @@ function Figure.new(parent: Instance): Types.Figure
 	return (self :: any) :: Types.Figure
 end
 
-function Figure.Play(self: any, clip: string)
-	self:Pose(clip, 0, self.Frame or CFrame.identity)
+function Figure.Play(self: any, clip: string, frame: CFrame?)
+	self:Pose(clip, 0, frame or self.Frame or CFrame.identity)
+end
+
+-- Places on the body, near enough to those of the real one.
+local MARKS: { [string]: CFrame } = {
+	Tether = CFrame.new(0, 0.05, -0.2),
+	Visor = CFrame.new(0, 0.78, -0.17),
+	WristUnit = CFrame.new(-0.15, 0.45, -0.4),
+}
+function Figure.At(self: any, name: string): CFrame
+	return (self.Frame or CFrame.identity) * (MARKS[name] or CFrame.identity)
 end
 
 function Figure.Pose(self: any, clip: string, seconds: number, frame: CFrame)
