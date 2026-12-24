@@ -10,6 +10,7 @@
 #include <engine/render/water/Water.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/water/WaterStep.hpp>
 
@@ -43,7 +44,7 @@ namespace {
 	};
 
 	std::string ShaderText(const char *name) {
-		const auto path = std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/resources/shaders" / name;
+		const auto path = engine::testing::SourceRoot() / "mono.engine/resources/shaders" / name;
 		std::ifstream file(path, std::ios::binary);
 		REQUIRE(file.good());
 		return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};

@@ -16,6 +16,7 @@
 #include <engine/scene/cameras/ViewportRay.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -51,7 +52,7 @@ namespace {
 			std::filesystem::remove_all(Root);
 			std::filesystem::create_directories(Root / "bundled");
 			std::filesystem::copy(
-				std::filesystem::path(STUDIO_EXAMPLE_PLUGINS) / "collection-tags",
+				engine::testing::SourceRoot() / "mono.studio/plugins/collection-tags",
 				Root / "bundled" / "collection-tags",
 				std::filesystem::copy_options::recursive
 			);

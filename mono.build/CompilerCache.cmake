@@ -12,6 +12,8 @@ set(ENV{CCACHE_BASEDIR} "${CMAKE_ARGV4}")
 unset(ENV{CCACHE_HASHDIR})
 set(ENV{CCACHE_NOHASHDIR} "true")
 set(ENV{CCACHE_DEPEND} "true")
+# Hash `<header>.gch.sum`, written below, instead of the bytes of a GCC .gch.
+set(ENV{CCACHE_PCH_EXTSUM} "true")
 
 # Lists can merge arguments containing unmatched brackets or trailing backslashes.
 # Quote each argument in the CMake call itself, preserving its exact boundary.
@@ -28,6 +30,8 @@ append_argument("${CMAKE_ARGV${compilerIndex}}")
 set(previousArgument "")
 set(createsPch FALSE)
 set(output "")
+set(depfile "")
+set(pchRecipe "")
 math(EXPR firstArgument "${compilerIndex} + 1")
 if(CMAKE_ARGC GREATER firstArgument)
 	math(EXPR lastArgument "${CMAKE_ARGC} - 1")
@@ -38,28 +42,94 @@ if(CMAKE_ARGC GREATER firstArgument)
 			set(createsPch TRUE)
 		elseif(previousArgument STREQUAL "-o")
 			set(output "${argument}")
+		elseif(previousArgument STREQUAL "-MF")
+			set(depfile "${argument}")
+		endif()
+		if(NOT previousArgument MATCHES "^-(o|MF|MT)$")
+			string(APPEND pchRecipe "${argument}\n")
 		endif()
 		set(previousArgument "${argument}")
 		append_argument("${argument}")
 	endforeach()
 endif()
 
-# GCC's -include finds the previous .gch while rebuilding that same output.
-# ccache then hashes its own output as an input and rejects every regeneration.
-# Ninja has already selected this compile, so discard only its stale PCH output.
+# Two GCC compiles of one .gch differ in bytes, so ccache could neither share the
+# file nor the objects built from it. The .gch is compiled without the cache and
+# described by a digest that is the same in every checkout. The old pair goes
+# first: GCC's -include would find the previous .gch while rebuilding it, and a
+# digest must never outlive the .gch it describes.
+set(createsGch FALSE)
 if(createsPch AND output MATCHES "\\.gch$")
-	file(REMOVE "${output}")
+	set(createsGch TRUE)
+	file(REMOVE "${output}" "${output}.sum")
+	set(ENV{CCACHE_DISABLE} "true")
+	file(TOUCH "${output}.start")
 endif()
 
-# Superseded entries are deleted as soon as they are superseded. Ninja's graph
-# recompiles exactly the objects whose source or headers changed; each of those
-# gets a new key, and its previous entry can only hit again if the change is
-# undone. `<object>.ccache-key` holds the keys of the object's last compile, so
-# the old ones are removed here rather than waiting for the age-based eviction
-# in CompilerCacheGuard.cmake, which still catches deleted files and presets.
+# Digest the recipe and the content of every header the compiler read. GCC names
+# none of those headers in the dependency file of an object that uses the .gch,
+# so this digest is all that tells ccache about an edit to one. Checkout and
+# build paths are taken out of names and out of CMake's generated cmake_pch.hxx.
+# Without a digest ccache hashes the .gch, which is only slower. So there is none
+# without a dependency file, or when a header is newer than the compile's start:
+# the .gch may hold the old text, and its objects would be stored as the new one's.
+function(relocate variable)
+	string(REPLACE "${CMAKE_BINARY_DIR}/" "<build>/" text "${${variable}}")
+	string(REPLACE "${CMAKE_ARGV4}" "<source>" text "${text}")
+	set(${variable} "${text}" PARENT_SCOPE)
+endfunction()
+function(write_pch_digest)
+	if(NOT depfile OR NOT EXISTS "${depfile}")
+		return()
+	endif()
+	# Make syntax: `target: header header \` with `\ `, `\#` and `$$` escaped.
+	file(READ "${depfile}" text)
+	string(REGEX REPLACE "^[^:]*:" "" text "${text}")
+	string(REPLACE "\\\n" " " text "${text}")
+	string(REPLACE "\\ " "<space>" text "${text}")
+	string(REPLACE "\\#" "#" text "${text}")
+	string(REPLACE "$$" "$" text "${text}")
+	string(REGEX REPLACE "[ \n]+" ";" headers "${text}")
+	set(digest "${pchRecipe}")
+	relocate(digest)
+	foreach(header IN LISTS headers)
+		if(header STREQUAL "")
+			continue()
+		endif()
+		string(REPLACE "<space>" " " header "${header}")
+		get_filename_component(path "${header}" ABSOLUTE BASE_DIR "${CMAKE_BINARY_DIR}")
+		if(NOT EXISTS "${path}")
+			message(FATAL_ERROR "Cannot digest the precompiled header: '${path}' does not exist.")
+		endif()
+		if("${path}" IS_NEWER_THAN "${output}.start")
+			return()
+		endif()
+		string(FIND "${path}" "${CMAKE_BINARY_DIR}/" generated)
+		if(generated EQUAL 0)
+			file(READ "${path}" content)
+			relocate(content)
+			string(SHA256 hash "${content}")
+		else()
+			file(SHA256 "${path}" hash)
+		endif()
+		relocate(path)
+		string(APPEND digest "${path} ${hash}\n")
+	endforeach()
+	string(SHA256 hash "${digest}")
+	file(WRITE "${output}.sum" "${hash}\n")
+endfunction()
+
+# A superseded entry is deleted at once when it is private to this object. Ninja
+# recompiles only what changed, so the previous entry can hit again only if the
+# change is undone, and age-based eviction would carry it for two days.
+# Every checkout reads the same cache, so "private" has to be shown, not assumed:
+# `<object>.ccache-key` names the result this object stored on a miss, and a hit
+# from anywhere refreshes the entry's timestamp. An entry newer than its key file
+# has another reader and is left for CompilerCacheGuard.cmake to age out, as are
+# manifests, which are small and list results of several checkouts.
 # Off when CCACHE_LOGFILE is set already, so a debugging log is left alone.
 set(trackKeys FALSE)
-if(output AND "$ENV{CCACHE_LOGFILE}" STREQUAL "")
+if(output AND NOT createsGch AND "$ENV{CCACHE_LOGFILE}" STREQUAL "")
 	set(trackKeys TRUE)
 	set(logFile "${output}.ccache-log")
 	file(REMOVE "${logFile}")
@@ -74,17 +144,24 @@ if(NOT cacheStatus STREQUAL "0")
 	endif()
 	message(FATAL_ERROR "Compiler cache command failed (${cacheStatus}).")
 endif()
+if(createsGch)
+	write_pch_digest()
+	file(REMOVE "${output}.start")
+endif()
 
 if(trackKeys)
 	unset(ENV{CCACHE_LOGFILE})
-	set(keys "")
+	set(key "")
+	set(missed FALSE)
 	if(EXISTS "${logFile}")
-		file(STRINGS "${logFile}" lines REGEX "\\] (Manifest|Result) key: [0-9a-z]+$")
+		file(STRINGS "${logFile}" lines REGEX "\\] Result( key: [0-9a-z]+|: cache_miss)$")
 		foreach(line IN LISTS lines)
-			string(REGEX MATCH "[0-9a-z]+$" key "${line}")
-			list(APPEND keys "${key}")
+			if(line MATCHES "Result key: ([0-9a-z]+)$")
+				set(key "${CMAKE_MATCH_1}")
+			else()
+				set(missed TRUE)
+			endif()
 		endforeach()
-		list(REMOVE_DUPLICATES keys)
 		file(REMOVE "${logFile}")
 	endif()
 	set(keyFile "${output}.ccache-key")
@@ -92,24 +169,23 @@ if(trackKeys)
 	if(EXISTS "${keyFile}")
 		file(STRINGS "${keyFile}" previous)
 	endif()
-	set(stale "${previous}")
-	if(keys)
-		list(REMOVE_ITEM stale ${keys})
-	endif()
-	if(stale)
+	if(key AND previous AND NOT previous STREQUAL key)
 		execute_process(COMMAND "${CMAKE_ARGV3}" -k cache_dir
 			OUTPUT_VARIABLE cacheDir OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-		if(IS_DIRECTORY "${cacheDir}")
-			foreach(key IN LISTS stale)
-				string(SUBSTRING "${key}" 0 1 first)
-				string(SUBSTRING "${key}" 1 1 second)
-				string(SUBSTRING "${key}" 2 -1 rest)
-				file(REMOVE "${cacheDir}/${first}/${second}/${rest}")
-			endforeach()
-		endif()
+		foreach(stale IN LISTS previous)
+			string(SUBSTRING "${stale}" 0 1 first)
+			string(SUBSTRING "${stale}" 1 1 second)
+			string(SUBSTRING "${stale}" 2 -1 rest)
+			set(entry "${cacheDir}/${first}/${second}/${rest}")
+			# IS_NEWER_THAN is also true for equal times, which keeps the entry.
+			if(EXISTS "${entry}" AND NOT "${entry}" IS_NEWER_THAN "${keyFile}")
+				file(REMOVE "${entry}")
+			endif()
+		endforeach()
+		file(REMOVE "${keyFile}")
 	endif()
-	if(keys)
-		list(JOIN keys "\n" text)
-		file(WRITE "${keyFile}" "${text}\n")
+	# A hit records nothing: the entry belongs to whichever object stored it.
+	if(key AND missed)
+		file(WRITE "${keyFile}" "${key}\n")
 	endif()
 endif()

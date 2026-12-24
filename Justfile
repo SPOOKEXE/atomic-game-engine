@@ -2316,6 +2316,8 @@ cachemiss *args: (build "cachemiss")
 # between every pair of trees, with the flags that keep their ccache keys
 # apart. No arguments compares every configured tree under .cache/build.
 # `--target NAME` narrows the walk; `--causes N` and `--examples N` the report.
+# `--check` lists what repeats inside each tree and fails if anything does,
+# which a build of `all` also runs on its own tree.
 [group('build-check')]
 [doc("Find sources compiled more than once, within or across build trees, without building.")]
 build-overlap *args: (build "buildoverlap")
