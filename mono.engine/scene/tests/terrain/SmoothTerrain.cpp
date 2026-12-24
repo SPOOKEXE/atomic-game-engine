@@ -294,6 +294,90 @@ TEST_CASE("edits build, dig, paint and level, and an undone one leaves nothing",
 	(void)workspace;
 }
 
+TEST_CASE("ground is filled up to a list of heights", "[scene][terrain]") {
+	RegisterSceneClasses();
+	ecs::Store store("terrain-heights");
+	InstallServices(store);
+	store.GetMutable<SmoothTerrain>(TerrainInstanceOf(store))->Smooth = true;
+	// An island 300 metres wide, wider than a brush may be, two metres to a height: a
+	// slope, a cliff between two columns, and bare floor round it.
+	constexpr int32_t SIDE = 151;
+	const auto heightOf = [](double x, double z) {
+		const double away = std::hypot(x, z);
+		if (x > 40.0) return away < 90.0 ? 14.0 : 0.0;
+		return std::max(20.0 - away * 0.2, 0.0);
+	};
+	std::vector<float> heights;
+	for (int32_t row = 0; row < SIDE; ++row)
+		for (int32_t column = 0; column < SIDE; ++column)
+			heights.push_back(float(heightOf(column * 2.0 - 150.0, row * 2.0 - 150.0)));
+	TerrainEdit edit{
+		.Shape = TerrainBrushShape::Heights,
+		.Centre = {0, 0, 0},
+		.Extent = {150, 10, 150},
+		.Heights = heights,
+		.HeightColumns = SIDE,
+	};
+	REQUIRE(EditTerrain(store, edit));
+	const TerrainSnapshot island = TerrainSnapshotOf(store);
+	const auto heightAt = [&](double x, double z) {
+		std::array<double, 3> hit{};
+		return TerrainHit(island, {x, 60, z}, {0, -1, 0}, 200, hit) ? hit[1] + 10.0 : -1.0;
+	};
+	float worst = 0.0f;
+	for (int32_t row = 12; row < SIDE - 12; row += 3)
+		for (int32_t column = 12; column < SIDE - 12; column += 3) {
+			// Between the columns, where the ground runs straight.
+			const double x = column * 2.0 - 149.0, z = row * 2.0 - 149.0, height = heightOf(x, z);
+			// Not at the top, which is a point, nor beside the cliffs.
+			if (height > 1.0 && std::hypot(x, z) > 10.0 && std::abs(x - 41.0) > 2.0 &&
+				std::abs(std::hypot(x, z) - 90.0) > 5.0)
+				worst = std::max(worst, float(std::abs(heightAt(x, z) - height)));
+		}
+	INFO("furthest from its height " << worst << " m");
+	CHECK(worst < 0.05f);
+	// Halfway down the cliff, in the middle between its two columns.
+	CHECK(
+		TerrainDistanceAt(island.Field(), {40.4, 2.0, 60.0}) *
+			TerrainDistanceAt(island.Field(), {41.9, 2.0, 60.0}) <
+		0.0f
+	);
+	// Where a height is zero nothing is added, not even a skin.
+	CHECK(heightAt(-130.0, 100.0) == -1.0);
+	CHECK(heightAt(120.0, 100.0) == -1.0);
+
+	// Two side by side that overlap by some metres have no gap or wall between them.
+	const std::vector<float> flat(4, 9.0f);
+	edit.Heights = flat;
+	edit.HeightColumns = 2;
+	edit.Extent = {20, 10, 20};
+	edit.Centre = {-200, 0, 0};
+	REQUIRE(EditTerrain(store, edit));
+	edit.Centre = {-236, 0, 0};
+	REQUIRE(EditTerrain(store, edit));
+	const TerrainSnapshot joined = TerrainSnapshotOf(store);
+	for (double x = -225.0; x <= -215.0; x += 0.5)
+		for (const double y : {-9.5, -5.0, -1.6})
+			CHECK(TerrainDistanceAt(joined.Field(), {x, y, 0.0}) < 0.0f);
+
+	// They add, take away and paint. The brushes that fall off from a middle have none here.
+	edit.Kind = TerrainEditKind::Smooth;
+	CHECK_FALSE(EditTerrain(store, edit));
+	edit.Kind = TerrainEditKind::Flatten;
+	CHECK_FALSE(EditTerrain(store, edit));
+	edit.Kind = TerrainEditKind::Add;
+
+	// Heights that do not fill the grid, or are none, are refused.
+	std::vector<float> wrong(5, 1.0f);
+	edit.Heights = wrong;
+	CHECK_FALSE(EditTerrain(store, edit));
+	wrong = {1.0f, NAN, 1.0f, 1.0f};
+	edit.Heights = wrong;
+	CHECK_FALSE(EditTerrain(store, edit));
+	edit.Heights = {};
+	CHECK_FALSE(EditTerrain(store, edit));
+}
+
 TEST_CASE("edited ground survives a file and a message, and refuses broken bytes", "[scene][terrain]") {
 	RegisterSceneClasses();
 	ecs::Store store("smooth-terrain-file");

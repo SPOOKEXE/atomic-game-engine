@@ -6287,6 +6287,8 @@ declare extern type Terrain extends Instance with
 	-- without one the ground keeps to the layers' own rules. False when refused.
 	function FillBall(self, centre: Vector3, radius: number, layer: number?, blend: number?): boolean
 	function FillBlock(self, centre: Vector3, size: Vector3, layer: number?, blend: number?): boolean
+	-- `heights` are float32, metres over `corner`, `spacing` apart: `columns` along X, then row after row along Z.
+	function FillHeights(self, corner: Vector3, spacing: number, columns: number, heights: buffer, layer: number?, blend: number?): boolean
 	function DigBall(self, centre: Vector3, radius: number, blend: number?): boolean
 	function DigBlock(self, centre: Vector3, size: Vector3, blend: number?): boolean
 	function SmoothBall(self, centre: Vector3, radius: number, strength: number?): boolean

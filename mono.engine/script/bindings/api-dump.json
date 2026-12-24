@@ -4062,6 +4062,7 @@
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"method","name":"FillBall","parameters":[{"name":"centre","type":"Vector3"},{"name":"radius","type":"number"},{"name":"layer","type":"number?"},{"name":"blend","type":"number?"}],"returns":"boolean"},
 				{"kind":"method","name":"FillBlock","parameters":[{"name":"centre","type":"Vector3"},{"name":"size","type":"Vector3"},{"name":"layer","type":"number?"},{"name":"blend","type":"number?"}],"returns":"boolean"},
+				{"kind":"method","name":"FillHeights","parameters":[{"name":"corner","type":"Vector3"},{"name":"spacing","type":"number"},{"name":"columns","type":"number"},{"name":"heights","type":"buffer"},{"name":"layer","type":"number?"},{"name":"blend","type":"number?"}],"returns":"boolean"},
 				{"kind":"method","name":"FindGround","parameters":[{"name":"origin","type":"Vector3"},{"name":"direction","type":"Vector3"}],"returns":"Vector3?"},
 				{"kind":"method","name":"FlattenBall","parameters":[{"name":"centre","type":"Vector3"},{"name":"radius","type":"number"},{"name":"strength","type":"number?"}],"returns":"boolean"},
 				{"kind":"property","name":"Generator","type":"string","writable":true,"valueType":"Name","storage":"field"},
