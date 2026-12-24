@@ -675,7 +675,9 @@ namespace engine::scene::part_detail {
 		{"SurfaceName",
 		 "Surface the game named itself with PhysicsService:SetSurface; replaces Material, and is empty "
 		 "while Material holds the surface."},
-		{"CollisionGeometry", "Baked hull or mesh the Hull and Mesh collision shapes use."},
+		{"CollisionGeometry",
+		 "Mesh the Hull, Mesh and Compound collision shapes use, placed and stretched as the part draws "
+		 "MeshId; as authored on a part that draws no mesh."},
 		{"CustomPhysicalProperties",
 		 "Use Density, Friction and Elasticity instead of the material's values."},
 		{"Density", "Kilograms per cubic metre, used with CustomPhysicalProperties."},

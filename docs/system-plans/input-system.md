@@ -22,20 +22,16 @@ Not built, by the section that asks for it:
 
 | Section | What is missing | Why |
 |---|---|---|
-| Touch | an authored `TouchLayout` with its editor and previews, `ContextActionService` touch buttons, gestures as controls of an action | The engine's thumbstick and jump button are controls that actions bind, and gestures stay `UserInputService` signals. A layout needs a screen editor of its own |
-| Pen, XR and tracked sources | every adapter | Out of the first scope. `Pose` actions and their validity work from a virtual source |
+| Touch | gestures of one part of the screen, pressure, a control that is neither a button nor a stick | Nothing in the engine asks for a region, a game draws its own wheel and publishes it with `OpenControls`, and `TouchState` carries no pressure |
+| XR and tracked sources | every adapter | Out of the first scope. `Pose` actions and their validity work from a virtual source |
 | Action declaration | `SimulationUse`, `DefaultValue` and `NetworkPolicy` | Every action has both views and rests at zero, and only `CharacterIntent` is sent, so nothing would read them |
-| Processors | screen-density normalization and smoothing | No action in the engine needs either yet |
-| Interactions | slow press | `Hold` and `Release` cover what the engine binds |
-| Accessibility | touch target sizes | They need touch layouts. Sticky modifiers and a time for chords are each player's own settings, and a one-handed scheme is a context of the map, as the guide shows |
-| Device output | rumble and trigger effects | A device says whether it can rumble. Nothing sends an effect |
-| Local multiplayer | a second character on one client, a map's own `Join` action, a pad's player kept across a restart | One `LocalPlayer` for each client is a limit of the engine and not of input. Up to eight local players have their own devices, contexts, profiles and actions, `DeviceActivated` says who wants in, and a pad unplugged during a session comes back to its player |
-| User profile | overrides and calibration for one model of pad | A player's changes hold for every pad they use |
-| Script API and names | translated display names | `DisplayName` is shown as it is written |
-| Studio tools | conflicts as a matrix by scheme, a source diff, playing a saved physical fixture | Conflicts are a list with both sides, the source is one JSON text, and **test** presses a binding |
-| Recording levels | files of an action trace or a physical trace | A recording holds the accepted character intent, and Studio's trace is a ring in memory |
+| Processors | screen-density normalization and smoothing | Fingers are in points already, and a mouse reports counts and not pixels, so there is no density to take out. Smoothing makes every turn late, no action of the engine wants that, and a script that does smooths the value it reads |
+| Device output | triggers that push back, lights | Rumble is built, the trigger motors SDL offers included. The rest needs commands of each maker's own, which SDL does not have in common |
+| Local multiplayer | a second character on one client | One `LocalPlayer` for each client is a limit of the engine and not of input. Up to eight local players have their own devices, contexts, profiles and actions, join by the map's own action, and find their pad again after a restart |
+| Studio tools | a source diff | An exported map is JSON in one fixed order, which any diff tool compares, and undo shows an edit in the panel |
+| Recording levels | files of what the actions said | A saved trace is the physical one, one player's controls by tick, and Studio plays it again. The Monitor shows what the actions make of it. A recording holds the accepted character intent |
 | End-to-end latency | anything after the tick sample | Not measured: when the result reaches the display, the server or a correction. The trace and `just input-bench` give p50, p95, p99 and worst from an event to its tick and to that tick's end |
-| Controller coverage | any check on hardware | No physical controller and no Windows or macOS run was checked. The tests use synthetic SDL events on Linux, and only a person with the devices can check the rest |
+| Controller coverage | any check on hardware | No physical controller, no pen, no touch screen and no Windows or macOS run was checked. The tests use synthetic SDL events on Linux, and only a person with the devices can check the rest |
 
 ## Product goal
 
@@ -458,20 +454,47 @@ generation-checked id, start position, current position, delta, pressure where
 available, phase, surface, and capture owner. The runtime bounds active contacts
 per surface and reports overflow.
 
-The first touch delivery includes an authored `TouchLayout` asset whose virtual
-sticks, buttons, swipe regions, and free look regions bind directly to named
-actions. Safe areas, orientation, screen density, handedness, and UI scale are
-inputs to layout. They do not alter gameplay action names.
+The touch layout is a section of the action map, `touch`, and not an asset of its own:
+a list of named buttons and sticks, each asking for a named action. Layers merge it
+row by row, so a game moves or hides one of the engine's two controls without
+restating the other, and the parser, the codec, live reload and Studio's panel are the
+map's own.
 
-Gesture recognition is engine-owned and deterministic over ordered contact
-samples. The initial set is tap, hold, drag, swipe, pinch, and rotate. Every
-gesture has declared distance and tick thresholds. Platform gesture recognizers
-may be used only as presentation hints, not as authoritative gameplay events.
+How it is built:
 
-`ContextActionService` can create a touch button only after touch layout
-instances, labels, icons, position, and lifecycle exist. Until then the current
-accepted-but-ignored flag remains documented rather than producing an invisible
-button.
+1. **A control** (`TouchControlDefinition`) has a name, a kind (`Button` or `Stick`),
+   an action, a label, an icon and a place: an anchor in the safe area, an offset of
+   its centre from there in points, and a size. A stick may have an area, and then
+   appears under the thumb that lands in it. `large` and `portrait` change any of that
+   for a screen whose short side is over 500 points and for an upright one. An action
+   named by a control gets a binding to it, unless the author wrote one.
+2. **Placing** (`PlaceTouchControl`) is one free function of the rows, the safe area,
+   the whole screen and the player's settings. The game, the editor's preview and the
+   tests call it, so a preview cannot differ from a game. A place moves inward until
+   the control fits, and a target is never smaller than 44 points, whatever is drawn.
+3. **Fingers** (`TouchSurface`) go to the first control they land on and stay with it.
+   A control is there while its action is live. Whatever the interface shows in front
+   of the controls has the finger first. The rest are free, and only those make
+   gestures, so a thumb on the stick and a finger on the camera are not a pinch.
+4. **Gestures** are controls of the touch device: `touch/tap`, `touch/hold`,
+   `touch/swipe/...`, `touch/drag`, `touch/pan`, `touch/pinch`, `touch/rotate`. They are
+   worked out from ordered contacts and simulation ticks, with distances and times that
+   are named constants. `UserInputService`'s gesture signals stay as they are.
+5. **Values** go out as a virtual device, `virtual/TouchControls/Main/<name>`, which is
+   what the default map has always read.
+6. **Drawing** stays a script's: `ControlModule` makes `TouchGui` out of what
+   `GetTouchControls` says, with the instance names it has had. A game that brings its
+   own `TouchGui` has its controls where it drew them.
+7. **`ContextActionService`** makes an `ImageButton` for an action bound with its touch
+   flag, in the first free place around the jump button, up to seven. It is an instance a
+   game restyles, so the interface presses it and not the surface.
+8. **A player's settings** are size, opacity and left-handed mirroring.
+9. **Studio** edits the section on a picture of a device, turned either way, and lists
+   what overlaps, leaves the screen or is too small.
+
+Free look is any finger no control took, through `touch/drag`. A region that hears
+gestures in one part of the screen only is not built: nothing in the engine asks for
+one.
 
 ### Pen
 
@@ -480,8 +503,8 @@ barrel buttons, hover, and device capability flags. Pressure and tilt are
 scalar or vector controls suitable for actions and Studio tools.
 
 Pen events do not synthesize mouse input inside the engine. If a platform also
-sends a compatibility mouse event, the adapter marks the related sequence so a
-consumer can deduplicate it. Studio drawing tools may prefer pen data while a
+sends a compatibility mouse event, the adapter marks it (`PhysicalEvent::FromPen`),
+and it counts as processed while a live action reads the pen. Studio drawing tools may prefer pen data while a
 game continues to use primary pointer actions.
 
 ### XR and tracked-source seam
@@ -741,9 +764,8 @@ that VM and does not silently rewrite project action-map state.
 Extend it in compatible steps:
 
 - accept supported `UserInputType` controls as well as key codes;
-- create real touch buttons once touch layouts exist;
-- expose action title, description, image, and position only when those values
-  have a visible runtime consumer;
+- create a real touch button for an action bound with its touch flag, and let a
+  script set its title, image and position;
 - make keyboard, pointer, and controller processed state agree with named
   context consumption;
 - preserve stable priority and bind order across both script runtimes.

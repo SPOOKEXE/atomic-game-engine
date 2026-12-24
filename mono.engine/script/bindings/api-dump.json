@@ -1906,6 +1906,7 @@
 			"members": [
 				{"kind":"property","name":"AlignToGround","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"AlphaCutoff","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"BendStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"CastShadow","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"ColourVariation","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"CrownShade","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -3650,6 +3651,8 @@
 			"superclass": "Instance",
 			"tags": [],
 			"members": [
+				{"kind":"property","name":"Bend","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"BendStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Biome","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"Clearings","type":"string","writable":true,"valueType":"String","storage":"field"},
 				{"kind":"property","name":"ClimateScale","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -4340,9 +4343,12 @@
 			"name": "BoundActionInfo",
 			"members": [
 				{"kind":"property","name":"createTouchButton","type":"boolean","writable":false},
+				{"kind":"property","name":"description","type":"string?","writable":false},
+				{"kind":"property","name":"image","type":"string?","writable":false},
 				{"kind":"property","name":"inputTypes","type":"{Enum.KeyCode | Enum.UserInputType}","writable":false},
 				{"kind":"property","name":"priorityLevel","type":"number","writable":false},
-				{"kind":"property","name":"stackOrder","type":"number","writable":false}
+				{"kind":"property","name":"stackOrder","type":"number","writable":false},
+				{"kind":"property","name":"title","type":"string?","writable":false}
 			]
 		},
 		{
@@ -4562,6 +4568,11 @@
 				{"kind":"method","name":"BindActionAtPriority","parameters":[{"name":"name","type":"string"},{"name":"handler","type":"(string, Enum.UserInputState, InputObject) -> Enum.ContextActionResult?"},{"name":"createTouchButton","type":"boolean"},{"name":"priority","type":"number"},{"name":"...","type":"Enum.KeyCode | Enum.UserInputType"}],"returns":"()"},
 				{"kind":"method","name":"GetAllBoundActionInfo","parameters":[],"returns":"{ [string]: BoundActionInfo }"},
 				{"kind":"method","name":"GetBoundActionInfo","parameters":[{"name":"name","type":"string"}],"returns":"BoundActionInfo?"},
+				{"kind":"method","name":"GetButton","parameters":[{"name":"name","type":"string"}],"returns":"ImageButton?"},
+				{"kind":"method","name":"SetDescription","parameters":[{"name":"name","type":"string"},{"name":"description","type":"string"}],"returns":"()"},
+				{"kind":"method","name":"SetImage","parameters":[{"name":"name","type":"string"},{"name":"image","type":"string"}],"returns":"()"},
+				{"kind":"method","name":"SetPosition","parameters":[{"name":"name","type":"string"},{"name":"position","type":"UDim2"}],"returns":"()"},
+				{"kind":"method","name":"SetTitle","parameters":[{"name":"name","type":"string"},{"name":"title","type":"string"}],"returns":"()"},
 				{"kind":"method","name":"UnbindAction","parameters":[{"name":"name","type":"string"}],"returns":"()"},
 				{"kind":"method","name":"UnbindAllActions","parameters":[],"returns":"()"}
 			],
@@ -4765,7 +4776,7 @@
 				{"kind":"method","name":"AddLocalPlayer","parameters":[],"returns":"number"},
 				{"kind":"method","name":"AddMap","parameters":[{"name":"map","type":"InputMapDefinition"}],"returns":"()"},
 				{"kind":"method","name":"AssignDevice","parameters":[{"name":"device","type":"number"},{"name":"player","type":"number?"}],"returns":"boolean"},
-				{"kind":"method","name":"BeginRebind","parameters":[{"name":"action","type":"string"},{"name":"options","type":"{ Binding: string?, Devices: {string}?, EscapeCancels: boolean?, Part: (number | string)?, Player: number?, Timeout: number? }?"}],"returns":"()"},
+				{"kind":"method","name":"BeginRebind","parameters":[{"name":"action","type":"string"},{"name":"options","type":"{ Binding: string?, Devices: {string}?, EscapeCancels: boolean?, Model: string?, Part: (number | string)?, Player: number?, Timeout: number? }?"}],"returns":"()"},
 				{"kind":"event","name":"BindingsChanged","type":"InputBindingsSignal","parameters":[]},
 				{"kind":"method","name":"CancelRebind","parameters":[{"name":"player","type":"number?"}],"returns":"boolean"},
 				{"kind":"method","name":"CloseControls","parameters":[{"name":"controls","type":"number"}],"returns":"()"},
@@ -4775,20 +4786,23 @@
 				{"kind":"event","name":"DeviceAssigned","type":"InputDeviceSignal","parameters":[{"name":"device","type":"InputDevice"},{"name":"player","type":"number?"}]},
 				{"kind":"event","name":"DeviceUnassigned","type":"InputDeviceSignal","parameters":[{"name":"device","type":"InputDevice"},{"name":"player","type":"number?"}]},
 				{"kind":"method","name":"EnableContext","parameters":[{"name":"context","type":"string"},{"name":"enabled","type":"boolean"},{"name":"player","type":"number?"}],"returns":"()"},
-				{"kind":"method","name":"GetAccessibility","parameters":[{"name":"player","type":"number?"}],"returns":"InputAccessibility"},
+				{"kind":"method","name":"GetAccessibility","parameters":[{"name":"player","type":"number?"},{"name":"model","type":"string?"}],"returns":"InputAccessibility"},
 				{"kind":"method","name":"GetActionSignal","parameters":[{"name":"action","type":"string"},{"name":"transition","type":"\"Cancelled\" | \"Changed\" | \"Completed\" | \"Performed\" | \"Started\""}],"returns":"InputValueSignal"},
 				{"kind":"method","name":"GetActionState","parameters":[{"name":"action","type":"string"},{"name":"player","type":"number?"}],"returns":"InputActionState"},
 				{"kind":"method","name":"GetActionValue","parameters":[{"name":"action","type":"string"},{"name":"player","type":"number?"}],"returns":"any"},
 				{"kind":"method","name":"GetActions","parameters":[],"returns":"{InputActionInfo}"},
 				{"kind":"method","name":"GetActiveContexts","parameters":[{"name":"player","type":"number?"}],"returns":"{InputActiveContext}"},
 				{"kind":"method","name":"GetBindingDisplay","parameters":[{"name":"action","type":"string"},{"name":"scheme","type":"string?"},{"name":"player","type":"number?"}],"returns":"string?"},
-				{"kind":"method","name":"GetBindings","parameters":[{"name":"action","type":"string"},{"name":"player","type":"number?"}],"returns":"{InputBindingInfo}"},
+				{"kind":"method","name":"GetBindings","parameters":[{"name":"action","type":"string"},{"name":"player","type":"number?"},{"name":"model","type":"string?"}],"returns":"{InputBindingInfo}"},
 				{"kind":"method","name":"GetConflicts","parameters":[{"name":"action","type":"string?"},{"name":"player","type":"number?"}],"returns":"{InputBindingConflict}"},
 				{"kind":"method","name":"GetDevices","parameters":[],"returns":"{InputDevice}"},
 				{"kind":"method","name":"GetLocalPlayers","parameters":[],"returns":"{number}"},
 				{"kind":"method","name":"GetRebind","parameters":[{"name":"player","type":"number?"}],"returns":"InputRebind"},
+				{"kind":"method","name":"GetTouchControls","parameters":[],"returns":"{InputTouchControl}"},
 				{"kind":"method","name":"IsActionActive","parameters":[{"name":"action","type":"string"},{"name":"player","type":"number?"}],"returns":"boolean"},
+				{"kind":"method","name":"IsTouchControl","parameters":[{"name":"input","type":"InputObject"}],"returns":"boolean"},
 				{"kind":"method","name":"OpenControls","parameters":[{"name":"definition","type":"string"},{"name":"instance","type":"string"},{"name":"fields","type":"{ [string]: \"Boolean\" | \"Pose\" | \"Scalar\" | \"Vector2\" | \"Vector3\" }"},{"name":"options","type":"{ Player: number? }?"}],"returns":"number"},
+				{"kind":"method","name":"PlayRumble","parameters":[{"name":"effect","type":"InputRumble"}],"returns":"number?"},
 				{"kind":"method","name":"PopContext","parameters":[{"name":"token","type":"number"}],"returns":"boolean"},
 				{"kind":"method","name":"PushContext","parameters":[{"name":"context","type":"string"},{"name":"options","type":"{ Player: number?, Priority: number? }?"},{"name":"owner","type":"Instance?"}],"returns":"number"},
 				{"kind":"event","name":"RebindChanged","type":"InputRebindSignal","parameters":[{"name":"rebind","type":"InputRebind"},{"name":"player","type":"number"}]},
@@ -4797,11 +4811,13 @@
 				{"kind":"method","name":"RemoveBinding","parameters":[{"name":"action","type":"string"},{"name":"binding","type":"string"}],"returns":"boolean"},
 				{"kind":"method","name":"RemoveContext","parameters":[{"name":"context","type":"string"}],"returns":"boolean"},
 				{"kind":"method","name":"RemoveLocalPlayer","parameters":[{"name":"player","type":"number"}],"returns":"()"},
-				{"kind":"method","name":"ResetBindings","parameters":[{"name":"action","type":"string?"},{"name":"binding","type":"string?"},{"name":"player","type":"number?"}],"returns":"()"},
+				{"kind":"method","name":"ResetBindings","parameters":[{"name":"action","type":"string?"},{"name":"binding","type":"string?"},{"name":"player","type":"number?"},{"name":"model","type":"string?"}],"returns":"()"},
 				{"kind":"method","name":"ResolveRebind","parameters":[{"name":"policy","type":"\"Cancel\" | \"KeepBoth\" | \"Replace\" | \"Swap\""},{"name":"player","type":"number?"}],"returns":"boolean"},
-				{"kind":"method","name":"SetAccessibility","parameters":[{"name":"changed","type":"InputAccessibility & { Player: number? }"}],"returns":"()"},
-				{"kind":"method","name":"SetBinding","parameters":[{"name":"action","type":"string"},{"name":"binding","type":"string"},{"name":"changed","type":"{ Controls: {string}?, Modifiers: {string}?, Player: number? }"}],"returns":"()"},
-				{"kind":"method","name":"SetControl","parameters":[{"name":"controls","type":"number"},{"name":"field","type":"string"},{"name":"value","type":"(CFrame | Vector2 | Vector3 | boolean | number)?"}],"returns":"()"}
+				{"kind":"method","name":"SetAccessibility","parameters":[{"name":"changed","type":"InputAccessibility & { Model: string?, Player: number?, Reset: {string}? }"}],"returns":"()"},
+				{"kind":"method","name":"SetBinding","parameters":[{"name":"action","type":"string"},{"name":"binding","type":"string"},{"name":"changed","type":"{ Controls: {string}?, Model: string?, Modifiers: {string}?, Player: number? }"}],"returns":"()"},
+				{"kind":"method","name":"SetControl","parameters":[{"name":"controls","type":"number"},{"name":"field","type":"string"},{"name":"value","type":"(CFrame | Vector2 | Vector3 | boolean | number)?"}],"returns":"()"},
+				{"kind":"method","name":"SetTouchControls","parameters":[{"name":"changed","type":"{ Enabled: boolean?, FixedSticks: boolean?, Hidden: {string}? }"}],"returns":"()"},
+				{"kind":"method","name":"StopRumble","parameters":[{"name":"token","type":"number?"},{"name":"player","type":"number?"}],"returns":"()"}
 			],
 			"tags": ["Service"]
 		},
@@ -8905,11 +8921,15 @@
 				{"name":"InvertStickY","type":"boolean?"},
 				{"name":"MouseSensitivity","type":"number?"},
 				{"name":"RepeatScale","type":"number?"},
+				{"name":"RumbleStrength","type":"number?"},
 				{"name":"StickDeadzone","type":"number?"},
 				{"name":"StickSensitivity","type":"number?"},
 				{"name":"StickyModifiers","type":"boolean?"},
 				{"name":"SwapSticks","type":"boolean?"},
-				{"name":"Toggles","type":"{string}?"}
+				{"name":"Toggles","type":"{string}?"},
+				{"name":"TouchMirrored","type":"boolean?"},
+				{"name":"TouchOpacity","type":"number?"},
+				{"name":"TouchScale","type":"number?"}
 			]
 		},
 		{
@@ -9033,9 +9053,12 @@
 				{"name":"Buttons","type":"number"},
 				{"name":"Hats","type":"number"},
 				{"name":"Id","type":"number"},
-				{"name":"Kind","type":"\"Gamepad\" | \"Joystick\" | \"Keyboard\" | \"Mouse\" | \"Touch\" | \"Virtual\""},
+				{"name":"Kind","type":"\"Gamepad\" | \"Joystick\" | \"Keyboard\" | \"Mouse\" | \"Pen\" | \"Touch\" | \"Virtual\""},
+				{"name":"Model","type":"string"},
 				{"name":"Name","type":"string"},
-				{"name":"Player","type":"number?"}
+				{"name":"Player","type":"number?"},
+				{"name":"Rumble","type":"boolean"},
+				{"name":"TriggerRumble","type":"boolean"}
 			]
 		},
 		{
@@ -9048,11 +9071,21 @@
 			]
 		},
 		{
+			"name": "InputJoinDefinition",
+			"fields": [
+				{"name":"action","type":"string"},
+				{"name":"firstPadWaits","type":"boolean?"},
+				{"name":"players","type":"number?"}
+			]
+		},
+		{
 			"name": "InputMapDefinition",
 			"fields": [
 				{"name":"actions","type":"{InputActionDefinition}?"},
 				{"name":"contexts","type":"{InputContextDefinition}?"},
+				{"name":"join","type":"InputJoinDefinition?"},
 				{"name":"name","type":"string?"},
+				{"name":"touch","type":"{InputTouchPlacement & { action: string?, hidden: boolean?, icon: string?, label: string?, large: InputTouchPlacement?, name: string, portrait: InputTouchPlacement?, type: (\"Button\" | \"Stick\")? }}?"},
 				{"name":"version","type":"number?"}
 			]
 		},
@@ -9077,9 +9110,52 @@
 				{"name":"Binding","type":"string"},
 				{"name":"Conflicts","type":"{{ Action: string, Binding: string, Control: string }}"},
 				{"name":"Control","type":"string"},
+				{"name":"Model","type":"string"},
 				{"name":"Modifiers","type":"{string}"},
 				{"name":"Part","type":"number"},
 				{"name":"State","type":"\"Cancelled\" | \"Capturing\" | \"Committed\" | \"Conflicted\" | \"None\" | \"TimedOut\""}
+			]
+		},
+		{
+			"name": "InputRumble",
+			"fields": [
+				{"name":"Device","type":"number?"},
+				{"name":"High","type":"number?"},
+				{"name":"LeftTrigger","type":"number?"},
+				{"name":"Low","type":"number?"},
+				{"name":"Player","type":"number?"},
+				{"name":"RightTrigger","type":"number?"},
+				{"name":"Seconds","type":"number"}
+			]
+		},
+		{
+			"name": "InputTouchControl",
+			"fields": [
+				{"name":"Action","type":"string"},
+				{"name":"Floating","type":"boolean"},
+				{"name":"Held","type":"boolean"},
+				{"name":"Icon","type":"string"},
+				{"name":"Label","type":"string"},
+				{"name":"Name","type":"string"},
+				{"name":"Opacity","type":"number"},
+				{"name":"Position","type":"Vector2"},
+				{"name":"Shown","type":"boolean"},
+				{"name":"Size","type":"number"},
+				{"name":"Type","type":"\"Button\" | \"Stick\""},
+				{"name":"Value","type":"Vector2"}
+			]
+		},
+		{
+			"name": "InputTouchControlDefinition",
+			"type": "InputTouchPlacement & { action: string?, hidden: boolean?, icon: string?, label: string?, large: InputTouchPlacement?, name: string, portrait: InputTouchPlacement?, type: (\"Button\" | \"Stick\")? }"
+		},
+		{
+			"name": "InputTouchPlacement",
+			"fields": [
+				{"name":"anchor","type":"{number}?"},
+				{"name":"area","type":"{number}?"},
+				{"name":"offset","type":"{number}?"},
+				{"name":"size","type":"number?"}
 			]
 		},
 		{

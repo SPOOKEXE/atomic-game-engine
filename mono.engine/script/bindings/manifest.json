@@ -2945,6 +2945,7 @@
 			"properties": [
 				{"name": "AlignToGround", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
 				{"name": "AlphaCutoff", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
+				{"name": "BendStrength", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
 				{"name": "CastShadow", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
 				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
 				{"name": "ColourVariation", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
@@ -6615,6 +6616,8 @@
 			"constructible": true,
 			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "vegetation.VegetationClearings", "vegetation.VegetationLayer"],
 			"properties": [
+				{"name": "Bend", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
+				{"name": "BendStrength", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
 				{"name": "Biome", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
 				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
 				{"name": "Clearings", "type": "String", "kind": "field", "bytes": 32, "writable": true, "nullable": false, "reads": ["vegetation.VegetationClearings"], "writes": ["vegetation.VegetationClearings"]},
@@ -6684,6 +6687,7 @@
 			"properties": [
 				{"name": "AlignToGround", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
 				{"name": "AlphaCutoff", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
+				{"name": "BendStrength", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
 				{"name": "CastShadow", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
 				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
 				{"name": "ColourVariation", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},

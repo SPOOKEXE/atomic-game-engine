@@ -26,8 +26,10 @@ namespace studio {
 		using engine::inputactions::PhysicalEventKind;
 		OffPanel.clear();
 		for (const engine::inputactions::PhysicalEvent &event : Translator.Devices().Events()) {
-			if (event.Device.Index != engine::inputactions::MOUSE_DEVICE ||
-				event.Kind == PhysicalEventKind::Release || event.Kind == PhysicalEventKind::Cancel)
+			const bool pointer = event.Device.Index == engine::inputactions::MOUSE_DEVICE ||
+								 event.Device.Index == engine::inputactions::PEN_DEVICE;
+			if (!pointer || event.Kind == PhysicalEventKind::Release ||
+				event.Kind == PhysicalEventKind::Cancel)
 				OffPanel.push_back(event);
 		}
 		return OffPanel;

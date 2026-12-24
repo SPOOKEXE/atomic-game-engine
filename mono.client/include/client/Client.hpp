@@ -31,6 +31,7 @@
 #include <engine/gui/Input.hpp>
 #include <engine/imagegraph/Content.hpp>
 #include <engine/input/Automation.hpp>
+#include <engine/input/Rumble.hpp>
 #include <engine/input/Translate.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/Wire.hpp>
@@ -594,6 +595,9 @@ namespace client {
 		//        `InputState` resource.
 		void WriteInput(engine::ecs::Store &store);
 
+		// Runs the pads' motors as the effects of the played world ask.
+		void DriveRumble();
+
 		// Feeds what the world in front's scripts asked for through `AutomationService`
 		// into `Input`, or cancels it.
 		void DriveScriptInput();
@@ -826,6 +830,7 @@ namespace client {
 		// Programs outside the engine that feed the played world's virtual devices.
 		engine::control::DeviceBridge Devices;
 		//@}
+		engine::input::RumbleOutput Rumble;
 		std::vector<SDL_Gamepad *> Gamepads;
 		std::vector<SDL_Joystick *> Joysticks;
 

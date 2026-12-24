@@ -3,6 +3,7 @@
 #include <engine/control/DeviceBridge.hpp>
 #include <engine/control/Surface.hpp>
 #include <engine/input/Automation.hpp>
+#include <engine/input/Rumble.hpp>
 #include <engine/input/Translate.hpp>
 #include <engine/inputactions/Device.hpp>
 #include <engine/world/World.hpp>
@@ -23,6 +24,7 @@ namespace studio {
 		engine::input::Translator Translator;
 		std::vector<SDL_Gamepad *> Gamepads;
 		std::vector<SDL_Joystick *> Joysticks;
+		engine::input::RumbleOutput Rumble;
 
 		// The emulated fingers' samples since `FingerViewport`'s interface was last
 		// routed, in that device's canvas pixels.

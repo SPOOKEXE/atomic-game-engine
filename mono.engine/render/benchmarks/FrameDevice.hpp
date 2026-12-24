@@ -35,7 +35,7 @@ namespace engine::render::bench {
 	  public:
 		Awake(SDL_GPUDevice *device, std::chrono::duration<double> span) {
 			if (span < std::chrono::milliseconds(10)) return;
-			Worker = std::jthread([device, until = std::chrono::steady_clock::now() + span] {
+			Worker = std::thread([device, until = std::chrono::steady_clock::now() + span] {
 				SDL_GPUTextureCreateInfo info{};
 				info.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 				info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
@@ -61,8 +61,13 @@ namespace engine::render::bench {
 			});
 		}
 
+		~Awake() {
+			if (Worker.joinable()) Worker.join();
+		}
+
 	  private:
-		std::jthread Worker;
+		// `std::jthread` joins by itself, and Apple's standard library does not have it.
+		std::thread Worker;
 	};
 
 	// 4,000 boxes on a floor at 1280 by 720, a quarter of them on the move.

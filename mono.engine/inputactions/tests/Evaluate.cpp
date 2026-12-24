@@ -231,6 +231,27 @@ TEST_CASE("every interaction keeps its deadlines in ticks", "[inputactions]") {
 		CHECK_FALSE(bench.On("A"));
 		CHECK(bench.Heard() == "A:Started A:Cancelled");
 	}
+	SECTION("SlowPress") {
+		Bench bench(Rule(R"({"type": "SlowPress", "ticks": 10})"));
+		bench.Key(KeyCode::A, true);
+		bench.Tick(12);
+		// However long it is held, it says so when it is let go.
+		CHECK_FALSE(bench.On("A"));
+		CHECK(bench.Of("A").Phase == ActionPhase::Started);
+		bench.Key(KeyCode::A, false);
+		bench.Tick();
+		CHECK(bench.On("A"));
+		bench.Tick();
+		CHECK_FALSE(bench.On("A"));
+		CHECK(bench.Heard() == "A:Started A:Performed A:Completed");
+		// As long as a tap of the same ticks may take is a tap.
+		bench.Key(KeyCode::A, true);
+		bench.Tick(10);
+		bench.Key(KeyCode::A, false);
+		bench.Tick();
+		CHECK_FALSE(bench.On("A"));
+		CHECK(bench.Heard() == "A:Started A:Cancelled");
+	}
 	SECTION("MultiTap") {
 		Bench bench(Rule(R"({"type": "MultiTap", "ticks": 10, "count": 2})"));
 		bench.Tap(KeyCode::A);

@@ -90,6 +90,9 @@ namespace client {
 		view.Foliage = scene == nullptr || scene->Frame == nullptr
 						   ? std::span<const engine::render::FoliageFieldView>{}
 						   : scene->Frame->Foliage;
+		view.FoliageBenders = scene == nullptr || scene->Frame == nullptr
+								  ? std::span<const engine::render::FoliageBender>{}
+								  : scene->Frame->FoliageBenders;
 		view.Terrain = scene == nullptr || scene->Frame == nullptr || !scene->Frame->Terrain
 						   ? nullptr
 						   : &*scene->Frame->Terrain;

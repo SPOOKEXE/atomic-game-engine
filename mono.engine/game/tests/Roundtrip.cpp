@@ -32,6 +32,7 @@
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
@@ -1982,6 +1983,31 @@ TEST_CASE("property values survive exactly", "[game][roundtrip]") {
 		CHECK(anchored);
 	});
 
+	std::filesystem::remove(path);
+}
+
+TEST_CASE("a lake keeps the waves it was given and else has the default", "[game][roundtrip][water]") {
+	RegisterEverything();
+	Universe source;
+	source.Enter(AddWorld(source, "Start"), [&](Store &store) {
+		store.CreateInstance(engine::scene::WaterBodyClass(), "Plain");
+		const Entity few = store.CreateInstance(engine::scene::WaterBodyClass(), "Few");
+		const int32_t count = 8;
+		REQUIRE(store.SetProperty(few, Name("WaveCount"), &count, sizeof(count)));
+	});
+	const auto path = ScratchFile("engine-game-water.agame");
+	std::string error;
+	REQUIRE(SaveGame(source, Name("Water"), path, error));
+	Universe loaded;
+	GameInfo info;
+	REQUIRE(LoadGame(loaded, path, info, error));
+	loaded.Enter(loaded.Find(Name("Start")), [&](Store &store) {
+		const auto count = [&](const char *name) {
+			return store.Get<engine::scene::WaterWaves>(store.FindFirstRoot(name))->Count;
+		};
+		CHECK(count("Few") == 8);
+		CHECK(count("Plain") == engine::scene::WaterWaves{}.Count);
+	});
 	std::filesystem::remove(path);
 }
 

@@ -115,6 +115,24 @@ namespace engine::vegetation {
 		return out;
 	}
 
+	namespace {
+		// How far a character walking through pushes a species over. Only what one
+		// could: nothing with a trunk, and of shrubs those that reach its knee.
+		float BendOf(const SpeciesRecipe &recipe) {
+			switch (recipe.Form) {
+			case PlantForm::Grass:
+			case PlantForm::Fern:
+			case PlantForm::Flower:
+				return std::clamp(recipe.Flexibility * 1.4f, 0.0f, 1.0f);
+			case PlantForm::Shrub:
+				return std::clamp(recipe.Flexibility, 0.0f, 1.0f) *
+					   std::clamp((2.0f - recipe.Height) / 0.6f, 0.0f, 1.0f);
+			default:
+				return 0.0f;
+			}
+		}
+	}
+
 	FoliageMeshes FoliageMeshesOf(const SpeciesRecipe &recipe, const Plant &plant) {
 		ENGINE_PROFILE("vegetation.mesh-foliage");
 		const bool ground = recipe.Layer == Stratum::Ground;
@@ -129,6 +147,7 @@ namespace engine::vegetation {
 		FoliageMeshes out;
 		out.Lean = style.Sway;
 		out.Shake = style.Flutter;
+		out.Bend = BendOf(recipe);
 		out.Translucency = recipe.Translucency;
 		out.Ground = ground;
 		Box box;

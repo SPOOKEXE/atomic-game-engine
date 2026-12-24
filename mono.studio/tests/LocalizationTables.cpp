@@ -6,6 +6,7 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/gui/WorldLocalization.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Localization.hpp>
 #include <engine/scene/Registration.hpp>
@@ -68,6 +69,7 @@ TEST_CASE("a table is created, captured into, edited and undone", "[studio][loca
 	LocalizationJobs jobs;
 	engine::scene::RegisterSceneClasses();
 	engine::gui::RegisterGuiClasses();
+	engine::inputactions::RegisterInputActionClasses();
 	engine::world::Universe universe;
 	const auto world = universe.Create({.Name = Name("studio.localization")});
 	studio::CommandLog commands(universe);
@@ -87,6 +89,16 @@ TEST_CASE("a table is created, captured into, edited and undone", "[studio][loca
 		);
 		const Name key("shop.title");
 		store.SetProperty(AddLabel(store, gui, "Shop", "Shop"), Name("LocalizationKey"), &key, sizeof(key));
+		const Entity map = store.CreateInstance(
+			engine::ecs::Classes::Find(Name(engine::inputactions::MAP_CLASS)), "Controls"
+		);
+		store.SetParent(map, store.FindFirstRoot("ReplicatedStorage"));
+		// One that reads like a label, and one no player is told of.
+		std::string source = R"({"version": 1, "actions": [
+			{"name": "Grab", "displayName": "Pick up", "category": "Hands", "bindings": [{"control": "keyboard/e"}]},
+			{"name": "Play", "bindings": [{"control": "keyboard/p"}]},
+			{"name": "Hidden", "rebindable": false, "bindings": [{"control": "keyboard/h"}]}]})";
+		REQUIRE(store.SetProperty(map, Name("Value"), &source, sizeof(source)));
 	});
 
 	REQUIRE(Record(universe, world, commands, [&](Store &store) {
@@ -124,9 +136,12 @@ TEST_CASE("a table is created, captured into, edited and undone", "[studio][loca
 		return added > 0;
 	};
 	REQUIRE(edit(capture));
-	CHECK(added == 2);
+	CHECK(added == 4);
 	LocalizationDocument document = read();
-	REQUIRE(document.Rows.size() == 2);
+	REQUIRE(document.Rows.size() == 4);
+	REQUIRE(document.Find("Pick up") != nullptr);
+	CHECK(document.Find("Pick up")->Context.ends_with("Controls, Grab"));
+	CHECK(document.Find("Hands") != nullptr);
 	REQUIRE(document.Find("Play") != nullptr);
 	CHECK(document.Find("Play")->Context.find("Menu") != std::string::npos);
 	REQUIRE(document.Find("shop.title") != nullptr);
@@ -158,7 +173,7 @@ TEST_CASE("a table is created, captured into, edited and undone", "[studio][loca
 	CHECK(engine::gui::EncodeLocalizationCsv(loaded) == engine::gui::EncodeLocalizationCsv(document));
 	std::ofstream(path, std::ios::trunc) << "Key,Source\na,b\na,c\n";
 	CHECK_FALSE(studio::ReadLocalizationFile(path, loaded, report));
-	CHECK(loaded.Rows.size() == 2);
+	CHECK(loaded.Rows.size() == 4);
 	std::filesystem::remove(path);
 	CHECK_FALSE(studio::WriteLocalizationFile("/no/such/folder/table.csv", document, report));
 	CHECK_FALSE(report.Issues.empty());

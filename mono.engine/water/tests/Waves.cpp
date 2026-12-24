@@ -6,6 +6,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -83,6 +85,63 @@ TEST_CASE("wind moves the height of a sea and nothing else", "[water][waves]") {
 
 	light.Wind = {};
 	CHECK(water::MakeWaves(settings, light).Count == 0);
+}
+
+TEST_CASE(
+	"a sea uses all its waves whichever way the wind blows, and never jumps as it turns", "[water][waves]"
+) {
+	scene::WaterWaves settings;
+	settings.Model = scene::WaterWaveModel::WindSea;
+	settings.Length = 40.0f;
+	settings.Fetch = 20.0f;
+	water::WaveConditions conditions;
+	conditions.HasWind = true;
+	conditions.Seconds = 1234.5;
+	constexpr int STEPS = 1440;
+	std::array<water::WavePoint, 25> before{};
+	float jump = 0.0f, tilt = 0.0f, strongest = 0.0f, against = 0.0f, lowest = 1.0e9f, highest = 0.0f;
+	int idle = 0;
+	for (int step = 0; step <= STEPS; step++) {
+		const float turn = 2.0f * std::numbers::pi_v<float> * float(step) / float(STEPS);
+		conditions.Wind = {14.0f * std::cos(turn), 0.0f, 14.0f * std::sin(turn)};
+		const water::WaveSet set = water::MakeWaves(settings, conditions);
+		REQUIRE(set.Count == 12);
+		float most = 0.0f, all = 0.0f, squares = 0.0f;
+		for (int at = 0; at < set.Count; at++) {
+			const water::Wave &wave = set.Waves[at];
+			const float slope = wave.Amplitude * wave.WaveNumber;
+			most = std::max(most, slope * slope);
+			all += slope * slope;
+			squares += 0.5f * wave.Amplitude * wave.Amplitude;
+			against =
+				std::min(against, wave.DirectionX * conditions.Wind.X + wave.DirectionZ * conditions.Wind.Z);
+			idle += wave.Amplitude > 0.0f ? 0 : 1;
+		}
+		strongest = std::max(strongest, most / all);
+		lowest = std::min(lowest, 4.0f * std::sqrt(squares));
+		highest = std::max(highest, 4.0f * std::sqrt(squares));
+		for (size_t place = 0; place < before.size(); place++) {
+			const float x = float(place % 5) * 7.3f, z = float(place / 5) * 9.1f;
+			const water::WavePoint point = water::EvaluateWaves(set, x, z);
+			if (step > 0) {
+				jump = std::max(jump, (point.Offset - before[place].Offset).Magnitude());
+				tilt = std::max(tilt, (point.Normal - before[place].Normal).Magnitude());
+			}
+			before[place] = point;
+		}
+	}
+	INFO(
+		"jump " << jump << " m, tilt " << tilt << ", strongest " << strongest << ", idle " << idle
+				<< ", height " << lowest << " to " << highest
+	);
+	// A quarter of a degree at a time, in a sea over a metre high.
+	CHECK(jump < 0.01f);
+	CHECK(tilt < 0.005f);
+	CHECK(against > -1.0e-3f);
+	CHECK(idle == 0);
+	// One wave with more of the slope than this shows as a ribbed cloth.
+	CHECK(strongest < 0.4f);
+	CHECK(highest < lowest * 2.2f);
 }
 
 TEST_CASE("nothing authored folds the surface or yields a value that is not finite", "[water][waves]") {

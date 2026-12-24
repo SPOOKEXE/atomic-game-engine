@@ -397,6 +397,7 @@ namespace engine::render {
 		// it sees through. See `nodes/WaterNodes.cpp`.
 		bool RecordNodeWaterSimulate(const graph::RunContext &context);
 		bool RecordNodeWaterSurface(const graph::RunContext &context);
+		bool RecordNodeWaterMotion(const graph::RunContext &context);
 		bool RecordNodeWaterUnderwater(const graph::RunContext &context);
 		// Makes the world's water ready for the pictures inside this view, before the
 		// first of their passes opens. A pipeline without `water-surface` shows none.

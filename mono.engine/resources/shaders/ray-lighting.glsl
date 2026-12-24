@@ -1,6 +1,3 @@
-#version 450
-#extension GL_GOOGLE_include_directive : require
-
 // Real-time rays from the G-buffer (R08); see RayLighting.hpp. Each traced pixel
 // starts at the surface the rasteriser drew there, so what the camera sees has no
 // noise of its own, and `path-common.glsl` carries on from it.
@@ -8,6 +5,9 @@
 // One dispatch does one job: the sun's shadow, occlusion, light bounced off the
 // surroundings, reflections, or a whole path tracer's light by layer. What comes
 // out leaves the surface's own colour out, so the denoiser never blurs a texture.
+//
+// Each job is a program of its own, a `ray-lighting-*.comp` that says which with
+// `RAY_JOB`. All five in one took over twice as long to follow the same paths.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -32,7 +32,7 @@ layout(set = 1, binding = 1, rgba16f) uniform writeonly image2D secondLight;
 // `trace.Size` is the traced image's, `trace.Counts.x` the rays a pixel, and
 // `trace.Size.z` the frame.
 layout(set = 2, binding = 1) uniform LightingValues {
-	uvec4 Job;	  // what to trace, the scale, the scene's width and height
+	uvec4 Job;	  // x free, y the scale, zw the scene's width and height
 	vec4 Jitter;  // xy the camera's in scene pixels, z the sky's distance, w a pixel's size at distance one
 	vec4 Limits;  // x occlusion's reach, y most light one ray may bring, z where rays start to fade, w where they end
 	// x roughness past which a reflection is the bounced light, y the depth past which a
@@ -41,6 +41,7 @@ layout(set = 2, binding = 1) uniform LightingValues {
 	vec4 Surface;
 } job;
 
+// What `RAY_JOB` may be.
 const uint JOB_SHADOW = 0u, JOB_OCCLUSION = 1u, JOB_BOUNCE = 2u, JOB_REFLECT = 3u, JOB_PATH = 4u;
 const float FAR_AWAY = 65000.0;
 
@@ -65,7 +66,7 @@ vec3 Gather(Surface surface, vec3 view, bool specular, bool aimed, out float rea
 	if (density <= 0.0) return vec3(0.0);
 	vec3 carried = (specular ? lobes.Specular : lobes.Diffuse) / density;
 	return Follow(
-		Leave(surface, direction), direction, RAY_BOUNCE | RAY_BOUNCE_BLENDED, carried, surface.Position,
+		Leave(surface, direction), direction, RAY_BOUNCE | RAY_BOUNCE_BLENDED | RAY_GROUND, carried, surface.Position,
 		aimed ? density : -1.0, 1u, reached
 	);
 }
@@ -96,27 +97,28 @@ void main() {
 	material.a = SurfaceSpecular(packed_.a, material.a);
 	// Metal has no use for its bounced light, but a thin thing beside it that no traced
 	// pixel met borrows it.
-	if (job.Job.x == JOB_BOUNCE) material.g = 0.0;
+	if (RAY_JOB == JOB_BOUNCE) material.g = 0.0;
 	vec3 albedo = texelFetch(albedoImage, at, 0).rgb;
 	vec2 screen = (vec2(at) + 0.5 - job.Jitter.xy) / vec2(scene) * 2.0 - 1.0;
 	vec3 across = CameraAcross(trace.Right, trace.Up, screen), along = CameraAlong(trace.Eye, trace.Forward, across);
 	vec3 view = -normalize(along);
 	vec3 normal = normalize(packed_.xyz * 2.0 - 1.0);
 	// The sun shines through a leaf from its far side, so its shadow is asked there.
-	if (job.Job.x == JOB_SHADOW && SurfaceLetsThrough(packed_.a) && dot(normal, trace.ToSun.xyz) < 0.0) normal = -normal;
+	if (RAY_JOB == JOB_SHADOW && SurfaceLetsThrough(packed_.a) && dot(normal, trace.ToSun.xyz) < 0.0) normal = -normal;
 	// The rasteriser may have drawn a coarser level than the rays meet, which is
 	// off by about a pixel, so a ray starts a pixel's size above.
-	vec3 position = CameraStart(trace.Eye, across) + along * depth + normal * (CameraSpread(trace.Eye, depth) * job.Jitter.w);
+	vec3 position = OutOfGround(CameraStart(trace.Eye, across) + along * depth, normal) +
+		normal * (CameraSpread(trace.Eye, depth) * job.Jitter.w);
 	Surface surface = DrawnSurface(position, normal, view, albedo, material);
 	float roughness = clamp(material.r, 0.045, 1.0);
 
-	pixelSeed = Hash(Hash(Hash(trace.Size.w, uint(pixel.x)), uint(pixel.y)), job.Job.x);
+	pixelSeed = Hash(Hash(Hash(trace.Size.w, uint(pixel.x)), uint(pixel.y)), RAY_JOB);
 	float nv = max(dot(surface.Normal, view), 1e-3);
 	vec3 first = vec3(0.0), second = vec3(0.0);
 	float firstReached = 0.0, secondReached = 0.0;
 	uint shone = 0u, shaded = 0u;
 	uint count = max(trace.Counts.x, 1u);
-	bool shadows = job.Job.x == JOB_SHADOW;
+	bool shadows = RAY_JOB == JOB_SHADOW;
 	float mapped = shadows ? PlantsMapped(depth, job.Surface.zw) : 0.0;
 	for (uint ray = 0u; ray < count; ++ray) {
 		sampleIndex = trace.Size.z * count + ray;
@@ -127,19 +129,19 @@ void main() {
 			passesPlants = Sample(1u + PAIR_PASS).x < mapped;
 			first += Reach(surface, direction, 1e30, reached);
 			if (reached >= 0.0) firstReached += min(reached, FAR_AWAY), ++shaded;
-		} else if (job.Job.x == JOB_OCCLUSION) {
+		} else if (RAY_JOB == JOB_OCCLUSION) {
 			vec3 direction = ScatterLobe(surface, view, false, Sample(1u + PAIR_DIRECTION));
 			SceneHit hit;
-			bool met = TraceScene(Leave(surface, direction), direction, 0.0, job.Limits.x, RAY_BOUNCE, false, hit);
+			bool met = TraceScene(Leave(surface, direction), direction, 0.0, job.Limits.x, RAY_BOUNCE | RAY_GROUND, false, hit);
 			// Fades out at its reach, where a hard end would draw a line.
 			float share = met ? hit.Distance / job.Limits.x : 1.0;
 			first += vec3(share * share);
 			firstReached += met ? hit.Distance : job.Limits.x;
-		} else if (job.Job.x == JOB_BOUNCE) {
+		} else if (RAY_JOB == JOB_BOUNCE) {
 			Lobes aimed = DirectLobes(surface, view, 1u, AIM_EMITTER | AIM_SKY, true);
 			first += Bounded(aimed.Diffuse + Gather(surface, view, false, true, reached));
 			firstReached += min(reached, FAR_AWAY);
-		} else if (job.Job.x == JOB_REFLECT) {
+		} else if (RAY_JOB == JOB_REFLECT) {
 			// A near mirror finds its lights by itself, better than aiming does.
 			bool aims = roughness > 0.2;
 			vec3 light = aims ? DirectLobes(surface, view, 1u, AIM_EMITTER | AIM_SKY, true).Specular : vec3(0.0);

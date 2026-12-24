@@ -1,6 +1,6 @@
 // What the path tracers share (R08): surfaces as rays find them, how they scatter,
 // the lights that can be aimed at, and following a path through them.
-// `path-trace.comp` sums it into the reference picture and `ray-lighting.comp`
+// `path-trace.comp` sums it into the reference picture and `ray-lighting.glsl`
 // starts it from the G-buffer in real time.
 //
 // Every surface is diffuse under a GGX layer, with the rasteriser's inputs and
@@ -11,10 +11,12 @@
 //
 // Define RAY_SCENE_COLOUR as 0 and RAY_SCENE_BUFFER as the number of samplers,
 // which are the colour array, the data array, the sky and then the pass's own.
+// Define RAY_PLANTS where the scene holds plants leaf by leaf.
 
 #include "ray-scene.glsl"
 #include "ray-environment.glsl"
 #include "path-scatter.glsl"
+#include "ray-ground.glsl"
 
 layout(set = 0, binding = 1) uniform sampler2DArray dataLayers;
 layout(set = 0, binding = 2) uniform sampler2D environmentImage;
@@ -33,7 +35,9 @@ layout(set = 2, binding = 0) uniform TraceValues {
 	vec4 Outdoor;	// and more from above; w 1 when there is a sky image instead
 	uvec4 Size;		// width, height, first sample, seed
 	uvec4 Counts;	// samples, most bounces, local lights, emitters
-	vec4 Values;	// x the emitters' summed power, y one for a single ray towards the lights
+	// x the emitters' summed power, y one for a single ray towards the lights, z one past
+	// the material row that heads the smooth ground's, or zero in a world without
+	vec4 Values;
 } trace;
 
 float EnvironmentShare(uint index, uint first) {
@@ -135,6 +139,28 @@ vec3 CornerNormal(uint row, uint corner) {
 	return RayUnpackNormal(rayCorners.Data[row * 3u + corner].z);
 }
 
+#ifdef RAY_PLANTS
+// The paint of a corner, as `glm::packF3x9_E1x5` packs it.
+vec3 CornerPaint(uint row, uint corner) {
+	uint bits = rayCorners.Data[row * 3u + corner].w;
+	return vec3(bits & 511u, bits >> 9 & 511u, bits >> 18 & 511u) * exp2(float(bits >> 27) - 24.0);
+}
+
+// Colours a plant's surface by its corners and its own tint, and lets light through its
+// leaves, never more of it than there is.
+void PaintPlant(inout Surface surface, SceneHit hit, float passes) {
+	uint painted = floatBitsToUint(rayTriangles.Data[hit.Row].C.w);
+	float leaf = painted == 0u ? 1.0 : float(painted - 1u) / 254.0;
+	if (painted != 0u)
+		surface.Albedo *= CornerPaint(hit.Row, 0u) * (1.0 - hit.Weights.x - hit.Weights.y) +
+			CornerPaint(hit.Row, 1u) * hit.Weights.x + CornerPaint(hit.Row, 2u) * hit.Weights.y;
+	surface.Albedo *= mix(vec3(1.0), unpackUnorm4x8(rayInstances.Data[hit.Instance].Where.w).rgb, leaf);
+	surface.Through = passes * leaf;
+	surface.Albedo = min(surface.Albedo, vec3(1.0 / (1.0 + surface.Through)));
+	surface.Passing = 0.0;
+}
+#endif
+
 // How much of the surface is there at a hit, and what goes straight through.
 void SurfaceCover(SceneHit hit, vec3 origin, vec3 direction, out float opacity, out vec3 through) {
 	vec2 uv = RayTexCoord(hit.Row, hit.Weights);
@@ -157,6 +183,7 @@ Surface SurfaceAt(SceneHit hit, vec3 origin, vec3 direction) {
 	vec2 uv = RayTexCoord(hit.Row, hit.Weights);
 	RayMaterial material = RayMaterialAt(hit.Material, uv);
 	uint flags = floatBitsToUint(material.Tint.w);
+	if ((flags & RAY_LAYERS) != 0u) return GroundSurface(hit, origin, direction, trace.Eye.xyz);
 	bool pixelated = (flags & RAY_PIXELATED) != 0u;
 	vec2 at = RayCellCoordinate(material, uv);
 
@@ -226,6 +253,10 @@ Surface SurfaceAt(SceneHit hit, vec3 origin, vec3 direction) {
 	if (material.More.x >= 0) surface.Emission *= RayTexel(colourLayers, material.More.x, at, pixelated).rgb;
 	surface.Passing = material.Values.y * (1.0 - surface.Metal);
 	surface.MirrorShare = (flags & RAY_MIRROR) != 0u ? material.Cell.w : 0.0;
+#ifdef RAY_PLANTS
+	surface.Through = 0.0;
+	if ((flags & RAY_PLANT) != 0u) PaintPlant(surface, hit, material.Values.y);
+#endif
 	return surface;
 }
 
@@ -236,7 +267,7 @@ bool MeetsLeaf(inout Surface surface, SceneHit hit, vec3 origin, vec3 direction,
 	float deep = -log(max(1.0 - pick, 1e-7)) / max(rayMaterials.Data[hit.Material].Emission.w, 1e-7);
 	if (deep >= span.y) return false;
 	SceneHit nearer;
-	if (TraceScene(origin, direction, span.x, span.x + deep, RAY_BOUNCE, true, nearer)) return false;
+	if (TraceScene(origin, direction, span.x, span.x + deep, RAY_BOUNCE | RAY_GROUND, true, nearer)) return false;
 	surface.Position = origin + direction * (span.x + deep);
 	float height = float(Hash(seed, 1u)) * 4.656612873077393e-10 - 1.0, turn = float(Hash(seed, 2u)) * 1.4629180792671596e-9;
 	vec3 faces = vec3(sqrt(max(1.0 - height * height, 0.0)) * vec2(cos(turn), sin(turn)), height).xzy;
@@ -260,13 +291,41 @@ vec3 Leave(Surface surface, vec3 direction) {
 	return surface.Position + surface.Facing * (dot(surface.Facing, direction) >= 0.0 ? step : -step);
 }
 
+// How far off the drawn ground the rays' may be at a place.
+float GroundSlip(vec3 position) {
+	if (trace.Values.z < 0.5) return 0.0;
+	vec3 held = rayMaterials.Data[uint(trace.Values.z) - 1u].Emission.xyz;
+	float away = distance(position, trace.Eye.xyz);
+	return away > held.y ? away * held.z : 0.0;
+}
+
+// The mask of a ray towards something `distance` away. A lamp nearer than the ground is
+// sure to be may stand above the drawn ground and under this one, so nothing is asked.
+uint GroundTowards(vec3 position, float distance) {
+	return distance > GroundSlip(position) ? RAY_GROUND : 0u;
+}
+
+// A drawn place, moved out of the rays' ground when that covers it. The way out is the
+// surface's own, so a cave's wall leads into the cave, and leans upwards for whatever
+// stands on the ground.
+vec3 OutOfGround(vec3 position, vec3 normal) {
+	float slip = GroundSlip(position);
+	if (slip <= 0.0) return position;
+	vec3 direction = normal.y < -0.1 ? normal : normalize(normal + vec3(0.0, 1.0, 0.0));
+	SceneHit hit;
+	if (!TraceScene(position, direction, 0.0, slip, RAY_GROUND, false, hit)) return position;
+	RayTriangle triangle = rayTriangles.Data[hit.Row];
+	vec3 outward = cross(triangle.B.xyz - triangle.A.xyz, triangle.C.xyz - triangle.A.xyz);
+	return dot(outward, direction) > 0.0 ? position + direction * hit.Distance : position;
+}
+
 // How much light gets from a surface to something `distance` away. `blocked` takes
 // how far off something in its way is, or below zero.
 vec3 Reach(Surface surface, vec3 direction, float distance, out float blocked) {
 	vec3 origin = Leave(surface, direction);
 	SceneHit hit;
 	blocked = -1.0;
-	if (TraceScene(origin, direction, 0.0, distance, RAY_SHADOW, true, hit)) {
+	if (TraceScene(origin, direction, 0.0, distance, RAY_SHADOW | GroundTowards(surface.Position, distance), true, hit)) {
 		blocked = hit.Distance;
 		return vec3(0.0);
 	}
@@ -293,6 +352,23 @@ vec3 Reach(Surface surface, vec3 direction, float distance) {
 vec3 SkyTowards(vec3 direction) {
 	if (trace.Outdoor.w > 0.5) return textureLod(environmentImage, EnvironmentCoordinate(direction), 0.0).rgb;
 	return trace.Ambient.rgb + (direction.y > 0.0 ? trace.Outdoor.rgb : vec3(0.0));
+}
+
+// Past the last of the smooth ground a ray that goes down finds more of it, and not the
+// sky under the horizon, so how far the ground here reaches makes little difference.
+bool MeetsFarGround(vec3 direction) {
+	return trace.Values.z > 0.5 && direction.y < 0.0;
+}
+
+// The light such a ray brings: of level ground at the height the rest of it ends at, lit
+// by the sun and by the sky straight above.
+vec3 FarGround(vec3 origin, vec3 direction) {
+	uint head = uint(trace.Values.z) - 1u;
+	float down = max(origin.y - rayMaterials.Data[head].Emission.x, 1.0) / max(-direction.y, 1e-4);
+	vec3 place = origin + direction * down;
+	vec3 colour = GroundCover(head, place, vec3(0.0, 1.0, 0.0), vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0)),
+		length(place - trace.Eye.xyz), down).rgb;
+	return colour * (trace.Sun.rgb * max(trace.ToSun.y, 0.0) + SkyTowards(vec3(0.0, 1.0, 0.0)));
 }
 
 // A local light's radiance over pi at a point, as the rasteriser falls it off.
@@ -425,7 +501,7 @@ Lobes DirectLobes(Surface surface, vec3 view, uint pairs, uint aims, bool apart)
 		float chosen;
 		vec3 direction = EnvironmentSample(Sample(pairs + PAIR_SKY), chosen);
 		Lobes lobes = EvaluateLobes(surface, view, direction);
-		if (chosen > 0.0 && Lit(lobes)) {
+		if (chosen > 0.0 && !MeetsFarGround(direction) && Lit(lobes)) {
 			lobes = Shared(surface, view, lobes, SkyTowards(direction), chosen, apart);
 			aimed[count++] = Aimed(direction, 1e30, lobes.Diffuse, lobes.Specular);
 		}
@@ -478,6 +554,7 @@ vec3 Follow(
 	int passes = 0;
 	for (;; ++bounce) {
 		uint pairs = 1u + bounce * PAIRS;
+		groundSpread = bounce == 0u ? GROUND_SEEN : GROUND_LIT;
 		SceneHit hit;
 		Surface surface;
 		float nearest = 0.0;
@@ -500,6 +577,8 @@ vec3 Follow(
 			if (tinted) carried *= surface.Albedo;
 			nearest = hit.Distance * 1.00001 + 1e-5;
 		}
+		// The eye sees the ground end where the rasteriser draws it to.
+		if (!found && bounce > 0u && MeetsFarGround(direction)) return gathered + carried * FarGround(origin, direction);
 		if (!found) {
 			float weight = 1.0;
 			if (trace.Outdoor.w > 0.5 && likely >= 0.0) weight = Heuristic(likely, EnvironmentDensity(direction));
@@ -520,7 +599,7 @@ vec3 Follow(
 			gathered += carried * surface.Emission * weight;
 		}
 		if (bounce >= trace.Counts.y) return gathered;
-		mask = RAY_BOUNCE | RAY_BOUNCE_BLENDED;
+		mask = RAY_BOUNCE | RAY_BOUNCE_BLENDED | RAY_GROUND;
 
 		vec2 lobe = Sample(pairs + PAIR_LOBE);
 		if (lobe.y < surface.MirrorShare) {

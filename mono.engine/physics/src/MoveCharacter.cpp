@@ -7,9 +7,9 @@
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/MoveCharacter.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 
 #include <algorithm>
 #include <array>
@@ -671,7 +671,8 @@ namespace engine::physics {
 				*collider,
 				*rigid,
 				store.Get<scene::PhysicsProperties>(hit.Entity),
-				scene::CollisionShapesOf(store)
+				scene::ColliderShapes(store),
+				hit.Entity
 			);
 			if (!(mass > 0.0f) || !std::isfinite(mass)) continue;
 			// A light body takes nearly the whole push and a heavy one a share.

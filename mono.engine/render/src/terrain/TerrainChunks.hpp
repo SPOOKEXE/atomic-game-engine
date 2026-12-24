@@ -61,6 +61,9 @@ namespace engine::render {
 			std::array<double, 3> Eye{};
 			double Horizon = 4096.0;
 			float Detail = 3.0f;
+			// Nanoseconds of a frame that go to starting tasks, each of which may wake a
+			// thread. A far horizon has some 12,000 places, most of them empty.
+			uint64_t Starting = 1'000'000;
 		};
 
 		TerrainChunks();
@@ -148,7 +151,7 @@ namespace engine::render {
 		static bool Moved(const Set &set, const Request &request);
 		bool Wants(const Set &set, const Request &request) const;
 		void Plan(const Request &request, const std::array<double, 3> &eye);
-		void MeshMissing(Set &set);
+		void MeshMissing(Set &set, uint64_t starting);
 		void Collect();
 		void ShowIfWhole();
 		void Leave(std::optional<Set> &set);

@@ -724,6 +724,7 @@ namespace studio {
 			} else {
 				DriveCamera();
 			}
+			DriveRumble();
 			// The frame's ordered key presses have been copied into the played
 			// world; drop them so the next frame starts empty.
 			PlayedInput->Translator.ConsumePresentation();

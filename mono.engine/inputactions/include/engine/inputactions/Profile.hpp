@@ -5,11 +5,14 @@
 //
 // **A profile is laid over the definition and compiled with it**, so the
 // evaluator knows nothing of profiles and a rebound action is evaluated exactly
-// as an authored one. It holds only what differs, by stable names, and belongs
-// to the person: it is never saved with a game, replicated or recorded.
+// as an authored one. What a person changed for one model of pad is laid over what
+// they changed for every device while they play with that model. It holds only what
+// differs, by stable names, and belongs to the person: it is never saved with a game,
+// replicated or recorded.
 //
 // @tier L8 · shared
 
+#include <engine/inputactions/Device.hpp>
 #include <engine/inputactions/Map.hpp>
 
 #include <cstdint>
@@ -75,9 +78,63 @@ namespace engine::inputactions {
 		// time, for a person who cannot hold two controls at once. Zero wants them
 		// together.
 		float ChordSeconds = 0.0f;
+		// Multiplies the strength of every rumble, up to 1. Zero turns rumble off.
+		float RumbleStrength = 1.0f;
+		// The controls of a touch screen: how large they are, how solid, and whether left
+		// and right are changed over.
+		//@{
+		float TouchScale = 1.0f;
+		float TouchOpacity = 1.0f;
+		bool TouchMirrored = false;
+		//@}
 
 		// Whether two settings are the same.
 		bool operator==(const Accessibility &) const = default;
+	};
+
+	// Whether every control an override names is on a gamepad or a joystick, which is what
+	// one kept for a model of pad must be. One that unbinds names none.
+	bool IsForPads(const BindingOverride &changed);
+
+	// The most models of pad one profile has rows for.
+	inline constexpr size_t MAXIMUM_PAD_MODELS = 64;
+
+	// What a person needs changed about one model of pad. A setting that is not here is
+	// the one in `Accessibility`.
+	//
+	// @since v0.28
+	struct PadSettings {
+		// As the ones of these names in `Accessibility`.
+		//@{
+		std::optional<bool> SwapSticks;
+		std::optional<float> StickDeadzone;
+		std::optional<float> StickSensitivity;
+		std::optional<bool> InvertStickY;
+		std::optional<float> RumbleStrength;
+		//@}
+
+		// The settings with these laid over them.
+		Accessibility Over(Accessibility access) const;
+
+		// Whether two are the same.
+		bool operator==(const PadSettings &) const = default;
+	};
+
+	// What a person changed for one model of pad.
+	//
+	// @since v0.28
+	struct PadProfile {
+		// Which model, as `ModelOf` has it.
+		std::string Model;
+		// What a person reads for it.
+		std::string Name;
+		// Changed bindings, each of which counts instead of the one for every pad.
+		std::vector<BindingOverride> Overrides;
+		// Changed settings.
+		PadSettings Settings;
+
+		// Whether two are the same.
+		bool operator==(const PadProfile &) const = default;
 	};
 
 	// Turns a path on one stick into the same one on the other, and leaves the rest.
@@ -102,15 +159,32 @@ namespace engine::inputactions {
 		std::vector<BindingOverride> Overrides;
 		// Settings for every action.
 		Accessibility Access;
+		// What is different on one model of pad.
+		std::vector<PadProfile> Pads;
+
+		// The row of a model, or null.
+		const PadProfile *PadOf(std::string_view model) const;
+		// The row of a model, made if there is none.
+		//
+		// @return Null for text that is no model, and once every row is taken.
+		PadProfile *EditPad(std::string_view model, std::string_view name);
+		// This profile as it counts on one model of pad, with no rows of its own for any.
+		InputProfile For(std::string_view model) const;
+
+		// The three below work on the overrides for every device, or on those of one
+		// model when it is named.
 
 		// The override of a binding, or null.
-		const BindingOverride *Find(std::string_view action, std::string_view binding) const;
-		// Replaces or adds an override.
-		void Set(BindingOverride changed);
-		// Puts a binding back to the author's.
+		const BindingOverride *
+		Find(std::string_view action, std::string_view binding, std::string_view model = {}) const;
+		// Replaces or adds an override. A model needs its row first, from `EditPad`.
+		void Set(BindingOverride changed, std::string_view model = {});
+		// Puts a binding back to the author's, or to the one for every device.
 		//
 		// @return Whether there was an override.
-		bool Reset(std::string_view action, std::string_view binding);
+		bool Reset(std::string_view action, std::string_view binding, std::string_view model = {});
+		// Drops the rows that change nothing.
+		void Tidy();
 
 		// Whether two profiles are the same.
 		bool operator==(const InputProfile &) const = default;

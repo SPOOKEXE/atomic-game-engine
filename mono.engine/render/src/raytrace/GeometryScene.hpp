@@ -64,6 +64,9 @@ namespace engine::render {
 		// The world's colliders as device bodies meet them. Past `EVERYTHING`, so
 		// no ray of a picture sees one.
 		inline constexpr uint32_t COLLIDES = 1u << 6;
+		// The world's smooth ground, for the rays that light pictures. Its copy here is
+		// coarser than the drawn one, so rays that measure and pick never see it.
+		inline constexpr uint32_t GROUND = 1u << 7;
 	}
 
 	// A mesh's geometry, in its own space.
@@ -77,6 +80,9 @@ namespace engine::render {
 		std::vector<uint32_t> Indices;
 		// The material run of each triangle, or empty for run zero.
 		std::vector<uint32_t> Runs;
+		// One per position, or empty for none: a linear colour, and in w the share of it
+		// that is leaf, which takes the instance's tint and lets light through.
+		std::vector<glm::vec4> Paint;
 	};
 
 	// A mesh placed in the world. A mesh point `p` lands at
@@ -89,6 +95,8 @@ namespace engine::render {
 		// The material of the mesh's run zero; run `n` uses `FirstMaterial + n`.
 		uint32_t FirstMaterial = 0;
 		uint32_t Mask = ray_mask::EVERYTHING;
+		// RGBA8 in linear light, red lowest, for materials that say they are a plant's.
+		uint32_t Tint = 0;
 
 		bool operator==(const GeometryInstance &other) const;
 	};
@@ -148,6 +156,7 @@ namespace engine::render {
 
 	// What one `Update` did, and what still waits.
 	struct GeometryUpdate {
+		// With those that came built since the last one.
 		uint32_t MeshesBuilt = 0;
 		uint32_t MeshesRefitted = 0;
 		uint32_t InstancesMoved = 0;
@@ -171,15 +180,17 @@ namespace engine::render {
 		glm::vec3 B{0.0f};
 		uint32_t Run = 0;
 		glm::vec3 C{0.0f};
-		uint32_t Reserved = 0;
+		// Zero for a mesh without `Paint`, else one more than its leaf in steps of 254.
+		uint32_t Leaf = 0;
 	};
 	static_assert(sizeof(TracedTriangle) == 48);
 
-	// One corner of a triangle: texture coordinate and octahedral normal.
+	// One corner of a triangle: texture coordinate, octahedral normal, and its paint as
+	// three mantissas of nine bits and one exponent.
 	struct TracedCorner {
 		glm::vec2 TexCoord{0.0f};
 		uint32_t Normal = 0;
-		uint32_t Reserved = 0;
+		uint32_t Paint = 0;
 	};
 	static_assert(sizeof(TracedCorner) == 16);
 
@@ -191,10 +202,25 @@ namespace engine::render {
 		uint32_t FirstTriangle = 0;
 		uint32_t FirstMaterial = 0;
 		uint32_t Mask = 0;
-		uint32_t Reserved = 0;
+		uint32_t Tint = 0;
 	};
 	static_assert(sizeof(TracedInstance) == 80);
 	//@}
+
+	// A mesh with its tree and rows, as `BuildGeometry` makes it on any thread. Without a
+	// `Shape` there is none.
+	struct BuiltGeometry {
+		std::shared_ptr<const GeometryMesh> Shape;
+		std::shared_ptr<const std::vector<uint32_t>> Order;
+		std::vector<BvhNode> Nodes;
+		std::vector<TracedTriangle> Triangles;
+		std::vector<TracedCorner> Corners;
+		float Cost = 0.0f;
+	};
+
+	// Builds what `GeometryScene::AddMesh` and `Update` would, all of it at once. Touches
+	// nothing but its argument. Has no `Shape` when `AddMesh` would refuse the mesh.
+	BuiltGeometry BuildGeometry(GeometryMesh mesh);
 
 	// A run of rows, first and count.
 	struct GeometryRange {
@@ -233,6 +259,15 @@ namespace engine::render {
 		// range, the arrays disagree, or the scene is full. Triangles with a
 		// coordinate that is not finite are left out.
 		uint32_t AddMesh(GeometryMesh mesh);
+
+		// Adds a mesh that was built elsewhere. Its rows are copied here and now, 160 bytes
+		// a triangle or so, and it is ready when this returns. NO_GEOMETRY when there is
+		// none in it or the scene is full.
+		uint32_t AddBuilt(BuiltGeometry built);
+
+		// Makes room for so many triangles more, so that they arrive without the rows
+		// moving in memory, which is a long frame once there are a million of them.
+		void Reserve(uint32_t triangles);
 
 		// Adds a mesh that deforms on its own, starting from `source`'s shape.
 		// It copies the source's tree and is refitted to each pose.
@@ -301,6 +336,9 @@ namespace engine::render {
 		// Changes with the mesh's triangles.
 		uint64_t MeshRevision(uint32_t mesh) const;
 		bool MeshReady(uint32_t mesh) const;
+		// Whether the last `Update` left a slot as it was put, so that a change of its mask
+		// shows with the next one.
+		bool InstanceReady(uint32_t slot) const;
 
 		size_t TriangleCount() const {
 			return HeldTriangles;
@@ -353,6 +391,8 @@ namespace engine::render {
 			BvhBox Box;
 		};
 
+		// A free slot for a mesh of that shape, with nothing built yet.
+		uint32_t Hold(std::shared_ptr<const GeometryMesh> shape);
 		void QueueBuild(uint32_t mesh);
 		void QueuePose(uint32_t mesh);
 		void QueueMove(uint32_t slot);
@@ -361,14 +401,11 @@ namespace engine::render {
 		void BeginBuild(uint32_t mesh);
 		// Puts the finished tree on show in place of the mesh's old one.
 		void Publish();
-		// Writes a run of triangle rows, one for each entry of `order`.
-		void WriteRows(
-			const GeometryMesh &shape,
-			std::span<const glm::vec3> corners,
-			std::span<const glm::vec3> normals,
-			uint32_t firstRow,
-			std::span<const uint32_t> order
-		);
+		// Room for a tree's rows and for its nodes.
+		//@{
+		GeometryRange ClaimTriangles(uint32_t count);
+		GeometryRange ClaimNodes(std::span<const BvhNode> nodes);
+		//@}
 		// Writes the mesh's triangles where its corners are now, and refits its
 		// boxes.
 		void Refit(Mesh &mesh);
@@ -421,6 +458,7 @@ namespace engine::render {
 		GeometryChanges Changes;
 		std::unordered_map<uint32_t, GeometryCutout> Cutouts;
 		size_t HeldTriangles = 0;
+		uint32_t CameBuilt = 0;
 		uint64_t Version = 1;
 	};
 

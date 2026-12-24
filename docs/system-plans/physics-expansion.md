@@ -142,7 +142,8 @@ separate processes. That change needs these things first:
   send back transforms, motions and contact events.
 
 Shared today, and read-only during a step: the world's gravity, the physics
-clock, the work limits, and `scene::CollisionShapes`.
+clock, the work limits, `scene::CollisionShapes`, and `scene::FittedShapes` (the
+baked shapes placed and sized as each part's mesh is drawn).
 
 ## Non-negotiable rules
 

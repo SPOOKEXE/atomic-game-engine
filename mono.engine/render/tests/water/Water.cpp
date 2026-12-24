@@ -287,6 +287,11 @@ TEST_CASE("water is drawn over, through and under", "[render][gpu][water][.]") {
 	CHECK(work[RenderCounter::WaterUnderwaterViews] == 1);
 	const Mean near = MeanOf(below, .1, .93, .9, 1.0), far = MeanOf(below, .1, .52, .4, .58);
 	CHECK(far.Red / std::max(far.Blue, 1.0) < near.Red / std::max(near.Blue, 1.0));
+	// The post in it is as far just over the height of the eye as just under it, and so is
+	// the water before it.
+	const Mean over = MeanOf(below, .485, .43, .515, .48), under = MeanOf(below, .485, .52, .515, .57);
+	CHECK(std::fabs(over.Red - under.Red) < 8.0);
+	CHECK(std::fabs(over.Sum() - under.Sum()) < 24.0);
 
 	// Rain is in front of an eye above the water, and never in front of one in it.
 	GpuParticleFieldView rain;

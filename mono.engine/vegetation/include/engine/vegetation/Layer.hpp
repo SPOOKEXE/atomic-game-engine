@@ -61,7 +61,7 @@ namespace engine::vegetation {
 		float Fertility = 0.55f;
 		float FertilityVariation = 0.3f;
 		float ClimateScale = 220.0f;
-		float LapseRate = 6.5f;
+		float LapseRate = 0.65f;
 		float WaterLevel = -10000.0f;
 		//@}
 
@@ -69,6 +69,12 @@ namespace engine::vegetation {
 		float Season = 0.25f;
 		// How far the world's wind moves it. 1 is what a species is made for.
 		float Wind = 1.0f;
+		// Whether grass, ferns, flowers and small shrubs give way to characters, and
+		// how far, 0 to 1.
+		//@{
+		bool Bend = true;
+		float BendStrength = 1.0f;
+		//@}
 
 		// The ground cover's colours at the corners of the climate.
 		//@{
@@ -128,6 +134,10 @@ namespace engine::vegetation {
 	ecs::ClassId VegetationLayerClass();
 	ecs::ClassId VegetationSpeciesClass();
 
+	// Puts every number of a layer in the range its property has, and its default in
+	// the place of one that is no number. A row from a file or a peer is held to it.
+	void ClampLayer(VegetationLayer &layer);
+
 	// The settings `PlacePlants` takes, with every number in its range.
 	PlacementSettings PlacementOf(const VegetationLayer &layer);
 
@@ -159,7 +169,8 @@ namespace engine::vegetation {
 	// `MAXIMUM_LAYER_SPECIES`. Names that mean nothing are skipped.
 	std::vector<SpeciesRecipe> SpeciesOfLayer(const ecs::Store &store, const VegetationLayer &layer);
 
-	// Splits a layer's comma separated names, trimmed, without repeats.
+	// Splits a layer's comma separated names, trimmed, without repeats: the first
+	// `MAXIMUM_LAYER_SPECIES` of them, which are all it grows.
 	std::vector<std::string> SplitSpecies(std::string_view text);
 
 	// Removes the plants whose roots are within `radius` of `centre`.

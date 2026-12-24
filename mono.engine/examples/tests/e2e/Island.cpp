@@ -1,0 +1,178 @@
+// The island demo without a picture: its ground is there without being stored, the sea lies
+// round it, and the wood grows on the ground at the place the first view shows.
+
+#include <engine/core/Paths.hpp>
+#include <engine/ecs/Components.hpp>
+#include <engine/ecs/Scheduler.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/examples/Scene.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/script/Runtime.hpp>
+#include <engine/testing/Suite.hpp>
+#include <engine/vegetation/Layer.hpp>
+#include <engine/vegetation/Streaming.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+TEST_SUITE_ID("engine.examples.e2e.island")
+TEST_TIER("e2e")
+TEST_DEPENDS("engine.scene.smoothterrain")
+TEST_DEPENDS("engine.scripthost.vegetationservice")
+
+namespace {
+	namespace scene = engine::scene;
+	namespace vegetation = engine::vegetation;
+
+	// The height of the ground under a place, however high it is.
+	std::optional<double> HeightAt(const scene::TerrainSnapshot &ground, double x, double z) {
+		std::array<double, 3> hit{};
+		if (!scene::TerrainHit(ground, {x, 6000.0, z}, {0.0f, -1.0f, 0.0f}, 12'000.0, hit))
+			return std::nullopt;
+		return hit[1];
+	}
+}
+
+TEST_CASE("the island has mountains, a sea round it and a wood where the view is", "[examples][scene]") {
+	const std::filesystem::path before = engine::core::Paths::Assets();
+	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
+	engine::ecs::Store world("Island.luau");
+	engine::ecs::Scheduler systems;
+	engine::script::RuntimeLimits limits;
+	limits.Role = engine::script::HostRole::OfBoth();
+	std::string error;
+	const bool loaded = engine::examples::LoadScene(
+		world, systems, engine::examples::ExamplePath("Island.luau"), error, nullptr, &limits
+	);
+	engine::core::Paths::SetAssetsOverride(before);
+	INFO(error);
+	REQUIRE(loaded);
+
+	// A running game knows every component before its first tick, and stops at one it meets later.
+	const size_t known = engine::ecs::Components::Count();
+	(void)scene::StreamTerrain(world, 1);
+	CHECK(engine::ecs::Components::Count() == known);
+
+	// The ground is a recipe, so it is there tens of kilometres off without being stored.
+	const auto ground = scene::TerrainSnapshotOf(world);
+	double highest = -10'000.0;
+	size_t land = 0, places = 0;
+	for (int x = -100'000; x <= 100'000; x += 5000)
+		for (int z = -100'000; z <= 100'000; z += 5000) {
+			const auto height = HeightAt(ground, x, z);
+			REQUIRE(height);
+			highest = std::max(highest, *height);
+			land += *height > 0.0;
+			++places;
+		}
+	INFO("highest " << highest << " m, land " << land << " of " << places << " places");
+	CHECK(highest > 1200.0);
+	CHECK(land > 250);
+	CHECK(land < places * 3 / 4);
+	// The sea stands at zero and covers all of the rim.
+	size_t seas = 0;
+	world.Each<const scene::WaterBody>([&](engine::ecs::Entity, const scene::WaterBody &sea) {
+		seas += sea.Enabled && sea.Shape == scene::WaterShape::Ocean;
+	});
+	CHECK(seas == 1);
+	for (int along = -100'000; along <= 100'000; along += 5000)
+		for (const auto &[x, z] :
+			 {std::pair{along, 100'000}, {along, -100'000}, {100'000, along}, {-100'000, along}})
+			CHECK(HeightAt(ground, x, z).value_or(1.0) < 0.0);
+
+	// The wood round the first view: trees of more than one kind, each with its foot on the ground.
+	const auto meadow = HeightAt(ground, 3600.0, -17'600.0);
+	REQUIRE(meadow);
+	const std::vector<vegetation::PlantNear> plants =
+		vegetation::PlantsNear(world, {3600.0f, float(*meadow), -17'600.0f}, 60.0f);
+	std::set<std::string> kinds;
+	size_t trees = 0, small = 0;
+	double worst = 0.0;
+	for (const vegetation::PlantNear &plant : plants) {
+		kinds.insert(plant.Species);
+		const bool tree = plant.Height > 4.0f;
+		trees += tree;
+		// Every tree, and one in a hundred of the small ones, of which there are many thousands.
+		if (!tree && small++ % 100 != 0) continue;
+		const auto foot = HeightAt(ground, plant.Plant.Position.X, plant.Plant.Position.Z);
+		REQUIRE(foot);
+		worst = std::max(worst, std::abs(*foot - double(plant.Plant.Position.Y)));
+	}
+	std::string named;
+	for (const std::string &kind : kinds)
+		named += kind + " ";
+	INFO("meadow at " << *meadow << " m, " << named);
+	INFO(
+		plants.size() << " plants, " << trees << " trees, " << kinds.size() << " kinds, worst foot " << worst
+	);
+	CHECK(plants.size() > 500);
+	CHECK(trees > 10);
+	CHECK(kinds.size() >= 4);
+	CHECK(worst < 0.6);
+
+	// Far off the wood is only a layer of the ground. It lies where trees grow and nowhere
+	// else, or a wood would be there from afar and gone near by.
+	const std::vector<scene::TerrainLayer> layers = scene::TerrainLayersOf(world);
+	const auto painted = [&](double height, float slope) {
+		const auto range = [](double value, float least, float most, float blend) {
+			const double low = std::clamp((value - least) / blend + 1.0, 0.0, 1.0);
+			const double high = std::clamp((most - value) / blend + 1.0, 0.0, 1.0);
+			return low * low * (3.0 - 2.0 * low) * high * high * (3.0 - 2.0 * high);
+		};
+		double most = 0.0;
+		for (const scene::TerrainLayer &layer : layers)
+			if (layer.From > 0.0f)
+				most = std::max(
+					most,
+					range(slope, layer.MinimumSlope, layer.MaximumSlope, layer.SlopeBlend) *
+						range(height, layer.MinimumHeight, layer.MaximumHeight, layer.HeightBlend)
+				);
+		return most;
+	};
+	const auto at = [&](double x, double z) -> std::optional<double> {
+		const auto here = HeightAt(ground, x, z), east = HeightAt(ground, x + 2.0, z),
+				   south = HeightAt(ground, x, z + 2.0);
+		if (!here || !east || !south || *here < 1.0) return std::nullopt;
+		const double rise = std::hypot(*east - *here, *south - *here) / 2.0;
+		return painted(*here, float(std::atan(rise) * 180.0 / 3.14159265358979));
+	};
+	size_t covered = 0, wooded = 0, standing = 0, alone = 0;
+	for (int index = 0; index < 420; ++index) {
+		const double x = std::fmod(index * 0.754877666, 1.0) * 100'000.0 - 50'000.0;
+		const double z = std::fmod(index * 0.569840291, 1.0) * 100'000.0 - 50'000.0;
+		const auto share = at(x, z);
+		if (!share) continue;
+		const float height = float(*HeightAt(ground, x, z));
+		size_t near = 0;
+		for (const vegetation::PlantNear &plant : vegetation::PlantsNear(
+				 world, {float(x), height, float(z)}, 12.0f, engine::ecs::NULL_ENTITY, false
+			 )) {
+			if (plant.Height < 4.0f) continue;
+			++near;
+			alone += at(plant.Plant.Position.X, plant.Plant.Position.Z).value_or(0.0) <= 0.0;
+		}
+		standing += near;
+		covered += *share > 0.99;
+		wooded += *share > 0.99 && near > 0;
+	}
+	INFO(
+		covered << " places wholly under the layer, " << wooded << " with a tree in 12 m; " << standing
+				<< " trees, " << alone << " where no layer lies"
+	);
+	CHECK(covered > 200);
+	CHECK(wooded > covered * 9 / 10);
+	CHECK(alone * 100 < standing * 2);
+}

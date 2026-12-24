@@ -22,6 +22,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Intent.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/script/PortalTransfer.hpp>
@@ -914,6 +915,7 @@ namespace engine::script {
 		SlideResult SlideCollider(
 			const ecs::Store &store,
 			const scene::Collider &collider,
+			const scene::ColliderGeometry &geometry,
 			const core::CFrame &from,
 			core::Vector3 remaining,
 			core::Vector3 angular,
@@ -922,8 +924,9 @@ namespace engine::script {
 			SlideResult result;
 			result.End = from;
 			for (int slide = 0; slide < 4 && remaining.MagnitudeSquared() > 1e-12f; ++slide) {
-				const auto hit =
-					physics::SweepPlacement(store, collider, result.End, remaining, angular, ignore, true);
+				const auto hit = physics::SweepPlacement(
+					store, collider, geometry, result.End, remaining, angular, ignore, true
+				);
 				if (!hit.Complete) {
 					result.Complete = false;
 					return result;
@@ -950,7 +953,9 @@ namespace engine::script {
 			if (!body.Sweep) return true;
 			scene::Collider collider;
 			scene::Transform root;
-			bool hasCollider = false, hasRoot = false;
+			scene::Visual drawn;
+			scene::Bounds size;
+			bool hasCollider = false, hasRoot = false, sized = false;
 			for (const auto &node : body.Nodes) {
 				if (node.Key != body.Root) continue;
 				for (const auto &component : node.Components) {
@@ -965,6 +970,14 @@ namespace engine::script {
 							.Read(reader, &root, 1);
 						hasRoot = !reader.Failed();
 					}
+					if (component.Type == "scene.Visual")
+						ecs::Components::Describe(ecs::Components::Of<scene::Visual>())
+							.Read(reader, &drawn, 1);
+					if (component.Type == "scene.Bounds") {
+						ecs::Components::Describe(ecs::Components::Of<scene::Bounds>())
+							.Read(reader, &size, 1);
+						sized = !reader.Failed();
+					}
 				}
 			}
 			const auto &sweep = *body.Sweep;
@@ -974,8 +987,21 @@ namespace engine::script {
 				return false;
 			}
 			physics::SyncBroadphase(store);
+			// The body is not a part of this world yet, so its shape is placed here.
+			scene::FittedCopy copy;
+			scene::ColliderGeometry geometry = scene::ColliderShapes(store).Of(ecs::NULL_ENTITY, collider);
+			if (sized)
+				geometry = scene::FitGeometry(
+					geometry, scene::DrawnFitOf(store, drawn.Mesh, size.HalfExtent * 2.0f), copy
+				);
 			const auto slid = SlideCollider(
-				store, collider, sweep.From, sweep.Displacement, sweep.AngularDisplacement, ecs::NULL_ENTITY
+				store,
+				collider,
+				geometry,
+				sweep.From,
+				sweep.Displacement,
+				sweep.AngularDisplacement,
+				ecs::NULL_ENTITY
 			);
 			if (!slid.Complete) {
 				failure = "destination suffix collision query is unavailable or exceeds its candidate bound";
@@ -1127,7 +1153,8 @@ namespace engine::script {
 			if (!store.HasResource<physics::PhysicsWorld>()) return false;
 			const core::CFrame from = transform->Frame;
 			physics::SyncBroadphase(store);
-			const auto slid = SlideCollider(store, *collider, from, displacement, {}, rig->Root);
+			const scene::ColliderGeometry geometry = scene::ColliderShapes(store).Of(rig->Root, *collider);
+			const auto slid = SlideCollider(store, *collider, geometry, from, displacement, {}, rig->Root);
 			if (!slid.Complete) return false;
 			store.Set(rig->Root, scene::Transform{slid.End});
 			record.CatchUpSeconds = left;

@@ -90,6 +90,7 @@ namespace engine::vegetation {
 		out.Triangles = meshes.Triangles;
 		out.Bytes = meshes.Bytes;
 		out.Size = meshes.Size;
+		out.Bend = meshes.Bend;
 		scene::FoliageSpecies look;
 		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
 			// An empty level would end the ladder; the finer one is drawn in its place.
@@ -146,6 +147,7 @@ namespace engine::vegetation {
 		// The renderer scales the distance with the plant. The largest one still
 		// ends where the chunks do.
 		out.End = std::max(reach, 0.01f) / std::max(largest, 0.01f);
+		out.Bend = layer.Bend ? std::clamp(layer.BendStrength, 0.0f, 1.0f) : 0.0f;
 		out.CrownShade = scene::FoliageShadeOf(layer.CrownShade);
 		return out;
 	}
@@ -157,6 +159,7 @@ namespace engine::vegetation {
 		scene::FoliageSpecies look = *held;
 		look.LodDistances = distances.Levels;
 		look.CullDistance = distances.End;
+		look.BendStrength = individual.Bend * distances.Bend;
 		look.CrownShade = distances.CrownShade;
 		store.Set(individual.Kind, look);
 	}

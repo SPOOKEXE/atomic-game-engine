@@ -45,6 +45,7 @@
 #include <engine/gui/Typing.hpp>
 #include <engine/gui/WorldLocalization.hpp>
 #include <engine/input/Translate.hpp>
+#include <engine/inputactions/Names.hpp>
 #include <engine/inputactions/ProfileKeeper.hpp>
 #include <engine/inputactions/World.hpp>
 #include <engine/net/ConditionOptions.hpp>
@@ -407,8 +408,11 @@ namespace client {
 			ENGINE_ERROR("the process this client was told to follow has already ended");
 			return false;
 		}
-		if (!Settings.InputProfiles.empty())
+		if (!Settings.InputProfiles.empty()) {
 			InputProfiles = std::make_unique<engine::inputactions::ProfileKeeper>(Settings.InputProfiles);
+			// Before SDL names the first pad, so that the machine knows it again.
+			Input.SaltDevices(InputProfiles->Salt());
+		}
 		Input.EnablePresentationInput();
 		SubmittedMoveTick = SubmittedPoseTick = 0;
 		InputLocalEpoch = InputSequenceEpoch = 0;
@@ -2004,6 +2008,7 @@ namespace client {
 		DisplayedInterfaceStatus = engine::render::SpatialSnapshotStatus::NotRequested;
 		Debug.Shutdown();
 		Renderer.Shutdown();
+		Rumble.Stop();
 		for (SDL_Gamepad *gamepad : Gamepads) {
 			SDL_CloseGamepad(gamepad);
 		}
@@ -2527,6 +2532,7 @@ namespace client {
 				if (actions == nullptr) return;
 				found = true;
 				if (shown) {
+					Controls.Speak(engine::inputactions::InputNames(store));
 					if (navigates) {
 						if (Actions.Fired(Action::ToggleSettings)) Controls.Leave(*actions);
 						if (Actions.Fired(Action::SettingsUp)) Controls.Move(-1);
@@ -2662,6 +2668,20 @@ namespace client {
 		hardware.Gamepads = movable;
 		hardware.Nanoseconds = SDL_GetTicksNS();
 		engine::inputactions::FeedInputActions(store, hardware);
+	}
+
+	void Client::DriveRumble() {
+		engine::inputactions::RumbleOrder order;
+		if (const engine::world::WorldId world = InterfaceWorld(); world.IsValid()) {
+			Universe_->Enter(world, [&](engine::ecs::Store &store) {
+				auto *actions = engine::inputactions::ActionsOf(store);
+				if (actions == nullptr) return;
+				// Nobody plays behind the menu.
+				if (Menu.IsOpen()) actions->StopRumbles();
+				order = actions->Rumble();
+			});
+		}
+		Rumble.Drive(Input.Devices(), order, SDL_GetTicksNS());
 	}
 
 	std::optional<uint64_t> Client::InputTickAt(uint64_t localTick) const {
@@ -3952,6 +3972,7 @@ namespace client {
 			ENGINE_PROFILE_CAT("simulation", engine::core::ProfileCategory::Simulation);
 			Universe_->Tick(delta);
 		}
+		DriveRumble();
 		// A replica's runtime starts before the server's scripts say which
 		// language they are in; switch it, between ticks, once they have.
 		AdoptReplicaLanguages();

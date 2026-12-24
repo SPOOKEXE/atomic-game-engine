@@ -121,7 +121,8 @@ namespace {
 	// Draws until rays meet the whole of what they are meant to.
 	RayScene &Arrived(Stage &stage) {
 		stage.Draw();
-		RayScene &scene = RaySceneFor(*RendererAccess::State(stage.Fixture.Render), stage.View, true);
+		RayScene &scene =
+			RaySceneFor(*RendererAccess::State(stage.Fixture.Render), stage.View, RayUse::Light);
 		for (int frame = 0; frame < 400 && (frame < 16 || !scene.Complete()); ++frame)
 			stage.Draw();
 		return scene;

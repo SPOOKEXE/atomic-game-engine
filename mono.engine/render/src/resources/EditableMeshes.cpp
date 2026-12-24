@@ -1,15 +1,23 @@
 #include <engine/assets/Mesh.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/Particles.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/resources/EditableMeshes.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/scene/meshes/MorphTargets.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <iterator>
+#include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -447,6 +455,80 @@ namespace engine::render {
 			}
 			return renderer.PatchMesh(name, patch, owner);
 		}
+
+		// Calls `visit` with every mesh name a row of the world draws.
+		template <class Visit> void EachDrawnMesh(engine::ecs::Store &store, Visit &&visit) {
+			using engine::ecs::Entity;
+			store.Each<const engine::scene::Visual>([&](Entity, const engine::scene::Visual &row) {
+				visit(row.Mesh);
+			});
+			store.Each<const engine::scene::LODAuto>([&](Entity, const engine::scene::LODAuto &row) {
+				std::ranges::for_each(row.Meshes, visit);
+			});
+			store.Each<const engine::scene::LODCustom>([&](Entity, const engine::scene::LODCustom &row) {
+				std::ranges::for_each(row.Meshes, visit);
+			});
+			store.Each<const engine::scene::FoliageSpecies>([&](Entity,
+																const engine::scene::FoliageSpecies &row) {
+				std::ranges::for_each(row.Meshes, visit);
+			});
+			store.Each<const engine::effects::ParticleMesh>([&](Entity,
+																const engine::effects::ParticleMesh &row) {
+				visit(row.Mesh);
+				visit(row.FarMesh);
+			});
+		}
+
+		// Changes whenever a row `EachDrawnMesh` reads does. Never zero.
+		uint64_t DrawnMeshesVersion(engine::ecs::Store &store) {
+			uint64_t version = 1;
+			const auto fold = [&]<class Row>(std::type_identity<Row>) {
+				store.Observe<Row>();
+				version = engine::scene::MixSignature(version, store.ComponentChangeVersion<Row>());
+				version = engine::scene::MixSignature(version, store.ComponentMembershipVersion<Row>());
+			};
+			fold(std::type_identity<engine::scene::Visual>{});
+			fold(std::type_identity<engine::scene::LODAuto>{});
+			fold(std::type_identity<engine::scene::LODCustom>{});
+			fold(std::type_identity<engine::scene::FoliageSpecies>{});
+			fold(std::type_identity<engine::effects::ParticleMesh>{});
+			return version == 0 ? 1 : version;
+		}
+	}
+
+	void EditableMeshUploader::ReleaseGone(
+		UploadScope &scope, engine::ecs::Store &store, Renderer &renderer, size_t live
+	) {
+		// The rows are watched only for a mesh that is gone and still drawn, which few
+		// worlds ever have: watching moves every row there is once.
+		if (!scope.Gone.empty() && (scope.Naming == 0 || scope.Naming != DrawnMeshesVersion(store))) {
+			std::unordered_set<uint32_t> spare;
+			for (const auto &[entity, name] : scope.Gone)
+				spare.insert(name.Id());
+			EachDrawnMesh(store, [&](core::Name name) { spare.erase(name.Id()); });
+			std::erase_if(scope.Gone, [&](const auto &gone) {
+				if (!spare.contains(gone.second.Id())) return false;
+				// Two worlds of one owner that count their entities alike share the mesh.
+				if (std::ranges::none_of(Scopes, [&](const UploadScope &other) {
+						return &other != &scope && other.Owner == scope.Owner &&
+							   other.Revisions.contains(gone.first);
+					})) {
+					(void)renderer.DropMesh(gone.second, scope.Owner);
+					(void)scene::ForgetMesh(store, gone.second);
+				}
+				return true;
+			});
+			scope.Naming = scope.Gone.empty() ? 0 : DrawnMeshesVersion(store);
+		}
+		if (live == scope.Revisions.size()) return;
+		// Not before the next refresh: this frame's view may be collected already.
+		std::erase_if(scope.Revisions, [&](const auto &held) {
+			if (store.Get<engine::scene::EditableMesh>(engine::ecs::Entity(held.first)) != nullptr)
+				return false;
+			scope.Gone.emplace_back(held.first, held.second.Name);
+			scope.Naming = 0;
+			return true;
+		});
 	}
 
 	size_t EditableMeshUploader::Refresh(
@@ -456,19 +538,28 @@ namespace engine::render {
 			return scope.World == store.Identity() && scope.Owner == owner;
 		});
 		if (foundScope == Scopes.end()) {
-			Scopes.push_back({store.Identity(), owner, {}});
+			Scopes.push_back({store.Identity(), owner, {}, {}, 0});
 			foundScope = std::prev(Scopes.end());
 		}
 		auto &uploadedRevisions = foundScope->Revisions;
 		size_t uploaded = 0;
+		const size_t held = uploadedRevisions.size();
+		size_t live = 0;
 
 		store.Each<const engine::scene::EditableMesh>([&](engine::ecs::Entity entity,
 														  const engine::scene::EditableMesh &mesh) {
 			// A split collision cell is a piece of its owner's mesh for physics
 			// only: positions and indices, never drawn.
 			if (store.Has<engine::scene::SplitCollisionCell>(entity)) return;
-			const UploadScope::Revision revision{mesh.Revision, mesh.Packing.Revision};
 			const auto found = uploadedRevisions.find(entity.Id);
+			if (found != uploadedRevisions.end()) ++live;
+			// Smooth ground is drawn from its own chunks, and these only stop things. A
+			// table that took them would grow for as long as somebody travels.
+			if (store.Has<engine::scene::TerrainChunk>(entity)) {
+				const auto *visual = store.Get<engine::scene::Visual>(entity);
+				if (visual != nullptr && !visual->Visible) return;
+			}
+			UploadScope::Revision revision{mesh.Revision, mesh.Packing.Revision, {}, false};
 			if (found != uploadedRevisions.end() && found->second == revision) {
 				// The steady state: an integer compare, for
 				// `ShaderLibrary::Refresh`'s exact reason.
@@ -476,6 +567,7 @@ namespace engine::render {
 			}
 
 			const engine::core::Name name = engine::scene::EditableMeshContentName(store, entity);
+			revision.Name = name;
 			const engine::scene::EditableMeshFit *fit = store.Get<engine::scene::EditableMeshFit>(entity);
 			const engine::scene::MorphTargets *morphs = store.Get<engine::scene::MorphTargets>(entity);
 			if (found != uploadedRevisions.end() && found->second.Patchable &&
@@ -536,6 +628,8 @@ namespace engine::render {
 			}
 		});
 
+		// Those added just now are not among the ones held before.
+		ReleaseGone(*foundScope, store, renderer, live + (uploadedRevisions.size() - held));
 		return uploaded + Lods.Refresh(store, renderer, owner);
 	}
 
