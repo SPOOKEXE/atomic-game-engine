@@ -275,8 +275,6 @@ TEST_CASE("a layer near water keeps to the bed and the banks of a river", "[rend
 	CHECK(covered(4) > 0.05);
 }
 
-}
-
 TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is", "[render][terrain][gpu]") {
 	GroundWorld world(640, 360);
 	const auto box = [&](std::array<double, 3> centre, core::Vector3 half) {
