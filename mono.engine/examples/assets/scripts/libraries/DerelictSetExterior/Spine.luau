@@ -168,7 +168,9 @@ function Spine.Modules(prefix: string, scale: number): Modules
 end
 
 -- A hub stands in the shade of its ring in every shot, so its paint is paler than the spine's.
-local HUB = { Metal = Stock.Shade(112, 111, 110), Aluminium = Stock.Shade(146, 143, 137) }
+local HUB = { Metal = Stock.Shade(98, 97, 96), Aluminium = Stock.Shade(124, 121, 116) }
+-- Its arms stand out into the sun, and shot 5 sees their feet from thirty metres.
+local ARM = { Metal = Stock.Shade(74, 74, 75), Aluminium = Stock.Shade(96, 94, 90) }
 
 -- What holds a ring: a thick drum with black and white fields, and lattice arms. The drum is
 -- one quarter four times and the arms are one.
@@ -178,7 +180,7 @@ function Spine.Hub(): Stock.Item
 		local wall = S.ArcPatch(ID, radius, 0, 90, long)
 		wall.Step = 1
 		G.Cover(batch, wall, {
-			Scale = 4.8, Density = 0.48, Height = 0.32, Panels = Stock.Dark, Blocks = MIXED,
+			Scale = 4.1, Density = 0.48, Height = 0.32, Panels = Stock.Dark, Blocks = MIXED,
 			Lamps = { "LampAmber", "LampWhite" }, LampChance = 0.35,
 		})
 		for band = 0, 1 do
@@ -192,18 +194,38 @@ function Spine.Hub(): Stock.Item
 		end
 	end, { Detail = 0.25, Seed = 78, Paint = HUB })
 	local arm = Stock.Make("HubArm", function(batch)
-		-- A foot of stepped blocks, a lattice and a cap at the street.
+		-- A foot like the root of a crane: a thick plate, a cone with struts round it, and what feeds
+		-- the arm all over the plate. Then a lattice, and a cap at the street.
+		local random = batch.Random
 		local foot = CFrame.fromMatrix(out(0, radius, 0), Vector3.zAxis, out(0, 1, 0):Cross(Vector3.zAxis), out(0, 1, 0))
-		for step = 0, 3 do
-			local size = 11 - step * 1.9
+		local upright = CFrame.Angles(math.pi / 2, 0, 0)
+		Kit.Piece(batch)
+		S.Box(batch, "Metal", foot * C(0, 0, 0.3), v3(11, 11, 1), 0.12)
+		Kit.Piece(batch)
+		S.Cylinder(batch, "Metal", foot * C(0, 0, 3) * upright, 4.3, 4.6, { Sides = 12, Top = 2.9, Bevel = 0.1 })
+		for _, collar in { { 1.1, 4.7 }, { 3.2, 3.8 }, { 5.2, 3.2 } } do
 			Kit.Piece(batch)
-			S.Box(batch, if step % 2 == 0 then "Aluminium" else "Metal", foot * C(0, 0, 0.8 + step * 1.3), v3(size, size, 1.3), 0.12)
-			-- Lugs round each step, or it is a bare block.
-			for lug = -2, 2 do
-				for _, side in { -1, 1 } do
-					S.Box(batch, "Metal", foot * C(lug * size / 5.4, side * size / 2, 0.8 + step * 1.3), v3(size * 0.09, 0.5, 0.8), 0.05)
-				end
+			S.Cylinder(batch, "Aluminium", foot * C(0, 0, collar[1]) * upright, collar[2], 0.3, { Sides = 12, Bevel = 0.06 })
+		end
+		for strut = 0, 7 do
+			local angle = (strut + 0.5) / 8 * math.pi * 2
+			local way = v3(math.cos(angle), math.sin(angle), 0)
+			S.Pipe(batch, "Metal", { foot:PointToWorldSpace(way * 5.3 + v3(0, 0, 0.8)), foot:PointToWorldSpace(way * 3.1 + v3(0, 0, 5)) }, 0.17, { Sides = 6, Caps = false })
+		end
+		for _ = 1, 22 do
+			local size = v3(random:NextNumber(0.35, 1.3), random:NextNumber(0.35, 1.5), random:NextNumber(0.25, 1.1))
+			local x, y = random:NextNumber(-4.9, 4.9), random:NextNumber(-4.9, 4.9)
+			-- Those that would stand in the cone go out to the rim of the plate.
+			if x * x + y * y < 23 then
+				x = if x < 0 then -4.8 else 4.8
 			end
+			Kit.Piece(batch)
+			S.Box(batch, if random:NextNumber() < 0.75 then "Metal" else "Aluminium", foot * C(x, y, 0.8 + size.Z / 2), size, 0.05)
+		end
+		for line = -1, 1 do
+			S.Pipe(batch, "Aluminium", {
+				foot:PointToWorldSpace(v3(line * 1.1, -5.3, 1)), foot:PointToWorldSpace(v3(line * 0.9, -4.1, 1.5)), foot:PointToWorldSpace(v3(line * 0.7, -2.9, 5.4)),
+			}, 0.16, { Bend = 0.5, Sides = 6 })
 		end
 		local from, to = radius + 5, Ring.Street - 1
 		S.Truss(batch, "Metal", out(0, from, 0), out(0, to, 0), 4.2, { Radius = 0.42, Bays = 6, Joints = false })
@@ -213,7 +235,7 @@ function Spine.Hub(): Stock.Item
 		Kit.Piece(batch)
 		S.Box(batch, "Orange", foot * C(0, 0, to - radius - 0.4), v3(6, 6, 0.9), 0.1)
 		S.Box(batch, "Metal", foot * C(0, 0, to - radius + 0.7), v3(8, 7, 1.6), 0.15)
-	end, { Detail = 0.5, Seed = 79, Paint = HUB })
+	end, { Detail = 0.5, Seed = 79, Paint = ARM })
 	local members = { { Item = hoops, At = ID } }
 	for turn = 0, 3 do
 		table.insert(members, { Item = quarter, At = CFrame.Angles(0, 0, turn * math.pi / 2) })

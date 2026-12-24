@@ -568,7 +568,7 @@ function Tug.Stock(): Goods
 	end, { Detail = 0.5, Seed = 65, Near = true, Paint = WALL })
 	local roof = Stock.Make("TugRoof", function(batch)
 		G.Cover(batch, S.FlatPatch(CFrame.identity, 1.2, 0.8), {
-			Scale = 0.3, Density = 0.6, Height = 0.16, Ground = "", Panels = { "Metal" }, Blocks = { "Metal", "Black", "Aluminium" },
+			Scale = 0.36, Density = 0.4, Height = 0.16, Ground = "", Panels = { "Metal" }, Blocks = { "Metal", "Black", "Aluminium" },
 			Pipes = { "Rubber", "Hose" }, LampChance = 0.5, Lamps = { "LampAmber" },
 		})
 	end, { Detail = 0.5, Seed = 66, Near = true, Paint = WALL })
@@ -649,10 +649,10 @@ function Tug.Build(parent: Instance, goods: Goods, title: string): Cabin
 	-- ahead, and over each console the glow of its keys, high enough to spread on the plates. The
 	-- radar's is a cone out of the glass: one that hangs before it would light the black of it.
 	local amber = Color3.fromRGB(255, 212, 164)
-	parts[lamp(parent, "BrowLamp", Color3.fromRGB(255, 206, 150), 5, 2.6, 80)] = CFrame.lookAt(v3(0, 1.2, -0.66), v3(0, 0.1, -0.36))
-	parts[lamp(parent, "RadarGlow", Color3.fromRGB(70, 255, 150), 1.6, 1.7, 130)] = SCREEN * C(0, 0, 0.03) * CFrame.Angles(0, math.pi, 0)
+	parts[lamp(parent, "BrowLamp", Color3.fromRGB(255, 206, 150), 3, 2.6, 80)] = CFrame.lookAt(v3(0, 1.2, -0.66), v3(0, 0.1, -0.36))
+	parts[lamp(parent, "RadarGlow", Color3.fromRGB(70, 255, 150), 2.4, 1.7, 130)] = SCREEN * C(0, 0, 0.03) * CFrame.Angles(0, math.pi, 0)
 	for _, side in { -1, 1 } do
-		parts[lamp(parent, "KeyGlow", amber, 1.9, 1.7)] = C(side * 0.56, 0.62, -0.4)
+		parts[lamp(parent, "KeyGlow", amber, 1.2, 1.7)] = C(side * 0.56, 0.62, -0.4)
 	end
 	return { Parts = parts, Sticks = sticks, Radar = radar, Last = -1, Shown = true }
 end
@@ -664,7 +664,7 @@ function Tug.Step(self: Cabin, hips: CFrame, clip: string, seconds: number, pace
 		part.CFrame = hips * frame
 	end
 	if self.Shown then
-		Machine.Screen(hips * SCREEN, 0.09)
+		Machine.Screen(hips * SCREEN, 0.15)
 	end
 	for side, parts in self.Sticks do
 		local foot = hips * C(FISTS[side] - v3(0, 0.12, 0)) * tip(clip, side, seconds)

@@ -38,7 +38,7 @@ vec4 Torch(vec3 place) {
 		middle += bright;
 		here += bright * smoothstep(edge, mix(edge, 1.0, 0.1), aligned);
 	}
-	return vec4(toward, exp(-pow(away / 0.165, 3.0)) * middle / max(here, 0.05));
+	return vec4(toward, exp(-pow(away / 0.165, 2.4)) * middle / max(here, 0.05));
 }
 
 vec3 Lamp(LightSample l, vec4 torch, float others) {
@@ -156,6 +156,7 @@ void PaneSurface(SurfaceInput i, inout SurfaceOutput o) {
 	// Every pod has its own share: the place in the world decides, for all wear two panes.
 	float share = LookNoise(i.WorldPosition * vec3(1.9, 2.6, 1.9) + 7.0);
 	float cold = (0.55 + 0.75 * smoothstep(0.1, -0.8, p.y)) * (0.55 + 0.9 * smoothstep(0.3, 0.7, broad)) * (0.35 + 1.4 * share);
+	cold = min(cold, 1.9);
 	float gaps = smoothstep(0.26, 0.4, LookNoise(i.WorldPosition * 5.5 + 3.0));
 	float pixel = length(fwidth(p)) * 0.7;
 	vec2 on = Along(p, rim) + (close - 0.5) * 0.012;
@@ -164,17 +165,17 @@ void PaneSurface(SurfaceInput i, inout SurfaceOutput o) {
 	float reach = 0.012 + 0.03 * cold;
 	float crust = smoothstep(reach * (0.7 + 0.8 * torn), reach * 0.3, rim);
 	vec2 root = on - vec2(0.0, reach * 0.6);
-	float needles = max(Needles(root, 0.0062, 0.052 * cold, seed, pixel), 0.85 * Needles(root, 0.0034, 0.03 * cold, seed + 5.0, pixel));
+	float needles = max(Needles(root, 0.0062, 0.045 * cold, seed, pixel), 0.85 * Needles(root, 0.0034, 0.03 * cold, seed + 5.0, pixel));
 	// Rime has bloomed white over the glass behind them, in grains, and thins out to the clear middle.
 	// Threads that drops drew when they ran down stay open.
 	float grain = mix(LookNoise(vec3(p * 620.0, seed + 2.0)), 0.5, clamp(pixel * 500.0, 0.0, 1.0));
-	float far = rim / (0.035 + 0.085 * cold) + (close - 0.5) * 1.1;
+	float far = rim / (0.02 + 0.028 * cold) + (close - 0.5) * 1.1;
 	float bloom = 0.8 * exp(-max(far, 0.0) * max(far, 0.0)) * (0.7 + 0.6 * grain);
-	bloom = max(bloom, 0.16 * exp(-rim / 0.16) * (0.4 + broad));
+	bloom = max(bloom, 0.12 * exp(-rim / 0.05) * (0.4 + broad));
 	bloom *= 1.0 - 0.6 * smoothstep(0.72, 0.8, LookNoise(vec3(p.x * 60.0, p.y * 1.3, seed)));
-	// A thin breath of frost over the head, in patches.
-	float breath = 0.34 * smoothstep(1.0, 0.2, length((p - vec2(0.0, 0.5)) / vec2(0.34, 0.3))) * smoothstep(0.36, 0.62, LookFbm(i.WorldPosition * 9.0 + 5.0)) * (0.75 + 0.5 * grain);
-	float ice = clamp(max(max(crust, needles * (0.75 + 0.25 * close)) * (0.25 + 0.75 * gaps), max(bloom, breath)), 0.0, 1.0);
+	// It is clear a hand's breadth from the rim, for what lies behind is what the shot is about.
+	float edge = smoothstep(0.125, 0.07, rim + (close - 0.5) * 0.04);
+	float ice = edge * clamp(max(max(crust, needles * (0.75 + 0.25 * close)) * (0.25 + 0.75 * gaps), bloom), 0.0, 1.0);
 
 	vec3 facing = dot(i.Normal, i.View) < 0.0 ? -i.Normal : i.Normal;
 	vec3 rough = LookHash3(floor(vec3(p, seed) / 0.0018)) - 0.5;
@@ -244,6 +245,7 @@ local BED = TORCH .. [[
 #pragma parameter float weave = 1
 #pragma parameter float folds = 0 // how deep the creases of a cloth are
 #pragma parameter float rime = 0 // how much of it lies under thick frost
+#pragma parameter float quilt = 0 // metres from seam to seam of a quilted cloth
 
 // Creases of a cloth that lies long: sharp ridges, most of them across the body.
 float Crease(vec2 p, float seed) {
@@ -253,16 +255,29 @@ float Crease(vec2 p, float seed) {
 	return large * large * 0.7 + small * small * 0.3;
 }
 
+// How high a quilted cloth stands at a place in metres: 0 in its seams and 1 between them.
+float Quilted(vec2 p) {
+	vec2 off = abs(sin(vec2(p.x + p.y, p.x - p.y) * 2.2214 / quilt));
+	return pow(off.x * off.y, 0.4);
+}
+
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec4 piece = i.Attributes[0];
 	vec3 at = vec3(i.MeshUV * weave, piece.x * 9.0);
 	float crease = 0.5;
+	vec2 slope = vec2(0.0);
 	if (folds > 0.0) {
 		float e = 0.004;
 		crease = Crease(at.xy, at.z);
-		vec2 slope = vec2(Crease(at.xy + vec2(e, 0.0), at.z), Crease(at.xy + vec2(0.0, e), at.z)) - crease;
-		o.Normal = ApplyNormalMap(i.Normal, i.MeshUV, normalize(vec3(-slope * folds * 5.0, 1.0)) * 0.5 + 0.5);
+		slope = (vec2(Crease(at.xy + vec2(e, 0.0), at.z), Crease(at.xy + vec2(0.0, e), at.z)) - crease) * folds * 5.0;
 	}
+	if (quilt > 0.0) {
+		float e = 0.002, high = Quilted(i.MeshUV);
+		vec2 rise = vec2(Quilted(i.MeshUV + vec2(e, 0.0)), Quilted(i.MeshUV + vec2(0.0, e))) - high;
+		slope += clamp(rise / e * quilt * 0.13, -1.1, 1.1);
+		piece.z = max(piece.z, 0.85 * smoothstep(0.55, 0.1, high));
+	}
+	if (folds + quilt > 0.0) o.Normal = ApplyNormalMap(i.Normal, i.MeshUV, normalize(vec3(-slope, 1.0)) * 0.5 + 0.5);
 	float broad = LookFbm(at * 5.0);
 	float thread = LookNoise(vec3(at.xy * vec2(900.0, 260.0), 1.0)) + LookNoise(vec3(at.xy * vec2(260.0, 900.0), 2.0));
 	thread = mix(thread * 0.5, 0.5, clamp(length(fwidth(at.xy)) * 700.0, 0.0, 1.0));
@@ -273,20 +288,18 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// Thick frost in patches, no two sleepers alike. It fills what lies deep.
 		vec3 w = i.WorldPosition;
 		float grain = LookNoise(w * 330.0), edge = mix(0.72, 0.43, rime), soft = mix(0.16, 0.03, rime);
-		// Warm breath has kept a place of a face clear: `Attribute0.y` below zero. Its edge is melted, not broken.
-		float breath = max(-piece.y, 0.0);
-		soft += 0.07 * min(breath * 2.0, 1.0);
-		float under = smoothstep(edge - soft, edge + soft, LookFbm(w * 15.0) + 0.1 * (grain - 0.5) + 0.06 * piece.z - 0.42 * breath);
-		// Cold skin is blotched where it is bare.
-		o.Albedo *= mix(vec3(0.7, 0.78, 0.85), vec3(1.2, 1.12, 1.08), LookFbm(w * 38.0 + 9.0));
+		float under = smoothstep(edge - soft, edge + soft, LookFbm(w * 15.0) + 0.1 * (grain - 0.5) + 0.06 * piece.z);
 		o.Albedo = mix(o.Albedo, vec3(0.46, 0.53, 0.58) * (0.6 + 0.65 * grain), under * mix(0.6, 0.95, rime));
 		o.Normal = normalize(o.Normal + (LookHash3(floor(w / 0.0017)) - 0.5) * 0.45 * under);
 		piece.z *= 1.0 - 0.7 * under;
 	}
 	o.Occlusion = 1.0 - 0.8 * piece.z;
 	o.Custom[1].x = o.Occlusion;
-	// A face plate mirrors the pale rim of the pod where it bends away.
+	// A visor mirrors the pale rim of the pod where it bends away, and the strips of the ceiling over it.
+	float above = reflect(-i.View, i.Normal).y;
 	o.Emissive = vec3(0.03, 0.045, 0.06) * gloss * pow(1.0 - clamp(dot(i.Normal, i.View), 0.0, 1.0), 2.0);
+	float misted = smoothstep(0.35, 0.65, LookNoise(i.WorldPosition * vec3(9.0, 14.0, 9.0)));
+	o.Emissive += vec3(0.075, 0.115, 0.15) * smoothstep(0.7, 1.0, gloss) * smoothstep(0.56, 0.7, above) * smoothstep(0.84, 0.74, above) * (0.15 + 0.85 * misted);
 	o.Custom[2] = Torch(i.WorldPosition);
 }
 
@@ -643,10 +656,10 @@ end
 
 -- Things in a closed pod: `gloss` 0 for cloth and 1 for a face plate. `weave` is the metres that one
 -- of the texture coordinates covers, `folds` how creased a cloth is and `rime` how much of it lies under
--- thick frost, both 0 to 1.
-function Frost.Bed(gloss: number, weave: number, folds: number?, rime: number?): Material
-	local deep, white = folds or 0, rime or 0
-	return Frost.Look(`BaysBed {gloss} {weave} {deep} {white}`, "BaysBed", BED, { gloss = gloss, weave = weave, folds = deep, rime = white })
+-- thick frost, both 0 to 1. `quilt` is the metres between the seams of a quilted cloth.
+function Frost.Bed(gloss: number, weave: number, folds: number?, rime: number?, quilt: number?): Material
+	local deep, white, seams = folds or 0, rime or 0, quilt or 0
+	return Frost.Look(`BaysBed {gloss} {weave} {deep} {white} {seams}`, "BaysBed", BED, { gloss = gloss, weave = weave, folds = deep, rime = white, quilt = seams })
 end
 
 function Frost.WetFloor(): Material

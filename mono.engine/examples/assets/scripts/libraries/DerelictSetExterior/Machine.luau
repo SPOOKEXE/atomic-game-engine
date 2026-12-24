@@ -62,11 +62,11 @@ void Used(vec2 m, float wide, vec4 piece, SurfaceInput i, inout SurfaceOutput s)
 	// Fine scratches in two ways, in patches.
 	float line = max(Grain(vec2(m.x * 5.0 + m.y, m.y * 330.0 - m.x * 70.0), wide * 330.0), Grain(vec2(m.y * 7.0, m.x * 290.0 + m.y * 110.0), wide * 290.0));
 	float scratch = smoothstep(0.86, 0.96, line) * smoothstep(0.45, 0.7, hand) * 0.7;
-	// An edge is rubbed to a thin bright line, broken here and there, with chips behind it.
-	float rubbed = smoothstep(0.72, 0.97, piece.y) * smoothstep(0.22, 0.55, hand);
+	// An edge is rubbed bare where hands and boots reach it, a hand's breadth here and there.
+	float rubbed = smoothstep(0.86, 1.0, piece.y) * smoothstep(0.56, 0.74, 0.55 * hand + 0.45 * Grain(m * 9.0 + 40.0, wide * 9.0)) * (0.35 + 0.65 * fine);
 	float reach = worn * (0.45 + 1.1 * broad);
 	float chip = smoothstep(1.0 - reach, 1.1 - reach, piece.y * (0.2 + 0.85 * fine));
-	float gone = clamp(max(rubbed * 0.85, chip) + scratch + rivet * 0.45, 0.0, 1.0);
+	float gone = clamp(max(rubbed * 0.8, chip * 0.4) + scratch + rivet * 0.3, 0.0, 1.0);
 	// Dust lies on what looks up, dirt in the corners.
 	float dust = smoothstep(0.35, 0.95, i.Normal.y) * (0.25 + 0.75 * hand) * 0.5;
 	albedo = mix(albedo, vec3(0.095, 0.09, 0.082), dust);
@@ -95,6 +95,25 @@ void Surface(SurfaceInput i, inout SurfaceOutput s) {
 	float fine = 0.6 * Grain(metres * grain, wide * grain) + 0.4 * Grain(metres * grain * 3.1, wide * grain * 3.1);
 
 	vec3 paint = inColour.rgb;
+	// Every face is built of smaller plates than its mesh has: two sizes of them, each with its own
+	// tone and a dark joint, and some of the small ones are vents. Triangles as fine as this would
+	// be millions. What is thinner than a pixel covers its share of it, or goes to its mean.
+	vec2 big = metres / vec2(1.25, 0.8);
+	big.x += Dice(vec2(floor(big.y), 3.0));
+	vec2 cell = floor(big), in_ = big - cell;
+	float joint = min(min(in_.x, 1.0 - in_.x) * 1.25, min(in_.y, 1.0 - in_.y) * 0.8);
+	float lines = clamp((0.016 - joint) / wide + 0.5, 0.0, min(1.0, 0.032 / wide));
+	float shade = mix(mix(0.62, 1.2, Dice(cell + 31.0)), 0.91, smoothstep(0.3, 1.0, wide));
+	if (Dice(cell + 57.0) < 0.55) {
+		vec2 small = in_ * vec2(4.0, 3.0), cell2 = floor(small), at = (small - cell2) * vec2(0.3125, 0.2667);
+		float share = 1.0 - smoothstep(0.09, 0.28, wide);
+		float edge = min(min(at.x, 0.3125 - at.x), min(at.y, 0.2667 - at.y));
+		float kind2 = Dice(cell * 7.0 + cell2 + 83.0);
+		lines = max(lines, clamp((0.009 - edge) / wide + 0.5, 0.0, min(1.0, 0.018 / wide)) * share);
+		shade *= mix(1.0, 0.7 + 0.5 * kind2, share);
+		if (kind2 > 0.8 && edge > 0.035) shade *= mix(1.0, 0.45 + 0.4 * step(0.5, fract(at.y * 26.0)), 1.0 - smoothstep(0.01, 0.03, wide));
+	}
+	paint *= shade * (1.0 - 0.8 * lines);
 	vec3 deep = i.WorldPosition - port;
 	bool inside = bounce > 0.0 && deep.z < 0.2 && deep.z > -42.0 && dot(deep.xy, deep.xy) < 81.0;
 	// Along the spine each piece was made in another yard and burnt in another year. The streets of

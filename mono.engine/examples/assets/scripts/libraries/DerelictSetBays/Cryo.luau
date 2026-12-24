@@ -27,8 +27,10 @@ local FIRST_POD = 0.9
 -- The pod: its box, and the opening in its front.
 local WIDE, TALL, DEEP = 1.06, 2.14, 0.62
 local OPEN_WIDE, OPEN_TALL, OPEN_MIDDLE, CORNER = 0.76, 1.7, 1.17, 0.2
--- On the left, second from the camera, stands the empty one.
+-- On the left, second from the camera, stands the open one. In some of the others nobody lies either:
+-- side and number together.
 local EMPTY = 2
+local VACANT = { [-5] = true, [1] = true, [6] = true }
 
 local DOOR_WIDE, DOOR_TALL = 1.42, 2.12
 
@@ -54,7 +56,7 @@ local function padding(batch: Batch)
 			-- A flat bolster, drawn in by a seam now and then.
 			local across = (rim / roll) * 2 - 1
 			local seam = math.abs((along / 0.29) % 1 - 0.5) * 0.29
-			return 0.028 + (0.046 + 0.008 * math.noise(x * 8, y * 8, 6.1)) * (1 - across ^ 4) ^ 0.6 * (1 - 0.4 * math.exp(-(seam / 0.017) ^ 2))
+			return 0.028 + (0.046 + 0.008 * math.noise(x * 8, y * 8, 6.1)) * math.max(1 - across ^ 4, 0) ^ 0.6 * (1 - 0.4 * math.exp(-(seam / 0.017) ^ 2))
 		end
 		local a, b = math.abs(math.sin((x + y) * math.pi / 0.13)), math.abs(math.sin((x - y) * math.pi / 0.13))
 		local quilt = 0.028 * (a * b) ^ 0.4 + 0.006 * math.noise(x * 9, y * 9, 3.3)
@@ -82,19 +84,54 @@ local function padding(batch: Batch)
 			Mesh.Quad(bag, a, a + 1, d + 1, d)
 		end
 	end
-	-- The tub's sides are lined with it as well.
-	local x, y, deep = OPEN_WIDE / 2 - 0.004, OPEN_TALL / 2, -0.012
-	local walls: { { Vector3 } } = {
-		{ v(-x, -y, deep), v(-x, -y, floor), v(-x, y, floor), v(-x, y, deep) }, { v(x, -y, floor), v(x, -y, deep), v(x, y, deep), v(x, y, floor) },
-		{ v(-x, y, floor), v(x, y, floor), v(x, y, deep), v(-x, y, deep) }, { v(-x, -y, deep), v(x, -y, deep), v(x, -y, floor), v(-x, -y, floor) },
-	}
-	for _, side in walls do
-		local out = (side[2] - side[1]):Cross(side[3] - side[1]).Unit
-		local corners = {}
-		for index, at in side do
-			corners[index] = Mesh.Vertex(bag, at + v(0, OPEN_MIDDLE, 0), out, at.Z, at.X + at.Y, batch.Seed, 0, 0.5)
+	-- The tub's sides are lined with it as well, in two rolls with tufts, round at the corners like the
+	-- glass, so nothing of the shell shows.
+	-- It lies just within the walls of the shell, seams and all.
+	local r = CORNER
+	local up, over, bend = OPEN_TALL / 2 - 0.005 - r, OPEN_WIDE / 2 - 0.005 - r, r * math.pi / 2
+	local total = 4 * (up + over + bend)
+	local TUFTS, STEPS, RINGS = 30, 3, 6
+	local quarter = total / 4
+	-- The place on the outline `s` metres along it, from the middle of the right side up, and the way out.
+	local function outline(s: number): (Vector3, Vector3)
+		s %= total
+		local mirrorX, mirrorY = 1, 1
+		if s > 2 * quarter then
+			s, mirrorY = total - s, -1
 		end
-		Mesh.Quad(bag, corners[1], corners[2], corners[3], corners[4])
+		if s > quarter then
+			s, mirrorX = 2 * quarter - s, -1
+		end
+		local x, y, angle = over + r, s, 0
+		if s > up + bend then
+			x, y, angle = quarter - s, up + r, math.pi / 2
+		elseif s > up then
+			angle = (s - up) / r
+			x, y = over + r * math.cos(angle), up + r * math.sin(angle)
+		end
+		return v(x * mirrorX, y * mirrorY, 0), v(math.cos(angle) * mirrorX, math.sin(angle) * mirrorY, 0)
+	end
+	local function puff(s: number, part: number): number
+		return 0.026 * math.abs(math.sin(s / total * TUFTS * math.pi) * math.sin(part * 2 * math.pi)) ^ 0.45
+	end
+	local tube = bag.VertexCount
+	for column = 0, TUFTS * STEPS do
+		for ring = 0, RINGS do
+			local s, part = column / (TUFTS * STEPS) * total, ring / RINGS
+			local on, out = outline(s)
+			local here = puff(s, part)
+			local e = 0.004
+			local along, deeper = (puff(s + e, part) - puff(s - e, part)) / (2 * e), (puff(s, part + e) - puff(s, part - e)) / (2 * e * 0.288)
+			local normal = (-out - v(-out.Y, out.X, 0) * math.clamp(along, -1, 1) + Vector3.zAxis * math.clamp(deeper, -1, 1)).Unit
+			local at = on - out * here + v(0, OPEN_MIDDLE, -0.012 + (floor + 0.012) * part)
+			Mesh.Vertex(bag, batch.Frame:PointToWorldSpace(at), batch.Frame:VectorToWorldSpace(normal), part * 0.288, s, batch.Seed, 0, math.clamp(1 - here / 0.02, 0, 1) * 0.9)
+		end
+	end
+	for column = 0, TUFTS * STEPS - 1 do
+		for ring = 0, RINGS - 1 do
+			local a = tube + column * (RINGS + 1) + ring
+			Mesh.Quad(bag, a + 1, a, a + RINGS + 1, a + RINGS + 2)
+		end
 	end
 end
 
@@ -127,9 +164,7 @@ local function body(batch: Batch)
 	local low = OPEN_MIDDLE - OPEN_TALL / 2 - 0.1
 	Shape.Box(batch, "White", CFrame.new(0, 0.1 + low / 2, -DEEP / 2), v(OPEN_WIDE + 0.02, low, DEEP - 0.01), 0.025)
 	Shape.Box(batch, "Black", CFrame.new(0, OPEN_MIDDLE, -0.45), v(OPEN_WIDE + 0.1, OPEN_TALL + 0.1, 0.24), 0.02)
-	-- Corners between the round opening and the square tub.
 	Shape.Doorway(batch, CFrame.new(0, OPEN_MIDDLE, 0.005), OPEN_WIDE, OPEN_TALL, { Corner = CORNER, Frame = 0.075, Depth = 0.07, Surface = "Aluminium", Bolts = 0.21 })
-	Shape.Doorway(batch, CFrame.new(0, OPEN_MIDDLE, -0.12), OPEN_WIDE + 0.03, OPEN_TALL + 0.03, { Corner = CORNER, Frame = 0.1, Depth = 0.2, Surface = "Black", Bolts = 0 })
 
 	-- Seams and small plates on the shell's face.
 	local face = Shape.FlatPatch(CFrame.new(0, TALL / 2 + 0.1, 0), WIDE, TALL)
@@ -207,29 +242,69 @@ local function drape(x: number, y: number): number
 	return math.max(body, skirt) + folds * (1 - 0.8 * pulled) - 0.012 * pulled
 end
 
--- How far a sleeping face stands out of the plane of its hood at a place of it, in metres, and how much
--- of the light stays out there: closed lids in their sockets, a nose, lips and a chin.
-local function face(x: number, y: number): (number, number)
-	local function lump(cx: number, cy: number, wide: number, high: number): number
-		return math.exp(-((math.abs(x) - cx) / wide) ^ 2 - ((y - cy) / high) ^ 2)
+-- The helmet of the astronaut's suit, its visor along +Z of `at`: a shell in rings round the way it looks,
+-- so the rim of the visor is one clean line.
+local function helmet(batch: Batch, at: CFrame)
+	local AROUND, TAU = 36, math.pi * 2
+	-- A row is a share of the way from the rim of the visor to straight back (or ahead, below zero), a
+	-- radius, a turn beyond that place and how deep it lies.
+	local function rings(surface: string, rows: { { number } })
+		local bag = Mesh.Bag(batch, surface)
+		local first = bag.VertexCount
+		local function place(row: { number }, turn: number): Vector3
+			local across, up = math.abs(math.cos(turn)), math.sin(turn)
+			local tall = if up > 0 then rad(47) else rad(41)
+			local rim = ((across / rad(76)) ^ 2.7 + (math.abs(up) / tall) ^ 2.7) ^ (-1 / 2.7)
+			local off = (if row[1] >= 0 then rim + (math.pi - rim) * row[1] else rim * (1 + row[1])) + row[3]
+			return v(math.sin(off) * math.cos(turn), math.sin(off) * math.sin(turn), math.cos(off)) * row[2] * v(0.91, 0.965, 0.98)
+		end
+		for index, row in rows do
+			for column = 0, AROUND do
+				local turn = column / AROUND * TAU
+				local on = place(row, turn)
+				local before, after = place(rows[math.max(index - 1, 1)], turn), place(rows[math.min(index + 1, #rows)], turn)
+				local round = place(row, turn + 0.05) - place(row, turn - 0.05)
+				local normal = (after - before):Cross(round)
+				-- At the poles a row is a point, and there the ball itself says which way is out.
+				normal = if normal.Magnitude > 1e-7 then normal.Unit else on.Unit
+				Mesh.Vertex(bag, at:PointToWorldSpace(on), at:VectorToWorldSpace(normal), turn * 0.16, row[1], batch.Seed, 0, row[4])
+			end
+		end
+		for row = 0, #rows - 2 do
+			for column = 0, AROUND - 1 do
+				local a = first + row * (AROUND + 1) + column
+				local d = a + AROUND + 1
+				Mesh.Quad(bag, a, d, d + 1, a + 1)
+			end
+		end
 	end
-	local z = 0.07 * math.max(1 - (x / 0.09) ^ 2 - ((y + 0.002) / 0.118) ^ 2, 0) ^ 0.5
-	-- The nose gets wider and higher down to its tip and ends short.
-	local down = math.clamp((0.036 - y) / 0.05, 0, 1)
-	local short = 1 - math.clamp((-0.014 - y) / 0.008, 0, 1)
-	z += (0.005 + 0.013 * down) * math.exp(-(x / (0.009 + 0.006 * down)) ^ 2) * short * math.clamp((0.05 - y) / 0.02, 0, 1)
-	z += 0.004 * lump(0.026, 0.047, 0.024, 0.011) - 0.009 * lump(0.031, 0.027, 0.019, 0.015) + 0.008 * lump(0.031, 0.024, 0.013, 0.01)
-	z += 0.003 * lump(0.042, -0.008, 0.02, 0.022) - 0.006 * lump(0.048, -0.044, 0.018, 0.024) + 0.009 * lump(0, -0.079, 0.02, 0.013)
-	-- The corners of the mouth hang, or it would smile in its sleep.
-	local mouth = -0.0445 - 10 * x * x
-	z += 0.007 * lump(0, mouth + 0.0075, 0.018, 0.0055) + 0.008 * lump(0, mouth - 0.0065, 0.015, 0.006) - 0.005 * lump(0, mouth, 0.02, 0.0025)
-	local lids = math.exp(-((y - 0.0165 - 0.12 * (math.abs(x) - 0.031) ^ 2 * 40) / 0.0028) ^ 2) * math.clamp((0.017 - math.abs(math.abs(x) - 0.031)) / 0.004, 0, 1)
-	local shade = math.max(0.85 * lids, 0.8 * lump(0, mouth, 0.019, 0.0028), 0.75 * lump(0.007, -0.021, 0.006, 0.004), 0.45 * lump(0.02, 0.03, 0.009, 0.01))
-	return z, math.max(shade, math.clamp((x / 0.078) ^ 2 + (y / 0.1) ^ 2 - 0.72, 0, 0.28) * 3)
+	local glass = {}
+	for step = 0, 7 do
+		glass[step + 1] = { -0.999 + step / 7 * 0.999, 0.1535, 0.012 * step / 7, if step == 7 then 0.8 else 0 }
+	end
+	rings("Rubber", glass)
+	rings("White", { { 0, 0.151, -0.01, 1 }, { 0, 0.1655, 0.014, 0.6 }, { 0, 0.1675, 0.026, 0 }, { 0, 0.1675, 0.07, 0 }, { 0, 0.1655, 0.084, 0.5 }, { 0, 0.161, 0.09, 1 } })
+	local shell = {}
+	for step = 0, 8 do
+		shell[step + 1] = { step / 8 * 0.999, 0.162, 0.088 * (1 - step / 8), if step == 0 then 0.9 else 0 }
+	end
+	rings("White", shell)
+	for hand = -1, 1, 2 do
+		local hinge = at * CFrame.new(hand * 0.146, 0.008, -0.012) * CFrame.Angles(0, 0, -hand * math.pi / 2)
+		Kit.Shape.Cylinder(batch, "White", hinge, 0.03, 0.016, { Sides = 18 })
+		Kit.Shape.Cylinder(batch, "Metal", hinge * CFrame.new(0, 0.011, 0), 0.016, 0.008, { Sides = 12 })
+	end
+	-- The ridge over the crown.
+	local crown = {}
+	for step = 0, 7 do
+		local angle = rad(62 + step / 7 * 60)
+		crown[step + 1] = at:PointToWorldSpace(v(0, math.sin(angle) * 0.965, math.cos(angle) * 0.98) * 0.1565)
+	end
+	Kit.Shape.Pipe(batch, "Yellow", crown, 0.012, { Bend = 0.01, Sides = 8 })
 end
 
--- Someone who still sleeps: a hooded suit open at the face, under a blanket that shows shoulders,
--- legs and feet, with three belts across and the hands on top.
+-- Someone who still sleeps, in the astronaut's helmet, under a quilted blanket that shows shoulders, legs
+-- and feet, with three belts across and the hands on top.
 local function sleeper(batch: Batch)
 	local Shape = Kit.Shape
 	local function on(x: number, y: number, over: number): Vector3
@@ -295,44 +370,17 @@ local function sleeper(batch: Batch)
 		Shape.Collar(batch, "Metal", wrist, way, 0.04, 0.02)
 		Shape.Tank(batch, "Cloth", CFrame.lookAt(wrist + way * 0.055, wrist + way) * CFrame.Angles(math.pi / 2, 0, 0), 0.036, 0.11)
 	end
-	-- The head on the pillow: a soft hood with a padded edge round the face, and an air hose from the chin.
-	local head = CFrame.new(0, OPEN_MIDDLE + 0.535, -0.135) * CFrame.Angles(0.12, 0.1, 0.06)
+	-- The head on the pillow, turned a little aside, the ring it stands on, and an air hose from it.
+	local head = CFrame.new(0, OPEN_MIDDLE + 0.55, -0.143) * CFrame.Angles(0.1, 0.16, 0.05)
 	Kit.Piece(batch)
-	Shape.Tank(batch, "Cloth", head, 0.115, 0.27)
-	Shape.Tank(batch, "Cloth", CFrame.new(0, OPEN_MIDDLE + 0.39, -0.19) * CFrame.Angles(0, 0, math.pi / 2), 0.055, 0.26)
-	-- The face fills the hood's opening: rings from the middle out, closer where the features are.
-	local skin = Mesh.Bag(batch, "Rubber")
-	local start, ACROSS, UP = skin.VertexCount, 20, 26
-	local open = head * CFrame.new(0, -0.005, 0.066)
-	for row = 0, UP do
-		for column = 0, ACROSS do
-			-- A square grid pressed into the oval of the hood.
-			local a, b = column / ACROSS * 2 - 1, row / UP * 2 - 1
-			local x, y = 0.086 * a * math.sqrt(1 - b * b / 2), 0.1 * b * math.sqrt(1 - a * a / 2)
-			local high, shade = face(x, y)
-			-- One eye with its brow, and the side of the nose down to the lips, stay free of frost.
-			local clear = math.max(math.exp(-((x - 0.028) / 0.036) ^ 2 - ((y - 0.026) / 0.03) ^ 2), 0.9 * math.exp(-((x - 0.006) / 0.026) ^ 2 - ((y + 0.036) / 0.026) ^ 2))
-			local e = 0.0015
-			local normal = v(face(x - e, y) - face(x + e, y), (face(x, y - e)) - face(x, y + e), 2 * e).Unit
-			Mesh.Vertex(skin, open:PointToWorldSpace(v(x, y, high)), open:VectorToWorldSpace(normal), x, y, batch.Seed, -clear, shade)
-		end
-	end
-	for row = 0, UP - 1 do
-		for column = 0, ACROSS - 1 do
-			local a = start + row * (ACROSS + 1) + column
-			local d = a + ACROSS + 1
-			Mesh.Quad(skin, a, a + 1, d + 1, d)
-		end
-	end
-	local rim = {}
-	for step = 0, 20 do
-		local angle = step / 20 * math.pi * 2
-		rim[step + 1] = head:PointToWorldSpace(v(math.cos(angle) * 0.089, -0.005 + math.sin(angle) * 0.102, 0.05))
-	end
-	Shape.Pipe(batch, "Cloth", rim, 0.015, { Bend = 0.01, Sides = 6, Caps = false })
-	local chin = head:PointToWorldSpace(v(0, -0.115, 0.075))
-	Shape.Pipe(batch, "Black", { chin, chin + v(0.05, -0.05, 0.015), on(0.15, 0.3, 0.02), on(0.25, 0.27, 0.02), v(0.33, OPEN_MIDDLE + 0.3, -0.24) }, 0.013, { Bend = 0.03, Sides = 7 })
-	Shape.Cylinder(batch, "Metal", CFrame.new(chin) * CFrame.Angles(math.pi / 2, 0, 0), 0.02, 0.02)
+	helmet(batch, head)
+	local ring = head * CFrame.new(0, -0.147, 0)
+	Shape.Cylinder(batch, "Metal", ring, 0.122, 0.02, { Sides = 28 })
+	Shape.Cylinder(batch, "Red", ring * CFrame.new(0, -0.02, 0), 0.128, 0.024, { Sides = 28 })
+	Shape.Cylinder(batch, "Metal", ring * CFrame.new(0, -0.04, 0), 0.12, 0.02, { Sides = 28 })
+	local mouth = ring:PointToWorldSpace(v(0.06, -0.02, 0.115))
+	Shape.Pipe(batch, "Black", { mouth, mouth + v(0.02, -0.04, 0.03), on(0.15, 0.3, 0.02), on(0.25, 0.27, 0.02), v(0.33, OPEN_MIDDLE + 0.3, -0.24) }, 0.013, { Bend = 0.03, Sides = 7 })
+	Shape.Cylinder(batch, "Metal", CFrame.new(mouth) * CFrame.Angles(math.pi / 2, 0, 0), 0.02, 0.02)
 end
 
 -- The console between two pods: a leaning cabinet with a small green display and a tag.
@@ -549,19 +597,25 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 			end
 		end
 	end
-	-- What lies behind a pane has a surface that knows it. Colours are light, not a picker's.
+	-- What lies behind a pane has a surface that knows it, and its name is only a place in this list: the
+	-- blue ring at the neck is "Red", the visor "Rubber". Colours are light, not a picker's.
 	local dressed = {
-		Quilt = Color3.new(0.1, 0.13, 0.16), Cloth = Color3.new(0.42, 0.42, 0.4), Rubber = Color3.new(0.29, 0.25, 0.232),
-		Black = Color3.new(0.035, 0.035, 0.038), Metal = Color3.new(0.2, 0.21, 0.22), Yellow = Color3.new(0.5, 0.24, 0.02),
+		Quilt = Color3.new(0.2, 0.22, 0.24), Cloth = Color3.new(0.42, 0.42, 0.4), Rubber = Color3.new(0.07, 0.05, 0.02),
+		Black = Color3.new(0.035, 0.035, 0.038), Metal = Color3.new(0.2, 0.21, 0.22), Yellow = Color3.new(0.5, 0.2, 0.03),
+		White = Color3.new(0.5, 0.5, 0.48), Red = Color3.new(0.02, 0.035, 0.12),
+	}
+	local worn = {
+		Quilt = Frost.Bed(0, 2, 0.25, 0.25, 0.085), Cloth = Frost.Bed(0, 2, 0.6, 0.25), Rubber = Frost.Bed(1, 2, 0, 0.1),
+		White = Frost.Bed(0.3, 2, 0, 0.2), Metal = Frost.Bed(0.5, 2), Red = Frost.Bed(0.5, 2),
 	}
 	for surface, part in placed[2] do
 		part.Color = dressed[surface]
-		part.MaterialInstance = Frost.Bed(if surface == "Metal" then 0.4 else 0, 2, if surface == "Quilt" or surface == "Cloth" then 0.6 else 0, ({ Rubber = 0.95, Cloth = 0.6, Quilt = 0.4 })[surface])
+		part.MaterialInstance = worn[surface] or Frost.Bed(0, 2)
 	end
 	local quilt = placed[3].Quilt
 	local made, bright = quilt.MaterialInstance, quilt.Color
 	quilt.MaterialInstance = Frost.Bed(0, 2, 0.5, 0.3)
-	quilt.Color = Color3.new(0.17, 0.185, 0.2)
+	quilt.Color = Color3.new(0.25, 0.27, 0.29)
 	-- The other pods wear the meshes of the first.
 	for side = -1, 1, 2 do
 		for index = 1, PODS do
@@ -573,6 +627,8 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 				if empty then
 					bedding.Quilt.Color = bright
 					bedding.Quilt.MaterialInstance = made
+				elseif VACANT[side * index] then
+					Kit.Copy(placed[4], parent, origin * Cryo.Pod(-1, EMPTY), at)
 				else
 					Kit.Copy(placed[2], parent, nearest, at)
 				end
@@ -613,7 +669,7 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	-- haze goes with the torch and shows its beam.
 	floorMistAt = origin * CFrame.new(X, 0.05, middle)
 	floorMist = mist(parent, floorMistAt, v(HALF + 0.6, 0.4, long / 2 + 0.6), 0.13, 1, 1.5, 0.9, 24)
-	beam = mist(parent, origin, v(0.66, 0.66, 1.75), 0.07, 0.5, 3, 0.6, 24)
+	beam = mist(parent, origin, v(0.66, 0.66, 1.75), 0.08, 0.35, 3, 0.6, 24)
 	Cryo.Step(0)
 	local door = origin:PointToWorldSpace(v(X, DOOR_TALL / 2, LAST))
 	Frost.Mirrors(door, DOOR_WIDE / 2, 1.15, origin.Y + CEILING - 0.3, origin.Z + FIRST - 1.9, FIRST - LAST)

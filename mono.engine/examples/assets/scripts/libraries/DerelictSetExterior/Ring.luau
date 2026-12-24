@@ -161,6 +161,9 @@ local function street(batch: Batch, from: number, degrees: number, scale: number
 	})
 end
 
+-- The streets lie in the hollow of a white ring: the darker they are, the bigger it looks.
+local INNER = { Metal = Stock.Shade(66, 66, 68), Aluminium = Stock.Shade(94, 92, 88), Sage = Stock.Shade(50, 60, 47) }
+
 export type Wear = { [string]: any }
 -- Sectors of 30 degrees, their first ends at 0 of the kit. Three skins and three half streets
 -- make six, so a ring does not show where it repeats. The half streets come along for the tear.
@@ -168,8 +171,8 @@ function Ring.Sectors(wear: Wear): ({ Stock.Item }, { Stock.Item })
 	local streets: { Stock.Item }, skins: { Stock.Item } = {}, {}
 	for kind = 1, 3 do
 		streets[kind] = Stock.Make("Street" .. kind, function(batch)
-			street(batch, 0, SECTOR / 2, 5.6)
-		end, { Detail = 0.25, Seed = kind })
+			street(batch, 0, SECTOR / 2, 3.7)
+		end, { Detail = 0.25, Seed = kind, Paint = INNER })
 		task.wait()
 		skins[kind] = Stock.Make("Skin" .. kind, function(batch)
 			shell(batch, 0, SECTOR)

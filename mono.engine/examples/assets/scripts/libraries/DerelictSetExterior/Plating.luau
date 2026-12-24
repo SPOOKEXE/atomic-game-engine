@@ -59,7 +59,7 @@ vec3 Edge(vec3 normal, vec3 view) {
 	float power = length(dawn);
 	if (power <= 0.0) return vec3(0.0);
 	vec3 to = dawn / power;
-	float turned = pow(1.0 - clamp(dot(normal, view), 0.0, 1.0), 4.0);
+	float turned = pow(1.0 - clamp(dot(normal, view), 0.0, 1.0), 2.5);
 	float before = smoothstep(0.3, 0.95, dot(-view, to));
 	return vec3(1.0, 0.52, 0.22) * power * turned * before * smoothstep(-0.45, 0.1, dot(normal, to));
 }

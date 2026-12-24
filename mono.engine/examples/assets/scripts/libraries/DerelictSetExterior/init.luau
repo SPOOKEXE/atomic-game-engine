@@ -65,7 +65,9 @@ local GANTRY = C(168.6, -6, 159) * CFrame.Angles(0, rad(16), 0)
 -- the camera, and where the line is tied to the ring.
 local FACING = CFrame.lookAt(v3(58.9, 27.3, 104.4), v3(0, 34, 60)).Rotation * CFrame.Angles(0, 0, rad(-14))
 local TETHERED, TETHERED_TO = C(61, 25.4, 118.2) * FACING, C(53.4, 24.4, 116.3) * FACING * CFrame.Angles(rad(3), rad(-7), rad(4))
-local ANCHOR = v3(-7, 20, 62.4)
+-- The eye on the tread of the middle ring that the line of shot 2 is tied to, near its edge.
+local EYE = Ring.Frame(RINGS[2], 17.8, Ring.Radius, 6)
+local ANCHOR = EYE:PointToWorldSpace(v3(0, 1.05, 0))
 -- Shots 1 and 14: the astronaut hangs ten metres before the lens and drifts along with it, as at
 -- the station a figure would be a few pixels high. In 1 the back is to the lens and the face to the
 -- torn ring, in 14 the figure stands dark on the bright edge of the planet and looks at the sun.
@@ -84,7 +86,7 @@ local tethers: { [number]: Tether } = {
 }
 
 -- Shot 14: the way to the sun of the look, as long as the edge it draws on the rings is bright.
-local DAWN = v3(-0.35, -0.01, -0.93) * 1.6
+local DAWN = v3(-0.35, -0.01, -0.93) * 1.05
 -- What the planet throws back at the dark machinery by day and by night.
 local DAY_SKY, NIGHT_SKY = v3(0.06, 0.08, 0.11), v3(0.012, 0.016, 0.024)
 
@@ -134,8 +136,22 @@ local function rings(parent: Instance, origin: CFrame)
 	Stock.Put(Ring.Strands("Strands", high, low), parent, middle)
 	task.wait()
 
+	Stock.Build("Eye", parent, origin * EYE, function(batch)
+		local S = Kit.Shape
+		Kit.Piece(batch)
+		S.Box(batch, "Metal", C(0, 0.15, 0), v3(2.6, 0.3, 1.8), 0.06)
+		S.Box(batch, "Orange", C(0, 0.34, 0), v3(1.5, 0.14, 1.1), 0.04)
+		local loop: { Vector3 } = {}
+		for step = 0, 10 do
+			local angle = step / 10 * math.pi
+			table.insert(loop, v3(math.cos(angle) * 0.5, 0.4 + math.sin(angle) * 0.65, 0))
+		end
+		S.Pipe(batch, "Aluminium", loop, 0.12, { Bend = 0.1, Sides = 8 })
+		S.Pipe(batch, "Metal", { v3(-0.24, 1.05, 0), v3(0.24, 1.05, 0) }, 0.2, { Sides = 8 })
+	end, { Detail = 0.5, Seed = 16 })
+
 	-- A slab of the ring came loose and drifts beside the gap, turned half about.
-	local slab = C(RINGS[1] - 21, 0, 0) * Ring.Stand * CFrame.Angles(0, 0, rad(180 + 40)) * C(69, 0, 3) * CFrame.Angles(rad(24), rad(-38), rad(17))
+	local slab = C(RINGS[1] - 21, 0, 0) * Ring.Stand * CFrame.Angles(0, 0, rad(180 + 24)) * C(69, 0, 3) * CFrame.Angles(rad(24), rad(-38), rad(17))
 	table.insert(movers, { Parts = Stock.Put(Ring.Slab(wear), parent, origin * slab, 0.5), At = slab, Axis = Vector3.xAxis, Turn = 0.008, Drift = v3(-0.03, -0.05, 0.02) })
 
 	-- Scrap that drifts in and round the gap.
@@ -143,18 +159,34 @@ local function rings(parent: Instance, origin: CFrame)
 	local function way(): Vector3
 		return v3(random:NextNumber(-1, 1), random:NextNumber(-1, 1), random:NextNumber(0.1, 1)).Unit
 	end
+	-- Seen in shot 3 past the lit box on the rail, a scrap would look stuck to it.
+	local lens = GANTRY:PointToWorldSpace(v3(1.32, 2, 1.69))
+	local sight = (GANTRY:PointToWorldSpace(v3(0.72, 1.22, -0.44)) - lens).Unit
+	local function clear(place: () -> Vector3): Vector3
+		local at = place()
+		for _ = 1, 20 do
+			if (at - lens).Unit:Dot(sight) < math.cos(rad(8)) then
+				break
+			end
+			at = place()
+		end
+		return at
+	end
 	for kind = 1, 3 do
 		local scrap = Ring.Scrap("Scrap" .. kind, 20 + kind, 1.4 + kind * 1.1, wear)
 		-- Small pieces hang close to both wounds.
 		for piece = 1, 4 do
 			local angle = if piece % 2 == 0 then TEAR_LOW + random:NextNumber(3, 11) else TEAR_HIGH - random:NextNumber(-5, 9)
-			local at = Ring.Out(angle) * random:NextNumber(57, 71) + v3(RINGS[1] + random:NextNumber(-15, 8), 0, 0)
+			local at = clear(function()
+				return Ring.Out(angle) * random:NextNumber(57, 71) + v3(RINGS[1] + random:NextNumber(-15, 8), 0, 0)
+			end)
 			local frame = C(at) * CFrame.Angles(random:NextNumber(0, 6), random:NextNumber(0, 6), 0)
 			table.insert(movers, { Parts = Stock.Put(scrap, parent, origin * frame, random:NextNumber(0.12, 0.34)), At = frame, Axis = way(), Turn = random:NextNumber(-0.12, 0.12), Drift = way() * 0.06 })
 		end
 		for _ = 1, 5 do
-			local angle = random:NextNumber(TEAR_LOW - 4, TEAR_HIGH + 6)
-			local at = Ring.Out(angle) * random:NextNumber(58, 76) + v3(RINGS[1] + random:NextNumber(-20, 18), 0, 0)
+			local at = clear(function()
+				return Ring.Out(random:NextNumber(TEAR_LOW - 4, TEAR_HIGH + 6)) * random:NextNumber(58, 76) + v3(RINGS[1] + random:NextNumber(-20, 18), 0, 0)
+			end)
 			local frame = C(at) * CFrame.Angles(random:NextNumber(0, 6), random:NextNumber(0, 6), 0)
 			table.insert(movers, {
 				Parts = Stock.Put(scrap, parent, origin * frame, random:NextNumber(0.35, 1)),
@@ -239,8 +271,8 @@ local function spine(parent: Instance, origin: CFrame)
 	Stock.Put(mast, parent, origin * C(-92, 9, -4), 0.8)
 	Stock.Put(mast, parent, origin * C(-292, 6, 0), 0.6)
 	for _, place in {
-		{ 1, 20, 12, 0 }, { 2, 5, 13, -2 }, { 3, -8, 12, 5 }, { 1, 168, 20, -4 }, { 2, 176, 20, 5 }, { 3, 181, 20, -2 }, { 1, 244, 20.5, 2 }, { 2, 252, 20.5, -5 }, { 3, 239, 20.5, 6 },
-		{ 2, -106, 10, 2 }, { 3, -152, 10, 3 }, { 1, -186, 9, 2 }, { 2, -214, 8, 1 }, { 3, -246, 7, 0 }, { 2, -330, 5, 0 },
+		{ 1, 20, 8, 0 }, { 2, 5, 8.5, -2 }, { 3, -8, 11, 5 }, { 1, 168, 20, -4 }, { 2, 176, 20, 5 }, { 3, 181, 20, -2 }, { 1, 244, 20.5, 2 }, { 2, 252, 20.5, -5 }, { 3, 239, 20.5, 6 },
+		{ 2, -106, 8, 2 }, { 3, -152, 8, 3 }, { 1, -186, 7.4, 2 }, { 2, -214, 8, 1 }, { 3, -246, 7, 0 }, { 2, -330, 5, 0 },
 	} do
 		Stock.Put(aerials[place[1]], parent, origin * C(place[2], place[3], place[4]) * CFrame.Angles(0, place[2], 0))
 	end
@@ -256,7 +288,12 @@ local function fleet(parent: Instance, origin: CFrame)
 		local S = Kit.Shape
 		local lying = CFrame.Angles(math.pi / 2, 0, 0)
 		for _, z in { -34, 34 } do
-			S.Ring(batch, "White", C(0, 0, z), 60, 18, 12, {})
+			-- Forty pixels wide at the most, so four faces round are enough.
+			local hoop = {}
+			for _, corner in { { 48, 9, 0, 1 }, { 60, 9, 0, 1 }, { 60, 9, 1, 0 }, { 60, -9, 1, 0 }, { 60, -9, 0, -1 }, { 48, -9, 0, -1 }, { 48, -9, -1, 0 }, { 48, 9, -1, 0 } } do
+				table.insert(hoop, 1, { X = corner[1], Y = corner[2], NX = corner[3], NY = corner[4], Edge = 0 })
+			end
+			S.Lathe(batch, "White", C(0, 0, z) * lying, hoop, 40)
 			for arm = 0, 3 do
 				local way = v3(math.cos(arm * math.pi / 2), math.sin(arm * math.pi / 2), 0)
 				S.Pipe(batch, "White", { C(0, 0, z).Position, C(0, 0, z).Position + way * 50 }, 3, { Sides = 4, Caps = false })
@@ -383,7 +420,7 @@ local function dress(shot: number)
 		end
 	end
 	Plating.Dawn(if shot == 14 then DAWN else Vector3.zero)
-	Machine.Light(if shot == 14 then NIGHT_SKY else DAY_SKY, if shot == 14 then DAWN * 0.5 else Vector3.zero)
+	Machine.Light(if shot == 14 then NIGHT_SKY else DAY_SKY, if shot == 14 then DAWN * 0.75 else Vector3.zero)
 end
 
 local function step(shot: number, seconds: number)
@@ -416,8 +453,8 @@ local function follow(shot: number, seconds: number, figure: Types.Figure)
 	local ends = if line.Along then belt + line.To else line.To
 	-- In the near shots the left fist holds the line, so it goes from the belt through that.
 	local from = if line.Along then home:PointToObjectSpace((figure :: any):At("Line").Position) else belt
-	-- The bows are for the ninety metres of shot 2, and a short line has them smaller.
-	local size = (ends - from).Magnitude / 90
+	-- A short line lies in bows as wide for its length as here; the long one of shot 2 is nearly paid out.
+	local size = (ends - from).Magnitude / (if line.Along then 90 else 220)
 	local points: { Vector3 } = if line.Along then { belt } else {}
 	for index = 0, 16 do
 		-- Closer together near the belt, where the lens sees each bend.
@@ -473,11 +510,11 @@ local Exterior: Types.SetModule = {
 			Keys = aboard(GANTRY, GANTRY, v3(1.4, 1.98, 1.72), v3(1.24, 2.02, 1.66), v3(-0.16, 1.5, -1.6), v3(-0.16, 1.62, -1.6), 50, 2.1, -8),
 			Cues = { { At = 0, Clip = "GripRail", From = GANTRY * HIPS } },
 		},
-		-- From behind the right shoulder, high enough that the helmet stands before the dark side wall
-		-- and no more than touches the display.
+		-- From under the roof, beside the right shoulder: both hands on their sticks, the whole display
+		-- and the whole name on the hull, and the helmet no more than a fifth of the width.
 		{
 			Id = 4, Seconds = 5, Look = "CockpitDay",
-			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, v3(0.6, 1.29, 0.7), v3(0.56, 1.27, 0.62), v3(0.05, 0.54, -0.9), v3(0.05, 0.54, -0.9), 61, 1.6, 0),
+			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, v3(0.72, 1.3, 0.35), v3(0.69, 1.3, 0.29), v3(0.16, 0.6, -0.85), v3(0.28, 0.6, -0.85), 70, 1.6, 0),
 			Cues = { { At = 0, Clip = "Fly", From = FLIGHTS[4].From, To = FLIGHTS[4].To } },
 		},
 		-- Through the pilot's own eyes, both gloves under the glass. The lens is inside the helmet, so
