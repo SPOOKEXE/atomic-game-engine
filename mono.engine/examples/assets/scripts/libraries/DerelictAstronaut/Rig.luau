@@ -395,15 +395,16 @@ local function Settle(bends: { number }, low: { number }, high: { number }, cost
 end
 
 -- A thumb laid round the far side of a bar, over the fingers that come the other way.
-local function ThumbRound(radius: number): { number }
+local function ThumbRound(radius: number, lean: number): { number }
 	local finger = Rig.FINGERS[1]
 	local clear = radius + finger.Radii[3] * 0.95
-	local goal = Rig.GRIP + Vector3.new(-0.012, -clear * 0.8, -clear * 0.62)
+	local turned = CFrame.Angles(0, lean, 0)
+	local goal = Rig.GRIP + turned:VectorToWorldSpace(Vector3.new(-0.012, -clear * 0.8, -clear * 0.62))
 	return Settle({ 0.3, 0.4, 0.4, 0 }, { -0.5, 0, 0, -1.1 }, { 1.2, 1.1, 1.2, 1.1 }, function(bends)
 		local points = Trace(1, bends)
 		local total = (points[9] - goal).Magnitude ^ 2 * 4
 		for number, point in points do
-			local off = (point - Rig.GRIP) * Vector3.new(0, 1, 1)
+			local off = turned:VectorToObjectSpace(point - Rig.GRIP) * Vector3.new(0, 1, 1)
 			local bone = (number - 1) // 3 + 1
 			total += math.max(radius + finger.Radii[bone + 1] - off.Magnitude, 0) ^ 2 * 60
 		end
@@ -503,14 +504,16 @@ function Rig.Sheet(): Fingers
 end
 
 -- The bends that close a hand round a bar of `radius` at `Rig.GRIP`. Each bone is turned until its
--- pad touches, starting at the knuckle.
-function Rig.Closed(radius: number): Fingers
-	local bends: Fingers = { ThumbRound(radius) }
+-- pad touches, starting at the knuckle. `lean` is for a bar that lies aslant in the palm, in radians
+-- about the back of a right hand: a rail beside the body is held so, or the wrist would break.
+function Rig.Closed(radius: number, lean: number?): Fingers
+	local slant = lean or 0
+	local bends: Fingers = { ThumbRound(radius, slant) }
 	for number = 2, 5 do
 		local finger = Rig.FINGERS[number]
 		-- In the plane square to the bar: along is -Z, up is Y.
 		local along, up = -finger.Base.Position.Z, finger.Base.Position.Y
-		local middleAlong, middleUp = -Rig.GRIP.Z, Rig.GRIP.Y
+		local middleAlong, middleUp = -Rig.GRIP.Z + math.tan(slant) * finger.Base.Position.X, Rig.GRIP.Y
 		local total = 0
 		local bend = {}
 		for bone, length in finger.Lengths do
@@ -521,7 +524,8 @@ function Rig.Closed(radius: number): Fingers
 				local far = math.huge
 				for piece = 1, 4 do
 					local reach = length * piece / 4
-					local a, u = along + math.cos(turn) * reach - middleAlong, up - math.sin(turn) * reach - middleUp
+					local a = (along + math.cos(turn) * reach - middleAlong) * math.cos(slant)
+					local u = up - math.sin(turn) * reach - middleUp
 					far = math.min(far, math.sqrt(a * a + u * u))
 				end
 				if far < clear then

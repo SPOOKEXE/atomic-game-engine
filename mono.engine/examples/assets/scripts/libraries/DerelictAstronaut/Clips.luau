@@ -106,6 +106,9 @@ local POINT: Rig.Fingers = { { 0.45, 0.6, 0.5, -0.5 }, { 0.12, 0.12, 0.08 }, { 1
 -- Flat on a thing at `Rig.PALM`, every pad on it.
 local PRESS = Rig.Pressed()
 local RAIL = Rig.Closed(0.022)
+-- A rail that runs along the body lies aslant in the palm.
+local ASLANT = rad(-35)
+local BESIDE = Rig.Closed(0.022, ASLANT)
 -- Flat over an edge: the fingers a little arched, the thumb down before it.
 local EDGE: Rig.Fingers = { { 1.2, 0.35, 0.2, -0.32 } }
 for number = 2, 5 do
@@ -512,14 +515,16 @@ all.CatchPhoto = {
 		local waiting = free * CFrame.new(0, 0.012 * spin, 0.008 * spin) * CFrame.Angles(0.05 * spin, 0.14 * spin, 0.06 * spin)
 		-- Taken from below by its lower right corner, the forearm under the hand and the palm turned to
 		-- the film: the thumb lies on the drawing, and the fingers behind it look out past its edge.
-		local corner = CFrame.new(0.06, -0.026, 0) * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(0, 0, rad(-18))
+		local corner = CFrame.new(0.06, -0.026, 0) * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(0, 0, rad(6))
 		local function OnSheet(place: CFrame): CFrame
 			return place * corner * Rig.SHEET:Inverse()
 		end
 		local taking = OnSheet(waiting)
-		local near = trunk.Chest * CFrame.new(0.03, 0.36, -0.37)
-		local front = OnSheet(near * CFrame.Angles(rad(-5), 0, 0))
-		local over = OnSheet(near * CFrame.new(0.05, -0.01, 0) * CFrame.Angles(rad(-20), rad(165), rad(-21)))
+		-- Read off to the right and turned to the left, between the eyes in the helmet and the lens before
+		-- the left shoulder, so that both see the drawing. Then it is turned over, and the lens has the
+		-- back.
+		local front = OnSheet(trunk.Chest * CFrame.new(0.25, 0.37, -0.3) * CFrame.Angles(0, rad(69), 0) * CFrame.Angles(rad(4), 0, 0) * CFrame.Angles(0, 0, rad(7)))
+		local over = OnSheet(trunk.Chest * CFrame.new(0.08, 0.35, -0.37) * CFrame.Angles(rad(-20), rad(165), rad(-21)))
 		local rest = Idle(time, trunk.Chest, "Right", 0.1)
 		local right = Motion.Frame(time, {
 			{ At = 0, To = rest.Hand },
@@ -532,7 +537,7 @@ all.CatchPhoto = {
 		local look = Motion.Vector(time, {
 			{ At = 0, To = v(0.02, 0.06, 0) },
 			{ At = 0.1, To = v(0.05, -0.14, -0.04), Over = 0.9 },
-			{ At = 2.1, To = v(-0.16, -0.08, 0.05), Over = 1.0 },
+			{ At = 2.1, To = v(-0.16, -0.32, 0.05), Over = 1.0 },
 			{ At = 3.5, To = v(-0.2, -0.12, -0.06), Over = 1.2 },
 		})
 		local leftLeg, rightLeg = Trailing(time, trunk.Hips, 0.75 - 0.3 * stretch, 0.05)
@@ -864,14 +869,16 @@ all.GuideCrate = {
 			{ At = 1.0, To = eyes, Over = 1.2 },
 			{ At = 3.0, To = eyes + v(0.16, 0.05, 0.05), Over = 1.4 },
 		})
-		local hold = OnBar(rail)
+		-- A hand's breadth nearer than the place says, the thumb ahead and the fingers down the far side,
+		-- so that the forearm comes from above and behind and the wrist bends no more than a wrist can.
+		local hold = OnBar(rail * CFrame.new(0.08, 0, 0) * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(rad(-45), 0, 0) * CFrame.Angles(0, ASLANT, 0))
 		-- The front foot takes the weight of the push.
 		local leftLeg, rightLeg = Planted(v(-0.14, 0, -0.16), v(0.15, 0, 0.15))
 		return {
 			Body = Compose(
 				trunk,
 				look + HeadLife(time),
-				ArmOf(hold, "Left", RAIL, v(-0.9, -0.6, 0.6)),
+				ArmOf(hold, "Left", BESIDE, v(-0.6, -0.8, 0.6)),
 				ArmOf(right, "Right", Fingers(time, { { At = 0, To = OPEN }, { At = 0.5, To = PRESS, Over = 0.6 }, { At = 3.4, To = OPEN, Over = 0.8 } }), v(0.8, -0.9, 0.25)),
 				leftLeg,
 				rightLeg
