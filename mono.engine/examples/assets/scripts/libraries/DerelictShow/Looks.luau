@@ -81,7 +81,7 @@ local LOOKS: { [string]: Look } = {
 	PassageSun = {
 		Profile = TRACED, Space = "Day", Turn = 0, Near = 0.05, Far = 14000, Hand = 0.22,
 		-- The windows are on the right, +X, and the beam falls on the floor and the lockers.
-		SunFrom = Vector3.new(0.915, 0.33, 0.232),
+		SunFrom = Vector3.new(0.915, 0.29, 0.232),
 		Ambient = Color3.fromRGB(26, 27, 26),
 		Exposure = 0.4, Contrast = 1.05, Saturation = 0.84,
 		Shadows = Vector3.new(0.97, 1.01, 1), Highlights = Vector3.new(1.05, 1.01, 0.92),
