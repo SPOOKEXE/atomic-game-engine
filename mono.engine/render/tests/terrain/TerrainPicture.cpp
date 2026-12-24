@@ -650,8 +650,9 @@ TEST_CASE("a hill kilometres off casts its shadow on the ground", "[render][terr
 
 // The sun's share of a slope is found from the depth that was stored for it. The nearer the near plane,
 // the more metres one step of that depth is worth, and the slope must not shade itself for that. The eye
-// stands 18 km out, where a walk across a large world ends, and sees the hills as a near plane of ten
-// metres shows them: wide, on grazed slopes 6 km off, and at a horizon with no sky among its hills.
+// stands 18 km out, where a walk across a large world ends. Its near plane is a centimetre, and it must see
+// the hills as one of ten metres shows them: wide, on grazed slopes 6 km off, and at a horizon with no sky
+// among its hills.
 TEST_CASE("hills kilometres off have no dark slopes and no specks of shadow", "[render][terrain][gpu]") {
 	const Workers workers;
 	GroundWorld world(480, 270);
@@ -685,11 +686,11 @@ TEST_CASE("hills kilometres off have no dark slopes and no specks of shadow", "[
 			return world.Take((std::string("terrain-hills-") + view.Name + name).c_str());
 		};
 		const std::vector<uint8_t> fine = picture(10.0f, "-fine.bmp");
-		const LightApart apart(fine, picture(0.1f, ".bmp"));
+		const LightApart apart(fine, picture(0.01f, ".bmp"));
 		INFO(view.Name << ": " << apart.Said());
 		if (std::getenv("TERRAIN_PICTURES") != nullptr) WARN(view.Name << ": " << apart.Said());
 		CHECK(apart.Ground > 30'000);
-		CHECK(apart.Darker < apart.Ground / 3'000);
-		CHECK(apart.Lighter < apart.Ground / 3'000);
+		CHECK(apart.Darker < apart.Ground / 20'000);
+		CHECK(apart.Lighter < apart.Ground / 20'000);
 	}
 }
