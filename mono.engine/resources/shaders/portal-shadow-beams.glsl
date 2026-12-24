@@ -46,24 +46,32 @@ layout(set = PORTAL_BEAM_UNIFORM_SET, binding = PORTAL_BEAM_UNIFORM_BINDING) uni
 
 // What one of the wide maps says of a receiver, 1 where it does not reach.
 //
+// Each of the four texels around it is compared by itself and the answers are blended.
+// Depths are not: where rays shade the ground the map holds plants alone, and a leaf
+// blended with the empty texel beside it lies far behind the ground.
+//
 // @param normal The receiver's, of either side.
 float SunWideLit(mat4 light, vec4 region, vec3 world, vec3 normal) {
 	vec3 projected = (light * vec4(world, 1.0)).xyz;
 	if (any(greaterThan(abs(projected.xy), vec2(1.0))) || projected.z > 1.0) return 1.0;
 	float texel = beams.SunCascade.y;
 	vec3 at = SunReceiver(light, projected, normal, texel);
-	vec2 uv = vec2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5);
-	// Taps stay inside the map's own block.
-	vec2 lowest = vec2(texel);
-	vec2 highest = vec2(1.0 - texel);
-	float lit = 0.0;
-	for (int index = 0; index < 4; index++) {
-		vec2 offset = vec2((index & 1) == 0 ? -0.5 : 0.5, (index & 2) == 0 ? -0.5 : 0.5) * texel;
-		vec2 tap = clamp(uv + offset, lowest, highest);
-		float closest = texture(beamMap, tap * region.xy + region.zw).r;
-		lit += at.z <= closest ? 1.0 : 0.0;
-	}
-	return lit * 0.25;
+	// Counted in texels of this map, from the middle of its first one.
+	vec2 own = vec2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5) / texel - 0.5;
+	vec2 share = fract(own);
+	// The corner the four meet at, where rounding cannot pick others. They stay inside
+	// the map's own block.
+	vec2 corner = clamp(floor(own) + 1.0, vec2(1.0), vec2(1.0 / texel - 1.0));
+	// Where the receiver's own plane lies nearer to the sun at one of them than here, it
+	// is compared there, so that a slope does not shade itself. Where it lies deeper it is
+	// not: below the foot of a wall there is the floor, and no wall.
+	vec3 facing = SunFacing(light, normal);
+	vec2 slope = vec2(-facing.x, facing.y) / (abs(facing.z) < 0.01 ? 0.01 : facing.z) * texel;
+	vec4 receiver = at.z + min(slope.x * (vec4(0.0, 1.0, 1.0, 0.0) - share.x) +
+		slope.y * (vec4(1.0, 1.0, 0.0, 0.0) - share.y), 0.0);
+	vec4 lit = step(receiver, textureGather(beamMap, corner * texel * region.xy + region.zw));
+	vec2 across = mix(lit.wx, lit.zy, share.x);
+	return mix(across.x, across.y, share.y);
 }
 
 // The sun's visibility once the wide maps are folded in.
