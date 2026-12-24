@@ -96,7 +96,16 @@ function CameraPath.CueAt(shot: Types.Shot, seconds: number): (string?, number, 
 	local since = math.max(seconds - cue.At, 0)
 	local share = math.clamp(since / math.max(ends - cue.At, 1e-6), 0, 1)
 	local frame = if cue.To ~= nil then cue.From:Lerp(cue.To, share) else cue.From
-	return cue.Clip, since * (cue.Speed or 1), frame
+	-- The clip goes on from the cues before that play the same one.
+	local second = since * (cue.Speed or 1)
+	for earlier = index - 1, 1, -1 do
+		local passed = cues[earlier]
+		if passed.Clip ~= cue.Clip then
+			break
+		end
+		second += (cues[earlier + 1].At - passed.At) * (passed.Speed or 1)
+	end
+	return cue.Clip, second, frame
 end
 
 return CameraPath
