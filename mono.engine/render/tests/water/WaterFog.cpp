@@ -93,7 +93,15 @@ TEST_CASE("a black bed and a black wall keep one fog through water", "[render][g
 	// Six metres over the water and level, near enough for a sharp mirror.
 	const auto along = [&](const char *label) { return take(label, {0, 6, 0}, {0, 6, -90}, {0, 1, 0}, 20); };
 
-	const double bed = down("bed");
+	// The same kilometre of haze, which is another line than a fog with an end.
+	const auto hazy = [&](const char *label) {
+		view.Lighting.HazeDistance = 1000;
+		const double seen = down(label);
+		view.Lighting.HazeDistance = 0;
+		return seen;
+	};
+
+	const double bed = down("bed"), hazyBed = hazy("hazy-bed");
 	const ecs::Entity lake = store.CreateInstance(scene::WaterBodyClass(), "Lake");
 	auto *body = store.GetMutable<scene::WaterBody>(lake);
 	body->Shape = scene::WaterShape::Rectangle;
@@ -104,14 +112,27 @@ TEST_CASE("a black bed and a black wall keep one fog through water", "[render][g
 	look->Turbidity = look->Foam = look->Ripples = look->Roughness = 0;
 	REQUIRE(store.SetParent(lake, workspace));
 
-	const double through = down("through");
+	const double through = down("through"), hazyThrough = hazy("hazy-through");
+	// Half of what shows is the dark water's own now, and its haze is the surface's.
+	look->Absorption = {0.3f, 0.3f, 0.3f};
+	const double murky = down("murky"), hazyMurky = hazy("hazy-murky");
+	look->Absorption = {0, 0, 0};
 	view.Lighting.FogEnd = 200;
 	const auto level = along("mirrored");
 	// The wall six metres up is straight ahead, and mirrored 7.6 degrees under level.
 	const double wall = green(level, SIZE / 2), mirrored = green(level, SIZE / 2 + 91);
-	INFO("bed " << bed << " through water " << through << ", wall " << wall << " mirrored " << mirrored);
+	INFO(
+		"bed " << bed << " through water " << through << ", in haze " << hazyBed << " through water "
+			   << hazyThrough << ", murky " << murky << " and " << hazyMurky << ", wall " << wall
+			   << " mirrored " << mirrored
+	);
 	CHECK(bed > 40);
 	CHECK(std::abs(through - bed) < 3);
+	CHECK(hazyBed > 40);
+	CHECK(hazyBed > bed + 5);
+	CHECK(std::abs(hazyThrough - hazyBed) < 3);
+	CHECK(std::abs(murky - bed) < 3);
+	CHECK(std::abs(hazyMurky - hazyBed) < 3);
 	CHECK(wall > 40);
 	// Some of that light is the wall with its fog and the rest the bed there, which is
 	// nearer. Fogged again it would be as bright as the wall itself.

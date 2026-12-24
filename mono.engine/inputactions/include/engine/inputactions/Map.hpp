@@ -15,10 +15,13 @@
 // @tier L8 · shared
 
 #include <engine/core/types/Vector2.hpp>
+#include <engine/inputactions/Control.hpp>
+#include <engine/inputactions/TouchLayout.hpp>
 #include <engine/inputactions/Value.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -31,6 +34,8 @@ namespace engine::inputactions {
 	//@{
 	inline constexpr size_t MAXIMUM_MAP_BYTES = 1024 * 1024;
 	inline constexpr size_t MAXIMUM_JSON_DEPTH = 16;
+	// Fields in one object, over twice what the largest kind of row has.
+	inline constexpr size_t MAXIMUM_JSON_FIELDS = 64;
 	inline constexpr size_t MAXIMUM_ACTIONS = 1024;
 	inline constexpr size_t MAXIMUM_CONTEXTS = 128;
 	inline constexpr size_t MAXIMUM_CONTEXTS_PER_ACTION = 16;
@@ -153,6 +158,9 @@ namespace engine::inputactions {
 		MultiTap,
 		// At once, then again after `Ticks`, then every `IntervalTicks`.
 		Repeat,
+		// For one tick when it is let go after longer than `Ticks`: what a `Tap` of the
+		// same ticks is not.
+		SlowPress,
 		// Not an interaction. The count.
 		Count,
 	};
@@ -243,6 +251,10 @@ namespace engine::inputactions {
 	// no control.
 	std::string DisplayOf(const BindingDefinition &binding);
 
+	// The same with each control as `name` has it.
+	std::string
+	DisplayOf(const BindingDefinition &binding, const std::function<std::string(ControlId)> &name);
+
 	// One thing a player can ask for.
 	//
 	// @since v0.28
@@ -292,6 +304,26 @@ namespace engine::inputactions {
 		bool operator==(const ContextDefinition &) const = default;
 	};
 
+	// How a second person joins by a press of their own pad.
+	//
+	// @since v0.28
+	struct JoinDefinition {
+		// The action whose pad buttons ask for it. On a pad that has a player it is an
+		// action like any other.
+		std::string Action;
+		// How many local players there may be, the first included.
+		uint8_t Players = 8;
+		// Whether the first pad waits too, for a game whose first player may be at the
+		// keyboard. Otherwise that player has it.
+		bool FirstPadWaits = false;
+
+		// Whether two are the same.
+		bool operator==(const JoinDefinition &) const = default;
+	};
+
+	// Whether a binding can ask to join: one button of a pad, pressed alone.
+	bool IsJoinBinding(const BindingDefinition &binding);
+
 	// A whole map. Rows are sorted by name once parsed, so two sources with one
 	// meaning are equal.
 	//
@@ -306,6 +338,10 @@ namespace engine::inputactions {
 		std::vector<ContextDefinition> Contexts;
 		// The actions, by name.
 		std::vector<ActionDefinition> Actions;
+		// How people join, or nothing when the game decides that.
+		std::optional<JoinDefinition> Join;
+		// The buttons and sticks of a touch screen, by name.
+		std::vector<TouchControlDefinition> Touch;
 
 		// One row by name, or null.
 		//@{
@@ -341,7 +377,8 @@ namespace engine::inputactions {
 	std::string WriteMap(const MapDefinition &map);
 
 	// Lays maps over one another: a later action or context replaces the earlier
-	// one of its name whole.
+	// one of its name whole. A later touch control changes only what it says, and an
+	// action that a touch control asks for gets a binding to it unless it has one.
 	MapDefinition MergeMaps(std::span<const MapDefinition> layers);
 
 	// The canonical bytes. The same for every source with one meaning.

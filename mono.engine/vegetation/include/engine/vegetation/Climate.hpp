@@ -34,8 +34,8 @@ namespace engine::vegetation {
 		float FertilityVariation = 0.3f;
 		// Width of the warm and wet regions.
 		float Scale = 220.0f;
-		// Degrees lost for each 100 m climbed.
-		float LapseRate = 6.5f;
+		// Degrees lost for each 100 m climbed. The default is the air of the real world.
+		float LapseRate = 0.65f;
 		// Height of the water. The default is far below any ground.
 		float WaterLevel = -10000.0f;
 

@@ -86,6 +86,28 @@ namespace engine::inputactions {
 		return static_cast<size_t>(std::ranges::count_if(Records, &DeviceRecord::Connected));
 	}
 
+	std::string ModelOf(const DeviceRecord &device) {
+		if (device.Kind != DeviceKind::Gamepad && device.Kind != DeviceKind::Joystick) return {};
+		if (device.Vendor == 0 && device.Product == 0)
+			return IsModel(device.MappingGuid) ? device.MappingGuid : std::string();
+		constexpr std::string_view DIGITS = "0123456789abcdef";
+		std::string model;
+		for (const uint16_t part : {device.Vendor, device.Product}) {
+			if (!model.empty()) model += ':';
+			for (int shift = 12; shift >= 0; shift -= 4)
+				model += DIGITS[(part >> shift) & 0xf];
+		}
+		return model;
+	}
+
+	bool IsModel(std::string_view text) {
+		return !text.empty() && text.size() <= MAXIMUM_MODEL_BYTES &&
+			   std::ranges::all_of(text, [](char letter) {
+				   return (letter >= '0' && letter <= '9') || (letter >= 'a' && letter <= 'f') ||
+						  letter == ':';
+			   });
+	}
+
 	std::string SanitizedDeviceName(std::string_view name) {
 		std::string clean;
 		for (size_t at = 0; at < name.size();) {

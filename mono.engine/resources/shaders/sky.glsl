@@ -2,6 +2,8 @@
 // image and the stars over it. `sky.frag` lays it behind the view, `capture-sky.frag`
 // behind the picture of a mirror or a doorway.
 
+#include "scene-depth.glsl"
+
 layout(set = 3, binding = 0) uniform Pass {
 	// Clip space to world space measured from the eye.
 	mat4 ClipToEye;
@@ -145,10 +147,10 @@ vec3 Stars(vec3 direction, vec3 background, float pixelAngle) {
 
 vec3 ViewDirection(vec2 uv) {
 	vec2 clip = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-	vec3 direction = normalize((pass.ClipToEye * vec4(clip, 1.0, 1.0)).xyz);
+	vec3 direction = normalize((pass.ClipToEye * vec4(clip, DEPTH_FAR, 1.0)).xyz);
 	// The far plane of a mirror's picture leans, and past infinity its points are behind
 	// the eye. The near plane is never.
-	vec4 near = pass.ClipToEye * vec4(clip, 0.0, 1.0);
+	vec4 near = pass.ClipToEye * vec4(clip, DEPTH_NEAR, 1.0);
 	return dot(direction, near.xyz) * near.w < 0.0 ? -direction : direction;
 }
 

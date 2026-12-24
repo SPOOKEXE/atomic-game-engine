@@ -128,6 +128,8 @@ namespace engine::render::test {
 		render::View View;
 		std::vector<scene::DrawInstance> Rows;
 		std::vector<SceneLight> Lights;
+		// Draws world interface over the scene, or null.
+		FrameOverlayHook *Interface = nullptr;
 
 		Stage(uint32_t width, uint32_t height) : Target{width, height} {
 			Fixture.Initialise();
@@ -179,7 +181,7 @@ namespace engine::render::test {
 			View.Lights = Lights;
 			View.Damage.Scene = damaged;
 			OverlayImage overlay;
-			return Fixture.Render.Render(std::span(&View, 1), overlay, nullptr, false);
+			return Fixture.Render.Render(std::span(&View, 1), overlay, Interface, false);
 		}
 
 		// Draws one more frame and reads the image a capture node reads: half floats, or bytes in

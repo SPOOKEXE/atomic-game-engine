@@ -1,5 +1,6 @@
 #include "LocalizationTables.hpp"
 
+#include "InputActionMaps.hpp"
 #include "TextValues.hpp"
 #include "UiExternalImport.hpp"
 
@@ -10,6 +11,8 @@
 #include <engine/gui/Components.hpp>
 #include <engine/gui/TextResolution.hpp>
 #include <engine/gui/WorldLocalization.hpp>
+#include <engine/inputactions/Map.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/scene/Localization.hpp>
 #include <engine/world/World.hpp>
 
@@ -47,6 +50,24 @@ namespace studio {
 			std::string Text;
 			std::string Where;
 		};
+
+		// What a prompt and the controls page call the actions of the project's maps. An
+		// action a player cannot meet by name is left out.
+		void CaptureActionNames(Store &store, std::vector<CapturedText> &captured) {
+			for (const Entity instance : engine::inputactions::InputActionMaps(store)) {
+				engine::inputactions::MapDefinition map;
+				std::vector<engine::inputactions::MapIssue> issues;
+				if (!ReadInputActionMap(store, instance, map, issues)) continue;
+				const std::string where = Describe(PathOf(store, instance)) + ", ";
+				for (const engine::inputactions::ActionDefinition &action : map.Actions) {
+					if (action.DisplayName.empty() && !action.Rebindable) continue;
+					const std::string &shown = action.DisplayName.empty() ? action.Name : action.DisplayName;
+					if (HasLetter(shown)) captured.push_back({{}, shown, where + action.Name});
+					if (HasLetter(action.Category))
+						captured.push_back({{}, action.Category, where + action.Name});
+				}
+			}
+		}
 	}
 
 	std::vector<Entity> LocalizationTablesOf(Store &store) {
@@ -122,6 +143,8 @@ namespace studio {
 		std::ranges::sort(captured, [](const CapturedText &left, const CapturedText &right) {
 			return std::tie(left.Where, left.Key, left.Text) < std::tie(right.Where, right.Key, right.Text);
 		});
+		// After the labels, in the order the maps have: a text both have says where it is seen.
+		CaptureActionNames(store, captured);
 
 		std::unordered_set<std::string> keys;
 		std::unordered_set<std::string> sources;

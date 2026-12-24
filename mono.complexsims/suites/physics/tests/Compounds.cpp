@@ -22,6 +22,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -291,11 +292,11 @@ TEST_CASE("queries see the hole in a ring", "[physics][compounds]") {
 		Collider moving;
 		moving.Extent = Vector3{0.3f, 0.3f, 0.3f};
 		CHECK(engine::physics::OverlapOrientedBox(store, frame, moving.Extent, {}, found).Written == 0);
-		auto sweep = engine::physics::SweepPlacement(store, moving, above, down * 6.0f, {});
+		auto sweep = engine::physics::SweepPlacement(store, moving, {}, above, down * 6.0f, {});
 		CHECK(sweep.Complete);
 		CHECK_FALSE(sweep.Hit);
 		moving.Extent = Vector3{0.9f, 0.1f, 0.9f};
-		sweep = engine::physics::SweepPlacement(store, moving, above, down * 6.0f, {});
+		sweep = engine::physics::SweepPlacement(store, moving, {}, above, down * 6.0f, {});
 		REQUIRE(sweep.Hit);
 		CHECK(sweep.Owner == ring);
 		CHECK_THAT(sweep.Fraction * 6.0f, WithinAbs(3.0f - 0.1f - TUBE, 2.0f * FIT));
@@ -310,11 +311,14 @@ TEST_CASE("queries see the hole in a ring", "[physics][compounds]") {
 		const Entity template_ = posts.Prop("ring", CFrame{Vector3{50.0f, 0.0f, 0.0f}}, true);
 		const Collider hoop = *posts.Rows.Get<Collider>(template_);
 		posts.Sync();
+		const engine::scene::ColliderGeometry baked =
+			engine::scene::ColliderShapes(posts.Rows).Of(template_, hoop);
 		const CFrame start{Vector3{0.0f, 4.0f, 0.0f}};
 		const Vector3 drop{0.0f, -4.0f, 0.0f};
-		CHECK_FALSE(engine::physics::SweepPlacement(posts.Rows, hoop, start, drop, {}).Hit);
-		const auto off =
-			engine::physics::SweepPlacement(posts.Rows, hoop, CFrame{Vector3{0.8f, 4.0f, 0.0f}}, drop, {});
+		CHECK_FALSE(engine::physics::SweepPlacement(posts.Rows, hoop, baked, start, drop, {}).Hit);
+		const auto off = engine::physics::SweepPlacement(
+			posts.Rows, hoop, baked, CFrame{Vector3{0.8f, 4.0f, 0.0f}}, drop, {}
+		);
 		REQUIRE(off.Hit);
 		CHECK_THAT(off.Fraction * 4.0f, WithinAbs(2.0f - TUBE, FIT));
 	}
@@ -463,7 +467,11 @@ TEST_CASE("a concave prop weighs and turns as its hulls do", "[physics][compound
 	dense.Custom = true;
 	dense.Density = 100.0f;
 	const float mass = engine::scene::MassOf(
-		*world.Rows.Get<Collider>(bowl), *world.Rows.Get<RigidBody>(bowl), &dense, shapes
+		*world.Rows.Get<Collider>(bowl),
+		*world.Rows.Get<RigidBody>(bowl),
+		&dense,
+		engine::scene::ColliderShapes(world.Rows),
+		bowl
 	);
 	CHECK_THAT(mass, Catch::Matchers::WithinRel(100.0f * volume, 0.15f));
 

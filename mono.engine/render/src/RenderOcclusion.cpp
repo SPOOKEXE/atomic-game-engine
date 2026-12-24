@@ -9,6 +9,7 @@
 #include "DisplayColour.hpp"
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
+#include "SceneDepth.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 
 #include <engine/core/Log.hpp>
@@ -249,13 +250,13 @@ namespace engine::render {
 			SDL_BindGPUComputeSamplers(pass, 0, &source, 1);
 
 			// The seed reads xy as its own size; the reduce reads source then
-			// destination, and keeps the farthest depth (mode 0).
+			// destination, and keeps the farthest depth.
 			const int32_t sizes[8] = {
 				static_cast<int32_t>(level == 0 ? destinationWidth : sourceWidth),
 				static_cast<int32_t>(level == 0 ? destinationHeight : sourceHeight),
 				static_cast<int32_t>(destinationWidth),
 				static_cast<int32_t>(destinationHeight),
-				0,
+				SceneDepth::KEEP_FARTHEST,
 				0,
 				0,
 				0,

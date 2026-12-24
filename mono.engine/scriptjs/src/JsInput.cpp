@@ -34,6 +34,7 @@
 #include <engine/scene/characters/Device.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/Actions.hpp>
+#include <engine/script/ContextButtons.hpp>
 #include <engine/script/InputEdges.hpp>
 
 #include <string>
@@ -196,6 +197,37 @@ namespace engine::script {
 			return firstError;
 		}
 
+		// Calls one bound action's handler.
+		//
+		// @param action  Not to be read afterwards: the handler may unbind it.
+		// @param failure What it threw, or left alone.
+		// @return Whether it answered `Pass`.
+		bool CallBoundAction(
+			JSContext *context, const BoundAction &action, const InputReport &report, std::string &failure
+		) {
+			JSValue arguments[3];
+			arguments[0] = JS_NewStringLen(context, action.Name.data(), action.Name.size());
+			arguments[1] = MakeJsEnumItem(context, core::Name("UserInputState"), report.State);
+			arguments[2] = MakeJsInputObject(context, report);
+
+			JSValue result = InvokeJsCallback(context, action.Callback, 3, arguments);
+
+			bool pass = false;
+			if (JS_IsException(result)) {
+				failure = ThrownBy(context, "a bound action failed");
+			} else {
+				core::Name answer;
+				pass = ReadJsEnumValue(context, result, core::Name("ContextActionResult"), answer) &&
+					   answer == core::Name("Pass");
+			}
+
+			JS_FreeValue(context, result);
+			for (JSValue &argument : arguments) {
+				JS_FreeValue(context, argument);
+			}
+			return pass;
+		}
+
 		// Hands one input down the claims until one of them sinks it.
 		//
 		// **`ActionStack::ClaimingFrom` decides the order and
@@ -218,31 +250,8 @@ namespace engine::script {
 				}
 				if (!JsCallbackAlive(context, action->Callback)) continue;
 
-				JSValue arguments[3];
-				arguments[0] = JS_NewStringLen(context, action->Name.data(), action->Name.size());
-				arguments[1] = MakeJsEnumItem(context, core::Name("UserInputState"), report.State);
-				arguments[2] = MakeJsInputObject(context, report);
-
-				JSValue result = InvokeJsCallback(context, action->Callback, 3, arguments);
-
 				std::string failure;
-				bool pass = false;
-				if (JS_IsException(result)) {
-					failure = ThrownBy(context, "a bound action failed");
-				} else {
-					core::Name answer;
-					pass = ReadJsEnumValue(context, result, core::Name("ContextActionResult"), answer) &&
-						   answer == core::Name("Pass");
-				}
-
-				JS_FreeValue(context, result);
-				for (JSValue &argument : arguments) {
-					JS_FreeValue(context, argument);
-				}
-
-				if (!pass) {
-					return failure;
-				}
+				if (!CallBoundAction(context, *action, report, failure)) return failure;
 			}
 		}
 	}
@@ -357,6 +366,16 @@ namespace engine::script {
 			return {};
 		}
 
+		std::string firstError;
+		KeepTouchButtons(*bound.World, bound.Actions);
+		for (const gui::GuiEvent &event : interface) {
+			const auto press = ButtonPressOf(*bound.World, bound.Actions, event);
+			if (!press || !JsCallbackAlive(context, press->Action->Callback)) continue;
+			std::string failure;
+			(void)CallBoundAction(context, *press->Action, press->Report, failure);
+			if (firstError.empty()) firstError = std::move(failure);
+		}
+
 		// **Null is the ordinary case on a server**, not an error: a headless
 		// world ticks the same scripts and finds nothing pressed.
 		const InputState *input = bound.World->Resource<InputState>();
@@ -364,9 +383,8 @@ namespace engine::script {
 		const auto *touches = bound.World->Resource<scene::TouchState>();
 		const auto *headset = bound.World->Resource<scene::HeadsetState>();
 		if (input == nullptr && controllers == nullptr && touches == nullptr && headset == nullptr) {
-			return {};
+			return firstError;
 		}
-		std::string firstError;
 		const auto note = [&](std::string message) {
 			if (firstError.empty() && !message.empty()) {
 				firstError = std::move(message);

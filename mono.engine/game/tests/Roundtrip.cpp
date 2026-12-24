@@ -32,6 +32,7 @@
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
@@ -880,7 +881,10 @@ TEST_CASE(
 		});
 	add("GodRaysEffect",
 		scene::GodRaysEffect{.Intensity = 0.6f, .Threshold = 1.2f, .Radius = 64.0f, .Enabled = false});
-	add("FogEffect", scene::FogEffect{.Color = {0.1f, 0.2f, 0.3f}, .Start = 16.0f, .End = 96.0f});
+	add(
+		"FogEffect",
+		scene::FogEffect{.Color = {0.1f, 0.2f, 0.3f}, .Start = 16.0f, .End = 96.0f, .HazeDistance = 4'000.0f}
+	);
 	const std::string document = game::WriteInstanceDocument(source, lighting);
 	REQUIRE_FALSE(document.empty());
 	Store restored("game.lighting-effects.restored");
@@ -918,6 +922,7 @@ TEST_CASE(
 	CHECK(fog->Color == Color3{0.1f, 0.2f, 0.3f});
 	CHECK(fog->Start == 16.0f);
 	CHECK(fog->End == 96.0f);
+	CHECK(fog->HazeDistance == 4'000.0f);
 	const auto resolved = scene::LightingOf(restored);
 	CHECK(resolved.BloomIntensity == 0.7f);
 	CHECK(resolved.DepthOfFieldIntensity == 0.4f);
@@ -1978,6 +1983,31 @@ TEST_CASE("property values survive exactly", "[game][roundtrip]") {
 		CHECK(anchored);
 	});
 
+	std::filesystem::remove(path);
+}
+
+TEST_CASE("a lake keeps the waves it was given and else has the default", "[game][roundtrip][water]") {
+	RegisterEverything();
+	Universe source;
+	source.Enter(AddWorld(source, "Start"), [&](Store &store) {
+		store.CreateInstance(engine::scene::WaterBodyClass(), "Plain");
+		const Entity few = store.CreateInstance(engine::scene::WaterBodyClass(), "Few");
+		const int32_t count = 8;
+		REQUIRE(store.SetProperty(few, Name("WaveCount"), &count, sizeof(count)));
+	});
+	const auto path = ScratchFile("engine-game-water.agame");
+	std::string error;
+	REQUIRE(SaveGame(source, Name("Water"), path, error));
+	Universe loaded;
+	GameInfo info;
+	REQUIRE(LoadGame(loaded, path, info, error));
+	loaded.Enter(loaded.Find(Name("Start")), [&](Store &store) {
+		const auto count = [&](const char *name) {
+			return store.Get<engine::scene::WaterWaves>(store.FindFirstRoot(name))->Count;
+		};
+		CHECK(count("Few") == 8);
+		CHECK(count("Plain") == engine::scene::WaterWaves{}.Count);
+	});
 	std::filesystem::remove(path);
 }
 

@@ -6,9 +6,12 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/testing/Bench.hpp>
 #include <engine/vegetation/Biomes.hpp>
 #include <engine/vegetation/Growth.hpp>
@@ -75,6 +78,39 @@ namespace {
 		for (size_t iteration = 0; iteration < iterations; ++iteration)
 			engine::testing::Consume(GrowPlant(recipe, {.Seed = iteration + 1}));
 	}
+
+	// A world of generated hills whose layer has grown all it will.
+	std::unique_ptr<engine::ecs::Store> SettledHills(const char *name, bool smooth) {
+		using namespace engine::scene;
+		auto store = std::make_unique<engine::ecs::Store>(name);
+		RegisterVegetationClasses();
+		InstallServices(*store);
+		const engine::ecs::Entity eye = store->Create();
+		store->Set(eye, Transform{});
+		store->SetResource(ActiveCamera{eye});
+		Terrain &terrain = TerrainOf(*store);
+		terrain.Seed = 3;
+		terrain.Generator = engine::core::Name("Hills");
+		terrain.VerticalExtent = 20.0f;
+		terrain.Enabled = true;
+		if (smooth) store->Set(TerrainInstanceOf(*store), SmoothTerrain{.Smooth = true});
+		const engine::ecs::Entity layer = store->CreateInstance(VegetationLayerClass(), "Layer");
+		VegetationLayer settings;
+		settings.ViewDistance = 64.0f;
+		settings.GroundDistance = 24.0f;
+		store->Set(layer, settings);
+		store->SetParent(
+			layer, ServiceOf(*store, engine::ecs::Classes::Find(engine::core::Name("Workspace")))
+		);
+		for (int tick = 0; tick < 20000; ++tick) {
+			store->AdvanceTick(1.0f / 60.0f);
+			StreamVegetation(
+				*store, VegetationRole::Presented, {.Chunks = 400, .Individuals = 64, .Plants = 1u << 24}
+			);
+			if (tick > 12 && StatsOf(*store, layer).Waiting == 0) break;
+		}
+		return store;
+	}
 }
 
 BENCH("grow an oak at every level", 8) {
@@ -118,27 +154,51 @@ BENCH("mesh an oak's four levels for the renderer", 4) {
 
 // What a tick costs the owner's thread once everything stands.
 BENCH("a tick of a settled layer on generated hills", 256) {
+	static const auto world = SettledHills("vegetation.bench", false);
+	for (size_t iteration = 0; iteration < 256; ++iteration) {
+		world->AdvanceTick(1.0f / 60.0f);
+		StreamVegetation(*world, VegetationRole::Presented);
+	}
+}
+
+BENCH("a tick of a settled layer on smooth hills", 256) {
+	static const auto world = SettledHills("vegetation.bench.smooth", true);
+	for (size_t iteration = 0; iteration < 256; ++iteration) {
+		world->AdvanceTick(1.0f / 60.0f);
+		StreamVegetation(*world, VegetationRole::Presented);
+	}
+}
+
+// The same on painted parts, which are looked at now and then for having moved.
+BENCH("a tick of a settled layer on a hundred painted parts", 256) {
 	static const auto world = [] {
 		using namespace engine::scene;
-		auto store = std::make_unique<engine::ecs::Store>("vegetation.bench");
+		using engine::core::Vector3;
+		auto store = std::make_unique<engine::ecs::Store>("vegetation.bench.painted");
 		RegisterVegetationClasses();
 		InstallServices(*store);
 		const engine::ecs::Entity eye = store->Create();
 		store->Set(eye, Transform{});
 		store->SetResource(ActiveCamera{eye});
-		Terrain &terrain = TerrainOf(*store);
-		terrain.Seed = 3;
-		terrain.Generator = engine::core::Name("Hills");
-		terrain.VerticalExtent = 20.0f;
-		terrain.Enabled = true;
+		const engine::ecs::Entity workspace =
+			ServiceOf(*store, engine::ecs::Classes::Find(engine::core::Name("Workspace")));
+		const engine::core::Name mask("vegetation_bench.Mask");
+		for (int part = 0; part < 100; ++part) {
+			PartDesc desc;
+			desc.Size = {8.0f, 1.0f, 8.0f};
+			desc.Frame =
+				engine::core::CFrame(Vector3{part % 10 * 9.0f - 45.0f, 0.0f, part / 10 * 9.0f - 45.0f});
+			const engine::ecs::Entity block = MakePart(*store, desc);
+			store->SetParent(block, workspace);
+			(void)FillSurface(*store, block, mask, 1.0f, {0.0f, 1.0f, 0.0f});
+		}
 		const engine::ecs::Entity layer = store->CreateInstance(VegetationLayerClass(), "Layer");
 		VegetationLayer settings;
+		settings.Mask = mask;
 		settings.ViewDistance = 64.0f;
 		settings.GroundDistance = 24.0f;
 		store->Set(layer, settings);
-		store->SetParent(
-			layer, ServiceOf(*store, engine::ecs::Classes::Find(engine::core::Name("Workspace")))
-		);
+		store->SetParent(layer, workspace);
 		for (int tick = 0; tick < 20000; ++tick) {
 			store->AdvanceTick(1.0f / 60.0f);
 			StreamVegetation(

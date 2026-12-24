@@ -8,10 +8,10 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/BodyPush.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 
 #include <cmath>
@@ -39,17 +39,18 @@ namespace engine::physics {
 			const scene::Collider *collider = store.Get<scene::Collider>(part);
 			const scene::Transform *transform = store.Get<scene::Transform>(part);
 			if (collider == nullptr || transform == nullptr || !Free(store, part)) return std::nullopt;
-			const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
+			const scene::ColliderShapes shapes(store);
 			const float mass = scene::MassOf(
 				*collider,
 				*store.Get<scene::RigidBody>(part),
 				store.Get<scene::PhysicsProperties>(part),
-				shapes
+				shapes,
+				part
 			);
 			if (!(mass > 0.0f) || !std::isfinite(mass)) return std::nullopt;
 			MovingBody body{.Root = part, .Mass = mass, .Centre = transform->Frame.Position};
 			float inverse[6] = {};
-			if (const collision::CompoundHull *compound = CompoundOf(*collider, shapes)) {
+			if (const collision::CompoundHull *compound = CompoundOf(shapes, part, *collider)) {
 				body.Centre = transform->Frame.PointToWorldSpace(compound->Mass.Centre);
 				float inertia[6];
 				CompoundInertia(*compound, mass, inertia);

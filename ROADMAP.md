@@ -101,8 +101,9 @@ DATA-GEN (atomic-data-generation repository):
 
 ENGINE:
 - [x] Input actions, normalized devices, and a bounded `VirtualDeviceService`
-  for custom controllers and external ingress, first scope: maps, contexts,
-  rebinding, player profiles, accessibility, a controls page and a Studio panel
+  for custom controllers and external ingress: maps, contexts, rebinding, player
+  profiles, accessibility, a controls page, rumble, settings for each model of
+  pad, pens, touch layouts with a Studio editor, and input traces that play again
   ([input actions](docs/engine/INPUT_ACTIONS.md), [virtual
   devices](docs/engine/VIRTUAL_DEVICES.md)). The [input system
   plan](docs/system-plans/input-system.md) lists what is not built.
@@ -120,11 +121,11 @@ RENDERING:
 - [x] C03 (Reusable graph assets, versioning, and live replacement)
 - [x] more imagegraph implementation work (2D images, 3D mesh projection - textures/editable-image)
 - [x] idea: for the LOD system, could we make support for the imagegraph with rescaled and resampled images (like normal, roughness, color, etc) maps as part of the LOD? this way far away we simplify textures used and reduce memory pressure (stream lower quality from cpu to gpu in update polls with prediction).
-- [_] `New Terrain improvements are now in Early Access. Signed Distance Fields for smoother terrain, Virtual Texturing for sharper materials at far distances, and Projected Decals that follow terrain's every curve.` This Roblox update could be a really nice feature which can be used in more complex demos.
+- [x] `New Terrain improvements are now in Early Access. Signed Distance Fields for smoother terrain, Virtual Texturing for sharper materials at far distances, and Projected Decals that follow terrain's every curve.` This Roblox update could be a really nice feature which can be used in more complex demos.
 - [_] Build towards real-time raytracing features. Reduce precision on further objects or simplify their renderer down so it at least looks good. Look at farcry island? forgot what demo it was but a very luscious green island with render distance in hundreds of kilometers and you can see all the trees and all on the island.
 - [x] Was thinking how we can make the render graph more convenient and conventional. Need ways to mark recursivity in renders (e.g. portals, mirrors, etc), and showing them in graph and making them editable - i.e. modular.
-- [_] R5 (HLOD, imposters & foliage authoring)
-- [_] Octahedral impostors for any mesh, with lighting, shadows, depth and a shared atlas ([plan](docs/system-plans/impostors.md)).
+- [x] R5 (HLOD, imposters & foliage authoring)
+- [x] Octahedral impostors for any mesh, with lighting, shadows, depth and a shared atlas ([plan](docs/system-plans/impostors.md)).
 - [x] add two render graph nodes for: `path tracing` and `ray tracing` as built-in extras with mixed scales (upsampling? dlss support? amd one? etc.) and add presets to use them.
 - [x] godot's render graphs (design-wise, separate into layers)
 - [x] 2D & PSEUDO & ORTHOG & 3D view graph modes (also allow for orthogonal views/projections)
@@ -135,9 +136,9 @@ RENDERING:
 
 PIPELINES:
 - [x] [asset-pipelines](docs/system-plans/asset-pipelines.md)
-- [_] [network-sim-and-multiplayer](docs/system-plans/network-sim-and-multiplayer.md)
+- [x] [network-sim-and-multiplayer](docs/system-plans/network-sim-and-multiplayer.md)
 - [x] [native-water-and-fluid-sim](docs/system-plans/native-water-and-fluid-sim.md)
-- [_] [distributed-world-sim](docs/system-plans/distributed-world-sim.md), every slice after 1a.
+- [x] [distributed-world-sim](docs/system-plans/distributed-world-sim.md), every slice after 1a.
 - [x] [character-addons](docs/system-plans/characters/new-addons.md)
 
 ### v0.29

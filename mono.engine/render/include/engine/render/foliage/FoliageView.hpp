@@ -57,6 +57,21 @@ namespace engine::render {
 		//@}
 	};
 
+	// The most characters that push plants aside in one view, nearest first.
+	inline constexpr size_t MAXIMUM_FOLIAGE_TREADS = 16;
+
+	// Somebody plants bend away from, for a species with a `BendStrength`.
+	struct FoliageBender {
+		ecs::Entity Source = ecs::NULL_ENTITY;
+		core::Vector3 Feet;
+		// Metres from the feet to the last plant that gives way.
+		float Reach = 0.0f;
+	};
+
+	// Lists the characters of a world. Only the picture: nothing remembers here
+	// who walked where.
+	void CollectFoliageBenders(ecs::Store &store, std::vector<FoliageBender> &benders);
+
 	// Builds what a generator owes, then lists a world's drawn fields into a list
 	// kept between frames. A field nobody changed copies nothing.
 	void CollectFoliage(ecs::Store &store, std::vector<FoliageFieldView> &fields);

@@ -374,6 +374,7 @@ namespace engine::render {
 			);
 		view.Bodies = frame.Bodies;
 		view.Foliage = frame.Foliage;
+		view.FoliageBenders = frame.FoliageBenders;
 		view.Terrain = frame.Terrain ? &*frame.Terrain : nullptr;
 		view.BodyObstacles = &frame.BodyObstacles;
 		view.Bakes = frame.Bakes;
@@ -555,6 +556,8 @@ namespace engine::render {
 		CollectGpuBodyFields(store, frame.Bodies);
 		CollectGpuBodyObstacles(store, frame.Bodies, frame.BodyObstacles);
 		CollectFoliage(store, frame.Foliage);
+		frame.FoliageBenders.clear();
+		if (!frame.Foliage.empty()) CollectFoliageBenders(store, frame.FoliageBenders);
 		CollectTerrain(store, frame.Terrain);
 
 		frame.Lighting = scene::LightingOf(store);

@@ -124,7 +124,7 @@ namespace engine::vegetation {
 
 	std::vector<std::string> SplitSpecies(std::string_view text) {
 		std::vector<std::string> names;
-		while (!text.empty()) {
+		while (!text.empty() && names.size() < MAXIMUM_LAYER_SPECIES) {
 			const size_t comma = text.find(',');
 			const std::string_view name = Trim(text.substr(0, comma));
 			if (!name.empty() && std::ranges::find(names, name) == names.end()) names.emplace_back(name);
@@ -140,7 +140,6 @@ namespace engine::vegetation {
 			const Biome *biome = FindBiome(layer.Biome.IsValid() ? layer.Biome.Text() : "Temperate Forest");
 			if (biome != nullptr) names.assign(biome->Species.begin(), biome->Species.end());
 		}
-		if (names.size() > MAXIMUM_LAYER_SPECIES) names.resize(MAXIMUM_LAYER_SPECIES);
 		std::vector<SpeciesRecipe> species;
 		species.reserve(names.size());
 		for (const std::string &name : names) {

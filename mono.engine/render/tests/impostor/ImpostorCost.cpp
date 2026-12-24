@@ -14,6 +14,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/foliage/FoliageView.hpp>
 #include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/scene/Registration.hpp>
@@ -26,9 +27,12 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <numbers>
 #include <optional>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace engine;
@@ -101,13 +105,13 @@ namespace {
 			}
 		} Pool;
 		test::FixtureDevice Device;
-		SceneTarget Target{1920, 1080};
+		SceneTarget Target;
 		OverlayImage Overlay;
 		View Eye;
 		core::Name Pipeline{"impostor-cost"};
 		std::optional<RenderPassTimes> Times;
 
-		CostStage() {
+		explicit CostStage(uint32_t width = 1920, uint32_t height = 1080) : Target{width, height} {
 			Device.Initialise();
 			graph::RenderGraph graph;
 			core::Name offender;
@@ -351,6 +355,154 @@ TEST_CASE("what a far wood and a far town cost", "[.][render][impostorcost][gpu]
 		);
 		CHECK(counts.Shown > 0);
 	}
+}
+
+// Every tree of a wide wood one by one, from 400 metres to 4 kilometres: 570,000 of two
+// kinds in tiles of 256 metres, four tiles a field. What they cost a frame, and what a
+// tile costs the main thread when it arrives.
+TEST_CASE("what each tree out to four kilometres costs", "[.][render][farringcost][gpu]") {
+	constexpr float TILE = 256.0f, NEAREST = 400.0f, FARTHEST = 4'000.0f;
+	constexpr std::array<float, 2> TREES_IN_TILE{530.0f, 225.0f};
+	CostStage stage(2560, 1440);
+	const std::array species{core::Name("Beech"), core::Name("Palm")};
+	ecs::Store store("far-ring");
+	size_t level = 0;
+	for (const int keep : {1, 3, 10}) {
+		const test::FoliageShape shape = test::FoliageTreeShape(48, keep);
+		REQUIRE(stage.Device.Render.AddMesh(core::Name("far-ring." + std::to_string(level++)), shape.Mesh));
+	}
+	for (const core::Name &name : species) {
+		const ecs::Entity made = store.CreateInstance(scene::FoliageSpeciesClass(), std::string(name.Text()));
+		auto &look = *store.GetMutable<scene::FoliageSpecies>(made);
+		look.AlphaCutoff = 0.0f;
+		look.CastShadow = false;
+		for (size_t mesh = 0; mesh < 3; ++mesh)
+			look.Meshes[mesh] = core::Name("far-ring." + std::to_string(mesh));
+	}
+
+	test::FoliageChance chance{5};
+	// The trees of one tile, from the middle of its field.
+	const auto tile = [&](float x, float z, std::vector<scene::FoliageBatch> &batches) {
+		for (size_t kind = 0; kind < species.size(); ++kind) {
+			std::vector<scene::FoliageInstance> plants;
+			for (int at = 0; at < int(TREES_IN_TILE[kind]); ++at) {
+				core::CFrame frame = core::CFrame::Angles(0.0f, chance(0.0f, 6.28f), 0.0f);
+				frame.Position = {x + chance(0.0f, TILE), 0.0f, z + chance(0.0f, TILE)};
+				const float light = chance(0.8f, 1.1f);
+				plants.push_back(
+					scene::MakeFoliageInstance(frame, chance(1.0f, 1.9f), {light, light, light})
+				);
+			}
+			batches.push_back(scene::MakeFoliageBatch(species[kind], std::move(plants)));
+		}
+	};
+	size_t trees = 0, tiles = 0, fields = 0;
+	std::vector<std::pair<ecs::Entity, std::vector<scene::FoliageBatch>>> last;
+	for (float z = -FARTHEST - TILE; z < FARTHEST + TILE; z += 2 * TILE)
+		for (float x = -FARTHEST - TILE; x < FARTHEST + TILE; x += 2 * TILE) {
+			std::vector<scene::FoliageBatch> batches;
+			for (const auto [column, row] : {std::pair{0, 0}, {1, 0}, {0, 1}, {1, 1}}) {
+				const float left = float(column) * TILE - TILE, back = float(row) * TILE - TILE;
+				const float away = std::hypot(x + TILE + left + TILE / 2, z + TILE + back + TILE / 2);
+				if (away < NEAREST || away > FARTHEST) continue;
+				tile(left, back, batches);
+				++tiles;
+			}
+			if (batches.empty()) continue;
+			for (const scene::FoliageBatch &batch : batches)
+				trees += batch.Count();
+			const ecs::Entity field = store.CreateInstance(scene::FoliageFieldClass(), "Tiles");
+			store.Set(field, scene::Transform{core::CFrame{core::Vector3{x + TILE, 0.0f, z + TILE}}});
+			++fields;
+			if (batches.size() == 8 && last.size() < 40) last.emplace_back(field, batches);
+			REQUIRE(scene::SetFoliageBatches(store, field, std::move(batches)));
+		}
+	std::printf("%zu trees, %zu tiles, %zu fields\n", trees, tiles, fields);
+	CHECK(trees > 550'000);
+
+	const scene::DrawInstance ground = CostGround();
+	stage.Eye.Instances = {&ground, 1};
+	std::vector<FoliageFieldView> shown;
+	const auto show = [&](bool ring) {
+		if (ring) CollectFoliage(store, shown);
+		stage.Eye.Foliage =
+			ring ? std::span<const FoliageFieldView>(shown) : std::span<const FoliageFieldView>();
+	};
+	// The two views of the island that see most of its wood.
+	for (const auto &[name, height, down] :
+		 {std::tuple{"over the crowns", 45.0f, 0.1f}, {"valley", 300.0f, 0.16f}}) {
+		stage.Eye.CameraFrame = core::CFrame::LookAt({0.0f, height, 0.0f}, {0.6f, height - down, 0.8f});
+		const auto cost = stage.Compare(show, 4);
+		cost[0].Print(name);
+		cost[1].Print("  with the ring");
+		const FoliageCounts &counts = RendererAccess::State(stage.Device.Render)->Foliage->Counts();
+		std::printf(
+			"  ring: gpu %.2f ms more, cpu frame %.2f ms more, %u trees tested, %u draws, %llu triangles\n",
+			MiddleOf(cost[1].Device) - MiddleOf(cost[0].Device),
+			MiddleOf(cost[1].Whole) - MiddleOf(cost[0].Whole),
+			counts.Candidates[0],
+			counts.Draws[0],
+			static_cast<unsigned long long>(cost[1].Plants)
+		);
+		if (const char *folder = std::getenv("TERRAIN_PICTURES")) {
+			RequestSceneCapture(
+				stage.Device.Render,
+				std::filesystem::path(folder) /
+					(std::string("ring-") + (height < 100 ? "crowns" : "valley") + ".bmp"),
+				0
+			);
+			// Only a frame that is presented writes the file.
+			(void)stage.Device.Render.Render({&stage.Eye, 1}, stage.Overlay, nullptr, true);
+			stage.Frame(nullptr);
+		}
+	}
+
+	// A tile arrives: its batches go into its field, the world is read, and the frame
+	// that brings them to the device is recorded. Quiet frames beside it.
+	std::array<std::vector<double>, 4> took;
+	const auto since = [](std::chrono::steady_clock::time_point from) {
+		return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+	};
+	auto *const device = static_cast<SDL_GPUDevice *>(stage.Device.Render.Backend().Device);
+	for (auto &[field, batches] : last) {
+		// Without one tile, so that putting it back is an arrival.
+		std::vector<scene::FoliageBatch> fewer(batches.begin() + 2, batches.end());
+		REQUIRE(scene::SetFoliageBatches(store, field, fewer));
+		show(true);
+		stage.Frame(nullptr);
+		stage.Frame(nullptr);
+		for (const bool arrives : {false, true}) {
+			auto start = std::chrono::steady_clock::now();
+			if (arrives) REQUIRE(scene::SetFoliageBatches(store, field, batches));
+			const double set = since(start);
+			start = std::chrono::steady_clock::now();
+			show(true);
+			const double read = since(start);
+			start = std::chrono::steady_clock::now();
+			REQUIRE(stage.Device.Render.Render({&stage.Eye, 1}, stage.Overlay, nullptr, false).Submitted);
+			const double recorded = since(start);
+			if (arrives) {
+				took[0].push_back(set);
+				took[1].push_back(read);
+				took[2].push_back(recorded);
+			} else {
+				took[3].push_back(read + recorded);
+			}
+			REQUIRE(SDL_WaitForGPUIdle(device));
+		}
+	}
+	std::printf(
+		"a tile arrives: set %.3f worst %.3f, read %.3f worst %.3f, frame %.3f worst %.3f; quiet frame %.3f "
+		"worst %.3f ms\n",
+		MiddleOf(took[0]),
+		WorstOf(took[0]),
+		MiddleOf(took[1]),
+		WorstOf(took[1]),
+		MiddleOf(took[2]),
+		WorstOf(took[2]),
+		MiddleOf(took[3]),
+		WorstOf(took[3])
+	);
 }
 
 TEST_CASE("what crowns that shade themselves cost", "[.][render][crowncost][gpu]") {

@@ -14,9 +14,9 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Continuous.hpp>
 #include <engine/physics/Solver.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -115,9 +115,10 @@ namespace engine::physics {
 		// sweep cannot use one that moves.
 		const collision::TriangleMesh *MeshOf(const SweepTables &tables, uint32_t slot) {
 			if (tables.Shapes[slot].Shape.Shape != scene::ShapeKind::Mesh) return nullptr;
-			const scene::CollisionShapes *baked = scene::CollisionShapesOf(tables.Store);
-			const auto *collider = tables.Store.Get<scene::Collider>(tables.Records[slot].Owner);
-			return baked == nullptr || collider == nullptr ? nullptr : baked->FindMesh(collider->Geometry);
+			const ecs::Entity owner = tables.Records[slot].Owner;
+			const auto *collider = tables.Store.Get<scene::Collider>(owner);
+			return collider == nullptr ? nullptr
+									   : scene::ColliderShapes(tables.Store).Of(owner, *collider).Mesh;
 		}
 
 		// The conservative sweep from `begin`, for a pair the impact search

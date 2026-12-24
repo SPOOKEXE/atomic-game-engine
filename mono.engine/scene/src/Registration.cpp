@@ -55,6 +55,7 @@
 #include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/PublishedCatalogue.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
@@ -520,6 +521,35 @@ namespace engine::scene {
 				for (const float distance : settings[index].MinimumDistances) {
 					writer.WriteFloat(distance);
 				}
+			}
+		}
+
+		// The largest `FogEffect` row, which is one with haze.
+		constexpr uint32_t FOG_BYTES = 28;
+
+		// A row without haze has the bytes it had before there was any. The byte after
+		// `Enabled`, which was always zero, says that a haze distance follows.
+		void WriteFogEffects(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *rows = static_cast<const FogEffect *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const FogEffect &row = rows[index];
+				const bool haze = row.HazeDistance != 0.0f;
+				for (const float value : {row.Color.R, row.Color.G, row.Color.B, row.Start, row.End})
+					writer.WriteFloat(value);
+				writer.WriteUInt32((row.Enabled ? 1u : 0u) | (haze ? 0x100u : 0u));
+				if (haze) writer.WriteFloat(row.HazeDistance);
+			}
+		}
+
+		void ReadFogEffects(core::ByteReader &reader, void *destination, size_t count) {
+			auto *rows = static_cast<FogEffect *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				FogEffect &row = rows[index];
+				for (float *value : {&row.Color.R, &row.Color.G, &row.Color.B, &row.Start, &row.End})
+					*value = reader.ReadFloat();
+				const uint32_t flags = reader.ReadUInt32();
+				row.Enabled = (flags & 0xffu) != 0;
+				row.HazeDistance = (flags & 0xff00u) != 0 ? reader.ReadFloat() : 0.0f;
 			}
 		}
 
@@ -2948,8 +2978,8 @@ namespace engine::scene {
 		 "On a child of `Lighting`: whether depth of field contributes and its blur intensity, focus "
 		 "distance, focus range and radius."},
 		{"scene.FogEffect",
-		 "On a child of `Lighting`: whether distance fog contributes, its colour and the start and end "
-		 "distances of its linear fade."},
+		 "On a child of `Lighting`: whether distance fog contributes, its colour, the start and end "
+		 "distances of its linear fade, and the distance of the haze that can take its place."},
 		{"scene.GodRaysEffect",
 		 "On a child of `Lighting`: whether sun shafts contribute and their intensity, brightness "
 		 "threshold and spread radius."},
@@ -3007,6 +3037,11 @@ namespace engine::scene {
 		 "number. Written by the host from what the machine has acknowledged."},
 		{"scene.RegionVisits",
 		 "Resource: which player's character is in which region. Saved and never sent.",
+		 true},
+		{"scene.FittedShapes",
+		 "Resource: the baked collision geometry of each part that draws its mesh centred or stretched, "
+		 "placed the same way. Derived from the colliders, the parts and `CollisionShapes`. Never saved or "
+		 "sent.",
 		 true},
 		{"scene.ShapedColliders",
 		 "Resource: the colliders whose shape is built from an editable mesh, and the geometry wanted as "
@@ -3538,8 +3573,8 @@ namespace engine::scene {
 		 "empty, so the first sync after a load walks the tree.",
 		 true},
 		{"scene.SplitCollisionCell",
-		 "One cell of a split mesh collider: the owning part, the `EditableMesh` it names and the "
-		 "revision it was cut from. Cells bake on their own, only when a body is near.",
+		 "One cell of a split mesh collider: the owning part, the `EditableMesh` it names, and the "
+		 "revision and the fit it was cut at. Cells bake on their own, only when a body is near.",
 		 true},
 		{"scene.SurfaceWetness",
 		 "Asks the renderer for a UV-space water state over its parent part (film, soak, drops, dry "
@@ -3871,10 +3906,8 @@ namespace engine::scene {
 			[](core::ByteWriter &, const void *, size_t) {},
 			[](core::ByteReader &, void *destination, size_t count) {
 				auto *tables = static_cast<CollisionShapes *>(destination);
-				for (size_t index = 0; index < count; index++) {
-					tables[index].Hulls.clear();
-					tables[index].Meshes.clear();
-				}
+				for (size_t index = 0; index < count; index++)
+					tables[index] = CollisionShapes{};
 			}
 		);
 		// **The bake ledger beside the table it fills.** Which revision of each
@@ -4370,7 +4403,7 @@ namespace engine::scene {
 		ecs::Components::Register<BloomEffect>("scene.BloomEffect");
 		ecs::Components::Register<DepthOfFieldEffect>("scene.DepthOfFieldEffect");
 		ecs::Components::Register<GodRaysEffect>("scene.GodRaysEffect");
-		ecs::Components::Register<FogEffect>("scene.FogEffect");
+		ecs::Components::Register<FogEffect>("scene.FogEffect", WriteFogEffects, ReadFogEffects, FOG_BYTES);
 
 		// Weather definitions append without renumbering existing snapshot components.
 		ecs::Components::Register<WeatherCompute>(
@@ -4599,6 +4632,8 @@ namespace engine::scene {
 		RegisterMorphTargetComponents();
 		// Appended for the same reason: ground that is a field.
 		RegisterTerrainComponents();
+		// Appended for the same reason: baked shapes placed as their parts draw them.
+		RegisterFittedShapes();
 	}
 
 	void RegisterSceneClasses() {

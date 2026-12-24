@@ -28,7 +28,7 @@ void main() {
 	ImpostorHit hit = LookIntoImpostor();
 	vec3 world = ImpostorWorld(hit);
 	// Pulled a little nearer than the same surface already lies in the depth.
-	gl_FragDepth = max(ImpostorDepth(material.Drawn, world) - 2e-6, gl_FragCoord.z);
+	gl_FragDepth = FartherOf(PulledNearer(ImpostorDepth(material.Drawn, world)), gl_FragCoord.z);
 	vec3 before = inBeforeCentre + ImpostorTurn(inBeforeTurn, hit.Point * inBeforeHalf) + inBeforeLean;
 	outVelocity = ScreenMotion(material.Current * vec4(world, 1.0), material.Previous * vec4(before, 1.0));
 }

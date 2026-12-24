@@ -1,5 +1,6 @@
 #include "TerrainDevice.hpp"
 
+#include "SceneDepth.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 
@@ -259,7 +260,7 @@ namespace engine::render {
 		info.rasterizer_state.enable_depth_clip = true;
 		info.depth_stencil_state.enable_depth_test = true;
 		info.depth_stencil_state.enable_depth_write = true;
-		info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+		info.depth_stencil_state.compare_op = SceneDepth::NEARER;
 		info.target_info.has_depth_stencil_target = true;
 		info.target_info.color_target_descriptions = state.VariantGBufferTargets.data();
 		info.target_info.num_color_targets = Uint32(state.VariantGBufferTargets.size());
@@ -271,6 +272,7 @@ namespace engine::render {
 		shadow.fragment_shader = ShadowFragment;
 		// A caster nearer the sun than the map still lands in it, as a part does.
 		shadow.rasterizer_state.enable_depth_clip = false;
+		shadow.depth_stencil_state.compare_op = OwnDepth::NEARER;
 		shadow.target_info.color_target_descriptions = nullptr;
 		shadow.target_info.num_color_targets = 0;
 		shadow.target_info.depth_stencil_format = state.ShadowFormat;
@@ -298,11 +300,9 @@ namespace engine::render {
 			mask.vertex_shader = ShadowVertex;
 			mask.fragment_shader = MaskFragment;
 			mask.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			mask.rasterizer_state.enable_depth_bias = true;
-			mask.rasterizer_state.depth_bias_constant_factor = -4.0f;
-			mask.rasterizer_state.depth_bias_slope_factor = -1.0f;
+			SceneDepth::PullNearer(mask.rasterizer_state);
 			mask.depth_stencil_state.enable_depth_write = false;
-			mask.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+			mask.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
 			mask.target_info.color_target_descriptions = &target;
 			mask.target_info.num_color_targets = 1;
 			Mask = state.Graphics.Create(mask);
@@ -365,6 +365,11 @@ namespace engine::render {
 		if (Shown == &held) Shown = nullptr;
 		for (Arena *arena : {&held.Vertices, &held.Indices})
 			if (arena->Store.Handle != nullptr) gpu::ReleaseBuffer(state.Device, arena->Store.Handle);
+	}
+
+	void TerrainDevice::LetGo(RendererAccess::Impl &state, std::unique_ptr<Held> held) {
+		DropHeld(state, *held);
+		Ends.Start("end terrain", [held = std::move(held)]() mutable { held.reset(); });
 	}
 
 	void TerrainDevice::SendChunks(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, Held &held) {
@@ -443,8 +448,9 @@ namespace engine::render {
 		TerrainRulesUniforms rules;
 		uint32_t count = 0;
 		for (const scene::TerrainLayer &layer : layers) {
+			const float grows = !layer.Grows ? 0.0f : layer.CrownSize > 0.0f ? 2.0f : 1.0f;
 			rules.Rows[layer.Index] = {
-				{layer.MinimumSlope, layer.MaximumSlope, layer.SlopeBlend, layer.Grows ? 1.0f : 0.0f},
+				{layer.MinimumSlope, layer.MaximumSlope, layer.SlopeBlend, grows},
 				{layer.MinimumHeight, layer.MaximumHeight, layer.HeightBlend, layer.From}
 			};
 			count = std::max(count, uint32_t(layer.Index) + 1);
@@ -474,6 +480,7 @@ namespace engine::render {
 			for (int axis = 0; axis < 3; ++axis)
 				colours.Wraps[index][axis] =
 					Wrapped(std::floor(anchor[size_t(axis)] / tile / TERRAIN_MAP_WRAP), TERRAIN_MAP_WRAPS);
+			colours.Wraps[index][3] = layer.CrownSize;
 		}
 		return colours;
 	}
@@ -636,6 +643,7 @@ namespace engine::render {
 		++Serial;
 		Last = {};
 		Shown = nullptr;
+		if (Ends.Outstanding() != 0) Ends.Poll();
 		// Quiet frames keep no staging of the last burst.
 		if (Burst != nullptr && Serial - BurstUsed > TERRAIN_KEPT_FRAMES) {
 			gpu::ReleaseTransferBuffer(state.Device, std::exchange(Burst, nullptr));
@@ -649,7 +657,7 @@ namespace engine::render {
 			});
 			std::erase_if(Grounds, [&](auto &entry) {
 				if (entry.second->Seen + TERRAIN_KEPT_FRAMES >= Serial) return false;
-				DropHeld(state, *entry.second);
+				LetGo(state, std::move(entry.second));
 				return true;
 			});
 		}
@@ -804,10 +812,8 @@ namespace engine::render {
 		light.Ambient = lighting.Ambient;
 		light.OutdoorAmbient = lighting.OutdoorAmbient;
 		light.FogColour = lighting.FogColour;
-		light.Eye = glm::vec4(
-			glm::vec3(lighting.Eye) - Eye, 1.0f / std::max(lighting.Fog.y - lighting.Fog.x, 0.0001f)
-		);
-		light.Fog = {lighting.Fog.x, lighting.Flags.y, 0.0f, 0.0f};
+		light.Eye = glm::vec4(glm::vec3(lighting.Eye) - Eye, 0.0f);
+		light.Fog = {lighting.Fog.x, lighting.Fog.y, lighting.Flags.y, 0.0f};
 		SDL_PushGPUFragmentUniformData(command, 2, &light, sizeof(light));
 		return DrawCalls(command, pass, Inner, picture, Inner.Views[picture]);
 	}
@@ -870,7 +876,7 @@ namespace engine::render {
 	void TerrainDevice::Forget(RendererAccess::Impl &state, uint64_t world, const core::Name &name) {
 		std::erase_if(Grounds, [&](auto &entry) {
 			if (entry.second->World != world || entry.second->Name != name) return false;
-			DropHeld(state, *entry.second);
+			LetGo(state, std::move(entry.second));
 			return true;
 		});
 		std::erase_if(Covers, [&](auto &entry) {

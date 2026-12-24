@@ -19,10 +19,14 @@
 //
 // @tier L8 · shared
 
+#include <engine/inputactions/Calibration.hpp>
 #include <engine/inputactions/Device.hpp>
 #include <engine/inputactions/Map.hpp>
 #include <engine/inputactions/Profile.hpp>
+#include <engine/inputactions/Rumble.hpp>
+#include <engine/inputactions/Seats.hpp>
 #include <engine/inputactions/State.hpp>
+#include <engine/inputactions/TouchSurface.hpp>
 
 #include <array>
 #include <bitset>
@@ -32,6 +36,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace engine::inputactions {
@@ -70,7 +75,7 @@ namespace engine::inputactions {
 	// One producer of physical events, such as a translator.
 	//
 	// The first is the hardware, and its gamepads are the world's. A later one shares
-	// the keyboard, the mouse and the touch screen.
+	// the keyboard, the mouse and the touch screen, and has no pen.
 	//
 	// **A control is let go of when nobody holds it.** While another source still does,
 	// neither a release nor a `Cancel` of this one says anything. After that a release
@@ -117,7 +122,8 @@ namespace engine::inputactions {
 		const scene::TouchState *Touches = nullptr;
 		// Who produced this write's input. See `InputSource`.
 		std::array<InputSource, MAXIMUM_INPUT_SOURCES> Sources{};
-		// Which devices this world hears. Events of the others are dropped.
+		// Which devices this world hears. Events of the others are dropped. The pen is
+		// heard with the pointer.
 		//@{
 		bool Keyboard = true;
 		bool Pointer = true;
@@ -138,6 +144,11 @@ namespace engine::inputactions {
 		bool Typing = false;
 		// Whether the interface takes a press or a wheel at a point.
 		std::function<bool(const core::Vector2 &)> InterfaceTakes;
+		// The screen the touch controls are on. The scale and the side come from the
+		// player's settings.
+		TouchScreen Screen;
+		// What a finger that lands is told by the interface.
+		TouchInterface TouchFront;
 	};
 
 	// What one action reads as.
@@ -265,10 +276,14 @@ namespace engine::inputactions {
 			return Merged;
 		}
 
-		// The map with a player's own controls laid over it, for prompts and settings.
-		// The same as `Map` when nobody is there. Valid until the map or a profile
-		// changes.
+		// The map with a player's own controls laid over it, as they are on the pad the
+		// player used last, for prompts. The same as `Map` when nobody is there. Valid
+		// until the map or a profile changes, or another model of pad is used.
 		const MapDefinition &MapOf(uint8_t slot);
+
+		// The same as it is on one model of pad, or on every other one for an empty name.
+		// Made anew by each call.
+		MapDefinition MapFor(uint8_t slot, std::string_view model) const;
 
 		// Moves on every change of the map.
 		uint32_t MapRevision() const {
@@ -292,8 +307,26 @@ namespace engine::inputactions {
 		// Gives a device to a player, or to nobody with `NO_SLOT`. What it holds
 		// down must be let go before it does anything for its new player.
 		//
+		// A pad's player is remembered in `Seats`, until the pad is given to nobody, the
+		// player to another pad, or the player is removed. A press of the map's join
+		// action does the same.
+		//
 		// @return False for a stale device or a player who is not here.
 		bool AssignDevice(DeviceHandle device, uint8_t slot);
+
+		// Which player each pad was given to, by whoever ran before. A pad goes to its
+		// player as soon as both are here, unless this world has given it to another.
+		void SetSeats(std::vector<PadSeat> seats);
+
+		// What was set or has happened since, and a number that moves when it changes.
+		//@{
+		const std::vector<PadSeat> &Seats() const {
+			return Remembered;
+		}
+		uint32_t SeatRevision() const {
+			return SeatsRevision;
+		}
+		//@}
 
 		// Every device this world has heard of.
 		const DeviceRegistry &Devices() const {
@@ -304,6 +337,39 @@ namespace engine::inputactions {
 		//
 		// @return False when nobody is there.
 		bool SetProfile(uint8_t slot, InputProfile profile);
+
+		// --- calibration -------------------------------------------------------
+
+		// Replaces how the pads of each model really read, for every player.
+		void SetCalibrations(std::vector<PadCalibration> calibrations);
+
+		// What was set or found out, and a number that moves when it changes.
+		//@{
+		const std::vector<PadCalibration> &Calibrations() const {
+			return Calibrated;
+		}
+		uint32_t CalibrationRevision() const {
+			return CalibratedRevision;
+		}
+		//@}
+
+		// Starts finding out how a pad reads. Its player's actions are quiet until it
+		// ends, by `EndCalibration` or with the pad.
+		//
+		// @param reason Why not, when it fails.
+		bool BeginCalibration(DeviceHandle device, std::string &reason);
+
+		// The one that runs, or null.
+		const CalibrationSession *Calibrating() const {
+			return Session ? &*Session : nullptr;
+		}
+
+		// Ends it.
+		//
+		// @param keep Whether what it found takes the place of what was known of the
+		//             model.
+		// @return Whether one was running.
+		bool EndCalibration(bool keep);
 
 		// --- contexts ----------------------------------------------------------
 
@@ -358,6 +424,44 @@ namespace engine::inputactions {
 
 		// Removes a source.
 		bool CloseSource(DeviceHandle source);
+
+		// --- touch controls ----------------------------------------------------
+
+		// The buttons and sticks of the map's `touch` rows, and which finger has which.
+		// They play for whoever the touch screen is.
+		const TouchSurface &Touch() const {
+			return Surface;
+		}
+
+		// Brings them up or takes them away.
+		//
+		// @param owner Whatever `ReleaseOwner` will be called with, which takes them away,
+		//              or zero.
+		void SetTouchOptions(TouchOptions options, uint64_t owner = 0);
+
+		// --- rumble ------------------------------------------------------------
+
+		// Plays an effect on one of a player's pads. It ends by itself, and with its
+		// owner, the pad, the player or the window's focus.
+		//
+		// @param device Which pad, or none for the one the player used last. A player who
+		//               used something else last feels nothing, so a pad left on a table
+		//               stays quiet.
+		// @param owner  Whatever `ReleaseOwner` will be called with, or zero.
+		// @return A token, or zero when no such pad has motors or the effect is empty.
+		uint64_t
+		PlayRumble(uint8_t slot, const RumbleEffect &effect, DeviceHandle device = {}, uint64_t owner = 0);
+
+		// Ends one effect.
+		//
+		// @return Whether it was still playing.
+		bool StopRumble(uint64_t token);
+
+		// Ends every effect of a player, or of everybody with `NO_SLOT`.
+		void StopRumbles(uint8_t slot = NO_SLOT);
+
+		// What the motors are to do now, each player's setting applied.
+		RumbleOrder Rumble() const;
 
 		// --- evaluation --------------------------------------------------------
 
@@ -433,6 +537,9 @@ namespace engine::inputactions {
 			uint8_t Devices = 0;
 			// Whether Escape ends it rather than being captured.
 			bool EscapeCancels = true;
+			// Keeps the control for one model of pad, as `ModelOf` has it, which is then
+			// the only one that may answer.
+			std::string Model{};
 		};
 
 		// Starts capturing a control for one binding. The player's actions are
@@ -459,10 +566,12 @@ namespace engine::inputactions {
 		bool CancelRebind(uint8_t slot);
 
 		// Binds without a capture, for a settings screen that already knows the
-		// control, as `MapOf` names it. Conflicts are the caller's to look up.
+		// control, as `MapFor` names it. Conflicts are the caller's to look up.
 		//
+		// @param model Keeps it for one model of pad.
 		// @return False, with the reason, when the control does not fit.
-		bool SetBinding(uint8_t slot, BindingOverride changed, std::string &reason);
+		bool
+		SetBinding(uint8_t slot, BindingOverride changed, std::string &reason, std::string_view model = {});
 
 	  private:
 		struct Queued {
@@ -490,12 +599,52 @@ namespace engine::inputactions {
 			uint16_t Product = 0;
 			uint8_t Slot = 0;
 		};
+		// An effect that plays.
+		struct PlayedRumble {
+			uint64_t Token = 0;
+			uint64_t Owner = 0;
+			uint8_t Slot = 0;
+			DeviceHandle Device;
+			RumbleLevels Levels;
+			// Simulation time.
+			//@{
+			double Began = 0.0;
+			double Ends = 0.0;
+			//@}
+		};
+		// What a pad is corrected by, worked out when its player, their profile or the
+		// calibrations change.
+		struct PadTuning {
+			// By `ControlStorage::Analog` index.
+			std::array<AxisReach, std::tuple_size_v<decltype(DeviceLevels::Analog)>> Axes{};
+			// Which of them do not read true.
+			std::bitset<std::tuple_size_v<decltype(DeviceLevels::Analog)>> Corrected;
+			// The player's strength of rumble on this model.
+			float Rumble = 1.0f;
+		};
 		struct Edge {
 			uint16_t Control = NO_INDEX;
 			bool Cancelling = false;
 		};
 		using Levels = std::array<DeviceLevels, MAXIMUM_DEVICES>;
 		struct Evaluation;
+
+		bool StillPlays(const PlayedRumble &played) const;
+
+		// Works out every `PadTuning` again.
+		void TunePads();
+		// A raw analog float of a device, corrected.
+		float Corrected(uint8_t device, size_t index, float reported) const;
+		// How far an event moves its control, corrected.
+		float LevelIn(const PhysicalEvent &event) const;
+		// Whether an event is somebody using the device, rather than a stick at rest.
+		bool IsUse(const PhysicalEvent &event) const;
+		// Notes which model of pad a player has gone over to.
+		void FollowModel(uint8_t device);
+		// The name the devices give a model.
+		std::string NameOfModel(std::string_view model) const;
+		// Whether a player's actions rest because a press is an answer to something.
+		bool IsAnswering(uint8_t slot) const;
 
 		// Feeding.
 		void TakeEvents(const HostInput &host, size_t source);
@@ -505,7 +654,21 @@ namespace engine::inputactions {
 		void ReconcileKeys(const HostInput &host);
 		void ReconcilePointer(const HostInput &host);
 		void ReconcilePads(const HostInput &host);
+		// Where the pen is, and that it holds nothing in a world without the pointer.
+		void ReconcilePen(const HostInput &host);
+		// Whether a live action reads the pen control this mouse control is made of.
+		bool PenSaid(ControlId control) const;
+		// Whether a live action of a player reads a control.
+		bool IsRead(const SlotState &slot, ControlId control) const;
 		void ReconcileTouches(const HostInput &host);
+		// Takes over the touch rows of the merged map.
+		void TakeTouchRows();
+		// Lays the touch controls out and finds which of them are live.
+		void UpdateTouch(const TouchScreen &screen);
+		// Opens, closes or moves the device they are on, as they need.
+		void SettleTouchSource();
+		// Puts what the fingers did into the events.
+		void DrainTouch();
 		void Derive(
 			uint8_t device,
 			ControlId control,
@@ -521,6 +684,33 @@ namespace engine::inputactions {
 		void Depart(uint8_t index, EventOrigin origin, double due);
 		uint8_t SlotForNew(const DeviceRecord &record);
 		void Retire(uint8_t index);
+
+		// Whose a pad is.
+		// `AssignDevice` with nothing remembered.
+		bool MoveDevice(DeviceHandle device, uint8_t slot);
+		// Whether a seat's player already has a pad that it could be about.
+		bool IsTaken(const PadSeat &seat, uint8_t except) const;
+		// The player a pad is remembered for, among those who are here or among those who
+		// are not, or `NO_SLOT`.
+		uint8_t SeatOf(const DeviceRecord &device, bool here) const;
+		void RememberSeat(const DeviceRecord &device, uint8_t before, uint8_t slot);
+		void ForgetSeatsOf(uint8_t slot);
+		void Remember(std::vector<PadSeat> seats);
+		// Gives a pad to the player it is remembered for.
+		void Recall(uint8_t index, uint8_t slot);
+		// `ActivateSlot` with no pad given.
+		bool Activate(uint8_t slot);
+		// Gives a player who has just come the pads that are remembered as theirs.
+		void TakeSeatsOf(uint8_t slot);
+		// Puts every pad nobody decided about where the seats and the map's join rule say.
+		//
+		// @param ruleEnded Whether the map has just lost its rule.
+		void SeatPads(bool ruleEnded = false);
+		bool AsksToJoin(ControlId control) const;
+		// Lets in whoever asked during the last tick.
+		void LetJoin();
+		// Takes over a merged map.
+		void Install(MapDefinition merged);
 
 		// Applying one event to one view.
 		void Apply(const Queued &queued, bool frame);
@@ -562,11 +752,27 @@ namespace engine::inputactions {
 		DeviceRegistry Registry;
 		std::array<Source, MAXIMUM_DEVICES> Sources;
 		std::vector<Reservation> Reserved;
+		std::vector<PadSeat> Remembered;
+		uint32_t SeatsRevision = 0;
+		// Devices whose player was decided by a person, the game or a seat, by index.
+		std::bitset<MAXIMUM_DEVICES> Settled;
+		// Those among them that a seat decided and nobody has used since.
+		std::bitset<MAXIMUM_DEVICES> Recalled;
+		// Pads nobody has that pressed the join action in this tick.
+		std::vector<DeviceHandle> Joining;
 		std::array<SlotState, MAXIMUM_SLOTS> Slots;
+		std::vector<PlayedRumble> Rumbles;
+		std::vector<PadCalibration> Calibrated;
+		uint32_t CalibratedRevision = 0;
+		std::optional<CalibrationSession> Session;
+		std::array<PadTuning, scene::MAX_CONTROLLERS> Tunings;
+		// What each player pressed or pushed last.
+		std::array<DeviceHandle, MAXIMUM_SLOTS> LastUsed{};
 		// `MapOf`'s answers, and the revisions they were made from.
 		struct BoundMap {
 			uint32_t Map = 0;
 			uint32_t Profile = 0;
+			std::string Model;
 			MapDefinition Definition;
 		};
 		std::array<BoundMap, MAXIMUM_SLOTS> Bound;
@@ -589,6 +795,10 @@ namespace engine::inputactions {
 		double TickEnd = 0.0;
 		uint64_t TouchesRead = 0;
 		uint32_t PrimaryContact = 0;
+		TouchSurface Surface;
+		// The virtual device of the touch controls, while they are there.
+		DeviceHandle TouchSource;
+		uint64_t TouchOwner = 0;
 		bool TouchesPrimed = false;
 		// Where each logical key was last seen on the board, by key ordinal, or zero.
 		std::array<uint8_t, static_cast<size_t>(scene::KeyCode::KeyboardCount)> PlaceOfKey{};
@@ -614,11 +824,4 @@ namespace engine::inputactions {
 	// `Zoom`, `ZoomStep`, `ShiftLock` and `Fire`, bound as the engine's own
 	// controls always were. A project's map lies over it.
 	const MapDefinition &DefaultMap();
-
-	// The controls the default map gives a touch screen, published by the default
-	// touch interface.
-	//@{
-	inline constexpr std::string_view TOUCH_DEFINITION = "TouchControls";
-	inline constexpr std::string_view TOUCH_INSTANCE = "Main";
-	//@}
 }

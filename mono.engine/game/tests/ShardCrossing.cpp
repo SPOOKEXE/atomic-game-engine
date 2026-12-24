@@ -60,10 +60,6 @@ namespace {
 	// Bodies a shard's spawner keeps.
 	constexpr size_t MADE = 6;
 
-	template <class T> void Set(Store &store, Entity row, std::string_view property, const T &value) {
-		REQUIRE(store.SetProperty(row, Name(property), &value, sizeof(T)));
-	}
-
 	Entity Crate(Store &store, std::string_view name, Vector3 at, float speed) {
 		const Entity crate = store.CreateInstance(Classes::Find(Name("Part")), name);
 		(void)store.SetParent(crate, scene::WorkspaceOf(store));

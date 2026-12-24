@@ -37,7 +37,13 @@ Water moves in a running world. In a place that is being edited it is drawn, sta
 - `Swell` is one swell of `WaveHeight` and `WaveLength`, spread over `WaveCount` waves within `WaveSpread` degrees of
   `WaveDirection`. The height is the mean of the highest third, from trough to crest.
 - `WindSea` is sized by the wind of the world's `WeatherCompute`, times `WindInfluence`, over `Fetch` kilometres of open
-  water. Without weather it reads `WindSpeed`. `WaveLength` is the longest wave it can hold.
+  water. Without weather it reads `WindSpeed`. `WaveLength` is the longest wave it can hold. Every one of its waves runs
+  with the wind, and the sea turns with it without a jump. Wind of 14 m/s over 20 km with a `WaveLength` of 40 raises
+  waves of 0.97 to 1.31 m, by the way the wind blows, and bodies float on these same waves.
+
+`WaveCount` is 12 for a new body. 16, the most, looks a little less regular still. 8 or 4 are the cheap choice where
+many parts float, because every one of them asks for the height of the waves, but a wide sea of them looks like ribbed
+cloth from above.
 
 Waves fade out over `ShoreFade` metres toward the edge of a `Rectangle` or an `Ellipse`.
 

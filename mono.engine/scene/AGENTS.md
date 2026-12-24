@@ -62,6 +62,9 @@ The build cannot refuse most of these, so they are conventions.
   one scene differ and `just determinism` fails far from here.
 - A new `InputState` field comes out of `Reserved`. `SIZE_IS_PINNED` in
   `Input.cpp` refuses one added to the end.
+- A mesh lies in its part one way, `FitMesh`: middle on the part, stretched to its
+  size. The renderer, the paint and `FittedShapes` all use it. A shape in
+  `CollisionShapes` is as authored; nothing but `FittedShapes` moves one.
 - `CollisionShapes` and `MeshCatalogue` are registered with an empty writer:
   `Store::Save` refuses a resource with none, and a receiver derives them from
   its own content. Never send a derived shape or count.
@@ -173,7 +176,8 @@ The build cannot refuse most of these, so they are conventions.
   distance with the one from `Viewer::Afar`, times its `DistanceScale`: position and
   scale from the same viewer. None of them asks which projection it is.
 - Zero `SurfaceBounces` means the world has no opinion.
-- `FogEffect` is the one linear fog; `Atmosphere` is scattering.
+- `FogEffect` is the one distance fog, a line or haze ([FOG.md](../../docs/engine/FOG.md)); `Atmosphere` is
+  scattering.
 
 ## Surface masks
 

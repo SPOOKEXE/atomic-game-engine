@@ -7,8 +7,9 @@
 // other, and `engine.render.water-waves-gpu` compares them on a device. Both take the
 // phases already reduced, so neither ever sees a large time or a large world.
 //
-// Wavelengths, directions and speeds of a set depend on the authored settings
-// alone. Wind changes amplitudes only, so a rising wind never makes a wave jump.
+// Wavelengths, headings and speeds of a set depend on the authored settings alone.
+// Wind changes amplitudes, and which way along its heading a wave runs, which turns
+// only while the wave has no height. So no change of wind makes the surface jump.
 //
 // @tier L9 · shared
 
@@ -57,6 +58,11 @@ namespace engine::water {
 		core::Vector3 Velocity;
 		// How much the surface is squeezed together, 0 flat to 1 about to break.
 		float Crowding = 0.0f;
+		// How the place over the rest point changes for a metre along X or Z of rest.
+		// Z changes along X as X does along Z.
+		float XAlongX = 1.0f;
+		float XAlongZ = 0.0f;
+		float ZAlongZ = 1.0f;
 	};
 
 	// What a wave set is made for, beyond its settings.

@@ -1,3 +1,4 @@
+#include "SceneDepth.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "pipeline/TargetPipelines.hpp"
 #include "resources/GpuHeap.hpp"
@@ -345,7 +346,7 @@ namespace engine::render {
 		info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
 		info.depth_stencil_state.enable_depth_test = true;
 		info.depth_stencil_state.enable_depth_write = false;
-		info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+		info.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
 		out.Spatial = Graphics->Create(info).Handle;
 		info.depth_stencil_state.enable_depth_test = false;
 		out.SpatialTop = Graphics->Create(info).Handle;

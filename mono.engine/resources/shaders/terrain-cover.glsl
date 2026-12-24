@@ -13,7 +13,8 @@ layout(set = 3, binding = TERRAIN_COLOURS) uniform TerrainColours {
 	// xyz: the eye in repeats of the layer's maps, as `GroundRow` wants it. w: metres
 	// one copy covers.
 	vec4 Places[16];
-	// xyz: the wraps the eye lies further, as `GroundWrapsOf` gives them.
+	// xyz: the wraps the eye lies further, as `GroundWrapsOf` gives them. w: metres
+	// between the crowns of a layer that stands for a wood, zero for none.
 	vec4 Wraps[16];
 	// x: whether any layer has maps. Without them the arrays hold nothing.
 	vec4 Kind;
@@ -39,6 +40,59 @@ struct TerrainSurface {
 	// How much of the sky it sees.
 	float Openness;
 };
+
+// How bright a wood is beside an even cover of its colour, for the shade its trees cast on
+// each other.
+const float TERRAIN_WOOD = 0.86;
+
+// A wood seen from afar: round crowns about `size` metres apart, standing on the ground
+// that `place` is on. `way` goes from the eye to it, and `facing` is how squarely that
+// meets the ground, above zero. The crown the eye meets first gives the normal, and in w
+// the shade: dark low down and in the gaps, `TERRAIN_WOOD` in the middle over many crowns.
+// `rough` is how much of the boughs a pixel still shows. The pattern repeats with the noise.
+vec4 TerrainCrowns(vec2 place, vec3 way, vec3 normal, float facing, float size, float rough) {
+	int count = max(int(round(65536.0 / size)), 3);
+	float cell = 65536.0 / float(count);
+	// Into one repeat first: the remainder of a negative number is undefined.
+	place -= 65536.0 * floor(place / 65536.0);
+	// Back towards the eye, to where the way is above the highest crown.
+	vec2 back = -way.xz * (2.0 * cell * normal.y / facing), lean = -normal.xz / normal.y;
+	float reach = length(back), stride = min(0.25, 1.25 * cell / max(reach, 1e-4));
+	float nearest = 1e9;
+	vec4 crown = vec4(normal, 0.25);
+	// From the top down. Five steps find the same crown as sixty, down to seven degrees.
+	for (int step = 0; step < 5; ++step) {
+		bool met = nearest < 1e8;
+		vec2 aside = back * (1.0 - float(step) * stride);
+		ivec2 first = ivec2(floor((place + aside) / cell - 0.5));
+		for (int index = 0; index < 4; ++index) {
+			ivec2 at = first + ivec2(index & 1, index >> 1), own = (at + count) % count;
+			uint n = uint(own.x) * 1597334677u ^ uint(own.y) * 3812015801u;
+			n = (n ^ (n >> 15)) * 2246822519u;
+			n ^= n >> 13;
+			vec4 luck = vec4(uvec4(n, n >> 8, n >> 16, n >> 24) & 255u) / 255.0;
+			float radius = cell * (0.5 + 0.25 * luck.z);
+			vec2 stem = (vec2(at) + 0.5 + (luck.xy - 0.5) * 0.7) * cell - place;
+			vec3 middle = vec3(stem.x, dot(stem, lean) + cell * (0.85 + 0.4 * luck.w), stem.y);
+			float along = dot(way, middle), inside = radius * radius - dot(middle, middle) + along * along;
+			// Boughs stand out of the round and leave dents in it.
+			vec3 off = (along * way - middle) / radius;
+			vec3 boughs = sin(off * 7.0 + luck.xyz * 6.28);
+			inside -= radius * radius * rough * (0.18 + 0.18 * (boughs.x * boughs.y + boughs.z));
+			float hit = along - sqrt(max(inside, 0.0));
+			if (inside <= 0.0 || hit >= nearest) continue;
+			nearest = hit;
+			crown.xyz = (hit * way - middle) / radius;
+			boughs = sin(crown.zxy * 11.0 + luck.zxy * 6.28) * sin(crown.xyz * 6.0 + luck.wzx * 6.28);
+			crown.w = (0.35 + 0.8 * smoothstep(-0.3, 0.9, crown.y)) * (0.65 + 0.7 * fract(luck.w + luck.x * 7.0)) *
+				(1.0 + rough * (0.18 + 0.45 * (boughs.x + boughs.y)));
+			crown.xyz = normalize(crown.xyz + rough * 0.55 * boughs);
+		}
+		// The one after the first that is met may still stand before it.
+		if (met) break;
+	}
+	return crown;
+}
 
 TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4]) {
 	vec3 placeX = dFdx(place), placeY = dFdy(place);
@@ -76,9 +130,38 @@ TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4]) {
 			far.a = textureLod(terrainReliefMaps, vec3(0.5, 0.5, farId), 100.0).b;
 		}
 		far.rgb *= mix(0.7, 1.25, TerrainNoise(wrapped, 16.0, width) * 0.5 + TerrainNoise(wrapped, 128.0, width) * 0.5);
+		vec3 bent = normal;
+		float size = terrainColours.Wraps[farId].w;
+		if (size > 0.0) {
+			// No wood is one green. Stands some hundred metres wide lean to yellow or to blue.
+			far.rgb *= mix(vec3(1.22, 1.06, 0.8), vec3(0.78, 0.94, 1.2), TerrainNoise(wrapped + 4096.0, 128.0, width));
+			// And some stand taller and darker than others.
+			far.rgb *= mix(0.65, 1.35, smoothstep(0.2, 0.8,
+				TerrainNoise(wrapped + 9216.0, 64.0, width) * 0.6 + TerrainNoise(wrapped + 5120.0, 32.0, width) * 0.4));
+			vec3 way = normalize(place);
+			float facing = -dot(way, normal);
+			// What a pixel covers of a crown, which stands up however flat the ground lies to
+			// the eye. Gone before a crown is as small as two pixels, so none shimmers, and on
+			// ground too steep to stand on.
+			float covers = sqrt(length(cross(placeX, placeY)) * max(facing, 0.0));
+			// Seen flat, a small bend of the ground tears a crown into bands. That shows on
+			// crowns many pixels wide, so those want the ground to face the eye more.
+			float squarely = facing / mix(2.5, 1.0, smoothstep(0.04, 0.2, covers / size));
+			float crowned = (1.0 - smoothstep(0.2, 0.5, covers / size)) * smoothstep(0.05, 0.12, squarely) *
+				smoothstep(0.2, 0.4, normal.y);
+			float shade = TERRAIN_WOOD;
+			if (crowned * share > 0.0) {
+				vec4 crown = TerrainCrowns(
+					wrapped, way, normal, facing, size, 1.0 - smoothstep(0.06, 0.2, covers / size)
+				);
+				shade = mix(shade, crown.w, crowned);
+				bent = normalize(mix(normal, crown.xyz, crowned));
+			}
+			far.rgb *= shade;
+		}
 		surface.Colour = mix(surface.Colour, far.rgb, share);
 		surface.Roughness = mix(surface.Roughness, far.a, share);
-		surface.Normal = normalize(mix(surface.Normal, normal, share));
+		surface.Normal = normalize(mix(surface.Normal, bent, share));
 		surface.Openness = mix(surface.Openness, 1.0, share);
 	}
 	return surface;

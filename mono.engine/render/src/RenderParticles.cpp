@@ -6,6 +6,7 @@
 // presentation need one host submission rather than a device stall between two.
 
 #include "DisplayColour.hpp"
+#include "FogRange.hpp"
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
 #include "RendererTestHooks.hpp"
@@ -2026,8 +2027,7 @@ namespace engine::render {
 				};
 			}
 			material.Fog = glm::vec4{
-				FogStart + viewer.Back,
-				FogEnd + viewer.Back,
+				FogRangeOf(FogStart, FogEnd, HazeDistance, viewer.Back),
 				static_cast<float>(state.Effect),
 				static_cast<float>(std::fmod(AnimationSeconds, 1000.0))
 			};
@@ -2590,8 +2590,7 @@ namespace engine::render {
 							1}
 				: glm::vec4{lighting.FogColor.R, lighting.FogColor.G, lighting.FogColor.B, 1},
 			// z: the field's grade. w: the clock its grain moves on.
-			{lighting.FogStart + viewer.Back,
-			 lighting.FogEnd + viewer.Back,
+			{FogRangeOf(lighting.FogStart, lighting.FogEnd, lighting.HazeDistance, viewer.Back),
 			 static_cast<float>(state.Effect),
 			 static_cast<float>(std::fmod(AnimationSeconds, 1000.0))},
 			// w: a capture atlas cell's corner, for the grade's pixel.

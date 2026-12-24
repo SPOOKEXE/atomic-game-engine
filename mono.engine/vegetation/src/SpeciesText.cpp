@@ -4,11 +4,11 @@
 //     "Size": { "Height": 13, ... }, "Stem": { "BarkColor": "#604e3e", ... },
 //     "Niche": { "Temperature": [-2, 7, 20, 28], ... }, ... }
 
+#include <engine/core/Chars.hpp>
 #include <engine/vegetation/Colour.hpp>
 #include <engine/vegetation/Species.hpp>
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <format>
 #include <nlohmann/json.hpp>
@@ -95,7 +95,7 @@ namespace engine::vegetation {
 			const auto number = [](float value) {
 				const std::string digits = std::format("{}", value);
 				double read = 0.0;
-				std::from_chars(digits.data(), digits.data() + digits.size(), read);
+				core::FromChars(digits.data(), digits.data() + digits.size(), read);
 				return read;
 			};
 			Json &target = group[std::string(field.Name)];

@@ -4,6 +4,7 @@
 #include "reveal.glsl"
 #include "udim.glsl"
 #include "surface-effect.glsl"
+#include "fog.glsl"
 
 // The engine's cel shader: the same light, quantised into bands.
 //
@@ -66,8 +67,7 @@ layout(set = 3, binding = 0) uniform Lighting {
 } lighting;
 
 float FogFactor() {
-	float interval = max(lighting.Fog.y - lighting.Fog.x, 0.0001);
-	return clamp((distance(inWorldPosition, lighting.Eye.xyz) - lighting.Fog.x) / interval, 0.0, 1.0);
+	return FogShare(lighting.Fog.xy, distance(inWorldPosition, lighting.Eye.xyz));
 }
 
 // How many steps the diffuse term is cut into.

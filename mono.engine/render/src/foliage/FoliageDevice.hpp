@@ -21,6 +21,7 @@
 #include "impostor/ImpostorLibrary.hpp"
 
 #include <engine/render/foliage/FoliageView.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/mat4x4.hpp>
@@ -152,10 +153,13 @@ namespace engine::render {
 		uint32_t PictureDraws = 0;
 	};
 
-	// The wind of one frame, as `Wind` and `Clock` of `foliage-plant.glsl`.
+	// What bends the plants in one frame, as `foliage-plant.glsl` has it.
 	struct FoliageBreeze {
 		glm::vec4 Wind{0.0f};
 		glm::vec4 Clock{0.0f};
+		// `Eye` of `foliage-cull.comp`, which the camera and the sun maps share.
+		glm::vec4 Eye{0.0f};
+		std::array<glm::vec4, 2 * MAXIMUM_FOLIAGE_TREADS> Treads{};
 	};
 
 	// How the plants' own motion is drawn for the `velocity` node.
@@ -226,9 +230,9 @@ namespace engine::render {
 			TargetFormats formats
 		);
 
-		// The wind the last prepared view's plants stand in.
-		FoliageBreeze Breeze() const {
-			return {Wind, Clock};
+		// What bends the last prepared view's plants.
+		const FoliageBreeze &Breeze() const {
+			return Bent;
 		}
 
 		// Draws the plants of one picture, lit, in the open pass. Leaves the pass's
@@ -250,7 +254,7 @@ namespace engine::render {
 			return Arriving.size();
 		}
 
-		// Whether the wind moved a plant in the frame last recorded.
+		// Whether the wind or a character moved a plant in the frame last recorded.
 		bool Moving(uint64_t frame) const {
 			return MovedFrame != 0 && MovedFrame + 1 >= frame;
 		}
@@ -328,8 +332,9 @@ namespace engine::render {
 			glm::vec4 Surface{0.0f};
 			// How far its nearest plant is, over that plant's scale.
 			float Nearest = 0.0f;
-			// How far it leans and shakes at scale one.
-			glm::vec2 Sway{0.0f};
+			// How far it leans and shakes at scale one, and how far its top goes when
+			// a character pushes it over.
+			glm::vec3 Sway{0.0f};
 		};
 
 		struct Eye {
@@ -358,6 +363,31 @@ namespace engine::render {
 			void Clear(size_t eyes);
 		};
 
+		// One character's way through the plants.
+		struct Tread {
+			ecs::Entity Source;
+			glm::vec3 Feet{0.0f};
+			// Follows the feet, so what they left rises again in its own time.
+			glm::vec3 End{0.0f};
+			float Reach = 0.0f;
+			// Runs to one while it is there and to zero after.
+			float Force = 0.0f;
+			bool Here = false;
+			// Whether the feet moved at the trail's `Seconds`.
+			bool Walks = false;
+		};
+		// Those of one world. It is the picture's alone: the world never hears of it.
+		struct Trail {
+			uint64_t World = 0;
+			core::Name Name;
+			std::vector<Tread> Treads;
+			double Seconds = 0.0;
+			world::WorldOrigin Origin;
+			uint64_t Seen = 0;
+			// Whether anything of them changed at `Seconds`.
+			bool Moved = false;
+		};
+
 		struct Upload {
 			SDL_GPUBuffer *To = nullptr;
 			uint32_t Offset = 0;
@@ -367,6 +397,10 @@ namespace engine::render {
 			bool Whole = true;
 		};
 
+		// Follows a view's characters and picks the ones that bend its plants.
+		//
+		// @return Whether a plant may stand elsewhere than last frame for them.
+		bool FollowCharacters(const View &view, const core::Vector3 &eye, double seconds);
 		bool Load(RendererAccess::Impl &state);
 		bool Reserve(SDL_GPUDevice *device, Buffer &buffer, uint64_t bytes, SDL_GPUBufferUsageFlags usage);
 		// Finds or makes the runs of a field's batches.
@@ -469,9 +503,11 @@ namespace engine::render {
 		std::vector<glm::vec3> Froms;
 		SDL_GPUTransferBuffer *Staging = nullptr;
 		uint32_t StagingBytes = 0;
-		glm::vec4 Wind{0.0f};
-		glm::vec4 Clock{0.0f};
 		glm::vec4 Sun{0.0f, 1.0f, 0.0f, 0.0f};
+		FoliageBreeze Bent;
+		// What `FollowCharacters` answered.
+		bool Trodden = false;
+		std::vector<Trail> Trails;
 		bool Impostors = false;
 		uint64_t Serial = 0;
 		uint64_t MovedFrame = 0;

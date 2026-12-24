@@ -153,3 +153,52 @@ TEST_CASE("a mirror shows the sky the view draws", "[render][gpu][capture-sky][.
 		CHECK(at(red, 96, 32)[0] > at(pane, 96, 32)[0] + 20);
 	}
 }
+
+// The sky goes into a mirror's picture after what stands in it, and only where nothing does.
+TEST_CASE("a mirror's sky stays behind what the mirror shows", "[render][gpu][capture-sky]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	graph::RenderGraph built;
+	Name offender;
+	REQUIRE(graph::Build(graph::DefaultPbrDocument(), built, offender) == graph::PipelineDocumentStatus::Ok);
+	REQUIRE(fixture.Render.SetPipeline(Name("sky-mirror.frame"), built));
+	SkyMirror mirror;
+	mirror.View.Pipeline = Name("sky-mirror.frame");
+	// A red board behind the eye, which only the mirror sees.
+	std::array<scene::DrawInstance, 2> rows{mirror.Rows[0], mirror.Rows[0]};
+	rows[1].Source = 2;
+	rows[1].Surface = scene::DrawInstance{}.Surface;
+	rows[1].Frame.Position = {0, 1.5f, 8};
+	rows[1].HalfExtent = {3, 2, 0.1f};
+	rows[1].Tint = {1, 0, 0};
+	mirror.View.Surfaces = mirror.Surfaces;
+	const auto draw = [&](size_t shown) {
+		mirror.View.Instances = std::span<const scene::DrawInstance>(rows).first(shown);
+		render::OverlayImage overlay;
+		for (int frame = 0; frame < 8; ++frame)
+			(void)fixture.Render.Render(std::span(&mirror.View, 1), overlay, nullptr, false);
+		return CaptureResource(
+			fixture.Render,
+			Name("scene-image"),
+			mirror.View.Slot,
+			mirror.Target.Width,
+			mirror.Target.Height,
+			ImageFormat::Bgra8Unorm
+		);
+	};
+	const CapturedImage sky = draw(1), board = draw(2);
+	size_t red = 0, same = 0;
+	for (uint32_t y = 30; y < 80; ++y)
+		for (uint32_t x = 60; x < 130; ++x) {
+			const size_t at = y * board.RowStrideBytes + x * 4;
+			const auto channel = [&](const CapturedImage &image, size_t which) {
+				return int(image.Bytes[at + which]);
+			};
+			red += channel(board, 2) > 100 && channel(board, 1) < 40 && channel(board, 0) < 40;
+			same += std::abs(channel(board, 0) - channel(sky, 0)) < 4 &&
+					std::abs(channel(board, 2) - channel(sky, 2)) < 4;
+		}
+	INFO(red << " pixels show the board, " << same << " the sky");
+	CHECK(red > 200);
+	CHECK(same > 500);
+}

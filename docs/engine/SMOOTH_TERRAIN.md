@@ -53,6 +53,7 @@ most 16. They lie over each other in the order of `Index`.
 | `MinimumHeight`, `MaximumHeight` | Metres above the world's zero it grows on. |
 | `SlopeBlend`, `HeightBlend` | How wide the ends of those ranges are. |
 | `From` | Metres from the camera at which it starts to show. |
+| `CrownSize` | Metres between the tree tops drawn on a layer with a `From`. 0 is an even cover. |
 | `Grows` | Off leaves the layer to brushes and scripts. |
 
 The edges of a layer wander by some metres, so no contour line shows. Its colour is a
@@ -70,9 +71,26 @@ fills the gaps between stones first.
 
 Until the maps arrive, a layer is its plain colour.
 
+The `Island` demo names four materials of Poly Haven, which are in the public domain.
+This downloads them and puts them into your content store:
+
+```sh
+just build contentimport
+python3 scripts/fetch-materials.py --out ~/Documents/atomic-game-engine/cdn/raw \
+	--sources polyhaven \
+	--names leafy_grass,forest_ground_04,coast_sand_01,aerial_rocks_02
+.cache/build/dev/tools/contentimport --publish
+```
+
 `From` is for what is a thing near by and only a colour far off. A forest of
 `FoliageField` plants with a dark green layer behind it, `From` the distance where the
-plants end, goes on to the horizon.
+plants end, goes on to the horizon. Set `CrownSize` to about the distance between two
+trees, and the layer is a closed wood of tree tops with dark gaps between them, without
+the bare patches other far layers have. Give it the slopes and heights the plants grow
+at, or it paints a wood where none is. The tops are shading only, so the edge of a hill
+stays smooth. They fade to their mean brightness before one is as small as two pixels,
+and close by where the eye looks along the ground and not down on it.
+Stands some hundred metres wide differ in their green and in how dark they are.
 
 ## From a script
 

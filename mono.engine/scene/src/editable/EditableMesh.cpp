@@ -19,6 +19,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/content/ShapedColliders.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
@@ -1805,9 +1806,9 @@ namespace engine::scene {
 				   left.TouchDisabled == right.TouchDisabled;
 		}
 
-		// Cuts `mesh` into cells by triangle centre. Each keeps only the
+		// Cuts `mesh`, placed by `fit`, into cells by triangle centre. Each keeps only the
 		// vertices it uses; a triangle wider than a cell stays whole in one.
-		std::vector<CutCell> CutCells(const EditableMesh &mesh) {
+		std::vector<CutCell> CutCells(const EditableMesh &mesh, const MeshFit &fit) {
 			struct Key {
 				int32_t X, Y, Z;
 				bool operator==(const Key &) const = default;
@@ -1830,7 +1831,8 @@ namespace engine::scene {
 							   c = mesh.Indices[first + 2];
 				if (a >= mesh.Positions.size() || b >= mesh.Positions.size() || c >= mesh.Positions.size())
 					continue;
-				const core::Vector3 sum = mesh.Positions[a] + mesh.Positions[b] + mesh.Positions[c];
+				const core::Vector3 sum = fit.Place(mesh.Positions[a]) + fit.Place(mesh.Positions[b]) +
+										  fit.Place(mesh.Positions[c]);
 				const auto [found, added] =
 					cellOf.try_emplace(Key{at(sum.X), at(sum.Y), at(sum.Z)}, cells.size());
 				if (added) {
@@ -1843,7 +1845,7 @@ namespace engine::scene {
 				for (const uint32_t source : {a, b, c}) {
 					const auto [slot, fresh] =
 						map.try_emplace(source, static_cast<uint32_t>(cell.Positions.size()));
-					if (fresh) cell.Positions.push_back(mesh.Positions[source]);
+					if (fresh) cell.Positions.push_back(fit.Place(mesh.Positions[source]));
 					cell.Indices.push_back(slot->second);
 				}
 			}
@@ -1902,6 +1904,7 @@ namespace engine::scene {
 		struct Cut {
 			ecs::Entity Owner;
 			ecs::Entity Source;
+			MeshFit Fit;
 		};
 		std::vector<Cut> cuts;
 		// An owner in storage wants no cells, so any it had are dropped and are
@@ -1918,13 +1921,17 @@ namespace engine::scene {
 			const bool wanted = mesh != nullptr && transform != nullptr && !store.Has<Motion>(owner) &&
 								EditableMeshSplitsCollision(store, source, *mesh);
 			if (!wanted) continue;
+			const MeshFit fit = DrawnFitOf(store, owner);
+			// Read again: the call above may have added a resource.
+			mesh = store.Get<EditableMesh>(source);
+			transform = store.Get<Transform>(owner);
 			bool current = held != cellsOf.end() && !held->second.empty();
 			if (current) {
 				const SplitCollisionCell *row = store.Get<SplitCollisionCell>(held->second.front());
-				current = row->Source == source && row->Revision == mesh->Revision;
+				current = row->Source == source && row->Revision == mesh->Revision && row->Fit == fit;
 			}
 			if (!current) {
-				cuts.push_back(Cut{owner, source});
+				cuts.push_back(Cut{owner, source, fit});
 				continue;
 			}
 			// Follow the owner. Written only when different, so a still world
@@ -1957,14 +1964,14 @@ namespace engine::scene {
 		for (const Cut &cut : cuts) {
 			const EditableMesh &mesh = *store.Get<EditableMesh>(cut.Source);
 			const uint32_t revision = mesh.Revision;
-			std::vector<CutCell> cells = CutCells(mesh);
+			std::vector<CutCell> cells = CutCells(mesh, cut.Fit);
 			for (CutCell &piece : cells) {
 				// Reads before `Create`, which may move the columns they live in.
 				const Transform transform = *store.Get<Transform>(cut.Owner);
 				const Collider collider = *store.Get<Collider>(cut.Owner);
 				const ecs::Entity cell = store.CreatePredicted();
 				store.Set(cell, std::move(piece.Mesh));
-				store.Set(cell, SplitCollisionCell{cut.Owner, cut.Source, revision, piece.Centre});
+				store.Set(cell, SplitCollisionCell{cut.Owner, cut.Source, revision, cut.Fit, piece.Centre});
 				store.Set(cell, CellTransform(transform, piece.Centre));
 				store.Set(cell, CellCollider(collider, EditableMeshContentName(store, cell), piece.Extent));
 			}

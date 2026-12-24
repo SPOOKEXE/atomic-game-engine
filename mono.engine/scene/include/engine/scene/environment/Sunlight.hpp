@@ -110,6 +110,10 @@ namespace engine::scene {
 		float FogEnd = 1000001024.0f;
 		//@}
 
+		// Above zero, metres of haze that take the place of `FogEnd`: past `FogStart` its share
+		// is 1 - exp(-metres / HazeDistance), so it is never complete.
+		float HazeDistance = 0.0f;
+
 		// The bloom controls resolved from a BloomEffect. The renderer filters HDR
 		// radiance before it applies the display transform.
 		//@{

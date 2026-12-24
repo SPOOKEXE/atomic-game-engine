@@ -6,16 +6,22 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
+#include <engine/scene/characters/Controls.hpp>
 
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <cmath>
 #include <initializer_list>
 #include <optional>
 #include <span>
 
 namespace engine::render {
 	namespace {
+		// Metres past a body's side at which plants stand up again.
+		constexpr float FOLIAGE_BENDER_ROOM = 0.7f;
+
 		// Which batches these are. A batch's key moves with its species and plants.
 		uint64_t FoliageBatchesKey(std::span<const scene::FoliageBatch> batches) {
 			uint64_t key = batches.size();
@@ -61,6 +67,7 @@ namespace engine::render {
 				  species.CullDistance,
 				  species.WindStrength,
 				  species.WindFlutter,
+				  species.BendStrength,
 				  species.AlphaCutoff,
 				  species.Translucency,
 				  species.Roughness,
@@ -83,6 +90,32 @@ namespace engine::render {
 			}
 			view.Revision = signature | 1;
 		}
+	}
+
+	void CollectFoliageBenders(ecs::Store &store, std::vector<FoliageBender> &benders) {
+		benders.clear();
+		// By humanoid rather than by player, so the script's own people count too.
+		store.Query<const scene::Humanoid>().Without<scene::OutsideWorld>().Each(
+			[&](ecs::Entity entity, const scene::Humanoid &humanoid) {
+				const ecs::Entity root = scene::RootOfHumanoid(store, entity);
+				if (!store.Alive(root)) return;
+				const auto *transform = store.Get<scene::Transform>(root);
+				const auto *bounds = store.Get<scene::Bounds>(root);
+				if (transform == nullptr || bounds == nullptr) return;
+				float half = bounds->HalfExtent.Y;
+				float side = std::max(bounds->HalfExtent.X, bounds->HalfExtent.Z);
+				// A rig's root is a small part whose capsule reaches down to its feet.
+				if (const auto *body = store.Get<scene::Collider>(root);
+					body != nullptr && body->Shape == scene::ShapeKind::Capsule) {
+					half = body->Extent.X + body->Extent.Y;
+					side = body->Extent.X;
+				}
+				half += scene::HoverOf(humanoid);
+				const core::Vector3 feet = transform->Frame.Position - core::Vector3{0.0f, half, 0.0f};
+				const float reach = side + FOLIAGE_BENDER_ROOM;
+				if (std::isfinite(feet.X + feet.Y + feet.Z + reach)) benders.push_back({root, feet, reach});
+			}
+		);
 	}
 
 	void CollectFoliage(ecs::Store &store, std::vector<FoliageFieldView> &fields) {

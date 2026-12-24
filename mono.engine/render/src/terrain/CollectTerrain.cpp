@@ -27,6 +27,7 @@ namespace engine::render {
 				  layer.SlopeBlend,
 				  layer.HeightBlend,
 				  layer.From,
+				  layer.CrownSize,
 				  layer.TileSize})
 				key = scene::TerrainMix(key, std::bit_cast<uint32_t>(value));
 			return scene::TerrainMix(

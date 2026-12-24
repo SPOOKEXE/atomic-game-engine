@@ -220,6 +220,26 @@ TEST_CASE("half the paint is half the plants, in a wood as in a meadow", "[veget
 	check("Meadow", 24.0f, Stratum::Ground);
 }
 
+TEST_CASE("woods climb a mountain as far as they do in the real world", "[vegetation][placement]") {
+	const std::vector<SpeciesRecipe> species = SpeciesOf("Temperate Forest");
+	const auto trees = [&](float height, float lapse) {
+		PlacementSettings settings;
+		settings.Climate.LapseRate = lapse;
+		const auto plants = Place(
+			species, settings, {{0.0f, 0.0f}, {128.0f, 128.0f}}, {.Offset = {0.0f, height, 0.0f}}, false
+		);
+		return std::ranges::count(plants, Stratum::Canopy, &PlantInstance::Layer);
+	};
+	const float usual = ClimateSettings{}.LapseRate;
+	const auto low = trees(0.0f, usual), high = trees(600.0f, usual), peak = trees(5000.0f, usual);
+	INFO(low << " trees at the sea, " << high << " at 600 m, " << peak << " at 5000 m");
+	REQUIRE(low > 40);
+	CHECK(high > low / 2);
+	CHECK(peak < low / 4);
+	// A small hill gets a tree line of its own from a higher rate.
+	CHECK(trees(600.0f, 10.0f * usual) < low / 20);
+}
+
 TEST_CASE("the climate decides which species win", "[vegetation][placement]") {
 	const std::vector<SpeciesRecipe> species = SpeciesOf("Temperate Forest");
 	const PlacementArea area{{0.0f, 0.0f}, {32.0f, 32.0f}};
@@ -244,7 +264,13 @@ TEST_CASE("the climate decides which species win", "[vegetation][placement]") {
 	const Vector3 up{0.0f, 1.0f, 0.0f};
 	const ClimateSample low = SampleClimate(climate, {40.0, 20.0, 7.0}, up);
 	const ClimateSample high = SampleClimate(climate, {40.0, 420.0, 7.0}, up);
-	CHECK(high.Temperature == Catch::Approx(low.Temperature - 26.0f).margin(0.01));
+	CHECK(high.Temperature == Catch::Approx(low.Temperature - 2.6f).margin(0.01));
+	ClimateSettings toy = climate;
+	toy.LapseRate = 24.0f;
+	CHECK(
+		SampleClimate(toy, {40.0, 420.0, 7.0}, up).Temperature ==
+		Catch::Approx(SampleClimate(toy, {40.0, 20.0, 7.0}, up).Temperature - 96.0f).margin(0.01)
+	);
 	const Vector3 south = Vector3{0.0f, 1.0f, 1.0f}.Unit();
 	const Vector3 north = Vector3{0.0f, 1.0f, -1.0f}.Unit();
 	CHECK(
