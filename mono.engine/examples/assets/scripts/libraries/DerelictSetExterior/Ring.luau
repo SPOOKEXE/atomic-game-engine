@@ -116,7 +116,7 @@ local function dress(batch: Batch, from: number, degrees: number, track: boolean
 		local v = if random:NextNumber() < 0.5 then random:NextNumber(0.2, high * 0.38) else random:NextNumber(high * 0.62, high - tall - 0.2)
 		local rise = random:NextNumber(0.08, 0.4)
 		Kit.Piece(batch)
-		local surface = if random:NextNumber() < 0.55 then "White" elseif random:NextNumber() < 0.6 then "Metal" else "Black"
+		local surface = if random:NextNumber() < 0.55 then "White" elseif random:NextNumber() < 0.6 then "Metal" else "Aluminium"
 		S.Plate(batch, surface, tread, u, v, u + long, v + tall, rise)
 		if rise > 0.2 and long > 1.2 then
 			G.Vent(batch, "Metal", G.Part(tread, u + 0.15, v + 0.12, u + long - 0.15, v + tall - 0.12, rise), 0.08)
@@ -170,7 +170,7 @@ function Ring.Sectors(wear: Wear): { Stock.Item }
 		task.wait()
 		skins[kind] = Stock.Make("Skin" .. kind, function(batch)
 			shell(batch, 0, SECTOR)
-			dress(batch, 0, SECTOR, kind ~= 3)
+			dress(batch, 0, SECTOR, kind == 1)
 		end, { Detail = 0.5, Seed = 10 + kind, Wear = wear })
 	end
 	local sectors: { Stock.Item } = {}

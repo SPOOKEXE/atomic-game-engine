@@ -62,6 +62,8 @@ local gantry: Gantry.Built? = nil
 -- The shot whose own things are to be seen.
 local dressed = -1
 local tether: { BasePart } = {}
+-- `Only` is the one shot a lamp burns in; the others burn in both shots that see the port.
+local portLamps: { { Light: PointLight | SpotLight, Only: number? } } = {}
 local home = CFrame.identity
 
 local function rings(parent: Instance, origin: CFrame)
@@ -223,34 +225,47 @@ local function fleet(parent: Instance, origin: CFrame)
 	Stock.Put(ship, parent, origin * C(-2900, 260, -2500) * CFrame.Angles(rad(8), rad(64), 0), 0.9)
 end
 
--- The lamps of the port: what lights the tunnel, and slides over the cabin.
+-- The lamps of the port: what lights the tunnel, and slides over the cabin. Only the shots that
+-- look into it have them on, and one alone throws shadows, a cone and not a ball: each side of
+-- a light with shadows draws all that stands in the film twice.
 local function lamps(parent: Instance, origin: CFrame)
-	local function light(at: Vector3, colour: Color3, brightness: number, range: number, shadows: boolean)
+	local function light(at: Vector3, colour: Color3, brightness: number, range: number, towards: Vector3?)
 		local bulb = Instance.new("Part")
 		bulb.Name = "PortLamp"
 		bulb.Anchored, bulb.CanCollide, bulb.CanQuery, bulb.CanTouch = true, false, false, false
 		bulb.CastShadow, bulb.Visible = false, false
 		bulb.Size = Vector3.one * 0.1
 		bulb.CFrame = origin * C(PORT + at)
-		local lamp = Instance.new("PointLight")
-		lamp.Color, lamp.Brightness, lamp.Range, lamp.Shadows = colour, brightness, range, shadows
-		lamp.Parent = bulb
+		if towards ~= nil then
+			bulb.CFrame = origin * CFrame.lookAt(PORT + at, PORT + towards)
+			local spot = Instance.new("SpotLight")
+			spot.Face = Enum.NormalId.Front
+			spot.Color, spot.Brightness, spot.Range, spot.Angle, spot.Shadows, spot.Enabled = colour, brightness, range, 90, true, false
+			spot.Parent = bulb
+			table.insert(portLamps, { Light = spot, Only = 5 })
+		else
+			local ball = Instance.new("PointLight")
+			ball.Color, ball.Brightness, ball.Range, ball.Shadows, ball.Enabled = colour, brightness, range, false, false
+			ball.Parent = bulb
+			table.insert(portLamps, { Light = ball })
+		end
 		bulb.Parent = parent
 	end
 	local amber, white = Color3.fromRGB(255, 160, 66), Color3.fromRGB(255, 232, 204)
-	light(v3(-4.8, 4.6, -4), white, 9, 16, true)
-	light(v3(5.2, 3.6, -10), amber, 12, 18, true)
-	light(v3(-5, -3.5, -17), amber, 10, 17, false)
-	light(v3(4.4, 4.4, -24), white, 8, 16, false)
-	light(v3(0, 0.6, -34), amber, 12, 18, true)
-	light(v3(8, 11, 3), amber, 5, 9, false)
-	light(v3(-11.5, 2, 1.5), amber, 5, 9, false)
+	light(v3(-4.8, 4.6, -4), white, 9, 16)
+	light(v3(5.2, 4.6, -10), amber, 22, 30, v3(0, 0.5, 6))
+	light(v3(-5, -3.5, -17), amber, 10, 17)
+	light(v3(4.4, 4.4, -24), white, 8, 16)
+	light(v3(0, 0.6, -34), amber, 12, 18)
+	light(v3(8, 11, 3), amber, 5, 9)
+	light(v3(-11.5, 2, 1.5), amber, 5, 9)
 end
 
 local function build(parent: Instance, origin: CFrame)
 	local began = os.clock()
 	home, dressed = origin, -1
 	table.clear(movers)
+	table.clear(portLamps)
 	rings(parent, origin)
 	spine(parent, origin)
 	Head.Build(parent, origin, { Hull = { Material = Plating.Head() } })
@@ -265,8 +280,8 @@ local function build(parent: Instance, origin: CFrame)
 	for shot in FLIGHTS do
 		cabins[shot] = Tug.Build(parent, stock)
 	end
-	print(string.format("Derelict: exterior built %d triangles in %.2f s and placed them in %.2f s, %d stand in %d parts",
-		Stock.Triangles, made - began, os.clock() - made, Stock.Placed, Stock.Draws))
+	print(string.format("Derelict: exterior built %d triangles in %.2f s and placed them in %.2f s, %d stand in %d parts, %d kinds",
+		Stock.Triangles, made - began, os.clock() - made, Stock.Placed, Stock.Parts, Stock.Runs))
 end
 
 local function flightAt(shot: number, seconds: number): CFrame
@@ -291,6 +306,9 @@ local function dress(shot: number)
 		if index ~= shot then
 			fly(index, 0)
 		end
+	end
+	for _, lamp in portLamps do
+		lamp.Light.Enabled = shot == 5 or (shot == 4 and lamp.Only == nil)
 	end
 	if gantry ~= nil then
 		Stock.Show(gantry.Parts, shot == 3)
