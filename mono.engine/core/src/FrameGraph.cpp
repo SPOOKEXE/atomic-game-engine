@@ -1,5 +1,6 @@
 #include <engine/core/Clock.hpp>
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/FrameWindow.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Metrics.hpp>
 
@@ -210,6 +211,10 @@ namespace engine::core {
 			// Spans the collecting thread dropped (span or depth budget, or a
 			// negative duration) in the frames since the window was emptied.
 			size_t HistorySpansDropped = 0;
+
+			// The last frames whole, while somebody reads them.
+			bool RecentKept = false;
+			FrameWindow Recent;
 
 			// Every retained frame's span readings, in one ring.
 			//
@@ -705,6 +710,7 @@ namespace engine::core {
 		// different scene.
 		const std::lock_guard window(state.WindowGuard);
 		ClearHistory(state);
+		state.Recent.Clear();
 
 		if (enabled) {
 			// The retained window's storage, taken when the panel opens rather
@@ -1123,6 +1129,18 @@ namespace engine::core {
 		// analysis thread, or inside `EndFrame` when there is none.
 		void Finish(State &state, FrameRecord &record) {
 			Analyse(record);
+			const auto describe = [&record] {
+				return AnalysedFrame{
+					.Spans = record.Spans,
+					.Counts = record.Counts,
+					.Seconds = static_cast<double>(record.EndNanoseconds) / 1'000'000'000.0,
+					.Milliseconds = record.Milliseconds,
+					.IdleMilliseconds = record.Categories[static_cast<size_t>(ProfileCategory::Idle)],
+					.UnmarkedMilliseconds = record.UnmarkedMilliseconds,
+					.Dropped = record.Dropped(),
+					.Hit = record.Hit.has_value() ? &*record.Hit : nullptr,
+				};
+			};
 			{
 				const std::lock_guard window(state.WindowGuard);
 				RecordHistory(state, record);
@@ -1136,22 +1154,10 @@ namespace engine::core {
 				if (!state.Triggers.empty() && !state.Latched) {
 					EvaluateTriggers(state, record);
 				}
+				if (state.RecentKept) state.Recent.Add(describe());
 			}
 			const std::lock_guard sink(state.SinkGuard);
-			if (state.Sink) {
-				state.Sink(
-					AnalysedFrame{
-						.Spans = record.Spans,
-						.Counts = record.Counts,
-						.Seconds = static_cast<double>(record.EndNanoseconds) / 1'000'000'000.0,
-						.Milliseconds = record.Milliseconds,
-						.IdleMilliseconds = record.Categories[static_cast<size_t>(ProfileCategory::Idle)],
-						.UnmarkedMilliseconds = record.UnmarkedMilliseconds,
-						.Dropped = record.Dropped(),
-						.Hit = record.Hit.has_value() ? &*record.Hit : nullptr,
-					}
-				);
-			}
+			if (state.Sink) state.Sink(describe());
 		}
 
 		void AnalyseFrames(State &state) {
@@ -1362,6 +1368,32 @@ namespace engine::core {
 		Flush();
 		const std::lock_guard window(state.WindowGuard);
 		return WindowSeconds(state);
+	}
+
+	void FrameGraph::SetRecentKept(bool kept) {
+		State &state = Get();
+		// A frame handed over before this call is not part of the window.
+		Flush();
+		const std::lock_guard window(state.WindowGuard);
+		if (state.RecentKept == kept) return;
+		state.RecentKept = kept;
+		state.Recent.Clear();
+	}
+
+	FrameReading FrameGraph::ReadRecent(FrameStatistic statistic) {
+		State &state = Get();
+		const std::lock_guard window(state.WindowGuard);
+		return state.Recent.Read(statistic);
+	}
+
+	FrameWindow FrameGraph::CopyRecent() {
+		State &state = Get();
+		const std::lock_guard window(state.WindowGuard);
+		return state.Recent;
+	}
+
+	bool FrameGraph::IsOptimisedBuild() {
+		return OptimisedBuild();
 	}
 
 	bool FrameGraph::WriteSnapshot(const std::filesystem::path &path) {

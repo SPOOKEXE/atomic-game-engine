@@ -35,6 +35,9 @@
 
 namespace engine::core {
 	struct FrameRecord;
+	struct FrameReading;
+	class FrameWindow;
+	enum class FrameStatistic : uint8_t;
 
 	// Which product layer submitted a span. This stays separate from
 	// `ProfileCategory`: Studio can submit render work, and engine code can run
@@ -924,6 +927,27 @@ namespace engine::core {
 		// client's `--profile-snapshot-interval` calls it after each periodic
 		// snapshot so every file describes its own interval.
 		static void ResetHistory();
+
+		// Starts or stops keeping the last frames whole, tree and all, for
+		// `ReadRecent`. The history above keeps one reading for each name, which
+		// is not enough to draw a tree from. Off by default, because every frame
+		// is then copied. Turning it off, and SetEnabled(), empty the window.
+		//
+		// @since v0.28
+		static void SetRecentKept(bool kept);
+
+		// One statistic over the last ten frames (FrameWindow.hpp).
+		// @since v0.28
+		static FrameReading ReadRecent(FrameStatistic statistic);
+
+		// A copy of those frames, for a report that reads them several times.
+		// @since v0.28
+		static FrameWindow CopyRecent();
+
+		// Whether the engine was compiled with optimisation. Without it every
+		// time here is tens of times what a shipped program costs.
+		// @since v0.28
+		static bool IsOptimisedBuild();
 
 		// --- triggers --------------------------------------------------------
 		//
