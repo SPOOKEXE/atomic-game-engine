@@ -32,7 +32,7 @@ layout(set = 2, binding = 0) uniform Hints {
 	vec4 Size;
 	// xy the jitter in drawn pixels, z 1 with a history, w 1 with an opaque image.
 	vec4 Jitter;
-	// x 1 with a mark image.
+	// x 1 with a mark image. y plus z times a depth of the last frame is that depth now.
 	vec4 Marked;
 } hints;
 
@@ -100,6 +100,7 @@ void main() {
 		hidden = smoothstep(HIDDEN, 2.0 * HIDDEN, 1.0 - farthest / max(expected, 1e-6));
 		ivec2 same = clamp(ivec2(round(before)), ivec2(0), last);
 		vec3 there = texelFetch(previousSurface, same, 0).rgb;
+		there.b = hints.Marked.y + hints.Marked.z * there.b;
 		float moved = there.g;
 		float left = abs(moved - itself) / (1.0 + 0.5 * max(moved, itself));
 		// The same for a still thing the camera moves past: what was nearest here

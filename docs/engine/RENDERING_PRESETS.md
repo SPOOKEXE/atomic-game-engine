@@ -333,7 +333,9 @@ after any of these:
 
 - the camera jumps more than 10 metres or turns more than 45 degrees in one frame
 - a script reports a camera cut
-- the world, the pipeline, the size or the camera's projection changes
+- the world, the pipeline, the size or the camera's kind of projection changes
+- the picture grows or shrinks by more than 1.5 times in one frame, or its middle slides by more than half a picture.
+  A smaller change, as in a zoom, keeps the history, and so do near and far planes that move
 - the view was not drawn for 240 frames, which also frees its images
 
 Inside a view, a pixel starts over when something else stood there last frame, or

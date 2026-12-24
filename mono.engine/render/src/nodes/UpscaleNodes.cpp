@@ -276,12 +276,13 @@ namespace engine::render {
 
 		SDL_GPUSampler *const nearest = State->Textures.PixelSampler();
 		const glm::mat4 fromClip = glm::inverse(Prepared.OutputMatrices.Projection);
+		const glm::vec2 depths = DepthUnder(view.PreviousProjection, view.Projection);
 		const HintUniforms hints{
 			view.Reprojection(),
 			{fromClip[0][3], fromClip[1][3], fromClip[2][3], fromClip[3][3]},
 			SizeAndReciprocal(width, height),
 			{view.Jitter.x, view.Jitter.y, history ? 1.0f : 0.0f, opaque.IsValid() ? 1.0f : 0.0f},
-			{mark.IsValid() ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}
+			{mark.IsValid() ? 1.0f : 0.0f, depths.x, depths.y, 0.0f}
 		};
 		{
 			const std::array<SDL_GPUStorageTextureReadWriteBinding, 2> writes{

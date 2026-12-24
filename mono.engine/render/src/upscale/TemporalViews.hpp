@@ -57,6 +57,10 @@ namespace engine::render {
 	// @param before Last frame's projection, unjittered, and `after` this frame's.
 	bool IsLensCut(const glm::mat4 &before, const glm::mat4 &after);
 
+	// What a depth that one projection wrote is under another: x plus y times it. Both have
+	// to be of one kind. It is 0 and 1 while the near and far planes stay.
+	glm::vec2 DepthUnder(const glm::mat4 &before, const glm::mat4 &now);
+
 	// What a history belongs to. Any difference starts it over.
 	struct TemporalIdentity {
 		uint64_t World = 0;
@@ -220,6 +224,7 @@ namespace engine::render {
 
 		// This frame's camera, and the one before it. Neither is jittered.
 		glm::mat4 ViewProjection{1.0f}, PreviousViewProjection{1.0f};
+		glm::mat4 Projection{1.0f}, PreviousProjection{1.0f};
 		core::CFrame Camera, PreviousCamera;
 		// In drawn pixels, right and down.
 		glm::vec2 Jitter{0.0f}, PreviousJitter{0.0f};

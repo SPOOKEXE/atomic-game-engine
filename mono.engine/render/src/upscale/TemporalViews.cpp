@@ -101,6 +101,16 @@ namespace engine::render {
 		return !(slide <= CUT_SLIDE);
 	}
 
+	glm::vec2 DepthUnder(const glm::mat4 &before, const glm::mat4 &now) {
+		// With perspective a depth is a constant and a part of one over the distance, and
+		// without it a constant and a part of the distance.
+		const bool perspective = now[2][3] != 0.0f;
+		const int part = perspective ? 3 : 2, constant = perspective ? 2 : 3;
+		if (before[part][2] == 0.0f) return {0.0f, 1.0f};
+		const double scale = double(now[part][2]) / double(before[part][2]);
+		return {double(now[constant][2]) - scale * double(before[constant][2]), scale};
+	}
+
 	void RowMotion::Begin(bool keep) {
 		Compare = keep;
 		++Frame;

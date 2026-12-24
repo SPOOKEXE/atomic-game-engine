@@ -14,9 +14,11 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.upscale")
@@ -136,6 +138,34 @@ TEST_CASE("a zoom keeps the last picture and a scope does not", "[render][upscal
 	glm::mat4 broken = lens(70);
 	broken[0][0] = std::numeric_limits<float>::quiet_NaN();
 	CHECK(IsLensCut(lens(70), broken));
+}
+
+TEST_CASE("a depth of the last frame is found again under planes that moved", "[render][upscale]") {
+	const auto depth = [](const glm::mat4 &projection, float distance) {
+		const glm::vec4 clip = projection * glm::vec4(0.0f, 0.0f, distance, 1.0f);
+		return clip.z / clip.w;
+	};
+	// Far to near as the engine draws, and near to far, each with and without perspective.
+	const std::array pairs{
+		std::pair{
+			glm::perspectiveLH_ZO(1.0f, 1.5f, 1000.0f, 0.1f),
+			glm::perspectiveLH_ZO(0.9f, 1.5f, 950.0f, 0.108f)
+		},
+		std::pair{
+			glm::perspectiveLH_ZO(1.0f, 1.5f, 0.1f, 1000.0f),
+			glm::perspectiveLH_ZO(0.9f, 1.5f, 0.108f, 950.0f)
+		},
+		std::pair{
+			glm::orthoLH_ZO(-9.0f, 9.0f, -5.0f, 5.0f, 500.0f, 0.5f),
+			glm::orthoLH_ZO(-8.0f, 8.0f, -5.0f, 5.0f, 480.0f, 0.6f)
+		},
+	};
+	for (const auto &[before, now] : pairs) {
+		const glm::vec2 under = DepthUnder(before, now);
+		for (const float distance : {0.7f, 6.0f, 120.0f})
+			CHECK(under.x + under.y * depth(before, distance) == Approx(depth(now, distance)).margin(2e-6));
+		CHECK(DepthUnder(now, now) == glm::vec2(0.0f, 1.0f));
+	}
 }
 
 TEST_CASE("only rows that changed since the last frame are motion", "[render][upscale]") {

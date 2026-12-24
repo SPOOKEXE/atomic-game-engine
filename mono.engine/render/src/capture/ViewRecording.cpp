@@ -305,11 +305,13 @@ namespace engine::render {
 		view->Command = GpuCommandIdentity(Live.Command);
 		view->Phase++;
 		view->PreviousViewProjection = view->Ready ? view->ViewProjection : Prepared.Matrices.ViewProjection;
+		view->PreviousProjection = view->Ready ? view->Projection : Prepared.Matrices.Projection;
 		view->PreviousCamera = view->Ready ? view->Camera : Input.CameraFrame;
 		view->PreviousJitter = view->Jitter;
 		view->SinceLast = std::clamp(static_cast<float>(State->AnimationSeconds - view->Seconds), 0.0f, 1.0f);
 		view->Seconds = State->AnimationSeconds;
 		view->ViewProjection = Prepared.Matrices.ViewProjection;
+		view->Projection = Prepared.Matrices.Projection;
 		view->Camera = Input.CameraFrame;
 		view->Jitter = glm::vec2{0.0f};
 		const UpscalePlan &plan = Prepared.Pipeline->Upscale;
