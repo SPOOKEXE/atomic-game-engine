@@ -91,7 +91,7 @@ end
 local function strip(batch: Batch, x0: number, long: number, from: number, to: number, scale: number, density: number)
 	G.Cover(batch, round(RADIUS, x0, long, from, to), {
 		Scale = scale, Density = density, Height = 0.3, Ground = "",
-		Panels = { "Metal", "White", "Metal", "Black", "Metal" }, Blocks = { "White", "Metal", "Aluminium", "Black", "Metal" },
+		Panels = Stock.Dark, Blocks = Stock.Blocks,
 		Pipes = { "Metal", "Aluminium" }, Lamps = { "LampWhite", "LampAmber" }, LampChance = 0.5,
 	})
 end

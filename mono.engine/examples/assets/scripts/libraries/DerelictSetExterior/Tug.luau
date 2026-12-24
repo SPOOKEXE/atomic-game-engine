@@ -126,7 +126,7 @@ local function cabin(batch: Batch)
 		S.Box(batch, "Metal", slope.At(0.25, 0.15, -0.09), v3(0.54, 0.34, 0.18), 0.015)
 		S.Panel(batch, "Metal", slope.At(0.25, 0.15, 0), 0.5, 0.3, { Depth = 0.012, Screws = 0.24, ScrewSize = 0.008, Rim = 0.016, RimSurface = "Aluminium" })
 		local top = G.Part(slope, 0, 0, 0.5, 0.3, 0.012)
-		keys(batch, top, 0.075, 0.19, 4, 0.064, { true, true, true, side > 0 }, "LampAmber")
+		keys(batch, top, 0.075, 0.2, 7, 0.036, { true, true, false, true, side > 0, false, true }, "LampAmber")
 		keys(batch, top, 0.075, 0.12, 5, 0.044, { false, false, random:NextNumber() < 0.5, false, true }, "LampAmber")
 		toggles(batch, top, 0.08, 0.055, 7)
 		M.Text(batch, top, 0.4, 0.055, if side < 0 then "PUMPS" else "VALVES", { Height = 0.02, Ink = "InkYellow" })
@@ -154,7 +154,7 @@ local function cabin(batch: Batch)
 	Kit.Piece(batch)
 	S.Panel(batch, "Black", brow.At(0.18, 0.05, -0.02), 0.36, 0.1, { Depth = 0.03, Screws = 0.3, ScrewSize = 0.007 })
 	for lamp = 0, 1 do
-		S.Plate(batch, "LampAmber", G.Part(brow, 0, 0, 0.36, 0.1, 0.01), 0.05 + lamp * 0.135, 0.035, 0.175 + lamp * 0.135, 0.068, 0.008, 0.002)
+		S.Plate(batch, "LampAmber", G.Part(brow, 0, 0, 0.36, 0.1, 0.01), 0.07 + lamp * 0.13, 0.04, 0.16 + lamp * 0.13, 0.062, 0.008, 0.002)
 	end
 	-- The roof: a dark skin, then two rows of breakers that hang in the light of the windows.
 	Kit.Piece(batch)
@@ -380,6 +380,12 @@ function Tug.Build(parent: Instance, goods: Goods): Cabin
 	for part, frame in Stock.Put(goods.Glass, parent, CFrame.identity) do
 		part.CastShadow = false
 		parts[part] = frame
+	end
+	-- Lamps an arm's length from the lens are dim ones, or they burn holes in the picture.
+	for part in parts do
+		if string.find(part.Name, "LampAmber", 1, true) ~= nil then
+			part.EmissiveStrength = 2.2
+		end
 	end
 	local sticks = {
 		Left = Stock.Put(goods.Left, parent, CFrame.identity),

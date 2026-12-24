@@ -19,7 +19,7 @@ local Spine = {}
 local LONG = 15
 Spine.Long = LONG
 
-local MIXED = { "Metal", "Metal", "White", "Black", "Aluminium" }
+local MIXED = Stock.Blocks
 
 -- Out from the module's axis at `degrees` of the kit.
 local function out(degrees: number, radius: number, z: number): Vector3
@@ -63,7 +63,7 @@ local function drum(batch: Batch, radius: number, scale: number)
 	wall.Step = 1
 	G.Cover(batch, wall, {
 		Scale = scale, Density = 0.62, Height = 0.4,
-		Panels = { "Metal", "White", "Metal", "Black" }, Blocks = MIXED,
+		Panels = Stock.Dark, Blocks = MIXED,
 		Lamps = { "LampAmber", "LampWhite", "LampWhite" }, LampChance = 0.7,
 	})
 	for band = 0, 1 do
@@ -79,7 +79,7 @@ local function frame(batch: Batch, half: number, scale: number)
 		local patch = S.FlatPatch(face, LONG - batch.Random:NextNumber(0.5, 3), wide)
 		G.Cover(batch, patch, {
 			Scale = scale, Density = 0.75, Height = 0.55,
-			Panels = { "Metal", "Black", "Metal", "White" }, Blocks = MIXED,
+			Panels = Stock.Dark, Blocks = MIXED,
 			Lamps = { "LampAmber", "LampWhite" }, LampChance = 0.6,
 		})
 	end
@@ -110,7 +110,7 @@ local function shielded(batch: Batch, radius: number, scale: number)
 	local degrees = batch.Random:NextNumber(0, 14)
 	while degrees < 164 do
 		local wide = math.min(batch.Random:NextNumber(26, 54), 176 - degrees)
-		local surface = ({ "White", "Black", "Aluminium", "Metal", "White" })[batch.Random:NextInteger(1, 5)]
+		local surface = ({ "Metal", "Black", "Metal", "White", "Black", "Metal" })[batch.Random:NextInteger(1, 6)]
 		local shield = S.ArcPatch(ID, radius, degrees, wide, LONG - 1.4)
 		Kit.Piece(batch)
 		local halves = batch.Random:NextInteger(1, 3)
@@ -169,7 +169,7 @@ function Spine.Hub(): Stock.Item
 		local wall = S.ArcPatch(ID, radius, 0, 90, long)
 		wall.Step = 1
 		G.Cover(batch, wall, {
-			Scale = 3.4, Density = 0.55, Height = 0.32, Panels = { "White", "Metal", "Metal", "Black" }, Blocks = MIXED,
+			Scale = 3.4, Density = 0.55, Height = 0.32, Panels = Stock.Dark, Blocks = MIXED,
 			Lamps = { "LampAmber", "LampWhite" }, LampChance = 0.8,
 		})
 		for band = 0, 1 do

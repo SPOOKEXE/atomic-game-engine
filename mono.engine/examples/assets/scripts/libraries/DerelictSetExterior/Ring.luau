@@ -150,8 +150,8 @@ local function street(batch: Batch, from: number, degrees: number, scale: number
 		Scale = scale,
 		Density = 0.72,
 		Height = 0.62,
-		Panels = { "Metal", "Metal", "White", "Black", "Sage", "Metal" },
-		Blocks = { "Metal", "White", "Black", "Aluminium", "Metal", "Sage" },
+		Panels = Stock.Dark,
+		Blocks = { "Metal", "Metal", "Black", "Sage", "Metal", "Aluminium", "Metal", "Black", "Metal", "White" },
 		Pipes = { "Metal", "Aluminium", "Rubber" },
 		Lamps = { "LampWhite", "LampAmber", "LampCold" },
 		LampChance = 0.6,
@@ -298,6 +298,25 @@ function Ring.Broken(name: string, seed: number, from: number, degrees: number, 
 			end
 			S.Pipe(batch, "Metal", { inside(past, RADIUS - 0.7, -WIDTH / 2 + 4), inside(past, RADIUS - 0.7, random:NextNumber(-6, 9)) }, 0.16)
 		end
+		-- Long hoops that held the skin reach far past the edge, each bent its own way.
+		for hoop = 0, 5 do
+			local z = -WIDTH / 2 + 2.5 + hoop * (WIDTH - 5) / 5
+			local radius = if hoop % 2 == 0 then RADIUS - 0.8 else RADIUS - 5.5
+			local long = random:NextNumber(4, 11)
+			local bend, side = random:NextNumber(-3.4, 2.2), random:NextNumber(-2.2, 2.2)
+			Kit.Piece(batch)
+			S.Pipe(batch, if hoop % 3 == 0 then "Burnt" else "Metal", {
+				inside(-3, radius, z), inside(long * 0.45, radius + bend * 0.1, z + side * 0.1), inside(long * 0.8, radius + bend * 0.5, z + side * 0.5), inside(long, radius + bend * 1.2, z + side),
+			}, random:NextNumber(0.13, 0.24), { Bend = 1.4, Sides = 8 })
+		end
+		-- Lines that trail out of the wound in slow bows.
+		for _ = 1, 9 do
+			local radius, z = random:NextNumber(STREET, RADIUS - 1), random:NextNumber(-WIDTH / 2 + 2, WIDTH / 2 - 2)
+			local long, bow, side = random:NextNumber(8, 19), random:NextNumber(-4, 4), random:NextNumber(-5, 5)
+			S.Cable(batch, if random:NextNumber() < 0.75 then "Rubber" else "Copper", {
+				inside(-2, radius, z), inside(long * 0.3, radius + bow * 0.5, z + side * 0.1), inside(long * 0.62, radius + bow, z + side * 0.6), inside(long * 0.85, radius + bow * 0.4, z + side * 1.1), inside(long, radius - bow * 0.5, z + side),
+			}, random:NextNumber(0.05, 0.12))
+		end
 		-- Pipes, ducts and cables that ran round the ring and hang out now.
 		for _ = 1, 26 do
 			local radius, z = random:NextNumber(STREET, RADIUS - 1), random:NextNumber(-WIDTH / 2 + 1.2, WIDTH / 2 - 1.2)
@@ -343,6 +362,44 @@ function Ring.Strands(name: string, from: number, to: number): Stock.Item
 			}, random:NextNumber(0.05, 0.1))
 		end
 	end, { Detail = 0.5, Seed = 21 })
+end
+
+-- A slab of the ring that tore off and still hangs on its lines: nine degrees of outer skin
+-- with a deck and ribs behind it. Its middle is the origin, X points out of the ring and Y the
+-- way the angles of the kit grow.
+function Ring.Slab(wear: Wear): Stock.Item
+	return Stock.Make("Slab", function(batch)
+		local random = batch.Random
+		local degrees, width, deep = 9, 13, 2.6
+		local half = math.rad(degrees) * RADIUS / 2
+		local turn = CFrame.new(-RADIUS + deep / 2, 0, 0) * CFrame.Angles(0, 0, -math.rad(degrees / 2))
+		Kit.Piece(batch)
+		S.Ring(batch, "Hull", turn, RADIUS, width, deep, { From = 0, Degrees = degrees, Corner = 0.5, Caps = true })
+		-- Its four torn edges.
+		for side = 0, 3 do
+			local along = side % 2 == 0
+			local reach = if along then half else width / 2
+			local wide = if along then width else half * 2
+			local frame = CFrame.fromMatrix(Vector3.new(deep / 2 - 0.15, 0, 0), Vector3.zAxis, Vector3.yAxis, -Vector3.xAxis) * CFrame.Angles(0, 0, side * math.pi / 2)
+			S.Torn(batch, "Hull", S.FlatPatch(frame * CFrame.new(0, reach - 0.35, 0) * CFrame.Angles(0, math.pi, 0), wide, 0.3), { Reach = 2.2, Curl = 0.8, Thickness = 0.1, BackSurface = "Burnt" })
+			S.Torn(batch, "Metal", S.FlatPatch(frame * CFrame.new(0, reach - 0.5, 0.9), wide, 0.3), { Reach = 1.7, Curl = 0.7, Thickness = 0.08, BackSurface = "Burnt" })
+		end
+		-- What was bolted to it on the inside.
+		for _ = 1, 26 do
+			local size = Vector3.new(random:NextNumber(0.4, 1.8), random:NextNumber(0.5, 2.4), random:NextNumber(0.5, 2.2))
+			Kit.Piece(batch)
+			S.Box(batch, Stock.Blocks[random:NextInteger(1, #Stock.Blocks)], CFrame.new(-deep / 2 - size.X / 2 + 0.2, random:NextNumber(-half + 1, half - 1), random:NextNumber(-width / 2 + 1, width / 2 - 1)), size, 0.05)
+		end
+		for rib = -2, 2 do
+			local bent = random:NextNumber(-1.6, 1.2)
+			S.Pipe(batch, "Metal", { Vector3.new(-deep / 2, -half + 0.5, rib * 2.6), Vector3.new(-deep / 2, half * 0.8, rib * 2.6), Vector3.new(-deep / 2 + bent, half + random:NextNumber(1, 4), rib * 2.6 + bent * 0.5) }, 0.2, { Bend = 1, Sides = 8 })
+		end
+		for _ = 1, 8 do
+			local z, long = random:NextNumber(-5, 5), random:NextNumber(5, 13)
+			local bow = random:NextNumber(-3, 3)
+			S.Cable(batch, "Rubber", { Vector3.new(-1, half - 1, z), Vector3.new(-1.5, half + long * 0.4, z + bow * 0.4), Vector3.new(-1 + bow * 0.6, half + long * 0.75, z + bow), Vector3.new(bow, half + long, z + bow * 0.4) }, random:NextNumber(0.05, 0.11))
+		end
+	end, { Detail = 0.5, Seed = 24, Wear = wear })
 end
 
 -- One piece of torn hull that drifts by itself, about `size` metres across.

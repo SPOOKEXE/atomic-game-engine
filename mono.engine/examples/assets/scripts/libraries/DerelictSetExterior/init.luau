@@ -30,7 +30,7 @@ local rad = math.rad
 
 local RINGS = { 130, -20, -170 }
 -- The torn ends of ring 1, in degrees above the side that looks to +Z.
-local TEAR_HIGH, TEAR_LOW = -34, -72
+local TEAR_HIGH, TEAR_LOW = -31.5, -78
 
 -- Flights of the tug: the frame of its pilot's hips at both ends. A shot has a cabin of its
 -- own, as one that jumped at the cut would be seen half way for a tick.
@@ -91,6 +91,10 @@ local function rings(parent: Instance, origin: CFrame)
 	Stock.Put(Ring.Broken("TornLow", 12, low, 270 - low, -1, wear), parent, middle)
 	Stock.Put(Ring.Strands("Strands", high, low), parent, middle)
 	task.wait()
+
+	-- A slab of the ring hangs out of the upper end, turned half about, and swings by a hair.
+	local slab = C(RINGS[1] - 9, 0, 0) * Ring.Stand * CFrame.Angles(0, 0, rad(180 + 46)) * C(67.5, 0, 3) * CFrame.Angles(rad(24), rad(-38), rad(17))
+	table.insert(movers, { Parts = Stock.Put(Ring.Slab(wear), parent, origin * slab), At = slab, Axis = Vector3.xAxis, Turn = 0.008, Drift = v3(-0.03, -0.05, 0.02) })
 
 	-- Scrap that drifts in and round the gap.
 	local random = Random.new(8)

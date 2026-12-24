@@ -19,7 +19,11 @@ local shelf = Instance.new("Folder")
 shelf.Name = "DerelictExteriorStock"
 shelf.Parent = ReplicatedStorage
 
-local Stock = { Triangles = 0, Placed = 0, Draws = 0 }
+-- What the small machinery wears: one dark mass of bare metal in which one thing in ten is pale.
+local DARK = { "Metal", "Metal", "Black", "Metal", "Metal", "Black", "Metal", "Metal", "White", "Metal", "Black" }
+local BLOCKS = { "Metal", "Metal", "Metal", "Black", "Metal", "Metal", "Aluminium", "Metal", "Black", "White", "Metal" }
+
+local Stock = { Triangles = 0, Placed = 0, Draws = 0, Dark = DARK, Blocks = BLOCKS }
 
 -- Builds one item. `build` writes into the batch round the item's own origin.
 function Stock.Make(name: string, build: (batch: Kit.Batch) -> (), options: MakeOptions?): Item

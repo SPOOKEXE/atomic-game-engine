@@ -97,9 +97,9 @@ Plates Plating(vec2 p, float part, float burnt, vec3 normal, vec3 at) {
 
 	// Rust eats outwards from the seams, in a few places only.
 	float place = smoothstep(0.66, 0.80, broad.b);
-	float bite = smoothstep(0.42, 0.56, wear * 1.2 - off * 0.85 + place * 0.10);
+	float bite = smoothstep(0.40, 0.56, wear * 1.25 - off * 2.4 + place * 0.10);
 	float rust = place * bite;
-	vec3 rusty = mix(vec3(0.055, 0.016, 0.008), vec3(0.23, 0.066, 0.022), fine.b * 0.6 + mid.b * 0.4);
+	vec3 rusty = mix(vec3(0.030, 0.011, 0.007), vec3(0.135, 0.034, 0.014), fine.b * 0.6 + mid.b * 0.4);
 	colour = mix(colour, rusty, rust * 0.92);
 	// What ran off it and dried.
 	float run = smoothstep(0.52, 0.8, texture(grime, vec2(p.y / 2.6, p.x / 41.0)).r) * smoothstep(0.46, 0.62, broad.b);
