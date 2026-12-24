@@ -6,6 +6,7 @@
 -- Places on a ring are given as an angle in degrees and metres along the station. 0 is the side
 -- that looks to +Z, where the camera flies, and 90 is up.
 local Kit = require(script.Parent.Parent.DerelictKit)
+local Mesh = require(script.Parent.Parent.DerelictKit.Mesh)
 local Stock = require(script.Parent.Stock)
 local Plating = require(script.Parent.Plating)
 
@@ -226,36 +227,140 @@ local function rim(edge: number, way: number, deep: number): any
 	}
 end
 
--- What is left of the ring where it broke off: the last degrees of shell, plates that bend
--- away from the edge in three layers, and the decks behind them with all that was in them.
--- `bare` degrees of it, those far from the edge, have a street from elsewhere.
-function Ring.Broken(name: string, seed: number, from: number, degrees: number, way: number, bare: number, wear: Wear): Stock.Item
+-- How far the hull reaches at places across the ring, in metres past its broken end: pairs of
+-- metres along the station and that reach, in order.
+export type Bite = { Vector2 }
+local function reachOf(bite: Bite, z: number): number
+	for index = 2, #bite do
+		local a, b = bite[index - 1], bite[index]
+		if z <= b.X then
+			return a.Y + (b.Y - a.Y) * math.clamp((z - a.X) / (b.X - a.X), 0, 1)
+		end
+	end
+	return bite[#bite].Y
+end
+
+-- The last metres of the skin, torn into flaps. Each is a strip of the shell as far as it held, and
+-- its end curls out or in by itself, or it was ripped off early and shows what is under it. `base`
+-- is where the whole shell ends. The shelter of a vertex tells the plating how scorched it is.
+local function flaps(batch: Batch, edge: number, way: number, base: number, bite: Bite)
+	local random = batch.Random
+	local ground = rim(edge, way, 0)
+	local front, back = Mesh.Bag(batch, "Hull"), Mesh.Bag(batch, "Burnt")
+	local u = 0
+	while u < PERIMETER - 0.05 do
+		local wide = math.min(random:NextNumber(1, 3.8), PERIMETER - u)
+		if PERIMETER - u - wide < 0.6 then
+			wide = PERIMETER - u
+		end
+		local function across(metres: number): number
+			return -(sectionAt(if way > 0 then metres else PERIMETER - metres)).Y
+		end
+		local reach = reachOf(bite, across(u + wide / 2)) + random:NextNumber(-1.4, 1.4)
+		if random:NextNumber() < 0.16 then
+			reach -= random:NextNumber(1.6, 3.6)
+		end
+		reach = math.max(reach, base + 1.5)
+		local curl = math.min(random:NextNumber(1.2, 3.8), reach - base - 0.4)
+		local lift = curl * (if random:NextNumber() < 0.72 then random:NextNumber(0.15, 1.05) else random:NextNumber(-0.6, 0.1))
+		local lean = random:NextNumber(-0.25, 0.25) * wide
+		local columns = math.max(2, math.ceil(wide / 0.55))
+		-- The part that held needs a step only so often that it follows the ring.
+		local flat = math.max(1, math.ceil((reach - curl - base) / 5))
+		local rows = flat + 4
+		local teeth: { number } = {}
+		for column = 0, columns do
+			teeth[column + 1] = random:NextNumber(-1, 0.55) * math.min(1.1, curl * 0.45)
+		end
+		local places: { Vector3 }, share: { number } = {}, {}
+		for row = 0, rows do
+			local bent = math.max(0, (row - flat) / 4)
+			share[row + 1] = bent
+			for column = 0, columns do
+				local t = column / columns
+				local past = if row <= flat then base + (reach - curl - base) * row / flat else reach - curl + (curl + teeth[column + 1]) * bent * (1 - 0.22 * bent)
+				local crease = math.noise(u + t * 2.6, bent * 1.7, batch.Seed * 50) * 0.5 * bent
+				local aside = u + wide * (0.5 + (t - 0.5) * (1 - 0.16 * bent)) + lean * bent * bent
+				local at = ground.At(math.clamp(aside, 0, PERIMETER), past + ground.Height, lift * bent ^ 1.7 + crease)
+				table.insert(places, (batch.Frame * at).Position)
+			end
+		end
+		local function place(column: number, row: number): Vector3
+			return places[row * (columns + 1) + column + 1]
+		end
+		Mesh.Piece(batch)
+		for _, side in { 1, -1 } do
+			local bag = if side == 1 then front else back
+			local first = bag.VertexCount
+			for row = 0, rows do
+				for column = 0, columns do
+					local along = place(math.min(column + 1, columns), row) - place(math.max(column - 1, 0), row)
+					local on = place(column, math.min(row + 1, rows)) - place(column, math.max(row - 1, 0))
+					local normal = along:Cross(on).Unit * side
+					local metres = u + wide * column / columns
+					local scorch = if side == 1 then math.clamp(0.15 + 0.85 * share[row + 1], 0, 1) * (if row < flat then 0 else 1) else 0.3
+					Mesh.Vertex(bag, place(column, row) + normal * 0.05, normal, base + row, if way > 0 then metres else PERIMETER - metres, batch.Seed, share[row + 1], scorch)
+				end
+			end
+			for row = 0, rows - 1 do
+				for column = 0, columns - 1 do
+					local a = first + row * (columns + 1) + column
+					local b = a + columns + 1
+					if side == 1 then
+						Mesh.Quad(bag, a, a + 1, b + 1, b)
+					else
+						Mesh.Quad(bag, a, b, b + 1, a + 1)
+					end
+				end
+			end
+		end
+		u += wide
+	end
+end
+
+-- What is left of the ring where it broke off: the shell, its last metres in flaps, and the decks
+-- behind them with all that was in them. `bite` says how much of the skin is gone where. `streets`
+-- is whether the street has to be built here, or comes from elsewhere.
+function Ring.Broken(name: string, seed: number, from: number, degrees: number, way: number, bite: Bite, streets: boolean, wear: Wear): Stock.Item
 	return Stock.Make(name, function(batch)
 		local random = batch.Random
 		local edge = if way > 0 then from + degrees else from
-		shell(batch, from, degrees)
-		batch.Detail = 0.25
-		if bare > 0 then
-			dress(batch, from, degrees, true)
+		-- Metres from the end back to where the skin is whole, a little less than the piece is long.
+		local base = -math.min(math.rad(degrees) * RADIUS, 12.5)
+		local whole = degrees + math.deg(base / RADIUS)
+		if whole > 1 then
+			shell(batch, if way > 0 then from else from + degrees - whole, whole)
 		end
-		street(batch, if way > 0 then from + bare else from, degrees - bare, 3)
+		batch.Detail = 0.25
+		if whole > 1 then
+			dress(batch, from, whole, true)
+		end
+		if streets then
+			street(batch, from + 1, degrees - 1, 3)
+		end
 		batch.Detail = 0.3
-		S.Torn(batch, "Hull", rim(edge, way, 0), { Reach = 3.6, Curl = 0.75, Thickness = 0.1, BackSurface = "Burnt" })
-		S.Torn(batch, "Hull", rim(edge, way, 0.05), { Reach = 1.7, Curl = 0.5, Thickness = 0.08, BackSurface = "Burnt" })
-		S.Torn(batch, "Metal", rim(edge, way, 0.5), { Reach = 3, Curl = 0.5, Thickness = 0.08, BackSurface = "Burnt" })
-		-- Metres past the edge (or behind it) to a place in the hollow of the ring.
+		flaps(batch, edge, way, base, bite)
+		S.Torn(batch, "Metal", rim(edge, way, 0.5), { Reach = 2.4, Curl = 0.5, Thickness = 0.08, BackSurface = "Burnt" })
+		-- Metres past the skin (or behind it) to a place in the hollow of the ring. All that stands at
+		-- one place across the ring goes back with the bite there.
+		local shift = 0
 		local function inside(past: number, radius: number, z: number): Vector3
-			local angle = math.rad(edge) + way * past / RADIUS
+			local angle = math.rad(edge) + way * (past + shift) / RADIUS
 			return Vector3.new(math.cos(angle) * radius, math.sin(angle) * radius, z)
 		end
 		local function at(past: number, radius: number, z: number): CFrame
-			local angle = math.rad(edge) + way * past / RADIUS
+			local angle = math.rad(edge) + way * (past + shift) / RADIUS
 			local out, forward = Vector3.new(math.cos(angle), math.sin(angle), 0), Vector3.new(-math.sin(angle), math.cos(angle), 0) * way
 			return CFrame.fromMatrix(inside(past, radius, z), out:Cross(forward), out, forward)
 		end
 		-- The dark behind it all.
 		Kit.Piece(batch)
-		S.Box(batch, "Black", at(-7, RADIUS - 4.4, 0), Vector3.new(WIDTH - 1.4, 7.6, 0.3))
+		for slice = -2, 2 do
+			local wide = (WIDTH - 1.4) / 5
+			shift = reachOf(bite, slice * wide)
+			S.Box(batch, "Black", at(-7, RADIUS - 4.4, slice * wide), Vector3.new(wide, 7.6, 0.3))
+			S.Box(batch, "Black", at(-4, RADIUS - 4.4, (slice + 0.5) * wide), Vector3.new(0.2, 7.6, 7))
+		end
 		local decks = { STREET - 0.1, STREET + 2.7, STREET + 5.4, RADIUS - 0.9 }
 		for index, radius in decks do
 			-- Each deck broke off in strips of its own length.
@@ -263,6 +368,7 @@ function Ring.Broken(name: string, seed: number, from: number, degrees: number, 
 			while z < WIDTH / 2 - 1.4 do
 				local wide = math.min(random:NextNumber(1.2, 3.4), WIDTH / 2 - 1.2 - z)
 				local past = random:NextNumber(-2.2, 2.6) - (index - 1) * 0.3
+				shift = reachOf(bite, z + wide / 2)
 				Kit.Piece(batch)
 				S.Box(batch, if random:NextNumber() < 0.6 then "Burnt" else "Metal", at((past - 7) / 2, radius, z + wide / 2) * CFrame.Angles(random:NextNumber(-0.03, 0.05), 0, random:NextNumber(-0.03, 0.03)), Vector3.new(wide - 0.08, 0.22, past + 7), 0.02)
 				-- Beams stick out from under it.
@@ -280,17 +386,22 @@ function Ring.Broken(name: string, seed: number, from: number, degrees: number, 
 			for wall = 0, 7 do
 				local zed = -WIDTH / 2 + 2 + wall * (WIDTH - 4) / 7 + random:NextNumber(-0.7, 0.7)
 				local past = random:NextNumber(-3, 1)
+				shift = reachOf(bite, zed)
 				Kit.Piece(batch)
 				S.Box(batch, if random:NextNumber() < 0.5 then "White" else "Burnt", at((past - 7) / 2, radius + 1.4, zed), Vector3.new(0.14, 2.5, past + 7), 0.02)
 			end
 			for _ = 1, 16 do
 				local size = Vector3.new(random:NextNumber(0.4, 1.8), random:NextNumber(0.4, 2), random:NextNumber(0.4, 1.4))
 				local surface = ({ "Metal", "White", "Black", "Sage", "Aluminium", "Orange" })[random:NextInteger(1, 6)]
+				local z = random:NextNumber(-WIDTH / 2 + 2, WIDTH / 2 - 2)
+				shift = reachOf(bite, z)
 				Kit.Piece(batch)
-				S.Box(batch, surface, at(random:NextNumber(-4.5, 0.2), radius + size.Y / 2 + 0.2, random:NextNumber(-WIDTH / 2 + 2, WIDTH / 2 - 2)) * CFrame.Angles(0, random:NextNumber(-0.4, 0.4), random:NextNumber(-0.15, 0.15)), size, 0.03)
+				S.Box(batch, surface, at(random:NextNumber(-4.5, 0.2), radius + size.Y / 2 + 0.2, z) * CFrame.Angles(0, random:NextNumber(-0.4, 0.4), random:NextNumber(-0.15, 0.15)), size, 0.03)
 			end
 			for _ = 1, 3 do
-				S.Box(batch, "LampAmber", at(random:NextNumber(-4, -1), radius + 2.3, random:NextNumber(-10, 10)), Vector3.new(0.8, 0.12, 0.2), 0.02)
+				local z = random:NextNumber(-10, 10)
+				shift = reachOf(bite, z)
+				S.Box(batch, "LampAmber", at(random:NextNumber(-4, -1), radius + 2.3, z), Vector3.new(0.8, 0.12, 0.2), 0.02)
 			end
 		end
 		-- Ribs of the hull, bare where the skin is gone.
@@ -299,15 +410,22 @@ function Ring.Broken(name: string, seed: number, from: number, degrees: number, 
 			for _, side in { -1, 1 } do
 				if random:NextNumber() < 0.75 then
 					local z = side * (WIDTH / 2 - 0.6)
+					shift = reachOf(bite, z)
 					S.Pipe(batch, "Metal", { inside(past, RADIUS - DEPTH + 1, z), inside(past, RADIUS - 5 + random:NextNumber(-2, 2), z), inside(past + random:NextNumber(-0.4, 0.9), RADIUS - 2.4, z - side * 0.8) }, 0.14, { Bend = 0.8 })
 				end
 			end
-			S.Pipe(batch, "Metal", { inside(past, RADIUS - 0.7, -WIDTH / 2 + 4), inside(past, RADIUS - 0.7, random:NextNumber(-6, 9)) }, 0.16)
+			-- Bare ribs where the skin over them is ripped off, three pieces across the ring.
+			for piece = -1, 1 do
+				shift = reachOf(bite, piece * 8)
+				local bent = random:NextNumber(-1.2, 1.4)
+				S.Pipe(batch, "Metal", { inside(past, RADIUS - 0.7, piece * 8 - 3.8), inside(past + bent * 0.3, RADIUS - 0.7, piece * 8 + 1), inside(past + bent, RADIUS - 0.7 - bent * 0.4, piece * 8 + random:NextNumber(2, 4.6)) }, 0.16, { Bend = 0.8 })
+			end
 		end
 		-- Long hoops that held the skin reach far past the edge, each bent its own way.
 		for hoop = 0, 5 do
 			local z = -WIDTH / 2 + 2.5 + hoop * (WIDTH - 5) / 5
 			local radius = if hoop % 2 == 0 then RADIUS - 0.8 else RADIUS - 5.5
+			shift = reachOf(bite, z)
 			local long = random:NextNumber(4, 11)
 			local bend, side = random:NextNumber(-3.4, 2.2), random:NextNumber(-2.2, 2.2)
 			Kit.Piece(batch)
@@ -318,6 +436,7 @@ function Ring.Broken(name: string, seed: number, from: number, degrees: number, 
 		-- Lines that trail out of the wound in slow bows.
 		for _ = 1, 9 do
 			local radius, z = random:NextNumber(STREET, RADIUS - 1), random:NextNumber(-WIDTH / 2 + 2, WIDTH / 2 - 2)
+			shift = reachOf(bite, z)
 			local long, bow, side = random:NextNumber(8, 19), random:NextNumber(-4, 4), random:NextNumber(-5, 5)
 			S.Cable(batch, if random:NextNumber() < 0.75 then "Rubber" else "Copper", {
 				inside(-2, radius, z), inside(long * 0.3, radius + bow * 0.5, z + side * 0.1), inside(long * 0.62, radius + bow, z + side * 0.6), inside(long * 0.85, radius + bow * 0.4, z + side * 1.1), inside(long, radius - bow * 0.5, z + side),
@@ -326,10 +445,31 @@ function Ring.Broken(name: string, seed: number, from: number, degrees: number, 
 		-- Pipes, ducts and cables that ran round the ring and hang out now.
 		for _ = 1, 26 do
 			local radius, z = random:NextNumber(STREET, RADIUS - 1), random:NextNumber(-WIDTH / 2 + 1.2, WIDTH / 2 - 1.2)
+			shift = reachOf(bite, z)
 			local long = random:NextNumber(0.5, 5)
 			local fall, side = random:NextNumber(-1.6, 1.6), random:NextNumber(-1.4, 1.4)
 			local surface = ({ "Rubber", "Copper", "Metal", "Rubber", "Aluminium" })[random:NextInteger(1, 5)]
 			S.Cable(batch, surface, { inside(-5, radius, z), inside(0, radius, z), inside(long * 0.6, radius + fall * 0.3, z + side * 0.3), inside(long, radius + fall, z + side) }, random:NextNumber(0.03, 0.13))
+		end
+		-- The wire mesh of the walls hangs out in rags.
+		for rag = 0, 2 do
+			local z = -10 + rag * 8.6 + random:NextNumber(-1, 1)
+			shift = reachOf(bite, z)
+			local radius = RADIUS - random:NextNumber(0.6, 3)
+			local bow, turn = random:NextNumber(-2.4, 1.6), random:NextNumber(-0.25, 0.25)
+			local columns, rows = random:NextInteger(5, 7), random:NextInteger(6, 9)
+			local function knot(column: number, row: number): Vector3
+				local t = row / rows
+				return inside(-1.2 + row * 0.75, radius + bow * t * t + math.sin(column * 0.9) * 0.3 * t, z + column * 0.62 + turn * row)
+			end
+			Kit.Piece(batch)
+			for column = 0, columns do
+				local last = rows - random:NextInteger(0, 3)
+				S.Pipe(batch, "Burnt", { knot(column, 0), knot(column, last * 0.5), knot(column, last) }, 0.05, { Sides = 3, Caps = false })
+			end
+			for row = 1, rows - 1 do
+				S.Pipe(batch, "Burnt", { knot(random:NextInteger(0, 1), row), knot(columns * 0.5, row), knot(columns - random:NextInteger(0, 1), row) }, 0.05, { Sides = 3, Caps = false })
+			end
 		end
 	end, { Detail = 0.3, Seed = seed, Wear = wear })
 end
@@ -348,7 +488,7 @@ function Ring.Strands(name: string, from: number, to: number): Stock.Item
 			local z, radius = -7 + strand * 11, 60 + strand * 2
 			local last: Vector3? = nil
 			for step = 0, 9 do
-				local share = step / 9 * (if strand == 0 then 1 else 0.55)
+				local share = if strand == 0 then -0.13 + step / 9 * 1.13 else step / 9 * 0.55
 				local point = at(share, radius + math.sin(share * 5 + strand) * 2.6 - share * 2, z + math.sin(share * 7 + strand * 2) * 2.2)
 				if last ~= nil then
 					S.Truss(batch, "Metal", last, point, 1.3, { Radius = 0.15, Bays = 2, Joints = false })
@@ -361,7 +501,7 @@ function Ring.Strands(name: string, from: number, to: number): Stock.Item
 			local far = if random:NextNumber() < 0.5 then 1 else random:NextNumber(0.3, 0.7)
 			local bow = random:NextNumber(-5, 3)
 			S.Cable(batch, "Rubber", {
-				at(-0.05, radius, z),
+				at(-0.14, radius, z),
 				at(far * 0.35, radius + bow * 0.7, z + random:NextNumber(-2, 2)),
 				at(far * 0.7, radius + bow, z + random:NextNumber(-3, 3)),
 				at(far * 1.04, random:NextNumber(57, 64), z + random:NextNumber(-3, 3)),

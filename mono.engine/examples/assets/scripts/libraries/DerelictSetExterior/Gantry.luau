@@ -16,6 +16,12 @@ local Gantry = {}
 -- Where the hand of `GripRail` finds the rail: 0.97 of leg and 0.10 above the hips.
 local RAIL_Y, RAIL_Z = 1.07, -0.44
 local LEFT, RIGHT = -1.15, 1.05
+-- The tether box stands on the rail between the hand and the corner, turned to the lens over the
+-- right shoulder: under the rail the body or the edge of the picture hides it.
+local BOX = C(0.72, RAIL_Y + 0.15, RAIL_Z) * CFrame.Angles(0, rad(24), 0) * CFrame.Angles(rad(-14), 0, 0)
+-- The hook on the rail beside it: where it holds, the way it is pulled, and where the line begins.
+local HOLD, PULL = v3(RIGHT - 0.1, RAIL_Y, RAIL_Z), v3(0.42, 0.72, -0.5).Unit
+local KNOT = HOLD + PULL * 0.175
 
 local function rig(batch: Batch)
 	local random = batch.Random
@@ -71,16 +77,18 @@ local function rig(batch: Batch)
 		table.insert(hook, lamp + v3(math.cos(angle) * 0.02, 0.255 + math.sin(angle) * 0.03, 0))
 	end
 	S.Pipe(batch, "Aluminium", hook, 0.004)
-	-- The tether box under the rail, with its green line of text.
-	local box = C(-0.42, RAIL_Y - 0.2, RAIL_Z + 0.045)
+	-- The tether box, its screen in a steel frame under a small hood.
 	Kit.Piece(batch)
-	S.Box(batch, "Black", box, v3(0.24, 0.24, 0.09), 0.012)
-	S.Panel(batch, "Aluminium", box * C(0, 0, 0.045), 0.2, 0.19, { Depth = 0.008, Screws = 0.17, ScrewSize = 0.006 })
-	local face = S.FlatPatch(box * C(0, 0.005, 0.0532), 0.16, 0.12)
-	S.Plate(batch, "Black", face, 0, 0, 0.16, 0.12, 0.003, 0.001)
-	for _, x in { -0.08, 0.08 } do
-		S.Pipe(batch, "Yellow", { (box * C(x, 0.1, 0)).Position, v3(-0.42 + x, RAIL_Y, RAIL_Z) }, 0.014)
+	S.Box(batch, "Black", BOX, v3(0.27, 0.2, 0.07), 0.012)
+	S.Panel(batch, "Aluminium", BOX * C(0, 0, 0.035), 0.25, 0.18, { Depth = 0.008, Screws = 0.2, ScrewSize = 0.006 })
+	S.Plate(batch, "Black", S.FlatPatch(BOX * C(0, 0.006, 0.0432), 0.21, 0.13), 0, 0, 0.21, 0.13, 0.003, 0.001)
+	S.Box(batch, "Yellow", BOX * C(0, 0.105, 0.03), v3(0.27, 0.012, 0.1), 0.003)
+	for _, x in { -0.09, 0.09 } do
+		local foot = BOX:PointToWorldSpace(v3(x, -0.09, -0.01))
+		S.Pipe(batch, "Metal", { foot, v3(foot.X, RAIL_Y, RAIL_Z) }, 0.012)
+		S.Collar(batch, "Metal", v3(foot.X, RAIL_Y, RAIL_Z), Vector3.xAxis, 0.023, 0.03)
 	end
+	S.Cable(batch, "Rubber", { BOX:PointToWorldSpace(v3(-0.12, -0.07, -0.03)), v3(0.5, RAIL_Y - 0.09, RAIL_Z - 0.05), v3(0.42, RAIL_Y - 0.3, RAIL_Z - 0.02), v3(0.4, 0.55, RAIL_Z) }, 0.007)
 	-- A mast beside the platform with two canisters.
 	Kit.Piece(batch)
 	S.Pipe(batch, "Metal", { v3(LEFT - 0.32, -0.6, RAIL_Z - 0.25), v3(LEFT - 0.4, 2.7, RAIL_Z - 0.3) }, 0.036)
@@ -105,24 +113,33 @@ local function rig(batch: Batch)
 	M.Label(batch, S.FlatPatch(C(0.62, 0.55, RAIL_Z + 0.02), 0.4, 0.06), 0.2, 0.03, "CLIP ON", { Height = 0.024, Plate = "Yellow" })
 end
 
--- The words on the box glow by themselves.
+-- The words on the box glow by themselves, and light its frame a little by a thin line round them.
 local function words(batch: Batch)
-	local face = S.FlatPatch(C(-0.42, RAIL_Y - 0.195, RAIL_Z + 0.045 + 0.0565), 0.16, 0.12)
-	M.Text(batch, face, 0.08, 0.09, "TETHER", { Height = 0.019, Ink = "LampGreen" })
-	M.Text(batch, face, 0.08, 0.058, "LOCKED", { Height = 0.019, Ink = "LampGreen" })
-	M.Band(batch, "LampGreen", face, 0.025, 0.025, 0.11, 0.033)
+	local face = S.FlatPatch(BOX * C(0, 0.006, 0.0465), 0.21, 0.13)
+	M.Text(batch, face, 0.105, 0.098, "TETHER", { Height = 0.03, Ink = "LampGreen" })
+	M.Text(batch, face, 0.105, 0.058, "LOCKED", { Height = 0.03, Ink = "LampGreen" })
+	M.Band(batch, "LampGreen", face, 0.02, 0.018, 0.16, 0.03)
+	for _, edge in { { 0.006, 0.006, 0.204, 0.0085 }, { 0.006, 0.1215, 0.204, 0.124 }, { 0.006, 0.006, 0.0085, 0.124 }, { 0.2015, 0.006, 0.204, 0.124 } } do
+		M.Band(batch, "LampGreen", face, edge[1], edge[2], edge[3], edge[4])
+	end
 end
 
--- The hook on the corner that the loose line is on.
+-- The steel hook round the rail that the loose line is on, pulled up and out by it.
 local function clip(batch: Batch)
-	local at = v3(RIGHT - 0.12, RAIL_Y, RAIL_Z)
+	local wide = PULL:Cross(v3(0.9, 0, 0.45)).Unit
 	local loop: { Vector3 } = {}
-	for step = 0, 16 do
-		local angle = step / 16 * math.pi * 2
-		table.insert(loop, at + v3(math.sin(angle) * 0.012, math.cos(angle) * 0.055 - 0.018, math.sin(angle) * 0.034))
+	for step = 0, 18 do
+		local angle = step / 18 * math.pi * 2
+		table.insert(loop, HOLD + PULL * (0.052 + math.cos(angle) * 0.082) + wide * math.sin(angle) * (0.043 - 0.008 * math.cos(angle)))
 	end
-	S.Pipe(batch, "Aluminium", loop, 0.0065, { Bend = 0.006, Caps = false })
-	S.Cylinder(batch, "Aluminium", C(at + v3(0, -0.085, -0.02)), 0.014, 0.03, { Sides = 16 })
+	Kit.Piece(batch)
+	S.Pipe(batch, "Aluminium", loop, 0.0085, { Bend = 0.008, Caps = false, Sides = 10 })
+	-- The sleeve that locks its gate, the swivel, and the sewn end of the line.
+	local side = HOLD + PULL * 0.052 + wide * 0.043
+	S.Pipe(batch, "Orange", { side - PULL * 0.024, side + PULL * 0.024 }, 0.0125, { Sides = 12 })
+	Kit.Piece(batch)
+	S.Pipe(batch, "Metal", { HOLD + PULL * 0.128, HOLD + PULL * 0.158 }, 0.016, { Sides = 14 })
+	S.Pipe(batch, "White", { HOLD + PULL * 0.156, KNOT, KNOT + PULL * 0.05 }, 0.0115, { Sides = 10 })
 end
 
 -- Points of the loose line at a moment: from the hook out into the dark, waving slowly.
@@ -132,10 +149,11 @@ local function loose(seconds: number): { Vector3 }
 	for step = 0, LINE do
 		local t = step / LINE
 		local sway = t * t
-		table.insert(points, v3(
-			RIGHT - 0.12 + t * 1.1 + math.sin(t * 6.4 + seconds * 0.4) * 0.5 * t,
-			RAIL_Y - 0.1 - math.sin(t * 4.4 + seconds * 0.3) * 0.62 * t ^ 0.7 + sway * 0.5,
-			RAIL_Z - 0.03 - t * 3.6 + math.sin(t * 6 + seconds * 0.42) * 0.3 * sway
+		-- It leaves the hook the way it pulls, and bends only further out.
+		table.insert(points, KNOT + PULL * math.min(t * 1.4, 0.35) + v3(
+			t * 0.9 * t + math.sin(t * 6.4 + seconds * 0.4) * 0.5 * sway,
+			-math.sin(t * 4.4 + seconds * 0.3) * 0.55 * sway + sway * 0.4,
+			-t * 3.4 + math.sin(t * 6 + seconds * 0.42) * 0.3 * sway
 		))
 	end
 	return points

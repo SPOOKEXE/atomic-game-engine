@@ -164,10 +164,17 @@ Plates Plating(vec2 p, float part, float burnt, vec3 normal, vec3 at) {
 	}
 	colour = mix(colour, vec3(0.022, 0.019, 0.016), seam * 0.92);
 
-	// Soot and heat by a tear.
-	float soot = burnt * smoothstep(0.15, 0.75, burnt + wear * 0.7 - 0.25);
-	colour = mix(colour, mix(vec3(0.115, 0.083, 0.045), vec3(0.03, 0.025, 0.02), smoothstep(0.55, 1.0, burnt + (mid.r - 0.5) * 0.8)), soot * 0.92);
-	rough = mix(rough, 0.85, soot);
+	// By a tear the heat turned the paint to straw, in fields with no straight edge, and smoke licked
+	// back along the hull from some places of the edge and not from others.
+	float soot = 0.0;
+	if (burnt > 0.0) {
+		float lick = texture(grime, vec2(p.x / 61.0, p.y / 13.0) + 0.31).g, patch_ = texture(grime, p / 23.0 + 0.57).r;
+		float straw = smoothstep(0.12, 0.5, burnt * 0.9 + (broad.g - 0.5) * 0.5 + (patch_ - 0.5) * 0.5);
+		colour = mix(colour, colour * mix(vec3(0.94, 0.80, 0.60), vec3(0.66, 0.52, 0.35), wear), straw * 0.85);
+		soot = smoothstep(0.5, 0.86, burnt * 0.5 + (lick - 0.5) * 1.1 + (patch_ - 0.5) * 0.7 + (fine.r - 0.5) * 0.15);
+		colour = mix(colour, vec3(0.028, 0.023, 0.019), soot * 0.88);
+		rough = mix(rough, 0.85, max(soot, straw * 0.6));
+	}
 
 	// Near by the sheet shows what was dragged along it: hairs a finger wide, brighter and smoother
 	// than the rest. They are gone before a pixel is as wide as they are.
@@ -208,6 +215,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput s) {
 		burnt = 1.0 - smoothstep(0.0, 11.0, away);
 		// What hangs or drifts in the gap came out of the fire.
 		if (degrees_ < tear.x && degrees_ > tear.y) burnt = max(burnt, 0.7);
+		// The flaps say themselves how near their end is, which is not where the ring ends.
+		burnt = max(burnt, i.Attributes[0].z);
 	}
 	Plates o = Plating(vec2(angle * 66.0, i.MeshUV.y * 16.0), ring, burnt, i.Normal, at);
 	s.Albedo = o.Albedo * inColour.rgb;
