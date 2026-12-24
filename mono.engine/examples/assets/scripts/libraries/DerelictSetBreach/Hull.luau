@@ -27,7 +27,7 @@ local UNSEEN = -0.5
 -- The first bay of the left wall that a camera sees.
 local FIRST_BAY = 3
 
-local Hull = { Radius = RADIUS, Axis = AXIS, Bay = BAY, Far = FAR, FootBright = { [10] = 3, [11] = 2.4 } }
+local Hull = { Radius = RADIUS, Axis = AXIS, Bay = BAY, Far = FAR, FootBright = { [10] = 3, [11] = 1.4 } }
 
 -- Colours laid over the kit's paints, as light. Fourteen years of soot and frost lie on the hull,
 -- and its frames were dark to begin with, so that the plates between them stand out.
@@ -870,7 +870,8 @@ local function nearWreck(batch: Batch)
 	}
 	Shape.Torn(batch, "Burnt", peeled, { Curl = 0.7, Reach = 0.95, Thickness = 0.016, BackSurface = "White" })
 	Shape.Torn(batch, "Metal", peeled, { Curl = -0.5, Reach = 0.4, Thickness = 0.012, BackSurface = "Burnt" })
-	batch.Detail = 0.5
+	-- Close to the lens: with less detail the bends show their straight pieces.
+	batch.Detail = 1
 	for strand = 0, 5 do
 		local off = v(random:NextNumber(-0.03, 0.03), random:NextNumber(-0.03, 0.05), random:NextNumber(-0.03, 0.03))
 		Kit.Piece(batch)
@@ -883,6 +884,7 @@ local function nearWreck(batch: Batch)
 			v(2.5, 0.1 + random:NextNumber(-0.3, 0.3), -2.7) + off * 5,
 		}, random:NextNumber(0.007, 0.013))
 	end
+	batch.Detail = 0.5
 	-- A rail that runs from beside the lens to where it was torn off, on one post.
 	Kit.Piece(batch)
 	Shape.Pipe(batch, "Yellow", { v(1.12, 1.03, -0.1), v(1.44, 1.03, -1.5), v(1.52, 1.05, -1.82), v(1.49, 1.17, -2.02) }, 0.026, { Bend = 0.1 })
@@ -935,7 +937,22 @@ local function lobby(batch: Batch)
 	Shape.Panel(batch, "Black", door * at(0, 0.45, -0.09), 0.42, 0.28, { Rim = 0.04, RimSurface = "Metal", Screws = 0 })
 	Shape.Box(batch, "LampAmber", door * at(0, 1.24, 0.12), v(0.5, 0.07, 0.08), 0.02)
 	local wallPatch = Shape.FlatPatch(at(AXIS.X, AXIS.Y, FAR + 0.1), 7, 6)
-	Kit.Greeble.Cover(batch, Kit.Greeble.Part(wallPatch, 2.0, 1.4, 6.6, 4.9), { Scale = 1.1, Density = 0.4, Panels = { "Metal", "Sage", "Burnt" }, LampChance = 0 })
+	Kit.Greeble.Cover(batch, Kit.Greeble.Part(wallPatch, 2.0, 1.4, 6.6, 4.9), { Scale = 1.1, Density = 0.4, Panels = { "Metal", "Metal", "Burnt" }, LampChance = 0 })
+	-- What stands out from it: posts, a duct with its clamps and boxes of several depths. The lamps on
+	-- the floor and the hauler graze them, and their shadows and lit edges give the wall its depth.
+	for index = 0, 3 do
+		Kit.Piece(batch)
+		Shape.Box(batch, "Metal", at(1.0 + index * 1.35, 1.9, FAR + 0.25), v(0.14, 3.8, 0.3), 0.03)
+	end
+	for index, y in { 1.35, 2.45, 3.3 } do
+		Shape.Box(batch, "Hull", at(3.0, y, FAR + 0.2), v(4.2, 0.1, 0.2), 0.02)
+		Shape.Pipe(batch, if index == 2 then "Copper" else "Metal", { v(0.85, y - 0.22, FAR + 0.36), v(2.2 + index * 0.5, y - 0.22, FAR + 0.36), v(2.2 + index * 0.5, 0.1, FAR + 0.36) }, 0.05, { Bend = 0.15, Sides = 8 })
+	end
+	for _ = 1, 11 do
+		local wide, tall, deep = batch.Random:NextNumber(0.25, 0.7), batch.Random:NextNumber(0.2, 0.55), batch.Random:NextNumber(0.15, 0.42)
+		Kit.Piece(batch)
+		Shape.Box(batch, if batch.Random:NextNumber() < 0.3 then "Hull" else "Metal", at(batch.Random:NextNumber(1.2, 4.9), batch.Random:NextNumber(0.4, 3.4), FAR + 0.1 + deep / 2), v(wide, tall, deep), 0.025)
+	end
 	Mark.Text(batch, wallPatch, 1.3, 3.75, "LOCK 4", { Height = 0.2, Lift = 0.01 })
 	for index = 0, 2 do
 		Shape.Box(batch, "LampOff", at(1.6 + index * 1.4, 3.9, FAR + 0.7), v(0.9, 0.05, 0.12), 0.02)
@@ -949,11 +966,10 @@ end
 -- The bays whose foot lamp burns: every other one, so that dark deck lies between their pools.
 local LIT: { [number]: boolean } = { [4] = true, [6] = true, [8] = true, [10] = true, [12] = true, [14] = true, [17] = true }
 -- The bays whose lamp also lights what is round it, by shot. The film may burn 16 lamps at
--- once, so each shot has those it sees and the rest only glow. The third is out of the picture of 11
--- and lights the face of the crate.
-local BURNS: { [number]: { number } } = { [10] = { 4, 6, 8, 10, 12, 14, 17 }, [11] = { 3, 4, 6, 8 } }
+-- once, so each shot has those it sees and the rest only glow.
+local BURNS: { [number]: { number } } = { [10] = { 4, 6, 8, 10, 12, 14, 17 }, [11] = { 4, 6, 8 } }
 -- The same for the lamps on the right wall past the tear, counted from there.
-local FAR_BURNS: { [number]: { number } } = { [10] = {}, [11] = { 1, 2, 4, 6 } }
+local FAR_BURNS: { [number]: { number } } = { [10] = {}, [11] = { 1, 2, 4 } }
 -- Past this one the tubes are dead: from the walkway they lie one behind the other, and
 -- together burn a hole in the picture.
 local FAR_LIT = 2
@@ -1030,7 +1046,7 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	end)
 	Kit.Together(jobs)
 
-	-- None but the light from the planet casts shadows: each draws the whole set again.
+	-- At most one here casts shadows in a shot: each draws the whole set again.
 	local lamps: Lamps = { All = {}, Loose = {}, Near = near }
 	local function lamp(shot: number?, place: Vector3, colour: Color3, bright: number, range: number): Light
 		local light = Kit.Lamp(model, origin * at(place), colour, bright, range)
@@ -1058,17 +1074,29 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 		lamp(if index == 1 then nil else 10, v(x, 0.3, FAR + 0.9), Color3.fromRGB(255, 166, 88), 2.2, 2.6)
 	end
 	-- The work light on the deck.
-	spot(nil, (FLOODLIGHT * at(0, 0.2, 0.06)).Position, (FLOODLIGHT * at(0, 0.1, 1)).Position, Color3.fromRGB(255, 226, 190), 130, 3, 6, false)
+	for shot, bright in { [10] = 3, [11] = 0.4 } do
+		spot(shot, (FLOODLIGHT * at(0, 0.2, 0.06)).Position, (FLOODLIGHT * at(0, 0.1, 1)).Position, Color3.fromRGB(255, 226, 190), 130, bright, 6, false)
+	end
 	-- A lost one that lies in the bottom of the hull and lights the torn shell.
 	lamp(nil, v(2.1, -1.2, -12.4), Color3.fromRGB(255, 214, 168), 5, 4.5)
 	-- The torn end of the ledge, which passes the right edge of shot 11 as it begins.
 	lamp(11, v(1.6, 0.75, -1.5), Color3.fromRGB(255, 196, 140), 1.3, 2.8)
 	-- What the far wreck of shot 11 catches.
 	lamp(11, v(10.5, 5.5, -5), Color3.fromRGB(190, 214, 255), 14, 11)
-	-- A work light on the ribs behind the camera, for the crate and whoever moves it.
-	spot(10, v(-0.45, 3.55, 1.95), v(2.0, 0.6, -2), Color3.new(1, 0.72, 0.46), 64, 2.2, 9, false)
+	-- A work light on the ribs behind the camera, for the crate and whoever moves it. It has the
+	-- shadow of the shot: that of the palm on the crate, and of the boots on the ledge.
+	spot(10, v(-0.45, 3.55, 1.95), v(2.2, 0.7, -2), Color3.new(1, 0.72, 0.46), 60, 3.3, 14, true)
 	-- What the planet throws up through the tear: the blue edge on suit, crate and ribs.
-	spot(nil, v(8.5, -0.6, -5.5), v(0.8, 1.6, -4.5), Color3.fromRGB(116, 164, 255), 74, 45, 16, true)
+	spot(10, v(8.5, -0.6, -5.5), v(0.8, 1.6, -4.5), Color3.fromRGB(116, 164, 255), 74, 45, 16, false)
+	-- In 11 it comes from further ahead, so that it draws only the edge of who walks away from the
+	-- camera. Nothing stands between it and the walkway, so it needs no shadow.
+	spot(11, v(6.4, 1.5, -8.6), v(0.6, 1.15, -4.8), Color3.fromRGB(116, 164, 255), 40, 65, 14, false)
+	-- The key of 11: a warm lamp high on the left wall, behind the crate. It models the suit from
+	-- the side and lays its shadow, boots first, over the deck.
+	spot(11, v(-1.2, 2.45, -3.9), v(0.66, 0.95, -4.7), Color3.new(1, 0.66, 0.38), 74, 5, 7, true)
+	-- The lamp beside the camera of 11 that makes the crate its bright thing. Nearly white, or its
+	-- yellow turns to brown.
+	spot(11, v(0.45, 2.1, -0.8), v(-0.76, 1.42, -3), Color3.new(1, 0.86, 0.67), 36, 2.9, 6, false)
 	return lamps
 end
 
