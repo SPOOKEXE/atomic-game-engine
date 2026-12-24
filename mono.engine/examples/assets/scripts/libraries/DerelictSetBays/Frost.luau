@@ -366,8 +366,8 @@ local BENCH = [[
 #pragma parameter float kind = 0 // 0 steel, 1 copper, 2 glass
 #pragma parameter float span = 1 // steel: metres that one of the texture coordinates covers
 #pragma parameter float lamps = 1 // glass: how bright the row of lamps in the slot is
-// The middle of the module's glass in the world, and in w the wall's face, for behind it no lamp of the
-// room gets at the module.
+// The middle of the module's glass in the world, and in w the wall's face: behind it no lamp of the room
+// gets at the module, and the frame, which stands 0.065 before it, keeps the first hand's breadth dark.
 #pragma parameter vec4 place = 0, 0, 0, 1000
 
 const vec3 TINT = vec3(0.05, 0.14, 0.62);
@@ -407,7 +407,7 @@ void CopperSurface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Roughness = 0.26 + 0.2 * heat;
 	// The key hangs close above, so the turns shine most in their upper half.
 	float down = (place.y - i.WorldPosition.y) / 0.3;
-	o.Custom[0] = vec4(smoothstep(place.w + 0.03, place.w - 0.02, i.WorldPosition.x), 0.25 + 1.6 * exp(-pow((down - 0.3) / 0.24, 2.0)), 0.0, 0.0);
+	o.Custom[0] = vec4(smoothstep(place.w - 0.03, place.w - 0.13, i.WorldPosition.x), 0.25 + 1.6 * exp(-pow((down - 0.3) / 0.24, 2.0)), 0.0, 0.0);
 }
 
 // Upright turns: a lamp runs up and down them as one long streak, wherever it stands, and what is left
@@ -441,7 +441,7 @@ void GlassSurface(SurfaceInput i, inout SurfaceOutput o) {
 	float dust = LookFbm(vec3(on * 14.0, 1.0));
 	float wipe = smoothstep(0.35, 0.7, LookNoise(vec3(on.x * 22.0 + on.y * 9.0, on.y * 5.0, 2.0)));
 	o.Albedo = mix(TINT * 0.4, inside * pow(TINT * 1.5, vec3(way * 0.75)), top);
-	o.Custom[0] = vec4(dust * wipe * 0.05 + 0.012 * smoothstep(0.25, 0.262, max(abs(on.x), abs(on.y))), smoothstep(place.w + 0.03, place.w - 0.02, i.WorldPosition.x), 0.0, 0.0);
+	o.Custom[0] = vec4(dust * wipe * 0.05 + 0.012 * smoothstep(0.25, 0.262, max(abs(on.x), abs(on.y))), smoothstep(place.w - 0.03, place.w - 0.13, i.WorldPosition.x), 0.0, 0.0);
 	o.Roughness = 0.07 + 0.12 * dust * wipe;
 	// The row of lamps in the slot stands mirrored in it, 0.17 over it and at the wall.
 	vec3 ray = reflect(-i.View, i.Normal);
