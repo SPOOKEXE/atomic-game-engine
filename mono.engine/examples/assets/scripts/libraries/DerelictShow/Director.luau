@@ -46,6 +46,16 @@ local function lightsOf(root: Instance): { Light }
 	return lights
 end
 
+-- A tag hides an astronaut but not its shadow, so the one who gets ready beside the one on
+-- screen has none until its cut.
+local function shade(figure: Types.Figure, casts: boolean)
+	for _, instance in figure.Model:GetDescendants() do
+		if instance:IsA("BasePart") then
+			(instance :: BasePart).CastShadow = casts
+		end
+	end
+end
+
 -- @param sets The sets, built and in place.
 -- @param space What is outside.
 -- @param figures Two astronauts.
@@ -81,6 +91,7 @@ function Director.new(sets: { Set }, space: Types.SpaceModule, figures: { Types.
 				CollectionService:AddTag(instance, FIGURE_TAG .. index)
 			end
 		end
+		shade(figure, false)
 	end
 	table.sort(scenes, function(a: Scene, b: Scene)
 		return a.Shot.Id < b.Shot.Id
@@ -177,13 +188,14 @@ function Director.Cut(self: Director, index: number, seconds: number)
 	local scene = self.Scenes[index]
 	self.Index = index
 	self.Seconds = seconds
-	-- The one that was on leaves by its tag, as it would be blended on its way out, and
-	-- goes away for its shadow's sake.
+	-- The one that was on leaves by its tag, as it would be blended on its way out.
 	equip(self, self.Turn, nil)
 	self.Figures[self.Turn]:Pose("Float", 0, AWAY)
+	shade(self.Figures[self.Turn], false)
 	local hidden = { FIGURE_TAG .. self.Turn }
 	self.Turn = 3 - self.Turn
 	equip(self, self.Turn, scene)
+	shade(self.Figures[self.Turn], true)
 	if self.Lit ~= scene.Set then
 		if self.Lit ~= nil then
 			for _, light in self.Lights[self.Lit] do
@@ -204,7 +216,7 @@ function Director.Cut(self: Director, index: number, seconds: number)
 	self.Cuts += 1
 	local film = self.Film
 	film:SetAttribute("Hide", table.concat(hidden, ", "))
-	film:SetAttribute("Near", look.Near)
+	film:SetAttribute("Near", scene.Shot.Near or look.Near)
 	film:SetAttribute("Far", look.Far)
 	show(self)
 	film:SetAttribute("Cut", self.Cuts)
