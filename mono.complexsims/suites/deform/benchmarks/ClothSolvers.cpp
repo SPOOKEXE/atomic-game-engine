@@ -69,7 +69,7 @@ namespace cloth_bench {
 		const Lattice lattice = BuildLattice(slot->System, shape);
 		std::vector<uint32_t> held = lattice.Edge(LatticeEdge::Top);
 		for (const uint32_t p : held)
-			slot->System.Anchors.push_back({p, slot->System.Positions[p], 1.0f});
+			slot->System.Anchors.push_back({p, slot->System.Positions[p], 1.0f, {}});
 		slot->System.Tether(held, TetherSlack(shape.Elasticity), false);
 		slot->Ball.Size = Vector3(1, 0, 0);
 		slot->Step = SettingsFor(solver, self);

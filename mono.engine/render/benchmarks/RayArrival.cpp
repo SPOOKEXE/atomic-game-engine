@@ -57,7 +57,7 @@ BENCH("Ray scene · 131,072 things arrive", 1) {
 	view.World = 99;
 	view.WorldName = core::Name("arrival");
 	view.CameraFrame.Position = {0.0f, 60.0f, 0.0f};
-	render::RayScene &scene = render::RaySceneFor(state, view, true);
+	render::RayScene &scene = render::RaySceneFor(state, view, render::RayUse::Light);
 	const auto sync = [&] {
 		view.Instances = rows;
 		scene.Thin({}, 0, {0.0f, 60.0f, 0.0f}, 590.0f);
