@@ -245,12 +245,19 @@ namespace engine::render {
 		float Coarseness = 1.0f;
 		// Whether another `Sync` would get further.
 		bool Working() const {
-			return Lost ? false
-						: Behind || Regrading || PosesWaiting > 0 || AwaitsMeans || Ground.Working() ||
-							  !Progress.Complete();
+			return !Lost && (AwaitsMeans || Placing());
+		}
+		// The same but for the colours of surface shaders, which only a drawn frame brings.
+		bool Placing() const {
+			return !Lost &&
+				   (Behind || Regrading || PosesWaiting > 0 || Ground.Working() || !Progress.Complete());
 		}
 		bool Complete() const {
 			return !Working() && MissingRows == 0;
+		}
+		// Whether rays meet everything where it is, whatever colour it has.
+		bool Placed() const {
+			return !Placing() && MissingRows == 0;
 		}
 
 		RayLayers Colours{SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB};

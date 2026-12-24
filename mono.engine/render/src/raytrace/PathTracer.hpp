@@ -40,7 +40,7 @@ namespace engine::render {
 
 	// How the reference path tracer samples a view.
 	struct ReferenceSettings {
-		// Paths per pixel added each frame.
+		// Paths per pixel added each frame, where the time allows them.
 		uint32_t SamplesPerFrame = 1;
 		// Surfaces a path may scatter at. Zero shows emission and the sky alone.
 		uint32_t Bounces = 8;
@@ -49,6 +49,11 @@ namespace engine::render {
 		float NoiseTarget = 0.02f;
 		// Paths per pixel at which it is done whatever its noise.
 		uint32_t SampleTarget = 4096;
+		// Milliseconds of the device's time one submission should trace for, so that a heavy
+		// scene never holds it: a frame then adds part of a sample. At most 15. The picture
+		// after so many whole samples is the same either way. `MONO_FRAME_RATE=0`, for runs
+		// that measure time, lifts this and the brake.
+		float MostMilliseconds = 4.0f;
 
 		bool operator==(const ReferenceSettings &) const = default;
 	};
@@ -63,6 +68,9 @@ namespace engine::render {
 		Accumulating = 3,
 		// The noise or the sample target is met, and no more paths are traced.
 		Converged = 4,
+		// The smallest piece of the picture held the device for longer than 15 ms, so it is
+		// given up for good. The log names the scene and the time.
+		Stopped = 5,
 	};
 
 	// How far one reference picture has come.
@@ -70,10 +78,15 @@ namespace engine::render {
 		ReferencePhase Phase = ReferencePhase::Idle;
 		// Paths per pixel in the picture.
 		uint32_t Samples = 0;
+		// Tiles of 8 by 8 pixels that already have one more.
+		uint32_t Tiles = 0;
 		// Mean over the pixels of the standard error against the brightness, as last
 		// measured: after 16 samples and each doubling. One until then.
 		float Noise = 1.0f;
 		uint32_t NoiseSamples = 0;
+		// The device's time for a whole sample, and for the longest piece of one since the
+		// picture was first asked for. Zero until measured.
+		float SampleMilliseconds = 0.0f, LongestMilliseconds = 0.0f;
 		// Times the picture has started again.
 		uint64_t Restarts = 0;
 	};
@@ -86,7 +99,7 @@ namespace engine::render {
 		Renderer &renderer, const View &view, uint32_t samples, std::vector<float> &rgba, uint32_t bounces = 3
 	);
 	// The same with a seed of the caller's. `SamplesPerFrame` and the targets do
-	// not apply.
+	// not apply; `MostMilliseconds` holds for each submission, with a rest after it.
 	bool TraceReference(
 		Renderer &renderer,
 		const View &view,

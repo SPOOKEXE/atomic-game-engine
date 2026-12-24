@@ -172,7 +172,7 @@ namespace engine::render {
 			ReleaseBatch(state.Device, batch);
 			return {};
 		}
-		batch.Complete = scene.Complete();
+		batch.Complete = scene.Placed();
 		batch.Rows = scene.Identities();
 		batch.Ticket = ++held.LastTicket;
 		held.Batches.push_back(std::move(batch));
@@ -238,7 +238,7 @@ namespace engine::render {
 		RayScene &scene = Prepare(state, view, options);
 		scene.ReadCutouts(state);
 		const auto rows = scene.Identities();
-		batch.Complete = scene.Complete();
+		batch.Complete = scene.Placed();
 		batch.Results.resize(rays.size());
 		for (size_t index = 0; index < rays.size(); ++index) {
 			const GeometryHit hit = scene.Geometry.Closest(rays[index], MaskOf(options));

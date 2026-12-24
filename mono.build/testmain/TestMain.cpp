@@ -164,6 +164,19 @@ namespace {
 		}
 	};
 
+	// Lets renderers without a window draw at most 240 frames a second, here and in every
+	// program a test starts, so a suite does not take the device from the person at the
+	// machine. `FramePace.hpp` reads it. Set `MONO_FRAME_RATE=0` for a run that measures
+	// time. A build machine has nobody at it.
+	void PaceFrames() {
+		if (std::getenv("MONO_FRAME_RATE") != nullptr || std::getenv("CI") != nullptr) return;
+#ifdef _WIN32
+		(void)_putenv_s("MONO_FRAME_RATE", "240");
+#else
+		(void)setenv("MONO_FRAME_RATE", "240", 1);
+#endif
+	}
+
 	// A temporary directory of this process's own, for as long as it runs.
 	//
 	// Tests name their files under `temp_directory_path`, and two copies of one
@@ -240,6 +253,7 @@ int main(int argc, char **argv) {
 		return 0;
 	}
 
+	PaceFrames();
 	const PrivateTemporaryDirectory temporary;
 	return Catch::Session().run(argc, argv);
 }
