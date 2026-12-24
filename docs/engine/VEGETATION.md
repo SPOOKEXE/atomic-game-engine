@@ -231,6 +231,8 @@ kept to 56 metres from a viewer.
   coarser levels take over.
 - `FarDistance` holds about 10,000 trees for each square kilometre of closed wood, 32
   bytes each on the graphics device and twice that in memory.
+  On the `Island` demo's valley, with trees to 4 km at 2560x1440 on an RTX 4090, the
+  `foliage` pass takes about 3 ms, where without them it takes under 0.1 ms.
 - `CrownShade` darkens crowns as their own leaves would and takes the light of the sky
   from what is under them, 0 to 1, and starts at 0. A change is told to the plants that
   stand and grows nothing again. See [Foliage](FOLIAGE.md).
