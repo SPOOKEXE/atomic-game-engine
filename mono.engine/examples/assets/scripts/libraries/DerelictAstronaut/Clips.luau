@@ -895,7 +895,7 @@ all.FitChip = {
 	Act = function(time: number, at: (string) -> CFrame): Shown
 		local slot = at("Slot")
 		local bow = Motion.Number(time, { { At = 0, To = 0.55 }, { At = 0.4, To = 1, Over = 1.5 }, { At = 4.4, To = 0.25, Over = 1.7 } })
-		local trunk = Trunk(time, CFrame.new(0, TALL - 0.015 * bow, 0.02) * CFrame.Angles(rad(-5) * bow, 0, 0), v(-0.2 * bow - 0.03, 0.02, 0), 0.7)
+		local trunk = Trunk(time, CFrame.new(0, TALL - 0.015 * bow, 0.08) * CFrame.Angles(rad(-5) * bow, 0, 0), v(-0.2 * bow - 0.03, 0.02, 0), 0.7)
 		-- Finger and thumb have the long edges, so the hand can only lean about the line between them:
 		-- it comes from above and the right.
 		local between = slot * CFrame.Angles(0, 0, math.pi) * CFrame.Angles(0, 0, rad(-32))
@@ -911,7 +911,9 @@ all.FitChip = {
 			{ At = CHIP_FREE + 0.12, To = into + v(0.03, 0.07, 0.02), Over = 0.7 },
 			{ At = 4.6, To = trunk.Chest * Hand(v(0.32, -0.16, -0.2), v(-0.35, -0.25, -1), v(0.5, 0.85, -0.1)), Over = 1.4, Bow = v(0.03, 0.05, 0) },
 		}) + fine - v(0, 0.003 * pressing, 0)
-		local steady = OnPalm(at("Steady"))
+		-- Turned on its palm towards the other hand, so that the wrist runs on from the forearm and the
+		-- unit on it is on top.
+		local steady = OnPalm(at("Steady") * CFrame.Angles(0, rad(-35), 0))
 		local left = Motion.Frame(time, {
 			{ At = 0, To = steady },
 			{ At = 4.0, To = trunk.Chest * Hand(v(-0.22, -0.21, -0.36), v(0.2, -0.35, -1), v(-0.45, 0.9, -0.2)), Over = 1.6, Bow = v(-0.03, 0.03, 0) },
@@ -929,7 +931,7 @@ all.FitChip = {
 			Body = Compose(
 				trunk,
 				look + HeadLife(time),
-				ArmOf(left, "Left", Fingers(time, { { At = 0, To = Rig.Between(PRESS, LOOSE, 0.1) }, { At = 4.0, To = LOOSE, Over = 0.9 } }), v(-0.95, -0.7, 0.35)),
+				ArmOf(left, "Left", Fingers(time, { { At = 0, To = Rig.Between(PRESS, LOOSE, 0.1) }, { At = 4.0, To = LOOSE, Over = 0.9 } }), v(-0.9, -0.4, -0.45)),
 				ArmOf(right, "Right", Fingers(time, { { At = 0, To = CHIP }, { At = CHIP_FREE, To = Rig.Between(CHIP, OPEN, 0.5), Over = 0.35 }, { At = 4.7, To = LOOSE, Over = 1 } }), v(0.95, -0.55, 0.35)),
 				leftLeg,
 				rightLeg
@@ -955,7 +957,13 @@ all.ReadWrist = {
 		local touch = Motion.Number(time, { { At = 0, To = 0 }, { At = TAP - 0.22, To = 1, Over = 0.24 }, { At = TAP + 0.12, To = 0, Over = 0.4 } })
 		-- The arm gives a little under the tap.
 		local left = ArmOf(
-			Motion.Frame(time, { { At = 0, To = low.Hand }, { At = 0.1, To = shown, Over = 1.35, Bow = v(-0.05, 0, -0.06) } }) + v(0, -0.004, 0.003) * touch,
+			Motion.Frame(time, {
+				{ At = 0, To = low.Hand },
+				-- By way of the back of the hand up: from the hip straight to the picture the hand would roll over
+				-- backwards, which no wrist can.
+				{ At = 0.1, To = trunk.Chest * Hand(v(-0.2, -0.08, -0.35), v(0.65, -0.45, -0.6), v(-0.1, 0.9, -0.4)), Over = 0.8 },
+				{ At = 0.4, To = shown, Over = 1.1 },
+			}) + v(0, -0.004, 0.003) * touch,
 			"Left",
 			Alive(Fingers(time, { { At = 0, To = LOOSE }, { At = 0.5, To = Rig.Between(LOOSE, OPEN, 0.3), Over = 1 } }), time, 57, 0.04),
 			trunk.Chest:VectorToWorldSpace(v(-1, -0.28 + 0.65 * up, -0.1 * up))

@@ -270,9 +270,13 @@ function Rig.Solve(body: Body, into: Solved): Solved
 		into.Missed = math.max(into.Missed, (wrist - arm.Hand.Position).Magnitude)
 		local upperWay, lowerWay = (elbow - shoulder).Unit, (wrist - elbow).Unit
 		flex[side .. "Elbow"] = math.acos(math.clamp(upperWay:Dot(lowerWay), -1, 1))
-		-- The inside of an elbow is on the thumb's side.
+		-- The inside of an elbow is on the thumb's side. The outside is told by the plane the arm bends
+		-- in and not by the pole itself: a folded bone can swing past the pole, and there the sleeve
+		-- would turn over in one frame.
+		local axis = (wrist - shoulder).Unit
+		local plane = axis:Cross(Square(arm.Pole, axis, Vector3.zAxis))
 		local function Along(at: Vector3, way: Vector3): CFrame
-			local outer = Square(arm.Pole, way, -chest.LookVector) * sign
+			local outer = plane:Cross(way).Unit * sign
 			return CFrame.fromMatrix(at, outer, (-way):Cross(outer), -way)
 		end
 		local upper, fore = Along(shoulder, upperWay), Along(elbow, lowerWay)

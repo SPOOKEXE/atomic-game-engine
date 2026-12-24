@@ -58,7 +58,8 @@
 -- RailWalk      5 s   walks in magnet boots at 0.72 m/s, turned to what lies on the right; the right
 --                     hand runs along Rail (0.37, 0.06), a bar along the way at any point of it.
 -- FitChip      6.6 s  stands at a bench; Slot (0.03, 0.17, -0.47) is where the chip ends, in the head
---                     of a robot; left hand on Steady (-0.17, 0.13, -0.45), flat on the robot's side.
+--                     of a robot; left hand on Steady (-0.17, 0.13, -0.45), flat on the robot's side with
+--                     the fingers turned 35 degrees to the right of its -Z.
 --                     The chip is 36 mm wide between finger and thumb, in at 2.65 s, pressed and let
 --                     go at 4.0 s; hands are back at 5.9 s. Hold it as "Chip" from the start.
 -- ReadWrist     5 s   feet down; the left forearm comes up before the visor by 1.4 s with its glass
