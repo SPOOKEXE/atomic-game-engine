@@ -186,8 +186,13 @@ void main() {
 			solid = straight;
 		}
 		bool open = solid >= view.Row.Screen.z * 0.99;
-		float thickness = open ? DEEPEST : (solid - axial) / max(dot(view.Row.CameraDepth.xyz, -eye), 1e-4);
-		vec3 bed = WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, seen, solid);
+		// Tens of kilometres off the depth image is hundreds of metres coarse, and a bed can
+		// read as before the water over it.
+		float thickness =
+			open ? DEEPEST : max(solid - axial, 0.0) / max(dot(view.Row.CameraDepth.xyz, -eye), 1e-4);
+		vec2 middle = LensMiddle(view.Row.ViewProjection);
+		vec3 bed =
+			WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, middle, seen, solid);
 		float below = open ? DEEPEST : max(inWorld.y - bed.y, 0.0);
 		vec3 passed = exp(-body.Row.Absorption.rgb * (thickness + 0.5 * below));
 		float scattered = 1.0 - exp(-body.Row.Colour.a * thickness);
@@ -202,9 +207,10 @@ void main() {
 			ripples * ripples + WaterLostSlope(int(body.Row.Flow.w), inWater.x, grain));
 		colour += sunlight * SunGlitter(normal, eye, toSun, lit, roughness);
 
-		float shoreDepth = straight >= view.Row.Screen.z * 0.99
-							   ? DEEPEST
-							   : inWorld.y - WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, uv, straight).y;
+		float shoreDepth = DEEPEST;
+		if (straight < view.Row.Screen.z * 0.99)
+			shoreDepth = inWorld.y -
+				WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, middle, uv, straight).y;
 		vec4 foam =
 			WaterFoam(inWorld, inWater.x, inFlow, waveNormal, wave.Crowding, shoreDepth, sunlight, toSun);
 		colour = mix(colour, foam.rgb, foam.a);

@@ -19,7 +19,7 @@ lake.Parent = workspace
 
 | `Shape` | What it is |
 |---|---|
-| `Ocean` | Everywhere at the height of `Position`. `Size.Y` is its depth. |
+| `Ocean` | Everywhere at the height of `Position`. `Size.Y` is its depth. It has waves to 4 km from the eye and is flat from there to the horizon. |
 | `Rectangle`, `Ellipse` | `Size.X` by `Size.Z`, turned with the body about Y. |
 | `River` | A channel through its `WaterPoint` children, in child order. |
 | `Simulated` | A box of water that runs where the ground lets it. See below. |
