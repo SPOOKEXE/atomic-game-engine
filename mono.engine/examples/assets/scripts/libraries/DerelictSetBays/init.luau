@@ -111,7 +111,7 @@ local BAYS: Types.SetModule = {
 		-- of things, and a weak warm one from the catwalk opens the shadow under the module.
 		Kit.Lamp(parent, origin * CFrame.lookAt(v(0.05, 2.85, 0.7), v(0.75, 1.3, -1.5)), Color3.fromRGB(255, 206, 150), 12, 7, { Angle = 66, Shadows = true })
 		Kit.Lamp(parent, origin * CFrame.lookAt(v(-3.2, 2.4, -5.4), v(0.3, 1.1, -1.4)), Color3.fromRGB(135, 175, 240), 6, 9, { Angle = 50 })
-		Kit.Lamp(parent, origin * CFrame.new(-0.3, 0.5, -0.8), Color3.fromRGB(255, 190, 130), 0.42, 2.7)
+		Kit.Lamp(parent, origin * CFrame.new(-0.3, 0.5, -0.8), Color3.fromRGB(255, 190, 130), 0.85, 2.7)
 		places(origin)
 		hover(0)
 		sort(parent, origin)
