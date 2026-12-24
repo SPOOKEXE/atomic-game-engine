@@ -197,7 +197,7 @@ namespace engine::render {
 			CapturePipelineTried = true;
 			SDL_GPUShader *vertex = state.LoadShader("decal.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
 			SDL_GPUShader *fragment =
-				state.LoadShader("decal-capture.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 2, 1);
+				state.LoadShader("decal-capture.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 2, 2);
 			if (vertex != nullptr && fragment != nullptr) {
 				SDL_GPUColorTargetDescription target{};
 				target.format = colour;
@@ -639,7 +639,8 @@ namespace engine::render {
 			PackTargetFormats(picture.Colour.Format, SDL_GPU_TEXTUREFORMAT_INVALID)
 		);
 		SDL_BindGPUVertexStorageBuffers(paint, 0, &resources.CaptureRows.Buffer, 1);
-		SDL_BindGPUFragmentStorageBuffers(paint, 0, &resources.CaptureRows.Buffer, 1);
+		SDL_GPUBuffer *const read[]{resources.CaptureRows.Buffer, State->CrownRowsBound()};
+		SDL_BindGPUFragmentStorageBuffers(paint, 0, read, 2);
 
 		PictureLighting light = LightForwardPicture(picture, lighting);
 		light.Uniforms.Eye.w = mask != nullptr ? 1.0f : 0.0f;

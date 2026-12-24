@@ -19,6 +19,7 @@ layout(set = 2, binding = 2) uniform sampler2D shadowImage;
 #define WEATHER_SHADOW_SAMPLER_BINDING 3
 #define DECAL_MAPS_BINDING 4
 #define DECAL_ROWS_BINDING 9
+#define CROWN_ROWS_BINDING 10
 #include "decal-paint.glsl"
 #include "scene-depth.glsl"
 

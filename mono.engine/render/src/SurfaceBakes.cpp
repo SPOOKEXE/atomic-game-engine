@@ -41,6 +41,7 @@ namespace engine::render {
 		info.format = Binary.Format;
 		info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
 		info.num_samplers = SURFACE_FRAGMENT_SLOTS.Samplers;
+		info.num_storage_buffers = SURFACE_FRAGMENT_SLOTS.StorageBuffers;
 		info.num_uniform_buffers = SURFACE_FRAGMENT_SLOTS.Uniforms;
 		SDL_GPUShader *fragment =
 			Binary.Form == resources::ShaderForm::Msl ? nullptr : SDL_CreateGPUShader(Device, &info);
@@ -150,6 +151,7 @@ namespace engine::render {
 				// A baked wet layer reads no state: the `SurfaceWetness` slot is an array.
 				if (SDL_GPUTexture *array = EnsureFallbackArrayTexture()) samplers[13].texture = array;
 				SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), static_cast<Uint32>(samplers.size()));
+				SDL_BindGPUFragmentStorageBuffers(pass, 0, &NoCrowns, 1);
 
 				LightingUniforms uniforms{};
 				std::memcpy(uniforms.Parameters, bake.Parameters.data(), sizeof(uniforms.Parameters));

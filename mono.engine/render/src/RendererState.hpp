@@ -670,10 +670,10 @@ namespace engine::render {
 		}
 
 		static constexpr uint32_t SURFACE_FRAGMENT_SAMPLERS = 16;
-		// What a surface fragment is given: its images, then the lighting, the lights
-		// and the beams.
+		// What a surface fragment is given: its images, the crowns, then the lighting, the
+		// lights and the beams.
 		static constexpr ShaderSlots SURFACE_FRAGMENT_SLOTS{
-			.Samplers = SURFACE_FRAGMENT_SAMPLERS, .Uniforms = 3
+			.Samplers = SURFACE_FRAGMENT_SAMPLERS, .StorageBuffers = 1, .Uniforms = 3
 		};
 		// Owns every pipeline drawn into a graph's targets, and the twins that
 		// other target formats need.
@@ -1920,6 +1920,8 @@ namespace engine::render {
 		// The rain of the world being drawn, set by the `rain-exposure` node;
 		// `DrawSlots` hands its map and uniforms to every draw.
 		RainWorld *ActiveRain = nullptr;
+		// The crowns that shade the view being drawn, or null; see `CrownRowsBound`.
+		SDL_GPUBuffer *ActiveCrowns = nullptr;
 		// Each world's water and the pipelines that draw it, owned by
 		// `water/WaterGpu.hpp`.
 		std::shared_ptr<WaterResources> Water;
@@ -3875,6 +3877,12 @@ namespace engine::render {
 		// drew anyway. Owning a texture for the job costs four bytes of device
 		// memory and removes the case rather than making it rarer.
 		SDL_GPUTexture *FallbackTexture = nullptr;
+		// The rows of `crown-sky.glsl` for a view no crown shades.
+		SDL_GPUBuffer *NoCrowns = nullptr;
+		// What every shader that declares CROWN_ROWS_BINDING is given.
+		SDL_GPUBuffer *CrownRowsBound() const {
+			return ActiveCrowns != nullptr ? ActiveCrowns : NoCrowns;
+		}
 
 		// GPU texture arrays built from a `layers:` set, keyed by the set's name
 		// and owner, rebuilt when a layer's content changes.

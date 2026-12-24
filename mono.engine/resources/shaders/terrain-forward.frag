@@ -17,6 +17,8 @@ layout(location = 0) out vec4 outColour;
 #include "fog.glsl"
 
 layout(set = 2, binding = 0) uniform sampler2D sunMap;
+#define CROWN_ROWS_BINDING 3
+#include "crown-sky.glsl"
 
 layout(set = 3, binding = 2) uniform Light {
 	// Of places relative to the eye the ground was made for.
@@ -32,6 +34,8 @@ layout(set = 3, binding = 2) uniform Light {
 	vec4 Eye;
 	// xy: the fog, as `FogShare` reads it. z: one texel of the sun map.
 	vec4 Fog;
+	// The eye the ground was made for.
+	vec4 Origin;
 } light;
 
 float SunShare(vec3 normal, vec3 toLight) {
@@ -53,8 +57,9 @@ void main() {
 	vec3 normal = surface.Normal;
 	vec3 toLight = -normalize(light.Direction.xyz);
 	float lambert = max(dot(normal, toLight), 0.0);
+	float sky = max(normal.y, 0.0) * CrownSky(inPlace + light.Origin.xyz);
 	vec3 lit = surface.Colour *
-		((light.Ambient.rgb + light.OutdoorAmbient.rgb * max(normal.y, 0.0)) * surface.Openness +
+		((light.Ambient.rgb + light.OutdoorAmbient.rgb * sky) * surface.Openness +
 		 light.Direct.rgb * lambert * SunShare(normal, toLight));
 	float fog = FogShare(light.Fog.xy, distance(inPlace, light.Eye.xyz));
 	lit = mix(lit, light.FogColour.rgb, fog);

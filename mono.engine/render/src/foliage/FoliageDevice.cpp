@@ -116,10 +116,6 @@ namespace engine::render {
 			return info;
 		}
 
-		glm::vec3 FoliageVector(const core::Vector3 &v) {
-			return {v.X, v.Y, v.Z};
-		}
-
 		// The planes of a clip matrix, six of them, pointing in.
 		std::array<glm::vec4, 6> FoliagePlanes(const FoliageLook &look) {
 			const glm::mat4 rows = glm::transpose(look.ViewProjection);
@@ -167,15 +163,15 @@ namespace engine::render {
 			return {glm::length(glm::max(offset - half, glm::vec3(0.0f))), glm::length(offset + half)};
 		}
 
-		uint64_t FoliageFieldKey(uint64_t world, const core::Name &name, ecs::Entity source) {
-			return scene::MixSignature(scene::MixSignature(world, name.Id()), source.Id);
-		}
+	}
 
-		// The world whose plants a view shows.
-		std::pair<uint64_t, core::Name> FoliageWorldOf(const View &view) {
-			if (view.ParticleWorldName.IsValid()) return {view.ParticleWorld, view.ParticleWorldName};
-			return {view.World, view.WorldName};
-		}
+	std::pair<uint64_t, core::Name> FoliageWorldOf(const View &view) {
+		if (view.ParticleWorldName.IsValid()) return {view.ParticleWorld, view.ParticleWorldName};
+		return {view.World, view.WorldName};
+	}
+
+	uint64_t FoliageFieldKey(uint64_t world, const core::Name &name, ecs::Entity source) {
+		return scene::MixSignature(scene::MixSignature(world, name.Id()), source.Id);
 	}
 
 	// --- Plants on the device -------------------------------------------------
@@ -216,7 +212,7 @@ namespace engine::render {
 
 		// A picture has no G-buffer, so its plants are lit where they are drawn.
 		PictureVertex = state.LoadShader("foliage-forward.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
-		PictureFragment = state.LoadShader("foliage-forward.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 16, 3);
+		PictureFragment = state.LoadShader("foliage-forward.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 16, 3, 1);
 		if (PictureVertex != nullptr && PictureFragment != nullptr) {
 			SDL_GPUColorTargetDescription light{};
 			light.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
@@ -418,6 +414,7 @@ namespace engine::render {
 		FoliageCrown crown;
 		// A leaf with a front and a back is one leaf.
 		std::unordered_set<uint64_t> seen;
+		std::vector<uint32_t> once;
 		const auto stands = [&](uint32_t vertex) {
 			// Nought and minus nought are one place.
 			const glm::vec3 at = mesh.Positions[vertex] + 0.0f;
@@ -439,6 +436,7 @@ namespace engine::render {
 			if (!std::isfinite(piece)) continue;
 			const glm::dvec3 middle = glm::dvec3(a + b + c) / 3.0;
 			area += piece, sum += middle * piece, squares += middle * middle * piece;
+			once.push_back(uint32_t(triangle));
 		}
 		if (area <= 0.0) return crown;
 		sum /= area;
@@ -448,6 +446,7 @@ namespace engine::render {
 		crown.Half = glm::max(glm::vec3(glm::sqrt(5.0 * spread)), glm::vec3(0.02f));
 		const float room = 4.0f / 3.0f * glm::pi<float>() * crown.Half.x * crown.Half.y * crown.Half.z;
 		crown.Density = float(area) * FOLIAGE_LEAF_SHADE / room;
+		crown.Covers = FoliageCoversOf(mesh, once, solid, crown.Centre);
 		return crown;
 	}
 
@@ -1349,6 +1348,8 @@ namespace engine::render {
 		state.Graphics.Bind(pass, Picture, formats);
 		BindPlants(state, command, pass, Inner, eye, eye.ViewProjection, false);
 		SDL_PushGPUVertexUniformData(command, 1, &light.SunViewProjection, sizeof(light.SunViewProjection));
+		SDL_GPUBuffer *const crowns = state.CrownRowsBound();
+		SDL_BindGPUFragmentStorageBuffers(pass, 0, &crowns, 1);
 		std::array<SDL_GPUTextureSamplerBinding, 16> samplers = light.Samplers;
 		LightingUniforms lighting = *light.Lighting;
 		SDL_GPUTexture *bound = nullptr;
@@ -1387,6 +1388,7 @@ namespace engine::render {
 		release(Arena);
 		release(Square);
 		SquareSent = false;
+		ReleaseCrowns(device);
 		if (ImpostorBake != nullptr)
 			SDL_ReleaseGPUGraphicsPipeline(device, std::exchange(ImpostorBake, nullptr));
 		for (Tables *tables : {&Own, &Inner}) {

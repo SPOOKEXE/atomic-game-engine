@@ -797,7 +797,9 @@ namespace engine::scene {
 			{"Translucency", "How much light passes through a leaf from behind, 0 to 1."},
 			{"Roughness", "Surface roughness, 0 to 1."},
 			{"CrownShade",
-			 "How much the plant's leaves shade each other: 1 as leaves that lie every way, 0 not at all."},
+			 "How much light the plant's leaves stop, for each other and for what is under them: 1 as much "
+			 "as "
+			 "they do, 0 none."},
 			{"CastShadow", "Whether the plant casts sun shadows."},
 			{"Spacing", "Least distance between two plants the scatter brush places, in metres."},
 			{"MinimumScale", "Smallest random scale the scatter brush gives."},

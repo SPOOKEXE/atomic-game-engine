@@ -37,8 +37,9 @@ void main() {
 	float shadow = ShadowFactor(passed > 0.0 && dot(normal, toLight) < 0.0 ? -normal : normal, toLight);
 	shadow = min(shadow, 1.0 - inSurfacePosition.y);
 	vec3 direct = (diffuse * lambert + fresnel * specular + albedo * passed) * lighting.Direct.rgb;
-	vec3 ambient =
-		albedo * (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * max(normal.y, 0.0)) * inColour.a;
+	float sky = max(normal.y, 0.0) *
+		(through > 0.0 ? CrownSkyOnLeaf(inWorldPosition, inColour.a) : CrownSky(inWorldPosition));
+	vec3 ambient = albedo * (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * sky) * inColour.a;
 	vec3 lit = ambient + direct * shadow * WeatherShadowFactor(inWorldPosition) + diffuse * LocalLight(normal);
 	outColour = vec4(Encode(mix(lit, lighting.FogColour.rgb, FogFactor())), 1.0);
 }

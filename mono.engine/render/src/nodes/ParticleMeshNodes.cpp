@@ -99,7 +99,7 @@ namespace engine::render {
 			SDL_GPUShader *const shadowed =
 				state.LoadShader("particle-mesh-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
 			SDL_GPUShader *const pictured =
-				state.LoadShader("particle-mesh-picture.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3);
+				state.LoadShader("particle-mesh-picture.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3, 1);
 			if (!vertex || !surface || !shadowed || !pictured) {
 				ENGINE_WARN("mesh particles: their shaders did not load, so none is drawn");
 				return false;
@@ -373,6 +373,8 @@ namespace engine::render {
 		light.Push(Live.Command);
 		const std::array images{light.Shadow, light.Clouds};
 		SDL_BindGPUFragmentSamplers(pass, 1, images.data(), Uint32(images.size()));
+		SDL_GPUBuffer *const crowns = State->CrownRowsBound();
+		SDL_BindGPUFragmentStorageBuffers(pass, 0, &crowns, 1);
 		State->DrawMeshParticles(
 			Live.Command,
 			pass,
