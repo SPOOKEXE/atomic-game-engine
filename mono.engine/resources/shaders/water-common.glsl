@@ -25,7 +25,7 @@ struct WaterView {
 	// xy one pixel in UV, z the far depth, w the near depth.
 	vec4 Screen;
 	// x 1 with an environment image, y rain over 10 mm/h, z metres one pixel covers a
-	// metre from the eye, w unused.
+	// metre from the eye, w how far off all water counts as with parallel rays, or 0.
 	vec4 Images;
 	// xyz the way sunlight travels, w unused.
 	vec4 Sun;

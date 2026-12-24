@@ -262,13 +262,30 @@ namespace engine::render {
 	// @param bodies `field.Bodies` packed, in their order.
 	void JoinRivers(std::span<WaterDraw> bodies, const water::WaterField &field);
 
+	// Whether all rays of a view start in one place.
+	bool HasEye(const glm::mat4 &viewProjection);
+
+	// Where a surface `surface` metres high is seen from, for its grid and its reach.
+	//
+	// @param flat Whether the picture on screen has parallel rays. Its eye, and that of a
+	//             mirror in it, stands far off, so the answer is a place over the middle of
+	//             the picture, as high as a lens of 70 degrees shows the same from.
+	//             Otherwise it is `eye`.
+	core::Vector3
+	WaterEye(const glm::mat4 &viewProjection, const core::Vector3 &eye, float surface, bool flat);
+
 	// Lays a grid over the part of a surface an eye can see: even near the eye and
 	// stretched toward the far shore. Writes `Grid` and `Stretch`.
 	//
-	// @param eye World position of the eye.
+	// @param eye What `WaterEye` gives.
 	// @return The index into `WATER_GRID_SIDES` to draw.
 	size_t PlaceWaterGrid(WaterBodyRow &row, WaterKind kind, const core::Vector3 &eye);
 
 	// Whether any of `bounds` can be on screen.
-	bool WaterInView(const core::AABB &bounds, const glm::mat4 &viewProjection, const core::Vector3 &eye);
+	//
+	// @param eye  World position of the eye.
+	// @param flat As `WaterEye` takes it.
+	bool WaterInView(
+		const core::AABB &bounds, const glm::mat4 &viewProjection, const core::Vector3 &eye, bool flat
+	);
 }

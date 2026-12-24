@@ -79,6 +79,10 @@ and depth is right.
   during the last `PlaceholderFade` seconds of `GraceSeconds`. Until then a cell that
   is only kept is drawn alone. A cell that has to go early, because a budget is
   full, is replaced at once.
+- **The parts of a cell appear at once.** Only the proxy fades. Where the parts look
+  different from it, that is a step you can see. In the test wood, in a picture of 1280
+  by 720, the square of 16 by 16 pixels that changes most in one frame changes by 20
+  of 255. It is 23 when the proxy goes at once too, and 123 with no proxies.
 - **A cell's proxy and its block's.** Neither lies under the other, so each takes the
   pixels the other leaves, and the two shares make one whole.
 

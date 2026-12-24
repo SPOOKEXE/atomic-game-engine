@@ -29,6 +29,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -556,4 +557,77 @@ TEST_CASE("ground sixty kilometres off is ground, not sky", "[render][terrain][g
 	CHECK(fogged[2] > far[2] + 20.0);
 	CHECK(fogged[0] > far[0] * 0.4);
 	CHECK(fogged[0] < far[0] - 10.0);
+}
+
+TEST_CASE("a hill kilometres off casts its shadow on the ground", "[render][terrain][gpu]") {
+	GroundWorld world(640, 360);
+	world.Recipe().Generator = core::Name("Flat");
+	world.Recipe().Enabled = true;
+	world.Settings().Horizon = 8000.0f;
+	world.AddLayer("Ground", {.Colour = {0.6f, 0.6f, 0.6f}, .Index = 0});
+	world.Seen.Camera.FarPlane = 8000.0f;
+	world.Seen.Camera.FieldOfViewRadians = 0.25f;
+	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 1600.0f, 2600.0f}, {0.0f, 0.0f, 0.0f});
+	// The sun shines on every side of the tower this eye sees, so what is dark is shadow.
+	const auto dark = [&](const char *name) {
+		world.Settle();
+		return Count(world.Take(name), [](int r, int g, int b) { return r + g + b < 450; });
+	};
+	CHECK(dark("terrain-shadow-none.bmp") == 0);
+	REQUIRE(
+		scene::EditTerrain(
+			world.Store,
+			{.Shape = scene::TerrainBrushShape::Box, .Centre = {0.0, 60.0, 0.0}, .Extent = {110, 120, 110}}
+		)
+	);
+	const size_t shadow = dark("terrain-shadow-far.bmp");
+	INFO(shadow << " pixels in shadow");
+	CHECK(shadow > 2'000);
+	CHECK(shadow < 20'000);
+}
+
+// The stored depth of a slope six kilometres off is tens of metres coarse with a near plane of
+// 0.1 metres. The slope must not shade itself for that.
+TEST_CASE("sunlit slopes kilometres off have no specks of shadow", "[render][terrain][gpu]") {
+	GroundWorld world(640, 360);
+	world.Recipe().Generator = core::Name("terrain_picture.Rough");
+	world.Recipe().Enabled = true;
+	world.Recipe().VerticalExtent = 1200.0f;
+	world.Settings().Horizon = 8000.0f;
+	world.Settings().VoxelSize = 4.0f;
+	world.AddLayer("Ground", {.Colour = {0.6f, 0.6f, 0.6f}, .Index = 0});
+	world.Seen.Camera.FarPlane = 12'000.0f;
+	world.Seen.Camera.FieldOfViewRadians = 0.35f;
+	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 1500.0f, 0.0f}, {0.0f, 0.0f, -6000.0f});
+	// Low, so it grazes many slopes.
+	world.Seen.Lighting.Direction = core::Vector3{-0.7f, -0.4f, -0.3f}.Unit();
+	const auto picture = [&](float nearPlane, const char *name) {
+		world.Seen.Camera.NearPlane = nearPlane;
+		world.Settle();
+		return world.Take(name);
+	};
+	const auto light = [](const std::vector<uint8_t> &pixels, size_t at) {
+		return int(pixels[at]) + pixels[at + 1] + pixels[at + 2];
+	};
+	// With ten metres to the near plane the depth is fine enough all the way.
+	const std::vector<uint8_t> fine = picture(10.0f, "terrain-specks-fine.bmp");
+	for (const float nearPlane : {0.5f, 0.1f}) {
+		const std::vector<uint8_t> coarse =
+			picture(nearPlane, nearPlane < 0.3f ? "terrain-specks-01.bmp" : "terrain-specks-05.bmp");
+		size_t ground = 0, specks = 0, lost = 0;
+		for (size_t at = 0; at < fine.size(); at += 4) {
+			// The sky is black.
+			ground += light(fine, at) > 30;
+			specks += light(coarse, at) < light(fine, at) - 90;
+			lost += light(coarse, at) > light(fine, at) + 90;
+		}
+		std::ostringstream said;
+		said << "near plane " << nearPlane << ": " << ground << " of ground, " << specks << " specks, "
+			 << lost << " lost";
+		INFO(said.str());
+		if (std::getenv("TERRAIN_PICTURES") != nullptr) WARN(said.str());
+		CHECK(ground > 50'000);
+		CHECK(specks < ground / 3'000);
+		CHECK(lost < ground / 500);
+	}
 }

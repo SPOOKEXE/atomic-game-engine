@@ -8,6 +8,7 @@
 
 #include "../EnvironmentModes.hpp"
 #include "../RendererTestHooks.hpp"
+#include "../SecondSurfaceDepth.hpp"
 #include "../SsaoSettings.hpp"
 #include "capture/LocalShadowFaces.hpp"
 #include "capture/ViewRecording.hpp"
@@ -849,6 +850,10 @@ namespace engine::render {
 		Impl::PbrSlot &pbr = *Prepared.Pbr;
 		SDL_GPUSampler *const sampler = Live.Sampler;
 		WeatherShadowLightingUniforms weatherShadowLighting;
+		// w: the `quantum` of `DepthSlack` for the image the depth came from.
+		PbrUniforms uniforms = Prepared.Uniforms;
+		const auto stored = SecondSurfaceRule(Live.DepthFormat);
+		uniforms.Planes.w = stored ? stored->SourceQuantum : 0.0f;
 		const auto clearOcclusion = [this] {
 			const uint32_t resolved = scene::ResolveRenderFeatures(
 										  scene::ALL_RENDER_FEATURES,
@@ -1189,9 +1194,7 @@ namespace engine::render {
 				SDL_BindGPUFragmentSamplers(
 					pass, 0, spillBindings.data(), static_cast<uint32_t>(spillBindings.size())
 				);
-				SDL_PushGPUFragmentUniformData(
-					Live.Command, 0, &Prepared.Uniforms, sizeof(Prepared.Uniforms)
-				);
+				SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 				SDL_PushGPUFragmentUniformData(
 					Live.Command, 1, &Prepared.SceneLights, sizeof(Prepared.SceneLights)
 				);
@@ -1373,7 +1376,7 @@ namespace engine::render {
 				State->DeferredLightingRaysPipeline,
 				pbr.Lit,
 				bindings,
-				&Prepared.Uniforms,
+				&uniforms,
 				&Prepared.SceneLights,
 				SDL_FColor{State->FogColour.r, State->FogColour.g, State->FogColour.b, 1.0f},
 				&State->Beams
@@ -1386,7 +1389,7 @@ namespace engine::render {
 			State->DeferredLightingPipeline,
 			pbr.Lit,
 			spillBindings,
-			&Prepared.Uniforms,
+			&uniforms,
 			&Prepared.SceneLights,
 			SDL_FColor{State->FogColour.r, State->FogColour.g, State->FogColour.b, 1.0f},
 			&State->Beams
