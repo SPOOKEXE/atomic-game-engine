@@ -60,6 +60,13 @@ namespace loadtest {
 			return std::ranges::any_of(networks, [](const auto &network) { return network.Active(); });
 		}
 
+		// How long a body is walked on without being seen. Clear of the door on any
+		// network, and well short of the far edge of a plaza.
+		constexpr double UNSEEN_SECONDS = 1.5;
+
+		// This far below where it last stood, a body is not coming back.
+		constexpr float FALLEN_STUDS = 60.0f;
+
 		// The source keeps a crossed body only until its next publication.
 		constexpr double GHOST_SECONDS = 5.0;
 
@@ -85,6 +92,10 @@ namespace loadtest {
 
 	double SecondsThrough(double now, double heardAt, double shownAt) {
 		return now - std::min(heardAt, shownAt);
+	}
+
+	bool WalksOnUnseen(double secondsUnseen) {
+		return secondsUnseen < UNSEEN_SECONDS;
 	}
 
 	bool TimeToStop(double elapsedSeconds, double runSeconds) {
@@ -242,11 +253,12 @@ namespace loadtest {
 					moves.push_back(move.Direction);
 			return WalkedOn(Body()->Frame.Position, moves, stepSeconds);
 		}
-		void Submit(uint64_t number, const core::Vector3 &direction, double now) {
+		void Submit(uint64_t number, const core::Vector3 &direction, double stepSeconds, double now) {
 			if (Rig() == nullptr && LeftAt == 0.0) return;
 			game::MoveInput move;
 			move.Direction = direction;
 			move.PossessionRevision = scene::PossessionRevisionOf(World, Player);
+			move.StepSeconds = stepSeconds;
 			(void)Link->Submit(number, game::EncodeMoveInput(move), now);
 		}
 	};
@@ -357,6 +369,7 @@ namespace loadtest {
 		if (Next != nullptr) Next->Link->Poll(Next->World, nowSeconds);
 		if (Here->Link->Applied() != ShownTick && Here->Body() != nullptr) {
 			ShownTick = Here->Link->Applied();
+			if (ShownAt > 0.0) LongestUnseen = std::max(LongestUnseen, nowSeconds - ShownAt);
 			ShownAt = nowSeconds;
 		}
 
@@ -555,6 +568,8 @@ namespace loadtest {
 				);
 		}
 		Free.reset();
+		Stood.reset();
+		LongestUnseen = 0.0;
 		Aimed = false;
 		Leaving = Beyond;
 		// Not where it is first seen: on a slow link that can be nearer the next door.
@@ -601,9 +616,39 @@ namespace loadtest {
 		Beyond = route.StandInFrame.VectorToWorldSpace(route.MouthFrame.VectorToObjectSpace(Through));
 	}
 
+	// Whether the body dropped out of the world, which ends this client. It says where
+	// the ground ended, because a body that fell for minutes tells nobody.
+	bool Traveller::Fell(const core::Vector3 &at, double nowSeconds) {
+		// Only a new place says anything. The same one again is a silent link.
+		if (ShownAt != nowSeconds) return false;
+		if (!Stood || at.Y >= SeenHeight - 0.05f) {
+			Stood = at;
+			StoodAt = nowSeconds;
+		}
+		SeenHeight = at.Y;
+		if (at.Y > Stood->Y - FALLEN_STUDS) return false;
+		Fail(
+			"fell out of '" + Here->Name + "' at " + std::to_string(Stood->X) + ", " +
+			std::to_string(Stood->Y) + ", " + std::to_string(Stood->Z) + ", " +
+			std::to_string(StoodAt - LastProgress) + " s after it came, unseen for up to " +
+			std::to_string(LongestUnseen) + " s"
+		);
+		return true;
+	}
+
+	// Says which way to walk, or to stand still when the body has not been seen for too
+	// long. The source steers a crossed body with what it is still sent.
+	void Traveller::Go(const core::Vector3 &way, double nowSeconds) {
+		const bool gone = Offer && CrossedAt > 0.0;
+		const double unseen = SecondsThrough(nowSeconds, gone ? CrossedAt : nowSeconds, ShownAt);
+		Here->Submit(
+			++Moves, WalksOnUnseen(unseen) ? way : core::Vector3{}, 1.0 / Options.TickRate, nowSeconds
+		);
+	}
+
 	void Traveller::Walk(double nowSeconds) {
 		const auto *body = Here->Body();
-		if (body == nullptr && Offer) return Here->Submit(++Moves, Through, nowSeconds);
+		if (body == nullptr && Offer) return Go(Through, nowSeconds);
 		if (body == nullptr) return;
 		const core::Vector3 at = body->Frame.Position;
 
@@ -631,10 +676,12 @@ namespace loadtest {
 			// come out and stop again.
 			Result.Finished = false;
 			Heading = Through;
-			return Here->Submit(++Moves, Heading, nowSeconds);
+			// In a door it can be drawn at the far end, which is no fall.
+			Stood.reset();
+			return Go(Heading, nowSeconds);
 		}
-		// The source steers the crossed body with what it is still sent.
-		if (Offer) return Here->Submit(++Moves, Through, nowSeconds);
+		if (Fell(at, nowSeconds)) return;
+		if (Offer) return Go(Through, nowSeconds);
 		Free = at;
 		Heading = Leaving;
 
@@ -645,7 +692,7 @@ namespace loadtest {
 				HaltedDetours >= DETOURS_A_DOOR) {
 				// Said every tick, because the server walks it on with the last it heard.
 				Result.Finished = true;
-				return Here->Submit(++Moves, {}, nowSeconds);
+				return Go({}, nowSeconds);
 			}
 		} else {
 			// On through another door, not back through the one it came out of.
@@ -689,7 +736,7 @@ namespace loadtest {
 			const float back = Halted ? 0.0f : 0.3f + 0.4f * float(Detours / 2 % 4);
 			going = Level(core::Vector3{-Heading.Z, 0.0f, Heading.X} * side - Heading * back);
 		}
-		Here->Submit(++Moves, going, nowSeconds);
+		Go(going, nowSeconds);
 	}
 
 	TravelReport Traveller::Report() const {

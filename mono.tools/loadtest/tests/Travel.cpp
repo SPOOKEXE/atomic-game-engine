@@ -62,6 +62,27 @@ TEST_CASE("a body may be as far from its door as it can have walked since", "[lo
 	CHECK(FurthestFromDoor(SecondsThrough(10.0, 8.6, 5.0), true) < 100.0f);
 }
 
+TEST_CASE("a body nobody sees comes out of its door and stops on the far plaza", "[loadtest]") {
+	constexpr double STEP = 1.0 / 30.0;
+	// Walked at 16 studs a second for as long as it is told to. It went through at
+	// zero, the source's last tick with it came then, and the far side is first seen
+	// after `silence`. `heardAt` is when word came that it is through.
+	const auto walked = [&](double silence, double heardAt) {
+		double studs = 0.0;
+		for (double now = 0.0; now < silence; now += STEP)
+			if (loadtest::WalksOnUnseen(SecondsThrough(now, now < heardAt ? now : heardAt, 0.0)))
+				studs += 16.0 * STEP;
+		return studs;
+	};
+	// Seen soon, it does not stop on the way.
+	CHECK(walked(1.0, 0.5) > 15.0);
+	// The hub's far edge is 76 studs from a door, and one walked 98 in 6.57 s.
+	CHECK(walked(6.57, 0.7) > 16.0);
+	CHECK(walked(6.57, 0.7) < 40.0);
+	// Nor does it matter that word itself was held up as long.
+	CHECK(walked(6.57, 6.5) == walked(6.57, 0.7));
+}
+
 TEST_CASE("a client steers through a door however old the place it hears", "[loadtest]") {
 	// The door is walked to over a link of so many ticks each way that loses nothing.
 	constexpr double STEP = 1.0 / 30.0;
