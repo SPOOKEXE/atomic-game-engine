@@ -34,26 +34,25 @@ namespace engine::vegetation {
 			return path;
 		}
 
-		// One frond: a rib with leaflets on both sides, or a single strip when
-		// `pairs` is zero.
+		// One frond: a rib with leaflets on both sides. One-sided leaflets are the few of a
+		// far frond: a triangle each, whose broad feet are the rib. `foot` is how broad.
 		void Frond(
 			PlantBuilder &builder,
 			const std::vector<Vector3> &rib,
 			const Vector3 &side,
 			float width,
 			size_t pairs,
+			float foot,
 			const LeafTraits &traits,
 			float baseSway,
 			Stream random
 		) {
 			const size_t last = rib.size() - 1;
-			if (pairs == 0) {
-				builder.Blade(rib, side, width, traits, baseSway);
-				return;
+			if (!traits.OneSided) {
+				LeafTraits stalk = traits;
+				stalk.Colour = traits.Colour * 0.8f;
+				builder.Blade(rib, side, std::max(width * 0.035f, 0.003f), stalk, baseSway);
 			}
-			LeafTraits stalk = traits;
-			stalk.Colour = traits.Colour * 0.8f;
-			builder.Blade(rib, side, std::max(width * 0.035f, 0.003f), stalk, baseSway);
 			for (size_t pair = 0; pair < pairs; ++pair) {
 				const float t = 0.1f + 0.88f * (static_cast<float>(pair) + 0.5f) / static_cast<float>(pairs);
 				const float scaled = t * static_cast<float>(last);
@@ -74,6 +73,11 @@ namespace engine::vegetation {
 					leaflet.Occlusion = traits.Occlusion + (1.0f - traits.Occlusion) * t;
 					// Leaflets sweep toward the tip and hang below the rib.
 					const Vector3 out = (side * hand + along * (0.35f + 0.5f * t) - face * 0.28f).Unit();
+					if (traits.OneSided) {
+						const std::array<Vector3, 2> path{at, at + out * std::max(reach, width * 0.06f)};
+						builder.Blade(path, along * -hand, broad * foot, leaflet, leaflet.Sway);
+						continue;
+					}
 					builder.Leaf(
 						LeafShape::Ovate,
 						at,
@@ -281,13 +285,16 @@ namespace engine::vegetation {
 				builder.Tube(rings, SIDES[level], true);
 			}
 			if (full == 0) continue;
-			constexpr std::array<size_t, PLANT_LEVELS> PAIRS{16, 8, 0, 0};
+			constexpr std::array<size_t, PLANT_LEVELS> PAIRS{16, 8, 5, 3};
+			// Fewer and larger leaflets, broad enough that the plant covers as much.
+			constexpr std::array<float, PLANT_LEVELS> FEET{1.0f, 1.0f, 1.0f, 1.6f};
 			constexpr std::array<size_t, PLANT_LEVELS> STEPS{7, 4, 3, 2};
 			constexpr std::array<float, PLANT_LEVELS> SHARES{1.0f, 1.0f, 0.75f, 0.5f};
 			const auto count =
 				std::max<size_t>(static_cast<size_t>(static_cast<float>(full) * SHARES[level]), 1);
 			for (size_t index = 0; index < count; ++index) {
-				const size_t trianglesEach = (PAIRS[level] * 2 + STEPS[level]) * 4;
+				const bool few = level >= 2;
+				const size_t trianglesEach = few ? PAIRS[level] * 2 : (PAIRS[level] * 2 + STEPS[level]) * 4;
 				if (builder.Triangles() + trianglesEach > PLANT_TRIANGLES[level]) break;
 				Stream random = seeds.Fork(index + 100);
 				const float share = (static_cast<float>(index) + 0.5f) / static_cast<float>(count);
@@ -315,6 +322,7 @@ namespace engine::vegetation {
 				traits.Phase = random.Unit();
 				traits.Flutter = 0.6f;
 				traits.Outward = (UP * 0.8f + across * 0.5f).Unit();
+				traits.OneSided = few;
 				const Vector3 side{-across.Z, 0.0f, across.X};
 				Frond(
 					builder,
@@ -322,6 +330,7 @@ namespace engine::vegetation {
 					side,
 					length * recipe.LeafWidth,
 					PAIRS[level],
+					FEET[level],
 					traits,
 					palm ? 1.0f : 0.0f,
 					random.Fork(3)
