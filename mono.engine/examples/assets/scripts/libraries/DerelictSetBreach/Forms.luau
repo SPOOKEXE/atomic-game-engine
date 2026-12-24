@@ -206,6 +206,14 @@ function Forms.Web(batch: Batch, surface: string, place: Bent, long: number, wid
 		local normal = (place(u, w, side) - place(u, w, 0)).Unit
 		return Mesh.Vertex(bag, batch.Frame:PointToWorldSpace(at), batch.Frame:VectorToWorldSpace(normal), u, w, seed, edge, 0)
 	end
+	-- The spokes next to the corners of a cell end in them, or the plates would not meet there.
+	local corners: { [number]: Vector2 } = {}
+	for x = -1, 1, 2 do
+		for y = -1, 1, 2 do
+			local angle = math.atan2(y * wide, x * cell) % (math.pi * 2)
+			corners[math.round(angle / (math.pi * 2) * around - 0.5) % around] = Vector2.new(x * cell / 2, y * wide / 2)
+		end
+	end
 	for index = 0, cells - 1 do
 		local middle = (index + 0.5) * cell
 		local a, b = cell * share.X / 2, wide * share.Y / 2
@@ -220,8 +228,10 @@ function Forms.Web(batch: Batch, surface: string, place: Bent, long: number, wid
 				local x = math.sign(c) * (a - radius) + c * radius
 				local y = math.sign(s) * (b - radius) + s * radius
 				local reach = math.min(cell / 2 / math.max(math.abs(c), 1e-6), wide / 2 / math.max(math.abs(s), 1e-6))
-				table.insert(outer, put(middle + c * reach, wide / 2 + s * reach, side, 0.6))
-				table.insert(rim, put(middle + x, wide / 2 + y, side, 0.9))
+				local out = corners[step % around] or Vector2.new(c * reach, s * reach)
+				-- The paint has gone in a narrow band round the hole and nowhere else.
+				table.insert(outer, put(middle + out.X, wide / 2 + out.Y, side, 0))
+				table.insert(rim, put(middle + x, wide / 2 + y, side, 0.74))
 				local at = place(middle + x, wide / 2 + y, side * thick / 2)
 				local inwards = (place(middle, wide / 2, 0) - place(middle + x, wide / 2 + y, 0)).Unit
 				table.insert(wall, Mesh.Vertex(bag, batch.Frame:PointToWorldSpace(at), batch.Frame:VectorToWorldSpace(inwards), middle + x, y, seed, 1, 0.3))

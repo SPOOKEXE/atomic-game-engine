@@ -205,7 +205,7 @@ local function frames(batch: Batch, dressed: Batch)
 	while z > FAR + 0.5 do
 		index += 1
 		batch.Detail = if z > -5 then 0.75 elseif z > -11 then 0.5 else 0.3
-		dressed.Detail = if z > -7 then 1 else 0.5
+		dressed.Detail = if z > -4 then 1 else 0.4
 		if z > TEAR_END then
 			-- Broken a little past the skin. Every third one hangs far out over the planet.
 			local free = if index % 3 == 1 then upper(z) - random:NextNumber(34, 58) else upper(z) - random:NextNumber(4, 20)
@@ -529,11 +529,13 @@ local function overhead(batch: Batch, dressed: Batch)
 	end
 end
 
--- The end of the whole tunnel: a wall with a warm door in it, and cold tubes over it.
+-- The end of the whole tunnel: a dark wall with a door in it, dead tubes over it and a lamp
+-- on the floor to either side. It must stay darker than what is in front of it.
+local LOBBY_LAMPS = { -0.85, 2.6 }
 local function lobby(batch: Batch)
 	local back = FAR + 0.3
 	Kit.Piece(batch)
-	Shape.Box(batch, "White", at(AXIS.X, AXIS.Y, FAR), v(8, 8, 0.2), 0.02)
+	Shape.Box(batch, "Metal", at(AXIS.X, AXIS.Y, FAR), v(8, 8, 0.2), 0.02)
 	local door = at(0, 1.05, back)
 	Shape.Doorway(batch, door, 1.0, 2.05, { Surface = "Metal", Depth = 0.4 })
 	Kit.Piece(batch)
@@ -541,16 +543,19 @@ local function lobby(batch: Batch)
 	Shape.Panel(batch, "Black", door * at(0, 0.45, -0.09), 0.42, 0.28, { Rim = 0.04, RimSurface = "Metal", Screws = 0 })
 	Shape.Box(batch, "LampAmber", door * at(0, 1.24, 0.12), v(0.5, 0.07, 0.08), 0.02)
 	local wallPatch = Shape.FlatPatch(at(AXIS.X, AXIS.Y, FAR + 0.1), 7, 6)
-	Kit.Greeble.Cover(batch, Kit.Greeble.Part(wallPatch, 2.0, 1.4, 6.6, 4.9), { Scale = 1.1, Density = 0.4, Panels = { "White", "White", "Sage" }, LampChance = 0 })
+	Kit.Greeble.Cover(batch, Kit.Greeble.Part(wallPatch, 2.0, 1.4, 6.6, 4.9), { Scale = 1.1, Density = 0.4, Panels = { "Metal", "Sage", "Burnt" }, LampChance = 0 })
 	Mark.Text(batch, wallPatch, 1.3, 3.75, "LOCK 4", { Height = 0.2, Lift = 0.01 })
 	for index = 0, 2 do
-		Shape.Box(batch, "LampCold", at(1.6 + index * 1.4, 3.9, FAR + 0.7), v(0.9, 0.05, 0.12), 0.02)
+		Shape.Box(batch, "LampOff", at(1.6 + index * 1.4, 3.9, FAR + 0.7), v(0.9, 0.05, 0.12), 0.02)
+	end
+	for _, x in LOBBY_LAMPS do
+		footLamp(batch, at(x, 0, back + 0.25) * turned(0, -math.pi / 2, 0), true)
 	end
 	Shape.Box(batch, "DiamondPlate", at(AXIS.X, -0.03, FAR + 1.6), v(7.2, 0.05, 3.2), 0.01)
 end
 
 -- The bays whose foot lamp still burns, two thirds of them do not.
-local ALIVE: { [number]: boolean } = { [2] = true, [4] = true, [5] = true, [9] = true, [10] = true, [15] = true }
+local ALIVE: { [number]: boolean } = { [2] = true, [4] = true, [5] = true, [9] = true, [10] = true, [13] = true, [15] = true, [17] = true }
 
 export type Lamps = { Foot: { PointLight }, Far: { Light } }
 
@@ -595,14 +600,18 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	local jobs: { () -> () } = {}
 	local batches: { [string]: Batch } = { Shell = shell, Frames = ribs, Lining = lining, Deck = deck, Lobby = hall, Rags = rags }
 	for name, batch in batches do
+		-- Each light with shadows draws all that casts them. The lining lies flat before the shell,
+		-- which casts for both, and nothing stands behind the lobby.
+		local casts = name ~= "Lining" and name ~= "Lobby"
 		table.insert(jobs, function()
-			Forms.Put(batch, model, origin, { Name = name })
+			Forms.Put(batch, model, origin, { Name = name, Shadow = casts })
 		end)
 	end
 	Forms.Together(jobs)
 
 	-- Lights sit on small unseen parts of their own.
-	local function lamp(place: Vector3, colour: Color3, bright: number, range: number, shadows: boolean): PointLight
+	-- None casts shadows: a point light has six of them, and each draws the whole set again.
+	local function lamp(place: Vector3, colour: Color3, bright: number, range: number): PointLight
 		local holder = Instance.new("Part")
 		holder.Name = "LightHolder"
 		holder.Size = Vector3.one * 0.02
@@ -616,16 +625,17 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 		light.Color = colour
 		light.Brightness = bright
 		light.Range = range
-		light.Shadows = shadows
+		light.Shadows = false
 		light.Parent = holder
 		return light
 	end
-	for order, place in places do
-		table.insert(lamps.Foot, lamp(place, Color3.fromRGB(255, 172, 98), 3.2, 3.8, order <= 3))
+	for _, place in places do
+		table.insert(lamps.Foot, lamp(place, Color3.fromRGB(255, 172, 98), 3.2, 3.8))
 	end
-	table.insert(lamps.Far, lamp(v(2.6, 3.6, FAR + 1.6), Color3.fromRGB(196, 220, 255), 5, 8, false))
-	table.insert(lamps.Far, lamp(v(0, 2.1, FAR + 0.9), Color3.fromRGB(255, 176, 90), 3, 4, false))
-	local function spot(from: Vector3, to: Vector3, colour: Color3, angle: number, bright: number, range: number)
+	for _, x in LOBBY_LAMPS do
+		table.insert(lamps.Far, lamp(v(x, 0.3, FAR + 0.9), Color3.fromRGB(255, 166, 88), 2.2, 2.6))
+	end
+	local function spot(from: Vector3, to: Vector3, colour: Color3, angle: number, bright: number, range: number, shadows: boolean)
 		local mount = Instance.new("Part")
 		mount.Name = "LightHolder"
 		mount.Size = Vector3.one * 0.02
@@ -638,14 +648,14 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 		local light = Instance.new("SpotLight")
 		light.Face = Enum.NormalId.Front
 		light.Color, light.Angle, light.Brightness, light.Range = colour, angle, bright, range
-		light.Shadows = true
+		light.Shadows = shadows
 		light.Parent = mount
 		table.insert(lamps.Far, light)
 	end
 	-- A work light on the ribs behind the camera, for the crate and whoever moves it.
-	spot(v(-0.45, 3.55, 1.95), v(2.6, 1.1, -2), Color3.fromRGB(255, 214, 172), 48, 3, 9)
+	spot(v(-0.45, 3.55, 1.95), v(2.6, 1.1, -2), Color3.fromRGB(255, 214, 172), 48, 3, 9, false)
 	-- What the planet throws up through the tear: the blue edge on suit, crate and ribs.
-	spot(v(8.5, -0.6, -5.5), v(0.8, 1.6, -4.5), Color3.fromRGB(116, 164, 255), 74, 45, 16)
+	spot(v(8.5, -0.6, -5.5), v(0.8, 1.6, -4.5), Color3.fromRGB(116, 164, 255), 74, 45, 16, true)
 	return lamps
 end
 

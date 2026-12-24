@@ -84,7 +84,8 @@ function Drone.Build(parent: Instance, origin: CFrame, aims: { Vector3 }): Drone
 		light.Angle = if index == 1 then 104 else 46
 		light.Brightness = if index == 1 then 7 else 16
 		light.Range = if index == 1 then 6 else 15
-		light.Shadows = true
+		-- Only the one on the load: each shadow draws the whole set once more.
+		light.Shadows = index == 1
 		light.Parent = holder
 		drone.Parts[holder] = origin:ToObjectSpace(holder.CFrame)
 		table.insert(drone.Lights, light)
