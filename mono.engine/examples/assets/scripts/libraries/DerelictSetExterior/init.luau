@@ -70,11 +70,12 @@ local EYE = Ring.Frame(RINGS[2], 17.8, Ring.Radius, 6)
 local ANCHOR = EYE:PointToWorldSpace(v3(0, 1.05, 0))
 -- Shots 1 and 14: the astronaut hangs ten metres before the lens and drifts along with it, as at
 -- the station a figure would be a few pixels high. In 1 the back is to the lens and the face to the
--- torn ring, in 14 the figure stands dark on the bright edge of the planet and looks at the sun.
+-- torn ring, in 14 the figure looks at the sun with its boots on the bright edge of the planet: any
+-- lower and it is a dark spot among the lights of the towns.
 local WATCHING = CFrame.lookAt(v3(210, 24, 184), v3(82, -60, 2)).Rotation * CFrame.Angles(0, rad(-28), rad(10))
 local OUT, OUT_TO = C(201.1, 17.8, 179.4) * WATCHING, C(193.3, 17, 175.8) * WATCHING * CFrame.Angles(rad(-4), rad(8), rad(-3))
 local FACING_SUN = CFrame.lookAt(v3(14, -88, 345), v3(76, -43, 0)).Rotation * CFrame.Angles(0, rad(38), rad(-22))
-local DAWNED, DAWNED_TO = C(14.4, -87.8, 333.8) * FACING_SUN, C(25.9, -85.9, 341.2) * FACING_SUN * CFrame.Angles(rad(3), rad(-10), rad(5))
+local DAWNED, DAWNED_TO = C(14.59, -87.02, 333.93) * FACING_SUN, C(26.09, -85.12, 341.33) * FACING_SUN * CFrame.Angles(rad(3), rad(-10), rad(5))
 
 -- The safety lines: where each ends and how thick it is. One that ends beside the lens goes along
 -- with the astronaut. Every shot has a line of its own, as the next shot's is laid before the cut.
@@ -104,7 +105,7 @@ local earth: { PointLight | SpotLight } = {}
 -- The sun on the astronaut of shot 14. The sun stands on the world's horizon, where the engine has
 -- no light left, and the rim on the rings is painted by their own shaders.
 local rim: Light? = nil
-local RIM_AT = v3(-2.3, 1.1, -3.1)
+local RIM_AT = v3(-2.57, 1.16, -2.55)
 local home = CFrame.identity
 
 local function rings(parent: Instance, origin: CFrame)
@@ -372,7 +373,7 @@ local function build(parent: Instance, origin: CFrame)
 	fleet(parent, origin)
 	lamps(parent, origin)
 	earthlight(parent, origin)
-	rim = Kit.Lamp(parent, origin * C(DAWNED.Position + RIM_AT), Color3.fromRGB(255, 172, 92), 75, 7, { Name = "Rim" })
+	rim = Kit.Lamp(parent, origin * C(DAWNED.Position + RIM_AT), Color3.fromRGB(255, 172, 92), 130, 7, { Name = "Rim" })
 	rim.Enabled = false
 	task.wait()
 	local rig, stock = Gantry.Stock(), Tug.Stock()
