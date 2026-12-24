@@ -193,7 +193,7 @@ function Film.Run(scene: Instance)
 			continue
 		end
 		director:Cut(index, shown.Shot.Seconds / 2)
-		local traced = Looks.All[shown.Shot.Look].Profile ~= "Raster Upscaled"
+		local _, traced = Looks.ProfileOf(Looks.All[shown.Shot.Look])
 		for _ = 1, WARM_TICKS + (if traced then WARM_TICKS_FOR_RAYS else 0) do
 			task.wait()
 		end

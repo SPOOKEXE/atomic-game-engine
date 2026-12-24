@@ -216,7 +216,7 @@ function Looks.Set(name: string, space: Types.SpaceModule): Look
 	if look.Ambient ~= nil or look.OutdoorAmbient ~= nil then
 		Lighting.OutdoorAmbient = look.OutdoorAmbient or Color3.new()
 	end
-	Lighting.RenderingProfile = if look.Profile == TRACED then Looks.Traced else look.Profile
+	Lighting.RenderingProfile = Looks.ProfileOf(look)
 
 	local size = pictureScale()
 	bloom.Intensity, bloom.Threshold = look.Bloom.Intensity, look.Bloom.Threshold
@@ -241,6 +241,12 @@ function Looks.Set(name: string, space: Types.SpaceModule): Look
 	grade:SetMaterialParameter("shadows", look.Shadows)
 	grade:SetMaterialParameter("highlights", look.Highlights)
 	return look
+end
+
+-- The profile a look is drawn with, and whether its light is traced.
+function Looks.ProfileOf(look: Look): (string, boolean)
+	local profile = if look.Profile == TRACED then Looks.Traced else look.Profile
+	return profile, string.find(profile, "Traced") ~= nil
 end
 
 -- Moves the sharp distance, for a look that has one.
