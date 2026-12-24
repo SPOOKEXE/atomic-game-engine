@@ -231,15 +231,12 @@ local function cabin(batch: Batch)
 		-- A bed roll under the window, held by two straps, and a pad on the shelf.
 		Kit.Piece(batch)
 		local roll = C(side * 1.06, 0.06, -0.3) * CFrame.Angles(rad(90), 0, 0)
-		S.Cylinder(batch, "Cloth", roll, 0.082, 0.56, { Sides = 16, Bevel = 0.03 })
+		S.Cylinder(batch, "Cloth", roll, 0.081, 0.56, { Sides = 14, Bevel = 0.03 })
 		for _, strap in { -0.17, 0.17 } do
-			S.Cylinder(batch, "Orange", roll * C(0, strap, 0), 0.085, 0.032, { Sides = 16, Bevel = 0.002 })
+			S.Cylinder(batch, "Orange", roll * C(0, strap, 0), 0.085, 0.032, { Sides = 14 })
 			S.Box(batch, "Aluminium", roll * C(-side * 0.086, strap, 0), v3(0.008, 0.042, 0.04), 0.002)
 		end
 		S.Box(batch, "Cloth", C(side * 0.62, -0.012, 0.33), v3(0.25, 0.05, 0.4), 0.02)
-		-- A warning on the thick sill, where it is seen from both seats of the lens.
-		local plate = face(v3(side * 0.985, 0.235, -0.62), v3(-side, 0.12, 0.35), Vector3.yAxis, 0.22, 0.06)
-		M.Label(batch, plate, 0.11, 0.03, if side < 0 then "SEAL VISOR" else "VENT FIRST", { Height = 0.018, Plate = "Red", Ink = "InkWhite" })
 		-- The armrest shelf beside the seat.
 		Kit.Piece(batch)
 		S.Box(batch, "Metal", C(side * 0.62, -0.08, 0.1), v3(0.3, 0.1, 0.9), 0.02)
@@ -306,8 +303,9 @@ local function cabin(batch: Batch)
 		-- Between it and the console a junction box shows, and all that is plugged into it.
 		Kit.Piece(batch)
 		S.Box(batch, "Metal", C(side * 0.69, 0.2, -1.03), v3(0.3, 0.17, 0.06), 0.012)
+		M.Label(batch, S.FlatPatch(C(side * 0.735, 0.255, -0.999), 0.24, 0.05), 0.12, 0.025, if side < 0 then "SEAL VISOR" else "VENT FIRST", { Height = 0.02, Plate = "Red", Ink = "InkWhite" })
 		for plug = 0, 4 do
-			local from = v3(side * (0.585 + plug * 0.052), 0.17 + plug % 2 * 0.055, -1)
+			local from = v3(side * (0.585 + plug * 0.052), 0.155 + plug % 2 * 0.045, -1)
 			S.Cylinder(batch, "Aluminium", C(from) * CFrame.Angles(rad(90), 0, 0), 0.017, 0.03, { Sides = 10 })
 			local low = v3(from.X + side * random:NextNumber(-0.06, 0.05), 0.11 - plug % 3 * 0.03, -0.9 + random:NextNumber(-0.02, 0.03))
 			S.Cable(batch, ({ "Rubber", "Orange", "Rubber", "Copper", "Red" })[plug + 1], { from, from + v3(0, 0, 0.05), low, v3(side * (0.47 + plug * 0.1), -0.1, -0.9) }, 0.0065 + plug % 3 * 0.002)
@@ -332,7 +330,7 @@ local function cabin(batch: Batch)
 	S.Cylinder(batch, "Red", C(0.02, -0.19, -0.8) * CFrame.Angles(0, 0, rad(90)), 0.042, 0.3, { Sides = 18, Bevel = 0.018 })
 	S.Cylinder(batch, "Aluminium", C(-0.15, -0.19, -0.8) * CFrame.Angles(0, 0, rad(90)), 0.016, 0.05, { Sides = 10 })
 	for _, x in { -0.06, 0.1 } do
-		S.Cylinder(batch, "Metal", C(x, -0.19, -0.8) * CFrame.Angles(0, 0, rad(90)), 0.046, 0.022, { Sides = 18, Bevel = 0.003 })
+		S.Cylinder(batch, "Metal", C(x, -0.19, -0.8) * CFrame.Angles(0, 0, rad(90)), 0.046, 0.022, { Sides = 18 })
 	end
 	S.Cable(batch, "Hose", { v3(-0.62, -0.12, -0.84), v3(-0.36, -0.27, -0.8), v3(-0.17, -0.2, -0.8) }, 0.014)
 	-- The nose behind it all, up to the sill.

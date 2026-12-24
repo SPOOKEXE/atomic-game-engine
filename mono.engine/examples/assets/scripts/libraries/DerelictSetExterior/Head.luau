@@ -437,7 +437,7 @@ local function port(batch: Batch)
 	for beam = 0, 5 do
 		local angle = (beam + 0.35) / 6 * math.pi * 2
 		local way = v3(math.cos(angle), math.sin(angle), 0)
-		S.Truss(batch, if beam % 3 == 1 then "Orange" else "Metal", PORT + way * (throat(-1) - 0.1) + v3(0, 0, -1), PORT + way * (throat(-Head.Deep) - 0.6) + v3(0, 0, -Head.Deep + 1), 0.8, { Radius = 0.07, Sides = 3, Bays = 13, Joints = false })
+		S.Truss(batch, if beam % 3 == 1 then "Orange" else "Metal", PORT + way * (throat(-1) - 0.1) + v3(0, 0, -1), PORT + way * (throat(-Head.Deep) - 0.6) + v3(0, 0, -Head.Deep + 1), 0.8, { Radius = 0.07, Sides = 3, Bays = 12, Joints = false })
 	end
 	for line = 0, 33 do
 		local angle = (line + random:NextNumber(-0.3, 0.3)) / 34 * math.pi * 2
