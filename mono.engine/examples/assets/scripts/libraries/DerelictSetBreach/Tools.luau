@@ -167,16 +167,16 @@ function Tools.Tray(batch: Batch, place: CFrame)
 		return place * at((column + 0.5) * wide / 3, 0.06, -(row + 0.5) * deep / 2)
 	end
 	-- Bearing balls.
-	for _ = 1, 14 do
+	for _ = 1, 9 do
 		local x, z = random:NextNumber(-0.22, 0.22), random:NextNumber(-0.22, 0.22)
-		Shape.Tank(batch, "Aluminium", cell(0, 0) * at(x, 0.06 + random:NextNumber(0, 0.06), z), 0.06, 0.084, 14)
+		Shape.Tank(batch, "Aluminium", cell(0, 0) * at(x, 0.06 + random:NextNumber(0, 0.06), z), 0.06, 0.084, 10)
 	end
 	-- Coils of copper.
 	for index = 0, 3 do
 		Kit.Piece(batch)
 		local coil = cell(1, 0) * at((index % 2 - 0.5) * 0.28, 0.08, (index // 2 - 0.5) * 0.28)
-		for wind = 0, 11 do
-			Shape.Box(batch, "Copper", coil * turned(0, wind / 12 * math.pi * 2, 0) * at(0.085, 0, 0), v(0.085, 0.11, 0.03), 0.01)
+		for wind = 0, 8 do
+			Shape.Box(batch, "Copper", coil * turned(0, wind / 9 * math.pi * 2, 0) * at(0.085, 0, 0), v(0.085, 0.11, 0.03), 0.01)
 		end
 	end
 	-- Fuses, screws, washers and rods.
@@ -192,7 +192,7 @@ function Tools.Tray(batch: Batch, place: CFrame)
 		Shape.Cylinder(batch, "Metal", lying * at(0, 0.13, 0), 0.05, 0.045, { Sides = 6 })
 	end
 	for index = 1, 9 do
-		Forms.Turned(batch, if index % 4 == 0 then "Red" else "Rubber", cell(1, 1) * at(random:NextNumber(-0.18, 0.18), 0.02 + index * 0.012, random:NextNumber(-0.18, 0.18)) * turned(random:NextNumber(-0.3, 0.3), 0, random:NextNumber(-0.3, 0.3)), { 0.05, 0, 0.1, 0, 0.1, 0.045, 0.05, 0.045, 0.05, 0 }, 0.012, 18)
+		Forms.Turned(batch, if index % 4 == 0 then "Red" else "Rubber", cell(1, 1) * at(random:NextNumber(-0.18, 0.18), 0.02 + index * 0.012, random:NextNumber(-0.18, 0.18)) * turned(random:NextNumber(-0.3, 0.3), 0, random:NextNumber(-0.3, 0.3)), { 0.05, 0, 0.1, 0, 0.1, 0.045, 0.05, 0.045, 0.05, 0 }, 0.012, 12)
 	end
 	for index = 0, 5 do
 		Shape.Box(batch, "Aluminium", cell(2, 1) * at(-0.2 + index * 0.08, 0.05, 0) * turned(0, random:NextNumber(-0.1, 0.1), 0), v(0.05, 0.05, 0.5), 0.01)

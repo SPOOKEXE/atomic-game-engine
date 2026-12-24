@@ -170,6 +170,76 @@ function Forms.Prism(batch: Batch, surface: string, at: CFrame, points: { Vector
 	end
 end
 
+-- A flat plate on a patch whose rim is dirty: soot sits in the joins and thins out over
+-- `rim` metres. 50 tris.
+function Forms.Sooty(batch: Batch, surface: string, patch: Patch, u0: number, v0: number, u1: number, v1: number, height: number, rim: number)
+	local bag = Mesh.Bag(batch, surface)
+	local cut = math.min(0.005, height * 0.6)
+	local first = bag.VertexCount
+	local function ladder(from: number, to: number): { number }
+		return { from, from + cut, from + rim, to - rim, to - cut, to }
+	end
+	local us, vs = ladder(u0, u1), ladder(v0, v1)
+	-- How near the rim each step is: at the foot of the plate, on its bevel, inside.
+	local SHELTER, WORN = { 1, 0.95, 0.05, 0.05, 0.95, 1 }, { 0, 0.62, 0, 0, 0.62, 0 }
+	for a, u in us do
+		for b, w in vs do
+			local low = a == 1 or a == 6 or b == 1 or b == 6
+			local place = batch.Frame * patch.At(u, w, if low then 0 else height)
+			local lean = v(if a == 1 then -1 elseif a == 6 then 1 else 0, if b == 1 then -1 elseif b == 6 then 1 else 0, if low then 0.3 else 1)
+			Mesh.Vertex(bag, place.Position, place:VectorToWorldSpace(lean.Unit), u, w, batch.Seed, math.max(WORN[a], WORN[b]), math.max(SHELTER[a], SHELTER[b]))
+		end
+	end
+	for a = 0, 4 do
+		for b = 0, 4 do
+			local at = first + a * 6 + b
+			Mesh.Quad(bag, at, at + 6, at + 7, at + 1)
+		end
+	end
+end
+
+-- The round head of a rivet, facing +Z of `at`. 6 tris.
+function Forms.Rivet(batch: Batch, surface: string, at: CFrame, radius: number)
+	local bag = Mesh.Bag(batch, surface)
+	local frame = batch.Frame * at
+	local top = Mesh.Vertex(bag, frame:PointToWorldSpace(v(0, 0, radius * 0.5)), frame.ZVector, 0, 0, batch.Seed, 0.5, 0)
+	for step = 0, 5 do
+		local angle = step / 6 * math.pi * 2
+		local out = v(math.cos(angle), math.sin(angle), 0)
+		Mesh.Vertex(bag, frame:PointToWorldSpace(out * radius), frame:VectorToWorldSpace((out + v(0, 0, 0.6)).Unit), out.X * radius, out.Y * radius, batch.Seed, 0, 0.7)
+	end
+	for step = 0, 5 do
+		Mesh.Triangle(bag, top, top + 1 + step, top + 1 + (step + 1) % 6)
+	end
+end
+
+-- A flake of paint gone from a pipe: a ragged patch a hair over it. `way` runs along the
+-- pipe, `out` is the side it is on. 60 tris.
+function Forms.Chip(batch: Batch, surface: string, middle: Vector3, way: Vector3, out: Vector3, radius: number, long: number, share: number)
+	local random = batch.Random
+	Kit.Piece(batch)
+	local side = way:Cross(out).Unit
+	local bag = Mesh.Bag(batch, surface)
+	local first = bag.VertexCount
+	local r = radius * 1.03
+	for column = 0, 5 do
+		local ends = if column == 0 or column == 5 then 0.35 else 1
+		local low, high = -share * ends * random:NextNumber(0.4, 1), share * ends * random:NextNumber(0.4, 1)
+		for row = 0, 3 do
+			local angle = low + (high - low) * row / 3
+			local normal = out * math.cos(angle) + side * math.sin(angle)
+			local along = (column / 5 - 0.5) * long + random:NextNumber(-0.06, 0.06) * long
+			Mesh.Vertex(bag, batch.Frame:PointToWorldSpace(middle + way * along + normal * r), batch.Frame:VectorToWorldSpace(normal), along, angle * r, batch.Seed, 0.4, 0)
+		end
+	end
+	for column = 0, 4 do
+		for row = 0, 2 do
+			local at = first + column * 4 + row
+			Mesh.Quad(bag, at, at + 4, at + 5, at + 1)
+		end
+	end
+end
+
 -- Where a point of a bent strip is: `u` along, `w` across, `h` off its face.
 export type Bent = (u: number, w: number, h: number) -> Vector3
 
