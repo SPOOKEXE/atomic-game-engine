@@ -44,9 +44,11 @@
 -- PushOff      3.3 s  adrift; left palm on Wall (-0.40, 0.12, 0.05), a flat place. Push from 0.6 s;
 --                     move the frame 3 to 5 m from there on.
 -- PullModule   6.7 s  feet down; right hand on Handle (0.10, 0.30, -0.56), a bar across whose +Z is
---                     the way out; left palm on Brace (-0.29, 0.47, -0.59), flat on the wall until
---                     3.65 s. The handle is `Astronaut.Pulled(seconds)` metres out: 0.02 at 1.9 s,
---                     0.13 by 3.3 s, 0.34 at 4.9 s.
+--                     the way out, in a fist from above; left palm on Brace (-0.29, 0.47, -0.59), flat on
+--                     the wall until 2.0 s. From 2.95 s on it holds the upper edge of the box's front,
+--                     0.235 to the left of the handle's middle and 0.17 over it, and stays there. The
+--                     handle is `Astronaut.Pulled(seconds)` metres out: 0.02 at 1.9 s, 0.13 by 3.3 s,
+--                     0.34 at 4.9 s.
 -- TorchWalk    6.7 s  walks at 0.54 m/s; the torch in the right hand lights Pod (1.5, 0.15, -2.4) from
 --                     0.7 to 3.8 s and then Door (0.1, 0.35, -7). Torch and light are the figure's own.
 -- GuideCrate    5 s   feet down; left hand on Rail (-0.36, 0.10, -0.20), a bar along; right palm on

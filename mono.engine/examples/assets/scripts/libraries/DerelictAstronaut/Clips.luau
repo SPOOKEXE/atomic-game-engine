@@ -106,6 +106,12 @@ local POINT: Rig.Fingers = { { 0.45, 0.6, 0.5, -0.5 }, { 0.12, 0.12, 0.08 }, { 1
 -- Flat on a thing at `Rig.PALM`, every pad on it.
 local PRESS = Rig.Pressed()
 local RAIL = Rig.Closed(0.022)
+-- Flat over an edge: the fingers a little arched, the thumb down before it.
+local EDGE: Rig.Fingers = { { 1.2, 0.35, 0.2, -0.32 } }
+for number = 2, 5 do
+	local flat_ = PRESS[number]
+	EDGE[number] = { flat_[1] - 0.15, flat_[2] + 0.06, flat_[3] - 0.08 }
+end
 local STICK = Rig.Closed(0.019)
 local CORD = Rig.Closed(0.012)
 local TORCH = Rig.Closed(0.02)
@@ -636,20 +642,28 @@ all.PullModule = {
 		local shake = Motion.Wander3(time, 71, 2.2) * 0.0022 * strain
 		local handle = at("Handle")
 		-- The way out of the wall is the handle's own +Z.
-		-- From below, so that the fingers come up round the far side and lie on top, where they are seen.
-		local grip = OnBar(handle * CFrame.new(0, 0, out) * CFrame.Angles(rad(34), 0, 0) * CFrame.Angles(0, 0, math.pi)) + shake
+		-- From above, with the knuckles up and the fingers round the far side: whoever looks over the
+		-- shoulder sees a closed fist on the bar.
+		local grip = OnBar(handle * CFrame.new(0, 0, out) * CFrame.Angles(rad(24), 0, 0)) + shake
 		local right = Motion.Frame(time, {
 			{ At = 0, To = Idle(time, trunk.Chest, "Right", 0.55).Hand },
 			{ At = 0.05, To = grip * CFrame.new(0, 0.03, 0.09), Over = 0.85, Bow = v(0.05, 0.02, 0.03) },
 			{ At = 0.7, To = grip, Over = 0.5 },
 		})
+		-- The left hand holds against the wall until the box has come loose. Then it takes the upper
+		-- edge of the front, which is 0.17 over the middle and 0.087 behind the handle, with the palm on
+		-- the edge and the fingers on the lid behind it, and both hands draw.
 		local brace = OnPalm(at("Brace"))
+		local edge = OnPalm(handle * CFrame.new(-0.235, 0.157, out - 0.055) * CFrame.Angles(0, rad(-8), 0) * CFrame.Angles(rad(-3), 0, 0)) + shake
 		local left = Motion.Frame(time, {
 			{ At = 0, To = Idle(time, trunk.Chest, "Left", 0.8).Hand },
 			{ At = 0.35, To = brace * CFrame.new(0, 0.035, 0.02), Over = 0.95, Bow = v(-0.04, 0.02, 0.03) },
 			{ At = 1.05, To = brace, Over = 0.4 },
-			{ At = 3.65, To = Idle(time, trunk.Chest, "Left", 0.7).Hand, Over = 1.7, Bow = v(-0.03, 0, 0.09) },
+			{ At = 2.0, To = edge, Over = 0.95, Bow = v(0, 0.08, 0.13) },
 		})
+		-- The elbow sinks as the box comes near. Out at the side, the folded arm would point along it and
+		-- the sleeve would turn over.
+		local elbow = Motion.Vector(time, { { At = 0, To = v(-1, -0.25, 0.6) }, { At = 2.1, To = v(-0.55, -1, 0.1), Over = 1.6 } })
 		local bay = handle.Position + v(-0.02, 0.06, 0.05)
 		local eyes = LookAt(trunk.Chest, bay)
 		local look = Motion.Vector(time, {
@@ -663,7 +677,7 @@ all.PullModule = {
 			Body = Compose(
 				trunk,
 				look + HeadLife(time),
-				ArmOf(left, "Left", Fingers(time, { { At = 0, To = LOOSE }, { At = 0.5, To = PRESS, Over = 0.7 }, { At = 3.7, To = LOOSE, Over = 0.8 } }), v(-1, -0.25, 0.6)),
+				ArmOf(left, "Left", Fingers(time, { { At = 0, To = LOOSE }, { At = 0.5, To = PRESS, Over = 0.7 }, { At = 2.05, To = LOOSE, Over = 0.4 }, { At = 2.4, To = EDGE, Over = 0.5 } }), elbow),
 				ArmOf(right, "Right", Fingers(time, { { At = 0, To = LOOSE }, { At = 0.15, To = OPEN, Over = 0.5 }, { At = 0.95, To = RAIL, Over = 0.4 } }), v(0.75, -1, 0.35)),
 				leftLeg,
 				rightLeg
