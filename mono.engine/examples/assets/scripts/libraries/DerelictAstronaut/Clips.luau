@@ -467,13 +467,22 @@ all.PushOff = {
 		local function Legs(late: number): number
 			return Motion.Number(time - late, { { At = 0, To = 0 }, { At = 0.7, To = 1, Over = 1.25 } })
 		end
-		local hips = CFrame.new(-0.07 * gather, -0.06 * gather, 0.05 * gather)
-			* CFrame.Angles(rad(-16) - rad(42) * go, rad(8) * gather - rad(5) * go, rad(9) * gather - rad(8) * go)
+		-- The body keeps off the wall while the arm is folded, or helmet and elbow would be in it.
+		local off = Motion.Number(time, { { At = 0, To = 0.06 }, { At = 1.7, To = 0, Over = 1.4 } })
+		local hips = CFrame.new(off - 0.07 * gather, -0.06 * gather, 0.05 * gather)
+			* CFrame.Angles(rad(-16) - rad(42) * go, rad(8) * gather - rad(5) * go, rad(4) * gather - rad(8) * go)
 		local trunk = Trunk(time, hips, v(-0.22 * gather + 0.16 * go, 0.22 * gather - 0.05 * go, 0.1 * gather), 1.2)
 		local wall = OnPalm(at("Wall"))
-		-- The left hand stays on the wall until the arm is long, then trails.
+		-- The left hand leaves the wall just before the arm is at its full length, which would jerk it.
+		-- Then it trails, close to the body past the lockers and the frame of the door, and opens out
+		-- again behind them.
+		local close = trunk.Chest * Hand(v(-0.335, -0.31, -0.02), v(-0.15, -1, -0.3), v(-0.85, 0.3, 0.5))
 		local trail = trunk.Chest * Hand(v(-0.42, -0.3, 0.0), v(-0.35, -1, -0.35), v(-0.85, 0.3, 0.5))
-		local left = Motion.Frame(time, { { At = 0, To = wall }, { At = 0.92, To = trail, Over = 1.2, Bow = v(-0.03, 0, 0) } })
+		local left = Motion.Frame(time, {
+			{ At = 0, To = wall },
+			{ At = 0.84, To = close, Over = 1.0, Bow = v(0.12, 0, 0) },
+			{ At = 1.85, To = trail, Over = 1.1 },
+		})
 		-- The right one leads, long and out to the side: straight ahead, the arm would hide the glove
 		-- from whoever looks after them.
 		local tucked = trunk.Chest * Hand(v(0.25, -0.1, -0.29), v(-0.3, 0.25, -1), v(0.7, 0.75, 0))
@@ -501,7 +510,7 @@ all.PushOff = {
 			Body = Compose(
 				trunk,
 				look + HeadLife(time),
-				ArmOf(left, "Left", Fingers(time, { { At = 0, To = PRESS }, { At = 0.95, To = LOOSE, Over = 0.8 } }), trunk.Chest:VectorToWorldSpace(v(-0.35, 0.1, 1))),
+				ArmOf(left, "Left", Fingers(time, { { At = 0, To = PRESS }, { At = 0.87, To = LOOSE, Over = 0.8 } }), trunk.Chest:VectorToWorldSpace(v(0.1, -0.5, 1))),
 				ArmOf(right, "Right", Alive(Fingers(time, { { At = 0, To = LOOSE }, { At = 0.6, To = OPEN, Over = 0.9 } }), time, 9, 0.05), trunk.Chest:VectorToWorldSpace(v(1, -0.6, 0.2))),
 				Leg(-1, 0),
 				Leg(1, 0.22)
