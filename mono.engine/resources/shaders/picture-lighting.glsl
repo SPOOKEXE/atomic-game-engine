@@ -70,7 +70,7 @@ vec3 PictureLight(
 	vec3 lit = mix(colour, base, metalness) *
 		(pass.Ambient.rgb + pass.OutdoorAmbient.rgb * max(normal.y, 0.0));
 	lit += (diffuse * cosine + fresnel * SunGloss(normal, view, toSun, halfway, roughness)) * pass.Direct.rgb *
-		DirectionalShadowVisibility(shadowImage, pass.LightViewProjection, pass.Shadow, world, ground, toSun) *
+		DirectionalShadowVisibility(shadowImage, pass.LightViewProjection, pass.Shadow, world, ground) *
 		WeatherShadowFactor(world);
 	for (int index = 0; index < MAX_LIGHTS; index++) {
 		if (index >= int(mediumLights.Count.x)) break;

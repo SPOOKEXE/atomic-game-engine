@@ -31,7 +31,7 @@ void main() {
         vec3 world = WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, pass.Lens.xy, inUv, depth);
         vec3 normal = normalize(packed.xyz * 2.0 - 1.0);
         float visibility = DirectionalShadowVisibility(shadowImage, pass.LightViewProjection,
-            pass.Shadow, world, normal, -normalize(pass.Direction.xyz));
+            pass.Shadow, world, normal);
         vec4 directional = texture(directionalImage, inUv);
         // Past the near sun cascade this pass has no far map, so it keeps the
         // visibility the lighting pass recorded there instead of reading lit.

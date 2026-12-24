@@ -704,8 +704,8 @@ namespace engine::render {
 		// face culled. Front-face culling is the classic trick: rendering back
 		// faces into the map moves the recorded depth to the far side of each
 		// object, which pushes self-shadowing acne behind the surface that would
-		// have shown it. It costs a little peter-panning on thin geometry, which
-		// the slope-scaled bias in the fragment shader is sized against.
+		// have shown it. Ground, plants and anything thinner than a texel still
+		// meet their own depth, which `sun-margin.glsl` clears.
 		SDL_GPUGraphicsPipelineCreateInfo shadow = opaque;
 		shadow.vertex_shader = shadowVertex;
 		shadow.fragment_shader = shadowFragment;

@@ -67,11 +67,10 @@ namespace engine::graph {
 
 	// The box a view's directional shadow map is fitted to.
 	//
-	// A whole-world fit gives a world 1200 studs across texels of 0.6 studs, and
-	// the shadow bias is a fixed fraction of the fitted depth range, so feet stop
-	// casting at all. A world whose bounding sphere is wider than twice `reach`
-	// therefore gets a cube centred on the eye instead, sized so the fitted map
-	// is exactly `reach` either side of it. The cube is never clipped to the
+	// A whole-world fit gives a world 1200 studs across texels of 0.6 studs, which
+	// is too coarse for feet to cast at all. A world whose bounding sphere is wider
+	// than twice `reach` therefore gets a cube centred on the eye instead, sized so
+	// the fitted map is exactly `reach` either side of it. The cube is never clipped to the
 	// world: a constant size keeps the map radius constant, and the texel snap in
 	// `FitDirectionalLight` then keeps the raster still while the eye moves.
 	// This is the near cascade: the renderer keeps the whole-world fit as a far
