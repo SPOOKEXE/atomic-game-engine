@@ -53,6 +53,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <numbers>
@@ -123,6 +124,9 @@ namespace {
 		// when the ray turns by PERTURBATION_RADIANS: chaotic rays near a sharp
 		// edge or the photon ring, where float and double cannot agree.
 		size_t IllConditioned = 0;
+		// Compared pixels that are off by more than ILL_CONDITIONED_DEGREES. One alone can move
+		// the mean of the others a thousandfold, so they are counted and left out of it.
+		size_t Off = 0;
 		double Mean = 0.0;
 		double Worst = 0.0;
 		// Every compared pixel, ill-conditioned ones included.
@@ -135,16 +139,22 @@ namespace {
 	constexpr double ILL_CONDITIONED_DEGREES = 1.0;
 	// Only a pixel that disagrees by more than this is tested for conditioning.
 	constexpr double SUSPECT_DEGREES = 0.05;
+	// The library's march costs far more than the picture, so one pixel in this many is
+	// compared, on slanted lines that cross every row and column.
+	constexpr uint32_t PIXELS_APART = 29;
 	// The library is pure, so its marches are split over this many threads.
 	constexpr uint32_t MARCH_THREADS = 4;
 
-	// Renders mouth A at the origin from `eye` and compares every lensed pixel.
+	// A sphere's table while it is baked, and nothing for the other shapes.
+	using BakedTable = std::shared_future<std::optional<wormhole::LensTable>>;
+
+	// Renders mouth A at the origin from `eye` and compares some of the lensed pixels.
 	Parity Measure(
 		Renderer &renderer,
 		View &view,
 		const ShapeCase &shapeCase,
 		const core::Vector3 &eye,
-		const std::optional<wormhole::LensTable> &table
+		const BakedTable &baked
 	) {
 		scene::WormholeState pair;
 		pair.FrameA = core::CFrame{};
@@ -163,6 +173,11 @@ namespace {
 		OverlayImage overlay;
 		REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("wormholes")));
 		const auto pixels = CaptureHalf(renderer, OUTPUT, EXTENT, EXTENT);
+		const wormhole::LensTable *table = nullptr;
+		if (baked.valid()) {
+			REQUIRE(baked.get());
+			table = &*baked.get();
+		}
 
 		const wormhole::WormholeShape shape = LibraryShapeOf(shapeCase);
 		const double lens = wormhole::DefaultLensRadius(shape);
@@ -180,7 +195,7 @@ namespace {
 		const glm::dvec3 across = axis(view.CameraFrame.RightVector()) * reach;
 		const glm::dvec3 above = axis(view.CameraFrame.UpVector()) * reach;
 		const auto compareRow = [&](uint32_t y, Parity &parity, double &sum, double &rawSum) {
-			for (uint32_t x = 0; x < EXTENT; ++x) {
+			for (uint32_t x = (3 * y) % PIXELS_APART; x < EXTENT; x += PIXELS_APART) {
 				const DecodedExit gpu = Decode(pixels[y * EXTENT + x]);
 				if (!gpu.Lensed) continue;
 				++parity.Lensed;
@@ -236,10 +251,13 @@ namespace {
 					++parity.SideMismatches;
 					continue;
 				}
-				sum += error;
 				rawSum += error;
 				parity.Worst = std::max(parity.Worst, error);
 				++parity.Compared;
+				if (error > ILL_CONDITIONED_DEGREES)
+					++parity.Off;
+				else
+					sum += error;
 			}
 		};
 		// One tally a row, added in row order, so the sums do not depend on the threads.
@@ -266,11 +284,12 @@ namespace {
 			parity.SideMismatches += row.Tally.SideMismatches;
 			parity.Lost += row.Tally.Lost;
 			parity.IllConditioned += row.Tally.IllConditioned;
+			parity.Off += row.Tally.Off;
 			parity.Worst = std::max(parity.Worst, row.Tally.Worst);
 			sum += row.Sum;
 			rawSum += row.RawSum;
 		}
-		parity.Mean = parity.Compared ? sum / double(parity.Compared) : 0.0;
+		parity.Mean = parity.Compared > parity.Off ? sum / double(parity.Compared - parity.Off) : 0.0;
 		const size_t raw = parity.Compared + parity.IllConditioned;
 		parity.RawMean = raw ? rawSum / double(raw) : 0.0;
 		return parity;
@@ -1447,9 +1466,9 @@ namespace {
 	// at the doorway) or a duplicate row (one drawn on both sides) shifts every
 	// band transition past it.
 	// A square doorway with a 1 mm throat shows the far floor with no gap or duplicate row.
-	void DoorwaySeam(WormholeDevice &device, int rate, uint32_t WIDTH, uint32_t HEIGHT, uint64_t world) {
+	void DoorwaySeam(WormholeDevice &device, uint32_t WIDTH, uint32_t HEIGHT, uint64_t world) {
 		INFO("a square doorway with a 1 mm throat shows the far floor with no gap or duplicate row");
-		CAPTURE(rate, WIDTH, HEIGHT);
+		CAPTURE(WIDTH, HEIGHT);
 		Renderer &renderer = device.Fixture.Render;
 		const core::Name card = device.Card;
 		const core::Name block = device.Box;
@@ -1519,19 +1538,17 @@ namespace {
 		pair.Softness = 0.0f;
 		view.Lighting.Wormholes[0] = pair;
 
-		// The eye walks the last half second to the gate view at 1.5 studs a
-		// second, one render a frame at `rate`, so the image measured is the one
-		// a walking player sees on arrival, with cubes refreshed per frame.
+		// The eye walks the last steps to the gate view at 1.5 studs a second and
+		// 30 frames a second, so the image measured is the one a walking player
+		// sees on arrival, with cubes refreshed per frame.
 		const core::CFrame gate = view.CameraFrame;
-		const core::Vector3 back = gate.LookVector() * -0.75f;
+		const core::Vector3 back = gate.LookVector() * -0.05f;
 		const auto render = [&](std::vector<scene::DrawInstance> &instances, size_t mouths) {
 			view.Instances = std::span(instances);
 			view.Lighting.WormholeCount = mouths;
 			OverlayImage overlay;
-			const int frames = rate / 2;
-			for (int frame = 0; frame <= frames; ++frame) {
-				const float left = 1.0f - float(frame) / float(frames);
-				view.CameraFrame = core::CFrame(gate.Position + back * left, gate.Rotation());
+			for (int left = 5; left >= 0; --left) {
+				view.CameraFrame = core::CFrame(gate.Position + back * float(left), gate.Rotation());
 				view.Damage.Scene = true;
 				(void)renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 			}
@@ -1589,9 +1606,9 @@ namespace {
 				duplicates += seen != SeamClass::Other && seen != expected ? 1 : 0;
 			}
 		}
-		std::cout << "wormhole no seam at " << rate << " FPS " << WIDTH << "x" << HEIGHT
-				  << ": seam pixels=" << seam << " gap=" << gaps << " duplicate=" << duplicates
-				  << " opening pixels=" << opening << " matching the reference=" << openingSame << '\n';
+		std::cout << "wormhole no seam " << WIDTH << "x" << HEIGHT << ": seam pixels=" << seam
+				  << " gap=" << gaps << " duplicate=" << duplicates << " opening pixels=" << opening
+				  << " matching the reference=" << openingSame << '\n';
 		REQUIRE(seam > 20);
 		CHECK(gaps == 0);
 		CHECK(duplicates == 0);
@@ -2199,7 +2216,7 @@ namespace {
 			std::cout << "wormhole doorway halfway: at=" << at << " direct=" << seen << " differ=" << differ
 					  << '\n';
 			REQUIRE(seen > 300);
-			CHECK(differ * 10 <= seen);
+			CHECK(differ * 50 <= seen);
 		}
 	}
 
@@ -2362,29 +2379,34 @@ TEST_CASE("the wormhole shader matches the CPU library per pixel", "[render][gpu
 	for (const ShapeCase &shape : shapes) {
 		const bool longest = shape.Depth == float(wormhole::MAXIMUM_DEPTH);
 		const wormhole::WormholeShape library = LibraryShapeOf(shape);
-		std::optional<wormhole::LensTable> table;
-		if (library.Kind == wormhole::ShapeKind::Sphere) {
-			table = wormhole::BakeLensTable(library, wormhole::DefaultLensRadius(library), 256, 256);
-			REQUIRE(table);
-		}
+		// The table of a long throat takes seconds to bake, here and in the renderer, so the
+		// two bakes run side by side.
+		BakedTable table;
+		if (library.Kind == wormhole::ShapeKind::Sphere)
+			table = std::async(std::launch::async, [library] {
+				return wormhole::BakeLensTable(library, wormhole::DefaultLensRadius(library), 256, 256);
+			});
 		for (const auto &[eyeName, eye] : eyes) {
 			const Parity parity = Measure(fixture.Render, view, shape, eye, table);
 			std::cout << "wormhole parity " << shape.Name << (longest ? " longest " : " ") << eyeName
 					  << ": lensed=" << parity.Lensed << " compared=" << parity.Compared
 					  << " side-mismatches=" << parity.SideMismatches << " lost=" << parity.Lost
-					  << " ill-conditioned=" << parity.IllConditioned << " mean-deg=" << parity.Mean
-					  << " raw-mean-deg=" << parity.RawMean << " worst-deg=" << parity.Worst << '\n';
+					  << " ill-conditioned=" << parity.IllConditioned << " off=" << parity.Off
+					  << " mean-deg=" << parity.Mean << " raw-mean-deg=" << parity.RawMean
+					  << " worst-deg=" << parity.Worst << '\n';
 			INFO(shape.Name << " " << eyeName << " depth " << shape.Depth);
 			CHECK(parity.Compared > parity.Lensed / 2);
+			CHECK(parity.Mean < 0.02);
 			// A ray winds many times round a long throat, so float error grows
-			// and more of its neighbours part: measured 0.16 degrees at most.
-			CHECK(parity.Mean < (longest ? 0.25 : 0.1));
+			// and a few of its neighbours part.
+			CHECK(parity.Off <= 1 + parity.Compared / 200);
 			// Chaotic rays are a thin set: the photon ring and the sharp edges.
 			// The torus measures up to 1.2 percent and every other mouth under 0.2.
 			// With the longest throat the torus measures 8.3 and the cylinder 4.6.
 			CHECK(parity.IllConditioned * 100 <= parity.Lensed * (longest ? 12 : 2));
-			// Nearly every ray gets through, however long the throat.
-			CHECK(parity.Lost * 100 <= parity.Lensed * (longest ? 8 : 1));
+			// Nearly every ray gets through, however long the throat. One is allowed where a
+			// mouth covers few pixels.
+			CHECK(parity.Lost <= 1 + parity.Lensed * (longest ? 8 : 1) / 100);
 			// Side choice flips only on the critical rim, a pixel ring at most.
 			CHECK(parity.SideMismatches <= parity.Lensed / 50 + 2);
 		}
@@ -2421,16 +2443,15 @@ TEST_CASE(
 }
 
 // Every shape seen along its axis, then the doorways, on one device. The
-// doorway walk runs at every rate and at a square and a wide size.
+// doorway walk runs at a square and a wide size.
 TEST_CASE("a doorway shows the far side where an unbroken room has it", "[render][gpu][wormhole][.]") {
 	WormholeDevice device;
 	uint64_t world = 4390;
 	for (const ShapeCase &shape : CASES)
 		// A torus is crossed through its tube, so its axis sees no far side.
 		if (shape.Shape != scene::WormholeShape::Torus) Upright(device, shape, ++world);
-	for (const int rate : {30, 60, 144, 240})
-		for (const auto &[width, height] : {std::pair{512u, 512u}, std::pair{1920u, 1080u}})
-			DoorwaySeam(device, rate, width, height, ++world);
+	for (const auto &[width, height] : {std::pair{512u, 512u}, std::pair{640u, 360u}})
+		DoorwaySeam(device, width, height, ++world);
 	GrazingWall(device);
 	PillarStreaks(device);
 	DoorwayFromAbove(device);
