@@ -66,7 +66,7 @@ void Used(vec2 m, float wide, vec4 piece, SurfaceInput i, inout SurfaceOutput s)
 	float rubbed = smoothstep(0.86, 1.0, piece.y) * smoothstep(0.56, 0.74, 0.55 * hand + 0.45 * Grain(m * 9.0 + 40.0, wide * 9.0)) * (0.35 + 0.65 * fine);
 	float reach = worn * (0.45 + 1.1 * broad);
 	float chip = smoothstep(1.0 - reach, 1.1 - reach, piece.y * (0.2 + 0.85 * fine));
-	float gone = clamp(max(rubbed * 0.8, chip * 0.4) + scratch + rivet * 0.3, 0.0, 1.0);
+	float gone = clamp(max(rubbed * 0.45, chip * 0.4) + scratch + rivet * 0.3, 0.0, 1.0);
 	// Dust lies on what looks up, dirt in the corners.
 	float dust = smoothstep(0.35, 0.95, i.Normal.y) * (0.25 + 0.75 * hand) * 0.5;
 	albedo = mix(albedo, vec3(0.095, 0.09, 0.082), dust);
@@ -198,7 +198,7 @@ function Machine.Port(at: Vector3, bounce: number)
 	local near = material("DerelictMachineNear")
 	near:SetMaterialParameter("worn", 0.21)
 	near:SetMaterialParameter("grain", 170)
-	near:SetMaterialParameter("bare", Vector3.new(0.36, 0.345, 0.32))
+	near:SetMaterialParameter("bare", Vector3.new(0.2, 0.193, 0.18))
 	near:SetMaterialParameter("near", 1)
 end
 

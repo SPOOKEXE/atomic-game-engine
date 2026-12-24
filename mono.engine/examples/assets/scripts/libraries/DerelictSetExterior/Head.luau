@@ -77,11 +77,13 @@ local function lettering(batch: Batch, ink: string, patch: Patch, u: number, v: 
 			local finish = b + way * weight * (if index == #stroke - 1 then 0.5 else 0.2)
 			local pieces = math.max(1, math.ceil((finish - start).Magnitude / 0.8))
 			for piece = 0, pieces - 1 do
-				-- A stencil has bridges, or its middles would fall out.
-				if gaps and pieces >= 6 and piece == pieces // 2 then
-					continue
+				local low, high = piece / pieces, (piece + 1) / pieces
+				-- A stencil has bridges, or its middles would fall out: a fifth of the stroke's width, and only
+				-- in upright and level strokes. One in each arm of a K leaves four loose bars.
+				if gaps and pieces >= 6 and piece == pieces // 2 and math.min(math.abs(way.X), math.abs(way.Y)) < 0.1 then
+					low += weight * 0.2 / (finish - start).Magnitude
 				end
-				local p, q = start:Lerp(finish, piece / pieces), start:Lerp(finish, (piece + 1) / pieces)
+				local p, q = start:Lerp(finish, low), start:Lerp(finish, high)
 				local first = bag.VertexCount
 				for _, point in { p - across, q - across, q + across, p + across } do
 					local place = batch.Frame * patch.At(u + point.X, v + point.Y, 0.02)
