@@ -15,7 +15,10 @@ export type Look = {
 	-- What is outside, and how far it is turned about the world's up in degrees.
 	Space: string,
 	Turn: number?,
-	-- The sun and the ambient light, for a set where those of space are wrong.
+	-- Towards the sun in the world, for a set whose windows want it elsewhere.
+	SunFrom: Vector3?,
+	-- The sun and the ambient light, for a set where those of space are wrong. The outdoor
+	-- one comes on top for what looks up, and is none where only `Ambient` is given.
 	Sun: number?,
 	Ambient: Color3?,
 	OutdoorAmbient: Color3?,
@@ -74,7 +77,9 @@ local LOOKS: { [string]: Look } = {
 	-- Sun through one window into dusty air, everything else pale and tired.
 	PassageSun = {
 		Profile = TRACED, Space = "Day", Turn = 0, Near = 0.05, Far = 14000, Hand = 0.22,
-		Ambient = Color3.fromRGB(26, 27, 26), OutdoorAmbient = Color3.fromRGB(26, 27, 26),
+		-- The windows are on the right, +X, and the beam falls on the floor and the lockers.
+		SunFrom = Vector3.new(0.915, 0.33, 0.232),
+		Ambient = Color3.fromRGB(26, 27, 26),
 		Exposure = 0.4, Contrast = 1.05, Saturation = 0.84,
 		Shadows = Vector3.new(0.97, 1.01, 1), Highlights = Vector3.new(1.05, 1.01, 0.92),
 		Vignette = 0.4, Grain = 0.4,
@@ -85,7 +90,7 @@ local LOOKS: { [string]: Look } = {
 	},
 	Machinery = {
 		Profile = TRACED, Space = "Night", Near = 0.05, Far = 400, Hand = 0.18,
-		Ambient = Color3.fromRGB(14, 17, 24), OutdoorAmbient = Color3.fromRGB(14, 17, 24),
+		Ambient = Color3.fromRGB(14, 17, 24),
 		Exposure = 0.4, Contrast = 1.08, Saturation = 1,
 		Shadows = Vector3.new(0.9, 0.98, 1.14), Highlights = Vector3.new(1.06, 1, 0.92),
 		Vignette = 0.35, Grain = 0.34,
@@ -96,7 +101,7 @@ local LOOKS: { [string]: Look } = {
 	-- Blue cold and one warm door.
 	Cryo = {
 		Profile = TRACED, Space = "Night", Near = 0.05, Far = 200, Hand = 0.2,
-		Ambient = Color3.fromRGB(8, 12, 19), OutdoorAmbient = Color3.fromRGB(8, 12, 19),
+		Ambient = Color3.fromRGB(8, 12, 19),
 		Exposure = 0.45, Contrast = 1.1, Saturation = 0.96,
 		Shadows = Vector3.new(0.84, 0.98, 1.2), Highlights = Vector3.new(1.05, 1, 0.94),
 		Vignette = 0.5, Grain = 0.42,
@@ -114,7 +119,7 @@ local LOOKS: { [string]: Look } = {
 	},
 	Workbench = {
 		Profile = TRACED, Space = "Day", Turn = 0, Sun = 0.4, Near = 0.04, Far = 14000, Hand = 0.12,
-		Ambient = Color3.fromRGB(20, 18, 15), OutdoorAmbient = Color3.fromRGB(20, 18, 15),
+		Ambient = Color3.fromRGB(20, 18, 15),
 		Exposure = 0.35, Contrast = 1.06, Saturation = 0.98,
 		Shadows = Vector3.new(0.98, 1, 1), Highlights = Vector3.new(1.08, 1.01, 0.88),
 		Vignette = 0.42, Grain = 0.32,
@@ -197,15 +202,15 @@ function Looks.Set(name: string, space: Types.SpaceModule): Look
 	local look = LOOKS[name]
 	assert(look ~= nil, `Derelict has no look "{name}"`)
 	assert(bloom ~= nil and lens ~= nil and rays ~= nil and fog ~= nil and grade ~= nil, "Looks.Build comes first")
-	space.Set(look.Space, { Turn = look.Turn })
+	space.Set(look.Space, { Turn = look.Turn, Sun = look.SunFrom })
 	if look.Sun ~= nil then
 		Lighting.Brightness = look.Sun
 	end
 	if look.Ambient ~= nil then
 		Lighting.Ambient = look.Ambient
 	end
-	if look.OutdoorAmbient ~= nil then
-		Lighting.OutdoorAmbient = look.OutdoorAmbient
+	if look.Ambient ~= nil or look.OutdoorAmbient ~= nil then
+		Lighting.OutdoorAmbient = look.OutdoorAmbient or Color3.new()
 	end
 	Lighting.RenderingProfile = look.Profile
 

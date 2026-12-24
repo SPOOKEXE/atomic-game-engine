@@ -457,10 +457,16 @@ local SPACE: Types.SpaceModule = {
 		ball.Parent = parent
 		planet = ball
 	end,
-	Set = function(look: string)
+	Set = function(look: string, options: { Turn: number?, Sun: Vector3? }?)
 		local wanted = SKIES[look] or SKIES.Day
 		Lighting.ClockTime = wanted.Clock
 		Lighting.GeographicLatitude = wanted.Latitude
+		local from = if options ~= nil then options.Sun else nil
+		if from ~= nil then
+			local sun = from.Unit
+			Lighting.ClockTime = 12 + math.deg(math.asin(math.clamp(sun.X, -1, 1))) / 15
+			Lighting.GeographicLatitude = math.deg(math.atan2(sun.Z, math.max(sun.Y, 1e-3)))
+		end
 		Lighting.Brightness = wanted.Sun
 		Lighting.Ambient = wanted.Ambient
 		Lighting.OutdoorAmbient = wanted.Ambient
