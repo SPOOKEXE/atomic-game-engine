@@ -465,31 +465,47 @@ TEST_CASE("geometry ray batches are refused, bounded, late and spent", "[render]
 	bad.Maximum = -1.0f;
 	refused({&bad, 1});
 
-	// Without `Whole` a call does a frame's worth of work, which a small world is.
+	// Without `Whole` a call does a frame's worth of work, which a small world is. Each batch is
+	// large, so that the device is still busy with them when one is dropped and another asked.
+	const std::vector<Ray> many(MAXIMUM_GEOMETRY_RAYS / 4, ray);
 	std::vector<GeometryRayTicket> tickets;
 	for (size_t index = 0; index < MAXIMUM_GEOMETRY_RAY_BATCHES; ++index) {
-		tickets.push_back(QueueGeometryRays(renderer, world.Now(), {&ray, 1}));
+		tickets.push_back(QueueGeometryRays(renderer, world.Now(), many));
 		CHECK(tickets.back().IsValid());
 	}
 	CHECK_FALSE(QueueGeometryRays(renderer, world.Now(), {&ray, 1}).IsValid());
 	GeometryRayBatch batch;
 	CHECK(CollectGeometryRays(renderer, {}, batch) == GeometryRayStatus::Unknown);
-	DropGeometryRays(renderer, tickets.back());
-	CHECK(CollectGeometryRays(renderer, tickets.back(), batch) == GeometryRayStatus::Unknown);
+	const auto named = [&](uint64_t source) {
+		return size_t(std::ranges::count(batch.Results, source, &GeometryRayResult::Source));
+	};
+	// The world moves on, and what is dropped does not make the next answer come before it is there.
+	for (uint64_t source = 40; source < 44; ++source) {
+		CAPTURE(source);
+		DropGeometryRays(renderer, tickets.back());
+		CHECK(CollectGeometryRays(renderer, tickets.back(), batch) == GeometryRayStatus::Unknown);
+		world.Rows[0].Source = source;
+		const GeometryRayTicket later = QueueGeometryRays(renderer, world.Now(), many);
+		REQUIRE(later.IsValid());
+		// Without a rest between two looks, which would hide an answer that came too soon.
+		GeometryRayStatus status = GeometryRayStatus::Pending;
+		for (const uint64_t from = SDL_GetTicks();
+			 status == GeometryRayStatus::Pending && SDL_GetTicks() < from + 10000;)
+			status = CollectGeometryRays(renderer, later, batch);
+		REQUIRE(status == GeometryRayStatus::Ready);
+		CHECK(batch.Complete);
+		CHECK(named(source) == many.size());
+		tickets.back() = QueueGeometryRays(renderer, world.Now(), many);
+	}
 	tickets.pop_back();
-
-	// The world moves on; a late answer names the row it was asked about.
-	world.Rows[0].Source = 40;
-	const GeometryRayTicket later = QueueGeometryRays(renderer, world.Now(), {&ray, 1});
-	CHECK(later.IsValid());
+	// A late answer names the row it was asked about.
 	for (const GeometryRayTicket ticket : tickets) {
 		batch = world.Wait(ticket);
-		REQUIRE(batch.Results.size() == 1);
-		CHECK(batch.Results[0].Source == 1);
+		REQUIRE(batch.Results.size() == many.size());
+		CHECK(named(1) == many.size());
 		CHECK(std::abs(batch.Results[0].Distance - 4.0f) < 1e-3f);
 		CHECK(CollectGeometryRays(renderer, ticket, batch) == GeometryRayStatus::Unknown);
 	}
-	CHECK(world.Wait(later).Results[0].Source == 40);
 	// A batch still waiting at shutdown is given back with the device.
 	CHECK(QueueGeometryRays(renderer, world.Now(), {&ray, 1}).IsValid());
 }
