@@ -105,9 +105,10 @@ What is off screen is not mirrored. Put the ends of a river inside the lake or s
 surface fades into the other's over the first four metres. Rain draws rings close to the eye and dulls the mirror further
 off.
 
-Three nodes of the default pipeline draw it. `water-simulate` and `water-surface` are the `engine.water` composite, which
-draws over the lit scene before fog and particles. `water-underwater` runs with the see-through things, for a camera
-below the surface. A pipeline file saved before v0.28 has none of them and draws no water until you add them. The `lit`,
+Every frame the engine ships draws it, but for the one-pass `forward` frame of a device without the deferred targets. Three
+nodes do. `water-simulate` and `water-surface` are the `engine.water` composite, which draws over the lit scene before fog
+and particles. `water-underwater` runs with the see-through things, for a camera below the surface; `Default 2D` leaves
+that one out. A pipeline file saved before v0.28 has none of them and draws no water until you add them. The `lit`,
 `depth` and `linear-depth` pictures the composite is given must be the same size.
 
 Mirrors, portals and wormholes show a plainer surface on the same waves. It mirrors the sky and nothing else, bends

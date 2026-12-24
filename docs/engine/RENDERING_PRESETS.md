@@ -212,6 +212,9 @@ goes takes 30 ms there.
   its own, leaves the part the colour it has without the shader.
 - A plain window, smoke or a particle is drawn over the traced picture as in the raster
   frame, and is not lit by rays.
+- Water is drawn over the traced picture as in the raster frame. It mirrors what is in
+  the picture and the sky, not what rays would find. Rays do not meet it: a traced mirror
+  shows the bed of a lake without its water, and light reaches the bed as through air.
 - Clouds shadow the ground in the `ray-trace` frames, not in `Path Traced`.
 - Smooth ground shows a ray the average colour of each layer's images, with the layers in
   the same places as the drawn ground has them. Two views of one world share one copy,

@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.graph.builtinframes")
@@ -109,6 +110,32 @@ TEST_CASE("every way of looking at a world has a frame that runs", "[graph][pipe
 			CHECK(without.Compile(compiled, offender) == GraphStatus::Ok);
 		}
 	}
+}
+
+// A frame without the surface shows a world with a sea as if it had none.
+TEST_CASE("every frame draws water once the solid world is lit and before the sky", "[graph][pipeline]") {
+	std::vector<std::pair<std::string, PipelineDocument>> frames{
+		{"no compute", DefaultPbrTierBDocument()}, {"data capture", DefaultPbrDataCaptureDocument()}
+	};
+	for (const Name name : BuiltinFrames())
+		frames.emplace_back(std::string(name.Text()), *BuiltinFrame(name));
+	for (const auto &[name, document] : frames) {
+		INFO(name);
+		const RenderGraph graph = Built(document);
+		const Node *water = OfKind(graph, "water-surface"), *sky = OfKind(graph, "sky");
+		REQUIRE(water != nullptr);
+		REQUIRE(sky != nullptr);
+		CHECK(OfKind(graph, "water-simulate") != nullptr);
+		// It draws on what lit the world, and the sky goes behind it: over the same
+		// picture, by the depth the surface is in.
+		CHECK(sky->Reads.front() == water->Writes.front());
+		CHECK(std::ranges::find(sky->Reads, water->Writes[1]) != sky->Reads.end());
+		CompiledGraph compiled;
+		Name offender;
+		REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
+	}
+	// One pass that lights what it draws has no picture for water to bend or mirror.
+	CHECK(OfKind(Built(DefaultForwardTierCDocument()), "water-surface") == nullptr);
 }
 
 TEST_CASE("a flat frame pays only for a flat world, and says how it snaps and sorts", "[graph][pipeline]") {
