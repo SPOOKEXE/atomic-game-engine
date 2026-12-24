@@ -222,9 +222,12 @@ goes takes 30 ms there.
 - The camera sees every plant as the raster frame draws it. A traced mirror shows a wood
   as the boxes of haze rays meet: a band the colour of its leaves over one the colour of
   its trunks, about as light as the wood is, with no tree in it to be seen. Plants leaf by
-  leaf cost too much there. A mirror that fills a 2560x1440 view beside a wood takes
-  `Ray Traced Quality` about 6 ms with haze on an RTX 4090, 32 ms with real trunks alone
-  and over 50 ms with real plants.
+  leaf cost too much there. In a mirror that fills a 2560x1440 view, five metres before a
+  wood of 7,200 trees over 40,000 tufts of grass, haze takes the rays of
+  `Ray Traced Quality` from 0.7 to 5.1 ms and those of `Ray Traced Performance` from 0.2 to
+  0.8 ms, on an RTX 4090 with no game running. Its clock was not read, so a card at
+  full clock may be faster. Real trunks alone took `Ray Traced Quality` 32 ms, and real
+  plants over 50 ms.
 - Under a closed wood haze lets in too much light: `Ray Traced Quality` has the leaves there
   about four times as light as `reference-trace`, which is dark green for almost black.
 - `reference-trace` has every plant itself, in the finest mesh of its species, as it stands
