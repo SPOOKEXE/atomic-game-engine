@@ -83,8 +83,8 @@ local function Lift(folds: { Fold }, angle: number, along: number): number
 end
 
 -- `count` folds along a limb. `knots` rows are place along, how many folds bunch there (a weight),
--- and how high they stand.
-local function Scatter(random: Random, knots: Knots, count: number): { Fold }
+-- and how high they stand. `finest` is the narrowest fold the rows of the tube can carry.
+local function Scatter(random: Random, knots: Knots, count: number, finest: number): { Fold }
 	local first, last = knots[1][1], knots[#knots][1]
 	local most = 0
 	for _, knot in knots do
@@ -100,7 +100,7 @@ local function Scatter(random: Random, knots: Knots, count: number): { Fold }
 				Angle = random:NextNumber(0, TAU),
 				Arc = 0.55 + 1.5 * random:NextNumber() * (0.5 + 0.5 * big),
 				Tilt = random:NextNumber(-0.021, 0.021),
-				Width = 0.0065 + 0.0075 * big,
+				Width = finest + 0.0075 * big,
 				Height = Read(knots, along, 3) * (0.35 + 0.75 * big),
 			})
 		end
@@ -242,7 +242,7 @@ function Cloth.Sleeve(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Mo
 			{ 0.43, 0.8, 0.0045 },
 			{ 0.475, 1.3, 0.005 },
 			{ 0.505, 0.5, 0.002 },
-		}, 74),
+		}, 74, 0.0068),
 		Carry = {
 			{ -0.06, "Chest" },
 			{ -0.015, side .. "Collar" },
@@ -265,7 +265,7 @@ function Cloth.Sleeve(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Mo
 		Seed = if right then 3.7 else 11.2,
 		SeamAngle = -math.pi / 2,
 	}
-	local rows, columns = 76, 46
+	local rows, columns = 74, 42
 	local from = -0.075
 	local first = Draw(sheet, tube, from, Cloth.SLEEVE_END, rows, columns, Surfaces.Cloth)
 	morphs[side .. "Elbow"] =
@@ -307,7 +307,7 @@ function Cloth.Leg(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Morph
 			{ 0.53, 1.2, 0.008 },
 			{ 0.62, 1.6, 0.0095 },
 			{ 0.7, 1.7, 0.009 },
-		}, 82),
+		}, 74, 0.0088),
 		Carry = {
 			{ -0.07, "Hips" },
 			{ 0.0, side .. "HipMid" },
@@ -324,7 +324,7 @@ function Cloth.Leg(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Morph
 		Seed = if right then 21.3 else 33.9,
 		SeamAngle = if right then 0 else math.pi,
 	}
-	local rows, columns = 68, 42
+	local rows, columns = 78, 36
 	local from, to = -0.075, Cloth.LEG_END + 0.03
 	local first = Draw(sheet, tube, from, to, rows, columns, Surfaces.Cloth)
 	morphs[side .. "Knee"] = BendMorph(sheet, first, rows, columns, tube, from, to, -math.pi / 2, knee, 0.072)
@@ -361,7 +361,7 @@ function Cloth.Body(sheet: Sheet.Sheet)
 			{ 0.45, 0.7, 0.007 },
 			{ 0.6, 0.6, 0.0055 },
 			{ 0.68, 0.3, 0.002 },
-		}, 96),
+		}, 90, 0.0105),
 		Carry = {
 			{ 0.16, "Hips" },
 			{ 0.29, "Spine" },
@@ -373,8 +373,8 @@ function Cloth.Body(sheet: Sheet.Sheet)
 		Lump = 0.014,
 		Seed = 51.7,
 	}
-	Draw(sheet, tube, 0, 0.7, 52, 60, Surfaces.Cloth)
-	Draw(sheet, tube, 0.196, 0.24, 5, 60, Surfaces.Strap, 0.006)
+	Draw(sheet, tube, 0, 0.7, 57, 48, Surfaces.Cloth)
+	Draw(sheet, tube, 0.196, 0.24, 5, 48, Surfaces.Strap, 0.006)
 end
 
 return Cloth

@@ -48,7 +48,7 @@ function Gear.Wrist(sheet: Sheet.Sheet, side: Rig.Side)
 	end
 	table.insert(ribs, { 0.035, to + 0.001 })
 	local cuff = shoulder * CFrame.Angles(-math.pi / 2, 0, 0)
-	Sheet.Lathe(sheet, cuff, ribs, 30, Surfaces.Rubber, function(along)
+	Sheet.Lathe(sheet, cuff, ribs, 26, Surfaces.Rubber, function(along)
 		return Cloth.Carried({
 			{ from + 0.005, side .. "ForearmEnd" },
 			{ length - 0.014, side .. "WristMid" },
@@ -62,14 +62,14 @@ function Gear.Wrist(sheet: Sheet.Sheet, side: Rig.Side)
 		local base = Rig.Built[index[side .. finger.Name .. "1"]]
 		local wide = finger.Radii[1] * 1.36
 		local on = { index[side .. "Hand"], 1 }
-		local pad = base * CFrame.new(0, 0.0232 - finger.Base.Y * 0.7, 0.016) * CFrame.Angles(math.rad(-3), 0, 0)
-		Sheet.Box(sheet, pad, Vector3.new(wide, 0.0085, 0.0235), 0.0026, Surfaces.Rubber, on, { Dirt = 0.5, Taper = 0.86 })
-		local second = base * CFrame.new(0, finger.Radii[1] * 0.98, -finger.Lengths[1] * 0.52)
+		local pad = base * CFrame.new(0, 0.0222 - finger.Base.Y * 0.7, 0.016) * CFrame.Angles(math.rad(-3), 0, 0)
+		Sheet.Box(sheet, pad, Vector3.new(wide, 0.0085, 0.0235), 0.004, Surfaces.Rubber, on, { Dirt = 0.5, Taper = 0.86 })
+		local second = base * CFrame.new(0, finger.Radii[1] * 0.92, -finger.Lengths[1] * 0.52)
 		Sheet.Box(
 			sheet,
 			second,
-			Vector3.new(wide * 0.86, 0.0055, 0.019),
-			0.0024,
+			Vector3.new(wide * 0.86, 0.0062, 0.019),
+			0.003,
 			Surfaces.Rubber,
 			{ index[side .. finger.Name .. "1"], 1 },
 			{ Dirt = 0.4, Taper = 0.84 }
@@ -88,7 +88,7 @@ local function Knob(sheet: Sheet.Sheet, frame: CFrame, radius: number, height: n
 		{ radius - round, height },
 		{ radius - round, height },
 		{ 0.0001, height },
-	}, sides or 14, surface, skin, { Dirt = dirt or 0.2 })
+	}, sides or 12, surface, skin, { Dirt = dirt or 0.2 })
 end
 
 -- A ring with a round section, as a hose clamp or a metal eye. Its axis is Y of `frame`.
@@ -125,7 +125,7 @@ function Gear.Helmet(sheet: Sheet.Sheet)
 		return Vector3.new(s * math.cos(turn), s * math.sin(turn), -math.cos(off))
 	end
 	local SCALE = Vector3.new(0.91, 0.965, 0.98)
-	local AROUND = 56
+	local AROUND = 50
 	local function Rings(rows: { { number } }, surface: number, dirt: number)
 		local first = sheet.Count
 		for _, row in rows do
@@ -214,7 +214,7 @@ function Gear.Chest(sheet: Sheet.Sheet)
 	for row = 0, 1 do
 		for column = 0, 1 do
 			local place = On(0.094 - column * 0.084, 0.02 + row * 0.032, -0.0545)
-			Sheet.Add(sheet, place.Position, -pack.ZVector, Surfaces.Screen, chest, Vector3.new(0.52 + column * 0.46, 0.98 - row * 0.2, 0))
+			Sheet.Add(sheet, place.Position, -pack.ZVector, Surfaces.Screen, chest, Vector3.new(0.5 + column * 0.46, 2.94 - row * 0.32, 0))
 		end
 	end
 	Sheet.Join(sheet, first, 2, 2, false)
@@ -381,17 +381,16 @@ function Gear.Boot(sheet: Sheet.Sheet, side: Rig.Side)
 	end
 	-- Narrow at the ankle, with four soft rolls there, and wide for the trouser above.
 	local first = sheet.Count
-	local LEVELS, SIDES = 25, 36
+	local LEVELS, SIDES = 20, 32
 	for level = 0, LEVELS - 1 do
-		local up = 0.045 + level * 0.0092
+		local up = 0.078 + level * 0.0098
 		local high = math.clamp((up - 0.1) / 0.13, 0, 1)
-		local low = math.clamp((0.105 - up) / 0.05, 0, 1)
 		local roll = 0.0036 * math.sin((up - 0.09) / 0.024 * TAU) * math.clamp(1.6 - math.abs(up - 0.13) / 0.032, 0, 1)
-		local across = 0.053 + 0.022 * high * high * (3 - 2 * high) + 0.003 * low + roll
-		local deep = 0.063 + 0.018 * high * high * (3 - 2 * high) + 0.02 * low * low + roll
+		local across = 0.05 + 0.025 * high * high * (3 - 2 * high) + roll
+		local deep = 0.06 + 0.021 * high * high * (3 - 2 * high) + roll
 		for column = 0, SIDES - 1 do
 			local angle = column / SIDES * TAU
-			local place = base * CFrame.new(math.cos(angle) * across, up, -math.sin(angle) * deep + 0.012 - 0.02 * low - 0.004 * high)
+			local place = base * CFrame.new(math.cos(angle) * across, up, -math.sin(angle) * deep + 0.014 - 0.006 * high)
 			Sheet.Add(sheet, place.Position, Vector3.yAxis, Surfaces.Rubber, OnShaft(up), place.Position, 0, 1, 0.75)
 		end
 	end
@@ -406,14 +405,14 @@ function Gear.Boot(sheet: Sheet.Sheet, side: Rig.Side)
 	-- The shoe, in slices from heel to toe: middle height, half width, half height.
 	local function Slice(z: number): (number, number)
 		local t = (0.098 - z) / 0.325
-		local wide = 0.044 + 0.0135 * math.sin(math.clamp((t - 0.28) / 0.62, 0, 1) * math.pi)
-		-- High round the heel, an instep that slopes off, and a full toe cap.
-		local slope = math.clamp((t - 0.3) / 0.42, 0, 1)
-		local tall: number = 0.092 - 0.044 * slope * slope * (3 - 2 * slope) + 0.004 * math.sin(math.clamp((t - 0.7) / 0.3, 0, 1) * math.pi)
+		local wide = 0.0535 + 0.009 * math.sin(math.clamp((t - 0.3) / 0.62, 0, 1) * math.pi)
+		-- Up over the ankle at the back, an instep that slopes off, and a full toe cap.
+		local slope = math.clamp((t - 0.42) / 0.36, 0, 1)
+		local tall: number = 0.1 - 0.042 * slope * slope * (3 - 2 * slope) + 0.006 * math.sin(math.clamp((t - 0.72) / 0.28, 0, 1) * math.pi)
 		-- Both ends are round.
-		local ends = math.min(t / 0.13, (1 - t) / 0.2)
-		local round: number = if ends < 1 then math.sqrt(math.max(1 - (1 - ends) ^ 2, 0.0004)) else 1
-		return wide * (0.25 + 0.75 * round) * round ^ 0.35, tall * (0.35 + 0.65 * round)
+		local ends = math.min(t / 0.1, (1 - t) / 0.17)
+		local round: number = if ends < 1 then math.sqrt(math.max(1 - (1 - ends) ^ 2, 0)) else 1
+		return wide * (0.3 + 0.7 * round) * round ^ 0.45, tall * (0.5 + 0.5 * round)
 	end
 	local function OnFoot(z: number): Sheet.Skin
 		local bend = math.clamp((-z - 0.105) / 0.055, 0, 1)
@@ -427,20 +426,30 @@ function Gear.Boot(sheet: Sheet.Sheet, side: Rig.Side)
 	local ROWS, COLUMNS = 24, 22
 	first = sheet.Count
 	for row = 0, ROWS - 1 do
-		local z = 0.0975 - 0.324 * (0.5 - 0.5 * math.cos(row / (ROWS - 1) * math.pi))
+		local z = 0.098 - 0.325 * (0.5 - 0.5 * math.cos(row / (ROWS - 1) * math.pi))
 		local wide, tall = Slice(z)
 		for column = 0, COLUMNS - 1 do
 			local angle = column / COLUMNS * TAU
 			local c, s = math.cos(angle), math.sin(angle)
 			-- Flat below, full at the sides, round above.
-			local x = wide * math.sign(c) * math.abs(c) ^ 0.72
-			local y = if s < 0 then 0.03 + 0.008 * s else 0.03 + tall * s ^ 0.8
+			local x = wide * math.sign(c) * math.abs(c) ^ 0.62
+			local y = if s < 0 then 0.03 + 0.008 * s else 0.03 + tall * s ^ 0.72
 			local place = base * CFrame.new(x + Curve(z), y, z)
 			Sheet.Add(sheet, place.Position, Vector3.yAxis, Surfaces.Shell, OnFoot(z), place.Position, 0, 1, 0.55 + 0.3 * math.max(0, 1 - y / 0.06))
 		end
 	end
-	Sheet.Join(sheet, first, ROWS, COLUMNS, true)
-	Sheet.GridNormals(sheet, first, ROWS, COLUMNS, true)
+	Sheet.Join(sheet, first, ROWS, COLUMNS, true, true)
+	Sheet.GridNormals(sheet, first, ROWS, COLUMNS, true, true)
+	-- A padded collar where the shaft goes in, low at the sides.
+	local collar = {}
+	for step = 0, 20 do
+		local angle = step / 20 * TAU
+		local up = 0.093 + 0.034 * math.abs(math.sin(angle)) ^ 1.5
+		table.insert(collar, (base * CFrame.new(math.cos(angle) * 0.0535, up, 0.012 + math.sin(angle) * 0.064)).Position)
+	end
+	Sheet.Hose(sheet, collar, function()
+		return 0.0085
+	end, 8, Surfaces.Strap, foot, 0.6)
 	-- The sole: the same outline, wider, with blocks of tread.
 	local outline: { { number } } = {}
 	for row = 0, ROWS - 1 do
@@ -464,20 +473,20 @@ function Gear.Boot(sheet: Sheet.Sheet, side: Rig.Side)
 		local following = levels[number + 1]
 		if not following or (following[1] == level[1] and following[2] == level[2]) then
 			if strip > 1 then
-				Sheet.Join(sheet, start, strip, around, true)
-				Sheet.GridNormals(sheet, start, strip, around, true)
+				Sheet.Join(sheet, start, strip, around, true, true)
+				Sheet.GridNormals(sheet, start, strip, around, true, true)
 			end
 			start, strip = sheet.Count, 0
 		end
 	end
 	-- Two straps over the instep.
-	for number, spot in { { -0.045, 0.106 }, { -0.098, 0.082 } } do
+	for number, spot in { { -0.052, 0.1255 }, { -0.104, 0.1 } } do
 		local z = spot[1]
 		local wide = Slice(z)
 		local points = {}
 		for step = 0, 12 do
 			local angle = step / 12 * math.pi
-			table.insert(points, (base * CFrame.new(math.cos(angle) * (wide + 0.003) * 1.02 + Curve(z), 0.032 + math.sin(angle) ^ 0.8 * (spot[2] - 0.032), z - math.sin(angle) * 0.004)).Position)
+			table.insert(points, (base * CFrame.new((wide + 0.0025) * math.sign(math.cos(angle)) * math.abs(math.cos(angle)) ^ 0.62 + Curve(z), 0.032 + math.sin(angle) ^ 0.72 * (spot[2] - 0.032), z - math.sin(angle) * 0.004)).Position)
 		end
 		local centre = (base * CFrame.new(0, 0.035, z)).Position
 		Sheet.Ribbon(sheet, points, function(point)
@@ -510,7 +519,9 @@ function Gear.Leg(sheet: Sheet.Sheet, side: Rig.Side)
 			for column = 0, COLUMNS - 1 do
 				local u, v = column / (COLUMNS - 1) * 2 - 1, row / (ROWS - 1) * 2 - 1
 				-- A rounded square laid on the knee, its rim tucked under.
-				local far = (math.abs(u) ^ 4 + math.abs(v) ^ 4) ^ 0.25
+				local far = math.max(math.abs(u), math.abs(v))
+				local pull = far / math.max((math.abs(u) ^ 4 + math.abs(v) ^ 4) ^ 0.25, 1e-6)
+				u, v = u * pull, v * pull
 				local rim = math.clamp((1 - far) / 0.22, 0, 1)
 				local turn = u * 0.78 * small
 				local radius = 0.082 + 0.019 * math.sqrt(1 - (1 - rim) ^ 2) + layer * 0.0085 - 0.012 * v * v * small
@@ -591,7 +602,7 @@ function Gear.Torch(sheet: Sheet.Sheet)
 		{ 0.0001, -0.082 }, { 0.013, -0.082 }, { 0.0165, -0.079 }, { 0.0165, -0.079 }, { 0.0165, -0.066 }, { 0.0165, -0.066 }, { 0.0185, -0.064 },
 		{ 0.0185, 0.062 }, { 0.0185, 0.062 }, { 0.0215, 0.066 }, { 0.029, 0.088 }, { 0.029, 0.088 }, { 0.031, 0.09 }, { 0.031, 0.118 }, { 0.029, 0.12 }, { 0.0262, 0.12 },
 		{ 0.0262, 0.12 }, { 0.0255, 0.113 },
-	}, 28, Surfaces.Plastic, one, { Dirt = 0.35 })
+	}, 24, Surfaces.Plastic, one, { Dirt = 0.35 })
 	for step = 0, 9 do
 		Eye(sheet, along * CFrame.new(0, -0.052 + step * 0.0115, 0), 0.0185, 0.0016, Surfaces.Rubber, one)
 	end

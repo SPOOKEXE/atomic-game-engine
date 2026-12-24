@@ -20,7 +20,7 @@ export type Shown = {
 	-- The right hand holds its thing between fingertips and not in the fist: the frame of the thing's
 	-- middle as seen from between them.
 	Pinch: CFrame?,
-	-- The page on the wrist unit: 0 the suit, 1 the signal.
+	-- The page on the wrist unit: 0 the suit, 1 the call.
 	Page: number?,
 }
 export type Clip = {
