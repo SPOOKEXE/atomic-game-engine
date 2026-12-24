@@ -789,8 +789,8 @@ all.ReadWrist = {
 	Act = function(time: number): Shown
 		local up = Motion.Number(time, { { At = 0, To = 0 }, { At = 0.1, To = 1, Over = 1.35, Past = 0.03 } })
 		local trunk = Trunk(time, CFrame.new(0, TALL, 0), v(-0.05 - 0.06 * up, 0.06 * up, 0.02), 0.9)
-		-- The forearm lies across the chest with the unit's face to the visor.
-		local shown = trunk.Chest * Hand(v(0.12, 0.12, -0.335), v(1, 0.06, -0.05), v(0, 0.2, 0.98))
+		-- The forearm lies level an arm's length out, with the unit's face to the eyes of the wearer.
+		local shown = trunk.Chest * Hand(v(0.1, 0.235, -0.48), v(1, 0.05, -0.2), v(0.2, -0.12, 0.97))
 		local low = Idle(time, trunk.Chest, "Left", 0.85)
 		local touch = Motion.Number(time, { { At = 0, To = 0 }, { At = Clips.TAP - 0.22, To = 1, Over = 0.24 }, { At = Clips.TAP + 0.12, To = 0, Over = 0.4 } })
 		-- The arm gives a little under the tap.
@@ -798,7 +798,7 @@ all.ReadWrist = {
 			Motion.Frame(time, { { At = 0, To = low.Hand }, { At = 0.1, To = shown, Over = 1.35, Bow = v(-0.05, 0, -0.06) } }) + v(0, -0.004, 0.003) * touch,
 			"Left",
 			Alive(Fingers(time, { { At = 0, To = LOOSE }, { At = 0.5, To = Rig.Between(LOOSE, OPEN, 0.3), Over = 1 } }), time, 57, 0.04),
-			trunk.Chest:VectorToWorldSpace(v(-1, -0.28, 0))
+			trunk.Chest:VectorToWorldSpace(v(-1, -0.28 + 0.65 * up, -0.1 * up))
 		)
 		local rest = Idle(time, trunk.Chest, "Right", 0.88)
 		local leftLeg, rightLeg = Planted()
