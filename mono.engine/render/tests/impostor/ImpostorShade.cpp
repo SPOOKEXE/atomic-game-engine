@@ -285,7 +285,7 @@ TEST_CASE("rays never meet the impostor that shades for a plant", "[render][impo
 	stage.Show();
 	stage.Draws(4);
 	REQUIRE(stage.Counts().ImpostorShades == 0);
-	const RayScene &rays = RaySceneFor(*RendererAccess::State(stage.Fixture.Render), stage.View, true);
+	const RayScene &rays = RaySceneFor(*RendererAccess::State(stage.Fixture.Render), stage.View, RayUse::Light);
 	const RayScene::Tally before = rays.Done;
 	const size_t triangles = rays.Geometry.TriangleCount();
 	stage.Settle();
