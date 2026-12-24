@@ -1,0 +1,217 @@
+// Rivers of an island: the same bits everywhere, downhill in beds of their own, and
+// ground that waits for them.
+
+#include <engine/core/Name.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Tasks.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/terrain/RiverNetwork.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/scene/terrain/TerrainSurface.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <thread>
+#include <utility>
+
+using namespace engine;
+using namespace engine::scene;
+
+TEST_SUITE_ID("engine.scene.rivernetwork");
+TEST_TIER("slow");
+
+namespace {
+	constexpr float TOP = 2400.0f;
+
+	std::shared_ptr<const RiverNetwork> Grow(uint64_t seed) {
+		// The rest of the program does without workers.
+		const bool idle = parallel::Jobs::WorkerCount() == 0;
+		if (idle) parallel::Jobs::Start();
+		const RiverRecipe recipe{FindTerrainGenerator(core::Name("Island")), seed, TOP, 2.0f};
+		parallel::TaskScope scope("river test");
+		auto made =
+			scope.Start("rivers", [&scope, recipe]() -> parallel::Task<std::shared_ptr<const RiverNetwork>> {
+				co_return co_await GrowRivers(scope, recipe);
+			});
+		scope.Join();
+		if (idle) parallel::Jobs::Stop();
+		return made.Value();
+	}
+}
+
+TEST_CASE("rivers run down in beds of their own to the sea or a pond", "[scene][terrain]") {
+	const TerrainHeightFunction island = FindTerrainGenerator(core::Name("Island"));
+	// Worked out on one machine. Another compiler, preset or processor must agree, or a
+	// client would see a stream where its server has a hill.
+	const std::pair<uint64_t, uint64_t> seeds[] = {
+		{1, 0xdde85f8880aa818bull},
+		{7, 0xbd4d2ef9602d4a9dull},
+		{42, 0xcf2d68c5dc849fdeull},
+		{0xfeed, 0x3c9ab8c10713ef91ull}
+	};
+	for (const auto &[seed, signature] : seeds) {
+		INFO("seed " << seed);
+		const auto rivers = Grow(seed);
+		REQUIRE(rivers != nullptr);
+		CHECK(rivers->Signature() == signature);
+		const auto points = rivers->Points();
+		const auto ground = [&](double x, double z) {
+			return rivers->Carve(x, z, std::clamp(island(seed, x, z), -1.0f, 1.0f) * TOP);
+		};
+		CHECK(rivers->Stretches().size() > 1000);
+		CHECK(rivers->Ponds().size() > 100);
+		CHECK(rivers->Bytes() < 32u << 20);
+
+		size_t rising = 0, astray = 0, wrongJoins = 0, mouths = 0, asked = 0, floating = 0, dry = 0;
+		for (const RiverStretch &run : rivers->Stretches()) {
+			REQUIRE(run.Count >= 2);
+			const RiverPoint &end = points[run.First + run.Count - 1];
+			for (uint32_t at = run.First; at + 1 < run.First + run.Count; ++at) {
+				const RiverPoint &from = points[at], &to = points[at + 1];
+				rising += to.Y > from.Y ? 1 : 0;
+				astray +=
+					std::isfinite(from.X + from.Y + from.Z) && from.Width > 0.0f && from.Depth > 0.0f ? 0 : 1;
+				// Some of the places between the points, on the water and at both its edges.
+				if (at % 97 != 0 || from.Y - to.Y > 2.0f) continue;
+				const double alongX = to.X - from.X, alongZ = to.Z - from.Z;
+				const double way = std::sqrt(alongX * alongX + alongZ * alongZ);
+				if (way < 8.0) continue;
+				RiverShore shore;
+				++asked;
+				if (!rivers->ShoreAt(from.X, from.Z, shore) || shore.Away >= 0.0f ||
+					ground(from.X, from.Z) >= shore.Surface)
+					++dry;
+				for (const double side : {-1.0, 1.0}) {
+					const double out = side * (from.Width * 0.5 + 1.0) / way;
+					const double x = from.X - alongZ * out, z = from.Z + alongX * out;
+					// Beside a junction this is the other stream.
+					if (!rivers->ShoreAt(x, z, shore) || shore.Away < 0.0f) continue;
+					if (shore.Surface > 0.0f && ground(x, z) < shore.Surface) ++floating;
+				}
+			}
+			if (run.Into != RiverStretch::NOWHERE) {
+				REQUIRE(run.Into < points.size());
+				const RiverPoint &into = points[run.Into];
+				wrongJoins += into.X == end.X && into.Y == end.Y && into.Z == end.Z ? 0 : 1;
+			} else if (end.Y == 0.0f) {
+				++mouths;
+				// Under the step of the heights that streams are sought with.
+				CHECK(island(seed, end.X, end.Z) * TOP < 0.0625f);
+			} else {
+				const bool pond = std::ranges::any_of(rivers->Ponds(), [&](const RiverPond &row) {
+					return row.X == end.X && row.Y == end.Y && row.Z == end.Z;
+				});
+				CHECK(pond);
+			}
+		}
+		CHECK(rising == 0);
+		CHECK(astray == 0);
+		CHECK(wrongJoins == 0);
+		CHECK(mouths > 50);
+		CHECK(asked > 500);
+		CHECK(dry == 0);
+		CHECK(floating == 0);
+
+		// Far from any water, and nowhere at all, the land is as it was.
+		constexpr double NONE = std::numeric_limits<double>::quiet_NaN();
+		for (const double far : {1.0e6, -1.0e300, std::numeric_limits<double>::infinity(), NONE})
+			CHECK(rivers->Carve(far, 0.0, 12.0f) == 12.0f);
+	}
+}
+
+TEST_CASE("the ground waits for its rivers and never changes to one without them", "[scene][terrain]") {
+	ecs::Store store("river-ground");
+	(void)InstallServices(store);
+	const ecs::Entity terrain = TerrainInstanceOf(store);
+	{
+		Terrain &recipe = *store.GetMutable<Terrain>(terrain);
+		recipe.Generator = core::Name("Island");
+		recipe.Seed = 901;
+		recipe.VerticalExtent = TOP;
+		recipe.Enabled = true;
+		store.GetMutable<SmoothTerrain>(terrain)->Smooth = true;
+	}
+	// Off, the ground is what it always was, at once.
+	const TerrainSnapshot plain = TerrainSnapshotOf(store, TerrainWait::Never);
+	CHECK(plain.Height != nullptr);
+	CHECK(plain.Rivers == nullptr);
+	CHECK_FALSE(plain.Growing);
+
+	store.GetMutable<SmoothTerrain>(terrain)->RiverCatchment = 8.0f;
+	const TerrainSnapshot early = TerrainSnapshotOf(store, TerrainWait::Never);
+	CHECK(early.Growing);
+	CHECK(early.Height == nullptr);
+	const TerrainSnapshot first = TerrainSnapshotOf(store, TerrainWait::Start);
+	REQUIRE(first.Rivers != nullptr);
+	CHECK_FALSE(first.Growing);
+	CHECK(first.Recipe != plain.Recipe);
+
+	// The mesh of the ground knows its banks, for the layers that lie along them.
+	const auto points = first.Rivers->Points();
+	const auto wide = std::ranges::find_if(points, [](const RiverPoint &point) {
+		return point.Width > 6.0f && point.Y > 20.0f;
+	});
+	REQUIRE(wide != points.end());
+	const float cells = first.VoxelSize * TERRAIN_CHUNK_CELLS;
+	const auto chunkOf = [&](float metres) { return int32_t(std::floor(metres / cells)); };
+	const TerrainChunkKey key{chunkOf(wide->X), chunkOf(wide->Y - wide->Depth), chunkOf(wide->Z), 0};
+	const TerrainChunkSurface mesh = MeshTerrainChunk(first.Field(), key, TerrainSurroundings::Uniform(0));
+	size_t wet = 0, beside = 0, wrong = 0;
+	for (const TerrainVertex &vertex : mesh.Vertices) {
+		const auto world = [&](int32_t chunk, int16_t step) {
+			return (double(chunk) * TERRAIN_CHUNK_CELLS + step / double(TERRAIN_VERTEX_STEPS)) *
+				   first.VoxelSize;
+		};
+		RiverShore shore;
+		const bool near =
+			first.Rivers->ShoreAt(world(key.X, vertex.Position[0]), world(key.Z, vertex.Position[2]), shore);
+		const float told = vertex.Shore / TERRAIN_SHORE_STEPS;
+		wet += told < 0.0f ? 1 : 0;
+		beside += told > 0.0f && told < RiverNetwork::SHORE ? 1 : 0;
+		// Wide rivers go deeper than the number does.
+		wrong += near && shore.Away > -60.0f ? std::abs(told - shore.Away) > 0.01f
+											 : !near && vertex.Shore != INT16_MAX;
+	}
+	INFO(mesh.Vertices.size() << " vertices, " << wet << " in the water and " << beside << " beside it");
+	CHECK(wet > 20);
+	CHECK(beside > 20);
+	CHECK(wrong == 0);
+
+	// A new seed: the old ground stays whole until the new one is.
+	store.GetMutable<Terrain>(terrain)->Seed = 902;
+	const TerrainSnapshot between = TerrainSnapshotOf(store, TerrainWait::Start);
+	CHECK(between.Growing);
+	CHECK(between.Seed == 901);
+	CHECK(between.Rivers == first.Rivers);
+	CHECK(between.Recipe == first.Recipe);
+	// Another one before that is ready: only the last one is ever shown.
+	store.GetMutable<Terrain>(terrain)->Seed = 903;
+	TerrainSnapshot later = TerrainSnapshotOf(store, TerrainWait::Never);
+	CHECK(later.Seed == 901);
+	for (int look = 0; later.Growing && look < 60'000; ++look) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		later = TerrainSnapshotOf(store, TerrainWait::Never);
+		if (later.Growing) REQUIRE(later.Seed == 901);
+	}
+	CHECK_FALSE(later.Growing);
+	CHECK(later.Seed == 903);
+	REQUIRE(later.Rivers != nullptr);
+	CHECK(later.Rivers->Signature() != first.Rivers->Signature());
+
+	// Land without an end has no sea for a river to run to.
+	store.GetMutable<Terrain>(terrain)->Generator = core::Name("Hills");
+	const TerrainSnapshot hills = TerrainSnapshotOf(store);
+	CHECK(hills.Height != nullptr);
+	CHECK(hills.Rivers == nullptr);
+}

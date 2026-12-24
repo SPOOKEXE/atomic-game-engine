@@ -36,6 +36,7 @@ One drag is one undo step. Strokes are not sent to others in a team session.
 | `VoxelSize` | 1 | Metres between two samples. Edits are kept at it, so a change stretches them. |
 | `Horizon` | 4096 | Metres from the camera the ground is drawn. At most 500000. |
 | `Detail` | 3 | How many of its own widths away a chunk is still drawn at full detail. |
+| `RiverCatchment` | 0 | Square kilometres of land that make a stream. 0 is no rivers. See Rivers and ponds. |
 
 ## Layers
 
@@ -54,6 +55,7 @@ most 16. They lie over each other in the order of `Index`.
 | `SlopeBlend`, `HeightBlend` | How wide the ends of those ranges are. |
 | `From` | Metres from the camera at which it starts to show. |
 | `CrownSize` | Metres between the tree tops drawn on a layer with a `From`. 0 is an even cover. |
+| `NearWater` | Metres from the edge of a river or pond that it covers, with the bed. At most 5. 0 is everywhere. |
 | `Grows` | Off leaves the layer to brushes and scripts. |
 
 The edges of a layer wander by some metres, so no contour line shows. Its colour is a
@@ -92,6 +94,28 @@ at, or it paints a wood where none is. The tops are shading only, so the edge of
 stays smooth. They fade to their mean brightness before one is as small as two pixels,
 and close by where the eye looks along the ground and not down on it.
 Stands some hundred metres wide differ in their green and in how dark they are.
+
+## Rivers and ponds
+
+`RiverCatchment` digs beds into the `Island` recipe: where the rain on that many square
+kilometres comes together, a stream begins. With 2 the island of seed 7 has about 4,800
+km of them, from the mountains to the sea, and 390 ponds. Fewer square kilometres are
+more and smaller streams. A stream gets wider with the land it drains and joins larger
+ones. It runs downhill everywhere, falls where the land is steep, and ends in the sea or
+in a pond. Other recipes have no sea all round, so they have no rivers.
+
+A `TerrainLayer` with `NearWater` puts gravel or sand in the beds and along the banks.
+Plants of a `VegetationLayer` keep out of the water, all but those that like it, such as
+`Bulrush`. Rays of the ray traced looks do not know the banks: a mirror shows the layers
+that would be there without a river.
+
+The network is worked out from the recipe when it is first needed, on worker threads, and
+kept as long as anything uses it. Every machine makes the same one, whatever its
+processor or its build, so nothing of it is sent. A world that opens waits for it. With
+a new `Seed` the old ground stays until the new one is ready.
+
+Measured 2026-12-24 on a busy 12-core desktop, engine sources at `-O2`, seed 7 with a
+`RiverCatchment` of 2: 0.9 s on 6 workers, and 24 MB kept. In a `dev` build it is 4 to 6 s.
 
 ## From a script
 
@@ -204,7 +228,9 @@ to 70 ms for one tick in twenty. Use a smaller brush while others play.
   stored depth, which gets coarser with the distance. In a test with a thin roof and a
   thin wall 2 km off and a `NearPlane` of 0.1, 11% of their shadow was missing. With 0.5
   it was 2.4%, and at 500 m under 1% with either.
-- Water. A Terrain is ground only.
+- Water. A Terrain is ground only, and its beds are dry until something fills them.
+- Rivers under or through what brushes build. A bed is cut into the recipe's ground, and
+  edits lie over that.
 - Colliders for ground no viewer is near. Use `FindGround`.
 - The shader or graph of a layer's material. Only its maps are read.
 - The `Hills` and `Ridges` recipes are made on a square grid, and from high up `Ridges`

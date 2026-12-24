@@ -2,6 +2,7 @@
 
 #include "../PropertyTags.hpp"
 #include "../editable/SavedBlob.hpp"
+#include "RiverGrowth.hpp"
 #include "TerrainStreaming.hpp"
 
 #include <engine/core/Bytes.hpp>
@@ -47,6 +48,8 @@ namespace engine::scene {
 		constexpr std::array<float, 2> LAYER_FROM{0.0f, MAXIMUM_TERRAIN_HORIZON};
 		constexpr std::array<float, 2> LAYER_TILE{0.05f, 100000.0f};
 		constexpr std::array<float, 2> LAYER_CROWN{0.0f, 1024.0f};
+		// A metre less than the network is sure to see, for the edge to fade over.
+		constexpr std::array<float, 2> LAYER_NEAR_WATER{0.0f, RiverNetwork::SHORE - 1.0f};
 		//@}
 		// Metres up and down a recipe may reach.
 		constexpr float MAXIMUM_VERTICAL = 100000.0f;
@@ -66,6 +69,11 @@ namespace engine::scene {
 			std::shared_ptr<const std::vector<GatheredRegion>> Regions;
 			uint64_t Changes = 0;
 			uint64_t Members = 0;
+		};
+
+		// The rivers of a world's ground: those it shows, and newer ones on their way.
+		struct TerrainRivers {
+			std::shared_ptr<detail::RiverGrowth> Shown, Next;
 		};
 
 		core::Name RegionName() {
@@ -164,7 +172,8 @@ namespace engine::scene {
 					  layer.HeightBlend,
 					  layer.From,
 					  layer.CrownSize,
-					  layer.TileSize})
+					  layer.TileSize,
+					  layer.NearWater})
 					writer.WriteFloat(value);
 				writer.WriteUInt8(layer.Index);
 				writer.WriteBool(layer.Grows);
@@ -193,7 +202,8 @@ namespace engine::scene {
 					  Number{&layer.HeightBlend, LAYER_HEIGHT_BLEND},
 					  Number{&layer.From, LAYER_FROM},
 					  Number{&layer.CrownSize, LAYER_CROWN},
-					  Number{&layer.TileSize, LAYER_TILE}}) {
+					  Number{&layer.TileSize, LAYER_TILE},
+					  Number{&layer.NearWater, LAYER_NEAR_WATER}}) {
 					const float read = reader.ReadFloat();
 					// A number a script could not set is brought into its range, and one that
 					// is none keeps the default, so the file still opens.
@@ -271,7 +281,9 @@ namespace engine::scene {
 		float GroundHeight(const void *context, double x, double z) {
 			const auto &snapshot = *static_cast<const TerrainSnapshot *>(context);
 			const float value = snapshot.Height(snapshot.Seed, x, z);
-			return std::isfinite(value) ? std::clamp(value, -1.0f, 1.0f) * snapshot.VerticalExtent : 0.0f;
+			const float land =
+				std::isfinite(value) ? std::clamp(value, -1.0f, 1.0f) * snapshot.VerticalExtent : 0.0f;
+			return snapshot.Rivers != nullptr ? snapshot.Rivers->Carve(x, z, land) : land;
 		}
 
 		// The squares of 32 voxels a brick reaches into, both ends included. A chunk
@@ -489,7 +501,7 @@ namespace engine::scene {
 	}
 
 	TerrainField TerrainSnapshot::Field() const {
-		return {Height != nullptr ? GroundHeight : nullptr, this, Volume.get(), VoxelSize};
+		return {Height != nullptr ? GroundHeight : nullptr, this, Volume.get(), VoxelSize, Rivers.get()};
 	}
 
 	std::array<double, 2> TerrainSnapshot::Heights() const {
@@ -518,6 +530,11 @@ namespace engine::scene {
 		out.VoxelSize = keep(out.VoxelSize, MINIMUM_VOXEL_SIZE, MAXIMUM_VOXEL_SIZE, 1.0f);
 		out.Horizon = keep(out.Horizon, 16.0f, MAXIMUM_TERRAIN_HORIZON, 4096.0f);
 		out.Detail = keep(out.Detail, 1.0f, 16.0f, 3.0f);
+		if (!(out.RiverCatchment > 0.0f))
+			out.RiverCatchment = 0.0f;
+		else
+			out.RiverCatchment =
+				std::clamp(out.RiverCatchment, MINIMUM_RIVER_CATCHMENT, MAXIMUM_RIVER_CATCHMENT);
 		return out;
 	}
 
@@ -525,17 +542,58 @@ namespace engine::scene {
 		return SmoothTerrainSettings(store).Smooth;
 	}
 
-	TerrainSnapshot TerrainSnapshotOf(ecs::Store &store) {
+	namespace {
+		// Gives the ground its rivers, or the ground of the rivers there were before while
+		// new ones grow.
+		void FindRivers(ecs::Store &store, float catchment, TerrainWait wait, TerrainSnapshot &snapshot) {
+			const auto *held = store.Resource<TerrainRivers>();
+			TerrainRivers rivers = held != nullptr ? *held : TerrainRivers{};
+			const TerrainRivers before = rivers;
+			const RiverRecipe wanted{snapshot.Height, snapshot.Seed, snapshot.VerticalExtent, catchment};
+			if (rivers.Shown == nullptr || rivers.Shown->Recipe() != wanted) {
+				const bool waits =
+					wait == TerrainWait::Always || (wait == TerrainWait::Start && rivers.Shown == nullptr);
+				// Letting go of rivers that are half grown waits for the task at work on them.
+				// A seed that somebody drags along would stop every frame for that, so those
+				// for a passed one are finished first.
+				const bool passed = rivers.Next != nullptr && rivers.Next->Recipe() != wanted;
+				if (rivers.Next == nullptr || (passed && (waits || rivers.Next->Take(false) != nullptr)))
+					rivers.Next = detail::RiverGrowth::Of(wanted);
+				if (rivers.Next->Recipe() == wanted && rivers.Next->Take(waits) != nullptr)
+					rivers.Shown = std::exchange(rivers.Next, nullptr);
+				else
+					snapshot.Growing = true;
+			}
+			if (rivers.Shown != before.Shown || rivers.Next != before.Next)
+				store.SetResource(TerrainRivers(rivers));
+			if (rivers.Shown == nullptr) {
+				snapshot.Height = nullptr;
+				return;
+			}
+			const RiverRecipe &shown = rivers.Shown->Recipe();
+			snapshot.Height = shown.Height;
+			snapshot.Seed = shown.Seed;
+			snapshot.VerticalExtent = shown.VerticalExtent;
+			snapshot.Rivers = rivers.Shown->Take(false);
+		}
+	}
+
+	TerrainSnapshot TerrainSnapshotOf(ecs::Store &store, TerrainWait wait) {
 		const Terrain recipe = TerrainSettings(store);
+		const SmoothTerrain settings = SmoothTerrainSettings(store);
 		TerrainSnapshot snapshot;
 		snapshot.Volume = GatherTerrain(store).Volume;
 		snapshot.Height = recipe.Enabled ? FindTerrainGenerator(recipe.Generator) : nullptr;
 		snapshot.Seed = recipe.Seed;
 		snapshot.VerticalExtent = std::min(recipe.VerticalExtent, MAXIMUM_VERTICAL);
-		snapshot.VoxelSize = SmoothTerrainSettings(store).VoxelSize;
+		snapshot.VoxelSize = settings.VoxelSize;
+		if (snapshot.Height != nullptr && settings.RiverCatchment > 0.0f &&
+			IsIslandGenerator(recipe.Generator))
+			FindRivers(store, settings.RiverCatchment, wait, snapshot);
 		uint64_t key = TerrainMix(snapshot.Seed, snapshot.Height != nullptr ? recipe.Generator.Id() : 0);
 		key = TerrainMix(key, std::bit_cast<uint32_t>(snapshot.VerticalExtent));
 		key = TerrainMix(key, std::bit_cast<uint32_t>(snapshot.VoxelSize));
+		if (snapshot.Rivers != nullptr) key = TerrainMix(key, snapshot.Rivers->Signature());
 		snapshot.Recipe = key == 0 ? 1 : key;
 		return snapshot;
 	}
@@ -871,6 +929,19 @@ namespace engine::scene {
 		detail::RegisterTerrainHeights();
 	}
 
+	void RegisterTerrainRivers() {
+		// A second's work for a seed, and of no use to another program.
+		ecs::Components::Register<TerrainRivers>(
+			"scene.TerrainRivers",
+			[](core::ByteWriter &, const void *, size_t) {},
+			[](core::ByteReader &, void *destination, size_t count) {
+				auto *rows = static_cast<TerrainRivers *>(destination);
+				for (size_t index = 0; index < count; ++index)
+					rows[index] = {};
+			}
+		);
+	}
+
 	void RegisterTerrainClasses(ecs::ClassId instance, ecs::ClassId terrain) {
 		using ecs::Classes;
 		Classes::Property<&SmoothTerrain::Smooth>(terrain, "Smooth");
@@ -879,7 +950,10 @@ namespace engine::scene {
 		);
 		Classes::ClampedProperty<&SmoothTerrain::Horizon, 16.0f, MAXIMUM_TERRAIN_HORIZON>(terrain, "Horizon");
 		Classes::ClampedProperty<&SmoothTerrain::Detail, 1.0f, 16.0f>(terrain, "Detail");
-		for (const std::string_view property : {"Smooth", "VoxelSize", "Horizon", "Detail"})
+		Classes::ClampedProperty<&SmoothTerrain::RiverCatchment, 0.0f, MAXIMUM_RIVER_CATCHMENT>(
+			terrain, "RiverCatchment"
+		);
+		for (const std::string_view property : {"Smooth", "VoxelSize", "Horizon", "Detail", "RiverCatchment"})
 			TagProperty(terrain, property, property == "Smooth" ? "Behavior" : "Terrain");
 		constexpr ecs::PropertyDoc TERRAIN_DOCS[] = {
 			{"Smooth", "Makes the ground a field that scripts and brushes edit in place, not a grid."},
@@ -887,6 +961,9 @@ namespace engine::scene {
 			 "Metres between two samples of smooth ground. Edits are kept at it and stretch with it."},
 			{"Horizon", "Metres from the camera that smooth ground is drawn."},
 			{"Detail", "How many of its own widths away smooth ground is still drawn at full detail."},
+			{"RiverCatchment",
+			 "Square kilometres of land that make a stream on a smooth Island, 0 for no rivers. Less "
+			 "makes more streams."},
 		};
 		Classes::Document(terrain, TERRAIN_DOCS);
 
@@ -932,6 +1009,9 @@ namespace engine::scene {
 		Classes::ClampedProperty<&TerrainLayer::CrownSize, LAYER_CROWN[0], LAYER_CROWN[1]>(
 			layer, "CrownSize"
 		);
+		Classes::ClampedProperty<&TerrainLayer::NearWater, LAYER_NEAR_WATER[0], LAYER_NEAR_WATER[1]>(
+			layer, "NearWater"
+		);
 		Classes::Property<&TerrainLayer::Grows>(layer, "Grows");
 		TagDeclaredProperties(layer, core::Name("Terrain"));
 		constexpr ecs::PropertyDoc LAYER_DOCS[] = {
@@ -949,6 +1029,9 @@ namespace engine::scene {
 			{"From",
 			 "Metres from the eye at which it starts to show, for a forest that is trees near by; 0 always."},
 			{"CrownSize", "Metres between the tree tops drawn on a layer with a From; 0 for an even cover."},
+			{"NearWater",
+			 "Metres from the edge of a river or pond of the ground that it covers, with the bed; 0 is "
+			 "everywhere."},
 			{"Grows", "Whether it covers ground by itself; off leaves it to brushes and scripts."},
 		};
 		Classes::Document(layer, LAYER_DOCS);

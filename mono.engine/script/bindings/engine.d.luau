@@ -6277,6 +6277,7 @@ declare extern type Terrain extends Instance with
 	write Generator: string?
 	Horizon: number
 	MaskCellSize: number
+	RiverCatchment: number
 	Seed: number
 	Smooth: boolean
 	read SurfaceMaskNames: string
@@ -6437,6 +6438,7 @@ declare extern type TerrainLayer extends Instance with
 	MaximumSlope: number
 	MinimumHeight: number
 	MinimumSlope: number
+	NearWater: number
 	Roughness: number
 	SlopeBlend: number
 	TileSize: number

@@ -17,6 +17,7 @@
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/terrain/RiverNetwork.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
@@ -207,6 +208,52 @@ TEST_CASE("layers lie by slope, height, distance and paint, near by and far off"
 		});
 		if (away == 1.0f) CHECK(mixed < 300);
 	}
+}
+
+TEST_CASE("a layer near water keeps to the bed and the banks of a river", "[render][terrain][gpu]") {
+	constexpr int WIDE = 640, HIGH = 360;
+	constexpr float NEAR = 3.0f, UP = 60.0f, FIELD = 0.6f;
+	GroundWorld world(WIDE, HIGH);
+	world.Recipe().Generator = core::Name("Island");
+	world.Recipe().Seed = 7;
+	world.Recipe().VerticalExtent = 2400.0f;
+	world.Recipe().Enabled = true;
+	world.Settings().RiverCatchment = 16.0f;
+	world.AddLayer("Ground", {.Colour = {0.7f, 0.1f, 0.05f}, .Index = 0});
+	world.AddLayer("Stones", {.Colour = {0.05f, 0.1f, 0.8f}, .NearWater = NEAR, .Index = 1});
+	const scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(world.Store);
+	REQUIRE(ground.Rivers != nullptr);
+	// Low land, so that the banks lie nearly level.
+	const auto points = ground.Rivers->Points();
+	const auto river = std::ranges::find_if(points, [](const scene::RiverPoint &point) {
+		return point.Width > 8.0f && point.Y > 5.0f && point.Y < 60.0f;
+	});
+	REQUIRE(river != points.end());
+	world.Seen.CameraFrame =
+		core::CFrame::LookAt({river->X, river->Y + UP, river->Z + 0.01f}, {river->X, river->Y, river->Z});
+	world.Seen.Camera.FieldOfViewRadians = FIELD;
+	world.Seen.Camera.FarPlane = 4000.0f;
+	world.Settle();
+	const std::vector<uint8_t> picture = world.Take("layers-river.bmp");
+	const double metres = 2.0 * UP * std::tan(FIELD * 0.5) / HIGH;
+	size_t stones = 0, land = 0, wrong = 0;
+	for (int row = 0; row < HIGH; ++row)
+		for (int column = 0; column < WIDE; ++column) {
+			const double x = river->X + (column + 0.5 - WIDE * 0.5) * metres;
+			const double z = river->Z + (row + 0.5 - HIGH * 0.5) * metres;
+			scene::RiverShore shore;
+			const float away = ground.Rivers->ShoreAt(x, z, shore) ? shore.Away : 100.0f;
+			// The edge itself fades, and high banks are not where a level plane has them.
+			if (std::abs(away - NEAR - 0.5f) < 2.0f) continue;
+			const uint8_t *pixel = &picture[size_t(row * WIDE + column) * 4];
+			const bool blue = pixel[2] > pixel[0];
+			++(away < NEAR ? stones : land);
+			wrong += blue != (away < NEAR) ? 1 : 0;
+		}
+	INFO(stones << " pixels of stones, " << land << " of land, " << wrong << " wrong");
+	CHECK(stones > 10'000);
+	CHECK(land > 50'000);
+	CHECK(wrong < (stones + land) / 100);
 }
 
 TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is", "[render][terrain][gpu]") {

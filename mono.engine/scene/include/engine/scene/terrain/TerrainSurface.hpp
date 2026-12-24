@@ -80,7 +80,9 @@ namespace engine::scene {
 		uint8_t Above = 0;
 		// The parent cell's vertex, in the same steps.
 		std::array<int16_t, 3> Parent{};
-		uint16_t Spare = 0;
+		// From the edge of a river or a pond, below zero in it, in `TERRAIN_SHORE_STEPS` of
+		// a metre. The most there is where no water is near.
+		int16_t Shore = INT16_MAX;
 		// Unit normals here and at the parent, octahedral, signed normalised.
 		//@{
 		std::array<int16_t, 2> Normal{};
@@ -91,6 +93,7 @@ namespace engine::scene {
 	};
 	static_assert(sizeof(TerrainVertex) == 24);
 	inline constexpr float TERRAIN_VERTEX_STEPS = 256.0f;
+	inline constexpr float TERRAIN_SHORE_STEPS = 512.0f;
 
 	// A unit vector as `TerrainVertex` packs it, and back.
 	//@{

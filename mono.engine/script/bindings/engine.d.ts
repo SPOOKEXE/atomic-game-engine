@@ -5830,6 +5830,7 @@ declare interface Terrain extends Instance {
 	Generator: string;
 	Horizon: number;
 	MaskCellSize: number;
+	RiverCatchment: number;
 	Seed: number;
 	Smooth: boolean;
 	readonly SurfaceMaskNames: string;
@@ -5985,6 +5986,7 @@ declare interface TerrainLayer extends Instance {
 	MaximumSlope: number;
 	MinimumHeight: number;
 	MinimumSlope: number;
+	NearWater: number;
 	Roughness: number;
 	SlopeBlend: number;
 	TileSize: number;

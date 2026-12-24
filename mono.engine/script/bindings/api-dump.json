@@ -4069,6 +4069,7 @@
 				{"kind":"property","name":"Horizon","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MaskCellSize","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"method","name":"PaintBall","parameters":[{"name":"centre","type":"Vector3"},{"name":"radius","type":"number"},{"name":"layer","type":"number?"}],"returns":"boolean"},
+				{"kind":"property","name":"RiverCatchment","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Seed","type":"number","writable":true,"valueType":"int64","storage":"field"},
 				{"kind":"property","name":"Smooth","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"method","name":"SmoothBall","parameters":[{"name":"centre","type":"Vector3"},{"name":"radius","type":"number"},{"name":"strength","type":"number?"}],"returns":"boolean"},
@@ -4251,6 +4252,7 @@
 				{"kind":"property","name":"MaximumSlope","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MinimumHeight","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MinimumSlope","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"NearWater","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Roughness","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"SlopeBlend","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"TileSize","type":"number","writable":true,"valueType":"float","storage":"field"}

@@ -130,7 +130,7 @@ TEST_CASE(
 				++shared;
 				across += level != key.Level ? 1 : 0;
 				differ += other->Normal != vertex.Normal || other->Material != vertex.Material ||
-								  other->ParentNormal != vertex.ParentNormal
+								  other->ParentNormal != vertex.ParentNormal || other->Shore != vertex.Shore
 							  ? 1
 							  : 0;
 			}
@@ -367,6 +367,7 @@ TEST_CASE("ground from a file or the wire keeps to what a script may set", "[sce
 		sent.From = -5.0f;
 		sent.CrownSize = 1.0e30f;
 		sent.TileSize = 0.0f;
+		sent.NearWater = 1.0e30f;
 		sent.Material = core::Name("rock.amaterial");
 		sent.Index = 250;
 		core::ByteWriter writer;
@@ -388,6 +389,7 @@ TEST_CASE("ground from a file or the wire keeps to what a script may set", "[sce
 		CHECK(got.From == 0.0f);
 		CHECK(got.CrownSize == 1024.0f);
 		CHECK(got.TileSize == 0.05f);
+		CHECK(got.NearWater == RiverNetwork::SHORE - 1.0f);
 		CHECK(got.Material == sent.Material);
 		CHECK(got.Index == MAXIMUM_TERRAIN_LAYERS - 1);
 	}

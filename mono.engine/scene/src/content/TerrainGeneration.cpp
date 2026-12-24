@@ -20,6 +20,7 @@
 #include <cmath>
 #include <map>
 #include <mutex>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -60,12 +61,14 @@ namespace engine::scene {
 		struct GeneratorTable {
 			std::mutex Lock;
 			std::map<uint32_t, TerrainHeightFunction> Functions;
+			std::set<uint32_t> Islands;
 
 			GeneratorTable() {
 				Functions[core::Name("Flat").Id()] = FlatHeight;
 				Functions[core::Name("Hills").Id()] = HillsHeight;
 				Functions[core::Name("Ridges").Id()] = RidgesHeight;
 				Functions[core::Name("Island").Id()] = detail::IslandHeight;
+				Islands.insert(core::Name("Island").Id());
 			}
 		};
 
@@ -153,7 +156,7 @@ namespace engine::scene {
 		}
 	}
 
-	void RegisterTerrainGenerator(core::Name name, TerrainHeightFunction function) {
+	void RegisterTerrainGenerator(core::Name name, TerrainHeightFunction function, bool island) {
 		if (!name.IsValid()) return;
 		GeneratorTable &table = Generators();
 		std::lock_guard lock(table.Lock);
@@ -161,6 +164,10 @@ namespace engine::scene {
 			table.Functions.erase(name.Id());
 		else
 			table.Functions[name.Id()] = function;
+		if (function != nullptr && island)
+			table.Islands.insert(name.Id());
+		else
+			table.Islands.erase(name.Id());
 	}
 
 	TerrainHeightFunction FindTerrainGenerator(core::Name name) {
@@ -169,6 +176,13 @@ namespace engine::scene {
 		std::lock_guard lock(table.Lock);
 		const auto found = table.Functions.find(name.Id());
 		return found == table.Functions.end() ? nullptr : found->second;
+	}
+
+	bool IsIslandGenerator(core::Name name) {
+		if (!name.IsValid()) return false;
+		GeneratorTable &table = Generators();
+		std::lock_guard lock(table.Lock);
+		return table.Islands.contains(name.Id());
 	}
 
 	uint64_t TerrainRecipeSignature(const Terrain &terrain) {

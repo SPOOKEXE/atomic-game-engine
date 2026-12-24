@@ -451,7 +451,7 @@ state until v0.19.
 | `scene.SkinContactState` | 56 | 8 | . | . | . | . | yes | A SkinContact's contacts as the presenting side last read them back, and the contactors then in touch, for `GetContacts`. Not saved. |
 | `scene.SkyboxCompute` | 48 | 4 | yes | . | . | . | . | Procedural sky controls on a `SkyboxCompute` instance: zenith, horizon and ground colours, deterministic stars and sun size, generated into one resident environment texture. |
 | `scene.SkyboxTextures` | 28 | 4 | yes | . | . | . | . | Six CDN texture names on a `SkyboxTextures` instance, one per cube face. Only the first such instance below `Lighting` is selected and demanded. |
-| `scene.SmoothTerrain` | 16 | 4 | yes | yes | . | . | . | On the `Terrain`: whether its ground is a field that is edited in place, the metres between two samples of it, and how far and how finely it is drawn. |
+| `scene.SmoothTerrain` | 20 | 4 | yes | yes | . | . | . | On the `Terrain`: whether its ground is a field that is edited in place, the metres between two samples of it, how far and how finely it is drawn, and how many rivers run through it. |
 | `scene.SoftBody` | 72 | 8 | yes | yes | . | . | . | Makes its Mesh soft: the stiffness, volume pressure, shape retention, damping, mass, collision and substeps the deform runtime steps it with, and which of the deformed and rest shapes a presenting side draws. |
 | `scene.SoftBodyLayer` | 24 | 4 | yes | yes | . | . | . | A sphere in its parent SoftBody's mesh frame whose vertices give way more or crease more than the rest of the body. |
 | `scene.SoftTissue` | 52 | 4 | yes | yes | . | . | . | Soft tissue on its parent part: the surface follows the part's pose closely by Recovery, except in its SoftTissueRegion children, which lag and jiggle as lumps. |
@@ -497,8 +497,9 @@ state until v0.19.
 | `scene.TerrainChunk` | 16 | 8 | yes | . | . | . | yes | Which chunk a generated `TerrainChunk` part is and which recipe built it. Local derived state: never saved or replicated, and a stale row is rebuilt. |
 | `scene.TerrainGathered` | 64 | 8 | yes | . | . | . | yes | Resource: the regions of the world as one sorted volume, made again when one changes. Never saved or sent. |
 | `scene.TerrainHeights` | 16 | 8 | yes | . | . | . | yes | Resource: the heights of the squares of ground last made solid, kept so that an edit builds them again quickly. Never saved or sent. |
-| `scene.TerrainLayer` | 60 | 4 | yes | . | . | . | . | On a `TerrainLayer`: the material or colour the ground is covered with, and the slopes and heights it covers. |
+| `scene.TerrainLayer` | 64 | 4 | yes | . | . | . | . | On a `TerrainLayer`: the material or colour the ground is covered with, and the slopes and heights it covers. |
 | `scene.TerrainRegion` | 216 | 8 | yes | . | . | . | . | On a `TerrainRegion`: the edited bricks of one cube of ground, 32 voxels a side. Everywhere else the ground is what the recipe makes. |
+| `scene.TerrainRivers` | 32 | 8 | yes | . | . | . | yes | Resource: the rivers and ponds of the recipe's ground, or the work that is making them. Never saved or sent: every machine makes the same. |
 | `scene.TextContent` | 32 | 8 | yes | . | . | . | . | The text a `StringValue` or `LocalizationTable` holds, verbatim and not interned. Written through the `Value` property and by Rojo `.txt`/`.csv` sync. |
 | `scene.TextureCatalogue` | 64 | 8 | yes | . | . | . | yes | Resource: the flipbook facts - grid, frame count and rate - the content pump learned about each loaded texture. |
 | `scene.Tool` | 32 | 4 | yes | . | . | . | . | On a `Tool` instance: where its handle sits relative to the grip point, whether it can be used, and whether a click uses it. The grip pose and `ActivateTool` read it. |
@@ -648,4 +649,4 @@ state until v0.19.
 
 ---
 
-544 components registered by the engine, 0 without a description.
+545 components registered by the engine, 0 without a description.

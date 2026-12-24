@@ -79,7 +79,10 @@ namespace studio {
 			Universe->Enter(Active, [&](Store &store) {
 				terrain = engine::scene::TerrainInstanceOf(store);
 				smooth = engine::scene::HasSmoothTerrain(store);
-				if (smooth) bricks = engine::scene::TerrainSnapshotOf(store).Volume->Bricks().size();
+				if (smooth)
+					bricks = engine::scene::TerrainSnapshotOf(store, engine::scene::TerrainWait::Never)
+								 .Volume->Bricks()
+								 .size();
 				store.Each<const engine::scene::TerrainLayer>([&](Entity instance,
 																  const engine::scene::TerrainLayer &layer) {
 					if (store.ClassOf(instance).IsValid())
@@ -233,7 +236,8 @@ namespace studio {
 				panel.Held.Viewport = viewport;
 				panel.Held.World = world;
 				panel.Held.Level = under->Position.Y;
-				panel.Held.Before = engine::scene::TerrainSnapshotOf(store).Volume;
+				panel.Held.Before =
+					engine::scene::TerrainSnapshotOf(store, engine::scene::TerrainWait::Never).Volume;
 			}
 			if (!panel.Held.Active || panel.Held.World != world) return;
 			const double now = ImGui::GetTime();

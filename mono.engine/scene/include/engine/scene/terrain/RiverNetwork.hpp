@@ -1,0 +1,173 @@
+#pragma once
+
+// The rivers and ponds of a generated land.
+//
+// They come from the land's own height function: where rain on it would gather and
+// which way it would run. One network answers for all of it, so the bed that is cut
+// into the ground and the water that lies in it are of one line. It is worked out once
+// for a seed and never changes, so any thread may read it.
+//
+// Every machine works it out for itself and gets the same bits.
+//
+// @tier L7 · shared
+
+#include <engine/scene/content/TerrainGeneration.hpp>
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <vector>
+
+namespace engine::parallel {
+	class TaskScope;
+	template <class T> class Task;
+}
+
+namespace engine::scene {
+	// What a network is worked out from.
+	struct RiverRecipe {
+		// A land round the world's zero with sea all about it: below zero is sea.
+		TerrainHeightFunction Height = nullptr;
+		uint64_t Seed = 0;
+		// Metres that a height of one stands for.
+		float VerticalExtent = 0.0f;
+		// Square kilometres of land that make a stream when their rain comes together.
+		float Catchment = 2.0f;
+
+		bool operator==(const RiverRecipe &) const = default;
+	};
+
+	// How far from the world's zero, along x and z, rivers are looked for, in metres.
+	inline constexpr double RIVER_LAND = 75'008.0;
+
+	// One point in the middle of a stream, in metres from the world's zero.
+	//
+	// Between two points of a stretch the middle runs along
+	// `core::CatmullRomPoint` of the four points round it, taken in plan with their Y
+	// at zero, and mirrored past the ends: `2 * end - next`. The other values run
+	// straight between the points by the same share. The bed is round:
+	// `Depth * (1 - side * side)` under the surface, `side` -1 to 1 across `Width`.
+	struct RiverPoint {
+		float X = 0.0f;
+		// Of the surface of the water. Never above that of the point before.
+		float Y = 0.0f;
+		float Z = 0.0f;
+		float Width = 0.0f;
+		float Depth = 0.0f;
+		// Metres a second towards the next point.
+		float Speed = 0.0f;
+
+		bool operator==(const RiverPoint &) const = default;
+	};
+
+	// Points in a row from a spring to the sea, a pond or a larger stream. The larger of
+	// two streams that meet runs on through the junction, and the last point of the other
+	// has the place and the height of a point of it.
+	struct RiverStretch {
+		static constexpr uint32_t NOWHERE = ~uint32_t(0);
+
+		uint32_t First = 0;
+		uint32_t Count = 0;
+		// The point of the larger stream it runs into, or `NOWHERE`.
+		uint32_t Into = NOWHERE;
+
+		bool operator==(const RiverStretch &) const = default;
+	};
+
+	// Still water in a hollow that no stream leaves: an ellipse with a round bed,
+	// `Depth * (1 - r * r)` under its surface.
+	struct RiverPond {
+		float X = 0.0f;
+		float Y = 0.0f;
+		float Z = 0.0f;
+		// Metres from the middle to the edge, along its own x and z.
+		float HalfX = 0.0f;
+		float HalfZ = 0.0f;
+		// Where its own x points in the world, of length one.
+		float TurnX = 1.0f;
+		float TurnZ = 0.0f;
+		float Depth = 0.0f;
+
+		bool operator==(const RiverPond &) const = default;
+	};
+
+	// The water nearest a place.
+	struct RiverShore {
+		// Metres from the edge of the water, below zero in it.
+		float Away = 0.0f;
+		// The height of the surface there.
+		float Surface = 0.0f;
+	};
+
+	// See the top of the file.
+	class RiverNetwork {
+	  public:
+		// How far from every edge `ShoreAt` finds the water, at least, in metres.
+		static constexpr float SHORE = 6.0f;
+
+		std::span<const RiverPoint> Points() const {
+			return Line;
+		}
+		// Each before the one it runs into.
+		std::span<const RiverStretch> Stretches() const {
+			return Runs;
+		}
+		std::span<const RiverPond> Ponds() const {
+			return Still;
+		}
+
+		// The ground with beds and banks in it.
+		//
+		// @param x,z    Metres from the world's zero.
+		// @param height Of the land there without rivers, in metres.
+		// @threadsafe
+		float Carve(double x, double z, float height) const;
+
+		// @return False when no water is near.
+		// @threadsafe
+		bool ShoreAt(double x, double z, RiverShore &out) const;
+
+		// Of every point, stretch and pond. The same on every machine.
+		uint64_t Signature() const {
+			return Hash;
+		}
+		// What it holds, in bytes.
+		size_t Bytes() const;
+
+	  private:
+		friend class RiverGrower;
+
+		// The line from one point to the next, from the point: `a t + b t^2 + c t^3`.
+		struct Curve {
+			std::array<float, 3> X{}, Z{};
+			// How far it leaves the straight line, and how far the land is over the
+			// water at its two ends.
+			float Bulge = 0.0f, Cut = 0.0f, NextCut = 0.0f;
+			uint32_t Stretch = 0;
+		};
+		struct Near {
+			double Away, Surface, Bed, Cut, Half;
+		};
+		// The nearest place of a curve. False when that is too far to matter.
+		bool Nearest(uint32_t point, double x, double z, Near &out) const;
+		template <class F> void EachNear(double x, double z, F &&with) const;
+
+		std::vector<RiverPoint> Line;
+		std::vector<Curve> Curves; // By the point they start at.
+		std::vector<RiverStretch> Runs;
+		std::vector<RiverPond> Still;
+		std::vector<float> StillCuts;
+		// What is near each square of the land, those of one stretch together: a point,
+		// or past the last point a pond.
+		std::vector<uint32_t> SquareStart, SquareItems;
+		uint64_t Hash = 0;
+	};
+
+	// Works a network out as tasks of `scope`, which must outlive it. A second of one
+	// thread's time in each three or so, so not for a frame to wait on.
+	//
+	// @param recipe By value: the work goes on after the caller has returned.
+	parallel::Task<std::shared_ptr<const RiverNetwork>>
+	GrowRivers(parallel::TaskScope &scope, RiverRecipe recipe);
+}

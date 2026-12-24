@@ -24,6 +24,7 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/terrain/RiverNetwork.hpp>
 #include <engine/scene/terrain/TerrainVolume.hpp>
 
 #include <array>
@@ -47,6 +48,9 @@ namespace engine::scene {
 		// How many of its own widths away a chunk is drawn at full detail. More is
 		// finer and slower.
 		float Detail = 3.0f;
+		// Square kilometres of land that make a stream when their rain comes together,
+		// or zero for no rivers. Only an island has them: see `RegisterTerrainGenerator`.
+		float RiverCatchment = 0.0f;
 		// Off is the grid of `Terrain`.
 		bool Smooth = false;
 		// Explicit padding.
@@ -55,6 +59,10 @@ namespace engine::scene {
 	inline constexpr float MINIMUM_VOXEL_SIZE = 0.125f;
 	inline constexpr float MAXIMUM_VOXEL_SIZE = 64.0f;
 	inline constexpr float MAXIMUM_TERRAIN_HORIZON = 500'000.0f;
+	// The most a `RiverCatchment` may be, and the least that is not zero: under it there
+	// are more streams than land between them.
+	inline constexpr float MINIMUM_RIVER_CATCHMENT = 0.25f;
+	inline constexpr float MAXIMUM_RIVER_CATCHMENT = 1000.0f;
 
 	// Bricks along one side of a region.
 	inline constexpr int32_t TERRAIN_REGION = 2;
@@ -107,6 +115,9 @@ namespace engine::scene {
 		// Metres between the crowns of the wood that a layer with `From` stands
 		// for, or zero for an even cover.
 		float CrownSize = 0.0f;
+		// Metres from the edge of a river or a pond of the ground that it covers, with the
+		// bed, or zero for one that lies everywhere. Not for one with a `From`.
+		float NearWater = 0.0f;
 		// Which layer it is, which is what a painted corner stores.
 		uint8_t Index = 0;
 		// Off leaves the layer to brushes and scripts.
@@ -122,11 +133,17 @@ namespace engine::scene {
 	struct TerrainSnapshot {
 		std::shared_ptr<const TerrainVolume> Volume;
 		TerrainHeightFunction Height = nullptr;
+		// Cut into the ground `Height` makes. Null without any.
+		std::shared_ptr<const RiverNetwork> Rivers;
 		uint64_t Seed = 0;
 		float VerticalExtent = 0.0f;
 		float VoxelSize = 1.0f;
 		// A signature of the recipe, without the edits. Never zero.
 		uint64_t Recipe = 0;
+		// Whether rivers for newer settings are still being worked out. Until they are
+		// there the ground is the one before, or none at all, so a bed never opens in
+		// ground somebody has seen without it.
+		bool Growing = false;
 
 		// Reads this object, which must stay where it is.
 		TerrainField Field() const;
@@ -140,8 +157,20 @@ namespace engine::scene {
 	// the recipe puts ground into it, so what somebody built stands without one.
 	bool HasSmoothTerrain(const ecs::Store &store);
 
+	// What a caller does while the rivers of the ground are being worked out, which
+	// takes about a second once for each seed.
+	enum class TerrainWait : uint8_t {
+		// Takes the ground as `TerrainSnapshot::Growing` says. For what is asked again
+		// each frame.
+		Never,
+		// Waits when there is no ground yet, so that nothing falls through it.
+		Start,
+		// Waits. For what needs the answer for the settings as they are, such as a script.
+		Always,
+	};
+
 	// The ground now. Gathers the regions again when one has changed.
-	TerrainSnapshot TerrainSnapshotOf(ecs::Store &store);
+	TerrainSnapshot TerrainSnapshotOf(ecs::Store &store, TerrainWait wait = TerrainWait::Always);
 
 	// Changes the ground. Creates and removes regions as it needs, so an empty
 	// world stays empty when a hole is filled again.
@@ -227,6 +256,7 @@ namespace engine::scene {
 	// The components and classes. Called by the scene's own registration.
 	//@{
 	void RegisterTerrainComponents();
+	void RegisterTerrainRivers();
 	void RegisterTerrainClasses(ecs::ClassId instance, ecs::ClassId terrain);
 	//@}
 }

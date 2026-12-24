@@ -30,6 +30,8 @@ namespace engine::core {
 }
 
 namespace engine::scene {
+	class RiverNetwork;
+
 	// Corners along one side of a brick.
 	inline constexpr int32_t TERRAIN_BRICK = 16;
 	inline constexpr size_t TERRAIN_BRICK_CORNERS = size_t(TERRAIN_BRICK) * TERRAIN_BRICK * TERRAIN_BRICK;
@@ -129,6 +131,8 @@ namespace engine::scene {
 		const void *Context = nullptr;
 		const TerrainVolume *Volume = nullptr;
 		float VoxelSize = 1.0f;
+		// The water whose beds are in `Ground`, or none.
+		const RiverNetwork *Rivers = nullptr;
 
 		// The height function at a corner's column, or far below with none.
 		float HeightAt(int32_t x, int32_t z) const;

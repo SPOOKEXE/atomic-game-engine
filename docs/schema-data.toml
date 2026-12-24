@@ -9,9 +9,9 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 535
+components = 536
 classes = 263
-properties = 5534
+properties = 5536
 enums = 147
 functions = 332
 
@@ -4523,7 +4523,7 @@ described = false
 ["components"."scene.SmoothTerrain"]
 name = "scene.SmoothTerrain"
 kind = "Data"
-size = 16
+size = 20
 alignment = 4
 trivial = true
 serialisable = true
@@ -5075,7 +5075,7 @@ described = false
 ["components"."scene.TerrainLayer"]
 name = "scene.TerrainLayer"
 kind = "Data"
-size = 60
+size = 64
 alignment = 4
 trivial = true
 serialisable = true
@@ -5088,6 +5088,18 @@ described = false
 name = "scene.TerrainRegion"
 kind = "Data"
 size = 216
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.TerrainRivers"]
+name = "scene.TerrainRivers"
+kind = "Data"
+size = 32
 alignment = 8
 trivial = false
 serialisable = true
@@ -55305,7 +55317,7 @@ name = "Terrain"
 creatable = false
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Terrain", "scene.SmoothTerrain"]
-property_count = 19
+property_count = 20
 
 ["classes"."Terrain"."properties"."Parent"]
 name = "Parent"
@@ -55525,6 +55537,18 @@ writes = ["scene.SmoothTerrain"]
 
 ["classes"."Terrain"."properties"."Detail"]
 name = "Detail"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SmoothTerrain"]
+writes = ["scene.SmoothTerrain"]
+
+["classes"."Terrain"."properties"."RiverCatchment"]
+name = "RiverCatchment"
 type = "Float"
 value_size = 4
 kind = "Field"
@@ -56683,7 +56707,7 @@ name = "TerrainLayer"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.TerrainLayer"]
-property_count = 19
+property_count = 20
 
 ["classes"."TerrainLayer"."properties"."Parent"]
 name = "Parent"
@@ -56891,6 +56915,18 @@ writes = ["scene.TerrainLayer"]
 
 ["classes"."TerrainLayer"."properties"."CrownSize"]
 name = "CrownSize"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."NearWater"]
+name = "NearWater"
 type = "Float"
 value_size = 4
 kind = "Field"

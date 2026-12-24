@@ -94,14 +94,15 @@ vec4 TerrainCrowns(vec2 place, vec3 way, vec3 normal, float facing, float size, 
 	return crown;
 }
 
-TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4]) {
+// @param shore Metres from the edge of the nearest river, as `TerrainWeightsWide` wants it.
+TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4], float shore) {
 	vec3 placeX = dFdx(place), placeY = dFdy(place);
 	float width = max(length(placeX), length(placeY));
 	uvec4 ids;
 	vec4 weights;
 	uint farId;
 	float farShare;
-	TerrainWeightsWide(place, normal, painted, width, ids, weights, farId, farShare);
+	TerrainWeightsWide(place, normal, painted, shore, width, ids, weights, farId, farShare);
 	bool mapped = terrainColours.Kind.x > 0.5;
 	TerrainSurface surface = TerrainSurface(vec3(0.0), 0.0, normal, 1.0);
 	if (mapped) {

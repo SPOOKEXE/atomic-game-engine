@@ -28,7 +28,8 @@ namespace engine::render {
 				  layer.HeightBlend,
 				  layer.From,
 				  layer.CrownSize,
-				  layer.TileSize})
+				  layer.TileSize,
+				  layer.NearWater})
 				key = scene::TerrainMix(key, std::bit_cast<uint32_t>(value));
 			return scene::TerrainMix(
 				key,
@@ -49,7 +50,7 @@ namespace engine::render {
 		// The volume is swapped whole when an edit lands, so an unchanged handle is
 		// unchanged ground.
 		const std::shared_ptr<const scene::TerrainVolume> before = view->Ground.Volume;
-		view->Ground = scene::TerrainSnapshotOf(store);
+		view->Ground = scene::TerrainSnapshotOf(store, scene::TerrainWait::Never);
 		if (view->EditsKey == 0 || view->Ground.Volume != before) {
 			uint64_t key = 1;
 			for (const scene::TerrainPlacedBrick &brick : view->Ground.Volume->Bricks())

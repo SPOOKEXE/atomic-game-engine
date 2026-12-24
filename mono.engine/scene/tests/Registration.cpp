@@ -108,6 +108,7 @@ namespace registration_test {
 		"scene.TerrainHeights",
 		"scene.TerrainLayer",
 		"scene.TerrainRegion",
+		"scene.TerrainRivers",
 		"scene.FoliageField",
 		"scene.FoliageBuilt",
 		"scene.FoliageSpecies",
