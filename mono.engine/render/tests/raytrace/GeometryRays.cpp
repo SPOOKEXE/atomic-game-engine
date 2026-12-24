@@ -4,6 +4,7 @@
 #include "raytrace/GeometryRays.hpp"
 
 #include "../RenderFixture.hpp"
+#include "raytrace/RayScene.hpp"
 
 #include <engine/assets/Mesh.hpp>
 #include <engine/render/resources/MeshTable.hpp>
@@ -293,6 +294,75 @@ TEST_CASE("the device follows a world that streams", "[render][gpu][raytrace][.]
 		unlike += a.Found != b.Found || a.Source != b.Source ? 1 : 0;
 	}
 	CHECK(unlike <= 1);
+}
+
+// Joints are written every frame, moved or not. Only the bodies whose joints moved take a pose,
+// and only what those changed is sent, also when that is more than ordinary uploads have.
+TEST_CASE("only bodies that move are posed for rays", "[render][gpu][raytrace][.]") {
+	World world;
+	Renderer &renderer = world.Fixture.Render;
+	constexpr uint32_t BODIES = 60, LARGE = 200;
+	REQUIRE(renderer.AddMesh(core::Name("rays.body"), Sheet(12, 0.1f, true)));
+	REQUIRE(renderer.AddMesh(core::Name("rays.large"), Sheet(LARGE, 0.1f, true)));
+	for (uint32_t index = 0; index <= BODIES; ++index) {
+		const bool large = index == BODIES;
+		const float x = float(index % 10) * 1.2f - 5.4f, y = float(index / 10) * 1.2f - 3.0f;
+		scene::DrawInstance &row = world.Add(
+			large ? "rays.large" : "rays.body",
+			core::CFrame({large ? 0.0f : x, large ? 0.0f : y, large ? -9.0f : -5.0f}),
+			large ? core::Vector3{16, 16, 1} : core::Vector3{1, 1, 1}
+		);
+		row.SkinFirst = index * 2;
+		row.SkinCount = 2;
+	}
+	std::vector<core::CFrame> joints((BODIES + 1) * 2);
+	std::vector<Ray> rays;
+	for (int y = 0; y < 48; ++y)
+		for (int x = 0; x < 80; ++x)
+			rays.push_back(
+				Towards({float(x) * 0.17f - 6.7f, float(y) * 0.17f - 4.0f, 0}, {0.01f, 0.02f, -1})
+			);
+
+	const auto look = [&](uint64_t bodies, uint64_t triangles) {
+		// Written again somewhere else, as an animator does.
+		world.Joints = std::vector<core::CFrame>(joints);
+		RayScene &scene = RaySceneFor(*RendererAccess::State(renderer), world.Now(), RayUse::Measure);
+		const RayScene::Tally before = scene.Done;
+		const GeometryRayBatch device = world.Ask(rays);
+		const RayScene::Tally after = scene.Done;
+		const GeometryRayBatch host = TraceGeometryRays(renderer, world.Now(), rays, WHOLE);
+		CHECK(after.Refits - before.Refits == bodies);
+		CHECK(after.Refitted - before.Refitted == triangles);
+		uint32_t unlike = 0, hits = 0;
+		for (size_t index = 0; index < rays.size(); ++index) {
+			const GeometryRayResult &a = device.Results[index], &b = host.Results[index];
+			hits += b.Found ? 1 : 0;
+			unlike += a.Found != b.Found || a.Source != b.Source || std::abs(a.Distance - b.Distance) > 1e-3f;
+		}
+		CHECK(hits > rays.size() / 2);
+		CHECK(unlike <= 2);
+		return after.Bytes - before.Bytes;
+	};
+	const uint64_t body = 12 * 12 * 2, sheet = uint64_t(LARGE) * LARGE * 2;
+	world.Joints = joints;
+	world.Ask(rays);
+	for (int frame = 0; frame < 5; ++frame)
+		CHECK(look(0, 0) == 0);
+	const auto swing = [&](uint32_t index, float by) { joints[index * 2 + 1].Position.Z = by; };
+	swing(7, 0.5f);
+	CHECK(look(1, body) > 0);
+	for (int frame = 0; frame < 3; ++frame) {
+		for (uint32_t index = 0; index < BODIES; ++index)
+			swing(index, 0.1f + 0.2f * float(frame) + 0.01f * float(index));
+		look(BODIES, BODIES * body);
+	}
+	// One of eighty thousand triangles: the first upload of that size has a buffer of its own,
+	// and those after it share one that is kept.
+	for (int frame = 0; frame < 5; ++frame) {
+		swing(BODIES, 0.3f * float(frame + 1));
+		CHECK(look(1, sheet) > uint64_t(4) << 20);
+	}
+	CHECK(look(0, 0) == 0);
 }
 
 TEST_CASE("geometry rays follow moves, edits, poses and cutouts", "[render][gpu][raytrace][.]") {

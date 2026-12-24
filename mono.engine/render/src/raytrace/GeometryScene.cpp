@@ -161,6 +161,7 @@ namespace engine::render {
 			const GeometryMesh &shape,
 			std::span<const glm::vec3> corners,
 			std::span<const glm::vec3> normals,
+			std::span<const uint32_t> packed,
 			std::span<const uint32_t> order,
 			TracedTriangle *triangles,
 			TracedCorner *rows
@@ -177,12 +178,14 @@ namespace engine::render {
 					corners[index[2]],
 					0,
 				};
-				const glm::vec3 flat = glm::cross(triangle.B - triangle.A, triangle.C - triangle.A);
 				for (size_t corner = 0; corner < 3; ++corner) {
 					TracedCorner &out = rows[row * 3 + corner];
 					out.TexCoord = shape.TexCoords.empty() ? glm::vec2(0.0f) : shape.TexCoords[index[corner]];
 					const glm::vec3 smooth = normals.empty() ? glm::vec3(0.0f) : normals[index[corner]];
-					out.Normal = PackNormal(glm::dot(smooth, smooth) > 0.0f ? smooth : flat);
+					if (glm::dot(smooth, smooth) > 0.0f)
+						out.Normal = packed.empty() ? PackNormal(smooth) : packed[index[corner]];
+					else
+						out.Normal = PackNormal(glm::cross(triangle.B - triangle.A, triangle.C - triangle.A));
 				}
 				if (shape.Paint.empty()) continue;
 				float leaf = 0.0f;
@@ -233,6 +236,7 @@ namespace engine::render {
 					shape,
 					shape.Positions,
 					shape.Normals,
+					{},
 					std::span(*Built.Order).subspan(Row, slice),
 					Built.Triangles.data() + Row,
 					Built.Corners.data() + Row * 3
@@ -273,7 +277,9 @@ namespace engine::render {
 				(1.0f - std::abs(folded.x)) * (folded.y >= 0.0f ? 1.0f : -1.0f),
 			};
 		const auto quantise = [](float value) {
-			return uint32_t(uint16_t(int16_t(std::lround(std::clamp(value, -1.0f, 1.0f) * 32767.0f))));
+			const float whole = std::clamp(value, -1.0f, 1.0f) * 32767.0f;
+			// `std::lround`, which is a call into the library for each of a frame's normals.
+			return uint32_t(uint16_t(int16_t(double(whole) + (whole < 0.0f ? -0.5 : 0.5))));
 		};
 		return quantise(folded.x) | quantise(folded.y) << 16;
 	}
@@ -682,10 +688,7 @@ namespace engine::render {
 			mesh.PoseQueued = false;
 			std::erase(PoseQueue, index);
 		}
-		if (posed) {
-			Refit(mesh);
-			mesh.BuiltCost = BvhCost(std::span(BottomNodes).subspan(mesh.Nodes.First, mesh.Nodes.Count));
-		}
+		if (posed) mesh.BuiltCost = Refit(mesh);
 		Note(Changes.Triangles, mesh.Tree.First, mesh.Tree.Count);
 		Note(Changes.MeshNodes, mesh.Nodes.First, mesh.Nodes.Count);
 		if (!sameGeometry) {
@@ -698,14 +701,29 @@ namespace engine::render {
 			Place(slot);
 	}
 
-	void GeometryScene::Refit(Mesh &mesh) {
+	float GeometryScene::Refit(Mesh &mesh) {
 		const bool posed = mesh.Built == mesh.Shape;
 		const std::span<const glm::vec3> positions =
 			posed && !mesh.Positions.empty() ? mesh.Positions : mesh.Built->Positions;
 		const std::span<const glm::vec3> normals =
 			posed && !mesh.Normals.empty() ? mesh.Normals : mesh.Built->Normals;
+		const std::span<BvhNode> nodes = std::span(BottomNodes).subspan(mesh.Nodes.First, mesh.Nodes.Count);
+		if (mesh.Tree.Count == 0 || nodes.empty()) return 0.0f;
+		TracedTriangle *const triangles = TriangleRows.data() + mesh.Tree.First;
+		TracedCorner *const corners = CornerRows.data() + size_t(mesh.Tree.First) * 3;
 		// A large mesh has more threads than the one that `RefitPoses` gives it.
 		constexpr size_t GRAIN = 2048;
+		// A corner is in about six triangles, and its normal takes longer than the rest of a row.
+		std::vector<uint32_t> packed(normals.size());
+		parallel::Jobs::For(
+			normals.size(),
+			GRAIN,
+			[&](size_t begin, size_t end) {
+				for (size_t index = begin; index < end; ++index)
+					packed[index] = PackNormal(normals[index]);
+			},
+			GRAIN * 2
+		);
 		parallel::Jobs::For(
 			mesh.Tree.Count,
 			GRAIN,
@@ -714,30 +732,41 @@ namespace engine::render {
 					*mesh.Built,
 					positions,
 					normals,
+					packed,
 					std::span(*mesh.Order).subspan(begin, end - begin),
-					TriangleRows.data() + mesh.Tree.First + begin,
-					CornerRows.data() + (size_t(mesh.Tree.First) + begin) * 3
+					triangles + begin,
+					corners + begin * 3
 				);
 			},
 			GRAIN * 2
 		);
-		for (uint32_t step = mesh.Nodes.Count; step-- > 0 && mesh.Tree.Count > 0;) {
-			BvhNode &node = BottomNodes[mesh.Nodes.First + step];
-			if (node.Count == 0) {
-				const BvhNode *children = &BottomNodes[mesh.Nodes.First + node.First];
-				Enclose(node, children[0], children[1]);
-				continue;
-			}
-			BvhBox box;
-			for (uint32_t item = 0; item < node.Count; ++item) {
-				const TracedTriangle &triangle = TriangleRows[mesh.Tree.First + node.First + item];
-				box.Grow(triangle.A);
-				box.Grow(triangle.B);
-				box.Grow(triangle.C);
-			}
-			node.Minimum = box.Minimum;
-			node.Maximum = box.Maximum;
+		parallel::Jobs::For(
+			nodes.size(),
+			GRAIN,
+			[&](size_t begin, size_t end) {
+				for (BvhNode &node : nodes.subspan(begin, end - begin)) {
+					if (node.Count == 0) continue;
+					BvhBox box;
+					for (const TracedTriangle &triangle : std::span(triangles + node.First, node.Count)) {
+						box.Grow(triangle.A);
+						box.Grow(triangle.B);
+						box.Grow(triangle.C);
+					}
+					node.Minimum = box.Minimum;
+					node.Maximum = box.Maximum;
+				}
+			},
+			GRAIN * 2
+		);
+		// Children come after their parent, so from the back each finds both of its own done.
+		double sum = 0.0;
+		for (size_t index = nodes.size(); index-- > 0;) {
+			BvhNode &node = nodes[index];
+			if (node.Count == 0) Enclose(node, nodes[node.First], nodes[node.First + 1]);
+			sum += double(BvhBox{node.Minimum, node.Maximum}.Area()) * std::max(node.Count, 1u);
 		}
+		const float root = BvhBox{nodes[0].Minimum, nodes[0].Maximum}.Area();
+		return root > 0.0f ? float(sum / root) : 0.0f;
 	}
 
 	void GeometryScene::RefitPoses(const GeometryBudget &budget, GeometryUpdate &report) {
@@ -769,12 +798,8 @@ namespace engine::render {
 			chosen.size(),
 			1,
 			[&](size_t begin, size_t end) {
-				for (Refitted &refitted : std::span(chosen).subspan(begin, end - begin)) {
-					Mesh &mesh = Meshes[refitted.Mesh];
-					Refit(mesh);
-					refitted.Cost =
-						BvhCost(std::span(BottomNodes).subspan(mesh.Nodes.First, mesh.Nodes.Count));
-				}
+				for (Refitted &refitted : std::span(chosen).subspan(begin, end - begin))
+					refitted.Cost = Refit(Meshes[refitted.Mesh]);
 			},
 			triangles * WRITE_COST < WORTH_SHARING ? std::numeric_limits<size_t>::max() : 2
 		);
@@ -785,6 +810,7 @@ namespace engine::render {
 			++mesh.Revision;
 			Version += mesh.Users.empty() ? 0 : 1;
 			++report.MeshesRefitted;
+			report.TrianglesRefitted += mesh.Tree.Count;
 			for (const uint32_t slot : mesh.Users)
 				Place(slot);
 			if (cost > mesh.BuiltCost * budget.RebuildCost) QueueBuild(index);

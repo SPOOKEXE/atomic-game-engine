@@ -46,8 +46,14 @@ namespace engine::render {
 		constexpr std::array<uint32_t, 4> COARSE_CELLS{0, 64, 16, 4};
 		// Uses of a scene before one the device refused asks it again.
 		constexpr uint64_t REFUSED_USES = 600;
-		// The size of `RayScene::Staging`: more than the ground of a frame.
+		// The least size of `RayScene::Staging`: more than the ground of a frame.
 		constexpr uint32_t STAGING_BYTES = 4u << 20;
+		// The most it grows to for bodies that send more than that each frame.
+		constexpr uint32_t MOST_STAGING_BYTES = 32u << 20;
+		// Uses of a scene without such an upload before it is small again.
+		constexpr uint64_t STAGING_REST = 240;
+		// Bytes a thread copies at a time.
+		constexpr size_t COPY_BYTES = 1u << 18;
 		// `GeometryBudget::InstanceWork` for ground: a third of a millisecond, as
 		// boxes this few cost more each.
 		constexpr uint64_t GROUND_INSTANCE_WORK = 1u << 13;
@@ -320,6 +326,8 @@ namespace engine::render {
 		// over the instances is made over a few frames.
 		if (Ground.Arriving()) spent.InstanceWork = std::min(spent.InstanceWork, GROUND_INSTANCE_WORK);
 		Progress = Geometry.Update(spent);
+		Done.Refits += Progress.MeshesRefitted;
+		Done.Refitted += Progress.TrianglesRefitted;
 		for (HeldLook *const look : Retired)
 			if (look->Stamp == 0) look->Stamp = Geometry.AskedMoves() + 1;
 
@@ -1610,6 +1618,14 @@ namespace engine::render {
 		}
 		if (!sound) return refused();
 		MaterialsDirty = LightsDirty = false;
+		const auto dropStaging = [&] {
+			if (Staging != nullptr) gpu::ReleaseTransferBuffer(state.Device, std::exchange(Staging, nullptr));
+			StagingBytes = 0;
+		};
+		if (Large && Count - LargeAt > STAGING_REST) {
+			Large = false;
+			if (StagingBytes > STAGING_BYTES) dropStaging();
+		}
 		if (sends.empty() && growths.empty()) {
 			Refused = false;
 			return true;
@@ -1619,15 +1635,27 @@ namespace engine::render {
 		for (const Send &part : sends)
 			total += part.Size;
 		Done.Bytes += total;
-		// A buffer of its own for the few that are large, so that none of that stays.
-		const bool own = total > STAGING_BYTES;
+		// One that is large for once has a buffer of its own, so that none of that stays. A second
+		// one soon after it says that something large moves every frame.
+		const bool large = total > STAGING_BYTES;
+		const bool own = large && total > StagingBytes && (total > MOST_STAGING_BYTES || !Large);
+		LargeAt = large ? Count : LargeAt;
+		Large = Large || large;
+		if (!own && total > StagingBytes) dropStaging();
 		SDL_GPUTransferBuffer *transfer = own ? nullptr : Staging;
 		if (transfer == nullptr && total <= std::numeric_limits<uint32_t>::max()) {
 			SDL_GPUTransferBufferCreateInfo info{};
 			info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-			info.size = own ? uint32_t(total) : STAGING_BYTES;
+			info.size =
+				own ? uint32_t(total)
+					: std::max(
+						  STAGING_BYTES, uint32_t(std::min<size_t>(total + total / 4, MOST_STAGING_BYTES))
+					  );
 			transfer = gpu::CreateTransferBuffer(state.Device, &info);
-			if (!own) Staging = transfer;
+			if (!own && transfer != nullptr) {
+				Staging = transfer;
+				StagingBytes = info.size;
+			}
 		}
 		auto *mapped = transfer
 						   ? static_cast<std::byte *>(SDL_MapGPUTransferBuffer(state.Device, transfer, !own))
@@ -1636,9 +1664,17 @@ namespace engine::render {
 			if (own && transfer != nullptr) gpu::ReleaseTransferBuffer(state.Device, transfer);
 			return refused();
 		}
+		// Several threads copy a large part: this memory takes longer to write than to read.
 		uint32_t at = 0;
 		for (const Send &part : sends) {
-			std::memcpy(mapped + at, part.Bytes, part.Size);
+			parallel::Jobs::For(
+				part.Size,
+				COPY_BYTES,
+				[&](size_t begin, size_t end) {
+					std::memcpy(mapped + at + begin, part.Bytes + begin, end - begin);
+				},
+				COPY_BYTES * 4
+			);
 			at += part.Size;
 		}
 		SDL_UnmapGPUTransferBuffer(state.Device, transfer);
@@ -1680,6 +1716,7 @@ namespace engine::render {
 			*buffer = {};
 		}
 		if (Staging != nullptr) gpu::ReleaseTransferBuffer(device, std::exchange(Staging, nullptr));
+		StagingBytes = 0;
 		Colours.Release(device);
 		Data.Release(device);
 	}

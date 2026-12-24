@@ -179,6 +179,8 @@ namespace engine::render {
 		// With those that came built since the last one.
 		uint32_t MeshesBuilt = 0;
 		uint32_t MeshesRefitted = 0;
+		// The triangles of those.
+		uint64_t TrianglesRefitted = 0;
 		uint32_t InstancesMoved = 0;
 		// Changes made to the instance tree where it stands.
 		uint32_t InstancesLinked = 0;
@@ -471,8 +473,8 @@ namespace engine::render {
 		// Claims room for a tree's nodes and writes them.
 		GeometryRange ClaimNodes(std::span<const BvhNode> nodes);
 		// Writes the mesh's triangles where its corners are now, and refits its
-		// boxes. Touches nothing that is another mesh's.
-		void Refit(Mesh &mesh);
+		// boxes. Touches nothing that is another mesh's. Gives the `BvhCost` of the new boxes.
+		float Refit(Mesh &mesh);
 		// Refits the meshes whose poses have waited longest, on every thread.
 		void RefitPoses(const GeometryBudget &budget, GeometryUpdate &report);
 		void ReleaseTree(Mesh &mesh);

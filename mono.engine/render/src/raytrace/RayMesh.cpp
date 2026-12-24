@@ -2,6 +2,7 @@
 
 #include <engine/core/Float16.hpp>
 #include <engine/core/math/Four.hpp>
+#include <engine/parallel/Jobs.hpp>
 
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
@@ -225,64 +226,76 @@ namespace engine::render {
 		palette.push_back({Four::From(0.0f, 0.0f, 0.0f, 1.0f), Four::Of(0.0f)});
 
 		const Four zero = Four::Of(0.0f), whole = Four::Of(65535.0f);
-		// Four vertices at a time, the last one repeated to fill the last four.
-		for (size_t index = 0; index < vertices.size(); index += 4) {
-			const size_t taken = std::min<size_t>(4, vertices.size() - index);
-			std::array<const assets::MeshVertex *, 4> four;
-			for (size_t lane = 0; lane < 4; ++lane)
-				four[lane] = &vertices[index + std::min(lane, taken - 1)];
-			const auto turned = [&](const auto &member) {
-				const auto lanes = [&](int axis) {
-					return Four::From(
-						(four[0]->*member)[axis],
-						(four[1]->*member)[axis],
-						(four[2]->*member)[axis],
-						(four[3]->*member)[axis]
-					);
-				};
-				return Lanes{lanes(0), lanes(1), lanes(2)};
-			};
-			const Lanes position = turned(&assets::MeshVertex::Position),
-						normal = turned(&assets::MeshVertex::Normal);
-			Lanes skinned{zero, zero, zero}, faced{zero, zero, zero};
-			Four total = zero;
-			for (size_t influence = 0; influence < 4; ++influence) {
-				float shares[4];
-				std::array<const Joint *, 4> held;
-				for (size_t lane = 0; lane < 4; ++lane) {
-					const size_t joint = four[lane]->Joints[influence];
-					shares[lane] = joint < none ? float(four[lane]->Weights[influence]) : 0.0f;
-					held[lane] = &palette[std::min(joint, none)];
+		// Four vertices at a time, the last one repeated to fill the last four. A large body has
+		// more threads than the one that asks.
+		constexpr size_t GRAIN = 512;
+		parallel::Jobs::For(
+			(vertices.size() + 3) / 4,
+			GRAIN,
+			[&](size_t begin, size_t end) {
+				for (size_t index = begin * 4; index < std::min(end * 4, vertices.size()); index += 4) {
+					const size_t taken = std::min<size_t>(4, vertices.size() - index);
+					std::array<const assets::MeshVertex *, 4> four;
+					for (size_t lane = 0; lane < 4; ++lane)
+						four[lane] = &vertices[index + std::min(lane, taken - 1)];
+					const auto turned = [&](const auto &member) {
+						const auto lanes = [&](int axis) {
+							return Four::From(
+								(four[0]->*member)[axis],
+								(four[1]->*member)[axis],
+								(four[2]->*member)[axis],
+								(four[3]->*member)[axis]
+							);
+						};
+						return Lanes{lanes(0), lanes(1), lanes(2)};
+					};
+					const Lanes position = turned(&assets::MeshVertex::Position),
+								normal = turned(&assets::MeshVertex::Normal);
+					Lanes skinned{zero, zero, zero}, faced{zero, zero, zero};
+					Four total = zero;
+					for (size_t influence = 0; influence < 4; ++influence) {
+						float shares[4];
+						std::array<const Joint *, 4> held;
+						for (size_t lane = 0; lane < 4; ++lane) {
+							const size_t joint = four[lane]->Joints[influence];
+							shares[lane] = joint < none ? float(four[lane]->Weights[influence]) : 0.0f;
+							held[lane] = &palette[std::min(joint, none)];
+						}
+						const Four weight = Four::Load(shares) / whole;
+						if (Four::MaskOver(weight, zero) == 0) continue;
+						Four x = held[0]->Turn, y = held[1]->Turn, z = held[2]->Turn, w = held[3]->Turn;
+						Four::Transpose(x, y, z, w);
+						Four atX = held[0]->Place, atY = held[1]->Place, atZ = held[2]->Place,
+							 atW = held[3]->Place;
+						Four::Transpose(atX, atY, atZ, atW);
+						const Lanes moved = Rotated({x, y, z}, w, position),
+									aimed = Rotated({x, y, z}, w, normal);
+						const auto add = [&](Four &sum, Four value) {
+							sum = sum + Four::WhereOver(weight, zero, value * weight, zero);
+						};
+						add(skinned.X, moved.X + atX);
+						add(skinned.Y, moved.Y + atY);
+						add(skinned.Z, moved.Z + atZ);
+						add(faced.X, aimed.X);
+						add(faced.Y, aimed.Y);
+						add(faced.Z, aimed.Z);
+						total = total + weight;
+					}
+					// Back to one row a vertex: divided by its weights, or as it was without any.
+					const auto write =
+						[&](const Lanes &sum, const Lanes &still, std::vector<glm::vec3> &out) {
+							float x[4], y[4], z[4];
+							Four::WhereOver(total, zero, sum.X / total, still.X).Store(x);
+							Four::WhereOver(total, zero, sum.Y / total, still.Y).Store(y);
+							Four::WhereOver(total, zero, sum.Z / total, still.Z).Store(z);
+							for (size_t lane = 0; lane < taken; ++lane)
+								out[index + lane] = {x[lane], y[lane], z[lane]};
+						};
+					write(skinned, position, positions);
+					write(faced, normal, normals);
 				}
-				const Four weight = Four::Load(shares) / whole;
-				if (Four::MaskOver(weight, zero) == 0) continue;
-				Four x = held[0]->Turn, y = held[1]->Turn, z = held[2]->Turn, w = held[3]->Turn;
-				Four::Transpose(x, y, z, w);
-				Four atX = held[0]->Place, atY = held[1]->Place, atZ = held[2]->Place, atW = held[3]->Place;
-				Four::Transpose(atX, atY, atZ, atW);
-				const Lanes moved = Rotated({x, y, z}, w, position), aimed = Rotated({x, y, z}, w, normal);
-				const auto add = [&](Four &sum, Four value) {
-					sum = sum + Four::WhereOver(weight, zero, value * weight, zero);
-				};
-				add(skinned.X, moved.X + atX);
-				add(skinned.Y, moved.Y + atY);
-				add(skinned.Z, moved.Z + atZ);
-				add(faced.X, aimed.X);
-				add(faced.Y, aimed.Y);
-				add(faced.Z, aimed.Z);
-				total = total + weight;
-			}
-			// Back to one row a vertex: divided by its weights, or as it was without any.
-			const auto write = [&](const Lanes &sum, const Lanes &still, std::vector<glm::vec3> &out) {
-				float x[4], y[4], z[4];
-				Four::WhereOver(total, zero, sum.X / total, still.X).Store(x);
-				Four::WhereOver(total, zero, sum.Y / total, still.Y).Store(y);
-				Four::WhereOver(total, zero, sum.Z / total, still.Z).Store(z);
-				for (size_t lane = 0; lane < taken; ++lane)
-					out[index + lane] = {x[lane], y[lane], z[lane]};
-			};
-			write(skinned, position, positions);
-			write(faced, normal, normals);
-		}
+			},
+			GRAIN * 2
+		);
 	}
 }
