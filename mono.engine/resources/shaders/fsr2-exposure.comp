@@ -12,6 +12,13 @@ layout(local_size_x = 1, local_size_y = 1) in;
 layout(set = 0, binding = 1) uniform sampler2D previousExposure;
 layout(set = 1, binding = 0, rg32f) uniform writeonly image2D exposure;
 
+// The most the eased mean may be off, as a logarithm: a factor of two. Samples are
+// mixed in tones that end at one. Exposed a hundred times too bright, everything is
+// close to one there, and two hues mix to something far darker than either. A view
+// that began before its scene had arrived would draw dark lines around everything
+// until the exposure had caught up, or for good where the clock or the picture rests.
+const float BEHIND = 0.7;
+
 void main() {
 	float sum = 0.0;
 	for (int y = 0; y < LumaMipDimensions().y; ++y)
@@ -20,6 +27,7 @@ void main() {
 	float mean = sum / float(LumaMipDimensions().x * LumaMipDimensions().y);
 	if (FrameIndex() != 0) {
 		float before = texelFetch(previousExposure, ivec2(0), 0).y;
+		before = clamp(before, mean - BEHIND, mean + BEHIND);
 		mean = before + (mean - before) * (1.0 - exp(-DeltaTime()));
 	}
 	imageStore(exposure, ivec2(0), vec4(ComputeAutoExposureFromLavg(mean), mean, 0.0, 0.0));

@@ -90,6 +90,7 @@ namespace engine::render {
 			"authored-passes",
 			"water-simulate",
 			"water-surface",
+			"water-motion",
 			"water-underwater",
 			"sky",
 			"fog",

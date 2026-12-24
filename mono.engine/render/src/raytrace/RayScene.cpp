@@ -19,12 +19,14 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <deque>
 #include <limits>
 #include <map>
 #include <optional>
+#include <thread>
 #include <tuple>
 #include <utility>
 
@@ -44,6 +46,11 @@ namespace engine::render {
 		constexpr std::array<uint32_t, 4> COARSE_CELLS{0, 64, 16, 4};
 		// Uses of a scene before one the device refused asks it again.
 		constexpr uint64_t REFUSED_USES = 600;
+		// The size of `RayScene::Staging`: more than the ground of a frame.
+		constexpr uint32_t STAGING_BYTES = 4u << 20;
+		// `GeometryBudget::InstanceWork` for ground: a third of a millisecond, as
+		// boxes this few cost more each.
+		constexpr uint64_t GROUND_INSTANCE_WORK = 1u << 13;
 		// Of white, what a surface shader is taken to send back until its average is
 		// known: middle grey.
 		constexpr float GUESSED_SHARE = 0.18f;
@@ -292,15 +299,20 @@ namespace engine::render {
 		}
 		if (Thins) {
 			Regrade(state, view, read);
-			SyncPlants(state, view);
 		}
+		if (Thins || PlantEye) SyncPlants(state, view);
+		if (GroundRules) SyncGround(state, view);
 		MissingRows = uint32_t(std::ranges::count_if(Unplaced, [this](uint32_t index) {
 			return !Parts[index].Settled;
 		}));
 		WearMeans(state);
 		KeepInBudget();
 		PoseParts(state, view, budget.RefitTriangles);
-		Progress = Geometry.Update(budget);
+		GeometryBudget spent = budget;
+		// Ground comes by the hundred pieces while somebody walks, so its share of the tree
+		// over the instances is made over a few frames.
+		if (Ground.Arriving()) spent.InstanceWork = std::min(spent.InstanceWork, GROUND_INSTANCE_WORK);
+		Progress = Geometry.Update(spent);
 		for (HeldLook *const look : Retired)
 			if (look->Stamp == 0) look->Stamp = Geometry.AskedMoves() + 1;
 
@@ -355,6 +367,8 @@ namespace engine::render {
 		do {
 			Sync(state, view, WITHOUT_LIMIT);
 			Coarsening.Join();
+			// The ground's own work is on other threads and only looked at by `Sync`.
+			if (Ground.Working()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		} while (Working());
 	}
 
@@ -538,9 +552,11 @@ namespace engine::render {
 	}
 
 	void RayScene::KeepInBudget() {
-		const size_t held = Geometry.TriangleCount(), most = Thins ? Thinning.MostTriangles : 0;
+		// The ground has a budget of its own.
+		const auto held = [this] { return Geometry.TriangleCount() - Ground.HeldTriangles(); };
+		const size_t most = Thins ? Thinning.MostTriangles : 0;
 		// A thinned scene keeps what it may soon want again while there is room.
-		if (Unworn && held > most - most / 4) {
+		if (Unworn && held() > most - most / 4) {
 			Unworn = false;
 			std::erase_if(Meshes, [this](const auto &mesh) {
 				if (mesh.second.Users > 0 || mesh.second.Pointless) return false;
@@ -555,7 +571,7 @@ namespace engine::render {
 		const float before = Coarseness;
 		// Taking things for smaller does nothing for the skinned ones, so a crowd of them
 		// takes no more than half of what the rest may have.
-		const size_t still = Geometry.TriangleCount() - PosedTriangles;
+		const size_t still = held() - PosedTriangles;
 		const size_t room = most - std::min(PosedTriangles, most / 2);
 		if (still > room) {
 			// One step finer was too much, and will be again until something changes.
@@ -1434,7 +1450,19 @@ namespace engine::render {
 	bool RayScene::Upload(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command) {
 		if (Lost) return false;
 		ENGINE_PROFILE_CAT("ray scene upload", core::ProfileCategory::Render);
-		const auto refused = [this] {
+		// Buffers that had to grow: the new one starts with what the old one has.
+		struct Growth {
+			SDL_GPUBuffer *Old, *New;
+			uint32_t Bytes;
+		};
+		std::vector<Growth> growths;
+		const auto letGo = [&] {
+			for (const Growth &growth : growths)
+				gpu::ReleaseBuffer(state.Device, growth.Old);
+			growths.clear();
+		};
+		const auto refused = [&] {
+			letGo();
 			if (!Refused)
 				ENGINE_ERROR(
 					"ray scene: the device refused a buffer; traced light stops and is tried again now and "
@@ -1457,7 +1485,7 @@ namespace engine::render {
 		};
 		std::vector<Send> sends;
 		bool sound = true;
-		// Queues the rows of `ranges`, or all of them into a buffer that had to grow.
+		// Queues the rows of `ranges`, or all of them into a buffer that is new.
 		const auto send = [&](RayBuffer &buffer,
 							  const void *rows,
 							  size_t rowSize,
@@ -1480,9 +1508,11 @@ namespace engine::render {
 					sound = false;
 					return;
 				}
-				if (buffer.Handle != nullptr) gpu::ReleaseBuffer(state.Device, buffer.Handle);
+				if (buffer.Handle != nullptr)
+					growths.push_back({buffer.Handle, grown, buffer.Capacity});
+				else
+					ranges = {&whole, 1};
 				buffer = {grown, uint32_t(wanted)};
-				ranges = {&whole, 1};
 			}
 			const uint32_t itemSize = uint32_t(rowSize * rowsPerItem);
 			for (const GeometryRange &range : ranges) {
@@ -1532,7 +1562,7 @@ namespace engine::render {
 		rows(LightRows, lights, LightsDirty ? all : none);
 		if (!sound) return refused();
 		MaterialsDirty = LightsDirty = false;
-		if (sends.empty()) {
+		if (sends.empty() && growths.empty()) {
 			Refused = false;
 			return true;
 		}
@@ -1540,17 +1570,21 @@ namespace engine::render {
 		size_t total = 0;
 		for (const Send &part : sends)
 			total += part.Size;
-		SDL_GPUTransferBufferCreateInfo info{};
-		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-		info.size = uint32_t(total);
-		SDL_GPUTransferBuffer *transfer = total <= std::numeric_limits<uint32_t>::max()
-											  ? gpu::CreateTransferBuffer(state.Device, &info)
-											  : nullptr;
+		// A buffer of its own for the few that are large, so that none of that stays.
+		const bool own = total > STAGING_BYTES;
+		SDL_GPUTransferBuffer *transfer = own ? nullptr : Staging;
+		if (transfer == nullptr && total <= std::numeric_limits<uint32_t>::max()) {
+			SDL_GPUTransferBufferCreateInfo info{};
+			info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+			info.size = own ? uint32_t(total) : STAGING_BYTES;
+			transfer = gpu::CreateTransferBuffer(state.Device, &info);
+			if (!own) Staging = transfer;
+		}
 		auto *mapped = transfer
-						   ? static_cast<std::byte *>(SDL_MapGPUTransferBuffer(state.Device, transfer, false))
+						   ? static_cast<std::byte *>(SDL_MapGPUTransferBuffer(state.Device, transfer, !own))
 						   : nullptr;
 		if (mapped == nullptr) {
-			if (transfer != nullptr) gpu::ReleaseTransferBuffer(state.Device, transfer);
+			if (own && transfer != nullptr) gpu::ReleaseTransferBuffer(state.Device, transfer);
 			return refused();
 		}
 		uint32_t at = 0;
@@ -1561,6 +1595,10 @@ namespace engine::render {
 		SDL_UnmapGPUTransferBuffer(state.Device, transfer);
 		at = 0;
 		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
+		for (const Growth &growth : growths) {
+			const SDL_GPUBufferLocation from{growth.Old, 0}, to{growth.New, 0};
+			SDL_CopyGPUBufferToBuffer(copy, &from, &to, growth.Bytes, false);
+		}
 		for (const Send &part : sends) {
 			const SDL_GPUTransferBufferLocation source{transfer, at};
 			const SDL_GPUBufferRegion destination{part.Buffer, part.Offset, part.Size};
@@ -1568,7 +1606,8 @@ namespace engine::render {
 			at += part.Size;
 		}
 		SDL_EndGPUCopyPass(copy);
-		gpu::ReleaseTransferBuffer(state.Device, transfer);
+		letGo();
+		if (own) gpu::ReleaseTransferBuffer(state.Device, transfer);
 		Refused = false;
 		return true;
 	}
@@ -1591,6 +1630,7 @@ namespace engine::render {
 			if (buffer->Handle != nullptr) gpu::ReleaseBuffer(device, buffer->Handle);
 			*buffer = {};
 		}
+		if (Staging != nullptr) gpu::ReleaseTransferBuffer(device, std::exchange(Staging, nullptr));
 		Colours.Release(device);
 		Data.Release(device);
 	}
@@ -1610,17 +1650,25 @@ namespace engine::render {
 	}
 
 	namespace {
+		// Frames a scene is kept with nobody tracing it.
+		constexpr uint64_t RAYS_KEPT_FRAMES = 240;
+
+		// Ends a scene without waiting for its tasks.
+		void EndScene(RendererAccess::Impl &state, std::unique_ptr<RayScene> scene) {
+			scene->Release(state.Device);
+			state.Rays->Ends.Start("end ray scene", [scene = std::move(scene)]() mutable { scene.reset(); });
+		}
+
 		RayScene &
-		RaySceneOf(RendererAccess::Impl &state, uint64_t id, core::Name name, uint64_t eye, bool thinned) {
+		RaySceneOf(RendererAccess::Impl &state, uint64_t id, core::Name name, uint64_t eye, RayUse use) {
 			constexpr size_t MOST_WORLDS = 4;
 			RayTraceState &rays = RaysOf(state);
 			const uint64_t now = ++rays.Uses;
 			for (RayTraceState::World &world : rays.Worlds)
-				if (world.Id == id && world.Name == name && world.Eye == eye && world.Thinned == thinned) {
+				if (world.Id == id && world.Name == name && world.Eye == eye && world.Use == use) {
 					if (world.Scene->Lost && world.RetryAt == 0) {
 						// What it held goes now; building it all again waits.
-						world.Scene->Release(state.Device);
-						world.Scene = std::make_unique<RayScene>();
+						EndScene(state, std::exchange(world.Scene, std::make_unique<RayScene>()));
 						world.Scene->Serial = now;
 						world.Scene->Lost = world.Scene->Refused = true;
 						world.RetryAt = now + REFUSED_USES;
@@ -1629,6 +1677,7 @@ namespace engine::render {
 						world.RetryAt = 0;
 					}
 					world.LastUsed = now;
+					world.LastFrame = state.FrameCounter;
 					return *world.Scene;
 				}
 			if (rays.Worlds.size() >= MOST_WORLDS) {
@@ -1637,29 +1686,43 @@ namespace engine::render {
 						return a.LastUsed < b.LastUsed;
 					}
 				);
-				oldest->Scene->Release(state.Device);
+				EndScene(state, std::move(oldest->Scene));
 				rays.Worlds.erase(oldest);
 			}
-			rays.Worlds.push_back({id, eye, now, name, thinned, std::make_unique<RayScene>()});
+			rays.Worlds.push_back(
+				{id, eye, now, state.FrameCounter, name, use, std::make_unique<RayScene>()}
+			);
 			rays.Worlds.back().Scene->Serial = now;
 			return *rays.Worlds.back().Scene;
 		}
 	}
 
-	RayScene &RaySceneFor(RendererAccess::Impl &state, const View &view, bool thinned) {
+	RayScene &RaySceneFor(RendererAccess::Impl &state, const View &view, RayUse use) {
 		const uint64_t eye = view.EyeRig != 0 ? view.EyeRig : view.EyeHiddenRows.empty() ? 0 : ~0ull;
-		return RaySceneOf(state, view.World, view.WorldName, eye, thinned);
+		return RaySceneOf(state, view.World, view.WorldName, eye, use);
 	}
 
 	RayScene &RaySceneFor(RendererAccess::Impl &state, uint64_t world, core::Name name) {
-		return RaySceneOf(state, world, name, 0, false);
+		return RaySceneOf(state, world, name, 0, RayUse::Measure);
+	}
+
+	void RestRays(RendererAccess::Impl &state) {
+		if (state.Rays == nullptr) return;
+		RayTraceState &rays = *state.Rays;
+		if (rays.Ends.Outstanding() > 0) rays.Ends.Poll();
+		std::erase_if(rays.Worlds, [&](RayTraceState::World &held) {
+			if (held.Use == RayUse::Measure) return false;
+			if (held.LastFrame + RAYS_KEPT_FRAMES >= state.FrameCounter) return false;
+			EndScene(state, std::move(held.Scene));
+			return true;
+		});
 	}
 
 	void ForgetRays(RendererAccess::Impl &state, uint64_t world, core::Name name) {
 		if (state.Rays == nullptr) return;
-		std::erase_if(state.Rays->Worlds, [&](const RayTraceState::World &held) {
+		std::erase_if(state.Rays->Worlds, [&](RayTraceState::World &held) {
 			if (held.Id != world || held.Name != name) return false;
-			held.Scene->Release(state.Device);
+			EndScene(state, std::move(held.Scene));
 			return true;
 		});
 	}
@@ -1690,13 +1753,14 @@ namespace engine::render {
 			  rays.ResolvePipeline,
 			  rays.SharesPipeline,
 			  rays.GuidePipeline,
-			  rays.LightingPipeline,
 			  rays.AccumulatePipeline,
 			  rays.FilterPipeline,
 			  rays.AccumulateShadowPipeline,
 			  rays.FilterShadowPipeline,
 			  rays.AnswerPipeline,
 			  rays.ComposePipeline})
+			if (pipeline != nullptr) SDL_ReleaseGPUComputePipeline(state.Device, pipeline);
+		for (SDL_GPUComputePipeline *pipeline : rays.LightingPipelines)
 			if (pipeline != nullptr) SDL_ReleaseGPUComputePipeline(state.Device, pipeline);
 		state.Rays.reset();
 	}

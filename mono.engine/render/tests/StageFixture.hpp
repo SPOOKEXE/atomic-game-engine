@@ -184,7 +184,8 @@ namespace engine::render::test {
 			return Fixture.Render.Render(std::span(&View, 1), overlay, Interface, false);
 		}
 
-		// Draws one more frame and reads the half float image a capture node reads.
+		// Draws one more frame and reads the image a capture node reads: half floats, or bytes in
+		// every channel.
 		HdrImage Capture(const char *node) {
 			const uint64_t token =
 				QueueResourceImage(Fixture.Render, View.Pipeline, core::Name(node), View.Slot);
@@ -198,6 +199,14 @@ namespace engine::render::test {
 				}
 				REQUIRE(captured->Status == ResourceImageStatus::Ok);
 				HdrImage image{captured->Width, captured->Height, {}};
+				if (captured->Format == ResourceImageFormat::R8_UNorm) {
+					for (uint32_t y = 0; y < image.Height; ++y)
+						for (uint32_t x = 0; x < image.Width; ++x)
+							image.Pixels.emplace_back(
+								std::to_integer<int>(captured->Pixels[y * captured->RowStride + x]) / 255.0f
+							);
+					return image;
+				}
 				// Four halves a pixel, or two for a motion image.
 				const size_t words = captured->Format == ResourceImageFormat::RG16_Float ? 1 : 2;
 				for (uint32_t y = 0; y < image.Height; ++y)

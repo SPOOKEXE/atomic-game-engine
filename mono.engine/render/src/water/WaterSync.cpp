@@ -27,6 +27,8 @@ namespace engine::render {
 		// Seconds the clock the shaders see runs before it starts over. Their
 		// ripple and foam rates are whole turns of it.
 		constexpr double WATER_CLOCK_SECONDS = 1024.0;
+		// The most the clock goes on in a frame, in seconds. A larger step is a jump.
+		constexpr double LONGEST_WATER_STEP = 1.0;
 		// Frames a world's water, or a view's copies, outlive their last use.
 		constexpr uint64_t KEPT_FRAMES = 600;
 
@@ -485,16 +487,18 @@ namespace engine::render {
 		const glm::vec2 x = stretch(reachOf(0)), z = stretch(reachOf(1));
 		row.Grid = {centre.x, centre.y, side, 0.0f};
 		row.Stretch = {x.x, x.y, z.x, z.y};
+		if (kind == WaterKind::Ocean) row.Extent.x = row.Extent.y = OCEAN_END_METRES;
 		return grid;
 	}
 
 	bool
 	WaterInView(const core::AABB &bounds, const glm::mat4 &viewProjection, const Vector3 &from, bool flat) {
 		const Vector3 eye = WaterEye(viewProjection, from, bounds.Maximum.Y, flat);
-		const float lowX = std::max(bounds.Minimum.X, eye.X - OCEAN_REACH_METRES);
-		const float highX = std::min(bounds.Maximum.X, eye.X + OCEAN_REACH_METRES);
-		const float lowZ = std::max(bounds.Minimum.Z, eye.Z - OCEAN_REACH_METRES);
-		const float highZ = std::min(bounds.Maximum.Z, eye.Z + OCEAN_REACH_METRES);
+		const float reach = std::isinf(bounds.Maximum.X) ? OCEAN_END_METRES : OCEAN_REACH_METRES;
+		const float lowX = std::max(bounds.Minimum.X, eye.X - reach);
+		const float highX = std::min(bounds.Maximum.X, eye.X + reach);
+		const float lowZ = std::max(bounds.Minimum.Z, eye.Z - reach);
+		const float highZ = std::min(bounds.Maximum.Z, eye.Z + reach);
 		if (lowX > highX || lowZ > highZ) return false;
 		return graph::Frustum::FromViewProjection(viewProjection)
 			.Intersects(core::AABB{{lowX, bounds.Minimum.Y, lowZ}, {highX, bounds.Maximum.Y, highZ}});
@@ -545,6 +549,11 @@ namespace engine::render {
 		const bool sections = SameRows(held.Sections, next.Sections);
 		next.Moving = !SamePicture(held, next);
 		next.Revision = next.Moving ? ++resources.Revisions : held.Revision;
+		// A second sync in one frame finds the clock where the first left it.
+		const double step = next.Field.Seconds - held.Field.Seconds;
+		next.Step = held.SyncedFrame == state->FrameCounter	   ? held.Step
+					: step > 0.0 && step <= LONGEST_WATER_STEP ? static_cast<float>(step)
+															   : 0.0f;
 		next.SyncedFrame = state->FrameCounter;
 		next.SectionRows = held.SectionRows;
 		next.SectionBytes = held.SectionBytes;

@@ -1,7 +1,9 @@
 // Which layers cover smooth ground at a place: by slope, height and paint, with
 // edges that wander.
 //
-// Include after defining TERRAIN_RULES, a uniform binding of the fragment stage.
+// Include after defining TERRAIN_RULES, a uniform binding of the fragment stage. A
+// stage that keeps the rules elsewhere defines TERRAIN_ANCHOR and TERRAIN_RULE(index)
+// instead, which give a `vec4` and a `TerrainRule` as the uniform below has them.
 // `at` is metres from a point the caller picks, its anchor. Whoever fills the
 // uniform works out in doubles where the anchor is, so nothing here sees a large
 // number or a moved origin.
@@ -14,12 +16,16 @@ struct TerrainRule {
 	vec4 Height;
 };
 
+#ifdef TERRAIN_RULES
 layout(set = 3, binding = TERRAIN_RULES) uniform TerrainRules {
 	// xz: the anchor in the noise's repeat of 65536 m. y: its metres above the
 	// world's zero. w: how many layers.
 	vec4 Anchor;
 	TerrainRule Rows[16];
 } terrainRules;
+#define TERRAIN_ANCHOR terrainRules.Anchor
+#define TERRAIN_RULE(index) terrainRules.Rows[index]
+#endif
 
 float TerrainHash(ivec2 at) {
 	uint n = uint(at.x) * 1597334677u ^ uint(at.y) * 3812015801u;
@@ -67,17 +73,17 @@ float TerrainRange(float value, float least, float most, float blend, float wand
 void TerrainWeightsWide(
 	vec3 at, vec3 normal, vec4 painted[4], float width, out uvec4 ids, out vec4 weights, out uint farId, out float farShare
 ) {
-	vec2 place = at.xz + terrainRules.Anchor.xz;
-	float height = at.y + terrainRules.Anchor.y, slope = degrees(acos(clamp(normal.y, -1.0, 1.0)));
+	vec2 place = at.xz + TERRAIN_ANCHOR.xz;
+	float height = at.y + TERRAIN_ANCHOR.y, slope = degrees(acos(clamp(normal.y, -1.0, 1.0)));
 	// Edges wander, so no contour line shows.
 	float wander = TerrainNoise(place, 16.0, width) + TerrainNoise(place, 64.0, width) * 1.5 - 1.25;
-	int count = int(terrainRules.Anchor.w);
+	int count = int(TERRAIN_ANCHOR.w);
 	float shares[16];
 	float grown = 1.0;
 	farId = 0u;
 	farShare = 0.0;
 	for (int index = 0; index < count; ++index) {
-		TerrainRule rule = terrainRules.Rows[index];
+		TerrainRule rule = TERRAIN_RULE(index);
 		float paint = painted[index >> 2][index & 3];
 		float cover = min(rule.Slope.w, 1.0) *
 			TerrainRange(slope, rule.Slope.x, rule.Slope.y, rule.Slope.z, wander) *
@@ -107,7 +113,7 @@ void TerrainWeightsWide(
 	weights = vec4(0.0);
 	float fifth = 0.0;
 	for (int index = 0; index < count; ++index) {
-		if (terrainRules.Rows[index].Height.w > 0.0) continue;
+		if (TERRAIN_RULE(index).Height.w > 0.0) continue;
 		float share = shares[index] * max(grown, 0.0) + painted[index >> 2][index & 3];
 		uint id = uint(index);
 		// Each of the four hands down what the new one pushes out.
