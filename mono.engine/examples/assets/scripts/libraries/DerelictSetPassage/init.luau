@@ -80,6 +80,7 @@ local function build(parent: Instance, origin: CFrame)
 			if bay <= NEAR + 2 then
 				Shell.Numbers(batch, bay)
 			end
+			task.wait()
 		end
 		if first == 0 then
 			Shell.Back(batch)
@@ -108,12 +109,15 @@ local function build(parent: Instance, origin: CFrame)
 	bays(NEAR + 1, Plan.Doors - 1, 0.5, "Far")
 	doors(0, NEAR, 1, "Door")
 	doors(NEAR + 1, Plan.Doors - 1, 0.5, "FarDoor")
+	task.wait()
 	local room = Kit.Batch(0.25, 90)
 	Shell.Room(room)
 	put(room, "Room", Vector3.zero, function(parts)
 		Kit.Apply(parts.LampCold, "LampCold", { Glow = 2.2 })
 	end)
+	task.wait()
 	Adrift.Build(parent, origin, jobs)
+	task.wait()
 	table.insert(jobs, function()
 		for index, parts in Kit.PlaceAll(work) do
 			after[index](parts)

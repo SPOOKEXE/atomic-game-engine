@@ -56,13 +56,15 @@ local control = Instance.new("RemoteEvent")
 control.Name = "Control"
 control.Parent = film
 
--- A library of the film by its folder, or nil when it is not there or fails.
+-- A library of the film by its folder, or nil when it is not there or fails. It ends its tick, as
+-- a library takes a good part of one to read and to run.
 local function library(scene: Instance, name: string): any
 	local module = scene:FindFirstChild(name)
 	if module == nil or scene:GetAttribute("StandIns") == true then
 		return nil
 	end
 	local fine, result = pcall(require, module :: any)
+	task.wait()
 	if not fine then
 		warn(`Derelict: {name} did not load: {result}`)
 		return nil
@@ -74,54 +76,32 @@ end
 -- away what is left of it and builds the grey one.
 type Piece = { Name: string, Make: (finished: boolean) -> () }
 
--- Runs every piece of building at once and waits for them all. Most of the time of a piece
--- goes by waiting for its meshes, so together they take little more than the longest does.
--- Each starts on a tick of its own, or their first stretches would count as one long one.
+-- Builds the pieces one after the other. Nearly all the time of a piece is its own work and little
+-- of it is waiting for meshes, so side by side they end no sooner, and what each does between two
+-- waits adds up to a tick of a second, in which a client draws nothing and answers nobody.
 -- A piece that fails, or waits for a mesh that never comes, is told by name and made grey.
-local function together(pieces: { Piece })
-	local left: { [string]: boolean } = {}
-	local work: { [string]: thread } = {}
-	local late = false
+local function inTurn(pieces: { Piece })
 	for _, piece in pieces do
-		left[piece.Name] = true
-		work[piece.Name] = task.spawn(function()
-			task.wait()
-			local since = os.clock()
-			local fine, problem = pcall(piece.Make, true)
-			-- The clock is read once a tick, so what the next one costs is counted in.
-			task.wait()
-			if fine then
-				print(string.format("Derelict: %s %.2f s", piece.Name, os.clock() - since))
-			else
-				warn(`Derelict: {piece.Name} did not build and is grey: {problem}`)
-				piece.Make(false)
-			end
-			left[piece.Name] = nil
+		local since = os.clock()
+		local ended, fine, problem = false, false, nil :: any
+		local work = task.spawn(function()
+			fine, problem = pcall(piece.Make, true)
+			ended = true
 		end)
-		task.wait()
-	end
-	local started = os.clock()
-	local told = started
-	while next(left) ~= nil do
-		task.wait()
-		if not late and os.clock() - started > BUILD_LIMIT then
-			late = true
-			for _, piece in pieces do
-				if left[piece.Name] then
-					task.cancel(work[piece.Name])
-					warn(`Derelict: {piece.Name} was not built after {BUILD_LIMIT} s and is grey`)
-					piece.Make(false)
-					left[piece.Name] = nil
-				end
-			end
-		elseif os.clock() - told > 10 then
-			told = os.clock()
-			local names = {}
-			for name in left do
-				table.insert(names, name)
-			end
-			print(`Derelict: still building {table.concat(names, ", ")}`)
+		-- The clock is read once a tick, so at least one goes by, and what it costs is counted in.
+		repeat
+			task.wait()
+		until ended or os.clock() - since > BUILD_LIMIT
+		if fine then
+			print(string.format("Derelict: %s %.2f s", piece.Name, os.clock() - since))
+			continue
 		end
+		if not ended then
+			task.cancel(work)
+			problem = `not built after {BUILD_LIMIT} s`
+		end
+		warn(`Derelict: {piece.Name} did not build and is grey: {problem}`)
+		piece.Make(false)
 	end
 end
 
@@ -173,6 +153,7 @@ local function build(scene: Instance)
 				table.clear(pair)
 				local module = if finished then figures else Figure
 				pair[1] = module.new(workspace)
+				task.wait()
 				pair[2] = module.new(workspace)
 			end,
 		},
@@ -195,8 +176,8 @@ local function build(scene: Instance)
 			end,
 		})
 	end
-	together(pieces)
-	print(string.format("Derelict: built in %.2f s, all together", os.clock() - started))
+	inTurn(pieces)
+	print(string.format("Derelict: built in %.2f s", os.clock() - started))
 	return Director.new(sets, space, pair, film)
 end
 

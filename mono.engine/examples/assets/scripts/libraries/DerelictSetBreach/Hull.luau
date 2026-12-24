@@ -974,9 +974,11 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	local shell = Kit.Batch(1, 31)
 	skin(shell)
 	tear(shell)
+	task.wait()
 
 	local ribs, rags = Kit.Batch(0.6, 32), Kit.Batch(1, 33)
 	frames(ribs, rags)
+	task.wait()
 
 	local lining = Kit.Batch(1, 34)
 	local index, z = 0, NEAR - 0.8
@@ -1008,6 +1010,7 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	ledge(deck, rags)
 	rails(deck)
 	overhead(deck, rags)
+	task.wait()
 	wreck(rags)
 	litter(deck, rags)
 	local hall = Kit.Batch(0.3, 36)
