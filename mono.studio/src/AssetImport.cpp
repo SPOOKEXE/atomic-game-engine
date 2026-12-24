@@ -328,6 +328,11 @@ namespace studio {
 			result.Ticket = job.Ticket;
 			if (!job.Copy(result)) co_return result;
 			if (job.Request.Sources.empty() && !job.Request.Everything) {
+				// Stopped before the first file came in, so nothing was found wanting.
+				if (job.Stopped()) {
+					result.Stage = AssetImportStage::Cancelled;
+					co_return result;
+				}
 				if (result.Failure.empty() && result.Unreadable == 0)
 					result.Failure = "there is nothing to import";
 				else
