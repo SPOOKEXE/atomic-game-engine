@@ -1,0 +1,94 @@
+--!strict
+-- What the parts of the Derelict film agree on. `Derelict.luau` says who does what.
+--
+-- Every library of the film is a folder with an `init.luau` that returns the table named
+-- here, so `require(script.DerelictSetExterior)` answers a `SetModule`. A library reads
+-- these types with `require(script.Parent.DerelictShow.Types)`.
+--
+-- One unit is one metre. Places are in set space, and `Build` gets the frame that set
+-- space has in the world. +Y is up, and the planet is below. All that moves is worked out
+-- from the seconds of the shot alone, so a frame can be made again.
+
+-- Where the camera is at one moment of a shot. `At` runs from 0 to 1 over the shot. Give a
+-- shot one `Fov` for all its keys unless it zooms. `Focus` is in metres from the eye, and
+-- without it the point aimed at is sharp. `Roll` is in degrees, clockwise.
+export type CameraKey = {
+	At: number,
+	Eye: Vector3,
+	Aim: Vector3,
+	Fov: number,
+	Roll: number?,
+	Focus: number?,
+}
+
+-- What the astronaut does from second `At` of the shot on, until the next cue. The frame
+-- goes from `From` to `To` over the time the cue has. It is where the hips are, and it
+-- looks the way the astronaut faces. `Speed` is that of the clip, 1 without it.
+export type Cue = {
+	At: number,
+	Clip: string,
+	From: CFrame,
+	To: CFrame?,
+	Speed: number?,
+}
+
+export type Shot = {
+	Id: number,
+	Seconds: number,
+	Keys: { CameraKey },
+	-- The name of a look in `Looks.luau`.
+	Look: string,
+	Cues: { Cue }?,
+}
+
+export type SetModule = {
+	Name: string,
+	-- Places everything, once. It may yield with `task.wait()` to stay under the time a
+	-- script gets, and the film waits for it.
+	Build: (parent: Instance, origin: CFrame) -> (),
+	Shots: { Shot },
+	-- Poses what moves. It is called for the first moment of a shot just before the cut to
+	-- it as well, where nobody sees the set yet.
+	Step: ((shot: number, seconds: number) -> ())?,
+}
+
+-- What the astronaut can be asked for. `DerelictAstronaut` returns `{ new = ... }` and so
+-- does the plain figure that stands in for it.
+export type Figure = {
+	Model: Model,
+	-- Plays a clip by the world's clock.
+	Play: (self: Figure, clip: string) -> (),
+	-- Stands the figure at one second of a clip, its hips at a frame of the world.
+	Pose: (self: Figure, clip: string, seconds: number, frame: CFrame) -> (),
+	-- Puts a part in a hand, or with nil takes it out again.
+	Hold: (self: Figure, name: string, part: BasePart?) -> (),
+}
+export type FigureModule = { new: (parent: Instance) -> Figure }
+
+-- What is outside: planet, stars and sun. `Set` takes "Day", "Night" or "Sunrise" on the
+-- frame of a cut and gives `Lighting` its sun and ambient light, which a look may then
+-- change. `Turn` turns planet and sun about the world's up, in degrees. `Step` gets the
+-- seconds of the shot and where the camera is in the world, on the tick that puts it there.
+export type SpaceModule = {
+	Build: (parent: Instance) -> (),
+	Set: (look: string, options: { Turn: number? }?) -> (),
+	Step: ((seconds: number, view: CFrame) -> ())?,
+}
+
+-- The clips the shots ask for, one an action of the film.
+export type Clip =
+	"Float" -- adrift, arms loose
+	| "Tether" -- outside on a line, one hand on it
+	| "GripRail" -- one hand on a rail in front, looks up
+	| "Fly" -- seated, a stick in each hand
+	| "FlyLean" -- the same, leaning forward
+	| "CatchPhoto" -- drifts, reaches out and brings a hand to the visor
+	| "PushOff" -- pushes off a wall on the left and glides
+	| "PullModule" -- pulls a box out of a wall by its handle, both feet down
+	| "TorchWalk" -- walks slowly, a torch in the right hand
+	| "GuideCrate" -- one hand on a rail, the other held out to a load
+	| "RailWalk" -- walks, right hand along a rail
+	| "FitChip" -- stands at a bench, both hands at work
+	| "ReadWrist" -- stands, left wrist up before the visor
+
+return nil
