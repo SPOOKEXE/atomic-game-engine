@@ -480,9 +480,9 @@ void GlassSurface(SurfaceInput i, inout SurfaceOutput o) {
 	float mirror = 0.05 + 0.95 * pow(1.0 - clamp(dot(i.Normal, i.View), 0.0, 1.0), 5.0);
 	float run = (place.w + 0.05 - i.WorldPosition.x) / max(ray.x, 0.02);
 	vec2 hit = vec2(i.WorldPosition.z - place.z + ray.z * run, i.WorldPosition.y - place.y + ray.y * run);
-	float off = abs(hit.y - 0.066 - 0.006 * (dust - 0.5)), ends = smoothstep(0.36, 0.26, abs(hit.x + 0.28));
+	float off = abs(hit.y - 0.052 - 0.004 * (dust - 0.5)), ends = smoothstep(0.36, 0.26, abs(hit.x + 0.28));
 	float cells = 0.55 + 0.45 * smoothstep(0.12, 0.3, abs(fract(hit.x / 0.042) - 0.5));
-	float row = step(0.02, ray.x) * ends * (smoothstep(0.016, 0.007, off) * cells + 0.1 * exp(-off * off / 0.0012));
+	float row = step(0.02, ray.x) * ends * (0.34 * smoothstep(0.0075, 0.002, off) * cells + 0.012 * exp(-off * off / 0.0006));
 	o.Emissive = vec3(1.0, 0.5, 0.12) * 4.0 * row * mirror * lamps * top;
 }
 
@@ -510,8 +510,11 @@ vec3 Light(SurfaceOutput s, LightSample l) {
 local PAINT = [[
 #include "engine/look"
 #pragma parameter float kind = 0 // 0 film, 1 lettering, 2 the floor of the cryo bay
+// It fills the gap behind `kind`: there are sixteen numbers in rows of four, and no vector runs over a row.
+#pragma parameter vec2 stands = 0, 0 // floor: how firmly the left and the right boot stand
 #pragma parameter vec4 door = 0, 0, 0, 0 // floor: middle in the world, w half its width
 #pragma parameter vec4 strips = 0, 0, 0, 0 // floor: x of both, height, first z; w how long
+#pragma parameter vec4 ankles = 0, 0, 0, 0 // floor: x and z of the left and the right one in the world
 
 // A steel floor under a film of water: puddles in its low places, tread and scuffs between them,
 // and hoar by the walls. The engine's rays do the mirroring, which wants it smooth. Its texture
@@ -523,6 +526,13 @@ float Strip(float along, bool left, float soft) {
 	float off = abs(along - 0.5 - number * 2.2) - 0.45;
 	float alive = number > -0.5 && along < strips.w && int(mod(number + 0.5, 3.0)) == (left ? 0 : 1) ? 1.0 : 0.0;
 	return alive * (1.0 - smoothstep(-soft, soft, off));
+}
+
+// How much light a boot that points down the aisle keeps from the floor: nearly all of it under the
+// sole, and less and less for a hand's breadth round it.
+float Trodden(vec2 from, float firm) {
+	float near = length(max(abs(from - vec2(0.0, -0.065)) - vec2(0.04, 0.15), 0.0));
+	return firm * (0.4 * smoothstep(0.06, 0.015, near) + 0.58 * exp(-near * near / 0.013));
 }
 
 void FloorSurface(SurfaceInput i, inout SurfaceOutput o) {
@@ -556,7 +566,7 @@ void FloorSurface(SurfaceInput i, inout SurfaceOutput o) {
 		vec2 open = vec2(door.w - 0.25, 1.0);
 		vec2 off = abs(i.WorldPosition.xy + ray.xy * far - door.xy + vec2(0.25, 0.0)) - open;
 		vec2 lit = smoothstep(soft, -soft, off) * min(open / soft, vec2(1.0));
-		seen += vec3(1.0, 0.34, 0.06) * 0.6 * lit.x * lit.y;
+		seen += vec3(1.0, 0.34, 0.06) * 0.42 * lit.x * lit.y;
 	}
 	if (ray.y > 0.05) {
 		float far = (strips.y - i.WorldPosition.y) / ray.y;
@@ -567,6 +577,12 @@ void FloorSurface(SurfaceInput i, inout SurfaceOutput o) {
 	}
 	float grazing = pow(1.0 - clamp(dot(i.Normal, i.View), 0.0, 1.0), 5.0);
 	o.Emissive = seen * mix(o.Albedo * 0.8, vec3(1.0), grazing) * mix(0.55, 1.0, wet) * o.Occlusion;
+	// Under a boot even the shine of the steel goes, so there it is as dull as it is dark.
+	float trodden = 1.0 - min(Trodden(i.WorldPosition.xz - ankles.xy, stands.x) + Trodden(i.WorldPosition.xz - ankles.zw, stands.y), 0.97);
+	o.Albedo *= trodden;
+	o.Emissive *= trodden;
+	o.Occlusion *= trodden;
+	o.Roughness = mix(0.9, o.Roughness, trodden);
 }
 
 // Scratches of one lean: rows `apart` metres from each other, of which few carry a stroke, and that a
@@ -1072,6 +1088,14 @@ function Frost.Mirrors(door: Vector3, doorHalf: number, stripX: number, stripY: 
 		(material :: any):SetMaterialParameter("door", Rect.new(door.X, door.Y, door.Z, doorHalf))
 		;(material :: any):SetMaterialParameter("strips", Rect.new(stripX, stripY, firstZ, long))
 	end
+end
+
+-- Darkens the floor under the boots. Each is x and z of an ankle in the world and 0 to 1 for how firmly
+-- the boot stands.
+function Frost.Tread(left: Vector3, right: Vector3)
+	local floor = Frost.WetFloor() :: any
+	floor:SetMaterialParameter("ankles", Rect.new(left.X, left.Y, right.X, right.Y))
+	floor:SetMaterialParameter("stands", Vector2.new(left.Z, right.Z))
 end
 
 return Frost
