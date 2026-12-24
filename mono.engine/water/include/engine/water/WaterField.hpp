@@ -16,6 +16,7 @@
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/water/RiverChannels.hpp>
+#include <engine/water/Shores.hpp>
 #include <engine/water/Waves.hpp>
 
 #include <memory>
@@ -80,11 +81,13 @@ namespace engine::water {
 		bool OfGround = false;
 		// Null for everything but a simulated body.
 		std::shared_ptr<const WaterRegion> Cells;
+		// The shore of an ocean, with a null `Map` for one without `ShoreWaves`.
+		ShoreView Shore;
 		// Everything the water can touch, waves included. Endless in X and Z
 		// for an ocean.
 		core::AABB Bounds;
 
-		// The water over `place`, or nothing outside the shore. `place.Y`
+		// The water over `place`, or nothing outside the shore and where a shore is dry now. `place.Y`
 		// matters only to how fast the water moves there.
 		[[nodiscard]] std::optional<WaterSample> At(const core::Vector3 &place) const;
 

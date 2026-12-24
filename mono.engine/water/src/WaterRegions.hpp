@@ -29,6 +29,14 @@ namespace engine::water {
 		ecs::Store &store, ecs::Entity body, float cubicMetres, const core::Vector3 &place, float radius
 	);
 
+	// Registers `water.Shores`.
+	void RegisterShoreTypes();
+
+	// Looks for the ground of each `Ocean` with `ShoreWaves`, sends it, and bakes its
+	// map: a little of each a tick. A replica reads the tiles and bakes. Costs one look
+	// at each body of water where no switch is on.
+	void StepShores(ecs::Store &store, float seconds);
+
 	// Finds ground, steps the grids and writes tiles on the authority. On a replica
 	// finds ground and reads tiles.
 	//

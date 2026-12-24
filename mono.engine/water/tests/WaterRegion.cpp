@@ -22,19 +22,13 @@ TEST_DEPENDS("engine.water.step")
 
 using namespace engine;
 using Catch::Approx;
+using water::testing::Block;
 using water::testing::Calm;
+using water::testing::SendTiles;
 using water::testing::TICK;
 using water::testing::WaterWorld;
 
 namespace {
-	// Fixed ground, from its middle and its whole size.
-	ecs::Entity Block(WaterWorld &world, core::Vector3 middle, core::Vector3 size) {
-		const ecs::Entity part =
-			scene::MakePart(world.Store, {.Frame = core::CFrame{middle}, .Size = size, .Simulated = false});
-		world.Store.SetParent(part, world.Workspace);
-		return part;
-	}
-
 	// A simulated box 20 by 12 metres and 4 deep about the origin.
 	ecs::Entity Region(WaterWorld &world, bool filled, bool open) {
 		const ecs::Entity body = world.Store.CreateInstance(scene::WaterBodyClass(), "Region");
@@ -194,26 +188,7 @@ TEST_CASE("a replica holds what it is sent and a saved region goes on the same",
 	client.Store.SetAdoptOnly(true);
 	for (int tick = 0; tick < 600; tick++) {
 		server.Systems.Tick(server.Store, TICK);
-		// What replication does with the tiles.
-		std::vector<scene::WaterTile> tiles;
-		server.Store.EachChild(body, [&](ecs::Entity child) {
-			if (const auto *tile = server.Store.Get<scene::WaterTile>(child)) tiles.push_back(*tile);
-		});
-		client.Store.EachChild(copy, [&](ecs::Entity child) {
-			auto *tile = client.Store.GetMutable<scene::WaterTile>(child);
-			const auto found = std::ranges::find_if(tiles, [&](const scene::WaterTile &row) {
-				return row.TileX == tile->TileX && row.TileZ == tile->TileZ;
-			});
-			*tile = *found;
-			tiles.erase(found);
-		});
-		for (const scene::WaterTile &row : tiles) {
-			client.Store.SetAdoptOnly(false);
-			const ecs::Entity tile = client.Store.CreateInstance(scene::WaterTileClass(), "WaterTile");
-			client.Store.SetParent(tile, copy);
-			client.Store.Set(tile, row);
-			client.Store.SetAdoptOnly(true);
-		}
+		SendTiles(server.Store, body, client.Store, copy);
 		client.Systems.Tick(client.Store, TICK);
 	}
 	const auto sent = water::RegionOf(server.Store, body), heard = water::RegionOf(client.Store, copy);

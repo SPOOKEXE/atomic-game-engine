@@ -14,6 +14,8 @@ layout(location = 0) in vec2 inUv;
 layout(location = 0) out vec4 outColour;
 
 layout(set = 2, binding = 0) uniform sampler2D sceneDepth;
+layout(set = 2, binding = 1) uniform sampler2DArray shoreNow;
+layout(set = 2, binding = 2) uniform sampler2DArray shoreLast;
 
 layout(set = 3, binding = 0) uniform View {
 	WaterView Row;
@@ -30,18 +32,17 @@ layout(set = 3, binding = 3) uniform Step {
 	vec4 Pass;
 } step_;
 
-#define WATER_WAVE(index) WaterWave(waves.Row[index].Shape, waves.Row[index].Motion)
-#include "engine-water.glsl"
+#include "water-waves.glsl"
 
 void main() {
 	vec3 lens = WorldAtHardwareDepth(view.Row.InverseViewProjection, inUv, DEPTH_NEAR);
 	vec2 rest = lens.xz;
-	WaterSurface wave = WaterWaves(rest, int(body.Row.Flow.w), step_.Pass.y, 0.0);
+	WaterShoreSurface over = WaterWavesOver(rest, step_.Pass.y, 0.0);
 	// One step back from where the wave carried it.
-	rest -= wave.Offset.xz;
-	wave = WaterWaves(rest, int(body.Row.Flow.w), step_.Pass.y, 0.0);
-	float surface = step_.Pass.z + wave.Offset.y;
-	if (lens.y > surface) discard;
+	rest -= over.Wave.Offset.xz;
+	over = WaterWavesOver(rest, step_.Pass.y, 0.0);
+	float surface = step_.Pass.z + over.Wave.Offset.y;
+	if (lens.y > surface || over.Film <= 0.0) discard;
 
 	float axial = textureLod(sceneDepth, inUv, 0.0).r;
 	vec3 far = WorldAtLinearDepth(

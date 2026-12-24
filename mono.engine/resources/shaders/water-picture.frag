@@ -24,6 +24,8 @@ layout(location = 0) out vec4 outColour;
 
 layout(set = 2, binding = 0) uniform sampler2D environmentImage;
 layout(set = 2, binding = 1) uniform sampler2D shadowImage;
+layout(set = 2, binding = 2) uniform sampler2DArray shoreNow;
+layout(set = 2, binding = 3) uniform sampler2DArray shoreLast;
 
 layout(set = 3, binding = 0) uniform View {
 	WaterView Row;
@@ -55,8 +57,8 @@ void main() {
 	float footprint = WaterFootprint(distance_, eye), rippled = WaterRippleFootprint(distance_, eye);
 
 	vec4 grain = WaterGrain(distance_, eye, footprint);
-	WaterSurface wave = WaterWaves(inRest, int(body.Row.Flow.w), inWater.x, grain);
-	vec3 waveNormal = WaterWaveNormal(inNormal, wave.Normal);
+	WaterShoreSurface over = WaterWavesOver(inRest, inWater.x, grain, 0.0);
+	vec3 waveNormal = WaterWaveNormal(inNormal, over.Wave.Normal);
 	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y);
 	shown *= sheet.Cover;
 	if (shown < 0.004) discard;
@@ -91,7 +93,7 @@ void main() {
 		float spread = clamp(0.03 + 0.25 * body.Row.Look.y + 0.05 * sqrt(footprint) + 0.06 * stirred, 0.0, 0.18);
 		spread = min(sqrt(spread * spread + 0.5 * ripples * ripples), 0.3);
 		float roughness = WaterRoughness(inFlow.w, footprint, stirred,
-			ripples * ripples + WaterLostSlope(int(body.Row.Flow.w), inWater.x, grain));
+			ripples * ripples + WaterLostSlope(over, int(body.Row.Flow.w), inWater.x, grain));
 		float lit = max(dot(normal, eye), 0.03);
 		float fresnel = WaterFresnel(lit, spread);
 
@@ -99,7 +101,7 @@ void main() {
 		// shore, and where that lies is not known well enough to foam at.
 		int kind = int(body.Row.Extent.w);
 		bool lake = kind == WATER_RECTANGLE || kind == WATER_ELLIPSE;
-		float below = inWater.y;
+		float below = over.IsShore ? max(over.Film, 0.0) : inWater.y;
 		if (lake) below = min(below, WaterEdge(body.Row, WaterToLocal(body.Row, inRest)) * BANK);
 		float thickness = mix(below / max(eye.y, 0.05), sheet.Thickness, sheet.Share);
 		below *= 1.0 - sheet.Share;
@@ -116,7 +118,7 @@ void main() {
 		colour += SkyAlong(normalize(vec3(mirror.x, max(abs(mirror.y), 0.004), mirror.z))) * fresnel;
 		colour += sunlight * SunGlitter(normal, eye, toSun, lit, roughness);
 
-		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, wave.Crowding,
+		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, over,
 			lake ? inWater.y : below, sunlight, toSun);
 		colour = mix(colour, foam.rgb, foam.a);
 		hidden = mix(hidden, 1.0, foam.a);

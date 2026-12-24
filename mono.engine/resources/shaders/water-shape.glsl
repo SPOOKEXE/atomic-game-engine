@@ -1,12 +1,11 @@
 // Where a surface is and what a pixel of it can show, for every pass that draws one.
 //
-// Before this, declare the uniform blocks `view`, `body` and `waves`.
+// Before this, declare the uniform block `view` and what water-waves.glsl asks for.
 
 #ifndef WATER_SHAPE_GLSL
 #define WATER_SHAPE_GLSL
 
-#define WATER_WAVE(index) WaterWave(waves.Row[index].Shape, waves.Row[index].Motion)
-#include "engine-water.glsl"
+#include "water-waves.glsl"
 
 // How much of the surface is there: nothing outside its shore, on dry cells and where
 // another body draws it, and less where a river fades into the water it runs into.

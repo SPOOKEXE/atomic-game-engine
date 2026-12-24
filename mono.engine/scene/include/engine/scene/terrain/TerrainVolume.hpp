@@ -157,7 +157,12 @@ namespace engine::scene {
 		// Changes the material of the ground that is there.
 		Paint,
 	};
-	enum class TerrainBrushShape : uint8_t { Ball, Box };
+	enum class TerrainBrushShape : uint8_t {
+		Ball,
+		Box,
+		// A box whose top follows `TerrainEdit::Heights`. It cannot be smoothed or flattened.
+		Heights,
+	};
 
 	// One stroke's worth of change.
 	struct TerrainEdit {
@@ -167,6 +172,14 @@ namespace engine::scene {
 		std::array<double, 3> Centre{};
 		// A ball's radius in X, or a box's half sides.
 		core::Vector3 Extent{4.0f, 4.0f, 4.0f};
+		// For `Heights`: metres over the floor of the box, `HeightColumns` along X and then
+		// row after row along Z, spread evenly from one side of the box to the other. The
+		// ground runs straight between them. At least two each way. Two grids side by side
+		// need to overlap by one step: where they only touch, neither has ground.
+		//@{
+		std::span<const float> Heights = {};
+		int32_t HeightColumns = 0;
+		//@}
 		// Metres over which an added or removed shape melts into the ground.
 		float Blend = 0.0f;
 		// How much of a `Smooth` or `Flatten` one stroke does, 0 to 1.
@@ -181,8 +194,12 @@ namespace engine::scene {
 		const TerrainEdit &edit, float voxelSize, std::array<int32_t, 3> &low, std::array<int32_t, 3> &high
 	);
 
-	// The most corners one edit may touch along an axis.
+	// The most corners one edit may touch along an axis, and one of `Heights` along X
+	// and Z.
+	//@{
 	inline constexpr int32_t MAX_TERRAIN_EDIT_CORNERS = 256;
+	inline constexpr int32_t MAX_TERRAIN_HEIGHT_CORNERS = 1024;
+	//@}
 
 	// Works out what an edit does. The bricks are worked out from the ground as it
 	// is, so smoothing does not read its own answers.

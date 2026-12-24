@@ -10,12 +10,19 @@
 #include <engine/script/ScriptCall.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 namespace engine::script {
 	namespace {
 		constexpr const char *TERRAIN_CLASS = "Terrain";
+		// What one `FillHeights` reads at most.
+		//@{
+		constexpr double MOST_HEIGHT_COLUMNS = 4096.0;
+		constexpr size_t MOST_HEIGHTS = size_t(1) << 21;
+		//@}
 
 		void RequireTerrain(ScriptCall &call) {
 			if (call.World().Get<scene::Terrain>(call.Subject()) == nullptr)
@@ -103,6 +110,44 @@ namespace engine::script {
 			Apply(call, edit);
 		}
 
+		// A block whose top is a list of heights, over the floor at `corner`.
+		void FillHeights(ScriptCall &call) {
+			RequireOwnGround(call);
+			const std::array<double, 3> corner = PlaceArgument(call, 0);
+			const double spacing = call.AsNumber(1), columns = call.AsNumber(2);
+			if (!(spacing > 0.0) || !std::isfinite(spacing)) call.Raise("heights need a positive spacing");
+			if (!(columns >= 2.0) || columns > MOST_HEIGHT_COLUMNS || columns != std::floor(columns))
+				call.Raise("heights need 2 to 4096 columns");
+			const std::vector<std::byte> bytes = call.AsBytes(3, MOST_HEIGHTS * sizeof(float));
+			std::vector<float> heights(bytes.size() / sizeof(float));
+			std::memcpy(heights.data(), bytes.data(), heights.size() * sizeof(float));
+			const auto across = static_cast<size_t>(columns);
+			if (bytes.size() % sizeof(float) != 0 || heights.size() % across != 0 ||
+				heights.size() < across * 2)
+				call.Raise("heights are float32, whole rows of them, and at least two rows");
+			float highest = 0.0f;
+			for (const float metres : heights) {
+				if (!std::isfinite(metres)) call.Raise("a height is a finite number");
+				highest = std::max(highest, metres);
+			}
+			scene::TerrainEdit edit;
+			edit.Kind = scene::TerrainEditKind::Add;
+			edit.Shape = scene::TerrainBrushShape::Heights;
+			edit.Material = LayerOr(call, 4);
+			edit.Blend = NumberOr(call, 5, 0.0f, 0.0f, 1.0e4f);
+			// Nothing over the floor is nothing to add.
+			if (!(highest > 0.0f)) return call.ReturnBoolean(scene::HasSmoothTerrain(call.World()));
+			edit.Extent = {
+				float(spacing * (columns - 1.0) * 0.5),
+				highest * 0.5f,
+				float(spacing * double(heights.size() / across - 1) * 0.5)
+			};
+			edit.Centre = {corner[0] + edit.Extent.X, corner[1] + edit.Extent.Y, corner[2] + edit.Extent.Z};
+			edit.Heights = heights;
+			edit.HeightColumns = int32_t(columns);
+			Apply(call, edit);
+		}
+
 		// `SmoothBall` and `FlattenBall`.
 		template <scene::TerrainEditKind Kind> void Even(ScriptCall &call) {
 			scene::TerrainEdit edit = ReadEdit<Kind, scene::TerrainBrushShape::Ball>(call);
@@ -164,6 +209,7 @@ namespace engine::script {
 		static constexpr InstanceMethod METHODS[] = {
 			{"FillBall", Fill<Ball>, TERRAIN_CLASS},
 			{"FillBlock", Fill<Box>, TERRAIN_CLASS},
+			{"FillHeights", FillHeights, TERRAIN_CLASS},
 			{"DigBall", Dig<Ball>, TERRAIN_CLASS},
 			{"DigBlock", Dig<Box>, TERRAIN_CLASS},
 			{"SmoothBall", Even<Smooth>, TERRAIN_CLASS},

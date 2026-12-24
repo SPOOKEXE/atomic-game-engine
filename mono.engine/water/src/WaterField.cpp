@@ -10,6 +10,7 @@
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/terrain/RiverNetwork.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/water/ShoreSurface.hpp>
 #include <engine/water/WaterField.hpp>
 #include <engine/water/WaterRegion.hpp>
 #include <engine/world/WallClock.hpp>
@@ -217,6 +218,25 @@ namespace engine::water {
 			upTo(field.Bodies.size());
 		}
 
+		// The water of an ocean at a place in the box of its shore, or nothing where the
+		// ground is dry at this moment.
+		std::optional<WaterSample> OnShore(const CompiledWater &water, const Vector3 &place) {
+			const ShorePoint point =
+				ShoreOver(water.Shore, water.Waves, {place.X, place.Y - water.SurfaceY, place.Z});
+			if (!(point.Film > 0.0f)) return std::nullopt;
+			WaterSample sample;
+			sample.Body = water.Body;
+			sample.Height = water.SurfaceY + point.Offset.Y;
+			sample.RestHeight = water.SurfaceY;
+			sample.Depth = std::max(-point.Ground, point.Film);
+			sample.Normal = point.Normal;
+			sample.Velocity = point.Velocity + water.Settings.Flow;
+			sample.Density = water.Settings.Density;
+			sample.Rapids = point.Broken;
+			sample.Crowding = point.Crowding;
+			return sample;
+		}
+
 		// The waves of a body that are `shortest` metres long or more. A set runs from its
 		// longest wave to its shortest.
 		std::span<const Wave> WavesOver(const CompiledWater &water, float shortest) {
@@ -277,6 +297,7 @@ namespace engine::water {
 				place.Z > bounds.Maximum.Z)
 				return std::nullopt;
 			if (water.Cells != nullptr) return InCells(water, place);
+			if (OverShore(water.Shore, place.X, place.Z)) return OnShore(water, place);
 			const auto rest = RestAt(water, place.X, place.Z);
 			if (!rest || !(rest->Depth > 0.0f)) return std::nullopt;
 			WavePoint point;
@@ -330,11 +351,31 @@ namespace engine::water {
 		// enough. At this bend it is off by a twentieth of the part's width at the edges.
 		constexpr float FLAT_BEND = 0.2f;
 
+		// Fills `patch` where the ground shapes the waves. One place does for a small part, unless
+		// it is dry there: the part may still reach into the water.
+		void
+		FillOverShore(const CompiledWater &water, const Vector3 &centre, float reach, WaterPatch &patch) {
+			const std::span<const Wave> waves = WavesOver(water, 2.0f * reach);
+			for (int side = reach <= 1.0f ? 1 : 3; side <= 3 && !patch.Any; side += 2) {
+				LayOut(patch, centre, reach, side);
+				for (WaterPatch::Point &point : std::span(patch.Points).first(size_t(side) * side)) {
+					const auto here = SampleAt(water, {point.X, centre.Y, point.Z}, waves);
+					if (!here || !OverBed(water, *here, centre.Y)) continue;
+					point.Water = *here;
+					point.Wet = patch.Any = true;
+				}
+			}
+		}
+
 		// Fills `patch` from the only water under a part, with one search for the river. False
 		// where that would not do: over cells, on a bank, and in a stream hardly wider than the
 		// part.
 		bool FillFromOne(const CompiledWater &water, const Vector3 &centre, float reach, WaterPatch &patch) {
 			if (water.Cells != nullptr) return false;
+			if (OverShore(water.Shore, centre.X, centre.Z)) {
+				FillOverShore(water, centre, reach, patch);
+				return true;
+			}
 			std::optional<RiverSpot> spot;
 			if (water.Rivers != nullptr) {
 				spot = SpotIn(water, centre.X, centre.Z);
@@ -540,9 +581,11 @@ namespace engine::water {
 				reachX = std::fabs(across.X) + std::fabs(along.X);
 				reachZ = std::fabs(across.Z) + std::fabs(along.Z);
 			}
+			// Waves climb a shore higher than they stand at sea.
+			const float reach = water.Waves.Reach * (water.Shore.Map != nullptr ? SHORE_REACH : 1.0f);
 			water.Bounds = {
 				{water.Position.X - reachX, water.Position.Y - settings.Size.Y, water.Position.Z - reachZ},
-				{water.Position.X + reachX, water.SurfaceY + water.Waves.Reach, water.Position.Z + reachZ}
+				{water.Position.X + reachX, water.SurfaceY + reach, water.Position.Z + reachZ}
 			};
 		}
 
@@ -793,6 +836,8 @@ namespace engine::water {
 				}
 				water.Waves = MakeWaves(*waves, conditions);
 			}
+			if (water.Settings.ShoreWaves && water.Settings.Shape == scene::WaterShape::Ocean)
+				water.Shore = ShoreOf(store, entity);
 			if (water.Rivers == nullptr) {
 				BoundSurface(water);
 			} else {

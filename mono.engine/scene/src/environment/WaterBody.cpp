@@ -104,6 +104,7 @@ namespace engine::scene {
 			Field<&WaterBody::AngularDrag, 0.0f, 100.0f>{"AngularDrag"},
 			Field<&WaterBody::ShoreFade, 0.0f, 10000.0f>{"ShoreFade"},
 			Field<&WaterBody::Enabled>{"Enabled"},
+			Field<&WaterBody::ShoreWaves>{"ShoreWaves"},
 		};
 		constexpr std::tuple WAVE_FIELDS{
 			EnumOf<&WaterWaves::Model, WaterWaveModelEnum, WaterWaveModel::WindSea>{"WaveModel"},
@@ -209,6 +210,7 @@ namespace engine::scene {
 			TagDeclaredProperties(body, core::Name("Water"));
 			for (const std::string_view property : {"Shape", "Size", "ShoreFade"})
 				TagProperty(body, property, "Geometry");
+			TagProperty(body, "ShoreWaves", "Simulation");
 			for (const std::string_view property : {"Density", "FormDrag", "LinearDrag", "AngularDrag"})
 				TagProperty(body, property, "Physics");
 			for (const std::string_view property :
@@ -241,7 +243,9 @@ namespace engine::scene {
 			 "What the surface covers: everywhere, a rectangle or ellipse of Size, a river through the "
 			 "WaterPoint children, whatever runs through a simulated box of Size, or the rivers and ponds "
 			 "that the terrain's RiverCatchment makes."},
-			{"Size", "Metres across (X, Z) and from the surface at rest down to the bed (Y)."},
+			{"Size",
+			 "Metres across (X, Z) and from the surface at rest down to the bed (Y). An Ocean has no end: "
+			 "X and Z are where its ShoreWaves look for a shore."},
 			{"Flow", "Current in metres per second, in world axes; a river adds it to its own flow."},
 			{"Level",
 			 "Metres the surface stands above Position. Rain and inflow move it when DynamicLevel is on."},
@@ -251,6 +255,9 @@ namespace engine::scene {
 			{"AngularDrag", "Share of a submerged body's spin lost per second."},
 			{"ShoreFade", "Metres over which waves fade out toward the edge."},
 			{"Enabled", "Whether the water exists, for physics and for the picture."},
+			{"ShoreWaves",
+			 "Ocean: whether the ground in a box of Size bends, slows and breaks the waves, and they run up "
+			 "the shore."},
 			{"WaveModel",
 			 "Calm is flat, Swell is one authored wave train, WindSea follows the weather's wind."},
 			{"WaveHeight", "Metres from trough to crest of the highest third of a Swell's waves."},
@@ -271,8 +278,11 @@ namespace engine::scene {
 			{"Evaporation", "Millimetres an hour lost to dry air at 20 degrees Celsius."},
 			{"OverflowLevel", "The highest Level; water above it runs off."},
 			{"LowestLevel", "The lowest Level the water dries to."},
-			{"CellSize", "Simulated: metres along the side of a cell; at most 256 cells a side are made."},
-			{"Headroom", "Simulated: metres above Position the ground is looked for from."},
+			{"CellSize",
+			 "Simulated and ShoreWaves: metres along the side of a cell; at most 256 cells a side are made, "
+			 "and "
+			 "512 for a shore."},
+			{"Headroom", "Simulated and ShoreWaves: metres above Position the ground is looked for from."},
 			{"BedRoughness", "Simulated: Manning's number of the ground, 0.012 concrete to 0.1 a wood."},
 			{"Calming", "Simulated: share of the water's speed lost a second to eddies."},
 			{"Soak", "Simulated: millimetres an hour the wet ground drinks."},
@@ -306,6 +316,7 @@ namespace engine::scene {
 		RegisterRow<WaterSource, SOURCE_FIELDS>("scene.WaterSource");
 		// Every byte of a tile is a depth, and the water step checks its place.
 		ecs::Components::Register<WaterTile>("scene.WaterTile");
+		ecs::Components::Register<WaterShore>("scene.WaterShore");
 	}
 
 	void RegisterWaterClasses(ecs::ClassId pvInstance, ecs::ClassId instance) {

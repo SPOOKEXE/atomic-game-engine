@@ -215,6 +215,7 @@ TEST_CASE("the client chooses its own eye, and lenses still cross", "[replicatio
 	// owes a lake is paid into a `Level` that does.
 	CHECK_FALSE(LocalToTheClient("scene.WaterBody"));
 	CHECK_FALSE(LocalToTheClient("scene.WaterTile"));
+	CHECK_FALSE(LocalToTheClient("scene.WaterShore"));
 	CHECK_FALSE(LocalToTheClient("scene.WaterSource"));
 	CHECK(LocalToTheClient("scene.WaterLedger"));
 }
