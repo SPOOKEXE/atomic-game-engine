@@ -1,11 +1,11 @@
 --!strict
 -- The picture on the wrist unit, drawn once with a small dot font. It holds two pages side by side:
--- the state of the suit, and the signal that comes up when the unit is tapped. The suit's shader
--- shows one of them (`page`).
+-- the state of the suit, and the call that comes up when the unit is tapped. The suit's shader
+-- shows one of them (`page`), and the heart's trace again on the chest pack.
 
 local Screen = {}
 
-local PAGE, HIGH = 320, 192
+local PAGE, HIGH = 640, 384
 
 -- Five dots wide, seven rows high, one number a row with the leftmost dot highest.
 local FONT: { [string]: { number } } = {
@@ -22,6 +22,7 @@ local FONT: { [string]: { number } } = {
 	["A"] = { 14, 17, 17, 31, 17, 17, 17 },
 	["B"] = { 30, 17, 17, 30, 17, 17, 30 },
 	["C"] = { 14, 17, 16, 16, 16, 17, 14 },
+	["D"] = { 30, 17, 17, 17, 17, 17, 30 },
 	["E"] = { 31, 16, 16, 30, 16, 16, 31 },
 	["G"] = { 14, 17, 16, 23, 17, 17, 15 },
 	["H"] = { 17, 17, 17, 31, 17, 17, 17 },
@@ -37,6 +38,8 @@ local FONT: { [string]: { number } } = {
 	["T"] = { 31, 4, 4, 4, 4, 4, 4 },
 	["U"] = { 17, 17, 17, 17, 17, 17, 14 },
 	["W"] = { 17, 17, 17, 21, 21, 27, 17 },
+	["Y"] = { 17, 17, 10, 4, 4, 4, 4 },
+	[":"] = { 0, 12, 12, 0, 12, 12, 0 },
 	["%"] = { 25, 26, 2, 4, 8, 11, 19 },
 	["."] = { 0, 0, 0, 0, 0, 12, 12 },
 }
@@ -49,8 +52,11 @@ function Screen.Draw(): string
 	local wide = PAGE * 2
 	assert(image:Resize(wide, HIGH), "the wrist screen's size was refused")
 	local pixels = buffer.create(wide * HIGH * 4)
-	for at = 0, wide * HIGH - 1 do
+	for at = 0, wide - 1 do
 		buffer.writeu32(pixels, at * 4, 0xFF070503)
+	end
+	for row = 1, HIGH - 1 do
+		buffer.copy(pixels, row * wide * 4, pixels, 0, wide * 4)
 	end
 	local function Fill(x: number, y: number, w: number, h: number, colour: number)
 		for row = math.max(y, 0), math.min(y + h, HIGH) - 1 do
@@ -76,42 +82,40 @@ function Screen.Draw(): string
 	-- Written as 0xAABBGGRR.
 	local PALE, DIM, AMBER = 0xFFD8E6A8, 0xFF5A6430, 0xFF2090F0
 
-	Write("SUIT", 14, 12, 3, PALE)
-	Write("OK", 270, 12, 3, PALE)
-	Fill(14, 40, 292, 2, DIM)
+	Write("SUIT", 28, 24, 6, PALE)
+	Write("OK", 540, 24, 6, PALE)
+	Fill(28, 80, 584, 4, DIM)
 	for row, line in { { "O2", "61%", 61 }, { "PWR", "38%", 38 } } :: { { any } } do
-		local y = 24 + row * 32
-		Write(line[1], 14, y, 3, DIM)
-		Write(line[2], 80, y, 3, if line[3] < 50 then AMBER else PALE)
-		Fill(150, y, 156, 20, DIM)
-		Fill(152, y + 2, 152, 16, 0xFF070503)
+		local y = 48 + row * 64
+		local colour = if line[3] < 50 then AMBER else PALE
+		Write(line[1], 28, y, 6, DIM)
+		Write(line[2], 160, y, 6, colour)
+		Fill(300, y, 312, 40, DIM)
+		Fill(304, y + 4, 304, 32, 0xFF070503)
 		for piece = 0, line[3] // 5 - 1 do
-			Fill(154 + piece * 7 + piece // 2, y + 4, 5, 12, if line[3] < 50 then AMBER else PALE)
+			Fill(308 + piece * 15, y + 8, 11, 24, colour)
 		end
 	end
 	-- The heart's trace.
-	local last = 152
-	for x = 14, 305 do
-		local beat = (x - 14) % 73
-		local up = if beat > 30 and beat <= 34 then (beat - 30) * 8
-			elseif beat > 34 and beat <= 41 then 32 - (beat - 34) * 6
-			elseif beat > 41 and beat <= 46 then -10 + (beat - 41) * 2
-			elseif beat > 54 and beat < 66 then 6 * math.sin((beat - 54) / 12 * math.pi)
+	local last = 316
+	for x = 28, 610 do
+		local beat = (x / 2 - 14) % 73
+		local up = if beat > 30 and beat <= 34 then (beat - 30) * 16
+			elseif beat > 34 and beat <= 41 then 64 - (beat - 34) * 12
+			elseif beat > 41 and beat <= 46 then -20 + (beat - 41) * 4
+			elseif beat > 54 and beat < 66 then 12 * math.sin((beat - 54) / 12 * math.pi)
 			else 0
-		local y = math.round(158 - up)
-		Fill(x, math.min(y, last), 2, math.abs(y - last) + 2, PALE)
+		local y = math.round(316 - up)
+		Fill(x, math.min(y, last), 4, math.abs(y - last) + 4, PALE)
 		last = y
 	end
 
-	Write("SIGNAL", PAGE + 14, 12, 3, AMBER)
-	Write("1", PAGE + 288, 12, 3, AMBER)
-	Fill(PAGE + 14, 40, 292, 2, DIM)
-	for piece = 0, 40 do
-		local high = 6 + 62 * math.exp(-((piece - 26) / 3.2) ^ 2) + 5 * (1 + math.sin(piece * 2.7) * math.cos(piece * 1.1))
-		Fill(PAGE + 16 + piece * 7, 128 - math.round(high), 5, math.round(high), if math.abs(piece - 26) < 5 then AMBER else DIM)
+	-- The call, as large as its longest line lets it be.
+	Write("HALCYON CALLING", PAGE + 28, 36, 6, AMBER)
+	Fill(PAGE + 28, 100, 584, 4, DIM)
+	for row, line in { "THIS UNIT: MOTH 6", "CALLER: MOTH 6", "SIGNAL AGE 14 YEARS" } do
+		Write(line, PAGE + 28, 60 + row * 76, 5, PALE)
 	end
-	Write("RANGE", PAGE + 14, 146, 3, DIM)
-	Write("412 M", PAGE + 118, 140, 5, PALE)
 
 	assert(image:FromBuffer(pixels), "the wrist screen's pixels were refused")
 	return image.ContentId

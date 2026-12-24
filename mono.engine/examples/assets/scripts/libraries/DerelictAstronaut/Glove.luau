@@ -12,7 +12,7 @@ local Surfaces = require(script.Parent.Suit).Surfaces
 local Glove = {}
 
 -- The net's spacing in metres, and the box it looks in. The box must hold the open hand.
-local CELL = 0.0046
+local CELL = 0.0054
 local LOW = Vector3.new(-0.118, -0.052, -0.232)
 local HIGH = Vector3.new(0.066, 0.036, 0.03)
 -- Cells of a block that is skipped when its middle is too far from the skin.
