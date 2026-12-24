@@ -155,27 +155,30 @@ Cloud Clouds(vec2 q, float pixel, int octaves) {
 	float arms = arm.x * arm.x - arm.y * arm.y;
 	float outer = smoothstep(0.06, 0.4, x);
 	vec2 tight = Turned(from, 3.4 * reach) + 14.0 * rough + 26.0 * middle.yx * outer;
-	float bands = Noise(tight / 110.0, 30u).x * 1.3 * outer;
+	// Far from the storm there are none, and most of a day and every night is far from it.
+	float bands = x < 2.4 ? Noise(tight / 110.0, 30u).x * 1.3 * outer * (1.0 - smoothstep(1.6, 2.4, x)) : 0.0;
 	// In places the sheet lies smooth over them.
 	bands *= 0.3 + 0.8 * smoothstep(-0.5, 0.4, middle.z);
 	float storm = 2.7 - 2.0 * x + 0.45 * arms * outer + 0.4 * bands + 0.7 * middle.x;
 	// Close to the eye the deck is cut by many fine grooves.
-	bands += 0.75 * Noise(tight / 30.0, 32u).x * outer * (1.0 - smoothstep(0.3, 0.8, x));
+	if (x < 0.8) bands += 0.75 * Noise(tight / 30.0, 32u).x * outer * (1.0 - smoothstep(0.3, 0.8, x));
+	// A band is a shelf with a steep wall on either side, one in the sun and one in the shade.
+	float walls = smoothstep(-0.2, 0.22, bands + 0.16 * rough) - 0.5;
 	// Towers rise through the deck side by side, round on top with creases between them.
-	float lumps = 0.6 - 1.9 * abs(Noise((loose + 0.35 * tight) / 44.0, 31u).x);
-	lumps *= smoothstep(0.25, 0.85, x) * (0.55 + 1.1 * middle.y + 0.5 * rough);
+	float lumps = 2.1 * abs(Noise((loose + 0.35 * tight + 9.0 * rough) / 46.0, 31u).x) - 0.42;
+	lumps *= smoothstep(0.3, 0.8, x) * smoothstep(-0.25, 0.45, middle.y + 0.3 * rough) * 1.3;
 	float base = max(storm, -0.66 + 1.5 * wide.x + 0.9 * middle.x);
-	float dense = base + 0.8 * rough;
+	float dense = base + 0.36 * rough;
 
 	Cloud cloud;
-	cloud.Cover = smoothstep(0.0, 0.8, dense) * 0.97;
-	cloud.Tall = cloud.Cover * clamp(0.4 + 0.3 * rough + 0.6 * bands + 0.58 * lumps, 0.05, 1.15);
+	cloud.Cover = smoothstep(-0.12, 0.8, dense) * 0.97;
+	cloud.Tall = cloud.Cover * clamp(0.4 + 0.09 * rough + 0.24 * walls + 0.12 * bands + 0.62 * lumps, 0.05, 1.15);
 	// Heaps come in lines along the wind and in flocks, and thickest where the storm's arms draw in air.
 	vec2 lane = Turned(loose, 0.5);
 	float flock = Noise(lane / vec2(210.0, 48.0), 46u).x * 1.15 + 0.35 * wide.y + 0.6 * Noise(lane / vec2(70.0, 15.0), 47u).x +
 		0.45 * Noise(lane / vec2(27.0, 7.0), 48u).x;
 	float feeds = Bell((x - 0.85) * 1.9);
-	flock += feeds * (0.05 + 0.9 * bands + 0.2 * arms + 0.55 * middle.x) - 0.5 * (1.0 - smoothstep(0.3, 0.75, x));
+	flock += feeds * (0.9 * bands + 0.2 * arms + 0.4 * middle.x - 0.15) - 1.0 * (1.0 - smoothstep(0.55, 1.2, x));
 	// Seen from the station a far heap is pressed flat into a dash. So the heaps are drawn out away from
 	// the point below it, the more the farther they lie, and look about as high as wide from up there.
 	float distant = max(length(q), 1.0);
@@ -350,11 +353,14 @@ vec3 Cities(vec2 q, float pixel, float land) {
 		vec2 rim = 1.0 - abs(at - vec2(home + ivec2(n & 1, n >> 1)) - 0.5);
 		float here = smoothstep(0.45, 0.65, crowd + 0.8 * city.z) * smoothstep(0.0, 0.3, min(rim.x, rim.y));
 		if (here <= 0.0) continue;
-		vec2 away = Seen(at - city.xy) * 112.0;
-		float size = 4.0 + 13.0 * city.w * city.w;
+		// No two alike: one is long, one round, one all arms, and hills and shores bend them all.
+		float kind = fract(city.z * 37.0), stretch = 0.68 + 0.5 * fract(city.w * 23.0);
+		float size = 3.0 + 15.0 * city.w * city.w * city.w;
+		vec2 away = Turned(at - city.xy, 6.3 * kind) * vec2(stretch, 1.0 / stretch);
+		away = Seen(Turned(away, -6.3 * kind)) * 112.0 + 0.22 * size * bend.yz;
 		float far = length(away) / size;
 		vec2 side = away / max(length(away), 0.1);
-		float ragged = 0.7 * bend.x + 1.0 * streets.x + 0.8 * Noise(side * 2.3 + city.zw * 40.0, 131u).x;
+		float ragged = 0.7 * bend.x + 1.0 * streets.x + (0.1 + 1.0 * kind) * Noise(side * (1.0 + 1.9 * kind) + city.zw * 40.0, 131u).x;
 		float arms = far * max(0.45, 1.0 + ragged);
 		core += here * exp(-arms * arms * 7.0) * (0.5 + city.w);
 		suburbs += here * exp(-1.05 * max(arms, 0.0)) * (0.45 + city.w);
