@@ -59,7 +59,7 @@ local TETHERED, TETHERED_TO = C(61, 25.4, 118.2) * FACING, C(53.4, 24.4, 116.3) 
 local ANCHOR = v3(-7, 20, 62.4)
 
 -- Shot 14: the way to the sun of the look, as long as the edge it draws on the rings is bright.
-local DAWN = v3(-0.35, -0.01, -0.93) * 3
+local DAWN = v3(-0.35, -0.01, -0.93) * 1.6
 
 type Mover = { Parts: { [BasePart]: CFrame }, At: CFrame, Axis: Vector3, Turn: number, Drift: Vector3 }
 local movers: { Mover } = {}
