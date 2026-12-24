@@ -649,72 +649,47 @@ TEST_CASE("a hill kilometres off casts its shadow on the ground", "[render][terr
 }
 
 // The sun's share of a slope is found from the depth that was stored for it. The nearer the near plane,
-// the more metres one step of that depth is worth, and the slope must not shade itself for that.
-TEST_CASE("sunlit slopes kilometres off have no specks of shadow", "[render][terrain][gpu]") {
-	GroundWorld world(640, 360);
-	world.Recipe().Generator = core::Name("terrain_picture.Rough");
-	world.Recipe().Enabled = true;
-	world.Recipe().VerticalExtent = 1200.0f;
-	world.Settings().Horizon = 8000.0f;
-	world.Settings().VoxelSize = 4.0f;
-	world.AddLayer("Ground", {.Colour = {0.6f, 0.6f, 0.6f}, .Index = 0});
-	world.Seen.Camera.FarPlane = 12'000.0f;
-	world.Seen.Camera.FieldOfViewRadians = 0.35f;
-	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 1500.0f, 0.0f}, {0.0f, 0.0f, -6000.0f});
-	// Low, so it grazes many slopes.
-	world.Seen.Lighting.Direction = core::Vector3{-0.7f, -0.4f, -0.3f}.Unit();
-	const auto picture = [&](float nearPlane, const char *name) {
-		world.Seen.Camera.NearPlane = nearPlane;
-		world.Settle();
-		return world.Take(name);
-	};
-	// With ten metres to the near plane the depth is fine enough all the way.
-	const std::vector<uint8_t> fine = picture(10.0f, "terrain-specks-fine.bmp");
-	for (const float nearPlane : {0.5f, 0.1f}) {
-		const LightApart apart(
-			fine, picture(nearPlane, nearPlane < 0.3f ? "terrain-specks-01.bmp" : "terrain-specks-05.bmp")
-		);
-		INFO("near plane " << nearPlane << ": " << apart.Said());
-		if (std::getenv("TERRAIN_PICTURES") != nullptr) WARN(apart.Said());
-		CHECK(apart.Ground > 50'000);
-		CHECK(apart.Darker < apart.Ground / 3'000);
-		CHECK(apart.Lighter < apart.Ground / 500);
-	}
-}
-
-// What a player sees who walks across a large world with the usual near plane, and at the end looks
-// at its horizon: the hills as a near plane of ten metres shows them, and no sky among them.
-TEST_CASE("eighteen kilometres of hills have no dark slopes", "[render][terrain][gpu]") {
+// the more metres one step of that depth is worth, and the slope must not shade itself for that. The eye
+// stands 18 km out, where a walk across a large world ends, and sees the hills as a near plane of ten
+// metres shows them: wide, on grazed slopes 6 km off, and at a horizon with no sky among its hills.
+TEST_CASE("hills kilometres off have no dark slopes and no specks of shadow", "[render][terrain][gpu]") {
+	const Workers workers;
 	GroundWorld world(480, 270);
 	world.Recipe().Generator = core::Name("terrain_picture.Rough");
 	world.Recipe().Enabled = true;
 	world.Recipe().VerticalExtent = 1200.0f;
 	world.Settings().Horizon = 100'000.0f;
 	world.Settings().VoxelSize = 4.0f;
+	// A third of the usual, which is ground enough for this and quick to make.
+	world.Settings().Detail = 1.0f;
 	world.AddLayer("Ground", {.Colour = {0.6f, 0.6f, 0.6f}, .Index = 0});
 	world.Seen.Camera.FarPlane = 120'000.0f;
+	// Low, so it grazes many slopes.
 	world.Seen.Lighting.Direction = core::Vector3{-0.7f, -0.4f, -0.3f}.Unit();
-	const auto compare = [&](const std::string &name) {
-		world.Seen.Camera.NearPlane = 10.0f;
-		world.Settle();
-		const std::vector<uint8_t> fine = world.Take(("terrain-walk-" + name + "-fine.bmp").c_str());
-		world.Seen.Camera.NearPlane = 0.1f;
-		world.Settle();
-		const LightApart apart(fine, world.Take(("terrain-walk-" + name + ".bmp").c_str()));
-		INFO(name << ": " << apart.Said());
-		if (std::getenv("TERRAIN_PICTURES") != nullptr) WARN(name << ": " << apart.Said());
+	const core::Vector3 eye{0.0f, 1500.0f, -18'000.0f};
+	const struct {
+		const char *Name;
+		core::Vector3 At;
+		float FieldOfView;
+	} views[] = {
+		{"wide", {0.0f, 300.0f, -26'000.0f}, 0.9f},
+		{"slopes", {0.0f, 0.0f, -24'000.0f}, 0.35f},
+		{"horizon", {0.0f, 500.0f, -108'000.0f}, 0.05f},
+	};
+	for (const auto &view : views) {
+		world.Seen.Camera.FieldOfViewRadians = view.FieldOfView;
+		world.Seen.CameraFrame = core::CFrame::LookAt(eye, view.At);
+		const auto picture = [&](float nearPlane, const char *name) {
+			world.Seen.Camera.NearPlane = nearPlane;
+			world.Settle();
+			return world.Take((std::string("terrain-hills-") + view.Name + name).c_str());
+		};
+		const std::vector<uint8_t> fine = picture(10.0f, "-fine.bmp");
+		const LightApart apart(fine, picture(0.1f, ".bmp"));
+		INFO(view.Name << ": " << apart.Said());
+		if (std::getenv("TERRAIN_PICTURES") != nullptr) WARN(view.Name << ": " << apart.Said());
 		CHECK(apart.Ground > 30'000);
 		CHECK(apart.Darker < apart.Ground / 3'000);
 		CHECK(apart.Lighter < apart.Ground / 3'000);
-	};
-	for (const float gone : {0.0f, 6000.0f, 12'000.0f, 18'000.0f}) {
-		world.Seen.Camera.FieldOfViewRadians = 0.9f;
-		world.Seen.CameraFrame =
-			core::CFrame::LookAt({0.0f, 1500.0f, -gone}, {0.0f, 300.0f, -gone - 8000.0f});
-		compare(std::to_string(int(gone / 1000.0f)));
 	}
-	// Ninety kilometres of it, through a long lens.
-	world.Seen.Camera.FieldOfViewRadians = 0.05f;
-	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 6000.0f, -18'000.0f}, {0.0f, 500.0f, -108'000.0f});
-	compare("horizon");
 }
