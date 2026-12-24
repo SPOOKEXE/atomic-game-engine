@@ -454,7 +454,7 @@ local function outside(parent: Instance, origin: CFrame)
 		Name = "Outside",
 		Tints = { LampWhite = Color3.new(1, 0.95, 0.87), LampCold = Color3.new(0.62, 0.72, 0.9), LampGreen = Color3.new(0.5, 0.66, 0.95), LampAmber = Color3.new(1, 0.62, 0.25) },
 		-- Far under what the bloom takes, so that the rings stay thin and whole.
-		Glows = { LampWhite = 0.32, LampCold = 0.1, LampGreen = 0.02, LampAmber = 0.8 },
+		Glows = { LampWhite = 0.17, LampCold = 0.085, LampGreen = 0.04, LampAmber = 0.8 },
 	})
 end
 
@@ -604,7 +604,9 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 	local WARM = Color3.fromRGB(255, 208, 156)
 	local lights = {
 		-- None but the work light has shadows: a point light draws the whole set six times for them.
-		light("PointLight", LAMP:PointToWorldSpace(middle * 0.1) + v(0, -0.02, 0.07), WARM, 2.2, 3, false),
+		-- The first hangs a hand before its lamp: closer to the wall, the screen beside it mirrors it
+		-- into the lens of shot 13 as a white ball.
+		light("PointLight", LAMP:PointToWorldSpace(middle * 0.1) + v(0, -0.02, 0.3), WARM, 2.2, 3, false),
 		light("PointLight", LAMP:PointToWorldSpace(far * 0.1) - v(0, 0.02, 0.07), WARM, 1.3, 2.4, false),
 		light("PointLight", LOW_LAMP.Position + v(0, -0.04, 0.08), WARM, 0.9, 1.2, false),
 		-- What the planet sends in by the porthole.
