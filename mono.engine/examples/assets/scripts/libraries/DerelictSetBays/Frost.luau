@@ -246,6 +246,8 @@ local BED = TORCH .. [[
 #pragma parameter float folds = 0 // how deep the creases of a cloth are
 #pragma parameter float rime = 0 // how much of it lies under thick frost
 #pragma parameter float quilt = 0 // metres from seam to seam of a quilted cloth
+#pragma parameter float square = 0 // 1 where the seams lie at whole texture coordinates and not in diamonds
+#pragma parameter float open = 0 // 1 where no pane is before it
 
 // Creases of a cloth that lies long: sharp ridges, most of them across the body.
 float Crease(vec2 p, float seed) {
@@ -261,9 +263,26 @@ float Quilted(vec2 p) {
 	return pow(off.x * off.y, 0.4);
 }
 
+// Metres to the nearest two seams of square cushions, one that runs along and one across. No seam is quite
+// straight, and the cloth is gathered along it in small puckers.
+vec2 Seams(vec2 p) {
+	p += 0.035 * (vec2(LookNoise(vec3(p * 1.3, 1.0)), LookNoise(vec3(p * 1.3, 5.0))) * 2.0 - 1.0);
+	vec2 off = abs(sin(p * 3.14159)) * 0.318;
+	vec2 pucker = vec2(LookNoise(vec3(p.y * 8.0, floor(p.x + 0.5), 2.0)), LookNoise(vec3(p.x * 8.0, floor(p.y + 0.5), 3.0)));
+	off *= quilt;
+	return off * mix(vec2(1.0), 0.8 + 0.4 * pucker, exp(-off / 0.016));
+}
+
+// Metres that a square cushion stands out: steep at the seams and nearly flat in its middle.
+float Cushion(vec2 p) {
+	vec2 full = 1.0 - exp(-Seams(p) / 0.028);
+	return 0.030 * full.x * full.y;
+}
+
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec4 piece = i.Attributes[0];
 	vec3 at = vec3(i.MeshUV * weave, piece.x * 9.0);
+	float seam = 0.0;
 	float crease = 0.5;
 	vec2 slope = vec2(0.0);
 	if (folds > 0.0) {
@@ -271,18 +290,30 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		crease = Crease(at.xy, at.z);
 		slope = (vec2(Crease(at.xy + vec2(e, 0.0), at.z), Crease(at.xy + vec2(0.0, e), at.z)) - crease) * folds * 5.0;
 	}
-	if (quilt > 0.0) {
+	if (square > 0.5) {
+		const float e = 0.012;
+		float high = Cushion(i.MeshUV);
+		vec2 rise = vec2(Cushion(i.MeshUV + vec2(e, 0.0)), Cushion(i.MeshUV + vec2(0.0, e))) - high;
+		slope += clamp(rise / (e * quilt), -1.3, 1.3);
+		vec2 near = Seams(i.MeshUV);
+		float off = min(near.x, near.y);
+		seam = smoothstep(0.0045, 0.0015, off);
+		piece.z = max(piece.z, 0.7 * exp(-off / 0.014));
+	} else if (quilt > 0.0) {
 		float e = 0.002, high = Quilted(i.MeshUV);
 		vec2 rise = vec2(Quilted(i.MeshUV + vec2(e, 0.0)), Quilted(i.MeshUV + vec2(0.0, e))) - high;
 		slope += clamp(rise / e * quilt * 0.13, -1.1, 1.1);
-		piece.z = max(piece.z, 0.85 * smoothstep(0.55, 0.1, high));
+		piece.z = max(piece.z, 0.85 * smoothstep(0.5, 0.15, high));
 	}
 	if (folds + quilt > 0.0) o.Normal = ApplyNormalMap(i.Normal, i.MeshUV, normalize(vec3(-slope, 1.0)) * 0.5 + 0.5);
-	float broad = LookFbm(at * 5.0);
+	// Bedding is even in tone, so its seams are what the eye finds.
+	float broad = mix(LookFbm(at * 5.0), 0.5, 0.7 * square);
 	float thread = LookNoise(vec3(at.xy * vec2(900.0, 260.0), 1.0)) + LookNoise(vec3(at.xy * vec2(260.0, 900.0), 2.0));
 	thread = mix(thread * 0.5, 0.5, clamp(length(fwidth(at.xy)) * 700.0, 0.0, 1.0));
-	float hoar = smoothstep(0.42, 0.72, broad + 0.35 * o.Normal.y + 0.22 * (crease - 0.5)) * (1.0 - gloss) * (1.0 - piece.z);
+	float hoar = smoothstep(0.42, 0.72, broad + 0.35 * o.Normal.y + 0.22 * (crease - 0.5)) * (1.0 - gloss) * (1.0 - piece.z) * (1.0 - square);
 	o.Albedo = mix(inColour.rgb * (0.72 + 0.4 * thread) * (0.75 + 0.5 * broad) * (1.0 - folds * 0.55 * (1.0 - crease)), vec3(0.55, 0.62, 0.66), hoar * 0.6);
+	// Dust and hoar lie on the upper side of every cushion, so each has a light and a dark half.
+	o.Albedo *= (1.0 - 0.6 * seam) * (1.0 + square * clamp(0.8 * (o.Normal.y - i.Normal.y), -0.45, 0.6));
 	o.Roughness = mix(0.75, 0.12, gloss);
 	if (rime > 0.0) {
 		// Thick frost in patches, no two sleepers alike. It fills what lies deep.
@@ -305,7 +336,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 
 vec3 Light(SurfaceOutput s, LightSample l) {
 	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
-	vec3 lamp = Lamp(l, s.Custom[2], 0.18) * 0.95;
+	vec3 lamp = Lamp(l, s.Custom[2], mix(0.18, 1.0, open)) * 0.95;
 	float side = max(dot(s.Normal, l.Direction) * 0.9 + 0.1, 0.0);
 	vec3 lit = lamp * side * s.Custom[1].x;
 	lit /= 1.0 + 0.4 * max(lit.r, max(lit.g, lit.b));
@@ -663,6 +694,13 @@ end
 function Frost.Bed(gloss: number, weave: number, folds: number?, rime: number?, quilt: number?): Material
 	local deep, white, seams = folds or 0, rime or 0, quilt or 0
 	return Frost.Look(`BaysBed {gloss} {weave} {deep} {white} {seams}`, "BaysBed", BED, { gloss = gloss, weave = weave, folds = deep, rime = white, quilt = seams })
+end
+
+-- The quilted bedding of a pod, whose texture coordinates count its cushions of `size` metres. `open` is
+-- for a pod without a pane before it.
+function Frost.Bedding(size: number, open: boolean): Material
+	local bare = if open then 1 else 0
+	return Frost.Look(`BaysBedding {size} {bare}`, "BaysBed", BED, { weave = size, rime = 0.1, quilt = size, square = 1, open = bare })
 end
 
 function Frost.WetFloor(): Material

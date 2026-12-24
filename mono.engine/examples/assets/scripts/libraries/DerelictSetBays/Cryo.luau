@@ -40,41 +40,46 @@ function Cryo.Pod(side: number, index: number): CFrame
 	return CFrame.new(X + side * FOOT, 0, z) * CFrame.Angles(0, -side * (math.pi / 2 - rad(YAW)), 0) * CFrame.Angles(-rad(LEAN), 0, 0)
 end
 
--- The quilted bed in a pod, as one bent sheet: a bolster round the rim, small diamonds in the
--- middle and a pillow at the head.
+-- The metres from seam to seam of the bedding. Its texture coordinates count cushions, and the surface
+-- of `Frost.Bedding` draws a seam at every whole number.
+local CUSHION = 0.14
+
+-- How far a cushion stands out at a place counted in cushions, 0 in its seams and 1 in its middle.
+local function puffed(across: number, along: number): number
+	return math.abs(math.sin(across * math.pi) * math.sin(along * math.pi)) ^ 0.5
+end
+
+-- The quilted bed in a pod, as one bent sheet: a bolster round the rim, square cushions in the middle
+-- and a pillow at the head. The normals leave the cushions out: the surface bends them for every pixel,
+-- where a mesh this coarse would make lumps of them.
 local function padding(batch: Batch)
-	local COLUMNS, ROWS = 32, 68
+	-- Six quads to a cushion, so every seam lies on a row of corners.
+	local ACROSS, ALONG, EACH = 6, 12, 6
+	local COLUMNS, ROWS = ACROSS * EACH, ALONG * EACH
 	local bag = Mesh.Bag(batch, "Quilt")
 	local w, h = OPEN_WIDE + 0.02, OPEN_TALL + 0.02
-	local function high(x: number, y: number): number
-		local side = w / 2 - math.abs(x)
-		local ends = h / 2 - math.abs(y)
-		local rim = math.min(side, ends)
-		local along = if side < ends then y else x
-		local roll = 0.13
+	-- The height without the cushions, how much of a cushion stands on it, and how dark it lies.
+	local function high(x: number, y: number): (number, number, number)
+		local rim = math.min(w / 2 - math.abs(x), h / 2 - math.abs(y))
+		local roll = w / ACROSS
 		if rim < roll then
-			-- A flat bolster, drawn in by a seam now and then.
 			local across = (rim / roll) * 2 - 1
-			local seam = math.abs((along / 0.29) % 1 - 0.5) * 0.29
-			return 0.028 + (0.046 + 0.008 * math.noise(x * 8, y * 8, 6.1)) * math.max(1 - across ^ 4, 0) ^ 0.6 * (1 - 0.4 * math.exp(-(seam / 0.017) ^ 2))
+			return 0.02 + 0.05 * math.max(1 - across ^ 4, 0) ^ 0.6, 0.012, 0.6 * across ^ 6
 		end
-		local a, b = math.abs(math.sin((x + y) * math.pi / 0.13)), math.abs(math.sin((x - y) * math.pi / 0.13))
-		local quilt = 0.028 * (a * b) ^ 0.4 + 0.006 * math.noise(x * 9, y * 9, 3.3)
 		local px, py = x / 0.23, (y - h / 2 + 0.3) / 0.13
 		local pillow = 0.1 * math.max(1 - px ^ 4 - py ^ 4, 0) ^ 0.5
-		return math.max(quilt, pillow)
+		return pillow, if pillow > 0 then 0 else 0.026, 0.35 * math.max(1 - (rim - roll) / 0.05, 0)
 	end
 	local first = bag.VertexCount
 	local floor = -0.3
 	for row = 0, ROWS do
 		for column = 0, COLUMNS do
 			local x, y = (column / COLUMNS - 0.5) * w, (row / ROWS - 0.5) * h
-			local here = high(x, y)
+			local here, cushion, dark = high(x, y)
 			local e = 0.006
-			local normal = v(high(x - e, y) - high(x + e, y), high(x, y - e) - high(x, y + e), 2 * e).Unit
-			local at = batch.Frame:PointToWorldSpace(v(x, OPEN_MIDDLE + y, floor + here))
-			-- Seams lie deep and stay dark.
-			Mesh.Vertex(bag, at, batch.Frame:VectorToWorldSpace(normal), x, y, batch.Seed, 0, math.clamp(1 - here / 0.03, 0, 1))
+			local normal = v((high(x - e, y)) - (high(x + e, y)), (high(x, y - e)) - (high(x, y + e)), 2 * e).Unit
+			local at = batch.Frame:PointToWorldSpace(v(x, OPEN_MIDDLE + y, floor + here + cushion * puffed(column / EACH, row / EACH)))
+			Mesh.Vertex(bag, at, batch.Frame:VectorToWorldSpace(normal), column / EACH, row / EACH, batch.Seed, 0, dark)
 		end
 	end
 	for row = 0, ROWS - 1 do
@@ -84,13 +89,13 @@ local function padding(batch: Batch)
 			Mesh.Quad(bag, a, a + 1, d + 1, d)
 		end
 	end
-	-- The tub's sides are lined with it as well, in two rolls with tufts, round at the corners like the
-	-- glass, so nothing of the shell shows.
+	-- The tub's sides are lined with it as well, round at the corners like the glass, so nothing of the
+	-- shell shows. Here the seams make diamonds, for squares on a wall look like masonry.
 	-- It lies just within the walls of the shell, seams and all.
 	local r = CORNER
 	local up, over, bend = OPEN_TALL / 2 - 0.005 - r, OPEN_WIDE / 2 - 0.005 - r, r * math.pi / 2
 	local total = 4 * (up + over + bend)
-	local TUFTS, STEPS, RINGS = 30, 3, 6
+	local DIAMONDS, STEPS, RINGS = 24, 3, 2
 	local quarter = total / 4
 	-- The place on the outline `s` metres along it, from the middle of the right side up, and the way out.
 	local function outline(s: number): (Vector3, Vector3)
@@ -111,23 +116,21 @@ local function padding(batch: Batch)
 		end
 		return v(x * mirrorX, y * mirrorY, 0), v(math.cos(angle) * mirrorX, math.sin(angle) * mirrorY, 0)
 	end
-	local function puff(s: number, part: number): number
-		return 0.026 * math.abs(math.sin(s / total * TUFTS * math.pi) * math.sin(part * 2 * math.pi)) ^ 0.45
-	end
 	local tube = bag.VertexCount
-	for column = 0, TUFTS * STEPS do
+	for column = 0, DIAMONDS * STEPS do
 		for ring = 0, RINGS do
-			local s, part = column / (TUFTS * STEPS) * total, ring / RINGS
-			local on, out = outline(s)
-			local here = puff(s, part)
-			local e = 0.004
-			local along, deeper = (puff(s + e, part) - puff(s - e, part)) / (2 * e), (puff(s, part + e) - puff(s, part - e)) / (2 * e * 0.288)
-			local normal = (-out - v(-out.Y, out.X, 0) * math.clamp(along, -1, 1) + Vector3.zAxis * math.clamp(deeper, -1, 1)).Unit
-			local at = on - out * here + v(0, OPEN_MIDDLE, -0.012 + (floor + 0.012) * part)
-			Mesh.Vertex(bag, batch.Frame:PointToWorldSpace(at), batch.Frame:VectorToWorldSpace(normal), part * 0.288, s, batch.Seed, 0, math.clamp(1 - here / 0.02, 0, 1) * 0.9)
+			local part, along = ring / RINGS, column / STEPS
+			local on, out = outline(along / DIAMONDS * total)
+			-- Its seams run aslant, so a cushion is counted along both, and 1.55 makes it as
+			-- wide as it is long. The mesh stays flat, for its edges do not follow the seams and would
+			-- make them jagged.
+			local rising, falling = along + part * 1.55, along - part * 1.55
+			local at = on + v(0, OPEN_MIDDLE, -0.012 + (floor + 0.012) * part)
+			-- It lies darker the deeper it goes.
+			Mesh.Vertex(bag, batch.Frame:PointToWorldSpace(at), batch.Frame:VectorToWorldSpace(-out), rising, falling, batch.Seed, 0, 0.2 * part * part)
 		end
 	end
-	for column = 0, TUFTS * STEPS - 1 do
+	for column = 0, DIAMONDS * STEPS - 1 do
 		for ring = 0, RINGS - 1 do
 			local a = tube + column * (RINGS + 1) + ring
 			Mesh.Quad(bag, a + 1, a, a + RINGS + 1, a + RINGS + 2)
@@ -604,7 +607,7 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 		White = Color3.new(0.5, 0.5, 0.48), Red = Color3.new(0.02, 0.035, 0.12),
 	}
 	local worn = {
-		Quilt = Frost.Bed(0, 2, 0.25, 0.25, 0.085), Cloth = Frost.Bed(0, 2, 0.6, 0.25), Rubber = Frost.Bed(1, 2, 0, 0.1),
+		Quilt = Frost.Bed(0, 2, 0.1, 0.15, 0.085), Cloth = Frost.Bed(0, 2, 0.6, 0.25), Rubber = Frost.Bed(1, 2, 0, 0.1),
 		White = Frost.Bed(0.3, 2, 0, 0.2), Metal = Frost.Bed(0.5, 2), Red = Frost.Bed(0.5, 2),
 	}
 	for surface, part in placed[2] do
@@ -612,9 +615,8 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 		part.MaterialInstance = worn[surface] or Frost.Bed(0, 2)
 	end
 	local quilt = placed[3].Quilt
-	local made, bright = quilt.MaterialInstance, quilt.Color
-	quilt.MaterialInstance = Frost.Bed(0, 2, 0.5, 0.3)
-	quilt.Color = Color3.new(0.36, 0.385, 0.41)
+	quilt.MaterialInstance = Frost.Bedding(CUSHION, false)
+	quilt.Color = Color3.new(0.58, 0.61, 0.64)
 	-- The other pods wear the meshes of the first.
 	for side = -1, 1, 2 do
 		for index = 1, PODS do
@@ -624,8 +626,7 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 				Kit.Copy(placed[1], parent, nearest, at)
 				local bedding = Kit.Copy(placed[3], parent, nearest, at)
 				if empty then
-					bedding.Quilt.Color = bright
-					bedding.Quilt.MaterialInstance = made
+					bedding.Quilt.MaterialInstance = Frost.Bedding(CUSHION, true)
 				elseif VACANT[side * index] then
 					Kit.Copy(placed[4], parent, origin * Cryo.Pod(-1, EMPTY), at)
 				else
