@@ -991,6 +991,7 @@ namespace engine::render {
 	}
 
 	GeometryUpdate GeometryScene::Update(const GeometryBudget &budget) {
+		ENGINE_PROFILE_CAT("ray scene geometry", core::ProfileCategory::Render);
 		GeometryUpdate report;
 		report.MeshesBuilt = std::exchange(CameBuilt, 0);
 		BuildMeshes(std::max<uint64_t>(budget.MeshWork, 1), report);
