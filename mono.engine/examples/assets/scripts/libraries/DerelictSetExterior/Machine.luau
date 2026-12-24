@@ -64,10 +64,10 @@ void Used(vec2 m, float wide, vec4 piece, SurfaceInput i, inout SurfaceOutput s)
 	float line = max(Grain(vec2(m.x * 5.0 + m.y, m.y * 330.0 - m.x * 70.0), wide * 330.0), Grain(vec2(m.y * 7.0, m.x * 290.0 + m.y * 110.0), wide * 290.0));
 	float scratch = smoothstep(0.86, 0.96, line) * smoothstep(0.45, 0.7, hand) * 0.7;
 	// An edge is rubbed bare where hands and boots reach it, a hand's breadth here and there.
-	float rubbed = smoothstep(0.86, 1.0, piece.y) * smoothstep(0.56, 0.74, 0.55 * hand + 0.45 * Grain(m * 9.0 + 40.0, wide * 9.0)) * (0.35 + 0.65 * fine);
+	float rubbed = smoothstep(0.86, 1.0, piece.y) * smoothstep(0.5, 0.66, 0.55 * hand + 0.45 * Grain(m * 9.0 + 40.0, wide * 9.0)) * (0.35 + 0.65 * fine);
 	float reach = worn * (0.45 + 1.1 * broad);
 	float chip = smoothstep(1.0 - reach, 1.1 - reach, piece.y * (0.2 + 0.85 * fine));
-	float gone = clamp(max(rubbed * 0.45, chip * 0.4) + scratch + rivet * 0.3, 0.0, 1.0);
+	float gone = clamp(max(rubbed * 0.65, chip * 0.5) + scratch + rivet * 0.3, 0.0, 1.0);
 	// Dust lies on what looks up, dirt in the corners.
 	float dust = smoothstep(0.35, 0.95, i.Normal.y) * (0.25 + 0.75 * hand) * 0.5;
 	albedo = mix(albedo, vec3(0.095, 0.09, 0.082), dust);
@@ -161,7 +161,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput s) {
 	}
 	light *= 1.0 - 0.6 * piece.z;
 	// From fifty metres the hub in the shade is a heap of loose blocks with white slivers of sun. The
-	// wash falls on it as on a plain drum, and what the sun picks out keeps a fifth of its white.
+	// wash falls on it as on a plain drum, and what the sun picks out is one grey and not ten.
 	vec3 hub = vec3(i.WorldPosition.x - port.x + 43.0, i.WorldPosition.yz);
 	if (near > 0.0 && abs(hub.x) < 15.0 && dot(hub.yz, hub.yz) < 520.0) {
 		vec3 out_ = normalize(vec3(0.0, hub.yz) + vec3(0.0, 1e-4, 0.0)), from = vec3(24.0, 25.0, 24.0) - hub;
@@ -170,8 +170,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput s) {
 		vec3 grey = vec3(0.2, 0.2, 0.205) * (1.0 - 0.6 * lines);
 		light += near * vec3(1.0, 0.93, 0.82) * turned2 * turned2 * 2400.0 / (dot(from, from) + 200.0);
 		vec3 even = mix(albedo, grey, 0.65);
-		light *= even / max(albedo * 0.2, vec3(1e-3));
-		albedo *= 0.2;
+		light *= even / (even * 0.7);
+		albedo = even * 0.7;
 	}
 
 	vec3 edge = vec3(0.0);

@@ -226,10 +226,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput s) {
 	// The last hand of a torn flap is raw: a dark line that says the skin ends here.
 	o.Albedo *= 1.0 - 0.85 * smoothstep(0.76, 0.86, i.Attributes[0].y) * step(0.6, i.Attributes[0].z);
 	// The low sun lies flat on the flank of the torn ring, and its sheen towards the lens burnt the
-	// lower end out. There the hull is dull and gives back a quarter, and more the higher it stands.
+	// lower end out. There the hull is dull and gives back a sixteenth, and more the higher it stands.
 	float held = 1.0;
 	if (dot(dawn, dawn) > 0.0 && abs(ring - tear.z) < 0.5)
-		held = 1.0 - 0.75 * (1.0 - smoothstep(-50.0, 25.0, at.y)) * smoothstep(0.0, 0.1, dot(i.Normal, normalize(dawn)));
+		held = 1.0 - 0.94 * (1.0 - smoothstep(-60.0, 20.0, at.y)) * smoothstep(0.0, 0.1, dot(i.Normal, normalize(dawn)));
 	s.Albedo = o.Albedo * inColour.rgb * held;
 	s.Emissive = o.Emissive + Edge(i.Normal, i.View) * held;
 	s.Specular *= smoothstep(0.4, 1.0, held);

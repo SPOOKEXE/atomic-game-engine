@@ -327,6 +327,12 @@ local function flaps(batch: Batch, edge: number, way: number, base: number, bite
 		reach = math.max(reach, base + 1.5)
 		local curl = math.min(random:NextNumber(1.2, 3.8), reach - base - 0.4)
 		local lift = curl * (if random:NextNumber() < 0.72 then random:NextNumber(0.15, 1.05) else random:NextNumber(-0.6, 0.1))
+		-- One in three rolled right over to the outside, and shows its back and how thick it is.
+		if math.noise(u * 0.37, batch.Seed * 9.1, 0.5) > 0.08 and lift > 0 then
+			curl = math.min(curl * 1.5, reach - base - 0.4)
+			lift = curl * 1.15
+			reach -= curl * 0.35
+		end
 		local lean = random:NextNumber(-0.25, 0.25) * wide
 		local columns = math.max(2, math.ceil(wide / 0.55))
 		-- The part that held needs a step only so often that it follows the ring.
@@ -336,7 +342,7 @@ local function flaps(batch: Batch, edge: number, way: number, base: number, bite
 		for column = 0, columns do
 			-- One in four is a deep notch, the others are shallow: teeth of one size are a saw.
 			local bitten = random:NextNumber(-1, 0.55)
-			teeth[column + 1] = bitten * (if bitten < -0.6 then 1.7 else 0.65) * math.min(1.1, curl * 0.45)
+			teeth[column + 1] = bitten * (if bitten < -0.6 then 1.7 else 0.3) * math.min(1.1, curl * 0.45)
 		end
 		local places: { Vector3 }, share: { number } = {}, {}
 		for row = 0, rows do
@@ -369,9 +375,9 @@ local function flaps(batch: Batch, edge: number, way: number, base: number, bite
 					local metres = u + wide * column / columns
 					local scorch = if side == 1 then math.clamp(0.15 + 0.85 * share[row + 1], 0, 1) * (if row < flat then 0 else 1) else 0.3
 					if row == rows then
-						table.insert(ends[if side == 1 then 1 else 2], place(column, row) + normal * (if side == 1 then 0.05 else 0.3))
+						table.insert(ends[if side == 1 then 1 else 2], place(column, row) + normal * (if side == 1 then 0.05 else 0.6))
 					end
-					Mesh.Vertex(bag, place(column, row) + normal * (if side == 1 then 0.05 else 0.05 + 0.25 * share[row + 1]), normal, base + row, if way > 0 then metres else PERIMETER - metres, batch.Seed, share[row + 1], scorch)
+					Mesh.Vertex(bag, place(column, row) + normal * (if side == 1 then 0.05 else 0.05 + 0.55 * share[row + 1]), normal, base + row, if way > 0 then metres else PERIMETER - metres, batch.Seed, share[row + 1], scorch)
 				end
 			end
 			for row = 0, rows - 1 do
@@ -386,16 +392,18 @@ local function flaps(batch: Batch, edge: number, way: number, base: number, bite
 				end
 			end
 		end
-		local lip = back.VertexCount
+		-- Bare metal where it tore: against the scorched skin that is what says how thick it is.
+		local raw = Mesh.Bag(batch, "Aluminium")
+		local lip = raw.VertexCount
 		for column = 0, columns do
 			local facing = (place(column, rows) - place(column, rows - 1)).Unit
 			for _, row in ends do
-				Mesh.Vertex(back, row[column + 1], facing, u + wide * column / columns, 0, batch.Seed, 0, 0.6)
+				Mesh.Vertex(raw, row[column + 1], facing, u + wide * column / columns, 0, batch.Seed, 0, 0.6)
 			end
 		end
 		for column = 0, columns - 1 do
 			local a = lip + column * 2
-			Mesh.Quad(back, a, a + 1, a + 3, a + 2)
+			Mesh.Quad(raw, a, a + 1, a + 3, a + 2)
 		end
 		u += wide
 	end
