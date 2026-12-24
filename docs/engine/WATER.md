@@ -57,7 +57,9 @@ in which it looks for a shore. Outside of it the sea is as open as before, and n
 
 - Waves turn toward the shore as the water gets shallow, crowd together, steepen and break. A reef or a bar breaks them
   further out, and the water behind it is calm. So is the lee side of an island.
-- On a gentle beach a thin sheet runs up and back. At a cliff or a wall the water goes up and down the face of it.
+- On a gentle beach a thin sheet runs up and back, and a steep one is climbed higher, as measured on natural beaches
+  ([Stockdon and others, 2006](https://pubs.usgs.gov/publication/70030520)). At a cliff or a wall the water goes up and down
+  the face of it.
 - Water washes over a rock that stands a little over the still water, and leaves it dry between two waves.
 - What floats goes with the same waves, and `GetSurfaceAt` finds no water where the ground is dry at that moment. That
   holds for a cave or a cellar under an island in the box too: it is dry.

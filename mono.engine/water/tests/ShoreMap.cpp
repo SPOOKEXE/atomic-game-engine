@@ -12,6 +12,7 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <utility>
 
 TEST_SUITE_ID("engine.water.shore-map")
 
@@ -133,6 +134,26 @@ TEST_CASE("an island breaks the waves in front and calms them behind", "[water][
 	}
 }
 
+TEST_CASE("a steep beach is climbed higher than a gentle one", "[water][shore]") {
+	// Waves of 0.9 m and 42 m. The heights are those of the rule for natural beaches in
+	// `ShoreMap.cpp`, worked out by hand.
+	const water::ShoreSea sea{42.0f, 0.9f, 14.0f, 0.0f, 20.0f, 1};
+	for (const auto &[slope, expected] :
+		 {std::pair{1.0f / 25.0f, 0.33f}, {1.0f / 11.0f, 0.53f}, {0.2f, 1.02f}}) {
+		const auto map = MapOf(
+			GroundOf(
+				300,
+				40,
+				1.0f,
+				[rise = slope](float x, float) { return std::clamp((x - 200.0f) * rise, -14.0f, 6.0f); }
+			),
+			sea
+		);
+		INFO("slope " << slope);
+		CHECK_THAT(map->WayAt(0, 200.0f, 20.0f).RunUp, WithinAbs(expected, 0.12f + 0.1f * expected));
+	}
+}
+
 TEST_CASE("a bar with deep water behind it takes the run-up", "[water][shore]") {
 	// The same beach twice, once with a bar 0.4 m under the water 60 m out.
 	const auto beach = [](bool bar) {
@@ -152,7 +173,7 @@ TEST_CASE("a map has the same bits on every machine", "[water][shore]") {
 	water::ShoreSea sea = SWELL;
 	sea.Direction = 37.0f;
 	const auto swell = MapOf(GroundOf(150, 150, 2.0f, Island), sea);
-	CHECK(swell->Signature() == 0x455f850bf22524d7ull);
+	CHECK(swell->Signature() == 0xf4d6d66c5406c91cull);
 
 	SECTION("four headings are four maps") {
 		sea.Headings = water::SHORE_HEADINGS;

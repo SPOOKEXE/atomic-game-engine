@@ -44,6 +44,19 @@ namespace engine::water {
 			return t * t * (3.0f - 2.0f * t);
 		}
 
+		// How high water climbs a shore that rises `slope` metres a metre, over the height of
+		// the waves at sea: what one wave in fifty reaches on natural beaches, by Stockdon,
+		// Holman, Howd and Sallenger 2006, their rule for the gentlest ones included. A wall
+		// is far past what they measured, so there is a limit.
+		float ClimbOf(float slope, const ShoreSea &sea) {
+			const float over = sea.Length / std::max(sea.Height, 0.01f), root = std::sqrt(over);
+			const float steep =
+				1.1f * (0.35f * slope * root + 0.5f * std::sqrt(over * (0.563f * slope * slope + 0.004f)));
+			// They change rules at 0.3.
+			const float isSteep = Ramp(0.2f, 0.4f, slope * root);
+			return std::clamp(0.043f * root + (steep - 0.043f * root) * isSteep, 0.15f, 1.5f);
+		}
+
 		// Sine and cosine of degrees, by their series on a quarter turn.
 		std::array<float, 2> Heading(double degrees) {
 			double turn = std::fmod(degrees, 360.0);
@@ -381,9 +394,8 @@ namespace engine::water {
 				Edge[At(x, z)] = Ramp(0.0f, band, inside);
 			}
 		});
-		// Water climbs a steep shore higher than a gentle one, up to a limit.
 		AddMost(Climb, 1.5f);
-		AddCells([this](size_t cell) { Climb[cell] = std::clamp(3.2f * Climb[cell], 0.5f, 1.5f); });
+		AddCells([this](size_t cell) { Climb[cell] = ClimbOf(Climb[cell], Made->Sea); });
 		AddSoften(Climb, 1.1f);
 		AddSoften(Steep, 0.75f);
 		AddCells([this](size_t cell) { Sheet[cell] = 0.2f + 0.8f * Ramp(0.3f, 1.1f, Steep[cell]); });
