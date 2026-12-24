@@ -679,7 +679,8 @@ TEST_CASE("bloom spreads HDR highlights before tone mapping on Vulkan", "[render
 	lighting.BloomIntensity = 1.5f;
 	fixture.Render.SetLighting(lighting);
 	const auto enabled = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-	CHECK(enabled.DrawCalls == disabled.DrawCalls + 1);
+	// Gathered at half the size, blurred both ways and enlarged.
+	CHECK(enabled.DrawCalls == disabled.DrawCalls + 4);
 	const auto withBloom =
 		CaptureResource(fixture.Render, core::Name("tonemapped"), view.Slot, 41, 31, ImageFormat::Bgra8Unorm);
 
