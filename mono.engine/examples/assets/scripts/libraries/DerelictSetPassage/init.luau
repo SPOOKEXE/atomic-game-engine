@@ -12,6 +12,7 @@ local Types = require(script.Parent.DerelictShow.Types)
 local Adrift = require(script.Adrift)
 local Beams = require(script.Beams)
 local Fittings = require(script.Fittings)
+local Forms = require(script.Forms)
 local Papers = require(script.Papers)
 local Plan = require(script.Plan)
 local Shell = require(script.Shell)
@@ -67,6 +68,8 @@ local function build(parent: Instance, origin: CFrame)
 	local function bays(first: number, last: number, detail: number, name: string)
 		local batch, straps = Kit.Batch(detail, 60 + first), Kit.Batch(detail, 70 + first)
 		for bay = first, last do
+			-- Past ten metres a bevel is thinner than a pixel, and the kit leaves it out below 0.5.
+			batch.Detail = if bay > NEAR + 1 then 0.4 else detail
 			Shell.Bay(batch, straps, bay)
 			Fittings.Bay(batch, pins, bay)
 			if bay <= NEAR + 2 then
@@ -81,7 +84,7 @@ local function build(parent: Instance, origin: CFrame)
 		end
 		put(batch, name, Vector3.zero)
 		put(straps, name .. "Straps", Vector3.zero, function(parts)
-			Kit.Apply(parts.Cloth, "Cloth", { Tint = Color3.fromRGB(190, 58, 26) })
+			Kit.Apply(parts.Cloth, "Cloth", { Tint = Forms.Seen(206, 74, 44) })
 		end)
 		task.wait()
 	end
@@ -124,7 +127,7 @@ local function build(parent: Instance, origin: CFrame)
 	lamp("RoomWarm", v(1.4, 1.2, far - 2), Color3.fromRGB(255, 196, 124), 4, 4)
 
 	-- The lamp that turns, on the bulkhead of the first doorway.
-	local spot = Kit.Lamp(parent, origin * CFrame.new(-1.24, 1.98, -Plan.Bay + 0.33), Color3.fromRGB(255, 34, 20), 5, 6, { Angle = 80, Shadows = true, Name = "Beacon" })
+	local spot = Kit.Lamp(parent, origin * CFrame.new(-1.24, Plan.RedLampY, -Plan.Bay + 0.33), Color3.fromRGB(255, 34, 20), 5, 6, { Angle = 80, Shadows = true, Name = "Beacon" })
 	beacon = spot.Parent :: BasePart
 
 	-- Without the astronaut, or with a broken one, the passage stands all the same.
@@ -150,7 +153,7 @@ local function step(shot: number, seconds: number)
 	Adrift.Step(shot, seconds)
 	if beacon ~= nil then
 		-- Level, one turn in 1.6 seconds, and from the wall it only ever shows one half of it.
-		beacon.CFrame = home * CFrame.new(-1.24, 1.98, -Plan.Bay + 0.36) * CFrame.Angles(0, -math.rad(seconds * 225 + shot * 40), 0) * CFrame.Angles(math.rad(-8), 0, 0)
+		beacon.CFrame = home * CFrame.new(-1.24, Plan.RedLampY, -Plan.Bay + 0.36) * CFrame.Angles(0, -math.rad(seconds * 225 + shot * 40), 0) * CFrame.Angles(math.rad(-8), 0, 0)
 	end
 end
 
@@ -184,9 +187,9 @@ local SET: Types.SetModule = {
 		{
 			Id = 7, Seconds = 3.3, Look = "PassageSun",
 			Keys = {
-				{ At = 0, Eye = v(-0.3, 1.5, -0.26), Aim = v(-0.78, 1.28, -2.2), Fov = 56, Roll = -5, Focus = 1.6 },
-				{ At = 0.4, Eye = v(-0.24, 1.47, -0.7), Aim = v(-0.5, 1.26, -3.4), Fov = 56, Roll = -2, Focus = 2 },
-				{ At = 1, Eye = v(-0.02, 1.42, -1.9), Aim = v(-0.05, 1.26, -6.4), Fov = 56, Roll = 3, Focus = 3.4 },
+				{ At = 0, Eye = v(-0.16, 1.48, -0.26), Aim = v(-0.7, 1.16, -2.2), Fov = 56, Roll = -5, Focus = 1.6 },
+				{ At = 0.4, Eye = v(-0.04, 1.44, -0.62), Aim = v(-0.48, 1.12, -3.4), Fov = 56, Roll = -2, Focus = 2 },
+				{ At = 1, Eye = v(0.18, 1.4, -1.8), Aim = v(-0.02, 1.16, -6.4), Fov = 56, Roll = 3, Focus = 3.4 },
 			},
 			Cues = glide(),
 		},

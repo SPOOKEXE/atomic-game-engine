@@ -83,8 +83,8 @@ local function bag(parent: Instance): { BasePart }
 		local face = Shape.FlatPatch(CFrame.fromMatrix(v(x * (long / 2 + 0.012), 0, 0), v(0, 0, -x), Vector3.yAxis, v(x, 0, 0)), 0.2, 0.2)
 		Shape.Plate(trim, "Cloth", face, 0.03, 0.082, 0.17, 0.118, 0.007, 0.002)
 	end
-	local list = placed(parent, body, "Bag", { Cloth = Color3.fromRGB(186, 28, 34) })
-	for _, part in placed(parent, trim, "BagTrim", { Cloth = Color3.fromRGB(44, 46, 48) }) do
+	local list = placed(parent, body, "Bag", { Cloth = Forms.Seen(204, 54, 58) })
+	for _, part in placed(parent, trim, "BagTrim", { Cloth = Forms.Seen(58, 58, 60) }) do
 		table.insert(list, part)
 	end
 	local marks = Kit.Batch(1, 33)
