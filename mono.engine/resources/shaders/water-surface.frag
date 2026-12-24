@@ -144,6 +144,13 @@ vec3 Reflected(vec3 from, vec3 mirror, float distance, float spread, out vec4 se
 	return total * 0.25;
 }
 
+// Metres of water straight up from a place on the bed that is seen through this pixel.
+// Water that climbs away from the eye has that place further up its slope, often higher
+// than the pixel itself, so the surface goes on at its slope from here.
+float WaterOverBed(vec3 bed) {
+	return dot(inWorld - bed, inNormal) / max(inNormal.y, 0.1);
+}
+
 void main() {
 	vec2 uv = gl_FragCoord.xy * view.Row.Screen.xy;
 	float shown = WaterShown(inRest, inWater);
@@ -226,7 +233,7 @@ void main() {
 		vec2 middle = LensMiddle(view.Row.ViewProjection);
 		vec3 bed =
 			WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, middle, seen, solid);
-		float below = open ? DEEPEST : max(inWorld.y - bed.y, 0.0);
+		float below = open ? DEEPEST : max(WaterOverBed(bed), 0.0);
 		// Light bends down into water and meets the bed within one and a half depths. What is
 		// much further off is past the edge of a river's bed, with air before it.
 		bool past = int(body.Row.Extent.w) == WATER_RIVER && thickness > 6.0 * inWater.y + 1.0;
@@ -259,8 +266,9 @@ void main() {
 
 		float shoreDepth = DEEPEST;
 		if (straight < view.Row.Screen.z * 0.99)
-			shoreDepth = inWorld.y -
-				WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, middle, uv, straight).y;
+			shoreDepth = WaterOverBed(
+				WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, middle, uv, straight)
+			);
 		// A film of water ends in no line. Far off the bed is not known that well, and the
 		// film is under a pixel wide.
 		float film = int(body.Row.Extent.w) == WATER_CELLS ? FLOOD_FILM : FILM;

@@ -487,6 +487,34 @@ TEST_CASE("a shore foams as far as its waves and current wash", "[render][gpu][w
 	CHECK(swell > ripple * 2);
 }
 
+TEST_CASE("a creek that climbs past the eye goes on above its height", "[render][gpu][water][.]") {
+	Scene scene;
+	// A red bed that rises one in five away from the eye, and thick green water along it.
+	scene.Rows[0].Frame = core::CFrame{Vector3{0, -0.5f, -8}} * core::CFrame::Angles(0.1974f, 0, 0);
+	scene.Rows[0].Tint = {.9f, .05f, .02f};
+	scene.Rows[1].Frame.Position = {0, 0, 500};
+	const ecs::Entity creek = scene.Add(scene::WaterShape::River, {1, 1, 1});
+	for (const float along : {10.0f, -20.0f, -50.0f, -80.0f}) {
+		const ecs::Entity point = scene.Store.CreateInstance(scene::WaterPointClass(), "Point");
+		scene.Store.GetMutable<scene::Transform>(point)->Frame.Position = {0, -0.2f * along - 1.0f, along};
+		auto *shape = scene.Store.GetMutable<scene::WaterPoint>(point);
+		shape->Width = 12;
+		shape->Depth = 0.6f;
+		REQUIRE(scene.Store.SetParent(point, creek));
+	}
+	auto *look = scene.Store.GetMutable<scene::WaterAppearance>(creek);
+	look->Foam = 0;
+	look->Turbidity = 1;
+	look->Colour = {0.05f, 0.9f, 0.1f};
+	// Level with the water 15 m off, which stands in the middle of the picture.
+	scene.Seen.CameraFrame = core::CFrame::LookAt({0, 1, 5}, {0, 1, -20});
+	const test::CapturedImage image = scene.Draw("uphill");
+	const Mean below = MeanOf(image, .45, .52, .55, .56), above = MeanOf(image, .45, .44, .55, .48);
+	CAPTURE(below.Red, below.Green, above.Red, above.Green);
+	CHECK(below.Green > below.Red);
+	CHECK(above.Green > above.Red);
+}
+
 TEST_CASE(
 	"a fall leaves its lip clear, whitens as it tears and foams at the foot", "[render][gpu][water][.]"
 ) {
