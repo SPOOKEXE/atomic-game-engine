@@ -6323,7 +6323,7 @@ described = false
 ["components"."water.State"]
 name = "water.State"
 kind = "Data"
-size = 72
+size = 96
 alignment = 8
 trivial = false
 serialisable = true

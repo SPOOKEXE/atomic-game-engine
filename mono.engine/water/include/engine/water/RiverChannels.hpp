@@ -1,0 +1,173 @@
+#pragma once
+
+// The channels of one river, or of a whole network of them, found through a grid.
+//
+// A channel is a curve through its points, cut into cross-sections a few metres
+// apart. The sections are grouped into pieces. A piece knows its box from the
+// points alone, so finding the pieces near a place needs no section, and a
+// piece makes its sections when it is first asked for them. A network far longer
+// than anyone will ever see costs its points and one box a piece.
+//
+// It never changes once made. Whoever holds the points makes a new one when they
+// change.
+//
+// @tier L9 · shared
+
+#include <engine/core/types/AABB.hpp>
+#include <engine/core/types/Vector3.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
+#include <engine/spatial/HashGrid.hpp>
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace engine::water {
+	// Metres between cross-sections along a channel, at most, on a segment that needs
+	// no more of them than `MAX_SEGMENT_STEPS`.
+	inline constexpr float CHANNEL_STEP_METRES = 2.0f;
+	inline constexpr uint32_t MAX_SEGMENT_STEPS = 512;
+	// Steps from one cross-section to the next in a piece, at most.
+	inline constexpr uint32_t PIECE_STEPS = 32;
+
+	// The middle of a river's surface at one place, with its width, depth and speed.
+	struct ChannelPoint {
+		core::Vector3 Position;
+		scene::WaterPoint Shape;
+	};
+
+	// The points of one channel, from its spring to its mouth, as a run of an array.
+	struct RiverStretch {
+		uint32_t First = 0;
+		uint32_t Count = 0;
+	};
+
+	// One cross-section of a river. The renderer's ribbon has the same ones.
+	struct ChannelSection {
+		// Middle of the surface, `Level` included, from the piece's `Place`.
+		core::Vector3 Centre;
+		// Unit, level, from the left bank to the right.
+		core::Vector3 Right;
+		// Unit, the way the water runs, falling with the channel.
+		core::Vector3 Along;
+		float HalfWidth = 0.0f;
+		float Depth = 0.0f;
+		// Metres per second along `Along`, before `WaterBody::Flow`.
+		float Speed = 0.0f;
+		// White water, 0 calm to 1 a waterfall, from how steep and fast it is.
+		float Rapids = 0.0f;
+	};
+
+	// Some of a stretch's cross-sections. The last one is the first of the next piece.
+	struct RiverPiece {
+		uint32_t Stretch = 0;
+		// Which section of the stretch is its first, and how many follow that one.
+		//@{
+		uint32_t From = 0;
+		uint32_t Steps = 0;
+		//@}
+		// Everything between the banks, from the bed to the surface at rest.
+		core::AABB Bounds;
+		// What its sections are measured from, in whole metres, so that they keep
+		// their digits however far off the piece is.
+		core::Vector3 Place;
+	};
+
+	// A river under or over one place.
+	struct RiverSpot {
+		float SurfaceY = 0.0f;
+		float HalfWidth = 0.0f;
+		float Depth = 0.0f;
+		float Speed = 0.0f;
+		float Rapids = 0.0f;
+		// Unit, the way the water runs.
+		core::Vector3 Along;
+		// Metres from the middle toward the right bank.
+		float Side = 0.0f;
+	};
+
+	// The channels of some stretches of points, cut and in their grid. See the top of the file.
+	class RiverChannels {
+	  public:
+		// Points that are no numbers, or lie past any world, are left out, and so is a
+		// stretch with fewer than two others.
+		//
+		// @param level Metres every surface stands above its points.
+		RiverChannels(
+			std::span<const ChannelPoint> points, std::span<const RiverStretch> stretches, float level
+		);
+		~RiverChannels();
+		RiverChannels(const RiverChannels &) = delete;
+		RiverChannels &operator=(const RiverChannels &) = delete;
+
+		// Whether these are the channels `points` would make as one stretch.
+		[[nodiscard]] bool MadeFrom(std::span<const ChannelPoint> points, float level) const;
+
+		[[nodiscard]] std::span<const ChannelPoint> Points() const {
+			return Kept;
+		}
+		[[nodiscard]] std::span<const RiverStretch> Stretches() const {
+			return Runs;
+		}
+		// Stretch by stretch, each from its spring to its mouth.
+		[[nodiscard]] std::span<const RiverPiece> Pieces() const {
+			return Cut;
+		}
+		// Everything the pieces cover.
+		[[nodiscard]] const core::AABB &Bounds() const {
+			return Whole;
+		}
+		// The deepest water at any point, in metres.
+		[[nodiscard]] float Deepest() const {
+			return Bed;
+		}
+		[[nodiscard]] float Level() const {
+			return Rise;
+		}
+
+		// The cross-sections of one piece, `Steps + 1` of them. Made on the first
+		// call and kept.
+		//
+		// @threadsafe
+		[[nodiscard]] std::span<const ChannelSection> SectionsOf(size_t piece) const;
+
+		// The channel that covers a level place, or nothing on dry land. Of two that
+		// meet, the higher surface.
+		//
+		// @threadsafe
+		[[nodiscard]] std::optional<RiverSpot> At(float x, float z) const;
+
+		// Whether any piece's bounds, raised by `above`, meet `box`.
+		//
+		// @threadsafe
+		[[nodiscard]] bool Touches(const core::AABB &box, float above) const;
+
+		// Writes the pieces whose bounds lie over the level part of `box`, in order.
+		//
+		// @threadsafe
+		void Over(const core::AABB &box, std::vector<uint32_t> &found) const;
+
+	  private:
+		using Sections = std::vector<ChannelSection>;
+
+		void CutStretch(uint32_t stretch);
+		core::Vector3 Heading(const RiverStretch &run, uint32_t segment) const;
+		std::unique_ptr<const Sections> Make(const RiverPiece &piece) const;
+
+		std::vector<ChannelPoint> Kept;
+		std::vector<RiverStretch> Runs;
+		// Beside each point, the sections of its stretch before it.
+		std::vector<uint32_t> Before;
+		std::vector<RiverPiece> Cut;
+		// One for each piece, null until it is asked for.
+		std::unique_ptr<std::atomic<const Sections *>[]> Made;
+		// The pieces' bounds without their heights. A piece's index is its id.
+		spatial::HashGrid Near;
+		core::AABB Whole;
+		float Bed = 0.0f;
+		float Rise = 0.0f;
+	};
+}

@@ -71,7 +71,8 @@ struct WaterBodyRow {
 	vec4 Foam;
 	// x refraction, y roughness, z ripples, w metres of wet shore.
 	vec4 Look;
-	// x sections or cells along X, y cells along Z, z metres a cell, w first row.
+	// x cells along X, y cells along Z, z metres a cell, w first row. A river: x sections,
+	// y quads along each stretch between two sections, z quads across.
 	vec4 Rows;
 	// xy the wind over it along X and Z in metres a second, zw unused.
 	vec4 Wind;

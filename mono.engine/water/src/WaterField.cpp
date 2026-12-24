@@ -1,7 +1,8 @@
+#include "WaterRegions.hpp"
 #include "WaterWeather.hpp"
 
+#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
-#include <engine/core/types/Spline.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
@@ -24,11 +25,6 @@ namespace engine::water {
 		// Guesses at the rest point under a place. Each doubles the digits that
 		// are right, and `SLOPE_LIMIT` in `Waves.cpp` keeps the first one close.
 		constexpr int INVERSE_STEPS = 4;
-		// Slopes, in metres of fall per metre along, where a channel starts to
-		// break up and where it is a fall.
-		constexpr float RAPID_SLOPE = 0.06f;
-		constexpr float FALL_SLOPE = 0.6f;
-
 		float Smooth(float value) {
 			const float clamped = std::clamp(value, 0.0f, 1.0f);
 			return clamped * clamped * (3.0f - 2.0f * clamped);
@@ -62,50 +58,22 @@ namespace engine::water {
 		}
 
 		std::optional<RestWater> RestInChannel(const CompiledWater &water, float x, float z) {
-			const std::vector<ChannelSection> &channel = water.Channel;
-			size_t nearest = 0;
-			float nearestShare = 0.0f, nearestSquared = std::numeric_limits<float>::infinity();
-			for (size_t index = 0; index + 1 < channel.size(); index++) {
-				const Vector3 &from = channel[index].Centre;
-				const float runX = channel[index + 1].Centre.X - from.X;
-				const float runZ = channel[index + 1].Centre.Z - from.Z;
-				const float run = runX * runX + runZ * runZ;
-				if (!(run > 0.0f)) continue;
-				const float share = std::clamp(((x - from.X) * runX + (z - from.Z) * runZ) / run, 0.0f, 1.0f);
-				const float offX = x - from.X - runX * share, offZ = z - from.Z - runZ * share;
-				const float squared = offX * offX + offZ * offZ;
-				if (squared < nearestSquared) {
-					nearestSquared = squared;
-					nearest = index;
-					nearestShare = share;
-				}
-			}
-			if (!std::isfinite(nearestSquared)) return std::nullopt;
-			const ChannelSection &a = channel[nearest], &b = channel[nearest + 1];
-			const auto mix = [&](float from, float to) { return from + (to - from) * nearestShare; };
-			const Vector3 centre = a.Centre + (b.Centre - a.Centre) * nearestShare;
-			const Vector3 right = (a.Right + (b.Right - a.Right) * nearestShare).Unit();
-			const float off = (x - centre.X) * right.X + (z - centre.Z) * right.Z;
-			const float half = mix(a.HalfWidth, b.HalfWidth);
-			// Past a bank, or beyond an end of the channel.
-			const float slack = 0.01f * half + 0.001f;
-			if (std::fabs(off) > half || nearestSquared - off * off > slack * slack + half * half * 0.001f)
-				return std::nullopt;
+			const auto river = water.Rivers->At(x - water.RiversZero.X, z - water.RiversZero.Z);
+			if (!river) return std::nullopt;
+			const float half = river->HalfWidth, side = river->Side / half;
 			RestWater rest;
-			rest.SurfaceY = centre.Y;
+			rest.SurfaceY = water.RiversZero.Y + river->SurfaceY;
 			// A rounded bed, deepest in the middle.
-			const float side = off / half;
-			rest.Depth = mix(a.Depth, b.Depth) * (1.0f - side * side);
-			rest.Fade = ShoreFadeAt(half - std::fabs(off), std::min(water.Settings.ShoreFade, half));
+			rest.Depth = river->Depth * (1.0f - side * side);
+			rest.Fade = ShoreFadeAt(half - std::fabs(river->Side), std::min(water.Settings.ShoreFade, half));
 			// Slower along the banks than in the middle.
-			rest.Current = (a.Along + (b.Along - a.Along) * nearestShare).Unit() *
-						   (mix(a.Speed, b.Speed) * (1.0f - 0.7f * side * side));
-			rest.Rapids = mix(a.Rapids, b.Rapids);
+			rest.Current = river->Along * (river->Speed * (1.0f - 0.7f * side * side));
+			rest.Rapids = river->Rapids;
 			return rest;
 		}
 
 		std::optional<RestWater> RestAt(const CompiledWater &water, float x, float z) {
-			if (water.Settings.Shape == scene::WaterShape::River) return RestInChannel(water, x, z);
+			if (water.Rivers != nullptr) return RestInChannel(water, x, z);
 			RestWater rest;
 			rest.SurfaceY = water.SurfaceY;
 			rest.Depth = std::max(water.SurfaceY - water.Position.Y + water.Settings.Size.Y, 0.0f);
@@ -173,6 +141,8 @@ namespace engine::water {
 			return sample;
 		}
 
+		using KeptRivers = decltype(WaterState::Rivers);
+
 		bool Finite(const Vector3 &value) {
 			return std::isfinite(value.X) && std::isfinite(value.Y) && std::isfinite(value.Z);
 		}
@@ -188,24 +158,30 @@ namespace engine::water {
 			return points;
 		}
 
-		void BoundChannel(CompiledWater &water) {
-			const float infinity = std::numeric_limits<float>::infinity();
-			water.Bounds = {{infinity, infinity, infinity}, {-infinity, -infinity, -infinity}};
-			for (const ChannelSection &section : water.Channel) {
-				const Vector3 reach{section.HalfWidth, water.Waves.Reach, section.HalfWidth};
-				const Vector3 low = section.Centre - reach - Vector3{0.0f, section.Depth, 0.0f};
-				const Vector3 high = section.Centre + reach;
-				water.Bounds.Minimum = {
-					std::min(water.Bounds.Minimum.X, low.X),
-					std::min(water.Bounds.Minimum.Y, low.Y),
-					std::min(water.Bounds.Minimum.Z, low.Z)
-				};
-				water.Bounds.Maximum = {
-					std::max(water.Bounds.Maximum.X, high.X),
-					std::max(water.Bounds.Maximum.Y, high.Y),
-					std::max(water.Bounds.Maximum.Z, high.Z)
-				};
+		// The channels of a river, kept from the last compile while its points and its
+		// level stand. Null for one with nothing to draw a line through.
+		//
+		// @param kept Gets what is found, for the next compile.
+		std::shared_ptr<const RiverChannels> RiversOf(
+			const ecs::Store &store,
+			ecs::Entity body,
+			std::vector<ChannelPoint> points,
+			float level,
+			KeptRivers &kept
+		) {
+			std::shared_ptr<const RiverChannels> rivers;
+			if (const WaterState *state = WaterStateOf(store)) {
+				const auto last = std::ranges::find(state->Rivers, body, &KeptRivers::value_type::first);
+				if (last != state->Rivers.end() && last->second->MadeFrom(points, level))
+					rivers = last->second;
 			}
+			if (rivers == nullptr) {
+				const RiverStretch whole{0, static_cast<uint32_t>(points.size())};
+				rivers = std::make_shared<const RiverChannels>(points, std::span(&whole, 1), level);
+				core::Metrics::Count("water.rivers_made", 1.0);
+			}
+			kept.emplace_back(body, rivers);
+			return rivers->Pieces().empty() ? nullptr : rivers;
 		}
 
 		void BoundCells(CompiledWater &water) {
@@ -243,6 +219,21 @@ namespace engine::water {
 		}
 	}
 
+	namespace {
+		// Runs `reach(a, b, metres)` between every two cross-sections that follow each other.
+		template <typename Reach> void EachReach(const RiverChannels &rivers, const Reach &reach) {
+			for (size_t piece = 0; piece < rivers.Pieces().size(); piece++) {
+				const std::span<const ChannelSection> sections = rivers.SectionsOf(piece);
+				for (size_t index = 0; index + 1 < sections.size(); index++)
+					reach(
+						sections[index],
+						sections[index + 1],
+						(sections[index + 1].Centre - sections[index].Centre).Magnitude()
+					);
+			}
+		}
+	}
+
 	float ShoreFadeAt(float edge, float fadeMetres) {
 		return fadeMetres > 0.0f ? Smooth(edge / fadeMetres) : 1.0f;
 	}
@@ -260,9 +251,9 @@ namespace engine::water {
 			break;
 		}
 		float area = 0.0f;
-		for (size_t index = 0; index + 1 < Channel.size(); index++)
-			area += (Channel[index].HalfWidth + Channel[index + 1].HalfWidth) *
-					(Channel[index + 1].Distance - Channel[index].Distance);
+		EachReach(*Rivers, [&](const ChannelSection &a, const ChannelSection &b, float metres) {
+			area += (a.HalfWidth + b.HalfWidth) * metres;
+		});
 		return area;
 	}
 
@@ -272,12 +263,16 @@ namespace engine::water {
 			return SurfaceArea() * std::max(SurfaceY - Position.Y + Settings.Size.Y, 0.0f);
 		// A parabolic bed holds two thirds of width by depth.
 		float volume = 0.0f;
-		for (size_t index = 0; index + 1 < Channel.size(); index++) {
-			const ChannelSection &a = Channel[index], &b = Channel[index + 1];
-			volume +=
-				(a.HalfWidth * a.Depth + b.HalfWidth * b.Depth) * (2.0f / 3.0f) * (b.Distance - a.Distance);
-		}
+		EachReach(*Rivers, [&](const ChannelSection &a, const ChannelSection &b, float metres) {
+			volume += (a.HalfWidth * a.Depth + b.HalfWidth * b.Depth) * (2.0f / 3.0f) * metres;
+		});
 		return volume;
+	}
+
+	bool CompiledWater::Reaches(const core::AABB &box) const {
+		if (!box.Overlaps(Bounds)) return false;
+		return Rivers == nullptr ||
+			   Rivers->Touches({box.Minimum - RiversZero, box.Maximum - RiversZero}, Waves.Reach);
 	}
 
 	std::optional<float> CompiledWater::RestHeightAt(float x, float z) const {
@@ -357,70 +352,6 @@ namespace engine::water {
 		return static_cast<double>(time.Tick) * static_cast<double>(time.Delta);
 	}
 
-	std::vector<ChannelSection> BuildChannel(std::span<const ChannelPoint> points, float level) {
-		std::vector<ChannelSection> sections;
-		points = points.first(std::min(points.size(), static_cast<size_t>(scene::MAX_WATER_POINTS)));
-		if (points.size() < 2) return sections;
-		std::vector<Vector3> places;
-		for (const ChannelPoint &point : points)
-			places.push_back(point.Position);
-		const char *failure = nullptr;
-		const auto curve = core::Spline::Make(core::SplineKind::CatmullRom, places, false, failure);
-		if (!curve) return sections;
-
-		const size_t segments = points.size() - 1;
-		// Fewer steps a segment on a river too long for the cap.
-		const float step = std::max(
-			CHANNEL_STEP_METRES, curve->Length() / static_cast<float>(MAX_CHANNEL_SECTIONS - segments - 1)
-		);
-		for (size_t segment = 0; segment < segments; segment++) {
-			const ChannelPoint &a = points[segment], &b = points[segment + 1];
-			const auto steps = static_cast<size_t>(std::max(std::ceil(curve->Lengths[segment] / step), 1.0f));
-			const bool last = segment + 1 == segments;
-			for (size_t index = 0; index < steps + (last ? 1 : 0); index++) {
-				if (sections.size() >= MAX_CHANNEL_SECTIONS) break;
-				const float share = static_cast<float>(index) / static_cast<float>(steps);
-				ChannelSection section;
-				section.Centre =
-					curve->Position((static_cast<float>(segment) + share) / static_cast<float>(segments));
-				// The curve may dip under a fall's foot and rise again. Water
-				// does not, so height follows the points.
-				section.Centre.Y = a.Position.Y + (b.Position.Y - a.Position.Y) * share + level;
-				section.HalfWidth =
-					std::max(a.Shape.Width + (b.Shape.Width - a.Shape.Width) * share, 0.1f) * 0.5f;
-				section.Depth =
-					std::max(a.Shape.Depth + (b.Shape.Depth - a.Shape.Depth) * share + level, 0.0f);
-				section.Speed = a.Shape.Speed + (b.Shape.Speed - a.Shape.Speed) * share;
-				if (!sections.empty())
-					section.Distance =
-						sections.back().Distance + (section.Centre - sections.back().Centre).Magnitude();
-				sections.push_back(section);
-			}
-		}
-		for (size_t index = 0; index < sections.size(); index++) {
-			ChannelSection &section = sections[index];
-			const Vector3 &before = sections[index == 0 ? 0 : index - 1].Centre;
-			const Vector3 &after = sections[std::min(index + 1, sections.size() - 1)].Centre;
-			const Vector3 run = after - before;
-			const Vector3 level2{run.X, 0.0f, run.Z};
-			const float flat = level2.Magnitude();
-			// A plumb drop has no heading of its own and keeps the last one.
-			const Vector3 heading =
-				flat > 1.0e-4f ? level2 / flat
-				: index > 0	   ? Vector3{sections[index - 1].Right.Z, 0.0f, -sections[index - 1].Right.X}
-							   : Vector3{1.0f, 0.0f, 0.0f};
-			section.Right = {-heading.Z, 0.0f, heading.X};
-			section.Along = run.Magnitude() > 1.0e-4f ? run.Unit() : heading;
-			const float slope = flat > 1.0e-4f ? std::max(-run.Y / flat, 0.0f) : FALL_SLOPE;
-			// Past a Froude number of one, water outruns its own waves and breaks.
-			const float froude = std::fabs(section.Speed) / std::sqrt(9.81f * std::max(section.Depth, 0.05f));
-			section.Rapids = std::max(
-				Smooth((slope - RAPID_SLOPE) / (FALL_SLOPE - RAPID_SLOPE)), Smooth((froude - 0.8f) / 1.2f)
-			);
-		}
-		return sections;
-	}
-
 	std::optional<Vector3> WindOver(ecs::Store &store, const Vector3 &place) {
 		const auto weather = WeatherOver(store, place + Vector3{0.0f, WIND_HEIGHT, 0.0f});
 		return weather ? std::optional(weather->Wind) : std::nullopt;
@@ -443,6 +374,7 @@ namespace engine::water {
 		);
 		std::ranges::sort(bodies, {}, &ecs::Entity::Id);
 
+		KeptRivers kept;
 		for (const ecs::Entity entity : bodies) {
 			CompiledWater water;
 			water.Body = entity;
@@ -465,11 +397,17 @@ namespace engine::water {
 			}
 			float depth = water.Settings.Size.Y + water.Settings.Level;
 			if (water.Settings.Shape == scene::WaterShape::River) {
-				water.Channel = BuildChannel(PointsOf(store, entity), water.Settings.Level);
-				if (water.Channel.empty()) continue;
-				depth = 0.0f;
-				for (const ChannelSection &section : water.Channel)
-					depth = std::max(depth, section.Depth);
+				std::vector<ChannelPoint> points = PointsOf(store, entity);
+				if (points.empty()) continue;
+				// In whole metres, so that the same river is found again after the
+				// world's zero has moved.
+				const Vector3 &first = points.front().Position;
+				water.RiversZero = {std::floor(first.X), std::floor(first.Y), std::floor(first.Z)};
+				for (ChannelPoint &point : points)
+					point.Position = point.Position - water.RiversZero;
+				water.Rivers = RiversOf(store, entity, std::move(points), water.Settings.Level, kept);
+				if (water.Rivers == nullptr) continue;
+				depth = water.Rivers->Deepest();
 			}
 			if (!(depth > 0.0f)) continue;
 
@@ -488,12 +426,23 @@ namespace engine::water {
 				}
 				water.Waves = MakeWaves(*waves, conditions);
 			}
-			if (water.Channel.empty())
+			if (water.Rivers == nullptr) {
 				BoundSurface(water);
-			else
-				BoundChannel(water);
+			} else {
+				// A wave leans over the bank by no more than it rises.
+				const float over = water.Waves.Reach;
+				const core::AABB &all = water.Rivers->Bounds();
+				water.Bounds = {
+					all.Minimum + water.RiversZero - Vector3{over, over, over},
+					all.Maximum + water.RiversZero + Vector3{over, over, over}
+				};
+			}
 			field.Bodies.push_back(std::move(water));
 		}
+		// Only a world that has rivers, or had some, is given a place to keep them.
+		const WaterState *state = WaterStateOf(store);
+		if (!kept.empty() || (state != nullptr && !state->Rivers.empty()))
+			if (WaterState *held = EnsureWaterState(store)) held->Rivers = std::move(kept);
 		return field;
 	}
 }

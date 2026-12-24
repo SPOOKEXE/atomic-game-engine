@@ -16,23 +16,6 @@ namespace engine::core {
 			return size_t(((index % n) + n) % n);
 		}
 
-		// Barry and Goldman's pyramid for a centripetal Catmull-Rom segment.
-		Vector3
-		CatmullRom(const Vector3 &p0, const Vector3 &p1, const Vector3 &p2, const Vector3 &p3, float u) {
-			auto knot = [](float t, const Vector3 &a, const Vector3 &b) {
-				return t + std::max(std::sqrt(std::sqrt((b - a).MagnitudeSquared())), 1e-4f);
-			};
-			const float t0 = 0.0f, t1 = knot(t0, p0, p1), t2 = knot(t1, p1, p2), t3 = knot(t2, p2, p3);
-			const float t = t1 + (t2 - t1) * u;
-			auto lerp = [](const Vector3 &a, const Vector3 &b, float ta, float tb, float x) {
-				return a * ((tb - x) / (tb - ta)) + b * ((x - ta) / (tb - ta));
-			};
-			const Vector3 a1 = lerp(p0, p1, t0, t1, t), a2 = lerp(p1, p2, t1, t2, t),
-						  a3 = lerp(p2, p3, t2, t3, t);
-			const Vector3 b1 = lerp(a1, a2, t0, t2, t), b2 = lerp(a2, a3, t1, t3, t);
-			return lerp(b1, b2, t1, t2, t);
-		}
-
 		Vector3 Bezier(const Vector3 &p0, const Vector3 &p1, const Vector3 &p2, const Vector3 &p3, float u) {
 			const float v = 1.0f - u;
 			return p0 * (v * v * v) + p1 * (3 * v * v * u) + p2 * (3 * v * u * u) + p3 * (u * u * u);
@@ -48,6 +31,24 @@ namespace engine::core {
 		float Distance(const Vector3 &a, const Vector3 &b) {
 			return std::sqrt((a - b).MagnitudeSquared());
 		}
+	}
+
+	// Barry and Goldman's pyramid.
+	Vector3 CatmullRomPoint(
+		const Vector3 &before, const Vector3 &from, const Vector3 &to, const Vector3 &after, float u
+	) {
+		auto knot = [](float t, const Vector3 &a, const Vector3 &b) {
+			return t + std::max(std::sqrt(std::sqrt((b - a).MagnitudeSquared())), 1e-4f);
+		};
+		const float t0 = 0.0f, t1 = knot(t0, before, from), t2 = knot(t1, from, to), t3 = knot(t2, to, after);
+		const float t = t1 + (t2 - t1) * u;
+		auto lerp = [](const Vector3 &a, const Vector3 &b, float ta, float tb, float x) {
+			return a * ((tb - x) / (tb - ta)) + b * ((x - ta) / (tb - ta));
+		};
+		const Vector3 a1 = lerp(before, from, t0, t1, t), a2 = lerp(from, to, t1, t2, t),
+					  a3 = lerp(to, after, t2, t3, t);
+		const Vector3 b1 = lerp(a1, a2, t0, t2, t), b2 = lerp(a2, a3, t1, t3, t);
+		return lerp(b1, b2, t1, t2, t);
 	}
 
 	std::string_view Describe(SplineKind kind) {
@@ -130,7 +131,7 @@ namespace engine::core {
 		case SplineKind::Linear:
 			return at(i) * (1.0f - u) + at(i + 1) * u;
 		case SplineKind::CatmullRom:
-			return CatmullRom(at(i - 1), at(i), at(i + 1), at(i + 2), u);
+			return CatmullRomPoint(at(i - 1), at(i), at(i + 1), at(i + 2), u);
 		case SplineKind::Bezier:
 			return Bezier(at(3 * i), at(3 * i + 1), at(3 * i + 2), at(3 * i + 3), u);
 		case SplineKind::BSpline: {
