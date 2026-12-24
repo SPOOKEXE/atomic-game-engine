@@ -170,8 +170,8 @@ function Forms.Prism(batch: Batch, surface: string, at: CFrame, points: { Vector
 	end
 end
 
--- A flat plate on a patch whose rim is dirty: soot sits in the joins and thins out over
--- `rim` metres. 50 tris.
+-- A plate on a patch whose rim is dirty: soot sits in the joins and thins out over `rim`
+-- metres. 50 tris, and 10 more for each step that a round patch needs along u.
 function Forms.Sooty(batch: Batch, surface: string, patch: Patch, u0: number, v0: number, u1: number, v1: number, height: number, rim: number)
 	local bag = Mesh.Bag(batch, surface)
 	local cut = math.min(0.005, height * 0.6)
@@ -182,19 +182,47 @@ function Forms.Sooty(batch: Batch, surface: string, patch: Patch, u0: number, v0
 	local us, vs = ladder(u0, u1), ladder(v0, v1)
 	-- How near the rim each step is: at the foot of the plate, on its bevel, inside.
 	local SHELTER, WORN = { 1, 0.95, 0.05, 0.05, 0.95, 1 }, { 0, 0.62, 0, 0, 0.62, 0 }
+	local more = math.clamp(math.ceil((u1 - u0 - rim * 2) / patch.Step), 1, 12) - 1
+	local last = 6 + more
+	for index = 1, more do
+		table.insert(us, 3 + index, u0 + rim + (u1 - u0 - rim * 2) * index / (more + 1))
+	end
 	for a, u in us do
+		-- Which of the six steps of a flat plate this one is like.
+		local like = if a <= 3 then a elseif a > 3 + more then a - more else 3
 		for b, w in vs do
-			local low = a == 1 or a == 6 or b == 1 or b == 6
+			local low = a == 1 or a == last or b == 1 or b == 6
 			local place = batch.Frame * patch.At(u, w, if low then 0 else height)
-			local lean = v(if a == 1 then -1 elseif a == 6 then 1 else 0, if b == 1 then -1 elseif b == 6 then 1 else 0, if low then 0.3 else 1)
-			Mesh.Vertex(bag, place.Position, place:VectorToWorldSpace(lean.Unit), u, w, batch.Seed, math.max(WORN[a], WORN[b]), math.max(SHELTER[a], SHELTER[b]))
+			local lean = v(if a == 1 then -1 elseif a == last then 1 else 0, if b == 1 then -1 elseif b == 6 then 1 else 0, if low then 0.3 else 1)
+			Mesh.Vertex(bag, place.Position, place:VectorToWorldSpace(lean.Unit), u, w, batch.Seed, math.max(WORN[like], WORN[b]), math.max(SHELTER[like], SHELTER[b]))
 		end
 	end
-	for a = 0, 4 do
+	for a = 0, last - 2 do
 		for b = 0, 4 do
 			local at = first + a * 6 + b
 			Mesh.Quad(bag, at, at + 6, at + 7, at + 1)
 		end
+	end
+end
+
+-- A blot of ink with a soft uneven outline, for soot, scorch and spilt oil. 14 tris.
+function Forms.Stain(batch: Batch, ink: string, patch: Patch, u: number, w: number, wide: number, high: number)
+	local random = batch.Random
+	Kit.Piece(batch)
+	local bag = Mesh.Bag(batch, ink)
+	local function put(x: number, y: number): number
+		local place = batch.Frame * patch.At(math.clamp(x, 0, patch.Width), math.clamp(y, 0, patch.Height), 0.0012)
+		return Mesh.Vertex(bag, place.Position, place.ZVector, x, y, batch.Seed, 0, 0)
+	end
+	local middle = put(u, w)
+	local lean, waist = random:NextNumber(0, 6), random:NextNumber(0.1, 0.3)
+	for step = 0, 13 do
+		local angle = step / 14 * math.pi * 2
+		local reach = (0.75 + waist * math.sin(angle * 2 + lean) + random:NextNumber(-0.12, 0.12)) / 2
+		put(u + math.cos(angle) * reach * wide, w + math.sin(angle) * reach * high)
+	end
+	for step = 0, 13 do
+		Mesh.Triangle(bag, middle, middle + 1 + step, middle + 1 + (step + 1) % 14)
 	end
 end
 
@@ -244,8 +272,11 @@ end
 export type Bent = (u: number, w: number, h: number) -> Vector3
 
 -- A strip of sheet with a row of oval holes, seen from both sides: the web of a frame or a
--- beam. `share` is how much of a cell the hole takes. 200 tris a cell.
-function Forms.Web(batch: Batch, surface: string, place: Bent, long: number, wide: number, thick: number, cells: number, share: Vector2, rough: number?)
+-- beam. `share` is how much of a cell the hole takes. 200 tris a cell with a hole, 30 without.
+--
+-- @param how Whether a cell, from 0, has a hole, and its surface if that is not `surface`. All
+--   have one unless said.
+function Forms.Web(batch: Batch, surface: string, place: Bent, long: number, wide: number, thick: number, cells: number, share: Vector2, how: ((cell: number) -> (boolean, string?))?)
 	local bag = Mesh.Bag(batch, surface)
 	local around = if batch.Detail >= 1 then 20 elseif batch.Detail > 0.5 then 16 elseif batch.Detail >= 0.5 then 12 else 8
 	local cell = long / cells
@@ -263,7 +294,52 @@ function Forms.Web(batch: Batch, surface: string, place: Bent, long: number, wid
 			corners[math.round(angle / (math.pi * 2) * around - 0.5) % around] = Vector2.new(x * cell / 2, y * wide / 2)
 		end
 	end
+	local function edges(index: number)
+		for _, w in { 0, wide } do
+			local last: { number }? = nil
+			for step = 0, 3 do
+				local u = (index + step / 3) * cell
+				local out = (place(u, w, 0) - place(u, wide / 2, 0)).Unit
+				local pair = {}
+				for side = 1, -1, -2 do
+					table.insert(pair, Mesh.Vertex(bag, batch.Frame:PointToWorldSpace(place(u, w, side * thick / 2)), batch.Frame:VectorToWorldSpace(out), u, side * thick, seed, 1, 0))
+				end
+				if last ~= nil then
+					if w > 0 then
+						Mesh.Quad(bag, last[1], last[2], pair[2], pair[1])
+					else
+						Mesh.Quad(bag, last[1], pair[1], pair[2], last[2])
+					end
+				end
+				last = pair
+			end
+		end
+	end
 	for index = 0, cells - 1 do
+		local open, own = true, nil :: string?
+		if how ~= nil then
+			open, own = how(index)
+		end
+		bag = Mesh.Bag(batch, own or surface)
+		edges(index)
+		if not open then
+			for side = 1, -1, -2 do
+				local low, high = 0, 0
+				for step = 0, 3 do
+					local u = (index + step / 3) * cell
+					local a, b = put(u, 0, side, 0.15), put(u, wide, side, 0.15)
+					if step > 0 then
+						if side > 0 then
+							Mesh.Quad(bag, low, a, b, high)
+						else
+							Mesh.Quad(bag, low, high, b, a)
+						end
+					end
+					low, high = a, b
+				end
+			end
+			continue
+		end
 		local middle = (index + 0.5) * cell
 		local a, b = cell * share.X / 2, wide * share.Y / 2
 		local radius = math.min(a, b)
@@ -298,33 +374,17 @@ function Forms.Web(batch: Batch, surface: string, place: Bent, long: number, wid
 			Mesh.Quad(bag, rows[1][step], rows[1][step + 1], rows[2][step + 1], rows[2][step])
 		end
 	end
-	-- The two long edges.
-	for _, w in { 0, wide } do
-		local steps = cells * 3
-		local last: { number }? = nil
-		for step = 0, steps do
-			local u = long * step / steps
-			local out = (place(u, w, 0) - place(u, wide / 2, 0)).Unit
-			local pair = {}
-			for side = 1, -1, -2 do
-				table.insert(pair, Mesh.Vertex(bag, batch.Frame:PointToWorldSpace(place(u, w, side * thick / 2)), batch.Frame:VectorToWorldSpace(out), u, side * thick, seed, 1, 0))
-			end
-			if last ~= nil then
-				if w > 0 then
-					Mesh.Quad(bag, last[1], last[2], pair[2], pair[1])
-				else
-					Mesh.Quad(bag, last[1], pair[1], pair[2], last[2])
-				end
-			end
-			last = pair
-		end
-	end
 end
 
 -- A bent sheet from a grid of places, both sides, `front` on the side its rows and columns
 -- turn left about. `keep` leaves cells out; what is left has no edge of its own.
-local function Sheet(batch: Batch, front: string, back: string, columns: number, rows: number, place: (x: number, y: number) -> Vector3, thick: number, keep: ((x: number, y: number) -> boolean)?, wear: number?)
+--
+-- @param rim A sheet torn off along x = 0, x = 1 and y = 1: the surface of its last row and of
+--   the broken edge, which is as thick as the sheet. Dirt gathers towards y = 1.
+local function Sheet(batch: Batch, front: string, back: string, columns: number, rows: number, place: (x: number, y: number) -> Vector3, thick: number, keep: ((x: number, y: number) -> boolean)?, wear: number?, rim: string?)
 	local seed = batch.Seed
+	-- The two sides of the plate at each place, for the broken edge between them.
+	local faces: { [number]: { [number]: Vector3 } } = { [1] = {}, [-1] = {} }
 	local places: { { Vector3 } } = {}
 	for x = 0, columns do
 		places[x] = {}
@@ -335,6 +395,10 @@ local function Sheet(batch: Batch, front: string, back: string, columns: number,
 	for side = 1, -1, -2 do
 		local bag = Mesh.Bag(batch, if side > 0 then front else back)
 		local first = bag.VertexCount
+		local burnt = if rim ~= nil then Mesh.Bag(batch, rim) else bag
+		-- Where the burnt row begins: two vertices for each column.
+		local row = 0
+		local tips: { { At: Vector3, Out: Vector3, U: number, W: number, Worn: number } } = {}
 		local u = 0
 		for x = 0, columns do
 			if x > 0 then
@@ -349,17 +413,21 @@ local function Sheet(batch: Batch, front: string, back: string, columns: number,
 				local on = places[x][math.min(y + 1, rows)] - places[x][math.max(y - 1, 0)]
 				local normal = across:Cross(on)
 				normal = if normal.Magnitude > 1e-12 then normal.Unit else Vector3.zAxis
-				local rim = if x == 0 or y == 0 or x == columns or y == rows then 1 else 0
-				Mesh.Vertex(
-					bag,
-					batch.Frame:PointToWorldSpace(places[x][y] + normal * (side * thick / 2)),
-					batch.Frame:VectorToWorldSpace(normal * side),
-					u,
-					w,
-					seed,
-					math.max(rim, wear or 0),
-					if side > 0 then 0 else 0.35
-				)
+				local worn = if x == 0 or y == 0 or x == columns or y == rows then 1 else 0
+				local at = batch.Frame:PointToWorldSpace(places[x][y] + normal * (side * thick / 2))
+				local out = batch.Frame:VectorToWorldSpace(normal * side)
+				local dirt = if rim ~= nil then 0.2 + 0.8 * (y / rows) ^ 1.5 elseif side > 0 then 0 else 0.35
+				faces[side][x * (rows + 1) + y] = at
+				Mesh.Vertex(bag, at, out, u, w, seed, math.max(worn, wear or 0), dirt)
+				if rim ~= nil and y >= rows - 1 then
+					table.insert(tips, { At = at, Out = out, U = u, W = w, Worn = if y == rows then 1 else 0.3 })
+				end
+			end
+		end
+		if rim ~= nil then
+			row = burnt.VertexCount
+			for _, one in tips do
+				Mesh.Vertex(burnt, one.At, one.Out, one.U, one.W, seed, one.Worn, 0.4)
 			end
 		end
 		for x = 0, columns - 1 do
@@ -369,6 +437,11 @@ local function Sheet(batch: Batch, front: string, back: string, columns: number,
 				end
 				local a = first + x * (rows + 1) + y
 				local b = a + rows + 1
+				local bag = bag
+				if rim ~= nil and y == rows - 1 then
+					bag, a = burnt, row + x * 2
+					b = a + 2
+				end
 				if side > 0 then
 					Mesh.Quad(bag, a, b, b + 1, a + 1)
 				else
@@ -377,8 +450,70 @@ local function Sheet(batch: Batch, front: string, back: string, columns: number,
 			end
 		end
 	end
+	if rim == nil then
+		return
+	end
+	-- The broken edge: a strip between the two sides along x = 0, y = 1 and x = 1.
+	local bag = Mesh.Bag(batch, rim)
+	local way: { Vector2 } = {}
+	for y = 0, rows do
+		table.insert(way, Vector2.new(0, y))
+	end
+	for x = 1, columns do
+		table.insert(way, Vector2.new(x, rows))
+	end
+	for y = rows - 1, 0, -1 do
+		table.insert(way, Vector2.new(columns, y))
+	end
+	local first = bag.VertexCount
+	for index, here in way do
+		local before, after = way[math.max(index - 1, 1)], way[math.min(index + 1, #way)]
+		local a, b = here.X * (rows + 1) + here.Y, before.X * (rows + 1) + before.Y
+		local c = after.X * (rows + 1) + after.Y
+		local up = faces[1][a] - faces[-1][a]
+		local out = up:Cross(faces[1][c] - faces[1][b])
+		out = if out.Magnitude > 1e-12 then out.Unit else Vector3.yAxis
+		Mesh.Vertex(bag, faces[1][a], out, index * 0.05, 0, seed, 0.8, 0.1)
+		Mesh.Vertex(bag, faces[-1][a], out, index * 0.05, thick, seed, 0.8, 0.1)
+		if index > 1 then
+			local at = first + (index - 2) * 2
+			Mesh.Quad(bag, at, at + 2, at + 3, at + 1)
+		end
+	end
 end
 Forms.Sheet = Sheet
+
+-- A length of plate torn off and bent: crushed by what struck it, dirty towards its loose end
+-- at y = 1, which is ragged, burnt and as thick as the plate.
+--
+-- @param place The plate before it was torn, as for `Sheet`.
+-- @param bite How much of its length the deepest notch takes, 0 to 1.
+-- @param crush How far its dents go in and out, in metres.
+function Forms.Rag(batch: Batch, front: string, back: string, columns: number, rows: number, place: (x: number, y: number) -> Vector3, thick: number, bite: number, crush: number)
+	local random = batch.Random
+	Kit.Piece(batch)
+	local offset = random:NextNumber(0, 90)
+	local reach: { number } = {}
+	for column = 0, columns do
+		-- One broad bite, and small teeth all along it.
+		local broad = math.clamp(math.noise(column / columns * 2.3 + offset, 0.5, 2) + 0.5, 0, 1)
+		reach[column] = 1 - bite * (0.75 * broad + random:NextNumber(0, 0.25))
+	end
+	Sheet(batch, front, back, columns, rows, function(x: number, y: number): Vector3
+		local on = y * reach[math.floor(x * columns + 0.5)]
+		-- The sides wander, so that no strip has two straight ones.
+		local across = 0.5 + (x - 0.5) * (1 + 0.45 * math.noise(on * 2.7 + offset, if x < 0.5 then 3 else 8, 5))
+		local at = place(across, on)
+		local normal = (place(across + 0.02, on) - place(across - 0.02, on)):Cross(place(across, on + 0.02) - place(across, on - 0.02))
+		if normal.Magnitude < 1e-12 then
+			return at
+		end
+		-- Ridged noise folds the plate along lines, where smooth noise would make it cloth.
+		local fold = 1 - math.abs(math.noise(x * 1.9 + offset, on * 2.2, 11)) * 4
+		local fine = math.noise(x * 6 + offset, on * 6, 17)
+		return at + normal.Unit * ((fold * 0.8 + fine * 0.7) * crush * math.min(1, on * 2.5))
+	end, thick, nil, 0.12, "Burnt")
+end
 
 -- A piece torn off a plate: bent once or twice, with a ragged outline. 2 to 4 sides long.
 function Forms.Shard(batch: Batch, front: string, back: string, at: CFrame, long: number, wide: number, thick: number)

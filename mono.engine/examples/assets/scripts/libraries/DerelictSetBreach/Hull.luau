@@ -25,9 +25,26 @@ local WALK_LEFT, WALK_RIGHT = -1.3, 1.12
 -- It is there to give back light, and is built with few triangles.
 local UNSEEN = -0.5
 -- The first bay of the left wall that a camera sees.
-local FIRST_BAY = 6
+local FIRST_BAY = 3
 
-local Hull = { Radius = RADIUS, Axis = AXIS, Bay = BAY, Far = FAR, FootBright = { [10] = 4.4, [11] = 2 } }
+local Hull = { Radius = RADIUS, Axis = AXIS, Bay = BAY, Far = FAR, FootBright = { [10] = 2.6, [11] = 1 } }
+
+-- Colours laid over the kit's paints, as light. Fourteen years of soot and frost lie on the hull,
+-- and its frames were dark to begin with, so that the plates between them stand out.
+local PALE, FRAME = Color3.new(0.62, 0.59, 0.53), Color3.new(0.3, 0.29, 0.275)
+local OCHRE, RUST, LEAD = Color3.new(0.5, 0.5, 0.9), Color3.new(0.55, 0.52, 0.6), Color3.new(0.4, 0.75, 0.8)
+-- Stains are a shade darker than what they lie on: black ones would be holes.
+local GRIME = Color3.new(0.17, 0.145, 0.115)
+local WORN: { [string]: { [string]: Color3 } } = {
+	Shell = { Hull = PALE, White = PALE },
+	Frames = { White = FRAME },
+	Rags = { White = PALE, Orange = RUST, Red = LEAD, Foil = Color3.new(0.6, 0.6, 0.7) },
+	Lining = { White = PALE, Hull = PALE, Orange = RUST, Red = LEAD, Yellow = OCHRE, InkOrange = GRIME },
+	Deck = { White = PALE, Hull = Color3.new(0.25, 0.245, 0.235), Yellow = OCHRE, Red = LEAD, Hazard = Color3.new(0.5, 0.5, 0.6) },
+	Tread = { White = Color3.new(0.4, 0.385, 0.36), Hazard = Color3.new(0.5, 0.5, 0.6), InkOrange = Color3.new(0.095, 0.082, 0.067) },
+	Near = { White = PALE, Orange = RUST, Red = LEAD, Yellow = OCHRE },
+}
+Hull.Worn = WORN
 
 -- A place on the hull: degrees round, metres along, metres in from the skin.
 local function on(degrees: number, z: number, inwards: number): Vector3
@@ -140,18 +157,12 @@ local function wreck(batch: Batch)
 		local base = on(start, 0, 0.05)
 		local along = v(math.sin(rad(start)), -math.cos(rad(start)), 0) * (if top then 1 else -1)
 		local inwards = -v(math.cos(rad(start)), math.sin(rad(start)), 0)
-		local ragged: { number } = {}
-		for index = 0, 14 do
-			ragged[index] = random:NextNumber(0.6, 1.05)
-		end
-		Kit.Piece(batch)
-		Forms.Sheet(batch, if top then "White" else "Hull", if top then "Hull" else "White", 14, 10, function(x: number, y: number): Vector3
-			local reach = long * ragged[math.floor(x * 14 + 0.5)]
+		Forms.Rag(batch, if top then "White" else "Hull", if top then "Hull" else "White", 12, 8, function(x: number, y: number): Vector3
 			local angle = bend * y * (0.7 + 0.5 * x)
-			local radius = reach / bend
+			local radius = long / bend
 			local place = base + along * (radius * math.sin(angle)) + inwards * (radius * (1 - math.cos(angle)))
-			return place + v(0, 0, z + (x - 0.5) * wide * (1 - 0.35 * y) + 0.05 * math.sin(y * 9 + x * 4))
-		end, 0.014, nil, 0.25)
+			return place + v(0, 0, z + (x - 0.5) * wide * (1 - 0.25 * y))
+		end, 0.026, 0.45, 0.07)
 	end
 	for _, one in { { 0.6, 1.3, 1.1, 1.9 }, { -3.0, 1.1, 1.5, 1.5 }, { -5.2, 1.7, 1.2, 2.3 }, { -8.3, 1.4, 1.7, 1.7 }, { -11.6, 1.9, 1.5, 2.1 } } do
 		curl(true, one[1], one[2], one[3], one[4])
@@ -183,10 +194,12 @@ local function wreck(batch: Batch)
 	end
 end
 
--- One frame: a web with oval holes and a flange on its inner edge, from `low` to `high`
--- degrees. Past `sound` it is bent out of its plane, up to `wild` metres at its end.
+-- One frame: a plain web with a slot here and there and a flange on its inner edge, from `low`
+-- to `high` degrees. Past `sound` it is bent out of its plane, up to `wild` metres at its end,
+-- buckled, and burnt where it broke.
 local function frame(batch: Batch, z: number, low: number, high: number, sound: number?, wild: Vector3?)
-	local deep = 0.34
+	local random = batch.Random
+	local deep = 0.27
 	local long = rad(high - low) * RADIUS
 	local begins = if sound ~= nil then sound else high
 	local throw = wild or Vector3.zero
@@ -194,10 +207,26 @@ local function frame(batch: Batch, z: number, low: number, high: number, sound: 
 	local function place(u: number, w: number, h: number): Vector3
 		local degrees = low + (high - low) * u / long
 		local past = if sound == nil then 0 elseif flips then math.max(0, (begins - degrees) / (begins - low)) else math.max(0, (degrees - begins) / math.max(high - begins, 1))
-		return on(degrees, z + h, 0.04 + w) + v(throw.X, throw.Y, math.abs(throw.Z)) * (past * past) + v(0, 0, 0.12 * past * math.sin(past * 7))
+		-- It twists towards its end as well, or it would stay a flat strip.
+		local twist = past * past * 1.1
+		local across = v(0, 0, 1) * (h * math.cos(twist) + (w - deep / 2) * math.sin(twist))
+		return on(degrees, z, 0.04 + deep / 2 + (w - deep / 2) * math.cos(twist) - h * math.sin(twist)) + across + v(throw.X, throw.Y, math.abs(throw.Z)) * (past * past) + v(0, 0, 0.16 * past * math.sin(past * 9))
 	end
 	Kit.Piece(batch)
-	Forms.Web(batch, "White", place, long, deep, 0.02, math.max(2, math.round(long / 0.62)), Vector2.new(0.52, 0.42))
+	local cells = math.max(2, math.round(long / 0.5))
+	local broken = if sound == nil then nil elseif flips then 0 else cells - 1
+	-- Slots come in twos and threes with long plain lengths between them.
+	local slots, run = {}, random:NextInteger(-5, 0)
+	for cell = 0, cells - 1 do
+		slots[cell] = run > 0
+		run = if run == 1 then -random:NextInteger(4, 9) elseif run == 0 then random:NextInteger(1, 3) elseif run > 0 then run - 1 else run + 1
+	end
+	Forms.Web(batch, "White", place, long, deep, 0.022, cells, Vector2.new(0.46, 0.4), function(cell: number): (boolean, string?)
+		if cell == broken then
+			return false, "Burnt"
+		end
+		return slots[cell], nil
+	end)
 	-- The flange, a flat bar that follows the web.
 	local points, along = {}, {}
 	local steps = math.max(4, math.ceil(long / 0.25 * math.min(1, batch.Detail * 1.4)))
@@ -228,7 +257,7 @@ local function frames(batch: Batch, dressed: Batch)
 		index += 1
 		batch = if z > UNSEEN then spare else shown
 		batch.Detail = if z > -9.5 then 0.5 else 0.3
-		dressed.Detail = if z > -4 then 1 else 0.4
+		dressed.Detail = if z > -4 then 0.6 else 0.35
 		if z > TEAR_END then
 			-- Broken a little past the skin. Every third one hangs far out over the planet.
 			local free = if index % 3 == 1 then upper(z) - random:NextNumber(34, 58) else upper(z) - random:NextNumber(4, 20)
@@ -236,7 +265,14 @@ local function frames(batch: Batch, dressed: Batch)
 			frame(batch, z, 204, lower(z) + random:NextNumber(2, 26), lower(z) - 6, v(random:NextNumber(0, 0.5), random:NextNumber(-0.4, 0.2), random:NextNumber(0.1, 0.6)))
 			-- What hung on its end: a rag of plate, foil and wires.
 			local tip = on(free, z, 0.2)
-			for _ = 1, 3 do
+			-- The plate it carried, torn along with it.
+			local heading = rad(free)
+			local around, outwards = v(math.sin(heading), -math.cos(heading), 0), v(math.cos(heading), math.sin(heading), 0)
+			local wide, tall, bow = random:NextNumber(0.5, 0.9), random:NextNumber(0.5, 0.95), random:NextNumber(-1.1, 1.1)
+			Forms.Rag(dressed, "White", "Burnt", 7, 6, function(x: number, y: number): Vector3
+				return tip - around * (0.35 - y * tall) + outwards * (0.1 + bow * y * y * 0.35) + v(0, 0, (x - 0.4) * wide)
+			end, 0.022, 0.6, 0.06)
+			for _ = 1, 2 do
 				Forms.Shard(dressed, "White", "Burnt", at(tip + Forms.Anywhere(random) * 0.2) * turned(random:NextNumber(0, 6), random:NextNumber(0, 6), 0), random:NextNumber(0.25, 0.55), random:NextNumber(0.15, 0.3), 0.012)
 			end
 			Forms.Wires(dressed, "Rubber", tip, v(0.4, -1, 0.2), 0.9, 0.7, 5, 0.006, "Copper")
@@ -247,6 +283,39 @@ local function frames(batch: Batch, dressed: Batch)
 			frame(batch, z, 70, 430)
 		end
 		z -= BAY
+	end
+end
+
+-- A plate of the hull's inside with soot in its joins, blots and runs of dirt on it, and a row of
+-- rivets along both ends when it is near enough for them. u of the patch runs up or down.
+local function plated(batch: Batch, surface: string, patch: Patch, rivets: boolean, blots: number)
+	local random = batch.Random
+	Kit.Piece(batch)
+	Forms.Sooty(batch, surface, patch, 0.006, 0.006, patch.Width - 0.006, patch.Height - 0.006, 0.022, 0.13)
+	local face = Kit.Greeble.Part(patch, 0, 0, patch.Width, patch.Height, 0.022)
+	for _ = 1, blots do
+		local size = random:NextNumber(0.05, 0.3)
+		Forms.Stain(batch, "InkOrange", face, random:NextNumber(0.1, patch.Width - 0.1), random:NextNumber(0.08, patch.Height - 0.08), size * random:NextNumber(0.8, 2.6), size * random:NextNumber(0.25, 0.8))
+	end
+	if rivets then
+		for _, u in { 0.045, patch.Width - 0.045 } do
+			for step = 0, 9 do
+				Forms.Rivet(batch, "Metal", face.At(u, 0.05 + (patch.Height - 0.1) * step / 9, 0), 0.012)
+			end
+		end
+	end
+end
+
+-- Plain plates on the inside of the shell between two frames, from `low` degrees up to `high`,
+-- about 1.5 m each. One in eight is gone.
+local function plates(batch: Batch, low: number, high: number, zNear: number, zFar: number)
+	local random = batch.Random
+	local count = math.max(1, math.round(rad(high - low) * RADIUS / 1.5))
+	for index = 0, count - 1 do
+		local a, b = low + (high - low) * index / count, low + (high - low) * (index + 1) / count
+		if random:NextNumber() > 0.12 then
+			plated(batch, if random:NextNumber() < 0.7 then "Hull" else "Metal", wall(b - 0.3, a + 0.3, zFar + 0.08, zNear - 0.08, 0.06), false, 2)
+		end
 	end
 end
 
@@ -261,20 +330,16 @@ local function bay(batch: Batch, index: number, zNear: number, zFar: number)
 	local whole = zNear <= TEAR_END + 0.1
 	local gap = 0.09
 	local from, to = zFar + gap, zNear - gap
-	local function panel(surface: string, low: number, high: number, inwards: number, screws: boolean)
+	local function panel(surface: string, low: number, high: number, inwards: number, rivets: boolean)
 		local patch = wall(low, high, from, to, inwards)
-		Kit.Piece(batch)
-		Shape.Plate(batch, surface, patch, 0.008, 0.008, patch.Width - 0.008, patch.Height - 0.008, 0.02, 0.006)
-		if screws then
-			for _, u in { 0.05, patch.Width - 0.05 } do
-				for step = 0, 4 do
-					Shape.Screw(batch, "Metal", patch.At(u, 0.06 + (patch.Height - 0.12) * step / 4, 0.02), 0.011)
-				end
-			end
-		end
+		plated(batch, surface, patch, rivets, if rivets then 5 else 2)
 		return patch
 	end
-	local close = index >= FIRST_BAY and zNear > -12
+	local close = index >= FIRST_BAY and zNear > -14
+	-- The bottom of the hull, which is torn off at the right.
+	if index >= FIRST_BAY then
+		plates(batch, 205, if whole then 291 else math.min(lower(zNear), lower(zFar)) - 7, zNear, zFar)
+	end
 	panel("White", 203, 182, 0.09, close)
 	if PEELED[index] then
 		-- The panel hangs off the wall by its lower edge, over burnt lining and loose wires.
@@ -354,8 +419,7 @@ local function starboard(batch: Batch, index: number, zNear: number, zFar: numbe
 	for _, row in STARBOARD[(index - 1) % 4 + 1] do
 		local high, low, surface = row[1] :: number, row[2] :: number, row[3] :: string
 		local patch = wall(high, low, from, to, 0.09)
-		Kit.Piece(batch)
-		Shape.Plate(batch, surface, patch, 0.008, 0.008, patch.Width - 0.008, patch.Height - 0.008, 0.024, 0.008)
+		plated(batch, surface, patch, false, 3)
 	end
 	for _, degrees in { 52, 36, 20, 6, -39, -58 } do
 		Shape.Pipe(batch, "Metal", { on(degrees, from, 0.07), on(degrees, to, 0.07) }, 0.024, { Sides = 6, Caps = false })
@@ -386,22 +450,28 @@ local function starboard(batch: Batch, index: number, zNear: number, zFar: numbe
 			on(-27 - strand * 0.8, zNear, 0.3),
 			on(-29 - strand * 1.1, middle, 0.36 + 0.03 * strand) + v(0, -random:NextNumber(0.02, 0.12), 0),
 			on(-27 - strand * 0.8, zFar, 0.3),
-		}, 0.02)
+		}, 0.017)
 	end
 end
 
--- A caged lamp that lies at the foot of the wall. The glass is a part of its own surface, so
--- all lamps are one draw.
+-- A caged lamp that lies at the foot of the wall: a dark trough with a tube in it, open to the
+-- room behind five bars. The tube is a part of its own surface, so all lamps are one draw.
 local function footLamp(batch: Batch, place: CFrame, burns: boolean)
 	Kit.Piece(batch)
-	Shape.Box(batch, "Black", place * at(0, 0.03, 0), v(0.17, 0.06, 0.4), 0.012)
-	Shape.Box(batch, "Metal", place * at(-0.06, 0.13, 0), v(0.05, 0.18, 0.4), 0.01)
-	Shape.Box(batch, if burns then "LampAmber" else "Black", place * at(0.0, 0.115, 0), v(0.08, 0.09, 0.32), 0.02)
-	for step = -2, 2 do
-		local z = step * 0.075
-		Shape.Pipe(batch, "Metal", { (place * at(-0.05, 0.21, z)).Position, (place * at(0.075, 0.2, z)).Position, (place * at(0.085, 0.03, z)).Position }, 0.006, { Bend = 0.03, Sides = 6 })
+	Shape.Box(batch, "Black", place * at(0.0, 0.025, 0), v(0.18, 0.05, 0.42), 0.01)
+	Shape.Box(batch, "Black", place * at(-0.07, 0.12, 0), v(0.03, 0.2, 0.42), 0.008)
+	Shape.Box(batch, "Metal", place * at(-0.02, 0.215, 0) * turned(0, 0, -0.25), v(0.15, 0.014, 0.42), 0.004)
+	-- The dish behind the tube, and the two caps that hold it.
+	Shape.Box(batch, "Aluminium", place * at(-0.045, 0.12, 0) * turned(0, 0, 0.18), v(0.01, 0.13, 0.36), 0.003)
+	for side = -1, 1, 2 do
+		Shape.Box(batch, "Black", place * at(0, 0.115, side * 0.185), v(0.09, 0.15, 0.03), 0.006)
 	end
-	Shape.Pipe(batch, "Metal", { (place * at(0.084, 0.12, -0.17)).Position, (place * at(0.084, 0.12, 0.17)).Position }, 0.006, { Sides = 6 })
+	Shape.Pipe(batch, if burns then "LampAmber" else "Black", { (place * at(0.0, 0.118, -0.165)).Position, (place * at(0.0, 0.118, 0.165)).Position }, 0.02, { Sides = 10 })
+	for step = -2, 2 do
+		local z = step * 0.07
+		Shape.Pipe(batch, "Metal", { (place * at(0.045, 0.2, z)).Position, (place * at(0.085, 0.045, z)).Position }, 0.0065, { Sides = 6 })
+	end
+	Shape.Pipe(batch, "Metal", { (place * at(0.068, 0.12, -0.19)).Position, (place * at(0.068, 0.12, 0.19)).Position }, 0.0065, { Sides = 6 })
 end
 
 -- Painted plates with slots or rows of holes in them. The holes are paint: they are seen from
@@ -454,14 +524,21 @@ local function floor(batch: Batch, tread: Batch)
 			Kit.Piece(batch)
 			Kit.Piece(tread)
 			if open or studs then
-				Shape.Plate(batch, if open then "Grating" else "DiamondPlate", ground, 0.006, 0.006, wide - 0.006, tile - 0.006, 0.02, 0.004)
+				Shape.Plate(batch, if open then "Grating" else "Hull", ground, 0.006, 0.006, wide - 0.006, tile - 0.006, 0.02, 0.004)
 				if near then
 					for _, bar in { { 0.006, 0.006, wide - 0.006, 0.05 }, { 0.006, tile - 0.05, wide - 0.006, tile - 0.006 }, { 0.006, 0.05, 0.05, tile - 0.05 }, { wide - 0.05, 0.05, wide - 0.006, tile - 0.05 } } do
 						Shape.Plate(tread, "White", ground, bar[1], bar[2], bar[3], bar[4], 0.026, 0.004)
 					end
 				end
 			else
-				Shape.Plate(tread, "White", ground, 0.006, 0.006, wide - 0.006, tile - 0.006, 0.02, 0.005)
+				Forms.Sooty(tread, "White", ground, 0.006, 0.006, wide - 0.006, tile - 0.006, 0.02, 0.09)
+				if near then
+					local face = Kit.Greeble.Part(ground, 0, 0, wide, tile, 0.0206)
+					for _ = 1, 3 do
+						local size = random:NextNumber(0.08, 0.34)
+						Forms.Stain(tread, "InkOrange", face, random:NextNumber(0.05, wide - 0.05), random:NextNumber(0.05, tile - 0.05), size, size * random:NextNumber(0.3, 1))
+					end
+				end
 				if z < UNSEEN then
 					pierce(tread, Kit.Greeble.Part(ground, 0, 0, wide, tile, 0.02), index == 2, not near)
 				end
@@ -534,7 +611,13 @@ local function ledge(batch: Batch, dressed: Batch)
 			local tilt = if torn then turned(random:NextNumber(-0.25, 0.05), 0, -random:NextNumber(0.15, 0.4)) else CFrame.identity
 			local ground = Shape.FlatPatch(at(x, if torn then -0.1 else -0.02, z) * tilt * turned(-math.pi / 2, 0, 0), 0.6, tile)
 			Kit.Piece(batch)
-			Shape.Plate(batch, if (row + column) % 3 == 0 then "White" elseif (row + column) % 3 == 1 then "Grating" else "DiamondPlate", ground, 0.006, 0.006, 0.594, tile - 0.006, 0.02, 0.004)
+			local open = (row + column) % 3 == 1
+			if open then
+				Shape.Plate(batch, "Grating", ground, 0.006, 0.006, 0.594, tile - 0.006, 0.02, 0.004)
+			else
+				Forms.Sooty(batch, if (row + column) % 3 == 0 then "White" else "Hull", ground, 0.006, 0.006, 0.594, tile - 0.006, 0.02, 0.08)
+				pierce(batch, Kit.Greeble.Part(ground, 0, 0, 0.6, tile, 0.02), (row + column) % 2 == 0, z > UNSEEN)
+			end
 			for _, u in { 0.04, 0.56 } do
 				for _, w in { 0.05, 0.32, 0.6 } do
 					Shape.Screw(batch, "Metal", ground.At(u, w, 0.02), 0.011)
@@ -724,25 +807,25 @@ end
 -- Its middle is at the origin, the inside of the curve faces +Z.
 function Hull.Torn(batch: Batch)
 	local random = batch.Random
-	local ragged: { number } = {}
-	for index = 0, 12 do
-		ragged[index] = random:NextNumber(0.62, 1)
-	end
 	local function bent(x: number, y: number, inwards: number): Vector3
 		local angle = (y - 0.5) * 1.25
 		return v(math.sin(angle) * (RADIUS - inwards), 2.9 - math.cos(angle) * (RADIUS - inwards) + 1, (x - 0.5) * 5.2)
 	end
-	Kit.Piece(batch)
-	Forms.Sheet(batch, "White", "Hull", 12, 14, function(x: number, y: number): Vector3
-		local column, row = math.floor(x * 12 + 0.5), math.floor(y * 14 + 0.5) % 13
-		return bent(0.5 + (x - 0.5) * ragged[row], 0.5 + (y - 0.5) * ragged[column], 0)
-	end, 0.03, nil, 0.2)
+	-- Two halves that broke apart along the middle.
+	for _, way in { 1, -1 } do
+		Forms.Rag(batch, "White", "Hull", 12, 9, function(x: number, y: number): Vector3
+			return bent(0.5 - way * (x - 0.5), 0.5 + way * (y * 0.56 - 0.03), 0.02 * way)
+		end, 0.05, 0.6, 0.16)
+	end
 	for _, x in { 0.24, 0.5, 0.74 } do
 		local long = 1.35 * RADIUS * random:NextNumber(0.8, 1.05)
 		Forms.Web(batch, "White", function(u: number, w: number, h: number): Vector3
 			local y = 0.5 + (u / long - 0.5) * 1.08
-			return bent(x, y, 0.03 + w) + v(0, 0, h)
-		end, long, 0.34, 0.02, 7, Vector2.new(0.52, 0.42))
+			local past = math.max(0, math.abs(y - 0.5) - 0.3) * 5
+			return bent(x, y, 0.03 + w) + v(0.2 * past * past, 0, h + (w - 0.14) * past * 0.8 + 0.3 * past * past)
+		end, long, 0.28, 0.024, 9, Vector2.new(0.46, 0.4), function(cell: number): (boolean, string?)
+			return cell == 3 or cell == 4, if cell == 0 or cell == 8 then "Burnt" else nil
+		end)
 	end
 	for _, one in { { 0.24, 0.02 }, { 0.5, 1 }, { 0.74, 0.03 }, { 0.95, 0.5 } } do
 		local tip = bent(one[1], one[2], 0.15)
@@ -756,20 +839,16 @@ end
 -- would stand between the camera and the crate.
 local function nearWreck(batch: Batch)
 	local random = batch.Random
+	-- Deck plate torn up beside the rail and folded back over itself.
 	local function tongue(foot: Vector3, across: Vector3, out: Vector3, wide: number, tall: number, bend: number, front: string, back: string)
-		local ragged: { number } = {}
-		for index = 0, 10 do
-			ragged[index] = random:NextNumber(0.4, 1)
-		end
-		Kit.Piece(batch)
-		Forms.Sheet(batch, front, back, 10, 10, function(x: number, y: number): Vector3
-			local reach = tall * (0.35 + 0.65 * (1 - math.abs(x - 0.42) * 1.6)) * ragged[math.floor(x * 10 + 0.5)]
-			local angle = bend * y * (0.6 + 0.6 * x)
-			return foot + across * ((x - 0.5) * wide * (1 - 0.3 * y)) + Vector3.yAxis * (reach / bend * math.sin(angle)) + out * (reach / bend * (1 - math.cos(angle)) + 0.03 * math.sin(x * 7 + y * 5))
-		end, 0.014, nil, 0.3)
+		Forms.Rag(batch, front, back, 12, 10, function(x: number, y: number): Vector3
+			local angle = 0.25 + bend * y * (0.75 + 0.5 * x)
+			local radius = tall / bend
+			return foot + across.Unit * ((x - 0.5) * wide) + Vector3.yAxis * (radius * (math.sin(angle) - math.sin(0.25))) + out.Unit * (radius * (math.cos(0.25) - math.cos(angle)))
+		end, 0.022, 0.4, 0.045)
 	end
-	tongue(v(0.62, 0, -1.98), v(0.8, 0, 0.6), v(0.5, 0, -0.75), 0.62, 1.35, 0.8, "White", "Burnt")
-	tongue(v(0.82, 0, -1.86), v(0.9, 0, 0.4), v(0.3, 0, 0.9), 0.5, 0.95, 1.1, "Orange", "Metal")
+	tongue(v(0.66, -0.02, -2.0), v(0.9, 0, 0.35), v(0.35, 0, -0.9), 0.75, 0.7, 2.1, "White", "Burnt")
+	tongue(v(0.98, -0.02, -1.75), v(0.6, 0, 0.8), v(0.8, 0, -0.6), 0.5, 0.42, 1.6, "White", "Metal")
 	-- The skin of the hull, peeled up along the drop beyond the rail.
 	local peeled: Patch = {
 		Width = 2.4,
@@ -865,6 +944,9 @@ local DEAD: { [number]: boolean } = { [11] = true, [16] = true }
 local BURNS: { [number]: { number } } = { [10] = { 5, 8, 9, 10, 12, 14, 17 }, [11] = { 3, 4, 6, 7 } }
 -- The same for the lamps on the right wall past the tear, counted from there.
 local FAR_BURNS: { [number]: { number } } = { [10] = {}, [11] = { 1, 2, 4, 6 } }
+-- Past this one the tubes are dead: from the walkway they lie one behind the other, and
+-- together burn a hole in the picture.
+local FAR_LIT = 2
 local AMBER = Color3.fromRGB(255, 166, 90)
 
 -- A lamp of the hull and the one shot it burns in, or none for both.
@@ -893,7 +975,7 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	local feet: { Vector3 }, sills: { Vector3 } = {}, {}
 	while z - BAY > FAR do
 		index += 1
-		lining.Detail = if index < FIRST_BAY then 0.3 elseif z > -18 then 0.5 else 0.3
+		lining.Detail = if index < FIRST_BAY then 0.3 elseif z > -14 then 0.5 else 0.3
 		bay(lining, index, z, z - BAY)
 		local foot = v(WALK_LEFT + 0.1, 0, z - BAY / 2)
 		footLamp(lining, at(foot), not DEAD[index])
@@ -904,7 +986,7 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 			starboard(lining, past, z, z - BAY)
 			lining.Detail = 0.4
 			local sill = on(-25.5, z - BAY / 2, 0.24)
-			footLamp(lining, at(sill) * turned(0, math.pi, 0), past ~= 3)
+			footLamp(lining, at(sill) * turned(0, math.pi, 0), past <= FAR_LIT)
 			sills[past] = sill + v(-0.4, 0.35, 0)
 		end
 		z -= BAY
@@ -927,14 +1009,14 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 		-- which casts for both, and nothing stands behind the lobby.
 		local casts = name ~= "Lining" and name ~= "Lobby" and name ~= "Tread"
 		table.insert(jobs, function()
-			Forms.Put(batch, model, origin, { Name = name, Shadow = casts, Tints = if name == "Tread" then { White = Color3.fromRGB(146, 141, 132) } else nil, Glows = if name == "Deck" then { LampWhite = 3 } else nil })
+			Forms.Put(batch, model, origin, { Name = name, Shadow = casts, Tints = WORN[name], Glows = if name == "Deck" then { LampWhite = 1.5 } elseif name == "Lining" then { LampAmber = 2.4 } else nil })
 		end)
 	end
 	local near: { [string]: MeshPart } = {}
 	table.insert(jobs, function()
 		local batch = Kit.Batch(1, 38)
 		nearWreck(batch)
-		near = Forms.Put(batch, model, origin, { Name = "Near", Shadow = false })
+		near = Forms.Put(batch, model, origin, { Name = "Near", Shadow = false, Tints = WORN.Near })
 	end)
 	Kit.Together(jobs)
 
@@ -959,22 +1041,22 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	end
 	for shot, bays in FAR_BURNS do
 		for _, number in bays do
-			lamp(shot, sills[number], AMBER, 4.6, 3.7)
+			lamp(shot, sills[number], AMBER, 1.9, 3.7)
 		end
 	end
 	for index, x in LOBBY_LAMPS do
 		lamp(if index == 1 then nil else 10, v(x, 0.3, FAR + 0.9), Color3.fromRGB(255, 166, 88), 2.2, 2.6)
 	end
 	-- The work light on the deck.
-	spot(nil, (FLOODLIGHT * at(0, 0.2, 0.06)).Position, (FLOODLIGHT * at(0, 0.1, 1)).Position, Color3.fromRGB(255, 226, 190), 130, 4.5, 6, false)
+	spot(nil, (FLOODLIGHT * at(0, 0.2, 0.06)).Position, (FLOODLIGHT * at(0, 0.1, 1)).Position, Color3.fromRGB(255, 226, 190), 130, 3, 6, false)
 	-- A lost one that lies in the bottom of the hull and lights the torn shell.
 	lamp(nil, v(2.1, -1.2, -12.4), Color3.fromRGB(255, 214, 168), 5, 4.5)
 	-- The torn end of the ledge, which passes the right edge of shot 11 as it begins.
-	lamp(11, v(1.6, 0.75, -1.5), Color3.fromRGB(255, 196, 140), 2.4, 2.8)
+	lamp(11, v(1.6, 0.75, -1.5), Color3.fromRGB(255, 196, 140), 1.3, 2.8)
 	-- What the far wreck of shot 11 catches.
 	lamp(11, v(10.5, 5.5, -5), Color3.fromRGB(190, 214, 255), 14, 11)
 	-- A work light on the ribs behind the camera, for the crate and whoever moves it.
-	spot(10, v(-0.45, 3.55, 1.95), v(2.6, 1.1, -2), Color3.fromRGB(255, 214, 172), 48, 3, 9, false)
+	spot(10, v(-0.45, 3.55, 1.95), v(2.0, 0.6, -2), Color3.fromRGB(255, 214, 172), 64, 6, 9, false)
 	-- What the planet throws up through the tear: the blue edge on suit, crate and ribs.
 	spot(nil, v(8.5, -0.6, -5.5), v(0.8, 1.6, -4.5), Color3.fromRGB(116, 164, 255), 74, 45, 16, true)
 	return lamps
