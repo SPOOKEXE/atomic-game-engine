@@ -593,8 +593,8 @@ function Forms.Clean(pane: MeshPart)
 	pane:SetMaterialParameter("body", 0.015)
 end
 
--- What the sun makes of a batch far off in space: every face is lit, half lit or black by where it
--- looks. For things seen from a room, whose own weak sun and ambient light would paint them grey.
+-- What the sun makes of a batch far off in space: every face is lit, half lit or in the planet's
+-- faint light by where it looks: LampWhite, LampCold and LampGreen, for the caller to tint. For things seen from a room, whose own weak sun and ambient light would paint them grey.
 --
 -- @param sun Towards the sun, in the batch's own frame.
 function Forms.Sunlit(batch: Batch, sun: Vector3): Batch
@@ -613,7 +613,7 @@ function Forms.Sunlit(batch: Batch, sun: Vector3): Batch
 			normal = if normal.Magnitude > 1e-9 then normal.Unit else Vector3.yAxis
 			local share = normal:Dot(sun)
 			local bright = share > 0.5 and not dull
-			local into = Mesh.Bag(lit, if bright then "LampWhite" elseif share > 0.12 then "LampCold" else "Black")
+			local into = Mesh.Bag(lit, if bright then "LampWhite" elseif share > 0.12 then "LampCold" else "LampGreen")
 			local first = into.VertexCount
 			for _, place in places do
 				Mesh.Vertex(into, place, normal, place.X, place.Y, 0, 0, 0)
