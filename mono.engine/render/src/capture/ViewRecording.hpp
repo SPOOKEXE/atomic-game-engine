@@ -630,6 +630,10 @@ namespace engine::render {
 		std::vector<SDL_GPUTextureSamplerBinding>
 		TextureBindings(const graph::RunContext &context, SDL_GPUCommandBuffer *readCommand = nullptr);
 
+		// Whether a resource holds a depth of the scene. Shadow maps are depth images as well and
+		// run their own way.
+		bool IsSceneDepth(const graph::ResourceDesc &desc, const Impl::NamedTexture &image) const;
+
 		// Copies the depth of the scene to what a game's own shader reads: 0 at the near plane
 		// and 1 at the far one, whichever way `SceneDepth` runs. The matrices such a shader is
 		// given go with it. It is no finer than it ever was, so `linear-depth` is the better
@@ -653,12 +657,14 @@ namespace engine::render {
 		// @param load            Whether the target clears or loads first.
 		// @param reverseSpectrum Whether a single-channel source is coloured the
 		//                        other way round, for the resource previews.
+		// @param depthShare      See `ImageMode`.
 		// @return `false` when either image is absent, which the caller reports.
 		bool DrawImage(
 			const Impl::NamedTexture &source,
 			const Impl::NamedTexture &target,
 			SDL_GPULoadOp load,
-			bool reverseSpectrum = false
+			bool reverseSpectrum = false,
+			float depthShare = 0.0f
 		);
 
 		// Composites a premultiplied overlay image onto a target.

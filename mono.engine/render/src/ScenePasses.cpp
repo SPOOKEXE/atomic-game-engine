@@ -1213,6 +1213,11 @@ namespace engine::render {
 		return ResourceBuffer(resource, GraphTextureSlot(context), make, actualBytes);
 	}
 
+	bool ViewRecording::IsSceneDepth(const graph::ResourceDesc &desc, const Impl::NamedTexture &image) const {
+		return image.IsValid() && desc.Kind == graph::ResourceKind::Depth &&
+			   image.Texture != State->ShadowTexture && image.Texture != State->LocalShadowAtlas.Texture;
+	}
+
 	Renderer::Impl::NamedTexture
 	ViewRecording::AuthorDepth(const Impl::NamedTexture &depth, size_t index, SDL_GPUCommandBuffer *command) {
 		constexpr SDL_GPUTextureFormat FORMAT = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
@@ -1262,9 +1267,7 @@ namespace engine::render {
 				return bindings;
 			}
 			Impl::NamedTexture source = GraphTexture(resource, context, false, readCommand);
-			// The shadow maps are depth images as well and run their own way.
-			if (source.IsValid() && desc->Kind == graph::ResourceKind::Depth &&
-				source.Texture != State->ShadowTexture && source.Texture != State->LocalShadowAtlas.Texture)
+			if (IsSceneDepth(*desc, source))
 				source = AuthorDepth(source, depths++, readCommand != nullptr ? readCommand : Live.Command);
 			bindings.push_back(
 				SDL_GPUTextureSamplerBinding{
@@ -1571,7 +1574,8 @@ namespace engine::render {
 		const Impl::NamedTexture &source,
 		const Impl::NamedTexture &target,
 		SDL_GPULoadOp load,
-		bool reverseSpectrum
+		bool reverseSpectrum,
+		float depthShare
 	) {
 
 		if (!source.IsValid() || !target.IsValid()) {
@@ -1592,7 +1596,7 @@ namespace engine::render {
 		SetImageTargetArea(pass, target);
 		const SDL_GPUTextureSamplerBinding binding{source.Texture, State->SurfaceSampler};
 		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
-		const ImageUniformMode mode = ImageMode(HoldsOneChannel(source.Format), reverseSpectrum);
+		const ImageUniformMode mode = ImageMode(HoldsOneChannel(source.Format), reverseSpectrum, depthShare);
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &mode, sizeof(mode));
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);

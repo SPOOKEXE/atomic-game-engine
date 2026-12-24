@@ -333,8 +333,8 @@ moves them and keeps no last place. They may smear while they move.
 - A `raster` or `dispatch` node with a shader of its own may read `depth` too. It gets a copy that runs from 0 at the
   near plane to 1 at the far one, and matrices that agree with it. The copy costs an image and a pass, and it is
   coarse far off: with a near plane of 0.1 m a step of it is 0.6 m at 1 km and 190 m at 18 km.
-- The engine itself keeps the depth of a scene the other way round, 1 at the near plane and 0 at the far one. A
-  preview of `depth` in the Studio shows that image, which is black but for what is close to the camera. Only a
+- The engine itself keeps the depth of a scene the other way round, 1 at the near plane and 0 at the far one. The
+  Studio's preview of `depth` turns that into a grey that gets lighter with distance, black at the near plane. Only a
   `ShaderScript` drawn into the scene that uses `gl_FragCoord.z` or writes `gl_FragDepth` meets that. A script from
   before v0.28 that does it draws wrong now: put `1.0 - gl_FragCoord.z` for `gl_FragCoord.z`, and write `1.0 - depth`
   to `gl_FragDepth`. The log warns once and names the script, unless it copies `gl_FragCoord` whole first.

@@ -47,4 +47,15 @@ float NextFarther(float raw, float quantum, bool floating) {
 float DepthFromNear(float raw) {
 	return 1.0 - raw;
 }
+
+// A stored depth as a grey to look at: black at the near plane, white at the far one, and as much
+// lighter for each doubling of the distance.
+//
+// @param nearShare The near plane's distance over the far one's, or less than nought for parallel
+//                  rays, whose grey is even in metres.
+float DepthGrey(float raw, float nearShare) {
+	if (nearShare < 0.0) return DepthFromNear(raw);
+	float nearOverDistance = mix(nearShare, 1.0, raw);
+	return log(nearOverDistance) / log(nearShare);
+}
 #endif

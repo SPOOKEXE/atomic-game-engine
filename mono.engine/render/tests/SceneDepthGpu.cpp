@@ -11,6 +11,7 @@
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/msl/Translate.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/cameras/ViewportRay.hpp>
 #include <engine/testing/Suite.hpp>
@@ -512,6 +513,58 @@ TEST_CASE("a game's own shader reads the depth it was promised", "[render][gpu]"
 		CHECK(wrong == 0);
 		// The sun's map is nobody's scene, and nothing stands in its corner.
 		CHECK(said.Pixels[0].z == 1.0f);
+	}
+}
+
+// The Studio shows a depth as a grey somebody can read: darker is nearer, the sky is white, and a
+// wall twice as far off is lighter by the same step wherever it stands.
+TEST_CASE("the preview of a depth is a grey that grows with the distance", "[render][gpu][preview]") {
+	constexpr uint32_t WIDTH = 256, HEIGHT = 128;
+	test::Stage stage(WIDTH, HEIGHT);
+	stage.Use(AuthorFrame());
+	scene::Camera &lens = stage.View.Camera;
+	lens.NearPlane = 0.5f, lens.FarPlane = 512.0f;
+	lens.OrthographicSize = 40.0f;
+	stage.View.Lighting.Direct = {1, 1, 1};
+	stage.View.Lighting.Direction = core::Vector3{0.0f, -0.6f, -0.8f}.Unit();
+	const core::Name depth("depth");
+	Renderer &renderer = stage.Fixture.Render;
+	const bool encoded = test::PresentationIsSrgb(renderer);
+	scene::DrawInstance &wall = stage.Add({0, 0, -8}, glm::quat(1, 0, 0, 0), {4, 4}, {0.5f, 0.5f, 0.5f});
+	for (int frame = 0; frame < 3; ++frame)
+		REQUIRE(stage.Draw().Submitted);
+	for (const bool parallel : {false, true}) {
+		lens.Projection =
+			parallel ? scene::CameraProjection::Orthographic : scene::CameraProjection::Perspective;
+		for (const float away : {2.0f, 8.0f, 32.0f, 128.0f}) {
+			INFO((parallel ? "parallel rays, " : "a lens, ") << away << " m");
+			wall.Frame.Position = {0, 0, -away};
+			const float half = parallel ? 5.0f : away * 0.5f;
+			wall.HalfExtent = {half, half, 0.5f};
+			const auto shown = [&](bool reversed) {
+				RefreshResourcePreview(renderer, stage.View.Pipeline, depth, stage.View.Slot, reversed);
+				REQUIRE(stage.Draw().Submitted);
+				auto *const texture = static_cast<SDL_GPUTexture *>(
+					renderer.ResourcePreviewTexture(stage.View.Pipeline, depth, stage.View.Slot)
+				);
+				const test::CapturedImage image = test::CaptureTexture(
+					renderer, texture, depth, WIDTH, HEIGHT, test::ImageFormat::Rgba8Unorm
+				);
+				const auto grey = [&](uint32_t x, uint32_t y) {
+					const std::byte *const pixel = &image.Bytes[y * image.RowStrideBytes + x * size_t(4)];
+					CHECK(pixel[0] == pixel[1]);
+					CHECK(pixel[1] == pixel[2]);
+					const float value = std::to_integer<int>(pixel[0]) / 255.0f;
+					return encoded ? std::pow((value + 0.055f) / 1.055f, 2.4f) : value;
+				};
+				return std::pair(grey(WIDTH / 2, HEIGHT / 2), grey(4, 4));
+			};
+			const auto [middle, corner] = shown(false);
+			const float wanted = parallel ? (away - 0.5f) / 511.5f : std::log2(away / 0.5f) / 10.0f;
+			CHECK(std::abs(middle - wanted) < 0.012f);
+			CHECK(corner == 1.0f);
+			if (away == 8.0f) CHECK(std::abs(shown(true).first - (1.0f - wanted)) < 0.012f);
+		}
 	}
 }
 
