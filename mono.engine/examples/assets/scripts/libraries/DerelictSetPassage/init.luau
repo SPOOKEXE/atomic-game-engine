@@ -129,6 +129,9 @@ local function build(parent: Instance, origin: CFrame)
 		lamp("Strip", v(0, 2.02, -Plan.Bay * door + 0.46), Color3.fromRGB(255, 208, 150), 0.8, 3.6)
 	end
 	lamp("Fill", v(-0.5, 2.15, 3.5), Color3.fromRGB(255, 226, 192), 1, 4.5)
+	-- What the window beside the astronaut of shot 6 throws on shoulder and helmet. It hangs higher
+	-- than the window, as what the camera sees of them looks up.
+	Kit.Lamp(parent, origin * CFrame.lookAt(v(1.3, 2.05, 1.85), v(0.45, 1.45, 1.92)), Color3.fromRGB(255, 246, 230), 2.2, 2.4, { Name = "Window", Angle = 130 })
 	local far = -Plan.Bay * (Plan.Doors - 1)
 	-- No more than this, or the wall of the room is one white patch in which nothing is seen.
 	lamp("RoomCold", v(-0.7, 1.9, far - 1.5), Color3.fromRGB(186, 218, 255), 4, 7)

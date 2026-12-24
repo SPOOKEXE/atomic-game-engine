@@ -303,6 +303,14 @@ local function rightWall(batch: Batch, straps: Batch, bay: number)
 		Kit.Piece(batch)
 		Shape.Box(batch, "Metal", CFrame.new(x + deep - 0.02, Plan.WindowY, z), v(0.04, Plan.WindowHigh, Plan.Bar), 0.005)
 	end
+	if bay == 1 then
+		-- A blind pulled over the last pane. The sun from there would pass the end of the lockers
+		-- and lie as two thin bars on the bulkhead of shot 7.
+		local edge = middle - Plan.WindowWide * (0.5 - 1 / Plan.Panes)
+		Kit.Piece(batch)
+		Shape.Box(batch, "White", CFrame.new(x + 0.045, (low + high) / 2, (edge + after) / 2), v(0.02, high - low, edge - after), 0.004)
+		Shape.Box(batch, "Black", CFrame.new(x + 0.03, (low + high) / 2, edge), v(0.03, high - low, 0.03), 0.004)
+	end
 	Kit.Piece(batch)
 	Shape.Pipe(batch, "Metal", { v(x + 0.03, low + 0.09, before), v(x + 0.03, low + 0.09, after) }, 0.007, { Caps = false })
 
