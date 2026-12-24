@@ -4,6 +4,7 @@
 
 #include <engine/core/Clock.hpp>
 #include <engine/net/Endpoint.hpp>
+#include <engine/ui/Metrics.hpp>
 #include <engine/ui/Theme.hpp>
 
 #include <algorithm>
@@ -130,14 +131,23 @@ namespace studio {
 			std::string Scale;
 		};
 
-		void DrawTable(const WorkMoment &moment, const std::vector<WorkRow> &rows) {
+		// `narrow` leaves the lesser columns to a right click on the header, so the
+		// names keep their room.
+		void DrawTable(const WorkMoment &moment, const std::vector<WorkRow> &rows, bool narrow) {
 			constexpr ImGuiTableFlags FLAGS = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
 											  ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_Resizable;
-			if (!ImGui::BeginTable("content work", 8, FLAGS, ImGui::GetContentRegionAvail())) return;
+			if (!ImGui::BeginTable(
+					narrow ? "content work beside" : "content work",
+					8,
+					FLAGS | (narrow ? ImGuiTableFlags_Hideable : 0),
+					ImGui::GetContentRegionAvail()
+				))
+				return;
 			struct Column {
 				const char *Name;
 				float Width;
 				const char *About;
+				bool Lesser = false;
 			};
 			constexpr std::array<Column, 8> COLUMNS = {{
 				{"Asset", 0.0f, "The asset, with its stages under it when it had more than one."},
@@ -145,15 +155,16 @@ namespace studio {
 				{"Share", 56.0f, "Part of all processor time content work spent in this moment."},
 				{"GPU ms", 64.0f, "GPU time in this moment, where a pass had timestamps."},
 				{"Whole ms", 80.0f, "Processor time of the same pieces from their start to their end."},
-				{"In", 72.0f, "Bytes the pieces read, from their start to their end."},
-				{"Out", 72.0f, "Bytes the pieces made, from their start to their end."},
-				{"Pieces", 52.0f, "How many pieces of work ran in this moment."},
+				{"In", 72.0f, "Bytes the pieces read, from their start to their end.", true},
+				{"Out", 72.0f, "Bytes the pieces made, from their start to their end.", true},
+				{"Pieces", 52.0f, "How many pieces of work ran in this moment.", true},
 			}};
 			for (const Column &column : COLUMNS)
 				ImGui::TableSetupColumn(
 					column.Name,
-					column.Width > 0.0f ? ImGuiTableColumnFlags_WidthFixed
-										: ImGuiTableColumnFlags_WidthStretch,
+					(column.Width > 0.0f ? ImGuiTableColumnFlags_WidthFixed
+										 : ImGuiTableColumnFlags_WidthStretch) |
+						(narrow && column.Lesser ? ImGuiTableColumnFlags_DefaultHide : 0),
 					column.Width
 				);
 			ImGui::TableSetupScrollFreeze(0, 1);
@@ -392,13 +403,22 @@ namespace studio {
 
 		const float line = ImGui::GetTextLineHeight();
 		const float gutter = ImGui::CalcTextSize("0000.0 MB to 0000.0 MB").x + 8.0f;
-		const float laneHeight = line * 3.0f + 8.0f;
 		constexpr size_t LANES = 3;
+		// The bottom dock is wide and short: there the table goes beside the graph,
+		// where under it hardly a row would show.
+		const ImVec2 space = ImGui::GetContentRegionAvail();
+		constexpr float ROWS = static_cast<float>(LANES);
+		const float below = line + 6.0f + ImGui::GetTextLineHeightWithSpacing() * 2.0f;
+		float laneHeight = line * 3.0f + 8.0f;
+		const bool beside =
+			space.x >= engine::ui::Scaled(1000.0f) && space.y < laneHeight * ROWS + below + line * 10.0f;
+		if (beside) laneHeight = std::clamp((space.y - below) / ROWS, line * 3.0f + 1.0f, laneHeight);
+		if (beside) ImGui::BeginChild("graph side", {space.x * 0.5f, 0.0f});
 		const ImVec2 corner = ImGui::GetCursorScreenPos();
 		const ImVec2 from{corner.x + gutter, corner.y};
 		const ImVec2 to{
 			std::max(corner.x + ImGui::GetContentRegionAvail().x, from.x + 32.0f),
-			corner.y + laneHeight * static_cast<float>(LANES)
+			corner.y + laneHeight * ROWS
 		};
 		ImGui::SetCursorScreenPos(from);
 		// The button is the graph and nothing else, so a click beside it is not one
@@ -512,7 +532,8 @@ namespace studio {
 		draw->PopClipRect();
 		draw->AddRect(from, to, HAIRLINE);
 		for (size_t lane = 0; lane < LANES; lane++) {
-			const float top = from.y + laneHeight * static_cast<float>(lane) + 4.0f;
+			const float top =
+				from.y + laneHeight * static_cast<float>(lane) + (laneHeight - line * 3.0f) * 0.5f;
 			draw->AddText({corner.x, top}, MUTED, lanes[lane].Name);
 			draw->AddText(
 				{corner.x, top + line}, ImGui::GetColorU32(ImGuiCol_Text), lanes[lane].Value.c_str()
@@ -586,9 +607,15 @@ namespace studio {
 				caution += " and " + std::to_string(moment.Running.size() - 1) + " more";
 			caution += ".";
 		}
+		if (beside) ImGui::PushTextWrapPos(0.0f);
 		ImGui::TextDisabled("%s", caution.empty() ? " " : caution.c_str());
+		if (beside) {
+			ImGui::PopTextWrapPos();
+			ImGui::EndChild();
+			ImGui::SameLine();
+		}
 
-		DrawTable(moment, table.Rows);
+		DrawTable(moment, table.Rows, beside);
 		ImGui::End();
 	}
 }

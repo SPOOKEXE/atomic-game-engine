@@ -311,3 +311,38 @@ TEST_CASE("Studio reads an origin's work with its key and says why it cannot", "
 	CHECK(silent.State() == RemoteWorkState::Unreachable);
 	CHECK(history.Pieces.size() == pieces + 1);
 }
+
+TEST_CASE("a short dock has the table beside the graph, and both still work", "[studio][work]") {
+	panelpicture::Context context({1200.0f, 220.0f});
+	studio::Editor editor;
+	studio::ContentProcessingPanel &panel = Probe::Panel(editor);
+	const auto draw = [&] { Probe::Draw(editor, true); };
+	const uint64_t now = engine::core::Clock::Nanoseconds();
+	REQUIRE(now > 130 * SECOND);
+	panel.History.Take(TwoMinutes(now));
+	for (int settle = 0; settle < 3; settle++)
+		panelpicture::Frame(draw);
+
+	const ImGuiTable *table = panelpicture::TableOf(8);
+	REQUIRE(table != nullptr);
+	CHECK(table->OuterRect.Min.x > 550.0f);
+	// Room for a header and seven rows, where under the graph there was none.
+	CHECK(table->OuterRect.GetHeight() > ImGui::GetTextLineHeight() * 8.0f);
+
+	// The names keep room beside the figures.
+	CHECK(table->Columns[0].WidthGiven > 200.0f);
+
+	const auto &shown = panel.Shown.Moment;
+	float at = 590.0f;
+	for (; at > 0.0f; at -= 4.0f) {
+		panelpicture::Frame(draw, {at, 100.0f});
+		if (shown.Span.To - shown.Span.From == SECOND / 2 && Names(shown, "meshes/ruin_arch.glb")) break;
+	}
+	REQUIRE(at > 150.0f);
+	panelpicture::Frame(draw, {at, 100.0f});
+	panelpicture::SavePanelPicture("content-processing-short");
+	panelpicture::Click(draw, {900.0f, 150.0f});
+	CHECK_FALSE(panel.Pin.Held.has_value());
+	panelpicture::Click(draw, {at, 100.0f});
+	CHECK(panel.Pin.Held.has_value());
+}
