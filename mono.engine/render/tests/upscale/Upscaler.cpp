@@ -172,15 +172,17 @@ TEST_CASE("only rows that changed since the last frame are motion", "[render][up
 	motion.End(bent);
 	CHECK(motion.Moved() == 2);
 	const std::span<const uint32_t> words = motion.Words();
-	REQUIRE(words.size() == 4 + 5 + 2 * 12 + pose.size());
+	REQUIRE(words.size() == 8 + 5 + 2 * 12 + pose.size());
 	CHECK(words[0] == 5);
 	CHECK(words[1] == 5);
+	CHECK(words[2] == 8);
 	CHECK(words[4] == 0);
-	CHECK(words[5] == NONE);
-	CHECK(words[8] == 1);
+	CHECK(words[8] == 0);
+	CHECK(words[9] == NONE);
+	CHECK(words[12] == 1);
 	const auto rowAt = [](std::span<const uint32_t> packed, uint32_t row) {
 		MotionRow kept;
-		std::memcpy(static_cast<void *>(&kept), &packed[packed[2] + row * 12], sizeof(kept));
+		std::memcpy(static_cast<void *>(&kept), &packed[packed[6] + row * 12], sizeof(kept));
 		return kept;
 	};
 	MotionRow kept = rowAt(words, 0);
@@ -188,7 +190,7 @@ TEST_CASE("only rows that changed since the last frame are motion", "[render][up
 	CHECK(kept.Joints == NONE);
 	kept = rowAt(words, 1);
 	CHECK(kept.Joints == 0);
-	CHECK(words[words[3] + GPU_JOINT_WORDS * 2 + 1] == 7);
+	CHECK(words[words[7] + GPU_JOINT_WORDS * 2 + 1] == 7);
 
 	// A slot taken over by another row, and one that was not drawn last frame.
 	motion.Begin(true);
@@ -215,6 +217,85 @@ TEST_CASE("only rows that changed since the last frame are motion", "[render][up
 	CHECK_FALSE(motion.Visit(9, second, row, NONE, 0, bent));
 	motion.End(bent);
 	CHECK(motion.Moved() == 0);
+}
+
+TEST_CASE("a level of a part was where the part's own frame had it", "[render][upscale][lod]") {
+	const InstanceKey key{.World = core::Name("a"), .Source = 1, .Variant = 0, .Fallback = 0};
+	constexpr uint32_t NONE = MotionRow::NONE;
+	const auto mesh = [](core::Vector3 centre, core::Vector3 extent) {
+		MeshEntry entry;
+		entry.Centre = centre;
+		entry.Extent = extent;
+		return entry;
+	};
+	const MeshEntry base = mesh({2, 0, -1}, {4, 1, 8}), level = mesh({-5, 7, 2}, {2, 6, 1});
+	const auto partAt = [](core::Vector3 at, float turn, core::Vector3 half) {
+		scene::DrawInstance part;
+		part.Frame = core::CFrame(at, glm::angleAxis(turn, glm::normalize(glm::vec3(1, 2, 3))));
+		part.HalfExtent = half;
+		return part;
+	};
+	const scene::DrawInstance was = partAt({8, -3, 20}, 0.4f, {2, 3, 4});
+	const scene::DrawInstance now = partAt({9, -2, 18}, 0.7f, {2.5f, 2, 5});
+	// The picture of a ladder's end, turned to an eye that looks along the X axis.
+	const MeshEntry plane = mesh({0, 0, 0}, {1, 0, 1});
+	const auto facing = [](scene::DrawInstance part) {
+		part.Frame = core::CFrame(part.Frame.Position, glm::angleAxis(1.2f, glm::vec3(0, 1, 0)));
+		part.HalfExtent.Z = part.HalfExtent.Y;
+		return part;
+	};
+	std::vector<uint32_t> pose(size_t(GPU_JOINT_WORDS) * 2, 7);
+	RowMotion motion;
+	motion.Begin(false);
+	motion.Visit(3, key, ToGpu(was, base), 0, 1, pose);
+	motion.End(pose);
+	motion.Begin(true);
+	const GpuInstance row = ToGpu(now, base), drawn = ToGpu(now, level);
+	REQUIRE(motion.Visit(3, key, row, 0, 1, pose));
+	motion.Follow(20, row, drawn, true, false);
+	motion.Follow(22, row, ToGpu(facing(now), plane), false, true);
+	motion.End(pose);
+	const std::span<const uint32_t> words = motion.Words();
+	const auto rowOf = [&](uint32_t table, uint32_t slot) {
+		MotionRow kept;
+		const uint32_t index = words[words[table + 2] + slot - words[table]];
+		REQUIRE(index != NONE);
+		std::memcpy(static_cast<void *>(&kept), &words[words[6] + index * 12], sizeof(kept));
+		return kept;
+	};
+	constexpr auto LEVELS = static_cast<uint32_t>(MotionTable::LevelPlan);
+	CHECK(words[LEVELS] == 20);
+	CHECK(words[LEVELS + 1] == 3);
+	CHECK(words[words[LEVELS + 2] + 1] == NONE);
+	CHECK(rowOf(0, 3).Position == ToGpu(was, base).Position);
+	const MotionRow kept = rowOf(LEVELS, 20);
+	const GpuInstance before = ToGpu(was, level);
+	CHECK(kept.Joints == 0);
+	const glm::quat turn = UnpackRotation(kept.Rotation), wanted = UnpackRotation(before.Rotation);
+	CHECK(std::abs(glm::dot(turn, wanted)) == Approx(1.0f).margin(1e-6));
+	for (int axis = 0; axis < 3; ++axis) {
+		INFO("axis " << axis);
+		CHECK(kept.Position[axis] == Approx(before.Position[axis]).margin(1e-4));
+		CHECK(kept.Scale[axis] == Approx(before.Scale[axis]).margin(1e-5));
+	}
+	// A picture that faces the eye moves and grows with the part and does not turn.
+	const MotionRow picture = rowOf(LEVELS, 22);
+	CHECK(picture.Joints == NONE);
+	const GpuInstance shown = ToGpu(facing(was), plane);
+	CHECK(std::memcmp(&picture.Rotation, &shown.Rotation, sizeof(PackedRotation)) == 0);
+	for (int axis = 0; axis < 3; ++axis) {
+		INFO("axis " << axis);
+		CHECK(picture.Position[axis] == Approx(shown.Position[axis]).margin(1e-4));
+		CHECK(picture.Scale[axis] == Approx(shown.Scale[axis]).margin(1e-5));
+	}
+
+	// Without last frame's joints a bent level is left to the camera's motion.
+	motion.Begin(true);
+	const GpuInstance next = ToGpu(was, base);
+	REQUIRE(motion.Visit(3, key, next, NONE, 0, pose));
+	motion.Follow(20, next, ToGpu(was, level), true, false);
+	motion.End(pose);
+	CHECK(motion.Words()[LEVELS + 1] == 0);
 }
 
 TEST_CASE("a document with an upscale draws its scene small and the rest whole", "[render][upscale]") {

@@ -9,6 +9,7 @@
 #include <engine/core/Log.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -39,7 +40,8 @@ namespace engine::render {
 			return result;
 		}
 
-		constexpr uint32_t HEADER_WORDS = 4;
+		// Three words a table, where the rows start and where the joints do.
+		constexpr uint32_t HEADER_WORDS = 8;
 		constexpr uint32_t ROW_WORDS = sizeof(MotionRow) / sizeof(uint32_t);
 		constexpr uint32_t DEFORMED = 0x80000000u;
 	}
@@ -105,6 +107,8 @@ namespace engine::render {
 		Deformed = false;
 		Rows.clear();
 		RowSlots.clear();
+		LevelRows.clear();
+		LevelSlots.clear();
 		Packed.clear();
 	}
 
@@ -164,23 +168,69 @@ namespace engine::render {
 		return true;
 	}
 
+	void RowMotion::Follow(
+		uint32_t at, const GpuInstance &base, const GpuInstance &level, bool skinned, bool billboard
+	) {
+		if (Rows.empty()) return;
+		const MotionRow &was = Rows.back();
+		// Without last frame's joints there is no telling where its vertices were.
+		if (skinned && was.Joints == MotionRow::NONE) return;
+		glm::vec3 grown{1.0f};
+		for (int axis = 0; axis < 3; ++axis)
+			if (base.Scale[axis] != 0.0f) grown[axis] = was.Scale[axis] / base.Scale[axis];
+		// Both rows hang on one frame, so what lies between them turns and grows with it.
+		const glm::quat now = UnpackRotation(base.Rotation), before = UnpackRotation(was.Rotation);
+		const glm::vec3 apart = glm::conjugate(now) * (level.Position - base.Position);
+		const glm::vec3 position = was.Position + before * (apart * grown);
+		// A billboard stands on the part's height with the axis a mesh has its depth on.
+		if (billboard) grown.z = grown.y;
+		LevelRows.push_back({
+			.Position = position,
+			.Joints = skinned ? was.Joints : MotionRow::NONE,
+			.Scale = level.Scale * grown,
+			.Deformed = MotionRow::NONE,
+			.Rotation = billboard
+							? level.Rotation
+							: PackRotation(before * (glm::conjugate(now) * UnpackRotation(level.Rotation))),
+		});
+		LevelSlots.push_back(at);
+	}
+
 	void RowMotion::End(std::span<const uint32_t> pose) {
 		if (!Rows.empty()) {
-			const auto [low, high] = std::minmax_element(RowSlots.begin(), RowSlots.end());
-			const uint32_t first = *low, slots = *high - *low + 1;
-			const uint32_t rowsAt = HEADER_WORDS + slots;
-			const uint32_t poseAt = rowsAt + static_cast<uint32_t>(Rows.size()) * ROW_WORDS;
+			const auto rows = static_cast<uint32_t>(Rows.size());
+			const uint32_t all = rows + static_cast<uint32_t>(LevelRows.size());
+			struct Range {
+				uint32_t First = 0, Count = 0;
+			};
+			const auto rangeOf = [](const std::vector<uint32_t> &slots) {
+				if (slots.empty()) return Range{};
+				const auto [low, high] = std::minmax_element(slots.begin(), slots.end());
+				return Range{*low, *high - *low + 1};
+			};
+			const Range slots = rangeOf(RowSlots), levels = rangeOf(LevelSlots);
+			const uint32_t levelsAt = HEADER_WORDS + slots.Count;
+			const uint32_t rowsAt = levelsAt + levels.Count;
+			const uint32_t poseAt = rowsAt + all * ROW_WORDS;
 			const bool posed = std::any_of(Rows.begin(), Rows.end(), [](const MotionRow &row) {
 				return row.Joints != MotionRow::NONE;
 			});
 			Packed.assign(poseAt + (posed ? Pose.size() : 0), MotionRow::NONE);
-			Packed[0] = first;
-			Packed[1] = slots;
-			Packed[2] = rowsAt;
-			Packed[3] = poseAt;
-			for (size_t index = 0; index < Rows.size(); ++index)
-				Packed[HEADER_WORDS + RowSlots[index] - first] = static_cast<uint32_t>(index);
+			const std::array<uint32_t, HEADER_WORDS> header{
+				slots.First, slots.Count, HEADER_WORDS, levels.First, levels.Count, levelsAt, rowsAt, poseAt
+			};
+			std::copy(header.begin(), header.end(), Packed.begin());
+			for (uint32_t index = 0; index < rows; ++index)
+				Packed[HEADER_WORDS + RowSlots[index] - slots.First] = index;
+			for (uint32_t index = rows; index < all; ++index)
+				Packed[levelsAt + LevelSlots[index - rows] - levels.First] = index;
 			std::memcpy(Packed.data() + rowsAt, Rows.data(), Rows.size() * sizeof(MotionRow));
+			if (!LevelRows.empty())
+				std::memcpy(
+					Packed.data() + rowsAt + rows * ROW_WORDS,
+					LevelRows.data(),
+					LevelRows.size() * sizeof(MotionRow)
+				);
 			if (posed) std::copy(Pose.begin(), Pose.end(), Packed.begin() + poseAt);
 		}
 		Pose.assign(pose.begin(), pose.end());

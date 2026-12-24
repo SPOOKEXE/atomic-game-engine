@@ -234,6 +234,9 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - A part shown as an impostor leaves the camera's draw list and nothing else. A pass
   that walks the camera's list and needs every surface, as `velocity` does, also
   has to visit `PartImpostors::Alone`.
+- `InstanceSlot()` is a resident slot only for a draw from the resident rows. A part
+  with levels is drawn from rows of the level plan, so a shader that looks something
+  up by slot needs a table for each, as `MotionTable` has.
 
 ## Presentation cache
 

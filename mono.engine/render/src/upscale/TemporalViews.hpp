@@ -86,6 +86,20 @@ namespace engine::render {
 	};
 	static_assert(sizeof(MotionRow) == 48, "twelve words a row in motion-rows.glsl");
 
+	// Which of a motion buffer's two tables a draw looks its rows up in: the one of
+	// the slots `InstanceSlot` gives it. The first word of the table's header.
+	enum class MotionTable : uint32_t {
+		Resident = 0,
+		LevelPlan = 3,
+	};
+
+	// The views of a motion pass, as `motion-rows.glsl` reads them.
+	struct MotionViews {
+		glm::mat4 Drawn{1.0f}, Current{1.0f}, Previous{1.0f};
+		glm::uvec4 Table{static_cast<uint32_t>(MotionTable::Resident), 0, 0, 0};
+	};
+	static_assert(sizeof(MotionViews) == 208, "three matrices and a table in motion-rows.glsl");
+
 	// Finds the rows of a view that are not where they were last frame.
 	class RowMotion {
 	  public:
@@ -109,12 +123,24 @@ namespace engine::render {
 			std::span<const uint32_t> pose
 		);
 
+		// Gives a level of the row `Visit` just said has moved the same motion. A
+		// level is drawn from its own row of the level plan, fitted to its own mesh.
+		//
+		// @param at        The level's row in the plan.
+		// @param base      The row that was visited.
+		// @param level     The level's row.
+		// @param skinned   Whether the level poses the part's joints.
+		// @param billboard Whether it turns to the eye and not with the part.
+		void
+		Follow(uint32_t at, const GpuInstance &base, const GpuInstance &level, bool skinned, bool billboard);
+
 		// Ends the frame, keeping this frame's joints for the next. The words of
 		// this frame's motion buffer stay readable until the next `Begin`.
 		void End(std::span<const uint32_t> pose);
 
-		// The motion buffer: a header, a row index for each resident slot, the rows
-		// and last frame's joints. Empty when nothing moved.
+		// The motion buffer: a header, a row index for each resident slot, one for
+		// each row of the level plan, the rows and last frame's joints. Empty when
+		// nothing moved.
 		std::span<const uint32_t> Words() const {
 			return Packed;
 		}
@@ -140,6 +166,9 @@ namespace engine::render {
 		std::vector<MotionRow> Rows;
 		// The resident slot of each of `Rows`.
 		std::vector<uint32_t> RowSlots;
+		// The levels that follow one of them: rows of the level plan and their motion.
+		std::vector<uint32_t> LevelSlots;
+		std::vector<MotionRow> LevelRows;
 		std::vector<uint32_t> Pose;
 		std::vector<uint32_t> Packed;
 		uint64_t Frame = 1;

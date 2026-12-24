@@ -323,6 +323,9 @@ image. The camera's motion comes from the depth. Opaque parts that moved, posed
 their joints or deformed are drawn over it with where they were. It does nothing
 when no node reads its image.
 
+The bodies of a `GpuBodyField` have no motion of their own yet, because the device
+moves them and keeps no last place. They may smear while they move.
+
 ## What each view remembers
 
 Each view, portal, viewport and render camera keeps its own history. It starts over

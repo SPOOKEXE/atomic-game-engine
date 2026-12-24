@@ -14,6 +14,7 @@
 #include "capture/PictureLighting.hpp"
 #include "impostor/ImpostorLibrary.hpp"
 #include "pipeline/TargetPipelines.hpp"
+#include "upscale/TemporalViews.hpp"
 
 #include <engine/core/types/Vector3.hpp>
 #include <engine/scene/DrawInstance.hpp>
@@ -61,11 +62,6 @@ namespace engine::render {
 		uint64_t Spared = 0;
 		// Parts drawn as impostors in the pictures inside the view, over all of them.
 		uint32_t Pictured = 0;
-	};
-
-	// The matrices of `impostor-velocity.frag`.
-	struct ImpostorMotionViews {
-		glm::mat4 Drawn{1.0f}, Current{1.0f}, Previous{1.0f};
 	};
 
 	class PartImpostors {
@@ -156,7 +152,7 @@ namespace engine::render {
 			RendererAccess::Impl &state,
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
-			const ImpostorMotionViews &views,
+			const MotionViews &views,
 			std::span<SDL_GPUBuffer *const, 2> before,
 			TargetFormats formats
 		);

@@ -605,7 +605,7 @@ namespace engine::render {
 		RendererAccess::Impl &state,
 		SDL_GPUCommandBuffer *command,
 		SDL_GPURenderPass *pass,
-		const ImpostorMotionViews &views,
+		const MotionViews &views,
 		std::span<SDL_GPUBuffer *const, 2> before,
 		TargetFormats formats
 	) {

@@ -2116,6 +2116,14 @@ namespace engine::render {
 		LodState Lod;
 		LodPlan LodFrame;
 
+		// The levels a slot is drawn from once this view has chosen among them, or
+		// null for one drawn from its resident row.
+		const LodDraw *LevelsAt(uint32_t slot) const {
+			const uint32_t draw = slot < SlotLod.size() ? SlotLod[slot] : NO_LOD_DRAW;
+			const bool drawn = Lod.Ready && draw < LodFrame.Draws.size() && LodFrame.Draws[draw].Slot == slot;
+			return drawn ? &LodFrame.Draws[draw] : nullptr;
+		}
+
 		bool EnsureLodResources(uint32_t selections, uint32_t instances, uint32_t arguments);
 		bool DispatchLodSelection(
 			SDL_GPUCommandBuffer *command,
