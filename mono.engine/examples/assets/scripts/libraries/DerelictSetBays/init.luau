@@ -144,8 +144,8 @@ local BAYS: Types.SetModule = {
 			Seconds = 6.7,
 			Look = "Machinery",
 			Keys = {
-				{ At = 0, Eye = v(-0.02, 1.74, 0.16), Aim = v(0.12, 1.24, -1.75), Fov = 58, Focus = 1.7 },
-				{ At = 1, Eye = v(0.26, 1.68, -0.08), Aim = v(0.13, 1.23, -1.75), Fov = 60, Focus = 1.4 },
+				{ At = 0, Eye = v(-0.02, 1.74, 0.16), Aim = v(0.12, 1.29, -1.75), Fov = 58, Focus = 1.7 },
+				{ At = 1, Eye = v(0.26, 1.68, -0.08), Aim = v(0.13, 1.3, -1.75), Fov = 60, Focus = 1.4 },
 			},
 			Cues = { { At = 0, Clip = "PullModule", From = stand(PULL_FROM, v(1, 0, 0)), To = stand(PULL_TO, v(1, 0, 0)) } },
 		},

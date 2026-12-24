@@ -48,6 +48,15 @@ vec3 Grime(vec2 at, float size, float wide) {
 	return lost.r < 1.0 ? mix(textureLod(grime, at, 0.0).rgb, mean, lost) : mean;
 }
 
+// How bright a room is that way, about 1 in the mean: light from above, a long lamp at a slant,
+// dark at the feet. `blur` is how wide a rough surface spreads it.
+float Room(vec3 way, float blur) {
+	float above = smoothstep(-0.45 - blur, 0.75 + blur, way.y);
+	float off = (way.y - 0.42) / (0.09 + blur * 0.55);
+	float lamp = exp(-off * off) * (0.45 + 0.55 * abs(way.x)) / (0.7 + blur * 2.6);
+	return 0.56 + 0.72 * above + 1.8 * lamp;
+}
+
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec4 piece = i.Attributes[0];
 	vec2 metres = i.MeshUV * span;
@@ -100,22 +109,34 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float knocked = smoothstep(0.42, 0.72, Grime(metres / 1.9 + shift.yx, 1.9, wide).r);
 	float reach = chip * (0.4 + 0.45 * knocked) * 0.85;
 	float gone = smoothstep(1.0 - reach, 1.08 - reach, piece.y * (0.1 + flake * 0.95));
+	// The bevel itself, an edge of 1, is rubbed bright by hands and boots in long broken lines, on
+	// paint that chips easily and as long as the line is not thinner than a pixel.
+	float rubbed = smoothstep(0.92, 1.0, piece.y) * smoothstep(0.38, 0.56, flake * 0.5 + knocked * 0.35);
+	gone = max(gone, rubbed * smoothstep(0.32, 0.5, chip) * (1.0 - smoothstep(0.004, 0.012, wide)));
 	albedo = mix(albedo, bare * (0.7 + 0.6 * flake), gone);
 	// Rust creeps under the rim of what is left.
-	albedo = mix(albedo, vec3(0.15, 0.07, 0.035), gone * (1.0 - gone) * 2.4);
-	// Not all metal: a bare edge in a dark room would be a black one.
-	metal = mix(metal, 0.45, gone);
-	rough = mix(rough, 0.32 + 0.3 * flake, gone);
+	albedo = mix(albedo, vec3(0.15, 0.07, 0.035), gone * (1.0 - gone) * 1.3);
+	// Mostly not metal: lamps light only the part that is not, and a bare edge has to be bright.
+	metal = mix(metal, 0.3, gone);
+	rough = mix(rough, 0.22 + 0.26 * flake, gone);
+
+	// Lamps give no highlight, so metal under them is as flat as clay. It gets the soft picture of a
+	// room to mirror, laid on its colour: it moves with the eye, and is dark where no light falls.
+	// Foil for the sun is all metal and has the sun's own highlight.
+	vec3 normal = ApplyNormalMap(i.Normal, i.MeshUV, relief);
+	float mirror = smoothstep(0.1, 0.4, metal) * (1.0 - smoothstep(0.75, 0.95, metal));
+	if (mirror > 0.0) albedo = min(albedo * mix(1.0, Room(reflect(-i.View, normal), rough), mirror), vec3(0.95));
 
 	o.Albedo = albedo * inColour.rgb;
 	o.Roughness = rough;
 	o.Metalness = metal;
 	o.Occlusion = open * (1.0 - 0.6 * piece.z);
-	o.Normal = ApplyNormalMap(i.Normal, i.MeshUV, relief);
+	o.Normal = normal;
 }
 ]]
 
--- Paint of letters and marks: flakes and thin places, or the letters look printed on.
+-- Paint of letters and marks: flakes and thin places, or the letters look printed on. A letter of
+-- less than 40 pixels stays whole, since a flake there takes a stroke away.
 local INK = [[
 #pragma texture grime
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
@@ -127,8 +148,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	fine = mix(fine, 0.5, smoothstep(8.0, 48.0, footprint));
 	slow = mix(slow, 0.5, smoothstep(400.0, 2300.0, footprint));
 	float loss = fine * 0.62 + slow * 0.45;
-	if (footprint < 6.0 && loss > 0.94) discard;
-	o.Albedo = inColour.rgb * (1.0 - 0.35 * smoothstep(0.45, 0.94, loss));
+	float tall = i.Attributes[0].y * 2200.0 / max(footprint, 1e-4);
+	if (tall > 40.0 && loss > 0.94) discard;
+	o.Albedo = inColour.rgb * (1.0 - 0.35 * smoothstep(0.45, 0.94, loss) * smoothstep(20.0, 60.0, tall));
 	o.Roughness = 0.5 + 0.35 * fine;
 	o.Metalness = 0.0;
 }
@@ -264,11 +286,11 @@ function Surfaces.Material(name: string): Material
 	s.Graph:SetOutput("normal", Paint.Normal(s, painted.Height, painted.Depth), { Space = "linear" })
 	s.Graph:SetOutput("packed", packed, { Space = "linear" })
 	-- Sixteen times smaller, with the roughness in its alpha.
-	local rough = Paint.Reduce(s, painted.Roughness, 3, "data")
+	local rough = painted.Roughness
 	if painted.Wide ~= nil then
 		rough = Paint.Math(s, "add", rough, Paint.Grey(s, painted.Wide))
 	end
-	local small = Paint.Pick(s, "0.r 0.g 0.b 1.r", Paint.Reduce(s, painted.Colour, 3, "colour"), rough)
+	local small = Paint.Pick(s, "0.r 0.g 0.b 1.r", Paint.Reduce(s, painted.Colour, 3, "colour"), Paint.Reduce(s, rough, 3, "data"))
 	s.Graph:SetOutput("far", small, { Space = "srgb" })
 	local graph = Surfaces.Commit(s, `Derelict{name}`)
 
