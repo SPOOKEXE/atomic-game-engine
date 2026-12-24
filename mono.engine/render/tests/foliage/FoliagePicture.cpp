@@ -203,6 +203,27 @@ TEST_CASE("plants are drawn, shaded and shadowed as parts are", "[render][foliag
 		world.Look().CullDistance = 0.5f;
 		view.Foliage = world.Collect();
 		CHECK(FoliageDiffering(bare, pictures.Take(view, 2, "culled.bmp"), 2) == 0);
+
+		// Its shadow is whole while anything of it is drawn, and ends with it.
+		REQUIRE(scene::EraseFoliage(world.Store, world.Field, parts[2].Frame.Position, 0.1f) == 1);
+		const auto ending = [&](float at, bool casts, const char *name) {
+			world.Look().CullDistance = at;
+			world.Look().CastShadow = casts;
+			view.Foliage = world.Collect();
+			return pictures.Take(view, 2, name);
+		};
+		const auto plant = ending(0.0f, false, "plant.bmp");
+		const size_t shadow = FoliageDiffering(plant, ending(0.0f, true, "plant-shadow.bmp"), 12);
+		REQUIRE(shadow > 300);
+		// A plant counts its distance in its own size.
+		const float away = (view.CameraFrame.Position - parts[1].Frame.Position).Magnitude() *
+						   view.SeenFrom().DetailScale() / (parts[1].HalfExtent.X * 2.0f);
+		const auto last = ending(away * 1.005f, false, "plant-last.bmp");
+		CHECK(FoliageDiffering(bare, last, 12) < FoliageDiffering(bare, plant, 12) / 4);
+		const size_t left = FoliageDiffering(last, ending(away * 1.005f, true, "plant-last-shadow.bmp"), 12);
+		INFO("of a shadow of " << shadow << " pixels " << left << " are left");
+		CHECK(left > shadow * 9 / 10);
+		CHECK(FoliageDiffering(bare, ending(away * 0.995f, true, "plant-ended.bmp"), 2) == 0);
 	}
 
 	SECTION("erased plants go, and a world without a field draws none") {

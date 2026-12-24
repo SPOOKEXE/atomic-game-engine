@@ -168,7 +168,8 @@ both.
   or the `path-trace` node.
 - Only `OutdoorAmbient` is taken. `Ambient`, the sun and lamps are not.
 - It reaches 256 metres from the eye and fades out over the last 32. A plant past its
-  `CullDistance` still shades, as it still casts a shadow.
+  `CullDistance` still counts here, though its shadow from the sun ended with it: the map
+  is kept while the eye moves.
 - Plants whose crown is less than half a metre across, such as grass, take nothing.
 - Roofs and trees placed as parts are not in the map. A room is as bright as before, but
   for the crowns over it.
@@ -244,5 +245,7 @@ pixel between two frames is left out, so a distant wood costs nothing there.
 - A captured metalness plane shows how much light a leaf lets through, which
   travels in that channel. `surface-planes.glsl` says how the two are told apart.
 - A mesh stored packed cannot be a plant.
+- A plant's shadow from the sun is whole until the plant has faded out at its
+  `CullDistance`, and ends with it.
 - Plants cast shadows from the sun, not from local lights, and past about 512
   metres from the camera they cast none.
