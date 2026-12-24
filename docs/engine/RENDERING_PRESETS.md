@@ -149,9 +149,11 @@ What rays meet is thinned by how large it looks from the camera:
 - a thing less than a pixel across is left out, unless it glows
 - past `most-triangles`, everything gets coarser by steps until it fits. Skinned things
   cannot, so a crowd takes at most half of the budget from the rest
-- each batch of foliage is a box of haze, as thick as its plants on average. Within
-  512 metres their shadows come from the sun's maps, leaf by leaf in the near one and
-  from [impostors](IMPOSTORS.md#shade-alone) where a map is coarse
+- each batch of foliage is a box of haze, as thick as its crowns on average, over a thinner
+  one in the colour of its stems. A leaf in it is hidden by its own plant as much as the
+  mesh hides itself, and lets light through as its species does. Within 512 metres plants'
+  shadows come from the sun's maps, leaf by leaf in the near one and from
+  [impostors](IMPOSTORS.md#shade-alone) where a map is coarse
 - a camera with parallel rays sees everything at one size, so there all of this goes by
   how much its picture holds
 - where rays see the sun, the sun's middle and far maps hold plants alone. Glass,
@@ -218,7 +220,13 @@ goes takes 30 ms there.
   shows the bed of a lake without its water, and light reaches the bed as through air.
 - Clouds shadow the ground in the `ray-trace` frames, not in `Path Traced`.
 - The camera sees every plant as the raster frame draws it. A traced mirror shows a wood
-  as the boxes of haze rays meet, in the colour of its leaves, with no trunks or crowns.
+  as the boxes of haze rays meet: a band the colour of its leaves over one the colour of
+  its trunks, about as light as the wood is, with no tree in it to be seen. Plants leaf by
+  leaf cost too much there. A mirror that fills a 2560x1440 view beside a wood takes
+  `Ray Traced Quality` about 6 ms with haze on an RTX 4090, 32 ms with real trunks alone
+  and over 50 ms with real plants.
+- Under a closed wood haze lets in too much light: `Ray Traced Quality` has the leaves there
+  about four times as light as `reference-trace`, which is dark green for almost black.
 - `reference-trace` has every plant itself, in the finest mesh of its species, as it stands
   without wind. Compare a profile with it in still air. It has no distance past which a
   species is hidden, and a leaf's light through is even on all sides, where the raster one is
