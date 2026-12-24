@@ -147,7 +147,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	if (ray.z < -0.02) {
 		vec3 hit = i.WorldPosition + ray * ((door.z - i.WorldPosition.z) / ray.z);
 		vec2 off = abs(hit.xy - door.xy) - vec2(door.w, door.w * 1.55);
-		seen += vec3(1.0, 0.42, 0.1) * 3.2 * smoothstep(soft, -soft, max(off.x, off.y));
+		seen += vec3(1.0, 0.34, 0.06) * 2.6 * smoothstep(soft, -soft, max(off.x, off.y));
 	}
 	if (ray.y > 0.05) {
 		vec3 hit = i.WorldPosition + ray * ((strips.y - i.WorldPosition.y) / ray.y);
@@ -221,7 +221,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		vec2 open = vec2(door.w - 0.25, 1.0);
 		vec2 off = abs(i.WorldPosition.xy + ray.xy * far - door.xy + vec2(0.25, 0.0)) - open;
 		vec2 lit = smoothstep(soft, -soft, off) * min(open / soft, vec2(1.0));
-		seen += vec3(1.0, 0.42, 0.11) * 0.8 * lit.x * lit.y;
+		seen += vec3(1.0, 0.34, 0.06) * 0.6 * lit.x * lit.y;
 	}
 	if (ray.y > 0.05) {
 		float far = (strips.y - i.WorldPosition.y) / ray.y;
