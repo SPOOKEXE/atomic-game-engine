@@ -379,7 +379,8 @@ float BakedDensity(vec3 world, uint profile) {
 	if (profile != PROFILE_VOXEL && all(greaterThanEqual(voxel, vec3(1.5))) &&
 		all(lessThanEqual(voxel, pass.BakeVoxels.xyz - 2.5)))
 		return max(WeatherSmoothDensity(bakedDensity, voxel + 0.5, pass.BakeVoxels.xyz), 0.0);
-	return texture(bakedDensity, (voxel + 0.5) / vec3(textureSize(bakedDensity, 0))).r;
+	vec3 at = min(voxel + 0.5, WeatherLastTexel(pass.BakeVoxels.xyz));
+	return texture(bakedDensity, at / vec3(textureSize(bakedDensity, 0))).r;
 }
 
 // Finished density from one clipmap level, and how much of it to use: one
@@ -397,7 +398,7 @@ vec2 DetailSample(uint level, vec3 world) {
 	vec3 fraction = voxel / counts.xyz;
 	if (any(lessThan(fraction, vec3(0.0))) || any(greaterThan(fraction, vec3(1.0)))) return vec2(0.0);
 	float density = level == 0u
-		? texture(detailDensity0, min(voxel, counts.xyz - 0.5) / vec3(textureSize(detailDensity0, 0))).r
+		? texture(detailDensity0, min(voxel, WeatherLastTexel(counts.xyz)) / vec3(textureSize(detailDensity0, 0))).r
 		: level == 1u ? WeatherSmoothDensity(detailDensity1, voxel, counts.xyz)
 					  : WeatherSmoothDensity(detailDensity2, voxel, counts.xyz);
 	if (density < 0.0) return vec2(0.0);
