@@ -39,15 +39,43 @@ type Scene = { Shot: Types.Shot, Set: Set }
 local Director = { SETTLE_TICKS = 3 }
 Director.__index = Director
 
--- Every light of a set, so only the set on screen has its own on.
-local function lightsOf(root: Instance): { Light }
-	local lights = {}
+-- What a set off screen must not have: lamps, which take the places of those on screen, and
+-- shadows, which are drawn even of what a camera leaves out by a tag.
+type Power = {
+	-- Every lamp, and whether the set itself has it on.
+	Lamps: { [Light]: boolean },
+	Casters: { BasePart },
+}
+
+local function powerOf(root: Instance): Power
+	local power: Power = { Lamps = {}, Casters = {} }
 	for _, instance in root:GetDescendants() do
-		if instance:IsA("Light") and (instance :: Light).Enabled then
-			table.insert(lights, instance :: Light)
+		if instance:IsA("Light") then
+			power.Lamps[instance :: Light] = (instance :: Light).Enabled
+		elseif instance:IsA("BasePart") and (instance :: BasePart).CastShadow then
+			table.insert(power.Casters, instance :: BasePart)
 		end
 	end
-	return lights
+	return power
+end
+
+-- Lights a set as it had itself last, or darkens it and keeps in mind how it was. A set
+-- switches its own lamps in `Step`, so nobody else may decide which of them are on.
+local function lamps(power: Power, on: boolean)
+	for lamp, was in power.Lamps do
+		if on then
+			lamp.Enabled = was
+		else
+			power.Lamps[lamp] = lamp.Enabled
+			lamp.Enabled = false
+		end
+	end
+end
+
+local function shadows(power: Power, on: boolean)
+	for _, part in power.Casters do
+		part.CastShadow = on
+	end
 end
 
 -- A tag hides an astronaut but not its shadow, so the one who gets ready beside the one on
@@ -66,16 +94,15 @@ end
 -- @param film Where the view is written.
 function Director.new(sets: { Set }, space: Types.SpaceModule, figures: { Types.Figure }, film: Instance)
 	local scenes: { Scene } = {}
-	local lights: { [Set]: { Light } } = {}
+	local powers: { [Set]: Power } = {}
 	local tags: { string } = {}
 	for _, set in sets do
 		for _, shot in set.Module.Shots do
 			table.insert(scenes, { Shot = shot, Set = set })
 		end
-		lights[set] = lightsOf(set.Root)
-		for _, light in lights[set] do
-			light.Enabled = false
-		end
+		powers[set] = powerOf(set.Root)
+		lamps(powers[set], false)
+		shadows(powers[set], false)
 		-- Cameras leave the other sets out by this tag. Parts a set makes later get it too.
 		local tag = "Derelict" .. set.Module.Name
 		table.insert(tags, tag)
@@ -102,7 +129,7 @@ function Director.new(sets: { Set }, space: Types.SpaceModule, figures: { Types.
 	end)
 	local self = setmetatable({
 		Scenes = scenes,
-		Lights = lights,
+		Powers = powers,
 		Tags = tags,
 		Space = space,
 		Figures = figures,
@@ -213,13 +240,11 @@ function Director.Cut(self: Director, index: number, seconds: number, ready: boo
 	shade(self.Figures[self.Turn], true)
 	if self.Lit ~= scene.Set then
 		if self.Lit ~= nil then
-			for _, light in self.Lights[self.Lit] do
-				light.Enabled = false
-			end
+			lamps(self.Powers[self.Lit], false)
+			shadows(self.Powers[self.Lit], false)
 		end
-		for _, light in self.Lights[scene.Set] do
-			light.Enabled = true
-		end
+		lamps(self.Powers[scene.Set], true)
+		shadows(self.Powers[scene.Set], true)
 		self.Lit = scene.Set
 	end
 	local look = Looks.Set(scene.Shot.Look, self.Space)
@@ -273,7 +298,15 @@ function Director.Step(self: Director, delta: number): boolean
 			equip(self, 3 - self.Turn, following)
 		end
 		-- A set two shots share is on screen and cannot be made ready for the second.
-		pose(self, following, 0, self.Figures[3 - self.Turn], following.Set ~= scene.Set)
+		local elsewhere = following.Set ~= scene.Set
+		local power = self.Powers[following.Set]
+		if elsewhere then
+			lamps(power, true)
+		end
+		pose(self, following, 0, self.Figures[3 - self.Turn], elsewhere)
+		if elsewhere then
+			lamps(power, false)
+		end
 	end
 	show(self)
 	return false
