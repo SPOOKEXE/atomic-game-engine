@@ -255,7 +255,7 @@ end
 -- Boxes and plates -----------------------------------------------------------
 
 -- A box with every edge bevelled, its middle at `at`. 44 tris, or 140 when it is big
--- enough to wear at its edges.
+-- enough to wear at its edges; 12 without bevels below Detail 0.5.
 function Shapes.Box(batch: Batch, surface: string, at: CFrame, size: Vector3, bevel: number?)
 	local bag = Mesh.Bag(batch, surface)
 	local frame = batch.Frame * at
@@ -281,6 +281,16 @@ function Shapes.Box(batch: Batch, surface: string, at: CFrame, size: Vector3, be
 		local wide = math.abs(half:Dot(a:Abs()))
 		local tall = math.abs(half:Dot(b:Abs()))
 		local deep = math.abs(half:Dot(normal:Abs()))
+		-- Far off a bevel is thinner than a pixel.
+		if batch.Detail < 0.5 then
+			local shift = index * 1.37
+			local one = vertex(-a * wide - b * tall + normal * deep, normal, shift - wide, -tall, 0.15)
+			local two = vertex(a * wide - b * tall + normal * deep, normal, shift + wide, -tall, 0.15)
+			local three = vertex(a * wide + b * tall + normal * deep, normal, shift + wide, tall, 0.15)
+			local four = vertex(-a * wide + b * tall + normal * deep, normal, shift - wide, tall, 0.15)
+			Mesh.Quad(bag, one, two, three, four)
+			continue
+		end
 		local us, vs, edges: { number }
 		if worn then
 			us = { -wide + cut, -wide + cut * 5, wide - cut * 5, wide - cut }
@@ -326,6 +336,9 @@ function Shapes.Box(batch: Batch, surface: string, at: CFrame, size: Vector3, be
 				Mesh.Quad(bag, one, three, four, two)
 			end
 		end
+	end
+	if batch.Detail < 0.5 then
+		return
 	end
 	for x = -1, 1, 2 do
 		for y = -1, 1, 2 do
@@ -413,11 +426,58 @@ local function Ladder(at: { number }, high: { number }, side: { number }, edge: 
 	return count
 end
 
+-- The far version: a lid and four sides with sharp edges.
+local function PlainPlate(batch: Batch, surface: string, patch: Patch, u0: number, v0: number, u1: number, v1: number, height: number)
+	local bag = Mesh.Bag(batch, surface)
+	local seed = batch.Seed
+	local pieces = math.max(1, math.ceil((u1 - u0) / (patch.Step / math.max(batch.Detail, 0.25))))
+	local first = bag.VertexCount
+	for piece = 0, pieces do
+		local u = u0 + (u1 - u0) * piece / pieces
+		local ground = batch.Frame * patch.At(u, v0, 0)
+		local y, z = ground.YVector, ground.ZVector
+		local low, far = ground.Position, ground.Position + y * (v1 - v0)
+		-- Two for the lower side, two for the lid, two for the upper side.
+		Mesh.Vertex(bag, low, -y, u, v0 - height, seed, 0, 0.8)
+		Mesh.Vertex(bag, low + z * height, -y, u, v0, seed, 0.15, 0)
+		Mesh.Vertex(bag, low + z * height, z, u, v0, seed, 0.15, 0)
+		Mesh.Vertex(bag, far + z * height, z, u, v1, seed, 0.15, 0)
+		Mesh.Vertex(bag, far + z * height, y, u, v1, seed, 0.15, 0)
+		Mesh.Vertex(bag, far, y, u, v1 + height, seed, 0, 0.8)
+	end
+	for piece = 0, pieces - 1 do
+		local a = first + piece * 6
+		for strip = 0, 4, 2 do
+			Mesh.Quad(bag, a + strip, a + strip + 6, a + strip + 7, a + strip + 1)
+		end
+	end
+	for side = -1, 1, 2 do
+		local u = if side < 0 then u0 else u1
+		local ground = batch.Frame * patch.At(u, v0, 0)
+		local y, z, normal = ground.YVector, ground.ZVector, ground.XVector * side
+		local low, far = ground.Position, ground.Position + y * (v1 - v0)
+		local a = Mesh.Vertex(bag, low, normal, u + side * height, v0, seed, 0, 0.8)
+		local b = Mesh.Vertex(bag, far, normal, u + side * height, v1, seed, 0, 0.8)
+		local c = Mesh.Vertex(bag, far + z * height, normal, u, v1, seed, 0.15, 0)
+		local d = Mesh.Vertex(bag, low + z * height, normal, u, v0, seed, 0.15, 0)
+		if side > 0 then
+			Mesh.Quad(bag, a, b, c, d)
+		else
+			Mesh.Quad(bag, b, a, d, c)
+		end
+	end
+end
+
 -- A plate or block standing on a patch from (u0, v0) to (u1, v1), `height` high, with
--- no underside; it bends with the patch. 42 tris flat, 90 when big enough to wear.
+-- no underside; it bends with the patch. 42 tris flat, 90 when big enough to wear, 10
+-- without bevels below Detail 0.5.
 function Shapes.Plate(batch: Batch, surface: string, patch: Patch, u0: number, v0: number, u1: number, v1: number, height: number, bevel: number?)
 	local wide, tall = u1 - u0, v1 - v0
 	if wide <= 0 or tall <= 0 or height <= 0 then
+		return
+	end
+	if batch.Detail < 0.5 then
+		PlainPlate(batch, surface, patch, u0, v0, u1, v1, height)
 		return
 	end
 	local least = math.min(wide, tall)
