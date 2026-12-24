@@ -216,7 +216,7 @@ function Director.Cut(self: Director, index: number, seconds: number)
 	self.Cuts += 1
 	local film = self.Film
 	film:SetAttribute("Hide", table.concat(hidden, ", "))
-	film:SetAttribute("Near", look.Near)
+	film:SetAttribute("Near", scene.Shot.Near or look.Near)
 	film:SetAttribute("Far", look.Far)
 	show(self)
 	film:SetAttribute("Cut", self.Cuts)
