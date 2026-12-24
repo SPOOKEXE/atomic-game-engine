@@ -25,15 +25,7 @@ layout(set = 3, binding = 0) uniform Composite {
 	vec4 Geometry;
 } composite;
 
-vec3 ClipWorld(vec2 uv, float distance) {
-	vec4 start = composite.InverseViewProjection * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
-	vec4 step = composite.InverseViewProjection[2];
-	float raw = (distance * start.w - dot(composite.CameraDepth, start)) /
-				(dot(composite.CameraDepth, step) - distance * step.w);
-	vec4 world = start + raw * step;
-	return world.xyz / world.w;
-}
-
+#include "projection.glsl"
 #include "environment-brdf.glsl"
 
 void main() {
@@ -48,7 +40,7 @@ void main() {
 	vec3 normal = normalize(packed.xyz * 2.0 - 1.0);
 	vec4 material = texture(materialImage, geometry);
 	vec3 albedo = texture(albedoImage, geometry).rgb;
-	vec3 world = ClipWorld(inUv, depth);
+	vec3 world = WorldAtLinearDepth(composite.InverseViewProjection, composite.CameraDepth, inUv, depth);
 	vec3 toEye = normalize(composite.Eye.xyz - world);
 	float facing = clamp(dot(normal, toEye), 0.0, 1.0);
 	vec3 reflectance = mix(vec3(0.04 * SurfaceSpecular(packed.a, material.a)), albedo, SurfaceMetalness(packed.a, material.g));

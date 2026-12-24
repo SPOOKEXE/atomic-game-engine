@@ -687,7 +687,8 @@ This is the current honest accounting.
 | **A pointer inside a type marked as crossing a world boundary** | the same, rule `world-pointer` | `just source-check` |
 | **A `core::Name` serialized as its `Id()`** | the same, rule `name-id` | `just source-check` |
 | **A public header nothing outside its module includes** | the same, rule `public-header`. **Reports; does not gate** | `just source-check` |
-| That the source-text checks still bite | `mono.tools/sourcecheck/tests/fixtures/`, thirteen fixtures | `just source-check` |
+| **A shader that writes a bare 0 or 1 for a stored depth** | the same, rule `depth-sense` | `just source-check` |
+| That the source-text checks still bite | `mono.tools/sourcecheck/tests/fixtures/`, one folder each | `just source-check` |
 | The server stages no shaders | `just check-server-is-headless` | manual |
 | The cdn stays bare | `just check-cdn-is-bare` | manual |
 | Every object records its headers | `just deps-check` | manual |
@@ -718,6 +719,7 @@ over declarations, and each one's limit is written beside it in `Rules.hpp`.
 | `world-pointer` | a pointer, reference, `unique_ptr`, `shared_ptr`, `weak_ptr`, `span`, `string_view`, `function`, `reference_wrapper` or `any` anywhere in the transitive field closure of a record marked `// arch-crossing` | a type that crosses without the marker, and a field whose type resolves to nothing declared in this repository - which is one more reason `VENDOR_PUBLIC` is rationed |
 | `name-id` | `Id()` inside the arguments of a `Write*`, `Encode*`, `Serialise*`, `Emit*` or `Put*` call; a `sizeof(...Name...)` in one of those, which is the object-representation write `client::DrawList` had at v0.7; and `Name::FromId` fed from a reader | an id that reaches a writer through a variable, a field or another function. Making `Id()` return something a writer refused would catch those and would touch all 169 call sites, and all but a handful are the map keys and sorts the dense integer exists to make cheap |
 | `public-header` | a header under a module's `include/` that no file outside that module includes, and that the module's own `app/` does not include either | a header one other module includes once and should not, which is the other half of §3's judgement and is not mechanical |
+| `depth-sense` | in a GLSL file under a `shaders` directory, a bare 0 or 1 as the depth of a clip position that an inverse projection turns into a place, as the depth given to a function that does so, or beside a variable that is given to one | a stored depth that reaches no such function, and a number that goes through a variable of its own first. A depth in metres reaches none, so it is no false alarm. A number that is no plane, as the start of a line that is solved, takes a waiver |
 
 **The compiler already owns half of the `name-id` rule.** `core::Name`'s only
 conversion operator is an `explicit operator bool`, so `WriteUInt32(name)` does

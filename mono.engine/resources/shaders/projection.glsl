@@ -50,6 +50,7 @@ vec3 LensRay(mat4 inverseViewProjection, vec2 middle, vec2 uv) {
 // Solve the homogeneous depth equation instead of assuming a symmetric
 // perspective lens. Orthographic and oblique near planes use the same path.
 vec3 WorldAtLinearDepth(mat4 inverseViewProjection, vec4 cameraDepth, vec2 uv, float distance) {
+	// arch-waiver depth-sense: any point of the line will do, and nought keeps the solving short
 	vec4 start = inverseViewProjection * vec4(ClipCoordinates(uv), 0.0, 1.0);
 	vec4 step = inverseViewProjection[2];
 	float raw = (distance * start.w - dot(cameraDepth, start)) /
