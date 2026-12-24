@@ -138,7 +138,8 @@ function(_mono_add_shaders name target defines)
 		add_custom_command(
 			OUTPUT "${spv}"
 			COMMAND "${CMAKE_COMMAND}"
-				"-DMONO_SHADER_CACHE=${CMAKE_SOURCE_DIR}/.cache/shaders"
+				"-DMONO_SHADER_ROOT=${CMAKE_SOURCE_DIR}"
+				"-DMONO_SHADER_CACHE=${MONO_SHADER_CACHE_DIR}"
 				"-DMONO_SHADER_COMPILER=${MONO_GLSLC}"
 				"-DMONO_SHADER_COMPILER_ID=${MONO_GLSLC_ID}"
 				"-DMONO_SHADER_SOURCE=${shader}"
@@ -322,6 +323,14 @@ set(MONO_PCH_HEADERS
 	"<string_view>" "<unordered_map>" "<utility>" "<vector>"
 	"${CMAKE_CURRENT_LIST_DIR}/pch/Catch2.hpp")
 
+# What the shared .gch files hold on top of the list above (see
+# mono_share_precompiled_headers). All of it is third-party or standard, because
+# an edit to any header in a .gch recompiles every object that uses it.
+set(MONO_SHARED_PCH_HEADERS
+	"<atomic>" "<cassert>" "<charconv>" "<deque>" "<iomanip>" "<limits>" "<map>" "<numbers>"
+	"<ostream>" "<set>" "<sstream>" "<stdexcept>" "<system_error>" "<unordered_set>" "<variant>"
+	"<glm/gtc/matrix_transform.hpp>" "<glm/gtc/quaternion.hpp>")
+
 # Whichever of the two header-amortising strategies this preset asked for.
 #
 # **They are two answers to one question and this repository picks one.** Both
@@ -379,9 +388,72 @@ function(_mono_batch_headers target sources unity_allowed)
 			UNITY_BUILD_BATCH_SIZE ${MONO_UNITY_BATCH})
 		_mono_keep_spdlog_sources_apart("${sources}")
 		_mono_keep_windows_sources_apart("${sources}")
+	elseif(MONO_SHARED_PCH)
+		set_property(GLOBAL APPEND PROPERTY MONO_SHARED_PCH_TARGETS ${target})
 	elseif(MONO_PCH AND source_count GREATER pch_min_sources)
 		target_precompile_headers(${target} PRIVATE ${MONO_PCH_HEADERS})
 	endif()
+endfunction()
+
+# Two .gch files for the whole tree instead of one per target.
+#
+# GCC accepts a .gch in any object compiled with the same code generation flags,
+# as long as no macro the .gch tested or used is defined differently. So one is
+# enough for every library (-fPIC) and one for every test binary (-fPIE), and
+# neither may see a per-target define such as ENGINE_LOG_CATEGORY.
+#
+# Measured on `dev` over 160 random first-party objects, three interleaved rounds:
+# 20.7% less CPU (libraries 16.9%, tests 22.8%). The pair costs about 9 CPU-seconds
+# to build and 298 MB in each build tree, and is never stored in ccache.
+#
+# Call it after every target exists: it needs the finished dependency graph. A
+# target that does not reach `core` lacks core's GLM_ defines, so GCC would refuse
+# the file; it compiles without one. So does a benchmark, which has its own -O.
+# `-Winvalid-pch`, which CMake passes, names any target that stops matching.
+function(mono_share_precompiled_headers)
+	get_property(targets GLOBAL PROPERTY MONO_SHARED_PCH_TARGETS)
+	if(NOT targets)
+		return()
+	endif()
+	get_target_property(coreDefines engine_core INTERFACE_COMPILE_DEFINITIONS)
+
+	# A source each, because no source may be compiled twice (`buildoverlap`).
+	# They link vendors only: linking `core`, which uses the .gch, would be a cycle.
+	add_library(mono_pch_library OBJECT EXCLUDE_FROM_ALL "${MONO_LIBRARY_DIR}/pch/Library.cpp")
+	target_link_libraries(mono_pch_library PRIVATE glm::glm)
+	if(TARGET Catch2::Catch2)
+		add_library(mono_pch_test OBJECT EXCLUDE_FROM_ALL "${MONO_LIBRARY_DIR}/pch/Test.cpp")
+		target_link_libraries(mono_pch_test PRIVATE glm::glm Catch2::Catch2)
+		# An object library gets -fPIC; the test executables it stands for get -fPIE.
+		set_target_properties(mono_pch_test PROPERTIES POSITION_INDEPENDENT_CODE OFF)
+		target_compile_options(mono_pch_test PRIVATE -fPIE)
+	endif()
+	foreach(holder IN ITEMS mono_pch_library mono_pch_test)
+		if(TARGET ${holder})
+			# The vendored PCHs stay off, so this is set per target.
+			set_target_properties(${holder} PROPERTIES DISABLE_PRECOMPILE_HEADERS OFF)
+			target_compile_definitions(${holder} PRIVATE ${coreDefines})
+			target_compile_options(${holder} PRIVATE ${MONO_COMPILE_OPTIONS})
+			target_precompile_headers(${holder} PRIVATE ${MONO_PCH_HEADERS} ${MONO_SHARED_PCH_HEADERS})
+		endif()
+	endforeach()
+
+	foreach(target IN LISTS targets)
+		get_target_property(type ${target} TYPE)
+		get_target_property(links ${target} LINK_LIBRARIES)
+		_mono_transitive_deps("${target};${links}" reached)
+		if(NOT engine_core IN_LIST reached)
+			continue()
+		elseif(type STREQUAL "STATIC_LIBRARY")
+			set(holder mono_pch_library)
+		elseif("Catch2::Catch2" IN_LIST links)
+			set(holder mono_pch_test)
+		else()
+			continue()
+		endif()
+		set_target_properties(${target} PROPERTIES DISABLE_PRECOMPILE_HEADERS OFF)
+		target_precompile_headers(${target} REUSE_FROM ${holder})
+	endforeach()
 endfunction()
 
 # A source that includes spdlog directly is left out of the concatenation.
@@ -623,11 +695,10 @@ function(mono_add_tests name)
 	set(target test_${name})
 	add_executable(${target} ${sources})
 	target_link_libraries(${target} PRIVATE ${ARG_DEPS} Engine::testmain Catch2::Catch2)
-	# MONO_SOURCE_ROOT locates checked-in fixtures. `__FILE__` cannot: with
-	# CCACHE_BASEDIR it is relative to the build directory, so it only resolves
-	# when a suite happens to run from there.
-	target_compile_definitions(${target} PRIVATE
-		ENGINE_LOG_CATEGORY="${name}" MONO_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
+	# Checked-in fixtures are found through `engine::testing::SourceRoot()`. A
+	# define with the checkout path here would keep every test object out of the
+	# cache the other checkouts share; `buildoverlap --check` refuses one.
+	target_compile_definitions(${target} PRIVATE ENGINE_LOG_CATEGORY="${name}")
 	_mono_bind_profile_owner(${target} ${name})
 	target_compile_options(${target} PRIVATE ${MONO_COMPILE_OPTIONS})
 	if(MONO_COMPILE_DEFINITIONS)
@@ -737,10 +808,7 @@ function(mono_add_benchmarks name)
 	set(target bench_${name})
 	add_executable(${target} ${sources})
 	target_link_libraries(${target} PRIVATE ${ARG_DEPS} Engine::benchmain)
-	# MONO_SOURCE_ROOT for the reason test executables carry it: with
-	# CCACHE_BASEDIR `__FILE__` is relative to the build directory.
-	target_compile_definitions(${target} PRIVATE
-		ENGINE_LOG_CATEGORY="${name}" MONO_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
+	target_compile_definitions(${target} PRIVATE ENGINE_LOG_CATEGORY="${name}")
 	_mono_bind_profile_owner(${target} ${name})
 	_mono_batch_headers(${target} "${sources}" FALSE)
 

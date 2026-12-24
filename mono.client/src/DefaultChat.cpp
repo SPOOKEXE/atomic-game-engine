@@ -244,6 +244,8 @@ local function menuOpen() return GuiService ~= nil and GuiService.MenuIsOpen end
 -- `processed` is true for a key some other text box took.
 UserInputService.InputBegan:Connect(function(input, processed)
 	if input.KeyCode == Enum.KeyCode.Slash and not processed and not typing and not menuOpen() then
+		-- The player may have hidden it with the player module's ToggleChat.
+		window.Visible = true
 		entry:CaptureFocus()
 	end
 end)
@@ -513,7 +515,11 @@ function menuOpen() { return GuiService !== null && GuiService.MenuIsOpen; }
 
 // `processed` is true for a key some other text box took.
 UserInputService.InputBegan.Connect((input, processed) => {
-	if (input.KeyCode.Name === 'Slash' && !processed && !typing && !menuOpen()) entry.CaptureFocus();
+	if (input.KeyCode.Name === 'Slash' && !processed && !typing && !menuOpen()) {
+		// The player may have hidden it with the player module's ToggleChat.
+		window.Visible = true;
+		entry.CaptureFocus();
+	}
 });
 
 entry.Focused.Connect(() => {
