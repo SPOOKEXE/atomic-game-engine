@@ -1,5 +1,5 @@
-// What impostors cost and save, printed for a person to read. Hidden, because times
-// say nothing on a busy machine: run it alone with `[impostorcost]`.
+// What impostors cost and save, printed for a person to read. Hidden and left out of the
+// GPU tests, because times say nothing on a busy machine: run one alone by its name.
 
 #include "../PictureScenes.hpp"
 #include "../RenderFixture.hpp"
@@ -61,7 +61,7 @@ namespace {
 		"shadow.far",
 		"shadow.middle",
 		"surface-capture",
-		"wormholes"
+		"wormholes.cubes"
 	};
 
 	// What some frames took, in milliseconds.
@@ -312,7 +312,7 @@ namespace {
 	}
 }
 
-TEST_CASE("what a far wood and a far town cost", "[.][render][impostorcost][gpu]") {
+TEST_CASE("what a far wood and a far town cost", "[.][cost][impostorcost]") {
 	CostStage stage;
 	stage.Eye.CameraFrame = core::CFrame::LookAt({0.0f, 120.0f, 1300.0f}, {0.0f, 0.0f, 0.0f});
 	const scene::DrawInstance ground = CostGround();
@@ -370,7 +370,7 @@ TEST_CASE("what a far wood and a far town cost", "[.][render][impostorcost][gpu]
 }
 
 // The camera looks away from the wood, so only the picture shows it.
-TEST_CASE("what a wood in a mirror and in a doorway costs", "[.][render][impostorcost][picturecost][gpu]") {
+TEST_CASE("what a wood in a mirror and in a doorway costs", "[.][cost][impostorcost][picturecost]") {
 	CostStage stage(1280, 720);
 	CostWood wood("picture-cost");
 	wood.Grow(stage.Device.Render, 20'000);
@@ -428,7 +428,7 @@ TEST_CASE("what a wood in a mirror and in a doorway costs", "[.][render][imposto
 // Every tree of a wide wood one by one, from 400 metres to 4 kilometres: 570,000 of two
 // kinds in tiles of 256 metres, four tiles a field. What they cost a frame, and what a
 // tile costs the main thread when it arrives.
-TEST_CASE("what each tree out to four kilometres costs", "[.][render][farringcost][gpu]") {
+TEST_CASE("what each tree out to four kilometres costs", "[.][cost][farringcost]") {
 	constexpr float TILE = 256.0f, NEAREST = 400.0f, FARTHEST = 4'000.0f;
 	constexpr std::array<float, 2> TREES_IN_TILE{530.0f, 225.0f};
 	CostStage stage(2560, 1440);
@@ -573,7 +573,7 @@ TEST_CASE("what each tree out to four kilometres costs", "[.][render][farringcos
 	);
 }
 
-TEST_CASE("what crowns that shade themselves cost", "[.][render][crowncost][gpu]") {
+TEST_CASE("what crowns that shade themselves cost", "[.][cost][crowncost]") {
 	CostStage stage;
 	const scene::DrawInstance ground = CostGround();
 	CostWood wood("crown-cost");
@@ -593,7 +593,7 @@ TEST_CASE("what crowns that shade themselves cost", "[.][render][crowncost][gpu]
 
 // Which map of the sun costs what, and which things in it, by leaving kinds of
 // thing out of the casters by turns.
-TEST_CASE("what the shadows of a wide land cost", "[.][render][shadowcost][gpu]") {
+TEST_CASE("what the shadows of a wide land cost", "[.][cost][shadowcost]") {
 	CostStage stage;
 	test::WideLand land(stage.Device.Render);
 	stage.Eye.CameraFrame = core::CFrame::Angles(-0.12f, 0.0f, 0.0f);
@@ -644,7 +644,7 @@ TEST_CASE("what the shadows of a wide land cost", "[.][render][shadowcost][gpu]"
 	CHECK(cost[0].Last.Submitted);
 }
 
-TEST_CASE("what baking an impostor costs the frames it runs in", "[.][render][impostorcost][gpu]") {
+TEST_CASE("what baking an impostor costs the frames it runs in", "[.][cost][impostorcost]") {
 	CostStage stage;
 	stage.Eye.CameraFrame = core::CFrame::LookAt({0.0f, 40.0f, 300.0f}, {0.0f, 0.0f, 0.0f});
 	const scene::DrawInstance ground = CostGround();
@@ -706,7 +706,7 @@ TEST_CASE("what baking an impostor costs the frames it runs in", "[.][render][im
 }
 
 // A mesh of a million triangles, which one frame must not draw sixteen times.
-TEST_CASE("what baking the impostor of a heavy mesh costs a frame", "[.][render][impostorbake][gpu]") {
+TEST_CASE("what baking the impostor of a heavy mesh costs a frame", "[.][cost][impostorbake]") {
 	CostStage stage;
 	stage.Eye.CameraFrame = core::CFrame::LookAt({0.0f, 40.0f, 300.0f}, {0.0f, 0.0f, 0.0f});
 	const scene::DrawInstance ground = CostGround();
@@ -735,7 +735,7 @@ TEST_CASE("what baking the impostor of a heavy mesh costs a frame", "[.][render]
 	}
 }
 
-TEST_CASE("from how many triangles an impostor pays", "[.][render][impostorcost][gpu]") {
+TEST_CASE("from how many triangles an impostor pays", "[.][cost][impostorcost]") {
 	CostStage stage;
 	stage.Eye.CameraFrame = core::CFrame::LookAt({}, {0.0f, 0.0f, -1.0f});
 	const float slope = std::tan(stage.Eye.Camera.FieldOfViewRadians * 0.5f);
