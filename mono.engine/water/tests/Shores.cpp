@@ -8,6 +8,7 @@
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/water/Shores.hpp>
+#include <engine/water/WaterField.hpp>
 #include <engine/water/WaterStep.hpp>
 #include <engine/water/Waves.hpp>
 
@@ -65,6 +66,14 @@ namespace {
 		return false;
 	}
 
+	// `body` as floating things find it, `seconds` into its waves.
+	water::CompiledWater Compiled(WaterWorld &world, ecs::Entity body, double seconds) {
+		const water::WaterField field = water::CompileWater(world.Store, seconds);
+		const auto found = std::ranges::find(field.Bodies, body, &water::CompiledWater::Body);
+		REQUIRE(found != field.Bodies.end());
+		return *found;
+	}
+
 	// Metres the ground stands over the still water at a place in the world.
 	float GroundAt(const water::ShoreView &shore, float x, float z) {
 		return shore.Map->CellAt(x - shore.Corner.X, z - shore.Corner.Z).Ground;
@@ -110,6 +119,22 @@ TEST_CASE("a replica with no ground of its own bakes the server's shore", "[wate
 	CHECK(there.Map->Signature() == here.Map->Signature());
 	CHECK((there.Corner == here.Corner));
 
+	// So a thing afloat is at the same height on both, and the rock is dry inside.
+	const water::CompiledWater ours = Compiled(server, body, 50.0), theirs = Compiled(client, copy, 50.0);
+	int wet = 0;
+	for (float x = -45.0f; x < 45.0f; x += 5.3f)
+		for (float z = -37.0f; z < 37.0f; z += 4.9f) {
+			const auto a = ours.At({x, 0.0f, z}), b = theirs.At({x, 0.0f, z});
+			REQUIRE(a.has_value() == b.has_value());
+			if (!a) continue;
+			REQUIRE(a->Height == b->Height);
+			REQUIRE((a->Velocity == b->Velocity));
+			wet++;
+		}
+	CHECK(wet > 100);
+	CHECK_FALSE(ours.At({20.0f, 0.0f, 5.0f}).has_value());
+	CHECK(Compiled(server, plain, 50.0).At({20.0f, 0.0f, 5.0f}).has_value());
+
 	// Without the switch there is no row, no tile and no map.
 	CHECK(water::ShoreOf(server.Store, plain).Map == nullptr);
 	CHECK(TilesOf(server.Store, plain) == 0);
@@ -129,6 +154,7 @@ TEST_CASE(
 	WaterWorld world;
 	const ecs::Entity rock = Block(world, {10.0f, -3.0f, 0.0f}, {20.0f, 8.0f, 20.0f});
 	const ecs::Entity body = Ocean(world, true, {0.0f, 0.0f, 0.0f});
+	const ecs::Entity crate = world.Box({-10.0f, 0.0f, 24.0f}, {0.5f, 0.5f, 0.5f}, 500.0f);
 	REQUIRE(Settle(world, body, 10.0f));
 	const auto first = water::ShoreOf(world.Store, body).Map;
 
@@ -164,6 +190,9 @@ TEST_CASE(
 			REQUIRE(b.Map != nullptr);
 			REQUIRE(a.Share == b.Share);
 			REQUIRE((a.Last == nullptr) == (b.Last == nullptr));
+			// What floats rides through the change of maps.
+			REQUIRE(std::fabs(world.MotionOf(crate).Linear.Y) < 3.0f);
+			REQUIRE(std::fabs(world.At(crate).Y) < 1.5f);
 		}
 		const water::ShoreView a = water::ShoreOf(world.Store, body), b = water::ShoreOf(loaded.Store, body);
 		CHECK(a.Map->Signature() == b.Map->Signature());

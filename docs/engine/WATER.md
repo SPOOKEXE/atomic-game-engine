@@ -50,6 +50,31 @@ cloth from above.
 
 Waves fade out over `ShoreFade` metres toward the edge of a `Rectangle` or an `Ellipse`.
 
+## Shores
+
+An `Ocean` with `ShoreWaves` on lets the ground change its waves. `Size` X and Z are then the box, about the body's position,
+in which it looks for a shore. Outside of it the sea is as open as before, and nobody sees where the box ends.
+
+- Waves turn toward the shore as the water gets shallow, crowd together, steepen and break. A reef or a bar breaks them
+  further out, and the water behind it is calm. So is the lee side of an island.
+- On a gentle beach a thin sheet runs up and back. At a cliff or a wall the water goes up and down the face of it.
+- Water washes over a rock that stands a little over the still water, and leaves it dry between two waves.
+- What floats goes with the same waves, and `GetSurfaceAt` finds no water where the ground is dry at that moment. That
+  holds for a cave or a cellar under an island in the box too: it is dry.
+
+Ground is everything that stands still and collides, and the smooth terrain, seen from straight above. What moves is no
+ground. A bridge or a pier with a closed deck hides the water under it and counts as land, so switch `CanQuery` off on its
+parts. The server looks at the ground in turns, a little each tick. It finds what you build or dig within some seconds, and
+the new shore takes over from the old one in about four more. Changes under 1.5 cm are left out. A client needs no ground of
+its own: it gets the heights with the body.
+
+A map has at most 512 cells a side, of the `CellSize` of the body's `WaterCells` or larger where the box is too wide for
+that. A box of 200 m has cells of half a metre at best, and one of 2 km has cells of 4 m, which smooths rocks away. Make the
+box as large as the island and its shallows, with about a seventh of it open sea on each side.
+
+A `Swell` is made for its one direction. A `WindSea` has four, along the axes, so its waves may turn with the wind at once,
+and no boat jumps. A part that floats in the box costs about three times as much as one at sea.
+
 ## Rivers
 
 Each `WaterPoint` is the middle of the surface at one place, with a `Width`, a `Depth` and a `Speed`. The channel is a
@@ -161,5 +186,7 @@ An island or a wall gives no shelter. The wind blows as hard behind it, and ther
 | simulated bodies in one world | 8 |
 | parts that make waves in one simulated body | 64, the largest first. The rest still float. |
 | sources feeding one simulated body | 16 |
+| oceans with `ShoreWaves` in one world | 2 |
+| cells along one side of a shore's box | 512 |
 
 There is one surface over any place, so water does not curl over or stack. Characters do not swim.

@@ -7,6 +7,7 @@
 #include <engine/testing/Bench.hpp>
 #include <engine/water/ShallowWater.hpp>
 #include <engine/water/ShoreMap.hpp>
+#include <engine/water/Shores.hpp>
 #include <engine/water/WaterField.hpp>
 
 #include <cmath>
@@ -43,6 +44,31 @@ namespace {
 		}
 		world->Run(1.0f);
 		return *world;
+	}
+
+	// A thousand boxes round a block of rock in an ocean that has a shore, once its map is
+	// all there is.
+	WaterWorld &AfloatOnShore() {
+		static const std::unique_ptr<WaterWorld> held = [] {
+			auto world = std::make_unique<WaterWorld>();
+			const ecs::Entity ocean = world->Lake({400.0f, 20.0f, 400.0f}, SwellOf(12));
+			auto *settings = world->Store.GetMutable<scene::WaterBody>(ocean);
+			settings->Shape = scene::WaterShape::Ocean;
+			settings->ShoreWaves = true;
+			water::testing::Block(*world, {0.0f, -9.5f, 0.0f}, {60.0f, 22.0f, 60.0f});
+			for (int box = 0; box < 1000; box++) {
+				const float angle = static_cast<float>(box) * 0.05f;
+				const float away = 48.0f + static_cast<float>(box / 126) * 3.0f;
+				world->Box(
+					{std::cos(angle) * away, 0.0f, std::sin(angle) * away}, {0.5f, 0.5f, 0.5f}, 500.0f
+				);
+			}
+			while (water::ShoreOf(world->Store, ocean).Map == nullptr ||
+				   water::ShoreOf(world->Store, ocean).Share < 1.0f)
+				world->Run(0.25f);
+			return world;
+		}();
+		return *held;
 	}
 
 	void StepBoxes(int boxes, int waves, size_t iterations) {
@@ -202,6 +228,12 @@ BENCH("water step: 1,000 floating boxes, 12 waves", 20) {
 
 BENCH("water step: 4,000 floating boxes, 12 waves", 5) {
 	StepBoxes(4000, 12, 5);
+}
+
+BENCH("water step: 1,000 floating boxes on a shore, 12 waves", 20) {
+	WaterWorld &world = AfloatOnShore();
+	for (int iteration = 0; iteration < 20; iteration++)
+		water::StepWater(world.Store);
 }
 
 BENCH("water step: 1,000 floating boxes on a river of 128 points", 20) {

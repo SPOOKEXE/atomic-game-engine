@@ -31,13 +31,8 @@ namespace engine::water {
 		constexpr float TOO_HIGH = 1.6f;
 		// Metres a second a wave would cross such ground, so that every cell gets a value.
 		constexpr float SLOWEST = 0.35f;
-		// Water a wave feels, in metres: nothing beyond this shape matters to it.
-		//@{
+		// Metres of water over the ground from which up it is all the same to a wave.
 		constexpr float LEAST_FELT = -1.2f;
-		constexpr float MOST_FELT = 6.0f;
-		//@}
-		// The outer share of the box over which the map fades into the open sea.
-		constexpr float EDGE_SHARE = 0.14f;
 		constexpr float NEVER = 1.0e9f;
 
 		float Clamp01(float value) {
@@ -151,6 +146,14 @@ namespace engine::water {
 
 		size_t At(int32_t x, int32_t z) const {
 			return static_cast<size_t>(z) * static_cast<size_t>(CellsX) + static_cast<size_t>(x);
+		}
+
+		// 1 in the outermost cells, which are open sea whatever the ground is, and next to
+		// nothing a few cells further in: the line where two fronts meet behind an island
+		// may run that far out.
+		float OpenAt(size_t cell) const {
+			const float open = (1.0f - Edge[cell]) * (1.0f - Edge[cell]);
+			return open * open;
 		}
 
 		void Add(std::function<void(int32_t)> row, size_t cost = 1) {
@@ -358,7 +361,7 @@ namespace engine::water {
 			const float deepness = Omega / phase * felt;
 			const float tangent = std::min(Omega * phase / GRAVITY, 0.999999f);
 			Group[cell] = 0.5f * phase * (1.0f + deepness * (1.0f - tangent * tangent) / tangent);
-			Felt[cell] = std::clamp(depth, LEAST_FELT, MOST_FELT);
+			Felt[cell] = std::clamp(depth, LEAST_FELT, SHORE_FELT_DEPTH);
 			Other[cell] = std::clamp(-depth, -2.0f, 3.0f);
 		});
 		AddSoften(Other, 0.75f);
@@ -371,8 +374,10 @@ namespace engine::water {
 				const auto side = [](int32_t place, int32_t cells) {
 					return std::min(place, cells - 1 - place);
 				};
-				const float inside = static_cast<float>(std::min(side(x, CellsX), side(z, CellsZ))) * Cell;
-				const float band = static_cast<float>(std::min(CellsX, CellsZ)) * Cell * EDGE_SHARE;
+				// The outer two cells are open sea, so that a place at the very side is too.
+				const int32_t cells = std::max(std::min(side(x, CellsX), side(z, CellsZ)) - 1, 0);
+				const float inside = static_cast<float>(cells) * Cell;
+				const float band = static_cast<float>(std::min(CellsX, CellsZ)) * Cell * SHORE_EDGE_SHARE;
 				Edge[At(x, z)] = Ramp(0.0f, band, inside);
 			}
 		});
@@ -385,7 +390,9 @@ namespace engine::water {
 		AddLeast(Felt, 1.5f);
 		AddSoften(Felt, 2.4f);
 		AddSoften(Ground, 0.45f);
-		AddCells([this](size_t cell) { Made->Cells.push_back({Ground[cell], Felt[cell], Sheet[cell]}); });
+		AddCells([this](size_t cell) {
+			Made->Cells.push_back({Ground[cell], Felt[cell], Sheet[cell], 1.0f});
+		});
 	}
 
 	// Sends one plane wave over the ground and notes what is left of it where.
@@ -454,16 +461,12 @@ namespace engine::water {
 		Add([this, way, share, isMiddle](int32_t z) {
 			for (int32_t x = 0; x < CellsX; x++) {
 				const size_t cell = At(x, z);
-				const float height = 1.0f + (Share[cell] - 1.0f) * Edge[cell];
-				const float climb = 1.0f + (Climbs[cell] - 1.0f) * Edge[cell];
-				Heights[cell] += share * height * height;
-				RunUps[cell] += share * climb * climb;
+				Heights[cell] += share * Share[cell] * Share[cell];
+				RunUps[cell] += share * Climbs[cell] * Climbs[cell];
 				if (!isMiddle) continue;
 				const float along = Seconds[cell] * SeaSpeed, aside = Lateral[cell];
-				PlaceX[cell] =
-					(along * way[0] - aside * way[1] - (static_cast<float>(x) + 0.5f) * Cell) * Edge[cell];
-				PlaceZ[cell] =
-					(along * way[1] + aside * way[0] - (static_cast<float>(z) + 0.5f) * Cell) * Edge[cell];
+				PlaceX[cell] = along * way[0] - aside * way[1] - (static_cast<float>(x) + 0.5f) * Cell;
+				PlaceZ[cell] = along * way[1] + aside * way[0] - (static_cast<float>(z) + 0.5f) * Cell;
 			}
 		});
 	}
@@ -472,6 +475,11 @@ namespace engine::water {
 	void ShoreBake::Work::AddWay(std::vector<ShoreWay> &ways) {
 		AddSoften(PlaceX, 0.7f);
 		AddSoften(PlaceZ, 0.7f);
+		// The sides of the box fade last, so that no smoothing brings any shore there.
+		AddCells([this](size_t cell) {
+			PlaceX[cell] *= Edge[cell];
+			PlaceZ[cell] *= Edge[cell];
+		});
 		Add([this](int32_t z) {
 			for (int32_t x = 0; x < CellsX; x++) {
 				const size_t cell = At(x, z);
@@ -489,21 +497,18 @@ namespace engine::water {
 		AddSoften(Heights, 1.5f);
 		AddSoften(RunUps, 3.0f);
 		AddCells([this](size_t cell) {
-			const float calm = 1.0f - Torn[cell];
-			Heights[cell] *= calm;
+			const float calm = 1.0f - Torn[cell] * (1.0f - OpenAt(cell));
+			Heights[cell] = (1.0f + (Heights[cell] - 1.0f) * Edge[cell]) * calm;
 			RunUps[cell] *= Climb[cell] * (0.35f + 0.65f * calm);
 			const float bears = std::min(1.0f / std::max(Stretch[cell] * Heights[cell], 0.01f), 1.0f);
 			Sideways[cell] = bears * std::sqrt(bears) * Clamp01((Depth[cell] - 1.5f) / 4.5f);
-			// Nobody runs up the open sea, and the edge of the map is that.
-			Sideways[cell] += (1.0f - Sideways[cell]) * (1.0f - Edge[cell]);
 		});
 		AddLeast(Sideways, 3.0f);
 		AddSoften(Sideways, 1.9f);
-		AddSoften(Stretch, 0.75f);
 		AddCells([this, &ways](size_t cell) {
-			ways.push_back(
-				{PlaceX[cell], PlaceZ[cell], Heights[cell], RunUps[cell], Stretch[cell], Sideways[cell]}
-			);
+			Sideways[cell] += (1.0f - Sideways[cell]) * OpenAt(cell);
+			ways.push_back({PlaceX[cell], PlaceZ[cell], Heights[cell], RunUps[cell]});
+			Made->Cells[cell].Sideways = std::min(Made->Cells[cell].Sideways, Sideways[cell]);
 			Heights[cell] = RunUps[cell] = 0.0f;
 		});
 	}
@@ -617,17 +622,18 @@ namespace engine::water {
 	}
 
 	ShoreCell ShoreMap::CellAt(float x, float z) const {
-		ShoreCell result{0.0f, 0.0f, 0.0f};
+		ShoreCell result{0.0f, 0.0f, 0.0f, 0.0f};
 		EachNear(*this, x, z, [&](size_t cell, float weight) {
 			result.Ground += Cells[cell].Ground * weight;
 			result.WaveDepth += Cells[cell].WaveDepth * weight;
 			result.Sheet += Cells[cell].Sheet * weight;
+			result.Sideways += Cells[cell].Sideways * weight;
 		});
 		return result;
 	}
 
 	ShoreWay ShoreMap::WayAt(int32_t heading, float x, float z) const {
-		ShoreWay result{0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+		ShoreWay result{0.0f, 0.0f, 0.0f, 0.0f};
 		const std::vector<ShoreWay> &ways = Ways[static_cast<size_t>(heading)];
 		EachNear(*this, x, z, [&](size_t cell, float weight) {
 			const ShoreWay &way = ways[cell];
@@ -635,8 +641,6 @@ namespace engine::water {
 			result.PlaceZ += way.PlaceZ * weight;
 			result.Height += way.Height * weight;
 			result.RunUp += way.RunUp * weight;
-			result.Stretch += way.Stretch * weight;
-			result.Sideways += way.Sideways * weight;
 		});
 		return result;
 	}
@@ -650,11 +654,11 @@ namespace engine::water {
 			mix(cell.Ground);
 			mix(cell.WaveDepth);
 			mix(cell.Sheet);
+			mix(cell.Sideways);
 		}
 		for (const std::vector<ShoreWay> &ways : Ways)
 			for (const ShoreWay &way : ways)
-				for (const float part :
-					 {way.PlaceX, way.PlaceZ, way.Height, way.RunUp, way.Stretch, way.Sideways})
+				for (const float part : {way.PlaceX, way.PlaceZ, way.Height, way.RunUp})
 					mix(part);
 		return value;
 	}

@@ -6,6 +6,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/water/ShoreSurface.hpp>
 #include <engine/water/WaterField.hpp>
 #include <engine/water/WaterRegion.hpp>
 #include <engine/world/WallClock.hpp>
@@ -141,6 +142,41 @@ namespace engine::water {
 			return sample;
 		}
 
+		// The water of an ocean at a place in the box of its shore, or nothing where the
+		// ground is dry at this moment.
+		std::optional<WaterSample> OnShore(const CompiledWater &water, const Vector3 &place) {
+			// The rest point under the place, as in `CompiledWater::At`. The matrix has no
+			// two sides alike here, since the ground turns the waves.
+			float restX = place.X, restZ = place.Z;
+			ShorePoint point;
+			bool found = false;
+			for (int step = 0; step < INVERSE_STEPS; step++) {
+				point = EvaluateShore(water.Shore, water.Waves, restX, restZ);
+				const float missX = restX + point.Offset.X - place.X;
+				const float missZ = restZ + point.Offset.Z - place.Z;
+				found = std::fabs(missX) + std::fabs(missZ) < 1.0e-4f;
+				if (found) break;
+				const float determinant =
+					std::max(point.XAlongX * point.ZAlongZ - point.XAlongZ * point.ZAlongX, 0.05f);
+				restX -= (point.ZAlongZ * missX - point.XAlongZ * missZ) / determinant;
+				restZ -= (point.XAlongX * missZ - point.ZAlongX * missX) / determinant;
+			}
+			const float below = std::max(water.SurfaceY + point.Offset.Y - place.Y, 0.0f);
+			if (!found || below > 0.0f) point = EvaluateShore(water.Shore, water.Waves, restX, restZ, below);
+			if (!(point.Film > 0.0f)) return std::nullopt;
+			WaterSample sample;
+			sample.Body = water.Body;
+			sample.Height = water.SurfaceY + point.Offset.Y;
+			sample.RestHeight = water.SurfaceY;
+			sample.Depth = std::max(-point.Ground, point.Film);
+			sample.Normal = point.Normal;
+			sample.Velocity = point.Velocity + water.Settings.Flow;
+			sample.Density = water.Settings.Density;
+			sample.Rapids = point.Broken;
+			sample.Crowding = point.Crowding;
+			return sample;
+		}
+
 		using KeptRivers = decltype(WaterState::Rivers);
 
 		bool Finite(const Vector3 &value) {
@@ -212,9 +248,11 @@ namespace engine::water {
 				reachX = std::fabs(across.X) + std::fabs(along.X);
 				reachZ = std::fabs(across.Z) + std::fabs(along.Z);
 			}
+			// Waves climb a shore higher than they stand at sea.
+			const float reach = water.Waves.Reach * (water.Shore.Map != nullptr ? SHORE_REACH : 1.0f);
 			water.Bounds = {
 				{water.Position.X - reachX, water.Position.Y - settings.Size.Y, water.Position.Z - reachZ},
-				{water.Position.X + reachX, water.SurfaceY + water.Waves.Reach, water.Position.Z + reachZ}
+				{water.Position.X + reachX, water.SurfaceY + reach, water.Position.Z + reachZ}
 			};
 		}
 	}
@@ -288,6 +326,7 @@ namespace engine::water {
 			place.Z > Bounds.Maximum.Z)
 			return std::nullopt;
 		if (Cells != nullptr) return InCells(*this, place);
+		if (OverShore(Shore, place.X, place.Z)) return OnShore(*this, place);
 		const auto rest = RestAt(*this, place.X, place.Z);
 		if (!rest || !(rest->Depth > 0.0f)) return std::nullopt;
 
@@ -426,6 +465,8 @@ namespace engine::water {
 				}
 				water.Waves = MakeWaves(*waves, conditions);
 			}
+			if (water.Settings.ShoreWaves && water.Settings.Shape == scene::WaterShape::Ocean)
+				water.Shore = ShoreOf(store, entity);
 			if (water.Rivers == nullptr) {
 				BoundSurface(water);
 			} else {

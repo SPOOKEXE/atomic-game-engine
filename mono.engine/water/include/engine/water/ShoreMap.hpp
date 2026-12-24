@@ -28,6 +28,10 @@ namespace engine::water {
 	inline constexpr int32_t MAX_SHORE_CELLS = 512;
 	// Headings a map is made for when the wind may turn the sea.
 	inline constexpr int32_t SHORE_HEADINGS = 4;
+	// The outer share of the box over which the map fades into the open sea.
+	inline constexpr float SHORE_EDGE_SHARE = 0.14f;
+	// Metres of water from which on no wave feels the ground.
+	inline constexpr float SHORE_FELT_DEPTH = 6.0f;
 
 	// The ground a map is made from, seen from above.
 	struct ShoreGround {
@@ -59,7 +63,8 @@ namespace engine::water {
 		bool operator==(const ShoreSea &) const = default;
 	};
 
-	// What a cell is for waves from every side.
+	// What a cell is for waves from every side. Four floats and nothing else, as is
+	// `ShoreWay`: the renderer copies the rows into textures.
 	struct ShoreCell {
 		// Metres the ground stands over the still water; below zero under it.
 		float Ground = 0.0f;
@@ -69,6 +74,9 @@ namespace engine::water {
 		// Share of the water over ground that a sheet running up it keeps: little on a
 		// gentle slope, all of it against a wall.
 		float Sheet = 1.0f;
+		// Share of the sideways move of a wave that is left, for whichever heading leaves
+		// least. It keeps the surface from folding where the map is steep.
+		float Sideways = 1.0f;
 	};
 
 	// What a cell is for waves of one heading.
@@ -82,11 +90,6 @@ namespace engine::water {
 		float Height = 1.0f;
 		// Metres the water climbs for each metre of wave at sea.
 		float RunUp = 0.0f;
-		// How many times closer together than at sea the crests are.
-		float Stretch = 1.0f;
-		// Share of the sideways move of a wave that is left. It keeps the surface from
-		// folding where the map is steep.
-		float Sideways = 1.0f;
 	};
 
 	// The map. Never changes once made, so any thread may read it.

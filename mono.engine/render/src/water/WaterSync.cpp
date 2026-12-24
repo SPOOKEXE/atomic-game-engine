@@ -214,6 +214,9 @@ namespace engine::render {
 			if (scratch.Lit != nullptr) gpu::ReleaseTexture(Device, scratch.Lit);
 			if (scratch.Depth != nullptr) gpu::ReleaseTexture(Device, scratch.Depth);
 		}
+		for (const WaterShoreImage &shore : Shores)
+			gpu::ReleaseTexture(Device, shore.Rows);
+		if (NoShore != nullptr) gpu::ReleaseTexture(Device, NoShore);
 		if (GridIndices != nullptr) gpu::ReleaseBuffer(Device, GridIndices);
 		if (NoRows != nullptr) gpu::ReleaseBuffer(Device, NoRows);
 		if (Simulate != nullptr) SDL_ReleaseGPUComputePipeline(Device, Simulate);

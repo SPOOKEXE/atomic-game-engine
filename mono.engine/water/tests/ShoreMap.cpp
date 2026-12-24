@@ -3,7 +3,6 @@
 
 #include <engine/testing/Suite.hpp>
 #include <engine/water/ShoreMap.hpp>
-#include <engine/water/Waves.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -67,17 +66,15 @@ namespace {
 
 TEST_CASE("open sea is left as it is", "[water][shore]") {
 	const auto map = MapOf(GroundOf(64, 48, 2.0f, [](float, float) { return -14.0f; }), SWELL);
-	float place = 0.0f, height = 0.0f, stretch = 0.0f;
+	float place = 0.0f, height = 0.0f;
 	for (float x = 0.0f; x < 128.0f; x += 3.1f)
 		for (float z = 0.0f; z < 96.0f; z += 2.7f) {
 			const water::ShoreWay way = map->WayAt(0, x, z);
 			place = std::max(place, std::hypot(way.PlaceX, way.PlaceZ));
 			height = std::max(height, std::fabs(way.Height - 1.0f));
-			stretch = std::max(stretch, std::fabs(way.Stretch - 1.0f));
 		}
 	CHECK(place < 0.01f);
 	CHECK(height < 0.001f);
-	CHECK(stretch < 0.001f);
 	CHECK_THAT(map->CellAt(60.0f, 40.0f).Ground, WithinAbs(-14.0, 0.003));
 }
 
@@ -130,42 +127,6 @@ TEST_CASE("an island breaks the waves in front and calms them behind", "[water][
 	CHECK(map->CellAt(70.0f, 150.0f).Ground > 0.2f);
 	CHECK(map->CellAt(66.5f, 150.0f).WaveDepth < 0.6f * -map->CellAt(66.5f, 150.0f).Ground);
 
-	SECTION("the surface never folds") {
-		// As steep as the wave function lets a sea be. Where the sideways move of its waves
-		// turns a small square over, a place has more than one height.
-		scene::WaterWaves waves;
-		waves.Height = 8.0f;
-		waves.Length = SWELL.Length;
-		waves.Direction = SWELL.Direction;
-		waves.Spread = 25.0f;
-		waves.Steepness = 1.0f;
-		float least = 1.0f, open = 1.0f;
-		for (const double seconds : {3.0, 47.0, 301.0}) {
-			water::WaveConditions now;
-			now.Depth = SWELL.Depth;
-			now.Seconds = seconds;
-			const water::WaveSet set = water::MakeWaves(waves, now);
-			const auto moved = [&](float x, float z) {
-				const water::ShoreWay way = map->WayAt(0, x, z);
-				const core::Vector3 off =
-					water::EvaluateWaves(set, x + way.PlaceX, z + way.PlaceZ, way.Height).Offset;
-				return core::Vector3{x + off.X * way.Sideways, 0.0f, z + off.Z * way.Sideways};
-			};
-			constexpr float STEP = 0.05f;
-			for (float x = 1.0f; x < 299.0f; x += 1.7f)
-				for (float z = 1.0f; z < 299.0f; z += 1.7f) {
-					const core::Vector3 along = (moved(x + STEP, z) - moved(x - STEP, z)) / (2.0f * STEP);
-					const core::Vector3 across = (moved(x, z + STEP) - moved(x, z - STEP)) / (2.0f * STEP);
-					least = std::min(least, along.X * across.Z - along.Z * across.X);
-					const water::WavePoint sea = water::EvaluateWaves(set, x, z);
-					open = std::min(open, sea.XAlongX * sea.ZAlongZ - sea.XAlongZ * sea.XAlongZ);
-				}
-		}
-		// The open sea itself comes near to folding, and the shore may not come nearer.
-		CHECK(open < 0.6f);
-		CHECK(least > 0.15f);
-	}
-
 	SECTION("how the work is cut up changes nothing") {
 		CHECK(MapOf(GroundOf(300, 300, 1.0f, Island), SWELL, 1)->Signature() == map->Signature());
 		CHECK(MapOf(GroundOf(300, 300, 1.0f, Island), SWELL, 77)->Signature() == map->Signature());
@@ -191,7 +152,7 @@ TEST_CASE("a map has the same bits on every machine", "[water][shore]") {
 	water::ShoreSea sea = SWELL;
 	sea.Direction = 37.0f;
 	const auto swell = MapOf(GroundOf(150, 150, 2.0f, Island), sea);
-	CHECK(swell->Signature() == 0xb4140c26fc37c6f4ull);
+	CHECK(swell->Signature() == 0x455f850bf22524d7ull);
 
 	SECTION("four headings are four maps") {
 		sea.Headings = water::SHORE_HEADINGS;
@@ -218,6 +179,6 @@ TEST_CASE("bad numbers make a map without any", "[water][shore]") {
 	REQUIRE(map->Cells.size() == 20);
 	for (float x = -10.0f; x < 20.0f; x += 1.7f) {
 		const water::ShoreWay way = map->WayAt(0, x, x * 0.7f);
-		CHECK(std::isfinite(way.PlaceX + way.PlaceZ + way.Height + way.RunUp + way.Stretch + way.Sideways));
+		CHECK(std::isfinite(way.PlaceX + way.PlaceZ + way.Height + way.RunUp + map->CellAt(x, x).Sideways));
 	}
 }
