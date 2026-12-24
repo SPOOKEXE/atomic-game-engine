@@ -77,6 +77,21 @@ namespace engine::render {
 	TerrainColoursUniforms
 	TerrainColoursFor(std::span<const scene::TerrainLayer> layers, const std::array<double, 3> &anchor);
 
+	// What the colour map of a layer counts as while it is not here: about the mean of
+	// photographed grass, wood floor, sand, stones and rock. A layer's own colour is a tint of
+	// its map, so over plain white the ground would lie there like snow.
+	inline constexpr glm::vec3 UNMAPPED_GROUND{0.21f, 0.16f, 0.09f};
+
+	// Whether a material has any map that ground can use.
+	bool HasGroundMaps(const scene::MaterialMaps &maps);
+
+	// Whether a layer stands without the colour of the material it names, because that was
+	// never published here or has not arrived. A material that has other maps and no colour
+	// is whole without one.
+	//
+	// @param here Whether the pixels of its colour map are.
+	bool LacksGroundColour(const scene::TerrainLayer &layer, const scene::MaterialMaps &maps, bool here);
+
 	// Who looks at the ground for the view itself. An index of its eyes.
 	enum class TerrainEye : uint8_t {
 		Camera,
