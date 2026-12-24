@@ -40,6 +40,8 @@ export type Shot = {
 	Keys: { CameraKey },
 	-- The name of a look in `Looks.luau`.
 	Look: string,
+	-- The camera's near plane in metres, in place of the look's.
+	Near: number?,
 	Cues: { Cue }?,
 }
 

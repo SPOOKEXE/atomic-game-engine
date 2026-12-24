@@ -20,6 +20,7 @@
 -- | `Loop` | true plays that shot over and over |
 -- | `Sheet` | seconds to stand in the middle of each shot, one after the other, for a contact sheet |
 -- | `Cuts` | seconds to play to either side of each cut, leaving out the rest of the shots |
+-- | `Traced` | the rendering profile for the shots with traced light, to compare the cost of two |
 -- | `StandIns` | true shows the grey sets even where a finished one is there |
 --
 -- Libraries, each a folder under `libraries/`: `DerelictShow` plays the film and says in
