@@ -12,6 +12,8 @@ set(ENV{CCACHE_BASEDIR} "${CMAKE_ARGV4}")
 unset(ENV{CCACHE_HASHDIR})
 set(ENV{CCACHE_NOHASHDIR} "true")
 set(ENV{CCACHE_DEPEND} "true")
+# Hash `<header>.gch.sum`, written below, instead of the bytes of a GCC .gch.
+set(ENV{CCACHE_PCH_EXTSUM} "true")
 
 # Lists can merge arguments containing unmatched brackets or trailing backslashes.
 # Quote each argument in the CMake call itself, preserving its exact boundary.
@@ -28,6 +30,8 @@ append_argument("${CMAKE_ARGV${compilerIndex}}")
 set(previousArgument "")
 set(createsPch FALSE)
 set(output "")
+set(depfile "")
+set(pchRecipe "")
 math(EXPR firstArgument "${compilerIndex} + 1")
 if(CMAKE_ARGC GREATER firstArgument)
 	math(EXPR lastArgument "${CMAKE_ARGC} - 1")
@@ -38,18 +42,82 @@ if(CMAKE_ARGC GREATER firstArgument)
 			set(createsPch TRUE)
 		elseif(previousArgument STREQUAL "-o")
 			set(output "${argument}")
+		elseif(previousArgument STREQUAL "-MF")
+			set(depfile "${argument}")
+		endif()
+		if(NOT previousArgument MATCHES "^-(o|MF|MT)$")
+			string(APPEND pchRecipe "${argument}\n")
 		endif()
 		set(previousArgument "${argument}")
 		append_argument("${argument}")
 	endforeach()
 endif()
 
-# GCC's -include finds the previous .gch while rebuilding that same output.
-# ccache then hashes its own output as an input and rejects every regeneration.
-# Ninja has already selected this compile, so discard only its stale PCH output.
+# Two GCC compiles of one .gch differ in bytes, so ccache could neither share the
+# file nor the objects built from it. The .gch is compiled without the cache and
+# described by a digest that is the same in every checkout. The old pair goes
+# first: GCC's -include would find the previous .gch while rebuilding it, and a
+# digest must never outlive the .gch it describes.
+set(createsGch FALSE)
 if(createsPch AND output MATCHES "\\.gch$")
-	file(REMOVE "${output}")
+	set(createsGch TRUE)
+	file(REMOVE "${output}" "${output}.sum")
+	set(ENV{CCACHE_DISABLE} "true")
+	file(TOUCH "${output}.start")
 endif()
+
+# Digest the recipe and the content of every header the compiler read. GCC names
+# none of those headers in the dependency file of an object that uses the .gch,
+# so this digest is all that tells ccache about an edit to one. Checkout and
+# build paths are taken out of names and out of CMake's generated cmake_pch.hxx.
+# Without a digest ccache hashes the .gch, which is only slower. So there is none
+# without a dependency file, or when a header is newer than the compile's start:
+# the .gch may hold the old text, and its objects would be stored as the new one's.
+function(relocate variable)
+	string(REPLACE "${CMAKE_BINARY_DIR}/" "<build>/" text "${${variable}}")
+	string(REPLACE "${CMAKE_ARGV4}" "<source>" text "${text}")
+	set(${variable} "${text}" PARENT_SCOPE)
+endfunction()
+function(write_pch_digest)
+	if(NOT depfile OR NOT EXISTS "${depfile}")
+		return()
+	endif()
+	# Make syntax: `target: header header \` with `\ `, `\#` and `$$` escaped.
+	file(READ "${depfile}" text)
+	string(REGEX REPLACE "^[^:]*:" "" text "${text}")
+	string(REPLACE "\\\n" " " text "${text}")
+	string(REPLACE "\\ " "<space>" text "${text}")
+	string(REPLACE "\\#" "#" text "${text}")
+	string(REPLACE "$$" "$" text "${text}")
+	string(REGEX REPLACE "[ \n]+" ";" headers "${text}")
+	set(digest "${pchRecipe}")
+	relocate(digest)
+	foreach(header IN LISTS headers)
+		if(header STREQUAL "")
+			continue()
+		endif()
+		string(REPLACE "<space>" " " header "${header}")
+		get_filename_component(path "${header}" ABSOLUTE BASE_DIR "${CMAKE_BINARY_DIR}")
+		if(NOT EXISTS "${path}")
+			message(FATAL_ERROR "Cannot digest the precompiled header: '${path}' does not exist.")
+		endif()
+		if("${path}" IS_NEWER_THAN "${output}.start")
+			return()
+		endif()
+		string(FIND "${path}" "${CMAKE_BINARY_DIR}/" generated)
+		if(generated EQUAL 0)
+			file(READ "${path}" content)
+			relocate(content)
+			string(SHA256 hash "${content}")
+		else()
+			file(SHA256 "${path}" hash)
+		endif()
+		relocate(path)
+		string(APPEND digest "${path} ${hash}\n")
+	endforeach()
+	string(SHA256 hash "${digest}")
+	file(WRITE "${output}.sum" "${hash}\n")
+endfunction()
 
 # A superseded entry is deleted at once when it is private to this object. Ninja
 # recompiles only what changed, so the previous entry can hit again only if the
@@ -61,7 +129,7 @@ endif()
 # manifests, which are small and list results of several checkouts.
 # Off when CCACHE_LOGFILE is set already, so a debugging log is left alone.
 set(trackKeys FALSE)
-if(output AND "$ENV{CCACHE_LOGFILE}" STREQUAL "")
+if(output AND NOT createsGch AND "$ENV{CCACHE_LOGFILE}" STREQUAL "")
 	set(trackKeys TRUE)
 	set(logFile "${output}.ccache-log")
 	file(REMOVE "${logFile}")
@@ -75,6 +143,10 @@ if(NOT cacheStatus STREQUAL "0")
 		file(REMOVE "${logFile}")
 	endif()
 	message(FATAL_ERROR "Compiler cache command failed (${cacheStatus}).")
+endif()
+if(createsGch)
+	write_pch_digest()
+	file(REMOVE "${output}.start")
 endif()
 
 if(trackKeys)
