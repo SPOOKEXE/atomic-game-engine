@@ -430,27 +430,10 @@ local function draw(radar: Radar, metres: number, pace: number, off: Vector2, se
 	radar.Image:FromBuffer(on.Pixels)
 end
 
--- A light without a body. It throws no shadow: a light that does draws everything that stands
--- in the film six times over, twice.
+-- A lamp of the cabin's own, as the part that carries it. It throws no shadow: one with a
+-- shadow makes the card draw all that stands in the film twice for each side it has.
 local function lamp(parent: Instance, name: string, colour: Color3, brightness: number, range: number, angle: number?): BasePart
-	local bulb = Instance.new("Part")
-	bulb.Name = name
-	bulb.Anchored, bulb.CanCollide, bulb.CanQuery, bulb.CanTouch = true, false, false, false
-	bulb.CastShadow = false
-	bulb.Visible = false
-	bulb.Size = Vector3.one * 0.02
-	if angle ~= nil then
-		local spot = Instance.new("SpotLight")
-		spot.Face = Enum.NormalId.Front
-		spot.Color, spot.Brightness, spot.Range, spot.Angle, spot.Shadows = colour, brightness, range, angle, false
-		spot.Parent = bulb
-	else
-		local light = Instance.new("PointLight")
-		light.Color, light.Brightness, light.Range, light.Shadows = colour, brightness, range, false
-		light.Parent = bulb
-	end
-	bulb.Parent = parent
-	return bulb
+	return Kit.Lamp(parent, CFrame.identity, colour, brightness, range, { Angle = angle, Name = name }).Parent :: BasePart
 end
 
 export type Goods = { Cabin: Stock.Item, Glass: Stock.Item, Left: Stock.Item, Right: Stock.Item, Radar: Stock.Item }
@@ -566,7 +549,7 @@ function Tug.Step(self: Cabin, hips: CFrame, clip: string, seconds: number, pace
 	end
 end
 
--- Shows the cabin or hides it where it stands. Its lamps have no body and are only switched.
+-- Shows the cabin or hides it where it stands. Its lamps go with it.
 function Tug.Show(self: Cabin, on: boolean)
 	if self.Shown == on then
 		return

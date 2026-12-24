@@ -195,17 +195,8 @@ end
 -- Puts the gantry up, once Stock.Finish has made its parts.
 function Gantry.Build(parent: Instance, origin: CFrame, stock: Stock.Item): Built
 	local parts = Stock.Put(stock, parent, origin)
-	local bulb = Instance.new("Part")
-	bulb.Name = "GantryLamp"
-	bulb.Anchored, bulb.CanCollide, bulb.CanQuery, bulb.CanTouch = true, false, false, false
-	bulb.CastShadow, bulb.Visible = false, false
-	bulb.Size = Vector3.one * 0.02
-	bulb.CFrame = origin * C(LEFT + 0.17, RAIL_Y + 0.34, RAIL_Z)
-	local light = Instance.new("PointLight")
-	light.Color, light.Brightness, light.Range, light.Shadows = Color3.fromRGB(255, 164, 70), 1.1, 3, false
-	light.Parent = bulb
-	bulb.Parent = parent
-	parts[bulb] = CFrame.identity
+	local lamp = Kit.Lamp(parent, origin * C(LEFT + 0.17, RAIL_Y + 0.34, RAIL_Z), Color3.fromRGB(255, 164, 70), 1.1, 3, { Name = "GantryLamp" })
+	parts[lamp.Parent :: BasePart] = CFrame.identity
 	local line = Gantry.Tubes("LooseLine", parent, 56, 0.0085, Color3.fromRGB(196, 180, 150))
 	for _, part in line do
 		parts[part] = CFrame.identity
