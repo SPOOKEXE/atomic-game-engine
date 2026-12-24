@@ -141,6 +141,13 @@ void main() {
 	// alone would trim it away each time.
 	vec4 range = textureLod(rangeImage, before, 0.0);
 	float closes = max(max(mix(CLOSES_STILL, CLOSES_MOVING, moving), 1.0 - kept), translucent);
+	// Where the darkest and the lightest around here both went the same way, the light
+	// changed. A wire hit or missed moves only one of them.
+	float brighter = min(low.x - range.x, high.x - range.y);
+	float dimmer = min(range.x - low.x, range.y - high.x);
+	float relit = smoothstep(0.2, 0.6, max(brighter, dimmer) / (high.x - low.x + 0.02));
+	closes = max(closes, relit);
+	added *= 1.0 - relit;
 	range = mix(range, vec4(floorColour.x, ceiling.x, reach.yz), closes);
 	range = vec4(min(range.x, floorColour.x), max(range.y, ceiling.x), max(range.zw, reach.yz));
 	imageStore(keptRange, pixel, range);
