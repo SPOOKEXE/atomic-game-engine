@@ -190,6 +190,13 @@ bool RayPasses(uint material, uint row, vec2 weights) {
 // `BVH_MAX_DEPTH` in Bvh.hpp keeps the scene's tree and a mesh's within this together.
 const int RAY_STACK = 96;
 
+// A leaf holds up to four triangles, `BVH_LEAF_SIZE` in Bvh.hpp, or one instance.
+const uint RAY_COUNT_SHIFT = 29u, RAY_FIRST = (1u << RAY_COUNT_SHIFT) - 1u;
+
+uint RayWord(RayNode node) {
+	return floatBitsToUint(node.Low.w) | floatBitsToUint(node.High.w) << RAY_COUNT_SHIFT;
+}
+
 // The nearest hit between `nearest` and `farthest`, or any with `any`, among
 // instances sharing a bit of `mask`. At one distance the lower instance wins,
 // then the lower triangle.
@@ -206,7 +213,9 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 	int depth = 0;
 	float entry;
 	if (!RayBox(origin, inverse, instanceNodes.Data[0].Low.xyz, instanceNodes.Data[0].High.xyz, nearest, hit.Distance, entry)) return false;
-	uint at = 0u;
+	// A node's word, which its parent's reader has in hand: where its children or what it
+	// holds begin, and in the top bits how many it holds, none for a node with children.
+	uint word = RayWord(instanceNodes.Data[0]);
 	// The space of the tree the ray is in, and the instance whose mesh that is.
 	vec3 from = origin, over = inverse;
 	RayShear shear = RayShear(ivec3(0, 1, 2), vec3(0.0));
@@ -217,10 +226,7 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 #ifdef RAY_STEPS
 		++raySteps;
 #endif
-		RayNode node;
-		if (meshBegins < 0) node = instanceNodes.Data[at];
-		else node = meshNodes.Data[at];
-		uint first = floatBitsToUint(node.Low.w), count = floatBitsToUint(node.High.w);
+		uint first = word & RAY_FIRST, count = word >> RAY_COUNT_SHIFT;
 		bool goesOn = false;
 		if (count == 0u) {
 			RayNode left, right;
@@ -237,10 +243,10 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 			bool hitRight = RayBox(from, over, right.Low.xyz, right.High.xyz, nearest, hit.Distance, rightEntry);
 			bool leftFirst = hitLeft && (!hitRight || leftEntry <= rightEntry);
 			if (hitLeft && hitRight) {
-				stack[depth] = leftFirst ? first + 1u : first;
+				stack[depth] = RayWord(leftFirst ? right : left);
 				entries[depth++] = leftFirst ? rightEntry : leftEntry;
 			}
-			at = leftFirst ? first : first + 1u;
+			word = RayWord(leftFirst ? left : right);
 			goesOn = hitLeft || hitRight;
 		} else if (meshBegins >= 0) {
 			for (uint item = 0u; item < count; ++item) {
@@ -302,7 +308,7 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 						firstRow = instance.Where.x;
 						firstMaterial = instance.Where.y;
 						meshBegins = depth;
-						at = root;
+						word = RayWord(meshNodes.Data[root]);
 						goesOn = true;
 					}
 				}
@@ -319,7 +325,7 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 			if (depth == 0) return found;
 			--depth;
 		} while (entries[depth] * (1.0 - 1e-6) > hit.Distance);
-		at = stack[depth];
+		word = stack[depth];
 	}
 	return found;
 }
