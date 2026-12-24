@@ -12,6 +12,7 @@
 #include "WorldSystems.hpp"
 
 #include <engine/assets/ContentHash.hpp>
+#include <engine/assets/LocalStore.hpp>
 #include <engine/audio/Wav.hpp>
 #include <engine/control/Surface.hpp>
 #include <engine/core/Assert.hpp>
@@ -1115,6 +1116,7 @@ namespace client {
 			Settings.ShowFrameGraph || Debug.RecordsCpu() || !Settings.ProfileSnapshot.empty() ||
 			!Settings.BenchmarkReport.empty()
 		);
+		FrameGraph::SetRecentKept(Settings.ShowFrameGraph);
 
 		// **Sampled from the start of the run rather than from when the panel
 		// opens, whenever a report was asked for.** A slope is only as good as
@@ -3116,6 +3118,10 @@ namespace client {
 				Settings.ShowFrameGraph || Debug.IsOpen() || !Settings.HeapReport.empty() ||
 				Settings.HeapGrowthLimit > 0.0
 			);
+			FrameGraph::SetRecentKept(Settings.ShowFrameGraph);
+			SystemWindow.Clear();
+			CounterWindow.Clear();
+			HeapSamples.Clear();
 			ProfilerScroll = 0;
 		};
 
@@ -3256,6 +3262,9 @@ namespace client {
 					continue;
 				}
 
+				Actions.SetProfilerKeys(
+					Settings.ShowFrameGraph && !TextInputActive && !debugPanelConsumedEvent
+				);
 				Actions.HandleEvent(event);
 
 				// Host close controls own their pointer gesture. Every other event
@@ -3492,8 +3501,18 @@ namespace client {
 			ProfilerDepth++;
 		}
 
+		if (Actions.Fired(Action::NextProfilerStatistic)) {
+			ProfilerStatistic = engine::core::StepFrameStatistic(ProfilerStatistic, 1);
+		}
+		if (Actions.Fired(Action::PreviousProfilerStatistic)) {
+			ProfilerStatistic = engine::core::StepFrameStatistic(ProfilerStatistic, -1);
+		}
+
 		if (Actions.Fired(Action::WriteProfilerSnapshot)) {
 			WriteSnapshot();
+		}
+		if (Actions.Fired(Action::WriteProfilerReport)) {
+			WriteProfilerReport();
 		}
 	}
 
@@ -3567,6 +3586,9 @@ namespace client {
 			GpuHeapHistory.erase(
 				GpuHeapHistory.begin(), GpuHeapHistory.begin() + (GpuHeapHistory.size() - HeapHistory.size())
 			);
+		}
+		if (Settings.ShowFrameGraph) {
+			HeapSamples.Add({HeapTotals, engine::render::HeapFiguresOf(GpuHeapTotals), HeapRows});
 		}
 	}
 
@@ -3681,6 +3703,48 @@ namespace client {
 			FrameGraph::HistorySeconds(),
 			path.string()
 		);
+	}
+
+	void Client::ShowToast(std::string text) {
+		ToastText = std::move(text);
+		ToastUntil = Clock.Now() + SCREENSHOT_TOAST_SECONDS;
+	}
+
+	void Client::KeepFrameRows(std::span<const engine::core::Counter> counters) {
+		std::vector<engine::core::FrameRow> systems;
+		Universe_->Enter(Rendered, [&systems](engine::ecs::Store &, engine::ecs::Scheduler &scheduler) {
+			for (const auto &timing : scheduler.Timings())
+				systems.push_back(
+					{.Name = std::string(timing.Name), .Value = timing.Milliseconds, .IsTime = true}
+				);
+		});
+		SystemWindow.Add(std::move(systems));
+		CounterWindow.Add(counters);
+	}
+
+	void Client::WriteProfilerReport() {
+		FrameGraph::Flush();
+		const engine::core::FrameWindow frames = FrameGraph::CopyRecent();
+		const std::filesystem::path path = engine::core::NextFrameReportPath(
+			engine::assets::ProfileDirectory(), "client", std::chrono::system_clock::now()
+		);
+		std::string failure;
+		const bool saved = engine::core::WriteFrameReport(
+			path,
+			{.Program = "client",
+			 .Frames = &frames,
+			 .Systems = &SystemWindow,
+			 .Counters = &CounterWindow,
+			 .Heap = HeapProfile::IsCompiledIn() ? &HeapSamples : nullptr},
+			failure
+		);
+		if (saved) {
+			ENGINE_INFO("frame report of {} frame(s) written to {}", frames.Frames(), path.string());
+			ShowToast("Saved " + path.string());
+		} else {
+			ENGINE_ERROR("frame report not saved: {}", failure);
+			ShowToast("Frame report not saved, see the log");
+		}
 	}
 
 	void Client::StampCameraTemporalSamples(std::span<engine::render::View> views) {
@@ -4149,9 +4213,11 @@ namespace client {
 						std::this_thread::sleep_for(idle);
 				}
 			}
-			FrameGraph::EndFrame();
+			// While images are shown this pass is part of the next one, and so are
+			// its counters where F5 lists them.
+			FrameGraph::EndFrame(!renderingActive);
 			ENGINE_PROFILE_FRAME();
-			Metrics::Clear();
+			if (!renderingActive || !Settings.ShowFrameGraph) Metrics::Clear();
 			return;
 		}
 		const float presentationDelta = PresentationDeltaSeconds;
@@ -4601,8 +4667,9 @@ namespace client {
 			const bool settingsChanged =
 				PanelsShown != (Settings.ShowStatistics || Settings.ShowNetwork || Settings.ShowFrameGraph) ||
 				SettingsMenuDrawn != Menu.IsOpen() || PanelTab != Settings.Tab ||
-				PanelScroll != ProfilerScroll || PanelDepth != ProfilerDepth || PanelWidth != pixelWidth ||
-				PanelHeight != pixelHeight || ScreenshotToastDrawn != (Clock.Now() < ScreenshotToastUntil) ||
+				PanelScroll != ProfilerScroll || PanelDepth != ProfilerDepth ||
+				PanelStatistic != ProfilerStatistic || PanelWidth != pixelWidth ||
+				PanelHeight != pixelHeight || ToastDrawn != (Clock.Now() < ToastUntil) ||
 				ScriptInputDrawn != ScriptInput.Text();
 
 			const bool redraw =
@@ -4615,29 +4682,47 @@ namespace client {
 				PanelTab = Settings.Tab;
 				PanelScroll = ProfilerScroll;
 				PanelDepth = ProfilerDepth;
+				PanelStatistic = ProfilerStatistic;
 				PanelWidth = pixelWidth;
 				PanelHeight = pixelHeight;
-				ScreenshotToastDrawn = Clock.Now() < ScreenshotToastUntil;
+				ToastDrawn = Clock.Now() < ToastUntil;
 				ScriptInputDrawn = ScriptInput.Text();
 			}
 
-			if (!redraw) {
-				// Counters accumulate whether or not anyone is looking, and a
-				// frame that does not draw them still has to drain them or the
-				// next panel shows several frames added together.
+			// Counters accumulate whether or not anyone is looking, and a frame
+			// that does not draw them still has to drain them or the next panel
+			// shows several frames added together.
+			if (Settings.ShowFrameGraph)
+				KeepFrameRows(Metrics::Drain());
+			else
 				Metrics::Clear();
+
+			if (!redraw) {
+				// The last drawing is still on show.
 			} else if (Settings.ShowStatistics || Settings.ShowNetwork || Settings.ShowFrameGraph ||
 					   Menu.IsOpen()) {
+				// Everything F5 shows is one statistic over the last ten drawn
+				// frames, and the newest of them for `Raw`.
+				engine::core::FrameReading reading;
+				std::vector<engine::core::FrameRow> systemRows;
+				std::vector<engine::core::Counter> counterRows;
+				engine::core::HeapFigures heap;
 				SystemTimings.clear();
-				Universe_->Enter(Rendered, [this](engine::ecs::Store &, engine::ecs::Scheduler &systems) {
-					for (const auto &timing : systems.Timings()) {
-						SystemTimings.push_back(
-							engine::render::SystemTiming{timing.Name, timing.Milliseconds}
+				if (Settings.ShowFrameGraph) {
+					ENGINE_PROFILE_CAT("frame statistic", engine::core::ProfileCategory::Render);
+					reading = FrameGraph::ReadRecent(ProfilerStatistic);
+					systemRows = SystemWindow.Read(ProfilerStatistic);
+					for (const engine::core::FrameRow &row : systemRows)
+						SystemTimings.push_back({row.Name, static_cast<float>(row.Value)});
+					for (const engine::core::FrameRow &row : CounterWindow.Read(ProfilerStatistic))
+						counterRows.push_back(
+							{engine::core::Name(row.Name),
+							 row.IsTime ? row.Value * 1'000'000.0 : row.Value,
+							 row.Samples,
+							 row.IsTime}
 						);
-					}
-				});
-
-				const auto counters = Metrics::Drain();
+					heap = HeapSamples.Read(ProfilerStatistic);
+				}
 
 				engine::render::DebugPanelData panels;
 				panels.ShowStatistics = Settings.ShowStatistics;
@@ -4649,31 +4734,32 @@ namespace client {
 				panels.HistorySeconds = FrameGraph::HistorySeconds();
 				panels.TracyAttached = ENGINE_PROFILE_ATTACHED();
 				panels.Statistics = &Statistics;
-				panels.Spans = FrameGraph::Spans();
-				panels.FrameMilliseconds = FrameGraph::FrameMilliseconds();
-				panels.UnmarkedMilliseconds = FrameGraph::UnmarkedMilliseconds();
-				panels.IdleMilliseconds =
-					FrameGraph::CategoryMilliseconds(engine::core::ProfileCategory::Idle);
-				panels.DroppedSpans = FrameGraph::Dropped();
+				panels.Statistic = ProfilerStatistic;
+				panels.Reading = &reading;
+				panels.Spans = reading.Spans;
+				panels.FrameMilliseconds = reading.FrameMilliseconds;
+				panels.UnmarkedMilliseconds = reading.UnmarkedMilliseconds;
+				panels.IdleMilliseconds = reading.IdleMilliseconds;
+				panels.DroppedSpans = reading.Dropped;
 				panels.DroppedGpuMarks = Renderer.DroppedProfileMarks();
 				panels.Systems = SystemTimings;
-				panels.Counters = counters;
+				panels.Counters = counterRows;
 				panels.HeapCompiledIn = HeapProfile::IsCompiledIn();
-				panels.Heap = HeapTotals;
-				panels.HeapRows = HeapRows;
+				panels.Heap = heap.Totals;
+				panels.HeapRows = heap.Rows;
 				panels.HeapGrowth = HeapGrowth;
 				panels.HeapHistory = HeapHistory;
 				panels.HeapHistorySeconds = HeapProfile::HistorySeconds();
-				panels.GpuHeapLiveBytes = GpuHeapTotals.LiveBytes;
-				panels.GpuHeapPeakBytes = GpuHeapTotals.PeakBytes;
-				panels.GpuAllocatedBytes = GpuHeapTotals.AllocatedBytes;
-				panels.GpuReleasedBytes = GpuHeapTotals.ReleasedBytes;
-				panels.GpuBufferAllocations = GpuHeapTotals.BufferAllocations;
-				panels.GpuTransferBufferAllocations = GpuHeapTotals.TransferBufferAllocations;
-				panels.GpuTextureAllocations = GpuHeapTotals.TextureAllocations;
-				panels.GpuBufferBytes = GpuHeapTotals.BufferBytes;
-				panels.GpuTransferBufferBytes = GpuHeapTotals.TransferBufferBytes;
-				panels.GpuTextureBytes = GpuHeapTotals.TextureBytes;
+				panels.GpuHeapLiveBytes = heap.Gpu.LiveBytes;
+				panels.GpuHeapPeakBytes = heap.Gpu.PeakBytes;
+				panels.GpuAllocatedBytes = heap.Gpu.AllocatedBytes;
+				panels.GpuReleasedBytes = heap.Gpu.ReleasedBytes;
+				panels.GpuBufferAllocations = heap.Gpu.BufferAllocations;
+				panels.GpuTransferBufferAllocations = heap.Gpu.TransferBufferAllocations;
+				panels.GpuTextureAllocations = heap.Gpu.TextureAllocations;
+				panels.GpuBufferBytes = heap.Gpu.BufferBytes;
+				panels.GpuTransferBufferBytes = heap.Gpu.TransferBufferBytes;
+				panels.GpuTextureBytes = heap.Gpu.TextureBytes;
 				panels.GpuHeapHistory = GpuHeapHistory;
 				// Asked of the world, not read back off the command line. The
 				// number that matters is what the world actually holds, and
@@ -4716,9 +4802,6 @@ namespace client {
 			} else {
 				// Nothing drawn means nothing uploaded and no overlay pass.
 				Overlay.Clear();
-				// Counters accumulate whether or not anyone is looking, so
-				// they still have to be drained.
-				Metrics::Clear();
 			}
 			if (redraw && WaitingForPortalViews()) {
 				Overlay.Resize(pixelWidth, pixelHeight);
@@ -4742,18 +4825,16 @@ namespace client {
 
 			// The toast is host overlay, drawn after the scene capture reads
 			// its target, so it never appears in a screenshot.
-			if (redraw && ScreenshotToastDrawn && pixelWidth > 0 && pixelHeight > 0) {
+			if (redraw && ToastDrawn && pixelWidth > 0 && pixelHeight > 0) {
 				const int scale = pixelWidth >= 2400 ? 3 : 2;
 				const int pad = 4 * scale;
-				const int width = engine::render::DebugText::Measure(SCREENSHOT_TOAST_TEXT, scale) + pad * 2;
+				const int width = engine::render::DebugText::Measure(ToastText, scale) + pad * 2;
 				const int height = engine::render::DebugText::LineHeight(scale) + pad * 2;
 				const int x = pixelWidth - width - pad;
 				const int y = pixelHeight - height - pad;
 				Overlay.Resize(pixelWidth, pixelHeight);
 				Overlay.Fill(x, y, width, height, 0, 0, 0, 255);
-				engine::render::DebugText::Draw(
-					Overlay, x + pad, y + pad, SCREENSHOT_TOAST_TEXT, 255, 255, 255, scale
-				);
+				engine::render::DebugText::Draw(Overlay, x + pad, y + pad, ToastText, 255, 255, 255, scale);
 			}
 		}
 
@@ -4826,6 +4907,7 @@ namespace client {
 			Settings.ShowFrameGraph || Debug.RecordsCpu() || !Settings.ProfileSnapshot.empty() ||
 			!Settings.BenchmarkReport.empty()
 		);
+		FrameGraph::SetRecentKept(Settings.ShowFrameGraph);
 		engine::core::GpuFrameGraph::SetEnabled(Debug.RecordsGpu());
 		engine::core::GpuFrameGraph::SetPrecise(Debug.GpuPrecise());
 		Renderer.SetProfiling(
@@ -5878,7 +5960,7 @@ namespace client {
 					ScreenshotToken = 0;
 					std::string failure;
 					if (SaveScreenshot(std::move(*shot), failure)) {
-						ScreenshotToastUntil = Clock.Now() + SCREENSHOT_TOAST_SECONDS;
+						ShowToast(std::string(SCREENSHOT_TOAST_TEXT));
 					} else {
 						ENGINE_ERROR("screenshot not saved: {}", failure);
 					}

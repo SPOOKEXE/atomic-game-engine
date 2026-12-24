@@ -13,6 +13,7 @@
 #include <engine/control/Surface.hpp>
 #include <engine/core/Clock.hpp>
 #include <engine/core/FixedTimestep.hpp>
+#include <engine/core/FrameWindow.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/delivery/Client.hpp>
 #include <engine/delivery/IntakeBudget.hpp>
@@ -292,6 +293,15 @@ namespace client {
 		void RefreshHeapReport();
 
 		void WriteSnapshot();
+
+		// Shows `text` in the corner for a moment.
+		void ShowToast(std::string text);
+
+		// Adds this drawn frame's system times and counters to the F5 windows.
+		void KeepFrameRows(std::span<const engine::core::Counter> counters);
+
+		// Saves raw, q50, q90 and max over the last ten frames, for F1.
+		void WriteProfilerReport();
 
 		// Opens the socket, creates the replica world and joins.
 		//
@@ -674,13 +684,14 @@ namespace client {
 		// Screenshot state, for F2 and the `screenshot` control tool.
 		// `ScreenshotRequested` asks the next submitted frame for an extra
 		// 1920x1080 view of the shown camera; the token is that view's pending
-		// capture. `ScreenshotToastUntil` is the `Clock`
-		// time the "Screenshot Taken" toast hides, drawn on `Overlay` so it is
-		// never in the captured scene.
+		// capture.
 		bool ScreenshotRequested = false;
 		uint64_t ScreenshotToken = 0;
-		double ScreenshotToastUntil = 0.0;
-		bool ScreenshotToastDrawn = false;
+		// The line said in the corner after a file was saved, and the `Clock`
+		// time it hides. Drawn on `Overlay`, so it is never in a capture.
+		std::string ToastText;
+		double ToastUntil = 0.0;
+		bool ToastDrawn = false;
 
 		// Keeps a click released after closing a raster debug panel from reaching the game input state.
 		bool DebugPanelMouseCaptured = false;
@@ -1559,6 +1570,14 @@ namespace client {
 
 		std::vector<engine::render::SystemTiming> SystemTimings;
 
+		// The frame graph's other rows over the last ten drawn frames, and the
+		// heap over its last ten samples. Filled while F5 is open.
+		engine::core::FrameRowWindow SystemWindow;
+		engine::core::FrameRowWindow CounterWindow;
+		engine::core::HeapWindow HeapSamples;
+		// Which figure of them F5 shows, on Q and E.
+		engine::core::FrameStatistic ProfilerStatistic = engine::core::FrameStatistic::Raw;
+
 		// The heap tree and growth report, refreshed when a reading is taken
 		// rather than when the panel repaints.
 		//
@@ -1602,6 +1621,7 @@ namespace client {
 		engine::render::ProfilerTab PanelTab = engine::render::ProfilerTab::Frame;
 		int PanelScroll = 0;
 		uint32_t PanelDepth = engine::core::FrameGraph::MAXIMUM_DEPTH;
+		engine::core::FrameStatistic PanelStatistic = engine::core::FrameStatistic::Raw;
 		int PanelWidth = 0;
 		int PanelHeight = 0;
 
