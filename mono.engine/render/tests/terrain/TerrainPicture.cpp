@@ -279,12 +279,7 @@ TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is
 		REQUIRE(world.Device.Render.AddTexture(core::Name(name), image));
 	};
 	const core::Name tiles("terrain_picture.tiles");
-	scene::RecordMaterial(
-		world.Store,
-		tiles,
-		{.Colour = core::Name("terrain_picture.colour"), .Normal = core::Name("terrain_picture.normal")}
-	);
-	world.AddLayer("Floor", {.Material = tiles, .TileSize = 12.0f, .Index = 0});
+	const ecs::Entity floor = world.AddLayer("Floor", {.Material = tiles, .TileSize = 12.0f, .Index = 0});
 	world.AddLayer("Wall", {.Colour = {0.02f, 0.02f, 0.8f}, .MinimumSlope = 60.0f, .Index = 2});
 	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 22.0f, 40.0f}, {0.0f, 2.0f, 0.0f});
 	const auto counts = [&](const char *name) {
@@ -296,14 +291,40 @@ TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is
 		};
 	};
 
-	// Before its pictures arrive the layer is its colour, and the wall is as ever.
+	// A material nobody published, and then one whose pictures are still on their way, leave
+	// ground as dark and brown as ground is, and the wall is as ever. A layer that names no
+	// material is its own colour, here white.
+	const auto lit = [&](const char *name) {
+		const std::vector<uint8_t> pixels = world.Take(name);
+		std::array<double, 3> sum{};
+		for (size_t y = 300; y < 360; ++y)
+			for (size_t x = 0; x < 640; ++x)
+				for (size_t part = 0; part < 3; ++part)
+					sum[part] += pixels[(y * 640 + x) * 4 + part] / (60.0 * 640.0);
+		INFO(name << ": " << sum[0] << ", " << sum[1] << ", " << sum[2]);
+		CHECK(Count(pixels, [](int r, int g, int b) { return b > 2 * r + 20 && b > 2 * g + 20; }) > 5'000);
+		return sum;
+	};
 	world.Settle();
-	{
-		const auto [red, green, blue] = counts("terrain-material-none.bmp");
-		CHECK(red == 0);
-		CHECK(green == 0);
-		CHECK(blue > 5'000);
-	}
+	const auto unknown = lit("terrain-material-unknown.bmp");
+	scene::RecordMaterial(
+		world.Store,
+		tiles,
+		{.Colour = core::Name("terrain_picture.colour"), .Normal = core::Name("terrain_picture.normal")}
+	);
+	world.Settle();
+	const auto coming = lit("terrain-material-coming.bmp");
+	world.Store.GetMutable<scene::TerrainLayer>(floor)->Material = {};
+	world.Settle();
+	const auto plain = lit("terrain-material-plain.bmp");
+	world.Store.GetMutable<scene::TerrainLayer>(floor)->Material = tiles;
+	world.Settle();
+	INFO("green " << unknown[1] << " unknown, " << coming[1] << " coming, " << plain[1] << " plain");
+	CHECK(unknown[0] > unknown[1] * 1.05);
+	CHECK(unknown[1] > unknown[2] * 1.1);
+	CHECK(plain[1] > unknown[1] * 1.6);
+	for (size_t part = 0; part < 3; ++part)
+		CHECK(std::abs(unknown[part] - coming[part]) < 1.5);
 	upload("terrain_picture.colour", [](int x, int y) {
 		return (x < 32) == (y < 32) ? std::array{230, 20, 20, 255} : std::array{20, 200, 20, 255};
 	});

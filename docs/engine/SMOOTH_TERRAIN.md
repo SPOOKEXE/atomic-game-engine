@@ -71,7 +71,9 @@ does not show the same stone again and again. The larger copies are paler, and o
 ground softer. Where two layers meet, the height maps decide which one shows, so grass
 fills the gaps between stones first.
 
-Until the maps arrive, a layer is its plain colour.
+A layer without a material is its plain `Color`. Until the maps of a named material arrive,
+and where it was never published, the `Color` tints a plain brown of the usual brightness
+of ground instead.
 
 The `Island` demo names five materials of Poly Haven, which are in the public domain.
 This downloads them and puts them into your content store:

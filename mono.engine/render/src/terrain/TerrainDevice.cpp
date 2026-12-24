@@ -487,6 +487,15 @@ namespace engine::render {
 		return colours;
 	}
 
+	bool HasGroundMaps(const scene::MaterialMaps &maps) {
+		return maps.Colour.IsValid() || maps.Normal.IsValid() || maps.Roughness.IsValid() ||
+			   maps.Occlusion.IsValid() || maps.Height.IsValid() || maps.PackedPbr.IsValid();
+	}
+
+	bool LacksGroundColour(const scene::TerrainLayer &layer, const scene::MaterialMaps &maps, bool here) {
+		return layer.Material.IsValid() && !here && (maps.Colour.IsValid() || !HasGroundMaps(maps));
+	}
+
 	void TerrainDevice::DropCover(RendererAccess::Impl &state, Cover &cover) {
 		for (SDL_GPUTexture **const texture : {&cover.Colours, &cover.Reliefs})
 			if (*texture != nullptr) gpu::ReleaseTexture(state.Device, std::exchange(*texture, nullptr));
@@ -500,10 +509,18 @@ namespace engine::render {
 		Maps = {Blank, Blank};
 		const auto [world, name] = TerrainWorldOf(view);
 		const uint64_t key = scene::TerrainMix(world, name.Id());
-		if (LayerPipeline == nullptr || std::ranges::all_of(ground.Maps, [](const scene::MaterialMaps &maps) {
-				return !maps.Colour.IsValid() && !maps.Normal.IsValid() && !maps.Roughness.IsValid() &&
-					   !maps.Occlusion.IsValid() && !maps.Height.IsValid() && !maps.PackedPbr.IsValid();
-			})) {
+		// An index without a layer has what the one before it has, as in `TerrainColoursFor`.
+		const auto standIn = [&](uint32_t index, size_t held, bool here) {
+			if (LacksGroundColour(ground.Layers[held], ground.Maps[held], here))
+				Colours.Rows[index] *= glm::vec4(UNMAPPED_GROUND, 1.0f);
+		};
+		if (LayerPipeline == nullptr || std::ranges::none_of(ground.Maps, HasGroundMaps)) {
+			for (uint32_t index = 0, held = 0; !ground.Layers.empty() && index < Colours.Rows.size();
+				 ++index) {
+				while (held + 1 < ground.Layers.size() && ground.Layers[held + 1].Index <= index)
+					++held;
+				standIn(index, held, false);
+			}
 			if (const auto held = Covers.find(key); held != Covers.end()) {
 				DropCover(state, held->second);
 				Covers.erase(held);
@@ -560,6 +577,7 @@ namespace engine::render {
 				made = scene::TerrainMix(made, map << 32 | names[map].Id());
 				made = scene::TerrainMix(made, state.Textures.RevisionOf(names[map], owner));
 			}
+			standIn(slice, held, found[0] != nullptr);
 			TerrainMapsUniforms uniforms;
 			const auto has = [&](size_t map) { return found[map] != nullptr ? 1.0f : 0.0f; };
 			uniforms.Has = {has(0), has(1), has(2), has(3)};
