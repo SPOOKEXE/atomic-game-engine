@@ -1,7 +1,8 @@
 --!strict
 -- What floats: a red bag, sheets of paper, a pen, a glove, a roll of tape, the picture that is
 -- caught, and dust. Each has a drift and a slow turn of its own, worked out from the seconds
--- of the shot alone.
+-- of the shot alone. Two shots follow each other here with things in other places, and the
+-- engine blends a part from where it was a tick ago, so each shot has things of its own.
 local Kit = require(script.Parent.Parent.DerelictKit) :: any
 local Forms = require(script.Parent.Forms)
 local Papers = require(script.Parent.Papers)
@@ -13,7 +14,7 @@ local v = Vector3.new
 -- Where a thing is at second 0 of a shot, what it covers in a second, the axis it turns
 -- about and the degrees a second.
 type Drift = { At: CFrame, Go: Vector3, Axis: Vector3, Turn: number }
-type Thing = { Parts: { [BasePart]: CFrame }, Drifts: { [number]: Drift } }
+type Thing = { Shot: number, Parts: { [BasePart]: CFrame }, Drift: Drift }
 
 local Adrift = {}
 
@@ -21,18 +22,25 @@ local things: { Thing } = {}
 local home = CFrame.identity
 local photo: MeshPart? = nil
 local dust: Material? = nil
+-- The shot whose things are shown.
+local dressed: number? = nil
 
 local function turned(x: number, y: number, z: number, pitch: number, yaw: number, roll: number): CFrame
 	return CFrame.new(x, y, z) * CFrame.Angles(math.rad(pitch), math.rad(yaw), math.rad(roll))
 end
 
 local function add(parent: Instance, parts: { BasePart }, drifts: { [number]: Drift })
-	local kept: { [BasePart]: CFrame } = {}
-	for _, part in parts do
-		kept[part] = part.CFrame
-		part.Parent = parent
+	local first = true
+	for shot, drift in drifts do
+		local own: { BasePart } = if first then parts else Kit.Copy(parts, parent, CFrame.identity, CFrame.identity)
+		first = false
+		local kept: { [BasePart]: CFrame } = {}
+		for _, part in own do
+			kept[part] = part.CFrame
+			part.Parent = parent
+		end
+		table.insert(things, { Shot = shot, Parts = kept, Drift = drift })
 	end
-	table.insert(things, { Parts = kept, Drifts = drifts })
 end
 
 local function placed(parent: Instance, batch: any, name: string, tints: { [string]: Color3 }?): { BasePart }
@@ -227,6 +235,7 @@ end
 function Adrift.Build(parent: Instance, origin: CFrame, jobs: { () -> () })
 	home = origin
 	table.clear(things)
+	dressed = nil
 	local function thing(make: (Instance) -> { BasePart }, drifts: { [number]: Drift })
 		table.insert(jobs, function()
 			add(parent, make(parent), drifts)
@@ -281,25 +290,44 @@ function Adrift.Photo(): MeshPart?
 	return photo
 end
 
-function Adrift.Step(shot: number, seconds: number)
+local function put(one: Thing, seconds: number)
+	local drift = one.Drift
+	local pose = home
+		* CFrame.new(drift.Go * seconds)
+		* drift.At
+		* CFrame.fromAxisAngle(drift.Axis.Unit, math.rad(drift.Turn) * seconds)
+	for part, frame in one.Parts do
+		part.CFrame = pose * frame
+	end
+end
+
+-- Shows what a shot has. The rest waits out of sight where its own shot begins.
+local function dress(shot: number)
+	dressed = shot
 	for _, one in things do
-		local drift = one.Drifts[shot]
-		if drift ~= nil then
-			local pose = home
-				* CFrame.new(drift.Go * seconds)
-				* drift.At
-				* CFrame.fromAxisAngle(drift.Axis.Unit, math.rad(drift.Turn) * seconds)
-			for part, frame in one.Parts do
-				part.CFrame = pose * frame
-			end
+		for part in one.Parts do
+			part.Visible = one.Shot == shot
+		end
+		if one.Shot ~= shot then
+			put(one, 0)
+		end
+	end
+	if photo ~= nil then
+		photo.Visible = shot == 6
+	end
+end
+
+function Adrift.Step(shot: number, seconds: number)
+	if dressed ~= shot then
+		dress(shot)
+	end
+	for _, one in things do
+		if one.Shot == shot then
+			put(one, seconds)
 		end
 	end
 	if dust ~= nil then
 		dust:SetMaterialParameter("clock", seconds + shot * 11)
-	end
-	local picture = photo
-	if picture ~= nil and shot ~= 6 then
-		picture.CFrame = home * CFrame.new(0, -5, 0)
 	end
 end
 

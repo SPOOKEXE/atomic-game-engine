@@ -103,7 +103,7 @@ local function lettering(name: string, attribute: string, y: number, height: num
 	return label
 end
 local title = lettering("Title", "TitleText", 0.49, 0.12, "  ", Color3.fromRGB(226, 228, 230))
-local line = lettering("Line", "LineText", 0.575, 0.04, " ", Color3.fromRGB(214, 126, 48))
+local line = lettering("Line", "LineText", 0.59, 0.05, " ", Color3.fromRGB(214, 126, 48))
 overlay.Parent = playerGui
 
 local wanted = script:GetAttribute("Bars")
@@ -182,7 +182,7 @@ RunService.RenderStepped:Connect(function()
 		local bar = if shape > 0 then math.max((1 - size.X / size.Y / shape) / 2, 0) else 0
 		top.Size, bottom.Size = UDim2.fromScale(1, bar), UDim2.fromScale(1, bar)
 		title.TextSize = math.round(size.Y * 0.075)
-		line.TextSize = math.round(size.Y * 0.021)
+		line.TextSize = math.round(size.Y * 0.03)
 		if size.Y ~= lastHeight and control ~= nil then
 			lastHeight = size.Y
 			control:FireServer("Height", size.Y)

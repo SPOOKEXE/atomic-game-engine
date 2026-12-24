@@ -58,21 +58,21 @@ local LOOKS: { [string]: Look } = {
 	-- Hard sun, no air: deep blacks and a cool lift from the planet.
 	OrbitDay = {
 		Profile = RASTER, Space = "Day", Turn = 20, SunFrom = STATION_SUN, Near = 0.2, Far = 14000, Hand = 0.05,
-		Exposure = -0.25, Contrast = 1.03, Saturation = 1.04,
+		Exposure = -0.38, Contrast = 1.03, Saturation = 1.04,
 		Shadows = Vector3.new(0.94, 1, 1.1), Highlights = Vector3.new(1.03, 1, 0.96),
 		Vignette = 0.25, Grain = 0.25,
 		Bloom = { Intensity = 0.14, Radius = 6, Threshold = 1.1 },
 	},
 	CockpitDay = {
 		Profile = TRACED, Space = "Day", Turn = 20, SunFrom = STATION_SUN, Near = 0.05, Far = 14000, Hand = 0.16,
-		Exposure = -0.1, Contrast = 1.06, Saturation = 1,
+		Exposure = -0.2, Contrast = 1.06, Saturation = 1,
 		Shadows = Vector3.new(0.95, 1, 1.06), Highlights = Vector3.new(1.04, 1, 0.95),
 		Vignette = 0.35, Grain = 0.3,
 		Bloom = { Intensity = 0.2, Radius = 6, Threshold = 1 },
 	},
 	CockpitTunnel = {
 		Profile = TRACED, Space = "Day", Turn = 20, SunFrom = STATION_SUN, Near = 0.05, Far = 14000, Hand = 0.2,
-		Exposure = -0.15, Contrast = 1.08, Saturation = 1,
+		Exposure = -0.25, Contrast = 1.08, Saturation = 1,
 		Shadows = Vector3.new(0.96, 1, 1.04), Highlights = Vector3.new(1.08, 1, 0.88),
 		Vignette = 0.4, Grain = 0.32,
 		Bloom = { Intensity = 0.28, Radius = 7, Threshold = 0.9 },
@@ -94,7 +94,7 @@ local LOOKS: { [string]: Look } = {
 	Machinery = {
 		Profile = TRACED, Space = "Night", Near = 0.05, Far = 400, Hand = 0.18,
 		Ambient = Color3.fromRGB(14, 17, 24),
-		Exposure = 0.2, Contrast = 1.08, Saturation = 1,
+		Exposure = -0.1, Contrast = 1.08, Saturation = 1,
 		Shadows = Vector3.new(0.9, 0.98, 1.14), Highlights = Vector3.new(1.06, 1, 0.92),
 		Vignette = 0.35, Grain = 0.34,
 		Bloom = { Intensity = 0.26, Radius = 7, Threshold = 0.95 },
