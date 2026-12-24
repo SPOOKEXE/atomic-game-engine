@@ -97,7 +97,9 @@ local function tear(batch: Batch)
 		}
 	end
 	for _, top in { true, false } do
+		batch.Detail = 0.7
 		Shape.Torn(batch, "Hull", edge(top, 0), { Curl = 0.95, Reach = 1.5, Thickness = 0.03, BackSurface = "White" })
+		batch.Detail = 0.4
 		Shape.Torn(batch, "White", edge(top, 0.03), { Curl = 0.5, Reach = 0.6, Thickness = 0.016, BackSurface = "Burnt" })
 		Shape.Torn(batch, "Burnt", edge(top, 0.12), { Curl = -0.6, Reach = 0.4, Thickness = 0.012 })
 	end
@@ -106,6 +108,59 @@ local function tear(batch: Batch)
 	local rim = Shape.ArcPatch(at(AXIS.X, AXIS.Y, TEAR_END - 0.15), RADIUS, from, to - from, 0.3)
 	Shape.Torn(batch, "Hull", rim, { Curl = 0.8, Reach = 1.7, Thickness = 0.03, BackSurface = "White" })
 	Shape.Torn(batch, "White", rim, { Curl = 0.3, Reach = 0.7, Thickness = 0.016, BackSurface = "Burnt" })
+end
+
+-- What came loose and stayed: plates that curl inwards off both edges, cables that hang
+-- through the opening, deck plates adrift. Kept clear of shot 10's crate at z = -1.8.
+local function wreck(batch: Batch)
+	local random = Random.new(77)
+	batch.Detail = 1
+	local function curl(top: boolean, z: number, wide: number, long: number, bend: number)
+		local start = if top then upper(z) + 5 else lower(z) - 5
+		local base = on(start, 0, 0.05)
+		local along = v(math.sin(rad(start)), -math.cos(rad(start)), 0) * (if top then 1 else -1)
+		local inwards = -v(math.cos(rad(start)), math.sin(rad(start)), 0)
+		local ragged: { number } = {}
+		for index = 0, 14 do
+			ragged[index] = random:NextNumber(0.6, 1.05)
+		end
+		Kit.Piece(batch)
+		Forms.Sheet(batch, if top then "White" else "Hull", if top then "Hull" else "White", 14, 10, function(x: number, y: number): Vector3
+			local reach = long * ragged[math.floor(x * 14 + 0.5)]
+			local angle = bend * y * (0.7 + 0.5 * x)
+			local radius = reach / bend
+			local place = base + along * (radius * math.sin(angle)) + inwards * (radius * (1 - math.cos(angle)))
+			return place + v(0, 0, z + (x - 0.5) * wide * (1 - 0.35 * y) + 0.05 * math.sin(y * 9 + x * 4))
+		end, 0.014, nil, 0.25)
+	end
+	for _, one in { { 0.6, 1.3, 1.1, 1.9 }, { -3.0, 1.1, 1.5, 1.5 }, { -5.2, 1.7, 1.2, 2.3 }, { -8.3, 1.4, 1.7, 1.7 }, { -11.6, 1.9, 1.5, 2.1 } } do
+		curl(true, one[1], one[2], one[3], one[4])
+	end
+	for _, one in { { -3.9, 1.5, 1.1, 1.8 }, { -6.6, 1.2, 1.5, 1.4 }, { -9.4, 1.8, 1.3, 2.2 }, { -12.7, 1.5, 1.4, 1.6 } } do
+		curl(false, one[1], one[2], one[3], one[4])
+	end
+	for index = 1, 13 do
+		local z = -3.3 - index * 0.85 + random:NextNumber(-0.3, 0.3)
+		local from = on(upper(z) + random:NextNumber(3, 34), z, 0.38)
+		local drop = random:NextNumber(0.7, 2.3)
+		local drift = v(random:NextNumber(-0.25, 0.45), 0, random:NextNumber(-0.5, 0.5))
+		Kit.Piece(batch)
+		Shape.Cable(batch, if index % 4 == 0 then "Red" elseif index % 4 == 1 then "Copper" else "Rubber", {
+			from,
+			from + v(0, -drop * 0.3, 0) + drift * 0.2,
+			from + v(0, -drop * 0.7, 0) + drift * 0.8,
+			from + v(0, -drop, 0) + drift * 1.6 + v(0.15, 0.12, 0),
+		}, random:NextNumber(0.008, 0.02))
+	end
+	for _, place in {
+		at(3.3, 0.35, -5.2) * turned(0.5, 0.4, -0.7),
+		at(4.6, -0.7, -7.6) * turned(-0.9, 1.1, 0.4),
+		at(2.4, 0.9, -11.2) * turned(1.2, 0.2, 0.9),
+	} do
+		Kit.Piece(batch)
+		Shape.Plate(batch, "Grating", Shape.FlatPatch(place, 0.62, 0.62), 0, 0, 0.62, 0.62, 0.02, 0.004)
+		Shape.Plate(batch, "Metal", Shape.FlatPatch(place * turned(0, math.pi, 0), 0.62, 0.62), 0, 0, 0.62, 0.62, 0.004, 0.001)
+	end
 end
 
 -- One frame: a web with oval holes and a flange on its inner edge, from `low` to `high`
@@ -172,6 +227,10 @@ local function frames(batch: Batch, dressed: Batch)
 	end
 end
 
+-- Bays whose orange panel is off its screws, and bays with nothing over it.
+local PEELED: { [number]: boolean } = { [4] = true, [7] = true, [8] = true, [13] = true }
+local BARE: { [number]: boolean } = { [2] = true, [5] = true, [7] = true, [9] = true, [12] = true }
+
 -- The left wall between two frames: a kicking panel, the orange band, a pale panel above and
 -- stringers with some lining left over the head. Bays differ by their number.
 local function bay(batch: Batch, index: number, zNear: number, zFar: number)
@@ -194,8 +253,21 @@ local function bay(batch: Batch, index: number, zNear: number, zFar: number)
 	end
 	local close = zNear > -9
 	panel("White", 203, 182, 0.09, close)
-	panel("Orange", 181.6, 160.5, 0.09, close)
-	panel("White", 160, 134, 0.09, close and index % 2 == 0)
+	if PEELED[index] then
+		-- The panel hangs off the wall by its lower edge, over burnt lining and loose wires.
+		panel("Burnt", 181.6, 160.5, 0.03, false)
+		Kit.Piece(batch)
+		local lean = random:NextNumber(0.35, 0.8)
+		Forms.Sheet(batch, "White", "Orange", 6, 8, function(x: number, y: number): Vector3
+			return on(181.6 - 20 * y, from + (to - from) * x, 0.1 + lean * y * y * (0.45 + 0.55 * x) + 0.03 * math.sin(x * 5 + index) * y)
+		end, 0.014, nil, 0.2)
+		Forms.Wires(batch, "Rubber", on(171, (from + to) / 2, 0.08), v(1, -0.5, 0), 0.8, 0.8, 5, 0.006, "Copper")
+	else
+		panel("Orange", 181.6, 160.5, 0.09, close)
+	end
+	if not BARE[index] then
+		panel("White", 160, 134, 0.09, close and index % 2 == 0)
+	end
 	-- Over the head the lining is gone here and there, and one sees stringers and skin.
 	for strip = 0, 4 do
 		local low = 133 - strip * 11
@@ -215,6 +287,9 @@ local function bay(batch: Batch, index: number, zNear: number, zFar: number)
 	end
 
 	local middle = (zNear + zFar) / 2
+	if PEELED[index] then
+		return
+	end
 	local ink = if index % 4 == 1 then "KR-209" elseif index % 4 == 3 then "BAY " .. tostring(20 - index) else ""
 	local text = readable(172, middle, 1.3, 1.2, 0.11)
 	if ink ~= "" then
@@ -247,11 +322,11 @@ end
 
 -- A caged lamp that lies at the foot of the wall. The glass is a part of its own surface, so
 -- all lamps are one draw.
-local function footLamp(batch: Batch, place: CFrame)
+local function footLamp(batch: Batch, place: CFrame, burns: boolean)
 	Kit.Piece(batch)
 	Shape.Box(batch, "Black", place * at(0, 0.03, 0), v(0.17, 0.06, 0.4), 0.012)
 	Shape.Box(batch, "Metal", place * at(-0.06, 0.13, 0), v(0.05, 0.18, 0.4), 0.01)
-	Shape.Box(batch, "LampAmber", place * at(0.0, 0.115, 0), v(0.08, 0.09, 0.32), 0.02)
+	Shape.Box(batch, if burns then "LampAmber" else "Black", place * at(0.0, 0.115, 0), v(0.08, 0.09, 0.32), 0.02)
 	for step = -2, 2 do
 		local z = step * 0.075
 		Shape.Pipe(batch, "Metal", { (place * at(-0.05, 0.21, z)).Position, (place * at(0.075, 0.2, z)).Position, (place * at(0.085, 0.03, z)).Position }, 0.006, { Bend = 0.03, Sides = 6 })
@@ -475,6 +550,9 @@ local function lobby(batch: Batch)
 	Shape.Box(batch, "DiamondPlate", at(AXIS.X, -0.03, FAR + 1.6), v(7.2, 0.05, 3.2), 0.01)
 end
 
+-- The bays whose foot lamp still burns, two thirds of them do not.
+local ALIVE: { [number]: boolean } = { [2] = true, [3] = true, [6] = true, [10] = true, [11] = true, [15] = true }
+
 export type Lamps = { Foot: { PointLight }, Far: { Light } }
 
 -- Builds the hull and answers its lamps, nearest first.
@@ -486,13 +564,9 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	local shell = Kit.Batch(1, 31)
 	skin(shell)
 	tear(shell)
-	Forms.Put(shell, model, origin, { Name = "Shell" })
-	task.wait()
 
 	local ribs, rags = Kit.Batch(0.6, 32), Kit.Batch(1, 33)
 	frames(ribs, rags)
-	Forms.Put(ribs, model, origin, { Name = "Frames" })
-	task.wait()
 
 	local lining = Kit.Batch(1, 34)
 	local lamps: Lamps = { Foot = {}, Far = {} }
@@ -503,14 +577,12 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 		lining.Detail = if z > -8 then 1 elseif z > -16 then 0.5 else 0.25
 		bay(lining, index, z, z - BAY)
 		local place = v(WALK_LEFT + 0.1, 0.0, z - BAY / 2)
-		-- Two are dead, or the row looks strung up.
-		if index ~= 1 and index ~= 6 then
-			footLamp(lining, at(place))
+		footLamp(lining, at(place), ALIVE[index] == true)
+		if ALIVE[index] then
 			table.insert(places, place + v(0.24, 0.24, 0))
 		end
 		z -= BAY
 	end
-	Forms.Put(lining, model, origin, { Name = "Lining" })
 	task.wait()
 
 	local deck = Kit.Batch(1, 35)
@@ -518,11 +590,17 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	ledge(deck, rags)
 	rails(deck)
 	overhead(deck, rags)
-	Forms.Put(deck, model, origin, { Name = "Deck" })
-	task.wait()
-	lobby(deck)
-	Forms.Put(deck, model, origin, { Name = "Lobby" })
-	Forms.Put(rags, model, origin, { Name = "Rags" })
+	wreck(rags)
+	local hall = Kit.Batch(0.5, 36)
+	lobby(hall)
+	local jobs: { () -> () } = {}
+	local batches: { [string]: Batch } = { Shell = shell, Frames = ribs, Lining = lining, Deck = deck, Lobby = hall, Rags = rags }
+	for name, batch in batches do
+		table.insert(jobs, function()
+			Forms.Put(batch, model, origin, { Name = name })
+		end)
+	end
+	Forms.Together(jobs)
 
 	-- Lights sit on small unseen parts of their own.
 	local function lamp(place: Vector3, colour: Color3, bright: number, range: number, shadows: boolean): PointLight
@@ -544,30 +622,31 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 		return light
 	end
 	for order, place in places do
-		table.insert(lamps.Foot, lamp(place, Color3.fromRGB(255, 150, 52), 2.6, 3.4, order <= 4))
+		table.insert(lamps.Foot, lamp(place, Color3.fromRGB(255, 172, 98), 3.2, 3.8, order <= 3))
 	end
 	table.insert(lamps.Far, lamp(v(2.6, 3.6, FAR + 1.6), Color3.fromRGB(196, 220, 255), 5, 8, false))
 	table.insert(lamps.Far, lamp(v(0, 2.1, FAR + 0.9), Color3.fromRGB(255, 176, 90), 3, 4, false))
+	local function spot(from: Vector3, to: Vector3, colour: Color3, angle: number, bright: number, range: number)
+		local mount = Instance.new("Part")
+		mount.Name = "LightHolder"
+		mount.Size = Vector3.one * 0.02
+		mount.Transparency = 1
+		mount.Anchored = true
+		mount.CanCollide = false
+		mount.CastShadow = false
+		mount.CFrame = origin * CFrame.lookAt(from, to)
+		mount.Parent = model
+		local light = Instance.new("SpotLight")
+		light.Face = Enum.NormalId.Front
+		light.Color, light.Angle, light.Brightness, light.Range = colour, angle, bright, range
+		light.Shadows = true
+		light.Parent = mount
+		table.insert(lamps.Far, light)
+	end
 	-- A work light on the ribs behind the camera, for the crate and whoever moves it.
-	local from, to = v(-0.45, 3.55, 1.95), v(2.6, 1.1, -2)
-	local flood = Instance.new("SpotLight")
-	flood.Face = Enum.NormalId.Front
-	flood.Angle = 48
-	flood.Color = Color3.fromRGB(255, 198, 138)
-	flood.Brightness = 8
-	flood.Range = 9
-	flood.Shadows = true
-	local mount = Instance.new("Part")
-	mount.Name = "LightHolder"
-	mount.Size = Vector3.one * 0.02
-	mount.Transparency = 1
-	mount.Anchored = true
-	mount.CanCollide = false
-	mount.CastShadow = false
-	mount.CFrame = origin * CFrame.lookAt(from, to)
-	mount.Parent = model
-	flood.Parent = mount
-	table.insert(lamps.Far, flood)
+	spot(v(-0.45, 3.55, 1.95), v(2.6, 1.1, -2), Color3.fromRGB(255, 214, 172), 48, 3, 9)
+	-- What the planet throws up through the tear: the blue edge on suit, crate and ribs.
+	spot(v(8.5, -0.6, -5.5), v(0.8, 1.6, -4.5), Color3.fromRGB(104, 158, 255), 74, 9, 13)
 	return lamps
 end
 

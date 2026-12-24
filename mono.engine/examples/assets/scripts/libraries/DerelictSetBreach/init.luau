@@ -6,6 +6,7 @@
 -- here, so nobody can tell, and it lifts the edge of the planet, which is 20 degrees below
 -- level, into the picture of a camera that looks straight along the floor.
 local Crate = require(script.Crate)
+local Drone = require(script.Drone)
 local Forms = require(script.Forms)
 local Hull = require(script.Hull)
 local Kit = require(script.Parent.DerelictKit)
@@ -28,7 +29,7 @@ local WALK_FROM, PACE = v(0.63, 0.97, -2.6), 0.72
 local WALK_SECONDS = 5
 -- Shots 12 and 13: at the bench.
 local FIT = at(0, 0.97, 0)
-local READ = at(-0.75, 0.97, 0.12) * turned(0, rad(-66), 0)
+local READ = at(-0.75, 0.97, 0.12) * turned(0, rad(-93), 0)
 
 -- Seconds of shot 12 at which the chip is let go, and after which the robot wakes.
 local WAKES = 3.3
@@ -47,7 +48,7 @@ local lamps: Hull.Lamps? = nil
 local shop: Shop.Shop? = nil
 -- One crate with its cable for each of shots 10 and 11. The engine blends a part between two
 -- ticks, so one that jumped at the cut would streak across the first frame.
-type Load = { Shot: number, Parts: { [BasePart]: CFrame }, Cable: BasePart, Hoist: Vector3 }
+type Load = { Shot: number, Parts: { [BasePart]: CFrame }, Cable: BasePart, Drone: Drone.Drone, Hoist: CFrame }
 local loads: { Load } = {}
 local drifting: { { Part: BasePart, From: CFrame, Way: Vector3, Spin: Vector3 } } = {}
 -- What the suit's library says, or a push of the same size without it.
@@ -74,28 +75,33 @@ local function debris(parent: Instance)
 	local model = Instance.new("Model")
 	model.Name = "Debris"
 	model.Parent = parent
-	for index = 1, 34 do
+	local jobs: { () -> () } = {}
+	for index = 1, 28 do
 		local batch = Kit.Batch(0.6, 900 + index)
 		local near = index <= 12
 		local size = random:NextNumber(0.03, if near then 0.12 else 0.42)
 		if index % 5 == 0 then
 			Forms.Crumple(batch, "Foil", CFrame.identity, size, size * 1.3, size * 0.12)
 		else
-			Forms.Shard(batch, "White", "Burnt", CFrame.identity, size, size * random:NextNumber(0.3, 0.8), 0.006)
+			Forms.Shard(batch, if index % 3 == 0 then "Burnt" else "White", if index % 3 == 0 then "Burnt" else "White", CFrame.identity, size, size * random:NextNumber(0.3, 0.8), 0.006)
 		end
 		local place: Vector3 = if near
 			then v(random:NextNumber(2.7, 5), random:NextNumber(0, 3.2), random:NextNumber(-6, 0))
 			else v(random:NextNumber(4, 11), random:NextNumber(-3, 5), random:NextNumber(-22, -5))
 		local from = HULL * at(place) * turned(random:NextNumber(0, 6), random:NextNumber(0, 6), 0)
-		for _, part in Forms.Put(batch, model, origin * from, { Shadow = false, Name = "Debris" }) do
-			table.insert(drifting, {
-				Part = part,
-				From = from * (origin * from):ToObjectSpace(part.CFrame),
-				Way = Forms.Anywhere(random) * random:NextNumber(0.01, 0.05),
-				Spin = Forms.Anywhere(random) * random:NextNumber(0.05, 0.4),
-			})
-		end
+		local way, spin = Forms.Anywhere(random) * random:NextNumber(0.01, 0.05), Forms.Anywhere(random) * random:NextNumber(0.05, 0.4)
+		table.insert(jobs, function()
+			for _, part in Forms.Put(batch, model, origin * from, { Shadow = false, Name = "Debris" }) do
+				table.insert(drifting, {
+					Part = part,
+					From = from * (origin * from):ToObjectSpace(part.CFrame),
+					Way = way,
+					Spin = spin,
+				})
+			end
+		end)
 	end
+	Forms.Together(jobs)
 end
 
 -- Tells the astronaut's clips where the things they touch stand, when that library is there.
@@ -120,24 +126,42 @@ end
 
 local function build(parent: Instance, frame: CFrame)
 	origin = frame
-	lamps = Hull.Build(parent, frame * HULL)
-	for shot, hoist in { [10] = v(3.1, 5.2, -3.4), [11] = v(3.6, 5.4, -10.2) } do
-		local place = frame * HULL * crateAt(shot, 0)
-		local rests: { [BasePart]: CFrame } = {}
-		for _, part in Crate.Build(parent, place) do
-			rests[part] = place:ToObjectSpace(part.CFrame)
-		end
-		-- The cable is a metre long, and the step stretches it from the crate to its hoist.
-		local thread = Kit.Batch(1, 5)
-		Kit.Shape.Pipe(thread, "Metal", { v(0, -0.5, 0), v(0, 0.5, 0) }, 0.005, { Sides = 8 })
-		local cable = Forms.Put(thread, parent, place, { Name = "Cable" }).Metal
-		table.insert(loads, { Shot = shot, Parts = rests, Cable = cable, Hoist = hoist })
+	local jobs: { () -> () } = {
+		function()
+			lamps = Hull.Build(parent, frame * HULL)
+		end,
+		function()
+			debris(parent)
+		end,
+		function()
+			shop = Shop.Build(parent, frame * SHOP)
+		end,
+	}
+	for shot, hoist in {
+		[10] = at(2.9, 2.42, -1.35) * turned(0.06, 0.25, -0.05),
+		[11] = at(3.35, 2.95, -8.9) * turned(-0.05, -0.15, 0.07),
+	} do
+		table.insert(jobs, function()
+			local place = frame * HULL * crateAt(shot, 0)
+			local rests: { [BasePart]: CFrame } = {}
+			for _, part in Crate.Build(parent, place) do
+				rests[part] = place:ToObjectSpace(part.CFrame)
+			end
+			-- The cable is a metre long, and the step stretches it from the crate to its hoist.
+			local thread = Kit.Batch(1, 5)
+			Kit.Shape.Pipe(thread, "Metal", { v(0, -0.5, 0), v(0, 0.5, 0) }, 0.005, { Sides = 8 })
+			local cable: BasePart = Forms.Put(thread, parent, place, { Name = "Cable" }).Metal
+			local world = frame * HULL
+			local drone = Drone.Build(parent, world * hoist, {
+				-- The load and whoever is at it, and the torn plates over and beyond them.
+				world:PointToWorldSpace(if shot == 10 then v(2.3, 1.2, -1.95) else v(3.3, 1.3, -9.5)),
+				world:PointToWorldSpace(if shot == 10 then v(4.4, 3.9, -7) else v(4.7, 3.9, -14)),
+			})
+			table.insert(loads, { Shot = shot, Parts = rests, Cable = cable, Drone = drone, Hoist = hoist })
+		end)
 	end
-	debris(parent)
-	task.wait()
-	local built = Shop.Build(parent, frame * SHOP)
-	shop = built
-	touch(built.Robot)
+	Forms.Together(jobs)
+	touch(assert(shop).Robot)
 	local total = 0
 	local lines: { string } = {}
 	for name, count in Forms.Tally do
@@ -173,9 +197,9 @@ local function step(shot: number, seconds: number)
 	local outside = shot <= 11
 	for index, lamp in hull.Foot do
 		lamp.Enabled = outside
-		-- The third is loose and dips now and then.
-		local dip = if index == 3 then math.max(0, math.sin(seconds * 2.3) * math.sin(seconds * 7.1) - 0.55) * 1.4 else 0
-		lamp.Brightness = 2.6 * (1 - dip)
+		-- The second is loose and dips now and then.
+		local dip = if index == 2 then math.max(0, math.sin(seconds * 2.3) * math.sin(seconds * 7.1) - 0.55) * 1.4 else 0
+		lamp.Brightness = 3.2 * (1 - dip)
 	end
 	for _, lamp in hull.Far do
 		lamp.Enabled = outside
@@ -193,7 +217,17 @@ local function step(shot: number, seconds: number)
 				part.CFrame = place * rest
 			end
 			local low = place:PointToWorldSpace(Crate.RING + v(0, 0.1, 0))
-			local high = (origin * HULL):PointToWorldSpace(load.Hoist)
+			-- The hauler hovers: it gives a little to its load.
+			local time = if shown then seconds else 0
+			local hoist = origin * HULL * load.Hoist * at(0.015 * math.sin(time * 0.8), 0.02 * math.sin(time * 1.1), 0) * turned(0, 0.03 * math.sin(time * 0.6), 0.02 * math.sin(time * 0.9))
+			for part, rest in load.Drone.Parts do
+				part.Visible = shown
+				part.CFrame = hoist * rest
+			end
+			for _, light in load.Drone.Lights do
+				light.Enabled = shown
+			end
+			local high = hoist.Position
 			load.Cable.CFrame = CFrame.lookAt((low + high) / 2, high, Vector3.xAxis) * turned(rad(-90), 0, 0)
 			load.Cable.Size = v(0.01, (high - low).Magnitude, 0.01)
 		end
@@ -206,6 +240,11 @@ local function step(shot: number, seconds: number)
 		end
 		room.Robot.Glow.Enabled = false
 		return
+	end
+	for _, load in loads do
+		for _, light in load.Drone.Lights do
+			light.Enabled = false
+		end
 	end
 	for _, eye in room.Robot.Eyes do
 		eye.Beam.Enabled = true
@@ -248,8 +287,8 @@ local BREACH: Types.SetModule = {
 		{
 			Id = 10, Seconds = 5, Look = "BreachNight",
 			Keys = {
-				key(HULL, 0, v(1.75, 2.0, 2.1), v(2.05, 1.05, -2.3), 48, 1.5, 4.2),
-				key(HULL, 1, v(2.05, 1.9, 1.6), v(2.35, 1.05, -2.4), 48, 0, 4),
+				key(HULL, 0, v(1.7, 1.95, 2.1), v(2.05, 1.42, -2.3), 48, 1.5, 4.2),
+				key(HULL, 1, v(2.0, 1.85, 1.6), v(2.35, 1.42, -2.4), 48, 0, 4),
 			},
 			Cues = { { At = 0, Clip = "GuideCrate", From = HULL * GUIDE } },
 		},
@@ -266,16 +305,16 @@ local BREACH: Types.SetModule = {
 		{
 			Id = 12, Seconds = 6.6, Look = "Workbench",
 			Keys = {
-				key(SHOP, 0, v(-0.72, 1.4, -0.5), v(0.05, 1.25, -0.5), 46, 0, 0.62),
-				key(SHOP, 1, v(-0.66, 1.33, -0.47), v(0.04, 1.19, -0.49), 46, 0, 0.55),
+				key(SHOP, 0, v(-1.0, 1.5, -0.72), v(0.05, 1.32, -0.43), 46, 0, 0.95),
+				key(SHOP, 1, v(-0.78, 1.42, -0.62), v(0.03, 1.24, -0.46), 46, 0, 0.75),
 			},
 			Cues = { { At = 0, Clip = "FitChip", From = SHOP * FIT } },
 		},
 		{
 			Id = 13, Seconds = 5, Look = "Workbench",
 			Keys = {
-				key(SHOP, 0, READ:PointToWorldSpace(v(0.29, 0.76, -0.17)), READ:PointToWorldSpace(v(0.0, 0.48, -0.41)), 46, 0, 0.4),
-				key(SHOP, 1, READ:PointToWorldSpace(v(0.25, 0.72, -0.21)), READ:PointToWorldSpace(v(0.0, 0.47, -0.42)), 46, 0, 0.35),
+				key(SHOP, 0, READ:PointToWorldSpace(v(0.28, 0.77, -0.11)), READ:PointToWorldSpace(v(-0.08, 0.44, -0.32)), 31, 9, 0.43),
+				key(SHOP, 1, READ:PointToWorldSpace(v(0.25, 0.74, -0.14)), READ:PointToWorldSpace(v(-0.07, 0.43, -0.31)), 31, 9, 0.39),
 			},
 			Cues = { { At = 0, Clip = "ReadWrist", From = SHOP * READ } },
 		},

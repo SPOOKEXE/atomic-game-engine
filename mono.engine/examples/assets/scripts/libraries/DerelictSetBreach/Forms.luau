@@ -68,6 +68,27 @@ function Forms.Put(batch: Batch, parent: Instance, origin: CFrame, options: PutO
 	return parts
 end
 
+-- Runs builders side by side and returns when all are done. A mesh takes two ticks to be
+-- taken over however small it is, so one after the other they would add up to seconds.
+function Forms.Together(jobs: { () -> () })
+	local open, fault = #jobs, nil :: string?
+	for _, job in jobs do
+		task.spawn(function()
+			local fine, why = pcall(job)
+			if not fine then
+				fault = fault or tostring(why)
+			end
+			open -= 1
+		end)
+	end
+	while open > 0 do
+		task.wait()
+	end
+	if fault ~= nil then
+		error(fault, 0)
+	end
+end
+
 -- Corners of a rectangle with its corners cut off, turning left.
 function Forms.Octagon(width: number, height: number, cut: number, low: number?): { Vector2 }
 	local x, y, c, d = width / 2, height / 2, cut, low or cut

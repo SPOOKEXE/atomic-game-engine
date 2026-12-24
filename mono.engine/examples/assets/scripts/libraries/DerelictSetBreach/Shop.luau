@@ -317,23 +317,30 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 	local model = Instance.new("Model")
 	model.Name = "Workshop"
 	model.Parent = parent
-	local shell = Kit.Batch(1, 71)
-	room(shell)
-	bench(shell)
-	Forms.Put(shell, model, origin, { Grain = 1.6, Name = "Shop" })
-	local pane = Kit.Batch(1, 70)
-	Forms.Turned(pane, "Glass", ENDWALL * at(PORT + v(0, 0, -0.12)) * turned(QUARTER, 0, 0), { PORT_RADIUS, 0, 0, 0 }, 0.001, 48)
-	Forms.Put(pane, model, origin, { Shadow = false, Name = "Pane" })
-	task.wait()
-	mat(model, origin)
-	screen(model, origin)
-	rack(model, origin)
-	task.wait()
+	local jobs: { () -> () } = {}
+	table.insert(jobs, function()
+		local shell = Kit.Batch(1, 71)
+		room(shell)
+		bench(shell)
+		Forms.Put(shell, model, origin, { Grain = 1.6, Name = "Shop" })
+	end)
+	table.insert(jobs, function()
+		local pane = Kit.Batch(1, 70)
+		Forms.Turned(pane, "Glass", ENDWALL * at(PORT + v(0, 0, -0.12)) * turned(QUARTER, 0, 0), { PORT_RADIUS, 0, 0, 0 }, 0.001, 48)
+		Forms.Put(pane, model, origin, { Shadow = false, Name = "Pane" })
+	end)
+	for _, make in { mat, screen, rack } do
+		table.insert(jobs, function()
+			make(model, origin)
+		end)
+	end
 
 	local function set(name: string, seed: number, place: CFrame, build: (batch: Batch) -> (), tints: { [string]: Color3 }?)
-		local batch = Kit.Batch(0.7, seed)
-		build(batch)
-		Forms.Put(batch, model, origin * place, { Scale = 0.1, Grain = 2, Name = name, Tints = tints })
+		table.insert(jobs, function()
+			local batch = Kit.Batch(0.7, seed)
+			build(batch)
+			Forms.Put(batch, model, origin * place, { Scale = 0.1, Grain = 2, Name = name, Tints = tints })
+		end)
 	end
 	local top = BENCH + 0.0045
 	set("Meter", 81, at(-0.36, BENCH, -0.78) * turned(0, -0.7, 0), function(batch)
@@ -372,14 +379,18 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 			Shape.Cylinder(batch, "Metal", at(-0.3 + index * 0.23, 0.03, 0.9 + 0.2 * math.sin(index * 2.3)), 0.06, 0.05, { Sides = 6 })
 		end
 	end)
-	task.wait()
 
 	-- The lamp: housing, glass, and the one light that everything here lives by.
 	local housing, glass = Kit.Batch(1, 87), Kit.Batch(1, 88)
 	local middle = Tools.CagedLamp(housing, CFrame.identity)
 	Tools.LampGlass(glass, middle)
-	Forms.Put(housing, model, origin * LAMP, { Scale = 0.1, Grain = 2, Name = "Lamp" })
-	local bulb = Forms.Put(glass, model, origin * LAMP, { Scale = 0.1, Shadow = false, Name = "Lamp", Tints = { LampWhite = Color3.fromRGB(255, 206, 140) }, Glows = { LampWhite = 7 } }).LampWhite
+	local bulb: BasePart? = nil
+	table.insert(jobs, function()
+		Forms.Put(housing, model, origin * LAMP, { Scale = 0.1, Grain = 2, Name = "Lamp" })
+	end)
+	table.insert(jobs, function()
+		bulb = Forms.Put(glass, model, origin * LAMP, { Scale = 0.1, Shadow = false, Name = "Lamp", Tints = { LampWhite = Color3.fromRGB(255, 206, 140) }, Glows = { LampWhite = 7 } }).LampWhite
+	end)
 
 	local function light(class: "PointLight" | "SpotLight", place: Vector3, colour: Color3, bright: number, range: number, shadows: boolean): Light
 		local holder = Instance.new("Part")
@@ -399,18 +410,24 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 	local source = (LAMP * at(middle * 0.1)).Position
 	local lights = {
 		-- In front of the cage, whose bars would else throw a shadow map's worth of stripes.
-		light("PointLight", source + v(0, -0.02, 0.07), Color3.fromRGB(255, 186, 110), 2.4, 3.2, true),
+		light("PointLight", source + v(0, -0.02, 0.07), Color3.fromRGB(255, 208, 156), 2.6, 2.6, true),
 		-- What the planet sends in by the porthole.
 		light("PointLight", (ENDWALL * at(PORT + v(0, 0, 0.14))).Position, Color3.fromRGB(120, 170, 230), 0.4, 1.6, false),
 		-- A weak lamp behind, so the back of the suit is not black.
-		light("PointLight", v(-1.1, 1.9, -0.3), Color3.fromRGB(190, 205, 200), 0.3, 2.6, false),
+		light("PointLight", v(-1.1, 1.9, -0.3), Color3.fromRGB(190, 205, 215), 0.18, 2.6, false),
 		-- The work light over the bench, above every picture: the key on hands and robot.
-		light("PointLight", v(0.1, 1.98, -0.82), Color3.fromRGB(255, 196, 126), 1.9, 2.4, true),
+		light("PointLight", v(0.1, 1.98, -0.82), Color3.fromRGB(255, 220, 182), 2.2, 2.0, true),
 	}
-	outside(model, origin * at(230, 13, 14) * turned(0, rad(112), 0) * turned(rad(-7), 0, 0))
+	table.insert(jobs, function()
+		outside(model, origin * at(230, 13, 14) * turned(0, rad(112), 0) * turned(rad(-7), 0, 0))
+	end)
 
-	local robot = Robot.Build(model, origin * Shop.RobotAt)
-	return { Robot = robot, Lamp = lights[1] :: PointLight, Glass = bulb, Lights = lights }
+	local robot: Robot.Robot? = nil
+	table.insert(jobs, function()
+		robot = Robot.Build(model, origin * Shop.RobotAt)
+	end)
+	Forms.Together(jobs)
+	return { Robot = assert(robot), Lamp = lights[1] :: PointLight, Glass = assert(bulb), Lights = lights }
 end
 
 return Shop
