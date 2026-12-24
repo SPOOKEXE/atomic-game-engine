@@ -15,6 +15,7 @@
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "TerrainChunks.hpp"
+#include "TerrainRivers.hpp"
 #include "nodes/DecalPack.hpp"
 
 #include <engine/render/terrain/TerrainView.hpp>
@@ -59,6 +60,10 @@ namespace engine::render {
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Places{};
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Wraps{};
 		glm::vec4 Kind{0.0f};
+		glm::vec4 Rivers{0.0f};
+		glm::uvec4 RiverRows{0u};
+		glm::vec4 RiverColour{0.0f};
+		glm::vec4 RiverClear{1.0f};
 	};
 	struct TerrainDrawUniforms {
 		glm::mat4 ViewProjection{1.0f};
@@ -280,6 +285,13 @@ namespace engine::render {
 		// Brings the arrays up to what the layers' materials are now, and picks what the
 		// passes read. Between passes.
 		void CoverGround(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, const View &view);
+		// Says in `Colours` how the rivers far off look, and picks their table. Between passes.
+		void CoverRivers(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			const TerrainView &ground,
+			const std::array<double, 3> &eye
+		);
 		void DropCover(RendererAccess::Impl &state, Cover &cover);
 		// A clip matrix of places relative to the world's origin, for ones relative to
 		// the eye.
@@ -318,6 +330,8 @@ namespace engine::render {
 		SDL_GPUTexture *Blank = nullptr;
 		// What the passes of the view prepared last read.
 		std::array<SDL_GPUTexture *, 2> Maps{};
+		SDL_GPUBuffer *RiverRows = nullptr;
+		TerrainRivers Rivers;
 
 		std::unordered_map<uint64_t, std::unique_ptr<Held>> Grounds;
 		std::unordered_map<uint64_t, Cover> Covers;

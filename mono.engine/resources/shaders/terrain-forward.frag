@@ -14,6 +14,7 @@ layout(location = 0) out vec4 outColour;
 #include "terrain-weights.glsl"
 #define TERRAIN_COLOURS 1
 #define TERRAIN_MAPS 1
+#define TERRAIN_RIVERS 4
 #include "terrain-cover.glsl"
 #include "fog.glsl"
 #include "directional-shadow.glsl"

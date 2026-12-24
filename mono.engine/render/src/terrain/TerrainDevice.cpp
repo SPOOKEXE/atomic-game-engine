@@ -235,10 +235,10 @@ namespace engine::render {
 		if (Tried) return Ready;
 		Tried = true;
 		Vertex = state.LoadShader("terrain.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		Fragment = state.LoadShader("terrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 2);
+		Fragment = state.LoadShader("terrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 2, 1);
 		ShadowVertex = state.LoadShader("terrain-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
 		ShadowFragment = state.LoadShader("terrain-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
-		PictureFragment = state.LoadShader("terrain-forward.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3, 1);
+		PictureFragment = state.LoadShader("terrain-forward.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3, 2);
 		MaskFragment = state.LoadShader("terrain-mask.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
 		Whole = state.LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
 		LayerFragment =
@@ -672,6 +672,26 @@ namespace engine::render {
 		Colours.Kind.x = 1.0f;
 	}
 
+	void TerrainDevice::CoverRivers(
+		RendererAccess::Impl &state,
+		SDL_GPUCommandBuffer *command,
+		const TerrainView &ground,
+		const std::array<double, 3> &eye
+	) {
+		const bool shown = ground.Rivers.has_value() && ground.Horizon > FAR_RIVERS_START;
+		const TerrainRivers::Bound bound =
+			Rivers.Get(state.Device, command, shown ? ground.Ground.Rivers : nullptr, Serial);
+		RiverRows = bound.Rows;
+		if (bound.FirstRow == 0) return;
+		const scene::WaterAppearance &look = *ground.Rivers;
+		Colours.Rivers = {float(eye[0]), float(eye[2]), FAR_RIVERS_START, FAR_RIVERS_WHOLE};
+		Colours.RiverRows = {bound.FirstEntry, bound.FirstRow, 0u, 0u};
+		Colours.RiverColour = {look.Colour.R, look.Colour.G, look.Colour.B, look.Turbidity};
+		Colours.RiverClear = {
+			1.0f - look.Absorption.R, 1.0f - look.Absorption.G, 1.0f - look.Absorption.B, 0.0f
+		};
+	}
+
 	// --- One frame ------------------------------------------------------------
 
 	glm::mat4 TerrainDevice::FromEye(const glm::mat4 &viewProjection) const {
@@ -731,6 +751,7 @@ namespace engine::render {
 				LetGo(state, std::move(entry.second));
 				return true;
 			});
+			Rivers.Sweep(state.Device, Serial, TERRAIN_KEPT_FRAMES);
 		}
 		if (view.Terrain == nullptr || !Load(state)) return;
 		const TerrainView &ground = *view.Terrain;
@@ -744,6 +765,8 @@ namespace engine::render {
 		Rules = TerrainRulesFor(ground.Layers, eye);
 		Colours = TerrainColoursFor(ground.Layers, eye);
 		CoverGround(state, command, view);
+		CoverRivers(state, command, ground, eye);
+		if (RiverRows == nullptr) return;
 		const std::span<const TerrainChunks::Chunk *const> chunks = held.Chunks.Shown();
 		Last.ChunksWaiting = uint32_t(held.Chunks.Waiting().size());
 		Last.Settled = held.Chunks.Settled();
@@ -855,6 +878,7 @@ namespace engine::render {
 			state.Graphics.Bind(pass, Surface, formats);
 			const SDL_GPUTextureSamplerBinding maps[]{{Maps[0], Tiled}, {Maps[1], Tiled}};
 			SDL_BindGPUFragmentSamplers(pass, 0, maps, uint32_t(std::size(maps)));
+			SDL_BindGPUFragmentStorageBuffers(pass, 0, &RiverRows, 1);
 			SDL_PushGPUFragmentUniformData(command, 0, &Rules, sizeof(Rules));
 			SDL_PushGPUFragmentUniformData(command, 1, &Colours, sizeof(Colours));
 		} else
@@ -888,8 +912,8 @@ namespace engine::render {
 		light.Eye = glm::vec4(glm::vec3(lighting.Eye) - Eye, 0.0f);
 		light.Fog = {lighting.Fog.x, lighting.Fog.y, lighting.Flags.y, 0.0f};
 		light.Origin = glm::vec4(glm::vec3(Eye), 0.0f);
-		SDL_GPUBuffer *const crowns = state.CrownRowsBound();
-		SDL_BindGPUFragmentStorageBuffers(pass, 0, &crowns, 1);
+		SDL_GPUBuffer *const rows[]{state.CrownRowsBound(), RiverRows};
+		SDL_BindGPUFragmentStorageBuffers(pass, 0, rows, uint32_t(std::size(rows)));
 		SDL_PushGPUFragmentUniformData(command, 2, &light, sizeof(light));
 		return DrawCalls(command, pass, Inner, picture, Inner.Views[picture]);
 	}
@@ -982,6 +1006,7 @@ namespace engine::render {
 			DropCover(state, cover);
 		Covers.clear();
 		if (Blank != nullptr) gpu::ReleaseTexture(state.Device, std::exchange(Blank, nullptr));
+		Rivers.Release(state.Device);
 		for (SDL_GPUGraphicsPipeline **const pipeline : {&LayerPipeline, &ReliefPipeline})
 			if (*pipeline != nullptr)
 				SDL_ReleaseGPUGraphicsPipeline(state.Device, std::exchange(*pipeline, nullptr));
