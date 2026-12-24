@@ -124,6 +124,7 @@
             "engine_info",
             "host_link",
             "host_players",
+            "frame_statistics",
             "admission_list",
             "admission_allow",
             "admission_revoke",
@@ -755,6 +756,33 @@
             "type": "object"
           },
           "name": "host_players"
+        },
+        {
+          "input_schema": {
+            "properties": {
+              "limit": {
+                "description": "Spans to answer with, 200 when left out",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "save": {
+                "description": "Write the report as well",
+                "type": "boolean"
+              },
+              "statistic": {
+                "description": "raw when left out",
+                "enum": [
+                  "raw",
+                  "q50",
+                  "q90",
+                  "max"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "frame_statistics"
         },
         {
           "input_schema": {
@@ -3568,6 +3596,34 @@
         },
         "name": "fork_world"
       },
+      "frame_statistics": {
+        "description": "This server's last ten ticks as one flame graph. `raw` is the newest tick; `q50`, `q90` and `max` pick each span's own figure across the ten, so the spans of a `max` reading need not add up to its tick. `save` also writes all four, with systems, counters and the heap, to a Markdown file on the server's machine and answers with its path. Collection is switched on by the first call, so the first reply holds no ticks.",
+        "inputSchema": {
+          "properties": {
+            "limit": {
+              "description": "Spans to answer with, 200 when left out",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "save": {
+              "description": "Write the report as well",
+              "type": "boolean"
+            },
+            "statistic": {
+              "description": "raw when left out",
+              "enum": [
+                "raw",
+                "q50",
+                "q90",
+                "max"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "frame_statistics"
+      },
       "get_authored_affordances": {
         "description": "Return bounded explicit authored affordances in stable identity order. Geometry and colliders do not infer semantics.",
         "inputSchema": {
@@ -5675,6 +5731,7 @@
             "engine_info",
             "host_link",
             "host_players",
+            "frame_statistics",
             "admission_list",
             "admission_allow",
             "admission_revoke",
@@ -6226,6 +6283,33 @@
             "type": "object"
           },
           "name": "host_players"
+        },
+        {
+          "input_schema": {
+            "properties": {
+              "limit": {
+                "description": "Spans to answer with, 200 when left out",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "save": {
+                "description": "Write the report as well",
+                "type": "boolean"
+              },
+              "statistic": {
+                "description": "raw when left out",
+                "enum": [
+                  "raw",
+                  "q50",
+                  "q90",
+                  "max"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "frame_statistics"
         },
         {
           "input_schema": {
@@ -7086,6 +7170,34 @@
           "type": "object"
         },
         "name": "entity_query"
+      },
+      "frame_statistics": {
+        "description": "This server's last ten ticks as one flame graph. `raw` is the newest tick; `q50`, `q90` and `max` pick each span's own figure across the ten, so the spans of a `max` reading need not add up to its tick. `save` also writes all four, with systems, counters and the heap, to a Markdown file on the server's machine and answers with its path. Collection is switched on by the first call, so the first reply holds no ticks.",
+        "inputSchema": {
+          "properties": {
+            "limit": {
+              "description": "Spans to answer with, 200 when left out",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "save": {
+              "description": "Write the report as well",
+              "type": "boolean"
+            },
+            "statistic": {
+              "description": "raw when left out",
+              "enum": [
+                "raw",
+                "q50",
+                "q90",
+                "max"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "frame_statistics"
       },
       "host_link": {
         "description": "What the game socket has done since this server started. `admitted` and `dropped` are players; `turned` is somebody refused because the server was full and `rejected` is the game's own admission policy declining one, which are different problems with different fixes. `challenged` rising while `admitted` stays flat is somebody knocking rather than a server in trouble, because a challenge costs no state.",

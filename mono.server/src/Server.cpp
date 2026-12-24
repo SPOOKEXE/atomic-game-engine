@@ -1,5 +1,6 @@
 #include "CellInterest.hpp"
 #include "CellOpening.hpp"
+#include "FrameProfiler.hpp"
 #include "ObservationSink.hpp"
 #include "PortalApproach.hpp"
 #include "ProjectWorlds.hpp"
@@ -405,7 +406,7 @@ namespace server {
 		}
 	}
 
-	Server::Server() = default;
+	Server::Server() : Profiler(std::make_unique<FrameProfiler>()) {}
 
 	// Out of line so CDN types remain incomplete in the public header.
 	Server::~Server() {
@@ -4926,6 +4927,10 @@ namespace server {
 			engine::core::FrameGraph::SetFoldingEnabled(true);
 		}
 
+		// A child host shares its driver's terminal, and two readers would each
+		// get half of the keys.
+		if (Settings.WatchFrames) Profiler->Start(!IsHost());
+
 		// From the first tick rather than from when somebody asks, because a
 		// slope is only as good as the window under it and a host's first
 		// minute is when it decides what it is going to hold.
@@ -5266,6 +5271,7 @@ namespace server {
 
 			engine::core::FrameGraph::EndFrame();
 			ENGINE_PROFILE_FRAME();
+			Profiler->AfterTick(Worlds());
 
 			// **Counted, because a partial flamegraph must not look complete.**
 			// The collector's per-frame budgets are `MAXIMUM_SPANS` and
@@ -5322,7 +5328,7 @@ namespace server {
 			// After the tick, so a reading covers whole ticks. Sampling inside
 			// one would catch every scratch buffer the simulation holds for the
 			// length of a tick and report the sawtooth as the shape of the heap.
-			engine::core::HeapProfile::SampleIfDue();
+			if (engine::core::HeapProfile::SampleIfDue()) Profiler->AfterHeapSample();
 
 			// **Against wall time rather than against a tick count**, because
 			// the interval somebody typed is in seconds and an unpaced run does
