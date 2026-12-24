@@ -1,0 +1,492 @@
+--!strict
+--!native
+-- Ice for the cryo bay: crystals that stand on edges, the rime they grow out of, and glass
+-- that has frozen over from its rim.
+--
+-- Local lamps give the engine's own surfaces no highlight and nothing shines through them, and
+-- frost is nothing but those two. So ice brings its own `Light`: it scatters to all sides, lets a
+-- share through from behind, and holds small mirrors that flash one after the other as a lamp
+-- goes by. The price is that a lamp's shadow does not fall on it.
+--
+-- Places in the shaders are metres on the thing itself (`Attribute1`), so the pattern stays when
+-- the thing moves and keeps its fine steps far from the middle of the world.
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Frost = {}
+
+-- What both ice shaders share: the small mirrors and how light scatters.
+local SHARED = [[
+#include "engine/look"
+#pragma parameter float glint = 1
+#pragma parameter vec3 deep = 0.42, 0.62, 0.74
+
+// Small mirrors on a grid of `P` metres. Cells keep about the size of a pixel or two, or they
+// would flicker from afar where no eye could part them.
+float Glints(vec3 place, vec3 halfway, vec3 normal, float pixel) {
+	float level = max(0.0, log2(max(pixel * 1.6, 0.0011) / 0.0011));
+	float size = 0.0011 * exp2(floor(level));
+	float sum = 0.0;
+	for (int step = 0; step < 2; step++) {
+		vec3 cell = floor(place / size) + 0.5;
+		vec3 random = LookHash3(cell + float(step) * 37.0);
+		vec3 tilted = normalize(normal * 1.3 + (random - 0.5) * 2.0);
+		float spark = pow(max(dot(tilted, halfway), 0.0), 900.0);
+		sum += spark * step(0.55, LookHash(cell + 11.0)) * mix(1.0 - fract(level), fract(level), float(step));
+		size *= 2.0;
+	}
+	return sum;
+}
+]]
+
+local ICE = SHARED .. [[
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	vec4 grain = i.Attributes[0];
+	vec3 place = i.Attributes[1].xyz;
+	float slow = LookNoise(place * 46.0);
+	float fine = LookNoise(place * 420.0);
+	// Clear and blue at the root, white where it is thin and full of air.
+	o.Albedo = mix(deep, vec3(0.86, 0.92, 0.96), clamp(grain.x * 0.75 + slow * 0.35, 0.0, 1.0)) * (0.8 + 0.2 * fine);
+	vec3 facing = dot(i.Normal, i.View) < 0.0 ? -i.Normal : i.Normal;
+	vec3 rough = LookHash3(floor(place / 0.0016)) - 0.5;
+	o.Normal = normalize(facing + rough * 0.55);
+	o.Roughness = 0.5;
+	o.Occlusion = 1.0 - 0.65 * grain.z;
+	o.Custom[0] = vec4(place, length(fwidth(place)) * 0.6);
+	o.Custom[1] = vec4(grain.x, grain.z, 0.0, 0.0);
+}
+
+vec3 Light(SurfaceOutput s, LightSample l) {
+	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
+	float side = dot(s.Normal, l.Direction);
+	float front = max(side, 0.0), back = max(-side, 0.0);
+	float open = 1.0 - 0.6 * s.Custom[1].y;
+	vec3 scattered = s.Albedo * (front * 0.7 + 0.2 + back * mix(0.35, 0.8, s.Custom[1].x) * vec3(0.72, 0.9, 1.0));
+	// Thin ice glows when the lamp is behind it.
+	float toward = pow(max(dot(-view, l.Direction), 0.0), 6.0);
+	scattered += vec3(0.8, 0.93, 1.0) * toward * 0.6 * s.Custom[1].x;
+	float flash = Glints(s.Custom[0].xyz, normalize(view + l.Direction), s.Normal, s.Custom[0].w);
+	return (scattered * open + flash * 26.0 * glint) * l.Colour * l.Shadow;
+}
+]]
+
+-- The glass. `Attribute0` is metres from the rim, a number for the pane, then across and up in
+-- metres from its middle. It reflects the warm door and the cold strips by asking where the
+-- mirrored ray meets them, since see-through things get no reflections of their own.
+local GLASS = SHARED .. [[
+#pragma parameter vec4 door = 0, 0, 0, 0 // middle in the world, w half its width
+#pragma parameter vec4 strips = 0, 0, 0, 0 // x of both, height, first z; w how long
+#pragma parameter float cover = 1
+
+// Flowers of ice: six arms with barbs from the middle of each cell. `grow` is how far they got.
+float Flowers(vec2 p, float seed, float grow) {
+	vec2 cell = floor(p);
+	float best = 0.0;
+	for (int y = -1; y <= 1; y++)
+		for (int x = -1; x <= 1; x++) {
+			vec2 at = cell + vec2(x, y);
+			vec3 random = LookHash3(vec3(at, seed));
+			vec2 q = p - (at + 0.5 + (random.xy - 0.5) * 0.8);
+			float angle = atan(q.y, q.x) + random.z * 6.2832;
+			angle = mod(angle + 0.5236, 1.0472) - 0.5236;
+			vec2 arm = length(q) * vec2(cos(angle), abs(sin(angle)));
+			float reach = (0.45 + 0.75 * random.z) * grow;
+			float stem = smoothstep(0.03, 0.008, arm.y) * step(arm.x, reach);
+			float from = arm.x - arm.y * 0.62;
+			float barb = smoothstep(0.3, 0.12, abs(fract(from * 13.0) - 0.5)) * step(arm.y, (reach - from) * 0.42) * step(0.0, from);
+			best = max(best, max(stem, barb * 0.75) * smoothstep(reach * 1.05, reach * 0.4, arm.x));
+		}
+	return best;
+}
+
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	float rim = i.Attributes[0].x, seed = i.Attributes[0].y * 91.0;
+	vec2 p = i.Attributes[0].zw;
+	vec3 at = vec3(p, seed);
+	float broad = LookFbm(at * 4.0);
+	float close = LookFbm(at * 21.0 + 3.0);
+	// Ice comes from the rim, and most from the foot, where the cold air lies.
+	float cold = exp(-rim / 0.085) + 0.5 * exp(-rim / 0.3) + 0.32 * smoothstep(0.1, -0.95, p.y);
+	cold = (cold + (broad - 0.5) * 1.1) * cover;
+	float grow = clamp(cold * 1.5, 0.0, 1.0);
+	float flowers = max(Flowers(p * 9.0 + close * 0.25, seed, grow), 0.8 * Flowers(p * 21.0 + 5.0 + close * 0.4, seed + 5.0, grow));
+	float rime = smoothstep(0.62, 1.12, cold + (close - 0.5) * 0.7);
+	float film = (0.1 + 0.3 * smoothstep(0.35, 0.75, broad)) * smoothstep(0.0, 0.5, cold + 0.25);
+	// Drops ran down it once and left clear threads.
+	float thread = smoothstep(0.72, 0.8, LookNoise(vec3(p.x * 60.0, p.y * 1.3, seed)));
+	film *= 1.0 - 0.7 * thread;
+	float ice = clamp(max(rime * (0.75 + 0.25 * close), max(flowers * 0.72 * smoothstep(0.08, 0.4, cold), film)), 0.0, 1.0);
+
+	vec3 facing = dot(i.Normal, i.View) < 0.0 ? -i.Normal : i.Normal;
+	vec3 rough = LookHash3(floor(vec3(p, seed) / 0.0018)) - 0.5;
+	o.Normal = normalize(facing + rough * 0.7 * ice);
+	o.Albedo = mix(vec3(0.02, 0.03, 0.035), mix(deep, vec3(0.88, 0.94, 0.98), 0.35 + 0.65 * close), ice);
+	o.Roughness = mix(0.06, 0.6, ice);
+	float grazing = pow(1.0 - clamp(dot(facing, i.View), 0.0, 1.0), 5.0);
+	float mirror = (0.05 + 0.95 * grazing) * (1.0 - 0.85 * ice);
+
+	// What the pane mirrors: the door on the far wall and the strips under the ceiling.
+	vec3 ray = reflect(-i.View, normalize(facing + rough * 0.05 + (LookFbm(at * 9.0) - 0.5) * 0.04));
+	vec3 seen = vec3(0.0);
+	float soft = 0.12 + ice * 0.8;
+	if (ray.z < -0.02) {
+		vec3 hit = i.WorldPosition + ray * ((door.z - i.WorldPosition.z) / ray.z);
+		vec2 off = abs(hit.xy - door.xy) - vec2(door.w, door.w * 1.55);
+		seen += vec3(1.0, 0.52, 0.16) * 3.2 * smoothstep(soft, -soft, max(off.x, off.y));
+	}
+	if (ray.y > 0.05) {
+		vec3 hit = i.WorldPosition + ray * ((strips.y - i.WorldPosition.y) / ray.y);
+		float along = strips.z - hit.z;
+		float lamp = step(0.0, along) * step(along, strips.w) * step(0.35, fract(along / 1.5));
+		float across = min(abs(hit.x - door.x - strips.x), abs(hit.x - door.x + strips.x));
+		seen += vec3(0.5, 0.78, 1.0) * 5.0 * lamp * smoothstep(0.05 + soft * 0.3, 0.0, across);
+	}
+	o.Alpha = clamp(max(ice * 0.93, mirror) + 0.07, 0.0, 0.97);
+	o.Emissive = seen * mirror / max(o.Alpha, 0.05);
+	o.Custom[0] = vec4(p, seed, length(fwidth(p)) * 0.6);
+	o.Custom[1] = vec4(ice, o.Alpha, rime, 0.0);
+}
+
+vec3 Light(SurfaceOutput s, LightSample l) {
+	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
+	float ice = s.Custom[1].x;
+	float side = dot(s.Normal, l.Direction);
+	vec3 scattered = s.Albedo * (max(side, 0.0) * 0.75 + 0.14 + max(-side, 0.0) * 0.6) * ice;
+	vec3 halfway = normalize(view + l.Direction);
+	float flash = Glints(s.Custom[0].xyz, halfway, s.Normal, s.Custom[0].w) * 22.0 * glint * smoothstep(0.1, 0.4, ice);
+	// The lamp itself, mirrored in the clean glass.
+	float bright = side > 0.0 ? BrdfGgx(s.Normal, view, l.Direction, max(s.Roughness, 0.09)) * 0.05 * (1.0 - ice) : 0.0;
+	return (scattered + (flash + bright) / max(s.Custom[1].y, 0.05)) * l.Colour * l.Shadow;
+}
+]]
+
+-- A steel floor under a film of water: puddles in its low places, tread and scuffs between them,
+-- and hoar by the walls. The engine's rays do the mirroring, which wants it smooth. Its texture
+-- coordinates are those of the kit's Metal, three metres to one.
+local FLOOR = [[
+#include "engine/look"
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	vec4 piece = i.Attributes[0];
+	vec2 p = i.MeshUV * 3.0 + piece.x * vec2(17.0, 31.0);
+	float broad = LookFbm(vec3(p * 1.7, 1.0));
+	float mid = LookFbm(vec3(p * 9.0, 2.0));
+	float fine = LookNoise(vec3(p * 160.0, 3.0));
+	float scuff = LookNoise(vec3(p.x * 14.0, p.y * 210.0, 4.0));
+	float wet = smoothstep(0.42, 0.56, broad + (mid - 0.5) * 0.25 - piece.y * 0.1);
+	float stain = smoothstep(0.35, 0.8, mid);
+	o.Albedo = mix(vec3(0.075, 0.08, 0.085), vec3(0.035, 0.035, 0.035), stain) * (0.8 + 0.4 * fine) * mix(1.0, 0.55, wet);
+	o.Roughness = mix(0.3 + 0.2 * fine + 0.14 * scuff, 0.05 + 0.05 * mid, wet);
+	o.Metalness = mix(0.55, 0.1, wet);
+	o.Occlusion = 1.0 - 0.6 * piece.z;
+	float e = 0.02;
+	vec2 slope = vec2(LookNoise(vec3((p + vec2(e, 0.0)) * 30.0, 5.0)), LookNoise(vec3((p + vec2(0.0, e)) * 30.0, 5.0))) - LookNoise(vec3(p * 30.0, 5.0));
+	o.Normal = normalize(i.Normal + vec3(slope.x, 0.0, slope.y) * mix(0.09, 0.012, wet));
+}
+]]
+
+local store = Instance.new("Folder")
+store.Name = "DerelictSetBays"
+store.Parent = ReplicatedStorage
+local made: { [string]: Material } = {}
+
+local function Look(name: string, source: string): Material
+	local ready = made[name]
+	if ready ~= nil then
+		return ready
+	end
+	local shader = Instance.new("ShaderScript")
+	shader.Name = name
+	shader.Source = source
+	shader.Parent = store
+	local material = Instance.new("Material")
+	material.Name = name
+	material.Shader = name
+	material.Parent = store
+	made[name] = material
+	return material
+end
+
+function Frost.WetFloor(): Material
+	return Look("BaysWetFloor", FLOOR)
+end
+
+-- Geometry ------------------------------------------------------------------
+
+local STRIDE = 56
+type Sheet = { Vertices: buffer, Count: number, Indices: buffer, Corners: number, Low: Vector3, High: Vector3 }
+
+local function NewSheet(vertices: number, corners: number): Sheet
+	return {
+		Vertices = buffer.create(vertices * STRIDE),
+		Count = 0,
+		Indices = buffer.create(corners * 4),
+		Corners = 0,
+		Low = Vector3.one * math.huge,
+		High = Vector3.one * -math.huge,
+	}
+end
+
+local function Put(sheet: Sheet, at: Vector3, normal: Vector3, a: number, b: number, c: number, d: number): number
+	local index = sheet.Count
+	local o, bytes = index * STRIDE, sheet.Vertices
+	buffer.writef32(bytes, o, at.X)
+	buffer.writef32(bytes, o + 4, at.Y)
+	buffer.writef32(bytes, o + 8, at.Z)
+	buffer.writef32(bytes, o + 12, normal.X)
+	buffer.writef32(bytes, o + 16, normal.Y)
+	buffer.writef32(bytes, o + 20, normal.Z)
+	buffer.writef32(bytes, o + 24, a)
+	buffer.writef32(bytes, o + 28, b)
+	buffer.writef32(bytes, o + 32, c)
+	buffer.writef32(bytes, o + 36, d)
+	buffer.writef32(bytes, o + 40, at.X)
+	buffer.writef32(bytes, o + 44, at.Y)
+	buffer.writef32(bytes, o + 48, at.Z)
+	sheet.Count = index + 1
+	sheet.Low = sheet.Low:Min(at)
+	sheet.High = sheet.High:Max(at)
+	return index
+end
+
+local function Face(sheet: Sheet, a: number, b: number, c: number)
+	local o = sheet.Corners * 4
+	buffer.writeu32(sheet.Indices, o, a)
+	buffer.writeu32(sheet.Indices, o + 4, b)
+	buffer.writeu32(sheet.Indices, o + 8, c)
+	sheet.Corners += 3
+end
+
+-- A mesh once made is worn by any number of parts.
+export type Piece = { Mesh: EditableMesh, Size: Vector3, Middle: CFrame, Material: Material, Transparency: number, Triangles: number }
+
+local function Finish(sheet: Sheet, name: string, material: Material, transparency: number): Piece
+	local mesh = Instance.new("EditableMesh")
+	mesh.Name = name
+	local vertices = buffer.create(sheet.Count * STRIDE)
+	buffer.copy(vertices, 0, sheet.Vertices, 0, sheet.Count * STRIDE)
+	local indices = buffer.create(sheet.Corners * 4)
+	buffer.copy(indices, 0, sheet.Indices, 0, sheet.Corners * 4)
+	local taken = mesh:SetGeometryFromBuffer({
+		VertexCount = sheet.Count,
+		IndexFormat = "u32",
+		Stride = STRIDE,
+		Position = 0,
+		Normal = 12,
+		Attribute0 = 24,
+		Attribute1 = 40,
+	}, vertices, indices)
+	assert(taken, `{name}: the geometry was refused`)
+	mesh.Parent = store
+	return {
+		Mesh = mesh,
+		Size = (sheet.High - sheet.Low):Max(Vector3.one * 1e-4),
+		Middle = CFrame.new((sheet.High + sheet.Low) / 2),
+		Material = material,
+		Transparency = transparency,
+		Triangles = sheet.Corners // 3,
+	}
+end
+
+function Frost.Place(piece: Piece, parent: Instance, at: CFrame): MeshPart
+	local part = Instance.new("MeshPart")
+	part.Name = piece.Mesh.Name
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.MeshId = piece.Mesh.ContentId
+	part.Size = piece.Size
+	part.CFrame = at * piece.Middle
+	part.Transparency = piece.Transparency
+	part.MaterialInstance = piece.Material
+	part.Parent = parent
+	return part
+end
+
+-- A closed line in the plane of X and Y with the way out of it at each point.
+export type Line = { { At: Vector3, Out: Vector3 } }
+
+-- The rim of a rounded opening, a point every `step` metres.
+function Frost.Rim(width: number, height: number, corner: number, step: number): Line
+	local line: Line = {}
+	local x, y = width / 2 - corner, height / 2 - corner
+	local function straight(from: Vector3, to: Vector3, out: Vector3)
+		local count = math.max(1, math.round((to - from).Magnitude / step))
+		for index = 0, count - 1 do
+			table.insert(line, { At = from:Lerp(to, index / count), Out = out })
+		end
+	end
+	local function bend(cx: number, cy: number, from: number)
+		local count = math.max(2, math.round(corner * math.pi / 2 / step))
+		for index = 0, count - 1 do
+			local angle = from + math.pi / 2 * index / count
+			local out = Vector3.new(math.cos(angle), math.sin(angle), 0)
+			table.insert(line, { At = Vector3.new(cx, cy, 0) + out * corner, Out = out })
+		end
+	end
+	local w, h = width / 2, height / 2
+	straight(Vector3.new(w, -y, 0), Vector3.new(w, y, 0), Vector3.xAxis)
+	bend(x, y, 0)
+	straight(Vector3.new(x, h, 0), Vector3.new(-x, h, 0), Vector3.yAxis)
+	bend(-x, y, math.pi / 2)
+	straight(Vector3.new(-w, y, 0), Vector3.new(-w, -y, 0), -Vector3.xAxis)
+	bend(-x, -y, math.pi)
+	straight(Vector3.new(-x, -h, 0), Vector3.new(x, -h, 0), -Vector3.yAxis)
+	bend(x, -y, math.pi * 1.5)
+	return line
+end
+
+export type GrowOptions = {
+	-- Crystals on a metre of the line, 420 unless said.
+	Many: number?,
+	-- Length of a long crystal in metres, 0.03 unless said.
+	Long: number?,
+	-- Radius of the rime they stand on, 0.012 unless said.
+	Crust: number?,
+	Seed: number?,
+}
+
+-- Ice on a line whose front is +Z: a lumpy crust, and crystals in clumps out of it, longer at the
+-- foot. 8 tris a crystal, each seen from both sides.
+function Frost.Grow(name: string, line: Line, options: GrowOptions?): Piece
+	local choice: GrowOptions = options or {}
+	local long, crust, seed = choice.Long or 0.03, choice.Crust or 0.012, choice.Seed or 1
+	local dice = Random.new(seed)
+	local count = #line
+	local total = 0
+	for index, point in line do
+		total += (line[index % count + 1].At - point.At).Magnitude
+	end
+	local crystals = math.floor(total * (choice.Many or 420))
+	local SIDES = 7
+	local sheet = NewSheet((count + 1) * (SIDES + 1) + crystals * 18, count * SIDES * 6 + crystals * 36)
+
+	-- How much ice sits at a place of the line: clumps with bare gaps, and more low down.
+	local function thick(at: Vector3): number
+		local lumps = math.noise(at.X * 6 + seed * 3.1, at.Y * 6, seed) + 0.5 * math.noise(at.X * 19, at.Y * 19, seed + 7)
+		local low = math.clamp(0.5 - at.Y * 0.45, 0, 1)
+		return math.clamp(0.42 + lumps * 1.15 + low * 0.35, 0.06, 1.5)
+	end
+
+	for index = 0, count do
+		local point = line[index % count + 1]
+		local size = thick(point.At)
+		for side = 0, SIDES do
+			local angle = side / SIDES * math.pi * 2
+			local way = point.Out * math.cos(angle) + Vector3.zAxis * math.sin(angle)
+			local bump = math.noise(point.At.X * 70 + side * 1.7, point.At.Y * 70, side % SIDES * 2.3 + seed)
+			local radius = crust * (0.35 + size * 0.75) * (1 + bump * 0.9)
+			Put(sheet, point.At + way * radius, way, 0.35 + bump * 0.5, seed % 1, 0.25, 0)
+		end
+		if index > 0 then
+			local a, b = (index - 1) * (SIDES + 1), index * (SIDES + 1)
+			for side = 0, SIDES - 1 do
+				Face(sheet, a + side, a + side + 1, b + side + 1)
+				Face(sheet, a + side, b + side + 1, b + side)
+			end
+		end
+	end
+
+	-- A flat spear with two pairs of barbs, front and back.
+	local function crystal(root: Vector3, way: Vector3, side: Vector3, length: number, random: number)
+		local face = way:Cross(side)
+		local wide = length * dice:NextNumber(0.1, 0.17)
+		local lean = side * length * dice:NextNumber(-0.12, 0.12)
+		for turned = -1, 1, 2 do
+			local normal = face * turned
+			local a = Put(sheet, root - side * wide * 0.5, normal, 0, random, 0.7, 0)
+			local b = Put(sheet, root + side * wide * 0.5, normal, 0, random, 0.7, 0)
+			local c = Put(sheet, root + way * length * 0.45 + side * wide * 0.55, normal, 0.6, random, 0.2, 0)
+			local d = Put(sheet, root + way * length * 0.45 - side * wide * 0.55, normal, 0.6, random, 0.2, 0)
+			local tip = Put(sheet, root + way * length + lean, normal, 1, random, 0, 0)
+			local function tri(p: number, q: number, r: number)
+				if turned > 0 then
+					Face(sheet, p, q, r)
+				else
+					Face(sheet, p, r, q)
+				end
+			end
+			tri(a, c, b)
+			tri(a, d, c)
+			tri(d, tip, c)
+			for hand = -1, 1, 2 do
+				local from = root + way * length * dice:NextNumber(0.3, 0.5)
+				local barb = (way * 0.75 + side * hand).Unit * length * dice:NextNumber(0.25, 0.45)
+				local p = Put(sheet, from, normal, 0.5, random, 0.3, 0)
+				local q = Put(sheet, from + way * wide * 0.9, normal, 0.6, random, 0.2, 0)
+				local r = Put(sheet, from + barb, normal, 1, random, 0, 0)
+				if hand > 0 then
+					tri(p, q, r)
+				else
+					tri(p, r, q)
+				end
+			end
+		end
+	end
+
+	local placed = 0
+	while placed < crystals do
+		placed += 1
+		local point = line[dice:NextInteger(1, count)]
+		local size = thick(point.At)
+		if dice:NextNumber() * 1.1 > size then
+			continue
+		end
+		local along = point.Out:Cross(Vector3.zAxis)
+		local angle = dice:NextNumber(-0.35, 1.15) * math.pi / 2
+		-- Out of the rim to either side and up off its face, and leaning along it.
+		local hand = if dice:NextNumber() < 0.6 then 1 else -1
+		local out = point.Out * hand * math.cos(angle) + Vector3.zAxis * math.sin(angle)
+		local way = (out + along * dice:NextNumber(-0.9, 0.9)).Unit
+		local spin = Vector3.new(dice:NextNumber(-1, 1), dice:NextNumber(-1, 1), dice:NextNumber(-1, 1))
+		local side = way:Cross(spin)
+		if side.Magnitude < 0.05 then
+			continue
+		end
+		local length = long * size * (0.25 + dice:NextNumber() ^ 2.2)
+		local root = point.At + along * dice:NextNumber(-0.01, 0.01) + out * crust * 0.35 * size
+		crystal(root, way, side.Unit, length, dice:NextNumber())
+	end
+	return Finish(sheet, name, Look("BaysIce", ICE), 0)
+end
+
+-- A pane with a rounded outline that bulges `dome` metres to +Z.
+function Frost.Pane(name: string, width: number, height: number, corner: number, dome: number, seed: number): Piece
+	local COLUMNS, ROWS = 18, 34
+	local sheet = NewSheet((COLUMNS + 1) * (ROWS + 1), COLUMNS * ROWS * 6)
+	local w, h = width / 2, height / 2
+	for row = 0, ROWS do
+		for column = 0, COLUMNS do
+			local s, t = column / COLUMNS * 2 - 1, row / ROWS * 2 - 1
+			local y = t * h
+			-- Rows get shorter within the round corners, so the grid ends on the outline.
+			local into = math.max(math.abs(y) - (h - corner), 0)
+			local half = w - corner + math.sqrt(math.max(corner * corner - into * into, 0))
+			local x = s * half
+			local qx, qy = math.abs(x) - (w - corner), math.abs(y) - (h - corner)
+			local outside = math.sqrt(math.max(qx, 0) ^ 2 + math.max(qy, 0) ^ 2) + math.min(math.max(qx, qy), 0) - corner
+			local z = dome * (1 - (x / w) ^ 2) * (1 - (y / h) ^ 4)
+			local normal = Vector3.new(2 * dome * x / w / w, 4 * dome * (y / h) ^ 3 / h, 1).Unit
+			Put(sheet, Vector3.new(x, y, z), normal, math.max(-outside, 0), seed, x, y)
+		end
+	end
+	for row = 0, ROWS - 1 do
+		for column = 0, COLUMNS - 1 do
+			local a = row * (COLUMNS + 1) + column
+			local d = a + COLUMNS + 1
+			Face(sheet, a, a + 1, d + 1)
+			Face(sheet, a, d + 1, d)
+		end
+	end
+	return Finish(sheet, name, Look("BaysFrostGlass", GLASS), 0.5)
+end
+
+-- Tells the panes what stands in the room to be mirrored, in the world.
+function Frost.Mirrors(door: Vector3, doorHalf: number, stripX: number, stripY: number, firstZ: number, long: number)
+	local material = Look("BaysFrostGlass", GLASS) :: any
+	material:SetMaterialParameter("door", Rect.new(door.X, door.Y, door.Z, doorHalf))
+	material:SetMaterialParameter("strips", Rect.new(stripX, stripY, firstZ, long))
+end
+
+return Frost
