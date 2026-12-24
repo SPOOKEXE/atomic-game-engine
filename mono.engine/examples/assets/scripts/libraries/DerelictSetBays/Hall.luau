@@ -180,7 +180,7 @@ function Hall.Build(parent: Instance, origin: CFrame)
 	task.wait()
 
 	-- The shell far round it all.
-	local wall: Greebles.CoverOptions = { Scale = 7, Density = 0.5, Height = 0.3, Panels = { "Metal", "Black", "Metal", "White" }, Blocks = { "Metal", "Black", "Aluminium", "Orange" }, LampChance = 0.25 }
+	local wall: Greebles.CoverOptions = { Scale = 7, Density = 0.5, Height = 0.3, Panels = { "Black", "Metal", "Black", "Orange" }, Blocks = { "Metal", "Black", "Black", "Orange" }, LampChance = 0.25 }
 	local wide, high, long = RIGHT - LEFT, ROOF - FLOOR, 4 - FAR
 	Kit.Greeble.Cover(far, Shape.FlatPatch(CFrame.new((LEFT + RIGHT) / 2, (FLOOR + ROOF) / 2, FAR), wide, high), wall)
 	Kit.Greeble.Cover(far, Shape.FlatPatch(CFrame.new(LEFT, (FLOOR + ROOF) / 2, 4 - long / 2) * CFrame.Angles(0, math.pi / 2, 0), long, high), wall)
@@ -195,13 +195,16 @@ end
 -- The hall's own lamps, all from set places: blue light that rises from below, and the few warm
 -- ones that say how far away the towers are.
 function Hall.Light(parent: Instance, origin: CFrame, lamp: (Instance, CFrame, "PointLight" | "SpotLight", Color3, number, number, { Angle: number?, Shadows: boolean? }?) -> ())
-	local blue, pale, amber = Color3.fromRGB(62, 128, 255), Color3.fromRGB(150, 195, 255), Color3.fromRGB(255, 150, 60)
-	lamp(parent, origin * CFrame.new(-6, FLOOR + 3, -11), "PointLight", blue, 260, 15)
-	lamp(parent, origin * CFrame.new(-11, FLOOR + 4, -22), "PointLight", blue, 420, 19)
-	lamp(parent, origin * CFrame.new(-3, FLOOR + 5, -33), "PointLight", blue, 420, 19)
-	lamp(parent, origin * CFrame.lookAt(v(-9, ROOF - 1, -30), v(-6, -4, -12)), "SpotLight", pale, 900, 34, { Angle = 60, Shadows = true })
-	lamp(parent, origin * CFrame.new(-3.4, 1.4, -11), "PointLight", amber, 18, 8)
-	lamp(parent, origin * CFrame.new(-8.5, 3.5, -20.5), "PointLight", amber, 40, 11)
+	local blue, amber, ember = Color3.fromRGB(80, 150, 255), Color3.fromRGB(255, 160, 74), Color3.fromRGB(255, 120, 44)
+	-- Cool light only far down and far off.
+	lamp(parent, origin * CFrame.new(-6, FLOOR + 1.6, -11), "PointLight", blue, 34, 9)
+	lamp(parent, origin * CFrame.new(-12, FLOOR + 2, -20), "PointLight", blue, 48, 11)
+	lamp(parent, origin * CFrame.new(-1, FLOOR + 4, -36), "PointLight", blue, 60, 15)
+	-- One work lamp high in the hall cuts the towers and barrels out of the dark.
+	lamp(parent, origin * CFrame.lookAt(v(1.5, ROOF - 2, -9), v(-9, -3, -17)), "SpotLight", amber, 190, 24, { Angle = 64, Shadows = true })
+	-- Smaller warm ones hang where people worked.
+	lamp(parent, origin * CFrame.new(-3.6, 2.2, -10.6), "PointLight", ember, 7, 8)
+	lamp(parent, origin * CFrame.new(-8.5, 2.6, -24), "PointLight", ember, 26, 13)
 
 	-- Haze takes the light of all of them, so what is far sinks into blue.
 	local haze = Instance.new("Volume")
@@ -209,13 +212,13 @@ function Hall.Light(parent: Instance, origin: CFrame, lamp: (Instance, CFrame, "
 	haze.CFrame = origin * CFrame.new((LEFT + RIGHT) / 2, (FLOOR + ROOF) / 2, (FAR - 4.5) / 2)
 	haze.Bounds = v((RIGHT - LEFT) / 2, (ROOF - FLOOR) / 2, (-4.5 - FAR) / 2)
 	haze.Shape = Enum.VolumeShape.Box
-	haze.Color = Color3.fromRGB(190, 208, 235)
-	haze.Density = 0.022
+	haze.Color = Color3.fromRGB(226, 220, 214)
+	haze.Density = 0.0055
 	haze.Extinction = 0.7
 	haze.Falloff = 0
 	haze.NoiseScale = 0.16
 	haze.NoiseStrength = 0.6
-	haze.Steps = 40
+	haze.Steps = 24
 	haze.ShadowSteps = 1
 	haze.Seed = 9
 	haze.Parent = parent

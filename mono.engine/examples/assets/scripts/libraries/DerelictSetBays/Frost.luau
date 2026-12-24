@@ -108,6 +108,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	// Ice comes from the rim, and most from the foot, where the cold air lies.
 	float cold = exp(-rim / 0.085) + 0.5 * exp(-rim / 0.3) + 0.32 * smoothstep(0.1, -0.95, p.y);
 	cold = (cold + (broad - 0.5) * 1.1) * cover;
+	// A white fringe grows inwards from the rim in tongues, hard at its front.
+	float reach = 0.018 + 0.075 * LookFbm(vec3(p * 7.0, seed + 2.0)) * (1.35 - 0.6 * clamp(p.y + 0.5, 0.0, 1.0));
+	float comb = LookNoise(vec3(p * 330.0, seed)) * 0.5 + LookNoise(vec3(p * 95.0, seed + 1.0)) * 0.5;
+	float bloom = smoothstep(reach * (0.75 + 0.7 * comb), reach * 0.3, rim) * cover;
 	float grow = clamp(cold * 1.5, 0.0, 1.0);
 	float flowers = max(Flowers(p * 9.0 + close * 0.25, seed, grow), 0.8 * Flowers(p * 21.0 + 5.0 + close * 0.4, seed + 5.0, grow));
 	float rime = smoothstep(0.62, 1.12, cold + (close - 0.5) * 0.7);
@@ -115,7 +119,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	// Drops ran down it once and left clear threads.
 	float thread = smoothstep(0.72, 0.8, LookNoise(vec3(p.x * 60.0, p.y * 1.3, seed)));
 	film *= 1.0 - 0.7 * thread;
-	float ice = clamp(max(rime * (0.75 + 0.25 * close), max(flowers * 0.72 * smoothstep(0.08, 0.4, cold), film)), 0.0, 1.0);
+	float ice = clamp(max(bloom, max(rime * (0.75 + 0.25 * close), max(flowers * 0.72 * smoothstep(0.08, 0.4, cold), film))), 0.0, 1.0);
 
 	vec3 facing = dot(i.Normal, i.View) < 0.0 ? -i.Normal : i.Normal;
 	vec3 rough = LookHash3(floor(vec3(p, seed) / 0.0018)) - 0.5;
@@ -349,7 +353,7 @@ export type GrowOptions = {
 }
 
 -- Ice on a line whose front is +Z: a lumpy crust, and crystals in clumps out of it, longer at the
--- foot. 8 tris a crystal, each seen from both sides.
+-- foot. 2 tris a needle and 12 for one with barbs.
 function Frost.Grow(name: string, line: Line, options: GrowOptions?): Piece
 	local choice: GrowOptions = options or {}
 	local long, crust, seed = choice.Long or 0.03, choice.Crust or 0.012, choice.Seed or 1
@@ -385,6 +389,23 @@ function Frost.Grow(name: string, line: Line, options: GrowOptions?): Piece
 			for side = 0, SIDES - 1 do
 				Face(sheet, a + side, a + side + 1, b + side + 1)
 				Face(sheet, a + side, b + side + 1, b + side)
+			end
+		end
+	end
+
+	-- Most of the fringe: one thin blade seen from both sides, 4 tris.
+	local function needle(root: Vector3, way: Vector3, side: Vector3, length: number, random: number)
+		local face = way:Cross(side)
+		local wide = 0.0005 + length * 0.07
+		for turned = -1, 1, 2 do
+			local normal = face * turned
+			local a = Put(sheet, root - side * wide, normal, 0.2, random, 0.6, 0)
+			local b = Put(sheet, root + side * wide, normal, 0.2, random, 0.6, 0)
+			local tip = Put(sheet, root + way * length, normal, 1, random, 0, 0)
+			if turned > 0 then
+				Face(sheet, a, tip, b)
+			else
+				Face(sheet, a, b, tip)
 			end
 		end
 	end
@@ -447,7 +468,12 @@ function Frost.Grow(name: string, line: Line, options: GrowOptions?): Piece
 		end
 		local length = long * size * (0.25 + dice:NextNumber() ^ 2.2)
 		local root = point.At + along * dice:NextNumber(-0.01, 0.01) + out * crust * 0.35 * size
-		crystal(root, way, side.Unit, length, dice:NextNumber())
+		-- Only the long ones have had time for barbs.
+		if length > long * 0.72 then
+			crystal(root, way, side.Unit, length, dice:NextNumber())
+		else
+			needle(root, way, side.Unit, length, dice:NextNumber())
+		end
 	end
 	return Finish(sheet, name, Frost.Look("BaysIce", ICE), 0)
 end

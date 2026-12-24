@@ -124,6 +124,17 @@ local function body(batch: Batch)
 	Shape.Doorway(batch, CFrame.new(0, OPEN_MIDDLE, 0.005), OPEN_WIDE, OPEN_TALL, { Corner = CORNER, Frame = 0.075, Depth = 0.07, Surface = "Aluminium", Bolts = 0.21 })
 	Shape.Doorway(batch, CFrame.new(0, OPEN_MIDDLE, -0.12), OPEN_WIDE + 0.03, OPEN_TALL + 0.03, { Corner = CORNER, Frame = 0.1, Depth = 0.2, Surface = "Black", Bolts = 0 })
 	padding(batch)
+	-- Two leads with plugs lie on the bed, as they were left or as they still go to someone.
+	for hand = -1, 1, 2 do
+		Kit.Piece(batch)
+		local x = hand * 0.13
+		Shape.Pipe(batch, "Rubber", {
+			v(x, OPEN_MIDDLE + 0.5, -0.25), v(x + hand * 0.05, OPEN_MIDDLE + 0.3, -0.235), v(x - hand * 0.05, OPEN_MIDDLE + 0.05, -0.235),
+			v(x + hand * 0.07, OPEN_MIDDLE - 0.18, -0.235), v(x + hand * 0.02, OPEN_MIDDLE - 0.36, -0.23),
+		}, 0.0085, { Bend = 0.06, Sides = 8 })
+		Shape.Cylinder(batch, "Metal", CFrame.new(x + hand * 0.012, OPEN_MIDDLE - 0.4, -0.23) * CFrame.Angles(0, 0, -hand * 0.16), 0.016, 0.07)
+		Shape.Cylinder(batch, "Metal", CFrame.new(x, OPEN_MIDDLE + 0.52, -0.25), 0.02, 0.05)
+	end
 
 	-- Seams and small plates on the shell's face.
 	local face = Shape.FlatPatch(CFrame.new(0, TALL / 2 + 0.1, 0), WIDE, TALL)
@@ -135,6 +146,16 @@ local function body(batch: Batch)
 		Shape.Screw(batch, "Metal", strip.At(0.022, from + 0.02, 0.008), 0.006)
 		Shape.Screw(batch, "Metal", strip.At(strip.Width - 0.022, from + tall - 0.02, 0.008), 0.006)
 	end
+	-- The pod's own small readout, at eye height on its frame.
+	Shape.Plate(batch, "Black", strip, 0.012, 1.34, strip.Width - 0.012, 1.56, 0.02, 0.006)
+	local readout = Kit.Greeble.Part(strip, 0.012, 1.34, strip.Width - 0.012, 1.56, 0.0205)
+	local across = readout.Width / 2
+	Kit.Mark.Text(batch, readout, across, 0.18, "CRYO", { Height = 0.014, Ink = "LampGreen" })
+	Kit.Mark.Text(batch, readout, across, 0.142, "02.8", { Height = 0.024, Ink = "LampGreen", Weight = 0.17 })
+	for bar = 0, 5 do
+		Kit.Mark.Band(batch, "LampGreen", readout, 0.013 + bar * 0.012, 0.075, 0.02 + bar * 0.012, 0.09 + 0.018 * math.abs(math.sin(bar * 2.1)))
+	end
+	Kit.Mark.Band(batch, "LampGreen", readout, 0.013, 0.045, 0.06, 0.049)
 	Kit.Greeble.Vent(batch, "Black", Kit.Greeble.Part(strip, 0.02, 1.13, strip.Width - 0.02, 1.23), 0.012)
 
 	-- Foot: a wider block with a cold light under its lip.
@@ -155,6 +176,24 @@ local function body(batch: Batch)
 		local x = hose * 0.17
 		Shape.Pipe(batch, if hose == 0 then "Aluminium" else "Rubber", { v(x, TALL + 0.05, -0.36), v(x, TALL + 0.42, -0.4), v(x * 1.6, TALL + 0.6, -0.05), v(x * 1.6, TALL + 1.1, 0.12) }, if hose == 0 then 0.045 else 0.028, { Bend = 0.14, Flanges = 0.16 })
 	end
+end
+
+-- Someone who still sleeps, of whom the ice shows only a dark shape: head, shoulders and folded
+-- hands under a blanket with a strap.
+local function sleeper(batch: Batch)
+	local Shape = Kit.Shape
+	local bed = CFrame.new(0, OPEN_MIDDLE, -0.17)
+	Kit.Piece(batch)
+	Shape.Tank(batch, "Rubber", bed * CFrame.new(0, 0.52, 0), 0.105, 0.27)
+	Shape.Tank(batch, "Cloth", bed * CFrame.new(0, 0.33, -0.02) * CFrame.Angles(0, 0, math.pi / 2), 0.1, 0.5)
+	Shape.Tank(batch, "Cloth", bed * CFrame.new(0, 0.08, -0.02), 0.17, 0.62)
+	for hand = -1, 1, 2 do
+		Shape.Tank(batch, "Cloth", bed * CFrame.new(hand * 0.215, 0.14, 0) * CFrame.Angles(0, 0, hand * 0.1), 0.055, 0.42)
+		Shape.Tank(batch, "Cloth", bed * CFrame.new(hand * 0.12, -0.06, 0.1) * CFrame.Angles(0, 0, hand * 1.15), 0.045, 0.3)
+		Shape.Tank(batch, "Cloth", bed * CFrame.new(hand * 0.09, -0.45, -0.02), 0.085, 0.72)
+	end
+	Shape.Box(batch, "Yellow", bed * CFrame.new(0, 0.2, 0.15), v(0.44, 0.05, 0.012), 0.004)
+	Shape.Box(batch, "Black", bed * CFrame.new(0, -0.32, 0.08), v(0.44, 0.05, 0.012), 0.004)
 end
 
 -- The console between two pods: a leaning cabinet with a small green display and a tag.
@@ -184,7 +223,7 @@ local function console(batch: Batch, number: string)
 	end
 	Kit.Piece(batch)
 	Shape.Plate(batch, "Yellow", face, 0.05, 1.5, 0.25, 1.72, 0.006)
-	Kit.Mark.Text(batch, face, 0.15, 1.665, number, { Height = 0.036, Lift = 0.006 })
+	Kit.Mark.Text(batch, face, 0.15, 1.665, number, { Height = 0.03, Lift = 0.006 })
 	Kit.Mark.Warning(batch, "InkBlack", Kit.Greeble.Part(face, 0, 0, 0.3, 1.9, 0.006), 0.15, 1.565, 0.075)
 end
 
@@ -219,12 +258,12 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	body(pod)
 	local nearest = origin * Cryo.Pod(-1, 1)
 	local parts = Kit.Place(pod, parent, nearest, { Name = "Pod" })
+	local someone = Kit.Batch(0.5, 12)
+	sleeper(someone)
+	local asleep = Kit.Place(someone, parent, nearest, { Name = "Sleeper", Shadow = false })
 	task.wait()
 	local rim = Frost.Rim(OPEN_WIDE + 0.06, OPEN_TALL + 0.06, CORNER + 0.03, 0.012)
-	local ices = {
-		Frost.Grow("RimIce", rim, { Seed = 3, Many = 620, Long = 0.05, Crust = 0.014 }),
-		Frost.Grow("RimIceB", rim, { Seed = 8, Many = 520, Long = 0.045, Crust = 0.012 }),
-	}
+	local ice = Frost.Grow("RimIce", rim, { Seed = 3, Many = 2300, Long = 0.021, Crust = 0.0085 })
 	task.wait()
 	local panes = {
 		Frost.Pane("Pane", OPEN_WIDE + 0.03, OPEN_TALL + 0.03, CORNER, 0.07, 0.31),
@@ -235,10 +274,13 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 			local at = origin * Cryo.Pod(side, index)
 			if at ~= nearest then
 				again(parts, nearest, parent, at)
+				if side > 0 or index ~= EMPTY then
+					again(asleep, nearest, parent, at)
+				end
 			end
 			local which = (index + (if side > 0 then 1 else 0)) % 2 + 1
 			local middle = at * CFrame.new(0, OPEN_MIDDLE, 0.045)
-			Frost.Place(ices[which], parent, middle)
+			Frost.Place(ice, parent, middle)
 			if not (side < 0 and index == EMPTY) then
 				Frost.Place(panes[which], parent, middle)
 			else
@@ -248,7 +290,7 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 				Shape.Doorway(frame, CFrame.identity, OPEN_WIDE, OPEN_TALL, { Corner = CORNER, Frame = 0.08, Depth = 0.07, Bolts = 0.2 })
 				Kit.Place(frame, parent, lid, { Name = "Lid" })
 				Frost.Place(panes[which], parent, lid)
-				Frost.Place(ices[which], parent, lid * CFrame.new(0, 0, -0.03) * CFrame.Angles(0, math.pi, 0))
+				Frost.Place(ice, parent, lid * CFrame.new(0, 0, -0.03) * CFrame.Angles(0, math.pi, 0))
 			end
 		end
 	end
@@ -342,22 +384,31 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	Kit.Place(ground, parent, origin, { Name = "Floor" }).Metal.MaterialInstance = Frost.WetFloor()
 	task.wait()
 
+	-- The kit's lamps are made for bright rooms. In this one the strips would burn holes.
+	for _, thing in parent:GetDescendants() do
+		local part = thing :: any
+		if thing:IsA("MeshPart") and part.EmissiveStrength > 1 then
+			local broad = string.find(thing.Name, "Cold") ~= nil or string.find(thing.Name, "White") ~= nil
+			part.EmissiveStrength *= if broad then 0.3 else 0.55
+		end
+	end
+
 	-- Light: cold strips from above, the glow at the pods' feet, and the warm lock.
 	local down = CFrame.Angles(-math.pi / 2, 0, 0)
 	-- The room is dark: one strip shines into the empty pod, one far on, and the rest is what glows
 	-- at the pods' feet.
-	lamp(parent, origin * CFrame.lookAt(v(X + 0.1, CEILING - 0.3, -0.1), v(X - 1.55, 0.95, -0.75)), "SpotLight", COLD, 15, 5, { Angle = 62, Shadows = true })
-	lamp(parent, origin * CFrame.new(X - 0.7, CEILING - 0.35, -5.6) * down, "SpotLight", COLD, 6, 5, { Angle = 100, Shadows = true })
+	lamp(parent, origin * CFrame.lookAt(v(X + 0.1, CEILING - 0.3, -0.1), v(X - 1.55, 0.95, -0.75)), "SpotLight", COLD, 6, 5, { Angle = 62, Shadows = true })
+	lamp(parent, origin * CFrame.new(X - 0.7, CEILING - 0.35, -5.6) * down, "SpotLight", COLD, 1.6, 5, { Angle = 100, Shadows = true })
 	for step = 0, 2 do
-		lamp(parent, origin * CFrame.new(X - 0.9, 0.2, 0.7 - step * 2.7), "PointLight", ICY, 2.6, 2.1)
-		lamp(parent, origin * CFrame.new(X + 0.9, 0.2, -0.6 - step * 2.7), "PointLight", ICY, 2.6, 2.1)
+		lamp(parent, origin * CFrame.new(X - 0.9, 0.2, 0.7 - step * 2.7), "PointLight", ICY, 0.85, 2.1)
+		lamp(parent, origin * CFrame.new(X + 0.9, 0.2, -0.6 - step * 2.7), "PointLight", ICY, 0.85, 2.1)
 	end
-	lamp(parent, origin * CFrame.new(X, 1.95, LAST - 0.9), "PointLight", AMBER, 9, 5)
-	lamp(parent, origin * CFrame.lookAt(v(X, 1.8, LAST - 0.6), v(X, 0.2, LAST + 5)), "SpotLight", AMBER, 34, 11, { Angle = 70, Shadows = true })
+	lamp(parent, origin * CFrame.new(X, 1.95, LAST - 0.9), "PointLight", AMBER, 3.4, 5)
+	lamp(parent, origin * CFrame.lookAt(v(X, 1.8, LAST - 0.6), v(X, 0.2, LAST + 5)), "SpotLight", AMBER, 11, 11, { Angle = 70, Shadows = true })
 
-	mist(parent, origin * CFrame.new(X, 1.4, middle), v(HALF, 1.8, long / 2), 0.05, 0.6, 1.1, 0, 40)
+	mist(parent, origin * CFrame.new(X, 1.4, middle), v(HALF, 1.8, long / 2), 0.011, 0.6, 1.1, 0, 24)
 	floorMistAt = origin * CFrame.new(X, 0.05, middle)
-	floorMist = mist(parent, floorMistAt, v(HALF + 0.6, 0.5, long / 2 + 0.6), 0.5, 0.95, 2.1, 0.9, 40)
+	floorMist = mist(parent, floorMistAt, v(HALF + 0.6, 0.5, long / 2 + 0.6), 0.2, 0.95, 2.1, 0.9, 24)
 	local door = origin:PointToWorldSpace(v(X, DOOR_TALL / 2, LAST))
 	Frost.Mirrors(door, DOOR_WIDE / 2, 1.15, origin.Y + CEILING - 0.3, origin.Z + FIRST - 1.9, FIRST - LAST)
 end

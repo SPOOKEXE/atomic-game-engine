@@ -165,6 +165,35 @@ local function wall(batch: Batch)
 		Shape.Screw(batch, "Metal", slot.At(a + 0.05 + bolt * 0.097 - FAR_END, 1.61, 0), 0.009)
 	end
 
+	-- Under and beside the slot, where hands work: lamp rows, a number plate, and three plugs whose
+	-- leads hang down in a bundle.
+	local low = Greeble.Part(face, a - FAR_END, 0.88, b - FAR_END, 0.95, 0.0425)
+	Shape.Plate(batch, "Black", low, 0.02, 0.012, 0.3, 0.05, 0.01, 0.003)
+	for step = 0, 11 do
+		Shape.Plate(batch, if step == 4 or step > 9 then "LampOff" else "LampAmber", low, 0.032 + step * 0.0215, 0.021, 0.046 + step * 0.0215, 0.041, 0.013, 0.001)
+	end
+	Mark.SerialPlate(batch, slot, SLOT_Z + 0.21 - FAR_END, 0.925, 0.15, "KR-209 AVIONICS", "BAY 02 - 458")
+	for plug = 0, 2 do
+		local z, y = b + 0.18, 1.46 - plug * 0.115
+		local at = slot.At(z - FAR_END, y, 0)
+		local out = at * CFrame.Angles(math.pi / 2, 0, 0)
+		Kit.Piece(batch)
+		Shape.Cylinder(batch, "Aluminium", out * CFrame.new(0, 0.008, 0), 0.034, 0.016)
+		Shape.Cylinder(batch, if plug == 1 then "Orange" else "Black", out * CFrame.new(0, 0.035, 0), 0.024, 0.045)
+		local from = at:PointToWorldSpace(v(0, 0, 0.055))
+		local knee = v(FACE - 0.13, y - 0.03, z + 0.004 * plug)
+		Shape.Pipe(batch, if plug == 1 then "Red" else "Rubber", {
+			from, knee, v(FACE - 0.1, 1.05, z + 0.02 - plug * 0.02), v(FACE - 0.075, 0.6 + plug * 0.03, z - 0.03 + plug * 0.02), v(FACE - 0.02, 0.5 + plug * 0.03, z - 0.03 + plug * 0.02),
+		}, 0.0095, { Bend = 0.045, Sides = 8 })
+	end
+	for _, y in { 1.03, 0.72 } do
+		Shape.Box(batch, "Metal", CFrame.new(FACE - 0.088, y, b + 0.175), v(0.05, 0.02, 0.085), 0.005)
+	end
+	for tag = 0, 2 do
+		Shape.Plate(batch, "White", slot, b + 0.135 - FAR_END, 1.515 - tag * 0.115, b + 0.225 - FAR_END, 1.535 - tag * 0.115, 0.002)
+		Mark.Text(batch, slot, b + 0.18 - FAR_END, 1.525 - tag * 0.115, ({ "DATA A", "PWR 28V", "DATA B" })[tag + 1], { Height = 0.011, Lift = 0.002 })
+	end
+
 	-- Right of it: a roll handle, the bay's name and a shelf of connectors.
 	local bay = panel(batch, face, c[4], 0.86, c[5], 1.66)
 	Kit.Piece(batch)
@@ -333,24 +362,74 @@ local function module(batch: Batch)
 			Shape.Box(batch, "Black", CFrame.new(clip * 0.115, TALL / 2 + 0.008, z), v(0.03, 0.012, 0.036), 0.003)
 		end
 	end
-	-- What shines through the glass on top: boards and gold lines.
-	for board = 0, 3 do
-		Kit.Piece(batch)
-		Shape.Box(batch, "Black", CFrame.new(-0.19 + board * 0.126, TALL / 2 - 0.026, -0.03 - LONG / 2), v(0.11, 0.02, LONG - 0.09), 0.003)
-		Shape.Box(batch, "Copper", CFrame.new(-0.19 + board * 0.126, TALL / 2 - 0.016, -0.03 - LONG / 2), v(0.012, 0.006, LONG - 0.12), 0.002)
-	end
 end
 
+-- Lamps give the engine's own surfaces no highlight, and glass and copper are nothing without one,
+-- so both bring their own `Light`. `place` is the middle of the glass in the world, and in w the
+-- wall's face, for behind it no lamp of the room gets at the module.
 local GLASS = [[
-#pragma parameter vec3 deep = 0.012, 0.035, 0.30
+#include "engine/look"
+#pragma parameter vec4 place = 0, 0, 0, 1000
+#pragma parameter vec3 tint = 0.05, 0.14, 0.62
+#pragma parameter float lamps = 1
 
-// Thick blue glass: near black from above, clear blue where the light runs through its length.
+// Thick blue glass over windings: the eye looks two centimetres down into it.
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
-	float facing = clamp(abs(dot(i.Normal, i.View)), 0.0, 1.0);
-	o.Albedo = deep * mix(1.6, 0.7, facing);
-	o.Emissive = deep * 0.10 * pow(1.0 - facing, 2.0);
-	o.Roughness = 0.07;
-	o.Metalness = 0.0;
+	vec3 bent = refract(-i.View, i.Normal, 0.66);
+	vec2 on = vec2(i.WorldPosition.z - place.z, place.x - i.WorldPosition.x);
+	vec2 deep = on + vec2(bent.z, -bent.x) / max(-bent.y, 0.25) * 0.024;
+	float top = smoothstep(0.6, 0.9, i.Normal.y);
+	float board = abs(fract(deep.x / 0.126 + 0.5) - 0.5) * 0.126;
+	float wound = abs(sin(deep.y * 3.14159 / 0.0085));
+	float pixel = clamp(fwidth(deep.y) / 0.0085, 0.0, 1.0);
+	wound = mix(wound, 0.64, pixel);
+	float round_ = sqrt(max(1.0 - pow(board / 0.052, 2.0), 0.0));
+	float coil = smoothstep(0.054, 0.05, board) * (0.25 + 0.75 * wound) * (0.35 + 0.65 * round_);
+	float bar = smoothstep(0.0045, 0.0035, abs(deep.x)) + smoothstep(0.006, 0.005, abs(abs(deep.y) - 0.17));
+	vec3 inside = vec3(0.75, 0.5, 0.36) * coil + vec3(0.55) * clamp(bar, 0.0, 1.0);
+	float way = 1.0 / max(-bent.y, 0.3);
+	float dust = LookFbm(vec3(on * 14.0, 1.0));
+	float wipe = smoothstep(0.35, 0.7, LookNoise(vec3(on.x * 22.0 + on.y * 9.0, on.y * 5.0, 2.0)));
+	o.Albedo = mix(tint * 0.4, inside * pow(tint * 1.5, vec3(way * 0.75)), top);
+	o.Custom[0] = vec4(dust * wipe * 0.05 + 0.012 * smoothstep(0.25, 0.262, max(abs(on.x), abs(on.y))), smoothstep(place.w + 0.03, place.w - 0.02, i.WorldPosition.x), 0.0, 0.0);
+	o.Roughness = 0.07 + 0.12 * dust * wipe;
+	// The row of lamps in the slot stands mirrored in it, 0.17 over it and at the wall.
+	vec3 ray = reflect(-i.View, i.Normal);
+	float mirror = 0.05 + 0.95 * pow(1.0 - clamp(dot(i.Normal, i.View), 0.0, 1.0), 5.0);
+	float run = (place.w + 0.05 - i.WorldPosition.x) / max(ray.x, 0.02);
+	vec2 hit = vec2(i.WorldPosition.z - place.z + ray.z * run, i.WorldPosition.y - place.y + ray.y * run);
+	float row = step(0.02, ray.x) * smoothstep(0.022, 0.008, abs(hit.y - 0.145)) * step(abs(hit.x), 0.13) * smoothstep(0.2, 0.4, abs(fract(hit.x / 0.0155) - 0.5));
+	o.Emissive = vec3(1.0, 0.5, 0.12) * 4.0 * row * mirror * lamps * top;
+}
+
+vec3 Light(SurfaceOutput s, LightSample l) {
+	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
+	float side = max(dot(s.Normal, l.Direction), 0.0);
+	float shine = BrdfGgx(s.Normal, view, l.Direction, max(s.Roughness, 0.09)) * 0.05;
+	return (s.Albedo * side + s.Custom[0].x * side + shine) * s.Custom[0].y * l.Colour * l.Shadow;
+}
+]]
+
+local COPPER = [[
+#include "engine/look"
+#pragma parameter vec4 place = 0, 0, 0, 1000
+
+// Enamelled copper wire: each turn has a bright line, darker where hands and heat were.
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	vec4 piece = i.Attributes[0];
+	float heat = LookFbm(vec3(i.WorldPosition.z * 9.0, i.WorldPosition.y * 9.0, 3.0));
+	float turn = LookHash(vec3(piece.x * 91.0, 3.0, 1.0));
+	vec3 bright = mix(vec3(0.80, 0.36, 0.17), vec3(0.90, 0.50, 0.26), turn);
+	o.Albedo = mix(bright, vec3(0.24, 0.10, 0.07), smoothstep(0.45, 0.75, heat) * 0.7) * (1.0 - 0.6 * piece.z);
+	o.Roughness = 0.34 + 0.2 * heat;
+	o.Custom[0].x = smoothstep(place.w + 0.03, place.w - 0.02, i.WorldPosition.x);
+}
+
+vec3 Light(SurfaceOutput s, LightSample l) {
+	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
+	float side = max(dot(s.Normal, l.Direction), 0.0);
+	float shine = BrdfGgx(s.Normal, view, l.Direction, s.Roughness);
+	return s.Albedo * (side * 0.35 + shine * 0.9) * s.Custom[0].x * l.Colour * l.Shadow;
 }
 ]]
 
@@ -360,6 +439,17 @@ local lamps: MeshPart? = nil
 local lampPower = 0
 local lampLight: PointLight? = nil
 local home = CFrame.identity
+local wallFace = 0
+
+-- Tells the module's own surfaces where they are.
+local function tell(out: number, power: number)
+	local middle = home:PointToWorldSpace(v(0, TALL / 2 + 0.008, out - 0.03 - LONG / 2))
+	local place = Rect.new(middle.X, middle.Y, middle.Z, wallFace)
+	local glass, copper = Frost.Look("BaysModuleGlass", GLASS) :: any, Frost.Look("BaysModuleCopper", COPPER) :: any
+	glass:SetMaterialParameter("place", place)
+	glass:SetMaterialParameter("lamps", power)
+	copper:SetMaterialParameter("place", place)
+end
 
 function Avionics.Build(parent: Instance, origin: CFrame)
 	local front = Kit.Batch(1, 91)
@@ -386,7 +476,11 @@ function Avionics.Build(parent: Instance, origin: CFrame)
 	home = origin * Avionics.Front
 	local box = Kit.Batch(1, 93)
 	module(box)
-	for _, part in Kit.Place(box, parent, home, { Name = "Module" }) do
+	wallFace = origin.X + FACE
+	for surface, part in Kit.Place(box, parent, home, { Name = "Module" }) do
+		if surface == "Copper" then
+			part.MaterialInstance = Frost.Look("BaysModuleCopper", COPPER)
+		end
 		table.insert(moving, { Part = part, Offset = home:ToObjectSpace(part.CFrame) })
 	end
 	local glass = Instance.new("Part")
@@ -428,6 +522,7 @@ function Avionics.Step(seconds: number, out: number)
 	-- The contacts part after the first centimetres: the lamps flicker twice and are out.
 	local since = out - 0.045
 	local power = if since < 0 then 1 elseif since < 0.05 then (if math.floor(seconds * 14) % 2 == 0 then 0.25 else 0.9) else 0
+	tell(out, power)
 	if lamps ~= nil then
 		lamps.EmissiveStrength = lampPower * power
 	end
