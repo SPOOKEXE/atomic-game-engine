@@ -257,6 +257,9 @@ local function dress(shot: number, hull: Hull.Lamps, room: Shop.Shop)
 	end
 	-- In shot 13 it stands behind the camera and is all that lights the near side of the arm.
 	room.Lights[5].Brightness = if shot == 13 then 0.45 else 0.18
+	for _, part in room.AirUnit do
+		part.Visible = shot == 13
+	end
 	for _, eye in room.Robot.Eyes do
 		eye.Beam.Enabled = not outside
 	end
