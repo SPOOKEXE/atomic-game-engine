@@ -688,11 +688,15 @@ TEST_CASE("a change to a traced scene costs what it touched", "[render][gpu][ray
 			.Plants = scene.Done.Plants - before.Plants,
 			.Emitters = scene.Done.Emitters - before.Emitters,
 			.Materials = scene.Done.Materials - before.Materials,
+			.Bytes = scene.Done.Bytes - before.Bytes,
 		};
 	};
 	const float power = scene.EmitterPower;
 	REQUIRE(power > 0.0f);
 	REQUIRE(scene.EmitterCount > 0);
+
+	// While nothing changes nothing is sent.
+	CHECK(done([] {}).Bytes == 0);
 
 	// Things move while something glows, and so does what glows.
 	const RayScene::Tally moved = done([&] {

@@ -14,6 +14,7 @@
 #include "raytrace/GeometryScene.hpp"
 #include "raytrace/RayGround.hpp"
 #include "raytrace/RowMatcher.hpp"
+#include "raytrace/SentRows.hpp"
 #include "raytrace/SurfaceMeans.hpp"
 
 #include <engine/parallel/Tasks.hpp>
@@ -281,7 +282,8 @@ namespace engine::render {
 			uint64_t Means = 0;		// Images averaged for flat materials.
 			uint64_t Plants = 0;	// Walks over every batch of plants.
 			uint64_t Emitters = 0;	// Lists of emissive triangles.
-			uint64_t Materials = 0; // Uploads of the material rows.
+			uint64_t Materials = 0; // Looks for changed material rows.
+			uint64_t Bytes = 0;		// Sent to the device's buffers.
 		};
 		Tally Done;
 
@@ -642,6 +644,9 @@ namespace engine::render {
 		bool MaterialsDirty = true, LightsDirty = true, CutoutsDirty = true;
 
 		RayBuffer InstanceNodes, Instances, MeshNodes, Triangles, Corners, MaterialRows;
+		// What `MaterialRows` and `LightRows` have.
+		SentRows<RayMaterial> SentMaterials;
+		SentRows<RayEmitter> SentLights;
 		// What uploads of an ordinary size go through, made once.
 		SDL_GPUTransferBuffer *Staging = nullptr;
 		uint64_t Count = 0, Version = 1, GeometryVersion = 0;

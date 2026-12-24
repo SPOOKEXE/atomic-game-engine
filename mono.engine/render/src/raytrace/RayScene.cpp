@@ -1579,31 +1579,35 @@ namespace engine::render {
 		rows(MeshNodes, Geometry.MeshNodes(), changes.MeshNodes);
 		rows(Triangles, Geometry.Triangles(), changes.Triangles);
 		rows(Corners, Geometry.Corners(), changes.Triangles, 3);
-		const GeometryRange everything{0, std::numeric_limits<uint32_t>::max()};
-		const std::span<const GeometryRange> all(&everything, 1), none;
-		std::vector<RayMaterial> worn;
 		if (MaterialsDirty) {
 			++Done.Materials;
-			worn = Materials;
-			for (RayMaterial &material : worn) {
+			SentMaterials.Begin(Materials.size());
+			for (uint32_t index = 0; index < Materials.size(); ++index) {
+				RayMaterial material = Materials[index];
 				for (int32_t *map : {&material.Colour, &material.EmissiveMap})
 					*map = Colours.MapOf(*map);
 				for (int32_t *map :
 					 {&material.Normal, &material.Roughness, &material.Metalness, &material.Packed})
 					*map = Data.MapOf(*map);
+				SentMaterials.Put(index, material);
 			}
+			rows(MaterialRows, SentMaterials.Rows(), SentMaterials.Changed());
 		}
-		rows(MaterialRows, worn, MaterialsDirty ? all : none);
-		std::vector<RayEmitter> lights(Lights.size() * 3 + Emitters.size());
 		if (LightsDirty) {
-			static_assert(sizeof(RayLight) == sizeof(RayEmitter) * 3);
-			if (!Lights.empty())
-				std::memcpy(
-					static_cast<void *>(lights.data()), Lights.data(), Lights.size() * sizeof(RayLight)
-				);
-			std::copy(Emitters.begin(), Emitters.end(), lights.begin() + ptrdiff_t(Lights.size() * 3));
+			// A light takes the room of three emitters, which come after the lights.
+			using LightParts = std::array<RayEmitter, 3>;
+			static_assert(sizeof(RayLight) == sizeof(LightParts));
+			const uint32_t before = uint32_t(Lights.size() * 3);
+			SentLights.Begin(before + Emitters.size());
+			for (uint32_t light = 0; light < Lights.size(); ++light) {
+				const LightParts parts = std::bit_cast<LightParts>(Lights[light]);
+				for (uint32_t part = 0; part < 3; ++part)
+					SentLights.Put(light * 3 + part, parts[part]);
+			}
+			for (uint32_t emitter = 0; emitter < Emitters.size(); ++emitter)
+				SentLights.Put(before + emitter, Emitters[emitter]);
+			rows(LightRows, SentLights.Rows(), SentLights.Changed());
 		}
-		rows(LightRows, lights, LightsDirty ? all : none);
 		if (!sound) return refused();
 		MaterialsDirty = LightsDirty = false;
 		if (sends.empty() && growths.empty()) {
@@ -1614,6 +1618,7 @@ namespace engine::render {
 		size_t total = 0;
 		for (const Send &part : sends)
 			total += part.Size;
+		Done.Bytes += total;
 		// A buffer of its own for the few that are large, so that none of that stays.
 		const bool own = total > STAGING_BYTES;
 		SDL_GPUTransferBuffer *transfer = own ? nullptr : Staging;
