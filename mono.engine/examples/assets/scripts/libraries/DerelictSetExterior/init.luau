@@ -247,6 +247,7 @@ local function lamps(parent: Instance, origin: CFrame)
 end
 
 local function build(parent: Instance, origin: CFrame)
+	local began = os.clock()
 	home, dressed = origin, -1
 	table.clear(movers)
 	rings(parent, origin)
@@ -255,14 +256,16 @@ local function build(parent: Instance, origin: CFrame)
 	fleet(parent, origin)
 	lamps(parent, origin)
 	task.wait()
-	gantry = Gantry.Build(parent, origin * GANTRY)
+	local rig, stock = Gantry.Stock(), Tug.Stock()
+	local made = os.clock()
+	Stock.Finish()
+	gantry = Gantry.Build(parent, origin * GANTRY, rig)
 	tether = Gantry.Tubes("Tether", parent, 60, 0.02, Color3.fromRGB(210, 196, 168))
-	task.wait()
-	local stock = Tug.Stock()
 	for shot in FLIGHTS do
 		cabins[shot] = Tug.Build(parent, stock)
 	end
-	print(string.format("Derelict: exterior built %d triangles, %d stand in %d parts", Stock.Triangles, Stock.Placed, Stock.Draws))
+	print(string.format("Derelict: exterior built %d triangles in %.2f s and placed them in %.2f s, %d stand in %d parts",
+		Stock.Triangles, made - began, os.clock() - made, Stock.Placed, Stock.Draws))
 end
 
 local function flightAt(shot: number, seconds: number): CFrame
@@ -372,12 +375,12 @@ local Exterior: Types.SetModule = {
 		},
 		{
 			Id = 4, Seconds = 5, Look = "CockpitDay",
-			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, v3(0.78, 0.84, 0.38), v3(0.76, 0.83, 0.34), v3(-0.08, 0.5, -0.9), v3(-0.08, 0.5, -0.9), 58, 1.1, 0),
+			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, v3(0.5, 1.14, 0.64), v3(0.48, 1.13, 0.59), v3(-0.02, 0.62, -0.8), v3(-0.02, 0.62, -0.8), 58, 1.3, 0),
 			Cues = { { At = 0, Clip = "Fly", From = FLIGHTS[4].From, To = FLIGHTS[4].To } },
 		},
 		{
 			Id = 5, Seconds = 5, Look = "CockpitTunnel",
-			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, v3(-0.78, 0.84, 0.38), v3(-0.75, 0.83, 0.33), v3(-0.2, 0.54, -0.9), v3(-0.2, 0.54, -0.9), 60, 1.1, 0),
+			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, v3(-0.36, 1.26, 0.7), v3(-0.34, 1.24, 0.62), v3(0.01, 0.54, -0.8), v3(0.01, 0.54, -0.8), 62, 1.3, 0),
 			Cues = { { At = 0, Clip = "FlyLean", From = FLIGHTS[5].From, To = FLIGHTS[5].To } },
 		},
 		{

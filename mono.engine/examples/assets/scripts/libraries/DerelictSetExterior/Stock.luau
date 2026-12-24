@@ -6,7 +6,9 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Kit = require(script.Parent.Parent.DerelictKit)
 
 type Look = { Material: Material, Color: Color3?, Glow: number? }
-export type Item = { { Part: MeshPart, Offset: CFrame } }
+type Member = { Item: Item, At: CFrame }
+-- Either parts of its own or others that stand round it.
+export type Item = { Pieces: { { Part: MeshPart, Offset: CFrame } }, Members: { Member } }
 export type MakeOptions = {
 	-- 1 beside the camera, 0.5 and 0.25 further off.
 	Detail: number?,
@@ -25,47 +27,36 @@ local BLOCKS = { "Metal", "Metal", "Metal", "Black", "Metal", "Metal", "Aluminiu
 
 local Stock = { Triangles = 0, Placed = 0, Draws = 0, Dark = DARK, Blocks = BLOCKS }
 
--- Builds one item. `build` writes into the batch round the item's own origin.
+type Order = { Batch: Kit.Batch, Name: string, Wear: { [string]: Look }?, Item: Item }
+type Wish = { Item: Item, Parent: Instance, Frame: CFrame, Scale: number, Placed: { [BasePart]: CFrame } }
+-- What was built and placed since the last Finish.
+local orders: { Order } = {}
+local wishes: { Wish } = {}
+
+-- Builds one item. `build` writes into the batch round the item's own origin. The engine takes
+-- some ticks to accept a mesh however many it is given, so the item has no parts until Finish
+-- hands all of them over together.
 function Stock.Make(name: string, build: (batch: Kit.Batch) -> (), options: MakeOptions?): Item
 	local choice: MakeOptions = options or {}
 	local batch = Kit.Batch(choice.Detail or 1, choice.Seed or 1)
 	build(batch)
 	Stock.Triangles += Kit.Triangles(batch)
-	local item: Item = {}
-	for surface, part in Kit.Place(batch, shelf, CFrame.identity, { Name = name }) do
-		local look = if choice.Wear ~= nil then choice.Wear[surface] else nil
-		if look ~= nil then
-			part.MaterialInstance = look.Material
-			part.Color = look.Color or Color3.new(1, 1, 1)
-			part.EmissiveStrength = look.Glow or 0
-		end
-		-- Lamps and paint are thin things on something that throws the same shadow already.
-		if string.find(surface, "Lamp", 1, true) ~= nil or string.find(surface, "Ink", 1, true) ~= nil then
-			part.CastShadow = false
-		end
-		table.insert(item, { Part = part, Offset = part.CFrame })
-	end
+	local item: Item = { Pieces = {}, Members = {} }
+	table.insert(orders, { Batch = batch, Name = name, Wear = choice.Wear, Item = item })
 	return item
 end
 
 -- One item out of others that stand round it, so a hub is one arm five times and costs the
 -- triangles of one. Copies of a mesh are one draw.
-function Stock.Group(members: { { Item: Item, At: CFrame } }): Item
-	local all: Item = {}
-	for _, member in members do
-		for _, piece in member.Item do
-			table.insert(all, { Part = piece.Part, Offset = member.At * piece.Offset })
-		end
-	end
-	return all
+function Stock.Group(members: { Member }): Item
+	return { Pieces = {}, Members = members }
 end
 
--- Stands an item at a frame, `scale` times its size, and answers its parts with their places on
--- that frame, for those that move later.
-function Stock.Put(item: Item, parent: Instance, frame: CFrame, scale: number?): { [BasePart]: CFrame }
-	local grown = scale or 1
-	local placed: { [BasePart]: CFrame } = {}
-	for _, piece in item do
+local function stand(item: Item, wish: Wish, inner: CFrame)
+	for _, member in item.Members do
+		stand(member.Item, wish, inner * member.At)
+	end
+	for _, piece in item.Pieces do
 		local from = piece.Part
 		local part = Instance.new("MeshPart")
 		part.Name = from.Name
@@ -73,20 +64,61 @@ function Stock.Put(item: Item, parent: Instance, frame: CFrame, scale: number?):
 		part.CanCollide, part.CanQuery, part.CanTouch = false, false, false
 		part.CastShadow = from.CastShadow
 		part.MeshId = from.MeshId
-		part.Size = from.Size * grown
-		local offset = piece.Offset.Rotation + piece.Offset.Position * grown
-		part.CFrame = frame * offset
+		part.Size = from.Size * wish.Scale
+		local offset = inner * piece.Offset
+		offset = offset.Rotation + offset.Position * wish.Scale
+		part.CFrame = wish.Frame * offset
 		part.Color = from.Color
 		part.Transparency = from.Transparency
 		part.EmissiveTint = from.EmissiveTint
 		part.EmissiveStrength = from.EmissiveStrength
 		part.MaterialInstance = from.MaterialInstance
-		part.Parent = parent
-		placed[part] = offset
+		part.Parent = wish.Parent
+		wish.Placed[part] = offset
 		Stock.Draws += 1
 		Stock.Placed += from.TrianglesCount
 	end
-	return placed
+end
+
+-- Stands an item at a frame, `scale` times its size, and answers its parts with their places on
+-- that frame, for those that move later. While meshes wait for Finish the answer is empty until then.
+function Stock.Put(item: Item, parent: Instance, frame: CFrame, scale: number?): { [BasePart]: CFrame }
+	local wish: Wish = { Item = item, Parent = parent, Frame = frame, Scale = scale or 1, Placed = {} }
+	if #orders == 0 then
+		stand(item, wish, CFrame.identity)
+	else
+		table.insert(wishes, wish)
+	end
+	return wish.Placed
+end
+
+-- Hands every mesh to the engine, waits once for all, and stands what was put.
+function Stock.Finish()
+	local list = {}
+	for index, order in orders do
+		list[index] = { Batch = order.Batch, Parent = shelf, Options = { Name = order.Name } }
+	end
+	for index, parts in Kit.PlaceAll(list) do
+		local order = orders[index]
+		for surface, part in parts do
+			local look = if order.Wear ~= nil then order.Wear[surface] else nil
+			if look ~= nil then
+				part.MaterialInstance = look.Material
+				part.Color = look.Color or Color3.new(1, 1, 1)
+				part.EmissiveStrength = look.Glow or 0
+			end
+			-- Lamps and paint are thin things on something that throws the same shadow already.
+			if string.find(surface, "Lamp", 1, true) ~= nil or string.find(surface, "Ink", 1, true) ~= nil then
+				part.CastShadow = false
+			end
+			table.insert(order.Item.Pieces, { Part = part, Offset = part.CFrame })
+		end
+	end
+	for _, wish in wishes do
+		stand(wish.Item, wish, CFrame.identity)
+	end
+	table.clear(orders)
+	table.clear(wishes)
 end
 
 -- Shows or hides parts where they stand. What only one shot has waits in its place unseen, as a

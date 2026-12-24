@@ -162,12 +162,12 @@ local function cabin(batch: Batch)
 
 	-- The dash: a deep shelf up to the glass and the block that holds the radar.
 	Kit.Piece(batch)
-	S.Box(batch, "Metal", C(0, 0.34, -1.2) * CFrame.Angles(rad(3), 0, 0), v3(2.1, 0.05, 0.42), 0.012)
-	S.Box(batch, "Metal", C(0, 0.31, -1.0), v3(2, 0.045, 0.1), 0.01)
+	S.Box(batch, "Black", C(0, 0.34, -1.2) * CFrame.Angles(rad(3), 0, 0), v3(2.1, 0.05, 0.42), 0.012)
+	S.Box(batch, "Black", C(0, 0.31, -1.0), v3(2, 0.045, 0.1), 0.01)
 	for tag = 0, 6 do
 		S.Box(batch, "Aluminium", C(-0.84 + tag * 0.28, 0.31, -0.945), v3(0.03, 0.05, 0.012), 0.003)
 	end
-	S.Box(batch, "Metal", SCREEN * C(0, 0, -0.11), v3(0.66, 0.42, 0.2), 0.02)
+	S.Box(batch, "Black", SCREEN * C(0, 0, -0.11), v3(0.66, 0.42, 0.2), 0.02)
 	S.Box(batch, "Metal", SCREEN * C(0, 0.225, -0.05), v3(0.64, 0.05, 0.16), 0.01)
 	local bezel = S.FlatPatch(SCREEN * C(0, 0, -0.012), 0.6, 0.37)
 	for _, strip in { { 0, 0, 0.6, 0.035 }, { 0, 0.335, 0.6, 0.37 }, { 0, 0.035, 0.035, 0.335 }, { 0.565, 0.035, 0.6, 0.335 } } do
@@ -194,7 +194,7 @@ local function cabin(batch: Batch)
 		toggles(batch, panel, 0.04, 0.075, 4)
 		M.Text(batch, panel, 0.1, 0.03, if side < 0 then "TRIM" else "RCS", { Height = 0.018, Ink = "InkWhite" })
 		-- The hood wing over it, as wide as the sill.
-		S.Box(batch, "Metal", C(side * 0.72, 0.37, -1.02) * CFrame.Angles(0, side * rad(-24), side * rad(-7)), v3(0.72, 0.03, 0.2), 0.008)
+		S.Box(batch, "Black", C(side * 0.72, 0.37, -1.02) * CFrame.Angles(0, side * rad(-24), side * rad(-7)), v3(0.72, 0.03, 0.2), 0.008)
 	end
 	-- Under the radar: the row of lettered keys and the trim wheel, then the knee wall.
 	local low = face(v3(0, -0.04, -0.79), v3(0, 0.36, 1), Vector3.yAxis, 0.64, 0.14)
@@ -375,6 +375,7 @@ function Tug.Stock(): Goods
 	}
 end
 
+-- Puts one cabin together, once Stock.Finish has made its parts.
 function Tug.Build(parent: Instance, goods: Goods): Cabin
 	local parts = Stock.Put(goods.Cabin, parent, CFrame.identity)
 	for part, frame in Stock.Put(goods.Glass, parent, CFrame.identity) do

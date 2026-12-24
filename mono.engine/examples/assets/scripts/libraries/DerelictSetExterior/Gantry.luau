@@ -184,17 +184,17 @@ function Gantry.Lay(parts: { BasePart }, points: { Vector3 }, origin: CFrame)
 	end
 end
 
-function Gantry.Build(parent: Instance, origin: CFrame): Built
-	local parts: { [BasePart]: CFrame } = {}
-	for _, item in {
-		Stock.Make("Gantry", rig, { Detail = 1, Seed = 51 }),
-		Stock.Make("GantryWords", words, { Detail = 1, Seed = 52 }),
-		Stock.Make("GantryClip", clip, { Detail = 1, Seed = 53 }),
-	} do
-		for part, offset in Stock.Put(item, parent, origin) do
-			parts[part] = offset
-		end
-	end
+function Gantry.Stock(): Stock.Item
+	return Stock.Group({
+		{ Item = Stock.Make("Gantry", rig, { Detail = 1, Seed = 51 }), At = CFrame.identity },
+		{ Item = Stock.Make("GantryWords", words, { Detail = 1, Seed = 52 }), At = CFrame.identity },
+		{ Item = Stock.Make("GantryClip", clip, { Detail = 1, Seed = 53 }), At = CFrame.identity },
+	})
+end
+
+-- Puts the gantry up, once Stock.Finish has made its parts.
+function Gantry.Build(parent: Instance, origin: CFrame, stock: Stock.Item): Built
+	local parts = Stock.Put(stock, parent, origin)
 	local bulb = Instance.new("Part")
 	bulb.Name = "GantryLamp"
 	bulb.Anchored, bulb.CanCollide, bulb.CanQuery, bulb.CanTouch = true, false, false, false
