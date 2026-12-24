@@ -216,6 +216,10 @@ goes takes 30 ms there.
   the picture and the sky, not what rays would find. Rays do not meet it: a traced mirror
   shows the bed of a lake without its water, and light reaches the bed as through air.
 - Clouds shadow the ground in the `ray-trace` frames, not in `Path Traced`.
+- The camera sees every plant as the raster frame draws it. A traced mirror shows a wood
+  as the boxes of haze rays meet, in the colour of its leaves, with no trunks or crowns.
+- `reference-trace` has no plants at all, neither in sight nor in shadow or bounced light.
+  Compare a profile with it where none stand.
 - Smooth ground shows a ray the average colour of each layer's images, with the layers in
   the same places as the drawn ground has them. Two views of one world share one copy,
   which is finest around the first of them.
