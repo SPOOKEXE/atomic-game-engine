@@ -20,12 +20,17 @@ local GAP = 0.42
 
 local Fittings = {}
 
--- Pins a sheet flat on a patch, its middle at (u, v) and turned by some degrees.
-local function pin(parent: Instance, origin: CFrame, patch: Patch, name: string, u: number, y: number, wide: number, degrees: number, lift: number?)
-	local sheet = Papers.Sheet(name, wide, 0.006)
-	sheet.CFrame = origin * patch.At(u, y, (lift or 0) + 0.011) * CFrame.Angles(0, 0, math.rad(degrees))
-	sheet.CastShadow = true
-	sheet.Parent = parent
+-- What a sheet needs to be pinned: where it hangs and the list its making goes to.
+type Pins = { Parent: Instance, Origin: CFrame, Jobs: { () -> () } }
+
+-- Pins a sheet flat on a patch, its middle at (u, y) and turned by some degrees.
+local function pin(pins: Pins, patch: Patch, name: string, u: number, y: number, wide: number, degrees: number)
+	table.insert(pins.Jobs, function()
+		local sheet = Papers.Sheet(name, wide, 0.006)
+		sheet.CFrame = pins.Origin * patch.At(u, y, 0.011) * CFrame.Angles(0, 0, math.rad(degrees))
+		sheet.CastShadow = true
+		sheet.Parent = pins.Parent
+	end)
 end
 
 -- The latch of a locker: a black tray with a bent steel handle.
@@ -153,7 +158,7 @@ local function rack(batch: Batch, bay: number)
 end
 
 -- The white hatch by the camera: a thick leaf with a wheel in its dish, a rail and plates.
-local function hatch(batch: Batch, parent: Instance, origin: CFrame)
+local function hatch(batch: Batch, pins: Pins)
 	local near, far = Shell.Ends(0)
 	-- The wall round it.
 	local wall = Forms.Wall(true, FRONT - 0.09, near, far, 0.1, HIGH)
@@ -205,7 +210,7 @@ local function hatch(batch: Batch, parent: Instance, origin: CFrame)
 	for _, sheet in {
 		{ "Tape", 0.86, 1.6, 0.17, -2 }, { "NoteA", 1.17, 1.7, 0.2, 4 }, { "Tag", 1.2, 1.5, 0.13, -1 }, { "Roster", 1.18, 1.22, 0.19, -3 }, { "NoteB", 0.72, 0.86, 0.2, 5 },
 	} do
-		pin(parent, origin, face, sheet[1] :: string, sheet[2] :: number, sheet[3] :: number, sheet[4] :: number, sheet[5] :: number)
+		pin(pins, face, sheet[1] :: string, sheet[2] :: number, sheet[3] :: number, sheet[4] :: number, sheet[5] :: number)
 	end
 	-- Beside the hatch towards the camera: out of the picture, so it only has to throw light
 	-- back and stand in the visor as something.
@@ -258,9 +263,9 @@ local function gap(batch: Batch, bay: number)
 end
 
 -- Dresses the left side of a bay.
-function Fittings.Bay(batch: Batch, parent: Instance, origin: CFrame, bay: number)
+function Fittings.Bay(batch: Batch, pins: Pins, bay: number)
 	if bay == 0 then
-		hatch(batch, parent, origin)
+		hatch(batch, pins)
 		return
 	end
 	gap(batch, bay)
@@ -274,7 +279,7 @@ function Fittings.Bay(batch: Batch, parent: Instance, origin: CFrame, bay: numbe
 	end
 	local face = Greeble.Part(row, 0, 0, row.Width, row.Height, 0.022)
 	local function on(index: number, name: string, share: number, y: number, size: number, degrees: number)
-		pin(parent, origin, face, name, (index - 1 + share) * wide, y, size, degrees)
+		pin(pins, face, name, (index - 1 + share) * wide, y, size, degrees)
 	end
 	if bay == 1 then
 		on(1, "Roster", 0.6, 0.62, 0.2, -2)

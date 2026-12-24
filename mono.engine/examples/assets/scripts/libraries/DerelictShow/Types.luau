@@ -25,7 +25,7 @@ export type CameraKey = {
 -- goes from `From` to `To` over the time the cue has. It is where the hips are, and it
 -- looks the way the astronaut faces. `Speed` is that of the clip, 1 without it. Cues one
 -- after the other with the same clip go on with it, so one that stands and then glides is
--- two cues. A walk has to cover what its clip does, `Astronaut.Pace(clip)` metres a second.
+-- two cues. A walk has to cover what its clip does, or the boots slide.
 export type Cue = {
 	At: number,
 	Clip: string,
@@ -69,8 +69,6 @@ export type SetModule = {
 -- tells it with `Places` once it is built.
 export type Figure = {
 	Model: Model,
-	-- Plays a clip by the world's clock.
-	Play: (self: Figure, clip: string, frame: CFrame?) -> (),
 	-- Stands the figure at one second of a clip, its hips at a frame of the world.
 	Pose: (self: Figure, clip: string, seconds: number, frame: CFrame) -> (),
 	-- Puts a part in a hand, or with nil takes it out again.
