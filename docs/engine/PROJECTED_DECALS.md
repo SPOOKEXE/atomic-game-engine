@@ -38,6 +38,10 @@ follows that part.
 `decal:Stamp(place, part)` copies the decal to another place. With a `part` the
 stamp sticks to it and follows it. `decal:Clear()` removes every stamp.
 
+Smooth ground counts as one part. A stamp given any piece of it, which is what a raycast
+returns, or the `Terrain` itself stays in the world while the ground round it is dug,
+loaded and unloaded.
+
 A stamp is not an instance. It is a small row in a pool, so a gun can make
 hundreds. It takes its look from the decal it was stamped from, and changing that
 decal changes its stamps. A decal with `Enabled = false` paints nothing itself but
@@ -81,6 +85,7 @@ plain square.
 | Surface | Rule |
 |---|---|
 | Opaque and cut-out parts, meshes, terrain | Painted. |
+| Smooth ground | Painted, by the tags of the `Terrain`. For `ParentOnly` put the decal under the `Terrain`, or stamp on it. Far off, where the ground is drawn coarser and some way from its true place, the box reaches as much deeper for the ground alone. With voxels of 1 m and the usual `Detail`, a mark on a cliff is whole to 2 km and faded at 3 km, where the cliff is drawn leaning. After a jump of kilometres a mark shows once the ground there has arrived. |
 | Transparent parts | Not painted. The paint shows on the opaque surface behind. |
 | Characters | Not painted unless `Receivers` is `Everything` or `Characters`. |
 | Moving parts | A decal under a part, or a stamp given a part, moves with it. Any other decal stays in the world, and a part passing through it is painted while it is inside. |

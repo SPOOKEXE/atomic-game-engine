@@ -44,7 +44,10 @@ void main() {
 	if (lens.y > surface) discard;
 
 	float axial = textureLod(sceneDepth, inUv, 0.0).r;
-	vec3 far = WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, inUv, min(axial, view.Row.Screen.z * 0.999));
+	vec3 far = WorldAtLinearDepth(
+		view.Row.InverseViewProjection, view.Row.CameraDepth, LensMiddle(view.Row.ViewProjection), inUv,
+		min(axial, view.Row.Screen.z * 0.999)
+	);
 	vec3 from = view.Row.Images.w > 0.0 ? lens : view.Row.Eye.xyz;
 	vec3 ray = far - from;
 	float travelled = length(ray);

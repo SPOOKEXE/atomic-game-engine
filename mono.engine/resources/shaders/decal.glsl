@@ -18,9 +18,15 @@ struct DecalRow {
 	vec4 Cell;
 	// One bit per receiver class it paints.
 	uvec4 Classes;
-	// x: which maps are bound.
+	// x: which maps are bound. y: a float, how much deeper the box is for ground.
 	uvec4 Maps;
 };
+
+// Metres added to each end of the box where it meets smooth ground, which is drawn
+// that far from its true place at a distance.
+float DecalSlack(DecalRow row) {
+	return uintBitsToFloat(row.Maps.y);
+}
 
 const uint DECAL_COLOUR_MAP = 1u;
 const uint DECAL_NORMAL_MAP = 2u;

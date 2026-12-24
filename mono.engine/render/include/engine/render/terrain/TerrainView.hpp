@@ -26,6 +26,12 @@ namespace engine::render {
 	struct TerrainView {
 		scene::TerrainSnapshot Ground;
 		world::WorldOrigin Origin;
+		// The `Terrain`'s handle and its `scene::TagBits`, for what asks whose surface a
+		// pixel shows.
+		//@{
+		uint64_t Source = 0;
+		uint64_t Tags = 0;
+		//@}
 		float Horizon = 4096.0f;
 		float Detail = 3.0f;
 		// By their order of drawing.

@@ -45,7 +45,7 @@ namespace engine::render {
 		glm::vec4 Cell{};
 		// One bit per receiver class it paints.
 		glm::uvec4 Classes{};
-		// x: which maps are bound, by `DecalMap`.
+		// x: which maps are bound, by `DecalMap`. y: `VisibleDecal::Slack`, as its bits.
 		glm::uvec4 Maps{};
 	};
 	static_assert(sizeof(DecalRow) == 176);
@@ -62,6 +62,25 @@ namespace engine::render {
 	// The names of a decal's maps in `DecalMap` order.
 	std::array<core::Name, 5> DecalMaps(const effects::DecalInstance &decal);
 
+	// The smooth ground a view draws, which is no row of its draw list.
+	struct DecalGround {
+		// The `Terrain`'s handle, or zero without ground.
+		uint64_t Source = 0;
+		uint64_t Tags = 0;
+		// Whom it is drawn for. The furthest of the three axes is what counts.
+		core::Vector3 Eye{};
+		// Where it starts to leave its full detail and where that is gone, in metres.
+		//@{
+		float Whole = 0.0f;
+		float Coarse = 0.0f;
+		//@}
+		// Metres between two samples at full detail.
+		float VoxelSize = 1.0f;
+
+		// How far the ground drawn at a place may be from where it is, in metres.
+		float OffBy(const core::Vector3 &place) const;
+	};
+
 	// The camera a view's decals are picked for.
 	struct DecalView {
 		glm::mat4 ViewProjection{1.0f};
@@ -70,6 +89,7 @@ namespace engine::render {
 		uint32_t Height = 0;
 		// What `FadeDistance` is measured from.
 		scene::Viewer Viewer;
+		DecalGround Ground{};
 	};
 
 	struct VisibleDecal {
@@ -80,6 +100,8 @@ namespace engine::render {
 		// Its box's local axes in the world, and the world box around it.
 		std::array<core::Vector3, 3> Axes;
 		core::AABB Bounds;
+		// Metres the box is deeper at each end for ground alone: see `DecalGround::OffBy`.
+		float Slack = 0.0f;
 	};
 
 	// The pixels a view's decals may touch, empty when it sees none.
@@ -130,7 +152,7 @@ namespace engine::render {
 	// @param cameraDepth `PbrUniforms::CameraDepth`.
 	PixelRays RaysOf(const DecalView &view, const glm::vec4 &cameraDepth);
 
-	// Which rows of a draw list each visible decal may paint.
+	// Which rows of a draw list each visible decal may paint, and the ground.
 	class DecalReceiverPlan {
 	  public:
 		// The most classes besides plain scenery.
@@ -142,18 +164,32 @@ namespace engine::render {
 		// @param order      Which of them are drawn, and in which slot order.
 		// @param viewWorld  The world of a row that names none.
 		// @param decalWorld `DecalFrame::World`.
+		// @param ground     The ground of the decals' world.
 		void Build(
 			std::span<const effects::DecalInstance> decals,
 			std::span<const VisibleDecal> visible,
 			std::span<const scene::DrawInstance> rows,
 			std::span<const uint32_t> order,
 			core::Name viewWorld,
-			core::Name decalWorld
+			core::Name decalWorld,
+			const DecalGround &ground = {}
 		);
 
-		// The class of each entry of `order`; empty when every row is plain scenery.
+		// The class of each entry of `order`; empty when everything is plain scenery.
 		std::span<const uint8_t> Marks() const {
 			return Classes.size() > 1 ? std::span<const uint8_t>(MarkOf) : std::span<const uint8_t>{};
+		}
+
+		// What the ground is marked with: its class, and `GROUND_BIT` when a decal is
+		// deeper there. Zero needs no mark.
+		uint32_t GroundMark() const {
+			return MarkOfGround;
+		}
+		static constexpr uint32_t GROUND_BIT = 128;
+
+		// Round every decal the plan is of.
+		const core::AABB &Reach() const {
+			return Painted;
 		}
 
 		// The highest class in use.
@@ -222,6 +258,8 @@ namespace engine::render {
 		std::unordered_map<uint64_t, uint32_t> OwnerOf;
 		// Per entry of `order`, its owner plus one.
 		std::vector<uint32_t> OwnerAt;
+		uint32_t MarkOfGround = 0;
+		core::AABB Painted;
 		uint32_t RefusedRows = 0;
 	};
 
