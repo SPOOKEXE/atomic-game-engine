@@ -41,7 +41,9 @@ const uint RAY_CUTOUT = 8u;
 const uint RAY_PIXELATED = 16u;
 // Its triangles are in the light list, so a surface may be sampled directly.
 const uint RAY_LISTED = 32u;
-// A box of plants: `Emission.w` is how much leaf a cubic metre of it has.
+// A box of plants: `Emission.w` is how much leaf a cubic metre of it has, `Values.y` the
+// light a leaf sends out of its far side for each part off the near one, and `Values.x`
+// the share of a plant's leaf that lies behind more of the same plant.
 const uint RAY_HAZE = 64u;
 // Smooth ground: the row heads the rows of its layers, as `RayScene::SyncGround` lays
 // them out.
@@ -64,6 +66,56 @@ const uint RAY_CAMERA = 1u, RAY_BOUNCE = 2u, RAY_SHADOW = 4u;
 const uint RAY_CAMERA_BLENDED = 8u, RAY_BOUNCE_BLENDED = 16u, RAY_SHADOW_BLENDED = 32u;
 // Ground is in none of those, so whatever else traces does not meet it.
 const uint RAY_GROUND = 128u;
+// Boxes of haze, which are in none of the others either.
+const uint RAY_CAMERA_HAZE = 256u, RAY_BOUNCE_HAZE = 512u, RAY_SHADOW_HAZE = 1024u;
+const uint RAY_ANY_HAZE = RAY_CAMERA_HAZE | RAY_BOUNCE_HAZE | RAY_SHADOW_HAZE;
+
+// What `TraceScene` does with haze. A ray that looks for a surface meets a leaf of each
+// box at a depth that `hazeSeed` and the box choose, so the nearest of them is as far off
+// as it is through plants on average, however the boxes overlap. With `hazeSums` it stops
+// at none, and `hazeDepth` grows by the leaf it goes through for each square metre.
+uint hazeSeed = 0u;
+bool hazeSums = false;
+float hazeDepth = 0.0;
+// Where the haze it went through begins.
+float hazeBegins = 1e30;
+// Towards where the leaf a ray leaves was seen from, or zero when it leaves something
+// else. A plant is no even haze: its own leaves are close round the leaf, on all sides but
+// the one it was seen from.
+vec3 hazeSeen = vec3(0.0);
+// The part of a ray like that which its own plant stops, with `hazeSums`.
+float hazeOwn = 0.0;
+
+// That part, where plants hide `hides` of themselves. It is what lies in the dark of the
+// side one sees of a ball, lit from where the ray goes.
+float RayOwnPlant(float hides, vec3 direction) {
+	return hazeSeen == vec3(0.0) ? 0.0 : hides * 0.5 * (1.0 - dot(hazeSeen, direction));
+}
+
+// How far into its own plant a ray gets, in parts of how far it gets through many.
+const float OWN_PLANT_DEPTH = 0.1;
+
+uint RayHash(uint value) {
+	value ^= value >> 16;
+	value *= 0x21f0aaadu;
+	value ^= value >> 15;
+	value *= 0xd35a2d97u;
+	value ^= value >> 15;
+	return value;
+}
+
+// From where to where a ray is inside a box of haze. No place comes before its start, and
+// the second is not past the first when it misses.
+vec2 RayHazeSpan(RayInstance held, vec3 origin, vec3 direction) {
+	vec3 offset = origin - held.Position.xyz, from, along;
+	for (int axis = 0; axis < 3; ++axis) {
+		from[axis] = dot(held.Rows[axis].xyz, offset) + held.Rows[axis].w;
+		along[axis] = dot(held.Rows[axis].xyz, direction);
+	}
+	vec3 over = RayInverse(along), one = (-0.5 - from) * over, two = (0.5 - from) * over;
+	vec3 low = min(one, two), high = max(one, two);
+	return vec2(max(max(low.x, low.y), max(low.z, 0.0)), min(high.x, min(high.y, high.z)));
+}
 
 struct SceneHit {
 	float Distance;
@@ -166,6 +218,30 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 				at = hitLeft ? first : first + 1u;
 				descended = true;
 			}
+		} else if ((rayInstances.Data[first].Where.z & mask & RAY_ANY_HAZE) != 0u) {
+			RayInstance instance = rayInstances.Data[first];
+			vec2 span = RayHazeSpan(instance, origin, direction);
+			if (span.y > span.x) {
+				RayMaterial leaves = rayMaterials.Data[instance.Where.y];
+				float thick = leaves.Emission.w;
+				// One plant, however many boxes meet where it is.
+				float own = span.x <= 0.0 ? RayOwnPlant(leaves.Values.x, direction) : 0.0;
+				if (hazeSums) {
+					hazeOwn = max(hazeOwn, own);
+					hazeDepth += thick * max(min(span.y, farthest) - span.x, 0.0);
+					hazeBegins = min(hazeBegins, span.x);
+				} else {
+					float pick = float(RayHash(hazeSeed ^ first * 0x9e3779b9u)) * 2.3283064365386963e-10;
+					float at = span.x - log(max(1.0 - pick, 1e-7)) / max(thick, 1e-7);
+					if (own > 0.0 && float(RayHash(hazeSeed)) * 2.3283064365386963e-10 < own)
+						at = min(at, min(OWN_PLANT_DEPTH / max(thick, 1e-7), span.y * 0.5));
+					if (at < span.y && at < hit.Distance && at >= nearest) {
+						hit = SceneHit(at, first, instance.Where.x, 0u, instance.Where.y, vec2(0.0));
+						found = true;
+						if (any) return true;
+					}
+				}
+			}
 		} else if ((rayInstances.Data[first].Where.z & mask) != 0u) {
 			RayInstance instance = rayInstances.Data[first];
 			precise vec3 offset = origin - instance.Position.xyz;
@@ -241,23 +317,6 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 		if (!waiting) return found;
 	}
 	return found;
-}
-
-// The part of a ray inside the box of plants it hit: from where, and for how long.
-// Nothing for the far side of a box the ray came into from outside, which its near
-// side has answered for.
-vec2 RayHazeSpan(uint held, float hit, vec3 origin, vec3 direction) {
-	RayInstance instance = rayInstances.Data[held];
-	vec3 offset = origin - instance.Position.xyz, from, along;
-	for (int axis = 0; axis < 3; ++axis) {
-		from[axis] = dot(instance.Rows[axis].xyz, offset) + instance.Rows[axis].w;
-		along[axis] = dot(instance.Rows[axis].xyz, direction);
-	}
-	vec3 over = RayInverse(along), one = (-0.5 - from) * over, two = (0.5 - from) * over;
-	vec3 low = min(one, two), high = max(one, two);
-	float enters = max(low.x, max(low.y, low.z)), leaves = min(high.x, min(high.y, high.z));
-	if (enters <= 0.0) return vec2(0.0, max(leaves, 0.0));
-	return abs(hit - enters) <= abs(hit - leaves) ? vec2(enters, max(leaves - enters, 0.0)) : vec2(hit, 0.0);
 }
 
 // A mesh-space normal in the world.

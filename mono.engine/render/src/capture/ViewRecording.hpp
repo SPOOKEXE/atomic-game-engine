@@ -257,6 +257,9 @@ namespace engine::render {
 		// @return Both, never null.
 		ShadowBinding ShadowBindings() const;
 
+		// The map of crowns from above, or white where no crown shades this view.
+		SDL_GPUTextureSamplerBinding CrownBinding() const;
+
 		// Opens a scene pass onto a colour/depth pair and primes it with the
 		// state every scene pass shares: the clear, the light set, the beams,
 		// the opaque pipeline and the one buffer pair every mesh lives in.

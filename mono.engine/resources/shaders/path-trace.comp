@@ -22,7 +22,7 @@ vec3 Path(uvec2 pixel) {
 	vec3 origin = CameraStart(trace.Eye, across);
 	vec3 direction = normalize(CameraAlong(trace.Eye, trace.Forward, across));
 	float reached;
-	return Follow(origin, direction, RAY_CAMERA | RAY_CAMERA_BLENDED | RAY_GROUND, vec3(1.0), origin, -1.0, 0u, reached);
+	return Follow(origin, direction, RAY_CAMERA | RAY_CAMERA_BLENDED | RAY_CAMERA_HAZE | RAY_GROUND, vec3(1.0), origin, -1.0, 0u, reached);
 }
 
 void main() {

@@ -66,7 +66,7 @@ vec3 Gather(Surface surface, vec3 view, bool specular, bool aimed, out float rea
 	if (density <= 0.0) return vec3(0.0);
 	vec3 carried = (specular ? lobes.Specular : lobes.Diffuse) / density;
 	return Follow(
-		Leave(surface, direction), direction, RAY_BOUNCE | RAY_BOUNCE_BLENDED | RAY_GROUND, carried, surface.Position,
+		Leave(surface, direction), direction, RAY_BOUNCE | RAY_BOUNCE_BLENDED | RAY_BOUNCE_HAZE | RAY_GROUND, carried, surface.Position,
 		aimed ? density : -1.0, 1u, reached
 	);
 }
@@ -118,11 +118,14 @@ void main() {
 	float firstReached = 0.0, secondReached = 0.0;
 	uint shone = 0u, shaded = 0u;
 	uint count = max(trace.Counts.x, 1u);
+	bool leaf = SurfaceLetsThrough(packed_.a);
 	bool shadows = RAY_JOB == JOB_SHADOW;
 	float mapped = shadows ? PlantsMapped(depth, job.Surface.zw) : 0.0;
 	for (uint ray = 0u; ray < count; ++ray) {
 		sampleIndex = trace.Size.z * count + ray;
 		float reached = 0.0;
+		// Set again for every ray, as a path changes it on its way.
+		hazeSeen = leaf ? view : vec3(0.0);
 		if (shadows) {
 			vec3 direction = TowardsSun(Sample(1u + PAIR_SUN));
 			if (dot(surface.Normal, direction) <= 0.0) continue;

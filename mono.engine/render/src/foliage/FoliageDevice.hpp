@@ -47,6 +47,13 @@ namespace engine::render {
 	// metres. The near map reaches 96; past this the far map's texels are coarser than
 	// a crown.
 	inline constexpr float FOLIAGE_SHADOW_REACH = 512.0f;
+	// Texels a side of the map of crowns, metres a texel, and the smallest crown it shows, as
+	// a radius in texels.
+	inline constexpr uint32_t CROWN_SIDE = 512;
+	inline constexpr float CROWN_TEXEL = 1.0f;
+	inline constexpr float CROWN_LEAST = 0.5f;
+	// Texels of the map one of the first copied level is across.
+	inline constexpr uint32_t CROWN_ROWS_SKIP = 2;
 	// Plants one group of `foliage-cull.comp` looks at.
 	inline constexpr uint32_t FOLIAGE_CHUNK = 64;
 
@@ -77,6 +84,8 @@ namespace engine::render {
 		glm::vec3 Half{1.0f};
 		// How fast light fades in it, for a metre at scale one.
 		float Density = 0.0f;
+		// `FoliageCoversOf`.
+		std::array<glm::vec2, 2> Covers{};
 	};
 
 	struct GeometryMesh;
@@ -86,6 +95,37 @@ namespace engine::render {
 	// @param solid The share of each material run that is no hole, or all of it for a
 	//              run past the end.
 	FoliageCrown FoliageCrownOf(const GeometryMesh &mesh, std::span<const float> solid);
+
+	// The disc a crown shades on level ground, straight down and on a slant: its radius, and
+	// how thick a ball of that radius has to be to stop as much light as the triangles do.
+	// Leaves in clumps leave gaps, so this is less than their area says.
+	//
+	// @param triangles Which of the mesh's count, each leaf once.
+	// @param middle    What the discs lie round.
+	std::array<glm::vec2, 2> FoliageCoversOf(
+		const GeometryMesh &mesh,
+		std::span<const uint32_t> triangles,
+		std::span<const float> solid,
+		const glm::vec3 &middle
+	);
+
+	// What `crown-sky.glsl` reads: how much light crowns stop, from above.
+	struct CrownMap {
+		SDL_GPUTexture *Image = nullptr;
+		SDL_GPUSampler *Sampler = nullptr;
+		// Its coarser levels, for a shader that has no sampler left.
+		SDL_GPUBuffer *Rows = nullptr;
+		// xz of its low corner, one over its side in metres, and the height its heights
+		// count from. A side of zero is a view no crown shades.
+		glm::vec4 Window{0.0f};
+	};
+
+	// The world whose plants a view shows.
+	std::pair<uint64_t, core::Name> FoliageWorldOf(const View &view);
+	uint64_t FoliageFieldKey(uint64_t world, const core::Name &name, ecs::Entity source);
+	inline glm::vec3 FoliageVector(const core::Vector3 &v) {
+		return {v.X, v.Y, v.Z};
+	}
 
 	// Who looks at the plants for the view itself. An index of its eyes.
 	enum class FoliageEye : uint8_t {
@@ -151,10 +191,15 @@ namespace engine::render {
 		std::array<uint32_t, size_t(FoliageEye::Count)> Draws{};
 		// Species whose far plants are impostors.
 		uint32_t Impostors = 0;
+		// Species that are never shown as one, and cast its shade far away.
+		uint32_t ImpostorShades = 0;
 		// The same for all of its pictures together, and how many saw a plant.
 		uint32_t Pictures = 0;
 		uint32_t PictureCandidates = 0;
 		uint32_t PictureDraws = 0;
+		// Draws and plants of the map of crowns, in a frame that drew it again.
+		uint32_t CrownDraws = 0;
+		uint32_t Crowns = 0;
 	};
 
 	// What bends the plants in one frame, as `foliage-plant.glsl` has it.
@@ -198,6 +243,20 @@ namespace engine::render {
 			const View &view,
 			std::span<const FoliageLook> looks
 		);
+
+		// Whether the map of the crowns round an eye has to be drawn again. Call it once
+		// after `Prepare`, and `RecordCrowns` when it says so.
+		//
+		// @param wanted Whether this view reads the map at all.
+		bool CrownsDue(const View &view, const core::Vector3 &eye, bool wanted);
+
+		// Draws the map, outside any pass.
+		void RecordCrowns(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, const View &view);
+
+		// The map of the last prepared view.
+		const CrownMap &Crowned() const {
+			return Shade;
+		}
 
 		// Whether an eye has anything to draw.
 		bool Draws(FoliageEye eye) const {
@@ -320,6 +379,8 @@ namespace engine::render {
 			// Where the impostor takes over, and the camera's plants past it.
 			float ImpostorStart = 0.0f;
 			uint64_t Beyond = 0;
+			// Plants the sun's middle and far maps draw.
+			uint64_t Shading = 0;
 			// The world that asked, for its textures.
 			core::Name ContentOwner;
 			FoliageSpeciesRow Row;
@@ -406,6 +467,8 @@ namespace engine::render {
 		// @return Whether a plant may stand elsewhere than last frame for them.
 		bool FollowCharacters(const View &view, const core::Vector3 &eye, double seconds);
 		bool Load(RendererAccess::Impl &state);
+		bool LoadCrowns(RendererAccess::Impl &state);
+		void ReleaseCrowns(SDL_GPUDevice *device);
 		bool Reserve(SDL_GPUDevice *device, Buffer &buffer, uint64_t bytes, SDL_GPUBufferUsageFlags usage);
 		// Finds or makes the runs of a field's batches.
 		Held &Hold(const FoliageFieldView &field, uint64_t world, const core::Name &name);
@@ -498,6 +561,16 @@ namespace engine::render {
 		// By mesh and texture revisions.
 		std::unordered_map<uint64_t, FoliageCrown> Crowns;
 		bool Full = false;
+
+		// The map of crowns, what it was made from, and what is drawn into on the way.
+		CrownMap Shade;
+		glm::vec4 CrownWindow{0.0f};
+		uint64_t CrownKey = 0;
+		SDL_GPUTexture *Thick = nullptr;
+		SDL_GPUGraphicsPipeline *CrownCover = nullptr;
+		TargetPipeline CrownClosed;
+		SDL_GPUComputePipeline *CrownCopy = nullptr;
+		bool CrownsTried = false;
 
 		// The view's own eyes, and its pictures'.
 		Tables Own, Inner;

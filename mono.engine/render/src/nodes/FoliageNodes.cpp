@@ -87,6 +87,12 @@ namespace engine::render {
 		return true;
 	}
 
+	SDL_GPUTextureSamplerBinding ViewRecording::CrownBinding() const {
+		if (State->Foliage != nullptr && Prepared.Uniforms.Crowns.z > 0.0f)
+			return {State->Foliage->Crowned().Image, State->Foliage->Crowned().Sampler};
+		return {State->FallbackTexture, State->SurfaceSampler};
+	}
+
 	FoliageLook ViewRecording::FoliagePictureLook(
 		const glm::mat4 &viewProjection, const core::Vector3 &eye, float scale, uint32_t height
 	) const {
@@ -192,6 +198,7 @@ namespace engine::render {
 
 	void ViewPreparation::PrepareFoliage() {
 		const View &source = *Input.Source;
+		State->ActiveCrowns = nullptr;
 		if (State->Foliage == nullptr && source.Foliage.empty()) return;
 		if (State->Foliage == nullptr) State->Foliage = std::make_shared<FoliageDevice>();
 		const bool drawn = Recording.GraphEnabled(core::Name("foliage"));
@@ -246,5 +253,18 @@ namespace engine::render {
 		frame.Seconds = State->AnimationSeconds;
 		frame.Impostors = Recording.GraphEnabled(core::Name("impostors"));
 		State->Foliage->Prepare(*State, Live.Command, source, frame);
+		// Rays find the light of the sky themselves, crowns and all.
+		const bool shaded = drawn && !Recording.GraphEnabled(core::Name("ray-trace")) &&
+							!Recording.GraphEnabled(core::Name("path-trace"));
+		if (State->Foliage->CrownsDue(source, camera.Eye, shaded)) {
+			Recording.BeginNodeProfile({});
+			Recording.EnterNamedPass(core::Name("crown-cover"));
+			State->Foliage->RecordCrowns(*State, Live.Command, source);
+			(void)Recording.EndNodeProfile({});
+			Result.DrawCalls += State->Foliage->Counts().CrownDraws;
+			++Result.ComputeDispatches;
+		}
+		if (const CrownMap &crowns = State->Foliage->Crowned(); crowns.Window.z > 0.0f)
+			State->ActiveCrowns = crowns.Rows;
 	}
 }

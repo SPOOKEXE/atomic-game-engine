@@ -448,6 +448,8 @@ namespace engine::render {
 					State->WeatherSampler
 				};
 				SDL_BindGPUFragmentSamplers(pass, 15, &cloudMap, 1);
+				SDL_GPUBuffer *const crowns = State->CrownRowsBound();
+				SDL_BindGPUFragmentStorageBuffers(pass, 0, &crowns, 1);
 				const SDL_GPUTextureSamplerBinding reserved[2]{
 					{State->FallbackTexture, fallbackSampler}, {State->FallbackTexture, fallbackSampler}
 				};

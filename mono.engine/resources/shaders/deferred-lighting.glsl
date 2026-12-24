@@ -25,6 +25,9 @@ layout(set = 2, binding = 10) uniform sampler2D rayBounceImage;
 layout(set = 2, binding = 11) uniform sampler2D rayReflectionImage;
 #include "environment-brdf.glsl"
 #include "plant-shadow.glsl"
+#else
+// The crowns from above. Rays find the light of the sky themselves.
+layout(set = 2, binding = 9) uniform sampler2D crownImage;
 #endif
 
 #define PORTAL_BEAM_SAMPLER_BINDING 7
@@ -47,8 +50,16 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 Fog;
 	// x: shadow map present. y: one shadow texel. w: how far off it shows plants, or 0.
 	vec4 Shadow;
+	// The window of `CrownSky`. z: 0 when no crown shades this view.
+	vec4 Crowns;
 }
 pass;
+
+#ifndef RAY_LIGHTING
+#define CROWN_IMAGE crownImage
+#define CROWN_WINDOW pass.Crowns
+#include "crown-sky.glsl"
+#endif
 
 layout(set = 3, binding = 1) uniform Lights {
 	vec4 Position[MAX_LIGHTS];
@@ -156,8 +167,12 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	vec3 specular =
 		distribution * geometry * fresnel / max(4.0 * max(dot(normal, viewDirection), 0.0) * lambert, 1e-4);
 	vec3 diffuse = albedo.rgb * (1.0 - fresnel) * (1.0 - metalness);
+	vec3 outdoor = pass.OutdoorAmbient.rgb;
+#ifndef RAY_LIGHTING
+	outdoor *= SurfaceLetsThrough(packed.a) ? CrownSkyOnLeaf(world, material.b) : CrownSky(world);
+#endif
 	vec3 ambient = AmbientRadiance(albedo.rgb, metalness, normal, pass.Ambient.rgb,
-		pass.OutdoorAmbient.rgb, occlusion);
+		outdoor, occlusion);
 	vec3 unshadowedDirect = (diffuse * lambert + specular) * pass.Direct.rgb;
 	// Light through a leaf comes from its far side.
 	float through = SurfaceTransmission(packed.a, material.g, normal, viewDirection, toLight);

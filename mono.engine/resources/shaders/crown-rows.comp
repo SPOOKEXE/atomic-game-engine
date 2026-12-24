@@ -1,0 +1,33 @@
+#version 450
+
+// Copies the coarser levels of the map of crowns into a buffer, for the shaders that have
+// no sampler left for it. `crown-sky.glsl` reads it.
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0) uniform sampler2D crownImage;
+layout(std430, set = 1, binding = 0) writeonly buffer CrownRows {
+	vec4 Window;
+	uvec4 Shape;
+	vec4 Texels[];
+} rows;
+layout(set = 2, binding = 0) uniform Copy {
+	vec4 Window;
+	uvec4 Shape;
+} copy;
+
+void main() {
+	uint row = gl_GlobalInvocationID.x;
+	if (row == 0u) {
+		rows.Window = copy.Window;
+		rows.Shape = copy.Shape;
+	}
+	uint skipped = uint(findMSB(copy.Shape.y)), first = 0u;
+	for (uint level = 0u; level < copy.Shape.z; ++level) {
+		uint side = copy.Shape.x >> level;
+		if (row - first < side * side) {
+			uint within = row - first;
+			rows.Texels[row] = texelFetch(crownImage, ivec2(within % side, within / side), int(level + skipped));
+			return;
+		}
+		first += side * side;
+	}
+}

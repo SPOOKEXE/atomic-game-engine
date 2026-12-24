@@ -14,8 +14,11 @@
 #include "SceneDepth.hpp"
 #include "capture/PictureLighting.hpp"
 #include "capture/ViewRecording.hpp"
+#include "nodes/MeshParticleLimit.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "pipeline/TargetPipelines.hpp"
 
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/effects/Particles.hpp>
@@ -25,6 +28,7 @@
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -77,12 +81,26 @@ namespace engine::render {
 		TargetPipeline Surface, Shadow, Picture;
 		bool Tried = false;
 		bool Ready = false;
+		// Neighbouring particles of one group that draw the same mesh.
 		struct Run {
 			uint32_t First = 0;
 			uint32_t Count = 0;
 			bool Far = false;
 		};
+		// A group a picture sees, and its runs in `Runs`.
+		struct Seen {
+			const RendererAccess::Impl::ParticleGroup *Group = nullptr;
+			const MeshEntry *Close = nullptr;
+			const MeshEntry *Distant = nullptr;
+			size_t FirstRun = 0;
+			size_t RunCount = 0;
+		};
 		std::vector<Run> Runs;
+		std::vector<Seen> Groups;
+		// One for each run while a picture is over its limit.
+		std::vector<MeshParticleShare> Shares;
+		std::vector<uint32_t> Order;
+		bool ToldOfMore = false;
 
 		static ParticleMeshResources &Of(RendererAccess::Impl &state) {
 			if (!state.ParticleMeshes) state.ParticleMeshes = std::make_shared<ParticleMeshResources>();
@@ -99,7 +117,7 @@ namespace engine::render {
 			SDL_GPUShader *const shadowed =
 				state.LoadShader("particle-mesh-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
 			SDL_GPUShader *const pictured =
-				state.LoadShader("particle-mesh-picture.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3);
+				state.LoadShader("particle-mesh-picture.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3, 1);
 			if (!vertex || !surface || !shadowed || !pictured) {
 				ENGINE_WARN("mesh particles: their shaders did not load, so none is drawn");
 				return false;
@@ -213,53 +231,143 @@ namespace engine::render {
 		const graph::Frustum frustum = graph::Frustum::FromViewProjection(viewProjection);
 		const double seconds = world.Pool.SimulatedSeconds;
 		const scene::Viewer afar = viewer.Afar();
-		bool bound = false;
-		for (const ParticleGroup &group : world.PreparedGroups) {
-			const ParticleBatch &batch = world.PreparedBatches[group.Batch];
-			if (!batch.Solid() || (casting && !batch.Mesh.CastShadow)) continue;
+		const auto trianglesOf = [](const MeshEntry &entry) {
+			if (entry.Runs.empty()) return entry.Whole.IndexCount / 3;
+			uint32_t count = 0;
+			for (const MeshRange &range : entry.Runs)
+				count += range.IndexCount / 3;
+			return count;
+		};
 
-			const auto mesh = [&](core::Name name) -> const MeshEntry * {
-				if (!name.IsValid()) return nullptr;
-				const core::Name owner = ViewMeshOwner(name, ActiveContentOwner, batch.SourceWorld);
-				if (!Meshes.Has(name, owner)) return nullptr;
-				const MeshEntry &entry = Meshes.Resolve(name, owner);
-				// A packed mesh has no vertex buffer this pass could read.
-				return entry.Packed || entry.Whole.IndexCount == 0 ? nullptr : &entry;
-			};
-			const MeshEntry *const close = mesh(batch.Mesh.Mesh);
-			const MeshEntry *distant = mesh(batch.Mesh.FarMesh);
-			if (distant == nullptr) distant = close;
-			if (distant == nullptr) continue;
-
-			const bool ranged = batch.Mesh.MaxDistance > 0.0f || distant != close;
+		// Fills `Groups` and `Runs` with what is in view and returns its triangles. With
+		// `apart` every emitter is a run of its own, and has a share.
+		uint64_t offered = 0;
+		const auto collect = [&](bool apart) {
+			offered = 0;
+			resources.Groups.clear();
 			resources.Runs.clear();
-			// Emitters that look alike are asked about together before one by one.
-			const bool settledGroup = group.Cullable && seconds >= group.CullableAfter;
-			if (!ParticleDrawVisible(group.Bounds, settledGroup, frustum)) {
-				if (!casting) result.Culled += group.Count;
-				continue;
-			}
-			const bool whole = settledGroup && !ranged && Inside(frustum, group.Bounds);
-			if (whole) resources.Runs.push_back({group.First, group.Count, close == nullptr});
-			for (uint32_t offset = 0; !whole && offset < group.SpanCount; ++offset) {
-				const ParticleCullSpan &span = world.PreparedSpans[group.FirstSpan + offset];
-				const bool settled = span.Cullable && seconds >= span.CullableAfter;
-				// Particles keep the box they were born under until its last one dies.
-				const float away =
-					ranged && settled ? DistanceTo(span.Bounds, afar.Position) * afar.DistanceScale() : 0.0f;
-				if (!ParticleDrawVisible(span.Bounds, settled, frustum) ||
-					(batch.Mesh.MaxDistance > 0.0f && away > batch.Mesh.MaxDistance)) {
-					if (!casting) result.Culled += span.Count;
-					continue;
+			resources.Shares.clear();
+			uint64_t triangles = 0;
+			for (const ParticleGroup &group : world.PreparedGroups) {
+				const ParticleBatch &batch = world.PreparedBatches[group.Batch];
+				if (!batch.Solid() || (casting && !batch.Mesh.CastShadow)) continue;
+
+				const auto mesh = [&](core::Name name) -> const MeshEntry * {
+					if (!name.IsValid()) return nullptr;
+					const core::Name owner = ViewMeshOwner(name, ActiveContentOwner, batch.SourceWorld);
+					if (!Meshes.Has(name, owner)) return nullptr;
+					const MeshEntry &entry = Meshes.Resolve(name, owner);
+					// A packed mesh has no vertex buffer this pass could read.
+					return entry.Packed || entry.Whole.IndexCount == 0 ? nullptr : &entry;
+				};
+				const MeshEntry *const close = mesh(batch.Mesh.Mesh);
+				const MeshEntry *distant = mesh(batch.Mesh.FarMesh);
+				if (distant == nullptr) distant = close;
+				if (distant == nullptr) continue;
+				offered += group.Count;
+				const uint32_t farTriangles = trianglesOf(*distant),
+							   nearTriangles = close != nullptr ? trianglesOf(*close) : farTriangles;
+
+				const bool ranged = batch.Mesh.MaxDistance > 0.0f || distant != close;
+				// Emitters that look alike are asked about together before one by one.
+				const bool settledGroup = group.Cullable && seconds >= group.CullableAfter;
+				if (!ParticleDrawVisible(group.Bounds, settledGroup, frustum)) continue;
+				ParticleMeshResources::Seen seen{&group, close, distant, resources.Runs.size(), 0};
+				const auto add = [&](uint32_t first, uint32_t count, bool far, bool join) {
+					triangles += uint64_t(far ? farTriangles : nearTriangles) * count;
+					if (join && resources.Runs.size() > seen.FirstRun) {
+						ParticleMeshResources::Run &last = resources.Runs.back();
+						if (last.Far == far && last.First + last.Count == first) {
+							last.Count += count;
+							return;
+						}
+					}
+					resources.Runs.push_back({first, count, far});
+				};
+				const bool whole = !apart && settledGroup && !ranged && Inside(frustum, group.Bounds);
+				if (whole) add(group.First, group.Count, close == nullptr, false);
+				for (uint32_t offset = 0; !whole && offset < group.SpanCount; ++offset) {
+					const ParticleCullSpan &span = world.PreparedSpans[group.FirstSpan + offset];
+					const bool settled = span.Cullable && seconds >= span.CullableAfter;
+					// Particles keep the box they were born under until its last one dies.
+					const float away = ranged && settled
+										   ? DistanceTo(span.Bounds, afar.Position) * afar.DistanceScale()
+										   : 0.0f;
+					if (!ParticleDrawVisible(span.Bounds, settled, frustum) ||
+						(batch.Mesh.MaxDistance > 0.0f && away > batch.Mesh.MaxDistance))
+						continue;
+					const bool far = close == nullptr || (distant != close && away > batch.Mesh.FarDistance);
+					add(span.First, span.Count, far, !apart);
+					// The box says well enough who is further, trusted or not. One that has
+					// none counts as near.
+					if (apart)
+						resources.Shares.push_back(
+							{.Distance = span.Cullable ? DistanceTo(span.Bounds, afar.Position) : 0.0f,
+							 .NearTriangles = nearTriangles,
+							 .FarTriangles = farTriangles,
+							 .Far = far,
+							 .Count = span.Count}
+						);
 				}
-				const bool far = close == nullptr || (distant != close && away > batch.Mesh.FarDistance);
-				if (!resources.Runs.empty() && resources.Runs.back().Far == far &&
-					resources.Runs.back().First + resources.Runs.back().Count == span.First)
-					resources.Runs.back().Count += span.Count;
-				else
-					resources.Runs.push_back({span.First, span.Count, far});
+				seen.RunCount = resources.Runs.size() - seen.FirstRun;
+				if (seen.RunCount > 0) resources.Groups.push_back(seen);
 			}
-			if (resources.Runs.empty()) continue;
+			return triangles;
+		};
+		if (collect(false) > MAXIMUM_MESH_PARTICLE_TRIANGLES) {
+			ENGINE_PROFILE_CAT("limit mesh particles", core::ProfileCategory::Particles);
+			(void)collect(true);
+			const MeshParticleCut cut =
+				LimitMeshParticles(resources.Shares, MAXIMUM_MESH_PARTICLE_TRIANGLES, resources.Order);
+			// Each picture over its limit adds its own, so a shadow counts beside the view.
+			Count(RenderCounter::MeshParticlesCut, cut.Gone);
+			Count(RenderCounter::MeshParticlesMadeFar, cut.MadeFar);
+			core::FrameGraph::Count("mesh particles cut", core::ProfileCategory::Particles, double(cut.Gone));
+			core::FrameGraph::Count(
+				"mesh particles made far", core::ProfileCategory::Particles, double(cut.MadeFar)
+			);
+			// Neighbours that kept all they had are one draw again.
+			size_t kept = 0;
+			for (ParticleMeshResources::Seen &seen : resources.Groups) {
+				const size_t first = kept;
+				for (size_t at = seen.FirstRun; at < seen.FirstRun + seen.RunCount; ++at) {
+					const MeshParticleShare &share = resources.Shares[at];
+					if (share.Count == 0) continue;
+					const uint32_t start = resources.Runs[at].First;
+					if (kept > first) {
+						ParticleMeshResources::Run &last = resources.Runs[kept - 1];
+						if (last.Far == share.Far && last.First + last.Count == start) {
+							last.Count += share.Count;
+							continue;
+						}
+					}
+					resources.Runs[kept++] = {start, share.Count, share.Far};
+				}
+				seen.FirstRun = first;
+				seen.RunCount = kept - first;
+			}
+			resources.Runs.resize(kept);
+			if (!std::exchange(resources.ToldOfMore, true))
+				ENGINE_WARN(
+					"mesh particles: a view has more than {} triangles of them; the furthest emitters take "
+					"their FarMesh, then lose particles",
+					MAXIMUM_MESH_PARTICLE_TRIANGLES
+				);
+		}
+		if (!casting) {
+			uint64_t drawn = 0;
+			for (const auto &run : resources.Runs)
+				drawn += run.Count;
+			result.ParticlesDrawn += uint32_t(drawn);
+			result.Culled += uint32_t(offered - drawn);
+		}
+		if (resources.Runs.empty()) return;
+
+		bool bound = false;
+		for (const ParticleMeshResources::Seen &seen : resources.Groups) {
+			const ParticleBatch &batch = world.PreparedBatches[seen.Group->Batch];
+			const MeshEntry *const close = seen.Close, *const distant = seen.Distant;
+			const std::span runs = std::span(resources.Runs).subspan(seen.FirstRun, seen.RunCount);
 
 			if (!bound) {
 				Graphics.Bind(
@@ -279,8 +387,7 @@ namespace engine::render {
 			}
 
 			for (const bool far : {false, true}) {
-				if (std::ranges::none_of(resources.Runs, [&](const auto &run) { return run.Far == far; }))
-					continue;
+				if (std::ranges::none_of(runs, [&](const auto &run) { return run.Far == far; })) continue;
 				const MeshEntry &entry = far ? *distant : *close;
 				const float longest =
 					2.0f * std::max({entry.Extent.X, entry.Extent.Y, entry.Extent.Z, 1e-5f});
@@ -317,7 +424,7 @@ namespace engine::render {
 					SDL_PushGPUFragmentUniformData(
 						command, look == ParticleMeshLook::Picture ? 2 : 0, &material, sizeof(material)
 					);
-					for (const auto &run : resources.Runs) {
+					for (const auto &run : runs) {
 						if (run.Far != far) continue;
 						SDL_DrawGPUIndexedPrimitives(
 							pass, range.IndexCount, run.Count, range.FirstIndex, range.VertexOffset, run.First
@@ -334,9 +441,6 @@ namespace engine::render {
 						run < entry.Colours.size() ? entry.Colours[run] : std::array{1.0f, 1.0f, 1.0f, 1.0f}
 					);
 			}
-			if (!casting)
-				for (const auto &run : resources.Runs)
-					result.ParticlesDrawn += run.Count;
 		}
 	}
 
@@ -373,6 +477,8 @@ namespace engine::render {
 		light.Push(Live.Command);
 		const std::array images{light.Shadow, light.Clouds};
 		SDL_BindGPUFragmentSamplers(pass, 1, images.data(), Uint32(images.size()));
+		SDL_GPUBuffer *const crowns = State->CrownRowsBound();
+		SDL_BindGPUFragmentStorageBuffers(pass, 0, &crowns, 1);
 		State->DrawMeshParticles(
 			Live.Command,
 			pass,

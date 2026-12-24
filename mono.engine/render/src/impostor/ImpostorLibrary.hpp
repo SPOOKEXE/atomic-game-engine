@@ -8,7 +8,8 @@
 // frame, and nothing is written to disk. Before it is used its picture is
 // compared with the mesh's from directions it was not baked from. A mesh it does
 // not do justice, such as a bare tree or a lattice, is refused and keeps its
-// coarsest mesh.
+// coarsest mesh. A refused plant whose shade is still right casts that shade from
+// its atlas where the sun's maps are coarse.
 //
 // Plants (`FoliageDevice`) and parts (`PartImpostors`) ask for their atlases
 // here, and the `impostors` node does the baking.
@@ -64,6 +65,12 @@ namespace engine::render {
 		// a side, from 0 to 1. A bright mesh and a dark one of one shape have the
 		// same `Outline`, so holes are counted there alone.
 		float Colour = 1.0f;
+		// How much of the mesh's shade is missing or lies elsewhere, when blocks of
+		// four pixels a side are as fine as a shadow shows: 0 for none of it. Small
+		// holes and thin twigs that moved within a block do not count.
+		float Shade = 1.0f;
+		// The same of the view it is highest in.
+		float WorstShade = 1.0f;
 	};
 
 	// Compares two pictures stored as an atlas stores colour, four bytes a pixel.
@@ -76,6 +83,10 @@ namespace engine::render {
 	// `ImpostorPicture.cpp` measures: a leafy tree passes, a bare one misses the
 	// outline, and a lattice tower misses the colour.
 	bool AcceptsImpostor(const ImpostorMatch &match);
+
+	// Whether a match is good enough to cast the shade of its mesh where a sun map
+	// is coarse, though it may not be shown.
+	bool AcceptsImpostorShade(const ImpostorMatch &match);
 
 	// One view: the way to its flat eye, and its picture's right and up.
 	struct ImpostorAxes {
@@ -168,6 +179,14 @@ namespace engine::render {
 		// still shown while its mesh is the same.
 		const ImpostorAtlas *Find(uint64_t key, const MeshEntry &mesh);
 
+		// The atlas of a key that may cast shade and not be shown, or null.
+		const ImpostorAtlas *FindShade(uint64_t key, const MeshEntry &mesh);
+
+		// Says that a coarse sun map of this frame draws a key. Only then is an atlas
+		// kept for shade alone, and one that goes without for a while is released.
+		// Comes before `Want`.
+		void KeepShade(uint64_t key);
+
 		// Asks for an atlas, unless there is one of this recipe or it was refused.
 		// `Draw` is only called before the next `Begin`.
 		void Want(ImpostorSubject subject);
@@ -222,10 +241,14 @@ namespace engine::render {
 			Stage State = Stage::Baking;
 			// Whether it has passed, and is shown while it is baked again.
 			bool Shown = false;
+			// Whether it was refused and still casts shade.
+			bool Shades = false;
 			// What it was baked from.
 			uint64_t Recipe = 0;
 			uint64_t Mesh = 0;
 			uint64_t Used = 0;
+			// The last frame a coarse sun map drew it, or zero.
+			uint64_t Shaded = 0;
 			// The frame its last bake ended.
 			uint64_t Settled = 0;
 			ImpostorMatch Match;
@@ -234,7 +257,9 @@ namespace engine::render {
 		bool Load(RendererAccess::Impl &state);
 		bool LoadWork(RendererAccess::Impl &state);
 		void ReleaseWork(SDL_GPUDevice *device);
-		// Makes room for one more atlas. False when this frame uses them all.
+		// Whether every place is taken by an atlas this frame uses.
+		bool Full() const;
+		// Makes room for one more atlas, unless it is full.
 		bool Room(SDL_GPUDevice *device);
 		// Draws the next views of a row, and averages it down to tiles after the last.
 		bool DrawRow(
@@ -250,9 +275,9 @@ namespace engine::render {
 		void Abandon();
 		// To the start of a bake.
 		void Rewind();
-		// Ends the bake in hand with an answer. Images nobody will see are released
-		// when the next view begins, because this one may still draw them.
-		void Answer(bool shown);
+		// Ends the bake in hand with what its check found. Images nobody will see are
+		// released when the next view begins, because this one may still draw them.
+		void Answer(const ImpostorMatch &match);
 		static void DropAtlas(SDL_GPUDevice *device, ImpostorAtlas &atlas);
 
 		std::unordered_map<uint64_t, Entry> Entries;
@@ -276,8 +301,6 @@ namespace engine::render {
 		// The command buffer the last step was recorded into, until it is known to
 		// have been submitted.
 		const void *Recorded = nullptr;
-		// Whether a refused mesh still holds images.
-		bool Litter = false;
 
 		SDL_GPUGraphicsPipeline *CheckPipeline = nullptr;
 		SDL_GPUSampler *Clamp = nullptr;

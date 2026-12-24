@@ -279,7 +279,8 @@ namespace engine::vegetation {
 			 "further than ViewDistance."},
 			{"DetailScale", "Scales the distances at which grass and flowers turn to coarser meshes."},
 			{"CrownShade",
-			 "How much a plant's leaves shade each other: 1 as leaves that lie every way, 0 not at all."},
+			 "How much light a plant's leaves stop, for each other and for what is under them: 1 as much as "
+			 "they do, 0 none."},
 			{"Temperature", "Temperature of level ground at height zero, in degrees Celsius."},
 			{"TemperatureVariation", "How far the temperature map moves it either way, in degrees."},
 			{"Moisture", "How wet the ground is, 0 desert to 1 swamp."},

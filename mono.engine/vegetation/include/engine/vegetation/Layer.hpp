@@ -52,7 +52,7 @@ namespace engine::vegetation {
 		float FarDistance = 0.0f;
 		// Scales the distances at which coarser meshes take over.
 		float DetailScale = 1.0f;
-		// How much a plant's leaves shade each other, 0 to 1. See `FoliageSpecies`.
+		// How much light a plant's leaves stop, 0 to 1. See `FoliageSpecies`.
 		float CrownShade = 0.0f;
 
 		// The climate, as `ClimateSettings` names it.

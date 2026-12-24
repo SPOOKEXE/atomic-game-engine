@@ -225,9 +225,9 @@ kept to 56 metres from a viewer.
   coarser levels take over.
 - `FarDistance` holds about 10,000 trees for each square kilometre of closed wood, 32
   bytes each on the graphics device and twice that in memory.
-- `CrownShade` darkens crowns as their own leaves would, 0 to 1, and starts at 0. A
-  change is told to the plants that stand and grows nothing again. See
-  [Foliage](FOLIAGE.md).
+- `CrownShade` darkens crowns as their own leaves would and takes the light of the sky
+  from what is under them, 0 to 1, and starts at 0. A change is told to the plants that
+  stand and grows nothing again. See [Foliage](FOLIAGE.md).
 - Work runs on the job workers and is published a few chunks at a time, nearest
   first.
 
