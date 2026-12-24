@@ -4,6 +4,7 @@
 -- a caged lamp and a box for the tether on its rail. Its origin is the floor under the
 -- astronaut, who looks to -Z over the rail.
 local Kit = require(script.Parent.Parent.DerelictKit)
+local Mesh = require(script.Parent.Parent.DerelictKit.Mesh)
 local Stock = require(script.Parent.Stock)
 
 type Batch = Kit.Batch
@@ -113,6 +114,44 @@ local function rig(batch: Batch)
 	M.Label(batch, S.FlatPatch(C(0.62, 0.55, RAIL_Z + 0.02), 0.4, 0.06), 0.2, 0.03, "CLIP ON", { Height = 0.024, Plate = "Yellow" })
 end
 
+-- Where the paint of the rail is knocked off: round the clamps, under the hand and at the hook.
+-- Each flake is two thin skins on the pipe, old primer and in the middle of it bare steel.
+local CHIPS = { Black = Stock.Shade(74, 54, 42), Metal = Stock.Shade(176, 172, 164) }
+local function chips(batch: Batch)
+	local random = batch.Random
+	local function skin(surface: string, x: number, turn: number, long: number, wide: number, high: number, shape: { number })
+		local bag = Mesh.Bag(batch, surface)
+		local function put(along: number, round: number): number
+			local angle = turn + round / 0.023
+			local out = v3(0, math.cos(angle), math.sin(angle))
+			return Mesh.Vertex(bag, v3(x + along, RAIL_Y, RAIL_Z) + out * (0.023 + high), out, along, round, batch.Seed, 0.5, 0)
+		end
+		local middle, first = put(0, 0), bag.VertexCount
+		for corner, reach in shape do
+			local angle = corner / #shape * math.pi * 2
+			put(math.cos(angle) * long * reach, math.sin(angle) * wide * reach)
+		end
+		for corner = 0, #shape - 1 do
+			Mesh.Triangle(bag, middle, first + (corner + 1) % #shape, first + corner)
+		end
+	end
+	-- Middle, how far to both sides, how many, and how long the longest are: a palm wears long ones.
+	for _, place in { { 0.41, 0.15, 16, 0.024 }, { 0.55, 0.045, 9, 0.012 }, { 0.72, 0.13, 12, 0.014 }, { 0.93, 0.06, 7, 0.016 }, { -0.42, 0.06, 6, 0.014 } } do
+		for _ = 1, place[3] do
+			Kit.Piece(batch)
+			local x, turn = place[1] + random:NextNumber(-1, 1) * place[2], random:NextNumber(-0.5, 1.9)
+			local size = random:NextNumber(0.25, 1) ^ 1.5
+			local long, wide = place[4] * size, random:NextNumber(0.004, 0.011) * (0.4 + 0.6 * size)
+			local shape = {}
+			for corner = 1, 10 do
+				shape[corner] = random:NextNumber(0.35, 1.3)
+			end
+			skin("Black", x, turn, long, wide, 0.0008, shape)
+			skin("Metal", x, turn, long * 0.72, wide * 0.68, 0.0013, shape)
+		end
+	end
+end
+
 -- The words on the box glow by themselves, and light its frame a little by a thin line round them.
 local function words(batch: Batch)
 	local face = S.FlatPatch(BOX * C(0, 0.006, 0.0465), 0.21, 0.13)
@@ -205,6 +244,7 @@ end
 function Gantry.Stock(): Stock.Item
 	return Stock.Group({
 		{ Item = Stock.Make("Gantry", rig, { Detail = 1, Seed = 51 }), At = CFrame.identity },
+		{ Item = Stock.Make("GantryChips", chips, { Detail = 1, Seed = 54, Near = true, Paint = CHIPS }), At = CFrame.identity },
 		{ Item = Stock.Make("GantryWords", words, { Detail = 1, Seed = 52 }), At = CFrame.identity },
 		{ Item = Stock.Make("GantryClip", clip, { Detail = 1, Seed = 53 }), At = CFrame.identity },
 	})
