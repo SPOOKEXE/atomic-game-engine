@@ -150,6 +150,10 @@ Measured on 2026-12-24 on an RTX 4090 with the dev preset. "Old" is the same sou
   and a millimetre. Parallel rays, whose depth has the same steps everywhere, add 2 cm.
 - **Occlusion.** In a world of 1,697 boxes 1,329 are drawn, 1,337 before. The eight are boxes 2 m or 20 m behind a
   wall 3.3 to 14.4 km off. No other box changed, and no pixel.
+- **Far plane.** A camera's float matrix could not hold a far plane a million near planes off, whichever way the depth
+  runs. With 10 cm and 120 km, a fifth of all looks lost ground at 119 km, and with 1 cm hills ended near 84 km. The
+  projection now moves that plane out by 2^-22 of the depth, so it is never nearer than asked. What is left
+  is an eye 18 km from the origin with a near plane of 1 cm, whose own place a float holds to 2 mm.
 - **Shadow maps.** The sun's own maps keep the old direction. For smooth ground they are the same to the byte before and
   after in the three cases that could be compared, on an AMD Radeon.
 - **GPU time.** No clear change in any pass, at 1440p and a near plane of 0.1 m. In the village no pass is slower by

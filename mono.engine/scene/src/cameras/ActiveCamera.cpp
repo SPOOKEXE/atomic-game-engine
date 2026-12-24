@@ -56,6 +56,19 @@ namespace engine::scene {
 				   glm::vec2(std::cos(camera.ObliqueAngleRadians), std::sin(camera.ObliqueAngleRadians));
 		}
 
+		// Moves the far plane of a lens that has a vanishing point a little out, by two steps of a
+		// float next to one.
+		//
+		// Where that plane is, the matrix says only by how much two of its rows differ. A far plane a
+		// million near planes off differs by less than the rows are rounded by once they are turned
+		// with the camera, so it would land anywhere from half as far on, and culling and the depth
+		// image both cut the last hills off there. Now it is never nearer than it was asked to be. It
+		// may be farther, or not there at all.
+		glm::mat4 WithFarPlaneKept(glm::mat4 projection) {
+			projection[2][2] *= 1.0f - 0x1p-22f;
+			return projection;
+		}
+
 		// Identity for a lens or a picture without a size: a window reports zero height
 		// while it is minimised, and a mirror target can be configured before it has one.
 		// Dividing by either gives a matrix of infinities that then spreads into every
@@ -70,8 +83,10 @@ namespace engine::scene {
 		// mistake.
 		glm::mat4 ProjectionOf(const Camera &camera, float aspectRatio) {
 			if (HasVanishingPoint(camera))
-				return glm::perspective(
-					camera.FieldOfViewRadians, aspectRatio, camera.NearPlane, camera.FarPlane
+				return WithFarPlaneKept(
+					glm::perspective(
+						camera.FieldOfViewRadians, aspectRatio, camera.NearPlane, camera.FarPlane
+					)
 				);
 			const float half = camera.OrthographicSize * 0.5f;
 			if (!(half > 0.0f)) return glm::mat4(1.0f);
@@ -269,7 +284,8 @@ namespace engine::scene {
 		// of crushing the usable depth range into whatever the skew left.
 		//
 		// glm is column-major, so `projection[column][row]`. Parallel rays have no row
-		// that divides by depth, which the short form counts on.
+		// that divides by depth, which the short form counts on. One over the far plane is its last
+		// value, and nought for one that is too far off to have a place.
 		const glm::vec2 side(std::copysign(1.0f, clip.x), std::copysign(1.0f, clip.y));
 		const glm::vec4 corner =
 			projection[2][3] == 0.0f
@@ -278,7 +294,7 @@ namespace engine::scene {
 					  (side.x + projection[2][0]) / projection[0][0],
 					  (side.y + projection[2][1]) / projection[1][1],
 					  -1.0f,
-					  (1.0f + projection[2][2]) / projection[3][2]
+					  std::max((1.0f + projection[2][2]) / projection[3][2], 0.0f)
 				  );
 
 		// **`C / (C · Q)` and nothing subtracted**, which is the `0..1` form.
@@ -306,7 +322,9 @@ namespace engine::scene {
 		}
 
 		return ObliqueProjection(
-			glm::frustum(lens.Left, lens.Right, lens.Bottom, lens.Top, lens.NearPlane, lens.FarPlane),
+			WithFarPlaneKept(
+				glm::frustum(lens.Left, lens.Right, lens.Bottom, lens.Top, lens.NearPlane, lens.FarPlane)
+			),
 			frame,
 			lens.ClipNormal,
 			lens.ClipDistance
