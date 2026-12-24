@@ -324,6 +324,16 @@ namespace engine::render {
 			TargetFormats formats
 		);
 
+		// Draws the plants of one picture that is a map of depth alone, such as the
+		// sun's. Leaves the pass's pipeline, buffers and uniforms to be set again.
+		uint32_t DrawPictureDepth(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			size_t picture,
+			TargetFormats formats
+		);
+
 		// Batches whose plants are still on their way to the device.
 		size_t Waiting() const {
 			return Arriving.size();

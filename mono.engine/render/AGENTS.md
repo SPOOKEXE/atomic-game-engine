@@ -172,6 +172,10 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 
 - The `wormholes` node owns its cubes. Cube captures are timed as
   `wormholes.cubes`, apart from the lens.
+- `BorrowedSun` gives every picture of a far side that side's own map of the sun, by
+  putting it where `ShadowBindings` and `Prepared.LightViewProjection` find it. Take
+  the near map from those two, never from a copy made earlier in the frame. The map is
+  timed as `wormholes.sun`.
 - The lens pipeline binds every sampler `wormhole.frag` declares. The count is also
   given in `RenderPipelines.cpp`, so change both.
 - A flat doorway (`IsFlatDoorway`) is drawn as a hole by `wormhole-doorway.frag`, from

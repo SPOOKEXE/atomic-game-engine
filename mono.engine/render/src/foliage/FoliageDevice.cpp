@@ -1546,6 +1546,22 @@ namespace engine::render {
 		return DrawCalls(state, command, pass, eye, eye.ViewProjection, turn, {}, true);
 	}
 
+	uint32_t FoliageDevice::DrawPictureDepth(
+		RendererAccess::Impl &state,
+		SDL_GPUCommandBuffer *command,
+		SDL_GPURenderPass *pass,
+		size_t picture,
+		TargetFormats formats
+	) {
+		if (!DrawsPicture(picture)) return 0;
+		const Eye &eye = Inner.Eyes[picture];
+		const auto turn = [&](bool impostors) {
+			state.Graphics.Bind(pass, impostors ? ImpostorShadow : Shadow, formats);
+			BindPlants(state, command, pass, Inner, eye, eye.ViewProjection, impostors);
+		};
+		return DrawCalls(state, command, pass, eye, eye.ViewProjection, turn, {});
+	}
+
 	void FoliageDevice::Forget(uint64_t world, const core::Name &name) {
 		std::erase_if(Trails, [&](const Trail &trail) { return trail.World == world && trail.Name == name; });
 		std::erase_if(Fields, [&](const auto &entry) {

@@ -843,6 +843,18 @@ namespace engine::render {
 		return DrawCalls(command, pass, Inner, picture, Inner.Views[picture]);
 	}
 
+	uint32_t TerrainDevice::DrawPictureDepth(
+		RendererAccess::Impl &state,
+		SDL_GPUCommandBuffer *command,
+		SDL_GPURenderPass *pass,
+		size_t picture,
+		TargetFormats formats
+	) {
+		if (!DrawsPicture(picture)) return 0;
+		state.Graphics.Bind(pass, Shadow, formats);
+		return DrawCalls(command, pass, Inner, picture, Inner.Views[picture]);
+	}
+
 	DecalGround TerrainDevice::DetailOf(const TerrainView &ground) const {
 		if (Shown == nullptr) return {};
 		const float reach = Morph.x * ground.Ground.VoxelSize;

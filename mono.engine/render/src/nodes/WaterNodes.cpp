@@ -749,7 +749,7 @@ namespace engine::render {
 		const RainWorld *rain = State->ActiveRain;
 		WaterViewRow view;
 		view.ViewProjection = frame.ViewProjection;
-		view.LightViewProjection = Prepared.LightViewProjection;
+		view.LightViewProjection = PictureSun();
 		view.Eye = {eye.X, eye.Y, eye.Z, set->Seconds};
 		const glm::vec2 pixel = PixelMetres(frame.ViewProjection, eye, height, flat);
 		view.Images = {

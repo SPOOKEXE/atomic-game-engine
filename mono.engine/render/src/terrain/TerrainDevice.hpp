@@ -180,6 +180,15 @@ namespace engine::render {
 			TargetFormats formats
 		);
 
+		// The same for a picture that is a map of depth alone, such as the sun's.
+		uint32_t DrawPictureDepth(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			size_t picture,
+			TargetFormats formats
+		);
+
 		// How the view prepared last draws its ground, for decals on it. The handle and
 		// the tags are the caller's.
 		DecalGround DetailOf(const TerrainView &ground) const;

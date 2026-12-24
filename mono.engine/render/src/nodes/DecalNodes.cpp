@@ -543,7 +543,7 @@ namespace engine::render {
 		return {
 			.Uniforms =
 				{.ClipToEye = ClipToEye(picture.Rows.ViewProjection, {eye.X, eye.Y, eye.Z}),
-				 .LightViewProjection = Prepared.LightViewProjection,
+				 .LightViewProjection = PictureSun(),
 				 .Eye = {eye.X, eye.Y, eye.Z, 0.0f},
 				 .Area = {float(area.x), float(area.y), float(area.w), float(area.h)},
 				 .Direction = lighting.Direction,

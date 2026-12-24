@@ -445,8 +445,10 @@ Known limits:
   smeared across it. That band is not what the eye would see. It is left in
   mouths that bend light and in doorways between two worlds; a flat doorway in
   one world uses no cube.
-- The world seen through a doorway has the shadow cascades of the near camera,
-  so far from it the sun shadows appear once the eye is through.
+- One far side a frame gets a fine map of the sun: that of the nearest mouth whose
+  partner stands outside the camera's near map (96 m) and where the next map is clearly
+  coarser than the picture. The far sides of the mouths behind it are shaded by the wide
+  maps, with texels of a metre or more.
 - The 4K lens pass measures 3.2 to 3.7 ms run to run with the sphere fade and
   the depth edge reads (3.26 ms before them in the same session).
 

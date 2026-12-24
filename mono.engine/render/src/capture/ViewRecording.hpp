@@ -257,6 +257,12 @@ namespace engine::render {
 		//
 		// @return Both, never null.
 		ShadowBinding ShadowBindings() const;
+		// Where the near map of the sun lies for what a picture draws: the view's own, or
+		// that of the far side which `wormholes` has bound in its place.
+		const glm::mat4 &PictureSun() const {
+			return FarSideSun != nullptr ? *FarSideSun : Prepared.LightViewProjection;
+		}
+		const glm::mat4 *FarSideSun = nullptr;
 
 		// The map of crowns from above, or white where no crown shades this view.
 		SDL_GPUTextureSamplerBinding CrownBinding() const;
@@ -680,6 +686,16 @@ namespace engine::render {
 			const TargetPipeline &pipeline = {},
 			const glm::vec4 &housing = {},
 			bool casters = true
+		);
+
+		// Draws a map of the sun about a place away from the camera, as fine as the near
+		// map and with all that casts in it, for a picture of that place. Between passes,
+		// and before that picture's plants and ground are prepared.
+		// @param map A texture in the near map's format and size.
+		// @param light From `graph::FitDirectionalLight`.
+		// @param seen How that picture looks at the plants.
+		bool RecordPlaceSunMap(
+			SDL_GPUTexture *map, const glm::mat4 &light, const FoliageLook &seen, SunCasters &casters
 		);
 
 		// Renders every shadow-casting local light's faces into the local shadow
