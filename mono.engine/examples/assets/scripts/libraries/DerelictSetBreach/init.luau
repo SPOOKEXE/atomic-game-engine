@@ -71,7 +71,7 @@ local CRATE_AT = GUIDE * at(0.12, 0.33, -0.5 - Crate.SIZE.X / 2)
 
 local function crateAt(shot: number, seconds: number): CFrame
 	if shot == 11 then
-		return at(3.5, 1.5, -9.4) * at(0, math.sin(seconds * 0.6) * 0.05, -seconds * 0.05) * turned(0.1, 0.7 + seconds * 0.05, 0.12)
+		return at(-0.72, 1.4, -3.3) * at(0, math.sin(seconds * 0.6) * 0.03, -seconds * 0.05) * turned(0.04, 0.12 + seconds * 0.03, 0.03)
 	end
 	-- It turns slowly about its cable, and goes on after the hand has let go of it.
 	local on = pushed(seconds) + math.max(0, seconds - 3.6) * 0.07
@@ -154,7 +154,7 @@ local function build(parent: Instance, frame: CFrame)
 	}
 	for shot, hoist in {
 		[10] = at(2.9, 2.36, -1.35) * turned(0.06, 0.25, -0.05),
-		[11] = at(3.35, 2.95, -8.9) * turned(-0.05, -0.15, 0.07),
+		[11] = at(-0.67, 2.45, -3.4) * turned(-0.03, -0.1, 0.04),
 	} do
 		table.insert(jobs, function()
 			local place = frame * HULL * crateAt(shot, 0)
@@ -169,8 +169,8 @@ local function build(parent: Instance, frame: CFrame)
 			local world = frame * HULL
 			local drone = Drone.Build(parent, world * hoist, {
 				-- The load and whoever is at it, and the torn plates over and beyond them.
-				world:PointToWorldSpace(if shot == 10 then v(2.3, 1.2, -1.95) else v(3.3, 1.3, -9.5)),
-				world:PointToWorldSpace(if shot == 10 then v(4.4, 3.9, -7) else v(4.7, 3.9, -14)),
+				world:PointToWorldSpace(if shot == 10 then v(2.3, 1.2, -1.95) else v(-0.72, 1.3, -3.3)),
+				world:PointToWorldSpace(if shot == 10 then v(4.4, 3.9, -7) else v(2.2, 3, -9)),
 			})
 			table.insert(loads, { Shot = shot, Parts = rests, Cable = cable, Drone = drone, Hoist = hoist })
 		end)
@@ -373,9 +373,10 @@ local BREACH: Types.SetModule = {
 		{
 			Id = 11, Seconds = 5, Look = "BreachNight",
 			Keys = {
-				-- Out over the open edge at first, then along it into the hull.
-				key(HULL, 0, v(-1.2, 1.5, -1.5), v(2.4, 1.0, -3.5), 50, 0, 2.4),
-				key(HULL, 1, v(-1.35, 1.55, -2.4), v(2.5, 0.95, -6.2), 50, 0, 3.6),
+				-- From inside the hull: the crate on one side, the tear with the planet on the other, and
+				-- the one who walks between them, clear of the crate to the end.
+				key(HULL, 0, v(-0.2, 1.6, 0.35), v(2.0, 1.0, -6), 56, 0, 3.2),
+				key(HULL, 1, v(0.12, 1.57, -0.15), v(2.3, 1.0, -6.4), 56, 0, 5),
 			},
 			Cues = {
 				{ At = 0, Clip = "RailWalk", From = HULL * at(WALK_FROM), To = HULL * at(WALK_FROM - v(0, 0, PACE * WALK_SECONDS)) },

@@ -37,15 +37,15 @@ local TEAR_HIGH, TEAR_LOW = -31.5, -78
 local PORT = Head.Port
 local FLIGHTS: { [number]: { From: CFrame, To: CFrame, Clip: string, Title: string, Pace: number } } = {
 	[4] = {
-		-- The nose stands up a little in both, so the station lies in the middle of the glass and not
-		-- at its top for a camera that also sees the hands.
-		From = CFrame.lookAt(PORT + v3(7, 15, 140), PORT + v3(-3, 27, 0)),
-		To = CFrame.lookAt(PORT + v3(4, 10, 108), PORT + v3(-1, 20, 0)),
+		-- The nose stands up in both, so the station lies low in the glass for a camera that also
+		-- looks down on the hands.
+		From = CFrame.lookAt(PORT + v3(7, 15, 140), PORT + v3(-3, 47, 0)),
+		To = CFrame.lookAt(PORT + v3(4, 10, 108), PORT + v3(-1, 36, 0)),
 		Clip = "Fly", Title = "KR-209 / MOTH 6", Pace = 6.6,
 	},
 	[5] = {
-		From = C(PORT + v3(0.6, 0.4, 48)) * CFrame.Angles(rad(14), rad(0.6), 0),
-		To = C(PORT + v3(0.1, -0.9, 2)) * CFrame.Angles(rad(14), 0, 0),
+		From = C(PORT + v3(0.6, 0.4, 48)) * CFrame.Angles(rad(23), rad(0.6), 0),
+		To = C(PORT + v3(0.1, -0.9, 2)) * CFrame.Angles(rad(23), 0, 0),
 		Clip = "Fly", Title = "CORRIDOR LIMIT 10.0", Pace = 9.2,
 	},
 }
@@ -385,14 +385,16 @@ local Exterior: Types.SetModule = {
 			Keys = aboard(GANTRY, GANTRY, v3(1.4, 1.98, 1.72), v3(1.24, 2.02, 1.66), v3(-0.16, 1.5, -1.6), v3(-0.16, 1.62, -1.6), 50, 2.1, -8),
 			Cues = { { At = 0, Clip = "GripRail", From = GANTRY * HIPS } },
 		},
+		-- 4 and 5: over one shoulder and then the other, high enough to see both forearms down to
+		-- the sticks past the helmet.
 		{
 			Id = 4, Seconds = 5, Look = "CockpitDay",
-			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, v3(0.21, 1.33, 0.6), v3(0.17, 1.32, 0.52), v3(-0.02, 0.62, -0.8), v3(-0.02, 0.62, -0.8), 62, 1.3, 0),
+			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, v3(0.4, 1.2, 0.2), v3(0.36, 1.2, 0.14), v3(-0.09, 0.42, -0.8), v3(-0.09, 0.39, -0.8), 70, 1.3, 0),
 			Cues = { { At = 0, Clip = "Fly", From = FLIGHTS[4].From, To = FLIGHTS[4].To } },
 		},
 		{
 			Id = 5, Seconds = 5, Look = "CockpitTunnel",
-			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, v3(-0.3, 1.3, 0.55), v3(-0.44, 1.28, 0.44), v3(0.02, 0.62, -0.8), v3(0.02, 0.62, -0.8), 64, 1.3, 0),
+			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, v3(-0.41, 1.2, 0.21), v3(-0.37, 1.2, 0.15), v3(0.09, 0.42, -0.8), v3(0.09, 0.39, -0.8), 70, 1.3, 0),
 			Cues = { { At = 0, Clip = "Fly", From = FLIGHTS[5].From, To = FLIGHTS[5].To } },
 		},
 		{
