@@ -29,6 +29,9 @@ export type Options = {
 	Turn: number?,
 	-- Towards the sun, in the world, in place of the look's own.
 	Sun: Vector3?,
+	-- Kilometres the ground is held back along the station's way, so that what lies ahead, such as the
+	-- storm by day, stands further off and nearer to the planet's edge. 0 has the storm 800 km ahead.
+	Ahead: number?,
 }
 export type Look = {
 	Index: number,
@@ -97,6 +100,8 @@ local sky: SkyboxCompute? = nil
 local planet = CFrame.identity
 -- Kilometres a second the ground passes under a station this high.
 local SPEED = 7.7
+-- `Options.Ahead` of the look that is on.
+local ahead = 0
 
 -- The shortest arc between two directions, as a rotation.
 local function Between(from: Vector3, to: Vector3): CFrame
@@ -177,6 +182,7 @@ function Space.Set(name: LookName, options: Options?)
 	drawn:SetMaterialParameter("below", Vector3.new(look.Mirror.R, look.Mirror.G, look.Mirror.B))
 	drawn:SetMaterialParameter("up", planet:VectorToObjectSpace(Vector3.yAxis))
 	drawn:SetMaterialParameter("stars", look.Stars)
+	ahead = asked.Ahead or 0
 	Space.Step(0)
 end
 
@@ -189,7 +195,7 @@ function Space.Step(seconds: number, view: CFrame?)
 	if drawn == nil then
 		return
 	end
-	drawn:SetMaterialParameter("drift", seconds * SPEED)
+	drawn:SetMaterialParameter("drift", seconds * SPEED - ahead)
 	local camera = workspace.CurrentCamera :: Camera?
 	local frame = view or (if camera ~= nil then camera.CFrame else nil)
 	if frame ~= nil then
