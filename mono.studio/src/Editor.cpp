@@ -1610,6 +1610,7 @@ namespace studio {
 				// reading CPU and GPU memory still belongs to this cycle.
 				{
 					ENGINE_PROFILE_CAT("memory sample", engine::core::ProfileCategory::Engine);
+					SampleFrameRows();
 					SampleHeaps();
 				}
 
@@ -2535,7 +2536,8 @@ namespace studio {
 		// over, and the panel is the natural thing to close once you have seen
 		// the shape you were looking for.
 		engine::core::HeapProfile::SetSamplingEnabled(
-			(HeapVisible && HeapEnabled && HeapPrecise) || !Settings.HeapReport.empty()
+			(HeapVisible && HeapEnabled && HeapPrecise) || FrameGraphVisible || GpuFrameGraphVisible ||
+			!Settings.HeapReport.empty()
 		);
 
 		// **The GPU frame graph records only while its panel is drawn (open and
