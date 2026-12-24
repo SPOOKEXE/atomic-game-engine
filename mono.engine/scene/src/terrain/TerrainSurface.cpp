@@ -1,3 +1,4 @@
+#include <engine/scene/terrain/RiverNetwork.hpp>
 #include <engine/scene/terrain/TerrainSurface.hpp>
 
 #include <algorithm>
@@ -355,6 +356,18 @@ namespace engine::scene {
 				return found->second = Append(PlaceWide(wide, 2), wide, 2);
 			}
 
+			// How far from a river's edge a vertex is, as it stores that.
+			int16_t ShoreAt(const std::array<int16_t, 3> &position) const {
+				if (Field.Rivers == nullptr) return INT16_MAX;
+				const auto along = [&](size_t axis) {
+					return (double(Origin[axis]) + double(position[axis]) * Step / TERRAIN_VERTEX_STEPS) *
+						   Field.VoxelSize;
+				};
+				RiverShore shore;
+				if (!Field.Rivers->ShoreAt(along(0), along(2), shore)) return INT16_MAX;
+				return int16_t(std::clamp(shore.Away * TERRAIN_SHORE_STEPS, -32767.0f, 32767.0f));
+			}
+
 			// The low corner of the cell `size` wide that holds a cell. A chunk starts
 			// on whole cells of the next levels only down to its own size, so this
 			// counts from the world's zero.
@@ -392,6 +405,7 @@ namespace engine::scene {
 					found = parents.emplace(NameOf(low), PlaceWide(low, size * 2)).first;
 				vertex.Parent = place(found->second, low, size * 2);
 				vertex.ParentNormal = found->second.Normal;
+				vertex.Shore = ShoreAt(vertex.Position);
 				Out.Vertices.push_back(vertex);
 				return uint16_t(Out.Vertices.size() - 1);
 			}

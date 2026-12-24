@@ -20,6 +20,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -31,10 +32,13 @@ namespace engine::render {
 
 	// Moving bodies one frame draws foam round; the strongest are kept.
 	inline constexpr size_t WATER_MAXIMUM_WAKES = 16;
-	// Quads along a river between two cross-sections, and across it, as
-	// `water-surface.vert` has them.
-	inline constexpr uint32_t RIVER_QUADS_ALONG = 4;
-	inline constexpr uint32_t RIVER_QUADS_ACROSS = 16;
+	// Quads along a river between two cross-sections, and across it: near the eye, and
+	// past `RIVER_FINE_METRES` of it.
+	//@{
+	inline constexpr std::array<uint32_t, 2> RIVER_QUADS_NEAR{4, 16};
+	inline constexpr std::array<uint32_t, 2> RIVER_QUADS_FAR{1, 4};
+	inline constexpr float RIVER_FINE_METRES = 160.0f;
+	//@}
 	// Metres from the eye a surface has waves to. No bounded one is drawn further.
 	inline constexpr float OCEAN_REACH_METRES = 4096.0f;
 	// Metres from the eye an ocean ends at, flat from where its waves do. From five
@@ -120,6 +124,27 @@ namespace engine::render {
 		core::AABB Bounds;
 	};
 
+	// The channels of one river body, and which of their pieces are on the device.
+	struct WaterRiver {
+		// Its index in `WaterSet::Bodies`.
+		size_t Body = 0;
+		std::shared_ptr<const water::RiverChannels> Channels;
+		core::Vector3 Zero;
+		// The first row of each piece in `WaterSet::SectionRows`, or `ABSENT`.
+		std::vector<uint32_t> Rows;
+
+		static constexpr uint32_t ABSENT = UINT32_MAX;
+	};
+
+	// Pieces of one river that lie one after another on the device and are drawn as one.
+	struct RiverRun {
+		uint32_t Stretch = 0;
+		uint32_t FirstRow = 0;
+		// Cross-sections after the first.
+		uint32_t Steps = 0;
+		std::array<uint32_t, 2> Quads{};
+	};
+
 	// One simulated body on the device.
 	struct WaterCells {
 		ecs::Entity Body;
@@ -158,7 +183,8 @@ namespace engine::render {
 		water::WaterField Field;
 		// In the order of `Field.Bodies`.
 		std::vector<WaterDraw> Bodies;
-		std::vector<WaterSectionRow> Sections;
+		// One for each river, in the order of `Field.Bodies`.
+		std::vector<WaterRiver> Rivers;
 		// One for each simulated body, in the order of `Field.Bodies`.
 		std::vector<WaterCells> Cells;
 		WaterWakes Wakes{};
@@ -175,9 +201,14 @@ namespace engine::render {
 		// The frame its rows were last made ready for pictures on, else zero.
 		uint64_t PicturesFrame = 0;
 
+		// Cross-sections of the pieces some eye was near, in world places. New ones go
+		// behind the last until there is no room, and then it is filled anew.
+		//@{
 		SDL_GPUBuffer *SectionRows = nullptr;
-		uint32_t SectionBytes = 0;
-		bool SectionsUploaded = false;
+		uint32_t SectionCapacity = 0;
+		uint32_t SectionsUsed = 0;
+		uint64_t SectionsBegunFrame = 0;
+		//@}
 	};
 
 	// Copies of the lit image and of linear depth, which the surface reads while
@@ -235,8 +266,15 @@ namespace engine::render {
 		EnsureScratch(uint32_t width, uint32_t height, SDL_GPUTextureFormat format, uint64_t frame);
 		// The grid indices and the empty row buffer, uploaded on first use.
 		bool EnsureBuffers(SDL_GPUCommandBuffer *command);
-		// `set`'s cross-sections on the device.
-		bool UploadSections(SDL_GPUCommandBuffer *command, WaterSet &set);
+		// Puts the pieces of `set`'s rivers a view can see on the device, where they are
+		// not there already.
+		bool UploadSections(
+			SDL_GPUCommandBuffer *command,
+			WaterSet &set,
+			const glm::mat4 &viewProjection,
+			const core::Vector3 &eye,
+			uint64_t frame
+		);
 		// `region`'s ground, targets and first state on the device, where they are
 		// not there already.
 		bool UploadCells(SDL_GPUCommandBuffer *command, WaterCells &cells, const water::WaterRegion &region);
@@ -261,20 +299,41 @@ namespace engine::render {
 
 	// A buffer holding `bytes`, uploaded now: `into`, or a new one when that is null.
 	// Null when the device refuses.
+	//
+	// @param room   Bytes a new one holds, when that is more.
+	// @param offset Where in it they go. What lies elsewhere stays when it is not zero.
 	SDL_GPUBuffer *UploadWaterRows(
 		SDL_GPUDevice *device,
 		SDL_GPUCommandBuffer *command,
 		SDL_GPUBufferUsageFlags usage,
 		std::span<const std::byte> bytes,
 		SDL_GPUBuffer *into,
-		std::string_view label
+		std::string_view label,
+		uint32_t room = 0,
+		uint32_t offset = 0
 	);
 
-	// Finds the lake or sea each end of a river runs into, if any, and writes it to
-	// `Joins`: inside that shore the river's surface fades into the other's.
+	// The lake or sea each end of one stretch of a river runs into, if any: inside that
+	// shore the river's surface fades into the other's.
 	//
 	// @param bodies `field.Bodies` packed, in their order.
-	void JoinRivers(std::span<WaterDraw> bodies, const water::WaterField &field);
+	std::array<WaterJoin, 2> JoinsOf(
+		std::span<const WaterDraw> bodies,
+		const water::WaterField &field,
+		const WaterRiver &river,
+		uint32_t stretch
+	);
+
+	// The pieces of `river` on the device that can be on screen, from spring to mouth.
+	//
+	// @param flat As `WaterEye` takes it.
+	std::vector<RiverRun> RunsInView(
+		const WaterSet &set,
+		const WaterRiver &river,
+		const glm::mat4 &viewProjection,
+		const core::Vector3 &eye,
+		bool flat
+	);
 
 	// Whether all rays of a view start in one place.
 	bool HasEye(const glm::mat4 &viewProjection);

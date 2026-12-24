@@ -13,8 +13,14 @@
 #include <engine/water/WaterField.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <string_view>
+#include <utility>
 #include <vector>
+
+namespace engine::scene {
+	class RiverNetwork;
+}
 
 namespace engine::ecs {
 	class Scheduler;
@@ -54,6 +60,13 @@ namespace engine::water {
 		std::vector<WetBody> Wet;
 		// The field the step asked, for whoever asks again this tick.
 		WaterField Field;
+		// The channels of every river of the last compile, in entity order.
+		std::vector<std::pair<ecs::Entity, std::shared_ptr<const RiverChannels>>> Rivers;
+		// The channels of the ground's own rivers, and what they were made from.
+		//@{
+		std::shared_ptr<const scene::RiverNetwork> Ground;
+		std::shared_ptr<const RiverChannels> GroundRivers;
+		//@}
 		uint64_t Tick = 0;
 		bool Ready = false;
 	};
@@ -66,7 +79,7 @@ namespace engine::water {
 	// fresh one.
 	[[nodiscard]] const WaterField &CurrentWater(ecs::Store &store);
 
-	// What the last step found, or null in a world whose step has not run.
+	// What the last step found, or null in a world that has never asked for its water.
 	[[nodiscard]] const WaterState *WaterStateOf(const ecs::Store &store);
 
 	// What `part` was found to be doing in the water, or null when it is dry or

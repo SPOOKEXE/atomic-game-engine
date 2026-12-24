@@ -2,13 +2,19 @@
 
 #include "WaterWorld.hpp"
 
+#include <engine/core/Random.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/water/WaterField.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <vector>
 
 TEST_SUITE_ID("engine.water.field")
 TEST_DEPENDS("engine.water.waves")
@@ -89,40 +95,195 @@ TEST_CASE("a river follows its points and falls white where it is steep", "[wate
 		{{62.0f, 1.0f, 22.0f}, {6.0f, 1.0f, 5.0f}},
 		{{100.0f, 0.8f, 40.0f}, shape}
 	};
-	const auto sections = water::BuildChannel(points, 0.5f);
-	REQUIRE(sections.size() > points.size());
-	REQUIRE(sections.size() <= water::MAX_CHANNEL_SECTIONS);
-	float gentle = 0.0f, steep = 0.0f;
-	bool falling = true, running = true;
-	for (size_t at = 0; at < sections.size(); at++) {
-		const water::ChannelSection &section = sections[at];
-		CHECK_THAT(section.Right.Magnitude(), WithinAbs(1.0f, 1.0e-4f));
-		CHECK_THAT(section.Right.Dot(section.Along), WithinAbs(0.0f, 1.0e-3f));
-		if (at > 0) {
-			falling = falling && section.Centre.Y <= sections[at - 1].Centre.Y + 1.0e-4f;
-			running = running && section.Distance > sections[at - 1].Distance;
+	const water::RiverStretch whole{0, 5};
+	const water::RiverChannels river(points, std::span(&whole, 1), 0.5f);
+	REQUIRE(river.Pieces().size() > 1);
+	float gentle = 0.0f, steep = 0.0f, above = 10.5f;
+	bool falling = true, running = true, joined = true, inside = true, straight = true;
+	core::Vector3 last{0.0f, 10.5f, 0.0f};
+	for (size_t piece = 0; piece < river.Pieces().size(); piece++) {
+		const water::RiverPiece &cut = river.Pieces()[piece];
+		const auto sections = river.SectionsOf(piece);
+		REQUIRE(sections.size() == cut.Steps + 1);
+		// Made once.
+		CHECK(river.SectionsOf(piece).data() == sections.data());
+		joined = joined && (sections.front().Centre + cut.Place).FuzzyEq(last, 1.0e-4f);
+		for (size_t at = 0; at < sections.size(); at++) {
+			const water::ChannelSection &section = sections[at];
+			const core::Vector3 centre = section.Centre + cut.Place;
+			CHECK_THAT(section.Right.Magnitude(), WithinAbs(1.0f, 1.0e-4f));
+			CHECK_THAT(section.Right.Dot(section.Along), WithinAbs(0.0f, 1.0e-3f));
+			falling = falling && centre.Y <= above + 1.0e-4f;
+			above = centre.Y;
+			running = running && (at == 0 || !(centre == last));
+			last = centre;
+			for (const float side : {-1.0f, 1.0f})
+				inside = inside && cut.Bounds.Contains(centre + section.Right * (section.HalfWidth * side)) &&
+						 cut.Bounds.Contains(centre - core::Vector3{0.0f, section.Depth, 0.0f});
+			// Between the head and the foot of the fall the sheet never turns back.
+			if (centre.Y < 10.0f && centre.Y > 1.6f && at > 0)
+				straight = straight && centre.X >= 60.0f - 1.0e-3f && centre.X <= 62.0f + 1.0e-3f;
+			if (centre.X < 35.0f) gentle = std::max(gentle, section.Rapids);
+			if (centre.Y < 9.0f && centre.Y > 2.5f) steep = std::max(steep, section.Rapids);
 		}
-		if (section.Centre.X < 35.0f) gentle = std::max(gentle, section.Rapids);
-		if (section.Centre.Y < 9.0f && section.Centre.Y > 2.5f) steep = std::max(steep, section.Rapids);
 	}
 	CHECK(falling);
 	CHECK(running);
-	CHECK_THAT(sections.front().Centre.Y, WithinAbs(10.5f, 1.0e-4f));
+	CHECK(joined);
+	CHECK(inside);
+	CHECK(straight);
+	CHECK(last.FuzzyEq({100.0f, 1.3f, 40.0f}, 1.0e-4f));
 	CHECK(gentle < 0.2f);
 	CHECK(steep > 0.8f);
 
 	// Too few points, points on top of each other, and no numbers at all.
-	CHECK(water::BuildChannel(std::span(points).first(1), 0.0f).empty());
+	const water::RiverStretch one{0, 1};
+	CHECK(water::RiverChannels(points, std::span(&one, 1), 0.0f).Pieces().empty());
 	const float bad = std::nanf("");
 	const std::vector<water::ChannelPoint> junk = {
 		{{0.0f, 0.0f, 0.0f}, shape},
 		{{0.0f, 0.0f, 0.0f}, {bad, bad, bad}},
 		{{bad, 0.0f, 0.0f}, shape},
-		{{1.0e9f, 0.0f, 0.0f}, {-3.0f, -1.0f, 1.0e30f}}
+		{{0.0f, -9.0f, 0.0f}, shape},
+		{{9.0e6f, 0.0f, 0.0f}, {-3.0f, -1.0f, 1.0e30f}},
+		{{1.0e30f, 0.0f, 0.0f}, shape}
 	};
-	for (const water::ChannelSection &section : water::BuildChannel(junk, 0.0f)) {
-		CHECK(std::isfinite(section.Centre.MagnitudeSquared()));
-		CHECK(std::isfinite(section.HalfWidth));
+	const water::RiverStretch all{0, 6};
+	const water::RiverChannels wild(junk, std::span(&all, 1), 0.0f);
+	REQUIRE(wild.Points().size() == 4);
+	for (size_t piece = 0; piece < wild.Pieces().size(); piece++)
+		for (const water::ChannelSection &section : wild.SectionsOf(piece)) {
+			CHECK(std::isfinite(section.Centre.MagnitudeSquared()));
+			CHECK(std::isfinite(section.HalfWidth));
+			CHECK(std::isfinite(section.Along.MagnitudeSquared()));
+		}
+}
+
+TEST_CASE("a place finds its river among many as a walk over all of them does", "[water][field]") {
+	// Winding rivers over four square kilometres, some narrow and some wide, that cross.
+	uint32_t drawn = 0;
+	const auto between = [&](float low, float high) { return core::Random::Range(drawn++, 7, low, high); };
+	std::vector<water::ChannelPoint> points;
+	std::vector<water::RiverStretch> stretches;
+	for (int river = 0; river < 60; river++) {
+		stretches.push_back({static_cast<uint32_t>(points.size()), 40});
+		core::Vector3 at{between(-1000.0f, 1000.0f), between(20.0f, 80.0f), between(-1000.0f, 1000.0f)};
+		float heading = between(0.0f, 6.28f);
+		for (int point = 0; point < 40; point++) {
+			points.push_back({at, {between(1.0f, 40.0f), between(0.2f, 4.0f), between(0.1f, 4.0f)}});
+			heading += between(-0.9f, 0.9f);
+			const float step = between(5.0f, 60.0f);
+			at = at + core::Vector3{std::cos(heading) * step, between(-0.5f, 0.0f), std::sin(heading) * step};
+		}
 	}
-	CHECK(water::BuildChannel(junk, 0.0f).size() <= water::MAX_CHANNEL_SECTIONS);
+	const water::RiverChannels rivers(points, stretches, 0.25f);
+
+	// Each river alone and with no grid to miss it: the pieces are asked one by one.
+	std::vector<std::unique_ptr<water::RiverChannels>> alone;
+	for (const water::RiverStretch &stretch : stretches)
+		alone.push_back(std::make_unique<water::RiverChannels>(points, std::span(&stretch, 1), 0.25f));
+	int wet = 0, met = 0, differing = 0;
+	for (int place = 0; place < 1500; place++) {
+		const float x = between(-1200.0f, 1200.0f), z = between(-1200.0f, 1200.0f);
+		std::optional<float> highest;
+		int found = 0;
+		for (const auto &river : alone) {
+			float nearest = std::numeric_limits<float>::infinity();
+			std::optional<float> surface;
+			for (size_t piece = 0; piece < river->Pieces().size(); piece++) {
+				const core::Vector3 &from = river->Pieces()[piece].Place;
+				const auto sections = river->SectionsOf(piece);
+				for (size_t index = 0; index + 1 < sections.size(); index++) {
+					const core::Vector3 a = sections[index].Centre + from,
+										b = sections[index + 1].Centre + from;
+					const float runX = b.X - a.X, runZ = b.Z - a.Z;
+					const float along = ((x - a.X) * runX + (z - a.Z) * runZ) / (runX * runX + runZ * runZ);
+					const bool begins = piece == 0 && index == 0;
+					const bool ends = piece + 1 == river->Pieces().size() && index + 2 == sections.size();
+					if ((begins && along < 0.0f) || (ends && along > 1.0f)) continue;
+					const float share = std::clamp(along, 0.0f, 1.0f);
+					const float off = std::hypot(x - a.X - runX * share, z - a.Z - runZ * share);
+					const float half = sections[index].HalfWidth +
+									   (sections[index + 1].HalfWidth - sections[index].HalfWidth) * share;
+					if (off <= half && off < nearest) {
+						nearest = off;
+						surface = a.Y + (b.Y - a.Y) * share;
+					}
+				}
+			}
+			if (!surface) continue;
+			found++;
+			if (!highest || *surface > *highest) highest = surface;
+		}
+		wet += highest ? 1 : 0;
+		met += found > 1 ? 1 : 0;
+		const auto spot = rivers.At(x, z);
+		if (spot.has_value() != highest.has_value() || (spot && std::fabs(spot->SurfaceY - *highest) > 0.01f))
+			differing++;
+	}
+	CAPTURE(wet, met);
+	CHECK(wet > 150);
+	CHECK(met > 15);
+	CHECK(differing == 0);
+
+	std::vector<uint32_t> over;
+	const core::AABB corner{{-300.0f, -1.0e4f, -300.0f}, {300.0f, 1.0e4f, 300.0f}};
+	rivers.Over(corner, over);
+	std::vector<uint32_t> walked;
+	for (uint32_t piece = 0; piece < rivers.Pieces().size(); piece++)
+		if (rivers.Pieces()[piece].Bounds.Overlaps(corner)) walked.push_back(piece);
+	CHECK(over == walked);
+	CHECK(over.size() < rivers.Pieces().size() / 4);
+	CHECK(rivers.Touches(corner, 0.0f));
+	CHECK_FALSE(rivers.Touches({{-300.0f, 200.0f, -300.0f}, {300.0f, 210.0f, 300.0f}}, 1.0f));
+}
+
+TEST_CASE("a river is made again only when its points or its level change", "[water][field]") {
+	WaterWorld world;
+	const ecs::Entity river = world.Store.CreateInstance(scene::WaterBodyClass(), "River");
+	world.Store.SetParent(river, world.Workspace);
+	world.Store.GetMutable<scene::WaterBody>(river)->Shape = scene::WaterShape::River;
+	std::vector<ecs::Entity> points;
+	for (int point = 0; point < 5; point++) {
+		points.push_back(world.Store.CreateInstance(scene::WaterPointClass(), "Point"));
+		world.Store.SetParent(points.back(), river);
+		world.Store.GetMutable<scene::Transform>(points.back())->Frame.Position = {
+			static_cast<float>(point) * 30.0f, 5.0f - static_cast<float>(point), 0.0f
+		};
+	}
+	const auto channels = [&] {
+		const water::WaterField field = water::CompileWater(world.Store, 0.0);
+		REQUIRE(field.Bodies.size() == 1);
+		return field.Bodies[0].Rivers;
+	};
+	const auto first = channels();
+	CHECK(channels() == first);
+	water::StepWater(world.Store);
+	CHECK(channels() == first);
+	const auto before = water::CurrentWater(world.Store).At({45.0f, 3.0f, 0.0f});
+	REQUIRE(before);
+
+	// The world's zero moved: another place for the same channels.
+	for (const ecs::Entity point : points)
+		world.Store.GetMutable<scene::Transform>(point)->Frame.Position.X -= 512.0f;
+	CHECK(channels() == first);
+	const auto moved = water::CompileWater(world.Store, 0.0).At({45.0f - 512.0f, 3.0f, 0.0f});
+	REQUIRE(moved);
+	CHECK_THAT(moved->RestHeight, WithinAbs(3.5f, 1.0e-3f));
+	CHECK_THAT(before->RestHeight, WithinAbs(moved->RestHeight, 1.0e-3f));
+
+	world.Store.GetMutable<scene::WaterBody>(river)->Level = 0.25f;
+	const auto risen = channels();
+	CHECK(risen != first);
+	CHECK(channels() == risen);
+	world.Store.GetMutable<scene::WaterPoint>(points[2])->Width = 12.0f;
+	CHECK(channels() != risen);
+	const auto wide = channels();
+	world.Store.Destroy(points[4]);
+	CHECK(channels() != wide);
+
+	// The last one held goes with the river.
+	world.Store.Destroy(river);
+	CHECK(water::CompileWater(world.Store, 0.0).Bodies.empty());
+	CHECK(water::WaterStateOf(world.Store)->Rivers.empty());
 }

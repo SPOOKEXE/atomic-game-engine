@@ -449,9 +449,11 @@ namespace engine::render {
 		uint32_t count = 0;
 		for (const scene::TerrainLayer &layer : layers) {
 			const float grows = !layer.Grows ? 0.0f : layer.CrownSize > 0.0f ? 2.0f : 1.0f;
+			// A layer far off has no bank to lie on, so one number is enough for both.
+			const float from = layer.From > 0.0f ? layer.From : -layer.NearWater;
 			rules.Rows[layer.Index] = {
 				{layer.MinimumSlope, layer.MaximumSlope, layer.SlopeBlend, grows},
-				{layer.MinimumHeight, layer.MaximumHeight, layer.HeightBlend, layer.From}
+				{layer.MinimumHeight, layer.MaximumHeight, layer.HeightBlend, from}
 			};
 			count = std::max(count, uint32_t(layer.Index) + 1);
 		}

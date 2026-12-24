@@ -2909,7 +2909,7 @@ namespace engine::scene {
 		 true},
 		{"scene.SmoothTerrain",
 		 "On the `Terrain`: whether its ground is a field that is edited in place, the metres between two "
-		 "samples of it, and how far and how finely it is drawn."},
+		 "samples of it, how far and how finely it is drawn, and how many rivers run through it."},
 		{"scene.TerrainRegion",
 		 "On a `TerrainRegion`: the edited bricks of one cube of ground, 32 voxels a side. Everywhere else "
 		 "the ground is what the recipe makes."},
@@ -2923,6 +2923,10 @@ namespace engine::scene {
 		{"scene.TerrainHeights",
 		 "Resource: the heights of the squares of ground last made solid, kept so that an edit builds them "
 		 "again quickly. Never saved or sent.",
+		 true},
+		{"scene.TerrainRivers",
+		 "Resource: the rivers and ponds of the recipe's ground, or the work that is making them. Never "
+		 "saved or sent: every machine makes the same.",
 		 true},
 		{"scene.FoliageBuilt",
 		 "On a `FoliageField` with a generator: the batches this machine built from its settings, and the "
@@ -4634,6 +4638,8 @@ namespace engine::scene {
 		RegisterTerrainComponents();
 		// Appended for the same reason: baked shapes placed as their parts draw them.
 		RegisterFittedShapes();
+		// Appended for the same reason: the rivers a world's ground was last cut for.
+		RegisterTerrainRivers();
 	}
 
 	void RegisterSceneClasses() {

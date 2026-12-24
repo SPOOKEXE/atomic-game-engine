@@ -24,6 +24,8 @@ layout(set = 2, binding = 0) uniform Cull {
 	// How many chunks, groups in a row of the dispatch, levels to skip, and
 	// whether levels fade.
 	uvec4 Counts;
+	// How far from the eye a plant may stand, in metres.
+	vec4 Limits;
 } cull;
 
 void File(uint bucket, uint plant, uint word) {
@@ -51,7 +53,9 @@ void main() {
 	for (uint plane = 0u; plane < 6u; plane++)
 		if (dot(cull.Planes[plane].xyz, centre) + cull.Planes[plane].w < -radius) return;
 
-	float away = (cull.Eye.w < 0.0 ? -cull.Eye.w : distance(centre, cull.Eye.xyz) * cull.Eye.w) / scale;
+	float from = distance(centre, cull.Eye.xyz);
+	if (cull.Eye.w >= 0.0 && from > cull.Limits.x) return;
+	float away = (cull.Eye.w < 0.0 ? -cull.Eye.w : from * cull.Eye.w) / scale;
 	float hidden = kind.Shape.z;
 	if (away >= hidden) return;
 	uint levels = kind.Levels.x;

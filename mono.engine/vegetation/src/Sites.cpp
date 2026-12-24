@@ -70,6 +70,7 @@ namespace engine::vegetation {
 					if (!scene::TerrainFootingAt(*Smooth, x, z, footing)) return false;
 					Set(site, x, footing.Height, z);
 					site.Normal = footing.Normal;
+					site.Water = WaterBeside(*Smooth, x, z);
 					return true;
 				}
 				const double column = std::floor(x / Step);
@@ -228,9 +229,20 @@ namespace engine::vegetation {
 		return Smooth ? Combine(Smooth->Recipe, 1) : scene::TerrainRecipeSignature(Recipe);
 	}
 
+	float WaterBeside(const scene::TerrainSnapshot &ground, double x, double z) {
+		// Metres the water counts for less with each metre from its edge. So a bank a
+		// hand above a stream is wet beside it and dry ground some steps away, before the
+		// water is out of the network's sight.
+		constexpr float DRYING = 0.2f;
+		scene::RiverShore shore;
+		if (ground.Rivers == nullptr || !ground.Rivers->ShoreAt(x, z, shore)) return NO_WATER;
+		return shore.Surface - std::max(shore.Away, 0.0f) * DRYING;
+	}
+
 	GeneratedGround GroundOf(ecs::Store &store) {
 		GeneratedGround ground{scene::TerrainSettings(store), {}};
-		if (scene::HasSmoothTerrain(store)) ground.Smooth = scene::TerrainSnapshotOf(store);
+		if (scene::HasSmoothTerrain(store))
+			ground.Smooth = scene::TerrainSnapshotOf(store, scene::TerrainWait::Never);
 		return ground;
 	}
 

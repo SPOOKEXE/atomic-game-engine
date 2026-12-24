@@ -94,17 +94,18 @@ namespace engine::water {
 				key.Mix(world->StaticPatches());
 			}
 			for (const CompiledWater &water : field.Bodies) {
-				if (water.Cells != nullptr) continue;
+				// The ground's own rivers lie in its colliders, which are counted above.
+				if (water.Cells != nullptr || water.OfGround) continue;
 				key.Mix(water.Body.Id);
 				key.Mix(static_cast<uint64_t>(water.Settings.Shape));
 				key.Mix(water.Settings.Size);
 				key.Mix(water.Position);
 				key.Mix(water.AxisX);
-				for (const ChannelSection &section : water.Channel) {
-					key.Mix(section.Centre.X);
-					key.Mix(section.Centre.Y - water.Settings.Level);
-					key.Mix(section.Centre.Z);
-					key.Mix(section.HalfWidth);
+				if (water.Rivers == nullptr) continue;
+				key.Mix(water.RiversZero);
+				for (const ChannelPoint &point : water.Rivers->Points()) {
+					key.Mix(point.Position);
+					key.Mix(point.Shape.Width);
 				}
 			}
 			return key.Value;
@@ -483,7 +484,7 @@ namespace engine::water {
 			for (size_t index = 0; index < sums.size(); index++) {
 				const auto water =
 					std::ranges::find(field.Bodies, region.Holders[index].Body, &CompiledWater::Body);
-				if (water == field.Bodies.end() || sums[index] == 0.0) continue;
+				if (water == field.Bodies.end() || water->OfGround || sums[index] == 0.0) continue;
 				const auto *balance = store.Get<scene::WaterBalance>(water->Body);
 				const double area = water->SurfaceArea();
 				if (balance == nullptr || !balance->Dynamic || !(area > 0.0)) continue;

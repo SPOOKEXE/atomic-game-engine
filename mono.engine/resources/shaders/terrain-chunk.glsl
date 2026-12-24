@@ -5,7 +5,7 @@
 // that owns it and in the finer one that borrows it, so levels meet exactly
 // while they slide.
 layout(location = 0) in ivec4 inPlace;		// xyz in 1/256 cell, w: material | above << 8
-layout(location = 1) in ivec4 inParent;		// xyz in the same steps
+layout(location = 1) in ivec4 inParent;		// xyz in the same steps, w: 1/512 metre from a river
 layout(location = 2) in vec4 inNormals;		// octahedral: here, then the parent's
 // The chunk's low corner from the eye in metres, and its cell.
 layout(location = 3) in vec4 inChunk;
@@ -30,6 +30,7 @@ struct TerrainVertex {
 	vec3 Place;
 	vec3 Normal;
 	int Material;
+	float Shore;
 };
 
 TerrainVertex LoadTerrainVertex() {
@@ -44,5 +45,6 @@ TerrainVertex LoadTerrainVertex() {
 	vertex.Place = mix(here, inChunk.xyz + vec3(inParent.xyz) * (inChunk.w / 256.0), slide);
 	vertex.Normal = normalize(mix(TerrainNormal(inNormals.xy), TerrainNormal(inNormals.zw), slide));
 	vertex.Material = inPlace.w & 255;
+	vertex.Shore = float(inParent.w) / 512.0;
 	return vertex;
 }

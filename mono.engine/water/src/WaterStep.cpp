@@ -84,9 +84,7 @@ namespace engine::water {
 
 		bool NearWater(const WaterField &field, const core::AABB &box) {
 			return std::ranges::any_of(field.Bodies, [&](const CompiledWater &water) {
-				return box.Minimum.X <= water.Bounds.Maximum.X && box.Maximum.X >= water.Bounds.Minimum.X &&
-					   box.Minimum.Y <= water.Bounds.Maximum.Y && box.Maximum.Y >= water.Bounds.Minimum.Y &&
-					   box.Minimum.Z <= water.Bounds.Maximum.Z && box.Maximum.Z >= water.Bounds.Minimum.Z;
+				return water.Reaches(box);
 			});
 		}
 
@@ -221,8 +219,9 @@ namespace engine::water {
 		void WriteDisplaced(ecs::Store &store, const WaterField &field, const std::vector<float> &volumes) {
 			for (size_t index = 0; index < field.Bodies.size(); index++) {
 				const CompiledWater &water = field.Bodies[index];
+				if (water.Settings.Shape == scene::WaterShape::River || water.OfGround) continue;
 				const float area = water.SurfaceArea();
-				if (!(area > 0.0f) || water.Settings.Shape == scene::WaterShape::River) continue;
+				if (!(area > 0.0f)) continue;
 				// A load bigger than the lake cannot push the water higher than it
 				// was deep.
 				const float rise =
@@ -272,7 +271,7 @@ namespace engine::water {
 			const std::vector<double> springs = SourceRates(store, field);
 			for (size_t index = 0; index < field.Bodies.size(); index++) {
 				const CompiledWater &water = field.Bodies[index];
-				if (water.Cells != nullptr) continue;
+				if (water.Cells != nullptr || water.OfGround) continue;
 				const scene::WaterBalance *authored = store.Get<scene::WaterBalance>(water.Body);
 				if (authored == nullptr || !authored->Dynamic) continue;
 				const scene::WaterBalance balance = *authored;
@@ -307,12 +306,12 @@ namespace engine::water {
 				store.Set(water.Body, next);
 			}
 		}
+	}
 
-		WaterState *StateOf(ecs::Store &store) {
-			if (!ecs::Components::Find(core::Name(STATE_COMPONENT)).IsValid()) return nullptr;
-			if (!store.HasResource<WaterState>()) store.SetResource(WaterState{});
-			return store.ResourceMutable<WaterState>();
-		}
+	WaterState *EnsureWaterState(ecs::Store &store) {
+		if (!ecs::Components::Find(core::Name(STATE_COMPONENT)).IsValid()) return nullptr;
+		if (!store.HasResource<WaterState>()) store.SetResource(WaterState{});
+		return store.ResourceMutable<WaterState>();
 	}
 
 	void RegisterWaterTypes() {
@@ -328,7 +327,8 @@ namespace engine::water {
 		);
 		constexpr ecs::ComponentDoc DOCS[] = {
 			{"water.State",
-			 "Resource: which parts the last water step found in the water, and the water it asked. "
+			 "Resource: which parts the last water step found in the water, the water it asked and the "
+			 "channels of its rivers. "
 			 "Derived on each machine; never saved or sent.",
 			 true},
 		};
@@ -336,7 +336,7 @@ namespace engine::water {
 	}
 
 	const WaterField &CurrentWater(ecs::Store &store) {
-		WaterState *state = StateOf(store);
+		WaterState *state = EnsureWaterState(store);
 		if (state != nullptr && state->Ready && state->Tick == store.Time().Tick) return state->Field;
 		if (state == nullptr) {
 			// A tool that registered no water types still gets an answer.
@@ -374,7 +374,7 @@ namespace engine::water {
 			return false;
 		const WaterField &field = CurrentWater(store);
 		const auto water = std::ranges::find(field.Bodies, body, &CompiledWater::Body);
-		if (water == field.Bodies.end()) return false;
+		if (water == field.Bodies.end() || water->OfGround) return false;
 		if (water->Settings.Shape == scene::WaterShape::Simulated)
 			return PourInRegion(store, body, cubicMetres, place, radius);
 		const float area = water->SurfaceArea();
@@ -395,7 +395,7 @@ namespace engine::water {
 		ENGINE_PROFILE_CAT("water.step", core::ProfileCategory::Physics);
 		if (store.CountMatching<scene::WaterBody>() == 0) {
 			// The last body is gone, so what it held is dry.
-			if (WaterState *state = StateOf(store); state != nullptr && state->Ready) {
+			if (WaterState *state = EnsureWaterState(store); state != nullptr && state->Ready) {
 				for (const WetBody &wet : state->Wet)
 					if (store.Alive(wet.Part) && !store.AdoptOnly() && !store.Has<scene::Motion>(wet.Part))
 						(void)physics::SetSleeping(store, wet.Part, false);
@@ -404,7 +404,7 @@ namespace engine::water {
 			}
 			return;
 		}
-		WaterState *held = StateOf(store);
+		WaterState *held = EnsureWaterState(store);
 		if (held == nullptr) return;
 		const bool authority = !store.AdoptOnly();
 		const float seconds = store.Time().Delta;

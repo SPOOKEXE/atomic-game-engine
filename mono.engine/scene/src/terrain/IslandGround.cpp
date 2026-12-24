@@ -1,3 +1,7 @@
+// Every machine must come to the same bits, or a stream would run elsewhere on the
+// server than on a client. So this file uses `+ - * /`, `floor` and the square root
+// alone, and `CMakeLists.txt` keeps the compiler from fusing its products.
+
 #include "IslandGround.hpp"
 
 #include <algorithm>
@@ -24,6 +28,35 @@ namespace engine::scene::detail {
 			return double((hash >> from) & 0xfffff) * (2.0 / 1048576.0) - 1.0;
 		}
 
+		double Length(double x, double z) {
+			return std::sqrt(x * x + z * z);
+		}
+		double Mix(double from, double to, double share) {
+			return from + (to - from) * share;
+		}
+		// The sine and the cosine of some whole turns, to about a millionth.
+		struct Wave {
+			double Sine, Cosine;
+		};
+		Wave WaveOf(double turns) {
+			// Within an eighth of a turn of a quarter, where a short series is enough.
+			const double quarter = std::floor(turns * 4.0 + 0.5);
+			const double angle = (turns - quarter * 0.25) * (2.0 * std::numbers::pi), square = angle * angle;
+			const double sine = angle * (1.0 - square / 6.0 * (1.0 - square / 20.0 * (1.0 - square / 42.0)));
+			const double cosine =
+				1.0 - square / 2.0 * (1.0 - square / 12.0 * (1.0 - square / 30.0 * (1.0 - square / 56.0)));
+			switch (int64_t(quarter) & 3) {
+			case 0:
+				return {sine, cosine};
+			case 1:
+				return {cosine, -sine};
+			case 2:
+				return {-sine, -cosine};
+			default:
+				return {-cosine, sine};
+			}
+		}
+
 		double Smooth(double t) {
 			return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
 		}
@@ -42,11 +75,9 @@ namespace engine::scene::detail {
 				return Part(hash, 0) * (u - right) + Part(hash, 24) * (v - up);
 			};
 			const double across = Smooth(u);
-			return std::lerp(
-					   std::lerp(corner(0, 0), corner(1, 0), across),
-					   std::lerp(corner(0, 1), corner(1, 1), across),
-					   Smooth(v)
-				   ) *
+			return Mix(Mix(corner(0, 0), corner(1, 0), across),
+					   Mix(corner(0, 1), corner(1, 1), across),
+					   Smooth(v)) *
 				   1.6;
 		}
 
@@ -113,9 +144,9 @@ namespace engine::scene::detail {
 					const double left = std::max(1.0 - (fromX * fromX + fromZ * fromZ) / REACH, 0.0);
 					if (left <= 0.0) continue;
 					const double weight = left * left * left;
-					const double phase = (fromX * acrossX + fromZ * acrossZ) * TURN;
-					const double slope = -std::sin(phase) * TURN * weight;
-					sum.Height += std::cos(phase) * weight;
+					const Wave wave = WaveOf(fromX * acrossX + fromZ * acrossZ);
+					const double slope = -wave.Sine * TURN * weight;
+					sum.Height += wave.Cosine * weight;
 					sum.X += slope * acrossX;
 					sum.Z += slope * acrossZ;
 					total += weight;
@@ -130,7 +161,7 @@ namespace engine::scene::detail {
 		// Bays and capes: the distance to the middle, pushed about.
 		// 1 in the middle, 0 at the shore and below it in the sea.
 		const double inland =
-			1.0 - std::hypot(x * 0.92, z * 1.08) / RADIUS - Rolling(seed + 1, x, z, 40'000.0, 9) * 0.55;
+			1.0 - Length(x * 0.92, z * 1.08) / RADIUS - Rolling(seed + 1, x, z, 40'000.0, 9) * 0.55;
 		if (inland < -0.35) return -0.25f;
 		if (inland < 0.0) {
 			const double shelf = -0.02 * Step(0.0, 0.03, -inland) - 0.23 * Step(0.02, 0.35, -inland);
@@ -150,7 +181,7 @@ namespace engine::scene::detail {
 		// that lie on each other show as straight lines across the land.
 		double turnX = 0.921, turnZ = 0.3895760259565;
 		for (int octave = 0; octave < 6; ++octave, wave *= 0.5) {
-			const double steep = std::hypot(downX, downZ);
+			const double steep = Length(downX, downZ);
 			if (steep < 1.0e-6) break;
 			const Furrow cut = Furrows(
 				seed + 7 + uint64_t(octave) * 0xe7037ed1a0b428dbull,
@@ -171,7 +202,7 @@ namespace engine::scene::detail {
 			turnZ = turnX * 0.6 + turnZ * 0.8;
 			turnX = turned;
 		}
-		const double steep = std::hypot(downX, downZ);
+		const double steep = Length(downX, downZ);
 		height += Rolling(seed + 9, x, z, 170.0, 6) * (1.5 + 16.0 * std::min(steep, 1.0));
 		// Down to the water over a beach.
 		const double shore = Step(0.0, 0.02, inland);

@@ -80,7 +80,7 @@ namespace {
 	}
 
 	// A world of generated hills whose layer has grown all it will.
-	std::unique_ptr<engine::ecs::Store> SettledHills(const char *name, bool smooth) {
+	std::unique_ptr<engine::ecs::Store> SettledHills(const char *name, bool smooth, float far = 0.0f) {
 		using namespace engine::scene;
 		auto store = std::make_unique<engine::ecs::Store>(name);
 		RegisterVegetationClasses();
@@ -98,6 +98,7 @@ namespace {
 		VegetationLayer settings;
 		settings.ViewDistance = 64.0f;
 		settings.GroundDistance = 24.0f;
+		settings.FarDistance = far;
 		store->Set(layer, settings);
 		store->SetParent(
 			layer, ServiceOf(*store, engine::ecs::Classes::Find(engine::core::Name("Workspace")))
@@ -164,6 +165,28 @@ BENCH("a tick of a settled layer on generated hills", 256) {
 BENCH("a tick of a settled layer on smooth hills", 256) {
 	static const auto world = SettledHills("vegetation.bench.smooth", true);
 	for (size_t iteration = 0; iteration < 256; ++iteration) {
+		world->AdvanceTick(1.0f / 60.0f);
+		StreamVegetation(*world, VegetationRole::Presented);
+	}
+}
+
+// Far trees: standing still, and with squares coming and going under a viewer who flies
+// a hundred metres a second.
+BENCH("a tick of a settled layer with trees to a kilometre", 256) {
+	static const auto world = SettledHills("vegetation.bench.far", true, 1000.0f);
+	for (size_t iteration = 0; iteration < 256; ++iteration) {
+		world->AdvanceTick(1.0f / 60.0f);
+		StreamVegetation(*world, VegetationRole::Presented);
+	}
+}
+
+BENCH("a tick of a flight over trees to a kilometre", 256) {
+	static const auto world = SettledHills("vegetation.bench.flight", true, 1000.0f);
+	const engine::ecs::Entity eye = world->Resource<engine::scene::ActiveCamera>()->Entity;
+	for (size_t iteration = 0; iteration < 256; ++iteration) {
+		auto frame = world->Get<engine::scene::Transform>(eye)->Frame;
+		frame.Position.X += 100.0f / 60.0f;
+		world->Set(eye, engine::scene::Transform{frame});
 		world->AdvanceTick(1.0f / 60.0f);
 		StreamVegetation(*world, VegetationRole::Presented);
 	}

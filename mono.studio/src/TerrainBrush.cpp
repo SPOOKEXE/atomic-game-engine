@@ -17,7 +17,8 @@ namespace studio {
 
 	std::optional<BrushGround> SmoothGroundUnderRay(Store &store, const Ray &ray, float reach) {
 		if (!engine::scene::HasSmoothTerrain(store)) return std::nullopt;
-		const engine::scene::TerrainSnapshot ground = engine::scene::TerrainSnapshotOf(store);
+		const engine::scene::TerrainSnapshot ground =
+			engine::scene::TerrainSnapshotOf(store, engine::scene::TerrainWait::Never);
 		const engine::world::WorldPoint from = engine::world::WorldPointOf(store, ray.Origin);
 		std::array<double, 3> hit{};
 		if (!engine::scene::TerrainHit(ground, {from.X, from.Y, from.Z}, ray.Direction, reach, hit))

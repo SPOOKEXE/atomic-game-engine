@@ -11,6 +11,7 @@ mono_add_library(water
 		Engine::parallel
 		Engine::physics
 		Engine::scene
+		Engine::spatial
 		Engine::weather
 )
 

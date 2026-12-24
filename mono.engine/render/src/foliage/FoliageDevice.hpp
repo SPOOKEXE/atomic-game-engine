@@ -43,8 +43,9 @@ namespace engine::render {
 	// The most plants one frame uploads. The rest follow in the next frames, so a
 	// forest that appears whole costs several frames a little and none a lot.
 	inline constexpr uint32_t MAXIMUM_PLANTS_UPLOADED = 1u << 20;
-	// How far from the eye plants widen the sun's fit, in metres. The near map
-	// reaches 96; past this the far map's texels are coarser than a crown.
+	// How far from the eye plants cast into the sun's maps and widen its fit, in
+	// metres. The near map reaches 96; past this the far map's texels are coarser than
+	// a crown.
 	inline constexpr float FOLIAGE_SHADOW_REACH = 512.0f;
 	// Texels a side of the map of crowns, metres a texel, and the smallest crown it shows, as
 	// a radius in texels.
@@ -148,6 +149,9 @@ namespace engine::render {
 		float Away = 0.0f;
 		// Whether it draws a shadow, which plants may opt out of.
 		bool Casts = false;
+		// Metres from the eye past which it draws no plant. Zero is no end, and with
+		// parallel rays there is none.
+		float Reach = 0.0f;
 		// Whether the near and far planes cut. A sun map clamps depth instead.
 		bool Ends = true;
 		// Mesh levels coarser than the camera would draw. `scene::FOLIAGE_LODS`

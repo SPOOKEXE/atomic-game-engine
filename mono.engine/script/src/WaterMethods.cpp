@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <span>
 #include <string>
 
 namespace engine::script {
@@ -25,12 +26,17 @@ namespace engine::script {
 			return place;
 		}
 
-		const water::CompiledWater *WaterSubject(ScriptCall &call, const char *method) {
+		// The waters of the body the method is called on. One that fills the ground has
+		// many, which stand side by side in the field.
+		std::span<const water::CompiledWater> WaterSubject(ScriptCall &call, const char *method) {
 			if (call.World().Get<scene::WaterBody>(call.Subject()) == nullptr)
 				call.Raise((std::string(method) + " needs a WaterBody").c_str());
 			const water::WaterField &field = water::CurrentWater(call.World());
-			const auto found = std::ranges::find(field.Bodies, call.Subject(), &water::CompiledWater::Body);
-			return found == field.Bodies.end() ? nullptr : &*found;
+			return std::ranges::equal_range(
+				field.Bodies, call.Subject().Id, {}, [](const water::CompiledWater &water) {
+					return water.Body.Id;
+				}
+			);
 		}
 
 		ScriptValue WaterNumber(double number) {
@@ -71,14 +77,20 @@ namespace engine::script {
 	}
 
 	void WaterGetSurfaceAt(ScriptCall &call) {
-		const water::CompiledWater *body = WaterSubject(call, "GetSurfaceAt");
+		const auto waters = WaterSubject(call, "GetSurfaceAt");
 		const core::Vector3 place = WaterPlace(call, 0, "GetSurfaceAt");
-		ReturnWater(call, body == nullptr ? std::nullopt : body->At(place));
+		std::optional<water::WaterSample> highest;
+		for (const water::CompiledWater &water : waters)
+			if (const auto sample = water.At(place); sample && (!highest || sample->Height > highest->Height))
+				highest = sample;
+		ReturnWater(call, highest);
 	}
 
 	void WaterGetVolume(ScriptCall &call) {
-		const water::CompiledWater *body = WaterSubject(call, "GetVolume");
-		call.ReturnNumber(body == nullptr ? 0.0 : static_cast<double>(body->Volume()));
+		double cubicMetres = 0.0;
+		for (const water::CompiledWater &water : WaterSubject(call, "GetVolume"))
+			cubicMetres += static_cast<double>(water.Volume());
+		call.ReturnNumber(cubicMetres);
 	}
 
 	void WaterAddWater(ScriptCall &call) {

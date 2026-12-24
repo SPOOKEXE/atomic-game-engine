@@ -22,6 +22,7 @@ lake.Parent = workspace
 | `Ocean` | Everywhere at the height of `Position`. `Size.Y` is its depth. It has waves to 4 km from the eye and is flat from there to the horizon. |
 | `Rectangle`, `Ellipse` | `Size.X` by `Size.Z`, turned with the body about Y. |
 | `River` | A channel through its `WaterPoint` children, in child order. |
+| `Terrain` | Every river and pond of the ground, where `Terrain.RiverCatchment` dug beds for them. See Rivers. |
 | `Simulated` | A box of water that runs where the ground lets it. See below. |
 
 Make the shape a little bigger than the hollow it stands in. The ground then cuts the shore, and the edge of the shape
@@ -54,7 +55,15 @@ Waves fade out over `ShoreFade` metres toward the edge of a `Rectangle` or an `E
 
 Each `WaterPoint` is the middle of the surface at one place, with a `Width`, a `Depth` and a `Speed`. The channel is a
 smooth line through them. Water turns white where it is steep and fast, so a waterfall is two points close together with
-a drop between them.
+a drop between them. The sheet falls straight from the one to the other, however far the points before and after them are.
+
+A river may be as long as you like. It is made, sent to the graphics card and drawn in pieces, and only those within 4 km of
+an eye. A part that floats finds its river through a grid, so many rivers cost it no more than one.
+
+The shape `Terrain` needs no points: one body fills the beds of the rivers and the hollows of the ponds that smooth ground
+has of its own. `docs/engine/SMOOTH_TERRAIN.md` says how to get them. `Position`, `Size` and `Level` do not matter to it,
+for the water lies where the ground was cut. Rain and floating parts do not raise it, and `AddWater` answers false. The
+water of a `Simulated` box runs off into it. `Rectangle`, `Ellipse` and `River` bodies of your own work beside it.
 
 ## What floats
 

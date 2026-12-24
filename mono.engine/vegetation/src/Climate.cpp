@@ -38,7 +38,10 @@ namespace engine::vegetation {
 	}
 
 	ClimateSample SampleClimate(
-		const ClimateSettings &settings, const world::WorldPoint &place, const core::Vector3 &normal
+		const ClimateSettings &settings,
+		const world::WorldPoint &place,
+		const core::Vector3 &normal,
+		float water
 	) {
 		namespace noise = core::math::noise;
 		const double x = place.X / settings.Scale;
@@ -58,7 +61,7 @@ namespace engine::vegetation {
 		const float sunny = std::clamp(normal.Z, -1.0f, 1.0f);
 		sample.Temperature = settings.Temperature + map(1) * settings.TemperatureVariation -
 							 height * 0.01f * settings.LapseRate + sunny * 5.0f;
-		sample.WaterDistance = std::clamp(height - settings.WaterLevel, -10000.0f, 10000.0f);
+		sample.WaterDistance = std::clamp(height - std::max(settings.WaterLevel, water), -10000.0f, 10000.0f);
 		float moisture =
 			settings.Moisture + map(2) * settings.MoistureVariation - sunny * 0.14f - steep * 0.2f;
 		const float shore = std::clamp(1.0f - sample.WaterDistance * (1.0f / SHORE), 0.0f, 1.0f);

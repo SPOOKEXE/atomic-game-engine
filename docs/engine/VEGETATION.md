@@ -65,7 +65,8 @@ are (`ClimateScale`). Then the ground changes them:
 - A slope that faces +Z, which is south, is warmer and drier. One that faces away
   is cooler and damper.
 - Steep ground loses soil and water.
-- Ground just above `WaterLevel` is wet. Nothing but water plants grows below it.
+- Ground just above `WaterLevel` is wet. Nothing but water plants grows below it. The
+  same holds beside and in the rivers and ponds of a smooth terrain.
 
 Each species has a niche for temperature, moisture, fertility, slope, light and
 distance from water. A niche is four numbers: nothing grows outside the first and
@@ -80,6 +81,33 @@ stand in a wood and grass in its clearings.
 `VegetationService:SampleClimate(layer, position, normal)` tells what a place is
 like, and `GetGroundColor` gives the colour its ground cover has. Use the second
 to tint the ground, so the grass does not end at its roots.
+
+## Trees to the horizon
+
+`ViewDistance` is for everything with a stem, and 400 metres is much for it. On
+generated ground `FarDistance` carries the trees alone further, up to 4096 metres. It
+starts at 0, which draws nothing more and costs nothing.
+
+```lua
+layer.ViewDistance = 300 -- shrubs, and the trunks one runs into
+layer.FarDistance = 4000 -- the trees of the canopy
+```
+
+```js
+layer.ViewDistance = 300;
+layer.FarDistance = 4000;
+```
+
+They are the same trees. One you see from three kilometres is the one you reach, with
+the same turn and tint, and nothing changes hands on the way. Trees are drawn as
+pictures of themselves once they are small, see [Foliage](FOLIAGE.md).
+
+- Only species whose `Stratum` is `Canopy` are drawn far off.
+- A layer with a `Mask` stays at its `ViewDistance`.
+- Small trees end first, so the wood thins out towards the end and has no edge. Behind
+  it a `TerrainLayer` with a `From` and a `CrownSize` goes on to the horizon, see
+  [Smooth terrain](SMOOTH_TERRAIN.md).
+- A clearing or a hole that is dug takes far trees too.
 
 ## Walking through it
 
@@ -196,6 +224,8 @@ kept to 56 metres from a viewer.
 - `GroundDistance` sets how far grass and flowers reach. They thin on the way, and
   this is the number to lower first. `DetailScale` moves the distances at which
   coarser levels take over.
+- `FarDistance` holds about 10,000 trees for each square kilometre of closed wood, 32
+  bytes each on the graphics device and twice that in memory.
 - `CrownShade` darkens crowns as their own leaves would and takes the light of the sky
   from what is under them, 0 to 1, and starts at 0. A change is told to the plants that
   stand and grows nothing again. See [Foliage](FOLIAGE.md).

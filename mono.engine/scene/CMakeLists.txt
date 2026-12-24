@@ -49,6 +49,16 @@ mono_add_library(scene
 		Vendor::zstd
 )
 
+# Each machine works the island and its rivers out for itself and must get the same bits,
+# so no product may be fused with a sum. See the top of both files.
+set(same_bits "${CMAKE_CURRENT_SOURCE_DIR}/src/terrain/IslandGround.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/src/terrain/RiverNetwork.cpp")
+if(MSVC)
+	set_source_files_properties(${same_bits} PROPERTIES COMPILE_OPTIONS "/fp:precise")
+else()
+	set_source_files_properties(${same_bits} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+
 # The surface shaders the engine ships, embedded because a headless server reads
 # their parameters too. See `content/StockShaders.hpp`.
 set(stock_shader_dir "${CMAKE_CURRENT_SOURCE_DIR}/shaders")

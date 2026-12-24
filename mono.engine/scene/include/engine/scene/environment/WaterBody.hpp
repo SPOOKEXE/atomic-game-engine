@@ -35,6 +35,10 @@ namespace engine::scene {
 		// Whatever is let into a box of `Size`, stepped as shallow water over the
 		// ground there. `WaterCells` has its settings.
 		Simulated,
+		// Every river and pond of the smooth ground, as `SmoothTerrain::RiverCatchment`
+		// makes them. The ground says where they are and how high they stand, so
+		// `Size`, `Level` and the body's own place are not read.
+		Terrain,
 	};
 
 	// Where the waves come from.

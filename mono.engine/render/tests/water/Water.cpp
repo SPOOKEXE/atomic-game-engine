@@ -235,14 +235,15 @@ TEST_CASE("a river knows the still water its ends run into", "[render][water]") 
 		water::ChannelPoint{{30, 1, 0}, {}},
 		water::ChannelPoint{{12, 0.1f, 0}, {}}
 	};
-	field.Bodies.back().Channel = water::BuildChannel(points, 0.0f);
-	JoinRivers(bodies, field);
-	const auto &joins = bodies.back().Row.Joins;
+	const water::RiverStretch whole{0, 3};
+	WaterRiver river;
+	river.Body = 2;
+	river.Channels = std::make_shared<const water::RiverChannels>(points, std::span(&whole, 1), 0.0f);
+	const auto joins = JoinsOf(bodies, field, river, 0);
 	CHECK(joins[0].Shape.z == 0.0f);
 	CHECK(joins[1].Shape.z == 1.0f);
 	CHECK(joins[1].Shape.x == static_cast<float>(WaterKind::Ellipse));
 	CHECK(joins[1].Place == glm::vec4{0, 0, 20, 10});
-	CHECK(bodies.front().Row.Joins[0].Shape.z == 0.0f);
 }
 
 TEST_CASE("water is drawn over, through and under", "[render][gpu][water][.]") {
@@ -335,6 +336,71 @@ TEST_CASE("water is drawn over, through and under", "[render][gpu][water][.]") {
 	CHECK(work[RenderCounter::WaterSurfaces] == before + 2);
 	CHECK(work[RenderCounter::WaterUploadBytes] > 0);
 	CHECK(Apart(sea, falls) > 0.5);
+}
+
+TEST_CASE("a long river is sent and drawn by the pieces an eye is near", "[render][gpu][water][.]") {
+	Scene scene;
+	RenderCounterReader work(scene.Fixture.Render);
+	scene.Rows[0].HalfExtent = {13000, 0.5f, 200};
+	// Twelve kilometres along X, past both ends of what one eye sees.
+	const ecs::Entity river = scene.Add(scene::WaterShape::River, {1, 1, 1});
+	std::vector<ecs::Entity> points;
+	for (int point = 0; point <= 40; point++) {
+		points.push_back(scene.Store.CreateInstance(scene::WaterPointClass(), "Point"));
+		scene.Store.GetMutable<scene::Transform>(points.back())->Frame.Position = {
+			static_cast<float>(point) * 300.0f, 0.0f, 0.0f
+		};
+		scene.Store.GetMutable<scene::WaterPoint>(points.back())->Width = 12;
+		REQUIRE(scene.Store.SetParent(points.back(), river));
+	}
+	const auto look = [&](float x) {
+		scene.Seen.CameraFrame = core::CFrame::LookAt({x, 3, 16}, {x, 0, -8});
+		scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+	};
+	// The first frame with any water sends the indices of the lakes' grids too.
+	uint64_t grids = sizeof(WaterSectionRow);
+	for (const uint32_t side : WATER_GRID_SIDES)
+		grids += uint64_t{side} * side * 6 * sizeof(uint32_t);
+	const auto sent = [&] { return work[RenderCounter::WaterUploadBytes] - grids; };
+	constexpr uint64_t WHOLE = 6000 * sizeof(WaterSectionRow);
+	look(100);
+	const test::CapturedImage spring = scene.Draw("spring");
+	const uint64_t first = sent();
+	CHECK(first > WHOLE / 4);
+	CHECK(first < WHOLE / 2);
+	CHECK(work[RenderCounter::WaterSurfaces] == 1);
+	// What is off to the sides is not drawn, and what is drawn is fine only near by.
+	const uint64_t triangles = work[RenderCounter::WaterTriangles];
+	CHECK(triangles > 1000);
+	CHECK(triangles < 40000);
+
+	// The same water from the same place costs nothing to send.
+	(void)scene.Draw("again");
+	CHECK(sent() == first);
+	look(11900);
+	const test::CapturedImage mouth = scene.Draw("mouth");
+	CHECK(sent() > first + WHOLE / 4);
+	CHECK(Apart(spring, mouth) < 4.0);
+	// Two eyes this far apart fill the room there was once. After that both are kept.
+	look(100);
+	const test::CapturedImage back = scene.Draw("back");
+	CHECK(Apart(spring, back) < 1.0);
+	const uint64_t both = sent();
+	look(11900);
+	(void)scene.Draw("mouth again");
+	look(100);
+	(void)scene.Draw("back again");
+	CHECK(sent() == both);
+
+	// The bed of the river shows between the banks and the floor beside them.
+	const Mean middle = MeanOf(spring, .4, .55, .6, .6), beside = MeanOf(spring, .4, .9, .6, 1.0);
+	CHECK(std::fabs(middle.Sum() - beside.Sum()) > 10.0);
+
+	// One point moved: another river, sent again.
+	scene.Store.GetMutable<scene::Transform>(points[1])->Frame.Position.Z = 2.0f;
+	(void)scene.Draw("moved");
+	CHECK(sent() > both);
+	CHECK(work[RenderCounter::WaterSurfaces] == 7);
 }
 
 TEST_CASE("each body of water has the wind over it", "[render][gpu][water][.]") {

@@ -40,6 +40,10 @@ namespace engine::vegetation {
 	// The most chunks one layer keeps, nearest first.
 	inline constexpr size_t MAXIMUM_LAYER_CHUNKS = 2048;
 
+	// The same for the squares of its far trees: a little more than one viewer needs
+	// for the furthest `FarDistance`.
+	inline constexpr size_t MAXIMUM_LAYER_TILES = 4096;
+
 	// How far from a viewer trunks are solid. A body is always well inside it.
 	inline constexpr float TRUNK_DISTANCE = 56.0f;
 
@@ -80,6 +84,8 @@ namespace engine::vegetation {
 		size_t Chunks = 0;
 		// Chunks not yet as they should be: unplaced, stale or in work.
 		size_t Waiting = 0;
+		// Squares of far trees, those still waiting counted above.
+		size_t Tiles = 0;
 		// Trees, shrubs and logs standing, and ground cover.
 		size_t Trees = 0;
 		size_t GroundPlants = 0;
@@ -100,6 +106,8 @@ namespace engine::vegetation {
 		// Worker milliseconds of the last part of a chunk placed, and the mean.
 		double LastPlaceMilliseconds = 0.0;
 		double MeanPlaceMilliseconds = 0.0;
+		// The mean of a square of far trees.
+		double MeanTileMilliseconds = 0.0;
 		// Worker milliseconds of the last individual grown, and the mean.
 		double LastGrowMilliseconds = 0.0;
 		double MeanGrowMilliseconds = 0.0;

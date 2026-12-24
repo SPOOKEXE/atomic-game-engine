@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstring>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <unordered_set>
 #include <utility>
@@ -33,6 +34,7 @@ namespace engine::render {
 			std::array<glm::vec4, 6> Planes{};
 			glm::vec4 Eye{0.0f};
 			std::array<uint32_t, 4> Counts{};
+			glm::vec4 Limits{0.0f};
 		};
 		// `Frame` of `foliage-plant.glsl`.
 		struct FoliageDrawUniforms {
@@ -676,7 +678,10 @@ namespace engine::render {
 					FoliageVector(source.Minimum) - middle,
 					FoliageVector(source.Maximum) + middle
 				);
-				if (look.Away > 0.0f) near = far = look.Away;
+				if (look.Away > 0.0f)
+					near = far = look.Away;
+				else if (look.Reach > 0.0f && near > look.Reach)
+					continue;
 				const float closest = near * look.Lens / source.LargestScale;
 				const float furthest = far * look.Lens / source.SmallestScale;
 				if (closest >= row.Shape.z) continue;
@@ -946,6 +951,7 @@ namespace engine::render {
 			uniforms.Eye = FoliageEyeOf(look);
 			const uint32_t chunks = uint32_t(eye.ChunkRows.size());
 			uniforms.Counts = {chunks, FOLIAGE_GROUP_ROW, look.Skip, look.Fades ? 1u : 0u};
+			uniforms.Limits.x = look.Reach > 0.0f ? look.Reach : std::numeric_limits<float>::max();
 			{
 				std::array<SDL_GPUStorageBufferReadWriteBinding, 2> written{};
 				written[0].buffer = eye.Buckets.Handle;
