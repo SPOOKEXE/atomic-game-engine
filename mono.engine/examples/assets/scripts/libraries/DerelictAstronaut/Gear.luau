@@ -345,14 +345,16 @@ function Gear.Backpack(sheet: Sheet.Sheet)
 	Box(0, 0.006, 0.074, Vector3.new(0.3, 0.02, 0.024), 0.004, Surfaces.Orange, 0.3)
 	Box(0, 0.262, 0.01, Vector3.new(0.17, 0.05, 0.1), 0.012, Surfaces.Plastic, 0.4)
 	-- Dirt in the joins: round both covers and between them, round the plates and the filler cap.
-	local function Joined(frame: CFrame, from: Vector2, to: Vector2, reach: number, faceAt: (number) -> number)
+	-- `flat` is how far the face goes before its edge turns away: no dirt hangs in the air there.
+	local function Joined(frame: CFrame, from: Vector2, to: Vector2, reach: number, flat: Vector2, faceAt: (number) -> number)
 		local function Loop(out: number): { Vector3 }
-			local a, b = from - Vector2.one * out, to + Vector2.one * out
+			local left, right = math.max(from.X - out, -flat.X), math.min(to.X + out, flat.X)
+			local low, high = math.max(from.Y - out, -flat.Y), math.min(to.Y + out, flat.Y)
 			return {
-				Vector3.new(a.X, a.Y, faceAt(a.Y)),
-				Vector3.new(b.X, a.Y, faceAt(a.Y)),
-				Vector3.new(b.X, b.Y, faceAt(b.Y)),
-				Vector3.new(a.X, b.Y, faceAt(b.Y)),
+				Vector3.new(left, low, faceAt(low)),
+				Vector3.new(right, low, faceAt(low)),
+				Vector3.new(right, high, faceAt(high)),
+				Vector3.new(left, high, faceAt(high)),
 			}
 		end
 		Sheet.Grime(sheet, frame, Loop(-0.007), Loop(reach), Vector3.new(0, faceAt(0) - faceAt(1), 1).Unit, Surfaces.Shell, chest, 0.4)
@@ -361,14 +363,16 @@ function Gear.Backpack(sheet: Sheet.Sheet)
 	local function Back(y: number): number
 		return 0.075 * (1 - 0.06 * (y / 0.5 + 0.5))
 	end
-	Joined(body, Vector2.new(-0.146, 0), Vector2.new(0.146, 0.224), 0.018, Back)
-	Joined(body, Vector2.new(-0.155, -0.21), Vector2.new(0.155, -0.04), 0.018, Back)
+	local face = Vector2.new(0.149, 0.224)
+	Joined(body, Vector2.new(-0.144, 0), Vector2.new(0.144, 0.224), 0.018, face, Back)
+	Joined(body, Vector2.new(-0.149, -0.21), Vector2.new(0.149, -0.04), 0.018, face, Back)
 	local lower = On(0, -0.105, 0.07)
 	local function Flat(): number
 		return 0.0225
 	end
-	Joined(lower, Vector2.new(-0.13, -0.05), Vector2.new(-0.01, 0.05), 0.011, Flat)
-	Joined(lower, Vector2.new(0.025, -0.0475), Vector2.new(0.125, -0.0025), 0.011, Flat)
+	local plate = Vector2.new(0.144, 0.074)
+	Joined(lower, Vector2.new(-0.13, -0.05), Vector2.new(-0.01, 0.05), 0.011, plate, Flat)
+	Joined(lower, Vector2.new(0.025, -0.0475), Vector2.new(0.125, -0.0025), 0.011, plate, Flat)
 	local cap: { { Vector3 } } = { {}, {} }
 	for step = 0, 15 do
 		for row, radius in { 0.032, 0.05 } do

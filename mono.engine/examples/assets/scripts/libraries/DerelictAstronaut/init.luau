@@ -90,6 +90,8 @@ type State = {
 	_page: number,
 	_lit: number,
 	_painted: number,
+	_room: Clips.Mirrored?,
+	_near: number,
 }
 export type Astronaut = typeof(setmetatable({} :: State, Astronaut))
 
@@ -187,6 +189,8 @@ function Astronaut.new(parent: Instance): Astronaut
 			_page = -1,
 			_lit = -1,
 			_painted = -1,
+			_room = nil,
+			_near = 0,
 		} :: State,
 		Astronaut
 	)
@@ -202,6 +206,24 @@ local function InHand(solved: Rig.Solved, side: Rig.Side, pinched: boolean): CFr
 		return hand * (if side == "Right" then Rig.PINCHED else Rig.Mirrored(Rig.PINCHED))
 	end
 	return hand * CFrame.new(Rig.GRIP)
+end
+
+-- Tells the shader what the visor mirrors. `thing` is what the right hand holds, from the hips.
+function Astronaut._Mirror(self: Astronaut, room: Clips.Room?, frame: CFrame, thing: CFrame?)
+	local suit = self._suit :: any
+	local was = self._room
+	local seen = Clips.Mirrored(room, frame, self._solved.Frames[Rig.Index.Head], thing)
+	-- A picture on a small curved glass: a turn of half a degree is not seen.
+	if not was or was.Kind ~= seen.Kind or was.X:Dot(seen.X) < 0.99996 or was.Z:Dot(seen.Z) < 0.99996 then
+		suit:SetMaterialParameter("roomKind", seen.Kind)
+		suit:SetMaterialParameter("roomX", seen.X)
+		suit:SetMaterialParameter("roomZ", seen.Z)
+		self._room = seen
+	end
+	if seen.Half > 0 or self._near > 0 then
+		self._near = seen.Half
+		suit:SetMaterialParameter("heldAhead", Rect.new(seen.Way.X, seen.Way.Y, seen.Way.Z, seen.Half))
+	end
 end
 
 -- Stands the figure at one second of a clip with its hips at `frame`.
@@ -248,6 +270,8 @@ function Astronaut.Pose(self: Astronaut, clip: string, seconds: number, frame: C
 		self._painted = painted;
 		(self._suit :: any):SetMaterialParameter("painted", painted)
 	end
+
+	self:_Mirror(found.Room, frame, if shown.Pinch then shown.Lies or InHand(solved, "Right", true) * shown.Pinch else nil)
 
 	for _, held in self._held do
 		local place = InHand(solved, held.Side, false)

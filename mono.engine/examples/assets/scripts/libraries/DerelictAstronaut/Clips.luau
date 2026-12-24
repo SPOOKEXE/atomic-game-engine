@@ -23,12 +23,48 @@ export type Shown = {
 	-- The page on the wrist unit: 0 the suit, 1 the call.
 	Page: number?,
 }
+-- What the visor mirrors when no light is traced, as `PaintedRoom` in `Suit.luau` draws it. Ways are
+-- in the frame of the hips. A passage stands upright in the world whatever the hips do.
+export type Room = {
+	Kind: "Passage" | "Day" | "Night",
+	-- Away from the planet, for the two outside.
+	Up: Vector3?,
+	-- Back along the passage, or toward the hull.
+	Back: Vector3,
+	-- The way to a thing before the glass, and half its height at a distance of 1. In a passage the
+	-- thing in the right hand is there by itself.
+	Near: { Way: Vector3, Half: number }?,
+}
 export type Clip = {
 	Places: Places,
+	Room: Room?,
 	Act: (time: number, at: (string) -> CFrame) -> Shown,
 }
 
 local Clips = {}
+
+-- The numbers of `PaintedRoom` in the shader: the kind of room, its axes in the world, and the way to
+-- the thing before the glass with half its height at a distance of 1, or 0 for none.
+export type Mirrored = { Kind: number, X: Vector3, Z: Vector3, Way: Vector3, Half: number }
+local KINDS = { Passage = 1, Day = 2, Night = 3 }
+-- What a visor mirrors with the hips at `frame`. `head` and `thing`, which the right hand holds, are
+-- in the frame of the hips.
+function Clips.Mirrored(room: Room?, frame: CFrame, head: CFrame, thing: CFrame?): Mirrored
+	if not room then
+		return { Kind = 0, X = Vector3.xAxis, Z = Vector3.zAxis, Way = -Vector3.zAxis, Half = 0 }
+	end
+	local up = if room.Up then frame:VectorToWorldSpace(room.Up).Unit else Vector3.yAxis
+	local back = frame:VectorToWorldSpace(room.Back)
+	back = (back - up * back:Dot(up)).Unit
+	local way, half = -Vector3.zAxis, 0
+	if room.Near then
+		way, half = room.Near.Way.Unit, room.Near.Half
+	elseif thing then
+		local off = thing.Position - head:PointToWorldSpace(Vector3.new(0, 0.08, -0.1))
+		way, half = off.Unit, 0.07 / math.max(off.Magnitude, 0.12)
+	end
+	return { Kind = KINDS[room.Kind], X = up:Cross(back), Z = back, Way = frame:VectorToWorldSpace(way), Half = half }
+end
 
 local FLOOR = -0.97
 -- Standing at ease the hips ride a little over the frame, so the knees are not bent all the time.
@@ -216,6 +252,7 @@ all.Tether = {
 	Places = {
 		Line = CFrame.fromMatrix(v(0.13, 0.2, -0.45), v(-0.55, -0.32, -0.77).Unit, v(0.86, -0.32, -0.4).Unit),
 	},
+	Room = { Kind = "Day", Up = v(0, 1, 0), Back = v(0, 0, -1) },
 	Act = function(time: number, at: (string) -> CFrame): Shown
 		local pull = Motion.Number(time, { { At = 0, To = 0 }, { At = 1.1, To = 1, Over = 1.3 }, { At = 2.5, To = 0.25, Over = 2.2 } })
 		local swing = Motion.Number(time, { { At = 0, To = 0 }, { At = 1.7, To = 1, Over = 1.9, Past = 0.12 }, { At = 3.3, To = 0.4, Over = 2.4 } })
@@ -248,6 +285,7 @@ all.Tether = {
 
 all.GripRail = {
 	Places = { Rail = CFrame.new(0.4, 0.1, -0.44) },
+	Room = { Kind = "Day", Up = v(0, 1, 0), Back = v(0, 0, -1) },
 	Act = function(time: number, at: (string) -> CFrame): Shown
 		local rail = at("Rail")
 		-- The knuckles stand up over the rail, with the arm below and behind them, so that the grip shows.
@@ -371,6 +409,7 @@ all.FlyLean = {
 -- The photo hangs in the air, is taken at 1.95 s, brought before the visor and turned over.
 all.CatchPhoto = {
 	Places = { Photo = CFrame.new(0.1, 0.47, -0.62) * CFrame.Angles(rad(-8), rad(14), rad(10)) },
+	Room = { Kind = "Passage", Back = v(-0.9, 0, -0.43) },
 	Act = function(time: number, at: (string) -> CFrame): Shown
 		local TAKEN = 1.95
 		local stretch = Motion.Number(time, { { At = 0, To = 0.1 }, { At = 0.2, To = 1, Over = 1.2 }, { At = 2.25, To = 0.12, Over = 1.6 } })
@@ -421,6 +460,7 @@ all.CatchPhoto = {
 -- Folds up against the lockers on the left, pushes off with hand and boot, glides out long.
 all.PushOff = {
 	Places = { Wall = CFrame.fromMatrix(v(-0.4, 0.12, 0.05), v(0, 0.42, 0.9).Unit, v(1, 0, 0)) },
+	Room = { Kind = "Passage", Back = v(0, 0, 1) },
 	Act = function(time: number, at: (string) -> CFrame): Shown
 		local gather = Motion.Number(time, { { At = 0, To = 0.55 }, { At = 0, To = 1, Over = 0.55 }, { At = 0.62, To = 0, Over = 0.7 } })
 		local go = Motion.Number(time, { { At = 0, To = 0 }, { At = 0.6, To = 1, Over = 1.15, Past = 0.06 } })
@@ -635,6 +675,7 @@ all.TorchWalk = {
 -- Magnet boots along a rail on the right: the hand slides on, grips, and the body passes it.
 all.RailWalk = {
 	Places = { Rail = CFrame.new(0.37, 0.06, -0.2) * CFrame.Angles(0, rad(90), 0) },
+	Room = { Kind = "Night", Up = v(-0.259, 0.966, 0), Back = v(-1, 0, 0) },
 	Act = function(time: number, at: (string) -> CFrame): Shown
 		-- The first step is under way: half way through the shot the weight is on the right leg alone.
 		local walked, leftLeg, rightLeg, turn = Walk(time - 0.15, RAIL_GAIT)
@@ -690,6 +731,7 @@ all.GuideCrate = {
 		Rail = CFrame.new(-0.36, 0.1, -0.2) * CFrame.Angles(0, rad(-90), 0),
 		Crate = CFrame.new(0.12, 0.33, -1.1),
 	},
+	Room = { Kind = "Night", Up = v(0, 0.966, 0.259), Back = v(-0.6, 0, 0.8), Near = { Way = v(0.1, -0.15, -1), Half = 0.55 } },
 	Act = function(time: number, at: (string) -> CFrame): Shown
 		local pushed = Clips.Pushed(time)
 		local press = Motion.Number(time, { { At = 0, To = 0 }, { At = 1.0, To = 1, Over = 1.2 }, { At = 3.2, To = 0.1, Over = 1.3 } })
