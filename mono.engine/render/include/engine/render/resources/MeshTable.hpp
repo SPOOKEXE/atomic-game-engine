@@ -4,7 +4,8 @@
 // complete mesh residency contract.
 
 // Renderer meshes share one vertex buffer and one index buffer.
-// Growth rebuilds both buffers. `Drop` and `DropOwner` release meshes.
+// Growth makes larger buffers and copies the old ones into them on the device.
+// `Drop` and `DropOwner` release meshes.
 //
 // `Add` accumulates on the host and `Flush` sends what is new, so the cost of
 // admitting a batch of meshes is one transfer of the batch rather than one
