@@ -73,6 +73,7 @@ namespace engine::render {
 		int32_t EmissiveMap = -1, Packed = -1;
 		// Channels of the packed map, 4 or more for none.
 		uint32_t RoughnessChannel = 255, MetalnessChannel = 255;
+		// For haze, the part of a plant that is behind more of it, and what a leaf lets through.
 		float Specular = 1.0f, Transmission = 0.0f;
 		// A set of tiles: how many rows of ten, and the first one's material row.
 		uint32_t TileRows = 0, FirstTile = 0;
@@ -429,12 +430,22 @@ namespace engine::render {
 			uint64_t Revision = 0, Stamp = 0;
 			// The walk that last asked.
 			uint64_t Walk = 0;
-			glm::vec3 Low{0.0f}, High{0.0f}, Colour{0.0f};
-			float Shade = 0.0f;
+			// Its crown: how far out from the stem and between which heights, what it hides of
+			// a plane behind it in square metres, and the part of its surface that is leaf.
+			float Reach = 0.0f, Bottom = 0.0f, Top = 0.0f, Shade = 0.0f, Leaf = 1.0f;
+			// The part of it that is behind more of it, from any one side.
+			float Hides = 0.0f;
+			glm::vec3 Colour{0.0f}, StemColour{0.0f};
+			// And from `Foot` up to the crown.
+			float Foot = 0.0f, StemShade = 0.0f, StemLeaf = 0.0f;
 		};
-		// One batch: a box of haze and its material row, or an instance for each plant.
+		// One batch: boxes of haze, or an instance for each plant.
 		struct HeldPlants {
-			uint32_t Slot = NO_GEOMETRY, Row = 0;
+			// An instance and its material row.
+			struct Box {
+				uint32_t Slot = NO_GEOMETRY, Row = 0;
+			};
+			Box Crown, Stems;
 			std::vector<uint32_t> Grown;
 			// What `Grown` was made of.
 			uint64_t Stamp = 0;
@@ -475,7 +486,7 @@ namespace engine::render {
 			bool casts
 		);
 		void Fell(HeldPlants &held);
-		void DropHaze(HeldPlants &held);
+		void DropHaze(HeldPlants::Box &box);
 		// By mesh and owner.
 		std::map<std::pair<uint32_t, uint32_t>, PlantLook> PlantLooks;
 		// By mesh, owner, cutoff, translucency and roughness.

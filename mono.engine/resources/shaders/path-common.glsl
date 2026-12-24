@@ -84,12 +84,7 @@ const int MOST_PASSES = 16;
 // --- random numbers ----------------------------------------------------------
 
 uint Hash(uint value) {
-	value ^= value >> 16;
-	value *= 0x21f0aaadu;
-	value ^= value >> 15;
-	value *= 0xd35a2d97u;
-	value ^= value >> 15;
-	return value;
+	return RayHash(value);
 }
 uint Hash(uint a, uint b) {
 	return Hash(a ^ (Hash(b) + 0x9e3779b9u + (a << 6) + (a >> 2)));
@@ -162,15 +157,10 @@ void PaintPlant(inout Surface surface, SceneHit hit, float passes) {
 #endif
 
 // How much of the surface is there at a hit, and what goes straight through.
-void SurfaceCover(SceneHit hit, vec3 origin, vec3 direction, out float opacity, out vec3 through) {
+void SurfaceCover(SceneHit hit, out float opacity, out vec3 through) {
 	vec2 uv = RayTexCoord(hit.Row, hit.Weights);
 	RayMaterial material = RayMaterialAt(hit.Material, uv);
 	uint flags = floatBitsToUint(material.Tint.w);
-	if ((flags & RAY_HAZE) != 0u) {
-		opacity = passesPlants ? 0.0 : 1.0 - exp(-material.Emission.w * RayHazeSpan(hit.Instance, hit.Distance, origin, direction).y);
-		through = vec3(0.0);
-		return;
-	}
 	vec4 sampled = material.Maps.x < 0 ? vec4(1.0) : RayTexel(colourLayers, material.Maps.x, RayCellCoordinate(material, uv), (flags & RAY_PIXELATED) != 0u);
 	opacity = material.Surface.w;
 	if ((flags & (RAY_ALPHA_MODE | RAY_CUTOUT)) == 1u) opacity *= sampled.a * material.Base.a;
@@ -260,21 +250,37 @@ Surface SurfaceAt(SceneHit hit, vec3 origin, vec3 direction) {
 	return surface;
 }
 
-// Whether a ray stops at a leaf in the box of plants it hit, and the leaf. They face
-// every way alike.
-bool MeetsLeaf(inout Surface surface, SceneHit hit, vec3 origin, vec3 direction, float pick, uint seed) {
-	vec2 span = RayHazeSpan(hit.Instance, hit.Distance, origin, direction);
-	float deep = -log(max(1.0 - pick, 1e-7)) / max(rayMaterials.Data[hit.Material].Emission.w, 1e-7);
-	if (deep >= span.y) return false;
-	SceneHit nearer;
-	if (TraceScene(origin, direction, span.x, span.x + deep, RAY_BOUNCE | RAY_GROUND, true, nearer)) return false;
-	surface.Position = origin + direction * (span.x + deep);
-	float height = float(Hash(seed, 1u)) * 4.656612873077393e-10 - 1.0, turn = float(Hash(seed, 2u)) * 1.4629180792671596e-9;
-	vec3 faces = vec3(sqrt(max(1.0 - height * height, 0.0)) * vec2(cos(turn), sin(turn)), height).xzy;
-	surface.Facing = dot(faces, direction) > 0.0 ? -faces : faces;
+// A leaf of the box of plants a ray hit. They face every way alike, so a ray meets one
+// the more often the more it faces the ray.
+Surface HazeSurface(SceneHit hit, vec3 origin, vec3 direction) {
+	RayMaterial material = rayMaterials.Data[hit.Material];
+	Surface surface;
+	surface.Flags = floatBitsToUint(material.Tint.w);
+	surface.Position = origin + direction * hit.Distance;
+	surface.Away = hit.Distance;
+	uint seed = Hash(hazeSeed, hit.Instance);
+	vec3 numbers = vec3(Hash(seed, 1u), Hash(seed, 2u), Hash(seed, 3u)) * 2.3283064365386963e-10;
+	vec3 tangent, bitangent;
+	Basis(-direction, tangent, bitangent);
+	float turn = 2.0 * PI * numbers.x;
+	surface.Facing = normalize((tangent * cos(turn) + bitangent * sin(turn)) * sqrt(numbers.y) - direction * sqrt(max(1.0 - numbers.y, 1e-6)));
+	// One side answers for both, and which one goes by how much light each sends out.
+	float through = material.Values.y;
+	if (numbers.z * (1.0 + through) > 1.0) surface.Facing = -surface.Facing;
 	surface.Normal = surface.Facing;
+	surface.Albedo = min(material.Tint.rgb * material.Base.rgb * material.Surface.rgb * (1.0 + through), vec3(1.0));
+	surface.Base = vec3(0.0);
+	surface.Grazing = 0.0;
+	surface.Alpha = 1.0;
+	surface.Metal = 0.0;
+	surface.Emission = vec3(0.0);
 	surface.Opacity = 1.0;
-	return true;
+	surface.Passing = 0.0;
+	surface.MirrorShare = 0.0;
+#ifdef RAY_PLANTS
+	surface.Through = 0.0;
+#endif
+	return surface;
 }
 
 float Heuristic(float mine, float other) {
@@ -325,17 +331,26 @@ vec3 Reach(Surface surface, vec3 direction, float distance, out float blocked) {
 	vec3 origin = Leave(surface, direction);
 	SceneHit hit;
 	blocked = -1.0;
-	if (TraceScene(origin, direction, 0.0, distance, RAY_SHADOW | GroundTowards(surface.Position, distance), true, hit)) {
+	hazeSums = true;
+	hazeDepth = 0.0;
+	hazeBegins = 1e30;
+	hazeOwn = 0.0;
+	uint mask = RAY_SHADOW | GroundTowards(surface.Position, distance) | (passesPlants ? 0u : RAY_SHADOW_HAZE);
+	bool stops = TraceScene(origin, direction, 0.0, distance, mask, true, hit);
+	hazeSums = false;
+	if (stops) {
 		blocked = hit.Distance;
 		return vec3(0.0);
 	}
-	vec3 left = vec3(1.0);
+	if (hazeDepth > 0.0) blocked = hazeBegins;
+	vec3 left = vec3(exp(-hazeDepth) * (1.0 - hazeOwn));
+	if (left.r < 1e-3) return vec3(0.0);
 	float from = 0.0;
 	for (int pass = 0; pass < MOST_PASSES; ++pass) {
 		if (!TraceScene(origin, direction, from, distance, RAY_SHADOW_BLENDED, false, hit)) return left;
 		float opacity;
 		vec3 through;
-		SurfaceCover(hit, origin, direction, opacity, through);
+		SurfaceCover(hit, opacity, through);
 		if (blocked < 0.0) blocked = hit.Distance;
 		left *= 1.0 - opacity + opacity * through;
 		if (max(left.r, max(left.g, left.b)) <= 0.0) return vec3(0.0);
@@ -560,17 +575,18 @@ vec3 Follow(
 		float nearest = 0.0;
 		bool found;
 		// Straight through what is not there, or is clear.
+		hazeSeed = Hash(Hash(pixelSeed, sampleIndex), pairs);
 		for (;;) {
 			found = TraceScene(origin, direction, nearest, 1e30, mask, false, hit);
 			if (!found) break;
+			if ((rayInstances.Data[hit.Instance].Where.z & RAY_ANY_HAZE) != 0u) {
+				surface = HazeSurface(hit, origin, direction);
+				break;
+			}
 			surface = SurfaceAt(hit, origin, direction);
 			float pick = passes == 0 ? Sample(pairs + PAIR_PASS).x
 									 : float(Hash(Hash(pixelSeed, sampleIndex), pairs * 64u + uint(passes))) * 2.3283064365386963e-10;
 			bool clear = pick >= surface.Opacity;
-			if ((surface.Flags & RAY_HAZE) != 0u) {
-				clear = !MeetsLeaf(surface, hit, origin, direction, pick, Hash(Hash(pixelSeed, sampleIndex), pairs * 64u + uint(passes)));
-				if (!clear) hit.Distance = dot(surface.Position - origin, direction);
-			}
 			bool tinted = !clear && pick < surface.Opacity * surface.Passing;
 			if (!clear && !tinted) break;
 			if (++passes > MOST_PASSES) return gathered;
@@ -599,7 +615,8 @@ vec3 Follow(
 			gathered += carried * surface.Emission * weight;
 		}
 		if (bounce >= trace.Counts.y) return gathered;
-		mask = RAY_BOUNCE | RAY_BOUNCE_BLENDED | RAY_GROUND;
+		mask = RAY_BOUNCE | RAY_BOUNCE_BLENDED | RAY_BOUNCE_HAZE | RAY_GROUND;
+		hazeSeen = (surface.Flags & RAY_HAZE) != 0u ? -direction : vec3(0.0);
 
 		vec2 lobe = Sample(pairs + PAIR_LOBE);
 		if (lobe.y < surface.MirrorShare) {
@@ -611,6 +628,8 @@ vec3 Follow(
 			// Conditioned on not having gone through, so the share is back to one.
 			surface.Passing = 0.0;
 			vec3 view = -direction;
+			// Haze answers from the far side of a leaf too.
+			if (dot(surface.Facing, view) < 0.0) view = -view;
 			gathered += carried * Direct(surface, view, pairs);
 			direction = Scatter(surface, view, lobe.x, Sample(pairs + PAIR_DIRECTION));
 			vec3 value = Evaluate(surface, view, direction, likely);
