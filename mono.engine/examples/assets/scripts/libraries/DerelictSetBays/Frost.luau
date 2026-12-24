@@ -501,7 +501,10 @@ void FloorSurface(SurfaceInput i, inout SurfaceOutput o) {
 	float wet = smoothstep(0.3, 0.47, broad + (mid - 0.5) * 0.25 - piece.y * 0.1);
 	float stain = smoothstep(0.35, 0.8, mid);
 	o.Albedo = mix(vec3(0.19, 0.2, 0.21), vec3(0.09, 0.087, 0.083), stain * (1.0 - 0.6 * wet)) * (1.0 - 0.35 * wet) * (0.8 + 0.4 * fine);
-	o.Roughness = mix(0.24 + 0.16 * fine + 0.14 * scuff, 0.05 + 0.05 * mid, wet);
+	// What it mirrors itself, below, wants water as smooth as it is. A lamp's highlight in that would be a
+	// burnt hole, so for lamps the water is stirred: a wide soft patch.
+	float even = mix(0.24 + 0.16 * fine + 0.14 * scuff, 0.05 + 0.05 * mid, wet);
+	o.Roughness = mix(0.42 + 0.12 * fine + 0.1 * scuff, 0.3 + 0.12 * mid, wet);
 	o.Metalness = mix(0.72, 0.86, wet);
 	o.Occlusion = 1.0 - 0.6 * piece.z;
 	float e = 0.02;
@@ -514,7 +517,7 @@ void FloorSurface(SurfaceInput i, inout SurfaceOutput o) {
 	vec3 seen = vec3(0.0);
 	if (ray.z < -0.02 && ray.y > 0.0) {
 		float far = max((door.z - i.WorldPosition.z) / ray.z, 0.0);
-		vec2 soft = (0.03 + far * o.Roughness * 0.35) * vec2(1.0, 2.5);
+		vec2 soft = (0.03 + far * even * 0.35) * vec2(1.0, 2.5);
 		// The sliding leaf covers half a metre of the opening at the right.
 		vec2 open = vec2(door.w - 0.25, 1.0);
 		vec2 off = abs(i.WorldPosition.xy + ray.xy * far - door.xy + vec2(0.25, 0.0)) - open;
@@ -524,7 +527,7 @@ void FloorSurface(SurfaceInput i, inout SurfaceOutput o) {
 	if (ray.y > 0.05) {
 		float far = (strips.y - i.WorldPosition.y) / ray.y;
 		vec2 hit = i.WorldPosition.xz + ray.xz * far;
-		float soft = 0.05 + far * o.Roughness * 0.4;
+		float soft = 0.05 + far * even * 0.4;
 		float across = abs(abs(hit.x - door.x) - strips.x);
 		seen += vec3(0.5, 0.78, 1.0) * 1.6 * smoothstep(soft, 0.0, across) * min(0.06 / soft, 1.0) * Strip(strips.z - hit.y, hit.x < door.x, soft);
 	}

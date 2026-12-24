@@ -599,7 +599,7 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	-- What lies behind a pane has a surface that knows it, and its name is only a place in this list: the
 	-- blue ring at the neck is "Red", the visor "Rubber". Colours are light, not a picker's.
 	local dressed = {
-		Quilt = Color3.new(0.2, 0.22, 0.24), Cloth = Color3.new(0.42, 0.42, 0.4), Rubber = Color3.new(0.07, 0.05, 0.02),
+		Quilt = Color3.new(0.3, 0.325, 0.35), Cloth = Color3.new(0.42, 0.42, 0.4), Rubber = Color3.new(0.07, 0.05, 0.02),
 		Black = Color3.new(0.035, 0.035, 0.038), Metal = Color3.new(0.2, 0.21, 0.22), Yellow = Color3.new(0.5, 0.2, 0.03),
 		White = Color3.new(0.5, 0.5, 0.48), Red = Color3.new(0.02, 0.035, 0.12),
 	}
@@ -614,7 +614,7 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	local quilt = placed[3].Quilt
 	local made, bright = quilt.MaterialInstance, quilt.Color
 	quilt.MaterialInstance = Frost.Bed(0, 2, 0.5, 0.3)
-	quilt.Color = Color3.new(0.25, 0.27, 0.29)
+	quilt.Color = Color3.new(0.36, 0.385, 0.41)
 	-- The other pods wear the meshes of the first.
 	for side = -1, 1, 2 do
 		for index = 1, PODS do
@@ -653,7 +653,7 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	end
 	-- A hand's breadth from the inner door and high: hot at the lamp and brown at the foot.
 	Kit.Lamp(parent, origin * CFrame.new(X - 0.35, 1.76, LAST - 1.43), AMBER, 3.3, 3.2)
-	Kit.Lamp(parent, origin * CFrame.lookAt(v(X, 1.8, LAST - 0.6), v(X, 0.2, LAST + 5)), AMBER, 11, 11, { Angle = 60 })
+	Kit.Lamp(parent, origin * CFrame.lookAt(v(X, 1.8, LAST - 0.6), v(X, 0.2, LAST + 5)), AMBER, 11, 11, { Angle = 44 })
 
 	-- Two that go with the walker, or the suit is a black hole in the picture: a narrow cold one from
 	-- the ceiling at the left, too short to draw a moving disc on the pods behind, and what the frost
