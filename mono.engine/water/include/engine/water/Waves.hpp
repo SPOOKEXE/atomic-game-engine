@@ -7,8 +7,9 @@
 // other, and `engine.render.water-waves-gpu` compares them on a device. Both take the
 // phases already reduced, so neither ever sees a large time or a large world.
 //
-// Wavelengths, directions and speeds of a set depend on the authored settings
-// alone. Wind changes amplitudes only, so a rising wind never makes a wave jump.
+// Wavelengths, headings and speeds of a set depend on the authored settings alone.
+// Wind changes amplitudes, and which way along its heading a wave runs, which turns
+// only while the wave has no height. So no change of wind makes the surface jump.
 //
 // @tier L9 · shared
 
