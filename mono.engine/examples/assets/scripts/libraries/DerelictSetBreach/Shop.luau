@@ -30,7 +30,7 @@ local FRONT = at(0, 0, 1.75) * turned(0, math.pi, 0)
 local WALL_LAMP = FRONT * at(-0.9, 1.72, 0.01)
 -- The lamp the astronaut works by: its head on a jointed arm, an arm's length behind the hands,
 -- and what it shines on.
-local WORK_AT, WORK_ON = v(0.06, 1.42, -0.84), v(0.1, 1.03, -0.47)
+local WORK_AT, WORK_ON = v(0.06, 1.62, -0.84), v(0.1, 1.03, -0.47)
 local LOW_LAMP = at(0.43, 0.768, BENCH_FRONT - 0.01)
 
 -- Linear light, as the engine takes it. The kit's sage is a mint green: this makes it the grey
@@ -263,27 +263,32 @@ local function bench(batch: Batch)
 	end
 end
 
--- The cutting mat, with its lines a centimetre and five centimetres apart.
+-- The cutting mat: dark green rubber with a pale printed grid, two and a half and ten centimetres
+-- apart, and marks for each centimetre along its front. A finer grid would blur into a lawn.
 local function mat(parent: Instance, origin: CFrame)
 	local sheet = Kit.Batch(1, 72)
 	local wide, deep = 1.5, 0.56
 	local place = at(0.12, BENCH, BENCH_FRONT - 0.03 - deep / 2)
 	Forms.Prism(sheet, "Rubber", place * turned(-QUARTER, 0, 0), Forms.Octagon(wide, deep, 0.015), 0.004, 0.001)
-	Forms.Put(sheet, parent, origin, { Name = "Mat", Tints = { Rubber = Color3.fromRGB(96, 255, 150) } })
+	Forms.Put(sheet, parent, origin, { Name = "Mat", Tints = { Rubber = Color3.new(0.3, 0.75, 0.5) } })
 	local lines = Kit.Batch(1, 73)
 	local ground = Shape.FlatPatch(place * at(0, 0.0043, 0) * turned(-QUARTER, 0, 0), wide, deep)
 	local function line(u0: number, w0: number, u1: number, w1: number)
 		Mark.Band(lines, "InkYellow", ground, u0, w0, u1, w1)
 	end
-	for u = 2, 148 do
-		local half = if u % 5 == 0 then 0.0006 else 0.00025
-		line(u / 100 - half, 0.02, u / 100 + half, deep - 0.02)
+	local step = 0.025
+	for u = 1, math.floor((wide - 0.02) / step) do
+		local half = if u % 4 == 0 then 0.0007 else 0.0003
+		line(u * step - half, 0.025, u * step + half, deep - 0.025)
 	end
-	for w = 2, 54 do
-		local half = if w % 5 == 0 then 0.0006 else 0.00025
-		line(0.02, w / 100 - half, wide - 0.02, w / 100 + half)
+	for w = 1, math.floor((deep - 0.02) / step) do
+		local half = if w % 4 == 0 then 0.0007 else 0.0003
+		line(0.025, w * step - half, wide - 0.025, w * step + half)
 	end
-	Forms.Put(lines, parent, origin, { Name = "Mat", Shadow = false, Tints = { InkYellow = Color3.fromRGB(96, 118, 62) } })
+	for u = 3, 147 do
+		line(u / 100 - 0.0003, 0.012, u / 100 + 0.0003, if u % 5 == 0 then 0.024 else 0.018)
+	end
+	Forms.Put(lines, parent, origin, { Name = "Mat", Shadow = false, Tints = { InkYellow = Color3.new(0.095, 0.12, 0.055) } })
 end
 
 -- A small green screen with an exploded drawing of the robot's lid.
@@ -408,10 +413,10 @@ local function outside(parent: Instance, origin: CFrame)
 	local batch = Kit.Batch(0.1, 78)
 	local place = at(0, 0, 0)
 	for index, x in { -15, -1, 13 } do
-		Shape.Ring(batch, "Hull", place * at(x, 0, 0) * turned(0, QUARTER, 0), 6, 2.2, 0.8, { From = if index == 3 then 250 else 0, Degrees = if index == 3 then 320 else 360 })
+		Shape.Ring(batch, "Hull", place * at(x, 0, 0) * turned(0, QUARTER, 0), 6, 1.5, 0.5, { From = if index == 3 then 250 else 0, Degrees = if index == 3 then 320 else 360 })
 		for spoke = 0, 3 do
 			local angle = spoke / 4 * math.pi * 2 + 0.4
-			Shape.Pipe(batch, "Metal", { v(x, 0, 0), v(x, math.cos(angle) * 5.6, math.sin(angle) * 5.6) }, 0.18, { Sides = 6 })
+			Shape.Pipe(batch, "Metal", { v(x, 0, 0), v(x, math.cos(angle) * 5.6, math.sin(angle) * 5.6) }, 0.1, { Sides = 6 })
 		end
 	end
 	-- The spine must read from here, a finger's width long: pale modules from end to end, dark
@@ -419,10 +424,10 @@ local function outside(parent: Instance, origin: CFrame)
 	for index, from in { -24, -18.5, -12.6, -7, 1.4, 6.6 } do
 		local long = ({ 5, 5.4, 5.1, 5.6, 4.7, 5.9 })[index]
 		Kit.Piece(batch)
-		Shape.Cylinder(batch, if index % 3 == 0 then "White" else "Hull", place * at(from + long / 2, 0, 0) * turned(0, 0, QUARTER), if index % 2 == 0 then 1.35 else 1.05, long)
-		Shape.Cylinder(batch, "Metal", place * at(from + long + 0.2, 0, 0) * turned(0, 0, QUARTER), 0.8, 0.9)
+		Shape.Cylinder(batch, if index % 3 == 0 then "White" else "Hull", place * at(from + long / 2, 0, 0) * turned(0, 0, QUARTER), if index % 2 == 0 then 0.95 else 0.7, long)
+		Shape.Cylinder(batch, "Metal", place * at(from + long + 0.2, 0, 0) * turned(0, 0, QUARTER), 0.5, 0.9)
 	end
-	Shape.Cylinder(batch, "Hull", place * at(17, 0, 0) * turned(0, 0, QUARTER), 1.8, 7)
+	Shape.Cylinder(batch, "Hull", place * at(17, 0, 0) * turned(0, 0, QUARTER), 1.25, 7)
 	for _, x in { -20, 16 } do
 		Shape.Box(batch, "White", place * at(x, 2.6, 0), v(1.6, 3, 1.6), 0.1)
 	end
@@ -432,7 +437,9 @@ local function outside(parent: Instance, origin: CFrame)
 	for _, x in { -8, -20 } do
 		Shape.Box(batch, "Solar", place * at(x, -1.8, 4), v(3.4, 0.08, 6), 0.01)
 	end
-	Forms.Put(batch, parent, origin, { Shadow = false, Name = "Outside" })
+	-- Dark enough that the sun does not wash out the side it lights, so the other side shows.
+	local DUSK = Color3.new(0.3, 0.3, 0.32)
+	Forms.Put(batch, parent, origin, { Shadow = false, Name = "Outside", Tints = { Hull = DUSK, White = DUSK, Yellow = Color3.new(0.5, 0.5, 0.6) } })
 end
 
 export type Shop = { Robot: Robot.Robot, Lamp: PointLight, Glass: BasePart, Lights: { Light }, AirUnit: { [string]: MeshPart } }
@@ -446,7 +453,7 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 		local shell = Kit.Batch(1, 71)
 		room(shell)
 		bench(shell)
-		Forms.Put(shell, model, origin, { Grain = 1.6, Name = "Shop", Tints = { Sage = OLIVE, InkOrange = GRIME } })
+		Forms.Put(shell, model, origin, { Grain = 1.6, Name = "Shop", Tints = { Sage = OLIVE, InkOrange = GRIME, Aluminium = Color3.new(0.55, 0.54, 0.52), White = Color3.new(0.45, 0.43, 0.38), Copper = Color3.new(0.6, 0.55, 0.52) } })
 	end)
 	local unit: { [string]: MeshPart } = {}
 	table.insert(jobs, function()
@@ -536,7 +543,7 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 	-- under its rim. +Y of its head points away from what it lights.
 	housing.Detail = 1
 	local head = CFrame.lookAt(WORK_AT, WORK_ON) * turned(QUARTER, 0, 0)
-	local base, elbow = v(0.5, BENCH + 0.06, -0.96), v(0.44, 1.31, -0.93)
+	local base, elbow = v(0.5, BENCH + 0.06, -0.96), v(0.44, 1.5, -0.93)
 	local back = head * at(0, 0.115, 0)
 	local function dm(place: Vector3): Vector3
 		return LAMP:PointToObjectSpace(place) * 10
@@ -556,7 +563,7 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 		Forms.Put(housing, model, origin * LAMP, { Scale = 0.1, Grain = 2, Name = "Lamp", Shadow = false })
 	end)
 	table.insert(jobs, function()
-		bulb = Forms.Put(glass, model, origin * LAMP, { Scale = 0.1, Shadow = false, Name = "Lamp", Tints = { LampWhite = Color3.fromRGB(255, 206, 140) }, Glows = { LampWhite = 7 } }).LampWhite
+		bulb = Forms.Put(glass, model, origin * LAMP, { Scale = 0.1, Shadow = false, Name = "Lamp", Tints = { LampWhite = Color3.fromRGB(255, 206, 140) }, Glows = { LampWhite = 2.6 } }).LampWhite
 	end)
 
 	local function light(class: "PointLight" | "SpotLight", place: Vector3, colour: Color3, bright: number, range: number, shadows: boolean, aim: Vector3?): Light
@@ -589,7 +596,7 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 		-- A weak lamp behind, so the back of the suit is not black.
 		light("PointLight", v(-1.1, 1.9, -0.3), Color3.fromRGB(190, 205, 215), 0.12, 2.6, false),
 		-- The work lamp: the one clear light on hands and robot, and the only shadow here.
-		light("SpotLight", WORK_AT + (WORK_ON - WORK_AT).Unit * 0.05, Color3.fromRGB(255, 214, 168), 6, 2.4, true, WORK_ON),
+		light("SpotLight", WORK_AT + (WORK_ON - WORK_AT).Unit * 0.05, Color3.fromRGB(255, 214, 168), 2.7, 2.4, true, WORK_ON),
 	}
 	table.insert(jobs, function()
 		outside(model, origin * at(230, 13, 14) * turned(0, rad(112), 0) * turned(rad(-7), 0, 0))
