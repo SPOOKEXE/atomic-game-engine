@@ -1,6 +1,6 @@
 --!strict
 --!native
--- The cabin of the tug MOTH 6, as seen by a camera beside its pilot in shots 4 and 5. All of it
+-- The cabin of the tug MOTH 6, as seen from behind its pilot in shot 4 and by the pilot in shot 5. All of it
 -- is built round the pilot's hips, who looks to -Z, so the cabin rides on the frame of the
 -- astronaut's cue and the hands stay on the sticks. Nothing is behind the seat but a wall.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -34,6 +34,9 @@ end
 local tip = tips()
 
 local Tug = {}
+
+-- The distance on the screen, in metres, from which the radar holds on to the port.
+Tug.LockAt = 50
 
 -- What bolts, clips and corner plates are of: nothing else in the cabin is copper, so that kit
 -- surface is painted gunmetal for them. Bright ones look like snow on the black frame.
@@ -537,7 +540,9 @@ local function draw(radar: Radar, metres: number, pace: number, off: Vector2, se
 	write(on, string.format("%.1f", pace), WIDE - SIDE, 156, 62, 4.2, PALE)
 	write(on, string.format("X %+.1f", off.X), SIDE, 256, 29, 1.7, PALE)
 	write(on, string.format("Y %+.1f", off.Y), WIDE - SIDE, 256, 29, 1.7, PALE)
-	write(on, string.format("KR-209  LOCK %d", if metres < 75 then 1 else 0), CX, HIGH - 24, 32, 1.8, GREEN)
+	-- The port takes hold of the tug two seconds into shot 5, and the line lights up.
+	local locked = metres < Tug.LockAt
+	write(on, string.format("KR-209  LOCK %d", if locked then 1 else 0), CX, HIGH - 24, 32, 1.8, if locked then PALE else GREEN)
 	radar.Image:FromBuffer(on.Pixels)
 end
 
