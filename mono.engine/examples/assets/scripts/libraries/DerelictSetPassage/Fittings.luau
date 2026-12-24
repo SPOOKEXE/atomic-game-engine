@@ -23,12 +23,15 @@ local Fittings = {}
 -- What a sheet needs to be pinned: where it hangs and the list its making goes to.
 type Pins = { Parent: Instance, Origin: CFrame, Jobs: { () -> () } }
 
--- Pins a sheet flat on a patch, its middle at (u, y) and turned by some degrees.
-local function pin(pins: Pins, patch: Patch, name: string, u: number, y: number, wide: number, degrees: number)
+-- Pins a sheet flat on a patch, its middle at (u, y) and turned by some degrees. `tone` is how
+-- much light it throws back, 1 for fresh paper.
+local function pin(pins: Pins, patch: Patch, name: string, u: number, y: number, wide: number, degrees: number, tone: number?)
 	table.insert(pins.Jobs, function()
 		local sheet = Papers.Sheet(name, wide, 0.006)
 		sheet.CFrame = pins.Origin * patch.At(u, y, 0.011) * CFrame.Angles(0, 0, math.rad(degrees))
 		sheet.CastShadow = true
+		local grey = tone or 1
+		sheet.Color = Color3.new(grey, grey, grey)
 		sheet.Parent = pins.Parent
 	end)
 end
@@ -293,7 +296,8 @@ local function redLamp(batch: Batch, door_: number): Vector3
 end
 
 local TONES = {
-	{ "Sage", "Sage", "White", "Sage", "White" },
+	-- The last one stands in the sun of shot 7, where white paint burns out.
+	{ "Sage", "Sage", "White", "Sage", "Sage" },
 	{ "White", "Sage", "Sage", "White", "Sage" },
 	{ "Sage", "White", "Sage", "Sage", "Sage" },
 }
@@ -328,8 +332,8 @@ function Fittings.Bay(batch: Batch, pins: Pins, bay: number)
 		return
 	end
 	local face = Greeble.Part(row, 0, 0, row.Width, row.Height, 0.022)
-	local function on(index: number, name: string, share: number, y: number, size: number, degrees: number)
-		pin(pins, face, name, (index - 1 + share) * wide, y, size, degrees)
+	local function on(index: number, name: string, share: number, y: number, size: number, degrees: number, tone: number?)
+		pin(pins, face, name, (index - 1 + share) * wide, y, size, degrees, tone)
 	end
 	if bay == 1 then
 		on(1, "Tape", 0.6, 1.32, 0.16, 1)
@@ -341,7 +345,7 @@ function Fittings.Bay(batch: Batch, pins: Pins, bay: number)
 		-- The last one is the wall beside the camera of shot 7. The list hangs in the patch of sun.
 		on(5, "Tape", 0.6, 1.31, 0.15, -2)
 		on(5, "Tag", 0.63, 1.17, 0.13, 1)
-		on(5, "Roster", 0.62, 0.82, 0.22, 2)
+		on(5, "Roster", 0.62, 0.82, 0.22, 2, 0.38)
 	else
 		on(1, "Tape", 0.6, 1.28, 0.15, -3)
 		on(2, "Tag", 0.6, 1.22, 0.13, 0)

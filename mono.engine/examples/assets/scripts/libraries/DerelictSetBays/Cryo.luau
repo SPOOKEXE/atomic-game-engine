@@ -54,7 +54,7 @@ local function padding(batch: Batch)
 			-- A flat bolster, drawn in by a seam now and then.
 			local across = (rim / roll) * 2 - 1
 			local seam = math.abs((along / 0.29) % 1 - 0.5) * 0.29
-			return 0.028 + (0.046 + 0.008 * math.noise(x * 8, y * 8, 6.1)) * (1 - across ^ 4) ^ 0.6 * (1 - 0.4 * math.exp(-(seam / 0.017) ^ 2))
+			return 0.028 + (0.046 + 0.008 * math.noise(x * 8, y * 8, 6.1)) * math.max(1 - across ^ 4, 0) ^ 0.6 * (1 - 0.4 * math.exp(-(seam / 0.017) ^ 2))
 		end
 		local a, b = math.abs(math.sin((x + y) * math.pi / 0.13)), math.abs(math.sin((x - y) * math.pi / 0.13))
 		local quilt = 0.028 * (a * b) ^ 0.4 + 0.006 * math.noise(x * 9, y * 9, 3.3)

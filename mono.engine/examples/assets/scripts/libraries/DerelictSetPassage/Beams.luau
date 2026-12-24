@@ -14,14 +14,14 @@ local SOURCE = [==[
 // The engine takes 64 bytes of parameters and these fill them.
 #pragma parameter vec4 turn = 0, 0, 0, 1 // the camera's rotation in the set
 #pragma parameter vec3 eye = 0, 0, 0
-#pragma parameter float dust = 0.2
+#pragma parameter float dust = 0.15
 #pragma parameter vec4 ball0 = 0, 0, 0, 0 // what stands in the light: middle and radius
 #pragma parameter vec4 ball1 = 0, 0, 0, 0
 
 const vec3 SUN = vec3(@SUN);
-const float WALL = @WALL, DEEP = @DEEP, BAY = @BAY, BAR = @BAR, REVEAL = @REVEAL;
+const float WALL = @WALL, DEEP = @DEEP, BAY = @BAY;
 const vec2 MIDDLE = vec2(@MIDDLE), SIDES = vec2(@SIDES); // height, and along the wall
-const int PANES = @PANES, WINDOWS = @WINDOWS;
+const int PANES = @PANES, WINDOWS = @WINDOWS, SKINS = 5;
 const vec3 END = vec3(@END); // the light at the far end, in front of the bright room
 
 vec3 Spun(vec4 by, vec3 v) { return v + 2.0 * cross(by.xyz, cross(by.xyz, v) + by.w * v); }
@@ -85,17 +85,22 @@ vec3 Glass(vec3 way, float metres, float depth) {
 	vec3 at = eye + way * t;
 	if (at.z < MIDDLE.y - BAY * (float(WINDOWS) - 0.5)) return vec3(0.0); // the far room has none
 	float along = mod(at.z - MIDDLE.y + 0.5 * BAY, BAY) - 0.5 * BAY;
-	vec2 inside = SIDES - abs(vec2(at.y - MIDDLE.x, along));
+	// How far in from the seal, whose corners are round.
+	const float ROUND = 0.055;
+	vec2 past = abs(vec2(at.y - MIDDLE.x, along)) - SIDES;
+	vec2 bend = past + ROUND;
+	float rim = ROUND - length(max(bend, vec2(0.0))) - min(max(bend.x, bend.y), 0.0);
 	vec3 warm = vec3(1.0, 0.96, 0.88);
-	float rim = min(inside.x, inside.y);
-	if (rim < 0.0 || t > depth * 1.01) return warm * 0.13 * exp(-length(max(-inside, 0.0)) * 13.0);
+	if (rim < 0.0 || t > depth * 1.01) return warm * 0.13 * exp(-length(max(past, vec2(0.0))) * 13.0);
 	// Dirt gathers along the seal, and a cloth has left arcs in the rest.
 	float dirt = 0.12 * Cloud(at * 9.0) + 0.1 * Cloud(at * 31.0 + 4.0) + 0.3 * exp(-rim * 38.0);
 	dirt += 0.1 * smoothstep(0.62, 0.9, Cloud(vec3(length(at.yz - vec2(MIDDLE.x - 0.5, floor(at.z))) * 70.0, along * 2.0, 1.0)));
 	float ahead = max(dot(way / metres, SUN), 0.0);
 	// Haze outside is brightest towards the sun; what the dirt throws lies over the girder too.
 	float haze = 0.75 + 0.5 * smoothstep(-0.25, 0.3, way.y / way.x) + 1.6 * pow(ahead, 6.0);
-	return warm * (haze * mix(0.16, 1.0, Outside(way)) + dirt);
+	// The seal stands before the glass by its thickness and shades its edge. Without that the
+	// bright pane ends at the outline of the frame in one step, and shows each pixel of it.
+	return warm * mix(0.13, haze * mix(0.16, 1.0, Outside(way)) + dirt, smoothstep(0.0, 0.03, rim));
 }
 
 // What the dust throws on from the light at the far end, over the first `end` of a line of
@@ -122,40 +127,40 @@ vec4 Pass(PassInput i) {
 	// Height and place along the wall where the sun's way from a point meets the wall.
 	vec2 rise = SUN.yz / SUN.x;
 	vec2 from = eye.yz + rise * (WALL - eye.x), speed = way.yz - rise * way.x;
-	// Light has to pass the glass, and `over` further on the wider mouth of the slot.
-	vec2 over = rise * DEEP, mouth = SIDES + REVEAL;
-	vec2 tall = Between(from.x, speed.x, MIDDLE.x + max(-SIDES.x - over.x, -mouth.x), MIDDLE.x + min(SIDES.x - over.x, mouth.x));
-	tall = vec2(max(tall.x, 0.0), min(tall.y, end));
+	// The middle of what gets through the glass, seen on the wall, and half its size.
+	vec2 middle = MIDDLE - rise * DEEP * 0.5, half_ = SIDES - 0.02;
 	vec2 dark0 = ball0.w > 0.0 ? Shade(ball0, way) : vec2(1e6), dark1 = ball1.w > 0.0 ? Shade(ball1, way) : vec2(1e6);
 
 	// One window lights the air: the second one ahead of the camera, past the next doorway. That
 	// shaft is seen from its side against the dark. The nearer ones cross close to the lens, where
 	// a beam has no edge in the picture and is only a grey veil, and behind the shaft a third and
 	// a fourth would fill the dark beside it.
-	float middle = MIDDLE.y - BAY * (eye.z > 1.0 ? 1.0 : 2.0);
+	bool first = eye.z > 1.0;
+	middle.y -= BAY * (first ? 1.0 : 2.0);
+	// The blind over a third of the window that shot 6 sees.
+	if (first) { middle.y += SIDES.y / float(PANES); half_.y -= SIDES.y / float(PANES); }
 	float light = 0.0;
-	vec2 whole = Between(from.y, speed.y, middle - mouth.y, middle + mouth.y);
-	if (Overlap(whole, tall) > 0.0) {
-		float wide = 2.0 * SIDES.y / float(PANES);
-		for (int pane = 0; pane < PANES; ++pane) {
-			float low = -SIDES.y + wide * float(pane) + (pane > 0 ? BAR * 0.5 : 0.0) - over.y;
-			float high = -SIDES.y + wide * float(pane + 1) - (pane < PANES - 1 ? BAR * 0.5 : 0.0) - over.y;
-			vec2 lit = Between(from.y, speed.y, middle + max(low, -mouth.y), middle + min(high, mouth.y));
-			lit = vec2(max(lit.x, tall.x), min(lit.y, tall.y));
-			float length_ = lit.y - lit.x;
-			if (length_ <= 0.0) continue;
-			length_ -= max(Overlap(lit, dark0), Overlap(lit, dark1));
-			vec3 at = eye + way * mix(lit.x, lit.y, 0.3), to = eye + way * mix(lit.x, lit.y, 0.7);
-			// Dust hangs in slow veils, and dirt on the glass draws lines through the whole shaft.
-			float veil = 0.5 * (Cloud(at * vec3(1.6, 2.6, 2.6) + 7.0) + Cloud(to * vec3(1.6, 2.6, 2.6) + 7.0));
-			vec2 pierced = from + speed * 0.5 * (lit.x + lit.y);
-			veil = (0.55 + 0.9 * veil * veil) * (0.55 + 0.9 * Cloud(vec3(pierced * 22.0, 3.0)));
-			// Further from the window more has been lost to the dust on the way.
-			float across = clamp((WALL - 0.5 * (at.x + to.x)) / (2.0 * WALL), 0.0, 1.0);
-			// Never a veil on the lens, should a camera come to the shaft.
-			float clear = smoothstep(1.0, 2.5, 0.5 * (lit.x + lit.y) * metres);
-			light += max(length_, 0.0) * veil * mix(1.5, 0.5, across) * clear;
-		}
+	// The sun is no point and the glass is dirty, so a shaft has no edge: it is drawn as shafts
+	// inside one another, from the core to the last of its light.
+	for (int skin = 0; skin < SKINS; ++skin) {
+		float grown = mix(-0.13, 0.11, float(skin) / float(SKINS - 1));
+		vec2 tall = Between(from.x, speed.x, middle.x - half_.x - grown, middle.x + half_.x + grown);
+		vec2 lit = Between(from.y, speed.y, middle.y - half_.y - grown * 1.6, middle.y + half_.y + grown * 1.6);
+		lit = vec2(max(max(lit.x, tall.x), 0.0), min(min(lit.y, tall.y), end));
+		float length_ = lit.y - lit.x;
+		if (length_ <= 0.0) continue;
+		length_ -= max(Overlap(lit, dark0), Overlap(lit, dark1));
+		vec3 at = eye + way * mix(lit.x, lit.y, 0.5);
+		// Dust hangs in slow clouds with holes between them, and dirt on the glass draws a few
+		// faint lines through the whole shaft.
+		vec2 pierced = from + speed * 0.5 * (lit.x + lit.y);
+		float cloud = 0.6 * Cloud(at * vec3(2.6, 4.2, 4.2) + 7.0) + 0.4 * Cloud(at * vec3(7.0, 10.0, 10.0));
+		cloud = (0.3 + 2.4 * cloud * cloud) * (0.75 + 0.5 * Cloud(vec3(pierced * 11.0, 3.0)));
+		// Further from the window more has been lost to the dust on the way.
+		float across = clamp((WALL - at.x) / (2.0 * WALL), 0.0, 1.0);
+		// Never a veil on the lens, should a camera come to the shaft.
+		float clear = smoothstep(1.0, 2.5, 0.5 * (lit.x + lit.y) * metres);
+		light += max(length_, 0.0) * cloud * 1.5 * exp(-1.7 * across) * clear / float(SKINS);
 	}
 	// Dust throws light on along its way more than back.
 	float ahead = dot(way / metres, SUN);
@@ -194,8 +199,6 @@ function Beams.Build(parent: Instance, origin: CFrame)
 		WALL = numbers(Plan.Half),
 		DEEP = numbers(Plan.WindowDeep),
 		BAY = numbers(Plan.Bay),
-		BAR = numbers(Plan.Bar),
-		REVEAL = numbers(Plan.Reveal),
 		MIDDLE = numbers(Plan.WindowY, Plan.Middle(0)),
 		SIDES = numbers(Plan.WindowHigh / 2, Plan.WindowWide / 2),
 		PANES = tostring(Plan.Panes),
