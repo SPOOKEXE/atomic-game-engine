@@ -34,6 +34,6 @@ void main() {
 	outRow = batch.First.x + uint(gl_InstanceIndex);
 	DecalRow row = decals.rows[outRow];
 	vec3 place = row.Centre.xyz - batch.Eye.xyz + row.AxisX.xyz * (row.AxisX.w * side.x) +
-		row.AxisY.xyz * (row.AxisY.w * side.y) + row.AxisZ.xyz * (row.AxisZ.w * side.z);
+		row.AxisY.xyz * (row.AxisY.w * side.y) + row.AxisZ.xyz * ((row.AxisZ.w + DecalSlack(row)) * side.z);
 	gl_Position = batch.EyeViewProjection * vec4(place, 1.0);
 }

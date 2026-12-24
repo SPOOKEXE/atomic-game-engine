@@ -60,7 +60,7 @@ namespace engine::effects {
 		Everything = 1,
 		// Characters alone.
 		Characters = 2,
-		// Only the part the decal or stamp is attached to.
+		// Only the part the decal or stamp is attached to, or the smooth ground.
 		ParentOnly = 3,
 	};
 
@@ -170,9 +170,10 @@ namespace engine::effects {
 
 	// One copy of a decal at another place.
 	struct DecalStamp {
-		// In `Anchor`'s space, or the world's without one.
+		// In `Anchor`'s space, or the world's: see `StaysInWorld`.
 		core::CFrame Frame;
-		// The `ProjectedDecal` whose look it has, and the part it sticks to.
+		// The `ProjectedDecal` whose look it has, and the part it sticks to or the
+		// `Terrain`.
 		//@{
 		ecs::Entity Template = ecs::NULL_ENTITY;
 		ecs::Entity Anchor = ecs::NULL_ENTITY;
@@ -238,7 +239,8 @@ namespace engine::effects {
 		uint64_t ReceiverTags = 0;
 		uint64_t IgnoreTags = 0;
 		//@}
-		// `scene::DrawInstance::Source` of the one part `ParentOnly` paints.
+		// `scene::DrawInstance::Source` of the one part `ParentOnly` paints, or the
+		// `Terrain` for smooth ground.
 		uint64_t Owner = 0;
 		DecalReceivers Receivers = DecalReceivers::Scenery;
 		DecalShape Shape = DecalShape::Box;
@@ -272,12 +274,17 @@ namespace engine::effects {
 	// @param store  The world.
 	// @param decal  The `ProjectedDecal` to copy.
 	// @param place  Where, in world space, `LookVector` out of the surface.
-	// @param anchor The part the stamp sticks to, or null to stay in the world.
+	// @param anchor The part the stamp sticks to, or null to stay in the world. The
+	//               `Terrain` or any piece of smooth ground stands for all of it.
 	// @return `false`, changing nothing, when `decal` is not one, allows no stamps,
 	//         or `anchor` is given and has no place.
 	bool StampDecal(
 		ecs::Store &store, ecs::Entity decal, const core::CFrame &place, ecs::Entity anchor = ecs::NULL_ENTITY
 	);
+
+	// Whether a stamp with this anchor is placed in the world and not on a part: it has
+	// none, or it is on the ground, which does not move.
+	bool StaysInWorld(const ecs::Store &store, ecs::Entity anchor);
 
 	// Removes every stamp of one decal at once.
 	//
