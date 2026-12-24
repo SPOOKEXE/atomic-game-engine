@@ -128,10 +128,12 @@ local function build(parent: Instance, origin: CFrame)
 		after[index](parts)
 	end
 
-	-- The strip lamps are tired: a pool of warm light under each doorway and no more.
+	-- A pool of warm light under each doorway, and one lamp over the camera of shot 6, out of
+	-- its picture, that keeps suit, drawing and hatch readable in the shade.
 	for door = 0, Plan.Doors - 2 do
-		lamp(parent, "Strip", v(0, 2.05, -Plan.Bay * door + 0.42), Color3.fromRGB(255, 208, 150), if door == 0 then 0.22 else 0.4, 2.6)
+		lamp(parent, "Strip", v(0, 2.02, -Plan.Bay * door + 0.46), Color3.fromRGB(255, 208, 150), 0.8, 3.6)
 	end
+	lamp(parent, "Fill", v(-0.5, 2.15, 3.5), Color3.fromRGB(255, 226, 192), 1, 4.5)
 	local far = -Plan.Bay * (Plan.Doors - 1)
 	lamp(parent, "RoomCold", v(-1.1, 1.7, far - 1.6), Color3.fromRGB(176, 214, 255), 4, 6)
 	lamp(parent, "RoomWarm", v(1.2, 1.6, far - 2.2), Color3.fromRGB(255, 190, 110), 4, 6)

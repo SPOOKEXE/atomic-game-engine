@@ -78,7 +78,11 @@ vec3 Glass(vec3 way, float metres, float depth) {
 	dirt += 0.9 * exp(-min(inside.x, inside.y) * 42.0);
 	dirt += 0.35 * smoothstep(0.62, 0.9, Cloud(vec3(length(at.yz - vec2(MIDDLE.x - 0.5, floor(at.z))) * 70.0, along * 2.0, 1.0)));
 	float ahead = max(dot(way / metres, SUN), 0.0);
-	return vec3(1.0, 0.96, 0.88) * dirt * (0.35 + 1.5 * pow(ahead, 6.0));
+	// Behind it the frame of the station, out of focus, stands dark against the glare.
+	vec2 out_ = way.yz / way.x * 3.0 + eye.yz * 0.3;
+	float strut = smoothstep(0.05, 0.13, abs(fract(out_.y * 0.8 + out_.x * 0.55) - 0.5));
+	strut *= smoothstep(0.04, 0.12, abs(fract(out_.x * 0.9 + 0.2) - 0.5));
+	return vec3(1.0, 0.96, 0.88) * dirt * mix(0.45, 1.0, strut) * (1.3 + 2.0 * pow(ahead, 6.0));
 }
 
 vec4 Pass(PassInput i) {

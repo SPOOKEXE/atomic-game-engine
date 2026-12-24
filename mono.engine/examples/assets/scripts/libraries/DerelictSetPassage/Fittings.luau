@@ -15,12 +15,15 @@ local v = Vector3.new
 local HALF, HIGH = Plan.Half, Plan.High
 local FRONT = -HALF + Plan.Locker
 
+-- Lockers and racks end this far before the next bulkhead, so that the red lamp on it is seen.
+local GAP = 0.42
+
 local Fittings = {}
 
 -- Pins a sheet flat on a patch, its middle at (u, v) and turned by some degrees.
 local function pin(parent: Instance, origin: CFrame, patch: Patch, name: string, u: number, y: number, wide: number, degrees: number, lift: number?)
 	local sheet = Papers.Sheet(name, wide, 0.006)
-	sheet.CFrame = origin * patch.At(u, y, (lift or 0) + 0.006) * CFrame.Angles(0, 0, math.rad(degrees))
+	sheet.CFrame = origin * patch.At(u, y, (lift or 0) + 0.011) * CFrame.Angles(0, 0, math.rad(degrees))
 	sheet.CastShadow = true
 	sheet.Parent = parent
 end
@@ -96,7 +99,7 @@ end
 local function lockers(batch: Batch, bay: number, tones: { string }, first: number): (Patch, number)
 	local near, far = Shell.Ends(bay)
 	near -= 0.1
-	far += 0.1
+	far += GAP
 	local low, high = 0.13, 1.99
 	Kit.Piece(batch)
 	Shape.Box(batch, "Metal", CFrame.new((-HALF + FRONT) / 2 - 0.012, (low + high) / 2, (near + far) / 2), v(Plan.Locker - 0.024, high - low + 0.03, near - far + 0.02), 0.006)
@@ -114,7 +117,7 @@ end
 local function rack(batch: Batch, bay: number)
 	local near, far = Shell.Ends(bay)
 	near -= 0.1
-	far += 0.1
+	far += GAP
 	local low, high = 0.13, 1.99
 	Kit.Piece(batch)
 	Shape.Box(batch, "Metal", CFrame.new((-HALF + FRONT) / 2 - 0.03, (low + high) / 2, (near + far) / 2), v(Plan.Locker - 0.06, high - low, near - far), 0.006)
@@ -181,10 +184,10 @@ local function hatch(batch: Batch)
 	Kit.Piece(batch)
 	local dish = hub * CFrame.Angles(math.pi / 2, 0, 0)
 	Shape.Lathe(batch, "Black", dish, Shape.BevelledOutline({
-		Vector2.new(0, 0.004), Vector2.new(0.14, 0.004), Vector2.new(0.15, 0.03), Vector2.new(0.185, 0.03), Vector2.new(0.195, 0),
+		Vector2.new(0.195, 0), Vector2.new(0.185, 0.03), Vector2.new(0.15, 0.03), Vector2.new(0.14, 0.004), Vector2.new(0, 0.004),
 	}, 0.004, false), 40)
 	Shape.Lathe(batch, "Aluminium", dish, Shape.BevelledOutline({
-		Vector2.new(0, 0.05), Vector2.new(0.04, 0.05), Vector2.new(0.052, 0.03), Vector2.new(0.095, 0.022), Vector2.new(0.12, 0.004),
+		Vector2.new(0.12, 0.004), Vector2.new(0.095, 0.022), Vector2.new(0.052, 0.03), Vector2.new(0.04, 0.05), Vector2.new(0, 0.05),
 	}, 0.004, false), 32)
 	for arm = 0, 2 do
 		local turned = hub * CFrame.Angles(0, 0, math.rad(74 + arm * 120)) * CFrame.new(0, 0, 0.06)
@@ -234,12 +237,27 @@ local TONES = {
 	{ "Sage", "White", "Sage", "Sage", "Sage" },
 }
 
+-- What runs down the wall in the gap: two pipes and a small box.
+local function gap(batch: Batch, bay: number)
+	local _, far = Shell.Ends(bay)
+	Kit.Piece(batch)
+	Shape.Box(batch, "Metal", CFrame.new(-HALF + 0.03, HIGH / 2, far + GAP / 2), v(0.05, HIGH, GAP - 0.03), 0.006)
+	for index, surface in { "Copper", "Metal" } do
+		local z = far + 0.1 + index * 0.09
+		Kit.Piece(batch)
+		Shape.Pipe(batch, surface, { v(-HALF + 0.11, 0, z), v(-HALF + 0.11, HIGH + 0.1, z) }, 0.02 + index * 0.006, { Caps = false, Flanges = 0.7 })
+	end
+	Kit.Piece(batch)
+	Shape.Box(batch, "White", CFrame.new(-HALF + 0.12, 1.05, far + 0.24), v(0.16, 0.3, 0.2), 0.012)
+end
+
 -- Dresses the left side of a bay.
 function Fittings.Bay(batch: Batch, parent: Instance, origin: CFrame, bay: number)
 	if bay == 0 then
 		hatch(batch)
 		return
 	end
+	gap(batch, bay)
 	if bay % 3 == 0 then
 		rack(batch, bay)
 		return
