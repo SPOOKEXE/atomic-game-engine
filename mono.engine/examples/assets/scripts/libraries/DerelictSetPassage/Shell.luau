@@ -301,6 +301,8 @@ function Shell.Room(batch: Batch)
 	Shape.Ground(batch, "Metal", Forms.Ceiling(-wide, wide, near, far, tall), 0.3)
 	local options = { Scale = 0.55, Density = 0.62, Height = 0.2, Panels = { "White", "White", "White", "Aluminium" }, Blocks = { "Black", "White", "Metal", "Yellow" }, Lamps = { "LampAmber", "LampCold" }, LampChance = 0.5 }
 	Greeble.Cover(batch, Forms.Facing(-wide, wide, 0, tall, far), options)
+	-- The sides are seen almost edge on.
+	options.Scale, options.Density = 1.4, 0.4
 	Greeble.Cover(batch, Forms.Wall(true, -wide, near, far, 0, tall), options)
 	Greeble.Cover(batch, Forms.Wall(false, wide, near, far, 0, tall), options)
 	Shell.Handle(batch, CFrame.new(0.95, 0.4, far + 0.03), CFrame.new(0.95, 2.2, far + 0.03), 0.12)

@@ -198,8 +198,12 @@ local function hatch(batch: Batch)
 	Mark.Label(batch, face, leaf.Width * 0.6, leaf.Height * 0.3, "CLOSE SLOWLY", { Height = 0.03, Plate = "Aluminium" })
 	Mark.Arrow(batch, "InkRed", face, leaf.Width * 0.84, leaf.Height * 0.42, 0.11, 0)
 	Mark.Warning(batch, "InkRed", face, leaf.Width * 0.32, leaf.Height * 0.2, 0.12)
-	-- Beside the hatch towards the camera: units and pipes, soon out of the picture.
-	Greeble.Cover(batch, Greeble.Part(wall, 0, 0, near - z0 - 0.12, wall.Height, 0.02), { Scale = 0.5, Density = 0.55, Height = 0.16, Panels = { "White", "Sage", "Metal" } })
+	-- Beside the hatch towards the camera: out of the picture, so it only has to throw light
+	-- back and stand in the visor as something.
+	local detail = batch.Detail
+	batch.Detail = 0.25
+	Greeble.Cover(batch, Greeble.Part(wall, 0, 0, near - z0 - 0.12, wall.Height, 0.02), { Scale = 0.9, Density = 0.5, Height = 0.12, Panels = { "White", "Sage", "Metal" } })
+	batch.Detail = detail
 	-- Between hatch and doorway, a pipe pair and a small box.
 	local strip = Greeble.Part(wall, near - z1 + 0.05, 0, wall.Width, wall.Height, 0.02)
 	if strip.Width > 0.06 then
