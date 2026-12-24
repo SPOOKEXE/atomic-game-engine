@@ -3,6 +3,8 @@
 // Temporal storage belongs to one view. It contains cloud-only radiance so
 // reconstructing a frame never accumulates the scene or applies opacity twice.
 
+#include "SceneDepth.hpp"
+
 #include <SDL3/SDL_gpu.h>
 #include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
@@ -54,7 +56,7 @@ namespace engine::render {
 
 	// Both compute stages consume this exact private std140 layout.
 	struct WeatherReconstructionUniforms {
-		glm::mat4 ClipToEye{1.0f};
+		PassUnclip ClipToEye;
 		glm::mat4 PreviousViewProjection{1.0f};
 		glm::vec4 Eye{};
 		glm::vec4 PreviousEye{};

@@ -38,7 +38,7 @@ namespace engine::render {
 
 		// `Material` of `part-impostor.frag`.
 		struct PartImpostorUniforms {
-			glm::mat4 ViewProjection{1.0f};
+			PassClip ViewProjection;
 			glm::vec4 Surface{0.0f};
 		};
 
@@ -320,7 +320,9 @@ namespace engine::render {
 			for (size_t column = 0; column < axes.size(); ++column) {
 				ImpostorColumn(pass, first + uint32_t(column));
 				const FrameUniforms frame{
-					ImpostorClip(box, axes[column]) * undo, glm::mat4(1.0f), glm::mat4(1.0f)
+					PassClip::OfOwnDepth(ImpostorClip(box, axes[column]) * undo),
+					glm::mat4(1.0f),
+					glm::mat4(1.0f)
 				};
 				SDL_PushGPUVertexUniformData(command, 0, &frame, sizeof(frame));
 				calls += state.DrawSlots(
@@ -459,7 +461,8 @@ namespace engine::render {
 		if (!Sent) return 0;
 		state.Graphics.Bind(pass, Surface, formats);
 		BindRows(state, pass, Rows);
-		SDL_PushGPUVertexUniformData(command, 0, &viewProjection, sizeof(viewProjection));
+		const PassClip clip = PassClip::OfScene(viewProjection);
+		SDL_PushGPUVertexUniformData(command, 0, &clip, sizeof(clip));
 		const glm::vec4 from = ImpostorEye(viewProjection);
 		uint32_t calls = 0;
 		for (const Look &look : Looks) {
@@ -470,7 +473,7 @@ namespace engine::render {
 			};
 			SDL_PushGPUVertexUniformData(command, 1, &seen, sizeof(seen));
 			const PartImpostorUniforms material{
-				viewProjection,
+				clip,
 				{std::clamp(look.Specular, 0.0f, 1.0f),
 				 PART_IMPOSTOR_PULL,
 				 state.ImpostorsTinted ? 1.0f : 0.0f,
@@ -487,6 +490,7 @@ namespace engine::render {
 		RendererAccess::Impl &state,
 		SDL_GPUCommandBuffer *command,
 		SDL_GPURenderPass *pass,
+		const glm::mat4 &viewProjection,
 		const ImpostorMotionViews &views,
 		std::span<SDL_GPUBuffer *const, 2> before,
 		TargetFormats formats
@@ -524,7 +528,7 @@ namespace engine::render {
 		SDL_BindGPUVertexStorageBuffers(pass, 6, before.data(), Uint32(before.size()));
 		SDL_PushGPUVertexUniformData(command, 0, &views, sizeof(views));
 		SDL_PushGPUFragmentUniformData(command, 0, &views, sizeof(views));
-		const glm::vec4 from = ImpostorEye(views.Drawn);
+		const glm::vec4 from = ImpostorEye(viewProjection);
 		uint32_t calls = 0;
 		for (const Look &look : Looks) {
 			if (look.Count == 0) continue;
@@ -623,8 +627,9 @@ namespace engine::render {
 		if (!CastsShadows(map)) return 0;
 		state.Graphics.Bind(pass, Shadow, formats);
 		BindRows(state, pass, ShadowRows);
-		SDL_PushGPUVertexUniformData(command, 0, &viewProjection, sizeof(viewProjection));
-		SDL_PushGPUFragmentUniformData(command, 0, &viewProjection, sizeof(viewProjection));
+		const PassClip clip = PassClip::OfOwnDepth(viewProjection);
+		SDL_PushGPUVertexUniformData(command, 0, &clip, sizeof(clip));
+		SDL_PushGPUFragmentUniformData(command, 0, &clip, sizeof(clip));
 		const glm::vec4 from = ImpostorEye(viewProjection);
 		uint32_t calls = 0;
 		for (const CastRun &run : Cast) {

@@ -742,7 +742,7 @@ namespace engine::render {
 	// --- Drawing --------------------------------------------------------------
 
 	void TerrainDevice::BindChunks(
-		SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass, const glm::mat4 &fromEye
+		SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass, const PassClip &fromEye
 	) {
 		const SDL_GPUBufferBinding vertices[]{{Shown->Vertices.Store.Handle, 0}, {ChunkTable.Handle, 0}};
 		SDL_BindGPUVertexBuffers(pass, 0, vertices, uint32_t(std::size(vertices)));
@@ -757,7 +757,7 @@ namespace engine::render {
 		SDL_GPURenderPass *pass,
 		const Calls &calls,
 		size_t look,
-		const glm::mat4 &fromEye
+		const PassClip &fromEye
 	) {
 		BindChunks(command, pass, fromEye);
 		SDL_DrawGPUIndexedPrimitivesIndirect(
@@ -786,7 +786,14 @@ namespace engine::render {
 			SDL_PushGPUFragmentUniformData(command, 1, &Colours, sizeof(Colours));
 		} else
 			state.Graphics.Bind(pass, Shadow, formats);
-		return DrawCalls(command, pass, Own, size_t(eye), FromEye(viewProjection));
+		const glm::mat4 fromEye = FromEye(viewProjection);
+		return DrawCalls(
+			command,
+			pass,
+			Own,
+			size_t(eye),
+			eye == TerrainEye::Camera ? PassClip::OfScene(fromEye) : PassClip::OfOwnDepth(fromEye)
+		);
 	}
 
 	uint32_t TerrainDevice::DrawPicture(
@@ -818,7 +825,7 @@ namespace engine::render {
 		SDL_GPUBuffer *const crowns = state.CrownRowsBound();
 		SDL_BindGPUFragmentStorageBuffers(pass, 0, &crowns, 1);
 		SDL_PushGPUFragmentUniformData(command, 2, &light, sizeof(light));
-		return DrawCalls(command, pass, Inner, picture, Inner.Views[picture]);
+		return DrawCalls(command, pass, Inner, picture, PassClip::OfScene(Inner.Views[picture]));
 	}
 
 	DecalGround TerrainDevice::DetailOf(const TerrainView &ground) const {
@@ -848,7 +855,7 @@ namespace engine::render {
 		SDL_PushGPUFragmentUniformData(command, 0, &value, sizeof(value));
 		const Calls &calls = picture ? Inner : Own;
 		const size_t look = picture ? *picture : size_t(TerrainEye::Camera);
-		const glm::mat4 fromEye = picture ? Inner.Views[look] : FromEye(viewProjection);
+		const PassClip fromEye = PassClip::OfScene(picture ? Inner.Views[look] : FromEye(viewProjection));
 		// Marks lie on a few chunks out of thousands. Those are drawn one by one, or all
 		// at once when they are many.
 		constexpr size_t MOST_ALONE = 64;

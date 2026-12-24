@@ -1728,13 +1728,13 @@ namespace engine::render {
 		const View &source = *Input.Source;
 
 		Prepared.Frame = FrameUniforms{
-			Prepared.Matrices.ViewProjection,
+			PassClip::OfScene(Prepared.Matrices.ViewProjection),
 			Prepared.LightViewProjection,
 			glm::mat4{1.0f},
 		};
 		Prepared.Lighting = Recording.LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);
 
-		Prepared.Uniforms.InverseViewProjection = ClipToWorld(Prepared.Matrices.ViewProjection);
+		Prepared.Uniforms.InverseViewProjection = PassUnclip::OfScene(Prepared.Matrices.ViewProjection);
 		Prepared.Uniforms.LightViewProjection = Prepared.LightViewProjection;
 		Prepared.Uniforms.Planes = glm::vec4{
 			Prepared.DrawCamera.NearPlane,
@@ -1845,8 +1845,9 @@ namespace engine::render {
 		size_t lensCount = 0;
 		Prepared.LensPassData = {};
 		// Lenses bend the finished scene, after any upscale.
-		Prepared.LensPassData.ViewProjection = Prepared.OutputMatrices.ViewProjection;
-		Prepared.LensPassData.InverseViewProjection = ClipToWorld(Prepared.OutputMatrices.ViewProjection);
+		Prepared.LensPassData.ViewProjection = PassClip::OfScene(Prepared.OutputMatrices.ViewProjection);
+		Prepared.LensPassData.InverseViewProjection =
+			PassUnclip::OfScene(Prepared.OutputMatrices.ViewProjection);
 		Prepared.LensPassData.Target = Prepared.Uniforms.Target;
 		Prepared.LensPassData.Eye = Prepared.CameraEye;
 		Prepared.LensPassData.CameraDepth = Prepared.Uniforms.CameraDepth;

@@ -31,7 +31,7 @@ namespace engine::render {
 	namespace {
 		// `particle-mesh.vert`'s block.
 		struct MeshParticleUniforms {
-			glm::mat4 ViewProjection{1.0f};
+			PassClip ViewProjection;
 			glm::vec4 Mesh{};
 			glm::vec4 Spin{};
 		};
@@ -285,7 +285,7 @@ namespace engine::render {
 				const float longest =
 					2.0f * std::max({entry.Extent.X, entry.Extent.Y, entry.Extent.Z, 1e-5f});
 				const MeshParticleUniforms uniforms{
-					viewProjection,
+					casting ? PassClip::OfOwnDepth(viewProjection) : PassClip::OfScene(viewProjection),
 					{entry.Centre.X, entry.Centre.Y, entry.Centre.Z, 1.0f / longest},
 					SpinOf(batch)
 				};

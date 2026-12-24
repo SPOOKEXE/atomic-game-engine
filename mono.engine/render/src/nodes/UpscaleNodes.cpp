@@ -37,7 +37,8 @@ namespace engine::render {
 
 		// `motion-rows.glsl`.
 		struct MotionUniforms {
-			glm::mat4 Drawn{1.0f}, Current{1.0f}, Previous{1.0f};
+			PassClip Drawn;
+			glm::mat4 Current{1.0f}, Previous{1.0f};
 		};
 
 		// `temporal-hints.comp`.
@@ -171,7 +172,9 @@ namespace engine::render {
 				);
 			if (rows) {
 				const MotionUniforms motion{
-					Prepared.Matrices.ViewProjection, view.ViewProjection, view.PreviousViewProjection
+					PassClip::OfScene(Prepared.Matrices.ViewProjection),
+					view.ViewProjection,
+					view.PreviousViewProjection
 				};
 				SDL_PushGPUVertexUniformData(Live.Command, 0, &motion, sizeof(motion));
 				State->BindPipeline(
@@ -209,6 +212,7 @@ namespace engine::render {
 						*State,
 						Live.Command,
 						pass,
+						Prepared.Matrices.ViewProjection,
 						{motion.Drawn, motion.Current, motion.Previous},
 						before,
 						PackTargetFormats(target.Format, depth.Format)
@@ -255,7 +259,7 @@ namespace engine::render {
 			return false;
 
 		SDL_GPUSampler *const nearest = State->Textures.PixelSampler();
-		const glm::mat4 fromClip = glm::inverse(Prepared.OutputMatrices.Projection);
+		const glm::mat4 fromClip = PassUnclip::OfScene(Prepared.OutputMatrices.Projection).Matrix();
 		const HintUniforms hints{
 			view.Reprojection(),
 			{fromClip[0][3], fromClip[1][3], fromClip[2][3], fromClip[3][3]},

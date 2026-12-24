@@ -1,6 +1,11 @@
 #pragma once
 
 #include <SDL3/SDL_gpu.h>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/mat4x4.hpp>
+#include <glm/vec3.hpp>
+
+#include <type_traits>
 
 namespace engine::render {
 	// Which way the depth of a scene runs. `scene-depth.glsl` tells the shaders the same, and the
@@ -32,4 +37,63 @@ namespace engine::render {
 		static constexpr SDL_GPUCompareOp NEARER = SDL_GPU_COMPAREOP_LESS;
 		static constexpr float EMPTY = 1.0f;
 	};
+
+	// The matrix from the world to clip space that a shader places its vertices with. Its depth
+	// has to run the way the pass's depth image does, so a camera's own matrix, which always has
+	// 0 at the near plane, does not turn into one by itself. Nothing here reads it back: a frustum, an
+	// eye or a size on screen is worked out from the camera's matrix.
+	class PassClip {
+	  public:
+		// Everything at the origin's own place.
+		PassClip() = default;
+
+		// For a pass that draws into the depth of a scene, or compares with it.
+		static PassClip OfScene(const glm::mat4 &viewProjection) {
+			return PassClip(viewProjection);
+		}
+
+		// For a pass with a depth image of its own, see `OwnDepth`.
+		static PassClip OfOwnDepth(const glm::mat4 &viewProjection) {
+			return PassClip(viewProjection);
+		}
+
+	  private:
+		explicit PassClip(const glm::mat4 &rows) : Rows(rows) {}
+
+		glm::mat4 Rows{1.0f};
+	};
+	static_assert(sizeof(PassClip) == sizeof(glm::mat4) && std::is_trivially_copyable_v<PassClip>);
+
+	// The way back, for a shader that finds the place of a pixel from the depth of a scene, or its
+	// ray from `DEPTH_NEAR` and `DEPTH_FAR`. Worked out in doubles: an eye a kilometre from the
+	// origin leaves a float inverse a few digits of the ray.
+	class PassUnclip {
+	  public:
+		PassUnclip() = default;
+
+		static PassUnclip OfScene(const glm::mat4 &viewProjection) {
+			return PassUnclip(glm::mat4(InDoubles(viewProjection)));
+		}
+
+		// To places relative to an eye.
+		static PassUnclip OfScene(const glm::mat4 &viewProjection, const glm::vec3 &eye) {
+			return PassUnclip(
+				glm::mat4(glm::inverse(glm::translate(glm::dmat4(viewProjection), glm::dvec3(eye))))
+			);
+		}
+
+		static glm::dmat4 InDoubles(const glm::mat4 &viewProjection) {
+			return glm::inverse(glm::dmat4(viewProjection));
+		}
+
+		const glm::mat4 &Matrix() const {
+			return Rows;
+		}
+
+	  private:
+		explicit PassUnclip(const glm::mat4 &rows) : Rows(rows) {}
+
+		glm::mat4 Rows{1.0f};
+	};
+	static_assert(sizeof(PassUnclip) == sizeof(glm::mat4) && std::is_trivially_copyable_v<PassUnclip>);
 }

@@ -409,12 +409,14 @@ namespace engine::render {
 		// opaque there and before anything blended. It writes depth, and leaves the pass
 		// as `PrimeScenePass` does with `frame` pushed.
 		//
+		// @param viewProjection The matrix `frame` was made of.
 		// @param lighting The picture's, whose `Eye` is where it is seen from.
 		// @param environment The sky to mirror, or an invalid image.
 		// @param height The picture's height in pixels.
 		void DrawWaterPicture(
 			SDL_GPURenderPass *pass,
 			const FrameUniforms &frame,
+			const glm::mat4 &viewProjection,
 			const LightingUniforms &lighting,
 			const Impl::NamedTexture &environment,
 			uint32_t height

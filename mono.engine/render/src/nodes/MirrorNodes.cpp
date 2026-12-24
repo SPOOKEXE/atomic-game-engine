@@ -94,7 +94,7 @@ namespace engine::render {
 
 			const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
 			const FrameUniforms frameUniforms{
-				viewProjection,
+				PassClip::OfScene(viewProjection),
 				Prepared.LightViewProjection,
 				glm::mat4{1.0f},
 			};
@@ -140,7 +140,7 @@ namespace engine::render {
 					// a slot stops being drawn as well.
 					if (surfaceImagesEnabled && shown.Ready && Prepared.Claimed[index]) {
 						const FrameUniforms mirrorFrame{
-							viewProjection,
+							PassClip::OfScene(viewProjection),
 							Prepared.LightViewProjection,
 							shown.ViewProjection,
 						};

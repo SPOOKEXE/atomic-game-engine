@@ -8,6 +8,8 @@
 // one contract; `tests/portal/WormholeLens.cpp` pins this half. Nothing here
 // names a device type, so the budget is testable without a GPU.
 
+#include "SceneDepth.hpp"
+
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/scene/DrawInstance.hpp>
@@ -167,7 +169,7 @@ namespace engine::render {
 	// The fragment block `wormhole.frag` reads. std140; every member is a vec4
 	// or mat4, so the C++ layout is the GLSL one.
 	struct WormholeUniforms {
-		glm::mat4 InverseViewProjection{1.0f};
+		PassUnclip InverseViewProjection;
 		glm::vec4 Eye{0.0f};
 		glm::vec4 CameraDepth{0.0f};
 		// World to the drawn mouth's local frame.

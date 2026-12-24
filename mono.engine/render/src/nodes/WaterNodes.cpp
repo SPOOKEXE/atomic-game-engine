@@ -231,7 +231,7 @@ namespace engine::render {
 		WaterViewRow
 		ViewRow(const PbrUniforms &uniforms, const glm::mat4 &viewProjection, const WaterSet &set) {
 			WaterViewRow view;
-			view.ViewProjection = viewProjection;
+			view.ViewProjection = PassClip::OfScene(viewProjection);
 			view.InverseViewProjection = uniforms.InverseViewProjection;
 			view.LightViewProjection = uniforms.LightViewProjection;
 			view.Eye = {uniforms.Eye.x, uniforms.Eye.y, uniforms.Eye.z, set.Seconds};
@@ -268,12 +268,15 @@ namespace engine::render {
 		// Draws every body in sight of `view` into `pass`, whose pipeline, samplers,
 		// viewport and fourth fragment block are set. Rivers last, over the water their
 		// mouths fade into.
+		//
+		// @param viewProjection The matrix `view` was made of.
 		void DrawSurfaces(
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
 			const WaterResources &water,
 			const WaterSet &set,
 			const WaterViewRow &view,
+			const glm::mat4 &viewProjection,
 			FrameResult &result
 		) {
 			const Vector3 eye{view.Eye.x, view.Eye.y, view.Eye.z};
@@ -296,15 +299,13 @@ namespace engine::render {
 			});
 			for (const size_t index : order) {
 				const WaterDraw &draw = set.Bodies[index];
-				if (!WaterInView(draw.Bounds, view.ViewProjection, eye, flat)) continue;
+				if (!WaterInView(draw.Bounds, viewProjection, eye, flat)) continue;
 				WaterBodyRow row = draw.Row;
 				const bool river = draw.Kind == WaterKind::River, simulated = draw.Kind == WaterKind::Cells;
 				const size_t grid =
 					river || simulated
 						? 0
-						: PlaceWaterGrid(
-							  row, draw.Kind, WaterEye(view.ViewProjection, eye, row.Place.y, flat)
-						  );
+						: PlaceWaterGrid(row, draw.Kind, WaterEye(viewProjection, eye, row.Place.y, flat));
 				SDL_PushGPUVertexUniformData(command, 1, &row, sizeof(row));
 				SDL_PushGPUFragmentUniformData(command, 1, &row, sizeof(row));
 				SDL_PushGPUVertexUniformData(command, 2, draw.Waves.data(), sizeof(draw.Waves));
@@ -463,7 +464,8 @@ namespace engine::render {
 
 		const Impl::NamedTexture environment = ReadPort(context, core::Name("environment"));
 		const Impl::NamedTexture shadow = ReadPort(context, core::Name("shadow"));
-		WaterViewRow view = ViewRow(Prepared.Uniforms, Prepared.Matrices.ViewProjection, set);
+		const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
+		WaterViewRow view = ViewRow(Prepared.Uniforms, viewProjection, set);
 		view.Screen = {
 			1.0f / static_cast<float>(lit.Width),
 			1.0f / static_cast<float>(lit.Height),
@@ -472,10 +474,7 @@ namespace engine::render {
 		};
 		const RainWorld *rain = State->ActiveRain;
 		const glm::vec2 pixel = PixelMetres(
-			view.ViewProjection,
-			{view.Eye.x, view.Eye.y, view.Eye.z},
-			lit.Height,
-			!HasEye(view.ViewProjection)
+			viewProjection, {view.Eye.x, view.Eye.y, view.Eye.z}, lit.Height, !HasEye(viewProjection)
 		);
 		view.Images = {
 			environment.IsValid() ? 1.0f : 0.0f, rain != nullptr ? rain->Rate : 0.0f, pixel.x, pixel.y
@@ -507,11 +506,11 @@ namespace engine::render {
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &view, sizeof(view));
 			SDL_PushGPUFragmentUniformData(Live.Command, 0, &view, sizeof(view));
 			for (const WaterDraw &draw : set.Bodies) {
-				if (shoreless(draw) || !WaterInView(draw.Bounds, view.ViewProjection, eye, flat)) continue;
+				if (shoreless(draw) || !WaterInView(draw.Bounds, viewProjection, eye, flat)) continue;
 				WaterBodyRow row = draw.Row;
 				if (draw.Kind == WaterKind::Ocean) {
 					// The box goes with the eye.
-					const Vector3 over = WaterEye(view.ViewProjection, eye, row.Place.y, flat);
+					const Vector3 over = WaterEye(viewProjection, eye, row.Place.y, flat);
 					row.Place.x = over.X;
 					row.Place.z = over.Z;
 					row.Axes = {1.0f, 0.0f, 0.0f, 1.0f};
@@ -564,7 +563,7 @@ namespace engine::render {
 		};
 		SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), static_cast<uint32_t>(samplers.size()));
 		SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
-		DrawSurfaces(Live.Command, pass, water, set, view, Result);
+		DrawSurfaces(Live.Command, pass, water, set, view, viewProjection, Result);
 		SDL_EndGPURenderPass(pass);
 		return true;
 	}
@@ -602,12 +601,13 @@ namespace engine::render {
 			WaterResources &water = *State->Water;
 			const WaterSet &set = *WaterOf();
 			const TemporalView &kept = *Prepared.Temporal;
-			WaterViewRow view = ViewRow(Prepared.Uniforms, Prepared.Matrices.ViewProjection, set);
+			const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
+			WaterViewRow view = ViewRow(Prepared.Uniforms, viewProjection, set);
 			const glm::vec2 pixel = PixelMetres(
-				view.ViewProjection,
+				viewProjection,
 				{view.Eye.x, view.Eye.y, view.Eye.z},
 				Prepared.SceneHeight,
-				!HasEye(view.ViewProjection)
+				!HasEye(viewProjection)
 			);
 			const RainWorld *rain = State->ActiveRain;
 			view.Images = {0.0f, rain != nullptr ? rain->Rate : 0.0f, pixel.x, pixel.y};
@@ -622,7 +622,7 @@ namespace engine::render {
 				kept.ViewProjection, kept.PreviousViewProjection, {set.Step, 0.0f, 0.0f, 0.0f}
 			};
 			SDL_PushGPUFragmentUniformData(Live.Command, 3, &motion, sizeof(motion));
-			DrawSurfaces(Live.Command, pass, water, set, view, Result);
+			DrawSurfaces(Live.Command, pass, water, set, view, viewProjection, Result);
 		}
 		SDL_EndGPURenderPass(pass);
 		return true;
@@ -651,6 +651,7 @@ namespace engine::render {
 	void ViewRecording::DrawWaterPicture(
 		SDL_GPURenderPass *pass,
 		const FrameUniforms &frame,
+		const glm::mat4 &viewProjection,
 		const LightingUniforms &lighting,
 		const Impl::NamedTexture &environment,
 		uint32_t height
@@ -662,7 +663,7 @@ namespace engine::render {
 		const Vector3 eye{lighting.Eye.x, lighting.Eye.y, lighting.Eye.z};
 		const bool flat = !HasEye(Prepared.Matrices.ViewProjection);
 		if (std::ranges::none_of(set->Bodies, [&](const WaterDraw &draw) {
-				return WaterInView(draw.Bounds, frame.ViewProjection, eye, flat);
+				return WaterInView(draw.Bounds, viewProjection, eye, flat);
 			}))
 			return;
 		ENGINE_PROFILE_CAT("water picture", core::ProfileCategory::Portals);
@@ -676,7 +677,7 @@ namespace engine::render {
 		view.ViewProjection = frame.ViewProjection;
 		view.LightViewProjection = Prepared.LightViewProjection;
 		view.Eye = {eye.X, eye.Y, eye.Z, set->Seconds};
-		const glm::vec2 pixel = PixelMetres(frame.ViewProjection, eye, height, flat);
+		const glm::vec2 pixel = PixelMetres(viewProjection, eye, height, flat);
 		view.Images = {
 			environment.IsValid() ? 1.0f : 0.0f, rain != nullptr ? rain->Rate : 0.0f, pixel.x, pixel.y
 		};
@@ -698,7 +699,7 @@ namespace engine::render {
 		};
 		SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), static_cast<uint32_t>(samplers.size()));
 		SDL_PushGPUFragmentUniformData(Live.Command, 3, set->Wakes.data(), sizeof(set->Wakes));
-		DrawSurfaces(Live.Command, pass, water, *set, view, Result);
+		DrawSurfaces(Live.Command, pass, water, *set, view, viewProjection, Result);
 		if (around.IsValid()) EnterNamedPass(around);
 		State->ActivePipeline = {};
 		PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr, formats);
@@ -728,7 +729,8 @@ namespace engine::render {
 			body++;
 		if (body == set.Field.Bodies.size()) return true;
 		const WaterDraw &draw = set.Bodies[body];
-		WaterViewRow view = ViewRow(Prepared.Uniforms, Prepared.Matrices.ViewProjection, set);
+		const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
+		WaterViewRow view = ViewRow(Prepared.Uniforms, viewProjection, set);
 		view.Screen = {
 			1.0f / static_cast<float>(image.Width),
 			1.0f / static_cast<float>(image.Height),
@@ -736,7 +738,7 @@ namespace engine::render {
 			Prepared.Uniforms.Planes.x
 		};
 		// Not zero: with parallel rays each pixel looks from its own place on the lens.
-		view.Images.w = HasEye(view.ViewProjection) ? 0.0f : 1.0f;
+		view.Images.w = HasEye(viewProjection) ? 0.0f : 1.0f;
 
 		InvalidateBackgroundTexture(image.Texture, context.Kind);
 		EnterNamedPass(context.Name);

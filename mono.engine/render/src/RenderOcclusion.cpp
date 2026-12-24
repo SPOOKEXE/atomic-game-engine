@@ -305,11 +305,11 @@ namespace engine::render {
 			SDL_BindGPUComputeStorageBuffers(pass, 0, reads, 2);
 
 			struct CullUniform {
-				glm::mat4 ViewProjection;
+				PassClip ViewProjection;
 				uint32_t Counts[4];
 				float Level0[4];
 			} uniform{
-				viewProjection,
+				PassClip::OfScene(viewProjection),
 				{OcclusionFrame.CandidateCount, Occlusion.LevelCount, 0, 0},
 				{static_cast<float>(Occlusion.Width), static_cast<float>(Occlusion.Height), 0.0f, 0.0f},
 			};

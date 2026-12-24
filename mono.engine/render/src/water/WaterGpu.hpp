@@ -5,6 +5,7 @@
 //
 // @tier L12 · client
 
+#include "../SceneDepth.hpp"
 #include "../pipeline/TargetPipelines.hpp"
 
 #include <engine/core/Name.hpp>
@@ -44,8 +45,8 @@ namespace engine::render {
 	inline constexpr std::array<uint32_t, 4> WATER_GRID_SIDES{32, 64, 128, 256};
 
 	struct WaterViewRow {
-		glm::mat4 ViewProjection{1.0f};
-		glm::mat4 InverseViewProjection{1.0f};
+		PassClip ViewProjection;
+		PassUnclip InverseViewProjection;
 		glm::mat4 LightViewProjection{1.0f};
 		glm::vec4 Eye{};
 		glm::vec4 CameraDepth{};

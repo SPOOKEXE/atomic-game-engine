@@ -130,7 +130,7 @@ namespace engine::render {
 			State->BindInstanceBuffers(pass);
 			const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
 			SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-			const ShadowCasterUniforms uniforms{viewProjection, housing};
+			const ShadowCasterUniforms uniforms{PassClip::OfOwnDepth(viewProjection), housing};
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 		}
 		uint64_t triangles = 0;
@@ -237,7 +237,7 @@ namespace engine::render {
 					State->BindInstanceBuffers(pass);
 					const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
 					SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-					const ShadowCasterUniforms uniforms{Prepared.LightViewProjection};
+					const ShadowCasterUniforms uniforms{PassClip::OfOwnDepth(Prepared.LightViewProjection)};
 					SDL_PushGPUVertexUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 				}
 			}

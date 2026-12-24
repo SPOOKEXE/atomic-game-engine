@@ -152,7 +152,9 @@ namespace engine::render {
 				};
 				SDL_SetGPUViewport(pass, &viewport);
 				SDL_SetGPUScissor(pass, &scissor);
-				const FrameUniforms frame{ImpostorClip(box, axes), glm::mat4(1.0f), glm::mat4(1.0f)};
+				const FrameUniforms frame{
+					PassClip::OfScene(ImpostorClip(box, axes)), glm::mat4(1.0f), glm::mat4(1.0f)
+				};
 				SDL_PushGPUVertexUniformData(command, 0, &frame, sizeof(frame));
 				state.DrawSlots(
 					command, pass, slot, 1, &lighting, nullptr, nullptr, nullptr, nullptr, 0, triangles

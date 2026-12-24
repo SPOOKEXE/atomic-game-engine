@@ -12,6 +12,7 @@
 // still obey: the device layout is private and stays private, so nothing here
 // reaches a public header.
 
+#include "SceneDepth.hpp"
 #include "pipeline/RenderNodeExecutor.hpp"
 #include "presentation/InstancePacking.hpp"
 
@@ -39,7 +40,7 @@
 namespace engine::render {
 
 	struct FrameUniforms {
-		glm::mat4 ViewProjection;
+		PassClip ViewProjection;
 
 		// Matches the matrix used by the shadow pass.
 		glm::mat4 LightViewProjection;
@@ -71,7 +72,7 @@ namespace engine::render {
 
 	// The vertex block every caster depth pass pushes; see `shadow-caster.glsl`.
 	struct ShadowCasterUniforms {
-		glm::mat4 ViewProjection{1.0f};
+		PassClip ViewProjection;
 		// The centre of a lamp's own part, left out of the map, and how near an
 		// instance's centre must be to it. Zero reach leaves nothing out.
 		glm::vec4 Housing{};
@@ -231,8 +232,8 @@ namespace engine::render {
 	// against - widening that to carry a grid colour would put a studio
 	// preference in a file a game ships.
 	struct GridUniforms {
-		glm::mat4 ViewProjection{1.0f};
-		glm::mat4 InverseViewProjection{1.0f};
+		PassClip ViewProjection;
+		PassUnclip InverseViewProjection;
 		glm::vec4 Eye{};
 
 		// x: studs between thin lines. y: cells to a heavy one. z: the
@@ -246,7 +247,7 @@ namespace engine::render {
 	};
 
 	struct PbrUniforms {
-		glm::mat4 InverseViewProjection{1.0f};
+		PassUnclip InverseViewProjection;
 		glm::mat4 LightViewProjection{1.0f};
 		glm::vec4 Planes{};
 		glm::vec4 Target{};
@@ -283,15 +284,6 @@ namespace engine::render {
 		glm::vec4 CloudCentreEnabled{};
 	};
 
-	// Clip space to world space measured from `eye`. Sky and cloud rays use it:
-	// a world point minus the eye loses a ray's direction to rounding, more so
-	// the farther the eye is from the origin, and the sky shakes as it moves.
-	glm::mat4 ClipToEye(const glm::mat4 &viewProjection, const glm::vec3 &eye);
-
-	// The inverse of a view's matrix as shaders get it, worked out in doubles. An eye a kilometre
-	// from the origin leaves a float inverse a few digits of the ray.
-	glm::mat4 ClipToWorld(const glm::mat4 &viewProjection);
-
 	// `LensMiddle` of `projection.glsl`: where in clip coordinates straight ahead is seen. The
 	// matrix holds it exactly, while the inverse loses it beside the eye's place.
 	glm::vec2 LensMiddle(const glm::mat4 &viewProjection);
@@ -306,8 +298,8 @@ namespace engine::render {
 	// The two matrices differ only for a view with parallel rays. Its scene has no
 	// vanishing point, and its sky is seen through the camera's field of view.
 	struct SkyUniforms {
-		glm::mat4 ClipToEye{1.0f};
-		glm::mat4 ClipToScene{1.0f};
+		PassUnclip ClipToEye;
+		PassUnclip ClipToScene;
 		glm::vec4 Planes{};
 		glm::vec4 Target{};
 		glm::vec4 Direction{};
@@ -335,7 +327,7 @@ namespace engine::render {
 	// `stars` the star field. A disabled field leaves StarMotion.w at zero, and
 	// the shader then skips the star loop entirely.
 	SkyUniforms SkyUniformsOf(
-		const PbrUniforms &pass, const glm::mat4 &clipToEye, const scene::StarsEffect &stars, double seconds
+		const PbrUniforms &pass, const PassUnclip &clipToEye, const scene::StarsEffect &stars, double seconds
 	);
 
 	// The built-in bloom and tone-map passes share these controls. This stays
@@ -363,7 +355,7 @@ namespace engine::render {
 	// Object transforms are deliberately absent: this pass reports camera motion
 	// over the current visible opaque or masked depth only.
 	struct CameraMotionUniforms {
-		glm::mat4 InverseViewProjection{1.0f};
+		PassUnclip InverseViewProjection;
 		glm::mat4 PreviousViewProjection{1.0f};
 		glm::vec4 Target{};
 	};
@@ -372,8 +364,8 @@ namespace engine::render {
 	// Scene colour and linear depth are always the first two sampler slots; a
 	// lens program gets no route to any other resource or render target.
 	struct LensPassUniforms {
-		glm::mat4 ViewProjection{1.0f};
-		glm::mat4 InverseViewProjection{1.0f};
+		PassClip ViewProjection;
+		PassUnclip InverseViewProjection;
 		glm::vec4 Target{};
 		glm::vec4 Eye{};
 		// x: seconds, y: lens count.

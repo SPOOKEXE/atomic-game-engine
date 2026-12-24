@@ -769,9 +769,10 @@ namespace engine::render {
 		// parallel rays has no near and far on the ground, so the grid fades from the
 		// middle of the picture and reaches past its corners.
 		std::pair<core::Vector3, float>
-		GridFade(const glm::mat4 &viewProjection, const glm::mat4 &inverse, const core::CFrame &camera) {
+		GridFade(const glm::mat4 &viewProjection, const core::CFrame &camera) {
 			if (viewProjection[0][3] != 0.0f || viewProjection[1][3] != 0.0f || viewProjection[2][3] != 0.0f)
 				return {camera.Position, 0.0f};
+			const glm::mat4 inverse = glm::inverse(viewProjection);
 			const auto ground = [&](float x, float y) {
 				const glm::vec4 from = inverse * glm::vec4(x, y, 0.0f, 1.0f);
 				const glm::vec4 along = inverse[2];
@@ -801,11 +802,9 @@ namespace engine::render {
 		const auto &grid = Input.Source->Grid;
 		if (!grid.Enabled || grid.Strength == 0.0f) return false;
 		GridUniforms uniforms;
-		uniforms.ViewProjection = Prepared.Matrices.ViewProjection;
-		uniforms.InverseViewProjection = glm::inverse(Prepared.Matrices.ViewProjection);
-		const auto [centre, reach] = GridFade(
-			Prepared.Matrices.ViewProjection, uniforms.InverseViewProjection, Input.VisibilityCameraFrame
-		);
+		uniforms.ViewProjection = PassClip::OfScene(Prepared.Matrices.ViewProjection);
+		uniforms.InverseViewProjection = PassUnclip::OfScene(Prepared.Matrices.ViewProjection);
+		const auto [centre, reach] = GridFade(Prepared.Matrices.ViewProjection, Input.VisibilityCameraFrame);
 		uniforms.Eye = {centre.X, centre.Y, centre.Z, 0};
 		uniforms.Params = {grid.Step, grid.Major, std::max(grid.Reach, reach), grid.Strength};
 		uniforms.Offset = {grid.Offset.X, grid.Offset.Z, 0, 0};
@@ -861,9 +860,9 @@ namespace engine::render {
 		if (pipeline == nullptr) return;
 		ENGINE_PROFILE_CAT("ground grid", core::ProfileCategory::Render);
 		GridUniforms uniforms;
-		uniforms.ViewProjection = viewProjection;
-		uniforms.InverseViewProjection = glm::inverse(viewProjection);
-		const auto [centre, reach] = GridFade(viewProjection, uniforms.InverseViewProjection, cameraFrame);
+		uniforms.ViewProjection = PassClip::OfScene(viewProjection);
+		uniforms.InverseViewProjection = PassUnclip::OfScene(viewProjection);
+		const auto [centre, reach] = GridFade(viewProjection, cameraFrame);
 		uniforms.Eye = {centre.X, centre.Y, centre.Z, 0};
 		uniforms.Params = {grid.Step, grid.Major, std::max(grid.Reach, reach), grid.Strength};
 		uniforms.Offset = {grid.Offset.X, grid.Offset.Z, 0, 0};

@@ -858,7 +858,7 @@ namespace engine::render {
 		// The pyramid over what the occluders wrote, then the cull that
 		// compacts the survivors and fills the late arguments.
 		State->BuildPyramid(Live.Command, Live.DepthTarget.texture);
-		State->DispatchOcclusionCull(Live.Command, Prepared.Frame.ViewProjection);
+		State->DispatchOcclusionCull(Live.Command, Prepared.Matrices.ViewProjection);
 
 		// Late phase: the survivors, loading everything the early phase
 		// stored.
@@ -1127,7 +1127,9 @@ namespace engine::render {
 				const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
 				SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 				const FrameUniforms frame{
-					Prepared.Matrices.ViewProjection, Prepared.LightViewProjection, glm::mat4{1}
+					PassClip::OfScene(Prepared.Matrices.ViewProjection),
+					Prepared.LightViewProjection,
+					glm::mat4{1}
 				};
 				SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
 				SDL_PushGPUFragmentUniformData(
@@ -1261,7 +1263,7 @@ namespace engine::render {
 				const auto eye = Input.VisibilityCameraFrame.Position;
 				const auto forward = Input.VisibilityCameraFrame.LookVector();
 				struct MergeUniforms {
-					glm::mat4 Inverse;
+					PassUnclip Inverse;
 					glm::vec4 CameraDepth, Flags;
 				} uniforms{
 					Prepared.Uniforms.InverseViewProjection,
@@ -1390,7 +1392,9 @@ namespace engine::render {
 					guardProjection[column][1] *= static_cast<float>(Prepared.SceneHeight) / guardHeight;
 				}
 				const FrameUniforms guardFrame{
-					guardProjection * Prepared.Matrices.View, Prepared.LightViewProjection, glm::mat4{1.0f}
+					PassClip::OfScene(guardProjection * Prepared.Matrices.View),
+					Prepared.LightViewProjection,
+					glm::mat4{1.0f}
 				};
 				SDL_PushGPUVertexUniformData(Live.Command, 0, &guardFrame, sizeof(guardFrame));
 				const LightingUniforms guardLighting = LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);
@@ -1504,7 +1508,7 @@ namespace engine::render {
 			const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
 
 			const FrameUniforms frameUniforms{
-				viewProjection,
+				PassClip::OfScene(viewProjection),
 				Prepared.LightViewProjection,
 				glm::mat4{1.0f},
 			};
@@ -1632,7 +1636,7 @@ namespace engine::render {
 				Result.DrawCalls += State->DrawParticles(
 					Live.Command,
 					pass,
-					frameUniforms.ViewProjection,
+					viewProjection,
 					Input.VisibilityCameraFrame,
 					Input.VisibilityViewer,
 					Result.Triangles,
@@ -1649,7 +1653,7 @@ namespace engine::render {
 				Result.DrawCalls += State->DrawRibbons(
 					Live.Command,
 					pass,
-					frameUniforms.ViewProjection,
+					viewProjection,
 					Input.VisibilityCameraFrame,
 					Input.VisibilityViewer,
 					Input.RibbonRuns,
@@ -1713,7 +1717,9 @@ namespace engine::render {
 					const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
 					SDL_BindGPUIndexBuffer(metadataPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 					const FrameUniforms frame{
-						Prepared.Matrices.ViewProjection, Prepared.LightViewProjection, glm::mat4{1.0f}
+						PassClip::OfScene(Prepared.Matrices.ViewProjection),
+						Prepared.LightViewProjection,
+						glm::mat4{1.0f}
 					};
 					SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
 					const auto metadataLighting = LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);

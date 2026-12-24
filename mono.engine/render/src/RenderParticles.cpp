@@ -1211,7 +1211,7 @@ namespace engine::render {
 	// layout in this file.
 	namespace {
 		struct ParticleUniforms {
-			glm::mat4 ViewProjection;
+			PassClip ViewProjection;
 			glm::vec4 CameraRight;
 			glm::vec4 CameraUp;
 			glm::vec4 CameraForward;
@@ -1853,7 +1853,7 @@ namespace engine::render {
 		};
 
 		ParticleUniforms uniforms{};
-		uniforms.ViewProjection = viewProjection;
+		uniforms.ViewProjection = PassClip::OfScene(viewProjection);
 		uniforms.CameraRight = axis(1.0f, 0.0f, 0.0f);
 		uniforms.CameraUp = axis(0.0f, 1.0f, 0.0f);
 
@@ -2552,7 +2552,7 @@ namespace engine::render {
 		const auto right = eye.VectorToWorldSpace({1, 0, 0}), up = eye.VectorToWorldSpace({0, 1, 0}),
 				   forward = eye.VectorToWorldSpace({0, 0, -1});
 		struct FieldVertexUniforms {
-			glm::mat4 ViewProjection;
+			PassClip ViewProjection;
 			glm::vec4 CameraRight, CameraUp, CameraForward, Centre, Options;
 			std::array<glm::vec4, 3> Colours;
 			glm::vec4 Sizes;
@@ -2564,7 +2564,7 @@ namespace engine::render {
 			return glm::vec4{style.Colour.R, style.Colour.G, style.Colour.B, style.Alpha};
 		};
 		FieldVertexUniforms uniforms{
-			viewProjection,
+			PassClip::OfScene(viewProjection),
 			vector(right, 0),
 			vector(up, 0),
 			vector(forward, 0),
@@ -2704,7 +2704,7 @@ namespace engine::render {
 
 	namespace {
 		struct RibbonUniforms {
-			glm::mat4 ViewProjection;
+			PassClip ViewProjection;
 			glm::vec4 CameraForward;
 
 			// x: Z offset. yzw: the eye `CameraForward.w` pulls towards.
@@ -2742,7 +2742,7 @@ namespace engine::render {
 		const core::Vector3 forward = eye.VectorToWorldSpace(core::Vector3{0.0f, 0.0f, -1.0f});
 
 		RibbonUniforms uniforms{};
-		uniforms.ViewProjection = viewProjection;
+		uniforms.ViewProjection = PassClip::OfScene(viewProjection);
 		uniforms.CameraForward = glm::vec4{forward.X, forward.Y, forward.Z, 0.0f};
 
 		SDL_GPUBufferBinding vertexBinding{};
@@ -2844,10 +2844,10 @@ namespace engine::render {
 		SDL_BindGPUVertexStorageBuffers(pass, 0, &rain.Splashes, 1);
 		const auto right = eye.VectorToWorldSpace({1, 0, 0}), up = eye.VectorToWorldSpace({0, 1, 0});
 		struct SplashFrame {
-			glm::mat4 ViewProjection;
+			PassClip ViewProjection;
 			glm::vec4 CameraRight, CameraUp, Clock;
 		} frame{
-			viewProjection,
+			PassClip::OfScene(viewProjection),
 			{right.X, right.Y, right.Z, 0.0f},
 			{up.X, up.Y, up.Z, 0.0f},
 			{float(std::fmod(AnimationSeconds, 1000.0)), float(RAIN_SPLASH_CAPACITY), 0.25f, 0.7f},

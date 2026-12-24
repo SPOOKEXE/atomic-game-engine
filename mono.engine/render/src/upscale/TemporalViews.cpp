@@ -153,7 +153,7 @@ namespace engine::render {
 	glm::mat4 TemporalView::Reprojection() const {
 		// In doubles: a world kilometres across loses the small motion between two
 		// frames when a float inverse is multiplied back.
-		return glm::mat4(glm::dmat4(PreviousViewProjection) * glm::inverse(glm::dmat4(ViewProjection)));
+		return glm::mat4(glm::dmat4(PreviousViewProjection) * PassUnclip::InDoubles(ViewProjection));
 	}
 
 	namespace {

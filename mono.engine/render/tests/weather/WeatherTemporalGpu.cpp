@@ -291,7 +291,7 @@ static void CheckKeepsOpacityRejectsDepth(test::FixtureDevice &fixture) {
 			CHECK(pixel[channel] == Catch::Approx(expected[channel]).margin(.001));
 	}
 	uniforms.PreviousViewProjection = glm::perspectiveLH_ZO(1.0f, 1.0f, 1.0f, 5000.0f);
-	uniforms.ClipToEye = glm::inverse(uniforms.PreviousViewProjection);
+	uniforms.ClipToEye = PassUnclip::OfScene(uniforms.PreviousViewProjection);
 	uniforms.Limits.x = .85f;
 	for (const bool disoccluded : {false, true}) {
 		auto *command = SDL_AcquireGPUCommandBuffer(device);
@@ -450,7 +450,7 @@ static void CheckAccumulatesJitter(test::FixtureDevice &fixture) {
 	REQUIRE(EnsureWeatherTemporalHistory(gpu.Device, gpu.History, 4, 4));
 	WeatherReconstructionUniforms uniforms;
 	uniforms.PreviousViewProjection = glm::perspectiveLH_ZO(1.0f, 1.0f, 1.0f, 5000.0f);
-	uniforms.ClipToEye = glm::inverse(uniforms.PreviousViewProjection);
+	uniforms.ClipToEye = PassUnclip::OfScene(uniforms.PreviousViewProjection);
 	uniforms.Extents = {4, 4, 4, 4};
 	// The left two columns met a cloud this frame, the right two met none.
 	const glm::vec4 cloud{.5f, .5f, .5f, .5f}, clear{0, 0, 0, 1};

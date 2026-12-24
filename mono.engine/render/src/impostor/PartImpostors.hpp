@@ -11,6 +11,7 @@
 // @tier L12 · client
 
 #include "RendererAccess.hpp"
+#include "SceneDepth.hpp"
 #include "impostor/ImpostorLibrary.hpp"
 #include "pipeline/TargetPipelines.hpp"
 
@@ -51,7 +52,8 @@ namespace engine::render {
 
 	// The matrices of `impostor-velocity.frag`.
 	struct ImpostorMotionViews {
-		glm::mat4 Drawn{1.0f}, Current{1.0f}, Previous{1.0f};
+		PassClip Drawn;
+		glm::mat4 Current{1.0f}, Previous{1.0f};
 	};
 
 	class PartImpostors {
@@ -99,11 +101,13 @@ namespace engine::render {
 
 		// Draws how far they moved since the last frame, over their own depth.
 		//
+		// @param viewProjection What they were drawn with, which `views.Drawn` was made of.
 		// @param before The motion rows and last frame's deformed vertices.
 		uint32_t DrawMotion(
 			RendererAccess::Impl &state,
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
+			const glm::mat4 &viewProjection,
 			const ImpostorMotionViews &views,
 			std::span<SDL_GPUBuffer *const, 2> before,
 			TargetFormats formats

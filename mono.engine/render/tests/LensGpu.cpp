@@ -241,7 +241,7 @@ TEST_CASE("a pixel's surface is where it was drawn, through every lens", "[rende
 			const glm::dmat4 exact = glm::inverse(glm::dmat4(viewProjection));
 			LensUniforms uniforms{
 				.ViewProjection = viewProjection,
-				.Inverse = ClipToWorld(viewProjection),
+				.Inverse = PassUnclip::OfScene(viewProjection).Matrix(),
 				.FloatInverse = glm::inverse(viewProjection),
 				.CameraDepth = {glm::vec3(look), -eye.LookVector().Dot(eye.Position)},
 				.Lens = {LensMiddle(viewProjection), FarthestDepth(viewProjection), 0.0f},
@@ -332,7 +332,7 @@ TEST_CASE("a pixel's surface is where it was drawn, through every lens", "[rende
 	const glm::mat4 reversed = turnedRound * scene::ResolveCamera(eye, camera, 16.0f / 9.0f).ViewProjection;
 	LensUniforms uniforms{
 		.ViewProjection = reversed,
-		.Inverse = ClipToWorld(reversed),
+		.Inverse = glm::mat4(glm::inverse(glm::dmat4(reversed))),
 		.FloatInverse = glm::inverse(reversed),
 		.CameraDepth = {glm::vec3(look), -eye.LookVector().Dot(eye.Position)},
 		.Lens = {LensMiddle(reversed), FarthestDepth(reversed), 0.0f},

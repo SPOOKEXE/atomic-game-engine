@@ -18,6 +18,7 @@
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "SceneDepth.hpp"
 #include "impostor/ImpostorLibrary.hpp"
 
 #include <engine/render/foliage/FoliageView.hpp>
@@ -492,12 +493,15 @@ namespace engine::render {
 		// Draws the calls `counts` picks of an eye. Meshes and impostors take turns,
 		// and `turn` binds a pipeline and its buffers at each, told whether
 		// impostors are next.
+		//
+		// @param viewProjection The matrix `clip` was made of.
 		uint32_t DrawCalls(
 			RendererAccess::Impl &state,
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
 			const Eye &eye,
 			const glm::mat4 &viewProjection,
+			const PassClip &clip,
 			const std::function<void(bool)> &turn,
 			const std::function<bool(const DrawCall &)> &counts
 		);
@@ -518,7 +522,7 @@ namespace engine::render {
 			SDL_GPURenderPass *pass,
 			const Tables &tables,
 			const Eye &eye,
-			const glm::mat4 &viewProjection,
+			const PassClip &clip,
 			bool impostors
 		);
 		// Builds the impostors' pipelines from the meshes', or leaves them null.
