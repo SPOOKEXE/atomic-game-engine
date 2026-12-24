@@ -26,11 +26,15 @@ Suit.Surfaces = {
 	Copper = 12,
 }
 
+-- Added to the surface number of whatever belongs to an arm, from the shoulder to the glove.
+Suit.ARM = 32
+
 local SOURCE = [[
 #include "engine/look"
 #pragma parameter float torch = 0
 #pragma parameter float page = 0
 #pragma parameter float painted = 1
+#pragma parameter float arms = 0
 #pragma texture screen
 
 const int CLOTH = 0, ORANGE = 1, GLOVE = 2, RUBBER = 3, BLUE = 4, STEEL = 5, SHELL = 6, VISOR = 7;
@@ -95,7 +99,10 @@ float PaintedRoom(vec3 way) {
 }
 
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
-	int kind = int(i.Attributes[0].x + 0.5);
+	int told = int(i.Attributes[0].x + 0.5);
+	int kind = told & 31;
+	// For a lens in the helmet's place. Shadows and rays do not come here and keep the whole body.
+	if (arms > 0.5 && told < 32) discard;
 	float fold = i.Attributes[0].y, shade = i.Attributes[0].z, dirt = i.Attributes[0].w;
 	vec3 p = i.Attributes[1].xyz;
 	float seam = i.Attributes[1].w;
