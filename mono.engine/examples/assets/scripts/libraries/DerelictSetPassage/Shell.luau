@@ -130,9 +130,10 @@ local function ceiling(batch: Batch, bay: number)
 	end
 end
 
--- The bulkhead of doorway `door`, seen from the camera's side, and the lamp over it.
-function Shell.Door(batch: Batch, door: number)
-	local z = -Plan.Bay * door
+-- The bulkhead of a doorway at z = 0, seen from the camera's side, and the lamp over it. All
+-- doorways are this one, so what tells them apart is in `Numbers`.
+function Shell.Door(batch: Batch)
+	local z = 0
 	local middle = v(0, Plan.DoorLow + Plan.DoorHigh / 2, z)
 	local wide, tall = Plan.DoorWide / 2, Plan.DoorHigh / 2
 	Forms.Bulkhead(batch, "White", CFrame.new(middle), wide * 2 + 0.2, tall * 2 + 0.2, Plan.DoorCorner + 0.1, Vector2.new(-HALF - 0.05, -middle.Y - 0.03), Vector2.new(HALF + 0.05, HIGH + 0.3 - middle.Y), Plan.DoorDeep)
@@ -171,21 +172,43 @@ function Shell.Door(batch: Batch, door: number)
 	Kit.Piece(batch)
 	Shape.Plate(batch, "Sage", right, wideRight - 0.3, 0.42, wideRight - 0.02, 1.78, 0.012, 0.006)
 	if batch.Detail >= 0.5 then
-		Mark.Text(batch, right, wideRight - 0.17, 2.06, "209", { Height = 0.1, Ink = "InkBlack" })
-		Mark.Arrow(batch, "InkBlack", right, wideRight - 0.17, 1.91, 0.13, 90)
 		local plate = Greeble.Part(right, wideRight - 0.3, 0.42, wideRight - 0.02, 1.78, 0.012)
-		Mark.Label(batch, plate, 0.14, 1.24, string.format("LOCK %02d", door + 2), { Height = 0.032, Plate = "Black" })
 		Greeble.Vent(batch, "White", Greeble.Part(plate, 0.06, 1.02, 0.22, 1.12), 0.012)
 		Greeble.Vent(batch, "Metal", Greeble.Part(plate, 0.04, 0.04, 0.24, 0.2), 0.012)
 	end
 	Shell.Handle(batch, right.At(wideRight - 0.16, 1.36, 0.012), right.At(wideRight - 0.16, 0.68, 0.012), 0.085)
-	-- Left of it: a rail nearer the opening.
-	local left = Forms.Facing(-HALF, -wide - 0.17, 0, HIGH, z + DOOR)
+end
+
+-- The lettering of doorway `door`, and left of all but the first a rail near the opening.
+function Shell.Numbers(batch: Batch, door: number)
+	local z = -Plan.Bay * door + DOOR
+	local wide = Plan.DoorWide / 2 + 0.17
+	local right, left = Forms.Facing(wide, HALF, 0, HIGH, z), Forms.Facing(-HALF, -wide, 0, HIGH, z)
+	local along = right.Width
+	Mark.Text(batch, right, along - 0.17, 2.06, "209", { Height = 0.1, Ink = "InkBlack" })
+	Mark.Arrow(batch, "InkBlack", right, along - 0.17, 1.91, 0.13, 90)
+	local plate = Greeble.Part(right, along - 0.3, 0.42, along - 0.02, 1.78, 0.012)
+	Mark.Label(batch, plate, 0.14, 1.24, string.format("LOCK %02d", door + 2), { Height = 0.032, Plate = "Black" })
+	Mark.Text(batch, left, left.Width - 0.16, 2.2, string.format("C%02d", door + 3), { Height = 0.07, Ink = "InkBlack" })
 	if door > 0 then
 		Shell.Handle(batch, left.At(left.Width - 0.07, 1.5, 0), left.At(left.Width - 0.07, 0.72, 0), 0.08)
 	end
-	if batch.Detail >= 0.5 then
-		Mark.Text(batch, left, left.Width - 0.16, 2.2, string.format("C%02d", door + 3), { Height = 0.07, Ink = "InkBlack" })
+end
+
+-- Stands placed parts up once more, `shift` from where they are. The copies share the
+-- geometry, which is what costs time to make.
+function Shell.Again(parts: { [string]: MeshPart }, parent: Instance, shift: Vector3)
+	for _, part in parts do
+		local mesh = part:FindFirstChildOfClass("EditableMesh")
+		if mesh ~= nil then
+			(mesh :: any).Parent = nil
+		end
+		local copy = part:Clone() :: MeshPart
+		if mesh ~= nil then
+			mesh.Parent = part
+		end
+		copy.CFrame = part.CFrame + shift
+		copy.Parent = parent
 	end
 end
 
@@ -299,7 +322,7 @@ function Shell.Room(batch: Batch)
 	local wide, tall = 1.9, 2.75
 	Shape.Ground(batch, "Metal", Forms.Floor(-wide, wide, near, far, 0), 0.3)
 	Shape.Ground(batch, "Metal", Forms.Ceiling(-wide, wide, near, far, tall), 0.3)
-	local options = { Scale = 0.55, Density = 0.62, Height = 0.2, Panels = { "White", "White", "White", "Aluminium" }, Blocks = { "Black", "White", "Metal", "Yellow" }, Lamps = { "LampAmber", "LampCold" }, LampChance = 0.5 }
+	local options = { Scale = 0.8, Density = 0.5, Height = 0.2, Panels = { "White", "White", "White", "Aluminium" }, Blocks = { "Black", "White", "Metal", "Yellow" }, Lamps = { "LampAmber", "LampCold" }, LampChance = 0.5 }
 	Greeble.Cover(batch, Forms.Facing(-wide, wide, 0, tall, far), options)
 	-- The sides are seen almost edge on.
 	options.Scale, options.Density = 1.4, 0.4

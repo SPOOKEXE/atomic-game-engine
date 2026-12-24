@@ -187,7 +187,9 @@ local function motes(parent: Instance, origin: CFrame)
 	end
 	local mesh = Instance.new("EditableMesh")
 	mesh.Name = "Dust"
-	assert(mesh:SetGeometryFromBuffer({ VertexCount = count * 4, IndexFormat = "u32", Stride = stride, Position = 0, Normal = 12, Attribute0 = 24 }, vertices, indices), "the dust was refused")
+	Forms.Start("Dust", function()
+		return mesh:SetGeometryFromBuffer({ VertexCount = count * 4, IndexFormat = "u32", Stride = stride, Position = 0, Normal = 12, Attribute0 = 24 }, vertices, indices)
+	end)
 	local shader = Instance.new("ShaderScript")
 	shader.Name = "DerelictMotes"
 	local sun = Plan.Sun

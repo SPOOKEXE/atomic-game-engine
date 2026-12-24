@@ -12,14 +12,14 @@ local Types = require(script.Parent.DerelictShow.Types)
 local Adrift = require(script.Adrift)
 local Beams = require(script.Beams)
 local Fittings = require(script.Fittings)
+local Forms = require(script.Forms)
 local Plan = require(script.Plan)
 local Shell = require(script.Shell)
 
 local v = Vector3.new
 
--- Stretches of the corridor by how near the camera comes: bays and doorways from one number
--- to another, and how fine they are made.
-local STRETCHES = { { 0, 2, 1 }, { 3, 4, 0.5 }, { 5, Plan.Doors - 1, 0.25 } }
+-- The bays the camera passes are made one by one. Further on three of them stand twice.
+local NEAR, REPEAT = 2, 3
 -- Where the left hand pushes off, and the hips above it.
 local PUSH = CFrame.new(-0.76, 1.08, -1.85)
 
@@ -70,30 +70,49 @@ end
 
 local function build(parent: Instance, origin: CFrame)
 	home = origin
-	for index, stretch in STRETCHES do
-		local batch, straps = Kit.Batch(stretch[3], 60 + index), Kit.Batch(stretch[3], 70 + index)
-		for bay = stretch[1], stretch[2] do
+	local function put(batch: any, name: string, shift: Vector3?): { [string]: MeshPart }
+		return Kit.Place(batch, parent, origin * CFrame.new(shift or Vector3.zero), { Name = name })
+	end
+	local function bays(first: number, last: number, detail: number, name: string): { { [string]: MeshPart } }
+		local batch, straps = Kit.Batch(detail, 60 + first), Kit.Batch(detail, 70 + first)
+		for bay = first, last do
 			Shell.Bay(batch, straps, bay)
-			Shell.Door(batch, bay)
 			Fittings.Bay(batch, parent, origin, bay)
-			task.wait()
+			if bay <= NEAR + 2 then
+				Shell.Numbers(batch, bay)
+			end
 		end
-		if index == 1 then
+		if first == 0 then
 			Shell.Back(batch)
-			local places = Fittings.RedLamps(batch, { 1, 2 })
-			for _, at in places do
+			for _, at in Fittings.RedLamps(batch, { 1, 2 }) do
 				lamp(parent, "RedLamp", at, Color3.fromRGB(255, 34, 20), 0.55, 1.5)
 			end
-		elseif index == 3 then
-			Shell.Room(batch)
 		end
-		Kit.Place(batch, parent, origin, { Name = "Passage" .. index })
-		local parts = Kit.Place(straps, parent, origin, { Name = "Straps" .. index })
-		if parts.Cloth ~= nil then
-			Kit.Apply(parts.Cloth, "Cloth", { Tint = Color3.fromRGB(190, 58, 26) })
-		end
+		local belts = put(straps, name .. "Straps")
+		Kit.Apply(belts.Cloth, "Cloth", { Tint = Color3.fromRGB(190, 58, 26) })
+		local made = { put(batch, name), belts }
 		task.wait()
+		return made
 	end
+	-- Doorways from `first` to `last`, one made and the rest copied.
+	local function doors(first: number, last: number, detail: number, name: string)
+		local batch = Kit.Batch(detail, 80 + first)
+		Shell.Door(batch)
+		local made = put(batch, name, v(0, 0, -Plan.Bay * first))
+		for door = first + 1, last do
+			Shell.Again(made, parent, v(0, 0, -Plan.Bay * (door - first)))
+		end
+	end
+
+	bays(0, NEAR, 1, "Near")
+	for _, made in bays(NEAR + 1, NEAR + REPEAT, 0.5, "Far") do
+		Shell.Again(made, parent, v(0, 0, -Plan.Bay * REPEAT))
+	end
+	doors(0, NEAR, 1, "Door")
+	doors(NEAR + 1, Plan.Doors - 1, 0.5, "FarDoor")
+	local room = Kit.Batch(0.25, 90)
+	Shell.Room(room)
+	put(room, "Room")
 
 	-- The strip lamps are tired: a pool of warm light under each doorway and no more.
 	for door = 0, Plan.Doors - 2 do
@@ -121,6 +140,7 @@ local function build(parent: Instance, origin: CFrame)
 
 	Adrift.Build(parent, origin)
 	Beams.Build(parent, origin)
+	Forms.Ready()
 
 	local astronaut = script.Parent:FindFirstChild("DerelictAstronaut")
 	if astronaut ~= nil then

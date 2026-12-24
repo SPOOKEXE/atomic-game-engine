@@ -195,6 +195,25 @@ end
 
 export type Cut = { X: number, Y: number, W: number, H: number }
 
+-- Every mesh waits a tick or two for the engine to take its geometry, so they are started
+-- together and waited for once, with `Ready`.
+local waiting = 0
+
+function Forms.Start(name: string, give: () -> boolean)
+	waiting += 1
+	task.spawn(function()
+		local taken = give()
+		waiting -= 1
+		assert(taken, `{name}: the geometry was refused`)
+	end)
+end
+
+function Forms.Ready()
+	while waiting > 0 do
+		task.wait()
+	end
+end
+
 -- One sheet of paper as a part of its own, a hand's breadth curled. `front` and `back` are
 -- pieces of the papers' picture, from 0 to 1. The picture side is +Z.
 function Forms.Sheet(name: string, wide: number, tall: number, curl: number, front: Cut, back: Cut?): MeshPart
@@ -234,7 +253,9 @@ function Forms.Sheet(name: string, wide: number, tall: number, curl: number, fro
 			end
 		end
 	end
-	assert(mesh:SetGeometry(vertices, indices), `{name}: the sheet was refused`)
+	Forms.Start(name, function()
+		return mesh:SetGeometry(vertices, indices)
+	end)
 	local part = Instance.new("MeshPart")
 	part.Name = name
 	part.Anchored = true
