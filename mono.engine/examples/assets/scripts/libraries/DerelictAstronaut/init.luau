@@ -63,9 +63,10 @@
 --                     from there. Give the place as a function if yours goes another way.
 -- SteadyCrate   5 s   feet down, at the end of a hanging crate 1.2 long and 0.84 wide. Crate
 --                     (0, 0.43, -1.12) is its middle with that end on +Z, given as a function if it
---                     drifts. The left hand is on its left side by the corner from the start, the right
---                     palm on the end from 0.9 s. It goes along with the end in sidesteps, so it may
---                     drift up to 0.4 to either side and must stay as far ahead.
+--                     drifts. Leans on that end with both palms, the left from the start and the
+--                     right from 0.9 s, and the left foot 0.42 behind the hips. It goes along with the
+--                     end in sidesteps, so it may drift up to 0.4 to either side and must stay as far
+--                     ahead.
 -- RailWalk      5 s   walks in magnet boots at 0.72 m/s, turned to what lies on the right; the right
 --                     hand runs along Rail (0.37, 0.06), a bar along the way at any point of it.
 -- FitChip      6.6 s  stands at a bench; Slot (0.03, 0.17, -0.47) is where the chip ends, in the head

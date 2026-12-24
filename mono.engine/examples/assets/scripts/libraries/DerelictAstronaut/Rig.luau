@@ -511,15 +511,16 @@ Rig.SHEET = CFrame.fromMatrix(
 	Vector3.new(0, -math.sin(LEAN), -math.cos(LEAN)),
 	Vector3.new(0, -math.cos(LEAN), math.sin(LEAN))
 )
--- The bends that press the thumb on the face of the sheet and three hooked fingers on its back. The
--- little finger is past the sheet's edge and folds into the palm.
+-- The bends that press the thumb on the face of the sheet, near its side edge, and the index and middle
+-- finger on its back. The other two reach past that edge and hook round it, so that a lens before the
+-- sheet sees them.
 function Rig.Sheet(): Fingers
 	local bends: Fingers = {}
-	for number = 1, 4 do
+	for number = 1, 5 do
 		local pad = Rig.FINGERS[number].Radii[4] * 0.96
-		local thumb = number == 1
+		local thumb, past = number == 1, number > 3
 		bends[number] = Settle(
-			if thumb then { 0.3, 0.3, 0.3, 0 } else { 0.25, 0.9, 0.5 },
+			if thumb then { 0.3, 0.3, 0.3, 0 } elseif past then { 0.1, 0.6, 0.4 } else { 0.1, 0.5, 0.3 },
 			{ -0.5, 0, 0, -1.1 },
 			{ 1.4, 1.5, 1.1, 1.1 },
 			function(try)
@@ -530,12 +531,13 @@ function Rig.Sheet(): Fingers
 					local joint = Rig.SHEET:PointToObjectSpace(Trace(number, try)[6])
 					return (tip - Vector3.new(0, 0, pad)).Magnitude ^ 2 + (joint.Z - Rig.FINGERS[1].Radii[3] - 0.006) ^ 2 + (try[2] - try[3] - 0.15) ^ 2 * 1e-6
 				end
-				-- The knuckle stays nearly straight, so that the bend is in the joints behind the sheet.
-				return (tip.Z + pad) ^ 2 + (try[1] - 0.2) ^ 2 * 2e-6 + (try[3] - try[2] * 0.55) ^ 2 * 2e-6
+				-- Behind the sheet the knuckle stays nearly straight, so that the bend is in the joints there.
+				-- The sheet is bowed, and at the fingers it is 1.6 mm farther back than at the thumb.
+				local deep = tip.Z + (if number == 5 then pad * 0.4 elseif past then -pad * 0.2 else pad + 0.0016)
+				return deep ^ 2 + (try[1] - (if past then 0.12 else 0.2)) ^ 2 * 2e-6 + (try[3] - try[2] * 0.55) ^ 2 * 2e-6
 			end
 		)
 	end
-	bends[5] = { 1.2, 1.2, 0.6 }
 	return bends
 end
 
