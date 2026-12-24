@@ -44,7 +44,7 @@ void main() {
 		float aligned = dot(-direction, normalize(lights.Direction[0].xyz));
 		falloff *= smoothstep(cone, mix(cone, 1.0, 0.1), aligned);
 	}
-	float visibility = DirectionalShadowVisibility(
+	float visibility = LocalShadowMapVisibility(
 		shadowImage, pass.LightViewProjection, pass.Shadow, world, normal, direction
 	);
 	outDelta = vec4(diffuse * lights.Colour[0].rgb * lambert * falloff * (visibility - 1.0), 0.0);

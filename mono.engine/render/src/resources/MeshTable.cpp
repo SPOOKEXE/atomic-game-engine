@@ -755,114 +755,145 @@ namespace engine::render {
 		return Upload(command);
 	}
 
+	namespace {
+		// Puts a larger buffer in the place of `buffer`, with what that one holds. Without
+		// one to copy from, every element there is has to be sent.
+		//
+		// @param dirty What is still to be sent, in elements.
+		// @return `false` with no buffer at all.
+		template <class Span>
+		bool Enlarge(
+			SDL_GPUDevice *device,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPUBuffer *&buffer,
+			size_t held,
+			size_t bytes,
+			SDL_GPUBufferUsageFlags usage,
+			std::vector<Span> &dirty,
+			size_t elements
+		) {
+			SDL_GPUBuffer *const old = buffer;
+			if (old != nullptr && held == bytes) return true;
+			SDL_GPUBufferCreateInfo info{};
+			info.usage = usage;
+			info.size = static_cast<uint32_t>(bytes);
+			buffer = gpu::CreateBuffer(device, &info);
+			SDL_GPUCopyPass *const copy =
+				held > 0 && old != nullptr && buffer != nullptr ? SDL_BeginGPUCopyPass(command) : nullptr;
+			if (copy != nullptr) {
+				const SDL_GPUBufferLocation from{old, 0}, to{buffer, 0};
+				SDL_CopyGPUBufferToBuffer(copy, &from, &to, static_cast<uint32_t>(held), false);
+				SDL_EndGPUCopyPass(copy);
+			} else
+				dirty.assign(1, Span{0, elements});
+			// It stays alive for as long as a frame in flight reads it.
+			if (old != nullptr) gpu::ReleaseBuffer(device, old);
+			return buffer != nullptr;
+		}
+	}
+
 	bool MeshTable::Upload(SDL_GPUCommandBuffer *command) {
 		if (Device == nullptr || command == nullptr || HostVertices.empty() || HostIndices.empty()) {
 			return false;
 		}
 
-		// Grow geometrically to avoid recreating buffers for every arrival.
-		//
-		// **A growth is the one case that re-sends everything.** The new buffers
-		// are empty, so the tail alone would leave the meshes already registered
-		// pointing at nothing.
-		bool recreated = false;
-		bool packedRecreated = false;
-		if (VertexBuffer == nullptr || HostVertices.size() > VertexCapacity ||
-			HostIndices.size() > IndexCapacity) {
-			size_t vertices = VertexCapacity == 0 ? HostVertices.size() : VertexCapacity;
-			while (vertices < HostVertices.size()) {
-				vertices *= 2;
+		// Grow geometrically to avoid recreating buffers for every arrival. What the old
+		// buffers hold is copied on the device, so only the runs `Add` wrote since the last
+		// upload are sent. Sending the whole table again took a frame of 180 ms at 360 MB.
+		bool packedGrew = false;
+		const bool grew = VertexBuffer == nullptr || HostVertices.size() > VertexCapacity ||
+						  HostIndices.size() > IndexCapacity;
+		// The commands may never run after a failure, so nothing is known to be on the device.
+		const auto failed = [&] {
+			if (grew) {
+				DirtyVertices.assign(1, Span{0, HostVertices.size()});
+				DirtyIndices.assign(1, Span{0, HostIndices.size()});
 			}
-			size_t indices = IndexCapacity == 0 ? HostIndices.size() : IndexCapacity;
-			while (indices < HostIndices.size()) {
-				indices *= 2;
-			}
-
-			if (VertexBuffer != nullptr) {
-				gpu::ReleaseBuffer(Device, VertexBuffer);
-			}
-			if (IndexBuffer != nullptr) {
-				gpu::ReleaseBuffer(Device, IndexBuffer);
-			}
-
-			SDL_GPUBufferCreateInfo vertexInfo{};
+			if (packedGrew) DirtyPackedBytes.assign(1, Span{0, HostPackedVertices.size()});
+			return false;
+		};
+		if (grew) {
+			const auto doubled = [](size_t capacity, size_t needed) {
+				if (capacity == 0) return needed;
+				while (capacity < needed)
+					capacity *= 2;
+				return capacity;
+			};
+			const size_t vertices = doubled(VertexCapacity, HostVertices.size());
+			const size_t indices = doubled(IndexCapacity, HostIndices.size());
+			constexpr size_t VERTEX = sizeof(assets::MeshVertex), INDEX = sizeof(uint32_t);
 			// Tessellation reads the canonical resident stream on the device. The
 			// CPU copy remains upload-only and never receives generated geometry.
-			vertexInfo.usage = SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
-			vertexInfo.size = static_cast<uint32_t>(vertices * sizeof(assets::MeshVertex));
-			VertexBuffer = gpu::CreateBuffer(Device, &vertexInfo);
-
-			SDL_GPUBufferCreateInfo indexInfo{};
-			indexInfo.usage = SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
-			indexInfo.size = static_cast<uint32_t>(indices * sizeof(uint32_t));
-			IndexBuffer = gpu::CreateBuffer(Device, &indexInfo);
-
-			if (VertexBuffer == nullptr || IndexBuffer == nullptr) {
+			const bool made = Enlarge(
+								  Device,
+								  command,
+								  VertexBuffer,
+								  VertexCapacity * VERTEX,
+								  vertices * VERTEX,
+								  SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+								  DirtyVertices,
+								  HostVertices.size()
+							  ) &&
+							  Enlarge(
+								  Device,
+								  command,
+								  IndexBuffer,
+								  IndexCapacity * INDEX,
+								  indices * INDEX,
+								  SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+								  DirtyIndices,
+								  HostIndices.size()
+							  );
+			if (!made) {
 				ENGINE_ERROR("mesh table: buffers: {}", SDL_GetError());
 				VertexCapacity = 0;
 				IndexCapacity = 0;
-				return false;
+				return failed();
 			}
-
 			VertexCapacity = vertices;
 			IndexCapacity = indices;
 			core::Metrics::SetGauge(
-				"render.mesh.resident_bytes",
-				static_cast<double>(vertexInfo.size) + static_cast<double>(indexInfo.size)
+				"render.mesh.resident_bytes", static_cast<double>(vertices * VERTEX + indices * INDEX)
 			);
-			recreated = true;
 		}
 		if (!HostPackedVertices.empty() &&
 			(PackedVertexBuffer == nullptr || HostPackedVertices.size() > PackedCapacity)) {
 			size_t bytes = PackedCapacity == 0 ? HostPackedVertices.size() : PackedCapacity;
 			while (bytes < HostPackedVertices.size())
 				bytes *= 2;
-			if (PackedVertexBuffer != nullptr) gpu::ReleaseBuffer(Device, PackedVertexBuffer);
-			SDL_GPUBufferCreateInfo packedInfo{};
-			packedInfo.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
-			packedInfo.size = static_cast<uint32_t>(bytes);
-			PackedVertexBuffer = gpu::CreateBuffer(Device, &packedInfo);
-			if (PackedVertexBuffer == nullptr) {
+			packedGrew = true;
+			if (!Enlarge(
+					Device,
+					command,
+					PackedVertexBuffer,
+					PackedCapacity,
+					bytes,
+					SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+					DirtyPackedBytes,
+					HostPackedVertices.size()
+				)) {
 				PackedCapacity = 0;
-				return false;
+				return failed();
 			}
 			PackedCapacity = bytes;
 			core::Metrics::SetGauge("render.mesh.packed_resident_bytes", static_cast<double>(bytes));
-			packedRecreated = true;
 		}
 
-		// **Only the runs `Add` wrote since the last upload.** Everything else
-		// is already on the device and identical. Re-sending it made registering
-		// N meshes cost O(N^2) bytes of memcpy and PCIe traffic, and a table near
-		// its eight-million-vertex ceiling made that a 384 MB transfer for one
-		// arriving mesh. That is the stall a game shows as a freeze while its
-		// meshes load.
-		//
-		// **A list of runs rather than the single high-water mark this kept.**
-		// A mark describes a delta only while every write is an append; a
-		// replacement that reuses a freed run writes into the middle, and one
-		// line cannot say so. The runs are coalesced as they are recorded, so
-		// the ordinary case - a burst of arrivals landing end to end - is still
-		// exactly one region.
-		// **A recreate sends everything, because the new buffers hold nothing.**
-		// Anything the spans did not name is on the old buffer, which has just
-		// been released.
-		if (recreated) {
-			DirtyVertices.assign(1, Span{0, HostVertices.size()});
-			DirtyIndices.assign(1, Span{0, HostIndices.size()});
-		}
-		if (packedRecreated) DirtyPackedBytes.assign(1, Span{0, HostPackedVertices.size()});
-
+		// **A list of runs rather than a high-water mark.** A mark describes a delta
+		// only while every write is an append; a replacement that reuses a freed run
+		// writes into the middle, and one line cannot say so. The runs are coalesced as
+		// they are recorded, so the ordinary case - a burst of arrivals landing end to
+		// end - is still exactly one region.
 		const size_t vertexCount = Total(DirtyVertices);
 		const size_t indexCount = Total(DirtyIndices);
 		const size_t packedBytes = Total(DirtyPackedBytes);
 		if (vertexCount == 0 && indexCount == 0 && packedBytes == 0) {
 			if (AttributesPending()) {
 				SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
-				if (copy == nullptr) return false;
+				if (copy == nullptr) return failed();
 				const bool uploaded = UploadAttributes(copy);
 				SDL_EndGPUCopyPass(copy);
-				if (!uploaded) return false;
+				if (!uploaded) return failed();
 			}
 			Dirty = false;
 			return true;
@@ -886,7 +917,7 @@ namespace engine::render {
 		SDL_GPUTransferBuffer *transfer = Staging;
 		if (transfer == nullptr) {
 			ENGINE_ERROR("mesh table: transfer buffer: {}", SDL_GetError());
-			return false;
+			return failed();
 		}
 
 		// The spans laid end to end, vertices then indices, so one transfer
@@ -913,7 +944,7 @@ namespace engine::render {
 		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 		if (copy == nullptr) {
 			ENGINE_ERROR("mesh table: begin copy pass: {}", SDL_GetError());
-			return false;
+			return failed();
 		}
 
 		// **Never cycled, which is the price of writing part of the buffer.**
@@ -964,7 +995,7 @@ namespace engine::render {
 
 		const bool attributesUploaded = !AttributesPending() || UploadAttributes(copy);
 		SDL_EndGPUCopyPass(copy);
-		if (!attributesUploaded) return false;
+		if (!attributesUploaded) return failed();
 
 		DirtyVertices.clear();
 		DirtyIndices.clear();

@@ -723,6 +723,7 @@ namespace engine::render {
 	}
 
 	void Renderer::Impl::ThrottleHeadlessFrames() {
+		ENGINE_PROFILE_CAT("wait for the device", core::ProfileCategory::Render);
 		SDL_GPUCommandBuffer *marker = SDL_AcquireGPUCommandBuffer(Device);
 		if (marker == nullptr) return;
 		SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(marker);

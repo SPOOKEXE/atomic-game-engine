@@ -126,6 +126,11 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   `DrawTexture`, and never assume four bytes a texel for it.
 - All meshes share one buffer set, and a mesh is a range in it. Freed ranges are
   reused only after `DEFERRED_FRAMES`, since a frame in flight may still read them.
+- A mesh in the table that is full moves by a copy on the device, so growth costs
+  the new meshes only. The vertex attributes are the exception and are sent again.
+- An editable mesh leaves the table once its entity is gone and no drawn thing names
+  it (`EditableMeshUploader::ReleaseGone`). A mesh of the content store stays until
+  its owner goes. The range is then free, and it joins the free ranges beside it.
 - Samplers keep `max_lod` above any mip count. Zero pins every fetch to level 0.
 
 ## Shaders

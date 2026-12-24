@@ -21,7 +21,7 @@ float LocalShadowVisibility(vec3 world, vec3 normal, vec3 direction, vec3 lightP
 	if (!LocalShadowFace(world - lightPosition)) return 0.0;
 	// The local map is rasterized from a separate view. Offset its receiver along
 	// the geometric normal before the shared depth comparison to avoid acne.
-	return DirectionalShadowVisibility(
+	return LocalShadowMapVisibility(
 		shadowImage, pass.LightViewProjection, pass.Shadow, world + normal * 0.005, normal, direction
 	);
 }
