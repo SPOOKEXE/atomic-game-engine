@@ -80,11 +80,12 @@ export type FigureModule = { new: (parent: Instance) -> Figure }
 
 -- What is outside: planet, stars and sun. `Set` takes "Day", "Night" or "Sunrise" on the
 -- frame of a cut and gives `Lighting` its sun and ambient light, which a look may then
--- change. `Turn` turns planet and sun about the world's up, in degrees. `Step` gets the
+-- change. `Turn` turns planet and sun about the world's up, in degrees. `Sun` points towards
+-- the sun in the world, in place of where the look has it. `Step` gets the
 -- seconds of the shot and where the camera is in the world, on the tick that puts it there.
 export type SpaceModule = {
 	Build: (parent: Instance) -> (),
-	Set: (look: string, options: { Turn: number? }?) -> (),
+	Set: (look: string, options: { Turn: number?, Sun: Vector3? }?) -> (),
 	Step: ((seconds: number, view: CFrame) -> ())?,
 }
 
