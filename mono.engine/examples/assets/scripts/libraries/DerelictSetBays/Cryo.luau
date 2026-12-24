@@ -419,7 +419,7 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 
 	mist(parent, origin * CFrame.new(X, 1.4, middle), v(HALF, 1.8, long / 2), 0.011, 0.6, 1.1, 0, 24)
 	floorMistAt = origin * CFrame.new(X, 0.05, middle)
-	floorMist = mist(parent, floorMistAt, v(HALF + 0.6, 0.5, long / 2 + 0.6), 0.2, 0.95, 2.1, 0.9, 24)
+	floorMist = mist(parent, floorMistAt, v(HALF + 0.6, 0.42, long / 2 + 0.6), 0.09, 0.95, 2.1, 0.9, 24)
 	local door = origin:PointToWorldSpace(v(X, DOOR_TALL / 2, LAST))
 	Frost.Mirrors(door, DOOR_WIDE / 2, 1.15, origin.Y + CEILING - 0.3, origin.Z + FIRST - 1.9, FIRST - LAST)
 end

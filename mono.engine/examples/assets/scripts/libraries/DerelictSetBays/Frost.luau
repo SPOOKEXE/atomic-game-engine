@@ -169,6 +169,8 @@ vec3 Light(SurfaceOutput s, LightSample l) {
 -- coordinates are those of the kit's Metal, three metres to one.
 local FLOOR = [[
 #include "engine/look"
+#pragma parameter vec4 door = 0, 0, 0, 0 // middle in the world, w half its width
+#pragma parameter vec4 strips = 0, 0, 0, 0 // x of both, height, first z; w how long
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec4 piece = i.Attributes[0];
 	vec2 p = i.MeshUV * 3.0 + piece.x * vec2(17.0, 31.0);
@@ -185,6 +187,30 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float e = 0.02;
 	vec2 slope = vec2(LookNoise(vec3((p + vec2(e, 0.0)) * 30.0, 5.0)), LookNoise(vec3((p + vec2(0.0, e)) * 30.0, 5.0))) - LookNoise(vec3(p * 30.0, 5.0));
 	o.Normal = normalize(i.Normal + vec3(slope.x, 0.0, slope.y) * mix(0.09, 0.012, wet));
+
+	// The door and the strips lie in it as long streaks, also where no light is traced: the rougher
+	// the floor and the longer the way, the wider they run out, and most of all towards the eye.
+	vec3 ray = reflect(-i.View, normalize(i.Normal + vec3(slope.x, 0.0, slope.y) * mix(0.03, 0.01, wet)));
+	vec3 seen = vec3(0.0);
+	if (ray.z < -0.02 && ray.y > 0.0) {
+		float far = max((door.z - i.WorldPosition.z) / ray.z, 0.0);
+		vec2 soft = (0.03 + far * o.Roughness * 0.35) * vec2(1.0, 2.5);
+		// The sliding leaf covers half a metre of the opening at the right.
+		vec2 open = vec2(door.w - 0.25, 1.0);
+		vec2 off = abs(i.WorldPosition.xy + ray.xy * far - door.xy + vec2(0.25, 0.0)) - open;
+		vec2 lit = smoothstep(soft, -soft, off) * min(open / soft, vec2(1.0));
+		seen += vec3(1.0, 0.6, 0.26) * 1.3 * lit.x * lit.y;
+	}
+	if (ray.y > 0.05) {
+		float far = (strips.y - i.WorldPosition.y) / ray.y;
+		vec2 hit = i.WorldPosition.xz + ray.xz * far;
+		float soft = 0.05 + far * o.Roughness * 0.4;
+		float across = min(abs(hit.x - door.x - strips.x), abs(hit.x - door.x + strips.x));
+		float along = strips.z - hit.y;
+		seen += vec3(0.5, 0.78, 1.0) * 1.6 * smoothstep(soft, 0.0, across) * min(0.06 / soft, 1.0) * step(0.0, along) * step(along, strips.w);
+	}
+	float grazing = pow(1.0 - clamp(dot(i.Normal, i.View), 0.0, 1.0), 5.0);
+	o.Emissive = seen * mix(o.Albedo * 0.8, vec3(1.0), grazing) * mix(0.55, 1.0, wet) * o.Occlusion;
 }
 ]]
 
@@ -574,11 +600,12 @@ function Frost.Pane(name: string, width: number, height: number, corner: number,
 	return Finish(sheet, name, Frost.Look("BaysFrostGlass", GLASS), 0.5)
 end
 
--- Tells the panes what stands in the room to be mirrored, in the world.
+-- Tells the panes and the floor what stands in the room to be mirrored, in the world.
 function Frost.Mirrors(door: Vector3, doorHalf: number, stripX: number, stripY: number, firstZ: number, long: number)
-	local material = Frost.Look("BaysFrostGlass", GLASS) :: any
-	material:SetMaterialParameter("door", Rect.new(door.X, door.Y, door.Z, doorHalf))
-	material:SetMaterialParameter("strips", Rect.new(stripX, stripY, firstZ, long))
+	for _, material in { Frost.Look("BaysFrostGlass", GLASS), Frost.WetFloor() } do
+		(material :: any):SetMaterialParameter("door", Rect.new(door.X, door.Y, door.Z, doorHalf))
+		;(material :: any):SetMaterialParameter("strips", Rect.new(stripX, stripY, firstZ, long))
+	end
 end
 
 return Frost
