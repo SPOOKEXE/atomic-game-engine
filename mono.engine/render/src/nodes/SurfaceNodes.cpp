@@ -1,6 +1,7 @@
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "impostor/PartImpostors.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "terrain/TerrainDevice.hpp"
 
@@ -139,15 +140,35 @@ namespace engine::render {
 			}
 		}
 		PrepareWaterPictures();
+		// Whether a capture is drawn now and shows everything. A surface with a filter
+		// keeps the meshes of its parts.
+		const auto showsAll = [&](size_t index) {
+			const SurfaceCaptureEntry &entry = captures.Entries[index];
+			return refresh[entry.RootSlot] && unseen[index] == 0u &&
+				   Input.Surfaces[entry.Source].TagFilter == 0;
+		};
+		{
+			static thread_local std::vector<PartPictureLook> looks;
+			looks.assign(captures.Entries.size(), {});
+			for (size_t index = 0; index < looks.size(); ++index) {
+				const SurfaceCaptureEntry &entry = captures.Entries[index];
+				if (showsAll(index))
+					looks[index] = PartPictureLookOf(
+						entry.Matrices.ViewProjection,
+						entry.Frame.Position,
+						entry.Matrices.Projection[1][1],
+						entry.Height
+					);
+			}
+			PreparePartPictures(looks);
+		}
 		// Plants have no tags, so a surface that shows only some shows none of them.
 		if (!Input.Source->Foliage.empty()) {
 			static thread_local std::vector<FoliageLook> looks;
 			looks.assign(captures.Entries.size(), {});
 			for (size_t index = 0; index < looks.size(); ++index) {
 				const SurfaceCaptureEntry &entry = captures.Entries[index];
-				if (!refresh[entry.RootSlot] || unseen[index] != 0u ||
-					Input.Surfaces[entry.Source].TagFilter != 0)
-					continue;
+				if (!showsAll(index)) continue;
 				looks[index] = FoliagePictureLook(
 					entry.Matrices.ViewProjection,
 					entry.Frame.Position,
@@ -162,12 +183,7 @@ namespace engine::render {
 			static thread_local std::vector<TerrainLook> looks;
 			looks.assign(captures.Entries.size(), {});
 			for (size_t index = 0; index < looks.size(); ++index) {
-				const SurfaceCaptureEntry &entry = captures.Entries[index];
-				looks[index] = {
-					refresh[entry.RootSlot] && unseen[index] == 0u &&
-						Input.Surfaces[entry.Source].TagFilter == 0,
-					entry.Matrices.ViewProjection
-				};
+				looks[index] = {showsAll(index), captures.Entries[index].Matrices.ViewProjection};
 			}
 			PrepareTerrainPictures(looks);
 		}
@@ -360,14 +376,18 @@ namespace engine::render {
 			auto lighting = LightingAt(seen, 0, 1);
 			lighting.Mirror.w = float(cornerX + cornerY * 4096);
 			const graph::Frustum frustum = graph::Frustum::FromViewProjection(entry.Matrices.ViewProjection);
-			if (cullWorld) {
+			const size_t place = size_t(&entry - captures.Entries.data());
+			if (cullWorld)
 				CullCaptureSlots(worldBounds, frustum, worldMask);
-				State->SecondarySlotMask = worldMask;
-			}
+			else
+				worldMask.clear();
+			HidePartPicture(place, worldMask);
+			State->SecondarySlotMask = worldMask;
 			DrawWorldInto(pass, lighting, filter);
 			State->SecondarySlotMask = {};
-			DrawTerrainPicture(pass, size_t(&entry - captures.Entries.data()), lighting, frame);
-			DrawFoliagePicture(pass, size_t(&entry - captures.Entries.data()), lighting, frame);
+			DrawTerrainPicture(pass, place, lighting, frame);
+			DrawFoliagePicture(pass, place, lighting, frame);
+			DrawPartPicture(pass, place, lighting, frame);
 			const auto shadow = ShadowBindings();
 			// Terminal mirror panes share every uniform but their effect, and plain
 			// geometry in pane slots shares the capture's own, so the opaque
@@ -554,7 +574,7 @@ namespace engine::render {
 					 .Area = {int(cornerX), int(cornerY), int(entry.Width), int(entry.Height)},
 					 .ViewProjection = entry.Matrices.ViewProjection,
 					 .TagFilter = filter,
-					 .GroundLook = size_t(&entry - captures.Entries.data())},
+					 .GroundLook = place},
 				.Colour = target.Colour,
 				.Viewer = seen
 			};

@@ -45,6 +45,7 @@ namespace engine::render {
 	enum class SunMap : uint32_t;
 	class DecalReceiverPlan;
 	struct FoliageLook;
+	struct PartPictureLook;
 	struct TerrainLook;
 
 	// The shadow map and the sampler that reads it, or the stand-ins bound where
@@ -335,6 +336,30 @@ namespace engine::render {
 			const glm::mat4 &viewProjection, const core::Vector3 &eye, float scale, uint32_t height
 		) const;
 
+		// How a picture inside this view looks at the parts, of which it draws the slots
+		// that `drawn` marks. The rest as for the plants.
+		PartPictureLook PartPictureLookOf(
+			const glm::mat4 &viewProjection,
+			const core::Vector3 &eye,
+			float scale,
+			uint32_t height,
+			std::span<const uint8_t> drawn = {}
+		) const;
+
+		// Finds the parts that some pictures show as impostors, before the first of their
+		// passes opens. `HidePartPicture` takes them out of the mask `DrawWorldInto` draws
+		// a picture's meshes with, and `DrawPartPicture` draws them after the plants.
+		//@{
+		void PreparePartPictures(std::span<const PartPictureLook> looks);
+		void HidePartPicture(size_t picture, std::vector<uint8_t> &mask) const;
+		void DrawPartPicture(
+			SDL_GPURenderPass *pass,
+			size_t picture,
+			const LightingUniforms &lighting,
+			const FrameUniforms &frame
+		);
+		//@}
+
 		// Finds the plants of some pictures, before the first of their passes opens.
 		// They replace the ones asked for before.
 		void PrepareFoliagePictures(std::span<const FoliageLook> looks);
@@ -440,6 +465,9 @@ namespace engine::render {
 		// @param lighting What the picture's surfaces were lit with.
 		PictureLighting
 		LightForwardPicture(const ForwardPicture &picture, const LightingUniforms &lighting) const;
+		// The same for what is drawn into an open picture, seen from the lighting's own eye.
+		PictureLighting
+		LightForwardPicture(const glm::mat4 &viewProjection, const LightingUniforms &lighting) const;
 		bool RecordNodeFoliage(const graph::RunContext &context);
 		bool RecordNodeTerrain(const graph::RunContext &context);
 		bool RecordNodeImpostors(const graph::RunContext &context);

@@ -284,7 +284,7 @@ Stage 1 chose 16 by 16 views over the whole sphere with 64 pixel tiles, and one 
 | Chosen in `ViewRecordingPack.cpp` | Chosen in `PartImpostors::Select`, when the camera's rows are put in order | The row leaves the camera's list once, and every other pass keeps it |
 | Two more steps towards the shared point | One | The picture is as good, for a third less GPU time |
 | Any mesh past its size | Also only if the view saves 8,192 triangles, unless an author gave a distance | 16 places are few, and an atlas for three crates is a waste |
-| Parts' shadows, mirrors and pictures from the square | The sun's middle and far maps draw the square, by the camera's rule for sizes. The rest draw the mesh | The far map holds the whole world. The other lists are short and the mesh is always there |
+| Parts' shadows, mirrors and pictures from the square | The sun's middle and far maps, mirrors, doorways and mouths draw the square, by the camera's rule for sizes. The near map and the lamps' draw the mesh | The far map holds the whole world. The other lists are short and the mesh is always there |
 | Glow in a fourth image | A part that glows keeps its mesh | It would cost every other impostor a third more memory |
 | Studio panel with mesh, impostor and difference side by side | Two switches in the viewport, one that tints impostors and one that draws everything as one. The differences are measured by `ImpostorPicture.cpp` | The bake already refuses what looks wrong |
 | Stage 8, a baked box for boxy props | Not built | Answer 2, and a crate passes as it is |

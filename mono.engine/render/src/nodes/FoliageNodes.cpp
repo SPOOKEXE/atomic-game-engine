@@ -121,24 +121,7 @@ namespace engine::render {
 	) {
 		if (State->Foliage == nullptr || !State->Foliage->DrawsPicture(picture)) return;
 		const TargetFormats formats = State->ActiveFormats;
-		const auto *const clouds = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
-		const auto *const cloudLight = clouds != nullptr && lighting.CloudShadow.Receiver.w != 0.0f
-										   ? clouds->Shadows.LightingFor(Live.Command)
-										   : nullptr;
-		LightingUniforms lit = lighting;
-		lit.CloudShadow = cloudLight != nullptr ? *cloudLight : WeatherShadowLightingUniforms{};
-		FoliagePictureLight light;
-		light.SunViewProjection = Prepared.LightViewProjection;
-		light.Lighting = &lit;
-		light.Samplers.fill({State->FallbackTexture, State->SurfaceSampler});
-		const ShadowBinding shadow = ShadowBindings();
-		light.Samplers[0] = {shadow.Texture, shadow.Sampler};
-		if (State->BeamTexture != nullptr) light.Samplers[3] = {State->BeamTexture, shadow.Sampler};
-		light.Samplers[15] = {
-			cloudLight != nullptr && clouds->Shadows.Texture != nullptr ? clouds->Shadows.Texture
-																		: State->FallbackTexture,
-			State->WeatherSampler
-		};
+		const PictureLighting light = LightForwardPicture(frame.ViewProjection, lighting);
 		Result.DrawCalls += State->Foliage->DrawPicture(*State, Live.Command, pass, picture, light, formats);
 		State->ActivePipeline = {};
 		PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr, formats);

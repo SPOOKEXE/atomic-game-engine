@@ -18,6 +18,7 @@
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "capture/PictureLighting.hpp"
 #include "impostor/ImpostorLibrary.hpp"
 
 #include <engine/render/foliage/FoliageView.hpp>
@@ -169,14 +170,6 @@ namespace engine::render {
 		bool Impostors = false;
 	};
 
-	// What one plant pass in a picture is lit by.
-	struct FoliagePictureLight {
-		glm::mat4 SunViewProjection{1.0f};
-		const LightingUniforms *Lighting = nullptr;
-		// All sixteen of `surface-shading.glsl`. The plants bring the third.
-		std::array<SDL_GPUTextureSamplerBinding, 16> Samplers{};
-	};
-
 	// What the last prepared view asked of the device, for panels and tests.
 	struct FoliageCounts {
 		uint32_t Fields = 0;
@@ -193,6 +186,8 @@ namespace engine::render {
 		uint32_t Pictures = 0;
 		uint32_t PictureCandidates = 0;
 		uint32_t PictureDraws = 0;
+		// Species whose far plants are impostors in them.
+		uint32_t PictureImpostors = 0;
 		// Draws and plants of the map of crowns, in a frame that drew it again.
 		uint32_t CrownDraws = 0;
 		uint32_t Crowns = 0;
@@ -304,7 +299,7 @@ namespace engine::render {
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
 			size_t picture,
-			const FoliagePictureLight &light,
+			const PictureLighting &light,
 			TargetFormats formats
 		);
 
@@ -323,6 +318,12 @@ namespace engine::render {
 		std::pair<SDL_GPUBuffer *, uint32_t> DrawsOf(FoliageEye eye) const {
 			const Eye &own = Own.Eyes[size_t(eye)];
 			return {own.Arguments.Handle, uint32_t(own.Draws.size())};
+		}
+		// The same for one of the pictures last prepared.
+		std::pair<SDL_GPUBuffer *, uint32_t> DrawsOfPicture(size_t picture) const {
+			if (!DrawsPicture(picture)) return {nullptr, 0};
+			const Eye &inner = Inner.Eyes[picture];
+			return {inner.Arguments.Handle, uint32_t(inner.Draws.size())};
 		}
 		const FoliageCounts &Counts() const {
 			return Last;
@@ -491,11 +492,14 @@ namespace engine::render {
 		void ListDraws(
 			RendererAccess::Impl &state, const View &view, std::span<const FoliageLook> looks, Tables &tables
 		);
-		// Asks for the impostors the camera's far plants would use.
-		void WantImpostors(RendererAccess::Impl &state, const View &view);
+		// Asks for the impostors the far plants of the camera, or of the pictures, would use.
+		void WantImpostors(RendererAccess::Impl &state, const View &view, const Tables &tables);
 		// Draws the calls `counts` picks of an eye. Meshes and impostors take turns,
 		// and `turn` binds a pipeline and its buffers at each, told whether
 		// impostors are next.
+		//
+		// @param picture Whether they are lit where they are drawn, so that the light has
+		//                the first blocks, and seen past a near plane that stands anywhere.
 		uint32_t DrawCalls(
 			RendererAccess::Impl &state,
 			SDL_GPUCommandBuffer *command,
@@ -503,7 +507,8 @@ namespace engine::render {
 			const Eye &eye,
 			const glm::mat4 &viewProjection,
 			const std::function<void(bool)> &turn,
-			const std::function<bool(const DrawCall &)> &counts
+			const std::function<bool(const DrawCall &)> &counts,
+			bool picture = false
 		);
 		bool Send(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command);
 		bool Cull(SDL_GPUCommandBuffer *command, std::span<const FoliageLook> looks, Tables &tables);
@@ -525,6 +530,8 @@ namespace engine::render {
 			const glm::mat4 &viewProjection,
 			bool impostors
 		);
+		// Builds what lights plants where they are drawn, from what draws their surface.
+		void LoadPicture(RendererAccess::Impl &state, SDL_GPUGraphicsPipelineCreateInfo surface);
 		// Builds the impostors' pipelines from the meshes', or leaves them null.
 		void LoadImpostors(
 			RendererAccess::Impl &state,
@@ -537,9 +544,9 @@ namespace engine::render {
 		SDL_GPUComputePipeline *CullPipeline = nullptr;
 		SDL_GPUComputePipeline *ArgumentsPipeline = nullptr;
 		SDL_GPUShader *Vertex = nullptr, *Fragment = nullptr, *ShadowVertex = nullptr,
-					  *ShadowFragment = nullptr, *PictureVertex = nullptr, *PictureFragment = nullptr;
+					  *ShadowFragment = nullptr;
 		TargetPipeline Surface, Shadow, Motion, Picture;
-		TargetPipeline ImpostorSurface, ImpostorShadow, ImpostorMotion;
+		TargetPipeline ImpostorSurface, ImpostorShadow, ImpostorMotion, ImpostorPicture;
 		SDL_GPUGraphicsPipeline *ImpostorBake = nullptr;
 		// The six vertices of an impostor's square, counted off.
 		Buffer Square;
