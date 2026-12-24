@@ -371,7 +371,7 @@ namespace engine::render {
 			Coarsening.Join();
 			// The ground's own work is on other threads and only looked at by `Sync`.
 			if (Ground.Working()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		} while (Working());
+		} while (Placing());
 	}
 
 	void RayScene::MatchRows(std::span<const scene::DrawInstance> rows) {
