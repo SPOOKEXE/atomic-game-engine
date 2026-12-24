@@ -155,16 +155,21 @@ Cloud Clouds(vec2 q, float pixel, int octaves) {
 	float arms = arm.x * arm.x - arm.y * arm.y;
 	float outer = smoothstep(0.06, 0.4, x);
 	vec2 tight = Turned(from, 3.4 * reach) + 14.0 * rough + 26.0 * middle.yx * outer;
-	float bands = (Noise(tight / 105.0, 30u).x + 0.5 * Noise(tight / 47.0, 31u).x) * outer;
+	float bands = Noise(tight / 110.0, 30u).x * 1.3 * outer;
 	// In places the sheet lies smooth over them.
 	bands *= 0.3 + 0.8 * smoothstep(-0.5, 0.4, middle.z);
-	float storm = 1.8 - 1.25 * x + 0.35 * arms * outer + 0.5 * bands + 0.6 * middle.x;
+	float storm = 2.7 - 2.0 * x + 0.45 * arms * outer + 0.4 * bands + 0.7 * middle.x;
+	// Close to the eye the deck is cut by many fine grooves.
+	bands += 0.75 * Noise(tight / 30.0, 32u).x * outer * (1.0 - smoothstep(0.3, 0.8, x));
+	// Towers rise through the deck side by side, round on top with creases between them.
+	float lumps = 0.6 - 1.9 * abs(Noise((loose + 0.35 * tight) / 44.0, 31u).x);
+	lumps *= smoothstep(0.25, 0.85, x) * (0.55 + 1.1 * middle.y + 0.5 * rough);
 	float base = max(storm, -0.66 + 1.5 * wide.x + 0.9 * middle.x);
 	float dense = base + 0.8 * rough;
 
 	Cloud cloud;
 	cloud.Cover = smoothstep(0.0, 0.8, dense) * 0.97;
-	cloud.Tall = cloud.Cover * clamp(0.4 + 0.3 * rough + 0.75 * bands, 0.05, 0.8);
+	cloud.Tall = cloud.Cover * clamp(0.4 + 0.3 * rough + 0.6 * bands + 0.58 * lumps, 0.05, 1.15);
 	// Heaps come in lines along the wind and in flocks, and thickest where the storm's arms draw in air.
 	vec2 lane = Turned(loose, 0.5);
 	float flock = Noise(lane / vec2(210.0, 48.0), 46u).x * 1.15 + 0.35 * wide.y + 0.6 * Noise(lane / vec2(70.0, 15.0), 47u).x +
@@ -247,7 +252,7 @@ vec3 DayGround(vec2 q, vec3 normal, vec3 view, float pixel) {
 	Cloud far = Clouds(q + way * 15.0, max(pixel, 3.0), 4);
 	// What stands higher 15 km towards the sun throws a shadow, and a slope that faces it is bright.
 	float shade = smoothstep(0.0, 0.4, far.Tall - cloud.Tall);
-	float broad = clamp((cloud.Tall - far.Tall) * 1.2, -0.6, 0.45);
+	float broad = clamp((cloud.Tall - far.Tall) * 1.7, -0.65, 0.5);
 	ground *= 1.0 - 0.75 * smoothstep(0.05, 0.6, far.Tall);
 	float slope = (cloud.Tall - near.Tall) / pow(step1, 0.6);
 	// The storm itself is a dome 15 km high that falls away on all sides, steepest near the eye.
@@ -431,11 +436,14 @@ vec3 Aurora(vec3 ray, float reach, bool hits) {
 		float rise = max(height - foot, 0.0);
 		// Rays stand in the curtain, sharp in places and washed out in others.
 		float sharp = clamp(0.4 + 1.6 * Noise(way * 6.0 + n - drift * 0.002, 180u + uint(i)).x, 0.0, 1.0);
-		float pleats = 0.75 + sharp * (1.1 * Noise(way * 38.0 + n * 3.0 + drift * 0.009, 160u + uint(i)).x +
-			0.6 * Noise(way * 120.0, 164u + uint(i)).x * exp(-rise / 60.0));
-		float sheet = clamp(0.35 + 1.9 * Noise(way * 3.1 + 3.0 * n, 170u + uint(i)).x, 0.0, 1.2);
-		float low = smoothstep(foot - 30.0, foot + 18.0, height);
-		vec3 light = vec3(0.1, 0.62, 0.33) * exp(-rise / 40.0) + vec3(0.02, 0.15, 0.09) * exp(-rise / 58.0);
+		float pleats = 0.75 + sharp * (1.7 * Noise(way * 38.0 + n * 3.0 + drift * 0.009, 160u + uint(i)).x +
+			1.0 * Noise(way * 120.0, 164u + uint(i)).x * exp(-rise / 60.0));
+		pleats = max(pleats, 0.12);
+		// It comes in patches with dark sky between, and in a bright patch the rays reach higher.
+		float sheet = smoothstep(-0.12, 0.55, Noise(way * 5.3 + 3.0 * n, 170u + uint(i)).x + 0.35 * fold.y);
+		float tall = 0.55 + 0.75 * clamp(pleats - 0.3, 0.0, 1.5);
+		float low = smoothstep(foot - 34.0, foot + 26.0, height);
+		vec3 light = vec3(0.1, 0.62, 0.33) * exp(-rise / (36.0 * tall)) + vec3(0.02, 0.15, 0.09) * exp(-rise / (75.0 * tall));
 		light += vec3(1.1, 0.015, 0.52) * exp(-rise / 62.0) * smoothstep(15.0, 130.0, rise);
 		// Under the foot the air is only faintly lit, down to the edge of the planet.
 		light = light * low * pleats + vec3(0.085, 0.12, 0.09) * exp(-abs(height - foot) / 50.0);
@@ -443,7 +451,7 @@ vec3 Aurora(vec3 ray, float reach, bool hits) {
 	}
 	// It stands around the pole, which lies to one side of the sunrise.
 	float side = dot(way, normalize(vec2(0.86, -0.5)));
-	return sum * smoothstep(0.25, 0.85, side) * 0.4;
+	return sum * smoothstep(0.25, 0.85, side) * 0.27;
 }
 
 // How bright the picture is in front of the stars. An eye or a camera set for a lit wall sees none.
@@ -504,8 +512,10 @@ vec3 Dusk(vec3 ray, float passes, float pixel) {
 	// The gold line is 3 km thick. Where a pixel is wider the line widens with it and dims as much, or
 	// it would come out in stairs.
 	float widened = sqrt(1.0 + 0.096 * pixel * pixel);
-	vec3 colour = vec3(1.7, 0.82, 0.27) * Bell((height - 0.5) / (2.7 * widened)) * warm / widened;
+	vec3 colour = vec3(1.7, 0.88, 0.25) * Bell((height - 0.5) / (2.7 * widened)) * warm / widened;
 	colour += vec3(0.035, 0.27, 0.62) * Bell((height - 9.5) / 6.5) * cool;
+	// Between them the one runs into the other through a pale white, with no dark line.
+	colour += vec3(0.36, 0.29, 0.17) * Bell((height - 4.8) / (3.6 * widened)) * (0.45 * cool + 0.4 * warm);
 	// Dust far up, brown.
 	colour += vec3(0.085, 0.045, 0.028) * Bell((height - 40.0) / 20.0) * (0.7 * cool + 0.6 * warm);
 	colour *= lit;
