@@ -1241,15 +1241,15 @@ namespace engine::render {
 		const core::Vector3 &eye = camera.Eye;
 		Bent.Eye = FoliageEyeOf(camera);
 		Trodden = FollowCharacters(view, eye, frame.Seconds);
-		// The nearest field first, so what arrives first is what stands closest.
+		// The nearest field first. It arrives first, and it is drawn first, so what stands
+		// behind its plants is hidden before its pixels are worked out.
 		std::vector<const FoliageFieldView *> order;
 		order.reserve(view.Foliage.size());
 		for (const FoliageFieldView &field : view.Foliage)
 			order.push_back(&field);
-		if (!Arriving.empty() || Fields.size() < order.size())
-			std::ranges::sort(order, {}, [&](const FoliageFieldView *field) {
-				return (field->Frame.Position - eye).MagnitudeSquared();
-			});
+		std::ranges::sort(order, {}, [&](const FoliageFieldView *field) {
+			return (field->Frame.Position - eye).MagnitudeSquared();
+		});
 		std::vector<const Held *> holds;
 		holds.reserve(order.size());
 		for (const FoliageFieldView *field : order) {

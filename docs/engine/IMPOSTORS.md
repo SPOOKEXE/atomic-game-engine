@@ -108,6 +108,10 @@ point, and that point is read in all three. The square writes the planes and the
 depth the mesh would have, so sun, lamps, fog, reflections, decals and picking treat
 both alike.
 
+A picture under a dozen pixels wide is read from one of the three alone, five reads in place
+of fifteen. Which one is drawn by lot from its place in the world, with their shares as the
+odds, so when the eye goes round a wood its trees turn one at a time and not all at once.
+
 While a mesh and its impostor change over, for the last 12 % of the distance, both
 are drawn and a pattern of pixels fades the impostor in.
 
