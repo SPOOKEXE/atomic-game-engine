@@ -6,6 +6,7 @@
 -- u is the set's Z, counted from the wall's far end, and whose v is the height above the catwalk.
 local Frost = require(script.Parent.Frost)
 local Kit = require(script.Parent.Parent.DerelictKit)
+local Mesh = require(script.Parent.Parent.DerelictKit.Mesh)
 
 type Batch = Kit.Batch
 type Patch = Kit.Patch
@@ -32,6 +33,62 @@ Avionics.Brace = CFrame.new(FACE - 0.13, 1.42, -1.85) * OUT * CFrame.Angles(math
 local soils: { Frost.Soil } = {}
 local function soil(patch: Patch, u: number, w: number, width: number, height: number, round: boolean?)
 	table.insert(soils, { At = patch.At(u, w, if round then 0.003 else 0.0018), Width = width, Height = height, Round = round })
+end
+
+-- Large type for the station's name: the kit's letters as one band of paint each, mitred where they turn
+-- and round where they bend. The kit lays every stroke for itself, and close to the lens the ends of
+-- those stand out of the corners.
+local function title(batch: Batch, patch: Patch, u: number, w: number, text: string, height: number, weight: number)
+	local strokes, width = Kit.Mark.Strokes(text, height)
+	local bag, half = Mesh.Bag(batch, "InkBlack"), height * weight / 2
+	local start = Vector2.new(u - width / 2, w - height / 2)
+	for _, stroke in strokes do
+		local count = #stroke
+		local closed = count > 3 and (stroke[1] - stroke[count]).Magnitude < 1e-6
+		local line: { Vector2 } = {}
+		for index = if closed then 2 else 1, count do
+			local at = stroke[index]
+			local before = stroke[index - 1]
+			local after = if index < count then stroke[index + 1] elseif closed then stroke[2] else nil
+			local into, out = if before ~= nil then (at - before).Unit else nil, if after ~= nil then (after - at).Unit else nil
+			local turn = if into ~= nil and out ~= nil then into:Dot(out) else 0
+			if before ~= nil and after ~= nil and turn > 0.5 and turn < 0.99 then
+				-- An eighth of a turn stands for a bend: a small arc takes its place.
+				local a, b = at:Lerp(before, 0.42), at:Lerp(after, 0.42)
+				local most = height * 0.16
+				if (a - at).Magnitude > most then a = at + (a - at).Unit * most end
+				if (b - at).Magnitude > most then b = at + (b - at).Unit * most end
+				for step = 0, 3 do
+					local t = step / 3
+					table.insert(line, a:Lerp(at, t):Lerp(at:Lerp(b, t), t))
+				end
+			else
+				table.insert(line, at)
+			end
+		end
+		if closed then
+			table.insert(line, line[1])
+		end
+		local last = #line
+		local first = bag.VertexCount
+		for index, at in line do
+			local before = if index > 1 then line[index - 1] elseif closed then line[last - 1] else nil
+			local after = if index < last then line[index + 1] elseif closed then line[2] else nil
+			local into = if before ~= nil then (at - before).Unit else ((after :: Vector2) - at).Unit
+			local out = if after ~= nil then (after - at).Unit else into
+			local middle = (into + out).Unit
+			local side = Vector2.new(-middle.Y, middle.X) * half / math.max(middle:Dot(out), 0.45)
+			for hand = -1, 1, 2 do
+				local place = start + at + side * hand
+				local on = batch.Frame * patch.At(place.X, place.Y, 0.0012)
+				Mesh.Vertex(bag, on.Position, on.ZVector, place.X, place.Y, batch.Seed, 0, 0)
+			end
+			if index > 1 then
+				local a = first + (index - 2) * 2
+				Mesh.Quad(bag, a, a + 2, a + 3, a + 1)
+			end
+		end
+	end
 end
 
 -- A white panel with screws between two corners given as set Z and height.
@@ -278,11 +335,12 @@ local function wall(batch: Batch, plates: Batch)
 	end
 	local name = panel(batch, face, c[3], 1.66, c[5], 2.28)
 	-- The station's name sits low on it, for the camera cuts the wall above.
-	Mark.Text(batch, name, 0.62, 0.062, "AVIONICS - A4", { Height = 0.046 })
-	Mark.Text(batch, name, 1.42, 0.062, "HALCYON", { Height = 0.03 })
-	Mark.Band(batch, "InkOrange", name, 0.012, 0.12, name.Width - 0.012, 0.31)
-	Mark.Text(batch, name, 0.66, 0.215, "KR-209", { Height = 0.095, Weight = 0.14 })
-	Mark.Warning(batch, "InkBlack", name, 0.32, 0.215, 0.1)
+	Mark.Band(batch, "InkOrange", name, 0.012, 0.1, name.Width - 0.012, 0.225)
+	title(batch, name, 0.62, 0.062, "AVIONICS - A4", 0.046, 0.15)
+	title(batch, name, 1.42, 0.062, "HALCYON", 0.034, 0.15)
+	-- The kit's zero has a slash, which a name does not want.
+	title(batch, name, 0.66, 0.1625, "KR-2O9", 0.082, 0.18)
+	Mark.Warning(batch, "InkBlack", name, 0.36, 0.1625, 0.085)
 	panel(batch, face, c[5], 1.66, c[6], 2.28)
 	panel(batch, face, c[6], 1.66, c[8], 2.28)
 	-- Over it ducts and dark trays that end the picture above.
@@ -453,15 +511,23 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float turn = LookHash(vec3(piece.x * 91.0, 3.0, 1.0));
 	vec3 bright = mix(vec3(0.80, 0.36, 0.17), vec3(0.90, 0.50, 0.26), turn);
 	o.Albedo = mix(bright, vec3(0.24, 0.10, 0.07), smoothstep(0.45, 0.75, heat) * 0.7) * (1.0 - 0.6 * piece.z);
-	o.Roughness = 0.34 + 0.2 * heat;
-	o.Custom[0].x = smoothstep(place.w + 0.03, place.w - 0.02, i.WorldPosition.x);
+	o.Roughness = 0.26 + 0.2 * heat;
+	// The key hangs close above, so the turns shine most in their upper half.
+	float down = (place.y - i.WorldPosition.y) / 0.3;
+	o.Custom[0] = vec4(smoothstep(place.w + 0.03, place.w - 0.02, i.WorldPosition.x), 0.25 + 1.6 * exp(-pow((down - 0.3) / 0.24, 2.0)), 0.0, 0.0);
 }
 
+// Upright turns: a lamp runs up and down them as one long streak, wherever it stands, and what is left
+// of it round them is a soft sheen.
 vec3 Light(SurfaceOutput s, LightSample l) {
 	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
 	float side = max(dot(s.Normal, l.Direction), 0.0);
-	float shine = BrdfGgx(s.Normal, view, l.Direction, s.Roughness);
-	return s.Albedo * (side * 0.35 + shine * 0.9) * s.Custom[0].x * l.Colour * l.Shadow;
+	vec3 halfway = normalize(view + l.Direction);
+	vec3 flat_ = normalize(vec3(halfway.x, halfway.y * 0.25, halfway.z));
+	float streak = pow(max(dot(s.Normal, flat_), 0.0), 90.0) * exp(-halfway.y * halfway.y * 1.2) * smoothstep(0.0, 0.2, side) * s.Custom[0].y;
+	float shine = min(BrdfGgx(s.Normal, view, l.Direction, s.Roughness), 2.0);
+	vec3 metal = s.Albedo * (side * 0.3 + shine * 0.6 + streak * 1.6) + vec3(1.0, 0.8, 0.62) * streak * 0.35;
+	return metal * s.Custom[0].x * l.Colour * l.Shadow;
 }
 ]]
 
@@ -492,11 +558,6 @@ function Avionics.Build(parent: Instance, origin: CFrame)
 	-- The catwalk under the feet, with its kerb, and the yellow rail to the hall.
 	local Shape = Kit.Shape
 	Shape.Box(front, "Grating", CFrame.new(-0.05, -0.02, -0.82), v(1.92, 0.04, 6.96), 0.002)
-	-- A walked-on tread plate lies in the grating's middle.
-	for plate = 0, 3 do
-		Kit.Piece(front)
-		Shape.Box(front, "DiamondPlate", CFrame.new(0.1, 0.006, 1.5 - plate * 1.42), v(0.86, 0.012, 1.38), 0.003)
-	end
 	for beam = 0, 5 do
 		Shape.Box(front, "Metal", CFrame.new(-0.05, -0.1, 2.4 - beam * 1.3), v(1.92, 0.12, 0.07), 0.006)
 	end
@@ -525,7 +586,10 @@ function Avionics.Build(parent: Instance, origin: CFrame)
 	local dirt = Frost.Grime("WallGrime", soils)
 	Frost.Settle()
 	Frost.Place(dirt, parent, origin)
-	parts[1].DiamondPlate.MaterialInstance = Frost.Tread(Kit.Span("DiamondPlate"))
+	parts[1].Grating.MaterialInstance = Frost.Grating(Kit.Span("Grating"))
+	parts[1].InkBlack.MaterialInstance = Frost.Print()
+	parts[1].InkOrange.MaterialInstance = Frost.Print()
+	parts[3].InkBlack.MaterialInstance = Frost.Print()
 	lamps = parts[2].LampAmber
 	lampPower = parts[2].LampAmber.EmissiveStrength
 	for surface, part in parts[3] do
