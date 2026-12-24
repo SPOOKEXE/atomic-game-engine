@@ -1,5 +1,5 @@
 // The island demo without a picture: its ground is there without being stored, the sea lies
-// round it, and the wood grows on the ground at the place the first view shows.
+// round it, a wood grows on it, and its views still show the water they are named after.
 
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Components.hpp>
@@ -10,6 +10,7 @@
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
+#include <engine/scene/terrain/RiverNetwork.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
@@ -93,7 +94,29 @@ TEST_CASE("the island has mountains, a sea round it and a wood where the view is
 			 {std::pair{along, 100'000}, {along, -100'000}, {100'000, along}, {-100'000, along}})
 			CHECK(HeightAt(ground, x, z).value_or(1.0) < 0.0);
 
-	// The wood round the first view: trees of more than one kind, each with its foot on the ground.
+	// The views are places, so a change of the recipe or of the rivers can leave them looking
+	// at dry ground: then `client/DemoCameras/Island.client.luau` has to be set anew.
+	REQUIRE(ground.Rivers != nullptr);
+	const auto points = ground.Rivers->Points();
+	const auto away = [](double x, double z, const auto &place) {
+		return std::hypot(place.X - x, place.Z - z);
+	};
+	double pond = 1e9, river = 1e9, drop = 0.0;
+	for (const scene::RiverPond &still : ground.Rivers->Ponds())
+		pond = std::min(pond, away(3266.0, -18'566.0, still) - std::max(still.HalfX, still.HalfZ));
+	for (const scene::RiverPoint &point : points)
+		river = std::min(river, away(9805.0, -17'070.0, point) - point.Width / 2.0);
+	for (const scene::RiverStretch &run : ground.Rivers->Stretches())
+		for (uint32_t index = run.First; index + 1 < run.First + run.Count; ++index)
+			if (away(3296.0, -18'423.0, points[index]) < 40.0)
+				drop = std::max(drop, double(points[index].Y - points[index + 1].Y));
+	INFO("pond " << pond << " m off, river " << river << " m off, fall of " << drop << " m");
+	CHECK(pond < 60.0);
+	CHECK(river < 60.0);
+	CHECK(drop > 5.0);
+
+	// The wood on a meadow under the mountains: trees of more than one kind, each
+	// with its foot on the ground.
 	const auto meadow = HeightAt(ground, 3600.0, -17'600.0);
 	REQUIRE(meadow);
 	const std::vector<vegetation::PlantNear> plants =
