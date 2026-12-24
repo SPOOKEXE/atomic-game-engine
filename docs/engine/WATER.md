@@ -106,8 +106,9 @@ surface fades into the other's over the first four metres. Rain draws rings clos
 off.
 
 Three nodes of the default pipeline draw it. `water-simulate` and `water-surface` are the `engine.water` composite, which
-draws over the lit scene before fog and particles. `water-underwater` runs with the see-through things, for a camera
-below the surface. A pipeline file saved before v0.28 has none of them and draws no water until you add them. The `lit`,
+draws over the lit scene before volumes of fog and particles. The lit scene has its `FogEffect` already, and the surface
+adds none to what shows through it or in it. `water-underwater` runs with the see-through things, for a camera below the
+surface. A pipeline file saved before v0.28 has none of them and draws no water until you add them. The `lit`,
 `depth` and `linear-depth` pictures the composite is given must be the same size.
 
 Mirrors, portals and wormholes show a plainer surface on the same waves. It mirrors the sky and nothing else, bends
