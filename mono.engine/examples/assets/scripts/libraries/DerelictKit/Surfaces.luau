@@ -174,7 +174,8 @@ type Special = {
 }
 -- Surfaces without a painted picture.
 local SPECIAL: { [string]: Special } = {
-	InkBlack = { Shader = "DerelictInk", Color = Color3.fromRGB(30, 29, 28) },
+	-- As light, not as a picker shows it: fromRGB does not convert, and 30 of 255 would be a mid grey.
+	InkBlack = { Shader = "DerelictInk", Color = Color3.new(0.022, 0.021, 0.02) },
 	InkWhite = { Shader = "DerelictInk", Color = Color3.fromRGB(214, 210, 200) },
 	InkYellow = { Shader = "DerelictInk", Color = Color3.fromRGB(222, 160, 28) },
 	InkOrange = { Shader = "DerelictInk", Color = Color3.fromRGB(206, 122, 24) },
