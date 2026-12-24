@@ -404,16 +404,17 @@ local Exterior: Types.SetModule = {
 			Keys = aboard(GANTRY, GANTRY, v3(1.4, 1.98, 1.72), v3(1.24, 2.02, 1.66), v3(-0.16, 1.5, -1.6), v3(-0.16, 1.62, -1.6), 50, 2.1, -8),
 			Cues = { { At = 0, Clip = "GripRail", From = GANTRY * HIPS } },
 		},
-		-- 4 and 5: beside the right shoulder, so that helmet, arm, stick and display are all seen
-		-- below the glass, and the helmet stays on one side over the cut.
+		-- 4 and 5: from one place behind the right shoulder, high enough that the helmet stands
+		-- before the dark side wall and no more than touches the display. 5 looks up a little, at the
+		-- whole mouth of the dock.
 		{
 			Id = 4, Seconds = 5, Look = "CockpitDay",
-			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, v3(0.62, 1.12, 0.5), v3(0.58, 1.11, 0.42), v3(0.05, 0.4, -0.9), v3(0.05, 0.4, -0.9), 66, 1.3, 0),
+			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, v3(0.6, 1.29, 0.7), v3(0.56, 1.27, 0.62), v3(0.05, 0.54, -0.9), v3(0.05, 0.54, -0.9), 61, 1.6, 0),
 			Cues = { { At = 0, Clip = "Fly", From = FLIGHTS[4].From, To = FLIGHTS[4].To } },
 		},
 		{
 			Id = 5, Seconds = 5, Look = "CockpitTunnel",
-			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, v3(0.6, 1.14, 0.48), v3(0.54, 1.13, 0.36), v3(0.02, 0.44, -0.9), v3(0.02, 0.44, -0.9), 66, 1.3, 0),
+			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, v3(0.6, 1.27, 0.68), v3(0.56, 1.25, 0.6), v3(0.05, 0.69, -0.9), v3(0.05, 0.69, -0.9), 64, 1.6, 0),
 			Cues = { { At = 0, Clip = "Fly", From = FLIGHTS[5].From, To = FLIGHTS[5].To } },
 		},
 		{
