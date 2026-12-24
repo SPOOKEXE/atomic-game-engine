@@ -1121,13 +1121,17 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	end
 	-- A lost one that lies in the bottom of the hull and lights the torn shell.
 	lamp(nil, v(2.1, -1.2, -12.4), Color3.fromRGB(255, 214, 168), 5, 4.5)
-	-- The torn end of the ledge, which passes the right edge of shot 11 as it begins.
-	lamp(11, v(1.6, 0.75, -1.5), Color3.fromRGB(255, 196, 140), 1.3, 2.8)
+	-- The torn end of the ledge, which passes the right edge of shot 11 as it begins. It hangs over
+	-- the rails there: from below or beside them they mirror it into the camera as a white streak.
+	lamp(11, v(2, 2.2, -0.9), Color3.fromRGB(255, 196, 140), 2, 2.8)
 	-- What the far wreck of shot 11 catches.
 	lamp(11, v(10.5, 5.5, -5), Color3.fromRGB(190, 214, 255), 14, 11)
 	-- A work light on the ribs behind the camera, for the crate and whoever moves it. It has the
 	-- shadow of the shot: that of the palm on the crate, and of the boots on the ledge.
 	spot(10, v(-0.45, 3.55, 1.95), v(2.2, 0.7, -2), Color3.new(1, 0.72, 0.46), 60, 3.3, 14, true)
+	-- The key only grazes the side with the name, so a weak one under the drone looks at that. It is
+	-- mirrored down and away from the camera.
+	spot(10, v(3.35, 2.15, -0.15), v(2.87, 1.1, -1.4), Color3.new(1, 0.84, 0.64), 58, 0.35, 4, false)
 	-- What the planet throws up through the tear: the blue edge on suit, crate and ribs.
 	spot(10, v(8.5, -0.6, -5.5), v(0.8, 1.6, -4.5), Color3.fromRGB(116, 164, 255), 74, 45, 16, false)
 	-- In 11 it comes from further ahead, so that it draws only the edge of who walks away from the

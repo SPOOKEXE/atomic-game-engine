@@ -206,9 +206,9 @@ function Crate.Build(parent: Instance, origin: CFrame, all: boolean): { BasePart
 	model.Name = "Crate"
 	model.Parent = parent
 	local parts = {}
-	-- The kit's paint is new and its rubber black. This has stood in the sun and in dust: a step
+	-- The kit's paint is new and its rubber black. This has stood in the sun and in dust: a little
 	-- duller, dirt in the joins, and guards worn grey at their edges.
-	local worn = Forms.Put(batch, model, origin, { Grain = 1.3, Name = "Crate", Tints = { Cloth = Color3.new(0.26, 0.24, 0.2), Yellow = Color3.new(0.74, 0.7, 0.72) } })
+	local worn = Forms.Put(batch, model, origin, { Grain = 1.3, Name = "Crate", Tints = { Cloth = Color3.new(0.26, 0.24, 0.2), Yellow = Color3.new(0.92, 0.94, 0.85) } })
 	for name, wear in WEAR do
 		for key, value in wear do
 			worn[name]:SetMaterialParameter(key, value)
