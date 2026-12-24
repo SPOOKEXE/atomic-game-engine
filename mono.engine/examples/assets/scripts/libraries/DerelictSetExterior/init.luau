@@ -101,6 +101,7 @@ local gantry: Gantry.Built? = nil
 local dressed = -1
 -- `Only` is the one shot a lamp burns in; the others burn in both shots that see the port.
 local portLamps: { { Light: PointLight | SpotLight, Only: number? } } = {}
+local earth: { PointLight | SpotLight } = {}
 -- The sun on the astronaut of shot 14. The sun stands on the world's horizon, where the engine has
 -- no light left, and the rim on the rings is painted by their own shaders.
 local rim: Light? = nil
@@ -349,17 +350,29 @@ local function lamps(parent: Instance, origin: CFrame)
 	light(v3(-11.5, 2, 1.5), amber, 9, 10)
 end
 
+-- What the planet throws back at the near hub, its tanks and the neck, which turn their shaded side
+-- to shots 1 and 3. The gold is the kit's and knows no light of the planet, as the rest here does.
+local function earthlight(parent: Instance, origin: CFrame)
+	for _, at in { v3(153, 0, 42), v3(153, -46, 30) } do
+		local lamp = Kit.Lamp(parent, origin * C(at), Color3.fromRGB(96, 156, 255), 130, 72, { Name = "Earthlight" })
+		lamp.Enabled = false
+		table.insert(earth, lamp)
+	end
+end
+
 local function build(parent: Instance, origin: CFrame)
 	local began = os.clock()
 	home, dressed = origin, -1
 	table.clear(movers)
 	table.clear(portLamps)
+	table.clear(earth)
 	Machine.Port(origin:PointToWorldSpace(PORT), 0.3)
 	rings(parent, origin)
 	spine(parent, origin)
 	Head.Build(parent, origin, { Hull = { Material = Plating.Head() } })
 	fleet(parent, origin)
 	lamps(parent, origin)
+	earthlight(parent, origin)
 	rim = Kit.Lamp(parent, origin * C(DAWNED.Position + RIM_AT), Color3.fromRGB(255, 172, 92), 130, 7, { Name = "Rim" })
 	rim.Enabled = false
 	task.wait()
@@ -412,6 +425,9 @@ local function dress(shot: number)
 	end
 	for _, lamp in portLamps do
 		lamp.Light.Enabled = shot == 5 or (shot == 4 and lamp.Only == nil)
+	end
+	for _, lamp in earth do
+		lamp.Enabled = shot == 1 or shot == 3
 	end
 	if gantry ~= nil then
 		Stock.Show(gantry.Parts, shot == 3)

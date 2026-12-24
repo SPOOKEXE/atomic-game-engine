@@ -294,6 +294,9 @@ local function flaps(batch: Batch, edge: number, way: number, base: number, bite
 			return places[row * (columns + 1) + column + 1]
 		end
 		Mesh.Piece(batch)
+		-- The skin is two sheets with felt between them, which gape where they tore: `ends` are the
+		-- last rows of both, and what closes the gap is the dark edge that makes it a plate.
+		local ends: { { Vector3 } } = { {}, {} }
 		for _, side in { 1, -1 } do
 			local bag = if side == 1 then front else back
 			local first = bag.VertexCount
@@ -304,7 +307,10 @@ local function flaps(batch: Batch, edge: number, way: number, base: number, bite
 					local normal = along:Cross(on).Unit * side
 					local metres = u + wide * column / columns
 					local scorch = if side == 1 then math.clamp(0.15 + 0.85 * share[row + 1], 0, 1) * (if row < flat then 0 else 1) else 0.3
-					Mesh.Vertex(bag, place(column, row) + normal * 0.05, normal, base + row, if way > 0 then metres else PERIMETER - metres, batch.Seed, share[row + 1], scorch)
+					if row == rows then
+						table.insert(ends[if side == 1 then 1 else 2], place(column, row) + normal * (if side == 1 then 0.05 else 0.3))
+					end
+					Mesh.Vertex(bag, place(column, row) + normal * (if side == 1 then 0.05 else 0.05 + 0.25 * share[row + 1]), normal, base + row, if way > 0 then metres else PERIMETER - metres, batch.Seed, share[row + 1], scorch)
 				end
 			end
 			for row = 0, rows - 1 do
@@ -318,6 +324,17 @@ local function flaps(batch: Batch, edge: number, way: number, base: number, bite
 					end
 				end
 			end
+		end
+		local lip = back.VertexCount
+		for column = 0, columns do
+			local facing = (place(column, rows) - place(column, rows - 1)).Unit
+			for _, row in ends do
+				Mesh.Vertex(back, row[column + 1], facing, u + wide * column / columns, 0, batch.Seed, 0, 0.6)
+			end
+		end
+		for column = 0, columns - 1 do
+			local a = lip + column * 2
+			Mesh.Quad(back, a, a + 1, a + 3, a + 2)
 		end
 		u += wide
 	end
