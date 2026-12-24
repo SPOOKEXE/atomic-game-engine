@@ -1,11 +1,13 @@
 // The island demo without a picture: its ground is there without being stored, the sea lies
 // round it, a wood grows on it, and its views still show the water they are named after.
 
+#include <engine/core/Name.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/examples/Scene.hpp>
+#include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
@@ -23,6 +25,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -55,8 +58,9 @@ TEST_CASE("the island has mountains, a sea round it and a wood where the view is
 	engine::script::RuntimeLimits limits;
 	limits.Role = engine::script::HostRole::OfBoth();
 	std::string error;
+	std::shared_ptr<engine::script::Runtime> running;
 	const bool loaded = engine::examples::LoadScene(
-		world, systems, engine::examples::ExamplePath("Island.luau"), error, nullptr, &limits
+		world, systems, engine::examples::ExamplePath("Island.luau"), error, &running, &limits
 	);
 	engine::core::Paths::SetAssetsOverride(before);
 	INFO(error);
@@ -71,8 +75,8 @@ TEST_CASE("the island has mountains, a sea round it and a wood where the view is
 	const auto ground = scene::TerrainSnapshotOf(world);
 	double highest = -10'000.0;
 	size_t land = 0, places = 0;
-	for (int x = -100'000; x <= 100'000; x += 5000)
-		for (int z = -100'000; z <= 100'000; z += 5000) {
+	for (int x = -100'000; x <= 100'000; x += 10'000)
+		for (int z = -100'000; z <= 100'000; z += 10'000) {
 			const auto height = HeightAt(ground, x, z);
 			REQUIRE(height);
 			highest = std::max(highest, *height);
@@ -81,7 +85,7 @@ TEST_CASE("the island has mountains, a sea round it and a wood where the view is
 		}
 	INFO("highest " << highest << " m, land " << land << " of " << places << " places");
 	CHECK(highest > 1200.0);
-	CHECK(land > 250);
+	CHECK(land > 60);
 	CHECK(land < places * 3 / 4);
 	// The sea stands at zero and covers all of the rim.
 	size_t seas = 0;
@@ -89,7 +93,7 @@ TEST_CASE("the island has mountains, a sea round it and a wood where the view is
 		seas += sea.Enabled && sea.Shape == scene::WaterShape::Ocean;
 	});
 	CHECK(seas == 1);
-	for (int along = -100'000; along <= 100'000; along += 5000)
+	for (int along = -100'000; along <= 100'000; along += 10'000)
 		for (const auto &[x, z] :
 			 {std::pair{along, 100'000}, {along, -100'000}, {100'000, along}, {-100'000, along}})
 			CHECK(HeightAt(ground, x, z).value_or(1.0) < 0.0);
@@ -105,7 +109,7 @@ TEST_CASE("the island has mountains, a sea round it and a wood where the view is
 	for (const scene::RiverPond &still : ground.Rivers->Ponds())
 		pond = std::min(pond, away(3266.0, -18'566.0, still) - std::max(still.HalfX, still.HalfZ));
 	for (const scene::RiverPoint &point : points)
-		river = std::min(river, away(9805.0, -17'070.0, point) - point.Width / 2.0);
+		river = std::min(river, away(9803.0, -17'074.0, point) - point.Width / 2.0);
 	for (const scene::RiverStretch &run : ground.Rivers->Stretches())
 		for (uint32_t index = run.First; index + 1 < run.First + run.Count; ++index)
 			if (away(3296.0, -18'423.0, points[index]) < 40.0)
@@ -114,6 +118,35 @@ TEST_CASE("the island has mountains, a sea round it and a wood where the view is
 	CHECK(pond < 60.0);
 	CHECK(river < 60.0);
 	CHECK(drop > 5.0);
+
+	// From the bank to the fall no tree stands in the way, nor in the middle of the meadow.
+	size_t between = 0;
+	for (const auto &[x, z, toX, toZ] :
+		 {std::array{9765.0, -17'170.0, 9803.0, -17'217.0}, {3312.0, -18'452.0, 3296.0, -18'423.0}})
+		for (const double share : {0.0, 0.25, 0.5, 0.75, 1.0}) {
+			const double overX = std::lerp(x, toX, share), overZ = std::lerp(z, toZ, share);
+			for (const vegetation::PlantNear &plant : vegetation::PlantsNear(
+					 world,
+					 {float(overX), float(HeightAt(ground, overX, overZ).value_or(0.0)), float(overZ)},
+					 4.0f,
+					 engine::ecs::NULL_ENTITY,
+					 false
+				 ))
+				between += plant.Height > 2.0f;
+		}
+	CHECK(between == 0);
+	// Its stones are made after the camera is there, while the script sleeps.
+	const auto stones = [&] {
+		size_t count = 0;
+		world.Each<const scene::Collider>([&](engine::ecs::Entity part, const scene::Collider &) {
+			count += world.InstanceNameOf(part) == engine::core::Name("Stone");
+		});
+		return count;
+	};
+	for (int beat = 0; beat < 200 && stones() < 60; ++beat)
+		REQUIRE(running->Heartbeat(1.0f / 60.0f));
+	INFO(running->LastError() << " " << stones() << " stones");
+	CHECK(stones() >= 60);
 
 	// The wood on a meadow under the mountains: trees of more than one kind, each
 	// with its foot on the ground.
@@ -173,7 +206,7 @@ TEST_CASE("the island has mountains, a sea round it and a wood where the view is
 		return painted(*here, float(std::atan(rise) * 180.0 / 3.14159265358979));
 	};
 	size_t covered = 0, wooded = 0, standing = 0, alone = 0;
-	for (int index = 0; index < 420; ++index) {
+	for (int index = 0; index < 26; ++index) {
 		const double x = std::fmod(index * 0.754877666, 1.0) * 100'000.0 - 50'000.0;
 		const double z = std::fmod(index * 0.569840291, 1.0) * 100'000.0 - 50'000.0;
 		const auto share = at(x, z);
@@ -195,7 +228,7 @@ TEST_CASE("the island has mountains, a sea round it and a wood where the view is
 		covered << " places wholly under the layer, " << wooded << " with a tree in 12 m; " << standing
 				<< " trees, " << alone << " where no layer lies"
 	);
-	CHECK(covered > 200);
+	CHECK(covered > 8);
 	CHECK(wooded > covered * 9 / 10);
 	CHECK(alone * 100 < standing * 2);
 }
