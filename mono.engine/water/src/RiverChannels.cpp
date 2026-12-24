@@ -129,6 +129,15 @@ namespace engine::water {
 		}
 	}
 
+	float RapidsOf(float slope, float speed, float depth) {
+		// Past a Froude number of one, water outruns its own waves and breaks.
+		const float froude = std::fabs(speed) / std::sqrt(9.81f * std::max(depth, 0.05f));
+		return std::max(
+			EaseBetween((slope - RAPID_SLOPE) / (FALL_SLOPE - RAPID_SLOPE)),
+			EaseBetween((froude - 0.8f) / 1.2f)
+		);
+	}
+
 	RiverChannels::RiverChannels(
 		std::span<const ChannelPoint> points, std::span<const RiverStretch> stretches, float level
 	)
@@ -293,12 +302,7 @@ namespace engine::water {
 			section.Right = {-heading.Z, 0.0f, heading.X};
 			section.Along = run3.Magnitude() > PLUMB_METRES ? run3.Unit() : heading;
 			const float slope = flat > PLUMB_METRES ? std::max(-run3.Y / flat, 0.0f) : FALL_SLOPE;
-			// Past a Froude number of one, water outruns its own waves and breaks.
-			const float froude = std::fabs(section.Speed) / std::sqrt(9.81f * std::max(section.Depth, 0.05f));
-			section.Rapids = std::max(
-				EaseBetween((slope - RAPID_SLOPE) / (FALL_SLOPE - RAPID_SLOPE)),
-				EaseBetween((froude - 0.8f) / 1.2f)
-			);
+			section.Rapids = RapidsOf(slope, section.Speed, section.Depth);
 		}
 		const auto first = made.begin() + (piece.From - from);
 		return std::make_unique<const Sections>(first, first + piece.Steps + 1);

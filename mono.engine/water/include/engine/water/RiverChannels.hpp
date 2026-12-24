@@ -89,6 +89,13 @@ namespace engine::water {
 		float Side = 0.0f;
 	};
 
+	// How broken and white running water is, from 0 to 1.
+	//
+	// @param slope Metres it falls for each metre it runs.
+	// @param speed Metres a second.
+	// @param depth In metres.
+	float RapidsOf(float slope, float speed, float depth);
+
 	// The channels of some stretches of points, cut and in their grid. See the top of the file.
 	class RiverChannels {
 	  public:

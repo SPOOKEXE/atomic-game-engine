@@ -18,6 +18,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 
 namespace engine::water {
 	// One moving wave.
@@ -88,6 +89,11 @@ namespace engine::water {
 	// scaled by `fade`, and the water's velocity `below` metres under it.
 	[[nodiscard]] WavePoint
 	EvaluateWaves(const WaveSet &set, float restX, float restZ, float fade = 1.0f, float below = 0.0f);
+
+	// The same for some waves of a set.
+	[[nodiscard]] WavePoint EvaluateWaves(
+		std::span<const Wave> waves, float restX, float restZ, float fade = 1.0f, float below = 0.0f
+	);
 
 	// Peak angular frequency, in radians per second, of the fetch-limited JONSWAP
 	// sea `windSpeed` raises over `fetchMetres` of open water. Zero for no wind.

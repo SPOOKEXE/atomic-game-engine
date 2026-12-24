@@ -28,6 +28,8 @@ namespace engine::ecs {
 }
 
 namespace engine::water {
+	struct ChannelCutting;
+
 	// The system that runs `StepWater`.
 	inline constexpr std::string_view WATER_SYSTEM = "water.step";
 
@@ -67,6 +69,8 @@ namespace engine::water {
 		std::shared_ptr<const scene::RiverNetwork> Ground;
 		std::shared_ptr<const RiverChannels> GroundRivers;
 		//@}
+		// The next ones of these while they are made, or null.
+		std::shared_ptr<ChannelCutting> Cutting;
 		uint64_t Tick = 0;
 		bool Ready = false;
 	};
