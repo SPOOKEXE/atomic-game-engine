@@ -231,7 +231,9 @@ namespace engine::scene {
 				return true;
 			}
 		}
-		const auto *previous = store.Get<PreviousTransform>(part);
+		// A replica records no last tick. It draws the parts its own scripts made
+		// where they are.
+		const auto *previous = store.AdoptOnly() ? nullptr : store.Get<PreviousTransform>(part);
 		frame = previous == nullptr ? row->Frame : previous->Frame.NLerp(row->Frame, store.Time().Alpha);
 		return true;
 	}

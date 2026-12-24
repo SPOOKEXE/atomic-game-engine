@@ -50,7 +50,7 @@ namespace engine::scene {
 	//
 	// **Two production readers of the field, and beams are not among them.**
 	// `effects::ParticleSystem` places a spawn from it and `engine::render::CollectLights`
-	// places a lamp; `effects::BuildRibbons` calls `ResolveAttachment` below per
+	// places a lamp; `effects::BuildRibbons` calls `DrawnAttachment` below per
 	// beam instead, because a ribbon is built from two named attachments rather
 	// than from a walk over all of them. A caller that needs a world frame
 	// *during* the tick - a weld, a constraint - should call that one rather than
@@ -79,6 +79,28 @@ namespace engine::scene {
 	// @param attachment The attachment instance.
 	// @return Its world frame, or its local frame when it has no part parent.
 	core::CFrame ResolveAttachment(const ecs::Store &store, ecs::Entity attachment);
+
+	// Where a part carries what hangs on it in this picture: `RenderFrameOf` for a
+	// part that is drawn, its row for a hidden one. A hidden part has no sure last
+	// tick, because `SyncRendered` seeds one only for a part that appears.
+	//
+	// @param store The world.
+	// @param part  The part.
+	// @param frame Written only when this returns true.
+	// @return Whether the part has a placement.
+	bool DrawnCarrier(const ecs::Store &store, ecs::Entity part, core::CFrame &frame);
+
+	// Where an attachment is drawn in this picture, on its part's `DrawnCarrier`.
+	// A beam from a drawn part to a hidden one has one end between the ticks and
+	// the other at the tick, each on its own part.
+	//
+	// **Only for what is built for one picture**, a ribbon or a face image. What
+	// steps, and what a script reads, is at the tick.
+	//
+	// @param store      The world.
+	// @param attachment The attachment instance.
+	// @return Its drawn frame, or its local frame when it has no part parent.
+	core::CFrame DrawnAttachment(const ecs::Store &store, ecs::Entity attachment);
 
 	// The part an attachment is placed by, past any attachments between them.
 	//

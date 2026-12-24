@@ -4,6 +4,8 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/cameras/Visibility.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 
 #include <utility>
 #include <vector>
@@ -50,6 +52,20 @@ namespace engine::scene {
 		// An attachment on nothing keeps its local frame, which is what makes it
 		// usable as a bare point in space.
 		return part == ecs::NULL_ENTITY ? local : store.Get<Transform>(part)->Frame * local;
+	}
+
+	bool DrawnCarrier(const ecs::Store &store, ecs::Entity part, core::CFrame &frame) {
+		if (store.Has<Rendered>(part)) return RenderFrameOf(store, part, frame);
+		const auto *row = store.Get<Transform>(part);
+		if (row == nullptr) return false;
+		frame = row->Frame;
+		return true;
+	}
+
+	core::CFrame DrawnAttachment(const ecs::Store &store, ecs::Entity attachment) {
+		core::CFrame local, drawn;
+		const ecs::Entity part = AttachmentPart(store, attachment, local);
+		return part != ecs::NULL_ENTITY && DrawnCarrier(store, part, drawn) ? drawn * local : local;
 	}
 
 	size_t ResolveAttachments(ecs::Store &store) {

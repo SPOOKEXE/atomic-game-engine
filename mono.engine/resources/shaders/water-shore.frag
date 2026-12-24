@@ -38,6 +38,11 @@ void main() {
 	vec3 world = WorldAtLinearDepth(
 		view.Row.InverseViewProjection, view.Row.CameraDepth, LensMiddle(view.Row.ViewProjection), uv, axial
 	);
+	// Where waves run up a shore, `water-shore-ground.frag` knows what they wet.
+	vec2 over = world.xz - body.Row.Shore.Box.xy;
+	if (body.Row.Shore.Maps.z > 0.0 && all(greaterThan(over, vec2(0.0))) &&
+		all(lessThan(over, body.Row.Shore.Maps.xy * body.Row.Shore.Box.z)))
+		discard;
 	float surface = body.Row.Place.y, joined = 0.0, beyond;
 	if (int(body.Row.Extent.w) == WATER_RIVER) {
 		WaterSection a = sections.Row[inPiece], b = sections.Row[inPiece + 1];

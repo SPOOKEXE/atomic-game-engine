@@ -19,8 +19,8 @@ namespace engine::examples {
 
 		// Add a script here when menus should list it as a game and not as a feature
 		// on show. A name that is not staged is never listed.
-		constexpr std::array<std::string_view, 4> GAME_SCRIPT_DEMOS{
-			"Derelict.luau", "Island.luau", "Rally.luau", "Tuft.luau"
+		constexpr std::array<std::string_view, 5> GAME_SCRIPT_DEMOS{
+			"Derelict.luau", "Island.luau", "Oasis.luau", "Rally.luau", "Tuft.luau"
 		};
 
 		bool IsGame(DemoKind kind, std::string_view name) {

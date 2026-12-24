@@ -31,6 +31,8 @@ namespace engine::water {
 		constexpr float TOO_HIGH = 1.6f;
 		// Metres a second a wave would cross such ground, so that every cell gets a value.
 		constexpr float SLOWEST = 0.35f;
+		// Metres of such ground from which on less of a wave comes over it, and none does.
+		constexpr float DRY_FROM = 5.0f, DRY_AT = 10.0f;
 		// Metres of still water over which the sea turns into the sheet on a beach. A bar that
 		// lies deeper is only a bar.
 		constexpr float SHEET_BEGINS = 0.4f;
@@ -151,7 +153,7 @@ namespace engine::water {
 		// Of the ground, for every heading.
 		Plane Depth, Speed, Group, Steep, Climb, Edge, Ground, Felt, Sheet, Quick, Spare, Other;
 		// Of one of the three turns of a heading.
-		Plane Seconds, Late, Lateral, Energy, Crossed, Share, Climbs;
+		Plane Seconds, Late, Lateral, Energy, Crossed, Share, Climbs, Over;
 		std::vector<uint8_t> Reached;
 		// Cells the open sea comes in at. They keep what they started with.
 		std::vector<uint8_t> Inflow;
@@ -335,10 +337,10 @@ namespace engine::water {
 			);
 		}
 
-		std::array<Plane *, 26> Planes() {
-			return {&Depth,	 &Speed,  &Group,  &Steep,	 &Climb,  &Edge,	&Ground, &Felt,	   &Sheet,
-					&Quick,	 &Spare,  &Other,  &Seconds, &Late,	  &Lateral, &Energy, &Crossed, &Share,
-					&Climbs, &PlaceX, &PlaceZ, &Heights, &RunUps, &Stretch, &Torn,	 &Sideways};
+		std::array<Plane *, 27> Planes() {
+			return {&Depth,	 &Speed,  &Group,  &Steep,	 &Climb,  &Edge,	&Ground, &Felt,		&Sheet,
+					&Quick,	 &Spare,  &Other,  &Seconds, &Late,	  &Lateral, &Energy, &Crossed,	&Share,
+					&Climbs, &PlaceX, &PlaceZ, &Heights, &RunUps, &Stretch, &Torn,	 &Sideways, &Over};
 		}
 
 		void AddMemory();
@@ -439,6 +441,7 @@ namespace engine::water {
 									  (z == 0 && way[1] > 0.0f) || (z == CellsZ - 1 && way[1] < 0.0f);
 				Energy[cell] = Share[cell] = Climbs[cell] = 1.0f;
 				Crossed[cell] = Depth[cell];
+				Over[cell] = 0.0f;
 				Inflow[cell] = isInflow ? 1 : 0;
 				if (isInflow) Offer(cell, planeOf(x, z) / SeaSpeed);
 			}
@@ -475,6 +478,10 @@ namespace engine::water {
 				energy *=
 					1.0f - std::min(BREAKING_LOSS * Cell / std::max(felt, 0.7f) * (1.0f - calm * calm), 0.5f);
 			}
+			// The front crosses high ground so that every cell gets a value. What lies behind
+			// it, lower than the sea or not, stays dry.
+			Over[cell] = from.Of(Over) + (-depth > TOO_HIGH * waveHeight ? Cell : 0.0f);
+			const float comes = 1.0f - Ramp(DRY_FROM, DRY_AT, Over[cell]);
 			Energy[cell] = energy;
 			Share[cell] = std::sqrt(energy) * shoaled;
 			// Run-up goes by the height out at sea. Only a bar with deep water behind it takes
@@ -485,6 +492,8 @@ namespace engine::water {
 				Climbs[cell] = std::min(std::sqrt(crowd), 1.3f);
 			else
 				Climbs[cell] = depth > 1.5f * crossed + 0.3f ? std::min(before, Share[cell]) : before;
+			Share[cell] *= comes;
+			Climbs[cell] *= comes;
 		});
 		Add([this, way, share, isMiddle](int32_t z) {
 			for (int32_t x = 0; x < CellsX; x++) {

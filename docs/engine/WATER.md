@@ -63,8 +63,12 @@ in which it looks for a shore. Outside of it the sea is as open as before, and n
   ([Stockdon and others, 2006](https://pubs.usgs.gov/publication/70030520)). At a cliff or a wall the water goes up and down
   the face of it.
 - Water washes over a rock that stands a little over the still water, and leaves it dry between two waves.
+- A wave leaves things behind that outlast it. Foam drifts with the water and thins out in a few seconds, water runs off
+  rocks and down the sand, and wet ground is darker and shines, until it has dried from the top down in about a minute.
+  This works on terrain, meshes and parts alike.
 - What floats goes with the same waves, and `GetSurfaceAt` finds no water where the ground is dry at that moment. That
-  holds for a cave or a cellar under an island in the box too: it is dry.
+  holds for a cave or a cellar under an island in the box too: it is dry. So is a hollow inland, lower than the sea, behind
+  ten metres of ground that no wave climbs.
 
 Ground is everything that stands still and collides, and the smooth terrain, seen from straight above. What moves is no
 ground. A bridge or a pier with a closed deck hides the water under it and counts as land, so switch `CanQuery` off on its
@@ -171,6 +175,11 @@ out. A pipeline file saved before v0.28 has none of them and draws no water unti
 Mirrors, portals and wormholes show a plainer surface on the same waves. It mirrors the sky and nothing else, bends
 nothing, and works out what shows through it from the body's depth, not from its bed. So a lake seen in one has no foam
 along its shore or round what floats in it, and no pale shallows.
+
+What waves leave on a shore is drawn over the scene of an eye, and each client keeps its own. Mirrors, portals, wormholes and
+traced rays show that ground dry. A shore no eye looks at costs nothing, and one that comes into view again begins with
+the last nine seconds of its waves. Foam and wet ground are kept in cells of 25 cm, or larger ones where the box is wider
+than 256 m.
 
 In a frame that is [drawn small and built back up](RENDERING_PRESETS.md#the-upscale-node), `water-motion` draws the surfaces
 once more for the upscaler. It writes how far the waves lifted each pixel's water since the last frame, on the clock the

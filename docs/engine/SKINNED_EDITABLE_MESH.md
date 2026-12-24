@@ -156,6 +156,19 @@ rebuilt every presented frame. Edits to `InverseBindCFrame`, `RestCFrame`,
 `Transform` or the mesh positions show on the next frame without reimporting
 anything. The mesh may name fewer slots than the rig has.
 
+A skinned body is drawn between the last tick and this one, as every part is:
+the bones follow the part to where it is drawn, and the pose goes from the last
+tick's to this one's. A body that comes into the world is there at once. A pose
+written in `RunService.RenderStepped` is drawn as it was written.
+
+A script's camera is drawn where it was put, so one that follows a body belongs
+in `RenderStepped` and reads `GetRenderCFrame` of the body's part. One that is
+moved on `Heartbeat` steps once a tick, and the body slides against it.
+
+The part's own place is blended whoever writes it. Place a body on `Heartbeat`:
+one that is placed in `RenderStepped` is blended a second time and moves
+unevenly.
+
 ## ReadMesh
 
 `ContentService:ReadMesh(meshId)` returns what this world has received, or

@@ -112,6 +112,32 @@ namespace {
 	};
 }
 
+TEST_CASE("fewer lines bring plant levels nearer but never past half", "[render][foliage]") {
+	struct Shown {
+		uint32_t Lines;
+		float Scale, Detail;
+	};
+	constexpr Shown SHOWN[]{
+		{270, 1.0f, 0.5f},
+		{270, 0.25f, 0.5f},
+		{360, 1.0f, 0.5f},
+		{360, 0.25f, 0.5f},
+		{720, 1.0f, 0.5f},
+		{720, 0.25f, 0.5f},
+		{1080, 1.0f, 0.75f},
+		{1080, 0.25f, 0.5f},
+		{1440, 1.0f, 1.0f},
+		{1440, 0.5625f, 0.75f},
+		{1440, 0.25f, 0.5f},
+		{2160, 1.0f, 1.0f},
+		{2160, 0.25f, 0.75f}
+	};
+	for (const Shown &shown : SHOWN) {
+		INFO(shown.Lines << " lines of which " << shown.Scale << " are drawn");
+		CHECK(FoliageDetail(shown.Lines, shown.Scale) == shown.Detail);
+	}
+}
+
 TEST_CASE("plants are drawn, shaded and shadowed as parts are", "[render][foliage][gpu]") {
 	FoliagePictures pictures;
 	const core::Name cube(assets::BuiltinName(assets::BuiltinMesh::Cube));
@@ -190,15 +216,10 @@ TEST_CASE("plants are drawn, shaded and shadowed as parts are", "[render][foliag
 		// Distances are meant for 1440 lines. One that lies behind the plants there has them
 		// past it in this small picture.
 		const float lines = FoliageDetail(pictures.Target.Height, 1.0f);
-		CHECK(lines == float(pictures.Target.Height) / 1440.0f);
-		CHECK(FoliageDetail(1080, 1.0f) == 0.75f);
-		CHECK(FoliageDetail(1440, 1.0f) == 1.0f);
-		CHECK(FoliageDetail(2160, 1.0f) == 1.0f);
-		CHECK(FoliageDetail(2160, 0.25f) == 0.75f);
 		const auto differ = [&](const char *name) {
 			std::array<std::vector<uint8_t>, 2> taken;
 			for (const bool distant : {false, true}) {
-				world.Look().LodDistances[0] = distant ? 5000.0f : 30.0f;
+				world.Look().LodDistances[0] = distant ? 5000.0f : 9.0f;
 				view.Foliage = world.Collect();
 				taken[distant] = pictures.Take(view, 2, name);
 			}

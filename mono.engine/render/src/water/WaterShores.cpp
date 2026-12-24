@@ -6,6 +6,8 @@
 
 #include <engine/core/Log.hpp>
 
+#include <glm/gtc/packing.hpp>
+
 #include <algorithm>
 #include <cstring>
 #include <utility>
@@ -19,11 +21,17 @@ namespace engine::render {
 		static_assert(sizeof(water::ShoreCell) == sizeof(glm::vec4));
 		static_assert(sizeof(water::ShoreWay) == sizeof(glm::vec4));
 
-		SDL_GPUTexture *
-		MakeShoreImages(SDL_GPUDevice *device, uint32_t width, uint32_t height, uint32_t images) {
+		SDL_GPUTexture *MakeShoreImages(
+			SDL_GPUDevice *device,
+			uint32_t width,
+			uint32_t height,
+			uint32_t images,
+			SDL_GPUTextureType type = SDL_GPU_TEXTURETYPE_2D_ARRAY,
+			SDL_GPUTextureFormat format = SHORE_FORMAT
+		) {
 			SDL_GPUTextureCreateInfo info{};
-			info.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
-			info.format = SHORE_FORMAT;
+			info.type = type;
+			info.format = format;
 			info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
 			info.width = width;
 			info.height = height;
@@ -75,6 +83,16 @@ namespace engine::render {
 			const glm::vec4 none{};
 			if (NoShore == nullptr ||
 				!FillShoreImage(Device, command, NoShore, 0, 1, 1, std::as_bytes(std::span(&none, 1))))
+				return false;
+		}
+		if (NoMemory == nullptr) {
+			NoMemory = MakeShoreImages(
+				Device, 1, 1, 1, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+			);
+			// `NEVER_WET` in `water-shore-memory.glsl`.
+			const uint64_t dry = glm::packHalf4x16(glm::vec4(0.0f, 0.0f, 0.0f, -8.0f));
+			if (NoMemory == nullptr ||
+				!FillShoreImage(Device, command, NoMemory, 0, 1, 1, std::as_bytes(std::span(&dry, 1))))
 				return false;
 		}
 		for (const water::CompiledWater &body : field.Bodies)

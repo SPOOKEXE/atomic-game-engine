@@ -163,6 +163,7 @@ set(scene_libraries
 	MagicTests/TerrainCore
 	MagicTests/TerrainRuntime
 	Mirrors-1-world/MirrorFacets
+	Oasis/DemoViews
 	StressMirrors/MirrorFacets)
 
 foreach(pair IN LISTS scene_libraries)

@@ -1,6 +1,7 @@
 // `WaterWaves` in `engine-water.glsl` against `water::EvaluateWaves`, and
 // `WaterShoreWaves` in `engine-water-shore.glsl` against `water::EvaluateShore`, on a
-// real device: a boat floats on one and is drawn on the other.
+// real device: a boat floats on one and is drawn on the other. The noise their foam is
+// made of is tried on the way.
 
 #include "../RenderFixture.hpp"
 #include "water/WaterGpu.hpp"
@@ -64,7 +65,19 @@ layout(set = 2, binding = 0) uniform Inputs { Row Waves[16]; vec4 Setup; vec4 Bo
 #define WATER_SHORE_NOW shoreNow
 #define WATER_SHORE_LAST shoreLast
 )" + ShaderText("engine-water.glsl") +
-			   ShaderText("engine-water-shore.glsl") + R"(
+			   ShaderText("engine-water-shore.glsl") + ShaderText("engine-noise.glsl") + R"(
+// How far apart the corner that eight cells of noise share comes out in them. Each of the
+// seven before it is read a thousandth short of its end, where that corner is all it has.
+float NoiseGap(uint index) {
+	vec3 corner = vec3(float(index % 64u), float(index / 64u) + 130.0, -20.0);
+	float here = LookNoise(corner), gap = 0.0;
+	for (int side = 1; side < 8; side++) {
+		vec3 before = vec3(ivec3(side, side >> 1, side >> 2) & 1) / 1024.0;
+		gap = max(gap, abs(LookNoise(corner - before) - here));
+	}
+	return gap;
+}
+
 void main() {
 	uint index = gl_GlobalInvocationID.x;
 	vec2 rest = vec2(float(index % 64u), float(index / 64u)) * 16.25 - 511.875;
@@ -82,7 +95,7 @@ void main() {
 	WaterSurface surface = WaterWaves(rest, int(inputs.Setup.x), inputs.Setup.y, 0.0);
 	results.Values[index].Offset = vec4(surface.Offset, surface.Crowding);
 	results.Values[index].Normal = vec4(surface.Normal, WaterShoreFade(float(index) * 0.001, inputs.Setup.z));
-	results.Values[index].Velocity = vec4(surface.Velocity, 0.0);
+	results.Values[index].Velocity = vec4(surface.Velocity, NoiseGap(index));
 }
 )";
 	}
@@ -260,7 +273,8 @@ TEST_CASE("the shader's waves are the ones bodies float on", "[render][gpu][wate
 		uniforms.Setup = {0.0f, sea.Share, 3.0f, 0.0f};
 		PackWaves(uniforms, set);
 		const std::vector<ProbeRow> drawn = Probe(device, pipeline.get(), uniforms, sampler.get(), images);
-		float offset = 0.0f, normal = 0.0f, velocity = 0.0f, crowding = 0.0f, fade = 0.0f, tallest = 0.0f;
+		float offset = 0.0f, normal = 0.0f, velocity = 0.0f, crowding = 0.0f, fade = 0.0f, tallest = 0.0f,
+			  noise = 0.0f;
 		for (uint32_t index = 0; index < PLACES; index++) {
 			const float x = static_cast<float>(index % 64) * 16.25f - 511.875f;
 			const float z = static_cast<float>(index / 64) * 16.25f - 511.875f;
@@ -274,16 +288,20 @@ TEST_CASE("the shader's waves are the ones bodies float on", "[render][gpu][wate
 				fade, std::fabs(row.Normal.w - water::ShoreFadeAt(static_cast<float>(index) * 0.001f, 3.0f))
 			);
 			tallest = std::max(tallest, point.Offset.Y);
+			noise = std::max(noise, row.Velocity.w);
 		}
 		INFO(
 			"tallest " << tallest << " m; apart: offset " << offset << " m, normal " << normal
 					   << ", velocity " << velocity << " m/s, crowding " << crowding << ", fade " << fade
+					   << "; noise jumps by " << noise << " at the corner of a cell"
 		);
 		CHECK(offset < 0.001f);
 		CHECK(normal < 0.001f);
 		CHECK(velocity < 0.002f);
 		CHECK(crowding < 0.001f);
 		CHECK(fade < 0.0001f);
+		// Any bit the cells differ in is a line in the foam sooner or later.
+		CHECK(noise < 0.0001f);
 		CHECK((sea.Model == scene::WaterWaveModel::Calm) == (tallest == 0.0f));
 	}
 

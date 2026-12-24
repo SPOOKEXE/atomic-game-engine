@@ -322,6 +322,8 @@ namespace engine::render {
 		KeepInBudget();
 		PoseParts(state, view, budget.RefitTriangles);
 		GeometryBudget spent = budget;
+		// `PoseParts` has shared this out already. A second queue would only add to the wait.
+		spent.RefitTriangles = std::numeric_limits<uint64_t>::max();
 		// Ground comes by the hundred pieces while somebody walks, so its share of the tree
 		// over the instances is made over a few frames.
 		if (Ground.Arriving()) spent.InstanceWork = std::min(spent.InstanceWork, GROUND_INSTANCE_WORK);
@@ -511,11 +513,11 @@ namespace engine::render {
 		source.Triangles = entry.Whole.IndexCount / 3;
 	}
 
-	float RayScene::ReachOf(const Band &band) const {
+	float RayScene::ReachOf(const Band &band, float nearest) const {
 		float least = std::numeric_limits<float>::infinity();
 		for (const Eye &eye : Eyes)
 			least =
-				std::min(least, std::max(glm::distance(eye.At, band.At) - band.Radius, 0.0f) / eye.Pixels);
+				std::min(least, std::max(glm::distance(eye.At, band.At) - band.Radius, nearest) / eye.Pixels);
 		return Eyes.empty() ? 0.0f : least;
 	}
 
@@ -745,7 +747,8 @@ namespace engine::render {
 			PosedTriangles += Geometry.TriangleCount() - before;
 			part.PosedFrom = held->Slot;
 			part.PosedRevision = held->Revision;
-			part.PoseHash = 0;
+			part.PosedWith.clear();
+			part.LastPosed = part.PoseDue = 0;
 		}
 
 		HeldLook *look = grade.Flat ? LookFor(state, view, row, entry, true) : nullptr;
@@ -797,72 +800,96 @@ namespace engine::render {
 			for (const uint32_t index : RowParts)
 				if (Parts[index].Posed != NO_GEOMETRY) PosedParts.push_back(index);
 		}
-		PosesWaiting = 0;
-		if (PosedParts.empty()) return;
+		PoseWaits.resize(PosedParts.size());
+		if (PosedParts.empty()) {
+			Turns.Take({}, Count, budget);
+			return;
+		}
 		ENGINE_PROFILE_CAT("ray scene poses", core::ProfileCategory::Render);
 		const auto jointsOf = [&](const Part &part) {
 			return size_t(part.Row.SkinFirst) + part.Row.SkinCount > view.JointFrames.size()
 					   ? std::span<const core::CFrame>{}
 					   : view.JointFrames.subspan(part.Row.SkinFirst, part.Row.SkinCount);
 		};
-		PoseHashes.resize(PosedParts.size());
+		const auto entryOf = [&](const Part &part) -> const MeshEntry & {
+			return state.Meshes.Resolve(part.Made->Mesh, part.Made->Owner);
+		};
+		for (const uint32_t index : PosedParts) {
+			HeldMesh &worn = *Parts[index].Wears;
+			if (worn.ReachesOf == worn.Revision) continue;
+			worn.Reaches = ReachOfJoints(state.Meshes.HostVerticesOf(entryOf(Parts[index])));
+			worn.ReachesOf = worn.Revision;
+		}
+		// Without an eye any change counts, and without a budget nothing is put off.
+		const bool exact = Eyes.empty() || budget == std::numeric_limits<uint64_t>::max();
 		parallel::Jobs::For(
 			PosedParts.size(),
 			32,
 			[&](size_t begin, size_t end) {
+				// No eye shows what is nearer to it than this.
+				constexpr float NEAREST = 0.1f;
 				for (size_t index = begin; index < end; ++index) {
-					const auto joints = jointsOf(Parts[PosedParts[index]]);
-					// Never zero, which is a part not posed yet.
-					PoseHashes[index] = HashBytes(joints.data(), joints.size_bytes()) | 1;
+					const Part &part = Parts[PosedParts[index]];
+					PoseWait &wait = PoseWaits[index];
+					wait = {0.0f, 0.0f, part.Made->Triangles, part.LastPosed, part.PoseDue};
+					const auto joints = jointsOf(part);
+					if (joints.empty() ||
+						(joints.size() == part.PosedWith.size() &&
+						 std::memcmp(joints.data(), part.PosedWith.data(), joints.size_bytes()) == 0))
+						continue;
+					if (exact) {
+						wait.Pixels = std::numeric_limits<float>::infinity();
+						continue;
+					}
+					const Band &band = Bands[PosedParts[index]];
+					wait.Nearness = 1.0f / ReachOf(band, NEAREST);
+					if (part.LastPosed == 0)
+						// It stands as it was modelled, which may be wrong by all of it.
+						wait.Pixels = std::max(band.Radius * wait.Nearness, pose_error::SEEN * 2.0f);
+					else {
+						const glm::vec3 scale = glm::abs(part.Scale);
+						wait.Pixels = PoseShift(part.Wears->Reaches, part.PosedWith, joints) *
+									  std::max({scale.x, scale.y, scale.z}) * wait.Nearness;
+					}
 				}
 			},
 			128
 		);
-		struct Waiting {
-			uint64_t LastPosed;
+		const std::span<const uint32_t> taken = Turns.Take(PoseWaits, Count, budget);
+		for (size_t index = 0; index < PosedParts.size(); ++index)
+			Parts[PosedParts[index]].PoseDue = PoseWaits[index].Due;
+		struct Pose {
 			uint32_t Part;
-			uint64_t Hash;
 			std::span<const assets::MeshVertex> Vertices;
 			std::vector<glm::vec3> Positions, Normals;
 		};
-		std::vector<Waiting> waiting;
-		for (size_t index = 0; index < PosedParts.size(); ++index) {
-			const Part &part = Parts[PosedParts[index]];
-			if (PoseHashes[index] == part.PoseHash || jointsOf(part).empty()) continue;
-			waiting.push_back({part.LastPosed, PosedParts[index], PoseHashes[index], {}, {}, {}});
-		}
-		// Longest since its last pose first, so a crowd past the budget takes turns.
-		std::stable_sort(waiting.begin(), waiting.end(), [](const Waiting &a, const Waiting &b) {
-			return a.LastPosed < b.LastPosed;
-		});
+		std::vector<Pose> poses;
+		poses.reserve(taken.size());
 		uint64_t spent = 0;
-		size_t done = 0;
-		for (; done < waiting.size(); ++done) {
-			const Part &part = Parts[waiting[done].Part];
-			const MeshEntry &entry = state.Meshes.Resolve(part.Made->Mesh, part.Made->Owner);
-			const uint64_t triangles = entry.Whole.IndexCount / 3;
-			if (spent > 0 && spent + triangles > budget) break;
-			spent += std::max<uint64_t>(triangles, 1);
-			waiting[done].Vertices = state.Meshes.HostVerticesOf(entry);
+		for (const uint32_t index : taken) {
+			const uint32_t part = PosedParts[index];
+			poses.push_back({part, state.Meshes.HostVerticesOf(entryOf(Parts[part])), {}, {}});
+			spent += PoseWaits[index].Triangles;
 		}
 		parallel::Jobs::For(
-			done,
+			poses.size(),
 			1,
 			[&](size_t begin, size_t end) {
-				for (Waiting &pose : std::span(waiting).subspan(begin, end - begin))
+				for (Pose &pose : std::span(poses).subspan(begin, end - begin))
 					SkinMesh(pose.Vertices, jointsOf(Parts[pose.Part]), pose.Positions, pose.Normals);
 			},
 			// Fewer are done before another thread has woken.
 			spent < 2048 ? std::numeric_limits<size_t>::max() : 2
 		);
-		for (Waiting &pose : std::span(waiting).first(done)) {
+		for (Pose &pose : poses) {
 			Part &part = Parts[pose.Part];
 			Geometry.Pose(part.Posed, std::move(pose.Positions), std::move(pose.Normals));
-			part.PoseHash = pose.Hash;
+			const auto joints = jointsOf(part);
+			part.PosedWith.assign(joints.begin(), joints.end());
 			part.LastPosed = Count;
+			part.PoseDue = 0;
 		}
-		PosesWaiting = uint32_t(waiting.size() - done);
-		Done.Poses += done;
+		Done.Poses += poses.size();
 	}
 
 	std::shared_ptr<const std::vector<RayScene::Identity>> RayScene::Identities() {

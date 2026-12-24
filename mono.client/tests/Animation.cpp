@@ -112,3 +112,52 @@ TEST_CASE(
 	CHECK(replica.Get<scene::AnimationTrack>(track)->TimePosition == 0.5f);
 	CHECK(replica.Get<scene::Bone>(bone)->Transform.Position.X == Catch::Approx(2));
 }
+
+TEST_CASE("a joined world draws a skinned body where it draws its part", "[client][animation][replica]") {
+	using namespace engine;
+	AnimationWorkers workers;
+	client::RegisterClientComponents();
+	scene::RegisterSceneClasses();
+	ecs::Store authority("skinned.authority");
+	scene::PartDesc description;
+	description.Class = ecs::Classes::Find(core::Name("SkinnedMeshPart"));
+	const auto rig = scene::MakePart(authority, description);
+	REQUIRE(rig != ecs::NULL_ENTITY);
+	authority.Set(rig, scene::Skeleton{core::Name("host.rig"), 1, {}});
+	const auto bone = authority.CreateInstance(scene::BoneClass(), "Root");
+	REQUIRE(authority.SetParent(bone, rig));
+	scene::Bone joint;
+	joint.Rest = core::CFrame(core::Vector3{0, 1, 0});
+	authority.Set(bone, joint);
+	core::ByteWriter snapshot;
+	REQUIRE(authority.Save(snapshot));
+	ecs::Store replica("skinned.replica");
+	core::ByteReader reader(snapshot.Bytes());
+	REQUIRE(replica.Load(reader));
+	replica.SetAdoptOnly(true);
+	ecs::Scheduler scheduler;
+	REQUIRE(client::BuildReplicatedWorld(replica, scheduler) != nullptr);
+
+	// The part goes a metre a tick and is drawn some ticks behind what arrived.
+	bool between = false;
+	for (uint64_t tick = 1; tick <= 12; ++tick) {
+		replica.GetMutable<scene::Transform>(rig)->Frame =
+			core::CFrame(core::Vector3{static_cast<float>(tick), 0, 0});
+		client::RecordReplicatedTick(replica, tick);
+		replica.AdvanceTick(1.0f / 60.0f);
+		for (int picture = 0; picture < 4; ++picture) {
+			replica.SetFrame(1.0f / 240.0f, static_cast<float>(picture) / 4.0f);
+			scheduler.RunPhases(replica, ecs::Phase::PreRender, ecs::Phase::PreRender);
+			const auto *draw = replica.Resource<render::DrawList>();
+			REQUIRE(draw != nullptr);
+			REQUIRE(draw->Instances.size() == 1);
+			REQUIRE(draw->JointFrames.size() == 1);
+			const core::Vector3 part = draw->Instances[0].Frame.Position;
+			const core::Vector3 worn = (draw->Instances[0].Frame * draw->JointFrames[0]).Position;
+			INFO("tick " << tick << " picture " << picture << ": part " << part.X << ", body " << worn.X);
+			CHECK((worn - part - core::Vector3{0, 1, 0}).Magnitude() < 1e-3f);
+			between = between || part.X < static_cast<float>(tick) - 0.1f;
+		}
+	}
+	CHECK(between);
+}
