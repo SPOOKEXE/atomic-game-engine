@@ -235,6 +235,7 @@ namespace engine::render {
 		frame.ToSun = Owner.CurrentLighting().Direction.Unit() * -1.0f;
 		frame.Seconds = State->AnimationSeconds;
 		frame.Impostors = Recording.GraphEnabled(core::Name("impostors"));
+		frame.Detail = FoliageDetail(Prepared.OutputHeight, Prepared.Pipeline->Upscale.Scale);
 		State->Foliage->Prepare(*State, Live.Command, source, frame);
 		// Rays find the light of the sky themselves, crowns and all.
 		const bool shaded = drawn && !Recording.GraphEnabled(core::Name("ray-trace")) &&

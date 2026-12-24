@@ -28,7 +28,9 @@
 #include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -162,6 +164,18 @@ namespace engine::render {
 		bool Fades = true;
 	};
 
+	// How much nearer coarser levels start in a picture of fewer lines than their
+	// distances are meant for. More lines keep those, so 4K draws no more triangles.
+	//
+	// @param shown Lines of the finished picture.
+	// @param scale The share of them the profile draws. The finished picture is built up
+	//        from several frames and shows more than one, so the lines that count lie
+	//        between the two.
+	inline float FoliageDetail(uint32_t shown, float scale) {
+		constexpr float MEANT_FOR = 1440.0f;
+		return std::min(float(shown) * std::sqrt(std::clamp(scale, 0.0f, 1.0f)) / MEANT_FOR, 1.0f);
+	}
+
 	// Everything a frame's foliage is prepared from.
 	struct FoliageFrame {
 		std::array<FoliageLook, size_t(FoliageEye::Count)> Looks;
@@ -172,6 +186,9 @@ namespace engine::render {
 		double Seconds = 0.0;
 		// Whether far plants may be impostors, which takes the `impostors` node.
 		bool Impostors = false;
+		// What every mesh level's distance is multiplied by, and that of an impostor whose
+		// species leaves it to the engine. They are meant for a picture 1440 lines high.
+		float Detail = 1.0f;
 	};
 
 	// What the last prepared view asked of the device, for panels and tests.
@@ -593,6 +610,7 @@ namespace engine::render {
 		bool Trodden = false;
 		std::vector<Trail> Trails;
 		bool Impostors = false;
+		float Detail = 1.0f;
 		uint64_t Serial = 0;
 		uint64_t MovedFrame = 0;
 		FoliageCounts Last;

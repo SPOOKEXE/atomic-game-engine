@@ -187,6 +187,27 @@ TEST_CASE("plants are drawn, shaded and shadowed as parts are", "[render][foliag
 		view.Foliage = world.Collect();
 		const auto coarse = pictures.Take(view, 2, "coarse.bmp");
 		CHECK(FoliageDiffering(unshadowed, coarse, 12) > 300);
+		// Distances are meant for 1440 lines. One that lies behind the plants there has them
+		// past it in this small picture.
+		const float lines = FoliageDetail(pictures.Target.Height, 1.0f);
+		CHECK(lines == float(pictures.Target.Height) / 1440.0f);
+		CHECK(FoliageDetail(1080, 1.0f) == 0.75f);
+		CHECK(FoliageDetail(1440, 1.0f) == 1.0f);
+		CHECK(FoliageDetail(2160, 1.0f) == 1.0f);
+		CHECK(FoliageDetail(2160, 0.25f) == 0.75f);
+		const auto differ = [&](const char *name) {
+			std::array<std::vector<uint8_t>, 2> taken;
+			for (const bool distant : {false, true}) {
+				world.Look().LodDistances[0] = distant ? 5000.0f : 30.0f;
+				view.Foliage = world.Collect();
+				taken[distant] = pictures.Take(view, 2, name);
+			}
+			return FoliageDiffering(taken[0], taken[1], 12);
+		};
+		CHECK(differ("few-lines.bmp") > 300);
+		pictures.Target = {960, 1440};
+		CHECK(differ("many-lines.bmp") == 0);
+		pictures.Target = {320, 240};
 		// The first level again, by asking for it from further away.
 		world.Look().LodDistances[0] = 500.0f;
 		view.Foliage = world.Collect();
@@ -196,7 +217,7 @@ TEST_CASE("plants are drawn, shaded and shadowed as parts are", "[render][foliag
 		world.Look().Meshes[1] = cube;
 		for (const float start : {3.0f, 5.0f, 7.0f, 9.0f, 11.0f, 13.0f, 17.0f, 23.0f}) {
 			INFO("second level from " << start);
-			world.Look().LodDistances[0] = start;
+			world.Look().LodDistances[0] = start / lines;
 			view.Foliage = world.Collect();
 			CHECK(FoliageDiffering(unshadowed, pictures.Take(view, 2, "between.bmp"), 2) == 0);
 		}

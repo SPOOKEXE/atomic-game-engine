@@ -581,7 +581,8 @@ namespace engine::render {
 		float before = 0.0f;
 		for (uint32_t rung = 1; rung < ladder.Count; ++rung) {
 			const float asked = species.LodDistances[levels[rung] - 1];
-			before = std::max(before, asked > 0.0f ? asked : size * FOLIAGE_LEVEL_SIZES[levels[rung] - 1]);
+			const float at = asked > 0.0f ? asked : size * FOLIAGE_LEVEL_SIZES[levels[rung] - 1];
+			before = std::max(before, at * Detail);
 			row.Starts[rung - 1] = before;
 		}
 		const bool camera = &tables == &Own;
@@ -590,16 +591,13 @@ namespace engine::render {
 			(camera ? ImpostorSurface != nullptr && ImpostorShadow != nullptr : ImpostorPicture != nullptr);
 		if (impostors) {
 			const MeshEntry &coarsest = *ladder.Meshes[ladder.MeshCount - 1];
-			ladder.ImpostorStart = std::max(
-				before,
-				species.ImpostorDistance > 0.0f
-					? species.ImpostorDistance
-					: scene::ImpostorDistance(
-						  row.Centre.w,
-						  scene::ImpostorPixels(coarsest.Whole.IndexCount / 3, FOLIAGE_QUAD_AREA),
-						  FOLIAGE_FOCAL
-					  )
+			const float derived = scene::ImpostorDistance(
+				row.Centre.w,
+				scene::ImpostorPixels(coarsest.Whole.IndexCount / 3, FOLIAGE_QUAD_AREA),
+				FOLIAGE_FOCAL * Detail
 			);
+			ladder.ImpostorStart =
+				species.ImpostorDistance > 0.0f ? species.ImpostorDistance : std::max(before, derived);
 			if (state.ImpostorsEverywhere) ladder.ImpostorStart = FOLIAGE_AT_ONCE;
 			// The finest mesh is what it is a picture of, holes and all.
 			ladder.ImpostorKey = scene::MixSignature(
@@ -608,6 +606,11 @@ namespace engine::render {
 			);
 			ladder.Impostor = state.Impostors->Find(ladder.ImpostorKey, *ladder.Meshes[0]);
 			if (ladder.Impostor != nullptr) {
+				// Levels that would start behind the author's distance are never reached.
+				while (!state.ImpostorsEverywhere && ladder.MeshCount > 1 &&
+					   row.Starts[ladder.MeshCount - 2] >= ladder.ImpostorStart)
+					--ladder.MeshCount;
+				ladder.Count = ladder.MeshCount;
 				row.Starts[ladder.Count - 1] = ladder.ImpostorStart;
 				// Every rung before it ends at once too, so the impostor is what is drawn.
 				if (state.ImpostorsEverywhere)
@@ -1211,6 +1214,7 @@ namespace engine::render {
 			});
 		std::erase_if(Trails, [&](const Trail &trail) { return trail.Seen + FOLIAGE_KEPT_FRAMES < Serial; });
 		Impostors = frame.Impostors && state.Impostors != nullptr;
+		Detail = frame.Detail;
 		if (view.Foliage.empty() || !Load(state)) return;
 		if (!SquareSent && Square.Handle != nullptr) {
 			constexpr static std::array<uint32_t, 6> SQUARE{0, 1, 2, 3, 4, 5};

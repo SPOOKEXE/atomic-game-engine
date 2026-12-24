@@ -790,9 +790,13 @@ namespace engine::scene {
 			{"Lod1MeshId", "The next coarser mesh. The first empty level ends the ladder."},
 			{"Lod2MeshId", "The mesh after that."},
 			{"Lod3MeshId", "The coarsest mesh."},
-			{"Lod1Distance", "Metres at which level one takes over; 0 works it out from size on screen."},
-			{"Lod2Distance", "Metres at which level two takes over; 0 works it out."},
-			{"Lod3Distance", "Metres at which level three takes over; 0 works it out."},
+			{"Lod1Distance",
+			 "Metres at which level one takes over, through a lens of 70 degrees in a picture of 1440 lines "
+			 "or "
+			 "more. Fewer lines bring it nearer: at 1080 to three quarters. 0 works it out from size on "
+			 "screen."},
+			{"Lod2Distance", "The same for level two; 0 works it out."},
+			{"Lod3Distance", "The same for level three; 0 works it out."},
 			{"ImpostorDistance", "Metres at which a flat image takes over; 0 works it out, -1 never."},
 			{"CullDistance", "Metres past which the plant is not drawn; 0 never hides it."},
 			{"WindStrength", "Metres the top of the plant leans in a wind of 10 m/s."},
