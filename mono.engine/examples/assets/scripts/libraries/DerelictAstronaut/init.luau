@@ -66,6 +66,7 @@ local Rig = require(script.Rig)
 local Screen = require(script.Screen)
 local Suit = require(script.Suit)
 
+local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
 
 local Astronaut = {}
@@ -81,13 +82,14 @@ type State = {
 	_suit: Material,
 	_torch: MeshPart,
 	_glass: Material,
-	_light: SpotLight,
+	_lights: { SpotLight },
 	_bones: { Bone },
 	_solved: Rig.Solved,
 	_held: { [string]: Held },
 	_frame: CFrame,
 	_page: number,
 	_lit: number,
+	_painted: number,
 	_playing: { Disconnect: (any) -> () }?,
 }
 export type Astronaut = typeof(setmetatable({} :: State, Astronaut))
@@ -162,16 +164,22 @@ function Astronaut.new(parent: Instance): Astronaut
 	torch.Transparency = 1
 	torch.Parent = model
 	local glass = Suit.Material(torch)
-	local light = Instance.new("SpotLight")
-	light.Name = "Beam"
-	light.Face = Enum.NormalId.Front
-	light.Angle = 34
-	light.Range = 26
-	light.Brightness = 9
-	light.Color = Color3.fromRGB(255, 241, 219)
-	light.Shadows = true
-	light.Enabled = false
-	light.Parent = torch
+	-- A cone of the engine ends in a narrow edge, so the beam is a hot core in a wide weak one. Only
+	-- the core casts shadows. Two and no more: a frame takes 16 lamps.
+	local lights: { SpotLight } = {}
+	for _, cone in { { Name = "Core", Angle = 25, Brightness = 5.5 }, { Name = "Rim", Angle = 42, Brightness = 2.8 } } do
+		local light = Instance.new("SpotLight")
+		light.Name = cone.Name
+		light.Face = Enum.NormalId.Front
+		light.Angle = cone.Angle
+		light.Range = 26
+		light.Brightness = cone.Brightness
+		light.Color = Color3.fromRGB(255, 241, 219)
+		light.Shadows = cone.Name == "Core"
+		light.Enabled = false
+		light.Parent = torch
+		table.insert(lights, light)
+	end
 
 	local self = setmetatable(
 		{
@@ -181,13 +189,14 @@ function Astronaut.new(parent: Instance): Astronaut
 			_suit = suit,
 			_torch = torch,
 			_glass = glass,
-			_light = light,
+			_lights = lights,
 			_bones = Rig.Bones(part),
 			_solved = { Frames = {}, Flex = {}, Missed = 0 },
 			_held = {},
 			_frame = CFrame.identity,
 			_page = -1,
 			_lit = -1,
+			_painted = -1,
 			_playing = nil,
 		} :: State,
 		Astronaut
@@ -230,13 +239,24 @@ function Astronaut._Show(self: Astronaut, clip: string, seconds: number, frame: 
 	if lit ~= self._lit then
 		self._lit = lit
 		self._torch.Transparency = if lit > 0 then 0 else 1
-		self._light.Enabled = lit > 0;
+		for _, light in self._lights do
+			light.Enabled = lit > 0
+		end;
 		(self._glass :: any):SetMaterialParameter("torch", 14 * lit)
 	end
 	local page = shown.Page or 0
 	if page ~= self._page then
 		self._page = page;
 		(self._suit :: any):SetMaterialParameter("page", page)
+	end
+
+	-- Traced mirrors show the real room; a trace of the painted one covers their first moments.
+	-- The profile is nil until a script sets one.
+	local profile = Lighting.RenderingProfile :: string?
+	local painted = if profile and profile:find("Traced", 1, true) then 0.3 else 1
+	if painted ~= self._painted then
+		self._painted = painted;
+		(self._suit :: any):SetMaterialParameter("painted", painted)
 	end
 
 	for _, held in self._held do

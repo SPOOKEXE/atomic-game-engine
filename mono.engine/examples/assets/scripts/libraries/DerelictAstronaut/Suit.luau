@@ -30,6 +30,7 @@ local SOURCE = [[
 #include "engine/look"
 #pragma parameter float torch = 0
 #pragma parameter float page = 0
+#pragma parameter float painted = 1
 #pragma texture screen
 
 const int CLOTH = 0, ORANGE = 1, GLOVE = 2, RUBBER = 3, BLUE = 4, STEEL = 5, SHELL = 6, VISOR = 7;
@@ -50,7 +51,7 @@ float Weave(vec2 at, float pitch, float pixel) {
 float Crumple(vec3 p, float pixel) {
 	float broad = LookNoise(p * vec3(31.0, 31.0, 44.0));
 	float middle = LookNoise(p * vec3(58.0, 58.0, 83.0) + 7.7) * 2.0 - 1.0;
-	float height = broad * 0.0022 + sqrt(middle * middle + 0.09) * 0.00125;
+	float height = broad * 0.0019 + sqrt(middle * middle + 0.12) * 0.0008;
 	// Only a close camera sees these, so only there are they paid for.
 	if (pixel < 0.0016) {
 		float fine = LookNoise(p * 171.0 + 3.1) * 2.0 - 1.0;
@@ -80,6 +81,19 @@ float Scratches(vec3 p) {
 	return smoothstep(0.80, 0.95, max(n, m)) * smoothstep(0.35, 0.7, LookNoise(p * 40.0));
 }
 
+// A room for the visor to mirror where no ray brings the real one: a dark floor, a soft horizon with
+// shapes on it, and two broken rows of lamps on a ceiling. `way` is where the mirrored look goes.
+float PaintedRoom(vec3 way) {
+	float shapes = 0.7 + 0.6 * LookNoise(way * vec3(4.0, 1.5, 4.0) + 2.3);
+	float floor_ = mix(0.10, 0.42, smoothstep(-0.8, -0.03, way.y));
+	float above = mix(1.05, 0.20, smoothstep(0.0, 0.65, way.y));
+	float room = mix(floor_, above * shapes, smoothstep(-0.07, 0.06, way.y));
+	vec2 ceiling = way.xz / max(way.y, 0.12);
+	float row = 1.0 - smoothstep(0.03, 0.17, abs(abs(ceiling.x + 0.22) - 0.75));
+	float lit = smoothstep(0.10, 0.18, abs(fract(ceiling.y * 0.42 + 0.2) - 0.5));
+	return room + 4.0 * row * lit * smoothstep(0.24, 0.46, way.y);
+}
+
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	int kind = int(i.Attributes[0].x + 0.5);
 	float fold = i.Attributes[0].y, shade = i.Attributes[0].z, dirt = i.Attributes[0].w;
@@ -106,14 +120,14 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	bool cloth = kind == CLOTH || kind == ORANGE || kind == GLOVE || kind == STRAP;
 	if (cloth) {
 		// A far figure has these bumps smaller than a pixel and goes without them.
-		float height = 0.0017;
+		float height = 0.0014;
 		vec2 slope = vec2(0.0);
 		if (pixel < 0.012) {
 			float reach = max(pixel * 0.7, 0.00022);
 			height = ClothHeight(p, abs(lay), kind, pixel);
 			slope.x = ClothHeight(p + along * reach, abs(lay), kind, pixel) - height;
 			slope.y = ClothHeight(p + aside * reach, abs(lay), kind, pixel) - height;
-			slope = clamp(slope / reach, -0.8, 0.8) * (1.0 - smoothstep(0.003, 0.012, pixel));
+			slope = clamp(slope / reach, -0.6, 0.6) * (1.0 - smoothstep(0.003, 0.012, pixel));
 		}
 		float stitches = 0.0;
 		// A sewn seam: a groove, with a row of stitches beside it.
@@ -138,7 +152,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// Small dark spots of oil.
 		colour *= 1.0 - 0.45 * Drops(p * 17.0, blot);
 		colour = mix(colour, colour * 0.45 + 0.02, stitches);
-		float hollow = clamp((height - 0.0017) / 0.0011, -1.0, 1.0);
+		float hollow = clamp((height - 0.0014) / 0.0009, -1.0, 1.0);
 		colour *= 1.0 + 0.10 * hollow;
 		o.Occlusion *= (1.0 - 0.42 * valley) * (0.94 + 0.06 * hollow);
 		o.Albedo = colour;
@@ -152,6 +166,14 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		o.Albedo = mix(vec3(1.0, 0.53, 0.11), vec3(0.42, 0.33, 0.21), clamp(dust + hair * 0.5, 0.0, 1.0));
 		o.Metalness = 1.0 - dust * 0.5;
 		o.Roughness = 0.055 + dust * 0.45 + hair * 0.2;
+		// The painted room takes the place of most of the plain ambient light, at the brightness of
+		// the scene, so it never glows in the dark. The rim mirrors at a flat angle and goes pale.
+		float facing = clamp(dot(i.Normal, i.View), 0.0, 1.0);
+		float rim = pow(1.0 - facing, 3.0);
+		vec3 around = max(lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * 0.5 + lighting.Direct.rgb * 0.03, vec3(0.012));
+		float room = PaintedRoom(reflect(-i.View, i.Normal)) * (1.0 - dust * 1.5) * mix(0.62, 1.0, rim);
+		o.Emissive = around * mix(o.Albedo, vec3(1.0, 0.80, 0.50), rim) * (room + 1.4 * rim) * 2.5 * painted;
+		o.Occlusion *= 1.0 - 0.75 * painted;
 	} else if (kind == SHELL) {
 		float worn = Scratches(p) + smoothstep(0.70, 0.78, LookFbm(p * 48.0)) * 0.8 * smoothstep(0.42, 0.62, broad + dirt * 0.3);
 		float grime = clamp(dirt * (0.3 + blot) + smoothstep(0.55, 0.8, broad) * 0.35, 0.0, 1.0);
