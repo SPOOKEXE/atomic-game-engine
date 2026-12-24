@@ -138,7 +138,8 @@ function(_mono_add_shaders name target defines)
 		add_custom_command(
 			OUTPUT "${spv}"
 			COMMAND "${CMAKE_COMMAND}"
-				"-DMONO_SHADER_CACHE=${CMAKE_SOURCE_DIR}/.cache/shaders"
+				"-DMONO_SHADER_ROOT=${CMAKE_SOURCE_DIR}"
+				"-DMONO_SHADER_CACHE=${MONO_SHADER_CACHE_DIR}"
 				"-DMONO_SHADER_COMPILER=${MONO_GLSLC}"
 				"-DMONO_SHADER_COMPILER_ID=${MONO_GLSLC_ID}"
 				"-DMONO_SHADER_SOURCE=${shader}"
