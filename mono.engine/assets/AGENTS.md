@@ -110,6 +110,12 @@ Each is a unit shape about its origin, from -0.5 to +0.5, since the renderer fol
   the search is exact only because rounding cannot reorder them.
 - `LocomotionSet` is authored in code. A change to it changes baked databases, so bump nothing, but expect new bytes.
 
+## Packaged names
+
+- `Packaged.hpp` is the only rule for `demoassets/` names and the only place that turns one into a path. The name can come
+  from a server, so it is checked before it touches the disk.
+- `IsPackagedName` also answers for `@profile/demoassets/`. Code that refuses the prefix must use it, never a compare.
+
 ## Forms, kinds and policy
 
 - `ContentForm.cpp` has the only extension table: form, kind and whether it is a source. Add no second one. Derive
