@@ -44,7 +44,8 @@ local WORN = [[
 vec3 Grime(vec2 at, float size, float wide) {
 	float texels = wide / size * 1024.0;
 	vec3 lost = smoothstep(vec3(48.0, 8.0, 3.0), vec3(256.0, 48.0, 18.0), vec3(texels));
-	return mix(texture(grime, at).rgb, vec3(0.5, 0.5, 0.38), lost);
+	vec3 mean = vec3(0.5, 0.5, 0.38);
+	return lost.r < 1.0 ? mix(textureLod(grime, at, 0.0).rgb, mean, lost) : mean;
 }
 
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
@@ -56,23 +57,23 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float footprint = max(slope.x, slope.y);
 	vec2 across = dFdx(i.MeshUV) * 0.25, down = dFdy(i.MeshUV) * 0.25;
 	float away = smoothstep(1.2, 5.0, footprint);
-	vec4 colour = texture(colourMap, i.MeshUV);
+	// Each picture is read only where it shows, so a far pixel costs no more than a near one.
+	vec4 colour = away < 1.0 ? textureLod(colourMap, i.MeshUV, 0.0) : vec4(0.5);
 	vec3 packed = vec3(PackedPbrValue(i.MeshUV, 0.0), PackedPbrValue(i.MeshUV, 1.0), PackedPbrValue(i.MeshUV, 2.0));
-	vec3 relief = textureLod(normalMap, i.MeshUV, 0.0).xyz;
+	vec3 relief = footprint < 14.0 ? textureLod(normalMap, i.MeshUV, 0.0).xyz : vec3(0.5, 0.5, 1.0);
 	if (footprint > 1.2 && footprint < 14.0) {
 		// Four places inside the pixel, so creases and seams last three times as far.
 		relief = 0.25 * (textureLod(normalMap, i.MeshUV + across + down, 0.0).xyz + textureLod(normalMap, i.MeshUV + across - down, 0.0).xyz +
 						 textureLod(normalMap, i.MeshUV - across + down, 0.0).xyz + textureLod(normalMap, i.MeshUV - across - down, 0.0).xyz);
 	}
-	vec4 small = texture(far, i.MeshUV);
+	vec4 small = away > 0.0 ? textureLod(far, i.MeshUV, 0.0) : vec4(0.5);
 	if (footprint > 8.0) {
-		// Farther still the small map is too fine as well: the mean of sixteen places, spread in
-		// the end over two pixels, so that plates smaller than a pixel do not sparkle.
+		// Farther still the small map is too fine as well: the mean of four places, spread in the
+		// end over two pixels, so that plates smaller than a pixel do not sparkle.
 		float spread = 1.0 + smoothstep(8.0, 32.0, footprint);
-		small = vec4(0.0);
-		for (int k = 0; k < 16; k++)
-			small += textureLod(far, i.MeshUV + spread * (across * (float(k % 4) - 1.5) + down * (float(k / 4) - 1.5)), 0.0);
-		small /= 16.0;
+		vec2 right = across * spread, below = down * spread;
+		small = 0.25 * (textureLod(far, i.MeshUV + right + below, 0.0) + textureLod(far, i.MeshUV + right - below, 0.0) +
+						textureLod(far, i.MeshUV - right + below, 0.0) + textureLod(far, i.MeshUV - right - below, 0.0));
 	}
 	HOLES
 	vec3 albedo = mix(colour.rgb, small.rgb, away);
