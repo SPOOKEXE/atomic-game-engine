@@ -318,8 +318,9 @@ local function draw(image: EditableImage, title: string, metres: number, pace: n
 	end
 	local sweep = rad(170 - (seconds * 74) % 170)
 	line(cx, cy, cx + math.cos(sweep) * 82, cy - math.sin(sweep) * 82, GREEN)
-	-- Where the tug is against the middle.
-	local px, py = cx + math.clamp(off.X * 7, -60, 60), cy - math.clamp(off.Y * 7, -60, 60)
+	-- Where the way in lies, as an angle, so the cross comes to the middle on the way.
+	local wide = 420 / math.max(metres, 30)
+	local px, py = cx + math.clamp(off.X * wide, -60, 60), cy - math.clamp(off.Y * wide, -60, 60)
 	image:DrawRectangle(Vector2.new(px - 11, py - 3), Vector2.new(22, 6), PALE)
 	image:DrawRectangle(Vector2.new(px - 3, py - 11), Vector2.new(6, 22), PALE)
 	write(image, string.format("%.1f M", metres), 34, 152, 22, PALE, false)
@@ -442,7 +443,7 @@ function Tug.Build(parent: Instance, goods: Goods): Cabin
 end
 
 -- Puts the cabin round the pilot's hips and draws the radar for a moment of a flight.
--- `off` is the port seen from the hips: x right, y up, z metres still to go.
+-- `off` is the port against the way in: x right, y up, z metres still to go.
 function Tug.Step(self: Cabin, hips: CFrame, clip: string, seconds: number, title: string, pace: number, off: Vector3)
 	for part, frame in self.Parts do
 		part.CFrame = hips * frame
