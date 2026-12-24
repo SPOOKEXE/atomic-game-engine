@@ -57,6 +57,7 @@ namespace engine::render {
 	// already transformed into world space because the selection pass has no
 	// access to the graphics instance buffer.
 	struct alignas(16) GpuLodCluster {
+		// w: the surface, 0 for a range that has no box of its own to be hidden by.
 		glm::vec4 CentreArea;
 		glm::vec4 ExtentLevel;
 		glm::uvec4 Draw;

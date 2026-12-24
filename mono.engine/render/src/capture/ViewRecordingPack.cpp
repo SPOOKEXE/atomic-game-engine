@@ -641,7 +641,11 @@ namespace engine::render {
 							State->SceneInstances[State->DrawOrder[at - base]]
 						);
 						occlusionPlan.CandidatePairs.emplace_back(centre, std::bit_cast<float>(runIndex));
-						occlusionPlan.CandidatePairs.emplace_back(extent, std::bit_cast<float>(residentSlot));
+						// Bones take a skinned one out of its box, as far as `graph::MaySee` says.
+						occlusionPlan.CandidatePairs.emplace_back(
+							runMesh.JointCount == 0 ? extent : glm::vec3(2.0f * glm::length(extent)),
+							std::bit_cast<float>(residentSlot)
+						);
 					}
 				}
 

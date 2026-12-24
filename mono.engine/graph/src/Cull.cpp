@@ -16,6 +16,12 @@ namespace engine::graph {
 		return core::OrientedBoxBounds(instance.Frame, instance.HalfExtent);
 	}
 
+	bool MaySee(const Frustum &frustum, const scene::DrawInstance &instance, const core::AABB &box) {
+		return frustum.Intersects(box) ||
+			   (instance.SkinCount != 0 &&
+				frustum.Intersects(instance.Frame.Position, 2.0f * instance.HalfExtent.Magnitude()));
+	}
+
 	size_t Cull(
 		std::span<const scene::DrawInstance> instances, const Frustum &frustum, std::vector<uint32_t> &visible
 	) {
@@ -28,7 +34,7 @@ namespace engine::graph {
 		detail::StableFilter(
 			instances.size(),
 			[](size_t index) { return static_cast<uint32_t>(index); },
-			[&](uint32_t index) { return frustum.Intersects(BoundsOf(instances[index])); },
+			[&](uint32_t index) { return MaySee(frustum, instances[index], BoundsOf(instances[index])); },
 			visible
 		);
 

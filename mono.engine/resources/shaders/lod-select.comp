@@ -20,6 +20,7 @@ layout(set = 0, binding = 0) readonly buffer Selections {
 } selections;
 
 struct Cluster {
+	// w: the surface, 0 for a range that has no box of its own to be hidden by.
 	vec4 CentreArea;
 	vec4 ExtentLevel;
 	uvec4 Draw;
@@ -112,6 +113,7 @@ void main() {
 	float clusterArea = ProjectedArea(clusterSelection);
 	// A selected level owns full coverage. Without parent mappings, a cluster
 	// cannot use its own area target without leaving holes in that level.
-	bool visible = view.Eye.w == 0.0 || (clusterArea > 0.0 && !isnan(clusterArea));
+	bool always = view.Eye.w == 0.0 || cluster.CentreArea.w <= 0.0;
+	bool visible = always || (clusterArea > 0.0 && !isnan(clusterArea));
 	arguments.words[cluster.Draw.z * 5u + 1u] = chosen == cluster.Draw.y && visible ? 1u : 0u;
 }

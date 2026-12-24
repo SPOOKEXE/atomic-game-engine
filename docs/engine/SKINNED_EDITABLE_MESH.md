@@ -105,6 +105,13 @@ full upload.
 normals from the current positions and triangles. It writes only the given
 vertices, but every triangle adds to them.
 
+### Distance levels
+
+`CustomLodLevels` with `CustomLod1MeshId` and so on work on a skinned part too, each level with the same joints. A
+skinned level is one draw for each color, however many triangles it has. A mesh without joints is cut into pieces of 64
+triangles there, so that the camera can leave out those it does not see, and every piece of every level is a draw. For
+a large mesh without joints, one level is often faster than several.
+
 ### Welds
 
 A UV seam needs two vertices at one position with different UVs. Give each
