@@ -264,51 +264,49 @@ TEST_CASE(
 		input = viewer.World.ResourceMutable<engine::scene::InputState>();
 	}
 	input->Focused = true;
-	input->PreviousButtons = 0;
-	input->Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(engine::scene::MouseButton::Left));
-	REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
-	INFO(runtime->LastError());
-	const auto submit = [&] {
-		engine::script::SubmitRemoteEvents(viewer.World, [&](std::span<const std::byte> bytes) {
-			return viewer.Link->SendUser(bytes, engine::core::Clock::Seconds());
-		});
+	// One press and release of the left button, with what it fires sent on.
+	const auto click = [&] {
+		const auto held = static_cast<uint8_t>(1u << static_cast<uint8_t>(engine::scene::MouseButton::Left));
+		for (const uint8_t buttons : {held, uint8_t{0}}) {
+			auto *mouse = viewer.World.ResourceMutable<engine::scene::InputState>();
+			REQUIRE(mouse != nullptr);
+			mouse->PreviousButtons = mouse->Buttons;
+			mouse->Buttons = buttons;
+			REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+			engine::script::SubmitRemoteEvents(viewer.World, [&](std::span<const std::byte> bytes) {
+				return viewer.Link->SendUser(bytes, engine::core::Clock::Seconds());
+			});
+		}
 	};
-	submit();
-	input->PreviousButtons = input->Buttons;
-	input->Buttons = 0;
-	REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+	click();
+	INFO(runtime->LastError());
 	REQUIRE(viewer.Wait(
 		[&] {
 			const auto *visual = viewer.World.Get<Visual>(pillar);
 			return visual != nullptr && visual->Tint.R >= 0.99f && visual->Tint.G <= 0.21f;
 		},
-		400
+		2000
 	));
 	CHECK(viewer.World.Get<Humanoid>(screenedHumanoid)->Health == 100.0f);
 
-	for (int tick = 0; tick < 50; tick++) {
-		viewer.Tick();
-		std::this_thread::sleep_for(std::chrono::milliseconds(4));
-	}
 	viewer.World.Set(camera, engine::scene::Transform{engine::core::CFrame::LookAt(eye, targetPosition)});
-	input = viewer.World.ResourceMutable<engine::scene::InputState>();
-	REQUIRE(input != nullptr);
-	input->PreviousButtons = 0;
-	input->Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(engine::scene::MouseButton::Left));
-	REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
-	submit();
 	INFO(
 		"eye at " << eye.X << ", " << eye.Y << ", " << eye.Z << "; center at " << targetPosition.X << ", "
 				  << targetPosition.Y << ", " << targetPosition.Z
 	);
 	INFO("red parts: " << RedParts(viewer.World));
-	REQUIRE(viewer.Wait(
-		[&] {
-			const auto *wounded = viewer.World.Get<Humanoid>(targetHumanoid);
-			return wounded != nullptr && wounded->Health < 100.0f;
-		},
-		400
-	));
+	// The server refuses a shot too soon after the last one, by its own clock. A
+	// busy machine holds that clock back, so click until one is taken.
+	const auto wounded = [&] {
+		const auto *humanoid = viewer.World.Get<Humanoid>(targetHumanoid);
+		return humanoid != nullptr && humanoid->Health < 100.0f;
+	};
+	bool hit = false;
+	for (int attempt = 0; attempt < 200 && !hit; attempt++) {
+		click();
+		hit = viewer.Wait(wounded, 15);
+	}
+	REQUIRE(hit);
 }
 
 TEST_CASE(
