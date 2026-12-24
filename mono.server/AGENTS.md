@@ -72,6 +72,8 @@ ephemeral one and logs it.
 - `Initialise` builds worlds, then listens, announces, opens the store and starts the relay. `BeginServingContent` takes
   collision shapes and root motion from the store before it gives the store and manifest away, and pushes them into
   worlds already built.
+- `demoassets/` names come from the server's own files on every simulated world, with or without a store
+  ([guide](../docs/engine/DEMO_ASSETS.md)). It never sends them to a client.
 - `server.content-mode` is `relay` by default, which hands out no endpoint. `redirect` gives clients origins and a grant.
 - `ContentRelay` limits each client on the server's side, because a limit in the client is one a hostile client does not
   run. Its counters stay apart: refused, rate-limited and full are different incidents.

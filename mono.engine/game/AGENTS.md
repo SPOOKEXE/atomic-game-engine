@@ -43,6 +43,14 @@ read and not by a sweep, because a `&` in a CDATA script is an operator.
 - Bake once into a table, then merge it into each world. The `Plane` has a hull
   with no faces, which is correct.
 
+## Packaged content
+
+`PackagedContentReader` gives a world the collision shapes, root motion and sound
+lengths of the `demoassets/` names it holds, from the program's own files. A host
+that simulates registers `RegisterPackagedContentSystem`. It runs before the
+systems that use the tables, reads a name once, and reads no name a world does not
+hold. The store readers skip such names, so a store cannot give them.
+
 ## Dependencies
 
 - `assets` yes, `bake` never: it carries the image and model decoders, and a

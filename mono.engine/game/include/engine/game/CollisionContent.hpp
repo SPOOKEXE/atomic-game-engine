@@ -35,6 +35,7 @@
 #include <engine/core/Name.hpp>
 
 #include <cstddef>
+#include <span>
 
 namespace engine::assets {
 	struct MeshData;
@@ -69,6 +70,12 @@ namespace engine::game {
 	// @param name What a `Collider::Geometry` will say. The mesh's own name.
 	// @param mesh The geometry, in the part's object space.
 	void AddCollisionShapes(scene::CollisionShapes &into, core::Name name, const assets::MeshData &mesh);
+
+	// The same, from the bytes of a cooked mesh.
+	//
+	// @return `false` when there is no shape in it: a mesh without a vertex, or, after
+	//         a warning, bytes that are not a mesh this engine reads.
+	bool AddCollisionShapes(scene::CollisionShapes &into, core::Name name, std::span<const std::byte> bytes);
 
 	// Bakes the built-in meshes into a table.
 	//
