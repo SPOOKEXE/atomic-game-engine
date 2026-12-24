@@ -103,12 +103,14 @@ namespace engine::render {
 
 	glm::vec2 DepthUnder(const glm::mat4 &before, const glm::mat4 &now) {
 		// With perspective a depth is a constant and a part of one over the distance, and
-		// without it a constant and a part of the distance.
+		// without it a constant and a part of the distance. The constant is divided by the
+		// sign a camera's forward axis has, which is minus for one that looks along -Z.
 		const bool perspective = now[2][3] != 0.0f;
 		const int part = perspective ? 3 : 2, constant = perspective ? 2 : 3;
-		if (before[part][2] == 0.0f) return {0.0f, 1.0f};
+		if (before[part][2] == 0.0f || before[constant][3] == 0.0f) return {0.0f, 1.0f};
 		const double scale = double(now[part][2]) / double(before[part][2]);
-		return {double(now[constant][2]) - scale * double(before[constant][2]), scale};
+		const double is = double(now[constant][2]) / double(now[constant][3]);
+		return {is - scale * double(before[constant][2]) / double(before[constant][3]), scale};
 	}
 
 	void RowMotion::Begin(bool keep) {

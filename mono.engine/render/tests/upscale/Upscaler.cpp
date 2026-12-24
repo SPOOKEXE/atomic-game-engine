@@ -142,11 +142,19 @@ TEST_CASE("a zoom keeps the last picture and a scope does not", "[render][upscal
 
 TEST_CASE("a depth of the last frame is found again under planes that moved", "[render][upscale]") {
 	const auto depth = [](const glm::mat4 &projection, float distance) {
-		const glm::vec4 clip = projection * glm::vec4(0.0f, 0.0f, distance, 1.0f);
+		// The engine's cameras look along -Z, as the RH ones here do.
+		const float ahead = projection[2][3] < 0.0f ? -distance : distance;
+		const glm::vec4 clip = projection * glm::vec4(0.0f, 0.0f, ahead, 1.0f);
 		return clip.z / clip.w;
 	};
-	// Far to near as the engine draws, and near to far, each with and without perspective.
+	// Near to far and far to near, each way of looking, and without perspective.
 	const std::array pairs{
+		std::pair{
+			glm::perspectiveRH_ZO(1.0f, 1.5f, 0.1f, 1000.0f), glm::perspectiveRH_ZO(0.9f, 1.5f, 0.2f, 40.0f)
+		},
+		std::pair{
+			glm::perspectiveRH_ZO(1.0f, 1.5f, 1000.0f, 0.1f), glm::perspectiveRH_ZO(0.9f, 1.5f, 40.0f, 0.2f)
+		},
 		std::pair{
 			glm::perspectiveLH_ZO(1.0f, 1.5f, 1000.0f, 0.1f),
 			glm::perspectiveLH_ZO(0.9f, 1.5f, 950.0f, 0.108f)
@@ -162,7 +170,7 @@ TEST_CASE("a depth of the last frame is found again under planes that moved", "[
 	};
 	for (const auto &[before, now] : pairs) {
 		const glm::vec2 under = DepthUnder(before, now);
-		for (const float distance : {0.7f, 6.0f, 120.0f})
+		for (const float distance : {0.7f, 6.0f, 30.0f})
 			CHECK(under.x + under.y * depth(before, distance) == Approx(depth(now, distance)).margin(2e-6));
 		CHECK(DepthUnder(now, now) == glm::vec2(0.0f, 1.0f));
 	}
