@@ -195,23 +195,6 @@ function Shell.Numbers(batch: Batch, door: number)
 	end
 end
 
--- Stands placed parts up once more, `shift` from where they are. The copies share the
--- geometry, which is what costs time to make.
-function Shell.Again(parts: { [string]: MeshPart }, parent: Instance, shift: Vector3)
-	for _, part in parts do
-		local mesh = part:FindFirstChildOfClass("EditableMesh")
-		if mesh ~= nil then
-			(mesh :: any).Parent = nil
-		end
-		local copy = part:Clone() :: MeshPart
-		if mesh ~= nil then
-			mesh.Parent = part
-		end
-		copy.CFrame = part.CFrame + shift
-		copy.Parent = parent
-	end
-end
-
 -- A yellow handrail between two feet; the frames' +Z is the way out of the wall.
 function Shell.Handle(batch: Batch, from: CFrame, to: CFrame, out: number)
 	Kit.Piece(batch)
