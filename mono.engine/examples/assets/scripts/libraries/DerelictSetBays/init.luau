@@ -64,6 +64,7 @@ end
 type Glow = { Thing: any, Shot: number }
 local glows: { Glow } = {}
 local function sort(parent: Instance, origin: CFrame)
+	table.clear(glows)
 	for _, thing in parent:GetDescendants() do
 		local at: Vector3? = nil
 		if thing:IsA("Light") and thing.Parent ~= nil and thing.Parent:IsA("BasePart") then
