@@ -158,7 +158,12 @@ function Film.Run(scene: Instance)
 		tell()
 	end)
 
+	local around = numberOf(scene, "Cuts")
 	RunService.Heartbeat:Connect(function(delta: number)
+		-- Far enough past the last cut to go straight to the next one.
+		if around ~= nil and director.Seconds > around and director.Seconds < director:Length() - around then
+			director:Cut(director.Index, director:Length() - around)
+		end
 		director:Step(delta)
 		tell()
 	end)
