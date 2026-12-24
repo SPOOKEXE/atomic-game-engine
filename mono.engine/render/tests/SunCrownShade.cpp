@@ -1,4 +1,4 @@
-// How much shade a crown of loose leaves throws on the ground in the sun's two wide maps.
+// How much shade a crown of loose leaves throws on the ground in the sun's three maps.
 // A leaf is smaller than a texel there and stands beside an empty one, so a map that is
 // filtered before it is compared loses it. What is right comes from the leaves themselves.
 
@@ -127,7 +127,7 @@ namespace {
 	};
 }
 
-TEST_CASE("a crown throws as much shade as its leaves in the wide maps of the sun", "[render][shadow][gpu]") {
+TEST_CASE("a crown throws as much shade as its leaves in every map of the sun", "[render][shadow][gpu]") {
 	const std::vector<Leaf> leaves = Wood();
 	const assets::MeshData mesh = WoodMesh(leaves);
 	const core::Vector3 low{mesh.Minimum.X, mesh.Minimum.Y, mesh.Minimum.Z},
@@ -151,7 +151,11 @@ TEST_CASE("a crown throws as much shade as its leaves in the wide maps of the su
 	const struct {
 		const char *Name;
 		float Texel, Away;
-	} maps[] = {{"middle", 2.0f * SUN_MIDDLE_REACH / wide, 300.0f}, {"far", 2.0f * half / wide, 400.0f}};
+	} maps[] = {
+		{"near", 2.0f * graph::DIRECTIONAL_SHADOW_REACH / float(SHADOW_RESOLUTION), 300.0f},
+		{"middle", 2.0f * SUN_MIDDLE_REACH / wide, 300.0f},
+		{"far", 2.0f * half / wide, 400.0f}
+	};
 	// Off the axes, so that no row of leaves lies along a row of the map.
 	const float turn = 0.35f, sun = 50.0f * std::numbers::pi_v<float> / 180.0f;
 	const core::Vector3 toSun =
