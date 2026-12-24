@@ -98,6 +98,10 @@ local gantry: Gantry.Built? = nil
 local dressed = -1
 -- `Only` is the one shot a lamp burns in; the others burn in both shots that see the port.
 local portLamps: { { Light: PointLight | SpotLight, Only: number? } } = {}
+-- The sun on the astronaut of shot 14. The sun stands on the world's horizon, where the engine has
+-- no light left, and the rim on the rings is painted by their own shaders.
+local rim: Light? = nil
+local RIM_AT = v3(-2.3, 1.1, -3.1)
 local home = CFrame.identity
 
 local function rings(parent: Instance, origin: CFrame)
@@ -318,6 +322,8 @@ local function build(parent: Instance, origin: CFrame)
 	Head.Build(parent, origin, { Hull = { Material = Plating.Head() } })
 	fleet(parent, origin)
 	lamps(parent, origin)
+	rim = Kit.Lamp(parent, origin * C(DAWNED.Position + RIM_AT), Color3.fromRGB(255, 172, 92), 75, 7, { Name = "Rim" })
+	rim.Enabled = false
 	task.wait()
 	local rig, stock = Gantry.Stock(), Tug.Stock()
 	local made = os.clock()
@@ -365,6 +371,9 @@ local function dress(shot: number)
 		if shot ~= 3 then
 			Gantry.Step(gantry, 0)
 		end
+	end
+	if rim ~= nil then
+		rim.Enabled = shot == 14
 	end
 	for index, line in tethers do
 		for _, part in line.Parts do
@@ -419,6 +428,9 @@ local function follow(shot: number, seconds: number, figure: Types.Figure)
 		) * slack * size)
 	end
 	Gantry.Lay(line.Parts, points, home)
+	if shot == 14 and rim ~= nil then
+		(rim.Parent :: BasePart).CFrame = home * C(belt + RIM_AT)
+	end
 end
 
 -- Two keys that hold one lens.
