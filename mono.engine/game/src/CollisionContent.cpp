@@ -224,8 +224,8 @@ namespace engine::game {
 	}
 
 	void MergeCollisionShapes(ecs::Store &store, const scene::CollisionShapes &shapes) {
-		scene::CollisionShapes merged = Held(store);
-		MergeCollisionShapes(merged, shapes);
-		store.SetResource(std::move(merged));
+		// In place: a client calls this for each mesh that arrives, and a copy holds every mesh so far.
+		if (!store.HasResource<scene::CollisionShapes>()) store.SetResource(scene::CollisionShapes{});
+		MergeCollisionShapes(*store.ResourceMutable<scene::CollisionShapes>(), shapes);
 	}
 }
