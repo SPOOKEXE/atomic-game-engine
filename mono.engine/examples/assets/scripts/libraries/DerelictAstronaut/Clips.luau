@@ -514,8 +514,9 @@ all.CatchPhoto = {
 		local spin = math.min(time, TAKEN) - TAKEN
 		local waiting = free * CFrame.new(0, 0.012 * spin, 0.008 * spin) * CFrame.Angles(0.05 * spin, 0.14 * spin, 0.06 * spin)
 		-- Taken from below by its lower right corner, the forearm under the hand and the palm turned to
-		-- the film: the thumb lies on the drawing, and the fingers behind it look out past its edge.
-		local corner = CFrame.new(0.06, -0.026, 0) * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(0, 0, rad(6))
+		-- the film: the thumb lies on the drawing's lower edge, and the fingers are bent behind it. The
+		-- set's sheet is bowed: the last numbers are where its face is at the thumb and how it leans there.
+		local corner = CFrame.new(0.03, -0.052, -0.0037) * CFrame.Angles(-0.055, -0.076, 0) * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(0, 0, rad(6))
 		local function OnSheet(place: CFrame): CFrame
 			return place * corner * Rig.SHEET:Inverse()
 		end
@@ -528,7 +529,7 @@ all.CatchPhoto = {
 		local rest = Idle(time, trunk.Chest, "Right", 0.1)
 		local right = Motion.Frame(time, {
 			{ At = 0, To = rest.Hand },
-			{ At = 0.3, To = taking * CFrame.new(0, 0.05, 0.075), Over = 1.25, Bow = v(0.05, -0.03, 0) },
+			{ At = 0.3, To = taking * CFrame.new(0, 0.05, 0.075) * CFrame.Angles(rad(-14), 0, 0), Over = 1.25, Bow = v(0.05, -0.03, 0) },
 			{ At = 1.3, To = taking, Over = 0.7 },
 			{ At = 2.0, To = front, Over = 1.0, Bow = v(0.03, -0.02, 0) },
 			{ At = 3.25, To = over, Over = 1.25, Bow = v(0.05, 0.02, 0.02) },

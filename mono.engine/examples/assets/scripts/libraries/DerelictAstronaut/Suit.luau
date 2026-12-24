@@ -604,6 +604,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		}
 		o.Specular = 0.8;
 	}
+	// As on cloth above: the small rounded edges of keys and fittings would each carry a white wire.
+	if (kind == STEEL || kind == PLASTIC || kind == RUBBER || kind == RED || kind == LABEL)
+		o.Normal = normalize(o.Normal + i.View * max(0.30 - dot(o.Normal, i.View), 0.0));
 }
 ]]
 
