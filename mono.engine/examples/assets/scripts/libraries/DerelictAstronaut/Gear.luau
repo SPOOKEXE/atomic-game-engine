@@ -571,6 +571,8 @@ end
 Gear.UNIT = CFrame.new(0, 0.079, -0.118)
 -- The middle of its glass, in the same frame as the joint `ForearmB`.
 Gear.GLASS = Gear.UNIT * CFrame.new(-0.003, 0.0155, 0)
+-- The top of its red key, in the same frame.
+Gear.TX = Gear.UNIT * CFrame.new(0.0355, 0.0188, -0.039)
 function Gear.WristUnit(sheet: Sheet.Sheet)
 	local index = Rig.Index
 	local on = { index.LeftForearmB, 1 }
