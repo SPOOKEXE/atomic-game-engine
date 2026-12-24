@@ -45,19 +45,33 @@ float Weave(vec2 at, float pitch, float pixel) {
 	return round * pitch * 0.16 * seen;
 }
 
-// Creases too fine for the mesh, sharp in the valley and soft on the ridge.
-float Crumple(vec3 p) {
+// Creases too fine for the mesh, a little sharper in the valley than on the ridge. A sharp valley
+// would catch a low sun as thin white worms, so it is kept round.
+float Crumple(vec3 p, float pixel) {
 	float broad = LookNoise(p * vec3(31.0, 31.0, 44.0));
-	float middle = abs(LookNoise(p * vec3(58.0, 58.0, 83.0) + 7.7) * 2.0 - 1.0);
-	float fine = abs(LookNoise(p * 171.0 + 3.1) * 2.0 - 1.0);
-	return broad * 0.0022 + sqrt(middle + 0.02) * 0.0016 + fine * 0.00028;
+	float middle = LookNoise(p * vec3(58.0, 58.0, 83.0) + 7.7) * 2.0 - 1.0;
+	float height = broad * 0.0022 + sqrt(middle * middle + 0.09) * 0.00125;
+	// Only a close camera sees these, so only there are they paid for.
+	if (pixel < 0.0016) {
+		float fine = LookNoise(p * 171.0 + 3.1) * 2.0 - 1.0;
+		height += sqrt(fine * fine + 0.03) * 0.00024 * (1.0 - smoothstep(0.0008, 0.0016, pixel));
+	}
+	return height;
+}
+
+// Drops of oil: at most one in each cell of a grid, kept off its walls. 1 in the middle of a drop.
+float Drops(vec3 p, float ragged) {
+	vec3 cell = floor(p);
+	vec3 dice = LookHash3(cell);
+	float wide = 0.05 + 0.12 * dice.y;
+	return step(0.8, dice.x) * (1.0 - smoothstep(wide * 0.4, wide, length(p - cell - 0.3 - 0.4 * dice.yzx) + 0.08 * ragged));
 }
 
 float ClothHeight(vec3 p, vec3 flat_, int kind, float pixel) {
 	float pitch = kind == GLOVE ? 0.0009 : kind == STRAP ? 0.0022 : 0.00125;
 	vec2 at = flat_.x > max(flat_.y, flat_.z) ? p.zy : flat_.y > flat_.z ? p.xz : p.xy;
 	float amount = kind == GLOVE ? 0.55 : kind == STRAP ? 0.08 : kind == ORANGE ? 0.6 : 1.0;
-	return Weave(at, pitch, pixel) + Crumple(p) * amount;
+	return Weave(at, pitch, pixel) + Crumple(p, pixel) * amount;
 }
 
 float Scratches(vec3 p) {
@@ -91,10 +105,16 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 
 	bool cloth = kind == CLOTH || kind == ORANGE || kind == GLOVE || kind == STRAP;
 	if (cloth) {
-		float height = ClothHeight(p, abs(lay), kind, pixel);
-		float reach = max(pixel * 0.7, 0.00022);
-		float up = ClothHeight(p + along * reach, abs(lay), kind, pixel);
-		float left = ClothHeight(p + aside * reach, abs(lay), kind, pixel);
+		// A far figure has these bumps smaller than a pixel and goes without them.
+		float height = 0.0017;
+		vec2 slope = vec2(0.0);
+		if (pixel < 0.012) {
+			float reach = max(pixel * 0.7, 0.00022);
+			height = ClothHeight(p, abs(lay), kind, pixel);
+			slope.x = ClothHeight(p + along * reach, abs(lay), kind, pixel) - height;
+			slope.y = ClothHeight(p + aside * reach, abs(lay), kind, pixel) - height;
+			slope = clamp(slope / reach, -0.8, 0.8) * (1.0 - smoothstep(0.003, 0.012, pixel));
+		}
 		float stitches = 0.0;
 		// A sewn seam: a groove, with a row of stitches beside it.
 		if (seam < 0.02 && kind != STRAP) {
@@ -105,8 +125,6 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			stitches = row * step(0.35, fract(run / 0.0042)) * (1.0 - smoothstep(0.0012, 0.0025, pixel));
 		}
 		float valley = clamp(-fold, 0.0, 1.0);
-		vec2 slope = clamp(vec2(up - height, left - height) / reach, -1.2, 1.2);
-		slope *= 1.0 - smoothstep(0.004, 0.02, pixel) * 0.6;
 		o.Normal = normalize(i.Normal - worldAlong * slope.x - worldAside * slope.y);
 
 		vec3 colour = kind == ORANGE ? vec3(0.60, 0.085, 0.018) : kind == GLOVE ? vec3(0.56, 0.515, 0.425)
@@ -118,21 +136,20 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		grime *= 0.55 + 0.75 * LookNoise(p * 260.0);
 		colour = mix(colour, vec3(0.115, 0.095, 0.07), clamp(grime, 0.0, 1.0) * 0.62);
 		// Small dark spots of oil.
-		vec3 toward;
-		vec3 spot = LookCells(p * 17.0, toward);
-		colour *= 1.0 - 0.45 * step(0.8, spot.z) * (1.0 - smoothstep(0.04, 0.13, spot.x + 0.08 * blot));
+		colour *= 1.0 - 0.45 * Drops(p * 17.0, blot);
 		colour = mix(colour, colour * 0.45 + 0.02, stitches);
-		float hollow = clamp((height - 0.0021) / 0.0016, -1.0, 1.0);
+		float hollow = clamp((height - 0.0017) / 0.0011, -1.0, 1.0);
 		colour *= 1.0 + 0.10 * hollow;
 		o.Occlusion *= (1.0 - 0.42 * valley) * (0.94 + 0.06 * hollow);
 		o.Albedo = colour;
 		o.Roughness = clamp((kind == GLOVE ? 0.78 : 0.88) - 0.12 * blot + 0.1 * grime, 0.5, 1.0);
 		o.Specular = 0.55;
 	} else if (kind == VISOR) {
-		// Gold on polycarbonate: a mirror with a few hair scratches and a trace of dust.
+		// Gold on polycarbonate: a mirror with a few hair scratches and a trace of dust. The gold is
+		// deeper than the metal's own, or a grey-blue room turns it olive.
 		float hair = Scratches(p * 1.7);
 		float dust = smoothstep(0.5, 0.8, blot) * 0.1 + dirt * 0.4;
-		o.Albedo = mix(vec3(1.0, 0.61, 0.19), vec3(0.42, 0.36, 0.27), clamp(dust + hair * 0.5, 0.0, 1.0));
+		o.Albedo = mix(vec3(1.0, 0.53, 0.11), vec3(0.42, 0.33, 0.21), clamp(dust + hair * 0.5, 0.0, 1.0));
 		o.Metalness = 1.0 - dust * 0.5;
 		o.Roughness = 0.055 + dust * 0.45 + hair * 0.2;
 	} else if (kind == SHELL) {

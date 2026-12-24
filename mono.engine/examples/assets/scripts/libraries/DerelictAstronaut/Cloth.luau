@@ -221,8 +221,11 @@ function Cloth.Sleeve(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Mo
 	local tube: Tube = {
 		Frame = Rig.Built[Rig.Index[side .. "ShoulderMid"]],
 		Radii = {
-			{ -0.075, 0.074, 0.08, 0, -0.01 },
-			{ -0.02, 0.083, 0.088, 0, -0.006 },
+			-- The top closes to a round shoulder that goes down into the body, so no open end shows.
+			{ -0.135, 0.018, 0.012, 0, -0.045 },
+			{ -0.118, 0.045, 0.038, 0, -0.034 },
+			{ -0.085, 0.068, 0.066, 0, -0.02 },
+			{ -0.025, 0.083, 0.086, 0, -0.007 },
 			{ 0.05, 0.081, 0.084, 0, 0 },
 			{ 0.14, 0.074, 0.076, 0, 0 },
 			{ 0.23, 0.069, 0.07, 0, 0 },
@@ -265,8 +268,8 @@ function Cloth.Sleeve(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Mo
 		Seed = if right then 3.7 else 11.2,
 		SeamAngle = -math.pi / 2,
 	}
-	local rows, columns = 74, 42
-	local from = -0.075
+	local rows, columns = 75, 42
+	local from = -0.135
 	local first = Draw(sheet, tube, from, Cloth.SLEEVE_END, rows, columns, Surfaces.Cloth)
 	morphs[side .. "Elbow"] =
 		BendMorph(sheet, first, rows, columns, tube, from, Cloth.SLEEVE_END, if right then math.pi else 0, elbow, 0.062)
@@ -373,7 +376,7 @@ function Cloth.Body(sheet: Sheet.Sheet)
 		Lump = 0.014,
 		Seed = 51.7,
 	}
-	Draw(sheet, tube, 0, 0.7, 57, 48, Surfaces.Cloth)
+	Draw(sheet, tube, 0, 0.7, 53, 48, Surfaces.Cloth)
 	Draw(sheet, tube, 0.196, 0.24, 5, 48, Surfaces.Strap, 0.006)
 end
 
