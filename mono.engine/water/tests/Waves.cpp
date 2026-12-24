@@ -144,6 +144,83 @@ TEST_CASE(
 	CHECK(highest < lowest * 2.2f);
 }
 
+TEST_CASE(
+	"a swell runs one way, and its rows break the same for every seed and count of waves", "[water][waves]"
+) {
+	const auto across = [](const water::WaveSet &set, int first) {
+		// How long the crests of the first waves are against the gap between them, from
+		// the spread of the slope along and across the way it is steepest.
+		double xx = 0.0, xz = 0.0, zz = 0.0;
+		for (int at = 0; at < std::min(first, set.Count); at++) {
+			const water::Wave &wave = set.Waves[at];
+			const double slope = double(wave.Amplitude) * wave.WaveNumber;
+			xx += slope * slope * wave.DirectionX * wave.DirectionX;
+			xz += slope * slope * wave.DirectionX * wave.DirectionZ;
+			zz += slope * slope * wave.DirectionZ * wave.DirectionZ;
+		}
+		const double middle = 0.5 * (xx + zz), reach = std::hypot(0.5 * (xx - zz), xz);
+		return std::sqrt((middle + reach) / (middle - reach));
+	};
+	for (const int count : {8, 12, 16})
+		for (const uint32_t seed : {1u, 2u, 77u, 4000000000u}) {
+			scene::WaterWaves settings;
+			settings.Count = count;
+			settings.Seed = seed;
+			settings.Direction = 250.0f;
+			const water::WaveSet set = water::MakeWaves(settings, {});
+			REQUIRE(set.Count == count);
+			INFO(count << " waves, seed " << seed);
+			// All of them, and the long ones, which are all that shows from a height.
+			for (const int first : {count, 6}) {
+				const double crests = across(set, first);
+				INFO("the first " << first << ": crests " << crests << " times as long as their gap");
+				CHECK(crests > 1.7);
+				CHECK(crests < 2.5);
+			}
+			const float heading = settings.Direction * std::numbers::pi_v<float> / 180.0f;
+			const float within = std::cos(settings.Spread * std::numbers::pi_v<float> / 180.0f);
+			double alongX = 0.0, alongZ = 0.0, squares = 0.0;
+			for (int at = 0; at < count; at++) {
+				const water::Wave &wave = set.Waves[at];
+				const float along = wave.DirectionX * std::cos(heading) + wave.DirectionZ * std::sin(heading);
+				CHECK(along > within - 1.0e-4f);
+				if (at == 0) CHECK(along > 0.99999f);
+				const double energy = 0.5 * wave.Amplitude * wave.Amplitude;
+				alongX += energy * wave.DirectionX;
+				alongZ += energy * wave.DirectionZ;
+				squares += energy;
+			}
+			// What lifts a boat runs where the author pointed, to a few degrees.
+			CHECK(
+				(alongX * std::cos(heading) + alongZ * std::sin(heading)) / std::hypot(alongX, alongZ) > 0.99
+			);
+			CHECK_THAT(4.0 * std::sqrt(squares), WithinRel(double(settings.Height), 1.0e-4));
+		}
+
+	// Turning it or fanning it out a little moves the surface a little.
+	for (float scene::WaterWaves::*dial : {&scene::WaterWaves::Direction, &scene::WaterWaves::Spread}) {
+		scene::WaterWaves settings;
+		settings.Height = 1.0f;
+		settings.Length = 30.0f;
+		water::WaveConditions conditions;
+		conditions.Seconds = 1234.5;
+		float jump = 0.0f;
+		std::array<core::Vector3, 25> before{};
+		for (int step = 0; step <= 720; step++) {
+			settings.*dial = 0.25f * float(step);
+			const water::WaveSet set = water::MakeWaves(settings, conditions);
+			for (size_t place = 0; place < before.size(); place++) {
+				const float x = float(place % 5) * 7.3f, z = float(place / 5) * 9.1f;
+				const core::Vector3 moved = water::EvaluateWaves(set, x, z).Offset;
+				if (step > 0) jump = std::max(jump, (moved - before[place]).Magnitude());
+				before[place] = moved;
+			}
+		}
+		INFO("moves " << jump << " m for a quarter of a degree");
+		CHECK(jump < 0.1f);
+	}
+}
+
 TEST_CASE("nothing authored folds the surface or yields a value that is not finite", "[water][waves]") {
 	const float bad[] = {
 		0.0f,
