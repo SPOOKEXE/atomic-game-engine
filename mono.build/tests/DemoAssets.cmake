@@ -93,23 +93,32 @@ endif()
 build_packs("unchanged build")
 expect_output("unchanged build" "no work to do")
 
+# Lets the clock pass the last build. An edit inside its tick is not newer than
+# the stamp, and ninja would leave it out.
+function(let_time_pass)
+	execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
+endfunction()
+
 # Another build step stages beside the packs. Nothing here may take that away.
 file(WRITE "${build}/assets/examples/other.txt" "not ours")
-execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
+let_time_pass()
 file(TOUCH "${testRoot}/bin/${assetcName}")
 build_packs("build with a relinked tool")
 expect_output("build with a relinked tool" "0 source.s. cooked, 5 reused; 0 file.s. written")
 
+let_time_pass()
 file(APPEND "${packs}/two/tri.obj" "v 2 2 2\nf 1/1 2/2 4/3\n")
 build_packs("build after an edit")
 expect_output("build after an edit" "1 source.s. cooked, 4 reused; 1 file.s. written")
 
+let_time_pass()
 file(REMOVE "${packs}/one/tri.obj")
 file(WRITE "${packs}/three/tri.obj" "${triangle}")
 build_packs("build after a removal")
 expect_staged("build after a removal"
 	one/deep/hum.wav one/dot.atex one/dot.amat two/tri.amesh three/tri.amesh)
 
+let_time_pass()
 file(REMOVE_RECURSE "${packs}")
 file(MAKE_DIRECTORY "${packs}")
 build_packs("build with no pack")
