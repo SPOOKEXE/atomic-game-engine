@@ -1,12 +1,14 @@
 --!strict
 -- How dark the picture is and how much of the title shows, from the clock of a shot.
 --
--- The film opens out of black. In its last shot the picture goes down while the title comes up,
--- so that nothing bright stands behind a letter, and then both go out, so that shot 1 follows
+-- The film opens out of black. In its last shot the picture goes down by a good third while the
+-- title comes up, which leaves the broken ring to be seen, and then both go out, so that shot 1 follows
 -- from black. `Sound` is how loud the film is, which goes out later than the picture.
 export type Card = { Black: number, Title: number, Line: number, Sound: number }
 
 local LAST = 14
+-- How far down the picture goes behind the title.
+local DIM = 0.38
 
 -- Up from `from` to `to`, with no corner at either end.
 local function rise(seconds: number, from: number, to: number): number
@@ -27,7 +29,7 @@ function Titles.At(shot: number, seconds: number, length: number): Card
 	end
 	local out = 1 - rise(seconds, length - 1.4, length - 0.3)
 	return {
-		Black = math.max(rise(seconds, 3.4, 6.6) * 0.8, 1 - out),
+		Black = math.max(rise(seconds, 3.4, 6.6) * DIM, 1 - out),
 		Title = rise(seconds, 4.2, 6.2) * out,
 		Line = rise(seconds, 5, 6.6) * out,
 		Sound = math.min(1 - rise(seconds, length - 4.6, length - 1.6) * 0.94, out),

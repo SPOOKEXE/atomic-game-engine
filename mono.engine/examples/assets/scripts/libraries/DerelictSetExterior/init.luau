@@ -62,6 +62,22 @@ local GANTRY = C(168.6, -6, 159) * CFrame.Angles(0, rad(16), 0)
 local FACING = CFrame.lookAt(v3(58.9, 27.3, 104.4), v3(0, 34, 60)).Rotation * CFrame.Angles(0, 0, rad(-14))
 local TETHERED, TETHERED_TO = C(61, 25.4, 118.2) * FACING, C(53.4, 24.4, 116.3) * FACING * CFrame.Angles(rad(3), rad(-7), rad(4))
 local ANCHOR = v3(-7, 20, 62.4)
+-- Shots 1 and 14: the astronaut hangs ten metres before the lens and drifts along with it, as at
+-- the station a figure would be a few pixels high. In 1 the back is to the lens and the face to the
+-- torn ring, in 14 the figure stands dark on the bright edge of the planet and looks at the sun.
+local WATCHING = CFrame.lookAt(v3(210, 24, 184), v3(82, -60, 2)).Rotation * CFrame.Angles(0, rad(-28), rad(10))
+local OUT, OUT_TO = C(201.1, 17.8, 179.4) * WATCHING, C(193.3, 17, 175.8) * WATCHING * CFrame.Angles(rad(-4), rad(8), rad(-3))
+local FACING_SUN = CFrame.lookAt(v3(14, -88, 345), v3(76, -43, 0)).Rotation * CFrame.Angles(0, rad(38), rad(-22))
+local DAWNED, DAWNED_TO = C(14.4, -87.8, 333.8) * FACING_SUN, C(25.9, -85.9, 341.2) * FACING_SUN * CFrame.Angles(rad(3), rad(-10), rad(5))
+
+-- The safety lines: where each ends and how thick it is. One that ends beside the lens goes along
+-- with the astronaut. Every shot has a line of its own, as the next shot's is laid before the cut.
+type Tether = { To: Vector3, Along: boolean, Radius: number, Parts: { BasePart } }
+local tethers: { [number]: Tether } = {
+	[1] = { To = v3(3.2, -1.8, 6.9), Along = true, Radius = 0.012, Parts = {} },
+	[2] = { To = ANCHOR, Along = false, Radius = 0.03, Parts = {} },
+	[14] = { To = v3(-2.8, -4.4, 4.6), Along = true, Radius = 0.012, Parts = {} },
+}
 
 -- Shot 14: the way to the sun of the look, as long as the edge it draws on the rings is bright.
 local DAWN = v3(-0.35, -0.01, -0.93) * 1.6
@@ -76,7 +92,6 @@ local cabins: { [number]: Tug.Cabin } = {}
 local gantry: Gantry.Built? = nil
 -- The shot whose own things are to be seen.
 local dressed = -1
-local tether: { BasePart } = {}
 -- `Only` is the one shot a lamp burns in; the others burn in both shots that see the port.
 local portLamps: { { Light: PointLight | SpotLight, Only: number? } } = {}
 local home = CFrame.identity
@@ -294,7 +309,9 @@ local function build(parent: Instance, origin: CFrame)
 	local made = os.clock()
 	Stock.Finish()
 	gantry = Gantry.Build(parent, origin * GANTRY, rig)
-	tether = Gantry.Tubes("Tether", parent, 84, 0.03, Stock.Shade(214, 202, 178))
+	for _, line in tethers do
+		line.Parts = Gantry.Tubes("Tether", parent, 84, line.Radius, Stock.Shade(214, 202, 178))
+	end
 	for shot, flight in FLIGHTS do
 		cabins[shot] = Tug.Build(parent, stock, flight.Title)
 	end
@@ -335,8 +352,10 @@ local function dress(shot: number)
 			Gantry.Step(gantry, 0)
 		end
 	end
-	for _, part in tether do
-		part.Visible = shot == 2
+	for index, line in tethers do
+		for _, part in line.Parts do
+			part.Visible = index == shot
+		end
 	end
 	Plating.Dawn(if shot == 14 then DAWN else Vector3.zero)
 	Machine.Light(if shot == 14 then NIGHT_SKY else DAY_SKY, if shot == 14 then DAWN * 0.5 else Vector3.zero)
@@ -361,25 +380,29 @@ local function step(shot: number, seconds: number)
 	end
 end
 
--- The line of shot 2 runs from the belt to a rail of the ring. Nothing pulls on it, so it lies in
--- wide slow bows, tighter ones near the belt.
+-- A safety line runs from the belt to where it ends. Nothing pulls on it, so it lies in wide slow
+-- bows, tighter ones near the belt.
 local function follow(shot: number, seconds: number, figure: Types.Figure)
-	if shot ~= 2 then
+	local line = tethers[shot]
+	if line == nil then
 		return
 	end
 	local belt = home:PointToObjectSpace((figure :: any):At("Tether").Position)
+	local ends = if line.Along then belt + line.To else line.To
+	-- The bows are for the ninety metres of shot 2, and a short line has them smaller.
+	local size = (ends - belt).Magnitude / 90
 	local points: { Vector3 } = {}
 	for index = 0, 16 do
 		-- Closer together near the belt, where the lens sees each bend.
 		local t = (index / 16) ^ 1.5
 		local slack = math.sin(t * math.pi) ^ 0.7
-		table.insert(points, belt:Lerp(ANCHOR, t) + v3(
+		table.insert(points, belt:Lerp(ends, t) + v3(
 			math.sin(t * 9 + seconds * 0.22) * 3.4,
 			-5.5 * slack + math.sin(t * 11 + 1 + seconds * 0.3) * 2.2,
 			math.cos(t * 7 + seconds * 0.18) * 3
-		) * slack)
+		) * slack * size)
 	end
-	Gantry.Lay(tether, points, home)
+	Gantry.Lay(line.Parts, points, home)
 end
 
 -- Two keys that hold one lens.
@@ -408,6 +431,7 @@ local Exterior: Types.SetModule = {
 		{
 			Id = 1, Seconds = 5, Look = "OrbitDay",
 			Keys = drift(v3(210, 24, 184), v3(202, 23, 180), v3(82, -60, 2), v3(80, -59, 2), 49, -15, -14.4),
+			Cues = { { At = 0, Clip = "Tether", From = OUT, To = OUT_TO } },
 		},
 		{
 			Id = 2, Seconds = 5, Look = "OrbitDay",
@@ -436,9 +460,10 @@ local Exterior: Types.SetModule = {
 		{
 			-- From below, so that the station stands over the planet's edge. The turn of the look puts
 			-- the sun on that edge in the gap between the two far rings, all through the drift. The
-			-- middle ring stands left of the lettering's second line, which lies just above the edge.
+			-- lettering stands in the empty sky on the right, under the head and past the torn ring.
 			Id = 14, Seconds = 10, Look = "Sunrise",
-			Keys = drift(v3(14, -88, 345), v3(26, -86, 352), v3(63, -43, 0), v3(69, -43, 0), 47, 15),
+			Keys = drift(v3(14, -88, 345), v3(26, -86, 352), v3(76, -43, 0), v3(84, -43, 0), 47, 15),
+			Cues = { { At = 0, Clip = "Float", From = DAWNED, To = DAWNED_TO } },
 		},
 	},
 }
