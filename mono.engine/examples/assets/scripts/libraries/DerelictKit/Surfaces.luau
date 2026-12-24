@@ -115,7 +115,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 }
 ]]
 
--- Paint of letters and marks: flakes and thin places, or the letters look printed on.
+-- Paint of letters and marks: flakes and thin places, or the letters look printed on. A letter of
+-- less than 40 pixels stays whole, since a flake there takes a stroke away.
 local INK = [[
 #pragma texture grime
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
@@ -127,8 +128,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	fine = mix(fine, 0.5, smoothstep(8.0, 48.0, footprint));
 	slow = mix(slow, 0.5, smoothstep(400.0, 2300.0, footprint));
 	float loss = fine * 0.62 + slow * 0.45;
-	if (footprint < 6.0 && loss > 0.94) discard;
-	o.Albedo = inColour.rgb * (1.0 - 0.35 * smoothstep(0.45, 0.94, loss));
+	float tall = i.Attributes[0].y * 2200.0 / max(footprint, 1e-4);
+	if (tall > 40.0 && loss > 0.94) discard;
+	o.Albedo = inColour.rgb * (1.0 - 0.35 * smoothstep(0.45, 0.94, loss) * smoothstep(20.0, 60.0, tall));
 	o.Roughness = 0.5 + 0.35 * fine;
 	o.Metalness = 0.0;
 }
