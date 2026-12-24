@@ -799,7 +799,7 @@ namespace engine::render {
 		const glm::mat4 &lightViewProjection,
 		TargetFormats formats
 	) {
-		if (!DrawsPicture(picture) || !Draws(TerrainEye::Camera)) return 0;
+		if (!DrawsPicture(picture)) return 0;
 		state.Graphics.Bind(pass, Picture, formats);
 		const SDL_GPUTextureSamplerBinding maps[]{sun, {Maps[0], Tiled}, {Maps[1], Tiled}};
 		SDL_BindGPUFragmentSamplers(pass, 0, maps, uint32_t(std::size(maps)));
