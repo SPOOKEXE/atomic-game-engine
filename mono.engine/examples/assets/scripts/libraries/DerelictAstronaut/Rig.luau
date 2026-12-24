@@ -471,35 +471,40 @@ function Rig.Pinched(gap: number): Fingers
 end
 
 -- A sheet of paper held up out of the hand, so that the forearm comes from under it: the thumb on
--- its face and long fingers behind it. Z looks at the thumb and Y up the sheet, away from the hand.
-local LEAN = math.rad(11)
+-- its face and bent fingers behind it. Z looks at the thumb and Y up the sheet, away from the hand.
+-- It leans off the back of the hand by `LEAN`, which is the room the knuckles need behind it.
+local LEAN = math.rad(20)
 Rig.SHEET = CFrame.fromMatrix(
-	Vector3.new(-0.026, -0.037, -0.128),
+	Vector3.new(-0.038, -0.054, -0.12),
 	Vector3.new(0, -math.sin(LEAN), -math.cos(LEAN)):Cross(Vector3.new(0, -math.cos(LEAN), math.sin(LEAN))),
 	Vector3.new(0, -math.sin(LEAN), -math.cos(LEAN)),
 	Vector3.new(0, -math.cos(LEAN), math.sin(LEAN))
 )
--- The bends that lay the last bone of every finger along the back of the sheet, the thumb before it.
+-- The bends that press the thumb on the face of the sheet and three hooked fingers on its back. The
+-- little finger is past the sheet's edge and folds into the palm.
 function Rig.Sheet(): Fingers
 	local bends: Fingers = {}
-	for number = 1, 5 do
-		local radii = Rig.FINGERS[number].Radii
+	for number = 1, 4 do
+		local pad = Rig.FINGERS[number].Radii[4] * 0.96
 		local thumb = number == 1
 		bends[number] = Settle(
-			if thumb then { 0.3, 0.3, 0.3, 0 } else { 0.3, 0.3, 0.2 },
+			if thumb then { 0.3, 0.3, 0.3, 0 } else { 0.25, 0.9, 0.5 },
 			{ -0.5, 0, 0, -1.1 },
 			{ 1.4, 1.5, 1.1, 1.1 },
 			function(try)
 				local tip = Rig.SHEET:PointToObjectSpace((Rig.Tip(number, try)))
 				if thumb then
-					return (tip - Vector3.new(0, 0, radii[4] * 0.96)).Magnitude ^ 2 + (try[2] - try[3] - 0.15) ^ 2 * 1e-6
+					-- Its last bone lies along the face, so that the sheet's lower edge is under the pad and
+					-- not in the thumb.
+					local joint = Rig.SHEET:PointToObjectSpace(Trace(number, try)[6])
+					return (tip - Vector3.new(0, 0, pad)).Magnitude ^ 2 + (joint.Z - Rig.FINGERS[1].Radii[3] - 0.006) ^ 2 + (try[2] - try[3] - 0.15) ^ 2 * 1e-6
 				end
-				-- The joint before the last stands off a little more, as the finger is arched.
-				local joint = Rig.SHEET:PointToObjectSpace(Trace(number, try)[6])
-				return (tip.Z + radii[4] * 0.96) ^ 2 + (joint.Z + radii[3] + 0.003) ^ 2 + (try[1] ^ 2 + try[2] ^ 2) * 1e-7
+				-- The knuckle stays nearly straight, so that the bend is in the joints behind the sheet.
+				return (tip.Z + pad) ^ 2 + (try[1] - 0.2) ^ 2 * 2e-6 + (try[3] - try[2] * 0.55) ^ 2 * 2e-6
 			end
 		)
 	end
+	bends[5] = { 1.2, 1.2, 0.6 }
 	return bends
 end
 
