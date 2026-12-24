@@ -8,6 +8,7 @@
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/SceneLight.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -625,7 +626,9 @@ TEST_CASE(
 	}
 
 	{
-		// A ball behind the eye, whose shade falls on the ground before it.
+		// A ball past the right edge, whose shade from a lamp falls in the middle of the picture.
+		// It is in front of the eye, as a mesh the eye's plane cuts through counts as seen. The
+		// sun would show nothing: its map is drawn before the levels are chosen.
 		const std::array names{core::Name("lod.ball.near"), core::Name("lod.ball.far")};
 		for (const core::Name name : names)
 			REQUIRE(fixture.Render.AddMesh(name, assets::MakeBuiltin(assets::BuiltinMesh::Sphere)));
@@ -635,12 +638,19 @@ TEST_CASE(
 		rows[0].HalfExtent = {30.0f, 0.5f, 30.0f};
 		rows[0].Tint = {.8f, .8f, .8f};
 		rows[1].Source = 2;
-		rows[1].Frame.Position = {0.0f, 3.0f, 3.0f};
-		rows[1].HalfExtent = {1.5f, 1.5f, 1.5f};
+		rows[1].Frame.Position = {8.0f, 7.0f, -7.0f};
+		rows[1].HalfExtent = {1.2f, 1.2f, 1.2f};
 		rows[1].Mesh = names[0];
 		rows[1].LodMeshes[0] = names[1];
 		rows[1].LodLevels = 2;
 		view.CameraFrame = core::CFrame::LookAt({0, 0, 0}, {0, -1, -3});
+		view.Lighting.Direct = {};
+		render::SceneLight lamp;
+		lamp.Position = {11.0f, 10.0f, -8.5f};
+		lamp.Range = 40.0f;
+		lamp.Colour = {60.0f, 60.0f, 60.0f};
+		lamp.Shadows = true;
+		view.Lights = std::span(&lamp, 1);
 		const auto ground = [&](scene::LodStrategy strategy, bool shade) {
 			rows[1].LodStrategyMode = strategy;
 			rows[1].CastShadow = shade;
@@ -658,7 +668,7 @@ TEST_CASE(
 		const double open = ground(scene::LodStrategy::None, false);
 		const double plain = ground(scene::LodStrategy::None, true);
 		const double levels = ground(scene::LodStrategy::Authored, true);
-		INFO("ground " << open << " in the sun, " << plain << " in the shade, " << levels << " with levels");
+		INFO("ground " << open << " lit, " << plain << " in the shade, " << levels << " with levels");
 		CHECK(plain < open * 0.7);
 		CHECK(levels < open * 0.7);
 	}
