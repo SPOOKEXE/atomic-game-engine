@@ -2,6 +2,7 @@
 #include "RenderFixture.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "SceneDepth.hpp"
 #include "StageFixture.hpp"
 #include "capture/SpatialDepth.hpp"
 
@@ -32,9 +33,6 @@ TEST_SUITE_ID("engine.render.scene-depth")
 namespace {
 	using namespace engine;
 	using namespace engine::render;
-
-	// What the scene's depth is cleared to.
-	constexpr float EMPTY = 1.0f;
 
 	struct NamedFormat {
 		const char *Name;
@@ -148,7 +146,7 @@ void main() {
 		REQUIRE(command != nullptr);
 		SDL_GPUDepthStencilTargetInfo cleared{};
 		cleared.texture = depth.get();
-		cleared.clear_depth = EMPTY;
+		cleared.clear_depth = SceneDepth::EMPTY;
 		cleared.load_op = SDL_GPU_LOADOP_CLEAR;
 		cleared.store_op = SDL_GPU_STOREOP_STORE;
 		cleared.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
@@ -255,12 +253,12 @@ TEST_CASE("an empty pixel is sky and far ground is not, on every depth format", 
 		}
 		const auto reads = ReadEmpty(fixture.Render, format.Format);
 		constexpr std::array WAYS{"fetched", "nearest", "filtered at texels", "filtered between"};
-		std::array<size_t, 4> below{};
-		std::array<float, 4> least{2, 2, 2, 2};
+		std::array<size_t, 4> drawn{};
+		std::array<float, 4> most{};
 		for (const auto &row : reads)
 			for (size_t way = 0; way < 4; ++way) {
-				below[way] += !(row[way] >= 1.0f);
-				least[way] = std::min(least[way], row[way]);
+				drawn[way] += row[way] != SceneDepth::EMPTY;
+				most[way] = std::max(most[way], row[way]);
 			}
 		if (std::getenv("DEPTH_TABLE") != nullptr) {
 			std::printf(
@@ -273,20 +271,20 @@ TEST_CASE("an empty pixel is sky and far ground is not, on every depth format", 
 			);
 			for (size_t way = 0; way < 4; ++way)
 				std::printf(
-					"%s: %s, %zu of %u under 1, least %.9g\n",
+					"%s: %s, %zu of %u not empty, most %.9g\n",
 					format.Name,
 					WAYS[way],
-					below[way],
+					drawn[way],
 					READ_COUNT,
-					double(least[way])
+					double(most[way])
 				);
 		}
 		CHECK(sky > 30'000);
 		CHECK(skyMissed == 0);
 		CHECK(groundMissed == 0);
 		for (size_t way = 0; way < 4; ++way) {
-			INFO(WAYS[way] << ", least " << least[way]);
-			CHECK(below[way] == 0);
+			INFO(WAYS[way] << ", most " << most[way]);
+			CHECK(drawn[way] == 0);
 		}
 	}
 }
@@ -454,7 +452,10 @@ layout(set = 2, binding = 0, std140) )glsl") +
 				Edit{.Kind = graph::EditKind::Set, .Key = core::Name("uniforms"), .Value = "view"}
 			);
 		}
-		std::string text = graph::Write(document);
+		// What was added follows the frame, and belongs with the view's own nodes.
+		const std::string frame = graph::Write(graph::DefaultPbrDocument()), all = graph::Write(document);
+		REQUIRE(all.starts_with(frame));
+		std::string text = test::BeforeOutput(frame, all.substr(frame.size()));
 		for (const char *image : {"raster-place", "raster-said", "dispatch-place", "dispatch-said"})
 			text += test::ExportNode(std::string(image) + "-export", image);
 		return text;
@@ -464,7 +465,8 @@ layout(set = 2, binding = 0, std140) )glsl") +
 // Whichever way the depth of a scene is stored, a shader a game brought reads 0 at the near plane
 // and 1 at the far one, and the matrices it is given agree with that.
 TEST_CASE("a game's own shader reads the depth it was promised", "[render][gpu]") {
-	constexpr uint32_t WIDTH = 320, HEIGHT = 200;
+	// Whole tiles of 64, or the image is larger than the picture, which a game has to know.
+	constexpr uint32_t WIDTH = 320, HEIGHT = 192;
 	test::Stage stage(WIDTH, HEIGHT);
 	stage.Use(AuthorFrame());
 	stage.View.Camera.NearPlane = 0.5f, stage.View.Camera.FarPlane = 1000.0f;
@@ -507,5 +509,63 @@ TEST_CASE("a game's own shader reads the depth it was promised", "[render][gpu]"
 		CHECK(wrong == 0);
 		// The sun's map is nobody's scene, and nothing stands in its corner.
 		CHECK(said.Pixels[0].z == 1.0f);
+	}
+}
+
+// Eighteen kilometres off, with the usual near plane, two walls a metre apart are drawn in the order
+// they stand in, and a lamp between a wall and the eye lights the circle in front of it. The lamp is
+// found from the stored depth, so the circle is gone where that is hundreds of metres out.
+TEST_CASE("walls eighteen kilometres off sort and take the light of their lamp", "[render][gpu]") {
+	constexpr uint32_t WIDTH = 240, HEIGHT = 160;
+	constexpr float AWAY = 18'000.0f, METRES = 320.0f;
+	for (const bool nearFirst : {true, false}) {
+		INFO((nearFirst ? "the nearer wall first" : "the farther wall first"));
+		test::Stage stage(WIDTH, HEIGHT);
+		stage.Use(test::Raster());
+		stage.View.Camera.NearPlane = 0.1f, stage.View.Camera.FarPlane = 100'000.0f;
+		stage.View.Camera.FieldOfViewRadians = 2.0f * std::atan(METRES / 2 / AWAY);
+		stage.View.Lighting.Ambient = stage.View.Lighting.OutdoorAmbient = {0.2f, 0.2f, 0.2f};
+		// The eye is as far from the origin as the walls are, so neither has the finer places.
+		stage.View.CameraFrame = core::CFrame::LookAt({0, 0, AWAY / 2}, {0, 0, 0});
+		for (const bool nearer : {nearFirst, !nearFirst})
+			stage.Add(
+				{0, 0, -AWAY / 2 - (nearer ? 0.0f : 1.0f)},
+				glm::quat(1, 0, 0, 0),
+				{2 * METRES, 2 * METRES},
+				nearer ? core::Color3{0.8f, 0.1f, 0.1f} : core::Color3{0.1f, 0.8f, 0.1f}
+			);
+		const auto look = [&](const char *name) {
+			for (int frame = 0; frame < 3; ++frame)
+				REQUIRE(stage.Draw().Submitted);
+			const test::HdrImage image = stage.Capture("image-export");
+			image.Save(std::string("far-walls-") + name + (nearFirst ? "-near-first" : "-far-first"));
+			return image;
+		};
+		const test::HdrImage dark = look("dark");
+		stage.Lights.push_back(
+			SceneLight{.Position = {0, 0, -AWAY / 2 + 20}, .Range = 80.0f, .Colour = {1000, 1000, 1000}}
+		);
+		const test::HdrImage lit = look("lit");
+		size_t wrongWall = 0, inside = 0, unlit = 0, outside = 0, stray = 0;
+		for (uint32_t y = 0; y < HEIGHT; ++y)
+			for (uint32_t x = 0; x < WIDTH; ++x) {
+				const glm::vec3 before = dark.At(x, y), after = lit.At(x, y);
+				wrongWall += before.r < 2 * before.g;
+				const float metre = METRES / float(HEIGHT);
+				const float off =
+					metre * glm::length(
+								glm::vec2(float(x) + 0.5f, float(y) + 0.5f) - glm::vec2(WIDTH, HEIGHT) * 0.5f
+							);
+				// The lamp's ball cuts the wall in a circle of 77 metres, and is faint at its edge.
+				if (off < 40.0f) ++inside, unlit += after.r < before.r * 1.2f;
+				if (off > 82.0f) ++outside, stray += after.r > before.r * 1.02f;
+			}
+		INFO(
+			wrongWall << " pixels of the farther wall, " << unlit << " of " << inside << " unlit, " << stray
+					  << " of " << outside << " lit from nowhere"
+		);
+		CHECK(wrongWall == 0);
+		CHECK(unlit == 0);
+		CHECK(stray == 0);
 	}
 }

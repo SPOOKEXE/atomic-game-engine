@@ -75,7 +75,7 @@ float CameraDepthAt(
 	if (ParallelRays(inverseViewProjection))
 		return dot(cameraDepth, vec4(WorldAtHardwareDepth(inverseViewProjection, uv, raw), 1.0));
 	vec2 clip = ClipCoordinates(uv);
-	float along = 1.0 / ((1.0 - raw) * inverseViewProjection[3].w + raw * beyond +
+	float along = 1.0 / (beyond + raw * inverseViewProjection[2].w +
 		clip.x * inverseViewProjection[0].w + clip.y * inverseViewProjection[1].w);
 	vec3 eye = inverseViewProjection[2].xyz / inverseViewProjection[2].w;
 	return dot(cameraDepth, vec4(eye, 1.0)) +
@@ -84,18 +84,22 @@ float CameraDepthAt(
 
 // How many metres a camera depth may be off that was read back from the depth image: two of the
 // image's own steps where that depth is stored, one lost when it is worked out for a pixel and
-// one when it is stored. Zero for parallel rays, whose steps are the same small ones everywhere.
+// one when it is stored, and what the sum of `CameraDepthAt` rounds away. That sum is of small
+// numbers for a plain lens, and of large ones for the lens of a mirror or a portal. Zero for parallel rays, whose steps are the same small ones everywhere.
 //
 // `quantum` is the step of an image of whole numbers, and zero for one of floats, whose step is
 // the way to the next float. So this follows the near plane, the format and which end is fine.
 float DepthSlack(mat4 inverseViewProjection, float quantum, vec2 uv, float distance) {
 	if (ParallelRays(inverseViewProjection)) return 0.0;
 	vec2 clip = ClipCoordinates(uv);
-	float raw = (1.0 / max(distance, 1e-6) - inverseViewProjection[3].w - clip.x * inverseViewProjection[0].w -
-		clip.y * inverseViewProjection[1].w) / inverseViewProjection[2].w;
+	vec2 aside = clip * vec2(inverseViewProjection[0].w, inverseViewProjection[1].w);
+	float raw = (1.0 / max(distance, 1e-6) - inverseViewProjection[3].w - aside.x - aside.y) /
+		inverseViewProjection[2].w;
 	raw = clamp(raw, 1e-30, 1.0);
+	float rounded = (abs(inverseViewProjection[3].w) + abs(raw * inverseViewProjection[2].w) + abs(aside.x) +
+		abs(aside.y)) / 16777216.0;
 	float step = quantum > 0.0 ? quantum : raw - uintBitsToFloat(floatBitsToUint(raw) - 1u);
-	return 2.0 * step * distance * distance * abs(inverseViewProjection[2].w);
+	return 2.0 * (step * abs(inverseViewProjection[2].w) + rounded) * distance * distance;
 }
 
 // Which way a pixel looks, one metre long.

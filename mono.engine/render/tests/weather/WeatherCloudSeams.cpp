@@ -237,7 +237,7 @@ namespace {
 	) {
 		auto *command = SDL_AcquireGPUCommandBuffer(gpu.Device);
 		REQUIRE(command);
-		Clear(command, gpu.Textures[0], {1, 0, 0, 1});
+		Clear(command, gpu.Textures[0], {SceneDepth::EMPTY, 0, 0, 1});
 		REQUIRE(RecordWeatherPages(gpu.Device, command, gpu.Buffers[2], pages));
 		const std::array dummy{glm::ivec4(0)};
 		REQUIRE(RecordWeatherPages(

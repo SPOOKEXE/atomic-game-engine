@@ -264,7 +264,7 @@ static void CheckKeepsOpacityRejectsDepth(test::FixtureDevice &fixture) {
 		auto *command = SDL_AcquireGPUCommandBuffer(device);
 		REQUIRE(command);
 		Clear(command, source.get(), {.75f, .5f, .25f, 1});
-		Clear(command, depth.get(), {1, 0, 0, 1});
+		Clear(command, depth.get(), {SceneDepth::EMPTY, 0, 0, 1});
 		Clear(command, clouds.get(), {.125f, .25f, .375f, .5f});
 		Clear(command, cloudDepth.get(), {matchingDepth ? 1.0f : 0.0f, 1000, 500, 1});
 		REQUIRE(RecordWeatherReconstruction(
@@ -396,7 +396,7 @@ namespace {
 			auto *command = SDL_AcquireGPUCommandBuffer(Device);
 			REQUIRE(command);
 			Clear(command, Source(), {0, 0, 1, 1});
-			Clear(command, Depth(), {1, 0, 0, 1});
+			Clear(command, Depth(), {SceneDepth::EMPTY, 0, 0, 1});
 			Upload(Device, command, Clouds(), low, low, clouds);
 			Upload(Device, command, CloudDepth(), low, low, media);
 			History.Ready = withHistory;

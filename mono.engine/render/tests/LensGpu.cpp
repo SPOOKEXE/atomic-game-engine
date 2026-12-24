@@ -3,6 +3,7 @@
 
 #include "RenderFixture.hpp"
 #include "RenderTypes.hpp"
+#include "SceneDepth.hpp"
 #include "upscale/TemporalViews.hpp"
 
 #include <engine/graph/PipelineDocument.hpp>
@@ -238,11 +239,13 @@ TEST_CASE("a pixel's surface is where it was drawn, through every lens", "[rende
 	for (const float nearPlane : {0.1f, 0.5f})
 		for (const Lens &lens : LensesOf(eye, nearPlane)) {
 			const glm::mat4 viewProjection = scene::ResolveSurfaceCamera(eye, lens.Projection).ViewProjection;
-			const glm::dmat4 exact = glm::inverse(glm::dmat4(viewProjection));
+			// What a pass draws the depth with, see `PassClip`.
+			const glm::mat4 drawn(SceneDepth::Turned(viewProjection));
+			const glm::dmat4 exact = glm::inverse(glm::dmat4(drawn));
 			LensUniforms uniforms{
-				.ViewProjection = viewProjection,
+				.ViewProjection = drawn,
 				.Inverse = PassUnclip::OfScene(viewProjection).Matrix(),
-				.FloatInverse = glm::inverse(viewProjection),
+				.FloatInverse = glm::inverse(drawn),
 				.CameraDepth = {glm::vec3(look), -eye.LookVector().Dot(eye.Position)},
 				.Lens = {LensMiddle(viewProjection), FarthestDepth(viewProjection), 0.0f},
 				.Points = {},
@@ -265,7 +268,7 @@ TEST_CASE("a pixel's surface is where it was drawn, through every lens", "[rende
 					const glm::dvec3 first = at(0.0), way = at(0.5) - first;
 					places[index] =
 						first + way * ((depth - glm::dot(first - from, look)) / glm::dot(way, look));
-					const glm::dvec4 clip = glm::dmat4(viewProjection) * glm::dvec4(places[index], 1.0);
+					const glm::dvec4 clip = glm::dmat4(drawn) * glm::dvec4(places[index], 1.0);
 					uniforms.Points[index] = {uv, depth, clip.z / clip.w};
 				}
 				const std::vector<glm::vec4> found = Probe(device, pipeline.get(), uniforms);
@@ -285,7 +288,7 @@ TEST_CASE("a pixel's surface is where it was drawn, through every lens", "[rende
 					uncovered = std::max(uncovered, std::abs(double(row[2].x) - real) - double(row[4].z));
 					slack = std::max(slack, double(row[4].z));
 					// An image of 16 bits is 256 times coarser than one of floats is at its far end.
-					if (!flat && away > 1000.0) CHECK(row[4].w > row[4].z * 200.0f);
+					if (!flat && away > 1000.0) CHECK(row[4].w > row[4].z * (lens.Cut ? 20.0f : 200.0f));
 					CHECK(glm::length(glm::vec2(row[4]) - glm::vec2(uniforms.Lens)) < 1e-6f);
 				}
 				INFO("place " << place << " m, before " << placeBefore << " m");
@@ -308,18 +311,18 @@ TEST_CASE("a pixel's surface is where it was drawn, through every lens", "[rende
 				// A matrix of floats keeps an eye a kilometre from zero to a few hundredths of a
 				// millimetre, which turns the way to something near.
 				CHECK(turned < (lens.Cut ? 3e-5 : 1e-6) + 6e-5 / away);
-				// The stored depth itself is a step of 2^-24 fine, and no more than that is lost.
+				// The stored depth of a plain lens is as fine as a float, however far off. A pane's cut
+				// leaves the far end somewhere between nought and one, and `DepthSlack` says what is lost.
 				const double furthest = away * 1.05;
-				if (!flat && !lens.Cut)
-					CHECK(depth < 0.01 + furthest * furthest / double(nearPlane) / double(1 << 24) * 1.5);
-				CHECK(depth < depthBefore * 1.05 + 0.02);
+				if (!flat && !lens.Cut) CHECK(depth < 0.01 + furthest * 1e-6);
+				if (!lens.Cut) CHECK(depth < depthBefore * 1.05 + 0.02);
 				// What `DepthSlack` allows for is what is lost, and not much more.
 				INFO("slack " << slack << " m, not covered " << uncovered << " m");
 				CHECK(uncovered < 0.01 + away * 1e-6);
 				if (flat)
 					CHECK(slack == 0.0);
 				else
-					CHECK(slack < 0.01 + furthest * furthest / double(nearPlane) / double(1 << 24) * 2.5);
+					CHECK(slack < (lens.Cut ? 0.01 + furthest * furthest * 1e-6 : 0.01 + furthest * 2e-6));
 			}
 		}
 

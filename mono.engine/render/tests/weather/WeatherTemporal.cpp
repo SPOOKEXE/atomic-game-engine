@@ -134,7 +134,7 @@ TEST_CASE("sky rays hold still while the eye moves far from the origin", "[weath
 	camera.NearPlane = .1f;
 	camera.FarPlane = 5112;
 	camera.FieldOfViewRadians = 1.2f;
-	const glm::vec4 clip{.2f, .6f, 1, 1};
+	const glm::vec4 clip{.2f, .6f, SceneDepth::EMPTY, 1};
 	const auto rayAt = [&](engine::core::Vector3 eye) {
 		const auto matrices = engine::scene::ResolveCamera(engine::core::CFrame(eye), camera, 16.0f / 9);
 		return glm::normalize(
