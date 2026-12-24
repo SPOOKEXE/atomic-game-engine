@@ -182,7 +182,7 @@ function Spine.Hub(): Stock.Item
 	local hoops = Stock.Make("HubHoops", function(batch)
 		for _, z in { -long / 2, -long * 0.18, long * 0.2, long / 2 } do
 			Kit.Piece(batch)
-			S.Cylinder(batch, "Metal", C(0, 0, z) * CFrame.Angles(math.pi / 2, 0, 0), radius + 1.1, 1, { Bevel = 0.2, Sides = 48 })
+			S.Cylinder(batch, "Metal", C(0, 0, z) * CFrame.Angles(math.pi / 2, 0, 0), radius + 1.1, 1, { Bevel = 0.2, Sides = 40 })
 		end
 	end, { Detail = 0.25, Seed = 78, Paint = HUB })
 	local arm = Stock.Make("HubArm", function(batch)
