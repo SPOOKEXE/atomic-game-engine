@@ -27,6 +27,8 @@ local GUIDE = at(1.62, 0.97, -1.92) * turned(0, rad(-90), 0)
 -- Shot 11: at the end of the crate, turned to it and a little to the camera.
 local STEADY = at(0.40, 0.97, -3.33) * turned(0, rad(98), 0)
 local GUIDE_SECONDS = 5
+-- Round a boot, seen from above with the toes up, from under the ankle.
+local SOLE = { Vector2.new(-0.045, -0.1), Vector2.new(0.045, -0.1), Vector2.new(0.06, 0.12), Vector2.new(0.045, 0.23), Vector2.new(-0.045, 0.23), Vector2.new(-0.06, 0.12) }
 -- Shots 12 and 13: at the bench.
 local FIT = at(0, 0.97, 0)
 -- In shot 13 only the arms are seen. The body stands where the arm falls between eye, robot and
@@ -53,7 +55,9 @@ local shop: Shop.Shop? = nil
 type Load = { Shot: number, Parts: { [BasePart]: CFrame }, Cable: BasePart, Drone: Drone.Drone, Hoist: CFrame }
 local loads: { Load } = {}
 -- The dark round the palm that lies on the crate of shot 10.
-local veils: { { Part: MeshPart, Clear: number } } = {}
+local veils: { Forms.Veil } = {}
+-- The dark under each boot of shot 11, by the joint it goes with.
+local soles: { [string]: { Forms.Veil } } = {}
 -- What throws a shadow, and in which shots.
 type Caster = { Part: BasePart, First: number, Last: number }
 local casters: { Caster } = {}
@@ -171,6 +175,17 @@ local function touch(robot: Robot.Robot)
 	})
 end
 
+-- Lays the dark under a boot whose ankle is at `foot`, both in the hull's own frame. It is as high as
+-- the tread of the sole, so the stripes of the deck do not cut it, and thins out as the boot lifts.
+local function tread(sole: { Forms.Veil }, foot: CFrame)
+	local ahead = foot.LookVector
+	local place = origin * HULL * at(foot.X, 0.0095, foot.Z) * turned(0, math.atan2(-ahead.X, -ahead.Z), 0) * turned(-math.pi / 2, 0, 0)
+	for _, veil in sole do
+		veil.Part.CFrame = place * veil.Rest
+	end
+	Forms.Darken(sole, 1 - math.clamp((foot.Y - 0.12) / 0.05, 0, 1))
+end
+
 local function build(parent: Instance, frame: CFrame)
 	origin = frame
 	local jobs: { () -> () } = {
@@ -179,6 +194,13 @@ local function build(parent: Instance, frame: CFrame)
 		end,
 		function()
 			debris(parent)
+		end,
+		function()
+			-- They wait where the boots are as the shot begins, or they would streak across its first frame.
+			for side, x in { LeftFoot = -0.17, RightFoot = 0.17 } :: { [string]: number } do
+				soles[side] = Forms.Veils(parent, CFrame.identity, "Soles", SOLE, { { 0.002, 0.45 }, { 0.03, 0.62 }, { 0.075, 0.78 } })
+				tread(soles[side], STEADY * at(x, -0.85, 0))
+			end
 		end,
 		function()
 			shop = Shop.Build(parent, frame * SHOP)
@@ -191,7 +213,7 @@ local function build(parent: Instance, frame: CFrame)
 		table.insert(jobs, function()
 			local place = frame * HULL * crateAt(shot, 0)
 			local rests: { [BasePart]: CFrame } = {}
-			for _, part in Crate.Build(parent, place) do
+			for _, part in Crate.Build(parent, place, shot == 10) do
 				rests[part] = place:ToObjectSpace(part.CFrame)
 			end
 			if shot == 10 then
@@ -313,6 +335,11 @@ local function dress(shot: number, hull: Hull.Lamps, room: Shop.Shop)
 	for _, side in hull.Fill do
 		side.Part.EmissiveStrength = if shot == 11 then side.Glow else side.Glow / 2
 	end
+	for _, sole in soles do
+		for _, veil in sole do
+			veil.Part.Visible = shot == 11
+		end
+	end
 	for _, part in room.AirUnit do
 		part.Visible = shot == 13
 	end
@@ -383,9 +410,7 @@ local function step(shot: number, seconds: number)
 		if shot == 10 then
 			-- The dark round the palm comes as it nears the crate and goes as it lifts off.
 			local near = math.clamp((seconds - 0.55) / 0.5, 0, 1) * math.clamp((3.75 - seconds) / 0.4, 0, 1)
-			for _, veil in veils do
-				veil.Part.Transparency = 1 - (1 - veil.Clear) * near
-			end
+			Forms.Darken(veils, near)
 		end
 		-- Scrap drifts on over the cut between the two shots.
 		local since = if shot == 11 then GUIDE_SECONDS + seconds else seconds
@@ -398,8 +423,15 @@ local function step(shot: number, seconds: number)
 	end
 end
 
--- In shot 13 the robot looks up at the visor, once the arm is up.
+-- What goes with the figure: the dark under its boots in shot 11, and in shot 13 the robot that
+-- looks up at the visor, once the arm is up.
 local function follow(shot: number, seconds: number, figure: Types.Figure)
+	if shot == 11 then
+		for side, sole in soles do
+			tread(sole, (origin * HULL):ToObjectSpace(figure:At(side)))
+		end
+		return
+	end
 	local room = shop
 	if shot ~= 13 or room == nil then
 		return
