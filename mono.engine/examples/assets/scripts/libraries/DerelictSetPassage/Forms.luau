@@ -69,7 +69,8 @@ end
 
 -- A plate over the whole of a patch whose face is worn by place, and not only at its bevels as
 -- the kit's plate is. The kit's surfaces do the rest. Below Detail 1 it is the kit's plate.
-function Forms.Leaf(batch: Batch, surface: string, patch: Patch, high: number, bevel: number, apart: number, wear: Wear)
+-- `apart` is the most between two places that are asked, and `across` the same for u alone.
+function Forms.Leaf(batch: Batch, surface: string, patch: Patch, high: number, bevel: number, apart: number, wear: Wear, across: number?)
 	if batch.Detail < 1 then
 		Shapes.Plate(batch, surface, patch, 0, 0, patch.Width, patch.Height, high, bevel)
 		return
@@ -78,7 +79,7 @@ function Forms.Leaf(batch: Batch, surface: string, patch: Patch, high: number, b
 	Shapes.Plate(batch, surface, patch, 0, 0, patch.Width, patch.Height, high - 0.0005, bevel)
 	local bag = Mesh.Bag(batch, surface)
 	local wide, tall = patch.Width - bevel * 2, patch.Height - bevel * 2
-	local columns, rows = Forms.Steps(wide, apart), Forms.Steps(tall, apart)
+	local columns, rows = Forms.Steps(wide, across or apart), Forms.Steps(tall, apart)
 	local first = bag.VertexCount
 	for _, along in columns do
 		for _, up in rows do
@@ -94,6 +95,22 @@ function Forms.Leaf(batch: Batch, surface: string, patch: Patch, high: number, b
 			Mesh.Quad(bag, a, a + #rows, a + #rows + 1, a + 1)
 		end
 	end
+end
+
+-- A mark that something left in passing: a sliver `long` by `wide` with a point at either end,
+-- its middle at (u, v) and turned by some degrees. Dark ink is the rubber of a boot, bare metal
+-- a scratch that shines. 2 triangles.
+function Forms.Scuff(batch: Batch, surface: string, patch: Patch, u: number, v: number, long: number, wide: number, degrees: number)
+	local bag = Mesh.Bag(batch, surface)
+	local c, s = math.cos(math.rad(degrees)), math.sin(math.rad(degrees))
+	local first = bag.VertexCount
+	-- Thickest before its middle, as pressure goes.
+	for _, corner in { Vector2.new(-long / 2, 0), Vector2.new(-long * 0.12, -wide / 2), Vector2.new(long / 2, 0), Vector2.new(-long * 0.05, wide / 2) } do
+		local x, y = u + corner.X * c - corner.Y * s, v + corner.X * s + corner.Y * c
+		local place = batch.Frame * patch.At(x, y, 0.0008)
+		Mesh.Vertex(bag, place.Position, place.ZVector, x, y, batch.Seed, 0, 0)
+	end
+	Mesh.Quad(bag, first, first + 1, first + 2, first + 3)
 end
 
 -- A flat plate with a rounded hole, seen from both sides: `at` is the middle of the hole,
