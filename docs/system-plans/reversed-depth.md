@@ -150,6 +150,8 @@ Measured on 2026-12-24 on an RTX 4090 with the dev preset. "Old" is the same sou
   and a millimetre. Parallel rays, whose depth has the same steps everywhere, add 2 cm.
 - **Occlusion.** In a world of 1,697 boxes 1,329 are drawn, 1,337 before. The eight are boxes 2 m or 20 m behind a
   wall 3.3 to 14.4 km off. No other box changed, and no pixel.
+- **Shadow maps.** The sun's own maps keep the old direction. For smooth ground they are the same to the byte before and
+  after in the three cases that could be compared, on an AMD Radeon.
 - **GPU time.** No clear change in any pass, at 1440p and a near plane of 0.1 m. In the village no pass is slower by
   more than its runs differ among themselves. On the island from the air most passes read up to 3% higher, those of the
   shadow maps too, which did not change. With two runs each that is more likely the card's clock than the depth (guess).
