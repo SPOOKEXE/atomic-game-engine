@@ -52,8 +52,8 @@ local function turbine(batch: Batch, at: CFrame, radius: number, long: number, g
 	-- Lamps round the hub, small and in a dark channel: one bright ring would pull the eye from the module
 	-- and, cut by the towers before it, look like torn paper.
 	Shape.Lathe(batch, "Black", turn * CFrame.new(0, 0.2, 0), Shape.BevelledOutline({
-		Vector2.new(radius * 0.27, -0.1), Vector2.new(radius * 0.27, 0.1), Vector2.new(radius * 0.295, 0.1), Vector2.new(radius * 0.3, 0),
-		Vector2.new(radius * 0.37, 0), Vector2.new(radius * 0.375, 0.1), Vector2.new(radius * 0.4, 0.1), Vector2.new(radius * 0.4, -0.1),
+		Vector2.new(radius * 0.25, -0.1), Vector2.new(radius * 0.25, 0.14), Vector2.new(radius * 0.28, 0.14), Vector2.new(radius * 0.285, -0.02),
+		Vector2.new(radius * 0.4, -0.02), Vector2.new(radius * 0.405, 0.14), Vector2.new(radius * 0.45, 0.14), Vector2.new(radius * 0.45, -0.1),
 	}, 0.01, false), 32)
 	for step = 0, 11 do
 		if step % 5 ~= 3 then

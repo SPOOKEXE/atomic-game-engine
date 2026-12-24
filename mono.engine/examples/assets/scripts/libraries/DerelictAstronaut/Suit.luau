@@ -230,6 +230,24 @@ float Scratches(vec3 p) {
 	return smoothstep(0.80, 0.95, max(n, m)) * smoothstep(0.35, 0.7, LookNoise(p * 40.0));
 }
 
+// Single scratches of one slant in hard paint, 0 to 1: `lanes` thin planes a metre through the part, each
+// cut in pieces `long_` metres long of which one in a few holds a scratch. `out_` is the way the face
+// looks, because a plane that lies almost in the face would draw a band. A scratch thinner than a pixel
+// gets paler and not wider, so it does not turn into a drawn line far off.
+float Hairs(vec3 p, vec3 out_, vec3 run, vec3 over, float lanes, float long_, float share, float pixel) {
+	float lean = dot(over, out_);
+	float cut = sqrt(max(1.0 - lean * lean, 0.0));
+	float across = dot(p, over) * lanes + 0.8 * LookNoise(p * 8.0 + run * 5.0);
+	float lane = floor(across);
+	float along = dot(p, run) / long_ + LookHash3(vec3(lane, 7.0, lanes)).x;
+	vec3 luck = LookHash3(vec3(lane, floor(along), lanes + 3.0));
+	float reach = mix(0.12, 0.46, luck.y * luck.y);
+	float ends = 1.0 - smoothstep(reach * 0.3, reach, abs(fract(along) - 0.5));
+	float width = max(0.00030, pixel * 0.5);
+	float off = (fract(across) - 0.5 - (luck.z - 0.5) * 0.5) / (lanes * max(cut, 0.2));
+	return step(luck.x, share) * (1.0 - 0.55 * fract(luck.x * 37.0)) * ends * Bump(off / width) * min(1.0, 0.0011 / width) * smoothstep(0.35, 0.65, cut);
+}
+
 // How far a place on a box is from the nearest edge of the face it is on. `half_` is half its size.
 float FromEdge(vec3 p, vec3 half_) {
 	vec3 off = half_ - abs(p);
@@ -243,7 +261,7 @@ float Bare(vec3 p, vec3 half_) {
 	if (thin < 0.0008) return 0.0;
 	float knocked = smoothstep(0.52, 0.60, LookNoise(p * 95.0 + 13.7) * 0.7 + LookNoise(p * 260.0 + 2.9) * 0.3);
 	if (knocked <= 0.0) return 0.0;
-	float reach = clamp(thin * 0.24, 0.0004, 0.0020);
+	float reach = clamp(thin * 0.24, 0.0004, 0.0042);
 	float ragged = LookNoise(p * 0.3 / reach + 6.3) * 0.7 + LookNoise(p * 1.4 / reach + 1.9) * 0.45;
 	return knocked * (1.0 - smoothstep(0.5, 1.0, FromEdge(p, half_) / (reach * max(ragged * 2.6 - 0.45, 0.02))));
 }
@@ -499,15 +517,18 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// and in joins, and thins out over a wide edge. Bare metal is on edges only. All borders on the
 		// faces are soft, because hard ones in two tones look like camouflage.
 		float rubbed = smoothstep(0.35, 0.65, LookFbm(p * 9.0 + 3.7));
-		// Hair scratches along one slant that belongs to no edge: thin planes through the shell, each
-		// seen only for a short part of its length. Far off they are gone, not a grey haze.
-		vec3 slant = vec3(dot(p, vec3(0.80, 0.42, 0.43)), dot(p, vec3(-0.53, 0.82, 0.19)), dot(p, vec3(-0.27, -0.38, 0.88)));
-		float across = (slant.y + 0.35 * slant.z) * 70.0 + 0.35 * LookNoise(slant * 9.0);
-		float lane = floor(across);
-		float width = max(0.00035, pixel * 0.55);
-		float scratch = Bump((fract(across) - 0.5) / (70.0 * width)) * min(1.0, 0.00035 / width * 1.6);
-		scratch *= smoothstep(0.66, 0.80, LookNoise(vec3(slant.x * 14.0, lane * 7.3, slant.z * 6.0)));
-		float join = smoothstep(0.32, 0.88, dirt + 0.45 * (blot - 0.5));
+		// Fine scratches of three slants that belong to no edge, most of them where the part was knocked and
+		// slid along something, and there a rub of many short ones beside each other.
+		vec3 runA = vec3(0.80, 0.42, 0.43), overA = vec3(-0.53, 0.82, 0.19);
+		vec3 runB = vec3(-0.27, -0.38, 0.88), overB = vec3(0.62, 0.62, 0.46);
+		vec3 struck = vec3(LookNoise(p * 9.0 + 1.3), LookNoise(p * 10.0 + 17.9), LookNoise(p * 12.0 + 31.1));
+		vec3 share = 0.07 + 0.55 * smoothstep(vec3(0.46), vec3(0.74), struck);
+		float scratch = Hairs(p, lay, runA, overA, 95.0, 0.085, share.x, pixel);
+		scratch = max(scratch, Hairs(p, lay, runB, overB, 80.0, 0.060, share.y, pixel));
+		scratch = max(scratch, 0.8 * Hairs(p, lay, overA, runB, 130.0, 0.035, share.z, pixel));
+		float rub = smoothstep(0.56, 0.72, LookNoise(p * 17.0 + 21.0));
+		if (rub > 0.0) scratch = max(scratch, 0.7 * rub * Hairs(p, lay, runA, overA, 420.0, 0.030, 0.6, pixel));
+		float join = smoothstep(0.32, 0.88, dirt + 0.22 * (blot - 0.5));
 		// Two halves of a round shell meet in a groove, with dirt beside it.
 		float groove = 0.0;
 		if (!boxed) {
@@ -516,22 +537,27 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			o.Occlusion *= 1.0 - 0.6 * groove;
 		}
 		float ran = smoothstep(0.55, 0.95, LookNoise(vec3(p.x * 85.0, p.y * 5.0, p.z * 85.0) + 4.4)) * (0.3 + 0.7 * join);
-		// Years of gloves and lockers. A grey film with soft borders lies where hands do not wipe it off,
-		// darker toward the edges of a box, and smears of it are drawn across the faces.
+		// Years of gloves and lockers: a thin grey film that is a little darker close to the edges of a box.
+		// Spots and smears of it look like clouds on a part this smooth, so the wear is in the scratches.
 		float edge = boxed ? FromEdge(p, vec3(seams, fold)) : 0.03;
-		float film = smoothstep(0.36, 0.66, LookFbm(p * vec3(7.0, 4.5, 7.0) + 1.7));
-		float rim = exp(-max(edge, 0.0) * 75.0) * (0.35 + 0.9 * blot);
-		float smear = smoothstep(0.50, 0.74, LookFbm(slant * vec3(9.0, 42.0, 30.0) + 2.2)) * smoothstep(0.38, 0.60, broad);
-		float grime = clamp(0.12 * dirt + 0.36 * film + 0.44 * rim * float(boxed) + 0.34 * smear + 0.36 * ran + 0.85 * join, 0.0, 1.0);
+		float film = smoothstep(0.30, 0.72, LookFbm(p * vec3(7.0, 4.5, 7.0) + 1.7));
+		float rim = exp(-max(edge, 0.0) * 130.0) * (0.45 + 0.6 * blot);
+		float grime = clamp(0.10 + 0.14 * dirt + 0.12 * film + 0.40 * rim * float(boxed) + 0.12 * ran + 0.85 * join, 0.0, 1.0);
 		vec3 paint = mix(vec3(0.57, 0.555, 0.505), vec3(0.13, 0.105, 0.075), grime * 0.85);
 		// Paint in the sun turns yellow, unevenly.
-		paint *= mix(vec3(1.0), vec3(1.0, 0.95, 0.83), 0.8 * smoothstep(0.35, 0.7, LookFbm(p * 4.0 + 8.2)));
+		paint *= mix(vec3(1.0), vec3(1.0, 0.95, 0.83), 0.45 * smoothstep(0.25, 0.8, LookFbm(p * 4.0 + 8.2)));
 		// Knocks took off chips of paint a few millimetres wide, most of them near an edge. Under it is
-		// grey primer.
-		float seenChip = 1.0 - smoothstep(0.0016, 0.004, pixel);
-		float knocked = smoothstep(0.52, 0.72, LookFbm(p * 15.0 + 6.1)) * (boxed ? exp(-max(edge, 0.0) * 48.0) + 0.12 : 0.30);
-		float chip = smoothstep(0.0, 0.06, LookNoise(p * 210.0) * 0.55 + LookNoise(p * 95.0 + 3.0) * 0.45 - 0.82 + 0.26 * knocked) * seenChip * step(0.04, knocked);
-		paint *= (1.0 - 0.42 * scratch) * (1.0 - 0.65 * groove);
+		// grey primer, and metal in the middle of a deep one. A wide rounded edge has no place that is near
+		// the corner of its box, so there the way it faces tells: half to one side and half to the next.
+		vec3 faces = abs(along * dot(i.Normal, worldAlong) + aside * dot(i.Normal, worldAside) + lay * dot(i.Normal, worldLay));
+		float second = faces.x + faces.y + faces.z - max(faces.x, max(faces.y, faces.z)) - min(faces.x, min(faces.y, faces.z));
+		float ridge = boxed ? smoothstep(0.25, 0.65, second) : 0.0;
+		float seenChip = 1.0 - smoothstep(0.0026, 0.0060, pixel);
+		float knocked = smoothstep(0.52, 0.72, LookFbm(p * 15.0 + 6.1)) * (boxed ? 1.4 * max(exp(-max(edge, 0.0) * 75.0), ridge) + 0.10 : 0.30);
+		float deep = LookNoise(p * 210.0) * 0.55 + LookNoise(p * 95.0 + 3.0) * 0.45 - 0.82 + 0.26 * knocked;
+		float chip = smoothstep(0.0, 0.06, deep) * seenChip * step(0.04, knocked);
+		bare = max(bare, smoothstep(0.09, 0.16, deep) * ridge * seenChip);
+		paint *= (1.0 - 0.50 * scratch) * (1.0 - 0.65 * groove);
 		paint = mix(paint, vec3(0.20, 0.195, 0.185), chip * 0.8);
 		o.Albedo = mix(paint, vec3(0.23, 0.225, 0.21), bare * 0.85);
 		o.Metalness = 0.7 * bare;

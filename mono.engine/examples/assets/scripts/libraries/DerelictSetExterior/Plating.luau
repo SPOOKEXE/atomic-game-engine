@@ -223,8 +223,15 @@ void Surface(SurfaceInput i, inout SurfaceOutput s) {
 		burnt = max(burnt, i.Attributes[0].z);
 	}
 	Plates o = Plating(vec2(angle * 66.0, i.MeshUV.y * 16.0), ring, burnt, i.Normal, at);
-	s.Albedo = o.Albedo * inColour.rgb;
-	s.Emissive = o.Emissive + Edge(i.Normal, i.View);
+	// The last hand of a torn flap is raw: a dark line that says the skin ends here.
+	o.Albedo *= 1.0 - 0.85 * smoothstep(0.76, 0.86, i.Attributes[0].y) * step(0.6, i.Attributes[0].z);
+	// The low sun lies flat on the flank of the torn ring, and where the ring turns up to it at the
+	// lower end it burnt out. That stretch gives back less than half, of the sun and of its line.
+	float held = 1.0;
+	if (dot(dawn, dawn) > 0.0 && abs(ring - tear.z) < 0.5)
+		held = 1.0 - 0.6 * (1.0 - smoothstep(-50.0, -20.0, at.y)) * smoothstep(0.0, 0.1, dot(i.Normal, normalize(dawn)));
+	s.Albedo = o.Albedo * inColour.rgb * held;
+	s.Emissive = o.Emissive + Edge(i.Normal, i.View) * held;
 	s.Normal = o.Normal;
 	s.Roughness = o.Roughness;
 	s.Metalness = o.Metalness;

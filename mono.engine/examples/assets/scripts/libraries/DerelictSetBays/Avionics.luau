@@ -225,6 +225,14 @@ local function wall(batch: Batch, plates: Batch)
 	soil(slot, SLOT_Z - FAR_END, (OPEN_LOW + 0.866) / 2, OPEN_WIDE, OPEN_LOW - 0.874)
 	soil(slot, b + 0.12 - FAR_END, 1.26, c[4] - b - 0.014, 0.78)
 	soil(slot, b + 0.09 - FAR_END, 1.2, 0.2, 0.5, "Fitting")
+	-- A dark joint round the frame, or it would lie on the wall like a sticker.
+	local outerWide, outerLow, outerHigh = OPEN_WIDE / 2 + 0.02, OPEN_LOW - 0.02, OPEN_HIGH + 0.02
+	for _, part in {
+		{ -outerWide - 0.016, outerLow - 0.016, -outerWide + 0.004, outerHigh + 0.016 }, { outerWide - 0.004, outerLow - 0.016, outerWide + 0.016, outerHigh + 0.016 },
+		{ -outerWide, outerLow - 0.016, outerWide, outerLow + 0.004 }, { -outerWide, outerHigh - 0.004, outerWide, outerHigh + 0.016 },
+	} do
+		Shape.Plate(batch, "Black", slot, SLOT_Z + part[1] - FAR_END, part[2], SLOT_Z + part[3] - FAR_END, part[4], 0.0012, 0.0005)
+	end
 	-- The drawer comes out many times a year, and its plugs with it.
 	soil(slot, SLOT_Z - FAR_END, (OPEN_LOW + 0.87) / 2, b - a, OPEN_LOW - 0.87, "Handled")
 	soil(slot, SLOT_Z - FAR_END, (OPEN_HIGH + 1.65) / 2, b - a, 1.65 - OPEN_HIGH, "Handled")
@@ -302,14 +310,37 @@ local function wall(batch: Batch, plates: Batch)
 	for _, u in { 0.15, 0.61 } do
 		Shape.Box(batch, "Metal", bay.At(u, 0.64, 0.035), v(0.05, 0.09, 0.075), 0.008)
 	end
-	Mark.Text(batch, bay, 0.38, 0.47, "DATA CORE", { Height = 0.04 })
-	Mark.Text(batch, bay, 0.38, 0.41, "BAY 02", { Height = 0.04 })
+	Mark.Text(batch, bay, 0.5, 0.47, "DATA CORE", { Height = 0.036 })
+	Mark.Text(batch, bay, 0.5, 0.41, "BAY 02", { Height = 0.036 })
 	soil(bay, 0.38, 0.6, 0.76, 0.42, "Fitting")
 	soil(bay, 0.3, 0.56, 0.74, 0.6, "Handled")
-	Mark.Stripes(batch, "InkBlack", bay, 0.09, 0.25, 0.67, 0.3)
-	Shape.Box(batch, "Black", bay.At(0.38, 0.09, 0.05), v(0.68, 0.03, 0.12), 0.008)
-	for index, kind in { "Metal", "Aluminium", "Orange", "Black" } do
-		local foot = bay.At(-0.06 + index * 0.17, 0.105, 0.055)
+	Mark.Stripes(batch, "InkBlack", bay, 0.36, 0.25, 0.69, 0.3)
+	-- Where the camera sees the bay beside the plugs: a hatch in a dark joint, hinged at the left and with
+	-- its latch at the right, over a second smaller one.
+	for index, part in { { 0.225, 0.525, "FUSES", "A4 - 07" }, { 0.03, 0.195, "TEST", "PORT 3" } } do
+		local u0, u1, low, high = 0.045, 0.285, part[1] :: number, part[2] :: number
+		Kit.Piece(batch)
+		Shape.Plate(batch, "Black", bay, u0 - 0.013, low - 0.013, u1 + 0.013, high + 0.013, 0.0015, 0.0005)
+		Shape.Plate(batch, "White", bay, u0, low, u1, high, 0.013, 0.004)
+		local lid = Greeble.Part(bay, u0, low, u1, high, 0.013)
+		local tall = high - low
+		for _, w in { 0.035, tall - 0.035 } do
+			Shape.Cylinder(batch, "Metal", bay.At(u0 - 0.004, low + w, 0.014), 0.0065, 0.036, { Sides = 10 })
+			Shape.Screw(batch, "Metal", lid.At(lid.Width - 0.016, w, 0), 0.0065)
+		end
+		Shape.Plate(batch, "Black", lid, lid.Width - 0.052, tall / 2 - 0.028, lid.Width - 0.012, tall / 2 + 0.028, 0.003, 0.001)
+		Shape.Box(batch, "Aluminium", lid.At(lid.Width - 0.032, tall / 2, 0.009), v(0.014, 0.042, 0.014), 0.003)
+		Mark.Text(batch, lid, 0.045, tall - 0.028, part[3] :: string, { Height = 0.0145 })
+		Mark.Text(batch, lid, 0.045, tall - 0.049, part[4] :: string, { Height = 0.0105 })
+		if index == 1 then
+			Mark.Warning(batch, "InkBlack", lid, 0.045, tall / 2, 0.036)
+			Greeble.Vent(batch, "Black", Greeble.Part(lid, 0.03, 0.022, lid.Width - 0.03, 0.082), 0.009)
+		end
+		soil(bay, (u0 + u1) / 2, low - 0.03, 0.26, 0.16, "Fitting")
+	end
+	Shape.Box(batch, "Black", bay.At(0.53, 0.09, 0.05), v(0.38, 0.03, 0.12), 0.008)
+	for index, kind in { "Metal", "Orange", "Black" } do
+		local foot = bay.At(0.27 + index * 0.13, 0.105, 0.055)
 		Kit.Piece(batch)
 		Shape.Cylinder(batch, kind, foot * CFrame.new(0, 0.045, 0), 0.042, 0.09)
 		Shape.Cylinder(batch, "Metal", foot * CFrame.new(0, 0.1, 0), 0.028, 0.03)

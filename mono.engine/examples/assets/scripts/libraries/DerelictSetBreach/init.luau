@@ -24,9 +24,8 @@ local SHOP = at(60, 0, 0) * turned(0, 0, rad(-21.5))
 
 -- Shot 10: the astronaut stands at the end of the ledge and looks out to +X.
 local GUIDE = at(1.62, 0.97, -1.92) * turned(0, rad(-90), 0)
--- Shot 11: along the rail. The pace is that of the clip.
-local WALK_FROM, PACE = v(0.63, 0.97, -2.6), 0.72
-local WALK_SECONDS = 5
+-- Shot 11: at the end of the crate, turned to it and a little to the camera.
+local STEADY = at(0.40, 0.97, -3.33) * turned(0, rad(98), 0)
 local GUIDE_SECONDS = 5
 -- Shots 12 and 13: at the bench.
 local FIT = at(0, 0.97, 0)
@@ -150,10 +149,20 @@ local function touch(robot: Robot.Robot)
 		return
 	end
 	pushed = astronaut.Pushed
-	local guide = origin * HULL * GUIDE
+	local hull = origin * HULL
+	local guide = hull * GUIDE
 	astronaut.Places("GuideCrate", {
+		-- The end that is pushed is on -X of the crate.
+		Crate = function(seconds: number): CFrame
+			return hull * crateAt(10, seconds) * turned(0, rad(-90), 0)
+		end,
 		-- The thick rail across the ledge, which runs the way the astronaut looks.
 		Rail = guide * at(-0.36, 0.1, -0.2) * turned(0, rad(-90), 0),
+	})
+	astronaut.Places("SteadyCrate", {
+		Crate = function(seconds: number): CFrame
+			return hull * crateAt(11, seconds) * turned(0, rad(90), 0)
+		end,
 	})
 	astronaut.Places("FitChip", {
 		Slot = robot.Origin * Robot.SLOT,
@@ -425,14 +434,12 @@ local BREACH: Types.SetModule = {
 		{
 			Id = 11, Seconds = 5, Look = "BreachNight",
 			Keys = {
-				-- From inside the hull: the crate on one side, the tear with the planet on the other, and
-				-- the one who walks between them, clear of the crate to the end.
+				-- From inside the hull: the crate on one side with the one who steadies it at its end, and
+				-- the tear with the planet on the other.
 				key(HULL, 0, v(-0.2, 1.6, 0.35), v(2.0, 1.0, -6), 56, 0, 3.2),
 				key(HULL, 1, v(0.12, 1.57, -0.15), v(2.3, 1.0, -6.4), 56, 0, 5),
 			},
-			Cues = {
-				{ At = 0, Clip = "RailWalk", From = HULL * at(WALK_FROM), To = HULL * at(WALK_FROM - v(0, 0, PACE * WALK_SECONDS)) },
-			},
+			Cues = { { At = 0, Clip = "SteadyCrate", From = HULL * STEADY } },
 		},
 		{
 			Id = 12, Seconds = 6.6, Look = "Workbench",
