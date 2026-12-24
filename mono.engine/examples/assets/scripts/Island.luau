@@ -86,21 +86,22 @@ end
 
 -- Later layers lie over earlier ones.
 Layer(0, "Grass", "leafy_grass", 2, Color3.new(0.17, 0.32, 0.18), {})
-Layer(1, "Wood floor", "forest_ground_04", 3.2, Color3.new(0.62, 0.72, 0.52), { MinimumSlope = 24, SlopeBlend = 8 })
+-- Too steep to stay a meadow, and wet enough to be green all the same.
+Layer(1, "Wood floor", "forest_ground_04", 3.2, Color3.new(0.42, 0.74, 0.36), { MinimumSlope = 24, SlopeBlend = 8 })
 Layer(2, "Sand", "coast_sand_01", 15, Color3.new(1, 1, 1), { MaximumHeight = 3, HeightBlend = 2 })
 -- The beds of the rivers and the stones along them.
 Layer(3, "River stones", "river_small_rocks", 2.9, Color3.new(1, 1, 1), { NearWater = 1.2 })
-Layer(4, "Rock", "aerial_rocks_02", 30, Color3.new(0.62, 0.7, 0.95), { MinimumSlope = 36, SlopeBlend = 8 })
+Layer(4, "Rock", "aerial_rocks_02", 30, Color3.new(0.46, 0.62, 0.95), { MinimumSlope = 42, SlopeBlend = 9 })
 -- The wood where no single tree is drawn any more: the tops of its crowns, from the
 -- distance at which the plants thin out to the horizon. It keeps to the slopes and
--- heights the trees below bear: whole to 25 degrees and 1230 metres, gone at 40 degrees
+-- heights the trees below bear: whole to 23 degrees and 1230 metres, gone at 35 degrees
 -- and 2000 metres. Two layers, for it ends sharply at the beach and slowly at the top.
 local function Canopy(index: number, name: string, lowest: number, highest: number, blend: number)
 	Layer(index, name, "leafy_grass", 48, Color3.new(0.12, 0.27, 0.13), {
 		From = TREE_REACH * 0.6,
 		CrownSize = 7,
-		MaximumSlope = 25,
-		SlopeBlend = 15,
+		MaximumSlope = 23,
+		SlopeBlend = 12,
 		MinimumHeight = lowest,
 		MaximumHeight = highest,
 		HeightBlend = blend,
@@ -138,20 +139,23 @@ fresh.Parent = workspace
 -- The engine's beech is a tree of cool woods and turns yellow at 21 degrees, as one that
 -- does badly does. These bear the warmth and are the deep green of a wet island, darker
 -- than the grass. They lean to the colour of the ground, which is dry in one place and
--- wet in the next, so no two stands are the same green.
+-- wet in the next, so no two stands are the same green. Neither stands on beach sand,
+-- which is for palms: they want some metres of height over the sea. Nor do trees hold on
+-- to rock that is too steep for a wood floor.
 local vegetation = game:GetService("VegetationService")
 vegetation:SetRecipe("Beech", {
 	Size = { Height = 18, Spread = 5.2 },
 	Leaves = { LeafColor = "#27381a", LeafAccent = "#3b4e25", AutumnColor = "#4e5a2a" },
-	Niche = { Temperature = { 8, 13, 28, 36 }, Moisture = { 0.2, 0.35, 1, 1 } },
+	Niche = { Temperature = { 8, 13, 28, 36 }, Moisture = { 0.2, 0.35, 1, 1 }, WaterDistance = { 1.8, 3.6, 10000, 10000 }, Slope = { 0, 0, 24, 35 } },
 	Placement = { Spacing = 5.5, GroundTint = 0.2 },
 })
 vegetation:SetRecipe("Palm", {
 	Leaves = { LeafColor = "#26481c", LeafAccent = "#465e28", AutumnColor = "#6a6836" },
+	Niche = { Slope = { 0, 0, 22, 33 } },
 })
 vegetation:SetRecipe("Hazel", {
 	Leaves = { LeafColor = "#284c1f", LeafAccent = "#43632b", AutumnColor = "#4c6026" },
-	Niche = { Temperature = { 8, 13, 28, 36 } },
+	Niche = { Temperature = { 8, 13, 28, 36 }, WaterDistance = { 1, 2.4, 10000, 10000 } },
 })
 -- Reeds in stands with open bank between them, not a hedge along every creek.
 vegetation:SetRecipe("Bulrush", {
@@ -189,6 +193,20 @@ wood.ColdColor = Color3.fromRGB(78, 100, 62)
 wood.Parent = workspace
 
 -- --- the view before there is a character to follow --------------------------
+
+-- Whoever goes on foot starts beside the pond, a short walk from its fall.
+local bank = ground:FindGround(Vector3.new(3262, 4000, -18572), Vector3.new(0, -8000, 0))
+if bank then
+	local start = Instance.new("SpawnLocation")
+	start.Name = "Beside the pond"
+	start.Size = Vector3.new(4, 0.4, 4)
+	start.CFrame = CFrame.lookAt(bank, Vector3.new(3294, bank.Y, -18423))
+	start.Transparency = 1
+	start.CanCollide = false
+	start.CastShadow = false
+	start.Anchored = true
+	start.Parent = workspace
+end
 
 local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
 local shot = starterPlayerScripts and starterPlayerScripts:FindFirstChild("DemoCamera")
