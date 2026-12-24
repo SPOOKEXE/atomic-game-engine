@@ -118,6 +118,7 @@ export type Tube = {
 	Seed: number,
 	SeamAngle: number, -- where one long seam is; the other is across from it
 	Rings: { number }, -- where the seams round the limb are, places along
+	Bands: { { number } }?, -- where a band is sewn over it, from and to: no cloth is drawn under one
 }
 
 -- A point of a tube and how much its folds lift it. Angle zero is +X, a quarter turn is +Y.
@@ -144,27 +145,37 @@ local function RingOff(rings: { number }, along: number): number
 	return off
 end
 
--- Draws a tube between two places. `out` lifts the whole sheet, for a band sewn over the cloth.
+-- Places of rings along a tube: from one place on, stretches of a place to reach and steps to it.
+local function Rings(from: number, stretches: { { number } }): { number }
+	local rings = { from }
+	for _, stretch in stretches do
+		local start = rings[#rings]
+		for step = 1, stretch[2] do
+			table.insert(rings, start + (stretch[1] - start) * step / stretch[2])
+		end
+	end
+	return rings
+end
+
+-- Draws a tube with its rings at `rings`. `out` lifts the whole sheet, for a band sewn over the cloth.
 local function Draw(
 	sheet: Sheet.Sheet,
 	tube: Tube,
-	from: number,
-	to: number,
-	rows: number,
+	rings: { number },
 	columns: number,
 	surface: number,
 	out: number?
 ): number
 	local first = sheet.Count
+	local rows = #rings
 	-- Long seams are on the X axis of a tube or on its Y axis. The shader starts its count of threads there.
 	local upright = if math.abs(math.sin(tube.SeamAngle)) > 0.5 then 1 else 0
-	for row = 0, rows - 1 do
-		local along = from + (to - from) * row / (rows - 1)
+	for row, along in rings do
 		local skin = Carried(tube.Carry, along)
 		-- A sewn band's rims turn under.
-		local rim = if out and (row == 0 or row == rows - 1) then -0.0055 else 0
+		local rim = if out and (row == 1 or row == rows) then -0.0055 else 0
 		local mean = (Read(tube.Radii, along, 2) + Read(tube.Radii, along, 3)) / 2
-		local ring = if out then math.min(along - from, to - along) + 0.001 else RingOff(tube.Rings, along)
+		local ring = if out then math.min(along - rings[1], rings[rows] - along) + 0.001 else RingOff(tube.Rings, along)
 		for column = 0, columns - 1 do
 			local angle = column / columns * TAU
 			local place, lift = Point(tube, angle, along, (out or 0) + rim)
@@ -186,10 +197,53 @@ local function Draw(
 			)
 		end
 	end
-	-- Rows run away from the shoulder, so the limb's own frame decides the faces' side.
-	Sheet.Join(sheet, first, rows, columns, true, true)
+	-- Rows run away from the shoulder, so the limb's own frame decides the faces' side. The rims of a
+	-- band dip into the cloth, so it goes on for a little under them.
+	local start = 1
+	local function Close(row: number)
+		if row > start then
+			Sheet.Join(sheet, first + (start - 1) * columns, row - start + 1, columns, true, true)
+		end
+	end
+	if not out then
+		for row = 1, rows - 1 do
+			for _, band in tube.Bands or {} do
+				if rings[row] > band[1] + 0.006 and rings[row + 1] < band[2] - 0.006 then
+					Close(row)
+					start = row + 1
+				end
+			end
+		end
+	end
+	Close(rows)
 	Sheet.GridNormals(sheet, first, rows, columns, true, true)
 	return first
+end
+
+-- Joins the last ring of a tube to the first ring of one that goes on from it with twice as many
+-- columns, and smooths both rings over the join. An end is its first vertex, its place along, and
+-- how far off the ring beside it is.
+type End = { First: number, Along: number, Step: number }
+local function Refine(sheet: Sheet.Sheet, tube: Tube, coarse: End, fine: End, columns: number)
+	local indices = sheet.Indices
+	for column = 0, columns - 1 do
+		local after = (column + 1) % columns
+		local a, b = coarse.First + column, coarse.First + after
+		local c, middle, d = fine.First + column * 2, fine.First + column * 2 + 1, fine.First + after * 2
+		for _, vertex in { a, c, middle, a, middle, b, middle, d, b } do
+			table.insert(indices, vertex)
+		end
+	end
+	for number, ring in { coarse, fine } do
+		local count = columns * number
+		local turn = TAU / count
+		for column = 0, count - 1 do
+			local angle = column * turn
+			local across = Point(tube, angle + turn, ring.Along, 0) - Point(tube, angle - turn, ring.Along, 0)
+			local down = Point(tube, angle, ring.Along + ring.Step, 0) - Point(tube, angle, ring.Along - ring.Step, 0)
+			sheet.Normal[ring.First + column + 1] = tube.Frame:VectorToWorldSpace(down:Cross(across).Unit)
+		end
+	end
 end
 
 local function Bump(x: number): number
@@ -197,11 +251,12 @@ local function Bump(x: number): number
 end
 
 -- The folds that come when a limb bends: rolls across the inside, and the outside pulled smooth.
--- `inside` is the angle of the inner side, `middle` the joint's place along.
-local function BendMorph(sheet: Sheet.Sheet, first: number, rows: number, columns: number, tube: Tube, from: number, to: number, inside: number, middle: number, size: number): Morph
-	local vertices, moves = {}, {}
-	for row = 0, rows - 1 do
-		local along = from + (to - from) * row / (rows - 1)
+-- `inside` is the angle of the inner side, `middle` the joint's place along. A tube of two pieces
+-- hands the morph of the first one on as `morph`.
+local function BendMorph(sheet: Sheet.Sheet, first: number, columns: number, tube: Tube, rings: { number }, inside: number, middle: number, size: number, morph: Morph?): Morph
+	local vertices: { number } = if morph then morph.Vertices else {}
+	local moves: { Vector3 } = if morph then morph.Moves else {}
+	for row, along in rings do
 		local near = (along - middle) / size
 		if math.abs(near) < 2.2 then
 			for column = 0, columns - 1 do
@@ -216,7 +271,7 @@ local function BendMorph(sheet: Sheet.Sheet, first: number, rows: number, column
 				local crease = Bump((near + 0.04 * wave) / 0.17) + 0.45 * Bump((near - 0.75) / 0.13) + 0.4 * Bump((near + 0.8) / 0.13)
 				local lift = size * (0.17 * rolls - 0.17 * crease) * math.clamp((1.9 - math.abs(near)) * 2.5, 0, 1) * inner - 0.4 * Lift(tube.Folds, angle, along) * outer
 				if math.abs(lift) > 1e-5 then
-					local vertex = first + row * columns + column
+					local vertex = first + (row - 1) * columns + column
 					table.insert(vertices, vertex)
 					table.insert(moves, sheet.Normal[vertex + 1] * lift)
 				end
@@ -284,13 +339,33 @@ function Cloth.Sleeve(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Mo
 		Seed = if right then 3.7 else 11.2,
 		SeamAngle = -math.pi / 2,
 		Rings = { 0.02, 0.135, 0.236, 0.35, 0.468 },
+		Bands = { { 0.408, 0.452 } },
 	}
-	local rows, columns = 75, 42
-	local from = -0.135
-	local first = Draw(sheet, tube, from, Cloth.SLEEVE_END, rows, columns, Surfaces.Cloth)
-	morphs[side .. "Elbow"] =
-		BendMorph(sheet, first, rows, columns, tube, from, Cloth.SLEEVE_END, if right then math.pi else 0, elbow, 0.062)
-	Draw(sheet, tube, 0.408, 0.452, 9, columns, Surfaces.Orange, 0.0036)
+	-- The cap of the shoulder lies in the body and has no folds: few rings do. A camera looks at the wrist
+	-- screen from a hand's breadth away, over the left elbow. From there down that sleeve has rings
+	-- closer together and twice the columns, or its outline shows corners.
+	local columns = 42
+	local inside = if right then math.pi else 0
+	if right then
+		local rings = Rings(-0.135, { { -0.03, 6 }, { Cloth.SLEEVE_END, 62 } })
+		local first = Draw(sheet, tube, rings, columns, Surfaces.Cloth)
+		morphs[side .. "Elbow"] = BendMorph(sheet, first, columns, tube, rings, inside, elbow, 0.062)
+	else
+		local last, begin = 0.2235, 0.229
+		local rings, fine = Rings(-0.135, { { -0.03, 6 }, { last, 29 } }), Rings(begin, { { Cloth.SLEEVE_END, 44 } })
+		local first = Draw(sheet, tube, rings, columns, Surfaces.Cloth)
+		local morph = BendMorph(sheet, first, columns, tube, rings, inside, elbow, 0.062)
+		local second = Draw(sheet, tube, fine, columns * 2, Surfaces.Cloth)
+		Refine(
+			sheet,
+			tube,
+			{ First = first + (#rings - 1) * columns, Along = last, Step = last - rings[#rings - 1] },
+			{ First = second, Along = begin, Step = fine[2] - begin },
+			columns
+		)
+		morphs[side .. "Elbow"] = BendMorph(sheet, second, columns * 2, tube, fine, inside, elbow, 0.062, morph)
+	end
+	Draw(sheet, tube, Rings(0.408, { { 0.452, 8 } }), if right then columns else columns * 2, Surfaces.Orange, 0.0036)
 end
 
 -- The place of the boot's top on a trouser leg, metres down from the hip.
@@ -316,7 +391,7 @@ function Cloth.Leg(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Morph
 			{ 0.54, 0.077, 0.083, 0.003 * lean, -0.006 },
 			{ 0.62, 0.075, 0.08, 0.002 * lean, -0.008 },
 			{ 0.67, 0.077, 0.081, 0.001 * lean, -0.006 },
-			{ Cloth.LEG_END + 0.03, 0.058, 0.062, 0, 0 },
+			{ Cloth.LEG_END + 0.012, 0.058, 0.062, 0, 0 },
 		},
 		Folds = Scatter(random, {
 			{ 0.0, 0.8, 0.006 },
@@ -344,13 +419,50 @@ function Cloth.Leg(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Morph
 		Seed = if right then 21.3 else 33.9,
 		SeamAngle = 0,
 		Rings = { 0.13, 0.355, 0.52, 0.64 },
+		Bands = { { 0.232, 0.262 } },
 	}
-	local rows, columns = 70, 36
-	local from, to = -0.075, Cloth.LEG_END + 0.03
-	local first = Draw(sheet, tube, from, to, rows, columns, Surfaces.Cloth)
-	morphs[side .. "Knee"] = BendMorph(sheet, first, rows, columns, tube, from, to, -math.pi / 2, knee, 0.072)
+	local columns = 36
+	local rings = Rings(-0.075, { { -0.004, 3 }, { Cloth.LEG_END + 0.012, 62 } })
+	local first = Draw(sheet, tube, rings, columns, Surfaces.Cloth)
+	morphs[side .. "Knee"] = BendMorph(sheet, first, columns, tube, rings, -math.pi / 2, knee, 0.072)
 	-- A narrow band above the knee, as on the sleeves.
-	Draw(sheet, tube, 0.232, 0.262, 6, columns, Surfaces.Orange, 0.0036)
+	Draw(sheet, tube, Rings(0.232, { { 0.262, 5 } }), columns, Surfaces.Orange, 0.0036)
+end
+
+-- The cloth shaft of a boot, from the trouser's end down into the shoe, slack over the ankle.
+function Cloth.Shaft(sheet: Sheet.Sheet, side: Rig.Side)
+	local right = side == "Right"
+	-- Metres down from the top. The ground is 0.264 under it.
+	local TOP = 0.264
+	local tube: Tube = {
+		-- Down is -Z of this frame, the front is +Y.
+		Frame = CFrame.new(Rig.Built[Rig.Index[side .. "Foot"]].Position.X, TOP, 0) * CFrame.Angles(-math.pi / 2, 0, 0),
+		Radii = {
+			{ 0, 0.075, 0.081, 0, -0.008 },
+			{ 0.034, 0.0755, 0.0815, 0, -0.008 },
+			{ 0.064, 0.0735, 0.0800, 0, -0.009 },
+			{ 0.099, 0.0665, 0.0745, 0, -0.011 },
+			{ 0.134, 0.0575, 0.0670, 0, -0.0126 },
+			{ 0.160, 0.0520, 0.0620, 0, -0.014 },
+			{ 0.186, 0.0480, 0.0580, 0, -0.014 },
+		},
+		Folds = Scatter(Random.new(if right then 61 else 73), {
+			{ 0.02, 0.4, 0.003 },
+			{ 0.07, 1.0, 0.006 },
+			{ 0.12, 1.7, 0.0078 },
+			{ 0.155, 1.4, 0.006 },
+			{ 0.18, 0.4, 0.002 },
+		}, 38, 0.0078),
+		Carry = { { 0.069, side .. "Shin" }, { 0.134, side .. "AnkleMid" }, { 0.189, side .. "Foot" } },
+		Dirt = function(_, along)
+			return 0.3 + 0.55 * math.clamp((along - 0.07) / 0.1, 0, 1)
+		end,
+		Lump = 0.007,
+		Seed = if right then 71.3 else 83.1,
+		SeamAngle = 0,
+		Rings = { 0.088 },
+	}
+	Draw(sheet, tube, Rings(0, { { 0.176, 18 } }), 32, Surfaces.Cloth)
 end
 
 -- Hips to neck in one piece, with the sewn waist belt.
@@ -395,9 +507,12 @@ function Cloth.Body(sheet: Sheet.Sheet)
 		Seed = 51.7,
 		SeamAngle = 0,
 		Rings = { 0.12, 0.3, 0.47, 0.6 },
+		Bands = { { 0.196, 0.24 } },
 	}
-	Draw(sheet, tube, 0, 0.7, 48, 48, Surfaces.Cloth)
-	Draw(sheet, tube, 0.196, 0.24, 5, 48, Surfaces.Strap, 0.006)
+	Draw(sheet, tube, Rings(0, { { 0.685, 46 } }), 48, Surfaces.Cloth)
+	-- The chest under the deepest fold, where all of the cloth is on one joint.
+	Sheet.Oval(sheet, Rig.Index.Chest, CFrame.new(0, BASE + 0.5, 0), Vector3.new(0.172, 0.08, 0.12))
+	Draw(sheet, tube, Rings(0.196, { { 0.24, 4 } }), 48, Surfaces.Strap, 0.006)
 end
 
 return Cloth

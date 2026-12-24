@@ -12,6 +12,9 @@
 local Surfaces = require(script.Parent.Suit).Surfaces
 
 export type Skin = { number } -- joint, weight, joint, weight ... at most four pairs, joints from 1
+-- A closed body on one joint. What lies wholly inside is never seen. A box has round edges, an oval
+-- stands on the Y axis of its frame.
+type Solid = { Joint: number, Frame: CFrame, Half: Vector3, Round: number, Oval: boolean }
 export type Sheet = {
 	Count: number,
 	Position: { Vector3 },
@@ -26,6 +29,7 @@ export type Sheet = {
 	Round: { number },
 	Skin: { Skin },
 	Indices: { number },
+	Solids: { Solid },
 }
 -- A lathe profile: distance from the axis, height along it. Give a point twice for a sharp edge.
 export type Profile = { { number } }
@@ -52,6 +56,7 @@ function Sheet.new(): Sheet
 		Round = {},
 		Skin = {},
 		Indices = {},
+		Solids = {},
 	}
 end
 
@@ -171,7 +176,8 @@ function Sheet.Lathe(
 	return first
 end
 
--- A box with round edges, `round` metres in radius. Flat faces stay flat: normals are exact.
+-- A box with round edges, `round` metres in radius. Flat faces stay flat: normals are exact. A `Sunk`
+-- box stands in something soft and has no underside.
 function Sheet.Box(
 	sheet: Sheet,
 	frame: CFrame,
@@ -179,7 +185,7 @@ function Sheet.Box(
 	round: number,
 	surface: number,
 	skin: Skin,
-	options: { Steps: number?, Dirt: number?, Shade: number?, Taper: number? }?
+	options: { Steps: number?, Dirt: number?, Shade: number?, Taper: number?, Sunk: boolean? }?
 )
 	-- A round too small to see is left out, and a small one gets one step.
 	local steps = options and options.Steps or (if round < 0.0026 then 0 elseif round < 0.009 then 1 else 2)
@@ -200,9 +206,19 @@ function Sheet.Box(
 			table.insert(stops, { 1, math.tan(math.pi / 4 * step / steps) })
 		end
 	end
+	-- Only a box that can hold something is worth the asking. It is told of a hair smaller, so that a
+	-- face on its own skin stays.
+	if #skin == 2 and not soft and half.X * half.Y * half.Z > 1.5e-7 then
+		local narrow = math.min(taper, 1)
+		local held = Vector3.new(half.X * narrow, half.Y, half.Z * narrow) - Vector3.one * 0.0003
+		table.insert(sheet.Solids, { Joint = skin[1], Frame = frame, Half = held, Round = math.min(round, held.X, held.Y, held.Z), Oval = false })
+	end
 	local count = #stops
 	for axis = 0, 2 do
 		for _, sign in { -1, 1 } do
+			if sign < 0 and axis == 1 and options and options.Sunk then
+				continue
+			end
 			local first = sheet.Count
 			for row = 1, count do
 				for column = 1, count do
@@ -395,6 +411,64 @@ function Sheet.Copy(sheet: Sheet, source: Sheet)
 	for _, vertex in source.Indices do
 		table.insert(sheet.Indices, first + vertex)
 	end
+end
+
+-- Tells `Bury` of a round body that a box does not describe, such as the chest under the cloth.
+function Sheet.Oval(sheet: Sheet, joint: number, frame: CFrame, half: Vector3)
+	table.insert(sheet.Solids, { Joint = joint, Frame = frame, Half = half, Round = 0, Oval = true })
+end
+
+local function Inside(solid: Solid, at: Vector3): boolean
+	local place = solid.Frame:PointToObjectSpace(at)
+	local half = solid.Half
+	if math.abs(place.X) >= half.X or math.abs(place.Y) >= half.Y or math.abs(place.Z) >= half.Z then
+		return false
+	end
+	if solid.Oval then
+		return (place.X / half.X) ^ 2 + (place.Z / half.Z) ^ 2 < 1
+	end
+	local round = solid.Round
+	local off = Vector3.new(
+		math.max(math.abs(place.X) - half.X + round, 0),
+		math.max(math.abs(place.Y) - half.Y + round, 0),
+		math.max(math.abs(place.Z) - half.Z + round, 0)
+	)
+	return off.Magnitude < round or round == 0
+end
+
+-- Takes out the faces that lie wholly inside a box or an oval on their own joint: backs of things that
+-- are sunk in others. Both are convex, so three corners inside mean the whole face is. The vertices
+-- stay, because morph targets count them.
+function Sheet.Bury(sheet: Sheet)
+	-- For each vertex the solids round it, by number.
+	local round: { [number]: { [number]: boolean } } = {}
+	for number, solid in sheet.Solids do
+		for vertex, skin in sheet.Skin do
+			if skin[1] == solid.Joint and #skin == 2 and Inside(solid, sheet.Position[vertex]) then
+				local list = round[vertex] or {}
+				list[number] = true
+				round[vertex] = list
+			end
+		end
+	end
+	local kept: { number } = {}
+	local indices = sheet.Indices
+	for index = 1, #indices, 3 do
+		local a, b, c = indices[index], indices[index + 1], indices[index + 2]
+		local first, second, third = round[a + 1], round[b + 1], round[c + 1]
+		local buried = false
+		if first and second and third then
+			for number in first do
+				buried = buried or (second[number] and third[number]) == true
+			end
+		end
+		if not buried then
+			table.insert(kept, a)
+			table.insert(kept, b)
+			table.insert(kept, c)
+		end
+	end
+	sheet.Indices = kept
 end
 
 -- Hands the sheet to a new EditableMesh. Two loose corner vertices make its box a cube of `half`

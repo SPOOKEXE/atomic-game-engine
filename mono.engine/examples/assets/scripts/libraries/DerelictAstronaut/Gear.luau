@@ -60,13 +60,20 @@ function Gear.Wrist(sheet: Sheet.Sheet, side: Rig.Side)
 	end, { Dirt = 0.7, Squash = 0.95 })
 
 	-- Rubber pads over the knuckles, sunk in the glove. The shader sews a welt round each.
-	for number = 2, 5 do
+	-- The thumb has a longer one down its first bone, where a hand on a stick turns it to the eyes.
+	for number = 1, 5 do
 		local finger = Rig.FINGERS[number]
 		local base = Rig.Built[index[side .. finger.Name .. "1"]]
 		local wide = finger.Radii[1] * Suit.PAD_WIDTH
 		local on = { index[side .. "Hand"], 1 }
 		local pad = base * CFrame.new(0, 0.0197 - finger.Base.Y * 0.7, 0.016) * CFrame.Angles(math.rad(-3), 0, 0)
-		Sheet.Box(sheet, pad, Vector3.new(wide, 0.0085, 0.0235), 0.004, Surfaces.Rubber, on, { Dirt = 1, Taper = 0.9 })
+		local long = 0.0235
+		if number == 1 then
+			on = { index[side .. "Thumb1"], 1 }
+			pad = base * CFrame.new(0, finger.Radii[1] + 0.0046, -Suit.THUMB_PAD) * CFrame.Angles(math.rad(-12), 0, 0)
+			long = 0.028
+		end
+		Sheet.Box(sheet, pad, Vector3.new(wide, 0.0085, long), 0.004, Surfaces.Rubber, on, { Dirt = 1, Taper = 0.9, Sunk = true })
 	end
 end
 
@@ -454,32 +461,13 @@ function Gear.Backpack(sheet: Sheet.Sheet)
 	Knob(sheet, On(0.13, 0.436, -0.02), 0.005, 0.009, Surfaces.Orange, chest, 10)
 end
 
--- One boot: a soft shaft that takes the bend of the ankle, a hard shoe and a treaded sole.
+-- One boot: a cloth shaft that takes the bend of the ankle, a hard shoe and a sole with cut lugs.
 function Gear.Boot(sheet: Sheet.Sheet, side: Rig.Side)
 	local index = Rig.Index
 	local ankle = Rig.Built[index[side .. "Foot"]].Position
 	local base = CFrame.new(ankle.X, 0, 0)
 	local shin, foot = { index[side .. "Shin"], 1 }, { index[side .. "Foot"], 1 }
-	local function OnShaft(up: number): Sheet.Skin
-		return Cloth.Carried({ { 0.075, side .. "Foot" }, { 0.13, side .. "AnkleMid" }, { 0.195, side .. "Shin" } }, up)
-	end
-	-- Narrow at the ankle, with four soft rolls there, and wide for the trouser above.
-	local first = sheet.Count
-	local LEVELS, SIDES = 20, 32
-	for level = 0, LEVELS - 1 do
-		local up = 0.078 + level * 0.0098
-		local high = math.clamp((up - 0.1) / 0.13, 0, 1)
-		local roll = 0.0036 * math.sin((up - 0.09) / 0.024 * TAU) * math.clamp(1.6 - math.abs(up - 0.13) / 0.032, 0, 1)
-		local across = 0.05 + 0.025 * high * high * (3 - 2 * high) + roll
-		local deep = 0.06 + 0.021 * high * high * (3 - 2 * high) + roll
-		for column = 0, SIDES - 1 do
-			local angle = column / SIDES * TAU
-			local place = base * CFrame.new(math.cos(angle) * across, up, -math.sin(angle) * deep + 0.014 - 0.006 * high)
-			Sheet.Add(sheet, place.Position, Vector3.yAxis, Surfaces.Rubber, OnShaft(up), place.Position, 0, 1, 0.75)
-		end
-	end
-	Sheet.Join(sheet, first, LEVELS, SIDES, true)
-	Sheet.GridNormals(sheet, first, LEVELS, SIDES, true)
+	Cloth.Shaft(sheet, side)
 	-- The cuff at the top, with an orange pull and two buckled straps lower down.
 	Sheet.Lathe(sheet, base * CFrame.new(0, 0.248, 0.004), {
 		{ 0.075, -0.016 }, { 0.081, -0.013 }, { 0.0825, 0 }, { 0.081, 0.015 }, { 0.075, 0.018 }, { 0.066, 0.014 },
@@ -507,23 +495,29 @@ function Gear.Boot(sheet: Sheet.Sheet, side: Rig.Side)
 		-- A foot turns in a little toward the toes.
 		return inward * 0.012 * math.clamp((-z - 0.02) / 0.2, 0, 1) ^ 2
 	end
-	local ROWS, COLUMNS = 24, 22
-	first = sheet.Count
+	-- The sole hides the shoe's underside, so its columns go only from one side over the top to the other.
+	local ROWS, COLUMNS = 24, 13
+	local first = sheet.Count
 	for row = 0, ROWS - 1 do
 		local z = 0.098 - 0.325 * (0.5 - 0.5 * math.cos(row / (ROWS - 1) * math.pi))
 		local wide, tall = Slice(z)
 		for column = 0, COLUMNS - 1 do
-			local angle = column / COLUMNS * TAU
+			local angle = -0.12 + column / (COLUMNS - 1) * (math.pi + 0.24)
 			local c, s = math.cos(angle), math.sin(angle)
-			-- Flat below, full at the sides, round above.
+			-- Full at the sides, round above.
 			local x = wide * math.sign(c) * math.abs(c) ^ 0.62
 			local y = if s < 0 then 0.03 + 0.008 * s else 0.03 + tall * s ^ 0.72
 			local place = base * CFrame.new(x + Curve(z), y, z)
 			Sheet.Add(sheet, place.Position, Vector3.yAxis, Surfaces.Shell, OnFoot(z), place.Position, 0, 1, 0.55 + 0.3 * math.max(0, 1 - y / 0.06))
 		end
 	end
-	Sheet.Join(sheet, first, ROWS, COLUMNS, true, true)
-	Sheet.GridNormals(sheet, first, ROWS, COLUMNS, true, true)
+	Sheet.Join(sheet, first, ROWS, COLUMNS, false, true)
+	Sheet.GridNormals(sheet, first, ROWS, COLUMNS, false, true)
+	-- Heel and toe close to a line, which has no slope of its own to measure.
+	for column = 1, COLUMNS do
+		sheet.Normal[first + column] = Vector3.zAxis
+		sheet.Normal[first + (ROWS - 1) * COLUMNS + column] = -Vector3.zAxis
+	end
 	-- A padded collar where the shaft goes in, low at the sides.
 	local collar = {}
 	for step = 0, 20 do
@@ -534,14 +528,18 @@ function Gear.Boot(sheet: Sheet.Sheet, side: Rig.Side)
 	Sheet.Hose(sheet, collar, function()
 		return 0.0085
 	end, 8, Surfaces.Strap, foot, 0.6)
-	-- The sole: the same outline, wider, with blocks of tread.
+	-- The sole: the same outline, wider, from its rim down to the floor of the tread.
+	local function Edge(z: number): number
+		return (Slice(math.clamp(z * 0.965 - 0.0005, -0.226, 0.0973))) + 0.0065
+	end
 	local outline: { { number } } = {}
 	for row = 0, ROWS - 1 do
 		local z = 0.1035 - 0.336 * (0.5 - 0.5 * math.cos(row / (ROWS - 1) * math.pi))
-		table.insert(outline, { z, (Slice(math.clamp(z * 0.965 - 0.0005, -0.226, 0.0973))) + 0.0065 })
+		table.insert(outline, { z, Edge(z) })
 	end
+	local FLOOR = 0.0105
 	first = sheet.Count
-	local levels = { { 0.98, 0.04 }, { 1, 0.036 }, { 1, 0.036 }, { 1, 0.026 }, { 0.975, 0.024 }, { 0.975, 0.024 }, { 0.975, 0.019 }, { 1, 0.017 }, { 1, 0.004 }, { 0.97, 0 }, { 0.97, 0 }, { 0, 0.001 } }
+	local levels = { { 0.88, 0.037 }, { 0.98, 0.04 }, { 1, 0.036 }, { 1, 0.036 }, { 1, 0.026 }, { 0.975, 0.024 }, { 0.975, 0.024 }, { 0.975, 0.019 }, { 1, 0.017 }, { 1, FLOOR }, { 1, FLOOR }, { 0, FLOOR } }
 	local around = ROWS * 2 - 2
 	local strip, start = 0, first
 	for number, level in levels do
@@ -566,6 +564,67 @@ function Gear.Boot(sheet: Sheet.Sheet, side: Rig.Side)
 			end
 			start, strip = sheet.Count, 0
 		end
+	end
+	-- The lugs: a pair of slanted blocks for each cut across the foot, none under the arch. A block is an
+	-- outline seen from below, with its walls and a small slope between wall and tread.
+	local function Lug(sign: number, back: number, front: number, slant: number, pieces: number)
+		local SLOPE = 0.0016
+		local loop: { Vector3 } = { Vector3.new(sign * 0.0024, 0, back + slant) }
+		for piece = 0, pieces do
+			local z = back + (front - back) * piece / pieces
+			table.insert(loop, Vector3.new(sign * (Edge(z) - 0.0006), 0, z))
+		end
+		table.insert(loop, Vector3.new(sign * 0.0024, 0, front + slant))
+		local middle = Vector3.zero
+		for _, corner in loop do
+			middle += corner / #loop
+		end
+		local function Put(at: Vector3, normal: Vector3): number
+			local place = base * CFrame.new(at.X + Curve(at.Z), at.Y, at.Z)
+			return Sheet.Add(sheet, place.Position, normal, Surfaces.Rubber, OnFoot(at.Z), place.Position, 0, if at.Y > 0.005 then 0.45 else 1, 0.6)
+		end
+		-- Faces turn the way their normal says, for blocks of both sides.
+		local function Face(a: number, b: number, c: number, way: Vector3)
+			local from = sheet.Position[a + 1]
+			if (sheet.Position[b + 1] - from):Cross(sheet.Position[c + 1] - from):Dot(way) < 0 then
+				b, c = c, b
+			end
+			table.insert(sheet.Indices, a)
+			table.insert(sheet.Indices, b)
+			table.insert(sheet.Indices, c)
+		end
+		local tread: { number } = {}
+		for _, corner in loop do
+			local inward_ = middle - corner
+			table.insert(tread, Put(corner + inward_.Unit * SLOPE * 1.3, -Vector3.yAxis))
+		end
+		for corner = 2, #loop - 1 do
+			Face(tread[1], tread[corner], tread[corner + 1], -Vector3.yAxis)
+		end
+		for corner, at in loop do
+			local after = corner % #loop + 1
+			local along = loop[after] - at
+			local out = Vector3.new(along.Z, 0, -along.X).Unit
+			if out:Dot(at - middle) < 0 then
+				out = -out
+			end
+			local low, lowAfter = Put(at + Vector3.yAxis * SLOPE, out), Put(loop[after] + Vector3.yAxis * SLOPE, out)
+			local high, highAfter = Put(at + Vector3.yAxis * FLOOR, out), Put(loop[after] + Vector3.yAxis * FLOOR, out)
+			Face(tread[corner], tread[after], low, out - Vector3.yAxis)
+			Face(tread[after], lowAfter, low, out - Vector3.yAxis)
+			Face(low, lowAfter, high, out)
+			Face(lowAfter, highAfter, high, out)
+		end
+	end
+	for _, sign in { -1, 1 } do
+		Lug(sign, 0.102, 0.0785, 0, 2)
+		Lug(sign, 0.0715, 0.049, 0, 1)
+		Lug(sign, 0.042, 0.0195, 0, 1)
+		for step = 0, 5 do
+			local back = -0.0375 - step * 0.027
+			Lug(sign, back, back - 0.0205, 0.0055, 1)
+		end
+		Lug(sign, -0.1995, -0.2285, 0.0055, 2)
 	end
 	-- Two straps over the instep.
 	for number, spot in { { -0.052, 0.1255 }, { -0.104, 0.1 } } do

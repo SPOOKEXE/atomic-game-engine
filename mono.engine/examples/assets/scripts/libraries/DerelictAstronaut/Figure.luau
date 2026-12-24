@@ -43,6 +43,7 @@ function Figure.Build(): Parts
 	Gear.Chest(sheet)
 	Gear.Backpack(sheet)
 	Gear.Torch(torch)
+	Sheet.Bury(sheet)
 	return { Sheet = sheet, Torch = torch, Morphs = morphs }
 end
 

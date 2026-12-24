@@ -230,6 +230,10 @@ function Glove.Add(sheet: Sheet.Sheet, frame: CFrame)
 						Cross(c, g, 0, 1, 0, 3)
 						Cross(d, h, 1, 1, 0, 3)
 						local place = LOW + Vector3.new(i + px / count, j + py / count, k + pz / count) * CELL
+						-- The wrist's ribs end inside the hem and close it: nobody sees its bottom.
+						if place.Z > 0.012 and place.X * place.X + place.Y * place.Y < 0.031 * 0.031 then
+							continue
+						end
 						local out = Vector3.new(b + d + f + h - a - c - e - g, c + d + g + h - a - b - e - f, e + f + g + h - a - b - c - d)
 						local _, first, second, which = At(place.X, place.Y, place.Z, 0)
 						-- Little light gets between two fingers.
