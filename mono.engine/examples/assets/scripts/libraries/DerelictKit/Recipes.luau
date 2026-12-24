@@ -12,6 +12,9 @@ export type Painted = {
 	Height: string,
 	Depth: number,
 	Roughness: string,
+	-- At most a half, but for foil. The engine's lamps give no highlight and light only the
+	-- part that is not metal, and black sky gives a metal nothing to mirror: a true metal
+	-- would be black in every room of the film.
 	Metalness: string,
 	Open: string?,
 }
@@ -232,16 +235,17 @@ local function PaintedMetal(new: string, loss: number, seed: number, gloss: numb
 		local broad = Paint.Noise(s, 3, 6, seed, 0.55)
 		local fine = Paint.Noise(s, 70, 4, seed + 1, 0.6)
 		local grain = Paint.Noise(s, 300, 2, seed + 2)
-		-- Chips come in clusters: rough noise against a slow one.
+		-- Chips are few, broad and in clusters: many small dark ones on bright paint look like
+		-- camouflage from a few metres.
 		local field = Paint.Math(
 			s,
 			"add",
-			Paint.Mul(s, Paint.Noise(s, 26, 6, seed + 3, 0.68), 0.62),
-			Paint.Mul(s, Paint.Noise(s, 5, 3, seed + 4), 0.38)
+			Paint.Mul(s, Paint.Noise(s, 13, 6, seed + 3, 0.55), 0.6),
+			Paint.Mul(s, Paint.Noise(s, 4, 3, seed + 4), 0.4)
 		)
 		local edge = 0.67 - loss * 0.2
 		local chip = Paint.Levels(s, field, edge, edge + 0.012)
-		local lip = Paint.Levels(s, field, edge - 0.016, edge)
+		local lip = Paint.Levels(s, field, edge - 0.008, edge)
 		local scratch = Paint.Max(s, Scratches(s, seed + 5, loss * 1.6, "g"), Scratches(s, seed + 7, loss * 1.8, "b"))
 		local gone = Paint.Max(s, chip, Paint.Mul(s, scratch, 0.75))
 		local run = Paint.Mul(
@@ -253,11 +257,11 @@ local function PaintedMetal(new: string, loss: number, seed: number, gloss: numb
 		local colour = Paint.Ramp(s, broad, new, "smooth")
 		colour = Paint.Mix(s, colour, Paint.Solid(s, 60, 50, 40), Paint.Levels(s, fine, 0.45, 0.95), 0.2)
 		colour = Paint.Mix(s, colour, Paint.Solid(s, 70, 44, 26), run, 0.18 + rusty * 0.6)
-		colour = Paint.Mix(s, colour, Paint.Solid(s, 34, 30, 28), Paint.Math(s, "subtract", lip, chip), 0.75)
-		local under = Paint.Ramp(s, fine, "0:3a3836ff 0.5:6b6966ff 1:8f8d8aff")
+		colour = Paint.Mix(s, colour, Paint.Solid(s, 34, 30, 28), Paint.Math(s, "subtract", lip, chip), 0.4)
+		local under = Paint.Ramp(s, fine, "0:5a5753ff 0.5:7c7975ff 1:98958fff")
 		local rust = Paint.Mul(s, chip, Paint.Levels(s, Paint.Noise(s, 40, 5, seed + 11, 0.65), 0.62 - rusty * 0.3, 0.72 - rusty * 0.3))
 		colour = Paint.Mix(s, colour, under, gone)
-		colour = Paint.Mix(s, colour, Paint.Ramp(s, fine, "0:35190cff 0.5:6a3015ff 1:9a5226ff"), rust)
+		colour = Paint.Mix(s, colour, Paint.Ramp(s, fine, "0:54301cff 0.5:7a4526ff 1:9c6238ff"), rust)
 
 		local height = Paint.Levels(s, chip, 0, 1, 0.6, 0.2)
 		height = Paint.Math(s, "add", height, Paint.Mul(s, lip, 0.05))
@@ -275,7 +279,7 @@ local function PaintedMetal(new: string, loss: number, seed: number, gloss: numb
 			Height = height,
 			Depth = 3,
 			Roughness = rough,
-			Metalness = Paint.Mul(s, gone, Paint.Not(s, rust)),
+			Metalness = Paint.Mul(s, gone, Paint.Not(s, rust), 0.45),
 		}
 	end
 end
@@ -289,7 +293,7 @@ RECIPES.Yellow = {
 	Chip = 0.62,
 	Grime = 0.55,
 	Bare = STEEL,
-	Paint = PaintedMetal("0.25:c98a12ff 0.5:dc9d17ff 0.8:e6ac28ff", 0.32, 101, 0.42, 0.35),
+	Paint = PaintedMetal("0.25:c98a12ff 0.5:dc9d17ff 0.8:e6ac28ff", 0.2, 101, 0.42, 0.35),
 }
 -- Orange-yellow of the big outside panels, faded by the sun.
 RECIPES.Orange = {
@@ -334,7 +338,7 @@ RECIPES.Black = {
 	Chip = 0.45,
 	Grime = 0.45,
 	Bare = STEEL,
-	Paint = PaintedMetal("0.25:1b1b1cff 0.5:232324ff 0.8:2c2b2aff", 0.12, 251, 0.46, 0.15),
+	Paint = PaintedMetal("0.25:1b1b1cff 0.5:232324ff 0.8:2c2b2aff", 0.03, 251, 0.46, 0.15),
 }
 
 -- Bare structural metal, dark with oil and age.
@@ -370,8 +374,7 @@ RECIPES.Metal = {
 			Height = height,
 			Depth = 2.4,
 			Roughness = rough,
-			-- Oxide and oil lie on it, and with nothing but black sky to mirror a pure metal is black.
-			Metalness = Paint.Levels(s, rust, 0, 1, 0.55, 0.15),
+			Metalness = Paint.Levels(s, rust, 0, 1, 0.4, 0.1),
 		}
 	end,
 }
@@ -388,14 +391,14 @@ RECIPES.Aluminium = {
 		local brushed = Paint.Noise(s, 260, 4, 332, 0.7, Paint.Stretched(s, 40, true))
 		local scratch = Scratches(s, 334, 0.4, "r")
 		local smear = Paint.Levels(s, Paint.Noise(s, 9, 5, 336, 0.6), 0.45, 0.7)
-		local colour = Paint.Ramp(s, brushed, "0.25:9b9a98ff 0.5:adacaaff 0.75:bfbebbff")
+		local colour = Paint.Ramp(s, brushed, "0.25:858482ff 0.5:969593ff 0.75:a8a7a4ff")
 		colour = Paint.Mix(s, colour, Paint.Solid(s, 128, 123, 114), smear, 0.2)
 		local height = Paint.Levels(s, brushed, 0.2, 0.8, 0.4, 0.5)
 		height = Paint.Math(s, "subtract", height, Paint.Mul(s, scratch, 0.15))
 		local rough = Paint.Levels(s, brushed, 0.25, 0.75, 0.3, 0.42)
 		rough = Paint.Math(s, "add", rough, Paint.Levels(s, broad, 0.35, 0.7, -0.03, 0.06))
 		rough = Paint.Mix(s, rough, Paint.Grey(s, 0.5), smear, 0.4)
-		return { Colour = colour, Height = height, Depth = 1.6, Roughness = rough, Metalness = Paint.Levels(s, smear, 0, 1, 0.8, 0.6) }
+		return { Colour = colour, Height = height, Depth = 1.6, Roughness = rough, Metalness = Paint.Levels(s, smear, 0, 1, 0.5, 0.4) }
 	end,
 }
 
@@ -416,7 +419,7 @@ RECIPES.Copper = {
 			Height = Paint.Levels(s, fine, 0, 1, 0.4, 0.5),
 			Depth = 1.5,
 			Roughness = Paint.Levels(s, broad, 0.3, 0.75, 0.42, 0.28),
-			Metalness = Paint.Grey(s, 0.75),
+			Metalness = Paint.Grey(s, 0.5),
 		}
 	end,
 }
@@ -487,7 +490,7 @@ RECIPES.Foil = {
 			Height = height,
 			Depth = 60,
 			Roughness = Paint.Math(s, "add", Paint.Levels(s, broad, 0.3, 0.7, 0.16, 0.3), Paint.Mul(s, fold, 0.2)),
-			Metalness = Paint.Grey(s, 0.85),
+			Metalness = Paint.Grey(s, 0.65),
 			Open = Paint.Levels(s, large, 0, 0.4, 0.6, 1),
 		}
 	end,
@@ -527,7 +530,7 @@ RECIPES.Solar = {
 			Height = Paint.Levels(s, Paint.Max(s, gap, bus), 0, 1, 0.5, 0.35),
 			Depth = 1.2,
 			Roughness = Paint.Math(s, "add", Paint.Levels(s, dust, 0, 1, 0.12, 0.34), Paint.Mul(s, Paint.Max(s, gap, bus), 0.25)),
-			Metalness = Paint.Mul(s, bus, 0.9),
+			Metalness = Paint.Mul(s, bus, 0.5),
 		}
 	end,
 }
@@ -646,7 +649,7 @@ RECIPES.DiamondPlate = {
 			Height = Paint.Math(s, "add", Paint.Mul(s, lugs, 0.6), Paint.Mul(s, fine, 0.06)),
 			Depth = 7,
 			Roughness = rough,
-			Metalness = Paint.Levels(s, dirt, 0, 1, 0.65, 0.1),
+			Metalness = Paint.Levels(s, dirt, 0, 1, 0.4, 0.1),
 			Open = Paint.Levels(s, Paint.Blur(s, lugs, 5), 0, 0.5, 0.75, 1),
 		}
 	end,
@@ -675,13 +678,13 @@ RECIPES.Grating = {
 		)
 		local solid, round = Channel(s, layout, "r"), Channel(s, layout, "g")
 		local broad = Paint.Noise(s, 4, 6, 431, 0.6)
-		local colour = Paint.Ramp(s, broad, "0.2:3b3836ff 0.5:56524eff 0.8:6d6963ff", "smooth")
+		local colour = Paint.Ramp(s, broad, "0.2:55514eff 0.5:6e6a65ff 0.8:827d76ff", "smooth")
 		return {
 			Colour = Paint.Pick(s, "0.r 0.g 0.b 1.r", colour, solid),
 			Height = Paint.Mul(s, round, 0.8),
 			Depth = 5,
 			Roughness = Paint.Levels(s, broad, 0.3, 0.7, 0.35, 0.65),
-			Metalness = Paint.Grey(s, 0.6),
+			Metalness = Paint.Grey(s, 0.4),
 		}
 	end,
 }
@@ -710,7 +713,7 @@ RECIPES.Frost = {
 			Height = height,
 			Depth = 7,
 			Roughness = Paint.Math(s, "add", Paint.Levels(s, thick, 0, 1, 0.24, 0.6), Paint.Levels(s, grain, 0.3, 0.7, -0.08, 0.1)),
-			Metalness = Paint.Levels(s, thick, 0, 0.4, 0.7, 0),
+			Metalness = Paint.Levels(s, thick, 0, 0.4, 0.4, 0),
 		}
 	end,
 }
@@ -729,14 +732,14 @@ RECIPES.Burnt = {
 		local colour = Paint.Ramp(s, heat, "0.25:5c5550ff 0.38:6c5d48ff 0.46:604a3dff 0.52:474049ff 0.58:464d56ff 0.7:4d4a48ff", "smooth")
 		local soot = Paint.Levels(s, Paint.Math(s, "add", Paint.Mul(s, broad, 0.7), Paint.Mul(s, fine, 0.3)), 0.42, 0.62)
 		local flake = Paint.Mul(s, Paint.Levels(s, fine, 0.56, 0.6), soot)
-		colour = Paint.Mix(s, colour, Paint.Solid(s, 17, 15, 14), soot, 0.93)
+		colour = Paint.Mix(s, colour, Paint.Solid(s, 24, 21, 19), soot, 0.88)
 		colour = Paint.Mix(s, colour, Paint.Solid(s, 70, 40, 24), flake, 0.6)
 		return {
 			Colour = colour,
 			Height = Paint.Math(s, "add", Paint.Mul(s, fine, 0.4), Paint.Mul(s, broad, 0.5)),
 			Depth = 5,
 			Roughness = Paint.Math(s, "add", Paint.Levels(s, soot, 0, 1, 0.36, 0.9), Paint.Levels(s, fine, 0.3, 0.7, -0.08, 0.08)),
-			Metalness = Paint.Levels(s, soot, 0, 1, 0.9, 0.15),
+			Metalness = Paint.Levels(s, soot, 0, 1, 0.45, 0.1),
 		}
 	end,
 }
@@ -749,7 +752,7 @@ RECIPES.Hazard = {
 	Grime = 0.7,
 	Bare = STEEL,
 	Paint = function(s: Sheet): Painted
-		local paint = PaintedMetal("0.25:cc8d12ff 0.5:dd9f18ff 0.8:e8ae2aff", 0.42, 471, 0.45, 0.2)(s)
+		local paint = PaintedMetal("0.25:cc8d12ff 0.5:dd9f18ff 0.8:e8ae2aff", 0.26, 471, 0.45, 0.2)(s)
 		local stripes = Paint.Levels(
 			s,
 			Paint.Add(s, "wave", nil, { width = s.Size, height = s.Size, scale = 4 * math.sqrt(2), degrees = 45, profile = "triangle" }),
