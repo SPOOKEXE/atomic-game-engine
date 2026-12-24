@@ -527,6 +527,17 @@ if(MSVC AND MONO_CCACHE)
 	endforeach()
 endif()
 
+# GCC collects its own garbage as it compiles, first at a 128 MiB heap and then
+# each time the heap doubles. Starting at 512 MiB and tripling skips most of those
+# passes: 160 first-party objects took 463 CPU-seconds instead of 542, for objects
+# of the same size, a 6 MiB higher median and a 200 MiB higher peak per compiler.
+# Set before the vendor tree, which is most of a cold build.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
+	add_compile_options(
+		"$<$<COMPILE_LANGUAGE:C,CXX>:--param=ggc-min-heapsize=524288>"
+		"$<$<COMPILE_LANGUAGE:C,CXX>:--param=ggc-min-expand=200>")
+endif()
+
 if(MONO_CCACHE)
 	# **`NO_CACHE`, and this is the line that stops the whole feature from being
 	# a trap.** `find_program` normally writes its answer into `CMakeCache.txt`
