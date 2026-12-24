@@ -82,8 +82,8 @@ void Used(vec2 m, float wide, vec4 piece, SurfaceInput i, inout SurfaceOutput s)
 	// The light of the keys and the box goes round the cabin from plate to plate: most of it falls on
 	// what looks down at the desk, or the roof and the ribs of the window are holes.
 	vec3 mid_ = port + dawn * 0.4 + vec3(0.0, 0.4, 0.0) - i.WorldPosition;
-	float round_ = mix(0.6, 3.4, 0.5 - 0.5 * i.Normal.y) * (0.5 + 0.5 * max(dot(i.Normal, normalize(mid_)), 0.0));
-	s.Emissive += albedo * vec3(1.0, 0.8, 0.56) * bounce * round_ / (dot(mid_, mid_) + 0.5);
+	float round_ = mix(1.1, 25.0, pow(clamp(0.5 - 0.5 * i.Normal.y, 0.0, 1.0), 1.5)) * (0.5 + 0.5 * max(dot(i.Normal, normalize(mid_)), 0.0));
+	s.Emissive += albedo * vec3(1.0, 0.8, 0.56) * bounce * round_ / (dot(mid_, mid_) + 1.5);
 	s.Metalness = 0.0;
 	s.Occlusion = 1.0 - 0.6 * piece.z;
 }
