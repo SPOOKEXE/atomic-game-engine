@@ -227,14 +227,7 @@ export type Solved = {
 	Frames: { CFrame }, -- each joint, part space
 	Flex: { [string]: number }, -- bend of elbows and knees in radians
 	Missed: number, -- metres the worst hand or foot fell short of its place
-	Who: string?, -- which one that was
 }
-
-local function Miss(into: Solved, who: string, by: number)
-	if by > into.Missed then
-		into.Missed, into.Who = by, who
-	end
-end
 
 local function Half(a: CFrame, b: CFrame, at: Vector3): CFrame
 	return CFrame.new(at) * a.Rotation:Lerp(b.Rotation, 0.5)
@@ -274,7 +267,7 @@ function Rig.Solve(body: Body, into: Solved): Solved
 		local moved = shoulder - rest.Position
 		frames[index[side .. "Collar"]] = chest * CFrame.new(-built[index.Chest].Position) * built[index[side .. "Collar"]] + moved
 		local elbow, wrist = Bend(shoulder, arm.Hand.Position, arm.Pole, Rig.UPPER_ARM, Rig.FOREARM)
-		Miss(into, side .. "Hand", (wrist - arm.Hand.Position).Magnitude)
+		into.Missed = math.max(into.Missed, (wrist - arm.Hand.Position).Magnitude)
 		local upperWay, lowerWay = (elbow - shoulder).Unit, (wrist - elbow).Unit
 		flex[side .. "Elbow"] = math.acos(math.clamp(upperWay:Dot(lowerWay), -1, 1))
 		-- The inside of an elbow is on the thumb's side.
@@ -318,7 +311,7 @@ function Rig.Solve(body: Body, into: Solved): Solved
 		local leg: Leg = if side == "Right" then body.RightLeg else body.LeftLeg
 		local hip = hips:PointToWorldSpace(Vector3.new(sign * HIP.X, HIP.Y - 1, HIP.Z))
 		local knee, ankle = Bend(hip, leg.Foot.Position, leg.Pole, Rig.THIGH, Rig.SHIN)
-		Miss(into, side .. "Foot", (ankle - leg.Foot.Position).Magnitude)
+		into.Missed = math.max(into.Missed, (ankle - leg.Foot.Position).Magnitude)
 		local thighWay, shinWay = (knee - hip).Unit, (ankle - knee).Unit
 		flex[side .. "Knee"] = math.acos(math.clamp(thighWay:Dot(shinWay), -1, 1))
 		local function Down(at: Vector3, way: Vector3): CFrame

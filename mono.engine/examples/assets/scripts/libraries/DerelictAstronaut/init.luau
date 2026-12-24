@@ -4,7 +4,6 @@
 --
 --	local figure = Astronaut.new(workspace)
 --	figure:Pose("PullModule", seconds, hips)   -- one exact moment; the same call gives the same pose
---	figure:Play("Float", hips)                 -- runs on by the world's clock
 --	figure:Hold("Photo", photoPart)            -- a part in the right hand; "LeftPhoto" in the left
 --
 -- THE FRAME IS WHERE THE HIPS ARE. The figure looks along its -Z and the floor is 0.97 under it. A
@@ -56,8 +55,7 @@
 --                     corner of the unit at 3.05 s, the page changes and the hand clears it.
 --
 -- Times past the length are fine: the figure stays alive in its last pose. Walks go on for ever. A
--- walk whose frame goes at another pace than `Astronaut.Pace(clip)` slides on its feet, so give the
--- cue the way that pace covers.
+-- walk whose frame goes at another pace than the one given here slides on its feet.
 
 local Clips = require(script.Clips)
 local Figure = require(script.Figure)
@@ -67,7 +65,6 @@ local Screen = require(script.Screen)
 local Suit = require(script.Suit)
 
 local Lighting = game:GetService("Lighting")
-local RunService = game:GetService("RunService")
 
 local Astronaut = {}
 Astronaut.__index = Astronaut
@@ -75,8 +72,8 @@ Astronaut.__index = Astronaut
 type Held = { Part: BasePart, Side: Rig.Side }
 type State = {
 	Model: Model,
-	-- Metres the worst hand or boot fell short of its place in the last pose. Over 0.01 a set asks
-	-- for a place out of reach.
+	-- Metres the worst hand or boot fell short of its place in the last pose. For whoever builds a
+	-- set to print: over 0.01 a place is out of reach, and nothing else says so.
 	Missed: number,
 	_part: SkinnedMeshPart,
 	_suit: Material,
@@ -90,7 +87,6 @@ type State = {
 	_page: number,
 	_lit: number,
 	_painted: number,
-	_playing: { Disconnect: (any) -> () }?,
 }
 export type Astronaut = typeof(setmetatable({} :: State, Astronaut))
 
@@ -113,16 +109,6 @@ function Astronaut.Places(clip: string, places: { [string]: CFrame }?)
 		assert(known[name], `the clip "{clip}" has no place "{name}"`)
 	end
 	placed[clip] = places or {}
-end
-
--- The seconds a clip's action takes.
-function Astronaut.Length(clip: string): number
-	return Find(clip).Seconds
-end
-
--- Metres a second that a walk covers, 0 for a clip that stands.
-function Astronaut.Pace(clip: string): number
-	return Find(clip).Pace or 0
 end
 
 -- The tilt of a flight stick, for `Fly` and `FlyLean`.
@@ -197,12 +183,11 @@ function Astronaut.new(parent: Instance): Astronaut
 			_page = -1,
 			_lit = -1,
 			_painted = -1,
-			_playing = nil,
 		} :: State,
 		Astronaut
 	)
 	model.Parent = parent
-	self:_Show("Stand", 0, CFrame.identity)
+	self:Pose("Stand", 0, CFrame.identity)
 	return self
 end
 
@@ -215,7 +200,8 @@ local function InHand(solved: Rig.Solved, side: Rig.Side, pinched: boolean): CFr
 	return hand * CFrame.new(Rig.GRIP)
 end
 
-function Astronaut._Show(self: Astronaut, clip: string, seconds: number, frame: CFrame)
+-- Stands the figure at one second of a clip with its hips at `frame`.
+function Astronaut.Pose(self: Astronaut, clip: string, seconds: number, frame: CFrame)
 	local found = Find(clip)
 	local known = placed[clip]
 	local shown = found.Act(seconds, function(name: string): CFrame
@@ -272,31 +258,6 @@ function Astronaut._Show(self: Astronaut, clip: string, seconds: number, frame: 
 	end
 end
 
--- Stands the figure at one second of a clip with its hips at `frame`. Stops `Play`.
-function Astronaut.Pose(self: Astronaut, clip: string, seconds: number, frame: CFrame)
-	self:Stop()
-	self:_Show(clip, seconds, frame)
-end
-
--- Runs a clip by the world's clock from `seconds` on, at `frame` or where the figure stands.
-function Astronaut.Play(self: Astronaut, clip: string, frame: CFrame?, seconds: number?)
-	self:Stop()
-	local time = seconds or 0
-	local at = frame or self._frame
-	self:_Show(clip, time, at)
-	self._playing = RunService.Heartbeat:Connect(function(step: number)
-		time += step
-		self:_Show(clip, time, at)
-	end)
-end
-
-function Astronaut.Stop(self: Astronaut)
-	if self._playing then
-		self._playing:Disconnect()
-		self._playing = nil
-	end
-end
-
 -- Puts a part in a hand: the right one, or the left when the name has "Left" in it. In a fist the
 -- part's X lies along the bar the hand is closed on. With nil the hand lets it go where it is.
 function Astronaut.Hold(self: Astronaut, name: string, part: BasePart?)
@@ -319,11 +280,6 @@ function Astronaut.At(self: Astronaut, name: string): CFrame
 		elseif name == "WristUnit" then frames[index.LeftForearmB] * Gear.GLASS
 		else frames[index[name] or error(`the astronaut has no joint "{name}"`, 2)]
 	return self._frame * frame
-end
-
-function Astronaut.Destroy(self: Astronaut)
-	self:Stop()
-	self.Model:Destroy()
 end
 
 return Astronaut
