@@ -5,6 +5,7 @@
 -- foot in the middle of the floor line under its front, +Z out of its glass and Y up, before it
 -- leans back.
 local Frost = require(script.Parent.Frost)
+local lamp = require(script.Parent.Lamp)
 local Kit = require(script.Parent.Parent.DerelictKit)
 local Mesh = require(script.Parent.Parent.DerelictKit.Mesh)
 
@@ -17,11 +18,12 @@ local Cryo = {}
 -- The middle of the aisle, in set space.
 local X = 40
 Cryo.X = X
-local FIRST, LAST = 3.2, -10.2
+local FIRST, LAST = 3.2, -8.8
+Cryo.Door = Vector3.new(X, 1.2, LAST)
 local HALF, CEILING = 2.75, 2.95
 -- Where the front of a pod's foot stands from the middle of the aisle, and how it stands there.
 local FOOT, LEAN, YAW = 1.28, 17, 20
-local APART, PODS = 1.42, 7
+local APART, PODS = 1.42, 6
 local FIRST_POD = 0.9
 -- The pod: its box, and the opening in its front.
 local WIDE, TALL, DEEP = 1.06, 2.14, 0.62
@@ -63,7 +65,7 @@ end
 -- middle and a pillow at the head.
 local function padding(batch: Batch)
 	local COLUMNS, ROWS = 44, 96
-	local bag = Mesh.Bag(batch, "Padding")
+	local bag = Mesh.Bag(batch, "Quilt")
 	local w, h = OPEN_WIDE + 0.02, OPEN_TALL + 0.02
 	local function high(x: number, y: number): number
 		local side = w / 2 - math.abs(x)
@@ -186,29 +188,7 @@ local function console(batch: Batch, number: string)
 	Kit.Mark.Warning(batch, "InkBlack", Kit.Greeble.Part(face, 0, 0, 0.3, 1.9, 0.006), 0.15, 1.565, 0.075)
 end
 
-local function lamp(parent: Instance, at: CFrame, kind: "PointLight" | "SpotLight", colour: Color3, brightness: number, range: number, options: { Angle: number?, Shadows: boolean? }?)
-	local part = Instance.new("Part")
-	part.Name = "Light"
-	part.Size = Vector3.one * 0.05
-	part.CFrame = at
-	part.Transparency = 1
-	part.Anchored = true
-	part.CanCollide = false
-	part.CastShadow = false
-	local light = Instance.new(kind) :: any
-	light.Color = colour
-	light.Brightness = brightness
-	light.Range = range
-	light.Shadows = options ~= nil and options.Shadows == true
-	if kind == "SpotLight" then
-		light.Face = Enum.NormalId.Front
-		light.Angle = (options and options.Angle) or 60
-	end
-	light.Parent = part
-	part.Parent = parent
-end
-
-local COLD, AMBER = Color3.fromRGB(120, 190, 255), Color3.fromRGB(255, 158, 66)
+local COLD, ICY, AMBER = Color3.fromRGB(150, 205, 255), Color3.fromRGB(72, 178, 255), Color3.fromRGB(255, 142, 48)
 
 local function mist(parent: Instance, at: CFrame, half: Vector3, density: number, noise: number, scale: number, falloff: number, steps: number): Volume
 	local cloud = Instance.new("Volume")
@@ -276,6 +256,8 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 
 	-- Room: floor, walls, ceiling with its pipes, and the wall with the door.
 	local room = Kit.Batch(1, 31)
+	-- The walls stand in the dark behind the pods.
+	local shell = Kit.Batch(0.5, 32)
 	local ground = Kit.Batch(1, 41)
 	local long, middle = FIRST - LAST, (FIRST + LAST) / 2
 	for tile = 0, math.ceil(long / 1.2) - 1 do
@@ -286,7 +268,7 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	end
 	for side = -1, 1, 2 do
 		local wall = Shape.FlatPatch(CFrame.new(X + side * HALF, CEILING / 2, middle) * CFrame.Angles(0, -side * math.pi / 2, 0), long, CEILING)
-		Kit.Greeble.Cover(room, wall, { Scale = 0.9, Density = 0.4, Height = 0.16, Panels = { "Black", "Metal", "Black" }, Blocks = { "Black", "Metal" }, Pipes = { "Metal", "Rubber" }, LampChance = 0.05 })
+		Kit.Greeble.Cover(shell, wall, { Scale = 1.3, Density = 0.4, Height = 0.16, Panels = { "Black", "Metal", "Black" }, Blocks = { "Black", "Metal" }, Pipes = { "Metal", "Rubber" }, LampChance = 0.05 })
 		for index = 1, PODS - 1 do
 			local a, b = Cryo.Pod(side, index), Cryo.Pod(side, index + 1)
 			local at = a:Lerp(b, 0.5) * CFrame.new(0, 0, -0.1)
@@ -306,7 +288,7 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 		local radius = 0.035 + 0.02 * (pipe * 7 % 3)
 		Shape.Pipe(room, ({ "Metal", "Copper", "Rubber", "Metal", "Red" })[pipe * 3 % 5 + 1], { v(x, CEILING - 0.12 - 0.05 * (pipe % 2), FIRST), v(x, CEILING - 0.12 - 0.05 * (pipe % 2), LAST) }, radius, { Flanges = 1.7 + pipe % 3 * 0.4 })
 	end
-	for beam = 0, 5 do
+	for beam = 0, 4 do
 		Kit.Piece(room)
 		Shape.Box(room, "Metal", CFrame.new(X, CEILING - 0.12, FIRST - 1.4 - beam * 2.2), v(HALF * 2, 0.24, 0.12), 0.01)
 		for side = -1, 1, 2 do
@@ -355,18 +337,20 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	Shape.Plate(room, "White", leaf, 0, 0, 0.62, DOOR_TALL, 0.05, 0.025)
 	Kit.Mark.Band(room, "InkYellow", Kit.Greeble.Part(leaf, 0, 0, 0.62, DOOR_TALL, 0.05), 0.08, 0.84, 0.58, 1.02)
 	Kit.Mark.Stripes(room, "InkBlack", Kit.Greeble.Part(leaf, 0, 0, 0.62, DOOR_TALL, 0.051), 0.08, 0.84, 0.58, 1.02)
+	Kit.Place(shell, parent, origin, { Name = "CryoShell" })
 	Kit.Place(room, parent, origin, { Name = "Cryo" })
 	Kit.Place(ground, parent, origin, { Name = "Floor" }).Metal.MaterialInstance = Frost.WetFloor()
 	task.wait()
 
 	-- Light: cold strips from above, the glow at the pods' feet, and the warm lock.
 	local down = CFrame.Angles(-math.pi / 2, 0, 0)
-	lamp(parent, origin * CFrame.new(X - 0.9, CEILING - 0.35, 0.4) * down, "SpotLight", COLD, 9, 6, { Angle = 120, Shadows = true })
-	lamp(parent, origin * CFrame.new(X + 0.9, CEILING - 0.35, -3.4) * down, "SpotLight", COLD, 9, 6, { Angle = 120, Shadows = true })
-	lamp(parent, origin * CFrame.new(X - 0.9, CEILING - 0.35, -6.4) * down, "SpotLight", COLD, 7, 6, { Angle = 120, Shadows = true })
+	-- The room is dark: one strip shines into the empty pod, one far on, and the rest is what glows
+	-- at the pods' feet.
+	lamp(parent, origin * CFrame.lookAt(v(X + 0.1, CEILING - 0.3, -0.1), v(X - 1.55, 0.95, -0.75)), "SpotLight", COLD, 15, 5, { Angle = 62, Shadows = true })
+	lamp(parent, origin * CFrame.new(X - 0.7, CEILING - 0.35, -5.6) * down, "SpotLight", COLD, 6, 5, { Angle = 100, Shadows = true })
 	for step = 0, 2 do
-		lamp(parent, origin * CFrame.new(X - 0.95, 0.16, 0.7 - step * 2.6), "PointLight", COLD, 1.6, 2.4)
-		lamp(parent, origin * CFrame.new(X + 0.95, 0.16, -0.4 - step * 2.6), "PointLight", COLD, 1.6, 2.4)
+		lamp(parent, origin * CFrame.new(X - 0.9, 0.2, 0.7 - step * 2.7), "PointLight", ICY, 2.6, 2.1)
+		lamp(parent, origin * CFrame.new(X + 0.9, 0.2, -0.6 - step * 2.7), "PointLight", ICY, 2.6, 2.1)
 	end
 	lamp(parent, origin * CFrame.new(X, 1.95, LAST - 0.9), "PointLight", AMBER, 9, 5)
 	lamp(parent, origin * CFrame.lookAt(v(X, 1.8, LAST - 0.6), v(X, 0.2, LAST + 5)), "SpotLight", AMBER, 34, 11, { Angle = 70, Shadows = true })
@@ -375,7 +359,7 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	floorMistAt = origin * CFrame.new(X, 0.05, middle)
 	floorMist = mist(parent, floorMistAt, v(HALF + 0.6, 0.5, long / 2 + 0.6), 0.5, 0.95, 2.1, 0.9, 40)
 	local door = origin:PointToWorldSpace(v(X, DOOR_TALL / 2, LAST))
-	Frost.Mirrors(door, DOOR_WIDE / 2, 1.15, origin.Y + CEILING - 0.3, origin.Z + FIRST - 1.9, 13)
+	Frost.Mirrors(door, DOOR_WIDE / 2, 1.15, origin.Y + CEILING - 0.3, origin.Z + FIRST - 1.9, FIRST - LAST)
 end
 
 function Cryo.Step(seconds: number)

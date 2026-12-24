@@ -120,25 +120,25 @@ function Hall.Build(parent: Instance, origin: CFrame)
 	Kit.Place(near, parent, origin, { Name = "HallNear" })
 	task.wait()
 
-	local mid = Kit.Batch(0.5, 82)
+	local mid, far = Kit.Batch(0.5, 82), Kit.Batch(0.25, 83)
 	-- The big barrel right of the walkway's end and the wheels at the left.
 	turbine(mid, CFrame.lookAt(v(-7.6, 2.6, -16.5), v(-15.5, 2.0, -6)) * CFrame.Angles(0, math.pi, 0), 2.7, 6.5, "LampCold")
 	turbine(mid, CFrame.lookAt(v(-12.5, -1.2, -11), v(-12.5 - 6, -1.6, -20)), 2.5, 2, "LampCold")
 	turbine(mid, CFrame.new(-5.6, FLOOR + 3.2, -10.5) * CFrame.Angles(-math.pi / 2 + 0.25, 0, 0), 2.6, 1.6, "LampCold")
 	turbine(mid, CFrame.new(-11.5, FLOOR + 2.6, -15.5) * CFrame.Angles(-math.pi / 2, 0, 0.12), 3.2, 1.6, "LampCold")
 	turbine(mid, CFrame.new(-4.2, FLOOR + 2.2, -20) * CFrame.Angles(-math.pi / 2, 0, 0), 2.8, 1.4, "LampCold")
-	turbine(mid, CFrame.new(3.6, 3.5, -30), 3.4, 4, "LampCold")
+	turbine(far, CFrame.new(3.6, 3.5, -30), 3.4, 4, "LampCold")
 	task.wait()
 	-- Lattices from floor to roof, and beams between them.
 	local towers = { v(-7.8, 0, -8.6), v(-2.7, 0, -13), v(-10.4, 0, -13.5), v(-5.2, 0, -21.5), v(2.6, 0, -17), v(-13.5, 0, -23), v(-2.4, 0, -29), v(-9, 0, -31), v(-17, 0, -29), v(4, 0, -34), v(-6, 0, -39) }
 	for index, tower in towers do
-		Shape.Truss(mid, if index % 4 == 0 then "Orange" else "Yellow", tower + v(0, FLOOR, 0), tower + v(0, ROOF, 0), 0.85, { Radius = 0.045, Bays = 20 })
+		Shape.Truss(if tower.Z < -20 then far else mid, if index % 4 == 0 then "Orange" else "Yellow", tower + v(0, FLOOR, 0), tower + v(0, ROOF, 0), 0.85, { Radius = 0.045, Bays = 20 })
 	end
 	for index, link in {
 		{ 1, 3, 4.4 }, { 2, 3, -4.6 }, { 1, 2, 6.8 }, { 2, 4, 3.4 }, { 4, 6, 5.2 }, { 4, 7, -2.4 }, { 7, 8, 1.8 }, { 8, 9, 6.2 }, { 2, 5, 5.8 }, { 5, 10, 2.6 }, { 8, 11, -5 },
 	} do
 		local a, b = towers[link[1]] + v(0, link[3], 0), towers[link[2]] + v(0, link[3], 0)
-		Shape.Truss(mid, if index % 3 == 0 then "Orange" else "Yellow", a, b, 0.6, { Radius = 0.035 })
+		Shape.Truss(if a.Z < -20 then far else mid, if index % 3 == 0 then "Orange" else "Yellow", a, b, 0.6, { Radius = 0.035 })
 	end
 	task.wait()
 	-- Other walkways cross the hall at other heights.
@@ -146,7 +146,7 @@ function Hall.Build(parent: Instance, origin: CFrame)
 	walkway(mid, v(-8.4, -7.5, -5), v(-8.4, -7.5, -34), 1.3, "Both")
 	walkway(mid, v(-22, 4.2, -19.5), v(6, 4.2, -19.5), 1.3, "Both")
 	walkway(mid, v(-3.2, -2.4, -11.5), v(-3.2, -2.4, -38), 1.2, "Both")
-	walkway(mid, v(-20, 0.6, -27), v(7, 0.6, -27), 1.3, "Both")
+	walkway(far, v(-20, 0.6, -27), v(7, 0.6, -27), 1.3, "Both")
 	-- Pipes from floor to roof in bundles, tanks and hanging cables.
 	local dice = Random.new(77)
 	for bundle = 1, 7 do
@@ -180,8 +180,7 @@ function Hall.Build(parent: Instance, origin: CFrame)
 	task.wait()
 
 	-- The shell far round it all.
-	local far = Kit.Batch(0.25, 83)
-	local wall: Greebles.CoverOptions = { Scale = 3.2, Density = 0.6, Height = 0.3, Panels = { "Metal", "Black", "Metal", "White" }, Blocks = { "Metal", "Black", "Aluminium", "Orange" }, LampChance = 0.25 }
+	local wall: Greebles.CoverOptions = { Scale = 7, Density = 0.5, Height = 0.3, Panels = { "Metal", "Black", "Metal", "White" }, Blocks = { "Metal", "Black", "Aluminium", "Orange" }, LampChance = 0.25 }
 	local wide, high, long = RIGHT - LEFT, ROOF - FLOOR, 4 - FAR
 	Kit.Greeble.Cover(far, Shape.FlatPatch(CFrame.new((LEFT + RIGHT) / 2, (FLOOR + ROOF) / 2, FAR), wide, high), wall)
 	Kit.Greeble.Cover(far, Shape.FlatPatch(CFrame.new(LEFT, (FLOOR + ROOF) / 2, 4 - long / 2) * CFrame.Angles(0, math.pi / 2, 0), long, high), wall)
@@ -191,6 +190,35 @@ function Hall.Build(parent: Instance, origin: CFrame)
 	Shape.Box(far, "Black", CFrame.new((LEFT - 0.95) / 2, (FLOOR + ROOF) / 2, 4.2), v(-LEFT, high, 0.4), 0.05)
 	Kit.Place(far, parent, origin, { Name = "HallFar", Shadow = false })
 	task.wait()
+end
+
+-- The hall's own lamps, all from set places: blue light that rises from below, and the few warm
+-- ones that say how far away the towers are.
+function Hall.Light(parent: Instance, origin: CFrame, lamp: (Instance, CFrame, "PointLight" | "SpotLight", Color3, number, number, { Angle: number?, Shadows: boolean? }?) -> ())
+	local blue, pale, amber = Color3.fromRGB(62, 128, 255), Color3.fromRGB(150, 195, 255), Color3.fromRGB(255, 150, 60)
+	lamp(parent, origin * CFrame.new(-6, FLOOR + 3, -11), "PointLight", blue, 260, 15)
+	lamp(parent, origin * CFrame.new(-11, FLOOR + 4, -22), "PointLight", blue, 420, 19)
+	lamp(parent, origin * CFrame.new(-3, FLOOR + 5, -33), "PointLight", blue, 420, 19)
+	lamp(parent, origin * CFrame.lookAt(v(-9, ROOF - 1, -30), v(-6, -4, -12)), "SpotLight", pale, 900, 34, { Angle = 60, Shadows = true })
+	lamp(parent, origin * CFrame.new(-3.4, 1.4, -11), "PointLight", amber, 18, 8)
+	lamp(parent, origin * CFrame.new(-8.5, 3.5, -20.5), "PointLight", amber, 40, 11)
+
+	-- Haze takes the light of all of them, so what is far sinks into blue.
+	local haze = Instance.new("Volume")
+	haze.Name = "HallHaze"
+	haze.CFrame = origin * CFrame.new((LEFT + RIGHT) / 2, (FLOOR + ROOF) / 2, (FAR - 4.5) / 2)
+	haze.Bounds = v((RIGHT - LEFT) / 2, (ROOF - FLOOR) / 2, (-4.5 - FAR) / 2)
+	haze.Shape = Enum.VolumeShape.Box
+	haze.Color = Color3.fromRGB(190, 208, 235)
+	haze.Density = 0.022
+	haze.Extinction = 0.7
+	haze.Falloff = 0
+	haze.NoiseScale = 0.16
+	haze.NoiseStrength = 0.6
+	haze.Steps = 40
+	haze.ShadowSteps = 1
+	haze.Seed = 9
+	haze.Parent = parent
 end
 
 return Hall

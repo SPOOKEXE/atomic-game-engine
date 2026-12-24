@@ -1,11 +1,17 @@
 --!strict
 -- The set of shots 8 and 9: the avionics wall over the machine hall, and the cryo bay. Two rooms
 -- that do not see each other, 40 m apart along X.
+local Avionics = require(script.Avionics)
 local Cryo = require(script.Cryo)
+local Drone = require(script.Drone)
+local Hall = require(script.Hall)
 local Types = require(script.Parent.DerelictShow.Types)
+local lamp = require(script.Lamp)
 
 local v = Vector3.new
 local X = Cryo.X
+-- Where the hips are while the module is pulled: 0.97 over the catwalk, facing the wall.
+local PULL = v(0.262, 0.97, -1.5)
 
 -- A person whose hips are at `at` and who looks towards `towards`.
 local function stand(at: Vector3, towards: Vector3): CFrame
@@ -13,40 +19,108 @@ local function stand(at: Vector3, towards: Vector3): CFrame
 end
 
 -- The clips know by themselves where a hand or a light goes; this tells them where this set has
--- those things. A film with the plain grey figure does without.
+-- those things. A film with the plain grey figure does without, and the module comes out at the
+-- same pace.
+local pulled = function(seconds: number): number
+	return 0.36 * math.clamp((seconds - 1.7) / 3.4, 0, 1) ^ 1.5
+end
 local function places(origin: CFrame)
 	local folder = script.Parent:FindFirstChild("DerelictAstronaut")
 	if folder == nil then
 		return
 	end
 	local Astronaut = (require :: any)(folder)
+	Astronaut.Places("PullModule", { Handle = origin * Avionics.Handle, Brace = origin * Avionics.Brace })
 	Astronaut.Places("TorchWalk", {
 		Pod = origin * Cryo.Pod(1, 4) * CFrame.new(0, 1.25, 0.05),
-		Door = origin * CFrame.new(X + 0.1, 1.2, -10.4),
+		Door = origin * CFrame.new(Cryo.Door),
 	})
+	pulled = Astronaut.Pulled
+end
+
+local base = CFrame.identity
+local drones: { Drone.Drone } = {}
+
+-- The drones hang in the air by small corrections, turned to the work; the near one drifts closer.
+local function hover(seconds: number)
+	local work = v(0.5, 1.3, -1.6)
+	for index, drone in drones do
+		local t = seconds + index * 7.3
+		local at = (if index == 1 then v(-2.05, 1.72, -4.7):Lerp(v(-1.75, 1.66, -4.1), math.clamp(seconds / 6.7, 0, 1)) else v(-3.7, 0.95, -8.2))
+			+ v(math.sin(t * 0.9) * 0.05, math.sin(t * 1.35) * 0.045 + math.sin(t * 3.1) * 0.008, math.cos(t * 0.7) * 0.05)
+		local look = CFrame.lookAt(at, work) * CFrame.Angles(0, math.pi, 0)
+		Drone.Set(drone, base * look * CFrame.Angles(math.sin(t * 1.1) * 0.03, math.sin(t * 0.6) * 0.09, math.sin(t * 0.9 + 1) * 0.045))
+	end
+end
+
+-- Lamps and haze of the room that is not in the picture are out: a frame takes 16 lamps at most.
+type Glow = { Thing: any, Shot: number }
+local glows: { Glow } = {}
+local function sort(parent: Instance, origin: CFrame)
+	for _, thing in parent:GetDescendants() do
+		local at: Vector3? = nil
+		if thing:IsA("Light") and thing.Parent ~= nil and thing.Parent:IsA("BasePart") then
+			at = (thing.Parent :: BasePart).Position
+		elseif thing:IsA("Volume") then
+			at = (thing :: any).CFrame.Position
+		end
+		if at ~= nil then
+			table.insert(glows, { Thing = thing, Shot = if origin:PointToObjectSpace(at).X > X / 2 then 9 else 8 })
+		end
+	end
 end
 
 local BAYS: Types.SetModule = {
 	Name = "Bays",
 	Build = function(parent: Instance, origin: CFrame)
+		base = origin
 		Cryo.Build(parent, origin)
+		Avionics.Build(parent, origin)
+		drones = Drone.Pair(parent, origin)
+		Hall.Build(parent, origin)
+		Hall.Light(parent, origin, lamp)
+		-- One warm key high behind the camera, that rakes along the wall, and cold light from the hall
+		-- on the backs of things.
+		lamp(parent, origin * CFrame.lookAt(v(-0.95, 3.1, 1.1), v(0.75, 0.95, -1.75)), "SpotLight", Color3.fromRGB(255, 214, 164), 46, 9, { Angle = 74, Shadows = true })
+		lamp(parent, origin * CFrame.lookAt(v(-3.2, 2.6, -5.6), v(0.3, 1.1, -1.4)), "SpotLight", Color3.fromRGB(120, 170, 255), 60, 9, { Angle = 60, Shadows = true })
 		places(origin)
+		hover(0)
+		sort(parent, origin)
 	end,
 	Step = function(shot: number, seconds: number)
+		for _, glow in glows do
+			if glow.Thing.Enabled ~= (glow.Shot == shot) then
+				glow.Thing.Enabled = glow.Shot == shot
+			end
+		end
 		if shot == 9 then
 			Cryo.Step(seconds)
+		else
+			Avionics.Step(seconds, pulled(seconds))
+			hover(seconds)
 		end
 	end,
 	Shots = {
+		{
+			Id = 8,
+			Seconds = 6.7,
+			Look = "Machinery",
+			Keys = {
+				{ At = 0, Eye = v(-0.02, 1.74, 0.16), Aim = v(0.12, 1.24, -1.75), Fov = 58, Focus = 1.7 },
+				{ At = 1, Eye = v(0.26, 1.68, -0.08), Aim = v(0.13, 1.23, -1.75), Fov = 60, Focus = 1.4 },
+			},
+			Cues = { { At = 0, Clip = "PullModule", From = stand(PULL, v(1, 0, 0)) } },
+		},
 		{
 			Id = 9,
 			Seconds = 6.7,
 			Look = "Cryo",
 			Keys = {
-				{ At = 0, Eye = v(X - 0.55, 1.5, 2.3), Aim = v(X + 0.15, 1.12, -4), Fov = 52, Focus = 4 },
-				{ At = 1, Eye = v(X - 0.5, 1.46, 0.5), Aim = v(X + 0.1, 1.12, -6), Fov = 52, Focus = 5 },
+				{ At = 0, Eye = v(X - 0.8, 1.5, 1.9), Aim = v(X + 0.32, 0.98, -4), Fov = 50, Focus = 3 },
+				{ At = 0.5, Eye = v(X - 0.72, 1.49, 0.4), Aim = v(X + 0.32, 0.98, -5.5), Fov = 50, Focus = 3.5 },
+				{ At = 1, Eye = v(X - 0.6, 1.46, -1.1), Aim = v(X + 0.12, 1.0, -7), Fov = 48, Focus = 5 },
 			},
-			Cues = { { At = 0, Clip = "TorchWalk", From = stand(v(X + 0.05, 0.97, -0.6), v(0, 0, -1)), To = stand(v(X + 0.05, 0.97, -0.6 - 0.54 * 6.7), v(0, 0, -1)) } },
+			Cues = { { At = 0, Clip = "TorchWalk", From = stand(v(X + 0.2, 0.97, -0.6), v(0, 0, -1)), To = stand(v(X + 0.2, 0.97, -0.6 - 0.54 * 6.7), v(0, 0, -1)) } },
 		},
 	},
 }

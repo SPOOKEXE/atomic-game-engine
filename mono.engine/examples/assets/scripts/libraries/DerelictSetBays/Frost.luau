@@ -27,12 +27,12 @@ float Glints(vec3 place, vec3 halfway, vec3 normal, float pixel) {
 	float level = max(0.0, log2(max(pixel * 1.6, 0.0011) / 0.0011));
 	float size = 0.0011 * exp2(floor(level));
 	float sum = 0.0;
-	for (int step = 0; step < 2; step++) {
+	for (int layer = 0; layer < 2; layer++) {
 		vec3 cell = floor(place / size) + 0.5;
-		vec3 random = LookHash3(cell + float(step) * 37.0);
+		vec3 random = LookHash3(cell + float(layer) * 37.0);
 		vec3 tilted = normalize(normal * 1.3 + (random - 0.5) * 2.0);
 		float spark = pow(max(dot(tilted, halfway), 0.0), 900.0);
-		sum += spark * step(0.55, LookHash(cell + 11.0)) * mix(1.0 - fract(level), fract(level), float(step));
+		sum += spark * step(0.55, LookHash(cell + 11.0)) * mix(1.0 - fract(level), fract(level), float(layer));
 		size *= 2.0;
 	}
 	return sum;
@@ -189,7 +189,8 @@ store.Name = "DerelictSetBays"
 store.Parent = ReplicatedStorage
 local made: { [string]: Material } = {}
 
-local function Look(name: string, source: string): Material
+-- The material of a shader of this set, made once for each name.
+function Frost.Look(name: string, source: string): Material
 	local ready = made[name]
 	if ready ~= nil then
 		return ready
@@ -207,7 +208,7 @@ local function Look(name: string, source: string): Material
 end
 
 function Frost.WetFloor(): Material
-	return Look("BaysWetFloor", FLOOR)
+	return Frost.Look("BaysWetFloor", FLOOR)
 end
 
 -- Geometry ------------------------------------------------------------------
@@ -448,7 +449,7 @@ function Frost.Grow(name: string, line: Line, options: GrowOptions?): Piece
 		local root = point.At + along * dice:NextNumber(-0.01, 0.01) + out * crust * 0.35 * size
 		crystal(root, way, side.Unit, length, dice:NextNumber())
 	end
-	return Finish(sheet, name, Look("BaysIce", ICE), 0)
+	return Finish(sheet, name, Frost.Look("BaysIce", ICE), 0)
 end
 
 -- A pane with a rounded outline that bulges `dome` metres to +Z.
@@ -479,12 +480,12 @@ function Frost.Pane(name: string, width: number, height: number, corner: number,
 			Face(sheet, a, d + 1, d)
 		end
 	end
-	return Finish(sheet, name, Look("BaysFrostGlass", GLASS), 0.5)
+	return Finish(sheet, name, Frost.Look("BaysFrostGlass", GLASS), 0.5)
 end
 
 -- Tells the panes what stands in the room to be mirrored, in the world.
 function Frost.Mirrors(door: Vector3, doorHalf: number, stripX: number, stripY: number, firstZ: number, long: number)
-	local material = Look("BaysFrostGlass", GLASS) :: any
+	local material = Frost.Look("BaysFrostGlass", GLASS) :: any
 	material:SetMaterialParameter("door", Rect.new(door.X, door.Y, door.Z, doorHalf))
 	material:SetMaterialParameter("strips", Rect.new(stripX, stripY, firstZ, long))
 end
