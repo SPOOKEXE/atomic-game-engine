@@ -15,6 +15,14 @@ mono_add_library(water
 		Engine::weather
 )
 
+# A server and its clients make the same `ShoreMap` and never compare it, so no
+# compiler may fuse its sums.
+if(MSVC)
+	set_source_files_properties(src/ShoreMap.cpp PROPERTIES COMPILE_OPTIONS "/fp:precise")
+else()
+	set_source_files_properties(src/ShoreMap.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+
 option(MONO_FUZZ_WATER "Build the saved water region reader with libFuzzer and sanitizers" OFF)
 if(MONO_FUZZ_WATER)
 	if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")

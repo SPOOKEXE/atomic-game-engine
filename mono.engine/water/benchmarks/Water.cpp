@@ -6,6 +6,7 @@
 #include <engine/core/Random.hpp>
 #include <engine/testing/Bench.hpp>
 #include <engine/water/ShallowWater.hpp>
+#include <engine/water/ShoreMap.hpp>
 #include <engine/water/WaterField.hpp>
 
 #include <cmath>
@@ -152,6 +153,22 @@ namespace {
 		return places;
 	}
 
+	// A round island with a gentle beach, on the widest grid a shore map has.
+	const water::ShoreGround &RoundIsland() {
+		static const water::ShoreGround ground = [] {
+			constexpr int32_t SIDE = water::MAX_SHORE_CELLS;
+			water::ShoreGround made{SIDE, SIDE, 0.65f, 14.0f, {}};
+			for (int32_t cell = 0; cell < SIDE * SIDE; cell++) {
+				const float x = static_cast<float>(cell % SIDE - SIDE / 2) * made.CellMetres;
+				const float z = static_cast<float>(cell / SIDE - SIDE / 2) * made.CellMetres;
+				const float over = std::max((60.0f - std::sqrt(x * x + z * z)) / 10.0f, -made.Floor);
+				made.Steps.push_back(static_cast<uint16_t>((over + made.Floor) / scene::WATER_TILE_STEP));
+			}
+			return made;
+		}();
+		return ground;
+	}
+
 	// A dam break over a rough bed, started again when it has settled.
 	void StepCells(size_t iterations) {
 		water::ShallowGrid grid;
@@ -248,4 +265,9 @@ BENCH("860 rivers, 2,400 km: the pieces 4 km round an eye", 100) {
 
 BENCH("simulated body: one tick of 128 by 128 cells of half a metre", 60) {
 	StepCells(60);
+}
+
+BENCH("shore map: 512 by 512 cells for one heading, whole", 1) {
+	water::ShoreBake bake(RoundIsland(), {});
+	testing::Consume(bake.Step(static_cast<size_t>(-1)));
 }
