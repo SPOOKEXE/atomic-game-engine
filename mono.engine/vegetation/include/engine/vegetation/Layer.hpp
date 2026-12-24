@@ -47,6 +47,9 @@ namespace engine::vegetation {
 		float ViewDistance = 180.0f;
 		float GroundDistance = 56.0f;
 		//@}
+		// How far the trees of the canopy are grown on generated ground, when that is
+		// further than `ViewDistance`. Shrubs, cover and trunks stay near.
+		float FarDistance = 0.0f;
 		// Scales the distances at which coarser meshes take over.
 		float DetailScale = 1.0f;
 		// How much a plant's leaves shade each other, 0 to 1. See `FoliageSpecies`.

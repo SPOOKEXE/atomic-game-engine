@@ -989,3 +989,204 @@ TEST_CASE("a replica grows a layer it may not write", "[vegetation][streaming]")
 	CHECK(garden.Plants(true).size() == stats.Trees);
 	CHECK(garden.Plants(false).size() == stats.GroundPlants);
 }
+
+namespace {
+	// One drawn plant, all of it, where it stands in the world.
+	using Whole = std::pair<std::array<int64_t, 3>, uint64_t>;
+	Whole WholeOf(const Store &store, const Garden::Drawn &plant) {
+		const auto at = engine::world::WorldPointOf(store, plant.At);
+		FoliageInstance look = plant.Plant;
+		look.Position = {};
+		uint64_t content = 0;
+		for (const std::byte byte : PackFoliageInstances({&look, 1}))
+			content = content * 1099511628211u + static_cast<uint64_t>(byte) + 1;
+		return {{std::llround(at.X * 20.0), std::llround(at.Y * 20.0), std::llround(at.Z * 20.0)}, content};
+	}
+	// Spruces, told from hazels by how little light their needles let through.
+	bool IsSpruce(const FoliageSpecies &kind) {
+		return kind.Translucency == FindBuiltInSpecies("Spruce")->Translucency;
+	}
+	std::multiset<Whole> SprucesOf(Garden &garden) {
+		std::multiset<Whole> out;
+		for (const Garden::Drawn &plant : garden.Plants(true))
+			if (IsSpruce(plant.Kind)) out.insert(WholeOf(garden.World, plant));
+		return out;
+	}
+}
+
+// A layer that reaches far draws its trees from large squares and the rest from
+// small ones. Nobody may be able to tell: it is the wood that chunks would draw.
+TEST_CASE("far trees are the trees chunks would grow, each drawn once", "[vegetation][streaming][far]") {
+	constexpr float FAR_AWAY = 160.0f;
+	constexpr float NEAR_BY = 64.0f;
+	VegetationLayer layer = Garden::Small();
+	layer.Species = "Spruce, Hazel, Meadow Grass";
+	layer.Temperature = 8.0f;
+	layer.GroundDistance = 8.0f;
+	layer.ViewDistance = FAR_AWAY;
+	Garden chunks("vegetation_streaming.far-chunks", layer);
+	chunks.Hills();
+	chunks.Settle();
+	CHECK(StatsOf(chunks.World, chunks.Layer).Tiles == 0);
+
+	layer.ViewDistance = NEAR_BY;
+	layer.FarDistance = FAR_AWAY;
+	Garden garden("vegetation_streaming.far", layer);
+	Store &store = garden.World;
+	garden.Hills();
+	garden.Settle();
+	const auto settle = [&] {
+		garden.Settle();
+		// The chunks give their trees up a tick after the tiles have them.
+		for (int tick = 0; tick < 4; ++tick)
+			garden.Tick();
+	};
+	settle();
+	const VegetationStats stats = StatsOf(store, garden.Layer);
+	CHECK(stats.Tiles >= 4);
+	CHECK(stats.Undrawn == 0);
+	CHECK(stats.MeanTileMilliseconds > 0.0);
+	CHECK(stats.Trees == garden.Plants(true).size());
+
+	const std::multiset<Whole> expected = SprucesOf(chunks);
+	const std::multiset<Whole> trees = SprucesOf(garden);
+	REQUIRE(expected.size() > 100);
+	size_t missing = 0;
+	for (const Whole &tree : expected)
+		missing += trees.count(tree) == 1 ? 0 : 1;
+	CHECK(missing == 0);
+	CHECK(std::set<Whole>(trees.begin(), trees.end()).size() == trees.size());
+	// Shrubs stay near, and a tree is gone where the ring ends.
+	size_t shrubs = 0;
+	for (const Garden::Drawn &plant : garden.Plants(true)) {
+		const bool tree = IsSpruce(plant.Kind);
+		CHECK(plant.Kind.CullDistance * plant.Plant.Scale <= (tree ? FAR_AWAY : NEAR_BY) * 1.001f);
+		shrubs += tree ? 0 : 1;
+	}
+	CHECK(shrubs > 0);
+	// What one collides with did not change.
+	const auto solid = chunks.Rows("VegetationTrunk");
+	CHECK(garden.Rows("VegetationTrunk").size() == solid.size());
+
+	// Ticks in which one of these trees is not drawn.
+	const auto gapsIn = [&](const std::set<Whole> &wanted) {
+		size_t gaps = 0;
+		for (int tick = 0; tick < 200; ++tick) {
+			garden.Tick();
+			const std::multiset<Whole> now = SprucesOf(garden);
+			gaps +=
+				std::ranges::all_of(wanted, [&](const Whole &tree) { return now.contains(tree); }) ? 0 : 1;
+			std::this_thread::sleep_for(std::chrono::microseconds(200));
+		}
+		return gaps;
+	};
+	// Walking makes no gap, in any tick, where both places see the wood.
+	std::set<Whole> both;
+	for (const Garden::Drawn &plant : garden.Plants(true))
+		if (IsSpruce(plant.Kind) && plant.At.X > -80.0f && plant.At.X < 160.0f &&
+			std::abs(plant.At.Z) < 80.0f)
+			both.insert(WholeOf(store, plant));
+	REQUIRE(both.size() > 40);
+	store.Set(garden.Eye, Transform{CFrame(Vector3{80.0f, 2.0f, 0.0f})});
+	CHECK(gapsIn(both) == 0);
+
+	// A clearing takes far trees too, and they come back as they were.
+	settle();
+	const std::multiset<Whole> whole = SprucesOf(garden);
+	const Vector3 bare{80.0f, 0.0f, 100.0f};
+	REQUIRE(ClearVegetation(store, garden.Layer, bare, 40.0f));
+	settle();
+	CHECK(SprucesOf(garden).size() < whole.size());
+	for (const Garden::Drawn &plant : garden.Plants(true))
+		CHECK((plant.At - bare).Magnitude() > 40.0f);
+	REQUIRE(RestoreVegetation(store, garden.Layer) == 1);
+	settle();
+	CHECK(SprucesOf(garden) == whole);
+
+	// Moving the world's zero places none of them again.
+	const auto held = [&] {
+		std::set<const void *> out;
+		store.Each<const FoliageField, const VegetationRow>(
+			[&](Entity entity, const FoliageField &field, const VegetationRow &) {
+				for (const FoliageBatch &batch : field.Batches)
+					if (const auto *kind = FindFoliageSpecies(store, entity, batch.Species);
+						kind != nullptr && IsSpruce(*kind))
+						out.insert(batch.Instances.get());
+			}
+		);
+		return out;
+	};
+	const auto before = held();
+	REQUIRE(engine::world::ShiftWorldOrigin(store, {1, 0, -2}));
+	settle();
+	CHECK(held() == before);
+	CHECK(SprucesOf(garden).size() == whole.size());
+
+	// Without a far distance the chunks have their trees back and no others stand.
+	garden.Change([](VegetationLayer &changed) { changed.FarDistance = 0.0f; });
+	settle();
+	CHECK(StatsOf(store, garden.Layer).Tiles == 0);
+	const Vector3 eye = store.Get<Transform>(garden.Eye)->Frame.Position;
+	const auto near = garden.Plants(true);
+	CHECK(near.size() > shrubs);
+	for (const Garden::Drawn &plant : near)
+		CHECK(std::hypot(plant.At.X - eye.X, plant.At.Z - eye.Z) < NEAR_BY + 64.0f);
+	// Asked for again, the chunks keep theirs until the tiles have them.
+	const std::multiset<Whole> own = SprucesOf(garden);
+	REQUIRE(own.size() > 20);
+	garden.Change([](VegetationLayer &changed) { changed.FarDistance = FAR_AWAY; });
+	CHECK(gapsIn({own.begin(), own.end()}) == 0);
+	CHECK(StatsOf(store, garden.Layer).Tiles > 0);
+
+	// A server has no picture, and paint has no tiles.
+	Garden server("vegetation_streaming.far-server", layer);
+	server.Hills();
+	server.Settle(VegetationRole::Colliders);
+	CHECK(StatsOf(server.World, server.Layer).Tiles == 0);
+	CHECK(StatsOf(server.World, server.Layer).Fields == 0);
+	layer.Mask = RED;
+	Garden painted("vegetation_streaming.far-paint", layer);
+	const Entity floor = painted.Block({60.0f, 2.0f, 60.0f}, {0.0f, -1.0f, 0.0f});
+	REQUIRE(FillSurface(painted.World, floor, RED, 1.0f, UP).Surfaces == 1);
+	painted.Settle();
+	CHECK(StatsOf(painted.World, painted.Layer).Tiles == 0);
+	CHECK_FALSE(painted.Plants(true).empty());
+	for (const Garden::Drawn &plant : painted.Plants(true))
+		CHECK(plant.Kind.CullDistance * plant.Plant.Scale <= NEAR_BY * 1.001f);
+}
+
+TEST_CASE("far trees go down with smooth ground that is dug", "[vegetation][streaming][far]") {
+	RegisterSceneClasses();
+	VegetationLayer layer = Garden::Small();
+	layer.Species = "Birch";
+	layer.FarDistance = 160.0f;
+	Garden garden("vegetation_streaming.far-dug", layer);
+	Store &store = garden.World;
+	Terrain &recipe = TerrainOf(store);
+	recipe.Generator = Name("Flat");
+	recipe.Enabled = true;
+	SmoothTerrain settings = SmoothTerrainSettings(store);
+	settings.Smooth = true;
+	store.Set(TerrainInstanceOf(store), settings);
+	garden.Settle();
+	const auto trees = garden.Plants(true);
+	const auto far =
+		std::ranges::find_if(trees, [](const Garden::Drawn &tree) { return tree.At.X > 100.0f; });
+	REQUIRE(far != trees.end());
+
+	TerrainEdit hole;
+	hole.Kind = TerrainEditKind::Subtract;
+	hole.Centre = {far->At.X, 0.0, far->At.Z};
+	REQUIRE(EditTerrain(store, hole));
+	garden.Settle();
+	for (int tick = 0; tick < 4; ++tick)
+		garden.Tick();
+	size_t sunk = 0;
+	for (const Garden::Drawn &tree : garden.Plants(true)) {
+		TerrainFooting footing;
+		REQUIRE(TerrainFootingAt(TerrainSnapshotOf(store), tree.At.X, tree.At.Z, footing));
+		CHECK(std::abs(tree.At.Y - footing.Height) < 1.0);
+		sunk += footing.Height < -1.0 ? 1 : 0;
+	}
+	CHECK(sunk > 0);
+}

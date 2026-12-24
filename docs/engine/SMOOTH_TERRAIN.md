@@ -84,7 +84,8 @@ python3 scripts/fetch-materials.py --out ~/Documents/atomic-game-engine/cdn/raw 
 
 `From` is for what is a thing near by and only a colour far off. A forest of
 `FoliageField` plants with a dark green layer behind it, `From` the distance where the
-plants end, goes on to the horizon. Set `CrownSize` to about the distance between two
+plants thin out, goes on to the horizon. A `VegetationLayer` with a `FarDistance` carries
+the single trees out to four kilometres. Set `CrownSize` to about the distance between two
 trees, and the layer is a closed wood of tree tops with dark gaps between them, without
 the bare patches other far layers have. Give it the slopes and heights the plants grow
 at, or it paints a wood where none is. The tops are shading only, so the edge of a hill

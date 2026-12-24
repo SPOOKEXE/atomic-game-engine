@@ -66,6 +66,11 @@ namespace engine::vegetation {
 	);
 	void ReleaseIndividual(ecs::Store &store, FieldPool &pool, IndividualMesh &individual);
 
+	// How far a layer's canopy trees are drawn from tiles, or zero where its chunks
+	// draw them all: on paint, which is read on the owner's thread, and where
+	// `FarDistance` is no further than `ViewDistance`.
+	float FarReachOf(const VegetationLayer &layer);
+
 	// How a layer has an individual drawn: metres at which levels one to three take
 	// over and where a plant ends, for one of scale one.
 	struct DrawDistances {

@@ -604,7 +604,7 @@ state until v0.19.
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
 |---|---|---|---|---|---|---|---|---|
 | `vegetation.VegetationClearings` | 24 | 8 | yes | . | . | . | . | The spheres a layer's plants were removed from, by a harvest or an explosion. |
-| `vegetation.VegetationLayer` | 168 | 8 | yes | . | . | . | . | What grows on one painted mask: biome or species, seed, density, climate, season, wind and view distances. Every machine grows the plants from it. |
+| `vegetation.VegetationLayer` | 176 | 8 | yes | . | . | . | . | What grows on one painted mask: biome or species, seed, density, climate, season, wind and view distances. Every machine grows the plants from it. |
 | `vegetation.VegetationLog` | 32 | 8 | yes | . | . | . | yes | Per-world singleton: the last things that happened to layers, for script signals. Local derived state. |
 | `vegetation.VegetationRow` | 16 | 8 | yes | . | . | . | yes | Marks an instance vegetation streaming made, and which layer it belongs to. Local derived state. |
 | `vegetation.VegetationSpecies` | 32 | 8 | yes | . | . | . | . | A plant species recipe as JSON, used by its instance's name. |

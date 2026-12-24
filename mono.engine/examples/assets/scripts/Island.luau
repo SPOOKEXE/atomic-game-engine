@@ -17,8 +17,10 @@
 local Lighting = game:GetService("Lighting")
 
 local HORIZON = 160000
--- Metres from the eye that trees are drawn one by one. More would leave out chunks.
+-- Metres from the eye to the last shrubs, and to the last trees drawn one by one: there a
+-- crown is under two pixels wide.
 local WOOD_REACH = 400
+local TREE_REACH = 4000
 -- A meadow under the highest mountain, on the north side of the island.
 local MEADOW = Vector3.new(3600, 0, -17600)
 
@@ -84,7 +86,7 @@ Layer(3, "Rock", "aerial_rocks_02", 30, Color3.new(0.62, 0.7, 0.95), { MinimumSl
 -- and 2000 metres. Two layers, for it ends sharply at the beach and slowly at the top.
 local function Canopy(index: number, name: string, lowest: number, highest: number, blend: number)
 	Layer(index, name, "leafy_grass", 48, Color3.new(0.12, 0.27, 0.13), {
-		From = WOOD_REACH * 0.8,
+		From = TREE_REACH * 0.6,
 		CrownSize = 7,
 		MaximumSlope = 25,
 		SlopeBlend = 15,
@@ -143,6 +145,7 @@ wood.LapseRate = 0.65
 wood.Moisture = 0.65
 wood.WaterLevel = 1
 wood.ViewDistance = WOOD_REACH
+wood.FarDistance = TREE_REACH
 wood.Density = 1.6
 wood.GroundDistance = 56
 -- Leaves shade the leaves behind them, so a crown is dark inside.

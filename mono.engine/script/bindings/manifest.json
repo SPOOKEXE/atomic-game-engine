@@ -6629,6 +6629,7 @@
 				{"name": "DetailScale", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
 				{"name": "DryColor", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
 				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
+				{"name": "FarDistance", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
 				{"name": "Fertility", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
 				{"name": "FertilityVariation", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
 				{"name": "GroundDistance", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},

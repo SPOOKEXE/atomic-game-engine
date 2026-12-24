@@ -81,6 +81,33 @@ stand in a wood and grass in its clearings.
 like, and `GetGroundColor` gives the colour its ground cover has. Use the second
 to tint the ground, so the grass does not end at its roots.
 
+## Trees to the horizon
+
+`ViewDistance` is for everything with a stem, and 400 metres is much for it. On
+generated ground `FarDistance` carries the trees alone further, up to 4096 metres. It
+starts at 0, which draws nothing more and costs nothing.
+
+```lua
+layer.ViewDistance = 300 -- shrubs, and the trunks one runs into
+layer.FarDistance = 4000 -- the trees of the canopy
+```
+
+```js
+layer.ViewDistance = 300;
+layer.FarDistance = 4000;
+```
+
+They are the same trees. One you see from three kilometres is the one you reach, with
+the same turn and tint, and nothing changes hands on the way. Trees are drawn as
+pictures of themselves once they are small, see [Foliage](FOLIAGE.md).
+
+- Only species whose `Stratum` is `Canopy` are drawn far off.
+- A layer with a `Mask` stays at its `ViewDistance`.
+- Small trees end first, so the wood thins out towards the end and has no edge. Behind
+  it a `TerrainLayer` with a `From` and a `CrownSize` goes on to the horizon, see
+  [Smooth terrain](SMOOTH_TERRAIN.md).
+- A clearing or a hole that is dug takes far trees too.
+
 ## Walking through it
 
 Grass, ferns, flowers and shrubs under two metres bend away from every
@@ -196,6 +223,8 @@ kept to 56 metres from a viewer.
 - `GroundDistance` sets how far grass and flowers reach. They thin on the way, and
   this is the number to lower first. `DetailScale` moves the distances at which
   coarser levels take over.
+- `FarDistance` holds about 10,000 trees for each square kilometre of closed wood, 32
+  bytes each on the graphics device and twice that in memory.
 - `CrownShade` darkens crowns as their own leaves would, 0 to 1, and starts at 0. A
   change is told to the plants that stand and grows nothing again. See
   [Foliage](FOLIAGE.md).

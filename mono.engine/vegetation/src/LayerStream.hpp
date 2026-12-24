@@ -10,11 +10,15 @@
 // What is drawn of `REGION_CHUNKS` by `REGION_CHUNKS` chunks is one foliage field.
 // That bounds what a field holds, and a chunk that changes replaces its own
 // region's batches and no others.
+//
+// The canopy trees of a layer that reaches far come in tiles instead, which
+// `FarTrees.cpp` keeps.
 
 #include "PaintWatch.hpp"
 #include "PlantGeometry.hpp"
 #include "Publisher.hpp"
 #include "Sites.hpp"
+#include "Squares.hpp"
 
 #include <engine/parallel/Tasks.hpp>
 #include <engine/scene/content/Terrain.hpp>
@@ -31,13 +35,6 @@
 
 namespace engine::vegetation {
 
-	// A chunk by its place in the world, so moving the origin renames none.
-	struct ChunkKey {
-		int64_t X = 0;
-		int64_t Z = 0;
-		auto operator<=>(const ChunkKey &) const = default;
-	};
-
 	// Chunks on a side of a region. Small enough that every individual of a full
 	// layer has room for a batch in each chunk: `MAXIMUM_LAYER_SPECIES` times
 	// `PLANT_VARIANTS` times four is under `scene::MAX_FOLIAGE_BATCHES`.
@@ -46,21 +43,40 @@ namespace engine::vegetation {
 		MAXIMUM_LAYER_SPECIES * PLANT_VARIANTS * REGION_CHUNKS * REGION_CHUNKS < scene::MAX_FOLIAGE_BATCHES
 	);
 
+	// Metres on a side of a tile of far trees, which holds `1 << TILE_SHIFT` chunks a
+	// side. Smaller ones cost more to place for each tree, and larger ones hold a
+	// tree that was dug out in the picture for longer.
+	inline constexpr float TILE_EXTENT = 128.0f;
+	inline constexpr int TILE_SHIFT = 3;
+	static_assert(TILE_EXTENT == CHUNK_EXTENT * float(1 << TILE_SHIFT));
+	// Tiles on a side of a grove, which is one foliage field.
+	inline constexpr int GROVE_SHIFT = 2;
+	inline constexpr int64_t GROVE_TILES = int64_t{1} << GROVE_SHIFT;
+
 	// Everything that decides where a layer's plants stand. A layer edited while
 	// chunks are in work gets a new one; the old lives until its plants go.
 	struct Generation {
 		uint64_t Signature = 0;
+		// The same less the world's zero, which what is kept in a field's frame does
+		// not depend on.
+		uint64_t Rules = 0;
 		PlacementSettings Settings;
 		std::vector<SpeciesRecipe> Species;
 		// The sites the woody strata need, and those that all three do.
 		std::array<StratumDemand, STRATUM_COUNT> WoodyDemands;
 		std::array<StratumDemand, STRATUM_COUNT> Demands;
+		// Those of the canopy alone.
+		std::array<StratumDemand, STRATUM_COUNT> CanopyDemands;
 		// The generated ground, when the layer names no mask.
 		std::optional<GeneratedGround> Ground;
 		// Names each individual by what it is grown from, at
 		// `species * PLANT_VARIANTS + variant`. Two generations share those that
 		// did not change.
 		std::vector<uint64_t> Individuals;
+
+		const SpeciesRecipe &SpeciesAt(const PackedPlants &packed) const {
+			return Species[packed.Slot / PLANT_VARIANTS];
+		}
 	};
 
 	struct PlacedPlants {
@@ -74,10 +90,30 @@ namespace engine::vegetation {
 		uint64_t Sites = 0;
 		double Milliseconds = 0.0;
 	};
+	// Runs on a worker.
+	//
+	// @param frame Where the field the plants go to stands.
+	// @param cover Whether it is the ground cover that is placed, or what is above it.
+	// @param draws Whether anything here is drawn.
+	PlacedPlants PlaceArea(
+		const Generation &from,
+		const PlacementArea &area,
+		const core::Vector3 &frame,
+		const GatheredSites &sites,
+		bool cover,
+		bool draws,
+		const std::atomic<bool> &cancelled
+	);
+
 	struct PlaceJob {
 		ChunkKey Key;
 		std::shared_ptr<const Generation> From;
 		bool Cover = false;
+		parallel::Arrival<PlacedPlants> Result;
+	};
+	struct TileJob {
+		ChunkKey Key;
+		std::shared_ptr<const Generation> From;
 		parallel::Arrival<PlacedPlants> Result;
 	};
 	struct GrownIndividual {
@@ -99,9 +135,13 @@ namespace engine::vegetation {
 		uint64_t Due = 0;
 		std::vector<PlaceJob> Places;
 		std::vector<IndividualJob> Individuals;
-		parallel::TaskScope Scope{
-			"vegetation", parallel::TaskLane::Background, core::ProfileCategory::Terrain
-		};
+		std::optional<TileJob> Tile;
+		parallel::TaskScope Scope;
+
+		// @param lane `Frame` for what is waited for once it is due. Behind a queue of
+		//             background work it would hold up the tick.
+		explicit Batch(parallel::TaskLane lane = parallel::TaskLane::Background)
+			: Scope("vegetation", lane, core::ProfileCategory::Terrain) {}
 
 		bool Empty() const {
 			return Places.empty() && Individuals.empty();
@@ -134,8 +174,8 @@ namespace engine::vegetation {
 		// Takes down everything that stands. The caller drops the stream after.
 		void Clear(ecs::Store &store, FieldPool &pool);
 
-		// Batches still running after `Clear` or `Shift`. Destroying one waits for
-		// its tasks, so the streamer keeps them until they end.
+		// Batches `Clear` or `Shift` cancelled. Destroying one waits for its tasks, so
+		// the streamer keeps them until they end.
 		void TakeBatches(Batches &out);
 		bool TakeAdrift();
 
@@ -219,11 +259,35 @@ namespace engine::vegetation {
 			ecs::Entity Field;
 			// Whether the field holds what its chunks stand.
 			bool Stale = false;
-			// Plants a limit kept out of the picture.
+			// Plants a limit kept out of the picture, and those in it.
 			size_t Undrawn = 0;
+			size_t Plants = 0;
 			size_t Batches = 0;
 			// Whether the world had no field left for it.
 			bool Refused = false;
+		};
+		// The trees of a tile, by the generation they were placed for.
+		struct Stand {
+			std::shared_ptr<const Generation> From;
+			std::vector<PackedPlants> Packed;
+		};
+		struct Tile {
+			std::optional<Stand> Standing;
+			// Placed, and waiting for its individuals. The old trees stand until then.
+			std::optional<Stand> Next;
+			// The ground may have changed since.
+			bool Recheck = false;
+			bool Working = false;
+			// Whether its grove's field holds its trees.
+			bool Shown = false;
+			// To the nearest viewer, over the ground.
+			float Across = 0.0f;
+		};
+		struct TilePlace {
+			float Across = 0.0f;
+			ChunkKey Key;
+			// In `Tiles`, which moves none of its own.
+			LayerStream::Tile *Tile = nullptr;
 		};
 
 		float Reach(VegetationRole role) const;
@@ -244,9 +308,24 @@ namespace engine::vegetation {
 			ecs::Store &store, ChunkKey key, Chunk &chunk, VegetationRole role, Batch *woody, Batch *cover
 		);
 		bool Dress(Batch &batch, ChunkKey key, Planting &planting, size_t &individuals);
+		bool Raise(
+			Batch &batch,
+			const std::shared_ptr<const Generation> &from,
+			std::span<const PackedPlants> plants,
+			size_t &individuals,
+			bool canopy = true
+		);
 		void Root(ecs::Store &store, Chunk &chunk, bool solid);
 		void FillRegions(ecs::Store &store, FieldPool &pool, size_t room);
 		void FillRegion(ecs::Store &store, FieldPool &pool, size_t room, ChunkKey key, Region &region);
+		void PublishRegion(
+			ecs::Store &store,
+			FieldPool &pool,
+			size_t room,
+			const core::Vector3 &frame,
+			std::vector<scene::FoliageBatch> batches,
+			Region &region
+		);
 
 		void Publish(ecs::Store &store, FieldPool &pool);
 		void PublishBatch(ecs::Store &store, FieldPool &pool, Batch &batch);
@@ -256,6 +335,33 @@ namespace engine::vegetation {
 		void Fell(ChunkKey key, Planting &planting);
 		void Uproot(ecs::Store &store, Chunk &chunk);
 		void DropUnused(ecs::Store &store, FieldPool &pool);
+		static size_t LevelAt(const Individual &individual, float distance);
+
+		// The far trees, in `FarTrees.cpp`.
+		//@{
+		bool Current(const Tile &tile) const;
+		// Whether the canopy trees of a chunk are drawn by its tile.
+		bool Shown(ChunkKey chunk) const;
+		void SurveyRing(VegetationRole role, std::span<const core::Vector3> viewers);
+		void WorkRing(Batch &loose, size_t &individuals, size_t &plants);
+		void StartTile(ChunkKey key, Tile &tile);
+		void PublishRing();
+		void LetGo(Tile &tile);
+		void FellTile(ChunkKey key, Tile &tile);
+		void Show(ChunkKey key, Tile &tile, bool shown);
+		void FillGroves(ecs::Store &store, FieldPool &pool, size_t room);
+		void FillGrove(
+			ecs::Store &store,
+			FieldPool &pool,
+			size_t room,
+			ChunkKey key,
+			Region &grove,
+			std::span<const TilePlace> tiles
+		);
+		void MarkGroves(const VegetationClearing &clearing);
+		void ClearRing(ecs::Store &store, FieldPool &pool);
+		void CountRing(VegetationStats &stats) const;
+		//@}
 
 		ecs::Entity Layer;
 		// arch-waiver ecs-copy: what the standing chunks were grown from. Comparing it
@@ -279,7 +385,7 @@ namespace engine::vegetation {
 		std::vector<core::Vector3> Seen;
 		std::map<uint64_t, Individual> Individuals;
 		std::set<uint64_t> Growing;
-		// By `RegionOf` a chunk.
+		// By the region of a chunk.
 		std::map<ChunkKey, Region> Regions;
 		bool RegionsStale = false;
 		// Whether some region found no field left.
@@ -287,6 +393,27 @@ namespace engine::vegetation {
 		// Woody placements, by the tick they are due, and everything else.
 		Batches Timed;
 		Batches Loose;
+
+		// The far trees. Empty unless the layer has a `FarDistance`.
+		//@{
+		std::map<ChunkKey, Tile> Tiles;
+		// Nearest first.
+		std::vector<TilePlace> TileOrder;
+		// By the grove of a tile.
+		std::map<ChunkKey, Region> Groves;
+		bool GrovesStale = false;
+		// Whether some grove found no field left.
+		bool GrovesShort = false;
+		// Tiles in work, one a batch.
+		Batches Ring;
+		// What the tiles were last looked over for.
+		std::vector<core::Vector3> RingSeen;
+		float RingReach = 0.0f;
+		size_t RingWaiting = 0;
+		// Whether some tile may have to be started or stood.
+		bool RingDue = false;
+		Meter PlacingFar;
+		//@}
 
 		size_t Waiting = 0;
 		// Whether chunks must be looked over again: what they hold, or where they

@@ -11,7 +11,7 @@ source = "runtime registries"
 ["reference"."counts"]
 components = 535
 classes = 263
-properties = 5533
+properties = 5534
 enums = 147
 functions = 332
 
@@ -6239,7 +6239,7 @@ described = false
 ["components"."vegetation.VegetationLayer"]
 name = "vegetation.VegetationLayer"
 kind = "Data"
-size = 168
+size = 176
 alignment = 8
 trivial = false
 serialisable = true
@@ -65635,7 +65635,7 @@ name = "VegetationLayer"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "vegetation.VegetationLayer", "vegetation.VegetationClearings"]
-property_count = 34
+property_count = 35
 
 ["classes"."VegetationLayer"."properties"."Parent"]
 name = "Parent"
@@ -65771,6 +65771,18 @@ writes = ["vegetation.VegetationLayer"]
 
 ["classes"."VegetationLayer"."properties"."GroundDistance"]
 name = "GroundDistance"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."FarDistance"]
+name = "FarDistance"
 type = "Float"
 value_size = 4
 kind = "Field"

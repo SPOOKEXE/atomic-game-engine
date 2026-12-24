@@ -54,6 +54,7 @@ namespace engine::vegetation {
 			{&VegetationLayer::Wind, 0.0f, 4.0f},
 			{&VegetationLayer::BendStrength, 0.0f, 1.0f},
 			{&VegetationLayer::CrownShade, 0.0f, 1.0f},
+			{&VegetationLayer::FarDistance, 0.0f, 4096.0f},
 		};
 		constexpr core::Color3 VegetationLayer::*LAYER_COLOURS[] = {
 			&VegetationLayer::LushColour,
@@ -272,6 +273,10 @@ namespace engine::vegetation {
 			{"Density", "How densely it grows, 0 to 4; 1 is what the species were made for."},
 			{"ViewDistance", "How far from a viewer trees and shrubs are grown, in metres."},
 			{"GroundDistance", "How far from a viewer grass and flowers are grown, in metres."},
+			{"FarDistance",
+			 "How far from a viewer the canopy's trees are drawn on generated ground, in metres, when that "
+			 "is "
+			 "further than ViewDistance."},
 			{"DetailScale", "Scales the distances at which grass and flowers turn to coarser meshes."},
 			{"CrownShade",
 			 "How much a plant's leaves shade each other: 1 as leaves that lie every way, 0 not at all."},
@@ -325,6 +330,7 @@ namespace engine::vegetation {
 			NumberProperty<&VegetationLayer::Density>(layer, "Density");
 			NumberProperty<&VegetationLayer::ViewDistance>(layer, "ViewDistance");
 			NumberProperty<&VegetationLayer::GroundDistance>(layer, "GroundDistance");
+			NumberProperty<&VegetationLayer::FarDistance>(layer, "FarDistance");
 			NumberProperty<&VegetationLayer::DetailScale>(layer, "DetailScale");
 			NumberProperty<&VegetationLayer::Temperature>(layer, "Temperature");
 			NumberProperty<&VegetationLayer::TemperatureVariation>(layer, "TemperatureVariation");
@@ -368,7 +374,7 @@ namespace engine::vegetation {
 				 "WaterLevel"});
 			tag("Appearance",
 				{"LushColor", "DryColor", "MossColor", "ColdColor", "Wind", "Bend", "BendStrength"});
-			tag("Rendering", {"ViewDistance", "GroundDistance", "DetailScale", "CrownShade"});
+			tag("Rendering", {"ViewDistance", "GroundDistance", "FarDistance", "DetailScale", "CrownShade"});
 			tag("Behavior", {"Enabled", "Collide", "Clearings"});
 
 			const ClassId species = Classes::Register(

@@ -1,0 +1,324 @@
+// The far trees of a layer: `LayerStream`'s tiles and groves.
+//
+// A layer with a `FarDistance` draws every canopy tree from tiles, the near ones
+// too. A chunk then keeps their trunks and draws what grows below them. So no tree
+// is handed from one to the other as a viewer walks, and each is drawn once
+// wherever a camera stands. Until its tile shows, a chunk draws its trees itself.
+
+#include "LayerStream.hpp"
+
+#include <engine/core/Profiling.hpp>
+#include <engine/ecs/Store.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <tuple>
+#include <utility>
+
+namespace engine::vegetation {
+
+	namespace {
+		using core::Vector3;
+
+		// How far past its edge a tile is kept, and how far a viewer moves before
+		// tiles are looked over again.
+		constexpr float KEEP_TILE = 64.0f;
+		constexpr float TILE_STEP = 32.0f;
+		// Tiles placed at once.
+		constexpr size_t MAXIMUM_RING = 8;
+		// Groves filled in one tick. Each copies a few thousand trees.
+		constexpr size_t GROVES_A_TICK = 4;
+	}
+
+	bool LayerStream::Current(const Tile &tile) const {
+		const std::optional<Stand> &latest = tile.Next ? tile.Next : tile.Standing;
+		return latest && !tile.Recheck && latest->From->Rules == Now->Rules;
+	}
+
+	bool LayerStream::Shown(ChunkKey chunk) const {
+		const auto tile = Tiles.find(Within(chunk, TILE_SHIFT));
+		return tile != Tiles.end() && tile->second.Shown;
+	}
+
+	// Works out which tiles there should be, and how far each is.
+	void LayerStream::SurveyRing(VegetationRole role, std::span<const Vector3> viewers) {
+		const bool grows = role == VegetationRole::Presented && Settings.Density > 0.0f &&
+						   std::ranges::any_of(Now->Species, [](const SpeciesRecipe &recipe) {
+							   return recipe.Layer == Stratum::Canopy;
+						   });
+		const float reach = grows ? FarReachOf(Settings) : 0.0f;
+		if (reach == RingReach && viewers.size() == RingSeen.size() &&
+			std::ranges::equal(viewers, RingSeen, [](const Vector3 &a, const Vector3 &b) {
+				return (a - b).MagnitudeSquared() < TILE_STEP * TILE_STEP;
+			}))
+			return;
+		ENGINE_PROFILE("vegetation.survey-far");
+		RingReach = reach;
+		RingSeen.assign(viewers.begin(), viewers.end());
+		RingDue = true;
+		const world::WorldPoint &zero = Now->Settings.Zero;
+		const auto across = [&](ChunkKey key, float extent) {
+			float nearest = 1e9f;
+			for (const Vector3 &viewer : viewers)
+				nearest =
+					std::min(nearest, DistanceTo(viewer, CornerOf(key, extent, zero), extent, viewer.Y));
+			return nearest;
+		};
+		TileOrder.clear();
+		for (auto tile = Tiles.begin(); tile != Tiles.end();) {
+			tile->second.Across = across(tile->first, TILE_EXTENT);
+			// The tiles of a grove go together, or its field is filled for each of them.
+			if (reach <= 0.0f ||
+				(tile->second.Across > reach + KEEP_TILE &&
+				 across(Within(tile->first, GROVE_SHIFT), TILE_EXTENT * GROVE_TILES) > reach + KEEP_TILE)) {
+				FellTile(tile->first, tile->second);
+				tile = Tiles.erase(tile);
+				continue;
+			}
+			TileOrder.push_back({tile->second.Across, tile->first, &tile->second});
+			++tile;
+		}
+		if (reach > 0.0f) {
+			const auto tileAt = [](double at) { return static_cast<int64_t>(std::floor(at / TILE_EXTENT)); };
+			for (const Vector3 &viewer : viewers) {
+				const world::WorldPoint place = PlaceOf(zero, viewer);
+				if (!std::isfinite(place.X) || !std::isfinite(place.Z)) continue;
+				for (int64_t z = tileAt(place.Z - reach); z <= tileAt(place.Z + reach); ++z)
+					for (int64_t x = tileAt(place.X - reach); x <= tileAt(place.X + reach); ++x) {
+						const ChunkKey key{x, z};
+						const float distance = across(key, TILE_EXTENT);
+						if (distance > reach) continue;
+						const auto [tile, fresh] = Tiles.try_emplace(key);
+						if (!fresh) continue;
+						tile->second.Across = distance;
+						TileOrder.push_back({distance, key, &tile->second});
+					}
+			}
+		}
+		std::ranges::sort(TileOrder, [](const TilePlace &a, const TilePlace &b) {
+			return std::tie(a.Across, a.Key) < std::tie(b.Across, b.Key);
+		});
+		while (TileOrder.size() > MAXIMUM_LAYER_TILES) {
+			const TilePlace last = TileOrder.back();
+			TileOrder.pop_back();
+			FellTile(last.Key, *last.Tile);
+			Tiles.erase(last.Key);
+		}
+	}
+
+	// Starts the tiles that are missing or out of date, nearest first, and stands
+	// those that were placed and whose individuals are grown.
+	//
+	// @param loose Takes the individuals a tile still needs.
+	void LayerStream::WorkRing(Batch &loose, size_t &individuals, size_t &plants) {
+		if (!RingDue) return;
+		ENGINE_PROFILE("vegetation.work-far");
+		RingWaiting = 0;
+		for (const auto &[across, key, held] : TileOrder) {
+			Tile &tile = *held;
+			if (!tile.Working && !Current(tile) && Ring.size() < MAXIMUM_RING) StartTile(key, tile);
+			if (tile.Next && plants > 0 && Raise(loose, tile.Next->From, tile.Next->Packed, individuals)) {
+				for (const PackedPlants &packed : tile.Next->Packed) {
+					++Individuals.at(tile.Next->From->Individuals[packed.Slot]).Uses;
+					plants -= std::min(plants, packed.Plants.size());
+				}
+				LetGo(tile);
+				tile.Standing = std::exchange(tile.Next, std::nullopt);
+				Groves[Within(key, GROVE_SHIFT)].Stale = GrovesStale = true;
+			}
+			if (tile.Working || tile.Next || !Current(tile)) ++RingWaiting;
+		}
+		RingDue = RingWaiting > 0;
+	}
+
+	// Each tile is a batch of its own, so one that is done waits for no other.
+	void LayerStream::StartTile(ChunkKey key, Tile &tile) {
+		auto batch = std::make_unique<Batch>();
+		const std::shared_ptr<const Generation> from = Now;
+		const PlacementArea area = AreaOf(key, TILE_EXTENT, from->Settings.Zero);
+		const Vector3 frame =
+			FieldFrameOf(Within(key, GROVE_SHIFT), TILE_EXTENT * GROVE_TILES, from->Settings.Zero);
+		GeneratedGround ground = *from->Ground;
+		if (ground.Smooth) ground.Smooth->Volume = Dug;
+		tile.Recheck = false;
+		tile.Working = true;
+		const std::atomic<bool> &cancelled = batch->Scope.CancelFlag();
+		batch->Tile = {
+			key, from, batch->Scope.Start("vegetation.place-far", [from, area, frame, ground, &cancelled] {
+				const auto start = std::chrono::steady_clock::now();
+				// With no site below the canopy, nothing else is placed.
+				const GatheredSites sites = GatherGenerated(
+					ground, from->Settings.Zero, area, from->CanopyDemands, from->Settings.Seed, false
+				);
+				PlacedPlants placed = PlaceArea(*from, area, frame, sites, false, true, cancelled);
+				placed.Woody = {};
+				placed.Milliseconds =
+					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+						.count();
+				return placed;
+			})
+		};
+		Ring.push_back(std::move(batch));
+	}
+
+	void LayerStream::PublishRing() {
+		std::erase_if(Ring, [&](const std::unique_ptr<Batch> &batch) {
+			batch->Scope.Poll();
+			if (batch->Scope.Outstanding() > 0) return false;
+			TileJob &job = *batch->Tile;
+			Dirty = RingDue = true;
+			const auto tile = Tiles.find(job.Key);
+			if (tile == Tiles.end()) return true;
+			tile->second.Working = false;
+			if (job.Result.Failed()) return true;
+			PlacedPlants placed = job.Result.Take();
+			PlacingFar.Add(placed.Milliseconds);
+			tile->second.Next = Stand{job.From, std::move(placed.Packed)};
+			return true;
+		});
+	}
+
+	void LayerStream::LetGo(Tile &tile) {
+		if (!tile.Standing) return;
+		for (const PackedPlants &packed : tile.Standing->Packed)
+			--Individuals.at(tile.Standing->From->Individuals[packed.Slot]).Uses;
+		tile.Standing.reset();
+	}
+
+	// Takes a tile's trees out of its grove and gives them back to its chunks.
+	void LayerStream::FellTile(ChunkKey key, Tile &tile) {
+		// One it was the last to wait for may be filled now, so also when it never stood.
+		if (const auto grove = Groves.find(Within(key, GROVE_SHIFT)); grove != Groves.end())
+			grove->second.Stale = GrovesStale = true;
+		LetGo(tile);
+		Show(key, tile, false);
+	}
+
+	// Says whether a tile's trees are in the world, which its chunks ask before they
+	// draw them.
+	void LayerStream::Show(ChunkKey key, Tile &tile, bool shown) {
+		if (tile.Shown == shown) return;
+		tile.Shown = shown;
+		constexpr int64_t SIDE = int64_t{1} << TILE_SHIFT;
+		for (int64_t z = 0; z < SIDE; ++z)
+			for (int64_t x = 0; x < SIDE; ++x) {
+				const auto chunk = Chunks.find({key.X * SIDE + x, key.Z * SIDE + z});
+				if (chunk == Chunks.end() || chunk->second.Woody.Packed.empty()) continue;
+				chunk->second.Woody.Dressed = false;
+				Dirty = true;
+			}
+	}
+
+	// Fills the fields of groves whose tiles changed, nearest first and a few a tick.
+	void LayerStream::FillGroves(ecs::Store &store, FieldPool &pool, size_t room) {
+		if (!GrovesStale && !(GrovesShort && pool.Fields < room)) return;
+		ENGINE_PROFILE("vegetation.fields-far");
+		std::map<ChunkKey, std::vector<TilePlace>> held;
+		std::vector<ChunkKey> order;
+		for (const TilePlace &place : TileOrder) {
+			const ChunkKey grove = Within(place.Key, GROVE_SHIFT);
+			const auto known = Groves.find(grove);
+			if (known == Groves.end() ||
+				!(known->second.Stale || (known->second.Refused && pool.Fields < room)))
+				continue;
+			std::vector<TilePlace> &tiles = held[grove];
+			if (tiles.empty()) order.push_back(grove);
+			tiles.push_back(place);
+		}
+		// Those nothing stands in any more give theirs back.
+		std::erase_if(Groves, [&](auto &entry) {
+			if (!entry.second.Stale || held.contains(entry.first)) return false;
+			ReleaseField(store, pool, entry.second.Field);
+			return true;
+		});
+		size_t filled = 0;
+		GrovesStale = false;
+		for (const ChunkKey &key : order) {
+			const std::vector<TilePlace> &tiles = held.at(key);
+			// One that is still growing is filled once, when its last tile stands. A
+			// tile placed again has trees to show meanwhile.
+			if (std::ranges::any_of(tiles, [](const TilePlace &place) { return !place.Tile->Standing; }))
+				continue;
+			if (filled == GROVES_A_TICK) {
+				GrovesStale = true;
+				break;
+			}
+			++filled;
+			FillGrove(store, pool, room, key, Groves.at(key), tiles);
+		}
+		GrovesShort = std::ranges::any_of(Groves, [](const auto &entry) { return entry.second.Refused; });
+	}
+
+	void LayerStream::FillGrove(
+		ecs::Store &store,
+		FieldPool &pool,
+		size_t room,
+		ChunkKey key,
+		Region &grove,
+		std::span<const TilePlace> tiles
+	) {
+		constexpr float EXTENT = TILE_EXTENT * GROVE_TILES;
+		const world::WorldPoint &zero = Now->Settings.Zero;
+		const Vector3 frame = FieldFrameOf(key, EXTENT, zero);
+		const core::Vector2 corner = CornerOf(key, EXTENT, zero);
+		std::vector<VegetationClearing> cleared;
+		for (const VegetationClearing &clearing : Clearings.Spheres)
+			if (Touches(clearing, corner, EXTENT))
+				cleared.push_back({clearing.Centre - frame, clearing.Radius});
+		std::map<uint64_t, std::vector<scene::FoliageInstance>> trees;
+		for (const TilePlace &place : tiles) {
+			const Stand &stand = *place.Tile->Standing;
+			for (const PackedPlants &packed : stand.Packed) {
+				std::vector<scene::FoliageInstance> &into = trees[stand.From->Individuals[packed.Slot]];
+				into.insert(into.end(), packed.Plants.begin(), packed.Plants.end());
+			}
+		}
+		std::vector<scene::FoliageBatch> batches;
+		for (const auto &[name, plants] : trees)
+			AppendBatches(Individuals.at(name).Mesh.Name, plants, cleared, Settings.Wind, batches);
+		PublishRegion(store, pool, room, frame, std::move(batches), grove);
+		for (const TilePlace &place : tiles)
+			Show(place.Key, *place.Tile, !grove.Refused);
+	}
+
+	// Has the groves a clearing reaches filled again.
+	void LayerStream::MarkGroves(const VegetationClearing &clearing) {
+		constexpr float EXTENT = TILE_EXTENT * GROVE_TILES;
+		for (auto &[key, grove] : Groves)
+			if (Touches(clearing, CornerOf(key, EXTENT, Now->Settings.Zero), EXTENT))
+				grove.Stale = GrovesStale = true;
+	}
+
+	void LayerStream::ClearRing(ecs::Store &store, FieldPool &pool) {
+		for (auto &[key, grove] : Groves)
+			ReleaseField(store, pool, grove.Field);
+		Groves.clear();
+		Tiles.clear();
+		TileOrder.clear();
+		for (const std::unique_ptr<Batch> &batch : Ring)
+			batch->Scope.Cancel();
+	}
+
+	void LayerStream::CountRing(VegetationStats &stats) const {
+		stats.Tiles = Tiles.size();
+		stats.MeanTileMilliseconds = PlacingFar.Mean();
+		for (const auto &[key, tile] : Tiles) {
+			if (!tile.Standing || !tile.Shown) continue;
+			for (const PackedPlants &packed : tile.Standing->Packed) {
+				stats.PlantBytes += packed.Plants.capacity() * sizeof(scene::FoliageInstance);
+				const Individual &individual = Individuals.at(tile.Standing->From->Individuals[packed.Slot]);
+				if (tile.Across < individual.Distances.End * individual.Largest)
+					stats.Triangles +=
+						packed.Plants.size() * individual.Mesh.Triangles[LevelAt(individual, tile.Across)];
+			}
+		}
+		for (const auto &[key, grove] : Groves) {
+			stats.Trees += grove.Plants;
+			stats.PlantBytes += grove.Plants * sizeof(scene::FoliageInstance);
+			stats.Fields += grove.Field != ecs::NULL_ENTITY ? 1 : 0;
+			stats.Batches += grove.Batches;
+			stats.Undrawn += grove.Undrawn;
+		}
+	}
+}
