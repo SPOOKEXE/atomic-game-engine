@@ -616,12 +616,13 @@ TEST_CASE("a click reaches what the picture and its depth show there", "[render]
 											  << " wrong, the worst off by " << worst << " of its distance"
 		);
 		CHECK(wrong == 0);
-		CHECK(seen[0] > 50);
 		CHECK(seen[1] > 1000);
+		CHECK(seen[3] > 1000);
 		CHECK(seen[4] > 1000);
+		// Parallel rays show the hand's box three pixels wide, and pass the hill beside the third.
 		if (!parallel) {
-			CHECK(seen[2] > 200);
-			CHECK(seen[3] > 200);
+			CHECK(seen[0] > 50);
+			CHECK(seen[2] > 1000);
 		}
 	}
 }
