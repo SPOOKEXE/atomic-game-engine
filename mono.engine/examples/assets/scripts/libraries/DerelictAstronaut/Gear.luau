@@ -18,14 +18,14 @@ function Gear.Wrist(sheet: Sheet.Sheet, side: Rig.Side)
 	local ending = { index[side .. "ForearmEnd"], 1 }
 	Sheet.Lathe(sheet, ring, {
 		{ 0.044, -0.004 }, { 0.0505, -0.004 }, { 0.0525, -0.002 }, { 0.0525, 0.002 }, { 0.0525, 0.002 }, { 0.0505, 0.003 },
-	}, 36, Surfaces.Steel, ending, { Dirt = 0.4 })
+	}, 32, Surfaces.Steel, ending, { Dirt = 0.4 })
 	Sheet.Lathe(sheet, ring, {
 		{ 0.0505, 0.003 }, { 0.0535, 0.0034 }, { 0.0545, 0.0045 }, { 0.0545, 0.0045 }, { 0.0545, 0.0165 }, { 0.0545, 0.0165 }, { 0.0535, 0.0178 },
 		{ 0.0505, 0.0182 },
-	}, 36, Surfaces.Blue, ending, { Dirt = 0.25 })
+	}, 32, Surfaces.Blue, ending, { Dirt = 0.25 })
 	Sheet.Lathe(sheet, ring, {
 		{ 0.0505, 0.0182 }, { 0.0518, 0.0184 }, { 0.0518, 0.021 }, { 0.0518, 0.021 }, { 0.044, 0.0214 },
-	}, 36, Surfaces.Steel, ending, { Dirt = 0.4 })
+	}, 32, Surfaces.Steel, ending, { Dirt = 0.4 })
 	-- A latch and four bolts, so the turn of the ring can be seen.
 	for turn = 0, 3 do
 		local at = ring * CFrame.Angles(0, math.rad(20 + 90 * turn), 0) * CFrame.new(0.0545, 0.0105, 0)
@@ -48,7 +48,7 @@ function Gear.Wrist(sheet: Sheet.Sheet, side: Rig.Side)
 	end
 	table.insert(ribs, { 0.035, to + 0.001 })
 	local cuff = shoulder * CFrame.Angles(-math.pi / 2, 0, 0)
-	Sheet.Lathe(sheet, cuff, ribs, 26, Surfaces.Rubber, function(along)
+	Sheet.Lathe(sheet, cuff, ribs, 22, Surfaces.Rubber, function(along)
 		return Cloth.Carried({
 			{ from + 0.005, side .. "ForearmEnd" },
 			{ length - 0.014, side .. "WristMid" },
@@ -184,13 +184,17 @@ function Gear.Helmet(sheet: Sheet.Sheet)
 	local neck = CFrame.new(0, 1.522, -0.006)
 	Sheet.Lathe(sheet, neck, {
 		{ 0.118, -0.022 }, { 0.14, -0.018 }, { 0.147, -0.012 }, { 0.147, -0.002 }, { 0.147, -0.002 }, { 0.1425, 0 },
-	}, 48, Surfaces.Steel, chest, { Dirt = 0.4 })
+	}, 44, Surfaces.Steel, chest, { Dirt = 0.4 })
 	Sheet.Lathe(sheet, neck, {
 		{ 0.1425, 0 }, { 0.1495, 0.001 }, { 0.151, 0.003 }, { 0.151, 0.003 }, { 0.151, 0.016 }, { 0.151, 0.016 }, { 0.1495, 0.018 }, { 0.143, 0.019 },
-	}, 48, Surfaces.Blue, chest, { Dirt = 0.3 })
+	}, 44, Surfaces.Blue, chest, { Dirt = 0.3 })
 	Sheet.Lathe(sheet, neck, {
 		{ 0.143, 0.019 }, { 0.1455, 0.02 }, { 0.1455, 0.027 }, { 0.1455, 0.027 }, { 0.14, 0.031 }, { 0.122, 0.031 },
-	}, 48, Surfaces.Steel, chest, { Dirt = 0.4 })
+	}, 44, Surfaces.Steel, chest, { Dirt = 0.4 })
+	-- The soft seal between ring and helmet. It ends inside the shell, so no turn of the head opens it.
+	Sheet.Lathe(sheet, neck, {
+		{ 0.123, 0.0295 }, { 0.118, 0.0375 }, { 0.108, 0.039 }, { 0.084, 0.024 },
+	}, 44, Surfaces.Rubber, chest, { Dirt = 0.5 })
 	for turn = 0, 5 do
 		local at = neck * CFrame.Angles(0, math.rad(30 + 60 * turn), 0) * CFrame.new(0.151, 0.0095, 0)
 		Sheet.Box(sheet, at, Vector3.new(0.008, 0.015, 0.03), 0.002, if turn % 3 == 1 then Surfaces.Orange else Surfaces.Steel, chest)
@@ -533,7 +537,7 @@ function Gear.Leg(sheet: Sheet.Sheet, side: Rig.Side)
 		Sheet.GridNormals(sheet, first, ROWS, COLUMNS, false, true)
 	end
 	local thigh = { index[side .. "Thigh"], 1 }
-	local pocket = Rig.Built[index[side .. "Thigh"]] * CFrame.new(sign * 0.1, -0.155, -0.012) * CFrame.Angles(0, 0, sign * math.rad(3))
+	local pocket = Rig.Built[index[side .. "Thigh"]] * CFrame.new(sign * 0.083, -0.155, -0.012) * CFrame.Angles(0, 0, sign * math.rad(3))
 	Sheet.Box(sheet, pocket, Vector3.new(0.036, 0.135, 0.108), 0.013, Surfaces.Cloth, thigh, { Dirt = 0.4 })
 	Sheet.Box(sheet, pocket * CFrame.new(sign * 0.004, 0.044, 0), Vector3.new(0.036, 0.05, 0.114), 0.009, Surfaces.Strap, thigh, { Dirt = 0.4 })
 	Sheet.Box(sheet, pocket * CFrame.new(sign * 0.0215, 0.026, 0), Vector3.new(0.005, 0.014, 0.022), 0.0015, Surfaces.Steel, thigh)
