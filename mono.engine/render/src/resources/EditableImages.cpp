@@ -4,15 +4,21 @@
 #include <engine/assets/Texture.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/resources/EditableImages.hpp>
+#include <engine/scene/content/TileSets.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
+#include <engine/scene/editable/ImageGraph.hpp>
 
 #include <algorithm>
 #include <cstring>
 #include <iterator>
+#include <string_view>
+#include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace engine::render {
 
@@ -43,6 +49,74 @@ namespace engine::render {
 			++State->ResourceEpoch;
 			return true;
 		}
+	}
+
+	void EditableImageUploader::ReleaseGone(
+		UploadScope &scope, engine::ecs::Store &store, Renderer &renderer, size_t live
+	) {
+		++scope.SinceNames;
+		if (!scope.Gone.empty() &&
+			scope.SinceNames >= std::max(NAMES_EVERY, store.EntityCount() / NAMES_SHARE)) {
+			ENGINE_PROFILE_CAT("editable images named", core::ProfileCategory::Images);
+			scope.SinceNames = 0;
+			std::unordered_set<uint32_t> spare;
+			for (const auto &[entity, name] : scope.Gone)
+				spare.insert(name.Id());
+			// The images a text names somewhere in it.
+			const auto within = [&](std::string_view text) {
+				if (text.empty()) return;
+				for (const auto &[entity, name] : scope.Gone)
+					if (text.find(name.Text()) != std::string_view::npos) spare.erase(name.Id());
+			};
+			// Any class may show an image, so every property that holds a name is read.
+			// Most hold the same few, and the text of each is looked at once.
+			std::unordered_map<uint32_t, std::vector<const ecs::PropertyDescriptor *>> naming;
+			std::vector<bool> seen;
+			const auto named = [&](core::Name name) {
+				if (!name.IsValid() || (name.Id() < seen.size() && seen[name.Id()])) return;
+				if (name.Id() >= seen.size()) seen.resize(size_t{name.Id()} + 1);
+				seen[name.Id()] = true;
+				spare.erase(name.Id());
+				// One slot can hold the names of many tiles or layers.
+				if (scene::IsTileSet(name.Text()) || scene::IsLayerSet(name.Text())) within(name.Text());
+			};
+			store.EachEntity([&](ecs::Entity entity) {
+				const ecs::ClassId kind = store.ClassOf(entity);
+				if (!kind.IsValid() || spare.empty()) return;
+				const auto [found, added] = naming.try_emplace(kind.Index);
+				if (added)
+					for (const ecs::PropertyDescriptor &property : store.PropertiesOf(entity))
+						if (property.Type == ecs::PropertyType::Name && property.Size == sizeof(core::Name))
+							found->second.push_back(&property);
+				for (const ecs::PropertyDescriptor *const property : found->second) {
+					core::Name name;
+					if (store.GetProperty(entity, *property, &name, sizeof(name))) named(name);
+				}
+			});
+			// An image graph takes its pictures by what it was told and by what it says.
+			store.Each<const scene::ImageGraph>([&](ecs::Entity, const scene::ImageGraph &graph) {
+				within(graph.Document);
+				for (const scene::ImageGraphInput &input : graph.Inputs)
+					within(input.String);
+			});
+			std::erase_if(scope.Gone, [&](const auto &gone) {
+				if (!spare.contains(gone.second.Id())) return false;
+				// Two worlds of one owner that count their entities alike share the image.
+				if (std::ranges::none_of(Scopes, [&](const UploadScope &other) {
+						return &other != &scope && other.Owner == scope.Owner &&
+							   other.Revisions.contains(gone.first);
+					}))
+					(void)renderer.DropTexture(gone.second, scope.Owner);
+				return true;
+			});
+		}
+		if (live == scope.Revisions.size()) return;
+		// Not before the next refresh: this frame's view may be collected already.
+		std::erase_if(scope.Revisions, [&](const auto &held) {
+			if (store.Get<engine::scene::EditableImage>(ecs::Entity(held.first)) != nullptr) return false;
+			scope.Gone.emplace_back(held.first, held.second.Name);
+			return true;
+		});
 	}
 
 	EditableImagePackingSupport EditableImagePackingSupportOf(const engine::scene::EditableImage &image) {
@@ -83,7 +157,7 @@ namespace engine::render {
 			return scope.World == store.Identity() && scope.Owner == owner;
 		});
 		if (foundScope == Scopes.end()) {
-			Scopes.push_back({store.Identity(), owner, {}, {}});
+			Scopes.push_back({store.Identity(), owner, {}, {}, {}});
 			foundScope = std::prev(Scopes.end());
 		}
 		auto &uploadedRevisions = foundScope->Revisions;
@@ -93,15 +167,19 @@ namespace engine::render {
 		foundScope->Waiting.clear();
 		size_t uploaded = 0;
 		size_t spent = 0;
+		const size_t held = uploadedRevisions.size();
+		size_t live = 0;
 
 		const auto offer = [&](engine::ecs::Entity entity, const engine::scene::EditableImage &image) {
-			const UploadScope::Revision revision{
-				image.Revision, image.Packing.Revision, static_cast<uint8_t>(image.Space)
+			UploadScope::Revision revision{
+				image.Revision, image.Packing.Revision, static_cast<uint8_t>(image.Space), {}
 			};
 			const auto found = uploadedRevisions.find(entity.Id);
+			if (found != uploadedRevisions.end()) ++live;
 			if (found != uploadedRevisions.end() && found->second == revision) {
 				return;
 			}
+			revision.Name = engine::scene::EditableImageContentName(store, entity);
 			if (EditableImagePackingSupportOf(image) != EditableImagePackingSupport::NativeRGBA8) {
 				uploadedRevisions[entity.Id] = revision;
 				return;
@@ -113,8 +191,7 @@ namespace engine::render {
 			spent += image.Pixels.size();
 
 			ENGINE_PROFILE_CAT("editable image upload", core::ProfileCategory::Images);
-			const engine::core::Name name = engine::scene::EditableImageContentName(store, entity);
-			if (AddEditableTexture(renderer, name, image, owner)) {
+			if (AddEditableTexture(renderer, revision.Name, image, owner)) {
 				uploaded++;
 			}
 			// **Stamped whether or not the renderer took it.** A refusal is the
@@ -137,6 +214,8 @@ namespace engine::render {
 														   const engine::scene::EditableImage &image) {
 			if (!waited.contains(entity.Id)) offer(entity, image);
 		});
+		// Those added just now are not among the ones held before.
+		ReleaseGone(*foundScope, store, renderer, live + (uploadedRevisions.size() - held));
 
 		core::FrameGraph::Count(
 			"editable images uploaded", core::ProfileCategory::Images, static_cast<double>(uploaded)
