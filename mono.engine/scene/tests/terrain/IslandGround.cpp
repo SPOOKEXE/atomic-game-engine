@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <utility>
 
 using namespace engine;
 
@@ -58,6 +59,44 @@ TEST_CASE("the island rises out of a sea that goes on for ever", "[scene][terrai
 	CHECK(island(1, 1000.0, 2000.0) != island(2, 1000.0, 2000.0));
 	CHECK(std::isfinite(island(1, 1.0e300, 0.0)));
 	CHECK(std::isfinite(island(1, std::nan(""), 0.0)));
+}
+
+TEST_CASE("no crest of the island is a wall", "[scene][terrain]") {
+	const scene::TerrainHeightFunction island = scene::FindTerrainGenerator(core::Name("Island"));
+	REQUIRE(island != nullptr);
+	// Where a crest lies between furrows on both of its sides. Far ground is drawn with
+	// points this far apart: what is thinner is not in the mesh, and trees stand on it.
+	constexpr double SIDE = 50.0, TOP = 2'400.0;
+	constexpr std::pair<double, double> WAYS[] = {{1.0, 0.0}, {0.0, 1.0}, {0.707, 0.707}, {0.707, -0.707}};
+	struct Crest {
+		uint64_t Seed;
+		double X, Z;
+	};
+	for (const Crest crest :
+		 {Crest{7, -7'835.0, 12'268.0},
+		  Crest{7, -7'691.0, 12'338.0},
+		  Crest{7, 1'280.0, 13'987.0},
+		  Crest{7, 34'587.0, -16'661.0},
+		  Crest{1, -167.0, -36'501.0},
+		  Crest{1, -10'668.0, -11'925.0},
+		  Crest{3, -21'724.0, -15'974.0}}) {
+		INFO("seed " << crest.Seed << " at " << crest.X << ", " << crest.Z);
+		double most = -TOP;
+		for (double x = crest.X - 100.0; x <= crest.X + 100.0; x += 20.0)
+			for (double z = crest.Z - 100.0; z <= crest.Z + 100.0; z += 20.0) {
+				const double here = island(crest.Seed, x, z);
+				for (const auto &[right, up] : WAYS)
+					most = std::max(
+						most,
+						(here - std::max(
+									island(crest.Seed, x + right * SIDE, z + up * SIDE),
+									island(crest.Seed, x - right * SIDE, z - up * SIDE)
+								)) *
+							TOP
+					);
+			}
+		CHECK(most < 45.0);
+	}
 }
 
 TEST_CASE("the island has no straight lines along the axes", "[scene][terrain]") {

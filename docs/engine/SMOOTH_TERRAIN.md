@@ -105,8 +105,9 @@ km of them, from the mountains to the sea, and 390 ponds. Fewer square kilometre
 more and smaller streams. A stream gets wider with the land it drains and joins larger
 ones. It runs downhill everywhere, falls where the land is steep, and ends in the sea or
 in a pond. Along its way it is wider here and narrower there, with high banks where it is
-narrow, and the valley under a fall opens downstream. Other recipes have no sea all
-round, so they have no rivers.
+narrow, and the valley under a fall opens downstream. On level land it swings from side to
+side, about once in eleven of its widths. Other recipes have no sea all round, so they have
+no rivers.
 
 The beds are dry until a `WaterBody` with the `Shape` `Terrain` fills them all.
 `docs/engine/WATER.md` has its settings.

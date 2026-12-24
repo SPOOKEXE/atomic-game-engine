@@ -10,11 +10,11 @@
 #include <engine/scene/terrain/RiverNetwork.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <functional>
 #include <optional>
-#include <queue>
 #include <utility>
 
 namespace engine::scene {
@@ -97,6 +97,45 @@ namespace engine::scene {
 				for (int32_t x = along(lowX); x <= along(highX); ++x)
 					with(size_t(z) * SIDE + x);
 		}
+	}
+
+	namespace {
+		// Gives numbers back smallest first, for as long as none is put in that is smaller
+		// than the last one given back. Each is filed under the highest bit it differs from
+		// that one in, so it moves a few times at most, where a heap would sift it through
+		// memory all over.
+		class RisingQueue {
+		  public:
+			bool Empty() const {
+				return Held == 0;
+			}
+			void Push(uint64_t value) {
+				Bins[size_t(std::bit_width(value ^ Last))].push_back(value);
+				++Held;
+			}
+			uint64_t Pop() {
+				if (Bins[0].empty()) {
+					size_t at = 1;
+					while (Bins[at].empty())
+						++at;
+					Moved.swap(Bins[at]);
+					Last = *std::ranges::min_element(Moved);
+					for (const uint64_t value : Moved)
+						Bins[size_t(std::bit_width(value ^ Last))].push_back(value);
+					Moved.clear();
+				}
+				const uint64_t value = Bins[0].back();
+				Bins[0].pop_back();
+				--Held;
+				return value;
+			}
+
+		  private:
+			std::array<std::vector<uint64_t>, 65> Bins;
+			std::vector<uint64_t> Moved;
+			uint64_t Last = 0;
+			size_t Held = 0;
+		};
 	}
 
 	// Makes one network, step by step.
@@ -231,9 +270,10 @@ namespace engine::scene {
 			Order.clear();
 			std::vector<uint32_t> cost(SQUARES);
 			std::vector<uint8_t> seen(SQUARES);
-			std::priority_queue<uint64_t, std::vector<uint64_t>, std::greater<>> open;
+			// No way costs less than the one it goes on from, so what is put in only rises.
+			RisingQueue open;
 			const auto push = [&](int32_t square) {
-				open.push(
+				open.Push(
 					uint64_t(uint32_t(Filled[size_t(square)])) << (COST_BITS + INDEX_BITS) |
 					uint64_t(cost[size_t(square)]) << INDEX_BITS | uint64_t(uint32_t(square))
 				);
@@ -245,9 +285,8 @@ namespace engine::scene {
 				EachBeside(square, [&](int32_t beside, bool) { shore |= !Ends(beside); });
 				if (shore) push(square);
 			}
-			while (!open.empty()) {
-				const auto square = int32_t(open.top() & ((uint64_t(1) << INDEX_BITS) - 1));
-				open.pop();
+			while (!open.Empty()) {
+				const auto square = int32_t(open.Pop() & ((uint64_t(1) << INDEX_BITS) - 1));
 				if (Heights[size_t(square)] > 0) Order.push_back(square);
 				const int32_t level = Filled[size_t(square)];
 				EachBeside(square, [&](int32_t beside, bool slant) {
@@ -410,6 +449,48 @@ namespace engine::scene {
 			pond.Depth = float(1.0 + 0.06 * double(pond.HalfZ));
 		}
 
+		// Sets the points of a stream to one side and the other where the land is level. Steep
+		// land has gullies to follow. A plain has none, and a stream would cross it like a
+		// canal.
+		void Wander(Draft &draft) const {
+			constexpr uint64_t FIELD = 0x6d65616e646572ull;
+			std::vector<Spot> &spots = draft.Spots;
+			const std::vector<Spot> old = spots;
+			// Points since one that stays where it is, and to the next one.
+			std::vector<double> loose(spots.size(), 0.0);
+			for (size_t at = 1; at + 1 < spots.size(); ++at)
+				loose[at] = spots[at].Fixed ? 0.0 : loose[at - 1] + 1.0;
+			for (size_t at = spots.size() - 1; at-- > 1;)
+				loose[at] = std::min(loose[at], loose[at + 1] + 1.0);
+			// Bends come every 7 to 12 widths of a stream: Leopold and Wolman, "River channel
+			// patterns", USGS Professional Paper 282-B. Shorter ones than the points can
+			// follow are left out.
+			double bends = 0.0;
+			for (size_t at = 1; at + 1 < spots.size(); ++at) {
+				const double wave = std::max(11.0 * old[at].Width, 140.0);
+				bends += Length(old[at].X - old[at - 1].X, old[at].Z - old[at - 1].Z) / wave;
+				if (loose[at] == 0.0) continue;
+				const Spot &before = old[at - 1], &next = old[at + 1];
+				const double alongX = next.X - before.X, alongZ = next.Z - before.Z;
+				const double length = std::max(Length(alongX, alongZ), 1.0e-3);
+				const double steep = std::abs(LandAt(before.X, before.Z) - LandAt(next.X, next.Z)) / length;
+				const double level = 1.0 - Ease((steep - 0.015) / 0.045);
+				if (level <= 0.0) continue;
+				// Two to a wave, one to each side.
+				const double swing = core::math::noise::Value(FIELD, bends * 2.0, double(draft.Way.front()));
+				double aside = std::min(0.25 * wave, 45.0) * swing * level * Ease(loose[at] / 3.0);
+				// Not up the side of a valley, which it would have to cut through.
+				const double land = LandAt(old[at].X, old[at].Z);
+				for (int half = 0; half < 3; ++half, aside *= 0.5) {
+					const double x = old[at].X - alongZ / length * aside;
+					const double z = old[at].Z + alongX / length * aside;
+					if (LandAt(x, z) > land + 1.5) continue;
+					spots[at].X = x, spots[at].Z = z;
+					break;
+				}
+			}
+		}
+
 		void DrawOne(Draft &draft) const {
 			// The middles of the squares, made round between the nodes.
 			std::vector<Spot> corners(draft.Way.size());
@@ -477,6 +558,8 @@ namespace engine::scene {
 					spots[at].Z = 0.2 * old[at - 1].Z + 0.6 * old[at].Z + 0.2 * old[at + 1].Z;
 				}
 			}
+
+			Wander(draft);
 
 			// The lowest land across the stream, for the water may not stand over it.
 			for (size_t at = 0; at < spots.size(); ++at) {
