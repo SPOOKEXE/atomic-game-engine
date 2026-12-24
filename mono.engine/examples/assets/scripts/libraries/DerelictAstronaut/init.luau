@@ -24,35 +24,38 @@
 -- Float         any   adrift, turns a little, arms and legs loose
 -- Tether        5 s   adrift; right hand on a line. Line (0.13, 0.20, -0.45), a bar along the line.
 --                     The line is tied at `figure:At("Tether")`. Pulls at 1.1 s, comes after to 3 s.
--- GripRail      5 s   feet down; the right hand takes Rail (0.20, 0.10, -0.44), a bar across, by
+-- GripRail      5 s   feet down; the right hand takes Rail (0.40, 0.10, -0.44), a bar across, by
 --                     1.0 s; from 2.2 s the head goes up to about 25 degrees.
 -- Fly           5 s   seated, seat under the hips, boots 0.5 under and 0.5 ahead of them; LeftStick
 --                     and RightStick (+-0.37, 0.25, -0.53), upright grips. `Astronaut.Stick(clip,
 --                     side, seconds)` is the tilt of a stick about a foot 0.12 under the grip.
 -- FlyLean       5 s   the same, and leans to the glass from 0.5 to 2.6 s.
 -- CatchPhoto    5 s   adrift; Photo (0.10, 0.47, -0.62) is the middle of the picture as it hangs in
---                     the air, face on +Z. Taken at 1.95 s, before the visor at 3.3 s, turned by
---                     4.4 s. Hold it as "Photo" from the start: the clip moves it all the way.
+--                     the air, 0.2 wide and 0.14 high, one side on +Z. Taken by a corner at
+--                     1.95 s, thumb on the side away from the astronaut, before the visor at
+--                     3.3 s, turned by 4.4 s. Hold it as "Photo" from the start: the clip moves it
+--                     all the way.
 -- PushOff      3.3 s  adrift; left palm on Wall (-0.40, 0.12, 0.05), a flat place. Push from 0.6 s;
 --                     move the frame 3 to 5 m from there on.
 -- PullModule   6.7 s  feet down; right hand on Handle (0.10, 0.30, -0.56), a bar across whose +Z is
---                     the way out; left palm on Brace (-0.29, 0.47, -0.59), flat on the wall, off it by 3.5 s. The
---                     handle is `Astronaut.Pulled(seconds)` metres out: 0.02 at 1.9 s, 0.13 by 3.3 s,
---                     0.34 at 4.9 s.
+--                     the way out; left palm on Brace (-0.29, 0.47, -0.59), flat on the wall until
+--                     3.65 s. The handle is `Astronaut.Pulled(seconds)` metres out: 0.02 at 1.9 s,
+--                     0.13 by 3.3 s, 0.34 at 4.9 s.
 -- TorchWalk    6.7 s  walks at 0.54 m/s; the torch in the right hand lights Pod (1.5, 0.15, -2.4) from
 --                     0.7 to 3.8 s and then Door (0.1, 0.35, -7). Torch and light are the figure's own.
 -- GuideCrate    5 s   feet down; left hand on Rail (-0.36, 0.10, -0.20), a bar along; right palm on
---                     Crate (0.26, 0.40, -0.50), a flat place whose -Y is the way it is pushed. The
---                     crate is `Astronaut.Pushed(seconds)` metres on: 0 to 1.2 s, 0.17 at 3.6 s.
--- RailWalk      5 s   walks in magnet boots at 0.72 m/s; right hand on Rail (0.37, 0.06), a bar along
---                     the way at any point of it.
+--                     the end of a crate 1.2 long, from 0.9 to 3.35 s. Crate (0.12, 0.33, -1.10) is
+--                     the middle of the crate at rest, -Z the way it is pushed. It must then stand at
+--                     `crate * Astronaut.Crate(seconds)`, or the palm comes off it.
+-- RailWalk      5 s   walks in magnet boots at 0.72 m/s, turned to what lies on the right; the right
+--                     hand runs along Rail (0.37, 0.06), a bar along the way at any point of it.
 -- FitChip      6.6 s  stands at a bench; Slot (0.03, 0.17, -0.47) is where the chip ends, in the head
 --                     of a robot; left hand on Steady (-0.17, 0.13, -0.45), flat on the robot's side.
---                     The chip is in at 2.65 s and let go at 3.15 s, hands are back at 5.7 s. Hold it
---                     as "Chip" from the start.
+--                     The chip is 36 mm wide between finger and thumb, in at 2.65 s, pressed and let
+--                     go at 4.0 s; hands are back at 5.9 s. Hold it as "Chip" from the start.
 -- ReadWrist     5 s   feet down; the left forearm comes up before the visor by 1.4 s with its glass
---                     square to the eyes. The right index comes in from the right at 2.5 s, taps the
---                     corner of the unit at 3.05 s, the page changes and the hand clears it.
+--                     square to the eyes. The right index comes up from below at 1.9 s, presses the
+--                     red key at 2.5 s, the page changes and the hand clears it.
 --
 -- Times past the length are fine: the figure stays alive in its last pose. Walks go on for ever. A
 -- walk whose frame goes at another pace than the one given here slides on its feet.
@@ -115,8 +118,9 @@ end
 Astronaut.Stick = Clips.Stick
 -- Metres the handle of `PullModule` has come out.
 Astronaut.Pulled = Clips.Pulled
--- Metres the crate of `GuideCrate` has gone on.
+-- Metres the crate of `GuideCrate` has gone on, and how it stands from its place at rest.
 Astronaut.Pushed = Clips.Pushed
+Astronaut.Crate = Clips.Crate
 
 local function Still(part: BasePart)
 	part.Anchored = true
