@@ -294,7 +294,8 @@ end
 local function fly(shot: number, seconds: number)
 	local flight = FLIGHTS[shot]
 	local hips = flightAt(shot, seconds)
-	local way = hips:PointToObjectSpace((home * C(PORT)).Position)
+	-- Against the way in and not the nose, which is tilted for the picture.
+	local way = PORT - home:PointToObjectSpace(hips.Position)
 	Tug.Step(cabins[shot], hips, flight.Clip, seconds, flight.Title, flight.Pace, v3(way.X, way.Y, math.max(-way.Z + 34, 0)))
 end
 

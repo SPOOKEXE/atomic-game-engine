@@ -318,8 +318,9 @@ local function draw(image: EditableImage, title: string, metres: number, pace: n
 	end
 	local sweep = rad(170 - (seconds * 74) % 170)
 	line(cx, cy, cx + math.cos(sweep) * 82, cy - math.sin(sweep) * 82, GREEN)
-	-- Where the tug is against the middle.
-	local px, py = cx + math.clamp(off.X * 7, -60, 60), cy - math.clamp(off.Y * 7, -60, 60)
+	-- Where the way in lies, as an angle, so the cross comes to the middle on the way.
+	local wide = 420 / math.max(metres, 30)
+	local px, py = cx + math.clamp(off.X * wide, -60, 60), cy - math.clamp(off.Y * wide, -60, 60)
 	image:DrawRectangle(Vector2.new(px - 11, py - 3), Vector2.new(22, 6), PALE)
 	image:DrawRectangle(Vector2.new(px - 3, py - 11), Vector2.new(6, 22), PALE)
 	write(image, string.format("%.1f M", metres), 34, 152, 22, PALE, false)
@@ -354,6 +355,9 @@ end
 
 export type Goods = { Cabin: Stock.Item, Glass: Stock.Item, Left: Stock.Item, Right: Stock.Item, Radar: Stock.Item }
 
+-- The plates of the desk are painted: bare ones show the black windows and no lamp on them.
+local DESK = { Metal = Color3.fromRGB(112, 108, 100) }
+
 -- What every cabin is made of, built once.
 function Tug.Stock(): Goods
 	-- The small machinery on the walls and the roof lies in the dark, so half the detail does.
@@ -362,16 +366,16 @@ function Tug.Stock(): Goods
 			Scale = 0.36, Density = 0.55, Height = 0.18, Ground = "", Panels = { "Black", "Metal", "Black" }, Blocks = { "Black", "Metal", "Aluminium" },
 			Pipes = { "Rubber", "Hose" }, LampChance = 0.1,
 		})
-	end, { Detail = 0.5, Seed = 65, Painted = false })
+	end, { Detail = 0.5, Seed = 65, Paint = DESK })
 	local roof = Stock.Make("TugRoof", function(batch)
 		G.Cover(batch, S.FlatPatch(CFrame.identity, 1.2, 0.8), {
 			Scale = 0.3, Density = 0.6, Height = 0.16, Ground = "", Panels = { "Black", "Metal" }, Blocks = { "Black", "Metal", "Aluminium" },
 			Pipes = { "Rubber", "Hose" }, LampChance = 0.5, Lamps = { "LampAmber" },
 		})
-	end, { Detail = 0.5, Seed = 66, Painted = false })
+	end, { Detail = 0.5, Seed = 66, Paint = DESK })
 	return {
 		Cabin = Stock.Group({
-			{ Item = Stock.Make("Tug", cabin, { Detail = 1, Seed = 61 }), At = CFrame.identity },
+			{ Item = Stock.Make("Tug", cabin, { Detail = 1, Seed = 61, Paint = DESK }), At = CFrame.identity },
 			{ Item = wall, At = C(1.195, -0.02, -0.5) * CFrame.Angles(0, -math.pi / 2, 0) },
 			{ Item = wall, At = C(-1.195, -0.02, -0.5) * CFrame.Angles(0, math.pi / 2, 0) },
 			{ Item = roof, At = C(0, 1.365, -0.28) * CFrame.Angles(rad(90), 0, 0) },
@@ -427,19 +431,19 @@ function Tug.Build(parent: Instance, goods: Goods): Cabin
 		parts[part] = frame
 	end
 
-	-- What lights the sleeves: the amber box over the glass from above, the radar from ahead and
-	-- the keys of both consoles from the sides.
-	local amber = Color3.fromRGB(255, 170, 84)
+	-- What lights the sleeves and the desk: the amber box over the glass from above, the radar from
+	-- ahead, and over each console the glow of its keys, high enough to spread on the plates.
+	local amber = Color3.fromRGB(255, 212, 164)
 	parts[lamp(parent, "BrowLamp", Color3.fromRGB(255, 206, 150), 5, 2.6, 80)] = CFrame.lookAt(v3(0, 1.2, -0.66), v3(0, 0.1, -0.36))
 	parts[lamp(parent, "RadarGlow", Color3.fromRGB(70, 255, 150), 1.1, 1.5)] = SCREEN * C(0, 0, 0.2)
 	for _, side in { -1, 1 } do
-		parts[lamp(parent, "KeyGlow", amber, 0.9, 1.1)] = C(side * 0.62, 0.28, -0.52)
+		parts[lamp(parent, "KeyGlow", amber, 1.9, 1.7)] = C(side * 0.56, 0.62, -0.4)
 	end
 	return { Parts = parts, Sticks = sticks, Picture = picture, Last = -1, Shown = true }
 end
 
 -- Puts the cabin round the pilot's hips and draws the radar for a moment of a flight.
--- `off` is the port seen from the hips: x right, y up, z metres still to go.
+-- `off` is the port against the way in: x right, y up, z metres still to go.
 function Tug.Step(self: Cabin, hips: CFrame, clip: string, seconds: number, title: string, pace: number, off: Vector3)
 	for part, frame in self.Parts do
 		part.CFrame = hips * frame
