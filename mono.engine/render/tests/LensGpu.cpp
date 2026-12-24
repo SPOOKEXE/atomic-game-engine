@@ -10,6 +10,7 @@
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <SDL3/SDL_gpu.h>
@@ -52,7 +53,7 @@ namespace {
 
 	std::string ShaderText(const char *name) {
 		std::ifstream file(
-			std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/resources/shaders" / name, std::ios::binary
+			engine::testing::SourceRoot() / "mono.engine/resources/shaders" / name, std::ios::binary
 		);
 		REQUIRE(file.good());
 		return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};

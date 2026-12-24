@@ -12,6 +12,7 @@
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/resources/Shaders.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/weather/Clock.hpp>
 
@@ -1403,7 +1404,7 @@ static void CheckStatefulSharesPhysicalOwner(test::FixtureDevice &fixture) {
 static void CheckCompactDensityDecode(test::FixtureDevice &fixture) {
 	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
 	const auto sourcePath =
-		std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/resources/shaders/weather-assembly.glsl";
+		engine::testing::SourceRoot() / "mono.engine/resources/shaders/weather-assembly.glsl";
 	REQUIRE(sourcePath.is_absolute());
 	std::ifstream includeFile(sourcePath, std::ios::binary);
 	REQUIRE(includeFile.good());
@@ -1493,7 +1494,7 @@ void main() {
 static void CheckDensityShortcut(test::FixtureDevice &fixture) {
 	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
 	const auto sourcePath =
-		std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/resources/shaders/weather-common.glsl";
+		engine::testing::SourceRoot() / "mono.engine/resources/shaders/weather-common.glsl";
 	REQUIRE(sourcePath.is_absolute());
 	std::ifstream includeFile(sourcePath, std::ios::binary);
 	REQUIRE(includeFile.good());
@@ -1623,8 +1624,7 @@ void main() {
 static void CheckVortexMatchesGameplay(test::FixtureDevice &fixture) {
 	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
 	std::ifstream includeFile(
-		std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/resources/shaders/weather-vortex.glsl",
-		std::ios::binary
+		engine::testing::SourceRoot() / "mono.engine/resources/shaders/weather-vortex.glsl", std::ios::binary
 	);
 	REQUIRE(includeFile.good());
 	const std::string vortexSource{std::istreambuf_iterator<char>(includeFile), {}};

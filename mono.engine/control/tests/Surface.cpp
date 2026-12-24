@@ -22,6 +22,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Schema.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/DataFactory.hpp>
 #include <engine/world/Universe.hpp>
@@ -2772,8 +2773,7 @@ TEST_CASE(
 	"[control][data-capture][discovery-schema]"
 ) {
 	std::ifstream input(
-		std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/control/tests" / "fixtures" /
-		"DataCaptureSchemas.json"
+		engine::testing::SourceRoot() / "mono.engine/control/tests" / "fixtures" / "DataCaptureSchemas.json"
 	);
 	REQUIRE(input.good());
 	const json expected = json::parse(input).at("schemas");

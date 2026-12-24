@@ -3,6 +3,7 @@
 // Shared by the suites that feed a reader files it did not write.
 
 #include <engine/core/Random.hpp>
+#include <engine/testing/SourceRoot.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -19,7 +20,7 @@ namespace engine::bake::testing {
 	// The bytes of a file under `tests/fixtures`.
 	inline std::vector<std::byte> Fixture(const std::string &name) {
 		const std::filesystem::path path =
-			std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine" / "bake" / "tests" / "fixtures" / name;
+			engine::testing::SourceRoot() / "mono.engine" / "bake" / "tests" / "fixtures" / name;
 		std::ifstream file(path, std::ios::binary | std::ios::ate);
 		REQUIRE(file.good());
 		std::vector<std::byte> bytes(static_cast<size_t>(file.tellg()));
