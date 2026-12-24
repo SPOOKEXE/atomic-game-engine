@@ -136,8 +136,8 @@ function Film.Run(scene: Instance)
 			director:Cut(index, shown.Shot.Seconds * 0.55)
 			tell()
 			print(`Derelict: sheet shot {shown.Shot.Id}`)
-			local ends = os.clock() + sheet
-			while os.clock() < ends do
+			-- In ticks, so a slow card draws as many frames of each shot as a fast one.
+			for _ = 1, math.max(math.round(sheet * 60), 1) do
 				task.wait()
 			end
 		end
