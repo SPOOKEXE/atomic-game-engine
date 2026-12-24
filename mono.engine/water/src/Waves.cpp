@@ -197,7 +197,8 @@ namespace engine::water {
 			xy -= slope * wave.DirectionX;
 			zy -= slope * wave.DirectionZ;
 			// Water circles less the deeper it is.
-			const float turning = wave.AngularFrequency * std::exp(-wave.WaveNumber * below);
+			const float turning =
+				wave.AngularFrequency * (below > 0.0f ? std::exp(-wave.WaveNumber * below) : 1.0f);
 			point.Velocity.X += wave.DirectionX * reach * turning * cosine;
 			point.Velocity.Y += rise * turning * sine;
 			point.Velocity.Z += wave.DirectionZ * reach * turning * cosine;
@@ -208,6 +209,9 @@ namespace engine::water {
 		};
 		point.Normal = normal.Unit();
 		point.Crowding = std::clamp(1.0f - normal.Y, 0.0f, 1.0f);
+		point.XAlongX = 1.0f + xx;
+		point.XAlongZ = xz;
+		point.ZAlongZ = 1.0f + zz;
 		return point;
 	}
 }

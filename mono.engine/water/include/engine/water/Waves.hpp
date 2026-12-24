@@ -58,6 +58,11 @@ namespace engine::water {
 		core::Vector3 Velocity;
 		// How much the surface is squeezed together, 0 flat to 1 about to break.
 		float Crowding = 0.0f;
+		// How the place over the rest point changes for a metre along X or Z of rest.
+		// Z changes along X as X does along Z.
+		float XAlongX = 1.0f;
+		float XAlongZ = 0.0f;
+		float ZAlongZ = 1.0f;
 	};
 
 	// What a wave set is made for, beyond its settings.

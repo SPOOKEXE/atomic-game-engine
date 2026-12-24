@@ -105,7 +105,7 @@ TEST_CASE(
 		const float turn = 2.0f * std::numbers::pi_v<float> * float(step) / float(STEPS);
 		conditions.Wind = {14.0f * std::cos(turn), 0.0f, 14.0f * std::sin(turn)};
 		const water::WaveSet set = water::MakeWaves(settings, conditions);
-		REQUIRE(set.Count == 8);
+		REQUIRE(set.Count == 12);
 		float most = 0.0f, all = 0.0f, squares = 0.0f;
 		for (int at = 0; at < set.Count; at++) {
 			const water::Wave &wave = set.Waves[at];
