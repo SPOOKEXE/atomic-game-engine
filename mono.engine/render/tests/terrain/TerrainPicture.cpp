@@ -403,6 +403,24 @@ TEST_CASE("a layer far off shows the crowns of its wood", "[render][terrain][gpu
 	INFO("high: light " << light << ", step " << step << "; even " << highLight << ", " << highStep);
 	CHECK(step < highStep * 1.25);
 	CHECK(std::abs(light - highLight) < highLight * 0.08);
+
+	// Crowns a hundred pixels wide on land that is nearly level: whole where the eye looks
+	// down on them, and an even wood where it looks along the ground, not torn into bands.
+	world.Recipe().VerticalExtent = 4.0f;
+	world.Seen.Camera.FieldOfViewRadians = 0.05f;
+	const auto across = [&](float down, float crown, const char *name) {
+		world.Store.GetMutable<scene::TerrainLayer>(wood)->CrownSize = crown;
+		world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 60.0f, 0.0f}, {0.0f, 60.0f - down, -1.0f});
+		world.Settle();
+		return measure(world.Take(name))[1];
+	};
+	const double below = across(0.4f, 9.0f, "crowns-below.bmp");
+	const double belowNone = across(0.4f, UNSEEN, "crowns-below-none.bmp");
+	const double along = across(0.12f, 9.0f, "crowns-along.bmp");
+	const double alongNone = across(0.12f, UNSEEN, "crowns-along-none.bmp");
+	INFO("looking down: " << below << " and " << belowNone << "; along: " << along << " and " << alongNone);
+	CHECK(below > belowNone + 1.0);
+	CHECK(along < alongNone + 0.2);
 }
 
 TEST_CASE("a mirror shows the ground behind the camera", "[render][terrain][gpu]") {

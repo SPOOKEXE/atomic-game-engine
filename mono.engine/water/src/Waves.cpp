@@ -122,8 +122,14 @@ namespace engine::water {
 					const float omega = wave.AngularFrequency;
 					const float band = omega * (1.0f / std::sqrt(step) - std::sqrt(step)) * 0.5f;
 					const float along = (wave.DirectionX * wind.X + wave.DirectionZ * wind.Z) / speed;
-					// cos^2 round the wind averages a quarter over all headings.
-					const float aimed = along > 0.0f ? 4.0f * along * along : 0.0f;
+					// One that would run against the wind runs the other way. It has no height
+					// where it turns, so a turning wind never makes the sea jump.
+					if (along < 0.0f) {
+						wave.DirectionX = -wave.DirectionX;
+						wave.DirectionZ = -wave.DirectionZ;
+					}
+					// cos^2 round the wind averages a half over the headings that are left.
+					const float aimed = 2.0f * along * along;
 					wave.Amplitude =
 						std::sqrt(2.0f * JonswapDensity(omega, peak, alpha) * std::max(band, 0.0f) * aimed);
 				}
