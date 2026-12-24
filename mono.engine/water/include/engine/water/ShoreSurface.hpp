@@ -54,4 +54,10 @@ namespace engine::water {
 	// @param set The waves of the sea around, which must be `shore`'s.
 	[[nodiscard]] ShorePoint
 	EvaluateShore(const ShoreView &shore, const WaveSet &set, float restX, float restZ, float below = 0.0f);
+
+	// The surface point that is over `place` now, and the water's velocity at the place.
+	//
+	// @param place In the world over X and Z, and from the still water in height.
+	[[nodiscard]] ShorePoint
+	ShoreOver(const ShoreView &shore, const WaveSet &set, const core::Vector3 &place);
 }

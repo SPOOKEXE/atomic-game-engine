@@ -73,7 +73,8 @@ that. A box of 200 m has cells of half a metre at best, and one of 2 km has cell
 box as large as the island and its shallows, with about a seventh of it open sea on each side.
 
 A `Swell` is made for its one direction. A `WindSea` has four, along the axes, so its waves may turn with the wind at once,
-and no boat jumps. A part that floats in the box costs about three times as much as one at sea.
+and no boat jumps. A part that floats in the box costs about half as much again as one at sea: a water step took 29 ms for
+1,000 boxes on a shore and 19 ms for 1,000 at sea, with 12 waves, on a Ryzen 9 9900X that was busy with other work.
 
 ## Rivers
 

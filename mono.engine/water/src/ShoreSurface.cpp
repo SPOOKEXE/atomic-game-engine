@@ -20,6 +20,11 @@ namespace engine::water {
 		// Metres a second the sheet on the ground runs at most.
 		constexpr float FASTEST_SHEET = 5.0f;
 
+		// Most steps of the search for the water over a place, and the metres that are near
+		// enough to end it.
+		constexpr int FINDING_STEPS = 5;
+		constexpr float FOUND = 0.01f;
+
 		// A number and how it changes for a metre along X, a metre along Z and a second.
 		// With it the slope and the speed of the surface follow from its height, however
 		// many steps that takes.
@@ -76,8 +81,14 @@ namespace engine::water {
 			);
 		}
 
-		// Four fields of a map at a place.
-		using Fields = std::array<Rate, 4>;
+		// Four fields of a map at a place, and how each changes along X and Z.
+		struct Fields {
+			std::array<float, 4> Value{}, X{}, Z{};
+
+			Rate operator[](size_t field) const {
+				return {Value[field], X[field], Z[field]};
+			}
+		};
 
 		// The nine cells round a place, by the quadratic B-spline, and its slope.
 		struct Near {
@@ -130,19 +141,24 @@ namespace engine::water {
 			Fields fields;
 			for (size_t at = 0; at < 9; at++) {
 				const std::array<float, 4> row = RowOf(cells[near.Cell[at]]);
-				for (size_t field = 0; field < 4; field++) {
-					fields[field].Value += row[field] * near.Share[at];
-					fields[field].X += row[field] * near.AlongX[at];
-					fields[field].Z += row[field] * near.AlongZ[at];
-				}
+				const float share = near.Share[at], alongX = near.AlongX[at], alongZ = near.AlongZ[at];
+				for (size_t field = 0; field < 4; field++)
+					fields.Value[field] += row[field] * share;
+				for (size_t field = 0; field < 4; field++)
+					fields.X[field] += row[field] * alongX;
+				for (size_t field = 0; field < 4; field++)
+					fields.Z[field] += row[field] * alongZ;
 			}
 			return fields;
 		}
 
 		Fields Mix(const Fields &a, const Fields &b, float share) {
 			Fields fields;
-			for (size_t field = 0; field < 4; field++)
-				fields[field] = a[field] + (b[field] - a[field]) * share;
+			for (size_t field = 0; field < 4; field++) {
+				fields.Value[field] = a.Value[field] + (b.Value[field] - a.Value[field]) * share;
+				fields.X[field] = a.X[field] + (b.X[field] - a.X[field]) * share;
+				fields.Z[field] = a.Z[field] + (b.Z[field] - a.Z[field]) * share;
+			}
 			return fields;
 		}
 
@@ -164,7 +180,7 @@ namespace engine::water {
 				if (Share >= 1.0f) return;
 				Last = shore.Last.get();
 				if (Last != nullptr) LastNear = NearOf(*Last, x, z);
-				const Fields open{Rate{-Now.Sea.Depth}, Rate{SHORE_FELT_DEPTH}, Rate{1.0f}, Rate{1.0f}};
+				const Fields open{{-Now.Sea.Depth, SHORE_FELT_DEPTH, 1.0f, 1.0f}, {}, {}};
 				All = Mix(Last != nullptr ? Read(Last->Cells, LastNear) : open, All, Share);
 			}
 
@@ -180,7 +196,7 @@ namespace engine::water {
 					Known[slot] = true;
 					Ways[slot] = Read(Now.Ways[heading], NowNear);
 					if (Share < 1.0f) {
-						const Fields open{Rate{}, Rate{}, Rate{1.0f}, Rate{}};
+						const Fields open{{0.0f, 0.0f, 1.0f, 0.0f}, {}, {}};
 						Ways[slot] = Mix(
 							Last != nullptr ? Read(Last->Ways[before], LastNear) : open, Ways[slot], Share
 						);
@@ -239,6 +255,178 @@ namespace engine::water {
 			const Rate below = (lean * (along * sine + rise * cosine)) * -1.0f + 1.0f;
 			return root * above * Inverse(below);
 		}
+
+		// The share of each wave that is left where the water is shallow. Short waves are
+		// gone before the shore.
+		using Shallows = std::array<float, scene::MAX_WATER_WAVES>;
+
+		Shallows ShallowsOf(const WaveSet &set) {
+			Shallows left{};
+			for (int32_t index = 0; index < set.Count; index++) {
+				const float number = set.Waves[static_cast<size_t>(index)].WaveNumber;
+				left[static_cast<size_t>(index)] = std::exp(-2.2f * number * number);
+			}
+			return left;
+		}
+
+		// The waves at one rest point, before anything breaks.
+		struct Swept {
+			// How one wave moves the water, and its wave number there.
+			struct Moving {
+				float X = 0.0f, Y = 0.0f, Z = 0.0f, Number = 0.0f;
+			};
+
+			Rate Ground, Sheet, Depth, IsLand;
+			Sums Sea, Run;
+			Rate MovedX, MovedZ;
+			// How many times closer together than at sea the crests are.
+			float Stretch = 1.0f;
+			std::array<Moving, scene::MAX_WATER_WAVES> Waves{};
+		};
+
+		Swept Sweep(
+			const ShoreView &shore, const WaveSet &set, const Shallows &shallows, float restX, float restZ
+		) {
+			const float x = restX - shore.Corner.X, z = restZ - shore.Corner.Z;
+			ShoreFields fields(shore, x, z);
+			const Fields &cell = fields.OfCell();
+			Swept swept;
+			swept.Ground = cell[0];
+			swept.Sheet = cell[2];
+			const Rate sideways = cell[3];
+			// At the sides of the box the sea is as deep as outside of it.
+			swept.Depth = (cell[1] + -SHORE_FELT_DEPTH) * InsideOf(*shore.Map, x, z) + SHORE_FELT_DEPTH;
+			swept.IsLand = Step(0.0f, 0.9f, swept.Depth) * -1.0f + 1.0f;
+			const bool nearLand = swept.IsLand.Value > 0.0f;
+
+			float crowded = 0.0f, height = 0.0f;
+			const Rate isLong = Step(0.5f, 4.0f, swept.Depth);
+			for (int32_t index = 0; index < set.Count; index++) {
+				const Wave &part = set.Waves[static_cast<size_t>(index)];
+				const Fields &way = fields.OfWave(part.DirectionX, part.DirectionZ);
+				const float waveX = part.WaveNumber * part.DirectionX,
+							waveZ = part.WaveNumber * part.DirectionZ;
+				const Rate angle =
+					way[0] * waveX + way[1] * waveZ +
+					Rate{waveX * restX + waveZ * restZ + part.Phase, waveX, waveZ, -part.AngularFrequency};
+				const float up = std::sin(angle.Value), across = std::cos(angle.Value);
+				const Rate sine = Through(angle, up, across), cosine = Through(angle, across, -up);
+				const float stays = shallows[static_cast<size_t>(index)];
+				const Rate rise = (isLong * (1.0f - stays) + stays) * part.Amplitude;
+				const Rate atSea = rise * way[2];
+				swept.Sea.Add(atSea, sine, cosine);
+				if (nearLand) swept.Run.Add(rise * way[3], sine, cosine);
+
+				// It travels across its crests, which the ground has turned.
+				const float number = std::sqrt(angle.X * angle.X + angle.Z * angle.Z);
+				const float stretch = number / part.WaveNumber;
+				const bool turned = number > 1.0e-6f;
+				const float towardX = turned ? angle.X / number : part.DirectionX;
+				const float towardZ = turned ? angle.Z / number : part.DirectionZ;
+				const Rate moved = atSea * sideways * sine * part.Sharpness;
+				swept.MovedX = swept.MovedX - moved * towardX;
+				swept.MovedZ = swept.MovedZ - moved * towardZ;
+				const float turning = atSea.Value * part.AngularFrequency;
+				const float along = turning * part.Sharpness * stretch * across;
+				swept.Waves[static_cast<size_t>(index)] = {
+					towardX * along, turning * up, towardZ * along, number
+				};
+				crowded += atSea.Value * stretch;
+				height += atSea.Value;
+			}
+			if (height > 1.0e-6f) swept.Stretch = crowded / height;
+			return swept;
+		}
+
+		// The surface from the sums, but its velocity.
+		struct Shaped {
+			ShorePoint Point;
+			// How much of the waves' own motion is left where they broke, and the water that
+			// the level on the ground moves, along X and Z.
+			float Left = 1.0f, SheetX = 0.0f, SheetZ = 0.0f;
+			// Metres a second it rises besides what the waves by themselves do.
+			float Rising = 0.0f;
+		};
+
+		Shaped Shape(const Swept &swept, const WaveSet &set) {
+			const Rate &ground = swept.Ground, &depth = swept.Depth, &isLand = swept.IsLand;
+			// No wave is much higher than the water is deep. What is over that has broken.
+			const Rate half = swept.Sea.Length(), one = Inverse(half);
+			const Rate isDeep = Step(FELT_FULLY, SHORE_FELT_DEPTH, depth);
+			const Rate most = AtLeast(depth, 0.0f) * MOST_OF_DEPTH + isDeep * 40.0f + 0.02f;
+			const Rate full = half * 2.0f;
+			const Rate broken = Step(0.75f, 1.15f, full * Inverse(most)) * Step(0.0f, 0.15f, depth);
+			const Rate amplitude = Least(full, most) * 0.5f;
+			// In shallow water a crest leans until its front is as steep as water stands.
+			const Rate isShallow = (Step(1.5f, 5.0f, depth * Inverse(AtLeast(full, 0.05f))) * -1.0f + 1.0f) *
+								   (isDeep * -1.0f + 1.0f);
+			const float longest = set.Count > 0 ? set.Waves[0].WaveNumber : 0.0f;
+			const Rate stands =
+				AtLeast(amplitude * (-3.0f * longest * swept.Stretch / STEEPEST_FRONT) + 1.0f, 0.0f);
+			const Rate lean = Least(isShallow * MOST_LEAN, stands);
+			const Rate rise = swept.Sea.Up * one;
+			Rate water =
+				amplitude *
+				(lean.Value > 0.0f ? Leaning(rise, swept.Sea.Aside * one * -1.0f, lean, broken) : rise);
+
+			// Over the last of the water the wave turns into a level that climbs the ground.
+			Shaped shaped;
+			if (isLand.Value > 0.0f) {
+				const Rate climbing = swept.Run.Length(), atRun = Inverse(climbing);
+				const Rate leaned = Leaning(
+					swept.Run.Up * atRun, swept.Run.Aside * atRun * -1.0f, Rate{LEVEL_LEAN}, Rate{1.0f}
+				);
+				const Rate level = climbing * 2.2f * (leaned * 0.72f + 0.2f);
+				water = Mix(water, level, isLand);
+				// The sheet runs up and down the slope.
+				const float slope = ground.X * ground.X + ground.Z * ground.Z;
+				const float climb = level.T / (slope + 0.01f);
+				const float runs = std::sqrt(slope) * std::fabs(climb);
+				const float share = isLand.Value * (runs > FASTEST_SHEET ? FASTEST_SHEET / runs : 1.0f);
+				shaped.SheetX = ground.X * climb * share;
+				shaped.SheetZ = ground.Z * climb * share;
+			}
+			const Rate film = water - ground;
+			// On a gentle slope a thin sheet runs up, and against a wall the water stands level.
+			const Rate isSheet = Step(-0.75f, 0.15f, ground);
+			const Rate keeps = (swept.Sheet * -1.0f + 1.0f) * isSheet * -1.0f + 1.0f;
+			const Rate top = ground + (film.Value > 0.0f ? film * keeps : film);
+
+			ShorePoint &point = shaped.Point;
+			point.Offset = {swept.MovedX.Value, top.Value, swept.MovedZ.Value};
+			point.XAlongX = 1.0f + swept.MovedX.X;
+			point.XAlongZ = swept.MovedX.Z;
+			point.ZAlongX = swept.MovedZ.X;
+			point.ZAlongZ = 1.0f + swept.MovedZ.Z;
+			const core::Vector3 normal{
+				top.Z * point.ZAlongX - point.ZAlongZ * top.X,
+				point.ZAlongZ * point.XAlongX - point.XAlongZ * point.ZAlongX,
+				point.XAlongZ * top.X - top.Z * point.XAlongX
+			};
+			point.Normal = normal.Unit();
+			point.Crowding = std::clamp(1.0f - normal.Y, 0.0f, 1.0f);
+			point.Ground = ground.Value;
+			point.Film = film.Value > 0.0f ? film.Value * keeps.Value : film.Value;
+			point.Broken = broken.Value;
+			// A wave that broke moves less water along.
+			shaped.Left = amplitude.Value * one.Value * (1.0f - isLand.Value);
+			shaped.Rising = top.T - swept.Sea.Up.T;
+			return shaped;
+		}
+
+		// Adds the velocity of the water `below` metres under the surface.
+		ShorePoint Moving(const Swept &swept, const Shaped &shaped, int32_t count, float below) {
+			ShorePoint point = shaped.Point;
+			for (int32_t index = 0; index < count; index++) {
+				const Swept::Moving &wave = swept.Waves[static_cast<size_t>(index)];
+				const float share = below > 0.0f ? std::exp(-wave.Number * below) : 1.0f;
+				point.Velocity = point.Velocity + core::Vector3{wave.X, wave.Y, wave.Z} * share;
+			}
+			point.Velocity.X = point.Velocity.X * shaped.Left + shaped.SheetX;
+			point.Velocity.Y += shaped.Rising;
+			point.Velocity.Z = point.Velocity.Z * shaped.Left + shaped.SheetZ;
+			return point;
+		}
 	}
 
 	bool OverShore(const ShoreView &shore, float x, float z) {
@@ -251,110 +439,31 @@ namespace engine::water {
 
 	ShorePoint
 	EvaluateShore(const ShoreView &shore, const WaveSet &set, float restX, float restZ, float below) {
-		const float x = restX - shore.Corner.X, z = restZ - shore.Corner.Z;
-		ShoreFields fields(shore, x, z);
-		const auto &[ground, waveDepth, sheet, sideways] = fields.OfCell();
-		// At the sides of the box the sea is as deep as outside of it.
-		const Rate depth = (waveDepth + -SHORE_FELT_DEPTH) * InsideOf(*shore.Map, x, z) + SHORE_FELT_DEPTH;
+		const Swept swept = Sweep(shore, set, ShallowsOf(set), restX, restZ);
+		return Moving(swept, Shape(swept, set), set.Count, below);
+	}
 
-		Sums sea, run;
-		Rate movedX, movedZ;
-		float crowded = 0.0f, height = 0.0f;
-		ShorePoint point;
-		const Rate isLong = Step(0.5f, 4.0f, depth);
-		for (int32_t index = 0; index < set.Count; index++) {
-			const Wave &part = set.Waves[index];
-			const Fields &way = fields.OfWave(part.DirectionX, part.DirectionZ);
-			Rate angle = (way[0] * part.DirectionX + way[1] * part.DirectionZ) * part.WaveNumber;
-			angle = angle +
-					Rate{
-						part.WaveNumber * (part.DirectionX * restX + part.DirectionZ * restZ) + part.Phase,
-						part.WaveNumber * part.DirectionX,
-						part.WaveNumber * part.DirectionZ,
-						-part.AngularFrequency
-					};
-			const Rate sine = Through(angle, std::sin(angle.Value), std::cos(angle.Value));
-			const Rate cosine = Through(angle, std::cos(angle.Value), -std::sin(angle.Value));
-			// Short waves are gone before the shore.
-			const float stays = std::exp(-2.2f * part.WaveNumber * part.WaveNumber);
-			const Rate rise = (isLong * (1.0f - stays) + stays) * part.Amplitude;
-			const Rate atSea = rise * way[2];
-			sea.Add(atSea, sine, cosine);
-			run.Add(rise * way[3], sine, cosine);
-
-			// It travels across its crests, which the ground has turned.
-			const float number = std::sqrt(angle.X * angle.X + angle.Z * angle.Z);
-			const float stretch = number / part.WaveNumber;
-			const float towardX = number > 1.0e-6f ? angle.X / number : part.DirectionX;
-			const float towardZ = number > 1.0e-6f ? angle.Z / number : part.DirectionZ;
-			const Rate moved = atSea * sideways * sine * part.Sharpness;
-			movedX = movedX - moved * towardX;
-			movedZ = movedZ - moved * towardZ;
-			const float turning =
-				atSea.Value * part.AngularFrequency * (below > 0.0f ? std::exp(-number * below) : 1.0f);
-			point.Velocity.X += towardX * turning * part.Sharpness * stretch * cosine.Value;
-			point.Velocity.Z += towardZ * turning * part.Sharpness * stretch * cosine.Value;
-			point.Velocity.Y += turning * sine.Value;
-			crowded += atSea.Value * stretch;
-			height += atSea.Value;
+	ShorePoint ShoreOver(const ShoreView &shore, const WaveSet &set, const core::Vector3 &place) {
+		// Newton's method on two unknowns, as in `CompiledWater::At`. The matrix has no two
+		// sides alike here, since the ground turns the waves.
+		const Shallows shallows = ShallowsOf(set);
+		float restX = place.X, restZ = place.Z, missX = 0.0f, missZ = 0.0f;
+		Swept swept;
+		for (int step = 0; step < FINDING_STEPS; step++) {
+			swept = Sweep(shore, set, shallows, restX, restZ);
+			missX = restX + swept.MovedX.Value - place.X;
+			missZ = restZ + swept.MovedZ.Value - place.Z;
+			if (std::fabs(missX) + std::fabs(missZ) < FOUND) break;
+			const float xAlongX = 1.0f + swept.MovedX.X, zAlongZ = 1.0f + swept.MovedZ.Z;
+			const float determinant = std::max(xAlongX * zAlongZ - swept.MovedX.Z * swept.MovedZ.X, 0.05f);
+			restX -= (zAlongZ * missX - swept.MovedX.Z * missZ) / determinant;
+			restZ -= (xAlongX * missZ - swept.MovedZ.X * missX) / determinant;
 		}
-		// How many times closer together than at sea the crests are.
-		const float stretch = height > 1.0e-6f ? crowded / height : 1.0f;
-
-		// No wave is much higher than the water is deep. What is over that has broken.
-		const Rate half = sea.Length(), one = Inverse(half);
-		const Rate most =
-			AtLeast(depth, 0.0f) * MOST_OF_DEPTH + Step(FELT_FULLY, SHORE_FELT_DEPTH, depth) * 40.0f + 0.02f;
-		const Rate full = half * 2.0f;
-		const Rate broken = Step(0.75f, 1.15f, full * Inverse(most)) * Step(0.0f, 0.15f, depth);
-		const Rate amplitude = Least(full, most) * 0.5f;
-		// In shallow water a crest leans until its front is as steep as water stands.
-		const Rate isShallow = (Step(1.5f, 5.0f, depth * Inverse(AtLeast(full, 0.05f))) * -1.0f + 1.0f) *
-							   (Step(FELT_FULLY, SHORE_FELT_DEPTH, depth) * -1.0f + 1.0f);
-		const float longest = set.Count > 0 ? set.Waves[0].WaveNumber : 0.0f;
-		const Rate stands = AtLeast(amplitude * (-3.0f * longest * stretch / STEEPEST_FRONT) + 1.0f, 0.0f);
-		const Rate lean = Least(isShallow * MOST_LEAN, stands);
-		const Rate surface = amplitude * Leaning(sea.Up * one, sea.Aside * one * -1.0f, lean, broken);
-
-		// Over the last of the water the wave turns into a level that climbs the ground.
-		const Rate climbing = run.Length(), atRun = Inverse(climbing);
-		const Rate level =
-			climbing * 2.2f *
-			(Leaning(run.Up * atRun, run.Aside * atRun * -1.0f, Rate{LEVEL_LEAN}, Rate{1.0f}) * 0.72f + 0.2f);
-		const Rate isLand = Step(0.0f, 0.9f, depth) * -1.0f + 1.0f;
-		const Rate water = Mix(surface, level, isLand);
-		const Rate film = water - ground;
-		// On a gentle slope a thin sheet runs up, and against a wall the water stands level.
-		const Rate isSheet = Step(-0.75f, 0.15f, ground);
-		const Rate keeps = (sheet * -1.0f + 1.0f) * isSheet * -1.0f + 1.0f;
-		const Rate top = ground + (film.Value > 0.0f ? film * keeps : film);
-
-		point.Offset = {movedX.Value, top.Value, movedZ.Value};
-		point.XAlongX = 1.0f + movedX.X;
-		point.XAlongZ = movedX.Z;
-		point.ZAlongX = movedZ.X;
-		point.ZAlongZ = 1.0f + movedZ.Z;
-		const core::Vector3 normal{
-			top.Z * point.ZAlongX - point.ZAlongZ * top.X,
-			point.ZAlongZ * point.XAlongX - point.XAlongZ * point.ZAlongX,
-			point.XAlongZ * top.X - top.Z * point.XAlongX
-		};
-		point.Normal = normal.Unit();
-		point.Crowding = std::clamp(1.0f - normal.Y, 0.0f, 1.0f);
-		point.Ground = ground.Value;
-		point.Film = film.Value > 0.0f ? film.Value * keeps.Value : film.Value;
-		point.Broken = broken.Value;
-
-		// What of the rise and fall the waves by themselves do not have is in it at every depth.
-		point.Velocity.Y += top.T - sea.Up.T;
-		// A wave that broke moves less water along, and the sheet runs up and down the slope.
-		const float left = amplitude.Value * one.Value * (1.0f - isLand.Value);
-		const float slope = ground.X * ground.X + ground.Z * ground.Z;
-		const float climb = level.T / (slope + 0.01f);
-		const float runs = std::sqrt(slope) * std::fabs(climb);
-		const float share = isLand.Value * (runs > FASTEST_SHEET ? FASTEST_SHEET / runs : 1.0f);
-		point.Velocity.X = point.Velocity.X * left + ground.X * climb * share;
-		point.Velocity.Z = point.Velocity.Z * left + ground.Z * climb * share;
-		return point;
+		Shaped shaped = Shape(swept, set);
+		// The surface is as good as flat over what is left of the way.
+		const core::Vector3 &normal = shaped.Point.Normal;
+		if (std::fabs(missX) + std::fabs(missZ) < FOUND)
+			shaped.Point.Offset.Y += (normal.X * missX + normal.Z * missZ) / std::max(normal.Y, 0.2f);
+		return Moving(swept, shaped, set.Count, std::max(shaped.Point.Offset.Y - place.Y, 0.0f));
 	}
 }

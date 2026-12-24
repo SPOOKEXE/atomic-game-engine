@@ -112,7 +112,7 @@ namespace {
 		ocean.Shore = shore;
 		ocean.SurfaceY = 3.0f;
 		ocean.Bounds = {{-HALF, -DEPTH, -HALF}, {HALF, DEPTH, HALF}};
-		std::vector<float> normals, matrices, speeds, misses;
+		std::vector<float> normals, matrices, speeds, misses, drifts;
 		float least = 1.0f, steepest = 0.0f, highest = 0.0f;
 		for (float x = -80.0f; x < 80.0f; x += 2.3f)
 			for (float z = -80.0f; z < 80.0f; z += 2.1f) {
@@ -138,6 +138,11 @@ namespace {
 				const auto found = ocean.At({x + point.Offset.X, 20.0f, z + point.Offset.Z});
 				REQUIRE(found.has_value());
 				misses.push_back(std::fabs(found->Height - 3.0f - point.Offset.Y));
+				const auto under = ocean.At({x + point.Offset.X, 2.3f + point.Offset.Y, z + point.Offset.Z});
+				REQUIRE(under.has_value());
+				drifts.push_back(
+					(under->Velocity - water::EvaluateShore(shore, set, x, z, 0.7f).Velocity).Magnitude()
+				);
 				steepest = std::max(
 					steepest, std::hypot(point.Normal.X, point.Normal.Z) / std::max(point.Normal.Y, 0.01f)
 				);
@@ -152,8 +157,9 @@ namespace {
 		CHECK(most(normals) < 0.02f);
 		// How the way waves travel turns is left out of it, and a body finds the water anyway.
 		CHECK(most(matrices) < 0.15f);
-		CHECK(most(misses) < 0.01f);
-		CHECK(misses.back() < 0.1f);
+		CHECK(most(misses) < 0.001f);
+		CHECK(misses.back() < 0.02f);
+		CHECK(most(drifts) < 0.02f);
 		CHECK(most(speeds) < 0.05f);
 		CHECK(least > 0.15f);
 		CHECK(steepest < 2.2f);

@@ -145,24 +145,8 @@ namespace engine::water {
 		// The water of an ocean at a place in the box of its shore, or nothing where the
 		// ground is dry at this moment.
 		std::optional<WaterSample> OnShore(const CompiledWater &water, const Vector3 &place) {
-			// The rest point under the place, as in `CompiledWater::At`. The matrix has no
-			// two sides alike here, since the ground turns the waves.
-			float restX = place.X, restZ = place.Z;
-			ShorePoint point;
-			bool found = false;
-			for (int step = 0; step < INVERSE_STEPS; step++) {
-				point = EvaluateShore(water.Shore, water.Waves, restX, restZ);
-				const float missX = restX + point.Offset.X - place.X;
-				const float missZ = restZ + point.Offset.Z - place.Z;
-				found = std::fabs(missX) + std::fabs(missZ) < 1.0e-4f;
-				if (found) break;
-				const float determinant =
-					std::max(point.XAlongX * point.ZAlongZ - point.XAlongZ * point.ZAlongX, 0.05f);
-				restX -= (point.ZAlongZ * missX - point.XAlongZ * missZ) / determinant;
-				restZ -= (point.XAlongX * missZ - point.ZAlongX * missX) / determinant;
-			}
-			const float below = std::max(water.SurfaceY + point.Offset.Y - place.Y, 0.0f);
-			if (!found || below > 0.0f) point = EvaluateShore(water.Shore, water.Waves, restX, restZ, below);
+			const ShorePoint point =
+				ShoreOver(water.Shore, water.Waves, {place.X, place.Y - water.SurfaceY, place.Z});
 			if (!(point.Film > 0.0f)) return std::nullopt;
 			WaterSample sample;
 			sample.Body = water.Body;
