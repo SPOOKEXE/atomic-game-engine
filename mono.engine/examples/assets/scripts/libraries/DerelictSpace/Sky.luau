@@ -1,0 +1,489 @@
+--!strict
+-- The shader of everything outside the station, as one pass over the empty part of the picture.
+--
+-- **Why a pass and not a sphere.** A pass has no mesh, so nothing can be cut off by the far plane
+-- and no depth is asked to hold a planet. The planet stands at an endless distance for every set,
+-- which is right: a station's length changes nothing about a horizon 2,300 km away. It costs only
+-- where no wall is in front, so a porthole pays for a porthole.
+--
+-- **Why computed and not baked.** From 400 km up a pixel of a 2560x1440 view covers 0.2 km below
+-- and the view holds 2,000 km. An image as fine as that would be 10,000 texels wide.
+--
+-- Lengths are kilometres. The planet's own frame has the eye over its pole at y, and the ground is
+-- a flat map of what lies around that point (`q`), true to length along every line from the middle.
+return [==[
+#pragma parameter vec4 turn = 0, 0, 0, 1 // the camera's rotation in the planet's frame
+#pragma parameter vec3 sun = 0.35, 0.75, 0.55 // towards the sun, planet's frame
+#pragma parameter float look = 0 // 0 day, 1 night, 2 sunrise
+#pragma parameter vec3 below = 0, 0, 0 // the ground colour of the sky this is drawn over
+#pragma parameter float drift = 0 // kilometres flown since the cut
+#pragma parameter vec3 up = 0, 1, 0 // the world's up in the planet's frame
+#pragma parameter float stars = 1
+
+const float RADIUS = 6371.0;
+const float ALTITUDE = 400.0;
+const float AIR = 8.0; // scale height
+const vec3 RAYLEIGH = vec3(0.0058, 0.0135, 0.0331); // a kilometre at sea level
+const float PI = 3.14159265;
+
+const vec2 STORM = vec2(70.0, -540.0);
+const float STORM_SIZE = 330.0;
+
+vec3 Spun(vec4 by, vec3 v) { return v + 2.0 * cross(by.xyz, cross(by.xyz, v) + by.w * v); }
+
+// These two are all that knows the camera. The way a pixel looks, in the planet's frame.
+vec3 RayAt(vec2 uv) {
+	vec3 seen = vec3((uv - 0.5) * lighting.Target.xy * vec2(1.0, -1.0), -lighting.View.y);
+	return Spun(turn, normalize(seen));
+}
+// The pixel that looks a way, and in z how far that is ahead rather than behind.
+vec3 PixelOf(vec3 way) {
+	vec3 seen = Spun(vec4(-turn.xyz, turn.w), way);
+	return vec3(0.5 + vec2(seen.x, -seen.y) / max(-seen.z, 0.05) * lighting.View.y * lighting.Target.zw, -seen.z);
+}
+
+uint Mix(uint h) {
+	h ^= h >> 15;
+	h *= 0x2c1b3c6du;
+	h ^= h >> 12;
+	h *= 0x297a2d39u;
+	return h ^ (h >> 15);
+}
+uint Cell(ivec2 cell, uint seed) {
+	return Mix(uint(cell.x) * 0x8da6b343u + uint(cell.y) * 0xd8163841u + seed * 0xcb1ab31fu);
+}
+vec2 Unit2(uint h) { return vec2(h & 0xffffu, h >> 16) * (1.0 / 65535.0); }
+vec2 Slope(ivec2 cell, uint seed) { return Unit2(Cell(cell, seed)) * 2.0 - 1.0; }
+
+// Gradient noise about zero, with its slope in yz.
+vec3 Noise(vec2 p, uint seed) {
+	vec2 whole = floor(p);
+	vec2 f = p - whole;
+	ivec2 cell = ivec2(whole);
+	vec2 a = Slope(cell, seed), b = Slope(cell + ivec2(1, 0), seed);
+	vec2 c = Slope(cell + ivec2(0, 1), seed), d = Slope(cell + ivec2(1, 1), seed);
+	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+	vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+	float va = dot(a, f), vb = dot(b, f - vec2(1, 0));
+	float vc = dot(c, f - vec2(0, 1)), vd = dot(d, f - vec2(1, 1));
+	float value = va + u.x * (vb - va) + u.y * (vc - va) + u.x * u.y * (va - vb - vc + vd);
+	vec2 slope = a + u.x * (b - a) + u.y * (c - a) + u.x * u.y * (a - b - c + d) +
+		du * (u.yx * (va - vb - vc + vd) + vec2(vb, vc) - va);
+	return vec3(value, slope);
+}
+
+// How much of a pattern `size` km wide a pixel `pixel` km wide can show.
+float Shown(float size, float pixel) { return smoothstep(1.6, 4.0, size / pixel); }
+
+vec2 Turned(vec2 v, float angle) {
+	float s = sin(angle), c = cos(angle);
+	return vec2(c * v.x - s * v.y, s * v.x + c * v.y);
+}
+
+// Sum of octaves from `size` km down to what the pixel shows. x the value, yz a slope for the light:
+// finer octaves count less in it than in truth, or low sun turns every cloud to fur.
+vec3 Detail(vec2 q, float size, float fall, int octaves, float pixel, uint seed) {
+	vec3 sum = vec3(0.0);
+	float weight = 1.0, tilt = 6.0 / size;
+	for (int i = 0; i < octaves; i++) {
+		float shown = Shown(size, pixel);
+		if (shown <= 0.0) break;
+		vec3 n = Noise(q / size, seed + uint(i));
+		sum += vec3(n.x, Turned(n.yz, -0.65 * float(i)) * tilt) * weight * shown;
+		weight *= fall;
+		size *= 0.47;
+		tilt *= 1.6;
+		q = Turned(q, 0.65) + 17.3;
+	}
+	return sum;
+}
+
+// Fibres that run outwards from the storm's middle. The pattern closes on itself around it.
+vec3 Fibre(vec2 from, float radius, float pixel) {
+	const int AROUND = 210;
+	float turnAt = (atan(from.y, from.x) / (2.0 * PI) + 0.5) * float(AROUND);
+	float outAt = log(max(radius, 5.0)) * 3.0;
+	ivec2 cell = ivec2(floor(vec2(turnAt, outAt)));
+	vec2 f = vec2(turnAt, outAt) - vec2(cell);
+	int next = (cell.x + 1) % AROUND;
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	float a = Unit2(Cell(ivec2(cell.x, cell.y), 40u)).x, b = Unit2(Cell(ivec2(next, cell.y), 40u)).x;
+	float c = Unit2(Cell(ivec2(cell.x, cell.y + 1), 40u)).x, d = Unit2(Cell(ivec2(next, cell.y + 1), 40u)).x;
+	float wide = 2.0 * PI * radius / float(AROUND);
+	float fade = smoothstep(0.35, 0.8, radius / STORM_SIZE) * Shown(wide, pixel);
+	float along = mix(b - a, d - c, u.y) * 6.0 * f.x * (1.0 - f.x);
+	vec2 side = vec2(-from.y, from.x) / max(radius, 1.0);
+	return vec3(mix(mix(a, b, u.x), mix(c, d, u.x), u.y) * 2.0 - 1.0, side * along) * fade;
+}
+
+// Where the land is: above zero is land, about 1 deep inland. The storm stands over open sea.
+float Land(vec2 q, float pixel) {
+	vec2 bent = q + 60.0 * Noise(q / 310.0, 71u).yz;
+	float land = Noise(bent / 900.0 + 0.37, 70u).x * 1.5 + Detail(bent, 260.0, 0.55, 8, pixel, 74u).x * 0.32;
+	float far = length((q - STORM) * vec2(1.0, 0.8)) / 1000.0;
+	return land - 0.42 + 0.42 * smoothstep(0.55, 1.6, far);
+}
+
+struct Cloud {
+	float Cover; // 0 to 1, what is hidden below
+	float Thick; // 0 a veil, 1 a tower
+	vec2 Slope; // of the top, for the light
+};
+
+// The clouds over `q`. `octaves` is how fine they are, fewer for a shadow.
+Cloud Clouds(vec2 q, float pixel, int octaves) {
+	vec2 from = q - STORM;
+	float radius = length(from);
+	float reach = log(max(radius, 5.0) / STORM_SIZE);
+	// The whole weather is wound up around the storm, tighter towards the eye, so its arms and the
+	// broken cloud around it come out of the same noise.
+	float wound = 2.3 * min(reach, 0.95);
+	vec2 s = Turned(from, wound);
+
+	vec3 wide = Noise(s / 560.0, 1u);
+	vec3 middle = Noise(s / 190.0 + 4.7, 2u);
+	vec2 bent = s + 30.0 * middle.zy * vec2(-1.0, 1.0);
+	vec3 coarse = Detail(bent, 84.0, 0.7, 2, pixel, 10u);
+	// Towers are too young to be wound up, so what is smaller than 25 km keeps its own shape.
+	vec2 loose = q + 9.0 * coarse.x * vec2(1.0, -0.6);
+	vec3 fine = Detail(loose, 24.0, 0.66, octaves, pixel, 20u);
+
+	float edge = radius / STORM_SIZE + 0.55 * middle.x + 0.35 * wide.x + 0.3 * coarse.x + 0.16 * fine.x;
+	float shield = 1.0 - smoothstep(0.42, 1.05, edge);
+	float ring = exp(-pow((radius / STORM_SIZE - 1.35) * 1.3, 2.0));
+	float weather = -0.36 + 0.9 * wide.x + 0.6 * middle.x + 0.3 * ring;
+	float raw = weather + 0.62 * coarse.x + 0.66 * fine.x;
+
+	Cloud cloud;
+	cloud.Cover = smoothstep(0.0, 0.2, raw);
+	cloud.Thick = smoothstep(-0.05, 0.62, raw);
+	cloud.Slope = fine.yz;
+	if (octaves > 6) {
+		// Fair weather clouds a few kilometres wide in flocks, and ice too thin to hide the sea.
+		vec3 small = Detail(q + 5.0 * fine.yx, 6.5, 0.72, 5, pixel, 45u);
+		float flock = smoothstep(-0.16, 0.3, Noise(s / 300.0 + 8.0, 46u).x + 0.35 * middle.x + 0.3 * coarse.x);
+		float puff = smoothstep(0.1, 0.4, small.x * 0.95 + flock * 0.42 - 0.36);
+		cloud.Thick = max(cloud.Thick, puff * (0.35 + 0.45 * small.x));
+		cloud.Slope += small.yz * puff * (1.0 - cloud.Cover) * 0.5;
+		cloud.Cover = max(cloud.Cover, puff * 0.9);
+		float ice = clamp(0.1 + 0.9 * Noise(Turned(s, 0.6) / vec2(420.0, 90.0), 47u).x + 0.5 * coarse.x + 0.25 * fine.x, 0.0, 0.42);
+		cloud.Cover = max(cloud.Cover, ice);
+	}
+	if (shield > 0.0) {
+		// Storms within the storm: heaps that stand out of the smooth shield along its arms.
+		float heap = smoothstep(0.0, 0.42, middle.x + 0.7 * coarse.x + 0.25 * fine.x) * smoothstep(40.0, 130.0, radius);
+		// Streaks wound tighter than the arms, and fibres of ice blown outwards across them.
+		float tight = 3.7 * reach;
+		vec3 streak = Detail(Turned(from, tight) + 14.0 * fine.yx, 78.0, 0.55, min(octaves, 5), pixel * 1.5, 30u);
+		vec3 fibre = Fibre(from, radius, pixel);
+		float veil = 0.52 + 0.3 * streak.x + 0.5 * coarse.x + 0.36 * middle.x + 0.12 * fibre.x + heap * (0.36 + 0.5 * fine.x);
+		veil += 0.2 * exp(-pow((radius - 34.0) / 26.0, 2.0));
+		cloud.Thick = mix(cloud.Thick, clamp(veil, 0.0, 1.15), shield);
+		cloud.Cover = mix(cloud.Cover, 1.0, shield);
+		vec2 smoothSlope = Turned(streak.yz, -tight) * 0.32 + Turned(coarse.yz, -wound) * 0.35 + fibre.yz * 0.5;
+		cloud.Slope = mix(cloud.Slope, cloud.Slope * (0.08 + 0.85 * heap) + smoothSlope, shield);
+		float eye = radius + 6.0 * streak.x + 3.0 * fine.x;
+		cloud.Cover *= radius < 60.0 ? 0.25 + 0.75 * smoothstep(9.0, 13.0, eye) : 1.0;
+		// The wall that falls into the eye.
+		cloud.Slope -= from / max(radius, 1.0) * 1.7 * exp(-pow((radius - 16.0) / 7.0, 2.0));
+	}
+	return cloud;
+}
+
+vec3 Water(vec3 normal, vec3 view, float rough) {
+	// Cox and Munk's slopes of a sea in a fresh wind, for the light the sun throws back.
+	vec3 middle = normalize(sun - view);
+	float level = max(dot(middle, normal), 0.01);
+	float tangent = (1.0 - level * level) / (level * level);
+	float slopes = exp(-tangent / rough) / (PI * rough);
+	float grazing = 0.02 + 0.98 * pow(1.0 - max(dot(middle, sun), 0.0), 5.0);
+	return vec3(1.0, 0.96, 0.88) * grazing * slopes / (4.0 * max(-dot(view, normal), 0.12) * pow(level, 4.0));
+}
+
+vec3 DayGround(vec2 q, vec3 normal, vec3 view, float pixel) {
+	float land = Land(q, pixel);
+	vec3 sea = mix(vec3(0.002, 0.009, 0.026), vec3(0.003, 0.016, 0.042), 0.5 + 0.8 * Noise(q / 330.0, 60u).x);
+	sea += vec3(0.004, 0.05, 0.05) * smoothstep(-0.09, 0.0, land);
+	sea += Water(normal, view, 0.045) * 0.5;
+	vec3 ground = sea;
+	if (land > -0.02) {
+		vec3 rough = Detail(q, 120.0, 0.7, 8, pixel, 90u);
+		// Green where it rains, by the sea and in patches; dry and pale far inland.
+		float dry = smoothstep(-0.15, 0.75, 0.55 * rough.x + 0.8 * land + 1.1 * Noise(q / 520.0 + 3.0, 98u).x);
+		vec3 soil = mix(vec3(0.012, 0.034, 0.008), vec3(0.052, 0.062, 0.02), clamp(0.5 + 1.1 * rough.x, 0.0, 1.0));
+		soil = mix(soil, vec3(0.17, 0.125, 0.06) * (1.0 + 0.8 * rough.x), dry);
+		soil *= 1.0 - 0.12 * dot(rough.yz, sun.xz);
+		ground = mix(sea, soil, smoothstep(-0.004, 0.012, land));
+	}
+	// A shadow lies away from the sun, by the height of the cloud.
+	Cloud above = Clouds(q + sun.xz / max(sun.y, 0.2) * 7.0, max(pixel, 1.2), 5);
+	ground *= 1.0 - 0.72 * above.Cover * above.Thick;
+
+	Cloud cloud = Clouds(q, pixel, 9);
+	vec3 top = normalize(vec3(-cloud.Slope.x * 0.5, 1.0, -cloud.Slope.y * 0.5));
+	float lit = max(dot(top, sun), 0.0) / max(sun.y, 0.3);
+	float white = mix(0.2, 0.98, cloud.Thick) * mix(0.28, 1.0, clamp(lit, 0.0, 1.3));
+	// Ice too thin to be white takes the blue of the air below it.
+	vec3 colour = white * mix(vec3(0.5, 0.86, 1.2), vec3(0.93, 0.98, 1.09), smoothstep(0.0, 0.4, cloud.Thick)) + vec3(0.006, 0.02, 0.045);
+	return mix(ground, colour, cloud.Cover * mix(0.5, 1.0, cloud.Thick));
+}
+
+// A light `wide` km across at `away`, never narrower than the pixel, with its power kept.
+float Lamp(float away, float wide, float pixel) {
+	float drawn = max(wide, pixel * 0.75);
+	return exp(-away * away / (drawn * drawn)) * (wide * wide) / (drawn * drawn);
+}
+
+// Where the town of a cell stands, in cells, and its two chances.
+vec4 TownOf(ivec2 cell, uint seed) {
+	uint h = Cell(cell, seed);
+	return vec4(vec2(cell) + 0.5 + (Unit2(h) - 0.5) * 0.86, Unit2(Mix(h + 77u)));
+}
+
+float Link(vec2 at, vec2 from, vec2 to) {
+	vec2 along = to - from, off = at - from;
+	return length(off - along * clamp(dot(off, along) / dot(along, along), 0.0, 1.0));
+}
+
+// Towns on a grid of `size` km, and the roads that join each to its neighbours. x the towns,
+// y the roads, z the share of the towns that burns white. `rough` frays the edges of towns.
+vec3 Network(vec2 q, float size, float wide, float road, float share, float rough, float pixel, uint seed) {
+	vec2 at = q / size;
+	ivec2 home = ivec2(floor(at));
+	vec4 town[16];
+	for (int n = 0; n < 16; n++) town[n] = TownOf(home + ivec2(n & 3, n >> 2) - 1, seed);
+	vec3 sum = vec3(0.0);
+	for (int n = 0; n < 16; n++) {
+		int x = n & 3, y = n >> 2;
+		if (x < 3 && y < 3) {
+			float power = town[n].z < share ? 0.1 + 2.2 * pow(town[n].w, 6.0) : 0.0;
+			float lamp = power * Lamp(length(at - town[n].xy) * size * rough, wide * (0.4 + town[n].w), pixel);
+			sum.x += lamp;
+			sum.z += lamp * step(0.8, fract(town[n].w * 53.0));
+		}
+		// A link is lit less the less there is at its ends.
+		if (x < 3 && town[n].z < share * 1.15)
+			sum.y += Lamp(Link(at, town[n].xy, town[n + 1].xy) * size, road, pixel) * step(0.3, fract(town[n].z * 91.0));
+		if (y < 3 && town[n].w < 0.75)
+			sum.y += Lamp(Link(at, town[n].xy, town[n + 4].xy) * size, road, pixel) * step(town[n].z, share * 1.15);
+	}
+	return sum;
+}
+
+vec3 Cities(vec2 q, float pixel, float land) {
+	if (land < -0.02) return vec3(0.0);
+	float shore = smoothstep(-0.006, 0.006, land);
+	// People live by the sea and along rivers, and hardly at all in between.
+	float crowd = 0.52 + 1.2 * Noise(q / 430.0 + 9.1, 100u).x + 0.8 * Noise(q / 120.0, 101u).x + 0.35 * exp(-land * 12.0);
+	crowd = clamp(crowd, 0.02, 1.0) * shore;
+
+	vec3 bend = Noise(q / 21.0, 104u);
+	vec2 bent = q + bend.yz * 1.1 + 0.14 * Noise(q / 5.0, 105u).yz;
+	vec3 streets = Detail(q, 5.5, 0.85, 5, pixel, 110u);
+	float grain = clamp(0.3 + 1.7 * streets.x, 0.05, 2.0);
+
+	// Great cities: a white core, suburbs that thin out in arms.
+	float core = 0.0, suburbs = 0.0;
+	vec2 at = q / 165.0;
+	ivec2 home = ivec2(floor(at - 0.5));
+	for (int n = 0; n < 4; n++) {
+		vec4 city = TownOf(home + ivec2(n & 1, n >> 1), 130u);
+		if (crowd + 0.8 * city.z < 0.5) continue;
+		vec2 away = (at - city.xy) * 165.0;
+		float size = 6.0 + 17.0 * city.w * city.w;
+		float far = length(away) / size;
+		vec2 side = away / max(length(away), 0.1);
+		float arms = far * max(0.45, 1.0 + 0.9 * bend.x + 0.8 * streets.x + 0.9 * Noise(side * 1.9 + city.zw * 40.0, 131u).x);
+		core += exp(-arms * arms * 7.0) * (0.5 + city.w);
+		suburbs += exp(-1.05 * max(arms, 0.0)) * (0.45 + city.w);
+	}
+
+	float near = clamp(crowd * 0.85 + suburbs, 0.0, 1.0);
+	float frayed = clamp(1.0 + 1.6 * streets.x + 0.5 * bend.x, 0.45, 2.6);
+	vec3 trunk = Network(q + bend.yz * 3.0, 78.0, 2.4, 0.42, 0.55 + 0.45 * crowd, frayed, pixel, 140u);
+	vec3 local = Network(bent, 17.0, 0.95, 0.2, 0.2 + 0.75 * near, frayed, pixel, 120u);
+	vec3 small = Network(bent + 5.0, 5.2, 0.42, 0.14, near * near * 0.85, 1.0, pixel, 121u);
+	float dust = max(Noise(q / 1.7, 108u).x, 0.0) * Shown(1.7, pixel) * near * near;
+	float beads = clamp(0.55 + 2.6 * Noise(q / 2.6, 107u).x, 0.12, 1.8);
+	float sprawl = clamp(0.35 + 0.9 * grain, 0.0, 1.8);
+	float towns = (trunk.x * 1.5 + local.x * 1.7) * sprawl + small.x * 1.3;
+	float roads = (trunk.y * 0.34 + local.y * (0.05 + 0.3 * near) + small.y * 0.22 * near) * beads;
+	vec3 lights = vec3(1.0, 0.57, 0.23) * (towns + roads + suburbs * grain * grain * 0.5 + dust * 0.7);
+	lights += vec3(0.8, 0.9, 1.0) * (trunk.z * 0.4 + local.z * 0.7 + small.z) * 0.8;
+	lights += vec3(1.0, 0.8, 0.52) * core * (0.45 + 0.9 * grain) * 2.2;
+	return lights * shore * (0.3 + 0.7 * near);
+}
+
+vec3 NightGround(vec2 q, vec3 normal, vec3 view, float pixel) {
+	float land = Land(q, pixel);
+	vec3 ground = mix(vec3(0.0004, 0.0125, 0.0245), vec3(0.0022, 0.0125, 0.02), smoothstep(-0.01, 0.02, land));
+	vec3 lights = Cities(q, pixel, land);
+	Cloud cloud = Clouds(q + vec2(900.0, -2100.0), pixel, 7);
+	float cover = cloud.Cover * mix(0.35, 0.95, cloud.Thick);
+	// The moon stands high. Thin cloud lets the towns through and glows with them.
+	float lit = clamp(1.0 - 0.45 * dot(cloud.Slope, vec2(0.6, -0.35)), 0.25, 1.6);
+	vec3 colour = ground + lights * (1.0 - cover);
+	return mix(colour, vec3(0.018, 0.04, 0.058) * lit * (0.4 + cloud.Thick) + lights * 0.12, cover);
+}
+
+// Curtains of light 100 to 300 km up. Each hangs along a line around the pole at its own distance,
+// so one ray meets each once, and the planet hides those behind its edge.
+vec3 Aurora(vec3 ray, float reach, bool hits) {
+	float across = length(ray.xz);
+	vec2 way = ray.xz / max(across, 1e-5);
+	vec3 sum = vec3(0.0);
+	for (int i = 0; i < 4; i++) {
+		float n = float(i);
+		vec3 fold = Noise(way * (2.6 + n) + n * 7.0, 140u + uint(i));
+		vec3 ripple = Noise(way * (11.0 + 3.0 * n), 150u + uint(i));
+		float away = 1620.0 + 270.0 * n + 420.0 * fold.x + 60.0 * ripple.x;
+		float along = away / across;
+		if (hits && along > reach) continue;
+		float height = ALTITUDE + ray.y * along + away * away / (2.0 * RADIUS);
+		float foot = 104.0 + 10.0 * ripple.x;
+		float rise = max(height - foot, 0.0);
+		// Rays stand in the curtain, sharp in places and washed out in others.
+		float sharp = clamp(0.4 + 1.6 * Noise(way * 6.0 + n, 180u + uint(i)).x, 0.0, 1.0);
+		float pleats = 0.75 + sharp * (0.8 * Noise(way * 38.0 + n * 3.0, 160u + uint(i)).x +
+			0.6 * Noise(way * 120.0, 164u + uint(i)).x * exp(-rise / 60.0));
+		float sheet = clamp(0.35 + 1.9 * Noise(way * 3.1 + 3.0 * n, 170u + uint(i)).x, 0.0, 1.2);
+		float low = smoothstep(foot - 14.0, foot + 12.0, height);
+		vec3 light = vec3(0.08, 0.72, 0.32) * exp(-rise / 30.0) + vec3(0.02, 0.2, 0.12) * exp(-rise / 75.0);
+		light += vec3(0.17, 0.01, 0.07) * exp(-rise / 110.0) * smoothstep(30.0, 130.0, rise);
+		sum += light * low * pleats * sheet;
+	}
+	// It stands around the pole, which lies to one side of the sunrise.
+	float side = dot(way, normalize(vec2(0.86, -0.5)));
+	return sum * smoothstep(0.25, 0.85, side) * 0.4;
+}
+
+vec3 Stars(vec3 ray) {
+	vec3 a = abs(ray);
+	int axis = a.x > a.y && a.x > a.z ? 0 : a.y > a.z ? 1 : 2;
+	vec2 face = axis == 0 ? ray.yz / a.x : axis == 1 ? ray.xz / a.y : ray.xy / a.z;
+	uint seed = 200u + uint(axis) * 2u + (ray[axis] > 0.0 ? 1u : 0u);
+	vec3 sum = vec3(0.0);
+	float wide = 0.75 / lighting.View.y;
+	for (int layer = 0; layer < 2; layer++) {
+		float cells = layer == 0 ? 23.0 : 61.0;
+		vec2 at = face * cells;
+		ivec2 cell = ivec2(floor(at));
+		uint h = Cell(cell, seed + uint(layer) * 16u);
+		vec2 more = Unit2(Mix(h + 9u));
+		if (more.x > 0.24) continue;
+		float away = length(at - vec2(cell) - 0.06 - 0.88 * Unit2(h)) / cells;
+		float power = layer == 0 ? 0.05 + 1.1 * pow(more.y, 7.0) : 0.02 + 0.07 * more.y;
+		vec3 tint = mix(vec3(1.0, 0.8, 0.62), vec3(0.7, 0.83, 1.0), fract(more.x * 71.0));
+		sum += tint * power * exp(-away * away / (wide * wide));
+	}
+	return sum * stars;
+}
+
+// The air at the edge at night: sunlight that comes round the planet, and the air's own faint glow.
+// `passes` is how high above the ground the ray goes by.
+vec3 Dusk(vec3 ray, float passes) {
+	vec2 way = ray.xz / max(length(ray.xz), 1e-5);
+	float eye = RADIUS + ALTITUDE;
+	// The highest ground under the ray stands this far round from below the eye.
+	float round = acos(clamp(RADIUS / eye, 0.0, 1.0));
+	vec3 at = vec3(way.x * sin(round), cos(round), way.y * sin(round));
+	float height = max(passes, 0.0);
+	// Where the sun is down at that place, only air above the planet's shadow is lit.
+	float down = max(-dot(at, sun), 0.0);
+	float shadow = RADIUS * (1.0 / sqrt(max(1.0 - down * down, 0.05)) - 1.0);
+	float thick = 70.7 * exp(-height / AIR);
+	vec3 depth = RAYLEIGH * AIR * thick;
+	// Low light is red for all the air it came through; higher up blue comes through.
+	vec3 light = (1.0 - exp(-depth * vec3(1.0, 1.4, 1.9))) * exp(-depth * vec3(0.9, 1.25, 1.0)) * vec3(0.34, 0.86, 2.3);
+	light += vec3(1.5, 0.6, 0.14) * exp(-pow((height - 1.0) / 4.2, 2.0)) * 0.8;
+	light += vec3(0.42, 0.44, 0.46) * exp(-pow((height - 9.0) / 5.0, 2.0)) * 0.8;
+	float lit = exp(-shadow / 15.0);
+	float glow = pow(max(dot(way, normalize(sun.xz)), 0.0), 7.0);
+	vec3 colour = light * lit * (0.34 + 1.5 * glow);
+	// Dust far up, brown towards the sun.
+	colour += vec3(0.055, 0.026, 0.017) * exp(-pow((height - 58.0) / 30.0, 2.0)) * lit * (0.35 + 1.5 * glow);
+	// Airglow, 90 km up, all around.
+	colour += vec3(0.007, 0.0065, 0.0035) * exp(-pow((height - 90.0) / 9.0, 2.0));
+	colour += vec3(0.003, 0.010, 0.022) * exp(-height / 14.0);
+	return colour * smoothstep(-9.0, 0.0, passes);
+}
+
+// How much of the sun's disc is over the ground's edge and not behind a wall.
+float SunSeen() {
+	float over = sun.y < 0.0 ? smoothstep(-5.0, 6.0, (RADIUS + ALTITUDE) * length(sun.xz) - RADIUS) : 1.0;
+	if (over <= 0.0) return 0.0;
+	vec3 at = PixelOf(sun);
+	if (at.z < 0.05) return 0.0;
+	vec2 wide = 0.0035 * lighting.View.y * lighting.Target.zw;
+	float open = 0.0;
+	for (int n = 0; n < 8; n++) {
+		float angle = float(n) * 2.4;
+		vec2 tap = at.xy + vec2(cos(angle), sin(angle)) * wide * sqrt((float(n) + 0.5) / 8.0);
+		// Out of the picture nothing says what is in front, so the glow only fades with distance.
+		open += any(notEqual(clamp(tap, 0.0, 1.0), tap)) || IsSky(tap) ? 0.125 : 0.0;
+	}
+	return over * open;
+}
+
+// The sun's disc, which walls hide, and the glow in the lens, which lies over them.
+vec3 Disc(float away) { return vec3(60.0, 50.0, 38.0) * smoothstep(0.0058, 0.0042, away); }
+vec3 Glare(float away) {
+	return vec3(1.0, 0.76, 0.46) * (0.0005 / (away * away + 0.0001)) + vec3(1.0, 0.56, 0.24) * exp(-away * 11.0) * 0.12;
+}
+
+// What the engine's own sky put behind everything: its ground colour, fading to black at the horizon.
+vec3 Backdrop(vec3 ray) {
+	return below * (1.0 - smoothstep(-0.4, 0.0, dot(ray, up)));
+}
+
+vec4 Pass(PassInput i) {
+	bool empty = IsSky(i.UV);
+	float seen = look < 1.5 ? 0.0 : SunSeen();
+	if (!empty && seen <= 0.0) return vec4(0.0);
+	vec3 ray = RayAt(i.UV);
+	float fromSun = acos(clamp(dot(ray, sun), -1.0, 1.0));
+	vec4 before = Colour(i.UV);
+	if (!empty) return vec4(before.rgb + Glare(fromSun) * seen, 1.0);
+
+	float eye = RADIUS + ALTITUDE;
+	float across = length(ray.xz);
+	// The height at which the ray goes by the ground's edge; below zero it meets the ground.
+	float passes = ray.y < 0.0 ? eye * across - RADIUS : 1e6;
+	float reach = -eye * ray.y - sqrt(max(-passes * (2.0 * RADIUS + passes), 0.0));
+	float pixel = reach / lighting.View.y;
+	float ground = clamp(0.5 - passes / max(pixel, 1e-3), 0.0, 1.0);
+	vec3 colour = vec3(0.0);
+	float airmass = 70.7 * exp(-max(passes, 0.0) / AIR);
+	if (ground > 0.0) {
+		vec3 at = vec3(ray.x * reach, eye + ray.y * reach, ray.z * reach) / RADIUS;
+		float flatLength = length(at.xz);
+		vec2 q = at.xz / max(flatLength, 1e-6) * atan(flatLength, at.y) * RADIUS;
+		q.y -= drift;
+		float level = max(-dot(at, ray), 0.0);
+		float fine = pixel / sqrt(max(level, 0.05));
+		float slant = 1.0 / (level + 0.0134 * exp(-level * 11.0) + 0.012);
+		colour = look < 0.5 ? DayGround(q, at, ray, fine) : NightGround(q + vec2(2600.0, 900.0), at, ray, fine);
+		colour *= exp(-RAYLEIGH * AIR * slant * (look < 0.5 ? 1.0 : 0.5));
+		airmass = mix(airmass, slant, ground);
+	}
+	colour *= ground;
+	if (look < 0.5) {
+		colour += vec3(0.56, 0.75, 0.88) * 0.56 * (1.0 - exp(-RAYLEIGH * AIR * 0.5 * airmass));
+	} else {
+		colour += vec3(0.004, 0.015, 0.024) * (1.0 - exp(-RAYLEIGH * AIR * 2.0 * airmass)) * ground;
+		colour += Dusk(ray, passes);
+		colour += Aurora(ray, reach, ground > 0.5);
+		colour += Stars(ray) * (1.0 - ground) * smoothstep(20.0, 90.0, passes);
+	}
+	if (passes > 0.0) colour += Disc(fromSun) * (1.0 - ground);
+	colour += Glare(fromSun) * seen;
+	// Glass, smoke and dust were drawn before this. What they added stays over the planet.
+	vec3 over = max(before.rgb - Backdrop(ray), vec3(0.0));
+	if (fromSun < 0.06) over = min(over, vec3(1.0));
+	colour += over;
+	// Half a step of the screen's 256, or the dark air shows as rings.
+	float grain = Unit2(Cell(ivec2(gl_FragCoord.xy), 250u)).x - 0.5;
+	colour = max(colour + 0.012 * grain * pow(max(colour, vec3(1e-5)), vec3(0.55)), vec3(0.0));
+	return vec4(colour, 1.0);
+}
+]==]
