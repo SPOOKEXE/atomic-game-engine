@@ -8,11 +8,14 @@ local Kit = require(script.Parent.Parent.DerelictKit)
 type Look = { Material: Material, Color: Color3?, Glow: number? }
 type Member = { Item: Item, At: CFrame }
 -- Either parts of its own or others that stand round it.
-export type Item = { Pieces: { { Part: MeshPart, Offset: CFrame } }, Members: { Member } }
+type Piece = { Part: MeshPart, Offset: CFrame }
+export type Item = { Pieces: { Piece }, Members: { Member } }
 export type MakeOptions = {
 	-- 1 beside the camera, 0.5 and 0.25 further off.
 	Detail: number?,
 	Seed: number?,
+	-- False keeps bare metal bare on a thing of low detail, for what stands near the camera.
+	Painted: boolean?,
 	-- What the parts of a kit surface wear instead of it.
 	Wear: { [string]: Look }?,
 }
@@ -25,12 +28,20 @@ shelf.Parent = ReplicatedStorage
 local DARK = { "Metal", "Metal", "Black", "Metal", "Metal", "Black", "Metal", "Metal", "White", "Metal", "Black" }
 local BLOCKS = { "Metal", "Metal", "Metal", "Black", "Metal", "Metal", "Aluminium", "Metal", "Black", "White", "Metal" }
 
-local Stock = { Triangles = 0, Placed = 0, Draws = 0, Dark = DARK, Blocks = BLOCKS }
+local Stock = { Triangles = 0, Placed = 0, Parts = 0, Runs = 0, Dark = DARK, Blocks = BLOCKS }
 
 -- Thin trim. On all that stands far off its shadow is smaller than a pixel and still one more draw.
 local TRIM: { [string]: boolean } = { Rubber = true, Hose = true, Copper = true, Aluminium = true, Sage = true, Red = true, Cloth = true, Yellow = true, Orange = true }
 
-type Order = { Batch: Kit.Batch, Name: string, Wear: { [string]: Look }?, Item: Item, Far: boolean }
+-- Bare metal shows what is round it, and that is black space: a hull of it is a hole beside the
+-- white rings. What stands far off wears grey paint in its place.
+local PAINT: { [string]: Color3 } = {
+	Metal = Color3.fromRGB(146, 141, 132),
+	Aluminium = Color3.fromRGB(196, 192, 183),
+	Copper = Color3.fromRGB(150, 116, 88),
+}
+
+type Order = { Batch: Kit.Batch, Name: string, Wear: { [string]: Look }?, Item: Item, Far: boolean, Painted: boolean }
 type Wish = { Item: Item, Parent: Instance, Frame: CFrame, Scale: number, Placed: { [BasePart]: CFrame } }
 -- What was built and placed since the last Finish.
 local orders: { Order } = {}
@@ -45,42 +56,49 @@ function Stock.Make(name: string, build: (batch: Kit.Batch) -> (), options: Make
 	build(batch)
 	Stock.Triangles += Kit.Triangles(batch)
 	local item: Item = { Pieces = {}, Members = {} }
-	table.insert(orders, { Batch = batch, Name = name, Wear = choice.Wear, Item = item, Far = batch.Detail <= 0.5 })
+	table.insert(orders, { Batch = batch, Name = name, Wear = choice.Wear, Item = item, Far = batch.Detail <= 0.5, Painted = batch.Detail <= 0.5 and choice.Painted ~= false })
 	return item
 end
 
 -- One item out of others that stand round it, so a hub is one arm five times and costs the
--- triangles of one. Copies of a mesh are one draw.
+-- triangles of one.
 function Stock.Group(members: { Member }): Item
 	return { Pieces = {}, Members = members }
 end
 
-local function stand(item: Item, wish: Wish, inner: CFrame)
+type Place = { Piece: Piece, Inner: CFrame, Wish: Wish }
+
+-- Every piece of an item with its place, the pieces of its members included.
+local function gather(item: Item, wish: Wish, inner: CFrame, into: { Place })
 	for _, member in item.Members do
-		stand(member.Item, wish, inner * member.At)
+		gather(member.Item, wish, inner * member.At, into)
 	end
 	for _, piece in item.Pieces do
-		local from = piece.Part
-		local part = Instance.new("MeshPart")
-		part.Name = from.Name
-		part.Anchored = true
-		part.CanCollide, part.CanQuery, part.CanTouch = false, false, false
-		part.CastShadow = from.CastShadow
-		part.MeshId = from.MeshId
-		part.Size = from.Size * wish.Scale
-		local offset = inner * piece.Offset
-		offset = offset.Rotation + offset.Position * wish.Scale
-		part.CFrame = wish.Frame * offset
-		part.Color = from.Color
-		part.Transparency = from.Transparency
-		part.EmissiveTint = from.EmissiveTint
-		part.EmissiveStrength = from.EmissiveStrength
-		part.MaterialInstance = from.MaterialInstance
-		part.Parent = wish.Parent
-		wish.Placed[part] = offset
-		Stock.Draws += 1
-		Stock.Placed += from.TrianglesCount
+		table.insert(into, { Piece = piece, Inner = inner, Wish = wish })
 	end
+end
+
+local function stand(place: Place)
+	local from, wish = place.Piece.Part, place.Wish
+	local part = Instance.new("MeshPart")
+	part.Name = from.Name
+	part.Anchored = true
+	part.CanCollide, part.CanQuery, part.CanTouch = false, false, false
+	part.CastShadow = from.CastShadow
+	part.MeshId = from.MeshId
+	part.Size = from.Size * wish.Scale
+	local offset = place.Inner * place.Piece.Offset
+	offset = offset.Rotation + offset.Position * wish.Scale
+	part.CFrame = wish.Frame * offset
+	part.Color = from.Color
+	part.Transparency = from.Transparency
+	part.EmissiveTint = from.EmissiveTint
+	part.EmissiveStrength = from.EmissiveStrength
+	part.MaterialInstance = from.MaterialInstance
+	part.Parent = wish.Parent
+	wish.Placed[part] = offset
+	Stock.Parts += 1
+	Stock.Placed += from.TrianglesCount
 end
 
 -- Stands an item at a frame, `scale` times its size, and answers its parts with their places on
@@ -88,7 +106,11 @@ end
 function Stock.Put(item: Item, parent: Instance, frame: CFrame, scale: number?): { [BasePart]: CFrame }
 	local wish: Wish = { Item = item, Parent = parent, Frame = frame, Scale = scale or 1, Placed = {} }
 	if #orders == 0 then
-		stand(item, wish, CFrame.identity)
+		local places: { Place } = {}
+		gather(item, wish, CFrame.identity, places)
+		for _, place in places do
+			stand(place)
+		end
 	else
 		table.insert(wishes, wish)
 	end
@@ -104,6 +126,10 @@ function Stock.Finish()
 	for index, parts in Kit.PlaceAll(list) do
 		local order = orders[index]
 		for surface, part in parts do
+			local paint = if order.Painted then PAINT[surface] else nil
+			if paint ~= nil then
+				Kit.Apply(part, "White", { Tint = paint })
+			end
 			local look = if order.Wear ~= nil then order.Wear[surface] else nil
 			if look ~= nil then
 				part.MaterialInstance = look.Material
@@ -117,8 +143,31 @@ function Stock.Finish()
 			table.insert(order.Item.Pieces, { Part = part, Offset = part.CFrame })
 		end
 	end
+	-- The renderer draws parts in the order they were made and joins only neighbours that wear the
+	-- same mesh. So all copies of a piece stand up one after the other, whichever item they are of.
+	local places: { Place } = {}
 	for _, wish in wishes do
-		stand(wish.Item, wish, CFrame.identity)
+		gather(wish.Item, wish, CFrame.identity, places)
+	end
+	local copies: { [Piece]: { Place } } = {}
+	for _, place in places do
+		local same = copies[place.Piece]
+		if same == nil then
+			same = {}
+			copies[place.Piece] = same
+		end
+		table.insert(same, place)
+	end
+	for _, order in orders do
+		for _, piece in order.Item.Pieces do
+			local same = copies[piece]
+			if same ~= nil then
+				Stock.Runs += 1
+				for _, place in same do
+					stand(place)
+				end
+			end
+		end
 	end
 	table.clear(orders)
 	table.clear(wishes)
@@ -132,6 +181,8 @@ function Stock.Show(parts: { [BasePart]: CFrame }, on: boolean)
 		for _, light in part:GetChildren() do
 			if light:IsA("PointLight") then
 				(light :: PointLight).Enabled = on
+			elseif light:IsA("SpotLight") then
+				(light :: SpotLight).Enabled = on
 			end
 		end
 	end
