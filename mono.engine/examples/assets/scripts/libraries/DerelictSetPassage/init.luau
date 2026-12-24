@@ -1,96 +1,161 @@
 --!strict
--- The passage of the station: shots 6 and 7.
-local Lighting = game:GetService("Lighting")
-
-local Beams = require(script.Beams)
-local Plan = require(script.Plan)
+-- The passage of the station: shots 6 and 7 of the Derelict film.
+--
+-- A corridor without weight. The sun comes through slots on the right and is nearly all the
+-- light there is: the rest of the picture is lit by what the patches on the lockers throw
+-- back, which takes the traced frame. `Plan.luau` has the measures and the sun's direction,
+-- `Shell.luau` what the corridor is made of, `Fittings.luau` the left side, `Adrift.luau`
+-- what floats, and `Beams.luau` the light in the air.
+local Kit = require(script.Parent.DerelictKit) :: any
 local Types = require(script.Parent.DerelictShow.Types)
+
+local Adrift = require(script.Adrift)
+local Beams = require(script.Beams)
+local Fittings = require(script.Fittings)
+local Plan = require(script.Plan)
+local Shell = require(script.Shell)
 
 local v = Vector3.new
 
-local COLOURS = {
-	Pale = Color3.fromRGB(188, 186, 178),
-	Steel = Color3.fromRGB(96, 98, 102),
-	Dark = Color3.fromRGB(38, 40, 44),
-	Green = Color3.fromRGB(94, 118, 98),
-	Red = Color3.fromRGB(150, 20, 26),
-}
+-- Stretches of the corridor by how near the camera comes: bays and doorways from one number
+-- to another, and how fine they are made.
+local STRETCHES = { { 0, 2, 1 }, { 3, 4, 0.5 }, { 5, Plan.Doors - 1, 0.25 } }
+-- Where the left hand pushes off, and the hips above it.
+local PUSH = CFrame.new(-0.76, 1.08, -1.85)
+
+local beacon: Part? = nil
+local home = CFrame.identity
+
+local function lamp(parent: Instance, name: string, at: Vector3, colour: Color3, brightness: number, range: number): Part
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Size = Vector3.one * 0.02
+	part.CFrame = home * CFrame.new(at)
+	part.Transparency = 1
+	part.Anchored = true
+	part.CanCollide, part.CastShadow = false, false
+	part.Parent = parent
+	local light = Instance.new("PointLight")
+	light.Color = colour
+	light.Brightness = brightness
+	light.Range = range
+	light.Shadows = false
+	light.Parent = part
+	return part
+end
 
 local function build(parent: Instance, origin: CFrame)
-	local function box(name: string, colour: string, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): Part
-		local part = Instance.new("Part")
-		part.Name = name
-		part.Size = v(x1 - x0, y1 - y0, z1 - z0)
-		part.CFrame = origin * CFrame.new((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)
-		part.Color = COLOURS[colour]
-		part.Anchored = true
-		part.CanCollide = false
-		part.Parent = parent
-		return part
-	end
-	local half, high, far = Plan.Half, Plan.High, -Plan.Bay * (Plan.Doors - 1)
-	box("Floor", "Dark", -1.6, 1.6, -0.2, 0, far - 4, Plan.Back)
-	box("Ceiling", "Steel", -1.6, 1.6, high, high + 0.2, far - 4, Plan.Back)
-	box("Left", "Pale", -half - 0.2, -half, 0, high, far, Plan.Back)
-	box("BackWall", "Pale", -1.6, 1.6, 0, high, Plan.Back, Plan.Back + 0.2)
-	box("FarWall", "Pale", -1.6, 1.6, 0, high, far - 4.2, far - 4)
-	local deep = Plan.WindowDeep
-	for bay = 0, Plan.Doors - 1 do
-		local middle = Plan.Middle(bay)
-		local near = if bay == 0 then Plan.Back else middle + Plan.Bay / 2
-		local low, top = Plan.WindowY - Plan.WindowHigh / 2, Plan.WindowY + Plan.WindowHigh / 2
-		box("Sill", "Pale", half, half + deep, 0, low, middle - 1.5, near)
-		box("Lintel", "Pale", half, half + deep, top, high, middle - 1.5, near)
-		box("Jamb", "Pale", half, half + deep, low, top, middle - 1.5, middle - Plan.WindowWide / 2)
-		box("Jamb", "Pale", half, half + deep, low, top, middle + Plan.WindowWide / 2, near)
-		for bar = 1, Plan.Panes - 1 do
-			local z = middle - Plan.WindowWide / 2 + Plan.WindowWide * bar / Plan.Panes
-			box("Bar", "Dark", half + deep - 0.03, half + deep, low, top, z - Plan.Bar / 2, z + Plan.Bar / 2)
+	home = origin
+	for index, stretch in STRETCHES do
+		local batch, straps = Kit.Batch(stretch[3], 60 + index), Kit.Batch(stretch[3], 70 + index)
+		for bay = stretch[1], stretch[2] do
+			Shell.Bay(batch, straps, bay)
+			Shell.Door(batch, bay)
+			Fittings.Bay(batch, parent, origin, bay)
+			task.wait()
 		end
+		if index == 1 then
+			Shell.Back(batch)
+			local places = Fittings.RedLamps(batch, { 1, 2 })
+			for _, at in places do
+				lamp(parent, "RedLamp", at, Color3.fromRGB(255, 34, 20), 0.55, 1.5)
+			end
+		elseif index == 3 then
+			Shell.Room(batch)
+		end
+		Kit.Place(batch, parent, origin, { Name = "Passage" .. index })
+		local parts = Kit.Place(straps, parent, origin, { Name = "Straps" .. index })
+		if parts.Cloth ~= nil then
+			Kit.Apply(parts.Cloth, "Cloth", { Tint = Color3.fromRGB(190, 58, 26) })
+		end
+		task.wait()
 	end
-	for door = 0, Plan.Doors - 1 do
-		local z = -Plan.Bay * door
-		local wide, front, back = Plan.DoorWide / 2, z + Plan.DoorDeep / 2, z - Plan.DoorDeep / 2
-		box("DoorLeft", "Steel", -half, -wide, 0, high, back, front)
-		box("DoorRight", "Steel", wide, half, 0, high, back, front)
-		box("DoorTop", "Steel", -wide, wide, Plan.DoorLow + Plan.DoorHigh, high, back, front)
+
+	-- The strip lamps are tired: a pool of warm light under each doorway and no more.
+	for door = 0, Plan.Doors - 2 do
+		lamp(parent, "Strip", v(0, 2.05, -Plan.Bay * door + 0.42), Color3.fromRGB(255, 208, 150), if door == 0 then 0.22 else 0.4, 2.6)
 	end
-	for index = 0, 4 do
-		box("Locker", "Green", -half, -half + 0.12, 0.1, 2.0, -2.8 + index * 0.52, -2.3 + index * 0.52)
+	local far = -Plan.Bay * (Plan.Doors - 1)
+	lamp(parent, "RoomCold", v(-1.1, 1.7, far - 1.6), Color3.fromRGB(176, 214, 255), 4, 6)
+	lamp(parent, "RoomWarm", v(1.2, 1.6, far - 2.2), Color3.fromRGB(255, 190, 110), 4, 6)
+
+	-- The lamp that turns, on the bulkhead of the first doorway.
+	local turning = lamp(parent, "Beacon", v(-1.24, 1.98, -Plan.Bay + 0.33), Color3.new(), 0, 0.1)
+	local old = turning:FindFirstChildOfClass("PointLight")
+	if old ~= nil then
+		old:Destroy()
 	end
-	box("Bag", "Red", -0.95, -0.4, 1.0, 1.3, 0.9, 1.2)
-	box("Photo", "Pale", -0.21, 0.01, 1.4, 1.555, 2.1, 2.101)
+	local spot = Instance.new("SpotLight")
+	spot.Color = Color3.fromRGB(255, 34, 20)
+	spot.Angle = 80
+	spot.Range = 6
+	spot.Brightness = 5
+	spot.Shadows = true
+	spot.Face = Enum.NormalId.Front
+	spot.Parent = turning
+	beacon = turning
+
+	Adrift.Build(parent, origin)
 	Beams.Build(parent, origin)
-	Beams.Dust(0.05)
+
+	local astronaut = script.Parent:FindFirstChild("DerelictAstronaut")
+	if astronaut ~= nil then
+		local places = (require(astronaut :: any) :: any).Places
+		-- The palm lies on the third locker, fingers up and ahead.
+		local palm = CFrame.fromMatrix(v(-1.146, PUSH.Y + 0.12, PUSH.Z + 0.05), v(0, 0.42, 0.9).Unit, Vector3.xAxis)
+		places("PushOff", { Wall = origin * palm })
+	end
 end
+
+local function step(shot: number, seconds: number)
+	Adrift.Step(shot, seconds)
+	if beacon ~= nil then
+		-- Level, one turn in 1.6 seconds, and from the wall it only ever shows one half of it.
+		beacon.CFrame = home * CFrame.new(-1.24, 1.98, -Plan.Bay + 0.36) * CFrame.Angles(0, -math.rad(seconds * 225 + shot * 40), 0) * CFrame.Angles(math.rad(-8), 0, 0)
+	end
+end
+
+-- Hips of the astronaut in shot 6, who looks back past the camera.
+local CATCH = CFrame.lookAlong(v(0.6, 1.0, 1.72), v(-0.82, 0, 0.57))
 
 local SET: Types.SetModule = {
 	Name = "Passage",
 	Build = build,
-	Step = function(_shot: number, _seconds: number)
-		local sun = Plan.Sun
-		Lighting.ClockTime = 12 + math.deg(math.asin(sun.X)) / 15
-		Lighting.GeographicLatitude = math.deg(math.atan2(sun.Z, sun.Y))
-		Lighting.Brightness = 6 / sun.Y
-		local traced = workspace:GetAttribute("Raster") ~= true
-		Lighting.RenderingProfile = if traced then "Ray Traced Quality" else "Raster Upscaled"
+	Step = step,
+	Held = function(shot: number): { [string]: BasePart }
+		local photo = Adrift.Photo()
+		return if shot == 6 and photo ~= nil then { Photo = photo :: BasePart } else {}
+	end,
+	Follow = function(_shot: number, _seconds: number, figure: Types.Figure)
+		local visor = home:ToObjectSpace(figure:At("Visor"))
+		-- The helmet, and the chest and pack below it.
+		local head = visor:PointToWorldSpace(v(0, 0, 0.16))
+		Beams.Block(head, 0.18, head - visor.YVector * 0.42 + visor.ZVector * 0.06, 0.27)
 	end,
 	Shots = {
 		{
 			Id = 6, Seconds = 5, Look = "PassageSun",
 			Keys = {
-				{ At = 0, Eye = v(-0.38, 1.58, 3.3), Aim = v(0.12, 1.36, 1.2), Fov = 52, Roll = 5, Focus = 1.1 },
-				{ At = 1, Eye = v(-0.36, 1.55, 3.0), Aim = v(0.14, 1.4, 1.0), Fov = 52, Roll = 2, Focus = 0.9 },
+				{ At = 0, Eye = v(-0.36, 1.6, 3.02), Aim = v(0.06, 1.42, 1.3), Fov = 52, Roll = 6, Focus = 1.1 },
+				{ At = 0.45, Eye = v(-0.32, 1.57, 2.88), Aim = v(0.1, 1.42, 1.2), Fov = 52, Roll = 4, Focus = 0.95 },
+				{ At = 1, Eye = v(-0.27, 1.55, 2.76), Aim = v(0.16, 1.45, 1.1), Fov = 52, Roll = 2, Focus = 1 },
 			},
-			Cues = { { At = 0, Clip = "CatchPhoto", From = CFrame.lookAlong(v(0.95, 0.9, 2.0), v(-0.94, 0, 0.3)), To = CFrame.lookAlong(v(0.62, 0.98, 1.9), v(-0.94, 0, 0.3)) } },
+			Cues = {
+				{ At = 0, Clip = "CatchPhoto", From = CATCH + v(0.16, -0.05, 0.02), To = CATCH + v(0.1, -0.03, 0.0) },
+				{ At = 1.5, Clip = "CatchPhoto", From = CATCH + v(0.1, -0.03, 0.0), To = CATCH },
+			},
 		},
 		{
 			Id = 7, Seconds = 3.3, Look = "PassageSun",
 			Keys = {
-				{ At = 0, Eye = v(0.42, 1.42, -0.3), Aim = v(-0.5, 1.25, -2.6), Fov = 54, Roll = -4 },
-				{ At = 1, Eye = v(0.36, 1.46, -2.2), Aim = v(-0.1, 1.3, -6.5), Fov = 54, Roll = 3 },
+				{ At = 0, Eye = v(-0.3, 1.5, -0.26), Aim = v(-0.78, 1.28, -2.2), Fov = 56, Roll = -5, Focus = 1.6 },
+				{ At = 0.4, Eye = v(-0.24, 1.47, -0.7), Aim = v(-0.5, 1.26, -3.4), Fov = 56, Roll = -2, Focus = 2 },
+				{ At = 1, Eye = v(-0.02, 1.42, -1.9), Aim = v(-0.05, 1.26, -6.4), Fov = 56, Roll = 3, Focus = 3.4 },
 			},
-			Cues = { { At = 0, Clip = "PushOff", From = CFrame.lookAlong(v(-0.45, 1.05, -2.2), v(0.15, 0, -1)), To = CFrame.lookAlong(v(0, 1.15, -7), v(0.05, 0, -1)) } },
+			Cues = {
+				{ At = 0, Clip = "PushOff", From = PUSH },
+				{ At = 0.6, Clip = "PushOff", From = PUSH, To = CFrame.new(-0.02, 1.16, -6.1) * CFrame.Angles(0, 0, math.rad(-10)) },
+			},
 		},
 	},
 }

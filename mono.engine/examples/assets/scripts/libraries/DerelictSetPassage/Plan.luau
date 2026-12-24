@@ -6,17 +6,19 @@
 -- is, lies before it at +Z. Bay `n` lies between doorway n - 1 and doorway n.
 local Plan = {
 	-- From the middle to a wall, and up to the ceiling.
-	Half = 1.35,
+	Half = 1.55,
+	-- How far lockers and racks stand out from the left wall.
+	Locker = 0.4,
 	High = 2.5,
 	Bay = 3,
 	-- Doorways, and bay 0 to its back wall.
 	Doors = 9,
 	Back = 4.6,
 	-- The opening of a doorway, and how thick the bulkhead round it is.
-	DoorWide = 2.1,
-	DoorHigh = 2.16,
+	DoorWide = 1.9,
+	DoorHigh = 2.1,
 	DoorLow = 0.06,
-	DoorCorner = 0.42,
+	DoorCorner = 0.44,
 	DoorDeep = 0.34,
 	-- The slot of a window: its middle, its size, the depth of the wall it is cut in and the
 	-- bars that part it.
@@ -28,7 +30,7 @@ local Plan = {
 	Bar = 0.035,
 	-- Towards the sun. Low enough that a patch lies at the height of a hand on the far wall,
 	-- and a little behind the camera, so patches go on ahead of the window they come from.
-	Sun = Vector3.new(0.915, 0.33, 0.232).Unit,
+	Sun = Vector3.new(0.915, 0.29, 0.232).Unit,
 }
 
 -- The middle of bay `n` along Z.
