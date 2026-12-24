@@ -20,6 +20,8 @@ export type Shown = {
 	-- The right hand holds its thing between fingertips and not in the fist: the frame of the thing's
 	-- middle as seen from between them.
 	Pinch: CFrame?,
+	-- How bright the lamps on the helmet and the pack are.
+	Lamps: number?,
 	-- The page on the wrist unit: 0 the suit, 1 the call.
 	Page: number?,
 }
@@ -105,6 +107,7 @@ local POINT: Rig.Fingers = { { 0.45, 0.6, 0.5, -0.5 }, { 0.12, 0.12, 0.08 }, { 1
 local PRESS = Rig.Pressed()
 local RAIL = Rig.Closed(0.022)
 local STICK = Rig.Closed(0.019)
+local CORD = Rig.Closed(0.012)
 local TORCH = Rig.Closed(0.02)
 local THIN = Rig.Sheet()
 local CHIP = Rig.Pinched(0.036)
@@ -278,6 +281,84 @@ all.Tether = {
 				right
 			),
 		}
+	end,
+}
+
+-- --- shots 1 and 14: out on a safety line ----------------------------------------------
+
+-- The left fist by the hip, closed on the line that comes from the belt and goes away behind.
+local function OnLine(time: number, chest: CFrame): Rig.Arm
+	local slack = Motion.Wander3(time - 0.4, 67, 0.1)
+	local place = CFrame.new(v(-0.44, -0.36, -0.13) + slack * 0.018) * CFrame.fromMatrix(Vector3.zero, v(-0.1, 0.6, -0.8), v(-1, -0.1, 0.05))
+	return ArmOf(chest * OnBar(place), "Left", CORD, chest:VectorToWorldSpace(v(-0.8, -0.5, 0.6)))
+end
+
+-- Seen from behind at ten metres, so every gesture is wide and slow. The hand shades the visor while
+-- the head goes along the torn ring, then the arm goes out and points at it.
+all.Scout = {
+	Places = {},
+	Room = { Kind = "Day", Up = v(0.33, 0.89, 0.31), Back = v(0.4, 0, -0.9) },
+	Act = function(time: number): Shown
+		local drift = Motion.Wander3(time, 19, 0.06)
+		local reach = Motion.Number(time, { { At = 0, To = 0 }, { At = 2.6, To = 1, Over = 1.7 } })
+		local hips = CFrame.new(drift * 0.03) * CFrame.Angles(rad(-10) - rad(5) * reach + 0.05 * drift.X, rad(7) * reach + 0.06 * drift.Y, rad(4) - rad(7) * reach)
+		local trunk = Trunk(time, hips, v(0.06 - 0.12 * reach, 0.16 * reach, 0.04 - 0.1 * reach), 1.5)
+		local rest = Idle(time, trunk.Chest, "Right", 0)
+		local shade = trunk.Chest * Hand(v(0.215, 0.475, -0.255), v(-1, 0.22, -0.12), v(0.12, 0.9, -0.42))
+		local ring = trunk.Chest * Hand(v(0.43, 0.25, -0.47), v(0.42, 0.18, -0.9), v(0.2, 1, 0.3))
+		local right = Motion.Frame(time, {
+			{ At = 0, To = rest.Hand },
+			{ At = 0.1, To = shade, Over = 1.35, Bow = v(0.09, 0, -0.05) },
+			{ At = 2.55, To = ring, Over = 1.5, Bow = v(0.07, 0.03, 0) },
+		})
+		local pole = trunk.Chest:VectorToWorldSpace(Motion.Vector(time, {
+			{ At = 0, To = v(0.7, -0.7, 0.4) },
+			{ At = 0.1, To = v(1, -0.35, 0.05), Over = 1.2 },
+			{ At = 2.55, To = v(0.8, -0.7, 0.2), Over = 1.4 },
+		}))
+		local look = Motion.Vector(time, {
+			{ At = 0, To = v(-0.2, 0.1, 0.02) },
+			{ At = 0.3, To = v(0.12, -0.12, 0.03), Over = 1.3 },
+			{ At = 1.5, To = v(0.05, 0.42, -0.02), Over = 1.6 },
+			{ At = 3.2, To = v(0.08, 0.3, 0), Over = 1.4 },
+		})
+		local fingers = Fingers(time, { { At = 0, To = LOOSE }, { At = 0.4, To = Rig.Between(PRESS, LOOSE, 0.2), Over = 0.9 }, { At = 2.8, To = POINT, Over = 0.9 } })
+		local left, rightLeg = Trailing(time - 0.2 * reach, trunk.Hips, 0.72 + 0.25 * reach, 0.05)
+		return { Body = Compose(trunk, look + HeadLife(time), OnLine(time, trunk.Chest), ArmOf(right, "Right", Alive(fingers, time, 9, 0.04), pole), left, rightLeg), Lamps = 1 }
+	end,
+}
+
+-- Dark against the sunrise. Two slow waves, over before the title comes up at 4.2 s, and then only
+-- the drift, with the arm half up as if the light were warm.
+all.Signal = {
+	Places = {},
+	Room = { Kind = "Night", Up = v(-0.3, 0.95, -0.1), Back = v(-0.2, 0, 1) },
+	Act = function(time: number): Shown
+		local drift = Motion.Wander3(time, 37, 0.05)
+		local up = Motion.Number(time, { { At = 0, To = 0 }, { At = 0.1, To = 1, Over = 1.3 }, { At = 3.3, To = 0.42, Over = 2.2 } })
+		local waves = Motion.Number(time, { { At = 0, To = 0 }, { At = 0.8, To = 1, Over = 0.8 }, { At = 3.0, To = 0, Over = 0.9 } })
+		-- The body gives way to the arm a little later and much less.
+		local swing = math.sin((time - 1.15) * 2 * math.pi / 1.3) * waves
+		local after = math.sin((time - 1.4) * 2 * math.pi / 1.3) * waves
+		local hips = CFrame.new(drift * 0.03) * CFrame.Angles(rad(-8) + 0.05 * drift.X, 0.07 * drift.Y - 0.05 * up, rad(-3) * up - 0.02 * after + 0.04 * drift.Z)
+		local trunk = Trunk(time, hips, v(0.04, -0.05 * up, -0.07 * up - 0.02 * after), 1.5)
+		local rest = Idle(time, trunk.Chest, "Right", 0)
+		local high = trunk.Chest * Hand(v(0.42 + 0.115 * swing, 0.6 - 0.03 * math.abs(swing), -0.1), v(0.25 + 0.5 * swing, 1, -0.1), v(-0.1, 0.05, 1))
+		local half = trunk.Chest * Hand(v(0.6, 0.34, -0.18), v(0.4, 0.9, -0.3), v(0.1, 0.3, 1))
+		local right = Motion.Frame(time, {
+			{ At = 0, To = rest.Hand },
+			{ At = 0.1, To = high, Over = 1.3, Bow = v(0.12, 0, -0.06) },
+			{ At = 3.3, To = half, Over = 2.2, Bow = v(0.04, 0, 0) },
+		})
+		local pole = trunk.Chest:VectorToWorldSpace(v(0.8 + 0.2 * up, -0.7 + 0.1 * up, 0.35))
+		local look = Motion.Vector(time, {
+			{ At = 0, To = v(-0.1, -0.1, 0) },
+			{ At = 0.2, To = v(0.16, -0.16, -0.06), Over = 1.4 },
+			{ At = 3.6, To = v(0.04, -0.06, 0.03), Over = 2.4 },
+		})
+		local fingers = Fingers(time, { { At = 0, To = LOOSE }, { At = 0.4, To = OPEN, Over = 0.8 }, { At = 3.5, To = Rig.Between(OPEN, LOOSE, 0.7), Over = 1.6 } })
+		local left, rightLeg = Trailing(time - 0.1 * after, trunk.Hips, 0.6, 0.06)
+		return { Body = Compose(trunk, look + HeadLife(time), OnLine(time, trunk.Chest), ArmOf(right, "Right", Alive(fingers, time, 9, 0.05), pole), left, rightLeg), Lamps = 1 }
 	end,
 }
 
