@@ -170,7 +170,7 @@ namespace engine::render {
 		// build instead of failing to look right.
 		constexpr uint32_t PARTICLE_STATE_WORDS = 15;
 		constexpr uint32_t PARTICLE_STATE_POSITION_WORD = 10;
-		constexpr uint32_t PARTICLE_EMITTER_WORDS = 5;
+		constexpr uint32_t PARTICLE_EMITTER_WORDS = 7;
 
 		// The block's parameters, in a table indexed by block. Forces and spawn
 		// configuration live here without widening a particle row.
@@ -457,15 +457,16 @@ namespace engine::render {
 		// allocator grows geometrically under its own hard ceiling and publishes the
 		// resulting row count. Mirroring that count here keeps absolute block ranges
 		// valid and makes one host growth exactly one resident device growth.
-		if (Particles.States != nullptr) {
-			// A changed declared capacity is exceptional, but the old pool can still
-			// be referenced by queued frames. Drain it before replacing either half.
-			gpu::WaitForIdle(Device, "particle pool growth");
-			gpu::ReleaseBuffer(Device, Particles.States);
-			if (Particles.StateStaging != nullptr) {
-				gpu::ReleaseTransferBuffer(Device, Particles.StateStaging);
-				Particles.StateStaging = nullptr;
-			}
+		// What lives in the old pool goes along. A pool whose first command was never
+		// submitted has no slots, and nothing in it to keep.
+		SDL_GPUBuffer *const old = Particles.States;
+		const uint32_t kept = Particles.Slots * static_cast<uint32_t>(sizeof(effects::ParticleState));
+		const auto releaseOld = [&] {
+			if (old != nullptr) gpu::ReleaseBuffer(Device, old);
+		};
+		if (Particles.StateStaging != nullptr) {
+			gpu::ReleaseTransferBuffer(Device, Particles.StateStaging);
+			Particles.StateStaging = nullptr;
 		}
 
 		SDL_GPUBufferCreateInfo info{};
@@ -475,6 +476,7 @@ namespace engine::render {
 		if (Particles.States == nullptr) {
 			ENGINE_ERROR("particle state pool of {} slots: {}", slots, SDL_GetError());
 			Particles.Slots = 0;
+			releaseOld();
 			return false;
 		}
 
@@ -498,6 +500,7 @@ namespace engine::render {
 			gpu::ReleaseBuffer(Device, Particles.States);
 			Particles.States = nullptr;
 			Particles.Slots = 0;
+			releaseOld();
 			return false;
 		}
 
@@ -511,6 +514,7 @@ namespace engine::render {
 			Particles.StateStaging = nullptr;
 			Particles.States = nullptr;
 			Particles.Slots = 0;
+			releaseOld();
 			return false;
 		}
 
@@ -518,6 +522,10 @@ namespace engine::render {
 			const SDL_GPUTransferBufferLocation source{Particles.StateStaging, 0};
 			const SDL_GPUBufferRegion destination{Particles.States, 0, info.size};
 			gpu::UploadBuffer(copy, &source, &destination, false, "particle states");
+			if (old != nullptr && kept > 0) {
+				const SDL_GPUBufferLocation from{old, 0}, to{Particles.States, 0};
+				SDL_CopyGPUBufferToBuffer(copy, &from, &to, kept, false);
+			}
 			SDL_EndGPUCopyPass(copy);
 		} else {
 			ENGINE_ERROR("particle state pool: could not begin clear pass: {}", SDL_GetError());
@@ -526,9 +534,11 @@ namespace engine::render {
 			Particles.StateStaging = nullptr;
 			Particles.States = nullptr;
 			Particles.Slots = 0;
+			releaseOld();
 			return false;
 		}
 
+		releaseOld();
 		Particles.Slots = slots;
 		ActiveParticleWorld->SubmissionPending = true;
 		ActiveParticleWorld->StateInitialisationPending = true;

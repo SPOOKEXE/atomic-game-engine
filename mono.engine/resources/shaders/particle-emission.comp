@@ -46,13 +46,16 @@ const uint PARAM_SHAPE_STYLE = 48u;
 const uint PARAM_SHAPE_DIRECTION = 49u;
 
 // generation, monotonic spawn index, fractional rate debt, consumed explicit
-// request total, and whether the guaranteed first birth still owes its phase.
-const uint EMITTER_WORDS = 5u;
+// request total, whether the guaranteed first birth still owes its phase, and the
+// rows the block had when it was last stepped.
+const uint EMITTER_WORDS = 7u;
 const uint EMITTER_GENERATION = 0u;
 const uint EMITTER_SPAWNED = 1u;
 const uint EMITTER_PENDING = 2u;
 const uint EMITTER_REQUESTED = 3u;
 const uint EMITTER_PHASE_PENDING = 4u;
+const uint EMITTER_FIRST = 5u;
+const uint EMITTER_CAPACITY = 6u;
 
 const uint BIRTH_WORDS = 10u;
 const uint BIRTH_PLACED = 1u << 31u;
@@ -296,6 +299,27 @@ void Place(uint base, uint row, uint burst) {
 	}
 }
 
+// Brings a block's living particles to the rows the host moved it to. Each goes where its
+// number puts it in the longer ring, so the next births find the free rows. What an
+// earlier block left in the new rows is emptied first.
+void Rehouse(uint from, uint held, uint first, uint capacity, uint generation) {
+	for (uint row = 0u; row < capacity; row++) {
+		states.words[(first + row) * STATE_WORDS + STATE_GENERATION] = 0u;
+	}
+	for (uint row = 0u; row < held; row++) {
+		uint source = (from + row) * STATE_WORDS;
+		float age = uintBitsToFloat(states.words[source + STATE_AGE]);
+		float lifetime = uintBitsToFloat(states.words[source + STATE_LIFETIME]);
+		if (states.words[source + STATE_GENERATION] != generation || age >= lifetime) {
+			continue;
+		}
+		uint target = (first + states.words[source + STATE_SEED] % capacity) * STATE_WORDS;
+		for (uint word = 0u; word < STATE_WORDS; word++) {
+			states.words[target + word] = states.words[source + word];
+		}
+	}
+}
+
 void main() {
 	uint item = gl_GlobalInvocationID.x;
 	if (item >= uint(step_.Delta.y)) {
@@ -327,6 +351,14 @@ void main() {
 		pending = uintBitsToFloat(emitters.words[runtimeAt + EMITTER_PENDING]);
 		handledRequests = emitters.words[runtimeAt + EMITTER_REQUESTED];
 		phasePending = emitters.words[runtimeAt + EMITTER_PHASE_PENDING];
+		uint from = emitters.words[runtimeAt + EMITTER_FIRST];
+		uint held = emitters.words[runtimeAt + EMITTER_CAPACITY];
+		// After a step longer than a life nothing in the old rows is alive, and the host
+		// may have given them to another block.
+		if (from != first || held != capacity) {
+			bool lost = step_.Delta.x >= ParamFloat(base, PARAM_LIFETIME + 1u);
+			Rehouse(from, lost ? 0u : held, first, capacity, generation);
+		}
 	}
 
 	pending += max(ParamFloat(base, PARAM_CONTINUOUS_RATE), 0.0) * step_.Delta.x;
@@ -370,4 +402,6 @@ void main() {
 	emitters.words[runtimeAt + EMITTER_PENDING] = floatBitsToUint(pending);
 	emitters.words[runtimeAt + EMITTER_REQUESTED] = requestedTotal;
 	emitters.words[runtimeAt + EMITTER_PHASE_PENDING] = phasePending;
+	emitters.words[runtimeAt + EMITTER_FIRST] = first;
+	emitters.words[runtimeAt + EMITTER_CAPACITY] = capacity;
 }

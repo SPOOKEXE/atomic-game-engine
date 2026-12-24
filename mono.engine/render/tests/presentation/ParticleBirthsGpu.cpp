@@ -107,9 +107,18 @@ namespace {
 		render::View View;
 		render::ParticleFrame Particles;
 
-		Puffs(FixtureDevice &fixture, bool device, uint32_t world) : Fixture(fixture) {
+		// `rows` is what the pool begins with. With `reserved` the emitter has room for as many
+		// from the start: out of room, a host drops the new and a device the old.
+		Puffs(
+			FixtureDevice &fixture,
+			bool device,
+			uint32_t world,
+			uint32_t rows = 4'096,
+			uint32_t reserved = 512
+		)
+			: Fixture(fixture) {
 			effects::RegisterEffectClasses();
-			effects::InstallParticles(Store, 4'096, 4'096);
+			effects::InstallParticles(Store, rows, 4'096);
 			Store.ResourceMutable<effects::ParticleSystem>()->DeviceStepped = device;
 			scene::PartDesc description;
 			description.Simulated = false;
@@ -125,8 +134,7 @@ namespace {
 			settings.SpreadAngle = {180.0f, 180.0f};
 			settings.LightInfluence = 0.0f;
 			settings.Size = core::NumberSequence{0.6f};
-			// Room for all of it: out of room, a host drops the new and a device the old.
-			effects::ReserveParticles(Store, Emitter, 512);
+			effects::ReserveParticles(Store, Emitter, reserved);
 
 			View.Target = &BIRTH_TARGET;
 			View.World = world;
@@ -227,4 +235,42 @@ TEST_CASE("a burst placed in the world is born there on the device", "[render][g
 	step(200);
 	CHECK(Count(drawn) == 0);
 	CHECK(Count(expected) == 0);
+}
+
+// The block moves to more rows, twice with the whole pool, and its particles go along.
+TEST_CASE(
+	"an emitter whose rate rises keeps its particles and makes all of the new ones on the device",
+	"[render][gpu][particles][births]"
+) {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	constexpr float STEP = 1.0f / 60.0f;
+	Puffs device(fixture, true, 193, 32, 0), host(fixture, false, 194, 32, 0);
+	const CapturedImage empty = Draw(fixture, device.View);
+	const auto step = [&](float rate, int ticks, const char *what) {
+		for (Puffs *world : {&device, &host})
+			world->Store.GetMutable<effects::ParticleEmitter>(world->Emitter)->Rate = rate;
+		std::vector<bool> drawn;
+		for (int tick = 0; tick < ticks; ++tick) {
+			drawn = Covered(empty, device.Step(STEP));
+			host.Simulate(STEP);
+		}
+		const auto &pool = *host.Store.Resource<effects::ParticleSystem>();
+		const std::vector<bool> expected = Expected(pool, device.View.Camera, 0.6f);
+		INFO(
+			what << ": alive " << pool.RuntimeStates[0].Live << ", rows " << pool.Blocks[0].Capacity
+				 << ", drawn on " << Count(drawn) << " pixels of " << Count(expected) << ", apart on "
+				 << Apart(drawn, expected)
+		);
+		REQUIRE(Count(expected) > 100);
+		CHECK(Apart(drawn, expected) * 6 < Count(expected));
+		return pool.Blocks[0].Capacity;
+	};
+	const uint32_t few = step(8.0f, 100, "a low rate");
+	const uint32_t some = step(40.0f, 1, "the tick it rises");
+	CHECK(some > few);
+	CHECK(step(40.0f, 60, "a second later") == some);
+	CHECK(step(200.0f, 1, "the tick it rises again") > some);
+	step(200.0f, 60, "a second after that");
 }
