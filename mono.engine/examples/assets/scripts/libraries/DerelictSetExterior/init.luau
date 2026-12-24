@@ -393,7 +393,7 @@ local function build(parent: Instance, origin: CFrame)
 	end
 	for shot, flight in FLIGHTS do
 		task.wait()
-		cabins[shot] = Tug.Build(parent, stock, flight.Title)
+		cabins[shot] = Tug.Build(parent, stock, flight.Title, shot == 4)
 	end
 	print(string.format("Derelict: exterior built %d triangles in %.2f s and placed them in %.2f s, %d stand in %d parts, %d kinds",
 		Stock.Triangles, made - began, os.clock() - made, Stock.Placed, Stock.Parts, Stock.Runs))

@@ -168,7 +168,7 @@ function Spine.Modules(prefix: string, scale: number): Modules
 end
 
 -- A hub stands in the shade of its ring in every shot, so its paint is paler than the spine's.
-local HUB = { Metal = Stock.Shade(98, 97, 96), Aluminium = Stock.Shade(124, 121, 116), White = Stock.Shade(168, 165, 158) }
+local HUB = { Metal = Stock.Shade(98, 97, 96), Aluminium = Stock.Shade(124, 121, 116) }
 -- Its arms stand out into the sun, and shot 5 sees their feet from thirty metres.
 local ARM = { Metal = Stock.Shade(74, 74, 75), Aluminium = Stock.Shade(96, 94, 90) }
 
@@ -177,38 +177,19 @@ local ARM = { Metal = Stock.Shade(74, 74, 75), Aluminium = Stock.Shade(96, 94, 9
 function Spine.Hub(): Stock.Item
 	local long, radius = 25, 12.5
 	local quarter = Stock.Make("HubWall", function(batch)
-		-- Its near end is under a ribbed shell: there the camera of shot 5 passes, and blocks alone are a
-		-- heap to it and no ship.
-		local open = 17.5
-		local wall = S.ArcPatch(C(0, 0, (open - long) / 2), radius, 0, 90, open)
+		local wall = S.ArcPatch(ID, radius, 0, 90, long)
 		wall.Step = 1
 		G.Cover(batch, wall, {
 			Scale = 4.1, Density = 0.48, Height = 0.32, Panels = Stock.Dark, Blocks = MIXED,
 			Lamps = { "LampAmber", "LampWhite" }, LampChance = 0.35,
 		})
 		for band = 0, 1 do
-			Spine.Windows(batch, G.Part(wall, 0, 0, wall.Width, wall.Height, 0.5), wall.Width * (band + 0.1) / 2, wall.Width * (band + 0.8) / 2, batch.Random:NextNumber(4, open - 4), 0.55, 0.75)
-		end
-		local outline = { { X = 12.95, Y = open - long / 2, NX = 1, NY = 0, Edge = 0 } }
-		for rib = 0, 3 do
-			local y = open - long / 2 + 0.9 + rib * 1.75
-			for _, corner in { { 12.95, 0, 1, 0, 0 }, { 13.55, 0.15, 0.6, -0.8, 0.8 }, { 13.55, 0.6, 0.6, 0.8, 0.8 }, { 12.95, 0.75, 1, 0, 0 } } do
-				table.insert(outline, { X = corner[1], Y = y + corner[2], NX = corner[3], NY = corner[4], Edge = corner[5] })
-			end
-		end
-		table.insert(outline, { X = 12.95, Y = long / 2, NX = 1, NY = 0, Edge = 0 })
-		Kit.Piece(batch)
-		-- One tone out of the plain ones: the shader reads rust and straw out of other numbers.
-		batch.Seed = 0.85
-		S.Lathe(batch, "White", CFrame.Angles(math.pi / 2, 0, 0), outline, 10, 0.25)
-		for _, degrees in { 8, 52 } do
-			S.Box(batch, "Metal", CFrame.Angles(0, 0, math.rad(degrees)) * C(13.4, 0, open - long / 2 + 3.5), v3(0.5, 0.7, 6.6), 0.08)
+			Spine.Windows(batch, G.Part(wall, 0, 0, wall.Width, wall.Height, 0.5), wall.Width * (band + 0.1) / 2, wall.Width * (band + 0.8) / 2, batch.Random:NextNumber(4, long - 4), 0.55, 0.75)
 		end
 	end, { Detail = 0.25, Seed = 77, Paint = HUB })
 	local hoops = Stock.Make("HubHoops", function(batch)
 		for _, z in { -long / 2, -long * 0.18, long * 0.2, long / 2 } do
 			Kit.Piece(batch)
-			batch.Seed = 0.85
 			S.Cylinder(batch, "Metal", C(0, 0, z) * CFrame.Angles(math.pi / 2, 0, 0), radius + 1.1, 1, { Bevel = 0.2, Sides = 40 })
 		end
 	end, { Detail = 0.25, Seed = 78, Paint = HUB })

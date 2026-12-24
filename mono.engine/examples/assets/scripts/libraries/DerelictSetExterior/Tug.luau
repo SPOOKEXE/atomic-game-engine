@@ -553,9 +553,9 @@ end
 export type Goods = { Cabin: Stock.Item, Glass: Stock.Item, Left: Stock.Item, Right: Stock.Item, Radar: Stock.Item }
 
 -- The plates of the desk are painted: bare ones show the black windows and no lamp on them.
-local DESK = { Metal = Stock.Shade(88, 86, 82), Aluminium = Stock.Shade(126, 122, 114), Black = Stock.Shade(58, 56, 54), [BOLT] = Stock.Shade(122, 119, 113) }
+local DESK = { Metal = Stock.Shade(88, 86, 82), Aluminium = Stock.Shade(126, 122, 114), Black = Stock.Shade(58, 56, 54), [BOLT] = Stock.Shade(122, 119, 113), White = Stock.Shade(196, 191, 180), Yellow = Stock.Shade(214, 158, 44) }
 -- The walls have one dark grey: pale plates between black ones are a chequer beside the pilot.
-local WALL = { Metal = Stock.Shade(76, 74, 71), Aluminium = Stock.Shade(98, 95, 90), Black = Stock.Shade(66, 64, 61) }
+local WALL = { Metal = Stock.Shade(76, 74, 71), Aluminium = Stock.Shade(98, 95, 90), Black = Stock.Shade(66, 64, 61), White = Stock.Shade(186, 181, 170), Yellow = Stock.Shade(206, 152, 44) }
 
 -- What every cabin is made of, built once.
 function Tug.Stock(): Goods
@@ -567,10 +567,33 @@ function Tug.Stock(): Goods
 		})
 	end, { Detail = 0.5, Seed = 65, Near = true, Paint = WALL })
 	local roof = Stock.Make("TugRoof", function(batch)
-		G.Cover(batch, S.FlatPatch(CFrame.identity, 1.2, 0.8), {
-			Scale = 0.36, Density = 0.4, Height = 0.16, Ground = "", Panels = { "Metal" }, Blocks = { "Metal", "Black", "Aluminium" },
-			Pipes = { "Rubber", "Hose" }, LampChance = 0.5, Lamps = { "LampAmber" },
-		})
+		-- Two flat boxes strapped to it, and the lines that feed them. All of it is
+		-- flat, for shot 4 looks out under it: X is right, Y back to the seat, Z down.
+		for _, box in { { -0.34, -0.1, 0.38, 0.2, "CABIN AIR" }, { 0.13, -0.14, 0.32, 0.17, "BREAKERS 3A" } } :: { { any } } do
+			local at, wide, deep = C(box[1], box[2], 0.026), box[3], box[4]
+			Kit.Piece(batch)
+			S.Box(batch, "Metal", at, v3(wide, deep, 0.052), 0.008)
+			S.Panel(batch, "Black", at * C(0, 0, 0.026), wide - 0.05, deep - 0.05, { Depth = 0.006, Screws = 0.09, ScrewSize = 0.005 })
+			-- On the side that the lens sees.
+			local back = CFrame.fromMatrix(at:PointToWorldSpace(v3(0, deep / 2, 0)), Vector3.xAxis, -Vector3.zAxis, Vector3.yAxis)
+			M.Label(batch, S.FlatPatch(back, wide, 0.05), wide * 0.5, 0.025, box[5], { Height = 0.015, Plate = "White" })
+			for _, side in { -1, 1 } do
+				Kit.Piece(batch)
+				S.Box(batch, "Rubber", at * C(side * wide * 0.38, 0, 0.002), v3(0.024, deep + 0.014, 0.062), 0.003)
+				S.Box(batch, "Aluminium", at * C(side * wide * 0.38, deep * 0.2, 0.035), v3(0.034, 0.026, 0.008), 0.002)
+			end
+		end
+		for _, x in { 0.08, 0.15 } do
+			S.Box(batch, "LampAmber", C(x, -0.19, 0.06), v3(0.05, 0.018, 0.006), 0.002)
+		end
+		for index, line in { { -0.25, 0.013, "Hose" }, { -0.285, 0.008, "Rubber" }, { -0.31, 0.008, "Copper" }, { -0.345, 0.014, "Metal" } } :: { { any } } do
+			Kit.Piece(batch)
+			S.Pipe(batch, line[3], { v3(-0.58, line[1], 0.02), v3(0.2, line[1], 0.02), v3(0.3, line[1] - 0.05, 0.02), v3(0.58, line[1] - 0.05, 0.02) }, line[2], { Bend = 0.04 })
+		end
+		for _, x in { -0.5, -0.2, 0.1, 0.48 } do
+			Kit.Piece(batch)
+			S.Box(batch, "Metal", C(x, if x < 0.2 then -0.298 else -0.348, 0.022), v3(0.022, 0.14, 0.04), 0.004)
+		end
 	end, { Detail = 0.5, Seed = 66, Near = true, Paint = WALL })
 	return {
 		Cabin = Stock.Group({
@@ -608,8 +631,9 @@ local function dusty(clean: Material): Material
 	return dust :: Material
 end
 
--- Puts one cabin together, once Stock.Finish has made its parts. `title` heads its radar.
-function Tug.Build(parent: Instance, goods: Goods, title: string): Cabin
+-- Puts one cabin together, once Stock.Finish has made its parts. `title` heads its radar, and
+-- `outside` says that the lens is not in the pilot's helmet but sees it.
+function Tug.Build(parent: Instance, goods: Goods, title: string, outside: boolean): Cabin
 	local parts = Stock.Put(goods.Cabin, parent, CFrame.identity)
 	for part, frame in Stock.Put(goods.Glass, parent, CFrame.identity) do
 		part.CastShadow = false
@@ -655,6 +679,11 @@ function Tug.Build(parent: Instance, goods: Goods, title: string): Cabin
 	-- shine all round as white dots in it, out in front of the port.
 	for _, side in { -1, 1 } do
 		parts[lamp(parent, "KeyGlow", amber, 1.2, 1.7, 150)] = C(side * 0.56, 0.62, -0.4) * CFrame.Angles(rad(-90), 0, 0)
+	end
+	if outside then
+		-- What the right console throws up at the helmet, whose near half is a black hole without it.
+		local at = v3(0.74, 0.66, -0.1)
+		parts[lamp(parent, "DeskGlow", amber, 0.26, 1.6, 100)] = CFrame.lookAt(at, v3(0, 0.8, 0.06))
 	end
 	return { Parts = parts, Sticks = sticks, Radar = radar, Last = -1, Shown = true }
 end
