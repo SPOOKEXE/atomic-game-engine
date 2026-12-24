@@ -11,6 +11,7 @@
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
 #include "RendererTestHooks.hpp"
+#include "SceneDepth.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
@@ -442,7 +443,7 @@ namespace engine::render {
 		opaque.rasterizer_state.enable_depth_clip = true;
 		opaque.depth_stencil_state.enable_depth_test = true;
 		opaque.depth_stencil_state.enable_depth_write = true;
-		opaque.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+		opaque.depth_stencil_state.compare_op = SceneDepth::NEARER;
 		opaque.target_info.color_target_descriptions = &opaqueTarget;
 		opaque.target_info.num_color_targets = 1;
 		opaque.target_info.depth_stencil_format = DepthFormat;
@@ -713,6 +714,7 @@ namespace engine::render {
 		// range near the eye, and a caster closer to the sun than that must
 		// still land in the map at depth zero instead of vanishing.
 		shadow.rasterizer_state.enable_depth_clip = false;
+		shadow.depth_stencil_state.compare_op = OwnDepth::NEARER;
 		shadow.target_info.color_target_descriptions = nullptr;
 		shadow.target_info.num_color_targets = 0;
 
@@ -1039,7 +1041,7 @@ namespace engine::render {
 			// behind it.
 			particle.depth_stencil_state.enable_depth_test = true;
 			particle.depth_stencil_state.enable_depth_write = false;
-			particle.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+			particle.depth_stencil_state.compare_op = SceneDepth::NEARER;
 			particle.target_info.color_target_descriptions = &particleTarget;
 			particle.target_info.num_color_targets = 1;
 			particle.target_info.depth_stencil_format = DepthFormat;
@@ -1126,7 +1128,7 @@ namespace engine::render {
 			field.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 			field.depth_stencil_state.enable_depth_test = true;
 			field.depth_stencil_state.enable_depth_write = false;
-			field.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+			field.depth_stencil_state.compare_op = SceneDepth::NEARER;
 			field.target_info.color_target_descriptions = &colour;
 			field.target_info.num_color_targets = 1;
 			field.target_info.depth_stencil_format = DepthFormat;
@@ -1202,7 +1204,7 @@ namespace engine::render {
 			ribbon.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 			ribbon.depth_stencil_state.enable_depth_test = true;
 			ribbon.depth_stencil_state.enable_depth_write = false;
-			ribbon.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+			ribbon.depth_stencil_state.compare_op = SceneDepth::NEARER;
 			ribbon.target_info.color_target_descriptions = &ribbonTarget;
 			ribbon.target_info.num_color_targets = 1;
 			ribbon.target_info.depth_stencil_format = DepthFormat;
@@ -1403,7 +1405,7 @@ namespace engine::render {
 		particle.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 		particle.depth_stencil_state.enable_depth_test = true;
 		particle.depth_stencil_state.enable_depth_write = true;
-		particle.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+		particle.depth_stencil_state.compare_op = SceneDepth::NEARER;
 		particle.target_info.color_target_descriptions = &particleTarget;
 		particle.target_info.num_color_targets = 1;
 		particle.target_info.depth_stencil_format = depth;
@@ -1500,7 +1502,7 @@ namespace engine::render {
 		ribbon.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 		ribbon.depth_stencil_state.enable_depth_test = true;
 		ribbon.depth_stencil_state.enable_depth_write = true;
-		ribbon.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+		ribbon.depth_stencil_state.compare_op = SceneDepth::NEARER;
 		ribbon.target_info.color_target_descriptions = &ribbonTarget;
 		ribbon.target_info.num_color_targets = 1;
 		ribbon.target_info.depth_stencil_format = depth;
@@ -1574,7 +1576,7 @@ namespace engine::render {
 			info.target_info.depth_stencil_format = depth;
 			info.depth_stencil_state.enable_depth_test = true;
 			info.depth_stencil_state.enable_depth_write = true;
-			info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+			info.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
 			nearest = Graphics.Create(info);
 			targets[0].blend_state = VariantBlendedTarget.blend_state;
 			targets[0].blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;

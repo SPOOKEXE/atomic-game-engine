@@ -26,6 +26,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.lens")
@@ -49,13 +50,21 @@ namespace {
 
 	static_assert(sizeof(LensUniforms) <= 4096);
 
-	std::string ProbeSource() {
+	std::string ShaderText(const char *name) {
 		std::ifstream file(
-			std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/resources/shaders/projection.glsl",
-			std::ios::binary
+			std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/resources/shaders" / name, std::ios::binary
 		);
 		REQUIRE(file.good());
-		const std::string shared{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+		return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+	}
+
+	std::string ProbeSource() {
+		// The compiler of a test has no folder to include from, so the text goes in by hand.
+		constexpr std::string_view INCLUDE = "#include \"scene-depth.glsl\"";
+		std::string shared = ShaderText("projection.glsl");
+		const size_t at = shared.find(INCLUDE);
+		REQUIRE(at != std::string::npos);
+		shared.replace(at, INCLUDE.size(), ShaderText("scene-depth.glsl"));
 		return R"(#version 450
 layout(local_size_x = 64) in;
 layout(std430, set = 1, binding = 0) writeonly buffer Results { vec4 Values[]; } results;

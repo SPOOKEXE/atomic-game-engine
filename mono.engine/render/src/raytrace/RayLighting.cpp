@@ -30,7 +30,7 @@ namespace engine::render {
 			glm::ivec4 Size{0};
 			glm::vec4 Values{0.0f};
 		};
-		struct LightingUniforms {
+		struct RayLightingUniforms {
 			glm::uvec4 Job{0u};
 			glm::vec4 Jitter{0.0f}, Limits{0.0f}, Surface{0.0f};
 		};
@@ -323,7 +323,7 @@ namespace engine::render {
 					sized.Size.y = height;
 					sized.Counts.x = question.Effect.Rays;
 					SDL_PushGPUComputeUniformData(frame.Command, 0, &sized, sizeof(sized));
-					const LightingUniforms job{
+					const RayLightingUniforms job{
 						{uint32_t(question.Job), scale, frame.Width, frame.Height},
 						{temporal.Jitter.x,
 						 temporal.Jitter.y,

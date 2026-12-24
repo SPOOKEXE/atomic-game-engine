@@ -11,7 +11,9 @@
 #include <SDL3/SDL_gpu.h>
 #include <glm/mat4x4.hpp>
 
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace engine::render {
 
@@ -24,6 +26,9 @@ namespace engine::render {
 		glm::mat4 ViewProjection{1.0f};
 		// `SurfaceView::TagFilter`, or zero for every row.
 		uint64_t TagFilter = 0;
+		// Its place among the looks `PrepareTerrainPictures` was given, or none for the
+		// view itself.
+		std::optional<size_t> GroundLook{};
 		// Marks all of a row that is part of the way through appearing, and not only
 		// the pixels it shows. An outline drawn round the mask wants that.
 		bool Whole = false;

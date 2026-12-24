@@ -1,5 +1,6 @@
 #include "TerrainDevice.hpp"
 
+#include "SceneDepth.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 
@@ -10,6 +11,7 @@
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/matrix.hpp>
+#include <glm/vector_relational.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -237,6 +239,7 @@ namespace engine::render {
 		ShadowVertex = state.LoadShader("terrain-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
 		ShadowFragment = state.LoadShader("terrain-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
 		PictureFragment = state.LoadShader("terrain-forward.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3);
+		MaskFragment = state.LoadShader("terrain-mask.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
 		Whole = state.LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
 		LayerFragment =
 			state.LoadShader("terrain-layer.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, TERRAIN_LAYER_MAPS, 1);
@@ -257,7 +260,7 @@ namespace engine::render {
 		info.rasterizer_state.enable_depth_clip = true;
 		info.depth_stencil_state.enable_depth_test = true;
 		info.depth_stencil_state.enable_depth_write = true;
-		info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+		info.depth_stencil_state.compare_op = SceneDepth::NEARER;
 		info.target_info.has_depth_stencil_target = true;
 		info.target_info.color_target_descriptions = state.VariantGBufferTargets.data();
 		info.target_info.num_color_targets = Uint32(state.VariantGBufferTargets.size());
@@ -269,6 +272,7 @@ namespace engine::render {
 		shadow.fragment_shader = ShadowFragment;
 		// A caster nearer the sun than the map still lands in it, as a part does.
 		shadow.rasterizer_state.enable_depth_clip = false;
+		shadow.depth_stencil_state.compare_op = OwnDepth::NEARER;
 		shadow.target_info.color_target_descriptions = nullptr;
 		shadow.target_info.num_color_targets = 0;
 		shadow.target_info.depth_stencil_format = state.ShadowFormat;
@@ -287,6 +291,24 @@ namespace engine::render {
 		}
 		if (Picture == nullptr)
 			ENGINE_WARN("terrain: mirrors and doorways show no ground: {}", SDL_GetError());
+
+		if (MaskFragment != nullptr) {
+			// As `InstanceMask` draws rows: over the depth the ground itself wrote.
+			SDL_GPUColorTargetDescription target{};
+			target.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+			SDL_GPUGraphicsPipelineCreateInfo mask = info;
+			mask.vertex_shader = ShadowVertex;
+			mask.fragment_shader = MaskFragment;
+			mask.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+			SceneDepth::PullNearer(mask.rasterizer_state);
+			mask.depth_stencil_state.enable_depth_write = false;
+			mask.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
+			mask.target_info.color_target_descriptions = &target;
+			mask.target_info.num_color_targets = 1;
+			Mask = state.Graphics.Create(mask);
+		}
+		if (Mask == nullptr)
+			ENGINE_WARN("terrain: what asks for the ground by tag or name misses it: {}", SDL_GetError());
 
 		std::array<SDL_GPUColorTargetDescription, 2> baked{};
 		baked[0].format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
@@ -343,6 +365,11 @@ namespace engine::render {
 		if (Shown == &held) Shown = nullptr;
 		for (Arena *arena : {&held.Vertices, &held.Indices})
 			if (arena->Store.Handle != nullptr) gpu::ReleaseBuffer(state.Device, arena->Store.Handle);
+	}
+
+	void TerrainDevice::LetGo(RendererAccess::Impl &state, std::unique_ptr<Held> held) {
+		DropHeld(state, *held);
+		Ends.Start("end terrain", [held = std::move(held)]() mutable { held.reset(); });
 	}
 
 	void TerrainDevice::SendChunks(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, Held &held) {
@@ -421,8 +448,9 @@ namespace engine::render {
 		TerrainRulesUniforms rules;
 		uint32_t count = 0;
 		for (const scene::TerrainLayer &layer : layers) {
+			const float grows = !layer.Grows ? 0.0f : layer.CrownSize > 0.0f ? 2.0f : 1.0f;
 			rules.Rows[layer.Index] = {
-				{layer.MinimumSlope, layer.MaximumSlope, layer.SlopeBlend, layer.Grows ? 1.0f : 0.0f},
+				{layer.MinimumSlope, layer.MaximumSlope, layer.SlopeBlend, grows},
 				{layer.MinimumHeight, layer.MaximumHeight, layer.HeightBlend, layer.From}
 			};
 			count = std::max(count, uint32_t(layer.Index) + 1);
@@ -452,6 +480,7 @@ namespace engine::render {
 			for (int axis = 0; axis < 3; ++axis)
 				colours.Wraps[index][axis] =
 					Wrapped(std::floor(anchor[size_t(axis)] / tile / TERRAIN_MAP_WRAP), TERRAIN_MAP_WRAPS);
+			colours.Wraps[index][3] = layer.CrownSize;
 		}
 		return colours;
 	}
@@ -614,6 +643,7 @@ namespace engine::render {
 		++Serial;
 		Last = {};
 		Shown = nullptr;
+		if (Ends.Outstanding() != 0) Ends.Poll();
 		// Quiet frames keep no staging of the last burst.
 		if (Burst != nullptr && Serial - BurstUsed > TERRAIN_KEPT_FRAMES) {
 			gpu::ReleaseTransferBuffer(state.Device, std::exchange(Burst, nullptr));
@@ -627,7 +657,7 @@ namespace engine::render {
 			});
 			std::erase_if(Grounds, [&](auto &entry) {
 				if (entry.second->Seen + TERRAIN_KEPT_FRAMES >= Serial) return false;
-				DropHeld(state, *entry.second);
+				LetGo(state, std::move(entry.second));
 				return true;
 			});
 		}
@@ -711,12 +741,8 @@ namespace engine::render {
 
 	// --- Drawing --------------------------------------------------------------
 
-	uint32_t TerrainDevice::DrawCalls(
-		SDL_GPUCommandBuffer *command,
-		SDL_GPURenderPass *pass,
-		const Calls &calls,
-		size_t look,
-		const glm::mat4 &fromEye
+	void TerrainDevice::BindChunks(
+		SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass, const glm::mat4 &fromEye
 	) {
 		const SDL_GPUBufferBinding vertices[]{{Shown->Vertices.Store.Handle, 0}, {ChunkTable.Handle, 0}};
 		SDL_BindGPUVertexBuffers(pass, 0, vertices, uint32_t(std::size(vertices)));
@@ -724,6 +750,16 @@ namespace engine::render {
 		SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_16BIT);
 		const TerrainDrawUniforms uniforms{fromEye, Morph};
 		SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
+	}
+
+	uint32_t TerrainDevice::DrawCalls(
+		SDL_GPUCommandBuffer *command,
+		SDL_GPURenderPass *pass,
+		const Calls &calls,
+		size_t look,
+		const glm::mat4 &fromEye
+	) {
+		BindChunks(command, pass, fromEye);
 		SDL_DrawGPUIndexedPrimitivesIndirect(
 			pass,
 			calls.Arguments.Handle,
@@ -776,12 +812,63 @@ namespace engine::render {
 		light.Ambient = lighting.Ambient;
 		light.OutdoorAmbient = lighting.OutdoorAmbient;
 		light.FogColour = lighting.FogColour;
-		light.Eye = glm::vec4(
-			glm::vec3(lighting.Eye) - Eye, 1.0f / std::max(lighting.Fog.y - lighting.Fog.x, 0.0001f)
-		);
-		light.Fog = {lighting.Fog.x, lighting.Flags.y, 0.0f, 0.0f};
+		light.Eye = glm::vec4(glm::vec3(lighting.Eye) - Eye, 0.0f);
+		light.Fog = {lighting.Fog.x, lighting.Fog.y, lighting.Flags.y, 0.0f};
 		SDL_PushGPUFragmentUniformData(command, 2, &light, sizeof(light));
 		return DrawCalls(command, pass, Inner, picture, Inner.Views[picture]);
+	}
+
+	DecalGround TerrainDevice::DetailOf(const TerrainView &ground) const {
+		if (Shown == nullptr) return {};
+		const float reach = Morph.x * ground.Ground.VoxelSize;
+		return {
+			.Eye = {Eye.x, Eye.y, Eye.z},
+			.Whole = reach * Morph.y,
+			.Coarse = reach,
+			.VoxelSize = ground.Ground.VoxelSize
+		};
+	}
+
+	uint32_t TerrainDevice::DrawMask(
+		RendererAccess::Impl &state,
+		SDL_GPUCommandBuffer *command,
+		SDL_GPURenderPass *pass,
+		std::optional<size_t> picture,
+		const glm::mat4 &viewProjection,
+		uint8_t mark,
+		const core::AABB &within,
+		TargetFormats formats
+	) {
+		if (Mask == nullptr || !(picture ? DrawsPicture(*picture) : Draws(TerrainEye::Camera))) return 0;
+		state.Graphics.Bind(pass, Mask, formats);
+		const glm::vec4 value{float(mark) / 255.0f, 0.0f, 0.0f, 0.0f};
+		SDL_PushGPUFragmentUniformData(command, 0, &value, sizeof(value));
+		const Calls &calls = picture ? Inner : Own;
+		const size_t look = picture ? *picture : size_t(TerrainEye::Camera);
+		const glm::mat4 fromEye = picture ? Inner.Views[look] : FromEye(viewProjection);
+		// Marks lie on a few chunks out of thousands. Those are drawn one by one, or all
+		// at once when they are many.
+		constexpr size_t MOST_ALONE = 64;
+		const glm::vec3 low = TerrainVector(within.Minimum) - Eye, high = TerrainVector(within.Maximum) - Eye;
+		std::array<const SDL_GPUIndexedIndirectDrawCommand *, MOST_ALONE> alone{};
+		size_t count = 0;
+		for (const auto &row : std::span(calls.Rows).subspan(calls.Firsts[look], calls.Counts[look])) {
+			const std::array<glm::vec3, 2> &box = ChunkBoxes[row.first_instance];
+			if (glm::any(glm::greaterThan(box[0], high)) || glm::any(glm::lessThan(box[1], low))) continue;
+			if (count == MOST_ALONE) return DrawCalls(command, pass, calls, look, fromEye);
+			alone[count++] = &row;
+		}
+		BindChunks(command, pass, fromEye);
+		for (size_t index = 0; index < count; ++index)
+			SDL_DrawGPUIndexedPrimitives(
+				pass,
+				alone[index]->num_indices,
+				1,
+				alone[index]->first_index,
+				alone[index]->vertex_offset,
+				alone[index]->first_instance
+			);
+		return uint32_t(count);
 	}
 
 	// --- The renderer's own ---------------------------------------------------
@@ -789,7 +876,7 @@ namespace engine::render {
 	void TerrainDevice::Forget(RendererAccess::Impl &state, uint64_t world, const core::Name &name) {
 		std::erase_if(Grounds, [&](auto &entry) {
 			if (entry.second->World != world || entry.second->Name != name) return false;
-			DropHeld(state, *entry.second);
+			LetGo(state, std::move(entry.second));
 			return true;
 		});
 		std::erase_if(Covers, [&](auto &entry) {

@@ -993,6 +993,8 @@ namespace engine::render {
 			uint32_t RefractionGuardHeight = 0;
 			// Fog's half-size media image, made on the first frame fog draws.
 			NamedTexture FogMedium;
+			// The two half-size images bloom works in, made on the first frame it draws.
+			std::array<NamedTexture, 2> BloomImages;
 			PbrDimensions Dimensions;
 
 			// Every image a graph resource may name, and the half-size occlusion.
@@ -1077,7 +1079,9 @@ namespace engine::render {
 
 		bool EnsurePbr(size_t slot, const PbrDimensions &dimensions);
 		bool EnsureRefractionGuard(PbrSlot &slot, uint32_t width, uint32_t height);
-		bool EnsureFogMedium(PbrSlot &slot, uint32_t width, uint32_t height);
+		// Makes an image a node keeps for its own light, `PbrSlot::FogMedium` or one of
+		// `PbrSlot::BloomImages`, exactly this large.
+		bool EnsureLightImage(NamedTexture &image, uint32_t width, uint32_t height);
 		// An image in the window's format for an interface hook that draws in no
 		// other, made when a graph first asks for another. One serves every view.
 		SDL_GPUTexture *EnsureInterfaceImage(uint32_t width, uint32_t height);
@@ -1874,6 +1878,7 @@ namespace engine::render {
 		glm::vec4 FogColour{0.05f, 0.06f, 0.09f, 1.0f};
 		float FogStart = 100000.0f;
 		float FogEnd = 100001.0f;
+		float HazeDistance = 0.0f;
 		float BloomThreshold = 1.0f;
 		float BloomIntensity = 0.0f;
 		float BloomRadius = 6.0f;

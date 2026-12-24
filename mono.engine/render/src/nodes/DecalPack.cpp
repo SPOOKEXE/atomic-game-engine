@@ -125,6 +125,17 @@ namespace engine::render {
 		}
 	}
 
+	float DecalGround::OffBy(const core::Vector3 &place) const {
+		if (Source == 0 || !(Coarse > Whole)) return 0.0f;
+		const core::Vector3 away = place - Eye;
+		const float distance = std::max({std::abs(away.X), std::abs(away.Y), std::abs(away.Z)});
+		// Half of the widest cell the ground has there: two samples at `Coarse`, and as
+		// much wider as it is further. The rim of a dug hole is off by that much, a
+		// hillside by a tenth of it.
+		const float started = std::clamp((distance - Whole) / (Coarse - Whole), 0.0f, 1.0f);
+		return started * VoxelSize * distance / Coarse;
+	}
+
 	std::array<core::Name, 5> DecalMaps(const effects::DecalInstance &decal) {
 		return {decal.ColourMap, decal.NormalMap, decal.RoughnessMap, decal.MetalnessMap, decal.EmissiveMap};
 	}
@@ -146,7 +157,9 @@ namespace engine::render {
 		for (uint32_t index = 0; index < frame.Instances.size(); ++index) {
 			const effects::DecalInstance &decal = frame.Instances[index];
 			const core::Vector3 &centre = decal.Frame.Position;
-			const core::Vector3 &half = decal.HalfExtent;
+			core::Vector3 half = decal.HalfExtent;
+			const float slack = view.Ground.OffBy(centre);
+			half.Z += slack;
 			const std::array<core::Vector3, 3> axes = AxesOf(decal.Frame);
 			const core::Vector3 around{
 				std::abs(axes[0].X) * half.X + std::abs(axes[1].X) * half.Y + std::abs(axes[2].X) * half.Z,
@@ -176,7 +189,7 @@ namespace engine::render {
 				opacity *= std::clamp(pixels / SMALLEST_PIXELS - 1.0f, 0.0f, 1.0f);
 			}
 			if (!(opacity > 0.0f)) continue;
-			visible.push_back({index, opacity, axes, core::AABB::FromCentre(centre, around)});
+			visible.push_back({index, opacity, axes, core::AABB::FromCentre(centre, around), slack});
 
 			if (!ahead) {
 				left = bottom = -1.0f;
@@ -373,22 +386,25 @@ namespace engine::render {
 		std::span<const scene::DrawInstance> rows,
 		std::span<const uint32_t> order,
 		core::Name viewWorld,
-		core::Name decalWorld
+		core::Name decalWorld,
+		const DecalGround &ground
 	) {
 		Classes.resize(1);
 		Owners.clear();
 		OwnerOf.clear();
 		RefusedRows = 0;
+		MarkOfGround = 0;
 
 		uint64_t tags = 0;
-		bool telling = false;
-		core::AABB reach;
+		bool telling = false, deeper = false;
+		core::AABB &reach = Painted;
 		for (size_t at = 0; at < visible.size(); ++at) {
 			const effects::DecalInstance &decal = decals[visible[at].Index];
 			const core::AABB &bounds = visible[at].Bounds;
 			reach = at == 0 ? bounds : Joined(reach, bounds);
 			tags |= decal.ReceiverTags | decal.IgnoreTags;
 			telling |= decal.Receivers != effects::DecalReceivers::Everything;
+			deeper |= visible[at].Slack > 0.0f;
 			if (decal.Receivers != effects::DecalReceivers::ParentOnly || decal.Owner == 0) continue;
 			const auto [found, made] = OwnerOf.try_emplace(decal.Owner, static_cast<uint32_t>(Owners.size()));
 			if (made)
@@ -396,18 +412,31 @@ namespace engine::render {
 			else
 				Owners[found->second].Painted = Joined(Owners[found->second].Painted, bounds);
 		}
+		if (deeper) MarkOfGround = GROUND_BIT;
 		if (!telling && tags == 0) return;
 
 		MarkOf.assign(order.size(), 0);
 		OwnerAt.assign(order.size(), 0);
-		const auto mark = [&](size_t at, uint32_t chosen) {
+		const auto admitted = [&](uint32_t chosen) {
 			// The refused share the last class, which paints nothing.
-			if (chosen > MAXIMUM) {
-				RefusedRows++;
-				chosen = MAXIMUM;
-			}
-			MarkOf[at] = static_cast<uint8_t>(chosen);
+			if (chosen <= MAXIMUM) return chosen;
+			RefusedRows++;
+			return MAXIMUM;
 		};
+		const auto mark = [&](size_t at, uint32_t chosen) {
+			MarkOf[at] = static_cast<uint8_t>(admitted(chosen));
+		};
+		const uint64_t groundTags = ground.Source != 0 ? ground.Tags & tags : 0;
+		const auto groundOwner = ground.Source != 0 ? OwnerOf.find(ground.Source) : OwnerOf.end();
+		if (groundOwner != OwnerOf.end()) {
+			// It may be under any of the decals.
+			Owner &held = Owners[groundOwner->second];
+			held.Bounds = reach;
+			held.Seen = true;
+			held.Tags = groundTags;
+		} else if (groundTags != 0) {
+			MarkOfGround |= admitted(ClassFor(groundTags, false));
+		}
 		for (size_t at = 0; at < order.size(); ++at) {
 			if (order[at] >= rows.size()) continue;
 			const scene::DrawInstance &row = rows[order[at]];
@@ -437,6 +466,7 @@ namespace engine::render {
 		PlaceOwners();
 		for (size_t at = 0; at < order.size(); ++at)
 			if (OwnerAt[at] != 0) mark(at, Owners[OwnerAt[at] - 1].Class);
+		if (groundOwner != OwnerOf.end()) MarkOfGround |= admitted(Owners[groundOwner->second].Class);
 	}
 
 	glm::uvec4 DecalReceiverPlan::ClassesOf(const effects::DecalInstance &decal) const {
@@ -461,6 +491,7 @@ namespace engine::render {
 		}
 		const core::Vector3 centre = decal.Frame.Position;
 		row.Centre = {centre.X, centre.Y, centre.Z, visible.Opacity};
+		row.Maps.y = std::bit_cast<uint32_t>(visible.Slack);
 	}
 
 	DecalRow PackDecalLook(const effects::DecalInstance &decal) {

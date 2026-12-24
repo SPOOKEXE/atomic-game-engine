@@ -18,12 +18,16 @@
 #include "InstanceMask.hpp"
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
+#include "SceneDepth.hpp"
 #include "capture/ViewRecording.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/RowBuffer.hpp"
+#include "terrain/TerrainDevice.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/render/View.hpp>
+#include <engine/render/terrain/TerrainView.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/mat4x4.hpp>
@@ -71,6 +75,14 @@ namespace engine::render {
 			blend.enable_color_write_mask = true;
 			blend.color_write_mask = channels;
 			return blend;
+		}
+
+		DecalGround GroundOf(const RendererAccess::Impl &state, const View &view) {
+			if (view.Terrain == nullptr || state.Terrain == nullptr) return {};
+			DecalGround ground = state.Terrain->DetailOf(*view.Terrain);
+			ground.Source = view.Terrain->Source;
+			ground.Tags = view.Terrain->Tags;
+			return ground;
 		}
 	}
 
@@ -165,7 +177,7 @@ namespace engine::render {
 				// A box that reaches past the far plane still paints what is before it.
 				info.rasterizer_state.enable_depth_clip = false;
 				info.depth_stencil_state.enable_depth_test = true;
-				info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
+				info.depth_stencil_state.compare_op = SceneDepth::FARTHER_OR_SAME;
 				info.target_info.color_target_descriptions = targets.data();
 				info.target_info.num_color_targets = static_cast<uint32_t>(targets.size());
 				info.target_info.has_depth_stencil_target = true;
@@ -366,8 +378,8 @@ namespace engine::render {
 		SDL_GPUTexture *&image
 	) {
 		image = nullptr;
+		if (receivers.Count() == 0 && receivers.GroundMark() == 0) return true;
 		const std::span<const uint8_t> marks = receivers.Marks();
-		if (marks.empty()) return true;
 		InstanceMask *const mask = PrepareInstanceMask(picture.Depth.Width, picture.Depth.Height);
 		if (mask == nullptr || mask->Marks.size() < firstSlot + marks.size()) return false;
 		std::ranges::copy(marks, mask->Marks.begin() + firstSlot);
@@ -375,6 +387,8 @@ namespace engine::render {
 		if (pass == nullptr) return false;
 		for (uint32_t mark = 1; mark <= receivers.Count(); ++mark)
 			DrawInstanceMask(pass, *mask, picture, true, static_cast<uint8_t>(mark));
+		if (receivers.GroundMark() != 0)
+			DrawGroundMask(pass, picture, uint8_t(receivers.GroundMark()), receivers.Reach());
 		SDL_EndGPURenderPass(pass);
 		image = mask->Image;
 		Count(RenderCounter::DecalsReceiverClasses, receivers.Count());
@@ -401,7 +415,12 @@ namespace engine::render {
 		const effects::DecalFrame &frame = *Input.Source->Decals;
 		const core::Vector3 eye = Input.CameraFrame.Position;
 		const DecalView camera{
-			Prepared.Matrices.ViewProjection, eye, Prepared.SceneWidth, Prepared.SceneHeight, Input.Viewer
+			Prepared.Matrices.ViewProjection,
+			eye,
+			Prepared.SceneWidth,
+			Prepared.SceneHeight,
+			Input.Viewer,
+			GroundOf(*State, *Input.Source)
 		};
 		if (resources.Slots.size() <= Input.TargetSlot) resources.Slots.resize(Input.TargetSlot + 1);
 		DecalResources::Slot &slot = resources.Slots[Input.TargetSlot];
@@ -420,7 +439,8 @@ namespace engine::render {
 			State->SceneInstances,
 			std::span<const uint32_t>(State->DrawOrder).first(opaque),
 			Input.Source->WorldName,
-			frame.World
+			frame.World,
+			camera.Ground
 		);
 		resources.Pack(*State, frame);
 		if (resources.Rows.empty()) return true;
@@ -549,13 +569,15 @@ namespace engine::render {
 		const SDL_Rect &area = picture.Rows.Area;
 		DecalResources &resources = DecalResources::Of(*State);
 		const effects::DecalFrame &frame = *Input.Source->Decals;
+		const DecalGround ground = GroundOf(*State, *Input.Source);
 		const DecalArea touched = SelectDecals(
 			frame,
 			{picture.Rows.ViewProjection,
 			 picture.Viewer.Position,
 			 static_cast<uint32_t>(area.w),
 			 static_cast<uint32_t>(area.h),
-			 picture.Viewer},
+			 picture.Viewer,
+			 ground},
 			resources.Visible
 		);
 		if (resources.Visible.empty()) return true;
@@ -568,7 +590,8 @@ namespace engine::render {
 			State->SceneInstances,
 			std::span<const uint32_t>(State->SceneOrder).first(opaque),
 			Input.Source->WorldName,
-			frame.World
+			frame.World,
+			ground
 		);
 		resources.Pack(*State, frame);
 		if (resources.Rows.empty() || !resources.EnsureCapturePipeline(*State, picture.Colour.Format))

@@ -8,6 +8,7 @@
 // see its own comment for why they are not a node of their own.
 
 #include "../SecondSurfaceDepth.hpp"
+#include "SceneDepth.hpp"
 #include "TransparentLayerWork.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
@@ -249,7 +250,7 @@ namespace engine::render {
 		target.store_op = SDL_GPU_STOREOP_STORE;
 		SDL_GPUDepthStencilTargetInfo depthTarget{};
 		depthTarget.texture = depth.Texture;
-		depthTarget.clear_depth = 1.0f;
+		depthTarget.clear_depth = SceneDepth::EMPTY;
 		depthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
 		depthTarget.store_op = SDL_GPU_STOREOP_STORE;
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &target, 1, &depthTarget);
@@ -517,7 +518,7 @@ namespace engine::render {
 		colourTarget.cycle = true;
 		SDL_GPUDepthStencilTargetInfo depthTarget{};
 		depthTarget.texture = depth.Texture;
-		depthTarget.clear_depth = 1.0f;
+		depthTarget.clear_depth = SceneDepth::EMPTY;
 		depthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
 		depthTarget.store_op = SDL_GPU_STOREOP_STORE;
 		depthTarget.stencil_load_op = SDL_GPU_LOADOP_CLEAR;
@@ -825,7 +826,7 @@ namespace engine::render {
 			}
 			SDL_EndGPURenderPass(gbuffer);
 			Live.EmptyGBufferNormals = !Prepared.HaveInstances || Prepared.PlainOpaque == 0;
-			if (Live.EmptyGBufferNormals && Live.DepthTarget.clear_depth == 1.0f)
+			if (Live.EmptyGBufferNormals && Live.DepthTarget.clear_depth == SceneDepth::EMPTY)
 				Live.EmptyHardwareDepth = Live.DepthTarget.texture;
 			return true;
 		}
@@ -961,7 +962,7 @@ namespace engine::render {
 		}
 		SDL_GPUDepthStencilTargetInfo secondZ{};
 		secondZ.texture = z.Texture;
-		secondZ.clear_depth = 1.0f;
+		secondZ.clear_depth = SceneDepth::EMPTY;
 		secondZ.load_op = SDL_GPU_LOADOP_CLEAR;
 		secondZ.store_op = SDL_GPU_STOREOP_STORE;
 		secondZ.stencil_load_op = SDL_GPU_LOADOP_CLEAR;
@@ -1082,7 +1083,7 @@ namespace engine::render {
 		}
 		SDL_GPUDepthStencilTargetInfo depthTarget{};
 		depthTarget.texture = z.Texture;
-		depthTarget.clear_depth = 1;
+		depthTarget.clear_depth = SceneDepth::EMPTY;
 		depthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
 		depthTarget.store_op = SDL_GPU_STOREOP_STORE;
 		depthTarget.cycle = true;
@@ -1200,7 +1201,7 @@ namespace engine::render {
 				scratch.cycle = phase == 0 && batch == 0;
 				SDL_GPUDepthStencilTargetInfo scratchDepth{};
 				scratchDepth.texture = scratchZ.Texture;
-				scratchDepth.clear_depth = 1;
+				scratchDepth.clear_depth = SceneDepth::EMPTY;
 				scratchDepth.load_op = SDL_GPU_LOADOP_CLEAR;
 				scratchDepth.store_op = SDL_GPU_STOREOP_STORE;
 				scratchDepth.cycle = scratch.cycle;

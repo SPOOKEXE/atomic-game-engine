@@ -52,9 +52,9 @@ void main() {
 	if (depth >= pass.Eye.w) discard;
 	vec3 point = RayOrigin(gl_FragCoord.xy) + depth * RayDirection(gl_FragCoord.xy);
 	vec3 local = DecalLocal(row, point, pass.Eye.xyz);
-	if (!DecalReaches(local)) discard;
-	if (pass.Flags.x > 0.5 && !DecalTakes(row, uint(texelFetch(receiverMask, texel, 0).r * 255.0 + 0.5)))
+	if (pass.Flags.x > 0.5 && !DecalTakes(row, uint(texelFetch(receiverMask, texel, 0).r * 255.0 + 0.5), local))
 		discard;
+	if (!DecalReaches(local)) discard;
 	vec4 stored = texelFetch(surfaceNormal, texel, 0);
 	// Below a half the pixel already holds finished light and takes no paint.
 	if (stored.a < 0.5) discard;

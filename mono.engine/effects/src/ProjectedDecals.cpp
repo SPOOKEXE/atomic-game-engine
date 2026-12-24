@@ -8,6 +8,9 @@
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
+#include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 
 #include <algorithm>
 #include <array>
@@ -125,6 +128,28 @@ namespace engine::effects {
 			const bool tagExists = !decal.ReceiverTag.IsValid() || look.ReceiverTags != 0;
 			return colours && hasBox && tagExists && look.Opacity > 0.0f;
 		}
+
+		// What a stamp made on `part` sticks to. A piece of smooth ground is taken away
+		// and made again when somebody digs in it or walks off, so its marks stick to
+		// the `Terrain`, which stays and does not move.
+		Entity StampAnchor(const ecs::Store &store, Entity part) {
+			if (!store.Alive(part)) return part;
+			const bool ground = store.Has<scene::TerrainChunk>(part) || store.Has<scene::Terrain>(part);
+			return ground && scene::HasSmoothTerrain(store) ? scene::TerrainInstanceOf(store) : part;
+		}
+
+		// The `Terrain` an attachment is under, straight or through other attachments.
+		Entity GroundOver(const ecs::Store &store, Entity attachment) {
+			do
+				attachment = store.ParentOf(attachment);
+			while (attachment != ecs::NULL_ENTITY && store.Has<scene::Attachment>(attachment));
+			return attachment != ecs::NULL_ENTITY && store.Has<scene::Terrain>(attachment) ? attachment
+																						   : ecs::NULL_ENTITY;
+		}
+	}
+
+	bool StaysInWorld(const ecs::Store &store, Entity anchor) {
+		return anchor == ecs::NULL_ENTITY || (store.Alive(anchor) && store.Has<scene::Terrain>(anchor));
 	}
 
 	bool StampDecal(ecs::Store &store, Entity decal, const CFrame &place, Entity anchor) {
@@ -132,9 +157,10 @@ namespace engine::effects {
 		const auto *row = store.Get<ProjectedDecal>(decal);
 		if (row == nullptr || row->MaxStamps <= 0) return false;
 		const scene::Transform *part = nullptr;
+		anchor = StampAnchor(store, anchor);
 		if (anchor != ecs::NULL_ENTITY) {
 			part = store.Alive(anchor) ? store.Get<scene::Transform>(anchor) : nullptr;
-			if (part == nullptr) return false;
+			if (part == nullptr && !StaysInWorld(store, anchor)) return false;
 		}
 
 		if (!store.HasResource<DecalPool>()) store.SetResource(DecalPool{});
@@ -234,9 +260,13 @@ namespace engine::effects {
 				CFrame local, part;
 				const Entity parent = scene::AttachmentPart(store, entity, local);
 				const bool attached = parent != ecs::NULL_ENTITY && scene::RenderFrameOf(store, parent, part);
-				if (!attached && decal.Receivers == DecalReceivers::ParentOnly) return;
 				instance.Frame = attached ? part * local : local;
 				instance.Owner = attached ? parent.Id : 0;
+				if (!attached && decal.Receivers == DecalReceivers::ParentOnly) {
+					const Entity ground = GroundOver(store, entity);
+					if (ground == ecs::NULL_ENTITY) return;
+					instance.Owner = ground.Id;
+				}
 				instance.Id = entity.Id;
 				output.push_back(instance);
 			}
@@ -253,15 +283,17 @@ namespace engine::effects {
 				instance.Frame = stamp.Frame;
 				// Counted down from the end, where no entity is.
 				instance.Id = ~stamp.Serial;
-				if (stamp.Anchor != ecs::NULL_ENTITY) {
+				if (StaysInWorld(store, stamp.Anchor)) {
+					if (stamp.Anchor == ecs::NULL_ENTITY && decal->Receivers == DecalReceivers::ParentOnly)
+						continue;
+					instance.Owner = stamp.Anchor.Id;
+				} else {
 					CFrame part;
 					if (!store.Alive(stamp.Anchor) || store.Has<scene::OutsideWorld>(stamp.Anchor) ||
 						!scene::RenderFrameOf(store, stamp.Anchor, part))
 						continue;
 					instance.Frame = part * stamp.Frame;
 					instance.Owner = stamp.Anchor.Id;
-				} else if (decal->Receivers == DecalReceivers::ParentOnly) {
-					continue;
 				}
 				instance.HalfExtent.X *= stamp.SizeScale;
 				instance.HalfExtent.Y *= stamp.SizeScale;

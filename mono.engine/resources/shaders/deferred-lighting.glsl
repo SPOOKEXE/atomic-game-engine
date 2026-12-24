@@ -2,6 +2,7 @@
 #include "projection.glsl"
 #include "ambient-lighting.glsl"
 #include "surface-planes.glsl"
+#include "fog.glsl"
 // The deferred set's weather sampler follows the portal beam sampler.
 #define WEATHER_SHADOW_SAMPLER_BINDING 8
 #include "weather-shadow-lighting.glsl"
@@ -190,8 +191,7 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	vec3 transmittedDirect = unshadowedDirect * WeatherShadowFactor(world);
 	vec3 direct = transmittedDirect * shadowVisibility;
 	vec3 lit = ambient + direct + LocalLight(world, normal, diffuse) + emissive;
-	float fogRange = max(pass.Fog.y - pass.Fog.x, 0.0001);
-	float fog = clamp((distance(world, pass.Eye.xyz) - pass.Fog.x) / fogRange, 0.0, 1.0);
+	float fog = FogShare(pass.Fog.xy, distance(world, pass.Eye.xyz));
 	// Fog attenuates the directional term; its own colour does not change with shadows.
 	directionalResponse = vec4(transmittedDirect * (1.0 - fog), shadowVisibility);
 	return vec4(mix(lit, pass.FogColour.rgb, fog), albedo.a);

@@ -1,0 +1,369 @@
+// What a stored depth of the scene says, on every format a device may have.
+#include "RenderFixture.hpp"
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
+#include "capture/SpatialDepth.hpp"
+
+#include <engine/ecs/Store.hpp>
+#include <engine/graph/PipelineCatalogue.hpp>
+#include <engine/graph/PipelineDocument.hpp>
+#include <engine/msl/Translate.hpp>
+#include <engine/render/capture/FrameCapture.hpp>
+#include <engine/render/resources/ShaderCompiler.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <SDL3/SDL_gpu.h>
+#include <SDL3/SDL_stdinc.h>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <vector>
+
+TEST_SUITE_ID("engine.render.scene-depth")
+
+namespace {
+	using namespace engine;
+	using namespace engine::render;
+
+	// What the scene's depth is cleared to.
+	constexpr float EMPTY = 1.0f;
+
+	struct NamedFormat {
+		const char *Name;
+		SDL_GPUTextureFormat Format;
+	};
+	constexpr std::array FORMATS{
+		NamedFormat{"D32", SDL_GPU_TEXTUREFORMAT_D32_FLOAT},
+		NamedFormat{"D24", SDL_GPU_TEXTUREFORMAT_D24_UNORM},
+		NamedFormat{"D16", SDL_GPU_TEXTUREFORMAT_D16_UNORM},
+	};
+
+	// A device that has no finer depth than `format`, while this lives.
+	struct FinestDepth {
+		explicit FinestDepth(const char *format) {
+			REQUIRE(SDL_setenv_unsafe("MONO_DEPTH_FORMAT", format, 1) == 0);
+		}
+		~FinestDepth() {
+			SDL_unsetenv_unsafe("MONO_DEPTH_FORMAT");
+		}
+	};
+
+	// Reads a depth image in each way the engine's shaders do.
+	constexpr const char *READS = R"(#version 450
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0) uniform sampler2D nearestDepth;
+layout(set = 0, binding = 1) uniform sampler2D filteredDepth;
+layout(std430, set = 1, binding = 0) writeonly buffer Results { vec4 Values[]; } results;
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	ivec2 size = textureSize(nearestDepth, 0);
+	ivec2 pixel = ivec2(index % uint(size.x), (index / uint(size.x)) % uint(size.y));
+	vec2 middle = (vec2(pixel) + 0.5) / vec2(size);
+	// Spread evenly, and nearly never on the middle of a texel.
+	vec2 between = fract(float(index) * vec2(0.754877666, 0.569840291));
+	results.Values[index] = vec4(
+		texelFetch(nearestDepth, pixel, 0).r, textureLod(nearestDepth, middle, 0.0).r,
+		textureLod(filteredDepth, middle, 0.0).r, textureLod(filteredDepth, between, 0.0).r);
+}
+)";
+	constexpr uint32_t READ_COUNT = 8192;
+
+	// An empty depth image of `format`, read back through `READS`.
+	std::vector<std::array<float, 4>> ReadEmpty(Renderer &renderer, SDL_GPUTextureFormat format) {
+		auto *device = static_cast<SDL_GPUDevice *>(renderer.Backend().Device);
+		const auto formats = SDL_GetGPUShaderFormats(device);
+		ShaderCompiler compiler;
+		const auto compiled = compiler.Compile(READS, ShaderStage::Compute, "depth-reads.comp");
+		INFO(compiled.Error);
+		REQUIRE_FALSE(compiled.Failed);
+		SDL_GPUComputePipelineCreateInfo info{};
+		std::string metal;
+		if (formats & SDL_GPU_SHADERFORMAT_SPIRV) {
+			info.code = reinterpret_cast<const Uint8 *>(compiled.SpirV.data());
+			info.code_size = compiled.SpirV.size() * sizeof(uint32_t);
+			info.entrypoint = "main";
+			info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+		} else {
+			auto translated = msl::Translate(compiled.SpirV);
+			REQUIRE_FALSE(translated.Failed);
+			metal = std::move(translated.Source);
+			info.code = reinterpret_cast<const Uint8 *>(metal.data());
+			info.code_size = metal.size();
+			info.entrypoint = msl::ENTRY_POINT;
+			info.format = SDL_GPU_SHADERFORMAT_MSL;
+		}
+		info.num_samplers = 2;
+		info.num_readwrite_storage_buffers = 1;
+		info.threadcount_x = 64;
+		info.threadcount_y = info.threadcount_z = 1;
+		const auto releasePipeline = [device](SDL_GPUComputePipeline *made) {
+			SDL_ReleaseGPUComputePipeline(device, made);
+		};
+		std::unique_ptr<SDL_GPUComputePipeline, decltype(releasePipeline)> pipeline(
+			SDL_CreateGPUComputePipeline(device, &info), releasePipeline
+		);
+		REQUIRE(pipeline);
+
+		SDL_GPUTextureCreateInfo textureInfo{};
+		textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
+		textureInfo.format = format;
+		textureInfo.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		textureInfo.width = 97;
+		textureInfo.height = 61;
+		textureInfo.layer_count_or_depth = textureInfo.num_levels = 1;
+		const auto releaseTexture = [device](SDL_GPUTexture *made) { gpu::ReleaseTexture(device, made); };
+		std::unique_ptr<SDL_GPUTexture, decltype(releaseTexture)> depth(
+			gpu::CreateTexture(device, &textureInfo), releaseTexture
+		);
+		constexpr uint32_t BYTES = READ_COUNT * 4 * sizeof(float);
+		SDL_GPUBufferCreateInfo bufferInfo{};
+		bufferInfo.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+		bufferInfo.size = BYTES;
+		const auto releaseBuffer = [device](SDL_GPUBuffer *made) { gpu::ReleaseBuffer(device, made); };
+		std::unique_ptr<SDL_GPUBuffer, decltype(releaseBuffer)> rows(
+			gpu::CreateBuffer(device, &bufferInfo), releaseBuffer
+		);
+		SDL_GPUTransferBufferCreateInfo transferInfo{};
+		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+		transferInfo.size = BYTES;
+		const auto releaseTransfer = [device](SDL_GPUTransferBuffer *made) {
+			gpu::ReleaseTransferBuffer(device, made);
+		};
+		std::unique_ptr<SDL_GPUTransferBuffer, decltype(releaseTransfer)> download(
+			gpu::CreateTransferBuffer(device, &transferInfo), releaseTransfer
+		);
+		REQUIRE(depth);
+		REQUIRE(rows);
+		REQUIRE(download);
+
+		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(device);
+		REQUIRE(command != nullptr);
+		SDL_GPUDepthStencilTargetInfo cleared{};
+		cleared.texture = depth.get();
+		cleared.clear_depth = EMPTY;
+		cleared.load_op = SDL_GPU_LOADOP_CLEAR;
+		cleared.store_op = SDL_GPU_STOREOP_STORE;
+		cleared.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+		cleared.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+		SDL_EndGPURenderPass(SDL_BeginGPURenderPass(command, nullptr, 0, &cleared));
+		const SDL_GPUStorageBufferReadWriteBinding written{rows.get(), false, 0, 0, 0};
+		SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(command, nullptr, 0, &written, 1);
+		REQUIRE(pass != nullptr);
+		SDL_BindGPUComputePipeline(pass, pipeline.get());
+		// The sky reads through the second, whose filter is linear.
+		const auto &state = RendererAccess::State(renderer);
+		const std::array samplers{
+			SDL_GPUTextureSamplerBinding{depth.get(), state->Textures.PixelSampler()},
+			SDL_GPUTextureSamplerBinding{depth.get(), state->SurfaceSampler},
+		};
+		SDL_BindGPUComputeSamplers(pass, 0, samplers.data(), uint32_t(samplers.size()));
+		SDL_DispatchGPUCompute(pass, READ_COUNT / 64, 1, 1);
+		SDL_EndGPUComputePass(pass);
+		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
+		const SDL_GPUBufferRegion source{rows.get(), 0, BYTES};
+		const SDL_GPUTransferBufferLocation destination{download.get(), 0};
+		SDL_DownloadFromGPUBuffer(copy, &source, &destination);
+		SDL_EndGPUCopyPass(copy);
+		SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
+		REQUIRE(fence != nullptr);
+		const bool done = SDL_WaitForGPUFences(device, true, &fence, 1);
+		SDL_ReleaseGPUFence(device, fence);
+		REQUIRE(done);
+		const void *mapped = SDL_MapGPUTransferBuffer(device, download.get(), false);
+		REQUIRE(mapped != nullptr);
+		std::vector<std::array<float, 4>> found(READ_COUNT);
+		std::memcpy(found.data(), mapped, BYTES);
+		SDL_UnmapGPUTransferBuffer(device, download.get());
+		return found;
+	}
+}
+
+// `NothingDrawn` takes the cleared value and nothing short of it, so a device that gave back a
+// little less would have no sky. A floor of 100 km under an eye 2 km up ends just below the horizon.
+TEST_CASE("an empty pixel is sky and far ground is not, on every depth format", "[render][gpu]") {
+	constexpr int WIDTH = 320, HEIGHT = 240;
+	for (const NamedFormat &format : FORMATS) {
+		INFO(format.Name);
+		const FinestDepth finest(format.Name);
+		test::FixtureDevice fixture;
+		fixture.Initialise();
+		if (RendererAccess::State(fixture.Render)->DepthFormat != format.Format) {
+			WARN(format.Name << " is not a depth format of this device");
+			continue;
+		}
+
+		graph::RenderGraph graph;
+		core::Name offender;
+		const core::Name pipeline("scene-depth");
+		REQUIRE(
+			graph::Build(graph::DefaultPbrDocument(), graph, offender) == graph::PipelineDocumentStatus::Ok
+		);
+		REQUIRE(fixture.Render.SetPipeline(pipeline, graph));
+		scene::DrawInstance floor;
+		floor.Source = 1;
+		floor.Frame.Position = {0.0f, -1.0f, 0.0f};
+		floor.HalfExtent = {150'000.0f, 1.0f, 150'000.0f};
+		floor.Tint = {0.7f, 0.4f, 0.2f};
+		floor.CastShadow = false;
+		SceneTarget target{WIDTH, HEIGHT};
+		View view;
+		view.World = 91;
+		view.WorldName = core::Name("scene-depth-world");
+		view.Pipeline = pipeline;
+		view.Target = &target;
+		view.OverrideLighting = true;
+		view.Lighting.Direct = {1.6f, 1.6f, 1.6f};
+		view.Lighting.Ambient = {0.3f, 0.3f, 0.3f};
+		view.Lighting.Direction = core::Vector3{-0.3f, -0.9f, -0.2f}.Unit();
+		// The sky pass leaves what it takes for sky empty, so alpha tells the two apart.
+		view.TransparentBackground = true;
+		view.Camera.NearPlane = 0.1f;
+		view.Camera.FarPlane = 100'000.0f;
+		view.Camera.FieldOfViewRadians = 0.2f;
+		view.CameraFrame = core::CFrame::LookAt({0, 2000, 0}, {0, 2000, -1000});
+		view.Instances = std::span(&floor, 1);
+		OverlayImage overlay;
+		for (int frame = 0; frame < 4; ++frame)
+			REQUIRE(fixture.Render.Render({&view, 1}, overlay, nullptr, true).Submitted);
+		const uint64_t token = RequestSceneCapture(fixture.Render, SceneCaptureRequest{.ViewSlot = 0});
+		REQUIRE(fixture.Render.Render({&view, 1}, overlay, nullptr, true).Submitted);
+		const auto taken = TakeSceneCapture(fixture.Render, token);
+		REQUIRE(taken);
+		REQUIRE(taken->Pixels.size() == size_t(WIDTH) * HEIGHT * 4);
+
+		size_t sky = 0, skyMissed = 0, ground = 0, groundMissed = 0;
+		const double scale = std::tan(0.1) / (HEIGHT * 0.5);
+		for (int y = 0; y < HEIGHT; ++y) {
+			const double down = (y + 0.5 - HEIGHT * 0.5) * scale;
+			// The metres to the floor straight ahead. Between 80 and 120 km lies the far plane.
+			const double away = down > 0.0 ? 2000.0 / down : INFINITY;
+			// Sixteen bits end long before the horizon does.
+			const double told = format.Format == SDL_GPU_TEXTUREFORMAT_D16_UNORM ? 0.0 : 80'000.0;
+			for (int x = 0; x < WIDTH; ++x) {
+				const uint8_t alpha = taken->Pixels[(size_t(y) * WIDTH + size_t(x)) * 4 + 3];
+				if (away > 120'000.0) ++sky, skyMissed += alpha != 0;
+				if (away < told) ++ground, groundMissed += alpha == 0;
+			}
+		}
+		const auto reads = ReadEmpty(fixture.Render, format.Format);
+		constexpr std::array WAYS{"fetched", "nearest", "filtered at texels", "filtered between"};
+		std::array<size_t, 4> below{};
+		std::array<float, 4> least{2, 2, 2, 2};
+		for (const auto &row : reads)
+			for (size_t way = 0; way < 4; ++way) {
+				below[way] += !(row[way] >= 1.0f);
+				least[way] = std::min(least[way], row[way]);
+			}
+		if (std::getenv("DEPTH_TABLE") != nullptr) {
+			std::printf(
+				"%s: %zu of %zu sky pixels not sky, %zu of %zu ground pixels taken for sky\n",
+				format.Name,
+				skyMissed,
+				sky,
+				groundMissed,
+				ground
+			);
+			for (size_t way = 0; way < 4; ++way)
+				std::printf(
+					"%s: %s, %zu of %u under 1, least %.9g\n",
+					format.Name,
+					WAYS[way],
+					below[way],
+					READ_COUNT,
+					double(least[way])
+				);
+		}
+		CHECK(sky > 30'000);
+		CHECK(skyMissed == 0);
+		CHECK(groundMissed == 0);
+		for (size_t way = 0; way < 4; ++way) {
+			INFO(WAYS[way] << ", least " << least[way]);
+			CHECK(below[way] == 0);
+		}
+	}
+}
+
+// A pick asks how deep the picture is at a pixel and compares that with its own projection. So the
+// answer runs from 0 at the near plane to 1, however the image itself is stored.
+TEST_CASE("a pick reads how deep the picture is, on every depth format", "[render][gpu]") {
+	constexpr uint32_t SIZE = 64;
+	for (const NamedFormat &format : FORMATS) {
+		INFO(format.Name);
+		const FinestDepth finest(format.Name);
+		test::FixtureDevice fixture;
+		fixture.Initialise();
+		if (RendererAccess::State(fixture.Render)->DepthFormat != format.Format) {
+			WARN(format.Name << " is not a depth format of this device");
+			continue;
+		}
+		graph::RenderGraph graph;
+		core::Name offender;
+		const core::Name pipeline("pick-depth");
+		REQUIRE(
+			graph::Build(graph::FlatDocument(graph::DefaultPbrDocument()), graph, offender) ==
+			graph::PipelineDocumentStatus::Ok
+		);
+		REQUIRE(fixture.Render.SetPipeline(pipeline, graph));
+		ecs::Store world("pick-depth");
+		// A box in front of the left half, a wall behind the lower half, and sky above it.
+		std::array<scene::DrawInstance, 2> rows;
+		rows[0].Source = 1;
+		rows[0].Frame.Position = {-2.0f, 0.0f, -3.0f};
+		rows[0].HalfExtent = {2.0f, 4.0f, 0.5f};
+		rows[1].Source = 2;
+		rows[1].Frame.Position = {0.0f, -40.0f, -31.0f};
+		rows[1].HalfExtent = {60.0f, 40.0f, 1.0f};
+		const SceneTarget target{SIZE, SIZE};
+		View view;
+		view.Target = &target;
+		view.World = 92;
+		view.WorldName = core::Name("pick-depth-world");
+		view.SpatialStoreIdentity = world.Identity();
+		view.SpatialSnapshotSequence = 7;
+		view.SnapshotLayersKnown = true;
+		view.CaptureSpatialDepth = true;
+		view.Pipeline = pipeline;
+		view.Instances = rows;
+		view.CameraFrame = core::CFrame::LookAt({0, 0, 0}, {0, 0, -1});
+		view.Camera.NearPlane = 0.1f;
+		view.Camera.FarPlane = 100.0f;
+		view.Camera.FieldOfViewRadians = 1.0f;
+		OverlayImage overlay;
+		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+		REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device)));
+		fixture.Render.PumpCompute();
+		const SpatialDepthFrameKey key = fixture.Render.SceneFrameResult(0).SpatialDepth;
+		const auto info = SpatialDepthInfo(fixture.Render, key);
+		REQUIRE(info.has_value());
+
+		struct Pick {
+			const char *Name;
+			uint32_t X, Y;
+			// The distance of the face seen there, and none for the sky.
+			float Away;
+		};
+		for (const Pick &pick :
+			 {Pick{"box", 16, 40, 2.5f}, Pick{"wall", 48, 44, 30.0f}, Pick{"sky", 48, 10, 0.0f}}) {
+			INFO(pick.Name);
+			const uint64_t token = QueueSpatialDepth(fixture.Render, key, pick.X, pick.Y);
+			REQUIRE(token != 0);
+			auto sample = TakeSpatialDepth(fixture.Render, key, token);
+			for (int wait = 0; wait < 5000 && sample.Status == SpatialDepthReadbackStatus::Pending; ++wait) {
+				SDL_Delay(1);
+				sample = TakeSpatialDepth(fixture.Render, key, token);
+			}
+			REQUIRE(sample.Status == SpatialDepthReadbackStatus::Ready);
+			const glm::vec4 clip = info->ViewProjection * glm::vec4(0.0f, 0.0f, -pick.Away, 1.0f);
+			const float expected = pick.Away > 0.0f ? clip.z / clip.w : 1.0f;
+			INFO("read " << sample.Depth << ", expected " << expected);
+			CHECK(std::abs(sample.Depth - expected) < 2e-5f);
+		}
+	}
+}
