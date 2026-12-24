@@ -305,8 +305,8 @@ local BREACH: Types.SetModule = {
 		{
 			Id = 12, Seconds = 6.6, Look = "Workbench",
 			Keys = {
-				key(SHOP, 0, v(-1.12, 1.47, -0.7), v(0.05, 1.37, -0.44), 50, 0, 1.0),
-				key(SHOP, 1, v(-0.86, 1.4, -0.62), v(0.03, 1.21, -0.46), 50, 0, 0.8),
+				key(SHOP, 0, v(-1.12, 1.47, -0.7), v(0.05, 1.35, -0.44), 53, 0, 1.0),
+				key(SHOP, 1, v(-0.98, 1.47, -0.7), v(0.06, 1.3, -0.44), 53, 0, 0.88),
 			},
 			Cues = { { At = 0, Clip = "FitChip", From = SHOP * FIT } },
 		},
@@ -314,7 +314,7 @@ local BREACH: Types.SetModule = {
 			Id = 13, Seconds = 5, Look = "Workbench",
 			Keys = {
 				key(SHOP, 0, READ:PointToWorldSpace(v(0.28, 0.77, -0.11)), READ:PointToWorldSpace(v(-0.08, 0.44, -0.32)), 31, 9, 0.43),
-				key(SHOP, 1, READ:PointToWorldSpace(v(0.25, 0.74, -0.14)), READ:PointToWorldSpace(v(-0.07, 0.43, -0.31)), 31, 9, 0.39),
+				key(SHOP, 1, READ:PointToWorldSpace(v(0.25, 0.74, -0.14)), READ:PointToWorldSpace(v(-0.06, 0.44, -0.31)), 27, 9, 0.39),
 			},
 			Cues = { { At = 0, Clip = "ReadWrist", From = SHOP * READ } },
 		},
