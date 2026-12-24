@@ -49,10 +49,18 @@ local function turbine(batch: Batch, at: CFrame, radius: number, long: number, g
 		Vector2.new(0, -0.1), Vector2.new(radius * 0.82, -0.1), Vector2.new(radius * 0.82, 0), Vector2.new(radius * 0.3, 0.12),
 		Vector2.new(radius * 0.26, 0.42), Vector2.new(radius * 0.1, 0.55), Vector2.new(0, 0.55),
 	}, 0.03, false), 32)
-	-- A small ring of light at the hub: one round the rim would pull the eye from the module.
-	Shape.Lathe(batch, glow, turn * CFrame.new(0, 0.18, 0), Shape.BevelledOutline({
-		Vector2.new(radius * 0.31, -0.04), Vector2.new(radius * 0.35, -0.04), Vector2.new(radius * 0.35, 0.04), Vector2.new(radius * 0.31, 0.04),
-	}, 0.01, false), 40)
+	-- Lamps round the hub, small and in a dark channel: one bright ring would pull the eye from the module
+	-- and, cut by the towers before it, look like torn paper.
+	Shape.Lathe(batch, "Black", turn * CFrame.new(0, 0.2, 0), Shape.BevelledOutline({
+		Vector2.new(radius * 0.27, -0.1), Vector2.new(radius * 0.27, 0.1), Vector2.new(radius * 0.295, 0.1), Vector2.new(radius * 0.3, 0),
+		Vector2.new(radius * 0.37, 0), Vector2.new(radius * 0.375, 0.1), Vector2.new(radius * 0.4, 0.1), Vector2.new(radius * 0.4, -0.1),
+	}, 0.01, false), 32)
+	for step = 0, 11 do
+		if step % 5 ~= 3 then
+			local spin = turn * CFrame.Angles(0, step / 12 * math.pi * 2, 0)
+			Shape.Box(batch, glow, spin * CFrame.new(radius * 0.335, 0.21, 0), v(radius * 0.04, 0.03, radius * 0.1), 0.006)
+		end
+	end
 	Kit.Piece(batch)
 	for blade = 0, 27 do
 		local spin = turn * CFrame.Angles(0, blade / 28 * math.pi * 2, 0)
@@ -209,9 +217,9 @@ function Hall.Build(parent: Instance, origin: CFrame)
 		{ Batch = mid, Parent = parent, Origin = origin, Options = { Name = "HallMid" } },
 		{ Batch = far, Parent = parent, Origin = origin, Options = { Name = "HallFar", Shadow = false } },
 	})
-	-- The rings of light are large: at the kit's strength they would draw the eye from the module.
-	parts[2].LampCold.EmissiveStrength *= 0.35
-	parts[3].LampCold.EmissiveStrength *= 0.35
+	-- At the kit's strength the lamps of the hubs and the troughs would draw the eye from the module.
+	parts[2].LampCold.EmissiveStrength *= 0.16
+	parts[3].LampCold.EmissiveStrength *= 0.16
 	-- The ribs of the drums and the blades answer the lamps, or they would be clay.
 	parts[2].Aluminium.MaterialInstance = Frost.Brushed(Kit.Span("Aluminium"))
 	parts[3].Aluminium.MaterialInstance = Frost.Brushed(Kit.Span("Aluminium"))
