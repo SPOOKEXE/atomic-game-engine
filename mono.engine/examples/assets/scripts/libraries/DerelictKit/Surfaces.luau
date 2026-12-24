@@ -1,0 +1,313 @@
+--!strict
+-- The kit's worn surfaces. Each is an image graph that the card draws when a part first
+-- wears it, and one shader that all of them share.
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Paint = require(script.Parent.Paint)
+local RECIPES = require(script.Parent.Recipes)
+
+type Sheet = Paint.Sheet
+
+local Surfaces = {}
+local store = Instance.new("Folder")
+store.Name = "DerelictKit"
+store.Parent = ReplicatedStorage
+-- Everything the kit makes that is not in the scene lies here.
+Surfaces.Store = store
+
+-- The shader --------------------------------------------------------------
+
+-- Grime shared by every surface, read in metres: red broad stains, green fine wear,
+-- blue threads that run down, alpha is not used.
+local GRIME = 1024
+local function GrimeMap(): string
+	local s = Paint.New(GRIME)
+	local stains = Paint.Levels(s, Paint.Noise(s, 4, 7, 71, 0.55), 0.3, 0.7)
+	local wear = Paint.Levels(s, Paint.Noise(s, 24, 6, 72, 0.7), 0.28, 0.72)
+	local threads = Paint.Levels(s, Paint.Noise(s, 60, 5, 73, 0.6, Paint.Stretched(s, 10)), 0.35, 0.75)
+	s.Graph:SetOutput("grime", Paint.Pick(s, "0.r 1.r 2.r one", stains, wear, threads), { Space = "linear" })
+	return Surfaces.Commit(s, "DerelictGrime"):GetImage("grime")
+end
+
+local WORN = [[
+#pragma texture far
+#pragma texture grime
+#pragma parameter vec3 bare = 0.3, 0.3, 0.3
+#pragma parameter float span = 16
+#pragma parameter float pixels = 2048
+#pragma parameter float chip = 0.4
+#pragma parameter float dirt = 0.6
+
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	vec4 piece = i.Attributes[0];
+	vec2 metres = i.MeshUV * span;
+
+	// The maps have one level, so far off the small map takes over and the relief goes flat.
+	vec2 slope = fwidth(i.MeshUV) * pixels;
+	float footprint = max(slope.x, slope.y);
+	float away = smoothstep(1.2, 5.0, footprint);
+	vec4 colour = texture(colourMap, i.MeshUV);
+	vec3 packed = vec3(PackedPbrValue(i.MeshUV, 0.0), PackedPbrValue(i.MeshUV, 1.0), PackedPbrValue(i.MeshUV, 2.0));
+	vec3 relief = texture(normalMap, i.MeshUV).xyz;
+	vec4 small = texture(far, i.MeshUV);
+	HOLES
+	vec3 albedo = mix(colour.rgb, small.rgb, away);
+	float rough = mix(packed.r, small.a, away);
+	float metal = packed.g;
+	float open = mix(packed.b, 0.9, away);
+	relief = mix(relief, vec3(0.5, 0.5, 1.0), away);
+
+	// Two sizes of stain that never line up with the picture's own repeat.
+	vec2 shift = piece.x * vec2(7.31, 3.77);
+	vec3 broad = texture(grime, metres / 37.0 + shift).rgb;
+	vec3 close = texture(grime, metres / 5.3 + shift.yx).rgb;
+	float stain = smoothstep(0.35, 0.9, broad.r * 0.65 + close.r * 0.35 + piece.z * 0.5);
+	albedo *= mix(vec3(1.0), vec3(0.62, 0.56, 0.48), stain * dirt);
+	albedo *= 1.0 - 0.3 * dirt * smoothstep(0.55, 1.0, broad.b) * (0.5 + close.g * 0.5);
+	albedo *= 0.94 + 0.12 * piece.x;
+	rough = clamp(rough + (close.g - 0.5) * 0.18 + stain * dirt * 0.14, 0.05, 1.0);
+
+	// Paint leaves an edge in flakes.
+	float flake = texture(grime, metres / 0.9 + shift).g * 0.7 + close.g * 0.3;
+	float gone = smoothstep(1.0 - chip, 1.12 - chip, piece.y * (0.35 + flake * 0.8));
+	albedo = mix(albedo, bare * (0.6 + 0.6 * flake), gone);
+	metal = mix(metal, 0.9, gone);
+	rough = mix(rough, 0.32 + 0.3 * flake, gone);
+
+	o.Albedo = albedo * inColour.rgb;
+	o.Roughness = rough;
+	o.Metalness = metal;
+	o.Occlusion = open * (1.0 - 0.6 * piece.z);
+	o.Normal = ApplyNormalMap(i.Normal, i.MeshUV, relief);
+}
+]]
+
+-- Paint of letters and marks: flakes and thin places, or the letters look printed on.
+local INK = [[
+#pragma texture grime
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	vec2 shift = i.Attributes[0].x * vec2(7.31, 3.77);
+	float fine = texture(grime, i.MeshUV / 0.45 + shift).g;
+	float slow = texture(grime, i.MeshUV / 4.1 + shift).r;
+	float footprint = max(fwidth(i.MeshUV.x), fwidth(i.MeshUV.y)) * 2200.0;
+	float loss = fine * 0.62 + slow * 0.45;
+	if (footprint < 6.0 && loss > 0.8) discard;
+	o.Albedo = inColour.rgb * (1.0 - 0.35 * smoothstep(0.35, 0.8, loss));
+	o.Roughness = 0.5 + 0.35 * fine;
+	o.Metalness = 0.0;
+}
+]]
+
+-- A lamp's face: a ribbed lens, brightest in its middle row.
+local LAMP = [[
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	float near = 1.0 - smoothstep(0.2, 0.8, fwidth(i.MeshUV.x) * 160.0);
+	float rib = 0.5 + 0.5 * cos(i.MeshUV.x * 160.0 * 6.2832);
+	float facing = max(dot(i.Normal, i.View), 0.0);
+	o.Albedo = inColour.rgb * 0.4;
+	o.Roughness = 0.25;
+	o.Metalness = 0.0;
+	o.Emissive *= mix(1.0, 0.7 + 0.45 * rib, near) * (0.55 + 0.45 * facing);
+}
+]]
+
+-- Glass: what lies on it is what makes it seen.
+local GLASS = [[
+#pragma texture grime
+#pragma parameter float dirt = 0.1
+#pragma parameter float ice = 0
+#pragma parameter float body = 0.1
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	vec2 shift = i.Attributes[0].x * vec2(7.31, 3.77);
+	vec3 broad = texture(grime, i.MeshUV / 2.3 + shift).rgb;
+	vec3 fine = texture(grime, i.MeshUV / 0.5 + shift).rgb;
+	float smear = clamp(smoothstep(0.35, 0.95, broad.r) * 0.6 + smoothstep(0.55, 1.0, broad.b) * 0.5 + fine.g * 0.25, 0.0, 1.0) * dirt;
+	float frost = ice * clamp(0.55 + broad.r * 0.5 + (fine.g - 0.5) * 0.5, 0.0, 1.0);
+	float rim = pow(1.0 - clamp(abs(dot(i.Normal, i.View)), 0.0, 1.0), 5.0);
+	vec3 coat = mix(vec3(0.30, 0.27, 0.22), vec3(0.72, 0.8, 0.86), ice > 0.0 ? 1.0 : 0.0);
+	float cover = clamp(smear + frost, 0.0, 1.0);
+	o.Albedo = mix(inColour.rgb, coat, cover);
+	o.Roughness = mix(0.05, 0.65, cover);
+	o.Metalness = 0.0;
+	o.Alpha = clamp(body + cover * 0.85 + rim * 0.7, 0.0, 0.98);
+}
+]]
+
+type Special = {
+	Shader: string,
+	Color: Color3,
+	Glow: number?,
+	Transparency: number?,
+	Values: { [string]: number }?,
+}
+-- Surfaces without a painted picture.
+local SPECIAL: { [string]: Special } = {
+	InkBlack = { Shader = "DerelictInk", Color = Color3.fromRGB(30, 29, 28) },
+	InkWhite = { Shader = "DerelictInk", Color = Color3.fromRGB(214, 210, 200) },
+	InkYellow = { Shader = "DerelictInk", Color = Color3.fromRGB(222, 160, 28) },
+	InkOrange = { Shader = "DerelictInk", Color = Color3.fromRGB(206, 122, 24) },
+	InkRed = { Shader = "DerelictInk", Color = Color3.fromRGB(158, 40, 28) },
+	LampAmber = { Shader = "DerelictLamp", Color = Color3.fromRGB(255, 158, 42), Glow = 6 },
+	LampWhite = { Shader = "DerelictLamp", Color = Color3.fromRGB(255, 236, 208), Glow = 7 },
+	LampCold = { Shader = "DerelictLamp", Color = Color3.fromRGB(196, 226, 255), Glow = 7 },
+	LampGreen = { Shader = "DerelictLamp", Color = Color3.fromRGB(70, 255, 150), Glow = 4 },
+	LampRed = { Shader = "DerelictLamp", Color = Color3.fromRGB(255, 40, 22), Glow = 6 },
+	LampOff = { Shader = "DerelictLamp", Color = Color3.fromRGB(150, 146, 136), Glow = 0 },
+	Glass = { Shader = "DerelictGlass", Color = Color3.fromRGB(18, 24, 26), Transparency = 0.5, Values = { dirt = 0.12, body = 0.1 } },
+	GlassDirty = { Shader = "DerelictGlass", Color = Color3.fromRGB(24, 26, 24), Transparency = 0.5, Values = { dirt = 0.75, body = 0.16 } },
+	GlassFrosted = { Shader = "DerelictGlass", Color = Color3.fromRGB(150, 176, 190), Transparency = 0.5, Values = { dirt = 0.1, ice = 0.95, body = 0.3 } },
+}
+local SOURCES: { [string]: string } = { DerelictInk = INK, DerelictLamp = LAMP, DerelictGlass = GLASS }
+
+-- Puts a painted graph in the world under a name of its own.
+function Surfaces.Commit(s: Sheet, key: string): ImageGraph
+	local graph = Instance.new("ImageGraph")
+	graph.Name = key
+	graph.InstanceKey = key
+	graph.Parent = store
+	s.Graph:CommitTo(graph)
+	return graph
+end
+
+local grime = ""
+local shaders: { [string]: boolean } = {}
+local materials: { [string]: Material } = {}
+
+-- Makes a shader on first use.
+local function Shader(name: string, source: string): string
+	if not shaders[name] then
+		local made = Instance.new("ShaderScript")
+		made.Name = name
+		made.Source = source
+		made.Parent = store
+		shaders[name] = true
+	end
+	return name
+end
+
+function Surfaces.Grime(): string
+	if grime == "" then
+		grime = GrimeMap()
+	end
+	return grime
+end
+
+local function SpecialMaterial(name: string, look: Special): Material
+	local source = SOURCES[look.Shader]
+	local material = Instance.new("Material")
+	material.Name = `Derelict{name}`
+	material.Shader = Shader(look.Shader, source)
+	if string.find(source, "#pragma texture grime", 1, true) ~= nil then
+		material:SetMaterialTexture("grime", Surfaces.Grime())
+	end
+	for key, value in look.Values or {} do
+		material:SetMaterialParameter(key, value)
+	end
+	material.Parent = store
+	materials[name] = material
+	return material
+end
+
+-- The Material of a surface, painted on first use.
+function Surfaces.Material(name: string): Material
+	local ready = materials[name]
+	if ready ~= nil then
+		return ready
+	end
+	local look = SPECIAL[name]
+	if look ~= nil then
+		return SpecialMaterial(name, look)
+	end
+	local recipe = assert(RECIPES[name], `DerelictKit has no surface "{name}"`)
+
+	local s = Paint.New(recipe.Size)
+	local painted = recipe.Paint(s)
+	local packed = Paint.Pick(
+		s,
+		"0.r 1.r 2.r one",
+		painted.Roughness,
+		painted.Metalness,
+		painted.Open or Paint.Grey(s, 1)
+	)
+	s.Graph:SetOutput("colour", painted.Colour, { Space = "srgb" })
+	s.Graph:SetOutput("normal", Paint.Normal(s, painted.Height, painted.Depth), { Space = "linear" })
+	s.Graph:SetOutput("packed", packed, { Space = "linear" })
+	-- Sixteen times smaller, with the roughness in its alpha.
+	local small = Paint.Pick(
+		s,
+		"0.r 0.g 0.b 1.r",
+		Paint.Reduce(s, painted.Colour, 3, "colour"),
+		Paint.Reduce(s, painted.Roughness, 3, "data")
+	)
+	s.Graph:SetOutput("far", small, { Space = "srgb" })
+	local graph = Surfaces.Commit(s, `Derelict{name}`)
+
+	local material = Instance.new("Material")
+	material.Name = `Derelict{name}`
+	material.ColorMap = graph:GetImage("colour")
+	material.NormalMap = graph:GetImage("normal")
+	-- Also right without the shader, and for the rays.
+	material.PackedPbrMap = graph:GetImage("packed")
+	material.PackedRoughnessChannel = 0
+	material.PackedMetalnessChannel = 1
+	material.PackedOcclusionChannel = 2
+	-- Holes cannot reject hidden pixels early, so only surfaces that have them pay for it.
+	material.Shader = if recipe.Cut
+		then Shader("DerelictWornCut", (string.gsub(WORN, "HOLES", "if (footprint < 3.0 && colour.a < 0.5) discard;")))
+		else Shader("DerelictWorn", (string.gsub(WORN, "HOLES", "")))
+	material:SetMaterialTexture("far", graph:GetImage("far"))
+	material:SetMaterialTexture("grime", Surfaces.Grime())
+	material:SetMaterialParameter("span", recipe.Span)
+	material:SetMaterialParameter("pixels", recipe.Size)
+	material:SetMaterialParameter("chip", recipe.Chip or 0.4)
+	material:SetMaterialParameter("dirt", recipe.Grime or 0.5)
+	material:SetMaterialParameter("bare", recipe.Bare or Vector3.new(0.3, 0.3, 0.3))
+	material.Parent = store
+	materials[name] = material
+	return material
+end
+
+-- Metres one picture of the surface covers.
+function Surfaces.Span(name: string): number
+	if SPECIAL[name] ~= nil then
+		return 1
+	end
+	return (assert(RECIPES[name], `DerelictKit has no surface "{name}"`)).Span
+end
+
+-- Every surface name, sorted.
+function Surfaces.Names(): { string }
+	local names: { string } = {}
+	for name in RECIPES do
+		table.insert(names, name)
+	end
+	for name in SPECIAL do
+		table.insert(names, name)
+	end
+	table.sort(names)
+	return names
+end
+
+export type WearOptions = {
+	-- Multiplies the surface's colour; for a lamp or an ink it is the colour itself.
+	Tint: Color3?,
+	-- Brightness of a lamp; each has its own unless said.
+	Glow: number?,
+}
+
+-- Dresses a part of the kit's own meshes.
+function Surfaces.Wear(part: BasePart, name: string, options: WearOptions?)
+	local choice: WearOptions = options or {}
+	local look = SPECIAL[name]
+	part.Color = choice.Tint or (if look ~= nil then look.Color else Color3.new(1, 1, 1))
+	part.MaterialInstance = Surfaces.Material(name)
+	if look ~= nil then
+		part.Transparency = look.Transparency or 0
+		if look.Glow ~= nil then
+			part.EmissiveTint = part.Color
+			part.EmissiveStrength = choice.Glow or look.Glow
+		end
+	end
+end
+
+return Surfaces
