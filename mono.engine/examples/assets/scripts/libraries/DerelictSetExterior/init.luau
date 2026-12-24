@@ -45,11 +45,13 @@ local FLIGHTS: { [number]: { From: CFrame, To: CFrame, Clip: string, Title: stri
 		Clip = "Fly", Title = "KR-209 / MOTH 6", Pace = 6.6,
 	},
 	[5] = {
-		-- The whole ring of the port stands between sill and roof until the last seconds. The way is
-		-- as long as five seconds of the speed on the screen.
-		From = C(PORT + v3(0.6, 0.4, 92)) * CFrame.Angles(rad(12), rad(0.6), 0),
-		To = C(PORT + v3(0.1, -0.9, 32)) * CFrame.Angles(rad(12), 0, 0),
-		Clip = "Fly", Title = "CORRIDOR LIMIT 12.5", Pace = 12,
+		-- The last seconds before the mouth: the opening grows from a fifth of the picture to all of it,
+		-- and the nose crosses the lip as the shot ends. Slower than 4, as the limit on the screen says,
+		-- and the way is as long as five seconds of that speed. The nose stands up so that the upper
+		-- arch lies between sill and roof.
+		From = C(PORT + v3(0.5, 0.35, 27.3)) * CFrame.Angles(rad(6), rad(1), 0),
+		To = C(PORT + v3(0, 0, 1.3)) * CFrame.Angles(rad(6), 0, 0),
+		Clip = "Fly", Title = "CORRIDOR LIMIT 5.5", Pace = 5.2,
 	},
 }
 -- The platform of shot 3, and its camera in the platform's own space.
@@ -417,17 +419,18 @@ local Exterior: Types.SetModule = {
 			Keys = aboard(GANTRY, GANTRY, v3(1.4, 1.98, 1.72), v3(1.24, 2.02, 1.66), v3(-0.16, 1.5, -1.6), v3(-0.16, 1.62, -1.6), 50, 2.1, -8),
 			Cues = { { At = 0, Clip = "GripRail", From = GANTRY * HIPS } },
 		},
-		-- 4 and 5: from one place behind the right shoulder, high enough that the helmet stands
-		-- before the dark side wall and no more than touches the display. 5 looks up a little, at the
-		-- whole mouth of the dock.
+		-- From behind the right shoulder, high enough that the helmet stands before the dark side wall
+		-- and no more than touches the display.
 		{
 			Id = 4, Seconds = 5, Look = "CockpitDay",
 			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, v3(0.6, 1.29, 0.7), v3(0.56, 1.27, 0.62), v3(0.05, 0.54, -0.9), v3(0.05, 0.54, -0.9), 61, 1.6, 0),
 			Cues = { { At = 0, Clip = "Fly", From = FLIGHTS[4].From, To = FLIGHTS[4].To } },
 		},
+		-- Through the pilot's own eyes, both gloves under the glass. The lens is inside the helmet, so
+		-- the near plane lies past the visor, and short of the sleeves.
 		{
-			Id = 5, Seconds = 5, Look = "CockpitTunnel",
-			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, v3(0.6, 1.27, 0.68), v3(0.56, 1.25, 0.6), v3(0.05, 0.69, -0.9), v3(0.05, 0.69, -0.9), 64, 1.6, 0),
+			Id = 5, Seconds = 5, Look = "CockpitTunnel", Near = 0.3,
+			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, v3(0.015, 0.75, 0.08), v3(-0.015, 0.745, 0.055), v3(-0.02, 0.5, -0.9), v3(0.02, 0.51, -0.9), 80, 1.6, 0),
 			Cues = { { At = 0, Clip = "Fly", From = FLIGHTS[5].From, To = FLIGHTS[5].To } },
 		},
 		{

@@ -22,7 +22,8 @@ local MIXES: { [number]: Mix } = {
 	[2] = OUTSIDE,
 	[3] = OUTSIDE,
 	[4] = { Hum = 0.45, Air = 0.12, Creak = 0.05, Breath = 0.4 },
-	[5] = { Hum = 0.6, Air = 0.12, Creak = 0.2, Breath = 0.45, Thuds = { { At = 4.2, Volume = 0.8 } } },
+	-- The screen's LOCK goes to 1. Nothing touches the tug before the cut, so nothing thuds.
+	[5] = { Hum = 0.6, Air = 0.12, Creak = 0.2, Breath = 0.45, Clicks = { { At = 2.25, Volume = 0.35 } } },
 	[6] = { Hum = 0.3, Air = 0.2, Creak = 0.3, Breath = 0.5 },
 	-- The push off the locker.
 	[7] = { Hum = 0.3, Air = 0.2, Creak = 0.4, Breath = 0.6, Thuds = { { At = 0.6, Volume = 0.5 } } },
