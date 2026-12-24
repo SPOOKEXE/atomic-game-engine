@@ -16,6 +16,8 @@ export type Look = {
 	-- What is outside, and how far it is turned about the world's up in degrees.
 	Space: string,
 	Turn: number?,
+	-- Kilometres the ground is held back by, so that the storm stands further off.
+	Ahead: number?,
 	-- Towards the sun in the world, for a set whose windows want it elsewhere.
 	SunFrom: Vector3?,
 	-- The sun and the ambient light, for a set where those of space are wrong. The outdoor
@@ -160,9 +162,11 @@ local LOOKS: { [string]: Look } = {
 }
 
 -- The gantry of shot 3 has the sun more from behind: from where it stands for the whole station, the
--- astronaut's own pack puts the hand on the rail in the dark.
+-- astronaut's own pack puts the hand on the rail in the dark. The planet stands so that the storm is
+-- beside the rail.
 LOOKS.GantryDay = table.clone(LOOKS.OrbitDay)
 LOOKS.GantryDay.SunFrom = Vector3.new(0.11, 0.62, 0.78)
+LOOKS.GantryDay.Turn, LOOKS.GantryDay.Ahead = 32, 300
 
 -- Over the scene and before bloom, so what is dimmed glows less as film does. Contrast
 -- turns about middle grey in stops, which keeps black black and never goes below it.
@@ -249,7 +253,7 @@ function Looks.Set(name: string, space: Types.SpaceModule): Look
 	local look = LOOKS[name]
 	assert(look ~= nil, `Derelict has no look "{name}"`)
 	assert(bloom ~= nil and lens ~= nil and rays ~= nil and fog ~= nil and grade ~= nil, "Looks.Build comes first")
-	space.Set(look.Space, { Turn = look.Turn, Sun = look.SunFrom })
+	space.Set(look.Space, { Turn = look.Turn, Sun = look.SunFrom, Ahead = look.Ahead })
 	if look.Sun ~= nil then
 		Lighting.Brightness = look.Sun
 	end

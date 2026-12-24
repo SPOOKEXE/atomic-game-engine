@@ -86,7 +86,7 @@ export type FigureModule = { new: (parent: Instance) -> Figure }
 -- seconds of the shot and where the camera is in the world, on the tick that puts it there.
 export type SpaceModule = {
 	Build: (parent: Instance) -> (),
-	Set: (look: string, options: { Turn: number?, Sun: Vector3? }?) -> (),
+	Set: (look: string, options: { Turn: number?, Sun: Vector3?, Ahead: number? }?) -> (),
 	Step: ((seconds: number, view: CFrame) -> ())?,
 }
 

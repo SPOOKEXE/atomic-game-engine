@@ -457,7 +457,7 @@ local SPACE: Types.SpaceModule = {
 		ball.Parent = parent
 		planet = ball
 	end,
-	Set = function(look: string, options: { Turn: number?, Sun: Vector3? }?)
+	Set = function(look: string, options: { Turn: number?, Sun: Vector3?, Ahead: number? }?)
 		local wanted = SKIES[look] or SKIES.Day
 		Lighting.ClockTime = wanted.Clock
 		Lighting.GeographicLatitude = wanted.Latitude
