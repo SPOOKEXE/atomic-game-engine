@@ -53,6 +53,7 @@ local PAINT: { [string]: Color3 } = {
 	Metal = Stock.Shade(88, 88, 89),
 	Aluminium = Stock.Shade(118, 116, 112),
 	Copper = Stock.Shade(104, 77, 57),
+	Sage = Stock.Shade(50, 60, 47),
 	-- The letters on the head, which are grey on orange without it.
 	InkBlack = Stock.Shade(30, 29, 28),
 }
