@@ -148,6 +148,7 @@ namespace engine::render {
 			if (!Timestamps.Collect(slot, times, count)) {
 				continue;
 			}
+			if (count > 1) Pace.Took(VulkanTimestamps::Between(times, 0, count - 1) / 1.0e6);
 
 			for (const PassMarks &marks : PendingMarks[slot]) {
 				if (marks.Opened >= count || marks.Closed >= count) {

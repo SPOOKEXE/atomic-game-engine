@@ -767,6 +767,10 @@ namespace engine::render {
 			Unleafed += part.Leaf == NO_GEOMETRY && !part.Box.Empty() ? 1 : 0;
 	}
 
+	float GeometryScene::InstanceTreeWear() const {
+		return InstanceCost > 0.0f ? BvhCost(TopNodes) / InstanceCost : 1.0f;
+	}
+
 	GeometryUpdate GeometryScene::Update(const GeometryBudget &budget) {
 		GeometryUpdate report;
 		report.MeshesBuilt = std::exchange(CameBuilt, 0);

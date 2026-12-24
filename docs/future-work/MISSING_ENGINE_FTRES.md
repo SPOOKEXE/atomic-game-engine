@@ -531,6 +531,13 @@ same arrays and find the same hit.
   lasts as long as the picture is drawn. It starts again only when
   something it shows changed, and stops at a noise or sample target that
   `ReferenceStateOf` reports. One seed gives one picture.
+- The reference is drawn in pieces, so that it never holds the device for long. A piece
+  is some of the picture's 8 by 8 tiles, scattered over it. The first piece is one tile,
+  and later ones grow while the device's own clocks say they stay under
+  `most-milliseconds` (4 by default, 15 at most). A piece over 15 ms makes the next one
+  smaller. When the smallest piece takes that long, the picture stops with an error that
+  names the time and the scene. However it is cut, a picture of as many samples is the
+  same to the bit. Nothing is traced while the scene is still arriving.
 - The `PathTracedRoom` demo shows an object behind the camera in a mirror, a shadow
   cast from outside the view and colour carried between walls. Tests hold each of
   these, a white furnace, the trees against brute force, and the picture against

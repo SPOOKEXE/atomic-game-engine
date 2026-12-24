@@ -30,6 +30,7 @@
 #include "portal/PortalCaptureTreeImport.hpp"
 #include "portal/SurfaceCaptureCache.hpp"
 #include "portal/SurfaceCapturePlan.hpp"
+#include "presentation/FramePace.hpp"
 #include "presentation/GpuQueueBatch.hpp"
 #include "presentation/ParticleWork.hpp"
 #include "resources/GpuHeap.hpp"
@@ -4179,6 +4180,7 @@ namespace engine::render {
 		//@{
 		std::deque<SDL_GPUFence *> HeadlessFrames;
 		uint32_t AllowedFramesInFlight = 1;
+		FramePace Pace;
 		void ThrottleHeadlessFrames();
 		void ReleaseHeadlessFrames();
 		//@}

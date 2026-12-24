@@ -354,6 +354,14 @@ namespace engine::render {
 			return Parts.size() - FreeParts.size();
 		}
 
+		// Whether a new tree over the instances is under way. Until it is there rays walk the
+		// last one, which may no longer suit where things are.
+		bool Rebuilding() const {
+			return InstanceBuild;
+		}
+		// How many times what it cost when built a ray's way through that tree costs now.
+		float InstanceTreeWear() const;
+
 		// Moves asked for and moves made so far. They are made in the order asked, so
 		// a row says what it was last given once the second has caught up with what
 		// the first was then.
