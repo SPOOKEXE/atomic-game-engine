@@ -100,6 +100,7 @@ TEST_CASE("inserted water carries its rows and stands in the world", "[scene][wa
 		  "scene.WaterCells",
 		  "scene.WaterSource",
 		  "scene.WaterTile",
+		  "scene.WaterShore",
 		  "scene.Buoyancy"}) {
 		INFO(name);
 		CHECK(ecs::Components::Find(core::Name(name)).IsValid());

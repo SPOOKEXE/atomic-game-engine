@@ -55,6 +55,8 @@ namespace engine::water {
 		float Spread = 25.0f;
 		// 1, or `SHORE_HEADINGS` for a sea that may come from any side.
 		int32_t Headings = 1;
+
+		bool operator==(const ShoreSea &) const = default;
 	};
 
 	// What a cell is for waves from every side.

@@ -531,8 +531,9 @@ state until v0.19.
 | `scene.WaterCells` | 28 | 4 | yes | . | . | . | . | How a Simulated WaterBody is stepped as shallow water: its cells, its ground, its edges and what soaks away. |
 | `scene.WaterLedger` | 8 | 8 | yes | . | . | . | . | The authority's running account of one WaterBody: rain and inflow not yet worth a change of level. Saved, never sent. |
 | `scene.WaterPoint` | 12 | 4 | yes | . | . | . | . | One point a river runs through: width, depth and speed there. |
+| `scene.WaterShore` | 8 | 8 | yes | yes | . | . | . | On an Ocean with ShoreWaves whose ground was found: a number of all its heights, by which a replica knows it has every tile. |
 | `scene.WaterSource` | 12 | 4 | yes | . | . | . | . | A spring or a drain: cubic metres a second into the water it stands in. |
-| `scene.WaterTile` | 514 | 2 | yes | yes | . | . | . | Sixteen by sixteen cells of a Simulated WaterBody's depth, made and sent by the authority. |
+| `scene.WaterTile` | 514 | 2 | yes | yes | . | . | . | Sixteen by sixteen cells of a Simulated WaterBody's depth, or of the ground of an Ocean with ShoreWaves, made and sent by the authority. |
 | `scene.WaterWaves` | 44 | 4 | yes | . | . | . | . | The waves on a WaterBody: calm, an authored swell or a sea raised by the weather's wind. Physics and the picture sum the same waves. |
 | `scene.WeatherAcceptedDefinition` | 416 | 8 | yes | . | . | . | yes | Canonical accepted weather controls for unfinished ticks; pending desired edits remain on the authored provider. |
 | `scene.WeatherClock` | 136 | 8 | yes | . | yes | . | yes | Accepted per-provider weather epoch, integer tick, phase and cumulative wind anchor, independent of local world elapsed time. |
@@ -615,6 +616,7 @@ state until v0.19.
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
 |---|---|---|---|---|---|---|---|---|
 | `water.Regions` | 24 | 8 | yes | . | . | . | yes | Resource: the grid of every Simulated WaterBody: ground, depth and motion. Saved by the authority, never sent; a replica reads scene.WaterTile rows into its own. |
+| `water.Shores` | 24 | 8 | yes | . | . | . | yes | Resource: the ground and the wave map of every Ocean with ShoreWaves. Saved by the authority without the maps, never sent; a replica makes its own from scene.WaterTile rows. |
 | `water.State` | 96 | 8 | yes | . | . | . | yes | Resource: which parts the last water step found in the water, the water it asked and the channels of its rivers. Derived on each machine; never saved or sent. |
 
 ## `weather`
@@ -648,4 +650,4 @@ state until v0.19.
 
 ---
 
-544 components registered by the engine, 0 without a description.
+546 components registered by the engine, 0 without a description.

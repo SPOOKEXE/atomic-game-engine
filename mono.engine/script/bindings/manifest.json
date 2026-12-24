@@ -3020,6 +3020,7 @@
 				{"name": "Shape", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "WaterShape", "reads": ["scene.WaterBody"], "writes": ["scene.WaterBody"]},
 				{"name": "ShoreFade", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.WaterBody"], "writes": ["scene.WaterBody"]},
 				{"name": "ShoreFoamDepth", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.WaterAppearance"], "writes": ["scene.WaterAppearance"]},
+				{"name": "ShoreWaves", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.WaterBody"], "writes": ["scene.WaterBody"]},
 				{"name": "Size", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.WaterBody"], "writes": ["scene.WaterBody"]},
 				{"name": "Soak", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.WaterCells"], "writes": ["scene.WaterCells"]},
 				{"name": "StreamingMode", "type": "enum", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "enum": "StreamingMode", "reads": ["scene.StreamingOverride"], "writes": ["scene.StreamingOverride"]},

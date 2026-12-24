@@ -3618,7 +3618,11 @@ namespace engine::scene {
 		 "what soaks away."},
 		{"scene.WaterSource", "A spring or a drain: cubic metres a second into the water it stands in."},
 		{"scene.WaterTile",
-		 "Sixteen by sixteen cells of a Simulated WaterBody's depth, made and sent by the authority."},
+		 "Sixteen by sixteen cells of a Simulated WaterBody's depth, or of the ground of an Ocean with "
+		 "ShoreWaves, made and sent by the authority."},
+		{"scene.WaterShore",
+		 "On an Ocean with ShoreWaves whose ground was found: a number of all its heights, by which a "
+		 "replica knows it has every tile."},
 		{"scene.ScreenSpaceReflectionSettings",
 		 "`Lighting.ScreenSpaceReflections`: whether screen-space reflections trace off, at half or at "
 		 "full resolution; a service without one traces none."},

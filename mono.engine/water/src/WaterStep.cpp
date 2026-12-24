@@ -316,6 +316,7 @@ namespace engine::water {
 
 	void RegisterWaterTypes() {
 		RegisterRegionTypes();
+		RegisterShoreTypes();
 		ecs::Components::Register<WaterState>(
 			STATE_COMPONENT,
 			[](core::ByteWriter &, const void *, size_t) {},
@@ -393,6 +394,8 @@ namespace engine::water {
 
 	void StepWater(ecs::Store &store) {
 		ENGINE_PROFILE_CAT("water.step", core::ProfileCategory::Physics);
+		// First, so that a world that was just loaded has its shores back for this tick.
+		StepShores(store, store.Time().Delta);
 		if (store.CountMatching<scene::WaterBody>() == 0) {
 			// The last body is gone, so what it held is dry.
 			if (WaterState *state = EnsureWaterState(store); state != nullptr && state->Ready) {

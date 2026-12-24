@@ -1966,6 +1966,7 @@
 				{"kind":"property","name":"Shape","type":"Enum.WaterShape","writable":true,"valueType":"Enum.WaterShape","storage":"field"},
 				{"kind":"property","name":"ShoreFade","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"ShoreFoamDepth","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ShoreWaves","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Size","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
 				{"kind":"property","name":"Soak","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Turbidity","type":"number","writable":true,"valueType":"float","storage":"field"},

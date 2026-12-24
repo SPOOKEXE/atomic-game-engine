@@ -4618,6 +4618,7 @@ declare extern type WaterBody extends PVInstance with
 	Shape: Enum_WaterShape
 	ShoreFade: number
 	ShoreFoamDepth: number
+	ShoreWaves: boolean
 	Size: Vector3
 	Soak: number
 	Turbidity: number
