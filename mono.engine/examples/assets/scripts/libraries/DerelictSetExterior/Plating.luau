@@ -75,8 +75,10 @@ Plates Plating(vec2 p, float part, float burnt, vec3 normal, vec3 at) {
 	float off = min(offX, offY);
 	float tone = Dice(tile), kind = Dice(tile + 57.0);
 
-	vec3 broad = texture(grime, p / 71.0 + part * 0.37).rgb;
-	vec3 mid = texture(grime, p.yx / 19.0 + part * 0.13).rgb;
+	// The picture has one level, so each reading of it goes to its mean before its spots are
+	// smaller than a pixel. Read on, they would be another dot in every pixel and every frame.
+	vec3 broad = mix(texture(grime, p / 71.0 + part * 0.37).rgb, vec3(0.5), smoothstep(1.0, 5.0, pixel));
+	vec3 mid = mix(texture(grime, p.yx / 19.0 + part * 0.13).rgb, vec3(0.5), smoothstep(0.5, 1.6, pixel));
 	float near = 1.0 - smoothstep(0.02, 0.09, pixel);
 	vec3 fine = mix(vec3(0.5), texture(grime, p / 3.7).rgb, near);
 
@@ -86,7 +88,9 @@ Plates Plating(vec2 p, float part, float burnt, vec3 normal, vec3 at) {
 	float wear = mid.g * 0.62 + fine.g * 0.38;
 	// Dirt creeps out of a seam where the hull is dirty.
 	float dirty = smoothstep(0.42, 0.72, broad.r);
-	float halo = exp(-off * off / (0.012 + 0.09 * wear * dirty)) * (0.25 + 0.75 * dirty);
+	// Thinner than a pixel it is as much paler as the pixel is wider.
+	float creep = 0.012 + 0.09 * wear * dirty, spread = creep + 0.25 * pixel * pixel;
+	float halo = exp(-off * off / spread) * sqrt(creep / spread) * (0.25 + 0.75 * dirty);
 
 	vec3 colour = mix(vec3(0.535, 0.518, 0.480), vec3(0.625, 0.610, 0.570), sqrt(tone));
 	if (kind > 0.93) colour *= vec3(0.84, 0.86, 0.88);
@@ -97,12 +101,15 @@ Plates Plating(vec2 p, float part, float burnt, vec3 normal, vec3 at) {
 
 	// Rust eats outwards from the seams, in a few places only.
 	float place = smoothstep(0.54, 0.74, broad.b);
-	float bite = smoothstep(0.40, 0.56, wear * 1.25 - off * 2.4 + place * 0.10);
+	float eaten = wear * 1.25 + place * 0.10;
+	// Far off it is a line along the seam that covers its share of the pixel.
+	float bite = mix(smoothstep(0.40, 0.56, eaten - off * 2.4), Cover(off, max(eaten - 0.48, 0.0) / 2.4, pixel), smoothstep(0.08, 0.3, pixel));
 	float rust = place * bite;
 	vec3 rusty = mix(vec3(0.030, 0.011, 0.007), vec3(0.135, 0.034, 0.014), fine.b * 0.6 + mid.b * 0.4);
 	colour = mix(colour, rusty, rust * 0.92);
 	// What ran off it and dried.
 	float run = smoothstep(0.52, 0.8, texture(grime, vec2(p.y / 2.6, p.x / 41.0)).r) * smoothstep(0.40, 0.60, broad.b);
+	run = mix(run, 0.25 * smoothstep(0.40, 0.60, broad.b), smoothstep(0.15, 0.7, pixel));
 	colour = mix(colour, vec3(0.14, 0.085, 0.045), run * 0.5);
 
 	float rough = 0.46 + 0.16 * tone + 0.14 * dirty + 0.3 * rust + (fine.g - 0.5) * 0.2;
