@@ -222,9 +222,9 @@ float FromEdge(vec3 p, vec3 half_) {
 float Bare(vec3 p, vec3 half_) {
 	float thin = min(half_.x, min(half_.y, half_.z));
 	if (thin < 0.0008) return 0.0;
-	float reach = clamp(thin * 0.33, 0.0004, 0.0042);
+	float reach = clamp(thin * 0.30, 0.0004, 0.0030);
 	float ragged = LookNoise(p * 0.3 / reach + 6.3) * 0.7 + LookNoise(p * 1.4 / reach + 1.9) * 0.45;
-	return 1.0 - smoothstep(0.75, 1.0, FromEdge(p, half_) / (reach * max(ragged * 2.6 - 0.45, 0.02)));
+	return 1.0 - smoothstep(0.5, 1.0, FromEdge(p, half_) / (reach * max(ragged * 2.6 - 0.45, 0.02)));
 }
 
 // 1 inside an upright box about the origin, with an edge `soft` wide.
@@ -460,9 +460,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		o.Emissive = around * mix(o.Albedo, vec3(1.0, 0.80, 0.50), rim) * (seen + 1.4 * rim) * 2.5 * painted;
 		o.Occlusion *= 1.0 - 0.75 * painted;
 	} else if (kind == SHELL) {
-		// White paint kept clean by hands: nearly even to the eye. Dirt lies where vertices say so, at
-		// rims and in joins, and thins out over a wide edge. Bare metal is on edges only. How years
-		// outside dulled the rest is seen in the shine and hardly in the colour.
+		// White paint that has worked for years. The deepest dirt lies where vertices say so, at rims
+		// and in joins, and thins out over a wide edge. Bare metal is on edges only. All borders on the
+		// faces are soft, because hard ones in two tones look like camouflage.
 		float rubbed = smoothstep(0.35, 0.65, LookFbm(p * 9.0 + 3.7));
 		// Hair scratches along one slant that belongs to no edge: thin planes through the shell, each
 		// seen only for a short part of its length. Far off they are gone, not a grey haze.
@@ -481,12 +481,26 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			o.Occlusion *= 1.0 - 0.6 * groove;
 		}
 		float ran = smoothstep(0.55, 0.95, LookNoise(vec3(p.x * 85.0, p.y * 5.0, p.z * 85.0) + 4.4)) * (0.3 + 0.7 * join);
-		float grime = clamp(0.12 * dirt + 0.16 * (broad - 0.5) + 0.20 * ran + 0.85 * join, 0.0, 1.0);
-		vec3 paint = mix(vec3(0.62, 0.60, 0.545), vec3(0.13, 0.105, 0.075), grime * 0.85);
+		// Years of gloves and lockers. A grey film with soft borders lies where hands do not wipe it off,
+		// darker toward the edges of a box, and smears of it are drawn across the faces.
+		float edge = boxed ? FromEdge(p, vec3(seams, fold)) : 0.03;
+		float film = smoothstep(0.36, 0.66, LookFbm(p * vec3(7.0, 4.5, 7.0) + 1.7));
+		float rim = exp(-max(edge, 0.0) * 75.0) * (0.35 + 0.9 * blot);
+		float smear = smoothstep(0.50, 0.74, LookFbm(slant * vec3(9.0, 42.0, 30.0) + 2.2)) * smoothstep(0.38, 0.60, broad);
+		float grime = clamp(0.12 * dirt + 0.36 * film + 0.44 * rim * float(boxed) + 0.34 * smear + 0.36 * ran + 0.85 * join, 0.0, 1.0);
+		vec3 paint = mix(vec3(0.57, 0.555, 0.505), vec3(0.13, 0.105, 0.075), grime * 0.85);
+		// Paint in the sun turns yellow, unevenly.
+		paint *= mix(vec3(1.0), vec3(1.0, 0.95, 0.83), 0.8 * smoothstep(0.35, 0.7, LookFbm(p * 4.0 + 8.2)));
+		// Knocks took off chips of paint a few millimetres wide, most of them near an edge. Under it is
+		// grey primer.
+		float seenChip = 1.0 - smoothstep(0.0016, 0.004, pixel);
+		float knocked = smoothstep(0.52, 0.72, LookFbm(p * 15.0 + 6.1)) * (boxed ? exp(-max(edge, 0.0) * 48.0) + 0.12 : 0.30);
+		float chip = smoothstep(0.0, 0.06, LookNoise(p * 210.0) * 0.55 + LookNoise(p * 95.0 + 3.0) * 0.45 - 0.82 + 0.26 * knocked) * seenChip * step(0.04, knocked);
 		paint *= (1.0 - 0.42 * scratch) * (1.0 - 0.65 * groove);
+		paint = mix(paint, vec3(0.20, 0.195, 0.185), chip * 0.8);
 		o.Albedo = mix(paint, vec3(0.23, 0.225, 0.21), bare * 0.85);
 		o.Metalness = 0.7 * bare;
-		o.Roughness = mix(0.30 + 0.26 * rubbed + 0.25 * grime + 0.12 * scratch, 0.44, bare);
+		o.Roughness = clamp(mix(0.24 + 0.34 * rubbed + 0.40 * grime + 0.12 * scratch + 0.2 * chip, 0.40, bare), 0.2, 0.9);
 		o.Normal = normalize(i.Normal + (LookHash3(floor(p * 1400.0)) - 0.5) * 0.02 * (1.0 - smoothstep(0.0004, 0.001, pixel)));
 	} else if (kind == BLUE || kind == STEEL || kind == COPPER) {
 		float worn = clamp(Scratches(p * 1.3) * 0.9 + smoothstep(0.62, 0.72, LookFbm(p * 70.0)) * 0.55 + dirt * 0.3, 0.0, 1.0);

@@ -73,7 +73,8 @@ export type Figure = {
 	Pose: (self: Figure, clip: string, seconds: number, frame: CFrame) -> (),
 	-- Puts a part in a hand, or with nil takes it out again.
 	Hold: (self: Figure, name: string, part: BasePart?) -> (),
-	-- Where "Tether", the end of the line on the belt, "Visor" or "WristUnit" is in the world.
+	-- Where "Tether", the end of the line on the belt, "Line", where the left hand holds
+	-- it in "Scout" and "Signal", "Visor" or "WristUnit" is in the world.
 	At: (self: Figure, name: string) -> CFrame,
 }
 export type FigureModule = { new: (parent: Instance) -> Figure }
@@ -93,6 +94,8 @@ export type SpaceModule = {
 export type Clip =
 	"Float" -- adrift, arms loose
 	| "Tether" -- outside on a line, one hand on it
+	| "Scout" -- on a line, shades the visor and then points
+	| "Signal" -- on a line, waves slowly
 	| "GripRail" -- one hand on a rail in front, looks up
 	| "Fly" -- seated, a stick in each hand
 	| "FlyLean" -- the same, leaning forward

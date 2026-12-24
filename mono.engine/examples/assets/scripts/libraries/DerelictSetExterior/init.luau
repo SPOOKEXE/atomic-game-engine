@@ -403,14 +403,16 @@ local function follow(shot: number, seconds: number, figure: Types.Figure)
 	end
 	local belt = home:PointToObjectSpace((figure :: any):At("Tether").Position)
 	local ends = if line.Along then belt + line.To else line.To
+	-- In the near shots the left fist holds the line, so it goes from the belt through that.
+	local from = if line.Along then home:PointToObjectSpace((figure :: any):At("Line").Position) else belt
 	-- The bows are for the ninety metres of shot 2, and a short line has them smaller.
-	local size = (ends - belt).Magnitude / 90
-	local points: { Vector3 } = {}
+	local size = (ends - from).Magnitude / 90
+	local points: { Vector3 } = if line.Along then { belt } else {}
 	for index = 0, 16 do
 		-- Closer together near the belt, where the lens sees each bend.
 		local t = (index / 16) ^ 1.5
 		local slack = math.sin(t * math.pi) ^ 0.7
-		table.insert(points, belt:Lerp(ends, t) + v3(
+		table.insert(points, from:Lerp(ends, t) + v3(
 			math.sin(t * 9 + seconds * 0.22) * 3.4,
 			-5.5 * slack + math.sin(t * 11 + 1 + seconds * 0.3) * 2.2,
 			math.cos(t * 7 + seconds * 0.18) * 3
@@ -445,7 +447,7 @@ local Exterior: Types.SetModule = {
 		{
 			Id = 1, Seconds = 5, Look = "OrbitDay",
 			Keys = drift(v3(210, 24, 184), v3(202, 23, 180), v3(82, -60, 2), v3(80, -59, 2), 49, -15, -14.4),
-			Cues = { { At = 0, Clip = "Tether", From = OUT, To = OUT_TO } },
+			Cues = { { At = 0, Clip = "Scout", From = OUT, To = OUT_TO } },
 		},
 		{
 			Id = 2, Seconds = 5, Look = "OrbitDay",
@@ -477,7 +479,7 @@ local Exterior: Types.SetModule = {
 			-- lettering stands in the empty sky on the right, under the head and past the torn ring.
 			Id = 14, Seconds = 10, Look = "Sunrise",
 			Keys = drift(v3(14, -88, 345), v3(26, -86, 352), v3(76, -43, 0), v3(84, -43, 0), 47, 15),
-			Cues = { { At = 0, Clip = "Float", From = DAWNED, To = DAWNED_TO } },
+			Cues = { { At = 0, Clip = "Signal", From = DAWNED, To = DAWNED_TO } },
 		},
 	},
 }
