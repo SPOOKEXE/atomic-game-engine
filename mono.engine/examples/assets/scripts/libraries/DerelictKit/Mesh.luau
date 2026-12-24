@@ -125,13 +125,24 @@ export type PlaceOptions = {
 	Name: string?,
 }
 
--- Makes the parts, one for each surface, and empties the batch. Batch space becomes
--- `origin`. Answers the parts by surface name.
-function Mesh.Place(batch: Batch, parent: Instance, origin: CFrame?, options: PlaceOptions?): { [string]: MeshPart }
+type Pending = {
+	Parts: { [string]: MeshPart },
+	-- Meshes the engine has not answered for yet.
+	Open: number,
+	Fault: string?,
+}
+
+-- The engine takes a mesh over in a later tick, whatever its size. So every mesh is handed
+-- over at once and Finish waits for all of them together; one after another, a set of two
+-- hundred meshes stood still for seven seconds.
+local function Begin(batch: Batch, parent: Instance, origin: CFrame?, options: PlaceOptions?): Pending
 	local at = origin or CFrame.identity
 	local choice: PlaceOptions = options or {}
-	local parts: { [string]: MeshPart } = {}
-	for surface, bag in batch.Bags do
+	local pending: Pending = { Parts = {}, Open = 0 }
+	-- The batch is empty from here on, so other threads may fill it again meanwhile.
+	local bags = batch.Bags
+	batch.Bags = {}
+	for surface, bag in bags do
 		if bag.IndexCount == 0 then
 			continue
 		end
@@ -147,45 +158,94 @@ function Mesh.Place(batch: Batch, parent: Instance, origin: CFrame?, options: Pl
 		local order = buffer.create(bag.IndexCount * 4)
 		buffer.copy(order, 0, bag.Indices, 0, bag.IndexCount * 4)
 
-		local mesh = Instance.new("EditableMesh")
-		mesh.Name = surface
-		assert(
-			mesh:SetGeometryFromBuffer(
-				{
-					VertexCount = bag.VertexCount,
-					IndexFormat = "u32",
-					Stride = STRIDE,
-					Position = 0,
-					Normal = 12,
-					UV = 24,
-					Attribute0 = 32,
-				},
-				exact,
-				order
-			),
-			`{surface}: the geometry was refused`
-		)
-		local part = Instance.new("MeshPart")
-		part.Name = if choice.Name ~= nil then `{choice.Name} {surface}` else surface
-		part.Anchored = true
-		part.CanCollide = false
-		part.CanQuery = false
-		part.CanTouch = false
-		part.CastShadow = choice.Shadow ~= false
-		part.MeshId = mesh.ContentId
-		-- A flat mesh still needs some size on its thin side.
-		part.Size = (bag.High - bag.Low):Max(Vector3.one * 1e-4)
-		part.CFrame = at * CFrame.new((bag.High + bag.Low) * 0.5)
-		if choice.Hide ~= nil then
-			part.LODHideDistance = choice.Hide
+		local function build()
+			local mesh = Instance.new("EditableMesh")
+			mesh.Name = surface
+			assert(
+				mesh:SetGeometryFromBuffer(
+					{
+						VertexCount = bag.VertexCount,
+						IndexFormat = "u32",
+						Stride = STRIDE,
+						Position = 0,
+						Normal = 12,
+						UV = 24,
+						Attribute0 = 32,
+					},
+					exact,
+					order
+				),
+				`{surface}: the geometry was refused`
+			)
+			local part = Instance.new("MeshPart")
+			part.Name = if choice.Name ~= nil then `{choice.Name} {surface}` else surface
+			part.Anchored = true
+			part.CanCollide = false
+			part.CanQuery = false
+			part.CanTouch = false
+			part.CastShadow = choice.Shadow ~= false
+			part.MeshId = mesh.ContentId
+			-- A flat mesh still needs some size on its thin side.
+			part.Size = (bag.High - bag.Low):Max(Vector3.one * 1e-4)
+			part.CFrame = at * CFrame.new((bag.High + bag.Low) * 0.5)
+			if choice.Hide ~= nil then
+				part.LODHideDistance = choice.Hide
+			end
+			mesh.Parent = part
+			Surfaces.Wear(part, surface)
+			part.Parent = parent
+			pending.Parts[surface] = part
 		end
-		mesh.Parent = part
-		Surfaces.Wear(part, surface)
-		part.Parent = parent
-		parts[surface] = part
+		pending.Open += 1
+		task.spawn(function()
+			-- A refusal belongs to the caller, who would wait for ever if this thread just died.
+			local fine, fault = pcall(build)
+			if not fine then
+				pending.Fault = pending.Fault or tostring(fault)
+			end
+			pending.Open -= 1
+		end)
 	end
-	batch.Bags = {}
-	return parts
+	return pending
+end
+
+local function Finish(pending: Pending): { [string]: MeshPart }
+	-- The engine ends a scene script that yields with nothing of its own set to wake it.
+	while pending.Open > 0 do
+		task.wait()
+	end
+	if pending.Fault ~= nil then
+		error(pending.Fault, 0)
+	end
+	return pending.Parts
+end
+
+-- Makes the parts, one for each surface, and empties the batch. Batch space becomes
+-- `origin`. Answers the parts by surface name. It waits some two ticks, once for the whole
+-- batch; several threads may call it at the same time.
+function Mesh.Place(batch: Batch, parent: Instance, origin: CFrame?, options: PlaceOptions?): { [string]: MeshPart }
+	return Finish(Begin(batch, parent, origin, options))
+end
+
+export type Placing = {
+	Batch: Batch,
+	Parent: Instance,
+	Origin: CFrame?,
+	Options: PlaceOptions?,
+}
+
+-- Places many batches and waits once for all: what a set should do with everything it has
+-- built. Answers the parts of each in the same order.
+function Mesh.PlaceAll(list: { Placing }): { { [string]: MeshPart } }
+	local begun: { Pending } = {}
+	for index, item in list do
+		begun[index] = Begin(item.Batch, item.Parent, item.Origin, item.Options)
+	end
+	local answers: { { [string]: MeshPart } } = {}
+	for index, pending in begun do
+		answers[index] = Finish(pending)
+	end
+	return answers
 end
 
 -- How many triangles the batch holds now, over all surfaces.
