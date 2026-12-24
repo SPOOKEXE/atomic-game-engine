@@ -169,13 +169,23 @@ function Shell.Door(batch: Batch)
 	local middle = v(0, Plan.DoorLow + Plan.DoorHigh / 2, z)
 	local wide, tall = Plan.DoorWide / 2, Plan.DoorHigh / 2
 	Forms.Bulkhead(batch, "White", CFrame.new(middle), wide * 2 + 0.2, tall * 2 + 0.2, Plan.DoorCorner + 0.1, Vector2.new(-HALF - 0.05, -middle.Y - 0.03), Vector2.new(HALF + 0.05, HIGH + 0.3 - middle.Y), Plan.DoorDeep)
+	-- Worn metal inside too, held by bolts: in rubber the frame of shot 7 is one flat black band.
 	Shape.Doorway(batch, CFrame.new(middle), wide * 2, tall * 2, {
-		Corner = Plan.DoorCorner, Frame = 0.17, Depth = Plan.DoorDeep + 0.06, Surface = "Metal", Bolts = 0.17,
+		Corner = Plan.DoorCorner, Frame = 0.17, Depth = Plan.DoorDeep + 0.06, Surface = "Metal", SealSurface = "Metal", Bolts = 0.17,
 	})
-	-- A black rubber collar inside, so the opening reads as one thick dark line.
+	-- A black collar round it, which draws the opening as a dark line.
 	Shape.Doorway(batch, CFrame.new(middle), wide * 2 + 0.06, tall * 2 + 0.06, {
 		Corner = Plan.DoorCorner + 0.03, Frame = 0.09, Depth = Plan.DoorDeep + 0.13, Surface = "Black", SealSurface = "Black", Bolts = 0,
 	})
+	if batch.Detail >= 1 then
+		for side = -1, 1, 2 do
+			for index = 0, 5 do
+				-- The frame of a screw looks into what it is driven in.
+				local at = v(side * (wide - 0.004), 0.62 + index * 0.23, 0.085)
+				Shape.Screw(batch, "Metal", CFrame.lookAlong(at, v(side, 0, 0)), 0.013)
+			end
+		end
+	end
 	-- The step: a plate of stripes between two bright edges, before and behind.
 	local low = Plan.DoorLow
 	for side = -1, 1, 2 do
@@ -217,8 +227,8 @@ function Shell.Numbers(batch: Batch, door: number)
 	local wide = Plan.DoorWide / 2 + 0.17
 	local right, left = Forms.Facing(wide, HALF, 0, HIGH, z), Forms.Facing(-HALF, -wide, 0, HIGH, z)
 	local along = right.Width
-	Mark.Text(batch, right, along - 0.17, 2.06, "209", { Height = 0.1, Ink = "InkBlack" })
-	Mark.Arrow(batch, "InkBlack", right, along - 0.17, 1.91, 0.13, 90)
+	Mark.Text(batch, right, along - 0.25, 2.06, "209", { Height = 0.1, Ink = "InkBlack" })
+	Mark.Arrow(batch, "InkBlack", right, along - 0.25, 1.91, 0.13, 90)
 	local plate = Greeble.Part(right, along - 0.3, 0.42, along - 0.02, 1.78, 0.012)
 	Mark.Label(batch, plate, 0.14, 1.24, string.format("LOCK %02d", door + 2), { Height = 0.032, Plate = "Black" })
 	Mark.Text(batch, left, left.Width - 0.16, 2.2, string.format("C%02d", door + 3), { Height = 0.07, Ink = "InkBlack" })
@@ -313,6 +323,10 @@ local function rightWall(batch: Batch, straps: Batch, bay: number)
 	end
 	Kit.Piece(batch)
 	Shape.Pipe(batch, "Metal", { v(x + 0.03, low + 0.09, before), v(x + 0.03, low + 0.09, after) }, 0.007, { Caps = false })
+	-- Its feet, without which it seems to end in the air before the bright side of the slot.
+	for _, z in { before - 0.007, after + 0.007 } do
+		Shape.Box(batch, "Black", CFrame.new(x + 0.03, low + 0.09, z), v(0.036, 0.044, 0.016), 0.004)
+	end
 
 	-- Padding in fields between black rails, over and under the window.
 	local fine = if bay == 0 then 0.037 elseif bay == 1 then 0.042 elseif bay < 4 then 0.06 else 0.2
@@ -322,7 +336,7 @@ local function rightWall(batch: Batch, straps: Batch, bay: number)
 		local z0, z1 = fields[index] - 0.045, fields[index + 1] + 0.045
 		local split = 0.72 + 0.05 * ((index + bay) % 3)
 		for _, span in { { 0.1, split }, { split + 0.015, low - 0.045 }, { high + 0.045, HIGH - 0.02 } } do
-			Forms.Pad(batch, "Quilt", Forms.Wall(false, x, z0, z1, span[1], span[2]), 0.045, 0.022, fine)
+			Forms.Pad(batch, "Quilt", Forms.Wall(false, x, z0, z1, span[1], span[2]), 0.045, 0.014, fine)
 		end
 		-- A strap across each field, pulled into the padding.
 		for _, y in { 0.36 + 0.06 * ((index + bay) % 2), 2.24 } do

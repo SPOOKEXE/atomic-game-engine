@@ -172,16 +172,20 @@ function Forms.Bulkhead(batch: Batch, surface: string, at: CFrame, wide: number,
 end
 
 -- Padding sewn in diamonds, standing `high` off its ground and round at its edges. The
--- diamonds are those of the kit's quilt, so its picture lies on them. `fine` is the size of
--- a cell in metres: 0.03 beside the camera.
+-- diamonds are those of the kit's quilt at half their size, 0.2 m across, as its own are too wide
+-- for a wall this near. `fine` is the size of a cell in metres: 0.03 beside the camera. Cells too
+-- wide for a diamond leave the dents to the picture.
 function Forms.Pad(batch: Batch, surface: string, patch: Patch, high: number, puff: number, fine: number)
 	Mesh.Piece(batch)
 	local bag = Mesh.Bag(batch, surface)
 	local columns, rows = math.max(2, math.ceil(patch.Width / fine)), math.max(2, math.ceil(patch.Height / fine))
 	local shift = batch.Seed * 10
+	if fine > 0.05 then
+		puff = 0
+	end
 	local function height(u: number, v: number): number
 		-- The stitches lie where either diagonal is a whole number of diamonds.
-		local one, two = (u + v) / 0.4, (u - v) / 0.4
+		local one, two = (u + v) / 0.2, (u - v) / 0.2
 		local a, b = math.abs(math.sin(one * math.pi)), math.abs(math.sin(two * math.pi))
 		local pillow = math.sqrt(math.min(a, b))
 		local edge = math.min(u, patch.Width - u, v, patch.Height - v)
@@ -200,7 +204,7 @@ function Forms.Pad(batch: Batch, surface: string, patch: Patch, high: number, pu
 			)
 			local place = batch.Frame * patch.At(u, v, height(u, v))
 			local near = math.min(u, patch.Width - u, v, patch.Height - v)
-			Mesh.Vertex(bag, place.Position, place:VectorToWorldSpace(slope.Unit), u, v, batch.Seed, 0, 1 - math.clamp(near / 0.12, 0, 1))
+			Mesh.Vertex(bag, place.Position, place:VectorToWorldSpace(slope.Unit), u * 2, v * 2, batch.Seed, 0, 1 - math.clamp(near / 0.12, 0, 1))
 		end
 	end
 	for column = 0, columns - 1 do
