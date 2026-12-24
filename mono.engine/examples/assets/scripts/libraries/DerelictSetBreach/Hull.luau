@@ -957,6 +957,9 @@ local function lobby(batch: Batch)
 	for index = 0, 2 do
 		Shape.Box(batch, "LampOff", at(1.6 + index * 1.4, 3.9, FAR + 0.7), v(0.9, 0.05, 0.12), 0.02)
 	end
+	-- A sooty plate behind the lamp beside the door: on the bare metal its light would stand as a
+	-- white ball, mirrored straight into the lens of shot 10.
+	Shape.Box(batch, "Burnt", at(-1.05, 0.8, FAR + 0.12), v(0.95, 1.6, 0.06), 0.01)
 	for _, x in LOBBY_LAMPS do
 		footLamp(batch, at(x, 0, back + 0.25) * turned(0, -math.pi / 2, 0), true)
 	end
@@ -990,9 +993,11 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	local shell = Kit.Batch(1, 31)
 	skin(shell)
 	tear(shell)
+	task.wait()
 
 	local ribs, rags = Kit.Batch(0.6, 32), Kit.Batch(1, 33)
 	frames(ribs, rags)
+	task.wait()
 
 	local lining = Kit.Batch(1, 34)
 	local index, z = 0, NEAR - 0.8
@@ -1024,6 +1029,7 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	ledge(deck, rags)
 	rails(deck)
 	overhead(deck, rags)
+	task.wait()
 	wreck(rags)
 	litter(deck, rags)
 	local hall = Kit.Batch(0.3, 36)
@@ -1071,7 +1077,7 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 		end
 	end
 	for index, x in LOBBY_LAMPS do
-		lamp(if index == 1 then nil else 10, v(x, 0.3, FAR + 0.9), Color3.fromRGB(255, 166, 88), 2.2, 2.6)
+		lamp(if index == 1 then nil else 10, v(x, 0.4, FAR + 1.3), Color3.fromRGB(255, 166, 88), 2.2, 2.9)
 	end
 	-- The work light on the deck.
 	for shot, bright in { [10] = 3, [11] = 0.4 } do
@@ -1091,12 +1097,13 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	-- In 11 it comes from further ahead, so that it draws only the edge of who walks away from the
 	-- camera. Nothing stands between it and the walkway, so it needs no shadow.
 	spot(11, v(6.4, 1.5, -8.6), v(0.6, 1.15, -4.8), Color3.fromRGB(116, 164, 255), 40, 65, 14, false)
-	-- The key of 11: a warm lamp high on the left wall, behind the crate. It models the suit from
-	-- the side and lays its shadow, boots first, over the deck.
-	spot(11, v(-1.2, 2.45, -3.9), v(0.66, 0.95, -4.7), Color3.new(1, 0.66, 0.38), 74, 5, 7, true)
+	-- The key of 11: a warm lamp on the left wall behind the crate, at the height of the chest. It
+	-- looks a little up, so that its cone meets the deck only where the boots are and leaves the
+	-- walkway before them dark. The astronaut steps out of the crate's shadow into it.
+	spot(11, v(-1.25, 1.45, -4.4), v(0.63, 1.9, -4.4), Color3.new(1, 0.66, 0.38), 100, 3.4, 7, true)
 	-- The lamp beside the camera of 11 that makes the crate its bright thing. Nearly white, or its
 	-- yellow turns to brown.
-	spot(11, v(0.45, 2.1, -0.8), v(-0.76, 1.42, -3), Color3.new(1, 0.86, 0.67), 36, 2.9, 6, false)
+	spot(11, v(0.45, 2.1, -0.8), v(-0.76, 1.42, -3), Color3.new(1, 0.86, 0.67), 36, 3.5, 6, false)
 	return lamps
 end
 

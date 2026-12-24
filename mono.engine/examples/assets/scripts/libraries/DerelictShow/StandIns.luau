@@ -194,7 +194,7 @@ local EXTERIOR: Types.SetModule = {
 			Cues = { { At = 0, Clip = "Tether", From = stand(v(64, 19, 74), v(-0.7, 0, -0.7)), To = stand(v(60, 18, 72), v(-0.7, 0, -0.7)) } },
 		},
 		{
-			Id = 3, Seconds = 5, Look = "OrbitDay",
+			Id = 3, Seconds = 5, Look = "GantryDay",
 			Keys = drift(v(301.9, 40.7, 153.2), v(301.5, 40.8, 152.6), v(296, 40.1, 146), v(295.4, 40.3, 145.6), 46),
 			Cues = { { At = 0, Clip = "GripRail", From = stand(v(299.5, 40, 149.4), v(-0.8, 0, -0.6)) } },
 		},
@@ -457,7 +457,7 @@ local SPACE: Types.SpaceModule = {
 		ball.Parent = parent
 		planet = ball
 	end,
-	Set = function(look: string, options: { Turn: number?, Sun: Vector3? }?)
+	Set = function(look: string, options: { Turn: number?, Sun: Vector3?, Ahead: number? }?)
 		local wanted = SKIES[look] or SKIES.Day
 		Lighting.ClockTime = wanted.Clock
 		Lighting.GeographicLatitude = wanted.Latitude

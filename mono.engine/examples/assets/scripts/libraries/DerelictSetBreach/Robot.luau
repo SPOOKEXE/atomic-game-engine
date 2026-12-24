@@ -292,7 +292,7 @@ local function eye(ring: Batch, lens: Batch)
 	Forms.Turned(lens, "Glass", round, { 0.4, 0.19, 0.3, 0.225, 0.15, 0.245, 0, 0.25 }, 0.002, 32)
 	-- The one highlight on the glass, up where the work lamp hangs. No lamp here is small and strong
 	-- enough to draw it by itself.
-	Forms.Prism(lens, "LampAmber", CFrame.lookAt(v(-0.15, 0.17, 0.236), v(-0.33, 0.37, 1.2)) * turned(0, math.pi, 0) * turned(0, 0, 0.75), Forms.Octagon(0.13, 0.05, 0.02), 0.004, 0.001)
+	Forms.Prism(lens, "LampAmber", CFrame.lookAt(v(-0.21, 0.24, 0.222), v(-0.46, 0.52, 1.2)) * turned(0, math.pi, 0) * turned(0, 0, 0.75), Forms.Octagon(0.12, 0.04, 0.015), 0.004, 0.001)
 end
 
 -- @param origin Where its foot stands, in the world.

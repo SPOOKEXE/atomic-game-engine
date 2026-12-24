@@ -164,6 +164,7 @@ function Stock.Finish()
 			table.insert(order.Item.Pieces, { Part = part, Offset = part.CFrame })
 		end
 	end
+	task.wait()
 	-- All copies of a piece stand up one after the other, whichever item they are of. The renderer
 	-- joins neighbours of one look into one draw, and sorts by look itself only when there are many.
 	local places: { Place } = {}
@@ -186,6 +187,10 @@ function Stock.Finish()
 				Stock.Runs += 1
 				for _, place in same do
 					stand(place)
+				end
+				-- Some two thousand parts are too many for one tick.
+				if Stock.Runs % 40 == 0 then
+					task.wait()
 				end
 			end
 		end

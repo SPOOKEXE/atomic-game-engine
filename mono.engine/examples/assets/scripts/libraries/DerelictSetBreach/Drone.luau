@@ -102,8 +102,9 @@ function Drone.Build(parent: Instance, origin: CFrame, aims: { Vector3 }, boom: 
 		light.Color = COLD
 		light.Angle = if index == 2 then 46 elseif boom ~= nil then 130 else 64
 		-- On its arm it hangs close over the helmet. Without one it is kept to the crate: a wider cone
-		-- draws its rim across the back of the astronaut.
-		light.Brightness = if index == 2 then 16 elseif boom ~= nil then 3.4 else 5
+		-- draws its rim across the back of the astronaut. It is weak, as most of it lands on the deck,
+		-- which must stay darker than the crate.
+		light.Brightness = if index == 2 then 16 elseif boom ~= nil then 3.4 else 1.8
 		light.Range = if index == 1 then 6 else 15
 		-- Only the one on the load: each shadow draws the whole set once more.
 		light.Shadows = index == 1

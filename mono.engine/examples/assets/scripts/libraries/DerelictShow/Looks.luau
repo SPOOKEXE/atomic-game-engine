@@ -16,6 +16,8 @@ export type Look = {
 	-- What is outside, and how far it is turned about the world's up in degrees.
 	Space: string,
 	Turn: number?,
+	-- Kilometres the ground is held back by, so that the storm stands further off.
+	Ahead: number?,
 	-- Towards the sun in the world, for a set whose windows want it elsewhere.
 	SunFrom: Vector3?,
 	-- The sun and the ambient light, for a set where those of space are wrong. The outdoor
@@ -62,6 +64,9 @@ local STATION_SUN = Vector3.new(-0.42, 0.62, 0.66)
 -- them black, and too much of it makes the dark side one flat blue. The second is what faces that
 -- look up go without, as the planet lies below.
 local FILL, FILL_ABOVE = Color3.new(0.075, 0.1, 0.145), Color3.new(-0.0275, -0.04, -0.06)
+-- The same in the cabin of the tug, whose walls keep half of it out: the desk is for its own lamps
+-- and the radar to light, and the sun for what it reaches.
+local CABIN, CABIN_ABOVE = Color3.new(0.036, 0.048, 0.07), Color3.new(-0.013, -0.019, -0.029)
 
 local LOOKS: { [string]: Look } = {
 	-- Hard sun, no air: deep blacks and a cool lift from the planet.
@@ -75,16 +80,16 @@ local LOOKS: { [string]: Look } = {
 	},
 	CockpitDay = {
 		Inside = true, Space = "Day", Turn = 20, SunFrom = STATION_SUN, Near = 0.05, Far = 14000, Hand = 0.16,
-		Ambient = FILL, OutdoorAmbient = FILL_ABOVE,
-		Exposure = -0.2, Contrast = 1, Saturation = 1,
+		Ambient = CABIN, OutdoorAmbient = CABIN_ABOVE,
+		Exposure = -0.2, Contrast = 1.1, Saturation = 1,
 		Shadows = Vector3.new(0.95, 1, 1.06), Highlights = Vector3.new(1.04, 1, 0.95),
 		Vignette = 0.35, Grain = 0.3,
 		Bloom = { Intensity = 0.2, Radius = 6, Threshold = 1 },
 	},
 	CockpitTunnel = {
 		Inside = true, Space = "Day", Turn = 20, SunFrom = STATION_SUN, Near = 0.05, Far = 14000, Hand = 0.2,
-		Ambient = FILL, OutdoorAmbient = FILL_ABOVE,
-		Exposure = -0.2, Contrast = 1, Saturation = 1,
+		Ambient = CABIN, OutdoorAmbient = CABIN_ABOVE,
+		Exposure = -0.2, Contrast = 1.1, Saturation = 1,
 		Shadows = Vector3.new(0.96, 1, 1.04), Highlights = Vector3.new(1.08, 1, 0.88),
 		Vignette = 0.4, Grain = 0.32,
 		Bloom = { Intensity = 0.28, Radius = 7, Threshold = 0.9 },
@@ -149,12 +154,19 @@ local LOOKS: { [string]: Look } = {
 	Sunrise = {
 		Space = "Sunrise", Turn = -16, Near = 0.2, Far = 14000, Hand = 0.04,
 		Ambient = Color3.new(0.04, 0.055, 0.076), OutdoorAmbient = Color3.new(-0.012, -0.024, -0.036),
-		Exposure = 0.2, Contrast = 1.1, Saturation = 1.05,
+		Exposure = 0.32, Contrast = 1.05, Saturation = 1.05,
 		Shadows = Vector3.new(1, 1, 1), Highlights = Vector3.new(1.08, 1, 0.9),
 		Vignette = 0.45, Grain = 0.2,
 		Bloom = { Intensity = 0.45, Radius = 10, Threshold = 0.8 },
 	},
 }
+
+-- The gantry of shot 3 has the sun more from behind: from where it stands for the whole station, the
+-- astronaut's own pack puts the hand on the rail in the dark. The planet stands so that the storm is
+-- beside the rail.
+LOOKS.GantryDay = table.clone(LOOKS.OrbitDay)
+LOOKS.GantryDay.SunFrom = Vector3.new(0.11, 0.62, 0.78)
+LOOKS.GantryDay.Turn, LOOKS.GantryDay.Ahead = 32, 300
 
 -- Over the scene and before bloom, so what is dimmed glows less as film does. Contrast
 -- turns about middle grey in stops, which keeps black black and never goes below it.
@@ -241,7 +253,7 @@ function Looks.Set(name: string, space: Types.SpaceModule): Look
 	local look = LOOKS[name]
 	assert(look ~= nil, `Derelict has no look "{name}"`)
 	assert(bloom ~= nil and lens ~= nil and rays ~= nil and fog ~= nil and grade ~= nil, "Looks.Build comes first")
-	space.Set(look.Space, { Turn = look.Turn, Sun = look.SunFrom })
+	space.Set(look.Space, { Turn = look.Turn, Sun = look.SunFrom, Ahead = look.Ahead })
 	if look.Sun ~= nil then
 		Lighting.Brightness = look.Sun
 	end
