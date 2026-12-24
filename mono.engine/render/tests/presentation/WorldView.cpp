@@ -144,6 +144,11 @@ TEST_CASE(
 	exercise("FogEffect", "End", 50.0f, scene::FogEffect{.Start = 5.0f, .End = 40.0f}, [](const auto &state) {
 		return state.FogEnd;
 	});
+	exercise(
+		"FogEffect", "HazeDistance", 900.0f, scene::FogEffect{.HazeDistance = 400.0f}, [](const auto &state) {
+			return state.HazeDistance;
+		}
+	);
 }
 
 TEST_CASE(

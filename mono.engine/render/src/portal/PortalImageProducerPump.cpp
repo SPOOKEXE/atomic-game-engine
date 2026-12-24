@@ -560,6 +560,7 @@ namespace engine::render {
 			capturedLighting.FogColour = {lighting.FogColor.R, lighting.FogColor.G, lighting.FogColor.B};
 			capturedLighting.FogStart = lighting.FogStart;
 			capturedLighting.FogEnd = lighting.FogEnd;
+			capturedLighting.HazeDistance = lighting.HazeDistance;
 			capturedLighting.LightCount =
 				static_cast<uint8_t>(std::min(view.Lights.size(), MAX_SCENE_LIGHTS));
 			for (size_t lightIndex = 0; lightIndex < capturedLighting.LightCount; ++lightIndex) {

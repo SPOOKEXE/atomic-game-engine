@@ -12,6 +12,8 @@
 // before v0.15, so every bug in one was available to the other.
 
 #include "DisplayColour.hpp"
+#include "FogRange.hpp"
+#include "SceneDepth.hpp"
 #include "SsaoSettings.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
@@ -637,8 +639,11 @@ namespace engine::render {
 			WorkingFromDisplay(worldLighting.FogColor.B),
 			1.0f,
 		};
-		lighting.Fog =
-			glm::vec4{worldLighting.FogStart + viewer.Back, worldLighting.FogEnd + viewer.Back, 0.0f, 0.0f};
+		lighting.Fog = glm::vec4{
+			FogRangeOf(worldLighting.FogStart, worldLighting.FogEnd, worldLighting.HazeDistance, viewer.Back),
+			0.0f,
+			0.0f
+		};
 		lighting.Eye = glm::vec4{viewer.Position.X, viewer.Position.Y, viewer.Position.Z, 0.0f};
 		lighting.RenderFeatures = glm::uvec4{
 			SupportedRenderFeatures(State->Caps),
@@ -700,7 +705,7 @@ namespace engine::render {
 
 		SDL_GPUDepthStencilTargetInfo depthInfo{};
 		depthInfo.texture = depth;
-		depthInfo.clear_depth = 1.0f;
+		depthInfo.clear_depth = SceneDepth::EMPTY;
 		depthInfo.load_op = loadDepth ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
 		depthInfo.store_op = storeDepth ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
 		depthInfo.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;

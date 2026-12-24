@@ -3653,6 +3653,7 @@ declare interface FogEffect extends Instance {
 	Color: Color3;
 	Enabled: boolean;
 	End: number;
+	HazeDistance: number;
 	Start: number;
 }
 
@@ -5970,6 +5971,7 @@ declare interface TerrainRegion extends Instance {
 
 declare interface TerrainLayer extends Instance {
 	Color: Color3;
+	CrownSize: number;
 	From: number;
 	Grows: boolean;
 	HeightBlend: number;

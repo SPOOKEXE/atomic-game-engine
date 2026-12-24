@@ -9,6 +9,7 @@
 #define WATER_LIGHTING_GLSL
 
 #include "engine-noise.glsl"
+#include "fog.glsl"
 #include "directional-shadow.glsl"
 
 #define WATER_WAVE(index) WaterWave(waves.Row[index].Shape, waves.Row[index].Motion)
@@ -213,7 +214,7 @@ vec4 WaterFoam(
 
 // How much of the view's fog lies in front of it.
 float WaterHaze(float distance_) {
-	return clamp((distance_ - view.Row.Fog.x) / max(view.Row.Fog.y - view.Row.Fog.x, 0.0001), 0.0, 1.0);
+	return FogShare(view.Row.Fog.xy, distance_);
 }
 
 #endif

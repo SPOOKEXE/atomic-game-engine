@@ -880,7 +880,10 @@ TEST_CASE(
 		});
 	add("GodRaysEffect",
 		scene::GodRaysEffect{.Intensity = 0.6f, .Threshold = 1.2f, .Radius = 64.0f, .Enabled = false});
-	add("FogEffect", scene::FogEffect{.Color = {0.1f, 0.2f, 0.3f}, .Start = 16.0f, .End = 96.0f});
+	add(
+		"FogEffect",
+		scene::FogEffect{.Color = {0.1f, 0.2f, 0.3f}, .Start = 16.0f, .End = 96.0f, .HazeDistance = 4'000.0f}
+	);
 	const std::string document = game::WriteInstanceDocument(source, lighting);
 	REQUIRE_FALSE(document.empty());
 	Store restored("game.lighting-effects.restored");
@@ -918,6 +921,7 @@ TEST_CASE(
 	CHECK(fog->Color == Color3{0.1f, 0.2f, 0.3f});
 	CHECK(fog->Start == 16.0f);
 	CHECK(fog->End == 96.0f);
+	CHECK(fog->HazeDistance == 4'000.0f);
 	const auto resolved = scene::LightingOf(restored);
 	CHECK(resolved.BloomIntensity == 0.7f);
 	CHECK(resolved.DepthOfFieldIntensity == 0.4f);

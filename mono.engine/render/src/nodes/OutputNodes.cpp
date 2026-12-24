@@ -8,6 +8,7 @@
 // is deliberately not here: `ViewRecording::Finish` records it after this node,
 // so a graph preview or an authored capture holds only the game image.
 
+#include "SceneDepth.hpp"
 #include "capture/ViewRecording.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "portal/DoorwayImage.hpp"
@@ -62,7 +63,7 @@ namespace engine::render {
 		target.cycle = true;
 		SDL_GPUDepthStencilTargetInfo z{};
 		z.texture = depth.Texture;
-		z.clear_depth = 1;
+		z.clear_depth = SceneDepth::EMPTY;
 		z.load_op = SDL_GPU_LOADOP_CLEAR;
 		z.store_op = SDL_GPU_STOREOP_DONT_CARE;
 		z.cycle = true;

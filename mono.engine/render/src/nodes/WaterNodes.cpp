@@ -15,6 +15,7 @@
 
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
+#include "SceneDepth.hpp"
 #include "capture/ViewRecording.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "water/WaterGpu.hpp"
@@ -105,7 +106,7 @@ namespace engine::render {
 				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 				info.depth_stencil_state.enable_depth_test = true;
 				info.depth_stencil_state.enable_depth_write = true;
-				info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+				info.depth_stencil_state.compare_op = SceneDepth::NEARER;
 				info.target_info.color_target_descriptions = targets.data();
 				info.target_info.num_color_targets = static_cast<Uint32>(targets.size());
 				info.target_info.has_depth_stencil_target = true;
@@ -162,7 +163,7 @@ namespace engine::render {
 				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 				info.depth_stencil_state.enable_depth_test = true;
 				info.depth_stencil_state.enable_depth_write = true;
-				info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+				info.depth_stencil_state.compare_op = SceneDepth::NEARER;
 				info.target_info.color_target_descriptions = &target;
 				info.target_info.num_color_targets = 1;
 				info.target_info.has_depth_stencil_target = true;

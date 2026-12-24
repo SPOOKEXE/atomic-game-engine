@@ -7,6 +7,8 @@
 // a value to forget to publish.
 
 #include "DisplayColour.hpp"
+#include "FogRange.hpp"
+#include "SceneDepth.hpp"
 #include "bodies/BodyField.hpp"
 #include "capture/ViewPreparation.hpp"
 #include "diagnostics/GpuTransfers.hpp"
@@ -1629,7 +1631,7 @@ namespace engine::render {
 			Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Depth : State->WindowDepth;
 		Live.DepthTarget.texture = depth.Texture;
 		Live.DepthFormat = depth.Format;
-		Live.DepthTarget.clear_depth = 1.0f;
+		Live.DepthTarget.clear_depth = SceneDepth::EMPTY;
 		Live.DepthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
 		// Graph consumers sample the completed opaque depth after the gbuffer pass.
 		Live.DepthTarget.store_op = SDL_GPU_STOREOP_STORE;
@@ -1760,8 +1762,9 @@ namespace engine::render {
 			1.0f,
 		};
 		const glm::vec2 middle = LensMiddle(Prepared.Matrices.ViewProjection);
-		Prepared.Uniforms.Fog =
-			glm::vec4{State->FogStart + viewer.Back, State->FogEnd + viewer.Back, middle.x, middle.y};
+		Prepared.Uniforms.Fog = glm::vec4{
+			FogRangeOf(State->FogStart, State->FogEnd, State->HazeDistance, viewer.Back), middle.x, middle.y
+		};
 		const bool plantsCast = State->Foliage != nullptr && (State->Foliage->Draws(FoliageEye::SunNear) ||
 															  State->Foliage->Draws(FoliageEye::SunFar));
 		// The maps have the plants around the eye, or around what a camera with parallel

@@ -221,6 +221,8 @@ The destination must stay on the client's input clock, or the player is pulled b
 - A step is the client's own word. The source lets rows use one second, plus the time that passed, and never more than
   four in hand (`MoveSeconds`). A row past that counts and may jump, and moves nothing. The destination has a limit of
   its own for what it moves at once (`CatchUpSeconds`).
+- That limit is half a second out of a wormhole, whatever the handoff took. The client held its body in the throat, so
+  the input of that time leads nowhere. Later it grows only by ticks in which the body stood still for want of input.
 - The source lets go of the body when it sends the commit. A destination that restarted answers `Unknown`; the source
   then keeps a body it still has, or offers the sealed baseline to the new process until that one takes it.
 

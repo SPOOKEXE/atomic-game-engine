@@ -3,6 +3,8 @@
 // sphere test, and which pixels a nearer mouth or a throat rider keeps.
 // Include after projection.glsl.
 
+#include "scene-depth.glsl"
+
 // `WormholeUniforms` in render/src/portal/WormholeLens.hpp.
 layout(set = 3, binding = 0) uniform WormholePass {
 	mat4 InverseViewProjection;
@@ -38,7 +40,7 @@ layout(set = 3, binding = 0) uniform WormholePass {
 const float PI = 3.141592653589793;
 
 bool RayAt(vec2 uv, out vec3 origin, out vec3 ray) {
-	vec4 nearPoint = pass.InverseViewProjection * vec4(ClipCoordinates(uv), 0.0, 1.0);
+	vec4 nearPoint = pass.InverseViewProjection * vec4(ClipCoordinates(uv), DEPTH_NEAR, 1.0);
 	if (!(abs(nearPoint.w) > 1e-6)) {
 		return false;
 	}

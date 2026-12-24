@@ -2,6 +2,7 @@
 // around the eye, and a second pass draws the whole-world far cascade into the
 // shared shadow atlas; `graph::DirectionalShadowDomain` decides.
 
+#include "SceneDepth.hpp"
 #include "capture/LocalShadowFaces.hpp"
 #include "capture/ViewRecording.hpp"
 #include "foliage/FoliageDevice.hpp"
@@ -101,7 +102,7 @@ namespace engine::render {
 	) {
 		SDL_GPUDepthStencilTargetInfo target{};
 		target.texture = texture;
-		target.clear_depth = 1.0f;
+		target.clear_depth = OwnDepth::EMPTY;
 		// A clear ignores the viewport, so a region clears the whole atlas too.
 		target.load_op = clear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
 		target.store_op = SDL_GPU_STOREOP_STORE;
@@ -211,7 +212,7 @@ namespace engine::render {
 			{
 				ENGINE_PROFILE_CAT("shadow setup", core::ProfileCategory::Render);
 				shadowTarget.texture = State->ShadowTexture;
-				shadowTarget.clear_depth = 1.0f;
+				shadowTarget.clear_depth = OwnDepth::EMPTY;
 				shadowTarget.load_op = SDL_GPU_LOADOP_CLEAR;
 
 				// **Stored, unlike the colour pass's depth.** This one is read by

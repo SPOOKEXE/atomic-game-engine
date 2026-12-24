@@ -192,6 +192,11 @@ namespace engine::render {
 			return Last;
 		}
 
+		// How many grounds nobody sees any more still have work to end.
+		size_t Ending() const {
+			return Ends.Outstanding();
+		}
+
 		void Forget(RendererAccess::Impl &state, uint64_t world, const core::Name &name);
 		void Release(RendererAccess::Impl &state);
 
@@ -245,6 +250,8 @@ namespace engine::render {
 		bool Grow(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command, Arena &arena);
 		Held &HoldOf(const View &view, uint32_t slot);
 		void DropHeld(RendererAccess::Impl &state, Held &held);
+		// Ends a ground without waiting for the meshes that are being made for it.
+		void LetGo(RendererAccess::Impl &state, std::unique_ptr<Held> held);
 		void SendChunks(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, Held &held);
 		// Brings the arrays up to what the layers' materials are now, and picks what the
 		// passes read. Between passes.
@@ -304,6 +311,10 @@ namespace engine::render {
 		uint64_t ArrivedFrame = 0;
 		bool Full = false;
 		TerrainCounts Last;
+		// Where grounds end that are let go, as each waits for its own tasks first.
+		parallel::TaskScope Ends{
+			"terrain ends", parallel::TaskLane::Background, core::ProfileCategory::Terrain
+		};
 	};
 
 	void ReleaseTerrain(RendererAccess::Impl &state);

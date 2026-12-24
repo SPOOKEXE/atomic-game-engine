@@ -48,10 +48,6 @@ namespace {
 	constexpr int PEBBLES = 2'000;
 	constexpr CellUnit HOUSE{3, 0, 0};
 
-	template <class T> void Set(Store &store, Entity row, std::string_view property, const T &value) {
-		REQUIRE(store.SetProperty(row, Name(property), &value, sizeof(T)));
-	}
-
 	Entity Body(Store &store, std::string_view name, Vector3 at) {
 		const Entity body = store.CreateInstance(Classes::Find(Name("Part")), name);
 		(void)store.SetParent(body, scene::WorkspaceOf(store));

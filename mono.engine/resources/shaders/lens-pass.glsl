@@ -35,7 +35,7 @@ layout(set = 3, binding = 0) uniform LensPass {
 
 bool RayAt(vec2 uv, out vec3 origin, out vec3 ray) {
 	vec2 clip = ClipCoordinates(uv);
-	vec4 nearPoint = pass.InverseViewProjection * vec4(clip, 0.0, 1.0);
+	vec4 nearPoint = pass.InverseViewProjection * vec4(clip, DEPTH_NEAR, 1.0);
 	if (!(abs(nearPoint.w) > 1e-6) || any(isnan(nearPoint)) || any(isinf(nearPoint))) {
 		return false;
 	}

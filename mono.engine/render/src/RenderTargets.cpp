@@ -11,6 +11,7 @@
 #include "DisplayColour.hpp"
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
+#include "SceneDepth.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "impostor/ImpostorLibrary.hpp"
 #include "pipeline/GraphBufferRoles.hpp"
@@ -491,7 +492,9 @@ namespace engine::render {
 			  slot.PassScratch[1],
 			  slot.RefractionGuard,
 			  slot.RefractionGuardDepth,
-			  slot.FogMedium.Texture})
+			  slot.FogMedium.Texture,
+			  slot.BloomImages[0].Texture,
+			  slot.BloomImages[1].Texture})
 			if (texture != nullptr) gpu::ReleaseTexture(Device, texture);
 		for (auto &[name, image] : slot.PassImages)
 			if (image.Texture != nullptr) gpu::ReleaseTexture(Device, image.Texture);
@@ -535,11 +538,10 @@ namespace engine::render {
 		return true;
 	}
 
-	bool Renderer::Impl::EnsureFogMedium(PbrSlot &slot, uint32_t width, uint32_t height) {
-		if (slot.FogMedium.IsValid() && slot.FogMedium.Width == width && slot.FogMedium.Height == height)
-			return true;
-		if (slot.FogMedium.Texture != nullptr) gpu::ReleaseTexture(Device, slot.FogMedium.Texture);
-		slot.FogMedium = {};
+	bool Renderer::Impl::EnsureLightImage(NamedTexture &image, uint32_t width, uint32_t height) {
+		if (image.IsValid() && image.Width == width && image.Height == height) return true;
+		if (image.Texture != nullptr) gpu::ReleaseTexture(Device, image.Texture);
+		image = {};
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
 		info.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
@@ -551,7 +553,7 @@ namespace engine::render {
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 		SDL_GPUTexture *texture = gpu::CreateTexture(Device, &info);
 		if (texture == nullptr) return false;
-		slot.FogMedium = {texture, width, height, info.format};
+		image = {texture, width, height, info.format};
 		return true;
 	}
 
@@ -1592,7 +1594,7 @@ namespace engine::render {
 			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 			// The pass has a depth attachment, which this never writes.
 			info.depth_stencil_state.enable_depth_test = behind;
-			info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+			info.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
 			info.depth_stencil_state.enable_depth_write = false;
 			info.target_info.color_target_descriptions = &target;
 			info.target_info.num_color_targets = 1;
