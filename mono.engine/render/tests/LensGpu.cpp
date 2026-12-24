@@ -522,9 +522,8 @@ TEST_CASE("a thin roof and a thin wall keep their shadows far off", "[render][gp
 			INFO(said.str());
 			if (std::getenv("TERRAIN_PICTURES") != nullptr) WARN(said.str());
 			CHECK(shadow > 5'000);
-			// Two kilometres off a place itself is metres wrong, and so are the edges of a shadow.
-			CHECK(leaked < shadow / (away < 1000.0f ? 50 : 5));
-			CHECK(specks < shadow / (away < 1000.0f ? 50 : 20));
+			CHECK(leaked < shadow / 50);
+			CHECK(specks < shadow / 50);
 		}
 	}
 }

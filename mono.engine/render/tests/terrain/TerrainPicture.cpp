@@ -28,7 +28,6 @@
 #include <cstdlib>
 #include <filesystem>
 #include <optional>
-#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -56,6 +55,25 @@ namespace {
 		}
 		return Rough(seed, x, z);
 	}
+
+	// How two pictures of the same ground differ in light. The sky is black.
+	struct LightApart {
+		size_t Ground = 0, Darker = 0, Lighter = 0;
+		LightApart(const std::vector<uint8_t> &fine, const std::vector<uint8_t> &other) {
+			const auto light = [](const std::vector<uint8_t> &pixels, size_t at) {
+				return int(pixels[at]) + pixels[at + 1] + pixels[at + 2];
+			};
+			for (size_t at = 0; at < fine.size(); at += 4) {
+				Ground += light(fine, at) > 30;
+				Darker += light(other, at) < light(fine, at) - 90;
+				Lighter += light(other, at) > light(fine, at) + 90;
+			}
+		}
+		std::string Said() const {
+			return std::to_string(Ground) + " of ground, " + std::to_string(Darker) + " darker, " +
+				   std::to_string(Lighter) + " lighter";
+		}
+	};
 
 	struct Workers {
 		Workers() {
@@ -650,28 +668,53 @@ TEST_CASE("sunlit slopes kilometres off have no specks of shadow", "[render][ter
 		world.Settle();
 		return world.Take(name);
 	};
-	const auto light = [](const std::vector<uint8_t> &pixels, size_t at) {
-		return int(pixels[at]) + pixels[at + 1] + pixels[at + 2];
-	};
 	// With ten metres to the near plane the depth is fine enough all the way.
 	const std::vector<uint8_t> fine = picture(10.0f, "terrain-specks-fine.bmp");
 	for (const float nearPlane : {0.5f, 0.1f}) {
-		const std::vector<uint8_t> coarse =
-			picture(nearPlane, nearPlane < 0.3f ? "terrain-specks-01.bmp" : "terrain-specks-05.bmp");
-		size_t ground = 0, specks = 0, lost = 0;
-		for (size_t at = 0; at < fine.size(); at += 4) {
-			// The sky is black.
-			ground += light(fine, at) > 30;
-			specks += light(coarse, at) < light(fine, at) - 90;
-			lost += light(coarse, at) > light(fine, at) + 90;
-		}
-		std::ostringstream said;
-		said << "near plane " << nearPlane << ": " << ground << " of ground, " << specks << " specks, "
-			 << lost << " lost";
-		INFO(said.str());
-		if (std::getenv("TERRAIN_PICTURES") != nullptr) WARN(said.str());
-		CHECK(ground > 50'000);
-		CHECK(specks < ground / 3'000);
-		CHECK(lost < ground / 500);
+		const LightApart apart(
+			fine, picture(nearPlane, nearPlane < 0.3f ? "terrain-specks-01.bmp" : "terrain-specks-05.bmp")
+		);
+		INFO("near plane " << nearPlane << ": " << apart.Said());
+		if (std::getenv("TERRAIN_PICTURES") != nullptr) WARN(apart.Said());
+		CHECK(apart.Ground > 50'000);
+		CHECK(apart.Darker < apart.Ground / 3'000);
+		CHECK(apart.Lighter < apart.Ground / 500);
 	}
+}
+
+// What a player sees who walks across a large world with the usual near plane, and at the end looks
+// at its horizon: the hills as a near plane of ten metres shows them, and no sky among them.
+TEST_CASE("eighteen kilometres of hills have no dark slopes", "[render][terrain][gpu]") {
+	GroundWorld world(480, 270);
+	world.Recipe().Generator = core::Name("terrain_picture.Rough");
+	world.Recipe().Enabled = true;
+	world.Recipe().VerticalExtent = 1200.0f;
+	world.Settings().Horizon = 100'000.0f;
+	world.Settings().VoxelSize = 4.0f;
+	world.AddLayer("Ground", {.Colour = {0.6f, 0.6f, 0.6f}, .Index = 0});
+	world.Seen.Camera.FarPlane = 120'000.0f;
+	world.Seen.Lighting.Direction = core::Vector3{-0.7f, -0.4f, -0.3f}.Unit();
+	const auto compare = [&](const std::string &name) {
+		world.Seen.Camera.NearPlane = 10.0f;
+		world.Settle();
+		const std::vector<uint8_t> fine = world.Take(("terrain-walk-" + name + "-fine.bmp").c_str());
+		world.Seen.Camera.NearPlane = 0.1f;
+		world.Settle();
+		const LightApart apart(fine, world.Take(("terrain-walk-" + name + ".bmp").c_str()));
+		INFO(name << ": " << apart.Said());
+		if (std::getenv("TERRAIN_PICTURES") != nullptr) WARN(name << ": " << apart.Said());
+		CHECK(apart.Ground > 30'000);
+		CHECK(apart.Darker < apart.Ground / 3'000);
+		CHECK(apart.Lighter < apart.Ground / 3'000);
+	};
+	for (const float gone : {0.0f, 6000.0f, 12'000.0f, 18'000.0f}) {
+		world.Seen.Camera.FieldOfViewRadians = 0.9f;
+		world.Seen.CameraFrame =
+			core::CFrame::LookAt({0.0f, 1500.0f, -gone}, {0.0f, 300.0f, -gone - 8000.0f});
+		compare(std::to_string(int(gone / 1000.0f)));
+	}
+	// Ninety kilometres of it, through a long lens.
+	world.Seen.Camera.FieldOfViewRadians = 0.05f;
+	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 6000.0f, -18'000.0f}, {0.0f, 500.0f, -108'000.0f});
+	compare("horizon");
 }
