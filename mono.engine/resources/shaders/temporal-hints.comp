@@ -67,7 +67,7 @@ void main() {
 		for (int x = -1; x <= 1; ++x) {
 			ivec2 at = clamp(pixel + ivec2(x, y), ivec2(0), last);
 			float depth = texelFetch(depthImage, at, 0).r;
-			if (depth < nearest) {
+			if (Nearer(depth, nearest)) {
 				nearest = depth;
 				from = at;
 			}
@@ -103,7 +103,7 @@ void main() {
 		float left = abs(moved - itself) / (1.0 + 0.5 * max(moved, itself));
 		// The same for a still thing the camera moves past: what was nearest here
 		// slides over what is behind it now.
-		if (there.b < nearest)
+		if (Nearer(there.b, nearest))
 			left = max(left, length((CameraMotion(around, there.b) - camera) * hints.Size.xy));
 		hidden = max(hidden, smoothstep(LEFT_BEHIND, 2.0 * LEFT_BEHIND, left));
 	}

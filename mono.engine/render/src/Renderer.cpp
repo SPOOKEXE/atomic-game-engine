@@ -758,7 +758,14 @@ namespace engine::render {
 		// texture.** The viewport's buffer is only ever a target, but the
 		// shadow map is sampled as well, and a second format for the shadow map
 		// would be a second thing that has to agree with the shadow pipeline.
+		//
+		// `MONO_DEPTH_FORMAT` set to `D24` or `D16` plays a device that has nothing finer.
+		const char *finest = std::getenv("MONO_DEPTH_FORMAT");
+		const bool coarse = finest != nullptr && std::string_view(finest) == "D16";
+		const bool middling = finest != nullptr && std::string_view(finest) == "D24";
 		State->DepthFormat = ChooseDepthFormat([&](SDL_GPUTextureFormat format) {
+			if (format == SDL_GPU_TEXTUREFORMAT_D32_FLOAT && (coarse || middling)) return false;
+			if (format == SDL_GPU_TEXTUREFORMAT_D24_UNORM && coarse) return false;
 			return SDL_GPUTextureSupportsFormat(
 				State->Device,
 				format,

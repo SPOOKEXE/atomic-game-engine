@@ -8,6 +8,7 @@
 
 #include "DisplayColour.hpp"
 #include "FogRange.hpp"
+#include "SceneDepth.hpp"
 #include "bodies/BodyField.hpp"
 #include "capture/ViewPreparation.hpp"
 #include "diagnostics/GpuTransfers.hpp"
@@ -1630,7 +1631,7 @@ namespace engine::render {
 			Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Depth : State->WindowDepth;
 		Live.DepthTarget.texture = depth.Texture;
 		Live.DepthFormat = depth.Format;
-		Live.DepthTarget.clear_depth = 1.0f;
+		Live.DepthTarget.clear_depth = SceneDepth::EMPTY;
 		Live.DepthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
 		// Graph consumers sample the completed opaque depth after the gbuffer pass.
 		Live.DepthTarget.store_op = SDL_GPU_STOREOP_STORE;

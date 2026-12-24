@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #define WEATHER_LAYER_BOUNDS
 #include "surface-shading.glsl"
+#include "scene-depth.glsl"
 
 // `surface-shading.glsl` owns bindings 0 through 12, including both completed
 // opaque sources that material transmission samples. Layer bounds therefore
@@ -18,13 +19,13 @@ void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
 	float distance = dot(inWorldPosition - capture.Eye.xyz, capture.Forward.xyz);
 	float opaque = texelFetch(opaqueZ, pixel, 0).r;
-	if (distance <= 0.0 || gl_FragCoord.z >= opaque) discard;
+	if (distance <= 0.0 || !Nearer(gl_FragCoord.z, opaque)) discard;
 	if (capture.Flags.y != 0.0) {
 		float selected = texelFetch(previousZ, pixel, 0).r;
-		if (selected >= 1.0 || gl_FragCoord.z != selected) discard;
+		if (NothingDrawn(selected) || gl_FragCoord.z != selected) discard;
 	} else if (capture.Flags.x != 0.0) {
 		float previous = texelFetch(previousZ, pixel, 0).r;
-		if (previous >= 1.0 || gl_FragCoord.z <= previous) discard;
+		if (NothingDrawn(previous) || !Nearer(previous, gl_FragCoord.z)) discard;
 	}
 	shadeSurface();
 	if (outColour.a <= 0.0) discard;
