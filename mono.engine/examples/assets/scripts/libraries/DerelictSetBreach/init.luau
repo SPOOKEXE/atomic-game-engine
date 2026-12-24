@@ -386,9 +386,10 @@ local BREACH: Types.SetModule = {
 		{
 			Id = 10, Seconds = GUIDE_SECONDS, Look = "BreachNight",
 			Keys = {
-				-- Close to the crate, with the whole hull behind the one who guides it.
-				key(HULL, 0, v(0.9, 1.2, 0.6), v(2.4, 1.48, -2.6), 48, 0, 3.2),
-				key(HULL, 1, v(1.05, 1.25, 0.3), v(2.45, 1.49, -2.6), 48, 0, 3),
+				-- From above the deck and leaning, so that it fills the near half of the picture up to
+				-- the torn edge, and no frame of 11 looks like it.
+				key(HULL, 0, v(0.66, 1.97, 0.8), v(1.95, 0.95, -2.4), 56, -6, 3.4),
+				key(HULL, 1, v(0.8, 1.95, 0.5), v(1.98, 0.95, -2.4), 56, -6, 3.1),
 			},
 			Cues = { { At = 0, Clip = "GuideCrate", From = HULL * GUIDE } },
 		},
@@ -407,8 +408,9 @@ local BREACH: Types.SetModule = {
 		{
 			Id = 12, Seconds = 6.6, Look = "Workbench",
 			Keys = {
-				key(SHOP, 0, v(-1.12, 1.47, -0.7), v(0.05, 1.35, -0.44), 53, 0, 1.0),
-				key(SHOP, 1, v(-0.98, 1.47, -0.7), v(0.06, 1.3, -0.44), 53, 0, 0.88),
+				-- Down at the bench before the robot's face, with the hands and the open lid over it.
+				key(SHOP, 0, v(-1.0, 1.32, -0.55), v(-0.05, 1.145, -0.55), 46, 0, 0.86),
+				key(SHOP, 1, v(-0.92, 1.29, -0.51), v(-0.05, 1.14, -0.55), 46, 0, 0.78),
 			},
 			Cues = { { At = 0, Clip = "FitChip", From = SHOP * FIT } },
 		},
