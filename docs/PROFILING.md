@@ -17,6 +17,35 @@ Two profilers, and they are not the same thing:
 - **The F5 overlay** - the in-game frame graph, from the same macros. It has to
   work with nothing attached, on a machine that is not yours.
 
+## The last ten frames
+
+One frame says what is happening, not whether it is usual. The client, Studio
+and the server all keep the last ten frames and read them four ways:
+
+| Reading | What it shows |
+| --- | --- |
+| `raw` | The newest frame, as it was. |
+| `q50` | Half of the ten cost this or less. |
+| `q90` | Nine of the ten cost this or less. |
+| `max` | The worst of the ten. |
+
+| Program | Where |
+| --- | --- |
+| Client | The F5 overlay. `E` and `Q` step to the next and previous reading, and `F1` saves the report. The keys belong to the overlay only while it is open, and the game still sees them. |
+| Studio | The frame graph panels, client and server. The same keys work while the panel has the keyboard, and the mode list and Save report button do the same. |
+| Server | `server --graph` in a terminal. `E` and `Q` print the next and previous reading, and `F1` saves the report. Without a terminal, call the control tool `frame_statistics`. |
+
+- `F1` writes one Markdown file with a section for each reading: categories,
+  counts, spans, systems, counters and the heap. It goes to
+  `~/Documents/atomic-game-engine/profiles/`.
+- Every figure is picked on its own by nearest rank, so each is one that some
+  frame really had. The spans of a `max` reading need not come from one frame,
+  and need not add up to its total. Use `raw` or a snapshot to follow one frame.
+- A span that did not run in a frame counts as zero there. Work done in fewer
+  than half of the frames reads zero at `q50` and shows at `max`.
+- Counters and systems are read over ten frames as well. The heap is sampled
+  about once a second, so its ten readings cover about ten seconds.
+
 ## Flame graphs
 
 - Put `ENGINE_PROFILE` or `ENGINE_PROFILE_CAT` around a meaningful unit of
