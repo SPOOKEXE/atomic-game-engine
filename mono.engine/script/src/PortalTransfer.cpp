@@ -64,6 +64,10 @@ namespace engine::script {
 		constexpr size_t MAXIMUM_NATIVE_INPUTS = 256;
 		// How much longer than at first queued moves may come to wait, in seconds.
 		constexpr double NATIVE_DRIFT_SECONDS = 0.1;
+		// The furthest ahead of its world an input clock is believed, in seconds. A world
+		// that stood still longer than this has lost its clients, so a move past it comes
+		// from a corrupt or hostile clock.
+		constexpr double NATIVE_LEAP_SECONDS = 60.0;
 		// Forwarded input is held from the offer until the destination commits and
 		// acknowledges it, so this bounds how long a handoff may last before input
 		// is refused: about four seconds at 240 Hz, past a 300 ms round trip.
@@ -3357,6 +3361,9 @@ namespace engine::script {
 			offset >= static_cast<long double>(std::numeric_limits<uint64_t>::max() - clock->AnchorWorldTick))
 			return refuse("world.portal.native.refused.offset");
 		uint64_t due = std::max(now + 1, clock->AnchorWorldTick + static_cast<uint64_t>(offset));
+		// Taken, it would be the last input tick heard, and every honest move after it stale.
+		if (static_cast<long double>(due - now) * clock->WorldStep > NATIVE_LEAP_SECONDS)
+			return refuse("world.portal.native.refused.leap");
 		// The two clocks drift: a world that loses ticks on a busy machine falls behind
 		// a client that does not, so each move would wait longer than the last. A second
 		// of moves that all waited longer than those of the first shows it, and half of

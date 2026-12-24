@@ -1147,9 +1147,14 @@ TEST_CASE(
 			SchedulePortalPlayerMove(store, player, {0, 0, 1}, false, 119, 1.0 / 60) ==
 			PortalInputDisposition::Queued
 		);
-		// A clock that jumps ahead gets no future to wait in: its move is next.
+		// No server falls this far behind at once, so it is no honest clock.
 		CHECK(
-			SchedulePortalPlayerMove(store, player, {1, 0, 0}, false, 5000, 1.0 / 60) ==
+			SchedulePortalPlayerMove(store, player, {-1, 0, 0}, false, 5000, 1.0 / 60) ==
+			PortalInputDisposition::Refused
+		);
+		// One that is a few seconds ahead gets no future to wait in: its move is next.
+		CHECK(
+			SchedulePortalPlayerMove(store, player, {1, 0, 0}, false, 400, 1.0 / 60) ==
 			PortalInputDisposition::Queued
 		);
 	});
