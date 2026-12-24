@@ -63,7 +63,6 @@ local LOOKS: { [string]: Look } = {
 		Shadows = Vector3.new(0.95, 1, 1.06), Highlights = Vector3.new(1.04, 1, 0.95),
 		Vignette = 0.35, Grain = 0.3,
 		Bloom = { Intensity = 0.2, Radius = 6, Threshold = 1 },
-		Lens = { Radius = 2.5, Range = 0.9 },
 	},
 	CockpitTunnel = {
 		Profile = TRACED, Space = "Day", Turn = 45, Near = 0.05, Far = 14000, Hand = 0.2,
@@ -71,7 +70,6 @@ local LOOKS: { [string]: Look } = {
 		Shadows = Vector3.new(0.96, 1, 1.04), Highlights = Vector3.new(1.08, 1, 0.88),
 		Vignette = 0.4, Grain = 0.32,
 		Bloom = { Intensity = 0.28, Radius = 7, Threshold = 0.9 },
-		Lens = { Radius = 2.5, Range = 0.9 },
 	},
 	-- Sun through one window into dusty air, everything else pale and tired.
 	PassageSun = {
@@ -81,7 +79,7 @@ local LOOKS: { [string]: Look } = {
 		Shadows = Vector3.new(0.97, 1.01, 1), Highlights = Vector3.new(1.05, 1.01, 0.92),
 		Vignette = 0.4, Grain = 0.4,
 		Bloom = { Intensity = 0.3, Radius = 8, Threshold = 0.9 },
-		Lens = { Radius = 7, Range = 0.7 },
+		Lens = { Radius = 3, Range = 1.2 },
 		Rays = { Intensity = 0.35, Radius = 160, Threshold = 1 },
 		Fog = { Color = Color3.fromRGB(120, 116, 104), Start = 1, HazeDistance = 90 },
 	},
@@ -92,7 +90,7 @@ local LOOKS: { [string]: Look } = {
 		Shadows = Vector3.new(0.9, 0.98, 1.14), Highlights = Vector3.new(1.06, 1, 0.92),
 		Vignette = 0.35, Grain = 0.34,
 		Bloom = { Intensity = 0.26, Radius = 7, Threshold = 0.95 },
-		Lens = { Radius = 7, Range = 0.7 },
+		Lens = { Radius = 3, Range = 1.2 },
 		Fog = { Color = Color3.fromRGB(30, 38, 54), Start = 3, HazeDistance = 70 },
 	},
 	-- Blue cold and one warm door.
@@ -103,7 +101,7 @@ local LOOKS: { [string]: Look } = {
 		Shadows = Vector3.new(0.84, 0.98, 1.2), Highlights = Vector3.new(1.05, 1, 0.94),
 		Vignette = 0.5, Grain = 0.42,
 		Bloom = { Intensity = 0.4, Radius = 9, Threshold = 0.8 },
-		Lens = { Radius = 7, Range = 0.8 },
+		Lens = { Radius = 3, Range = 1.5 },
 		Fog = { Color = Color3.fromRGB(20, 30, 42), Start = 1, HazeDistance = 34 },
 	},
 	BreachNight = {
@@ -113,7 +111,6 @@ local LOOKS: { [string]: Look } = {
 		Shadows = Vector3.new(0.88, 0.99, 1.14), Highlights = Vector3.new(1.08, 1, 0.88),
 		Vignette = 0.42, Grain = 0.4,
 		Bloom = { Intensity = 0.34, Radius = 8, Threshold = 0.85 },
-		Lens = { Radius = 4, Range = 0.9 },
 	},
 	Workbench = {
 		Profile = TRACED, Space = "Day", Turn = 0, Sun = 0.4, Near = 0.04, Far = 14000, Hand = 0.12,
@@ -122,7 +119,7 @@ local LOOKS: { [string]: Look } = {
 		Shadows = Vector3.new(0.98, 1, 1), Highlights = Vector3.new(1.08, 1.01, 0.88),
 		Vignette = 0.42, Grain = 0.32,
 		Bloom = { Intensity = 0.3, Radius = 7, Threshold = 0.95 },
-		Lens = { Radius = 11, Range = 0.35 },
+		Lens = { Radius = 4.5, Range = 0.5 },
 	},
 	Sunrise = {
 		Profile = RASTER, Space = "Sunrise", Turn = 45, Near = 0.2, Far = 14000, Hand = 0.04,

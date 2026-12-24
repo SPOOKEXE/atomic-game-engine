@@ -23,7 +23,9 @@ export type CameraKey = {
 
 -- What the astronaut does from second `At` of the shot on, until the next cue. The frame
 -- goes from `From` to `To` over the time the cue has. It is where the hips are, and it
--- looks the way the astronaut faces. `Speed` is that of the clip, 1 without it.
+-- looks the way the astronaut faces. `Speed` is that of the clip, 1 without it. Cues one
+-- after the other with the same clip go on with it, so one that stands and then glides is
+-- two cues. A walk has to cover what its clip does, `Astronaut.Pace(clip)` metres a second.
 export type Cue = {
 	At: number,
 	Clip: string,
@@ -50,18 +52,29 @@ export type SetModule = {
 	-- Poses what moves. It is called for the first moment of a shot just before the cut to
 	-- it as well, where nobody sees the set yet.
 	Step: ((shot: number, seconds: number) -> ())?,
+	-- Which parts the astronaut has in hand through a shot, by the name the clip knows them
+	-- under: "Photo" for `CatchPhoto` and "Chip" for `FitChip`. The figure places them from
+	-- the first moment to the last, so `Step` leaves them alone in that shot.
+	Held: ((shot: number) -> { [string]: BasePart })?,
+	-- For what hangs on the astronaut, such as a line on the belt. It is called with the
+	-- figure of the shot each time that has been posed, so after `Step`.
+	Follow: ((shot: number, seconds: number, figure: Figure) -> ())?,
 }
 
 -- What the astronaut can be asked for. `DerelictAstronaut` returns `{ new = ... }` and so
--- does the plain figure that stands in for it.
+-- does the plain figure that stands in for it. A set that wants a hand on a thing of its own
+-- asks for that library itself, `script.Parent:FindFirstChild("DerelictAstronaut")`, and
+-- tells it with `Places` once it is built.
 export type Figure = {
 	Model: Model,
 	-- Plays a clip by the world's clock.
-	Play: (self: Figure, clip: string) -> (),
+	Play: (self: Figure, clip: string, frame: CFrame?) -> (),
 	-- Stands the figure at one second of a clip, its hips at a frame of the world.
 	Pose: (self: Figure, clip: string, seconds: number, frame: CFrame) -> (),
 	-- Puts a part in a hand, or with nil takes it out again.
 	Hold: (self: Figure, name: string, part: BasePart?) -> (),
+	-- Where "Tether", the end of the line on the belt, "Visor" or "WristUnit" is in the world.
+	At: (self: Figure, name: string) -> CFrame,
 }
 export type FigureModule = { new: (parent: Instance) -> Figure }
 
