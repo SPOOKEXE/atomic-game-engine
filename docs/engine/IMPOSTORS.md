@@ -43,11 +43,32 @@ that has one as it, from near, to look for faults.
   - Where both cover the picture, their colours are more than 0.05 apart, out of 1.
 
   Nobody lists such meshes, and a changed mesh is tried again. The debug log names
-  the three numbers of every mesh that was tried.
+  the numbers of every mesh that was tried. A plant that is refused may still
+  [cast its shade](#shade-alone) from its atlas.
 - Meshes of fewer than 24 triangles, which cost no more than a square.
 - Parts that glow, are transparent, are skinned or deformed, carry a surface of
   another view, a shader of their own, a surface effect or a playing sheet of
   pictures.
+
+## Shade alone
+
+In the sun's middle map a texel is about a metre, so a tree's shade there needs less
+than its picture does. A plant whose impostor is refused keeps its atlas for those maps
+when the shade is right:
+
+- Over all views, no more than 0.15 of the mesh's shade is missing or lies elsewhere,
+  counted in blocks of 4 by 4 pixels of the atlas.
+- In any one view, no more than 0.3 of it.
+
+The camera and the sun's near map draw its meshes as before. A birch is such a plant. A
+bare tree misses the first limit. A board as thin as paper misses the second: from most
+sides its shade is right, and from its edge it is a wall where there should be a line.
+
+There is no property for it. `ImpostorDistance` at -1 switches it off with the rest. The
+atlas is kept only while the middle or the far map draws the plant, and goes back 240
+frames after they stop, or when the species no longer casts shadows. It has a place among
+the same 16 as the others, and leaves it when something that can be shown wants one.
+Parts do not do this: a refused part casts its mesh or a coarse copy.
 
 ## How it is made
 
@@ -117,6 +138,18 @@ which cost no more than impostors.
 In the second scene 7,027 of the parts are impostors, in 16 draws. Only 16 of its 20
 meshes can have an atlas at a time, so the others stay meshes, in the shadow too.
 
+**Shade alone**, for 100,000 birches whose simplest mesh has 624 triangles. The camera
+draws the same meshes in both columns, and the atlas is 15 MiB:
+
+| | Meshes cast | Impostors cast |
+|---|---|---|
+| From above: middle map, GPU | 2.61 ms (3.60) | 0.51 ms (0.53) |
+| From above: far map, GPU | 4.63 ms (4.68) | 0.12 ms (0.13) |
+| From above: all passes, GPU | 13.4 ms (14.6) | 5.8 ms (6.7) |
+| Inside the wood: middle map, GPU | 4.50 ms (5.40) | 0.90 ms (0.91) |
+| Inside the wood: far map, GPU | 4.62 ms (4.65) | 0.12 ms (0.12) |
+| Inside the wood: all passes, GPU | 12.7 ms (14.9) | 3.4 ms (5.8) |
+
 **One bake** of a tree with 8,986 triangles takes 19 frames, 124 ms when nothing waits
 between them. While it runs a frame takes 5.5 ms where it took 4.9 ms, and the worst frame
 18.5 ms where it was 16.5 ms. The bake itself is 0.08 ms on the GPU (0.68) and 0.09 ms on
@@ -153,6 +186,8 @@ place in memory for another.
   the same, so the plain mix stays.
 - The sun's near map, the shadows of lamps, mirrors, doorways and the pictures inside a
   wormhole's mouth draw the mesh.
+- A plant whose impostor is refused casts its simplest mesh into the sun's middle and far
+  maps until its atlas is there, and always when even its shade would be wrong.
 - A part casts its impostor into the sun's middle and far maps once the camera has an
   atlas for its look. Until then it casts its mesh, or a coarse copy of a heavy one.
 - Leaves do not flutter in an impostor. The plant still leans.

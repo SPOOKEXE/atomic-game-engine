@@ -387,16 +387,37 @@ TEST_CASE("a check measures outline and colour apart", "[render][impostor]") {
 	CHECK(same.Outline == 1.0f);
 	CHECK(same.Worst == 1.0f);
 	CHECK(same.Colour == 0.0f);
+	CHECK(same.Shade == 0.0f);
+	CHECK(same.WorstShade == 0.0f);
 	CHECK(AcceptsImpostor(same));
+	CHECK(AcceptsImpostorShade(same));
 	// Half the outline missing says nothing good about either.
 	const ImpostorMatch thin = CompareImpostor(mesh, picture(2, 100), SIDE, SIDE);
 	CHECK(thin.Outline == 0.5f);
+	CHECK(thin.Shade == 0.5f);
 	CHECK_FALSE(AcceptsImpostor(thin));
+	CHECK_FALSE(AcceptsImpostorShade(thin));
 	// The same outline in another colour fails by colour alone.
 	const ImpostorMatch faded = CompareImpostor(mesh, picture(4, 10), SIDE, SIDE);
 	CHECK(faded.Outline == 1.0f);
 	CHECK(faded.Colour > 0.05f);
 	CHECK_FALSE(AcceptsImpostor(faded));
+	// Which a shadow does not show.
+	CHECK(faded.Shade == 0.0f);
+	CHECK(AcceptsImpostorShade(faded));
+	// Nor does it show twigs that moved by a pixel, of which there are as many.
+	const auto twigs = [&](uint32_t moved) {
+		std::vector<uint8_t> pixels(size_t(SIDE) * SIDE * 4);
+		for (uint32_t pixel = 0; pixel < SIDE * SIDE; ++pixel)
+			if (const uint32_t column = pixel % 4; column == moved || column == moved + 1)
+				pixels[pixel * 4] = 100, pixels[pixel * 4 + 3] = 255;
+		return pixels;
+	};
+	const ImpostorMatch shifted = CompareImpostor(twigs(0), twigs(1), SIDE, SIDE);
+	CHECK(shifted.Outline < 0.5f);
+	CHECK(shifted.Shade == 0.0f);
+	CHECK_FALSE(AcceptsImpostor(shifted));
+	CHECK(AcceptsImpostorShade(shifted));
 	// A picture is as good as its worst view: here a whole one beside a thin one
 	// that misses half.
 	const auto pair = [](uint32_t thinnest) {
@@ -408,9 +429,14 @@ TEST_CASE("a check measures outline and colour apart", "[render][impostor]") {
 	const ImpostorMatch uneven = CompareImpostor(pair(2), pair(1), SIDE * 2, SIDE);
 	CHECK(uneven.Outline == 0.9f);
 	CHECK(uneven.Worst == 0.5f);
+	CHECK(uneven.Shade == 0.1f);
+	CHECK(uneven.WorstShade == 0.5f);
 	CHECK_FALSE(AcceptsImpostor(uneven));
+	CHECK_FALSE(AcceptsImpostorShade(uneven));
 	// Nothing drawn is no match.
-	CHECK_FALSE(AcceptsImpostor(CompareImpostor(picture(0, 0), picture(0, 0), SIDE, SIDE)));
+	const ImpostorMatch nothing = CompareImpostor(picture(0, 0), picture(0, 0), SIDE, SIDE);
+	CHECK_FALSE(AcceptsImpostor(nothing));
+	CHECK_FALSE(AcceptsImpostorShade(nothing));
 }
 
 TEST_CASE(

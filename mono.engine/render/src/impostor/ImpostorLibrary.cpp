@@ -30,12 +30,15 @@ namespace engine::render {
 		// The shortest side of the squeezed box over the longest. A flatter mesh
 		// would have its angles bent too far.
 		constexpr float IMPOSTOR_FLATTEST = 1.0f / 8.0f;
+		// What an impostor has to stay under to cast its mesh's shade.
+		constexpr float IMPOSTOR_MOST_SHADE = 0.15f, IMPOSTOR_MOST_VIEW_SHADE = 0.3f;
 		// Frames after a bake before another recipe may start one, because the
 		// textures of a new place arrive a mip at a time.
 		constexpr uint64_t IMPOSTOR_REST_FRAMES = 120;
 		// Frames a half baked mesh waits for something to want it again.
 		constexpr uint64_t IMPOSTOR_WAIT_FRAMES = 30;
-		// Frames the working images outlive the last bake.
+		// Frames the working images outlive the last bake, and an atlas for shade alone
+		// the last map that drew it.
 		constexpr uint64_t IMPOSTOR_WORK_FRAMES = 240;
 		constexpr uint32_t IMPOSTOR_SIDE = IMPOSTOR_VIEWS * IMPOSTOR_TILE;
 		constexpr uint32_t IMPOSTOR_SHRINKS = std::bit_width(IMPOSTOR_SAMPLES);
@@ -173,20 +176,22 @@ namespace engine::render {
 		std::span<const uint8_t> mesh, std::span<const uint8_t> impostor, uint32_t width, uint32_t height
 	) {
 		constexpr uint32_t BLOCK = 4;
-		size_t shared = 0, joined = 0;
+		size_t shared = 0, joined = 0, covered = 0, misplaced = 0;
 		double difference = 0.0;
-		float worst = 1.0f;
+		float worst = 1.0f, worstShade = 0.0f;
 		const std::array<std::span<const uint8_t>, 2> pictures{mesh, impostor};
 		for (uint32_t view = 0; view + height <= width; view += height) {
-			size_t sharedHere = 0, joinedHere = 0;
+			size_t sharedHere = 0, joinedHere = 0, coveredHere = 0, misplacedHere = 0;
 			for (uint32_t block = 0; block < (height / BLOCK) * (height / BLOCK); ++block) {
 				const uint32_t left = view + block % (height / BLOCK) * BLOCK;
 				const uint32_t top = block / (height / BLOCK) * BLOCK;
 				std::array<glm::vec3, 2> sum{};
+				size_t solid = 0, drawn = 0;
 				for (uint32_t pixel = 0; pixel < BLOCK * BLOCK; ++pixel) {
 					const size_t at = (size_t(top + pixel / BLOCK) * width + left + pixel % BLOCK) * 4;
 					const bool there = mesh[at + 3] >= 128, shown = impostor[at + 3] >= 128;
 					joinedHere += there || shown ? 1 : 0;
+					solid += there ? 1 : 0, drawn += shown ? 1 : 0;
 					if (!there || !shown) continue;
 					++sharedHere;
 					for (size_t side = 0; side < 2; ++side) {
@@ -196,21 +201,37 @@ namespace engine::render {
 							sum[side][channel] += ImpostorShown(ImpostorLinear(stored[channel]) * share);
 					}
 				}
+				coveredHere += solid;
+				misplacedHere += solid > drawn ? solid - drawn : drawn - solid;
 				const glm::vec3 apart = glm::abs(sum[0] - sum[1]);
 				difference += (apart.x + apart.y + apart.z) / 3.0f;
 			}
 			if (joinedHere == 0) continue;
 			worst = std::min(worst, float(double(sharedHere) / double(joinedHere)));
+			worstShade =
+				std::max(worstShade, float(double(misplacedHere) / double(std::max<size_t>(coveredHere, 1))));
 			shared += sharedHere;
 			joined += joinedHere;
+			covered += coveredHere;
+			misplaced += misplacedHere;
 		}
 		if (shared == 0) return {};
-		return {float(double(shared) / double(joined)), worst, float(difference / double(shared))};
+		return {
+			float(double(shared) / double(joined)),
+			worst,
+			float(difference / double(shared)),
+			float(double(misplaced) / double(covered)),
+			worstShade
+		};
 	}
 
 	bool AcceptsImpostor(const ImpostorMatch &match) {
 		return match.Outline >= IMPOSTOR_LEAST_OUTLINE && match.Worst >= IMPOSTOR_LEAST_VIEW &&
 			   match.Colour <= IMPOSTOR_MOST_COLOUR;
+	}
+
+	bool AcceptsImpostorShade(const ImpostorMatch &match) {
+		return match.Shade <= IMPOSTOR_MOST_SHADE && match.WorstShade <= IMPOSTOR_MOST_VIEW_SHADE;
 	}
 
 	uint32_t ImpostorViewsAFrame(uint64_t triangles, uint32_t left) {
@@ -232,9 +253,10 @@ namespace engine::render {
 		Frame = frame;
 		Wanted.clear();
 		Stuck = false;
-		if (!std::exchange(Litter, false)) return;
-		for (auto &[key, entry] : Entries)
-			if (entry.State == Stage::Refused) DropAtlas(device, entry.Atlas);
+		for (auto &[key, entry] : Entries) {
+			if (entry.Shaded + IMPOSTOR_WORK_FRAMES < Frame) entry.Shades = false;
+			if (entry.State == Stage::Refused && !entry.Shades) DropAtlas(device, entry.Atlas);
+		}
 	}
 
 	const ImpostorAtlas *ImpostorLibrary::Find(uint64_t key, const MeshEntry &mesh) {
@@ -245,12 +267,27 @@ namespace engine::render {
 		return entry.Shown && entry.Mesh == mesh.Revision ? &entry.Atlas : nullptr;
 	}
 
+	const ImpostorAtlas *ImpostorLibrary::FindShade(uint64_t key, const MeshEntry &mesh) {
+		const auto found = Entries.find(key);
+		if (found == Entries.end()) return nullptr;
+		const Entry &entry = found->second;
+		return entry.Shades && entry.Mesh == mesh.Revision ? &entry.Atlas : nullptr;
+	}
+
+	void ImpostorLibrary::KeepShade(uint64_t key) {
+		if (const auto found = Entries.find(key); found != Entries.end()) found->second.Shaded = Frame;
+	}
+
 	void ImpostorLibrary::Want(ImpostorSubject subject) {
 		if (const auto found = Entries.find(subject.Key); found != Entries.end()) {
 			const Entry &entry = found->second;
 			const bool same = entry.Recipe == subject.Recipe && entry.Mesh == subject.Mesh->Revision;
 			const bool settled = entry.State == Stage::Accepted || entry.State == Stage::Refused;
-			if (settled && (same || Frame < entry.Settled + IMPOSTOR_REST_FRAMES)) return;
+			// Shade that was not needed, or that gave its place away, is baked again once
+			// a map draws it.
+			const bool shade = same && entry.State == Stage::Refused && entry.Atlas.Colour == nullptr &&
+							   entry.Shaded == Frame && AcceptsImpostorShade(entry.Match);
+			if (settled && !shade && (same || Frame < entry.Settled + IMPOSTOR_REST_FRAMES)) return;
 		}
 		Wanted.push_back(std::move(subject));
 	}
@@ -389,12 +426,18 @@ namespace engine::render {
 			DropImage(device, *image);
 	}
 
+	bool ImpostorLibrary::Full() const {
+		return Held() >= MAXIMUM_IMPOSTORS && std::ranges::none_of(Entries, [&](const auto &entry) {
+				   return entry.second.Atlas.Colour != nullptr && entry.second.Used < Frame;
+			   });
+	}
+
 	bool ImpostorLibrary::Room(SDL_GPUDevice *device) {
 		if (Held() < MAXIMUM_IMPOSTORS) return true;
+		if (Full()) return false;
 		const auto oldest = std::ranges::min_element(Entries, {}, [](const auto &entry) {
 			return entry.second.Atlas.Colour != nullptr ? entry.second.Used : UINT64_MAX;
 		});
-		if (oldest == Entries.end() || oldest->second.Used >= Frame) return false;
 		DropAtlas(device, oldest->second.Atlas);
 		Entries.erase(oldest);
 		return true;
@@ -568,27 +611,29 @@ namespace engine::render {
 			Abandon();
 			return;
 		}
-		Entry &entry = found->second;
-		entry.Match =
+		const ImpostorMatch match =
 			CompareImpostor({bytes, PICTURE}, {bytes + PICTURE, PICTURE}, IMPOSTOR_SIDE, IMPOSTOR_TILE);
 		SDL_UnmapGPUTransferBuffer(state.Device, Readback);
-		const bool shown = AcceptsImpostor(entry.Match);
+		Answer(match);
 		ENGINE_DEBUG(
-			"impostors: {} a mesh: outline {:.3f}, worst {:.3f}, colour {:.4f}",
-			shown ? "accepted" : "refused",
-			entry.Match.Outline,
-			entry.Match.Worst,
-			entry.Match.Colour
+			"impostors: {} a mesh: outline {:.3f}, worst {:.3f}, colour {:.4f}, shade {:.3f}, worst {:.3f}",
+			found->second.Shown ? "accepted" : (found->second.Shades ? "only shades with" : "refused"),
+			match.Outline,
+			match.Worst,
+			match.Colour,
+			match.Shade,
+			match.WorstShade
 		);
-		Answer(shown);
 	}
 
-	void ImpostorLibrary::Answer(bool shown) {
+	void ImpostorLibrary::Answer(const ImpostorMatch &match) {
 		Entry &entry = Entries[Making];
+		entry.Match = match;
 		entry.Settled = Frame;
-		entry.Shown = shown;
-		entry.State = shown ? Stage::Accepted : Stage::Refused;
-		Litter = Litter || !shown;
+		entry.Shown = AcceptsImpostor(match);
+		entry.State = entry.Shown ? Stage::Accepted : Stage::Refused;
+		entry.Shades = !entry.Shown && AcceptsImpostorShade(match) && entry.Shaded != 0 &&
+					   entry.Shaded + IMPOSTOR_WORK_FRAMES >= Frame;
 		Making = 0;
 		Rewind();
 	}
@@ -624,6 +669,15 @@ namespace engine::render {
 			if (Recorded == nullptr) Settle(state);
 			return;
 		}
+		// What is known to be good for shade alone comes after everything that may be
+		// shown, and only into a place nobody uses. Two that both wait would otherwise
+		// take one place from each other for ever.
+		const auto shades = [&](const ImpostorSubject &subject) {
+			const auto found = Entries.find(subject.Key);
+			return found != Entries.end() && found->second.State == Stage::Refused &&
+				   found->second.Recipe == subject.Recipe && found->second.Mesh == subject.Mesh->Revision;
+		};
+		if (Full() || !std::ranges::all_of(Wanted, shades)) std::erase_if(Wanted, shades);
 		if (Wanted.empty()) {
 			if (RowDepth != nullptr && Frame > MadeAt + IMPOSTOR_WORK_FRAMES) {
 				Abandon();
@@ -646,11 +700,19 @@ namespace engine::render {
 		const bool changed =
 			entry != nullptr && (entry->Recipe != subject->Recipe || entry->Mesh != subject->Mesh->Revision);
 		if (Making == 0 || changed) {
-			Stuck = (entry == nullptr || entry->Atlas.Colour == nullptr) && !Room(state.Device);
-			if (Stuck) return;
+			if ((entry == nullptr || entry->Atlas.Colour == nullptr) && !Room(state.Device)) {
+				// What only casts shade leaves its place to what may be seen, from the next
+				// view on.
+				const auto shade = std::ranges::find_if(Entries, [](const auto &held) {
+					return held.second.State == Stage::Refused && held.second.Shades;
+				});
+				Stuck = shade == Entries.end();
+				if (!Stuck) shade->second.Shades = false;
+				return;
+			}
 			Entry &started = Entries[subject->Key];
 			started.State = Stage::Baking;
-			if (started.Mesh != subject->Mesh->Revision) started.Shown = false;
+			if (started.Mesh != subject->Mesh->Revision) started.Shown = started.Shades = false;
 			started.Recipe = subject->Recipe;
 			started.Mesh = subject->Mesh->Revision;
 			started.Used = Frame;
@@ -661,7 +723,7 @@ namespace engine::render {
 		Recorded = GpuCommandIdentity(command);
 		const bool whole = Entries[Making].State == Stage::Checking;
 		const bool done = whole ? Check(command, *subject) : Bake(state, command, *subject);
-		if (!done) Answer(false);
+		if (!done) Answer({});
 	}
 
 	void ImpostorLibrary::Release(SDL_GPUDevice *device) {
