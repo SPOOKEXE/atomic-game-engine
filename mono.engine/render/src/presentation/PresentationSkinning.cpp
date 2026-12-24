@@ -114,20 +114,23 @@ namespace engine::render {
 			// between ticks or where a client predicts it. A palette taken from the
 			// tick's own frame lets the row carry its bones along.
 			const scene::Transform *stands = store.Get<scene::Transform>(source);
-			const core::CFrame unplaced = stands == nullptr ? core::CFrame() : stands->Frame.Inverse();
+			const core::CFrame placed = stands == nullptr ? core::CFrame() : stands->Frame;
 			instance.SkinFirst = static_cast<uint32_t>(drawList.JointFrames.size());
 			instance.SkinCount = skeleton->JointCount;
 			drawList.JointFrames.resize(drawList.JointFrames.size() + skeleton->JointCount);
 			store.EachDescendant(rig, [&](ecs::Entity descendant) {
 				const scene::Bone *bone = store.Get<scene::Bone>(descendant);
 				if (bone != nullptr && bone->Joint < skeleton->JointCount) {
-					core::CFrame skinning = scene::SkinningFrameOf(*bone);
+					core::CFrame posed = bone->WorldFrame;
 					if (preview != nullptr) {
 						const auto previewed = preview->WorldFrames.find(descendant);
-						if (previewed != preview->WorldFrames.end())
-							skinning = previewed->second * bone->InverseBind;
+						if (previewed != preview->WorldFrames.end()) posed = previewed->second;
 					}
-					auto frame = unplaced * skinning * ride;
+					// The part's place comes off before anything is turned. Far from the world's
+					// zero every other order rounds each bone by itself, by millimetres at 8 km.
+					core::CFrame held = placed.ToObjectSpace(posed);
+					held.Position = placed.PointToObjectSpace(posed.Position);
+					auto frame = held * bone->InverseBind * ride;
 					frame.Position = frame.Position * (1.0f / poseScale);
 					drawList.JointFrames[instance.SkinFirst + bone->Joint] = frame;
 				}
