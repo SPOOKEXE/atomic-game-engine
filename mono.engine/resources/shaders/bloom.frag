@@ -18,9 +18,13 @@ layout(set = 3, binding = 0, std140) uniform Bloom {
 
 const int GATHER = 0, HALVE = 1, ACROSS = 2, DOWN = 3;
 
-// The image read at a place in its own pixels, never past the part in use.
+// The image read at a place in its own pixels, never past the part in use. It stops a
+// little short of the last pixel's middle: there the filter still takes the pixel beyond
+// with a weight of zero, nothing was ever drawn in it, and zero times NaN is NaN, which
+// the blur then spreads over the edge of the picture.
 vec3 Read(vec2 at) {
-	return textureLod(sourceImage, clamp(at, vec2(0.5), bloom.source.xy - 0.5) * bloom.source.zw, 0.0).rgb;
+	vec2 within = min(max(at, vec2(0.5)), bloom.source.xy - 0.5 - 1.0 / 64.0);
+	return textureLod(sourceImage, within * bloom.source.zw, 0.0).rgb;
 }
 
 // Each pixel gives the same share to the smaller image wherever it lies, so a point
