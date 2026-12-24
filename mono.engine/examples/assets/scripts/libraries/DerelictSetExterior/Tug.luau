@@ -6,13 +6,31 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Kit = require(script.Parent.Parent.DerelictKit)
 local Mesh = require(script.Parent.Parent.DerelictKit.Mesh)
-local Astronaut = require(script.Parent.Parent.DerelictAstronaut) :: any
 local Stock = require(script.Parent.Stock)
 
 type Batch = Kit.Batch
 local S, G, M = Kit.Shape, Kit.Greeble, Kit.Mark
 local v3, C = Vector3.new, CFrame.new
 local rad = math.rad
+
+type Tip = (clip: string, side: string, seconds: number) -> CFrame
+
+-- How far the pilot tips a stick, as the astronaut's clips say. Where that library is missing or
+-- broken a grey figure sits here, and the sticks stand still.
+local function tips(): Tip
+	local module = script.Parent.Parent:FindFirstChild("DerelictAstronaut")
+	if module ~= nil then
+		local loaded, astronaut = pcall(require, module :: any)
+		if loaded then
+			return astronaut.Stick
+		end
+		warn(`DerelictSetExterior: the sticks of the tug stand still: {astronaut}`)
+	end
+	return function()
+		return CFrame.identity
+	end
+end
+local tip = tips()
 
 local Tug = {}
 
@@ -254,80 +272,162 @@ end
 export type Cabin = {
 	Parts: { [BasePart]: CFrame },
 	Sticks: { [string]: { [BasePart]: CFrame } },
-	Picture: EditableImage,
+	Radar: Radar,
 	Last: number,
 	Shown: boolean,
 }
 
--- The screen's light is read as it is stored, without a curve, so the dark tones are far down.
-local GREEN, PALE, DIM = Color3.fromRGB(8, 190, 74), Color3.fromRGB(120, 255, 170), Color3.fromRGB(2, 40, 17)
-local GROUND = Color3.fromRGB(0, 2, 1)
+-- A pixel is four bytes of linear light, red first, so what looks half as bright is a fifth.
+local function ink(red: number, green: number, blue: number): number
+	return red + green * 0x100 + blue * 0x10000 + 0xFF000000
+end
+local GREEN, PALE, DIM = ink(6, 205, 84), ink(150, 255, 190), ink(1, 58, 24)
+local GROUND = ink(0, 1, 0)
 
--- Letters as strokes, for the picture and in its pixels.
-local function write(image: EditableImage, text: string, x: number, y: number, height: number, colour: Color3, centred: boolean)
-	local strokes, width = M.Strokes(text, height)
-	local left = if centred then x - width / 2 else x
-	for _, line in strokes do
-		for index = 1, #line - 1 do
-			local a, b = line[index], line[index + 1]
-			local from, to = Vector2.new(left + a.X, y - a.Y), Vector2.new(left + b.X, y - b.Y)
-			for _, shift in { Vector2.zero, Vector2.new(1, 0), Vector2.new(0, 1) } do
-				image:DrawLine(from + shift, to + shift, colour)
+type Canvas = { Pixels: buffer, Wide: number, High: number }
+
+local function canvas(wide: number, high: number): Canvas
+	local pixels = buffer.create(wide * high * 4)
+	for at = 0, wide * high - 1 do
+		buffer.writeu32(pixels, at * 4, GROUND)
+	end
+	return { Pixels = pixels, Wide = wide, High = high }
+end
+
+-- A line with round ends, `half` pixels to either side. The brighter of two lines wins where
+-- they cross, by the green of them, as nothing here is without it.
+local function line(on: Canvas, x0: number, y0: number, x1: number, y1: number, half: number, colour: number)
+	local red, green, blue = colour % 0x100, colour // 0x100 % 0x100, colour // 0x10000 % 0x100
+	local pixels, wide = on.Pixels, on.Wide
+	local dx, dy = x1 - x0, y1 - y0
+	local long = math.max(dx * dx + dy * dy, 1e-6)
+	local reach = half + 0.5
+	for y = math.max(math.floor(math.min(y0, y1) - reach), 0), math.min(math.ceil(math.max(y0, y1) + reach), on.High - 1) do
+		-- Only the stretch of the row that the line can touch, or a slanted one costs its whole box.
+		local from, to = math.min(x0, x1), math.max(x0, x1)
+		if math.abs(dy) > 1e-3 then
+			local a = x0 + dx * math.clamp((y - reach - y0) / dy, 0, 1)
+			local b = x0 + dx * math.clamp((y + reach - y0) / dy, 0, 1)
+			from = math.min(a, b)
+			to = math.max(a, b)
+		end
+		for x = math.max(math.floor(from - reach), 0), math.min(math.ceil(to + reach), wide - 1) do
+			local t = math.clamp(((x - x0) * dx + (y - y0) * dy) / long, 0, 1)
+			local ox, oy = x - x0 - dx * t, y - y0 - dy * t
+			local cover = math.min(reach - math.sqrt(ox * ox + oy * oy), 1)
+			if cover > 0 then
+				local at = (y * wide + x) * 4
+				if green * cover > buffer.readu8(pixels, at + 1) then
+					buffer.writeu32(pixels, at, ink(red * cover // 1, green * cover // 1, blue * cover // 1))
+				end
 			end
 		end
 	end
 end
 
--- What the radar shows: how far the port is, how fast the tug goes, and where it sits in the
--- approach cone. `off` is metres right of and above the middle of the way in.
-local function draw(image: EditableImage, title: string, metres: number, pace: number, off: Vector2, seconds: number)
-	image:DrawRectangle(Vector2.zero, Vector2.new(WIDE, HIGH), GROUND)
-	for line = 0, HIGH, 4 do
-		image:DrawLine(Vector2.new(0, line), Vector2.new(WIDE, line), Color3.fromRGB(0, 1, 0))
-	end
-	local function line(x0: number, y0: number, x1: number, y1: number, colour: Color3)
-		image:DrawLine(Vector2.new(x0, y0), Vector2.new(x1, y1), colour)
-		image:DrawLine(Vector2.new(x0, y0 + 1), Vector2.new(x1, y1 + 1), colour)
-	end
-	for _, corner in { { 14, 14, 1, 1 }, { WIDE - 14, 14, -1, 1 }, { 14, HIGH - 14, 1, -1 }, { WIDE - 14, HIGH - 14, -1, -1 } } do
-		line(corner[1], corner[2], corner[1] + corner[3] * 60, corner[2], GREEN)
-		line(corner[1], corner[2], corner[1], corner[2] + corner[4] * 40, GREEN)
-	end
-	write(image, title, WIDE / 2, 52, 24, PALE, true)
-	local cx, cy = WIDE / 2, 172
-	for index, radius in { 84, 62, 40 } do
-		local last: Vector2? = nil
-		for step = 0, 40 do
-			local angle = rad(-20 + 220 * step / 40)
-			local point = Vector2.new(cx + math.cos(angle) * radius, cy - math.sin(angle) * radius)
-			-- Rings are broken into dashes, the outer one turns with the sweep.
-			if last ~= nil and (step + (if index == 1 then math.floor(seconds * 6) else index)) % 5 ~= 0 then
-				line(last.X, last.Y, point.X, point.Y, if index == 2 then GREEN else DIM)
+-- Letters that were written once, each on a small canvas of its own. The numbers change with
+-- every picture, and to copy a digit costs a tenth of drawing it.
+local tiles: { [string]: Canvas & { Step: number } } = {}
+
+local function tile(letter: string, height: number, half: number, colour: number)
+	local key = `{letter} {height} {colour}`
+	local known = tiles[key]
+	if known == nil then
+		local strokes, width = M.Strokes(letter, height)
+		local rim = math.ceil(half) + 1
+		local on = canvas(math.ceil(width) + rim * 2, height + rim * 2)
+		for _, stroke in strokes do
+			for index = 1, #stroke - 1 do
+				local a, b = stroke[index], stroke[index + 1]
+				line(on, rim + a.X, rim + height - a.Y, rim + b.X, rim + height - b.Y, half, colour)
 			end
-			last = point
+		end
+		-- Two letters are as wide as both and the gap between them.
+		local _, pair = M.Strokes(letter .. letter, height)
+		known = { Pixels = on.Pixels, Wide = on.Wide, High = on.High, Step = pair - width }
+		tiles[key] = known
+	end
+	return known
+end
+
+-- Letters round a middle, with their feet at `y`.
+local function write(on: Canvas, text: string, x: number, y: number, height: number, half: number, colour: number)
+	local _, width = M.Strokes(text, height)
+	local rim = math.ceil(half) + 1
+	local left, top = x - width / 2 - rim, y - height - rim
+	for index = 1, #text do
+		local letter = tile(string.sub(text, index, index), height, half, colour)
+		for row = 0, letter.High - 1 do
+			buffer.copy(on.Pixels, ((top + row) * WIDE + left // 1) * 4, letter.Pixels, row * letter.Wide * 4, letter.Wide * 4)
+		end
+		left += letter.Step
+	end
+end
+
+-- The middle of the scope and of the columns beside it.
+local CX, CY, SIDE = WIDE / 2, 168, 102
+
+-- What stays on the screen for a whole flight, so it is drawn once: frame, title, rings, units.
+local function ground(title: string): Canvas
+	local on = canvas(WIDE, HIGH)
+	for _, corner in { { 14, 14, 1, 1 }, { WIDE - 14, 14, -1, 1 }, { 14, HIGH - 14, 1, -1 }, { WIDE - 14, HIGH - 14, -1, -1 } } do
+		line(on, corner[1], corner[2], corner[1] + corner[3] * 60, corner[2], 1.6, GREEN)
+		line(on, corner[1], corner[2], corner[1], corner[2] + corner[4] * 44, 1.6, GREEN)
+	end
+	write(on, title, CX, 54, 27, 2, PALE)
+	for index, radius in { 86, 62, 38 } :: { number } do
+		for step = 0, 39 do
+			-- Rings are broken into dashes.
+			if (step + index) % 5 ~= 0 then
+				local a, b = rad(-20 + 5.5 * step), rad(-14.5 + 5.5 * step)
+				line(on, CX + math.cos(a) * radius, CY - math.sin(a) * radius, CX + math.cos(b) * radius, CY - math.sin(b) * radius, 1.7, GREEN)
+			end
 		end
 	end
-	-- The floor of the approach cone, its bars running towards the eye.
+	-- The floor of the approach cone.
 	for lane = -3, 3 do
-		line(cx + lane * 7, cy + 26, cx + lane * 34, cy + 92, if math.abs(lane) == 3 then GREEN else DIM)
+		line(on, CX + lane * 7, CY + 26, CX + lane * 32, CY + 92, 1.4, if math.abs(lane) == 3 then GREEN else DIM)
 	end
+	write(on, "M", SIDE, 194, 24, 1.9, GREEN)
+	write(on, "M/S", WIDE - SIDE, 194, 24, 1.9, GREEN)
+	return on
+end
+
+local BAR = buffer.create(96 * 8)
+for at = 0, 96 * 2 - 1 do
+	buffer.writeu32(BAR, at * 4, DIM)
+end
+
+type Radar = { Image: EditableImage, Ground: Canvas, Shown: Canvas }
+
+-- What the radar shows: how far the port is, how fast the tug goes, and where it sits in the
+-- approach cone. `off` is metres right of and above the middle of the way in. All of it goes
+-- to the image in one piece, as each call to draw into one costs as much as hundreds of pixels.
+local function draw(radar: Radar, metres: number, pace: number, off: Vector2, seconds: number)
+	local on = radar.Shown
+	buffer.copy(on.Pixels, 0, radar.Ground.Pixels)
+	-- The bars of the floor run towards the eye.
 	for bar = 0, 4 do
 		local t = ((bar + (metres * 0.4) % 1 * -1 + 1) / 5) ^ 2
-		local wide = 21 + 81 * t
-		line(cx - wide, cy + 26 + 66 * t, cx + wide, cy + 26 + 66 * t, DIM)
+		local wide = (21 + 75 * t) // 1
+		for row = 0, 2 do
+			buffer.copy(on.Pixels, (((CY + 25 + 66 * t) // 1 + row) * WIDE + CX - wide) * 4, BAR, 0, wide * 8)
+		end
 	end
 	local sweep = rad(170 - (seconds * 74) % 170)
-	line(cx, cy, cx + math.cos(sweep) * 82, cy - math.sin(sweep) * 82, GREEN)
+	line(on, CX, CY, CX + math.cos(sweep) * 84, CY - math.sin(sweep) * 84, 1.7, GREEN)
 	-- Where the way in lies, as an angle, so the cross comes to the middle on the way.
-	local wide = 420 / math.max(metres, 30)
-	local px, py = cx + math.clamp(off.X * wide, -60, 60), cy - math.clamp(off.Y * wide, -60, 60)
-	image:DrawRectangle(Vector2.new(px - 11, py - 3), Vector2.new(22, 6), PALE)
-	image:DrawRectangle(Vector2.new(px - 3, py - 11), Vector2.new(6, 22), PALE)
-	write(image, string.format("%.1f M", metres), 34, 152, 22, PALE, false)
-	write(image, string.format("%.2f M/S", pace), 34, 214, 22, PALE, false)
-	write(image, string.format("X %+.1f", off.X), WIDE - 146, 152, 22, PALE, false)
-	write(image, string.format("Y %+.1f", off.Y), WIDE - 146, 214, 22, PALE, false)
-	write(image, string.format("KR-209  LOCK %d", if metres < 45 then 1 else 0), cx, HIGH - 28, 20, GREEN, true)
+	local tilt = 420 / math.max(metres, 30)
+	local px, py = CX + math.clamp(off.X * tilt, -60, 60), CY - math.clamp(off.Y * tilt, -60, 60)
+	line(on, px - 11, py, px + 11, py, 3, PALE)
+	line(on, px, py - 11, px, py + 11, 3, PALE)
+	-- The two numbers that are read from across the cabin.
+	write(on, string.format("%.0f", metres), SIDE, 156, 62, 4.2, PALE)
+	write(on, string.format("%.1f", pace), WIDE - SIDE, 156, 62, 4.2, PALE)
+	write(on, string.format("X %+.1f", off.X), SIDE, 252, 25, 2, PALE)
+	write(on, string.format("Y %+.1f", off.Y), WIDE - SIDE, 252, 25, 2, PALE)
+	write(on, string.format("KR-209  LOCK %d", if metres < 45 then 1 else 0), CX, HIGH - 26, 24, 1.9, GREEN)
+	radar.Image:FromBuffer(on.Pixels)
 end
 
 -- A light without a body. It throws no shadow: a light that does draws everything that stands
@@ -356,7 +456,9 @@ end
 export type Goods = { Cabin: Stock.Item, Glass: Stock.Item, Left: Stock.Item, Right: Stock.Item, Radar: Stock.Item }
 
 -- The plates of the desk are painted: bare ones show the black windows and no lamp on them.
-local DESK = { Metal = Color3.fromRGB(112, 108, 100) }
+local DESK = { Metal = Color3.fromRGB(86, 83, 77) }
+-- The walls have one dark grey: pale plates between black ones are a chequer beside the pilot.
+local WALL = { Metal = Color3.fromRGB(64, 62, 58), Aluminium = Color3.fromRGB(80, 77, 72) }
 
 -- What every cabin is made of, built once.
 function Tug.Stock(): Goods
@@ -364,15 +466,15 @@ function Tug.Stock(): Goods
 	local wall = Stock.Make("TugWall", function(batch)
 		G.Cover(batch, S.FlatPatch(CFrame.identity, 1.9, 0.72), {
 			Scale = 0.36, Density = 0.55, Height = 0.18, Ground = "", Panels = { "Black", "Metal", "Black" }, Blocks = { "Black", "Metal", "Aluminium" },
-			Pipes = { "Rubber", "Hose" }, LampChance = 0.1,
+			Pipes = { "Rubber", "Hose" }, LampChance = 0.1, Lamps = { "LampAmber" },
 		})
-	end, { Detail = 0.5, Seed = 65, Paint = DESK })
+	end, { Detail = 0.5, Seed = 65, Paint = WALL })
 	local roof = Stock.Make("TugRoof", function(batch)
 		G.Cover(batch, S.FlatPatch(CFrame.identity, 1.2, 0.8), {
 			Scale = 0.3, Density = 0.6, Height = 0.16, Ground = "", Panels = { "Black", "Metal" }, Blocks = { "Black", "Metal", "Aluminium" },
 			Pipes = { "Rubber", "Hose" }, LampChance = 0.5, Lamps = { "LampAmber" },
 		})
-	end, { Detail = 0.5, Seed = 66, Paint = DESK })
+	end, { Detail = 0.5, Seed = 66, Paint = WALL })
 	return {
 		Cabin = Stock.Group({
 			{ Item = Stock.Make("Tug", cabin, { Detail = 1, Seed = 61, Paint = DESK }), At = CFrame.identity },
@@ -396,8 +498,8 @@ function Tug.Stock(): Goods
 	}
 end
 
--- Puts one cabin together, once Stock.Finish has made its parts.
-function Tug.Build(parent: Instance, goods: Goods): Cabin
+-- Puts one cabin together, once Stock.Finish has made its parts. `title` heads its radar.
+function Tug.Build(parent: Instance, goods: Goods, title: string): Cabin
 	local parts = Stock.Put(goods.Cabin, parent, CFrame.identity)
 	for part, frame in Stock.Put(goods.Glass, parent, CFrame.identity) do
 		part.CastShadow = false
@@ -418,47 +520,49 @@ function Tug.Build(parent: Instance, goods: Goods): Cabin
 	picture.Name = "DerelictRadar"
 	picture.Parent = ReplicatedStorage
 	assert(picture:Resize(WIDE, HIGH), "the radar picture was refused")
-	draw(picture, "KR-209 / MOTH 6", 100, 0, Vector2.zero, 0)
+	local radar = { Image = picture, Ground = ground(title), Shown = canvas(WIDE, HIGH) }
+	draw(radar, 100, 0, Vector2.zero, 0)
 	local material = Instance.new("Material")
 	material.Name = "DerelictRadar"
 	material.EmissiveMap = picture.ContentId
 	material.Parent = ReplicatedStorage
 	for part, frame in Stock.Put(goods.Radar, parent, CFrame.identity) do
 		part.MaterialInstance = material
-		part.Color = Color3.fromRGB(4, 8, 6)
+		part.Color = Color3.new()
 		part.EmissiveTint = Color3.new(1, 1, 1)
-		part.EmissiveStrength = 1.6
+		part.EmissiveStrength = 3
 		parts[part] = frame
 	end
 
 	-- What lights the sleeves and the desk: the amber box over the glass from above, the radar from
-	-- ahead, and over each console the glow of its keys, high enough to spread on the plates.
+	-- ahead, and over each console the glow of its keys, high enough to spread on the plates. The
+	-- radar's is a cone out of the glass: one that hangs before it would light the black of it.
 	local amber = Color3.fromRGB(255, 212, 164)
 	parts[lamp(parent, "BrowLamp", Color3.fromRGB(255, 206, 150), 5, 2.6, 80)] = CFrame.lookAt(v3(0, 1.2, -0.66), v3(0, 0.1, -0.36))
-	parts[lamp(parent, "RadarGlow", Color3.fromRGB(70, 255, 150), 1.1, 1.5)] = SCREEN * C(0, 0, 0.2)
+	parts[lamp(parent, "RadarGlow", Color3.fromRGB(70, 255, 150), 1.6, 1.7, 130)] = SCREEN * C(0, 0, 0.03) * CFrame.Angles(0, math.pi, 0)
 	for _, side in { -1, 1 } do
 		parts[lamp(parent, "KeyGlow", amber, 1.9, 1.7)] = C(side * 0.56, 0.62, -0.4)
 	end
-	return { Parts = parts, Sticks = sticks, Picture = picture, Last = -1, Shown = true }
+	return { Parts = parts, Sticks = sticks, Radar = radar, Last = -1, Shown = true }
 end
 
 -- Puts the cabin round the pilot's hips and draws the radar for a moment of a flight.
 -- `off` is the port against the way in: x right, y up, z metres still to go.
-function Tug.Step(self: Cabin, hips: CFrame, clip: string, seconds: number, title: string, pace: number, off: Vector3)
+function Tug.Step(self: Cabin, hips: CFrame, clip: string, seconds: number, pace: number, off: Vector3)
 	for part, frame in self.Parts do
 		part.CFrame = hips * frame
 	end
 	for side, parts in self.Sticks do
-		local foot = hips * C(FISTS[side] - v3(0, 0.12, 0)) * Astronaut.Stick(clip, side, seconds)
+		local foot = hips * C(FISTS[side] - v3(0, 0.12, 0)) * tip(clip, side, seconds)
 		for part, frame in parts do
 			part.CFrame = foot * frame
 		end
 	end
-	-- A dozen pictures a second is what such a screen gives, and all it costs.
-	local tick = math.floor(seconds * 12)
+	-- Eight pictures a second is what such a screen gives, and nearly all this step costs.
+	local tick = math.floor(seconds * 8)
 	if tick ~= self.Last then
 		self.Last = tick
-		draw(self.Picture, title, off.Z, pace, Vector2.new(off.X, off.Y), tick / 12)
+		draw(self.Radar, off.Z, pace, Vector2.new(off.X, off.Y), tick / 8)
 	end
 end
 
