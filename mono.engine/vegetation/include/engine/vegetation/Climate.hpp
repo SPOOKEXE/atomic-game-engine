@@ -42,6 +42,9 @@ namespace engine::vegetation {
 		bool operator==(const ClimateSettings &) const = default;
 	};
 
+	// Far below any ground: no water beside a place.
+	inline constexpr float NO_WATER = -10000.0f;
+
 	// Brings settings into the ranges the maps are defined for. A number that is
 	// not finite takes the default.
 	void ClampClimate(ClimateSettings &settings);
@@ -61,9 +64,14 @@ namespace engine::vegetation {
 	// @param place    Where in the world, which stays put when the world's origin
 	//                 moves.
 	// @param normal   Unit normal of the ground there.
+	// @param water    Height of water beside the place, a stream's or a pond's. It counts
+	//                 where it is higher than the layer's own `WaterLevel`.
 	// @threadsafe
 	ClimateSample SampleClimate(
-		const ClimateSettings &settings, const world::WorldPoint &place, const core::Vector3 &normal
+		const ClimateSettings &settings,
+		const world::WorldPoint &place,
+		const core::Vector3 &normal,
+		float water = NO_WATER
 	);
 
 	// The angle of a unit normal from straight up, in degrees, within 0.01.

@@ -19,6 +19,7 @@
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
+#include <engine/scene/terrain/RiverNetwork.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/vegetation/Layer.hpp>
@@ -897,6 +898,58 @@ TEST_CASE("plants go down with smooth ground that is dug and no others move", "[
 	const auto same = garden.Picture();
 	garden.Settle();
 	CHECK(garden.Picture() == same);
+}
+
+TEST_CASE("reeds stand in a river and everything else beside it", "[vegetation][streaming]") {
+	RegisterSceneClasses();
+	VegetationLayer layer = Garden::Small();
+	layer.Temperature = 20.0f;
+	layer.Moisture = 0.65f;
+	layer.LapseRate = 0.65f;
+	layer.GroundDistance = 24.0f;
+	Garden garden("vegetation_streaming.river", layer);
+	Store &store = garden.World;
+	Terrain &recipe = TerrainOf(store);
+	recipe.Generator = Name("Island");
+	recipe.Seed = 7;
+	recipe.VerticalExtent = 2400.0f;
+	recipe.Enabled = true;
+	SmoothTerrain settings = SmoothTerrainSettings(store);
+	settings.Smooth = true;
+	settings.RiverCatchment = 16.0f;
+	store.Set(TerrainInstanceOf(store), settings);
+	const TerrainSnapshot ground = TerrainSnapshotOf(store);
+	REQUIRE(ground.Rivers != nullptr);
+	// A quiet reach in the lowlands, for reeds want level ground.
+	const auto points = ground.Rivers->Points();
+	size_t at = 1;
+	while (at < points.size() && !(points[at].Width > 5.0f && points[at].Y > 30.0f && points[at].Y < 300.0f &&
+								   std::abs(points[at - 1].Y - points[at].Y) < 0.1f))
+		++at;
+	REQUIRE(at < points.size());
+	store.Set(garden.Eye, Transform{CFrame(Vector3{points[at].X, points[at].Y + 2.0f, points[at].Z})});
+	garden.Settle();
+
+	// All plants, and those of them that stand in the water.
+	const auto census = [&]() {
+		std::pair<size_t, size_t> count;
+		for (const bool woody : {false, true})
+			for (const Garden::Drawn &plant : garden.Plants(woody)) {
+				RiverShore shore;
+				++count.first;
+				if (ground.Rivers->ShoreAt(plant.At.X, plant.At.Z, shore) && shore.Away < 0.0f)
+					++count.second;
+			}
+		return count;
+	};
+	const auto [plants, drowned] = census();
+	CHECK(plants > 200);
+	CHECK(drowned == 0);
+	garden.Change([](VegetationLayer &row) { row.Species = "Bulrush"; });
+	garden.Settle();
+	const auto [reeds, standing] = census();
+	INFO(reeds << " reeds, " << standing << " of them in the water");
+	CHECK(standing > 10);
 }
 
 TEST_CASE("what a foliage field cannot hold is left out and counted", "[vegetation][streaming][limits]") {

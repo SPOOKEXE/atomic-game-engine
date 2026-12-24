@@ -361,7 +361,9 @@ namespace engine::vegetation {
 	// Looks again at the chunks where smooth ground was dug or heaped up.
 	void LayerStream::WatchDigging(ecs::Store &store) {
 		const bool smooth = Now->Ground && Now->Ground->Smooth;
-		const auto before = std::exchange(Dug, smooth ? scene::TerrainSnapshotOf(store).Volume : nullptr);
+		const auto before = std::exchange(
+			Dug, smooth ? scene::TerrainSnapshotOf(store, scene::TerrainWait::Never).Volume : nullptr
+		);
 		if (before == Dug) return;
 		// Ground that has just become smooth, or no longer is, is a new generation.
 		if (before == nullptr || Dug == nullptr) return;

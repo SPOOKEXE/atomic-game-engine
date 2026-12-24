@@ -65,7 +65,8 @@ are (`ClimateScale`). Then the ground changes them:
 - A slope that faces +Z, which is south, is warmer and drier. One that faces away
   is cooler and damper.
 - Steep ground loses soil and water.
-- Ground just above `WaterLevel` is wet. Nothing but water plants grows below it.
+- Ground just above `WaterLevel` is wet. Nothing but water plants grows below it. The
+  same holds beside and in the rivers and ponds of a smooth terrain.
 
 Each species has a niche for temperature, moisture, fertility, slope, light and
 distance from water. A niche is four numbers: nothing grows outside the first and
