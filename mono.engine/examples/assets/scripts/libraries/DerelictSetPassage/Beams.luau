@@ -22,6 +22,7 @@ const vec3 SUN = vec3(@SUN);
 const float WALL = @WALL, DEEP = @DEEP, BAY = @BAY, BAR = @BAR, REVEAL = @REVEAL;
 const vec2 MIDDLE = vec2(@MIDDLE), SIDES = vec2(@SIDES); // height, and along the wall
 const int PANES = @PANES, WINDOWS = @WINDOWS;
+const vec3 END = vec3(@END); // the light at the far end, in front of the bright room
 
 vec3 Spun(vec4 by, vec3 v) { return v + 2.0 * cross(by.xyz, cross(by.xyz, v) + by.w * v); }
 
@@ -97,6 +98,18 @@ vec3 Glass(vec3 way, float metres, float depth) {
 	return warm * (haze * mix(0.16, 1.0, Outside(way)) + dirt);
 }
 
+// What the dust throws on from the light at the far end, over the first `end` of a line of
+// sight. It falls with the square of the way from the light, and that adds up to a difference
+// of two angles. What is nearer than the light stands dark before it.
+vec3 FarLight(vec3 way, float metres, float end) {
+	vec3 to = END - eye;
+	float nearest = dot(to, way) / metres;
+	// The light is as wide as a doorway and not a point.
+	float beside = sqrt(max(dot(to, to) - nearest * nearest, 0.0) + 0.2);
+	float sum = (atan((end * metres - nearest) / beside) + atan(nearest / beside)) / beside;
+	return vec3(0.74, 0.88, 1.0) * sum * 0.05;
+}
+
 vec4 Pass(PassInput i) {
 	vec3 seen = vec3((i.UV - 0.5) * lighting.Target.xy * vec2(1.0, -1.0) / lighting.View.y, -1.0);
 	vec3 way = Spun(turn, seen);
@@ -140,6 +153,7 @@ vec4 Pass(PassInput i) {
 	float ahead = dot(way / metres, SUN);
 	float phase = 0.75 + 0.6 * max(ahead, 0.0) * max(ahead, 0.0);
 	vec3 air = vec3(1.0, 0.95, 0.86) * light * metres * phase * dust;
+	air += FarLight(way, metres, end);
 	return vec4(Colour(i.UV).rgb + air + Glass(way, metres, i.Depth), 1.0);
 }
 ]==]
@@ -178,6 +192,7 @@ function Beams.Build(parent: Instance, origin: CFrame)
 		SIDES = numbers(Plan.WindowHigh / 2, Plan.WindowWide / 2),
 		PANES = tostring(Plan.Panes),
 		WINDOWS = tostring(Plan.Doors),
+		END = numbers(0, 1.25, -Plan.Bay * (Plan.Doors - 1) - 0.6),
 	}
 	local shader = Instance.new("ShaderScript")
 	shader.Name = "DerelictBeams"

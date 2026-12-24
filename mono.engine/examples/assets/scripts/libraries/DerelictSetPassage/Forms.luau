@@ -38,6 +38,64 @@ function Forms.Ceiling(x0: number, x1: number, z0: number, z1: number, y: number
 	return Shapes.FlatPatch(CFrame.fromMatrix(at, Vector3.xAxis, Vector3.zAxis, -Vector3.yAxis), x1 - x0, math.abs(z1 - z0))
 end
 
+-- A colour as a picker shows it. Color3.fromRGB holds its numbers as light, which leaves
+-- dark paint pale.
+function Forms.Seen(r: number, g: number, b: number): Color3
+	return Color3.new((r / 255) ^ 2.2, (g / 255) ^ 2.2, (b / 255) ^ 2.2)
+end
+
+-- How worn a place is: how far its paint is knocked off, and how much dirt lies there. 1 is
+-- what the kit gives a bevel and a corner, and both may go to 1.5.
+export type Wear = (u: number, v: number) -> (number, number)
+
+-- Dirt of a sheet that is `wide` by `tall`: a thin line of it along the joins.
+function Forms.Joins(wide: number, tall: number, u: number, v: number): number
+	return 1.5 * math.exp(-math.max(math.min(u, wide - u, v, tall - v), 0) / 0.028)
+end
+
+-- Steps from 0 to `long`, close together at both ends where the dirt of the joins lies, and at
+-- most `apart` between them.
+function Forms.Steps(long: number, apart: number): { number }
+	local list = { 0, 0.02, 0.06 }
+	local count = math.max(1, math.ceil((long - 0.12) / apart))
+	for index = 1, count - 1 do
+		table.insert(list, 0.06 + (long - 0.12) * index / count)
+	end
+	for _, back in { 0.06, 0.02, 0 } do
+		table.insert(list, long - back)
+	end
+	return list
+end
+
+-- A plate over the whole of a patch whose face is worn by place, and not only at its bevels as
+-- the kit's plate is. The kit's surfaces do the rest. Below Detail 1 it is the kit's plate.
+function Forms.Leaf(batch: Batch, surface: string, patch: Patch, high: number, bevel: number, apart: number, wear: Wear)
+	if batch.Detail < 1 then
+		Shapes.Plate(batch, surface, patch, 0, 0, patch.Width, patch.Height, high, bevel)
+		return
+	end
+	-- The face lies a hair over the plate that has the edges.
+	Shapes.Plate(batch, surface, patch, 0, 0, patch.Width, patch.Height, high - 0.0005, bevel)
+	local bag = Mesh.Bag(batch, surface)
+	local wide, tall = patch.Width - bevel * 2, patch.Height - bevel * 2
+	local columns, rows = Forms.Steps(wide, apart), Forms.Steps(tall, apart)
+	local first = bag.VertexCount
+	for _, along in columns do
+		for _, up in rows do
+			local u, v = bevel + along, bevel + up
+			local place = batch.Frame * patch.At(u, v, high)
+			local edge, dirt = wear(u, v)
+			Mesh.Vertex(bag, place.Position, place.ZVector, u, v, batch.Seed, math.clamp(edge, 0, 1.5), math.clamp(dirt, 0, 1.5))
+		end
+	end
+	for column = 0, #columns - 2 do
+		for row = 0, #rows - 2 do
+			local a = first + column * #rows + row
+			Mesh.Quad(bag, a, a + #rows, a + #rows + 1, a + 1)
+		end
+	end
+end
+
 -- A flat plate with a rounded hole, seen from both sides: `at` is the middle of the hole,
 -- `low` and `high` the corners of the plate round it.
 function Forms.Bulkhead(batch: Batch, surface: string, at: CFrame, wide: number, tall: number, corner: number, low: Vector2, high: Vector2, deep: number)
@@ -74,17 +132,23 @@ function Forms.Bulkhead(batch: Batch, surface: string, at: CFrame, wide: number,
 	for _, side in { 1, -1 } do
 		local first = bag.VertexCount
 		for _, pair in points do
-			for ring = 1, 2 do
-				local place = batch.Frame * at * CFrame.new(pair[ring].X, pair[ring].Y, side * deep / 2)
-				Mesh.Vertex(bag, place.Position, place.ZVector * side, pair[ring].X, pair[ring].Y, batch.Seed, 0, 0)
+			-- Dirt lies along the frame of the hole and in the corner with the floor.
+			local out = pair[2] - pair[1]
+			local between = pair[1] + out * math.min(0.06 / math.max(out.Magnitude, 0.06), 0.5)
+			for ring, corner_ in { pair[1], between, pair[2] } do
+				local dirt = if ring == 1 then 1.1 elseif ring == 2 then 0.15 elseif corner_.Y < low.Y + 0.3 then 1.3 else 0.5
+				local place = batch.Frame * at * CFrame.new(corner_.X, corner_.Y, side * deep / 2)
+				Mesh.Vertex(bag, place.Position, place.ZVector * side, corner_.X, corner_.Y, batch.Seed, 0, dirt)
 			end
 		end
 		for index = 0, #points - 1 do
-			local a, b = first + index * 2, first + (index + 1) % #points * 2
-			if side == 1 then
-				Mesh.Quad(bag, a, a + 1, b + 1, b)
-			else
-				Mesh.Quad(bag, a, b, b + 1, a + 1)
+			for ring = 0, 1 do
+				local a, b = first + index * 3 + ring, first + (index + 1) % #points * 3 + ring
+				if side == 1 then
+					Mesh.Quad(bag, a, a + 1, b + 1, b)
+				else
+					Mesh.Quad(bag, a, b, b + 1, a + 1)
+				end
 			end
 		end
 	end
