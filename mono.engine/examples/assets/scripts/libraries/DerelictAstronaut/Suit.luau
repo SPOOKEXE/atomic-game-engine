@@ -70,6 +70,19 @@ float Weave(vec2 at, float pitch, float pixel) {
 	return round * pitch * 0.1 * seen;
 }
 
+float Bump(float x) {
+	return exp(-x * x);
+}
+
+// The stout cords woven through suit cloth in squares, which stop a tear. 0 to 1. A cord thinner than
+// a pixel is drawn wider and weaker, and squares a camera cannot tell apart are gone.
+float Cords(vec2 at, float pixel) {
+	const float SQUARE = 0.0085, CORD = 0.0006;
+	float wide = max(CORD, pixel * 0.55);
+	vec2 off = (fract(at / SQUARE) - 0.5) * SQUARE / wide;
+	return max(Bump(off.x), Bump(off.y)) * CORD / wide * (1.0 - smoothstep(SQUARE * 0.3, SQUARE * 0.6, pixel));
+}
+
 // Folds of slack cloth, too small for the mesh: long across the limb, short along it (z), wandering,
 // and in patches, because cloth is pulled flat somewhere. Tops are round: a sharp one catches a low
 // sun as a thin white worm. 0 to about 1.
@@ -91,10 +104,6 @@ float Crumple(vec3 p, float pixel) {
 		height += sqrt(fine * fine + 0.03) * 0.00024 * (1.0 - smoothstep(0.0008, 0.0016, pixel));
 	}
 	return height;
-}
-
-float Bump(float x) {
-	return exp(-x * x);
 }
 
 // How far outside a box with round corners. Below 0 inside.
@@ -142,11 +151,12 @@ vec2 GloveSeam(vec3 p, vec3 q, int n) {
 	return seam;
 }
 
-// 1 where the glove is rubber: the last of each finger, and a patch on the palm.
+// 1 where the glove is rubber: the pad of each finger's last joint, and a patch on the palm. The thumb
+// is all cloth: it is turned so that its pad would face a camera.
 float GloveRubber(vec3 p, vec3 q, int n) {
-	float cap = q.z - (JOINTS[n].z - (n == 0 ? 0.019 : 0.0165));
+	float cap = n == 0 ? -1.0 : q.z - (JOINTS[n].z - 0.0165);
 	float palm = -Outside(p.xz + vec2(-0.002, 0.06), vec2(0.027, 0.029), 0.008);
-	return smoothstep(-0.0004, 0.0004, max(cap, min(palm, -p.y - 0.012)));
+	return smoothstep(-0.0004, 0.0004, max(min(cap, 0.0025 - q.y), min(palm, -p.y - 0.012)));
 }
 
 float GloveHeight(vec3 p, int n, float pixel) {
@@ -173,13 +183,18 @@ float Drops(vec3 p, float ragged) {
 	return step(0.8, dice.x) * (1.0 - smoothstep(wide * 0.4, wide, length(p - cell - 0.3 - 0.4 * dice.yzx) + 0.08 * ragged));
 }
 
+// The flat place on the cloth: the two ways that lie in it.
+vec2 Laid(vec3 p, vec3 flat_) {
+	return flat_.x > max(flat_.y, flat_.z) ? p.zy : flat_.y > flat_.z ? p.xz : p.xy;
+}
+
 float ClothHeight(vec3 p, vec3 flat_, int kind, int finger, float pixel) {
-	float pitch = kind == GLOVE ? 0.0009 : kind == STRAP ? 0.0022 : 0.00125;
-	vec2 at = flat_.x > max(flat_.y, flat_.z) ? p.zy : flat_.y > flat_.z ? p.xz : p.xy;
+	float pitch = kind == GLOVE ? 0.0009 : kind == STRAP ? 0.0022 : 0.0016;
+	vec2 at = Laid(p, flat_);
 	float weave = Weave(at, pitch, pixel);
 	if (kind == GLOVE) return weave + GloveHeight(p, finger, pixel);
 	if (kind == STRAP) return weave + Crumple(p, pixel) * 0.08;
-	return weave + (Folds(p) * 0.0068 + Crumple(p, pixel)) * (kind == ORANGE ? 0.55 : 1.0);
+	return weave + Cords(at, pixel) * 0.00014 + (Folds(p) * 0.0078 + Crumple(p, pixel) * 1.5) * (kind == ORANGE ? 0.55 : 1.0);
 }
 
 float Scratches(vec3 p) {
@@ -198,7 +213,7 @@ float FromEdge(vec3 p, vec3 half_) {
 float Bare(vec3 p, vec3 half_) {
 	float thin = min(half_.x, min(half_.y, half_.z));
 	if (thin < 0.0008) return 0.0;
-	float reach = clamp(thin * 0.33, 0.0004, 0.0065);
+	float reach = clamp(thin * 0.33, 0.0004, 0.0042);
 	float ragged = LookNoise(p * 0.3 / reach + 6.3) * 0.7 + LookNoise(p * 1.4 / reach + 1.9) * 0.45;
 	return 1.0 - smoothstep(0.75, 1.0, FromEdge(p, half_) / (reach * max(ragged * 2.6 - 0.45, 0.02)));
 }
@@ -385,7 +400,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		o.Normal = normalize(i.Normal - worldAlong * slope.x - worldAside * slope.y);
 
 		vec3 colour = kind == ORANGE ? vec3(0.60, 0.085, 0.018) : kind == GLOVE ? vec3(0.56, 0.515, 0.425)
-			: kind == STRAP ? vec3(0.19, 0.18, 0.155) : vec3(0.60, 0.565, 0.485);
+			: kind == STRAP ? vec3(0.19, 0.18, 0.155) : vec3(0.52, 0.49, 0.42);
 		// Sun and scrubbing leave cloth uneven, and dirt settles into the folds.
 		colour *= 0.86 + 0.26 * broad;
 		colour = mix(colour, colour * vec3(1.05, 0.98, 0.86), smoothstep(0.45, 0.75, blot));
@@ -395,10 +410,17 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// Small dark spots of oil.
 		colour *= 1.0 - 0.45 * Drops(p * 17.0, blot);
 		colour = mix(colour, colour * 0.45 + 0.02, stitches);
+		if (kind == CLOTH) {
+			// Threads are not all one thickness, and the cords hold dirt. Both show from farther off in
+			// the colour than in the height.
+			vec2 at = Laid(p, abs(lay));
+			float threads = LookNoise(vec3(at.x * 470.0, at.y * 75.0, 1.0)) + LookNoise(vec3(at.x * 75.0, at.y * 470.0, 6.0)) - 1.0;
+			colour *= 1.0 + 0.20 * threads * (1.0 - smoothstep(0.0018, 0.0055, pixel)) - 0.11 * Cords(at, pixel);
+		}
 		// Dirt keeps to the hollows of the small folds, and less light gets there.
-		colour *= 1.0 + 0.22 * hollow;
-		o.Occlusion *= (1.0 - 0.42 * valley) * (0.90 + 0.18 * hollow);
-		o.Albedo = mix(colour, mix(vec3(0.105, 0.102, 0.094), vec3(0.20, 0.18, 0.15), blot * 0.5), rubber);
+		colour *= 1.0 + 0.36 * hollow;
+		o.Occlusion *= (1.0 - 0.42 * valley) * (0.90 + 0.30 * hollow);
+		o.Albedo = mix(colour, mix(vec3(0.155, 0.148, 0.132), vec3(0.25, 0.225, 0.185), blot * 0.6), rubber);
 		o.Roughness = clamp((kind == GLOVE ? 0.78 : 0.88) - 0.12 * blot + 0.1 * grime - 0.1 * rubber, 0.5, 1.0);
 		o.Specular = 0.55;
 	} else if (kind == VISOR) {
@@ -418,24 +440,33 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		o.Emissive = around * mix(o.Albedo, vec3(1.0, 0.80, 0.50), rim) * (seen + 1.4 * rim) * 2.5 * painted;
 		o.Occlusion *= 1.0 - 0.75 * painted;
 	} else if (kind == SHELL) {
-		// White paint after years outside: polished here and rubbed dull there, scuffed in patches,
-		// with grime that ran down it and lies in the joins.
-		float rubbed = smoothstep(0.44, 0.62, LookFbm(p * 12.0 + 3.7));
-		// Two slants that belong to no edge of the box, or the scuffs would draw a grid.
+		// White paint kept clean by hands: nearly even to the eye. Dirt lies where vertices say so, at
+		// rims and in joins, and thins out over a wide edge. Bare metal is on edges only. How years
+		// outside dulled the rest is seen in the shine and hardly in the colour.
+		float rubbed = smoothstep(0.35, 0.65, LookFbm(p * 9.0 + 3.7));
+		// Hair scratches along one slant that belongs to no edge: thin planes through the shell, each
+		// seen only for a short part of its length. Far off they are gone, not a grey haze.
 		vec3 slant = vec3(dot(p, vec3(0.80, 0.42, 0.43)), dot(p, vec3(-0.53, 0.82, 0.19)), dot(p, vec3(-0.27, -0.38, 0.88)));
-		vec3 other = vec3(dot(p, vec3(0.36, -0.76, 0.54)), dot(p, vec3(0.91, 0.42, -0.02)), dot(p, vec3(-0.21, 0.50, 0.84)));
-		float scuff = max(LookNoise(slant * vec3(24.0, 330.0, 46.0) + 8.1), LookNoise(other * vec3(30.0, 250.0, 60.0) + 2.9));
-		scuff = smoothstep(0.76, 0.88, scuff) * rubbed;
-		float chips = smoothstep(0.66, 0.72, LookFbm(p * 48.0)) * smoothstep(0.42, 0.62, broad + dirt * 0.3);
-		float worn = clamp(Scratches(slant) + chips + bare, 0.0, 1.0);
-		float ran = smoothstep(0.52, 0.86, LookNoise(vec3(p.x * 85.0, p.y * 6.0, p.z * 85.0) + 4.4)) * smoothstep(0.35, 0.7, LookNoise(p * 8.0 + 1.3));
-		float grime = clamp(dirt * (0.25 + blot) + smoothstep(0.55, 0.8, broad) * 0.35 + ran * 0.55 + rubbed * 0.12, 0.0, 1.0);
-		grime = max(grime, smoothstep(0.5, 1.0, dirt));
-		vec3 paint = mix(vec3(0.62, 0.60, 0.54), vec3(0.15, 0.12, 0.085), grime * 0.68);
-		paint = mix(paint, vec3(0.27, 0.26, 0.24), scuff * 0.75);
-		o.Albedo = mix(paint, vec3(0.23, 0.225, 0.21), worn * 0.85);
+		float across = (slant.y + 0.35 * slant.z) * 70.0 + 0.35 * LookNoise(slant * 9.0);
+		float lane = floor(across);
+		float width = max(0.00035, pixel * 0.55);
+		float scratch = Bump((fract(across) - 0.5) / (70.0 * width)) * min(1.0, 0.00035 / width * 1.6);
+		scratch *= smoothstep(0.66, 0.80, LookNoise(vec3(slant.x * 14.0, lane * 7.3, slant.z * 6.0)));
+		float join = smoothstep(0.32, 0.88, dirt + 0.45 * (blot - 0.5));
+		// Two halves of a round shell meet in a groove, with dirt beside it.
+		float groove = 0.0;
+		if (!boxed) {
+			groove = Bump(seams.x / max(0.0011, pixel * 0.6)) * min(1.0, 0.0022 / max(pixel, 0.0022));
+			join = max(join, (0.25 + 0.5 * blot) * Bump(seams.x / 0.007));
+			o.Occlusion *= 1.0 - 0.6 * groove;
+		}
+		float ran = smoothstep(0.55, 0.95, LookNoise(vec3(p.x * 85.0, p.y * 5.0, p.z * 85.0) + 4.4)) * (0.3 + 0.7 * join);
+		float grime = clamp(0.12 * dirt + 0.16 * (broad - 0.5) + 0.20 * ran + 0.85 * join, 0.0, 1.0);
+		vec3 paint = mix(vec3(0.62, 0.60, 0.545), vec3(0.13, 0.105, 0.075), grime * 0.85);
+		paint *= (1.0 - 0.42 * scratch) * (1.0 - 0.65 * groove);
+		o.Albedo = mix(paint, vec3(0.23, 0.225, 0.21), bare * 0.85);
 		o.Metalness = 0.7 * bare;
-		o.Roughness = mix(0.30 + 0.30 * rubbed + 0.25 * grime + 0.1 * scuff, 0.44, worn);
+		o.Roughness = mix(0.30 + 0.26 * rubbed + 0.25 * grime + 0.12 * scratch, 0.44, bare);
 		o.Normal = normalize(i.Normal + (LookHash3(floor(p * 1400.0)) - 0.5) * 0.02 * (1.0 - smoothstep(0.0004, 0.001, pixel)));
 	} else if (kind == BLUE || kind == STEEL || kind == COPPER) {
 		float worn = clamp(Scratches(p * 1.3) * 0.9 + smoothstep(0.62, 0.72, LookFbm(p * 70.0)) * 0.55 + dirt * 0.3, 0.0, 1.0);
@@ -480,6 +511,19 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float dusty = clamp(smoothstep(0.4, 0.8, blot) * 0.5 + dirt * 0.5, 0.0, 1.0);
 		o.Albedo = mix(kind == RUBBER ? vec3(0.062, 0.062, 0.064) : vec3(0.022, 0.023, 0.025), vec3(0.20, 0.18, 0.15), dusty * 0.4);
 		o.Roughness = (kind == RUBBER ? 0.68 : 0.42) + 0.2 * dusty + grain * 0.08;
+		// The sole is cut into wide bars across the foot, none under the arch. Their tops are ground
+		// grey by floors, and what was walked in stays in the cuts.
+		if (kind == RUBBER && p.y < 0.003) {
+			vec2 on = vec2(abs(abs(p.x) - @ANKLE@), p.z);
+			float soft = max(0.001, pixel * 0.6);
+			float bar = smoothstep(-soft, soft, abs(fract(on.y / 0.027) - 0.5) * 0.027 - 0.0042);
+			bar = max(bar, smoothstep(-soft, soft, on.x - 0.049));
+			bar *= smoothstep(-soft, soft, abs(on.y + 0.012) - 0.017);
+			float ground = smoothstep(0.35, 0.75, blot) * 0.6 + 0.4 * LookNoise(p * vec3(90.0, 1.0, 320.0));
+			o.Albedo = mix(vec3(0.045, 0.038, 0.030) * (0.7 + 0.9 * broad), mix(vec3(0.075), vec3(0.21, 0.185, 0.15), ground), bar);
+			o.Occlusion *= 0.45 + 0.55 * bar;
+			o.Roughness = 0.82 - 0.14 * bar * ground;
+		}
 		// The black of a housing is a coat on metal, and its edges have lost it.
 		if (kind == PLASTIC) {
 			o.Albedo = mix(o.Albedo, vec3(0.46, 0.45, 0.43), bare);
@@ -509,6 +553,7 @@ function Suit.Source(): string
 	end
 	local values: { [string]: string } = {
 		PAGES = string.format("%.6f", Suit.PAGES),
+		ANKLE = string.format("%.6f", Rig.Built[Rig.Index.RightFoot].X),
 		FINGER = List(function(finger)
 			return Three(finger.Base.Position)
 		end),

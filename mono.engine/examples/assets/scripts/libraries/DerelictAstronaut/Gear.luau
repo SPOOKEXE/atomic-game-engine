@@ -160,7 +160,9 @@ function Gear.Helmet(sheet: Sheet.Sheet)
 				local off = if row[1] >= 0 then edge + (math.pi - edge) * row[1] else edge * (1 + row[1])
 				off += row[3] or 0
 				local at = Way(turn, off) * row[2] * SCALE
-				Sheet.Add(sheet, middle + at, at.Unit, surface, head, at, 0, 1, dirt)
+				-- The fourth number of a row is dirt of its own. The shell is two halves that meet
+				-- behind the hinges, and the shader draws that seam.
+				Sheet.Add(sheet, middle + at, at.Unit, surface, head, at, 0, 1, row[4] or dirt, if surface == Surfaces.Shell then at.Z - 0.05 else nil)
 			end
 		end
 		Sheet.Join(sheet, first, #rows, AROUND, true)
@@ -173,10 +175,10 @@ function Gear.Helmet(sheet: Sheet.Sheet)
 	Rings(visor, Surfaces.Visor, 0.05)
 	-- The dark seal, then the lip of the shell, then the shell.
 	Rings({ { 0, 0.151, -0.01 }, { 0, 0.1585, -0.008 }, { 0, 0.1605, 0.004 }, { 0, 0.159, 0.022 } }, Surfaces.Rubber, 0.4)
-	Rings({ { 0, 0.156, 0.016 }, { 0, 0.1655, 0.018 }, { 0, 0.1675, 0.026 }, { 0, 0.1675, 0.07 }, { 0, 0.1662, 0.082 }, { 0, 0.162, 0.086 } }, Surfaces.Shell, 0.35)
-	local shell = { { 0, 0.159, 0.08 } }
+	Rings({ { 0, 0.156, 0.016, 1 }, { 0, 0.1655, 0.018, 0.75 }, { 0, 0.1675, 0.026 }, { 0, 0.1675, 0.07 }, { 0, 0.1662, 0.082, 0.6 }, { 0, 0.162, 0.086, 1 } }, Surfaces.Shell, 0.35)
+	local shell = { { 0, 0.159, 0.08, 1 } }
 	for step = 0, 12 do
-		table.insert(shell, { (step / 12) ^ 1.1 * 0.9995, 0.162, 0.088 * (1 - step / 12) })
+		table.insert(shell, { (step / 12) ^ 1.1 * 0.9995, 0.162, 0.088 * (1 - step / 12), if step == 0 then 0.95 else 0.3 })
 	end
 	Rings(shell, Surfaces.Shell, 0.3)
 
@@ -203,6 +205,22 @@ function Gear.Helmet(sheet: Sheet.Sheet)
 	Sheet.Ribbon(sheet, ridge, function(point)
 		return (point - middle).Unit
 	end, 0.036, 0.008, Surfaces.Orange, head, 0.3)
+
+	-- Dirt along both edges of the ridge.
+	for _, sign in { -1, 1 } do
+		local band = sheet.Count
+		for step = 0, 12 do
+			local angle = math.rad(62 + step / 12 * 100)
+			for column = 0, 1 do
+				-- From under the ridge out over the paint, counted the way that faces out.
+				local aside = if (column == 0) == (sign < 0) then 0.018 else 0.036
+				local way = Vector3.new(sign * aside / 0.163, math.sin(angle), -math.cos(angle)).Unit
+				local at = way * 0.1633 * SCALE
+				Sheet.Add(sheet, middle + at, way, Surfaces.Shell, head, at, 0, 1, if aside < 0.02 then 1 else 0.3, at.Z - 0.05)
+			end
+		end
+		Sheet.Join(sheet, band, 13, 2, false)
+	end
 
 	-- The neck ring stays with the chest: steel, blue, steel, with latches.
 	local neck = CFrame.new(0, 1.522, -0.006)
@@ -523,7 +541,7 @@ function Gear.Boot(sheet: Sheet.Sheet, side: Rig.Side)
 		table.insert(outline, { z, (Slice(math.clamp(z * 0.965 - 0.0005, -0.226, 0.0973))) + 0.0065 })
 	end
 	first = sheet.Count
-	local levels = { { 0.98, 0.04 }, { 1, 0.036 }, { 1, 0.036 }, { 1, 0.026 }, { 0.975, 0.024 }, { 0.975, 0.024 }, { 0.975, 0.019 }, { 1, 0.017 }, { 1, 0.004 }, { 0.97, 0 }, { 0.97, 0 }, { 0.02, 0.001 } }
+	local levels = { { 0.98, 0.04 }, { 1, 0.036 }, { 1, 0.036 }, { 1, 0.026 }, { 0.975, 0.024 }, { 0.975, 0.024 }, { 0.975, 0.019 }, { 1, 0.017 }, { 1, 0.004 }, { 0.97, 0 }, { 0.97, 0 }, { 0, 0.001 } }
 	local around = ROWS * 2 - 2
 	local strip, start = 0, first
 	for number, level in levels do
@@ -532,7 +550,8 @@ function Gear.Boot(sheet: Sheet.Sheet, side: Rig.Side)
 			local row = if right then side_ + 1 else around - side_ + 1
 			local z, wide = outline[row][1], outline[row][2]
 			local shrink = level[1]
-			local place = base * CFrame.new((if right then 1 else -1) * wide * shrink + Curve(z), level[2], z * shrink - 0.0635 * (1 - shrink))
+			local middle = -0.0635
+			local place = base * CFrame.new(((if right then 1 else -1) * wide + Curve(z)) * shrink + Curve(middle) * (1 - shrink), level[2], z * shrink + middle * (1 - shrink))
 			Sheet.Add(sheet, place.Position, -Vector3.yAxis, Surfaces.Rubber, OnFoot(z), place.Position, 0, 1, 0.8)
 		end
 		strip += 1
@@ -540,7 +559,10 @@ function Gear.Boot(sheet: Sheet.Sheet, side: Rig.Side)
 		if not following or (following[1] == level[1] and following[2] == level[2]) then
 			if strip > 1 then
 				Sheet.Join(sheet, start, strip, around, true, true)
-				Sheet.GridNormals(sheet, start, strip, around, true, true)
+				-- The flat underside keeps the normals it was given: its middle is too small to measure.
+				if level[1] > 0.1 then
+					Sheet.GridNormals(sheet, start, strip, around, true, true)
+				end
 			end
 			start, strip = sheet.Count, 0
 		end
