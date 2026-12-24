@@ -18,8 +18,8 @@ local at, turned = CFrame.new, CFrame.Angles
 local rad = math.rad
 
 local HULL = turned(rad(-10), 0, 0)
--- Leans the way the cameras of the workshop look, through the porthole on the left.
-local SHOP = at(60, 0, 0) * CFrame.fromAxisAngle(v(0.72, 0, -0.69).Unit, rad(-13))
+-- Leans the way the cameras of the workshop look, through the porthole in its end wall.
+local SHOP = at(60, 0, 0) * turned(0, 0, rad(-18))
 
 -- Shot 10: the astronaut stands at the end of the ledge and looks out to +X.
 local GUIDE = at(1.62, 0.97, -1.92) * turned(0, rad(-90), 0)
@@ -28,7 +28,7 @@ local WALK_FROM, PACE = v(0.63, 0.97, -2.6), 0.72
 local WALK_SECONDS = 5
 -- Shots 12 and 13: at the bench.
 local FIT = at(0, 0.97, 0)
-local READ = at(-0.1, 0.97, 0.06) * turned(0, rad(-12), 0)
+local READ = at(-0.75, 0.97, 0.12) * turned(0, rad(-66), 0)
 
 -- Seconds of shot 12 at which the chip is let go, and after which the robot wakes.
 local WAKES = 3.3
@@ -113,8 +113,8 @@ local function touch(robot: Robot.Robot)
 	})
 	astronaut.Places("FitChip", {
 		Slot = robot.Origin * Robot.SLOT * turned(0, 0, math.pi),
-		-- Flat on the robot's left cheek, fingers ahead.
-		Steady = robot.Origin * CFrame.fromMatrix(v(-0.225, 0.165, 0.03), v(0, -0.3, -0.95).Unit, v(-1, 0, 0)),
+		-- Flat on the corner of its deck that is next to the astronaut, fingers across the brow.
+		Steady = CFrame.fromMatrix(robot.Origin:PointToWorldSpace(v(0.06, 0.262, 0.115)), (origin * SHOP):VectorToWorldSpace(v(0.8, 0, -0.6)), robot.Origin.YVector),
 	})
 end
 
@@ -138,6 +138,14 @@ local function build(parent: Instance, frame: CFrame)
 	local built = Shop.Build(parent, frame * SHOP)
 	shop = built
 	touch(built.Robot)
+	local total = 0
+	local lines: { string } = {}
+	for name, count in Forms.Tally do
+		total += count
+		table.insert(lines, `{name} {count}`)
+	end
+	table.sort(lines)
+	print(`DerelictSetBreach: {total} triangles: {table.concat(lines, ", ")}`)
 end
 
 -- How bright the eyes are: they catch twice, go out, and then come up.
@@ -258,16 +266,16 @@ local BREACH: Types.SetModule = {
 		{
 			Id = 12, Seconds = 6.6, Look = "Workbench",
 			Keys = {
-				key(SHOP, 0, v(0.86, 1.62, 0.3), v(-0.02, 1.2, -0.44), 40, 0, 1.0),
-				key(SHOP, 1, v(0.74, 1.52, 0.2), v(0.02, 1.18, -0.44), 40, 0, 0.9),
+				key(SHOP, 0, v(-0.66, 1.37, -0.64), v(0.05, 1.25, -0.5), 46, 0, 0.6),
+				key(SHOP, 1, v(-0.6, 1.33, -0.6), v(0.05, 1.21, -0.5), 46, 0, 0.55),
 			},
 			Cues = { { At = 0, Clip = "FitChip", From = SHOP * FIT } },
 		},
 		{
 			Id = 13, Seconds = 5, Look = "Workbench",
 			Keys = {
-				key(SHOP, 0, v(-0.5, 1.84, 0.3), v(0.0, 1.38, -0.34), 42, 0, 0.62),
-				key(SHOP, 1, v(-0.42, 1.8, 0.2), v(0.02, 1.38, -0.36), 42, 0, 0.56),
+				key(SHOP, 0, READ:PointToWorldSpace(v(-0.36, 0.8, 0.02)), READ:PointToWorldSpace(v(0.02, 0.44, -0.4)), 44, 0, 0.45),
+				key(SHOP, 1, READ:PointToWorldSpace(v(-0.33, 0.77, -0.02)), READ:PointToWorldSpace(v(0.02, 0.44, -0.4)), 44, 0, 0.42),
 			},
 			Cues = { { At = 0, Clip = "ReadWrist", From = SHOP * READ } },
 		},

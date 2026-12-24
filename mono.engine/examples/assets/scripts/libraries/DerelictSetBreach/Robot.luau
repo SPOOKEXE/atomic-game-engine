@@ -15,8 +15,9 @@ local rad = math.rad
 local SCALE, GRAIN = 0.1, 2.2
 local EYE_X, EYE_Y, EYE_Z = 1.08, 1.42, 1.62
 local BOARD_Y = 2.42
--- Where the chip lies when it is in, in metres from the robot's origin.
-local SLOT = at(-0.02, 0.268, -0.01)
+-- Where the chip lies when it is in, in metres from the robot's origin. It lies across the board,
+-- so that a hand from the robot's left side has its long edges between finger and thumb.
+local SLOT = at(-0.02, 0.268, -0.01) * turned(0, rad(90), 0)
 
 export type Robot = {
 	-- The two eyes, which turn about their own middle.
@@ -154,7 +155,7 @@ local function inside(batch: Batch)
 		end
 	end
 	-- The socket of the chip in the middle: a frame with gold fingers on two sides.
-	local socket = at(SLOT.Position * 10 + v(0, -0.12, 0))
+	local socket = at(SLOT.Position * 10) * SLOT.Rotation * at(0, -0.12, 0)
 	Shape.Box(batch, "Black", socket, v(0.66, 0.1, 0.5), 0.015)
 	for _, z in { -0.26, 0.26 } do
 		Shape.Box(batch, "White", socket * at(0, 0.05, z), v(0.72, 0.12, 0.06), 0.015)
@@ -167,7 +168,7 @@ local function inside(batch: Batch)
 	for column = -4, 4 do
 		for row = -2, 2 do
 			local x, z = column * 0.25 + random:NextNumber(-0.04, 0.04), row * 0.31 + random:NextNumber(-0.03, 0.03)
-			if math.abs(x) < 0.52 and math.abs(z) < 0.42 then
+			if math.abs(x) < 0.46 and math.abs(z) < 0.52 then
 				continue
 			end
 			Kit.Piece(batch)
@@ -255,7 +256,7 @@ function Robot.Build(parent: Instance, origin: CFrame): Robot
 	local model = Instance.new("Model")
 	model.Name = "Robot"
 	model.Parent = parent
-	local put: Forms.PutOptions = { Scale = SCALE, Grain = GRAIN }
+	local put: Forms.PutOptions = { Scale = SCALE, Grain = GRAIN, Name = "Robot" }
 
 	local shell = Kit.Batch(1, 47)
 	body(shell)

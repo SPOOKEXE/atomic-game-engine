@@ -125,7 +125,7 @@ local function frame(batch: Batch, z: number, low: number, high: number, sound: 
 	Forms.Web(batch, "White", place, long, deep, 0.02, math.max(2, math.round(long / 0.62)), Vector2.new(0.52, 0.42))
 	-- The flange, a flat bar that follows the web.
 	local points, along = {}, {}
-	local steps = math.max(4, math.ceil(long / 0.25))
+	local steps = math.max(4, math.ceil(long / 0.25 * math.min(1, batch.Detail * 1.4)))
 	for step = 0, steps do
 		local u = long * step / steps
 		local here = place(u, deep, 0)
@@ -149,6 +149,8 @@ local function frames(batch: Batch, dressed: Batch)
 	local z = NEAR - 0.8
 	while z > FAR + 0.5 do
 		index += 1
+		batch.Detail = if z > -7 then 0.75 elseif z > -13 then 0.5 else 0.3
+		dressed.Detail = if z > -7 then 1 else 0.5
 		if z > TEAR_END then
 			-- Broken a little past the skin. Every third one hangs far out over the planet.
 			local free = if index % 3 == 1 then upper(z) - random:NextNumber(34, 58) else upper(z) - random:NextNumber(4, 20)
@@ -266,7 +268,8 @@ local function floor(batch: Batch)
 	local row = 0
 	while z - tile > FAR do
 		row += 1
-		local near = z > -10
+		local near = z > -8
+		batch.Detail = if near then 1 else 0.5
 		local columns = { { WALK_LEFT, -0.45, "Grating" }, { -0.45, 0.35, "DiamondPlate" }, { 0.35, WALK_RIGHT, "Grating" } }
 		for index, column in columns do
 			local left, right, surface = column[1] :: number, column[2] :: number, column[3] :: string
@@ -306,12 +309,13 @@ local function floor(batch: Batch)
 		z -= tile
 	end
 	-- Beams along the way.
+	batch.Detail = 0.5
 	for _, x in { WALK_LEFT + 0.03, -0.45, 0.35, WALK_RIGHT - 0.02 } do
 		Kit.Piece(batch)
 		local long = NEAR - FAR
 		Forms.Web(batch, "Metal", function(u: number, w: number, h: number): Vector3
 			return v(x + h, -0.04 - w, NEAR - u)
-		end, long, 0.3, 0.014, 34, Vector2.new(0.5, 0.45))
+		end, long, 0.3, 0.014, 30, Vector2.new(0.5, 0.45))
 		Shape.Box(batch, "Metal", at(x, -0.35, (NEAR + FAR) / 2), v(0.11, 0.016, long), 0.003)
 		Shape.Box(batch, "Metal", at(x, -0.045, (NEAR + FAR) / 2), v(0.11, 0.012, long), 0.003)
 	end
@@ -328,6 +332,7 @@ end
 local LEDGE_FAR, LEDGE_NEAR, LEDGE_RIGHT = -2.3, 4.2, 2.35
 local function ledge(batch: Batch, dressed: Batch)
 	local random = batch.Random
+	batch.Detail = 1
 	local tile = 0.65
 	local rows = math.round((LEDGE_NEAR - LEDGE_FAR) / tile)
 	for row = 0, rows - 1 do
@@ -402,10 +407,12 @@ end
 local function rails(batch: Batch)
 	local x = 1.0
 	Shape.Rail(batch, "Yellow", { v(x, 0, LEDGE_FAR - 0.25), v(x, 0, -8.6) }, 1.03, { Radius = 0.022, Apart = 1.28 })
+	batch.Detail = 0.5
 	Shape.Rail(batch, "Yellow", { v(x, 0, -11.2), v(x, 0, FAR + 1) }, 1.03, { Radius = 0.022, Apart = 1.5 })
 	for _, z in { -3.4, -6.1, -12.6 } do
 		Shape.Pipe(batch, "Red", { v(x, 1.03, z), v(x, 1.03, z - 0.7) }, 0.0245)
 	end
+	batch.Detail = 1
 	-- The broken length, bent out over the edge with a post still on it.
 	Kit.Piece(batch)
 	Shape.Pipe(batch, "Yellow", { v(x, 1.03, -8.6), v(1.25, 1.0, -9.2), v(1.9, 0.78, -9.8), v(2.7, 0.7, -10.1) }, 0.022, { Bend = 0.4 })
@@ -425,6 +432,7 @@ end
 -- Cables, ducts and loops under the ceiling on the left, some of them down.
 local function overhead(batch: Batch, dressed: Batch)
 	local random = batch.Random
+	batch.Detail, dressed.Detail = 0.5, 0.5
 	for index, degrees in { 146, 142, 137, 131 } do
 		Kit.Piece(batch)
 		local line = {}
@@ -449,6 +457,7 @@ end
 -- The end of the whole tunnel: a wall with a warm door in it, and cold tubes over it.
 local function lobby(batch: Batch)
 	local back = FAR + 0.3
+	batch.Detail = 0.5
 	Kit.Piece(batch)
 	Shape.Box(batch, "White", at(AXIS.X, AXIS.Y, FAR), v(8, 8, 0.2), 0.02)
 	local door = at(0, 1.05, back)
@@ -458,7 +467,7 @@ local function lobby(batch: Batch)
 	Shape.Panel(batch, "Black", door * at(0, 0.45, -0.09), 0.42, 0.28, { Rim = 0.04, RimSurface = "Metal", Screws = 0 })
 	Shape.Box(batch, "LampAmber", door * at(0, 1.24, 0.12), v(0.5, 0.07, 0.08), 0.02)
 	local wallPatch = Shape.FlatPatch(at(AXIS.X, AXIS.Y, FAR + 0.1), 7, 6)
-	Kit.Greeble.Cover(batch, Kit.Greeble.Part(wallPatch, 2.0, 1.4, 6.6, 4.9), { Scale = 0.9, Density = 0.5, Panels = { "White", "White", "Sage" }, LampChance = 0 })
+	Kit.Greeble.Cover(batch, Kit.Greeble.Part(wallPatch, 2.0, 1.4, 6.6, 4.9), { Scale = 1.1, Density = 0.4, Panels = { "White", "White", "Sage" }, LampChance = 0 })
 	Mark.Text(batch, wallPatch, 1.3, 3.75, "LOCK 4", { Height = 0.2, Lift = 0.01 })
 	for index = 0, 2 do
 		Shape.Box(batch, "LampCold", at(1.6 + index * 1.4, 3.9, FAR + 0.7), v(0.9, 0.05, 0.12), 0.02)
@@ -491,7 +500,7 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	local places: { Vector3 } = {}
 	while z - BAY > FAR do
 		index += 1
-		lining.Detail = if z > -8 then 1 else 0.5
+		lining.Detail = if z > -8 then 1 elseif z > -16 then 0.5 else 0.25
 		bay(lining, index, z, z - BAY)
 		local place = v(WALK_LEFT + 0.1, 0.0, z - BAY / 2)
 		-- Two are dead, or the row looks strung up.

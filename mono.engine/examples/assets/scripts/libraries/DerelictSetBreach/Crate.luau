@@ -104,7 +104,7 @@ function Crate.Build(parent: Instance, origin: CFrame): { BasePart }
 	model.Name = "Crate"
 	model.Parent = parent
 	local parts = {}
-	for _, part in Forms.Put(batch, model, origin, { Grain = 1.3 }) do
+	for _, part in Forms.Put(batch, model, origin, { Grain = 1.3, Name = "Crate" }) do
 		table.insert(parts, part)
 	end
 	return parts

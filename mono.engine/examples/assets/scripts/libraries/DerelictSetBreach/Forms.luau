@@ -32,9 +32,14 @@ export type PutOptions = {
 	Name: string?,
 }
 
+-- Triangles put so far, by the name they were put under, for the set's one line in the log.
+Forms.Tally = {} :: { [string]: number }
+
 -- Turns a batch into parts at `origin`.
 function Forms.Put(batch: Batch, parent: Instance, origin: CFrame, options: PutOptions?): { [string]: MeshPart }
 	local choice: PutOptions = options or {}
+	local label = choice.Name or "Parts"
+	Forms.Tally[label] = (Forms.Tally[label] or 0) + Kit.Triangles(batch)
 	local grain = (choice.Grain or 1) * (choice.Scale or 1)
 	if grain ~= 1 then
 		for name, bag in batch.Bags do
@@ -172,7 +177,7 @@ export type Bent = (u: number, w: number, h: number) -> Vector3
 -- beam. `share` is how much of a cell the hole takes. 200 tris a cell.
 function Forms.Web(batch: Batch, surface: string, place: Bent, long: number, wide: number, thick: number, cells: number, share: Vector2, rough: number?)
 	local bag = Mesh.Bag(batch, surface)
-	local around = if batch.Detail >= 1 then 20 elseif batch.Detail >= 0.5 then 12 else 8
+	local around = if batch.Detail >= 1 then 20 elseif batch.Detail > 0.5 then 16 elseif batch.Detail >= 0.5 then 12 else 8
 	local cell = long / cells
 	local seed = batch.Seed
 	local function put(u: number, w: number, side: number, edge: number): number

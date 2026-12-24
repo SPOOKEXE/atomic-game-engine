@@ -12,100 +12,134 @@ local at, turned = CFrame.new, CFrame.Angles
 local rad, QUARTER = math.rad, math.pi / 2
 local Shape, Mark = Kit.Shape, Kit.Mark
 
-local BACK, LEFT, RIGHT, TOP = -1.05, -1.75, 2.0, 2.55
+local BACK, LEFT, RIGHT, TOP = -1.05, -1.3, 1.5, 2.55
 local BENCH = 0.86
 local BENCH_FRONT = -0.27
-local PORT = v(-0.72, 1.62, BACK)
-local PORT_RADIUS = 0.3
-local LAMP = at(0.44, 1.96, BACK + 0.03)
+-- The end wall is what both cameras look at: its frame has +Z into the room and +X to the front.
+local ENDWALL = at(RIGHT, 0, 0) * turned(0, -QUARTER, 0)
+local PORT = v(-0.42, 1.5, 0)
+local PORT_RADIUS = 0.27
+local LAMP = at(0.93, 1.72, BACK + 0.03)
+local SCREEN = at(0.36, 1.52, BACK + 0.02)
+local RACK = ENDWALL * at(0.38, 1.42, 0.01)
 
 local Shop = {
-	-- The robot's foot. It looks past the astronaut's right hand.
-	RobotAt = at(0.06, BENCH + 0.012, -0.5) * turned(0, rad(30), 0),
+	-- The robot's foot. It looks past the astronaut's left hand, to the camera of shot 12.
+	RobotAt = at(0.05, BENCH + 0.012, -0.5) * turned(0, rad(-62), 0),
 }
 
-local function room(batch: Batch)
-	-- The wall in upright boards of sage between dark posts, with the porthole's square left out.
-	local side = 0.46
-	local function boards(from: number, to: number, low: number, high: number)
-		local count = math.max(1, math.round((to - from) / 0.17))
-		local wide = (to - from) / count
-		for index = 0, count - 1 do
-			Kit.Piece(batch)
-			Shape.Box(batch, "Sage", at(from + (index + 0.5) * wide, (low + high) / 2, BACK - 0.02), v(wide - 0.007, high - low - 0.006, 0.04), 0.006)
-		end
-	end
-	Shape.Box(batch, "Black", at((PORT.X + side + RIGHT) / 2, TOP / 2, BACK - 0.07), v(RIGHT - PORT.X - side, TOP, 0.05), 0.004)
-	Shape.Box(batch, "Black", at((LEFT + PORT.X - side) / 2, TOP / 2, BACK - 0.07), v(PORT.X - side - LEFT, TOP, 0.05), 0.004)
-	boards(LEFT, PORT.X - side, BENCH, TOP)
-	boards(PORT.X + side, RIGHT, BENCH, TOP)
-	boards(PORT.X - side, PORT.X + side, PORT.Y + side, TOP)
-	boards(PORT.X - side, PORT.X + side, BENCH, PORT.Y - side)
-	for _, x in { PORT.X - side - 0.03, PORT.X + side + 0.03, 0.72, 1.5 } do
+-- Upright boards of sage over a rectangle of a wall, whose frame has +Z into the room.
+local function boards(batch: Batch, wall: CFrame, from: number, to: number, low: number, high: number)
+	local count = math.max(1, math.round((to - from) / 0.17))
+	local wide = (to - from) / count
+	for index = 0, count - 1 do
 		Kit.Piece(batch)
-		Shape.Box(batch, "Metal", at(x, (BENCH + TOP) / 2, BACK + 0.03), v(0.065, TOP - BENCH, 0.07), 0.008)
-		for step = 0, 7 do
-			Shape.Screw(batch, "Metal", at(x, BENCH + 0.12 + step * 0.21, BACK + 0.065), 0.009)
-		end
+		Shape.Box(batch, "Sage", wall * at(from + (index + 0.5) * wide, (low + high) / 2, -0.02), v(wide - 0.007, high - low - 0.006, 0.04), 0.006)
 	end
-	for _, bar in { { PORT.X + side + 0.06, 0.69, 1.3 }, { PORT.X + side + 0.06, 0.69, 2.2 }, { 0.75, 1.47, 2.0 } } do
-		Kit.Piece(batch)
-		Shape.Box(batch, "Aluminium", at((bar[1] + bar[2]) / 2, bar[3], BACK + 0.022), v(bar[2] - bar[1], 0.075, 0.03), 0.006)
-		for _, x in { bar[1] + 0.03, bar[2] - 0.03 } do
-			Shape.Screw(batch, "Metal", at(x, bar[3], BACK + 0.037), 0.01)
-		end
+end
+
+-- A dark post with its row of bolts.
+local function post(batch: Batch, wall: CFrame, x: number, low: number)
+	Kit.Piece(batch)
+	Shape.Box(batch, "Metal", wall * at(x, (low + TOP) / 2, 0.03), v(0.065, TOP - low, 0.07), 0.008)
+	for y = low + 0.12, TOP, 0.21 do
+		Shape.Screw(batch, "Metal", wall * at(x, y, 0.065), 0.009)
 	end
-	-- The porthole: a square plate, a bolted ring, and a deep dark throat with the pane in it.
+end
+
+local function rail(batch: Batch, wall: CFrame, from: number, to: number, y: number)
+	Kit.Piece(batch)
+	Shape.Box(batch, "Aluminium", wall * at((from + to) / 2, y, 0.022), v(to - from, 0.075, 0.03), 0.006)
+	for _, x in { from + 0.03, to - 0.03 } do
+		Shape.Screw(batch, "Metal", wall * at(x, y, 0.037), 0.01)
+	end
+end
+
+local function porthole(batch: Batch)
+	-- A square plate, a bolted ring, and a deep dark throat with the pane in it.
+	local side = 0.4
 	Kit.Piece(batch)
 	Forms.Web(batch, "Black", function(u: number, w: number, h: number): Vector3
-		return v(PORT.X - side + u, PORT.Y - side + w, BACK + h)
-	end, side * 2, side * 2, 0.03, 1, Vector2.new(0.74, 0.74))
-	local ring = at(PORT) * turned(QUARTER, 0, 0)
+		return ENDWALL:PointToWorldSpace(v(PORT.X - side + u, PORT.Y - side + w, h))
+	end, side * 2, side * 2, 0.03, 1, Vector2.new(0.76, 0.76))
+	local middle = ENDWALL * at(PORT)
+	local ring = middle * turned(QUARTER, 0, 0)
 	Kit.Piece(batch)
-	Forms.Turned(batch, "Aluminium", ring, { 0.42, 0, 0.42, 0.045, 0.335, 0.055, 0.335, 0.03 }, 0.006, 64)
-	Forms.Turned(batch, "Rubber", ring, { 0.34, 0.02, 0.335, 0.05, 0.312, 0.05, 0.306, 0.0 }, 0.006, 64)
-	Forms.Turned(batch, "Metal", ring, { 0.312, 0.03, 0.302, -0.02, PORT_RADIUS, -0.04, PORT_RADIUS, -0.26 }, 0.004, 64)
+	Forms.Turned(batch, "Aluminium", ring, { 0.38, 0, 0.38, 0.045, 0.3, 0.055, 0.3, 0.03 }, 0.006, 64)
+	Forms.Turned(batch, "Rubber", ring, { 0.305, 0.02, 0.3, 0.05, 0.282, 0.05, 0.276, 0.0 }, 0.006, 48)
+	Forms.Turned(batch, "Metal", ring, { 0.282, 0.03, 0.272, -0.02, PORT_RADIUS, -0.04, PORT_RADIUS, -0.2 }, 0.004, 48)
 	for bolt = 0, 11 do
-		local spin = at(PORT) * turned(0, 0, (bolt + 0.5) / 12 * math.pi * 2)
-		Shape.Screw(batch, "Metal", spin * at(0.378, 0, 0.05), 0.017)
+		local spin = middle * turned(0, 0, (bolt + 0.5) / 12 * math.pi * 2)
+		Shape.Screw(batch, "Metal", spin * at(0.341, 0, 0.05), 0.016)
 		-- Cuts between the pieces of the ring.
 		if bolt % 2 == 0 then
-			Shape.Box(batch, "Black", spin * turned(0, 0, math.pi / 12) * at(0.38, 0, 0.047), v(0.086, 0.005, 0.012), 0.001)
+			Shape.Box(batch, "Black", spin * turned(0, 0, math.pi / 12) * at(0.341, 0, 0.047), v(0.082, 0.005, 0.012), 0.001)
 		end
 	end
-	-- Left wall: two louvred air units with their labels.
-	local unit = Shape.FlatPatch(at(LEFT, (BENCH + TOP) / 2 + 0.1, 0.1) * turned(0, QUARTER, 0), 2.6, TOP - BENCH - 0.2)
-	Shape.Box(batch, "Black", at(LEFT - 0.04, TOP / 2, 0.2), v(0.06, TOP, 2.7), 0.004)
-	for index = 0, 2 do
-		local u = 0.1 + index * 0.82
-		Kit.Piece(batch)
-		Shape.Plate(batch, "Sage", unit, u, 0.02, u + 0.74, unit.Height, 0.05, 0.012)
-		Kit.Greeble.Vent(batch, "Metal", Kit.Greeble.Part(unit, u + 0.07, 0.12, u + 0.67, unit.Height - 0.32, 0.05), 0.035)
-		Mark.Label(batch, Kit.Greeble.Part(unit, u, 0, u + 0.74, unit.Height, 0.05), 0.37, unit.Height - 0.17, `AIR B{index + 2}`, { Height = 0.05, Plate = "Black" })
+	return side
+end
+
+local function room(batch: Batch)
+	local backWall = at(0, 0, BACK)
+	-- The back wall, of which the cameras see what lies right of the robot.
+	Shape.Box(batch, "Black", backWall * at((LEFT + RIGHT) / 2, TOP / 2, -0.07), v(RIGHT - LEFT, TOP, 0.05), 0.004)
+	boards(batch, backWall, -0.32, RIGHT, BENCH, TOP)
+	Shape.Box(batch, "Sage", backWall * at((LEFT - 0.32) / 2, TOP / 2, -0.02), v(-0.33 - LEFT, TOP, 0.04), 0.006)
+	for _, x in { -0.3, 0.7, 1.16 } do
+		post(batch, backWall, x, BENCH)
 	end
-	-- Right wall, floor and roof, which are dark and out of focus.
+	rail(batch, backWall, -0.26, 0.66, 1.2)
+	rail(batch, backWall, 0.74, 1.12, 1.98)
+
+	local side = porthole(batch)
+	Shape.Box(batch, "Black", ENDWALL * at((PORT.X + side + 1.75) / 2, TOP / 2, -0.07), v(1.75 - PORT.X - side, TOP, 0.05), 0.004)
+	boards(batch, ENDWALL, BACK, PORT.X - side, BENCH, TOP)
+	boards(batch, ENDWALL, PORT.X - side, PORT.X + side, PORT.Y + side, TOP)
+	boards(batch, ENDWALL, PORT.X - side, PORT.X + side, BENCH, PORT.Y - side)
+	boards(batch, ENDWALL, PORT.X + side, 1.75, 0, TOP)
+	for _, x in { PORT.X + side + 0.02, 0.76, 1.3 } do
+		post(batch, ENDWALL, x, 0)
+	end
+	rail(batch, ENDWALL, 0.04, 0.72, 1.02)
+	-- Louvred air units low on the end wall, with their labels.
+	for index = 0, 1 do
+		Kit.Piece(batch)
+		local unit = Shape.FlatPatch(ENDWALL * at(0.4 + index * 0.66, 0.5, 0.01), 0.56, 0.86)
+		Shape.Plate(batch, "Sage", unit, 0, 0, unit.Width, unit.Height, 0.05, 0.012)
+		Kit.Greeble.Vent(batch, "Metal", Kit.Greeble.Part(unit, 0.06, 0.08, 0.5, 0.64, 0.05), 0.045)
+		Mark.Label(batch, Kit.Greeble.Part(unit, 0, 0, unit.Width, unit.Height, 0.05), 0.28, 0.75, `AIR B{index + 2}`, { Height = 0.05, Plate = "Black" })
+	end
+	-- Pipes stand in the corner, and two run along the back of the bench.
 	Kit.Piece(batch)
-	Shape.Box(batch, "Sage", at(RIGHT + 0.03, TOP / 2, 0.3), v(0.06, TOP, 2.8), 0.01)
-	Shape.Box(batch, "Metal", at((LEFT + RIGHT) / 2, TOP + 0.03, 0.3), v(RIGHT - LEFT, 0.06, 2.9), 0.01)
-	Shape.Box(batch, "DiamondPlate", at((LEFT + RIGHT) / 2, -0.03, 0.3), v(RIGHT - LEFT, 0.06, 2.9), 0.004)
-	Shape.Box(batch, "Metal", at((LEFT + RIGHT) / 2, TOP / 2, 1.75), v(RIGHT - LEFT, TOP, 0.06), 0.01)
-	-- Two pipes high up and one along the back of the bench, with clamps.
-	Kit.Piece(batch)
-	for index, pipe in { { "Copper", 2.12, 0.021 }, { "Black", 2.2, 0.03 }, { "Copper", 1.035, 0.016 }, { "Metal", 0.985, 0.022 } } do
+	for index, pipe in { { "Copper", 0.05, 0.02 }, { "Black", 0.12, 0.028 } } do
+		local out, radius = pipe[2] :: number, pipe[3] :: number
+		Shape.Pipe(batch, pipe[1] :: string, { v(RIGHT - 0.07, BENCH, BACK + out), v(RIGHT - 0.07, TOP, BACK + out) }, radius, { Sides = 18 })
+		for step = 0, 2 do
+			Shape.Collar(batch, "Aluminium", v(RIGHT - 0.07, 1.2 + step * 0.5 + index * 0.02, BACK + out), Vector3.yAxis, radius * 1.05, 0.035)
+		end
+	end
+	for index, pipe in { { "Copper", 1.035, 0.016 }, { "Metal", 0.985, 0.022 } } do
 		local y, radius = pipe[2] :: number, pipe[3] :: number
 		Shape.Pipe(batch, pipe[1] :: string, { v(LEFT, y, BACK + 0.12), v(RIGHT, y, BACK + 0.12) }, radius, { Sides = 20 })
-		for step = 0, 4 do
-			Shape.Collar(batch, "Aluminium", v(-1.5 + step * 0.82 + index * 0.03, y, BACK + 0.12), Vector3.xAxis, radius * 1.05, 0.035)
+		for step = 0, 3 do
+			Shape.Collar(batch, "Aluminium", v(-0.5 + step * 0.6 + index * 0.03, y, BACK + 0.12), Vector3.xAxis, radius * 1.05, 0.035)
 		end
 	end
+	-- What the cameras have at their back is only there to give back light.
+	Kit.Piece(batch)
+	Shape.Box(batch, "Sage", at(LEFT - 0.03, TOP / 2, 0.35), v(0.06, TOP, 2.8), 0.01)
+	Shape.Box(batch, "Metal", at((LEFT + RIGHT) / 2, TOP + 0.03, 0.35), v(RIGHT - LEFT, 0.06, 2.8), 0.01)
+	Shape.Box(batch, "DiamondPlate", at((LEFT + RIGHT) / 2, -0.03, 0.35), v(RIGHT - LEFT, 0.06, 2.8), 0.004)
+	Shape.Box(batch, "Metal", at((LEFT + RIGHT) / 2, TOP / 2, 1.78), v(RIGHT - LEFT, TOP, 0.06), 0.01)
+	-- The cables of the screen hang in a bow beside it.
 	for index = 0, 3 do
-		local x, z = -0.22 + index * 0.014, BACK + 0.1 + index * 0.008
+		local x, z = SCREEN.X - 0.29 + index * 0.014, BACK + 0.09 + index * 0.008
 		Shape.Cable(batch, if index % 2 == 0 then "Copper" else "Rubber", {
-			v(-0.16, 1.78 - index * 0.022, BACK + 0.1),
-			v(x - 0.03, 1.72, z),
-			v(x - 0.03, 1.5, z),
-			v(-0.12 + index * 0.02, 1.4 - index * 0.012, z),
-			v(0.1, 1.385 - index * 0.012, BACK + 0.04),
+			v(SCREEN.X - 0.2, 1.58 - index * 0.022, BACK + 0.08),
+			v(x, 1.52, z),
+			v(x, 1.36, z),
+			v(SCREEN.X - 0.2 + index * 0.02, 1.28 - index * 0.012, z),
+			v(SCREEN.X, 1.265 - index * 0.012, BACK + 0.04),
 		}, 0.0075)
 	end
 end
@@ -113,13 +147,13 @@ end
 local function bench(batch: Batch)
 	local middle, deep = (BENCH_FRONT + BACK) / 2, BENCH_FRONT - BACK
 	Kit.Piece(batch)
-	Shape.Box(batch, "Metal", at(0.1, BENCH - 0.03, middle), v(3.6, 0.06, deep), 0.008)
-	Shape.Box(batch, "Aluminium", at(0.1, BENCH - 0.025, BENCH_FRONT + 0.012), v(3.6, 0.07, 0.024), 0.006)
-	Shape.Box(batch, "White", at(0.1, BENCH + 0.03, BACK + 0.09), v(3.6, 0.06, 0.18), 0.008)
-	for index = 0, 4 do
+	Shape.Box(batch, "Metal", at((LEFT + RIGHT) / 2, BENCH - 0.03, middle), v(RIGHT - LEFT, 0.06, deep), 0.008)
+	Shape.Box(batch, "Aluminium", at((LEFT + RIGHT) / 2, BENCH - 0.025, BENCH_FRONT + 0.012), v(RIGHT - LEFT, 0.07, 0.024), 0.006)
+	Shape.Box(batch, "White", at((LEFT + RIGHT) / 2, BENCH + 0.03, BACK + 0.09), v(RIGHT - LEFT, 0.06, 0.18), 0.008)
+	for index = 0, 3 do
 		Kit.Piece(batch)
-		Shape.Box(batch, "Sage", at(-1.35 + index * 0.72, BENCH - 0.26, BENCH_FRONT - 0.05), v(0.69, 0.36, 0.05), 0.01)
-		Shape.Pipe(batch, "Metal", { v(-1.5 + index * 0.72, BENCH - 0.18, BENCH_FRONT - 0.03), v(-1.5 + index * 0.72, BENCH - 0.18, BENCH_FRONT + 0.03), v(-1.2 + index * 0.72, BENCH - 0.18, BENCH_FRONT + 0.03), v(-1.2 + index * 0.72, BENCH - 0.18, BENCH_FRONT - 0.03) }, 0.008)
+		Shape.Box(batch, "Sage", at(-0.95 + index * 0.7, BENCH - 0.26, BENCH_FRONT - 0.05), v(0.67, 0.36, 0.05), 0.01)
+		Shape.Pipe(batch, "Metal", { v(-1.1 + index * 0.7, BENCH - 0.18, BENCH_FRONT - 0.03), v(-1.1 + index * 0.7, BENCH - 0.18, BENCH_FRONT + 0.03), v(-0.8 + index * 0.7, BENCH - 0.18, BENCH_FRONT + 0.03), v(-0.8 + index * 0.7, BENCH - 0.18, BENCH_FRONT - 0.03) }, 0.008)
 	end
 end
 
@@ -200,7 +234,7 @@ local function screen(parent: Instance, origin: CFrame)
 	Mark.Text(lines, text, 2.75, 1.56, "UNIT D-7", { Height = 0.13, Ink = "LampCold", Lift = 0.004 })
 	local function lift(batch: Batch, options: Forms.PutOptions)
 		options.Scale = 0.1
-		Forms.Put(batch, parent, origin * at(0.12, 1.72, BACK + 0.02), options)
+		Forms.Put(batch, parent, origin * SCREEN, options)
 	end
 	lift(case, { Grain = 2, Name = "Screen" })
 	lift(glow, { Shadow = false, Name = "Screen", Glows = { LampGreen = 0.5, LampAmber = 3 }, Tints = { LampGreen = Color3.fromRGB(26, 92, 78), LampAmber = Color3.fromRGB(255, 178, 70) } })
@@ -251,12 +285,12 @@ local function rack(parent: Instance, origin: CFrame)
 		end
 		x += ({ 0.8, 0.75, 0.85, 1.05, 0.95, 1.1, 0 })[index]
 	end
-	Forms.Put(batch, parent, origin * at(1.1, 1.58, BACK + 0.01), { Scale = 0.1, Grain = 2, Name = "Rack", Tints = { Cloth = Color3.fromRGB(96, 98, 84) } })
+	Forms.Put(batch, parent, origin * RACK, { Scale = 0.1, Grain = 2, Name = "Rack", Tints = { Cloth = Color3.fromRGB(96, 98, 84) } })
 end
 
 -- The station far outside, seen through the pane: three rings on a spine, one of them torn.
 local function outside(parent: Instance, origin: CFrame)
-	local batch = Kit.Batch(0.5, 78)
+	local batch = Kit.Batch(0.25, 78)
 	local place = at(0, 0, 0)
 	for index, x in { -15, -1, 13 } do
 		Shape.Ring(batch, "Hull", place * at(x, 0, 0) * turned(0, QUARTER, 0), 6, 2.2, 0.8, { From = if index == 3 then 250 else 0, Degrees = if index == 3 then 320 else 360 })
@@ -287,7 +321,7 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 	bench(shell)
 	Forms.Put(shell, model, origin, { Grain = 1.6, Name = "Shop" })
 	local pane = Kit.Batch(1, 70)
-	Forms.Turned(pane, "Glass", at(PORT + v(0, 0, -0.12)) * turned(QUARTER, 0, 0), { PORT_RADIUS, 0, 0, 0 }, 0.001, 48)
+	Forms.Turned(pane, "Glass", ENDWALL * at(PORT + v(0, 0, -0.12)) * turned(QUARTER, 0, 0), { PORT_RADIUS, 0, 0, 0 }, 0.001, 48)
 	Forms.Put(pane, model, origin, { Shadow = false, Name = "Pane" })
 	task.wait()
 	mat(model, origin)
@@ -301,7 +335,7 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 		Forms.Put(batch, model, origin * place, { Scale = 0.1, Grain = 2, Name = name, Tints = tints })
 	end
 	local top = BENCH + 0.0045
-	set("Meter", 81, at(-0.42, BENCH, -0.8) * turned(0, 0.35, 0), function(batch)
+	set("Meter", 81, at(-0.36, BENCH, -0.78) * turned(0, -0.7, 0), function(batch)
 		Tools.Meter(batch, CFrame.identity)
 		-- Its leads lie over the mat and end by the robot.
 		for side = -1, 1, 2 do
@@ -320,10 +354,10 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 	set("Tray", 82, at(0.42, top, -0.31) * turned(0, -0.12, 0), function(batch)
 		Tools.Tray(batch, CFrame.identity)
 	end)
-	set("Case", 83, at(1.02, BENCH + 0.06, -0.86) * turned(0, -0.22, 0), function(batch)
+	set("Case", 83, at(0.98, BENCH, -0.66) * turned(0, -1.05, 0), function(batch)
 		Tools.Case(batch, CFrame.identity)
 	end)
-	set("Flask", 84, at(-1.02, BENCH, -0.72), function(batch)
+	set("Flask", 84, at(0.62, BENCH + 0.06, -0.95), function(batch)
 		Tools.Flask(batch, CFrame.identity)
 		Tools.Mug(batch, at(3.9, 0, -0.9) * turned(0, 0.6, 0))
 	end)
@@ -366,11 +400,13 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 		-- In front of the cage, whose bars would else throw a shadow map's worth of stripes.
 		light("PointLight", source + v(0, -0.02, 0.07), Color3.fromRGB(255, 186, 110), 2.4, 3.2, true),
 		-- What the planet sends in by the porthole.
-		light("PointLight", PORT + v(0, 0, 0.12), Color3.fromRGB(120, 170, 230), 0.35, 1.6, false),
+		light("PointLight", (ENDWALL * at(PORT + v(0, 0, 0.14))).Position, Color3.fromRGB(120, 170, 230), 0.4, 1.6, false),
 		-- A weak lamp behind, so the back of the suit is not black.
-		light("PointLight", v(-0.9, 2.3, 0.9), Color3.fromRGB(190, 205, 200), 0.35, 3.4, false),
+		light("PointLight", v(-1.1, 1.9, -0.3), Color3.fromRGB(190, 205, 200), 0.3, 2.6, false),
+		-- The work light over the bench, above every picture: the key on hands and robot.
+		light("PointLight", v(0.1, 1.98, -0.82), Color3.fromRGB(255, 196, 126), 1.9, 2.4, true),
 	}
-	outside(model, origin * at(-46, -1.5, -52) * turned(0, rad(24), 0))
+	outside(model, origin * at(230, 13, 14) * turned(0, rad(112), 0) * turned(rad(-7), 0, 0))
 
 	local robot = Robot.Build(model, origin * Shop.RobotAt)
 	return { Robot = robot, Lamp = lights[1] :: PointLight, Glass = bulb, Lights = lights }
