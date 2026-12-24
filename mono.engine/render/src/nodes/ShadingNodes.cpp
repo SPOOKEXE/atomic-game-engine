@@ -2326,7 +2326,7 @@ namespace engine::render {
 		// names, not the possibly larger target.
 		const uint32_t sceneWidth = std::min(Prepared.SceneWidth, target.Width);
 		const uint32_t sceneHeight = std::min(Prepared.SceneHeight, target.Height);
-		if (!State->EnsureLightImage(Prepared.Pbr->FogMedium, (sceneWidth + 1) / 2, (sceneHeight + 1) / 2))
+		if (!State->EnsureNodeImage(Prepared.Pbr->FogMedium, (sceneWidth + 1) / 2, (sceneHeight + 1) / 2))
 			return false;
 		const auto &medium = Prepared.Pbr->FogMedium;
 		ReadLocalShadows(context);

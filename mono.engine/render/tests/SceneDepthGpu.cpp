@@ -2,6 +2,7 @@
 #include "RenderFixture.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "StageFixture.hpp"
 #include "capture/SpatialDepth.hpp"
 
 #include <engine/ecs/Store.hpp>
@@ -365,5 +366,146 @@ TEST_CASE("a pick reads how deep the picture is, on every depth format", "[rende
 			INFO("read " << sample.Depth << ", expected " << expected);
 			CHECK(std::abs(sample.Depth - expected) < 2e-5f);
 		}
+	}
+}
+
+namespace {
+	// What a `raster` or a `dispatch` shader of a game does with a depth: finds the place of its
+	// pixel with the matrix it is given, and that place's depth again. The first image is the place
+	// over 16 m, and one in the last channel where nothing was drawn. The second is the depth, the
+	// same read through the node's other input, the corner of the sun's map, and how far the depth
+	// lies from that of the place, in thousandths.
+	constexpr std::string_view AUTHOR_BLOCK = R"glsl(uniform Pass {
+	mat4 ViewProjection; mat4 InverseViewProjection; vec4 Target; vec4 View;
+} pass;
+void Look(vec2 uv, out vec4 place, out vec4 said) {
+	float raw = texture(depth, uv).r;
+	vec4 world = pass.InverseViewProjection * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, raw, 1.0);
+	vec4 again = pass.ViewProjection * vec4(world.xyz / world.w, 1.0);
+	place = vec4(world.xyz / world.w / 16.0, raw >= 1.0 ? 1.0 : 0.0);
+	said = vec4(raw, texture(other, uv).r, texture(sun, vec2(0.0)).r, (raw - again.z / again.w) * 1000.0);
+}
+)glsl";
+
+	std::string AuthorFrame() {
+		const std::string raster = std::string(R"glsl(#version 450
+layout(location = 0) in vec2 inUv;
+layout(location = 0) out vec4 outPlace;
+layout(location = 1) out vec4 outSaid;
+layout(set = 2, binding = 0) uniform sampler2D depth;
+layout(set = 2, binding = 1) uniform sampler2D sun;
+layout(set = 2, binding = 2) uniform sampler2D other;
+layout(set = 3, binding = 0, std140) )glsl") +
+								   std::string(AUTHOR_BLOCK) +
+								   "void main() { Look(inUv, outPlace, outSaid); }\n";
+		const std::string dispatch = std::string(R"glsl(#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D depth;
+layout(set = 0, binding = 1) uniform sampler2D sun;
+layout(set = 0, binding = 2) uniform sampler2D other;
+layout(set = 1, binding = 0, rgba16f) writeonly uniform image2D outPlace;
+layout(set = 1, binding = 1, rgba16f) writeonly uniform image2D outSaid;
+layout(set = 2, binding = 0, std140) )glsl") +
+									 std::string(AUTHOR_BLOCK) + R"glsl(void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(pixel, ivec2(pass.Target.xy)))) return;
+	vec4 place, said;
+	Look((vec2(pixel) + 0.5) * pass.Target.zw, place, said);
+	imageStore(outPlace, pixel, place);
+	imageStore(outSaid, pixel, said);
+}
+)glsl";
+		graph::PipelineDocument document;
+		core::Name offender;
+		REQUIRE(
+			graph::Read(graph::Write(graph::DefaultPbrDocument()), document, offender) ==
+			graph::PipelineDocumentStatus::Ok
+		);
+		using Edit = graph::Edit;
+		for (const auto &[kind, source, images] :
+			 {std::tuple{"raster", &raster, graph::ResourceKind::Colour},
+			  std::tuple{"dispatch", &dispatch, graph::ResourceKind::Storage}}) {
+			const core::Name place(std::string(kind) + "-place"), said(std::string(kind) + "-said");
+			for (const core::Name name : {place, said})
+				document.Record(
+					Edit{
+						.Kind = graph::EditKind::AddResource,
+						.Name = name,
+						.Resource = images,
+						.Format = graph::ResourceFormat::RGBA16F
+					}
+				);
+			document.Record(
+				Edit{
+					.Kind = graph::EditKind::AddNode,
+					.Name = core::Name(std::string("author-") + kind),
+					.NodeKind = core::Name(kind),
+					.Scope = graph::NodeScope::View
+				}
+			);
+			for (const char *read : {"depth", "shadow", "depth"})
+				document.Record(Edit{.Kind = graph::EditKind::Reads, .Target = core::Name(read)});
+			for (const core::Name name : {place, said})
+				document.Record(Edit{.Kind = graph::EditKind::Writes, .Target = name});
+			document.Record(
+				Edit{.Kind = graph::EditKind::Set, .Key = core::Name("source"), .Value = *source}
+			);
+			document.Record(
+				Edit{.Kind = graph::EditKind::Set, .Key = core::Name("uniforms"), .Value = "view"}
+			);
+		}
+		std::string text = graph::Write(document);
+		for (const char *image : {"raster-place", "raster-said", "dispatch-place", "dispatch-said"})
+			text += test::ExportNode(std::string(image) + "-export", image);
+		return text;
+	}
+}
+
+// Whichever way the depth of a scene is stored, a shader a game brought reads 0 at the near plane
+// and 1 at the far one, and the matrices it is given agree with that.
+TEST_CASE("a game's own shader reads the depth it was promised", "[render][gpu]") {
+	constexpr uint32_t WIDTH = 320, HEIGHT = 200;
+	test::Stage stage(WIDTH, HEIGHT);
+	stage.Use(AuthorFrame());
+	stage.View.Camera.NearPlane = 0.5f, stage.View.Camera.FarPlane = 1000.0f;
+	stage.View.Lighting.Direct = {1, 1, 1};
+	stage.View.Lighting.Direction = core::Vector3{0.2f, -0.9f, -0.3f}.Unit();
+	// A floor at nought and a wall across it, with sky over the wall.
+	stage.Add({0, 0, 0}, test::UPWARDS, {60, 60}, {0.5f, 0.5f, 0.5f});
+	stage.Add({0, 1.5f, -8}, glm::quat(1, 0, 0, 0), {60, 3}, {0.5f, 0.5f, 0.5f});
+	const core::CFrame eye = core::CFrame::LookAt({1, 3, 4}, {0, 2.2f, -8});
+	stage.View.CameraFrame = eye;
+	for (int frame = 0; frame < 3; ++frame)
+		REQUIRE(stage.Draw().Submitted);
+	for (const char *kind : {"raster", "dispatch"}) {
+		INFO(kind);
+		const test::HdrImage place = stage.Capture((std::string(kind) + "-place-export").c_str());
+		const test::HdrImage said = stage.Capture((std::string(kind) + "-said-export").c_str());
+		REQUIRE(place.Width == WIDTH);
+		size_t floor = 0, wall = 0, sky = 0, wrong = 0;
+		for (uint32_t y = 0; y < HEIGHT; ++y)
+			for (uint32_t x = 0; x < WIDTH; ++x) {
+				const size_t pixel = size_t(y) * WIDTH + x;
+				const glm::vec4 found = place.Pixels[pixel], told = said.Pixels[pixel];
+				if (found.w > 0.5f) {
+					++sky;
+					wrong += told.x != 1.0f || told.y != 1.0f;
+					continue;
+				}
+				const core::Vector3 at{found.x * 16, found.y * 16, found.z * 16};
+				const bool stands = at.Y > 0.05f;
+				++(stands ? wall : floor);
+				const float ahead = (at - eye.Position).Dot(eye.LookVector());
+				const float promised = 1000.0f / 999.5f * (1.0f - 0.5f / ahead);
+				wrong += std::abs(stands ? at.Z + 8.0f : at.Y) > 0.05f ||
+						 std::abs(told.x - promised) > 0.002f || std::abs(told.w) > 0.01f || told.y != told.x;
+			}
+		INFO(floor << " floor, " << wall << " wall, " << sky << " sky, " << wrong << " wrong");
+		CHECK(floor > 5000);
+		CHECK(wall > 5000);
+		CHECK(sky > 5000);
+		CHECK(wrong == 0);
+		// The sun's map is nobody's scene, and nothing stands in its corner.
+		CHECK(said.Pixels[0].z == 1.0f);
 	}
 }

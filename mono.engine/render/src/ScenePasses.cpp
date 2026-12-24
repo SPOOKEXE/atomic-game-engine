@@ -1213,10 +1213,44 @@ namespace engine::render {
 		return ResourceBuffer(resource, GraphTextureSlot(context), make, actualBytes);
 	}
 
+	Renderer::Impl::NamedTexture
+	ViewRecording::AuthorDepth(const Impl::NamedTexture &depth, size_t index, SDL_GPUCommandBuffer *command) {
+		constexpr SDL_GPUTextureFormat FORMAT = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+		// All of the image and not only the picture in it, so that a place in one is the same
+		// place in the other.
+		const Impl::NamedTexture &own =
+			Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Depth : State->WindowDepth;
+		const Impl::NamedTexture &whole = own.Texture == depth.Texture ? own : depth;
+		auto &images = Prepared.Pbr->AuthorDepths;
+		if (images.size() <= index) images.resize(index + 1);
+		Impl::NamedTexture &image = images[index];
+		if (!State->EnsureFullscreen(
+				State->AuthorDepthPipeline, "author-depth.frag", 1, 0, std::array{FORMAT}
+			) ||
+			!State->EnsureNodeImage(image, whole.Width, whole.Height, FORMAT))
+			return {};
+		SDL_GPUColorTargetInfo colour{};
+		colour.texture = image.Texture;
+		colour.load_op = SDL_GPU_LOADOP_DONT_CARE;
+		colour.store_op = SDL_GPU_STOREOP_STORE;
+		// The node before may have been given the same image.
+		colour.cycle = true;
+		SDL_GPURenderPass *const pass = SDL_BeginGPURenderPass(command, &colour, 1, nullptr);
+		if (pass == nullptr) return {};
+		State->Graphics.Bind(pass, State->AuthorDepthPipeline, PackTargetFormats(FORMAT));
+		const SDL_GPUTextureSamplerBinding binding{depth.Texture, State->Textures.PixelSampler()};
+		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+		SDL_EndGPURenderPass(pass);
+		++Result.DrawCalls;
+		return {image.Texture, depth.Width, depth.Height, FORMAT};
+	}
+
 	std::vector<SDL_GPUTextureSamplerBinding>
 	ViewRecording::TextureBindings(const graph::RunContext &context, SDL_GPUCommandBuffer *readCommand) {
 
 		std::vector<SDL_GPUTextureSamplerBinding> bindings;
+		size_t depths = 0;
 		for (const graph::ResourceId resource : context.Reads) {
 			const graph::ResourceDesc *desc = Prepared.Pipeline->Graph.FindResourceDesc(resource);
 			if (desc == nullptr || desc->Kind == graph::ResourceKind::Buffer ||
@@ -1228,6 +1262,10 @@ namespace engine::render {
 				return bindings;
 			}
 			Impl::NamedTexture source = GraphTexture(resource, context, false, readCommand);
+			// The shadow maps are depth images as well and run their own way.
+			if (source.IsValid() && desc->Kind == graph::ResourceKind::Depth &&
+				source.Texture != State->ShadowTexture && source.Texture != State->LocalShadowAtlas.Texture)
+				source = AuthorDepth(source, depths++, readCommand != nullptr ? readCommand : Live.Command);
 			bindings.push_back(
 				SDL_GPUTextureSamplerBinding{
 					source.IsValid() ? source.Texture : State->FallbackTexture,

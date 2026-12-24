@@ -581,13 +581,24 @@ namespace engine::render {
 			graph::ResourceId resource, const graph::RunContext &context, bool make, uint64_t actualBytes = 0
 		);
 
-		// The fragment samplers for everything a node reads, in read order. An
-		// absent image binds the fallback texel rather than nothing.
+		// The samplers for everything a node with a game's own shader reads, in read order. An
+		// absent image binds the fallback texel rather than nothing, and a depth of the scene
+		// is an `AuthorDepth`. Between passes.
 		//
 		// @param context What the graph decided this invocation is.
 		// @return The bindings.
 		std::vector<SDL_GPUTextureSamplerBinding>
 		TextureBindings(const graph::RunContext &context, SDL_GPUCommandBuffer *readCommand = nullptr);
+
+		// Copies the depth of the scene to what a game's own shader reads: 0 at the near plane
+		// and 1 at the far one, whichever way `SceneDepth` runs. The matrices such a shader is
+		// given go with it. It is no finer than it ever was, so `linear-depth` is the better
+		// one to read far off.
+		//
+		// @param index Which of the node's depths this is. Each has an image of its own.
+		// @return The copy, or an invalid image where there is none to be had.
+		Impl::NamedTexture
+		AuthorDepth(const Impl::NamedTexture &depth, size_t index, SDL_GPUCommandBuffer *command);
 
 		// Publishes an identical image without running a fullscreen shader.
 		bool CopyImage(core::Name name, const Impl::NamedTexture &source, const Impl::NamedTexture &target);

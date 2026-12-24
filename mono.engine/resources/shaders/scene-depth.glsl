@@ -39,4 +39,10 @@ float PulledNearer(float raw) {
 float NextFarther(float raw, float quantum, bool floating) {
 	return floating ? uintBitsToFloat(floatBitsToUint(raw) + 1u) : raw + quantum;
 }
+
+// A stored depth as 0 at the near plane and 1 at the far one, which is what a game's own shaders
+// were promised whichever way the scene's runs.
+float DepthFromNear(float raw) {
+	return raw;
+}
 #endif

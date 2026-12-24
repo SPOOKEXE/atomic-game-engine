@@ -496,6 +496,8 @@ namespace engine::render {
 			  slot.BloomImages[0].Texture,
 			  slot.BloomImages[1].Texture})
 			if (texture != nullptr) gpu::ReleaseTexture(Device, texture);
+		for (const NamedTexture &image : slot.AuthorDepths)
+			if (image.Texture != nullptr) gpu::ReleaseTexture(Device, image.Texture);
 		for (auto &[name, image] : slot.PassImages)
 			if (image.Texture != nullptr) gpu::ReleaseTexture(Device, image.Texture);
 		// A resized or released target must not lend its old producer frame to
@@ -538,13 +540,15 @@ namespace engine::render {
 		return true;
 	}
 
-	bool Renderer::Impl::EnsureLightImage(NamedTexture &image, uint32_t width, uint32_t height) {
+	bool Renderer::Impl::EnsureNodeImage(
+		NamedTexture &image, uint32_t width, uint32_t height, SDL_GPUTextureFormat format
+	) {
 		if (image.IsValid() && image.Width == width && image.Height == height) return true;
 		if (image.Texture != nullptr) gpu::ReleaseTexture(Device, image.Texture);
 		image = {};
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
-		info.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		info.format = format;
 		info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 		info.width = width;
 		info.height = height;
