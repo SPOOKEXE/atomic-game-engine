@@ -15,12 +15,15 @@ local Types = require(script.Parent.Types)
 Players.CharacterAutoLoads = false
 
 -- Sets stand this far apart, so no lamp of one reaches another and a shadow map holds one.
--- They are in a row away from where the shots outside look.
+-- No axis goes past 512 metres, from where on a number that says where a vertex is has
+-- steps coarse enough to break up lettering that lies a hair above its plate. The passage
+-- has its sun from +X and the workbench of the breach from -X, so each stands at the end
+-- where nothing is in that beam, and all are on the side the shots outside look away from.
 local PLACES: { { Name: string, Origin: CFrame } } = {
 	{ Name = "Exterior", Origin = CFrame.identity },
-	{ Name = "Passage", Origin = CFrame.new(0, 0, 2000) },
-	{ Name = "Bays", Origin = CFrame.new(0, 0, 2300) },
-	{ Name = "Breach", Origin = CFrame.new(0, 0, 2600) },
+	{ Name = "Passage", Origin = CFrame.new(400, 0, 450) },
+	{ Name = "Bays", Origin = CFrame.new(0, 0, 450) },
+	{ Name = "Breach", Origin = CFrame.new(-400, 0, 450) },
 }
 -- Ticks each shot is drawn behind black before the film starts. The images of a rendering
 -- profile, the shadow maps and the textures of a set are made on first sight, and no cut
@@ -55,46 +58,114 @@ local function library(scene: Instance, name: string): any
 	return result
 end
 
--- Says how long a piece took. The clock is read once a tick, so it waits for the next one,
--- and what a piece makes the first frame with it do is counted in.
-local function took(what: string, since: number)
-	task.wait()
-	print(string.format("Derelict: %s %.2f s", what, os.clock() - since))
+-- Runs every piece of building at once and waits for them all. Most of the time of a piece
+-- goes by waiting for its meshes, so together they take little more than the longest does.
+-- Each starts on a tick of its own, or their first stretches would count as one long one.
+-- A piece that fails is told by name, as is one that takes long.
+local function together(pieces: { { Name: string, Make: () -> () } })
+	local left: { [string]: boolean } = {}
+	for _, piece in pieces do
+		left[piece.Name] = true
+		task.spawn(function()
+			task.wait()
+			local since = os.clock()
+			local fine, problem = pcall(piece.Make)
+			-- The clock is read once a tick, so what the next one costs is counted in.
+			task.wait()
+			left[piece.Name] = nil
+			if fine then
+				print(string.format("Derelict: %s %.2f s", piece.Name, os.clock() - since))
+			else
+				warn(`Derelict: {piece.Name} did not build: {problem}`)
+			end
+		end)
+		task.wait()
+	end
+	local told = os.clock()
+	while next(left) ~= nil do
+		task.wait()
+		if os.clock() - told > 10 then
+			told = os.clock()
+			local names = {}
+			for name in left do
+				table.insert(names, name)
+			end
+			print(`Derelict: still building {table.concat(names, ", ")}`)
+		end
+	end
+end
+
+-- Runs `make` with the first of two libraries, and where that fails with the grey one.
+local function either<T>(name: string, wanted: T, grey: T, make: (T) -> ()): T
+	local fine, problem = pcall(make, wanted)
+	if fine then
+		return wanted
+	end
+	warn(`Derelict: {name} did not build and is grey: {problem}`)
+	make(grey)
+	return grey
 end
 
 -- Builds everything and gives a director that has it.
 local function build(scene: Instance)
 	task.wait()
 	local started = os.clock()
+	local traced = scene:GetAttribute("Traced")
+	if type(traced) == "string" then
+		Looks.Traced = traced
+	end
 	Looks.Build()
 	Score.Build()
+	-- All are loaded before any is built, as they share the kit and a module loads once.
 	local space: Types.SpaceModule = library(scene, "DerelictSpace") or StandIns.Space
-	space.Build(workspace)
-	took("planet", started)
-	local sets: { Director.Set } = {}
-	for _, place in PLACES do
-		local since = os.clock()
-		local module: Types.SetModule = library(scene, "DerelictSet" .. place.Name) or StandIns.Sets[place.Name]
-		local root = Instance.new("Model")
-		root.Name = "Set" .. place.Name
-		local fine, problem = pcall(module.Build, root, place.Origin)
-		if not fine then
-			warn(`Derelict: the set {place.Name} did not build: {problem}`)
-			root:Destroy()
-			root = Instance.new("Model")
-			root.Name = "Set" .. place.Name
-			module = StandIns.Sets[place.Name]
-			module.Build(root, place.Origin)
-		end
-		root.Parent = workspace
-		table.insert(sets, { Module = module, Origin = place.Origin, Root = root })
-		took("set " .. place.Name, since)
-	end
-	local since = os.clock()
 	local figures: Types.FigureModule = library(scene, "DerelictAstronaut") or Figure
-	local pair = { figures.new(workspace), figures.new(workspace) }
-	took("astronauts", since)
-	print(string.format("Derelict: built in %.2f s", os.clock() - started))
+	local modules: { Types.SetModule } = {}
+	for index, place in PLACES do
+		modules[index] = library(scene, "DerelictSet" .. place.Name) or StandIns.Sets[place.Name]
+	end
+
+	local sets: { Director.Set } = {}
+	local pair: { Types.Figure } = {}
+	local pieces = {
+		{
+			Name = "planet",
+			Make = function()
+				space = either("the planet", space, StandIns.Space, function(module: Types.SpaceModule)
+					module.Build(workspace)
+				end)
+			end,
+		},
+		{
+			-- One after the other, because the second wears the mesh of the first.
+			Name = "astronauts",
+			Make = function()
+				either("the astronaut", figures, Figure, function(module: Types.FigureModule)
+					pair[1] = module.new(workspace)
+					pair[2] = module.new(workspace)
+				end)
+			end,
+		},
+	}
+	for index, place in PLACES do
+		table.insert(pieces, {
+			Name = "set " .. place.Name,
+			Make = function()
+				local root: Model
+				local module = either(place.Name, modules[index], StandIns.Sets[place.Name], function(one: Types.SetModule)
+					if root ~= nil then
+						root:Destroy()
+					end
+					root = Instance.new("Model")
+					root.Name = "Set" .. place.Name
+					one.Build(root, place.Origin)
+				end)
+				root.Parent = workspace
+				sets[index] = { Module = module, Origin = place.Origin, Root = root }
+			end,
+		})
+	end
+	together(pieces)
+	print(string.format("Derelict: built in %.2f s, all together", os.clock() - started))
 	return Director.new(sets, space, pair, film)
 end
 
@@ -137,8 +208,9 @@ function Film.Run(scene: Instance)
 			tell()
 			print(`Derelict: sheet shot {shown.Shot.Id}`)
 			-- In ticks, so a slow card draws as many frames of each shot as a fast one.
-			for _ = 1, math.max(math.round(sheet * 60), 1) do
+			for _ = 1, math.round(sheet * 60) + Director.SETTLE_TICKS do
 				task.wait()
+				director:Step(0)
 			end
 		end
 		print("Derelict: sheet done")

@@ -51,25 +51,28 @@ export type Look = {
 local NEUTRAL = Vector3.one
 local TRACED, RASTER = "Ray Traced Quality", "Raster Upscaled"
 
+-- Over the camera's shoulder in the shots of the whole station.
+local STATION_SUN = Vector3.new(0.12, 0.55, 0.83)
+
 local LOOKS: { [string]: Look } = {
 	-- Hard sun, no air: deep blacks and a cool lift from the planet.
 	OrbitDay = {
-		Profile = RASTER, Space = "Day", Turn = 45, Near = 0.2, Far = 14000, Hand = 0.05,
-		Exposure = 0.1, Contrast = 1.08, Saturation = 1.04,
+		Profile = RASTER, Space = "Day", Turn = 20, SunFrom = STATION_SUN, Near = 0.2, Far = 14000, Hand = 0.05,
+		Exposure = -0.35, Contrast = 1.08, Saturation = 1.04,
 		Shadows = Vector3.new(0.94, 1, 1.1), Highlights = Vector3.new(1.03, 1, 0.96),
 		Vignette = 0.25, Grain = 0.25,
 		Bloom = { Intensity = 0.14, Radius = 6, Threshold = 1.1 },
 	},
 	CockpitDay = {
-		Profile = TRACED, Space = "Day", Turn = 45, Near = 0.05, Far = 14000, Hand = 0.16,
-		Exposure = 0.35, Contrast = 1.06, Saturation = 1,
+		Profile = TRACED, Space = "Day", Turn = 20, SunFrom = STATION_SUN, Near = 0.05, Far = 14000, Hand = 0.16,
+		Exposure = -0.1, Contrast = 1.06, Saturation = 1,
 		Shadows = Vector3.new(0.95, 1, 1.06), Highlights = Vector3.new(1.04, 1, 0.95),
 		Vignette = 0.35, Grain = 0.3,
 		Bloom = { Intensity = 0.2, Radius = 6, Threshold = 1 },
 	},
 	CockpitTunnel = {
-		Profile = TRACED, Space = "Day", Turn = 45, Near = 0.05, Far = 14000, Hand = 0.2,
-		Exposure = 0.55, Contrast = 1.08, Saturation = 1,
+		Profile = TRACED, Space = "Day", Turn = 20, SunFrom = STATION_SUN, Near = 0.05, Far = 14000, Hand = 0.2,
+		Exposure = 0.2, Contrast = 1.08, Saturation = 1,
 		Shadows = Vector3.new(0.96, 1, 1.04), Highlights = Vector3.new(1.08, 1, 0.88),
 		Vignette = 0.4, Grain = 0.32,
 		Bloom = { Intensity = 0.28, Radius = 7, Threshold = 0.9 },
@@ -91,7 +94,7 @@ local LOOKS: { [string]: Look } = {
 	Machinery = {
 		Profile = TRACED, Space = "Night", Near = 0.05, Far = 400, Hand = 0.18,
 		Ambient = Color3.fromRGB(14, 17, 24),
-		Exposure = 0.4, Contrast = 1.08, Saturation = 1,
+		Exposure = 0.2, Contrast = 1.08, Saturation = 1,
 		Shadows = Vector3.new(0.9, 0.98, 1.14), Highlights = Vector3.new(1.06, 1, 0.92),
 		Vignette = 0.35, Grain = 0.34,
 		Bloom = { Intensity = 0.26, Radius = 7, Threshold = 0.95 },
@@ -120,14 +123,14 @@ local LOOKS: { [string]: Look } = {
 	Workbench = {
 		Profile = TRACED, Space = "Day", Turn = 0, Sun = 0.4, Near = 0.04, Far = 14000, Hand = 0.12,
 		Ambient = Color3.fromRGB(20, 18, 15),
-		Exposure = 0.35, Contrast = 1.06, Saturation = 0.98,
+		Exposure = -0.1, Contrast = 1.06, Saturation = 0.98,
 		Shadows = Vector3.new(0.98, 1, 1), Highlights = Vector3.new(1.08, 1.01, 0.88),
 		Vignette = 0.42, Grain = 0.32,
 		Bloom = { Intensity = 0.3, Radius = 7, Threshold = 0.95 },
 		Lens = { Radius = 4.5, Range = 0.5 },
 	},
 	Sunrise = {
-		Profile = RASTER, Space = "Sunrise", Turn = 45, Near = 0.2, Far = 14000, Hand = 0.04,
+		Profile = RASTER, Space = "Sunrise", Turn = 23, Near = 0.2, Far = 14000, Hand = 0.04,
 		Exposure = 0.2, Contrast = 1.06, Saturation = 1.05,
 		Shadows = Vector3.new(0.9, 1, 1.12), Highlights = Vector3.new(1.08, 1, 0.9),
 		Vignette = 0.45, Grain = 0.35,
@@ -158,7 +161,8 @@ vec4 Pass(PassInput i) {
 }
 ]]
 
-local Looks = { All = LOOKS }
+-- `Traced` is the profile that stands in for the looks' own traced one, to compare two.
+local Looks = { All = LOOKS, Traced = TRACED }
 
 local bloom: BloomEffect? = nil
 local lens: DepthOfFieldEffect? = nil
@@ -212,7 +216,7 @@ function Looks.Set(name: string, space: Types.SpaceModule): Look
 	if look.Ambient ~= nil or look.OutdoorAmbient ~= nil then
 		Lighting.OutdoorAmbient = look.OutdoorAmbient or Color3.new()
 	end
-	Lighting.RenderingProfile = look.Profile
+	Lighting.RenderingProfile = if look.Profile == TRACED then Looks.Traced else look.Profile
 
 	local size = pictureScale()
 	bloom.Intensity, bloom.Threshold = look.Bloom.Intensity, look.Bloom.Threshold
