@@ -71,7 +71,7 @@ local function FingerAt(number: number, x: number, y: number, z: number): number
 		px, py, pz = px - bone.DX * reach, py - bone.DY * reach, pz - bone.DZ * reach
 		local puff = t * (1 - t) * 4
 		local radius = bone.From + (bone.To - bone.From) * t
-		local distance = sqrt(px * px + py * py + pz * pz) - radius * (0.93 + 0.1 * puff)
+		local distance = sqrt(px * px + py * py + pz * pz) - radius * (0.9 + 0.13 * puff)
 		best = Melt(best, distance, 0.004)
 	end
 	return best

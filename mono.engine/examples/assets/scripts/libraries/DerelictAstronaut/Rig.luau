@@ -526,10 +526,10 @@ function Rig.Sheet(): Fingers
 			function(try)
 				local tip = Rig.SHEET:PointToObjectSpace((Rig.Tip(number, try)))
 				if thumb then
-					-- Its last bone lies along the face, so that the sheet's lower edge is under the pad and
-					-- not in the thumb.
+					-- Its last joint is lifted well off the face, so that the thumb arches over the sheet's lower
+					-- edge and comes down on its pad, a thumb's breadth up the drawing.
 					local joint = Rig.SHEET:PointToObjectSpace(Trace(number, try)[6])
-					return (tip - Vector3.new(0, 0, pad)).Magnitude ^ 2 + (joint.Z - Rig.FINGERS[1].Radii[3] - 0.006) ^ 2 + (try[2] - try[3] - 0.15) ^ 2 * 1e-6
+					return (tip - Vector3.new(0, 0, pad)).Magnitude ^ 2 + (joint.Z - Rig.FINGERS[1].Radii[3] - 0.031) ^ 2 + (try[2] - try[3] - 0.15) ^ 2 * 1e-6
 				end
 				-- Behind the sheet the knuckle stays nearly straight, so that the bend is in the joints there.
 				-- The sheet is bowed, and at the fingers it is 1.6 mm farther back than at the thumb.
