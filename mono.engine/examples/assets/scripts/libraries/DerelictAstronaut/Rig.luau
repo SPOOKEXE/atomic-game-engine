@@ -424,6 +424,37 @@ Rig.PINCHED = CFrame.fromMatrix(
 )
 -- The palm laid flat on a thing: Y is out of the back of the hand. The heel of the thumb gives 4 mm.
 Rig.PALM = CFrame.new(0, -0.04, -0.075)
+-- The same for a hand that leans on its heel with the palm `arch` radians off the thing.
+local HEEL = 0.012
+function Rig.Braced(arch: number): CFrame
+	return CFrame.new(0, Rig.PALM.Y, -HEEL) * CFrame.Angles(-arch, 0, 0) * CFrame.new(0, 0, Rig.PALM.Z + HEEL)
+end
+-- The bends that set the pads of a hand held at `Rig.Braced(arch)` on that thing: heel and fingertips
+-- bear on it and the knuckles stand off, as in a hand that pushes.
+function Rig.Arched(arch: number): Fingers
+	local bends: Fingers = {}
+	local thing = Rig.Braced(arch):Inverse()
+	for number = 1, 5 do
+		local radii = Rig.FINGERS[number].Radii
+		local thumb = number == 1
+		-- No two fingers of a hand are bent the same.
+		local knuckle = 0.26 + 0.05 * number
+		bends[number] = Settle(
+			if thumb then { 0, 0.1, 0.1, 0.3 } else { knuckle, 0.5, 0.3 },
+			{ -0.5, -0.1, -0.35, -0.6 },
+			{ 1.2, 1.2, 0.9, 0.6 },
+			function(try)
+				local tip = thing:PointToWorldSpace((Rig.Tip(number, try))).Y - radii[4] * 0.96
+				if thumb then
+					local joint = thing:PointToWorldSpace(Trace(number, try)[6]).Y - radii[3] * 0.95
+					return tip * tip + joint * joint * 0.2 + (try[1] ^ 2 + try[2] ^ 2 + try[3] ^ 2) * 1e-7 + (try[4] - 0.35) ^ 2 * 1e-6
+				end
+				return tip * tip + (try[1] - knuckle) ^ 2 * 1e-6 + (try[3] - try[2] * 0.55) ^ 2 * 2e-6
+			end
+		)
+	end
+	return bends
+end
 -- The bends that lay the pads of all fingers on the thing under the palm.
 function Rig.Pressed(): Fingers
 	local bends: Fingers = {}

@@ -14,6 +14,10 @@
 --
 --	Astronaut.Places("PullModule", { Handle = handle.CFrame })
 --
+-- For a thing that moves by itself, give a function that says where it is at a second of the clip:
+--
+--	Astronaut.Places("GuideCrate", { Crate = function(seconds) return ... end })
+--
 -- The hand then stays on that place while the hips move. Shoulders are at (+-0.2, 0.43, 0) and an
 -- arm reaches 0.56 from there. A bar place is the middle of the grip: X along the bar, +Y out of the
 -- back of the hand, -Z where the knuckles point. A flat place has +Y out of the back of the hand and
@@ -54,9 +58,14 @@
 --                     0.7 to 3.8 s and then Door (0.1, 0.35, -7). Torch and light are the figure's own.
 -- GuideCrate    5 s   feet down; left hand on Rail (-0.36, 0.10, -0.20), a bar along, held
 --                     0.08 further back with the thumb ahead; right palm on the end of a crate 1.2
---                     long, from 0.9 to 3.35 s. Crate (0.12, 0.33, -1.10) is
---                     the middle of the crate at rest, -Z the way it is pushed. It must then stand at
---                     `crate * Astronaut.Crate(seconds)`, or the palm comes off it.
+--                     long, from 0.9 to 3.35 s. Crate (0.12, 0.33, -1.10) is the middle of the
+--                     crate, -Z the way it is pushed, and `Astronaut.Crate(seconds)` how it goes on
+--                     from there. Give the place as a function if yours goes another way.
+-- SteadyCrate   5 s   feet down, at the end of a hanging crate 1.2 long and 0.84 wide. Crate
+--                     (0, 0.43, -1.12) is its middle with that end on +Z, given as a function if it
+--                     drifts. The left hand is on its left side by the corner from the start, the right
+--                     palm on the end from 0.9 s. It goes along with the end in sidesteps, so it may
+--                     drift up to 0.4 to either side and must stay as far ahead.
 -- RailWalk      5 s   walks in magnet boots at 0.72 m/s, turned to what lies on the right; the right
 --                     hand runs along Rail (0.37, 0.06), a bar along the way at any point of it.
 -- FitChip      6.6 s  stands at a bench; Slot (0.03, 0.17, -0.47) is where the chip ends, in the head
@@ -107,7 +116,7 @@ type State = {
 }
 export type Astronaut = typeof(setmetatable({} :: State, Astronaut))
 
-local placed: { [string]: { [string]: CFrame } } = {}
+local placed: { [string]: Clips.Places } = {}
 local screen: string? = nil
 
 local function Find(clip: string): Clips.Clip
@@ -120,7 +129,7 @@ end
 
 -- Tells a clip where things stand in the world, for every astronaut and from now on. Names left out
 -- keep their place on the body; nil for `places` forgets them all.
-function Astronaut.Places(clip: string, places: { [string]: CFrame }?)
+function Astronaut.Places(clip: string, places: Clips.Places?)
 	local known = Find(clip).Places
 	for name in places or {} do
 		assert(known[name], `the clip "{clip}" has no place "{name}"`)
@@ -243,9 +252,9 @@ end
 function Astronaut.Pose(self: Astronaut, clip: string, seconds: number, frame: CFrame)
 	local found = Find(clip)
 	local known = placed[clip]
-	local shown = found.Act(seconds, function(name: string): CFrame
+	local shown = found.Act(seconds, function(name: string, when: number?): CFrame
 		local place = known and known[name]
-		return if place then frame:ToObjectSpace(place) else found.Places[name]
+		return if place then frame:ToObjectSpace(Clips.Where(place, when or seconds)) else Clips.Where(found.Places[name], when or seconds)
 	end)
 	local solved = Rig.Solve(shown.Body, self._solved)
 	self.Missed = solved.Missed
