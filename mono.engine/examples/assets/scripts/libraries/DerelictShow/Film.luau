@@ -26,18 +26,26 @@ local PLACES: { { Name: string, Origin: CFrame } } = {
 	{ Name = "Bays", Origin = CFrame.new(0, 0, 450) },
 	{ Name = "Breach", Origin = CFrame.new(-400, 0, 450) },
 }
--- Ticks each shot is drawn behind black before the film starts. The images of a rendering
+-- Seconds a piece may take to build before the grey one stands in for it. A busy machine has
+-- been seen to need half a minute.
+local BUILD_LIMIT = 120
+-- Frames each shot is drawn behind black before the film starts. The images of a rendering
 -- profile, the shadow maps and the textures of a set are made on first sight, and no cut
 -- should pay for them.
-local WARM_TICKS = 4
+local WARM_FRAMES = 4
 -- As many more for a shot with traced light. The engine builds what rays meet a little each
 -- frame, and the sun shines through a wall that has none yet. 0 once it does so in time.
-local WARM_TICKS_FOR_RAYS = 30
+local WARM_FRAMES_FOR_RAYS = 30
+-- Ticks one shot waits at most for those frames, and all of them together for a first word
+-- of any picture. A server nobody watches gets none and goes on by its ticks.
+local WARM_LIMIT, WORD_LIMIT = 600, 120
 
 -- What the picture's own script needs to know goes over as attributes of this folder.
 local film = Instance.new("Folder")
 film.Name = "DerelictFilm"
 film:SetAttribute("Black", 1)
+-- While this is on, whoever watches tells of every frame drawn.
+film:SetAttribute("Warm", true)
 film:SetAttribute("Title", 0)
 film:SetAttribute("Line", 0)
 film:SetAttribute("Grain", 0)
@@ -62,33 +70,51 @@ local function library(scene: Instance, name: string): any
 	return result
 end
 
+-- One thing to build. `Make` is given false when the finished one failed, and then clears
+-- away what is left of it and builds the grey one.
+type Piece = { Name: string, Make: (finished: boolean) -> () }
+
 -- Runs every piece of building at once and waits for them all. Most of the time of a piece
 -- goes by waiting for its meshes, so together they take little more than the longest does.
 -- Each starts on a tick of its own, or their first stretches would count as one long one.
--- A piece that fails is told by name, as is one that takes long.
-local function together(pieces: { { Name: string, Make: () -> () } })
+-- A piece that fails, or waits for a mesh that never comes, is told by name and made grey.
+local function together(pieces: { Piece })
 	local left: { [string]: boolean } = {}
+	local work: { [string]: thread } = {}
+	local late = false
 	for _, piece in pieces do
 		left[piece.Name] = true
-		task.spawn(function()
+		work[piece.Name] = task.spawn(function()
 			task.wait()
 			local since = os.clock()
-			local fine, problem = pcall(piece.Make)
+			local fine, problem = pcall(piece.Make, true)
 			-- The clock is read once a tick, so what the next one costs is counted in.
 			task.wait()
-			left[piece.Name] = nil
 			if fine then
 				print(string.format("Derelict: %s %.2f s", piece.Name, os.clock() - since))
 			else
-				warn(`Derelict: {piece.Name} did not build: {problem}`)
+				warn(`Derelict: {piece.Name} did not build and is grey: {problem}`)
+				piece.Make(false)
 			end
+			left[piece.Name] = nil
 		end)
 		task.wait()
 	end
-	local told = os.clock()
+	local started = os.clock()
+	local told = started
 	while next(left) ~= nil do
 		task.wait()
-		if os.clock() - told > 10 then
+		if not late and os.clock() - started > BUILD_LIMIT then
+			late = true
+			for _, piece in pieces do
+				if left[piece.Name] then
+					task.cancel(work[piece.Name])
+					warn(`Derelict: {piece.Name} was not built after {BUILD_LIMIT} s and is grey`)
+					piece.Make(false)
+					left[piece.Name] = nil
+				end
+			end
+		elseif os.clock() - told > 10 then
 			told = os.clock()
 			local names = {}
 			for name in left do
@@ -99,25 +125,10 @@ local function together(pieces: { { Name: string, Make: () -> () } })
 	end
 end
 
--- Runs `make` with the first of two libraries, and where that fails with the grey one.
-local function either<T>(name: string, wanted: T, grey: T, make: (T) -> ()): T
-	local fine, problem = pcall(make, wanted)
-	if fine then
-		return wanted
-	end
-	warn(`Derelict: {name} did not build and is grey: {problem}`)
-	make(grey)
-	return grey
-end
-
 -- Builds everything and gives a director that has it.
 local function build(scene: Instance)
 	task.wait()
 	local started = os.clock()
-	local traced = scene:GetAttribute("Traced")
-	if type(traced) == "string" then
-		Looks.Traced = traced
-	end
 	Looks.Build()
 	Score.Build()
 	-- All are loaded before any is built, as they share the kit and a module loads once.
@@ -139,41 +150,45 @@ local function build(scene: Instance)
 
 	local sets: { Director.Set } = {}
 	local pair: { Types.Figure } = {}
-	local pieces = {
+	local pieces: { Piece } = {
 		{
 			Name = "planet",
-			Make = function()
-				space = either("the planet", space, StandIns.Space, function(module: Types.SpaceModule)
-					module.Build(workspace)
-				end)
+			Make = function(finished: boolean)
+				if not finished then
+					space = StandIns.Space
+				end
+				space.Build(workspace)
 			end,
 		},
 		{
 			-- One after the other, because the second wears the mesh of the first.
 			Name = "astronauts",
-			Make = function()
-				either("the astronaut", figures, Figure, function(module: Types.FigureModule)
-					pair[1] = module.new(workspace)
-					pair[2] = module.new(workspace)
-				end)
+			Make = function(finished: boolean)
+				for _, figure in pair do
+					figure.Model:Destroy()
+				end
+				table.clear(pair)
+				local module = if finished then figures else Figure
+				pair[1] = module.new(workspace)
+				pair[2] = module.new(workspace)
 			end,
 		},
 	}
 	for index, place in places do
+		local root: Model? = nil
 		table.insert(pieces, {
 			Name = "set " .. place.Name,
-			Make = function()
-				local root: Model
-				local module = either(place.Name, modules[index], StandIns.Sets[place.Name], function(one: Types.SetModule)
-					if root ~= nil then
-						root:Destroy()
-					end
-					root = Instance.new("Model")
-					root.Name = "Set" .. place.Name
-					one.Build(root, place.Origin)
-				end)
-				root.Parent = workspace
-				sets[index] = { Module = module, Origin = place.Origin, Root = root }
+			Make = function(finished: boolean)
+				if root ~= nil then
+					root:Destroy()
+				end
+				local module = if finished then modules[index] else StandIns.Sets[place.Name]
+				local made = Instance.new("Model")
+				made.Name = "Set" .. place.Name
+				root = made
+				module.Build(made, place.Origin)
+				made.Parent = workspace
+				sets[index] = { Module = module, Origin = place.Origin, Root = made }
 			end,
 		})
 	end
@@ -222,34 +237,79 @@ local Film = {}
 
 -- @param scene The script the libraries hang under, whose attributes choose what is shown.
 function Film.Run(scene: Instance)
+	local traced = scene:GetAttribute("Traced")
+	if type(traced) == "string" then
+		Looks.Traced = traced
+	end
 	-- What rays meet is built while traced light is drawn and at no other time.
 	Lighting.RenderingProfile = Looks.Traced
 	local director = build(scene)
+	local running = false
+	-- The frames the watcher has drawn since the present cut.
+	local drawn, drawnOf, heard = 0, 0, false
+
+	local tell: () -> ()
+	-- What whoever watches sends: a key, how high the picture is, and while the film warms up
+	-- how many frames of a cut are drawn.
+	control.OnServerEvent:Connect(function(_sender: Player?, what: any, value: any, of: any)
+		if what == "Drawn" and type(value) == "number" and type(of) == "number" then
+			heard, drawn, drawnOf = true, value, of
+		elseif what == "Height" and type(value) == "number" and value >= 1 and value <= 16384 then
+			Looks.Resize(value)
+		end
+		if not running then
+			return
+		end
+		local count = #director.Scenes
+		if what == "Next" then
+			director:Cut(director.Index % count + 1, 0)
+		elseif what == "Back" then
+			-- To the start of this one first, as a player of records does.
+			director:Cut(if director.Seconds > 1 then director.Index else (director.Index - 2) % count + 1, 0)
+		elseif what == "Hold" then
+			director.Hold = not director.Hold
+		elseif what == "Loop" then
+			director.Loop = not director.Loop
+		else
+			return
+		end
+		tell()
+	end)
 
 	-- One held shot needs no other to be ready.
 	local first, only = numberOf(scene, "Shot"), numberOf(scene, "Time") ~= nil or scene:GetAttribute("Loop") == true
+	local silent = 0
 	for index, shown in director.Scenes do
 		if only and shown.Shot.Id ~= (first or 1) then
 			continue
 		end
 		director:Cut(index, shown.Shot.Seconds / 2)
 		local _, traced = Looks.ProfileOf(Looks.All[shown.Shot.Look])
-		for _ = 1, WARM_TICKS + (if traced then WARM_TICKS_FOR_RAYS else 0) do
+		local wanted = WARM_FRAMES + (if traced then WARM_FRAMES_FOR_RAYS else 0)
+		for tick = 1, WARM_LIMIT do
 			task.wait()
+			if not heard then
+				silent += 1
+			end
+			local seen = if drawnOf == director.Cuts then drawn else 0
+			if tick >= wanted and (seen >= wanted or (not heard and silent >= WORD_LIMIT)) then
+				break
+			end
 		end
 	end
 
-	local function tell()
+	function tell()
 		local shot = director:Shot()
 		local card = Titles.At(shot, director.Seconds, director:Length())
-		film:SetAttribute("Black", card.Black)
-		film:SetAttribute("Title", card.Title)
-		film:SetAttribute("Line", card.Line)
+		Director.Put(film, "Black", card.Black)
+		Director.Put(film, "Title", card.Title)
+		Director.Put(film, "Line", card.Line)
 		Score.Step(shot, director.Seconds, 1 - card.Black)
-		film:SetAttribute("Grain", Looks.All[director.Scenes[director.Index].Shot.Look].Grain)
+		Director.Put(film, "Grain", Looks.All[director.Scenes[director.Index].Shot.Look].Grain)
 		-- What the grain is dealt by, so a frame has the same grain each time.
-		film:SetAttribute("Tick", math.floor(director.Seconds * 24))
+		Director.Put(film, "Tick", math.floor(director.Seconds * 24))
 	end
+	film:SetAttribute("Warm", false)
 
 	local counts, counted = scene:GetAttribute("Lamps") == true, 0
 	local function count()
@@ -268,7 +328,7 @@ function Film.Run(scene: Instance)
 			tell()
 			count()
 			print(`Derelict: sheet shot {shown.Shot.Id}`)
-			-- In ticks, so a slow card draws as many frames of each shot as a fast one.
+			-- In ticks, as a frame sequence has so many frames to a tick whatever the card does.
 			for _ = 1, math.round(sheet * 60) + Director.SETTLE_TICKS do
 				task.wait()
 				director:Step(0)
@@ -283,21 +343,7 @@ function Film.Run(scene: Instance)
 		count()
 		print("Derelict: the film starts")
 	end
-
-	control.OnServerEvent:Connect(function(_sender: Player?, what: any)
-		local count = #director.Scenes
-		if what == "Next" then
-			director:Cut(director.Index % count + 1, 0)
-		elseif what == "Back" then
-			-- To the start of this one first, as a player of records does.
-			director:Cut(if director.Seconds > 1 then director.Index else (director.Index - 2) % count + 1, 0)
-		elseif what == "Hold" then
-			director.Hold = not director.Hold
-		elseif what == "Loop" then
-			director.Loop = not director.Loop
-		end
-		tell()
-	end)
+	running = true
 
 	local around = numberOf(scene, "Cuts")
 	RunService.Heartbeat:Connect(function(delta: number)

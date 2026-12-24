@@ -4,7 +4,7 @@
 -- Everything a look changes is a value the next frame reads. Nothing is made, taken away
 -- or compiled at a cut, so none can flash or come late: the effects stand under `Lighting`
 -- from the start, and the grade is one shader whose parameters change. The exception is
--- the rendering profile, whose images are made on first use, so `Derelict.luau` shows each
+-- the rendering profile, whose images are made on first use, so `Film.luau` shows each
 -- look once behind black before the film starts.
 local Lighting = game:GetService("Lighting")
 local Types = require(script.Parent.Types)
@@ -48,7 +48,6 @@ export type Look = {
 	Fog: { Color: Color3, Start: number, HazeDistance: number }?,
 }
 
-local NEUTRAL = Vector3.one
 local TRACED, RASTER = "Ray Traced Quality", "Raster Upscaled"
 
 -- Over the camera's shoulder in the shots of the whole station.
@@ -194,11 +193,28 @@ function Looks.Build()
 	grade = pass
 end
 
--- How high the picture is against one of 1080 lines, 1 where nobody has a camera yet.
-local function pictureScale(): number
-	local camera = workspace.CurrentCamera :: Camera?
-	local height = if camera ~= nil then camera.ViewportSize.Y else 0
-	return if height > 0 then height / 1080 else 1
+-- How high the picture is against one of 1080 lines. Only who watches knows, and tells.
+local scale = 1
+local worn: Look? = nil
+
+local function radii()
+	local look, glow, blur, beams = worn, bloom, lens, rays
+	if look == nil or glow == nil or blur == nil or beams == nil then
+		return
+	end
+	glow.Radius = look.Bloom.Radius * scale
+	if look.Lens ~= nil then
+		blur.Radius = look.Lens.Radius * scale
+	end
+	if look.Rays ~= nil then
+		beams.Radius = look.Rays.Radius * scale
+	end
+end
+
+-- Fits what is measured in pixels to a picture so many lines high.
+function Looks.Resize(height: number)
+	scale = height / 1080
+	radii()
 end
 
 -- Puts a look on. `space` is asked first, because a look may change its light.
@@ -218,18 +234,17 @@ function Looks.Set(name: string, space: Types.SpaceModule): Look
 	end
 	Lighting.RenderingProfile = Looks.ProfileOf(look)
 
-	local size = pictureScale()
 	bloom.Intensity, bloom.Threshold = look.Bloom.Intensity, look.Bloom.Threshold
-	bloom.Radius = look.Bloom.Radius * size
 	lens.Enabled = look.Lens ~= nil
 	if look.Lens ~= nil then
-		lens.Intensity, lens.Radius = 1, look.Lens.Radius * size
+		lens.Intensity = 1
 	end
 	rays.Enabled = look.Rays ~= nil
 	if look.Rays ~= nil then
 		rays.Intensity, rays.Threshold = look.Rays.Intensity, look.Rays.Threshold
-		rays.Radius = look.Rays.Radius * size
 	end
+	worn = look
+	radii()
 	fog.Enabled = look.Fog ~= nil
 	if look.Fog ~= nil then
 		fog.Color, fog.Start, fog.HazeDistance = look.Fog.Color, look.Fog.Start, look.Fog.HazeDistance

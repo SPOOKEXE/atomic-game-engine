@@ -131,8 +131,11 @@ end
 workspace.CurrentCamera = cameras[1]
 cameras[1].CameraType, cameras[2].CameraType = Enum.CameraType.Scriptable, Enum.CameraType.Scriptable
 
+local control = film:WaitForChild("Control", 10) :: RemoteEvent?
+
 local lastCut = 0
 local framesSinceCut = 0
+local turn = 1
 -- After the tick that moved the scene and before the frame that shows it, so camera and
 -- scene are of one moment.
 RunService:BindToRenderStep("DerelictCamera", Enum.RenderPriority.Camera, function()
@@ -141,7 +144,11 @@ RunService:BindToRenderStep("DerelictCamera", Enum.RenderPriority.Camera, functi
 	if cut == 0 or typeof(view) ~= "CFrame" then
 		return
 	end
-	local camera = cameras[cut % 2 + 1]
+	-- By turns and not by the number of the cut, as there may be two cuts between two frames.
+	if cut ~= lastCut then
+		turn = 3 - turn
+	end
+	local camera = cameras[turn]
 	framesSinceCut += 1
 	if cut ~= lastCut then
 		lastCut = cut
@@ -162,9 +169,13 @@ RunService:BindToRenderStep("DerelictCamera", Enum.RenderPriority.Camera, functi
 	camera:SetAttribute("Shot", read("Shot"))
 	camera:SetAttribute("Seconds", read("Seconds"))
 	camera:SetAttribute("Held", film:GetAttribute("Held") == true)
+	-- The film waits behind black until each shot has been drawn so many times.
+	if control ~= nil and film:GetAttribute("Warm") == true then
+		control:FireServer("Drawn", framesSinceCut, cut)
+	end
 end)
 
-local lastTick = -1
+local lastTick, lastHeight = -1, 0
 RunService.RenderStepped:Connect(function()
 	local size = overlay.AbsoluteSize
 	if size.X > 0 and size.Y > 0 then
@@ -172,6 +183,10 @@ RunService.RenderStepped:Connect(function()
 		top.Size, bottom.Size = UDim2.fromScale(1, bar), UDim2.fromScale(1, bar)
 		title.TextSize = math.round(size.Y * 0.075)
 		line.TextSize = math.round(size.Y * 0.021)
+		if size.Y ~= lastHeight and control ~= nil then
+			lastHeight = size.Y
+			control:FireServer("Height", size.Y)
+		end
 	end
 	local rough = if film:GetAttribute("Noisy") == true then math.max(1 - framesSinceCut / SETTLE_FRAMES, 0) else 0
 	black.BackgroundTransparency = 1 - math.max(read("Black"), rough * SETTLE_DIM)
@@ -195,7 +210,6 @@ local KEYS = {
 	[Enum.KeyCode.Space] = "Hold",
 	[Enum.KeyCode.L] = "Loop",
 }
-local control = film:WaitForChild("Control", 10) :: RemoteEvent?
 UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
 	local what = KEYS[input.KeyCode]
 	if not processed and what ~= nil and control ~= nil then

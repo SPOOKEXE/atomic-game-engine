@@ -118,10 +118,6 @@ function Figure.new(parent: Instance): Types.Figure
 	return (self :: any) :: Types.Figure
 end
 
-function Figure.Play(self: any, clip: string, frame: CFrame?)
-	self:Pose(clip, 0, frame or self.Frame or CFrame.identity)
-end
-
 -- Places on the body, near enough to those of the real one.
 local MARKS: { [string]: CFrame } = {
 	Tether = CFrame.new(0, 0.05, -0.2),
