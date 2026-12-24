@@ -46,27 +46,50 @@ local function latch(batch: Batch, patch: Patch, u: number, y: number)
 	end
 end
 
+-- How the leaf of a locker is worn: dirt in its joins, up from the floor and run down from
+-- the latch, and paint gone where hands took hold of latch and edge.
+local function handled(w: number, h: number, reach: number): Forms.Wear
+	return function(u: number, y: number): (number, number)
+		local dirt = Forms.Joins(w, h, u, y) + 1.2 * math.exp(-y / 0.25) + 0.5 * math.exp(-(h - y) / 0.1)
+		local below = reach - 0.12 - y
+		if below > 0 then
+			dirt += 1.2 * math.exp(-((u - 0.075) / 0.05) ^ 2 - below / 0.22)
+		end
+		local by = math.exp(-((u - 0.14) / 0.075) ^ 2 - ((y - reach) / 0.17) ^ 2)
+		local edge = math.exp(-(math.min(u, w - u) / 0.03) ^ 2 - ((y - reach) / 0.34) ^ 2)
+		return math.max(by, edge) * 1.3, dirt + by * 0.8
+	end
+end
+
 -- One door of a locker on its patch, `number` over it.
-local function door(batch: Batch, patch: Patch, surface: string, number: number)
+local function door(batch: Batch, patch: Patch, surface: string, number: number, apart: number)
 	local w, h = patch.Width, patch.Height
 	Kit.Piece(batch)
-	Shape.Plate(batch, surface, patch, 0.006, 0.006, w - 0.006, h - 0.006, 0.022, 0.007)
+	Forms.Leaf(batch, surface, Greeble.Part(patch, 0.006, 0.006, w - 0.006, h - 0.006), 0.022, 0.007, apart, handled(w - 0.012, h - 0.012, h * 0.52))
 	local face = Greeble.Part(patch, 0, 0, w, h, 0.022)
-	if batch.Detail < 0.5 then
+	if batch.Detail < 0.4 then
 		Shape.Plate(batch, "Black", face, w * 0.3, h - 0.34, w * 0.75, h - 0.18, 0.004)
 		Shape.Plate(batch, "Black", face, 0.05, h * 0.5 - 0.1, 0.12, h * 0.5 + 0.1, 0.03)
 		return
 	end
-	-- A raised field on the leaf, vents up and down.
-	Greeble.Vent(batch, "Black", Greeble.Part(face, w * 0.26, h - 0.3, w * 0.82, h - 0.15), 0.01)
-	Greeble.Vent(batch, "Black", Greeble.Part(face, w * 0.26, 0.12, w * 0.82, 0.3), 0.01)
+	-- Vents up and down, their blades of bare metal, so that they stand out from the dark behind.
+	Greeble.Vent(batch, "Metal", Greeble.Part(face, w * 0.26, h - 0.3, w * 0.82, h - 0.15), 0.01)
+	Greeble.Vent(batch, "Metal", Greeble.Part(face, w * 0.26, 0.12, w * 0.82, 0.3), 0.01)
 	Mark.Text(batch, face, w * 0.54, h - 0.08, tostring(number), { Height = 0.045, Ink = "InkBlack" })
 	latch(batch, face, 0.075, h * 0.52)
 	for _, y in { 0.2, h - 0.24 } do
 		Kit.Piece(batch)
-		Shape.Cylinder(batch, "Metal", patch.At(w - 0.004, y, 0.026), 0.009, 0.11)
+		Shape.Cylinder(batch, "Metal", patch.At(w - 0.006, y, 0.028), 0.011, 0.12, { Sides = 8 })
 	end
 	if batch.Detail >= 1 then
+		-- The plate of the locker, held by two rivets.
+		local plate = Greeble.Part(face, w * 0.54 - 0.1, h - 0.425, w * 0.54 + 0.1, h - 0.365)
+		Kit.Piece(batch)
+		Shape.Plate(batch, "Aluminium", plate, 0, 0, plate.Width, plate.Height, 0.003, 0.001)
+		Mark.Text(batch, plate, plate.Width / 2, plate.Height / 2, string.format("C-%d / 209", number), { Height = 0.024, Ink = "InkBlack", Lift = 0.003 })
+		for _, u in { 0.012, plate.Width - 0.012 } do
+			Shape.Screw(batch, "Metal", plate.At(u, plate.Height / 2, 0.003), 0.005)
+		end
 		for _, place in { { 0.03, 0.03 }, { w - 0.03, 0.03 }, { 0.03, h - 0.03 }, { w - 0.03, h - 0.03 } } do
 			Shape.Screw(batch, "Metal", face.At(place[1], place[2], 0), 0.007)
 		end
@@ -112,7 +135,7 @@ local function lockers(batch: Batch, bay: number, tones: { string }, first: numb
 	local row = Forms.Wall(true, FRONT - 0.022, near, far, low, high)
 	local wide = row.Width / #tones
 	for index, tone in tones do
-		door(batch, Greeble.Part(row, (index - 1) * wide, 0, index * wide, row.Height), tone, first + index - 1)
+		door(batch, Greeble.Part(row, (index - 1) * wide, 0, index * wide, row.Height), tone, first + index - 1, if bay == 1 then 0.1 else 0.2)
 	end
 	shelf(batch, near, far, high + 0.05)
 	return row, wide
@@ -137,7 +160,7 @@ local function rack(batch: Batch, bay: number)
 			Shape.Plate(batch, if random:NextNumber() < 0.75 then "White" else "Aluminium", cell, 0, 0, cell.Width, cell.Height, 0.05, 0.006)
 			local face = Greeble.Part(cell, 0, 0, cell.Width, cell.Height, 0.05)
 			Greeble.Vent(batch, "Black", Greeble.Part(face, 0.04, 0.05, cell.Width - 0.04, cell.Height * 0.6), 0.012)
-			if batch.Detail < 0.5 then
+			if batch.Detail < 0.4 then
 				continue
 			end
 			Shape.Plate(batch, "Black", face, 0.05, cell.Height * 0.72, cell.Width - 0.05, cell.Height * 0.82, 0.005)
@@ -169,7 +192,14 @@ local function hatch(batch: Batch, pins: Pins)
 	local leaf = Forms.Wall(true, FRONT - 0.07, z0, z1, 0.16, 2.28)
 	Shape.Doorway(batch, leaf.At(leaf.Width / 2, leaf.Height / 2, 0.01), leaf.Width - 0.02, leaf.Height - 0.02, { Corner = 0.2, Frame = 0.08, Depth = 0.08, Surface = "Black", Bolts = 0.2 })
 	Kit.Piece(batch)
-	Shape.Plate(batch, "White", leaf, 0.05, 0.05, leaf.Width - 0.05, leaf.Height - 0.05, 0.07, 0.02)
+	-- Paint is gone round the wheel and behind the rail, where everybody took hold.
+	local w, h = leaf.Width - 0.1, leaf.Height - 0.1
+	Forms.Leaf(batch, "White", Greeble.Part(leaf, 0.05, 0.05, leaf.Width - 0.05, leaf.Height - 0.05), 0.07, 0.02, 0.13, function(u: number, y: number): (number, number)
+		local far = Vector2.new(u + 0.05 - leaf.Width * 0.6, y + 0.05 - leaf.Height * 0.56).Magnitude
+		local wheel = math.exp(-((far - 0.24) / 0.07) ^ 2)
+		local rail = math.exp(-((u - 0.21) / 0.1) ^ 2 - ((y - leaf.Height * 0.55) / 0.42) ^ 2)
+		return math.max(wheel, rail) * 1.25, Forms.Joins(w, h, u, y) + math.max(wheel, rail) * 0.6 + 1.1 * math.exp(-y / 0.3) + 0.7 * math.exp(-(math.max(far - 0.19, 0) / 0.05))
+	end)
 	local face = Greeble.Part(leaf, 0, 0, leaf.Width, leaf.Height, 0.07)
 	-- Dogs along both sides.
 	for side = 0, 1 do
@@ -230,9 +260,9 @@ end
 local function redLamp(batch: Batch, door_: number): Vector3
 	local z = -Plan.Bay * door_ + Plan.DoorDeep / 2
 	local patch = Forms.Facing(-HALF, -Plan.DoorWide / 2 - 0.17, 0, HIGH, z)
-	local at = patch.At(patch.Width - 0.13, 1.98, 0)
+	local at = patch.At(patch.Width - 0.13, Plan.RedLampY, 0)
 	Kit.Piece(batch)
-	Shape.Plate(batch, "Black", patch, patch.Width - 0.195, 1.88, patch.Width - 0.065, 2.08, 0.025, 0.012)
+	Shape.Plate(batch, "Black", patch, patch.Width - 0.195, Plan.RedLampY - 0.1, patch.Width - 0.065, Plan.RedLampY + 0.1, 0.025, 0.012)
 	Shape.Tank(batch, "LampRed", at * CFrame.new(0, 0, 0.055), 0.042, 0.15)
 	for index = -2, 2 do
 		local high = index * 0.03
@@ -274,7 +304,7 @@ function Fittings.Bay(batch: Batch, pins: Pins, bay: number)
 		return
 	end
 	local row, wide = lockers(batch, bay, TONES[(bay - 1) % #TONES + 1], 11 + (bay - 1) * 5)
-	if batch.Detail < 0.5 then
+	if batch.Detail < 0.4 then
 		return
 	end
 	local face = Greeble.Part(row, 0, 0, row.Width, row.Height, 0.022)
@@ -282,15 +312,16 @@ function Fittings.Bay(batch: Batch, pins: Pins, bay: number)
 		pin(pins, face, name, (index - 1 + share) * wide, y, size, degrees)
 	end
 	if bay == 1 then
-		on(1, "Roster", 0.6, 0.62, 0.2, -2)
 		on(1, "Tape", 0.6, 1.32, 0.16, 1)
-		on(2, "NoteB", 0.56, 1.28, 0.2, 4)
-		on(2, "Tape", 0.6, 0.5, 0.15, 7)
+		on(2, "NoteB", 0.56, 1.2, 0.2, 4)
 		on(3, "Tag", 0.62, 1.18, 0.13, -1)
-		on(4, "NoteA", 0.62, 0.74, 0.18, -5)
-		on(4, "Tag", 0.6, 1.24, 0.12, 0)
-		on(5, "Tape", 0.6, 1.26, 0.15, -2)
-		on(5, "PhotoBack", 0.6, 0.66, 0.17, 3)
+		on(3, "PhotoBack", 0.6, 0.66, 0.17, 3)
+		on(4, "Tag", 0.62, 1.2, 0.12, 0)
+		on(4, "NoteA", 0.62, 0.8, 0.18, -5)
+		-- The last one is the wall beside the camera of shot 7. The list hangs in the patch of sun.
+		on(5, "Tape", 0.6, 1.31, 0.15, -2)
+		on(5, "Tag", 0.63, 1.17, 0.13, 1)
+		on(5, "Roster", 0.62, 0.82, 0.22, 2)
 	else
 		on(1, "Tape", 0.6, 1.28, 0.15, -3)
 		on(2, "Tag", 0.6, 1.22, 0.13, 0)

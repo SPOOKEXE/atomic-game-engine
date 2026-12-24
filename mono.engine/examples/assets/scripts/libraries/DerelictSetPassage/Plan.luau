@@ -21,6 +21,8 @@ local Plan = {
 	DoorLow = 0.06,
 	DoorCorner = 0.44,
 	DoorDeep = 0.34,
+	-- The red lamps left of the doorways. Any higher and the frame of shot 7 cuts them.
+	RedLampY = 1.86,
 	-- The slot of a window: its middle, its size, the depth of the wall it is cut in and the
 	-- bars that part it.
 	WindowY = 1.74,
