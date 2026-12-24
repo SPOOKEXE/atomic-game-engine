@@ -75,6 +75,26 @@ float Weave(vec2 at, float pitch, float pixel) {
 	return seen <= 0.0 ? 0.0 : Threads(at, pitch) * pitch * 0.034 * seen;
 }
 
+// The heavy yarns of a sleeve's outer cloth, each a bundle of the threads above: 0 in the mean, more on the
+// back of a yarn. The film is drawn smaller than it is shown, so of a sleeve that fills the picture these
+// are what is left. They are gone before a yarn is a pixel and a half wide, or they would crawl when the
+// arm moves. Their number round the arm is the same everywhere: counted in metres they would run in
+// rings where the sleeve is wide at the elbow. `round` tells a sleeve.
+const float YARN = 0.0017;
+
+float NearYarns(float pixel) {
+	return 1.0 - smoothstep(YARN * 0.46, YARN * 0.68, pixel);
+}
+
+float Yarns(vec3 p, float round, float pixel) {
+	float seen = round < 0.5 ? 0.0 : NearYarns(pixel);
+	if (seen <= 0.0) return 0.0;
+	vec2 yarn = vec2(atan(p.y, p.x) * 0.068, p.z) / YARN * 3.14159265;
+	vec2 back = sin(yarn);
+	float over = smoothstep(-0.25, 0.25, back.x * back.y);
+	return (mix(back.y * back.y, back.x * back.x, over) - 0.5) * seen;
+}
+
 float Bump(float x) {
 	return exp(-x * x);
 }
@@ -99,6 +119,31 @@ float Pinches(vec3 p, float pixel) {
 	float off = (LookNoise(vec3(p.xy * 7.0 + 21.0, p.z * 27.0 + wander * 2.6)) - 0.5) / 27.0;
 	float kept = smoothstep(0.46, 0.84, LookNoise(p * vec3(17.0, 17.0, 21.0) + 17.0));
 	return exp(-abs(off) / max(off > 0.0 ? 0.0012 : 0.0052, pixel * 0.5)) * kept;
+}
+
+// One sharp fold over a sleeve between two places on its cloth, steep on one side, and running out at
+// both ends. 1 in the bottom of it.
+float Drag(vec2 at, vec2 from, vec2 to, float bow, float pixel) {
+	vec2 run = to - from;
+	float far = length(run);
+	run /= far;
+	float t = dot(at - from, run) / far;
+	if (t <= 0.0 || t >= 1.0) return 0.0;
+	float off = (at.x - from.x) * run.y - (at.y - from.y) * run.x + bow * 4.0 * t * (1.0 - t)
+		+ 0.004 * (LookNoise(vec3(at * 60.0, 5.0)) - 0.5);
+	return exp(-abs(off) / max(off > 0.0 ? 0.0022 : 0.0100, pixel)) * smoothstep(0.0, 0.22, t) * (1.0 - smoothstep(0.45, 1.0, t));
+}
+
+// The folds that the wrist device and the bent elbow pull into a sleeve. The mesh has the broad ones.
+// These are for a camera a hand's breadth away and go out with the yarns.
+float Dragged(vec3 p, float round, float pixel) {
+	float seen = NearYarns(pixel);
+	if (seen <= 0.0 || round < 0.5 || p.z < 0.22 || p.z > 0.36) return 0.0;
+	vec2 at = vec2(atan(p.y, p.x) * 0.06, p.z);
+	float fold = Drag(at, vec2(0.082, 0.350), vec2(0.046, 0.246), 0.006, pixel);
+	fold = max(fold, 0.9 * Drag(at, vec2(0.050, 0.345), vec2(0.008, 0.250), -0.005, pixel));
+	fold = max(fold, 0.8 * Drag(at, vec2(-0.006, 0.290), vec2(0.074, 0.306), 0.006, pixel));
+	return fold * seen;
 }
 
 // Creases smaller still. Only a close camera sees the last of them, so only there are they paid for.
@@ -220,7 +265,8 @@ float ClothHeight(vec3 p, vec3 flat_, int kind, int finger, vec3 sewn, float pix
 	if (kind == GLOVE) return weave + GloveHeight(p, finger, pixel);
 	if (kind == STRAP) return weave + Crumple(p, pixel) * 0.08;
 	float gathered = (Pucker(sewn.x, at.y) + Pucker(sewn.y, at.x)) * 0.00062;
-	float pressed = kind == CLOTH ? Pinches(p, pixel) * 0.0040 : 0.0;
+	float pressed = kind == CLOTH ? Pinches(p, pixel) * 0.0040 + Dragged(p, sewn.z, pixel) * 0.0075 : 0.0;
+	if (kind == CLOTH) weave += Yarns(p, sewn.z, thread) * YARN * 0.055;
 	return weave + gathered - pressed + (Folds(p) * 0.0078 + Crumple(p, pixel) * 1.5) * (kind == ORANGE ? 0.55 : 1.0);
 }
 
@@ -428,7 +474,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			slope.y = ClothHeight(p + aside * reach, abs(lay), kind, finger, sewn, pixel, thread) - height;
 			slope /= reach;
 		}
-		float valley = clamp(-fold, 0.0, 1.0), pinch = kind == CLOTH ? Pinches(p, pixel) : 0.0;
+		float valley = clamp(-fold, 0.0, 1.0), pinch = kind == CLOTH ? max(Pinches(p, pixel), Dragged(p, i.MeshUV.y, pixel)) : 0.0;
 		float stitches = 0.0, rubber = 0.0, hollow = 0.0, sewnIn = 0.0;
 		if (kind == GLOVE) {
 			vec3 q = OnFinger(p, finger);
@@ -485,6 +531,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			float seen = 1.0 - smoothstep(pitch * 0.25, pitch * 0.75, drawn);
 			if (seen > 0.0) colour *= 1.0 + 0.17 * seen * (1.0 - rubber) * (Threads(Laid(p, abs(lay), kind == GLOVE ? 0.0 : i.MeshUV.y), pitch) - 0.62);
 		}
+		if (kind == CLOTH) colour *= 1.0 + 0.16 * Yarns(p, i.MeshUV.y, drawn);
 		colour *= 1.0 - 0.38 * max(sewnIn, 0.55 * pinch);
 		o.Occlusion *= 1.0 - 0.35 * pinch;
 		// Dirt keeps to the hollows of the small folds, and less light gets there.
