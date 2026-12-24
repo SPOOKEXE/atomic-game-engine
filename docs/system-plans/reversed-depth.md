@@ -1,8 +1,8 @@
 # Reversed scene depth plan
 
 **Status: built.** The scene's depth image holds 1 at the near plane and 0 at the far plane. Before v0.28 it was the
-other way round, and "today" below means that. Numbers are marked measured, calculated, target or guess. What is
-measured is the depth before the change.
+other way round, and "today" below means that. Numbers are marked measured, calculated, target or guess. What was
+measured after the change stands under Results.
 
 ## Goal
 
@@ -130,6 +130,39 @@ Each is a commit that builds and passes.
 - D24 and D16 are each forced once, if the device takes them.
 - A walk of 18 km at a near plane of 0.1 m shows no dark hillsides, and a view of 100 km shows its horizon.
 - GPU time is compared for each pass, not only for each frame. A wrong early depth test shows there. Target: no change.
+
+## Results
+
+Measured on 2026-12-24 on an RTX 4090 with the dev preset. "Old" is the same source with the old direction put back.
+
+- **Pictures.** Of 1,143 test pictures 28 differ by more than the target. All are trees 20 m off on a ground made of
+  one flat piece 6 km wide, and the worst is 1.57 of 255.
+- **Why those 28.** The old depth puts that ground 0.1% too near, 11 mm at 10 m, so the edges of the leaves' shadows
+  on it move. It places the eye 5.406 m above the ground and the new one 5.412 m, which is where the scene has it. The
+  old program given the new program's distances draws the new picture to 0.006 of 255 on average, and the other way
+  round. In the worst picture 17,153 of 17,399 changed pixels are ground. The step of the stored depth is not the
+  cause: the new depth rounded to the old one's steps moves the picture by 0.005. The new program with an eighth
+  of the old error is 0.063 off, with a quarter 0.123, and with all of it 0.464.
+- **Far off.** Two walls 1 m apart at 18 km sort right, and a lamp in front of them lights its circle on the nearer
+  one. The old direction fails both. Over 18 km of hills at a near plane of 0.1 m, and 90 km down a long lens, no
+  pixel is darker or lighter than with a near plane of 10 m. The old direction fails at each of the five stops.
+- **Clicks.** The ray of a pixel hits what the picture's depth shows there, from 0.6 m to 18 km, to 1 part in 10,000
+  and a millimetre. Parallel rays, whose depth has the same steps everywhere, add 2 cm.
+- **Occlusion.** In a world of 1,697 boxes 1,329 are drawn, 1,337 before. The eight are boxes 2 m or 20 m behind a
+  wall 3.3 to 14.4 km off. No other box changed, and no pixel.
+- **GPU time.** No clear change in any pass, at 1440p and a near plane of 0.1 m. In the village no pass is slower by
+  more than its runs differ among themselves. On the island from the air most passes read up to 3% higher, those of the
+  shadow maps too, which did not change. With two runs each that is more likely the card's clock than the depth (guess).
+
+  | View | Runs each | Old | New |
+  |---|---|---|---|
+  | Village, street | 6 | 0.511 ms | 0.501 ms |
+  | Village, above | 6 | 2.785 ms | 2.755 ms |
+  | Island, shore | 2 | 1.316 ms | 1.295 ms |
+  | Island, above | 2 | 1.416 ms | 1.450 ms |
+
+- **Mirrors and portals gain little.** Their near plane is oblique, which leaves the far end between 0 and 1 and not
+  near 0. At 60 km a place seen through one is still 45 to 70 m off.
 
 ## Before: projected decals
 
