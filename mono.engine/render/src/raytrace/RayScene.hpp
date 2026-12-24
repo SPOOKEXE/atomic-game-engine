@@ -542,6 +542,11 @@ namespace engine::render {
 		bool Crowded = false;
 		std::shared_ptr<const std::vector<Identity>> Named;
 		uint32_t PosesWaiting = 0;
+		// Parts with a mesh of their own, in the order of their rows, and a hash of the
+		// joints of each. `PosedDirty` when some part got such a mesh or lost it.
+		std::vector<uint32_t> PosedParts;
+		std::vector<uint64_t> PoseHashes;
+		bool PosedDirty = false;
 		// By owner and name, and how coarse.
 		std::map<std::pair<uint64_t, uint32_t>, HeldMesh> Meshes;
 		// Some mesh is worn by nobody.

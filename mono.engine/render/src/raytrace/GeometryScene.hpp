@@ -471,8 +471,10 @@ namespace engine::render {
 		// Claims room for a tree's nodes and writes them.
 		GeometryRange ClaimNodes(std::span<const BvhNode> nodes);
 		// Writes the mesh's triangles where its corners are now, and refits its
-		// boxes.
+		// boxes. Touches nothing that is another mesh's.
 		void Refit(Mesh &mesh);
+		// Refits the meshes whose poses have waited longest, on every thread.
+		void RefitPoses(const GeometryBudget &budget, GeometryUpdate &report);
 		void ReleaseTree(Mesh &mesh);
 		void Detach(uint32_t slot);
 		// Writes a slot's row and box from its source.

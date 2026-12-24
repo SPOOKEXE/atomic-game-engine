@@ -685,10 +685,9 @@ namespace engine::render {
 		if (posed) {
 			Refit(mesh);
 			mesh.BuiltCost = BvhCost(std::span(BottomNodes).subspan(mesh.Nodes.First, mesh.Nodes.Count));
-		} else {
-			Note(Changes.Triangles, mesh.Tree.First, mesh.Tree.Count);
-			Note(Changes.MeshNodes, mesh.Nodes.First, mesh.Nodes.Count);
 		}
+		Note(Changes.Triangles, mesh.Tree.First, mesh.Tree.Count);
+		Note(Changes.MeshNodes, mesh.Nodes.First, mesh.Nodes.Count);
 		if (!sameGeometry) {
 			Version += mesh.Users.empty() ? 0 : 1;
 			++mesh.Revision;
@@ -701,13 +700,26 @@ namespace engine::render {
 
 	void GeometryScene::Refit(Mesh &mesh) {
 		const bool posed = mesh.Built == mesh.Shape;
-		WriteRows(
-			*mesh.Built,
-			posed && !mesh.Positions.empty() ? mesh.Positions : mesh.Built->Positions,
-			posed && !mesh.Normals.empty() ? mesh.Normals : mesh.Built->Normals,
-			*mesh.Order,
-			TriangleRows.data() + mesh.Tree.First,
-			CornerRows.data() + size_t(mesh.Tree.First) * 3
+		const std::span<const glm::vec3> positions =
+			posed && !mesh.Positions.empty() ? mesh.Positions : mesh.Built->Positions;
+		const std::span<const glm::vec3> normals =
+			posed && !mesh.Normals.empty() ? mesh.Normals : mesh.Built->Normals;
+		// A large mesh has more threads than the one that `RefitPoses` gives it.
+		constexpr size_t GRAIN = 2048;
+		parallel::Jobs::For(
+			mesh.Tree.Count,
+			GRAIN,
+			[&](size_t begin, size_t end) {
+				WriteRows(
+					*mesh.Built,
+					positions,
+					normals,
+					std::span(*mesh.Order).subspan(begin, end - begin),
+					TriangleRows.data() + mesh.Tree.First + begin,
+					CornerRows.data() + (size_t(mesh.Tree.First) + begin) * 3
+				);
+			},
+			GRAIN * 2
 		);
 		for (uint32_t step = mesh.Nodes.Count; step-- > 0 && mesh.Tree.Count > 0;) {
 			BvhNode &node = BottomNodes[mesh.Nodes.First + step];
@@ -726,8 +738,57 @@ namespace engine::render {
 			node.Minimum = box.Minimum;
 			node.Maximum = box.Maximum;
 		}
-		Note(Changes.Triangles, mesh.Tree.First, mesh.Tree.Count);
-		Note(Changes.MeshNodes, mesh.Nodes.First, mesh.Nodes.Count);
+	}
+
+	void GeometryScene::RefitPoses(const GeometryBudget &budget, GeometryUpdate &report) {
+		if (PoseQueue.empty()) return;
+		ENGINE_PROFILE_CAT("ray scene refits", core::ProfileCategory::Render);
+		struct Refitted {
+			uint32_t Mesh;
+			float Cost = 0.0f;
+		};
+		std::vector<Refitted> chosen;
+		uint64_t triangles = 0;
+		for (size_t waiting = PoseQueue.size(); waiting > 0; --waiting) {
+			const uint32_t index = PoseQueue.front();
+			Mesh &mesh = Meshes[index];
+			// Waits for its tree: the build reads the pose when it publishes.
+			if (!mesh.Order || mesh.Built != mesh.Shape) {
+				PoseQueue.pop_front();
+				PoseQueue.push_back(index);
+				continue;
+			}
+			if (triangles > 0 && triangles + mesh.Tree.Count > budget.RefitTriangles) break;
+			triangles += std::max(mesh.Tree.Count, 1u);
+			PoseQueue.pop_front();
+			mesh.PoseQueued = false;
+			chosen.push_back({index});
+		}
+		// Each has rows and boxes of its own.
+		parallel::Jobs::For(
+			chosen.size(),
+			1,
+			[&](size_t begin, size_t end) {
+				for (Refitted &refitted : std::span(chosen).subspan(begin, end - begin)) {
+					Mesh &mesh = Meshes[refitted.Mesh];
+					Refit(mesh);
+					refitted.Cost =
+						BvhCost(std::span(BottomNodes).subspan(mesh.Nodes.First, mesh.Nodes.Count));
+				}
+			},
+			triangles * WRITE_COST < WORTH_SHARING ? std::numeric_limits<size_t>::max() : 2
+		);
+		for (const auto &[index, cost] : chosen) {
+			Mesh &mesh = Meshes[index];
+			Note(Changes.Triangles, mesh.Tree.First, mesh.Tree.Count);
+			Note(Changes.MeshNodes, mesh.Nodes.First, mesh.Nodes.Count);
+			++mesh.Revision;
+			Version += mesh.Users.empty() ? 0 : 1;
+			++report.MeshesRefitted;
+			for (const uint32_t slot : mesh.Users)
+				Place(slot);
+			if (cost > mesh.BuiltCost * budget.RebuildCost) QueueBuild(index);
+		}
 	}
 
 	// --- Instances ------------------------------------------------------------
@@ -1161,29 +1222,7 @@ namespace engine::render {
 		report.MeshesBuilt = std::exchange(CameBuilt, 0);
 		BuildMeshes(std::max<uint64_t>(budget.MeshWork, 1), report);
 
-		uint64_t triangles = 0;
-		for (size_t waiting = PoseQueue.size(); waiting > 0; --waiting) {
-			const uint32_t index = PoseQueue.front();
-			Mesh &mesh = Meshes[index];
-			// Waits for its tree: the build reads the pose when it publishes.
-			if (!mesh.Order || mesh.Built != mesh.Shape) {
-				PoseQueue.pop_front();
-				PoseQueue.push_back(index);
-				continue;
-			}
-			if (triangles > 0 && triangles + mesh.Tree.Count > budget.RefitTriangles) break;
-			triangles += std::max(mesh.Tree.Count, 1u);
-			PoseQueue.pop_front();
-			mesh.PoseQueued = false;
-			Refit(mesh);
-			++mesh.Revision;
-			Version += mesh.Users.empty() ? 0 : 1;
-			++report.MeshesRefitted;
-			for (const uint32_t slot : mesh.Users)
-				Place(slot);
-			const float cost = BvhCost(std::span(BottomNodes).subspan(mesh.Nodes.First, mesh.Nodes.Count));
-			if (cost > mesh.BuiltCost * budget.RebuildCost) QueueBuild(index);
-		}
+		RefitPoses(budget, report);
 
 		for (uint32_t moves = std::max(budget.InstanceMoves, 1u); moves > 0 && !MoveQueue.empty(); --moves) {
 			const uint32_t slot = MoveQueue.front();

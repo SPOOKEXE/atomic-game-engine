@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <numbers>
+#include <numeric>
 #include <random>
 
 TEST_SUITE_ID("engine.render.raytrace.scene")
@@ -361,6 +362,16 @@ TEST_CASE("trees made by any number of workers show in the order asked for", "[r
 	const GeometryUpdate at = whole.Update(UNBOUNDED);
 	CHECK(at.MeshesBuilt == SIZES.size() + 1);
 	CHECK(at.Complete());
+	GeometryScene swayed;
+	const auto sway = [&](GeometryScene &scene) {
+		for (uint32_t mesh = 0; mesh < SIZES.size(); ++mesh)
+			CHECK(scene.Pose(mesh, moved(mesh, 0.1f), {}));
+		return scene.Update(UNBOUNDED).MeshesRefitted;
+	};
+	fill(swayed);
+	swayed.Update(UNBOUNDED);
+	// The one without triangles has no pose to take.
+	CHECK(sway(swayed) == SIZES.size() - 1);
 
 	const GeometryBudget tight{2'000, 1u << 15, 1u << 13, 1u << 17};
 	for (const unsigned count : {0u, 1u, 4u}) {
@@ -394,6 +405,26 @@ TEST_CASE("trees made by any number of workers show in the order asked for", "[r
 		CHECK(same(scene.Triangles(), whole.Triangles()));
 		CHECK(same(scene.Corners(), whole.Corners()));
 
+		const uint32_t placed = scene.AddInstance({1});
+		scene.Update(UNBOUNDED);
+		scene.TakeChanges();
+		CHECK(sway(scene) == SIZES.size() - 1);
+		// What was refitted is sent to the device, and what stands there has its new size.
+		const GeometryChanges sent = scene.TakeChanges();
+		uint32_t rows = 0;
+		for (const GeometryRange &range : sent.Triangles)
+			rows += range.Count;
+		CHECK(rows >= std::accumulate(SIZES.begin(), SIZES.end(), 0u));
+		CHECK_FALSE(sent.MeshNodes.empty());
+		float top = 0.0f;
+		for (const glm::vec3 &point : moved(1, 0.1f))
+			top = std::max(top, point.z);
+		CHECK(std::abs(scene.InstanceNodes()[0].Maximum.z - top) < 1e-3f);
+		scene.RemoveInstance(placed);
+		CHECK(same(scene.MeshNodes(), swayed.MeshNodes()));
+		CHECK(same(scene.Triangles(), swayed.Triangles()));
+		CHECK(same(scene.Corners(), swayed.Corners()));
+
 		// Meshes that go, change and move while their trees are on the way: the last word
 		// counts, and a slot that is used again never shows what was in it.
 		std::mt19937 random(count);
@@ -402,7 +433,7 @@ TEST_CASE("trees made by any number of workers show in the order asked for", "[r
 		std::vector<std::vector<glm::vec3>> points(SIZES.size());
 		for (uint32_t slot = 0; slot < slots.size(); ++slot) {
 			slots[slot] = shape[slot] = slot;
-			points[slot] = shapes[slot].Positions;
+			points[slot] = moved(slot, 0.1f);
 		}
 		for (int step = 0; step < 120; ++step) {
 			const uint32_t slot = random() % uint32_t(slots.size()),
