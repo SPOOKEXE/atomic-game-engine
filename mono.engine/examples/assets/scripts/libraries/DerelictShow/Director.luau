@@ -10,11 +10,6 @@
 -- the next one, with the next set, is posed for its first moment while the shot before is
 -- still on.
 --
--- **An astronaut is blended here.** The engine draws a skinned mesh from its bones, and those
--- stand where the last tick put them, while the parts round it are on their way. In a cockpit
--- that flies along, the pilot would shake in the seat. `Draw` puts the hips on the same way
--- before each frame.
---
 -- **The view is told, not set.** A camera belongs to whoever watches, so this writes where
 -- it should be on a folder, and `client/DemoCameras/Derelict.client.luau` follows just
 -- before each frame. The attributes: `View` in the world, `From` for where the eye is blended
@@ -43,8 +38,9 @@ type Scene = { Shot: Types.Shot, Set: Set }
 local Director = { SETTLE_TICKS = 3 }
 Director.__index = Director
 
--- How far on its way from the last tick to this one a frame is, no script is told. So a part
--- no one sees steps a metre to and fro, once a tick, and is asked where it is drawn.
+-- The client blends the eye between ticks as the engine does the parts, and no script is told
+-- how far on its way a frame is. So a part no one sees steps a metre to and fro, once a tick,
+-- and the client asks where it is drawn.
 local function pacer(): Part
 	local pace = Instance.new("Part")
 	pace.Name = "DerelictPace"
@@ -53,11 +49,6 @@ local function pacer(): Part
 	pace.CFrame = AWAY
 	pace.Parent = workspace
 	return pace
-end
-
--- How much of its way from the last tick to this one a part has gone in this frame, 0 to 1.
-local function gone(pace: Part): number
-	return 1 - math.clamp(math.abs(pace:GetRenderCFrame().X - pace.CFrame.X), 0, 1)
 end
 
 -- What a set off screen must not have: lamps, which take the places of those on screen,
@@ -127,7 +118,6 @@ function Director.new(sets: { Set }, space: Types.SpaceModule, figures: { Types.
 	local scenes: { Scene } = {}
 	local powers: { [Set]: Power } = {}
 	local tags: { string } = {}
-	local bodies: { SkinnedMeshPart | false } = {}
 	for _, set in sets do
 		for _, shot in set.Module.Shots do
 			table.insert(scenes, { Shot = shot, Set = set })
@@ -156,8 +146,6 @@ function Director.new(sets: { Set }, space: Types.SpaceModule, figures: { Types.
 		end
 		shade(figure, false)
 		figure:Pose("Float", 0, AWAY)
-		local body = figure.Model:FindFirstChildWhichIsA("SkinnedMeshPart")
-		bodies[index] = if body ~= nil then body :: SkinnedMeshPart else false
 	end
 	table.sort(scenes, function(a: Scene, b: Scene)
 		return a.Shot.Id < b.Shot.Id
@@ -169,10 +157,6 @@ function Director.new(sets: { Set }, space: Types.SpaceModule, figures: { Types.
 		Tags = tags,
 		Space = space,
 		Figures = figures,
-		-- The part of each with the bones, or false where a plain figure stands in.
-		Bodies = bodies,
-		-- Where the hips of each were a tick ago and are now, or nil for one who is away.
-		Hips = {} :: { [number]: { From: CFrame, To: CFrame } },
 		Pace = pacer(),
 		Film = film,
 		Cuts = 0,
@@ -197,8 +181,8 @@ end
 export type Director = typeof(Director.new({}, (nil :: any) :: Types.SpaceModule, {}, (nil :: any) :: Instance))
 
 -- Poses the set and one astronaut for a moment of a scene.
-local function pose(self: Director, scene: Scene, seconds: number, turn: number, step: boolean)
-	local module, figure = scene.Set.Module, self.Figures[turn]
+local function pose(self: Director, scene: Scene, seconds: number, figure: Types.Figure, step: boolean)
+	local module = scene.Set.Module
 	if step and module.Step ~= nil then
 		module.Step(scene.Shot.Id, seconds)
 	end
@@ -207,10 +191,7 @@ local function pose(self: Director, scene: Scene, seconds: number, turn: number,
 	if clip == nil then
 		return
 	end
-	local hips = scene.Set.Origin * frame
-	local was = self.Hips[turn]
-	self.Hips[turn] = { From = if was ~= nil then was.To else hips, To = hips }
-	figure:Pose(clip, second, hips)
+	figure:Pose(clip, second, scene.Set.Origin * frame)
 	if module.Follow ~= nil then
 		module.Follow(scene.Shot.Id, seconds, figure)
 	end
@@ -247,7 +228,7 @@ end
 local function show(self: Director)
 	local scene = self.Scenes[self.Index]
 	local look = Looks.All[scene.Shot.Look]
-	pose(self, scene, self.Seconds, self.Turn, true)
+	pose(self, scene, self.Seconds, self.Figures[self.Turn], true)
 	local view = CameraPath.At(scene.Shot, self.Seconds, look.Hand)
 	local film = self.Film
 	local frame = scene.Set.Origin * view.Frame
@@ -282,14 +263,9 @@ function Director.Cut(self: Director, index: number, seconds: number, ready: boo
 	-- The one that was on leaves by its tag, as it would be blended on its way out.
 	equip(self, self.Turn, nil)
 	self.Figures[self.Turn]:Pose("Float", 0, AWAY)
-	self.Hips[self.Turn] = nil
 	shade(self.Figures[self.Turn], false)
 	local hidden = { FIGURE_TAG .. self.Turn }
 	self.Turn = 3 - self.Turn
-	-- One who stood ready for another shot than this comes from nowhere.
-	if not ready then
-		self.Hips[self.Turn] = nil
-	end
 	equip(self, self.Turn, scene)
 	shade(self.Figures[self.Turn], true)
 	if self.Lit ~= scene.Set then
@@ -356,23 +332,13 @@ function Director.Step(self: Director, delta: number): boolean
 		if elsewhere then
 			lamps(power, true)
 		end
-		pose(self, following, 0, 3 - self.Turn, elsewhere)
+		pose(self, following, 0, self.Figures[3 - self.Turn], elsewhere)
 		if elsewhere then
 			lamps(power, false)
 		end
 	end
 	show(self)
 	return false
-end
-
--- Before each frame on a machine that draws: puts the astronaut on screen as far on its way
--- as the parts. The bones go with it. Not where the eye goes by whole ticks as well.
-function Director.Draw(self: Director)
-	local body, hips = self.Bodies[self.Turn], self.Hips[self.Turn]
-	local scene = self.Scenes[self.Index]
-	if scene ~= nil and scene.Set.Module.See == nil and body and hips ~= nil and hips.From ~= hips.To then
-		body.CFrame = hips.From:Lerp(hips.To, gone(self.Pace))
-	end
 end
 
 return Director
