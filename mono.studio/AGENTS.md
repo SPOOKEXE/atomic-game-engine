@@ -120,6 +120,13 @@ call `Enter` from a tree node.
 - The worker reads, decodes and builds collision shapes. `PumpAssetImports` only registers, a bounded number of bytes a
   frame, so it is the only half that touches the renderer or a world.
 
+## Content Processing
+
+- `WorkTimeline.hpp` holds the arithmetic of the graph, the moment and the pin, without ImGui or a clock. Its times are
+  the source's own, and an origin's clock is another clock.
+- A pinned moment is a copy. Do not work it out again from the history, which goes on changing.
+- The panel reads the work log and asks an origin only while it is drawn.
+
 ## Debugger
 
 - A breakpoint captures the stack and locals and carries on. It never pauses: the VM runs on the editor's frame loop,

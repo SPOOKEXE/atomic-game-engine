@@ -393,6 +393,7 @@ namespace studio {
 		toggle("Profilers", "Profilers", "Pipeline Profile", &ShowPipelineProfile);
 		toggle("Profilers", "Profilers", "Physics Profiler", &ShowPhysicsSolver);
 		toggle("Profilers", "Profilers", "Asset Profiler", &ShowAssetProfiler);
+		toggle("Profilers", "Profilers", "Content Processing", &ShowContentProcessing);
 
 		// --- UI -------------------------------------------------------------
 		toggle("UI", "", "Toolbar Editor", &ShowToolbarEditor);

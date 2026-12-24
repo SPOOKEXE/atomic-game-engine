@@ -1,5 +1,6 @@
 #include "AssetImport.hpp"
 
+#include <engine/assets/WorkLog.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Name.hpp>
@@ -20,6 +21,8 @@ namespace studio {
 
 	namespace {
 		using engine::assets::AssetKind;
+		using engine::assets::WorkScope;
+		using engine::assets::WorkStage;
 
 		// Decoded assets waiting for a frame. Past this the worker pauses, so a
 		// folder of thousands is never all in memory.
@@ -255,7 +258,12 @@ namespace studio {
 			std::set<std::string> cooked(Request.Sources.begin(), Request.Sources.end());
 			for (size_t index = 0; index < files.size() && !Stopped(); index++) {
 				Report(AssetImportStage::Copying, index, files.size(), files[index].filename().string());
+				WorkScope work(files[index].filename().string(), WorkStage::Copy);
 				const auto copied = engine::assets::ImportFile(Paths, files[index], seconds);
+				if (std::error_code unread; copied) {
+					const auto bytes = std::filesystem::file_size(copied->Stored, unread);
+					if (!unread) work.In(bytes);
+				}
 				if (!copied) {
 					result.Unreadable++;
 					result.Report.Notes.push_back(
@@ -288,6 +296,7 @@ namespace studio {
 				settings.Profiles = Request.Profiles;
 				settings.MeshLods = Request.MeshLods;
 			}
+			settings.Called = [this](std::string_view source) { return std::string(Spoken(source)); };
 			// The store is flat and only its log knows which picture a model
 			// means. A folder of art is still as the author laid it out.
 			if (Request.Folder.empty()) settings.ResolveTexture = engine::assets::StoreTextureResolver(Paths);
@@ -299,6 +308,19 @@ namespace studio {
 		bool Wanted(const assetc::Baked &row) const {
 			return !row.Output.empty() && row.Profile == engine::assets::DeliveryProfile::Base &&
 				   engine::assets::IsAuthored(row.Output) && (!Request.Everything || row.Written);
+		}
+
+		// Reads one cooked row back for the editor. A call of its own, so that the
+		// work it records ends before the task may wait.
+		bool Load(const assetc::Baked &row, ReadyAsset &ready) const {
+			WorkScope work(Spoken(row.Source), WorkStage::Load);
+			if (Request.MemoryOnly) {
+				work.In(row.Payload.size());
+				return ReadCookedAsset(row.Output, row.Payload, ready);
+			}
+			const std::vector<std::byte> bytes = ReadWhole(Paths.Baked / row.Output);
+			work.In(bytes.size());
+			return ReadCookedAsset(row.Output, bytes, ready);
 		}
 
 		static engine::parallel::Task<AssetImportResult> Run(Job &job) {
@@ -352,10 +374,7 @@ namespace studio {
 						AssetImportStage::Loading, index, report.Assets.size(), job.Spoken(row.Output)
 					);
 					ReadyAsset ready;
-					const bool read =
-						job.Request.MemoryOnly
-							? ReadCookedAsset(row.Output, row.Payload, ready)
-							: ReadCookedAsset(row.Output, ReadWhole(job.Paths.Baked / row.Output), ready);
+					const bool read = job.Load(row, ready);
 					row.Payload = {};
 					if (!read) continue;
 					const size_t weight = ready.Weight();
