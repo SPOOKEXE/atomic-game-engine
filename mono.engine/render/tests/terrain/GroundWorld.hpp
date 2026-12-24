@@ -73,11 +73,12 @@ namespace engine::render::test {
 		scene::Terrain &Recipe() {
 			return *Store.GetMutable<scene::Terrain>(scene::TerrainInstanceOf(Store));
 		}
-		void AddLayer(const char *name, scene::TerrainLayer layer) {
+		ecs::Entity AddLayer(const char *name, scene::TerrainLayer layer) {
 			const ecs::Entity made =
 				Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainLayer")), name);
 			REQUIRE(Store.SetParent(made, scene::TerrainInstanceOf(Store)));
 			Store.Set(made, layer);
+			return made;
 		}
 		const TerrainDevice &Drawn() {
 			const auto &held = RendererAccess::State(Device.Render)->Terrain;

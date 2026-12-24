@@ -562,9 +562,8 @@ namespace engine::physics {
 
 		// The mouth an owner-moved thing (a part a script moves, a camera)
 		// enters on its step. A step that starts already inside a capture region
-		// is no entry: a rider started there is lost on its first step and put
-		// back where it started, so a camera spawned at a mouth's centre (a
-		// replica's starts at the origin) would stay there for every later write.
+		// is no entry: its owner put it there, and a camera spawned at a mouth's
+		// centre (a replica's starts at the origin) goes where it is written to.
 		Capture OwnerEntryOf(
 			const std::vector<Pair> &pairs,
 			const Vector3 &from,

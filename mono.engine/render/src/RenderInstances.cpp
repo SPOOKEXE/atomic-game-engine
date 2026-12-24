@@ -851,9 +851,8 @@ namespace engine::render {
 				continue;
 			}
 
-			const uint32_t lodIndex = slot < SlotLod.size() ? SlotLod[slot] : NO_LOD_DRAW;
-			const bool lod =
-				Lod.Ready && lodIndex < LodFrame.Draws.size() && LodFrame.Draws[lodIndex].Slot == slot;
+			const LodDraw *const levels = LevelsAt(slot);
+			const bool lod = levels != nullptr;
 			if (const BodyDevice::Carrier *const bodies = Bodies ? Bodies->CarrierAt(slot) : nullptr) {
 				// Counts come from the device, so like a level of detail these wait
 				// until both occlusion phases are done.
@@ -927,7 +926,8 @@ namespace engine::render {
 				const TargetPipeline native = wanted != nullptr ? wanted : base;
 
 				BindInstanceBuffers(pass, Lod.Indices, Lod.Instances, Lod.SkinOffsets);
-				const LodDraw &draw = LodFrame.Draws[lodIndex];
+				const LodDraw &draw = *levels;
+				const uint32_t lodIndex = SlotLod[slot];
 				const uint32_t selectedLevel =
 					lodIndex < Lod.SelectedLevels.size() ? Lod.SelectedLevels[lodIndex] : 0;
 				const bool simpleShadow = lighting == nullptr && SlotShadowDetail[slot] == 0;

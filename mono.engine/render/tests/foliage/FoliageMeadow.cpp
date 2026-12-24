@@ -146,6 +146,11 @@ TEST_CASE("a wood and its meadow are a few draws, near and far", "[render][folia
 	const auto far = take(core::CFrame::LookAt({0.0f, 95.0f, 420.0f}, {0.0f, 0.0f, 90.0f}), "meadow-far.bmp");
 	CHECK(counts->Counts().Draws[size_t(FoliageEye::Camera)] <= 5);
 	CHECK(counts->Counts().Candidates[size_t(FoliageEye::SunFar)] > 0);
+	// From far off the wood is still drawn, and no map of the sun is asked for it.
+	(void)take(core::CFrame::LookAt({0.0f, 300.0f, 1700.0f}, {0.0f, 0.0f, 0.0f}), "meadow-away.bmp");
+	CHECK(counts->Counts().Candidates[size_t(FoliageEye::Camera)] > 0);
+	for (const FoliageEye sun : {FoliageEye::SunNear, FoliageEye::SunMiddle, FoliageEye::SunFar})
+		CHECK(counts->Counts().Candidates[size_t(sun)] == 0);
 	(void)take(core::CFrame::LookAt({0.0f, 7.0f, 46.0f}, {0.0f, 4.0f, -60.0f}), "meadow-middle.bmp");
 
 	// A mirror in the clearing shows the wood behind the camera for as few draws.

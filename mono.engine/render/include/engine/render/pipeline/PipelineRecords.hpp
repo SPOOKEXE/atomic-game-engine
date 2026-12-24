@@ -149,6 +149,8 @@ namespace engine::render {
 		// Marched mouths whose half-resolution exits were kept from an earlier
 		// frame instead of marched again.
 		WormholeExitsKept,
+		// Maps of the sun about the far side of a mouth.
+		WormholeSunMaps,
 
 		// On `Water` records.
 		WaterSurfaces,
@@ -287,7 +289,7 @@ namespace engine::render {
 	};
 
 	// How many counters there are, and the most any one boundary carries.
-	inline constexpr size_t RENDER_COUNTER_COUNT = 155;
+	inline constexpr size_t RENDER_COUNTER_COUNT = 156;
 	inline constexpr size_t RENDER_COUNTERS_PER_BOUNDARY = 41;
 
 	// The `core::Metrics` name a counter reports under.

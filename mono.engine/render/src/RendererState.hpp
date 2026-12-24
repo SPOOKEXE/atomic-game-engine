@@ -30,6 +30,7 @@
 #include "portal/PortalCaptureTreeImport.hpp"
 #include "portal/SurfaceCaptureCache.hpp"
 #include "portal/SurfaceCapturePlan.hpp"
+#include "presentation/FramePace.hpp"
 #include "presentation/GpuQueueBatch.hpp"
 #include "presentation/ParticleWork.hpp"
 #include "resources/GpuHeap.hpp"
@@ -2124,6 +2125,14 @@ namespace engine::render {
 		LodState Lod;
 		LodPlan LodFrame;
 
+		// The levels a slot is drawn from once this view has chosen among them, or
+		// null for one drawn from its resident row.
+		const LodDraw *LevelsAt(uint32_t slot) const {
+			const uint32_t draw = slot < SlotLod.size() ? SlotLod[slot] : NO_LOD_DRAW;
+			const bool drawn = Lod.Ready && draw < LodFrame.Draws.size() && LodFrame.Draws[draw].Slot == slot;
+			return drawn ? &LodFrame.Draws[draw] : nullptr;
+		}
+
 		bool EnsureLodResources(uint32_t selections, uint32_t instances, uint32_t arguments);
 		bool DispatchLodSelection(
 			SDL_GPUCommandBuffer *command,
@@ -2440,7 +2449,8 @@ namespace engine::render {
 			uint32_t &particlesDrawn,
 			const LightUniforms &lights,
 			WorldColourTarget target,
-			float captureCorner
+			float captureCorner,
+			bool underWater
 		);
 		void ReleaseGpuParticleField();
 		// The splashes rain left where it landed, over the weather's falling
@@ -2829,6 +2839,7 @@ namespace engine::render {
 		//        in its page, packed as `CapturePixel` reads it, so content
 		//        grades land where they would in a texture of the capture's
 		//        own. Zero for every other target.
+		// @param underWater Whether the eye is in water, which no rain reaches.
 		// @return How many draw calls were issued.
 		uint32_t DrawParticles(
 			SDL_GPUCommandBuffer *command,
@@ -2842,7 +2853,8 @@ namespace engine::render {
 			const LightUniforms &lights,
 			WorldColourTarget target = WorldColourTarget::Display,
 			TransparentLayerPhase layer = TransparentLayerPhase::None,
-			float captureCorner = 0.0f
+			float captureCorner = 0.0f,
+			bool underWater = false
 		);
 
 		// Whether the prepared particles hold any mesh, or any that casts a shadow.
@@ -2887,6 +2899,8 @@ namespace engine::render {
 			uint64_t ContentSignature = 0;
 			// `WaterSet::Revision` of the water this slot shows, zero for none.
 			uint64_t WaterRevision = 0;
+			// The projection its scene was last drawn with, unjittered.
+			std::optional<glm::mat4> Lens;
 			static constexpr uint32_t NO_RETAINED_FRAME = UINT32_MAX;
 			PassActivity Activity;
 			core::Name ForwardPipeline;
@@ -4185,6 +4199,7 @@ namespace engine::render {
 		//@{
 		std::deque<SDL_GPUFence *> HeadlessFrames;
 		uint32_t AllowedFramesInFlight = 1;
+		FramePace Pace;
 		void ThrottleHeadlessFrames();
 		void ReleaseHeadlessFrames();
 		//@}

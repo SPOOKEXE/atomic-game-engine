@@ -12,15 +12,18 @@
 //
 //   F5 - the frame graph: last frame's scope tree as a flamegraph, plus
 //        per-category totals, per-system costs, the metrics counters, and the
-//        heap.
+//        heap. Q and E show the last ten frames as raw, q50, q90 or max, and
+//        F1 saves all four.
 //
 // All three draw into an OverlayImage and know nothing about the GPU.
 //
 // @tier L12 · client
 
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/FrameWindow.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Metrics.hpp>
+#include <engine/render/FrameResult.hpp>
 #include <engine/render/diagnostics/FrameStatistics.hpp>
 #include <engine/render/diagnostics/ProfilerTab.hpp>
 #include <engine/render/interface/Overlay.hpp>
@@ -215,7 +218,16 @@ namespace engine::render {
 		// Borrowed frame-rate statistics, or null while no statistics source is available.
 		const FrameStatistics *Statistics = nullptr;
 
-		// Borrowed spans from the frame graph's published previous frame.
+		// Which of the last ten frames' figures everything below holds. For the
+		// heap it is the last ten samples.
+		core::FrameStatistic Statistic = core::FrameStatistic::Raw;
+
+		// The reading the spans belong to, or null for spans of no window. Its
+		// figures are each picked on their own, so the busy time and the category
+		// totals of one cannot be worked out from its spans.
+		const core::FrameReading *Reading = nullptr;
+
+		// Borrowed spans of the frame graph's published frame, or of `Reading`.
 		std::span<const core::FrameSpan> Spans;
 
 		// Total duration of the published frame, in milliseconds.
@@ -237,6 +249,7 @@ namespace engine::render {
 
 		// The frame less the waiting: what there is to make faster.
 		float BusyMilliseconds() const {
+			if (Reading != nullptr) return Reading->BusyMilliseconds;
 			return FrameMilliseconds > IdleMilliseconds ? FrameMilliseconds - IdleMilliseconds
 														: FrameMilliseconds;
 		}
@@ -338,6 +351,9 @@ namespace engine::render {
 		// Positive integer pixel scale, raised on high-DPI displays to keep the panels legible.
 		int Scale = 2;
 	};
+
+	// The renderer's memory figures as a heap window keeps them.
+	core::GpuHeapFigures HeapFiguresOf(const GpuMemoryStatistics &gpu);
 
 	// Which visible debug panel owns a close-button click.
 	enum class DebugPanelCloseAction : uint8_t {

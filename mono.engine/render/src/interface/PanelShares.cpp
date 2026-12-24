@@ -31,6 +31,24 @@ namespace engine::render {
 		return shares;
 	}
 
+	std::array<float, UNMARKED_BAR> CategoryTotals(const DebugPanelData &data) {
+		if (data.Reading != nullptr) return data.Reading->Categories;
+
+		// One pass over the frame for every category. Asked one at a time this
+		// walked the whole span list once per category.
+		std::array<float, UNMARKED_BAR> totals{};
+		for (const auto &span : data.Spans) {
+			const auto index = static_cast<size_t>(span.Category);
+			// A category outside the enum can only arrive from a caller
+			// filling `FrameSpan` by hand, and dropping it is better than
+			// writing past the array - the panels are the thing that says
+			// whether the frame is trustworthy, so they do not get to be the
+			// thing that corrupts it.
+			if (index < totals.size()) totals[index] += span.SelfMilliseconds;
+		}
+		return totals;
+	}
+
 	std::array<float, CATEGORY_BAR_COUNT> CategoryShares(const DebugPanelData &data) {
 		// **Busy, and this line is the whole fix.** The frame is the wrong
 		// denominator for a set of bars that idle is not one of, and the same
@@ -40,20 +58,7 @@ namespace engine::render {
 
 		std::array<float, CATEGORY_BAR_COUNT> shares{};
 
-		// One pass over the frame for every bar. Asked a category at a time
-		// this walked the whole span list once per category, which is a cost
-		// that grew every time somebody added one.
-		for (const auto &span : data.Spans) {
-			const auto index = static_cast<size_t>(span.Category);
-			// A category outside the enum can only arrive from a caller
-			// filling `FrameSpan` by hand, and dropping it is better than
-			// writing past the array - the panels are the thing that says
-			// whether the frame is trustworthy, so they do not get to be the
-			// thing that corrupts it.
-			if (index < static_cast<size_t>(core::ProfileCategory::Count)) {
-				shares[index] += span.SelfMilliseconds;
-			}
-		}
+		std::ranges::copy(CategoryTotals(data), shares.begin());
 		shares[UNMARKED_BAR] = data.UnmarkedMilliseconds;
 
 		// Idle last, and to zero. It is not in the denominator, so its share

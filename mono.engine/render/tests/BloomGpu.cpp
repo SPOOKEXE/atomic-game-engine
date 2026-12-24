@@ -175,3 +175,20 @@ TEST_CASE("bloom takes what is over the threshold and holds at a picture's edge"
 	CHECK(lamp.At(140, 120).r == Catch::Approx(2.0).epsilon(0.01));
 	CHECK(ShapeOf(lamp).Light == Catch::Approx(2.0 * 120 * 120).epsilon(0.01));
 }
+
+TEST_CASE("bloom does not see what its images held beside the picture", "[render][gpu][bloom][.]") {
+	// A small radius fills the whole of both images with the brightest light there is.
+	GlowStage stage(1.0f);
+	stage.Tint = {1.0f, 1.0f, 1.0f};
+	stage.View.Lighting.Direct = {1e6f, 1e6f, 1e6f};
+	stage.View.Lighting.Direction = {0.0f, 0.0f, -1.0f};
+	const HdrImage bright = stage.Glow(-20.0f, -20.0f, 400.0f, 0.0f);
+	CHECK(bright.At(WIDE - 2, HIGH - 2).r > 10'000.0f);
+	// A large one works in a corner of them, and the rest still holds it.
+	stage.Tint = {0.0f, 0.0f, 0.0f};
+	stage.View.Lighting.Direct = {0.0f, 0.0f, 0.0f};
+	stage.View.Lighting.BloomRadius = 8.0f;
+	const HdrImage dark = stage.Glow(100.0f, 100.0f, 40.0f, 0.9f);
+	for (const glm::vec4 &pixel : dark.Pixels)
+		REQUIRE(pixel.r == 0.0f);
+}

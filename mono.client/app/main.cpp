@@ -197,6 +197,8 @@ int main(int argc, char **argv) {
 		"SECONDS",
 		"Also write a numbered frame-graph snapshot every SECONDS, each covering only its interval"
 	);
+	arguments.Value("profile-folded", "PATH", "Write folded frame-graph stacks when the run ends");
+	arguments.Value("profile-folded-from", "FRAME", "Leave the frames before this one out of profile-folded");
 	arguments.Value(
 		"heap-report", "PATH", "Write a heap profile when the run ends, and sample while running"
 	);
@@ -462,6 +464,10 @@ int main(int argc, char **argv) {
 		std::fprintf(stderr, "--profile-snapshot-interval needs a positive number and --profile-snapshot\n");
 		return 2;
 	}
+	if (auto folded = arguments.Get("profile-folded")) {
+		options.ProfileFolded = std::filesystem::path(*folded);
+	}
+	options.ProfileFoldedFrom = arguments.GetInteger("profile-folded-from", 0);
 	if (auto report = arguments.Get("heap-report")) {
 		options.HeapReport = std::filesystem::path(*report);
 	}

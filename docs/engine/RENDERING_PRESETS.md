@@ -194,6 +194,12 @@ the traced scene up to date then took 19 ms in the middle frame, 60 ms in one of
 and 177 ms at worst, in a development build on a busy machine. One thing that comes or
 goes takes 30 ms there.
 
+Things that come, go and jump change the rays' tree where it stands, up to 256 of them a
+frame, those that rays do not meet yet first. An eye that walks, runs or flies over the
+island demo changes up to 720 boxes of plants a frame, most of them only in size. That
+takes 0.03 to 0.4 ms in the middle frame and 1.5 ms at worst, on one thread of a Ryzen 9
+9900X. A cut to another place takes one frame of 5 ms.
+
 ## Known limits
 
 - A world too large for one map of the sun has a near map, 96 metres each way from the
@@ -206,7 +212,13 @@ goes takes 30 ms there.
   itself, of about the same outline.
 - Under a sun 5 to 15 degrees high, a strip of ground about two and a half texels of the
   middle or the far map wide stays lit behind a ball, between it and its shadow.
+- `fsr2` loses posts and wires thinner than a pixel while the lens zooms, most of all with
+  parallel rays. They come back when it holds still. `temporal` softens them and keeps them.
 - Rays run as compute shaders on any device. SDL_GPU has no hardware tracing.
+- When more things come than can be hung into the rays' tree one by one, a new tree is
+  built beside it over some frames and then put on show in one. With 300 things jumping far
+  away in every frame, that frame takes 17 ms among 21,000 things and 50 to 70 ms among
+  100,000. With 100 a frame no new tree is built and the worst frame is 1 to 4 ms.
 - A part with a shader or a ground material is one plain colour to a ray: the average of
   what it shows from its six sides. The light it throws on other things is right on the
   whole, but in a traced mirror and in the `reference-trace` frame its pattern is missing.
@@ -224,9 +236,12 @@ goes takes 30 ms there.
 - The camera sees every plant as the raster frame draws it. A traced mirror shows a wood
   as the boxes of haze rays meet: a band the colour of its leaves over one the colour of
   its trunks, about as light as the wood is, with no tree in it to be seen. Plants leaf by
-  leaf cost too much there. A mirror that fills a 2560x1440 view beside a wood takes
-  `Ray Traced Quality` about 6 ms with haze on an RTX 4090, 32 ms with real trunks alone
-  and over 50 ms with real plants.
+  leaf cost too much there. In a mirror that fills a 2560x1440 view, five metres before a
+  wood of 7,200 trees over 40,000 tufts of grass, haze takes the rays of
+  `Ray Traced Quality` from 0.7 to 5.1 ms and those of `Ray Traced Performance` from 0.2 to
+  0.8 ms, on an RTX 4090 with no game running. Its clock was not read, so a card at
+  full clock may be faster. Real trunks alone took `Ray Traced Quality` 32 ms, and real
+  plants over 50 ms.
 - Under a closed wood haze lets in too much light: `Ray Traced Quality` has the leaves there
   about four times as light as `reference-trace`, which is dark green for almost black.
 - `reference-trace` has every plant itself, in the finest mesh of its species, as it stands
@@ -308,6 +323,9 @@ image. The camera's motion comes from the depth. Opaque parts that moved, posed
 their joints or deformed are drawn over it with where they were. It does nothing
 when no node reads its image.
 
+The bodies of a `GpuBodyField` have no motion of their own yet, because the device
+moves them and keeps no last place. They may smear while they move.
+
 ## Depth in a frame of your own
 
 - Read `linear-depth`. It holds metres straight ahead of the camera, and is right to a centimetre tens of kilometres
@@ -327,7 +345,9 @@ after any of these:
 
 - the camera jumps more than 10 metres or turns more than 45 degrees in one frame
 - a script reports a camera cut
-- the world, the pipeline, the size or the camera's projection changes
+- the world, the pipeline, the size or the camera's kind of projection changes
+- the picture grows or shrinks by more than 1.5 times in one frame, or its middle slides by more than half a picture.
+  A smaller change, as in a zoom, keeps the history, and so do near and far planes that move
 - the view was not drawn for 240 frames, which also frees its images
 
 Inside a view, a pixel starts over when something else stood there last frame, or

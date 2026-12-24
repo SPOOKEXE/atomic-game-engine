@@ -9,9 +9,11 @@
 #include <engine/core/Log.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 namespace engine::render {
@@ -20,6 +22,14 @@ namespace engine::render {
 		// metres in one frame leaves little of the last picture on the screen.
 		constexpr float CUT_FACING = 0.7071f;
 		constexpr float CUT_DISTANCE = 10.0f;
+		// How many times larger or smaller a lens may show things than it did last frame.
+		// An upscaled frame draws one pixel for 1.5 to 2 shown ones a side, so a picture
+		// stretched by less than 1.5 still knows more than the new frame does alone. The
+		// other way 1.5 leaves 4/9 of the new picture with a past, about what the largest
+		// turn above leaves of a wide one.
+		constexpr double CUT_ZOOM = 1.5;
+		// How far the middle may slide, in halves of the picture.
+		constexpr double CUT_SLIDE = 1.0;
 
 		float Halton(uint32_t index, uint32_t base) {
 			float fraction = 1.0f, result = 0.0f;
@@ -30,7 +40,8 @@ namespace engine::render {
 			return result;
 		}
 
-		constexpr uint32_t HEADER_WORDS = 4;
+		// Three words a table, where the rows start and where the joints do.
+		constexpr uint32_t HEADER_WORDS = 8;
 		constexpr uint32_t ROW_WORDS = sizeof(MotionRow) / sizeof(uint32_t);
 		constexpr uint32_t DEFORMED = 0x80000000u;
 	}
@@ -63,12 +74,53 @@ namespace engine::render {
 			   before.UpVector().Dot(after.UpVector()) < CUT_FACING;
 	}
 
+	bool IsLensCut(const glm::mat4 &before, const glm::mat4 &after) {
+		if (before == after) return false;
+		// Where the corners of the new picture lay in the last one. The middle is taken at the
+		// nearest and at the farthest depth, because a leaning projection slides the one and not
+		// the other, and what stays in the picture keeps its past.
+		const glm::dmat4 back = glm::dmat4(before) * glm::inverse(glm::dmat4(after));
+		double slide = std::numeric_limits<double>::infinity();
+		for (const double depth : {0.0, 1.0}) {
+			glm::dvec2 corners[4];
+			for (int corner = 0; corner < 4; ++corner) {
+				const glm::dvec4 at =
+					back *
+					glm::dvec4((corner & 1) != 0 ? 1.0 : -1.0, (corner & 2) != 0 ? 1.0 : -1.0, depth, 1.0);
+				if (!(at.w > 0.0)) return true;
+				corners[corner] = glm::dvec2(at) / at.w;
+			}
+			const glm::dvec2 spans{
+				glm::length(corners[1] - corners[0]) * 0.5, glm::length(corners[2] - corners[0]) * 0.5
+			};
+			for (const double span : {spans.x, spans.y})
+				if (!(span <= CUT_ZOOM && span * CUT_ZOOM >= 1.0)) return true;
+			const glm::dvec2 middle = (corners[0] + corners[3]) * 0.5;
+			slide = std::min(slide, std::max(std::abs(middle.x), std::abs(middle.y)));
+		}
+		return !(slide <= CUT_SLIDE);
+	}
+
+	glm::vec2 DepthUnder(const glm::mat4 &before, const glm::mat4 &now) {
+		// With perspective a depth is a constant and a part of one over the distance, and
+		// without it a constant and a part of the distance. The constant is divided by the
+		// sign a camera's forward axis has, which is minus for one that looks along -Z.
+		const bool perspective = now[2][3] != 0.0f;
+		const int part = perspective ? 3 : 2, constant = perspective ? 2 : 3;
+		if (before[part][2] == 0.0f || before[constant][3] == 0.0f) return {0.0f, 1.0f};
+		const double scale = double(now[part][2]) / double(before[part][2]);
+		const double is = double(now[constant][2]) / double(now[constant][3]);
+		return {is - scale * double(before[constant][2]) / double(before[constant][3]), scale};
+	}
+
 	void RowMotion::Begin(bool keep) {
 		Compare = keep;
 		++Frame;
 		Deformed = false;
 		Rows.clear();
 		RowSlots.clear();
+		LevelRows.clear();
+		LevelSlots.clear();
 		Packed.clear();
 	}
 
@@ -128,23 +180,69 @@ namespace engine::render {
 		return true;
 	}
 
+	void RowMotion::Follow(
+		uint32_t at, const GpuInstance &base, const GpuInstance &level, bool skinned, bool billboard
+	) {
+		if (Rows.empty()) return;
+		const MotionRow &was = Rows.back();
+		// Without last frame's joints there is no telling where its vertices were.
+		if (skinned && was.Joints == MotionRow::NONE) return;
+		glm::vec3 grown{1.0f};
+		for (int axis = 0; axis < 3; ++axis)
+			if (base.Scale[axis] != 0.0f) grown[axis] = was.Scale[axis] / base.Scale[axis];
+		// Both rows hang on one frame, so what lies between them turns and grows with it.
+		const glm::quat now = UnpackRotation(base.Rotation), before = UnpackRotation(was.Rotation);
+		const glm::vec3 apart = glm::conjugate(now) * (level.Position - base.Position);
+		const glm::vec3 position = was.Position + before * (apart * grown);
+		// A billboard stands on the part's height with the axis a mesh has its depth on.
+		if (billboard) grown.z = grown.y;
+		LevelRows.push_back({
+			.Position = position,
+			.Joints = skinned ? was.Joints : MotionRow::NONE,
+			.Scale = level.Scale * grown,
+			.Deformed = MotionRow::NONE,
+			.Rotation = billboard
+							? level.Rotation
+							: PackRotation(before * (glm::conjugate(now) * UnpackRotation(level.Rotation))),
+		});
+		LevelSlots.push_back(at);
+	}
+
 	void RowMotion::End(std::span<const uint32_t> pose) {
 		if (!Rows.empty()) {
-			const auto [low, high] = std::minmax_element(RowSlots.begin(), RowSlots.end());
-			const uint32_t first = *low, slots = *high - *low + 1;
-			const uint32_t rowsAt = HEADER_WORDS + slots;
-			const uint32_t poseAt = rowsAt + static_cast<uint32_t>(Rows.size()) * ROW_WORDS;
+			const auto rows = static_cast<uint32_t>(Rows.size());
+			const uint32_t all = rows + static_cast<uint32_t>(LevelRows.size());
+			struct Range {
+				uint32_t First = 0, Count = 0;
+			};
+			const auto rangeOf = [](const std::vector<uint32_t> &slots) {
+				if (slots.empty()) return Range{};
+				const auto [low, high] = std::minmax_element(slots.begin(), slots.end());
+				return Range{*low, *high - *low + 1};
+			};
+			const Range slots = rangeOf(RowSlots), levels = rangeOf(LevelSlots);
+			const uint32_t levelsAt = HEADER_WORDS + slots.Count;
+			const uint32_t rowsAt = levelsAt + levels.Count;
+			const uint32_t poseAt = rowsAt + all * ROW_WORDS;
 			const bool posed = std::any_of(Rows.begin(), Rows.end(), [](const MotionRow &row) {
 				return row.Joints != MotionRow::NONE;
 			});
 			Packed.assign(poseAt + (posed ? Pose.size() : 0), MotionRow::NONE);
-			Packed[0] = first;
-			Packed[1] = slots;
-			Packed[2] = rowsAt;
-			Packed[3] = poseAt;
-			for (size_t index = 0; index < Rows.size(); ++index)
-				Packed[HEADER_WORDS + RowSlots[index] - first] = static_cast<uint32_t>(index);
+			const std::array<uint32_t, HEADER_WORDS> header{
+				slots.First, slots.Count, HEADER_WORDS, levels.First, levels.Count, levelsAt, rowsAt, poseAt
+			};
+			std::copy(header.begin(), header.end(), Packed.begin());
+			for (uint32_t index = 0; index < rows; ++index)
+				Packed[HEADER_WORDS + RowSlots[index] - slots.First] = index;
+			for (uint32_t index = rows; index < all; ++index)
+				Packed[levelsAt + LevelSlots[index - rows] - levels.First] = index;
 			std::memcpy(Packed.data() + rowsAt, Rows.data(), Rows.size() * sizeof(MotionRow));
+			if (!LevelRows.empty())
+				std::memcpy(
+					Packed.data() + rowsAt + rows * ROW_WORDS,
+					LevelRows.data(),
+					LevelRows.size() * sizeof(MotionRow)
+				);
 			if (posed) std::copy(Pose.begin(), Pose.end(), Packed.begin() + poseAt);
 		}
 		Pose.assign(pose.begin(), pose.end());

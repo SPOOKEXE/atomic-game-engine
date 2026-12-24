@@ -1,8 +1,13 @@
 // One material run of a plant's mesh.
+//
+// A pass with other blocks before this one defines FOLIAGE_MATERIAL_BINDING.
 #include "foliage-coverage.glsl"
 
+#ifndef FOLIAGE_MATERIAL_BINDING
+#define FOLIAGE_MATERIAL_BINDING 0
+#endif
 layout(set = 2, binding = 0) uniform sampler2D colourMap;
-layout(set = 3, binding = 0) uniform Material {
+layout(set = 3, binding = FOLIAGE_MATERIAL_BINDING) uniform Material {
 	// The run's own colour.
 	vec4 Colour;
 	// Roughness, the alpha below which there is a hole, how much light passes

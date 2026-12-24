@@ -139,6 +139,23 @@ for program in $audio_programs; do
 	cp -a "$audio" "$work/$name/$program/audio"
 done
 
+# What the built-in demos show: one copy for the archive, where `<build>/assets`
+# stands beside the programs too. `engine::assets::PackagedRoot` looks there, and
+# a copy in each program would make the archive larger by twice its size.
+demo_assets="$build/assets/demoassets"
+if [ ! -f "$demo_assets.stamp" ]; then
+	echo "no baked DemoAssets at $demo_assets" >&2
+	echo "  Engine::examples bakes them during the build; an absent stamp is a partial build." >&2
+	exit 1
+fi
+mkdir -p "$work/$name/assets"
+for baked in "$demo_assets" "$build"/assets/@*/demoassets; do
+	[ -d "$baked" ] || continue
+	profile=$(dirname "${baked#"$build/assets/"}")
+	mkdir -p "$work/$name/assets/$profile"
+	cp -a "$baked" "$work/$name/assets/$profile/demoassets"
+done
+
 # The `.msl` beside every `.spv` is only read by a Metal device. Linux and
 # Windows open SDL's Vulkan backend by name, so there they are 6.5 MB per
 # program that nothing loads. The build still writes them everywhere so that
@@ -280,11 +297,12 @@ case $platform:$flavour in
 		# can corrupt that extraction, so the independent AppDirs still run through
 		# one tool process at a time.
 		APPIMAGETOOL="$appimage_tool" "$root/scripts/package-appimage.sh" \
-			client "$work/$name/client" "$version" "$absolute"
+			client "$work/$name/client" "$version" "$absolute" "$work/$name/assets"
 		APPIMAGETOOL="$appimage_tool" "$root/scripts/package-appimage.sh" \
-			studio "$work/$name/studio" "$version" "$absolute"
+			studio "$work/$name/studio" "$version" "$absolute" "$work/$name/assets"
 		APPIMAGETOOL="$appimage_tool" "$root/scripts/package-appimage.sh" \
 			launcher "$work/$name/launcher" "$version" "$absolute" \
-			"$work/$name/client" "$work/$name/studio" "$work/$name/server" "$work/$name/cdn"
+			"$work/$name/client" "$work/$name/studio" "$work/$name/server" "$work/$name/cdn" \
+			"$work/$name/assets"
 		;;
 esac

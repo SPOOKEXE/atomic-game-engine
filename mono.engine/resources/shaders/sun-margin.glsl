@@ -52,4 +52,34 @@ vec3 SunReceiver(mat4 light, vec3 projected, vec3 normal, float texel) {
 vec3 SunReceiver(vec3 toLight, vec3 projected, vec3 normal, float texel) {
 	return SunReceiver(projected, SunFacing(toLight, normal), SunFacing(toLight, vec3(0.0, 1.0, 0.0)), 1.0 - abs(normal.y), texel);
 }
+
+// How much of the sun one of its maps lets through to a receiver.
+//
+// Each of the four texels around it is compared by itself and the answers are blended.
+// Depths are not: where rays shade the ground the map holds plants alone, and a leaf
+// blended with the empty texel beside it lies far behind the ground.
+//
+// @param region xy the map's scale in the image, zw its offset.
+// @param at     What `SunReceiver` gave.
+// @param facing The receiver's normal by `SunFacing`, of either side.
+// @param texel  One texel of the map in its own 0..1.
+// @param aside  How many texels from `at` to look, for a wider read made of several.
+float SunTexelsLit(sampler2D map, vec4 region, vec3 at, vec3 facing, float texel, vec2 aside) {
+	// Counted in texels of this map, from the middle of its first one.
+	vec2 own = vec2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5) / texel - 0.5 + aside;
+	vec2 share = fract(own);
+	// The corner the four meet at, where rounding cannot pick others. They stay inside
+	// the map's own block.
+	vec2 corner = clamp(floor(own) + 1.0, vec2(1.0), vec2(1.0 / texel - 1.0));
+	// Where the receiver's own plane lies nearer to the sun at one of them than here, it
+	// is compared there, so that a slope does not shade itself. Where it lies deeper it is
+	// not: below the foot of a wall there is the floor, and no wall.
+	vec2 slope = vec2(-facing.x, facing.y) / (abs(facing.z) < 0.01 ? 0.01 : facing.z) * texel;
+	vec2 back = aside - share;
+	vec4 receiver = at.z + min(slope.x * (vec4(0.0, 1.0, 1.0, 0.0) + back.x) +
+		slope.y * (vec4(1.0, 1.0, 0.0, 0.0) + back.y), 0.0);
+	vec4 lit = step(receiver, textureGather(map, corner * texel * region.xy + region.zw));
+	vec2 across = mix(lit.wx, lit.zy, share.x);
+	return mix(across.x, across.y, share.y);
+}
 #endif

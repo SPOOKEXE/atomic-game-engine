@@ -83,8 +83,10 @@ namespace {
 	struct Field {
 		GeometryScene Scene;
 		std::vector<GeometryInstance> Parts;
+		std::vector<uint32_t> Slots;
 		std::vector<Ray> Rays;
 		uint32_t Turn = 0;
+		Spread Places;
 
 		Field() {
 			Spread spread;
@@ -96,7 +98,8 @@ namespace {
 				part.Frame = core::CFrame({at.x, at.y, at.z});
 				part.Scale = glm::vec3(0.4f + spread());
 				Parts.push_back(part);
-				if (Scene.AddInstance(part) != index) throw std::runtime_error("the field refused a ball");
+				Slots.push_back(Scene.AddInstance(part));
+				if (Slots.back() != index) throw std::runtime_error("the field refused a ball");
 			}
 			Settle(Scene);
 			for (uint32_t index = 0; index < 1024; ++index)
@@ -110,7 +113,17 @@ namespace {
 			const float rise = (Turn & 1) != 0 ? 0.25f : -0.25f;
 			for (uint32_t index = 0; index < INSTANCES; index += every) {
 				Parts[index].Frame.Position.Y += rise;
-				Scene.SetInstance(index, Parts[index]);
+				Scene.SetInstance(Slots[index], Parts[index]);
+			}
+		}
+		// As when a world streams: things leave, and others come elsewhere.
+		void Replace(uint32_t count) {
+			for (uint32_t change = 0; change < count; ++change) {
+				const uint32_t index = ++Turn * 7919 % INSTANCES;
+				const glm::vec3 at = Places.Box(SPAN);
+				Parts[index].Frame = core::CFrame({at.x, at.y, at.z});
+				Scene.RemoveInstance(Slots[index]);
+				Slots[index] = Scene.AddInstance(Parts[index]);
 			}
 		}
 	};
@@ -239,6 +252,18 @@ BENCH_PER_ITEM("GeometryScene · any hit among 100,000 instances, one ray", 1024
 	const Field &field = Balls();
 	for (const Ray &ray : field.Rays)
 		Consume(field.Scene.Any(ray));
+}
+
+BENCH("GeometryScene · 300 of 100,000 instances replaced by others elsewhere", 1) {
+	Field &field = Balls();
+	field.Replace(300);
+	Consume(field.Scene.Update({}).InstancesMoved);
+}
+
+BENCH_PER_ITEM("GeometryScene · nearest hit after things were replaced, one ray", 1024) {
+	const Field &field = Balls();
+	for (const Ray &ray : field.Rays)
+		Consume(field.Scene.Closest(ray).Distance);
 }
 
 BENCH("GeometryRays · 65,536 nearest hits on the device, asked to answered", 1) {

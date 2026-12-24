@@ -182,8 +182,10 @@ namespace engine::scene {
 		// Mesh names, finest first: a published mesh or an `EditableMesh`'s content
 		// name. The first invalid name ends the ladder.
 		std::array<core::Name, FOLIAGE_LODS> Meshes{};
-		// Metres at which levels one to three take over for a plant of scale one.
-		// Zero derives the distance from the plant's size on screen.
+		// Metres at which levels one to three take over for a plant of scale one, seen
+		// through a lens of 70 degrees in a picture of 1440 lines or more. Fewer lines
+		// bring them nearer: at 1080 to three quarters. Zero derives the distance from the
+		// plant's size on screen.
 		std::array<float, FOLIAGE_LODS - 1> LodDistances{};
 		// Metres at which the impostor takes over. Zero derives it, below zero never.
 		float ImpostorDistance = 0.0f;

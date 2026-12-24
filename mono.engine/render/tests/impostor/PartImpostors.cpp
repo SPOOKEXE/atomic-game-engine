@@ -206,108 +206,115 @@ TEST_CASE("an impostor is as far as its mesh and not as its square", "[render][i
 	CHECK(cutDrawn < cutMesh * 5 / 4);
 }
 
-TEST_CASE("walking away, nothing shows where impostors take over", "[render][impostor][gpu]") {
-	constexpr int STEPS = 48;
-	PartImpostorStage stage(640, 360);
-	const FoliageShape tree = FoliageTreeShape(24);
+// Each step is compared with the meshes from the same place, so that what moves in the
+// picture does not count. A thing that changes over at once is all of the difference
+// between a mesh and its impostor in one step.
+TEST_CASE("walking away, impostors take over a little at a time", "[render][impostor][gpu]") {
+	constexpr int STEPS = 10, TREES = 5;
+	constexpr float DISTANCE = 30.0f;
+	PartImpostorStage stage(320, 180);
+	stage.View.Camera.FieldOfViewRadians = 0.6f;
+	const FoliageShape tree = FoliageTreeShape(9);
 	stage.Know("impostor.painted", Painted(tree));
 	stage.Know("impostor.tree", tree);
 	stage.Add({0, 0, -160}, glm::quat(1, 0, 0, 0), {900, 500}, {0.45f, 0.6f, 0.8f});
-	stage.Add({0, -3, -60}, UPWARDS, {400, 260}, {0.3f, 0.33f, 0.2f});
 
-	// A wood in rows, once as parts and once as plants of a field.
+	// Parts on the left and plants on the right, all as far from where the walk is halfway.
 	scene::RegisterSceneClasses();
 	ecs::Store store("impostor-walk");
 	const ecs::Entity field = store.CreateInstance(scene::FoliageFieldClass(), "Field");
 	store.Set(field, scene::Transform{});
 	const ecs::Entity species = store.CreateInstance(scene::FoliageSpeciesClass(), "Tree");
 	store.SetParent(species, field);
-	{
-		auto &look = *store.GetMutable<scene::FoliageSpecies>(species);
-		look.Meshes[0] = core::Name("impostor.tree");
-		look.AlphaCutoff = look.WindStrength = look.WindFlutter = 0.0f;
-	}
+	auto &look = *store.GetMutable<scene::FoliageSpecies>(species);
+	look.Meshes[0] = core::Name("impostor.tree");
+	look.AlphaCutoff = look.WindStrength = look.WindFlutter = 0.0f;
+	look.CastShadow = false;
 	FoliageChance chance{23};
 	std::vector<scene::FoliageInstance> plants;
-	const size_t ground = stage.Rows.size();
-	const core::Vector3 centre = tree.Centre;
+	const size_t bare = stage.Rows.size();
 	core::Vector3 extent;
 	for (const assets::MeshVertex &vertex : tree.Mesh.Vertices) {
-		extent.X = std::max(extent.X, std::abs(vertex.Position[0] - centre.X));
-		extent.Y = std::max(extent.Y, std::abs(vertex.Position[1] - centre.Y));
-		extent.Z = std::max(extent.Z, std::abs(vertex.Position[2] - centre.Z));
+		extent.X = std::max(extent.X, std::abs(vertex.Position[0] - tree.Centre.X));
+		extent.Y = std::max(extent.Y, std::abs(vertex.Position[1] - tree.Centre.Y));
+		extent.Z = std::max(extent.Z, std::abs(vertex.Position[2] - tree.Centre.Z));
 	}
-	for (int at = 0; at < 60; ++at) {
+	const float middle = DISTANCE * (1.0f - 0.5f * scene::IMPOSTOR_FADE);
+	for (int at = 0; at < 2 * TREES; ++at) {
+		const float aside = (float(at) - float(TREES) + 0.5f) * 0.1f;
 		core::CFrame frame = core::CFrame::Angles(0.0f, chance(0.0f, 6.28f), 0.0f);
-		frame.Position = {
-			(float(at % 10) - 4.5f) * 5.0f + chance(-1.0f, 1.0f),
-			-3.0f,
-			-14.0f - float(at / 10) * 5.0f + chance(-1.0f, 1.0f)
-		};
-		const float size = chance(0.8f, 1.2f);
-		plants.push_back(scene::MakeFoliageInstance(frame, size));
-		const core::Vector3 middle = frame.PointToWorldSpace(centre * size);
-		scene::DrawInstance &row = stage.Stand(
+		const core::Vector3 centre{middle * std::sin(aside), 0.0f, -middle * std::cos(aside)};
+		frame.Position = centre - frame.VectorToWorldSpace(tree.Centre);
+		if (at >= TREES) {
+			plants.push_back(scene::MakeFoliageInstance(frame));
+			continue;
+		}
+		stage.Stand(
 			"impostor.painted",
-			{middle.X, middle.Y, middle.Z},
+			{centre.X, centre.Y, centre.Z},
 			frame.Rotation(),
-			glm::vec3(extent.X, extent.Y, extent.Z) * size
+			{extent.X, extent.Y, extent.Z}
 		);
-		row.CastShadow = true;
-		// Each its own green, so one that reads another's shows.
-		row.Tint = {chance(0.6f, 1.6f), chance(0.7f, 1.3f), chance(0.6f, 1.6f)};
-		row.LodStrategyMode = scene::LodStrategy::Decimated;
 	}
 	REQUIRE(scene::AddFoliage(store, field, core::Name("Tree"), plants));
 	std::vector<FoliageFieldView> fields;
-
-	for (const bool asPlants : {false, true}) {
-		if (asPlants) stage.Rows.resize(ground);
-		const auto allow = [&](bool impostors) {
-			for (scene::DrawInstance &row : stage.Rows)
-				row.LodImpostorDistance = impostors ? 0.0f : -1.0f;
-			if (!asPlants) return;
-			store.GetMutable<scene::FoliageSpecies>(species)->ImpostorDistance = impostors ? 30.0f : -1.0f;
-			CollectFoliage(store, fields);
-			stage.View.Foliage = fields;
-		};
-		const auto walk = [&](bool impostors) {
-			allow(impostors);
-			stage.View.CameraFrame.Position = {0.0f, 0.5f, 40.0f};
-			stage.Settle();
-			std::vector<HdrImage> seen;
-			for (int step = 0; step < STEPS; ++step) {
-				stage.View.CameraFrame.Position.Z = float(step) * 0.6f;
-				seen.push_back(stage.Capture("image-export"));
-			}
-			return seen;
-		};
-		const std::vector<HdrImage> mesh = walk(false), drawn = walk(true);
-		float jumpMesh = 0.0f, jumpDrawn = 0.0f, apart = 0.0f;
+	const auto walk = [&](bool impostors, const auto &each) {
+		const float from = impostors ? DISTANCE : -1.0f;
+		for (size_t row = bare; row < stage.Rows.size(); ++row)
+			stage.Rows[row].LodImpostorDistance = from;
+		// A plant counts its distances in a view of 70 degrees.
+		store.GetMutable<scene::FoliageSpecies>(species)->ImpostorDistance =
+			impostors
+				? from * std::tan(0.5f * stage.View.Camera.FieldOfViewRadians) / std::tan(glm::radians(35.0f))
+				: from;
+		CollectFoliage(store, fields);
+		stage.View.Foliage = fields;
+		// Once from far off, where all atlases are asked for.
+		stage.View.CameraFrame.Position = {0.0f, 0.0f, DISTANCE};
+		stage.Settle();
+		std::vector<HdrImage> seen;
 		for (int step = 0; step < STEPS; ++step) {
-			const std::string name = std::string(asPlants ? "walk-plants-" : "walk-parts-");
-			mesh[size_t(step)].Save(name + "mesh-" + std::to_string(step));
-			drawn[size_t(step)].Save(name + "impostor-" + std::to_string(step));
-			apart = std::max(apart, DisplayError(drawn[size_t(step)], mesh[size_t(step)]));
-			if (step == 0) continue;
-			jumpMesh = std::max(jumpMesh, DisplayError(mesh[size_t(step)], mesh[size_t(step - 1)]));
-			jumpDrawn = std::max(jumpDrawn, DisplayError(drawn[size_t(step)], drawn[size_t(step - 1)]));
+			// From just before the first changes to just after the last has.
+			const float share = (float(step) + 0.5f) / float(STEPS) - 0.5f;
+			stage.View.CameraFrame.Position.Z = share * DISTANCE * scene::IMPOSTOR_FADE * 1.5f;
+			seen.push_back(stage.Capture("image-export"));
+			seen.back().Save((impostors ? "walk-impostor-" : "walk-mesh-") + std::to_string(step));
+			each(step);
 		}
-		INFO(
-			(asPlants ? "plants" : "parts") << ": largest change " << jumpDrawn << " against " << jumpMesh
-											<< " of meshes, most apart " << apart
-		);
+		return seen;
+	};
+	const std::vector<HdrImage> mesh = walk(false, [&](int) { CHECK(stage.Counts().Shown == 0); });
+	const std::vector<HdrImage> drawn = walk(true, [&](int step) {
+		INFO("step " << step);
+		if (step == 0) CHECK(stage.Counts().Shown == 0);
+		if (step == STEPS / 2) CHECK(stage.Counts().Changing == TREES);
+		if (step == STEPS - 1) CHECK((stage.Counts().Shown == TREES && stage.Counts().Changing == 0));
+	});
+	for (const bool planted : {false, true}) {
+		// Squared, because then what each pixel adds counts once.
+		std::array<float, STEPS> apart{};
+		float largest = 0.0f;
+		std::string steps;
+		for (size_t step = 0; step < STEPS; ++step) {
+			const float error = DisplayError(drawn[step], mesh[step], [&](uint32_t x, uint32_t) {
+				return (x >= mesh[step].Width / 2) == planted;
+			});
+			apart[step] = error * error;
+			if (step > 0) largest = std::max(largest, apart[step] - apart[step - 1]);
+			steps += " " + std::to_string(error);
+		}
+		INFO((planted ? "plants" : "parts") << ", apart from the meshes at each step:" << steps);
 		if (std::getenv("ATOMIC_STAGE_SHOTS") != nullptr)
 			std::printf(
-				"%s: jump %.4f mesh %.4f apart %.4f\n",
-				asPlants ? "plants" : "parts",
-				jumpDrawn,
-				jumpMesh,
-				apart
+				"%s, largest share %.2f:%s\n",
+				planted ? "plants" : "parts",
+				largest / apart.back(),
+				steps.c_str()
 			);
-		CHECK(mesh.back().Pixels != drawn.back().Pixels);
-		CHECK(jumpDrawn <= 1.1f * jumpMesh);
-		CHECK(apart < 0.12f);
+		CHECK(apart.front() == 0.0f);
+		CHECK(apart.back() > 1e-4f);
+		CHECK(apart.back() < 0.12f * 0.12f);
+		CHECK(largest < 0.5f * apart.back());
 	}
 }
 

@@ -17,6 +17,18 @@ namespace engine::examples {
 			"TownCadence.js", "BufferCompute.js", "ForestVillage.js"
 		};
 
+		// Add a script here when menus should list it as a game and not as a feature
+		// on show. A name that is not staged is never listed.
+		constexpr std::array<std::string_view, 4> GAME_SCRIPT_DEMOS{
+			"Derelict.luau", "Island.luau", "Rally.luau", "Tuft.luau"
+		};
+
+		bool IsGame(DemoKind kind, std::string_view name) {
+			return kind == DemoKind::Script &&
+				   std::find(GAME_SCRIPT_DEMOS.begin(), GAME_SCRIPT_DEMOS.end(), name) !=
+					   GAME_SCRIPT_DEMOS.end();
+		}
+
 		bool IsListed(DemoKind kind, const std::filesystem::path &path) {
 			if (kind != DemoKind::Script) return path.extension() == ".aworld";
 			if (path.extension() == ".luau") return true;
@@ -71,6 +83,7 @@ namespace engine::examples {
 					.Name = entries->path().filename().string(),
 					.Kind = kind,
 					.Path = entries->path(),
+					.Game = IsGame(kind, entries->path().filename().string()),
 				}
 			);
 		}
@@ -95,7 +108,7 @@ namespace engine::examples {
 		if (path.empty() || !IsListed(kind, path)) {
 			return std::nullopt;
 		}
-		return DemoEntry{.Name = std::string(name), .Kind = kind, .Path = path};
+		return DemoEntry{.Name = std::string(name), .Kind = kind, .Path = path, .Game = IsGame(kind, name)};
 	}
 
 	std::filesystem::path DemosLoader::DefaultRoot() {

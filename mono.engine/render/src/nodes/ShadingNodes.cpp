@@ -677,7 +677,7 @@ namespace engine::render {
 								   Input.Source->CameraTemporalId.size() <= 256 &&
 								   Input.Source->CameraTemporalId.find('\0') == std::string::npos &&
 								   Input.Source->CameraTemporalSequence != 0;
-		const bool history = validIdentity && !Input.Source->CameraCut && pbr.CameraMotionHistory &&
+		const bool history = validIdentity && !Prepared.CameraCut && pbr.CameraMotionHistory &&
 							 pbr.PreviousCameraMotionWorld == Input.Source->World &&
 							 pbr.PreviousCameraMotionWorldName == Input.Source->WorldName &&
 							 pbr.PreviousCameraTemporalId == Input.Source->CameraTemporalId &&
@@ -1460,9 +1460,12 @@ namespace engine::render {
 			Input.TargetSlot, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(Input.Target))
 		);
 		currentView.View.CameraPositionMetres = Input.CameraFrame.Position;
-		currentView.View.PortalRevision = Input.Source->CameraCut ? Input.Source->CameraTemporalSequence : 0;
 		currentView.ProjectionPixelsPerRadian =
 			Prepared.SceneHeight / std::max(Prepared.DrawCamera.FieldOfViewRadians, .01f);
+		currentView.View.PortalRevision = WeatherViewRevision(
+			Input.Source->CameraCut ? Input.Source->CameraTemporalSequence : 0,
+			currentView.ProjectionPixelsPerRadian
+		);
 		currentView.MaximumDistanceMetres = Prepared.DrawCamera.FarPlane;
 		const auto sameCamera = std::find_if(
 			views.begin(),
@@ -2054,7 +2057,7 @@ namespace engine::render {
 		current.Key.Height = rays.y;
 		current.Key.CellSizeMetres = environment.Weather.CellSizeMetres;
 		current.Key.DisplacementQ8 = inputs->Time.DisplacementQ8;
-		current.Key.CameraCut = Input.Source && Input.Source->CameraCut;
+		current.Key.CameraCut = Prepared.CameraCut;
 		current.ViewProjection = Prepared.SkyViewProjection;
 		current.Eye = glm::vec3(Prepared.CameraEye);
 		WeatherReconstructionUniforms uniforms;

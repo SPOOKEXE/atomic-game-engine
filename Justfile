@@ -323,6 +323,12 @@ patched-imgui-check:
 shader-cache-check:
     cmake -DMONO_TEST_ROOT="{{build}}" -P mono.build/tests/ShaderCache.cmake
 
+# Bake a small tree of packs with the built assetc, then edit, relink and remove.
+[group('build-check')]
+[doc("Check that DemoAssets bakes only what changed and removes only its own files.")]
+demo-assets-check: (build "assetc")
+    cmake -DMONO_TEST_ROOT="{{build}}" -P mono.build/tests/DemoAssets.cmake
+
 # Configure the client-only product and verify its publishing-tool dependencies.
 [group('build-check')]
 [doc("Configure the client-only product and verify its publishing-tool dependencies.")]
@@ -384,10 +390,12 @@ test-pr *args: (test "--gpu-tests" "--slow" "skip" args)
 [group('test')]
 [doc("Run only the `[slow]` cases, GPU included.")]
 test-slow *args: (test "--gpu-tests" "--slow" "only" args)
+    @echo "Left out here: the long cloth cases of engine.deform.clothsystem. \`just sims-test deform\` runs them, optimised."
 
 # Physics and deform suites without the rest of the engine.
 #
 #   just sims-test                        # both, without [slow] cases
+#   just sims-test deform "[sims]"        # the long cloth cases, which no `dev` test runs
 #   just sims-test deform "[tear]"        # one suite, any Catch2 filter
 #   just sims-test physics "[slow]"
 #
@@ -2603,6 +2611,15 @@ ray-arrival-bench samples="1":
         exit 1
     fi
 
+[group('bench-render')]
+[doc("Measure building trees and posing meshes for rays, without a device.")]
+ray-build-bench samples="20":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    ./.cache/build/bench/bench/bench_render --suite engine.render.bench.raybuild --samples {{samples}}
+
 # Builds the device-owning benchmark without running it, then proves every
 # compiled resource shader was staged beside that benchmark.
 [group('bench-render')]
@@ -2880,6 +2897,15 @@ bench-asset-cook samples="5":
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target bench_assetc
     ./.cache/build/bench/bench/bench_assetc --suite tool.assetc.bench.asset-cook --samples {{samples}}
+
+# What the content work log costs a piece of work, and what an open panel costs
+# by reading it.
+[group('bench')]
+[doc("Measure recording and reading content work.")]
+bench-work-log samples="11":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_assets
+    ./.cache/build/bench/bench/bench_assets --suite engine.assets.bench.work-log --samples {{samples}}
 
 # What a simulated network costs a socket: nothing chosen, a delay, and every
 # condition at once, by datagram.

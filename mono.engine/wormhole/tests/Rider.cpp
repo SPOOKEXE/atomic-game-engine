@@ -5,6 +5,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <cmath>
+#include <optional>
 
 TEST_SUITE_ID("engine.wormhole.rider")
 TEST_DEPENDS("engine.wormhole.march")
@@ -114,5 +115,60 @@ TEST_CASE("A rider that walks along a 1 mm doorway goes as far as it walks") {
 	for (int call = 1; call <= 3; ++call) {
 		CHECK_FALSE(AdvanceOrientedRider(shape, slow, slowAxes, 1.0 / 30.0, few).Lost);
 		CHECK(std::abs(apart(slow) - 0.05 * call) < 1e-6);
+	}
+}
+
+TEST_CASE("a rider that starts anywhere inside a mouth gets out of it", "[wormhole][rider]") {
+	const auto shape = GENERATE(
+		WormholeShape{.Kind = ShapeKind::Box, .Size = {2.5, 3.5, 0.05}, .Depth = 0.001, .Softness = 0.001},
+		WormholeShape{.Kind = ShapeKind::Box, .Size = {2.0, 2.0, 2.0}, .Depth = 0.5, .Softness = 0.1},
+		WormholeShape{.Kind = ShapeKind::Sphere, .Size = {2.0, 2.0, 2.0}, .Depth = 0.5, .Softness = 0.1},
+		WormholeShape{.Kind = ShapeKind::Disc, .Size = {2.0, 2.0, 0.05}, .Depth = 0.001, .Softness = 0.001},
+		WormholeShape{.Kind = ShapeKind::Prism, .Size = {2.0, 2.0, 0.05}, .Depth = 0.001, .Softness = 0.001},
+		WormholeShape{.Kind = ShapeKind::Torus, .Size = {2.0, 0.6, 0.6}, .Depth = 0.2, .Softness = 0.05},
+		WormholeShape{.Kind = ShapeKind::Cylinder, .Size = {1.0, 1.0, 1.0}, .Depth = 0.2, .Softness = 0.05}
+	);
+	CAPTURE(int(shape.Kind), shape.Size.Z);
+	const MarchSettings settings = RiderSettings(shape);
+	int inside = 0, out = 0;
+	for (int x = -4; x <= 4; ++x)
+		for (int y = -4; y <= 4; ++y)
+			for (int z = -4; z <= 4; ++z)
+				for (int turn = 0; turn < 8; ++turn) {
+					const Double3 at{shape.Size.X * x / 3.7, shape.Size.X * y / 3.7, shape.Size.Z * z / 3.7};
+					if (CaptureDistance(shape, at) >= 0.0) continue;
+					++inside;
+					const double angle = turn * 0.785 + 0.1;
+					const Double3 way = Double3{std::cos(angle), 0.3, std::sin(angle)}.Unit();
+					std::optional<WormholeRider> rider = EnterRider(shape, MouthSide::A, at, way * 16.0);
+					REQUIRE(rider);
+					RiderAxes axes = AxesAt(shape, rider->State);
+					bool left = false;
+					for (int tick = 0; tick < 60 && !left; ++tick) {
+						const RiderStep step =
+							AdvanceOrientedRider(shape, *rider, axes, 1.0 / 30.0, settings);
+						CAPTURE(at.X, at.Y, at.Z, turn, tick);
+						REQUIRE_FALSE(step.Lost);
+						left = step.Left;
+					}
+					out += left ? 1 : 0;
+				}
+	REQUIRE(inside > 100);
+	// A few wind round a long throat for longer than this watches.
+	CHECK(out >= inside * 9 / 10);
+
+	// Behind a doorway's middle and walking back, it goes back out on its own side.
+	if (IsThinShape(shape)) {
+		const double half = 0.5 * shape.Size.Z;
+		for (const double side : {-1.0, 1.0}) {
+			std::optional<WormholeRider> rider =
+				EnterRider(shape, MouthSide::A, {0.1, 0.1, side * half}, {0.0, 0.0, side * 16.0});
+			REQUIRE(rider);
+			RiderAxes axes = AxesAt(shape, rider->State);
+			const RiderStep step = AdvanceOrientedRider(shape, *rider, axes, 1.0 / 30.0, settings);
+			CHECK(step.Left);
+			CHECK(step.LeftSide == MouthSide::A);
+			CHECK(step.Position.Z * side > half);
+		}
 	}
 }

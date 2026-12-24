@@ -75,13 +75,26 @@ namespace engine::vegetation {
 		return out;
 	}
 
+	namespace {
+		// The same for a place of the world, for a question from outside.
+		float WaterNear(const ecs::Store &store, const world::WorldPoint &place) {
+			if (!scene::HasSmoothTerrain(store)) return NO_WATER;
+			// To ask for the ground may begin its rivers, which changes nothing that is seen.
+			const scene::TerrainSnapshot ground =
+				scene::TerrainSnapshotOf(const_cast<ecs::Store &>(store), scene::TerrainWait::Never);
+			return WaterBeside(ground, place.X, place.Z);
+		}
+	}
+
 	ClimateSample
 	ClimateAt(const ecs::Store &store, ecs::Entity layer, const Vector3 &position, const Vector3 &normal) {
 		const VegetationLayer *held = store.Get<VegetationLayer>(layer);
+		const world::WorldPoint place = world::WorldPointOf(store, position);
 		return SampleClimate(
 			PlacementOf(held != nullptr ? *held : VegetationLayer{}).Climate,
-			world::WorldPointOf(store, position),
-			normal
+			place,
+			normal,
+			WaterNear(store, place)
 		);
 	}
 
@@ -92,7 +105,11 @@ namespace engine::vegetation {
 		const PlacementSettings settings = PlacementOf(held != nullptr ? *held : VegetationLayer{});
 		const world::WorldPoint place = world::WorldPointOf(store, position);
 		return GroundColour(
-			settings.Palette, SampleClimate(settings.Climate, place, normal), 1.0f, place, settings.Seed
+			settings.Palette,
+			SampleClimate(settings.Climate, place, normal, WaterNear(store, place)),
+			1.0f,
+			place,
+			settings.Seed
 		);
 	}
 }

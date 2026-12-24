@@ -12,6 +12,7 @@
 // @tier L13 · client
 
 #include "AssetImport.hpp"
+#include "ContentProcessing.hpp"
 #include "DeviceMonitor.hpp"
 #include "EffectTimeline.hpp"
 #include "FoliageBrush.hpp"
@@ -324,6 +325,10 @@ namespace studio {
 		FoliageBrushPanel FoliageBrush;
 		TerrainBrushPanel TerrainBrush;
 		DeviceMonitor Devices;
+
+		// The Content Processing panel: which source it reads, and what it keeps of it.
+		ContentProcessingPanel Processing;
+
 		VegetationPanel Vegetation;
 		PhysicsSettingsPanel PhysicsSettings;
 		SurfaceMaskPanel SurfaceMasks;

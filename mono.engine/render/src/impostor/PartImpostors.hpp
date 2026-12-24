@@ -4,16 +4,18 @@
 // drawing. `ImpostorLibrary` holds the atlases and `ImpostorNodes.cpp` draws.
 //
 // A part keeps its row on the device and its place in every other pass: only the
-// camera's own draw list lets go of it, and the sun's far map where the part is small
-// in that too. While the two change over
+// camera's own draw list lets go of it, a mirror or a doorway where the part is small in
+// that picture, and the sun's far map where it is small in that. While the two change over
 // it is in both, and the impostor is dithered in over the mesh.
 //
 // @tier L12 · client
 
 #include "RendererAccess.hpp"
 #include "SceneDepth.hpp"
+#include "capture/PictureLighting.hpp"
 #include "impostor/ImpostorLibrary.hpp"
 #include "pipeline/TargetPipelines.hpp"
+#include "upscale/TemporalViews.hpp"
 
 #include <engine/core/types/Vector3.hpp>
 #include <engine/scene/DrawInstance.hpp>
@@ -39,6 +41,17 @@ namespace engine::render {
 		bool Flat = false;
 	};
 
+	// How a picture inside the view, such as a mirror's, looks at the parts.
+	struct PartPictureLook {
+		// One that is not used shows no impostors, and keeps its place in the list.
+		bool Used = false;
+		glm::mat4 ViewProjection{1.0f};
+		PartImpostorEye Eye;
+		// Which slots the picture may draw, by slot, or empty for all of them. Only read
+		// by `SelectPictures`.
+		std::span<const uint8_t> Drawn;
+	};
+
 	// What the last selected view did, for panels and tests.
 	struct PartImpostorCounts {
 		// Parts drawn as impostors, and those of them still over their mesh.
@@ -48,12 +61,8 @@ namespace engine::render {
 		uint32_t Looks = 0;
 		// Triangles of the coarsest meshes that were not drawn.
 		uint64_t Spared = 0;
-	};
-
-	// The matrices of `impostor-velocity.frag`.
-	struct ImpostorMotionViews {
-		PassClip Drawn;
-		glm::mat4 Current{1.0f}, Previous{1.0f};
+		// Parts drawn as impostors in the pictures inside the view, over all of them.
+		uint32_t Pictured = 0;
 	};
 
 	class PartImpostors {
@@ -93,6 +102,44 @@ namespace engine::render {
 			TargetFormats formats
 		);
 
+		// Finds and sends the parts that some pictures show as impostors, once the rows are
+		// packed, outside any pass. They replace the ones asked for before.
+		//
+		// @param slots How many of the first slots the pictures draw, all of them opaque.
+		void SelectPictures(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			const View &view,
+			uint32_t slots,
+			std::span<const PartPictureLook> looks
+		);
+
+		// Takes the slots an impostor stands for in one of them out of what its meshes are
+		// drawn from. An empty mask means every slot, and stays empty when none is taken.
+		void Hide(size_t picture, uint32_t slots, std::vector<uint8_t> &mask) const;
+
+		bool DrawsPicture(size_t picture) const {
+			return ShownInPicture(picture) != 0;
+		}
+
+		uint32_t ShownInPicture(size_t picture) const {
+			uint32_t shown = 0;
+			for (const LookRun &run : Pictured)
+				shown += run.Map == picture ? run.Count : 0;
+			return shown;
+		}
+
+		// Draws and lights those of one picture into its open pass.
+		uint32_t DrawPicture(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			size_t picture,
+			const glm::mat4 &viewProjection,
+			const PictureLighting &light,
+			TargetFormats formats
+		);
+
 		// The resident slots of those that left the draw list, for the `velocity`
 		// node to look at.
 		std::span<const uint32_t> Alone() const {
@@ -108,14 +155,17 @@ namespace engine::render {
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
 			const glm::mat4 &viewProjection,
-			const ImpostorMotionViews &views,
+			const MotionViews &views,
 			std::span<SDL_GPUBuffer *const, 2> before,
 			TargetFormats formats
 		);
 
-		// A part in one of the sun's wide maps, by its resident slot and its look.
+		// How far a hand-over has come once only the impostor is left, in 63rds.
+		static constexpr uint32_t WHOLE = 63;
+		// A part in one of the sun's wide maps or one of the pictures, by its resident slot
+		// and its look.
 		struct ShadowRow {
-			uint32_t Resident = 0, Look = 0, Map = 0;
+			uint32_t Resident = 0, Look = 0, Map = 0, Fade = WHOLE;
 		};
 		static constexpr uint32_t NO_LOOK = UINT32_MAX;
 
@@ -137,7 +187,7 @@ namespace engine::render {
 		);
 
 		bool CastsShadows(uint32_t map) const {
-			return std::ranges::any_of(Cast, [map](const CastRun &run) { return run.Map == map; });
+			return std::ranges::any_of(Cast, [map](const LookRun &run) { return run.Map == map; });
 		}
 
 		// Draws those of one map into the open depth pass.
@@ -192,7 +242,35 @@ namespace engine::render {
 			uint32_t Fade = 0;
 		};
 
+		// What decides about a row before its look does, held together because a view with
+		// many pictures asks for each of them.
+		struct Candidate {
+			core::Vector3 Position;
+			float Radius = 0.0f;
+			// The distance an author gave, or nought.
+			float Asked = 0.0f;
+			// Its row, and its slot where that is known.
+			uint32_t Row = 0, Slot = 0;
+		};
+		static Candidate CandidateOf(const scene::DrawInstance &row, uint32_t index, uint32_t slot);
+		// Whether an eye sees one small enough for some impostor.
+		static bool SmallEnough(const Candidate &part, const PartImpostorEye &eye);
+		// How far the hand-over of a small enough part has come, in 63rds, and nought while
+		// its mesh stands alone. Counts it with those that want an atlas.
+		uint32_t FadeOf(
+			RendererAccess::Impl &state,
+			const View &view,
+			const PartImpostorEye &eye,
+			const scene::DrawInstance &row,
+			const Candidate &part,
+			uint32_t &look
+		);
+		// Asks for the atlases that are missing and worth it.
+		void
+		WantAll(RendererAccess::Impl &state, const View &view, std::span<const scene::DrawInstance> rows);
+
 		bool Load(RendererAccess::Impl &state);
+		bool LoadPicture(RendererAccess::Impl &state);
 		uint32_t
 		LookOf(RendererAccess::Impl &state, const View &view, const scene::DrawInstance &row, uint32_t index);
 		void Want(
@@ -221,15 +299,28 @@ namespace engine::render {
 		RowBuffer Rows;
 		bool Sent = false;
 
-		// The rows of a map that share a look lie together in `ShadowRows`.
-		struct CastRun {
+		// The rows of a map or a picture that share a look lie together in their buffer.
+		struct LookRun {
 			uint32_t Look = 0, First = 0, Count = 0, Map = 0;
 		};
-		std::vector<CastRun> Cast;
+		// Puts them together, and lists the runs.
+		std::vector<ShownRow> Group(std::span<const ShadowRow> rows, std::vector<LookRun> &runs) const;
+		std::vector<LookRun> Cast;
 		RowBuffer ShadowRows;
 
-		bool Tried = false, MotionTried = false, ShadowTried = false;
-		TargetPipeline BakeWhole, BakePacked, Surface, Motion, Shadow;
+		// The slots that only an impostor stands for in a picture.
+		struct HiddenSlot {
+			uint32_t Picture = 0, Slot = 0;
+		};
+		std::vector<LookRun> Pictured;
+		std::vector<HiddenSlot> Hidden;
+		RowBuffer PictureRows;
+		// Every part of the view that may end in an impostor, listed for the first picture.
+		std::vector<Candidate> Candidates;
+		bool Listed = false;
+
+		bool Tried = false, MotionTried = false, ShadowTried = false, PictureTried = false;
+		TargetPipeline BakeWhole, BakePacked, Surface, Motion, Shadow, Picture;
 	};
 
 	void ReleasePartImpostors(RendererAccess::Impl &state);

@@ -53,6 +53,13 @@ guide for someone using it.
   never put a plant in a field that saves or replicates.
 - A region's field stays inside every limit of `FoliageField.hpp`, and a plant left
   out is counted in `VegetationStats::Undrawn`.
+- With a `FarDistance` the canopy's trees are drawn from tiles, near ones too, and a
+  chunk draws them only until its tile shows (`FarTrees.cpp`). A tree drawn twice for a
+  tick cannot be seen and one drawn by nobody can, so a tile shows after its field
+  holds it. Trunks are always the chunk's.
+- What is kept for tiles is in their field's frame and compared by `Generation::Rules`,
+  which leaves the world's zero out. Compare it with `Signature` and every move of the
+  origin places half a million trees again.
 - `Publisher.cpp` is the only file that knows how a plant reaches the renderer.
 - A paint edit dirties the chunks its tiles touch and no others. `PaintWatch.cpp`
   finds them by comparing tiles with the copy it kept.

@@ -86,10 +86,15 @@ namespace engine::render {
 		struct Task {
 			uint32_t Node, First, Count, Depth;
 		};
+		// What is being sorted into the tree, moved about whole so that a node's own are
+		// next to each other. The fourth lanes carry the box's index and the item's bins,
+		// one to a byte.
+		struct Item {
+			float Low[4], High[4], Centre[4];
+		};
 		void Split(const Task &task);
 
-		std::vector<BvhBox> Boxes;
-		std::vector<glm::vec3> Centres;
+		std::vector<Item> Items;
 		std::vector<Task> Tasks;
 		uint32_t LeafSize = BVH_LEAF_SIZE;
 	};

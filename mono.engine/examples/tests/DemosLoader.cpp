@@ -119,6 +119,33 @@ TEST_CASE("demo loader pairs only admitted JavaScript scripts with Luau", "[exam
 	CHECK(demos.Resolve(engine::examples::DemoKind::Script, "Alpha.js").empty());
 }
 
+TEST_CASE("demo loader marks exactly the listed scripts as games", "[examples][demos]") {
+	const Fixture fixture;
+	const engine::examples::DemosLoader demos(fixture.Root);
+	const auto games = [&] {
+		std::vector<std::string> names;
+		for (const engine::examples::DemoEntry &demo : demos.List()) {
+			INFO(demo.Name);
+			const auto found = demos.Find(demo.Kind, demo.Name);
+			REQUIRE(found.has_value());
+			CHECK(found->Game == demo.Game);
+			if (demo.Game) names.push_back(demo.Name);
+		}
+		return names;
+	};
+	CHECK(games().empty());
+
+	// A longer name, a world of the same name and a game that is not staged are no games.
+	for (const std::string_view name : {"Tuft", "Rally", "RallyTest", "Island"}) {
+		std::ofstream(fixture.Root / "scripts" / (std::string(name) + ".luau")) << "return true\n";
+	}
+	std::ofstream(fixture.Root / "worlds" / "Rally.aworld") << "<World />\n";
+	CHECK(games() == std::vector<std::string>{"Island.luau", "Rally.luau", "Tuft.luau"});
+
+	std::ofstream(fixture.Root / "scripts" / "Derelict.luau") << "return true\n";
+	CHECK(games() == std::vector<std::string>{"Derelict.luau", "Island.luau", "Rally.luau", "Tuft.luau"});
+}
+
 TEST_CASE("staged demo tree contains script and authored world demos", "[examples][demos]") {
 	const std::filesystem::path previous = engine::core::Paths::Assets();
 	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
@@ -129,6 +156,9 @@ TEST_CASE("staged demo tree contains script and authored world demos", "[example
 	CHECK(demos.Find(engine::examples::DemoKind::Script, "PbrTextureUniqueStress.luau").has_value());
 	CHECK(demos.Find(engine::examples::DemoKind::Script, "PbrTextureInstanceStress.luau").has_value());
 	CHECK(demos.Find(engine::examples::DemoKind::World, "TornadoSim.aworld").has_value());
+	const auto island = demos.Find(engine::examples::DemoKind::Script, "Island.luau");
+	REQUIRE(island.has_value());
+	CHECK(island->Game);
 
 	engine::core::Paths::SetAssetsOverride(previous);
 }

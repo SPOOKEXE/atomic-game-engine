@@ -48,6 +48,7 @@ namespace engine::render {
 			{RenderBoundary::Wormholes, "render.wormhole.closed_doors"},
 			{RenderBoundary::Wormholes, "render.wormhole.table_upload_bytes"},
 			{RenderBoundary::Wormholes, "render.wormhole.exits_kept"},
+			{RenderBoundary::Wormholes, "render.wormhole.sun_maps"},
 			{RenderBoundary::Water, "render.water.surfaces"},
 			{RenderBoundary::Water, "render.water.triangles"},
 			{RenderBoundary::Water, "render.water.underwater_views"},

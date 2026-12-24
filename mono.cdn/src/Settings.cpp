@@ -93,6 +93,12 @@ namespace cdn {
 					"How many names one page of GET /catalogue carries"
 				);
 
+				built.Boolean(
+					"cdn.share-work",
+					service.ShareWork,
+					"Answer GET /work, what processing each asset cost, for whoever holds the ingest key"
+				);
+
 				return built;
 			}();
 			return table;
@@ -161,6 +167,7 @@ namespace cdn {
 			static_cast<uint64_t>(Flag("cdn.ingest-maximum-file-bytes").Integer());
 		settings.Catalogue.Enabled = Flag("cdn.list-contents").Boolean();
 		settings.Catalogue.PageEntries = static_cast<uint32_t>(Flag("cdn.catalogue-page-entries").Integer());
+		settings.ShareWork = Flag("cdn.share-work").Boolean();
 		return settings;
 	}
 }

@@ -115,6 +115,9 @@ namespace engine::render {
 		// What this view remembers from the last frame, or null when its pipeline
 		// asks for nothing; see `UpscalePlan::History`.
 		TemporalView *Temporal = nullptr;
+		// Whether the last picture says nothing about this one: the caller says so, or the
+		// lens jumped. See `IsLensCut`.
+		bool CameraCut = false;
 		// What the sky and the weather are seen through. The view's own matrix, except
 		// that parallel rays all meet one point of a sky, so a view with those looks at
 		// it through its camera's field of view.

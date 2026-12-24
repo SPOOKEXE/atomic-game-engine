@@ -173,6 +173,10 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 
 - The `wormholes` node owns its cubes. Cube captures are timed as
   `wormholes.cubes`, apart from the lens.
+- `BorrowedSun` gives every picture of a far side that side's own map of the sun, by
+  putting it where `ShadowBindings` and `Prepared.LightViewProjection` find it. Take
+  the near map from those two, never from a copy made earlier in the frame. The map is
+  timed as `wormholes.sun`.
 - The lens pipeline binds every sampler `wormhole.frag` declares. The count is also
   given in `RenderPipelines.cpp`, so change both.
 - A flat doorway (`IsFlatDoorway`) is drawn as a hole by `wormhole-doorway.frag`, from
@@ -235,6 +239,9 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - A part shown as an impostor leaves the camera's draw list and nothing else. A pass
   that walks the camera's list and needs every surface, as `velocity` does, also
   has to visit `PartImpostors::Alone`.
+- `InstanceSlot()` is a resident slot only for a draw from the resident rows. A part
+  with levels is drawn from rows of the level plan, so a shader that looks something
+  up by slot needs a table for each, as `MotionTable` has.
 
 ## Presentation cache
 

@@ -64,7 +64,7 @@ namespace engine::render {
 		// Content-addressed source texture the last Pending evaluation waits for.
 		core::Name NeededSource;
 		// When this graph last recorded work into its resident nodes. One that has rested a
-		// JOB_IDLE gives them up to a graph that would otherwise be sliced; see EvictResting.
+		// Bounds::Idle gives them up to a graph that would otherwise be sliced; see EvictResting.
 		std::chrono::steady_clock::time_point Changed{};
 	};
 
@@ -107,12 +107,18 @@ namespace engine::render {
 	struct ImageGraphGpuState {
 		static constexpr size_t MAXIMUM_GRAPHS = 64;
 		static constexpr size_t MAXIMUM_PENDING = 8;
-		// Pixel work one job slice records; the next waits for its fence.
-		static constexpr uint64_t JOB_SLICE_WORK = uint64_t(256) * 1024 * 1024;
-		// Pixel work one resident evaluation may submit at once.
-		static constexpr uint64_t RESIDENT_WORK = uint64_t(1024) * 1024 * 1024;
-		// A job nobody asked for in this long is abandoned for the next graph.
-		static constexpr std::chrono::seconds JOB_IDLE{2};
+		// What decides when a graph is cut into slices. A test lowers them, so that small
+		// images reach them.
+		struct Bounds {
+			// Bytes that all graphs together keep.
+			size_t Resident = imagegraph::Limits::MaximumRetainedBytes;
+			// Pixel work one resident evaluation may submit at once.
+			uint64_t ResidentWork = uint64_t(1024) * 1024 * 1024;
+			// Pixel work one job slice records; the next waits for its fence.
+			uint64_t SliceWork = uint64_t(256) * 1024 * 1024;
+			// A job nobody asked for in this long is abandoned for the next graph.
+			std::chrono::milliseconds Idle{2000};
+		};
 		// Each node may retire its texture, plus one publication.
 		static constexpr size_t MAXIMUM_RETIRED = imagegraph::Limits::MaximumNodes + 1;
 		// Blur scratch shapes kept for the next blur.
@@ -153,7 +159,15 @@ namespace engine::render {
 		// Set after a job's allocation fails, so the retry does not run every frame.
 		std::chrono::steady_clock::time_point JobRetryAt{};
 		VulkanTimestamps Timestamps;
+		// What each timed submission evaluated, for the content work log.
+		struct TimedWork {
+			core::Name Asset;
+			uint64_t SubmittedNanoseconds = 0;
+			uint64_t Bytes = 0;
+		};
+		std::array<TimedWork, VulkanTimestamps::SLOTS> TimedWorks{};
 		std::array<uint64_t, VulkanTimestamps::SLOTS> TimingSequences{};
+		Bounds Bound;
 		ImageGraphStatistics Profile;
 		uint64_t Sequence = 0;
 		bool Instrumented = false;
@@ -176,7 +190,7 @@ namespace engine::render {
 		SDL_GPUTexture *TakeScratch(SDL_GPUDevice *, const ImageGraphGpuImage &);
 		void AbandonJob(SDL_GPUDevice *);
 		// Releases the resident nodes of graphs other than `keep` that have not changed in a
-		// JOB_IDLE, longest resting first, until `wanted` more bytes fit the retained budget.
+		// Bounds::Idle, longest resting first, until `wanted` more bytes fit the retained budget.
 		// Their publications stay, so they keep answering Reused until their next edit.
 		void EvictResting(SDL_GPUDevice *, const ImageGraphGpuDocument &keep, size_t wanted);
 		void ReleaseDocument(SDL_GPUDevice *, TextureTable &, ImageGraphGpuDocument &);

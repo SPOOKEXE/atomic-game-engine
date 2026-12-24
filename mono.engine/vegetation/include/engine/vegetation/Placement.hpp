@@ -55,6 +55,8 @@ namespace engine::vegetation {
 		// Names the site for as long as its ground stands. Everything random about
 		// the plant comes from it.
 		uint64_t Key = 0;
+		// How high the water beside it stands for it, as `SampleClimate` takes it.
+		float Water = NO_WATER;
 	};
 
 	// What a layer grows and how.

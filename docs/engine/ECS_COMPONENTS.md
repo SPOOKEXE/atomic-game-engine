@@ -59,10 +59,10 @@ state until v0.19.
 | `effects.EmitterSlot` | 12 | 4 | yes | . | . | . | yes | Which row of the particle pool's block table an emitter owns, kept on the emitter's own row so the per-frame passes read a column instead of a hash map. |
 | `effects.InterfaceEmitter` | 52 | 4 | yes | . | . | . | . | Makes an emitter one of the interface's: its box in the parent element, the shape and direction particles leave it in, their acceleration in pixels and how they blend. |
 | `effects.InterfaceEmitterSlot` | 16 | 4 | yes | . | yes | . | yes | What one machine has going for a 2D emitter: its block in the pool and the burst it was asked for. |
-| `effects.InterfaceParticles` | 624 | 8 | yes | . | . | . | yes | Per-world singleton pool of the interface's particles, stepped where the interface is compiled. |
+| `effects.InterfaceParticles` | 648 | 8 | yes | . | . | . | yes | Per-world singleton pool of the interface's particles, stepped where the interface is compiled. |
 | `effects.ParticleEmitter` | 1300 | 4 | yes | . | yes | . | . | The authored settings of one particle emitter: size, colour, transparency and squash over a particle's life, the spawn shape and rate, and the material and flipbook facts. |
 | `effects.ParticleMesh` | 40 | 4 | yes | . | . | . | . | Makes an emitter's particles solid meshes: the near and far mesh and their distances, the axis they turn about, roughness, metalness and whether they cast shadows. |
-| `effects.ParticleSystem` | 528 | 8 | yes | . | . | . | yes | Per-world singleton particle pool: the particle slots a step writes, the per-emitter blocks, the free lists that hand slots and blocks out, and last step's statistics. |
+| `effects.ParticleSystem` | 552 | 8 | yes | . | . | . | yes | Per-world singleton particle pool: the particle slots a step writes, the per-emitter blocks, the free lists that hand slots and blocks out, and last step's statistics. |
 | `effects.ProjectedDecal` | 144 | 4 | yes | . | . | . | . | A box that paints the surfaces inside it: colour, normal, roughness, metalness and glow, the fades by depth, angle, distance and time, which surfaces it takes, and how many stamps it allows. |
 | `effects.RibbonBuffer` | 48 | 8 | yes | . | . | . | yes | Per-world singleton holding the vertices and per-ribbon runs that this frame's beams and trails were built into, ready for the renderer. |
 | `effects.Texture` | 44 | 4 | yes | . | . | . | . | A tiled image projected onto one face of its parent BasePart, including tile size, offset, colour, transparency and draw order. |
@@ -279,7 +279,7 @@ state until v0.19.
 | `scene.ClothLimits` | 28 | 4 | yes | yes | . | . | . | A MeshCloth's limits from its animated place: max distance, a backstop sphere, a per-vertex weight attribute, its layer and proxy edge length. |
 | `scene.ClothPin` | 20 | 4 | yes | yes | . | . | . | A sphere in its MeshCloth's part frame whose vertices follow the part, at a strength from loose to exact. |
 | `scene.ClothSeam` | 24 | 8 | yes | yes | . | . | . | Joins an edge of one ClothLattice to an edge of another, pulling them together or keeping their gap, with its own elasticity. |
-| `scene.ClothStrand` | 836 | 4 | yes | yes | . | . | . | A thread, strap, cable or fringe under a part or bone: up to 64 points in the parent's frame, how many lead points it holds, radius, bending, angle limit, mass, wind, damping, tear stretch and how it draws. Its particles live in the deform runtime. |
+| `scene.ClothStrand` | 836 | 4 | yes | . | . | . | . | A thread, strap, cable or fringe under a part or bone: up to 64 points in the parent's frame, how many lead points it holds, radius, bending, angle limit, mass, wind, damping, tear stretch and how it draws. Its particles live in the deform runtime. |
 | `scene.CloudCompute` | 28 | 4 | yes | . | . | . | . | The shape of a `CloudCompute` cloud's shell-marched volume: cell and layer dimensions, fractal detail, deterministic seed, generator shader and bounded ray-march quality for the resident environment texture. |
 | `scene.CloudShadows` | 24 | 4 | yes | . | . | . | . | A cloud's own sun shadow settings: strength, distance, resolution, cascades and update rate. Added when a shadow property of a `CloudCompute` is written. Present, it replaces the drawn weather's own shadow settings, or the defaults of a cloud without weather; disabled, clouds cast no shadow. |
 | `scene.CloudSource` | 8 | 8 | yes | . | . | . | . | On a `CloudCompute`: the `WeatherCompute` whose field it draws with its own look, every `Clouds` and `CloudCompute` property laid over the field as presentation relative to the default cloud. That weather then stops drawing itself; unset, each cloud draws its own volume. |
@@ -451,7 +451,7 @@ state until v0.19.
 | `scene.SkinContactState` | 56 | 8 | . | . | . | . | yes | A SkinContact's contacts as the presenting side last read them back, and the contactors then in touch, for `GetContacts`. Not saved. |
 | `scene.SkyboxCompute` | 48 | 4 | yes | . | . | . | . | Procedural sky controls on a `SkyboxCompute` instance: zenith, horizon and ground colours, deterministic stars and sun size, generated into one resident environment texture. |
 | `scene.SkyboxTextures` | 28 | 4 | yes | . | . | . | . | Six CDN texture names on a `SkyboxTextures` instance, one per cube face. Only the first such instance below `Lighting` is selected and demanded. |
-| `scene.SmoothTerrain` | 16 | 4 | yes | yes | . | . | . | On the `Terrain`: whether its ground is a field that is edited in place, the metres between two samples of it, and how far and how finely it is drawn. |
+| `scene.SmoothTerrain` | 20 | 4 | yes | yes | . | . | . | On the `Terrain`: whether its ground is a field that is edited in place, the metres between two samples of it, how far and how finely it is drawn, and how many rivers run through it. |
 | `scene.SoftBody` | 72 | 8 | yes | yes | . | . | . | Makes its Mesh soft: the stiffness, volume pressure, shape retention, damping, mass, collision and substeps the deform runtime steps it with, and which of the deformed and rest shapes a presenting side draws. |
 | `scene.SoftBodyLayer` | 24 | 4 | yes | yes | . | . | . | A sphere in its parent SoftBody's mesh frame whose vertices give way more or crease more than the rest of the body. |
 | `scene.SoftTissue` | 52 | 4 | yes | yes | . | . | . | Soft tissue on its parent part: the surface follows the part's pose closely by Recovery, except in its SoftTissueRegion children, which lag and jiggle as lumps. |
@@ -497,8 +497,9 @@ state until v0.19.
 | `scene.TerrainChunk` | 16 | 8 | yes | . | . | . | yes | Which chunk a generated `TerrainChunk` part is and which recipe built it. Local derived state: never saved or replicated, and a stale row is rebuilt. |
 | `scene.TerrainGathered` | 64 | 8 | yes | . | . | . | yes | Resource: the regions of the world as one sorted volume, made again when one changes. Never saved or sent. |
 | `scene.TerrainHeights` | 16 | 8 | yes | . | . | . | yes | Resource: the heights of the squares of ground last made solid, kept so that an edit builds them again quickly. Never saved or sent. |
-| `scene.TerrainLayer` | 60 | 4 | yes | . | . | . | . | On a `TerrainLayer`: the material or colour the ground is covered with, and the slopes and heights it covers. |
+| `scene.TerrainLayer` | 64 | 4 | yes | . | . | . | . | On a `TerrainLayer`: the material or colour the ground is covered with, and the slopes and heights it covers. |
 | `scene.TerrainRegion` | 216 | 8 | yes | . | . | . | . | On a `TerrainRegion`: the edited bricks of one cube of ground, 32 voxels a side. Everywhere else the ground is what the recipe makes. |
+| `scene.TerrainRivers` | 32 | 8 | yes | . | . | . | yes | Resource: the rivers and ponds of the recipe's ground, or the work that is making them. Never saved or sent: every machine makes the same. |
 | `scene.TextContent` | 32 | 8 | yes | . | . | . | . | The text a `StringValue` or `LocalizationTable` holds, verbatim and not interned. Written through the `Value` property and by Rojo `.txt`/`.csv` sync. |
 | `scene.TextureCatalogue` | 64 | 8 | yes | . | . | . | yes | Resource: the flipbook facts - grid, frame count and rate - the content pump learned about each loaded texture. |
 | `scene.Tool` | 32 | 4 | yes | . | . | . | . | On a `Tool` instance: where its handle sits relative to the grip point, whether it can be used, and whether a click uses it. The grip pose and `ActivateTool` read it. |
@@ -573,7 +574,7 @@ state until v0.19.
 | `script.NpcCadencePending` | 208 | 8 | yes | . | yes | . | yes | Two transient NPC work admissions tied to the exact runtime, store incarnation and source revision; snapshot restore clears pending tokens. |
 | `script.NpcPerception` | 16 | 4 | yes | . | yes | . | yes | One NPC's last committed visibility and target position, refreshed by perception cadence before combat consumes it. |
 | `script.PortalObservationLog` | 160 | 8 | yes | . | . | . | yes | Resource: bounded rings of portal arrival, input and handoff records, stamped with each subject's trace id. Hooks and the server observation sink read them; the oldest rows are overwritten and counted. |
-| `script.PortalPlayerInput` | 8280 | 8 | yes | . | yes | . | yes | Per-player forwarded input clock and bounded native movement queue. Preserves control timing across route adoption and reports physics-applied input; character replacement invalidates the queue. |
+| `script.PortalPlayerInput` | 8304 | 8 | yes | . | yes | . | yes | Per-player forwarded input clock and bounded native movement queue. Preserves control timing across route adoption and reports physics-applied input; character replacement invalidates the queue. |
 | `script.PortalTransfers` | 104 | 8 | yes | . | . | . | yes | Snapshot state for bounded portal handoffs: host incarnation, pending source fences, destination reservations, authenticated peer receipts and retry ticks. The installed transfer admission system consumes owned simulation messages. |
 | `script.ProceduralAuthority` | 160 | 8 | yes | . | . | . | yes | Per-world authored recipe, named source facts and registered regions, with local revisions fencing asynchronous generation. |
 | `script.ProceduralPublished` | 24 | 8 | yes | . | . | . | yes | Per-world accepted canonical regional artifacts and activation receipts, replaced atomically after source and digest checks. |
@@ -604,7 +605,7 @@ state until v0.19.
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
 |---|---|---|---|---|---|---|---|---|
 | `vegetation.VegetationClearings` | 24 | 8 | yes | . | . | . | . | The spheres a layer's plants were removed from, by a harvest or an explosion. |
-| `vegetation.VegetationLayer` | 168 | 8 | yes | . | . | . | . | What grows on one painted mask: biome or species, seed, density, climate, season, wind and view distances. Every machine grows the plants from it. |
+| `vegetation.VegetationLayer` | 176 | 8 | yes | . | . | . | . | What grows on one painted mask: biome or species, seed, density, climate, season, wind and view distances. Every machine grows the plants from it. |
 | `vegetation.VegetationLog` | 32 | 8 | yes | . | . | . | yes | Per-world singleton: the last things that happened to layers, for script signals. Local derived state. |
 | `vegetation.VegetationRow` | 16 | 8 | yes | . | . | . | yes | Marks an instance vegetation streaming made, and which layer it belongs to. Local derived state. |
 | `vegetation.VegetationSpecies` | 32 | 8 | yes | . | . | . | . | A plant species recipe as JSON, used by its instance's name. |
@@ -615,7 +616,7 @@ state until v0.19.
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
 |---|---|---|---|---|---|---|---|---|
 | `water.Regions` | 24 | 8 | yes | . | . | . | yes | Resource: the grid of every Simulated WaterBody: ground, depth and motion. Saved by the authority, never sent; a replica reads scene.WaterTile rows into its own. |
-| `water.State` | 72 | 8 | yes | . | . | . | yes | Resource: which parts the last water step found in the water, and the water it asked. Derived on each machine; never saved or sent. |
+| `water.State` | 168 | 8 | yes | . | . | . | yes | Resource: which parts the last water step found in the water, the water it asked and the channels of its rivers. Derived on each machine; never saved or sent. |
 
 ## `weather`
 
@@ -648,4 +649,4 @@ state until v0.19.
 
 ---
 
-544 components registered by the engine, 0 without a description.
+545 components registered by the engine, 0 without a description.

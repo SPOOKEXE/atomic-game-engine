@@ -35,6 +35,9 @@
 
 namespace engine::core {
 	struct FrameRecord;
+	struct FrameReading;
+	class FrameWindow;
+	enum class FrameStatistic : uint8_t;
 
 	// Which product layer submitted a span. This stays separate from
 	// `ProfileCategory`: Studio can submit render work, and engine code can run
@@ -479,6 +482,8 @@ namespace engine::core {
 		size_t Dropped = 0;
 		// The rule this frame met, or null.
 		const FrameTriggerHit *Hit = nullptr;
+		// What `EndFrame` was told.
+		bool Drew = true;
 	};
 
 	// Collects one thread's nested scopes into a bounded per-frame tree and
@@ -568,7 +573,11 @@ namespace engine::core {
 		// Scope after publication is unsupported.
 		//
 		// @warning End every profiling scope before ending its frame.
-		static void EndFrame();
+		// @param drew False for a pass of the main loop that made no image, only
+		//             waited or ticked between two. It is a frame of its own here
+		//             and part of the next drawn one in a `FrameWindow`, which
+		//             would otherwise fill with waits on a capped client.
+		static void EndFrame(bool drew = true);
 
 		// Frames that may wait for the analysis thread before one is skipped.
 		// @since v0.27
@@ -924,6 +933,27 @@ namespace engine::core {
 		// client's `--profile-snapshot-interval` calls it after each periodic
 		// snapshot so every file describes its own interval.
 		static void ResetHistory();
+
+		// Starts or stops keeping the last frames whole, tree and all, for
+		// `ReadRecent`. The history above keeps one reading for each name, which
+		// is not enough to draw a tree from. Off by default, because every frame
+		// is then copied. Turning it off, and SetEnabled(), empty the window.
+		//
+		// @since v0.28
+		static void SetRecentKept(bool kept);
+
+		// One statistic over the last ten frames (FrameWindow.hpp).
+		// @since v0.28
+		static FrameReading ReadRecent(FrameStatistic statistic);
+
+		// A copy of those frames, for a report that reads them several times.
+		// @since v0.28
+		static FrameWindow CopyRecent();
+
+		// Whether the engine was compiled with optimisation. Without it every
+		// time here is tens of times what a shipped program costs.
+		// @since v0.28
+		static bool IsOptimisedBuild();
 
 		// --- triggers --------------------------------------------------------
 		//

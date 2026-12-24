@@ -111,6 +111,32 @@ TEST_CASE("synthetic and physical sources hold an action independently", "[input
 	CHECK_FALSE(actions.Held(Action::ScrollProfilerDown));
 }
 
+TEST_CASE("the frame graph's letters are the game's while it is closed", "[input]") {
+	Actions actions;
+	const std::pair<SDL_Keycode, Action> keys[]{
+		{SDLK_E, Action::NextProfilerStatistic},
+		{SDLK_Q, Action::PreviousProfilerStatistic},
+		{SDLK_F1, Action::WriteProfilerReport},
+	};
+	for (const auto &[key, action] : keys) {
+		INFO(client::GetActionName(action));
+		actions.SetProfilerKeys(false);
+		actions.BeginFrame();
+		CHECK_FALSE(actions.HandleEvent(KeyEvent(key, true)));
+		CHECK_FALSE(actions.Fired(action));
+		CHECK_FALSE(actions.Held(action));
+
+		actions.SetProfilerKeys(true);
+		CHECK(actions.HandleEvent(KeyEvent(key, true)));
+		CHECK(actions.Fired(action));
+
+		// Let go after the panel closed.
+		actions.SetProfilerKeys(false);
+		actions.HandleEvent(KeyEvent(key, false));
+		CHECK_FALSE(actions.Held(action));
+	}
+}
+
 TEST_CASE("focus loss clears physical and synthetic action holds", "[input]") {
 	Actions actions;
 	REQUIRE(actions.HandleEvent(KeyEvent(SDLK_PAGEDOWN, true)));

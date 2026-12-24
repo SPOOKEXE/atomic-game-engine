@@ -8,6 +8,7 @@ layout(local_size_x = 64) in;
 
 #define RAY_SCENE_COLOUR 0
 #define RAY_SCENE_BUFFER 1
+#define RAY_STEPS
 #include "ray-scene.glsl"
 
 struct Request {
@@ -16,7 +17,7 @@ struct Request {
 };
 struct Answer {
 	uvec4 Where;   // found, instance, triangle, material
-	vec4 At;	   // distance, the second and third corners' weights
+	vec4 At;	   // distance, the second and third corners' weights, nodes read (bits)
 	vec4 Normal;   // the surface's own, in the world, towards its winding
 };
 layout(set = 0, binding = 7, std430) readonly buffer Requests { Request Data[]; } requests;
@@ -36,5 +37,5 @@ void main() {
 		RayTriangle triangle = rayTriangles.Data[hit.Row];
 		normal = RayWorldNormal(hit.Instance, cross(triangle.B.xyz - triangle.A.xyz, triangle.C.xyz - triangle.A.xyz));
 	}
-	answers.Data[index] = Answer(uvec4(found ? 1u : 0u, hit.Instance, hit.Triangle, hit.Material), vec4(hit.Distance, hit.Weights, 0.0), vec4(normal, 0.0));
+	answers.Data[index] = Answer(uvec4(found ? 1u : 0u, hit.Instance, hit.Triangle, hit.Material), vec4(hit.Distance, hit.Weights, uintBitsToFloat(raySteps)), vec4(normal, 0.0));
 }

@@ -399,6 +399,9 @@ namespace engine::graph {
 				spec.Params.push_back(
 					NumberParam("sample-target", "Sample target", "4096", 1.0, 1'048'576.0)
 				);
+				spec.Params.push_back(
+					NumberParam("most-milliseconds", "Most milliseconds a frame", "4", 0.001, 15.0)
+				);
 			}
 			if (spec.Kind == core::Name("ray-trace")) {
 				// The ranges and defaults of `render::RayLightingSettings`.

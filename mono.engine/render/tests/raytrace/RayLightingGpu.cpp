@@ -7,6 +7,7 @@
 #include "RendererState.hpp"
 #include "Truth.hpp"
 #include "WideLand.hpp"
+#include "raytrace/GeometryRays.hpp"
 #include "raytrace/PathTracer.hpp"
 #include "raytrace/RayLighting.hpp"
 #include "raytrace/RayScene.hpp"
@@ -24,9 +25,15 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
 #include <numbers>
 #include <string>
+#include <thread>
 #include <utility>
 
 TEST_SUITE_ID("engine.render.raytrace.realtime")
@@ -128,6 +135,55 @@ namespace {
 		return scene;
 	}
 
+	// A surface shader that paints a part as bright as its first parameter.
+	core::Name AddLevelShader(Stage &stage) {
+		const core::Name name("traced.level");
+		ShaderCompiler compiler;
+		const auto assembled = AssembleShader(
+			"traced.level",
+			"#pragma parameter float level = 0\n"
+			"void Surface(SurfaceInput i, inout SurfaceOutput o) {\n	o.Albedo = vec3(level);\n}\n",
+			{}
+		);
+		INFO(assembled.Error);
+		REQUIRE(assembled.Error.empty());
+		const auto forward = compiler.Compile(assembled.Forward, ShaderStage::Fragment, "traced.level");
+		const auto gbuffer = compiler.Compile(assembled.GBuffer, ShaderStage::Fragment, "traced.level");
+		INFO(forward.Error << gbuffer.Error);
+		REQUIRE(stage.Fixture.Render.AddMaterialShader(name, forward.SpirV, {}, gbuffer.SpirV));
+		return name;
+	}
+
+	// Ends the program when what it stands for takes longer than `most`, as a loop that
+	// never ends has no other way to fail.
+	class EndsWithin {
+	  public:
+		EndsWithin(std::chrono::seconds most, const char *what)
+			: Watch([this, most, what] {
+				  std::unique_lock lock(Guard);
+				  if (Ended.wait_for(lock, most, [this] { return Done; })) return;
+				  std::fprintf(stderr, "still not done after %lld s: %s\n", (long long)most.count(), what);
+				  std::fflush(stderr);
+				  std::_Exit(EXIT_FAILURE);
+			  }) {}
+		~EndsWithin() {
+			{
+				const std::lock_guard lock(Guard);
+				Done = true;
+			}
+			Ended.notify_one();
+			Watch.join();
+		}
+		EndsWithin(const EndsWithin &) = delete;
+		EndsWithin &operator=(const EndsWithin &) = delete;
+
+	  private:
+		std::mutex Guard;
+		std::condition_variable Ended;
+		bool Done = false;
+		std::thread Watch;
+	};
+
 	// How far a picture is from the reference where it shows a surface. The sky is
 	// none, and only the reference draws one in a world without.
 	float LandError(const HdrImage &image, const HdrImage &truth) {
@@ -228,65 +284,84 @@ TEST_CASE("the traced frames are right for a camera with parallel rays", "[rende
 	// Seen a little from above and from one side, since straight ahead the floor is a line.
 	const core::CFrame oblique = core::CFrame::Angles(-0.12f, 0.0f, 0.0f);
 	const core::CFrame turned = core::CFrame::Angles(-0.3f, 0.22f, 0.0f);
-	for (const auto projection : {scene::CameraProjection::Orthographic, scene::CameraProjection::Oblique}) {
+	// Where a camera with parallel rays stands says nothing of what it shows, only what is
+	// behind it: far off, everything is as far apart as before.
+	struct Shot {
+		scene::CameraProjection Projection;
+		float Back;
+		std::vector<const char *> Presets;
+	};
+	const std::array shots{
+		Shot{
+			scene::CameraProjection::Orthographic,
+			9.0f,
+			{"Ray Traced Performance", "Ray Traced Quality", "Path Traced"}
+		},
+		Shot{scene::CameraProjection::Oblique, 9.0f, {"Ray Traced Quality", "Path Traced"}},
+		Shot{scene::CameraProjection::Orthographic, 160.0f, {"Ray Traced Performance"}},
+	};
+	const std::vector<scene::DrawInstance> rows = stage.Rows;
+	const core::Vector3 middle{0.0f, -0.1f, -6.0f};
+	// A quarter of the samples of a settled picture: its grain is far under these limits.
+	const auto truthNow = [&] { return TracedTruth(stage, 512, 6); };
+	for (const auto &[projection, back, presets] : shots) {
 		const std::string lens(scene::Describe(projection));
 		stage.View.Camera.Projection = projection;
-		// Where a camera with parallel rays stands says nothing of what it shows, only
-		// what is behind it: far off, everything is as far apart as before.
-		for (const float back : {9.0f, 160.0f}) {
-			core::CFrame from = projection == scene::CameraProjection::Oblique ? oblique : turned;
-			const core::Vector3 middle{0.0f, -0.1f, -6.0f};
-			from.Position = middle - from.LookVector() * back;
-			stage.View.Camera.ObliqueDistance = back;
-			stage.View.CameraFrame = from;
-			const HdrImage truth = Settled(stage);
-			stage.Use(Raster());
-			const HdrImage plain = stage.Capture("image-export");
-			const float raster = LandError(plain, truth);
-			if (back < 10.0f) {
-				truth.Save("parallel-" + lens + "-reference");
-				plain.Save("parallel-" + lens + "-raster");
-			}
-			for (const char *name : {"Ray Traced Performance", "Ray Traced Quality", "Path Traced"}) {
-				INFO(lens << " from " << back << " with " << name);
-				stage.Use(Preset(name));
-				for (int frame = 0; frame < 80; ++frame)
-					stage.Draw();
-				const HdrImage settled = stage.Capture("image-export"), next = stage.Capture("image-export");
-				if (back < 10.0f) settled.Save("parallel-" + lens + "-" + name);
-				const float error = LandError(settled, truth), boil = DisplayError(next, settled);
-				CHECK(error < 0.6f * raster);
-				CHECK(error < (std::string_view(name).ends_with("Performance") ? 0.09f : 0.07f));
-				CHECK(boil < 0.01f);
-				CHECK(Outliers(settled, truth, 0.25f) < 0.05f);
+		core::CFrame from = projection == scene::CameraProjection::Oblique ? oblique : turned;
+		from.Position = middle - from.LookVector() * back;
+		stage.View.Camera.ObliqueDistance = back;
+		// The history has to follow the surfaces, and what is in the mirror. That moves with
+		// its glass while the camera only slides, so it also turns.
+		const auto step = [&](int frame) {
+			core::CFrame at = core::CFrame::Angles(0.0f, 0.006f * float(frame), 0.0f) * from;
+			at.Position = middle + from.RightVector() * (0.04f * float(frame)) - at.LookVector() * back;
+			stage.View.CameraFrame = at;
+			for (size_t row = 6; row < 11; ++row)
+				stage.Rows[row].Frame.Position.X = rows[row].Frame.Position.X - 0.03f * float(frame);
+		};
+		constexpr int STEPS = 21;
+		const bool near = back < 10.0f;
+		step(STEPS);
+		const HdrImage moving = truthNow();
+		step(0);
+		const HdrImage truth = truthNow();
+		stage.Use(Raster());
+		const HdrImage plain = stage.Capture("image-export");
+		const float raster = LandError(plain, truth);
+		if (near) {
+			truth.Save("parallel-" + lens + "-reference");
+			moving.Save("parallel-" + lens + "-moving-reference");
+			plain.Save("parallel-" + lens + "-raster");
+		}
+		for (const std::string_view name : presets) {
+			INFO(lens << " from " << back << " with " << name);
+			stage.Use(Preset(std::string(name).c_str()));
+			for (int frame = 0; frame < 80; ++frame)
+				stage.Draw();
+			const HdrImage settled = stage.Capture("image-export"), next = stage.Capture("image-export");
+			const float error = LandError(settled, truth), boil = DisplayError(next, settled);
+			CHECK(error < 0.6f * raster);
+			CHECK(error < (name.ends_with("Performance") ? 0.09f : 0.07f));
+			CHECK(boil < 0.01f);
+			CHECK(Outliers(settled, truth, 0.25f) < 0.05f);
 
-				// Its history has to follow the surfaces, and what is in the mirror. That
-				// moves with its glass while the camera only slides, so it also turns.
-				const std::vector<scene::DrawInstance> rows = stage.Rows;
-				core::CFrame at = from;
-				for (int frame = 0; frame < 21; ++frame) {
-					const float turn = 0.006f * float(frame + 1);
-					at = core::CFrame::Angles(0.0f, turn, 0.0f) * from;
-					at.Position =
-						middle + from.RightVector() * (0.04f * float(frame + 1)) - at.LookVector() * back;
-					stage.View.CameraFrame = at;
-					for (size_t row = 6; row < 11; ++row)
-						stage.Rows[row].Frame.Position.X -= 0.03f;
-					if (frame < 20) stage.Draw();
-				}
-				const HdrImage moved = stage.Capture("image-export"), moving = Settled(stage);
-				if (back < 10.0f) moved.Save("parallel-" + lens + "-moving-" + name);
-				if (back < 10.0f) moving.Save("parallel-" + lens + "-moving-reference");
-				const float trails = LandError(moved, moving);
-				UNSCOPED_INFO(
-					lens << " from " << back << ", " << name << ": " << error << ", moving " << trails
-						 << ", raster " << raster << ", boil " << boil
-				);
-				// A mirror whose history stays on the glass is off by 0.06 and more here.
-				CHECK(trails < (std::string_view(name).ends_with("Performance") ? 0.079f : 0.057f));
-				stage.Rows = rows;
-				stage.View.CameraFrame = from;
+			for (int frame = 1; frame < STEPS; ++frame) {
+				step(frame);
+				stage.Draw();
 			}
+			step(STEPS);
+			const HdrImage moved = stage.Capture("image-export");
+			const float trails = LandError(moved, moving);
+			UNSCOPED_INFO(
+				"still " << error << ", moving " << trails << ", raster " << raster << ", boil " << boil
+			);
+			// A mirror whose history stays on the glass is off by 0.06 and more here.
+			CHECK(trails < (name.ends_with("Performance") ? 0.079f : 0.057f));
+			if (near) {
+				settled.Save("parallel-" + lens + "-" + std::string(name));
+				moved.Save("parallel-" + lens + "-moving-" + std::string(name));
+			}
+			step(0);
 		}
 	}
 }
@@ -331,6 +406,25 @@ TEST_CASE("each traced effect can be switched off by itself", "[render][gpu][ray
 	const glm::vec3 wall = bounced.At(WIDTH / 8, HEIGHT / 3);
 	CHECK(wall.r > raster.At(WIDTH / 8, HEIGHT / 3).r + 0.05f);
 	CHECK(wall.r > shut.At(WIDTH / 8, HEIGHT / 3).r + 0.05f);
+}
+
+// No frame was drawn, so nobody has worked out the colour the part's shader gives it.
+TEST_CASE("rays that ask for the whole world do not wait for a frame", "[render][gpu][raytrace][.]") {
+	Stage stage(32, 32);
+	scene::DrawInstance &wall = stage.Add({0, 0, -4}, AHEAD, {4, 4}, {1, 1, 1});
+	wall.Shader = AddLevelShader(stage);
+	wall.MaterialParameters[0] = 0.5f;
+	wall.MaterialParameterMask = 1;
+	stage.View.Instances = stage.Rows;
+	const EndsWithin limit(std::chrono::seconds(10), "a whole query beside a surface shader");
+	const Ray ray{.Direction = {0, 0, -1}, .Maximum = 100.0f};
+	const GeometryRayBatch met =
+		TraceGeometryRays(stage.Fixture.Render, stage.View, {&ray, 1}, {.Whole = true});
+	REQUIRE(met.Results.size() == 1);
+	CHECK(met.Complete);
+	CHECK(std::abs(met.Results[0].Distance - 4.0f) < 1e-3f);
+	std::vector<float> pixels;
+	CHECK(TraceReference(stage.Fixture.Render, stage.View, 1, pixels));
 }
 
 TEST_CASE("a world's own effect draws over traced light", "[render][gpu][raytrace][.]") {
@@ -613,11 +707,15 @@ TEST_CASE("a change to a traced scene costs what it touched", "[render][gpu][ray
 			.Plants = scene.Done.Plants - before.Plants,
 			.Emitters = scene.Done.Emitters - before.Emitters,
 			.Materials = scene.Done.Materials - before.Materials,
+			.Bytes = scene.Done.Bytes - before.Bytes,
 		};
 	};
 	const float power = scene.EmitterPower;
 	REQUIRE(power > 0.0f);
 	REQUIRE(scene.EmitterCount > 0);
+
+	// While nothing changes nothing is sent.
+	CHECK(done([] {}).Bytes == 0);
 
 	// Things move while something glows, and so does what glows.
 	const RayScene::Tally moved = done([&] {

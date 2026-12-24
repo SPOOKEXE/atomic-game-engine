@@ -179,11 +179,16 @@ namespace engine::water {
 	}
 
 	WavePoint EvaluateWaves(const WaveSet &set, float restX, float restZ, float fade, float below) {
+		return EvaluateWaves(
+			std::span(set.Waves).first(static_cast<size_t>(set.Count)), restX, restZ, fade, below
+		);
+	}
+
+	WavePoint EvaluateWaves(std::span<const Wave> waves, float restX, float restZ, float fade, float below) {
 		WavePoint point;
 		// The tangents along X and Z, less the unit vectors they start as.
 		float xx = 0.0f, xy = 0.0f, xz = 0.0f, zz = 0.0f, zy = 0.0f;
-		for (int32_t index = 0; index < set.Count; index++) {
-			const Wave &wave = set.Waves[index];
+		for (const Wave &wave : waves) {
 			const float angle =
 				wave.WaveNumber * (wave.DirectionX * restX + wave.DirectionZ * restZ) + wave.Phase;
 			const float sine = std::sin(angle);

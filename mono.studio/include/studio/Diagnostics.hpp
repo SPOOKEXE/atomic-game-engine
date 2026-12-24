@@ -12,6 +12,7 @@
 // @tier L13 · client
 
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/FrameWindow.hpp>
 #include <engine/core/HeapProfile.hpp>
 
 #include <array>
@@ -34,7 +35,19 @@ namespace studio {
 		Average,
 		Maximum,
 		Minimum,
+		// Of the last ten frames, whatever the interval. Every figure is picked on
+		// its own (`core::FrameWindow`), so these are not one real frame. The heap
+		// panel, which has a window of its own, does not offer them.
+		RecentMedian,
+		RecentNinetieth,
+		RecentMaximum,
 	};
+
+	// The statistic of the last ten frames a mode shows, and `Raw` for the rest.
+	engine::core::FrameStatistic RecentStatisticOf(DiagnosticAggregation mode);
+
+	// The mode that shows `statistic`, which is `Latest` for `Raw`.
+	DiagnosticAggregation ModeShowing(engine::core::FrameStatistic statistic);
 
 	// Reports whether a candidate frame replaces the coherent snapshot selected
 	// for a maximum or minimum window. The caller copies every frame field when

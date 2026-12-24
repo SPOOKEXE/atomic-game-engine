@@ -39,6 +39,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <sstream>
 #include <utility>
 #include <vector>
@@ -234,7 +235,17 @@ namespace engine::render {
 		}
 	}
 
+	glm::mat4 ViewPreparation::Lens() const {
+		return Input.Source->Projection
+				   ? *Input.Source->Projection
+				   : scene::ResolveCamera(Input.CameraFrame, Prepared.DrawCamera, CameraAspect()).Projection;
+	}
+
 	void ViewPreparation::OpenTemporalView() {
+		// The one place that judges a lens, so that a client's view, a Studio panel and a capture
+		// go by the same rule.
+		const std::optional<glm::mat4> &before = State->SlotAt(Input.TargetSlot).Lens;
+		Prepared.CameraCut = Input.Source->CameraCut || (before && IsLensCut(*before, Lens()));
 		const UpscalePlan &plan = Prepared.Pipeline->Upscale;
 		if (!plan.History) {
 			if (State->Temporal) {
@@ -263,7 +274,7 @@ namespace engine::render {
 			.OutputHeight = Prepared.OutputHeight,
 		};
 		// A frame that was recorded and never submitted left nothing to go on from.
-		if (view.Recording || view.Identity != identity || Input.Source->CameraCut ||
+		if (view.Recording || view.Identity != identity || Prepared.CameraCut ||
 			IsCameraCut(view.Camera, Input.CameraFrame))
 			view.Ready = false;
 		if (view.Identity != identity) view.SunTraced = false;
@@ -286,6 +297,7 @@ namespace engine::render {
 
 	void ViewPreparation::JitterCamera() {
 		Prepared.OutputMatrices = Prepared.Matrices;
+		if (Prepared.Damage.Scene) State->SlotAt(Input.TargetSlot).Lens = Lens();
 		TemporalView *const view = Prepared.Temporal;
 		if (view == nullptr || !Prepared.Damage.Scene) return;
 		if (!view->Ready) view->Phase = 0;
@@ -293,11 +305,13 @@ namespace engine::render {
 		view->Command = GpuCommandIdentity(Live.Command);
 		view->Phase++;
 		view->PreviousViewProjection = view->Ready ? view->ViewProjection : Prepared.Matrices.ViewProjection;
+		view->PreviousProjection = view->Ready ? view->Projection : Prepared.Matrices.Projection;
 		view->PreviousCamera = view->Ready ? view->Camera : Input.CameraFrame;
 		view->PreviousJitter = view->Jitter;
 		view->SinceLast = std::clamp(static_cast<float>(State->AnimationSeconds - view->Seconds), 0.0f, 1.0f);
 		view->Seconds = State->AnimationSeconds;
 		view->ViewProjection = Prepared.Matrices.ViewProjection;
+		view->Projection = Prepared.Matrices.Projection;
 		view->Camera = Input.CameraFrame;
 		view->Jitter = glm::vec2{0.0f};
 		const UpscalePlan &plan = Prepared.Pipeline->Upscale;

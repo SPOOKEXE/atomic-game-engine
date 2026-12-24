@@ -707,9 +707,7 @@ endif()
 # the same way and is discovered by the same listing.
 if(MONO_BUILD_TESTS OR MONO_BUILD_BENCH)
 	add_subdirectory(mono.build/testmain)
-endif()
-
-if(MONO_BUILD_BENCH)
+	# Tests need it too: `bench_selection_fixture` is a small real benchmark binary.
 	add_subdirectory(mono.build/benchmain)
 endif()
 

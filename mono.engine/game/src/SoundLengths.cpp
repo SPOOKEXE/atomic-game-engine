@@ -1,5 +1,6 @@
 #include <engine/assets/ChunkStore.hpp>
 #include <engine/assets/Manifest.hpp>
+#include <engine/assets/Packaged.hpp>
 #include <engine/audio/Duration.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Name.hpp>
@@ -15,16 +16,14 @@
 #include <vector>
 
 namespace engine::game {
-	namespace {
-		bool Record(scene::SoundLengths &into, core::Name name, std::span<const std::byte> bytes) {
-			const std::optional<double> seconds = audio::AudioSeconds(bytes);
-			if (!seconds) {
-				ENGINE_WARN("sounds: {} is not audio this engine decodes", name.Text());
-				return false;
-			}
-			scene::RecordSoundLength(into, name, *seconds);
-			return true;
+	bool AddSoundLength(scene::SoundLengths &into, core::Name name, std::span<const std::byte> bytes) {
+		const std::optional<double> seconds = audio::AudioSeconds(bytes);
+		if (!seconds) {
+			ENGINE_WARN("sounds: {} is not audio this engine decodes", name.Text());
+			return false;
 		}
+		scene::RecordSoundLength(into, name, *seconds);
+		return into.Seconds.contains(name.Id());
 	}
 
 	size_t AddSoundLengthsFrom(
@@ -32,7 +31,7 @@ namespace engine::game {
 	) {
 		size_t added = 0;
 		for (const assets::AssetEntry &entry : manifest.Assets()) {
-			if (entry.Kind != assets::AssetKind::Audio) continue;
+			if (entry.Kind != assets::AssetKind::Audio || assets::IsPackagedName(entry.Name)) continue;
 			const core::Name name(entry.Name);
 			if (!name.IsValid()) continue;
 			const std::optional<std::vector<std::byte>> bytes = chunks.ReadAsset(entry);
@@ -40,7 +39,7 @@ namespace engine::game {
 				ENGINE_WARN("sounds: {} is in the manifest and not in the store", entry.Name);
 				continue;
 			}
-			added += Record(into, name, *bytes) ? 1 : 0;
+			added += AddSoundLength(into, name, *bytes) ? 1 : 0;
 		}
 		return added;
 	}
@@ -62,7 +61,7 @@ namespace engine::game {
 			std::ifstream input(entry->path(), std::ios::binary);
 			const std::vector<char> read{std::istreambuf_iterator<char>(input), {}};
 			const core::Name name("audio/" + entry->path().filename().generic_string());
-			added += Record(into, name, std::as_bytes(std::span(read))) ? 1 : 0;
+			added += AddSoundLength(into, name, std::as_bytes(std::span(read))) ? 1 : 0;
 		}
 		return added;
 	}

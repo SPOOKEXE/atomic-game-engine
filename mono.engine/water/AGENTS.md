@@ -7,8 +7,8 @@ guide.
 
 ## Ownership
 
-- It may link `core`, `ecs`, `parallel`, `physics`, `scene` and `weather`. Not
-  `render`, `graph`, `script`, `effects` or `replication`. Definitions live in
+- It may link `core`, `ecs`, `parallel`, `physics`, `scene`, `spatial` and
+  `weather`. Not `render`, `graph`, `script`, `effects` or `replication`. Definitions live in
   `scene`, because a server that never steps water still replicates them.
 - `script` reaches it laterally to bind methods. Refuse a script type here.
 - Weather is read through `WaterWeather.hpp` and nowhere else. Refuse a second
@@ -26,6 +26,24 @@ guide.
   weather: the surface would jump when it changes.
 - The sum of slopes stays under one. Past it the surface folds and the height over
   a place has more than one answer.
+
+## Rivers
+
+- `RiverChannels` never changes once made, and holds the only cross-sections there
+  are. The renderer and `At` read the same ones. Refuse a second way to make them.
+- The line through the points is `core::CatmullRomPoint` in plan, and height, width
+  and depth run straight between two points by the same share. Whoever digs a bed
+  uses the same. With heights in the curve a fall runs out past its foot and back.
+- Only the surface of a fall leaves that line. It follows the arc of falling water,
+  which is over the straight line everywhere, so a bed dug on the line stays behind it.
+- `Way`, `Fallen` and `Foam` are the same in both pieces that share a cross-section.
+  Refuse one that is counted from the start of a piece.
+- A piece makes its sections when it is first asked, on any thread. They depend on
+  the points alone, so two threads that make them at once make the same. Refuse
+  anything there that depends on who asked, when, or on the length of the whole.
+- `CompileWater` keeps a river's channels in `water.State` until its points or its
+  `Level` change. Points are kept from a zero in whole metres, so a world whose own
+  zero moves finds the same river again.
 
 ## Pushing
 

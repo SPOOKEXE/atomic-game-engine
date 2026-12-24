@@ -168,7 +168,8 @@ both.
   or the `path-trace` node.
 - Only `OutdoorAmbient` is taken. `Ambient`, the sun and lamps are not.
 - It reaches 256 metres from the eye and fades out over the last 32. A plant past its
-  `CullDistance` still shades, as it still casts a shadow.
+  `CullDistance` still counts here, though its shadow from the sun ended with it: the map
+  is kept while the eye moves.
 - Plants whose crown is less than half a metre across, such as grass, take nothing.
 - Roofs and trees placed as parts are not in the map. A room is as bright as before, but
   for the crowns over it.
@@ -195,6 +196,13 @@ follows. Nothing is read back.
 
 Levels start at the species' `Lod1Distance` and so on, for a plant of scale one.
 Zero derives them from the plant's size: 9, 24 and 60 times its longest side.
+These distances, set or derived, are meant for a lens of 70 degrees and a picture 1440
+lines high. A longer lens moves them out. Fewer lines bring them nearer, because a plant
+then covers fewer pixels: at 1080 lines level one of a species with a `Lod1Distance` of
+40 metres starts at 30. More than 1440 lines move nothing. Under an `upscale` node that
+draws a share of the lines, the root of that share counts, as the finished picture shows
+more than one frame draws. `CullDistance` and an `ImpostorDistance` above zero do not
+move, and a level that would start behind that `ImpostorDistance` is left out.
 A plant between two levels is drawn as both, each with the pixels the other
 leaves, so nothing pops.
 
@@ -211,8 +219,8 @@ bare tree, keeps its last mesh. In the sun's middle and far maps it may still ca
 the shade of its impostor. See [Impostors](IMPOSTORS.md#shade-alone).
 
 Mirrors, surface cameras, flat doorways and the pictures inside a wormhole's
-mouth show plants too, culled and levelled for their own eye and lit like the
-parts beside them. That costs one more cull and one more set of draws a picture,
+mouth show plants too, culled and levelled for their own eye, down to the impostor, and
+lit like the parts beside them. That costs one more cull and one more set of draws a picture,
 and only in a frame that redraws the picture. A mirror whose plants move in the
 wind is redrawn every frame.
 
@@ -244,5 +252,7 @@ pixel between two frames is left out, so a distant wood costs nothing there.
 - A captured metalness plane shows how much light a leaf lets through, which
   travels in that channel. `surface-planes.glsl` says how the two are told apart.
 - A mesh stored packed cannot be a plant.
+- A plant's shadow from the sun is whole until the plant has faded out at its
+  `CullDistance`, and ends with it.
 - Plants cast shadows from the sun, not from local lights, and past about 512
   metres from the camera they cast none.

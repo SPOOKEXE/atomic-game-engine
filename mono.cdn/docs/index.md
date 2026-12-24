@@ -115,6 +115,44 @@ Bytes in and out are counted by `Engine::net` **at the socket**, which is why
 zero for a peer loading a connection buffer and never finishing a message, which
 is the traffic worth seeing.
 
+Under the traffic it lists the assets that cost this origin the most processor
+time in the last minute, with the stage each spent it in.
+
+## What the work cost
+
+An origin records each piece of its own work: loading a store, compressing a
+group, serving a request, hashing an upload, training a dictionary. A piece has a
+name, a stage, a start, an end, the processor time of its thread and the bytes in
+and out. The last 16,384 are kept, in memory only.
+
+`--share-work`, or `cdn.share-work`, lets another program read them at
+`GET /work`. It is off by default, because the pages name assets. An origin told to
+share without an ingest key does not start.
+
+| Request | Answer |
+|---|---|
+| `GET /work` with the key in `x-atomic-ingest` | the oldest pieces that are kept, at most 1,024 on a page |
+| `GET /work/<cursor>` | what came after the page that gave this cursor as `next` |
+| a wrong key | 403 |
+| any request while it is off | 404, as for a route that does not exist |
+
+A request for work is not itself recorded, so a reader does not see its own cost.
+`cdn/WorkPage.hpp` writes and reads the page. It is lines of text, so `curl` shows
+it as well.
+
+In Studio, give the origin's source the same ingest key in Preferences, open
+Profilers > Content Processing and pick the source.
+[ASSET_PIPELINE.md](../../docs/engine/ASSET_PIPELINE.md#what-it-cost-over-time)
+says what each line of that graph measures.
+
+- A group's cost is under one name, its first asset and how many more it holds
+  (`meshes/a.mesh +11`). It is never divided between them, because nothing measured
+  that.
+- A very busy origin fills the record in less time than the graph is long. The
+  graph shades the part it no longer has.
+- The key and the names travel as plain HTTP. Across a network you do not trust,
+  put the origin behind something that encrypts.
+
 `cmake --preset cdn` is the bare configure: no client, no server, no graphics
 stack. It is the one worth running in CI on a container with nothing installed.
 

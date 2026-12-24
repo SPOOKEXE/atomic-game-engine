@@ -122,13 +122,14 @@ namespace engine::vegetation {
 		const Vector3 side = along.Cross(facing).Unit();
 		const Vector3 up = side.Cross(along).Unit();
 		const bool shaded = traits.Outward.MagnitudeSquared() > 0.0f;
+		const Vector3 faced = traits.ShadedFacing.MagnitudeSquared() > 0.0f ? traits.ShadedFacing : up;
 		const auto corner = [&](float across, float reach, float raise, float tip) {
 			PlantVertex vertex;
 			vertex.Position =
 				base + along * (reach * length) + side * (across * width) + up * (raise * length);
 			// Leaves shade as one crown, with a little of their own plane so they
 			// still glitter apart.
-			const Vector3 own = (up + side * (across * 0.6f)).Unit();
+			const Vector3 own = (faced + side * (across * 0.6f)).Unit();
 			vertex.Normal = shaded ? (traits.Outward + own * 0.45f).Unit() : own;
 			vertex.UV = {across + 0.5f, reach};
 			vertex.Colour = traits.Colour.Lerp(traits.TipColour, tip);

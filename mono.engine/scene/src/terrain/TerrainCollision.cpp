@@ -294,7 +294,9 @@ namespace engine::scene::detail {
 	}
 
 	size_t StreamSmoothTerrain(ecs::Store &store, ecs::Entity terrain, size_t maxBuilds) {
-		const TerrainSnapshot ground = TerrainSnapshotOf(store);
+		// A replica is held up by its server, so it need not wait.
+		const TerrainSnapshot ground =
+			TerrainSnapshotOf(store, store.AdoptOnly() ? TerrainWait::Never : TerrainWait::Start);
 		const auto columns = TerrainEditedColumnsOf(store);
 		if (const auto *held = store.Resource<TerrainHeightsHeld>(); held == nullptr || !held->Heights)
 			store.SetResource(TerrainHeightsHeld{std::make_shared<TerrainHeights>()});

@@ -3,6 +3,7 @@
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
 #include "SceneDepth.hpp"
+#include "bodies/BodyField.hpp"
 #include "compute/MeshDeformStage.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "presentation/InstancePacking.hpp"
@@ -10,6 +11,7 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/graph/Frustum.hpp>
 #include <engine/render/View.hpp>
 #include <engine/scene/content/TileSets.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
@@ -34,13 +36,34 @@ namespace engine::render {
 		// How much nearer the eye an impostor stands while its mesh is still drawn,
 		// as a share of its size.
 		constexpr float PART_IMPOSTOR_PULL = 0.05f;
-		constexpr uint32_t PART_IMPOSTOR_WHOLE = 63;
 
 		// `Material` of `part-impostor.frag`.
 		struct PartImpostorUniforms {
 			PassClip ViewProjection;
 			glm::vec4 Surface{0.0f};
 		};
+
+		PartImpostorUniforms PartImpostorMaterial(const PassClip &clip, float specular, bool tinted) {
+			return {clip, {std::clamp(specular, 0.0f, 1.0f), PART_IMPOSTOR_PULL, tinted ? 1.0f : 0.0f, 0.0f}};
+		}
+
+		// Binds what an impostor is looked into with.
+		//
+		// @param anywhere Whether the near plane may cut what is seen, as a mirror's does.
+		void BindPartAtlas(
+			const RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			const ImpostorAtlas &atlas,
+			const glm::vec4 &eye,
+			bool anywhere = false
+		) {
+			state.Impostors->Bind(pass, atlas);
+			const ImpostorLookUniforms seen{
+				eye, glm::vec4(atlas.Box.Centre, anywhere ? 1.0f : 0.0f), glm::vec4(atlas.Box.Half, 0.0f)
+			};
+			SDL_PushGPUVertexUniformData(command, 1, &seen, sizeof(seen));
+		}
 
 		uint64_t PartImpostorPair(uint32_t high, uint32_t low) {
 			return uint64_t(high) << 32 | low;
@@ -97,6 +120,10 @@ namespace engine::render {
 		ShownLooks.clear();
 		AloneSlots.clear();
 		Cast.clear();
+		Pictured.clear();
+		Hidden.clear();
+		Candidates.clear();
+		Listed = false;
 		Last = {};
 		Sent = false;
 	}
@@ -137,6 +164,63 @@ namespace engine::render {
 		return found->second;
 	}
 
+	PartImpostors::Candidate
+	PartImpostors::CandidateOf(const scene::DrawInstance &row, uint32_t index, uint32_t slot) {
+		return {
+			row.Frame.Position,
+			row.HalfExtent.Magnitude(),
+			std::max(row.LodImpostorDistance, 0.0f),
+			index,
+			slot,
+		};
+	}
+
+	bool PartImpostors::SmallEnough(const Candidate &part, const PartImpostorEye &eye) {
+		const float distance = (part.Position - eye.Position).Magnitude();
+		if (part.Asked > 0.0f) return distance > part.Asked * (1.0f - scene::IMPOSTOR_FADE);
+		// A flat eye sees the same size at any distance.
+		return 2.0f * part.Radius * eye.Focal < scene::IMPOSTOR_PIXELS * (eye.Flat ? 1.0f : distance);
+	}
+
+	uint32_t PartImpostors::FadeOf(
+		RendererAccess::Impl &state,
+		const View &view,
+		const PartImpostorEye &eye,
+		const scene::DrawInstance &row,
+		const Candidate &part,
+		uint32_t &which
+	) {
+		which = LookOf(state, view, row, part.Row);
+		Look &look = Looks[which];
+		if (!look.Fits) return 0;
+		const float distance = (part.Position - eye.Position).Magnitude();
+		const float share =
+			state.ImpostorsEverywhere ? 1.0f
+			: part.Asked > 0.0f
+				? scene::ImpostorShare(distance, part.Asked)
+				: scene::ImpostorShare(
+					  eye.Flat ? 1.0f : distance, scene::ImpostorDistance(part.Radius, look.Pixels, eye.Focal)
+				  );
+		if (share <= 0.0f) return 0;
+		if (state.MeshDeform != nullptr && state.MeshDeform->HasDeformed() &&
+			state.MeshDeform->SkinWord(
+				row.SourceWorld.IsValid() ? row.SourceWorld : view.WorldName, row.Source, *look.Mesh
+			) != UINT32_MAX)
+			return 0;
+		++look.Wanting;
+		if (look.Atlas == nullptr) return 0;
+		return share >= 1.0f ? WHOLE : std::clamp<uint32_t>(uint32_t(share * float(WHOLE)), 1, WHOLE - 1);
+	}
+
+	void PartImpostors::WantAll(
+		RendererAccess::Impl &state, const View &view, std::span<const scene::DrawInstance> rows
+	) {
+		for (const Look &look : Looks)
+			if (look.Wanting != 0 && (state.ImpostorsEverywhere || look.Asked ||
+									  uint64_t(look.Wanting) * look.Triangles >= PART_IMPOSTOR_LEAST_SPARED))
+				Want(state, view, look, rows);
+	}
+
 	void PartImpostors::Select(
 		RendererAccess::Impl &state,
 		const View &view,
@@ -149,7 +233,6 @@ namespace engine::render {
 		if (state.Impostors == nullptr || state.WireframeMode || state.UntexturedMode) return;
 		ENGINE_PROFILE_CAT("choose part impostors", core::ProfileCategory::Render);
 		const bool everywhere = state.ImpostorsEverywhere;
-		const bool deformed = state.MeshDeform != nullptr && state.MeshDeform->HasDeformed();
 		size_t kept = 0;
 		const size_t head = std::min(opaque, order.size());
 		for (size_t at = 0; at < head; ++at) {
@@ -158,40 +241,14 @@ namespace engine::render {
 			if (index >= rows.size()) continue;
 			const scene::DrawInstance &row = rows[index];
 			if (everywhere ? row.LodImpostorDistance < 0.0f : !scene::MayEndInImpostor(row)) continue;
-			const float radius = std::sqrt(
-				row.HalfExtent.X * row.HalfExtent.X + row.HalfExtent.Y * row.HalfExtent.Y +
-				row.HalfExtent.Z * row.HalfExtent.Z
-			);
-			const float distance = (row.Frame.Position - eye.Position).Magnitude();
-			// A flat eye sees the same size at any distance.
-			const float away = eye.Flat ? 1.0f : distance;
-			const bool asked = row.LodImpostorDistance > 0.0f;
 			// Most rows are too large for any impostor, and are left without a look.
-			if (!everywhere && (asked ? distance <= row.LodImpostorDistance * (1.0f - scene::IMPOSTOR_FADE)
-									  : 2.0f * radius * eye.Focal >= scene::IMPOSTOR_PIXELS * away))
-				continue;
-			if (!PartImpostorPlain(row)) continue;
-			const uint32_t which = LookOf(state, view, row, index);
+			const Candidate part = CandidateOf(row, index, 0);
+			if ((!everywhere && !SmallEnough(part, eye)) || !PartImpostorPlain(row)) continue;
+			uint32_t which = 0;
+			const uint32_t fade = FadeOf(state, view, eye, row, part, which);
+			if (fade == 0) continue;
 			Look &look = Looks[which];
-			if (!look.Fits) continue;
-			const float share =
-				everywhere ? 1.0f
-				: asked	   ? scene::ImpostorShare(distance, row.LodImpostorDistance)
-						: scene::ImpostorShare(away, scene::ImpostorDistance(radius, look.Pixels, eye.Focal));
-			if (share <= 0.0f) continue;
-			if (deformed &&
-				state.MeshDeform->SkinWord(
-					row.SourceWorld.IsValid() ? row.SourceWorld : view.WorldName, row.Source, *look.Mesh
-				) != UINT32_MAX)
-				continue;
-			++look.Wanting;
-			if (look.Atlas == nullptr) continue;
-			const uint32_t fade =
-				share >= 1.0f ? PART_IMPOSTOR_WHOLE
-							  : std::clamp<uint32_t>(
-									uint32_t(share * float(PART_IMPOSTOR_WHOLE)), 1, PART_IMPOSTOR_WHOLE - 1
-								);
-			if (fade == PART_IMPOSTOR_WHOLE) {
+			if (fade == WHOLE) {
 				--kept;
 				Last.Spared += look.Triangles;
 			} else {
@@ -209,10 +266,7 @@ namespace engine::render {
 			opaque = kept;
 		}
 		if (Looks.empty() || !Load(state)) return;
-		for (const Look &look : Looks)
-			if (look.Wanting != 0 && (everywhere || look.Asked ||
-									  uint64_t(look.Wanting) * look.Triangles >= PART_IMPOSTOR_LEAST_SPARED))
-				Want(state, view, look, rows);
+		WantAll(state, view, rows);
 
 		// Each look's rows together, in the order they came.
 		uint32_t first = 0;
@@ -228,6 +282,75 @@ namespace engine::render {
 		}
 		Shown = std::move(sorted);
 		Last.Shown = uint32_t(Shown.size());
+	}
+
+	void PartImpostors::SelectPictures(
+		RendererAccess::Impl &state,
+		SDL_GPUCommandBuffer *command,
+		const View &view,
+		uint32_t slots,
+		std::span<const PartPictureLook> looks
+	) {
+		Pictured.clear();
+		Hidden.clear();
+		if (state.Impostors == nullptr || state.WireframeMode || state.UntexturedMode) return;
+		ENGINE_PROFILE_CAT("choose picture impostors", core::ProfileCategory::Portals);
+		const std::span<const scene::DrawInstance> rows = state.SceneInstances;
+		const std::vector<uint32_t> &residents = state.SlotAt(state.ActiveSlot).InstanceIndices;
+		const bool everywhere = state.ImpostorsEverywhere;
+		if (!std::exchange(Listed, true)) {
+			const uint32_t end =
+				uint32_t(std::min({size_t(slots), state.SceneOrder.size(), residents.size()}));
+			for (uint32_t slot = 0; slot < end; ++slot) {
+				const uint32_t index = state.SceneOrder[slot];
+				if (index >= rows.size()) continue;
+				const scene::DrawInstance &row = rows[index];
+				if ((everywhere ? row.LodImpostorDistance < 0.0f : !scene::MayEndInImpostor(row)) ||
+					!PartImpostorPlain(row))
+					continue;
+				// A device body's slot stands for many bodies, not for its row.
+				if (state.Bodies != nullptr && state.Bodies->CarrierAt(slot) != nullptr) continue;
+				Candidates.push_back(CandidateOf(row, index, slot));
+			}
+		}
+		if (Candidates.empty() || !Load(state) || !LoadPicture(state)) return;
+		std::vector<ShadowRow> shown;
+		for (uint32_t picture = 0; picture < looks.size(); ++picture) {
+			const PartPictureLook &look = looks[picture];
+			if (!look.Used) continue;
+			const graph::Frustum frustum = graph::Frustum::FromViewProjection(look.ViewProjection);
+			for (const Candidate &part : Candidates) {
+				if ((!everywhere && !SmallEnough(part, look.Eye)) ||
+					(part.Slot < look.Drawn.size() && look.Drawn[part.Slot] == 0) ||
+					!frustum.Intersects(part.Position, part.Radius) ||
+					// An impostor holds only the side that faces the eye. Where a mirror or a
+					// doorway cuts that away, the mesh still shows what is behind it.
+					frustum.Planes[graph::Frustum::Near].SignedDistance(part.Position) < part.Radius)
+					continue;
+				uint32_t which = 0;
+				const uint32_t fade = FadeOf(state, view, look.Eye, rows[part.Row], part, which);
+				if (fade == 0) continue;
+				shown.push_back({residents[part.Slot], which, picture, fade});
+				if (fade == WHOLE) Hidden.push_back({picture, part.Slot});
+			}
+		}
+		WantAll(state, view, rows);
+		if (shown.empty()) return;
+		if (!PictureRows.Send(state.Device, command, Group(shown, Pictured))) {
+			// Their meshes are drawn instead.
+			Pictured.clear();
+			Hidden.clear();
+			return;
+		}
+		Last.Pictured += uint32_t(shown.size());
+	}
+
+	void PartImpostors::Hide(size_t picture, uint32_t slots, std::vector<uint8_t> &mask) const {
+		const auto [first, last] = std::ranges::equal_range(Hidden, picture, {}, &HiddenSlot::Picture);
+		if (first == last) return;
+		if (mask.empty()) mask.assign(slots, 1);
+		for (auto hidden = first; hidden != last; ++hidden)
+			if (hidden->Slot < mask.size()) mask[hidden->Slot] = 0;
 	}
 
 	void PartImpostors::Want(
@@ -446,7 +569,7 @@ namespace engine::render {
 			rows[shown] = {residents[state.SceneSlotOfSource[Shown[shown].Row]], Shown[shown].Fade};
 		if (!Rows.Send(state.Device, command, rows)) return false;
 		for (const ShownRow &row : rows)
-			if (row.Fade == PART_IMPOSTOR_WHOLE) AloneSlots.push_back(row.Row);
+			if (row.Fade == WHOLE) AloneSlots.push_back(row.Row);
 		Sent = true;
 		return true;
 	}
@@ -467,18 +590,9 @@ namespace engine::render {
 		uint32_t calls = 0;
 		for (const Look &look : Looks) {
 			if (look.Count == 0) continue;
-			state.Impostors->Bind(pass, *look.Atlas);
-			const ImpostorLookUniforms seen{
-				from, glm::vec4(look.Atlas->Box.Centre, 0.0f), glm::vec4(look.Atlas->Box.Half, 0.0f)
-			};
-			SDL_PushGPUVertexUniformData(command, 1, &seen, sizeof(seen));
-			const PartImpostorUniforms material{
-				clip,
-				{std::clamp(look.Specular, 0.0f, 1.0f),
-				 PART_IMPOSTOR_PULL,
-				 state.ImpostorsTinted ? 1.0f : 0.0f,
-				 0.0f}
-			};
+			BindPartAtlas(state, command, pass, *look.Atlas, from);
+			const PartImpostorUniforms material =
+				PartImpostorMaterial(clip, look.Specular, state.ImpostorsTinted);
 			SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
 			SDL_DrawGPUPrimitives(pass, 6, look.Count, 0, look.First);
 			++calls;
@@ -491,7 +605,7 @@ namespace engine::render {
 		SDL_GPUCommandBuffer *command,
 		SDL_GPURenderPass *pass,
 		const glm::mat4 &viewProjection,
-		const ImpostorMotionViews &views,
+		const MotionViews &views,
 		std::span<SDL_GPUBuffer *const, 2> before,
 		TargetFormats formats
 	) {
@@ -532,11 +646,7 @@ namespace engine::render {
 		uint32_t calls = 0;
 		for (const Look &look : Looks) {
 			if (look.Count == 0) continue;
-			state.Impostors->Bind(pass, *look.Atlas);
-			const ImpostorLookUniforms seen{
-				from, glm::vec4(look.Atlas->Box.Centre, 0.0f), glm::vec4(look.Atlas->Box.Half, 0.0f)
-			};
-			SDL_PushGPUVertexUniformData(command, 1, &seen, sizeof(seen));
+			BindPartAtlas(state, command, pass, *look.Atlas, from);
 			SDL_DrawGPUPrimitives(pass, 6, look.Count, 0, look.First);
 			++calls;
 		}
@@ -569,6 +679,31 @@ namespace engine::render {
 		return found->second;
 	}
 
+	std::vector<PartImpostors::ShownRow>
+	PartImpostors::Group(std::span<const ShadowRow> rows, std::vector<LookRun> &runs) const {
+		runs.clear();
+		// Each look's rows together, map by map.
+		const auto place = [&](const ShadowRow &row) { return size_t(row.Map) * Looks.size() + row.Look; };
+		size_t groups = 0;
+		for (const ShadowRow &row : rows)
+			groups = std::max(groups, place(row) + 1);
+		std::vector<uint32_t> places(groups + 1);
+		for (const ShadowRow &row : rows)
+			++places[place(row) + 1];
+		for (size_t group = 0; group < groups; ++group) {
+			const uint32_t count = places[group + 1];
+			places[group + 1] += places[group];
+			if (count != 0)
+				runs.push_back(
+					{uint32_t(group % Looks.size()), places[group], count, uint32_t(group / Looks.size())}
+				);
+		}
+		std::vector<ShownRow> sorted(rows.size());
+		for (const ShadowRow &row : rows)
+			sorted[places[place(row)]++] = {row.Resident, row.Fade};
+		return sorted;
+	}
+
 	bool PartImpostors::SendShadows(
 		RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, std::span<const ShadowRow> rows
 	) {
@@ -592,25 +727,7 @@ namespace engine::render {
 			if (Shadow == nullptr) ENGINE_WARN("impostors: parts cast their meshes: {}", SDL_GetError());
 		}
 		if (Shadow == nullptr) return false;
-		// Each look's rows together, map by map.
-		const auto place = [&](const ShadowRow &row) { return size_t(row.Map) * Looks.size() + row.Look; };
-		size_t groups = 0;
-		for (const ShadowRow &row : rows)
-			groups = std::max(groups, place(row) + 1);
-		std::vector<uint32_t> places(groups + 1);
-		for (const ShadowRow &row : rows)
-			++places[place(row) + 1];
-		for (size_t group = 0; group < groups; ++group) {
-			const uint32_t count = places[group + 1];
-			places[group + 1] += places[group];
-			if (count != 0)
-				Cast.push_back(
-					{uint32_t(group % Looks.size()), places[group], count, uint32_t(group / Looks.size())}
-				);
-		}
-		std::vector<ShownRow> sorted(rows.size());
-		for (const ShadowRow &row : rows)
-			sorted[places[place(row)]++] = {row.Resident, PART_IMPOSTOR_WHOLE};
+		const std::vector<ShownRow> sorted = Group(rows, Cast);
 		if (ShadowRows.Send(state.Device, command, sorted)) return true;
 		Cast.clear();
 		return false;
@@ -632,14 +749,73 @@ namespace engine::render {
 		SDL_PushGPUFragmentUniformData(command, 0, &clip, sizeof(clip));
 		const glm::vec4 from = ImpostorEye(viewProjection);
 		uint32_t calls = 0;
-		for (const CastRun &run : Cast) {
+		for (const LookRun &run : Cast) {
 			if (run.Map != map) continue;
-			const ImpostorAtlas &atlas = *Looks[run.Look].Atlas;
-			state.Impostors->Bind(pass, atlas);
-			const ImpostorLookUniforms seen{
-				from, glm::vec4(atlas.Box.Centre, 0.0f), glm::vec4(atlas.Box.Half, 0.0f)
-			};
-			SDL_PushGPUVertexUniformData(command, 1, &seen, sizeof(seen));
+			BindPartAtlas(state, command, pass, *Looks[run.Look].Atlas, from);
+			SDL_DrawGPUPrimitives(pass, 6, run.Count, 0, run.First);
+			++calls;
+		}
+		return calls;
+	}
+
+	// --- Mirrors and doorways --------------------------------------------------
+
+	bool PartImpostors::LoadPicture(RendererAccess::Impl &state) {
+		if (std::exchange(PictureTried, true)) return Picture != nullptr;
+		SDL_GPUShader *const vertex =
+			state.LoadShader("part-impostor.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
+		SDL_GPUShader *const fragment =
+			state.LoadShader("part-impostor-forward.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 6, 4, 1);
+		if (vertex != nullptr && fragment != nullptr) {
+			SDL_GPUColorTargetDescription light{};
+			light.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+			SDL_GPUGraphicsPipelineCreateInfo info = state.VariantOpaqueInfo;
+			info.vertex_shader = vertex;
+			info.fragment_shader = fragment;
+			info.vertex_input_state = {};
+			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+			info.depth_stencil_state.enable_depth_test = true;
+			info.depth_stencil_state.enable_depth_write = true;
+			info.depth_stencil_state.compare_op = SceneDepth::NEARER;
+			info.target_info.color_target_descriptions = &light;
+			info.target_info.num_color_targets = 1;
+			info.target_info.depth_stencil_format = state.DepthFormat;
+			Picture = state.Graphics.Create(info);
+		}
+		state.Graphics.ReleaseShader(vertex);
+		state.Graphics.ReleaseShader(fragment);
+		if (Picture == nullptr)
+			ENGINE_WARN("impostors: mirrors and doorways draw meshes: {}", SDL_GetError());
+		return Picture != nullptr;
+	}
+
+	uint32_t PartImpostors::DrawPicture(
+		RendererAccess::Impl &state,
+		SDL_GPUCommandBuffer *command,
+		SDL_GPURenderPass *pass,
+		size_t picture,
+		const glm::mat4 &viewProjection,
+		const PictureLighting &light,
+		TargetFormats formats
+	) {
+		state.Graphics.Bind(pass, Picture, formats);
+		BindRows(state, pass, PictureRows);
+		const PassClip clip = PassClip::OfScene(viewProjection);
+		SDL_PushGPUVertexUniformData(command, 0, &clip, sizeof(clip));
+		light.Push(command);
+		light.BindAfter(3, pass);
+		SDL_GPUBuffer *const crowns = state.CrownRowsBound();
+		SDL_BindGPUFragmentStorageBuffers(pass, 0, &crowns, 1);
+		const glm::vec4 from = ImpostorEye(viewProjection);
+		uint32_t calls = 0;
+		for (const LookRun &run : Pictured) {
+			if (run.Map != picture) continue;
+			const Look &look = Looks[run.Look];
+			BindPartAtlas(state, command, pass, *look.Atlas, from, true);
+			const PartImpostorUniforms material =
+				PartImpostorMaterial(clip, look.Specular, state.ImpostorsTinted);
+			SDL_PushGPUFragmentUniformData(command, 3, &material, sizeof(material));
 			SDL_DrawGPUPrimitives(pass, 6, run.Count, 0, run.First);
 			++calls;
 		}
@@ -650,6 +826,7 @@ namespace engine::render {
 		Clear();
 		Rows.Release(device);
 		ShadowRows.Release(device);
+		PictureRows.Release(device);
 	}
 
 	void ReleasePartImpostors(RendererAccess::Impl &state) {

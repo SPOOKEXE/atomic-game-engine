@@ -30,6 +30,7 @@
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
+#include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -649,11 +650,12 @@ TEST_CASE("Tab shows and hides the chat window, except while somebody types", "[
 	// Without a chat window the key does nothing and raises nothing.
 	tab();
 
-	// The shape `client::InstallDefaultChat`'s script builds.
+	// The shape `client::InstallDefaultChat`'s script builds, made as a client script
+	// makes it. A server's row would be projected, and the scripts would change its copy.
 	const auto make = [&client](const char *className, const char *name, Entity parent) {
-		const Entity made = client.Store.CreateInstance(ecs::Classes::Find(core::Name(className)), name);
+		const Entity made = script::CreateScriptInstance(client.Store, className, parent, true).Instance;
 		REQUIRE(made != ecs::NULL_ENTITY);
-		REQUIRE(client.Store.SetParent(made, parent));
+		REQUIRE(client.Store.SetInstanceName(made, name));
 		return made;
 	};
 	const Entity playerGui = client.Store.FindFirstChild(client.Player, "PlayerGui");

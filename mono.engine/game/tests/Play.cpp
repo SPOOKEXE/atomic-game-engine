@@ -509,11 +509,12 @@ TEST_CASE(
 		const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, player));
 		IntentOf(store, rig->Humanoid).Jump = false;
 		if (worldRate == 120) {
-			// Queued input reaches at most one second ahead of the input clock.
+			// More than the queue holds, all in one tick, as after a stall. A move more than
+			// a second ahead plays next, so none is refused and no later one is stale.
 			uint64_t input = 109;
 			while (input < 1000 && ApplyMove(store, player, {{1, 0, 0}, input == 109, inputStep}, input))
 				++input;
-			CHECK(input - 109 == 120);
+			CHECK(input == 1000);
 			CHECK(script::AppliedPortalPlayerInput(store, player) == 108);
 		} else {
 			REQUIRE(ApplyMove(store, player, {{1, 0, 0}, true, inputStep}, 112));

@@ -3,6 +3,7 @@
 // Client-owned window, renderer, event loop and frame state.
 
 #include <engine/assets/ContentPolicy.hpp>
+#include <engine/assets/DeliveryProfile.hpp>
 #include <engine/assets/Signature.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/audio/Device.hpp>
@@ -13,6 +14,7 @@
 #include <engine/control/Surface.hpp>
 #include <engine/core/Clock.hpp>
 #include <engine/core/FixedTimestep.hpp>
+#include <engine/core/FrameWindow.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/delivery/Client.hpp>
 #include <engine/delivery/IntakeBudget.hpp>
@@ -72,6 +74,7 @@
 #include <client/Accessibility.hpp>
 #include <client/Actions.hpp>
 #include <client/ActiveScenes.hpp>
+#include <client/CameraTemporalSamples.hpp>
 #include <client/CellView.hpp>
 #include <client/ClientLocale.hpp>
 #include <client/Compositor.hpp>
@@ -242,7 +245,6 @@ namespace client {
 		float PresentationAlpha(engine::world::WorldId world) const;
 		// Answers what has arrived on the control port, sleeping up to `patience` for it.
 		void PumpControl(std::chrono::nanoseconds patience);
-		void StampCameraTemporalSamples(std::span<engine::render::View> views);
 
 		// Removes a world's installed render pipeline and its bookkeeping row.
 		//
@@ -294,6 +296,15 @@ namespace client {
 
 		void WriteSnapshot();
 
+		// Shows `text` in the corner for a moment.
+		void ShowToast(std::string text);
+
+		// Adds this drawn frame's system times and counters to the F5 windows.
+		void KeepFrameRows(std::span<const engine::core::Counter> counters);
+
+		// Saves raw, q50, q90 and max over the last ten frames, for F1.
+		void WriteProfilerReport();
+
 		// Opens the socket, creates the replica world and joins.
 		//
 		// @return `false` when the address will not parse or the socket will not
@@ -342,6 +353,19 @@ namespace client {
 		//
 		// @return `false` when sources were configured and are unusable.
 		bool BuildContentClient(ContentSession &content);
+
+		// Builds a delivery client that reads only the assets shipped with the
+		// program, for a session nobody has given a source or a publisher key yet.
+		// `BuildContentClient` replaces it once there is one.
+		void BuildPackagedClient(ContentSession &content);
+
+		// The profile `--content-profile` asks for, `Base` for a word it does not know.
+		engine::assets::DeliveryProfile ChosenContentProfile() const;
+
+		// Puts a new delivery client into a session, which then asks for everything
+		// again.
+		void
+		InstallContentClient(ContentSession &content, std::unique_ptr<engine::delivery::AssetClient> built);
 
 		// Whether a server may still say where content is.
 		//
@@ -419,10 +443,11 @@ namespace client {
 		// Lets one world's copy of an asset go. Naming it again fetches it again.
 		void ReleaseAsset(ContentSession &content, engine::core::Name name, engine::core::Name owner);
 
-		// Records which image slots name image graphs before the catalogue is
-		// ready. A script-authored graph needs no catalogue, so it should draw
-		// even when the content origin never answers.
-		void RecordGraphReferences(ContentSession &content, std::span<const engine::world::WorldId> worlds);
+		// Records which image slots name image graphs, and asks for the packaged
+		// assets a world names, before the catalogue is ready. Neither needs a
+		// catalogue, so both should draw even when the content origin never answers.
+		void
+		RequestOriginFreeContent(ContentSession &content, std::span<const engine::world::WorldId> worlds);
 
 		// Asks for one asset, once.
 		//
@@ -678,13 +703,14 @@ namespace client {
 		// Screenshot state, for F2 and the `screenshot` control tool.
 		// `ScreenshotRequested` asks the next submitted frame for an extra
 		// 1920x1080 view of the shown camera; the token is that view's pending
-		// capture. `ScreenshotToastUntil` is the `Clock`
-		// time the "Screenshot Taken" toast hides, drawn on `Overlay` so it is
-		// never in the captured scene.
+		// capture.
 		bool ScreenshotRequested = false;
 		uint64_t ScreenshotToken = 0;
-		double ScreenshotToastUntil = 0.0;
-		bool ScreenshotToastDrawn = false;
+		// The line said in the corner after a file was saved, and the `Clock`
+		// time it hides. Drawn on `Overlay`, so it is never in a capture.
+		std::string ToastText;
+		double ToastUntil = 0.0;
+		bool ToastDrawn = false;
 
 		// Keeps a click released after closing a raster debug panel from reaching the game input state.
 		bool DebugPanelMouseCaptured = false;
@@ -1246,6 +1272,9 @@ namespace client {
 			};
 			std::unique_ptr<ContentLink> Relay;
 			std::unique_ptr<engine::delivery::AssetClient> Client;
+			// Whether `Client` has no source and reads only shipped assets. What waits
+			// for a source then goes on waiting.
+			bool PackagedOnly = false;
 			std::unique_ptr<ProceduralContent> Procedural = std::make_unique<ProceduralContent>();
 			std::string RelayName;
 			std::vector<engine::delivery::Source> OfferedSources;
@@ -1290,8 +1319,8 @@ namespace client {
 			};
 			std::unordered_map<uint64_t, AppliedGraph> AppliedGraphs;
 			std::unordered_map<uint32_t, uint64_t> ScannedAtRevision;
-			// Revision each world's image graph references were recorded at while
-			// the catalogue was not ready yet. Kept apart from ScannedAtRevision so
+			// Revision each world's image graph references and packaged assets were
+			// collected at while the catalogue was not ready yet. Kept apart from ScannedAtRevision so
 			// the full demand scan still runs once the catalogue is ready.
 			std::unordered_map<uint32_t, uint64_t> GraphScannedAtRevision;
 			std::vector<engine::core::Name> Wanted;
@@ -1388,13 +1417,7 @@ namespace client {
 		uint64_t PresentationOpportunities = 0;
 		uint64_t UnchangedPresentationsSkipped = 0;
 
-		struct CameraTemporalSample {
-			uint64_t WorldEpoch = 0;
-			uint64_t Projection = 0;
-			uint64_t Sequence = 0;
-		};
-		std::unordered_map<std::string, CameraTemporalSample> CameraTemporalSamples;
-		std::unordered_map<size_t, std::string> CameraTemporalSources;
+		CameraTemporalSamples CameraSamples;
 
 		// The audio device, when one opened. Null runs silently.
 		std::unique_ptr<engine::audio::Device> Sound;
@@ -1564,6 +1587,14 @@ namespace client {
 
 		std::vector<engine::render::SystemTiming> SystemTimings;
 
+		// The frame graph's other rows over the last ten drawn frames, and the
+		// heap over its last ten samples. Filled while F5 is open.
+		engine::core::FrameRowWindow SystemWindow;
+		engine::core::FrameRowWindow CounterWindow;
+		engine::core::HeapWindow HeapSamples;
+		// Which figure of them F5 shows, on Q and E.
+		engine::core::FrameStatistic ProfilerStatistic = engine::core::FrameStatistic::Raw;
+
 		// The heap tree and growth report, refreshed when a reading is taken
 		// rather than when the panel repaints.
 		//
@@ -1607,6 +1638,7 @@ namespace client {
 		engine::render::ProfilerTab PanelTab = engine::render::ProfilerTab::Frame;
 		int PanelScroll = 0;
 		uint32_t PanelDepth = engine::core::FrameGraph::MAXIMUM_DEPTH;
+		engine::core::FrameStatistic PanelStatistic = engine::core::FrameStatistic::Raw;
 		int PanelWidth = 0;
 		int PanelHeight = 0;
 

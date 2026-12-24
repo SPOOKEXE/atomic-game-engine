@@ -7,8 +7,11 @@
 //
 // @tier L12 · shared
 
+#include <engine/core/Name.hpp>
+
 #include <cstddef>
 #include <filesystem>
+#include <span>
 
 namespace engine::assets {
 	class ChunkStore;
@@ -20,6 +23,11 @@ namespace engine::scene {
 }
 
 namespace engine::game {
+
+	// Records one sound from the bytes of its file.
+	// @return `false` for a sound without a length, or, after a warning, for bytes that
+	//         are not audio this engine decodes.
+	bool AddSoundLength(scene::SoundLengths &into, core::Name name, std::span<const std::byte> bytes);
 
 	// Records every sound in a content store's manifest, by its published name.
 	// @return How many were recorded.

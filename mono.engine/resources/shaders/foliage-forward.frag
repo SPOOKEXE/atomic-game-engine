@@ -2,43 +2,34 @@
 #extension GL_GOOGLE_include_directive : require
 
 // Lights a plant where it is drawn, for the pictures that have no G-buffer:
-// mirrors, doorways and wormholes. It is the deferred passes' shading with the
-// forward passes' own lights and shadows.
-//
-// `FoliageDevice::DrawPicture` puts the plant's own values in fields the shading
-// include does not read by itself: whether `colourMap` is its texture in
-// Surface.x, the alpha below which there is a hole in Surface.y, roughness in
-// Transmission.x and the light a leaf lets through in Transmission.y.
-#include "surface-shading.glsl"
-#include "surface-planes.glsl"
-#include "foliage-coverage.glsl"
+// mirrors, doorways and wormholes.
+layout(location = 0) in vec3 inNormal;
+layout(location = 1) in vec2 inTexCoord;
+layout(location = 2) in vec4 inColour;
+layout(location = 3) flat in uint inFade;
+layout(location = 4) in float inLeaf;
+layout(location = 5) in float inShaded;
+layout(location = 6) in vec3 inWorld;
+
+#define FOLIAGE_MATERIAL_BINDING 3
+#include "foliage-cutout.glsl"
+layout(set = 2, binding = 1) uniform sampler2D shadowImage;
+#define PORTAL_BEAM_SAMPLER_BINDING 2
+#define WEATHER_SHADOW_SAMPLER_BINDING 3
+#define CROWN_ROWS_BINDING 4
+#include "plant-picture.glsl"
 
 void main() {
-	if (FoliageFaded(inAppearance)) discard;
-	vec4 texel = lighting.Surface.x > 0.5 ? texture(colourMap, inTexCoord) : vec4(1.0);
-	texel.a *= FoliageAlphaGain(inTexCoord, vec2(textureSize(colourMap, 0)));
-	texel *= lighting.BaseColour;
-	if (texel.a < lighting.Surface.y) discard;
-	vec3 albedo = texel.rgb * inColour.rgb;
-	vec3 normal = normalize(inNormal);
-	float roughness = clamp(lighting.Transmission.x, 0.045, 1.0);
-	float through = lighting.Transmission.y * inSurfacePosition.x;
-
-	vec3 toLight = -normalize(lighting.Direction.xyz);
-	vec3 toEye = normalize(lighting.Eye.xyz - inWorldPosition);
-	vec3 halfway = normalize(toEye + toLight);
-	float lambert = max(dot(normal, toLight), 0.0), facing = max(dot(normal, toEye), 0.0);
-	vec3 fresnel = FresnelSchlick(max(dot(halfway, toEye), 0.0), vec3(0.02));
-	float specular = DistributionGGX(normal, halfway, roughness) * GeometrySchlickGGX(facing, roughness) *
-		GeometrySchlickGGX(lambert, roughness) / max(4.0 * facing * lambert, 1e-4);
-	vec3 diffuse = albedo * (1.0 - fresnel);
-	float passed = SurfaceTransmission(through > 0.0 ? 2.0 / 3.0 : 1.0, through, normal, toEye, toLight);
-	float shadow = ShadowFactor(normal, toLight);
-	shadow = min(shadow, 1.0 - inSurfacePosition.y);
-	vec3 direct = (diffuse * lambert + fresnel * specular + albedo * passed) * lighting.Direct.rgb;
-	float sky = max(normal.y, 0.0) *
-		(through > 0.0 ? CrownSkyOnLeaf(inWorldPosition, inColour.a) : CrownSky(inWorldPosition));
-	vec3 ambient = albedo * (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * sky) * inColour.a;
-	vec3 lit = ambient + direct * shadow * WeatherShadowFactor(inWorldPosition) + diffuse * LocalLight(normal);
-	outColour = vec4(Encode(mix(lit, lighting.FogColour.rgb, FogFactor())), 1.0);
+	if (FoliageFaded(inFade)) discard;
+	vec4 colour = FoliageSample(inTexCoord);
+	if (colour.a < material.Surface.y) discard;
+	ShowPlant(
+		inWorld,
+		colour.rgb * inColour.rgb,
+		normalize(inNormal),
+		material.Surface.x,
+		inColour.a,
+		inShaded,
+		material.Surface.z * inLeaf
+	);
 }

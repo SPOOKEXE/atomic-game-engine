@@ -76,13 +76,13 @@ namespace engine::graph {
 			visible.clear();
 			visible.reserve(instances.size());
 			core::AABB total = BoundsOf(instances[0]);
-			if (frustum.Intersects(total)) {
+			if (MaySee(frustum, instances[0], total)) {
 				visible.push_back(0);
 			}
 			for (size_t index = 1; index < instances.size(); index++) {
 				const core::AABB box = BoundsOf(instances[index]);
 				total = total.Union(box);
-				if (frustum.Intersects(box)) {
+				if (MaySee(frustum, instances[index], box)) {
 					visible.push_back(static_cast<uint32_t>(index));
 				}
 			}
@@ -115,13 +115,13 @@ namespace engine::graph {
 						chunk.Visible.clear();
 						chunk.Visible.reserve(end - begin);
 						chunk.Bounds = BoundsOf(instances[begin]);
-						if (frustum.Intersects(chunk.Bounds)) {
+						if (MaySee(frustum, instances[begin], chunk.Bounds)) {
 							chunk.Visible.push_back(static_cast<uint32_t>(begin));
 						}
 						for (size_t index = begin + 1; index < end; index++) {
 							const core::AABB box = BoundsOf(instances[index]);
 							chunk.Bounds = chunk.Bounds.Union(box);
-							if (frustum.Intersects(box)) {
+							if (MaySee(frustum, instances[index], box)) {
 								chunk.Visible.push_back(static_cast<uint32_t>(index));
 							}
 						}

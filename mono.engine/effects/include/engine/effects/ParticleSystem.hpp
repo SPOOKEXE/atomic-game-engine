@@ -826,6 +826,15 @@ namespace engine::effects {
 		// Ranges below `Used` that no block has, as `(first, count)` pairs in order.
 		// No two touch: a range given back joins its neighbours.
 		std::vector<std::pair<uint32_t, uint32_t>> Free;
+
+		// Rows a device block has left for more of them. The device fetches its particles
+		// from there on its next step, so nobody gets them while one can be alive.
+		struct VacatedRows {
+			uint32_t First = 0;
+			uint32_t Count = 0;
+			float Seconds = 0.0f;
+		};
+		std::vector<VacatedRows> Vacated;
 	};
 
 	// Gives a world a pool with an initial size and an optional growth ceiling.

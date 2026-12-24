@@ -226,13 +226,13 @@ namespace studio {
 				continue;
 			}
 			const engine::core::Name key(*map);
-			if (ContentClient && ContentAsked.insert(key.Id()).second) {
+			if (SourcedContentClient() != nullptr && ContentAsked.insert(key.Id()).second) {
 				DownloadAsset(*map);
 			}
 			pending = true;
 		}
 		if (pending) {
-			return ContentClient ? PreviewState::Pending : PreviewState::Unavailable;
+			return SourcedContentClient() != nullptr ? PreviewState::Pending : PreviewState::Unavailable;
 		}
 
 		for (const auto &[map, destination] : maps) {

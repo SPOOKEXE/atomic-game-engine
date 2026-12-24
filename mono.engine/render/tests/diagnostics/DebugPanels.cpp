@@ -563,6 +563,34 @@ TEST_CASE("every tab is named on the strip, whichever is open", "[panels]") {
 	REQUIRE(widthOf(ProfilerTab::Systems) == frame);
 }
 
+TEST_CASE("the frame panel lights the statistic it shows", "[panels]") {
+	const auto draw = [](engine::core::FrameStatistic statistic, ProfilerTab tab, int width) {
+		OverlayImage image;
+		image.Resize(width, 480);
+		DebugPanelData data;
+		data.ShowFrameGraph = true;
+		data.Tab = tab;
+		data.Statistic = statistic;
+		data.FrameMilliseconds = 8.0f;
+		DrawDebugPanels(image, data);
+		return std::vector<uint8_t>(
+			image.GetPixels(), image.GetPixels() + static_cast<ptrdiff_t>(width) * 480 * 4
+		);
+	};
+	// A different word lit on every tab, and no overrun where the hint has no room.
+	for (const ProfilerTab tab : {ProfilerTab::Frame, ProfilerTab::Counters, ProfilerTab::Heap}) {
+		for (const int width : {900, 60}) {
+			const auto raw = draw(engine::core::FrameStatistic::Raw, tab, width);
+			CHECK(raw == draw(engine::core::FrameStatistic::Raw, tab, width));
+			CHECK(raw != draw(engine::core::FrameStatistic::Median, tab, width));
+		}
+		CHECK(
+			draw(engine::core::FrameStatistic::Ninetieth, tab, 900) !=
+			draw(engine::core::FrameStatistic::Maximum, tab, 900)
+		);
+	}
+}
+
 TEST_CASE("busy time is the frame less the waiting, never negative", "[panels]") {
 	// A span costing 0.85 ms of a vsynced 16.7 ms frame that waited 15 is half the work.
 	DebugPanelData data;

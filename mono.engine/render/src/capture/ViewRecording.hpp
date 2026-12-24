@@ -45,6 +45,7 @@ namespace engine::render {
 	enum class SunMap : uint32_t;
 	class DecalReceiverPlan;
 	struct FoliageLook;
+	struct PartPictureLook;
 	struct TerrainLook;
 
 	// The shadow map and the sampler that reads it, or the stand-ins bound where
@@ -256,6 +257,12 @@ namespace engine::render {
 		//
 		// @return Both, never null.
 		ShadowBinding ShadowBindings() const;
+		// Where the near map of the sun lies for what a picture draws: the view's own, or
+		// that of the far side which `wormholes` has bound in its place.
+		const glm::mat4 &PictureSun() const {
+			return FarSideSun != nullptr ? *FarSideSun : Prepared.LightViewProjection;
+		}
+		const glm::mat4 *FarSideSun = nullptr;
 
 		// The map of crowns from above, or white where no crown shades this view.
 		SDL_GPUTextureSamplerBinding CrownBinding() const;
@@ -335,6 +342,33 @@ namespace engine::render {
 			const glm::mat4 &viewProjection, const core::Vector3 &eye, float scale, uint32_t height
 		) const;
 
+		// How a picture inside this view looks at the parts, of which it draws the slots
+		// that `drawn` marks. The rest as for the plants.
+		PartPictureLook PartPictureLookOf(
+			const glm::mat4 &viewProjection,
+			const core::Vector3 &eye,
+			float scale,
+			uint32_t height,
+			std::span<const uint8_t> drawn = {}
+		) const;
+
+		// Finds the parts that some pictures show as impostors, before the first of their
+		// passes opens. `HidePartPicture` takes them out of the mask `DrawWorldInto` draws
+		// a picture's meshes with, and `DrawPartPicture` draws them after the plants.
+		//@{
+		void PreparePartPictures(std::span<const PartPictureLook> looks);
+		void HidePartPicture(size_t picture, std::vector<uint8_t> &mask) const;
+		//
+		// @param viewProjection The matrix `frame` was made of.
+		void DrawPartPicture(
+			SDL_GPURenderPass *pass,
+			size_t picture,
+			const LightingUniforms &lighting,
+			const FrameUniforms &frame,
+			const glm::mat4 &viewProjection
+		);
+		//@}
+
 		// Finds the plants of some pictures, before the first of their passes opens.
 		// They replace the ones asked for before.
 		void PrepareFoliagePictures(std::span<const FoliageLook> looks);
@@ -342,11 +376,14 @@ namespace engine::render {
 		// Draws one of those pictures' plants into its open pass, after
 		// `DrawWorldInto`, and leaves the pass as `PrimeScenePass` does with `frame`
 		// pushed.
+		//
+		// @param viewProjection The matrix `frame` was made of.
 		void DrawFoliagePicture(
 			SDL_GPURenderPass *pass,
 			size_t picture,
 			const LightingUniforms &lighting,
-			const FrameUniforms &frame
+			const FrameUniforms &frame,
+			const glm::mat4 &viewProjection
 		);
 
 		// The same two steps for the smooth ground. See `nodes/TerrainNodes.cpp`.
@@ -442,6 +479,9 @@ namespace engine::render {
 		// @param lighting What the picture's surfaces were lit with.
 		PictureLighting
 		LightForwardPicture(const ForwardPicture &picture, const LightingUniforms &lighting) const;
+		// The same for what is drawn into an open picture, seen from the lighting's own eye.
+		PictureLighting
+		LightForwardPicture(const glm::mat4 &viewProjection, const LightingUniforms &lighting) const;
 		bool RecordNodeFoliage(const graph::RunContext &context);
 		bool RecordNodeTerrain(const graph::RunContext &context);
 		bool RecordNodeImpostors(const graph::RunContext &context);
@@ -665,6 +705,16 @@ namespace engine::render {
 			const TargetPipeline &pipeline = {},
 			const glm::vec4 &housing = {},
 			bool casters = true
+		);
+
+		// Draws a map of the sun about a place away from the camera, as fine as the near
+		// map and with all that casts in it, for a picture of that place. Between passes,
+		// and before that picture's plants and ground are prepared.
+		// @param map A texture in the near map's format and size.
+		// @param light From `graph::FitDirectionalLight`.
+		// @param seen How that picture looks at the plants.
+		bool RecordPlaceSunMap(
+			SDL_GPUTexture *map, const glm::mat4 &light, const FoliageLook &seen, SunCasters &casters
 		);
 
 		// Renders every shadow-casting local light's faces into the local shadow

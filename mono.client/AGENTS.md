@@ -111,6 +111,8 @@ needs it too. These stay out of a replica:
 - Ask for a mesh's own textures and a material's colour map when they become readable. The walk does not find them.
 - One request and one GPU texture per content name, whatever the number of users. Rebuilding the delivery client
   clears the request memo and the revision baselines together.
+- A session with no content source still gets a delivery client, for `demoassets/` names only
+  (`ContentSession::PackagedOnly`). Code that asks "is there a source" must ask for that flag too.
 - `ContentResidency` releases names only in a world that streams.
 
 ## Sound and video

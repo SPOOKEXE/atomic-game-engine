@@ -1,16 +1,24 @@
 // What scripts ask about water and pour into it, in both VMs.
 
+#include <engine/core/Name.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
+#include <engine/scene/terrain/RiverNetwork.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/water/WaterStep.hpp>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+
+#include <format>
 
 TEST_SUITE_ID("engine.scripthost.water")
 
@@ -155,4 +163,67 @@ for (const wrong of [
 		INFO(runtime->LastError());
 		CHECK(ok);
 	}
+}
+
+TEST_CASE("a script asks a body that fills the ground about all of its water", "[scripting][water]") {
+	engine::scene::RegisterSceneClasses();
+	engine::physics::RegisterPhysicsComponents();
+	engine::water::RegisterWaterTypes();
+	Store store("ground.water.script");
+	(void)engine::scene::InstallServices(store);
+	engine::physics::PreparePhysicsWorld(store);
+	const auto terrain = engine::scene::TerrainInstanceOf(store);
+	auto &recipe = *store.GetMutable<engine::scene::Terrain>(terrain);
+	recipe.Generator = engine::core::Name("Island");
+	recipe.Seed = 7;
+	recipe.VerticalExtent = 2400.0f;
+	recipe.Enabled = true;
+	auto &ground = *store.GetMutable<engine::scene::SmoothTerrain>(terrain);
+	ground.Smooth = true;
+	ground.RiverCatchment = 16.0f;
+	const auto rivers = engine::scene::TerrainSnapshotOf(store).Rivers;
+	REQUIRE(rivers != nullptr);
+	const auto runtime = MakeRuntime(store, Language::Luau);
+	REQUIRE(runtime != nullptr);
+	REQUIRE(runtime->Run(R"(
+local water = Instance.new('WaterBody')
+water.Name = 'Rivers'
+water.Shape = Enum.WaterShape.Terrain
+water.WaveModel = Enum.WaterWaveModel.Calm
+water.Parent = workspace
+)"));
+	engine::water::StepWater(store);
+	// A pond that is not the first of them, and the middle of a stream.
+	REQUIRE(rivers->Ponds().size() > 2);
+	const auto &pond = rivers->Ponds().back();
+	const auto &stretch = rivers->Stretches().front();
+	const auto &point = rivers->Points()[stretch.First + stretch.Count / 2];
+	const bool ok = runtime->Run(
+		std::format(
+			R"(
+local water = workspace.Rivers
+local pond, stream = Vector3.new({}, {}, {}), Vector3.new({}, {}, {})
+assert(math.abs(water:GetSurfaceAt(pond).RestHeight - pond.Y) < 0.05, 'a pond')
+assert(math.abs(water:GetSurfaceAt(stream).RestHeight - stream.Y) < 0.05, 'a stream')
+assert(water:GetSurfaceAt(Vector3.new(0, 5000, 0)) == nil, 'dry land')
+assert(water:GetVolume() > {}, 'all of the ponds')
+assert(water:AddWater(100) == false, 'it has no level to raise')
+assert(water.Level == 0, 'and keeps none')
+)",
+			pond.X,
+			pond.Y,
+			pond.Z,
+			point.X,
+			point.Y,
+			point.Z,
+			[&] {
+				double ponds = 0.0;
+				for (const auto &row : rivers->Ponds())
+					ponds += 1.57 * double(row.HalfX) * double(row.HalfZ) * double(row.Depth);
+				return ponds;
+			}()
+		)
+	);
+	INFO(runtime->LastError());
+	CHECK(ok);
 }

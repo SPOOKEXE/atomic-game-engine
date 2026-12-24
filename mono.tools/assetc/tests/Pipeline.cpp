@@ -6,6 +6,7 @@
 #include <engine/assets/Material.hpp>
 #include <engine/assets/Mesh.hpp>
 #include <engine/assets/Texture.hpp>
+#include <engine/assets/WorkLog.hpp>
 #include <engine/bake/Importer.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
@@ -27,6 +28,7 @@
 TEST_SUITE_ID("tools.assetc.pipeline")
 TEST_DEPENDS("engine.bake.importer")
 TEST_DEPENDS("engine.assets.texture-block")
+TEST_DEPENDS("engine.assets.work_log")
 
 namespace {
 	namespace fs = std::filesystem;
@@ -337,6 +339,45 @@ TEST_CASE("a cook is the same bytes every time, and a broken cache is only a mis
 	}
 	// The one file that is no cook is the list of outputs.
 	CHECK(cooked >= held.size() - 1);
+}
+
+TEST_CASE("a flipbook file cuts the picture beside it into frames", "[assetc][cache]") {
+	const Tree tree;
+	tree.Write("fx/fire.bmp", Bitmap(16, 16, 1));
+	tree.Write("fx/smoke.bmp", Bitmap(16, 16, 2));
+	tree.Write("fx/fire.flipbook", "# Four by four.\nside = 4\r\nframes = 14 # two are empty\n\nfps=12.5\n");
+	const Settings settings = tree.Cooked("out");
+	const Report cold = Run(settings);
+	CHECK(cold.Failures == 0);
+	auto files = Files(settings.Output);
+	// The file is about the picture. It is no asset itself.
+	CHECK(files.size() == 2);
+	const auto fire = LoadTexture(files.at("fx/fire.atex"));
+	CHECK(fire.FlipbookSide == 4);
+	CHECK(fire.FlipbookFrames == 14);
+	CHECK(fire.FlipbookFrameRate == 12.5f);
+	CHECK(LoadTexture(files.at("fx/smoke.atex")).FlipbookFrames == 0);
+	CHECK(Run(settings).Cooked == 0);
+
+	// The picture is cooked again for a changed file, and its neighbour is not.
+	tree.Write("fx/fire.flipbook", "side = 2\nframes = 4\nfps = 24\n");
+	Report touched = Run(settings);
+	CHECK(touched.Written == 1);
+	CHECK(LoadTexture(Read(settings.Output / "fx/fire.atex")).FlipbookSide == 2);
+	// One that arrives later is seen too.
+	tree.Write("fx/smoke.flipbook", "side = 1\nframes = 1\nfps = 1\n");
+	CHECK(Run(settings).Written == 1);
+	CHECK(LoadTexture(Read(settings.Output / "fx/smoke.atex")).FlipbookFrames == 1);
+
+	// A wrong one fails its picture and says which line.
+	for (const char *line : {"sides = 2", "side = 300", "frames", "fps = fast"}) {
+		tree.Write("fx/fire.flipbook", std::string("side = 2\nframes = 4\nfps = 24\n") + line + "\n");
+		touched = Run(settings);
+		CHECK(touched.Failures == 1);
+		CHECK(Says(touched, ImportSeverity::Error, "fx/fire.flipbook", line));
+	}
+	tree.Write("fx/fire.flipbook", "side = 3\nframes = 4\nfps = 24\n");
+	CHECK(Run(settings).Failures == 1);
 }
 
 TEST_CASE("an output whose source is gone is taken away, and nothing else is", "[assetc][cache]") {
@@ -651,4 +692,71 @@ TEST_CASE("a run can be stopped between sources", "[assetc][cache]") {
 	CHECK_FALSE(rest.Cancelled);
 	CHECK(rest.Reused == 2);
 	CHECK(rest.Cooked == 3);
+}
+
+TEST_CASE("a cook leaves what each source cost, by stage", "[assetc][work]") {
+	using engine::assets::WorkLog;
+	using engine::assets::WorkSample;
+	using engine::assets::WorkStage;
+
+	Tree tree;
+	tree.Write("picture.bmp", Bitmap(128, 128, 3));
+	tree.Write("sheet.obj", Sheet(16, "usemtl a\n"));
+	tree.Write("broken.png", "not a picture");
+	Settings settings = tree.Cooked("out");
+	settings.Profiles = {DeliveryProfile::Desktop};
+	settings.MeshLods = true;
+	settings.Called = [](std::string_view source) { return "my " + std::string(source); };
+
+	// What this process recorded since the last time it was asked.
+	uint64_t cursor = WorkLog::Process().Read(0).Next;
+	const auto fresh = [&cursor] {
+		const engine::assets::WorkPage page = WorkLog::Process().Read(cursor);
+		cursor = page.Next;
+		CHECK(page.Open.empty());
+		std::map<std::string, std::map<WorkStage, WorkSample>> out;
+		for (const WorkSample &sample : page.Samples) {
+			CHECK(sample.EndNanoseconds >= sample.StartNanoseconds);
+			// The cook has no GPU pass, so nothing may claim one.
+			CHECK(sample.GpuNanoseconds == 0);
+			out[sample.Asset][sample.Stage] = sample;
+		}
+		return out;
+	};
+
+	const Report cold = Run(settings);
+	CHECK(cold.Cooked == 3);
+	auto cost = fresh();
+	REQUIRE(cost.size() == 3);
+
+	auto &picture = cost["my picture.bmp"];
+	for (const WorkStage stage :
+		 {WorkStage::Cook, WorkStage::Decode, WorkStage::Mips, WorkStage::Encode, WorkStage::Store}) {
+		INFO(engine::assets::Describe(stage));
+		CHECK(picture.contains(stage));
+	}
+	CHECK(picture[WorkStage::Encode].CpuNanoseconds > 0);
+	// Bytes are counted once, by the cook: the source in, its rows out.
+	uint64_t given = 0;
+	for (const assetc::Baked &row : cold.Assets)
+		if (row.Source == "picture.bmp") given += row.Bytes;
+	CHECK(picture[WorkStage::Cook].BytesIn == fs::file_size(tree.Root / "in" / "picture.bmp"));
+	CHECK(picture[WorkStage::Cook].BytesOut == given);
+	CHECK(picture[WorkStage::Encode].BytesOut == 0);
+
+	auto &sheet = cost["my sheet.obj"];
+	CHECK(sheet.contains(WorkStage::Decode));
+	CHECK(sheet.contains(WorkStage::Mesh));
+	CHECK(sheet.contains(WorkStage::Levels));
+	CHECK(sheet[WorkStage::Levels].StartNanoseconds >= sheet[WorkStage::Mesh].StartNanoseconds);
+	CHECK(cost["my broken.png"].contains(WorkStage::Decode));
+
+	// A source that is reused leaves one sample and not a cook.
+	const Report warm = Run(settings);
+	CHECK(warm.Reused == 2);
+	cost = fresh();
+	CHECK(cost["my picture.bmp"].size() == 1);
+	CHECK(cost["my picture.bmp"].contains(WorkStage::Check));
+	CHECK(cost["my sheet.obj"].size() == 1);
+	CHECK(cost["my broken.png"].contains(WorkStage::Cook));
 }

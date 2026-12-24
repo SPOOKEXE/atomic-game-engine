@@ -17,6 +17,7 @@
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/terrain/RiverNetwork.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
@@ -227,6 +228,52 @@ TEST_CASE("layers lie by slope, height, distance and paint, near by and far off"
 	}
 }
 
+TEST_CASE("a layer near water keeps to the bed and the banks of a river", "[render][terrain][gpu]") {
+	constexpr int WIDE = 640, HIGH = 360;
+	constexpr float NEAR = 3.0f, UP = 60.0f, FIELD = 0.6f;
+	GroundWorld world(WIDE, HIGH);
+	world.Recipe().Generator = core::Name("Island");
+	world.Recipe().Seed = 7;
+	world.Recipe().VerticalExtent = 2400.0f;
+	world.Recipe().Enabled = true;
+	world.Settings().RiverCatchment = 16.0f;
+	world.AddLayer("Ground", {.Colour = {0.7f, 0.1f, 0.05f}, .Index = 0});
+	world.AddLayer("Stones", {.Colour = {0.05f, 0.1f, 0.8f}, .NearWater = NEAR, .Index = 1});
+	const scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(world.Store);
+	REQUIRE(ground.Rivers != nullptr);
+	// Low land, so that the banks lie nearly level.
+	const auto points = ground.Rivers->Points();
+	const auto river = std::ranges::find_if(points, [](const scene::RiverPoint &point) {
+		return point.Width > 8.0f && point.Y > 5.0f && point.Y < 60.0f;
+	});
+	REQUIRE(river != points.end());
+	world.Seen.CameraFrame =
+		core::CFrame::LookAt({river->X, river->Y + UP, river->Z + 0.01f}, {river->X, river->Y, river->Z});
+	world.Seen.Camera.FieldOfViewRadians = FIELD;
+	world.Seen.Camera.FarPlane = 4000.0f;
+	world.Settle();
+	const std::vector<uint8_t> picture = world.Take("layers-river.bmp");
+	const double metres = 2.0 * UP * std::tan(FIELD * 0.5) / HIGH;
+	size_t stones = 0, land = 0, wrong = 0;
+	for (int row = 0; row < HIGH; ++row)
+		for (int column = 0; column < WIDE; ++column) {
+			const double x = river->X + (column + 0.5 - WIDE * 0.5) * metres;
+			const double z = river->Z + (row + 0.5 - HIGH * 0.5) * metres;
+			scene::RiverShore shore;
+			const float away = ground.Rivers->ShoreAt(x, z, shore) ? shore.Away : 100.0f;
+			// The edge itself fades, and high banks are not where a level plane has them.
+			if (std::abs(away - NEAR - 0.5f) < 2.0f) continue;
+			const uint8_t *pixel = &picture[size_t(row * WIDE + column) * 4];
+			const bool blue = pixel[2] > pixel[0];
+			++(away < NEAR ? stones : land);
+			wrong += blue != (away < NEAR) ? 1 : 0;
+		}
+	INFO(stones << " pixels of stones, " << land << " of land, " << wrong << " wrong");
+	CHECK(stones > 10'000);
+	CHECK(land > 50'000);
+	CHECK(wrong < (stones + land) / 100);
+}
+
 TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is", "[render][terrain][gpu]") {
 	GroundWorld world(640, 360);
 	const auto box = [&](std::array<double, 3> centre, core::Vector3 half) {
@@ -250,12 +297,7 @@ TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is
 		REQUIRE(world.Device.Render.AddTexture(core::Name(name), image));
 	};
 	const core::Name tiles("terrain_picture.tiles");
-	scene::RecordMaterial(
-		world.Store,
-		tiles,
-		{.Colour = core::Name("terrain_picture.colour"), .Normal = core::Name("terrain_picture.normal")}
-	);
-	world.AddLayer("Floor", {.Material = tiles, .TileSize = 12.0f, .Index = 0});
+	const ecs::Entity floor = world.AddLayer("Floor", {.Material = tiles, .TileSize = 12.0f, .Index = 0});
 	world.AddLayer("Wall", {.Colour = {0.02f, 0.02f, 0.8f}, .MinimumSlope = 60.0f, .Index = 2});
 	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 22.0f, 40.0f}, {0.0f, 2.0f, 0.0f});
 	const auto counts = [&](const char *name) {
@@ -267,14 +309,40 @@ TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is
 		};
 	};
 
-	// Before its pictures arrive the layer is its colour, and the wall is as ever.
+	// A material nobody published, and then one whose pictures are still on their way, leave
+	// ground as dark and brown as ground is, and the wall is as ever. A layer that names no
+	// material is its own colour, here white.
+	const auto lit = [&](const char *name) {
+		const std::vector<uint8_t> pixels = world.Take(name);
+		std::array<double, 3> sum{};
+		for (size_t y = 300; y < 360; ++y)
+			for (size_t x = 0; x < 640; ++x)
+				for (size_t part = 0; part < 3; ++part)
+					sum[part] += pixels[(y * 640 + x) * 4 + part] / (60.0 * 640.0);
+		INFO(name << ": " << sum[0] << ", " << sum[1] << ", " << sum[2]);
+		CHECK(Count(pixels, [](int r, int g, int b) { return b > 2 * r + 20 && b > 2 * g + 20; }) > 5'000);
+		return sum;
+	};
 	world.Settle();
-	{
-		const auto [red, green, blue] = counts("terrain-material-none.bmp");
-		CHECK(red == 0);
-		CHECK(green == 0);
-		CHECK(blue > 5'000);
-	}
+	const auto unknown = lit("terrain-material-unknown.bmp");
+	scene::RecordMaterial(
+		world.Store,
+		tiles,
+		{.Colour = core::Name("terrain_picture.colour"), .Normal = core::Name("terrain_picture.normal")}
+	);
+	world.Settle();
+	const auto coming = lit("terrain-material-coming.bmp");
+	world.Store.GetMutable<scene::TerrainLayer>(floor)->Material = {};
+	world.Settle();
+	const auto plain = lit("terrain-material-plain.bmp");
+	world.Store.GetMutable<scene::TerrainLayer>(floor)->Material = tiles;
+	world.Settle();
+	INFO("green " << unknown[1] << " unknown, " << coming[1] << " coming, " << plain[1] << " plain");
+	CHECK(unknown[0] > unknown[1] * 1.05);
+	CHECK(unknown[1] > unknown[2] * 1.1);
+	CHECK(plain[1] > unknown[1] * 1.6);
+	for (size_t part = 0; part < 3; ++part)
+		CHECK(std::abs(unknown[part] - coming[part]) < 1.5);
 	upload("terrain_picture.colour", [](int x, int y) {
 		return (x < 32) == (y < 32) ? std::array{230, 20, 20, 255} : std::array{20, 200, 20, 255};
 	});
@@ -481,6 +549,22 @@ TEST_CASE("a mirror shows the ground behind the camera", "[render][terrain][gpu]
 	// The hill is behind the eye, so red is only ever in the mirror.
 	const auto red = [](int r, int g, int b) { return r > 2 * g + 20 && r > 2 * b + 20; };
 	CHECK(Count(world.Take("terrain-mirror.bmp"), red) > 2'000);
+
+	// It does not keep the ground of the frame before, where the graph draws none or the
+	// world has none.
+	graph::PipelineDocument document = graph::DefaultPbrDocument();
+	document.Record({.Kind = graph::EditKind::Enable, .Name = core::Name("terrain"), .Enabled = false});
+	graph::RenderGraph groundless;
+	core::Name offender;
+	REQUIRE(graph::Build(document, groundless, offender) == graph::PipelineDocumentStatus::Ok);
+	const core::Name whole = world.Seen.Pipeline, without("terrain-picture-groundless");
+	REQUIRE(world.Device.Render.SetPipeline(without, groundless));
+	world.Seen.Pipeline = without;
+	CHECK(Count(world.Take("terrain-mirror-groundless.bmp"), red) == 0);
+	world.Seen.Pipeline = whole;
+	CHECK(Count(world.Take("terrain-mirror-again.bmp"), red) > 2'000);
+	world.Settings().Smooth = false;
+	CHECK(Count(world.Take("terrain-mirror-gone.bmp"), red) == 0);
 }
 
 TEST_CASE("no frame waits for a mesh that is being made when its world is left", "[render][terrain][gpu]") {

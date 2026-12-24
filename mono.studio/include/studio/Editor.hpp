@@ -1118,6 +1118,7 @@ namespace studio {
 		friend struct ComponentPanelProbe;
 		friend struct PhysicsPanelProbe;
 		friend struct DeviceMonitorProbe;
+		friend struct ContentProcessingProbe;
 		friend struct SurfaceMaskProbe;
 		friend struct InputActionsProbe;
 		friend struct EditorState;
@@ -1166,6 +1167,15 @@ namespace studio {
 		void DrawGpuFrameGraph();
 		// The body both frame graph panels share; `gpu` picks the source.
 		void DrawFrameGraphPanel(bool gpu);
+		// Q, E and F1 for the frame graph panel that has the keyboard. Call
+		// inside its window.
+		void FrameGraphKeys(bool gpu);
+		// Shows `mode`, from the frames already kept while the panel is paused.
+		void SetFrameGraphMode(bool gpu, DiagnosticAggregation mode);
+		// Keeps this frame's system times and counters for the frame report.
+		void SampleFrameRows();
+		// Saves raw, q50, q90 and max over the last ten frames of both graphs.
+		void SaveFrameReport();
 		void DrawProfileCategories(bool gpu);
 		// "GPU Traffic": bytes up and down and CPU waits per frame, by source,
 		// from `core::GpuTraffic`.
@@ -2455,6 +2465,8 @@ namespace studio {
 
 		// Per-content-item pull, decode, residency, and GPU delta facts.
 		void DrawAssetProfiler();
+		// What processing each asset cost over time, here or at an origin.
+		void DrawContentProcessing();
 
 		// Last-tick solver topology, scheduling route, and continuous-collision work.
 		void DrawPhysicsSolver();
@@ -3589,9 +3601,10 @@ namespace studio {
 		// Rebuilds live graph state after content or input revisions change.
 		bool RefreshLiveImageGraphs();
 		// Records image graph references without a content catalogue, for graphs that
-		// need no origin. Gated on each world's content revision like the full scan.
-		void CollectImageGraphReferences();
-		// Content revision each world last had its graph references collected at.
+		// need no origin, and asks for the packaged assets the worlds name, which need
+		// none either. Gated on each world's content revision like the full scan.
+		void CollectOriginFreeContent();
+		// Content revision each world last had that collected at.
 		std::unordered_map<uint32_t, uint64_t> GraphScannedAtRevision;
 
 		// Last content-reference revision scanned per open world. This is a
@@ -6982,6 +6995,8 @@ namespace studio {
 
 		// Per-CDN-item CPU, GPU, and residency accounting. See `DrawAssetProfiler`.
 		bool ShowAssetProfiler = false;
+		// What content work cost over time. See `DrawContentProcessing`.
+		bool ShowContentProcessing = false;
 
 		// Last-tick solver topology and measured frame-graph stages. See
 		// `DrawPhysicsSolver`.
@@ -7614,11 +7629,14 @@ namespace studio {
 
 		// The editor's own delivery client, built from `Content`.
 		//
-		// **Absent when the settings are not valid**, which is an ordinary
-		// state and not an error: an editor with no publisher key configured
-		// has a source list and no trust, and nothing should be fetched through
-		// it - `MakeAssetClient` is the one that refuses.
+		// **Without sources when the settings are not valid**, which is an ordinary
+		// state and not an error: an editor with no publisher key configured has a
+		// source list and no trust, so it reads only the assets shipped with the
+		// program.
 		std::unique_ptr<engine::delivery::AssetClient> ContentClient;
+
+		// The same client when it has sources to fetch from, else nullptr.
+		engine::delivery::AssetClient *SourcedContentClient() const;
 
 		// The other direction. Absent when no source has the write role.
 		//
@@ -7964,6 +7982,16 @@ namespace studio {
 			// Viewport represented by the sampled profile and recording metadata.
 			size_t SampledCacheViewport = SIZE_MAX;
 		};
+
+		// The rows of a frame report that the graphs do not hold: the focused
+		// world's systems and the process's counters over the last ten frames,
+		// and the heap over its last ten samples. Filled while a graph runs.
+		engine::core::FrameRowWindow ReportSystems;
+		engine::core::FrameRowWindow ReportCounters;
+		engine::core::HeapWindow ReportHeap;
+		// Where the last report went, shown until `FrameReportNoteUntil` (imgui time).
+		std::string FrameReportNote;
+		double FrameReportNoteUntil = -1.0;
 
 		// What the frame-graph panel is showing. Held across frames, which is
 		// what `DiagnosticSpan` exists for.

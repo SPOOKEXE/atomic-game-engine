@@ -87,6 +87,7 @@ namespace server {
 	class ContentRelay;
 	struct ShardClients;
 	class ObservationSink;
+	class FrameProfiler;
 	struct ContentRelayStatistics;
 }
 
@@ -279,6 +280,13 @@ namespace server {
 		//
 		// @since v0.16
 		std::filesystem::path ProfilePath;
+
+		// Collect the frame graph and keep the last ten ticks of it. In a terminal
+		// Q and E print them as raw, q50, q90 or max, and F1 saves all four. The
+		// control tool `frame_statistics` starts the same collection later.
+		//
+		// @since v0.28
+		bool WatchFrames = false;
 
 		// Full-interval benchmark report, measured after startup and before shutdown.
 		std::filesystem::path BenchmarkReport;
@@ -1282,6 +1290,8 @@ namespace server {
 			"MCP-owned world through the data-factory lifecycle tools."
 		};
 		engine::control::HookLease ProductControlHook;
+		// The last ten ticks, idle until `WatchFrames` or `frame_statistics`.
+		std::unique_ptr<FrameProfiler> Profiler;
 		std::vector<engine::control::HookLease> BuiltinControlHooks;
 
 		Options Settings;

@@ -32,6 +32,24 @@ Studio's View menu has two switches under Viewport Diagnostics. `Tint Impostors`
 colours everything that is drawn as one. `Draw All As Impostors` shows every mesh
 that has one as it, from near, to look for faults.
 
+## In mirrors and doorways
+
+A mirror, a surface camera, a flat doorway and the pictures inside a wormhole's mouth
+choose by the same rule, each with its own eye and its own pixels. So one tree may be a
+mesh where you look at it and an impostor in a small mirror. They use the atlases the
+camera uses. One that only a mirror wants is asked for and kept like any other, and until
+it is there the mirror shows the simplest mesh.
+
+These pictures light a thing where they draw it, impostors with the same code as plants.
+What the plane of a mirror or a doorway cuts stays a mesh at any distance: an
+impostor knows only the side that faces the eye, which is the side that is cut away.
+
+A surface that shows only parts with some tag draws their meshes. A doorway to another
+world is a view of its own and works as the camera does.
+
+Rays never meet an impostor. A traced reflection shows parts as meshes and plants as
+[Large views](RENDERING_PRESETS.md#large-views) says.
+
 ## Which meshes have none
 
 - **Thin, open shapes**: a bare tree, a lattice tower, a cable. When an atlas is
@@ -184,8 +202,7 @@ place in memory for another.
   that: the nearest view alone brings half up to 0.57, but it lets a crate crawl 1.7
   times as much as its mesh when one turns past it. Giving that view more weight does
   the same, so the plain mix stays.
-- The sun's near map, the shadows of lamps, mirrors, doorways and the pictures inside a
-  wormhole's mouth draw the mesh.
+- The sun's near map and the shadows of lamps draw the mesh.
 - A plant whose impostor is refused casts its simplest mesh into the sun's middle and far
   maps until its atlas is there, and always when even its shade would be wrong.
 - A part casts its impostor into the sun's middle and far maps once the camera has an

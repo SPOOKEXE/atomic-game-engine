@@ -9,6 +9,8 @@
 #include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
 
+#include <array>
+
 namespace engine::render {
 
 	// Its uniform block.
@@ -35,6 +37,15 @@ namespace engine::render {
 		const LightUniforms *Lights = nullptr;
 		SDL_GPUTextureSamplerBinding Shadow{};
 		SDL_GPUTextureSamplerBinding Clouds{};
+		// The sun's wide maps, for a pass that defines `PORTAL_BEAM_SAMPLER_BINDING`.
+		SDL_GPUTextureSamplerBinding WideSun{};
+
+		// Binds the images as plants and impostors read them, after `own` images that the
+		// pass has itself. It has the wide maps' block already, from `PrimeScenePass`.
+		void BindAfter(uint32_t own, SDL_GPURenderPass *pass) const {
+			const std::array images{Shadow, WideSun, Clouds};
+			SDL_BindGPUFragmentSamplers(pass, own, images.data(), Uint32(images.size()));
+		}
 
 		void Push(SDL_GPUCommandBuffer *command) const {
 			SDL_PushGPUFragmentUniformData(command, 0, &Uniforms, sizeof(Uniforms));

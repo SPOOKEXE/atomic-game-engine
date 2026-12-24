@@ -353,6 +353,60 @@ namespace engine::render {
 		return true;
 	}
 
+	bool ViewRecording::RecordPlaceSunMap(
+		SDL_GPUTexture *map, const glm::mat4 &light, const FoliageLook &seen, SunCasters &casters
+	) {
+		ENGINE_PROFILE_CAT("sun map of a place", core::ProfileCategory::Render);
+		FoliageLook plants = seen;
+		plants.ViewProjection = light;
+		plants.Casts = true;
+		plants.Ends = false;
+		plants.Skip = 1;
+		plants.Fades = false;
+		PrepareFoliagePictures(std::span(&plants, 1));
+		const TerrainLook ground{true, light, false};
+		PrepareTerrainPictures(std::span(&ground, 1));
+
+		// Only what falls in it, like the near map's own, or everything if it cannot be picked.
+		SunCasters::Maps maps{};
+		maps[size_t(SunMap::Near)] = {light, SHADOW_RESOLUTION, 0.0f};
+		const bool picked = casters.Record(
+			*State,
+			*Input.Source,
+			Live.Command,
+			{Prepared.ReflectedCasters, Prepared.SceneReflected, Prepared.SurfaceCasters},
+			maps
+		);
+		if (picked) State->SecondarySlotPicks = &casters.Picks(SunMap::Near);
+		const bool parts = RecordCasterDepth(map, State->ShadowFormat, light);
+		State->SecondarySlotPicks = nullptr;
+		if (!parts) return false;
+
+		SDL_GPUDepthStencilTargetInfo target{};
+		target.texture = map;
+		target.load_op = SDL_GPU_LOADOP_LOAD;
+		target.store_op = SDL_GPU_STOREOP_STORE;
+		target.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+		target.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+		SDL_GPURenderPass *const pass = SDL_BeginGPURenderPass(Live.Command, nullptr, 0, &target);
+		if (pass == nullptr) return false;
+		const TargetFormats formats = PackDepthFormat(State->ShadowFormat);
+		if (State->Foliage != nullptr)
+			Result.DrawCalls += State->Foliage->DrawPictureDepth(*State, Live.Command, pass, 0, formats);
+		if (State->Terrain != nullptr)
+			Result.DrawCalls += State->Terrain->DrawPictureDepth(*State, Live.Command, pass, 0, formats);
+		if (Prepared.ParticleCount > 0 && GraphEnabled(core::Name("particle-meshes"))) {
+			scene::Viewer viewer = Input.VisibilityViewer;
+			viewer.Position = seen.Eye;
+			State->DrawMeshParticles(
+				Live.Command, pass, ParticleMeshLook::Shadow, light, viewer, formats, Result
+			);
+		}
+		SDL_EndGPURenderPass(pass);
+		State->ActivePipeline = {};
+		return true;
+	}
+
 	bool ViewRecording::RecordWideSunMap(
 		SunMap map, const AtlasQuadrant &region, bool clear, SunCasters *casters
 	) {

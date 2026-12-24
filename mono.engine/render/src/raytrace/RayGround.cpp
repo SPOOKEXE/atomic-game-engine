@@ -77,6 +77,8 @@ namespace engine::render {
 			world::LocalPositionOf(Origin, {piece.Corner[0], piece.Corner[1], piece.Corner[2]});
 		placed.FirstMaterial = Material;
 		placed.Mask = shown ? ray_mask::GROUND : 0u;
+		// A set shows all at once.
+		placed.Early = true;
 		return placed;
 	}
 
@@ -441,13 +443,17 @@ namespace engine::render {
 			row.Opacity = colours.Rows[index].a;
 			if (held >= ground.Maps.size()) continue;
 			const scene::MaterialMaps &maps = ground.Maps[held];
-			if (maps.Colour.IsValid())
-				row.Surface *= glm::vec3(meanOf(maps.Colour).value_or(glm::vec4(0.5f)));
+			const std::optional<glm::vec4> mean =
+				maps.Colour.IsValid() ? meanOf(maps.Colour) : std::optional<glm::vec4>{};
+			if (LacksGroundColour(ground.Layers[held], maps, mean.has_value()))
+				row.Surface *= UNMAPPED_GROUND;
+			else if (mean)
+				row.Surface *= glm::vec3(*mean);
 			// As `TerrainDevice::CoverGround` finds a layer's roughness.
 			const bool own = maps.Roughness.IsValid();
 			if (own || (maps.RoughnessChannel < 4 && maps.PackedPbr.IsValid()))
-				if (const std::optional<glm::vec4> mean = meanOf(own ? maps.Roughness : maps.PackedPbr))
-					row.Opacity = (*mean)[own ? 0 : int(maps.RoughnessChannel)];
+				if (const std::optional<glm::vec4> rough = meanOf(own ? maps.Roughness : maps.PackedPbr))
+					row.Opacity = (*rough)[own ? 0 : int(maps.RoughnessChannel)];
 		}
 		for (size_t index = 0; index < rows.size(); ++index) {
 			RayMaterial &row = Materials[head + index];

@@ -44,8 +44,14 @@
 // mouth or its own partner, is lit as the view lights it. The mips keep the
 // raw capture, so no cube's light feeds back into itself.
 //
+// The far side may lie outside the view's near map of the sun, where a texel is wider than
+// what the picture shows. The nearest mouth that shows such a place gets a map of the sun
+// about its partner, as fine as that near one (`WormholeSun`). Its cube, body layer or far world is drawn
+// with that map in the near one's place (`BorrowedSun`). It is drawn in the frames that draw one of those, so
+// a view without such a doorway pays nothing.
+//
 // Cube captures are timed as their own pass, `wormholes.cubes`, so a profile
-// separates cube updates from the lens pass.
+// separates cube updates from the lens pass, and that map as `wormholes.sun`.
 //
 // When the camera is itself a rider (`WorldLighting::WormholeEye`), its pair
 // is drawn as one full-screen march from the eye's surface point instead of
@@ -74,6 +80,8 @@
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "impostor/PartImpostors.hpp"
+#include "nodes/SunCasters.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "portal/SurfaceCapturePlan.hpp"
 #include "portal/WormholeLens.hpp"
@@ -85,6 +93,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Frustum.hpp>
+#include <engine/graph/Shadow.hpp>
 #include <engine/parallel/Tasks.hpp>
 #include <engine/wormhole/LensTable.hpp>
 
@@ -119,6 +128,8 @@ namespace engine::render {
 
 		// Cube captures are timed apart from the lens pass, under this name.
 		const core::Name CUBE_PASS("wormholes.cubes");
+		// And the sun's map about a far side under this one.
+		const core::Name SUN_PASS("wormholes.sun");
 
 		WormholeLensKey KeyOf(const wormhole::WormholeShape &shape, double lens) {
 			return {shape.Size.X, shape.Depth, shape.Squash, shape.Softness, lens};
@@ -187,6 +198,14 @@ namespace engine::render {
 		bool Failed = false;
 	};
 
+	// What the sun's map about a far side is made of. One view's is used up before the
+	// next view draws its own.
+	struct WormholeSun {
+		RendererAccess::Impl::ShadowMaps Maps;
+		SunCasters Casters;
+		uint64_t UsedFrame = 0;
+	};
+
 	struct WormholeResources {
 		SDL_GPUDevice *Device = nullptr;
 		SDL_GPUSampler *Nearest = nullptr;
@@ -199,6 +218,7 @@ namespace engine::render {
 		// The far world of the flat doorway being drawn. One is enough: each
 		// doorway's is drawn, then composed, before the next.
 		WormholeLayer FarWorld;
+		WormholeSun Sun;
 		// Copies of a cube strip's level 0, by face side, which the mouth
 		// light draws read while they write the strip.
 		std::vector<std::pair<uint32_t, SDL_GPUTexture *>> LightSources;
@@ -214,6 +234,7 @@ namespace engine::render {
 			for (WormholeLayer &layer : Bodies)
 				Release(layer);
 			Release(FarWorld);
+			Sun.Maps.Release(Device);
 			for (auto &[face, texture] : LightSources)
 				gpu::ReleaseTexture(Device, texture);
 			for (WormholeCube &cube : Cubes)
@@ -250,6 +271,7 @@ namespace engine::render {
 		// kept until its bake lands.
 		void Evict(uint64_t frame) {
 			Bakes.Poll();
+			if (Sun.UsedFrame + IDLE_FRAMES < frame) Sun.Maps.Release(Device);
 			std::erase_if(Cubes, [&](WormholeCube &cube) {
 				if (cube.UsedFrame + IDLE_FRAMES >= frame) return false;
 				Release(cube);
@@ -760,6 +782,71 @@ namespace engine::render {
 		};
 	}
 
+	namespace {
+		// The far side that has a map of the sun of its own this frame.
+		struct FarSun {
+			size_t Plan = MAX_LIVE_WORMHOLE_PAIRS, Mouth = 0;
+			float Distance = 0.0f;
+			bool Tried = false;
+			SDL_GPUTexture *Map = nullptr;
+			glm::mat4 Light{1.0f};
+		};
+
+		// The side of a texel of one of the sun's maps, in metres.
+		float SunTexel(const glm::mat4 &light, uint32_t texels) {
+			return 2.0f / (glm::length(glm::vec3(light[0][0], light[1][0], light[2][0])) * float(texels));
+		}
+
+		// Whether a place lies outside the camera's near map of the sun, and in the map it
+		// gets instead a texel is at least twice as wide as a pixel that shows the place.
+		//
+		// @param away  Metres from the eye to the mouth that shows it.
+		// @param height Of the picture, in pixels.
+		bool LacksFineSun(
+			const PreparedView &view, const core::Vector3 &at, float away, bool parallel, uint32_t height
+		) {
+			if (!view.HaveShadow || !view.SunCascade) return false;
+			const auto holds = [&](const glm::mat4 &light) {
+				const glm::vec4 seen = light * glm::vec4(at.X, at.Y, at.Z, 1.0f);
+				// Not in the band where the next map begins to show, nor close to it.
+				return std::max({std::abs(seen.x), std::abs(seen.y), std::abs(2.0f * seen.z - 1.0f)}) < 0.8f;
+			};
+			if (holds(view.LightViewProjection)) return false;
+			const glm::mat4 &wide = view.SunMiddle && holds(view.MiddleLightViewProjection)
+										? view.MiddleLightViewProjection
+										: view.FarLightViewProjection;
+			const glm::mat4 &lens = view.Matrices.ViewProjection;
+			const float across = glm::length(glm::vec3(lens[0][1], lens[1][1], lens[2][1])) * float(height);
+			const float pixel = 2.0f * (parallel ? 1.0f : away) / across;
+			const float finest = std::max(pixel, SunTexel(view.LightViewProjection, SHADOW_RESOLUTION));
+			return SunTexel(wide, SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION) > 2.0f * finest;
+		}
+
+		// While it lives, every picture is shaded by a far side's map in place of the near
+		// one. The wide maps go on beyond its edge. Nothing changes without a far side.
+		class BorrowedSun {
+		  public:
+			BorrowedSun(RendererAccess::Impl &state, const glm::mat4 *&light, const FarSun *sun)
+				: State(state), Light(light), Map(state.ShadowTexture), Before(light) {
+				if (sun == nullptr) return;
+				State.ShadowTexture = sun->Map;
+				Light = &sun->Light;
+			}
+			BorrowedSun(const BorrowedSun &) = delete;
+			BorrowedSun &operator=(const BorrowedSun &) = delete;
+			~BorrowedSun() {
+				State.ShadowTexture = Map;
+				Light = Before;
+			}
+
+		  private:
+			RendererAccess::Impl &State;
+			const glm::mat4 *&Light;
+			SDL_GPUTexture *Map;
+			const glm::mat4 *Before;
+		};
+	}
+
 	void ViewRecording::RegisterWormholeNodes(ContextNodeTable<ViewRecording> &frameNodes) {
 		frameNodes.Set(core::Name("wormholes"), &ViewRecording::RecordNodeWormholes);
 	}
@@ -887,6 +974,77 @@ namespace engine::render {
 				index < live && opens && (pictured[index] || pair.RemoteSide == scene::WORMHOLE_LOCAL_PAIR);
 		}
 
+		// The nearest mouth on screen whose far side the view's sun maps show too coarsely.
+		// A plan also holds mouths behind an eye that is close to them, which show nothing.
+		FarSun farSun;
+		const graph::Frustum shown = graph::Frustum::FromViewProjection(Prepared.Matrices.ViewProjection);
+		for (size_t index = 0; index < live; ++index) {
+			const scene::WormholeState &pair = pairs[plans[index].Pair];
+			if (pair.RemoteSide != scene::WORMHOLE_LOCAL_PAIR) continue;
+			const wormhole::WormholeShape shape = LibraryShape(pair);
+			const float reach =
+				float(flat[index] ? wormhole::BoundingRadius(shape) : EffectiveLensRadius(pair, shape));
+			for (size_t mouth = 0; mouth < 2; ++mouth) {
+				if (!plans[index].Mouths[mouth].Visible ||
+					!shown.Intersects((mouth == 0 ? pair.FrameA : pair.FrameB).Position, reach))
+					continue;
+				const core::CFrame &here = mouth == 0 ? pair.FrameA : pair.FrameB;
+				const core::CFrame &there = mouth == 0 ? pair.FrameB : pair.FrameA;
+				const float away = (here.Position - eye).Magnitude();
+				if ((farSun.Plan == MAX_LIVE_WORMHOLE_PAIRS || away < farSun.Distance) &&
+					LacksFineSun(Prepared, there.Position, away, Input.Viewer.Back > 0.0f, output.Height))
+					farSun = {.Plan = index, .Mouth = 1 - mouth, .Distance = away};
+			}
+		}
+		const float farPlane = std::max(Prepared.DrawCamera.FarPlane, 1.0f);
+		// Its map, drawn when the first picture of that place asks. Null for every other
+		// place, which keeps the view's maps. Between passes, before the picture's plants
+		// and ground are prepared.
+		const auto sunAbout = [&](size_t index, size_t mouth) -> const FarSun * {
+			if (index != farSun.Plan || mouth != farSun.Mouth) return nullptr;
+			if (!std::exchange(farSun.Tried, true)) {
+				const scene::WormholeState &pair = pairs[plans[index].Pair];
+				const core::Vector3 &at = (mouth == 0 ? pair.FrameA : pair.FrameB).Position;
+				farSun.Light = graph::FitDirectionalLight(
+					graph::DirectionalShadowDomain(Prepared.DirectionalShadowBounds, at),
+					{State->Sun.x, State->Sun.y, State->Sun.z},
+					SHADOW_RESOLUTION
+				);
+				resources.Sun.UsedFrame = frame;
+				const Impl::NamedTexture map = resources.Sun.Maps.Ensure(
+					State->Device, State->ShadowFormat, SHADOW_RESOLUTION, SHADOW_RESOLUTION, frame
+				);
+				// Plants cast what the picture draws of them, so they end where it ends them: seen
+				// from the eye's place beyond a doorway, and from a round mouth itself.
+				const core::CFrame &placed = mouth == 0 ? pair.FrameA : pair.FrameB;
+				const glm::vec4 beyond =
+					ThroughDoorway(pair, 1 - mouth) * glm::vec4(eye.X, eye.Y, eye.Z, 1.0f);
+				const FoliageLook seen =
+					flat[index] ? FoliagePictureLook(
+									  Prepared.Matrices.ViewProjection,
+									  {beyond.x, beyond.y, beyond.z},
+									  Prepared.Matrices.Projection[1][1],
+									  output.Height
+								  )
+								: FoliagePictureLook(
+									  CubeFaceViewProjection(placed, CubeFace(0), CUBE_NEAR, farPlane),
+									  at,
+									  1.0f,
+									  plans[index].Face
+								  );
+				EnterNamedPass(SUN_PASS);
+				if (map.IsValid() &&
+					RecordPlaceSunMap(map.Texture, farSun.Light, seen, resources.Sun.Casters))
+					farSun.Map = map.Texture;
+				if (farSun.Map != nullptr)
+					Count(RenderCounter::WormholeSunMaps, 1);
+				else
+					ENGINE_ERROR("wormholes: no map of the sun beyond a doorway: {}", SDL_GetError());
+				EnterNamedPass(CUBE_PASS);
+			}
+			return farSun.Map != nullptr ? &farSun : nullptr;
+		};
+
 		// Sphere tables first: the upload is a copy pass, so it has to land
 		// before any render pass opens.
 		std::array<WormholeTable *, MAX_LIVE_WORMHOLE_PAIRS> tables{};
@@ -1011,7 +1169,6 @@ namespace engine::render {
 					order += count;
 				}
 			};
-		const float farPlane = std::max(Prepared.DrawCamera.FarPlane, 1.0f);
 		uint64_t capturedTexels = 0;
 		std::array<std::array<WormholeCube *, 2>, MAX_LIVE_WORMHOLE_PAIRS> cubes{};
 		std::array<WormholeCube *, MAX_LIVE_WORMHOLE_PAIRS * 2> captured{};
@@ -1095,6 +1252,7 @@ namespace engine::render {
 				if (cube->Captured && !moved && !due) continue;
 				ENGINE_PROFILE_CAT("wormhole.cube", core::ProfileCategory::Portals);
 				cube->Frame = mouthFrame;
+				const BorrowedSun sun(*State, FarSideSun, sunAbout(index, mouth));
 				// Riders and this mouth's doorway rows are left out.
 				cubeFree = riderFree;
 				const bool doorwayRows = index < live && doorwayRowsOf(index, mouth);
@@ -1117,6 +1275,18 @@ namespace engine::render {
 					return (slot.Slot < cubeFree.size() && cubeFree[slot.Slot] == 0) ||
 						   (doorwayRows && doorway[index][mouth][slot.Slot] != 0);
 				});
+				{
+					std::array<PartPictureLook, CUBE_FACES> looks;
+					for (size_t face = 0; face < CUBE_FACES; ++face)
+						looks[face] = PartPictureLookOf(
+							CubeFaceViewProjection(mouthFrame, CubeFace(face), CUBE_NEAR, farPlane),
+							mouthFrame.Position,
+							1.0f,
+							cube->Face,
+							cubeFree
+						);
+					PreparePartPictures(looks);
+				}
 				if (!Input.Source->Foliage.empty()) {
 					std::array<FoliageLook, CUBE_FACES> looks;
 					for (size_t face = 0; face < CUBE_FACES; ++face)
@@ -1163,7 +1333,7 @@ namespace engine::render {
 					SDL_SetGPUViewport(pass, &viewportRect);
 					SDL_SetGPUScissor(pass, &scissor);
 					const FrameUniforms faceFrame{
-						PassClip::OfScene(viewProjection), Prepared.LightViewProjection, glm::mat4{1}
+						PassClip::OfScene(viewProjection), PictureSun(), glm::mat4{1}
 					};
 					SDL_PushGPUVertexUniformData(Live.Command, 0, &faceFrame, sizeof(faceFrame));
 					if (cullWorld) {
@@ -1172,14 +1342,16 @@ namespace engine::render {
 						);
 						for (size_t slot = 0; slot < cubeFree.size() && slot < worldMask.size(); ++slot)
 							worldMask[slot] &= cubeFree[slot];
-						State->SecondarySlotMask = worldMask;
-					} else if (!cubeFree.empty()) {
-						State->SecondarySlotMask = cubeFree;
+					} else {
+						worldMask = cubeFree;
 					}
+					HidePartPicture(face, worldMask);
+					State->SecondarySlotMask = worldMask;
 					DrawWorldInto(pass, lighting, 0);
 					State->SecondarySlotMask = {};
 					DrawTerrainPicture(pass, face, lighting, faceFrame);
-					DrawFoliagePicture(pass, face, lighting, faceFrame);
+					DrawFoliagePicture(pass, face, lighting, faceFrame, viewProjection);
+					DrawPartPicture(pass, face, lighting, faceFrame, viewProjection);
 					if (!PaintCaptureDecals(
 							{.Rows =
 								 {.Depth =
@@ -1299,6 +1471,7 @@ namespace engine::render {
 			const scene::WormholeState &pair = pairs[draw.Plan->Pair];
 			const glm::vec4 beyond = ThroughDoorway(pair, draw.Mouth) * glm::vec4(eye.X, eye.Y, eye.Z, 1.0f);
 			EnterNamedPass(CUBE_PASS);
+			const BorrowedSun sun(*State, FarSideSun, sunAbout(planIndex, partner));
 			const SDL_GPUViewport whole{0, 0, float(output.Width), float(output.Height), 0, 1};
 			const SDL_FColor clear{0.0f, 0.0f, 0.0f, 0.0f};
 			SDL_GPURenderPass *pass = OpenScenePass(
@@ -1315,7 +1488,7 @@ namespace engine::render {
 			if (!pass) return false;
 			const FrameUniforms through{
 				PassClip::OfScene(Prepared.Matrices.ViewProjection * ThroughDoorway(pair, partner)),
-				Prepared.LightViewProjection,
+				PictureSun(),
 				glm::mat4{1}
 			};
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &through, sizeof(through));
@@ -1387,6 +1560,7 @@ namespace engine::render {
 			ENGINE_PROFILE_CAT("wormhole.far-world", core::ProfileCategory::Portals);
 			WormholeLayer &layer = resources.FarWorld;
 			if (!EnsureLayer(resources, layer, output.Width, output.Height, State->DepthFormat)) return false;
+			const BorrowedSun sun(*State, FarSideSun, sunAbout(planIndex, 1 - mouth));
 			static thread_local std::vector<uint8_t> trailing;
 			const bool partnerRows = doorwayRowsOf(planIndex, 1 - mouth);
 			trailing = doorway[planIndex][1 - mouth];
@@ -1410,10 +1584,10 @@ namespace engine::render {
 			const LightingUniforms lighting = LightingAt({.Position = beyond}, 0, 1);
 			const SDL_GPUViewport whole{0, 0, float(output.Width), float(output.Height), 0, 1};
 			const SDL_Rect opening{view.Rect.X, view.Rect.Y, view.Rect.Width, view.Rect.Height};
-			// One pass over the layer: the opaque slots in `mask`, then the
-			// blended rows `blends` keeps, far to near.
+			// One pass over the layer: the opaque slots in `mask`, which loses those
+			// an impostor stands for, then the blended rows `blends` keeps, far to near.
 			const auto draw = [&](const glm::mat4 &viewProjection,
-								  std::span<const uint8_t> mask,
+								  std::vector<uint8_t> &mask,
 								  bool over,
 								  const auto &blends) {
 				if (!OrderCaptureTransparency(
@@ -1428,6 +1602,13 @@ namespace engine::render {
 				std::erase_if(blendOrder, [&](const CaptureBlendSlot &slot) { return !blends(slot); });
 				// Alpha 0 where nothing is drawn: the sky shows there.
 				const SDL_FColor clear{0.0f, 0.0f, 0.0f, 0.0f};
+				if (!over) {
+					const PartPictureLook look = PartPictureLookOf(
+						viewProjection, beyond, Prepared.Matrices.Projection[1][1], output.Height, mask
+					);
+					PreparePartPictures(std::span(&look, 1));
+					HidePartPicture(0, mask);
+				}
 				if (!over && !Input.Source->Foliage.empty()) {
 					const FoliageLook look = FoliagePictureLook(
 						viewProjection, beyond, Prepared.Matrices.Projection[1][1], output.Height
@@ -1452,16 +1633,15 @@ namespace engine::render {
 				);
 				if (!pass) return false;
 				SDL_SetGPUScissor(pass, &opening);
-				const FrameUniforms camera{
-					PassClip::OfScene(viewProjection), Prepared.LightViewProjection, glm::mat4{1}
-				};
+				const FrameUniforms camera{PassClip::OfScene(viewProjection), PictureSun(), glm::mat4{1}};
 				SDL_PushGPUVertexUniformData(Live.Command, 0, &camera, sizeof(camera));
 				State->SecondarySlotMask = mask;
 				DrawWorldInto(pass, lighting, 0);
 				State->SecondarySlotMask = {};
 				if (!over) {
 					DrawTerrainPicture(pass, 0, lighting, camera);
-					DrawFoliagePicture(pass, 0, lighting, camera);
+					DrawFoliagePicture(pass, 0, lighting, camera, viewProjection);
+					DrawPartPicture(pass, 0, lighting, camera, viewProjection);
 					DrawWaterPicture(pass, camera, viewProjection, lighting, environment, output.Height);
 				}
 				drawBlended(pass, camera, lighting);
@@ -1836,6 +2016,12 @@ namespace engine::render {
 		Count(RenderCounter::WormholeMouths, drawCount);
 		Count(RenderCounter::WormholeLensPixels, lensPixels);
 		StageHistoryWrites(context, Live.Command);
+		// An atlas that only a mouth or a doorway wants was asked for after the impostors'
+		// own node, and has to be worked on in the frame that asks. It works once a frame.
+		if (State->Impostors != nullptr && GraphEnabled(core::Name("impostors"))) {
+			State->Impostors->Step(*State, Live.Command);
+			State->ActivePipeline = {};
+		}
 		return true;
 	}
 }

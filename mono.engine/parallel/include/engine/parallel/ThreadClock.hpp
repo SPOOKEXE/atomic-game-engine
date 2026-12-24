@@ -7,11 +7,13 @@
 
 #include <cstdint>
 
-namespace engine::parallel::platform {
-	// Reads the calling thread's processor time.
+namespace engine::parallel {
+	// Reads the calling thread's processor time. Windows counts it in scheduler
+	// ticks of several milliseconds, so a short piece of work reads as zero there.
 	//
 	// @return Nanoseconds since the thread started, or zero where the system
 	//         does not say.
 	// @threadsafe
+	// @since v0.28
 	uint64_t ThreadCpuNanoseconds();
 }

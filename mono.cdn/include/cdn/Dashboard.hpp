@@ -31,6 +31,8 @@
 //
 // @tier shared
 
+#include <engine/assets/WorkLog.hpp>
+
 #include <array>
 #include <cdn/Origin.hpp>
 #include <cdn/Service.hpp>
@@ -171,6 +173,14 @@ namespace cdn {
 		// How many of the largest assets are listed on their own.
 		static constexpr size_t LARGEST_LISTED = 5;
 
+		// How many of the costliest assets are listed, and over how long.
+		//
+		// @since v0.28
+		//@{
+		static constexpr size_t COSTLIEST_LISTED = 5;
+		static constexpr uint64_t WORK_WINDOW_NANOSECONDS = 60'000'000'000;
+		//@}
+
 		// @param publication What is being served. Read here and not held: the
 		//        content rows are built from it once.
 		// @param store What the disk holds, read once by the caller.
@@ -190,6 +200,13 @@ namespace cdn {
 		// @param cache What the prepared-group cache is holding.
 		// @param nowMilliseconds The current time. Passed in, never read.
 		void Sample(const ServiceCounters &counters, const CacheUsage &cache, uint64_t nowMilliseconds);
+
+		// Takes what processing content cost lately. Once a redraw is enough,
+		// because the page already holds the whole window.
+		//
+		// @param page What ended in the last `WORK_WINDOW_NANOSECONDS`.
+		// @since v0.28
+		void SampleWork(const engine::assets::WorkPage &page);
 
 		// How many lines the document has.
 		size_t Lines() const;
@@ -236,6 +253,8 @@ namespace cdn {
 		// Moves the ring on, clearing whatever minutes were skipped.
 		void Rotate(uint64_t nowMinute);
 
+		// The processing section, always the same number of lines.
+		std::vector<DashboardLine> Work;
 		mutable std::vector<DashboardLine> Live;
 		mutable bool LiveComposed = false;
 		std::vector<DashboardLine> Content;
