@@ -136,6 +136,9 @@ local function build(parent: Instance, origin: CFrame)
 	-- What the window beside the astronaut of shot 6 throws on shoulder and helmet. It hangs higher
 	-- than the window, as what the camera sees of them looks up.
 	Kit.Lamp(parent, origin * CFrame.lookAt(v(1.3, 2.05, 1.85), v(0.45, 1.45, 1.92)), Color3.fromRGB(255, 246, 230), 2.2, 2.4, { Name = "Window", Angle = 130 })
+	-- The same for shot 7: light on arm and pack as the glide passes the second window. The frame of
+	-- the doorway hides where it comes from, and a wider cone would end in a hard line on the ceiling.
+	Kit.Lamp(parent, origin * CFrame.lookAt(v(1.15, 2.12, -3.5), v(0, 1.37, -3.6)), Color3.fromRGB(255, 246, 230), 8, 2.4, { Name = "Glide", Angle = 80 })
 	local far = -Plan.Bay * (Plan.Doors - 1)
 	-- No more than this, or the wall of the room is one white patch in which nothing is seen.
 	lamp("RoomCold", v(-0.7, 1.9, far - 1.5), Color3.fromRGB(186, 218, 255), 4, 7)
