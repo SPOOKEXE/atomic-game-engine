@@ -99,12 +99,12 @@ type State = {
 	-- Metres the worst hand or boot fell short of its place in the last pose. For whoever builds a
 	-- set to print: over 0.01 a place is out of reach, and nothing else says so.
 	Missed: number,
-	_part: SkinnedMeshPart,
-	_suit: Material,
+	-- The figure, and the one with the fine left sleeve. One of them is shown.
+	_bodies: { Body },
+	_close: boolean,
 	_torch: MeshPart,
 	_glass: Material,
 	_lights: { SpotLight },
-	_bones: { Bone },
 	_solved: Rig.Solved,
 	_held: { [string]: Held },
 	_frame: CFrame,
@@ -116,6 +116,8 @@ type State = {
 	_near: number,
 }
 export type Astronaut = typeof(setmetatable({} :: State, Astronaut))
+
+type Body = { Part: SkinnedMeshPart, Suit: Material, Bones: { Bone } }
 
 local placed: { [string]: Clips.Places } = {}
 local screen: string? = nil
@@ -156,25 +158,32 @@ end
 
 -- Makes an astronaut under `parent`. The first one builds the mesh; more share it.
 function Astronaut.new(parent: Instance): Astronaut
-	local bodyMesh, torchMesh = Figure.Meshes()
+	local meshes = Figure.Meshes()
 	local model = Instance.new("Model")
 	model.Name = "Astronaut"
 
-	local part = Instance.new("SkinnedMeshPart")
-	part.Name = "Suit"
-	Still(part)
-	part.Size = Vector3.one * 2 * Figure.HALF
-	part.MeshId = bodyMesh.ContentId
-	part.Parent = model
-	local suit = Suit.Material(part)
-	screen = screen or Screen.Draw();
-	(suit :: any):SetMaterialTexture("screen", screen)
+	local picture = screen or Screen.Draw()
+	screen = picture
+	local bodies: { Body } = {}
+	for _, form in { { Name = "Suit", Mesh = meshes.Body }, { Name = "NearSuit", Mesh = meshes.Near } } do
+		local part = Instance.new("SkinnedMeshPart")
+		part.Name = form.Name
+		Still(part)
+		part.Size = Vector3.one * 2 * Figure.HALF
+		part.MeshId = form.Mesh.ContentId
+		-- What cannot be seen through at all is not drawn, and costs nothing.
+		part.Transparency = if form.Name == "Suit" then 0 else 1
+		part.Parent = model
+		local suit = Suit.Material(part);
+		(suit :: any):SetMaterialTexture("screen", picture)
+		table.insert(bodies, { Part = part, Suit = suit, Bones = Rig.Bones(part) })
+	end
 
 	local torch = Instance.new("MeshPart")
 	torch.Name = "Torch"
 	Still(torch)
 	torch.Size = Vector3.one * 2 * Figure.TORCH_HALF
-	torch.MeshId = torchMesh.ContentId
+	torch.MeshId = meshes.Torch.ContentId
 	torch.Transparency = 1
 	torch.Parent = model
 	local glass = Suit.Material(torch)
@@ -199,12 +208,11 @@ function Astronaut.new(parent: Instance): Astronaut
 		{
 			Model = model,
 			Missed = 0,
-			_part = part,
-			_suit = suit,
+			_bodies = bodies,
+			_close = false,
 			_torch = torch,
 			_glass = glass,
 			_lights = lights,
-			_bones = Rig.Bones(part),
 			_solved = { Frames = {}, Flex = {}, Missed = 0 },
 			_held = {},
 			_frame = CFrame.identity,
@@ -231,21 +239,27 @@ local function InHand(solved: Rig.Solved, side: Rig.Side, pinched: boolean): CFr
 	return hand * CFrame.new(Rig.GRIP)
 end
 
+-- Sets a parameter of the suit's shader, on both figures.
+function Astronaut._Tell(self: Astronaut, name: string, value: any)
+	for _, body in self._bodies do
+		(body.Suit :: any):SetMaterialParameter(name, value)
+	end
+end
+
 -- Tells the shader what the visor mirrors. `thing` is what the right hand holds, from the hips.
 function Astronaut._Mirror(self: Astronaut, room: Clips.Room?, frame: CFrame, thing: CFrame?)
-	local suit = self._suit :: any
 	local was = self._room
 	local seen = Clips.Mirrored(room, frame, self._solved.Frames[Rig.Index.Head], thing)
 	-- A picture on a small curved glass: a turn of half a degree is not seen.
 	if not was or was.Kind ~= seen.Kind or was.X:Dot(seen.X) < 0.99996 or was.Z:Dot(seen.Z) < 0.99996 then
-		suit:SetMaterialParameter("roomKind", seen.Kind)
-		suit:SetMaterialParameter("roomX", seen.X)
-		suit:SetMaterialParameter("roomZ", seen.Z)
+		self:_Tell("roomKind", seen.Kind)
+		self:_Tell("roomX", seen.X)
+		self:_Tell("roomZ", seen.Z)
 		self._room = seen
 	end
 	if seen.Half > 0 or self._near > 0 then
 		self._near = seen.Half
-		suit:SetMaterialParameter("heldAhead", Rect.new(seen.Way.X, seen.Way.Y, seen.Way.Z, seen.Half))
+		self:_Tell("heldAhead", Rect.new(seen.Way.X, seen.Way.Y, seen.Way.Z, seen.Half))
 	end
 end
 
@@ -260,10 +274,18 @@ function Astronaut.Pose(self: Astronaut, clip: string, seconds: number, frame: C
 	local solved = Rig.Solve(shown.Body, self._solved)
 	self.Missed = solved.Missed
 	self._frame = frame
-	self._part.CFrame = frame
-	Rig.Write(self._bones, solved)
+	local close = found.Close == true
+	if close ~= self._close then
+		self._close = close
+		for index, body in self._bodies do
+			body.Part.Transparency = if (index == 2) == close then 0 else 1
+		end
+	end
+	local body = self._bodies[if close then 2 else 1]
+	body.Part.CFrame = frame
+	Rig.Write(body.Bones, solved)
 	for _, joint in { "LeftElbow", "RightElbow", "LeftKnee", "RightKnee" } do
-		(self._part :: any):SetMorphWeight(joint, math.clamp(solved.Flex[joint] / Figure.FULL_BEND, 0, 1))
+		(body.Part :: any):SetMorphWeight(joint, math.clamp(solved.Flex[joint] / Figure.FULL_BEND, 0, 1))
 	end
 
 	local lit = shown.Torch or 0
@@ -281,13 +303,13 @@ function Astronaut.Pose(self: Astronaut, clip: string, seconds: number, frame: C
 	end
 	local lamps = shown.Lamps or 0
 	if lamps ~= self._lamps then
-		self._lamps = lamps;
-		(self._suit :: any):SetMaterialParameter("torch", 9 * lamps)
+		self._lamps = lamps
+		self:_Tell("torch", 9 * lamps)
 	end
 	local page = shown.Page or 0
 	if page ~= self._page then
-		self._page = page;
-		(self._suit :: any):SetMaterialParameter("page", page)
+		self._page = page
+		self:_Tell("page", page)
 	end
 
 	-- Traced mirrors show the real room; a trace of the painted one covers their first moments.
@@ -295,8 +317,8 @@ function Astronaut.Pose(self: Astronaut, clip: string, seconds: number, frame: C
 	local profile = Lighting.RenderingProfile :: string?
 	local painted = if profile and profile:find("Traced", 1, true) then 0.3 else 1
 	if painted ~= self._painted then
-		self._painted = painted;
-		(self._suit :: any):SetMaterialParameter("painted", painted)
+		self._painted = painted
+		self:_Tell("painted", painted)
 	end
 
 	self:_Mirror(found.Room, frame, if shown.Pinch then shown.Lies or InHand(solved, "Right", true) * shown.Pinch else nil)

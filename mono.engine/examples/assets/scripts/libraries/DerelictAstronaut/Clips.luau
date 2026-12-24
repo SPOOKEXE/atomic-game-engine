@@ -44,6 +44,8 @@ export type At = (name: string, seconds: number?) -> CFrame
 export type Clip = {
 	Places: Places,
 	Room: Room?,
+	-- A lens comes within a hand's breadth of the left sleeve: the figure with the fine one is shown.
+	Close: boolean?,
 	Act: (time: number, at: At) -> Shown,
 }
 
@@ -529,9 +531,9 @@ all.CatchPhoto = {
 		local spin = math.min(time, TAKEN) - TAKEN
 		local waiting = free * CFrame.new(0, 0.012 * spin, 0.008 * spin) * CFrame.Angles(0.05 * spin, 0.14 * spin, 0.06 * spin)
 		-- Taken from below by its lower right corner, the forearm under the hand and the palm turned to
-		-- the film: the thumb lies on the drawing's lower edge, and the fingers are bent behind it. The
+		-- the film: the thumb reaches over the drawing's lower edge, and the fingers are bent behind it. The
 		-- set's sheet is bowed: the last numbers are where its face is at the thumb and how it leans there.
-		local corner = CFrame.new(0.063, -0.05, -0.0037) * CFrame.Angles(-0.055, -0.076, 0) * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(0, 0, rad(16))
+		local corner = CFrame.new(0.063, -0.034, -0.0037) * CFrame.Angles(-0.055, -0.076, 0) * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(0, 0, rad(16))
 		local function OnSheet(place: CFrame): CFrame
 			return place * corner * Rig.SHEET:Inverse()
 		end
@@ -991,6 +993,7 @@ all.SteadyCrate = {
 local CHIP_IN, CHIP_FREE = 3.15, 4.0
 
 all.FitChip = {
+	Close = true,
 	Places = {
 		-- Where the chip ends up: X along its long side, Y up out of the slot, Z toward the thumb.
 		Slot = CFrame.new(0.03, 0.17, -0.47) * CFrame.Angles(0, rad(28), 0),
@@ -1051,6 +1054,7 @@ local TAP = 2.5
 
 local wristSolved: Rig.Solved = { Frames = {}, Flex = {}, Missed = 0 }
 all.ReadWrist = {
+	Close = true,
 	Places = {},
 	Act = function(time: number): Shown
 		local up = Motion.Number(time, { { At = 0, To = 0 }, { At = 0.1, To = 1, Over = 1.35, Past = 0.03 } })

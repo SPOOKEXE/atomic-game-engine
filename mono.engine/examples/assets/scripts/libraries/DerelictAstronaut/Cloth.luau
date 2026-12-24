@@ -3,6 +3,7 @@
 -- Folds are many short arcs of different tilt and depth, thick where cloth bunches (elbow, wrist,
 -- knee, ankle). Bending a limb also brings in a set of its own deep folds, as a morph target.
 
+local Folds = require(script.Parent.Folds)
 local Rig = require(script.Parent.Rig)
 local Sheet = require(script.Parent.Sheet)
 local Surfaces = require(script.Parent.Suit).Surfaces
@@ -283,11 +284,33 @@ local function BendMorph(sheet: Sheet.Sheet, first: number, columns: number, tub
 	return { Vertices = vertices, Moves = moves }
 end
 
+-- Draws a tube whose cloth was simulated: plain rings at `cap`, then the rows of `moves` from 0 to `last`
+-- with every vertex off the plain tube by its move. Returns the morph of the bent joint.
+local function Simulated(sheet: Sheet.Sheet, tube: Tube, cap: { number }, last: number, moves: Folds.Moves): Morph
+	tube.Folds, tube.Lump = {}, 0
+	local columns = moves.Columns
+	local rest = Rings(0, { { last, moves.Rows - 1 } })
+	local first = Draw(sheet, tube, table.move(rest, 1, #rest, #cap + 1, table.clone(cap)), columns, Surfaces.Cloth)
+	local start = first + #cap * columns
+	local vertices: { number }, bent: { Vector3 } = {}, {}
+	for index, move in moves.Straight do
+		local vertex, more = start + index - 1, moves.Bent[index]
+		sheet.Position[vertex + 1] += tube.Frame:VectorToWorldSpace(move)
+		-- How far out of the tube it is in a middling bend, for the shade and dirt in the valleys.
+		local cloth = sheet.Cloth[vertex + 1]
+		sheet.Fold[vertex + 1] = math.clamp(Vector3.new(cloth.X, cloth.Y, 0).Unit:Dot(move + 0.5 * more) / 0.009, -1, 1)
+		vertices[index], bent[index] = vertex, tube.Frame:VectorToWorldSpace(more)
+	end
+	Sheet.GridNormals(sheet, first, #cap + moves.Rows, columns, true, true)
+	return { Vertices = vertices, Moves = bent }
+end
+
 -- The place of the ring on the sleeve, metres from the shoulder.
 Cloth.SLEEVE_END = 0.512
 
--- One sleeve from inside the shoulder to the wrist ring, its orange band, and its bent folds.
-function Cloth.Sleeve(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Morph })
+-- One sleeve from inside the shoulder to the wrist ring, its orange band, and its bent folds. `near`
+-- draws the left one for a lens a hand's breadth away: four times the triangles, with the folds of `Folds.luau`.
+function Cloth.Sleeve(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Morph }, near: boolean?)
 	local right = side == "Right"
 	local random = Random.new(if right then 7 else 19)
 	local elbow = Rig.UPPER_ARM
@@ -348,7 +371,12 @@ function Cloth.Sleeve(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Mo
 	-- closer together and twice the columns, or its outline shows corners.
 	local columns = 42
 	local inside = if right then math.pi else 0
-	if right then
+	if near then
+		local moves = Folds.Read(Folds.LeftSleeve)
+		columns = moves.Columns
+		-- The cap of the shoulder lies in the body, and over it the cloth is plain.
+		morphs[side .. "Elbow"] = Simulated(sheet, tube, Rings(-0.135, { { -0.03, 6 }, { -0.004, 6 } }), Cloth.SLEEVE_END, moves)
+	elseif right then
 		local rings = Rings(-0.135, { { -0.03, 6 }, { Cloth.SLEEVE_END, 62 } })
 		local first = Draw(sheet, tube, rings, columns, Surfaces.Cloth)
 		morphs[side .. "Elbow"] = BendMorph(sheet, first, columns, tube, rings, inside, elbow, 0.062)
@@ -367,7 +395,7 @@ function Cloth.Sleeve(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Mo
 		)
 		morphs[side .. "Elbow"] = BendMorph(sheet, second, columns * 2, tube, fine, inside, elbow, 0.062, morph)
 	end
-	Draw(sheet, tube, Rings(0.408, { { 0.452, 8 } }), if right then columns else columns * 2, Surfaces.Orange, 0.0036)
+	Draw(sheet, tube, Rings(0.408, { { 0.452, 8 } }), if right or near then columns else columns * 2, Surfaces.Orange, 0.0036)
 end
 
 -- The place of the boot's top on a trouser leg, metres down from the hip.
@@ -376,7 +404,6 @@ Cloth.LEG_END = 0.71
 -- One trouser leg from inside the hips to inside the boot, and its bent folds.
 function Cloth.Leg(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Morph })
 	local right = side == "Right"
-	local random = Random.new(if right then 31 else 43)
 	local knee = Rig.THIGH
 	-- Down the leg is -Z of this frame, the front is +Y.
 	local frame = Rig.Built[Rig.Index[side .. "Thigh"]] * CFrame.Angles(-math.pi / 2, 0, 0)
@@ -395,16 +422,7 @@ function Cloth.Leg(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Morph
 			{ 0.67, 0.077, 0.081, 0.001 * lean, -0.006 },
 			{ Cloth.LEG_END + 0.012, 0.058, 0.062, 0, 0 },
 		},
-		Folds = Scatter(random, {
-			{ 0.0, 0.8, 0.006 },
-			{ 0.08, 0.9, 0.0075 },
-			{ 0.2, 0.6, 0.0065 },
-			{ 0.34, 1.0, 0.0075 },
-			{ knee, 1.6, 0.0085 },
-			{ 0.53, 1.2, 0.008 },
-			{ 0.62, 1.6, 0.0095 },
-			{ 0.7, 1.7, 0.009 },
-		}, 74, 0.0088),
+		Folds = {},
 		Carry = {
 			{ -0.07, "Hips" },
 			{ 0.0, side .. "HipMid" },
@@ -417,18 +435,16 @@ function Cloth.Leg(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Morph
 			local front = math.max(0, math.sin(angle))
 			return 0.2 + 0.6 * front * Bump((along - knee) / 0.07) + 0.35 * math.clamp((along - 0.5) / 0.2, 0, 1)
 		end,
-		Lump = 0.012,
-		Seed = if right then 21.3 else 33.9,
+		Lump = 0,
+		Seed = 0,
 		SeamAngle = 0,
 		Rings = { 0.13, 0.355, 0.52, 0.64 },
 		Bands = { { 0.232, 0.262 } },
 	}
-	local columns = 36
-	local rings = Rings(-0.075, { { -0.004, 3 }, { Cloth.LEG_END + 0.012, 62 } })
-	local first = Draw(sheet, tube, rings, columns, Surfaces.Cloth)
-	morphs[side .. "Knee"] = BendMorph(sheet, first, columns, tube, rings, -math.pi / 2, knee, 0.072)
+	local moves = Folds.Read(if right then Folds.RightLeg else Folds.LeftLeg)
+	morphs[side .. "Knee"] = Simulated(sheet, tube, Rings(-0.075, { { -0.004, 3 } }), Cloth.LEG_END + 0.012, moves)
 	-- A narrow band above the knee, as on the sleeves.
-	Draw(sheet, tube, Rings(0.232, { { 0.262, 5 } }), columns, Surfaces.Orange, 0.0036)
+	Draw(sheet, tube, Rings(0.232, { { 0.262, 5 } }), moves.Columns, Surfaces.Orange, 0.0036)
 end
 
 -- The cloth shaft of a boot, from the trouser's end down into the shoe, slack over the ankle.

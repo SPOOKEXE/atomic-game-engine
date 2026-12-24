@@ -1,6 +1,7 @@
 --!strict
--- Puts the pieces of the suit together: one mesh for the figure and a small one for the torch.
--- Built once a session, however many astronauts there are.
+-- Puts the pieces of the suit together: one mesh for the figure, the same with a fine left sleeve for
+-- a lens close to it, and a small one for the torch. Built once a session, however many astronauts
+-- there are.
 
 local Cloth = require(script.Parent.Cloth)
 local Gear = require(script.Parent.Gear)
@@ -16,20 +17,21 @@ Figure.TORCH_HALF = 0.2
 -- The bend of an elbow or knee, in radians, at which its folds are all there.
 Figure.FULL_BEND = 1.9
 
-export type Parts = { Sheet: Sheet.Sheet, Torch: Sheet.Sheet, Morphs: { [string]: Cloth.Morph } }
+export type Morphs = { [string]: Cloth.Morph }
+export type Parts = { Sheet: Sheet.Sheet, Morphs: Morphs, Near: Sheet.Sheet, NearMorphs: Morphs, Torch: Sheet.Sheet }
 
 local SIDES: { Rig.Side } = { "Left", "Right" }
 
 -- The geometry alone, for a test or a tool that looks at it without an engine mesh.
 function Figure.Build(): Parts
 	local sheet, torch = Sheet.new(), Sheet.new()
-	local morphs: { [string]: Cloth.Morph } = {}
+	local morphs: Morphs = {}
 	local glove = Sheet.new()
 	Glove.Add(glove, Rig.Built[Rig.Index.RightHand])
 	Sheet.Copy(sheet, glove)
 	Sheet.Mirror(sheet, glove, Rig.Across)
+	Cloth.Sleeve(sheet, "Right", morphs)
 	for _, side in SIDES do
-		Cloth.Sleeve(sheet, side, morphs)
 		Gear.Wrist(sheet, side)
 	end
 	task.wait()
@@ -47,31 +49,55 @@ function Figure.Build(): Parts
 	Gear.Backpack(sheet)
 	Gear.Torch(torch)
 	Sheet.Bury(sheet)
-	return { Sheet = sheet, Torch = torch, Morphs = morphs }
+	task.wait()
+	-- The left sleeve goes last, so that all before it is the same in both figures.
+	local near, nearMorphs = Sheet.new(), table.clone(morphs)
+	Sheet.Copy(near, sheet)
+	for _, one in { { Sheet = sheet, Morphs = morphs, Near = false }, { Sheet = near, Morphs = nearMorphs, Near = true } } do
+		local sleeve = Sheet.new()
+		sleeve.Solids = sheet.Solids
+		Cloth.Sleeve(sleeve, "Left", one.Morphs, one.Near)
+		Sheet.Bury(sleeve)
+		local morph, first = one.Morphs.LeftElbow, one.Sheet.Count
+		for index, vertex in morph.Vertices do
+			morph.Vertices[index] = first + vertex
+		end
+		Sheet.Copy(one.Sheet, sleeve)
+		task.wait()
+	end
+	return { Sheet = sheet, Morphs = morphs, Near = near, NearMorphs = nearMorphs, Torch = torch }
 end
 
-local figure: EditableMesh? = nil
-local torchMesh: EditableMesh? = nil
+export type Meshes = { Body: EditableMesh, Near: EditableMesh, Torch: EditableMesh }
+local meshes: Meshes? = nil
 
--- The engine meshes: the skinned figure and the torch.
-function Figure.Meshes(): (EditableMesh, EditableMesh)
-	if figure and torchMesh then
-		return figure, torchMesh
+-- The engine meshes: the skinned figure, the same with the fine left sleeve, and the torch.
+function Figure.Meshes(): Meshes
+	if meshes then
+		return meshes
 	end
 	local parts = Figure.Build()
 	-- Each of these is work for some ticks, and a film that loads in one piece stands still.
 	task.wait()
-	local body = Sheet.Commit(parts.Sheet, Figure.HALF, Rig.ORIGIN, "AstronautBody")
-	task.wait()
-	for name, morph in parts.Morphs do
-		(body :: any):SetMorphTarget(name, morph.Vertices, morph.Moves)
+	local function Skinned(sheet: Sheet.Sheet, morphs: Morphs, name: string): EditableMesh
+		local mesh = Sheet.Commit(sheet, Figure.HALF, Rig.ORIGIN, name)
+		task.wait()
+		for joint, morph in morphs do
+			(mesh :: any):SetMorphTarget(joint, morph.Vertices, morph.Moves)
+		end
+		task.wait()
+		return mesh
 	end
+	local body = Skinned(parts.Sheet, parts.Morphs, "AstronautBody")
+	local near = Skinned(parts.Near, parts.NearMorphs, "AstronautNear")
 	local torch = Sheet.Commit(parts.Torch, Figure.TORCH_HALF, Vector3.zero, "AstronautTorch")
 	local home = game:GetService("ReplicatedStorage")
-	body.Parent = home
-	torch.Parent = home
-	figure, torchMesh = body, torch
-	return body, torch
+	local made: Meshes = { Body = body, Near = near, Torch = torch }
+	for _, mesh in made :: { [string]: EditableMesh } do
+		mesh.Parent = home
+	end
+	meshes = made
+	return made
 end
 
 return Figure
