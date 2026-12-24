@@ -157,7 +157,7 @@ local function spine(parent: Instance, origin: CFrame)
 	-- What runs past all modules ties them into one body.
 	local mains = Stock.Make("Mains", function(batch)
 		for _, line in {
-			{ 12, 0.75, "White" }, { 34, 0.4, "Metal" }, { 61, 0.3, "Aluminium" }, { -22, 0.95, "Metal" }, { -40, 0.4, "White" }, { 104, 0.6, "Metal" }, { -68, 0.5, "Metal" },
+			{ 12, 0.75, "Metal" }, { 34, 0.4, "Metal" }, { 61, 0.3, "Aluminium" }, { -22, 0.95, "Metal" }, { -40, 0.4, "Aluminium" }, { 104, 0.6, "Metal" }, { -68, 0.5, "Metal" },
 		} :: { { any } } do
 			local out = Ring.Out(line[1])
 			Kit.Piece(batch)

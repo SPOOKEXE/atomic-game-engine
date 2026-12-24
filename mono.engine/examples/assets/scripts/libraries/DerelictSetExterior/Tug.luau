@@ -34,6 +34,10 @@ local tip = tips()
 
 local Tug = {}
 
+-- What bolts, clips and corner plates are of: nothing else in the cabin is copper, so that kit
+-- surface is painted gunmetal for them. Bright ones look like snow on the black frame.
+local BOLT = "Copper"
+
 -- Pixels of the radar picture, and where the glass of it is.
 local WIDE, HIGH = 576, 336
 local SCREEN = C(0, 0.235, -0.86) * CFrame.Angles(rad(-24), 0, 0)
@@ -65,9 +69,9 @@ local function beam(batch: Batch, surface: string, from: Vector3, to: Vector3, w
 	for bolt = 1, count do
 		local y = (bolt - 0.5) / count * long - long / 2
 		local x = if bolt % 2 == 0 then wide * 0.24 else -wide * 0.24
-		S.Screw(batch, "Aluminium", at * C(x, y, deep / 2 + 0.009), if bolt % 5 == 0 then 0.0095 else 0.0065)
-		if bolt % 4 == 1 then
-			S.Box(batch, "Aluminium", at * C(-x, y + 0.02, deep / 2 + 0.012), v3(0.022, 0.03, 0.012), 0.003)
+		S.Screw(batch, BOLT, at * C(x, y, deep / 2 + 0.009), if bolt % 5 == 0 then 0.0095 else 0.0065)
+		if bolt % 8 == 1 then
+			S.Box(batch, BOLT, at * C(-x, y + 0.02, deep / 2 + 0.012), v3(0.022, 0.03, 0.012), 0.003)
 		end
 	end
 end
@@ -128,10 +132,10 @@ local function cabin(batch: Batch)
 			local z = (middle - at(corner)).Unit
 			local plate = CFrame.fromMatrix(at(corner) + z * 0.045, Vector3.yAxis:Cross(z).Unit, z:Cross(Vector3.yAxis:Cross(z).Unit), z)
 			Kit.Piece(batch)
-			S.Box(batch, "Metal", plate, v3(0.14, 0.12, 0.02), 0.006)
+			S.Box(batch, BOLT, plate, v3(0.14, 0.12, 0.02), 0.006)
 			for _, x in { -0.05, 0.05 } do
 				for _, y in { -0.04, 0.04 } do
-					S.Screw(batch, "Aluminium", plate * C(x, y, 0.01), 0.008)
+					S.Screw(batch, BOLT, plate * C(x, y, 0.01), 0.008)
 				end
 			end
 		end
@@ -184,7 +188,7 @@ local function cabin(batch: Batch)
 	S.Box(batch, "Black", C(0, 0.34, -1.2) * CFrame.Angles(rad(3), 0, 0), v3(2.1, 0.05, 0.42), 0.012)
 	S.Box(batch, "Black", C(0, 0.31, -1.0), v3(2, 0.045, 0.1), 0.01)
 	for tag = 0, 6 do
-		S.Box(batch, "Aluminium", C(-0.84 + tag * 0.28, 0.31, -0.945), v3(0.03, 0.05, 0.012), 0.003)
+		S.Box(batch, BOLT, C(-0.84 + tag * 0.28, 0.31, -0.945), v3(0.03, 0.05, 0.012), 0.003)
 	end
 	S.Box(batch, "Black", SCREEN * C(0, 0, -0.11), v3(0.66, 0.42, 0.2), 0.02)
 	S.Box(batch, "Metal", SCREEN * C(0, 0.225, -0.05), v3(0.64, 0.05, 0.16), 0.01)
@@ -195,7 +199,7 @@ local function cabin(batch: Batch)
 	end
 	for _, x in { 0.018, 0.582 } do
 		for _, y in { 0.018, 0.185, 0.352 } do
-			S.Screw(batch, "Aluminium", bezel.At(x, y, 0.03), 0.007)
+			S.Screw(batch, BOLT, bezel.At(x, y, 0.03), 0.007)
 		end
 	end
 	local head = S.FlatPatch(SCREEN * C(0, 0.226, 0.031), 0.6, 0.044)
@@ -224,7 +228,7 @@ local function cabin(batch: Batch)
 	Kit.Piece(batch)
 	S.Box(batch, "Black", C(0, -0.32, -0.95), v3(1.5, 0.5, 0.2), 0.02)
 	-- The nose behind it all, up to the sill.
-	S.Box(batch, "Metal", C(0, -0.13, -1.4), v3(2.5, 1, 0.08), 0.02)
+	S.Box(batch, "Black", C(0, -0.13, -1.4), v3(2.5, 1, 0.08), 0.02)
 	S.Box(batch, "Black", C(0, -0.62, -0.4), v3(2.5, 0.08, 2.2), 0.02)
 	-- The seat: a frame, a cushion back and two straps.
 	Kit.Piece(batch)
@@ -439,22 +443,22 @@ end
 export type Goods = { Cabin: Stock.Item, Glass: Stock.Item, Left: Stock.Item, Right: Stock.Item, Radar: Stock.Item }
 
 -- The plates of the desk are painted: bare ones show the black windows and no lamp on them.
-local DESK = { Metal = Color3.fromRGB(86, 83, 77) }
+local DESK = { Metal = Color3.new(0.337, 0.325, 0.302), [BOLT] = Stock.Shade(74, 73, 71) }
 -- The walls have one dark grey: pale plates between black ones are a chequer beside the pilot.
-local WALL = { Metal = Color3.fromRGB(64, 62, 58), Aluminium = Color3.fromRGB(80, 77, 72) }
+local WALL = { Metal = Stock.Shade(58, 57, 55), Aluminium = Stock.Shade(72, 70, 67) }
 
 -- What every cabin is made of, built once.
 function Tug.Stock(): Goods
 	-- The small machinery on the walls and the roof lies in the dark, so half the detail does.
 	local wall = Stock.Make("TugWall", function(batch)
 		G.Cover(batch, S.FlatPatch(CFrame.identity, 1.9, 0.72), {
-			Scale = 0.36, Density = 0.55, Height = 0.18, Ground = "", Panels = { "Black", "Metal", "Black" }, Blocks = { "Black", "Metal", "Aluminium" },
+			Scale = 0.5, Density = 0.3, Height = 0.14, Ground = "", Panels = { "Metal" }, Blocks = { "Metal", "Metal", "Aluminium" },
 			Pipes = { "Rubber", "Hose" }, LampChance = 0.1, Lamps = { "LampAmber" },
 		})
 	end, { Detail = 0.5, Seed = 65, Paint = WALL })
 	local roof = Stock.Make("TugRoof", function(batch)
 		G.Cover(batch, S.FlatPatch(CFrame.identity, 1.2, 0.8), {
-			Scale = 0.3, Density = 0.6, Height = 0.16, Ground = "", Panels = { "Black", "Metal" }, Blocks = { "Black", "Metal", "Aluminium" },
+			Scale = 0.3, Density = 0.6, Height = 0.16, Ground = "", Panels = { "Metal" }, Blocks = { "Metal", "Black", "Aluminium" },
 			Pipes = { "Rubber", "Hose" }, LampChance = 0.5, Lamps = { "LampAmber" },
 		})
 	end, { Detail = 0.5, Seed = 66, Paint = WALL })

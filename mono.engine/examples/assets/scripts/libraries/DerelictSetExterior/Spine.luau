@@ -33,7 +33,7 @@ function Spine.Windows(batch: Batch, patch: Patch, u0: number, u1: number, v: nu
 	S.Plate(batch, "Black", patch, u0, v - high, u1, v + high, 0.12, 0.03)
 	local face = G.Part(patch, 0, 0, patch.Width, patch.Height, 0.12)
 	local u = u0 + high * 0.6
-	local lamp = if random:NextNumber() < 0.6 then "LampAmber" else "LampWhite"
+	local lamp = if random:NextNumber() < 0.8 then "LampAmber" else "LampWhite"
 	-- Rooms are lit, and not windows: two to five side by side share it.
 	local room, on = 0, false
 	while u < u1 - high * 1.6 do
@@ -88,7 +88,7 @@ local function frame(batch: Batch, half: number, scale: number)
 		local radius = batch.Random:NextNumber(1.1, 1.9)
 		Kit.Piece(batch)
 		if batch.Random:NextNumber() < 0.6 then
-			S.Tank(batch, if batch.Random:NextNumber() < 0.5 then "White" else "Metal", C(out(degrees, half * 1.3, 0)) * CFrame.Angles(math.pi / 2, 0, 0), radius, LONG - 2.5, 20)
+			S.Tank(batch, if batch.Random:NextNumber() < 0.2 then "White" else "Metal", C(out(degrees, half * 1.3, 0)) * CFrame.Angles(math.pi / 2, 0, 0), radius, LONG - 2.5, 20)
 			for _, z in { -4, 0, 4 } do
 				S.Collar(batch, "Metal", out(degrees, half * 1.3, z), Vector3.zAxis, radius * 0.86, 0.4)
 			end
@@ -188,7 +188,7 @@ function Spine.Hub(): Stock.Item
 		for step = 0, 3 do
 			local size = 11 - step * 1.9
 			Kit.Piece(batch)
-			S.Box(batch, if step % 2 == 0 then "White" else "Metal", foot * C(0, 0, 0.8 + step * 1.3), v3(size, size, 1.3), 0.12)
+			S.Box(batch, if step % 2 == 0 then "Aluminium" else "Metal", foot * C(0, 0, 0.8 + step * 1.3), v3(size, size, 1.3), 0.12)
 			-- Lugs round each step, or it is a bare block.
 			for lug = -2, 2 do
 				for _, side in { -1, 1 } do
@@ -215,7 +215,7 @@ function Spine.Hub(): Stock.Item
 	return Stock.Group(members)
 end
 
--- A tank in gold foil: ribs along all of it, white bands and white end caps.
+-- A tank in gold foil: ribs along all of it, dark bands and white end caps.
 function Spine.Tank(radius: number, long: number): Stock.Item
 	return Stock.Make("Tank", function(batch)
 		local lying = CFrame.Angles(math.pi / 2, 0, 0)
@@ -229,18 +229,18 @@ function Spine.Tank(radius: number, long: number): Stock.Item
 			table.insert(outline, { X = radius * (0.93 + 0.07 * wave), Y = (t - 0.5) * long, NX = math.sqrt(1 - ny * ny), NY = ny, Edge = 0 })
 		end
 		Kit.Piece(batch)
-		S.Lathe(batch, "Foil", lying, outline, 22)
+		S.Lathe(batch, "FoilSun", lying, outline, 22)
 		for _, side in { -1, 1 } do
 			Kit.Piece(batch)
 			S.Tank(batch, "White", C(0, 0, side * long / 2) * lying, radius * 0.94, radius * 1.5, 24)
 			S.Cylinder(batch, "White", C(0, 0, side * (long / 2 - 0.3)) * lying, radius * 1.05, 0.7, { Bevel = 0.1, Sides = 28, Open = false })
 		end
 		for _, share in { -0.2, 0.16 } do
-			S.Cylinder(batch, "White", C(0, 0, share * long) * lying, radius * 1.04, 0.8, { Bevel = 0.1, Sides = 28 })
+			S.Cylinder(batch, "Metal", C(0, 0, share * long) * lying, radius * 1.04, 0.8, { Bevel = 0.1, Sides = 28 })
 		end
 		-- The cradle.
 		for _, degrees in { 60, 180, 300 } do
-			S.Pipe(batch, "White", { out(degrees, radius * 1.12, -long / 2), out(degrees, radius * 1.12, long / 2) }, 0.24, { Caps = true })
+			S.Pipe(batch, "Metal", { out(degrees, radius * 1.12, -long / 2), out(degrees, radius * 1.12, long / 2) }, 0.24, { Caps = true })
 		end
 	end, { Detail = 0.5, Seed = 5 })
 end
@@ -279,9 +279,9 @@ function Spine.Mast(high: number): Stock.Item
 			local foot = v3(math.cos(angle) * high * 0.2, 0, math.sin(angle) * high * 0.2)
 			S.Pipe(batch, "Metal", { foot, v3(0, waist, 0) + foot * 0.1 }, 0.3, { Caps = false })
 		end
-		S.Truss(batch, "White", Vector3.zero, v3(0, high * 0.8, 0), 1.8, { Radius = 0.3, Sides = 3, Bays = 14, Joints = false })
+		S.Truss(batch, "Metal", Vector3.zero, v3(0, high * 0.8, 0), 1.8, { Radius = 0.3, Sides = 3, Bays = 14, Joints = false })
 		for step, share in { 0.34, 0.62, 0.8 } do
-			S.Box(batch, "White", C(0, high * share, 0), v3(3.1 - step * 0.6, 0.45, 3.1 - step * 0.6), 0.06)
+			S.Box(batch, "Aluminium", C(0, high * share, 0), v3(3.1 - step * 0.6, 0.45, 3.1 - step * 0.6), 0.06)
 		end
 		S.Pipe(batch, "Metal", { v3(0, high * 0.8, 0), v3(0, high, 0) }, 0.2)
 		S.Box(batch, "LampAmber", C(0, high, 0), v3(0.7, 0.7, 0.7), 0.1)
@@ -296,7 +296,7 @@ function Spine.Aerial(high: number, seed: number): Stock.Item
 		local y, size = high * 0.04, high * 0.26
 		while y < high * 0.86 do
 			Kit.Piece(batch)
-			S.Box(batch, if random:NextNumber() < 0.5 then "Metal" else "White", C(0, y, 0) * CFrame.Angles(0, random:NextNumber(0, 1), 0), v3(size, math.max(high * random:NextNumber(0.015, 0.05), 0.4), size * random:NextNumber(0.6, 1)), 0.04)
+			S.Box(batch, if random:NextNumber() < 0.5 then "Metal" else "Aluminium", C(0, y, 0) * CFrame.Angles(0, random:NextNumber(0, 1), 0), v3(size, math.max(high * random:NextNumber(0.015, 0.05), 0.4), size * random:NextNumber(0.6, 1)), 0.04)
 			y += high * random:NextNumber(0.05, 0.11)
 			size *= 0.84
 		end

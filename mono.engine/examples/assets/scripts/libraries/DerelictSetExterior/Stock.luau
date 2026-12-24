@@ -29,17 +29,29 @@ shelf.Parent = ReplicatedStorage
 local DARK = { "Metal", "Metal", "Metal", "Metal", "Metal", "Black", "Metal", "Metal", "Aluminium", "Metal", "Black" }
 local BLOCKS = { "Metal", "Metal", "Metal", "Metal", "Metal", "Metal", "Aluminium", "Metal", "Black", "Aluminium", "Metal" }
 
-local Stock = { Triangles = 0, Placed = 0, Parts = 0, Runs = 0, Dark = DARK, Blocks = BLOCKS }
+-- The head is a hull and not machinery: a white plate now and then lies between its dark ones.
+local HULL = { "Metal", "White", "Metal", "Aluminium", "Metal", "Black", "Metal", "White", "Metal", "Metal", "Aluminium", "Black" }
+
+local Stock = { Triangles = 0, Placed = 0, Parts = 0, Runs = 0, Dark = DARK, Blocks = BLOCKS, Hull = HULL }
+
+-- A paint by the numbers a colour picker shows. The engine takes the numbers of a Color3 as
+-- amounts of light, and half the light is still a pale grey.
+function Stock.Shade(red: number, green: number, blue: number): Color3
+	return Color3.new((red / 255) ^ 2.2, (green / 255) ^ 2.2, (blue / 255) ^ 2.2)
+end
 
 -- Thin trim. On all that stands far off its shadow is smaller than a pixel and still one more draw.
 local TRIM: { [string]: boolean } = { Rubber = true, Hose = true, Copper = true, Aluminium = true, Sage = true, Red = true, Cloth = true, Yellow = true, Orange = true }
 
 -- Bare metal shows what is round it, and that is black space: a hull of it is a hole beside the
--- white rings. What stands far off wears grey paint in its place.
+-- white rings. What stands far off wears paint in its place, dark enough that only the rings are
+-- white: that is what makes them look big.
 local PAINT: { [string]: Color3 } = {
-	Metal = Color3.fromRGB(146, 141, 132),
-	Aluminium = Color3.fromRGB(196, 192, 183),
-	Copper = Color3.fromRGB(150, 116, 88),
+	Metal = Stock.Shade(104, 105, 108),
+	Aluminium = Stock.Shade(142, 140, 135),
+	Copper = Stock.Shade(124, 92, 68),
+	-- The letters on the head, which are grey on orange without it.
+	InkBlack = Stock.Shade(30, 29, 28),
 }
 
 type Order = { Batch: Kit.Batch, Name: string, Wear: { [string]: Look }?, Item: Item, Far: boolean, Paint: { [string]: Color3 }? }
@@ -129,7 +141,7 @@ function Stock.Finish()
 		for surface, part in parts do
 			local paint = if order.Paint ~= nil then order.Paint[surface] else nil
 			if paint ~= nil then
-				Kit.Apply(part, "White", { Tint = paint })
+				Kit.Apply(part, if string.find(surface, "Ink", 1, true) ~= nil then surface else "White", { Tint = paint })
 			end
 			local look = if order.Wear ~= nil then order.Wear[surface] else nil
 			if look ~= nil then
