@@ -221,12 +221,6 @@ function Beams.See(view: CFrame)
 	end
 end
 
-function Beams.Dust(amount: number)
-	if pass ~= nil then
-		pass:SetMaterialParameter("dust", amount)
-	end
-end
-
 -- Puts two balls in the light, in set space, for the shade of the astronaut in the air.
 function Beams.Block(first: Vector3, firstRadius: number, second: Vector3, secondRadius: number)
 	if pass ~= nil then
