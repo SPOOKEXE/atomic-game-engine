@@ -1279,8 +1279,9 @@ namespace engine::render {
 				);
 				if (skeletons == 0) {
 					drawList->JointFrames.clear();
+					drawList->SkinPoses.clear();
 				} else {
-					CollectSkinPalettes(store, *drawList);
+					CollectSkinPalettes(store, *drawList, alpha);
 				}
 				{
 					ENGINE_PROFILE_CAT(
@@ -1526,8 +1527,9 @@ namespace engine::render {
 		// is empty. Avoid an entity lookup per drawable in worlds with no rigs.
 		if (skeletons == 0) {
 			drawList->JointFrames.clear();
+			drawList->SkinPoses.clear();
 		} else {
-			CollectSkinPalettes(store, *drawList);
+			CollectSkinPalettes(store, *drawList, alpha);
 		}
 		drawList->BaseInstanceCount = drawList->Instances.size();
 		drawList->RowsRevision = NextDrawRowsRevision();
@@ -2022,6 +2024,7 @@ namespace engine::render {
 					lists[index].DrawableSourceIds.clear();
 					lists[index].DrawableSourceOrder.clear();
 					lists[index].HasInterpolation = false;
+					lists[index].SkinPoses.clear();
 				}
 			}
 		);

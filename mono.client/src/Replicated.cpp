@@ -844,7 +844,7 @@ namespace client {
 					}
 				);
 
-			engine::render::CollectSkinPalettes(store, *drawList);
+			engine::render::CollectSkinPalettes(store, *drawList, store.Time().Alpha);
 			const bool continuedBody = engine::scene::ContinueCameraBodyPose(
 				store, presented, drawList->Instances, drawList->JointFrames
 			);

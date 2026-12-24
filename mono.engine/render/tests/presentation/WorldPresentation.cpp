@@ -37,6 +37,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -1177,6 +1178,206 @@ TEST_CASE("a draw list flattens each rig palette beside its instance", "[render]
 	REQUIRE(drawList->JointFrames.size() == 2);
 	CHECK(drawList->JointFrames[0].Position.X == 1.0f);
 	CHECK(drawList->JointFrames[1].Position.X == 2.0f);
+}
+
+TEST_CASE("a skinned body is drawn between ticks where a plain part is", "[render][presentation][skinning]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("skinned-between-ticks");
+	store.SetResource(render::DrawList{});
+	const ecs::Entity workspace = scene::InstallServices(store);
+	const auto placed = [&] {
+		const ecs::Entity part = scene::MakePart(store, scene::PartDesc{});
+		REQUIRE(store.SetParent(part, workspace));
+		return part;
+	};
+	const ecs::Entity rig = placed(), plain = placed(), limb = placed();
+	store.Set(rig, scene::Skeleton{Name("between.Rig"), 1, {}});
+	const ecs::Entity bone = store.CreateInstance(scene::BoneClass(), "Root");
+	REQUIRE(store.SetParent(bone, rig));
+	scene::Bone pose;
+	pose.Joint = 0;
+	pose.ParentJoint = scene::NO_JOINT;
+	pose.Rest = core::CFrame(core::Vector3(0, 2, 0));
+	store.Set(bone, pose);
+	// A skinned part of a motor rig wears its root's bones.
+	const core::CFrame offset(core::Vector3(0, 1, 0));
+	store.Set(limb, scene::Skeleton{Name("between.Rig"), 0, {}});
+	store.Set(limb, scene::CharacterLimb{.Root = rig, .Bone = {}, .Offset = offset});
+	// A part shown for the first time starts where it is, so they are shown first.
+	REQUIRE(scene::SyncRendered(store) == 3);
+
+	const auto stand = [&](const core::CFrame &before, const core::CFrame &now) {
+		store.AdvanceTick(1.0f / 60.0f);
+		for (const ecs::Entity part : {rig, plain}) {
+			store.Set(part, scene::PreviousTransform{before});
+			store.Set(part, scene::Transform{now});
+		}
+		store.Set(limb, scene::PreviousTransform{before * offset});
+		store.Set(limb, scene::Transform{now * offset});
+		REQUIRE(scene::ResolveBones(store) == 1);
+	};
+	const auto check = [&](float alpha, float x) {
+		INFO("alpha " << alpha);
+		store.SetFrame(1.0f / 240.0f, alpha);
+		(void)scene::SyncRendered(store);
+		render::CollectInstances(store);
+		const auto *list = store.Resource<render::DrawList>();
+		REQUIRE(list->Instances.size() == 3);
+		const auto drawn = [&](ecs::Entity part) -> const scene::DrawInstance & {
+			const auto row = std::ranges::find(list->Instances, part.Id, &scene::DrawInstance::Source);
+			REQUIRE(row != list->Instances.end());
+			return *row;
+		};
+		const core::CFrame beside = drawn(plain).Frame;
+		REQUIRE(std::abs(beside.Position.X - x) < 1e-3f);
+		// A vertex at the root's origin, on the rig's one joint and on the limb's.
+		for (const ecs::Entity part : {rig, limb}) {
+			INFO((part == rig ? "rig" : "limb"));
+			const scene::DrawInstance &row = drawn(part);
+			REQUIRE(row.SkinCount == 1);
+			const core::CFrame worn = row.Frame * list->JointFrames[row.SkinFirst];
+			const core::Vector3 wanted =
+				beside.PointToWorldSpace(part == rig ? core::Vector3(0, 2, 0) : core::Vector3(0, 3, 0));
+			INFO("drawn at x " << worn.Position.X << ", the plain part has it at x " << wanted.X);
+			CHECK((worn.Position - wanted).Magnitude() < 1e-3f);
+		}
+	};
+
+	const core::CFrame first(core::Vector3(10, 0, 5));
+	const core::CFrame second = core::CFrame(core::Vector3(12, 1, 5)) * core::CFrame::Angles(0, 0.2f, 0);
+	stand(first, second);
+	for (const float alpha : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f})
+		check(alpha, 10.0f + 2.0f * alpha);
+
+	// A body that was put somewhere else is there at once, like the part.
+	const core::CFrame away(core::Vector3(400, 0, 0));
+	stand(away, away);
+	for (const float alpha : {0.0f, 0.5f})
+		check(alpha, 400.0f);
+}
+
+TEST_CASE("a skinned pose is drawn between ticks", "[render][presentation][skinning]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("pose-between-ticks");
+	store.SetResource(render::DrawList{});
+	const ecs::Entity workspace = scene::InstallServices(store);
+	const ecs::Entity rig = scene::MakePart(store, scene::PartDesc{});
+	REQUIRE(store.SetParent(rig, workspace));
+	store.Set(rig, scene::Skeleton{Name("pose.Rig"), 1, {}});
+	const ecs::Entity bone = store.CreateInstance(scene::BoneClass(), "Root");
+	REQUIRE(store.SetParent(bone, rig));
+	scene::Bone row;
+	row.Joint = 0;
+	row.ParentJoint = scene::NO_JOINT;
+	store.Set(bone, row);
+
+	const auto pose = [&](float x) {
+		store.GetMutable<scene::Bone>(bone)->Transform = core::CFrame(core::Vector3(x, 0, 0));
+	};
+	const auto ticks = [&](int count) {
+		for (int tick = 0; tick < count; tick++)
+			store.AdvanceTick(1.0f / 60.0f);
+	};
+	// Where one picture has the joint.
+	const auto drawn = [&](float alpha) {
+		store.SetFrame(1.0f / 240.0f, alpha);
+		(void)scene::ResolveBones(store);
+		(void)scene::SyncRendered(store);
+		render::CollectInstances(store);
+		const auto *list = store.Resource<render::DrawList>();
+		REQUIRE(list->Instances.size() == 1);
+		REQUIRE(list->JointFrames.size() == 1);
+		return list->JointFrames[0].Position.X;
+	};
+	const auto near = [](float value, float wanted) { return std::abs(value - wanted) < 1e-4f; };
+
+	SECTION("from the last tick's to this one's, and still when nothing moves") {
+		pose(1);
+		ticks(1);
+		// Seen for the first time: there is no place it came from.
+		CHECK(near(drawn(0.25f), 1.0f));
+		pose(3);
+		ticks(1);
+		for (const float alpha : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+			INFO("alpha " << alpha);
+			CHECK(near(drawn(alpha), 1.0f + 2.0f * alpha));
+		}
+		ticks(1);
+		CHECK(near(drawn(0.5f), 3.0f));
+		const auto *list = store.Resource<render::DrawList>();
+		CHECK_FALSE(list->HasInterpolation);
+		const uint64_t rows = list->RowsRevision;
+		CHECK(near(drawn(0.75f), 3.0f));
+		CHECK(store.Resource<render::DrawList>()->RowsRevision == rows);
+		// Ticks on which it stood still do not count as part of the way.
+		ticks(9);
+		pose(5);
+		ticks(1);
+		CHECK(near(drawn(0.5f), 4.0f));
+	}
+	SECTION("over ticks no picture was drawn on") {
+		pose(1);
+		ticks(1);
+		(void)drawn(0.5f);
+		pose(2);
+		ticks(1);
+		(void)drawn(0.5f);
+		// Two ticks later. Half a tick before it is a quarter of the way back.
+		pose(4);
+		ticks(2);
+		CHECK(near(drawn(0.5f), 3.5f));
+	}
+	SECTION("not when it comes back into the world") {
+		pose(1);
+		ticks(1);
+		(void)drawn(0.5f);
+		store.GetMutable<scene::Visual>(rig)->Visible = false;
+		ticks(1);
+		(void)scene::SyncRendered(store);
+		render::CollectInstances(store);
+		REQUIRE(store.Resource<render::DrawList>()->Instances.empty());
+		store.GetMutable<scene::Visual>(rig)->Visible = true;
+		pose(9);
+		ticks(1);
+		CHECK(near(drawn(0.0f), 9.0f));
+	}
+	SECTION("the same for two rows of one source") {
+		pose(1);
+		ticks(1);
+		(void)drawn(0.5f);
+		pose(3);
+		ticks(1);
+		(void)scene::ResolveBones(store);
+		auto *list = store.ResourceMutable<render::DrawList>();
+		list->Instances.push_back(list->Instances[0]);
+		render::CollectSkinPalettes(store, *list, 0.5f);
+		CHECK(near(list->JointFrames[list->Instances[0].SkinFirst].Position.X, 2.0f));
+		CHECK(near(list->JointFrames[list->Instances[1].SkinFirst].Position.X, 2.0f));
+		CHECK(list->SkinPoses.size() == 1);
+	}
+	SECTION("not when a script writes it for every picture") {
+		pose(1);
+		ticks(1);
+		(void)drawn(0.0f);
+		pose(2);
+		CHECK(near(drawn(0.5f), 2.0f));
+		pose(3);
+		ticks(1);
+		CHECK(near(drawn(0.0f), 3.0f));
+		pose(4);
+		CHECK(near(drawn(0.5f), 4.0f));
+		// The script stops, and what a tick writes is drawn between ticks again.
+		ticks(1);
+		(void)drawn(0.0f);
+		(void)drawn(0.5f);
+		pose(6);
+		ticks(1);
+		CHECK(near(drawn(0.5f), 5.0f));
+	}
 }
 
 TEST_CASE("copied skin palettes are rebased and malformed runs are disabled", "[render][skinning]") {
