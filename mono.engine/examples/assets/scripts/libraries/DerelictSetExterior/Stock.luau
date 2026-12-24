@@ -13,8 +13,6 @@ export type MakeOptions = {
 	Seed: number?,
 	-- What the parts of a kit surface wear instead of it.
 	Wear: { [string]: Look }?,
-	-- Surfaces that throw no shadow.
-	Bright: { [string]: boolean }?,
 }
 
 local shelf = Instance.new("Folder")
@@ -46,8 +44,22 @@ function Stock.Make(name: string, build: (batch: Kit.Batch) -> (), options: Make
 	return item
 end
 
--- Stands an item at a frame and answers its parts, for those that move later.
-function Stock.Put(item: Item, parent: Instance, frame: CFrame): { [BasePart]: CFrame }
+-- One item out of others that stand round it, so a hub is one arm five times and costs the
+-- triangles of one. Copies of a mesh are one draw.
+function Stock.Group(members: { { Item: Item, At: CFrame } }): Item
+	local all: Item = {}
+	for _, member in members do
+		for _, piece in member.Item do
+			table.insert(all, { Part = piece.Part, Offset = member.At * piece.Offset })
+		end
+	end
+	return all
+end
+
+-- Stands an item at a frame, `scale` times its size, and answers its parts with their places on
+-- that frame, for those that move later.
+function Stock.Put(item: Item, parent: Instance, frame: CFrame, scale: number?): { [BasePart]: CFrame }
+	local grown = scale or 1
 	local placed: { [BasePart]: CFrame } = {}
 	for _, piece in item do
 		local from = piece.Part
@@ -57,19 +69,33 @@ function Stock.Put(item: Item, parent: Instance, frame: CFrame): { [BasePart]: C
 		part.CanCollide, part.CanQuery, part.CanTouch = false, false, false
 		part.CastShadow = from.CastShadow
 		part.MeshId = from.MeshId
-		part.Size = from.Size
-		part.CFrame = frame * piece.Offset
+		part.Size = from.Size * grown
+		local offset = piece.Offset.Rotation + piece.Offset.Position * grown
+		part.CFrame = frame * offset
 		part.Color = from.Color
 		part.Transparency = from.Transparency
 		part.EmissiveTint = from.EmissiveTint
 		part.EmissiveStrength = from.EmissiveStrength
 		part.MaterialInstance = from.MaterialInstance
 		part.Parent = parent
-		placed[part] = piece.Offset
+		placed[part] = offset
 		Stock.Draws += 1
 		Stock.Placed += from.TrianglesCount
 	end
 	return placed
+end
+
+-- Shows or hides parts where they stand. What only one shot has waits in its place unseen, as a
+-- part that is moved in at a cut is seen on its way for a tick.
+function Stock.Show(parts: { [BasePart]: CFrame }, on: boolean)
+	for part in parts do
+		part.Visible = on
+		for _, light in part:GetChildren() do
+			if light:IsA("PointLight") then
+				(light :: PointLight).Enabled = on
+			end
+		end
+	end
 end
 
 -- For things that stand once.

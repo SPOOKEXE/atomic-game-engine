@@ -142,7 +142,7 @@ local function loose(seconds: number): { Vector3 }
 end
 Gantry.Loose = loose
 
-export type Built = { Line: { BasePart }, Origin: CFrame }
+export type Built = { Line: { BasePart }, Parts: { [BasePart]: CFrame }, Origin: CFrame }
 
 -- A line that moves is short tubes end to end, as a mesh would have to be sent anew each tick.
 function Gantry.Tubes(name: string, parent: Instance, count: number, radius: number, colour: Color3): { BasePart }
@@ -185,9 +185,16 @@ function Gantry.Lay(parts: { BasePart }, points: { Vector3 }, origin: CFrame)
 end
 
 function Gantry.Build(parent: Instance, origin: CFrame): Built
-	Stock.Build("Gantry", parent, origin, rig, { Detail = 1, Seed = 51 })
-	Stock.Build("GantryWords", parent, origin, words, { Detail = 1, Seed = 52 })
-	Stock.Build("GantryClip", parent, origin, clip, { Detail = 1, Seed = 53 })
+	local parts: { [BasePart]: CFrame } = {}
+	for _, item in {
+		Stock.Make("Gantry", rig, { Detail = 1, Seed = 51 }),
+		Stock.Make("GantryWords", words, { Detail = 1, Seed = 52 }),
+		Stock.Make("GantryClip", clip, { Detail = 1, Seed = 53 }),
+	} do
+		for part, offset in Stock.Put(item, parent, origin) do
+			parts[part] = offset
+		end
+	end
 	local bulb = Instance.new("Part")
 	bulb.Name = "GantryLamp"
 	bulb.Anchored, bulb.CanCollide, bulb.CanQuery, bulb.CanTouch = true, false, false, false
@@ -198,7 +205,12 @@ function Gantry.Build(parent: Instance, origin: CFrame): Built
 	light.Color, light.Brightness, light.Range, light.Shadows = Color3.fromRGB(255, 164, 70), 1.1, 3, false
 	light.Parent = bulb
 	bulb.Parent = parent
-	return { Line = Gantry.Tubes("LooseLine", parent, 56, 0.0085, Color3.fromRGB(196, 180, 150)), Origin = origin }
+	parts[bulb] = CFrame.identity
+	local line = Gantry.Tubes("LooseLine", parent, 56, 0.0085, Color3.fromRGB(196, 180, 150))
+	for _, part in line do
+		parts[part] = CFrame.identity
+	end
+	return { Line = line, Parts = parts, Origin = origin }
 end
 
 function Gantry.Step(self: Built, seconds: number)

@@ -18,7 +18,7 @@ local COMMON = [[
 #pragma texture grime
 // Metres of a row of tiles, and of a tile along it.
 #pragma parameter float tall = 2.58
-#pragma parameter float long = 3.14159
+#pragma parameter float span = 3.14159
 // Whether there are rows of ports, and how bright a lit one is.
 #pragma parameter float ports = 1
 #pragma parameter float glow = 3
@@ -55,14 +55,14 @@ Plates Plating(vec2 p, float part, float burnt, vec3 normal, vec3 at) {
 	float row = floor(p.y / tall);
 	float inRow = p.y - row * tall;
 	// Half the rows stand half a tile further on, and some tiles are joined or cut in two.
-	float along = p.x + (Dice(vec3(row, part, 3.0)) < 0.5 ? 0.5 * long : 0.0);
-	float column = floor(along / long);
+	float along = p.x + (Dice(vec3(row, part, 3.0)) < 0.5 ? 0.5 * span : 0.0);
+	float column = floor(along / span);
 	float pair = floor(column * 0.5);
-	float inTile = along - column * long, width = long;
+	float inTile = along - column * span, width = span;
 	if (Dice(vec3(pair, row, part + 11.0)) < 0.42) {
 		column = pair * 2.0;
-		inTile = along - column * long;
-		width = 2.0 * long;
+		inTile = along - column * span;
+		width = 2.0 * span;
 	}
 	float high = tall, inHigh = inRow, half_ = 0.0;
 	if (Dice(vec3(column, row, part + 23.0)) < 0.16) {
@@ -96,8 +96,8 @@ Plates Plating(vec2 p, float part, float burnt, vec3 normal, vec3 at) {
 	colour = mix(colour, vec3(0.10, 0.082, 0.062), halo * 0.55);
 
 	// Rust eats outwards from the seams, in a few places only.
-	float place = smoothstep(0.60, 0.68, broad.b);
-	float bite = smoothstep(0.40, 0.56, wear * 1.15 - off * 0.42 + place * 0.10);
+	float place = smoothstep(0.66, 0.80, broad.b);
+	float bite = smoothstep(0.42, 0.56, wear * 1.2 - off * 0.85 + place * 0.10);
 	float rust = place * bite;
 	vec3 rusty = mix(vec3(0.055, 0.016, 0.008), vec3(0.23, 0.066, 0.022), fine.b * 0.6 + mid.b * 0.4);
 	colour = mix(colour, rusty, rust * 0.92);
@@ -114,10 +114,10 @@ Plates Plating(vec2 p, float part, float burnt, vec3 normal, vec3 at) {
 	colour = mix(colour, vec3(0.018, 0.017, 0.016), gone);
 
 	// Rows of ports, a hand high, in runs of a dozen metres, and few of them still lit.
-	float band = floor(p.x / (long * 4.0));
+	float band = floor(p.x / (span * 4.0));
 	float runs = step(Dice(vec3(row, part, 31.0)), 0.34) * step(Dice(vec3(band, row, part + 37.0)), 0.62) * ports;
 	if (runs > 0.0) {
-		float pitch = long / 4.0;
+		float pitch = span / 4.0;
 		float port = floor(p.x / pitch);
 		float shape = Cover(abs(p.x - (port + 0.5) * pitch), 0.2, wide.x);
 		shape = mix(shape, 0.4 / pitch, smoothstep(0.5, 1.2, wide.x / pitch));
@@ -243,7 +243,7 @@ end
 function Plating.Head(): Material
 	local new = material("DerelictHeadPlating", HEAD)
 	new:SetMaterialParameter("tall", 1.9)
-	new:SetMaterialParameter("long", 2.75)
+	new:SetMaterialParameter("span", 2.75)
 	new:SetMaterialParameter("ports", 0)
 	return new
 end

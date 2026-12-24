@@ -57,27 +57,23 @@ local function mains(batch: Batch, degrees: number, radius: number, pipe: number
 	end
 end
 
--- A round module under plates and boxes.
+-- Half of a round module under plates and boxes.
 local function drum(batch: Batch, radius: number, scale: number)
-	local wall = S.ArcPatch(ID, radius, 0, 360, LONG - 1.6)
+	local wall = S.ArcPatch(ID, radius, 0, 180, LONG - 1.6)
+	wall.Step = 1
 	G.Cover(batch, wall, {
 		Scale = scale, Density = 0.62, Height = 0.4,
 		Panels = { "Metal", "White", "Metal", "Black" }, Blocks = MIXED,
 		Lamps = { "LampAmber", "LampWhite", "LampWhite" }, LampChance = 0.7,
 	})
-	for _, z in { -LONG / 2 + 0.4, LONG / 2 - 0.4 } do
-		Kit.Piece(batch)
-		S.Cylinder(batch, "Metal", C(0, 0, z) * CFrame.Angles(math.pi / 2, 0, 0), radius + 0.7, 0.8, { Bevel = 0.12, Sides = 40 })
-	end
-	for band = 0, 3 do
-		Spine.Windows(batch, wall, wall.Width * (band + 0.1) / 4, wall.Width * (band + 0.55) / 4, batch.Random:NextNumber(2, LONG - 4), 0.42, 0.4)
+	for band = 0, 1 do
+		Spine.Windows(batch, wall, wall.Width * (band + 0.1) / 2, wall.Width * (band + 0.55) / 2, batch.Random:NextNumber(2, LONG - 4), 0.42, 0.4)
 	end
 end
 
--- An open frame with machines on its four sides and tanks in its corners.
+-- Half of an open frame: machines on two of its sides and tanks in two corners.
 local function frame(batch: Batch, half: number, scale: number)
-	S.Truss(batch, "Metal", v3(0, 0, -LONG / 2), v3(0, 0, LONG / 2), half * 1.9, { Radius = 0.32, Bays = 3, Joints = false })
-	for side = 0, 3 do
+	for side = 0, 1 do
 		local face = CFrame.Angles(0, 0, side * math.pi / 2) * CFrame.fromMatrix(v3(half, 0, 0), Vector3.zAxis, -Vector3.yAxis, Vector3.xAxis)
 		local wide = half * batch.Random:NextNumber(1.1, 1.7)
 		local patch = S.FlatPatch(face, LONG - batch.Random:NextNumber(0.5, 3), wide)
@@ -87,7 +83,7 @@ local function frame(batch: Batch, half: number, scale: number)
 			Lamps = { "LampAmber", "LampWhite" }, LampChance = 0.6,
 		})
 	end
-	for corner = 0, 3 do
+	for corner = 0, 1 do
 		local degrees = 45 + corner * 90
 		local radius = batch.Random:NextNumber(1.1, 1.9)
 		Kit.Piece(batch)
@@ -103,16 +99,17 @@ local function frame(batch: Batch, half: number, scale: number)
 	end
 end
 
--- A module under long bent shields, with dark gaps full of windows between them.
+-- Half of a module under long bent shields, with dark gaps full of windows between them.
 local function shielded(batch: Batch, radius: number, scale: number)
-	local core = S.ArcPatch(ID, radius - 1.6, 0, 360, LONG - 0.4)
+	local core = S.ArcPatch(ID, radius - 1.6, 0, 180, LONG - 0.4)
+	core.Step = 1
 	G.Cover(batch, core, {
 		Scale = scale * 1.2, Density = 0.5, Height = 0.3, Panels = { "Black", "Metal", "Black" }, Blocks = { "Metal", "Black", "Aluminium" },
 		LampChance = 0.5, Lamps = { "LampAmber", "LampWhite" },
 	})
-	local degrees = batch.Random:NextNumber(0, 40)
-	while degrees < 345 do
-		local wide = batch.Random:NextNumber(26, 54)
+	local degrees = batch.Random:NextNumber(0, 14)
+	while degrees < 164 do
+		local wide = math.min(batch.Random:NextNumber(26, 54), 176 - degrees)
 		local surface = ({ "White", "Black", "Aluminium", "Metal", "White" })[batch.Random:NextInteger(1, 5)]
 		local shield = S.ArcPatch(ID, radius, degrees, wide, LONG - 1.4)
 		Kit.Piece(batch)
@@ -131,62 +128,91 @@ local function shielded(batch: Batch, radius: number, scale: number)
 		end
 		degrees += wide + batch.Random:NextNumber(5, 16)
 	end
-	mains(batch, batch.Random:NextNumber(0, 360), radius + 0.7, 0.35, "Aluminium")
+	mains(batch, batch.Random:NextNumber(0, 180), radius + 0.7, 0.35, "Aluminium")
 end
 
 export type Modules = { Stock.Item }
--- The kinds of module of one level of detail.
-function Spine.Modules(prefix: string, detail: number, scale: number): Modules
+-- The kinds of module. Each is a half that stands twice, back to back, round one core.
+function Spine.Modules(prefix: string, scale: number): Modules
 	local kinds: { (Batch) -> () } = {
 		function(b) drum(b, 8.2, scale) end,
-		function(b) frame(b, 6.4, scale) end,
+		function(b) frame(b, 6.6, scale) end,
 		function(b) shielded(b, 9.6, scale) end,
-		function(b) frame(b, 7.4, scale) end,
+		function(b) drum(b, 9.2, scale * 1.25) end,
 		function(b) shielded(b, 8.6, scale) end,
-		function(b) drum(b, 9.4, scale) end,
 	}
+	local core = Stock.Make(prefix .. "Core", function(batch)
+		S.Truss(batch, "Metal", v3(0, 0, -LONG / 2), v3(0, 0, LONG / 2), 12.6, { Radius = 0.32, Bays = 3, Joints = false })
+		for _, z in { -LONG / 2 + 0.4, LONG / 2 - 0.4 } do
+			Kit.Piece(batch)
+			S.Cylinder(batch, "Metal", C(0, 0, z) * CFrame.Angles(math.pi / 2, 0, 0), 8.9, 0.8, { Bevel = 0.12, Sides = 40 })
+		end
+	end, { Detail = 0.25, Seed = 40 })
 	local items: Modules = {}
 	for index, build in kinds do
-		items[index] = Stock.Make(prefix .. index, build, { Detail = detail, Seed = 40 + index })
+		local half = Stock.Make(prefix .. index, build, { Detail = 0.25, Seed = 40 + index })
+		task.wait()
+		items[index] = Stock.Group({
+			{ Item = core, At = ID },
+			{ Item = half, At = ID },
+			{ Item = half, At = CFrame.Angles(math.pi, 0, 0) },
+		})
 	end
 	return items
 end
 
--- What holds a ring: a thick drum with black and white fields, and four lattice arms.
-function Spine.Hub(detail: number): Stock.Item
-	return Stock.Make("Hub", function(batch)
-		local long, radius = 25, 12.5
-		local wall = S.ArcPatch(ID, radius, 0, 360, long)
+-- What holds a ring: a thick drum with black and white fields, and lattice arms. The drum is
+-- one quarter four times and the arms are one.
+function Spine.Hub(): Stock.Item
+	local long, radius = 25, 12.5
+	local quarter = Stock.Make("HubWall", function(batch)
+		local wall = S.ArcPatch(ID, radius, 0, 90, long)
+		wall.Step = 1
 		G.Cover(batch, wall, {
-			Scale = 3.4, Density = 0.55, Height = 0.32, Panels = { "White", "Metal", "White", "Black" }, Blocks = MIXED,
+			Scale = 3.4, Density = 0.55, Height = 0.32, Panels = { "White", "Metal", "Metal", "Black" }, Blocks = MIXED,
 			Lamps = { "LampAmber", "LampWhite" }, LampChance = 0.8,
 		})
+		for band = 0, 1 do
+			Spine.Windows(batch, G.Part(wall, 0, 0, wall.Width, wall.Height, 0.5), wall.Width * (band + 0.1) / 2, wall.Width * (band + 0.8) / 2, batch.Random:NextNumber(4, long - 4), 0.5, 0.5)
+		end
+	end, { Detail = 0.25, Seed = 77 })
+	local hoops = Stock.Make("HubHoops", function(batch)
 		for _, z in { -long / 2, -long * 0.18, long * 0.2, long / 2 } do
 			Kit.Piece(batch)
 			S.Cylinder(batch, "Metal", C(0, 0, z) * CFrame.Angles(math.pi / 2, 0, 0), radius + 1.1, 1, { Bevel = 0.2, Sides = 48 })
 		end
-		for band = 0, 5 do
-			Spine.Windows(batch, G.Part(wall, 0, 0, wall.Width, wall.Height, 0.5), wall.Width * (band + 0.1) / 6, wall.Width * (band + 0.7) / 6, batch.Random:NextNumber(4, long - 4), 0.5, 0.5)
-		end
-		for arm = 0, 4 do
-			local degrees = 90 + arm * 72
-			-- A foot of stepped blocks, a tapered lattice and a cap at the street.
-			local foot = CFrame.fromMatrix(out(degrees, radius, 0), Vector3.zAxis, out(degrees, 1, 0):Cross(Vector3.zAxis), out(degrees, 1, 0))
-			for step = 0, 3 do
-				local size = 11 - step * 1.9
-				Kit.Piece(batch)
-				S.Box(batch, if step % 2 == 0 then "White" else "Metal", foot * C(0, 0, 0.8 + step * 1.3), v3(size, size, 1.3), 0.12)
-			end
-			local from, to = radius + 5, Ring.Street - 1
-			S.Truss(batch, "Metal", out(degrees, from, 0), out(degrees, to, 0), 4.2, { Radius = 0.3, Bays = 8, Joints = false })
-			for _, z in { -0.7, 0.7 } do
-				S.Pipe(batch, "Aluminium", { out(degrees, from, z), out(degrees, to, z) }, 0.22, { Caps = false })
-			end
+	end, { Detail = 0.25, Seed = 78 })
+	local arm = Stock.Make("HubArm", function(batch)
+		-- A foot of stepped blocks, a lattice and a cap at the street.
+		local foot = CFrame.fromMatrix(out(0, radius, 0), Vector3.zAxis, out(0, 1, 0):Cross(Vector3.zAxis), out(0, 1, 0))
+		for step = 0, 3 do
+			local size = 11 - step * 1.9
 			Kit.Piece(batch)
-			S.Box(batch, "Orange", foot * C(0, 0, to - radius - 0.4), v3(6, 6, 0.9), 0.1)
-			S.Box(batch, "Metal", foot * C(0, 0, to - radius + 0.7), v3(8, 7, 1.6), 0.15)
+			S.Box(batch, if step % 2 == 0 then "White" else "Metal", foot * C(0, 0, 0.8 + step * 1.3), v3(size, size, 1.3), 0.12)
+			-- Lugs round each step, or it is a bare block.
+			for lug = -2, 2 do
+				for _, side in { -1, 1 } do
+					S.Box(batch, "Metal", foot * C(lug * size / 5.4, side * size / 2, 0.8 + step * 1.3), v3(size * 0.09, 0.5, 0.8), 0.05)
+				end
+			end
 		end
-	end, { Detail = detail, Seed = 77 })
+		local from, to = radius + 5, Ring.Street - 1
+		S.Truss(batch, "Metal", out(0, from, 0), out(0, to, 0), 4.2, { Radius = 0.3, Bays = 8, Joints = false })
+		for _, z in { -0.7, 0.7 } do
+			S.Pipe(batch, "Aluminium", { out(0, from, z), out(0, to, z) }, 0.22, { Caps = false })
+		end
+		Kit.Piece(batch)
+		S.Box(batch, "Orange", foot * C(0, 0, to - radius - 0.4), v3(6, 6, 0.9), 0.1)
+		S.Box(batch, "Metal", foot * C(0, 0, to - radius + 0.7), v3(8, 7, 1.6), 0.15)
+	end, { Detail = 0.5, Seed = 79 })
+	local members = { { Item = hoops, At = ID } }
+	for turn = 0, 3 do
+		table.insert(members, { Item = quarter, At = CFrame.Angles(0, 0, turn * math.pi / 2) })
+	end
+	for turn = 0, 4 do
+		table.insert(members, { Item = arm, At = CFrame.Angles(0, 0, math.pi / 2 + turn * math.pi * 0.4) })
+	end
+	return Stock.Group(members)
 end
 
 -- A tank in gold foil: ribs along all of it, white bands and white end caps.
@@ -195,28 +221,28 @@ function Spine.Tank(radius: number, long: number): Stock.Item
 		local lying = CFrame.Angles(math.pi / 2, 0, 0)
 		local outline = {}
 		local ribs = math.floor(long / (radius * 0.34))
-		for step = 0, ribs * 6 do
-			local t = step / (ribs * 6)
+		for step = 0, ribs * 4 do
+			local t = step / (ribs * 4)
 			local wave = math.abs(math.sin(t * ribs * math.pi)) ^ 0.6
 			local slope = math.cos(t * ribs * math.pi) * (if math.sin(t * ribs * math.pi) < 0 then -1 else 1)
 			local ny = -slope * 0.6
 			table.insert(outline, { X = radius * (0.93 + 0.07 * wave), Y = (t - 0.5) * long, NX = math.sqrt(1 - ny * ny), NY = ny, Edge = 0 })
 		end
 		Kit.Piece(batch)
-		S.Lathe(batch, "Foil", lying, outline, 36)
+		S.Lathe(batch, "Foil", lying, outline, 28)
 		for _, side in { -1, 1 } do
 			Kit.Piece(batch)
-			S.Tank(batch, "White", C(0, 0, side * long / 2) * lying, radius * 0.94, radius * 1.5, 36)
-			S.Cylinder(batch, "White", C(0, 0, side * (long / 2 - 0.3)) * lying, radius * 1.05, 0.7, { Bevel = 0.1, Sides = 36, Open = false })
+			S.Tank(batch, "White", C(0, 0, side * long / 2) * lying, radius * 0.94, radius * 1.5, 24)
+			S.Cylinder(batch, "White", C(0, 0, side * (long / 2 - 0.3)) * lying, radius * 1.05, 0.7, { Bevel = 0.1, Sides = 28, Open = false })
 		end
 		for _, share in { -0.2, 0.16 } do
-			S.Cylinder(batch, "White", C(0, 0, share * long) * lying, radius * 1.04, 0.8, { Bevel = 0.1, Sides = 36 })
+			S.Cylinder(batch, "White", C(0, 0, share * long) * lying, radius * 1.04, 0.8, { Bevel = 0.1, Sides = 28 })
 		end
 		-- The cradle.
 		for _, degrees in { 60, 180, 300 } do
 			S.Pipe(batch, "White", { out(degrees, radius * 1.12, -long / 2), out(degrees, radius * 1.12, long / 2) }, 0.14, { Caps = true })
 		end
-	end, { Detail = 1, Seed = 5 })
+	end, { Detail = 0.75, Seed = 5 })
 end
 
 -- A wing of solar cells, its middle at the origin, facing +Z, on an arm down -Y.
@@ -240,7 +266,7 @@ function Spine.Wing(width: number, height: number): Stock.Item
 			S.Truss(batch, "Metal", v3(side * width * 0.28, -height / 2 - 0.8, 0), v3(side * width * 0.2, -height / 2 - 6.5, 0), 1, { Radius = 0.12, Joints = false })
 			S.Box(batch, "LampWhite", C(side * width / 2, height / 2, 0), v3(0.35, 0.35, 0.35), 0.05)
 		end
-	end, { Detail = 0.5, Seed = 9 })
+	end, { Detail = 0.25, Seed = 9 })
 end
 
 -- A mast on three legs with a lamp on its tip, along +Y.

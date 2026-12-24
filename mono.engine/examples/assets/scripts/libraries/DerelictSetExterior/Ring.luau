@@ -145,6 +145,7 @@ end
 local function street(batch: Batch, from: number, degrees: number, scale: number)
 	local wide = WIDTH - LIP * 2
 	local floor = S.ArcPatch(CFrame.identity, STREET, from, degrees, wide, true)
+	floor.Step = 1
 	G.Cover(batch, floor, {
 		Scale = scale,
 		Density = 0.72,
@@ -158,13 +159,29 @@ local function street(batch: Batch, from: number, degrees: number, scale: number
 end
 
 export type Wear = { [string]: any }
--- One full sector, its first end at 0 degrees of the kit.
-function Ring.Sector(name: string, seed: number, detail: number, scale: number, track: boolean, wear: Wear): Stock.Item
-	return Stock.Make(name, function(batch)
-		shell(batch, 0, SECTOR)
-		dress(batch, 0, SECTOR, track)
-		street(batch, 0, SECTOR, scale)
-	end, { Detail = detail, Seed = seed, Wear = wear })
+-- Sectors of 30 degrees, their first ends at 0 of the kit. Three skins and three half streets
+-- make six, so a ring does not show where it repeats.
+function Ring.Sectors(wear: Wear): { Stock.Item }
+	local streets: { Stock.Item }, skins: { Stock.Item } = {}, {}
+	for kind = 1, 3 do
+		streets[kind] = Stock.Make("Street" .. kind, function(batch)
+			street(batch, 0, SECTOR / 2, 3.5)
+		end, { Detail = 0.25, Seed = kind })
+		task.wait()
+		skins[kind] = Stock.Make("Skin" .. kind, function(batch)
+			shell(batch, 0, SECTOR)
+			dress(batch, 0, SECTOR, kind ~= 3)
+		end, { Detail = 0.5, Seed = 10 + kind, Wear = wear })
+	end
+	local sectors: { Stock.Item } = {}
+	for index, mix in { { 1, 1, 2 }, { 2, 3, 1 }, { 3, 2, 3 }, { 1, 2, 1 }, { 2, 1, 3 }, { 3, 3, 2 } } do
+		sectors[index] = Stock.Group({
+			{ Item = skins[mix[1]], At = CFrame.identity },
+			{ Item = streets[mix[2]], At = CFrame.identity },
+			{ Item = streets[mix[3]], At = CFrame.Angles(0, 0, math.rad(SECTOR / 2)) },
+		})
+	end
+	return sectors
 end
 
 -- Metres round the section, and the place and the way out of the shell there.
@@ -214,10 +231,12 @@ function Ring.Broken(name: string, seed: number, from: number, degrees: number, 
 		local random = batch.Random
 		local edge = if way > 0 then from + degrees else from
 		shell(batch, from, degrees)
-		street(batch, from, degrees, 2.6)
+		batch.Detail = 0.25
+		street(batch, from, degrees, 3)
+		batch.Detail = 0.5
 		S.Torn(batch, "Hull", rim(edge, way, 0), { Reach = 3.6, Curl = 0.75, Thickness = 0.1, BackSurface = "Burnt" })
 		S.Torn(batch, "Hull", rim(edge, way, 0.05), { Reach = 1.7, Curl = 0.5, Thickness = 0.08, BackSurface = "Burnt" })
-		S.Torn(batch, "Metal", rim(edge, way, 0.5), { Reach = 2.6, Curl = 0.5, Thickness = 0.08, BackSurface = "Burnt" })
+		S.Torn(batch, "Metal", rim(edge, way, 0.5), { Reach = 3, Curl = 0.5, Thickness = 0.08, BackSurface = "Burnt" })
 		-- Metres past the edge (or behind it) to a place in the hollow of the ring.
 		local function inside(past: number, radius: number, z: number): Vector3
 			local angle = math.rad(edge) + way * past / RADIUS
@@ -337,7 +356,7 @@ function Ring.Scrap(name: string, seed: number, size: number, wear: Wear): Stock
 		for side = 0, 3 do
 			local wide = if side % 2 == 0 then size else size * 0.7
 			local reach = if side % 2 == 0 then size * 0.35 else size * 0.5
-			S.Torn(batch, "Hull", S.FlatPatch(CFrame.Angles(0, 0, side * math.pi / 2) * CFrame.new(0, reach - 0.15, 0.05), wide, 0.3), { Reach = size * 0.4, Curl = 0.7, Thickness = 0.1 })
+			S.Torn(batch, "Hull", S.FlatPatch(CFrame.Angles(0, 0, side * math.pi / 2) * CFrame.new(0, reach - 0.15, 0.05), wide, 0.3), { Reach = size * 0.3, Curl = 1.3, Thickness = 0.1 })
 		end
 		for _ = 1, 4 do
 			local x, y = random:NextNumber(-0.4, 0.4) * size, random:NextNumber(-0.3, 0.3) * size

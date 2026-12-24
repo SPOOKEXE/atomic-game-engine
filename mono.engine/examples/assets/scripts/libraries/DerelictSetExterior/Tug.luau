@@ -119,16 +119,11 @@ local function cabin(batch: Batch)
 		-- The wall under the side window, with a hose along it and a pocket of boxes.
 		Kit.Piece(batch)
 		S.Box(batch, "Black", C(side * 1.24, -0.1, -0.5), v3(0.08, 1, 2.2), 0.02)
-		local wall = face(v3(side * 1.195, -0.02, -0.5), v3(-side, 0, 0), Vector3.yAxis, 1.9, 0.72)
-		G.Cover(batch, wall, {
-			Scale = 0.3, Density = 0.55, Height = 0.2, Ground = "", Panels = { "Black", "Metal", "Black" }, Blocks = { "Black", "Metal", "Aluminium" },
-			Pipes = { "Rubber", "Hose" }, LampChance = 0.1,
-		})
 		S.Cable(batch, "Hose", { v3(side * 1.12, 0.32, 0.4), v3(side * 1.14, 0.3, -0.2), v3(side * 1.1, 0.26, -0.7), v3(side * 1.02, 0.05, -1.05) }, 0.02, 0.03)
 		-- The side console, tilted to the pilot.
 		local slope = face(v3(side * 0.74, 0.08, -0.72), v3(-side * 0.42, 0.72, 0.62), v3(0, 1, -0.6), 0.5, 0.3)
 		Kit.Piece(batch)
-		S.Box(batch, "Black", slope.At(0.25, 0.15, -0.09), v3(0.54, 0.34, 0.18), 0.015)
+		S.Box(batch, "Metal", slope.At(0.25, 0.15, -0.09), v3(0.54, 0.34, 0.18), 0.015)
 		S.Panel(batch, "Metal", slope.At(0.25, 0.15, 0), 0.5, 0.3, { Depth = 0.012, Screws = 0.24, ScrewSize = 0.008, Rim = 0.016, RimSurface = "Aluminium" })
 		local top = G.Part(slope, 0, 0, 0.5, 0.3, 0.012)
 		keys(batch, top, 0.075, 0.19, 4, 0.064, { true, true, true, side > 0 }, "LampAmber")
@@ -137,7 +132,7 @@ local function cabin(batch: Batch)
 		M.Text(batch, top, 0.4, 0.055, if side < 0 then "PUMPS" else "VALVES", { Height = 0.02, Ink = "InkYellow" })
 		-- The armrest shelf beside the seat.
 		Kit.Piece(batch)
-		S.Box(batch, "Black", C(side * 0.62, -0.08, 0.1), v3(0.3, 0.1, 0.9), 0.02)
+		S.Box(batch, "Metal", C(side * 0.62, -0.08, 0.1), v3(0.3, 0.1, 0.9), 0.02)
 		local rest = face(v3(side * 0.62, -0.03, -0.12), Vector3.yAxis, v3(0, 0, -1), 0.26, 0.42)
 		keys(batch, rest, 0.03, 0.3, 4, 0.036, { side < 0, true, false, true }, "LampAmber")
 		dial(batch, rest, 0.075, 0.2, 0.03)
@@ -164,17 +159,15 @@ local function cabin(batch: Batch)
 	-- The roof: a dark skin, then two rows of breakers that hang in the light of the windows.
 	Kit.Piece(batch)
 	S.Box(batch, "Black", C(0, 1.42, -0.3), v3(1.75, 0.1, 1.2), 0.03)
-	local roof = face(v3(0, 1.365, -0.28), v3(0, -1, 0.12), v3(0, 0, -1), 1.2, 0.8)
-	G.Cover(batch, roof, { Scale = 0.28, Density = 0.6, Height = 0.16, Ground = "", Panels = { "Black", "Metal" }, Blocks = { "Black", "Metal", "Aluminium" }, Pipes = { "Rubber", "Hose" }, LampChance = 0.5, Lamps = { "LampAmber" } })
 
 	-- The dash: a deep shelf up to the glass and the block that holds the radar.
 	Kit.Piece(batch)
-	S.Box(batch, "Black", C(0, 0.34, -1.2) * CFrame.Angles(rad(3), 0, 0), v3(2.1, 0.05, 0.42), 0.012)
+	S.Box(batch, "Metal", C(0, 0.34, -1.2) * CFrame.Angles(rad(3), 0, 0), v3(2.1, 0.05, 0.42), 0.012)
 	S.Box(batch, "Metal", C(0, 0.31, -1.0), v3(2, 0.045, 0.1), 0.01)
 	for tag = 0, 6 do
 		S.Box(batch, "Aluminium", C(-0.84 + tag * 0.28, 0.31, -0.945), v3(0.03, 0.05, 0.012), 0.003)
 	end
-	S.Box(batch, "Black", SCREEN * C(0, 0, -0.11), v3(0.66, 0.42, 0.2), 0.02)
+	S.Box(batch, "Metal", SCREEN * C(0, 0, -0.11), v3(0.66, 0.42, 0.2), 0.02)
 	S.Box(batch, "Metal", SCREEN * C(0, 0.225, -0.05), v3(0.64, 0.05, 0.16), 0.01)
 	local bezel = S.FlatPatch(SCREEN * C(0, 0, -0.012), 0.6, 0.37)
 	for _, strip in { { 0, 0, 0.6, 0.035 }, { 0, 0.335, 0.6, 0.37 }, { 0, 0.035, 0.035, 0.335 }, { 0.565, 0.035, 0.6, 0.335 } } do
@@ -194,7 +187,7 @@ local function cabin(batch: Batch)
 	for _, side in { -1, 1 } do
 		local panel = face(v3(side * 0.44, 0.235, -0.87), v3(-side * 0.3, 0.42, 1), Vector3.yAxis, 0.2, 0.36)
 		Kit.Piece(batch)
-		S.Panel(batch, "Black", panel.At(0.1, 0.18, -0.01), 0.2, 0.36, { Depth = 0.014, Screws = 0.17, ScrewSize = 0.006 })
+		S.Panel(batch, "Metal", panel.At(0.1, 0.18, -0.01), 0.2, 0.36, { Depth = 0.014, Screws = 0.17, ScrewSize = 0.006 })
 		keys(batch, panel, 0.025, 0.29, 2, 0.042, { side < 0, true }, "LampAmber")
 		keys(batch, panel, 0.025, 0.235, 2, 0.042, { false, side > 0 }, "LampAmber")
 		dial(batch, panel, 0.1, 0.15, 0.036)
@@ -206,11 +199,13 @@ local function cabin(batch: Batch)
 	-- Under the radar: the row of lettered keys and the trim wheel, then the knee wall.
 	local low = face(v3(0, -0.04, -0.79), v3(0, 0.36, 1), Vector3.yAxis, 0.64, 0.14)
 	Kit.Piece(batch)
-	S.Panel(batch, "Black", low.At(0.32, 0.07, -0.012), 0.64, 0.14, { Depth = 0.016, Rim = 0.012, RimSurface = "Aluminium", Screws = 0.3, ScrewSize = 0.007 })
+	S.Panel(batch, "Metal", low.At(0.32, 0.07, -0.012), 0.64, 0.14, { Depth = 0.016, Rim = 0.012, RimSurface = "Aluminium", Screws = 0.3, ScrewSize = 0.007 })
 	keys(batch, G.Part(low, 0, 0, 0.64, 0.14, 0.004), 0.035, 0.045, 7, 0.05, { true, false, false, true, false, false, true }, "LampAmber")
 	dial(batch, low, 0.565, 0.07, 0.04)
 	Kit.Piece(batch)
 	S.Box(batch, "Black", C(0, -0.32, -0.95), v3(1.5, 0.5, 0.2), 0.02)
+	-- The nose behind it all, up to the sill.
+	S.Box(batch, "Metal", C(0, -0.13, -1.4), v3(2.5, 1, 0.08), 0.02)
 	S.Box(batch, "Black", C(0, -0.62, -0.4), v3(2.5, 0.08, 2.2), 0.02)
 	-- The seat: a frame, a cushion back and two straps.
 	Kit.Piece(batch)
@@ -260,6 +255,7 @@ export type Cabin = {
 	Sticks: { [string]: { [BasePart]: CFrame } },
 	Picture: EditableImage,
 	Last: number,
+	Shown: boolean,
 }
 
 local GREEN, PALE, DIM = Color3.fromRGB(38, 226, 118), Color3.fromRGB(196, 255, 216), Color3.fromRGB(12, 84, 46)
@@ -331,6 +327,7 @@ local function draw(image: EditableImage, title: string, metres: number, pace: n
 	write(image, string.format("KR-209  LOCK %d", if metres < 45 then 1 else 0), cx, HIGH - 28, 20, GREEN, true)
 end
 
+-- A light without a body.
 local function lamp(parent: Instance, name: string, colour: Color3, brightness: number, range: number, shadows: boolean): BasePart
 	local bulb = Instance.new("Part")
 	bulb.Name = name
@@ -345,15 +342,48 @@ local function lamp(parent: Instance, name: string, colour: Color3, brightness: 
 	return bulb
 end
 
-function Tug.Build(parent: Instance): Cabin
-	local parts = Stock.Build("Tug", parent, CFrame.identity, cabin, { Detail = 1, Seed = 61 })
-	for part, frame in Stock.Build("TugGlass", parent, CFrame.identity, glass, { Detail = 1, Seed = 62 }) do
+export type Goods = { Cabin: Stock.Item, Glass: Stock.Item, Left: Stock.Item, Right: Stock.Item, Radar: Stock.Item }
+
+-- What every cabin is made of, built once.
+function Tug.Stock(): Goods
+	-- The small machinery on the walls and the roof lies in the dark, so half the detail does.
+	local wall = Stock.Make("TugWall", function(batch)
+		G.Cover(batch, S.FlatPatch(CFrame.identity, 1.9, 0.72), {
+			Scale = 0.36, Density = 0.55, Height = 0.18, Ground = "", Panels = { "Black", "Metal", "Black" }, Blocks = { "Black", "Metal", "Aluminium" },
+			Pipes = { "Rubber", "Hose" }, LampChance = 0.1,
+		})
+	end, { Detail = 0.5, Seed = 65 })
+	local roof = Stock.Make("TugRoof", function(batch)
+		G.Cover(batch, S.FlatPatch(CFrame.identity, 1.2, 0.8), {
+			Scale = 0.3, Density = 0.6, Height = 0.16, Ground = "", Panels = { "Black", "Metal" }, Blocks = { "Black", "Metal", "Aluminium" },
+			Pipes = { "Rubber", "Hose" }, LampChance = 0.5, Lamps = { "LampAmber" },
+		})
+	end, { Detail = 0.5, Seed = 66 })
+	return {
+		Cabin = Stock.Group({
+			{ Item = Stock.Make("Tug", cabin, { Detail = 1, Seed = 61 }), At = CFrame.identity },
+			{ Item = wall, At = C(1.195, -0.02, -0.5) * CFrame.Angles(0, -math.pi / 2, 0) },
+			{ Item = wall, At = C(-1.195, -0.02, -0.5) * CFrame.Angles(0, math.pi / 2, 0) },
+			{ Item = roof, At = C(0, 1.365, -0.28) * CFrame.Angles(rad(90), 0, 0) },
+		}),
+		Glass = Stock.Make("TugGlass", glass, { Detail = 1, Seed = 62 }),
+		Left = Stock.Make("StickLeft", function(batch) stick(batch, "LampAmber") end, { Detail = 1, Seed = 63 }),
+		Right = Stock.Make("StickRight", function(batch) stick(batch, "LampGreen") end, { Detail = 1, Seed = 64 }),
+		Radar = Stock.Make("Radar", function(batch)
+			S.Ground(batch, "LampGreen", S.FlatPatch(SCREEN * C(0, 0, 0.004), 0.53, 0.3))
+		end),
+	}
+end
+
+function Tug.Build(parent: Instance, goods: Goods): Cabin
+	local parts = Stock.Put(goods.Cabin, parent, CFrame.identity)
+	for part, frame in Stock.Put(goods.Glass, parent, CFrame.identity) do
 		part.CastShadow = false
 		parts[part] = frame
 	end
 	local sticks = {
-		Left = Stock.Build("StickLeft", parent, CFrame.identity, function(batch) stick(batch, "LampAmber") end, { Detail = 1, Seed = 63 }),
-		Right = Stock.Build("StickRight", parent, CFrame.identity, function(batch) stick(batch, "LampGreen") end, { Detail = 1, Seed = 64 }),
+		Left = Stock.Put(goods.Left, parent, CFrame.identity),
+		Right = Stock.Put(goods.Right, parent, CFrame.identity),
 	}
 
 	local picture = Instance.new("EditableImage")
@@ -365,10 +395,7 @@ function Tug.Build(parent: Instance): Cabin
 	material.Name = "DerelictRadar"
 	material.EmissiveMap = picture.ContentId
 	material.Parent = ReplicatedStorage
-	local screen = Stock.Build("Radar", parent, CFrame.identity, function(batch)
-		S.Ground(batch, "LampGreen", S.FlatPatch(SCREEN * C(0, 0, 0.004), 0.53, 0.3))
-	end)
-	for part, frame in screen do
+	for part, frame in Stock.Put(goods.Radar, parent, CFrame.identity) do
 		part.MaterialInstance = material
 		part.Color = Color3.fromRGB(4, 8, 6)
 		part.EmissiveTint = Color3.new(1, 1, 1)
@@ -379,7 +406,7 @@ function Tug.Build(parent: Instance): Cabin
 	-- Two lamps of the cabin: the amber box over the glass and the glow of the radar.
 	parts[lamp(parent, "BrowLamp", Color3.fromRGB(255, 178, 88), 0.7, 3, true)] = C(0, 1.18, -0.62)
 	parts[lamp(parent, "RadarGlow", Color3.fromRGB(70, 255, 150), 0.22, 1.6, false)] = SCREEN * C(0, 0, 0.16)
-	return { Parts = parts, Sticks = sticks, Picture = picture, Last = -1 }
+	return { Parts = parts, Sticks = sticks, Picture = picture, Last = -1, Shown = true }
 end
 
 -- Puts the cabin round the pilot's hips and draws the radar for a moment of a flight.
@@ -399,6 +426,18 @@ function Tug.Step(self: Cabin, hips: CFrame, clip: string, seconds: number, titl
 	if tick ~= self.Last then
 		self.Last = tick
 		draw(self.Picture, title, off.Z, pace, Vector2.new(off.X, off.Y), tick / 12)
+	end
+end
+
+-- Shows the cabin or hides it where it stands. Its lamps have no body and are only switched.
+function Tug.Show(self: Cabin, on: boolean)
+	if self.Shown == on then
+		return
+	end
+	self.Shown = on
+	Stock.Show(self.Parts, on)
+	for _, parts in self.Sticks do
+		Stock.Show(parts, on)
 	end
 end
 
