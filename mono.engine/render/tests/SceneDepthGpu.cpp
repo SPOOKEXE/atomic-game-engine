@@ -737,3 +737,73 @@ TEST_CASE("walls eighteen kilometres off sort and take the light of their lamp",
 		CHECK(stray == 0);
 	}
 }
+
+// Two sheets as far apart as an eyelid and its eye, seen from as near as a face is and as far from the
+// origin as a world is used. A 32 bit place has steps of half a millimetre there, and each corner is
+// rounded by itself. A depth that is nought at the near plane makes that as many times worse as the
+// sheets are farther off than the near plane, which is 23 here.
+TEST_CASE("sheets two millimetres apart stay whole kilometres from the origin", "[render][gpu]") {
+	constexpr uint32_t WIDTH = 320, HEIGHT = 200;
+	constexpr int ACROSS = 12, DOWN = 7;
+	constexpr float AWAY = 2.3f, LENS = 0.87f;
+	const glm::vec3 eye(7680.0f, 41.3f, 317.7f);
+	test::Stage stage(WIDTH, HEIGHT);
+	stage.Use(test::Raster());
+	stage.View.Camera.NearPlane = 0.1f, stage.View.Camera.FarPlane = 100'000.0f;
+	stage.View.Camera.FieldOfViewRadians = LENS;
+	stage.View.Lighting.Ambient = stage.View.Lighting.OutdoorAmbient = {0.2f, 0.2f, 0.2f};
+	struct Seen {
+		size_t Upper = 0, Lower = 0;
+	};
+	const auto look = [&](glm::vec3 towards, float gap, bool covered) {
+		const glm::quat turn = glm::quatLookAt(glm::normalize(towards), glm::vec3(0, 1, 0));
+		stage.View.CameraFrame = core::CFrame({eye.x, eye.y, eye.z}, turn);
+		stage.Rows.clear();
+		const float high = 2.0f * AWAY * std::tan(LENS / 2), wide = high * float(WIDTH) / float(HEIGHT);
+		for (int pair = 0; pair < ACROSS * DOWN; ++pair) {
+			const glm::vec3 middle(
+				(float(pair % ACROSS) + 0.5f) / float(ACROSS) * wide - wide / 2,
+				(float(pair / ACROSS) + 0.5f) / float(DOWN) * high - high / 2,
+				-AWAY
+			);
+			// No two lean the same way, so no two are rounded the same way.
+			const float way = 2.4f * float(pair), much = 0.6f * glm::fract(0.618f * float(pair));
+			const glm::quat leans =
+				turn * glm::angleAxis(much, glm::vec3(std::cos(way), std::sin(way), 0.0f));
+			const glm::vec3 place = eye + turn * middle, under = leans * glm::vec3(0, 0, -gap);
+			if (covered) stage.Add(place, leans, {0.16f, 0.16f}, {0.8f, 0.05f, 0.05f});
+			// Smaller, so that nothing of it shows beside the upper one.
+			stage.Add(place + under, leans, {0.1f, 0.1f}, {0.05f, 0.8f, 0.05f});
+		}
+		REQUIRE(stage.Draw().Submitted);
+		const test::HdrImage image = stage.Capture("image-export");
+		image.Save("sheets-" + std::to_string(int(gap * 1e5f)) + (covered ? "" : "-lower"));
+		Seen seen;
+		for (uint32_t y = 0; y < HEIGHT; ++y)
+			for (uint32_t x = 0; x < WIDTH; ++x) {
+				const glm::vec3 light = image.At(x, y);
+				seen.Upper += light.r > 3 * light.g && light.r > 3 * light.b;
+				seen.Lower += light.g > 3 * light.r && light.g > 3 * light.b;
+			}
+		return seen;
+	};
+	// Along the way the origin lies, nearly across it, and with no axis alike.
+	const std::array ways{glm::vec3(1, -0.2f, 0.3f), glm::vec3(0.3f, -0.4f, -1), glm::vec3(1, 1, 1)};
+	constexpr float WANTED = 0.00225f;
+	CHECK(look(ways[0], WANTED, false).Lower > 4000);
+	std::string told;
+	size_t torn = 0;
+	// The other gaps say how much room there is, or how much is missing.
+	for (const float gap : {0.008f, 0.004f, WANTED, 0.0015f, 0.001f}) {
+		size_t through = 0;
+		for (const glm::vec3 &way : ways) {
+			const Seen seen = look(way, gap, true);
+			CHECK(seen.Upper > 10000);
+			through += seen.Lower;
+		}
+		if (gap == WANTED) torn = through;
+		told += "\n" + std::to_string(gap * 1000.0f) + " mm apart: " + std::to_string(through);
+	}
+	INFO("pixels of the lower sheets through the upper ones, in three pictures" << told);
+	CHECK(torn == 0);
+}
