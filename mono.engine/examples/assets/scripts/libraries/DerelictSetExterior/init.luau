@@ -46,7 +46,7 @@ local FLIGHTS: { [number]: { From: CFrame, To: CFrame, Clip: string, Title: stri
 	[5] = {
 		From = C(PORT + v3(0.6, 0.4, 48)) * CFrame.Angles(rad(14), rad(0.6), 0),
 		To = C(PORT + v3(0.1, -0.9, 2)) * CFrame.Angles(rad(14), 0, 0),
-		Clip = "FlyLean", Title = "CORRIDOR LIMIT 10.0", Pace = 9.2,
+		Clip = "Fly", Title = "CORRIDOR LIMIT 10.0", Pace = 9.2,
 	},
 }
 -- The platform of shot 3, and its camera in the platform's own space.
@@ -278,8 +278,8 @@ local function build(parent: Instance, origin: CFrame)
 	Stock.Finish()
 	gantry = Gantry.Build(parent, origin * GANTRY, rig)
 	tether = Gantry.Tubes("Tether", parent, 60, 0.02, Color3.fromRGB(210, 196, 168))
-	for shot in FLIGHTS do
-		cabins[shot] = Tug.Build(parent, stock)
+	for shot, flight in FLIGHTS do
+		cabins[shot] = Tug.Build(parent, stock, flight.Title)
 	end
 	print(string.format("Derelict: exterior built %d triangles in %.2f s and placed them in %.2f s, %d stand in %d parts, %d kinds",
 		Stock.Triangles, made - began, os.clock() - made, Stock.Placed, Stock.Parts, Stock.Runs))
@@ -296,7 +296,7 @@ local function fly(shot: number, seconds: number)
 	local hips = flightAt(shot, seconds)
 	-- Against the way in and not the nose, which is tilted for the picture.
 	local way = PORT - home:PointToObjectSpace(hips.Position)
-	Tug.Step(cabins[shot], hips, flight.Clip, seconds, flight.Title, flight.Pace, v3(way.X, way.Y, math.max(-way.Z + 34, 0)))
+	Tug.Step(cabins[shot], hips, flight.Clip, seconds, flight.Pace, v3(way.X, way.Y, math.max(-way.Z + 34, 0)))
 end
 
 -- Shows what a shot has for itself and hides what the others have. A cabin goes back to the
@@ -402,7 +402,7 @@ local Exterior: Types.SetModule = {
 		{
 			Id = 5, Seconds = 5, Look = "CockpitTunnel",
 			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, v3(-0.3, 1.3, 0.55), v3(-0.44, 1.28, 0.44), v3(0.02, 0.62, -0.8), v3(0.02, 0.62, -0.8), 64, 1.3, 0),
-			Cues = { { At = 0, Clip = "FlyLean", From = FLIGHTS[5].From, To = FLIGHTS[5].To } },
+			Cues = { { At = 0, Clip = "Fly", From = FLIGHTS[5].From, To = FLIGHTS[5].To } },
 		},
 		{
 			-- From below, so that the station stands over the planet's edge. The turn of the look puts
