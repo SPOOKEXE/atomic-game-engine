@@ -148,6 +148,13 @@ function Tools.Meter(batch: Batch, place: CFrame)
 	for side = -1, 1, 2 do
 		Forms.Turned(batch, if side > 0 then "Red" else "Black", body * at(side * 0.2, 0.22, 0.28) * turned(QUARTER, 0, 0), { 0.075, 0, 0.075, 0.1, 0.03, 0.1, 0.03, 0.03, 0, 0.03 }, 0.01, 16)
 	end
+	-- The wire stand it leans on.
+	Shape.Pipe(batch, "Aluminium", {
+		(body * at(-0.7, 0.95, 0)).Position,
+		(place * at(-0.74, 0.05, -0.95)).Position,
+		(place * at(0.74, 0.05, -0.95)).Position,
+		(body * at(0.7, 0.95, 0)).Position,
+	}, 0.035, { Bend = 0.12, Sides = 8 })
 	Mark.Text(batch, Shape.FlatPatch(body * at(-0.36, 0.98, 0.29), 0.4, 0.1), 0.2, 0.05, "M-9", { Height = 0.06, Ink = "InkWhite", Lift = 0.004 })
 end
 
