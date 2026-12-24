@@ -264,11 +264,11 @@ function Surfaces.Material(name: string): Material
 	s.Graph:SetOutput("normal", Paint.Normal(s, painted.Height, painted.Depth), { Space = "linear" })
 	s.Graph:SetOutput("packed", packed, { Space = "linear" })
 	-- Sixteen times smaller, with the roughness in its alpha.
-	local rough = Paint.Reduce(s, painted.Roughness, 3, "data")
+	local rough = painted.Roughness
 	if painted.Wide ~= nil then
 		rough = Paint.Math(s, "add", rough, Paint.Grey(s, painted.Wide))
 	end
-	local small = Paint.Pick(s, "0.r 0.g 0.b 1.r", Paint.Reduce(s, painted.Colour, 3, "colour"), rough)
+	local small = Paint.Pick(s, "0.r 0.g 0.b 1.r", Paint.Reduce(s, painted.Colour, 3, "colour"), Paint.Reduce(s, rough, 3, "data"))
 	s.Graph:SetOutput("far", small, { Space = "srgb" })
 	local graph = Surfaces.Commit(s, `Derelict{name}`)
 
