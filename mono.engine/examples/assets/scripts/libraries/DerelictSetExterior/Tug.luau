@@ -555,7 +555,7 @@ export type Goods = { Cabin: Stock.Item, Glass: Stock.Item, Left: Stock.Item, Ri
 -- The plates of the desk are painted: bare ones show the black windows and no lamp on them.
 local DESK = { Metal = Stock.Shade(88, 86, 82), Aluminium = Stock.Shade(126, 122, 114), Black = Stock.Shade(58, 56, 54), [BOLT] = Stock.Shade(122, 119, 113) }
 -- The walls have one dark grey: pale plates between black ones are a chequer beside the pilot.
-local WALL = { Metal = Stock.Shade(76, 74, 71), Aluminium = Stock.Shade(98, 95, 90), Black = Stock.Shade(52, 51, 49) }
+local WALL = { Metal = Stock.Shade(76, 74, 71), Aluminium = Stock.Shade(98, 95, 90), Black = Stock.Shade(66, 64, 61) }
 
 -- What every cabin is made of, built once.
 function Tug.Stock(): Goods
