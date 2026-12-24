@@ -67,6 +67,7 @@ endfunction()
 run_fixture("${CMAKE_COMMAND}" -S "${fixture}" -B "${testRoot}/tool" -G Ninja -DCMAKE_BUILD_TYPE=Release)
 run_fixture("${CMAKE_COMMAND}" --build "${testRoot}/tool" --config Release)
 file(READ "${testRoot}/tool/compiler-Release.txt" compiler)
+set(root "${testRoot}")
 set(source "${fixture}/Main.frag")
 set(header "${fixture}/Common.glsl")
 set(headers "${header}")
@@ -78,7 +79,7 @@ file(WRITE "${header}" "header one\n")
 
 function(compile_shader expectedCalls)
 	execute_process(COMMAND "${CMAKE_COMMAND}"
-		"-DMONO_SHADER_CACHE=${cache}" "-DMONO_SHADER_COMPILER=${compiler}"
+		"-DMONO_SHADER_ROOT=${root}" "-DMONO_SHADER_CACHE=${cache}" "-DMONO_SHADER_COMPILER=${compiler}"
 		"-DMONO_SHADER_SOURCE=${source}" "-DMONO_SHADER_OUTPUT=${output}"
 		"-DMONO_SHADER_INCLUDE=${fixture}" "-DMONO_SHADER_FLAGS=${flags}"
 		"-DMONO_SHADER_HEADERS=${headers}" -P "${cacheScript}"
@@ -120,6 +121,28 @@ if(NOT restoredBytes STREQUAL firstBytes)
 	message(FATAL_ERROR "Restored bytes differ across presets")
 endif()
 
+# A second checkout with the same files shares the entry, at another path.
+set(checkout "${testRoot}/second checkout")
+file(COPY "${source}" "${header}" DESTINATION "${checkout}/source with spaces")
+execute_process(COMMAND "${CMAKE_COMMAND}"
+	"-DMONO_SHADER_ROOT=${checkout}" "-DMONO_SHADER_CACHE=${cache}"
+	"-DMONO_SHADER_COMPILER=${compiler}"
+	"-DMONO_SHADER_SOURCE=${checkout}/source with spaces/Main.frag"
+	"-DMONO_SHADER_OUTPUT=${checkout}/Main.frag.spv"
+	"-DMONO_SHADER_INCLUDE=${checkout}/source with spaces" "-DMONO_SHADER_FLAGS=${flags}"
+	"-DMONO_SHADER_HEADERS=${checkout}/source with spaces/Common.glsl" -P "${cacheScript}"
+	RESULT_VARIABLE status OUTPUT_VARIABLE standardOutput ERROR_VARIABLE error)
+if(NOT status STREQUAL "0")
+	message(FATAL_ERROR "Shader compile in a second checkout failed: ${standardOutput}${error}")
+endif()
+if(EXISTS "${checkout}/source with spaces/calls.txt")
+	message(FATAL_ERROR "A second checkout compiled a shader the first had cached")
+endif()
+file(READ "${checkout}/Main.frag.spv" checkoutBytes)
+if(NOT checkoutBytes STREQUAL firstBytes)
+	message(FATAL_ERROR "A second checkout received different bytes")
+endif()
+
 # A timestamp-only checkout must hit and refresh an already present output.
 file(TIMESTAMP "${output}" before "%s")
 run_fixture("${CMAKE_COMMAND}" -E sleep 1)
@@ -154,7 +177,7 @@ set(identity "${testRoot}/compiler.sha256")
 file(WRITE "${identity}" "${compilerHash}")
 function(compile_shader_with_identity expectedCalls)
 	execute_process(COMMAND "${CMAKE_COMMAND}"
-		"-DMONO_SHADER_CACHE=${cache}" "-DMONO_SHADER_COMPILER=${compiler}"
+		"-DMONO_SHADER_ROOT=${root}" "-DMONO_SHADER_CACHE=${cache}" "-DMONO_SHADER_COMPILER=${compiler}"
 		"-DMONO_SHADER_COMPILER_ID=${identity}"
 		"-DMONO_SHADER_SOURCE=${source}" "-DMONO_SHADER_OUTPUT=${output}"
 		"-DMONO_SHADER_INCLUDE=${fixture}" "-DMONO_SHADER_FLAGS=${flags}"
@@ -205,22 +228,22 @@ file(RENAME "${fixture}/Other.glsl" "${fixture}/Renamed.glsl")
 set(headers "${header};${fixture}/Renamed.glsl")
 compile_shader(11)
 
-foreach(index RANGE 1 6)
+foreach(index RANGE 1 18)
 	set(flags "-DVARIANT=${index}")
 	math(EXPR expectedCalls "11 + ${index}")
 	compile_shader(${expectedCalls})
 endforeach()
 file(GLOB_RECURSE cacheEntries "${cache}/*.spv")
 list(LENGTH cacheEntries retainedCount)
-if(NOT retainedCount EQUAL 4)
-	message(FATAL_ERROR "Expected four retained variants, got ${retainedCount}")
+if(NOT retainedCount EQUAL 16)
+	message(FATAL_ERROR "Expected 16 retained variants, got ${retainedCount}")
 endif()
-compile_shader(17)
+compile_shader(29)
 
 # Separate build processes must share one miss without publishing partial bytes.
 set(flags --slow)
 set(sharedCommand "${CMAKE_COMMAND}"
-	"-DMONO_SHADER_CACHE=${cache}" "-DMONO_SHADER_COMPILER=${compiler}"
+	"-DMONO_SHADER_ROOT=${root}" "-DMONO_SHADER_CACHE=${cache}" "-DMONO_SHADER_COMPILER=${compiler}"
 	"-DMONO_SHADER_SOURCE=${source}" "-DMONO_SHADER_INCLUDE=${fixture}"
 	"-DMONO_SHADER_FLAGS=${flags}")
 execute_process(
@@ -232,7 +255,7 @@ execute_process(
 if(NOT parallelStatuses STREQUAL "0;0")
 	message(FATAL_ERROR "Parallel cache requests failed: ${parallelStatuses}: ${parallelOutput}${parallelError}")
 endif()
-compile_shader(18)
+compile_shader(30)
 file(SHA256 "${output}" firstParallelHash)
 file(SHA256 "${testRoot}/parallel preset/Main.frag.spv" secondParallelHash)
 if(NOT firstParallelHash STREQUAL secondParallelHash)
@@ -261,7 +284,7 @@ file(WRITE "${FIXTURE}/reverted" "")
 set(flags --race)
 execute_process(
 	COMMAND "${CMAKE_COMMAND}"
-		"-DMONO_SHADER_CACHE=${cache}" "-DMONO_SHADER_COMPILER=${compiler}"
+		"-DMONO_SHADER_ROOT=${root}" "-DMONO_SHADER_CACHE=${cache}" "-DMONO_SHADER_COMPILER=${compiler}"
 		"-DMONO_SHADER_SOURCE=${source}" "-DMONO_SHADER_INCLUDE=${fixture}"
 		"-DMONO_SHADER_FLAGS=${flags}" "-DMONO_SHADER_HEADERS=${headers}"
 		"-DMONO_SHADER_OUTPUT=${output}" -P "${cacheScript}"
@@ -270,18 +293,18 @@ execute_process(
 if(NOT raceStatuses STREQUAL "0;0")
 	message(FATAL_ERROR "Input race fixture failed: ${raceStatuses}: ${raceOutput}${raceError}")
 endif()
-compile_shader(20)
+compile_shader(32)
 file(READ "${output}" raceBytes)
 if(NOT raceBytes STREQUAL "tool-two\n--race\nsource two\nheader two\n")
 	message(FATAL_ERROR "Transient input poisoned the cache: ${raceBytes}")
 endif()
 set(flags --unstable)
-compile_shader(23 fail)
+compile_shader(35 fail)
 file(READ "${output}" unstableBytes)
 if(NOT unstableBytes STREQUAL raceBytes)
 	message(FATAL_ERROR "Unstable compilation overwrote previous output")
 endif()
 file(WRITE "${header}" "header two\n")
 set(flags --race)
-compile_shader(23)
+compile_shader(35)
 message(STATUS "shader-cache-check: hits, parity, invalidation, corruption, errors, retention, locking and input races verified")

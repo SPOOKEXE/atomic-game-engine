@@ -27,14 +27,15 @@ local GUIDE = at(1.62, 0.97, -1.92) * turned(0, rad(-90), 0)
 -- Shot 11: along the rail. The pace is that of the clip.
 local WALK_FROM, PACE = v(0.63, 0.97, -2.6), 0.72
 local WALK_SECONDS = 5
+local GUIDE_SECONDS = 5
 -- Shots 12 and 13: at the bench.
 local FIT = at(0, 0.97, 0)
 -- In shot 13 only the arms are seen. The body stands where the arm falls between eye, robot and
 -- porthole, with its shoulder in the wall and its feet in the floor.
 local READ = at(-1.2, 0.87, -0.83) * turned(0, rad(-92), 0)
 
--- Seconds of shot 12 at which the chip is let go, and after which the robot wakes.
-local WAKES = 3.3
+-- Second of shot 12 at which the robot wakes: just after the hand has let go of the chip at 4.0.
+local WAKES = 4.15
 
 -- A camera key in the frame of one of the places, with the roll that keeps its floor level.
 local function key(place: CFrame, moment: number, eye: Vector3, aim: Vector3, fov: number, roll: number?, focus: number?): Types.CameraKey
@@ -70,7 +71,7 @@ local CRATE_AT = GUIDE * at(0.12, 0.33, -0.5 - Crate.SIZE.X / 2)
 
 local function crateAt(shot: number, seconds: number): CFrame
 	if shot == 11 then
-		return at(3.5, 1.5, -9.4) * at(0, math.sin(seconds * 0.6) * 0.05, -seconds * 0.05) * turned(0.1, 0.7 + seconds * 0.05, 0.12)
+		return at(-0.72, 1.4, -3.3) * at(0, math.sin(seconds * 0.6) * 0.03, -seconds * 0.05) * turned(0.04, 0.12 + seconds * 0.03, 0.03)
 	end
 	-- It turns slowly about its cable, and goes on after the hand has let go of it.
 	local on = pushed(seconds) + math.max(0, seconds - 3.6) * 0.07
@@ -110,6 +111,20 @@ local function debris(parent: Instance)
 			end
 		end)
 	end
+	-- A length of hull with its frames, far out over the planet: the size of what broke.
+	table.insert(jobs, function()
+		local batch = Kit.Batch(0.45, 940)
+		Hull.Torn(batch)
+		local from = HULL * at(15.2, 3.9, -8.6) * turned(0.35, -0.75, 0.9)
+		for _, part in Forms.Put(batch, model, origin * from, { Shadow = false, Name = "Debris" }) do
+			table.insert(drifting, {
+				Part = part,
+				From = from * (origin * from):ToObjectSpace(part.CFrame),
+				Way = v(0.03, 0.01, -0.02),
+				Spin = v(0.006, 0.01, 0.004),
+			})
+		end
+	end)
 	Kit.Together(jobs)
 end
 
@@ -152,8 +167,8 @@ local function build(parent: Instance, frame: CFrame)
 		end,
 	}
 	for shot, hoist in {
-		[10] = at(2.9, 2.36, -1.35) * turned(0.06, 0.25, -0.05),
-		[11] = at(3.35, 2.95, -8.9) * turned(-0.05, -0.15, 0.07),
+		[10] = at(3.0, 2.2, -2.25) * turned(0.06, -0.3, -0.05),
+		[11] = at(-0.67, 2.45, -3.4) * turned(-0.03, -0.1, 0.04),
 	} do
 		table.insert(jobs, function()
 			local place = frame * HULL * crateAt(shot, 0)
@@ -168,9 +183,9 @@ local function build(parent: Instance, frame: CFrame)
 			local world = frame * HULL
 			local drone = Drone.Build(parent, world * hoist, {
 				-- The load and whoever is at it, and the torn plates over and beyond them.
-				world:PointToWorldSpace(if shot == 10 then v(2.3, 1.2, -1.95) else v(3.3, 1.3, -9.5)),
-				world:PointToWorldSpace(if shot == 10 then v(4.4, 3.9, -7) else v(4.7, 3.9, -14)),
-			})
+				world:PointToWorldSpace(if shot == 10 then v(2.3, 1.2, -1.95) else v(-0.72, 1.3, -3.3)),
+				world:PointToWorldSpace(if shot == 10 then v(4.4, 3.9, -7) else v(2.2, 3, -9)),
+			}, if shot == 10 then world:PointToWorldSpace(v(2.95, 2.42, -1.15)) else nil)
 			table.insert(loads, { Shot = shot, Parts = rests, Cable = cable, Drone = drone, Hoist = hoist })
 		end)
 	end
@@ -234,14 +249,15 @@ local function hang(load: Load, seconds: number)
 		part.CFrame = place * rest
 	end
 	local low = place:PointToWorldSpace(Crate.RING + v(0, 0.1, 0))
-	-- The hauler hovers: it gives a little to its load.
-	local hoist = origin * HULL * load.Hoist * at(0.015 * math.sin(seconds * 0.8), 0.02 * math.sin(seconds * 1.1), 0) * turned(0, 0.03 * math.sin(seconds * 0.6), 0.02 * math.sin(seconds * 0.9))
+	-- The hauler follows its load, a little late, and gives to it as it hovers.
+	local gone = (crateAt(load.Shot, seconds).Position - crateAt(load.Shot, 0).Position) * 0.85
+	local hoist = origin * HULL * at(gone) * load.Hoist * at(0.015 * math.sin(seconds * 0.8), 0.02 * math.sin(seconds * 1.1), 0) * turned(0, 0.03 * math.sin(seconds * 0.6), 0.02 * math.sin(seconds * 0.9))
 	for part, rest in load.Drone.Parts do
 		part.CFrame = hoist * rest
 	end
 	local high = hoist.Position
 	load.Cable.CFrame = CFrame.lookAt((low + high) / 2, high, Vector3.xAxis) * turned(rad(-90), 0, 0)
-	load.Cable.Size = v(0.01, (high - low).Magnitude, 0.01)
+	load.Cable.Size = v(0.016, (high - low).Magnitude, 0.016)
 end
 
 -- Shows and lights what a shot has, and puts out the rest. A load that is hidden waits where
@@ -256,7 +272,14 @@ local function dress(shot: number, hull: Hull.Lamps, room: Shop.Shop)
 		lamp.Enabled = not outside
 	end
 	-- In shot 13 it stands behind the camera and is all that lights the near side of the arm.
-	room.Lights[5].Brightness = if shot == 13 then 0.45 else 0.18
+	local behind = room.Lights[5]
+	behind.Brightness = if shot == 13 then 1.1 else 0.7
+	behind.Color = if shot == 13 then Color3.fromRGB(255, 222, 186) else Color3.fromRGB(190, 205, 215)
+	-- Shot 12 lives by the work lamp on the hands, shot 13 looks past it at the arm.
+	room.Lights[1].Brightness = if shot == 13 then 3.2 else 2.2
+	for _, part in hull.Near do
+		part.Visible = shot == 11
+	end
 	for _, part in room.AirUnit do
 		part.Visible = shot == 13
 	end
@@ -278,6 +301,10 @@ local function dress(shot: number, hull: Hull.Lamps, room: Shop.Shop)
 		if not shown then
 			hang(load, 0)
 		end
+	end
+	if outside then
+		-- Asleep, as shot 12 finds it.
+		Robot.Look(room.Robot, nil, 0, 0, 0.12)
 	end
 	if shot == 13 then
 		room.Robot.Chip.CFrame = room.Robot.Origin * Robot.SLOT
@@ -320,9 +347,11 @@ local function step(shot: number, seconds: number)
 				hang(load, seconds)
 			end
 		end
+		-- Scrap drifts on over the cut between the two shots.
+		local since = if shot == 11 then GUIDE_SECONDS + seconds else seconds
 		for _, piece in drifting do
-			local spin = piece.Spin * seconds
-			piece.Part.CFrame = origin * (piece.From + piece.Way * seconds) * turned(spin.X, spin.Y, spin.Z)
+			local spin = piece.Spin * since
+			piece.Part.CFrame = origin * (piece.From + piece.Way * since) * turned(spin.X, spin.Y, spin.Z)
 		end
 	elseif shot == 12 then
 		Robot.Look(room.Robot, nil, 0, waking(seconds), if seconds > WAKES - 0.15 then 1 else 0.12)
@@ -353,20 +382,21 @@ local BREACH: Types.SetModule = {
 	end,
 	Shots = {
 		{
-			Id = 10, Seconds = 5, Look = "BreachNight",
+			Id = 10, Seconds = GUIDE_SECONDS, Look = "BreachNight",
 			Keys = {
 				-- Close to the crate, with the whole hull behind the one who guides it.
-				key(HULL, 0, v(0.9, 1.2, 0.6), v(2.4, 1.35, -2.6), 48, 0, 3.2),
-				key(HULL, 1, v(1.05, 1.25, 0.3), v(2.45, 1.36, -2.6), 48, 0, 3),
+				key(HULL, 0, v(0.9, 1.2, 0.6), v(2.4, 1.48, -2.6), 48, 0, 3.2),
+				key(HULL, 1, v(1.05, 1.25, 0.3), v(2.45, 1.49, -2.6), 48, 0, 3),
 			},
 			Cues = { { At = 0, Clip = "GuideCrate", From = HULL * GUIDE } },
 		},
 		{
 			Id = 11, Seconds = 5, Look = "BreachNight",
 			Keys = {
-				-- Out over the open edge at first, then along it into the hull.
-				key(HULL, 0, v(-1.2, 1.5, -1.5), v(2.4, 1.0, -3.5), 50, 0, 2.4),
-				key(HULL, 1, v(-1.35, 1.55, -2.4), v(2.5, 0.95, -6.2), 50, 0, 3.6),
+				-- From inside the hull: the crate on one side, the tear with the planet on the other, and
+				-- the one who walks between them, clear of the crate to the end.
+				key(HULL, 0, v(-0.2, 1.6, 0.35), v(2.0, 1.0, -6), 56, 0, 3.2),
+				key(HULL, 1, v(0.12, 1.57, -0.15), v(2.3, 1.0, -6.4), 56, 0, 5),
 			},
 			Cues = {
 				{ At = 0, Clip = "RailWalk", From = HULL * at(WALK_FROM), To = HULL * at(WALK_FROM - v(0, 0, PACE * WALK_SECONDS)) },

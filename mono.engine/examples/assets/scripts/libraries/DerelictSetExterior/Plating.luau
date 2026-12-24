@@ -22,6 +22,8 @@ local COMMON = [[
 // Whether there are rows of ports, and how bright a lit one is.
 #pragma parameter float ports = 1
 #pragma parameter float glow = 3
+// The way to a sun behind the hull, as long as the edge it draws is bright.
+#pragma parameter vec3 dawn = 0, 0, 0
 
 float Dice(vec3 cell) {
 	uvec3 q = uvec3(ivec3(floor(cell)) + 65536) * uvec3(1597334677u, 3812015801u, 2798796415u);
@@ -41,6 +43,17 @@ vec3 Bent(vec3 normal, vec3 at, float height) {
 	float area = dot(px, r1);
 	vec3 slope = sign(area) * (dFdx(height) * r1 + dFdy(height) * r2);
 	return normalize(max(abs(area), 1e-9) * normal - slope);
+}
+
+// The thin warm line on what turns away from the eye in front of a low sun. The plating has it
+// from dust and scratches, which the lit side alone does not show.
+vec3 Edge(vec3 normal, vec3 view) {
+	float power = length(dawn);
+	if (power <= 0.0) return vec3(0.0);
+	vec3 to = dawn / power;
+	float turned = pow(1.0 - clamp(dot(normal, view), 0.0, 1.0), 4.0);
+	float before = smoothstep(0.3, 0.95, dot(-view, to));
+	return vec3(1.0, 0.52, 0.22) * power * turned * before * smoothstep(-0.45, 0.1, dot(normal, to));
 }
 
 struct Plates { vec3 Albedo; vec3 Emissive; vec3 Normal; float Roughness; float Metalness; float Occlusion; };
@@ -142,7 +155,7 @@ Plates Plating(vec2 p, float part, float burnt, vec3 normal, vec3 at) {
 
 	// Soot and heat by a tear.
 	float soot = burnt * smoothstep(0.15, 0.75, burnt + wear * 0.7 - 0.25);
-	colour = mix(colour, mix(vec3(0.115, 0.083, 0.045), vec3(0.03, 0.025, 0.02), smoothstep(0.55, 1.0, burnt)), soot * 0.85);
+	colour = mix(colour, mix(vec3(0.115, 0.083, 0.045), vec3(0.03, 0.025, 0.02), smoothstep(0.55, 1.0, burnt + (mid.r - 0.5) * 0.8)), soot * 0.92);
 	rough = mix(rough, 0.85, soot);
 
 	// Plates do not lie flat: each leans a little, sags in its middle and has a dent or two.
@@ -170,10 +183,12 @@ void Surface(SurfaceInput i, inout SurfaceOutput s) {
 		float degrees_ = degrees(angle);
 		float away = min(abs(degrees_ - tear.x), abs(degrees_ - tear.y));
 		burnt = 1.0 - smoothstep(0.0, 11.0, away);
+		// What hangs or drifts in the gap came out of the fire.
+		if (degrees_ < tear.x && degrees_ > tear.y) burnt = max(burnt, 0.7);
 	}
 	Plates o = Plating(vec2(angle * 66.0, i.MeshUV.y * 16.0), ring, burnt, i.Normal, at);
 	s.Albedo = o.Albedo * inColour.rgb;
-	s.Emissive = o.Emissive;
+	s.Emissive = o.Emissive + Edge(i.Normal, i.View);
 	s.Normal = o.Normal;
 	s.Roughness = o.Roughness;
 	s.Metalness = o.Metalness;
@@ -187,7 +202,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput s) {
 	vec3 at = i.WorldPosition;
 	Plates o = Plating(vec2(at.x, atan(at.y, at.z) * 21.0 + 400.0), 9.0, 0.0, i.Normal, at);
 	s.Albedo = o.Albedo * inColour.rgb;
-	s.Emissive = o.Emissive;
+	s.Emissive = o.Emissive + Edge(i.Normal, i.View);
 	s.Normal = o.Normal;
 	s.Roughness = o.Roughness;
 	s.Metalness = o.Metalness;
@@ -258,6 +273,13 @@ function Plating.Head(): Material
 	new:SetMaterialParameter("span", 2.75)
 	new:SetMaterialParameter("ports", 0)
 	return new
+end
+
+-- Sets the edge that a sun behind the station draws on its white hull; zero for none.
+function Plating.Dawn(way: Vector3)
+	for _, new in made do
+		new:SetMaterialParameter("dawn", way)
+	end
 end
 
 return Plating

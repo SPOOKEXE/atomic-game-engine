@@ -5,11 +5,16 @@
 --
 -- The storm's low roar, slowed, is the hum of a station. Its wind, let through in the time
 -- of slow breaths, is somebody breathing in a helmet. Its debris, slowed, is metal that
--- creaks, and its thunder, slowed, is something heavy that settles far off.
+-- creaks.
+--
+-- None of them begins with a blow: even the thunder takes seconds to swell. So all of them
+-- run on without end, and a blow is the roar, slowed further, let through at once and dying
+-- away. A click is a twentieth of a second of the debris, sped up. Both land on their tick.
 local SoundService = game:GetService("SoundService")
 
--- How loud each bed is in a shot, 0 to 1, and when something thuds.
-type Mix = { Hum: number, Air: number, Creak: number, Breath: number, Thuds: { { At: number, Volume: number } }? }
+type Hit = { At: number, Volume: number }
+-- How loud each bed is in a shot, 0 to 1, and when something thuds or clicks.
+type Mix = { Hum: number, Air: number, Creak: number, Breath: number, Thuds: { Hit }?, Clicks: { Hit }? }
 
 local OUTSIDE: Mix = { Hum = 0.1, Air = 0, Creak = 0, Breath = 0.55 }
 local MIXES: { [number]: Mix } = {
@@ -19,13 +24,18 @@ local MIXES: { [number]: Mix } = {
 	[4] = { Hum = 0.45, Air = 0.12, Creak = 0.05, Breath = 0.4 },
 	[5] = { Hum = 0.6, Air = 0.12, Creak = 0.2, Breath = 0.45, Thuds = { { At = 4.2, Volume = 0.8 } } },
 	[6] = { Hum = 0.3, Air = 0.2, Creak = 0.3, Breath = 0.5 },
-	[7] = { Hum = 0.3, Air = 0.2, Creak = 0.4, Breath = 0.6, Thuds = { { At = 0.2, Volume = 0.5 } } },
-	[8] = { Hum = 0.65, Air = 0.15, Creak = 0.3, Breath = 0.35, Thuds = { { At = 2.4, Volume = 0.35 } } },
+	-- The push off the locker.
+	[7] = { Hum = 0.3, Air = 0.2, Creak = 0.4, Breath = 0.6, Thuds = { { At = 0.6, Volume = 0.5 } } },
+	-- The module comes free.
+	[8] = { Hum = 0.65, Air = 0.15, Creak = 0.3, Breath = 0.35, Thuds = { { At = 1.9, Volume = 0.35 } } },
 	[9] = { Hum = 0.4, Air = 0.25, Creak = 0.35, Breath = 0.65, Thuds = { { At = 5, Volume = 0.4 } } },
-	[10] = { Hum = 0.2, Air = 0, Creak = 0.15, Breath = 0.6, Thuds = { { At = 1.5, Volume = 0.5 } } },
+	-- The crate gives way to the palm.
+	[10] = { Hum = 0.2, Air = 0, Creak = 0.15, Breath = 0.6, Thuds = { { At = 1.2, Volume = 0.4 } } },
 	[11] = { Hum = 0.2, Air = 0, Creak = 0.15, Breath = 0.6 },
-	[12] = { Hum = 0.35, Air = 0.1, Creak = 0.08, Breath = 0.3 },
-	[13] = { Hum = 0.35, Air = 0.1, Creak = 0.08, Breath = 0.35 },
+	-- The chip sits in its slot, and is let go.
+	[12] = { Hum = 0.35, Air = 0.1, Creak = 0.08, Breath = 0.3, Clicks = { { At = 2.65, Volume = 0.5 }, { At = 4, Volume = 0.2 } } },
+	-- The key of the wrist unit.
+	[13] = { Hum = 0.35, Air = 0.1, Creak = 0.08, Breath = 0.35, Clicks = { { At = 2.5, Volume = 0.45 } } },
 	[14] = { Hum = 0.4, Air = 0, Creak = 0, Breath = 0, Thuds = { { At = 3.2, Volume = 0.6 } } },
 }
 -- Seconds from one breath to the next.
@@ -34,26 +44,25 @@ local BREATH = 3.4
 local Score = {}
 
 local beds: { [string]: Sound } = {}
-local thud: Sound? = nil
-local lastShot, lastSeconds = 0, 0
 
-local function sound(name: string, file: string, speed: number, looped: boolean): Sound
+local function sound(name: string, file: string, speed: number): Sound
 	local made = Instance.new("Sound")
 	made.Name = "Derelict" .. name
 	made.SoundId = "audio/" .. file
 	made.PlaybackSpeed = speed
-	made.Looped = looped
+	made.Looped = true
 	made.Volume = 0
 	made.Parent = SoundService
 	return made
 end
 
 function Score.Build()
-	beds.Hum = sound("Hum", "tornado-circulation.wav", 0.7, true)
-	beds.Air = sound("Air", "tornado-wind.wav", 0.5, true)
-	beds.Creak = sound("Creak", "tornado-debris.wav", 0.35, true)
-	beds.Breath = sound("Breath", "tornado-wind.wav", 1.25, true)
-	thud = sound("Thud", "tornado-thunder.wav", 0.45, false)
+	beds.Hum = sound("Hum", "tornado-circulation.wav", 0.7)
+	beds.Air = sound("Air", "tornado-wind.wav", 0.5)
+	beds.Creak = sound("Creak", "tornado-debris.wav", 0.35)
+	beds.Breath = sound("Breath", "tornado-wind.wav", 1.25)
+	beds.Thud = sound("Thud", "tornado-circulation.wav", 0.35)
+	beds.Click = sound("Click", "tornado-debris.wav", 3)
 	for _, bed in beds do
 		bed:Play()
 	end
@@ -70,6 +79,18 @@ local function breathing(seconds: number): number
 	return 0
 end
 
+-- How far the hits of a shot let a bed through: at once, and then for about `lasts` seconds.
+local function struck(hits: { Hit }?, seconds: number, lasts: number): number
+	local loud = 0
+	for _, hit in hits or {} do
+		local since = seconds - hit.At
+		if since >= 0 and since < lasts * 5 then
+			loud += hit.Volume * math.exp(-since / lasts)
+		end
+	end
+	return loud
+end
+
 -- @param open 0 to 1, how far the picture is out of black.
 function Score.Step(shot: number, seconds: number, open: number)
 	local mix = MIXES[shot] or OUTSIDE
@@ -78,17 +99,8 @@ function Score.Step(shot: number, seconds: number, open: number)
 	beds.Air.Volume = mix.Air * open * 4
 	beds.Creak.Volume = mix.Creak * open * 2
 	beds.Breath.Volume = mix.Breath * open * breathing(seconds) * 5
-	-- A cut lands up to a tenth of a second into its shot. What lies further back in a shot that
-	-- is entered late has been and is not heard.
-	local since = if shot == lastShot and seconds >= lastSeconds then lastSeconds else seconds - 0.11
-	local boom = thud
-	for _, hit in mix.Thuds or {} do
-		if boom ~= nil and hit.At > since and hit.At <= seconds then
-			boom.Volume = hit.Volume * 2.5
-			boom:Play()
-		end
-	end
-	lastShot, lastSeconds = shot, seconds
+	beds.Thud.Volume = struck(mix.Thuds, seconds, 0.2) * open * 3
+	beds.Click.Volume = struck(mix.Clicks, seconds, 0.012) * open * 8
 end
 
 return Score

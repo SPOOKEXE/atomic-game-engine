@@ -51,7 +51,8 @@ end
 
 -- @param origin Where the cable comes out, in the world.
 -- @param aims Places in the world the two lamps shine at: the load, and the wreck beyond it.
-function Drone.Build(parent: Instance, origin: CFrame, aims: { Vector3 }): Drone
+-- @param key Where the light on the load comes from, when that is not the hauler's own place.
+function Drone.Build(parent: Instance, origin: CFrame, aims: { Vector3 }, key: Vector3?): Drone
 	local shell, glass = Kit.Batch(0.7, 91), Kit.Batch(0.7, 92)
 	body(shell)
 	for side = -1, 1, 2 do
@@ -69,6 +70,9 @@ function Drone.Build(parent: Instance, origin: CFrame, aims: { Vector3 }): Drone
 	end
 	for index, aim in aims do
 		local from = origin:PointToWorldSpace(if index == 1 then v(0, 0.06, 0.2) else v(0.2, 0.28, -0.25))
+		if index == 1 and key ~= nil then
+			from = key
+		end
 		local holder = Instance.new("Part")
 		holder.Name = "LightHolder"
 		holder.Size = Vector3.one * 0.01

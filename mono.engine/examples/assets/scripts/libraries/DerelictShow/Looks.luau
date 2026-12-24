@@ -7,6 +7,7 @@
 -- the rendering profile, whose images are made on first use, so `Film.luau` shows each
 -- look once behind black before the film starts.
 local Lighting = game:GetService("Lighting")
+local Contact = require(script.Parent.Contact)
 local Types = require(script.Parent.Types)
 
 export type Look = {
@@ -46,6 +47,8 @@ export type Look = {
 	Lens: { Radius: number, Range: number }?,
 	Rays: { Intensity: number, Radius: number, Threshold: number }?,
 	Fog: { Color: Color3, Start: number, HazeDistance: number }?,
+	-- Shade where things touch, for near shots.
+	Contact: Contact.Look?,
 }
 
 -- The cheaper traced preset, as the film has to hold a frame rate through every cut.
@@ -58,21 +61,21 @@ local LOOKS: { [string]: Look } = {
 	-- Hard sun, no air: deep blacks and a cool lift from the planet.
 	OrbitDay = {
 		Profile = RASTER, Space = "Day", Turn = 20, SunFrom = STATION_SUN, Near = 0.2, Far = 14000, Hand = 0.05,
-		Exposure = -0.25, Contrast = 1.03, Saturation = 1.04,
+		Exposure = -0.38, Contrast = 1.03, Saturation = 1.04,
 		Shadows = Vector3.new(0.94, 1, 1.1), Highlights = Vector3.new(1.03, 1, 0.96),
 		Vignette = 0.25, Grain = 0.25,
 		Bloom = { Intensity = 0.14, Radius = 6, Threshold = 1.1 },
 	},
 	CockpitDay = {
 		Profile = TRACED, Space = "Day", Turn = 20, SunFrom = STATION_SUN, Near = 0.05, Far = 14000, Hand = 0.16,
-		Exposure = -0.1, Contrast = 1.06, Saturation = 1,
+		Exposure = -0.2, Contrast = 1.06, Saturation = 1,
 		Shadows = Vector3.new(0.95, 1, 1.06), Highlights = Vector3.new(1.04, 1, 0.95),
 		Vignette = 0.35, Grain = 0.3,
 		Bloom = { Intensity = 0.2, Radius = 6, Threshold = 1 },
 	},
 	CockpitTunnel = {
 		Profile = TRACED, Space = "Day", Turn = 20, SunFrom = STATION_SUN, Near = 0.05, Far = 14000, Hand = 0.2,
-		Exposure = -0.15, Contrast = 1.08, Saturation = 1,
+		Exposure = -0.25, Contrast = 1.08, Saturation = 1,
 		Shadows = Vector3.new(0.96, 1, 1.04), Highlights = Vector3.new(1.08, 1, 0.88),
 		Vignette = 0.4, Grain = 0.32,
 		Bloom = { Intensity = 0.28, Radius = 7, Threshold = 0.9 },
@@ -90,16 +93,18 @@ local LOOKS: { [string]: Look } = {
 		Lens = { Radius = 3, Range = 1.2 },
 		Rays = { Intensity = 0.35, Radius = 160, Threshold = 1 },
 		Fog = { Color = Color3.fromRGB(120, 116, 104), Start = 1, HazeDistance = 90 },
+		Contact = { Radius = 0.18, Strength = 0.85 },
 	},
 	Machinery = {
 		Profile = TRACED, Space = "Night", Near = 0.05, Far = 400, Hand = 0.18,
 		Ambient = Color3.fromRGB(14, 17, 24),
-		Exposure = 0.2, Contrast = 1.08, Saturation = 1,
+		Exposure = -0.1, Contrast = 1.08, Saturation = 1,
 		Shadows = Vector3.new(0.9, 0.98, 1.14), Highlights = Vector3.new(1.06, 1, 0.92),
 		Vignette = 0.35, Grain = 0.34,
 		Bloom = { Intensity = 0.26, Radius = 7, Threshold = 0.95 },
 		Lens = { Radius = 3, Range = 1.2 },
 		Fog = { Color = Color3.fromRGB(30, 38, 54), Start = 3, HazeDistance = 70 },
+		Contact = { Radius = 0.22, Strength = 0.9 },
 	},
 	-- Blue cold and one warm door.
 	Cryo = {
@@ -119,6 +124,7 @@ local LOOKS: { [string]: Look } = {
 		Shadows = Vector3.new(1.03, 1, 0.97), Highlights = Vector3.new(1.16, 1, 0.78),
 		Vignette = 0.48, Grain = 0.28,
 		Bloom = { Intensity = 0.34, Radius = 8, Threshold = 0.85 },
+		Contact = { Radius = 0.22, Strength = 0.9 },
 	},
 	Workbench = {
 		Profile = TRACED, Space = "Day", Turn = 0, Sun = 0.4, Near = 0.04, Far = 14000, Hand = 0.12,
@@ -128,9 +134,10 @@ local LOOKS: { [string]: Look } = {
 		Vignette = 0.42, Grain = 0.32,
 		Bloom = { Intensity = 0.3, Radius = 7, Threshold = 0.95 },
 		Lens = { Radius = 4.5, Range = 0.5 },
+		Contact = { Radius = 0.12, Strength = 0.7 },
 	},
 	Sunrise = {
-		Profile = RASTER, Space = "Sunrise", Turn = -11, Near = 0.2, Far = 14000, Hand = 0.04,
+		Profile = RASTER, Space = "Sunrise", Turn = -16, Near = 0.2, Far = 14000, Hand = 0.04,
 		Exposure = 0.2, Contrast = 1.1, Saturation = 1.05,
 		Shadows = Vector3.new(1, 1, 1), Highlights = Vector3.new(1.08, 1, 0.9),
 		Vignette = 0.45, Grain = 0.2,
@@ -250,6 +257,7 @@ function Looks.Set(name: string, space: Types.SpaceModule): Look
 	if look.Fog ~= nil then
 		fog.Color, fog.Start, fog.HazeDistance = look.Fog.Color, look.Fog.Start, look.Fog.HazeDistance
 	end
+	Contact.Set(look.Contact)
 	grade:SetMaterialParameter("exposure", 2 ^ look.Exposure)
 	grade:SetMaterialParameter("contrast", look.Contrast)
 	grade:SetMaterialParameter("saturation", look.Saturation)

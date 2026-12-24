@@ -28,18 +28,27 @@ Avionics.Front = CFrame.new(FACE - 0.045, SLOT_Y, SLOT_Z) * OUT
 Avionics.Handle = Avionics.Front * CFrame.new(0, -0.005, 0.082)
 Avionics.Brace = CFrame.new(FACE - 0.13, 1.42, -1.85) * OUT * CFrame.Angles(math.pi / 2, 0, 0)
 
+-- Where dirt lies on the wall; panels and fittings add theirs as they are built.
+local soils: { Frost.Soil } = {}
+local function soil(patch: Patch, u: number, w: number, width: number, height: number, round: boolean?)
+	table.insert(soils, { At = patch.At(u, w, if round then 0.003 else 0.0018), Width = width, Height = height, Round = round })
+end
+
 -- A white panel with screws between two corners given as set Z and height.
 local function panel(batch: Batch, wall: Patch, z0: number, y0: number, z1: number, y1: number, surface: string?, depth: number?): Patch
 	local gap, deep = 0.006, depth or 0.03
 	local w, h = z1 - z0 - gap * 2, y1 - y0 - gap * 2
 	local at = wall.At(z0 + gap - FAR_END + w / 2, y0 + gap + h / 2, 0)
 	Kit.Shape.Panel(batch, surface or "White", at, w, h, { Depth = deep, Bevel = 0.006, Screws = 0.42, ScrewSize = 0.008 })
-	return Kit.Greeble.Part(wall, z0 + gap - FAR_END, y0 + gap, z1 - gap - FAR_END, y1 - gap, deep)
+	local face = Kit.Greeble.Part(wall, z0 + gap - FAR_END, y0 + gap, z1 - gap - FAR_END, y1 - gap, deep)
+	soil(face, w / 2, h / 2, w, h)
+	return face
 end
 
 -- An amber level of small lamps in a dark housing, with a switch plate beside it.
 local function level(batch: Batch, patch: Patch, u: number, w: number, lit: number)
 	local Shape, Greeble = Kit.Shape, Kit.Greeble
+	soil(patch, u + 0.01, w - 0.05, 0.36, 0.4, true)
 	Kit.Piece(batch)
 	Shape.Plate(batch, "White", patch, u - 0.1, w - 0.08, u - 0.03, w + 0.09, 0.014, 0.004)
 	Shape.Box(batch, "Metal", patch.At(u - 0.065, w + 0.01, 0.022), v(0.026, 0.018, 0.018), 0.004)
@@ -58,6 +67,7 @@ local function socket(batch: Batch, patch: Patch, u: number, w: number, radius: 
 	local Shape = Kit.Shape
 	local at = patch.At(u, w, 0)
 	local out = at * CFrame.Angles(math.pi / 2, 0, 0)
+	soil(patch, u, w - radius, radius * 5, radius * 8, true)
 	Kit.Piece(batch)
 	Shape.Cylinder(batch, "Metal", out * CFrame.new(0, 0.008, 0), radius * 1.35, 0.016)
 	Shape.Cylinder(batch, surface, out * CFrame.new(0, 0.035, 0), radius, 0.05)
@@ -76,8 +86,8 @@ local function dark(batch: Batch, wall: Patch, z0: number, y0: number, z1: numbe
 	return Kit.Greeble.Part(wall, z0 - FAR_END, y0, z1 - FAR_END, y1, deep)
 end
 
--- The wall itself, round the opening of the slot.
-local function wall(batch: Batch)
+-- The wall itself, round the opening of the slot. `plates` is for brushed steel in the open.
+local function wall(batch: Batch, plates: Batch)
 	local Shape, Greeble, Mark = Kit.Shape, Kit.Greeble, Kit.Mark
 	local face = Shape.FlatPatch(CFrame.new(FACE, TOP / 2, (FAR_END + NEAR_END) / 2) * OUT, NEAR_END - FAR_END, TOP)
 	-- What the panels are screwed to: dark, seen in the seams, open where the slot is.
@@ -141,11 +151,33 @@ local function wall(batch: Batch)
 		{ c[3] + 0.01, a - 0.004, 0.87, 1.65 }, { b + 0.004, c[4] - 0.01, 0.87, 1.65 },
 		{ a - 0.004, b + 0.004, 0.87, OPEN_LOW - 0.004 }, { a - 0.004, b + 0.004, OPEN_HIGH + 0.004, 1.65 },
 	} do
-		Kit.Piece(batch)
-		Shape.Box(batch, "White", CFrame.new(FACE - 0.02, (part[3] + part[4]) / 2, (part[1] + part[2]) / 2), v(0.045, part[4] - part[3], part[2] - part[1]), 0.004)
+		-- The side towards the lamp is bare steel.
+		local bare = part[1] > SLOT_Z
+		local into = if bare then plates else batch
+		Kit.Piece(into)
+		Shape.Box(into, if bare then "Aluminium" else "White", CFrame.new(FACE - 0.02, (part[3] + part[4]) / 2, (part[1] + part[2]) / 2), v(0.045, part[4] - part[3], part[2] - part[1]), 0.004)
 	end
 	Shape.Doorway(batch, CFrame.new(FACE - 0.02, (OPEN_LOW + OPEN_HIGH) / 2, SLOT_Z) * OUT, OPEN_WIDE - 0.03, frameHigh - 0.03, { Corner = 0.03, Frame = 0.035, Depth = 0.09, Bolts = 0.16, Surface = "Metal" })
 	local slot = Greeble.Part(face, 0, 0, NEAR_END - FAR_END, TOP, 0.0425)
+	soil(slot, SLOT_Z - FAR_END, (OPEN_HIGH + 1.654) / 2, c[4] - c[3] - 0.02, 1.65 - OPEN_HIGH)
+	soil(slot, SLOT_Z - FAR_END, (OPEN_LOW + 0.866) / 2, OPEN_WIDE, OPEN_LOW - 0.874)
+	soil(slot, b + 0.12 - FAR_END, 1.26, c[4] - b - 0.014, 0.78)
+	soil(slot, b + 0.09 - FAR_END, 1.2, 0.2, 0.5, true)
+	-- Steel straps cover the joints of the columns near the lamp, and brackets the frame's upper edge.
+	for _, z in { c[4], c[5], c[6] } do
+		Kit.Piece(plates)
+		Shape.Plate(plates, "Aluminium", face, z - 0.021 - FAR_END, 0.88, z + 0.021 - FAR_END, 1.645, 0.036, 0.004)
+		for screw = 0, 4 do
+			Shape.Screw(batch, "Metal", face.At(z - FAR_END, 0.92 + screw * 0.17, 0.036), 0.007)
+		end
+	end
+	for _, z in { SLOT_Z - 0.22, SLOT_Z + 0.2 } do
+		Kit.Piece(plates)
+		Shape.Plate(plates, "Aluminium", slot, z - 0.055 - FAR_END, 1.588, z + 0.055 - FAR_END, 1.634, 0.012, 0.004)
+		for hand = -1, 1, 2 do
+			Shape.Screw(batch, "Metal", slot.At(z + hand * 0.036 - FAR_END, 1.611, 0.012), 0.008)
+		end
+	end
 	for _, z in { c[3] + 0.08, c[4] - 0.08 } do
 		for _, y in { 0.93, 1.59 } do
 			Shape.Screw(batch, "Metal", slot.At(z - FAR_END, y, 0), 0.022)
@@ -163,9 +195,6 @@ local function wall(batch: Batch)
 		Mark.Arrow(batch, "InkYellow", Greeble.Part(slot, 0, 0, 1, 1, 0.056), b + 0.09 - FAR_END, 1.225 + arrow * 0.04, 0.026, 90)
 	end
 	Mark.Text(batch, slot, SLOT_Z - FAR_END, 0.965, "REC 02  PULL TO RELEASE", { Height = 0.022 })
-	for bolt = 0, 6 do
-		Shape.Screw(batch, "Metal", slot.At(a + 0.05 + bolt * 0.097 - FAR_END, 1.61, 0), 0.009)
-	end
 
 	-- Under and beside the slot, where hands work: lamp rows, a number plate, and three plugs whose
 	-- leads hang down in a bundle.
@@ -179,6 +208,7 @@ local function wall(batch: Batch)
 		local z, y = b + 0.18, 1.46 - plug * 0.115
 		local at = slot.At(z - FAR_END, y, 0)
 		local out = at * CFrame.Angles(math.pi / 2, 0, 0)
+		soil(slot, z - FAR_END, y - 0.02, 0.16, 0.2, true)
 		Kit.Piece(batch)
 		Shape.Cylinder(batch, "Aluminium", out * CFrame.new(0, 0.008, 0), 0.034, 0.016)
 		Shape.Cylinder(batch, if plug == 1 then "Orange" else "Black", out * CFrame.new(0, 0.035, 0), 0.024, 0.045)
@@ -204,8 +234,9 @@ local function wall(batch: Batch)
 	for _, u in { 0.15, 0.61 } do
 		Shape.Box(batch, "Metal", bay.At(u, 0.64, 0.035), v(0.05, 0.09, 0.075), 0.008)
 	end
-	Mark.Text(batch, bay, 0.38, 0.47, "DATA CORE", { Height = 0.062 })
-	Mark.Text(batch, bay, 0.38, 0.37, "BAY 02", { Height = 0.062 })
+	Mark.Text(batch, bay, 0.38, 0.47, "DATA CORE", { Height = 0.04 })
+	Mark.Text(batch, bay, 0.38, 0.41, "BAY 02", { Height = 0.04 })
+	soil(bay, 0.38, 0.6, 0.76, 0.42, true)
 	Mark.Stripes(batch, "InkBlack", bay, 0.09, 0.25, 0.67, 0.3)
 	Shape.Box(batch, "Black", bay.At(0.38, 0.09, 0.05), v(0.68, 0.03, 0.12), 0.008)
 	for index, kind in { "Metal", "Aluminium", "Orange", "Black" } do
@@ -247,12 +278,11 @@ local function wall(batch: Batch)
 	end
 	local name = panel(batch, face, c[3], 1.66, c[5], 2.28)
 	-- The station's name sits low on it, for the camera cuts the wall above.
-	Mark.Band(batch, "InkOrange", name, 0.012, 0.012, name.Width - 0.012, 0.27)
-	Mark.Text(batch, name, 0.7, 0.14, "KR-209", { Height = 0.16, Weight = 0.15 })
-	Mark.Warning(batch, "InkBlack", name, 0.14, 0.14, 0.16)
-	Mark.Stripes(batch, "InkBlack", name, 1.16, 0.08, 1.88, 0.2)
-	Mark.Text(batch, name, 0.62, 0.37, "AVIONICS - A4", { Height = 0.08 })
-	Mark.Text(batch, name, 1.5, 0.37, "HALCYON", { Height = 0.05 })
+	Mark.Text(batch, name, 0.62, 0.062, "AVIONICS - A4", { Height = 0.046 })
+	Mark.Text(batch, name, 1.42, 0.062, "HALCYON", { Height = 0.03 })
+	Mark.Band(batch, "InkOrange", name, 0.012, 0.12, name.Width - 0.012, 0.31)
+	Mark.Text(batch, name, 0.66, 0.215, "KR-209", { Height = 0.095, Weight = 0.14 })
+	Mark.Warning(batch, "InkBlack", name, 0.32, 0.215, 0.1)
 	panel(batch, face, c[5], 1.66, c[6], 2.28)
 	panel(batch, face, c[6], 1.66, c[8], 2.28)
 	-- Over it ducts and dark trays that end the picture above.
@@ -454,8 +484,9 @@ local function tell(out: number, power: number)
 end
 
 function Avionics.Build(parent: Instance, origin: CFrame)
-	local front = Kit.Batch(1, 91)
-	wall(front)
+	table.clear(soils)
+	local front, plates = Kit.Batch(1, 91), Kit.Batch(1, 94)
+	wall(front, plates)
 	local glow = Kit.Batch(1, 92)
 	cavity(front, glow)
 	-- The catwalk under the feet, with its kerb, and the yellow rail to the hall.
@@ -485,7 +516,15 @@ function Avionics.Build(parent: Instance, origin: CFrame)
 		{ Batch = front, Parent = parent, Origin = origin, Options = { Name = "Avionics" } },
 		{ Batch = glow, Parent = parent, Origin = origin, Options = { Name = "SlotLamps", Shadow = false } },
 		{ Batch = box, Parent = parent, Origin = home, Options = { Name = "Module" } },
+		{ Batch = plates, Parent = parent, Origin = origin, Options = { Name = "Plates" } },
 	})
+	parts[4].Aluminium.MaterialInstance = Frost.Brushed(Kit.Span("Aluminium"))
+	-- Old paint, not paper: the lamp makes it warm, and its bright places are where that rakes.
+	parts[1].White.Color = Color3.new(0.82, 0.8, 0.77)
+	parts[1].InkOrange.Color = Color3.new(0.76, 0.43, 0.06)
+	local dirt = Frost.Grime("WallGrime", soils)
+	Frost.Settle()
+	Frost.Place(dirt, parent, origin)
 	parts[1].DiamondPlate.MaterialInstance = Frost.Tread(Kit.Span("DiamondPlate"))
 	lamps = parts[2].LampAmber
 	lampPower = parts[2].LampAmber.EmissiveStrength

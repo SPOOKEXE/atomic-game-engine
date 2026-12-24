@@ -8,6 +8,7 @@
 #include <engine/core/Arguments.hpp>
 #include <engine/net/ConditionOptions.hpp>
 #include <engine/net/Conditions.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -134,9 +135,8 @@ TEST_CASE("a profile file that is wrong anywhere is refused whole", "[net][condi
 TEST_CASE("the example profile file in the guide is one the engine reads", "[net][conditions]") {
 	std::vector<NetworkProfile> profiles;
 	std::string error;
-	const bool read = LoadProfiles(
-		std::filesystem::path(MONO_SOURCE_ROOT) / "docs/engine/network-profiles.txt", profiles, error
-	);
+	const bool read =
+		LoadProfiles(engine::testing::SourceRoot() / "docs/engine/network-profiles.txt", profiles, error);
 	INFO(error);
 	REQUIRE(read);
 	REQUIRE(profiles.size() == 3);
@@ -146,7 +146,7 @@ TEST_CASE("the example profile file in the guide is one the engine reads", "[net
 	CHECK_FALSE(profiles[2].Up.LossChance > 0.0f);
 
 	// The guide names every preset and every key.
-	std::ifstream file(std::filesystem::path(MONO_SOURCE_ROOT) / "docs/engine/NETWORK_SIMULATION.md");
+	std::ifstream file(engine::testing::SourceRoot() / "docs/engine/NETWORK_SIMULATION.md");
 	const std::string guide(std::istreambuf_iterator<char>(file), {});
 	for (const NetworkProfile &preset : PresetProfiles()) {
 		INFO(preset.Name);
