@@ -110,7 +110,7 @@ local function debris(parent: Instance)
 			end
 		end)
 	end
-	Forms.Together(jobs)
+	Kit.Together(jobs)
 end
 
 -- Tells the astronaut's clips where the things they touch stand, when that library is there
@@ -174,7 +174,7 @@ local function build(parent: Instance, frame: CFrame)
 			table.insert(loads, { Shot = shot, Parts = rests, Cable = cable, Drone = drone, Hoist = hoist })
 		end)
 	end
-	Forms.Together(jobs)
+	Kit.Together(jobs)
 	touch(assert(shop).Robot)
 	local function cast(part: Instance, first: number, last: number)
 		if part:IsA("BasePart") and (part :: BasePart).CastShadow then
@@ -249,10 +249,8 @@ end
 local function dress(shot: number, hull: Hull.Lamps, room: Shop.Shop)
 	dressed = shot
 	local outside = shot <= 11
-	for _, lamps in { hull.Foot :: { Light }, hull.Far } do
-		for _, lamp in lamps do
-			lamp.Enabled = outside
-		end
+	for _, lamp in hull.All do
+		lamp.Light.Enabled = outside and (lamp.Shot == nil or lamp.Shot == shot)
 	end
 	for _, lamp in room.Lights do
 		lamp.Enabled = not outside
@@ -309,9 +307,11 @@ local function step(shot: number, seconds: number)
 	end
 	shade(shot)
 	if shot <= 11 then
-		-- The second lamp is loose and dips now and then.
+		-- One lamp of each shot is loose and dips now and then.
 		local dip = math.max(0, math.sin(seconds * 2.3) * math.sin(seconds * 7.1) - 0.55) * 1.4
-		hull.Foot[2].Brightness = 3.2 * (1 - dip)
+		for _, light in hull.Loose do
+			light.Brightness = Hull.FootBright[shot] * (1 - dip)
+		end
 		for _, load in loads do
 			if load.Shot == shot then
 				hang(load, seconds)
