@@ -33,7 +33,8 @@ namespace {
 	constexpr int FRAMES = 90;
 
 	// Three boxes on black: a mesh with its own picture, a skinned one with
-	// another, and one whose picture is nowhere.
+	// another, and one whose picture is nowhere. The outer two stand where each
+	// keeps to its third of the client's picture and of Studio's wider one.
 	constexpr std::string_view SCENE = R"(
 local wall = Instance.new("Part")
 wall.Anchored = true
@@ -52,8 +53,8 @@ local function place(kind: string, name: string, x: number)
 	return part
 end
 
-place("MeshPart", "box", -3)
-place("MeshPart", "bare", 3)
+place("MeshPart", "box", -5.5)
+place("MeshPart", "bare", 5.5)
 local arm = place("SkinnedMeshPart", "arm", 0)
 local bone = Instance.new("Bone")
 bone.Name = "Root"
@@ -222,6 +223,8 @@ TEST_CASE("Studio draws shipped meshes with no content source", "[studio][gpu][c
 	options.Headless = true;
 	options.MaximumFrames = FRAMES;
 	options.Demo = "Shipped.luau";
+	// A demo's world is empty until it runs.
+	options.StartIn = studio::RunMode::Server;
 	options.CaptureWorld = "Shipped";
 	options.CameraStart = "0,0,8";
 	options.Capture = program.Root / "studio.bmp";
