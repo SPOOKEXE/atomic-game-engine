@@ -50,7 +50,8 @@ end
 local beacon: Part? = nil
 local home = CFrame.identity
 
-local function lamp(parent: Instance, name: string, at: Vector3, colour: Color3, brightness: number, range: number): Part
+-- An unseen part at `at` that carries a light.
+local function holder(parent: Instance, name: string, at: Vector3, light: Light): Part
 	local part = Instance.new("Part")
 	part.Name = name
 	part.Size = Vector3.one * 0.02
@@ -59,13 +60,17 @@ local function lamp(parent: Instance, name: string, at: Vector3, colour: Color3,
 	part.Anchored = true
 	part.CanCollide, part.CastShadow = false, false
 	part.Parent = parent
+	light.Parent = part
+	return part
+end
+
+local function lamp(parent: Instance, name: string, at: Vector3, colour: Color3, brightness: number, range: number)
 	local light = Instance.new("PointLight")
 	light.Color = colour
 	light.Brightness = brightness
 	light.Range = range
 	light.Shadows = false
-	light.Parent = part
-	return part
+	holder(parent, name, at, light)
 end
 
 local function build(parent: Instance, origin: CFrame)
@@ -132,11 +137,6 @@ local function build(parent: Instance, origin: CFrame)
 	lamp(parent, "RoomWarm", v(1.4, 1.2, far - 2), Color3.fromRGB(255, 196, 124), 4, 4)
 
 	-- The lamp that turns, on the bulkhead of the first doorway.
-	local turning = lamp(parent, "Beacon", v(-1.24, 1.98, -Plan.Bay + 0.33), Color3.new(), 0, 0.1)
-	local old = turning:FindFirstChildOfClass("PointLight")
-	if old ~= nil then
-		old:Destroy()
-	end
 	local spot = Instance.new("SpotLight")
 	spot.Color = Color3.fromRGB(255, 34, 20)
 	spot.Angle = 80
@@ -144,20 +144,26 @@ local function build(parent: Instance, origin: CFrame)
 	spot.Brightness = 5
 	spot.Shadows = true
 	spot.Face = Enum.NormalId.Front
-	spot.Parent = turning
-	beacon = turning
+	beacon = holder(parent, "Beacon", v(-1.24, 1.98, -Plan.Bay + 0.33), spot)
 
-	Beams.Build(parent, origin)
-	Forms.Ready()
-
+	-- Without the astronaut, or with a broken one, the passage stands all the same.
 	local astronaut = script.Parent:FindFirstChild("DerelictAstronaut")
 	if astronaut ~= nil then
-		local places = (require(astronaut :: any) :: any).Places
-		-- The palm lies on the third locker, fingers up and ahead.
-		local palm = CFrame.fromMatrix(v(-1.146, PUSH.Y + 0.12, PUSH.Z + 0.05), v(0, 0.42, 0.9).Unit, Vector3.xAxis)
-		places("PushOff", { Wall = origin * palm })
-		places("CatchPhoto", { Photo = origin * PICTURE })
+		local fine, problem = pcall(function()
+			local places = (require(astronaut :: any) :: any).Places
+			-- The palm lies on the third locker, fingers up and ahead.
+			local palm = CFrame.fromMatrix(v(-1.146, PUSH.Y + 0.12, PUSH.Z + 0.05), v(0, 0.42, 0.9).Unit, Vector3.xAxis)
+			places("PushOff", { Wall = origin * palm })
+			places("CatchPhoto", { Photo = origin * PICTURE })
+		end)
+		if not fine then
+			warn(`Derelict: the passage has no astronaut to place: {problem}`)
+		end
 	end
+
+	Forms.Ready()
+	-- Last, because the pass lives in Lighting: it must not outlive a build that failed.
+	Beams.Build(parent, origin)
 end
 
 local function step(shot: number, seconds: number)
