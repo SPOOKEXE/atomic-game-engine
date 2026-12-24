@@ -365,11 +365,13 @@ local function build(parent: Instance, origin: CFrame)
 	local rig, stock = Gantry.Stock(), Tug.Stock()
 	local made = os.clock()
 	Stock.Finish()
+	task.wait()
 	gantry = Gantry.Build(parent, origin * GANTRY, rig)
 	for _, line in tethers do
 		line.Parts = Gantry.Tubes("Tether", parent, 84, line.Radius, Stock.Shade(214, 202, 178))
 	end
 	for shot, flight in FLIGHTS do
+		task.wait()
 		cabins[shot] = Tug.Build(parent, stock, flight.Title)
 	end
 	print(string.format("Derelict: exterior built %d triangles in %.2f s and placed them in %.2f s, %d stand in %d parts, %d kinds",
@@ -504,7 +506,7 @@ local Exterior: Types.SetModule = {
 			Cues = { { At = 0, Clip = "Tether", From = TETHERED, To = TETHERED_TO } },
 		},
 		{
-			Id = 3, Seconds = 5, Look = "OrbitDay",
+			Id = 3, Seconds = 5, Look = "GantryDay",
 			Keys = aboard(GANTRY, GANTRY, v3(1.4, 1.98, 1.72), v3(1.24, 2.02, 1.66), v3(-0.16, 1.5, -1.6), v3(-0.16, 1.62, -1.6), 50, 2.1, -8),
 			Cues = { { At = 0, Clip = "GripRail", From = GANTRY * HIPS } },
 		},

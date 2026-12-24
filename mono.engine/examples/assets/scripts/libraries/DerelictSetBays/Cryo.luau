@@ -468,10 +468,9 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	leads(left)
 	task.wait()
 	local rim = Frost.Rim(OPEN_WIDE + 0.06, OPEN_TALL + 0.06, CORNER + 0.03, 0.012)
-	local ices = {
-		Frost.Grow("RimIce", rim, { Seed = 3, Many = 2300, Long = 0.017, Crust = 0.0065 }),
-		Frost.Grow("RimIceB", rim, { Seed = 8, Many = 2100, Long = 0.02, Crust = 0.0055 }),
-	}
+	local ice = Frost.Grow("RimIce", rim, { Seed = 3, Many = 2300, Long = 0.017, Crust = 0.0065 })
+	task.wait()
+	local ices = { ice, Frost.Grow("RimIceB", rim, { Seed = 8, Many = 2100, Long = 0.02, Crust = 0.0055 }) }
 	task.wait()
 	local panes = {
 		Frost.Pane("Pane", OPEN_WIDE + 0.03, OPEN_TALL + 0.03, CORNER, 0.07, 0.31),

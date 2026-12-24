@@ -32,13 +32,16 @@ function Figure.Build(): Parts
 		Cloth.Sleeve(sheet, side, morphs)
 		Gear.Wrist(sheet, side)
 	end
+	task.wait()
 	Gear.WristUnit(sheet)
 	Cloth.Body(sheet)
+	task.wait()
 	for _, side in SIDES do
 		Cloth.Leg(sheet, side, morphs)
 		Gear.Leg(sheet, side)
 		Gear.Boot(sheet, side)
 	end
+	task.wait()
 	Gear.Helmet(sheet)
 	Gear.Chest(sheet)
 	Gear.Backpack(sheet)
@@ -55,7 +58,10 @@ function Figure.Meshes(): (EditableMesh, EditableMesh)
 		return figure, torchMesh
 	end
 	local parts = Figure.Build()
+	-- Each of these is work for some ticks, and a film that loads in one piece stands still.
+	task.wait()
 	local body = Sheet.Commit(parts.Sheet, Figure.HALF, Rig.ORIGIN, "AstronautBody")
+	task.wait()
 	for name, morph in parts.Morphs do
 		(body :: any):SetMorphTarget(name, morph.Vertices, morph.Moves)
 	end

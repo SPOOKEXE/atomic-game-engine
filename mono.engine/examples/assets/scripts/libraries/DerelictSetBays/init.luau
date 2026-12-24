@@ -154,9 +154,10 @@ local BAYS: Types.SetModule = {
 			Seconds = 6.7,
 			Look = "Cryo",
 			Keys = {
-				{ At = 0, Eye = v(X - 0.8, 1.5, 1.9), Aim = v(X + 0.32, 0.98, -4), Fov = 50, Focus = 3 },
-				{ At = 0.5, Eye = v(X - 0.72, 1.49, 0.4), Aim = v(X + 0.32, 0.98, -5.5), Fov = 50, Focus = 3.5 },
-				{ At = 1, Eye = v(X - 0.6, 1.46, -1.1), Aim = v(X + 0.12, 1.0, -7), Fov = 48, Focus = 5 },
+				-- Tilted down enough for the boots to be seen on the floor above the lower bar.
+				{ At = 0, Eye = v(X - 0.8, 1.52, 2.15), Aim = v(X + 0.32, 0.7, -4), Fov = 51, Focus = 3 },
+				{ At = 0.5, Eye = v(X - 0.71, 1.52, 0.52), Aim = v(X + 0.29, 0.66, -5.45), Fov = 52, Focus = 3.5 },
+				{ At = 1, Eye = v(X - 0.59, 1.5, -1.1), Aim = v(X + 0.08, 0.68, -7), Fov = 52, Focus = 5 },
 			},
 			Cues = { { At = 0, Clip = "TorchWalk", From = stand(Cryo.Walker(0), v(0, 0, -1)), To = stand(Cryo.Walker(6.7), v(0, 0, -1)) } },
 		},
