@@ -267,7 +267,7 @@ function Robot.Build(parent: Instance, origin: CFrame): Robot
 
 	local cover = Kit.Batch(1, 12)
 	lid(cover)
-	Forms.Put(cover, model, origin * at(0, 0.262, -0.142) * turned(rad(-14), 0, 0), put)
+	Forms.Put(cover, model, origin * at(0, 0.262, -0.142) * turned(rad(-32), 0, 0), put)
 
 	local bar = Kit.Batch(1, 3)
 	for step = -4, 4 do

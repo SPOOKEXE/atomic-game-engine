@@ -266,16 +266,16 @@ local BREACH: Types.SetModule = {
 		{
 			Id = 12, Seconds = 6.6, Look = "Workbench",
 			Keys = {
-				key(SHOP, 0, v(-0.66, 1.37, -0.64), v(0.05, 1.25, -0.5), 46, 0, 0.6),
-				key(SHOP, 1, v(-0.6, 1.33, -0.6), v(0.05, 1.21, -0.5), 46, 0, 0.55),
+				key(SHOP, 0, v(-0.72, 1.4, -0.5), v(0.05, 1.25, -0.5), 46, 0, 0.62),
+				key(SHOP, 1, v(-0.66, 1.33, -0.47), v(0.04, 1.19, -0.49), 46, 0, 0.55),
 			},
 			Cues = { { At = 0, Clip = "FitChip", From = SHOP * FIT } },
 		},
 		{
 			Id = 13, Seconds = 5, Look = "Workbench",
 			Keys = {
-				key(SHOP, 0, READ:PointToWorldSpace(v(-0.36, 0.8, 0.02)), READ:PointToWorldSpace(v(0.02, 0.44, -0.4)), 44, 0, 0.45),
-				key(SHOP, 1, READ:PointToWorldSpace(v(-0.33, 0.77, -0.02)), READ:PointToWorldSpace(v(0.02, 0.44, -0.4)), 44, 0, 0.42),
+				key(SHOP, 0, READ:PointToWorldSpace(v(0.29, 0.76, -0.17)), READ:PointToWorldSpace(v(0.0, 0.48, -0.41)), 46, 0, 0.4),
+				key(SHOP, 1, READ:PointToWorldSpace(v(0.25, 0.72, -0.21)), READ:PointToWorldSpace(v(0.0, 0.47, -0.42)), 46, 0, 0.35),
 			},
 			Cues = { { At = 0, Clip = "ReadWrist", From = SHOP * READ } },
 		},

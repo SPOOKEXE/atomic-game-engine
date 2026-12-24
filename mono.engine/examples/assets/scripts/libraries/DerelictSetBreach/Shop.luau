@@ -92,6 +92,7 @@ local function room(batch: Batch)
 	rail(batch, backWall, 0.74, 1.12, 1.98)
 
 	local side = porthole(batch)
+	Shape.Box(batch, "Black", ENDWALL * at((BACK + PORT.X + side) / 2, BENCH / 2, -0.03), v(PORT.X + side - BACK, BENCH, 0.05), 0.004)
 	Shape.Box(batch, "Black", ENDWALL * at((PORT.X + side + 1.75) / 2, TOP / 2, -0.07), v(1.75 - PORT.X - side, TOP, 0.05), 0.004)
 	boards(batch, ENDWALL, BACK, PORT.X - side, BENCH, TOP)
 	boards(batch, ENDWALL, PORT.X - side, PORT.X + side, PORT.Y + side, TOP)
@@ -290,7 +291,7 @@ end
 
 -- The station far outside, seen through the pane: three rings on a spine, one of them torn.
 local function outside(parent: Instance, origin: CFrame)
-	local batch = Kit.Batch(0.25, 78)
+	local batch = Kit.Batch(0.1, 78)
 	local place = at(0, 0, 0)
 	for index, x in { -15, -1, 13 } do
 		Shape.Ring(batch, "Hull", place * at(x, 0, 0) * turned(0, QUARTER, 0), 6, 2.2, 0.8, { From = if index == 3 then 250 else 0, Degrees = if index == 3 then 320 else 360 })
@@ -330,7 +331,7 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 	task.wait()
 
 	local function set(name: string, seed: number, place: CFrame, build: (batch: Batch) -> (), tints: { [string]: Color3 }?)
-		local batch = Kit.Batch(1, seed)
+		local batch = Kit.Batch(0.7, seed)
 		build(batch)
 		Forms.Put(batch, model, origin * place, { Scale = 0.1, Grain = 2, Name = name, Tints = tints })
 	end

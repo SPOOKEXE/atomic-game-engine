@@ -17,7 +17,7 @@ local RADIUS = 4
 -- The axis of the hull in set space, by x and y.
 local AXIS = v(2.2, 1.6, 0)
 -- The hull starts behind the camera, is open to TEAR_END and ends at a wall at FAR.
-local NEAR, TEAR_END, FAR = 7.2, -15.2, -28
+local NEAR, TEAR_END, FAR = 2.4, -15.2, -28
 -- Metres from one frame of the hull to the next, and of the first one.
 local BAY = 1.6
 local WALK_LEFT, WALK_RIGHT = -1.3, 1.12
@@ -489,7 +489,7 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	Forms.Put(shell, model, origin, { Name = "Shell" })
 	task.wait()
 
-	local ribs, rags = Kit.Batch(0.75, 32), Kit.Batch(1, 33)
+	local ribs, rags = Kit.Batch(0.6, 32), Kit.Batch(1, 33)
 	frames(ribs, rags)
 	Forms.Put(ribs, model, origin, { Name = "Frames" })
 	task.wait()
@@ -504,9 +504,9 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 		bay(lining, index, z, z - BAY)
 		local place = v(WALK_LEFT + 0.1, 0.0, z - BAY / 2)
 		-- Two are dead, or the row looks strung up.
-		if index ~= 4 and index ~= 9 then
+		if index ~= 1 and index ~= 6 then
 			footLamp(lining, at(place))
-			table.insert(places, place + v(0.12, 0.16, 0))
+			table.insert(places, place + v(0.24, 0.24, 0))
 		end
 		z -= BAY
 	end
@@ -544,10 +544,30 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 		return light
 	end
 	for order, place in places do
-		table.insert(lamps.Foot, lamp(place, Color3.fromRGB(255, 150, 52), 2.6, 3.4, order >= 3 and order <= 6))
+		table.insert(lamps.Foot, lamp(place, Color3.fromRGB(255, 150, 52), 2.6, 3.4, order <= 4))
 	end
 	table.insert(lamps.Far, lamp(v(2.6, 3.6, FAR + 1.6), Color3.fromRGB(196, 220, 255), 5, 8, false))
 	table.insert(lamps.Far, lamp(v(0, 2.1, FAR + 0.9), Color3.fromRGB(255, 176, 90), 3, 4, false))
+	-- A work light on the ribs behind the camera, for the crate and whoever moves it.
+	local from, to = v(-0.45, 3.55, 1.95), v(2.6, 1.1, -2)
+	local flood = Instance.new("SpotLight")
+	flood.Face = Enum.NormalId.Front
+	flood.Angle = 48
+	flood.Color = Color3.fromRGB(255, 198, 138)
+	flood.Brightness = 8
+	flood.Range = 9
+	flood.Shadows = true
+	local mount = Instance.new("Part")
+	mount.Name = "LightHolder"
+	mount.Size = Vector3.one * 0.02
+	mount.Transparency = 1
+	mount.Anchored = true
+	mount.CanCollide = false
+	mount.CastShadow = false
+	mount.CFrame = origin * CFrame.lookAt(from, to)
+	mount.Parent = model
+	flood.Parent = mount
+	table.insert(lamps.Far, flood)
 	return lamps
 end
 
