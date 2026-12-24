@@ -35,14 +35,6 @@ local function add(parent: Instance, parts: { BasePart }, drifts: { [number]: Dr
 	table.insert(things, { Parts = kept, Drifts = drifts })
 end
 
--- Makes a thing of what `make` answers, beside the others, since every part waits for its mesh.
-local function thing(parent: Instance, make: (Instance) -> { BasePart }, drifts: { [number]: Drift })
-	Forms.Start("adrift", function()
-		add(parent, make(parent), drifts)
-		return true
-	end)
-end
-
 local function placed(parent: Instance, batch: any, name: string, tints: { [string]: Color3 }?): { BasePart }
 	local list = {}
 	for surface, part in Kit.Place(batch, parent, CFrame.identity, { Name = name }) do
@@ -195,9 +187,7 @@ local function motes(parent: Instance, origin: CFrame)
 	end
 	local mesh = Instance.new("EditableMesh")
 	mesh.Name = "Dust"
-	Forms.Start("Dust", function()
-		return mesh:SetGeometryFromBuffer({ VertexCount = count * 4 + 2, IndexFormat = "u32", Stride = stride, Position = 0, Normal = 12, Attribute0 = 24 }, vertices, indices)
-	end)
+	assert(mesh:SetGeometryFromBuffer({ VertexCount = count * 4 + 2, IndexFormat = "u32", Stride = stride, Position = 0, Normal = 12, Attribute0 = 24 }, vertices, indices), "Dust: the geometry was refused")
 	local shader = Instance.new("ShaderScript")
 	shader.Name = "DerelictMotes"
 	local sun = Plan.Sun
@@ -233,35 +223,41 @@ end
 
 -- -----------------------------------------------------------------------------------------
 
-function Adrift.Build(parent: Instance, origin: CFrame)
+-- Adds the making of all that floats to `jobs`, which the caller runs side by side.
+function Adrift.Build(parent: Instance, origin: CFrame, jobs: { () -> () })
 	home = origin
 	table.clear(things)
-	thing(parent, bag, {
+	local function thing(make: (Instance) -> { BasePart }, drifts: { [number]: Drift })
+		table.insert(jobs, function()
+			add(parent, make(parent), drifts)
+		end)
+	end
+	thing(bag, {
 		[6] = { At = turned(-0.74, 1.2, 1.5, -10, 24, 7), Go = v(0.012, 0.01, -0.012), Axis = v(0.5, 0.8, 0.2), Turn = 3.6 },
 		[7] = { At = turned(0.55, 0.62, -7.4, 30, 60, 20), Go = v(-0.02, 0.01, 0.02), Axis = v(0.2, 0.9, 0.4), Turn = 7 },
 	})
-	thing(parent, function()
+	thing(function()
 		return { Papers.Sheet("Plan", 0.2, 0.02) }
 	end, {
 		[6] = { At = turned(-0.78, 1.82, 1.2, 12, 34, -14), Go = v(0.008, 0.012, 0.006), Axis = v(0.3, 0.2, 0.9), Turn = 3 },
 		[7] = { At = turned(0.45, 1.05, -3.9, 24, -36, 30), Go = v(0.02, -0.012, 0.03), Axis = v(0.6, 0.6, 0.3), Turn = 14 },
 	})
-	thing(parent, pen, {
+	thing(pen, {
 		[6] = { At = turned(-0.44, 1.74, 1.62, 20, 10, 64), Go = v(0.014, -0.004, 0.01), Axis = v(0.3, 0.4, 0.9), Turn = 13 },
 		[7] = { At = turned(-0.05, 1.62, -2.7, 60, 10, 30), Go = v(0.02, 0.01, 0.01), Axis = v(0.9, 0.1, 0.3), Turn = 26 },
 	})
-	thing(parent, glove, {
+	thing(glove, {
 		[6] = { At = turned(-0.12, 0.92, 0.5, 40, 30, 50), Go = v(0.012, 0.014, 0.02), Axis = v(0.7, 0.3, 0.5), Turn = 8 },
 		[7] = { At = turned(0.35, 1.66, -4.7, 20, -40, 120), Go = v(-0.014, -0.02, 0.03), Axis = v(0.2, 0.8, 0.5), Turn = 18 },
 	})
-	thing(parent, tape, {
+	thing(tape, {
 		[6] = { At = turned(0.28, 1.78, -1.1, 50, 0, 24), Go = v(-0.02, -0.01, 0.03), Axis = v(0.4, 0.2, 0.9), Turn = 22 },
 		[7] = { At = turned(0.5, 1.75, -2.4, 70, 0, 24), Go = v(-0.03, 0.01, 0.02), Axis = v(0.4, 0.2, 0.9), Turn = 34 },
 	})
 	for index, place in {
 		turned(0.42, 0.5, -0.7, 60, 20, 30), turned(-0.3, 1.9, -2.3, 20, 60, 10), turned(0.3, 1.2, -4.4, 80, 20, 50),
 	} do
-		thing(parent, function()
+		thing(function()
 			return { Papers.Sheet(if index == 2 then "NoteA" else "NoteB", 0.13, 0.014) }
 		end, {
 			[6] = { At = place, Go = v(0.01, 0.015, 0.02) * (index - 1.6), Axis = v(0.4, index * 0.3, 0.6), Turn = 9 + index * 4 },
@@ -270,11 +266,15 @@ function Adrift.Build(parent: Instance, origin: CFrame)
 	end
 
 	-- The drawing is on the side that looks away from the astronaut, so the film sees it first.
-	local picture = Papers.Sheet("PhotoBack", 0.2, 0.007, "Photo")
-	picture.Name = "Photo"
-	picture.Parent = parent
-	photo = picture
-	motes(parent, origin)
+	table.insert(jobs, function()
+		local picture = Papers.Sheet("PhotoBack", 0.2, 0.007, "Photo")
+		picture.Name = "Photo"
+		picture.Parent = parent
+		photo = picture
+	end)
+	table.insert(jobs, function()
+		motes(parent, origin)
+	end)
 end
 
 function Adrift.Photo(): MeshPart?

@@ -12,7 +12,7 @@ local Types = require(script.Parent.DerelictShow.Types)
 local Adrift = require(script.Adrift)
 local Beams = require(script.Beams)
 local Fittings = require(script.Fittings)
-local Forms = require(script.Forms)
+local Papers = require(script.Papers)
 local Plan = require(script.Plan)
 local Shell = require(script.Shell)
 
@@ -47,35 +47,17 @@ local function glide(): { Types.Cue }
 	return cues
 end
 
-local beacon: Part? = nil
+local beacon: BasePart? = nil
 local home = CFrame.identity
-
--- An unseen part at `at` that carries a light.
-local function holder(parent: Instance, name: string, at: Vector3, light: Light): Part
-	local part = Instance.new("Part")
-	part.Name = name
-	part.Size = Vector3.one * 0.02
-	part.CFrame = home * CFrame.new(at)
-	part.Transparency = 1
-	part.Anchored = true
-	part.CanCollide, part.CastShadow = false, false
-	part.Parent = parent
-	light.Parent = part
-	return part
-end
-
-local function lamp(parent: Instance, name: string, at: Vector3, colour: Color3, brightness: number, range: number)
-	local light = Instance.new("PointLight")
-	light.Color = colour
-	light.Brightness = brightness
-	light.Range = range
-	light.Shadows = false
-	holder(parent, name, at, light)
-end
 
 local function build(parent: Instance, origin: CFrame)
 	home = origin
-	-- What is made is placed in one go at the end, which waits once for all of it.
+	local function lamp(name: string, at: Vector3, colour: Color3, brightness: number, range: number)
+		Kit.Lamp(parent, origin * CFrame.new(at), colour, brightness, range, { Name = name })
+	end
+	-- What waits for a mesh is a job, and all jobs run side by side at the end.
+	local jobs: { () -> () } = {}
+	local pins = { Parent = parent, Origin = origin, Jobs = jobs }
 	local work: { any } = {}
 	local after: { ({ [string]: MeshPart }) -> () } = {}
 	local function put(batch: any, name: string, shift: Vector3, then_: (({ [string]: MeshPart }) -> ())?)
@@ -86,7 +68,7 @@ local function build(parent: Instance, origin: CFrame)
 		local batch, straps = Kit.Batch(detail, 60 + first), Kit.Batch(detail, 70 + first)
 		for bay = first, last do
 			Shell.Bay(batch, straps, bay)
-			Fittings.Bay(batch, parent, origin, bay)
+			Fittings.Bay(batch, pins, bay)
 			if bay <= NEAR + 2 then
 				Shell.Numbers(batch, bay)
 			end
@@ -94,7 +76,7 @@ local function build(parent: Instance, origin: CFrame)
 		if first == 0 then
 			Shell.Back(batch)
 			for _, at in Fittings.RedLamps(batch, { 1, 2 }) do
-				lamp(parent, "RedLamp", at, Color3.fromRGB(255, 34, 20), 0.55, 1.5)
+				lamp("RedLamp", at, Color3.fromRGB(255, 34, 20), 0.55, 1.5)
 			end
 		end
 		put(batch, name, Vector3.zero)
@@ -109,7 +91,7 @@ local function build(parent: Instance, origin: CFrame)
 		Shell.Door(batch)
 		put(batch, name, v(0, 0, -Plan.Bay * first), function(parts)
 			for door = first + 1, last do
-				Shell.Again(parts, parent, v(0, 0, -Plan.Bay * (door - first)))
+				Kit.Copy(parts, parent, origin, origin * CFrame.new(0, 0, -Plan.Bay * (door - first)))
 			end
 		end)
 	end
@@ -121,30 +103,29 @@ local function build(parent: Instance, origin: CFrame)
 	local room = Kit.Batch(0.25, 90)
 	Shell.Room(room)
 	put(room, "Room", Vector3.zero)
-	Adrift.Build(parent, origin)
-	for index, parts in Kit.PlaceAll(work) do
-		after[index](parts)
-	end
+	Adrift.Build(parent, origin, jobs)
+	table.insert(jobs, function()
+		for index, parts in Kit.PlaceAll(work) do
+			after[index](parts)
+		end
+	end)
+	-- Before the jobs, as each paper would else begin a picture of its own.
+	Papers.Material()
+	Kit.Together(jobs)
 
 	-- A pool of warm light under each doorway, and one lamp over the camera of shot 6, out of
 	-- its picture, that keeps suit, drawing and hatch readable in the shade.
 	for door = 0, Plan.Doors - 2 do
-		lamp(parent, "Strip", v(0, 2.02, -Plan.Bay * door + 0.46), Color3.fromRGB(255, 208, 150), 0.8, 3.6)
+		lamp("Strip", v(0, 2.02, -Plan.Bay * door + 0.46), Color3.fromRGB(255, 208, 150), 0.8, 3.6)
 	end
-	lamp(parent, "Fill", v(-0.5, 2.15, 3.5), Color3.fromRGB(255, 226, 192), 1, 4.5)
+	lamp("Fill", v(-0.5, 2.15, 3.5), Color3.fromRGB(255, 226, 192), 1, 4.5)
 	local far = -Plan.Bay * (Plan.Doors - 1)
-	lamp(parent, "RoomCold", v(-0.7, 1.9, far - 1.5), Color3.fromRGB(186, 218, 255), 12, 7)
-	lamp(parent, "RoomWarm", v(1.4, 1.2, far - 2), Color3.fromRGB(255, 196, 124), 4, 4)
+	lamp("RoomCold", v(-0.7, 1.9, far - 1.5), Color3.fromRGB(186, 218, 255), 12, 7)
+	lamp("RoomWarm", v(1.4, 1.2, far - 2), Color3.fromRGB(255, 196, 124), 4, 4)
 
 	-- The lamp that turns, on the bulkhead of the first doorway.
-	local spot = Instance.new("SpotLight")
-	spot.Color = Color3.fromRGB(255, 34, 20)
-	spot.Angle = 80
-	spot.Range = 6
-	spot.Brightness = 5
-	spot.Shadows = true
-	spot.Face = Enum.NormalId.Front
-	beacon = holder(parent, "Beacon", v(-1.24, 1.98, -Plan.Bay + 0.33), spot)
+	local spot = Kit.Lamp(parent, origin * CFrame.new(-1.24, 1.98, -Plan.Bay + 0.33), Color3.fromRGB(255, 34, 20), 5, 6, { Angle = 80, Shadows = true, Name = "Beacon" })
+	beacon = spot.Parent :: BasePart
 
 	-- Without the astronaut, or with a broken one, the passage stands all the same.
 	local astronaut = script.Parent:FindFirstChild("DerelictAstronaut")
@@ -161,7 +142,6 @@ local function build(parent: Instance, origin: CFrame)
 		end
 	end
 
-	Forms.Ready()
 	-- Last, because the pass lives in Lighting: it must not outlive a build that failed.
 	Beams.Build(parent, origin)
 end
