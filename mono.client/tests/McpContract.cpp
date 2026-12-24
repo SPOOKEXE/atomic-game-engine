@@ -2,6 +2,7 @@
 
 #include <engine/core/Paths.hpp>
 #include <engine/parallel/Process.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -66,7 +67,7 @@ namespace {
 
 	json Fixture() {
 		std::ifstream input(
-			std::filesystem::path(MONO_SOURCE_ROOT) / "mono.client/tests" / "fixtures" / "McpContracts.json"
+			engine::testing::SourceRoot() / "mono.client/tests" / "fixtures" / "McpContracts.json"
 		);
 		REQUIRE(input.good());
 		return json::parse(input);

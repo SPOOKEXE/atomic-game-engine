@@ -91,4 +91,38 @@ namespace buildoverlap {
 	// reasons the rest do not, each with up to `examples` sources.
 	std::string Report(const std::vector<Tree> &trees, size_t causes, size_t examples);
 
+	// One first-party file, for the rules that read source rather than commands.
+	struct SourceText {
+		// Relative to the source root, with forward slashes.
+		std::string Path;
+		std::string Text;
+	};
+
+	// One cause of repeated compiling, with every place it occurs.
+	struct Finding {
+		// `repeated-source`, `included-source`, `checkout-path` or `time-macro`.
+		std::string Rule;
+		// What is repeated: a source, or the flag that carries the path.
+		std::string Subject;
+		// Objects, targets with a count, or `path:line`.
+		std::vector<std::string> Where;
+	};
+
+	// Everything in `tree` and `texts` that makes the same code compile again.
+	// The build fails on any, so each rule is exact rather than a judgement:
+	// - `repeated-source`: a source reaches several objects. Objects that differ
+	//   in `-fsanitize=` are apart on purpose, as a fuzz target's are.
+	// - `included-source`: a header includes a source file, or a source file is
+	//   included and also compiled, or included from two places.
+	// - `checkout-path`: a hashed flag names the checkout and reaches several
+	//   objects, so no other checkout can reuse any of them.
+	// - `time-macro`: `__DATE__`, `__TIME__` or `__TIMESTAMP__`. The launcher
+	//   tells ccache to ignore them, so a hit would carry a stale value.
+	std::vector<Finding>
+	Check(const Tree &tree, const std::string &sourceRoot, const std::vector<SourceText> &texts);
+
+	// Every finding with every occurrence, and how to repair each rule. Empty
+	// when there are none.
+	std::string Describe(const std::vector<Finding> &findings);
+
 }

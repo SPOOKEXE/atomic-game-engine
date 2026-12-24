@@ -51,12 +51,14 @@ if(createsPch AND output MATCHES "\\.gch$")
 	file(REMOVE "${output}")
 endif()
 
-# Superseded entries are deleted as soon as they are superseded. Ninja's graph
-# recompiles exactly the objects whose source or headers changed; each of those
-# gets a new key, and its previous entry can only hit again if the change is
-# undone. `<object>.ccache-key` holds the keys of the object's last compile, so
-# the old ones are removed here rather than waiting for the age-based eviction
-# in CompilerCacheGuard.cmake, which still catches deleted files and presets.
+# A superseded entry is deleted at once when it is private to this object. Ninja
+# recompiles only what changed, so the previous entry can hit again only if the
+# change is undone, and age-based eviction would carry it for two days.
+# Every checkout reads the same cache, so "private" has to be shown, not assumed:
+# `<object>.ccache-key` names the result this object stored on a miss, and a hit
+# from anywhere refreshes the entry's timestamp. An entry newer than its key file
+# has another reader and is left for CompilerCacheGuard.cmake to age out, as are
+# manifests, which are small and list results of several checkouts.
 # Off when CCACHE_LOGFILE is set already, so a debugging log is left alone.
 set(trackKeys FALSE)
 if(output AND "$ENV{CCACHE_LOGFILE}" STREQUAL "")
@@ -77,14 +79,17 @@ endif()
 
 if(trackKeys)
 	unset(ENV{CCACHE_LOGFILE})
-	set(keys "")
+	set(key "")
+	set(missed FALSE)
 	if(EXISTS "${logFile}")
-		file(STRINGS "${logFile}" lines REGEX "\\] (Manifest|Result) key: [0-9a-z]+$")
+		file(STRINGS "${logFile}" lines REGEX "\\] Result( key: [0-9a-z]+|: cache_miss)$")
 		foreach(line IN LISTS lines)
-			string(REGEX MATCH "[0-9a-z]+$" key "${line}")
-			list(APPEND keys "${key}")
+			if(line MATCHES "Result key: ([0-9a-z]+)$")
+				set(key "${CMAKE_MATCH_1}")
+			else()
+				set(missed TRUE)
+			endif()
 		endforeach()
-		list(REMOVE_DUPLICATES keys)
 		file(REMOVE "${logFile}")
 	endif()
 	set(keyFile "${output}.ccache-key")
@@ -92,24 +97,23 @@ if(trackKeys)
 	if(EXISTS "${keyFile}")
 		file(STRINGS "${keyFile}" previous)
 	endif()
-	set(stale "${previous}")
-	if(keys)
-		list(REMOVE_ITEM stale ${keys})
-	endif()
-	if(stale)
+	if(key AND previous AND NOT previous STREQUAL key)
 		execute_process(COMMAND "${CMAKE_ARGV3}" -k cache_dir
 			OUTPUT_VARIABLE cacheDir OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-		if(IS_DIRECTORY "${cacheDir}")
-			foreach(key IN LISTS stale)
-				string(SUBSTRING "${key}" 0 1 first)
-				string(SUBSTRING "${key}" 1 1 second)
-				string(SUBSTRING "${key}" 2 -1 rest)
-				file(REMOVE "${cacheDir}/${first}/${second}/${rest}")
-			endforeach()
-		endif()
+		foreach(stale IN LISTS previous)
+			string(SUBSTRING "${stale}" 0 1 first)
+			string(SUBSTRING "${stale}" 1 1 second)
+			string(SUBSTRING "${stale}" 2 -1 rest)
+			set(entry "${cacheDir}/${first}/${second}/${rest}")
+			# IS_NEWER_THAN is also true for equal times, which keeps the entry.
+			if(EXISTS "${entry}" AND NOT "${entry}" IS_NEWER_THAN "${keyFile}")
+				file(REMOVE "${entry}")
+			endif()
+		endforeach()
+		file(REMOVE "${keyFile}")
 	endif()
-	if(keys)
-		list(JOIN keys "\n" text)
-		file(WRITE "${keyFile}" "${text}\n")
+	# A hit records nothing: the entry belongs to whichever object stored it.
+	if(key AND missed)
+		file(WRITE "${keyFile}" "${key}\n")
 	endif()
 endif()

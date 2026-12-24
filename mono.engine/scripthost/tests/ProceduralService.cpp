@@ -7,6 +7,7 @@
 #include <engine/script/BakedProceduralReference.hpp>
 #include <engine/script/ProceduralService.hpp>
 #include <engine/scripthost/Runtime.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -26,7 +27,7 @@ namespace {
 		const auto filename = language == script::Language::Luau ? "ForestVillage.luau" : "ForestVillage.js";
 		auto path = core::Paths::Assets() / "examples/scripts" / filename;
 		if (!std::filesystem::is_regular_file(path))
-			path = std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/examples/assets/scripts" / filename;
+			path = engine::testing::SourceRoot() / "mono.engine/examples/assets/scripts" / filename;
 		std::ifstream file(path, std::ios::binary);
 		REQUIRE(file.good());
 		return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};

@@ -337,6 +337,17 @@ set(MONO_STAGE_ROOT "${CMAKE_BINARY_DIR}")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/lib")
 set(MONO_SHADER_STAGE "${CMAKE_BINARY_DIR}/shaderstage")
 
+# Compiled shaders are cached outside the build trees, in the main checkout. A
+# linked worktree's `.git` is a file naming the repository it belongs to, so
+# every worktree finds the same directory and compiles only what differs.
+set(MONO_SHADER_CACHE_DIR "${CMAKE_SOURCE_DIR}/.cache/shaders")
+if(EXISTS "${CMAKE_SOURCE_DIR}/.git" AND NOT IS_DIRECTORY "${CMAKE_SOURCE_DIR}/.git")
+	file(READ "${CMAKE_SOURCE_DIR}/.git" git_link)
+	if(git_link MATCHES "^gitdir: (/.+)/\\.git/worktrees/[^/\n]+\n*$" AND IS_DIRECTORY "${CMAKE_MATCH_1}")
+		set(MONO_SHADER_CACHE_DIR "${CMAKE_MATCH_1}/.cache/shaders")
+	endif()
+endif()
+
 # Applied by mono_add_library and mono_add_program, and therefore to first-party
 # targets only. target_compile_options land after CMAKE_CXX_FLAGS_<CONFIG> on the
 # command line, so the optimisation level chosen here wins over the build type's.
@@ -514,6 +525,17 @@ if(MSVC AND MONO_CCACHE)
 		CMAKE_C_FLAGS_RELWITHDEBINFO CMAKE_CXX_FLAGS_RELWITHDEBINFO)
 		string(REPLACE "/Zi" "/Z7" ${flagVariable} "${${flagVariable}}")
 	endforeach()
+endif()
+
+# GCC collects its own garbage as it compiles, first at a 128 MiB heap and then
+# each time the heap doubles. Starting at 512 MiB and tripling skips most of those
+# passes: 160 first-party objects took 463 CPU-seconds instead of 542, for objects
+# of the same size, a 6 MiB higher median and a 200 MiB higher peak per compiler.
+# Set before the vendor tree, which is most of a cold build.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
+	add_compile_options(
+		"$<$<COMPILE_LANGUAGE:C,CXX>:--param=ggc-min-heapsize=524288>"
+		"$<$<COMPILE_LANGUAGE:C,CXX>:--param=ggc-min-expand=200>")
 endif()
 
 if(MONO_CCACHE)

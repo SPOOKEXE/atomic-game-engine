@@ -4,6 +4,7 @@
 #include "HostileSets.hpp"
 
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -93,7 +94,7 @@ namespace {
 	}
 
 	PipelineSet GoldenFrames(const char *file) {
-		std::ifstream input(std::string(MONO_SOURCE_ROOT "/mono.engine/graph/tests/golden/") + file);
+		std::ifstream input(engine::testing::SourceRoot() / "mono.engine/graph/tests/golden" / file);
 		REQUIRE(input);
 		const std::string text{std::istreambuf_iterator<char>(input), {}};
 		PipelineSet set;

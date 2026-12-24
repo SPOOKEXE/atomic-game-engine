@@ -138,7 +138,8 @@ function(_mono_add_shaders name target defines)
 		add_custom_command(
 			OUTPUT "${spv}"
 			COMMAND "${CMAKE_COMMAND}"
-				"-DMONO_SHADER_CACHE=${CMAKE_SOURCE_DIR}/.cache/shaders"
+				"-DMONO_SHADER_ROOT=${CMAKE_SOURCE_DIR}"
+				"-DMONO_SHADER_CACHE=${MONO_SHADER_CACHE_DIR}"
 				"-DMONO_SHADER_COMPILER=${MONO_GLSLC}"
 				"-DMONO_SHADER_COMPILER_ID=${MONO_GLSLC_ID}"
 				"-DMONO_SHADER_SOURCE=${shader}"
@@ -623,11 +624,10 @@ function(mono_add_tests name)
 	set(target test_${name})
 	add_executable(${target} ${sources})
 	target_link_libraries(${target} PRIVATE ${ARG_DEPS} Engine::testmain Catch2::Catch2)
-	# MONO_SOURCE_ROOT locates checked-in fixtures. `__FILE__` cannot: with
-	# CCACHE_BASEDIR it is relative to the build directory, so it only resolves
-	# when a suite happens to run from there.
-	target_compile_definitions(${target} PRIVATE
-		ENGINE_LOG_CATEGORY="${name}" MONO_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
+	# Checked-in fixtures are found through `engine::testing::SourceRoot()`. A
+	# define with the checkout path here would keep every test object out of the
+	# cache the other checkouts share; `buildoverlap --check` refuses one.
+	target_compile_definitions(${target} PRIVATE ENGINE_LOG_CATEGORY="${name}")
 	_mono_bind_profile_owner(${target} ${name})
 	target_compile_options(${target} PRIVATE ${MONO_COMPILE_OPTIONS})
 	if(MONO_COMPILE_DEFINITIONS)
@@ -737,10 +737,7 @@ function(mono_add_benchmarks name)
 	set(target bench_${name})
 	add_executable(${target} ${sources})
 	target_link_libraries(${target} PRIVATE ${ARG_DEPS} Engine::benchmain)
-	# MONO_SOURCE_ROOT for the reason test executables carry it: with
-	# CCACHE_BASEDIR `__FILE__` is relative to the build directory.
-	target_compile_definitions(${target} PRIVATE
-		ENGINE_LOG_CATEGORY="${name}" MONO_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
+	target_compile_definitions(${target} PRIVATE ENGINE_LOG_CATEGORY="${name}")
 	_mono_bind_profile_owner(${target} ${name})
 	_mono_batch_headers(${target} "${sources}" FALSE)
 
