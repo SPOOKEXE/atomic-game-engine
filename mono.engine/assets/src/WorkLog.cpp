@@ -125,6 +125,7 @@ namespace engine::assets {
 				Samples.push_back(std::move(sample));
 			} else {
 				CompleteFrom = std::max(CompleteFrom, Samples[SampleHead].EndNanoseconds);
+				LastDropped = Samples[SampleHead].Sequence;
 				Samples[SampleHead] = std::move(sample);
 				SampleHead = (SampleHead + 1) % Samples.size();
 			}
@@ -160,6 +161,7 @@ namespace engine::assets {
 	WorkPage WorkLog::Read(uint64_t after, size_t maximum) const {
 		std::lock_guard lock(Guard);
 		WorkPage page = Header();
+		if (after > 0 && after >= LastDropped) page.CompleteFrom = 0;
 		const auto fresh = [after](const auto &entry) { return entry.Sequence > after; };
 		CopyNewest(Samples, SampleHead, page.Samples, fresh);
 		CopyNewest(Readings, ReadingHead, page.Memory, fresh);

@@ -115,7 +115,8 @@ namespace engine::assets {
 		// Differs between two logs, so a reader notices a restarted process.
 		uint64_t Run = 0;
 		uint64_t NowNanoseconds = 0;
-		// Samples that ended at or before this were dropped or never taken.
+		// Samples that ended at or before this were dropped before this reader saw
+		// them, or never taken. Zero when it has missed nothing since its last read.
 		uint64_t CompleteFrom = 0;
 		// Where the next read continues.
 		uint64_t Next = 0;
@@ -185,6 +186,8 @@ namespace engine::assets {
 		uint64_t Run = 0;
 		uint64_t Last = 0;
 		uint64_t CompleteFrom = 0;
+		// The newest sample that was written over.
+		uint64_t LastDropped = 0;
 		uint64_t NextReading = 0;
 		// Rings: once full, the oldest is at the head and is written over.
 		std::vector<WorkSample> Samples;

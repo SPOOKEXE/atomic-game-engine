@@ -119,6 +119,11 @@ TEST_CASE("the log keeps its newest samples and says from when it is whole", "[a
 	CHECK(all.Samples.front().Asset == "a3");
 	CHECK(all.Samples.back().Asset == "a6");
 	CHECK(all.CompleteFrom == begun + 20);
+	// One that had read the second before it went has missed nothing. The first
+	// may share the count with a memory reading, so it is found by its number.
+	const uint64_t third = all.Samples.front().Sequence;
+	CHECK(log.Read(third - 1).CompleteFrom == 0);
+	CHECK(log.Read(1).CompleteFrom == begun + 20);
 	CHECK_FALSE(all.More);
 
 	// Pages join back into the whole, whatever mix of samples and readings.
