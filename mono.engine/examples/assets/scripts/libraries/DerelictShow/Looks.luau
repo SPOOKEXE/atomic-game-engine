@@ -142,7 +142,7 @@ local LOOKS: { [string]: Look } = {
 		Vignette = 0.42, Grain = 0.32,
 		Bloom = { Intensity = 0.3, Radius = 7, Threshold = 0.95 },
 		Lens = { Radius = 4.5, Range = 0.5 },
-		Contact = { Radius = 0.12, Strength = 0.7 },
+		Contact = { Radius = 0.12, Strength = 0.35 },
 	},
 	Sunrise = {
 		Space = "Sunrise", Turn = -16, Near = 0.2, Far = 14000, Hand = 0.04,
