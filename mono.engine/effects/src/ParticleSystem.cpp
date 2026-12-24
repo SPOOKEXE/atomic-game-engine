@@ -1290,6 +1290,54 @@ namespace engine::effects {
 			slot.Refused = false;
 		};
 
+		// Gives a block more rows when its emitter now needs them, or its new particles
+		// take the place of living ones. The rows double, so a rate that climbs or wobbles
+		// moves its block a few times and not each tick. It keeps them until it rests.
+		// `longest` is how long a particle born so far can live.
+		const auto widen = [&](ecs::Entity entity,
+							   const ParticleEmitter &emitter,
+							   EmitterSlot &slot,
+							   float longest) {
+			slot.Refused = false;
+			EmitterBlock &block = system->Blocks[slot.Index];
+			const uint32_t wanted = detail::BlockSizeFor(emitter, 0, system->BlockCeiling);
+			if (!emitter.Enabled || wanted <= block.Capacity) return;
+			const uint32_t limit =
+				emitter.MaxParticles > 0
+					? std::min(static_cast<uint32_t>(emitter.MaxParticles), system->BlockCeiling)
+					: system->BlockCeiling;
+			uint32_t rows = std::min(std::bit_ceil(wanted), limit), first = 0;
+			if (!detail::Take(*system, rows, first)) {
+				rows = wanted;
+				if (!detail::Take(*system, rows, first)) {
+					// It is asked again when rows come free.
+					slot.Refused = true;
+					ENGINE_WARN_EVERY(
+						5.0,
+						"particle emitter {}: no {} rows left of the pool's {}, so it makes fewer particles",
+						entity.Id,
+						wanted,
+						system->MaximumCapacity
+					);
+					return;
+				}
+			}
+			if (system->DeviceStepped) {
+				system->Vacated.push_back({block.First, block.Capacity, longest});
+			} else {
+				const uint32_t live = system->RuntimeStates[slot.Index].Live;
+				std::copy_n(system->States.begin() + block.First, live, system->States.begin() + first);
+				std::copy_n(system->Instances.begin() + block.First, live, system->Instances.begin() + first);
+				detail::Give(*system, block.First, block.Capacity);
+				system->RetryRefused = true;
+			}
+			block.First = first;
+			block.Capacity = rows;
+			block.Revision++;
+			layoutChanged = true;
+			residentChanged = true;
+		};
+
 		// Pull authored data only for rows that changed. The steady claim pass
 		// below walks `EmitterSlot`, which is a small runtime row instead of the
 		// roughly 1.5 KiB authored component.
@@ -1321,6 +1369,7 @@ namespace engine::effects {
 						EmitterBlock &block = system->Blocks[slot->Index];
 						EmitterRuntime &runtime = system->RuntimeStates[slot->Index];
 						RefreshSpawnState(store, entity, emitter, system->SpawnStates[slot->Index]);
+						const float longest = runtime.Longest;
 						detail::RefreshRuntimeState(emitter, runtime);
 						block.RateOverDistance = emitter.RateOverDistance;
 						const bool continuouslyEmitting = runtime.Enabled && (runtime.ContinuousRate > 0.0f ||
@@ -1345,6 +1394,7 @@ namespace engine::effects {
 							releaseBlock(*slot);
 							return;
 						}
+						widen(entity, emitter, *slot, std::max(longest, runtime.Longest));
 
 						(void)ApplyAttitude(store, entity, emitter, block);
 						SampleCurves(emitter, block.Curves, block.Solid);
@@ -1497,6 +1547,9 @@ namespace engine::effects {
 				if (holds) {
 					EmitterBlock &block = system->Blocks[slot.Index];
 					EmitterRuntime &runtime = system->RuntimeStates[slot.Index];
+					if (slot.Refused && retryRefused)
+						if (const auto *emitter = store.Get<ParticleEmitter>(entity); emitter != nullptr)
+							widen(entity, *emitter, slot, runtime.Longest);
 					if (runtime.Enabled != continuouslyEnabled) {
 						if (continuouslyEnabled) {
 							const ParticleEmitter *emitter = store.Get<ParticleEmitter>(entity);
@@ -2419,6 +2472,14 @@ namespace engine::effects {
 			system->States.clear();
 			system->States.shrink_to_fit();
 		}
+
+		std::erase_if(system->Vacated, [&](ParticleSystem::VacatedRows &rows) {
+			rows.Seconds -= delta;
+			if (rows.Seconds >= 0.0f) return false;
+			detail::Give(*system, rows.First, rows.Count);
+			system->RetryRefused = true;
+			return true;
+		});
 
 		if (system->DeviceStepped) {
 			ENGINE_PROFILE_CAT("particles.device-handoff", core::ProfileCategory::Particles);

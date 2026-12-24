@@ -17,12 +17,8 @@ if(MONO_BUILD_TESTS AND IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 
 	set(bench_selection_fixture_dir "${MONO_STAGE_ROOT}/tests/fixtures")
 	file(MAKE_DIRECTORY "${bench_selection_fixture_dir}")
-	add_executable(bench_selection_fixture
-		"${CMAKE_SOURCE_DIR}/mono.build/benchmain/BenchMain.cpp"
-		"${CMAKE_CURRENT_SOURCE_DIR}/fixtures/BenchCases.cpp")
-	target_link_libraries(bench_selection_fixture PRIVATE Engine::suites)
-	target_include_directories(bench_selection_fixture PRIVATE
-		"${CMAKE_SOURCE_DIR}/mono.build/benchmain/include")
+	add_executable(bench_selection_fixture "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/BenchCases.cpp")
+	target_link_libraries(bench_selection_fixture PRIVATE Engine::benchmain)
 	target_compile_options(bench_selection_fixture PRIVATE ${MONO_COMPILE_OPTIONS})
 	set_source_files_properties(tests/BenchmarkSelection.cpp PROPERTIES
 		COMPILE_DEFINITIONS "BENCH_SELECTION_FIXTURE_PATH=\"$<TARGET_FILE:bench_selection_fixture>\"")

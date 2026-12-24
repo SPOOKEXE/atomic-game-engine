@@ -17,6 +17,10 @@ number rules out.
 - Particles never leave their block. Retirement swaps with the last live one in the
   block, so `StepParticles` needs no lock. A global compaction would end the
   parallel step.
+- A block is sized when it is claimed and gets more rows, with its particles, when `Rate`
+  or `Lifetime` later asks for them. It keeps its index and generation. A device fetches
+  the particles itself on its next step (`Rehouse` in `particle-emission.comp`), so the
+  old rows wait in `ParticleSystem::Vacated` for one lifetime before anyone gets them.
 - Randomness is a pure function of emitter, spawn index and purpose, so a recording
   replays. `core::Random` is too slow here.
 - Seed from `EmitterBlock::Spawned`, never from the slot. Slots are reused, and the

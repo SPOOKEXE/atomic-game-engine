@@ -34,6 +34,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
+#include <map>
 #include <set>
 #include <string_view>
 #include <utility>
@@ -770,6 +771,126 @@ TEST_CASE("a disabled emitter accepts a burst and clear invalidates its block", 
 	Frame(store, 0.0f);
 	CHECK(store.Resource<ParticleSystem>()->Statistics.Live == 0);
 	CHECK(store.Get<EmitterSlot>(emitter)->Index == NO_SLOT);
+}
+
+TEST_CASE("an emitter whose rate rises gets the rows for it and loses no particle", "[effects][device]") {
+	constexpr float STEP = 1.0f / 60.0f;
+	const auto start = [](Store &store, Entity emitter, float rate) {
+		Settings(store, emitter).Lifetime = NumberRange{1.0f, 1.0f};
+		Settings(store, emitter).Rate = rate;
+	};
+	const auto blockOf = [](const Store &store, Entity emitter) {
+		const uint32_t index = store.Get<EmitterSlot>(emitter)->Index;
+		REQUIRE(index != NO_SLOT);
+		return store.Resource<ParticleSystem>()->Blocks[index];
+	};
+	Store risen("effects_test"), steady("effects_test");
+	const Entity climbs = MakeEmitter(risen), even = MakeEmitter(steady);
+	start(risen, climbs, 1.0f);
+	start(steady, even, 100.0f);
+
+	// The age of each particle by its number. One that is gone before its second is over
+	// was overwritten or dropped.
+	std::map<uint32_t, float> alive;
+	size_t cut = 0, moves = 0;
+	uint32_t first = 0;
+	const auto step = [&](float rate) {
+		Settings(risen, climbs).Rate = rate;
+		Frame(risen, STEP);
+		Frame(steady, STEP);
+		const auto *system = risen.Resource<ParticleSystem>();
+		const auto block = blockOf(risen, climbs);
+		std::map<uint32_t, float> now;
+		for (uint32_t row = 0; row < system->Statistics.Live; ++row) {
+			const auto &state = system->States[block.First + row];
+			now[state.Seed] = state.Age;
+			CHECK(system->Instances[block.First + row].Position == state.Position);
+		}
+		for (const auto &[number, age] : alive)
+			cut += age + 2.0f * STEP < 1.0f && !now.contains(number) ? 1 : 0;
+		alive = std::move(now);
+		moves += std::exchange(first, block.First) != block.First ? 1 : 0;
+	};
+	for (int tick = 0; tick < 30; ++tick)
+		step(1.0f);
+	CHECK(alive.size() <= 2);
+	for (int tick = 0; tick < 90; ++tick)
+		step(100.0f);
+	const uint32_t wanted = steady.Resource<ParticleSystem>()->Statistics.Live;
+	CHECK(wanted > 95);
+	INFO("alive " << alive.size() << ", from the start " << wanted << ", cut short " << cut);
+	CHECK(std::abs(int(alive.size()) - int(wanted)) <= 2);
+	CHECK(cut == 0);
+
+	// A rate that wobbles or falls moves nothing, and one that climbs does it seldom.
+	moves = 0;
+	for (int tick = 0; tick < 60; ++tick)
+		step(100.0f + float(tick % 7) * 3.0f);
+	step(5.0f);
+	CHECK(moves == 0);
+	for (int tick = 0; tick < 300; ++tick)
+		step(100.0f + float(tick));
+	CHECK(moves <= 2);
+	CHECK(cut == 0);
+
+	// No more than its own limit.
+	Settings(risen, climbs).MaxParticles = 150;
+	Frame(risen, STEP);
+	Settings(risen, climbs).Rate = 1'000.0f;
+	Frame(risen, STEP);
+	CHECK(blockOf(risen, climbs).Capacity == 150);
+
+	// In a full pool it goes on with what it has, and gets its rows when some come free.
+	{
+		Store full("effects_test");
+		const Entity small = MakeEmitter(full, 40), large = MakeEmitter(full, 40);
+		start(full, large, 29.0f);
+		Frame(full, STEP);
+		start(full, small, 1.0f);
+		Frame(full, STEP);
+		Settings(full, small).Rate = 20.0f;
+		Frame(full, STEP);
+		CHECK(blockOf(full, small).Capacity < 21);
+		CHECK(blockOf(full, large).Capacity == 30);
+		full.DestroyInstance(large);
+		Frame(full, STEP);
+		Frame(full, STEP);
+		CHECK(blockOf(full, small).Capacity >= 21);
+	}
+
+	// A device moves the particles itself on its next step, and it may take a while to come
+	// to that. So the block stays the same one, and nobody gets the old rows while one of
+	// its particles can be alive.
+	{
+		Store device("effects_test");
+		const Entity emitter = MakeEmitter(device);
+		device.ResourceMutable<ParticleSystem>()->DeviceStepped = true;
+		start(device, emitter, 1.0f);
+		Frame(device, STEP);
+		const auto before = blockOf(device, emitter);
+		const uint32_t index = device.Get<EmitterSlot>(emitter)->Index;
+		const uint64_t layout = device.Resource<ParticleSystem>()->LayoutRevision;
+		Settings(device, emitter).Rate = 100.0f;
+		Frame(device, STEP);
+		const auto after = blockOf(device, emitter);
+		CHECK(device.Get<EmitterSlot>(emitter)->Index == index);
+		CHECK(after.Generation == before.Generation);
+		CHECK(after.Revision != before.Revision);
+		CHECK(after.Capacity >= 101);
+		CHECK(device.Resource<ParticleSystem>()->LayoutRevision != layout);
+		const auto claims = [&] {
+			const Entity other =
+				device.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("ParticleEmitter")));
+			REQUIRE(device.SetParent(other, device.ParentOf(emitter)));
+			start(device, other, 1.0f);
+			Frame(device, STEP);
+			return blockOf(device, other).First;
+		};
+		CHECK(claims() != before.First);
+		for (int tick = 0; tick < 62; ++tick)
+			Frame(device, STEP);
+		CHECK(claims() == before.First);
+	}
 }
 
 TEST_CASE("changing MaxParticles reclaims the block at the new capacity and keeps its row", "[effects]") {
