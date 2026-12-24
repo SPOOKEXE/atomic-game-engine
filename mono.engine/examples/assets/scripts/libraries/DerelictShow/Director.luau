@@ -12,9 +12,11 @@
 --
 -- **The view is told, not set.** A camera belongs to whoever watches, so this writes where
 -- it should be on a folder, and `client/DemoCameras/Derelict.client.luau` follows just
--- before each frame. The attributes: `View` in the world, `Fov`, `Near`, `Far`, `Hide` for
+-- before each frame. The attributes: `View` in the world, `From` for where the eye was a
+-- tick ago, `Fov`, `Near`, `Far`, `Hide` for
 -- the tags to leave out, `Cut` which goes up by one at each cut, and `Shot`, `Seconds` and
--- `Held` for whoever wants to know.
+-- `Held` for whoever wants to know. `Noisy` says that the look's light is traced, so its
+-- first frames are rough.
 local CollectionService = game:GetService("CollectionService")
 local CameraPath = require(script.Parent.CameraPath)
 local Looks = require(script.Parent.Looks)
@@ -32,7 +34,9 @@ export type Set = { Module: Types.SetModule, Origin: CFrame, Root: Instance }
 
 type Scene = { Shot: Types.Shot, Set: Set }
 
-local Director = {}
+-- `SETTLE_TICKS` after a cut whatever jumped has stopped being blended, and a picture of a
+-- shot that is held shows it as it is. `Held` says so from then on.
+local Director = { SETTLE_TICKS = 3 }
 Director.__index = Director
 
 -- Every light of a set, so only the set on screen has its own on.
@@ -44,6 +48,16 @@ local function lightsOf(root: Instance): { Light }
 		end
 	end
 	return lights
+end
+
+-- A tag hides an astronaut but not its shadow, so the one who gets ready beside the one on
+-- screen has none until its cut.
+local function shade(figure: Types.Figure, casts: boolean)
+	for _, instance in figure.Model:GetDescendants() do
+		if instance:IsA("BasePart") then
+			(instance :: BasePart).CastShadow = casts
+		end
+	end
 end
 
 -- @param sets The sets, built and in place.
@@ -81,6 +95,7 @@ function Director.new(sets: { Set }, space: Types.SpaceModule, figures: { Types.
 				CollectionService:AddTag(instance, FIGURE_TAG .. index)
 			end
 		end
+		shade(figure, false)
 	end
 	table.sort(scenes, function(a: Scene, b: Scene)
 		return a.Shot.Id < b.Shot.Id
@@ -93,6 +108,8 @@ function Director.new(sets: { Set }, space: Types.SpaceModule, figures: { Types.
 		Figures = figures,
 		Film = film,
 		Cuts = 0,
+		-- Ticks since the last of them.
+		Stood = 0,
 		-- What each of them has in hand.
 		Held = { {}, {} } :: { { [string]: BasePart } },
 		-- Which of the two astronauts is on, 1 or 2.
@@ -100,6 +117,8 @@ function Director.new(sets: { Set }, space: Types.SpaceModule, figures: { Types.
 		Index = 0,
 		Seconds = 0,
 		Hold = false,
+		-- Where the eye was a tick ago, or nil when it was in another shot.
+		Eye = nil :: Vector3?,
 		-- Whether the shot starts over at its end in place of the next one.
 		Loop = false,
 		Lit = nil :: Set?,
@@ -162,28 +181,36 @@ local function show(self: Director)
 	local film = self.Film
 	local frame = scene.Set.Origin * view.Frame
 	film:SetAttribute("View", frame)
+	film:SetAttribute("From", self.Eye or frame.Position)
+	self.Eye = frame.Position
 	film:SetAttribute("Fov", view.Fov)
 	film:SetAttribute("Shot", scene.Shot.Id)
 	film:SetAttribute("Seconds", self.Seconds)
-	film:SetAttribute("Held", self.Hold)
+	film:SetAttribute("Held", self.Hold and self.Stood >= Director.SETTLE_TICKS)
 	Looks.Focus(look, view.Focus)
 	if self.Space.Step ~= nil then
 		self.Space.Step(self.Seconds, frame)
 	end
 end
 
--- Cuts to a shot by its place in the film, `seconds` into it.
-function Director.Cut(self: Director, index: number, seconds: number)
+-- Cuts to a shot by its place in the film, `seconds` into it. `ready` says that the next
+-- shot was posed for its first moment. Then everything in it is drawn on its way from there
+-- to here for one tick, and the eye has to be as well.
+function Director.Cut(self: Director, index: number, seconds: number, ready: boolean?)
 	local scene = self.Scenes[index]
+	self.Eye = if ready
+		then (scene.Set.Origin * CameraPath.At(scene.Shot, 0, Looks.All[scene.Shot.Look].Hand).Frame).Position
+		else nil
 	self.Index = index
 	self.Seconds = seconds
-	-- The one that was on leaves by its tag, as it would be blended on its way out, and
-	-- goes away for its shadow's sake.
+	-- The one that was on leaves by its tag, as it would be blended on its way out.
 	equip(self, self.Turn, nil)
 	self.Figures[self.Turn]:Pose("Float", 0, AWAY)
+	shade(self.Figures[self.Turn], false)
 	local hidden = { FIGURE_TAG .. self.Turn }
 	self.Turn = 3 - self.Turn
 	equip(self, self.Turn, scene)
+	shade(self.Figures[self.Turn], true)
 	if self.Lit ~= scene.Set then
 		if self.Lit ~= nil then
 			for _, light in self.Lights[self.Lit] do
@@ -202,10 +229,12 @@ function Director.Cut(self: Director, index: number, seconds: number)
 		end
 	end
 	self.Cuts += 1
+	self.Stood = 0
 	local film = self.Film
 	film:SetAttribute("Hide", table.concat(hidden, ", "))
-	film:SetAttribute("Near", look.Near)
+	film:SetAttribute("Near", scene.Shot.Near or look.Near)
 	film:SetAttribute("Far", look.Far)
+	film:SetAttribute("Noisy", string.find(look.Profile, "Traced") ~= nil)
 	show(self)
 	film:SetAttribute("Cut", self.Cuts)
 end
@@ -226,13 +255,14 @@ end
 -- @return Whether there was a cut.
 function Director.Step(self: Director, delta: number): boolean
 	local scene = self.Scenes[self.Index]
+	self.Stood += 1
 	if not self.Hold then
 		self.Seconds += delta
 	end
 	local left = scene.Shot.Seconds - self.Seconds
 	local after = if self.Loop then self.Index else self.Index % #self.Scenes + 1
 	if left <= 0 then
-		self:Cut(after, math.min(-left, 0.1))
+		self:Cut(after, math.min(-left, 0.1), true)
 		return true
 	end
 	if left <= READY_BEFORE and not self.Hold then
