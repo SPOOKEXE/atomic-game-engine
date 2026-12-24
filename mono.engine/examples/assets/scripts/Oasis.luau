@@ -19,9 +19,10 @@
 --
 -- Run it: `client --script Oasis.luau --stats`
 -- The ground is plain colours until its materials are in the content store. They come from
--- Poly Haven: `scripts/fetch-materials.py --sources polyhaven --names aerial_sand,
--- leafy_grass,forest_ground_04,marble_cliff_01,marble_cliff_04,ganges_river_pebbles` and then
--- `contentimport --publish`. `docs/engine/SMOOTH_TERRAIN.md` has the paths.
+-- Poly Haven: `scripts/fetch-materials.py --sources polyhaven --names sand_03,
+-- aerial_beach_01,leafy_grass,forest_ground_04,marble_cliff_01,marble_cliff_04,
+-- ganges_river_pebbles` and then `contentimport --publish`.
+-- `docs/engine/SMOOTH_TERRAIN.md` has the paths.
 
 local Lighting = game:GetService("Lighting")
 local StarterPlayer = game:GetService("StarterPlayer")
@@ -207,11 +208,11 @@ local function CoverAt(x: number, z: number, slope: number): string
 	end
 	local edge = (if kind == "cliff" then 3 elseif kind == "rock" then 17 else 23)
 		+ math.noise(x * 0.07, z * 0.07, 7.3) * 9
-		+ math.noise(x * 0.9, z * 0.9, 2.9) * 7
+		+ math.noise(x * 0.45, z * 0.45, 2.9) * 4
 	if s < edge or slope > 0.65 then
 		return "Sand"
 	end
-	local patch = math.noise(x * 0.05, z * 0.05, 3.7) + math.noise(x * 0.17, z * 0.17, 1.1) * 0.45 + math.noise(x * 0.8, z * 0.8, 6.2) * 0.3
+	local patch = math.noise(x * 0.05, z * 0.05, 3.7) + math.noise(x * 0.17, z * 0.17, 1.1) * 0.45 + math.noise(x * 0.45, z * 0.45, 6.2) * 0.2
 	return if patch > 0.2 then "Dry" elseif patch < -0.26 then "Shade" else "Grass"
 end
 
@@ -221,11 +222,11 @@ local VOXEL, SIDE = 0.5, 320
 local CORNER = Vector3.new(-SIDE / 2, -40, -SIDE / 2)
 -- The layer of each cover, and the depth under which nobody sees it.
 local COVERS: { [string]: { Layer: number, From: number } } = {
-	Shingle = { Layer = 3, From = -9 },
-	Rock = { Layer = 4, From = -9 },
-	Grass = { Layer = 1, From = 1 },
-	Dry = { Layer = 5, From = 1 },
-	Shade = { Layer = 6, From = 1 },
+	Shingle = { Layer = 4, From = -9 },
+	Rock = { Layer = 5, From = -9 },
+	Grass = { Layer = 2, From = 1 },
+	Dry = { Layer = 6, From = 1 },
+	Shade = { Layer = 7, From = 1 },
 }
 local columns = SIDE / VOXEL + 1
 local heights = buffer.create(columns * columns * 4)
@@ -285,9 +286,12 @@ local function Layer(index: number, name: string, material: string, tile: number
 end
 
 -- Later layers lie over earlier ones. No height bears those with 900: they are painted.
-Layer(0, "Sand", "aerial_sand", 12, Color3.new(1, 0.93, 0.78), {})
+-- Fine sand at one's feet. Further off, where the sea comes, the ripples it leaves. They
+-- lie under every other cover, so that no sand hangs on a cliff or a rock.
+Layer(0, "Sand", "sand_03", 2.6, Color3.new(2.5, 2.4, 2.6), {})
+Layer(1, "Rippled sand", "aerial_beach_01", 21, Color3.new(1.25, 1.12, 0.98), { From = 9, MaximumHeight = 1.7, HeightBlend = 0.6 })
 Layer(COVERS.Grass.Layer, "Grass", "leafy_grass", 2.4, Color3.new(0.42, 0.57, 0.3), { MinimumHeight = 900 })
-Layer(2, "Cliff", "marble_cliff_04", 12, Color3.new(0.86, 0.86, 0.86), { MinimumSlope = 36, SlopeBlend = 8 })
+Layer(3, "Cliff", "marble_cliff_04", 12, Color3.new(0.86, 0.86, 0.86), { MinimumSlope = 36, SlopeBlend = 8 })
 Layer(COVERS.Shingle.Layer, "Shingle", "ganges_river_pebbles", 2.2, Color3.new(1, 1, 1), { MinimumHeight = 900 })
 Layer(COVERS.Rock.Layer, "Shelf", "marble_cliff_01", 5, Color3.new(0.6, 0.62, 0.64), { MinimumHeight = 900 })
 Layer(COVERS.Dry.Layer, "Dry grass", "leafy_grass", 3.1, Color3.new(0.56, 0.6, 0.4), { MinimumHeight = 900 })
