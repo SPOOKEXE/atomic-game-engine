@@ -3,6 +3,8 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/terrain/TerrainView.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/content/Terrain.hpp>
 
 #include <bit>
 
@@ -55,6 +57,10 @@ namespace engine::render {
 			view->EditsKey = key == 0 ? 1 : key;
 		}
 		view->Origin = world::WorldOriginOf(store);
+		const ecs::Entity terrain = scene::TerrainInstanceOf(store);
+		const auto *const tags = store.Get<scene::Tags>(terrain);
+		view->Source = terrain.Id;
+		view->Tags = tags != nullptr ? tags->Mask : 0;
 		view->Horizon = settings.Horizon;
 		view->Detail = settings.Detail;
 		view->Layers = scene::TerrainLayersOf(store);

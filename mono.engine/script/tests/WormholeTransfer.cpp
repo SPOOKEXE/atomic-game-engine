@@ -909,6 +909,69 @@ TEST_CASE(
 	(void)CheckEachInputOnce(walker, lastSent);
 }
 
+TEST_CASE(
+	"a player who walked against a slow doorway comes out of it and not far past it", "[script][wormhole]"
+) {
+	const int framesPerSecond = GENERATE(30, 60, 240);
+	// How long the handoff hangs after the body is sealed.
+	const double hung = GENERATE(0.0, 0.3, 6.0);
+	const int roundTrip = GENERATE(0, 300);
+	CAPTURE(framesPerSecond, hung, roundTrip);
+	Worlds worlds(
+		framesPerSecond,
+		{.RoundTripMilliseconds = roundTrip},
+		false,
+		script::PortalTransferDurability::RequirePrepareCommit,
+		Threading(false),
+		true
+	);
+	Walker walker(worlds);
+	std::optional<double> sealedAt, outAt;
+	float last = 0.0f, longest = 0.0f, furthest = 0.0f, speed = 0.0f;
+	uint64_t lastSent = 0;
+	for (int tick = 0; tick < framesPerSecond * 16 && (!outAt || worlds.Seconds < *outAt + 3.0); ++tick) {
+		walker.Step(roundTrip);
+		worlds.Universe.Enter(worlds.Near, [&](ecs::Store &store) {
+			for (const auto &decision : script::PortalTransferPendingDecisions(store)) {
+				if (!sealedAt) sealedAt = worlds.Seconds;
+				if (worlds.Seconds >= *sealedAt + hung)
+					(void)script::MarkPortalTransferDurable(
+						store, decision.Receipt.Id, decision.Receipt.Fence.BaselineHash
+					);
+			}
+		});
+		const auto copies = worlds.Copies(walker.Identity);
+		if (copies.size() != 1 || copies.front().World != worlds.Far) continue;
+		const Seen seen = Look(worlds, copies.front());
+		if (seen.Riding && !outAt) continue;
+		const float z = seen.Position.Z;
+		if (!outAt) {
+			outAt = worlds.Seconds;
+			lastSent = walker.NextTick - 1;
+			last = 0.0f;
+			worlds.Universe.Enter(worlds.Far, [&](ecs::Store &store) {
+				store.Each<const scene::Humanoid>([&](ecs::Entity, const scene::Humanoid &one) {
+					speed = one.WalkSpeed;
+				});
+			});
+		}
+		longest = std::max(longest, z - last);
+		last = z;
+		// Never further than it can have walked since it came out, but for the half
+		// second that hides an ordinary handoff.
+		const float walked = speed * static_cast<float>(worlds.Seconds - *outAt + 0.5);
+		furthest = std::max(furthest, z - walked);
+	}
+	REQUIRE(outAt);
+	CAPTURE(last, longest, furthest, speed);
+	CHECK(last > 2.0f * speed);
+	// The doorway is 1.5 deep on this side and the body leaves its edge.
+	CHECK(longest < 0.5f * speed + 4.0f);
+	CHECK(furthest < 4.0f);
+	// A handoff holds 1024 inputs (`MAXIMUM_FORWARDED_INPUTS`) and refuses the rest.
+	if (framesPerSecond * hung < 1000.0) (void)CheckEachInputOnce(walker, lastSent);
+}
+
 TEST_CASE("a player hurt in a doorway is still hurt when it steps back out", "[script][wormhole]") {
 	Worlds worlds(60, {}, false, script::PortalTransferDurability::InMemoryOnly, Threading(false), true);
 	Walker walker(worlds);

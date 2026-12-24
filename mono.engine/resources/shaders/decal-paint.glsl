@@ -41,8 +41,12 @@ bool DecalReaches(vec3 local) {
 	return max(away.x, max(away.y, away.z)) < 1.0;
 }
 
-// Whether the decal takes a receiver class, as `DecalReceiverPlan` numbers them.
-bool DecalTakes(DecalRow row, uint receiver) {
+// Whether the decal takes what a mark of `DecalReceiverPlan` stands for: a receiver
+// class, and a high bit on ground that may be off its true place. There the point is
+// moved along the box by as much as it may be off, towards the middle.
+bool DecalTakes(DecalRow row, uint mark, inout vec3 local) {
+	uint receiver = mark & 127u;
+	if (mark > 127u) local.z = sign(local.z) * max(abs(local.z) - DecalSlack(row) / row.AxisZ.w, 0.0);
 	return (row.Classes[receiver >> 5u] & (1u << (receiver & 31u))) != 0u;
 }
 

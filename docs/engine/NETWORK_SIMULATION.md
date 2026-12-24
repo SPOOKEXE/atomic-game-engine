@@ -118,7 +118,7 @@ second, for the last minute.
 | streaming | what is near arrives before what is far, and all of it arrives |
 | interruption | the session lives through the gap and catches up |
 | events | a RemoteEvent is heard after the world it was sent after, and how long it waits for that ([guide](SCRIPT_REMOTE_EVENTS.md)) |
-| crowd | every client joins, each on its own kind of network, and ends equal to the server |
+| crowd | every client joins, each on its own kind of network, catches up, sees everybody and sees its character walk |
 | teleport | every traveller between server processes arrives |
 | failover | a killed host's world comes back and its players rejoin it |
 

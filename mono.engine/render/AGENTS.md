@@ -86,6 +86,10 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   `WorldAtLinearDepth` the `LensMiddle` of the view: without it the place is metres off a
   few kilometres out. Its matrix is `ClipToWorld`, inverted in doubles. Whether a pixel
   is sky is `NothingDrawn`, never a depth compared with a number close to one.
+- Which end of the depth range is near is said in two files: `SceneDepth.hpp` for the
+  pipelines and clears, `scene-depth.glsl` for the shaders. Never write a compare
+  operation, a clear value or `<` between two raw depths of the scene by hand. A target
+  with a depth of its own (a sun shadow map, an impostor bake) uses `OwnDepth`.
 - Instance scale may be uneven. Normals are rotated against the reciprocal scale.
   An axis-aligned normal hides a mistake, so check a scaled sphere.
 

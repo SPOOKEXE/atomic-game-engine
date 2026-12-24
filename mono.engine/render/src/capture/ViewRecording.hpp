@@ -467,7 +467,7 @@ namespace engine::render {
 		// Draws which receiver class covers each pixel of a picture.
 		//
 		// @param firstSlot The draw slot of the plan's first row.
-		// @param image     The mask, or null when every row is plain scenery.
+		// @param image     The mask, or null when everything is plain scenery.
 		// @return `false` when the device refused.
 		bool MarkDecalReceivers(
 			const DecalReceiverPlan &receivers,
@@ -482,6 +482,10 @@ namespace engine::render {
 		InstanceMask *PrepareInstanceMask(uint32_t width, uint32_t height);
 		// Clears the mask and opens its pass over the scene depth. The caller ends it.
 		SDL_GPURenderPass *BeginInstanceMask(const InstanceMask &mask, const MaskedPicture &picture);
+		// Marks the smooth ground in an open mask pass, at least what is inside a box.
+		void DrawGroundMask(
+			SDL_GPURenderPass *pass, const MaskedPicture &picture, uint8_t mark, const core::AABB &within
+		);
 		// This view as a mask sees it.
 		MaskedPicture MaskedView(const Impl::NamedTexture &depth) const;
 		// Draws the slots that carry one mark.

@@ -1,6 +1,7 @@
 #include "impostor/ImpostorLibrary.hpp"
 
 #include "RendererState.hpp"
+#include "SceneDepth.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "resources/GpuHeap.hpp"
@@ -418,7 +419,7 @@ namespace engine::render {
 		}
 		SDL_GPUDepthStencilTargetInfo depth{};
 		depth.texture = RowDepth;
-		depth.clear_depth = 1.0f;
+		depth.clear_depth = OwnDepth::EMPTY;
 		depth.load_op = SDL_GPU_LOADOP_CLEAR;
 		depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
 		depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;

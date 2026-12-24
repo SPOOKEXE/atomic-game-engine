@@ -16,7 +16,12 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -297,6 +302,85 @@ TEST_CASE("a stamp sticks to its part and goes with it or with its decal", "[eff
 	CHECK_FALSE(StampDecal(world.Data, hole, At(0.0f), crate));
 	world.Data.DestroyInstance(hole);
 	CHECK(StepDecals(world.Data, 0.1f) == 0);
+}
+
+// What a ray meets is one piece of the ground, and a script stamps on what the ray met.
+TEST_CASE("a stamp on smooth ground outlives the piece it was made on", "[effects][decals][pool][terrain]") {
+	using namespace engine::scene;
+	World world;
+	Store &data = world.Data;
+	InstallServices(data);
+	const Entity ground = TerrainInstanceOf(data);
+	data.GetMutable<SmoothTerrain>(ground)->Smooth = true;
+	data.GetMutable<Terrain>(ground)->ViewDistance = 64.0f;
+	REQUIRE(
+		EditTerrain(data, {.Shape = TerrainBrushShape::Box, .Centre = {16, -4, 16}, .Extent = {40, 4, 40}})
+	);
+	const Entity eye = data.CreateInstance(Classes::Find(Name("Camera")), "Eye");
+	REQUIRE(data.SetParent(eye, WorkspaceOf(data)));
+	data.GetMutable<Transform>(eye)->Frame = CFrame(Vector3{16.0f, 2.0f, 16.0f});
+	data.SetResource(ActiveCamera{eye});
+	const auto settle = [&] {
+		for (int round = 0; round < 64 && StreamTerrain(data, 64) != 0; ++round) {}
+	};
+	const auto under = [&] {
+		Entity found = NULL_ENTITY;
+		data.Each<const TerrainChunk>([&](Entity piece, const TerrainChunk &chunk) {
+			if (chunk.X == 0 && chunk.Z == 0) found = piece;
+		});
+		return found;
+	};
+	settle();
+	const Entity piece = under();
+	REQUIRE(piece != NULL_ENTITY);
+
+	const Entity hole = world.Decal();
+	world.Row(hole).Enabled = false;
+	const CFrame place = CFrame::LookAt(Vector3{16.0f, 0.0f, 16.0f}, Vector3{16.0f, 1.0f, 16.001f});
+	REQUIRE(StampDecal(data, hole, place, piece));
+	const auto stays = [&](const Vector3 &at) {
+		StepDecals(data, 0.1f);
+		const auto drawn = world.Drawn();
+		REQUIRE(drawn.size() == 1);
+		CHECK((drawn[0].Frame.Position - at).Magnitude() < 1e-3f);
+		CHECK(drawn[0].Owner == ground.Id);
+	};
+	stays({16.0f, 0.0f, 16.0f});
+
+	// Digging in the far corner of the piece makes it again.
+	REQUIRE(EditTerrain(data, {.Kind = TerrainEditKind::Subtract, .Centre = {3, 0, 3}, .Extent = {2, 2, 2}}));
+	settle();
+	CHECK_FALSE(data.Alive(piece));
+	CHECK(under() != NULL_ENTITY);
+	stays({16.0f, 0.0f, 16.0f});
+
+	// Walking off takes it away.
+	data.GetMutable<Transform>(eye)->Frame = CFrame(Vector3{4000.0f, 2.0f, 16.0f});
+	settle();
+	CHECK(under() == NULL_ENTITY);
+	stays({16.0f, 0.0f, 16.0f});
+
+	// It keeps its place in the world when the origin moves.
+	REQUIRE(engine::world::ShiftWorldOrigin(data, {1, 0, 0}));
+	stays({16.0f - engine::world::WorldOriginOf(data).Step, 0.0f, 16.0f});
+
+	// The ground is a parent like a part is, for a stamp and for a decal in the tree.
+	world.Row(hole).Receivers = DecalReceivers::ParentOnly;
+	CHECK(world.Drawn().size() == 1);
+	ClearDecalStamps(data, hole);
+	REQUIRE(StampDecal(data, hole, place, ground));
+	CHECK(world.Drawn().size() == 1);
+	ClearDecalStamps(data, hole);
+	REQUIRE(StampDecal(data, hole, place));
+	CHECK(world.Drawn().empty());
+	ClearDecalStamps(data, hole);
+	world.Row(hole).Enabled = true;
+	StepDecals(data, 0.1f);
+	CHECK(world.Drawn().empty());
+	REQUIRE(data.SetParent(hole, ground));
+	const auto drawn = world.Drawn();
+	REQUIRE(drawn.size() == 1);
+	CHECK(drawn[0].Owner == ground.Id);
 }
 
 TEST_CASE("stamps end with their lifetime and vary within the size asked", "[effects][decals][pool]") {

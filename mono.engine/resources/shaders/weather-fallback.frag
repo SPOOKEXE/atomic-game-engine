@@ -129,7 +129,7 @@ void main() {
 	vec2 clip = vec2(inUv.x * 2 - 1, 1 - inUv.y * 2);
 	// An oblique far plane can cross infinity within the image. Its depth-one
 	// point may lie behind the eye; the finite arrival plane says which way is forward.
-	vec4 nearPoint = pass.ClipToEye * vec4(clip, 0, 1);
+	vec4 nearPoint = pass.ClipToEye * vec4(clip, DEPTH_NEAR, 1);
 	if (abs(nearPoint.w) < 1e-7 || any(isnan(nearPoint)) || any(isinf(nearPoint))) {
 		outColour = colour; return;
 	}
@@ -138,7 +138,7 @@ void main() {
 	if (!(nearDistance > 0) || isnan(nearDistance) || isinf(nearDistance)) {
 		outColour = colour; return;
 	}
-	vec3 direction = normalize((pass.ClipToEye * vec4(clip, 1, 1)).xyz);
+	vec3 direction = normalize((pass.ClipToEye * vec4(clip, DEPTH_FAR, 1)).xyz);
 	if (dot(direction, nearDelta) < 0) direction = -direction;
 	bool background = linear ? depth >= pass.Planes.y * .999 : NothingDrawn(depth);
 	float maximum = pass.Planes.y / max(dot(pass.CameraDepth.xyz, direction), 1e-6);

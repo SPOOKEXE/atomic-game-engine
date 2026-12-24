@@ -19,7 +19,8 @@ namespace engine::scene {
 		// HDR brightness above which pixels contribute to bloom.
 		float Threshold = 1.0f;
 
-		// Sampling offset for the spread, in display pixels.
+		// How far the light spreads, in display pixels. About three quarters of it is the
+		// spread's standard deviation.
 		float Radius = 6.0f;
 
 		// Apply this row; first provider wins even when disabled.

@@ -15,6 +15,7 @@
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "TerrainChunks.hpp"
+#include "nodes/DecalPack.hpp"
 
 #include <engine/render/terrain/TerrainView.hpp>
 
@@ -27,6 +28,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -163,6 +165,25 @@ namespace engine::render {
 			TargetFormats formats
 		);
 
+		// How the view prepared last draws its ground, for decals on it. The handle and
+		// the tags are the caller's.
+		DecalGround DetailOf(const TerrainView &ground) const;
+		// Writes one mark where an `InstanceMask`'s pass shows the ground.
+		//
+		// @param picture One of the pictures prepared last, or none for the camera.
+		// @param within  Where the marks are wanted. Chunks outside may be left out.
+		// @return How many draw calls that took.
+		uint32_t DrawMask(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			std::optional<size_t> picture,
+			const glm::mat4 &viewProjection,
+			uint8_t mark,
+			const core::AABB &within,
+			TargetFormats formats
+		);
+
 		// Whether ground is still on its way, so a still world has to be drawn again.
 		bool Arriving(uint64_t frame) const {
 			return frame <= ArrivedFrame + 1;
@@ -254,11 +275,12 @@ namespace engine::render {
 			size_t look,
 			const glm::mat4 &fromEye
 		);
+		void BindChunks(SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass, const glm::mat4 &fromEye);
 		bool Tried = false, Ready = false;
 		SDL_GPUShader *Vertex = nullptr, *Fragment = nullptr, *ShadowVertex = nullptr,
 					  *ShadowFragment = nullptr, *PictureFragment = nullptr, *Whole = nullptr,
-					  *LayerFragment = nullptr;
-		TargetPipeline Surface, Shadow, Picture;
+					  *LayerFragment = nullptr, *MaskFragment = nullptr;
+		TargetPipeline Surface, Shadow, Picture, Mask;
 		SDL_GPUGraphicsPipeline *LayerPipeline = nullptr;
 		SDL_GPUSampler *Tiled = nullptr;
 		// For ground without maps, which reads neither.

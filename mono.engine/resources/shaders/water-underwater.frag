@@ -34,7 +34,7 @@ layout(set = 3, binding = 3) uniform Step {
 #include "engine-water.glsl"
 
 void main() {
-	vec3 lens = WorldAtHardwareDepth(view.Row.InverseViewProjection, inUv, 0.0);
+	vec3 lens = WorldAtHardwareDepth(view.Row.InverseViewProjection, inUv, DEPTH_NEAR);
 	vec2 rest = lens.xz;
 	WaterSurface wave = WaterWaves(rest, int(body.Row.Flow.w), step_.Pass.y, 0.0);
 	// One step back from where the wave carried it.

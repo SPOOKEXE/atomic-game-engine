@@ -13,6 +13,7 @@
 
 #include "DisplayColour.hpp"
 #include "FogRange.hpp"
+#include "SceneDepth.hpp"
 #include "SsaoSettings.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
@@ -704,7 +705,7 @@ namespace engine::render {
 
 		SDL_GPUDepthStencilTargetInfo depthInfo{};
 		depthInfo.texture = depth;
-		depthInfo.clear_depth = 1.0f;
+		depthInfo.clear_depth = SceneDepth::EMPTY;
 		depthInfo.load_op = loadDepth ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
 		depthInfo.store_op = storeDepth ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
 		depthInfo.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
