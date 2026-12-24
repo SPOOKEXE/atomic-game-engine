@@ -30,6 +30,7 @@
 
 #include <limits>
 #include <optional>
+#include <set>
 #include <vector>
 
 TEST_SUITE_ID("engine.script.portaltransfer")
@@ -1146,17 +1147,91 @@ TEST_CASE(
 			SchedulePortalPlayerMove(store, player, {0, 0, 1}, false, 119, 1.0 / 60) ==
 			PortalInputDisposition::Queued
 		);
+		// A clock that jumps ahead gets no future to wait in: its move is next.
 		CHECK(
 			SchedulePortalPlayerMove(store, player, {1, 0, 0}, false, 5000, 1.0 / 60) ==
-			PortalInputDisposition::Refused
+			PortalInputDisposition::Queued
 		);
 	});
 	pair.Tick();
 	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
 		const auto player = PortalTransferPlayer(store, id);
 		const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, player));
-		CHECK(IntentOf(store, rig.Humanoid).MoveDirection == core::Vector3{0, 0, 1});
+		CHECK(IntentOf(store, rig.Humanoid).MoveDirection == core::Vector3{1, 0, 0});
 	});
+}
+
+TEST_CASE(
+	"a player who came through a door keeps control of its body however far its server falls behind",
+	"[script][portal-transfer][portal-move]"
+) {
+	Pair pair;
+	const auto id = pair.Begin();
+	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+		REQUIRE(ForwardPortalPlayerMove(store, pair.Player, {0, 0, -1}, false, 40, 1.0 / 60));
+	});
+	pair.Tick(9);
+
+	uint64_t input = 40;
+	// The client sends one move, all of them a different way.
+	const auto way = [](uint64_t at) {
+		const float turn = static_cast<float>(at) * 0.01f;
+		return core::Vector3{std::cos(turn), 0, std::sin(turn)};
+	};
+	const auto send = [&](int moves) {
+		pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+			const auto player = PortalTransferPlayer(store, id);
+			for (int move = 0; move < moves; ++move) {
+				++input;
+				REQUIRE(
+					SchedulePortalPlayerMove(store, player, way(input), false, input, 1.0 / 60) ==
+					PortalInputDisposition::Queued
+				);
+			}
+		});
+	};
+	// How many moves ago the client sent the one the body now walks by.
+	const auto late = [&] {
+		uint64_t applied = 0;
+		pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+			const auto player = PortalTransferPlayer(store, id);
+			applied = AppliedPortalPlayerInput(store, player).value_or(0);
+			const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, player));
+			CHECK(IntentOf(store, rig.Humanoid).MoveDirection == way(applied));
+		});
+		return input - applied;
+	};
+
+	// Two minutes on a machine that loses one tick in forty: three seconds in all.
+	uint64_t latest = 0;
+	for (int tick = 0; tick < 7200; ++tick) {
+		send(1);
+		if (tick % 40 == 0) continue;
+		pair.Tick();
+		latest = std::max(latest, late());
+	}
+	// A tenth of a second may be added, and a second more passes before it is seen.
+	CHECK(latest <= 14);
+
+	// The machine stops for two seconds, and what the client sent comes all at once.
+	send(120);
+	pair.Tick();
+	for (int tick = 0; tick < 360; ++tick) {
+		send(1);
+		pair.Tick();
+	}
+	CHECK(late() <= 4);
+
+	// Moves that come in clumps still play one a tick.
+	std::set<uint64_t> played;
+	for (int clump = 0; clump < 60; ++clump) {
+		send(3);
+		for (int tick = 0; tick < 3; ++tick) {
+			pair.Tick();
+			played.insert(input - late());
+		}
+	}
+	CHECK(played.size() >= 170);
 }
 
 TEST_CASE(
