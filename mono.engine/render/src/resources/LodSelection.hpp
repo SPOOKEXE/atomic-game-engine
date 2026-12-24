@@ -38,6 +38,7 @@ namespace engine::render {
 	struct alignas(16) GpuLodSelection {
 		glm::vec4 CentreTarget;
 		glm::vec4 ExtentLevels;
+		// w: 1 for a row that is drawn wherever it stands, not for the camera alone.
 		glm::vec4 MinimumDistances;
 		glm::uvec4 Triangles;
 		glm::uvec4 FirstArguments;

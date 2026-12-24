@@ -550,6 +550,9 @@ namespace engine::render {
 						billboardResident ? &billboardInstance : nullptr
 					)) {
 					State->SlotLod[slot] = draw;
+					// The rows before the camera's cast shadows into the picture from
+					// outside it too.
+					State->LodFrame.Selections.back().MinimumDistances.w = slot < sceneCount ? 1.0f : 0.0f;
 				}
 			}
 		}

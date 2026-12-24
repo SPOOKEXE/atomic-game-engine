@@ -9,6 +9,7 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 struct Selection {
 	vec4 CentreTarget;
 	vec4 ExtentLevels;
+	// w: 1 for a row that is drawn wherever it stands, not for the camera alone.
 	vec4 MinimumDistances;
 	uvec4 Triangles;
 	uvec4 FirstArguments;
@@ -113,7 +114,7 @@ void main() {
 	float clusterArea = ProjectedArea(clusterSelection);
 	// A selected level owns full coverage. Without parent mappings, a cluster
 	// cannot use its own area target without leaving holes in that level.
-	bool always = view.Eye.w == 0.0 || cluster.CentreArea.w <= 0.0;
+	bool always = view.Eye.w == 0.0 || selection.MinimumDistances.w > 0.0 || cluster.CentreArea.w <= 0.0;
 	bool visible = always || (clusterArea > 0.0 && !isnan(clusterArea));
 	arguments.words[cluster.Draw.z * 5u + 1u] = chosen == cluster.Draw.y && visible ? 1u : 0u;
 }
