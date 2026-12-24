@@ -26,7 +26,7 @@ const float AIR = 8.0; // scale height
 const vec3 RAYLEIGH = vec3(0.0058, 0.0135, 0.0331); // a kilometre at sea level
 const float PI = 3.14159265;
 
-const vec2 STORM = vec2(70.0, -540.0);
+const vec2 STORM = vec2(-20.0, -800.0);
 const float STORM_SIZE = 330.0;
 const vec2 NIGHT_AT = vec2(3050.0, 500.0); // the part of the map the night flies over
 const vec2 CLOUDS_AT_NIGHT = vec2(-3300.0, 700.0); // other weather than the day's
@@ -146,7 +146,7 @@ Cloud Clouds(vec2 q, float pixel, int octaves) {
 	vec3 wide = Noise(s / 640.0, 1u);
 	vec3 middle = Noise(s / 190.0 + 4.7, 2u);
 	vec2 bent = s + 30.0 * middle.zy * vec2(-1.0, 1.0);
-	vec3 coarse = Detail(bent, 84.0, 0.7, 2, pixel, 10u);
+	vec3 coarse = Detail(bent, 84.0, 0.7, 2, pixel * 3.0, 10u);
 	// Towers are young: what is smaller than 25 km is only half wound up, which draws it out along
 	// the wind to about three times its width.
 	vec2 loose = Turned(from, 1.05 * min(reach, 0.95)) + 9.0 * coarse.x * vec2(1.0, -0.6);
@@ -155,24 +155,24 @@ Cloud Clouds(vec2 q, float pixel, int octaves) {
 
 	// Whole seas are clear and others are crowded, so the clumps have no one size.
 	float ring = Bell((radius / STORM_SIZE - 1.3) * 1.4);
-	float weather = -0.5 + 1.5 * wide.x + 0.75 * middle.x + 0.42 * ring;
+	float weather = -0.5 + 1.5 * wide.x + 0.75 * middle.x + 0.55 * ring;
 	// Some of it boils up in towers, and between them lie smooth thin sheets.
 	float boils = smoothstep(-0.55, 0.65, middle.y + 1.3 * coarse.x);
 	float raw = weather + 0.62 * coarse.x + mix(0.4, 0.95, boils) * fine.x;
-	float dense = max(raw + mix(0.2, 0.03, boils), 0.0);
+	float dense = max(raw + mix(0.22, 0.09, boils), 0.0);
 
 	Cloud cloud;
 	// Thin at the rim and solid only where it is deep. No rim is narrower than a pixel.
 	float spread = 0.0055 * pixel * pixel;
-	cloud.Cover = 1.0 - exp(-dense * dense / (1.0 / mix(2.2, 30.0, boils * boils) + spread));
+	cloud.Cover = 1.0 - exp(-dense * dense / (1.0 / mix(4.0, 30.0, boils * boils) + spread));
 	cloud.Tall = 1.0 - exp(-mix(0.5, 1.5, boils) * dense);
 	// The storm's own roof of cloud.
 	float edge = radius / STORM_SIZE + 0.62 * middle.x + 0.4 * wide.x + 0.45 * coarse.x + 0.22 * fine.x;
 	float shield = 1.0 - smoothstep(0.5, 1.02, edge);
 	if (octaves > 5 && shield < 0.4) {
 		// Fair weather clouds a few kilometres wide, in flocks.
-		vec3 small = Detail(q + 5.0 * fine.yx, 8.0, 0.78, octaves - 3, pixel, 45u);
-		float flock = smoothstep(-0.12, 0.42, 1.1 * wide.x + 0.7 * Noise(s / 260.0 + 8.0, 46u).x + 0.5 * coarse.x + 0.3 * fine.x);
+		vec3 small = Detail(loose + 3.0 * fine.yx, 9.0, 0.78, octaves - 3, pixel * 1.7, 45u);
+		float flock = smoothstep(-0.3, 0.4, 0.8 * wide.x + 0.7 * Noise(s / 260.0 + 8.0, 46u).x + 0.5 * coarse.x + 0.3 * fine.x);
 		float puff = max(0.95 * small.x + 0.5 * flock - 0.4, 0.0) * smoothstep(0.0, 0.2, flock);
 		// On a sheet or on the roof they would lie like crumbs.
 		puff *= 1.0 - 0.95 * smoothstep(0.05, 0.4, cloud.Cover) * (1.0 - boils);
@@ -186,13 +186,13 @@ Cloud Clouds(vec2 q, float pixel, int octaves) {
 		float tight = 3.7 * reach;
 		// Only its broad octaves are wound: fine ones would draw rings like the grain of wood.
 		vec2 band = Turned(from, tight) + 34.0 * coarse.yx + 16.0 * fine.yx;
-		vec3 streak = Detail(band, 104.0, 0.42, 2, pixel, 30u);
+		vec3 streak = Detail(band, 104.0, 0.42, 2, pixel * 4.0, 30u);
 		float calm = smoothstep(45.0, 150.0, radius);
 		float heap = smoothstep(-0.12, 0.5, 0.8 * middle.x + 0.75 * coarse.x + 0.5 * streak.x + 0.3 * fine.x) * calm;
 		float tall = 0.46 + 0.42 * streak.x + 0.3 * coarse.x + 0.25 * middle.x + fine.x * mix(0.16, 0.72, heap) + 0.2 * heap;
 		// Dry air drawn in from outside cuts the arms.
 		tall -= 0.36 * smoothstep(0.1, 0.75, middle.z - 0.9 * coarse.x) * calm;
-		tall += 0.05 * Fibre(from, radius, pixel) + 0.16 * Bell((radius - 36.0) / 24.0);
+		tall += 0.05 * Fibre(from, radius, pixel * 2.0) + 0.16 * Bell((radius - 36.0) / 24.0);
 		// The wall that falls into the eye.
 		float eye = radius + 6.0 * streak.x + 3.0 * fine.x;
 		tall *= smoothstep(6.0, 24.0, eye);
@@ -211,7 +211,7 @@ float Veil(vec2 q, float pixel) {
 	vec2 s = Turned(from, 0.8 * min(log(max(length(from), 40.0) / STORM_SIZE), 1.1));
 	vec3 bend = Noise(s / 330.0 + 2.0, 50u);
 	vec2 along = Turned(s, 0.7) + 60.0 * bend.x * vec2(0.3, 1.0) + 12.0 * Noise(s / 70.0, 53u).x;
-	float patchy = smoothstep(-0.1, 0.55, Noise(s / 520.0 + 5.0, 51u).x + 0.4 * bend.x);
+	float patchy = smoothstep(-0.35, 0.5, Noise(s / 520.0 + 5.0, 51u).x + 0.4 * bend.x);
 	float hair = Detail(along / vec2(3.2, 1.0), 38.0, 0.62, 5, pixel, 52u).x;
 	return patchy * clamp(0.32 + 0.75 * hair, 0.0, 0.75);
 }
@@ -228,10 +228,13 @@ vec3 Water(vec3 normal, vec3 view, float rough) {
 
 vec3 DayGround(vec2 q, vec3 normal, vec3 view, float pixel) {
 	float land = Land(q, pixel);
-	vec3 sea = mix(vec3(0.002, 0.009, 0.021), vec3(0.004, 0.018, 0.036), 0.5 + 0.8 * Noise(q / 330.0, 60u).x);
+	vec3 swell = Noise(q / 330.0, 60u);
+	vec3 sea = mix(vec3(0.0004, 0.0095, 0.0165), vec3(0.002, 0.0175, 0.026), clamp(0.5 + 1.1 * swell.x, 0.0, 1.0));
 	sea += vec3(0.004, 0.05, 0.05) * smoothstep(-0.09, 0.0, land);
 	// The sun's glint, and the wide pale sheen that swell and haze make of it.
-	sea += Water(normal, view, 0.045) * 0.5 + Water(normal, view, 0.3) * 0.35;
+	// Wind and slicks leave some of it dull and some of it bright.
+	float ruffled = clamp(0.55 + 0.9 * Noise(Turned(q, 0.5) / vec2(260.0, 70.0), 61u).x + 0.5 * swell.y, 0.1, 1.4);
+	sea += Water(normal, view, 0.045) * 0.5 + Water(normal, view, 0.3) * 0.17 * ruffled;
 	vec3 ground = sea;
 	if (land > -0.02) {
 		vec3 rough = Detail(q, 120.0, 0.7, 8, pixel, 90u);
@@ -303,7 +306,7 @@ vec3 Network(vec2 q, float size, float wide, float road, float share, float roug
 	for (int n = 0; n < 16; n++) {
 		int x = n & 3, y = n >> 2;
 		if (x < 3 && y < 3) {
-			float power = town[n].z < share ? least + 2.2 * pow(town[n].w, 6.0) : 0.0;
+			float power = town[n].z < share ? least + 2.6 * pow(town[n].w, 5.0) : 0.0;
 			float lamp = power * Lamp(length(at - town[n].xy) * size * rough, wide * (0.4 + town[n].w), pixel);
 			sum.x += lamp;
 			sum.z += lamp * step(0.88, fract(town[n].w * 53.0));
@@ -352,7 +355,7 @@ vec3 Cities(vec2 q, float pixel, float land) {
 
 	// Hills, forest and farmland are dark for 100 km at a time, whatever lies around them.
 	float peopled = Noise(Turned(q, 0.9) / 170.0 + 6.1, 112u).x + 0.6 * Noise(q / 62.0 + 2.4, 113u).x + 0.3 * bend.x;
-	peopled = clamp(smoothstep(-0.34, 0.26, peopled) + 0.8 * suburbs, 0.0, 1.0);
+	peopled = clamp(smoothstep(-0.12, 0.38, peopled) + 0.8 * suburbs, 0.0, 1.0);
 	float coast = exp(-max(land, 0.0) * 22.0);
 	float near = clamp(crowd * 0.95 * (0.2 + 0.8 * peopled) + suburbs, 0.0, 1.0);
 	// Where towns have grown into one another the land itself glows, in a few ragged patches that
@@ -361,20 +364,20 @@ vec3 Cities(vec2 q, float pixel, float land) {
 	float merged = smoothstep(0.12, 0.9, patchy + 0.75 * (crowd - 0.75));
 	merged *= merged * (0.35 + 1.1 * grain * grain);
 	float frayed = clamp(1.0 + 0.9 * streets.x + 0.3 * bend.x, 0.6, 2.0);
-	vec3 trunk = Network(q + bend.yz * 3.0, 46.0, 2.3, 0.42, 0.45 + 0.45 * crowd, frayed, 0.6, pixel, 140u);
+	vec3 trunk = Network(q + bend.yz * 3.0, 46.0, 2.3, 0.42, 0.25 + 0.6 * near, frayed, 0.22, pixel, 140u);
 	vec3 local = Network(bent, 17.0, 0.95, 0.2, 0.2 + 0.75 * near, frayed, 0.1, pixel, 120u);
 	vec3 small = Network(bent + 5.0, 5.2, 0.42, 0.14, clamp(near * near * 0.85 + 0.45 * coast, 0.0, 0.9), 1.0, 0.3, pixel, 121u);
 	float dust = max(Noise(q / 1.7, 108u).x, 0.0) * Shown(1.7, pixel) * near * near;
 	float beads = clamp(0.4 + 3.4 * Noise(q / 2.6, 107u).x, 0.04, 2.4);
 	float sprawl = clamp(0.35 + 0.9 * grain, 0.0, 1.8);
 	float towns = (local.x * 1.7 * sprawl + small.x * 1.3) * clamp(0.16 + 0.84 * peopled + 0.5 * coast, 0.0, 1.0);
-	float roads = (trunk.y * 0.32 + local.y * 0.24 * near + small.y * 0.16 * near) * beads * (0.35 + 0.65 * peopled);
+	float roads = (trunk.y * 0.85 + local.y * (0.2 * near + 1.3 * min(suburbs, 1.0)) + small.y * 0.3 * near) * beads * (0.35 + 0.65 * peopled);
 	vec3 lights = vec3(1.0, 0.63, 0.31) * (towns + roads + suburbs * suburbs * grain * grain * 0.4 +
-		dust * 0.3 * peopled * peopled + merged * 1.2 * peopled);
+		dust * 0.3 * peopled * peopled + merged * 1.3 * peopled);
 	lights += vec3(0.8, 0.9, 1.0) * (trunk.z * 0.8 + local.z * 0.7 + small.z) * 0.8;
 	// Towns of the middle size are what one sees most of: small, nearly white, all over the land.
 	lights += vec3(0.98, 0.95, 0.74) * trunk.x * (0.5 + 0.8 * grain);
-	lights += vec3(1.0, 0.8, 0.52) * core * (0.45 + 0.9 * grain) * 2.2;
+	lights += vec3(1.0, 0.8, 0.52) * core * (0.15 + 1.1 * grain * grain) * 1.9;
 	// Each country has its own lamps: old sodium, or the green white of mercury and new diodes.
 	float lamps = smoothstep(0.05, 0.4, Noise(q / 210.0 + 3.3, 109u).x);
 	lights = mix(lights, dot(lights, vec3(0.4, 0.45, 0.15)) * vec3(0.92, 1.12, 0.95), 0.75 * lamps);
@@ -383,7 +386,7 @@ vec3 Cities(vec2 q, float pixel, float land) {
 
 vec3 NightGround(vec2 q, vec3 normal, vec3 view, float pixel) {
 	float land = Land(q, pixel);
-	vec3 ground = mix(vec3(0.0006, 0.0175, 0.032), vec3(0.0018, 0.0185, 0.0285), smoothstep(-0.01, 0.02, land));
+	vec3 ground = mix(vec3(0.0005, 0.013, 0.0245), vec3(0.0013, 0.0125, 0.0195), smoothstep(-0.01, 0.02, land));
 	// Near the edge a pixel is many times deeper than it is wide, and towns would break up into dots.
 	// The long way through the air dims them there as well.
 	float level = max(-dot(normal, view), 0.02);
@@ -556,9 +559,9 @@ vec4 Pass(PassInput i) {
 	}
 	colour *= ground;
 	if (look < 0.5) {
-		colour += vec3(0.33, 0.42, 0.45) * (1.0 - exp(-RAYLEIGH * AIR * 0.5 * airmass));
+		colour += vec3(0.24, 0.42, 0.45) * (1.0 - exp(-RAYLEIGH * AIR * 0.22 * airmass));
 		// Haze by the ground, grey, and only seen where the way through it is long.
-		colour += vec3(0.2, 0.235, 0.26) * (1.0 - exp(-0.014 * airmass)) * ground;
+		colour += vec3(0.27, 0.285, 0.3) * (1.0 - exp(-0.017 * airmass)) * ground;
 	} else {
 		colour += vec3(0.003, 0.012, 0.017) * (1.0 - exp(-RAYLEIGH * AIR * 2.0 * airmass)) * ground;
 		colour += Dusk(ray, passes);
