@@ -235,16 +235,17 @@ local function PaintedMetal(new: string, loss: number, seed: number, gloss: numb
 		local broad = Paint.Noise(s, 3, 6, seed, 0.55)
 		local fine = Paint.Noise(s, 70, 4, seed + 1, 0.6)
 		local grain = Paint.Noise(s, 300, 2, seed + 2)
-		-- Chips come in clusters: rough noise against a slow one.
+		-- Chips are few, broad and in clusters: many small dark ones on bright paint look like
+		-- camouflage from a few metres.
 		local field = Paint.Math(
 			s,
 			"add",
-			Paint.Mul(s, Paint.Noise(s, 26, 6, seed + 3, 0.68), 0.62),
-			Paint.Mul(s, Paint.Noise(s, 5, 3, seed + 4), 0.38)
+			Paint.Mul(s, Paint.Noise(s, 13, 6, seed + 3, 0.55), 0.6),
+			Paint.Mul(s, Paint.Noise(s, 4, 3, seed + 4), 0.4)
 		)
 		local edge = 0.67 - loss * 0.2
 		local chip = Paint.Levels(s, field, edge, edge + 0.012)
-		local lip = Paint.Levels(s, field, edge - 0.016, edge)
+		local lip = Paint.Levels(s, field, edge - 0.008, edge)
 		local scratch = Paint.Max(s, Scratches(s, seed + 5, loss * 1.6, "g"), Scratches(s, seed + 7, loss * 1.8, "b"))
 		local gone = Paint.Max(s, chip, Paint.Mul(s, scratch, 0.75))
 		local run = Paint.Mul(
@@ -256,11 +257,11 @@ local function PaintedMetal(new: string, loss: number, seed: number, gloss: numb
 		local colour = Paint.Ramp(s, broad, new, "smooth")
 		colour = Paint.Mix(s, colour, Paint.Solid(s, 60, 50, 40), Paint.Levels(s, fine, 0.45, 0.95), 0.2)
 		colour = Paint.Mix(s, colour, Paint.Solid(s, 70, 44, 26), run, 0.18 + rusty * 0.6)
-		colour = Paint.Mix(s, colour, Paint.Solid(s, 34, 30, 28), Paint.Math(s, "subtract", lip, chip), 0.75)
-		local under = Paint.Ramp(s, fine, "0:3a3836ff 0.5:6b6966ff 1:8f8d8aff")
+		colour = Paint.Mix(s, colour, Paint.Solid(s, 34, 30, 28), Paint.Math(s, "subtract", lip, chip), 0.4)
+		local under = Paint.Ramp(s, fine, "0:5a5753ff 0.5:7c7975ff 1:98958fff")
 		local rust = Paint.Mul(s, chip, Paint.Levels(s, Paint.Noise(s, 40, 5, seed + 11, 0.65), 0.62 - rusty * 0.3, 0.72 - rusty * 0.3))
 		colour = Paint.Mix(s, colour, under, gone)
-		colour = Paint.Mix(s, colour, Paint.Ramp(s, fine, "0:35190cff 0.5:6a3015ff 1:9a5226ff"), rust)
+		colour = Paint.Mix(s, colour, Paint.Ramp(s, fine, "0:54301cff 0.5:7a4526ff 1:9c6238ff"), rust)
 
 		local height = Paint.Levels(s, chip, 0, 1, 0.6, 0.2)
 		height = Paint.Math(s, "add", height, Paint.Mul(s, lip, 0.05))
@@ -292,7 +293,7 @@ RECIPES.Yellow = {
 	Chip = 0.62,
 	Grime = 0.55,
 	Bare = STEEL,
-	Paint = PaintedMetal("0.25:c98a12ff 0.5:dc9d17ff 0.8:e6ac28ff", 0.32, 101, 0.42, 0.35),
+	Paint = PaintedMetal("0.25:c98a12ff 0.5:dc9d17ff 0.8:e6ac28ff", 0.2, 101, 0.42, 0.35),
 }
 -- Orange-yellow of the big outside panels, faded by the sun.
 RECIPES.Orange = {
@@ -337,7 +338,7 @@ RECIPES.Black = {
 	Chip = 0.45,
 	Grime = 0.45,
 	Bare = STEEL,
-	Paint = PaintedMetal("0.25:1b1b1cff 0.5:232324ff 0.8:2c2b2aff", 0.12, 251, 0.46, 0.15),
+	Paint = PaintedMetal("0.25:1b1b1cff 0.5:232324ff 0.8:2c2b2aff", 0.03, 251, 0.46, 0.15),
 }
 
 -- Bare structural metal, dark with oil and age.
@@ -751,7 +752,7 @@ RECIPES.Hazard = {
 	Grime = 0.7,
 	Bare = STEEL,
 	Paint = function(s: Sheet): Painted
-		local paint = PaintedMetal("0.25:cc8d12ff 0.5:dd9f18ff 0.8:e8ae2aff", 0.42, 471, 0.45, 0.2)(s)
+		local paint = PaintedMetal("0.25:cc8d12ff 0.5:dd9f18ff 0.8:e8ae2aff", 0.26, 471, 0.45, 0.2)(s)
 		local stripes = Paint.Levels(
 			s,
 			Paint.Add(s, "wave", nil, { width = s.Size, height = s.Size, scale = 4 * math.sqrt(2), degrees = 45, profile = "triangle" }),
