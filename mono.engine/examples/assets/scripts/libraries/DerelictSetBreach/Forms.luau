@@ -1,0 +1,401 @@
+--!strict
+--!native
+-- Shapes only this set needs: plates cut to any outline, webs with oval holes, torn and
+-- crumpled sheet, loose wires. They write into a batch of the kit like the kit's own.
+local Kit = require(script.Parent.Parent.DerelictKit)
+local Mesh = require(script.Parent.Parent.DerelictKit.Mesh)
+
+type Batch = Kit.Batch
+type Patch = Kit.Patch
+local v = Vector3.new
+
+local Forms = {}
+
+-- A direction, any as likely as another.
+function Forms.Anywhere(random: Random): Vector3
+	local y, angle = random:NextNumber(-1, 1), random:NextNumber(0, math.pi * 2)
+	local flat = math.sqrt(1 - y * y)
+	return v(math.cos(angle) * flat, y, math.sin(angle) * flat)
+end
+
+export type PutOptions = {
+	-- Metres one unit of the batch stands for, 1 unless said. Small things are built in
+	-- decimetres, so that bevels and round parts get the sides they need close up.
+	Scale: number?,
+	-- How many times finer than the kit's own the picture on them is.
+	Grain: number?,
+	Shadow: boolean?,
+	Hide: number?,
+	-- Colour of a surface in this batch, by its name.
+	Tints: { [string]: Color3 }?,
+	Glows: { [string]: number }?,
+	Name: string?,
+}
+
+-- Triangles put so far, by the name they were put under, for the set's one line in the log.
+Forms.Tally = {} :: { [string]: number }
+
+-- Turns a batch into parts at `origin`.
+function Forms.Put(batch: Batch, parent: Instance, origin: CFrame, options: PutOptions?): { [string]: MeshPart }
+	local choice: PutOptions = options or {}
+	local label = choice.Name or "Parts"
+	Forms.Tally[label] = (Forms.Tally[label] or 0) + Kit.Triangles(batch)
+	local grain = (choice.Grain or 1) * (choice.Scale or 1)
+	if grain ~= 1 then
+		for name, bag in batch.Bags do
+			-- Ink reads its flakes by the metre as well, and looks right with them small.
+			for index = 0, bag.VertexCount - 1 do
+				local at = index * 48 + 24
+				buffer.writef32(bag.Vertices, at, buffer.readf32(bag.Vertices, at) * grain)
+				buffer.writef32(bag.Vertices, at + 4, buffer.readf32(bag.Vertices, at + 4) * grain)
+			end
+		end
+	end
+	local parts = Kit.Place(batch, parent, origin, { Shadow = choice.Shadow, Hide = choice.Hide, Name = choice.Name })
+	local scale = choice.Scale or 1
+	for name, part in parts do
+		if scale ~= 1 then
+			local place = origin:ToObjectSpace(part.CFrame)
+			part.Size *= scale
+			part.CFrame = origin * (place.Rotation + place.Position * scale)
+		end
+		local tint = if choice.Tints ~= nil then choice.Tints[name] else nil
+		local glow = if choice.Glows ~= nil then choice.Glows[name] else nil
+		if tint ~= nil or glow ~= nil then
+			Kit.Apply(part, name, { Tint = tint, Glow = glow })
+		end
+	end
+	return parts
+end
+
+-- Runs builders side by side and returns when all are done. A mesh takes two ticks to be
+-- taken over however small it is, so one after the other they would add up to seconds.
+function Forms.Together(jobs: { () -> () })
+	local open, fault = #jobs, nil :: string?
+	for _, job in jobs do
+		task.spawn(function()
+			local fine, why = pcall(job)
+			if not fine then
+				fault = fault or tostring(why)
+			end
+			open -= 1
+		end)
+	end
+	while open > 0 do
+		task.wait()
+	end
+	if fault ~= nil then
+		error(fault, 0)
+	end
+end
+
+-- Corners of a rectangle with its corners cut off, turning left.
+function Forms.Octagon(width: number, height: number, cut: number, low: number?): { Vector2 }
+	local x, y, c, d = width / 2, height / 2, cut, low or cut
+	return {
+		Vector2.new(-x + d, -y),
+		Vector2.new(x - d, -y),
+		Vector2.new(x, -y + d),
+		Vector2.new(x, y - c),
+		Vector2.new(x - c, y),
+		Vector2.new(-x + c, y),
+		Vector2.new(-x, y - c),
+		Vector2.new(-x, -y + d),
+	}
+end
+
+-- A convex outline moved inwards by `inset` on every side.
+local function Inset(points: { Vector2 }, inset: number): { Vector2 }
+	local moved: { Vector2 } = {}
+	local count = #points
+	for index, point in points do
+		local before, after = points[(index - 2) % count + 1], points[index % count + 1]
+		local a, b = (point - before).Unit, (after - point).Unit
+		local na, nb = Vector2.new(-a.Y, a.X), Vector2.new(-b.Y, b.X)
+		local middle = na + nb
+		moved[index] = point + middle * (inset / math.max(middle:Dot(na), 0.2))
+	end
+	return moved
+end
+
+-- A convex plate: `points` turn left seen from +Z of `at`, which is the middle of its back.
+-- Its front edge is bevelled, its back only if `both`. 10 tris a corner.
+function Forms.Prism(batch: Batch, surface: string, at: CFrame, points: { Vector2 }, depth: number, bevel: number?, both: boolean?)
+	local cut = math.min(bevel or depth * 0.12, depth * 0.45)
+	local frame = batch.Frame * at
+	local bag = Mesh.Bag(batch, surface)
+	local seed = batch.Seed
+	local small = Inset(points, cut)
+	local count = #points
+	local function put(p: Vector2, z: number, normal: Vector3, u: number, w: number, edge: number): number
+		return Mesh.Vertex(bag, frame:PointToWorldSpace(v(p.X, p.Y, z)), frame:VectorToWorldSpace(normal), u, w, seed, edge, 0)
+	end
+	-- The front, with a worn band along its rim.
+	local function face(z: number, way: number, worn: boolean)
+		local band = Inset(points, cut * 4)
+		local normal = v(0, 0, way)
+		local centre = Vector2.zero
+		for _, p in points do
+			centre += p / count
+		end
+		local rims: { number } = {}
+		for index = 1, count do
+			table.insert(rims, put(small[index], z, normal, small[index].X, small[index].Y, if worn then 0.75 else 0.2))
+		end
+		local inner: { number } = {}
+		for index = 1, count do
+			-- A plate thinner than its worn band has none.
+			local p = band[index]
+			local fits = (p - centre):Dot(small[index] - centre) > 0
+			local at2 = if fits then p else centre
+			table.insert(inner, put(at2, z, normal, at2.X, at2.Y, 0))
+		end
+		local middle = put(centre, z, normal, centre.X, centre.Y, 0)
+		for index = 1, count do
+			local after = index % count + 1
+			if way > 0 then
+				Mesh.Quad(bag, rims[index], rims[after], inner[after], inner[index])
+				Mesh.Triangle(bag, inner[index], inner[after], middle)
+			else
+				Mesh.Quad(bag, rims[index], inner[index], inner[after], rims[after])
+				Mesh.Triangle(bag, inner[index], middle, inner[after])
+			end
+		end
+	end
+	face(depth, 1, true)
+	if both then
+		face(0, -1, true)
+	end
+	local low = if both then cut else 0
+	local round = 0
+	for index = 1, count do
+		local after = index % count + 1
+		local a, b = points[index], points[after]
+		local way = (b - a).Unit
+		local side = v(way.Y, -way.X, 0)
+		local long = (b - a).Magnitude
+		local one, two = put(a, low, side, round, 0, 0.3), put(b, low, side, round + long, 0, 0.3)
+		local three, four = put(b, depth - cut, side, round + long, depth, 0.8), put(a, depth - cut, side, round, depth, 0.8)
+		Mesh.Quad(bag, one, two, three, four)
+		local up = v(0, 0, 1)
+		local five, six = put(b, depth - cut, side, round + long, depth, 1), put(a, depth - cut, side, round, depth, 1)
+		local seven, eight = put(small[after], depth, up, round + long, depth + cut, 1), put(small[index], depth, up, round, depth + cut, 1)
+		Mesh.Quad(bag, six, five, seven, eight)
+		if both then
+			local nine, ten = put(a, cut, side, round, 0, 1), put(b, cut, side, round + long, 0, 1)
+			local down = v(0, 0, -1)
+			local far, near = put(small[after], 0, down, round + long, -cut, 1), put(small[index], 0, down, round, -cut, 1)
+			Mesh.Quad(bag, ten, nine, near, far)
+		end
+		round += long
+	end
+end
+
+-- Where a point of a bent strip is: `u` along, `w` across, `h` off its face.
+export type Bent = (u: number, w: number, h: number) -> Vector3
+
+-- A strip of sheet with a row of oval holes, seen from both sides: the web of a frame or a
+-- beam. `share` is how much of a cell the hole takes. 200 tris a cell.
+function Forms.Web(batch: Batch, surface: string, place: Bent, long: number, wide: number, thick: number, cells: number, share: Vector2, rough: number?)
+	local bag = Mesh.Bag(batch, surface)
+	local around = if batch.Detail >= 1 then 20 elseif batch.Detail > 0.5 then 16 elseif batch.Detail >= 0.5 then 12 else 8
+	local cell = long / cells
+	local seed = batch.Seed
+	local function put(u: number, w: number, side: number, edge: number): number
+		local at = place(u, w, side * thick / 2)
+		local normal = (place(u, w, side) - place(u, w, 0)).Unit
+		return Mesh.Vertex(bag, batch.Frame:PointToWorldSpace(at), batch.Frame:VectorToWorldSpace(normal), u, w, seed, edge, 0)
+	end
+	for index = 0, cells - 1 do
+		local middle = (index + 0.5) * cell
+		local a, b = cell * share.X / 2, wide * share.Y / 2
+		local radius = math.min(a, b)
+		local rows: { { number } } = {}
+		for side = 1, -1, -2 do
+			local outer, rim, wall = {}, {}, {}
+			for step = 0, around do
+				local angle = (step + 0.5) / around * math.pi * 2
+				local c, s = math.cos(angle), math.sin(angle)
+				-- A slot with round ends inside, a rectangle outside.
+				local x = math.sign(c) * (a - radius) + c * radius
+				local y = math.sign(s) * (b - radius) + s * radius
+				local reach = math.min(cell / 2 / math.max(math.abs(c), 1e-6), wide / 2 / math.max(math.abs(s), 1e-6))
+				table.insert(outer, put(middle + c * reach, wide / 2 + s * reach, side, 0.6))
+				table.insert(rim, put(middle + x, wide / 2 + y, side, 0.9))
+				local at = place(middle + x, wide / 2 + y, side * thick / 2)
+				local inwards = (place(middle, wide / 2, 0) - place(middle + x, wide / 2 + y, 0)).Unit
+				table.insert(wall, Mesh.Vertex(bag, batch.Frame:PointToWorldSpace(at), batch.Frame:VectorToWorldSpace(inwards), middle + x, y, seed, 1, 0.3))
+			end
+			table.insert(rows, wall)
+			for step = 1, around do
+				if side > 0 then
+					Mesh.Quad(bag, outer[step], outer[step + 1], rim[step + 1], rim[step])
+				else
+					Mesh.Quad(bag, outer[step], rim[step], rim[step + 1], outer[step + 1])
+				end
+			end
+		end
+		for step = 1, around do
+			Mesh.Quad(bag, rows[1][step], rows[1][step + 1], rows[2][step + 1], rows[2][step])
+		end
+	end
+	-- The two long edges.
+	for _, w in { 0, wide } do
+		local steps = cells * 3
+		local last: { number }? = nil
+		for step = 0, steps do
+			local u = long * step / steps
+			local out = (place(u, w, 0) - place(u, wide / 2, 0)).Unit
+			local pair = {}
+			for side = 1, -1, -2 do
+				table.insert(pair, Mesh.Vertex(bag, batch.Frame:PointToWorldSpace(place(u, w, side * thick / 2)), batch.Frame:VectorToWorldSpace(out), u, side * thick, seed, 1, 0))
+			end
+			if last ~= nil then
+				if w > 0 then
+					Mesh.Quad(bag, last[1], last[2], pair[2], pair[1])
+				else
+					Mesh.Quad(bag, last[1], pair[1], pair[2], last[2])
+				end
+			end
+			last = pair
+		end
+	end
+end
+
+-- A bent sheet from a grid of places, both sides, `front` on the side its rows and columns
+-- turn left about. `keep` leaves cells out; what is left has no edge of its own.
+local function Sheet(batch: Batch, front: string, back: string, columns: number, rows: number, place: (x: number, y: number) -> Vector3, thick: number, keep: ((x: number, y: number) -> boolean)?, wear: number?)
+	local seed = batch.Seed
+	local places: { { Vector3 } } = {}
+	for x = 0, columns do
+		places[x] = {}
+		for y = 0, rows do
+			places[x][y] = place(x / columns, y / rows)
+		end
+	end
+	for side = 1, -1, -2 do
+		local bag = Mesh.Bag(batch, if side > 0 then front else back)
+		local first = bag.VertexCount
+		local u = 0
+		for x = 0, columns do
+			if x > 0 then
+				u += (places[x][0] - places[x - 1][0]).Magnitude
+			end
+			local w = 0
+			for y = 0, rows do
+				if y > 0 then
+					w += (places[x][y] - places[x][y - 1]).Magnitude
+				end
+				local across = places[math.min(x + 1, columns)][y] - places[math.max(x - 1, 0)][y]
+				local on = places[x][math.min(y + 1, rows)] - places[x][math.max(y - 1, 0)]
+				local normal = across:Cross(on)
+				normal = if normal.Magnitude > 1e-12 then normal.Unit else Vector3.zAxis
+				local rim = if x == 0 or y == 0 or x == columns or y == rows then 1 else 0
+				Mesh.Vertex(
+					bag,
+					batch.Frame:PointToWorldSpace(places[x][y] + normal * (side * thick / 2)),
+					batch.Frame:VectorToWorldSpace(normal * side),
+					u,
+					w,
+					seed,
+					math.max(rim, wear or 0),
+					if side > 0 then 0 else 0.35
+				)
+			end
+		end
+		for x = 0, columns - 1 do
+			for y = 0, rows - 1 do
+				if keep ~= nil and not keep(x, y) then
+					continue
+				end
+				local a = first + x * (rows + 1) + y
+				local b = a + rows + 1
+				if side > 0 then
+					Mesh.Quad(bag, a, b, b + 1, a + 1)
+				else
+					Mesh.Quad(bag, a, a + 1, b + 1, b)
+				end
+			end
+		end
+	end
+end
+Forms.Sheet = Sheet
+
+-- A piece torn off a plate: bent once or twice, with a ragged outline. 2 to 4 sides long.
+function Forms.Shard(batch: Batch, front: string, back: string, at: CFrame, long: number, wide: number, thick: number)
+	local random = batch.Random
+	Kit.Piece(batch)
+	local sides = math.max(8, math.ceil(16 * batch.Detail))
+	local reach: { number } = {}
+	local turn = random:NextNumber() * 6
+	for step = 0, sides - 1 do
+		-- Straight cuts with teeth: the outline of a polygon of few sides, shaken.
+		local angle = step / sides * math.pi * 2
+		local sector = (angle + turn) % 1.7 - 0.85
+		reach[step] = math.min(1 / math.max(math.cos(sector), 0.3), 1.5) * 0.62 * random:NextNumber(0.7, 1.05)
+	end
+	local fold, twist = random:NextNumber(-0.7, 0.7), random:NextNumber(-0.5, 0.5)
+	local function place(angleAt: number, out: number): Vector3
+		local step = math.floor(angleAt * sides + 0.5) % sides
+		local angle = step / sides * math.pi * 2
+		local x, y = math.cos(angle) * reach[step] * out, math.sin(angle) * reach[step] * out
+		local z = fold * x * x + twist * x * y + 0.06 * math.sin(x * 9 + turn) * out
+		return at:PointToWorldSpace(v(x * long, y * wide, z * math.min(long, wide)))
+	end
+	-- Rings from the middle out; columns run round, so the inside is the side they turn about.
+	Sheet(batch, back, front, sides, 3, place, thick, nil, 0.35)
+end
+
+-- A crumpled sheet, for foil: pinned along v = 0 and loose at the other end.
+function Forms.Crumple(batch: Batch, surface: string, at: CFrame, wide: number, tall: number, deep: number)
+	local random = batch.Random
+	Kit.Piece(batch)
+	local offset = random:NextNumber() * 90
+	local curl = random:NextNumber(-0.8, 0.8)
+	local cells = math.max(6, math.ceil(16 * batch.Detail))
+	local ragged: { number } = {}
+	for index = 0, cells do
+		ragged[index] = random:NextNumber(0.72, 1.05)
+	end
+	Sheet(batch, surface, surface, cells, cells, function(x: number, y: number): Vector3
+		local column = math.floor(x * cells + 0.5)
+		-- Ridged noise has the sharp folds of foil.
+		local ridge = 1 - math.abs(math.noise(x * 4.3 + offset, y * 4.3, 1)) * 3
+		local fine = 1 - math.abs(math.noise(x * 11 + offset, y * 11, 7)) * 3
+		local h = (ridge + fine * 0.4) * deep * (0.3 + y)
+		return at:PointToWorldSpace(v((x - 0.5) * wide * (1 - 0.3 * y) + fine * deep * 0.3, y * tall * ragged[column], h + curl * y * y * tall * 0.6))
+	end, 0.002, nil)
+end
+
+-- Loose wires that leave `from` about `way` and curl. About 120 tris each.
+function Forms.Wires(batch: Batch, surface: string, from: Vector3, way: Vector3, long: number, spread: number, count: number, radius: number, tip: string?)
+	local random = batch.Random
+	for _ = 1, count do
+		local heading = (way.Unit + Forms.Anywhere(random) * spread).Unit
+		local bend = Forms.Anywhere(random)
+		local reach = long * random:NextNumber(0.35, 1)
+		local at = from + Forms.Anywhere(random) * radius * 4
+		local line = { at }
+		for _ = 1, 4 do
+			at += heading * reach / 4
+			heading = (heading + bend * 0.45 + Forms.Anywhere(random) * 0.3).Unit
+			table.insert(line, at)
+		end
+		Kit.Piece(batch)
+		Kit.Shape.Cable(batch, surface, line, radius)
+		if tip ~= nil then
+			Kit.Shape.Pipe(batch, tip, { at, at + heading * radius * 7 }, radius * 0.55)
+		end
+	end
+end
+
+-- A lathe outline from pairs of radius and height, each corner cut by `bevel`.
+function Forms.Turned(batch: Batch, surface: string, at: CFrame, profile: { number }, bevel: number, sides: number?)
+	local points: { Vector2 } = {}
+	for index = 1, #profile, 2 do
+		table.insert(points, Vector2.new(profile[index], profile[index + 1]))
+	end
+	Kit.Shape.Lathe(batch, surface, at, Kit.Shape.BevelledOutline(points, bevel, false), sides)
+end
+
+return Forms
