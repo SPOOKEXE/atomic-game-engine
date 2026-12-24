@@ -82,7 +82,7 @@ local tethers: { [number]: Tether } = {
 -- Shot 14: the way to the sun of the look, as long as the edge it draws on the rings is bright.
 local DAWN = v3(-0.35, -0.01, -0.93) * 1.6
 -- What the planet throws back at the dark machinery by day and by night.
-local DAY_SKY, NIGHT_SKY = v3(0.12, 0.165, 0.23), v3(0.012, 0.016, 0.024)
+local DAY_SKY, NIGHT_SKY = v3(0.06, 0.08, 0.11), v3(0.012, 0.016, 0.024)
 
 type Mover = { Parts: { [BasePart]: CFrame }, At: CFrame, Axis: Vector3, Turn: number, Drift: Vector3 }
 local movers: { Mover } = {}
