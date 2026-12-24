@@ -7,6 +7,7 @@
 
 #include <engine/msl/Translate.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/water/ShoreSurface.hpp>
 #include <engine/water/Waves.hpp>
@@ -42,7 +43,7 @@ namespace {
 	};
 
 	std::string ShaderText(const char *name) {
-		const auto path = std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/resources/shaders" / name;
+		const auto path = engine::testing::SourceRoot() / "mono.engine/resources/shaders" / name;
 		std::ifstream file(path, std::ios::binary);
 		REQUIRE(file.good());
 		return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};

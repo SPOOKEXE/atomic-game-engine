@@ -821,7 +821,7 @@ namespace engine::inputactions {
 	};
 
 	// The map every client starts from: `Move`, `Jump`, `Look`, `PointerLook`,
-	// `Zoom`, `ZoomStep`, `ShiftLock` and `Fire`, bound as the engine's own
-	// controls always were. A project's map lies over it.
+	// `Zoom`, `ZoomStep`, `ShiftLock`, `ToggleChat` and `Fire`, bound as the
+	// engine's own controls always were. A project's map lies over it.
 	const MapDefinition &DefaultMap();
 }

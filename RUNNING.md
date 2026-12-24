@@ -31,10 +31,13 @@ Roblox-file compression libraries. Set
 `-DMONO_THIN_VENDOR_ARCHIVES=OFF` to keep those archives standalone; setting
 `MONO_THIN_ARCHIVES=OFF` disables both kinds. Release and distribution presets
 leave vendor archives standalone.
-Full debug information is retained. Native GCC/Linux targets with at most eight
-source files skip the per-target precompiled header; other toolchains skip it
-for at most two. Larger targets use it when `MONO_PCH` is on, and unity builds
-retain precedence.
+Full debug information is retained. Native GCC/Linux builds share two precompiled
+headers, one for libraries and one for tests, about 300 MB in each build tree. They
+hold standard, glm and Catch2 headers, so an edit to one of those recompiles nearly
+every first-party object. Other toolchains build one for each target with more than
+two source files. `-DMONO_PCH=OFF` turns both off, and presets with a unity build use
+none. A source can compile only because the shared header has an include it lacks:
+build once with `-DMONO_PCH=OFF` to find those.
 
 Native GCC/Linux links also compress debug sections with zstd when the selected
 linker supports it. All locals and types remain available. Configure with
@@ -50,15 +53,21 @@ Selected vendor objects use the same compression when both the default and
 selected linkers support it. Set `-DMONO_COMPRESS_VENDOR_OBJECT_DEBUG=OFF` to
 disable it for those targets.
 
-Compiled SPIR-V is cached in `.cache/shaders/`, outside preset build trees so
-`just clean` preserves it. Cache keys hash source, compiler, flags and shared
-shader headers. Each source retains four recent variants. Delete
+Compiled SPIR-V is cached in `.cache/shaders/` of the main checkout, outside preset
+build trees so `just clean` preserves it. Every git worktree uses the same
+directory. Cache keys hash source, compiler, flags and shared shader headers, with
+paths relative to the checkout. Each source retains 16 recent variants. Delete
 `.cache/shaders/` to discard this cache; `just clean-all` removes all caches.
 
-Compiler-cache entries are scoped to the absolute source directory. Presets in
-one checkout can reuse matching objects, while another checkout compiles its own
-objects so debug paths point at the correct sources. With ccache older than 4.5
-or an unrecognized version, working-directory hashing stays enabled for safety.
+Every checkout and preset shares one compiler cache. Objects carry paths relative
+to the repository root, so run a debugger from there. A compile flag that names the
+checkout breaks the sharing for each object it reaches: a test finds the repository
+with `engine::testing::SourceRoot()` from `engine/testing/SourceRoot.hpp`.
+
+A build of `all` runs `buildoverlap --check` and fails when code would be compiled
+more than once: a source in two targets, an included `.cpp`, a flag that names the
+checkout, or a build time macro. It lists every occurrence in one run. Run it on
+its own with `just build-overlap --check`.
 
 ## Start here
 

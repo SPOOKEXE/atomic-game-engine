@@ -63,6 +63,11 @@ namespace engine::inputactions {
       ]
     },
     {
+      "name": "ToggleChat", "type": "Boolean", "consume": "Never", "category": "Interface",
+      "displayName": "Toggle Chat",
+      "bindings": [{"id": "Key", "control": "keyboard/tab"}]
+    },
+    {
       "name": "Fire", "type": "Boolean", "consume": "Never", "category": "Combat",
       "bindings": [
         {"id": "Mouse", "control": "mouse/button/primary"},
