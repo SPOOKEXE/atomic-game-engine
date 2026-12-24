@@ -23,7 +23,8 @@ local SOURCE = [[
 #pragma parameter float bounce = 0
 // The mouth of the port; near the lens the middle of the tug's screen, whose way out is `dawn` then.
 #pragma parameter vec3 port = 0, 0, 0
-// 1 for what stands an arm's length from the lens.
+// 1 for what stands an arm's length from the lens. On the far paint a part of it: how strongly the
+// lamps of the port wash the hub beside it, for the shot that flies past.
 #pragma parameter float near = 0
 
 float Dice(vec2 cell) {
@@ -140,7 +141,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput s) {
 		float reach2 = sqrt(wide2);
 		vec2 round2 = vec2(atan(deep.y, deep.x) * 9.0, reach2);
 		paint *= mix(0.42, 1.12, Grain(round2 * vec2(2.6, 0.35), wide * 2.6)) * mix(0.6, 1.0, smoothstep(6.8, 7.6, reach2));
-		bared = smoothstep(0.66, 0.74, 0.6 * Grain(round2 * 1.3 + 9.0, wide * 1.3) + 0.4 * Grain(round2 * 6.1, wide * 6.1));
+		bared = smoothstep(0.69, 0.73, 0.5 * Grain(round2 * 2.3 + 9.0, wide * 2.3) + 0.3 * Grain(round2 * 7.1, wide * 7.1) + 0.2 * Grain(round2 * 23.0, wide * 23.0));
 	}
 	float soot = inside ? 0.3 + 0.7 * smoothstep(0.3, 0.72, 0.65 * slow + 0.35 * fract(piece.x * 23.0)) : 1.0;
 	paint *= soot;
@@ -148,7 +149,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput s) {
 	float reach = worn * (0.45 + 1.1 * broad);
 	float gone = smoothstep(1.0 - reach, 1.1 - reach, piece.y * (0.2 + 0.85 * fine));
 	if (inside) gone *= 0.45 * soot;
-	gone = max(gone, bared * 0.8);
+	gone = max(gone, bared * 0.55);
 	albedo = mix(albedo, bare * (0.7 + 0.6 * fine), gone);
 
 	vec3 light = sky * (0.55 - 0.45 * i.Normal.y);
@@ -159,6 +160,19 @@ void Surface(SurfaceInput i, inout SurfaceOutput s) {
 		light = bounce * mix(vec3(0.5, 0.48, 0.46), vec3(1.0, 0.56, 0.24), inner) * (0.45 + 0.55 * max(dot(i.Normal, middle), 0.0));
 	}
 	light *= 1.0 - 0.6 * piece.z;
+	// From fifty metres the hub in the shade is a heap of loose blocks with white slivers of sun. The
+	// wash falls on it as on a plain drum, and what the sun picks out keeps a fifth of its white.
+	vec3 hub = vec3(i.WorldPosition.x - port.x + 43.0, i.WorldPosition.yz);
+	if (near > 0.0 && abs(hub.x) < 15.0 && dot(hub.yz, hub.yz) < 520.0) {
+		vec3 out_ = normalize(vec3(0.0, hub.yz) + vec3(0.0, 1e-4, 0.0)), from = vec3(24.0, 25.0, 24.0) - hub;
+		vec3 round_ = normalize(mix(i.Normal, out_, dot(hub.yz, hub.yz) < 230.0 ? 0.7 : 0.25));
+		float turned2 = max(dot(round_, normalize(from)), 0.0);
+		vec3 grey = vec3(0.2, 0.2, 0.205) * (1.0 - 0.6 * lines);
+		light += near * vec3(1.0, 0.93, 0.82) * turned2 * turned2 * 2400.0 / (dot(from, from) + 200.0);
+		vec3 even = mix(albedo, grey, 0.65);
+		light *= even / max(albedo * 0.2, vec3(1e-3));
+		albedo *= 0.2;
+	}
 
 	vec3 edge = vec3(0.0);
 	float power = length(dawn);
@@ -227,11 +241,13 @@ function Machine.Screen(at: CFrame, strength: number)
 end
 
 -- The light of a shot: what the planet gives to a face that looks down at it, and the way to a
--- sun behind the station, as long as the line it draws is bright; zero for none.
-function Machine.Light(sky: Vector3, dawn: Vector3)
+-- sun behind the station, as long as the line it draws is bright; zero for none. `wash` is what the
+-- lamps of the port throw at the hub beside it, below a half.
+function Machine.Light(sky: Vector3, dawn: Vector3, wash: number)
 	local far = material("DerelictMachine")
 	far:SetMaterialParameter("sky", sky)
 	far:SetMaterialParameter("dawn", dawn)
+	far:SetMaterialParameter("near", wash)
 end
 
 return Machine

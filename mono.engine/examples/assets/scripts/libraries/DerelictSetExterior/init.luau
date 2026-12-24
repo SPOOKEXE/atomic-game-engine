@@ -444,7 +444,7 @@ local function dress(shot: number)
 		end
 	end
 	Plating.Dawn(if shot == 14 then DAWN else Vector3.zero)
-	Machine.Light(if shot == 14 then NIGHT_SKY else DAY_SKY, if shot == 14 then DAWN * 0.75 else Vector3.zero)
+	Machine.Light(if shot == 14 then NIGHT_SKY else DAY_SKY, if shot == 14 then DAWN * 0.75 else Vector3.zero, if shot == 5 then 0.2 else 0)
 end
 
 local function step(shot: number, seconds: number)

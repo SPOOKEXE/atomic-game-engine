@@ -143,7 +143,7 @@ local function dress(batch: Batch, from: number, degrees: number, track: boolean
 	end
 end
 
--- The machinery inside, seen from the middle of the station and across the gap.
+-- The machinery inside the wreck, where nothing large is whole.
 local function street(batch: Batch, from: number, degrees: number, scale: number)
 	local wide = WIDTH - LIP * 2
 	local floor = S.ArcPatch(CFrame.identity, STREET, from, degrees, wide, true)
@@ -161,6 +161,67 @@ local function street(batch: Batch, from: number, degrees: number, scale: number
 	})
 end
 
+-- What stands in a half street: from and to in shares of its length and width, metres high, and what
+-- is on its roof. Large houses with lanes between them give the small machinery a size.
+type House = { number | string }
+-- None is higher than the orange feet of the arms, which would be buried.
+local PLANS: { { House } } = {
+	{ { 0.03, 0.05, 0.6, 0.4, 1.15, "ribs" }, { 0.66, 0.04, 0.97, 0.52, 0.8, "fan" }, { 0.03, 0.72, 0.97, 0.94, 0.7, "tanks" } },
+	{ { 0.04, 0.34, 0.97, 0.66, 1.2, "ribs" }, { 0.03, 0.05, 0.42, 0.27, 0.9, "fan" }, { 0.5, 0.73, 0.97, 0.96, 0.7, "" } },
+	{ { 0.03, 0.05, 0.97, 0.24, 0.6, "tanks" }, { 0.4, 0.31, 0.97, 0.68, 0.9, "fan" }, { 0.03, 0.75, 0.58, 0.95, 1.1, "ribs" } },
+}
+-- And where the small machinery is, in the same shares.
+local YARDS: { { { number } } } = {
+	{ { 0.02, 0.45, 0.6, 0.69 }, { 0.66, 0.55, 0.98, 0.7 } },
+	{ { 0.46, 0.03, 0.98, 0.31 }, { 0.02, 0.7, 0.46, 0.97 } },
+	{ { 0.02, 0.29, 0.36, 0.71 }, { 0.62, 0.72, 0.98, 0.97 } },
+}
+
+-- Half a sector of the machinery inside, seen from the middle of the station and across the gap.
+local function quarter(batch: Batch, kind: number)
+	local floor = S.ArcPatch(CFrame.identity, STREET, 0, SECTOR / 2, WIDTH - LIP * 2, true)
+	floor.Step = 1
+	local long, wide = floor.Width, floor.Height
+	Kit.Piece(batch)
+	S.Ground(batch, "Black", floor, 0.4)
+	for index, house in PLANS[kind] do
+		local u0, v0, u1, v1, high = house[1] :: number * long, house[2] :: number * wide, house[3] :: number * long, house[4] :: number * wide, house[5] :: number
+		Kit.Piece(batch)
+		S.Plate(batch, if index == 2 then "Aluminium" else "Metal", floor, u0, v0, u1, v1, high)
+		local roof = G.Part(floor, u0 + 0.5, v0 + 0.5, u1 - 0.5, v1 - 0.5, high)
+		if house[6] == "ribs" then
+			for rib = 0, 3 do
+				local at = roof.Width * (rib + 0.3) / 4
+				S.Plate(batch, "Metal", roof, at, 0, at + 0.45, roof.Height, 0.4)
+			end
+		elseif house[6] == "fan" then
+			local size = math.min(roof.Width, roof.Height) * 0.36
+			Kit.Piece(batch)
+			S.Cylinder(batch, "Black", roof.At(roof.Width / 2, roof.Height / 2, 0.3) * CFrame.Angles(math.pi / 2, 0, 0), size, 0.7, { Sides = 14 })
+		elseif house[6] == "tanks" then
+			for tank = 0, 1 do
+				local line: { Vector3 } = {}
+				for step = 0, 4 do
+					table.insert(line, roof.At(roof.Width * step / 4, roof.Height * (0.25 + tank * 0.5), 0.5).Position)
+				end
+				Kit.Piece(batch)
+				S.Pipe(batch, if tank == 0 then "Aluminium" else "Metal", line, roof.Height * 0.2, { Sides = 10 })
+			end
+		end
+	end
+	for _, yard in YARDS[kind] do
+		G.Cover(batch, G.Part(floor, yard[1] * long, yard[2] * wide, yard[3] * long, yard[4] * wide), {
+			Scale = 3.7, Density = 0.72, Height = 0.4, Ground = "",
+			Panels = Stock.Dark,
+			Blocks = { "Metal", "Metal", "Black", "Sage", "Metal", "Aluminium", "Metal", "Metal" },
+			Pipes = { "Metal", "Aluminium", "Rubber" },
+			Lamps = { "LampWhite", "LampAmber", "LampCold" },
+			-- A lamp is a pixel from 400 m, so few of them, or the ring glitters.
+			LampChance = 0.4,
+		})
+	end
+end
+
 -- The streets lie in the hollow of a white ring: the darker they are, the bigger it looks.
 local INNER = { Metal = Stock.Shade(66, 66, 68), Aluminium = Stock.Shade(94, 92, 88), Sage = Stock.Shade(50, 60, 47) }
 
@@ -171,7 +232,7 @@ function Ring.Sectors(wear: Wear): ({ Stock.Item }, { Stock.Item })
 	local streets: { Stock.Item }, skins: { Stock.Item } = {}, {}
 	for kind = 1, 3 do
 		streets[kind] = Stock.Make("Street" .. kind, function(batch)
-			street(batch, 0, SECTOR / 2, 3.7)
+			quarter(batch, kind)
 		end, { Detail = 0.25, Seed = kind, Paint = INNER })
 		task.wait()
 		skins[kind] = Stock.Make("Skin" .. kind, function(batch)

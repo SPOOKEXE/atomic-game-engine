@@ -168,7 +168,8 @@ function Spine.Modules(prefix: string, scale: number): Modules
 end
 
 -- A hub stands in the shade of its ring in every shot, so its paint is paler than the spine's.
-local HUB = { Metal = Stock.Shade(98, 97, 96), Aluminium = Stock.Shade(124, 121, 116) }
+-- Its black plates wear paint too, or they are holes in it when shot 5 flies past.
+local HUB = { Metal = Stock.Shade(98, 97, 96), Black = Stock.Shade(36, 36, 38), Aluminium = Stock.Shade(124, 121, 116) }
 -- Its arms stand out into the sun, and shot 5 sees their feet from thirty metres.
 local ARM = { Metal = Stock.Shade(74, 74, 75), Aluminium = Stock.Shade(96, 94, 90) }
 
