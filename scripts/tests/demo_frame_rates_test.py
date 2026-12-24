@@ -5,8 +5,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import signal
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -139,6 +143,68 @@ class Lists(unittest.TestCase):
 		scripts = ROOT / "mono.engine/examples/assets/scripts"
 		self.assertEqual([name for name in names if not (scripts / f"{name}.luau").is_file()], [])
 		self.assertLessEqual(MODULE.FLIGHTS | set(MODULE.PIPELINES), set(names))
+
+
+# Stands in for the client: writes what one leaves behind, notes that it ran, and hangs or fails where asked.
+FAKE_CLIENT = """#!/usr/bin/env python3
+import os, pathlib, sys, time
+at = lambda flag: sys.argv[sys.argv.index(flag) + 1]
+name = pathlib.Path(at("--script")).stem
+assert at("--max-fps") == "240" and at("--width") == "2560" and "--headless" in sys.argv
+open(os.environ["FAKE_LOG"], "a").write(name + "\\n")
+if name == "Water":
+	time.sleep(60)
+if name == "Terrain":
+	sys.exit(3)
+gap = 8.0 if name == "Island" else 4.17
+rows = "".join(f"{at},{gap},{gap - 1},{gap - 2}\\n" for at in range(1, 200))
+pathlib.Path(at("--frame-timings")).write_text("frame,interval_ms,cpu_ms,gpu_ms\\n" + rows)
+pathlib.Path(at("--frame-timings") + ".passes.csv").write_text("frame,pass,gpu_ms\\n190,shadow,5\\n")
+pathlib.Path(at("--profile-snapshot")).write_text(pathlib.Path(os.environ["FAKE_SNAPSHOT"]).read_text())
+"""
+
+
+class Running(unittest.TestCase):
+	def test_a_stopped_report_keeps_its_results_and_goes_on(self) -> None:
+		with tempfile.TemporaryDirectory() as folder:
+			root = Path(folder)
+			scripts = root / "build/assets/examples/scripts"
+			scripts.mkdir(parents=True)
+			for name in ("Empty", "Island", "Terrain", "Water"):
+				(scripts / f"{name}.luau").write_text("", encoding="utf-8")
+			client = root / "build/client/client"
+			client.parent.mkdir()
+			client.write_text(FAKE_CLIENT, encoding="utf-8")
+			client.chmod(0o755)
+			(root / "snapshot").write_text(SNAPSHOT, encoding="utf-8")
+			log = root / "log"
+			environment = {**os.environ, "FAKE_LOG": str(log), "FAKE_SNAPSHOT": str(root / "snapshot")}
+			command = [
+				sys.executable, "-u", str(ROOT / "scripts/demos/demo-frame-rates.py"), "--build", str(root / "build"),
+				"--out", str(root / "out"), "--warmup", "0.2", "--seconds", "0.5", "--core-limit", "1000",
+				"--card-limit", "1000", "--desktop-limit", "1000",
+			]
+
+			# Stopped while the third demo hangs.
+			run = subprocess.Popen([*command, "--only", "Island|Terrain|Water"], env=environment, stdout=subprocess.PIPE, text=True)
+			until = time.monotonic() + 30
+			while time.monotonic() < until and (not log.is_file() or "Water" not in log.read_text(encoding="utf-8")):
+				time.sleep(0.05)
+			run.send_signal(signal.SIGTERM)
+			said = run.communicate(timeout=30)[0]
+			self.assertEqual(run.returncode, 0, said)
+			self.assertEqual(log.read_text(encoding="utf-8").split(), ["Empty", "Island", "Terrain", "Water"])
+			self.assertIn("1. Island 125.0: graphics card: shadow", said)
+			self.assertIn("- Terrain: exit code 3", said)
+			self.assertIn("stopped by hand", said)
+
+			# Started again without the one that hangs: Island is known, a failure is tried again.
+			log.unlink()
+			(scripts / "Water.luau").unlink()
+			again = subprocess.run([*command, "--only", "Island|Terrain"], env=environment, capture_output=True, text=True, timeout=60)
+			self.assertEqual(again.returncode, 0, again.stderr)
+			self.assertEqual(log.read_text(encoding="utf-8").split(), ["Empty", "Terrain", "Empty"])
+			self.assertIn("1. Island 125.0", again.stdout)
 
 
 if __name__ == "__main__":

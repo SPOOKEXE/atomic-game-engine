@@ -130,7 +130,7 @@ def read_timings(path: Path, seconds: float, cap: int) -> dict[str, object]:
 		"fps": 1000.0 * len(taken) / held,
 		"fps_low": 1000.0 / statistics.fmean(slowest),
 		"longest_ms": max(intervals),
-		# The client draws at fixed times, so a frame that is a little late waits for the next one.
+		# Frames that were visibly late and not only a little over their share.
 		"missed": sum(1 for each in intervals if each > period * 1.5) / len(intervals),
 		"cpu_ms": statistics.fmean(cpu),
 		"cpu_p99_ms": share(cpu, 0.99),
@@ -351,7 +351,7 @@ def measure(client: Path, demo: Path, folder: Path, args: argparse.Namespace) ->
 	seen = "flight" if demo.stem in FLIGHTS else "own camera" if camera.is_file() else "engine camera"
 	run: dict[str, object] = {"demo": demo.stem, "camera": seen}
 	seconds = args.warmup + args.seconds
-	for attempt in (1, 2):
+	for attempt in range(1, args.tries + 1):
 		for old in ("timings.csv", "timings.csv.passes.csv", "frame.txt"):
 			(folder / old).unlink(missing_ok=True)
 		code, watch, ended = run_client(
@@ -447,7 +447,7 @@ def report(results: list[dict[str, object]], about: dict[str, object], args: arg
 	out += [f"- {name}: {value}" for name, value in about.items()]
 	out += [
 		f"- line for a finding: {said}",
-		"- late frames: the client draws at fixed times, so a frame a little over its time waits for the next one",
+		"- late frames: those that came more than half a frame's time late",
 		"- CPU parts: per drawn frame, inclusive, over the last five seconds; CPU ms has the waits for the card in it",
 		"- a card at a low load clocks down and its times grow, so read them with the clock beside them",
 	]
@@ -496,12 +496,13 @@ def main() -> int:
 	parser.add_argument("--card-limit", type=int, default=5, help="percent of the card another program may use")
 	parser.add_argument("--desktop-limit", type=int, default=25, help="the same for the programs that draw the desktop")
 	parser.add_argument("--core-limit", type=float, default=3.0, help="processor cores other programs may use")
+	parser.add_argument("--tries", type=int, default=2, help="how often a void run is measured before it stays void")
 	parser.add_argument("--again", action="store_true", help="measure again what already has a result")
 	parser.add_argument("--instruments", action="store_true", help="only say what the timings and the frame graph cost")
 	parser.add_argument("--report-only", action="store_true", help="only write the report of the results that are there")
 	args = parser.parse_args()
-	if args.max_fps < 1 or args.seconds <= 0 or args.warmup < 0:
-		parser.error("the cap and the seconds must be above zero")
+	if args.max_fps < 1 or args.tries < 1 or args.seconds <= 0 or args.warmup < 0:
+		parser.error("the cap, the tries and the seconds must be above zero")
 
 	build = (ROOT / args.build).resolve()
 	client = build / "client/client"

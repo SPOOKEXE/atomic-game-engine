@@ -59,8 +59,6 @@ of the demos below 238, slowest first, each with what to make faster. `just demo
 
 - It is a report about one machine. Do not put it in a gate, and give the card, the clock and the load with its numbers.
 - `Empty` runs first and last. When it does not reach 239 itself, the line for a finding moves down with it.
-- The client draws at fixed times. A frame that is late by a tenth of a millisecond waits for the next time, so a demo
-  that needs 4.3 ms a frame reads 120 and not 233. Look at the ms, not only at the rate.
 - A card with little to do lowers its clock and its times grow. So no time is called a cause while the rate holds.
 - Another program on the card or on the processors makes a run void. It is tried once more. The limits are options.
 - A demo named after stress is made to be too much. `--heavy` runs those, in a table of their own.
