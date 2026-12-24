@@ -418,6 +418,33 @@ namespace engine::render {
 		}
 	}
 
+	bool HasEye(const glm::mat4 &viewProjection) {
+		return glm::length(glm::vec3{viewProjection[0][3], viewProjection[1][3], viewProjection[2][3]}) >
+			   1.0e-6f;
+	}
+
+	Vector3 WaterEye(const glm::mat4 &viewProjection, const Vector3 &eye, float surface, bool flat) {
+		if (!flat) return eye;
+		const glm::mat4 rows = glm::transpose(viewProjection);
+		const glm::vec4 from{eye.X, eye.Y, eye.Z, 1.0f};
+		// Forward is where depth grows from the near plane. A mirror's far plane leans, and
+		// may lie behind it.
+		glm::vec3 ahead = glm::normalize(glm::cross(glm::vec3{rows[0]}, glm::vec3{rows[1]}));
+		if (glm::dot(glm::vec3{rows[2]}, ahead) < 0.0f) ahead = -ahead;
+		const auto until = [&](const glm::vec4 &plane) {
+			return -glm::dot(plane, from) / glm::dot(glm::vec3{plane}, ahead);
+		};
+		const float start = until(rows[2]);
+		float end = until(rows[2] - rows[3]);
+		if (!(end > start && end < start + OCEAN_REACH_METRES)) end = start + OCEAN_REACH_METRES;
+		// Seen edge on no place of the surface is in the middle, and any on the ray will do.
+		const float off = std::fabs(ahead.y) > 1.0e-6f ? (surface - from.y) / ahead.y : start;
+		const glm::vec4 middle = from + glm::vec4{ahead * std::clamp(off, start, end), 0.0f};
+		// Half the picture's height there over the tangent of 35 degrees.
+		const float high = glm::dot(rows[3], middle) / (glm::length(glm::vec3{rows[1]}) * 0.7002075f);
+		return {middle.x, surface + std::max(high, 1.0e-3f), middle.z};
+	}
+
 	size_t PlaceWaterGrid(WaterBodyRow &row, WaterKind kind, const Vector3 &eye) {
 		const glm::vec2 offset{eye.X - row.Place.x, eye.Z - row.Place.z};
 		glm::vec2 centre{
@@ -461,7 +488,9 @@ namespace engine::render {
 		return grid;
 	}
 
-	bool WaterInView(const core::AABB &bounds, const glm::mat4 &viewProjection, const Vector3 &eye) {
+	bool
+	WaterInView(const core::AABB &bounds, const glm::mat4 &viewProjection, const Vector3 &from, bool flat) {
+		const Vector3 eye = WaterEye(viewProjection, from, bounds.Maximum.Y, flat);
 		const float lowX = std::max(bounds.Minimum.X, eye.X - OCEAN_REACH_METRES);
 		const float highX = std::min(bounds.Maximum.X, eye.X + OCEAN_REACH_METRES);
 		const float lowZ = std::max(bounds.Minimum.Z, eye.Z - OCEAN_REACH_METRES);

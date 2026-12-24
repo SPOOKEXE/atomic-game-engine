@@ -1177,7 +1177,10 @@ namespace engine::render {
 				std::ranges::any_of(bank.CapturePlan.Entries, [&](const SurfaceCaptureEntry &capture) {
 					return std::ranges::any_of(water->Bodies, [&](const WaterDraw &draw) {
 						return WaterInView(
-							draw.Bounds, capture.Matrices.ViewProjection, capture.Frame.Position
+							draw.Bounds,
+							capture.Matrices.ViewProjection,
+							capture.Frame.Position,
+							!HasEye(Prepared.Matrices.ViewProjection)
 						);
 					});
 				}))

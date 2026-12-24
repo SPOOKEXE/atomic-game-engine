@@ -133,15 +133,16 @@ void main() {
 	float distance_ = length(toEye);
 	vec3 eye = toEye / max(distance_, 1e-4);
 	float axial = AxialDepth(inWorld);
-	float footprint = WaterFootprint(distance_, eye);
+	float footprint = WaterFootprint(distance_, eye), rippled = WaterRippleFootprint(distance_, eye);
 
-	WaterSurface wave = WaterWaves(inRest, int(body.Row.Flow.w), inWater.x, footprint);
+	vec4 grain = WaterGrain(distance_, eye, footprint);
+	WaterSurface wave = WaterWaves(inRest, int(body.Row.Flow.w), inWater.x, grain);
 	vec3 waveNormal = WaterWaveNormal(inNormal, wave.Normal);
 	bool under = dot(waveNormal, eye) < 0.0 && view.Row.Eye.y < inWorld.y + 0.02;
 
 	vec2 flow = inFlow.xz;
 	vec3 normal = WaterMicroNormal(inWorld, waveNormal, flow, body.Row.Wind.xy, view.Row.Images.y, view.Row.Eye.w,
-		footprint, body.Row.Look.z * (1.0 + inFlow.w * 2.0));
+		rippled, body.Row.Look.z * (1.0 + inFlow.w * 2.0));
 
 	vec3 toSun = -normalize(view.Row.Sun.xyz);
 	vec3 sunlight = WaterSunlight(inWorld, toSun);
@@ -166,7 +167,7 @@ void main() {
 	} else {
 		float stirred = WaterStirred(footprint);
 		// The ripples a pixel cannot hold, on top of what else is in it.
-		float ripples = WaterMicroSpread(inWorld.xz, body.Row.Wind.xy, view.Row.Eye.w, footprint,
+		float ripples = WaterMicroSpread(inWorld.xz, body.Row.Wind.xy, view.Row.Eye.w, rippled,
 			body.Row.Look.z * (1.0 + inFlow.w * 2.0));
 		float spread = clamp(0.03 + 0.25 * body.Row.Look.y + 0.05 * sqrt(footprint) + 0.06 * stirred, 0.0, 0.18);
 		spread = min(sqrt(spread * spread + 0.5 * ripples * ripples), 0.3);
@@ -176,7 +177,7 @@ void main() {
 		// What is behind, unbent first to know how far the bend may go.
 		float straight = SceneDepthAt(uv);
 		float behind = max(straight - axial, 0.0);
-		vec2 bend = normal.xz * body.Row.Look.x * 0.12 * min(behind, 2.0) / (1.0 + axial * 0.12);
+		vec2 bend = normal.xz * body.Row.Look.x * 0.12 * min(behind, 2.0) / (1.0 + WaterAway(axial) * 0.12);
 		vec2 seen = clamp(uv + bend, vec2(0.001), vec2(0.999));
 		float solid = SceneDepthAt(seen);
 		if (solid < axial) {
@@ -185,7 +186,7 @@ void main() {
 			solid = straight;
 		}
 		bool open = solid >= view.Row.Screen.z * 0.99;
-		float thickness = open ? DEEPEST : (solid - axial) * distance_ / max(axial, 1e-4);
+		float thickness = open ? DEEPEST : (solid - axial) / max(dot(view.Row.CameraDepth.xyz, -eye), 1e-4);
 		vec3 bed = WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, seen, solid);
 		float below = open ? DEEPEST : max(inWorld.y - bed.y, 0.0);
 		vec3 passed = exp(-body.Row.Absorption.rgb * (thickness + 0.5 * below));
@@ -193,12 +194,12 @@ void main() {
 		vec3 through = open ? vec3(0.0) : textureLod(sceneImage, seen, 0.0).rgb * passed;
 		through = through * (1.0 - scattered) + within * scattered;
 
-		vec3 reflected = Reflected(inWorld, reflect(-eye, normal), distance_, spread);
+		vec3 reflected = Reflected(inWorld, reflect(-eye, normal), WaterAway(distance_), spread);
 		colour = mix(through, reflected, fresnel);
 
-		// The sun's glitter: ripples a pixel cannot hold spread it instead.
-		float roughness = clamp(body.Row.Look.y + 0.02 * sqrt(footprint) + inFlow.w * 0.25 + 0.15 * stirred, 0.03, 0.6);
-		roughness = sqrt(sqrt(roughness * roughness * roughness * roughness + ripples * ripples));
+		// The sun's glitter: ripples and waves a pixel cannot hold spread it instead.
+		float roughness = WaterRoughness(inFlow.w, footprint, stirred,
+			ripples * ripples + WaterLostSlope(int(body.Row.Flow.w), inWater.x, grain));
 		colour += sunlight * SunGlitter(normal, eye, toSun, lit, roughness);
 
 		float shoreDepth = straight >= view.Row.Screen.z * 0.99

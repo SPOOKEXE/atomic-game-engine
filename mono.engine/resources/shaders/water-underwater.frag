@@ -45,18 +45,19 @@ void main() {
 
 	float axial = textureLod(sceneDepth, inUv, 0.0).r;
 	vec3 far = WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, inUv, min(axial, view.Row.Screen.z * 0.999));
-	vec3 ray = far - view.Row.Eye.xyz;
+	vec3 from = view.Row.Images.w > 0.0 ? lens : view.Row.Eye.xyz;
+	vec3 ray = far - from;
 	float travelled = length(ray);
 	ray /= max(travelled, 1e-4);
 	// The way out, where nothing drew the surface.
-	if (ray.y > 1e-4) travelled = min(travelled, max(surface - view.Row.Eye.y, 0.0) / ray.y + 0.5);
+	if (ray.y > 1e-4) travelled = min(travelled, max(surface - from.y, 0.0) / ray.y + 0.5);
 
 	vec3 passed = exp(-body.Row.Absorption.rgb * travelled) * exp(-body.Row.Colour.a * travelled);
 	if (step_.Pass.x < 0.5) {
 		outColour = vec4(passed, 1.0);
 		return;
 	}
-	float down = max(surface - view.Row.Eye.y, 0.0);
+	float down = max(surface - from.y, 0.0);
 	vec3 toSun = -normalize(view.Row.Sun.xyz);
 	vec3 reaching = exp(-body.Row.Absorption.rgb * down * 0.6);
 	// Light comes down, so looking up is brighter.
