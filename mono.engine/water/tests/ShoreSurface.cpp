@@ -172,7 +172,8 @@ namespace {
 	};
 
 	// Water climbs a beach, washes over a low rock and runs off both. It never gets to high
-	// ground, and it is lower in shallow water and behind the island.
+	// ground, and it is lower in shallow water and behind the island. The sheet on the beach
+	// stays joined to the sea.
 	void CheckWash(const water::ShoreView &shore, const scene::WaterWaves &waves) {
 		constexpr float BEACH = (RADIUS - 1.0f) * 0.70711f;
 		const std::array<std::pair<float, float>, 7> places{{
@@ -185,6 +186,7 @@ namespace {
 			{38.0f, 0.0f},
 		}};
 		std::array<Film, 7> films;
+		int looks = 0, torn = 0;
 		for (double seconds = 0.0; seconds < 60.0; seconds += 0.2) {
 			const water::WaveSet set = At(waves, seconds);
 			for (size_t at = 0; at < places.size(); at++) {
@@ -192,10 +194,24 @@ namespace {
 				films[at].Least = std::min(films[at].Least, now);
 				films[at].Most = std::max(films[at].Most, now);
 			}
+			// Up the beach from half a metre of water: how much bare sand lies below some sheet.
+			float bare = 0.0f, below = 0.0f;
+			for (float away = RADIUS + 3.0f; away > RADIUS - 10.0f; away -= 0.25f) {
+				const water::ShorePoint point =
+					water::EvaluateShore(shore, set, -0.70711f * away, 0.70711f * away);
+				if (point.Film < 0.005f)
+					bare += 0.25f;
+				else
+					below = bare;
+			}
+			looks++;
+			if (below > 0.5f) torn++;
 		}
 		const auto &[beach, lowRock, inland, highRock, open, front, lee] = films;
 		INFO("beach " << beach.Least << " to " << beach.Most);
 		INFO("low rock " << lowRock.Least << " to " << lowRock.Most);
+		INFO("bare sand below the sheet in " << torn << " of " << looks << " looks");
+		CHECK(torn < looks / 8);
 		CHECK(beach.Least < 0.0f);
 		CHECK(beach.Most > 0.02f);
 		CHECK(lowRock.Least < 0.0f);

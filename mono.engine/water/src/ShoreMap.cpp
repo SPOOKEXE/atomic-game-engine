@@ -31,6 +31,9 @@ namespace engine::water {
 		constexpr float TOO_HIGH = 1.6f;
 		// Metres a second a wave would cross such ground, so that every cell gets a value.
 		constexpr float SLOWEST = 0.35f;
+		// Metres of still water over which the sea turns into the sheet on a beach. A bar that
+		// lies deeper is only a bar.
+		constexpr float SHEET_BEGINS = 0.4f;
 		// Metres of water over the ground from which up it is all the same to a wave.
 		constexpr float LEAST_FELT = -1.2f;
 		constexpr float NEVER = 1.0e9f;
@@ -146,9 +149,9 @@ namespace engine::water {
 		float SeaGroup = 1.0f;
 		//@}
 		// Of the ground, for every heading.
-		Plane Depth, Speed, Group, Steep, Climb, Edge, Ground, Felt, Sheet, Spare, Other;
+		Plane Depth, Speed, Group, Steep, Climb, Edge, Ground, Felt, Sheet, Quick, Spare, Other;
 		// Of one of the three turns of a heading.
-		Plane Seconds, Lateral, Energy, Crossed, Share, Climbs;
+		Plane Seconds, Late, Lateral, Energy, Crossed, Share, Climbs;
 		std::vector<uint8_t> Reached;
 		// Cells the open sea comes in at. They keep what they started with.
 		std::vector<uint8_t> Inflow;
@@ -332,10 +335,10 @@ namespace engine::water {
 			);
 		}
 
-		std::array<Plane *, 24> Planes() {
-			return {&Depth,	 &Speed,  &Group,  &Steep,	 &Climb,   &Edge,	 &Ground,  &Felt,
-					&Sheet,	 &Spare,  &Other,  &Seconds, &Lateral, &Energy,	 &Crossed, &Share,
-					&Climbs, &PlaceX, &PlaceZ, &Heights, &RunUps,  &Stretch, &Torn,	   &Sideways};
+		std::array<Plane *, 26> Planes() {
+			return {&Depth,	 &Speed,  &Group,  &Steep,	 &Climb,  &Edge,	&Ground, &Felt,	   &Sheet,
+					&Quick,	 &Spare,  &Other,  &Seconds, &Late,	  &Lateral, &Energy, &Crossed, &Share,
+					&Climbs, &PlaceX, &PlaceZ, &Heights, &RunUps, &Stretch, &Torn,	 &Sideways};
 		}
 
 		void AddMemory();
@@ -399,6 +402,13 @@ namespace engine::water {
 		AddSoften(Climb, 1.1f);
 		AddSoften(Steep, 0.75f);
 		AddCells([this](size_t cell) { Sheet[cell] = 0.2f + 0.8f * Ramp(0.3f, 1.1f, Steep[cell]); });
+		// A sheet runs up a beach and off it again as one. If its top came later higher up by
+		// more than the water there takes to fall, the sand behind it would be bare.
+		AddCells([this, waveHeight](size_t cell) {
+			const float runs = 1.6f * Omega * waveHeight * Climb[cell] / std::max(Steep[cell], 0.02f);
+			const float isEdge = 1.0f - Ramp(0.0f, SHEET_BEGINS, Depth[cell]);
+			Quick[cell] = std::min(Speed[cell] / std::max(std::min(runs, SeaSpeed) * isEdge, 0.01f), 1.0f);
+		});
 		AddLeast(Felt, 1.5f);
 		AddSoften(Felt, 2.4f);
 		AddSoften(Ground, 0.45f);
@@ -434,9 +444,15 @@ namespace engine::water {
 			}
 		});
 		Add([this](int32_t) { March(); }, 30);
-		// Where along the crest at sea the water here belongs.
-		AddAlongWay(3, [this](size_t cell) {
-			if (Inflow[cell] == 0) Lateral[cell] = From(cell).Of(Lateral);
+		// Where along the crest at sea the water here belongs, and how late it comes. The front
+		// itself keeps its own speed up the beach: it would run along the sand otherwise, and
+		// come to places that the sea in front of them reaches first.
+		AddAlongWay(4, [this](size_t cell) {
+			Late[cell] = Seconds[cell];
+			if (Inflow[cell] != 0) return;
+			const Upwind from = From(cell);
+			Lateral[cell] = from.Of(Lateral);
+			Late[cell] = from.Of(Late) + (Seconds[cell] - from.Of(Seconds)) * Quick[cell];
 		});
 		AddAlongWay(7, [this](size_t cell) {
 			if (Inflow[cell] != 0) return;
@@ -476,7 +492,7 @@ namespace engine::water {
 				Heights[cell] += share * Share[cell] * Share[cell];
 				RunUps[cell] += share * Climbs[cell] * Climbs[cell];
 				if (!isMiddle) continue;
-				const float along = Seconds[cell] * SeaSpeed, aside = Lateral[cell];
+				const float along = Late[cell] * SeaSpeed, aside = Lateral[cell];
 				PlaceX[cell] = along * way[0] - aside * way[1] - (static_cast<float>(x) + 0.5f) * Cell;
 				PlaceZ[cell] = along * way[1] + aside * way[0] - (static_cast<float>(z) + 0.5f) * Cell;
 			}

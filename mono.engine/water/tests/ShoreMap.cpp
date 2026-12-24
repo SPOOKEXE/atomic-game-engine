@@ -154,16 +154,18 @@ TEST_CASE("a steep beach is climbed higher than a gentle one", "[water][shore]")
 	}
 }
 
-TEST_CASE("a bar with deep water behind it takes the run-up", "[water][shore]") {
-	// The same beach twice, once with a bar 0.4 m under the water 60 m out.
-	const auto beach = [](bool bar) {
-		return GroundOf(240, 60, 1.0f, [bar](float x, float) {
+TEST_CASE("a reef with deep water behind it takes the run-up", "[water][shore]") {
+	// The same beach twice, once with a reef 14 m wide and 0.4 m under the water 60 m out. The box is
+	// wide enough that no wave comes round it.
+	const auto beach = [](bool reef) {
+		return GroundOf(240, 160, 1.0f, [reef](float x, float) {
 			const float slope = std::clamp((x - 200.0f) / 15.0f, -14.0f, 3.0f);
-			return bar ? std::max(slope, -0.4f - 0.02f * (x - 140.0f) * (x - 140.0f)) : slope;
+			const float past = std::max(std::fabs(x - 140.0f) - 7.0f, 0.0f);
+			return reef ? std::max(slope, -0.4f - 0.02f * past * past) : slope;
 		});
 	};
 	const auto open = MapOf(beach(false), SWELL), behind = MapOf(beach(true), SWELL);
-	const float free = open->WayAt(0, 201.0f, 30.0f).RunUp, calm = behind->WayAt(0, 201.0f, 30.0f).RunUp;
+	const float free = open->WayAt(0, 201.0f, 80.0f).RunUp, calm = behind->WayAt(0, 201.0f, 80.0f).RunUp;
 	CHECK(free > 0.3f);
 	CHECK(calm < 0.6f * free);
 }
@@ -173,7 +175,7 @@ TEST_CASE("a map has the same bits on every machine", "[water][shore]") {
 	water::ShoreSea sea = SWELL;
 	sea.Direction = 37.0f;
 	const auto swell = MapOf(GroundOf(150, 150, 2.0f, Island), sea);
-	CHECK(swell->Signature() == 0xf4d6d66c5406c91cull);
+	CHECK(swell->Signature() == 0x8b84f3d7adb686e7ull);
 
 	SECTION("four headings are four maps") {
 		sea.Headings = water::SHORE_HEADINGS;
