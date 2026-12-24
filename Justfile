@@ -323,6 +323,12 @@ patched-imgui-check:
 shader-cache-check:
     cmake -DMONO_TEST_ROOT="{{build}}" -P mono.build/tests/ShaderCache.cmake
 
+# Bake a small tree of packs with the built assetc, then edit, relink and remove.
+[group('build-check')]
+[doc("Check that DemoAssets bakes only what changed and removes only its own files.")]
+demo-assets-check: (build "assetc")
+    cmake -DMONO_TEST_ROOT="{{build}}" -P mono.build/tests/DemoAssets.cmake
+
 # Configure the client-only product and verify its publishing-tool dependencies.
 [group('build-check')]
 [doc("Configure the client-only product and verify its publishing-tool dependencies.")]

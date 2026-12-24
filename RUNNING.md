@@ -142,6 +142,7 @@ Then run `just preset=windows-cross configure` and
 | `linker-check` | Check linker selection, archive formats and object rebuilds in a standalone CMake fixture. |
 | `compiler-cache-check` | Verify GCC PCH regeneration and compiler-cache hits. |
 | `header-batching-check` | Compile small, PCH and unity targets through the shared batching helper. |
+| `demo-assets-check` | Check that `DemoAssets` bakes only what changed and removes only its own files. |
 | `shader-cache-check` | Verify shader-cache reuse, invalidation, corruption recovery and parallel publication. |
 | `build-overlap [args...]` | Find sources compiled more than once, within or across build trees, without building. |
 | `cachemiss [args...]` | Name the hashed input behind repeated ccache misses. |
