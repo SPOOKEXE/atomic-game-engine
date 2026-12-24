@@ -31,10 +31,13 @@ Roblox-file compression libraries. Set
 `-DMONO_THIN_VENDOR_ARCHIVES=OFF` to keep those archives standalone; setting
 `MONO_THIN_ARCHIVES=OFF` disables both kinds. Release and distribution presets
 leave vendor archives standalone.
-Full debug information is retained. Native GCC/Linux targets with at most eight
-source files skip the per-target precompiled header; other toolchains skip it
-for at most two. Larger targets use it when `MONO_PCH` is on, and unity builds
-retain precedence.
+Full debug information is retained. Native GCC/Linux builds share two precompiled
+headers, one for libraries and one for tests, about 300 MB in each build tree. They
+hold standard, glm and Catch2 headers, so an edit to one of those recompiles nearly
+every first-party object. Other toolchains build one for each target with more than
+two source files. `-DMONO_PCH=OFF` turns both off, and presets with a unity build use
+none. A source can compile only because the shared header has an include it lacks:
+build once with `-DMONO_PCH=OFF` to find those.
 
 Native GCC/Linux links also compress debug sections with zstd when the selected
 linker supports it. All locals and types remain available. Configure with
