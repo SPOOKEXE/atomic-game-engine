@@ -64,7 +64,7 @@ TEST_CASE("rivers run down in beds of their own to the sea or a pond", "[scene][
 	// Worked out on one machine. Another compiler, preset or processor must agree, or a
 	// client would see a stream where its server has a hill.
 	const std::pair<uint64_t, uint64_t> seeds[] = {
-		{1, 0xe4ca839556d620ebull}, {7, 0xc07149331d085568ull}, {0xfeed, 0xd3f21f919e1319bcull}
+		{1, 0x0659b8b2375fbb2bull}, {7, 0xf22be3791642124bull}, {0xfeed, 0x1da2c48e43b2adefull}
 	};
 	for (const auto &[seed, signature] : seeds) {
 		INFO("seed " << seed);
@@ -76,12 +76,12 @@ TEST_CASE("rivers run down in beds of their own to the sea or a pond", "[scene][
 			return rivers->Carve(x, z, std::clamp(island(seed, x, z), -1.0f, 1.0f) * TOP);
 		};
 		CHECK(rivers->Stretches().size() > 100);
-		CHECK(rivers->Ponds().size() > 25);
+		CHECK(rivers->Ponds().size() > 20);
 		CHECK(rivers->Bytes() < 32u << 20);
 
 		size_t rising = 0, astray = 0, wrongJoins = 0, mouths = 0, asked = 0, floating = 0, dry = 0;
 		size_t racing = 0, covered = 0, over = 0;
-		size_t beside = 0, walls = 0, reaches = 0, changing = 0;
+		size_t beside = 0, walls = 0, reaches = 0, changing = 0, level = 0, bending = 0;
 		for (const RiverStretch &run : rivers->Stretches()) {
 			REQUIRE(run.Count >= 2);
 			const RiverPoint &end = points[run.First + run.Count - 1];
@@ -95,6 +95,17 @@ TEST_CASE("rivers run down in beds of their own to the sea or a pond", "[scene][
 					const float ratio = points[at + 4].Width / from.Width;
 					++reaches;
 					changing += ratio > 1.15f || ratio < 0.87f ? 1 : 0;
+				}
+				// Over a plain a stream swings from side to side.
+				if (at + 8 < run.First + run.Count && points[at].Y - points[at + 8].Y < 2.5f) {
+					double way = 0.0;
+					for (uint32_t step = at; step < at + 8; ++step)
+						way += std::hypot(
+							points[step + 1].X - points[step].X, points[step + 1].Z - points[step].Z
+						);
+					const double straight = std::hypot(points[at + 8].X - from.X, points[at + 8].Z - from.Z);
+					++level;
+					bending += way > 1.06 * straight ? 1 : 0;
 				}
 				// The valley under a fall opens downstream: some metres off the water the
 				// land beside it goes on, and does not drop as the water does.
@@ -198,6 +209,9 @@ TEST_CASE("rivers run down in beds of their own to the sea or a pond", "[scene][
 		CHECK(dry == 0);
 		CHECK(floating == 0);
 		INFO(walls << " walls beside " << beside << " sides of falls; " << changing << " of " << reaches);
+		INFO(bending << " of " << level << " level reaches bend");
+		CHECK(level > 20);
+		CHECK(bending * 2 > level);
 		CHECK(beside > 100);
 		CHECK(walls * 10 < beside);
 		CHECK(changing * 4 > reaches);

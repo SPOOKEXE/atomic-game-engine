@@ -236,9 +236,10 @@ TEST_CASE("the ground's own rivers lie in their beds", "[water][field]") {
 	// But where a stream has its own bed through that side of the pond.
 	CHECK(shelving >= network.Ponds().size() * 8 / 10);
 
-	// A quiet reach in the hills, from a zero close by.
+	// A quiet reach in the hills, from a zero close by. Deep enough for what falls into it: no
+	// ground is solid here.
 	const auto reach = std::ranges::find_if(points, [&](const scene::RiverPoint &point) {
-		return point.Width > 2.0f && point.Y > 10.0f && (&point)[1].Y == point.Y && point.Speed < 0.6f &&
+		return point.Depth > 0.6f && point.Y > 10.0f && (&point)[1].Y == point.Y && point.Speed < 0.6f &&
 			   field.At({point.X, point.Y, point.Z});
 	});
 	REQUIRE(reach != points.end());

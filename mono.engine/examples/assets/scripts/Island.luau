@@ -41,13 +41,15 @@ local haze = Instance.new("FogEffect")
 haze.Name = "Sea Haze"
 haze.Color = Color3.fromRGB(203, 211, 217)
 haze.Start = 0
-haze.HazeDistance = 42000
+haze.HazeDistance = 110000
 haze.Enabled = true
 haze.Parent = Lighting
 
 local sky = Instance.new("SkyboxCompute")
 sky.Name = "Island Sky"
 sky.Shader = Enum.SkyboxComputeShader.Gradient
+-- Three degrees from the middle to its faint edge. The usual 0.025 is thirteen.
+sky.SunSize = 0.0012
 sky.Parent = Lighting
 
 local air = Instance.new("AtmosphereProcedural")
@@ -55,6 +57,22 @@ air.Name = "Sea Air"
 air.Density = 0.25
 air.Haze = 0.8
 air.Parent = Lighting
+
+-- A fair day. The sky with its clouds is made once and kept, for as long as they stand
+-- still. With a `WindSpeed` above 0 it is made anew every frame.
+local clouds = Instance.new("CloudCompute")
+clouds.Name = "Fair Weather"
+clouds.Shader = Enum.CloudComputeShader.Cumulus
+clouds.Color = Color3.fromRGB(250, 251, 255)
+clouds.Cover = 0.47
+clouds.Density = 0.9
+clouds.CellSize = 2
+clouds.Detail = 1
+clouds.Thickness = 0.05
+clouds.Steps = 4
+clouds.WindSpeed = 0
+clouds.Seed = 7
+clouds.Parent = Lighting
 
 game:GetService("WorldStreamingService").OriginDistance = 1024
 
@@ -165,7 +183,7 @@ vegetation:SetRecipe("Bulrush", {
 	Placement = { Abundance = 2.5, PatchSize = 14, PatchStrength = 1 },
 })
 vegetation:SetRecipe("Short Grass", {
-	Leaves = { LeafColor = "#42602a", LeafAccent = "#5a7834", AutumnColor = "#707440" },
+	Leaves = { LeafColor = "#38541f", LeafAccent = "#4c682a", AutumnColor = "#5f6636" },
 	Niche = { Temperature = { 0, 8, 28, 36 } },
 })
 
@@ -192,6 +210,31 @@ wood.DryColor = Color3.fromRGB(92, 104, 44)
 wood.ColdColor = Color3.fromRGB(78, 100, 62)
 wood.Parent = workspace
 
+-- --- open views -------------------------------------------------------------
+
+-- No tree stands between a place one looks from and the fall one looks at, and the meadow
+-- is one. What is small stays.
+local OPEN: { { From: Vector3, To: Vector3, Wide: number } } = {
+	{ From = Vector3.new(9765, 0, -17170), To = Vector3.new(9803, 0, -17217), Wide = 26 },
+	{ From = Vector3.new(3266, 0, -18566), To = Vector3.new(3294, 0, -18423), Wide = 9 },
+	{ From = Vector3.new(3312, 0, -18452), To = Vector3.new(3296, 0, -18423), Wide = 9 },
+	{ From = Vector3.new(3322, 0, -18470), To = Vector3.new(3296, 0, -18423), Wide = 9 },
+}
+for _, open in OPEN do
+	local way = open.To - open.From
+	for along = 0, way.Magnitude + open.Wide, open.Wide do
+		local over = open.From + way.Unit * math.min(along, way.Magnitude) + Vector3.new(0, 4000, 0)
+		local place = ground:FindGround(over, Vector3.new(0, -8000, 0))
+		if place then
+			for _, plant in vegetation:GetPlantsNear(place, open.Wide, wood, { Ground = false }) do
+				if plant.Height > 2 then
+					vegetation:Clear(plant.Position, 0.3, wood)
+				end
+			end
+		end
+	end
+end
+
 -- --- the view before there is a character to follow --------------------------
 
 -- Whoever goes on foot starts beside the pond, a short walk from its fall.
@@ -211,6 +254,7 @@ end
 local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
 local shot = starterPlayerScripts and starterPlayerScripts:FindFirstChild("DemoCamera")
 if shot then
+	(script :: any).DemoViews.Parent = shot
 	shot:SetAttribute("Name", "Island Camera")
 	shot:SetAttribute("View", VIEW)
 	shot:SetAttribute("FieldOfView", 70)
@@ -218,4 +262,97 @@ if shot then
 	-- usual 0.1 metres, light and fog on the far mountains come out in steps.
 	shot:SetAttribute("NearPlaneZ", 0.5)
 	shot:SetAttribute("FarPlaneZ", HORIZON * 1.3)
+end
+
+-- --- stones on the banks ---------------------------------------------------
+
+-- Last, because each mesh is made while the script sleeps, and the camera does not wait.
+-- A stone as water leaves it: a ball of triangles, pushed in and out by a few waves that
+-- have no place in common, and flat underneath.
+local function StoneMesh(seed: number): EditableMesh
+	local ROWS, COLUMNS = 14, 22
+	local draw = Random.new(seed)
+	local waves: { { Way: Vector3, Start: number, High: number } } = {}
+	for wave = 1, 7 do
+		table.insert(waves, {
+			Way = draw:NextUnitVector3() * (1.2 + wave * 0.75),
+			Start = draw:NextNumber(0, math.pi * 2),
+			High = 0.2 / wave ^ 0.8,
+		})
+	end
+	local function at(row: number, column: number): Vector3
+		local down, round = math.pi * row / ROWS, 2 * math.pi * column / COLUMNS
+		local way = Vector3.new(math.sin(down) * math.cos(round), math.cos(down), math.sin(down) * math.sin(round))
+		local out = 1
+		for _, wave in waves do
+			out += math.sin(way:Dot(wave.Way) * 1.6 + wave.Start) * wave.High
+		end
+		return way * out * 0.5
+	end
+	local vertices, indices = {}, {}
+	for row = 0, ROWS do
+		for column = 0, COLUMNS do
+			local place = at(row, column)
+			local step = 0.35
+			local across = at(row, column + step) - at(row, column - step)
+			local along = at(math.min(row + step, ROWS), column) - at(math.max(row - step, 0), column)
+			local normal = across:Cross(along)
+			table.insert(vertices, {
+				Position = place,
+				Normal = if normal.Magnitude > 1e-6 then normal.Unit else place.Unit,
+				UV = Vector2.new(column / COLUMNS * 2, row / ROWS),
+			})
+		end
+	end
+	for row = 0, ROWS - 1 do
+		for column = 0, COLUMNS - 1 do
+			local a = row * (COLUMNS + 1) + column
+			local b, c, d = a + 1, a + COLUMNS + 1, a + COLUMNS + 2
+			for _, corner in { a, b, c, b, d, c } do
+				table.insert(indices, corner)
+			end
+		end
+	end
+	local mesh = Instance.new("EditableMesh")
+	mesh.Name = "Stone " .. seed
+	mesh.Parent = game:GetService("ReplicatedStorage")
+	assert(mesh:SetGeometry(vertices, indices), "a stone was refused")
+	return mesh
+end
+
+-- A few big stones where the water of a view meets its bank, half in the ground. The
+-- small ones are the ground's own.
+local stones = { StoneMesh(1), StoneMesh(2), StoneMesh(3) }
+local BANKS = {
+	{ Place = Vector3.new(3284, 0, -18490), Reach = 60, Stones = 40 },
+	{ Place = Vector3.new(9835, 0, -17100), Reach = 45, Stones = 24 },
+}
+local cast = Random.new(5)
+for _, bank in BANKS do
+	local laid, tries = 0, 0
+	while laid < bank.Stones and tries < 1500 do
+		tries += 1
+		local angle, away = cast:NextNumber(0, math.pi * 2), bank.Reach * math.sqrt(cast:NextNumber())
+		local over = bank.Place + Vector3.new(math.cos(angle) * away, 4000, math.sin(angle) * away)
+		local place = ground:FindGround(over, Vector3.new(0, -8000, 0))
+		local wet = if place then vegetation:SampleClimate(wood, place).WaterDistance else 1000
+		if place == nil or wet < -0.5 or wet > 0.8 then
+			continue
+		end
+		laid += 1
+		-- Up to a man's height and more: what is lower than the reeds nobody sees.
+		local size = 1 + 2.6 * cast:NextNumber() ^ 2
+		local stone = Instance.new("MeshPart")
+		stone.Name = "Stone"
+		stone.Anchored = true
+		stone.Size = Vector3.new(size * cast:NextNumber(1, 1.5), size * cast:NextNumber(0.6, 0.9), size)
+		stone.CFrame = CFrame.new(place + Vector3.new(0, size * 0.18, 0))
+			* CFrame.Angles(cast:NextNumber(-0.2, 0.2), cast:NextNumber(0, math.pi * 2), cast:NextNumber(-0.2, 0.2))
+		stone.MeshId = stones[cast:NextInteger(1, #stones)].ContentId
+		stone.Color = Color3.fromRGB(126, 124, 116):Lerp(Color3.fromRGB(92, 98, 82), cast:NextNumber())
+		local material = Instance.new("Material")
+		material.MaterialId = "materials/polyhaven/aerial_rocks_02.amat"
+		material.Parent = stone
+		stone.Parent = workspace
+	end
 end

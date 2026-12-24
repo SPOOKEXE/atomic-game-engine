@@ -111,12 +111,22 @@ namespace engine::scene::detail {
 						Step(0.02, 0.3, inland);
 			}
 
-			// Metres, at the place or a little way from it.
-			double At(double x, double z) const {
-				if (Range <= 0.0) return Plain;
-				// The root keeps the crest round: a sharp fold would end in a knife's edge.
-				const double bend = Rolling(Seed + 5, x, z, 13'000.0, 4);
-				const double crest = std::max(1.0 - std::sqrt(bend * bend + 0.0016) * 1.9, 0.0);
+			// What the ranges are folded from: a crest runs where it is 0.
+			double Bend(double x, double z) const {
+				return Range > 0.0 ? Rolling(Seed + 5, x, z, 13'000.0, 4) : 0.0;
+			}
+			// 1 on a crest and 0 at its foot. The root keeps the crest round: a sharp fold
+			// would end in a knife's edge.
+			static double Crest(double bend) {
+				return std::max(1.0 - std::sqrt(bend * bend + 0.0016) * 1.9, 0.0);
+			}
+			// How its square changes with a bend above 0, as if the crest were not round.
+			static double Fall(double bend) {
+				return -3.8 * Crest(bend);
+			}
+			// Metres.
+			double At(double bend) const {
+				const double crest = Crest(bend);
 				return Plain + Range * crest * crest;
 			}
 		};
@@ -173,27 +183,44 @@ namespace engine::scene::detail {
 		// the slope with the larger ones in it, so gullies join into valleys.
 		constexpr double REACH = 90.0;
 		const Massif massif(seed, x, z, inland);
-		double height = massif.At(x, z);
-		double downX = (massif.At(x + REACH, z) - height) / REACH;
-		double downZ = (massif.At(x, z + REACH) - height) / REACH;
+		const double bend = massif.Bend(x, z);
+		const double bendX = massif.Bend(x + REACH, z), bendZ = massif.Bend(x, z + REACH);
+		double height = massif.At(bend);
+		double downX = (massif.At(bendX) - height) / REACH;
+		double downZ = (massif.At(bendZ) - height) / REACH;
+		// The way down turns round at a crest. Were all furrows to end there, the crest
+		// would stay up between its two sides as a wall, thinner than the mesh of far
+		// ground can show. A furrow is as deep for a way as for its opposite, so close to
+		// a crest the largest set takes the way down of one side for both: it runs over
+		// the crest and cuts passes in it.
+		const double fall = Massif::Fall(bend) * massif.Range / REACH;
+		const double overX = (bendX - bend) * fall, overZ = (bendZ - bend) * fall;
+		const double turning = Length(bendX - bend, bendZ - bend) / REACH;
+		// Metres to the crest.
+		const double away = turning > 0.0 ? std::abs(bend) / turning : 1.0e9;
+		const double close = 1.0 - Step(500.0, 1'400.0, away), side = bend < 0.0 ? -1.0 : 1.0;
 		double wave = 2'100.0;
 		// Each set has a lattice of its own, turned and moved from the last. Lattices
 		// that lie on each other show as straight lines across the land.
 		double turnX = 0.921, turnZ = 0.3895760259565;
 		for (int octave = 0; octave < 6; ++octave, wave *= 0.5) {
-			const double steep = Length(downX, downZ);
+			const double wayX = octave > 0 ? downX : Mix(downX * side, overX, close);
+			const double wayZ = octave > 0 ? downZ : Mix(downZ * side, overZ, close);
+			const double steep = Length(wayX, wayZ);
 			if (steep < 1.0e-6) break;
 			const Furrow cut = Furrows(
 				seed + 7 + uint64_t(octave) * 0xe7037ed1a0b428dbull,
 				(x * turnX - z * turnZ) / wave + 0.37 * octave,
 				(x * turnZ + z * turnX) / wave + 0.71 * octave,
-				(downX * turnX - downZ * turnZ) / steep,
-				(downX * turnZ + downZ * turnX) / steep
+				(wayX * turnX - wayZ * turnZ) / steep,
+				(wayX * turnZ + wayZ * turnX) / steep
 			);
 			// A wall is cut no deeper than a slope, and nearly level ground hardly at
 			// all: which way is down turns quickly there, and furrows that turn with
-			// it would stand up as needles along a crest.
-			const double deep = wave * 0.105 * steep * steep / (0.12 + steep * steep);
+			// it would stand up as needles. So do the smaller sets close to a crest,
+			// for the large one's own slope lies athwart it.
+			double deep = wave * 0.105 * steep * steep / (0.12 + steep * steep);
+			if (octave > 0) deep *= Step(0.0, 0.3, away / wave);
 			height += cut.Height * deep;
 			downX += (cut.X * turnX + cut.Z * turnZ) * deep / wave;
 			downZ += (cut.Z * turnX - cut.X * turnZ) * deep / wave;
