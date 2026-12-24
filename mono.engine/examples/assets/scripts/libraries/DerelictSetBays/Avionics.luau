@@ -182,9 +182,11 @@ local function wall(batch: Batch, plates: Batch)
 			panel(batch, face, c[3], 0.03, c[3] + width / 2, 0.44)
 			panel(batch, face, c[3] + width / 2, 0.03, c[4], 0.44)
 			level(batch, panel(batch, face, c[3], 0.44, c[3] + width / 2, 0.86), 0.33, 0.22, 6)
-			level(batch, panel(batch, face, c[3] + width / 2, 0.44, c[4], 0.86), 0.33, 0.2, 5)
+			-- Bare steel takes turns with paint, for a wall of one finish looks drawn.
+			level(batch, panel(plates, face, c[3] + width / 2, 0.44, c[4], 0.86, "Aluminium"), 0.33, 0.2, 5)
 		elseif column == 4 or column == 6 then
-			panel(batch, face, c[column], 0.03, c[column + 1], 0.86)
+			local bare = column == 4
+			panel(if bare then plates else batch, face, c[column], 0.03, c[column + 1], 0.86, if bare then "Aluminium" else nil)
 		else
 			panel(batch, face, c[column], 0.03, c[column + 1], 0.44)
 			panel(batch, face, c[column], 0.44, c[column + 1], 0.86)
@@ -351,6 +353,30 @@ local function wall(batch: Batch, plates: Batch)
 	-- The kit's zero has a slash, which a name does not want.
 	title(batch, name, 0.66, 0.1625, "KR-2O9", 0.082, 0.18)
 	Mark.Warning(batch, "InkBlack", name, 0.36, 0.1625, 0.085)
+	-- A row of small things beside the name, and one over it: what the bay is fed and read by.
+	for index, kind in { 1, 2, 3, 1, 4, 2, 1, 1, 3, 4 } do
+		local u = if index < 5 then 0.855 + index * 0.09 else index * 0.12 - 0.5
+		local w = if index < 5 then 0.052 else 0.29
+		Kit.Piece(batch)
+		if kind == 1 then
+			local out = name.At(u, w, 0) * CFrame.Angles(math.pi / 2, 0, 0)
+			Shape.Cylinder(batch, "Metal", out * CFrame.new(0, 0.005, 0), 0.026, 0.01)
+			Shape.Cylinder(batch, "Aluminium", out * CFrame.new(0, 0.02, 0), 0.017, 0.03)
+			Shape.Cylinder(batch, "Black", out * CFrame.new(0, 0.036, 0), 0.0115, 0.004)
+		elseif kind == 2 then
+			Shape.Plate(batch, "Metal", name, u - 0.042, w - 0.028, u + 0.042, w + 0.028, 0.008, 0.003)
+			Greeble.Vent(batch, "Black", Greeble.Part(name, u - 0.034, w - 0.021, u + 0.034, w + 0.021, 0.008), 0.007)
+		elseif kind == 3 then
+			Shape.Plate(batch, "Black", name, u - 0.036, w - 0.024, u + 0.036, w + 0.024, 0.012, 0.004)
+			Greeble.Lamp(batch, "LampAmber", Greeble.Part(name, u - 0.036, w - 0.024, u + 0.036, w + 0.024, 0.012), 0.008, 0.016, 0.022, 0.032, 0.004)
+			Shape.Box(batch, "Aluminium", name.At(u + 0.014, w, 0.02), v(0.012, 0.026, 0.016), 0.003)
+		else
+			Shape.Plate(batch, "Aluminium", name, u - 0.03, w - 0.028, u + 0.03, w + 0.028, 0.006, 0.003)
+			for hand = -1, 1, 2 do
+				Shape.Screw(batch, "Metal", name.At(u + hand * 0.019, w, 0.006), 0.007)
+			end
+		end
+	end
 	panel(batch, face, c[5], 1.66, c[6], 2.28)
 	panel(batch, face, c[6], 1.66, c[8], 2.28)
 	-- Over it ducts and dark trays that end the picture above.
