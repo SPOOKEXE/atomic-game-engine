@@ -16,6 +16,7 @@
 #include <engine/core/types/AABB.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
+#include <engine/scene/terrain/RiverNetwork.hpp>
 #include <engine/spatial/HashGrid.hpp>
 
 #include <atomic>
@@ -41,11 +42,9 @@ namespace engine::water {
 		scene::WaterPoint Shape;
 	};
 
-	// The points of one channel, from its spring to its mouth, as a run of an array.
-	struct RiverStretch {
-		uint32_t First = 0;
-		uint32_t Count = 0;
-	};
+	// The points of one channel, from its spring to its mouth, as a run of an array. A
+	// stretch comes before the one it runs `Into`.
+	using scene::RiverStretch;
 
 	// One cross-section of a river. The renderer's ribbon has the same ones.
 	struct ChannelSection {
@@ -118,7 +117,8 @@ namespace engine::water {
 	class RiverChannels {
 	  public:
 		// Points that are no numbers, or lie past any world, are left out, and so is a
-		// stretch with fewer than two others.
+		// stretch with fewer than two others. One that ran into what is left out, or into a
+		// stretch before it, runs into nothing.
 		//
 		// @param level Metres every surface stands above its points.
 		RiverChannels(
@@ -158,6 +158,11 @@ namespace engine::water {
 		//
 		// @threadsafe
 		[[nodiscard]] std::span<const ChannelSection> SectionsOf(size_t piece) const;
+
+		// Unit, level, the way the water runs at one of `Points`.
+		//
+		// @threadsafe
+		[[nodiscard]] core::Vector3 HeadingAt(uint32_t point) const;
 
 		// The channel that covers a level place, or nothing on dry land. Of two that
 		// meet, the higher surface.

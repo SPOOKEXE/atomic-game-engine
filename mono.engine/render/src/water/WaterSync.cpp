@@ -532,6 +532,7 @@ namespace engine::render {
 				runs.push_back({cut.Stretch, row, cut.Steps, quads});
 			last = piece;
 		}
+		std::ranges::stable_sort(runs, std::ranges::greater{}, &RiverRun::Stretch);
 		return runs;
 	}
 
@@ -559,6 +560,19 @@ namespace engine::render {
 				joins[end].Shape = {row.Extent.w, *rest, 1.0f, 0.0f};
 				break;
 			}
+		}
+		if (run.Into != water::RiverStretch::NOWHERE) {
+			const water::ChannelPoint &larger = river.Channels->Points()[run.Into];
+			const Vector3 along = river.Channels->HeadingAt(run.Into);
+			const Vector3 middle = river.Zero + larger.Position;
+			const float half = larger.Shape.Width * 0.5f;
+			// Along the larger one only as far as it is wide, so that a stream which runs
+			// beside it further up is not taken for its mouth.
+			joins[1].Place = {middle.X, middle.Z, half, 2.0f * half};
+			joins[1].Axes = {-along.Z, along.X, along.X, along.Z};
+			joins[1].Shape = {
+				static_cast<float>(WaterKind::Rectangle), middle.Y + river.Channels->Level(), 1.0f, 0.0f
+			};
 		}
 		return joins;
 	}

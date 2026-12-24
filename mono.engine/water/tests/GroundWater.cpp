@@ -75,6 +75,7 @@ TEST_CASE("the ground's own rivers lie in their beds", "[water][field]") {
 		return water.OfGround && water.Body == body;
 	}));
 	CHECK(water::CompileWater(store, 0.0).Bodies.back().Rivers == field.Bodies.back().Rivers);
+	CHECK(std::ranges::equal(field.Bodies.back().Rivers->Stretches(), network.Stretches()));
 
 	// Places all over the water, asked of the water and of the ground.
 	const auto points = network.Points();

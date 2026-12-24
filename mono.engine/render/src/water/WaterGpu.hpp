@@ -71,7 +71,8 @@ namespace engine::render {
 		glm::vec4 Clock{};
 	};
 
-	// Still water one end of a river runs into.
+	// Water one end of a river runs into. A larger river is a rectangle as wide as it is
+	// there.
 	struct WaterJoin {
 		glm::vec4 Place{};
 		glm::vec4 Axes{};
@@ -422,8 +423,8 @@ namespace engine::render {
 		uint32_t offset = 0
 	);
 
-	// The lake or sea each end of one stretch of a river runs into, if any: inside that
-	// shore the river's surface fades into the other's.
+	// The lake or sea each end of one stretch of a river runs into, or the larger stream its
+	// last one does, if any: inside that shore its surface fades into the other's.
 	//
 	// @param bodies `field.Bodies` packed, in their order.
 	std::array<WaterJoin, 2> JoinsOf(
@@ -433,7 +434,8 @@ namespace engine::render {
 		uint32_t stretch
 	);
 
-	// The pieces of `river` on the device that can be on screen, from spring to mouth.
+	// The pieces of `river` on the device that can be on screen, from spring to mouth, each
+	// stretch after the one it runs into.
 	//
 	// @param flat As `WaterEye` takes it.
 	std::vector<RiverRun> RunsInView(

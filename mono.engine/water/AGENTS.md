@@ -62,6 +62,9 @@ guide.
 - A piece makes its sections when it is first asked, on any thread. They depend on
   the points alone, so two threads that make them at once make the same. Refuse
   anything there that depends on who asked, when, or on the length of the whole.
+- A stream that ends in a larger one names the point it meets in `RiverStretch::Into`, and
+  comes before it. The renderer draws them from the last up and fades the stream out
+  between the larger one's banks. Refuse another order.
 - `CompileWater` keeps a river's channels in `water.State` until its points or its
   `Level` change. Points are kept from a zero in whole metres, so a world whose own
   zero moves finds the same river again.
