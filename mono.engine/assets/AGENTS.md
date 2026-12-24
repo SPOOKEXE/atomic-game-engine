@@ -121,5 +121,14 @@ Each is a unit shape about its origin, from -0.5 to +0.5, since the renderer fol
 - Everything is allowed by default, `Unknown` too. An undeclared flag reads `false`, so a program that forgot to
   register the table must not refuse its whole bake.
 
+## Work log
+
+- `WorkLog` is always on. A `WorkScope` is one file or one stage of it, never a row, a pixel or a chunk: each takes the
+  log's lock twice and reads the thread's clock twice.
+- Every number in it was measured. A GPU time comes from timestamps, and work that has none says zero. Processor time
+  is the thread's own, so work given to other threads opens a scope there.
+- Only the outermost scope of an asset counts bytes, or its stages add up to more than went in.
+- `Describe(WorkStage)` crosses a wire. Append stages, and never rename one.
+
 The parsers for shaders, procedural descriptions, cell bundles and the clip, pose, mesh and texture formats have libFuzzer
 targets in `fuzz/` (`MONO_FUZZ_*`).
