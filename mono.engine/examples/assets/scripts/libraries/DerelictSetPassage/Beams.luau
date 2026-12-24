@@ -1,0 +1,203 @@
+--!strict
+-- Sunlight in dusty air, as one pass over the lit picture.
+--
+-- A point in the air is lit where the way from it to the sun goes through a window. Thrown
+-- along that way onto the wall, a line of sight stays a straight line, so what each pane
+-- lights of it is one stretch that is found exactly: no steps through the air, no noise.
+-- The astronaut keeps the sun off the air behind, as a few balls do.
+local Lighting = game:GetService("Lighting")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Plan = require(script.Parent.Plan)
+
+local SOURCE = [==[
+#pragma parameter vec4 turn = 0, 0, 0, 1 // the camera's rotation in the set
+#pragma parameter vec3 eye = 0, 0, 0
+#pragma parameter float dust = 1
+#pragma parameter vec4 ball0 = 0, 0, 0, 0 // what stands in the light: middle and radius
+#pragma parameter vec4 ball1 = 0, 0, 0, 0
+
+const vec3 SUN = vec3(@SUN);
+const float WALL = @WALL, DEEP = @DEEP, BAY = @BAY, BAR = @BAR;
+const vec2 MIDDLE = vec2(@MIDDLE), SIDES = vec2(@SIDES); // height, and along the wall
+const int PANES = @PANES, WINDOWS = @WINDOWS;
+
+vec3 Spun(vec4 by, vec3 v) { return v + 2.0 * cross(by.xyz, cross(by.xyz, v) + by.w * v); }
+
+float Hash(vec3 p) {
+	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+	p += dot(p, p.yxz + 33.33);
+	return fract((p.x + p.y) * p.z);
+}
+float Cloud(vec3 p) {
+	vec3 cell = floor(p), f = p - cell;
+	f = f * f * (3.0 - 2.0 * f);
+	vec2 o = vec2(0.0, 1.0);
+	vec4 low = vec4(Hash(cell), Hash(cell + o.yxx), Hash(cell + o.xyx), Hash(cell + o.yyx));
+	vec4 high = vec4(Hash(cell + o.xxy), Hash(cell + o.yxy), Hash(cell + o.xyy), Hash(cell + o.yyy));
+	vec4 mid = mix(low, high, f.z);
+	return mix(mix(mid.x, mid.y, f.x), mix(mid.z, mid.w, f.x), f.y);
+}
+
+// Where a line of sight is between two walls that a value `from + speed * t` crosses.
+vec2 Between(float from, float speed, float low, float high) {
+	float over = 1.0 / (abs(speed) < 1e-5 ? 1e-5 : speed);
+	vec2 at = (vec2(low, high) - from) * over;
+	return vec2(min(at.x, at.y), max(at.x, at.y));
+}
+
+// The stretch of a line of sight in the shade of a ball.
+vec2 Shade(vec4 ball, vec3 way) {
+	vec3 from = eye - ball.xyz;
+	vec3 a = way - SUN * dot(way, SUN), b = from - SUN * dot(from, SUN);
+	float aa = dot(a, a), ab = dot(a, b), c = dot(b, b) - ball.w * ball.w;
+	float inside = ab * ab - aa * c;
+	if (inside <= 0.0 || aa < 1e-6) return vec2(1e6);
+	float root = sqrt(inside);
+	vec2 at = (vec2(-root, root) - ab) / aa;
+	// Only what is further from the sun than the ball.
+	float speed = dot(way, SUN), start = dot(from, SUN);
+	float cross0 = -start / (abs(speed) < 1e-5 ? 1e-5 : speed);
+	return speed > 0.0 ? vec2(at.x, min(at.y, cross0)) : vec2(max(at.x, cross0), at.y);
+}
+
+float Overlap(vec2 a, vec2 b) { return max(min(a.y, b.y) - max(a.x, b.x), 0.0); }
+
+vec4 Pass(PassInput i) {
+	vec3 seen = vec3((i.UV - 0.5) * lighting.Target.xy * vec2(1.0, -1.0) / lighting.View.y, -1.0);
+	vec3 way = Spun(turn, seen);
+	float metres = length(way);
+	float end = min(i.Depth, 60.0);
+	if (way.x > 0.0) end = min(end, (WALL - eye.x) / way.x);
+
+	// Height and place along the wall where the sun's way from a point meets the wall.
+	vec2 rise = SUN.yz / SUN.x;
+	vec2 from = eye.yz + rise * (WALL - eye.x), speed = way.yz - rise * way.x;
+	// The far side of a deep slot covers part of the near one.
+	vec2 over = rise * DEEP;
+	vec2 tall = Between(from.x, speed.x, MIDDLE.x - SIDES.x + max(-over.x, 0.0), MIDDLE.x + SIDES.x - max(over.x, 0.0));
+	tall = vec2(max(tall.x, 0.0), min(tall.y, end));
+	vec2 dark0 = ball0.w > 0.0 ? Shade(ball0, way) : vec2(1e6), dark1 = ball1.w > 0.0 ? Shade(ball1, way) : vec2(1e6);
+
+	float light = 0.0;
+	if (tall.y > tall.x) for (int window = 0; window < WINDOWS; ++window) {
+		float middle = MIDDLE.y - BAY * float(window);
+		vec2 whole = Between(from.y, speed.y, middle - SIDES.y, middle + SIDES.y);
+		if (Overlap(whole, tall) <= 0.0) continue;
+		float wide = 2.0 * SIDES.y / float(PANES);
+		for (int pane = 0; pane < PANES; ++pane) {
+			float low = middle - SIDES.y + wide * float(pane) + (pane > 0 ? BAR * 0.5 : 0.0) + (pane == 0 ? max(-over.y, 0.0) : 0.0);
+			float high = middle - SIDES.y + wide * float(pane + 1) - (pane < PANES - 1 ? BAR * 0.5 : 0.0) - (pane == PANES - 1 ? max(over.y, 0.0) : 0.0);
+			vec2 lit = Between(from.y, speed.y, low, high);
+			lit = vec2(max(lit.x, tall.x), min(lit.y, tall.y));
+			float length_ = lit.y - lit.x;
+			if (length_ <= 0.0) continue;
+			length_ -= max(Overlap(lit, dark0), Overlap(lit, dark1));
+			// Dust hangs in slow veils.
+			vec3 at = eye + way * mix(lit.x, lit.y, 0.3), to = eye + way * mix(lit.x, lit.y, 0.7);
+			float veil = 0.5 * (Cloud(at * vec3(1.6, 2.6, 2.6) + 7.0) + Cloud(to * vec3(1.6, 2.6, 2.6) + 7.0));
+			veil = 0.45 + 1.1 * veil * veil + 0.35 * Cloud(at * 7.0);
+			// Further from the window more has been lost to the dust on the way.
+			float across = clamp((WALL - 0.5 * (at.x + to.x)) / (2.0 * WALL), 0.0, 1.0);
+			light += max(length_, 0.0) * veil * mix(1.15, 0.6, across);
+		}
+	}
+	// Dust throws light on along its way more than back.
+	float ahead = dot(way / metres, SUN);
+	float phase = 0.75 + 0.6 * max(ahead, 0.0) * max(ahead, 0.0);
+	vec3 air = vec3(1.0, 0.95, 0.86) * light * metres * phase * dust;
+	return vec4(Colour(i.UV).rgb + air, 1.0);
+}
+]==]
+
+local Beams = {}
+
+local pass: RenderPass? = nil
+local home = CFrame.identity
+
+local function numbers(...: number): string
+	local texts = {}
+	for _, value in { ... } do
+		table.insert(texts, string.format("%.5f", value))
+	end
+	return table.concat(texts, ", ")
+end
+
+local function quaternion(frame: CFrame): Rect
+	local axis, angle = frame:ToAxisAngle()
+	local s = math.sin(angle / 2)
+	return Rect.new(axis.X * s, axis.Y * s, axis.Z * s, math.cos(angle / 2))
+end
+
+-- Stands the pass up for a set at `origin`. It follows the film's camera and is off
+-- wherever that is not in the passage.
+function Beams.Build(parent: Instance, origin: CFrame)
+	home = origin
+	local values = {
+		SUN = numbers(Plan.Sun.X, Plan.Sun.Y, Plan.Sun.Z),
+		WALL = numbers(Plan.Half),
+		DEEP = numbers(Plan.WindowDeep),
+		BAY = numbers(Plan.Bay),
+		BAR = numbers(Plan.Bar),
+		MIDDLE = numbers(Plan.WindowY, Plan.Middle(0)),
+		SIDES = numbers(Plan.WindowHigh / 2, Plan.WindowWide / 2),
+		PANES = tostring(Plan.Panes),
+		WINDOWS = tostring(Plan.Doors + 1),
+	}
+	local shader = Instance.new("ShaderScript")
+	shader.Name = "DerelictBeams"
+	shader.Source = string.gsub(SOURCE, "@(%u+)", values)
+	shader.Parent = parent
+	local drawn = Instance.new("RenderPass")
+	drawn.Name = "DerelictBeams"
+	drawn.Shader = shader.Name
+	drawn.Stage = Enum.PassStage.Transparent
+	drawn.Order = 10
+	drawn.Enabled = false
+	drawn.Parent = Lighting
+	pass = drawn
+
+	-- The film writes its view after it has posed the set, so this is the view of the same tick.
+	local film = ReplicatedStorage:FindFirstChild("DerelictFilm")
+	if film ~= nil then
+		local function follow()
+			local view = film:GetAttribute("View")
+			if typeof(view) == "CFrame" then
+				Beams.See(view)
+			end
+		end
+		film:GetAttributeChangedSignal("View"):Connect(follow)
+	end
+end
+
+-- Tells the pass where the camera is in the world.
+function Beams.See(view: CFrame)
+	local drawn = pass
+	if drawn == nil then
+		return
+	end
+	local seen = home:ToObjectSpace(view)
+	local at = seen.Position
+	local inside = math.abs(at.X) < 4 and math.abs(at.Y) < 6 and at.Z < 10 and at.Z > -40
+	drawn.Enabled = inside
+	if inside then
+		drawn:SetMaterialParameter("turn", quaternion(seen))
+		drawn:SetMaterialParameter("eye", at)
+	end
+end
+
+function Beams.Dust(amount: number)
+	if pass ~= nil then
+		pass:SetMaterialParameter("dust", amount)
+	end
+end
+
+-- Puts two balls in the light, in set space, for the shade of the astronaut in the air.
+function Beams.Block(first: Vector3, firstRadius: number, second: Vector3, secondRadius: number)
+	if pass ~= nil then
+		pass:SetMaterialParameter("ball0", Rect.new(first.X, first.Y, first.Z, firstRadius))
+		pass:SetMaterialParameter("ball1", Rect.new(second.X, second.Y, second.Z, secondRadius))
+	end
+end
+
+return Beams
