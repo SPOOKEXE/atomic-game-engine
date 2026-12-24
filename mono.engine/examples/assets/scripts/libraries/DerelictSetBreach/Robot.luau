@@ -112,22 +112,21 @@ local function body(batch: Batch)
 	end
 end
 
--- Fourteen years of work on its shell: bare metal at the corners, long scratches, and dirt that
--- gathered round the screws and ran down from them. Each side is a patch whose rim is an edge.
+-- Fourteen years of work on its shell, which is kept clean: bare metal at the corners, a few long
+-- scratches and a little dirt under the screws. Each side is a patch whose rim is an edge.
 local function age(batch: Batch)
 	local random = batch.Random
 	local LOW, HIGH = 0.006, 0.009
 	local function side(patch: Kit.Patch, corners: { Vector2 }, bolts: { Vector2 }, scratches: { Vector2 })
 		for _, bolt in bolts do
-			Forms.Stain(batch, "InkOrange", patch, bolt.X, bolt.Y, 0.27, 0.25, LOW)
-			Forms.Stain(batch, "InkOrange", patch, bolt.X + 0.02, bolt.Y - 0.2, 0.05, 0.34, LOW)
+			Forms.Stain(batch, "InkOrange", patch, bolt.X + 0.01, bolt.Y - 0.12, 0.035, 0.2, LOW)
 		end
 		-- Along each edge between two corners, thickest at the corners themselves.
 		for index, corner in corners do
 			local after = corners[index % #corners + 1]
-			for step = 0, 3 do
-				local t = (step / 4) ^ 1.6 * 0.5 + random:NextNumber(0, 0.06)
-				local size = random:NextNumber(0.03, 0.12) * (1.3 - t)
+			for step = 0, 1 do
+				local t = random:NextNumber(0, 0.09)
+				local size = random:NextNumber(0.02, 0.075)
 				local place = if step % 2 == 0 then corner:Lerp(after, t) else after:Lerp(corner, t)
 				local flat = math.abs(after.X - corner.X) > math.abs(after.Y - corner.Y)
 				Forms.Stain(batch, "Metal", patch, place.X, place.Y, if flat then size * 2.4 else size * 0.7, if flat then size * 0.7 else size * 2.4, HIGH, 0.4)
@@ -136,7 +135,6 @@ local function age(batch: Batch)
 		for _, place in scratches do
 			Forms.Stain(batch, "Metal", patch, place.X, place.Y, random:NextNumber(0.3, 0.6), 0.012, HIGH)
 			Forms.Stain(batch, "Metal", patch, place.X + 0.07, place.Y - 0.05, random:NextNumber(0.12, 0.25), 0.009, HIGH)
-			Forms.Stain(batch, "InkOrange", patch, place.X - 0.1, place.Y + 0.02, 0.3, 0.16, LOW)
 		end
 	end
 	local p = Vector2.new
@@ -292,6 +290,9 @@ local function eye(ring: Batch, lens: Batch)
 	Forms.Turned(lens, "LampWhite", round * at(0, -0.06, 0), { 0.25, 0.05, 0.12, 0.0, 0, 0 }, 0.004, 32)
 	Forms.Prism(lens, "LampCold", at(0, 0, -0.04), Forms.Octagon(0.17, 0.17, 0.02), 0.05, 0.01)
 	Forms.Turned(lens, "Glass", round, { 0.4, 0.19, 0.3, 0.225, 0.15, 0.245, 0, 0.25 }, 0.002, 32)
+	-- The one highlight on the glass, up where the work lamp hangs. No lamp here is small and strong
+	-- enough to draw it by itself.
+	Forms.Prism(lens, "LampAmber", CFrame.lookAt(v(-0.15, 0.17, 0.236), v(-0.33, 0.37, 1.2)) * turned(0, math.pi, 0) * turned(0, 0, 0.75), Forms.Octagon(0.13, 0.05, 0.02), 0.004, 0.001)
 end
 
 -- @param origin Where its foot stands, in the world.
@@ -312,10 +313,10 @@ function Robot.Build(parent: Instance, origin: CFrame): Robot
 	local cover = Kit.Batch(1, 12)
 	lid(cover)
 	local over = Forms.Put(cover, model, origin * at(0, 0.262, -0.142) * turned(rad(-32), 0, 0), put)
-	-- More bare edges and more stains than the kit gives a wall.
+	-- Crisp paint: fewer bare edges and stains than the kit gives a wall.
 	for _, part in { worn.White, worn.Yellow, over.White } do
-		part:SetMaterialParameter("chip", 0.85)
-		part:SetMaterialParameter("dirt", 0.95)
+		part:SetMaterialParameter("chip", 0.3)
+		part:SetMaterialParameter("dirt", 0.22)
 	end
 
 	local bar = Kit.Batch(1, 3)
@@ -337,7 +338,7 @@ function Robot.Build(parent: Instance, origin: CFrame): Robot
 		eye(ring, lens)
 		local parts: { [BasePart]: CFrame } = {}
 		local lamp: BasePart? = nil
-		for _, set in { Forms.Put(ring, model, rest, put), Forms.Put(lens, model, rest, { Scale = SCALE, Shadow = false }) } do
+		for _, set in { Forms.Put(ring, model, rest, put), Forms.Put(lens, model, rest, { Scale = SCALE, Shadow = false, Tints = { LampAmber = Color3.new(1, 0.9, 0.78) }, Glows = { LampAmber = 1.1 } }) } do
 			for name, part in set do
 				parts[part] = rest:ToObjectSpace(part.CFrame)
 				if name == "LampWhite" then
