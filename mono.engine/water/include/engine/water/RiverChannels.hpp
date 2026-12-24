@@ -29,6 +29,8 @@ namespace engine::water {
 	// Metres between cross-sections along a channel, at most, on a segment that needs
 	// no more of them than `MAX_SEGMENT_STEPS`.
 	inline constexpr float CHANNEL_STEP_METRES = 2.0f;
+	// The same where the water falls.
+	inline constexpr float FALL_STEP_METRES = 0.5f;
 	inline constexpr uint32_t MAX_SEGMENT_STEPS = 512;
 	// Steps from one cross-section to the next in a piece, at most.
 	inline constexpr uint32_t PIECE_STEPS = 32;
@@ -59,6 +61,14 @@ namespace engine::water {
 		float Speed = 0.0f;
 		// White water, 0 calm to 1 a waterfall, from how steep and fast it is.
 		float Rapids = 0.0f;
+		// Metres along the stretch from its first point, down its falls too.
+		float Way = 0.0f;
+		// Metres below the lip of the fall it is part of. The height of that fall a little
+		// way below it, then 0 again.
+		float Fallen = 0.0f;
+		// The white that rapids and falls upstream have left on the water, 0 to 1. It
+		// dies out on the way down.
+		float Foam = 0.0f;
 	};
 
 	// Some of a stretch's cross-sections. The last one is the first of the next piece.
@@ -88,6 +98,12 @@ namespace engine::water {
 		// Metres from the middle toward the right bank.
 		float Side = 0.0f;
 	};
+
+	// White water, 0 calm to 1 a waterfall, where a channel falls `slope` metres a metre.
+	//
+	// @param speed Metres a second along the channel.
+	// @param depth Metres of water in it.
+	[[nodiscard]] float RapidsOf(float slope, float speed, float depth);
 
 	// The channels of some stretches of points, cut and in their grid. See the top of the file.
 	class RiverChannels {
@@ -159,8 +175,11 @@ namespace engine::water {
 
 		std::vector<ChannelPoint> Kept;
 		std::vector<RiverStretch> Runs;
-		// Beside each point, the sections of its stretch before it.
+		// Beside each point, the sections of its stretch before it, and the metres.
+		//@{
 		std::vector<uint32_t> Before;
+		std::vector<float> Ways;
+		//@}
 		std::vector<RiverPiece> Cut;
 		// One for each piece, null until it is asked for.
 		std::unique_ptr<std::atomic<const Sections *>[]> Made;

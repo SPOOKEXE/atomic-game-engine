@@ -17,6 +17,7 @@ layout(location = 1) in vec2 inRest;
 layout(location = 2) in vec4 inFlow;
 layout(location = 3) in vec3 inWater;
 layout(location = 4) in vec3 inNormal;
+layout(location = 5) in vec4 inChannel;
 
 // Alpha is how much of it covers the water a river has run into.
 layout(location = 0) out vec4 outColour;
@@ -44,6 +45,8 @@ layout(set = 3, binding = 3) uniform Wakes {
 
 // The furthest any solid is taken to be behind the water, in metres.
 const float DEEPEST = 400.0;
+// Metres of water over the bed that show in full. A flood spreads in a thinner film.
+const float FILM = 0.04, FLOOD_FILM = 0.01;
 // Steps a mirrored ray takes over the picture, each 1.4 times the last.
 const int REFLECTED_STEPS = 20;
 // How steeply a mirrored ray climbs before what it meets is taken at its word.
@@ -142,7 +145,10 @@ void main() {
 	vec4 grain = WaterGrain(distance_, eye, footprint);
 	WaterSurface wave = WaterWaves(inRest, int(body.Row.Flow.w), inWater.x, grain);
 	vec3 waveNormal = WaterWaveNormal(inNormal, wave.Normal);
-	bool under = dot(waveNormal, eye) < 0.0 && view.Row.Eye.y < inWorld.y + 0.02;
+	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y);
+	shown *= sheet.Cover;
+	if (shown < 0.004) discard;
+	bool under = WaterFromInside(waveNormal, eye, inWorld, inWater.y, sheet);
 
 	vec2 flow = inFlow.xz;
 	vec3 normal = WaterMicroNormal(inWorld, waveNormal, flow, body.Row.Wind.xy, view.Row.Images.y, view.Row.Eye.w,
@@ -207,16 +213,28 @@ void main() {
 		vec3 bed =
 			WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, middle, seen, solid);
 		float below = open ? DEEPEST : max(inWorld.y - bed.y, 0.0);
+		// Light bends down into water and meets the bed within one and a half depths. What is
+		// much further off is past the edge of a river's bed, with air before it.
+		bool past = int(body.Row.Extent.w) == WATER_RIVER && thickness > 6.0 * inWater.y + 1.0;
+		if (past) {
+			thickness = 1.5 * inWater.y;
+			below = inWater.y;
+		}
+		// Past the back of a fall there is air up to the rock.
+		thickness = mix(thickness, min(thickness, sheet.Thickness), sheet.Share);
+		below *= 1.0 - sheet.Share;
 		vec3 passed = exp(-body.Row.Absorption.rgb * (thickness + 0.5 * below));
 		float scattered = 1.0 - exp(-body.Row.Colour.a * thickness);
+		vec3 sky = vec3(0.0);
+		if (open && past) sky = SkyAlong(-eye) * passed * (1.0 - scattered) * (1.0 - fresnel);
 		if (!open) {
 			clear = passed * (1.0 - scattered) * (1.0 - fresnel);
 			pictured = textureLod(sceneImage, seen, 0.0).rgb * clear;
 		}
 
 		vec4 mirrored;
-		vec3 sky = Reflected(inWorld, reflect(-eye, normal), WaterAway(distance_), spread, mirrored);
-		colour = within * scattered * (1.0 - fresnel) + sky * fresnel;
+		sky += Reflected(inWorld, reflect(-eye, normal), WaterAway(distance_), spread, mirrored) * fresnel;
+		colour = within * scattered * (1.0 - fresnel) + sky;
 		pictured += mirrored.rgb * fresnel;
 		clear += mirrored.a * fresnel;
 
@@ -229,8 +247,13 @@ void main() {
 		if (straight < view.Row.Screen.z * 0.99)
 			shoreDepth = inWorld.y -
 				WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, middle, uv, straight).y;
-		vec4 foam =
-			WaterFoam(inWorld, inWater.x, inFlow, waveNormal, wave.Crowding, shoreDepth, sunlight, toSun);
+		// A film of water ends in no line. Far off the bed is not known that well, and the
+		// film is under a pixel wide.
+		float film = int(body.Row.Extent.w) == WATER_CELLS ? FLOOD_FILM : FILM;
+		shown *= mix(smoothstep(0.0, film, shoreDepth), 1.0,
+			max(smoothstep(20.0, 60.0, WaterAway(distance_)), max(sheet.Share, sheet.Bent)));
+		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, wave.Crowding,
+			shoreDepth, sunlight, toSun);
 		colour = mix(colour, foam.rgb, foam.a);
 		pictured *= 1.0 - foam.a;
 		clear *= 1.0 - foam.a;

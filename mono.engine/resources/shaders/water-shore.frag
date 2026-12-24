@@ -38,7 +38,7 @@ void main() {
 	vec3 world = WorldAtLinearDepth(
 		view.Row.InverseViewProjection, view.Row.CameraDepth, LensMiddle(view.Row.ViewProjection), uv, axial
 	);
-	float surface = body.Row.Place.y, joined = 0.0;
+	float surface = body.Row.Place.y, joined = 0.0, beyond;
 	if (int(body.Row.Extent.w) == WATER_RIVER) {
 		WaterSection a = sections.Row[inPiece], b = sections.Row[inPiece + 1];
 		// Half open between the planes of its two cross-sections, which its
@@ -47,17 +47,19 @@ void main() {
 		if (into < 0.0 || left <= 0.0) discard;
 		float share = into / (into + left);
 		vec2 across = world.xz - mix(a.Centre.xz, b.Centre.xz, share);
-		if (length(across) > mix(a.Centre.w, b.Centre.w, share) + 1.0) discard;
+		beyond = length(across) - mix(a.Centre.w, b.Centre.w, share);
 		surface = mix(a.Centre.y, b.Centre.y, share);
 		// The lake it runs into wets its own shore, and what it wets starts on the
 		// line where this stops, so no strip between them is darkened twice.
 		joined = WaterNearJoin(body.Row, vec3(world.x, surface, world.z), WET_REACH);
-	} else if (WaterEdge(body.Row, WaterToLocal(body.Row, world.xz)) < -WET_REACH) {
-		discard;
+	} else {
+		beyond = -WaterEdge(body.Row, WaterToLocal(body.Row, world.xz));
 	}
+	if (beyond > WET_REACH) discard;
 	// The line wanders, as the last wave left it.
 	float band = body.Row.Look.w * (0.7 + 0.6 * LookNoise(vec3(world.xz * 1.3, 0.0)));
 	float wet = 1.0 - smoothstep(band * 0.55, max(band, 1e-3), world.y - surface);
+	wet *= 1.0 - smoothstep(0.4 * WET_REACH, WET_REACH, beyond);
 	// What lies well under is dimmed by the water over it, and would be darkened
 	// twice where two bodies meet.
 	wet *= (1.0 - smoothstep(0.1, 0.9, surface - world.y)) * (1.0 - joined);

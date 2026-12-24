@@ -113,6 +113,7 @@ namespace engine::render {
 		glm::vec4 Centre{};
 		glm::vec4 Right{};
 		glm::vec4 Along{};
+		glm::vec4 Way{};
 	};
 
 	// One body, packed.

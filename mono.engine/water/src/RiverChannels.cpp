@@ -24,6 +24,13 @@ namespace engine::water {
 		constexpr float WIDEST_CHANNEL = 1.0e4f;
 		// Metres past the end of a channel that still count as in it.
 		constexpr float OVER_END_METRES = 0.01f;
+		// How far foam is carried, in metres: the seconds it lasts at the speed of the water,
+		// and a share of the height it fell from.
+		constexpr float FOAM_SECONDS = 1.5f;
+		constexpr float FOAM_FALL_SHARE = 0.3f;
+		constexpr float LONGEST_FOAM = 8.0f;
+		// Metres below a fall or rapids where none of their foam is left to see.
+		constexpr float FOAM_REACH = 4.0f * LONGEST_FOAM;
 		// Less than this apart in plan, in metres, and two places are one over the other.
 		constexpr float PLUMB_METRES = 1.0e-4f;
 
@@ -51,6 +58,30 @@ namespace engine::water {
 		bool SamePoint(const ChannelPoint &a, const ChannelPoint &b) {
 			return a.Position == b.Position && a.Shape.Width == b.Shape.Width &&
 				   a.Shape.Depth == b.Shape.Depth && a.Shape.Speed == b.Shape.Speed;
+		}
+
+		// How much the water between two points falls, 0 where it runs to 1 where it drops.
+		float FallOf(const ChannelPoint &a, const ChannelPoint &b) {
+			const float drop = a.Position.Y - b.Position.Y;
+			const float flat = std::hypot(b.Position.X - a.Position.X, b.Position.Z - a.Position.Z);
+			if (!(drop > 0.0f)) return 0.0f;
+			return EaseBetween(
+				(drop / std::max(flat, PLUMB_METRES) - RAPID_SLOPE) / (FALL_SLOPE - RAPID_SLOPE)
+			);
+		}
+
+		// How far a segment is bent into the arc of falling water, 0 to 1. A fall is bent
+		// from its lip to the next point, and below that it follows its points.
+		float ArcOf(std::span<const ChannelPoint> points, uint32_t segment) {
+			const float fall = FallOf(points[segment], points[segment + 1]);
+			return segment == 0 ? fall : fall * (1.0f - FallOf(points[segment - 1], points[segment]));
+		}
+
+		// The share of the drop between two points that is behind the water `share` of the
+		// way. Falling water goes on ahead as fast as it came and drops ever faster, so it
+		// leaves the lip level.
+		float DropAt(float share, float arc) {
+			return share + (share * share - share) * arc;
 		}
 
 		// The four points one segment of the curve depends on, in plan. With their heights
@@ -129,6 +160,15 @@ namespace engine::water {
 		}
 	}
 
+	float RapidsOf(float slope, float speed, float depth) {
+		// Past a Froude number of one, water outruns its own waves and breaks.
+		const float froude = std::fabs(speed) / std::sqrt(9.81f * std::max(depth, 0.05f));
+		return std::max(
+			EaseBetween((slope - RAPID_SLOPE) / (FALL_SLOPE - RAPID_SLOPE)),
+			EaseBetween((froude - 0.8f) / 1.2f)
+		);
+	}
+
 	RiverChannels::RiverChannels(
 		std::span<const ChannelPoint> points, std::span<const RiverStretch> stretches, float level
 	)
@@ -145,6 +185,7 @@ namespace engine::water {
 				Runs.push_back({run.First, count});
 		}
 		Before.resize(Kept.size());
+		Ways.resize(Kept.size());
 		for (uint32_t stretch = 0; stretch < Runs.size(); stretch++)
 			CutStretch(stretch);
 		for (const ChannelPoint &point : Kept)
@@ -169,6 +210,7 @@ namespace engine::water {
 		const RiverStretch run = Runs[stretch];
 		const std::span<const ChannelPoint> points = std::span(Kept).subspan(run.First, run.Count);
 		uint32_t sections = 0;
+		double way = 0.0;
 		RiverPiece piece;
 		const auto close = [&] {
 			// Room for the skew of a cross-section and for the last digits.
@@ -185,10 +227,14 @@ namespace engine::water {
 				0.5f * ((handles[1] - handles[0]).Magnitude() + (handles[2] - handles[1]).Magnitude() +
 						(handles[3] - handles[2]).Magnitude() + (handles[3] - handles[0]).Magnitude());
 			const float length = std::hypot(across, b.Position.Y - a.Position.Y);
-			const auto steps = static_cast<uint32_t>(std::clamp(
-				std::ceil(length / CHANNEL_STEP_METRES), 1.0f, static_cast<float>(MAX_SEGMENT_STEPS)
-			));
+			const float fall = FallOf(a, b), arc = ArcOf(points, segment);
+			const float metres = CHANNEL_STEP_METRES + (FALL_STEP_METRES - CHANNEL_STEP_METRES) * fall;
+			const auto steps = static_cast<uint32_t>(
+				std::clamp(std::ceil(length / metres), 1.0f, static_cast<float>(MAX_SEGMENT_STEPS))
+			);
 			Before[run.First + segment] = sections;
+			Ways[run.First + segment] = static_cast<float>(way);
+			way += length;
 			for (uint32_t step = 0; step < steps;) {
 				if (piece.Steps == PIECE_STEPS) {
 					close();
@@ -205,8 +251,8 @@ namespace engine::water {
 											  between(a.Shape.Width, b.Shape.Width, from),
 											  between(a.Shape.Width, b.Shape.Width, to)
 										  );
-				const float high = between(a.Position.Y, b.Position.Y, from),
-							low = between(a.Position.Y, b.Position.Y, to);
+				const float high = between(a.Position.Y, b.Position.Y, DropAt(from, arc)),
+							low = between(a.Position.Y, b.Position.Y, DropAt(to, arc));
 				const float deepest = std::max(std::max(a.Shape.Depth, b.Shape.Depth) + Rise, 0.0f);
 				for (const Vector3 &corner :
 					 {Blossom(handles, from, from, from),
@@ -227,6 +273,7 @@ namespace engine::water {
 		}
 		close();
 		Before[run.First + run.Count - 1] = sections;
+		Ways[run.First + run.Count - 1] = static_cast<float>(way);
 	}
 
 	bool RiverChannels::MadeFrom(std::span<const ChannelPoint> points, float level) const {
@@ -258,14 +305,29 @@ namespace engine::water {
 		const RiverStretch run = Runs[piece.Stretch];
 		const std::span<const ChannelPoint> points = std::span(Kept).subspan(run.First, run.Count);
 		const std::span<const uint32_t> before = std::span(Before).subspan(run.First, run.Count);
+		const std::span<const float> ways = std::span(Ways).subspan(run.First, run.Count);
 		const uint32_t segments = run.Count - 1, last = before.back();
-		// One section more on each side, which the direction at an end depends on.
-		const uint32_t from = piece.From > 0 ? piece.From - 1 : 0;
+		const auto wayAt = [&](uint32_t segment, uint32_t index) {
+			const float share = static_cast<float>(index - before[segment]) /
+								static_cast<float>(before[segment + 1] - before[segment]);
+			return ways[segment] + (ways[segment + 1] - ways[segment]) * share;
+		};
+		// Those upstream whose foam comes down to it, and one more below, which the
+		// direction at the end depends on.
+		auto segment =
+			static_cast<uint32_t>(std::ranges::upper_bound(before, piece.From) - before.begin() - 1);
+		uint32_t from = piece.From;
+		const float farthest = wayAt(segment, from) - FOAM_REACH;
+		while (from > 0 && wayAt(segment, from) >= farthest) {
+			from--;
+			if (from < before[segment]) segment--;
+		}
 		const uint32_t to = std::min(piece.From + piece.Steps + 1, last);
 
 		Sections made;
 		std::vector<uint32_t> segmentOf;
-		auto segment = static_cast<uint32_t>(std::ranges::upper_bound(before, from) - before.begin() - 1);
+		// The last fall come past, where it ended and how high it was.
+		float foot = 0.0f, height = 0.0f;
 		for (uint32_t index = from; index <= to; index++) {
 			while (segment + 1 < segments && index >= before[segment + 1])
 				segment++;
@@ -276,7 +338,19 @@ namespace engine::water {
 			ChannelSection section;
 			section.Centre = core::CatmullRomPoint(reach[0], reach[1], reach[2], reach[3], share);
 			const float high = a.Position.Y - piece.Place.Y, low = b.Position.Y - piece.Place.Y;
-			section.Centre.Y = high + (low - high) * share + Rise;
+			section.Centre.Y = high + (low - high) * DropAt(share, ArcOf(points, segment)) + Rise;
+			section.Way = wayAt(segment, index);
+			if (FallOf(a, b) > 0.5f) {
+				// A fall may have points on its way down.
+				uint32_t lip = segment;
+				while (lip > 0 && FallOf(points[lip - 1], points[lip]) > 0.5f)
+					lip--;
+				section.Fallen = points[lip].Position.Y - piece.Place.Y + Rise - section.Centre.Y;
+				foot = ways[segment + 1];
+				height = points[lip].Position.Y - b.Position.Y;
+			} else if (section.Way - foot < FOAM_REACH) {
+				section.Fallen = height;
+			}
 			section.HalfWidth = (a.Shape.Width + (b.Shape.Width - a.Shape.Width) * share) * 0.5f;
 			section.Depth = std::max(a.Shape.Depth + (b.Shape.Depth - a.Shape.Depth) * share + Rise, 0.0f);
 			section.Speed = a.Shape.Speed + (b.Shape.Speed - a.Shape.Speed) * share;
@@ -285,20 +359,33 @@ namespace engine::water {
 		}
 		for (size_t index = 0; index < made.size(); index++) {
 			ChannelSection &section = made[index];
-			const Vector3 run3 =
-				made[std::min(index + 1, made.size() - 1)].Centre - made[index == 0 ? 0 : index - 1].Centre;
+			const Vector3 before3 = made[index == 0 ? 0 : index - 1].Centre;
+			const Vector3 run3 = made[std::min(index + 1, made.size() - 1)].Centre - before3;
 			const Vector3 level{run3.X, 0.0f, run3.Z};
 			const float flat = level.Magnitude();
 			const Vector3 heading = flat > PLUMB_METRES ? level / flat : Heading(run, segmentOf[index]);
 			section.Right = {-heading.Z, 0.0f, heading.X};
 			section.Along = run3.Magnitude() > PLUMB_METRES ? run3.Unit() : heading;
-			const float slope = flat > PLUMB_METRES ? std::max(-run3.Y / flat, 0.0f) : FALL_SLOPE;
-			// Past a Froude number of one, water outruns its own waves and breaks.
-			const float froude = std::fabs(section.Speed) / std::sqrt(9.81f * std::max(section.Depth, 0.05f));
-			section.Rapids = std::max(
-				EaseBetween((slope - RAPID_SLOPE) / (FALL_SLOPE - RAPID_SLOPE)),
-				EaseBetween((froude - 0.8f) / 1.2f)
+			float slope = flat > PLUMB_METRES ? std::max(-run3.Y / flat, 0.0f) : FALL_SLOPE;
+			// Water is as calm at the lip of a fall as it came there.
+			const uint32_t at = segmentOf[index];
+			if (from + index == before[at] && FallOf(points[at], points[at + 1]) > 0.5f &&
+				(at == 0 || FallOf(points[at - 1], points[at]) <= 0.5f)) {
+				const Vector3 came = section.Centre - before3;
+				const float level3 = std::hypot(came.X, came.Z);
+				slope = level3 > PLUMB_METRES ? std::max(-came.Y / level3, 0.0f) : 0.0f;
+			}
+			section.Rapids = RapidsOf(slope, section.Speed, section.Depth);
+		}
+		for (size_t index = 0; index < made.size(); index++) {
+			ChannelSection &section = made[index];
+			section.Foam = section.Rapids;
+			if (index == 0) continue;
+			const ChannelSection &above = made[index - 1];
+			const float carried = std::clamp(
+				FOAM_SECONDS * std::fabs(section.Speed) + FOAM_FALL_SHARE * section.Fallen, 1.0f, LONGEST_FOAM
 			);
+			section.Foam = std::max(section.Foam, above.Foam * std::exp((above.Way - section.Way) / carried));
 		}
 		const auto first = made.begin() + (piece.From - from);
 		return std::make_unique<const Sections>(first, first + piece.Steps + 1);

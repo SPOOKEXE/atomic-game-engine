@@ -284,7 +284,9 @@ namespace engine::scene {
 			{"FoamColor", "Colour of the foam."},
 			{"Turbidity", "How much of Color a metre of water adds, 0 clear to 1 murky."},
 			{"Foam", "Foam at shores, crests, rapids and round moving bodies, 0 to 2."},
-			{"ShoreFoamDepth", "Metres of water over the bed that still foam at the shore."},
+			{"ShoreFoamDepth",
+			 "The most metres of water over the bed that foam at a shore. Less where waves and current are "
+			 "too small to wash up that far."},
 			{"Refraction", "How far the bed shifts with the surface, 0 to 1."},
 			{"Roughness", "Width of the sun's glitter, 0 mirror to 1 matt."},
 			{"Ripples", "Strength of the ripples too small to be waves, 0 to 2."},

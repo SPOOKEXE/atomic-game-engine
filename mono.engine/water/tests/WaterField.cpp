@@ -100,6 +100,7 @@ TEST_CASE("a river follows its points and falls white where it is steep", "[wate
 	REQUIRE(river.Pieces().size() > 1);
 	float gentle = 0.0f, steep = 0.0f, above = 10.5f;
 	bool falling = true, running = true, joined = true, inside = true, straight = true;
+	float way = 0.0f;
 	core::Vector3 last{0.0f, 10.5f, 0.0f};
 	for (size_t piece = 0; piece < river.Pieces().size(); piece++) {
 		const water::RiverPiece &cut = river.Pieces()[piece];
@@ -115,6 +116,9 @@ TEST_CASE("a river follows its points and falls white where it is steep", "[wate
 			CHECK_THAT(section.Right.Dot(section.Along), WithinAbs(0.0f, 1.0e-3f));
 			falling = falling && centre.Y <= above + 1.0e-4f;
 			above = centre.Y;
+			// The metres along it only grow.
+			falling = falling && (at == 0 ? section.Way == way : section.Way > way);
+			way = section.Way;
 			running = running && (at == 0 || !(centre == last));
 			last = centre;
 			for (const float side : {-1.0f, 1.0f})
@@ -157,6 +161,90 @@ TEST_CASE("a river follows its points and falls white where it is steep", "[wate
 			CHECK(std::isfinite(section.HalfWidth));
 			CHECK(std::isfinite(section.Along.MagnitudeSquared()));
 		}
+}
+
+TEST_CASE("water falls in an arc and carries its foam a little way", "[water][field]") {
+	const scene::WaterPoint shape{4.0f, 1.0f, 1.5f};
+	// Over a lip at X 8, past a point on the way down, to a foot at X 16.
+	std::vector<water::ChannelPoint> points = {
+		{{0.0f, 20.02f, 0.0f}, shape},
+		{{4.0f, 20.01f, 0.0f}, shape},
+		{{8.0f, 20.0f, 0.0f}, shape},
+		{{12.0f, 10.0f, 0.0f}, shape},
+		{{16.0f, 2.0f, 0.0f}, shape}
+	};
+	for (int point = 1; point <= 30; point++)
+		points.push_back({{16.0f + 4.0f * static_cast<float>(point), 2.0f, 0.0f}, shape});
+	const water::RiverStretch whole{0, static_cast<uint32_t>(points.size())};
+	const water::RiverChannels river(points, std::span(&whole, 1), 0.0f);
+	REQUIRE(river.Pieces().size() > 2);
+
+	std::vector<water::ChannelSection> all;
+	for (size_t piece = 0; piece < river.Pieces().size(); piece++)
+		for (water::ChannelSection section : river.SectionsOf(piece)) {
+			section.Centre = section.Centre + river.Pieces()[piece].Place;
+			// The section two pieces share is the same in both, foam and all.
+			if (!all.empty() && std::fabs(all.back().Centre.X - section.Centre.X) < 1.0e-3f) {
+				CHECK_THAT(section.Centre.Y, WithinAbs(all.back().Centre.Y, 1.0e-3f));
+				CHECK_THAT(section.Way, WithinAbs(all.back().Way, 1.0e-3f));
+				CHECK_THAT(section.Fallen, WithinAbs(all.back().Fallen, 1.0e-3f));
+				CHECK_THAT(section.Foam, WithinAbs(all.back().Foam, 0.02f));
+				continue;
+			}
+			all.push_back(section);
+		}
+	const float bend = std::hypot(4.0f, 10.0f), down = std::hypot(4.0f, 8.0f);
+	float foam = 1.0f, middle = 0.0f, far = 1.0f;
+	for (const water::ChannelSection &section : all) {
+		const float x = section.Centre.X;
+		CAPTURE(x, section.Centre.Y, section.Way, section.Fallen, section.Foam);
+		if (x < 8.01f) {
+			CHECK(section.Fallen == 0.0f);
+			CHECK(section.Rapids < 0.01f);
+			CHECK(section.Foam < 0.01f);
+		}
+		if (x > 8.01f && x < 11.99f) {
+			// Level at the lip, and down with the square of the way.
+			const float share = (x - 8.0f) / 4.0f;
+			CHECK_THAT(section.Centre.Y, WithinAbs(20.0f - 10.0f * share * share, 1.0e-3f));
+			CHECK_THAT(section.Way, WithinAbs(8.0f + bend * share, 0.01f));
+			CHECK_THAT(section.Fallen, WithinAbs(20.0f - section.Centre.Y, 1.0e-3f));
+		}
+		if (x > 12.01f && x < 15.99f) {
+			CHECK_THAT(section.Centre.Y, WithinAbs(10.0f - 2.0f * (x - 12.0f), 1.0e-3f));
+			CHECK_THAT(section.Fallen, WithinAbs(20.0f - section.Centre.Y, 1.0e-3f));
+		}
+		if (x > 16.01f) {
+			CHECK_THAT(section.Way, WithinAbs(8.0f + bend + down + (x - 16.0f), 0.01f));
+			CHECK(section.Foam <= foam + 1.0e-4f);
+			foam = section.Foam;
+			if (x < 24.0f) middle = foam;
+			if (x > 80.0f) far = std::min(far, foam);
+			if (x < 47.0f) CHECK_THAT(section.Fallen, WithinAbs(18.0f, 1.0e-3f));
+			if (x > 50.0f) CHECK(section.Fallen == 0.0f);
+		}
+	}
+	CHECK(middle > 0.3f);
+	CHECK(middle < 0.9f);
+	CHECK(far < 0.02f);
+
+	// What floats and what is drawn have one surface.
+	const auto spot = river.At(10.0f, 0.5f);
+	REQUIRE(spot);
+	CHECK_THAT(spot->SurfaceY, WithinAbs(17.5f, 0.05f));
+
+	// A step in a creek leaves less foam behind it than the fall.
+	points = {
+		{{0.0f, 1.3f, 0.0f}, {2.0f, 0.3f, 0.6f}},
+		{{4.0f, 1.3f, 0.0f}, {2.0f, 0.3f, 0.6f}},
+		{{4.5f, 1.0f, 0.0f}, {2.0f, 0.3f, 0.6f}},
+		{{30.0f, 1.0f, 0.0f}, {2.0f, 0.3f, 0.6f}}
+	};
+	const water::RiverStretch creek{0, 4};
+	const water::RiverChannels step(points, std::span(&creek, 1), 0.0f);
+	const water::ChannelSection &below = step.SectionsOf(0).back();
+	CHECK(below.Centre.X > 28.0f);
+	CHECK(below.Foam < 0.01f);
 }
 
 TEST_CASE("a place finds its river among many as a walk over all of them does", "[water][field]") {
