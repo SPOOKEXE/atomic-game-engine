@@ -51,27 +51,42 @@ end
 
 -- @param origin Where the cable comes out, in the world.
 -- @param aims Places in the world the two lamps shine at: the load, and the wreck beyond it.
--- @param key Where the light on the load comes from, when that is not the hauler's own place.
-function Drone.Build(parent: Instance, origin: CFrame, aims: { Vector3 }, key: Vector3?): Drone
+-- @param boom Where the lamp on the load hangs, in the world, on an arm of its own that reaches
+--   out past the load. Without one it is the lamps in the hauler's face.
+function Drone.Build(parent: Instance, origin: CFrame, aims: { Vector3 }, boom: Vector3?): Drone
 	local shell, glass = Kit.Batch(0.7, 91), Kit.Batch(0.7, 92)
 	body(shell)
 	for side = -1, 1, 2 do
 		Shape.Box(glass, "LampCold", at(side * 2.15, 2.75, 1.08), v(0.78, 0.5, 0.08), 0.03)
+		-- A guard before the glass, coarse enough to be seen from four metres.
+		for bar = -1, 1 do
+			Shape.Box(shell, "Black", at(side * 2.15 + bar * 0.21, 2.75, 1.17), v(0.05, 0.62, 0.05), 0.012)
+		end
+		Shape.Box(shell, "Black", at(side * 2.15, 2.75, 1.17), v(0.9, 0.05, 0.05), 0.012)
 	end
 	Shape.Box(glass, "LampCold", at(0, 1.13, 0.6), v(1.1, 0.14, 0.12), 0.03)
+	if boom ~= nil then
+		local head: CFrame = CFrame.lookAt(origin:PointToObjectSpace(boom) * 10, origin:PointToObjectSpace(aims[1]) * 10)
+		local root = v(math.sign(head.X) * 2.9, 2.0, 0)
+		Kit.Piece(shell)
+		Shape.Pipe(shell, "Metal", { root, root + (head.Position - root) * 0.5 + v(0, 0.9, 0), head:PointToWorldSpace(v(0, 0, 0.7)) }, 0.1, { Bend = 0.8, Sides = 10 })
+		Shape.Box(shell, "Black", head * at(0, 0, 0.35), v(1.1, 0.7, 0.6), 0.08)
+		Shape.Box(glass, "LampCold", head * at(0, 0, 0.03), v(0.9, 0.5, 0.06), 0.02)
+		Shape.Box(shell, "Black", head * at(0, 0, -0.03), v(1.0, 0.05, 0.05), 0.012)
+	end
 	local drone: Drone = { Parts = {}, Lights = {} }
 	for _, set in {
 		Forms.Put(shell, parent, origin, { Scale = 0.1, Grain = 2, Name = "Drone" }),
-		Forms.Put(glass, parent, origin, { Scale = 0.1, Shadow = false, Name = "Drone", Glows = { LampCold = 9 } }),
+		Forms.Put(glass, parent, origin, { Scale = 0.1, Shadow = false, Name = "Drone", Glows = { LampCold = 3 } }),
 	} do
 		for _, part in set do
 			drone.Parts[part] = origin:ToObjectSpace(part.CFrame)
 		end
 	end
 	for index, aim in aims do
-		local from = origin:PointToWorldSpace(if index == 1 then v(0, 0.06, 0.2) else v(0.2, 0.28, -0.25))
-		if index == 1 and key ~= nil then
-			from = key
+		local from = origin:PointToWorldSpace(if index == 1 then v(0, 0.24, 0.17) else v(0.2, 0.28, -0.25))
+		if index == 1 and boom ~= nil then
+			from = boom + (aim - boom).Unit * 0.03
 		end
 		local holder = Instance.new("Part")
 		holder.Name = "LightHolder"
@@ -85,8 +100,8 @@ function Drone.Build(parent: Instance, origin: CFrame, aims: { Vector3 }, key: V
 		local light = Instance.new("SpotLight")
 		light.Face = Enum.NormalId.Front
 		light.Color = COLD
-		light.Angle = if index == 1 then 104 else 46
-		light.Brightness = if index == 1 then 7 else 16
+		light.Angle = if index == 2 then 46 elseif boom ~= nil then 130 else 90
+		light.Brightness = if index == 1 then 5 else 16
 		light.Range = if index == 1 then 6 else 15
 		-- Only the one on the load: each shadow draws the whole set once more.
 		light.Shadows = index == 1

@@ -183,9 +183,9 @@ local function build(parent: Instance, frame: CFrame)
 			local world = frame * HULL
 			local drone = Drone.Build(parent, world * hoist, {
 				-- The load and whoever is at it, and the torn plates over and beyond them.
-				world:PointToWorldSpace(if shot == 10 then v(2.3, 1.2, -1.95) else v(-0.72, 1.3, -3.3)),
-				world:PointToWorldSpace(if shot == 10 then v(4.4, 3.9, -7) else v(2.2, 3, -9)),
-			}, if shot == 10 then world:PointToWorldSpace(v(2.95, 2.42, -1.15)) else nil)
+				world:PointToWorldSpace(if shot == 10 then v(2.2, 1.2, -1.9) else v(-0.72, 1.3, -3.3)),
+				world:PointToWorldSpace(if shot == 10 then v(3.9, 1.2, -13) else v(2.2, 3, -9)),
+			}, if shot == 10 then world:PointToWorldSpace(v(1.98, 2.5, -1.75)) else nil)
 			table.insert(loads, { Shot = shot, Parts = rests, Cable = cable, Drone = drone, Hoist = hoist })
 		end)
 	end
@@ -225,11 +225,13 @@ local function build(parent: Instance, frame: CFrame)
 	print(`DerelictSetBreach: {total} triangles: {table.concat(lines, ", ")}`)
 end
 
--- How bright the eyes are: they catch twice, go out, and then come up.
+-- How bright the eyes are: they idle, and once the chip is in they catch twice, go out, and then
+-- come up.
+local IDLE = 0.35
 local function waking(seconds: number): number
 	local t = seconds - WAKES
 	if t < 0 then
-		return 0
+		return IDLE
 	elseif t < 0.09 then
 		return 0.55
 	elseif t < 0.26 then
@@ -304,7 +306,7 @@ local function dress(shot: number, hull: Hull.Lamps, room: Shop.Shop)
 	end
 	if outside then
 		-- Asleep, as shot 12 finds it.
-		Robot.Look(room.Robot, nil, 0, 0, 0.12)
+		Robot.Look(room.Robot, nil, 0, IDLE, 0.12)
 	end
 	if shot == 13 then
 		room.Robot.Chip.CFrame = room.Robot.Origin * Robot.SLOT
@@ -384,9 +386,10 @@ local BREACH: Types.SetModule = {
 		{
 			Id = 10, Seconds = GUIDE_SECONDS, Look = "BreachNight",
 			Keys = {
-				-- Close to the crate, with the whole hull behind the one who guides it.
-				key(HULL, 0, v(0.9, 1.2, 0.6), v(2.4, 1.48, -2.6), 48, 0, 3.2),
-				key(HULL, 1, v(1.05, 1.25, 0.3), v(2.45, 1.49, -2.6), 48, 0, 3),
+				-- From above the deck and leaning, so that it fills the near half of the picture up to
+				-- the torn edge, and no frame of 11 looks like it.
+				key(HULL, 0, v(0.66, 1.97, 0.8), v(1.95, 0.95, -2.4), 56, -6, 3.4),
+				key(HULL, 1, v(0.8, 1.95, 0.5), v(1.98, 0.95, -2.4), 56, -6, 3.1),
 			},
 			Cues = { { At = 0, Clip = "GuideCrate", From = HULL * GUIDE } },
 		},
@@ -405,8 +408,9 @@ local BREACH: Types.SetModule = {
 		{
 			Id = 12, Seconds = 6.6, Look = "Workbench",
 			Keys = {
-				key(SHOP, 0, v(-1.12, 1.47, -0.7), v(0.05, 1.35, -0.44), 53, 0, 1.0),
-				key(SHOP, 1, v(-0.98, 1.47, -0.7), v(0.06, 1.3, -0.44), 53, 0, 0.88),
+				-- Down at the bench before the robot's face, with the hands and the open lid over it.
+				key(SHOP, 0, v(-1.0, 1.32, -0.55), v(-0.05, 1.145, -0.55), 46, 0, 0.86),
+				key(SHOP, 1, v(-0.92, 1.29, -0.51), v(-0.05, 1.14, -0.55), 46, 0, 0.78),
 			},
 			Cues = { { At = 0, Clip = "FitChip", From = SHOP * FIT } },
 		},

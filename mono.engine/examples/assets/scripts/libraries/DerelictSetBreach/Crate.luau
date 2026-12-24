@@ -39,7 +39,8 @@ local function front(batch: Kit.Batch, face: CFrame, wide: number, main: boolean
 		Shape.Plate(batch, "Aluminium", strip, 0, 0, 0.3, 0.11, 0.004, 0.001)
 		Mark.Barcode(batch, "InkBlack", Shape.FlatPatch(face * at(0.1, 0.29, 0.0146), 0.3, 0.11), 0.03, 0.03, 0.24, 0.06)
 	else
-		Mark.Warning(batch, "InkBlack", plate, plate.Width / 2, 0.18, 0.2)
+		-- On the lid, clear of the plate: a hand lies there in shot 10, and would seem to throw it.
+		Mark.Warning(batch, "InkBlack", Shape.FlatPatch(face * at(0, 0.29, 0.0106), 0.3, 0.16), 0.15, 0.08, 0.12)
 	end
 	-- Latches over the seam of the lid.
 	for side = -1, 1, 2 do
