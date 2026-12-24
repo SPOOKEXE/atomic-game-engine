@@ -1,0 +1,6 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// `ray-lighting.glsl` for what is near enough to darken a surface.
+#define RAY_JOB JOB_OCCLUSION
+#include "ray-lighting.glsl"

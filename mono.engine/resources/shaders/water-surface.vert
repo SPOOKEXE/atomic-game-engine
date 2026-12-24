@@ -137,7 +137,15 @@ void main() {
 		vec2 local = body.Row.Grid.xy + vec2(Stretched(unit.x, body.Row.Stretch.xy), Stretched(unit.y, body.Row.Stretch.zw));
 		vec2 near = body.Row.Grid.xy + vec2(Stretched(next.x, body.Row.Stretch.xy), Stretched(next.y, body.Row.Stretch.zw));
 		spacing = max(abs(local.x - near.x), abs(local.y - near.y));
-		if (kind != WATER_OCEAN) local = clamp(local, -body.Row.Extent.xy, body.Row.Extent.xy);
+		if (kind == WATER_OCEAN) {
+			// The last vertices stand at the horizon, so the last quads are all the flat
+			// water past the waves.
+			bvec2 last = greaterThan(abs(unit), vec2(0.9999));
+			local = mix(local, body.Row.Grid.xy + sign(unit) * body.Row.Extent.xy, last);
+			spacing = max(spacing, max(abs(local.x - near.x), abs(local.y - near.y)));
+		} else {
+			local = clamp(local, -body.Row.Extent.xy, body.Row.Extent.xy);
+		}
 		if (kind == WATER_ELLIPSE) {
 			// Pull the corners in, so the last vertices lie on the shore.
 			float out_ = length(local / body.Row.Extent.xy);

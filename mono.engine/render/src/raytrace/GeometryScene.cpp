@@ -1,12 +1,15 @@
 
 #include "raytrace/GeometryScene.hpp"
 
+#include <engine/core/Profiling.hpp>
+
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace engine::render {
@@ -91,6 +94,74 @@ namespace engine::render {
 				return index < corners;
 			});
 		}
+
+		// The box of every triangle, empty for one with a corner that is not finite.
+		std::vector<BvhBox> TriangleBoxes(const GeometryMesh &shape, std::span<const glm::vec3> corners) {
+			std::vector<BvhBox> boxes(shape.Indices.size() / 3);
+			for (size_t triangle = 0; triangle < boxes.size(); ++triangle) {
+				BvhBox box;
+				bool finite = true;
+				for (size_t corner = 0; corner < 3; ++corner) {
+					const glm::vec3 &point = corners[shape.Indices[triangle * 3 + corner]];
+					finite = finite && Finite(point);
+					box.Grow(point);
+				}
+				if (finite) boxes[triangle] = box;
+			}
+			return boxes;
+		}
+
+		// Writes a run of triangle rows, one for each entry of `order`, and three corners
+		// for each of them.
+		void WriteRows(
+			const GeometryMesh &shape,
+			std::span<const glm::vec3> corners,
+			std::span<const glm::vec3> normals,
+			std::span<const uint32_t> order,
+			TracedTriangle *triangles,
+			TracedCorner *rows
+		) {
+			for (size_t row = 0; row < order.size(); ++row) {
+				const uint32_t source = order[row];
+				const uint32_t *index = &shape.Indices[size_t(source) * 3];
+				TracedTriangle &triangle = triangles[row];
+				triangle = {
+					corners[index[0]],
+					source,
+					corners[index[1]],
+					shape.Runs.empty() ? 0 : shape.Runs[source],
+					corners[index[2]],
+					0,
+				};
+				const glm::vec3 flat = glm::cross(triangle.B - triangle.A, triangle.C - triangle.A);
+				for (size_t corner = 0; corner < 3; ++corner) {
+					TracedCorner &out = rows[row * 3 + corner];
+					out.TexCoord = shape.TexCoords.empty() ? glm::vec2(0.0f) : shape.TexCoords[index[corner]];
+					const glm::vec3 smooth = normals.empty() ? glm::vec3(0.0f) : normals[index[corner]];
+					out.Normal = PackNormal(glm::dot(smooth, smooth) > 0.0f ? smooth : flat);
+				}
+			}
+		}
+	}
+
+	BuiltGeometry BuildGeometry(GeometryMesh mesh) {
+		BuiltGeometry built;
+		if (!Valid(mesh)) return built;
+		built.Shape = std::make_shared<const GeometryMesh>(std::move(mesh));
+		const GeometryMesh &shape = *built.Shape;
+		BvhBuilder builder;
+		builder.Begin(TriangleBoxes(shape, shape.Positions), BVH_LEAF_SIZE);
+		for (uint64_t work = std::numeric_limits<uint64_t>::max(); !builder.Step(work);)
+			work = std::numeric_limits<uint64_t>::max();
+		built.Order = std::make_shared<const std::vector<uint32_t>>(std::move(builder.Order));
+		built.Nodes = std::move(builder.Nodes);
+		built.Triangles.resize(built.Order->size());
+		built.Corners.resize(built.Order->size() * 3);
+		WriteRows(
+			shape, shape.Positions, shape.Normals, *built.Order, built.Triangles.data(), built.Corners.data()
+		);
+		built.Cost = BvhCost(built.Nodes);
+		return built;
 	}
 
 	uint32_t PackNormal(const glm::vec3 &normal) {
@@ -167,9 +238,9 @@ namespace engine::render {
 
 	// --- Meshes ---------------------------------------------------------------
 
-	uint32_t GeometryScene::AddMesh(GeometryMesh mesh) {
-		const size_t triangles = mesh.Indices.size() / 3;
-		if (!Valid(mesh) || HeldTriangles + triangles > MAXIMUM_SCENE_TRIANGLES) return NO_GEOMETRY;
+	uint32_t GeometryScene::Hold(std::shared_ptr<const GeometryMesh> shape) {
+		const size_t triangles = shape->Indices.size() / 3;
+		if (HeldTriangles + triangles > MAXIMUM_SCENE_TRIANGLES) return NO_GEOMETRY;
 		uint32_t index = uint32_t(Meshes.size());
 		if (FreeMeshes.empty()) {
 			Meshes.emplace_back();
@@ -182,10 +253,58 @@ namespace engine::render {
 		added = {};
 		added.Used = true;
 		added.Revision = revision + 1;
-		added.Shape = std::make_shared<const GeometryMesh>(std::move(mesh));
+		added.Shape = std::move(shape);
 		HeldTriangles += triangles;
-		QueueBuild(index);
 		return index;
+	}
+
+	uint32_t GeometryScene::AddMesh(GeometryMesh mesh) {
+		if (!Valid(mesh)) return NO_GEOMETRY;
+		const uint32_t index = Hold(std::make_shared<const GeometryMesh>(std::move(mesh)));
+		if (index != NO_GEOMETRY) QueueBuild(index);
+		return index;
+	}
+
+	uint32_t GeometryScene::AddBuilt(BuiltGeometry built) {
+		if (built.Shape == nullptr) return NO_GEOMETRY;
+		const uint32_t index = Hold(built.Shape);
+		if (index == NO_GEOMETRY) return NO_GEOMETRY;
+		Mesh &mesh = Meshes[index];
+		mesh.Built = std::move(built.Shape);
+		mesh.Order = std::move(built.Order);
+		mesh.BuiltCost = built.Cost;
+		mesh.Tree = ClaimTriangles(uint32_t(built.Triangles.size()));
+		std::ranges::copy(built.Triangles, TriangleRows.begin() + mesh.Tree.First);
+		std::ranges::copy(built.Corners, CornerRows.begin() + ptrdiff_t(mesh.Tree.First) * 3);
+		mesh.Nodes = ClaimNodes(built.Nodes);
+		Note(Changes.Triangles, mesh.Tree.First, mesh.Tree.Count);
+		Note(Changes.MeshNodes, mesh.Nodes.First, mesh.Nodes.Count);
+		++CameBuilt;
+		return index;
+	}
+
+	GeometryRange GeometryScene::ClaimTriangles(uint32_t count) {
+		const GeometryRange claimed{TriangleRanges.Claim(count), count};
+		if (TriangleRows.size() < TriangleRanges.End()) {
+			TriangleRows.resize(TriangleRanges.End());
+			CornerRows.resize(size_t(TriangleRanges.End()) * 3);
+		}
+		return claimed;
+	}
+
+	GeometryRange GeometryScene::ClaimNodes(std::span<const BvhNode> nodes) {
+		const GeometryRange claimed{NodeRanges.Claim(uint32_t(nodes.size())), uint32_t(nodes.size())};
+		if (BottomNodes.size() < NodeRanges.End()) BottomNodes.resize(NodeRanges.End());
+		std::ranges::copy(nodes, BottomNodes.begin() + claimed.First);
+		return claimed;
+	}
+
+	void GeometryScene::Reserve(uint32_t triangles) {
+		const size_t rows = size_t(TriangleRanges.End()) + triangles;
+		TriangleRows.reserve(rows);
+		CornerRows.reserve(rows * 3);
+		// A tree has about six nodes for every ten triangles.
+		BottomNodes.reserve(size_t(NodeRanges.End()) + size_t(triangles) * 3 / 4);
 	}
 
 	uint32_t GeometryScene::AddDeforming(uint32_t source) {
@@ -307,21 +426,12 @@ namespace engine::render {
 
 		const std::vector<glm::vec3> &corners =
 			mesh.Positions.empty() ? BuildingShape->Positions : mesh.Positions;
-		std::vector<BvhBox> boxes(BuildingShape->Indices.size() / 3);
-		for (size_t triangle = 0; triangle < boxes.size(); ++triangle) {
-			BvhBox box;
-			bool finite = true;
-			for (size_t corner = 0; corner < 3; ++corner) {
-				const glm::vec3 &point = corners[BuildingShape->Indices[triangle * 3 + corner]];
-				finite = finite && Finite(point);
-				box.Grow(point);
-			}
-			if (finite) boxes[triangle] = box;
-		}
-		MeshBuilder.Begin(std::move(boxes), BVH_LEAF_SIZE);
+		MeshBuilder.Begin(TriangleBoxes(*BuildingShape, corners), BVH_LEAF_SIZE);
 	}
 
 	void GeometryScene::BuildMeshes(uint64_t work, GeometryUpdate &report) {
+		if (Building == NO_GEOMETRY && BuildQueue.empty()) return;
+		ENGINE_PROFILE_CAT("ray scene mesh trees", core::ProfileCategory::Render);
 		const auto spend = [&work](uint64_t visits) { work -= std::min(work, visits); };
 		while (work > 0) {
 			if (Building == NO_GEOMETRY) {
@@ -337,13 +447,7 @@ namespace engine::render {
 				BuildingNodes = std::move(MeshBuilder.Nodes);
 			}
 			const uint32_t rows = uint32_t(BuildingOrder->size());
-			if (BuildingTree.Count != rows) {
-				BuildingTree = {TriangleRanges.Claim(rows), rows};
-				if (TriangleRows.size() < TriangleRanges.End()) {
-					TriangleRows.resize(TriangleRanges.End());
-					CornerRows.resize(size_t(TriangleRanges.End()) * 3);
-				}
-			}
+			if (BuildingTree.Count != rows) BuildingTree = ClaimTriangles(rows);
 			if (BuildingRow < rows) {
 				// A row costs about what four box visits do.
 				const uint32_t slice = uint32_t(std::min<uint64_t>(rows - BuildingRow, work / 4 + 1));
@@ -351,8 +455,9 @@ namespace engine::render {
 					*BuildingShape,
 					BuildingShape->Positions,
 					BuildingShape->Normals,
-					BuildingTree.First + BuildingRow,
-					std::span(*BuildingOrder).subspan(BuildingRow, slice)
+					std::span(*BuildingOrder).subspan(BuildingRow, slice),
+					&TriangleRows[BuildingTree.First + BuildingRow],
+					&CornerRows[size_t(BuildingTree.First + BuildingRow) * 3]
 				);
 				BuildingRow += slice;
 				spend(uint64_t(slice) * 4);
@@ -379,10 +484,7 @@ namespace engine::render {
 		mesh.Built = std::move(BuildingShape);
 		mesh.Order = std::move(BuildingOrder);
 		mesh.Tree = std::exchange(BuildingTree, {});
-		const uint32_t nodes = uint32_t(BuildingNodes.size());
-		mesh.Nodes = {NodeRanges.Claim(nodes), nodes};
-		if (BottomNodes.size() < NodeRanges.End()) BottomNodes.resize(NodeRanges.End());
-		std::copy(BuildingNodes.begin(), BuildingNodes.end(), BottomNodes.begin() + mesh.Nodes.First);
+		mesh.Nodes = ClaimNodes(BuildingNodes);
 
 		if (mesh.Built != mesh.Shape) {
 			QueueBuild(index);
@@ -405,43 +507,15 @@ namespace engine::render {
 			Place(slot);
 	}
 
-	void GeometryScene::WriteRows(
-		const GeometryMesh &shape,
-		std::span<const glm::vec3> corners,
-		std::span<const glm::vec3> normals,
-		uint32_t firstRow,
-		std::span<const uint32_t> order
-	) {
-		for (size_t row = 0; row < order.size(); ++row) {
-			const uint32_t source = order[row];
-			const uint32_t *index = &shape.Indices[size_t(source) * 3];
-			TracedTriangle &triangle = TriangleRows[firstRow + row];
-			triangle = {
-				corners[index[0]],
-				source,
-				corners[index[1]],
-				shape.Runs.empty() ? 0 : shape.Runs[source],
-				corners[index[2]],
-				0,
-			};
-			const glm::vec3 flat = glm::cross(triangle.B - triangle.A, triangle.C - triangle.A);
-			for (size_t corner = 0; corner < 3; ++corner) {
-				TracedCorner &out = CornerRows[(firstRow + row) * 3 + corner];
-				out.TexCoord = shape.TexCoords.empty() ? glm::vec2(0.0f) : shape.TexCoords[index[corner]];
-				const glm::vec3 smooth = normals.empty() ? glm::vec3(0.0f) : normals[index[corner]];
-				out.Normal = PackNormal(glm::dot(smooth, smooth) > 0.0f ? smooth : flat);
-			}
-		}
-	}
-
 	void GeometryScene::Refit(Mesh &mesh) {
 		const bool posed = mesh.Built == mesh.Shape;
 		WriteRows(
 			*mesh.Built,
 			posed && !mesh.Positions.empty() ? mesh.Positions : mesh.Built->Positions,
 			posed && !mesh.Normals.empty() ? mesh.Normals : mesh.Built->Normals,
-			mesh.Tree.First,
-			*mesh.Order
+			*mesh.Order,
+			TriangleRows.data() + mesh.Tree.First,
+			CornerRows.data() + size_t(mesh.Tree.First) * 3
 		);
 		for (uint32_t step = mesh.Nodes.Count; step-- > 0 && mesh.Tree.Count > 0;) {
 			BvhNode &node = BottomNodes[mesh.Nodes.First + step];
@@ -635,8 +709,9 @@ namespace engine::render {
 	}
 
 	void GeometryScene::RebuildInstances(uint64_t work, bool worn, GeometryUpdate &report) {
+		if (!InstanceBuild && Unleafed == 0 && !worn) return;
+		ENGINE_PROFILE_CAT("ray scene instance tree", core::ProfileCategory::Render);
 		if (!InstanceBuild) {
-			if (Unleafed == 0 && !worn) return;
 			std::vector<BvhBox> boxes(Parts.size());
 			for (size_t slot = 0; slot < Parts.size(); ++slot)
 				boxes[slot] = Parts[slot].Box;
@@ -681,6 +756,7 @@ namespace engine::render {
 
 	GeometryUpdate GeometryScene::Update(const GeometryBudget &budget) {
 		GeometryUpdate report;
+		report.MeshesBuilt = std::exchange(CameBuilt, 0);
 		BuildMeshes(std::max<uint64_t>(budget.MeshWork, 1), report);
 
 		uint64_t triangles = 0;
@@ -748,6 +824,12 @@ namespace engine::render {
 
 	bool GeometryScene::MeshReady(uint32_t mesh) const {
 		return mesh < Meshes.size() && Meshes[mesh].Order != nullptr;
+	}
+
+	bool GeometryScene::InstanceReady(uint32_t slot) const {
+		if (slot >= Parts.size() || !Parts[slot].Used) return false;
+		const Placed &part = Parts[slot];
+		return !part.MoveQueued && (part.Leaf != NO_GEOMETRY || part.Box.Empty());
 	}
 
 	// --- Rays -----------------------------------------------------------------

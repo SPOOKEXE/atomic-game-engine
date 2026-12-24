@@ -43,6 +43,9 @@ const uint RAY_PIXELATED = 16u;
 const uint RAY_LISTED = 32u;
 // A box of plants: `Emission.w` is how much leaf a cubic metre of it has.
 const uint RAY_HAZE = 64u;
+// Smooth ground: the row heads the rows of its layers, as `RayScene::SyncGround` lays
+// them out.
+const uint RAY_LAYERS = 128u;
 
 layout(set = 0, binding = RAY_SCENE_BUFFER + 0, std430) readonly buffer RayInstanceNodes { RayNode Data[]; } instanceNodes;
 layout(set = 0, binding = RAY_SCENE_BUFFER + 1, std430) readonly buffer RayInstances { RayInstance Data[]; } rayInstances;
@@ -55,6 +58,8 @@ layout(set = 0, binding = RAY_SCENE_COLOUR) uniform sampler2DArray colourLayers;
 
 const uint RAY_CAMERA = 1u, RAY_BOUNCE = 2u, RAY_SHADOW = 4u;
 const uint RAY_CAMERA_BLENDED = 8u, RAY_BOUNCE_BLENDED = 16u, RAY_SHADOW_BLENDED = 32u;
+// Ground is in none of those, so whatever else traces does not meet it.
+const uint RAY_GROUND = 128u;
 
 struct SceneHit {
 	float Distance;

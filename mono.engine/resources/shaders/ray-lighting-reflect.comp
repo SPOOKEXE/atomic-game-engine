@@ -1,0 +1,6 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// `ray-lighting.glsl` for reflections.
+#define RAY_JOB JOB_REFLECT
+#include "ray-lighting.glsl"

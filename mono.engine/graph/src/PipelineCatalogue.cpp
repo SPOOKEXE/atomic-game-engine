@@ -1711,7 +1711,7 @@ namespace engine::graph {
 			 "and blurred along surfaces. `deferred-lighting` shades with all three in place of the "
 			 "shadow map, the ambient light and `screen-space-reflections`.",
 			 false,
-			 "ray-lighting.comp"},
+			 "ray-lighting-bounce.comp"},
 
 			{"path-trace",
 			 "Path trace",
@@ -1734,7 +1734,7 @@ namespace engine::graph {
 			 "few paths a pixel, averaged over frames and blurred along surfaces. The same tracer as "
 			 "`reference-trace`, which takes its time instead. Stands where `deferred-lighting` would.",
 			 false,
-			 "ray-lighting.comp"},
+			 "ray-lighting-path.comp"},
 
 			{"reference-trace",
 			 "Reference path trace",

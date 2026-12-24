@@ -485,16 +485,18 @@ namespace engine::render {
 		const glm::vec2 x = stretch(reachOf(0)), z = stretch(reachOf(1));
 		row.Grid = {centre.x, centre.y, side, 0.0f};
 		row.Stretch = {x.x, x.y, z.x, z.y};
+		if (kind == WaterKind::Ocean) row.Extent.x = row.Extent.y = OCEAN_END_METRES;
 		return grid;
 	}
 
 	bool
 	WaterInView(const core::AABB &bounds, const glm::mat4 &viewProjection, const Vector3 &from, bool flat) {
 		const Vector3 eye = WaterEye(viewProjection, from, bounds.Maximum.Y, flat);
-		const float lowX = std::max(bounds.Minimum.X, eye.X - OCEAN_REACH_METRES);
-		const float highX = std::min(bounds.Maximum.X, eye.X + OCEAN_REACH_METRES);
-		const float lowZ = std::max(bounds.Minimum.Z, eye.Z - OCEAN_REACH_METRES);
-		const float highZ = std::min(bounds.Maximum.Z, eye.Z + OCEAN_REACH_METRES);
+		const float reach = std::isinf(bounds.Maximum.X) ? OCEAN_END_METRES : OCEAN_REACH_METRES;
+		const float lowX = std::max(bounds.Minimum.X, eye.X - reach);
+		const float highX = std::min(bounds.Maximum.X, eye.X + reach);
+		const float lowZ = std::max(bounds.Minimum.Z, eye.Z - reach);
+		const float highZ = std::min(bounds.Maximum.Z, eye.Z + reach);
 		if (lowX > highX || lowZ > highZ) return false;
 		return graph::Frustum::FromViewProjection(viewProjection)
 			.Intersects(core::AABB{{lowX, bounds.Minimum.Y, lowZ}, {highX, bounds.Maximum.Y, highZ}});

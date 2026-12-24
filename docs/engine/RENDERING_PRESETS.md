@@ -51,15 +51,13 @@ What they cost on an RTX 4090, all passes at 1280 by 720, measured on the device
 
 | Profile | 4,001 parts, a quarter moving: median, 95th percentile | 131,072 things: fastest frame, medians |
 |---|---|---|
-| `Raster Upscaled` | 0.26 ms, 0.27 ms | 56 ms, 61 ms |
-| `Ray Traced Performance` | 0.84 ms, 0.89 ms | 15 ms, 18 ms |
-| `Ray Traced Quality` | 1.49 ms, 1.83 ms | 18 ms, 19 to 34 ms |
-| `Path Traced` | 2.42 ms, 2.95 ms | 22 ms, 23 to 36 ms |
+| `Raster Upscaled` | 0.26 ms, 0.27 ms | 13.8 ms, 14.4 to 14.5 ms |
+| `Ray Traced Performance` | 0.55 ms, 0.57 ms | 13.9 ms, 14.5 ms |
+| `Ray Traced Quality` | 0.89 ms, 0.92 ms | 14.9 ms, 15.4 to 15.5 ms |
+| `Path Traced` | 1.17 ms, 1.20 ms | 16.9 ms, 17.6 to 17.8 ms |
 
-These are from a machine that was also building and drawing for other programs. That
-moved the medians of the second scene by up to a factor of two from one run to the next,
-so a range is what several runs gave, and the fastest frame is the better guide to what
-the card needs. `just ray-lighting-bench` has every pass.
+These are from a machine that was also building for other programs, so a range is what
+several runs gave, and the fastest frame is the better guide to what the card needs. `just ray-lighting-bench` has every pass.
 
 How far each picture is from `reference-trace` at 1280 by 720, with the camera at rest
 and sliding (root mean square of the displayed value, one is white):
@@ -158,12 +156,34 @@ What rays meet is thinned by how large it looks from the camera:
 - where rays see the sun, the sun's middle and far maps hold plants alone. Glass,
   particles and mirrors past the near map, about 96 metres, get no shadow from parts there
 
+Smooth ground has a copy of its own for rays, with half the detail of the drawn one or
+less. Its cells get wider with their distance from the eye, so ground out to 120
+kilometres takes the same order of triangles as a few. Rays meet 524,288 triangles of
+it at most, beside `most-triangles`: past that it gets coarser, and then ends nearer. While
+a new set is on its way in, both together may be twice that. Light that comes from below
+the horizon past its end is that of level ground under the sun and the sky. In every profile but
+`reference-trace` the ground the camera sees is the drawn one, and rays only light it, so
+the coarse copy shows in shadows, bounced light and mirrors alone. A place of the drawn
+ground that is under the copy starts its rays above it. `reference-trace` sees the ground
+with rays, so its copy is finer and holds up to 2,097,152 triangles.
+
+On an island 120 kilometres across, seen from eye height and from 1,500 metres up, rays
+hold 436,356 and 260,152 triangles of ground in 48 megabytes, and up to 100 while it is
+dug. The tracing pass takes 1.2, 2.3 and 6.6 ms there, on the card and at the size
+of the table above, from `Ray Traced Performance` to
+`Path Traced`, and 0.7, 0.9 and 1.7 ms from above. While the eye moves or somebody digs,
+workers make the pieces of the copy, and the drawing thread only takes in a few finished
+ones a frame: 0.1 ms in the middle frame and half a millisecond at worst, on a Ryzen 9
+9900X. The
+drawn ground goes first, and dug ground is in the rays at most a few frames after it.
+What only the traced presets hold is let go 240 frames after the last of them was drawn.
+From then on they cost nothing.
+
 The wide scene above is 131,072 things on sixteen kilometres of ground. About a third of
 them are left out, and rays meet 715,559 triangles for the rest. From `Ray Traced
-Performance` to `Path Traced` the tracing pass takes 2.2, 4.3 and 8.2 ms in its fastest
+Performance` to `Path Traced` the tracing pass takes 1.0, 1.7 and 3.8 ms in its fastest
 frame, and its blur 0.15 to 0.4 ms. Drawing the things takes 10 ms or more in every
-profile. `Raster Upscaled` also draws them into the three shadow maps of the sun, which
-takes about a third as long as drawing them for the camera. At 640 by 360 the picture of `Ray Traced Quality` is about 0.08 from
+profile, and `Raster Upscaled` also draws them into the three shadow maps of the sun. At 640 by 360 the picture of `Ray Traced Quality` is about 0.08 from
 the reference, still or moving: more than in the yard, as most things are a few pixels.
 
 `just ray-arrival-bench` measures a world that streams in, 1,024 things a frame. Bringing
@@ -192,7 +212,22 @@ goes takes 30 ms there.
   its own, leaves the part the colour it has without the shader.
 - A plain window, smoke or a particle is drawn over the traced picture as in the raster
   frame, and is not lit by rays.
+- Water is drawn over the traced picture as in the raster frame. It mirrors what is in
+  the picture and the sky, not what rays would find. Rays do not meet it: a traced mirror
+  shows the bed of a lake without its water, and light reaches the bed as through air.
 - Clouds shadow the ground in the `ray-trace` frames, not in `Path Traced`.
+- The camera sees every plant as the raster frame draws it. A traced mirror shows a wood
+  as the boxes of haze rays meet, in the colour of its leaves, with no trunks or crowns.
+- `reference-trace` has no plants at all, neither in sight nor in shadow or bounced light.
+  Compare a profile with it where none stand.
+- Smooth ground shows a ray the average colour of each layer's images, with the layers in
+  the same places as the drawn ground has them. Two views of one world share one copy,
+  which is finest around the first of them.
+- Far off, the copy may be a cell off the drawn ground, about a sixteenth of the way from
+  the eye. A ridge or a pit smaller than that casts a rough shadow or none, and a lamp
+  closer to a surface than that is not blocked by ground.
+- `reference-trace` shows that copy itself, so far slopes that the sun only grazes have
+  single dark triangles in it. The other profiles do not show them.
 - Fast camera motion leaves mirrors a little grainy: they keep eight frames then. In
   `Ray Traced Performance` the edges in a curved mirror are also jagged, as reflections
   are traced at half size.

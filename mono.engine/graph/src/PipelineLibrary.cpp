@@ -1145,6 +1145,14 @@ reads "albedo" "albedo"
 reads "emissive" "emissive"
 writes "lit" "colour"
 set "stage" "lighting"
+node "water" "composite" view
+set "graph" "engine.water"
+reads "lit"
+reads "depth"
+reads "linear-depth"
+writes "lit"
+writes "depth"
+writes "linear-depth"
 layer "background" "lit" "display"
 node "sky" view
 reads "lit" "colour"
@@ -1253,7 +1261,7 @@ reads "environment-clouds"
 reads "rain-exposure"
 writes "lit"
 writes "occlusion"
-layer "background" "lit" "volume-lit"
+)" + WATER_PART + R"(layer "background" "lit" "volume-lit"
 node "sky" view
 reads "lit" "colour"
 reads "depth" "depth"
@@ -1337,8 +1345,8 @@ writes "composed-image"
 		// The default frame's passes at a part of the size, brought up to the whole.
 		PipelineDocument UpscaledFrame() {
 			return ScaledFrame(
-				std::string(WORLD_PARTS) + GEOMETRY_PARTS + LIGHTING_PART + FINISHING_PARTS + UPSCALE_PART +
-					"set \"method\" \"fsr2\" \"upscale\"\n" + UPSCALED_POST_AND_OUTPUT,
+				std::string(WORLD_PARTS) + GEOMETRY_PARTS + LIGHTING_PART + WATER_PART + FINISHING_PARTS +
+					UPSCALE_PART + "set \"method\" \"fsr2\" \"upscale\"\n" + UPSCALED_POST_AND_OUTPUT,
 				"lit"
 			);
 		}
@@ -1352,8 +1360,8 @@ writes "composed-image"
 			return ScaledFrame(
 				std::string(WORLD_PARTS) + geometry +
 					"node \"lighting\" \"composite\" view\nset \"graph\" \"engine.lighting.rays\"\n" + rays +
-					TRACED_LIGHTING_READS + RAY_LIGHTING_PART + FINISHING_PARTS + TRACED_UPSCALE_PART +
-					upscale + UPSCALED_POST_AND_OUTPUT,
+					TRACED_LIGHTING_READS + RAY_LIGHTING_PART + WATER_PART + FINISHING_PARTS +
+					TRACED_UPSCALE_PART + upscale + UPSCALED_POST_AND_OUTPUT,
 				"lit"
 			);
 		}
@@ -1371,9 +1379,19 @@ writes "composed-image"
 
 		// And with paths for all of it.
 		PipelineDocument PathTracedFrame() {
-			std::string finishing = FINISHING_PARTS;
-			constexpr std::string_view RASTER_LIT = "reads \"lit\" \"colour\"";
-			finishing.replace(finishing.find(RASTER_LIT), RASTER_LIT.size(), "reads \"path-lit\" \"colour\"");
+			// What the paths lit goes where the raster frames have `lit`.
+			std::string finishing = std::string(WATER_PART) + FINISHING_PARTS;
+			for (const auto &[raster, paths] : {
+					 std::pair<std::string_view, std::string_view>{
+						 "reads \"lit\"\n", "reads \"path-lit\" \"lit\"\n"
+					 },
+					 {"writes \"lit\"\n", "writes \"path-lit\" \"lit\"\n"},
+					 {"reads \"lit\" \"colour\"\n", "reads \"path-lit\" \"colour\"\n"},
+				 }) {
+				const size_t at = finishing.find(raster);
+				ENGINE_ASSERT(at != std::string::npos);
+				finishing.replace(at, raster.size(), paths);
+			}
 			return ScaledFrame(
 				std::string(WORLD_PARTS) + LighterCameras() +
 					"node \"lighting\" \"composite\" view\nset \"graph\" \"engine.lighting.paths\"\n"

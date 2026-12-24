@@ -1,0 +1,6 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// `ray-lighting.glsl` for light bounced off the surroundings.
+#define RAY_JOB JOB_BOUNCE
+#include "ray-lighting.glsl"
