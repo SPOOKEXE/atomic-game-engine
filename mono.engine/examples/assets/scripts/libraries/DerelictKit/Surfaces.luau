@@ -80,7 +80,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float gone = smoothstep(1.0 - chip * 0.85, 1.08 - chip * 0.85, piece.y * (0.1 + flake * 0.95));
 	albedo = mix(albedo, bare * (0.7 + 0.6 * flake), gone);
 	// Not all metal: a bare edge in a dark room would be a black one.
-	metal = mix(metal, 0.65, gone);
+	metal = mix(metal, 0.45, gone);
 	rough = mix(rough, 0.32 + 0.3 * flake, gone);
 
 	o.Albedo = albedo * inColour.rgb;
