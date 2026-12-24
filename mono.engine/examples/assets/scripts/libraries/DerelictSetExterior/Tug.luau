@@ -487,7 +487,7 @@ local function draw(radar: Radar, metres: number, pace: number, off: Vector2, se
 	write(on, string.format("%.1f", pace), WIDE - SIDE, 156, 62, 4.2, PALE)
 	write(on, string.format("X %+.1f", off.X), SIDE, 256, 29, 1.7, PALE)
 	write(on, string.format("Y %+.1f", off.Y), WIDE - SIDE, 256, 29, 1.7, PALE)
-	write(on, string.format("KR-209  LOCK %d", if metres < 45 then 1 else 0), CX, HIGH - 24, 32, 1.8, GREEN)
+	write(on, string.format("KR-209  LOCK %d", if metres < 75 then 1 else 0), CX, HIGH - 24, 32, 1.8, GREEN)
 	radar.Image:FromBuffer(on.Pixels)
 end
 
