@@ -35,6 +35,8 @@ Suit.Surfaces = {
 Suit.PAGES = 384 / 448
 -- How wide a knuckle pad is, in radii of its finger.
 Suit.PAD_WIDTH = 1.62
+-- Where the middle of the thumb's pad is, metres down from its first joint.
+Suit.THUMB_PAD = 0.027
 
 local SOURCE = [[
 #include "engine/look"
@@ -131,6 +133,8 @@ vec2 GloveSeam(vec3 p, vec3 q, int n) {
 	if (n == 0) {
 		float root = q.z - 0.004;
 		if (abs(root) < abs(seam.x)) seam = vec2(root, q.x + q.y);
+		float pad = Outside(vec2(q.x, q.z - @THUMB@), vec2(PAD[0], 0.0145), 0.004) - 0.0032;
+		if (q.y > 0.0 && abs(pad) < abs(seam.x)) seam = vec2(pad, q.x + q.z);
 	} else if (q.y > 0.0) {
 		float pad = Outside(vec2(q.x, q.z + 0.016), vec2(PAD[n], 0.0122), 0.004) - 0.0032;
 		if (abs(pad) < abs(seam.x)) seam = vec2(pad, q.x + q.z);
@@ -197,7 +201,7 @@ float Pucker(float off, float along) {
 // `sewn` is how far off the seams along and round the limb are, and the radius of the tube. `thread` is
 // the pixel as the weave sees it.
 float ClothHeight(vec3 p, vec3 flat_, int kind, int finger, vec3 sewn, float pixel, float thread) {
-	float pitch = kind == STRAP ? 0.0022 : 0.0009;
+	float pitch = kind == STRAP ? 0.0022 : kind == GLOVE ? 0.0006 : 0.0007;
 	vec2 at = Laid(p, flat_, sewn.z);
 	float weave = Weave(at, pitch, thread);
 	if (kind == GLOVE) return weave + GloveHeight(p, finger, pixel);
@@ -218,13 +222,16 @@ float FromEdge(vec3 p, vec3 half_) {
 	return max(min(off.x, off.y), min(max(off.x, off.y), off.z));
 }
 
-// 1 where the edge of a hard box is rubbed bare: ragged, wider on a big box, gone in places.
+// 1 where the edge of a hard box is rubbed bare: ragged, wider on a big box, and only on the fifth or so
+// of its length that hands and knocks reach. An edge that is bare all along looks drawn.
 float Bare(vec3 p, vec3 half_) {
 	float thin = min(half_.x, min(half_.y, half_.z));
 	if (thin < 0.0008) return 0.0;
-	float reach = clamp(thin * 0.30, 0.0004, 0.0030);
+	float knocked = smoothstep(0.52, 0.60, LookNoise(p * 95.0 + 13.7) * 0.7 + LookNoise(p * 260.0 + 2.9) * 0.3);
+	if (knocked <= 0.0) return 0.0;
+	float reach = clamp(thin * 0.24, 0.0004, 0.0020);
 	float ragged = LookNoise(p * 0.3 / reach + 6.3) * 0.7 + LookNoise(p * 1.4 / reach + 1.9) * 0.45;
-	return 1.0 - smoothstep(0.5, 1.0, FromEdge(p, half_) / (reach * max(ragged * 2.6 - 0.45, 0.02)));
+	return knocked * (1.0 - smoothstep(0.5, 1.0, FromEdge(p, half_) / (reach * max(ragged * 2.6 - 0.45, 0.02))));
 }
 
 // 1 inside an upright box about the origin, with an edge `soft` wide.
@@ -333,8 +340,8 @@ vec3 Picture(vec2 at) {
 // 1 on the threads of a row of stitches: `off` it, and `along` it.
 float Stitches(float off, float along, float pixel) {
 	float wide = max(0.0006, pixel * 0.4);
-	return (1.0 - smoothstep(wide * 0.5, wide * 1.5, abs(off))) * smoothstep(0.25, 0.4, abs(fract(along / 0.0044) - 0.5) * 2.0)
-		* (1.0 - smoothstep(0.0012, 0.0028, pixel));
+	return (1.0 - smoothstep(wide * 0.5, wide * 1.5, abs(off))) * smoothstep(0.25, 0.4, abs(fract(along / 0.0026) - 0.5) * 2.0)
+		* (1.0 - smoothstep(0.0007, 0.0016, pixel));
 }
 
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
@@ -422,7 +429,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		slope = clamp(slope, -0.8, 0.8) * near;
 		o.Normal = normalize(i.Normal - worldAlong * slope.x - worldAside * slope.y);
 
-		vec3 colour = kind == ORANGE ? vec3(0.60, 0.085, 0.018) : kind == GLOVE ? vec3(0.56, 0.515, 0.425)
+		vec3 colour = kind == ORANGE ? vec3(0.60, 0.085, 0.018) : kind == GLOVE ? vec3(0.46, 0.415, 0.335)
 			: kind == STRAP ? vec3(0.19, 0.18, 0.155) : vec3(0.52, 0.49, 0.42);
 		// Sun and scrubbing leave cloth uneven, and dirt settles into the folds.
 		colour *= 0.86 + 0.26 * broad;
@@ -441,7 +448,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		colour *= 1.0 + 0.36 * hollow;
 		o.Occlusion *= (1.0 - 0.42 * valley) * (0.90 + 0.30 * hollow);
 		o.Albedo = mix(colour, mix(vec3(0.155, 0.148, 0.132), vec3(0.25, 0.225, 0.185), blot * 0.6), rubber);
-		o.Roughness = clamp((kind == GLOVE ? 0.78 : 0.88) - 0.12 * blot + 0.1 * grime - 0.1 * rubber, 0.5, 1.0);
+		o.Roughness = clamp((kind == GLOVE ? 0.66 : 0.88) - 0.12 * blot + 0.1 * grime - 0.1 * rubber, 0.5, 1.0);
 		o.Specular = 0.55;
 	} else if (kind == VISOR) {
 		// Gold on polycarbonate: a mirror with a few hair scratches and a trace of dust. The gold is
@@ -508,7 +515,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// The flat of a plate is dull and dark with handling, its edges are polished by it.
 		if (boxed && kind == STEEL) finish *= 0.62 + 0.3 * blot;
 		o.Albedo = mix(finish, kind == BLUE ? vec3(0.42, 0.43, 0.45) : vec3(0.16, 0.14, 0.12), worn * 0.7);
-		o.Albedo = mix(o.Albedo, vec3(0.72, 0.71, 0.68), bare * 0.9);
+		o.Albedo = mix(o.Albedo, vec3(0.58, 0.57, 0.54), bare * 0.8);
 		o.Metalness = 0.95;
 		o.Roughness = mix((kind == BLUE ? 0.30 : 0.36) + 0.22 * blot + 0.1 * worn, 0.24, bare);
 	} else if (kind == SCREEN) {
@@ -526,13 +533,16 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		vec3 seen = PaintedRoom(reflect(-i.View, i.Normal)) * (0.05 + 0.95 * flat_);
 		o.Albedo = vec3(0.012, 0.016, 0.018) + 0.02 * smear;
 		o.Roughness = 0.07 + 0.22 * smear;
-		o.Emissive = Picture(at) * 1.6 * line + around * seen * (1.0 - 0.5 * smear) * painted;
+		// The window of the room lies on the wrist's glass as one soft slanted patch in its corner.
+		vec2 corner = vec2(i.MeshUV.x - 0.87 + 0.30 * (i.MeshUV.y - 0.25), i.MeshUV.y - 0.25);
+		float window = i.MeshUV.y > 1.5 ? 0.0 : Pane(corner, vec2(0.085, 0.21), 0.05) * (0.55 + 0.45 * smoothstep(0.006, 0.03, abs(corner.x + 0.02)));
+		o.Emissive = Picture(at) * 1.3 * line + vec3(0.044, 0.050, 0.055) * window * (1.0 - 0.6 * smear) + around * seen * (1.0 - 0.5 * smear) * painted;
 	} else if (kind == LABEL || kind == RED) {
 		float worn = Scratches(p * 1.7) * 0.6;
 		float ink = kind == LABEL ? Picture(i.MeshUV).r * (0.75 + 0.25 * blot) : 0.0;
 		vec3 paint = kind == RED || p.z > 0.5 ? vec3(0.42, 0.035, 0.018) : vec3(0.035, 0.034, 0.032);
 		o.Albedo = mix(mix(paint, vec3(0.20, 0.17, 0.13), 0.12 * blot + worn), vec3(0.66, 0.62, 0.52), ink);
-		o.Albedo = mix(o.Albedo, vec3(0.45, 0.40, 0.36), bare * 0.7);
+		o.Albedo = mix(o.Albedo, vec3(0.24, 0.22, 0.20), bare * 0.8);
 		o.Roughness = 0.45 + 0.2 * blot;
 	} else if (kind == LAMP) {
 		o.Albedo = vec3(0.7, 0.72, 0.75);
@@ -545,24 +555,24 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float dusty = clamp(smoothstep(0.4, 0.8, blot) * 0.5 + dirt * 0.5, 0.0, 1.0);
 		o.Albedo = mix(kind == RUBBER ? vec3(0.062, 0.062, 0.064) : vec3(0.022, 0.023, 0.025), vec3(0.20, 0.18, 0.15), dusty * 0.4);
 		o.Roughness = (kind == RUBBER ? 0.68 : 0.42) + 0.2 * dusty + grain * 0.08;
-		// The sole is cut into wide bars across the foot, none under the arch. Their tops are ground
-		// grey by floors, and what was walked in stays in the cuts.
-		if (kind == RUBBER && p.y < 0.003) {
-			vec2 on = vec2(abs(abs(p.x) - @ANKLE@), p.z);
-			float soft = max(0.001, pixel * 0.6);
-			float bar = smoothstep(-soft, soft, abs(fract(on.y / 0.027) - 0.5) * 0.027 - 0.0042);
-			bar = max(bar, smoothstep(-soft, soft, on.x - 0.049));
-			bar *= smoothstep(-soft, soft, abs(on.y + 0.012) - 0.017);
+		// Under the boot. The tread of the lugs is ground grey by floors, their edges are worn round and
+		// lighter, and what was walked in stays between them.
+		if (kind == RUBBER && p.y < 0.0125 && abs(abs(p.x) - @ANKLE@) < 0.08 && abs(p.z + 0.064) < 0.18) {
 			float ground = smoothstep(0.35, 0.75, blot) * 0.6 + 0.4 * LookNoise(p * vec3(90.0, 1.0, 320.0));
-			o.Albedo = mix(vec3(0.045, 0.038, 0.030) * (0.7 + 0.9 * broad), mix(vec3(0.075), vec3(0.21, 0.185, 0.15), ground), bar);
-			o.Occlusion *= 0.45 + 0.55 * bar;
-			o.Roughness = 0.82 - 0.14 * bar * ground;
+			float tread = 1.0 - smoothstep(0.0002, 0.0007, p.y);
+			float edge = smoothstep(0.0001, 0.0006, p.y) * (1.0 - smoothstep(0.0015, 0.0038, p.y)) * smoothstep(0.25, 0.6, LookNoise(p * 160.0) + 0.3 * ground);
+			float silt = smoothstep(0.0045, 0.0100, p.y) * (0.5 + 0.5 * broad);
+			vec3 worn = mix(vec3(0.050), vec3(0.150, 0.135, 0.112), ground);
+			o.Albedo = mix(vec3(0.034), worn, tread);
+			o.Albedo = mix(o.Albedo, vec3(0.205, 0.190, 0.165), 0.8 * edge);
+			o.Albedo = mix(o.Albedo, vec3(0.052, 0.042, 0.031), silt);
+			o.Roughness = 0.84 - 0.22 * tread * ground - 0.12 * edge;
 		}
 		// The black of a housing is a coat on metal, and its edges have lost it.
 		if (kind == PLASTIC) {
-			o.Albedo = mix(o.Albedo, vec3(0.46, 0.45, 0.43), bare);
-			o.Metalness = 0.85 * bare;
-			o.Roughness = mix(o.Roughness, 0.34, bare);
+			o.Albedo = mix(o.Albedo, vec3(0.24, 0.235, 0.22), bare);
+			o.Metalness = 0.45 * bare;
+			o.Roughness = mix(o.Roughness, 0.30, bare);
 		}
 		o.Specular = 0.8;
 	}
@@ -587,6 +597,7 @@ function Suit.Source(): string
 	end
 	local values: { [string]: string } = {
 		PAGES = string.format("%.6f", Suit.PAGES),
+		THUMB = string.format("%.6f", Suit.THUMB_PAD),
 		ANKLE = string.format("%.6f", Rig.Built[Rig.Index.RightFoot].X),
 		FINGER = List(function(finger)
 			return Three(finger.Base.Position)

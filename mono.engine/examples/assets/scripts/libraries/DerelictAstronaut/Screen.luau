@@ -107,17 +107,72 @@ function Screen.Draw(): string
 			end
 		end
 	end
+	-- A straight stroke of a round pen between two places, soft at its edge, brighter than what is there.
+	local PEN = 1.75
+	local function Stroke(x1: number, y1: number, x2: number, y2: number, colour: number)
+		local dx, dy = x2 - x1, y2 - y1
+		local long = math.max(dx * dx + dy * dy, 1e-6)
+		for row = math.floor(math.min(y1, y2) - PEN - 1), math.ceil(math.max(y1, y2) + PEN + 1) do
+			for column = math.floor(math.min(x1, x2) - PEN - 1), math.ceil(math.max(x1, x2) + PEN + 1) do
+				local px, py = column + 0.5, row + 0.5
+				local t = math.clamp(((px - x1) * dx + (py - y1) * dy) / long, 0, 1)
+				local share = math.clamp(PEN + 0.5 - math.sqrt((px - x1 - dx * t) ^ 2 + (py - y1 - dy * t) ^ 2), 0, 1)
+				if share > 0 then
+					local at = (row * wide + column) * 4
+					for channel = 0, 2 do
+						local lit = math.floor(bit32.extract(colour, channel * 8, 8) * share)
+						buffer.writeu8(pixels, at + channel, math.max(buffer.readu8(pixels, at + channel), lit))
+					end
+				end
+			end
+		end
+	end
+	-- What the glass shows is drawn thinner than what is printed: one line through the middles of the
+	-- dots, aslant only where no straight way joins them.
+	local function Trace(text: string, x: number, y: number, dot: number, colour: number)
+		for number = 1, #text do
+			local letter = FONT[text:sub(number, number)] or {}
+			local function Lit(row: number, column: number): boolean
+				return column >= 0 and column < 5 and bit32.btest(letter[row] or 0, bit32.lshift(1, 4 - column))
+			end
+			local function Middle(row: number, column: number): (number, number)
+				return x + ((number - 1) * 6 + column + 0.5) * dot, y + (row - 0.5) * dot
+			end
+			for row = 1, 7 do
+				for column = 0, 4 do
+					if Lit(row, column) then
+						local atX, atY = Middle(row, column)
+						local joined = false
+						for _, step in { { 0, 1 }, { 1, 0 }, { 1, 1 }, { 1, -1 } } do
+							local straight = step[1] == 0 or step[2] == 0
+							if
+								Lit(row + step[1], column + step[2])
+								and (straight or not (Lit(row + 1, column) or Lit(row, column + step[2])))
+							then
+								local toX, toY = Middle(row + step[1], column + step[2])
+								Stroke(atX, atY, toX, toY, colour)
+								joined = true
+							end
+						end
+						if not joined then
+							Stroke(atX, atY, atX, atY, colour)
+						end
+					end
+				end
+			end
+		end
+	end
 	-- Written as 0xAABBGGRR.
 	local PALE, DIM, AMBER = 0xFFD8E6A8, 0xFF5A6430, 0xFF2090F0
 
-	Write("SUIT", 28, 24, 6, PALE)
-	Write("OK", 540, 24, 6, PALE)
+	Trace("SUIT", 28, 24, 6, PALE)
+	Trace("OK", 540, 24, 6, PALE)
 	Fill(28, 80, 584, 4, DIM)
 	for row, line in { { "O2", "61%", 61 }, { "PWR", "38%", 38 } } :: { { any } } do
 		local y = 48 + row * 64
 		local colour = if line[3] < 50 then AMBER else PALE
-		Write(line[1], 28, y, 6, DIM)
-		Write(line[2], 160, y, 6, colour)
+		Trace(line[1], 28, y, 6, DIM)
+		Trace(line[2], 160, y, 6, colour)
 		Fill(300, y, 312, 40, DIM)
 		Fill(304, y + 4, 304, 32, 0xFF070503)
 		for piece = 0, line[3] // 5 - 1 do
@@ -139,10 +194,10 @@ function Screen.Draw(): string
 	end
 
 	-- The call, as large as its longest line lets it be.
-	Write("HALCYON CALLING", PAGE + 28, 36, 6, AMBER)
+	Trace("HALCYON CALLING", PAGE + 28, 36, 6, AMBER)
 	Fill(PAGE + 28, 100, 584, 4, DIM)
 	for row, line in { "THIS UNIT: MOTH 6", "CALLER: MOTH 6", "SIGNAL AGE 14 YEARS" } do
-		Write(line, PAGE + 28, 60 + row * 76, 5, PALE)
+		Trace(line, PAGE + 28, 60 + row * 76, 5, PALE)
 	end
 
 	local prints = Screen.Prints

@@ -38,8 +38,9 @@
 -- FlyLean       5 s   the same, and leans to the glass from 0.5 to 2.6 s.
 -- CatchPhoto    5 s   adrift; Photo (0.10, 0.47, -0.62) is the middle of the picture as it hangs in
 --                     the air, 0.2 wide and 0.14 high, one side on +Z. Taken by a corner at
---                     1.95 s from below, thumb on the side away from the astronaut, before the
---                     visor at 3.0 s, turned by 4.4 s. The hips glide 0.25 ahead and 0.1 down to
+--                     1.95 s from below, thumb on the side away from the astronaut. At
+--                     3.0 s it is held off to the right and turned to the left, so that the eyes and a
+--                     lens before the left shoulder both see that side; turned over by 4.4 s. The hips glide 0.25 ahead and 0.1 down to
 --                     it. Hold it as "Photo" from the start: the clip moves it all the way.
 -- PushOff      3.3 s  adrift; left palm on Wall (-0.40, 0.12, 0.05), a flat place. Push from 0.6 s;
 --                     move the frame 3 to 5 m from there on.
@@ -51,8 +52,9 @@
 --                     0.34 at 4.9 s.
 -- TorchWalk    6.7 s  walks at 0.54 m/s; the torch in the right hand lights Pod (1.5, 0.15, -2.4) from
 --                     0.7 to 3.8 s and then Door (0.1, 0.35, -7). Torch and light are the figure's own.
--- GuideCrate    5 s   feet down; left hand on Rail (-0.36, 0.10, -0.20), a bar along; right palm on
---                     the end of a crate 1.2 long, from 0.9 to 3.35 s. Crate (0.12, 0.33, -1.10) is
+-- GuideCrate    5 s   feet down; left hand on Rail (-0.36, 0.10, -0.20), a bar along, held
+--                     0.08 further back with the thumb ahead; right palm on the end of a crate 1.2
+--                     long, from 0.9 to 3.35 s. Crate (0.12, 0.33, -1.10) is
 --                     the middle of the crate at rest, -Z the way it is pushed. It must then stand at
 --                     `crate * Astronaut.Crate(seconds)`, or the palm comes off it.
 -- RailWalk      5 s   walks in magnet boots at 0.72 m/s, turned to what lies on the right; the right
