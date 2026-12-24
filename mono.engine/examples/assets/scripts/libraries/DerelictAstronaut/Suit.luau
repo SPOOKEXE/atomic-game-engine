@@ -62,14 +62,17 @@ const vec3 UPWARD[5] = vec3[5](@UPWARD@);
 const vec3 JOINTS[5] = vec3[5](@JOINTS@);
 const float PAD[5] = float[5](@PAD@);
 
-// Threads over and under, faded out once a pixel covers one. Height in metres.
-float Weave(vec2 at, float pitch, float pixel) {
-	float seen = 1.0 - smoothstep(pitch * 0.18, pitch * 0.55, pixel);
-	if (seen <= 0.0) return 0.0;
+// Threads over and under: 1 on the back of a thread, 0 between two.
+float Threads(vec2 at, float pitch) {
 	vec2 thread = at / pitch * 3.14159265;
 	float over = sin(thread.x) * sin(thread.y);
-	float round = abs(sin(thread.x)) * step(0.0, over) + abs(sin(thread.y)) * step(over, 0.0);
-	return round * pitch * 0.034 * seen;
+	return abs(sin(thread.x)) * step(0.0, over) + abs(sin(thread.y)) * step(over, 0.0);
+}
+
+// The same as a height in metres, faded out once a pixel covers a thread.
+float Weave(vec2 at, float pitch, float pixel) {
+	float seen = 1.0 - smoothstep(pitch * 0.18, pitch * 0.55, pixel);
+	return seen <= 0.0 ? 0.0 : Threads(at, pitch) * pitch * 0.034 * seen;
 }
 
 float Bump(float x) {
@@ -86,6 +89,16 @@ float Folds(vec3 p) {
 	float small = LookNoise(vec3(p.xy * 34.0 + 9.0, p.z * 104.0 + wander * 5.0)) * 2.0 - 1.0;
 	float tall = 1.0 - sqrt(wide * wide + 0.02);
 	return tall * tall * (0.35 + 0.65 * slack) + (1.0 - sqrt(small * small + 0.04)) * 0.3 * (0.3 + 0.7 * slack);
+}
+
+// A few creases where slack cloth is pressed shut: a sharp valley with a steep and a gentle side. They run
+// across the limb and run out in the cloth, because a line of one width all along looks drawn. 1 in the
+// bottom.
+float Pinches(vec3 p, float pixel) {
+	float wander = LookNoise(p * vec3(16.0, 16.0, 7.0) + 3.3);
+	float off = (LookNoise(vec3(p.xy * 7.0 + 21.0, p.z * 27.0 + wander * 2.6)) - 0.5) / 27.0;
+	float kept = smoothstep(0.46, 0.84, LookNoise(p * vec3(17.0, 17.0, 21.0) + 17.0));
+	return exp(-abs(off) / max(off > 0.0 ? 0.0012 : 0.0052, pixel * 0.5)) * kept;
 }
 
 // Creases smaller still. Only a close camera sees the last of them, so only there are they paid for.
@@ -201,13 +214,14 @@ float Pucker(float off, float along) {
 // `sewn` is how far off the seams along and round the limb are, and the radius of the tube. `thread` is
 // the pixel as the weave sees it.
 float ClothHeight(vec3 p, vec3 flat_, int kind, int finger, vec3 sewn, float pixel, float thread) {
-	float pitch = kind == STRAP ? 0.0022 : kind == GLOVE ? 0.0006 : 0.0007;
+	float pitch = kind == STRAP ? 0.0022 : kind == GLOVE ? 0.0007 : 0.0008;
 	vec2 at = Laid(p, flat_, sewn.z);
 	float weave = Weave(at, pitch, thread);
 	if (kind == GLOVE) return weave + GloveHeight(p, finger, pixel);
 	if (kind == STRAP) return weave + Crumple(p, pixel) * 0.08;
 	float gathered = (Pucker(sewn.x, at.y) + Pucker(sewn.y, at.x)) * 0.00062;
-	return weave + gathered + (Folds(p) * 0.0078 + Crumple(p, pixel) * 1.5) * (kind == ORANGE ? 0.55 : 1.0);
+	float pressed = kind == CLOTH ? Pinches(p, pixel) * 0.0040 : 0.0;
+	return weave + gathered - pressed + (Folds(p) * 0.0078 + Crumple(p, pixel) * 1.5) * (kind == ORANGE ? 0.55 : 1.0);
 }
 
 float Scratches(vec3 p) {
@@ -377,6 +391,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float near = 1.0 - smoothstep(0.003, 0.012, pixel);
 		int finger = kind == GLOVE ? NearestFinger(p) : 0;
 		vec2 slope = vec2(0.0);
+		float drawn = pixel;
 		if (near > 0.0) {
 			float reach = max(pixel * 0.7, 0.00022);
 			// At a bent elbow the skin pulls the mesh one way and pushes it together the other. Threads
@@ -387,15 +402,16 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			vec3 pullY = (worldY - pullX * dot(clothY, along)) / (abs(back) > 1e-9 ? back : 1e-9);
 			float sum = dot(pullX, pullX) + dot(pullY, pullY), area = length(cross(pullX, pullY));
 			float wide = 0.5 * (sum + sqrt(max(sum * sum - 4.0 * area * area, 0.0)));
-			float thread = pixel * (1.0 + 3.0 * smoothstep(1.25, 1.9, wide / max(area, 1e-6)));
+			float thread = pixel * (1.0 + 3.0 * smoothstep(1.35, 2.2, wide / max(area, 1e-6)));
+			drawn = thread;
 			vec3 sewn = vec3(seams, i.MeshUV.y);
 			float height = ClothHeight(p, abs(lay), kind, finger, sewn, pixel, thread);
 			slope.x = ClothHeight(p + along * reach, abs(lay), kind, finger, sewn, pixel, thread) - height;
 			slope.y = ClothHeight(p + aside * reach, abs(lay), kind, finger, sewn, pixel, thread) - height;
 			slope /= reach;
 		}
-		float valley = clamp(-fold, 0.0, 1.0);
-		float stitches = 0.0, rubber = 0.0, hollow = 0.0;
+		float valley = clamp(-fold, 0.0, 1.0), pinch = kind == CLOTH ? Pinches(p, pixel) : 0.0;
+		float stitches = 0.0, rubber = 0.0, hollow = 0.0, sewnIn = 0.0;
 		if (kind == GLOVE) {
 			vec3 q = OnFinger(p, finger);
 			vec2 seam = GloveSeam(p, q, finger);
@@ -414,6 +430,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 				float off = seams[way];
 				if (abs(off) > 0.02) continue;
 				float groove = Bump(off / max(0.0013, pixel * 0.6));
+				sewnIn = max(sewnIn, groove);
 				o.Occlusion *= 1.0 - 0.6 * groove * near;
 				stitches = max(stitches, Stitches(off - 0.0042, runs[way], pixel));
 				// How the distance grows along the two ways the slope is told in.
@@ -429,14 +446,14 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		slope = clamp(slope, -0.8, 0.8) * near;
 		o.Normal = normalize(i.Normal - worldAlong * slope.x - worldAside * slope.y);
 
-		vec3 colour = kind == ORANGE ? vec3(0.60, 0.085, 0.018) : kind == GLOVE ? vec3(0.46, 0.415, 0.335)
-			: kind == STRAP ? vec3(0.19, 0.18, 0.155) : vec3(0.52, 0.49, 0.42);
+		vec3 colour = kind == ORANGE ? vec3(0.60, 0.085, 0.018) : kind == GLOVE ? vec3(0.47, 0.435, 0.370)
+			: kind == STRAP ? vec3(0.19, 0.18, 0.155) : vec3(0.575, 0.555, 0.500);
 		// Sun and scrubbing leave cloth uneven, and dirt settles into the folds.
 		colour *= 0.86 + 0.26 * broad;
-		colour = mix(colour, colour * vec3(1.05, 0.98, 0.86), smoothstep(0.45, 0.75, blot));
-		float grime = clamp(dirt * (0.35 + 1.1 * blot) + valley * 0.34 + smoothstep(0.62, 0.8, broad) * 0.22, 0.0, 1.0);
+		colour = mix(colour, colour * vec3(1.02, 0.99, 0.92), smoothstep(0.45, 0.75, blot));
+		float grime = clamp(dirt * (0.25 + 0.9 * blot) + valley * 0.30 + smoothstep(0.66, 0.8, broad) * 0.10, 0.0, 1.0);
 		grime *= 0.55 + 0.75 * LookNoise(p * 260.0);
-		colour = mix(colour, vec3(0.115, 0.095, 0.07), clamp(grime, 0.0, 1.0) * 0.62);
+		colour = mix(colour, vec3(0.135, 0.122, 0.103), clamp(grime, 0.0, 1.0) * 0.42);
 		// Small dark spots of oil.
 		colour *= 1.0 - 0.45 * Drops(p * 17.0, blot);
 		colour = mix(colour, colour * 0.45 + 0.02, stitches);
@@ -444,12 +461,23 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			// The nap: the same in every way, so that no thread shows from farther off than the weave does.
 			colour *= 1.0 + 0.12 * (LookNoise(p * 620.0) - 0.5) * (1.0 - smoothstep(0.0008, 0.002, pixel));
 		}
+		// Between threads less light comes back. A sheet lit evenly shows its weave by that alone.
+		if (kind == CLOTH || kind == GLOVE) {
+			float pitch = kind == GLOVE ? 0.0007 : 0.0008;
+			float seen = 1.0 - smoothstep(pitch * 0.25, pitch * 0.75, drawn);
+			if (seen > 0.0) colour *= 1.0 + 0.17 * seen * (1.0 - rubber) * (Threads(Laid(p, abs(lay), kind == GLOVE ? 0.0 : i.MeshUV.y), pitch) - 0.62);
+		}
+		colour *= 1.0 - 0.38 * max(sewnIn, 0.55 * pinch);
+		o.Occlusion *= 1.0 - 0.35 * pinch;
 		// Dirt keeps to the hollows of the small folds, and less light gets there.
 		colour *= 1.0 + 0.36 * hollow;
 		o.Occlusion *= (1.0 - 0.42 * valley) * (0.90 + 0.30 * hollow);
 		o.Albedo = mix(colour, mix(vec3(0.155, 0.148, 0.132), vec3(0.25, 0.225, 0.185), blot * 0.6), rubber);
-		o.Roughness = clamp((kind == GLOVE ? 0.66 : 0.88) - 0.12 * blot + 0.1 * grime - 0.1 * rubber, 0.5, 1.0);
-		o.Specular = 0.55;
+		o.Roughness = clamp((kind == GLOVE ? 0.86 : 0.96) - 0.06 * blot + 0.1 * grime - 0.1 * rubber, 0.7, 1.0);
+		o.Specular = 0.3;
+		// The engine lets every surface mirror a light behind it at a flat angle, as if it were polished,
+		// and that draws white wires round cloth. Loose fibres stand up there and look at the eye instead.
+		o.Normal = normalize(o.Normal + i.View * max(0.34 - dot(o.Normal, i.View), 0.0));
 	} else if (kind == VISOR) {
 		// Gold on polycarbonate: a mirror with a few hair scratches and a trace of dust. The gold is
 		// deeper than the metal's own, or a grey-blue room turns it olive.
