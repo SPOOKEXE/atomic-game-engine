@@ -19,6 +19,12 @@ float WaterShown(vec2 rest, vec3 water) {
 	return kind == WATER_RIVER ? 1.0 - WaterJoined(body.Row, vec3(rest.x, water.z, rest.y), water.x) : 1.0;
 }
 
+// Where in its channel water is, for its ripples, from what `water-surface.vert` hands
+// over. Zero on every other water.
+vec3 WaterChannel(vec4 channel, vec3 water) {
+	return int(body.Row.Extent.w) == WATER_RIVER ? vec3(channel.xy, max(water.y, 0.02)) : vec3(0.0);
+}
+
 // How far off water `distance_` metres from the eye counts as. With parallel rays the
 // eye stands far behind the camera, and only what the picture shows counts.
 float WaterAway(float distance_) {

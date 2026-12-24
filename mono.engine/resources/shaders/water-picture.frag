@@ -61,7 +61,8 @@ void main() {
 	shown *= sheet.Cover;
 	if (shown < 0.004) discard;
 	bool under = WaterFromInside(waveNormal, eye, inWorld, inWater.y, sheet);
-	vec3 normal = WaterMicroNormal(inWorld, waveNormal, inFlow.xz, body.Row.Wind.xy, view.Row.Images.y,
+	vec3 channel = WaterChannel(inChannel, inWater);
+	vec3 normal = WaterMicroNormal(inWorld, waveNormal, inFlow.xz, channel, body.Row.Wind.xy, view.Row.Images.y,
 		view.Row.Eye.w, rippled, body.Row.Look.z * (1.0 + inFlow.w * 2.0));
 
 	vec3 toSun = -normalize(view.Row.Sun.xyz);
@@ -85,7 +86,7 @@ void main() {
 		float stirred = WaterStirred(footprint);
 		// These two are the main surface's.
 		// The ripples a pixel cannot hold, on top of what else is in it.
-		float ripples = WaterMicroSpread(inWorld.xz, body.Row.Wind.xy, view.Row.Eye.w, rippled,
+		float ripples = WaterMicroSpread(inWorld.xz, inFlow.xz, channel, body.Row.Wind.xy, view.Row.Eye.w, rippled,
 			body.Row.Look.z * (1.0 + inFlow.w * 2.0));
 		float spread = clamp(0.03 + 0.25 * body.Row.Look.y + 0.05 * sqrt(footprint) + 0.06 * stirred, 0.0, 0.18);
 		spread = min(sqrt(spread * spread + 0.5 * ripples * ripples), 0.3);

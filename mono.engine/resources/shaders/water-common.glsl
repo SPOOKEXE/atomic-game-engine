@@ -103,7 +103,8 @@ struct WaterSection {
 	// xyz the way it runs, w white water.
 	vec4 Along;
 	// x metres along the river, y metres below the lip of the fall it is part of or comes
-	// from, z foam brought down from there, w unused.
+	// from, z foam brought down from there, w metres the middle of the water stands below
+	// `Centre`, and less toward the banks as the depth is.
 	vec4 Way;
 };
 

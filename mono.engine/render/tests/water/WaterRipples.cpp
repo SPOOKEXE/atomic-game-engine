@@ -41,6 +41,9 @@ namespace {
 		glm::vec4 Moving{};
 		// Rain, seconds, the footprint of a pixel and the strength.
 		glm::vec4 Setup{0, 0, 0.005f, 1};
+		// Metres every place is moved along a channel that runs along X and across it, and
+		// how deep it is, 0 for open water.
+		glm::vec4 Channel{};
 	};
 
 	std::string ShaderText(const char *name) {
@@ -61,16 +64,18 @@ namespace {
 		return R"(#version 450
 layout(local_size_x = 64) in;
 layout(std430, set = 1, binding = 0) writeonly buffer Results { vec4 Values[]; } results;
-layout(set = 2, binding = 0) uniform Inputs { vec4 Moving; vec4 Setup; } inputs;
+layout(set = 2, binding = 0) uniform Inputs { vec4 Moving; vec4 Setup; vec4 Channel; } inputs;
 )" + ripples +
 			   R"(
 void main() {
 	uint index = gl_GlobalInvocationID.x;
 	vec3 place = vec3(float(index % 64u), 0.0, float(index / 64u)) * 3.77 - vec3(120.0, 0.0, 120.0);
+	vec3 channel = inputs.Channel.z > 0.0 ? vec3(place.xz + inputs.Channel.xy, inputs.Channel.z) : vec3(0.0);
 	results.Values[index] = vec4(
-		WaterMicroNormal(place, vec3(0.0, 1.0, 0.0), inputs.Moving.zw, inputs.Moving.xy, inputs.Setup.x,
-			inputs.Setup.y, inputs.Setup.z, inputs.Setup.w),
-		WaterMicroSpread(place.xz, inputs.Moving.xy, inputs.Setup.y, inputs.Setup.z, inputs.Setup.w));
+		WaterMicroNormal(place, vec3(0.0, 1.0, 0.0), inputs.Moving.zw, channel, inputs.Moving.xy,
+			inputs.Setup.x, inputs.Setup.y, inputs.Setup.z, inputs.Setup.w),
+		WaterMicroSpread(place.xz, inputs.Moving.zw, channel, inputs.Moving.xy, inputs.Setup.y,
+			inputs.Setup.z, inputs.Setup.w));
 }
 )";
 	}
@@ -172,8 +177,8 @@ TEST_CASE("ripples follow the wind, wrap with the clock and fade into roughness"
 	std::unique_ptr<SDL_GPUComputePipeline, decltype(release)> pipeline(RipplePipeline(device), release);
 	INFO(SDL_GetError());
 	REQUIRE(pipeline);
-	const auto probe = [&](glm::vec4 moving, glm::vec4 setup) {
-		return ProbeRipples(device, pipeline.get(), {moving, setup});
+	const auto probe = [&](glm::vec4 moving, glm::vec4 setup, glm::vec4 channel = {}) {
+		return ProbeRipples(device, pipeline.get(), {moving, setup, channel});
 	};
 	// Mean square slopes: along X, along Z, and those a pixel cannot show.
 	const auto slopes = [](const std::vector<glm::vec4> &rows) {
@@ -234,6 +239,37 @@ TEST_CASE("ripples follow the wind, wrap with the clock and fade into roughness"
 		CHECK(wrapped < frame * 0.1f);
 		CHECK(later > frame);
 	}
+
+	// A creek stirs itself: the faster and shallower the rougher, and a deep slow river
+	// next to not at all.
+	const auto channel = [&](float speed, float depth, float footprint = 0.002f) {
+		const glm::dvec3 found = slopes(probe({0, 0, speed, 0}, {0, 77, footprint, 1}, {0, 0, depth, 0}));
+		INFO(speed << " m/s in " << depth << " m: " << found.x << ", " << found.y << ", " << found.z);
+		return found.x + found.y + found.z;
+	};
+	const double creek = channel(1.0f, 0.2f), pool = channel(0.4f, 0.6f), deep = channel(0.3f, 4.0f);
+	CAPTURE(creek, pool, deep);
+	CHECK(creek > pool * 2.0);
+	CHECK(pool > deep);
+	CHECK(deep < 0.001);
+	// As rough from far off, where no wave of it is left to see.
+	for (const float footprint : {0.05f, 0.3f, 2.0f})
+		CHECK(channel(1.0f, 0.2f, footprint) == Catch::Approx(creek).epsilon(0.12));
+
+	const auto run = [&](float along, float across, float seconds, glm::vec4 moving = {0, 0, 1.2f, 0}) {
+		return probe(moving, {0, seconds, 0.002f, 1}, {along, across, 0.25f, 0});
+	};
+	const auto here = run(0, 0, 0);
+	// The metres along it start over at 1024, and the clock too, and neither shows.
+	const float step = apart(here, run(0.002f, 0, 0)), frame = apart(here, run(0, 0, 1.0f / 60.0f));
+	CAPTURE(step, frame);
+	CHECK(apart(here, run(1024, 0, 0)) < step * 0.1f);
+	CHECK(apart(here, run(0, 0, 1024)) < frame * 0.1f);
+	// Nowhere is there an edge: two millimetres on it is the same water, also over the
+	// seams between its patches, and a current a little faster is a little different.
+	CHECK(step < 0.05f);
+	CHECK(apart(here, run(0, 0.002f, 0)) < 0.05f);
+	CHECK(apart(here, run(0, 0, 0, {0, 0, 1.201f, 0})) < 0.02f);
 }
 
 TEST_CASE("a lake shows its wind and one unbroken path of sun", "[render][gpu][water][.]") {

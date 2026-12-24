@@ -91,13 +91,24 @@ void main() {
 	if (motion.Clock.x <= 0.0) return;
 	// The ripples of `WaterMicroNormal`, with what a current stirs up.
 	float strength = body.Row.Look.z * (1.0 + inFlow.w * 2.0);
-	float stress = RippleWindStress(RippleWind(inWorld.xz, body.Row.Wind.xy, view.Row.Eye.w, rippled)) +
-				   0.006 * clamp(length(inFlow.xz) * 0.6 - 0.1, 0.0, 1.0);
+	float current = length(inFlow.xz);
+	vec3 channel = WaterChannel(inChannel, inWater);
+	float stress = RippleWindStress(RippleWind(inWorld.xz, body.Row.Wind.xy, view.Row.Eye.w, rippled)) *
+					   ChannelCalm(channel, current) +
+				   0.006 * clamp(current * 0.6 - 0.1, 0.0, 1.0);
 	float metres = RIPPLE_LONGEST;
 	for (int index = 0; index < RIPPLE_BANDS; index++) {
 		float waveNumber = 6.2831853 / metres;
 		float moves = strength * RippleSeen(metres, rippled) * Turned(sqrt(9.81 * waveNumber));
 		slopes += moves * moves * RippleBandSlope(waveNumber, stress);
+		metres *= RIPPLE_STEP;
+	}
+	// Those that stand in a channel only sway.
+	metres = STANDING_LONGEST;
+	for (int index = 0; index < STANDING_BANDS && channel.z > 0.0; index++) {
+		float waveNumber = 6.2831853 / metres;
+		float moves = strength * RippleSeen(metres, rippled) * Turned(0.2 * sqrt(9.81 * waveNumber));
+		slopes += moves * moves * StandingBandSlope(waveNumber, current, channel.z);
 		metres *= RIPPLE_STEP;
 	}
 	outMark = smoothstep(CALM, ROUGH, sqrt(slopes));

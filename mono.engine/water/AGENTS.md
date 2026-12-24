@@ -36,7 +36,11 @@ guide.
   uses the same. With heights in the curve a fall runs out past its foot and back.
 - Only the surface of a fall leaves that line. It follows the arc of falling water,
   which is over the straight line everywhere, so a bed dug on the line stays behind it.
-- `Way`, `Fallen` and `Foam` are the same in both pieces that share a cross-section.
+- Water sinks toward the lip of a fall by `ChannelSection::Dip`, most in the middle and
+  not at all at the banks. `At` and `water-surface.vert` take it off in the same way.
+  `Centre` and `Depth` stay as they came, so what goes over the edge in a second is still
+  `Speed` times `Depth`.
+- `Way`, `Fallen`, `Foam` and `Dip` are the same in both pieces that share a cross-section.
   Refuse one that is counted from the start of a piece.
 - A piece makes its sections when it is first asked, on any thread. They depend on
   the points alone, so two threads that make them at once make the same. Refuse

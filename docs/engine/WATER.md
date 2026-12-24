@@ -57,9 +57,10 @@ Waves fade out over `ShoreFade` metres toward the edge of a `Rectangle` or an `E
 Each `WaterPoint` is the middle of the surface at one place, with a `Width`, a `Depth` and a `Speed`. The channel is a
 smooth line through them. Water turns white where it is steep and fast, so a waterfall is two points close together with
 a drop between them. The water leaves the first of them level and falls in an arc to the second, however far the points
-before and after them are. It is clear at the lip, whitens as it falls and tears into strands: early where little water
-comes down, late where much does. The foam it beats up floats on for a few metres past the foot. A long slide with points on
-its way down is bent only over its lip and follows its points below that.
+before and after them are. Toward the lip it runs faster and sinks, by half its depth in the middle and not at the
+banks, so the edge follows the bed. It is clear at the lip, whitens as it falls and tears into strands: early where little
+water comes down, late where much does. The foam it beats up floats on for a few metres past the foot. A long slide with
+points on its way down is bent only over its lip and follows its points below that.
 
 To dig a bed for it from a script, take the same line: `Spline.new(places, "CatmullRom")` with every `Y` at 0, and the
 height, width and depth straight between two points by the same share. `Water.luau` does. Under a fall that bed lies behind
@@ -161,6 +162,9 @@ drawn and never felt: nothing floats higher for them.
   along its `WaveDirection`. A `Calm` or a `Swell` is then smooth, unless it has a current.
 - With no wind the water is a mirror. The first ripples show at 1 to 2 m/s, and they grow with the wind.
 - Gusts run over the water with the wind, as patches tens of metres wide that are darker and rougher.
+- In a `River` that is fast for its depth, ripples stand against the current and stay where they are, in threads along
+  the channel. A creek 20 cm deep shows them from about 0.6 m a second, and a river a metre deep only from about 1.3. The wind has less
+  hold on such water.
 - Ripples and waves too far off to see one by one widen the sun's path instead, so far water does not flicker.
 - `Ripples` scales all of it, rain rings too. 0 takes them away.
 

@@ -437,7 +437,7 @@ namespace engine::render {
 							{{centre.X, centre.Y, centre.Z, section.HalfWidth},
 							 {section.Right.X, section.Right.Z, section.Depth, section.Speed},
 							 {section.Along.X, section.Along.Y, section.Along.Z, section.Rapids},
-							 {section.Way, section.Fallen, section.Foam, 0.0f}}
+							 {section.Way, section.Fallen, section.Foam, section.Dip}}
 						);
 					}
 				}

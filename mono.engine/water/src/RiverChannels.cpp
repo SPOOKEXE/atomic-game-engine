@@ -31,6 +31,13 @@ namespace engine::water {
 		constexpr float LONGEST_FOAM = 8.0f;
 		// Metres below a fall or rapids where none of their foam is left to see.
 		constexpr float FOAM_REACH = 4.0f * LONGEST_FOAM;
+		// Water over an edge is 0.715 times as deep as where it runs at critical depth (Rouse
+		// 1936), and still water behind the edge stands 1.5 times that depth over it. So it
+		// sinks by this share of the depth it came with.
+		constexpr float LIP_SHARE = 0.52f;
+		// It begins to this many depths before the edge, and never further off than that.
+		constexpr float LIP_DEPTHS = 4.0f;
+		constexpr float LONGEST_LIP = 20.0f;
 		// Less than this apart in plan, in metres, and two places are one over the other.
 		constexpr float PLUMB_METRES = 1.0e-4f;
 
@@ -82,6 +89,26 @@ namespace engine::water {
 		// leaves the lip level.
 		float DropAt(float share, float arc) {
 			return share + (share * share - share) * arc;
+		}
+
+		// Whether the water between a point and the next is a fall.
+		bool Falls(std::span<const ChannelPoint> points, uint32_t segment) {
+			return FallOf(points[segment], points[segment + 1]) > 0.5f;
+		}
+
+		// How far the water sinks at the lip of the fall that leaves point `lip`, in metres. A
+		// low step sinks it by half its own height at most, so that it still runs down.
+		float DipOf(std::span<const ChannelPoint> points, uint32_t lip, float height, float level) {
+			const float depth = std::max(points[lip].Shape.Depth + level, 0.0f);
+			return std::min(LIP_SHARE * depth, 0.5f * height);
+		}
+
+		// Metres from the lip of a fall down to where it ends. It may have points on its way.
+		float HeightOf(std::span<const ChannelPoint> points, uint32_t lip) {
+			uint32_t foot = lip + 1;
+			while (foot + 1 < points.size() && Falls(points, foot))
+				foot++;
+			return points[lip].Position.Y - points[foot].Position.Y;
 		}
 
 		// The four points one segment of the curve depends on, in plan. With their heights
@@ -340,20 +367,31 @@ namespace engine::water {
 			const float high = a.Position.Y - piece.Place.Y, low = b.Position.Y - piece.Place.Y;
 			section.Centre.Y = high + (low - high) * DropAt(share, ArcOf(points, segment)) + Rise;
 			section.Way = wayAt(segment, index);
-			if (FallOf(a, b) > 0.5f) {
+			section.HalfWidth = (a.Shape.Width + (b.Shape.Width - a.Shape.Width) * share) * 0.5f;
+			section.Depth = std::max(a.Shape.Depth + (b.Shape.Depth - a.Shape.Depth) * share + Rise, 0.0f);
+			section.Speed = a.Shape.Speed + (b.Shape.Speed - a.Shape.Speed) * share;
+			if (Falls(points, segment)) {
 				// A fall may have points on its way down.
 				uint32_t lip = segment;
-				while (lip > 0 && FallOf(points[lip - 1], points[lip]) > 0.5f)
+				while (lip > 0 && Falls(points, lip - 1))
 					lip--;
 				section.Fallen = points[lip].Position.Y - piece.Place.Y + Rise - section.Centre.Y;
 				foot = ways[segment + 1];
 				height = points[lip].Position.Y - b.Position.Y;
-			} else if (section.Way - foot < FOAM_REACH) {
-				section.Fallen = height;
+				// Gone by the foot, where it meets the water below at its height.
+				const float whole = HeightOf(points, lip);
+				section.Dip = DipOf(points, lip, whole, Rise) * std::max(1.0f - section.Fallen / whole, 0.0f);
+			} else {
+				if (section.Way - foot < FOAM_REACH) section.Fallen = height;
+				const float reach = std::min(LIP_DEPTHS * section.Depth, LONGEST_LIP);
+				for (uint32_t lip = segment + 1; lip < segments && ways[lip] - section.Way < reach; lip++) {
+					if (!Falls(points, lip)) continue;
+					section.Dip = DipOf(points, lip, HeightOf(points, lip), Rise) *
+								  EaseBetween(1.0f - (ways[lip] - section.Way) / reach);
+					break;
+				}
 			}
-			section.HalfWidth = (a.Shape.Width + (b.Shape.Width - a.Shape.Width) * share) * 0.5f;
-			section.Depth = std::max(a.Shape.Depth + (b.Shape.Depth - a.Shape.Depth) * share + Rise, 0.0f);
-			section.Speed = a.Shape.Speed + (b.Shape.Speed - a.Shape.Speed) * share;
+			section.Dip = std::min(section.Dip, LIP_SHARE * section.Depth);
 			made.push_back(section);
 			segmentOf.push_back(segment);
 		}
@@ -369,8 +407,7 @@ namespace engine::water {
 			float slope = flat > PLUMB_METRES ? std::max(-run3.Y / flat, 0.0f) : FALL_SLOPE;
 			// Water is as calm at the lip of a fall as it came there.
 			const uint32_t at = segmentOf[index];
-			if (from + index == before[at] && FallOf(points[at], points[at + 1]) > 0.5f &&
-				(at == 0 || FallOf(points[at - 1], points[at]) <= 0.5f)) {
+			if (from + index == before[at] && Falls(points, at) && (at == 0 || !Falls(points, at - 1))) {
 				const Vector3 came = section.Centre - before3;
 				const float level3 = std::hypot(came.X, came.Z);
 				slope = level3 > PLUMB_METRES ? std::max(-came.Y / level3, 0.0f) : 0.0f;
@@ -446,7 +483,8 @@ namespace engine::water {
 				const float side = offX * right.X + offZ * right.Z;
 				nearest = squared;
 				inStretch = RiverSpot{
-					.SurfaceY = piece.Place.Y + mix(a.Centre.Y, b.Centre.Y),
+					.SurfaceY = piece.Place.Y + mix(a.Centre.Y, b.Centre.Y) -
+								ChannelSection::DipAt(mix(a.Dip, b.Dip), side, half),
 					.HalfWidth = half,
 					.Depth = mix(a.Depth, b.Depth),
 					.Speed = mix(a.Speed, b.Speed),
