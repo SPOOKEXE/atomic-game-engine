@@ -28,6 +28,8 @@ layout(set = 2, binding = 0) uniform sampler2D sceneImage;
 layout(set = 2, binding = 1) uniform sampler2D sceneDepth;
 layout(set = 2, binding = 2) uniform sampler2D environmentImage;
 layout(set = 2, binding = 3) uniform sampler2D shadowImage;
+layout(set = 2, binding = 4) uniform sampler2DArray shoreNow;
+layout(set = 2, binding = 5) uniform sampler2DArray shoreLast;
 
 layout(set = 3, binding = 0) uniform View {
 	WaterView Row;
@@ -144,15 +146,16 @@ void main() {
 	float footprint = WaterFootprint(distance_, eye), rippled = WaterRippleFootprint(distance_, eye);
 
 	vec4 grain = WaterGrain(distance_, eye, footprint);
-	WaterSurface wave = WaterWaves(inRest, int(body.Row.Flow.w), inWater.x, grain);
-	vec3 waveNormal = WaterWaveNormal(inNormal, wave.Normal);
+	WaterShoreSurface over = WaterWavesOver(inRest, inWater.x, grain, 0.0);
+	vec3 waveNormal = WaterWaveNormal(inNormal, over.Wave.Normal);
 	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y);
 	shown *= sheet.Cover;
 	if (shown < 0.004) discard;
 	bool under = WaterFromInside(waveNormal, eye, inWorld, inWater.y, sheet);
 
 	vec2 flow = inFlow.xz;
-	vec3 normal = WaterMicroNormal(inWorld, waveNormal, flow, body.Row.Wind.xy, view.Row.Images.y, view.Row.Eye.w,
+	vec3 channel = WaterChannel(inChannel, inWater);
+	vec3 normal = WaterMicroNormal(inWorld, waveNormal, flow, channel, body.Row.Wind.xy, view.Row.Images.y, view.Row.Eye.w,
 		rippled, body.Row.Look.z * (1.0 + inFlow.w * 2.0));
 
 	vec3 toSun = -normalize(view.Row.Sun.xyz);
@@ -187,7 +190,7 @@ void main() {
 	} else {
 		float stirred = WaterStirred(footprint);
 		// The ripples a pixel cannot hold, on top of what else is in it.
-		float ripples = WaterMicroSpread(inWorld.xz, body.Row.Wind.xy, view.Row.Eye.w, rippled,
+		float ripples = WaterMicroSpread(inWorld.xz, flow, channel, body.Row.Wind.xy, view.Row.Eye.w, rippled,
 			body.Row.Look.z * (1.0 + inFlow.w * 2.0));
 		float spread = clamp(0.03 + 0.25 * body.Row.Look.y + 0.05 * sqrt(footprint) + 0.06 * stirred, 0.0, 0.18);
 		spread = min(sqrt(spread * spread + 0.5 * ripples * ripples), 0.3);
@@ -241,7 +244,7 @@ void main() {
 
 		// The sun's glitter: ripples and waves a pixel cannot hold spread it instead.
 		float roughness = WaterRoughness(inFlow.w, footprint, stirred,
-			ripples * ripples + WaterLostSlope(int(body.Row.Flow.w), inWater.x, grain));
+			ripples * ripples + WaterLostSlope(over, int(body.Row.Flow.w), inWater.x, grain));
 		colour += sunlight * SunGlitter(normal, eye, toSun, lit, roughness);
 
 		float shoreDepth = DEEPEST;
@@ -253,7 +256,7 @@ void main() {
 		float film = int(body.Row.Extent.w) == WATER_CELLS ? FLOOD_FILM : FILM;
 		shown *= mix(smoothstep(0.0, film, shoreDepth), 1.0,
 			max(smoothstep(20.0, 60.0, WaterAway(distance_)), max(sheet.Share, sheet.Bent)));
-		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, wave.Crowding,
+		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, over,
 			shoreDepth, sunlight, toSun);
 		colour = mix(colour, foam.rgb, foam.a);
 		pictured *= 1.0 - foam.a;

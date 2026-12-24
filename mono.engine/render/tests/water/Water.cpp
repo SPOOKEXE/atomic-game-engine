@@ -545,6 +545,39 @@ TEST_CASE(
 	CHECK(foot > further + 20.0);
 	CHECK(further > gone);
 	CHECK(std::fabs(gone) < 3.0);
+
+	// From under the lip, against a wall far behind, the top edge of the water hangs lower in
+	// the middle than at the banks: 0.21 m by the depth of 0.4 m, seen from 14 m.
+	scene.Rows[1].Frame.Position = {0, 0, -80};
+	scene.Rows[1].HalfExtent = {90, 60, 1};
+	scene.Rows[1].Tint = {.9f, .9f, .9f};
+	scene.Seen.Camera.FieldOfViewRadians = 0.42f;
+	scene.Store.GetMutable<scene::WaterWaves>(river)->Height = 0;
+	const test::CapturedImage hung = look({0, 5, -6}, {0, 8.6f, -20}, 1.0f, "top edge");
+	scene.Store.DestroyInstance(river);
+	scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+	const test::CapturedImage bare = scene.Draw("no water");
+	// Rows of pixels from the top to the first that the water changed.
+	const auto topOf = [&](double column) {
+		const auto x = static_cast<uint32_t>(column * WIDTH);
+		for (uint32_t y = 0; y < HEIGHT; y++) {
+			int apart = 0;
+			for (uint32_t channel = 0; channel < 3; channel++)
+				apart += std::abs(
+					std::to_integer<int>(hung.Bytes[y * hung.RowStrideBytes + x * 4 + channel]) -
+					std::to_integer<int>(bare.Bytes[y * bare.RowStrideBytes + x * 4 + channel])
+				);
+			if (apart > 9) return static_cast<double>(y);
+		}
+		return static_cast<double>(HEIGHT);
+	};
+	// 29 pixels a metre there, so 4.9 from the middle to 4.5 m beside it.
+	const double inMiddle = topOf(.5), atLeft = topOf(.5 - 4.5 / 10.9), atRight = topOf(.5 + 4.5 / 10.9);
+	CAPTURE(inMiddle, atLeft, atRight);
+	CHECK(inMiddle < HEIGHT * 0.8);
+	CHECK(std::fabs(atLeft - atRight) <= 1.0);
+	CHECK(inMiddle - 0.5 * (atLeft + atRight) > 3.0);
+	CHECK(inMiddle - 0.5 * (atLeft + atRight) < 7.0);
 }
 
 TEST_CASE("each body of water has the wind over it", "[render][gpu][water][.]") {

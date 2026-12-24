@@ -52,14 +52,43 @@ down, so small ripples cost a boat nothing.
 
 Waves fade out over `ShoreFade` metres toward the edge of a `Rectangle` or an `Ellipse`.
 
+## Shores
+
+An `Ocean` with `ShoreWaves` on lets the ground change its waves. `Size` X and Z are then the box, about the body's position,
+in which it looks for a shore. Outside of it the sea is as open as before, and nobody sees where the box ends.
+
+- Waves turn toward the shore as the water gets shallow, crowd together, steepen and break. A reef or a bar breaks them
+  further out, and the water behind it is calm. So is the lee side of an island.
+- On a gentle beach a thin sheet runs up and back, and a steep one is climbed higher, as measured on natural beaches
+  ([Stockdon and others, 2006](https://pubs.usgs.gov/publication/70030520)). At a cliff or a wall the water goes up and down
+  the face of it.
+- Water washes over a rock that stands a little over the still water, and leaves it dry between two waves.
+- What floats goes with the same waves, and `GetSurfaceAt` finds no water where the ground is dry at that moment. That
+  holds for a cave or a cellar under an island in the box too: it is dry.
+
+Ground is everything that stands still and collides, and the smooth terrain, seen from straight above. What moves is no
+ground. A bridge or a pier with a closed deck hides the water under it and counts as land, so switch `CanQuery` off on its
+parts. The server looks at the ground in turns, a little each tick. It finds what you build or dig within some seconds, and
+the new shore takes over from the old one in about four more. Changes under 1.5 cm are left out. A client needs no ground of
+its own: it gets the heights with the body.
+
+A map has at most 512 cells a side, of the `CellSize` of the body's `WaterCells` or larger where the box is too wide for
+that. A box of 200 m has cells of half a metre at best, and one of 2 km has cells of 4 m, which smooths rocks away. Make the
+box as large as the island and its shallows, with about a seventh of it open sea on each side.
+
+A `Swell` is made for its one direction. A `WindSea` has four, along the axes, so its waves may turn with the wind at once,
+and no boat jumps. A part that floats in the box costs about half as much again as one at sea: a water step took 29 ms for
+1,000 boxes on a shore and 19 ms for 1,000 at sea, with 12 waves, on a Ryzen 9 9900X that was busy with other work.
+
 ## Rivers
 
 Each `WaterPoint` is the middle of the surface at one place, with a `Width`, a `Depth` and a `Speed`. The channel is a
 smooth line through them. Water turns white where it is steep and fast, so a waterfall is two points close together with
 a drop between them. The water leaves the first of them level and falls in an arc to the second, however far the points
-before and after them are. It is clear at the lip, whitens as it falls and tears into strands: early where little water
-comes down, late where much does. The foam it beats up floats on for a few metres past the foot. A long slide with points on
-its way down is bent only over its lip and follows its points below that.
+before and after them are. Toward the lip it runs faster and sinks, by half its depth in the middle and not at the
+banks, so the edge follows the bed. It is clear at the lip, whitens as it falls and tears into strands: early where little
+water comes down, late where much does. The foam it beats up floats on for a few metres past the foot. A long slide with
+points on its way down is bent only over its lip and follows its points below that.
 
 To dig a bed for it from a script, take the same line: `Spline.new(places, "CatmullRom")` with every `Y` at 0, and the
 height, width and depth straight between two points by the same share. `Water.luau` does. Under a fall that bed lies behind
@@ -161,6 +190,9 @@ drawn and never felt: nothing floats higher for them.
   along its `WaveDirection`. A `Calm` or a `Swell` is then smooth, unless it has a current.
 - With no wind the water is a mirror. The first ripples show at 1 to 2 m/s, and they grow with the wind.
 - Gusts run over the water with the wind, as patches tens of metres wide that are darker and rougher.
+- In a `River` that is fast for its depth, ripples stand against the current and stay where they are, in threads along
+  the channel. A creek 20 cm deep shows them from about 0.6 m a second, and a river a metre deep only from about 1.3. The wind has less
+  hold on such water.
 - Ripples and waves too far off to see one by one widen the sun's path instead, so far water does not flicker.
 - `Ripples` scales all of it, rain rings too. 0 takes them away.
 
@@ -176,5 +208,7 @@ An island or a wall gives no shelter. The wind blows as hard behind it, and ther
 | simulated bodies in one world | 8 |
 | parts that make waves in one simulated body | 64, the largest first. The rest still float. |
 | sources feeding one simulated body | 16 |
+| oceans with `ShoreWaves` in one world | 2 |
+| cells along one side of a shore's box | 512 |
 
 There is one surface over any place, so water does not curl over or stack. Characters do not swim.

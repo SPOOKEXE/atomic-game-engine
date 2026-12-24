@@ -1,12 +1,11 @@
 // Where a surface is and what a pixel of it can show, for every pass that draws one.
 //
-// Before this, declare the uniform blocks `view`, `body` and `waves`.
+// Before this, declare the uniform block `view` and what water-waves.glsl asks for.
 
 #ifndef WATER_SHAPE_GLSL
 #define WATER_SHAPE_GLSL
 
-#define WATER_WAVE(index) WaterWave(waves.Row[index].Shape, waves.Row[index].Motion)
-#include "engine-water.glsl"
+#include "water-waves.glsl"
 
 // How much of the surface is there: nothing outside its shore, on dry cells and where
 // another body draws it, and less where a river fades into the water it runs into.
@@ -17,6 +16,12 @@ float WaterShown(vec2 rest, vec3 water) {
 		return 0.0;
 	if (kind == WATER_CELLS && (water.y < 1e-3 || water.x > 0.999)) return 0.0;
 	return kind == WATER_RIVER ? 1.0 - WaterJoined(body.Row, vec3(rest.x, water.z, rest.y), water.x) : 1.0;
+}
+
+// Where in its channel water is, for its ripples, from what `water-surface.vert` hands
+// over. Zero on every other water.
+vec3 WaterChannel(vec4 channel, vec3 water) {
+	return int(body.Row.Extent.w) == WATER_RIVER ? vec3(channel.xy, max(water.y, 0.02)) : vec3(0.0);
 }
 
 // How far off water `distance_` metres from the eye counts as. With parallel rays the

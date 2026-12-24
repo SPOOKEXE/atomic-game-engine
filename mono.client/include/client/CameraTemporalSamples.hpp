@@ -15,6 +15,8 @@
 #include <unordered_map>
 
 namespace client {
+	// The frame number and cut of every camera, kept a view slot at a time. One for the whole
+	// client, asked once a frame before anything draws.
 	class CameraTemporalSamples {
 	  public:
 		// Sets `CameraTemporalSequence` and `CameraCut` of each view about to be drawn. A cut is a

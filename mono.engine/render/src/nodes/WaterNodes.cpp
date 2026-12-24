@@ -55,6 +55,9 @@ namespace engine::render {
 		// The surface in mirrors, doorways and wormhole cubes, as profiles name it.
 		const core::Name PICTURE_PASS("water-pictures");
 
+		// The images `water-waves.glsl` reads: the shore map of a body and the one before it.
+		constexpr uint32_t SHORE_IMAGES = 2;
+
 		struct UnderwaterStep {
 			glm::vec4 Pass{};
 		};
@@ -90,9 +93,9 @@ namespace engine::render {
 			if (water.SurfaceTried) return water.Surface != nullptr && water.Shore != nullptr;
 			water.SurfaceTried = true;
 			SDL_GPUShader *vertex =
-				state.LoadShader("water-surface.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 2);
+				state.LoadShader("water-surface.vert", SDL_GPU_SHADERSTAGE_VERTEX, SHORE_IMAGES, 3, 2);
 			SDL_GPUShader *fragment =
-				state.LoadShader("water-surface.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 4);
+				state.LoadShader("water-surface.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4 + SHORE_IMAGES, 4);
 			if (vertex != nullptr && fragment != nullptr) {
 				std::array<SDL_GPUColorTargetDescription, 2> targets{};
 				targets[0].format = lit;
@@ -148,9 +151,9 @@ namespace engine::render {
 		bool EnsurePicturePipeline(RendererAccess::Impl &state, WaterResources &water) {
 			if (std::exchange(water.PictureTried, true)) return water.Picture != nullptr;
 			SDL_GPUShader *vertex =
-				state.LoadShader("water-surface.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 2);
+				state.LoadShader("water-surface.vert", SDL_GPU_SHADERSTAGE_VERTEX, SHORE_IMAGES, 3, 2);
 			SDL_GPUShader *fragment =
-				state.LoadShader("water-picture.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 4);
+				state.LoadShader("water-picture.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2 + SHORE_IMAGES, 4);
 			if (vertex != nullptr && fragment != nullptr) {
 				SDL_GPUColorTargetDescription target{};
 				target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
@@ -185,9 +188,9 @@ namespace engine::render {
 		) {
 			if (std::exchange(water.MotionTried, true)) return water.Motion != nullptr;
 			SDL_GPUShader *vertex =
-				state.LoadShader("water-surface.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 2);
+				state.LoadShader("water-surface.vert", SDL_GPU_SHADERSTAGE_VERTEX, SHORE_IMAGES, 3, 2);
 			SDL_GPUShader *fragment =
-				state.LoadShader("water-motion.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 4);
+				state.LoadShader("water-motion.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1 + SHORE_IMAGES, 4);
 			if (vertex != nullptr && fragment != nullptr) {
 				std::array<SDL_GPUColorTargetDescription, 2> targets{};
 				for (size_t index = 0; index < formats.size(); ++index)
@@ -296,9 +299,30 @@ namespace engine::render {
 			}
 		}
 
-		// Draws every body in sight of `view` into `pass`, whose pipeline, samplers,
-		// viewport and fourth fragment block are set. Rivers last, over the water their
-		// mouths fade into.
+		// Puts the shore of `body` into `row` and its images behind the first
+		// `firstImage` samplers of the fragment shader.
+		void BindShore(
+			SDL_GPURenderPass *pass,
+			const WaterResources &water,
+			const water::CompiledWater &body,
+			SDL_GPUSampler *sampler,
+			uint32_t firstImage,
+			bool forVertices,
+			WaterBodyRow &row
+		) {
+			std::array<SDL_GPUTexture *, SHORE_IMAGES> images{};
+			row.Shore = water.ShoreRowOf(body.Shore, images);
+			const std::array<SDL_GPUTextureSamplerBinding, SHORE_IMAGES> bound{
+				SDL_GPUTextureSamplerBinding{images[0], sampler},
+				SDL_GPUTextureSamplerBinding{images[1], sampler}
+			};
+			if (forVertices) SDL_BindGPUVertexSamplers(pass, 0, bound.data(), SHORE_IMAGES);
+			SDL_BindGPUFragmentSamplers(pass, firstImage, bound.data(), SHORE_IMAGES);
+		}
+
+		// Draws every body in sight of `view` into `pass`, whose pipeline, viewport, fourth
+		// fragment block and first `ownImages` samplers are set. Rivers last, over the water
+		// their mouths fade into.
 		//
 		// @param viewProjection The matrix `view` was made of.
 		void DrawSurfaces(
@@ -308,6 +332,8 @@ namespace engine::render {
 			const WaterSet &set,
 			const WaterViewRow &view,
 			const glm::mat4 &viewProjection,
+			SDL_GPUSampler *nearest,
+			uint32_t ownImages,
 			FrameResult &result
 		) {
 			const Vector3 eye{view.Eye.x, view.Eye.y, view.Eye.z};
@@ -337,6 +363,7 @@ namespace engine::render {
 					river || simulated
 						? 0
 						: PlaceWaterGrid(row, draw.Kind, WaterEye(viewProjection, eye, row.Place.y, flat));
+				BindShore(pass, water, set.Field.Bodies[index], nearest, ownImages, true, row);
 				SDL_PushGPUVertexUniformData(command, 2, draw.Waves.data(), sizeof(draw.Waves));
 				SDL_PushGPUFragmentUniformData(command, 2, draw.Waves.data(), sizeof(draw.Waves));
 				if (river) {
@@ -501,13 +528,15 @@ namespace engine::render {
 		EnterNamedPass(context.Name);
 		const View &source = *Input.Source;
 		WaterSet &set = WorldOf(water, source);
-		if (!water.EnsureBuffers(Live.Command) || !water.UploadSections(
-													  Live.Command,
-													  set,
-													  Prepared.Matrices.ViewProjection,
-													  LensOf(Prepared.Uniforms),
-													  State->FrameCounter
-												  ))
+		if (!water.EnsureBuffers(Live.Command) ||
+			!water.UploadSections(
+				Live.Command,
+				set,
+				Prepared.Matrices.ViewProjection,
+				LensOf(Prepared.Uniforms),
+				State->FrameCounter
+			) ||
+			!water.UploadShores(Live.Command, set.Field, State->FrameCounter))
 			return true;
 		for (WaterCells &cells : set.Cells) {
 			// Stepped this frame, or drawn as it was sent.
@@ -632,7 +661,17 @@ namespace engine::render {
 		};
 		SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), static_cast<uint32_t>(samplers.size()));
 		SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
-		DrawSurfaces(Live.Command, pass, water, set, view, viewProjection, Result);
+		DrawSurfaces(
+			Live.Command,
+			pass,
+			water,
+			set,
+			view,
+			viewProjection,
+			nearest,
+			static_cast<uint32_t>(samplers.size()),
+			Result
+		);
 		SDL_EndGPURenderPass(pass);
 		return true;
 	}
@@ -660,7 +699,8 @@ namespace engine::render {
 		}
 		ENGINE_PROFILE_CAT("water motion", core::ProfileCategory::Render);
 		EnterNamedPass(context.Name);
-		const bool wet = WaterInSight() && State->Water->GridIndices != nullptr;
+		const bool wet =
+			WaterInSight() && State->Water->GridIndices != nullptr && State->Water->NoShore != nullptr;
 		const std::span<const SDL_GPUTextureFormat> drawn(formats.data(), count);
 		// The mark is cleared whatever is in sight, because the upscaler reads it.
 		SDL_GPURenderPass *pass =
@@ -691,7 +731,17 @@ namespace engine::render {
 				kept.ViewProjection, kept.PreviousViewProjection, {set.Step, 0.0f, 0.0f, 0.0f}
 			};
 			SDL_PushGPUFragmentUniformData(Live.Command, 3, &motion, sizeof(motion));
-			DrawSurfaces(Live.Command, pass, water, set, view, viewProjection, Result);
+			DrawSurfaces(
+				Live.Command,
+				pass,
+				water,
+				set,
+				view,
+				viewProjection,
+				State->Textures.PixelSampler(),
+				1,
+				Result
+			);
 		}
 		SDL_EndGPURenderPass(pass);
 		return true;
@@ -710,7 +760,8 @@ namespace engine::render {
 				Prepared.Matrices.ViewProjection,
 				LensOf(Prepared.Uniforms),
 				State->FrameCounter
-			))
+			) ||
+			!water.UploadShores(Live.Command, set.Field, State->FrameCounter))
 			return;
 		for (WaterCells &cells : set.Cells) {
 			const auto body = std::ranges::find(set.Field.Bodies, cells.Body, &water::CompiledWater::Body);
@@ -774,7 +825,17 @@ namespace engine::render {
 		};
 		SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), static_cast<uint32_t>(samplers.size()));
 		SDL_PushGPUFragmentUniformData(Live.Command, 3, set->Wakes.data(), sizeof(set->Wakes));
-		DrawSurfaces(Live.Command, pass, water, *set, view, viewProjection, Result);
+		DrawSurfaces(
+			Live.Command,
+			pass,
+			water,
+			*set,
+			view,
+			viewProjection,
+			State->Textures.PixelSampler(),
+			static_cast<uint32_t>(samplers.size()),
+			Result
+		);
 		if (around.IsValid()) EnterNamedPass(around);
 		State->ActivePipeline = {};
 		PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr, formats);
@@ -791,8 +852,12 @@ namespace engine::render {
 		WaterResources &water = *State->Water;
 		if (!std::exchange(water.UnderwaterTried, true)) {
 			const std::array formats{image.Format};
-			State->EnsureFullscreen(water.Absorb, "water-underwater.frag", 1, 4, formats, DARKEN);
-			State->EnsureFullscreen(water.Scatter, "water-underwater.frag", 1, 4, formats, ADD);
+			State->EnsureFullscreen(
+				water.Absorb, "water-underwater.frag", 1 + SHORE_IMAGES, 4, formats, DARKEN
+			);
+			State->EnsureFullscreen(
+				water.Scatter, "water-underwater.frag", 1 + SHORE_IMAGES, 4, formats, ADD
+			);
 		}
 		if (water.Absorb == nullptr || water.Scatter == nullptr) return true;
 
@@ -804,6 +869,8 @@ namespace engine::render {
 			body++;
 		if (body == set.Field.Bodies.size()) return true;
 		const WaterDraw &draw = set.Bodies[body];
+		if (water.NoShore == nullptr) return true;
+		WaterBodyRow row = draw.Row;
 		const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
 		WaterViewRow view = ViewRow(Prepared.Uniforms, viewProjection, set);
 		view.Screen = {
@@ -829,13 +896,14 @@ namespace engine::render {
 		SDL_SetGPUViewport(pass, &viewport);
 		const SDL_GPUTextureSamplerBinding sampled{linear.Texture, State->Textures.PixelSampler()};
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &view, sizeof(view));
-		SDL_PushGPUFragmentUniformData(Live.Command, 1, &draw.Row, sizeof(draw.Row));
 		SDL_PushGPUFragmentUniformData(Live.Command, 2, draw.Waves.data(), sizeof(draw.Waves));
 		for (const bool scatter : {false, true}) {
 			State->Graphics.Bind(
 				pass, scatter ? water.Scatter : water.Absorb, PackTargetFormats(image.Format)
 			);
 			SDL_BindGPUFragmentSamplers(pass, 0, &sampled, 1);
+			BindShore(pass, water, set.Field.Bodies[body], sampled.sampler, 1, false, row);
+			SDL_PushGPUFragmentUniformData(Live.Command, 1, &row, sizeof(row));
 			const UnderwaterStep step{{scatter ? 1.0f : 0.0f, found->WaveShare, found->RestHeight, 0.0f}};
 			SDL_PushGPUFragmentUniformData(Live.Command, 3, &step, sizeof(step));
 			SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);

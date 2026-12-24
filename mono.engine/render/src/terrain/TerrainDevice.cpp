@@ -687,7 +687,9 @@ namespace engine::render {
 		const TerrainView &ground = *view.Terrain;
 		Held &held = HoldOf(view, frame.Slot);
 		const world::WorldPoint at = world::WorldPointOf(ground.Origin, frame.Eye);
-		const std::array<double, 3> eye{at.X, at.Y, at.Z};
+		const float voxel = ground.Ground.VoxelSize;
+		const std::array<double, 3> anchor = TerrainAnchorOf({at.X, at.Y, at.Z}, voxel);
+		const std::array<double, 3> eye{anchor[0] * voxel, anchor[1] * voxel, anchor[2] * voxel};
 		held.Chunks.Update({ground.Ground, eye, ground.Horizon, ground.Detail});
 		SendChunks(state, command, held);
 		Rules = TerrainRulesFor(ground.Layers, eye);
@@ -701,18 +703,18 @@ namespace engine::render {
 		if (!Last.Settled) ArrivedFrame = state.FrameCounter;
 		if (chunks.empty()) return;
 
-		Eye = TerrainVector(frame.Eye);
+		Eye = TerrainVector(frame.Eye) + glm::vec3(eye[0] - at.X, eye[1] - at.Y, eye[2] - at.Z);
 		const float detail = held.Chunks.ShownDetail();
-		Morph = {2.0f * detail * float(scene::TERRAIN_CHUNK_CELLS), TerrainMorphStart(detail), 0.0f, 0.0f};
+		Morph = {2.0f * detail * float(scene::TERRAIN_CHUNK_CELLS), TerrainMorphStart(detail), voxel, 0.0f};
 		ChunkRows.clear();
 		ChunkBoxes.clear();
 		for (const TerrainChunks::Chunk *const chunk : chunks) {
-			const std::array<double, 3> corner =
-				scene::TerrainChunkCorner(chunk->Key, ground.Ground.VoxelSize);
+			const std::array<double, 3> corner = scene::TerrainChunkCorner(chunk->Key, voxel);
 			const glm::vec3 low(
 				float(corner[0] - eye[0]), float(corner[1] - eye[1]), float(corner[2] - eye[2])
 			);
-			ChunkRows.emplace_back(low, scene::TerrainCellSize(ground.Ground.VoxelSize, chunk->Key.Level));
+			const std::array<float, 4> row = TerrainChunkRow(chunk->Key, anchor);
+			ChunkRows.emplace_back(row[0], row[1], row[2], row[3]);
 			ChunkBoxes.push_back(
 				{low + TerrainVector(chunk->Surface.Bounds.Minimum),
 				 low + TerrainVector(chunk->Surface.Bounds.Maximum)}

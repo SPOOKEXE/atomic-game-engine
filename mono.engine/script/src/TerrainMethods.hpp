@@ -7,8 +7,8 @@
 // leaves the ground to the layers' own rules.
 //
 // Each change answers whether the ground took it: false on a Terrain that is
-// not `Smooth`, for a shape past 256 voxels a side, and past the end of the
-// lattice.
+// not `Smooth`, for a shape past 256 voxels a side (1024 for heights), and
+// past the end of the lattice.
 
 #include <span>
 
@@ -20,6 +20,7 @@ namespace engine::script {
 	//
 	// - `FillBall(centre, radius, layer?, blend?)` -> boolean
 	// - `FillBlock(centre, size, layer?, blend?)` -> boolean
+	// - `FillHeights(corner, spacing, columns, heights, layer?, blend?)` -> boolean
 	// - `DigBall(centre, radius, blend?)` -> boolean
 	// - `DigBlock(centre, size, blend?)` -> boolean
 	// - `SmoothBall(centre, radius, strength?)` -> boolean

@@ -283,6 +283,8 @@ namespace engine::render {
 			uint64_t Plants = 0;	// Walks over every batch of plants.
 			uint64_t Emitters = 0;	// Lists of emissive triangles.
 			uint64_t Materials = 0; // Looks for changed material rows.
+			uint64_t Refits = 0;	// Meshes that took a new pose.
+			uint64_t Refitted = 0;	// The triangles of those.
 			uint64_t Bytes = 0;		// Sent to the device's buffers.
 		};
 		Tally Done;
@@ -649,6 +651,10 @@ namespace engine::render {
 		SentRows<RayEmitter> SentLights;
 		// What uploads of an ordinary size go through, made once.
 		SDL_GPUTransferBuffer *Staging = nullptr;
+		uint32_t StagingBytes = 0;
+		// Whether an upload was lately larger than ordinary, and at which use the last one was.
+		bool Large = false;
+		uint64_t LargeAt = 0;
 		uint64_t Count = 0, Version = 1, GeometryVersion = 0;
 
 		// Makes coarser copies of meshes. Last, so it is gone before what it writes.

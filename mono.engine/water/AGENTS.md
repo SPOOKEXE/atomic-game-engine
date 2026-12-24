@@ -27,6 +27,23 @@ guide.
 - The sum of slopes stays under one. Past it the surface folds and the height over
   a place has more than one answer.
 
+## Shores
+
+- `EvaluateShore` and `WaterShoreWaves` in `engine-water-shore.glsl` are one function in
+  two languages, as `EvaluateWaves` is. The same GPU test compares them.
+- A `ShoreMap` has the same bits on every machine. Its bake uses sums, products, division
+  and the square root, and its file is built with `-ffp-contract=off`. Refuse a sine, an
+  `exp` or a `pow` there. `engine.water.shore-map` holds a hash of one map.
+- Only the authority looks at the ground. Every machine, the authority too, bakes from the
+  `WaterTile` rows, and a replica only once it has all that `WaterShore` counts. Refuse a
+  bake from ground a client happens to have.
+- Looking, sending and baking go by a budget a tick. Refuse a whole map in one.
+- The outer cells of a map are the open sea exactly, so the sides of the box never show.
+- A map is never changed. The next one takes over by a share, and the fields of the two are
+  blended before the surface is worked out once. Refuse a blend of two surfaces: between two
+  phases it lies flat, and a boat drops into it.
+- With `ShoreWaves` off nothing of this runs, and `At` is what it was.
+
 ## Rivers
 
 - `RiverChannels` never changes once made, and holds the only cross-sections there
@@ -36,7 +53,11 @@ guide.
   uses the same. With heights in the curve a fall runs out past its foot and back.
 - Only the surface of a fall leaves that line. It follows the arc of falling water,
   which is over the straight line everywhere, so a bed dug on the line stays behind it.
-- `Way`, `Fallen` and `Foam` are the same in both pieces that share a cross-section.
+- Water sinks toward the lip of a fall by `ChannelSection::Dip`, most in the middle and
+  not at all at the banks. `At` and `water-surface.vert` take it off in the same way.
+  `Centre` and `Depth` stay as they came, so what goes over the edge in a second is still
+  `Speed` times `Depth`.
+- `Way`, `Fallen`, `Foam` and `Dip` are the same in both pieces that share a cross-section.
   Refuse one that is counted from the start of a piece.
 - A piece makes its sections when it is first asked, on any thread. They depend on
   the points alone, so two threads that make them at once make the same. Refuse

@@ -230,7 +230,8 @@ TEST_CASE("layers lie by slope, height, distance and paint, near by and far off"
 
 TEST_CASE("a layer near water keeps to the bed and the banks of a river", "[render][terrain][gpu]") {
 	constexpr int WIDE = 640, HIGH = 360;
-	constexpr float NEAR = 3.0f, UP = 60.0f, FIELD = 0.6f;
+	// The edge wanders in waves of 16 and 64 metres, so the picture has to be wider than one.
+	constexpr float NEAR = 3.0f, UP = 160.0f, FIELD = 0.6f;
 	GroundWorld world(WIDE, HIGH);
 	world.Recipe().Generator = core::Name("Island");
 	world.Recipe().Seed = 7;
@@ -255,23 +256,41 @@ TEST_CASE("a layer near water keeps to the bed and the banks of a river", "[rend
 	const std::vector<uint8_t> picture = world.Take("layers-river.bmp");
 	const double metres = 2.0 * UP * std::tan(FIELD * 0.5) / HIGH;
 	size_t stones = 0, land = 0, wrong = 0;
+	// By whole metres from the water: how many pixels, and how many of stones.
+	std::array<std::array<size_t, 2>, 7> strip{};
 	for (int row = 0; row < HIGH; ++row)
 		for (int column = 0; column < WIDE; ++column) {
 			const double x = river->X + (column + 0.5 - WIDE * 0.5) * metres;
 			const double z = river->Z + (row + 0.5 - HIGH * 0.5) * metres;
 			scene::RiverShore shore;
 			const float away = ground.Rivers->ShoreAt(x, z, shore) ? shore.Away : 100.0f;
-			// The edge itself fades, and high banks are not where a level plane has them.
-			if (std::abs(away - NEAR - 0.5f) < 2.0f) continue;
+			// The strip is wider here and narrower there, its edge fades, and high banks are
+			// not where a level plane has them.
 			const uint8_t *pixel = &picture[size_t(row * WIDE + column) * 4];
 			const bool blue = pixel[2] > pixel[0];
+			if (away > 0.0f && away < 7.0f) {
+				++strip[size_t(away)][0];
+				strip[size_t(away)][1] += blue ? 1 : 0;
+				continue;
+			}
 			++(away < NEAR ? stones : land);
 			wrong += blue != (away < NEAR) ? 1 : 0;
 		}
 	INFO(stones << " pixels of stones, " << land << " of land, " << wrong << " wrong");
-	CHECK(stones > 10'000);
+	CHECK(stones > 5'000);
 	CHECK(land > 50'000);
 	CHECK(wrong < (stones + land) / 100);
+	// At one distance from the water there are stones in one place and none in another.
+	const auto covered = [&](size_t away) {
+		return double(strip[away][1]) / double(std::max<size_t>(strip[away][0], 1));
+	};
+	INFO(
+		covered(1) << ", " << covered(2) << ", " << covered(3) << ", " << covered(4)
+				   << " covered from 1, 2, 3 and 4 metres"
+	);
+	CHECK(covered(1) > 0.5);
+	CHECK(covered(2) < 0.95);
+	CHECK(covered(4) > 0.05);
 }
 
 TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is", "[render][terrain][gpu]") {

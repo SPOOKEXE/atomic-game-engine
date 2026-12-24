@@ -69,6 +69,15 @@ namespace engine::water {
 		// The white that rapids and falls upstream have left on the water, 0 to 1. It
 		// dies out on the way down.
 		float Foam = 0.0f;
+		// Metres the middle of the surface stands below `Centre`, where water speeds up
+		// toward an edge and thins. Less toward the banks, as the depth is.
+		float Dip = 0.0f;
+
+		// The same `side` metres from the middle, at most `HalfWidth`.
+		[[nodiscard]] static float DipAt(float dip, float side, float halfWidth) {
+			const float share = halfWidth > 0.0f ? side / halfWidth : 0.0f;
+			return dip * (1.0f - share * share);
+		}
 	};
 
 	// Some of a stretch's cross-sections. The last one is the first of the next piece.

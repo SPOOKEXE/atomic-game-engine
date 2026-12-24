@@ -108,6 +108,27 @@ namespace engine::render {
 		return std::min(std::max(0.7f, (width + 1.0f) / (2.0f * width) + 0.03f), 0.97f);
 	}
 
+	std::array<double, 3> TerrainAnchorOf(const std::array<double, 3> &eye, float voxelSize) {
+		// Fine enough that nobody sees it move, and coarse enough for 32 bits: 24 of them
+		// count its steps out to 262,144 voxels.
+		constexpr double STEPS = 64.0;
+		std::array<double, 3> anchor{};
+		for (size_t axis = 0; axis < 3; ++axis)
+			anchor[axis] = std::round(eye[axis] / voxelSize * STEPS) / STEPS;
+		return anchor;
+	}
+
+	std::array<float, 4>
+	TerrainChunkRow(const scene::TerrainChunkKey &key, const std::array<double, 3> &anchor) {
+		const double cell = double(1u << key.Level), side = scene::TERRAIN_CHUNK_CELLS * cell;
+		return {
+			float(key.X * side - anchor[0]),
+			float(key.Y * side - anchor[1]),
+			float(key.Z * side - anchor[2]),
+			float(cell)
+		};
+	}
+
 	TerrainChunks::TerrainChunks()
 		: Edits(std::make_shared<TerrainEditSums>()),
 		  Scope("terrain", parallel::TaskLane::Background, core::ProfileCategory::Terrain) {}

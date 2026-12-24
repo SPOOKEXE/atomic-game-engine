@@ -55,7 +55,7 @@ most 16. They lie over each other in the order of `Index`.
 | `SlopeBlend`, `HeightBlend` | How wide the ends of those ranges are. |
 | `From` | Metres from the camera at which it starts to show. |
 | `CrownSize` | Metres between the tree tops drawn on a layer with a `From`. 0 is an even cover. |
-| `NearWater` | Metres from the edge of a river or pond that it covers, with the bed. At most 5. 0 is everywhere. |
+| `NearWater` | Metres from the edge of a river or pond that it covers, with the bed. The strip is narrower in some places and wider in others. At most 5. 0 is everywhere. |
 | `Grows` | Off leaves the layer to brushes and scripts. |
 
 The edges of a layer wander by some metres, so no contour line shows. Its colour is a
@@ -144,6 +144,7 @@ local place = ground:FindGround(above, Vector3.new(0, -1000, 0))
 |---|---|
 | `FillBall(centre, radius, layer?, blend?)` | Adds a ball. `blend` is the metres over which it melts into the ground. |
 | `FillBlock(centre, size, layer?, blend?)` | Adds a box along the world's axes. |
+| `FillHeights(corner, spacing, columns, heights, layer?, blend?)` | Adds ground with a top of your own. `heights` is a buffer of float32: metres over `corner`, `spacing` metres apart, `columns` along X and then row after row along Z. It only adds; a height of zero or less leaves the ground there as it is. Two grids side by side must overlap by one step, or a crack stays between them. |
 | `DigBall(centre, radius, blend?)`, `DigBlock(centre, size, blend?)` | Take ground away. |
 | `SmoothBall(centre, radius, strength?)` | Evens out bumps. |
 | `FlattenBall(centre, radius, strength?)` | Pulls the ground to the centre's height. |
@@ -153,8 +154,12 @@ local place = ground:FindGround(above, Vector3.new(0, -1000, 0))
 | `FindGround(origin, direction)` | Where a line as long as `direction` meets the ground, or nil. |
 
 A change answers false when the ground did not take it: `Smooth` is off, or the shape
-is more than 256 voxels wide. `FindGround` reads the field, so it finds ground no
+is more than 256 voxels wide, or 1024 for `FillHeights`. `FindGround` reads the field, so it finds ground no
 player is near, where a raycast finds nothing.
+
+One `FillHeights` over 512 by 512 voxels takes about a third of a second on a server and adds some 3 MB to the place file
+and to what a joining client is sent. A thousand by a thousand takes about a second and 12 MB, so call it while a place
+loads, not in play. Put `corner` only as far down as the ground has to reach: what is solid far below is kept too.
 
 A ball or block with no `blend` has an edge as sharp as a voxel is wide, a metre to
 begin with. A `blend` of one voxel or more makes the rim round.

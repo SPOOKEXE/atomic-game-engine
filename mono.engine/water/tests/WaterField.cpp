@@ -10,6 +10,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -189,15 +190,26 @@ TEST_CASE("water falls in an arc and carries its foam a little way", "[water][fi
 				CHECK_THAT(section.Way, WithinAbs(all.back().Way, 1.0e-3f));
 				CHECK_THAT(section.Fallen, WithinAbs(all.back().Fallen, 1.0e-3f));
 				CHECK_THAT(section.Foam, WithinAbs(all.back().Foam, 0.02f));
+				CHECK_THAT(section.Dip, WithinAbs(all.back().Dip, 1.0e-3f));
 				continue;
 			}
 			all.push_back(section);
 		}
 	const float bend = std::hypot(4.0f, 10.0f), down = std::hypot(4.0f, 8.0f);
-	float foam = 1.0f, middle = 0.0f, far = 1.0f;
+	float foam = 1.0f, middle = 0.0f, far = 1.0f, dip = 0.0f;
 	for (const water::ChannelSection &section : all) {
 		const float x = section.Centre.X;
-		CAPTURE(x, section.Centre.Y, section.Way, section.Fallen, section.Foam);
+		CAPTURE(x, section.Centre.Y, section.Way, section.Fallen, section.Foam, section.Dip);
+		// It sinks over the last four metres before the lip, most at it, and is back at its
+		// height by the foot.
+		if (x < 3.9f || x > 15.99f) CHECK(section.Dip < 1.0e-3f);
+		if (x > 3.9f && x < 8.01f) {
+			CHECK(section.Dip >= dip);
+			dip = section.Dip;
+		}
+		if (x > 7.99f && x < 8.01f) CHECK_THAT(section.Dip, WithinAbs(0.52f, 1.0e-3f));
+		if (x > 8.01f && x < 15.99f)
+			CHECK_THAT(section.Dip, WithinAbs(0.52f * (1.0f - section.Fallen / 18.0f), 1.0e-3f));
 		if (x < 8.01f) {
 			CHECK(section.Fallen == 0.0f);
 			CHECK(section.Rapids < 0.01f);
@@ -228,12 +240,23 @@ TEST_CASE("water falls in an arc and carries its foam a little way", "[water][fi
 	CHECK(middle < 0.9f);
 	CHECK(far < 0.02f);
 
-	// What floats and what is drawn have one surface.
-	const auto spot = river.At(10.0f, 0.5f);
-	REQUIRE(spot);
-	CHECK_THAT(spot->SurfaceY, WithinAbs(17.5f, 0.05f));
+	// What floats and what is drawn have one surface: it dips in the middle of the lip and
+	// lies level at its banks.
+	for (const auto &[x, side, surface] :
+		 {std::array{2.0f, 0.5f, 20.015f},
+		  std::array{8.0f, 0.0f, 19.48f},
+		  std::array{8.0f, 1.0f, 19.61f},
+		  std::array{8.0f, -1.0f, 19.61f},
+		  std::array{8.0f, 1.99f, 20.0f},
+		  std::array{10.0f, 0.5f, 17.08f}}) {
+		const auto spot = river.At(x, side);
+		CAPTURE(x, side);
+		REQUIRE(spot);
+		CHECK_THAT(spot->SurfaceY, WithinAbs(surface, 0.05f));
+	}
 
-	// A step in a creek leaves less foam behind it than the fall.
+	// A step in a creek leaves less foam behind it than the fall, and lower than its water is
+	// deep it still runs down over it.
 	points = {
 		{{0.0f, 1.3f, 0.0f}, {2.0f, 0.3f, 0.6f}},
 		{{4.0f, 1.3f, 0.0f}, {2.0f, 0.3f, 0.6f}},
@@ -244,6 +267,12 @@ TEST_CASE("water falls in an arc and carries its foam a little way", "[water][fi
 	const water::RiverChannels step(points, std::span(&creek, 1), 0.0f);
 	const water::ChannelSection &below = step.SectionsOf(0).back();
 	CHECK(below.Centre.X > 28.0f);
+	float height = 2.0f;
+	for (const water::ChannelSection &section : step.SectionsOf(0)) {
+		CAPTURE(section.Centre.X, section.Dip);
+		CHECK(section.Centre.Y - section.Dip <= height + 1.0e-4f);
+		height = section.Centre.Y - section.Dip;
+	}
 	CHECK(below.Foam < 0.01f);
 }
 

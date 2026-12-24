@@ -317,10 +317,11 @@ namespace engine::render {
 		std::unordered_map<uint64_t, Cover> Covers;
 		// The ground of the view prepared last, or null when it has none to draw.
 		Held *Shown = nullptr;
-		// Of its chunks from the eye, and their boxes.
+		// Of its chunks, see `TerrainChunkRow`, and their boxes in metres from `Eye`.
 		std::vector<glm::vec4> ChunkRows;
 		std::vector<std::array<glm::vec3, 2>> ChunkBoxes;
 		Buffer ChunkTable;
+		// Where the chunks are drawn from, see `TerrainAnchorOf`, in the view's own metres.
 		glm::vec3 Eye{0.0f};
 		glm::vec4 Morph{0.0f};
 		TerrainRulesUniforms Rules;

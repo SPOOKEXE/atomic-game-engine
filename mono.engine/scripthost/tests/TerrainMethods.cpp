@@ -35,6 +35,17 @@ assert(math.abs(ground:FindGround(Vector3.new(0, 50, 0), Vector3.new(0, -100, 0)
 assert(ground:PaintBall(Vector3.new(12, 4, 0), 4, 5))
 assert(ground:SmoothBall(Vector3.new(12, 4, 0), 4, 0.5))
 assert(ground:FlattenBall(Vector3.new(12, 4, 0), 4))
+local heights = buffer.create(3 * 2 * 4)
+for index, metres in {2, 6, 2, 2, 6, 2} do buffer.writef32(heights, (index - 1) * 4, metres) end
+assert(ground:FillHeights(Vector3.new(60, 0, 0), 10, 3, heights, 7))
+local function top(x) return ground:FindGround(Vector3.new(x, 50, 5), Vector3.new(0, -100, 0)) end
+assert(math.abs(top(70).Y - 6) < 0.1 and math.abs(top(65).Y - 4) < 0.1)
+assert(top(85) == nil, 'past the last column')
+assert(not ground:FillHeights(Vector3.new(60, 0, 0), 4000, 3, heights), 'too wide')
+assert(not pcall(function() ground:FillHeights(Vector3.zero, 10, 4, heights) end), 'half a row')
+assert(not pcall(function() ground:FillHeights(Vector3.zero, 10, 6, heights) end), 'one row')
+buffer.writef32(heights, 0, 0 / 0)
+assert(not pcall(function() ground:FillHeights(Vector3.zero, 10, 3, heights) end), 'no number')
 assert(not ground:FillBall(Vector3.zero, 4000), 'too large')
 assert(not pcall(function() ground:FillBall(Vector3.zero, -1) end))
 assert(not pcall(function() ground:FillBall(Vector3.zero, 4, 99) end))
@@ -56,6 +67,16 @@ check(Math.abs(ground.FindGround(Vector3.new(0, 50, 0), down).Y - 1) < 0.3, 'hol
 check(ground.PaintBall(Vector3.new(12, 4, 0), 4, 5), 'paint');
 check(ground.SmoothBall(Vector3.new(12, 4, 0), 4, 0.5), 'smooth');
 check(ground.FlattenBall(Vector3.new(12, 4, 0), 4), 'flatten');
+const heights = new Float32Array([2, 6, 2, 2, 6, 2]);
+check(ground.FillHeights(Vector3.new(60, 0, 0), 10, 3, heights.buffer, 7), 'heights');
+const top = (x) => ground.FindGround(Vector3.new(x, 50, 5), down);
+check(Math.abs(top(70).Y - 6) < 0.1 && Math.abs(top(65).Y - 4) < 0.1, 'top of heights');
+check(top(85) == null, 'past the last column');
+check(!ground.FillHeights(Vector3.new(60, 0, 0), 4000, 3, heights.buffer), 'too wide');
+check(raises(() => ground.FillHeights(Vector3.zero, 10, 4, heights.buffer)), 'half a row');
+check(raises(() => ground.FillHeights(Vector3.zero, 10, 6, heights.buffer)), 'one row');
+heights[0] = NaN;
+check(raises(() => ground.FillHeights(Vector3.zero, 10, 3, heights.buffer)), 'no number');
 check(!ground.FillBall(Vector3.zero, 4000), 'too large');
 check(raises(() => ground.FillBall(Vector3.zero, -1)), 'radius');
 check(raises(() => ground.FillBall(Vector3.zero, 4, 99)), 'layer');
@@ -68,6 +89,7 @@ check(raises(() => workspace.DigBall(Vector3.zero, 4)), 'class');
 		const scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(store);
 		CHECK(ground.Field().MaterialAt(-12, 3, 0) == 3);
 		CHECK(ground.Field().MaterialAt(12, 3, 0) == 5);
+		CHECK(ground.Field().MaterialAt(70, 5, 4) == 7);
 
 		store.SetAdoptOnly(true);
 		CHECK_FALSE(runtime->Run(

@@ -3,7 +3,7 @@
 // and the one in a mirror's or a portal's picture both take these from here.
 //
 // Before this, declare the uniform blocks `view`, `body`, `waves` and `wakes`, and the
-// samplers `environmentImage` and `shadowImage`.
+// samplers `environmentImage`, `shadowImage`, `shoreNow` and `shoreLast`.
 
 #ifndef WATER_LIGHTING_GLSL
 #define WATER_LIGHTING_GLSL
@@ -22,7 +22,8 @@ const float WAKE_SLOPE = 0.3535534;
 
 // The slopes of waves too short for the pixel, squared and summed over X and Z: what
 // `WaterWaves` leaves out of the normal, a highlight has to be spread by instead.
-float WaterLostSlope(int count, float fade, vec4 grain) {
+float WaterLostSlope(WaterShoreSurface over, int count, float fade, vec4 grain) {
+	if (over.IsShore) return over.Lost;
 	float lost = 0.0;
 	for (int index = 0; index < count; index++) {
 		vec4 shape = waves.Row[index].Shape;
@@ -100,6 +101,20 @@ float Carried(vec2 place, vec2 flow, float scale) {
 	return total;
 }
 
+// The same along a channel, drawn out by the current. `channel` as `WaterChannel` has it.
+float CarriedDown(vec3 channel, float speed) {
+	float total = 0.0;
+	for (int layer = 0; layer < 2; layer++) {
+		float age = fract(view.Row.Eye.w * 0.375 + 0.5 * float(layer));
+		vec2 at = vec2(channel.y * 4.5, (channel.x - speed * (age - 0.5) * 2.6666667) * 0.5);
+		uint salt = 210u + uint(layer) * 2u;
+		float grain = StrandNoise(at, CHANNEL_TURN * 0.5, salt).x * 0.6 +
+					  StrandNoise(at * vec2(2.7, 3.0), CHANNEL_TURN * 1.5, salt + 1u).y * 0.4;
+		total += grain * (1.0 - abs(2.0 * age - 1.0));
+	}
+	return total;
+}
+
 // White where `cover`, 0 to 1, says foam should be, broken up by `grain`.
 float FoamOver(float cover, float grain) {
 	return smoothstep(1.0 - cover, 1.35 - cover, grain + 0.18) * smoothstep(0.0, 0.12, cover);
@@ -135,16 +150,6 @@ float WakeCover(vec2 place) {
 		}
 	}
 	return cover;
-}
-
-// Four smooth random fields over `place`, 0 to 1, a new value every metre, the same
-// again after `turns` metres along Y.
-vec4 StrandNoise(vec2 place, float turns, uint salt) {
-	vec2 cell = floor(place), part = place - cell;
-	part = part * part * (3.0 - 2.0 * part);
-	float here = mod(cell.y, turns), next = mod(cell.y + 1.0, turns);
-	return mix(mix(RainHash(vec2(cell.x, here), salt), RainHash(vec2(cell.x + 1.0, here), salt), part.x),
-		mix(RainHash(vec2(cell.x, next), salt), RainHash(vec2(cell.x + 1.0, next), salt), part.x), part.y);
 }
 
 // Water in the air, where a river goes over an edge.
@@ -220,9 +225,10 @@ float WashedMetres(vec2 flow) {
 // @param flow The current, and white water.
 // @param channel The place in a river, as `water-surface.vert` hands it over.
 // @param sheet The fall there.
+// @param over The waves there.
 // @param shoreDepth Metres straight down to the bed.
 vec4 WaterFoam(
-	vec3 world, float share, vec4 flow, vec4 channel, WaterSheet sheet, vec3 waveNormal, float crowding,
+	vec3 world, float share, vec4 flow, vec4 channel, WaterSheet sheet, vec3 waveNormal, WaterShoreSurface over,
 	float shoreDepth, vec3 sunlight, vec3 toSun
 ) {
 	float lap = 0.75 + 0.25 * sin(view.Row.Eye.w * 1.1780972 + world.x * 0.35 + world.z * 0.27);
@@ -231,7 +237,9 @@ vec4 WaterFoam(
 					  ? (1.0 - smoothstep(0.0, washed * lap, shoreDepth)) * step(0.0, shoreDepth) * 0.6 *
 							smoothstep(0.03, 0.15, washed)
 					  : 0.0;
-	float crest = smoothstep(0.32, 0.7, crowding) * share;
+	// A shore the waves break on foams where they do, and not all along its edge.
+	if (over.IsShore) shore = WaterBreakerFoam(over);
+	float crest = smoothstep(0.32, 0.7, over.Wave.Crowding) * share;
 	// What was beaten into the water at the foot of a fall floats off and thins out.
 	float cover = max(max(shore * (1.0 - sheet.Share), crest), max(WakeCover(world.xz), channel.w * 0.8));
 	float foam = FoamOver(clamp(cover * body.Row.Absorption.a, 0.0, 1.0), Carried(world.xz, flow.xz, 2.2));
@@ -241,10 +249,10 @@ vec4 WaterFoam(
 		// the water behind, and shaded so the sheet is not one flat white.
 		vec3 along = normalize(flow.xyz + vec3(1e-5, 0.0, 0.0));
 		vec2 level = normalize(vec2(-along.z, along.x) + vec2(1e-6, 0.0));
-		vec2 streak = int(body.Row.Extent.w) == WATER_RIVER
-						  ? vec2(channel.x * 0.35, channel.y * 3.0)
-						  : vec2(dot(world, along) * 0.35, dot(world.xz, level) * 3.0);
-		float grain = Carried(streak, vec2(length(flow.xyz) * 0.35, 0.0), 1.5);
+		vec2 streak = vec2(dot(world, along) * 0.35, dot(world.xz, level) * 3.0);
+		float grain = int(body.Row.Extent.w) == WATER_RIVER
+						  ? CarriedDown(vec3(channel.xy, 0.0), length(flow.xyz))
+						  : Carried(streak, vec2(length(flow.xyz) * 0.35, 0.0), 1.5);
 		foam = max(foam, FoamOver(clamp(flow.w * body.Row.Absorption.a * 0.72, 0.0, 1.0), grain));
 		foam = mix(foam, sheet.White * min(body.Row.Absorption.a, 1.0), max(sheet.Share, sheet.Bent));
 		grain = mix(grain, sheet.Strands, sheet.Share);

@@ -25,6 +25,8 @@ layout(location = 0) out float outMark;
 layout(location = 1) out vec2 outVelocity;
 
 layout(set = 2, binding = 0) uniform sampler2D linearDepth;
+layout(set = 2, binding = 1) uniform sampler2DArray shoreNow;
+layout(set = 2, binding = 2) uniform sampler2DArray shoreLast;
 
 layout(set = 3, binding = 0) uniform View {
 	WaterView Row;
@@ -71,7 +73,14 @@ void main() {
 	float slopes = 0.0;
 	// How far the waves moved this point of the water since the last frame.
 	vec3 moved = vec3(0.0);
-	for (int index = 0; index < int(body.Row.Flow.w); index++) {
+	WaterShoreSurface over = WaterWavesOver(inRest, inWater.x, grain, 0.0);
+	if (over.IsShore) {
+		WaterSurface before = WaterWavesOver(inRest, inWater.x, grain, -motion.Clock.x).Wave;
+		moved = over.Wave.Offset - before.Offset;
+		vec2 turned = over.Wave.Normal.xz / max(over.Wave.Normal.y, 0.05) - before.Normal.xz / max(before.Normal.y, 0.05);
+		slopes = dot(turned, turned) / (TURNED * TURNED);
+	}
+	for (int index = 0; !over.IsShore && index < int(body.Row.Flow.w); index++) {
 		vec4 shape = waves.Row[index].Shape, runs = waves.Row[index].Motion;
 		float rise = shape.w * inWater.x * WaterWaveSeen(shape.xy, shape.z, grain);
 		float moves = shape.z * rise * Turned(runs.y);
@@ -83,7 +92,7 @@ void main() {
 	}
 	// What is drawn on the water, its ripples, goes up and down with it and stays where it
 	// is on the map. So this is how far the surface rose here, not where its water went.
-	vec3 normal = WaterWaveNormal(inNormal, WaterWaves(inRest, int(body.Row.Flow.w), inWater.x, grain).Normal);
+	vec3 normal = WaterWaveNormal(inNormal, over.Wave.Normal);
 	float rose = moved.y + dot(normal.xz, moved.xz) / max(normal.y, 0.05);
 	outVelocity = ScreenMotion(motion.Now * vec4(inWorld, 1.0),
 		motion.Before * vec4(inWorld.x, inWorld.y - rose, inWorld.z, 1.0));
@@ -91,8 +100,11 @@ void main() {
 	if (motion.Clock.x <= 0.0) return;
 	// The ripples of `WaterMicroNormal`, with what a current stirs up.
 	float strength = body.Row.Look.z * (1.0 + inFlow.w * 2.0);
-	float stress = RippleWindStress(RippleWind(inWorld.xz, body.Row.Wind.xy, view.Row.Eye.w, rippled)) +
-				   0.006 * clamp(length(inFlow.xz) * 0.6 - 0.1, 0.0, 1.0);
+	float current = length(inFlow.xz);
+	vec3 channel = WaterChannel(inChannel, inWater);
+	float stress = RippleWindStress(RippleWind(inWorld.xz, body.Row.Wind.xy, view.Row.Eye.w, rippled)) *
+					   ChannelCalm(channel, current) +
+				   0.006 * clamp(current * 0.6 - 0.1, 0.0, 1.0);
 	float metres = RIPPLE_LONGEST;
 	for (int index = 0; index < RIPPLE_BANDS; index++) {
 		float waveNumber = 6.2831853 / metres;
@@ -100,9 +112,17 @@ void main() {
 		slopes += moves * moves * RippleBandSlope(waveNumber, stress);
 		metres *= RIPPLE_STEP;
 	}
+	// Those that stand in a channel only sway.
+	metres = STANDING_LONGEST;
+	for (int index = 0; index < STANDING_BANDS && channel.z > 0.0; index++) {
+		float waveNumber = 6.2831853 / metres;
+		float moves = strength * RippleSeen(metres, rippled) * Turned(0.2 * sqrt(9.81 * waveNumber));
+		slopes += moves * moves * StandingBandSlope(waveNumber, current, channel.z);
+		metres *= RIPPLE_STEP;
+	}
 	outMark = smoothstep(CALM, ROUGH, sqrt(slopes));
 	// White water and the rings of rain come and go within a few frames.
-	outMark = max(outMark, max(inFlow.w, inChannel.w) * Turned(4.0));
+	outMark = max(outMark, max(max(inFlow.w, inChannel.w), WaterBreakerFoam(over)) * Turned(4.0));
 	outMark = max(outMark, min(view.Row.Images.y, 1.0) * min(body.Row.Look.z, 1.0) *
 							   clamp(0.057 / max(rippled, 1e-4) - 1.0, 0.0, 1.0));
 }

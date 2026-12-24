@@ -35,7 +35,41 @@ namespace engine::scene {
 			return std::min(a, b) - mixed * mixed * blend * 0.25f;
 		}
 
-		float BrushDistance(const TerrainEdit &edit, float x, float y, float z) {
+		// Whether an edit has the heights its shape needs.
+		bool HeightsFit(const TerrainEdit &edit) {
+			if (edit.Shape != TerrainBrushShape::Heights) return true;
+			const auto columns = static_cast<size_t>(std::max(edit.HeightColumns, 0));
+			return columns >= 2 && edit.Heights.size() >= columns * 2 && edit.Heights.size() % columns == 0 &&
+				   std::ranges::all_of(edit.Heights, [](float metres) { return std::isfinite(metres); });
+		}
+
+		// Metres over the middle of the edit where its top is, `x` and `z` metres from there.
+		float TopOf(const TerrainEdit &edit, float x, float z) {
+			if (edit.Shape != TerrainBrushShape::Heights) return edit.Extent.Y;
+			const auto columns = static_cast<size_t>(edit.HeightColumns);
+			const size_t rows = edit.Heights.size() / columns;
+			const auto along = [](float share, size_t count) {
+				const float place = std::clamp(share, 0.0f, 1.0f) * float(count - 1);
+				const size_t low = std::min(size_t(place), count - 2);
+				return std::pair(low, place - float(low));
+			};
+			const auto [column, across] = along((x / edit.Extent.X + 1.0f) * 0.5f, columns);
+			const auto [row, down] = along((z / edit.Extent.Z + 1.0f) * 0.5f, rows);
+			const float *const at = edit.Heights.data() + row * columns + column;
+			return std::lerp(
+					   std::lerp(at[0], at[1], across), std::lerp(at[columns], at[columns + 1], across), down
+				   ) -
+				   edit.Extent.Y;
+		}
+
+		// @param top `TopOf` this place.
+		float BrushDistance(const TerrainEdit &edit, float x, float y, float z, float top) {
+			// Straight up, as the ground of a recipe is measured, so that the surface between
+			// two columns is where the heights put it however steep it is there.
+			if (edit.Shape == TerrainBrushShape::Heights)
+				return std::max(
+					{y - top, -edit.Extent.Y - y, std::abs(x) - edit.Extent.X, std::abs(z) - edit.Extent.Z}
+				);
 			if (edit.Shape == TerrainBrushShape::Ball)
 				return std::sqrt(x * x + y * y + z * z) - edit.Extent.X;
 			const float dx = std::abs(x) - edit.Extent.X, dy = std::abs(y) - edit.Extent.Y,
@@ -142,7 +176,9 @@ namespace engine::scene {
 		const std::array<float, 3> half = edit.Shape == TerrainBrushShape::Ball
 											  ? std::array{edit.Extent.X, edit.Extent.X, edit.Extent.X}
 											  : std::array{edit.Extent.X, edit.Extent.Y, edit.Extent.Z};
-		if (!(voxelSize > 0.0f) || !std::isfinite(edit.Blend) || !std::isfinite(edit.Strength)) return false;
+		if (!(voxelSize > 0.0f) || !std::isfinite(edit.Blend) || !std::isfinite(edit.Strength) ||
+			!HeightsFit(edit))
+			return false;
 		// Distances are written a few voxels past the shape, so the new surface has
 		// true ones on both sides.
 		const double margin = std::max(edit.Blend, 0.0f) + voxelSize * 4.0;
@@ -154,7 +190,9 @@ namespace engine::scene {
 			if (from < -TERRAIN_LATTICE_REACH || to > TERRAIN_LATTICE_REACH) return false;
 			low[axis] = int32_t(std::floor(from));
 			high[axis] = int32_t(std::ceil(to));
-			if (high[axis] - low[axis] >= MAX_TERRAIN_EDIT_CORNERS) return false;
+			const bool isWide = edit.Shape == TerrainBrushShape::Heights && axis != 1;
+			if (high[axis] - low[axis] >= (isWide ? MAX_TERRAIN_HEIGHT_CORNERS : MAX_TERRAIN_EDIT_CORNERS))
+				return false;
 		}
 		return true;
 	}
@@ -163,6 +201,10 @@ namespace engine::scene {
 		const TerrainField &field, const TerrainEdit &edit, std::vector<TerrainPlacedBrick> &made
 	) {
 		made.clear();
+		// These fall off from the middle of a ball or a box, and a list of heights has none.
+		if (edit.Shape == TerrainBrushShape::Heights &&
+			(edit.Kind == TerrainEditKind::Smooth || edit.Kind == TerrainEditKind::Flatten))
+			return false;
 		std::array<int32_t, 3> low{}, high{};
 		if (!TerrainEditReach(edit, field.VoxelSize, low, high)) return false;
 		const float voxel = field.VoxelSize;
@@ -182,6 +224,14 @@ namespace engine::scene {
 				for (int32_t x = -1; x <= TERRAIN_BRICK; ++x)
 					heights[size_t(z + 1) * (TERRAIN_BRICK + 2) + size_t(x + 1)] =
 						field.HeightAt(bx * TERRAIN_BRICK + x, bz * TERRAIN_BRICK + z);
+			std::array<float, size_t(TERRAIN_BRICK) * TERRAIN_BRICK> tops{};
+			for (int32_t z = 0; z < TERRAIN_BRICK; ++z)
+				for (int32_t x = 0; x < TERRAIN_BRICK; ++x)
+					tops[size_t(z) * TERRAIN_BRICK + size_t(x)] = TopOf(
+						edit,
+						float(double(bx * TERRAIN_BRICK + x) * voxel - edit.Centre[0]),
+						float(double(bz * TERRAIN_BRICK + z) * voxel - edit.Centre[2])
+					);
 			for (int32_t by = first.Y; by <= last.Y; ++by) {
 				const TerrainBrickKey key{bx, by, bz};
 				const TerrainBrick *const old = field.Volume != nullptr ? field.Volume->Find(key) : nullptr;
@@ -205,7 +255,8 @@ namespace engine::scene {
 							const float px = float(double(cx) * voxel - edit.Centre[0]);
 							const float py = float(double(cy) * voxel - edit.Centre[1]);
 							const float pz = float(double(cz) * voxel - edit.Centre[2]);
-							const float brush = BrushDistance(edit, px, py, pz);
+							const float brush =
+								BrushDistance(edit, px, py, pz, tops[size_t(z) * TERRAIN_BRICK + size_t(x)]);
 							// One inside the brush and falling to nothing at its edge.
 							const float inside =
 								std::clamp(-brush / std::max(edit.Extent.X * 0.5f, voxel), 0.0f, 1.0f);

@@ -49,6 +49,15 @@ struct WaterJoin {
 	vec4 Shape;
 };
 
+// The map of a shore, `render::WaterShoreRow`.
+struct WaterShoreRow {
+	// xy the low corner over X and Z, z metres a cell, w how far the map took over from
+	// the one before it, 0 to 1.
+	vec4 Box;
+	// xy cells, z headings of the map and w of the one before it. None is the open sea.
+	vec4 Maps;
+};
+
 struct WaterBodyRow {
 	// xyz the middle of the surface at rest, w metres to the bed.
 	vec4 Place;
@@ -79,6 +88,7 @@ struct WaterBodyRow {
 	vec4 Wind;
 	// A river's first end and its last.
 	WaterJoin Joins[2];
+	WaterShoreRow Shore;
 };
 
 struct WaterWaveRow {
@@ -103,7 +113,8 @@ struct WaterSection {
 	// xyz the way it runs, w white water.
 	vec4 Along;
 	// x metres along the river, y metres below the lip of the fall it is part of or comes
-	// from, z foam brought down from there, w unused.
+	// from, z foam brought down from there, w metres the middle of the water stands below
+	// `Centre`, and less toward the banks as the depth is.
 	vec4 Way;
 };
 

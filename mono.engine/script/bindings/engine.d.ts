@@ -4278,6 +4278,7 @@ declare interface WaterBody extends PVInstance {
 	Shape: Enum.WaterShape;
 	ShoreFade: number;
 	ShoreFoamDepth: number;
+	ShoreWaves: boolean;
 	Size: Vector3;
 	Soak: number;
 	Turbidity: number;
@@ -5842,6 +5843,8 @@ declare interface Terrain extends Instance {
 	// without one the ground keeps to the layers' own rules. False when refused.
 	FillBall(centre: Vector3, radius: number, layer?: number, blend?: number): boolean;
 	FillBlock(centre: Vector3, size: Vector3, layer?: number, blend?: number): boolean;
+	// `heights` are float32, metres over `corner`, `spacing` apart: `columns` along X, then row after row along Z.
+	FillHeights(corner: Vector3, spacing: number, columns: number, heights: ArrayBuffer, layer?: number, blend?: number): boolean;
 	DigBall(centre: Vector3, radius: number, blend?: number): boolean;
 	DigBlock(centre: Vector3, size: Vector3, blend?: number): boolean;
 	SmoothBall(centre: Vector3, radius: number, strength?: number): boolean;

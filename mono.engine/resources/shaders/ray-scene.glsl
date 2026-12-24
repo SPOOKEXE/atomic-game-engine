@@ -187,12 +187,23 @@ bool RayPasses(uint material, uint row, vec2 weights) {
 	return alpha * held.Base.a < held.Emission.w;
 }
 
-// `BVH_MAX_DEPTH` in Bvh.hpp keeps both trees within this.
-const int RAY_STACK = 48;
+// `BVH_MAX_DEPTH` in Bvh.hpp keeps the scene's tree and a mesh's within this together.
+const int RAY_STACK = 96;
+
+// A leaf holds up to four triangles, `BVH_LEAF_SIZE` in Bvh.hpp, or one instance.
+const uint RAY_COUNT_SHIFT = 29u, RAY_FIRST = (1u << RAY_COUNT_SHIFT) - 1u;
+
+uint RayWord(RayNode node) {
+	return floatBitsToUint(node.Low.w) | floatBitsToUint(node.High.w) << RAY_COUNT_SHIFT;
+}
 
 // The nearest hit between `nearest` and `farthest`, or any with `any`, among
 // instances sharing a bit of `mask`. At one distance the lower instance wins,
 // then the lower triangle.
+//
+// One loop walks the scene's tree and the meshes' trees alike, a node each time round.
+// Threads run in groups that wait for one another at a loop's end, so with a loop for
+// the mesh inside the scene's, all would stand still while one of them is in a mesh.
 bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint mask, bool any, out SceneHit hit) {
 	hit = SceneHit(farthest, 0u, 0u, 0u, 0u, vec2(0.0));
 	bool found = false;
@@ -202,129 +213,119 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 	int depth = 0;
 	float entry;
 	if (!RayBox(origin, inverse, instanceNodes.Data[0].Low.xyz, instanceNodes.Data[0].High.xyz, nearest, hit.Distance, entry)) return false;
-	uint at = 0u;
+	// A node's word, which its parent's reader has in hand: where its children or what it
+	// holds begin, and in the top bits how many it holds, none for a node with children.
+	uint word = RayWord(instanceNodes.Data[0]);
+	// The space of the tree the ray is in, and the instance whose mesh that is.
+	vec3 from = origin, over = inverse;
+	RayShear shear = RayShear(ivec3(0, 1, 2), vec3(0.0));
+	uint inside = 0u, root = 0u, firstRow = 0u, firstMaterial = 0u;
+	// Where that mesh's entries on the stack begin, or below zero in the scene's tree.
+	int meshBegins = -1;
 	while (true) {
 #ifdef RAY_STEPS
 		++raySteps;
 #endif
-		RayNode node = instanceNodes.Data[at];
-		uint first = floatBitsToUint(node.Low.w), count = floatBitsToUint(node.High.w);
-		bool descended = false;
+		uint first = word & RAY_FIRST, count = word >> RAY_COUNT_SHIFT;
+		bool goesOn = false;
 		if (count == 0u) {
-			RayNode left = instanceNodes.Data[first], right = instanceNodes.Data[first + 1u];
+			RayNode left, right;
+			if (meshBegins < 0) {
+				left = instanceNodes.Data[first];
+				right = instanceNodes.Data[first + 1u];
+			} else {
+				first += root;
+				left = meshNodes.Data[first];
+				right = meshNodes.Data[first + 1u];
+			}
 			float leftEntry, rightEntry;
-			bool hitLeft = RayBox(origin, inverse, left.Low.xyz, left.High.xyz, nearest, hit.Distance, leftEntry);
-			bool hitRight = RayBox(origin, inverse, right.Low.xyz, right.High.xyz, nearest, hit.Distance, rightEntry);
+			bool hitLeft = RayBox(from, over, left.Low.xyz, left.High.xyz, nearest, hit.Distance, leftEntry);
+			bool hitRight = RayBox(from, over, right.Low.xyz, right.High.xyz, nearest, hit.Distance, rightEntry);
+			bool leftFirst = hitLeft && (!hitRight || leftEntry <= rightEntry);
 			if (hitLeft && hitRight) {
-				bool leftFirst = leftEntry <= rightEntry;
-				stack[depth] = leftFirst ? first + 1u : first;
+				stack[depth] = RayWord(leftFirst ? right : left);
 				entries[depth++] = leftFirst ? rightEntry : leftEntry;
-				at = leftFirst ? first : first + 1u;
-				descended = true;
-			} else if (hitLeft || hitRight) {
-				at = hitLeft ? first : first + 1u;
-				descended = true;
 			}
-		} else if ((rayInstances.Data[first].Where.z & mask & RAY_ANY_HAZE) != 0u) {
+			word = RayWord(leftFirst ? left : right);
+			goesOn = hitLeft || hitRight;
+		} else if (meshBegins >= 0) {
+			for (uint item = 0u; item < count; ++item) {
+				uint row = firstRow + first + item;
+				RayTriangle triangle = rayTriangles.Data[row];
+				float t;
+				vec2 weights;
+				if (!RayMeetsTriangle(from, shear, triangle.A.xyz, triangle.B.xyz, triangle.C.xyz, nearest, hit.Distance, t, weights)) continue;
+				uint source = floatBitsToUint(triangle.A.w);
+				bool nearer = t < hit.Distance || !found || inside < hit.Instance ||
+					(inside == hit.Instance && source < hit.Triangle);
+				uint material = firstMaterial + floatBitsToUint(triangle.B.w);
+				if (!nearer || RayPasses(material, row, weights)) continue;
+				hit = SceneHit(t, inside, row, source, material, weights);
+				found = true;
+				if (any) return true;
+			}
+		} else {
 			RayInstance instance = rayInstances.Data[first];
-			vec2 span = RayHazeSpan(instance, origin, direction);
-			if (span.y > span.x) {
-				RayMaterial leaves = rayMaterials.Data[instance.Where.y];
-				float thick = leaves.Emission.w;
-				// One plant, however many boxes meet where it is.
-				float own = span.x <= 0.0 ? RayOwnPlant(leaves.Values.x, direction) : 0.0;
-				if (hazeSums) {
-					hazeOwn = max(hazeOwn, own);
-					hazeDepth += thick * max(min(span.y, farthest) - span.x, 0.0);
-					hazeBegins = min(hazeBegins, span.x);
-				} else {
-					float pick = float(RayHash(hazeSeed ^ first * 0x9e3779b9u)) * 2.3283064365386963e-10;
-					float at = span.x - log(max(1.0 - pick, 1e-7)) / max(thick, 1e-7);
-					if (own > 0.0 && float(RayHash(hazeSeed)) * 2.3283064365386963e-10 < own)
-						at = min(at, min(OWN_PLANT_DEPTH / max(thick, 1e-7), span.y * 0.5));
-					if (at < span.y && at < hit.Distance && at >= nearest) {
-						hit = SceneHit(at, first, instance.Where.x, 0u, instance.Where.y, vec2(0.0));
-						found = true;
-						if (any) return true;
+			if ((instance.Where.z & mask & RAY_ANY_HAZE) != 0u) {
+				vec2 span = RayHazeSpan(instance, origin, direction);
+				if (span.y > span.x) {
+					RayMaterial leaves = rayMaterials.Data[instance.Where.y];
+					float thick = leaves.Emission.w;
+					// One plant, however many boxes meet where it is.
+					float own = span.x <= 0.0 ? RayOwnPlant(leaves.Values.x, direction) : 0.0;
+					if (hazeSums) {
+						hazeOwn = max(hazeOwn, own);
+						hazeDepth += thick * max(min(span.y, farthest) - span.x, 0.0);
+						hazeBegins = min(hazeBegins, span.x);
+					} else {
+						float pick = float(RayHash(hazeSeed ^ first * 0x9e3779b9u)) * 2.3283064365386963e-10;
+						float leaf = span.x - log(max(1.0 - pick, 1e-7)) / max(thick, 1e-7);
+						if (own > 0.0 && float(RayHash(hazeSeed)) * 2.3283064365386963e-10 < own)
+							leaf = min(leaf, min(OWN_PLANT_DEPTH / max(thick, 1e-7), span.y * 0.5));
+						if (leaf < span.y && leaf < hit.Distance && leaf >= nearest) {
+							hit = SceneHit(leaf, first, instance.Where.x, 0u, instance.Where.y, vec2(0.0));
+							found = true;
+							if (any) return true;
+						}
 					}
 				}
-			}
-		} else if ((rayInstances.Data[first].Where.z & mask) != 0u) {
-			RayInstance instance = rayInstances.Data[first];
-			precise vec3 offset = origin - instance.Position.xyz;
-			precise vec3 from, along;
-			for (int axis = 0; axis < 3; ++axis) {
-				vec4 row = instance.Rows[axis];
-				from[axis] = row.x * offset.x + row.y * offset.y + row.z * offset.z + row.w;
-				along[axis] = row.x * direction.x + row.y * direction.y + row.z * direction.z;
-			}
-			vec3 over = RayInverse(along);
-			RayShear shear = RayShearOf(along);
-			uint root = floatBitsToUint(instance.Position.w);
-			uint innerStack[RAY_STACK];
-			float innerEntries[RAY_STACK];
-			int innerDepth = 0;
-			uint inner = root;
-			bool inside = RayBox(from, over, meshNodes.Data[root].Low.xyz, meshNodes.Data[root].High.xyz, nearest, hit.Distance, entry);
-			while (inside) {
-#ifdef RAY_STEPS
-				++raySteps;
-#endif
-				RayNode mesh = meshNodes.Data[inner];
-				uint meshFirst = floatBitsToUint(mesh.Low.w), meshCount = floatBitsToUint(mesh.High.w);
-				if (meshCount == 0u) {
-					uint leftNode = root + meshFirst;
-					RayNode left = meshNodes.Data[leftNode], right = meshNodes.Data[leftNode + 1u];
-					float leftEntry, rightEntry;
-					bool hitLeft = RayBox(from, over, left.Low.xyz, left.High.xyz, nearest, hit.Distance, leftEntry);
-					bool hitRight = RayBox(from, over, right.Low.xyz, right.High.xyz, nearest, hit.Distance, rightEntry);
-					if (hitLeft && hitRight) {
-						bool leftFirst = leftEntry <= rightEntry;
-						innerStack[innerDepth] = leftFirst ? leftNode + 1u : leftNode;
-						innerEntries[innerDepth++] = leftFirst ? rightEntry : leftEntry;
-						inner = leftFirst ? leftNode : leftNode + 1u;
-						continue;
+			} else {
+				if ((instance.Where.z & mask) != 0u) {
+					precise vec3 offset = origin - instance.Position.xyz;
+					precise vec3 start, along;
+					for (int axis = 0; axis < 3; ++axis) {
+						vec4 row = instance.Rows[axis];
+						start[axis] = row.x * offset.x + row.y * offset.y + row.z * offset.z + row.w;
+						along[axis] = row.x * direction.x + row.y * direction.y + row.z * direction.z;
 					}
-					if (hitLeft || hitRight) {
-						inner = hitLeft ? leftNode : leftNode + 1u;
-						continue;
+					vec3 turned = RayInverse(along);
+					root = floatBitsToUint(instance.Position.w);
+					if (RayBox(start, turned, meshNodes.Data[root].Low.xyz, meshNodes.Data[root].High.xyz, nearest, hit.Distance, entry)) {
+						from = start;
+						over = turned;
+						shear = RayShearOf(along);
+						inside = first;
+						firstRow = instance.Where.x;
+						firstMaterial = instance.Where.y;
+						meshBegins = depth;
+						word = RayWord(meshNodes.Data[root]);
+						goesOn = true;
 					}
-				}
-				for (uint item = 0u; item < meshCount; ++item) {
-					uint row = instance.Where.x + meshFirst + item;
-					RayTriangle triangle = rayTriangles.Data[row];
-					float t;
-					vec2 weights;
-					if (!RayMeetsTriangle(from, shear, triangle.A.xyz, triangle.B.xyz, triangle.C.xyz, nearest, hit.Distance, t, weights)) continue;
-					uint source = floatBitsToUint(triangle.A.w);
-					bool nearer = t < hit.Distance || !found || first < hit.Instance ||
-						(first == hit.Instance && source < hit.Triangle);
-					uint material = instance.Where.y + floatBitsToUint(triangle.B.w);
-					if (!nearer || RayPasses(material, row, weights)) continue;
-					hit = SceneHit(t, first, row, source, material, weights);
-					found = true;
-					if (any) return true;
-				}
-				inside = false;
-				while (innerDepth > 0) {
-					--innerDepth;
-					if (innerEntries[innerDepth] * (1.0 - 1e-6) > hit.Distance) continue;
-					inner = innerStack[innerDepth];
-					inside = true;
-					break;
 				}
 			}
 		}
-		if (descended) continue;
-		bool waiting = false;
-		while (depth > 0) {
+		if (goesOn) continue;
+		// The nearest thing put off that may still hold something nearer.
+		do {
+			if (depth == meshBegins) {
+				meshBegins = -1;
+				from = origin;
+				over = inverse;
+			}
+			if (depth == 0) return found;
 			--depth;
-			if (entries[depth] * (1.0 - 1e-6) > hit.Distance) continue;
-			at = stack[depth];
-			waiting = true;
-			break;
-		}
-		if (!waiting) return found;
+		} while (entries[depth] * (1.0 - 1e-6) > hit.Distance);
+		word = stack[depth];
 	}
 	return found;
 }

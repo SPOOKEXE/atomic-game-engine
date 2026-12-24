@@ -16,6 +16,8 @@
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/water/WaterStep.hpp>
 
+#include <algorithm>
+#include <cstddef>
 #include <vector>
 
 namespace engine::water::testing {
@@ -86,6 +88,50 @@ namespace engine::water::testing {
 			return motion == nullptr ? scene::Motion{} : *motion;
 		}
 	};
+
+	// What replication does with the tiles of `body`: brings them to `copy` on `client`.
+	//
+	// @param skip Tiles that are held back, from the first.
+	inline void SendTiles(
+		const ecs::Store &server, ecs::Entity body, ecs::Store &client, ecs::Entity copy, size_t skip = 0
+	) {
+		std::vector<scene::WaterTile> tiles;
+		server.EachChild(body, [&](ecs::Entity child) {
+			if (const auto *tile = server.Get<scene::WaterTile>(child)) tiles.push_back(*tile);
+		});
+		tiles.erase(tiles.begin(), tiles.begin() + static_cast<std::ptrdiff_t>(std::min(skip, tiles.size())));
+		std::vector<ecs::Entity> gone;
+		client.EachChild(copy, [&](ecs::Entity child) {
+			auto *tile = client.GetMutable<scene::WaterTile>(child);
+			if (tile == nullptr) return;
+			const auto found = std::ranges::find_if(tiles, [&](const scene::WaterTile &row) {
+				return row.TileX == tile->TileX && row.TileZ == tile->TileZ;
+			});
+			if (found == tiles.end()) {
+				gone.push_back(child);
+				return;
+			}
+			*tile = *found;
+			tiles.erase(found);
+		});
+		client.SetAdoptOnly(false);
+		for (const ecs::Entity tile : gone)
+			client.DestroyInstance(tile);
+		for (const scene::WaterTile &row : tiles) {
+			const ecs::Entity tile = client.CreateInstance(scene::WaterTileClass(), "WaterTile");
+			client.SetParent(tile, copy);
+			client.Set(tile, row);
+		}
+		client.SetAdoptOnly(true);
+	}
+
+	// Fixed ground, from its middle and its whole size.
+	inline ecs::Entity Block(WaterWorld &world, core::Vector3 middle, core::Vector3 size) {
+		const ecs::Entity part =
+			scene::MakePart(world.Store, {.Frame = core::CFrame{middle}, .Size = size, .Simulated = false});
+		world.Store.SetParent(part, world.Workspace);
+		return part;
+	}
 
 	inline scene::WaterWaves Calm() {
 		scene::WaterWaves waves;
