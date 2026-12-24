@@ -656,7 +656,7 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	Kit.Lamp(parent, origin * CFrame.new(X - 0.35, 1.76, LAST - 1.43), AMBER, 3.3, 3.2)
 	-- What the lit lock throws on the floor. The edge of a cone shows as an arc in the shine of the wet
 	-- steel, so this one is wide: below it ends behind the sill, and above level with the lamp.
-	Kit.Lamp(parent, origin * CFrame.new(X, 1.8, LAST - 0.6) * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(-rad(44), 0, 0), AMBER, 11, 11, { Angle = 88 })
+	Kit.Lamp(parent, origin * CFrame.new(X, 1.8, LAST - 0.6) * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(-rad(44), 0, 0), AMBER, 7, 11, { Angle = 88 })
 
 	-- Two that go with the walker, or the suit is a black hole in the picture: a narrow cold one from
 	-- the ceiling at the left, too short to draw a moving disc on the pods behind, and what the frost
@@ -670,7 +670,7 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	-- own, which would spread the steps over twelve metres: cold mist lies on the floor, and a box of
 	-- haze goes with the torch and shows its beam.
 	floorMistAt = origin * CFrame.new(X, 0.05, middle)
-	floorMist = mist(parent, floorMistAt, v(HALF + 0.6, 0.4, long / 2 + 0.6), 0.13, 1, 1.5, 0.9, 24)
+	floorMist = mist(parent, floorMistAt, v(HALF + 0.6, 0.4, long / 2 + 0.6), 0.1, 1, 1.5, 0.9, 24)
 	beam = mist(parent, origin, v(0.66, 0.66, 1.75), 0.08, 0.35, 3, 0.6, 24)
 	Cryo.Step(0)
 	local door = origin:PointToWorldSpace(v(X, DOOR_TALL / 2, LAST))

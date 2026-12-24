@@ -4,6 +4,7 @@
 local Avionics = require(script.Avionics)
 local Cryo = require(script.Cryo)
 local Drone = require(script.Drone)
+local Frost = require(script.Frost)
 local Hall = require(script.Hall)
 local Kit = require(script.Parent.DerelictKit)
 local Types = require(script.Parent.DerelictShow.Types)
@@ -97,6 +98,12 @@ local function quiet(parent: Instance)
 	end
 end
 
+-- The dark under a boot goes with its ankle, which stands 0.115 over the floor, and thins out as it lifts.
+local function boot(figure: Types.Figure, side: string): Vector3
+	local ankle = figure:At(side).Position
+	return v(ankle.X, ankle.Z, 1 - math.clamp((ankle.Y - base.Y - 0.12) / 0.09, 0, 1))
+end
+
 local BAYS: Types.SetModule = {
 	Name = "Bays",
 	Build = function(parent: Instance, origin: CFrame)
@@ -136,6 +143,11 @@ local BAYS: Types.SetModule = {
 		else
 			Avionics.Step(seconds, pulled(seconds))
 			hover(seconds)
+		end
+	end,
+	Follow = function(shot: number, _seconds: number, figure: Types.Figure)
+		if shot == 9 then
+			Frost.Tread(boot(figure, "LeftFoot"), boot(figure, "RightFoot"))
 		end
 	end,
 	Shots = {
