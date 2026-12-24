@@ -1,6 +1,7 @@
 // What impostors cost and save, printed for a person to read. Hidden, because times
 // say nothing on a busy machine: run it alone with `[impostorcost]`.
 
+#include "../PictureScenes.hpp"
 #include "../RenderFixture.hpp"
 #include "../foliage/FoliageShapes.hpp"
 #include "../raytrace/WideLand.hpp"
@@ -28,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <numbers>
 #include <optional>
 #include <string>
@@ -51,8 +53,15 @@ namespace {
 		return values.empty() ? 0.0 : *std::ranges::max_element(values);
 	}
 
-	constexpr std::array<const char *, 6> PASSES{
-		"shadow", "gbuffer", "foliage", "impostors", "shadow.far", "shadow.middle"
+	constexpr std::array<const char *, 8> PASSES{
+		"shadow",
+		"gbuffer",
+		"foliage",
+		"impostors",
+		"shadow.far",
+		"shadow.middle",
+		"surface-capture",
+		"wormholes"
 	};
 
 	// What some frames took, in milliseconds.
@@ -110,6 +119,8 @@ namespace {
 		View Eye;
 		core::Name Pipeline{"impostor-cost"};
 		std::optional<RenderPassTimes> Times;
+		// Called before each frame, for what is drawn again only when something changes.
+		std::function<void()> Before;
 
 		explicit CostStage(uint32_t width = 1920, uint32_t height = 1080) : Target{width, height} {
 			Device.Initialise();
@@ -141,6 +152,7 @@ namespace {
 		}
 
 		void Frame(CostSamples *into) {
+			if (Before) Before();
 			const auto start = std::chrono::steady_clock::now();
 			const FrameResult result = Device.Render.Render({&Eye, 1}, Overlay, nullptr, false);
 			REQUIRE(result.Submitted);
@@ -250,8 +262,8 @@ namespace {
 		scene::FoliageSpecies &Look() {
 			return *Store.GetMutable<scene::FoliageSpecies>(Species);
 		}
-		// A hundred thousand trees of three levels on two and a half kilometres.
-		void Grow(Renderer &renderer) {
+		// Trees of three levels on two and a half kilometres.
+		void Grow(Renderer &renderer, int trees = 100'000) {
 			size_t level = 0;
 			for (const int keep : {1, 3, 10}) {
 				const core::Name mesh("impostor-cost.oak" + std::to_string(level));
@@ -262,7 +274,7 @@ namespace {
 			}
 			test::FoliageChance chance{5};
 			std::vector<scene::FoliageInstance> plants;
-			for (int at = 0; at < 100'000; ++at) {
+			for (int at = 0; at < trees; ++at) {
 				core::CFrame frame = core::CFrame::Angles(0.0f, chance(0.0f, 6.28f), 0.0f);
 				frame.Position = {chance(-1250.0f, 1250.0f), 0.0f, chance(-1250.0f, 1250.0f)};
 				plants.push_back(scene::MakeFoliageInstance(frame, chance(1.0f, 1.9f)));
@@ -354,6 +366,62 @@ TEST_CASE("what a far wood and a far town cost", "[.][render][impostorcost][gpu]
 			static_cast<unsigned long long>(stage.AtlasMebibytes())
 		);
 		CHECK(counts.Shown > 0);
+	}
+}
+
+// The camera looks away from the wood, so only the picture shows it.
+TEST_CASE("what a wood in a mirror and in a doorway costs", "[.][render][impostorcost][picturecost][gpu]") {
+	CostStage stage(1280, 720);
+	CostWood wood("picture-cost");
+	wood.Grow(stage.Device.Render, 20'000);
+	// Beyond the wood, with the back to it.
+	const core::Vector3 eye{0.0f, 40.0f, -1400.0f};
+	stage.Eye.CameraFrame = core::CFrame::LookAt(eye, eye + core::Vector3{0.0f, -0.05f, -1.0f});
+	const auto measure = [&](const char *what) {
+		const auto cost =
+			stage.Compare([&](bool impostors) { wood.Show(stage.Eye, impostors ? 0.0f : -1.0f); }, 4);
+		const FoliageCounts &counts = RendererAccess::State(stage.Device.Render)->Foliage->Counts();
+		std::printf("%s, %u species as impostors\n", what, counts.PictureImpostors);
+		CHECK(counts.PictureImpostors > 0);
+		// A mouth draws its sides by turns, so a middle frame says little.
+		for (const bool impostors : {false, true}) {
+			double picture = 0.0;
+			for (const size_t pass : {size_t(6), size_t(7)})
+				for (const double spent : cost[impostors].Gpu[pass])
+					picture += spent / double(cost[impostors].Gpu[pass].size());
+			std::printf("  %s: the picture %.3f ms a frame\n", impostors ? "impostors" : "meshes", picture);
+			cost[impostors].Print(impostors ? "impostors" : "meshes");
+		}
+	};
+	const scene::DrawInstance ground = CostGround();
+	{
+		const test::MirrorScene mirror(
+			stage.Eye.CameraFrame, eye + core::Vector3{0.0f, 0.0f, -4.0f}, 5.0f, 2.8f, 1280, 720, 12000.0f
+		);
+		std::array rows{ground, mirror.Part};
+		stage.Eye.Instances = rows;
+		// A mirror whose scene stands still is not drawn again.
+		stage.Before = [&] {
+			rows[0].Tint.R = rows[0].Tint.R > 0.07f ? 0.07f : 0.071f;
+			++stage.Eye.InstanceRevision;
+		};
+		stage.Eye.Surfaces = {&mirror.Surface, 1};
+		measure("a wood in a mirror");
+		stage.Eye.Surfaces = {};
+		stage.Before = {};
+	}
+	// Both mouths look along Z, and the far one stands at the edge of the wood.
+	const core::Vector3 door = eye + core::Vector3{0.0f, 0.0f, -4.0f};
+	stage.Eye.Lighting.WormholeCount = 1;
+	stage.Eye.Instances = {&ground, 1};
+	for (const bool flat : {true, false}) {
+		stage.Eye.Lighting.Wormholes[0] = test::PassageScene(
+			flat ? scene::WormholeShape::Box : scene::WormholeShape::Sphere,
+			door,
+			{0.0f, 40.0f, 1300.0f},
+			flat ? core::Vector2{5.0f, 2.8f} : core::Vector2{1.7f, 1.7f}
+		);
+		measure(flat ? "a wood in a doorway" : "a wood in a round mouth");
 	}
 }
 
