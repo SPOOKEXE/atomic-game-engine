@@ -1,3 +1,5 @@
+#include "ExactHull.hpp"
+
 #include <engine/collision/ConvexHull.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -47,20 +49,9 @@ namespace engine::collision {
 			return facet.Normal.Dot(point) - facet.Offset;
 		}
 
-		// Builds a facet from three vertex indices, wound so that `interior`
-		// lies behind it.
-		//
-		// **The interior point is what fixes the winding, and it has to be a
-		// point strictly inside the seed tetrahedron.** Deriving the outward
-		// direction from the winding instead needs the winding to already be
-		// right, which is the thing being decided.
-		Facet MakeFacet(
-			std::span<const core::Vector3> points,
-			uint32_t first,
-			uint32_t second,
-			uint32_t third,
-			const core::Vector3 &interior
-		) {
+		// Builds a facet from three vertex indices, facing the way they wind.
+		Facet
+		MakeFacet(std::span<const core::Vector3> points, uint32_t first, uint32_t second, uint32_t third) {
 			Facet facet;
 			facet.Vertex[0] = first;
 			facet.Vertex[1] = second;
@@ -71,13 +62,45 @@ namespace engine::collision {
 			const core::Vector3 &c = points[third];
 			facet.Normal = (b - a).Cross(c - a).Unit();
 			facet.Offset = facet.Normal.Dot(a);
+			return facet;
+		}
 
+		// Builds a facet of the seed, wound so that `interior` lies behind it.
+		//
+		// **For the seed alone.** Its corners come in no winding, so a point
+		// strictly inside it has to fix one. A later facet gets its winding from the
+		// edge it hangs on, and turning that round would tear it off its neighbours:
+		// no edge would find its opposite again, and every later corner would add
+		// more facets than it removes.
+		Facet MakeSeedFacet(
+			std::span<const core::Vector3> points,
+			uint32_t first,
+			uint32_t second,
+			uint32_t third,
+			const core::Vector3 &interior
+		) {
+			Facet facet = MakeFacet(points, first, second, third);
 			if (facet.Normal.Dot(interior) > facet.Offset) {
 				facet.Normal = facet.Normal * -1.0f;
 				facet.Offset = -facet.Offset;
 				std::swap(facet.Vertex[1], facet.Vertex[2]);
 			}
 			return facet;
+		}
+
+		// Whether directed edges follow each other round once, through all of them.
+		bool IsOneLoop(std::span<const std::pair<uint32_t, uint32_t>> edges) {
+			uint32_t at = edges.front().second;
+			for (size_t step = 1; step < edges.size(); step++) {
+				const auto next = std::find_if(edges.begin(), edges.end(), [at](const auto &edge) {
+					return edge.first == at;
+				});
+				if (next == edges.begin() || next == edges.end()) {
+					return false;
+				}
+				at = next->second;
+			}
+			return at == edges.front().first;
 		}
 
 		// Which cell of the weld grid a coordinate falls in.
@@ -344,6 +367,200 @@ namespace engine::collision {
 			return true;
 		}
 
+		// How far a point may end outside a hull that took it in, in weld distances
+		// and as a share of the cloud's extent, whichever is more. Rounding stays
+		// far below both.
+		constexpr float LEAK_TOLERANCES = 10.0f;
+		constexpr float LEAK_SHARE = 0.001f;
+
+		// Whether every point up to `reached`, and every seed corner, is still behind
+		// every live facet.
+		//
+		// A sliver can tilt without facing the inside. The hull it cuts off is closed
+		// and looks right, and only the points themselves tell.
+		bool HoldsPoints(
+			std::span<const core::Vector3> distinct,
+			size_t reached,
+			const uint32_t (&seed)[4],
+			float limit,
+			std::span<const Facet> facets
+		) {
+			ENGINE_PROFILE("collision hull check");
+			for (const Facet &facet : facets) {
+				if (!facet.Live) {
+					continue;
+				}
+				for (const core::Vector3 &point : distinct.first(reached)) {
+					if (Above(facet, point) > limit) {
+						return false;
+					}
+				}
+				for (const uint32_t corner : seed) {
+					if (Above(facet, distinct[corner]) > limit) {
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+
+		// Grows the seed tetrahedron by every point outside it, in input order.
+		//
+		// **Every facet hangs on a horizon edge and takes its winding from it**, so
+		// the hull stays closed and has two facets less than twice its corners. A
+		// plane that then faces the inside belongs to a sliver too thin for its
+		// normal to mean anything, and a horizon that is not one loop is what such a
+		// plane does to the test above it. Either one ends the build, and so does a
+		// finished hull that lost a point (`HoldsPoints`).
+		//
+		// @return How many corners were accepted, or 0 when a sliver ended it.
+		size_t ExpandInOrder(
+			std::span<const core::Vector3> distinct,
+			const uint32_t (&seed)[4],
+			float epsilon,
+			std::vector<Facet> &facets
+		) {
+			ENGINE_PROFILE("collision hull expand");
+			// The centroid of the seed is strictly inside it, and so inside every
+			// hull that grows from it.
+			const core::Vector3 interior =
+				(distinct[seed[0]] + distinct[seed[1]] + distinct[seed[2]] + distinct[seed[3]]) * 0.25f;
+
+			facets.push_back(MakeSeedFacet(distinct, seed[0], seed[1], seed[2], interior));
+			facets.push_back(MakeSeedFacet(distinct, seed[0], seed[1], seed[3], interior));
+			facets.push_back(MakeSeedFacet(distinct, seed[0], seed[2], seed[3], interior));
+			facets.push_back(MakeSeedFacet(distinct, seed[1], seed[2], seed[3], interior));
+
+			std::vector<bool> inside(distinct.size(), false);
+			for (uint32_t corner : seed) {
+				inside[corner] = true;
+			}
+
+			size_t corners = 4;
+			size_t reached = 0;
+			std::vector<uint32_t> visible;
+			std::vector<std::pair<uint32_t, uint32_t>> horizon;
+
+			// **Input order, so the hull is a function of the cloud.** Quickhull is
+			// usually written to take the furthest outside point next, which
+			// converges in fewer rounds and makes the result depend on a
+			// floating-point maximum - two builds of one cloud on two machines could
+			// then differ, which is the thing `just determinism` exists to prevent.
+			for (size_t index = 0; index < distinct.size(); index++) {
+				if (corners >= MAXIMUM_HULL_POINTS) {
+					break;
+				}
+				reached = index + 1;
+				if (inside[index]) {
+					continue;
+				}
+
+				const core::Vector3 &point = distinct[index];
+
+				visible.clear();
+				for (size_t facet = 0; facet < facets.size(); facet++) {
+					if (facets[facet].Live && Above(facets[facet], point) > epsilon) {
+						visible.push_back(static_cast<uint32_t>(facet));
+					}
+				}
+				if (visible.empty()) {
+					continue;
+				}
+
+				// The horizon is the boundary of the visible region: the directed
+				// edges of visible facets whose opposite belongs to a facet that is
+				// not visible.
+				horizon.clear();
+				for (uint32_t facet : visible) {
+					for (int corner = 0; corner < 3; corner++) {
+						const uint32_t from = facets[facet].Vertex[corner];
+						const uint32_t to = facets[facet].Vertex[(corner + 1) % 3];
+
+						bool shared = false;
+						for (uint32_t other : visible) {
+							if (other == facet) {
+								continue;
+							}
+							for (int edge = 0; edge < 3; edge++) {
+								if (facets[other].Vertex[edge] == to &&
+									facets[other].Vertex[(edge + 1) % 3] == from) {
+									shared = true;
+									break;
+								}
+							}
+							if (shared) {
+								break;
+							}
+						}
+						if (!shared) {
+							horizon.emplace_back(from, to);
+						}
+					}
+				}
+
+				if (horizon.empty()) {
+					// Every facet saw the point, which means the point is not
+					// outside a closed hull at all - a plane test that disagreed
+					// with itself. Skipping it keeps the hull closed, which is the
+					// invariant everything below depends on.
+					ENGINE_WARN_EVERY(
+						1.0,
+						"point {} is outside all {} live facets at once; the plane test disagreed with "
+						"itself",
+						index,
+						visible.size()
+					);
+					continue;
+				}
+
+				if (!IsOneLoop(horizon)) {
+					return 0;
+				}
+				for (uint32_t facet : visible) {
+					facets[facet].Live = false;
+				}
+				for (const auto &edge : horizon) {
+					facets.push_back(
+						MakeFacet(distinct, edge.first, edge.second, static_cast<uint32_t>(index))
+					);
+					const Facet &made = facets.back();
+					if (made.Normal.Dot(interior) > made.Offset) {
+						return 0;
+					}
+				}
+
+				inside[index] = true;
+				corners++;
+			}
+
+			const float extent = (distinct[seed[1]] - distinct[seed[0]]).Magnitude();
+			const float limit = std::max(epsilon * LEAK_TOLERANCES, extent * LEAK_SHARE);
+			return HoldsPoints(distinct, reached, seed, limit, facets) ? corners : 0;
+		}
+
+		// The facets of a cloud that made a sliver, built again from the start.
+		//
+		// **Not repaired in place.** Refusing the points that a sliver's plane spoils
+		// keeps the hull closed and can lose nearly all of the cloud, because such a
+		// plane sees every later point.
+		std::vector<Facet> ExactFacets(std::span<const core::Vector3> distinct, float epsilon) {
+			core::Metrics::Count("collision.hull.exact", 1);
+			std::vector<Facet> facets;
+			float furthest = 0.0f;
+			for (const ExactFacet &exact : BuildExactHull(distinct, epsilon, MAXIMUM_HULL_POINTS, furthest)) {
+				Facet &facet = facets.emplace_back();
+				std::copy(exact.Vertex.begin(), exact.Vertex.end(), facet.Vertex);
+				facet.Normal = exact.Normal;
+				facet.Offset = exact.Offset;
+			}
+			ENGINE_DEBUG(
+				"{} distinct points made a sliver; the exact hull leaves points up to {} outside",
+				distinct.size(),
+				furthest
+			);
+			return facets;
+		}
+
 		// Turns the live facets into faces, merging ones that share a plane.
 		//
 		// **Merged by walking each face's boundary rather than by re-triangulating
@@ -521,8 +738,16 @@ namespace engine::collision {
 			return hull;
 		}
 
+		std::vector<Facet> facets;
+		size_t corners = 0;
 		uint32_t seed[4] = {0, 0, 0, 0};
-		if (!SeedTetrahedron(distinct, epsilon, seed)) {
+		if (SeedTetrahedron(distinct, epsilon, seed)) {
+			corners = ExpandInOrder(distinct, seed, epsilon, facets);
+			if (corners == 0) {
+				facets = ExactFacets(distinct, epsilon);
+			}
+		}
+		if (facets.empty()) {
 			// Flat, straight or a single place. Every point is a corner, there
 			// are no faces, and every support query is still exact - which is
 			// the contract the header states rather than an excuse.
@@ -542,110 +767,6 @@ namespace engine::collision {
 			// stage refused; this says the consequence.
 			ENGINE_DEBUG("degenerate hull: {} point(s), no faces", hull.Points.size());
 			return hull;
-		}
-
-		// The seed tetrahedron. Its centroid is strictly inside it, which is
-		// what every facet's winding is fixed against.
-		const core::Vector3 interior =
-			(distinct[seed[0]] + distinct[seed[1]] + distinct[seed[2]] + distinct[seed[3]]) * 0.25f;
-
-		std::vector<Facet> facets;
-		facets.push_back(MakeFacet(distinct, seed[0], seed[1], seed[2], interior));
-		facets.push_back(MakeFacet(distinct, seed[0], seed[1], seed[3], interior));
-		facets.push_back(MakeFacet(distinct, seed[0], seed[2], seed[3], interior));
-		facets.push_back(MakeFacet(distinct, seed[1], seed[2], seed[3], interior));
-
-		std::vector<bool> inside(distinct.size(), false);
-		for (uint32_t corner : seed) {
-			inside[corner] = true;
-		}
-
-		size_t corners = 4;
-		std::vector<uint32_t> visible;
-		std::vector<std::pair<uint32_t, uint32_t>> horizon;
-
-		{
-			ENGINE_PROFILE("collision hull expand");
-			// **Input order, so the hull is a function of the cloud.** Quickhull is
-			// usually written to take the furthest outside point next, which
-			// converges in fewer rounds and makes the result depend on a
-			// floating-point maximum - two builds of one cloud on two machines could
-			// then differ, which is the thing `just determinism` exists to prevent.
-			for (size_t index = 0; index < distinct.size(); index++) {
-				if (inside[index] || corners >= MAXIMUM_HULL_POINTS) {
-					continue;
-				}
-
-				const core::Vector3 &point = distinct[index];
-
-				visible.clear();
-				for (size_t facet = 0; facet < facets.size(); facet++) {
-					if (facets[facet].Live && Above(facets[facet], point) > epsilon) {
-						visible.push_back(static_cast<uint32_t>(facet));
-					}
-				}
-				if (visible.empty()) {
-					continue;
-				}
-
-				// The horizon is the boundary of the visible region: the directed
-				// edges of visible facets whose opposite belongs to a facet that is
-				// not visible.
-				horizon.clear();
-				for (uint32_t facet : visible) {
-					for (int corner = 0; corner < 3; corner++) {
-						const uint32_t from = facets[facet].Vertex[corner];
-						const uint32_t to = facets[facet].Vertex[(corner + 1) % 3];
-
-						bool shared = false;
-						for (uint32_t other : visible) {
-							if (other == facet) {
-								continue;
-							}
-							for (int edge = 0; edge < 3; edge++) {
-								if (facets[other].Vertex[edge] == to &&
-									facets[other].Vertex[(edge + 1) % 3] == from) {
-									shared = true;
-									break;
-								}
-							}
-							if (shared) {
-								break;
-							}
-						}
-						if (!shared) {
-							horizon.emplace_back(from, to);
-						}
-					}
-				}
-
-				if (horizon.empty()) {
-					// Every facet saw the point, which means the point is not
-					// outside a closed hull at all - a plane test that disagreed
-					// with itself. Skipping it keeps the hull closed, which is the
-					// invariant everything below depends on.
-					ENGINE_WARN_EVERY(
-						1.0,
-						"point {} is outside all {} live facets at once; the plane test disagreed with "
-						"itself",
-						index,
-						visible.size()
-					);
-					continue;
-				}
-
-				for (uint32_t facet : visible) {
-					facets[facet].Live = false;
-				}
-				for (const auto &edge : horizon) {
-					facets.push_back(
-						MakeFacet(distinct, edge.first, edge.second, static_cast<uint32_t>(index), interior)
-					);
-				}
-
-				inside[index] = true;
-				corners++;
-			}
 		}
 
 		// The hull's points are the ones its live facets name, in first-use
