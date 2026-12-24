@@ -64,13 +64,13 @@ function Shapes.BevelledOutline(points: { Vector2 }, bevel: number, closed: bool
 		local first = if closed or index > 1 then cut else 0
 		local last = if closed or index < count - 1 then cut else 0
 		put(first, if first > 0 then 1 else 0)
-		-- The worn band beside a bevel is four times as wide as it.
-		if long > cut * 12 then
+		-- The worn band beside a bevel is three times as wide as it.
+		if long > cut * 9 then
 			if first > 0 then
-				put(cut * 5, 0)
+				put(cut * 4, 0)
 			end
 			if last > 0 then
-				put(long - cut * 5, 0)
+				put(long - cut * 4, 0)
 			end
 		end
 		put(long - last, if last > 0 then 1 else 0)
@@ -461,7 +461,14 @@ function Shapes.Plate(batch: Batch, surface: string, patch: Patch, u0: number, v
 				continue
 			end
 			local a = first + column * rows + row
-			Mesh.Quad(bag, a, a + rows, a + rows + 1, a + 1)
+			-- The fold of a bevelled corner has to run through the corner itself.
+			local left, right = column == 1, column == columns - 3
+			local low, high = row == 1, row == rows - 3
+			if (left and high) or (right and low) then
+				Mesh.Quad(bag, a + rows, a + rows + 1, a + 1, a)
+			else
+				Mesh.Quad(bag, a, a + rows, a + rows + 1, a + 1)
+			end
 		end
 	end
 end
@@ -496,7 +503,7 @@ function Shapes.Screw(batch: Batch, surface: string, at: CFrame, radius: number)
 		{ X = r, Y = r * 0.3, NX = 0.8, NY = 0.6, Edge = 1 },
 		{ X = r * 0.85, Y = r * 0.42, NX = 0, NY = 1, Edge = 1 },
 		{ X = r * 0.45, Y = r * 0.42, NX = 0, NY = 1, Edge = 0 },
-		{ X = r * 0.4, Y = r * 0.1, NX = -0.9, NY = 0.4, Edge = 0 },
+		{ X = r * 0.4, Y = r * 0.1, NX = -0.9138, NY = 0.4061, Edge = 0 },
 		{ X = 0, Y = r * 0.1, NX = 0, NY = 1, Edge = 0 },
 	}, 8)
 end
@@ -562,11 +569,15 @@ local function CircleOutline(radius: number, sides: number): Outline
 	return outline
 end
 
--- Frames along a line with the least twist, and the metres at each.
-function Shapes.Frames(points: { Vector3 }, closed: boolean?): ({ CFrame }, { number })
+-- Frames along a line with the least twist, and the metres at each. `ways` says which way
+-- the line runs at each point; without it that is read from the points beside it.
+function Shapes.Frames(points: { Vector3 }, closed: boolean?, ways: { Vector3 }?): ({ CFrame }, { number })
 	local frames: { CFrame }, along: { number } = {}, {}
 	local count = #points
 	local function way(index: number): Vector3
+		if ways ~= nil then
+			return ways[index]
+		end
 		local before = points[if index > 1 then index - 1 elseif closed then count - 1 else 1]
 		local after = points[if index < count then index + 1 elseif closed then 2 else count]
 		local step = after - before
@@ -587,6 +598,18 @@ function Shapes.Frames(points: { Vector3 }, closed: boolean?): ({ CFrame }, { nu
 	return frames, along
 end
 
+-- The points without those that lie on the one before: two equal points have no way between
+-- them, and a normal made from that is not a number.
+local function Apart(points: { Vector3 }): { Vector3 }
+	local kept: { Vector3 } = { points[1] }
+	for index = 2, #points do
+		if (points[index] - kept[#kept]).Magnitude > 1e-4 then
+			table.insert(kept, points[index])
+		end
+	end
+	return kept
+end
+
 export type PipeOptions = {
 	-- Radius of the bends; twice the pipe's own unless said.
 	Bend: number?,
@@ -601,29 +624,34 @@ export type PipeOptions = {
 -- A pipe through `points` with round elbows. Two points make a straight tube. 2 tris for
 -- each side and step; an elbow has six steps.
 function Shapes.Pipe(batch: Batch, surface: string, points: { Vector3 }, radius: number, options: PipeOptions?)
+	points = Apart(points)
+	if #points < 2 then
+		return
+	end
 	local choice: PipeOptions = options or {}
 	local bend = choice.Bend or radius * 2.2
 	local steps = math.max(1, math.ceil(6 * batch.Detail))
 	local line: { Vector3 } = { points[1] }
+	local ways: { Vector3 } = { (points[2] - points[1]).Unit }
 	for index = 2, #points - 1 do
 		local corner = points[index]
 		local back, on = points[index - 1] - corner, points[index + 1] - corner
 		local turn = math.pi - math.acos(math.clamp(back.Unit:Dot(on.Unit), -1, 1))
-		if turn < 0.02 then
+		-- Straight on, or straight back, which no elbow can do.
+		if turn < 0.02 or turn > 3.1 then
 			continue
 		end
 		local cut = math.min(bend * math.tan(turn / 2), back.Magnitude * 0.49, on.Magnitude * 0.49)
 		local from, to = corner + back.Unit * cut, corner + on.Unit * cut
-		-- Two short legs keep the straight parts straight in their shading.
-		table.insert(line, from + back.Unit * math.min(cut * 0.05, 0.002))
 		for step = 0, steps do
 			local t = step / steps
 			table.insert(line, from:Lerp(corner, t):Lerp(corner:Lerp(to, t), t))
+			table.insert(ways, (corner - from):Lerp(to - corner, t).Unit)
 		end
-		table.insert(line, to + on.Unit * math.min(cut * 0.05, 0.002))
 	end
 	table.insert(line, points[#points])
-	local frames, along = Shapes.Frames(line)
+	table.insert(ways, (points[#points] - points[#points - 1]).Unit)
+	local frames, along = Shapes.Frames(line, false, ways)
 	local sides = choice.Sides or SidesFor(batch, radius)
 	Shapes.Sweep(batch, surface, frames, along, CircleOutline(radius, sides), { Caps = choice.Caps ~= false })
 	if choice.Flanges ~= nil and batch.Detail >= 0.5 then
@@ -668,6 +696,10 @@ end
 -- A cable through `points`, soft between them, each span hanging `sag` metres down the
 -- batch's -Y (or `down`). 8 steps a span; about 160 tris a span for a thin cable.
 function Shapes.Cable(batch: Batch, surface: string, points: { Vector3 }, radius: number, sag: number?, down: Vector3?)
+	points = Apart(points)
+	if #points < 2 then
+		return
+	end
 	local line: { Vector3 } = {}
 	local fall = (down or -Vector3.yAxis) * (sag or 0)
 	local steps = math.max(3, math.ceil(8 * batch.Detail))
@@ -996,27 +1028,38 @@ function Shapes.Torn(batch: Batch, surface: string, patch: Patch, options: TornO
 	local random = batch.Random
 	local front, back = Mesh.Bag(batch, surface), Mesh.Bag(batch, choice.BackSurface or "Burnt")
 	local rows = math.max(3, math.ceil(6 * batch.Detail))
+	-- How far the metal reaches at a place along the edge: broad bites, then teeth of
+	-- several sizes, so that neighbours start where the last one ended.
+	local phase = random:NextNumber(0, 50)
+	local function tooth(x: number, seed: number): number
+		local cell = math.floor(x)
+		local a = math.noise(cell * 7.13 + seed, 3.7, phase) + 0.5
+		local b = math.noise((cell + 1) * 7.13 + seed, 3.7, phase) + 0.5
+		return a + (b - a) * (x - cell)
+	end
+	local function ragged(x: number): number
+		local broad = math.noise(x / reach * 0.9, 1.3, phase) + 0.5
+		return math.max(0.02, reach * (0.15 + 0.75 * broad * tooth(x / reach * 5, 11) + 0.22 * tooth(x / reach * 14, 23) * broad))
+	end
 	local u = 0
 	while u < patch.Width - 0.02 do
-		local wide = math.min(random:NextNumber(0.25, 1) * reach * 0.8, patch.Width - u)
-		local columns = math.max(2, math.ceil(wide / 0.12 * batch.Detail))
-		local long = random:NextNumber(0.15, 1) ^ 1.6 * reach
-		local lift = random:NextNumber(-0.35, 1) * curl * long
-		local lean = random:NextNumber(-0.35, 0.35) * wide
+		-- A tongue between two cracks; it bends on its own.
+		local wide = math.min(random:NextNumber(0.2, 0.9) * reach, patch.Width - u)
+		local columns = math.max(2, math.ceil(wide / (reach * 0.07) * batch.Detail))
+		local start = u
+		local long = reach * 0.6
+		local lift = random:NextNumber(-0.3, 1) * curl * long
+		local lean = random:NextNumber(-0.3, 0.3) * wide
 		Mesh.Piece(batch)
 		local seed = batch.Seed
-		local ragged: { number } = {}
-		for column = 0, columns do
-			-- Longest in its middle, with a broken outline.
-			local t = column / columns
-			ragged[column] = long * (1 - math.abs(t * 2 - 1) ^ 1.7) * random:NextNumber(0.72, 1.08) + 0.03
-		end
 		local function place(column: number, row: number): Vector3
 			local t, s = column / columns, row / rows
-			local away = ragged[column] * s
-			local bent = (away / long) ^ 2
-			local crease = math.sin(t * math.pi * 3 + seed * 20) * 0.05 * bent * long
-			return (batch.Frame * patch.At(u + t * wide + lean * bent, patch.Height + away * (1 - 0.25 * bent), lift * bent + crease)).Position
+			local away = ragged(start + t * wide) * s
+			local bent = math.min((away / long) ^ 1.6, 2)
+			local crease = math.noise(t * 3 + seed * 20, s * 2, phase) * 0.16 * bent * long
+			-- Cracks open towards the tip.
+			local tight = 1 - 0.12 * bent
+			return (batch.Frame * patch.At(start + wide * (0.5 + (t - 0.5) * tight) + lean * bent, patch.Height + away * (1 - 0.2 * bent), lift * bent + crease)).Position
 		end
 		for _, side in { 1, -1 } do
 			local bag = if side == 1 then front else back
@@ -1034,7 +1077,7 @@ function Shapes.Torn(batch: Batch, surface: string, patch: Patch, options: TornO
 						at + normal * (side * thin),
 						normal * side,
 						u + column / columns * wide,
-						patch.Height + ragged[column] * row / rows,
+						patch.Height + ragged(start + column / columns * wide) * row / rows,
 						seed,
 						(row / rows) ^ 2 * 1.2,
 						if side == 1 then 0 else 0.4
@@ -1067,9 +1110,9 @@ function Shapes.Torn(batch: Batch, surface: string, patch: Patch, options: TornO
 		end
 		for column = 0, columns - 1 do
 			local a = edge + column * 2
-			Mesh.Quad(back, a, a + 1, a + 3, a + 2)
+			Mesh.Quad(back, a, a + 2, a + 3, a + 1)
 		end
-		u += wide * random:NextNumber(0.75, 1)
+		u += wide
 	end
 end
 
