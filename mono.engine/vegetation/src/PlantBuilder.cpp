@@ -253,7 +253,10 @@ namespace engine::vegetation {
 			vertex.Normal =
 				traits.Outward.MagnitudeSquared() > 0.0f ? (traits.Outward + face * 0.5f).Unit() : face;
 			vertex.Colour = traits.Colour.Lerp(traits.TipColour, t * t);
-			vertex.Occlusion = traits.Occlusion + (1.0f - traits.Occlusion) * t;
+			// A blade reaches out into the open. A one-sided one is a leaflet, as deep in the
+			// plant's shade as `Leaf` makes it.
+			vertex.Occlusion = traits.OneSided ? traits.Occlusion * (0.8f + 0.2f * t)
+											   : traits.Occlusion + (1.0f - traits.Occlusion) * t;
 			vertex.Sway = baseSway + (traits.Sway - baseSway) * t * t;
 			vertex.Phase = traits.Phase;
 			vertex.Flutter = traits.Flutter * t * t;

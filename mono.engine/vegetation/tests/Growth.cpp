@@ -52,6 +52,21 @@ namespace {
 		return area;
 	}
 
+	// The share of open sky the leaves of a level see, averaged over their area.
+	float LeafSky(const PlantMesh &mesh) {
+		float area = 0.0f, sky = 0.0f;
+		for (size_t index = 0; index + 2 < mesh.Indices.size(); index += 3) {
+			const PlantVertex &a = mesh.Vertices[mesh.Indices[index]];
+			const PlantVertex &b = mesh.Vertices[mesh.Indices[index + 1]];
+			const PlantVertex &c = mesh.Vertices[mesh.Indices[index + 2]];
+			if (a.Tissue != PlantTissue::Leaf) continue;
+			const float share = (b.Position - a.Position).Cross(c.Position - a.Position).Magnitude();
+			area += share;
+			sky += share * (a.Occlusion + b.Occlusion + c.Occlusion) / 3.0f;
+		}
+		return sky / area;
+	}
+
 	// How far the leaves of a level face up by their shading, averaged over their area.
 	float LeafLift(const PlantMesh &mesh) {
 		float area = 0.0f, lift = 0.0f;
@@ -210,6 +225,18 @@ TEST_CASE("leaves, blades and seed heads face the sky from every side", "[vegeta
 		}
 		REQUIRE(leaves > 1000);
 		CHECK(down * 50 < leaves);
+	}
+}
+
+TEST_CASE("the leaves of every level lie as deep in the plant's shade", "[vegetation][growth]") {
+	for (const char *name :
+		 {"Pine", "Spruce", "Beech", "Birch", "Oak", "Acacia", "Willow", "Hazel", "Gorse", "Fern", "Palm"}) {
+		const Plant plant = GrowPlant(*FindBuiltInSpecies(name), {.Seed = 3});
+		for (size_t level = 1; level < PLANT_LEVELS; ++level) {
+			const float sky = LeafSky(plant.Levels[level]), finest = LeafSky(plant.Levels[0]);
+			INFO(name << " level " << level << ": open sky " << sky << ", at the finest level " << finest);
+			CHECK(std::abs(sky - finest) < 0.04f);
+		}
 	}
 }
 
