@@ -165,6 +165,7 @@ action as `Cancelled`, never as `Completed`.
 | `Zoom` | Scalar | I, O | |
 | `ZoomStep` | Scalar | wheel | |
 | `ShiftLock` | Boolean | either Shift | |
+| `ToggleChat` | Boolean | Tab | |
 | `Fire` | Boolean | left button | right trigger |
 
 They are all in the context `Gameplay`. A project replaces one by naming it.

@@ -49,7 +49,8 @@ if(MONO_FUZZ_GUI)
 
 	add_executable(fuzz_gui_text fuzz/Text.cpp src/RichText.cpp src/Localization.cpp src/ShapedText.cpp)
 	target_include_directories(fuzz_gui_text PRIVATE include)
-	target_compile_definitions(fuzz_gui_text PRIVATE MONO_SOURCE_DIRECTORY="${CMAKE_SOURCE_DIR}")
+	set_source_files_properties(fuzz/Text.cpp PROPERTIES
+		COMPILE_DEFINITIONS "MONO_SOURCE_DIRECTORY=\"${CMAKE_SOURCE_DIR}\"")
 	target_link_libraries(fuzz_gui_text PRIVATE Engine::gui freetype harfbuzz utf8proc SheenBidi Vendor::unibreak)
 	target_compile_options(fuzz_gui_text PRIVATE ${gui_fuzz_options})
 	target_link_options(fuzz_gui_text PRIVATE -fsanitize=fuzzer,address,undefined)

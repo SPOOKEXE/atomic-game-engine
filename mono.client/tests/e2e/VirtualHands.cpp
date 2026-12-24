@@ -16,6 +16,7 @@
 #include <engine/scene/devices/VirtualDevices.hpp>
 #include <engine/script/DeviceFeed.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -76,9 +77,7 @@ namespace {
 
 	// A recorded line is a message without its type, so it goes through the same reader.
 	std::vector<Due> Recording() {
-		std::ifstream file(
-			std::filesystem::path(MONO_SOURCE_ROOT) / "scripts/devices/fixtures/two_hands.jsonl"
-		);
+		std::ifstream file(engine::testing::SourceRoot() / "scripts/devices/fixtures/two_hands.jsonl");
 		REQUIRE(file);
 		std::vector<Due> out;
 		for (std::string line; std::getline(file, line);) {

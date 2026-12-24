@@ -691,7 +691,11 @@ TEST_CASE(
 		CHECK(glyphAt(8) != UINT32_MAX);
 		CHECK(glyphAt(7) != glyphAt(8));
 
-		// "/" focuses the entry; what is typed and submitted is queued for the host.
+		// "/" shows a window the player hid and focuses the entry; what is typed and
+		// submitted is queued for the host.
+		const Entity hidden = replica.World.FindFirstChild(screen, "Window");
+		REQUIRE(hidden != NULL_ENTITY);
+		replica.World.GetMutable<engine::gui::Element>(hidden)->Visible = false;
 		auto *input = replica.World.ResourceMutable<engine::scene::InputState>();
 		REQUIRE(input != nullptr);
 		input->Down.Set(engine::scene::KeyCode::Slash, true);
@@ -701,6 +705,7 @@ TEST_CASE(
 		const Entity entry = replica.World.FindFirstChild(screen, "Entry", true);
 		REQUIRE(entry != NULL_ENTITY);
 		CHECK(engine::gui::FocusedTextBox(replica.World) == entry);
+		CHECK(replica.World.Get<engine::gui::Element>(hidden)->Visible);
 		REQUIRE(scripts->Run(
 			javascript ? "const entry = game.GetService('Players').LocalPlayer.FindFirstChild('PlayerGui')"
 						 ".FindFirstChild('Chat').FindFirstChild('Window').FindFirstChild('Entry');\n"

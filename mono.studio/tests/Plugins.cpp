@@ -34,6 +34,7 @@
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/DataFactory.hpp>
 #include <engine/world/Universe.hpp>
@@ -3383,7 +3384,8 @@ TEST_CASE("every example plugin loads, answers its buttons and unloads", "[studi
 	Folder folder;
 	studio::Editor editor;
 	Store store("example-plugins");
-	std::vector<LoadedPlugin> plugins = DiscoverPlugins(STUDIO_EXAMPLE_PLUGINS);
+	std::vector<LoadedPlugin> plugins =
+		DiscoverPlugins(engine::testing::SourceRoot() / "mono.studio/plugins");
 	REQUIRE(plugins.size() == 5);
 	StartPlugins(plugins, store, [&editor, &store](LoadedPlugin &plugin) {
 		return studio::MakePluginSurface(editor, plugin, store);

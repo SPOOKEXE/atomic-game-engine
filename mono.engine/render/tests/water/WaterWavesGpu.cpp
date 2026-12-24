@@ -6,6 +6,7 @@
 
 #include <engine/msl/Translate.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/water/Waves.hpp>
 
@@ -39,8 +40,7 @@ namespace {
 	// The shared part under test, wrapped in a kernel that walks a lattice of
 	// places from -512 to 512 m.
 	std::string ProbeSource() {
-		const auto path =
-			std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/resources/shaders/engine-water.glsl";
+		const auto path = engine::testing::SourceRoot() / "mono.engine/resources/shaders/engine-water.glsl";
 		std::ifstream file(path, std::ios::binary);
 		REQUIRE(file.good());
 		const std::string waves{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
