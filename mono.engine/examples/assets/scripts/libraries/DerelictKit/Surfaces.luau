@@ -37,6 +37,7 @@ local WORN = [[
 #pragma parameter float pixels = 2048
 #pragma parameter float chip = 0.4
 #pragma parameter float dirt = 0.6
+#pragma parameter float roam = 0
 
 // The grime over `size` metres, for a pixel that covers `wide` of them. The map has one level
 // too, so each channel settles to its mean when its own grain is finer than the pixel: else
@@ -59,6 +60,9 @@ float Room(vec3 way, float blur) {
 
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec4 piece = i.Attributes[0];
+	// Each piece takes its own part of a picture that has no pattern to keep, or every plate of a wall
+	// would have the same chip in the same corner.
+	vec2 uv = i.MeshUV + roam * fract(piece.x * vec2(17.13, 41.71));
 	vec2 metres = i.MeshUV * span;
 
 	// The maps have one level, so far off the small map takes over and the relief goes flat.
@@ -67,22 +71,22 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec2 across = dFdx(i.MeshUV) * 0.25, down = dFdy(i.MeshUV) * 0.25;
 	float away = smoothstep(1.2, 5.0, footprint);
 	// Each picture is read only where it shows, so a far pixel costs no more than a near one.
-	vec4 colour = away < 1.0 ? textureLod(colourMap, i.MeshUV, 0.0) : vec4(0.5);
-	vec3 packed = vec3(PackedPbrValue(i.MeshUV, 0.0), PackedPbrValue(i.MeshUV, 1.0), PackedPbrValue(i.MeshUV, 2.0));
-	vec3 relief = footprint < 14.0 ? textureLod(normalMap, i.MeshUV, 0.0).xyz : vec3(0.5, 0.5, 1.0);
+	vec4 colour = away < 1.0 ? textureLod(colourMap, uv, 0.0) : vec4(0.5);
+	vec3 packed = vec3(PackedPbrValue(uv, 0.0), PackedPbrValue(uv, 1.0), PackedPbrValue(uv, 2.0));
+	vec3 relief = footprint < 14.0 ? textureLod(normalMap, uv, 0.0).xyz : vec3(0.5, 0.5, 1.0);
 	if (footprint > 1.2 && footprint < 14.0) {
 		// Four places inside the pixel, so creases and seams last three times as far.
-		relief = 0.25 * (textureLod(normalMap, i.MeshUV + across + down, 0.0).xyz + textureLod(normalMap, i.MeshUV + across - down, 0.0).xyz +
-						 textureLod(normalMap, i.MeshUV - across + down, 0.0).xyz + textureLod(normalMap, i.MeshUV - across - down, 0.0).xyz);
+		relief = 0.25 * (textureLod(normalMap, uv + across + down, 0.0).xyz + textureLod(normalMap, uv + across - down, 0.0).xyz +
+						 textureLod(normalMap, uv - across + down, 0.0).xyz + textureLod(normalMap, uv - across - down, 0.0).xyz);
 	}
-	vec4 small = away > 0.0 ? textureLod(far, i.MeshUV, 0.0) : vec4(0.5);
+	vec4 small = away > 0.0 ? textureLod(far, uv, 0.0) : vec4(0.5);
 	if (footprint > 8.0) {
 		// Farther still the small map is too fine as well: the mean of four places, spread in the
 		// end over two pixels, so that plates smaller than a pixel do not sparkle.
 		float spread = 1.0 + smoothstep(8.0, 32.0, footprint);
 		vec2 right = across * spread, below = down * spread;
-		small = 0.25 * (textureLod(far, i.MeshUV + right + below, 0.0) + textureLod(far, i.MeshUV + right - below, 0.0) +
-						textureLod(far, i.MeshUV - right + below, 0.0) + textureLod(far, i.MeshUV - right - below, 0.0));
+		small = 0.25 * (textureLod(far, uv + right + below, 0.0) + textureLod(far, uv + right - below, 0.0) +
+						textureLod(far, uv - right + below, 0.0) + textureLod(far, uv - right - below, 0.0));
 	}
 	HOLES
 	vec3 albedo = mix(colour.rgb, small.rgb, away);
@@ -104,54 +108,51 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	albedo *= 0.94 + 0.12 * piece.x;
 	rough = clamp(rough + (close.g - 0.5) * 0.18 + stain * dirt * 0.14, 0.05, 1.0);
 
-	// No sheet that was used is equally dull all over. Where hands and boots pass it is polished, where
-	// oil crept it is dark and wet, what looks up has dust, and dirt stays in corners and along the
-	// joints. The first two are ends of one noise, so they never meet. Each differs in roughness as
-	// well as in colour: it has to read under a light that gives a highlight and one that gives none.
+	// No sheet that was used is equally dull all over. Where hands and boots pass it is polished, in a
+	// few places oil crept over it, what looks up has dust, and dirt stays at the feet of things. The
+	// first two are ends of one noise, so they never meet. They differ in gloss far more than in colour:
+	// brown patches on every sheet look painted on.
 	vec3 used = Grime(metres / 1.9 + shift.yx, 1.9, wide);
 	vec3 fleck = Grime(metres / 0.9 + shift, 0.9, wide);
 	float near = 1.0 - smoothstep(0.012, 0.05, wide);
 	if (near > 0.0) {
 		float much = min(dirt * 1.8, 1.0) * near;
 		float touched = used.r * 0.45 + fleck.r * 0.35 + close.r * 0.2 + (used.g - 0.5) * 0.2;
-		float oily = smoothstep(0.46, 0.27, touched) * much;
-		float polished = smoothstep(0.54, 0.66, touched) * near;
-		albedo *= mix(vec3(1.0), vec3(0.52, 0.47, 0.40), oily) * (1.0 + 0.1 * polished);
-		rough = mix(rough, 0.22 + 0.2 * fleck.g, oily * 0.9);
-		rough = mix(rough, rough * 0.55, polished);
+		float oily = smoothstep(0.36, 0.22, touched) * much;
+		float polished = smoothstep(0.52, 0.68, touched) * near;
+		albedo *= mix(vec3(1.0), vec3(0.72, 0.69, 0.64), oily);
+		rough = mix(rough, rough * 0.5, oily * 0.8);
+		rough = mix(rough, rough * 0.62, polished);
 		float dust = smoothstep(0.35, 0.9, i.Normal.y) * (0.35 + 0.65 * smoothstep(0.3, 0.7, fleck.g * 0.4 + touched * 0.6)) * much;
-		albedo = mix(albedo, vec3(0.20, 0.18, 0.15), dust * 0.35);
+		albedo = mix(albedo, vec3(0.20, 0.18, 0.15), dust * 0.3);
 		rough = mix(rough, 0.92, dust * 0.8);
-		float joint = smoothstep(0.1, 0.75, piece.y) * (1.0 - smoothstep(0.84, 0.96, piece.y));
-		float soil = smoothstep(0.25, 0.95, max(joint * 0.85, piece.z) * (0.55 + 0.6 * fleck.g) + (0.5 - touched) * 0.6) * much;
-		albedo = mix(albedo, albedo * vec3(0.27, 0.24, 0.2) + vec3(0.010, 0.008, 0.006), soil * 0.8);
+		float soil = smoothstep(0.25, 0.95, piece.z * (0.55 + 0.6 * fleck.g) + (0.45 - touched) * 0.5) * much;
+		albedo = mix(albedo, albedo * vec3(0.42, 0.39, 0.35), soil * 0.7);
 		rough = mix(rough, 0.88, soil);
 	}
 
-	// Paint leaves an edge in flakes, many where the piece was knocked and next to none between.
+	// Paint leaves an edge only where the piece was knocked or is gripped: about a fifth of its length, in
+	// stretches that differ in width and in how far they went. The rest of the edge keeps its paint.
 	float flake = fleck.g * 0.7 + close.g * 0.3;
-	float knocked = smoothstep(0.42, 0.72, used.r);
-	// Dark paint shows it most, so there the bare rim is wider and the bright line less broken.
-	float dark = (1.0 - smoothstep(0.03, 0.16, dot(albedo, vec3(0.3, 0.6, 0.1)))) * near;
-	float reach = chip * (0.4 + 0.45 * knocked) * (0.85 + 0.35 * dark);
-	float gone = smoothstep(1.0 - reach, 1.08 - reach, piece.y * (0.1 + flake * 0.95));
-	// The bevel itself, an edge of 1 (and a little beside it on dark paint), is rubbed bright by hands
-	// and boots in long broken lines, on paint that chips easily and as long as the line is not
-	// thinner than a pixel.
-	float rubbed = smoothstep(0.92 - 0.2 * dark, 1.0 - 0.1 * dark, piece.y) * smoothstep(0.38 - 0.08 * dark, 0.56 - 0.08 * dark, flake * 0.5 + knocked * 0.35);
-	gone = max(gone, rubbed * smoothstep(0.32, 0.5, chip) * (1.0 - smoothstep(0.004, 0.012, wide)));
-	albedo = mix(albedo, bare * (0.7 + 0.6 * flake), gone);
-	// Rust creeps under the rim of what is left.
-	albedo = mix(albedo, vec3(0.15, 0.07, 0.035), gone * (1.0 - gone) * 1.3);
-	// Mostly not metal: lamps light only the part that is not, and a bare edge has to be bright.
-	metal = mix(metal, 0.3, gone);
-	rough = mix(rough, 0.22 + 0.26 * flake, gone);
+	float knocked = smoothstep(0.57, 0.72, used.r + (fleck.r - 0.5) * 0.25);
+	float gone = smoothstep(0.0, 0.1, piece.y * (0.1 + flake * 0.95) - 1.0 + chip * 0.5 * knocked);
+	// Beside those only the bevel itself, an edge of 1, is rubbed thin here and there.
+	float rubbed = smoothstep(0.95, 1.0, piece.y) * smoothstep(0.48, 0.6, flake * 0.55 + used.r * 0.45);
+	gone = max(gone * near, rubbed * 0.8 * smoothstep(0.32, 0.5, chip) * (1.0 - smoothstep(0.004, 0.012, wide)));
+	// Bare steel is told by its gloss. Its colour is no more than a step from that of the paint, or a
+	// worn box looks outlined in chalk.
+	albedo = mix(albedo, mix(albedo, bare * (0.45 + 0.6 * flake), 0.8), gone);
+	metal = mix(metal, 0.45, gone);
+	rough = mix(rough, 0.24 + 0.22 * flake, gone);
 
-	// Lamps give no highlight, so metal under them is as flat as clay. It gets the soft picture of a
-	// room to mirror, laid on its colour: it moves with the eye, and is dark where no light falls.
-	// Foil for the sun is all metal and has the sun's own highlight.
-	vec3 normal = ApplyNormalMap(i.Normal, i.MeshUV, relief);
-	float mirror = smoothstep(0.1, 0.4, metal) * (1.0 - smoothstep(0.75, 0.95, metal));
+	// A room is more than its lamps, and what has nothing to mirror is as flat as clay. Metal and gloss get
+	// the soft picture of a room, laid on their colour: it moves with the eye, and is dark where no light
+	// falls. Metal has it whole and paint only as far as it is smooth, so enamel, plastic, rubber and
+	// cloth differ also under lamps that give no highlight. Foil for the sun is all metal and has the
+	// sun's own.
+	vec3 normal = ApplyNormalMap(i.Normal, uv, relief);
+	float gloss = 1.0 - smoothstep(0.2, 0.6, rough);
+	float mirror = max(smoothstep(0.1, 0.4, metal), gloss * 0.45) * (1.0 - smoothstep(0.75, 0.95, metal));
 	if (mirror > 0.0) albedo = min(albedo * mix(1.0, Room(reflect(-i.View, normal), rough), mirror), vec3(0.95));
 
 	o.Albedo = albedo * inColour.rgb;
@@ -340,6 +341,7 @@ function Surfaces.Material(name: string): Material
 	material:SetMaterialParameter("pixels", recipe.Size)
 	material:SetMaterialParameter("chip", recipe.Chip or 0.4)
 	material:SetMaterialParameter("dirt", recipe.Grime or 0.5)
+	material:SetMaterialParameter("roam", if recipe.Roams then 1 else 0)
 	material:SetMaterialParameter("bare", recipe.Bare or Vector3.new(0.3, 0.3, 0.3))
 	material.Parent = store
 	materials[name] = material

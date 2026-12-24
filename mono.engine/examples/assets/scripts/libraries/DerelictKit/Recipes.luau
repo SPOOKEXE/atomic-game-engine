@@ -33,6 +33,8 @@ export type Recipe = {
 	Bare: Vector3?,
 	-- The alpha of the colour cuts holes.
 	Cut: boolean?,
+	-- The picture has no pattern that must line up, so each piece takes a part of its own of it.
+	Roams: boolean?,
 }
 
 -- An image Luau draws on with rectangles, at `size` pixels a side.
@@ -259,10 +261,10 @@ local function PaintedMetal(new: string, loss: number, seed: number, gloss: numb
 
 		local colour = Paint.Ramp(s, broad, new, "smooth")
 		colour = Paint.Mix(s, colour, Paint.Solid(s, 60, 50, 40), Paint.Levels(s, fine, 0.45, 0.95), 0.2)
-		colour = Paint.Mix(s, colour, Paint.Solid(s, 70, 44, 26), run, 0.18 + rusty * 0.6)
-		colour = Paint.Mix(s, colour, Paint.Solid(s, 34, 30, 28), Paint.Math(s, "subtract", lip, chip), 0.4)
+		colour = Paint.Mix(s, colour, Paint.Solid(s, 84, 62, 44), run, 0.06 + rusty * 0.4)
+		colour = Paint.Mix(s, colour, Paint.Solid(s, 34, 30, 28), Paint.Math(s, "subtract", lip, chip), 0.12)
 		local under = Paint.Ramp(s, fine, "0:5a5753ff 0.5:7c7975ff 1:98958fff")
-		local rust = Paint.Mul(s, chip, Paint.Levels(s, Paint.Noise(s, 40, 5, seed + 11, 0.65), 0.62 - rusty * 0.3, 0.72 - rusty * 0.3))
+		local rust = Paint.Mul(s, chip, Paint.Levels(s, Paint.Noise(s, 40, 5, seed + 11, 0.65), 0.66 - rusty * 0.2, 0.78 - rusty * 0.2))
 		colour = Paint.Mix(s, colour, under, gone)
 		colour = Paint.Mix(s, colour, Paint.Ramp(s, fine, "0:54301cff 0.5:7a4526ff 1:9c6238ff"), rust)
 
@@ -291,15 +293,17 @@ local STEEL = Vector3.new(0.6, 0.585, 0.56)
 
 -- Yellow safety paint on steel, for rails and lift points.
 RECIPES.Yellow = {
+	Roams = true,
 	Span = 2,
 	Size = 1024,
 	Chip = 0.62,
 	Grime = 0.55,
 	Bare = STEEL,
-	Paint = PaintedMetal("0.25:c98a12ff 0.5:dc9d17ff 0.8:e6ac28ff", 0.2, 101, 0.42, 0.35),
+	Paint = PaintedMetal("0.25:c98a12ff 0.5:dc9d17ff 0.8:e6ac28ff", 0.2, 101, 0.33, 0.3),
 }
 -- Orange-yellow of the big outside panels, faded by the sun.
 RECIPES.Orange = {
+	Roams = true,
 	Span = 4,
 	Size = 1024,
 	Chip = 0.5,
@@ -309,43 +313,48 @@ RECIPES.Orange = {
 }
 -- Sage green enamel of lockers and door posts.
 RECIPES.Sage = {
+	Roams = true,
 	Span = 2,
 	Size = 1024,
 	Chip = 0.45,
 	Grime = 0.5,
 	Bare = STEEL,
-	Paint = PaintedMetal("0.25:63796aff 0.5:718877ff 0.8:7d9482ff", 0.1, 161, 0.38, 0.3),
+	Paint = PaintedMetal("0.25:63796aff 0.5:718877ff 0.8:7d9482ff", 0.08, 161, 0.3, 0.25),
 }
 -- Off-white enamel of inside panels.
 RECIPES.White = {
+	Roams = true,
 	Span = 2,
 	Size = 1024,
 	Chip = 0.42,
 	Grime = 0.5,
 	Bare = STEEL,
-	Paint = PaintedMetal("0.25:b3ada0ff 0.5:c4bfb3ff 0.8:cfcac0ff", 0.08, 191, 0.4, 0.25),
+	Paint = PaintedMetal("0.25:b3ada0ff 0.5:c4bfb3ff 0.8:cfcac0ff", 0.05, 191, 0.31, 0.2),
 }
 -- Red enamel of valves, handles and warning stripes.
 RECIPES.Red = {
+	Roams = true,
 	Span = 2,
 	Size = 1024,
 	Chip = 0.55,
 	Grime = 0.5,
 	Bare = STEEL,
-	Paint = PaintedMetal("0.25:7f1a12ff 0.5:96241aff 0.8:a6352aff", 0.2, 221, 0.4, 0.2),
+	Paint = PaintedMetal("0.25:7f1a12ff 0.5:96241aff 0.8:a6352aff", 0.16, 221, 0.27, 0.15),
 }
 -- Black paint and hard plastic of boxes, bezels and frames.
 RECIPES.Black = {
+	Roams = true,
 	Span = 2,
 	Size = 1024,
 	Chip = 0.45,
 	Grime = 0.45,
 	Bare = STEEL,
-	Paint = PaintedMetal("0.25:1b1b1cff 0.5:232324ff 0.8:2c2b2aff", 0.03, 251, 0.46, 0.15),
+	Paint = PaintedMetal("0.25:1b1b1cff 0.5:232324ff 0.8:2c2b2aff", 0.03, 251, 0.6, 0.15),
 }
 
 -- Bare structural metal, dark with oil and age.
 RECIPES.Metal = {
+	Roams = true,
 	Span = 3,
 	Size = 1024,
 	Chip = 0.4,
@@ -384,6 +393,7 @@ RECIPES.Metal = {
 
 -- Aluminium with a brushed grain along U.
 RECIPES.Aluminium = {
+	Roams = true,
 	Span = 1.5,
 	Size = 1024,
 	Chip = 0.3,
@@ -407,6 +417,7 @@ RECIPES.Aluminium = {
 
 -- Copper of cooling lines, going brown and green.
 RECIPES.Copper = {
+	Roams = true,
 	Span = 1,
 	Size = 512,
 	Chip = 0.2,
@@ -428,6 +439,7 @@ RECIPES.Copper = {
 }
 
 RECIPES.Rubber = {
+	Roams = true,
 	Span = 1,
 	Size = 512,
 	Chip = 0.15,
@@ -441,7 +453,7 @@ RECIPES.Rubber = {
 			Colour = Paint.Mix(s, Paint.Solid(s, 27, 26, 26), Paint.Solid(s, 92, 86, 78), dust, 0.45),
 			Height = Paint.Levels(s, grain, 0, 1, 0.3, 0.6),
 			Depth = 2,
-			Roughness = Paint.Levels(s, dust, 0, 1, 0.6, 0.92),
+			Roughness = Paint.Levels(s, dust, 0, 1, 0.78, 0.95),
 			Metalness = Paint.Grey(s, 0),
 		}
 	end,
@@ -463,7 +475,7 @@ RECIPES.Hose = {
 			Colour = Paint.Mix(s, Paint.Solid(s, 34, 34, 35), Paint.Solid(s, 98, 90, 80), dust, 0.5),
 			Height = Paint.Math(s, "add", Paint.Mul(s, round, 0.9), Paint.Mul(s, grain, 0.04)),
 			Depth = 22,
-			Roughness = Paint.Levels(s, Paint.Math(s, "add", dust, Paint.Mul(s, grain, 0.4)), 0, 1, 0.42, 0.85),
+			Roughness = Paint.Levels(s, Paint.Math(s, "add", dust, Paint.Mul(s, grain, 0.4)), 0, 1, 0.62, 0.9),
 			Metalness = Paint.Grey(s, 0),
 			Open = Paint.Levels(s, round, 0, 0.7, 0.35, 1),
 		}
@@ -580,7 +592,7 @@ RECIPES.Quilt = {
 			Colour = colour,
 			Height = height,
 			Depth = 24,
-			Roughness = Paint.Levels(s, dirt, 0, 1, 0.72, 0.92),
+			Roughness = Paint.Levels(s, dirt, 0, 1, 0.84, 0.95),
 			Metalness = Paint.Grey(s, 0),
 			Open = Paint.Levels(s, pillow, 0, 0.6, 0.5, 1),
 		}
@@ -609,7 +621,7 @@ RECIPES.Cloth = {
 			Colour = colour,
 			Height = Paint.Math(s, "add", Paint.Mul(s, wrinkle, 0.6), Paint.Mul(s, weave, 0.016)),
 			Depth = 30,
-			Roughness = Paint.Levels(s, dirt, 0, 1, 0.75, 0.92),
+			Roughness = Paint.Levels(s, dirt, 0, 1, 0.88, 0.97),
 			Metalness = Paint.Grey(s, 0),
 		}
 	end,
@@ -704,6 +716,7 @@ RECIPES.Grating = {
 
 -- Frost grown over dark metal, for the cryo bay.
 RECIPES.Frost = {
+	Roams = true,
 	Span = 2,
 	Size = 1024,
 	Chip = 0,
@@ -733,6 +746,7 @@ RECIPES.Frost = {
 
 -- Metal that was torn or burnt: blue and brown from heat, soot over it.
 RECIPES.Burnt = {
+	Roams = true,
 	Span = 2,
 	Size = 1024,
 	Chip = 0.7,
