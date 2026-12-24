@@ -50,6 +50,8 @@ local shop: Shop.Shop? = nil
 -- ticks, so one that jumped at the cut would streak across the first frame.
 type Load = { Shot: number, Parts: { [BasePart]: CFrame }, Cable: BasePart, Drone: Drone.Drone, Hoist: CFrame }
 local loads: { Load } = {}
+-- What throws a shadow, and in which shots.
+local casters: { { Part: BasePart, First: number, Last: number } } = {}
 local drifting: { { Part: BasePart, From: CFrame, Way: Vector3, Spin: Vector3 } } = {}
 -- What the suit's library says, or a push of the same size without it.
 local pushed: (seconds: number) -> number = function(seconds)
@@ -162,6 +164,25 @@ local function build(parent: Instance, frame: CFrame)
 	end
 	Forms.Together(jobs)
 	touch(assert(shop).Robot)
+	local function cast(part: Instance, first: number, last: number)
+		if part:IsA("BasePart") and (part :: BasePart).CastShadow then
+			table.insert(casters, { Part = part :: BasePart, First = first, Last = last })
+		end
+	end
+	for _, part in assert(parent:FindFirstChild("Hull")):GetDescendants() do
+		cast(part, 10, 11)
+	end
+	for _, part in assert(parent:FindFirstChild("Workshop")):GetDescendants() do
+		cast(part, 12, 13)
+	end
+	for _, load in loads do
+		cast(load.Cable, load.Shot, load.Shot)
+		for _, parts in { load.Parts, load.Drone.Parts } do
+			for part in parts do
+				cast(part, load.Shot, load.Shot)
+			end
+		end
+	end
 	local total = 0
 	local lines: { string } = {}
 	for name, count in Forms.Tally do
@@ -195,6 +216,14 @@ local function step(shot: number, seconds: number)
 		return
 	end
 	local outside = shot <= 11
+	-- A light with shadows draws all that casts them, however far off, so hull and workshop take
+	-- turns. Asked on every step, as the film turns all of them on when it comes back to this set.
+	for _, caster in casters do
+		local on = shot >= caster.First and shot <= caster.Last
+		if caster.Part.CastShadow ~= on then
+			caster.Part.CastShadow = on
+		end
+	end
 	for index, lamp in hull.Foot do
 		lamp.Enabled = outside
 		-- The second is loose and dips now and then.

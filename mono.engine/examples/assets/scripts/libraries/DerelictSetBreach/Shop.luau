@@ -259,8 +259,9 @@ end
 
 -- A rack: a dark cloth with a strap, and tools of unequal length in it.
 --
+-- @param casts Whether it is near enough for its shadow to be seen.
 -- @param order Which tools hang there, by their number below, from left to right.
-local function rack(parent: Instance, origin: CFrame, seed: number, detail: number, order: { number })
+local function rack(parent: Instance, origin: CFrame, seed: number, detail: number, casts: boolean, order: { number })
 	local batch = Kit.Batch(detail, seed)
 	local base = CFrame.identity
 	Kit.Piece(batch)
@@ -309,7 +310,7 @@ local function rack(parent: Instance, origin: CFrame, seed: number, detail: numb
 		end
 		x += gaps[index]
 	end
-	Forms.Put(batch, parent, origin, { Scale = 0.1, Grain = 2, Name = "Rack", Tints = { Cloth = Color3.fromRGB(96, 98, 84) } })
+	Forms.Put(batch, parent, origin, { Scale = 0.1, Grain = 2, Name = "Rack", Shadow = casts, Tints = { Cloth = Color3.fromRGB(96, 98, 84) } })
 end
 
 -- The station far outside, seen through the pane: three rings on a spine, one of them torn.
@@ -358,17 +359,19 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 		end)
 	end
 	table.insert(jobs, function()
-		rack(model, origin * RACK, 77, 0.5, { 1, 2, 3, 4, 5, 6, 7 })
+		rack(model, origin * RACK, 77, 0.5, false, { 1, 2, 3, 4, 5, 6, 7 })
 	end)
 	table.insert(jobs, function()
-		rack(model, origin * NEAR_RACK, 79, 0.8, { 6, 1, 4 })
+		rack(model, origin * NEAR_RACK, 79, 0.8, true, { 6, 1, 4 })
 	end)
 
 	local function set(name: string, seed: number, place: CFrame, build: (batch: Batch) -> (), tints: { [string]: Color3 }?)
 		table.insert(jobs, function()
 			local batch = Kit.Batch(0.7, seed)
 			build(batch)
-			Forms.Put(batch, model, origin * place, { Scale = 0.1, Grain = 2, Name = name, Tints = tints })
+			-- The shadow of these would not be seen: too small, or too far behind the robot.
+			local casts = name ~= "Case" and name ~= "Flask" and name ~= "Loose"
+			Forms.Put(batch, model, origin * place, { Scale = 0.1, Grain = 2, Name = name, Shadow = casts, Tints = tints })
 		end)
 	end
 	local top = BENCH + 0.0045
@@ -425,7 +428,7 @@ function Shop.Build(parent: Instance, origin: CFrame): Shop
 	Shape.Box(glass, "LampWhite", inFirst(LOW_LAMP) * at(0, -0.04, 0), v(1.9, 0.2, 0.22), 0.05)
 	local bulb: BasePart? = nil
 	table.insert(jobs, function()
-		Forms.Put(housing, model, origin * LAMP, { Scale = 0.1, Grain = 2, Name = "Lamp" })
+		Forms.Put(housing, model, origin * LAMP, { Scale = 0.1, Grain = 2, Name = "Lamp", Shadow = false })
 	end)
 	table.insert(jobs, function()
 		bulb = Forms.Put(glass, model, origin * LAMP, { Scale = 0.1, Shadow = false, Name = "Lamp", Tints = { LampWhite = Color3.fromRGB(255, 206, 140) }, Glows = { LampWhite = 7 } }).LampWhite

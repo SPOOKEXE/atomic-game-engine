@@ -600,8 +600,11 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	local jobs: { () -> () } = {}
 	local batches: { [string]: Batch } = { Shell = shell, Frames = ribs, Lining = lining, Deck = deck, Lobby = hall, Rags = rags }
 	for name, batch in batches do
+		-- Each light with shadows draws all that casts them. The lining lies flat before the shell,
+		-- which casts for both, and nothing stands behind the lobby.
+		local casts = name ~= "Lining" and name ~= "Lobby"
 		table.insert(jobs, function()
-			Forms.Put(batch, model, origin, { Name = name })
+			Forms.Put(batch, model, origin, { Name = name, Shadow = casts })
 		end)
 	end
 	Forms.Together(jobs)
