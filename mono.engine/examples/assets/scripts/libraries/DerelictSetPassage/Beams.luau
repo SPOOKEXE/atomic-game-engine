@@ -7,6 +7,7 @@
 -- The astronaut keeps the sun off the air behind, as a few balls do.
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local Plan = require(script.Parent.Plan)
 
@@ -218,16 +219,25 @@ function Beams.Build(parent: Instance, origin: CFrame)
 	drawn.Parent = Lighting
 	pass = drawn
 
-	-- The film writes its view after it has posed the set, so this is the view of the same tick.
+	-- The film writes its view in a Heartbeat of its own. A changed signal is heard a tick later,
+	-- which at a cut shows the panes and the shaft of the shot before for one tick, so the view is
+	-- read each tick. Handlers run in the order they were connected, and the film connects its own
+	-- in the tick it ends `Warm`: this one steps behind it then.
 	local film = ReplicatedStorage:FindFirstChild("DerelictFilm")
 	if film ~= nil then
+		local last: CFrame? = nil
 		local function follow()
 			local view = film:GetAttribute("View")
-			if typeof(view) == "CFrame" then
+			if typeof(view) == "CFrame" and view ~= last then
+				last = view
 				Beams.See(view)
 			end
 		end
-		film:GetAttributeChangedSignal("View"):Connect(follow)
+		local beat = RunService.Heartbeat:Connect(follow)
+		film:GetAttributeChangedSignal("Warm"):Connect(function()
+			beat:Disconnect()
+			beat = RunService.Heartbeat:Connect(follow)
+		end)
 	end
 end
 
