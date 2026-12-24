@@ -7,10 +7,12 @@
 
 #include "water-common.glsl"
 
-layout(std430, set = 0, binding = 0) readonly buffer Sections {
+layout(set = 0, binding = 0) uniform sampler2DArray shoreNow;
+layout(set = 0, binding = 1) uniform sampler2DArray shoreLast;
+layout(std430, set = 0, binding = 2) readonly buffer Sections {
 	WaterSection Row[];
 } sections;
-layout(std430, set = 0, binding = 1) readonly buffer Cells {
+layout(std430, set = 0, binding = 3) readonly buffer Cells {
 	// x the bed over the body's place, y metres of water, below zero where another
 	// body of water draws it, zw its motion over X and Z.
 	vec4 Row[];
@@ -26,8 +28,7 @@ layout(set = 1, binding = 2) uniform Waves {
 	WaterWaveRow Row[WATER_MAXIMUM_WAVES];
 } waves;
 
-#define WATER_WAVE(index) WaterWave(waves.Row[index].Shape, waves.Row[index].Motion)
-#include "engine-water.glsl"
+#include "water-waves.glsl"
 
 // The place itself, and where its point rests.
 layout(location = 0) out vec3 outWorld;
@@ -159,8 +160,9 @@ void main() {
 		rest = WaterToWorld(body.Row, local);
 		fade = kind == WATER_OCEAN ? 1.0 : WaterShoreFade(max(WaterEdge(body.Row, local), 0.0), body.Row.Extent.z);
 	}
-	WaterSurface wave = WaterWaves(rest, int(body.Row.Flow.w), fade, spacing);
-	outWorld = vec3(rest.x, surface, rest.y) + wave.Offset;
+	WaterShoreSurface over = WaterWavesOver(rest, fade, spacing);
+	if (over.IsShore) depth = max(-over.Ground, 0.0);
+	outWorld = vec3(rest.x, surface, rest.y) + over.Wave.Offset;
 	outRest = rest;
 	outFlow = vec4(flow, white);
 	outWater = vec3(fade, depth, surface);

@@ -215,7 +215,14 @@ namespace engine::render {
 				if (std::memcmp(&a.Bodies[index].Row, &b.Bodies[index].Row, sizeof(WaterBodyRow)) != 0 ||
 					std::memcmp(&a.Bodies[index].Waves, &b.Bodies[index].Waves, sizeof(WaterWaveRows)) != 0)
 					return false;
-			return true;
+			return std::ranges::equal(
+				a.Field.Bodies,
+				b.Field.Bodies,
+				[](const water::CompiledWater &one, const water::CompiledWater &other) {
+					return one.Shore.Map == other.Shore.Map && one.Shore.Last == other.Shore.Last &&
+						   one.Shore.Share == other.Shore.Share;
+				}
+			);
 		}
 	}
 
@@ -682,7 +689,7 @@ namespace engine::render {
 		next.Seconds = static_cast<float>(std::fmod(next.Field.Seconds, WATER_CLOCK_SECONDS));
 
 		WaterSet &held = resources.Worlds[owner.Id()];
-		next.Moving = !SamePicture(held, next);
+		next.Moving = !SamePicture(held, next) || resources.IsFillingShores(next.Field, state->FrameCounter);
 		next.Revision = next.Moving ? ++resources.Revisions : held.Revision;
 		// A second sync in one frame finds the clock where the first left it.
 		const double step = next.Field.Seconds - held.Field.Seconds;

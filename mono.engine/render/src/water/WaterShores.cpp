@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace engine::render {
 	namespace {
@@ -103,7 +104,7 @@ namespace engine::render {
 		});
 		const auto next =
 			std::ranges::find_if(Shores, [](const WaterShoreImage &held) { return !held.IsWhole(); });
-		if (next == Shores.end()) return true;
+		if (next == Shores.end() || std::exchange(ShoreFilledFrame, frame) == frame) return true;
 		const water::ShoreMap &map = *next->Map;
 		const std::span<const std::byte> rows = next->Filled == 0
 													? std::as_bytes(std::span(map.Cells))
@@ -120,6 +121,16 @@ namespace engine::render {
 			return false;
 		next->Filled++;
 		return true;
+	}
+
+	bool WaterResources::IsFillingShores(const water::WaterField &field, uint64_t frame) const {
+		return std::ranges::any_of(Shores, [&](const WaterShoreImage &held) {
+			// No frame goes on filling the map of water that is out of sight.
+			return !held.IsWhole() && held.UsedFrame + 2 >= frame &&
+				   std::ranges::any_of(field.Bodies, [&](const water::CompiledWater &body) {
+					   return held.Map == body.Shore.Map || held.Map == body.Shore.Last;
+				   });
+		});
 	}
 
 	WaterShoreRow

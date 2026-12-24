@@ -28,6 +28,9 @@ struct WaterShore {
 
 struct WaterShoreSurface {
 	WaterSurface Wave;
+	// Whether the place is over the shore. The open sea has none of what follows but the
+	// first two.
+	bool IsShore;
 	// Metres the ground stands over the still water, and metres of water on it, below
 	// zero where it is dry.
 	float Ground;
@@ -39,6 +42,8 @@ struct WaterShoreSurface {
 	// Where in the wave the place is: x 1 on the crest and -1 in the trough, y 1 halfway
 	// up the front and -1 halfway down the back.
 	vec2 Phase;
+	// The slopes of waves too short for `grain`, squared and summed over X and Z.
+	float Lost;
 };
 
 const float SHORE_QUARTER = 1.5707963;
@@ -175,7 +180,7 @@ WaterShoreSurface WaterShoreWaves(WaterShore shore, vec2 rest, int count, vec4 g
 	vec4 seaUp = vec4(0.0), seaAside = vec4(0.0), runUp = vec4(0.0), runAside = vec4(0.0);
 	vec4 movedX = vec4(0.0), movedZ = vec4(0.0);
 	vec3 velocity = vec3(0.0);
-	float crowded = 0.0, height = 0.0;
+	float crowded = 0.0, height = 0.0, lost = 0.0;
 	vec4 isLong = ShoreStep(0.5, 4.0, depth);
 	for (int index = 0; index < count; index++) {
 		WaterWave wave = WATER_WAVE(index);
@@ -197,7 +202,10 @@ WaterShoreSurface WaterShoreWaves(WaterShore shore, vec2 rest, int count, vec4 g
 		float number = length(angle.yz);
 		float stretch = number / waveNumber;
 		vec2 toward = number > 1e-6 ? angle.yz / number : direction;
-		rise *= WaterWaveSeen(toward, max(number, waveNumber), grain);
+		float seen = WaterWaveSeen(toward, max(number, waveNumber), grain);
+		float slope = rise.x * way.Row[2].x * number;
+		lost += slope * slope * 0.5 * (1.0 - seen * seen);
+		rise *= seen;
 		vec4 atSea = ShoreTimes(rise, way.Row[2]), atRun = ShoreTimes(rise, way.Row[3]);
 		seaUp += ShoreTimes(atSea, cosine);
 		seaAside += ShoreTimes(atSea, sine);
@@ -265,6 +273,8 @@ WaterShoreSurface WaterShoreWaves(WaterShore shore, vec2 rest, int count, vec4 g
 	result.Broken = broken.x;
 	result.Height = amplitude.x;
 	result.Phase = vec2(rises.x, alongs.x);
+	result.Lost = lost;
+	result.IsShore = true;
 	return result;
 }
 

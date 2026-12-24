@@ -78,6 +78,14 @@ namespace engine::render {
 		glm::vec4 Shape{};
 	};
 
+	// The shore of a body, `WaterShoreRow` in `water-common.glsl`.
+	struct WaterShoreRow {
+		// xy the low corner over X and Z, z metres a cell, w how far the map took over.
+		glm::vec4 Box{};
+		// xy cells, z headings of the map and w of the one before it. None is the open sea.
+		glm::vec4 Maps{};
+	};
+
 	struct WaterBodyRow {
 		glm::vec4 Place{};
 		glm::vec4 Axes{};
@@ -95,14 +103,8 @@ namespace engine::render {
 		glm::vec4 Rows{};
 		glm::vec4 Wind{};
 		std::array<WaterJoin, 2> Joins{};
-	};
-
-	// The shore of a body, `WaterShoreRow` in `water-common.glsl`.
-	struct WaterShoreRow {
-		// xy the low corner over X and Z, z metres a cell, w how far the map took over.
-		glm::vec4 Box{};
-		// xy cells, z headings of the map and w of the one before it. None is the open sea.
-		glm::vec4 Maps{};
+		// Filled where it is drawn, by `ShoreRowOf`.
+		WaterShoreRow Shore{};
 	};
 
 	struct WaterWaveRow {
@@ -255,6 +257,8 @@ namespace engine::render {
 		std::vector<WaterShoreImage> Shores;
 		// Bound where a surface has no shore; never read.
 		SDL_GPUTexture *NoShore = nullptr;
+		// The last frame that filled an image.
+		uint64_t ShoreFilledFrame = UINT64_MAX;
 		// One range of indices for each of `WATER_GRID_SIDES`.
 		SDL_GPUBuffer *GridIndices = nullptr;
 		std::array<uint32_t, WATER_GRID_SIDES.size()> GridFirst{};
@@ -301,9 +305,11 @@ namespace engine::render {
 			const core::Vector3 &eye,
 			uint64_t frame
 		);
-		// Fills one more image of the maps `field` has, so that a new map costs no frame
-		// more than that, and lets go of those no frame asked for lately.
+		// Fills one more image a frame of the maps `field` has, so that a new map costs no
+		// frame more than that, and lets go of those no frame asked for lately.
 		bool UploadShores(SDL_GPUCommandBuffer *command, const water::WaterField &field, uint64_t frame);
+		// Whether a map `field` has is still on its way to the device.
+		[[nodiscard]] bool IsFillingShores(const water::WaterField &field, uint64_t frame) const;
 		// What to draw `shore` with: its row, and the images of the map and of the one
 		// before it. A map that is not whole yet is left out.
 		WaterShoreRow
