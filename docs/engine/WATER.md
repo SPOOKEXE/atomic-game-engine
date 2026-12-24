@@ -67,7 +67,8 @@ in which it looks for a shore. Outside of it the sea is as open as before, and n
   rocks and down the sand, and wet ground is darker and shines, until it has dried from the top down in about a minute.
   This works on terrain, meshes and parts alike.
 - What floats goes with the same waves, and `GetSurfaceAt` finds no water where the ground is dry at that moment. That
-  holds for a cave or a cellar under an island in the box too: it is dry.
+  holds for a cave or a cellar under an island in the box too: it is dry. So is a hollow inland, lower than the sea, behind
+  ten metres of ground that no wave climbs.
 
 Ground is everything that stands still and collides, and the smooth terrain, seen from straight above. What moves is no
 ground. A bridge or a pier with a closed deck hides the water under it and counts as land, so switch `CanQuery` off on its

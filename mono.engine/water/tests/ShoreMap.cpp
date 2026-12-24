@@ -170,12 +170,30 @@ TEST_CASE("a reef with deep water behind it takes the run-up", "[water][shore]")
 	CHECK(calm < 0.6f * free);
 }
 
+TEST_CASE("a hollow behind high ground stays dry", "[water][shore]") {
+	// A beach that climbs to 4 m, and 40 m inland a hollow with its floor under the level of
+	// the sea. The same hollow with a gap to the sea has waves.
+	const auto coast = [](bool gap) {
+		return GroundOf(240, 120, 1.0f, [gap](float x, float z) {
+			const float beach = std::clamp((x - 120.0f) / 10.0f, -14.0f, 4.0f);
+			const float hollow = 0.02f * ((x - 200.0f) * (x - 200.0f) + (z - 60.0f) * (z - 60.0f)) - 1.0f;
+			const float cut = gap && x < 200.0f ? 0.05f * (z - 60.0f) * (z - 60.0f) - 1.0f : 4.0f;
+			return std::min({beach, hollow, std::max(cut, -14.0f)});
+		});
+	};
+	const auto closed = MapOf(coast(false), SWELL), open = MapOf(coast(true), SWELL);
+	CHECK(closed->WayAt(0, 121.0f, 60.0f).RunUp > 0.3f);
+	CHECK(closed->WayAt(0, 200.0f, 60.0f).RunUp < 0.01f);
+	CHECK(closed->WayAt(0, 200.0f, 60.0f).Height < 0.01f);
+	CHECK(open->WayAt(0, 200.0f, 60.0f).RunUp > 0.1f);
+}
+
 TEST_CASE("a map has the same bits on every machine", "[water][shore]") {
 	// Written down once. A change here means a server and a client of two builds disagree.
 	water::ShoreSea sea = SWELL;
 	sea.Direction = 37.0f;
 	const auto swell = MapOf(GroundOf(150, 150, 2.0f, Island), sea);
-	CHECK(swell->Signature() == 0x8b84f3d7adb686e7ull);
+	CHECK(swell->Signature() == 0xf15e78a0ec5283aeull);
 
 	SECTION("four headings are four maps") {
 		sea.Headings = water::SHORE_HEADINGS;
