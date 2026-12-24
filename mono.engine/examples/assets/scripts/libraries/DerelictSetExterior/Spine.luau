@@ -62,12 +62,12 @@ local function drum(batch: Batch, radius: number, scale: number)
 	local wall = S.ArcPatch(ID, radius, 0, 180, LONG - 1.6)
 	wall.Step = 1
 	G.Cover(batch, wall, {
-		Scale = scale, Density = 0.62, Height = 0.4,
+		Scale = scale * 1.15, Density = 0.5, Height = 0.4,
 		Panels = Stock.Dark, Blocks = MIXED,
 		Lamps = { "LampAmber", "LampWhite", "LampWhite" }, LampChance = 0.35,
 	})
 	for band = 0, 1 do
-		Spine.Windows(batch, wall, wall.Width * (band + 0.1) / 2, wall.Width * (band + 0.55) / 2, batch.Random:NextNumber(2, LONG - 4), 0.42, 0.4)
+		Spine.Windows(batch, wall, wall.Width * (band + 0.1) / 2, wall.Width * (band + 0.55) / 2, batch.Random:NextNumber(2, LONG - 4), 0.42, 0.6)
 	end
 end
 
@@ -78,7 +78,7 @@ local function frame(batch: Batch, half: number, scale: number)
 		local wide = half * batch.Random:NextNumber(1.1, 1.7)
 		local patch = S.FlatPatch(face, LONG - batch.Random:NextNumber(0.5, 3), wide)
 		G.Cover(batch, patch, {
-			Scale = scale, Density = 0.75, Height = 0.55,
+			Scale = scale * 1.06, Density = 0.68, Height = 0.55,
 			Panels = Stock.Dark, Blocks = MIXED,
 			Lamps = { "LampAmber", "LampWhite" }, LampChance = 0.3,
 		})
@@ -124,7 +124,7 @@ local function shielded(batch: Batch, radius: number, scale: number)
 			end
 		end
 		if batch.Random:NextNumber() < 0.55 then
-			Spine.Windows(batch, G.Part(shield, 0, 0, shield.Width, shield.Height, 0.3), 0.4, shield.Width - 0.4, batch.Random:NextNumber(2, LONG - 4), 0.36, 0.45)
+			Spine.Windows(batch, G.Part(shield, 0, 0, shield.Width, shield.Height, 0.3), 0.4, shield.Width - 0.4, batch.Random:NextNumber(2, LONG - 4), 0.36, 0.6)
 		end
 		degrees += wide + batch.Random:NextNumber(5, 16)
 	end
@@ -161,6 +161,9 @@ function Spine.Modules(prefix: string, scale: number): Modules
 	return items
 end
 
+-- A hub stands in the shade of its ring in every shot, so its paint is paler than the spine's.
+local HUB = { Metal = Stock.Shade(112, 111, 110), Aluminium = Stock.Shade(146, 143, 137) }
+
 -- What holds a ring: a thick drum with black and white fields, and lattice arms. The drum is
 -- one quarter four times and the arms are one.
 function Spine.Hub(): Stock.Item
@@ -169,19 +172,19 @@ function Spine.Hub(): Stock.Item
 		local wall = S.ArcPatch(ID, radius, 0, 90, long)
 		wall.Step = 1
 		G.Cover(batch, wall, {
-			Scale = 4.8, Density = 0.55, Height = 0.32, Panels = Stock.Dark, Blocks = MIXED,
+			Scale = 4.8, Density = 0.48, Height = 0.32, Panels = Stock.Dark, Blocks = MIXED,
 			Lamps = { "LampAmber", "LampWhite" }, LampChance = 0.35,
 		})
 		for band = 0, 1 do
-			Spine.Windows(batch, G.Part(wall, 0, 0, wall.Width, wall.Height, 0.5), wall.Width * (band + 0.1) / 2, wall.Width * (band + 0.8) / 2, batch.Random:NextNumber(4, long - 4), 0.5, 0.5)
+			Spine.Windows(batch, G.Part(wall, 0, 0, wall.Width, wall.Height, 0.5), wall.Width * (band + 0.1) / 2, wall.Width * (band + 0.8) / 2, batch.Random:NextNumber(4, long - 4), 0.55, 0.75)
 		end
-	end, { Detail = 0.25, Seed = 77 })
+	end, { Detail = 0.25, Seed = 77, Paint = HUB })
 	local hoops = Stock.Make("HubHoops", function(batch)
 		for _, z in { -long / 2, -long * 0.18, long * 0.2, long / 2 } do
 			Kit.Piece(batch)
-			S.Cylinder(batch, "Metal", C(0, 0, z) * CFrame.Angles(math.pi / 2, 0, 0), radius + 1.1, 1, { Bevel = 0.2, Sides = 48 })
+			S.Cylinder(batch, "Metal", C(0, 0, z) * CFrame.Angles(math.pi / 2, 0, 0), radius + 1.1, 1, { Bevel = 0.2, Sides = 40 })
 		end
-	end, { Detail = 0.25, Seed = 78 })
+	end, { Detail = 0.25, Seed = 78, Paint = HUB })
 	local arm = Stock.Make("HubArm", function(batch)
 		-- A foot of stepped blocks, a lattice and a cap at the street.
 		local foot = CFrame.fromMatrix(out(0, radius, 0), Vector3.zAxis, out(0, 1, 0):Cross(Vector3.zAxis), out(0, 1, 0))
@@ -204,7 +207,7 @@ function Spine.Hub(): Stock.Item
 		Kit.Piece(batch)
 		S.Box(batch, "Orange", foot * C(0, 0, to - radius - 0.4), v3(6, 6, 0.9), 0.1)
 		S.Box(batch, "Metal", foot * C(0, 0, to - radius + 0.7), v3(8, 7, 1.6), 0.15)
-	end, { Detail = 0.5, Seed = 79 })
+	end, { Detail = 0.5, Seed = 79, Paint = HUB })
 	local members = { { Item = hoops, At = ID } }
 	for turn = 0, 3 do
 		table.insert(members, { Item = quarter, At = CFrame.Angles(0, 0, turn * math.pi / 2) })

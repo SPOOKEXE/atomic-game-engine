@@ -41,7 +41,7 @@ end
 -- The quilted bed in a pod, as one bent sheet: fat rolls round the rim, small diamonds in the
 -- middle and a pillow at the head.
 local function padding(batch: Batch)
-	local COLUMNS, ROWS = 34, 76
+	local COLUMNS, ROWS = 32, 68
 	local bag = Mesh.Bag(batch, "Quilt")
 	local w, h = OPEN_WIDE + 0.02, OPEN_TALL + 0.02
 	local function high(x: number, y: number): number
@@ -206,7 +206,28 @@ local function drape(x: number, y: number): number
 	return math.max(body, skirt) + folds * (1 - 0.8 * pulled) - 0.012 * pulled
 end
 
--- Someone who still sleeps: a hooded suit with a face plate, under a blanket that shows shoulders,
+-- How far a sleeping face stands out of the plane of its hood at a place of it, in metres, and how much
+-- of the light stays out there: closed lids in their sockets, a nose, lips and a chin.
+local function face(x: number, y: number): (number, number)
+	local function lump(cx: number, cy: number, wide: number, high: number): number
+		return math.exp(-((math.abs(x) - cx) / wide) ^ 2 - ((y - cy) / high) ^ 2)
+	end
+	local z = 0.07 * math.max(1 - (x / 0.09) ^ 2 - ((y + 0.002) / 0.118) ^ 2, 0) ^ 0.5
+	-- The nose gets wider and higher down to its tip and ends short.
+	local down = math.clamp((0.036 - y) / 0.05, 0, 1)
+	local short = 1 - math.clamp((-0.014 - y) / 0.008, 0, 1)
+	z += (0.006 + 0.019 * down) * math.exp(-(x / (0.007 + 0.006 * down)) ^ 2) * short * math.clamp((0.05 - y) / 0.02, 0, 1)
+	z += 0.007 * lump(0.026, 0.047, 0.022, 0.008) - 0.015 * lump(0.031, 0.027, 0.018, 0.013) + 0.011 * lump(0.031, 0.024, 0.012, 0.009)
+	z += 0.003 * lump(0.042, -0.008, 0.02, 0.022) - 0.006 * lump(0.048, -0.044, 0.018, 0.024) + 0.009 * lump(0, -0.079, 0.02, 0.013)
+	-- The corners of the mouth hang, or it would smile in its sleep.
+	local mouth = -0.0445 - 10 * x * x
+	z += 0.007 * lump(0, mouth + 0.0075, 0.018, 0.0055) + 0.008 * lump(0, mouth - 0.0065, 0.015, 0.006) - 0.005 * lump(0, mouth, 0.02, 0.0025)
+	local lids = math.exp(-((y - 0.0165 - 0.12 * (math.abs(x) - 0.031) ^ 2 * 40) / 0.0028) ^ 2) * math.clamp((0.017 - math.abs(math.abs(x) - 0.031)) / 0.004, 0, 1)
+	local shade = math.max(0.85 * lids, 0.8 * lump(0, mouth, 0.019, 0.0028), 0.75 * lump(0.007, -0.021, 0.006, 0.004), 0.45 * lump(0.02, 0.03, 0.009, 0.01))
+	return z, math.max(shade, math.clamp((x / 0.078) ^ 2 + (y / 0.1) ^ 2 - 0.72, 0, 0.28) * 3)
+end
+
+-- Someone who still sleeps: a hooded suit open at the face, under a blanket that shows shoulders,
 -- legs and feet, with three belts across and the hands on top.
 local function sleeper(batch: Batch)
 	local Shape = Kit.Shape
@@ -273,12 +294,33 @@ local function sleeper(batch: Batch)
 		Shape.Collar(batch, "Metal", wrist, way, 0.04, 0.02)
 		Shape.Tank(batch, "Cloth", CFrame.lookAt(wrist + way * 0.055, wrist + way) * CFrame.Angles(math.pi / 2, 0, 0), 0.036, 0.11)
 	end
-	-- The head on the pillow: a soft hood, a dark plate in a steel rim, and an air hose from the chin.
+	-- The head on the pillow: a soft hood with a steel rim round the face, and an air hose from the chin.
 	local head = CFrame.new(0, OPEN_MIDDLE + 0.535, -0.135) * CFrame.Angles(0.12, 0.1, 0.06)
 	Kit.Piece(batch)
 	Shape.Tank(batch, "Cloth", head, 0.115, 0.27)
 	Shape.Tank(batch, "Cloth", CFrame.new(0, OPEN_MIDDLE + 0.39, -0.19) * CFrame.Angles(0, 0, math.pi / 2), 0.055, 0.26)
-	Shape.Tank(batch, "Rubber", head * CFrame.new(0, -0.005, 0.038), 0.088, 0.205)
+	-- The face fills the hood's opening: rings from the middle out, closer where the features are.
+	local skin = Mesh.Bag(batch, "Rubber")
+	local start, ACROSS, UP = skin.VertexCount, 20, 26
+	local open = head * CFrame.new(0, -0.005, 0.066)
+	for row = 0, UP do
+		for column = 0, ACROSS do
+			-- A square grid pressed into the oval of the hood.
+			local a, b = column / ACROSS * 2 - 1, row / UP * 2 - 1
+			local x, y = 0.086 * a * math.sqrt(1 - b * b / 2), 0.1 * b * math.sqrt(1 - a * a / 2)
+			local high, shade = face(x, y)
+			local e = 0.0015
+			local normal = v(face(x - e, y) - face(x + e, y), (face(x, y - e)) - face(x, y + e), 2 * e).Unit
+			Mesh.Vertex(skin, open:PointToWorldSpace(v(x, y, high)), open:VectorToWorldSpace(normal), x, y, batch.Seed, 0, shade)
+		end
+	end
+	for row = 0, UP - 1 do
+		for column = 0, ACROSS - 1 do
+			local a = start + row * (ACROSS + 1) + column
+			local d = a + ACROSS + 1
+			Mesh.Quad(skin, a, a + 1, d + 1, d)
+		end
+	end
 	local rim = {}
 	for step = 0, 20 do
 		local angle = step / 20 * math.pi * 2
@@ -375,7 +417,7 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	leads(left)
 	task.wait()
 	local rim = Frost.Rim(OPEN_WIDE + 0.06, OPEN_TALL + 0.06, CORNER + 0.03, 0.012)
-	local ice = Frost.Grow("RimIce", rim, { Seed = 3, Many = 2300, Long = 0.021, Crust = 0.0085 })
+	local ice = Frost.Grow("RimIce", rim, { Seed = 3, Many = 2300, Long = 0.017, Crust = 0.0065 })
 	task.wait()
 	local panes = {
 		Frost.Pane("Pane", OPEN_WIDE + 0.03, OPEN_TALL + 0.03, CORNER, 0.07, 0.31),
@@ -503,12 +545,12 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	end
 	-- What lies behind a pane has a surface that knows it. Colours are light, not a picker's.
 	local dressed = {
-		Quilt = Color3.new(0.1, 0.13, 0.16), Cloth = Color3.new(0.42, 0.42, 0.4), Rubber = Color3.new(0.012, 0.017, 0.024),
+		Quilt = Color3.new(0.1, 0.13, 0.16), Cloth = Color3.new(0.42, 0.42, 0.4), Rubber = Color3.new(0.4, 0.3, 0.25),
 		Black = Color3.new(0.035, 0.035, 0.038), Metal = Color3.new(0.2, 0.21, 0.22), Yellow = Color3.new(0.5, 0.24, 0.02),
 	}
 	for surface, part in placed[2] do
 		part.Color = dressed[surface]
-		part.MaterialInstance = Frost.Bed(if surface == "Rubber" then 1 elseif surface == "Metal" then 0.4 else 0, 2)
+		part.MaterialInstance = Frost.Bed(if surface == "Metal" then 0.4 else 0, 2, if surface == "Quilt" then 1 elseif surface == "Cloth" then 0.6 else 0)
 	end
 	local quilt = placed[3].Quilt
 	local made, bright = quilt.MaterialInstance, quilt.Color
@@ -539,13 +581,14 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 
 	-- Light: cold strips from above, the glow at the pods' feet, and the warm lock.
 	local down = CFrame.Angles(-math.pi / 2, 0, 0)
-	-- The room is dark: one strip shines into the empty pod, one far on, and the rest is what glows
-	-- at the pods' feet.
+	-- The room is dark: one strip shines into the empty pod, two farther on draw the white shells out
+	-- of the wall, and the rest is what glows at the pods' feet and in the mist.
 	Kit.Lamp(parent, origin * CFrame.lookAt(v(X + 0.1, CEILING - 0.3, -0.1), v(X - 1.55, 0.95, -0.75)), COLD, 6, 5, { Angle = 62, Shadows = true })
-	Kit.Lamp(parent, origin * CFrame.new(X - 0.7, CEILING - 0.35, -5.6) * down, COLD, 1.6, 5, { Angle = 100 })
+	Kit.Lamp(parent, origin * CFrame.new(X - 0.1, CEILING - 0.35, -2.7) * down, COLD, 3.6, 4.6, { Angle = 130 })
+	Kit.Lamp(parent, origin * CFrame.new(X - 0.4, CEILING - 0.35, -5.8) * down, COLD, 3.6, 5, { Angle = 130 })
 	for step = 0, 2 do
-		Kit.Lamp(parent, origin * CFrame.new(X - 0.9, 0.2, 0.7 - step * 2.7), ICY, 0.55, 1.9)
-		Kit.Lamp(parent, origin * CFrame.new(X + 0.9, 0.2, -0.6 - step * 2.7), ICY, 0.55, 1.9)
+		Kit.Lamp(parent, origin * CFrame.new(X - 0.9, 0.2, 0.7 - step * 2.7), ICY, 1.1, 2.4)
+		Kit.Lamp(parent, origin * CFrame.new(X + 0.9, 0.2, -0.6 - step * 2.7), ICY, 1.1, 2.4)
 	end
 	-- A hand's breadth from the inner door and high: hot at the lamp and brown at the foot.
 	Kit.Lamp(parent, origin * CFrame.new(X - 0.35, 1.76, LAST - 1.43), AMBER, 3.3, 3.2)
@@ -559,12 +602,12 @@ function Cryo.Build(parent: Instance, origin: CFrame)
 	bounce = Kit.Lamp(parent, origin, Color3.fromRGB(226, 236, 255), 0.5, 1.7)
 	Cryo.Step(0)
 
-	mist(parent, origin * CFrame.new(X, 1.4, middle), v(HALF, 1.8, long / 2), 0.004, 0.6, 1.1, 0, 24)
+	-- All haze on a pixel shares one march from the first to the last of it. So the room has none of its
+	-- own, which would spread the steps over twelve metres: cold mist lies on the floor, and a box of
+	-- haze goes with the torch and shows its beam.
 	floorMistAt = origin * CFrame.new(X, 0.05, middle)
-	floorMist = mist(parent, floorMistAt, v(HALF + 0.6, 0.42, long / 2 + 0.6), 0.055, 0.95, 2.1, 0.9, 24)
-	-- A box of denser haze goes with the torch. The room's own is too thin to show a beam, and would
-	-- turn everything grey if it did.
-	beam = mist(parent, origin, v(0.5, 0.5, 1.5), 0.03, 0.7, 4, 0.6, 14)
+	floorMist = mist(parent, floorMistAt, v(HALF + 0.6, 0.5, long / 2 + 0.6), 0.16, 1, 1.5, 0.9, 24)
+	beam = mist(parent, origin, v(0.62, 0.62, 1.6), 0.055, 0.45, 3, 0.6, 24)
 	Cryo.Step(0)
 	local door = origin:PointToWorldSpace(v(X, DOOR_TALL / 2, LAST))
 	Frost.Mirrors(door, DOOR_WIDE / 2, 1.15, origin.Y + CEILING - 0.3, origin.Z + FIRST - 1.9, FIRST - LAST)

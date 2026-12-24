@@ -25,6 +25,13 @@ local Head = {
 }
 local RADIUS, PORT, MOUTH = Head.Radius, Head.Port, Head.Mouth
 
+-- The port is lit by its own lamps and lies in shade: paler paint than the spine wears, or its
+-- ribs and pipes stay as dark as the gaps between them.
+local DOCK = {
+	Metal = Stock.Shade(116, 113, 108), Aluminium = Stock.Shade(164, 159, 150), Copper = Stock.Shade(178, 116, 74),
+	Black = Stock.Shade(56, 55, 54), InkBlack = Stock.Shade(30, 29, 28),
+}
+
 -- Ground of the head between two angles, 0 to +Z and 90 up, from `x0` on for `long` metres:
 -- u runs along the station and v up.
 local function side(radius: number, x0: number, long: number, from: number, to: number): Patch
@@ -529,7 +536,7 @@ function Head.Build(parent: Instance, origin: CFrame, wear: Wear)
 			Stock.Put(tiles[row[place + 2]], parent, origin * C(Head.From + 1.5 + place * long, 0, 0) * CFrame.Angles(-math.rad(row[1] + (if index % 2 == 0 then 0 else 0.5)), 0, 0))
 		end
 	end
-	Stock.Build("Port", parent, origin, port, { Detail = 0.5, Seed = 34 })
+	Stock.Build("Port", parent, origin, port, { Detail = 0.5, Seed = 34, Paint = DOCK })
 	Stock.Build("Back", parent, origin, back, { Detail = 1, Seed = 35 })
 end
 

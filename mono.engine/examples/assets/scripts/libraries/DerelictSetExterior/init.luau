@@ -18,6 +18,7 @@ local Kit = require(script.Parent.DerelictKit)
 local Types = require(script.Parent.DerelictShow.Types)
 local Gantry = require(script.Gantry)
 local Head = require(script.Head)
+local Machine = require(script.Machine)
 local Plating = require(script.Plating)
 local Ring = require(script.Ring)
 local Spine = require(script.Spine)
@@ -60,6 +61,8 @@ local ANCHOR = v3(-7, 20, 62.4)
 
 -- Shot 14: the way to the sun of the look, as long as the edge it draws on the rings is bright.
 local DAWN = v3(-0.35, -0.01, -0.93) * 1.6
+-- What the planet throws back at the dark machinery by day and by night.
+local DAY_SKY, NIGHT_SKY = v3(0.12, 0.165, 0.23), v3(0.012, 0.016, 0.024)
 
 type Mover = { Parts: { [BasePart]: CFrame }, At: CFrame, Axis: Vector3, Turn: number, Drift: Vector3 }
 local movers: { Mover } = {}
@@ -256,13 +259,19 @@ local function lamps(parent: Instance, origin: CFrame)
 		table.insert(portLamps, { Light = lamp, Only = if towards ~= nil then 5 else nil })
 	end
 	local amber, white = Color3.fromRGB(255, 160, 66), Color3.fromRGB(255, 232, 204)
-	light(v3(-4.8, 4.6, -4), white, 7, 14)
-	light(v3(5.2, 4.6, -10), amber, 22, 30, v3(0, 0.5, 6))
-	light(v3(-4.4, -3.5, -17), amber, 16, 17)
-	light(v3(4, 3.6, -25), amber, 14, 15)
-	light(v3(0, 0.6, -35), amber, 30, 17)
-	light(v3(8, 11, 3), amber, 5, 9)
-	light(v3(-11.5, 2, 1.5), amber, 5, 9)
+	-- White on the first ribs, amber behind, and three on the wall with the door in it.
+	light(v3(-4.6, 3.6, -3.2), white, 13, 13)
+	light(v3(4.6, 3.6, -3.2), white, 13, 13)
+	light(v3(0, 5.2, -7.5), white, 18, 14)
+	light(v3(5.2, 4.6, -10), amber, 40, 30, v3(0, 0.5, 6))
+	light(v3(-4.4, -2.5, -14), amber, 26, 15)
+	light(v3(4.2, 3.4, -19), amber, 26, 15)
+	light(v3(-3, 3.8, -26), amber, 26, 15)
+	light(v3(-4, 2.6, -34.5), amber, 44, 14)
+	light(v3(4, 2.6, -34.5), amber, 44, 14)
+	light(v3(0, -4, -34.5), amber, 36, 14)
+	light(v3(8, 11, 3), amber, 9, 10)
+	light(v3(-11.5, 2, 1.5), amber, 9, 10)
 end
 
 local function build(parent: Instance, origin: CFrame)
@@ -270,6 +279,7 @@ local function build(parent: Instance, origin: CFrame)
 	home, dressed = origin, -1
 	table.clear(movers)
 	table.clear(portLamps)
+	Machine.Port(origin:PointToWorldSpace(PORT), 0.3)
 	rings(parent, origin)
 	spine(parent, origin)
 	Head.Build(parent, origin, { Hull = { Material = Plating.Head() } })
@@ -325,6 +335,7 @@ local function dress(shot: number)
 		part.Visible = shot == 2
 	end
 	Plating.Dawn(if shot == 14 then DAWN else Vector3.zero)
+	Machine.Light(if shot == 14 then NIGHT_SKY else DAY_SKY, if shot == 14 then DAWN * 0.5 else Vector3.zero)
 end
 
 local function step(shot: number, seconds: number)

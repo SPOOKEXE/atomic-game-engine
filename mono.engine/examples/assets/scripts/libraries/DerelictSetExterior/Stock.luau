@@ -4,6 +4,7 @@
 -- and every place of it is only a part that wears the same mesh.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Kit = require(script.Parent.Parent.DerelictKit)
+local Machine = require(script.Parent.Machine)
 
 type Look = { Material: Material, Color: Color3?, Glow: number? }
 type Member = { Item: Item, At: CFrame }
@@ -16,6 +17,8 @@ export type MakeOptions = {
 	Seed: number?,
 	-- Paint on kit surfaces in place of their metal. Things of low detail have grey on all of it.
 	Paint: { [string]: Color3 }?,
+	-- Whether it stands an arm's length from the lens, so that its paint is knocked off its edges.
+	Near: boolean?,
 	-- What the parts of a kit surface wear instead of it.
 	Wear: { [string]: Look }?,
 }
@@ -47,14 +50,14 @@ local TRIM: { [string]: boolean } = { Rubber = true, Hose = true, Copper = true,
 -- white rings. What stands far off wears paint in its place, dark enough that only the rings are
 -- white: that is what makes them look big.
 local PAINT: { [string]: Color3 } = {
-	Metal = Stock.Shade(104, 105, 108),
-	Aluminium = Stock.Shade(142, 140, 135),
-	Copper = Stock.Shade(124, 92, 68),
+	Metal = Stock.Shade(88, 88, 89),
+	Aluminium = Stock.Shade(118, 116, 112),
+	Copper = Stock.Shade(104, 77, 57),
 	-- The letters on the head, which are grey on orange without it.
 	InkBlack = Stock.Shade(30, 29, 28),
 }
 
-type Order = { Batch: Kit.Batch, Name: string, Wear: { [string]: Look }?, Item: Item, Far: boolean, Paint: { [string]: Color3 }? }
+type Order = { Batch: Kit.Batch, Name: string, Wear: { [string]: Look }?, Item: Item, Far: boolean, Near: boolean, Paint: { [string]: Color3 }? }
 type Wish = { Item: Item, Parent: Instance, Frame: CFrame, Scale: number, Placed: { [BasePart]: CFrame } }
 -- What was built and placed since the last Finish.
 local orders: { Order } = {}
@@ -69,7 +72,7 @@ function Stock.Make(name: string, build: (batch: Kit.Batch) -> (), options: Make
 	build(batch)
 	Stock.Triangles += Kit.Triangles(batch)
 	local item: Item = { Pieces = {}, Members = {} }
-	table.insert(orders, { Batch = batch, Name = name, Wear = choice.Wear, Item = item, Far = batch.Detail <= 0.5, Paint = choice.Paint or (if batch.Detail <= 0.5 then PAINT else nil) })
+	table.insert(orders, { Batch = batch, Name = name, Wear = choice.Wear, Item = item, Far = batch.Detail <= 0.5, Near = choice.Near == true, Paint = choice.Paint or (if batch.Detail <= 0.5 then PAINT else nil) })
 	return item
 end
 
@@ -141,7 +144,11 @@ function Stock.Finish()
 		for surface, part in parts do
 			local paint = if order.Paint ~= nil then order.Paint[surface] else nil
 			if paint ~= nil then
-				Kit.Apply(part, if string.find(surface, "Ink", 1, true) ~= nil then surface else "White", { Tint = paint })
+				if string.find(surface, "Ink", 1, true) ~= nil then
+					Kit.Apply(part, surface, { Tint = paint })
+				else
+					Machine.Paint(part, paint, order.Near)
+				end
 			end
 			local look = if order.Wear ~= nil then order.Wear[surface] else nil
 			if look ~= nil then

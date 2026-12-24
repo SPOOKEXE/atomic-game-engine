@@ -186,8 +186,8 @@ local function cabin(batch: Batch)
 		G.Vent(batch, "Metal", G.Part(top, 0.32, 0.145, 0.43, 0.235), 0.01)
 		keys(batch, top, 0.03, 0.085, 6, 0.034, { false, true, false, false, side < 0, false }, "LampAmber")
 		toggles(batch, top, 0.33, 0.1, 3)
-		M.Text(batch, top, 0.1, 0.035, if side < 0 then "PUMPS" else "VALVES", { Height = 0.02, Ink = "InkYellow" })
-		M.Text(batch, top, 0.35, 0.035, if side < 0 then "BUS A" else "BUS B", { Height = 0.014, Ink = "InkWhite" })
+		M.Text(batch, top, 0.1, 0.035, if side < 0 then "PUMPS" else "VALVES", { Height = 0.03, Ink = "InkYellow" })
+		M.Text(batch, top, 0.35, 0.035, if side < 0 then "BUS A" else "BUS B", { Height = 0.022, Ink = "InkWhite" })
 		-- The block it stands on, down to the floor, and the thick sill that ties it to the frame.
 		Kit.Piece(batch)
 		S.Box(batch, "Metal", C(side * 0.88, -0.33, -0.76), v3(0.6, 0.58, 0.5), 0.03)
@@ -268,7 +268,7 @@ local function cabin(batch: Batch)
 		keys(batch, plate, 0.02, 0.182, 2, 0.036, { false, side > 0 }, "LampAmber")
 		dial(batch, plate, 0.074, 0.12, 0.032)
 		toggles(batch, plate, 0.032, 0.052, 3)
-		M.Text(batch, plate, 0.074, 0.018, if side < 0 then "TRIM" else "RCS", { Height = 0.018, Ink = "InkWhite" })
+		M.Text(batch, plate, 0.074, 0.018, if side < 0 then "TRIM" else "RCS", { Height = 0.026, Ink = "InkWhite" })
 		-- The hood wing over it, as wide as the sill.
 		local wing = C(side * 0.72, 0.37, -1.02) * CFrame.Angles(0, side * rad(-24), side * rad(-7))
 		S.Box(batch, "Metal", wing, v3(0.72, 0.042, 0.2), 0.012)
@@ -432,10 +432,10 @@ local CX, CY, SIDE = WIDE / 2, 168, 102
 local function ground(title: string): Canvas
 	local on = canvas(WIDE, HIGH)
 	for _, corner in { { 14, 14, 1, 1 }, { WIDE - 14, 14, -1, 1 }, { 14, HIGH - 14, 1, -1 }, { WIDE - 14, HIGH - 14, -1, -1 } } do
-		line(on, corner[1], corner[2], corner[1] + corner[3] * 60, corner[2], 1.6, GREEN)
-		line(on, corner[1], corner[2], corner[1], corner[2] + corner[4] * 44, 1.6, GREEN)
+		line(on, corner[1], corner[2], corner[1] + corner[3] * 34, corner[2], 1.6, GREEN)
+		line(on, corner[1], corner[2], corner[1], corner[2] + corner[4] * 30, 1.6, GREEN)
 	end
-	write(on, title, CX, 54, 27, 2, PALE)
+	write(on, title, CX, 56, 32, 1.8, PALE)
 	for index, radius in { 86, 62, 38 } :: { number } do
 		for step = 0, 39 do
 			-- Rings are broken into dashes.
@@ -449,8 +449,8 @@ local function ground(title: string): Canvas
 	for lane = -3, 3 do
 		line(on, CX + lane * 7, CY + 26, CX + lane * 32, CY + 92, 1.4, if math.abs(lane) == 3 then GREEN else DIM)
 	end
-	write(on, "M", SIDE, 194, 24, 1.9, GREEN)
-	write(on, "M/S", WIDE - SIDE, 194, 24, 1.9, GREEN)
+	write(on, "M", SIDE, 200, 28, 1.6, GREEN)
+	write(on, "M/S", WIDE - SIDE, 200, 28, 1.6, GREEN)
 	return on
 end
 
@@ -485,9 +485,9 @@ local function draw(radar: Radar, metres: number, pace: number, off: Vector2, se
 	-- The two numbers that are read from across the cabin.
 	write(on, string.format("%.0f", metres), SIDE, 156, 62, 4.2, PALE)
 	write(on, string.format("%.1f", pace), WIDE - SIDE, 156, 62, 4.2, PALE)
-	write(on, string.format("X %+.1f", off.X), SIDE, 252, 25, 2, PALE)
-	write(on, string.format("Y %+.1f", off.Y), WIDE - SIDE, 252, 25, 2, PALE)
-	write(on, string.format("KR-209  LOCK %d", if metres < 45 then 1 else 0), CX, HIGH - 26, 24, 1.9, GREEN)
+	write(on, string.format("X %+.1f", off.X), SIDE, 256, 29, 1.7, PALE)
+	write(on, string.format("Y %+.1f", off.Y), WIDE - SIDE, 256, 29, 1.7, PALE)
+	write(on, string.format("KR-209  LOCK %d", if metres < 45 then 1 else 0), CX, HIGH - 24, 32, 1.8, GREEN)
 	radar.Image:FromBuffer(on.Pixels)
 end
 
@@ -500,9 +500,9 @@ end
 export type Goods = { Cabin: Stock.Item, Glass: Stock.Item, Left: Stock.Item, Right: Stock.Item, Radar: Stock.Item }
 
 -- The plates of the desk are painted: bare ones show the black windows and no lamp on them.
-local DESK = { Metal = Color3.new(0.115, 0.111, 0.102), Aluminium = Stock.Shade(126, 122, 114), [BOLT] = Stock.Shade(74, 73, 71) }
+local DESK = { Metal = Stock.Shade(88, 86, 82), Aluminium = Stock.Shade(126, 122, 114), Black = Stock.Shade(58, 56, 54), [BOLT] = Stock.Shade(122, 119, 113) }
 -- The walls have one dark grey: pale plates between black ones are a chequer beside the pilot.
-local WALL = { Metal = Stock.Shade(58, 57, 55), Aluminium = Stock.Shade(72, 70, 67) }
+local WALL = { Metal = Stock.Shade(76, 74, 71), Aluminium = Stock.Shade(98, 95, 90), Black = Stock.Shade(52, 51, 49) }
 
 -- What every cabin is made of, built once.
 function Tug.Stock(): Goods
@@ -512,16 +512,16 @@ function Tug.Stock(): Goods
 			Scale = 0.5, Density = 0.3, Height = 0.14, Ground = "", Panels = { "Metal" }, Blocks = { "Metal", "Metal", "Aluminium" },
 			Pipes = { "Rubber", "Hose" }, LampChance = 0.1, Lamps = { "LampAmber" },
 		})
-	end, { Detail = 0.5, Seed = 65, Paint = WALL })
+	end, { Detail = 0.5, Seed = 65, Near = true, Paint = WALL })
 	local roof = Stock.Make("TugRoof", function(batch)
 		G.Cover(batch, S.FlatPatch(CFrame.identity, 1.2, 0.8), {
 			Scale = 0.3, Density = 0.6, Height = 0.16, Ground = "", Panels = { "Metal" }, Blocks = { "Metal", "Black", "Aluminium" },
 			Pipes = { "Rubber", "Hose" }, LampChance = 0.5, Lamps = { "LampAmber" },
 		})
-	end, { Detail = 0.5, Seed = 66, Paint = WALL })
+	end, { Detail = 0.5, Seed = 66, Near = true, Paint = WALL })
 	return {
 		Cabin = Stock.Group({
-			{ Item = Stock.Make("Tug", cabin, { Detail = 1, Seed = 61, Paint = DESK }), At = CFrame.identity },
+			{ Item = Stock.Make("Tug", cabin, { Detail = 1, Seed = 61, Near = true, Paint = DESK }), At = CFrame.identity },
 			{ Item = wall, At = C(1.195, -0.02, -0.5) * CFrame.Angles(0, -math.pi / 2, 0) },
 			{ Item = wall, At = C(-1.195, -0.02, -0.5) * CFrame.Angles(0, math.pi / 2, 0) },
 			{ Item = roof, At = C(0, 1.365, -0.28) * CFrame.Angles(rad(90), 0, 0) },

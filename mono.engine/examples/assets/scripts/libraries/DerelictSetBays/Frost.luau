@@ -128,28 +128,18 @@ vec2 Along(vec2 p, float rim) {
 	return vec2(p.y < 0.0 ? -on : on, rim);
 }
 
-// Feathers of frost: quills that root on the rim about every `apart` metres, lean and bend, and
-// carry barbs that get shorter to the tip. The longest reach `reach` metres into the glass.
-float Feathers(vec2 on, float apart, float reach, float seed, float pixel) {
+// Needles of frost: straight, short and close together, each with its own lean. They root on the rim
+// every `apart` metres and reach at most `reach` metres into the glass.
+float Needles(vec2 on, float apart, float reach, float seed, float pixel) {
 	float cell = floor(on.x / apart), best = 0.0;
 	for (int k = -2; k <= 2; k++) {
 		vec3 random = LookHash3(vec3(cell + float(k) + 300.0, seed, 7.0));
-		float lean = (random.y - 0.5) * 1.5;
-		float tall = reach * (0.3 + 0.7 * random.z * random.z);
+		float tall = reach * (0.35 + 0.65 * random.z);
 		vec2 q = on - vec2((cell + float(k) + 0.5 + (random.x - 0.5) * 0.9) * apart, 0.0);
-		q.x -= (random.x - 0.5) * 1.6 * q.y * q.y / tall;
-		vec2 way = normalize(vec2(lean, 1.0));
-		float up = dot(q, way), off = abs(q.x * way.y - q.y * way.x), left = tall - up;
-		if (left < 0.0) continue;
-		float thin = 0.0007 + 0.0022 * left / tall;
-		float quill = 1.0 - smoothstep(thin, thin + pixel, off);
-		// A barb leaves the quill at some fifty degrees, each as long as it likes, and shorter to the tip.
-		float gap = 0.004 + 0.003 * random.y, from = up - off * 0.8;
-		float own = LookHash(vec3(floor(from / gap), cell + float(k), q.x > 0.0 ? 3.0 : 8.0));
-		float comb = smoothstep(0.36, 0.12, abs(fract(from / gap) - 0.5));
-		comb = mix(comb, 0.4, clamp(pixel / gap * 1.6, 0.0, 1.0));
-		float vane = smoothstep(0.0, 0.5, 1.0 - off / max((tall - from) * 0.3 * (0.35 + 0.65 * own), 1e-4)) * step(0.0, from);
-		best = max(best, max(quill, vane * (0.14 + 0.75 * comb)) * smoothstep(0.0, 0.5, left / tall));
+		vec2 way = normalize(vec2((random.y - 0.5) * 1.8, 1.0));
+		float left = 1.0 - dot(q, way) / tall;
+		float thin = apart * 0.42 * left;
+		best = max(best, (1.0 - smoothstep(thin - pixel * 0.5, thin + pixel, abs(q.x * way.y - q.y * way.x))) * smoothstep(0.0, 0.25, left));
 	}
 	return best;
 }
@@ -164,16 +154,20 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float cold = (0.55 + 0.75 * smoothstep(0.1, -0.8, p.y)) * (0.55 + 0.9 * smoothstep(0.3, 0.7, broad));
 	float pixel = length(fwidth(p)) * 0.7;
 	vec2 on = Along(p, rim) + (close - 0.5) * 0.012;
-	float feathers = max(Feathers(on, 0.036, 0.3 * cold, seed, pixel), 0.9 * Feathers(on, 0.015, 0.17 * cold, seed + 5.0, pixel));
-	// Where the quills root they have closed to a white crust with a torn front.
+	// Under the needles the rim is closed: a white crust with a torn front.
 	float torn = LookNoise(vec3(p * 330.0, seed)) * 0.4 + LookNoise(vec3(p * 95.0, seed + 1.0)) * 0.6;
-	float reach = 0.018 + 0.045 * cold;
+	float reach = 0.012 + 0.03 * cold;
 	float crust = smoothstep(reach * (0.7 + 0.8 * torn), reach * 0.3, rim);
-	// A breath of white hangs round the ice and leaves the middle clear, but for the threads that
-	// drops drew when they ran down.
-	float breath = 0.3 * exp(-rim / (0.05 + 0.09 * cold)) * (0.5 + broad);
-	breath *= 1.0 - 0.6 * smoothstep(0.72, 0.8, LookNoise(vec3(p.x * 60.0, p.y * 1.3, seed)));
-	float ice = clamp(max(crust, max(feathers * (0.75 + 0.25 * close), breath)), 0.0, 1.0);
+	vec2 root = on - vec2(0.0, reach * 0.6);
+	float needles = max(Needles(root, 0.0062, 0.052 * cold, seed, pixel), 0.85 * Needles(root, 0.0034, 0.03 * cold, seed + 5.0, pixel));
+	// Rime has bloomed white over the glass behind them, in grains, and thins out to the clear middle.
+	// Threads that drops drew when they ran down stay open.
+	float grain = mix(LookNoise(vec3(p * 620.0, seed + 2.0)), 0.5, clamp(pixel * 500.0, 0.0, 1.0));
+	float far = rim / (0.035 + 0.085 * cold) + (close - 0.5) * 1.1;
+	float bloom = 0.8 * exp(-max(far, 0.0) * max(far, 0.0)) * (0.7 + 0.6 * grain);
+	bloom = max(bloom, 0.16 * exp(-rim / 0.16) * (0.4 + broad));
+	bloom *= 1.0 - 0.6 * smoothstep(0.72, 0.8, LookNoise(vec3(p.x * 60.0, p.y * 1.3, seed)));
+	float ice = clamp(max(crust, max(needles * (0.75 + 0.25 * close), bloom)), 0.0, 1.0);
 
 	vec3 facing = dot(i.Normal, i.View) < 0.0 ? -i.Normal : i.Normal;
 	vec3 rough = LookHash3(floor(vec3(p, seed) / 0.0018)) - 0.5;
@@ -203,6 +197,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Custom[0] = vec4(p, seed, length(fwidth(p)) * 0.6);
 	o.Custom[1] = vec4(ice, o.Alpha, crust, 0.0);
 	o.Custom[2] = Torch(i.WorldPosition);
+	o.Custom[3] = vec4(facing, 0.0);
 }
 
 vec3 Light(SurfaceOutput s, LightSample l) {
@@ -215,8 +210,9 @@ vec3 Light(SurfaceOutput s, LightSample l) {
 	vec3 scattered = s.Albedo * (max(side, 0.0) * 0.75 + 0.14 + max(-side, 0.0) * 0.6) * ice / (1.0 + 0.9 * close);
 	vec3 halfway = normalize(view + l.Direction);
 	float flash = Glints(s.Custom[0].xyz, halfway, s.Normal, s.Custom[0].w) * 7.0 * glint * s.Custom[1].z;
-	// The lamp itself, mirrored in the clean glass.
-	float bright = side > 0.0 ? BrdfGgx(s.Normal, view, l.Direction, max(s.Roughness, 0.09)) * 0.05 * (1.0 - ice) : 0.0;
+	// The lamp itself, mirrored in the clean glass, which the grains of the ice do not break up.
+	float open = max(1.0 - ice * 2.0, 0.0);
+	float bright = side > 0.0 ? min(BrdfGgx(s.Custom[3].xyz, view, l.Direction, 0.07) * 0.05, 0.3) * open * open : 0.0;
 	return (scattered + (flash + bright) / max(s.Custom[1].y, 0.05)) * lamp;
 }
 ]]
@@ -227,15 +223,31 @@ vec3 Light(SurfaceOutput s, LightSample l) {
 local BED = TORCH .. [[
 #pragma parameter float gloss = 0
 #pragma parameter float weave = 1
+#pragma parameter float folds = 0 // how deep the creases of a cloth are
+
+// Creases of a cloth that lies long: sharp ridges, most of them across the body.
+float Crease(vec2 p, float seed) {
+	vec2 bent = p + 0.03 * vec2(LookNoise(vec3(p * 7.0, seed)), LookNoise(vec3(p * 7.0, seed + 4.0)));
+	float large = 1.0 - abs(LookNoise(vec3(bent * vec2(6.0, 15.0), seed + 1.0)) * 2.0 - 1.0);
+	float small = 1.0 - abs(LookNoise(vec3((bent.x + bent.y) * 13.0, (bent.y - bent.x) * 30.0, seed + 2.0)) * 2.0 - 1.0);
+	return large * large * 0.7 + small * small * 0.3;
+}
 
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec4 piece = i.Attributes[0];
 	vec3 at = vec3(i.MeshUV * weave, piece.x * 9.0);
+	float crease = 0.5;
+	if (folds > 0.0) {
+		float e = 0.004;
+		crease = Crease(at.xy, at.z);
+		vec2 slope = vec2(Crease(at.xy + vec2(e, 0.0), at.z), Crease(at.xy + vec2(0.0, e), at.z)) - crease;
+		o.Normal = ApplyNormalMap(i.Normal, i.MeshUV, normalize(vec3(-slope * folds * 5.0, 1.0)) * 0.5 + 0.5);
+	}
 	float broad = LookFbm(at * 5.0);
 	float thread = LookNoise(vec3(at.xy * vec2(900.0, 260.0), 1.0)) + LookNoise(vec3(at.xy * vec2(260.0, 900.0), 2.0));
 	thread = mix(thread * 0.5, 0.5, clamp(length(fwidth(at.xy)) * 700.0, 0.0, 1.0));
-	float hoar = smoothstep(0.45, 0.8, broad + 0.35 * i.Normal.y) * (1.0 - gloss) * (1.0 - piece.z);
-	o.Albedo = mix(inColour.rgb * (0.72 + 0.4 * thread) * (0.75 + 0.5 * broad), vec3(0.5, 0.56, 0.6), hoar * 0.45);
+	float hoar = smoothstep(0.42, 0.72, broad + 0.35 * o.Normal.y + 0.22 * (crease - 0.5)) * (1.0 - gloss) * (1.0 - piece.z);
+	o.Albedo = mix(inColour.rgb * (0.72 + 0.4 * thread) * (0.75 + 0.5 * broad) * (1.0 - folds * 0.55 * (1.0 - crease)), vec3(0.55, 0.62, 0.66), hoar * 0.6);
 	o.Roughness = mix(0.75, 0.12, gloss);
 	o.Occlusion = 1.0 - 0.8 * piece.z;
 	o.Custom[1].x = o.Occlusion;
@@ -314,39 +326,58 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 }
 ]]
 
--- A tread plate worn bright on its lozenges, for a catwalk that only lamps light: the engine's own
--- metal shows no lamp and lies there black. Its texture coordinates are the kit's DiamondPlate.
-local TREAD = [[
+-- Open grating: upright bars with a rod across them every tenth of a metre, worn bright on top. A ray
+-- goes on into the slab, so from the side the eye meets the flank of the next bar and only looks
+-- through where it is steep enough. The engine's own metal shows no lamp and would lie there black.
+-- Its texture coordinates are the kit's Grating.
+local GRATING = [[
 #include "engine/look"
 #pragma parameter float span = 1
 
-float Lozenge(vec2 p) {
-	vec2 cell = fract(p) - 0.5;
-	float turn = mod(floor(p.x) + floor(p.y), 2.0) < 0.5 ? 1.0 : -1.0;
-	vec2 q = vec2(cell.x + cell.y * turn, cell.y - cell.x * turn) * 0.7071;
-	return smoothstep(0.42, 0.24, length(q * vec2(1.0, 3.6)));
-}
-
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
-	vec4 piece = i.Attributes[0];
+	const vec2 every = vec2(0.034, 0.1), half_ = vec2(0.0032, 0.0036);
+	const float deep = 0.032;
 	vec2 p = i.MeshUV * span;
-	vec2 grid = p / 0.036;
-	float e = 0.12;
-	float raised = Lozenge(grid);
-	vec2 slope = vec2(Lozenge(grid + vec2(e, 0.0)), Lozenge(grid + vec2(0.0, e))) - raised;
-	float seen = 1.0 - smoothstep(0.35, 0.9, max(fwidth(grid.x), fwidth(grid.y)));
-	float worn = LookFbm(vec3(p * 2.3, piece.x * 9.0));
-	float dirt = LookFbm(vec3(p * 8.0, 4.0 + piece.x));
-	float bright = raised * smoothstep(0.35, 0.6, worn);
-	o.Albedo = mix(vec3(0.085, 0.08, 0.075), vec3(0.34, 0.33, 0.31), mix(0.25, bright, seen)) * (1.0 - 0.55 * smoothstep(0.4, 0.75, dirt) * (1.0 - bright));
-	o.Roughness = mix(0.55, 0.3, bright) + 0.15 * dirt;
-	o.Normal = normalize(i.Normal - vec3(slope.x, 0.0, slope.y) * 1.1 * seen);
+	float pixel = max(fwidth(p.x), fwidth(p.y));
+	float worn = LookFbm(vec3(p * 2.3, i.Attributes[0].x * 9.0));
+	float dirt = LookFbm(vec3(p * 11.0, 4.0));
+	o.Albedo = mix(vec3(0.13, 0.12, 0.11), vec3(0.42, 0.4, 0.37), smoothstep(0.35, 0.65, worn)) * (1.0 - 0.5 * smoothstep(0.45, 0.75, dirt));
+	o.Roughness = 0.34 + 0.25 * dirt;
+	o.Custom[0].x = 1.0;
+	if (i.Normal.y < 0.7) return;
+
+	// From the middle of a hole, and how far the ray drifts on its way down through the slab.
+	vec2 in_ = (fract(p / every) - 0.5) * every, room = every * 0.5 - half_;
+	float bar = max(step(room.x, abs(in_.x)), step(room.y, abs(in_.y)));
+	vec2 drift = -i.View.xz / max(i.View.y, 0.05) * deep;
+	vec2 until = (room - in_ * sign(drift)) / max(abs(drift), vec2(1e-5));
+	// The rods lie in the upper third only.
+	if (until.y > 0.35) until.y = 2.0;
+	float met = min(until.x, until.y);
+	// From afar holes and bars are one dark tone; no hole is cut that a pixel cannot show.
+	float near = 1.0 - smoothstep(0.35, 0.8, pixel / every.x);
+	if (bar < 0.5 && met > 1.0 && near > 0.5) discard;
+	float flank = met > 1.0 ? 0.0 : 0.4 * (1.0 - met * 0.8);
+	float light = mix(0.32, mix(flank, 1.0, bar), near);
+	o.Albedo *= mix(0.5 + 0.5 * light, 1.0, bar);
+	o.Custom[0].x = light;
 }
 
 vec3 Light(SurfaceOutput s, LightSample l) {
 	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
 	float side = max(dot(s.Normal, l.Direction), 0.0);
-	return s.Albedo * (side * 0.6 + BrdfGgx(s.Normal, view, l.Direction, s.Roughness) * 0.8) * l.Colour * l.Shadow;
+	return s.Albedo * (side * 0.6 + BrdfGgx(s.Normal, view, l.Direction, s.Roughness) * 0.8) * s.Custom[0].x * l.Colour * l.Shadow;
+}
+]]
+
+-- Print on a panel: faded and rubbed, but never through, so that thin strokes stay whole from afar.
+local PRINT = [[
+#include "engine/look"
+
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	float rubbed = LookFbm(vec3(i.MeshUV * 30.0, i.Attributes[0].x * 9.0));
+	o.Albedo = inColour.rgb * (0.8 + 0.5 * rubbed);
+	o.Roughness = 0.6;
 }
 ]]
 
@@ -433,9 +464,11 @@ function Frost.Look(name: string, source: string): Material
 end
 
 -- Things in a closed pod: `gloss` 0 for cloth and 1 for a face plate. `weave` is the metres that one
--- of the texture coordinates covers.
-function Frost.Bed(gloss: number, weave: number): Material
-	local material = Frost.Look(`BaysBed{math.round(gloss * 10)}`, BED)
+-- of the texture coordinates covers, `folds` how creased a cloth is, 0 to 1.
+function Frost.Bed(gloss: number, weave: number, folds: number?): Material
+	local deep = folds or 0
+	local material = Frost.Look(`BaysBed{math.round(gloss * 10)}{if deep > 0 then "Creased" else ""}`, BED)
+	;(material :: any):SetMaterialParameter("folds", deep)
 	;(material :: any):SetMaterialParameter("gloss", gloss)
 	;(material :: any):SetMaterialParameter("weave", weave)
 	return material
@@ -445,11 +478,15 @@ function Frost.WetFloor(): Material
 	return Frost.Look("BaysWetFloor", FLOOR)
 end
 
-function Frost.Tread(span: number): Material
-	local material = Frost.Look("BaysTread", TREAD)
+function Frost.Grating(span: number): Material
+	local material = Frost.Look("BaysGrating", GRATING)
 	-- The property is not in the type of a material.
 	;(material :: any):SetMaterialParameter("span", span)
 	return material
+end
+
+function Frost.Print(): Material
+	return Frost.Look("BaysPrint", PRINT)
 end
 
 -- `span` is the metres that one picture of the surface it takes the place of covers.
