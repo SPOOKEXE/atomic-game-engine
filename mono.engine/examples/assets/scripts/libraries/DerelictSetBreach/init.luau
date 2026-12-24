@@ -27,6 +27,7 @@ local GUIDE = at(1.62, 0.97, -1.92) * turned(0, rad(-90), 0)
 -- Shot 11: along the rail. The pace is that of the clip.
 local WALK_FROM, PACE = v(0.63, 0.97, -2.6), 0.72
 local WALK_SECONDS = 5
+local GUIDE_SECONDS = 5
 -- Shots 12 and 13: at the bench.
 local FIT = at(0, 0.97, 0)
 -- In shot 13 only the arms are seen. The body stands where the arm falls between eye, robot and
@@ -256,7 +257,9 @@ local function dress(shot: number, hull: Hull.Lamps, room: Shop.Shop)
 		lamp.Enabled = not outside
 	end
 	-- In shot 13 it stands behind the camera and is all that lights the near side of the arm.
-	room.Lights[5].Brightness = if shot == 13 then 0.45 else 0.18
+	local behind = room.Lights[5]
+	behind.Brightness = if shot == 13 then 0.8 else 0.18
+	behind.Color = if shot == 13 then Color3.fromRGB(255, 222, 186) else Color3.fromRGB(190, 205, 215)
 	for _, part in room.AirUnit do
 		part.Visible = shot == 13
 	end
@@ -278,6 +281,10 @@ local function dress(shot: number, hull: Hull.Lamps, room: Shop.Shop)
 		if not shown then
 			hang(load, 0)
 		end
+	end
+	if outside then
+		-- Asleep, as shot 12 finds it.
+		Robot.Look(room.Robot, nil, 0, 0, 0.12)
 	end
 	if shot == 13 then
 		room.Robot.Chip.CFrame = room.Robot.Origin * Robot.SLOT
@@ -320,9 +327,11 @@ local function step(shot: number, seconds: number)
 				hang(load, seconds)
 			end
 		end
+		-- Scrap drifts on over the cut between the two shots.
+		local since = if shot == 11 then GUIDE_SECONDS + seconds else seconds
 		for _, piece in drifting do
-			local spin = piece.Spin * seconds
-			piece.Part.CFrame = origin * (piece.From + piece.Way * seconds) * turned(spin.X, spin.Y, spin.Z)
+			local spin = piece.Spin * since
+			piece.Part.CFrame = origin * (piece.From + piece.Way * since) * turned(spin.X, spin.Y, spin.Z)
 		end
 	elseif shot == 12 then
 		Robot.Look(room.Robot, nil, 0, waking(seconds), if seconds > WAKES - 0.15 then 1 else 0.12)
@@ -353,7 +362,7 @@ local BREACH: Types.SetModule = {
 	end,
 	Shots = {
 		{
-			Id = 10, Seconds = 5, Look = "BreachNight",
+			Id = 10, Seconds = GUIDE_SECONDS, Look = "BreachNight",
 			Keys = {
 				-- Close to the crate, with the whole hull behind the one who guides it.
 				key(HULL, 0, v(0.9, 1.2, 0.6), v(2.4, 1.35, -2.6), 48, 0, 3.2),

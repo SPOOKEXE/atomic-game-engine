@@ -58,6 +58,8 @@ local ANCHOR = v3(-7, 20, 62.4)
 
 type Mover = { Parts: { [BasePart]: CFrame }, At: CFrame, Axis: Vector3, Turn: number, Drift: Vector3 }
 local movers: { Mover } = {}
+-- When each shot begins on the clock of what drifts, which runs on over the cuts.
+local begins: { [number]: number } = {}
 local cabins: { [number]: Tug.Cabin } = {}
 local gantry: Gantry.Built? = nil
 -- The shot whose own things are to be seen.
@@ -299,6 +301,9 @@ local function dress(shot: number)
 	end
 	if gantry ~= nil then
 		Stock.Show(gantry.Parts, shot == 3)
+		if shot ~= 3 then
+			Gantry.Step(gantry, 0)
+		end
 	end
 	for _, part in tether do
 		part.Visible = shot == 2
@@ -315,8 +320,9 @@ local function step(shot: number, seconds: number)
 	if gantry ~= nil and shot == 3 then
 		Gantry.Step(gantry, seconds)
 	end
+	local since = begins[shot] + seconds
 	for _, mover in movers do
-		local at = home * C(mover.Drift * seconds) * mover.At * CFrame.fromAxisAngle(mover.Axis, mover.Turn * seconds)
+		local at = home * C(mover.Drift * since) * mover.At * CFrame.fromAxisAngle(mover.Axis, mover.Turn * since)
 		for part, offset in mover.Parts do
 			part.CFrame = at * offset
 		end
@@ -397,4 +403,12 @@ local Exterior: Types.SetModule = {
 		},
 	},
 }
+
+-- The last shot of the film leads back to the first, so it ends where that one begins.
+local clock = 0
+for _, shot in Exterior.Shots do
+	begins[shot.Id] = if shot.Id == 14 then -shot.Seconds else clock
+	clock += shot.Seconds
+end
+
 return Exterior

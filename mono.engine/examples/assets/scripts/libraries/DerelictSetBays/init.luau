@@ -63,8 +63,11 @@ end
 -- Lamps and haze of the room that is not in the picture are out: a frame takes 16 lamps at most.
 type Glow = { Thing: any, Shot: number }
 local glows: { Glow } = {}
+-- The shot they are sorted for.
+local dressed: number? = nil
 local function sort(parent: Instance, origin: CFrame)
 	table.clear(glows)
+	dressed = nil
 	for _, thing in parent:GetDescendants() do
 		local at: Vector3? = nil
 		if thing:IsA("Light") and thing.Parent ~= nil and thing.Parent:IsA("BasePart") then
@@ -115,6 +118,14 @@ local BAYS: Types.SetModule = {
 		for _, glow in glows do
 			if glow.Thing.Enabled ~= (glow.Shot == shot) then
 				glow.Thing.Enabled = glow.Shot == shot
+			end
+		end
+		if dressed ~= shot then
+			dressed = shot
+			if shot ~= 9 then
+				-- The lamps that go with the walker wait where that shot begins, or they would be
+				-- blended down the whole aisle on its first frame.
+				Cryo.Step(0)
 			end
 		end
 		if shot == 9 then
