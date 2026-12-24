@@ -391,3 +391,50 @@ TEST_CASE("the live section reports requests and the cache", "[cdn][dashboard]")
 	CHECK(text.find("4.0 MB") != std::string::npos);
 	CHECK(text.find("5 groups · 2.0 MB of 256.0 MB") != std::string::npos);
 }
+
+TEST_CASE("the processing section names the costliest assets and never moves a line", "[cdn][dashboard]") {
+	using engine::assets::WorkPage;
+	using engine::assets::WorkSample;
+	using engine::assets::WorkStage;
+	constexpr uint64_t SECOND = 1'000'000'000;
+
+	const Tree tree;
+	const Publication publication = Content(tree);
+	Dashboard board(publication, StoreFootprint{}, "test");
+	const size_t quiet = board.Lines();
+	CHECK(Text(board).find("0.00 cores busy") != std::string::npos);
+	CHECK(Text(board).find("process memory not known") != std::string::npos);
+
+	// Seven assets, the last the dearest, over a window that is whole for ten
+	// seconds only.
+	WorkPage page;
+	page.NowNanoseconds = 1000 * SECOND;
+	page.CompleteFrom = 990 * SECOND;
+	for (uint64_t index = 1; index <= 7; index++) {
+		WorkSample piece;
+		piece.Asset = "asset-" + std::to_string(index);
+		piece.Stage = index == 7 ? WorkStage::Compress : WorkStage::Load;
+		piece.StartNanoseconds = 995 * SECOND;
+		piece.EndNanoseconds = index == 7 ? page.NowNanoseconds : 996 * SECOND;
+		piece.CpuNanoseconds = index * SECOND / 4;
+		page.Samples.push_back(piece);
+	}
+	page.Memory.push_back({1, 999 * SECOND, 64 * MEGABYTE});
+	page.Open.push_back({"younger", WorkStage::Serve, 999 * SECOND});
+	page.Open.push_back({"older", WorkStage::Compress, 997 * SECOND});
+	board.SampleWork(page);
+
+	CHECK(board.Lines() == quiet);
+	const std::string text = Text(board);
+	CHECK(text.find("PROCESSING, LAST 10 S") != std::string::npos);
+	// 7 s of processor time over 10 s.
+	CHECK(text.find("0.70 cores busy on average · 7.00 s in 7 pieces") != std::string::npos);
+	CHECK(text.find("process memory 64.0 MB") != std::string::npos);
+	CHECK(text.find("3.0 s  compress   older  (and 1 more)") != std::string::npos);
+	CHECK(text.find("1750.0 ms   25%  compress   asset-7") != std::string::npos);
+	CHECK(IndexOfLine(board, "asset-7") < IndexOfLine(board, "asset-6"));
+	CHECK(text.find("asset-2") == std::string::npos);
+
+	board.SampleWork({});
+	CHECK(board.Lines() == quiet);
+}
