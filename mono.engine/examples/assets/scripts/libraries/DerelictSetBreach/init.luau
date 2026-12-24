@@ -111,6 +111,20 @@ local function debris(parent: Instance)
 			end
 		end)
 	end
+	-- A length of hull with its frames, far out over the planet: the size of what broke.
+	table.insert(jobs, function()
+		local batch = Kit.Batch(0.45, 940)
+		Hull.Torn(batch)
+		local from = HULL * at(15.2, 3.9, -8.6) * turned(0.35, -0.75, 0.9)
+		for _, part in Forms.Put(batch, model, origin * from, { Shadow = false, Name = "Debris" }) do
+			table.insert(drifting, {
+				Part = part,
+				From = from * (origin * from):ToObjectSpace(part.CFrame),
+				Way = v(0.03, 0.01, -0.02),
+				Spin = v(0.006, 0.01, 0.004),
+			})
+		end
+	end)
 	Kit.Together(jobs)
 end
 
@@ -153,7 +167,7 @@ local function build(parent: Instance, frame: CFrame)
 		end,
 	}
 	for shot, hoist in {
-		[10] = at(2.9, 2.36, -1.35) * turned(0.06, 0.25, -0.05),
+		[10] = at(3.0, 2.2, -2.25) * turned(0.06, -0.3, -0.05),
 		[11] = at(-0.67, 2.45, -3.4) * turned(-0.03, -0.1, 0.04),
 	} do
 		table.insert(jobs, function()
@@ -171,7 +185,7 @@ local function build(parent: Instance, frame: CFrame)
 				-- The load and whoever is at it, and the torn plates over and beyond them.
 				world:PointToWorldSpace(if shot == 10 then v(2.3, 1.2, -1.95) else v(-0.72, 1.3, -3.3)),
 				world:PointToWorldSpace(if shot == 10 then v(4.4, 3.9, -7) else v(2.2, 3, -9)),
-			})
+			}, if shot == 10 then world:PointToWorldSpace(v(2.95, 2.42, -1.15)) else nil)
 			table.insert(loads, { Shot = shot, Parts = rests, Cable = cable, Drone = drone, Hoist = hoist })
 		end)
 	end
@@ -242,7 +256,7 @@ local function hang(load: Load, seconds: number)
 	end
 	local high = hoist.Position
 	load.Cable.CFrame = CFrame.lookAt((low + high) / 2, high, Vector3.xAxis) * turned(rad(-90), 0, 0)
-	load.Cable.Size = v(0.01, (high - low).Magnitude, 0.01)
+	load.Cable.Size = v(0.016, (high - low).Magnitude, 0.016)
 end
 
 -- Shows and lights what a shot has, and puts out the rest. A load that is hidden waits where
@@ -258,8 +272,13 @@ local function dress(shot: number, hull: Hull.Lamps, room: Shop.Shop)
 	end
 	-- In shot 13 it stands behind the camera and is all that lights the near side of the arm.
 	local behind = room.Lights[5]
-	behind.Brightness = if shot == 13 then 0.8 else 0.18
+	behind.Brightness = if shot == 13 then 0.6 else 0.24
 	behind.Color = if shot == 13 then Color3.fromRGB(255, 222, 186) else Color3.fromRGB(190, 205, 215)
+	-- Shot 12 lives by the work lamp on the hands, shot 13 looks past it at the arm.
+	room.Lights[1].Brightness = if shot == 13 then 3.2 else 2.2
+	for _, part in hull.Near do
+		part.Visible = shot == 11
+	end
 	for _, part in room.AirUnit do
 		part.Visible = shot == 13
 	end
@@ -365,8 +384,8 @@ local BREACH: Types.SetModule = {
 			Id = 10, Seconds = GUIDE_SECONDS, Look = "BreachNight",
 			Keys = {
 				-- Close to the crate, with the whole hull behind the one who guides it.
-				key(HULL, 0, v(0.9, 1.2, 0.6), v(2.4, 1.35, -2.6), 48, 0, 3.2),
-				key(HULL, 1, v(1.05, 1.25, 0.3), v(2.45, 1.36, -2.6), 48, 0, 3),
+				key(HULL, 0, v(0.9, 1.2, 0.6), v(2.4, 1.48, -2.6), 48, 0, 3.2),
+				key(HULL, 1, v(1.05, 1.25, 0.3), v(2.45, 1.49, -2.6), 48, 0, 3),
 			},
 			Cues = { { At = 0, Clip = "GuideCrate", From = HULL * GUIDE } },
 		},
