@@ -624,6 +624,44 @@ function Forms.Sunlit(batch: Batch, sun: Vector3): Batch
 	return lit
 end
 
+-- Takes the faces of one surface that a light would reach out of a batch, into a batch of their own,
+-- so that they can glow a little as a part apart. `gets` says how much light a face has from its
+-- normal and its middle; those from `least` up to `most` are taken.
+function Forms.Lit(batch: Batch, surface: string, gets: (normal: Vector3, place: Vector3) -> number, least: number, most: number): Batch
+	local taken = Kit.Batch(1, 1)
+	local bag, into = Mesh.Bag(batch, surface), Mesh.Bag(taken, surface)
+	local kept = 0
+	for corner = 0, bag.IndexCount - 3, 3 do
+		local normal, place = Vector3.zero, Vector3.zero
+		local from = { 0, 0, 0 }
+		for step = 1, 3 do
+			from[step] = buffer.readu32(bag.Indices, (corner + step - 1) * 4)
+			local offset = from[step] * 48
+			place += v(buffer.readf32(bag.Vertices, offset), buffer.readf32(bag.Vertices, offset + 4), buffer.readf32(bag.Vertices, offset + 8)) / 3
+			normal += v(buffer.readf32(bag.Vertices, offset + 12), buffer.readf32(bag.Vertices, offset + 16), buffer.readf32(bag.Vertices, offset + 20))
+		end
+		local share = if normal.Magnitude > 1e-9 then gets(normal.Unit, place) else 0
+		if share < least or share >= most then
+			for step = 1, 3 do
+				buffer.writeu32(bag.Indices, (kept + step - 1) * 4, from[step])
+			end
+			kept += 3
+			continue
+		end
+		local first = into.VertexCount
+		for step = 1, 3 do
+			local row = from[step] * 48
+			local function read(at: number): number
+				return buffer.readf32(bag.Vertices, row + at)
+			end
+			Mesh.Vertex(into, v(read(0), read(4), read(8)), v(read(12), read(16), read(20)), read(24), read(28), read(32), read(36), read(40))
+		end
+		Mesh.Triangle(into, first, first + 1, first + 2)
+	end
+	bag.IndexCount = kept
+	return taken
+end
+
 -- Loose wires that leave `from` about `way` and curl. About 120 tris each.
 function Forms.Wires(batch: Batch, surface: string, from: Vector3, way: Vector3, long: number, spread: number, count: number, radius: number, tip: string?)
 	local random = batch.Random

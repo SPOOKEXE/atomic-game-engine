@@ -984,7 +984,8 @@ local AMBER = Color3.new(1, 0.56, 0.25)
 export type Lamp = { Light: Light, Shot: number? }
 -- `Loose` are those with a bad contact.
 -- `Near` is what only shot 11 shows.
-export type Lamps = { All: { Lamp }, Loose: { Light }, Near: { [string]: MeshPart } }
+-- `Fill` are the sides of the ribs that look at the planet, with how strongly it lights them.
+export type Lamps = { All: { Lamp }, Loose: { Light }, Near: { [string]: MeshPart }, Fill: { { Part: MeshPart, Glow: number } } }
 
 -- Builds the hull and answers its lamps, nearest first.
 function Hull.Build(parent: Instance, origin: CFrame): Lamps
@@ -1046,6 +1047,30 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 			Forms.Put(batch, model, origin, { Name = name, Shadow = casts, Tints = WORN[name], Glows = if name == "Deck" then { LampWhite = 1.5 } elseif name == "Lining" then { LampAmber = 2.4 } else nil })
 		end)
 	end
+	-- The planet is as wide as the tear and lights every rib a little, which no lamp of the sixteen can.
+	-- So the sides that look at it glow faintly in its colour, in three steps. It stands low on the
+	-- right: the left of a rib gets more than its top, and the ribs past the tear less and less.
+	local planet = v(0.8, -0.56, -0.2).Unit
+	local function gets(normal: Vector3, place: Vector3): number
+		local web = math.max(normal.Z, 0) * (0.3 - 0.25 * place.X / RADIUS)
+		return math.max(normal:Dot(planet), web) * math.clamp(1 + (place.Z - TEAR_END) / 14, 0.25, 1)
+	end
+	local fill: { { Part: MeshPart, Glow: number } } = {}
+	local function glows(batch: Batch, name: string, least: number, most: number, glow: number, share: (normal: Vector3, place: Vector3) -> number)
+		local seen = Forms.Lit(batch, "White", share, least, most)
+		table.insert(jobs, function()
+			local part = Forms.Put(seen, model, origin, { Name = name, Shadow = name == "Frames", Tints = WORN[name] }).White
+			part.EmissiveTint = Color3.new(0.45, 0.64, 1)
+			table.insert(fill, { Part = part, Glow = glow })
+		end)
+	end
+	glows(ribs, "Frames", 0.5, 2, 0.034, gets)
+	glows(ribs, "Frames", 0.25, 0.5, 0.022, gets)
+	glows(ribs, "Frames", 0.1, 0.25, 0.011, gets)
+	-- The plates of the roof stay under the ribs, and the walls have lamps enough.
+	glows(lining, "Lining", 0.15, 2, 0.012, function(normal: Vector3, place: Vector3): number
+		return if normal.Y < -0.3 then gets(normal, place) else 0
+	end)
 	local near: { [string]: MeshPart } = {}
 	table.insert(jobs, function()
 		local batch = Kit.Batch(1, 38)
@@ -1055,7 +1080,7 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	Kit.Together(jobs)
 
 	-- At most one here casts shadows in a shot: each draws the whole set again.
-	local lamps: Lamps = { All = {}, Loose = {}, Near = near }
+	local lamps: Lamps = { All = {}, Loose = {}, Near = near, Fill = fill }
 	local function lamp(shot: number?, place: Vector3, colour: Color3, bright: number, range: number): Light
 		local light = Kit.Lamp(model, origin * at(place), colour, bright, range)
 		table.insert(lamps.All, { Light = light, Shot = shot })
@@ -1100,13 +1125,13 @@ function Hull.Build(parent: Instance, origin: CFrame): Lamps
 	-- In 11 it comes from further ahead, so that it draws only the edge of who walks away from the
 	-- camera. Nothing stands between it and the walkway, so it needs no shadow.
 	spot(11, v(6.4, 1.5, -8.6), v(0.6, 1.15, -4.8), Color3.fromRGB(116, 164, 255), 40, 65, 14, false)
-	-- The key of 11: a warm lamp on the left wall behind the crate, at the height of the chest. It
-	-- looks a little up, so that its cone meets the deck only where the boots are and leaves the
-	-- walkway before them dark. The astronaut steps out of the crate's shadow into it.
-	spot(11, v(-1.25, 1.45, -4.4), v(0.63, 1.9, -4.4), Color3.new(1, 0.66, 0.38), 100, 3.4, 7, true)
-	-- The lamp beside the camera of 11 that makes the crate its bright thing. Nearly white, or its
-	-- yellow turns to brown.
-	spot(11, v(0.45, 2.1, -0.8), v(-0.76, 1.42, -3), Color3.new(1, 0.86, 0.67), 36, 3.5, 6, false)
+	-- The key of 11: a warm lamp behind the crate and above it, that looks over its edge at whoever
+	-- holds it. So visor, chest and hands are lit from where they face, and the crate's front is not.
+	spot(11, v(-0.75, 2.5, -4.2), v(0.2, 0.75, -3.5), Color3.new(1, 0.66, 0.38), 62, 3.4, 7, true)
+	-- The lamp beside the camera of 11 that makes the crate its bright thing, and reaches the one who
+	-- holds it. Its cone meets the deck only at the boots. Nearly white, or the crate's yellow turns
+	-- to brown.
+	spot(11, v(0.45, 2.1, -0.8), v(-0.42, 1.16, -3.1), Color3.new(1, 0.86, 0.67), 54, 3.5, 6, false)
 	return lamps
 end
 
