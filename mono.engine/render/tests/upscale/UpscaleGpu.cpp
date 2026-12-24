@@ -714,6 +714,37 @@ TEST_CASE("a creeping lens keeps the detail and a scope starts over", "[render][
 	}
 }
 
+// Where the near and far planes lie is nothing one can see, so a walk past the fence looks
+// the same while they move.
+TEST_CASE("planes of the camera that move change nothing in the picture", "[render][gpu][upscale][.]") {
+	constexpr int FRAMES = 24, MOVING = 8;
+	Stage stage(WIDTH, HEIGHT);
+	Dress(stage);
+	stage.Use(Frame("temporal", 0.5f));
+	// Fast enough that a depth read a quarter too near passes for a thing left behind.
+	constexpr float STEP = 0.25f;
+	size_t slot = 40;
+	// @param grows How many times farther both planes lie from one frame to the next, in the
+	// last frames. All walks end between the same planes.
+	const auto walk = [&](float grows) {
+		stage.View.Slot = ++slot;
+		for (int left = FRAMES; left >= 0; --left) {
+			const float along = std::pow(grows, -float(std::min(left, MOVING)));
+			stage.View.Camera.NearPlane = 0.25f * along;
+			stage.View.Camera.FarPlane = 400.0f * along;
+			stage.View.CameraFrame.Position.X = -STEP * float(left);
+			if (left > 0) stage.Draw();
+		}
+		return stage.Capture("image-export");
+	};
+	const HdrImage held = walk(1.0f);
+	for (const float grows : {1.33f, 0.75f}) {
+		const float apart = DisplayError(walk(grows), held);
+		std::printf("planes times %.2f a frame: %.5f apart\n", double(grows), double(apart));
+		CHECK(apart < 2e-3f);
+	}
+}
+
 TEST_CASE("a still scene keeps drawing until it settles and then stops", "[render][gpu][upscale][.]") {
 	Stage stage(WIDTH, HEIGHT);
 	Dress(stage);
