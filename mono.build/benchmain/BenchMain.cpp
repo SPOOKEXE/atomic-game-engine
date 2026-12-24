@@ -2,8 +2,10 @@
 //
 // Two jobs, and no framework. `--mono-suites` prints what the binary contains
 // so mono.tools/benchrunner can sign and select it, exactly as a test binary
-// does; anything else runs the benchmarks and prints one tab-separated line
-// each. There is no Catch2 here: a benchmark measures, it does not assert, and
+// does; otherwise it runs the benchmarks and prints one tab-separated line
+// each. An option or a suite it does not know runs nothing, since a whole
+// binary of benchmarks is minutes of load on the processor and the device.
+// There is no Catch2 here: a benchmark measures, it does not assert, and
 // linking a test framework for a timing loop would mean the framework's own
 // per-case overhead landed inside the numbers.
 //
@@ -27,6 +29,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -68,15 +71,11 @@ namespace {
 	constexpr int MAXIMUM_WARMUP_SAMPLES = 64;
 	constexpr int MAXIMUM_LATENCY_SAMPLES = 10'000;
 
-	bool ParseWarmupSamples(std::string_view text, int &out) {
-		if (text.empty()) return false;
-		for (const char character : text) {
-			if (character < '0' || character > '9') return false;
-		}
-
+	// Reads a decimal integer from 0 through `most`, and nothing else.
+	bool ParseCount(std::string_view text, int most, int &out) {
 		unsigned value = 0;
 		const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-		if (error != std::errc{} || end != text.data() + text.size() || value > MAXIMUM_WARMUP_SAMPLES) {
+		if (error != std::errc{} || end != text.data() + text.size() || value > static_cast<unsigned>(most)) {
 			return false;
 		}
 		out = static_cast<int>(value);
@@ -105,17 +104,23 @@ namespace {
 		);
 	}
 
-	void PrintHelp() {
-		std::cout << "Usage: bench [options]\n"
-				  << "Options:\n"
-				  << "  -h, --help                 Show this help and exit.\n"
-				  << "  --mono-suites              List suites for discovery and exit.\n"
-				  << "  --suite ID                 Run only benchmarks in ID.\n"
-				  << "  --benchmark NAME           Run benchmarks with this exact name.\n"
-				  << "  --samples N                Measured samples per benchmark (default: "
-				  << DEFAULT_SAMPLES << ").\n"
-				  << "  --warmup-samples N         Harness warmups, 0 through " << MAXIMUM_WARMUP_SAMPLES
-				  << " (default: " << WARMUP_SAMPLES << ").\n";
+	void PrintHelp(std::ostream &out) {
+		out << "Usage: bench [options]\n"
+			<< "Options:\n"
+			<< "  -h, --help                 Show this help and exit.\n"
+			<< "  --list                     List the selected suites and benchmarks and exit.\n"
+			<< "  --mono-suites              List suites for discovery and exit.\n"
+			<< "  --suite ID                 Run only benchmarks in ID.\n"
+			<< "  --benchmark NAME           Run benchmarks with this exact name.\n"
+			<< "  --samples N                Measured samples per benchmark (default: " << DEFAULT_SAMPLES
+			<< ").\n"
+			<< "  --warmup-samples N         Harness warmups, 0 through " << MAXIMUM_WARMUP_SAMPLES
+			<< " (default: " << WARMUP_SAMPLES << ").\n";
+	}
+
+	bool KnowsSuite(std::string_view id) {
+		const auto &suites = engine::testing::Registry::All();
+		return std::any_of(suites.begin(), suites.end(), [id](const auto &suite) { return suite.Id == id; });
 	}
 }
 
@@ -125,12 +130,13 @@ int main(int argc, char **argv) {
 	std::string suiteFilter;
 	std::string benchmarkFilter;
 	bool hasBenchmarkFilter = false;
+	bool lists = false;
 	const char *latencySetting = std::getenv("MONO_BENCH_LATENCY");
 	const bool reportLatency = latencySetting != nullptr && std::strcmp(latencySetting, "1") == 0;
 
 	for (int index = 1; index < argc; index++) {
 		if (std::strcmp(argv[index], "--help") == 0 || std::strcmp(argv[index], "-h") == 0) {
-			PrintHelp();
+			PrintHelp(std::cout);
 			return 0;
 		}
 	}
@@ -149,8 +155,16 @@ int main(int argc, char **argv) {
 			}
 			return 0;
 		}
-		if (std::strcmp(argv[index], "--samples") == 0 && index + 1 < argc) {
-			samples = std::max(1, std::atoi(argv[++index]));
+		if (std::strcmp(argv[index], "--list") == 0) {
+			lists = true;
+			continue;
+		}
+		if (std::strcmp(argv[index], "--samples") == 0) {
+			if (index + 1 >= argc || !ParseCount(argv[++index], std::numeric_limits<int>::max(), samples)) {
+				std::cerr << "--samples requires a decimal integer\n";
+				return 2;
+			}
+			samples = std::max(1, samples);
 			continue;
 		}
 		if (std::strcmp(argv[index], "--warmup-samples") == 0) {
@@ -159,17 +173,24 @@ int main(int argc, char **argv) {
 						  << MAXIMUM_WARMUP_SAMPLES << '\n';
 				return 2;
 			}
-			if (!ParseWarmupSamples(argv[++index], warmupSamples)) {
+			if (!ParseCount(argv[++index], MAXIMUM_WARMUP_SAMPLES, warmupSamples)) {
 				std::cerr << "--warmup-samples must be a decimal integer from 0 through "
 						  << MAXIMUM_WARMUP_SAMPLES << '\n';
 				return 2;
 			}
 			continue;
 		}
-		if (std::strcmp(argv[index], "--suite") == 0 && index + 1 < argc) {
+		if (std::strcmp(argv[index], "--suite") == 0) {
 			// One suite at a time, so the runner's selection is honoured and a
 			// benchmark that did not change is not paid for.
-			suiteFilter = argv[++index];
+			suiteFilter = index + 1 < argc ? argv[++index] : "";
+			if (!KnowsSuite(suiteFilter)) {
+				std::cerr << "--suite requires the exact ID of a suite; there is no \"" << suiteFilter
+						  << "\" here. Known suites:\n";
+				for (const auto &suite : engine::testing::Registry::All())
+					std::cerr << "  " << suite.Id << '\n';
+				return 2;
+			}
 			continue;
 		}
 		if (std::strcmp(argv[index], "--benchmark") == 0) {
@@ -185,6 +206,9 @@ int main(int argc, char **argv) {
 			hasBenchmarkFilter = true;
 			continue;
 		}
+		std::cerr << "unknown option " << argv[index] << "; no benchmark was run\n";
+		PrintHelp(std::cerr);
+		return 2;
 	}
 	const auto selected = [&](const engine::testing::BenchCase &entry) {
 		return (suiteFilter.empty() || entry.Suite == suiteFilter) &&
@@ -197,6 +221,11 @@ int main(int argc, char **argv) {
 							  )) {
 		std::cerr << "no benchmark matches the requested selection\n";
 		return 2;
+	}
+	if (lists) {
+		for (const auto &entry : engine::testing::BenchRegistry::All())
+			if (selected(entry)) std::cout << entry.Suite << '\t' << OneLine(entry.Name) << '\n';
+		return 0;
 	}
 	unsigned gpuBudget = 0;
 	try {

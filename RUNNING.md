@@ -351,7 +351,8 @@ directory. Use the `bench` preset for comparable measurements.
 
 Select one benchmark by its exact original name with `--benchmark`; it combines
 with `--suite`, and missing, empty or unmatched selections fail before any
-benchmark runs or report is printed. For example:
+benchmark runs or report is printed. So does an option or a suite the binary
+does not know. `--list` names the benchmarks and runs none. For example:
 
 ```sh
 .cache/build/bench/bench/bench_client --suite client.bench.update-cadence.native --benchmark 'Native complex authored cadence, whole harness' --samples 1 --warmup-samples 0
