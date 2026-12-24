@@ -35,8 +35,9 @@
 --	Sage          green enamel                White         painted panels of rooms
 --	Red, Black    paint                       Hazard        yellow and black stripes
 --	Rubber        seals, tyres, cable         Hose          ribs across u, for pipes
---	Foil          crinkled gold               Solar         blue-black cells
---	Quilt         white padding               Cloth         suit cloth
+--	Foil          crinkled gold for rooms     FoilSun       the same where the sun lights it
+--	Solar         blue-black cells            Quilt         white padding
+--	Cloth         suit cloth
 --	DiamondPlate  floor                       Grating       floor with real holes
 --	Frost         ice over metal              Burnt         torn and heat-stained metal
 --	Glass         see-through; use thin boxes, never as a last layer in front of other glass

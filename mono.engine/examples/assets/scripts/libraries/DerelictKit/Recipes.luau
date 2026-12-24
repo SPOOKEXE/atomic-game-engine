@@ -12,11 +12,14 @@ export type Painted = {
 	Height: string,
 	Depth: number,
 	Roughness: string,
-	-- At most a half, but for foil. The engine's lamps give no highlight and light only the
+	-- At most a half, but for foil that only the sun lights. The engine's lamps give no highlight and light only the
 	-- part that is not metal, and black sky gives a metal nothing to mirror: a true metal
 	-- would be black in every room of the film.
 	Metalness: string,
 	Open: string?,
+	-- Roughness that creases add from afar, where they are too small to see one by one but still
+	-- spread the highlight.
+	Wide: number?,
 }
 export type Recipe = {
 	-- Metres one picture covers.
@@ -467,34 +470,44 @@ RECIPES.Hose = {
 	end,
 }
 
--- Gold foil in hard creases, for tanks.
-RECIPES.Foil = {
-	Span = 4,
-	Size = 1024,
-	Chip = 0,
-	Grime = 0.25,
-	Paint = function(s: Sheet): Painted
-		local shake = Paint.Shake(s, 9, 4, 385)
-		-- Cones of cells make flat faces with sharp folds between them.
-		local large = Paint.Warp(s, Paint.Cells(s, 7, "f1", 381), shake, 60)
-		local middle = Paint.Warp(s, Paint.Cells(s, 17, "f1", 382), shake, 40)
-		local small = Paint.Warp(s, Paint.Cells(s, 41, "f2_f1", 383), shake, 24)
-		local height = Paint.Math(s, "add", Paint.Mul(s, large, 0.5), Paint.Mul(s, middle, 0.3))
-		height = Paint.Math(s, "add", height, Paint.Mul(s, small, 0.08))
-		local fold = Paint.Levels(s, small, 0.12, 0)
-		local broad = Paint.Noise(s, 4, 5, 384)
-		local colour = Paint.Ramp(s, broad, "0.2:c98a35ff 0.5:e0a94eff 0.8:efc276ff", "smooth")
-		colour = Paint.Mix(s, colour, Paint.Solid(s, 120, 74, 28), fold, 0.4)
-		return {
-			Colour = colour,
-			Height = height,
-			Depth = 60,
-			Roughness = Paint.Math(s, "add", Paint.Levels(s, broad, 0.3, 0.7, 0.16, 0.3), Paint.Mul(s, fold, 0.2)),
-			Metalness = Paint.Grey(s, 0.65),
-			Open = Paint.Levels(s, large, 0, 0.4, 0.6, 1),
-		}
-	end,
-}
+-- Gold foil in hard creases, for tanks. `ramp` is its colour from dull to bright, `crease` how dark the folds are.
+local function Crinkled(ramp: string, fold: { number }, crease: number, metal: number, wide: number?): Recipe
+	return {
+		Span = 4,
+		Size = 1024,
+		Chip = 0,
+		Grime = 0.25,
+		Paint = function(s: Sheet): Painted
+			local shake = Paint.Shake(s, 9, 4, 385)
+			-- Cones of cells make flat faces with sharp folds between them.
+			local large = Paint.Warp(s, Paint.Cells(s, 7, "f1", 381), shake, 60)
+			local middle = Paint.Warp(s, Paint.Cells(s, 17, "f1", 382), shake, 40)
+			local small = Paint.Warp(s, Paint.Cells(s, 41, "f2_f1", 383), shake, 24)
+			local height = Paint.Math(s, "add", Paint.Mul(s, large, 0.5), Paint.Mul(s, middle, 0.3))
+			height = Paint.Math(s, "add", height, Paint.Mul(s, small, 0.08))
+			local line = Paint.Levels(s, small, 0.12, 0)
+			local broad = Paint.Noise(s, 4, 5, 384)
+			local colour = Paint.Ramp(s, broad, ramp, "smooth")
+			colour = Paint.Mix(s, colour, Paint.Solid(s, fold[1], fold[2], fold[3]), line, crease)
+			return {
+				Colour = colour,
+				Height = height,
+				Depth = 60,
+				Roughness = Paint.Math(s, "add", Paint.Levels(s, broad, 0.3, 0.7, 0.16, 0.3), Paint.Mul(s, line, 0.2)),
+				Metalness = Paint.Grey(s, metal),
+				Open = Paint.Levels(s, large, 0, 0.4, 0.6, 1),
+				Wide = wide,
+			}
+		end,
+	}
+end
+
+-- For rooms: half scatters, so lamps show it.
+RECIPES.Foil = Crinkled("0.2:c98a35ff 0.5:e0a94eff 0.8:efc276ff", { 120, 74, 28 }, 0.4, 0.65)
+
+-- The same in sunlight. The sun does give a highlight, and half a metal would be olive there:
+-- what gold mirrors is taken out of what it scatters, which leaves green.
+RECIPES.FoilSun = Crinkled("0.2:cb8429ff 0.5:e39f42ff 0.8:f4b95eff", { 84, 42, 10 }, 0.7, 0.97, 0.25)
 
 -- Cells of 0.25 m with silver lines, blue-black.
 RECIPES.Solar = {
