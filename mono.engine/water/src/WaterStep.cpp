@@ -219,7 +219,7 @@ namespace engine::water {
 		void WriteDisplaced(ecs::Store &store, const WaterField &field, const std::vector<float> &volumes) {
 			for (size_t index = 0; index < field.Bodies.size(); index++) {
 				const CompiledWater &water = field.Bodies[index];
-				if (water.Settings.Shape == scene::WaterShape::River) continue;
+				if (water.Settings.Shape == scene::WaterShape::River || water.OfGround) continue;
 				const float area = water.SurfaceArea();
 				if (!(area > 0.0f)) continue;
 				// A load bigger than the lake cannot push the water higher than it
@@ -271,7 +271,7 @@ namespace engine::water {
 			const std::vector<double> springs = SourceRates(store, field);
 			for (size_t index = 0; index < field.Bodies.size(); index++) {
 				const CompiledWater &water = field.Bodies[index];
-				if (water.Cells != nullptr) continue;
+				if (water.Cells != nullptr || water.OfGround) continue;
 				const scene::WaterBalance *authored = store.Get<scene::WaterBalance>(water.Body);
 				if (authored == nullptr || !authored->Dynamic) continue;
 				const scene::WaterBalance balance = *authored;
@@ -374,7 +374,7 @@ namespace engine::water {
 			return false;
 		const WaterField &field = CurrentWater(store);
 		const auto water = std::ranges::find(field.Bodies, body, &CompiledWater::Body);
-		if (water == field.Bodies.end()) return false;
+		if (water == field.Bodies.end() || water->OfGround) return false;
 		if (water->Settings.Shape == scene::WaterShape::Simulated)
 			return PourInRegion(store, body, cubicMetres, place, radius);
 		const float area = water->SurfaceArea();

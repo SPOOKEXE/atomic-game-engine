@@ -58,6 +58,7 @@ namespace engine::render {
 			case scene::WaterShape::Ellipse:
 				return WaterKind::Ellipse;
 			case scene::WaterShape::River:
+			case scene::WaterShape::Terrain:
 				return WaterKind::River;
 			case scene::WaterShape::Simulated:
 				return WaterKind::Cells;

@@ -55,10 +55,10 @@ TEST_CASE("rivers run down in beds of their own to the sea or a pond", "[scene][
 	// Worked out on one machine. Another compiler, preset or processor must agree, or a
 	// client would see a stream where its server has a hill.
 	const std::pair<uint64_t, uint64_t> seeds[] = {
-		{1, 0xdde85f8880aa818bull},
-		{7, 0xbd4d2ef9602d4a9dull},
-		{42, 0xcf2d68c5dc849fdeull},
-		{0xfeed, 0x3c9ab8c10713ef91ull}
+		{1, 0x80b2e77f85024aaaull},
+		{7, 0xb267f149acbdca39ull},
+		{42, 0x93e6793182a47359ull},
+		{0xfeed, 0xa72b6046bb607415ull}
 	};
 	for (const auto &[seed, signature] : seeds) {
 		INFO("seed " << seed);
@@ -74,6 +74,7 @@ TEST_CASE("rivers run down in beds of their own to the sea or a pond", "[scene][
 		CHECK(rivers->Bytes() < 32u << 20);
 
 		size_t rising = 0, astray = 0, wrongJoins = 0, mouths = 0, asked = 0, floating = 0, dry = 0;
+		size_t racing = 0, covered = 0, over = 0;
 		for (const RiverStretch &run : rivers->Stretches()) {
 			REQUIRE(run.Count >= 2);
 			const RiverPoint &end = points[run.First + run.Count - 1];
@@ -82,6 +83,7 @@ TEST_CASE("rivers run down in beds of their own to the sea or a pond", "[scene][
 				rising += to.Y > from.Y ? 1 : 0;
 				astray +=
 					std::isfinite(from.X + from.Y + from.Z) && from.Width > 0.0f && from.Depth > 0.0f ? 0 : 1;
+				racing += from.Speed * from.Speed > 9.82f * from.Depth ? 1 : 0;
 				// Some of the places between the points, on the water and at both its edges.
 				if (at % 97 != 0 || from.Y - to.Y > 2.0f) continue;
 				const double alongX = to.X - from.X, alongZ = to.Z - from.Z;
@@ -92,6 +94,13 @@ TEST_CASE("rivers run down in beds of their own to the sea or a pond", "[scene][
 				if (!rivers->ShoreAt(from.X, from.Z, shore) || shore.Away >= 0.0f ||
 					ground(from.X, from.Z) >= shore.Surface)
 					++dry;
+				// Where the bank stands in the water's own width it hides the water.
+				for (const double side : {-0.48, 0.48}) {
+					const double x = from.X - alongZ * side * from.Width / way,
+								 z = from.Z + alongX * side * from.Width / way;
+					if (rivers->ShoreAt(x, z, shore) && shore.Away >= 0.0f && ground(x, z) < shore.Surface)
+						++floating;
+				}
 				for (const double side : {-1.0, 1.0}) {
 					const double out = side * (from.Width * 0.5 + 1.0) / way;
 					const double x = from.X - alongZ * out, z = from.Z + alongX * out;
@@ -104,20 +113,54 @@ TEST_CASE("rivers run down in beds of their own to the sea or a pond", "[scene][
 				REQUIRE(run.Into < points.size());
 				const RiverPoint &into = points[run.Into];
 				wrongJoins += into.X == end.X && into.Y == end.Y && into.Z == end.Z ? 0 : 1;
+				// From the bank of the larger stream on it has that one's height, which falls
+				// little over its own width.
+				for (uint32_t at = run.First; at + 1 < run.First + run.Count; ++at) {
+					const double offX = double(points[at].X) - into.X, offZ = double(points[at].Z) - into.Z;
+					if (offX * offX + offZ * offZ > 0.2 * into.Width * into.Width) continue;
+					++covered;
+					over += points[at].Y > into.Y + 0.1f * into.Width ? 1 : 0;
+				}
 			} else if (end.Y == 0.0f) {
 				++mouths;
 				// Under the step of the heights that streams are sought with.
 				CHECK(island(seed, end.X, end.Z) * TOP < 0.0625f);
 			} else {
-				const bool pond = std::ranges::any_of(rivers->Ponds(), [&](const RiverPond &row) {
+				const auto pond = std::ranges::find_if(rivers->Ponds(), [&](const RiverPond &row) {
 					return row.X == end.X && row.Y == end.Y && row.Z == end.Z;
 				});
-				CHECK(pond);
+				REQUIRE(pond != rivers->Ponds().end());
+				// Inside the pond the stream is as high as the pond, up to its very edge.
+				for (uint32_t at = run.First; at < run.First + run.Count; ++at) {
+					const float offX = points[at].X - pond->X, offZ = points[at].Z - pond->Z;
+					const float along = (offX * pond->TurnX + offZ * pond->TurnZ) / pond->HalfX;
+					const float across = (offZ * pond->TurnX - offX * pond->TurnZ) / pond->HalfZ;
+					if (along * along + across * across > 1.001f) continue;
+					++covered;
+					over += points[at].Y != pond->Y ? 1 : 0;
+				}
 			}
 		}
+		size_t narrowed = 0;
+		for (const RiverPond &pond : rivers->Ponds())
+			for (int turn = 0; turn < 32; ++turn) {
+				const double angle = turn * 0.19634954084936207;
+				const double along = std::cos(angle) * 0.97 * pond.HalfX,
+							 across = std::sin(angle) * 0.97 * pond.HalfZ;
+				const double x = pond.X + along * pond.TurnX - across * pond.TurnZ,
+							 z = pond.Z + along * pond.TurnZ + across * pond.TurnX;
+				RiverShore shore;
+				if (!rivers->ShoreAt(x, z, shore) || shore.Away < 0.0f) continue;
+				++narrowed;
+				if (ground(x, z) < pond.Y) ++floating;
+			}
+		CHECK(narrowed > rivers->Ponds().size() * 16);
 		CHECK(rising == 0);
 		CHECK(astray == 0);
 		CHECK(wrongJoins == 0);
+		CHECK(racing == 0);
+		CHECK(covered > 1000);
+		CHECK(over == 0);
 		CHECK(mouths > 50);
 		CHECK(asked > 500);
 		CHECK(dry == 0);

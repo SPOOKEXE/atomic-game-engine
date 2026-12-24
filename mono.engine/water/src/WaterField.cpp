@@ -6,6 +6,8 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/terrain/RiverNetwork.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/water/WaterField.hpp>
 #include <engine/water/WaterRegion.hpp>
 #include <engine/world/WallClock.hpp>
@@ -57,10 +59,20 @@ namespace engine::water {
 			return (1.0f - radius) / slope;
 		}
 
+		// The share of its width that water of the ground has at a place.
+		float NarrowingAt(const CompiledWater &water, float x, float z) {
+			if (!water.OfGround) return 1.0f;
+			return static_cast<float>(scene::RiverNetwork::NarrowingAt(
+				static_cast<double>(x) - water.RiversZero.X, static_cast<double>(z) - water.RiversZero.Z
+			));
+		}
+
 		std::optional<RestWater> RestInChannel(const CompiledWater &water, float x, float z) {
 			const auto river = water.Rivers->At(x - water.RiversZero.X, z - water.RiversZero.Z);
 			if (!river) return std::nullopt;
-			const float half = river->HalfWidth, side = river->Side / half;
+			const float half = river->HalfWidth, side = river->Side / (half * NarrowingAt(water, x, z));
+			// The bank stands in the rest of its width.
+			if (std::fabs(side) > 1.0f) return std::nullopt;
 			RestWater rest;
 			rest.SurfaceY = water.RiversZero.Y + river->SurfaceY;
 			// A rounded bed, deepest in the middle.
@@ -81,6 +93,16 @@ namespace engine::water {
 			const float edge = EdgeOf(water, x, z);
 			if (edge < 0.0f) return std::nullopt;
 			rest.Fade = ShoreFadeAt(edge, water.Settings.ShoreFade);
+			if (water.OfGround) {
+				// Its hollow is round, as `scene::RiverPond` says.
+				const Vector3 offset{x - water.Position.X, 0.0f, z - water.Position.Z};
+				const float narrow = NarrowingAt(water, x, z) * 0.5f;
+				const float across = offset.Dot(water.AxisX) / (water.Settings.Size.X * narrow);
+				const float along = offset.Dot(water.AxisZ) / (water.Settings.Size.Z * narrow);
+				const float share = 1.0f - across * across - along * along;
+				if (share < 0.0f) return std::nullopt;
+				rest.Depth *= share;
+			}
 			return rest;
 		}
 
@@ -184,6 +206,40 @@ namespace engine::water {
 			return rivers->Pieces().empty() ? nullptr : rivers;
 		}
 
+		// The rivers and ponds of the ground, which a `Terrain` body fills.
+		struct GroundWater {
+			std::shared_ptr<const scene::RiverNetwork> Network;
+			std::shared_ptr<const RiverChannels> Channels;
+		};
+
+		// Both null on ground without rivers, and before they are known.
+		GroundWater GroundWaterOf(ecs::Store &store) {
+			GroundWater water;
+			if (!scene::HasSmoothTerrain(store)) return water;
+			water.Network = scene::TerrainSnapshotOf(store, scene::TerrainWait::Never).Rivers;
+			if (water.Network == nullptr) return water;
+			WaterState *state = EnsureWaterState(store);
+			if (state != nullptr && state->Ground == water.Network) {
+				water.Channels = state->GroundRivers;
+				return water;
+			}
+			std::vector<ChannelPoint> points;
+			points.reserve(water.Network->Points().size());
+			for (const scene::RiverPoint &point : water.Network->Points())
+				points.push_back({{point.X, point.Y, point.Z}, {point.Width, point.Depth, point.Speed}});
+			std::vector<RiverStretch> stretches;
+			stretches.reserve(water.Network->Stretches().size());
+			for (const scene::RiverStretch &stretch : water.Network->Stretches())
+				stretches.push_back({stretch.First, stretch.Count});
+			water.Channels = std::make_shared<const RiverChannels>(points, stretches, 0.0f);
+			core::Metrics::Count("water.rivers_made", 1.0);
+			if (state != nullptr) {
+				state->Ground = water.Network;
+				state->GroundRivers = water.Channels;
+			}
+			return water;
+		}
+
 		void BoundCells(CompiledWater &water) {
 			const WaterRegion &region = *water.Cells;
 			const float width = static_cast<float>(region.Grid.CellsX) * region.Grid.CellMetres;
@@ -217,6 +273,23 @@ namespace engine::water {
 				{water.Position.X + reachX, water.SurfaceY + water.Waves.Reach, water.Position.Z + reachZ}
 			};
 		}
+
+		// A pond of the ground as a body of the shape `Ellipse`.
+		//
+		// @param body The authored body, with its waves made.
+		// @param zero Where the world's zero is from the origin.
+		CompiledWater PondOf(const CompiledWater &body, const scene::RiverPond &pond, const Vector3 &zero) {
+			CompiledWater water = body;
+			water.Rivers = nullptr;
+			water.Settings.Shape = scene::WaterShape::Ellipse;
+			water.Settings.Size = {pond.HalfX * 2.0f, pond.Depth, pond.HalfZ * 2.0f};
+			water.Position = zero + Vector3{pond.X, pond.Y, pond.Z};
+			water.SurfaceY = water.Position.Y;
+			water.AxisX = {pond.TurnX, 0.0f, pond.TurnZ};
+			water.AxisZ = {-pond.TurnZ, 0.0f, pond.TurnX};
+			BoundSurface(water);
+			return water;
+		}
 	}
 
 	namespace {
@@ -248,6 +321,7 @@ namespace engine::water {
 		case scene::WaterShape::Ellipse:
 			return Settings.Size.X * Settings.Size.Z * std::numbers::pi_v<float> * 0.25f;
 		case scene::WaterShape::River:
+		case scene::WaterShape::Terrain:
 			break;
 		}
 		float area = 0.0f;
@@ -260,7 +334,9 @@ namespace engine::water {
 	float CompiledWater::Volume() const {
 		if (Cells != nullptr) return static_cast<float>(Cells->Grid.Volume());
 		if (Settings.Shape != scene::WaterShape::River)
-			return SurfaceArea() * std::max(SurfaceY - Position.Y + Settings.Size.Y, 0.0f);
+			// The round hollow of a pond of the ground holds half of what a box would.
+			return SurfaceArea() * std::max(SurfaceY - Position.Y + Settings.Size.Y, 0.0f) *
+				   (OfGround ? 0.5f : 1.0f);
 		// A parabolic bed holds two thirds of width by depth.
 		float volume = 0.0f;
 		EachReach(*Rivers, [&](const ChannelSection &a, const ChannelSection &b, float metres) {
@@ -362,6 +438,9 @@ namespace engine::water {
 		WaterField field;
 		field.Seconds = seconds;
 		const world::WorldPoint origin = world::WorldPointOf(store, Vector3::Zero);
+		const Vector3 zero{
+			static_cast<float>(-origin.X), static_cast<float>(-origin.Y), static_cast<float>(-origin.Z)
+		};
 
 		std::vector<ecs::Entity> bodies;
 		store.Query<const scene::WaterBody, const scene::Transform>().Without<scene::OutsideWorld>().Each(
@@ -375,6 +454,7 @@ namespace engine::water {
 		std::ranges::sort(bodies, {}, &ecs::Entity::Id);
 
 		KeptRivers kept;
+		bool fillsGround = false;
 		for (const ecs::Entity entity : bodies) {
 			CompiledWater water;
 			water.Body = entity;
@@ -396,7 +476,19 @@ namespace engine::water {
 				continue;
 			}
 			float depth = water.Settings.Size.Y + water.Settings.Level;
-			if (water.Settings.Shape == scene::WaterShape::River) {
+			std::shared_ptr<const scene::RiverNetwork> network;
+			if (water.Settings.Shape == scene::WaterShape::Terrain) {
+				GroundWater ground = GroundWaterOf(store);
+				fillsGround |= ground.Channels != nullptr;
+				if (ground.Channels == nullptr || ground.Channels->Pieces().empty()) continue;
+				network = std::move(ground.Network);
+				water.Rivers = std::move(ground.Channels);
+				water.RiversZero = zero;
+				water.OfGround = true;
+				water.Settings.Shape = scene::WaterShape::River;
+				water.Settings.Level = water.Settings.Displaced = 0.0f;
+				depth = water.Rivers->Deepest();
+			} else if (water.Settings.Shape == scene::WaterShape::River) {
 				std::vector<ChannelPoint> points = PointsOf(store, entity);
 				if (points.empty()) continue;
 				// In whole metres, so that the same river is found again after the
@@ -437,12 +529,20 @@ namespace engine::water {
 					all.Maximum + water.RiversZero + Vector3{over, over, over}
 				};
 			}
+			if (network != nullptr)
+				for (const scene::RiverPond &pond : network->Ponds())
+					field.Bodies.push_back(PondOf(water, pond, zero));
 			field.Bodies.push_back(std::move(water));
 		}
 		// Only a world that has rivers, or had some, is given a place to keep them.
 		const WaterState *state = WaterStateOf(store);
 		if (!kept.empty() || (state != nullptr && !state->Rivers.empty()))
 			if (WaterState *held = EnsureWaterState(store)) held->Rivers = std::move(kept);
+		if (state != nullptr && state->Ground != nullptr && !fillsGround)
+			if (WaterState *held = EnsureWaterState(store)) {
+				held->Ground = nullptr;
+				held->GroundRivers = nullptr;
+			}
 		return field;
 	}
 }

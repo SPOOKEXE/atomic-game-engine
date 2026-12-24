@@ -47,7 +47,8 @@ namespace engine::scene {
 	// `core::CatmullRomPoint` of the four points round it, taken in plan with their Y
 	// at zero, and mirrored past the ends: `2 * end - next`. The other values run
 	// straight between the points by the same share. The bed is round:
-	// `Depth * (1 - side * side)` under the surface, `side` -1 to 1 across `Width`.
+	// `Depth * (1 - side * side)` under the surface, `side` -1 to 1 across `Width` times
+	// `RiverNetwork::NarrowingAt`.
 	struct RiverPoint {
 		float X = 0.0f;
 		// Of the surface of the water. Never above that of the point before.
@@ -128,6 +129,14 @@ namespace engine::scene {
 		// @threadsafe
 		bool ShoreAt(double x, double z, RiverShore &out) const;
 
+		// The share of its width that a stream or pond has at a place, 0.68 to 1. The
+		// edge wanders in and out by it, so no bank is straight, and the bed is as if the
+		// width were that much less. What draws the water may draw it at its whole width:
+		// the rest lies under the bank.
+		//
+		// @threadsafe
+		static double NarrowingAt(double x, double z);
+
 		// Of every point, stretch and pond. The same on every machine.
 		uint64_t Signature() const {
 			return Hash;
@@ -148,9 +157,12 @@ namespace engine::scene {
 		};
 		struct Near {
 			double Away, Surface, Bed, Cut, Half;
+			// Metres of water that lie under the bank there.
+			double Spare;
 		};
-		// The nearest place of a curve. False when that is too far to matter.
-		bool Nearest(uint32_t point, double x, double z, Near &out) const;
+		// The nearest place of a curve that has `narrow` of its width there. False when
+		// that is too far to matter.
+		bool Nearest(uint32_t point, double x, double z, double narrow, Near &out) const;
 		template <class F> void EachNear(double x, double z, F &&with) const;
 
 		std::vector<RiverPoint> Line;

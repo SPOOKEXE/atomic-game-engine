@@ -73,6 +73,10 @@ namespace engine::water {
 		std::shared_ptr<const RiverChannels> Rivers;
 		// What the places in `Rivers` are measured from.
 		core::Vector3 RiversZero;
+		// Whether it is part of a `Terrain` body. Its rivers are one of these with the shape
+		// `River` and each pond is one with the shape `Ellipse`, all with the same `Body`.
+		// None has a level of its own.
+		bool OfGround = false;
 		// Null for everything but a simulated body.
 		std::shared_ptr<const WaterRegion> Cells;
 		// Everything the water can touch, waves included. Endless in X and Z

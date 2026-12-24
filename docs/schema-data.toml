@@ -6323,7 +6323,7 @@ described = false
 ["components"."water.State"]
 name = "water.State"
 kind = "Data"
-size = 96
+size = 128
 alignment = 8
 trivial = false
 serialisable = true
@@ -80632,7 +80632,7 @@ items = ["Box", "Ellipsoid"]
 
 ["enums"."WaterShape"]
 name = "WaterShape"
-items = ["Ocean", "Rectangle", "Ellipse", "River", "Simulated"]
+items = ["Ocean", "Rectangle", "Ellipse", "River", "Simulated", "Terrain"]
 
 ["enums"."WaterWaveModel"]
 name = "WaterWaveModel"

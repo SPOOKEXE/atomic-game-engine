@@ -7421,7 +7421,8 @@
 				{"name":"Rectangle","value":1},
 				{"name":"Ellipse","value":2},
 				{"name":"River","value":3},
-				{"name":"Simulated","value":4}
+				{"name":"Simulated","value":4},
+				{"name":"Terrain","value":5}
 			]
 		},
 		{

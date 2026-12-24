@@ -2062,6 +2062,7 @@ declare namespace Enum {
 		readonly Ellipse: WaterShape;
 		readonly River: WaterShape;
 		readonly Simulated: WaterShape;
+		readonly Terrain: WaterShape;
 	};
 	const WaterWaveModel: {
 		readonly Calm: WaterWaveModel;

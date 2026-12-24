@@ -7798,7 +7798,7 @@
 		{"name": "VirtualDeviceValueType", "members": ["Boolean", "Scalar", "Vector2", "Vector3", "Pose"]},
 		{"name": "VolumeChannel", "members": ["Fog", "Humidity", "Condensate", "Rain", "Debris"]},
 		{"name": "VolumeShape", "members": ["Box", "Ellipsoid"]},
-		{"name": "WaterShape", "members": ["Ocean", "Rectangle", "Ellipse", "River", "Simulated"]},
+		{"name": "WaterShape", "members": ["Ocean", "Rectangle", "Ellipse", "River", "Simulated", "Terrain"]},
 		{"name": "WaterWaveModel", "members": ["Calm", "Swell", "WindSea"]},
 		{"name": "WeatherBoundary", "members": ["Periodic", "Closed", "Open"]},
 		{"name": "WeatherDomain", "members": ["Bounded", "Horizon"]},

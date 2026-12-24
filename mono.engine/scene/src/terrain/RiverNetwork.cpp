@@ -13,6 +13,7 @@
 #include <bit>
 #include <cmath>
 #include <functional>
+#include <optional>
 #include <queue>
 #include <utility>
 
@@ -61,9 +62,10 @@ namespace engine::scene {
 		}
 
 		// The least the ground is beside a stream, so that a lower one near by does not
-		// break its bank and leave the water standing in the air.
-		double LipOf(double surface, double away) {
-			return surface + 0.1 * std::min(away * 2.0, 1.0) - std::max(away - 1.5, 0.0);
+		// break its bank and leave the water standing in the air. Over the `spare` metres
+		// that the water reaches under the bank it stays that high.
+		double LipOf(double surface, double away, double spare) {
+			return surface + 0.1 * std::min(away * 2.0, 1.0) - std::max(away - spare - 1.5, 0.0);
 		}
 
 		// Calls `with` for the squares round one, and whether they lie slantwise.
@@ -178,6 +180,7 @@ namespace engine::scene {
 			// Whether it is a node, which stays where it is.
 			bool Fixed = false;
 		};
+		static constexpr size_t NO_SPOT = ~size_t(0);
 		struct Draft {
 			// The squares it goes through, and how many of them are its own: the last ones
 			// are the sea's, a pond's or the larger stream's.
@@ -191,6 +194,10 @@ namespace engine::scene {
 			size_t NextSpot = 0;
 			// No point is lower: the level of the pond at the end of it all, or the sea.
 			double Lowest = 0.0;
+			// The node of that pond, or none.
+			int32_t Basin = -1;
+			// The spot put in where it comes into the pond or the larger stream, or none.
+			size_t Edge = NO_SPOT;
 		};
 
 		double LandAt(double x, double z) const {
@@ -485,10 +492,13 @@ namespace engine::scene {
 		void Lower() {
 			for (size_t at = Drafts.size(); at-- > 0;) {
 				Draft &draft = Drafts[at];
-				if (draft.Next >= 0)
+				if (draft.Next >= 0) {
 					draft.Lowest = Drafts[size_t(draft.Next)].Lowest;
-				else if (KeptIn[size_t(draft.Way.back())] != 0)
+					draft.Basin = Drafts[size_t(draft.Next)].Basin;
+				} else if (KeptIn[size_t(draft.Way.back())] != 0) {
 					draft.Lowest = double(EndOf(draft).Pond.Y);
+					draft.Basin = NodeAt[size_t(draft.Way.back())];
+				}
 			}
 			const auto bedded = [](const Draft &draft, const Spot &spot) {
 				return std::max(spot.Land - 0.4 - 0.3 * spot.Depth, draft.Lowest);
@@ -503,11 +513,89 @@ namespace engine::scene {
 				double &comes = Drafts[size_t(draft.Next)].Spots[draft.NextSpot].Comes;
 				comes = std::min(comes, level);
 			}
-			for (Draft &draft : Drafts)
-				draft.Spots.back().Y =
-					draft.Next >= 0 ? Drafts[size_t(draft.Next)].Spots[draft.NextSpot].Y : draft.Lowest;
-			for (Draft &draft : Drafts)
+			// The larger one first, for a stream ends at the height that one has in the end.
+			for (size_t at = Drafts.size(); at-- > 0;) {
+				Draft &draft = Drafts[at];
+				draft.Spots.back().Y = draft.Lowest;
+				if (draft.Next >= 0) {
+					const Draft &larger = Drafts[size_t(draft.Next)];
+					draft.Spots.back().Y = larger.Spots[larger.Places[draft.NextSpot]].Y;
+				}
+				Join(draft);
 				BreakFalls(draft);
+			}
+		}
+
+		// The height of the water a stream runs into, where that covers a place.
+		std::optional<double> Covered(const Draft &draft, double x, double z) const {
+			if (draft.Basin >= 0) {
+				const RiverPond &pond = Nodes[size_t(draft.Basin)].Pond;
+				const double offX = x - pond.X, offZ = z - pond.Z;
+				if (Length(
+						(offX * pond.TurnX + offZ * pond.TurnZ) / pond.HalfX,
+						(offZ * pond.TurnX - offX * pond.TurnZ) / pond.HalfZ
+					) < 1.0)
+					return double(pond.Y);
+			}
+			if (draft.Next < 0) return std::nullopt;
+			const Draft &larger = Drafts[size_t(draft.Next)];
+			const size_t middle = larger.Places[draft.NextSpot], around = 8;
+			std::optional<double> found;
+			double nearest = 1.0e18;
+			for (size_t at = middle - std::min(middle, around);
+				 at < std::min(middle + around, larger.Spots.size() - 1);
+				 ++at) {
+				const Spot &from = larger.Spots[at], &to = larger.Spots[at + 1];
+				const double alongX = to.X - from.X, alongZ = to.Z - from.Z;
+				const double share = std::clamp(
+					((x - from.X) * alongX + (z - from.Z) * alongZ) /
+						std::max(alongX * alongX + alongZ * alongZ, 1.0e-6),
+					0.0,
+					1.0
+				);
+				const double away = Length(x - from.X - alongX * share, z - from.Z - alongZ * share);
+				if (away >= nearest || away >= 0.5 * Mix(from.Width, to.Width, share)) continue;
+				nearest = away;
+				found = Mix(from.Y, to.Y, share);
+			}
+			return found;
+		}
+
+		// Gives the end of a stream the height of the water it comes into, from the edge
+		// of that water on. It would stand over it otherwise.
+		void Join(Draft &draft) const {
+			std::vector<Spot> &spots = draft.Spots;
+			const double end = spots.back().Y;
+			size_t first = spots.size() - 1;
+			while (first > 0 && Covered(draft, spots[first - 1].X, spots[first - 1].Z))
+				--first;
+			if (first > 0) {
+				const Spot &here = spots[first - 1], &next = spots[first];
+				double dry = 0.0, wet = 1.0;
+				for (int round = 0; round < 12; ++round) {
+					const double share = 0.5 * (dry + wet);
+					const bool in =
+						Covered(draft, Mix(here.X, next.X, share), Mix(here.Z, next.Z, share)).has_value();
+					(in ? wet : dry) = share;
+				}
+				const double way = Length(next.X - here.X, next.Z - here.Z);
+				// Two points in one place would leave no way from one to the other.
+				if (wet * way > 1.0 && (1.0 - wet) * way > 1.0) {
+					Spot edge = here;
+					edge.X = Mix(here.X, next.X, wet), edge.Z = Mix(here.Z, next.Z, wet);
+					edge.Width = Mix(here.Width, next.Width, wet);
+					edge.Depth = Mix(here.Depth, next.Depth, wet);
+					edge.Land = Mix(here.Land, next.Land, wet);
+					edge.Fixed = false;
+					spots.insert(spots.begin() + ptrdiff_t(first), edge);
+					draft.Edge = first;
+				}
+			}
+			for (size_t at = first; at + 1 < spots.size(); ++at) {
+				const double before = at > 0 ? spots[at - 1].Y : spots[at].Y;
+				const double cover = Covered(draft, spots[at].X, spots[at].Z).value_or(end);
+				spots[at].Y = std::clamp(std::min(cover, spots[at].Y), end, std::max(before, end));
+			}
 		}
 
 		// Where a stream drops fast it goes over an edge, and on level to the next point.
@@ -515,7 +603,7 @@ namespace engine::scene {
 			std::vector<Spot> out;
 			double since = FALL_SPACING * 0.5;
 			for (size_t at = 0; at < draft.Spots.size(); ++at) {
-				draft.Places.push_back(uint32_t(out.size()));
+				if (at != draft.Edge) draft.Places.push_back(uint32_t(out.size()));
 				out.push_back(draft.Spots[at]);
 				if (at + 1 == draft.Spots.size()) break;
 				const Spot &here = draft.Spots[at], &next = draft.Spots[at + 1];
@@ -545,13 +633,16 @@ namespace engine::scene {
 					const Spot &spot = draft.Spots[at], &next = draft.Spots[std::min(at + 1, count - 1)];
 					const double way = std::max(Length(next.X - spot.X, next.Z - spot.Z), 1.0);
 					const double steep = std::max(spot.Y - next.Y, 0.0) / way;
+					// Streams on steep ground hold themselves near the speed of their own waves:
+					// Grant 1997, "Critical flow constrains flow hydraulics in mobile-bed streams".
+					const double fastest = std::sqrt(9.81 * spot.Depth);
 					made.Line.push_back(
 						{float(spot.X),
 						 float(spot.Y),
 						 float(spot.Z),
 						 float(spot.Width),
 						 float(spot.Depth),
-						 float(std::min(0.4 + 5.0 * std::sqrt(steep), 6.0))}
+						 float(std::min(0.4 + 5.0 * std::sqrt(steep), fastest))}
 					);
 					made.Curves.push_back(
 						{.Cut = float(std::max(spot.Land - spot.Y, 0.0)),
@@ -685,7 +776,14 @@ namespace engine::scene {
 		std::shared_ptr<RiverNetwork> Made;
 	};
 
-	bool RiverNetwork::Nearest(uint32_t point, double x, double z, Near &out) const {
+	double RiverNetwork::NarrowingAt(double x, double z) {
+		constexpr uint64_t FIELD = 0x7269766572ull;
+		const double bays = core::math::noise::Value(FIELD, x / 22.0, z / 22.0);
+		const double nooks = core::math::noise::Value(FIELD, x / 6.0, z / 6.0, 1);
+		return 0.84 + 0.1 * bays + 0.06 * nooks;
+	}
+
+	bool RiverNetwork::Nearest(uint32_t point, double x, double z, double narrow, Near &out) const {
 		const RiverPoint &from = Line[point], &to = Line[point + 1];
 		const Curve &curve = Curves[point];
 		x -= from.X, z -= from.Z;
@@ -710,7 +808,8 @@ namespace engine::scene {
 			);
 		}
 		at(t, toX, toZ);
-		out.Half = 0.5 * Mix(from.Width, to.Width, t);
+		out.Half = 0.5 * Mix(from.Width, to.Width, t) * narrow;
+		out.Spare = out.Half * (1.0 / narrow - 1.0);
 		out.Surface = Mix(from.Y, to.Y, t);
 		out.Cut = Mix(curve.Cut, curve.NextCut, t);
 		const double away = Length(toX, toZ), side = away / std::max(out.Half, 1.0e-3);
@@ -726,6 +825,8 @@ namespace engine::scene {
 		if (!(atX >= 0.0 && atZ >= 0.0 && atX < SIDE && atZ < SIDE)) return;
 		const size_t square = size_t(atZ) * SIDE + size_t(atX);
 		const uint32_t end = SquareStart[square + 1];
+		if (SquareStart[square] == end) return;
+		const double narrow = NarrowingAt(x, z);
 		for (uint32_t item = SquareStart[square]; item < end;) {
 			const uint32_t first = SquareItems[item];
 			if (first >= Line.size()) {
@@ -733,9 +834,10 @@ namespace engine::scene {
 				const double offX = x - pond.X, offZ = z - pond.Z;
 				const double alongX = offX * pond.TurnX + offZ * pond.TurnZ;
 				const double alongZ = offZ * pond.TurnX - offX * pond.TurnZ;
-				const double round = Length(alongX / pond.HalfX, alongZ / pond.HalfZ);
+				const double round = Length(alongX / pond.HalfX, alongZ / pond.HalfZ) / narrow;
 				Near near{};
 				near.Away = round > 1.0e-6 ? Length(offX, offZ) * (1.0 - 1.0 / round) : -double(pond.HalfZ);
+				near.Spare = round > 1.0e-6 ? Length(offX, offZ) / round * (1.0 / narrow - 1.0) : 0.0;
 				near.Surface = pond.Y;
 				near.Bed = pond.Y - pond.Depth * (1.0 - round * round);
 				near.Cut = StillCuts[first - Line.size()];
@@ -753,7 +855,8 @@ namespace engine::scene {
 				   Curves[SquareItems[item]].Stretch == stretch;
 				 ++item) {
 				Near near;
-				if (!Nearest(SquareItems[item], x, z, near) || (any && near.Away >= best.Away)) continue;
+				if (!Nearest(SquareItems[item], x, z, narrow, near) || (any && near.Away >= best.Away))
+					continue;
 				best = near;
 				any = true;
 			}
@@ -774,7 +877,7 @@ namespace engine::scene {
 			if (near.Away >= reach) return;
 			const double changed = 1.0 - Ease((near.Away - 1.5) / (reach - 1.5));
 			const double weight = changed / (near.Away + 0.2);
-			lip = std::max(lip, LipOf(near.Surface, near.Away));
+			lip = std::max(lip, LipOf(near.Surface, near.Away, near.Spare));
 			bank += BankOf(near.Surface, near.Away) * weight;
 			weights += weight;
 			stays = std::min(stays, 1.0 - changed);

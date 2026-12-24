@@ -73,14 +73,14 @@ fills the gaps between stones first.
 
 Until the maps arrive, a layer is its plain colour.
 
-The `Island` demo names four materials of Poly Haven, which are in the public domain.
+The `Island` demo names five materials of Poly Haven, which are in the public domain.
 This downloads them and puts them into your content store:
 
 ```sh
 just build contentimport
 python3 scripts/fetch-materials.py --out ~/Documents/atomic-game-engine/cdn/raw \
 	--sources polyhaven \
-	--names leafy_grass,forest_ground_04,coast_sand_01,aerial_rocks_02
+	--names leafy_grass,forest_ground_04,coast_sand_01,aerial_rocks_02,river_small_rocks
 .cache/build/dev/tools/contentimport --publish
 ```
 
@@ -103,6 +103,9 @@ km of them, from the mountains to the sea, and 390 ponds. Fewer square kilometre
 more and smaller streams. A stream gets wider with the land it drains and joins larger
 ones. It runs downhill everywhere, falls where the land is steep, and ends in the sea or
 in a pond. Other recipes have no sea all round, so they have no rivers.
+
+The beds are dry until a `WaterBody` with the `Shape` `Terrain` fills them all.
+`docs/engine/WATER.md` has its settings.
 
 A `TerrainLayer` with `NearWater` puts gravel or sand in the beds and along the banks.
 Plants of a `VegetationLayer` keep out of the water, all but those that like it, such as

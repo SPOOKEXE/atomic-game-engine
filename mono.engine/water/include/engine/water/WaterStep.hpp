@@ -18,6 +18,10 @@
 #include <utility>
 #include <vector>
 
+namespace engine::scene {
+	class RiverNetwork;
+}
+
 namespace engine::ecs {
 	class Scheduler;
 	class Store;
@@ -58,6 +62,11 @@ namespace engine::water {
 		WaterField Field;
 		// The channels of every river of the last compile, in entity order.
 		std::vector<std::pair<ecs::Entity, std::shared_ptr<const RiverChannels>>> Rivers;
+		// The channels of the ground's own rivers, and what they were made from.
+		//@{
+		std::shared_ptr<const scene::RiverNetwork> Ground;
+		std::shared_ptr<const RiverChannels> GroundRivers;
+		//@}
 		uint64_t Tick = 0;
 		bool Ready = false;
 	};

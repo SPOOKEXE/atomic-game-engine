@@ -2361,6 +2361,7 @@ declare Enum: {
 		Ellipse: Enum_WaterShape,
 		River: Enum_WaterShape,
 		Simulated: Enum_WaterShape,
+		Terrain: Enum_WaterShape,
 	},
 	WaterWaveModel: {
 		Calm: Enum_WaterWaveModel,
