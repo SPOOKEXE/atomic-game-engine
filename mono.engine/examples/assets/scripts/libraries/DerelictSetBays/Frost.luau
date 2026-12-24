@@ -21,7 +21,7 @@ local Frost = {}
 --
 -- A cone of the engine ends in a line, and on a pod the torch would be a white disc cut out of
 -- paper. `Torch` finds its cones among the lamps by their reach of 26 metres, which no other lamp
--- here has, and answers the way to it with the factor that makes one soft spot of their sum. `Lamp`
+-- here has, and answers the way to it with the factor that makes one round pool of their sum. `Lamp`
 -- is the light of a sample with that factor.
 local TORCH = [[
 #include "engine/look"
@@ -38,7 +38,7 @@ vec4 Torch(vec3 place) {
 		middle += bright;
 		here += bright * smoothstep(edge, mix(edge, 1.0, 0.1), aligned);
 	}
-	return vec4(toward, exp(-pow(away / 0.15, 2.0)) * middle / max(here, 0.05));
+	return vec4(toward, exp(-pow(away / 0.165, 3.0)) * middle / max(here, 0.05));
 }
 
 vec3 Lamp(LightSample l, vec4 torch, float others) {
@@ -153,7 +153,10 @@ void PaneSurface(SurfaceInput i, inout SurfaceOutput o) {
 	float broad = LookFbm(at * 4.0);
 	float close = LookFbm(at * 21.0 + 3.0);
 	// Ice grows from the rim, in patches, and most from the foot, where the cold air lies.
-	float cold = (0.55 + 0.75 * smoothstep(0.1, -0.8, p.y)) * (0.55 + 0.9 * smoothstep(0.3, 0.7, broad));
+	// Every pod has its own share: the place in the world decides, for all wear two panes.
+	float share = LookNoise(i.WorldPosition * vec3(1.9, 2.6, 1.9) + 7.0);
+	float cold = (0.55 + 0.75 * smoothstep(0.1, -0.8, p.y)) * (0.55 + 0.9 * smoothstep(0.3, 0.7, broad)) * (0.35 + 1.4 * share);
+	float gaps = smoothstep(0.26, 0.4, LookNoise(i.WorldPosition * 5.5 + 3.0));
 	float pixel = length(fwidth(p)) * 0.7;
 	vec2 on = Along(p, rim) + (close - 0.5) * 0.012;
 	// Under the needles the rim is closed: a white crust with a torn front.
@@ -169,7 +172,9 @@ void PaneSurface(SurfaceInput i, inout SurfaceOutput o) {
 	float bloom = 0.8 * exp(-max(far, 0.0) * max(far, 0.0)) * (0.7 + 0.6 * grain);
 	bloom = max(bloom, 0.16 * exp(-rim / 0.16) * (0.4 + broad));
 	bloom *= 1.0 - 0.6 * smoothstep(0.72, 0.8, LookNoise(vec3(p.x * 60.0, p.y * 1.3, seed)));
-	float ice = clamp(max(crust, max(needles * (0.75 + 0.25 * close), bloom)), 0.0, 1.0);
+	// A thin breath of frost over the head, in patches.
+	float breath = 0.34 * smoothstep(1.0, 0.2, length((p - vec2(0.0, 0.5)) / vec2(0.34, 0.3))) * smoothstep(0.36, 0.62, LookFbm(i.WorldPosition * 9.0 + 5.0)) * (0.75 + 0.5 * grain);
+	float ice = clamp(max(max(crust, needles * (0.75 + 0.25 * close)) * (0.25 + 0.75 * gaps), max(bloom, breath)), 0.0, 1.0);
 
 	vec3 facing = dot(i.Normal, i.View) < 0.0 ? -i.Normal : i.Normal;
 	vec3 rough = LookHash3(floor(vec3(p, seed) / 0.0018)) - 0.5;
@@ -186,7 +191,10 @@ void PaneSurface(SurfaceInput i, inout SurfaceOutput o) {
 	if (ray.z < -0.02) {
 		vec3 hit = i.WorldPosition + ray * ((door.z - i.WorldPosition.z) / ray.z);
 		vec2 off = abs(hit.xy - door.xy) - vec2(door.w, door.w * 1.55);
-		seen += vec3(1.0, 0.34, 0.06) * 2.6 * smoothstep(soft, -soft, max(off.x, off.y));
+		// Wet and frozen glass breaks the picture of the door up, and it dies away to its ends.
+		float up = (hit.y - door.y) / (door.w * 1.55);
+		float broken = smoothstep(0.3, 0.62, LookFbm(vec3(p.x * 26.0, p.y * 5.0, seed + 4.0)));
+		seen += vec3(1.0, 0.34, 0.06) * 2.6 * smoothstep(soft, -soft, max(off.x, off.y)) * (0.12 + 0.88 * broken) * exp(-up * up * 1.6);
 	}
 	if (ray.y > 0.05) {
 		vec3 hit = i.WorldPosition + ray * ((strips.y - i.WorldPosition.y) / ray.y);
@@ -209,12 +217,12 @@ vec3 PaneLight(SurfaceOutput s, LightSample l) {
 	vec3 lamp = Lamp(l, s.Custom[2], 1.0);
 	// Ice close to a lamp glows without burning out; only its glints take the whole light.
 	float close = max(lamp.r, max(lamp.g, lamp.b));
-	vec3 scattered = s.Albedo * (max(side, 0.0) * 0.75 + 0.14 + max(-side, 0.0) * 0.6) * ice / (1.0 + 0.9 * close);
+	vec3 scattered = s.Albedo * (max(side, 0.0) * 0.75 + 0.14 + max(-side, 0.0) * 0.6) * ice / (1.0 + 0.6 * close);
 	vec3 halfway = normalize(view + l.Direction);
 	float flash = Glints(s.Custom[0].xyz, halfway, s.Normal, s.Custom[0].w) * 7.0 * glint * s.Custom[1].z;
 	// The lamp itself, mirrored in the clean glass, which the grains of the ice do not break up.
 	float open = max(1.0 - ice * 2.0, 0.0);
-	float bright = side > 0.0 ? min(BrdfGgx(s.Custom[3].xyz, view, l.Direction, 0.07) * 0.05, 0.3) * open * open : 0.0;
+	float bright = side > 0.0 ? min(BrdfGgx(s.Custom[3].xyz, view, l.Direction, 0.07) * 0.05, 0.12) * open * open : 0.0;
 	return (scattered + (flash + bright) / max(s.Custom[1].y, 0.05)) * lamp;
 }
 
@@ -235,6 +243,7 @@ local BED = TORCH .. [[
 #pragma parameter float gloss = 0
 #pragma parameter float weave = 1
 #pragma parameter float folds = 0 // how deep the creases of a cloth are
+#pragma parameter float rime = 0 // how much of it lies under thick frost
 
 // Creases of a cloth that lies long: sharp ridges, most of them across the body.
 float Crease(vec2 p, float seed) {
@@ -260,6 +269,20 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float hoar = smoothstep(0.42, 0.72, broad + 0.35 * o.Normal.y + 0.22 * (crease - 0.5)) * (1.0 - gloss) * (1.0 - piece.z);
 	o.Albedo = mix(inColour.rgb * (0.72 + 0.4 * thread) * (0.75 + 0.5 * broad) * (1.0 - folds * 0.55 * (1.0 - crease)), vec3(0.55, 0.62, 0.66), hoar * 0.6);
 	o.Roughness = mix(0.75, 0.12, gloss);
+	if (rime > 0.0) {
+		// Thick frost in patches, no two sleepers alike. It fills what lies deep.
+		vec3 w = i.WorldPosition;
+		float grain = LookNoise(w * 330.0), edge = mix(0.72, 0.43, rime), soft = mix(0.16, 0.03, rime);
+		// Warm breath has kept a place of a face clear: `Attribute0.y` below zero. Its edge is melted, not broken.
+		float breath = max(-piece.y, 0.0);
+		soft += 0.07 * min(breath * 2.0, 1.0);
+		float under = smoothstep(edge - soft, edge + soft, LookFbm(w * 15.0) + 0.1 * (grain - 0.5) + 0.06 * piece.z - 0.42 * breath);
+		// Cold skin is blotched where it is bare.
+		o.Albedo *= mix(vec3(0.7, 0.78, 0.85), vec3(1.2, 1.12, 1.08), LookFbm(w * 38.0 + 9.0));
+		o.Albedo = mix(o.Albedo, vec3(0.46, 0.53, 0.58) * (0.6 + 0.65 * grain), under * mix(0.6, 0.95, rime));
+		o.Normal = normalize(o.Normal + (LookHash3(floor(w / 0.0017)) - 0.5) * 0.45 * under);
+		piece.z *= 1.0 - 0.7 * under;
+	}
 	o.Occlusion = 1.0 - 0.8 * piece.z;
 	o.Custom[1].x = o.Occlusion;
 	// A face plate mirrors the pale rim of the pod where it bends away.
@@ -269,71 +292,12 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 
 vec3 Light(SurfaceOutput s, LightSample l) {
 	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
-	vec3 lamp = Lamp(l, s.Custom[2], 0.3) * 0.55;
+	vec3 lamp = Lamp(l, s.Custom[2], 0.18) * 0.95;
 	float side = max(dot(s.Normal, l.Direction) * 0.9 + 0.1, 0.0);
 	vec3 lit = lamp * side * s.Custom[1].x;
-	lit /= 1.0 + 0.55 * max(lit.r, max(lit.g, lit.b));
+	lit /= 1.0 + 0.4 * max(lit.r, max(lit.g, lit.b));
 	float shine = gloss > 0.0 && side > 0.0 ? BrdfGgx(s.Normal, view, l.Direction, s.Roughness) * 0.06 * gloss : 0.0;
 	return s.Albedo * lit + lamp * min(shine, 3.0);
-}
-]]
-
--- A steel floor under a film of water: puddles in its low places, tread and scuffs between them,
--- and hoar by the walls. The engine's rays do the mirroring, which wants it smooth. Its texture
--- coordinates are those of the kit's Metal, three metres to one.
-local FLOOR = [[
-#include "engine/look"
-#pragma parameter vec4 door = 0, 0, 0, 0 // middle in the world, w half its width
-#pragma parameter vec4 strips = 0, 0, 0, 0 // x of both, height, first z; w how long
-
-// How much of a ceiling strip is lit `along` metres behind the first: one every 2.2 m, 0.9 long, and
-// alive are number 0 and 3 at the left, 1 and 4 at the right, as Cryo builds them.
-float Strip(float along, bool left, float soft) {
-	float number = floor((along - 0.5) / 2.2 + 0.5);
-	float off = abs(along - 0.5 - number * 2.2) - 0.45;
-	float alive = number > -0.5 && along < strips.w && int(mod(number + 0.5, 3.0)) == (left ? 0 : 1) ? 1.0 : 0.0;
-	return alive * (1.0 - smoothstep(-soft, soft, off));
-}
-
-void Surface(SurfaceInput i, inout SurfaceOutput o) {
-	vec4 piece = i.Attributes[0];
-	vec2 p = i.MeshUV * 3.0 + piece.x * vec2(17.0, 31.0);
-	float broad = LookFbm(vec3(p * 1.7, 1.0));
-	float mid = LookFbm(vec3(p * 9.0, 2.0));
-	float fine = LookNoise(vec3(p * 160.0, 3.0));
-	float scuff = LookNoise(vec3(p.x * 14.0, p.y * 210.0, 4.0));
-	float wet = smoothstep(0.34, 0.5, broad + (mid - 0.5) * 0.25 - piece.y * 0.1);
-	float stain = smoothstep(0.35, 0.8, mid);
-	o.Albedo = mix(vec3(0.30, 0.32, 0.34), vec3(0.14, 0.135, 0.13), stain * (1.0 - 0.6 * wet)) * (0.8 + 0.4 * fine);
-	o.Roughness = mix(0.24 + 0.16 * fine + 0.14 * scuff, 0.05 + 0.05 * mid, wet);
-	o.Metalness = mix(0.72, 0.86, wet);
-	o.Occlusion = 1.0 - 0.6 * piece.z;
-	float e = 0.02;
-	vec2 slope = vec2(LookNoise(vec3((p + vec2(e, 0.0)) * 30.0, 5.0)), LookNoise(vec3((p + vec2(0.0, e)) * 30.0, 5.0))) - LookNoise(vec3(p * 30.0, 5.0));
-	o.Normal = normalize(i.Normal + vec3(slope.x, 0.0, slope.y) * mix(0.09, 0.012, wet));
-
-	// The door and the strips lie in it as long streaks, also where no light is traced: the rougher
-	// the floor and the longer the way, the wider they run out, and most of all towards the eye.
-	vec3 ray = reflect(-i.View, normalize(i.Normal + vec3(slope.x, 0.0, slope.y) * mix(0.03, 0.01, wet)));
-	vec3 seen = vec3(0.0);
-	if (ray.z < -0.02 && ray.y > 0.0) {
-		float far = max((door.z - i.WorldPosition.z) / ray.z, 0.0);
-		vec2 soft = (0.03 + far * o.Roughness * 0.35) * vec2(1.0, 2.5);
-		// The sliding leaf covers half a metre of the opening at the right.
-		vec2 open = vec2(door.w - 0.25, 1.0);
-		vec2 off = abs(i.WorldPosition.xy + ray.xy * far - door.xy + vec2(0.25, 0.0)) - open;
-		vec2 lit = smoothstep(soft, -soft, off) * min(open / soft, vec2(1.0));
-		seen += vec3(1.0, 0.34, 0.06) * 0.6 * lit.x * lit.y;
-	}
-	if (ray.y > 0.05) {
-		float far = (strips.y - i.WorldPosition.y) / ray.y;
-		vec2 hit = i.WorldPosition.xz + ray.xz * far;
-		float soft = 0.05 + far * o.Roughness * 0.4;
-		float across = abs(abs(hit.x - door.x) - strips.x);
-		seen += vec3(0.5, 0.78, 1.0) * 1.6 * smoothstep(soft, 0.0, across) * min(0.06 / soft, 1.0) * Strip(strips.z - hit.y, hit.x < door.x, soft);
-	}
-	float grazing = pow(1.0 - clamp(dot(i.Normal, i.View), 0.0, 1.0), 5.0);
-	o.Emissive = seen * mix(o.Albedo * 0.8, vec3(1.0), grazing) * mix(0.55, 1.0, wet) * o.Occlusion;
 }
 ]]
 
@@ -424,6 +388,9 @@ void CopperSurface(SurfaceInput i, inout SurfaceOutput o) {
 	float turn = LookHash(vec3(piece.x * 91.0, 3.0, 1.0));
 	vec3 bright = mix(vec3(0.80, 0.36, 0.17), vec3(0.90, 0.50, 0.26), turn);
 	o.Albedo = mix(bright, vec3(0.24, 0.10, 0.07), smoothstep(0.45, 0.75, heat) * 0.7) * (1.0 - 0.6 * piece.z);
+	// Each turn is a cord of thin wire.
+	float cord = i.WorldPosition.y / 0.0042, fineness = clamp(fwidth(cord) * 1.5, 0.0, 1.0);
+	o.Albedo *= mix(0.55 + 0.6 * abs(sin(cord * 3.14159)), 0.93, fineness);
 	o.Roughness = 0.26 + 0.2 * heat;
 	// The key hangs close above, so the turns shine most in their upper half.
 	float down = (place.y - i.WorldPosition.y) / 0.3;
@@ -491,24 +458,121 @@ vec3 Light(SurfaceOutput s, LightSample l) {
 }
 ]]
 
--- Dirt as a thin film before a wall. `Attribute0` is the place on the piece in metres from its
--- middle and half its size; a height below zero says that the piece is round, for a fitting. With `print` it is lettering instead:
--- faded and rubbed, but never through, so that thin strokes stay whole from afar.
-local GRIME = [[
+-- What the engine itself lights: films on a wall, lettering and the floor. `kind` tells them apart in one
+-- shader, as in BENCH.
+local PAINT = [[
 #include "engine/look"
-#pragma parameter float print = 0 // 1 for lettering
+#pragma parameter float kind = 0 // 0 film, 1 lettering, 2 the floor of the cryo bay
+#pragma parameter vec4 door = 0, 0, 0, 0 // floor: middle in the world, w half its width
+#pragma parameter vec4 strips = 0, 0, 0, 0 // floor: x of both, height, first z; w how long
 
-void Surface(SurfaceInput i, inout SurfaceOutput o) {
-	if (print > 0.5) {
-		float rubbed = LookFbm(vec3(i.MeshUV * 30.0, i.Attributes[0].x * 9.0));
-		o.Albedo = inColour.rgb * (0.8 + 0.5 * rubbed);
-		o.Roughness = 0.6;
-		return;
+// A steel floor under a film of water: puddles in its low places, tread and scuffs between them,
+// and hoar by the walls. The engine's rays do the mirroring, which wants it smooth. Its texture
+// coordinates are those of the kit's Metal, three metres to one.
+// How much of a ceiling strip is lit `along` metres behind the first: one every 2.2 m, 0.9 long, and
+// alive are number 0 and 3 at the left, 1 and 4 at the right, as Cryo builds them.
+float Strip(float along, bool left, float soft) {
+	float number = floor((along - 0.5) / 2.2 + 0.5);
+	float off = abs(along - 0.5 - number * 2.2) - 0.45;
+	float alive = number > -0.5 && along < strips.w && int(mod(number + 0.5, 3.0)) == (left ? 0 : 1) ? 1.0 : 0.0;
+	return alive * (1.0 - smoothstep(-soft, soft, off));
+}
+
+void FloorSurface(SurfaceInput i, inout SurfaceOutput o) {
+	vec4 piece = i.Attributes[0];
+	vec2 p = i.MeshUV * 3.0 + piece.x * vec2(17.0, 31.0);
+	float broad = LookFbm(vec3(p * 1.7, 1.0));
+	float mid = LookFbm(vec3(p * 9.0, 2.0));
+	float fine = LookNoise(vec3(p * 160.0, 3.0));
+	float scuff = LookNoise(vec3(p.x * 14.0, p.y * 210.0, 4.0));
+	float wet = smoothstep(0.3, 0.47, broad + (mid - 0.5) * 0.25 - piece.y * 0.1);
+	float stain = smoothstep(0.35, 0.8, mid);
+	o.Albedo = mix(vec3(0.19, 0.2, 0.21), vec3(0.09, 0.087, 0.083), stain * (1.0 - 0.6 * wet)) * (1.0 - 0.35 * wet) * (0.8 + 0.4 * fine);
+	o.Roughness = mix(0.24 + 0.16 * fine + 0.14 * scuff, 0.05 + 0.05 * mid, wet);
+	o.Metalness = mix(0.72, 0.86, wet);
+	o.Occlusion = 1.0 - 0.6 * piece.z;
+	float e = 0.02;
+	vec2 slope = vec2(LookNoise(vec3((p + vec2(e, 0.0)) * 30.0, 5.0)), LookNoise(vec3((p + vec2(0.0, e)) * 30.0, 5.0))) - LookNoise(vec3(p * 30.0, 5.0));
+	o.Normal = normalize(i.Normal + vec3(slope.x, 0.0, slope.y) * mix(0.09, 0.012, wet));
+
+	// The door and the strips lie in it as long streaks, also where no light is traced: the rougher
+	// the floor and the longer the way, the wider they run out, and most of all towards the eye.
+	vec3 ray = reflect(-i.View, normalize(i.Normal + vec3(slope.x, 0.0, slope.y) * mix(0.03, 0.01, wet)));
+	vec3 seen = vec3(0.0);
+	if (ray.z < -0.02 && ray.y > 0.0) {
+		float far = max((door.z - i.WorldPosition.z) / ray.z, 0.0);
+		vec2 soft = (0.03 + far * o.Roughness * 0.35) * vec2(1.0, 2.5);
+		// The sliding leaf covers half a metre of the opening at the right.
+		vec2 open = vec2(door.w - 0.25, 1.0);
+		vec2 off = abs(i.WorldPosition.xy + ray.xy * far - door.xy + vec2(0.25, 0.0)) - open;
+		vec2 lit = smoothstep(soft, -soft, off) * min(open / soft, vec2(1.0));
+		seen += vec3(1.0, 0.34, 0.06) * 0.6 * lit.x * lit.y;
 	}
+	if (ray.y > 0.05) {
+		float far = (strips.y - i.WorldPosition.y) / ray.y;
+		vec2 hit = i.WorldPosition.xz + ray.xz * far;
+		float soft = 0.05 + far * o.Roughness * 0.4;
+		float across = abs(abs(hit.x - door.x) - strips.x);
+		seen += vec3(0.5, 0.78, 1.0) * 1.6 * smoothstep(soft, 0.0, across) * min(0.06 / soft, 1.0) * Strip(strips.z - hit.y, hit.x < door.x, soft);
+	}
+	float grazing = pow(1.0 - clamp(dot(i.Normal, i.View), 0.0, 1.0), 5.0);
+	o.Emissive = seen * mix(o.Albedo * 0.8, vec3(1.0), grazing) * mix(0.55, 1.0, wet) * o.Occlusion;
+}
+
+// Scratches of one lean: rows `apart` metres from each other, of which few carry a stroke, and that a
+// short one.
+float Scratches(vec2 at, float lean, float apart, float few, float pixel) {
+	vec2 q = vec2(at.x * cos(lean) + at.y * sin(lean), at.y * cos(lean) - at.x * sin(lean));
+	q.y += 0.004 * sin(q.x * 9.0 + lean * 20.0);
+	float row = floor(q.y / apart);
+	vec3 random = LookHash3(vec3(row, lean * 40.0, 3.0));
+	float off = abs(q.y - (row + 0.2 + 0.6 * random.x) * apart), thin = 0.0002 + 0.0005 * random.y * random.y;
+	float stroke = smoothstep(few, few + 0.12, LookNoise(vec3(q.x * (8.0 + 20.0 * random.z), row * 7.3, lean * 10.0)));
+	return stroke * (1.0 - smoothstep(thin, thin + pixel, off)) * min(1.0, 2.2 * thin / pixel + 0.35);
+}
+
+// Where hands and tools come every day: bare scratches, and grease that fingers left in dabs and wiped
+// along. `near` is 0 in the middle and 1 at the edge.
+void Handled(vec2 near, vec2 at, float broad, inout SurfaceOutput o) {
+	float pixel = max(length(fwidth(at)) * 0.7, 1e-5);
+	float often = smoothstep(1.0, 0.35, length(near) + (broad - 0.5) * 0.9);
+	// Most run the way things are pulled across, few up and down.
+	float bare = max(Scratches(at, 0.07, 0.006, 0.66, pixel), Scratches(at, -0.09, 0.009, 0.7, pixel));
+	bare = max(bare, max(Scratches(at, 0.24, 0.023, 0.76, pixel), 0.8 * Scratches(at, 1.42, 0.017, 0.71, pixel)));
+	float wiped = LookFbm(vec3(at.x * 16.0 + at.y * 9.0, at.y * 34.0 - at.x * 12.0, 6.0));
+	float dabs = smoothstep(0.56, 0.7, LookNoise(vec3(at * 46.0, 8.0))) * smoothstep(0.45, 0.6, LookNoise(vec3(at * 11.0, 9.0)));
+	float grease = max(smoothstep(0.4, 0.62, wiped), dabs * 0.9);
+	bare *= smoothstep(0.1, 0.5, often);
+	grease *= often;
+	// Nothing of it ends at the straight edge of its sheet.
+	float inside = smoothstep(1.0, 0.72, max(abs(near.x), abs(near.y)));
+	bare *= inside;
+	grease *= inside;
+	o.Albedo = mix(vec3(0.022, 0.018, 0.014), vec3(0.52, 0.5, 0.47), bare);
+	o.Roughness = mix(0.24, 0.35, bare);
+	o.Alpha = clamp(max(bare * 0.55, grease * 0.8), 0.0, 0.9);
+}
+
+// Dirt as a thin film before a wall. `Attribute0` is the place on the piece in metres from its
+// middle and half its size; a height below zero says that the piece is round, for a fitting. A width below
+// zero is a place that hands and tools have worn, and both below zero the shine of lamps.
+void FilmSurface(SurfaceInput i, inout SurfaceOutput o) {
 	vec4 a = i.Attributes[0];
 	vec3 at = i.Attributes[1].xyz;
 	vec2 size = abs(a.zw);
 	float broad = LookFbm(at * 6.0);
+	if (a.z < 0.0 && a.w < 0.0) {
+		// What small lamps throw on the paint round them. It takes nothing of the wall away.
+		float round_ = length(a.xy / size), worn = LookFbm(at * vec3(30.0, 18.0, 30.0));
+		o.Albedo = vec3(0.0);
+		o.Alpha = 0.12 * smoothstep(1.0, 0.8, round_);
+		o.Emissive = inColour.rgb * vec3(1.0, 0.5, 0.13) * 2.6 * exp(-round_ * round_ * 4.5) * (0.45 + 1.1 * worn);
+		return;
+	}
+	if (a.z < 0.0) {
+		Handled(a.xy / size, vec2(at.x + at.z, at.y), broad, o);
+		return;
+	}
 	float fine = LookFbm(at * 45.0 + 4.0);
 	float across = at.x + at.z;
 	float runs = smoothstep(0.52, 0.85, LookNoise(vec3(across * 75.0, at.y * 4.0, 2.0)) * 0.7 + LookNoise(vec3(across * 210.0, at.y * 6.0, 5.0)) * 0.3);
@@ -528,6 +592,19 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Albedo = mix(vec3(0.03, 0.026, 0.022), vec3(0.075, 0.045, 0.024), smoothstep(0.4, 0.7, broad));
 	o.Roughness = 0.9;
 	o.Alpha = clamp(dirt * 0.72, 0.0, 0.85);
+}
+
+// Faded and rubbed, but never through, so that thin strokes stay whole from afar.
+void PrintSurface(SurfaceInput i, inout SurfaceOutput o) {
+	float rubbed = LookFbm(vec3(i.MeshUV * 30.0, i.Attributes[0].x * 9.0));
+	o.Albedo = inColour.rgb * (0.8 + 0.5 * rubbed);
+	o.Roughness = 0.6;
+}
+
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	if (kind > 1.5) FloorSurface(i, o);
+	else if (kind > 0.5) PrintSurface(i, o);
+	else FilmSurface(i, o);
 }
 ]]
 
@@ -565,14 +642,15 @@ function Frost.Look(name: string, shader: string, source: string, values: { [str
 end
 
 -- Things in a closed pod: `gloss` 0 for cloth and 1 for a face plate. `weave` is the metres that one
--- of the texture coordinates covers, `folds` how creased a cloth is, 0 to 1.
-function Frost.Bed(gloss: number, weave: number, folds: number?): Material
-	local deep = folds or 0
-	return Frost.Look(`BaysBed {gloss} {weave} {deep}`, "BaysBed", BED, { gloss = gloss, weave = weave, folds = deep })
+-- of the texture coordinates covers, `folds` how creased a cloth is and `rime` how much of it lies under
+-- thick frost, both 0 to 1.
+function Frost.Bed(gloss: number, weave: number, folds: number?, rime: number?): Material
+	local deep, white = folds or 0, rime or 0
+	return Frost.Look(`BaysBed {gloss} {weave} {deep} {white}`, "BaysBed", BED, { gloss = gloss, weave = weave, folds = deep, rime = white })
 end
 
 function Frost.WetFloor(): Material
-	return Frost.Look("BaysWetFloor", "BaysWetFloor", FLOOR)
+	return Frost.Look("BaysWetFloor", "BaysPaint", PAINT, { kind = 2 })
 end
 
 function Frost.Grating(span: number): Material
@@ -580,7 +658,7 @@ function Frost.Grating(span: number): Material
 end
 
 function Frost.Print(): Material
-	return Frost.Look("BaysPrint", "BaysPaint", GRIME, { print = 1 })
+	return Frost.Look("BaysPrint", "BaysPaint", PAINT, { kind = 1 })
 end
 
 -- `span` is the metres that one picture of the surface it takes the place of covers.
@@ -910,23 +988,25 @@ function Frost.Pane(name: string, width: number, height: number, corner: number,
 end
 
 -- A patch of dirt: the middle, +Z out of the wall, and its size in metres.
-export type Soil = { At: CFrame, Width: number, Height: number, Round: boolean? }
+-- `Kind` is a panel unless said: a "Fitting", a place that is often "Handled", or the "Shine" of lamps.
+export type Soil = { At: CFrame, Width: number, Height: number, Kind: ("Fitting" | "Handled" | "Shine")? }
 
 -- All dirt of a wall in one mesh, 2 tris a patch.
 function Frost.Grime(name: string, soils: { Soil }): Piece
 	local sheet = NewSheet(#soils * 4, #soils * 6)
 	for _, soil in soils do
 		local w, h = soil.Width / 2, soil.Height / 2
-		local kind = if soil.Round then -h else h
+		local wide = if soil.Kind == "Handled" or soil.Kind == "Shine" then -w else w
+		local high = if soil.Kind == "Fitting" or soil.Kind == "Shine" then -h else h
 		local first = sheet.Count
 		for _, corner in { Vector2.new(-1, -1), Vector2.new(1, -1), Vector2.new(1, 1), Vector2.new(-1, 1) } do
 			local x, y = corner.X * w, corner.Y * h
-			Put(sheet, soil.At:PointToWorldSpace(Vector3.new(x, y, 0)), soil.At.ZVector, x, y, w, kind)
+			Put(sheet, soil.At:PointToWorldSpace(Vector3.new(x, y, 0)), soil.At.ZVector, x, y, wide, high)
 		end
 		Face(sheet, first, first + 1, first + 2)
 		Face(sheet, first, first + 2, first + 3)
 	end
-	return Finish(sheet, name, Frost.Look("BaysGrime", "BaysPaint", GRIME), 0.5)
+	return Finish(sheet, name, Frost.Look("BaysGrime", "BaysPaint", PAINT), 0.5)
 end
 
 -- Tells the panes and the floor what stands in the room to be mirrored, in the world.
