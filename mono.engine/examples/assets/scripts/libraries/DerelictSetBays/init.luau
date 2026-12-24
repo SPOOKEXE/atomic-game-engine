@@ -5,8 +5,8 @@ local Avionics = require(script.Avionics)
 local Cryo = require(script.Cryo)
 local Drone = require(script.Drone)
 local Hall = require(script.Hall)
+local Kit = require(script.Parent.DerelictKit)
 local Types = require(script.Parent.DerelictShow.Types)
-local lamp = require(script.Lamp)
 
 local v = Vector3.new
 local X = Cryo.X
@@ -101,11 +101,11 @@ local BAYS: Types.SetModule = {
 		Avionics.Build(parent, origin)
 		drones = Drone.Pair(parent, origin)
 		Hall.Build(parent, origin)
-		Hall.Light(parent, origin, lamp)
+		Hall.Light(parent, origin)
 		-- One hard warm key from high at the left rakes along the wall and leaves its ends in the dark;
 		-- cold light from the hall catches the backs of things.
-		lamp(parent, origin * CFrame.lookAt(v(-0.85, 2.95, 0.35), v(0.7, 1.22, -1.55)), "SpotLight", Color3.fromRGB(255, 205, 146), 9, 7, { Angle = 58, Shadows = true })
-		lamp(parent, origin * CFrame.lookAt(v(-3.2, 2.4, -5.4), v(0.3, 1.1, -1.4)), "SpotLight", Color3.fromRGB(110, 165, 255), 9, 9, { Angle = 50 })
+		Kit.Lamp(parent, origin * CFrame.lookAt(v(-0.85, 2.95, 0.35), v(0.7, 1.22, -1.55)), Color3.fromRGB(255, 205, 146), 9, 7, { Angle = 58, Shadows = true })
+		Kit.Lamp(parent, origin * CFrame.lookAt(v(-3.2, 2.4, -5.4), v(0.3, 1.1, -1.4)), Color3.fromRGB(110, 165, 255), 9, 9, { Angle = 50 })
 		places(origin)
 		hover(0)
 		sort(parent, origin)

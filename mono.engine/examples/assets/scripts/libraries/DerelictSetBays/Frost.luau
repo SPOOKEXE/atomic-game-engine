@@ -11,6 +11,8 @@
 -- Places in the shaders are metres on the thing itself (`Attribute1`), so the pattern stays when
 -- the thing moves and keeps its fine steps far from the middle of the world.
 
+local Kit = require(script.Parent.Parent.DerelictKit)
+
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Frost = {}
@@ -349,17 +351,15 @@ local function Face(sheet: Sheet, a: number, b: number, c: number)
 	sheet.Corners += 3
 end
 
--- Meshes the engine has not taken over yet, and the first refusal.
-local open = 0
-local fault: string? = nil
+-- Meshes still to be handed to the engine.
+local waiting: { () -> () } = {}
 
--- Waits for all meshes handed over so far. Call it before Place: a mesh takes some two ticks, so
--- all of them wait together.
+-- Hands over all meshes made so far and waits once for all of them: one takes some two ticks. Call
+-- it before Place.
 function Frost.Settle()
-	while open > 0 do
-		task.wait()
-	end
-	assert(fault == nil, fault)
+	local jobs = waiting
+	waiting = {}
+	Kit.Together(jobs)
 end
 
 -- A mesh once made is worn by any number of parts.
@@ -381,16 +381,9 @@ local function Finish(sheet: Sheet, name: string, material: Material, transparen
 		Attribute0 = 24,
 		Attribute1 = 40,
 	}
-	open += 1
-	task.spawn(function()
-		local fine, taken = pcall(function()
-			return mesh:SetGeometryFromBuffer(layout, vertices, indices)
-		end)
-		if not (fine and taken) then
-			fault = fault or `{name}: the geometry was refused`
-		end
+	table.insert(waiting, function()
+		assert(mesh:SetGeometryFromBuffer(layout, vertices, indices), `{name}: the geometry was refused`)
 		mesh.Parent = store
-		open -= 1
 	end)
 	return {
 		Mesh = mesh,
