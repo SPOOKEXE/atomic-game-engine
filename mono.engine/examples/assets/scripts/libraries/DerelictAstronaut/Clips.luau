@@ -625,7 +625,7 @@ all.RailWalk = {
 	Places = { Rail = CFrame.new(0.37, 0.06, -0.2) * CFrame.Angles(0, rad(90), 0) },
 	Act = function(time: number, at: (string) -> CFrame): Shown
 		local walked, leftLeg, rightLeg, turn = Walk(time, RAIL_GAIT)
-		local trunk = Trunk(time, walked * CFrame.new(0.02, -0.006, 0), v(-0.13, -0.1 * math.cos(turn - 0.4) - 0.05, -0.03 + 0.035 * math.sin(turn)), 0.6)
+		local trunk = Trunk(time, walked * CFrame.new(0.02, -0.014, 0), v(-0.13, -0.1 * math.cos(turn - 0.4) - 0.05, -0.03 + 0.035 * math.sin(turn)), 0.6)
 		local rail = at("Rail")
 		local along = rail.RightVector
 		if along.Z > 0 then
@@ -663,7 +663,7 @@ all.RailWalk = {
 			{ At = 3.2, To = v(-0.1, -0.06, 0), Over = 1.3 },
 		})
 		return {
-			Body = Compose(trunk, look + HeadLife(time) + v(0.015 * math.cos(2 * turn), 0, 0), loose, ArmOf(right, "Right", bends, v(1, 0.1, 0.75)), leftLeg, rightLeg),
+			Body = Compose(trunk, look + HeadLife(time) + v(0.015 * math.cos(2 * turn), 0, 0), loose, ArmOf(right, "Right", bends, v(0.6, -0.15, 1)), leftLeg, rightLeg),
 		}
 	end,
 }
