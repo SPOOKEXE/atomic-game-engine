@@ -14,7 +14,7 @@ local SOURCE = [==[
 // The engine takes 64 bytes of parameters and these fill them.
 #pragma parameter vec4 turn = 0, 0, 0, 1 // the camera's rotation in the set
 #pragma parameter vec3 eye = 0, 0, 0
-#pragma parameter float dust = 0.05
+#pragma parameter float dust = 0.06
 #pragma parameter vec4 ball0 = 0, 0, 0, 0 // what stands in the light: middle and radius
 #pragma parameter vec4 ball1 = 0, 0, 0, 0
 
@@ -88,7 +88,7 @@ vec3 Glass(vec3 way, float metres, float depth) {
 	vec2 inside = SIDES - abs(vec2(at.y - MIDDLE.x, along));
 	vec3 warm = vec3(1.0, 0.96, 0.88);
 	float rim = min(inside.x, inside.y);
-	if (rim < 0.0 || t > depth * 1.01) return warm * 0.22 * exp(-length(max(-inside, 0.0)) * 13.0);
+	if (rim < 0.0 || t > depth * 1.01) return warm * 0.13 * exp(-length(max(-inside, 0.0)) * 13.0);
 	// Dirt gathers along the seal, and a cloth has left arcs in the rest.
 	float dirt = 0.12 * Cloud(at * 9.0) + 0.1 * Cloud(at * 31.0 + 4.0) + 0.3 * exp(-rim * 38.0);
 	dirt += 0.1 * smoothstep(0.62, 0.9, Cloud(vec3(length(at.yz - vec2(MIDDLE.x - 0.5, floor(at.z))) * 70.0, along * 2.0, 1.0)));
@@ -100,14 +100,16 @@ vec3 Glass(vec3 way, float metres, float depth) {
 
 // What the dust throws on from the light at the far end, over the first `end` of a line of
 // sight. It falls with the square of the way from the light, and that adds up to a difference
-// of two angles. What is nearer than the light stands dark before it.
+// of two angles. The haze hangs in the last bay and beyond, so all before it stays clear.
 vec3 FarLight(vec3 way, float metres, float end) {
+	float begin = way.z < 0.0 ? max((END.z + 2.6 - eye.z) / way.z, 0.0) : 1e6;
+	if (begin >= end) return vec3(0.0);
 	vec3 to = END - eye;
 	float nearest = dot(to, way) / metres;
 	// The light is as wide as a doorway and not a point.
 	float beside = sqrt(max(dot(to, to) - nearest * nearest, 0.0) + 0.2);
-	float sum = (atan((end * metres - nearest) / beside) + atan(nearest / beside)) / beside;
-	return vec3(0.74, 0.88, 1.0) * sum * 0.05;
+	float sum = (atan((end * metres - nearest) / beside) - atan((begin * metres - nearest) / beside)) / beside;
+	return vec3(0.74, 0.88, 1.0) * sum * 0.02;
 }
 
 vec4 Pass(PassInput i) {
@@ -146,7 +148,10 @@ vec4 Pass(PassInput i) {
 			veil = 0.45 + 1.1 * veil * veil + 0.35 * Cloud(at * 7.0);
 			// Further from the window more has been lost to the dust on the way.
 			float across = clamp((WALL - 0.5 * (at.x + to.x)) / (2.0 * WALL), 0.0, 1.0);
-			light += max(length_, 0.0) * veil * mix(1.15, 0.6, across);
+			// From inside, all beams lie one behind the other. The far ones fade, or they add up to
+			// one grey veil in which nothing is a beam.
+			float faded = exp(-0.5 * (lit.x + lit.y) * metres / 4.0);
+			light += max(length_, 0.0) * veil * mix(1.15, 0.6, across) * faded;
 		}
 	}
 	// Dust throws light on along its way more than back.

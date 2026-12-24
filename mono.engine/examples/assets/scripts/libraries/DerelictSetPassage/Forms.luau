@@ -194,43 +194,70 @@ function Forms.Pad(batch: Batch, surface: string, patch: Patch, high: number, pu
 	end
 end
 
--- A soft bag along X, its middle at `at`, full in the middle and drawn in where straps go
--- round it.
-function Forms.Duffel(batch: Batch, surface: string, at: CFrame, radius: number, long: number, straps: { number })
+-- A soft bag lying along X, half full: cloth that sags, gathers into pleats at its `straps` and
+-- falls in creases between them, with a sunk seam at each of `seams` (both are places along X).
+function Forms.Duffel(batch: Batch, surface: string, at: CFrame, radius: number, long: number, straps: { number }, seams: { number })
 	Mesh.Piece(batch)
 	local bag = Mesh.Bag(batch, surface)
-	local rings, sides = 44, 48
-	local function point(t: number, turn: number): Vector3
+	local sides = 64
+	-- Rows of vertices: evenly spaced, and three close together for every seam.
+	local rings: { number } = {}
+	for ring = 0, 48 do
+		table.insert(rings, ring / 48)
+	end
+	for _, seam in seams do
+		for _, off in { -0.0035, 0, 0.0035 } do
+			table.insert(rings, (seam + off) / long + 0.5)
+		end
+	end
+	table.sort(rings)
+	-- How far the cloth stands off a plain drum at a place: the place's height and its hollow.
+	local function cloth(x: number, angle: number): (number, number)
+		local c, s = math.cos(angle), math.sin(angle)
+		local slack, pleats = 1, 0
+		for _, strap in straps do
+			local away = math.abs(x - strap)
+			slack *= 1 - 0.75 * math.exp(-(away / 0.05) ^ 2)
+			-- Pleats start at the webbing and run out along the bag.
+			local pleat = math.sin(angle * 13 + strap * 40 + 5 * math.noise(c * 2, s * 2, strap * 9))
+			pleats += pleat * 0.0045 * math.exp(-((away - 0.045) / 0.04) ^ 2)
+		end
+		local slow = math.noise(x * 6, c * 2.2, s * 2.2) * 0.026
+		-- A crease is where a noise goes through zero: a narrow valley between two soft swells.
+		local crease = math.exp(-math.abs(math.noise(x * 7 + s * 1.6, c * 2.6, s * 2.6 + 9)) / 0.055)
+		local small = math.exp(-math.abs(math.noise(x * 17 - c, c * 5 + 4, s * 5)) / 0.08)
+		local deep = (crease * 0.011 + small * 0.004) * slack
+		local sewn = 0
+		for _, seam in seams do
+			sewn = math.max(sewn, math.exp(-((x - seam) / 0.003) ^ 2))
+		end
+		return slow * slack + pleats - deep - sewn * 0.004, math.min(crease * slack * 0.8 + small * slack * 0.3 + sewn + math.max(-pleats, 0) * 130, 1.4)
+	end
+	local function point(t: number, angle: number): (Vector3, number)
 		local x = (t - 0.5) * long
-		local angle = turn * math.pi * 2
 		-- Ends are flat discs with a soft rim.
 		local from = math.min(t, 1 - t) * long
 		local round = if from < 0.05 then math.sqrt(math.max(1 - (1 - from / 0.05) ^ 2, 0)) * 0.07 + 0.93 else 1
-		local r = radius * round
-		local folds = math.noise(x * 6, math.cos(angle) * 2.2, math.sin(angle) * 2.2) * 0.022
-			+ math.noise(x * 17, math.cos(angle) * 4, math.sin(angle) * 4 + 9) * 0.008
-		local sag = -0.012 * math.sin(math.pi * t)
+		local high, hollow = cloth(x, angle)
+		local r = radius * round + high * math.min(from / 0.03, 1)
 		for _, strap in straps do
-			local away = (x - strap) / 0.045
-			r -= 0.02 * math.exp(-away * away)
-			folds *= 1 - 0.7 * math.exp(-away * away * 0.4)
+			r -= 0.02 * math.exp(-((x - strap) / 0.045) ^ 2)
 		end
-		r += folds
-		return Vector3.new(x + folds * 0.4, math.sin(angle) * r + sag, math.cos(angle) * r)
+		return Vector3.new(x + high * 0.3, math.sin(angle) * r - 0.012 * math.sin(math.pi * t), math.cos(angle) * r), hollow
 	end
 	local first = bag.VertexCount
-	for ring = 0, rings do
-		local t = ring / rings
+	local place = batch.Frame * at
+	for _, t in rings do
 		for side = 0, sides do
-			local turn = side / sides
-			local here = point(t, turn)
-			local along = point(math.min(t + 0.008, 1), turn) - point(math.max(t - 0.008, 0), turn)
-			local round = point(t, turn + 0.006) - point(t, turn - 0.006)
-			local normal = (batch.Frame * at):VectorToWorldSpace(along:Cross(round).Unit)
-			Mesh.Vertex(bag, (batch.Frame * at):PointToWorldSpace(here), normal, t * long, turn * radius * math.pi * 2, batch.Seed, 0, 0)
+			local angle = side / sides * math.pi * 2
+			local here, hollow = point(t, angle)
+			local along = point(math.min(t + 0.005, 1), angle) - point(math.max(t - 0.005, 0), angle)
+			local round = point(t, angle + 0.035) - point(t, angle - 0.035)
+			-- The weave of a bag is coarser than that of a suit, so its picture is drawn larger.
+			Mesh.Vertex(bag, place:PointToWorldSpace(here), place:VectorToWorldSpace(along:Cross(round).Unit), t * long * 0.6, angle * radius * 0.6, batch.Seed, 0, hollow)
 		end
 	end
-	for ring = 0, rings - 1 do
+	for ring = 0, #rings - 2 do
 		for side = 0, sides - 1 do
 			local a = first + ring * (sides + 1) + side
 			local b = a + sides + 1
@@ -239,13 +266,13 @@ function Forms.Duffel(batch: Batch, surface: string, at: CFrame, radius: number,
 	end
 	for _, last in { false, true } do
 		local face = if last then Vector3.xAxis else -Vector3.xAxis
-		local normal = (batch.Frame * at):VectorToWorldSpace(face)
+		local normal = place:VectorToWorldSpace(face)
 		local x = if last then long / 2 else -long / 2
-		local middle = Mesh.Vertex(bag, (batch.Frame * at):PointToWorldSpace(Vector3.new(x + face.X * 0.012, 0, 0)), normal, 0, 0, batch.Seed, 0, 0)
+		local middle = Mesh.Vertex(bag, place:PointToWorldSpace(Vector3.new(x + face.X * 0.012, 0, 0)), normal, 0, 0, batch.Seed, 0, 0)
 		local start = bag.VertexCount
 		for side = 0, sides do
-			local here = point(if last then 1 else 0, side / sides)
-			Mesh.Vertex(bag, (batch.Frame * at):PointToWorldSpace(here), normal, here.Y, here.Z, batch.Seed, 0, 0.3)
+			local here = point(if last then 1 else 0, side / sides * math.pi * 2)
+			Mesh.Vertex(bag, place:PointToWorldSpace(here), normal, here.Y * 0.6, here.Z * 0.6, batch.Seed, 0, 0.9)
 		end
 		for side = 0, sides - 1 do
 			if last then

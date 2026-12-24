@@ -1,5 +1,5 @@
 --!strict
--- What floats: a red bag, sheets of paper, a pen, a glove, a roll of tape, the picture that is
+-- What floats: a red bag, sheets of paper, a pen, a roll of tape, the picture that is
 -- caught, and dust. Each has a drift and a slow turn of its own, worked out from the seconds
 -- of the shot alone. Two shots follow each other here with things in other places, and the
 -- engine blends a part from where it was a tick ago, so each shot has things of its own.
@@ -58,13 +58,13 @@ local function bag(parent: Instance): { BasePart }
 	local body, trim = Kit.Batch(1, 31), Kit.Batch(1, 32)
 	local radius, long = 0.15, 0.56
 	local straps = { -0.13, 0.13 }
-	Forms.Duffel(body, "Cloth", CFrame.identity, radius, long, straps)
+	Forms.Duffel(body, "Cloth", CFrame.identity, radius, long, straps, { -0.24, 0, 0.24 })
 	for _, x in straps do
 		-- Webbing round the bag, up into two loops that meet in a handle.
 		local ring: { Vector3 } = {}
 		for step = 0, 28 do
 			local angle = step / 28 * math.pi * 2
-			table.insert(ring, v(x, math.sin(angle) * (radius - 0.012), math.cos(angle) * (radius - 0.012)))
+			table.insert(ring, v(x, math.sin(angle) * (radius - 0.01) - 0.012, math.cos(angle) * (radius - 0.01)))
 		end
 		for step = 1, 28 do
 			local a, b = ring[step], ring[step + 1]
@@ -78,6 +78,18 @@ local function bag(parent: Instance): { BasePart }
 		end
 	end
 	Shape.Cylinder(body, "Cloth", CFrame.new(0, radius + 0.1, 0) * CFrame.Angles(0, 0, math.pi / 2), 0.021, 0.14, { Bevel = 0.008 })
+	-- Cord sewn round both ends, and a zip along the top between the straps and past them.
+	for _, x in { -1, 1 } do
+		local cord: { Vector3 } = {}
+		for step = 0, 32 do
+			local angle = step / 32 * math.pi * 2
+			table.insert(cord, v(x * (long / 2 - 0.004), math.sin(angle) * radius * 0.955, math.cos(angle) * radius * 0.955))
+		end
+		Shape.Pipe(trim, "Cloth", cord, 0.0045, { Sides = 6, Caps = false, Bend = 0.004 })
+	end
+	local zip = Shape.FlatPatch(CFrame.fromMatrix(v(0, radius - 0.01, 0), Vector3.xAxis, -Vector3.zAxis, Vector3.yAxis), long - 0.06, 0.034)
+	Shape.Plate(trim, "Cloth", zip, 0, 0, zip.Width, zip.Height, 0.008, 0.002)
+	Shape.Plate(trim, "Aluminium", zip, 0.01, 0.0125, zip.Width - 0.01, 0.0215, 0.0105, 0.001)
 	-- The patch and its loop on the end that the camera sees.
 	for _, x in { -1, 1 } do
 		local face = Shape.FlatPatch(CFrame.fromMatrix(v(x * (long / 2 + 0.012), 0, 0), v(0, 0, -x), Vector3.yAxis, v(x, 0, 0)), 0.2, 0.2)
@@ -88,8 +100,10 @@ local function bag(parent: Instance): { BasePart }
 		table.insert(list, part)
 	end
 	local marks = Kit.Batch(1, 33)
-	local side = Shape.FlatPatch(CFrame.new(0, 0.02, radius + 0.004) * CFrame.Angles(math.rad(-6), 0, 0), 0.24, 0.14)
-	Mark.Text(marks, side, 0.12, 0.07, "K-9", { Height = 0.05, Ink = "InkWhite" })
+	-- The name is on a patch sewn to the cloth, since letters would not follow its folds.
+	local side = Shape.FlatPatch(CFrame.new(0, 0.02, radius + 0.006) * CFrame.Angles(math.rad(-6), 0, 0), 0.24, 0.14)
+	Shape.Plate(marks, "Black", side, 0.035, 0.026, 0.205, 0.114, 0.002, 0.0008)
+	Mark.Text(marks, side, 0.12, 0.07, "K-9", { Height = 0.05, Ink = "InkWhite", Lift = 0.002 })
 	for _, part in placed(parent, marks, "BagMark") do
 		table.insert(list, part)
 	end
@@ -116,21 +130,6 @@ local function tape(parent: Instance): { BasePart }
 		Vector2.new(0.028, -0.012), Vector2.new(0.05, -0.012), Vector2.new(0.05, 0.012), Vector2.new(0.028, 0.012),
 	}, 0.0015, true), 32)
 	return placed(parent, batch, "TapeRoll")
-end
-
--- An inner glove, empty and a little curled.
-local function glove(parent: Instance): { BasePart }
-	local batch = Kit.Batch(1, 43)
-	Kit.Piece(batch)
-	Shape.Box(batch, "Cloth", CFrame.new(0, 0, 0), v(0.09, 0.1, 0.032), 0.014)
-	Shape.Cylinder(batch, "Rubber", CFrame.new(0, -0.085, 0), 0.038, 0.075, { Top = 0.034, Bevel = 0.006 })
-	for finger = 0, 3 do
-		local root = CFrame.new(-0.033 + finger * 0.022, 0.045, 0) * CFrame.Angles(math.rad(18 + finger * 9), 0, math.rad(7 - finger * 5))
-		Shape.Tank(batch, "Cloth", root * CFrame.new(0, 0.02, 0), 0.0115, 0.052, 10)
-		Shape.Tank(batch, "Cloth", root * CFrame.new(0, 0.038, 0) * CFrame.Angles(math.rad(34 + finger * 6), 0, 0) * CFrame.new(0, 0.018, 0), 0.0105, 0.046, 10)
-	end
-	Shape.Tank(batch, "Cloth", CFrame.new(-0.048, 0.0, 0.01) * CFrame.Angles(math.rad(20), 0, math.rad(46)) * CFrame.new(0, 0.022, 0), 0.0125, 0.066, 10)
-	return placed(parent, batch, "InnerGlove", { Cloth = Color3.fromRGB(150, 152, 150) })
 end
 
 -- Dust ------------------------------------------------------------------------------------
@@ -254,10 +253,6 @@ function Adrift.Build(parent: Instance, origin: CFrame, jobs: { () -> () })
 	thing(pen, {
 		[6] = { At = turned(-0.44, 1.74, 1.62, 20, 10, 64), Go = v(0.014, -0.004, 0.01), Axis = v(0.3, 0.4, 0.9), Turn = 13 },
 		[7] = { At = turned(-0.05, 1.62, -2.7, 60, 10, 30), Go = v(0.02, 0.01, 0.01), Axis = v(0.9, 0.1, 0.3), Turn = 26 },
-	})
-	thing(glove, {
-		[6] = { At = turned(-0.12, 0.92, 0.5, 40, 30, 50), Go = v(0.012, 0.014, 0.02), Axis = v(0.7, 0.3, 0.5), Turn = 8 },
-		[7] = { At = turned(0.35, 1.66, -4.7, 20, -40, 120), Go = v(-0.014, -0.02, 0.03), Axis = v(0.2, 0.8, 0.5), Turn = 18 },
 	})
 	thing(tape, {
 		[6] = { At = turned(0.28, 1.78, -1.1, 50, 0, 24), Go = v(-0.02, -0.01, 0.03), Axis = v(0.4, 0.2, 0.9), Turn = 22 },
