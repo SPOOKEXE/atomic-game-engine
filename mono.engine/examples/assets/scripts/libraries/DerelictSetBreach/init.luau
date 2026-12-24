@@ -1,0 +1,277 @@
+--!strict
+-- The set "Breach" of the Derelict film, shots 10 to 13: a torn hull over the night side,
+-- and sixty metres beside it a small workshop. Neither sees the other.
+--
+-- Each place has a frame of its own that leans against the world. Nothing hangs or falls
+-- here, so nobody can tell, and it lifts the edge of the planet, which is 20 degrees below
+-- level, into the picture of a camera that looks straight along the floor.
+local Crate = require(script.Crate)
+local Forms = require(script.Forms)
+local Hull = require(script.Hull)
+local Kit = require(script.Parent.DerelictKit)
+local Robot = require(script.Robot)
+local Shop = require(script.Shop)
+local Types = require(script.Parent.DerelictShow.Types)
+
+local v = Vector3.new
+local at, turned = CFrame.new, CFrame.Angles
+local rad = math.rad
+
+local HULL = turned(rad(-10), 0, 0)
+-- Leans the way the cameras of the workshop look, through the porthole on the left.
+local SHOP = at(60, 0, 0) * CFrame.fromAxisAngle(v(0.72, 0, -0.69).Unit, rad(-13))
+
+-- Shot 10: the astronaut stands at the end of the ledge and looks out to +X.
+local GUIDE = at(1.62, 0.97, -1.92) * turned(0, rad(-90), 0)
+-- Shot 11: along the rail. The pace is that of the clip.
+local WALK_FROM, PACE = v(0.63, 0.97, -2.6), 0.72
+local WALK_SECONDS = 5
+-- Shots 12 and 13: at the bench.
+local FIT = at(0, 0.97, 0)
+local READ = at(-0.1, 0.97, 0.06) * turned(0, rad(-12), 0)
+
+-- Seconds of shot 12 at which the chip is let go, and after which the robot wakes.
+local WAKES = 3.3
+
+-- A camera key in the frame of one of the places, with the roll that keeps its floor level.
+local function key(place: CFrame, moment: number, eye: Vector3, aim: Vector3, fov: number, roll: number?, focus: number?): Types.CameraKey
+	local from, to = place:PointToWorldSpace(eye), place:PointToWorldSpace(aim)
+	local plain = CFrame.lookAt(from, to)
+	local up = place.YVector
+	local lean = math.deg(math.atan2(up:Dot(plain.RightVector), up:Dot(plain.UpVector)))
+	return { At = moment, Eye = from, Aim = to, Fov = fov, Roll = lean + (roll or 0), Focus = focus }
+end
+
+local origin = CFrame.identity
+local lamps: Hull.Lamps? = nil
+local shop: Shop.Shop? = nil
+-- One crate with its cable for each of shots 10 and 11. The engine blends a part between two
+-- ticks, so one that jumped at the cut would streak across the first frame.
+type Load = { Shot: number, Parts: { [BasePart]: CFrame }, Cable: BasePart, Hoist: Vector3 }
+local loads: { Load } = {}
+local drifting: { { Part: BasePart, From: CFrame, Way: Vector3, Spin: Vector3 } } = {}
+-- What the suit's library says, or a push of the same size without it.
+local pushed: (seconds: number) -> number = function(seconds)
+	return 0.17 * math.clamp((seconds - 1.2) / 2.4, 0, 1)
+end
+
+-- The middle of the crate before it is pushed. The palm is 0.5 ahead of the hips.
+local CRATE_AT = GUIDE * at(0.12, 0.33, -0.5 - Crate.SIZE.X / 2)
+
+local function crateAt(shot: number, seconds: number): CFrame
+	if shot == 11 then
+		return at(3.5, 1.5, -9.4) * at(0, math.sin(seconds * 0.6) * 0.05, -seconds * 0.05) * turned(0.1, 0.7 + seconds * 0.05, 0.12)
+	end
+	-- It turns slowly about its cable, and goes on after the hand has let go of it.
+	local on = pushed(seconds) + math.max(0, seconds - 3.6) * 0.07
+	local turn = 0.1 * math.max(0, seconds - 0.8)
+	return CRATE_AT * at(0, 0.02 * math.sin(seconds * 1.1), -on) * turned(0, rad(90) + 0.12 + turn, 0) * turned(0.02 * math.sin(seconds * 0.9), 0, 0.025 * math.sin(seconds * 0.7 + 1))
+end
+
+-- Small wreckage adrift beyond the tear, never where it would cross a face or a lamp.
+local function debris(parent: Instance)
+	local random = Random.new(1406)
+	local model = Instance.new("Model")
+	model.Name = "Debris"
+	model.Parent = parent
+	for index = 1, 34 do
+		local batch = Kit.Batch(0.6, 900 + index)
+		local near = index <= 12
+		local size = random:NextNumber(0.03, if near then 0.12 else 0.42)
+		if index % 5 == 0 then
+			Forms.Crumple(batch, "Foil", CFrame.identity, size, size * 1.3, size * 0.12)
+		else
+			Forms.Shard(batch, "White", "Burnt", CFrame.identity, size, size * random:NextNumber(0.3, 0.8), 0.006)
+		end
+		local place: Vector3 = if near
+			then v(random:NextNumber(2.7, 5), random:NextNumber(0, 3.2), random:NextNumber(-6, 0))
+			else v(random:NextNumber(4, 11), random:NextNumber(-3, 5), random:NextNumber(-22, -5))
+		local from = HULL * at(place) * turned(random:NextNumber(0, 6), random:NextNumber(0, 6), 0)
+		for _, part in Forms.Put(batch, model, origin * from, { Shadow = false, Name = "Debris" }) do
+			table.insert(drifting, {
+				Part = part,
+				From = from * (origin * from):ToObjectSpace(part.CFrame),
+				Way = Forms.Anywhere(random) * random:NextNumber(0.01, 0.05),
+				Spin = Forms.Anywhere(random) * random:NextNumber(0.05, 0.4),
+			})
+		end
+	end
+end
+
+-- Tells the astronaut's clips where the things they touch stand, when that library is there.
+local function touch(robot: Robot.Robot)
+	local module = script.Parent:FindFirstChild("DerelictAstronaut")
+	if module == nil then
+		return
+	end
+	local astronaut = require(module :: any) :: any
+	pushed = astronaut.Pushed
+	local guide = origin * HULL * GUIDE
+	astronaut.Places("GuideCrate", {
+		-- The thick rail across the ledge, which runs the way the astronaut looks.
+		Rail = guide * at(-0.36, 0.1, -0.2) * turned(0, rad(-90), 0),
+	})
+	astronaut.Places("FitChip", {
+		Slot = robot.Origin * Robot.SLOT * turned(0, 0, math.pi),
+		-- Flat on the robot's left cheek, fingers ahead.
+		Steady = robot.Origin * CFrame.fromMatrix(v(-0.225, 0.165, 0.03), v(0, -0.3, -0.95).Unit, v(-1, 0, 0)),
+	})
+end
+
+local function build(parent: Instance, frame: CFrame)
+	origin = frame
+	lamps = Hull.Build(parent, frame * HULL)
+	for shot, hoist in { [10] = v(3.1, 5.2, -3.4), [11] = v(3.6, 5.4, -10.2) } do
+		local place = frame * HULL * crateAt(shot, 0)
+		local rests: { [BasePart]: CFrame } = {}
+		for _, part in Crate.Build(parent, place) do
+			rests[part] = place:ToObjectSpace(part.CFrame)
+		end
+		-- The cable is a metre long, and the step stretches it from the crate to its hoist.
+		local thread = Kit.Batch(1, 5)
+		Kit.Shape.Pipe(thread, "Metal", { v(0, -0.5, 0), v(0, 0.5, 0) }, 0.005, { Sides = 8 })
+		local cable = Forms.Put(thread, parent, place, { Name = "Cable" }).Metal
+		table.insert(loads, { Shot = shot, Parts = rests, Cable = cable, Hoist = hoist })
+	end
+	debris(parent)
+	task.wait()
+	local built = Shop.Build(parent, frame * SHOP)
+	shop = built
+	touch(built.Robot)
+end
+
+-- How bright the eyes are: they catch twice, go out, and then come up.
+local function waking(seconds: number): number
+	local t = seconds - WAKES
+	if t < 0 then
+		return 0
+	elseif t < 0.09 then
+		return 0.55
+	elseif t < 0.26 then
+		return 0.02
+	elseif t < 0.34 then
+		return 0.8
+	elseif t < 0.62 then
+		return 0.05
+	end
+	return math.min(1, 0.25 + (t - 0.62) * 1.7) * (1 + 0.05 * math.sin(t * 31) * math.exp(-t))
+end
+
+local function step(shot: number, seconds: number)
+	local hull, room = lamps, shop
+	if hull == nil or room == nil then
+		return
+	end
+	local outside = shot <= 11
+	for index, lamp in hull.Foot do
+		lamp.Enabled = outside
+		-- The third is loose and dips now and then.
+		local dip = if index == 3 then math.max(0, math.sin(seconds * 2.3) * math.sin(seconds * 7.1) - 0.55) * 1.4 else 0
+		lamp.Brightness = 2.6 * (1 - dip)
+	end
+	for _, lamp in hull.Far do
+		lamp.Enabled = outside
+	end
+	for _, lamp in room.Lights do
+		lamp.Enabled = not outside
+	end
+	if outside then
+		for _, load in loads do
+			local shown = load.Shot == shot
+			load.Cable.Visible = shown
+			local place = origin * HULL * crateAt(load.Shot, if shown then seconds else 0)
+			for part, rest in load.Parts do
+				part.Visible = shown
+				part.CFrame = place * rest
+			end
+			local low = place:PointToWorldSpace(Crate.RING + v(0, 0.1, 0))
+			local high = (origin * HULL):PointToWorldSpace(load.Hoist)
+			load.Cable.CFrame = CFrame.lookAt((low + high) / 2, high, Vector3.xAxis) * turned(rad(-90), 0, 0)
+			load.Cable.Size = v(0.01, (high - low).Magnitude, 0.01)
+		end
+		for _, piece in drifting do
+			local spin = piece.Spin * seconds
+			piece.Part.CFrame = origin * (piece.From + piece.Way * seconds) * turned(spin.X, spin.Y, spin.Z)
+		end
+		for _, eye in room.Robot.Eyes do
+			eye.Beam.Enabled = false
+		end
+		room.Robot.Glow.Enabled = false
+		return
+	end
+	for _, eye in room.Robot.Eyes do
+		eye.Beam.Enabled = true
+	end
+	room.Robot.Glow.Enabled = true
+	if shot == 12 then
+		local awake = waking(seconds)
+		Robot.Look(room.Robot, nil, 0, awake, if seconds > WAKES - 0.15 then 1 else 0.12)
+	else
+		room.Robot.Chip.CFrame = room.Robot.Origin * Robot.SLOT
+	end
+end
+
+-- In shot 13 the robot looks up at the visor, once the arm is up.
+local function follow(shot: number, seconds: number, figure: Types.Figure)
+	local room = shop
+	if shot ~= 13 or room == nil then
+		return
+	end
+	local t = math.clamp((seconds - 1.0) / 0.7, 0, 1)
+	local face = if (figure :: any).At ~= nil
+		then (figure :: any):At("Visor").Position
+		else (origin * SHOP * READ):PointToWorldSpace(v(0, 0.78, 0))
+	Robot.Look(room.Robot, face, t * t * (3 - 2 * t), 1, 1)
+end
+
+local BREACH: Types.SetModule = {
+	Name = "Breach",
+	Build = build,
+	Step = step,
+	Follow = follow,
+	Held = function(shot: number): { [string]: BasePart }
+		local held: { [string]: BasePart } = {}
+		if shot == 12 and shop ~= nil then
+			held.Chip = shop.Robot.Chip
+		end
+		return held
+	end,
+	Shots = {
+		{
+			Id = 10, Seconds = 5, Look = "BreachNight",
+			Keys = {
+				key(HULL, 0, v(1.75, 2.0, 2.1), v(2.05, 1.05, -2.3), 48, 1.5, 4.2),
+				key(HULL, 1, v(2.05, 1.9, 1.6), v(2.35, 1.05, -2.4), 48, 0, 4),
+			},
+			Cues = { { At = 0, Clip = "GuideCrate", From = HULL * GUIDE } },
+		},
+		{
+			Id = 11, Seconds = 5, Look = "BreachNight",
+			Keys = {
+				key(HULL, 0, v(0.3, 1.75, 0.1), v(1.35, 1.0, -7), 50, 0, 3),
+				key(HULL, 1, v(0.2, 1.7, -2.6), v(1.75, 0.95, -10), 50, 0, 3.6),
+			},
+			Cues = {
+				{ At = 0, Clip = "RailWalk", From = HULL * at(WALK_FROM), To = HULL * at(WALK_FROM - v(0, 0, PACE * WALK_SECONDS)) },
+			},
+		},
+		{
+			Id = 12, Seconds = 6.6, Look = "Workbench",
+			Keys = {
+				key(SHOP, 0, v(0.86, 1.62, 0.3), v(-0.02, 1.2, -0.44), 40, 0, 1.0),
+				key(SHOP, 1, v(0.74, 1.52, 0.2), v(0.02, 1.18, -0.44), 40, 0, 0.9),
+			},
+			Cues = { { At = 0, Clip = "FitChip", From = SHOP * FIT } },
+		},
+		{
+			Id = 13, Seconds = 5, Look = "Workbench",
+			Keys = {
+				key(SHOP, 0, v(-0.5, 1.84, 0.3), v(0.0, 1.38, -0.34), 42, 0, 0.62),
+				key(SHOP, 1, v(-0.42, 1.8, 0.2), v(0.02, 1.38, -0.36), 42, 0, 0.56),
+			},
+			Cues = { { At = 0, Clip = "ReadWrist", From = SHOP * READ } },
+		},
+	},
+}
+
+return BREACH
