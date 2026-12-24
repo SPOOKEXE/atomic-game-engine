@@ -83,8 +83,8 @@ Plates Plating(vec2 p, float part, float burnt, vec3 normal, vec3 at) {
 	vec3 fine = mix(vec3(0.5), texture(grime, p / 3.7).rgb, near);
 
 	// Seams of three strengths, so that the grid is not a grid.
-	float strong = 0.018 + 0.05 * pow(Dice(vec3(column, row, part + 5.0)), 3.0);
-	float seam = max(Cover(offX, strong, wide.x), Cover(offY, 0.022, wide.y));
+	float strong = 0.028 + 0.07 * pow(Dice(vec3(column, row, part + 5.0)), 2.0);
+	float seam = max(Cover(offX, strong, wide.x), Cover(offY, 0.034, wide.y));
 	float wear = mid.g * 0.62 + fine.g * 0.38;
 	// Dirt creeps out of a seam where the hull is dirty.
 	float dirty = smoothstep(0.42, 0.72, broad.r);
@@ -92,18 +92,19 @@ Plates Plating(vec2 p, float part, float burnt, vec3 normal, vec3 at) {
 	float creep = 0.012 + 0.09 * wear * dirty, spread = creep + 0.25 * pixel * pixel;
 	float halo = exp(-off * off / spread) * sqrt(creep / spread) * (0.25 + 0.75 * dirty);
 
-	vec3 colour = mix(vec3(0.535, 0.518, 0.480), vec3(0.625, 0.610, 0.570), sqrt(tone));
-	if (kind > 0.93) colour *= vec3(0.84, 0.86, 0.88);
-	colour *= mix(1.0, 0.80, smoothstep(0.40, 0.75, broad.g));
+	vec3 colour = mix(vec3(0.440, 0.424, 0.390), vec3(0.625, 0.610, 0.570), sqrt(tone));
+	if (kind > 0.90) colour *= vec3(0.74, 0.77, 0.80);
+	colour *= mix(1.0, 0.72, smoothstep(0.40, 0.75, broad.g));
 	colour = mix(colour, colour * vec3(0.80, 0.70, 0.55), smoothstep(0.50, 0.85, mid.r) * 0.75);
 	colour *= 0.94 + 0.12 * fine.r;
-	colour = mix(colour, vec3(0.10, 0.082, 0.062), halo * 0.55);
+	colour = mix(colour, vec3(0.10, 0.082, 0.062), halo * 0.7);
 
 	// Rust eats outwards from the seams, in a few places only.
-	float place = smoothstep(0.54, 0.74, broad.b);
-	float eaten = wear * 1.25 + place * 0.10;
+	float place = smoothstep(0.52, 0.68, broad.b);
+	// How far it got, in patches of a metre or two: up to a forearm here and nothing beside it.
+	float eaten = 0.44 + (wear - 0.5) * 2.4 + place * 0.14;
 	// Far off it is a line along the seam that covers its share of the pixel.
-	float bite = mix(smoothstep(0.40, 0.56, eaten - off * 2.4), Cover(off, max(eaten - 0.48, 0.0) / 2.4, pixel), smoothstep(0.08, 0.3, pixel));
+	float bite = mix(smoothstep(0.40, 0.56, eaten - off * 1.3), Cover(off, clamp(eaten - 0.48, 0.0, 0.5) / 1.3, pixel), smoothstep(0.08, 0.3, pixel));
 	float rust = place * bite;
 	vec3 rusty = mix(vec3(0.030, 0.011, 0.007), vec3(0.135, 0.034, 0.014), fine.b * 0.6 + mid.b * 0.4);
 	colour = mix(colour, rusty, rust * 0.92);
@@ -111,6 +112,10 @@ Plates Plating(vec2 p, float part, float burnt, vec3 normal, vec3 at) {
 	float run = smoothstep(0.52, 0.8, texture(grime, vec2(p.y / 2.6, p.x / 41.0)).r) * smoothstep(0.40, 0.60, broad.b);
 	run = mix(run, 0.25 * smoothstep(0.40, 0.60, broad.b), smoothstep(0.15, 0.7, pixel));
 	colour = mix(colour, vec3(0.14, 0.085, 0.045), run * 0.5);
+	// Broad streaks of old dirt across the tread, for the eye that is too far off for the thin ones.
+	float streak = smoothstep(0.52, 0.78, texture(grime, vec2(p.y / 11.0, p.x / 71.0) + part * 0.21).r);
+	streak = mix(streak, 0.3, smoothstep(0.6, 2.2, pixel)) * (0.35 + 0.65 * dirty);
+	colour = mix(colour, colour * vec3(0.52, 0.45, 0.36), streak * 0.7);
 
 	float rough = 0.46 + 0.16 * tone + 0.14 * dirty + 0.3 * rust + (fine.g - 0.5) * 0.2;
 	float metal = 0.0;
