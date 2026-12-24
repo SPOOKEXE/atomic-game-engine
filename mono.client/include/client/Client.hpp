@@ -3,6 +3,7 @@
 // Client-owned window, renderer, event loop and frame state.
 
 #include <engine/assets/ContentPolicy.hpp>
+#include <engine/assets/DeliveryProfile.hpp>
 #include <engine/assets/Signature.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/audio/Device.hpp>
@@ -353,6 +354,19 @@ namespace client {
 		// @return `false` when sources were configured and are unusable.
 		bool BuildContentClient(ContentSession &content);
 
+		// Builds a delivery client that reads only the assets shipped with the
+		// program, for a session nobody has given a source or a publisher key yet.
+		// `BuildContentClient` replaces it once there is one.
+		void BuildPackagedClient(ContentSession &content);
+
+		// The profile `--content-profile` asks for, `Base` for a word it does not know.
+		engine::assets::DeliveryProfile ChosenContentProfile() const;
+
+		// Puts a new delivery client into a session, which then asks for everything
+		// again.
+		void
+		InstallContentClient(ContentSession &content, std::unique_ptr<engine::delivery::AssetClient> built);
+
 		// Whether a server may still say where content is.
 		//
 		// **What makes a missing publisher key "not yet" rather than "never".**
@@ -429,10 +443,11 @@ namespace client {
 		// Lets one world's copy of an asset go. Naming it again fetches it again.
 		void ReleaseAsset(ContentSession &content, engine::core::Name name, engine::core::Name owner);
 
-		// Records which image slots name image graphs before the catalogue is
-		// ready. A script-authored graph needs no catalogue, so it should draw
-		// even when the content origin never answers.
-		void RecordGraphReferences(ContentSession &content, std::span<const engine::world::WorldId> worlds);
+		// Records which image slots name image graphs, and asks for the packaged
+		// assets a world names, before the catalogue is ready. Neither needs a
+		// catalogue, so both should draw even when the content origin never answers.
+		void
+		RequestOriginFreeContent(ContentSession &content, std::span<const engine::world::WorldId> worlds);
 
 		// Asks for one asset, once.
 		//
@@ -1257,6 +1272,9 @@ namespace client {
 			};
 			std::unique_ptr<ContentLink> Relay;
 			std::unique_ptr<engine::delivery::AssetClient> Client;
+			// Whether `Client` has no source and reads only shipped assets. What waits
+			// for a source then goes on waiting.
+			bool PackagedOnly = false;
 			std::unique_ptr<ProceduralContent> Procedural = std::make_unique<ProceduralContent>();
 			std::string RelayName;
 			std::vector<engine::delivery::Source> OfferedSources;
@@ -1301,8 +1319,8 @@ namespace client {
 			};
 			std::unordered_map<uint64_t, AppliedGraph> AppliedGraphs;
 			std::unordered_map<uint32_t, uint64_t> ScannedAtRevision;
-			// Revision each world's image graph references were recorded at while
-			// the catalogue was not ready yet. Kept apart from ScannedAtRevision so
+			// Revision each world's image graph references and packaged assets were
+			// collected at while the catalogue was not ready yet. Kept apart from ScannedAtRevision so
 			// the full demand scan still runs once the catalogue is ready.
 			std::unordered_map<uint32_t, uint64_t> GraphScannedAtRevision;
 			std::vector<engine::core::Name> Wanted;

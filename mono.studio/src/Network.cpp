@@ -35,6 +35,7 @@
 #include <engine/assets/Manifest.hpp>
 #include <engine/assets/Material.hpp>
 #include <engine/assets/Mesh.hpp>
+#include <engine/assets/Packaged.hpp>
 #include <engine/assets/Shader.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Bytes.hpp>
@@ -275,6 +276,7 @@ namespace studio {
 		// its own set for this reason when it rebuilds; the editor did not.
 		ContentAsked.clear();
 		ContentScannedAtRevision.clear();
+		GraphScannedAtRevision.clear();
 		ContentPending.clear();
 		ContentIssued.clear();
 		ContentAssetProfiles.clear();
@@ -291,6 +293,10 @@ namespace studio {
 				Content.PublisherKey.empty()
 					? "no publisher key - nothing can be fetched, because nothing could be verified"
 					: "no usable read source - check the addresses and that a row is enabled";
+			// What ships with the program needs neither.
+			engine::delivery::DeliverySettings shipped;
+			shipped.Packaged = settings.Packaged;
+			ContentClient = engine::delivery::MakeAssetClient(shipped);
 		}
 
 		// **The assets panel's tabs are the same list read a different way**, so
@@ -313,12 +319,16 @@ namespace studio {
 		ContentUploads = engine::delivery::MakeUploader(settings);
 	}
 
+	engine::delivery::AssetClient *Editor::SourcedContentClient() const {
+		return ContentClient && !ContentClient->Settings().Sources.empty() ? ContentClient.get() : nullptr;
+	}
+
 	void Editor::PumpAssetExport() {
 		if (!ActiveExportRequest) {
 			return;
 		}
 
-		PumpAssetGrounding(ExportAssetGrounding, ContentClient.get());
+		PumpAssetGrounding(ExportAssetGrounding, SourcedContentClient());
 		if (ExportAssetGrounding.State == AssetGroundingState::WaitingForCatalogue) {
 			ActiveExportPhase = ExportPhase::ValidateCatalogue;
 		} else if (ExportAssetGrounding.State == AssetGroundingState::Fetching) {
@@ -359,9 +369,9 @@ namespace studio {
 			}
 			DrainContent();
 		}
-		// Script-authored graphs need no origin, so their image slots are found even
-		// before (or without) a content catalogue.
-		if (!ContentRequested) CollectImageGraphReferences();
+		// Script-authored graphs and packaged assets need no origin, so they are found
+		// even before (or without) a content catalogue.
+		if (!ContentRequested) CollectOriginFreeContent();
 		(void)RefreshLiveImageGraphs();
 		PumpAssetExport();
 		PumpAssetImports();
@@ -557,6 +567,7 @@ namespace studio {
 					VisualResourceRevision++;
 					ContentMeshes++;
 					ContentScannedAtRevision.clear();
+					GraphScannedAtRevision.clear();
 					ContentResident.Remember(name, asset->Kind, asset->Root);
 
 					// **The sheets its submeshes name, recorded where they are
@@ -850,8 +861,8 @@ namespace studio {
 		wanted.resize(kept);
 	}
 
-	void Editor::CollectImageGraphReferences() {
-		ENGINE_PROFILE_CAT("content.demand.imagegraphs", engine::core::ProfileCategory::Images);
+	void Editor::CollectOriginFreeContent() {
+		ENGINE_PROFILE_CAT("content.demand.origin-free", engine::core::ProfileCategory::Assets);
 		Universe->EachWorld([this](engine::world::WorldId world) {
 			Universe->Enter(world, [this, world](engine::ecs::Store &store) {
 				const uint64_t revision = client::WantedContentRevision(store);
@@ -862,8 +873,13 @@ namespace studio {
 				client::CollectWantedContent(store, references);
 				auto &graphs = ImageGraphReferences[world.Index];
 				graphs.clear();
-				for (const auto name : references)
-					if (engine::imagegraph::IsReference(name.Text())) graphs.push_back(name);
+				for (const auto name : references) {
+					const std::string_view text = name.Text();
+					if (engine::imagegraph::IsReference(text)) graphs.push_back(name);
+					// Not counted per pump as the full scan does: the client bounds
+					// how much of the folder one pump reads.
+					if (engine::assets::IsPackagedName(text)) (void)RequestContentAsset(name);
+				}
 			});
 		});
 	}
@@ -1247,7 +1263,7 @@ namespace studio {
 	}
 
 	void Editor::DownloadAsset(const std::string &name) {
-		if (!ContentClient) {
+		if (SourcedContentClient() == nullptr) {
 			ContentStatus = "delivery is not configured - see the Content page in Preferences";
 			return;
 		}
@@ -1456,7 +1472,7 @@ namespace studio {
 
 		ImGui::SeparatorText("Downloading");
 
-		if (!ContentClient) {
+		if (SourcedContentClient() == nullptr) {
 			ImGui::TextColored(
 				ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled),
 				"not configured - Preferences > Content needs a publisher key and a readable source"

@@ -3314,8 +3314,9 @@ namespace studio {
 				BuildExportRequest(std::filesystem::path(PathBuffer), ExportChoices, requestReport);
 			AskingExportDestination = false;
 			if (PreparedExportRequest) {
-				PreparedExportPreflight =
-					PreflightExport(*PreparedExportRequest, *Universe, Content, ContentClient.get(), Active);
+				PreparedExportPreflight = PreflightExport(
+					*PreparedExportRequest, *Universe, Content, SourcedContentClient(), Active
+				);
 				AskingExportPreflight = true;
 			} else if (!requestReport.Findings.empty()) {
 				Say("export request: " + requestReport.Findings.front().Explanation, LogLevel::Error);

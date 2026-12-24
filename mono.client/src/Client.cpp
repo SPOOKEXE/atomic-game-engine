@@ -1487,8 +1487,8 @@ namespace client {
 		// missing key here is "not yet" rather than "never". Refusing to start
 		// would make redirect mode unreachable for exactly the deployment it is
 		// for: a player who was given an address and nothing else. Nothing is
-		// fetched in the meantime - `ContentState->Client` stays null until a key exists -
-		// so the trust boundary is unchanged.
+		// fetched in the meantime - `PumpContent` makes a client with no source, which
+		// reads only what ships with the program - so the trust boundary is unchanged.
 		if (Settings.ContentPublisherKey.empty() && ExpectsServerContent()) {
 			ENGINE_INFO("content: waiting for the server to name a publisher key");
 			return true;

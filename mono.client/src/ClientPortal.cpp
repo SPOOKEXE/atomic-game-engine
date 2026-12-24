@@ -2,6 +2,7 @@
 #include "PortalReadiness.hpp"
 #include "RouteEndpoint.hpp"
 
+#include <engine/assets/Packaged.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/game/ViewerLocale.hpp>
@@ -1299,8 +1300,13 @@ namespace client {
 				evidence.RequiredAssetRevision = scanned->second;
 				evidence.ResidentAssetRevision = evidence.AssetsResident ? scanned->second : 0;
 			}
-			const bool nothingPublished = next.Content->Client && next.Content->Client->Exhausted();
-			if (!next.Content->Client || nothingPublished) {
+			const bool sourced = next.Content->Client && !next.Content->PackagedOnly;
+			const bool nothingPublished = sourced && next.Content->Client->Exhausted();
+			if (!sourced || nothingPublished) {
+				// Packaged files need no source, so the world waits until they are read. A
+				// session without a client has not looked at the world yet.
+				const bool reading =
+					!next.Content->Client || !next.Content->Pending.empty() || !next.Content->Issued.empty();
 				// Embedded images must reach owner-scoped residency before adoption;
 				// no external origin is needed to upload their replicated pixels.
 				Universe_->Enter(next.World, [&](ecs::Store &store) {
@@ -1316,6 +1322,7 @@ namespace client {
 						CollectWantedContent(store, wanted);
 						next.UndeliverableAssetNames = static_cast<size_t>(
 							std::count_if(wanted.begin(), wanted.end(), [&](core::Name name) {
+								if (assets::IsPackagedName(name.Text())) return false;
 								// Like a name the catalogue lacks, one that no source can
 								// answer is drawn as missing and holds nobody back.
 								if (nothingPublished &&
@@ -1327,7 +1334,8 @@ namespace client {
 						next.EmptyContentDemandRevision = revision;
 						next.EmptyContentResourceRevision = resourceRevision;
 					}
-					(void)ApplyAssetlessReadiness(evidence, revision, next.UndeliverableAssetNames);
+					if (!reading)
+						(void)ApplyAssetlessReadiness(evidence, revision, next.UndeliverableAssetNames);
 				});
 			}
 		}

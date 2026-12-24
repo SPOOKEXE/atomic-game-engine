@@ -110,7 +110,7 @@ namespace client {
 			ENGINE_WARN("client: {} inputs were lost at the border", carried.size());
 
 		// What sends over the old connection goes before it does.
-		const bool delivered = ContentState->Client != nullptr;
+		const bool delivered = ContentState->Client != nullptr && !ContentState->PackagedOnly;
 		ContentState->Client.reset();
 		ContentState->Relay.reset();
 		Discovery.reset();

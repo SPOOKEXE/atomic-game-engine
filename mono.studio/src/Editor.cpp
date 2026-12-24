@@ -6027,7 +6027,7 @@ namespace studio {
 			return false;
 		}
 		const ExportPreflight preflight =
-			PreflightExport(request, *Universe, Content, ContentClient.get(), Active);
+			PreflightExport(request, *Universe, Content, SourcedContentClient(), Active);
 		if (!preflight.Validation.Passed()) {
 			Say("export preflight has blocking findings", LogLevel::Error);
 			return false;

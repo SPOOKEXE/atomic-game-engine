@@ -3601,9 +3601,10 @@ namespace studio {
 		// Rebuilds live graph state after content or input revisions change.
 		bool RefreshLiveImageGraphs();
 		// Records image graph references without a content catalogue, for graphs that
-		// need no origin. Gated on each world's content revision like the full scan.
-		void CollectImageGraphReferences();
-		// Content revision each world last had its graph references collected at.
+		// need no origin, and asks for the packaged assets the worlds name, which need
+		// none either. Gated on each world's content revision like the full scan.
+		void CollectOriginFreeContent();
+		// Content revision each world last had that collected at.
 		std::unordered_map<uint32_t, uint64_t> GraphScannedAtRevision;
 
 		// Last content-reference revision scanned per open world. This is a
@@ -7628,11 +7629,14 @@ namespace studio {
 
 		// The editor's own delivery client, built from `Content`.
 		//
-		// **Absent when the settings are not valid**, which is an ordinary
-		// state and not an error: an editor with no publisher key configured
-		// has a source list and no trust, and nothing should be fetched through
-		// it - `MakeAssetClient` is the one that refuses.
+		// **Without sources when the settings are not valid**, which is an ordinary
+		// state and not an error: an editor with no publisher key configured has a
+		// source list and no trust, so it reads only the assets shipped with the
+		// program.
 		std::unique_ptr<engine::delivery::AssetClient> ContentClient;
+
+		// The same client when it has sources to fetch from, else nullptr.
+		engine::delivery::AssetClient *SourcedContentClient() const;
 
 		// The other direction. Absent when no source has the write role.
 		//

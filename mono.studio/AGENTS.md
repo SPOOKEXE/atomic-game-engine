@@ -74,6 +74,8 @@ call `Enter` from a tree node.
 - Feed no raw per-frame counter into always-visible text. It turns an idle window into a write every frame. Report an
   inactive source as `n/a`, not as a hit.
 - Content demand uses the client's revision gate and name deduplication. Never walk every open world per frame.
+- `demoassets/` names resolve with no source open. Code that lists, exports or previews a store asks
+  `SourcedContentClient()`, which is null then.
 
 ## ImGui traps
 
