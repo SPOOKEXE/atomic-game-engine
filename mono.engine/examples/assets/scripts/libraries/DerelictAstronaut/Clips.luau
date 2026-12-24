@@ -327,7 +327,7 @@ end
 -- The fist on an upright stick: thumb up, the back of the hand outward.
 local function StickPlace(sign: number): CFrame
 	local back = v(sign, 0.22, 0.05).Unit
-	return Hand(v(sign * 0.25, 0.11, -0.42), v(-sign * 0.16, 0.05, -1), back)
+	return Hand(v(sign * 0.37, 0.25, -0.53), v(-sign * 0.16, 0.05, -1), back)
 end
 local STICKS = { LeftStick = StickPlace(-1), RightStick = StickPlace(1) }
 

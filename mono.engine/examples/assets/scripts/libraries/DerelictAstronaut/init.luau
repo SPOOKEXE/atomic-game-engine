@@ -28,7 +28,7 @@
 -- GripRail      5 s   feet down; the right hand takes Rail (0.20, 0.10, -0.44), a bar across, by
 --                     1.0 s; from 2.2 s the head goes up to about 25 degrees.
 -- Fly           5 s   seated, seat under the hips, boots 0.5 under and 0.5 ahead of them; LeftStick
---                     and RightStick (+-0.25, 0.11, -0.42), upright grips. `Astronaut.Stick(clip,
+--                     and RightStick (+-0.37, 0.25, -0.53), upright grips. `Astronaut.Stick(clip,
 --                     side, seconds)` is the tilt of a stick about a foot 0.12 under the grip.
 -- FlyLean       5 s   the same, and leans to the glass from 0.5 to 2.6 s.
 -- CatchPhoto    5 s   adrift; Photo (0.10, 0.47, -0.62) is the middle of the picture as it hangs in

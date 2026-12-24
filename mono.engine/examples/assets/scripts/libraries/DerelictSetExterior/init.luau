@@ -37,14 +37,15 @@ local TEAR_HIGH, TEAR_LOW = -31.5, -78
 local PORT = Head.Port
 local FLIGHTS: { [number]: { From: CFrame, To: CFrame, Clip: string, Title: string, Pace: number } } = {
 	[4] = {
-		From = CFrame.lookAt(PORT + v3(7, 15, 140), PORT + v3(-3, 4, 0)),
-		To = CFrame.lookAt(PORT + v3(4, 10, 108), PORT + v3(-1, 2, 0)),
+		-- The nose stands up a little in both, so the station lies in the middle of the glass and not
+		-- at its top for a camera that also sees the hands.
+		From = CFrame.lookAt(PORT + v3(7, 15, 140), PORT + v3(-3, 27, 0)),
+		To = CFrame.lookAt(PORT + v3(4, 10, 108), PORT + v3(-1, 20, 0)),
 		Clip = "Fly", Title = "KR-209 / MOTH 6", Pace = 6.6,
 	},
 	[5] = {
-		-- The nose stands up a little, so the port lies in the middle of the glass and not at its top.
-		From = C(PORT + v3(0.6, 0.4, 48)) * CFrame.Angles(rad(9), rad(0.6), 0),
-		To = C(PORT + v3(0.1, -0.9, 2)) * CFrame.Angles(rad(9), 0, 0),
+		From = C(PORT + v3(0.6, 0.4, 48)) * CFrame.Angles(rad(14), rad(0.6), 0),
+		To = C(PORT + v3(0.1, -0.9, 2)) * CFrame.Angles(rad(14), 0, 0),
 		Clip = "FlyLean", Title = "CORRIDOR LIMIT 10.0", Pace = 9.2,
 	},
 }
@@ -394,17 +395,19 @@ local Exterior: Types.SetModule = {
 		},
 		{
 			Id = 4, Seconds = 5, Look = "CockpitDay",
-			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, v3(0.5, 1.14, 0.64), v3(0.48, 1.13, 0.59), v3(-0.02, 0.62, -0.8), v3(-0.02, 0.62, -0.8), 58, 1.3, 0),
+			Keys = aboard(FLIGHTS[4].From, FLIGHTS[4].To, v3(0.21, 1.33, 0.6), v3(0.17, 1.32, 0.52), v3(-0.02, 0.62, -0.8), v3(-0.02, 0.62, -0.8), 62, 1.3, 0),
 			Cues = { { At = 0, Clip = "Fly", From = FLIGHTS[4].From, To = FLIGHTS[4].To } },
 		},
 		{
 			Id = 5, Seconds = 5, Look = "CockpitTunnel",
-			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, v3(-0.36, 1.2, 0.68), v3(-0.34, 1.19, 0.62), v3(0.01, 0.67, -0.8), v3(0.01, 0.67, -0.8), 62, 1.3, 0),
+			Keys = aboard(FLIGHTS[5].From, FLIGHTS[5].To, v3(-0.3, 1.3, 0.55), v3(-0.44, 1.28, 0.44), v3(0.02, 0.62, -0.8), v3(0.02, 0.62, -0.8), 64, 1.3, 0),
 			Cues = { { At = 0, Clip = "FlyLean", From = FLIGHTS[5].From, To = FLIGHTS[5].To } },
 		},
 		{
+			-- From below, so that the station stands over the planet's edge. The turn of the look puts
+			-- the sun on that edge in the gap between the two far rings, clear of the title.
 			Id = 14, Seconds = 10, Look = "Sunrise",
-			Keys = drift(v3(172, 34, 214), v3(180, 36, 224), v3(14, -46, 0), v3(16, -46, 0), 46, 13),
+			Keys = drift(v3(14, -88, 345), v3(26, -86, 352), v3(-12, -24, 0), v3(-6, -24, 0), 47, 14),
 		},
 	},
 }

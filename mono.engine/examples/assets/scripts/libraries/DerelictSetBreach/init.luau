@@ -287,16 +287,18 @@ local BREACH: Types.SetModule = {
 		{
 			Id = 10, Seconds = 5, Look = "BreachNight",
 			Keys = {
-				key(HULL, 0, v(1.55, 1.95, 2.9), v(2.1, 1.42, -2.3), 46, 1.5, 5),
-				key(HULL, 1, v(1.85, 1.85, 2.3), v(2.35, 1.4, -2.4), 46, 0, 4.6),
+				-- Close to the crate, with the whole hull behind the one who guides it.
+				key(HULL, 0, v(0.9, 1.2, 0.6), v(2.4, 1.35, -2.6), 48, 0, 3.2),
+				key(HULL, 1, v(1.05, 1.25, 0.3), v(2.45, 1.36, -2.6), 48, 0, 3),
 			},
 			Cues = { { At = 0, Clip = "GuideCrate", From = HULL * GUIDE } },
 		},
 		{
 			Id = 11, Seconds = 5, Look = "BreachNight",
 			Keys = {
-				key(HULL, 0, v(0.3, 1.75, 0.1), v(1.35, 1.0, -7), 50, 0, 3),
-				key(HULL, 1, v(0.2, 1.7, -2.6), v(1.75, 0.95, -10), 50, 0, 3.6),
+				-- Out over the open edge at first, then along it into the hull.
+				key(HULL, 0, v(-1.2, 1.5, -1.5), v(2.4, 1.0, -3.5), 50, 0, 2.4),
+				key(HULL, 1, v(-1.35, 1.55, -2.4), v(2.5, 0.95, -6.2), 50, 0, 3.6),
 			},
 			Cues = {
 				{ At = 0, Clip = "RailWalk", From = HULL * at(WALK_FROM), To = HULL * at(WALK_FROM - v(0, 0, PACE * WALK_SECONDS)) },
@@ -313,8 +315,9 @@ local BREACH: Types.SetModule = {
 		{
 			Id = 13, Seconds = 5, Look = "Workbench",
 			Keys = {
-				key(SHOP, 0, READ:PointToWorldSpace(v(0.28, 0.77, -0.11)), READ:PointToWorldSpace(v(-0.08, 0.44, -0.32)), 31, 9, 0.43),
-				key(SHOP, 1, READ:PointToWorldSpace(v(0.25, 0.74, -0.14)), READ:PointToWorldSpace(v(-0.06, 0.44, -0.31)), 27, 9, 0.39),
+				-- Just ahead of the visor, which from beside it would fill the picture's edge.
+				key(SHOP, 0, READ:PointToWorldSpace(v(0.28, 0.76, -0.2)), READ:PointToWorldSpace(v(-0.05, 0.44, -0.35)), 31, 12, 0.45),
+				key(SHOP, 1, READ:PointToWorldSpace(v(0.25, 0.73, -0.22)), READ:PointToWorldSpace(v(-0.045, 0.435, -0.35)), 31, 12, 0.41),
 			},
 			Cues = { { At = 0, Clip = "ReadWrist", From = SHOP * READ } },
 		},
