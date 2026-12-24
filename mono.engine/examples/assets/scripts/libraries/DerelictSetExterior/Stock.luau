@@ -24,9 +24,10 @@ local shelf = Instance.new("Folder")
 shelf.Name = "DerelictExteriorStock"
 shelf.Parent = ReplicatedStorage
 
--- What the small machinery wears: one dark mass of bare metal in which one thing in ten is pale.
-local DARK = { "Metal", "Metal", "Black", "Metal", "Metal", "Black", "Metal", "Metal", "White", "Metal", "Black" }
-local BLOCKS = { "Metal", "Metal", "Metal", "Black", "Metal", "Metal", "Aluminium", "Metal", "Black", "White", "Metal" }
+-- What the small machinery wears: one mass of metal with a few dark things and a few paler ones.
+-- No white in it: from far off a block is a pixel, and white ones beside black ones sparkle.
+local DARK = { "Metal", "Metal", "Metal", "Metal", "Metal", "Black", "Metal", "Metal", "Aluminium", "Metal", "Black" }
+local BLOCKS = { "Metal", "Metal", "Metal", "Metal", "Metal", "Metal", "Aluminium", "Metal", "Black", "Aluminium", "Metal" }
 
 local Stock = { Triangles = 0, Placed = 0, Parts = 0, Runs = 0, Dark = DARK, Blocks = BLOCKS }
 

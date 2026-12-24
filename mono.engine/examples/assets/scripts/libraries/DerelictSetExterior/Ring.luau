@@ -136,7 +136,7 @@ local function dress(batch: Batch, from: number, degrees: number, track: boolean
 			local place = Ring.Frame(0, angle, RADIUS - random:NextNumber(6.4, 9), side * (WIDTH / 2 + 0.05))
 			local size = Vector3.new(random:NextNumber(0.25, 0.7), random:NextNumber(0.8, 2), random:NextNumber(0.8, 3.2))
 			Kit.Piece(batch)
-			S.Box(batch, if random:NextNumber() < 0.5 then "White" else "Metal", STAND:Inverse() * place, size, 0.06)
+			S.Box(batch, "White", STAND:Inverse() * place, size, 0.06)
 		end
 	end
 end
@@ -149,12 +149,13 @@ local function street(batch: Batch, from: number, degrees: number, scale: number
 	G.Cover(batch, floor, {
 		Scale = scale,
 		Density = 0.72,
-		Height = 0.62,
+		Height = 0.5,
 		Panels = Stock.Dark,
-		Blocks = { "Metal", "Metal", "Black", "Sage", "Metal", "Aluminium", "Metal", "Black", "Metal", "White" },
+		Blocks = { "Metal", "Metal", "Black", "Sage", "Metal", "Aluminium", "Metal", "Metal" },
 		Pipes = { "Metal", "Aluminium", "Rubber" },
 		Lamps = { "LampWhite", "LampAmber", "LampCold" },
-		LampChance = 0.6,
+		-- A lamp is a pixel from 400 m, so few of them, or the ring glitters.
+		LampChance = 0.28,
 	})
 end
 
@@ -165,7 +166,7 @@ function Ring.Sectors(wear: Wear): { Stock.Item }
 	local streets: { Stock.Item }, skins: { Stock.Item } = {}, {}
 	for kind = 1, 3 do
 		streets[kind] = Stock.Make("Street" .. kind, function(batch)
-			street(batch, 0, SECTOR / 2, 4.6)
+			street(batch, 0, SECTOR / 2, 5.6)
 		end, { Detail = 0.25, Seed = kind })
 		task.wait()
 		skins[kind] = Stock.Make("Skin" .. kind, function(batch)
