@@ -3,7 +3,10 @@
 -- vertex carries. Cloth, glove leather, rubber, anodised ring, painted shell and the gold visor.
 --
 -- Everything is worked out on the uncut cloth (Attribute1), so weave, stains and wear stay put when
--- the suit bends. Fine bumps go flat with distance, so a far figure does not shimmer.
+-- the suit bends. Fine bumps go flat with distance, so a far figure does not shimmer. The glove's
+-- joints, seams and rubber are drawn from the bones of the open hand, so they need no triangles.
+
+local Rig = require(script.Parent.Rig)
 
 local Suit = {}
 
@@ -24,21 +27,34 @@ Suit.Surfaces = {
 	Strap = 10,
 	Lamp = 11,
 	Copper = 12,
+	Label = 13, -- printed: place on the wrist picture, and 1 for red under the print, 0 for black
+	Red = 14,
 }
 
--- Added to the surface number of whatever belongs to an arm, from the shoulder to the glove.
-Suit.ARM = 32
+-- The share of the wrist picture's height that its two pages take (`Screen.luau` draws it).
+Suit.PAGES = 384 / 448
+-- How wide a knuckle pad is, in radii of its finger.
+Suit.PAD_WIDTH = 1.62
 
 local SOURCE = [[
 #include "engine/look"
 #pragma parameter float torch = 0
 #pragma parameter float page = 0
 #pragma parameter float painted = 1
-#pragma parameter float arms = 0
 #pragma texture screen
 
 const int CLOTH = 0, ORANGE = 1, GLOVE = 2, RUBBER = 3, BLUE = 4, STEEL = 5, SHELL = 6, VISOR = 7;
-const int PLASTIC = 8, SCREEN = 9, STRAP = 10, LAMP = 11, COPPER = 12;
+const int PLASTIC = 8, SCREEN = 9, STRAP = 10, LAMP = 11, COPPER = 12, LABEL = 13, RED = 14;
+// How much of the picture's height the two pages take. Under them is the print of the housing.
+const float PAGES = @PAGES@;
+
+// The open right hand: first joint, right and up of each finger, thumb first, then how far down the
+// finger its two joints and its end are, and half the width of a knuckle pad.
+const vec3 FINGER[5] = vec3[5](@FINGER@);
+const vec3 ACROSS[5] = vec3[5](@ACROSS@);
+const vec3 UPWARD[5] = vec3[5](@UPWARD@);
+const vec3 JOINTS[5] = vec3[5](@JOINTS@);
+const float PAD[5] = float[5](@PAD@);
 
 // Threads over and under, faded out once a pixel covers one. Height in metres.
 float Weave(vec2 at, float pitch, float pixel) {
@@ -47,21 +63,102 @@ float Weave(vec2 at, float pitch, float pixel) {
 	vec2 thread = at / pitch * 3.14159265;
 	float over = sin(thread.x) * sin(thread.y);
 	float round = abs(sin(thread.x)) * step(0.0, over) + abs(sin(thread.y)) * step(over, 0.0);
-	return round * pitch * 0.16 * seen;
+	return round * pitch * 0.1 * seen;
 }
 
-// Creases too fine for the mesh, a little sharper in the valley than on the ridge. A sharp valley
-// would catch a low sun as thin white worms, so it is kept round.
+// Folds of slack cloth, too small for the mesh: long across the limb, short along it (z), wandering,
+// and in patches, because cloth is pulled flat somewhere. Tops are round: a sharp one catches a low
+// sun as a thin white worm. 0 to about 1.
+float Folds(vec3 p) {
+	float wander = LookNoise(p * vec3(13.0, 13.0, 17.0) + 5.1);
+	float slack = smoothstep(0.18, 0.72, LookNoise(p * 9.0 + 2.7));
+	float wide = LookNoise(vec3(p.xy * 15.0, p.z * 50.0 + wander * 3.4)) * 2.0 - 1.0;
+	float small = LookNoise(vec3(p.xy * 34.0 + 9.0, p.z * 104.0 + wander * 5.0)) * 2.0 - 1.0;
+	float tall = 1.0 - sqrt(wide * wide + 0.02);
+	return tall * tall * (0.35 + 0.65 * slack) + (1.0 - sqrt(small * small + 0.04)) * 0.3 * (0.3 + 0.7 * slack);
+}
+
+// Creases smaller still. Only a close camera sees the last of them, so only there are they paid for.
 float Crumple(vec3 p, float pixel) {
-	float broad = LookNoise(p * vec3(31.0, 31.0, 44.0));
 	float middle = LookNoise(p * vec3(58.0, 58.0, 83.0) + 7.7) * 2.0 - 1.0;
-	float height = broad * 0.0019 + sqrt(middle * middle + 0.12) * 0.0008;
-	// Only a close camera sees these, so only there are they paid for.
+	float height = sqrt(middle * middle + 0.12) * 0.0008;
 	if (pixel < 0.0016) {
 		float fine = LookNoise(p * 171.0 + 3.1) * 2.0 - 1.0;
 		height += sqrt(fine * fine + 0.03) * 0.00024 * (1.0 - smoothstep(0.0008, 0.0016, pixel));
 	}
 	return height;
+}
+
+float Bump(float x) {
+	return exp(-x * x);
+}
+
+// How far outside a box with round corners. Below 0 inside.
+float Outside(vec2 at, vec2 half_, float round) {
+	vec2 q = abs(at) - half_ + round;
+	return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - round;
+}
+
+// The place in the frame of a finger: across, up, and metres down it from its first joint.
+vec3 OnFinger(vec3 p, int n) {
+	vec3 from = p - FINGER[n];
+	return vec3(dot(from, ACROSS[n]), dot(from, UPWARD[n]), -dot(from, cross(ACROSS[n], UPWARD[n])));
+}
+
+int NearestFinger(vec3 p) {
+	int nearest = 0;
+	float least = 1e9;
+	for (int n = 0; n < 5; n++) {
+		vec3 q = OnFinger(p, n);
+		q.z -= clamp(q.z, 0.0, JOINTS[n].z);
+		float far = dot(q, q);
+		if (far < least) {
+			least = far;
+			nearest = n;
+		}
+	}
+	return nearest;
+}
+
+// The sewn lines of the glove. x: how far off the nearest one, y: metres along it.
+vec2 GloveSeam(vec3 p, vec3 q, int n) {
+	// Along both sides of a finger, and on round the edge of the hand.
+	vec2 seam = q.z > 0.0 ? vec2(q.y + 0.001, q.z) : vec2(p.y + 0.003, p.z);
+	if (n == 0) {
+		float root = q.z - 0.004;
+		if (abs(root) < abs(seam.x)) seam = vec2(root, q.x + q.y);
+	} else if (q.y > 0.0) {
+		float pad = Outside(vec2(q.x, q.z + 0.016), vec2(PAD[n], 0.0122), 0.004) - 0.0032;
+		if (abs(pad) < abs(seam.x)) seam = vec2(pad, q.x + q.z);
+	}
+	if (p.y > 0.006) {
+		float patch_ = Outside(p.xz + vec2(0.001, 0.034), vec2(0.0185, 0.0155), 0.005);
+		if (abs(patch_) < abs(seam.x)) seam = vec2(patch_, p.x + p.z);
+	}
+	return seam;
+}
+
+// 1 where the glove is rubber: the last of each finger, and a patch on the palm.
+float GloveRubber(vec3 p, vec3 q, int n) {
+	float cap = q.z - (JOINTS[n].z - (n == 0 ? 0.019 : 0.0165));
+	float palm = -Outside(p.xz + vec2(-0.002, 0.06), vec2(0.027, 0.029), 0.008);
+	return smoothstep(-0.0004, 0.0004, max(cap, min(palm, -p.y - 0.012)));
+}
+
+float GloveHeight(vec3 p, int n, float pixel) {
+	vec3 q = OnFinger(p, n);
+	float height = 0.0;
+	// Pleats over the two joints, that open when the finger bends.
+	for (int joint = 0; joint < 2; joint++) {
+		float past = q.z - JOINTS[n][joint];
+		height += 0.00024 * cos(past * 1257.0) * (1.0 - smoothstep(0.0055, 0.0085, abs(past))) * smoothstep(-0.005, 0.003, q.y);
+	}
+	float seam = GloveSeam(p, q, n).x;
+	height += 0.0009 * Bump(seam / 0.0034) - 0.0013 * Bump(seam / 0.0011);
+	float rubber = GloveRubber(p, q, n);
+	// Rubber stands on the cloth, with ribs across it.
+	height += rubber * (0.0007 + 0.00013 * sin((q.z > 0.0 ? q.z : p.z) * 2244.0) * (1.0 - smoothstep(0.0009, 0.0018, pixel)));
+	return height + (1.0 - rubber) * (0.0011 * Folds(p * 1.5) * (1.0 - smoothstep(0.0, 0.01, q.z)) + Crumple(p, pixel) * 0.55);
 }
 
 // Drops of oil: at most one in each cell of a grid, kept off its walls. 1 in the middle of a drop.
@@ -72,11 +169,13 @@ float Drops(vec3 p, float ragged) {
 	return step(0.8, dice.x) * (1.0 - smoothstep(wide * 0.4, wide, length(p - cell - 0.3 - 0.4 * dice.yzx) + 0.08 * ragged));
 }
 
-float ClothHeight(vec3 p, vec3 flat_, int kind, float pixel) {
+float ClothHeight(vec3 p, vec3 flat_, int kind, int finger, float pixel) {
 	float pitch = kind == GLOVE ? 0.0009 : kind == STRAP ? 0.0022 : 0.00125;
 	vec2 at = flat_.x > max(flat_.y, flat_.z) ? p.zy : flat_.y > flat_.z ? p.xz : p.xy;
-	float amount = kind == GLOVE ? 0.55 : kind == STRAP ? 0.08 : kind == ORANGE ? 0.6 : 1.0;
-	return Weave(at, pitch, pixel) + Crumple(p, pixel) * amount;
+	float weave = Weave(at, pitch, pixel);
+	if (kind == GLOVE) return weave + GloveHeight(p, finger, pixel);
+	if (kind == STRAP) return weave + Crumple(p, pixel) * 0.08;
+	return weave + (Folds(p) * 0.0068 + Crumple(p, pixel)) * (kind == ORANGE ? 0.55 : 1.0);
 }
 
 float Scratches(vec3 p) {
@@ -98,14 +197,29 @@ float PaintedRoom(vec3 way) {
 	return room + 4.0 * row * lit * smoothstep(0.24, 0.46, way.y);
 }
 
+// The wrist picture, averaged over the pixel: a script's image has no smaller copies of itself.
+vec3 Picture(vec2 at) {
+	vec2 right = dFdx(at) / 3.0, down = dFdy(at) / 3.0;
+	vec3 sum = vec3(0.0);
+	for (int row = -1; row <= 1; row++)
+		for (int column = -1; column <= 1; column++)
+			sum += texture(screen, at + right * float(column) + down * float(row)).rgb;
+	return sum / 9.0;
+}
+
+// 1 on the threads of a row of stitches: `off` it, and `along` it.
+float Stitches(float off, float along, float pixel) {
+	float wide = max(0.0006, pixel * 0.4);
+	return (1.0 - smoothstep(wide * 0.5, wide * 1.5, abs(off))) * smoothstep(0.25, 0.4, abs(fract(along / 0.0044) - 0.5) * 2.0)
+		* (1.0 - smoothstep(0.0012, 0.0028, pixel));
+}
+
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
-	int told = int(i.Attributes[0].x + 0.5);
-	int kind = told & 31;
-	// For a lens in the helmet's place. Shadows and rays do not come here and keep the whole body.
-	if (arms > 0.5 && told < 32) discard;
+	int kind = int(i.Attributes[0].x + 0.5);
 	float fold = i.Attributes[0].y, shade = i.Attributes[0].z, dirt = i.Attributes[0].w;
 	vec3 p = i.Attributes[1].xyz;
-	float seam = i.Attributes[1].w;
+	// How far off the seams that run along the limb and round it, below 0 on one side of them.
+	vec2 seams = vec2(i.Attributes[1].w, i.MeshUV.x);
 
 	// The turn from uncut cloth to the world, from how both change over the screen.
 	vec3 clothX = dFdx(p), clothY = dFdy(p), worldX = dFdx(i.WorldPosition), worldY = dFdy(i.WorldPosition);
@@ -127,25 +241,45 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	bool cloth = kind == CLOTH || kind == ORANGE || kind == GLOVE || kind == STRAP;
 	if (cloth) {
 		// A far figure has these bumps smaller than a pixel and goes without them.
-		float height = 0.0014;
+		float near = 1.0 - smoothstep(0.003, 0.012, pixel);
+		int finger = kind == GLOVE ? NearestFinger(p) : 0;
 		vec2 slope = vec2(0.0);
-		if (pixel < 0.012) {
+		if (near > 0.0) {
 			float reach = max(pixel * 0.7, 0.00022);
-			height = ClothHeight(p, abs(lay), kind, pixel);
-			slope.x = ClothHeight(p + along * reach, abs(lay), kind, pixel) - height;
-			slope.y = ClothHeight(p + aside * reach, abs(lay), kind, pixel) - height;
-			slope = clamp(slope / reach, -0.6, 0.6) * (1.0 - smoothstep(0.003, 0.012, pixel));
-		}
-		float stitches = 0.0;
-		// A sewn seam: a groove, with a row of stitches beside it.
-		if (seam < 0.02 && kind != STRAP) {
-			float near = 1.0 - smoothstep(0.0, 0.0022, seam);
-			o.Occlusion *= 1.0 - 0.55 * near;
-			float row = 1.0 - smoothstep(0.0003, 0.0009, abs(seam - 0.0042));
-			float run = p.z;
-			stitches = row * step(0.35, fract(run / 0.0042)) * (1.0 - smoothstep(0.0012, 0.0025, pixel));
+			float height = ClothHeight(p, abs(lay), kind, finger, pixel);
+			slope.x = ClothHeight(p + along * reach, abs(lay), kind, finger, pixel) - height;
+			slope.y = ClothHeight(p + aside * reach, abs(lay), kind, finger, pixel) - height;
+			slope /= reach;
 		}
 		float valley = clamp(-fold, 0.0, 1.0);
+		float stitches = 0.0, rubber = 0.0, hollow = 0.0;
+		if (kind == GLOVE) {
+			vec3 q = OnFinger(p, finger);
+			vec2 seam = GloveSeam(p, q, finger);
+			rubber = GloveRubber(p, q, finger);
+			stitches = Stitches(abs(seam.x) - 0.0028, seam.y, pixel) * (1.0 - rubber);
+			o.Occlusion *= 1.0 - 0.6 * Bump(seam.x / max(0.0012, pixel * 0.6)) * near;
+		} else if (kind != STRAP) {
+			hollow = Folds(p) - 0.5;
+			// Two pieces of cloth meet: a step up, a groove at its foot, and stitches on the upper one.
+			vec2 runs = vec2(p.z, p.x + p.y);
+			for (int way = 0; way < 2; way++) {
+				float off = seams[way];
+				if (abs(off) > 0.02) continue;
+				float groove = Bump(off / max(0.0013, pixel * 0.6));
+				o.Occlusion *= 1.0 - 0.6 * groove * near;
+				stitches = max(stitches, Stitches(off - 0.0042, runs[way], pixel));
+				// How the distance grows along the two ways the slope is told in.
+				float stepX = max(length(clothX), 1e-7), offY = dFdy(off), offX = dFdx(off);
+				vec2 grows = vec2(offX / stepX, 0.0);
+				float back = dot(clothY, aside);
+				grows.y = abs(back) > 1e-7 ? (offY - grows.x * dot(clothY, along)) / back : 0.0;
+				grows /= max(length(grows), 1.0);
+				float sunk = (off - 0.0042) / 0.0016;
+				slope += grows * (0.6 * Bump(off / 0.0016) + 0.5 * sunk * Bump(sunk)) * step(pixel, 0.004);
+			}
+		}
+		slope = clamp(slope, -0.8, 0.8) * near;
 		o.Normal = normalize(i.Normal - worldAlong * slope.x - worldAside * slope.y);
 
 		vec3 colour = kind == ORANGE ? vec3(0.60, 0.085, 0.018) : kind == GLOVE ? vec3(0.56, 0.515, 0.425)
@@ -159,11 +293,11 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// Small dark spots of oil.
 		colour *= 1.0 - 0.45 * Drops(p * 17.0, blot);
 		colour = mix(colour, colour * 0.45 + 0.02, stitches);
-		float hollow = clamp((height - 0.0014) / 0.0009, -1.0, 1.0);
-		colour *= 1.0 + 0.10 * hollow;
-		o.Occlusion *= (1.0 - 0.42 * valley) * (0.94 + 0.06 * hollow);
-		o.Albedo = colour;
-		o.Roughness = clamp((kind == GLOVE ? 0.78 : 0.88) - 0.12 * blot + 0.1 * grime, 0.5, 1.0);
+		// Dirt keeps to the hollows of the small folds, and less light gets there.
+		colour *= 1.0 + 0.22 * hollow;
+		o.Occlusion *= (1.0 - 0.42 * valley) * (0.90 + 0.18 * hollow);
+		o.Albedo = mix(colour, mix(vec3(0.105, 0.102, 0.094), vec3(0.20, 0.18, 0.15), blot * 0.5), rubber);
+		o.Roughness = clamp((kind == GLOVE ? 0.78 : 0.88) - 0.12 * blot + 0.1 * grime - 0.1 * rubber, 0.5, 1.0);
 		o.Specular = 0.55;
 	} else if (kind == VISOR) {
 		// Gold on polycarbonate: a mirror with a few hair scratches and a trace of dust. The gold is
@@ -197,11 +331,17 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	} else if (kind == SCREEN) {
 		// The chest pack asks two heights further down and always gets the first page.
 		vec2 at = i.UV.y > 1.5 ? vec2(i.UV.x * 0.5, i.UV.y - 2.0) : vec2(clamp(i.UV.x, 0.002, 0.998) * 0.5 + 0.5 * page, i.UV.y);
-		vec4 shown = texture(screen, at);
+		at.y *= PAGES;
 		float line = 0.93 + 0.07 * sin(i.MeshUV.y * 900.0);
 		o.Albedo = vec3(0.012, 0.016, 0.018);
 		o.Roughness = 0.16 + 0.12 * blot;
-		o.Emissive = shown.rgb * 1.6 * line;
+		o.Emissive = Picture(at) * 1.6 * line;
+	} else if (kind == LABEL || kind == RED) {
+		float worn = Scratches(p * 1.7) * 0.6;
+		float ink = kind == LABEL ? Picture(i.UV).r * (0.75 + 0.25 * blot) : 0.0;
+		vec3 paint = kind == RED || p.z > 0.5 ? vec3(0.42, 0.035, 0.018) : vec3(0.035, 0.034, 0.032);
+		o.Albedo = mix(mix(paint, vec3(0.20, 0.17, 0.13), 0.12 * blot + worn), vec3(0.66, 0.62, 0.52), ink);
+		o.Roughness = 0.45 + 0.2 * blot;
 	} else if (kind == LAMP) {
 		o.Albedo = vec3(0.7, 0.72, 0.75);
 		o.Roughness = 0.12;
@@ -218,13 +358,51 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 }
 ]]
 
+-- The shader with the numbers of the hand and of the picture written in.
+function Suit.Source(): string
+	local function List(of: (Rig.Finger) -> { number }): string
+		local items = {}
+		for _, finger in Rig.FINGERS do
+			local numbers = {}
+			for _, number in of(finger) do
+				table.insert(numbers, string.format("%.6f", number))
+			end
+			table.insert(items, if #numbers == 3 then `vec3({table.concat(numbers, ", ")})` else numbers[1])
+		end
+		return table.concat(items, ", ")
+	end
+	local function Three(value: Vector3): { number }
+		return { value.X, value.Y, value.Z }
+	end
+	local values: { [string]: string } = {
+		PAGES = string.format("%.6f", Suit.PAGES),
+		FINGER = List(function(finger)
+			return Three(finger.Base.Position)
+		end),
+		ACROSS = List(function(finger)
+			return Three(finger.Base.RightVector)
+		end),
+		UPWARD = List(function(finger)
+			return Three(finger.Base.UpVector)
+		end),
+		JOINTS = List(function(finger)
+			local lengths = finger.Lengths
+			return { lengths[1], lengths[1] + lengths[2], lengths[1] + lengths[2] + lengths[3] }
+		end),
+		PAD = List(function(finger)
+			return { finger.Radii[1] * Suit.PAD_WIDTH / 2 }
+		end),
+	}
+	return (SOURCE:gsub("@(%u+)@", values))
+end
+
 -- Puts the shader in the world once and answers with a material that uses it.
 function Suit.Material(part: BasePart): Material
 	local home = game:GetService("ReplicatedStorage")
 	if not home:FindFirstChild(Suit.NAME) then
 		local shader = Instance.new("ShaderScript")
 		shader.Name = Suit.NAME
-		shader.Source = SOURCE
+		shader.Source = Suit.Source()
 		shader.Parent = home
 	end
 	local material = Instance.new("Material")

@@ -7,7 +7,6 @@ local Gear = require(script.Parent.Gear)
 local Glove = require(script.Parent.Glove)
 local Rig = require(script.Parent.Rig)
 local Sheet = require(script.Parent.Sheet)
-local Suit = require(script.Parent.Suit)
 
 local Figure = {}
 
@@ -20,13 +19,6 @@ Figure.FULL_BEND = 1.9
 export type Parts = { Sheet: Sheet.Sheet, Torch: Sheet.Sheet, Morphs: { [string]: Cloth.Morph } }
 
 local SIDES: { Rig.Side } = { "Left", "Right" }
-
--- Marks everything added since vertex `from` as part of an arm.
-local function Arm(sheet: Sheet.Sheet, from: number)
-	for vertex = from + 1, sheet.Count do
-		sheet.Surface[vertex] += Suit.ARM
-	end
-end
 
 -- The geometry alone, for a test or a tool that looks at it without an engine mesh.
 function Figure.Build(): Parts
@@ -41,7 +33,6 @@ function Figure.Build(): Parts
 		Gear.Wrist(sheet, side)
 	end
 	Gear.WristUnit(sheet)
-	Arm(sheet, 0)
 	Cloth.Body(sheet)
 	for _, side in SIDES do
 		Cloth.Leg(sheet, side, morphs)

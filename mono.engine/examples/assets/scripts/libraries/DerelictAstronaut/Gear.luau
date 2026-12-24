@@ -3,8 +3,10 @@
 
 local Cloth = require(script.Parent.Cloth)
 local Rig = require(script.Parent.Rig)
+local Screen = require(script.Parent.Screen)
 local Sheet = require(script.Parent.Sheet)
-local Surfaces = require(script.Parent.Suit).Surfaces
+local Suit = require(script.Parent.Suit)
+local Surfaces = Suit.Surfaces
 
 local Gear = {}
 
@@ -38,15 +40,16 @@ function Gear.Wrist(sheet: Sheet.Sheet, side: Rig.Side)
 	end
 
 	-- Ribs that take the bend of the wrist.
-	local from, to = Cloth.SLEEVE_END + 0.01, length + 0.012
+	local from, to = Cloth.SLEEVE_END + 0.01, length + 0.002
 	local ribs: Sheet.Profile = {}
 	local RIBS, STEPS = 6, 4
 	for step = 0, RIBS * STEPS do
 		local share = step / (RIBS * STEPS)
-		local wide = 0.0465 - 0.004 * share
+		-- The last rib goes in under the glove's hem.
+		local wide = 0.0465 - 0.002 * share - 0.009 * math.clamp((share - 0.8) / 0.2, 0, 1)
 		table.insert(ribs, { wide - 0.0042 * math.abs(math.cos(share * RIBS * math.pi)) ^ 1.6, from + (to - from) * share })
 	end
-	table.insert(ribs, { 0.035, to + 0.001 })
+	table.insert(ribs, { 0.028, to + 0.001 })
 	local cuff = shoulder * CFrame.Angles(-math.pi / 2, 0, 0)
 	Sheet.Lathe(sheet, cuff, ribs, 22, Surfaces.Rubber, function(along)
 		return Cloth.Carried({
@@ -56,24 +59,14 @@ function Gear.Wrist(sheet: Sheet.Sheet, side: Rig.Side)
 		}, along)
 	end, { Dirt = 0.7, Squash = 0.95 })
 
-	-- Pads on the back of the hand and over the first bones of the fingers.
+	-- Rubber pads over the knuckles, sunk in the glove. The shader sews a welt round each.
 	for number = 2, 5 do
 		local finger = Rig.FINGERS[number]
 		local base = Rig.Built[index[side .. finger.Name .. "1"]]
-		local wide = finger.Radii[1] * 1.36
+		local wide = finger.Radii[1] * Suit.PAD_WIDTH
 		local on = { index[side .. "Hand"], 1 }
-		local pad = base * CFrame.new(0, 0.0222 - finger.Base.Y * 0.7, 0.016) * CFrame.Angles(math.rad(-3), 0, 0)
-		Sheet.Box(sheet, pad, Vector3.new(wide, 0.0085, 0.0235), 0.004, Surfaces.Rubber, on, { Dirt = 0.5, Taper = 0.86 })
-		local second = base * CFrame.new(0, finger.Radii[1] * 0.92, -finger.Lengths[1] * 0.52)
-		Sheet.Box(
-			sheet,
-			second,
-			Vector3.new(wide * 0.86, 0.0062, 0.019),
-			0.003,
-			Surfaces.Rubber,
-			{ index[side .. finger.Name .. "1"], 1 },
-			{ Dirt = 0.4, Taper = 0.84 }
-		)
+		local pad = base * CFrame.new(0, 0.0197 - finger.Base.Y * 0.7, 0.016) * CFrame.Angles(math.rad(-3), 0, 0)
+		Sheet.Box(sheet, pad, Vector3.new(wide, 0.0085, 0.0235), 0.004, Surfaces.Rubber, on, { Dirt = 1, Taper = 0.9 })
 	end
 end
 
@@ -89,6 +82,37 @@ local function Knob(sheet: Sheet.Sheet, frame: CFrame, radius: number, height: n
 		{ radius - round, height },
 		{ 0.0001, height },
 	}, sides or 12, surface, skin, { Dirt = dirt or 0.2 })
+end
+
+-- A wheel with teeth to turn it by: `teeth` round the rim, `deep` metres each. Its axis is Y.
+local function Cog(sheet: Sheet.Sheet, frame: CFrame, radius: number, height: number, teeth: number, deep: number, surface: number, skin: Sheet.Skin)
+	local columns = teeth * 2
+	local first = sheet.Count
+	for row = 0, 2 do
+		local up = if row == 0 then 0 else height
+		for column = 0, columns - 1 do
+			local angle = column / columns * TAU
+			local reach = if row == 2 then 0.0001 elseif column % 2 == 0 then radius else radius - deep
+			local at = Vector3.new(math.cos(angle) * reach, up, -math.sin(angle) * reach)
+			local out = Vector3.new(math.cos(angle), if row == 1 then 0.6 else 0, -math.sin(angle)).Unit
+			Sheet.Add(sheet, frame:PointToWorldSpace(at), frame:VectorToWorldSpace(if row == 2 then Vector3.yAxis else out), surface, skin, at, 0, if column % 2 == 0 then 1 else 0.45, 0.4)
+		end
+	end
+	Sheet.Join(sheet, first, 3, columns, true)
+end
+
+-- A flat piece of the wrist picture. The print's right is -Z of `frame`, its top is -X, it faces +Y.
+-- `over` is the third number of its place: 1 for red under the ink.
+local function Decal(sheet: Sheet.Sheet, frame: CFrame, wide: number, tall: number, from: Vector2, to: Vector2, surface: number, skin: Sheet.Skin, over: number?)
+	local first = sheet.Count
+	for row = 0, 1 do
+		for column = 0, 1 do
+			local at = frame * CFrame.new((row - 0.5) * tall, 0, (0.5 - column) * wide)
+			local place = Vector3.new(if column == 0 then from.X else to.X, if row == 0 then from.Y else to.Y, over or 0)
+			Sheet.Add(sheet, at.Position, frame.UpVector, surface, skin, place)
+		end
+	end
+	Sheet.Join(sheet, first, 2, 2, false, true)
 end
 
 -- A ring with a round section, as a hose clamp or a metal eye. Its axis is Y of `frame`.
@@ -544,7 +568,7 @@ function Gear.Leg(sheet: Sheet.Sheet, side: Rig.Side)
 end
 
 -- The instrument on the left forearm. Its screen looks out of the back of the arm.
-Gear.UNIT = CFrame.new(0, 0.079, -(0.43 - Rig.UPPER_ARM))
+Gear.UNIT = CFrame.new(0, 0.079, -0.118)
 -- The middle of its glass, in the same frame as the joint `ForearmB`.
 Gear.GLASS = Gear.UNIT * CFrame.new(-0.003, 0.0155, 0)
 function Gear.WristUnit(sheet: Sheet.Sheet)
@@ -554,40 +578,76 @@ function Gear.WristUnit(sheet: Sheet.Sheet)
 	local function On(x: number, y: number, z: number): CFrame
 		return unit * CFrame.new(x, y, z)
 	end
-	-- Along the arm is Z here. Read with the forearm across the chest, the top of the screen is -X.
-	Sheet.Box(sheet, unit, Vector3.new(0.084, 0.026, 0.128), 0.006, Surfaces.Steel, on, { Dirt = 0.45 })
+	-- Along the arm is Z here. Read with the forearm across the chest, the top of the screen is -X and
+	-- its right, toward the hand, is -Z.
+	Sheet.Box(sheet, unit, Vector3.new(0.084, 0.024, 0.126), 0.004, Surfaces.Steel, on, { Dirt = 0.45 })
 	Sheet.Box(sheet, On(0, -0.014, 0), Vector3.new(0.07, 0.02, 0.11), 0.005, Surfaces.Plastic, on, { Dirt = 0.4 })
-	Sheet.Box(sheet, On(0, 0.0125, 0), Vector3.new(0.07, 0.005, 0.114), 0.002, Surfaces.Plastic, on, { Dirt = 0.3 })
-	local first = sheet.Count
-	-- The picture's right runs toward the hand, its top away from the reader.
-	for row = 0, 1 do
-		for column = 0, 1 do
-			local place = On(-0.029 + row * 0.052, 0.0154, 0.05 - column * 0.1)
-			Sheet.Add(sheet, place.Position, unit.UpVector, Surfaces.Screen, on, Vector3.new(column, row, 0))
+	Sheet.Box(sheet, On(0, 0.0115, 0), Vector3.new(0.078, 0.004, 0.108), 0, Surfaces.Plastic, on, { Dirt = 0.3 })
+	Decal(sheet, On(-0.003, 0.0154, 0), 0.1, 0.052, Vector2.zero, Vector2.one, Surfaces.Screen, on)
+	-- The glass lies in a frame, darker where the frame shades it.
+	for _, sign in { -1, 1 } do
+		Sheet.Box(sheet, On(-0.003 + sign * 0.0275, 0.0145, 0), Vector3.new(0.003, 0.0065, 0.106), 0.001, Surfaces.Plastic, on, { Dirt = 0.6 })
+		Sheet.Box(sheet, On(-0.003, 0.0145, sign * 0.0515), Vector3.new(0.052, 0.0065, 0.003), 0.001, Surfaces.Plastic, on, { Dirt = 0.6 })
+		-- A block at each corner, with a sunk washer and its screw.
+		for _, over in { -1, 1 } do
+			Sheet.Box(sheet, On(over * 0.0365, 0.002, sign * 0.0575), Vector3.new(0.019, 0.034, 0.019), 0.0042, Surfaces.Steel, on, { Dirt = 0.5 })
+			Knob(sheet, On(over * 0.0365, 0.0188, sign * 0.0575), 0.0062, 0.0008, Surfaces.Plastic, on, 12)
+			Knob(sheet, On(over * 0.0365, 0.0192, sign * 0.0575), 0.0038, 0.0013, Surfaces.Steel, on, 8, 0.5)
+			Sheet.Box(sheet, On(over * 0.0365, 0.0204, sign * 0.0575) * CFrame.Angles(0, over + sign * 0.6, 0), Vector3.new(0.0062, 0.0006, 0.0011), 0, Surfaces.Plastic, on)
 		end
 	end
-	Sheet.Join(sheet, first, 2, 2, false, true)
-	for step = 0, 4 do
-		Sheet.Box(sheet, On(0.0315, 0.0155, 0.042 - step * 0.021), Vector3.new(0.0065, 0.004, 0.015), 0.0012, if step == 4 then Surfaces.Orange else Surfaces.Rubber, on)
+	-- Over the glass: a printed plate, and three lamps with their names.
+	local prints = Screen.Prints
+	local function Printed(print: Screen.Print, x: number, y: number, z: number, wide: number, tall: number, over: number?)
+		local from, to = Screen.Place(print)
+		Decal(sheet, On(x, y, z), wide, tall, from, to, Surfaces.Label, on, over)
 	end
-	for _, x in { -0.037, 0.037 } do
-		for _, z in { -0.059, 0.059 } do
-			Knob(sheet, On(x, 0.012, z), 0.0042, 0.0035, Surfaces.Steel, on, 10)
+	Sheet.Box(sheet, On(-0.0365, 0.013, 0.0245), Vector3.new(0.0095, 0.004, 0.041), 0.001, Surfaces.Plastic, on, { Dirt = 0.5 })
+	Printed(prints.Plate, -0.0365, 0.0151, 0.0245, 0.04, 0.0074)
+	for step, print in { prints.Power, prints.Hear, prints.Tx } do
+		local z = 0.004 - step * 0.0158
+		local wide = 0.0085 * print.Wide / 112
+		Printed(print, -0.0365, 0.0137, z + 0.0032 + wide / 2, wide, 0.0036)
+		Knob(sheet, On(-0.0365, 0.0125, z), 0.0025, 0.0032, Surfaces.Steel, on, 10)
+		-- The first page's side of the shader is asked for by a height over 2.
+		local from, to = Screen.Place(if step < 3 then prints.Lit else prints.Dark)
+		local lamp = Vector2.new((from.X + to.X), 2 + (from.Y + to.Y) / 2 / Suit.PAGES)
+		Decal(sheet, On(-0.0365, 0.01585, z), 0.003, 0.003, lamp, lamp, Surfaces.Screen, on)
+	end
+	-- Under it five keys, the last one red.
+	for step, print in { prints.Aux, prints.Down, prints.Up, prints.Ack, prints.Tx } do
+		local key = On(0.0355, 0.0145, 0.0585 - step * 0.0195)
+		local red = step == 5
+		Sheet.Box(sheet, key, Vector3.new(0.0105, 0.0085, 0.0165), 0.0026, if red then Surfaces.Red else Surfaces.Plastic, on, { Dirt = 0.3 })
+		local wide = 0.0128 * print.Wide / 112
+		Printed(print, 0.0355, 0.0189, 0.0585 - step * 0.0195, wide, 0.0128 * 48 / 112, if red then 1 else 0)
+	end
+	-- Soft buttons on both ends, a grooved slider between those toward the hand, and screws.
+	for _, sign in { -1, 1 } do
+		for _, x in { -0.0205, 0.0205 } do
+			Sheet.Box(sheet, On(x, 0.004, sign * 0.0655), Vector3.new(0.0115, 0.013, 0.008), 0.003, Surfaces.Rubber, on, { Dirt = 0.5 })
 		end
+		Knob(sheet, On(-0.0105, 0.0118, sign * 0.0578), 0.0022, 0.0014, Surfaces.Steel, on, 8, 0.6)
+		Knob(sheet, On(0.0105, 0.0118, sign * 0.0578), 0.0022, 0.0014, Surfaces.Steel, on, 8, 0.6)
 	end
-	-- Side buttons, a round selector and a short aerial.
-	for step = 0, 2 do
-		Sheet.Box(sheet, On(-0.043, 0, -0.035 + step * 0.026), Vector3.new(0.006, 0.01, 0.016), 0.0015, Surfaces.Rubber, on)
+	for step = 0, 5 do
+		Sheet.Box(sheet, On(-0.0075 + step * 0.003, 0.013, -0.0578), Vector3.new(0.0017, 0.005, 0.0075), 0, Surfaces.Rubber, on, { Dirt = 0.5 })
 	end
-	Knob(sheet, On(0.03, -0.001, 0.062) * CFrame.Angles(math.pi / 2, 0, 0), 0.0105, 0.013, Surfaces.Rubber, on, 14)
-	Knob(sheet, On(-0.03, 0, -0.063) * CFrame.Angles(-math.pi / 2, 0, 0), 0.0055, 0.014, Surfaces.Steel, on, 12)
+	-- The big knob toward the elbow, and an aerial over the corner beside it.
+	Cog(sheet, On(0.008, 0.001, 0.063) * CFrame.Angles(math.pi / 2, 0, 0), 0.0125, 0.017, 20, 0.0012, Surfaces.Rubber, on)
+	Knob(sheet, On(0.008, 0.001, 0.08) * CFrame.Angles(math.pi / 2, 0, 0), 0.0098, 0.0012, Surfaces.Plastic, on, 16)
+	local mast = On(-0.041, 0.001, 0.041) * CFrame.Angles(0, 0, math.pi / 2)
+	Cog(sheet, mast, 0.0058, 0.0085, 12, 0.0008, Surfaces.Steel, on)
+	Knob(sheet, mast * CFrame.new(0, 0.0085, 0), 0.0042, 0.026, Surfaces.Rubber, on, 10)
+	Knob(sheet, mast * CFrame.new(0, 0.03, 0), 0.0045, 0.0022, Surfaces.Red, on, 10)
+	Knob(sheet, mast * CFrame.new(0, 0.0345, 0), 0.0011, 0.012, Surfaces.Steel, on, 6)
 	-- Two straps round the sleeve.
 	local arm = Rig.Built[index.LeftForearm]
-	for _, along in { 0.095, 0.183 } do
+	for _, along in { 0.082, 0.166 } do
 		local points = {}
 		for step = 0, 24 do
 			local angle = step / 24 * TAU
-			local radius = if along < 0.12 then 0.071 else 0.0625
+			local radius = if along < 0.12 then 0.072 else 0.0645
 			table.insert(points, (arm * CFrame.new(math.cos(angle) * radius, math.sin(angle) * radius, -along)).Position)
 		end
 		local centre = (arm * CFrame.new(0, 0, -along)).Position

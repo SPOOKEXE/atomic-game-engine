@@ -9,11 +9,6 @@
 -- THE FRAME IS WHERE THE HIPS ARE. The figure looks along its -Z and the floor is 0.97 under it. A
 -- cue that walks or glides moves the frame; the clip moves only the body about it.
 --
--- THROUGH ITS OWN EYES. `figure:Arms(true)` after `Pose` draws the sleeves and gloves alone, so a lens
--- in the helmet's place sees no collar or chest pack. The upper arms are still beside it: seated in
--- `Fly` with a 72 degree lens, (0, 0.5, 0.1) wants a near plane of 0.25 and (0, 0.5, 0) one of 0.05.
--- Posing another clip brings the whole figure back.
---
 -- WHERE HANDS GO. A clip that touches something has a place for it, below in the frame of the hips
 -- (right, up, back). Build to those, or say where the thing stands in your set, once, in the world:
 --
@@ -92,8 +87,6 @@ type State = {
 	_page: number,
 	_lit: number,
 	_painted: number,
-	_clip: string,
-	_alone: boolean,
 }
 export type Astronaut = typeof(setmetatable({} :: State, Astronaut))
 
@@ -190,8 +183,6 @@ function Astronaut.new(parent: Instance): Astronaut
 			_page = -1,
 			_lit = -1,
 			_painted = -1,
-			_clip = "",
-			_alone = false,
 		} :: State,
 		Astronaut
 	)
@@ -212,10 +203,6 @@ end
 -- Stands the figure at one second of a clip with its hips at `frame`.
 function Astronaut.Pose(self: Astronaut, clip: string, seconds: number, frame: CFrame)
 	local found = Find(clip)
-	if clip ~= self._clip then
-		self._clip = clip
-		self:Arms(false)
-	end
 	local known = placed[clip]
 	local shown = found.Act(seconds, function(name: string): CFrame
 		local place = known and known[name]
@@ -279,16 +266,6 @@ function Astronaut.Hold(self: Astronaut, name: string, part: BasePart?)
 		self._held[name] = { Part = part, Side = if name:find("Left") then "Left" else "Right" }
 	else
 		self._held[name] = nil
-	end
-end
-
--- Draws the arms alone, shoulder to glove with the wrist unit, for a lens in the helmet's place. The
--- shadow and what traced rays meet stay whole. It lasts until the figure is posed in another clip, so
--- the next shot never gets half an astronaut: ask for it after each `Pose`, as a set's `Follow` can.
-function Astronaut.Arms(self: Astronaut, alone: boolean)
-	if alone ~= self._alone then
-		self._alone = alone;
-		(self._suit :: any):SetMaterialParameter("arms", if alone then 1 else 0)
 	end
 end
 

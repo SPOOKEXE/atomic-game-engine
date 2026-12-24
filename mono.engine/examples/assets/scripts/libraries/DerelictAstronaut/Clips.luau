@@ -789,8 +789,8 @@ all.ReadWrist = {
 	Act = function(time: number): Shown
 		local up = Motion.Number(time, { { At = 0, To = 0 }, { At = 0.1, To = 1, Over = 1.35, Past = 0.03 } })
 		local trunk = Trunk(time, CFrame.new(0, TALL, 0), v(-0.05 - 0.06 * up, 0.06 * up, 0.02), 0.9)
-		-- The forearm lies level an arm's length out, with the unit's face to the eyes of the wearer.
-		local shown = trunk.Chest * Hand(v(0.1, 0.235, -0.48), v(1, 0.05, -0.2), v(0.2, -0.12, 0.97))
+		-- The forearm lies level and across, so that the ring and the glove show past the unit.
+		local shown = trunk.Chest * Hand(v(0.12, 0.256, -0.446), v(1, 0.05, -0.05), v(0.2, -0.12, 0.97))
 		local low = Idle(time, trunk.Chest, "Left", 0.85)
 		local touch = Motion.Number(time, { { At = 0, To = 0 }, { At = Clips.TAP - 0.22, To = 1, Over = 0.24 }, { At = Clips.TAP + 0.12, To = 0, Over = 0.4 } })
 		-- The arm gives a little under the tap.

@@ -14,7 +14,7 @@ local Glove = {}
 -- The net's spacing in metres, and the box it looks in. The box must hold the open hand.
 local CELL = 0.0054
 local LOW = Vector3.new(-0.118, -0.052, -0.232)
-local HIGH = Vector3.new(0.066, 0.036, 0.03)
+local HIGH = Vector3.new(0.066, 0.044, 0.03)
 -- Cells of a block that is skipped when its middle is too far from the skin.
 local BLOCK = 6
 
@@ -84,10 +84,10 @@ local function PalmAt(x: number, y: number, z: number): number
 	local palm = sqrt(ox * ox + oy * oy + oz * oz) + min(max(qx, qy, qz), 0) - 0.0165
 	palm = Melt(palm, Capsule(x, y, z, -0.012, -0.01, -0.012, -0.034, -0.017, -0.05, 0.0205), 0.02)
 	palm = Melt(palm, Capsule(x, y, z, 0.022, -0.009, -0.014, 0.028, -0.008, -0.068, 0.0165), 0.016)
-	-- The cuff the ribs hold, wider than it is thick.
+	-- The hem, wider than it is thick. The ribs end inside it.
 	local cx, cy = x / 1.1, (y + 0.001) / 0.96
-	local cuff = sqrt(cx * cx + cy * cy) - 0.0285
-	local cz = abs(z - 0.006) - 0.02
+	local cuff = sqrt(cx * cx + cy * cy) - 0.0355
+	local cz = abs(z + 0.006) - 0.012
 	cuff = min(max(cuff, cz), 0) + sqrt(max(cuff, 0) ^ 2 + max(cz, 0) ^ 2) - 0.004
 	return Melt(palm, cuff, 0.03)
 end
@@ -97,7 +97,7 @@ local function Crease(x: number, y: number, z: number): number
 	local across = math.noise(x * 26 + 3.1, y * 30, z * 74 + 9.7)
 	local coarse = math.noise(x * 19 + 7.3, y * 21 + 2.2, z * 24)
 	local wrist = exp(-((z + 0.012) / 0.02) ^ 2)
-	return across * (0.0009 + 0.0024 * wrist) + coarse * 0.0016
+	return across * (0.0007 + 0.0024 * wrist) + coarse * 0.0007
 end
 
 -- Distance to the glove, then to the nearest and the second nearest finger, and which is nearest.
@@ -237,8 +237,6 @@ function Glove.Add(sheet: Sheet.Sheet, frame: CFrame)
 						local crease = Crease(place.X, place.Y, place.Z)
 						local tip = Smooth((-place.Z - 0.1) / 0.1)
 						local palmSide = Smooth((-out.Unit.Y - 0.1) * 1.5)
-						-- A seam runs along both sides of every finger and round the hand.
-						local seam = abs(place.Y - (if which == 1 then -0.02 else 0))
 						vertexOf[at] = Sheet.Add(
 							sheet,
 							frame:PointToWorldSpace(place),
@@ -248,8 +246,7 @@ function Glove.Add(sheet: Sheet.Sheet, frame: CFrame)
 							place,
 							math.clamp(crease / 0.0026, -1, 1),
 							gap,
-							0.25 + 0.35 * palmSide + 0.3 * tip,
-							seam
+							0.25 + 0.35 * palmSide + 0.3 * tip
 						)
 						table.insert(cells, { i, j, k, at })
 					end

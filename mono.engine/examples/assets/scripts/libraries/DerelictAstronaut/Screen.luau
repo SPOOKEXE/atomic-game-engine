@@ -1,11 +1,34 @@
 --!strict
 -- The picture on the wrist unit, drawn once with a small dot font. It holds two pages side by side:
 -- the state of the suit, and the call that comes up when the unit is tapped. The suit's shader
--- shows one of them (`page`), and the heart's trace again on the chest pack.
+-- shows one of them (`page`), and the heart's trace again on the chest pack. Under the pages is what
+-- is printed on the housing.
 
 local Screen = {}
 
-local PAGE, HIGH = 640, 384
+local PAGE, HIGH = 640, 448
+
+export type Print = { X: number, Wide: number }
+-- The prints, all on one line: where each starts and how wide it is, in dots of the picture.
+local LINE, TALL = 392, 48
+Screen.Prints = {
+	Plate = { X = 0, Wide = 440 },
+	Aux = { X = 440, Wide = 112 },
+	Down = { X = 552, Wide = 80 },
+	Up = { X = 632, Wide = 80 },
+	Ack = { X = 712, Wide = 112 },
+	Tx = { X = 824, Wide = 80 },
+	Power = { X = 904, Wide = 112 },
+	Hear = { X = 1016, Wide = 80 },
+	-- Two lamps, lit and dark.
+	Lit = { X = 1104, Wide = 40 },
+	Dark = { X = 1160, Wide = 40 },
+}
+
+-- The corners of a print as shares of the whole picture.
+function Screen.Place(print: Print): (Vector2, Vector2)
+	return Vector2.new(print.X / (PAGE * 2), LINE / HIGH), Vector2.new((print.X + print.Wide) / (PAGE * 2), (LINE + TALL) / HIGH)
+end
 
 -- Five dots wide, seven rows high, one number a row with the leftmost dot highest.
 local FONT: { [string]: { number } } = {
@@ -38,6 +61,11 @@ local FONT: { [string]: { number } } = {
 	["T"] = { 31, 4, 4, 4, 4, 4, 4 },
 	["U"] = { 17, 17, 17, 17, 17, 17, 14 },
 	["W"] = { 17, 17, 17, 21, 21, 27, 17 },
+	["F"] = { 31, 16, 16, 30, 16, 16, 16 },
+	["V"] = { 17, 17, 17, 17, 17, 10, 4 },
+	["X"] = { 17, 17, 10, 4, 10, 17, 17 },
+	["^"] = { 0, 4, 10, 17, 4, 10, 17 },
+	["_"] = { 17, 10, 4, 17, 10, 4, 0 }, -- the same, pointing down
 	["Y"] = { 17, 17, 10, 4, 4, 4, 4 },
 	[":"] = { 0, 12, 12, 0, 12, 12, 0 },
 	["%"] = { 25, 26, 2, 4, 8, 11, 19 },
@@ -116,6 +144,24 @@ function Screen.Draw(): string
 	for row, line in { "THIS UNIT: MOTH 6", "CALLER: MOTH 6", "SIGNAL AGE 14 YEARS" } do
 		Write(line, PAGE + 28, 60 + row * 76, 5, PALE)
 	end
+
+	local prints = Screen.Prints
+	for text, print in
+		{
+			["EVA 6  UHF 243"] = prints.Plate,
+			AUX = prints.Aux,
+			["_"] = prints.Down,
+			["^"] = prints.Up,
+			ACK = prints.Ack,
+			TX = prints.Tx,
+			PWR = prints.Power,
+			RX = prints.Hear,
+		} :: { [string]: Print }
+	do
+		Write(text, print.X + (print.Wide - #text * 30 + 5) // 2, LINE + 7, 5, 0xFFFFFFFF)
+	end
+	Fill(prints.Lit.X - 8, LINE, prints.Lit.Wide + 16, TALL, 0xFFB0FFC8)
+	Fill(prints.Dark.X - 8, LINE, prints.Dark.Wide + 16, TALL, 0xFF101C12)
 
 	assert(image:FromBuffer(pixels), "the wrist screen's pixels were refused")
 	return image.ContentId

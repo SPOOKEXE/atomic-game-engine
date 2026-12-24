@@ -116,7 +116,8 @@ export type Tube = {
 	Dirt: (number, number) -> number, -- angle, along
 	Lump: number, -- height of the broad unevenness
 	Seed: number,
-	SeamAngle: number?, -- where the long seam is
+	SeamAngle: number, -- where one long seam is; the other is across from it
+	Rings: { number }, -- where the seams round the limb are, places along
 }
 
 -- A point of a tube and how much its folds lift it. Angle zero is +X, a quarter turn is +Y.
@@ -127,6 +128,20 @@ local function Point(tube: Tube, angle: number, along: number, out: number): (Ve
 	local raised = lift + lump + out
 	local rx, ry = Read(tube.Radii, along, 2) + raised, Read(tube.Radii, along, 3) + raised
 	return Vector3.new(c * rx + Read(tube.Radii, along, 4), s * ry + Read(tube.Radii, along, 5), -along), lift
+end
+
+-- How far a place along is off the nearest ring. The sign turns over at each ring and never between
+-- two, so the value is zero on a ring and nowhere else.
+local function RingOff(rings: { number }, along: number): number
+	local best, off = math.huge, 0
+	for number, ring in rings do
+		local far = along - ring
+		if math.abs(far) < best then
+			best = math.abs(far)
+			off = if number % 2 == 1 then far else -far
+		end
+	end
+	return off
 end
 
 -- Draws a tube between two places. `out` lifts the whole sheet, for a band sewn over the cloth.
@@ -147,15 +162,12 @@ local function Draw(
 		-- A sewn band's rims turn under.
 		local rim = if out and (row == 0 or row == rows - 1) then -0.0055 else 0
 		local mean = (Read(tube.Radii, along, 2) + Read(tube.Radii, along, 3)) / 2
+		local ring = if out then math.min(along - from, to - along) + 0.001 else RingOff(tube.Rings, along)
 		for column = 0, columns - 1 do
 			local angle = column / columns * TAU
 			local place, lift = Point(tube, angle, along, (out or 0) + rim)
-			local seam = 1
-			if tube.SeamAngle and not out then
-				seam = math.abs((angle - tube.SeamAngle + math.pi) % TAU - math.pi) * mean
-			elseif out then
-				seam = math.min(along - from, to - along) + 0.002
-			end
+			-- A sewn band has a row of stitches inside each rim instead.
+			local seam = if out then 1 else math.sin(angle - tube.SeamAngle) * mean
 			Sheet.Add(
 				sheet,
 				tube.Frame:PointToWorldSpace(place),
@@ -166,7 +178,8 @@ local function Draw(
 				math.clamp(lift / 0.0055, -1, 1),
 				1,
 				tube.Dirt(angle, along),
-				seam
+				seam,
+				ring
 			)
 		end
 	end
@@ -267,6 +280,7 @@ function Cloth.Sleeve(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Mo
 		Lump = 0.0085,
 		Seed = if right then 3.7 else 11.2,
 		SeamAngle = -math.pi / 2,
+		Rings = { 0.02, 0.135, 0.236, 0.35, 0.468 },
 	}
 	local rows, columns = 75, 42
 	local from = -0.135
@@ -325,9 +339,10 @@ function Cloth.Leg(sheet: Sheet.Sheet, side: Rig.Side, morphs: { [string]: Morph
 		end,
 		Lump = 0.012,
 		Seed = if right then 21.3 else 33.9,
-		SeamAngle = if right then 0 else math.pi,
+		SeamAngle = 0,
+		Rings = { 0.13, 0.355, 0.52, 0.64 },
 	}
-	local rows, columns = 78, 36
+	local rows, columns = 70, 36
 	local from, to = -0.075, Cloth.LEG_END + 0.03
 	local first = Draw(sheet, tube, from, to, rows, columns, Surfaces.Cloth)
 	morphs[side .. "Knee"] = BendMorph(sheet, first, rows, columns, tube, from, to, -math.pi / 2, knee, 0.072)
@@ -375,8 +390,10 @@ function Cloth.Body(sheet: Sheet.Sheet)
 		end,
 		Lump = 0.014,
 		Seed = 51.7,
+		SeamAngle = 0,
+		Rings = { 0.12, 0.3, 0.47, 0.6 },
 	}
-	Draw(sheet, tube, 0, 0.7, 53, 48, Surfaces.Cloth)
+	Draw(sheet, tube, 0, 0.7, 48, 48, Surfaces.Cloth)
 	Draw(sheet, tube, 0.196, 0.24, 5, 48, Surfaces.Strap, 0.006)
 end
 
