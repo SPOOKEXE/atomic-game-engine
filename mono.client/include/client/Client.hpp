@@ -72,6 +72,7 @@
 #include <client/Accessibility.hpp>
 #include <client/Actions.hpp>
 #include <client/ActiveScenes.hpp>
+#include <client/CameraTemporalSamples.hpp>
 #include <client/CellView.hpp>
 #include <client/ClientLocale.hpp>
 #include <client/Compositor.hpp>
@@ -242,7 +243,6 @@ namespace client {
 		float PresentationAlpha(engine::world::WorldId world) const;
 		// Answers what has arrived on the control port, sleeping up to `patience` for it.
 		void PumpControl(std::chrono::nanoseconds patience);
-		void StampCameraTemporalSamples(std::span<engine::render::View> views);
 
 		// Removes a world's installed render pipeline and its bookkeeping row.
 		//
@@ -1388,13 +1388,7 @@ namespace client {
 		uint64_t PresentationOpportunities = 0;
 		uint64_t UnchangedPresentationsSkipped = 0;
 
-		struct CameraTemporalSample {
-			uint64_t WorldEpoch = 0;
-			uint64_t Projection = 0;
-			uint64_t Sequence = 0;
-		};
-		std::unordered_map<std::string, CameraTemporalSample> CameraTemporalSamples;
-		std::unordered_map<size_t, std::string> CameraTemporalSources;
+		CameraTemporalSamples CameraSamples;
 
 		// The audio device, when one opened. Null runs silently.
 		std::unique_ptr<engine::audio::Device> Sound;

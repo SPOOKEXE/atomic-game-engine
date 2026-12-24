@@ -12,6 +12,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 namespace engine::render {
@@ -20,6 +21,14 @@ namespace engine::render {
 		// metres in one frame leaves little of the last picture on the screen.
 		constexpr float CUT_FACING = 0.7071f;
 		constexpr float CUT_DISTANCE = 10.0f;
+		// How many times larger or smaller a lens may show things than it did last frame.
+		// An upscaled frame draws one pixel for 1.5 to 2 shown ones a side, so a picture
+		// stretched by less than 1.5 still knows more than the new frame does alone. The
+		// other way 1.5 leaves 4/9 of the new picture with a past, about what the largest
+		// turn above leaves of a wide one.
+		constexpr double CUT_ZOOM = 1.5;
+		// How far the middle may slide, in halves of the picture.
+		constexpr double CUT_SLIDE = 1.0;
 
 		float Halton(uint32_t index, uint32_t base) {
 			float fraction = 1.0f, result = 0.0f;
@@ -61,6 +70,33 @@ namespace engine::render {
 		return (after.Position - before.Position).Magnitude() > CUT_DISTANCE ||
 			   before.LookVector().Dot(after.LookVector()) < CUT_FACING ||
 			   before.UpVector().Dot(after.UpVector()) < CUT_FACING;
+	}
+
+	bool IsLensCut(const glm::mat4 &before, const glm::mat4 &after) {
+		if (before == after) return false;
+		// Where the corners of the new picture lay in the last one. The middle is taken at the
+		// nearest and at the farthest depth, because a leaning projection slides the one and not
+		// the other, and what stays in the picture keeps its past.
+		const glm::dmat4 back = glm::dmat4(before) * glm::inverse(glm::dmat4(after));
+		double slide = std::numeric_limits<double>::infinity();
+		for (const double depth : {0.0, 1.0}) {
+			glm::dvec2 corners[4];
+			for (int corner = 0; corner < 4; ++corner) {
+				const glm::dvec4 at =
+					back *
+					glm::dvec4((corner & 1) != 0 ? 1.0 : -1.0, (corner & 2) != 0 ? 1.0 : -1.0, depth, 1.0);
+				if (!(at.w > 0.0)) return true;
+				corners[corner] = glm::dvec2(at) / at.w;
+			}
+			const glm::dvec2 spans{
+				glm::length(corners[1] - corners[0]) * 0.5, glm::length(corners[2] - corners[0]) * 0.5
+			};
+			for (const double span : {spans.x, spans.y})
+				if (!(span <= CUT_ZOOM && span * CUT_ZOOM >= 1.0)) return true;
+			const glm::dvec2 middle = (corners[0] + corners[3]) * 0.5;
+			slide = std::min(slide, std::max(std::abs(middle.x), std::abs(middle.y)));
+		}
+		return !(slide <= CUT_SLIDE);
 	}
 
 	void RowMotion::Begin(bool keep) {

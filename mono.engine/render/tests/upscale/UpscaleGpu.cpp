@@ -18,7 +18,9 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 #include <string>
+#include <tuple>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.upscalegpu")
@@ -621,6 +623,95 @@ TEST_CASE("each view keeps its own history and a cut starts it over", "[render][
 	CHECK(resized.Width == WIDTH / 2);
 	stage.View.Slot = 7;
 	CHECK(DisplayError(resized, stage.Capture("image-export")) < 1e-3f);
+}
+
+// A lens that creeps, against the same lens held where it ends. The posts of the fence are
+// thinner than a drawn pixel, so a frame without a past shows them broken.
+TEST_CASE("a creeping lens keeps the detail and a scope starts over", "[render][gpu][upscale][.]") {
+	constexpr int CREEP = 20;
+	Stage stage(WIDTH, HEIGHT);
+	Dress(stage);
+	// One thin post close by, whose trail would show on the wall behind it.
+	stage.Add({0.9f, 0.6f, -2.5f}, glm::quat(1, 0, 0, 0), {0.04f, 6}, {0.02f, 0.02f, 0.02f});
+	const float widest = std::numbers::pi_v<float> / 2;
+	size_t slot = 20;
+	for (const bool parallel : {false, true}) {
+		scene::Camera &lens = stage.View.Camera;
+		lens.Projection =
+			parallel ? scene::CameraProjection::Orthographic : scene::CameraProjection::Perspective;
+		// How many times larger than at the end the picture's half height is.
+		const auto open = [&](float wider) {
+			lens.FieldOfViewRadians = 2.0f * std::atan(std::tan(widest * 0.5f) * wider);
+			lens.OrthographicSize = 8.0f * wider;
+		};
+		open(1.0f);
+		const HdrImage truth = Truth(stage);
+		for (const char *method : {"temporal", "fsr2"}) {
+			INFO(method << (parallel ? " with parallel rays" : ""));
+			const std::string name = std::string(method) + (parallel ? "-parallel" : "");
+			stage.Use(Frame(method, 0.5f));
+			const auto fresh = [&] { stage.View.Slot = ++slot; };
+
+			fresh();
+			const HdrImage first = stage.Capture("image-export");
+			for (int frame = 0; frame < CREEP + 20; ++frame)
+				stage.Draw();
+			const HdrImage held = stage.Capture("image-export");
+
+			// In, out, and by 0.002 degrees a frame, which nobody sees as a zoom. How much of what a
+			// held lens gains over a first frame may be missing while the lens moves: all of it
+			// where every frame is a cut. FSR 2 loses posts thinner than a pixel while they move,
+			// most of all with parallel rays.
+			const float zooming = parallel && method == std::string_view("fsr2") ? 0.9f : 0.7f;
+			for (const auto &[from, missing, way] :
+				 {std::tuple(1.35f, zooming, "-in"), {0.75f, zooming, "-out"}, {1.0007f, 0.1f, "-hair"}}) {
+				INFO("from " << from << " times as wide");
+				fresh();
+				open(from);
+				for (int frame = 0; frame < 20; ++frame)
+					stage.Draw();
+				for (int frame = 1; frame < CREEP; ++frame) {
+					open(from + (1.0f - from) * float(frame) / CREEP);
+					stage.Draw();
+				}
+				open(1.0f);
+				const HdrImage crept = stage.Capture("image-export");
+				crept.Save("upscale-lens-" + name + way);
+
+				const float raw = DisplayError(first, truth), still = DisplayError(held, truth);
+				const float moving = DisplayError(crept, truth);
+				// The columns the near post crossed on its way, on the wall between the fence's
+				// posts, where nothing but a trail is dark.
+				const float half = parallel ? 4.0f : 2.5f;
+				const float metre = float(HEIGHT) * 0.5f / half;
+				const float at = float(WIDTH) * 0.5f + 0.9f * metre;
+				const float was = float(WIDTH) * 0.5f + 0.9f * metre / from;
+				size_t ghosts = 0;
+				for (uint32_t y = 4; y < HEIGHT / 3; ++y)
+					for (uint32_t x = uint32_t(std::min(at, was)); float(x) < std::max(at, was); ++x)
+						ghosts += std::abs(float(x) + 0.5f - at) > 4.0f &&
+								  crept.At(x, y).g < 0.7f * std::min(truth.At(x, y).g, held.At(x, y).g);
+				std::printf(
+					"%s from %.4f: first %.4f, held %.4f, crept %.4f, %zu ghosts\n",
+					name.c_str(),
+					double(from),
+					double(raw),
+					double(still),
+					double(moving),
+					ghosts
+				);
+				CHECK(moving < still + missing * (raw - still));
+				CHECK(ghosts == 0);
+			}
+
+			// A scope in one frame is the first frame of a new view.
+			open(4.0f);
+			stage.Draw();
+			open(1.0f);
+			const HdrImage scoped = stage.Capture("image-export");
+			CHECK(DisplayError(scoped, first) < 1e-3f);
+		}
+	}
 }
 
 TEST_CASE("a still scene keeps drawing until it settles and then stops", "[render][gpu][upscale][.]") {

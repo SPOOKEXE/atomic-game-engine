@@ -55,7 +55,10 @@ namespace engine::render {
 		// picture decides the step, so this waits for the target.
 		void SnapCamera();
 
-		// Opens the view's history when its pipeline keeps one, starting it over
+		// This frame's projection, without the camera's place or a jitter.
+		glm::mat4 Lens() const;
+
+		// Sets `Prepared.CameraCut`. Opens the view's history when its pipeline keeps one, starting it over
 		// after a cut, and damages a still scene while its picture is still being
 		// built up.
 		void OpenTemporalView();
