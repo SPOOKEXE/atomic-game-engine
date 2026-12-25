@@ -93,7 +93,8 @@ TEST_CASE(
 	view.Lighting.Ambient = {0.3f, 0.3f, 0.3f};
 
 	const auto take = [&](const std::string &name, float distance) {
-		view.CameraFrame.Position = {0.0f, 0.0f, distance};
+		// Off the middles of the pixels, where rounding alone would move an edge.
+		view.CameraFrame.Position = {0.013f, 0.009f, distance};
 		view.Camera.ObliqueDistance = distance;
 		view.Damage.Scene = true;
 		for (int frame = 0; frame < 6; ++frame)
