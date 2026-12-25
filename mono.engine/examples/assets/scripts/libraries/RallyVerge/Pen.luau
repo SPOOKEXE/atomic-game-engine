@@ -5,6 +5,8 @@
 -- makes the strokes wider, so the plant keeps its outline and its colour. Nothing here has a texture: a mesh made
 -- by a script can not give a foliage plant one, and real edges do not shimmer as cut-outs without mip levels do.
 
+local Pace = require(script.Parent.Parent.RallyShared.Pace)
+
 local Pen = {}
 
 -- Position, normal, colour with the open sky as fourth number, and sway: metres of lean, of shake, phase, tissue.
@@ -375,12 +377,15 @@ function Pen.Finish(plant: Plant, name: string, levels: { Level }, store: Instan
 			DrawLump(sheet, plant.Lumps[index], math.max(level.Rings - 2, 3))
 		end
 		for index = 1, math.ceil(#plant.Blades * level.Blades) do
+			Pace.Spend(2)
 			DrawBlade(sheet, plant.Blades[index], level.BladeWide, level.Segments)
 		end
 		for index = 1, math.ceil(#plant.Leaves * level.Leaves) do
+			Pace.Spend(2.4)
 			DrawLeaf(sheet, plant.Leaves[index], level.LeafWide, level.Outline, level.Single)
 		end
 		for index = 1, math.ceil(#plant.Pinnae * level.Pinnae) do
+			Pace.Spend(9)
 			DrawPinna(sheet, plant.Pinnae[index], level.PinnaWide, level.Teeth)
 		end
 		for index = 1, math.ceil(#plant.Stems * level.Stems) do

@@ -3,6 +3,7 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local Pace = require(script.Parent.Parent.RallyShared.Pace)
 local Pen = require(script.Parent.Pen)
 local Plants = require(script.Parent.Plants)
 local Strew = require(script.Parent.Strew)
@@ -16,7 +17,7 @@ export type Collider = Things.Collider
 
 local tread: Tread.Tread? = nil
 
--- Builds it all once under `parent`, and returns when all of it can be drawn. Later only the car changes it, in `Step`.
+-- Builds it all once under `parent`, over some hundred frames, and returns when all of it can be drawn. Later only the car changes it, in `Step`.
 function Verge.Build(parent: Instance)
 	local folder = Instance.new("Folder")
 	folder.Name = "RallyVerge"
@@ -44,6 +45,8 @@ function Verge.Build(parent: Instance)
 		local own: Tread.Fields = {}
 		fields[stretch] = own
 		for kind, bytes in kinds do
+			-- What the client does with them included, which is twice the work of the call.
+			Pace.Spend(60 + buffer.len(bytes) / 530)
 			local layer = layers[kind]
 			local field = own[layer]
 			if not field then

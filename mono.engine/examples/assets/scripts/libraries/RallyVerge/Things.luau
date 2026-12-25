@@ -5,6 +5,7 @@
 
 local Path = require(script.Parent.Parent.RallyTrack.Path)
 local Fence = require(script.Parent.Fence)
+local Pace = require(script.Parent.Parent.RallyShared.Pace)
 local Shapes = require(script.Parent.Shapes)
 local Skin = require(script.Parent.Skin)
 local Strew = require(script.Parent.Strew)
@@ -49,7 +50,10 @@ function Things.Build(parent: Instance, store: Instance)
 	table.clear(colliders)
 	table.clear(clear)
 	table.clear(limbs)
+	Pace.Spend(30000)
 	local set = Shapes.Make(store)
+	-- A client builds the shader in one go, so that gets a frame of its own.
+	Pace.Spend(27000)
 	local material = Skin.Make(store)
 	local random = Random.new(5519)
 
@@ -109,6 +113,7 @@ function Things.Build(parent: Instance, store: Instance)
 	for hand = 1, 2 do
 		local along = 20 * random:NextNumber()
 		while along < Path.Length do
+			Pace.Spend(15)
 			local spruce, birch, bracken, open = Strew.Stand(along, hand)
 			local rocky = bracken + 0.8 * open + 0.35 * birch + 0.25 * spruce
 			if random:NextNumber() < rocky * 0.75 then
@@ -196,6 +201,7 @@ function Things.Build(parent: Instance, store: Instance)
 		local breaks = along + 16 + 55 * random:NextNumber()
 		local fallen = 0
 		while along <= run.To do
+			Pace.Spend(65)
 			local own = past(along)
 			if gate and along + apart > gate then
 				-- The wires end at one of its posts and begin again at the other.
@@ -270,6 +276,7 @@ function Things.Build(parent: Instance, store: Instance)
 			local past = 3.4
 			table.insert(lines, run)
 			for along = run.From, math.min(run.To, run.From + 190), Shapes.WALL do
+				Pace.Spend(15)
 				local from, to = Place(along, run.Hand, past), Place(along + Shapes.WALL, run.Hand, past)
 				local side = (to - from).Unit
 				local at = CFrame.fromMatrix((from + to) * 0.5 - Vector3.yAxis * 0.06, side, Vector3.yAxis, side:Cross(Vector3.yAxis).Unit)
@@ -308,6 +315,7 @@ function Things.Build(parent: Instance, store: Instance)
 		local outer = if bends > 0 then 1 else 2
 		local stones = bending:NextNumber() < 0.45 and sharpest < TIGHT
 		for post = from, along, if stones then 9 else 17 do
+			Pace.Spend(40)
 			if stones then
 				Put("Marker", set.Marker, Facing(post, outer, 0.35, 1, 1.5 + 0.35 * (bending:NextNumber() - 0.5)), 0.85 + 0.35 * bending:NextNumber())
 				Stop(Place(post, outer, 0.35), 0.4)

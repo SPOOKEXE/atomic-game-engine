@@ -102,17 +102,25 @@ local function Find(libraries: Instance, folder: string, entry: string): ModuleS
 	return if library ~= nil then library:FindFirstChild(entry) :: ModuleScript? else nil
 end
 
+-- Waits a tick and gives its real length in seconds, all that held it included. The step that `RenderStepped` hands over is
+-- no measure of that: while a client records pictures it is the same for every frame, however long that took. `os.clock`
+-- is real, but is read once a tick, so it tells only one tick from another.
+local function Tick(): number
+	local from = os.clock()
+	task.wait()
+	return os.clock() - from
+end
+
 -- Waits for some drawn frames, and `least` seconds if given, and gives the longest in seconds. A client that draws none is
 -- not waited for.
 local function Frames(count: number, least: number?): number
 	local drawn, longest, waited = 0, 0, 0
 	local from = os.clock()
-	local connection = RunService.RenderStepped:Connect(function(seconds: number)
+	local connection = RunService.RenderStepped:Connect(function()
 		drawn += 1
-		longest = math.max(longest, seconds)
 	end)
 	while (drawn < count or os.clock() - from < (least or 0)) and waited < 120 do
-		task.wait()
+		longest = math.max(longest, Tick())
 		waited += 1
 	end
 	connection:Disconnect()
@@ -166,11 +174,12 @@ function Show.Start(libraries: Instance, options: Driving.Options): Driving.Driv
 		local thread = task.spawn(function()
 			fine, answer = pcall(work)
 		end)
+		local longest = 0
 		while coroutine.status(thread) ~= "dead" do
-			task.wait()
+			longest = math.max(longest, Tick())
 		end
 		-- One more tick, or work done within one would read as no time at all.
-		task.wait()
+		longest = math.max(longest, Tick())
 		done += 1
 		if not fine then
 			drive:Fault(`{what} failed: {answer}`)
@@ -179,9 +188,9 @@ function Show.Start(libraries: Instance, options: Driving.Options): Driving.Driv
 		local took = (os.clock() - from) * 1000
 		if shown then
 			-- A frame's time is known when the next one starts.
-			print(string.format("RALLY %s %.0f ms, longest frame after it %.0f ms", what, took, Frames(2) * 1000))
+			print(string.format("RALLY %s %.0f ms, longest frame in it %.0f ms, after it %.0f ms", what, took, longest * 1000, Frames(2) * 1000))
 		else
-			print(string.format("RALLY %s %.0f ms", what, took))
+			print(string.format("RALLY %s %.0f ms, longest frame in it %.0f ms", what, took, longest * 1000))
 		end
 		return answer
 	end

@@ -20,7 +20,7 @@ export type Contact = typeof(setmetatable(
 local PATCH = Vector3.new(0.46, 0.95, 0.24)
 
 -- Black where each tyre stands, 0 to 1, and its size: across, along, deep. 0 leaves it out.
-local CORE, CORE_SIZE = 0.97, Vector3.new(0.5, 0.95, 0.24)
+local CORE, CORE_SIZE = 0.98, Vector3.new(0.72, 1.1, 0.24)
 -- The shade lies on the plane that the wheels stand on. Without this it leans with the body.
 local LEVEL = true
 -- The shade beside the car has two parts: dark close by, and faint further out, where the flank hides little of the sky.
@@ -76,12 +76,16 @@ local function Shade(model: Model, holder: Part, tag: string): ProjectedDecal
 	local picture = Picture(model, "Under", 112, 160, function(across, along)
 		local x, y = math.abs(across) * size.X, math.abs(along - 0.5) * size.Y
 		local down = (along - 0.5) * size.Y
-		local floor = Shape.Smooth(1, 0.72, x) * Shape.Smooth(if down > 0 then 2.16 else 2.35, 1.8, y)
+		-- Behind the tail the sky comes in under the bumper little by little, further at some places than at others.
+		local ragged = 0.3 * math.noise(across * size.X * 2.3, 1.5, 0.5) + 0.22 * math.noise(across * size.X * 5.9, down * 1.7, 4.5)
+		local leaves = Shape.Smooth(1.5, 2.75, down + ragged)
+		local floor = Shape.Smooth(1, 0.72, x) * (if down > 0 then (1 - leaves) ^ 1.5 else Shape.Smooth(2.35, 1.8, y))
 		local off = math.sqrt(math.max(x - 0.82, 0) ^ 2 + math.max(y - 1.95, 0) ^ 2)
 		-- Behind the tail it ends soon: there the wet road mirrors bumper, plate and lamps, and the shade would hide them.
 		local astern = Shape.Smooth(1.9, 2.3, down) * Shape.Smooth(1.15, 0.8, x)
-		local close = CLOSE * math.exp(-(off / (CLOSE_WIDE - 0.08 * astern)) ^ 1.3)
-		local faint = FAINT * math.exp(-(off / (FAINT_WIDE - 0.45 * astern)) ^ 1.6) * Shape.Smooth(1.8, 1.2, off)
+		local open = 1 - Shape.Smooth(1.2, 0.8, x) * (if down > 0 then leaves else 0)
+		local close = CLOSE * math.exp(-(off / CLOSE_WIDE) ^ 1.3) * (1 - Shape.Smooth(1.2, 0.8, x) * Shape.Smooth(1.3, 1.7, down + ragged))
+		local faint = FAINT * math.exp(-(off / (FAINT_WIDE - 0.45 * astern)) ^ 1.6) * Shape.Smooth(1.8, 1.2, off) * open
 		-- Behind a tyre the road stays dark a little longer: there it is pressed dry.
 		local past = down - (if down < 0 then -1 else 1) * Shape.WheelBase / 2
 		local tyre = Shape.Smooth(0.22, 0.11, math.abs(x - Shape.Track / 2))
@@ -98,19 +102,19 @@ local function Shade(model: Model, holder: Part, tag: string): ProjectedDecal
 	return decal
 end
 
--- Under each tyre no light gets in at all. It is black as wide as the tread and soft round it, and drawn out behind.
+-- Under each tyre no light gets in at all. It is black as wide as the tread and soft round it, and drawn out behind. The
+-- water beside it is left to the wheels' mist: drawn on the road it reads as torn paper.
 local function Cores(model: Model, holder: Part, tag: string): { ProjectedDecal }
 	local cores = {}
 	if CORE <= 0 then
 		return cores
 	end
-	local picture = Picture(model, "Core", 32, 64, function(across, along)
+	local picture = Picture(model, "Core", 64, 96, function(across, along)
 		local x, y = math.abs(across) * CORE_SIZE.X, (along - 0.45) * CORE_SIZE.Y
-		return 0, CORE * Shape.Smooth(0.24, 0.13, x) * Shape.Smooth(if y > 0 then 0.5 else 0.42, 0.2, math.abs(y))
+		return 0, CORE * Shape.Smooth(0.2, 0.125, x) * Shape.Smooth(if y > 0 then 0.5 else 0.42, 0.2, math.abs(y))
 	end)
 	for index = 1, 4 do
 		local decal = Decal(holder, tag, "Core", CORE_SIZE, picture)
-		decal.Color = Color3.new(0, 0, 0)
 		decal.ColorWeight = 1
 		decal.SurfaceWeight = 1
 		decal.Roughness = 1

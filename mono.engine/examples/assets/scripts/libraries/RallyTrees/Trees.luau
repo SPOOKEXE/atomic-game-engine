@@ -1,8 +1,10 @@
 --!strict
--- The wood along the whole loop of the Rally demo. `Trees.Build(parent)` plants all of it at once, from one seed.
+-- The wood along the whole loop of the Rally demo. `Trees.Build(parent)` plants all of it from one seed, in pieces with a
+-- frame between them: it returns when every tree stands.
 
 local Day = require(script.Parent.Parent.RallyWeather.Day)
 local Kinds = require(script.Parent.Kinds)
+local Pace = require(script.Parent.Parent.RallyShared.Pace)
 local Stands = require(script.Parent.Stands)
 
 local Trees = {}
@@ -66,7 +68,13 @@ local function Put(
 	buffer.writeu16(data, o + 30, math.floor(turn * 10000) % 65536)
 end
 
-local function Plant(parent: Instance, name: string, heaps: { [string]: Heap })
+-- Microseconds that the engine works in the frame after: on a field that is new, and on the meshes of a kind that no field
+-- had before.
+local FIELD_COST, KIND_COST = 6000, 6000
+
+-- `met` holds the kinds that stand already.
+local function Plant(parent: Instance, name: string, heaps: { [string]: Heap }, met: { [string]: boolean })
+	Pace.Spend(FIELD_COST)
 	local field = Instance.new("FoliageField")
 	field.Name = name
 	field.Parent = parent
@@ -75,6 +83,10 @@ local function Plant(parent: Instance, name: string, heaps: { [string]: Heap })
 		buffer.copy(plants, 0, heap.Data, 0, heap.Count * PLANT_BYTES)
 		if not field:AddPlants(kind, plants) then
 			warn(`RallyTrees: field {name} has no room for {kind}`)
+		end
+		if not met[kind] then
+			met[kind] = true
+			Pace.Spend(KIND_COST)
 		end
 	end
 end
@@ -120,11 +132,12 @@ function Trees.Build(parent: Instance)
 		end
 	end)
 
+	local met: { [string]: boolean } = {}
 	for slice, held in heaps do
-		Plant(folder, `RallyWood{slice}`, held)
+		Plant(folder, `RallyWood{slice}`, held, met)
 	end
 	for index, held in shades do
-		Plant(folder, `RallyShade{index}`, held)
+		Plant(folder, `RallyShade{index}`, held, met)
 	end
 	print(`RallyTrees: {total} trees, {#trunks} trunks near the road`)
 end

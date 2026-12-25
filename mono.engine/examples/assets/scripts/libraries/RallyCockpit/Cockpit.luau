@@ -18,6 +18,7 @@ local Moving = require(script.Parent.Moving)
 local Shaders = require(script.Parent.Shaders)
 local Slots = require(script.Parent.Slots)
 local Worn = require(script.Parent.Worn)
+local Pace = require(script.Parent.Parent.RallyShared.Pace)
 local Types = require(script.Parent.Parent.RallyShared.Types)
 
 local Cockpit = {}
@@ -184,6 +185,8 @@ function Cockpit.new(parent: Instance): Cockpit
 	local waiting = 0
 	local failed: string? = nil
 	local function Wear(part: BasePart, builder: Builder.Builder, name: string, hung: boolean)
+		-- Booked here and not in the thread: a pause there would let this one begin a second frame's work in the same frame.
+		Pace.Spend(builder.Count * Builder.PACKED)
 		waiting += 1
 		task.spawn(function()
 			local fine, why = pcall(function()
@@ -206,6 +209,18 @@ function Cockpit.new(parent: Instance): Cockpit
 		return paint
 	end
 
+	-- The engine builds a shader when something that wears it first stands, some tenths of a second in one frame, and all that are
+	-- new in a frame at once. So one small part of each kind comes first and together: the figures' mesh and the mirror's take
+	-- the same tick.
+	local shown = Builder.new()
+	Interior.Figures(shown)
+	local figures = Instance.new("MeshPart")
+	Settle(figures, "Figures")
+	local figuresPaint = Paint(figures)
+	Wear(figures, shown, "Figures", false)
+	local mirror = Mirror.new(folder, Settle)
+	local worn = Worn.new(folder, Settle)
+
 	local still = Builder.new()
 	Interior.Build(still)
 	Moving.Stand(still)
@@ -213,13 +228,6 @@ function Cockpit.new(parent: Instance): Cockpit
 	Settle(cabin, "Cabin")
 	local cabinPaint = Paint(cabin)
 	Wear(cabin, still, "Cabin", false)
-
-	local shown = Builder.new()
-	Interior.Figures(shown)
-	local figures = Instance.new("MeshPart")
-	Settle(figures, "Figures")
-	local figuresPaint = Paint(figures)
-	Wear(figures, shown, "Figures", false)
 
 	local live = Builder.new()
 	Moving.Build(live)
@@ -238,9 +246,6 @@ function Cockpit.new(parent: Instance): Cockpit
 		Wear(part, own, `Piece{slot}`, true)
 		table.insert(pieces, { Part = part, Bone = bone, Paint = paint, Slot = slot, Shown = false })
 	end
-
-	local worn = Worn.new(folder, Settle)
-	local mirror = Mirror.new(folder, Settle)
 
 	while waiting > 0 do
 		task.wait()

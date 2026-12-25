@@ -409,8 +409,8 @@ function Tyres.new(holder: Instance): Tyres
 			local beads = Thrown(stern, "Beads", puff)
 			beads.Color = ColorSequence.new(BEAD)
 			beads.Size = Fade(0, 0.012, 0.3, 0.031, 1, 0.018)
-			beads.Squash = Fade(0, 2.6, 1, 2.6)
-			beads.Transparency = Fade(0, 1, 0.1, 0.35, 0.6, 0.5, 1, 1)
+			beads.Squash = Fade(0, 3.4, 1, 3.4)
+			beads.Transparency = Fade(0, 1, 0.15, 0.55, 0.6, 0.68, 1, 1)
 			beads.Lifetime = NumberRange.new(0.12, 0.36)
 			beads.SpreadAngle = Vector2.new(10, 17)
 			beads.Acceleration = Vector3.new(0, -9.8, 0)
@@ -430,7 +430,7 @@ function Tyres.new(holder: Instance): Tyres
 			mud.MaxParticles = 130
 
 			only = {
-				Beads = Valve(beads, 520),
+				Beads = Valve(beads, 330),
 				Stern = stern,
 				Mud = Valve(mud, 280),
 				Clods = Valve(Solids(behind, "Clods", Color3.fromRGB(16, 11, 7), 0.024, -0.3), 150),

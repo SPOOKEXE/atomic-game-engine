@@ -5,10 +5,15 @@
 -- how open it lies to light, how worn it is, and two free numbers, channel 2 is what it sees of the windows. Set `Material`, `Joint`, `Open` and `Wear` before a
 -- shape; they hold until set again.
 
+local Pace = require(script.Parent.Parent.RallyShared.Pace)
+
 local Builder = {}
 Builder.__index = Builder
 
 local STRIDE = 88
+-- Microseconds that a vertex costs, for `Pace`: to make, with its share of the triangles, and to hand over.
+local VERTEX = 1.1
+Builder.PACKED = 0.25
 -- The mesh's box is this far each way from the car's origin, so a part of twice that size shows it at its own scale.
 Builder.HALF = 2.2
 
@@ -46,6 +51,7 @@ end
 
 -- Adds a vertex given in `Place` and returns its index, counted from zero.
 function Builder.Vertex(self: Builder, at: Vector3, normal: Vector3, u: number, v: number, open: number?, wear: number?): number
+	Pace.Spend(VERTEX)
 	local index = self.Count
 	local bytes = self.Bytes
 	local offset = index * STRIDE

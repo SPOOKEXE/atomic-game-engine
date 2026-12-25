@@ -2,6 +2,7 @@
 -- What grows beside the road, plant by plant: how each is built and how far off its coarser meshes take over.
 -- Lengths are metres. Colours are of wet leaves late in September: dull greens, straw, rust.
 
+local Pace = require(script.Parent.Parent.RallyShared.Pace)
 local Pen = require(script.Parent.Pen)
 
 local Plants = {}
@@ -400,6 +401,7 @@ local function Woody(seed: number, look: Bush): Pen.Plant
 	local last = #look.Colours
 	-- Leaves in the shade between the bodies and the twigs, every way round. Without them one looks through the crown.
 	for index = 1, if look.Open then 0 else look.Twigs * 5 do
+		Pace.Spend(3)
 		local clump = clumps[index % #clumps + 1]
 		local way, lit = OnClump(random, clump, middle)
 		local ahead = (Around(random:NextNumber() * TURN, 1, Between(random, -0.7, 0.7)) + way * 0.3).Unit
@@ -413,6 +415,7 @@ local function Woody(seed: number, look: Bush): Pen.Plant
 		})
 	end
 	for index = 1, look.Twigs do
+		Pace.Spend(5 + 1.8 * look.Leaves)
 		local number = index % #clumps + 1
 		local clump = clumps[number]
 		local way, lit = OnClump(random, clump, middle)
@@ -1211,6 +1214,7 @@ function Plants.Make(store: Instance, parent: Instance): { [string]: FoliageSpec
 	unseen.Name = "UnseenByRays"
 	unseen.Parent = store
 	for _, kind in kinds do
+		Pace.Spend(1000)
 		local meshes = Pen.Finish(kind.Draw(), kind.Name, kind.Levels, store)
 		for _, name in { kind.Name, Plants.Twin[kind.Name] } do
 			local species = Instance.new("FoliageSpecies")

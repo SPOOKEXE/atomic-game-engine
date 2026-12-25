@@ -47,7 +47,9 @@ const float SHEEN = 1.0; // the film of rain mirrors the sky at flat angles, wit
 const float BEADED = 1.0; // that mirror is broken by beads and by runs, as large as the eye behind the car can make out
 const float DEPTH = 1.0; // no grey lies on what stands upright: deep colour, wet earth nearly black, black gaps and sills
 const float READS = 1.0; // stripes, names and numbers mirror less than the paint round them, or the sky would wash them out
+const float DIM_BEADS = 0.5; // how bright a bead on red or dark paint is against one on white, or the tail looks snowed on; the largest beside the lamps stay bright
 const float WIDE_ROOF = 1.0; // beads spread what the roof and the scoop mirror, so wood goes over into sky without an edge
+const float WET_SIDES = 1.0; // the lower doors mirror the bright wet road at flat angles; 0 leaves them dull
 const float DEEP_SIDES = 1.0; // white cloud lies on what looks up, and what stands upright is dark
 const float WET_TYRE = 1.0; // tyres are black with wet, and blackest where they stand
 
@@ -265,14 +267,17 @@ vec3 Skin(vec2 at, vec2 size, float share) {
 	// They gather in some places and leave others bare.
 	float gather = 0.5 + 0.5 * sin(at.x * 6.0 + 1.0 + 2.0 * sin(at.y * 4.0)) * sin(at.y * 7.0 + 1.7 * sin(at.x * 8.0));
 	for (int layer = 0; layer < 2; ++layer) {
-		vec2 q = at / cell + float(layer) * vec2(0.5, 3.4);
+		// Many small ones and a few large, of which some have run together.
+		vec2 room = cell * (layer == 0 ? 1.0 : 2.1), q = at / room + float(layer) * vec2(0.5, 3.4);
 		q.y += Hash(vec2(floor(q.x), 5.0 + float(layer)));
 		vec2 c = floor(q);
 		vec3 seed = Hash3(c + 61.0 + 40.0 * float(layer));
-		if (Hash(c + 19.0) > share * (0.35 + 0.9 * gather)) continue;
-		vec2 drawn = max(vec2(mix(0.14, 0.4, seed.z * seed.z)), 0.75 * size / cell);
-		vec2 off = (q - c - mix(vec2(0.38), vec2(0.62), seed.xy)) / drawn;
-		float here = smoothstep(1.25, 0.55, length(off)) * mix(0.3, 1.0, seed.z);
+		if (Hash(c + 19.0) > share * (layer == 0 ? 0.25 + 1.1 * gather * gather : 0.5)) continue;
+		float big = seed.z * seed.z * seed.z;
+		vec2 drawn = max(vec2(mix(0.1, 0.3, big)), 0.7 * size / room);
+		vec2 off = (q - c - mix(vec2(0.3), vec2(0.7), seed.xy)) / drawn, twin = vec2(1.3 * (seed.x - 0.5), 0.9 + 0.8 * seed.y);
+		float apart = big > 0.2 ? min(length(off), length(off - twin) * 1.25) : length(off);
+		float here = smoothstep(1.25, 0.55, apart) * mix(0.25, 1.0, seed.z * seed.z);
 		seen.x = max(seen.x, here);
 		seen.y = max(seen.y, here * smoothstep(-0.1, 0.7, off.y));
 	}
@@ -710,13 +715,13 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		base *= 1.0 - 0.5 * smoothstep(0.075, 0.105, side) * tread;
 		// Blocks and gaps in one, with the fine rings that worn edges and grit draw.
 		if (ring) base *= 0.6 + 0.45 * Noise4(vec4(p.x * 420.0), vec4(3.0)).x;
-		glow += SKY * 0.022 * band * band * tread * (1.0 - round_) * (1.0 - across);
+		glow += SKY * 0.05 * band * band * tread * (1.0 - round_) * (1.0 - across);
 		// Where it stands it sees nothing but its own shade.
 		float stands = smoothstep(-0.35, -0.85, down);
 		base *= 1.0 - WET_TYRE * mix(0.45, 0.96, smoothstep(-0.35, -0.85, down)) * (1.0 - 0.7 * caked);
 		glow *= 1.0 - WET_TYRE * stands;
 		// Above that the wet shoulders catch the light of the road.
-		glow += WET_TYRE * SKY * 0.03 * smoothstep(0.07, 0.1, side) * smoothstep(-0.7, -0.1, down) * smoothstep(0.5, 0.1, down) * tread;
+		glow += WET_TYRE * SKY * 0.014 * smoothstep(0.07, 0.1, side) * smoothstep(-0.7, -0.1, down) * smoothstep(0.5, 0.1, down) * tread;
 	} else if (wheel) {
 		// The rim's last pixels go over into the tyre: a spinning edge gets no help from the frames before and would stand in steps.
 		float r = length(p.yz);
@@ -770,17 +775,31 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			float upright = 1.0 - smoothstep(0.35, 0.8, abs(n.y));
 			float rim = dot(water.xyz, upright > 0.5 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0)) * water.w;
 			base *= 1.0 - 0.4 * smoothstep(0.1, 0.5, -rim) * (1.0 - mud);
+			// Seen from above at a flat angle a wet door shows the road beside it, whose bright and dark strips lie on it as level bands.
+			// The strips keep their distance from the car, so they stand still on the door while it drives. Dirt breaks them.
+			vec3 falls = reflect(-i.View, normalize(i.Normal));
+			vec2 far = falls.xz * p.y / max(-falls.y, 0.05);
+			// Counted in doublings, or the strips far off would crowd into hairlines.
+			float off_ = length(far), strip = Noise4(vec4(2.4 * log2(off_ + 0.1) + 9.0, 0.0, 0.0, 0.0), vec4(0.07 * (dot(i.WorldPosition.xz + far, woodPlace.xy) + woodPlace.z), 0.0, 0.0, 0.0)).x;
+			float road = WET_SIDES * smoothstep(0.55, 0.8, abs(n.x)) * smoothstep(0.98, 0.86, p.y) * smoothstep(0.3, 0.4, p.y);
+			road *= smoothstep(0.35, 1.6, off_) * mix(0.12, 1.0, smoothstep(0.4, 0.62, strip)) * (1.0 - 0.75 * mud) * (0.04 + 0.4 * edge2);
+			// Deep colours and dark numbers keep more of their own.
+			road *= mix(0.3, 1.0, smoothstep(0.03, 0.2, base.g));
+			seen = mix(seen, SKY * 0.85, road / max(mirror + road, 0.01));
+			mirror += road * (1.0 - mirror);
 			// From afar: where the skin mirrors cloud its beads show the paint, and where it is dark they hold the cloud. A run
 			// leaves one clear dark track.
 			bool lies = n.y > 0.5;
 			vec2 along = lies ? p.xz : (abs(n.x) > 0.6 ? vec2(p.z - mix(0.05, 0.7, wind) * p.y, -p.y) : vec2(p.x, -p.y));
-			float share = 0.55;
+			float share = lies ? (p.z > 1.4 && p.y < 1.1 ? 1.2 : 0.55) : p.y > 0.95 ? 0.26 : 0.42;
 			if (n.z > 0.5) {
 				// On the tail drops hang below each lip and gather at the corners. The middle of a panel runs dry.
 				vec3 below = vec3(0.93, 0.722, 0.56) - p.y;
 				vec3 hangs = step(0.0, below) * exp(-below / 0.028);
-				share = mix(0.14, 0.85, max(max(hangs.x, max(hangs.y, hangs.z)), smoothstep(0.56, 0.68, abs(p.x))));
+				share = mix(0.75, 2.4, max(max(hangs.x, max(hangs.y, hangs.z)), smoothstep(0.56, 0.68, abs(p.x)))) * smoothstep(0.4, 0.5, p.y);
 			}
+			// The bonnet keeps the drops that the driver sees.
+			float deep = p.y < 1.15 && (p.z > -0.7 || !lies) ? smoothstep(0.16, 0.06, base.g) : 0.0;
 			vec3 skin = BEADED * smoothstep(0.004, 0.009, pixel) * (1.0 - 0.7 * mud) * Skin(along, fwidth(along), share);
 			if (kind != 1 || p.y > 1.36) skin *= 0.35;
 			// Off the lid and the shoulders water falls in a sheet.
@@ -788,12 +807,17 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			float bright = smoothstep(0.05, 0.4, seen.g * mirror);
 			mirror *= 1.0 - bright * (0.6 * skin.x + 0.5 * skin.z);
 			base *= 1.0 - max(0.45 * skin.x * (1.0 - skin.y), (lies ? 0.55 : 0.7) * skin.z);
-			coat = (seen * mirror + SKY * (0.3 * smoothstep(0.2, 0.55, rim) + (lies ? 0.19 : n.z > 0.5 ? 0.16 : 0.11) * skin.y)) * i.Attributes[1].w;
+			float gleam = lies ? 0.19 : n.z > 0.5 ? 0.16 : 0.11;
+			vec2 lamp = vec2(abs(p.x) - 0.59, p.y - 0.8);
+			float lit = step(0.5, n.z) * smoothstep(0.34, 0.2, length(lamp)) * smoothstep(0.3, 0.55, skin.x);
+			float dim = mix(1.0, mix(DIM_BEADS, 1.0, lit), deep);
+			gleam *= dim;
+			coat = (seen * mirror + SKY * (0.3 * smoothstep(0.2, 0.55, rim) * dim + gleam * skin.y)) * i.Attributes[1].w;
 			base *= 1.0 - mirror;
 			// Water that runs down upright panels is seen by the darker track it leaves.
 			vec2 rill = upright * RILLS * Rills(n.z > 0.5 ? p.xy : vec2(p.z - mix(0.05, 0.7, wind) * p.y, p.y), pixel, flow) * (kind == 1 ? 1.0 : 0.25);
 			base *= 1.0 - 0.4 * rill.x;
-			coat += SKY * 0.05 * rill.y * i.Attributes[1].w;
+			coat += SKY * 0.05 * rill.y * dim * i.Attributes[1].w;
 			rough = 0.65;
 			// The tail lamps redden what is round them: the paint, the plate and most of all the shelf below.
 			if (p.z > 1.8) {
@@ -968,7 +992,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	if (kind == 2 && !inside) {
 		// Beads hold the cloud where the pane is dark and break it where it shows cloud. The wiper leaves fewer in its fan.
 		vec2 along = n.z > 0.3 ? vec2(p.x, -p.y) : vec2(p.z - mix(0.05, 0.7, wind) * p.y, -p.y);
-		vec3 skin = BEADED * smoothstep(0.004, 0.009, pixel) * Skin(along, fwidth(along), n.z > 0.3 ? mix(0.6, 0.3, swept) : 0.5);
+		vec3 skin = BEADED * smoothstep(0.004, 0.009, pixel) * Skin(along, fwidth(along), n.z > 0.3 ? mix(1.5, 1.2, swept) : 0.7);
 		glare *= 1.0 - max(0.55 * skin.x, 0.5 * skin.z);
 		glare += sky * 0.16 * skin.y * (1.0 - 0.6 * covered);
 	}

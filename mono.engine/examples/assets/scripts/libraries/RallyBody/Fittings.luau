@@ -157,7 +157,7 @@ local function Bumper(
 	local function Point(row: number, column: number): vector
 		local point = section[row]
 		local at, out = BumperLine(centre, side, wrap, stops[column], point[1] < -0.05)
-		local raised = lift * Shape.Smooth(0.46, 0.66, at.x) * math.max(0.46 - point[2], 0) / (0.46 - section[#section][2])
+		local raised = lift * Shape.Smooth(0.44, 0.62, at.x) * math.max(0.46 - point[2], 0) / (0.46 - section[#section][2])
 		return at + out * point[1] + create(0, point[2] + raised, 0)
 	end
 	local columns = #stops
@@ -535,7 +535,7 @@ local function Tail(parts: Shell.Parts)
 		{ -0.04, 0.332 },
 		{ -0.1, 0.328 },
 	}
-	Bumper(paint, trim, 2.085, -1, 0.28, section, { 0.2, 0.36, 0.4, 0.02 }, PAINT, 0.095)
+	Bumper(paint, trim, 2.085, -1, 0.28, section, { 0.2, 0.36, 0.4, 0.02 }, PAINT, 0.125)
 	Mesher.Grid(
 		trim,
 		5,
@@ -777,8 +777,9 @@ end
 
 local function Single(parts: Shell.Parts)
 	local trim, bright = parts.Trim, parts.Bright
-	-- Exhaust: a pipe along the tunnel to a box and a wide tip at the rear left. The tip is paler than the dark behind it and
-	-- comes out from right under the bumper's edge, so that from the chase view it is seen to be joined.
+	-- Exhaust: a pipe along the tunnel to a box and a wide tip at the rear left. The tip comes out from right under the bumper's
+	-- edge, so that from the chase view it is seen to be joined. Its end is burnt black. A pale ring there would draw the eye
+	-- before the whole car.
 	Mesher.Tube(trim, {
 		create(-0.08, 0.17, -0.9),
 		create(-0.1, 0.165, 0.2),
@@ -807,8 +808,17 @@ local function Single(parts: Shell.Parts)
 			{ 0.0005, 0.12 },
 		},
 		20,
-		{ PIPE, PIPE, PIPE, PIPE, PIPE, PIPE, PIPE, SOOT, DARK }
+		{ PIPE, PIPE, PIPE, SOOT, SOOT, SOOT, SOOT, DARK, DARK }
 	)
+	-- Only the top of its lip catches the sky.
+	local rim = {}
+	for index = 0, 8 do
+		local angle = (index / 8 - 0.5) * 1.5
+		rim[index + 1] = tip + out * 0.247 + create(math.sin(angle) * 0.0445, math.cos(angle) * 0.0445, 0)
+	end
+	Mesher.Tube(bright, rim, function(t: number): number
+		return 0.0045 * math.sin(math.clamp(t, 0.02, 0.98) * PI)
+	end, 6, PIPE)
 	-- Aerial.
 	local root = Shape.Roof(-0.3, 0.85)
 	Mesher.Lathe(trim, root, Y, { { 0.016, -0.004 }, { 0.013, 0.01 }, { 0.004, 0.016 }, { 0.0005, 0.017 } }, 10, RUBBER)

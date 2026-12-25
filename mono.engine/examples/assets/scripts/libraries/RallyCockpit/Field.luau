@@ -6,6 +6,7 @@
 -- and each block asks only the cones that can reach it. One vertex a cell ("surface nets") gives even quads.
 
 local Builder = require(script.Parent.Builder)
+local Pace = require(script.Parent.Parent.RallyShared.Pace)
 
 local Field = {}
 
@@ -30,6 +31,8 @@ export type Options = {
 }
 
 local BLOCK = 8
+-- Microseconds that it takes to ask one cone how far a point is, for `Pace`.
+local ASK = 0.22
 
 function Field.Distance(cone: Cone, at: Vector3): number
 	local along = cone.To - cone.From
@@ -53,7 +56,9 @@ function Field.Mesh(builder: Builder.Builder, cones: { Cone }, options: Options)
 	-- Cones each block asks, with what every distance to them needs. Set before `Sample` is called.
 	local near: { Cone } = {}
 	local froms: { Vector3 }, alongs: { Vector3 }, starts: { number }, grows: { number }, softs: { number } = {}, {}, {}, {}, {}
+	local asked = 0
 	local function Sample(at: Vector3): number
+		asked += #froms + 2
 		local sum = math.huge
 		for index, from in froms do
 			local along = alongs[index]
@@ -87,6 +92,8 @@ function Field.Mesh(builder: Builder.Builder, cones: { Cone }, options: Options)
 	for blockZ = 0, blocksZ - 1 do
 		for blockY = 0, blocksY - 1 do
 			for blockX = 0, blocksX - 1 do
+				Pace.Spend((asked + #cones) * ASK)
+				asked = 0
 				local corner = Vector3.new(blockX, blockY, blockZ) * BLOCK
 				local middle = low + (corner + Vector3.one * BLOCK / 2) * cell
 				near = {}

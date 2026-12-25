@@ -3,6 +3,7 @@
 -- view, a plantation, a stand of pines. Both sides have an order of their own, and every place comes from the seed.
 
 local Path = require(script.Parent.Parent.RallyTrack.Path)
+local Pace = require(script.Parent.Parent.RallyShared.Pace)
 
 local Stands = {}
 
@@ -23,6 +24,8 @@ local EVEN_LEAVES = true
 -- ahead, for a camera behind the car as for the driver.
 local OPEN_BENDS = true
 local CELL = 16
+-- Microseconds of work in a square, in a place on its grid and in a tree that grows there, with what `plant` does.
+local SQUARE_COST, PLACE_COST, TREE_COST = 14, 0.55, 4.6
 Stands.Reach = 400 -- metres from the road that carry trees
 local NEAREST = Path.HalfWidth + 5.4 -- metres from the middle of the road at which small trees begin
 
@@ -244,8 +247,9 @@ local SEEN = 34
 -- the road gives, so trees stand deeper. Past Ground.Reach only the rough apron lies below, metres lower.
 local COARSE = 110
 
--- Calls `plant` for every tree, tile after tile, so that what is near each other comes together. `aside` is below zero
--- on the left of the road. `leanX` and `leanZ` are the X and Z of the quaternion that leans the tree after its turn.
+-- Calls `plant` for every tree, tile after tile, so that what is near each other comes together, and waits for a frame
+-- now and then. `aside` is below zero on the left of the road. `leanX` and `leanZ` are the X and Z of the quaternion that
+-- leans the tree after its turn.
 function Stands.Each(
 	plant: (kind: string, at: Vector3, scale: number, turn: number, tint: number, aside: number, leanX: number, leanZ: number) -> ()
 )
@@ -316,6 +320,7 @@ function Stands.Each(
 		local size = CELL / steps
 		-- Kinds are dealt out in steps of the golden section, so that neighbours in a wall are seldom of one shape.
 		local dealt = Lot(cell.X, cell.Z, 5)
+		local planted = 0
 		for place = 0, steps * steps - 1 do
 			local luck = dice:NextNumber()
 			local x = left + (place % steps + 0.12 + 0.76 * dice:NextNumber()) * size
@@ -454,7 +459,9 @@ function Stands.Each(
 				end
 			end
 			plant(kind, Vector3.new(x, y, z), scale, yaw, tint, aside, leanX, leanZ)
+			planted += 1
 		end
+		Pace.Spend(SQUARE_COST + steps * steps * PLACE_COST + planted * TREE_COST)
 	end
 end
 

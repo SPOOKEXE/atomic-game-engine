@@ -3,12 +3,14 @@
 -- ink, so they stay sharp at any size.
 
 local Builder = require(script.Parent.Builder)
+local Pace = require(script.Parent.Parent.RallyShared.Pace)
 
 local Letters = {}
 
 Letters.Columns, Letters.Rows = 8, 8
 local WIDE, TALL = 40, 56 -- pixels of one cell
 local REACH = 8 -- pixels from the middle of a stroke to nothing in the sheet
+local LETTER = 650 -- microseconds that one costs, for `Pace`
 
 -- Every stroke is a run of points on a field 4 wide and 6 high, bottom left first. The two hex digits of a point are
 -- its place across and up, in halves: 0 to 8 and 0 to c.
@@ -97,6 +99,7 @@ function Letters.Sheet(parent: Instance): EditableImage
 	local width, height = WIDE * Letters.Columns, TALL * Letters.Rows
 	local pixels = buffer.create(width * height * 4)
 	for index = 1, #ORDER do
+		Pace.Spend(LETTER)
 		local letter = ORDER:sub(index, index)
 		local left, top = (index - 1) % Letters.Columns * WIDE, (index - 1) // Letters.Columns * TALL
 		local segments: { { number } } = {}

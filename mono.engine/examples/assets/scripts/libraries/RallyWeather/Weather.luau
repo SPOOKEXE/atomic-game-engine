@@ -327,7 +327,7 @@ local function DrawWake(self: Weather, state: CarState, frame: CFrame, dt: numbe
 	pass:SetMaterialParameter("axle", Rect.new(axle.X, axle.Y, axle.Z, self.Drifted))
 	-- The front tyres' water is caught by the arches and the car's flank.
 	pass:SetMaterialParameter("course", Rect.new(goesBack, math.atan2(stands:Dot(left), stands:Dot(down)), FRONT * trails[1].Mist, FRONT * trails[2].Mist))
-	pass:SetMaterialParameter("rear", Rect.new(trails[3].Mist, trails[4].Mist, 0.65 + 0.25 * math.min(most, 1), REACH.X + REACH.Y * pace))
+	pass:SetMaterialParameter("rear", Rect.new(trails[3].Mist, trails[4].Mist, 0.8 + 0.25 * math.min(most, 1), REACH.X + REACH.Y * pace))
 end
 
 -- Follows how the car's way bends, for the mist lies where the car was.

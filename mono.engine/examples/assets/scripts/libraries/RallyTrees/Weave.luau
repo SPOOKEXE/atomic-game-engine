@@ -7,10 +7,13 @@
 -- starts, and 1 for a leaf or 0.5 for wood.
 
 local Day = require(script.Parent.Parent.RallyWeather.Day)
+local Pace = require(script.Parent.Parent.RallyShared.Pace)
 
 local Weave = {}
 
 local STRIDE = 56
+-- Microseconds of work in a corner, with all that finds its place, and after how many corners that is told to `Pace`.
+local CORNER_COST, TELL = 0.6, 2000
 -- Boughs of a spruce, and the teeth of each, stand at uneven distances and angles. Without it they are combs.
 Weave.Uneven = true
 local writef32, writeu32 = buffer.writef32, buffer.writeu32
@@ -22,6 +25,7 @@ export type Weave = {
 	OrderRoom: number, -- numbers `Order` has room for
 	Count: number,
 	Indices: number,
+	Told: number, -- corners whose work `Pace` knows of
 	Height: number, -- of the whole plant, which the lean is worked out from
 	Sway: number, -- metres its top leans in a wind of 10 m/s
 }
@@ -35,6 +39,7 @@ function Weave.New(height: number, sway: number, room: number?): Weave
 		OrderRoom = corners * 2,
 		Count = 0,
 		Indices = 0,
+		Told = 0,
 		Height = height,
 		Sway = sway,
 	}
@@ -46,8 +51,17 @@ local function Larger(old: buffer): buffer
 	return new
 end
 
--- Makes room before a run of corners and numbers, so the writers below need not look.
+local function Tell(w: Weave)
+	local new = w.Count - w.Told
+	w.Told = w.Count
+	Pace.Spend(new * CORNER_COST)
+end
+
+-- Makes room before a run of corners and numbers, so the writers below need not look. May wait for a frame.
 function Weave.Reserve(w: Weave, corners: number, numbers: number)
+	if w.Count - w.Told >= TELL then
+		Tell(w)
+	end
 	while w.Count + corners > w.Room do
 		w.Data = Larger(w.Data)
 		w.Room *= 2
@@ -373,6 +387,7 @@ end
 -- Hands the triangles to an `EditableMesh` and answers its content id at once. The geometry follows on a worker
 -- some frames later, and the field draws the levels that are there.
 function Weave.Finish(w: Weave, name: string, parent: Instance): string
+	Tell(w)
 	local mesh = Instance.new("EditableMesh")
 	mesh.Name = name
 	mesh.Parent = parent
