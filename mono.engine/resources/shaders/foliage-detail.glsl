@@ -37,11 +37,13 @@ FoliageClose FoliageDetail(vec3 albedo, vec3 normal, float roughness, float open
 		float shows = leafPixel > 0.0 ? 1.0 - smoothstep(0.04, 0.12, leafPixel) : 0.0;
 		if (shows > 0.0) {
 			float aside = abs(uv.x - 0.5) * 2.0;
-			float rib = 1.0 - smoothstep(0.03, 0.14, aside);
-			// Side veins leave the rib and sweep to the tip.
-			float vein = smoothstep(0.72, 1.0, abs(fract(uv.y * 7.0 - aside * 1.5) - 0.5) * 2.0) * (1.0 - 0.6 * aside);
-			close.Albedo *= 1.0 + shows * (0.4 * (rib - 0.085) + 0.22 * (vein - 0.1) - 0.12 * (aside - 0.5));
-			height = -shows * (0.004 * rib + 0.002 * vein);
+			float rib = 1.0 - smoothstep(0.02, 0.1, aside);
+			// Side veins leave the rib and sweep to the tip, thinner as they go. They are fine lines
+			// and hardly stand out: broad ones would make a ladder of the leaf.
+			float way = abs(fract(uv.y * 7.0 - aside * 1.5) - 0.5) * 2.0;
+			float vein = smoothstep(0.8 + 0.12 * aside, 1.0, way) * (1.0 - aside);
+			close.Albedo *= 1.0 + shows * (0.35 * (rib - 0.114) + 0.16 * (vein - 0.054) - 0.12 * (aside - 0.32));
+			height = -shows * (0.0012 * rib + 0.0004 * vein);
 		}
 	} else if (tissue > -0.75 && tissue <= 0.95) {
 		float shows = FoliageShows(pixel, 0.09);

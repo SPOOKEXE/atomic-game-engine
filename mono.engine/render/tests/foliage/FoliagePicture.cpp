@@ -1058,7 +1058,7 @@ TEST_CASE("bark and veins show close by and leave a plant its light", "[render][
 		double Least;
 	};
 	for (const Kind &kind :
-		 {Kind{"oak", 0.0f, 0.3}, {"birch", 0.765f, 0.3}, {"palm", -0.5f, 0.3}, {"leaf", 1.0f, 0.16}}) {
+		 {Kind{"oak", 0.0f, 0.3}, {"birch", 0.765f, 0.3}, {"palm", -0.5f, 0.3}, {"leaf", 1.0f, 0.12}}) {
 		const bool leaf = kind.Tissue == 1.0f;
 		const Seen near = look(kind.Name, kind.Tissue, true, 3.0f),
 				   far = look(kind.Name, kind.Tissue, true, 20.0f);
