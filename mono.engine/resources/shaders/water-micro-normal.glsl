@@ -207,14 +207,12 @@ vec2 StandingRipples(vec3 channel, float speed, float seconds, float footprint) 
 
 // The slopes of ripples too small for the pixel, as a standard deviation. A caller
 // spreads the light it mirrors by this much, so a gust still shows far off.
-float WaterMicroSpread(
-	vec2 place, vec2 flow, vec3 channel, vec2 wind, float seconds, float footprint, float strength
-) {
-	float current = length(flow);
-	float stress = RippleWindStress(RippleWind(place, wind, seconds, footprint)) * ChannelCalm(channel, current);
+//
+// @param blown The stress of the wind there, `RippleWindStress`.
+float WaterMicroSpread(float blown, float current, vec3 channel, float footprint, float strength) {
 	// Ripples shorter than the last band, which are never drawn one by one.
-	float hidden = 1.1 * stress;
-	stress += RippleStirred(current);
+	float hidden = 1.1 * blown;
+	float stress = blown + RippleStirred(current);
 	float metres = RIPPLE_LONGEST;
 	for (int index = 0; index < RIPPLE_BANDS; index++) {
 		float seen = RippleSeen(metres, footprint);
@@ -241,15 +239,16 @@ float WaterMicroSpread(
 // seconds    The water clock, wrapped at 1024.
 // footprint  Metres one pixel covers. Ripples it cannot show are left out.
 // strength   `WaterAppearance::Ripples`, 0 to 2.
+// spread     What `WaterMicroSpread` says of the ripples left out.
 vec3 WaterMicroNormal(
 	vec3 place, vec3 normal, vec2 flow, vec3 channel, vec2 wind, float rain, float seconds, float footprint,
-	float strength
+	float strength, out float spread
 ) {
 	vec2 slope = vec2(0.0);
 	float current = length(flow);
+	float blown = RippleWindStress(RippleWind(place.xz, wind, seconds, footprint)) * ChannelCalm(channel, current);
+	spread = WaterMicroSpread(blown, current, channel, footprint, strength);
 	if (RippleSeen(RIPPLE_LONGEST, footprint) > 0.0 && strength > 0.0) {
-		float blown =
-			RippleWindStress(RippleWind(place.xz, wind, seconds, footprint)) * ChannelCalm(channel, current);
 		float stirred = RippleStirred(current);
 		float stress = blown + stirred;
 		if (stress > 0.0) {

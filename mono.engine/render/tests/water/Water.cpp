@@ -760,16 +760,19 @@ TEST_CASE(
 	scene.Rows[1] = rock;
 	scene.Seen.Camera.FieldOfViewRadians = opening;
 
-	// Straight down on the water, just past the foot and further on.
+	// Straight down on the water: where the fall lands, where its foam floats off in strings,
+	// and further on.
 	const auto foamAt = [&](float z, const char *name) {
 		const Vector3 above{0, 9, z}, below{0, 1, z - 0.5f};
 		const test::CapturedImage with = look(above, below, 1.0f, name),
 								  without = look(above, below, 0.0f, name);
 		return MeanOf(with, .4, .4, .6, .6).Sum() - MeanOf(without, .4, .4, .6, .6).Sum();
 	};
-	const double foot = foamAt(-15, "foot"), further = foamAt(-3, "further"), gone = foamAt(40, "gone");
-	CAPTURE(foot, further, gone);
-	CHECK(foot > further + 20.0);
+	const double foot = foamAt(-17.2f, "foot"), strings = foamAt(-15, "strings"),
+				 further = foamAt(-3, "further"), gone = foamAt(40, "gone");
+	CAPTURE(foot, strings, further, gone);
+	CHECK(foot > strings + 40.0);
+	CHECK(strings > further + 5.0);
 	CHECK(further > gone);
 	CHECK(std::fabs(gone) < 3.0);
 

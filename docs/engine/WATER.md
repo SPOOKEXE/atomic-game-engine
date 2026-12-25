@@ -93,8 +93,9 @@ smooth line through them. Water turns white where it is steep and fast, so a wat
 a drop between them. The water leaves the first of them level and falls in an arc to the second, however far the points
 before and after them are. Toward the lip it runs faster and sinks, by half its depth in the middle and not at the
 banks, so the edge follows the bed. It is clear at the lip, whitens as it falls and tears into strands: early where little
-water comes down, late where much does. The foam it beats up floats on for a few metres past the foot. A long slide with
-points on its way down is bent only over its lip and follows its points below that.
+water comes down, late where much does. The water is white all over where it lands, for two to three metres, and the foam
+floats on from there in strings that grow thin with the way. A long slide with points on its way down is bent only over
+its lip and follows its points below that.
 
 Drops and mist stand at the foot of a fall. How much depends on the power the water brings down for each metre of width: how
 deep and fast it is, times how far it falls. A step in a creek has none, a fall of ten metres in a creek 60 cm deep about

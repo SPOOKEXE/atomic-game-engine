@@ -152,6 +152,35 @@ float CarriedDown(vec3 channel, float speed) {
 	return total;
 }
 
+// The foam a fall beats into the water at its foot, in x, and the light it sends back, in y.
+// Where the fall lands all is white and boils. From there it floats off in strings, drawn
+// out by the current, and the further it is the fewer, smaller and softer they are.
+//
+// @param channel As `WaterChannel` has it.
+// @param left How much of the foam is left, 1 at the foot.
+// @param landing How near by the fall lands, 0 to 1.
+// @param footprint Metres of the surface under one pixel.
+vec2 BeatenFoam(vec3 channel, float speed, float left, float landing, float footprint) {
+	// Patches, flecks in them, and froth.
+	vec3 shares = mix(vec3(0.1, 0.4, 0.5), vec3(0.45, 0.35, 0.2), left);
+	float grain = 0.0;
+	for (int layer = 0; layer < 2; layer++) {
+		float age = fract(view.Row.Eye.w * 0.375 + 0.5 * float(layer));
+		vec2 at = vec2(channel.y, channel.x - speed * (age - 0.5) * 2.6666667);
+		uint salt = 230u + uint(layer) * 3u;
+		vec3 noise = vec3(StrandNoise(at * vec2(1.6, 0.75), CHANNEL_TURN * 0.75, salt).x,
+			StrandNoise(at * vec2(5.3, 2.0), CHANNEL_TURN * 2.0, salt + 1u).y,
+			mix(0.5, StrandNoise(at * vec2(17.0, 7.0), CHANNEL_TURN * 7.0, salt + 2u).z,
+				1.0 - smoothstep(0.03, 0.08, footprint)));
+		// The hills of the noise are heaps at the foot, and its middle draws the strings.
+		noise = mix(noise, 0.75 - abs(2.0 * noise - 1.0), 0.8 * (1.0 - landing));
+		grain += dot(noise, shares) * (1.0 - abs(2.0 * age - 1.0));
+	}
+	float bare = mix(mix(0.8, 0.46, left), 0.05, landing), soft = mix(mix(0.2, 0.09, left), 0.25, landing);
+	float white = smoothstep(bare - soft, bare + soft, grain) * mix(0.2, 1.0, left) * smoothstep(0.0, 0.1, left);
+	return vec2(white, mix(1.0, 0.6 + 0.4 * smoothstep(0.35, 0.65, grain), max(left, landing)));
+}
+
 // White where `cover`, 0 to 1, says foam should be, broken up by `grain`.
 float FoamOver(float cover, float grain) {
 	return smoothstep(1.0 - cover, 1.35 - cover, grain + 0.18) * smoothstep(0.0, 0.12, cover);
@@ -211,7 +240,9 @@ struct WaterSheet {
 WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float pixel) {
 	WaterSheet sheet = WaterSheet(0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
 	if (int(body.Row.Extent.w) != WATER_RIVER) return sheet;
-	sheet.Share = 1.0 - smoothstep(0.35, 0.75, normal.y);
+	// Its strands reach the water one by one, in no line.
+	float ragged = 0.5 * (StrandNoise(vec2(channel.y * 6.0, view.Row.Eye.w * 4.0), 4096.0, 204u).x - 0.5);
+	sheet.Share = 1.0 - smoothstep(0.35, 0.75, normal.y + ragged * smoothstep(0.5, 1.5, channel.z));
 	// Over the lip it bends down as clear as it came, before it is a sheet.
 	sheet.Bent = channel.z > 0.0 ? 1.0 - smoothstep(0.75, 0.98, normal.y) : 0.0;
 	if (max(sheet.Share, sheet.Bent) <= 0.0) return sheet;
@@ -301,11 +332,19 @@ vec4 WaterFoam(
 		broken *= min(strip / max(1.5 * WaterAway(away) * view.Row.Images.z, 1e-6), 1.0);
 	}
 	float crest = smoothstep(0.32, 0.7, over.Wave.Crowding) * share;
-	// What was beaten into the water at the foot of a fall floats off and thins out.
-	float cover = max(max(shore * (1.0 - sheet.Share), crest), max(WakeCover(world.xz), channel.w * 0.8));
-	float foam = FoamOver(clamp(cover * body.Row.Absorption.a, 0.0, 1.0), Carried(world.xz, flow.xz, 2.2));
+	float cover = max(max(shore * (1.0 - sheet.Share), crest), WakeCover(world.xz)) * body.Row.Absorption.a;
+	float foam = cover > 0.0 ? FoamOver(min(cover, 1.0), Carried(world.xz, flow.xz, 2.2)) : 0.0;
 	vec3 facing = waveNormal;
 	float open = 1.0, heaped = 1.0;
+	if (channel.w > 0.0 && sheet.Share < 1.0) {
+		float landing = channel.z > 0.0 ? smoothstep(0.25, 0.75, channel.w) : 0.0;
+		vec2 beaten = BeatenFoam(vec3(channel.xy, 0.0), length(flow.xyz), channel.w, landing, footprint);
+		beaten.x *= min(body.Row.Absorption.a, 1.0);
+		if (beaten.x > foam) {
+			foam = beaten.x;
+			heaped = beaten.y;
+		}
+	}
 	if (broken > 0.01) {
 		foam = max(foam, WaterLace(left.yz, clamp(broken * body.Row.Absorption.a, 0.0, 1.0), footprint, heaped));
 		// A front that tumbles is all lumps, and dark at its foot, under the lip.

@@ -103,11 +103,10 @@ void main() {
 	uint index = gl_GlobalInvocationID.x;
 	vec3 place = vec3(float(index % 64u), 0.0, float(index / 64u)) * 3.77 - vec3(120.0, 0.0, 120.0);
 	vec3 channel = inputs.Channel.z > 0.0 ? vec3(place.xz + inputs.Channel.xy, inputs.Channel.z) : vec3(0.0);
-	results.Values[index] = vec4(
-		WaterMicroNormal(place, vec3(0.0, 1.0, 0.0), inputs.Moving.zw, channel, inputs.Moving.xy,
-			inputs.Setup.x, inputs.Setup.y, inputs.Setup.z, inputs.Setup.w),
-		WaterMicroSpread(place.xz, inputs.Moving.zw, channel, inputs.Moving.xy, inputs.Setup.y,
-			inputs.Setup.z, inputs.Setup.w));
+	float spread;
+	vec3 normal = WaterMicroNormal(place, vec3(0.0, 1.0, 0.0), inputs.Moving.zw, channel, inputs.Moving.xy,
+		inputs.Setup.x, inputs.Setup.y, inputs.Setup.z, inputs.Setup.w, spread);
+	results.Values[index] = vec4(normal, spread);
 }
 )";
 

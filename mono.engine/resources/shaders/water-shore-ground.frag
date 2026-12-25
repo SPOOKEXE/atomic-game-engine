@@ -153,8 +153,7 @@ void main() {
 	if (rippling > 0.0) {
 		float rippled = WaterRippleFootprint(distance_, eye);
 		bent = WaterMicroNormal(world, bent, vec2(0.0), vec3(0.0), body.Row.Wind.xy, view.Row.Images.y, view.Row.Eye.w,
-			rippled, rippling);
-		hidden = WaterMicroSpread(world.xz, vec2(0.0), vec3(0.0), body.Row.Wind.xy, view.Row.Eye.w, rippled, rippling);
+			rippled, rippling, hidden);
 	}
 
 	vec3 toSun = -normalize(view.Row.Sun.xyz);
