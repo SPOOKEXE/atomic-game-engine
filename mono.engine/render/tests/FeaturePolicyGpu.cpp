@@ -129,9 +129,11 @@ namespace {
 			block({-2.6f, -1.0f, -6.0f}, {0.6f, 1.0f, 0.2f}, {0.7f, 0.6f, 0.3f});
 			block({3.6f, -1.0f, -6.0f}, {0.5f, 0.2f, 0.5f}, {0.3f, 0.6f, 0.7f});
 			block({0.4f, -1.0f, -8.5f}, {0.7f, 1.0f, 0.2f}, {0.9f, 0.1f, 0.1f});
-			// Where the lamp shines back at the eye.
+			// Where the lamp shines back at the eye: smooth, so that it is a spot and not a haze,
+			// and dark, so that the sky beside it does not drown it.
 			scene::DrawInstance &sheet =
-				block({1.7f, -1.98f, -2.9f}, {0.6f, 0.02f, 0.6f}, {0.9f, 0.9f, 0.9f});
+				block({1.7f, -1.98f, -2.9f}, {0.6f, 0.02f, 0.6f}, {0.06f, 0.06f, 0.06f});
+			sheet.RoughnessMap = core::Name("stage.black");
 			sheet.MetalnessMap = core::Name("stage.white");
 			sheet.SpecularFactor = 1.0f;
 			scene::DrawInstance &plate =
@@ -160,6 +162,7 @@ namespace {
 			SceneLight lamp;
 			lamp.Position = {3.6f, 0.4f, -6.0f};
 			lamp.Range = 6.0f;
+			lamp.Radius = 0.25f;
 			lamp.Colour = {1.5f, 1.4f, 1.2f};
 			Stage.Lights.push_back(lamp);
 			// The sun stands behind the scene, so its rays reach the picture.
