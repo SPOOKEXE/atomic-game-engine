@@ -122,7 +122,7 @@ RENDERING:
 - [x] more imagegraph implementation work (2D images, 3D mesh projection - textures/editable-image)
 - [x] idea: for the LOD system, could we make support for the imagegraph with rescaled and resampled images (like normal, roughness, color, etc) maps as part of the LOD? this way far away we simplify textures used and reduce memory pressure (stream lower quality from cpu to gpu in update polls with prediction).
 - [x] `New Terrain improvements are now in Early Access. Signed Distance Fields for smoother terrain, Virtual Texturing for sharper materials at far distances, and Projected Decals that follow terrain's every curve.` This Roblox update could be a really nice feature which can be used in more complex demos.
-- [_] Build towards real-time raytracing features. Reduce precision on further objects or simplify their renderer down so it at least looks good. Look at farcry island? forgot what demo it was but a very luscious green island with render distance in hundreds of kilometers and you can see all the trees and all on the island.
+- [x] Build towards real-time raytracing features. Reduce precision on further objects or simplify their renderer down so it at least looks good. Look at farcry island? forgot what demo it was but a very luscious green island with render distance in hundreds of kilometers and you can see all the trees and all on the island.
 - [x] Was thinking how we can make the render graph more convenient and conventional. Need ways to mark recursivity in renders (e.g. portals, mirrors, etc), and showing them in graph and making them editable - i.e. modular.
 - [x] R5 (HLOD, imposters & foliage authoring)
 - [x] Octahedral impostors for any mesh, with lighting, shadows, depth and a shared atlas ([plan](docs/system-plans/impostors.md)).
@@ -132,7 +132,7 @@ RENDERING:
 - [_] could we try some minecraft shaders / pbr texture packs as test items? maybe upload to my cdn and then load it and ill check if it works
 - [x] water ripples from wind along water (native water sim dependency)
 - [x] merge the cloud effects into the cloud compute entity as new components. this way we don't waste a new 'class instance' just for these effect when they should all be under a component that render the effects from a cloud 'class' parented under lighting.
-- [_] reversed depth for the scene, so far worlds sort right and keep their horizon with a near plane of 0.1 m ([plan](docs/system-plans/reversed-depth.md)).
+- [x] reversed depth for the scene, so far worlds sort right and keep their horizon with a near plane of 0.1 m ([plan](docs/system-plans/reversed-depth.md)).
 
 PIPELINES:
 - [x] [asset-pipelines](docs/system-plans/asset-pipelines.md)
