@@ -62,9 +62,10 @@ local FILM, EVEN = 0.25, 0.35
 local FRONT_ASIDE, REAR_ASIDE = 1.2, 1.7
 
 -- A plume's puff over its life: how much it covers at most, and how wide it is in metres at full speed.
-local REAR_THICK = { Vector2.new(0, 0.1), Vector2.new(0.1, 0.52), Vector2.new(0.35, 0.47), Vector2.new(0.7, 0.21), Vector2.new(1, 0) }
+-- The rear one gathers only behind the bumper: thick beside it, it would dissolve the car's corner.
+local REAR_THICK = { Vector2.new(0, 0.05), Vector2.new(0.12, 0.18), Vector2.new(0.24, 0.58), Vector2.new(0.4, 0.5), Vector2.new(0.65, 0.18), Vector2.new(1, 0) }
 local FRONT_THICK = { Vector2.new(0, 0.1), Vector2.new(0.12, 0.26), Vector2.new(0.5, 0.15), Vector2.new(1, 0) }
-local REAR_WIDE = { Vector2.new(0, 0.26), Vector2.new(0.12, 0.6), Vector2.new(0.4, 1.2), Vector2.new(0.7, 1.7), Vector2.new(1, 2.2) }
+local REAR_WIDE = { Vector2.new(0, 0.26), Vector2.new(0.12, 0.6), Vector2.new(0.4, 1.1), Vector2.new(0.7, 1.45), Vector2.new(1, 1.7) }
 local FRONT_WIDE = { Vector2.new(0, 0.18), Vector2.new(0.15, 0.4), Vector2.new(0.5, 0.75), Vector2.new(1, 1.2) }
 
 local Tyres = {}
@@ -261,9 +262,20 @@ local function Dust(parent: Instance): string
 					local grain = math.clamp(0.5 + math.noise(x * 37, y * 11, seed + 7.1) * 1.1 + math.noise(x * 19, y * 6, seed + 2.2) * 0.5, 0, 1)
 					-- The thinner the body, the more it is single drops.
 					local thin = math.clamp(1.25 - body * 1.1, 0, 1)
-					alpha = body * (1 - 0.75 * thin + 1.5 * thin * grain * grain) * math.clamp((1 - round) * 3, 0, 1)
+					alpha = body * (0.72 - 0.6 * thin + 1.7 * thin * grain * grain) * math.clamp((1 - round) * 3, 0, 1)
 				end
 				buffer.writeu8(pixels, ((cell // 2 * side + row) * size + cell % 2 * side + column) * 4 + 3, math.round(255 * math.clamp(alpha, 0, 1)))
+			end
+		end
+		-- Single droplets all through it, each a short stroke along its flight. They make it water and not cotton.
+		local random = Random.new(77 + cell)
+		for _ = 1, 420 do
+			local turn, out = random:NextNumber() * 2 * math.pi, 0.92 * random:NextNumber() ^ 0.6
+			local column = math.floor((0.5 + 0.5 * out * math.cos(turn)) * side)
+			local row, strength = math.floor((0.5 + 0.5 * out * math.sin(turn)) * side), random:NextNumber(0.35, 1) * (1 - 0.6 * out * out)
+			for step = 0, random:NextInteger(1, 4) do
+				local at = ((cell // 2 * side + math.min(row + step, side - 1)) * size + cell % 2 * side + column) * 4 + 3
+				buffer.writeu8(pixels, at, math.max(buffer.readu8(pixels, at), math.round(255 * strength)))
 			end
 		end
 	end
@@ -416,8 +428,9 @@ function Tyres.new(holder: Instance): Tyres
 		plume.Orientation = Enum.ParticleOrientation.VelocityParallel
 		plume.Rotation = NumberRange.new(0)
 		plume.Lifetime = if rear then NumberRange.new(0.5, 0.8) else NumberRange.new(0.3, 0.5)
-		-- Spread from the road up: as a narrow jet it would leave a dark gap below it and hang there as a cloud.
-		plume.SpreadAngle = if rear then Vector2.new(8, 3.5) else Vector2.new(4, 3)
+		-- Spread from the road up to the roof and no higher. Before the pale road mist hardly shows, before the dark wood it
+		-- does: a puff that rises over the horizon would hang there as a cloud without a car.
+		plume.SpreadAngle = if rear then Vector2.new(4.5, 3.5) else Vector2.new(4, 3)
 		plume.Drag = 0.5
 		plume.Acceleration = Vector3.new(0.4, -7, 0.2)
 		plume.MaxParticles = if rear then 90 else 34
@@ -428,14 +441,14 @@ function Tyres.new(holder: Instance): Tyres
 		drops.Texture = puff
 		drops.Orientation = Enum.ParticleOrientation.VelocityParallel
 		drops.Rotation = NumberRange.new(0)
-		drops.Size = Fade(0, 0.02, 0.3, 0.055, 1, 0.04)
+		drops.Size = Fade(0, 0.018, 0.3, 0.042, 1, 0.03)
 		drops.Squash = Fade(0, 2.6, 1, 1.8)
 		drops.Color = ColorSequence.new(CORE:Lerp(MIST, 0.4))
 		drops.Transparency = Fade(0, 0.1, 0.6, 0.3, 1, 1)
 		drops.Lifetime = NumberRange.new(0.2, 0.6)
-		drops.SpreadAngle = Vector2.new(11, 11)
+		drops.SpreadAngle = Vector2.new(8, 11)
 		drops.Acceleration = Vector3.new(0, -9.8, 0)
-		drops.MaxParticles = 300
+		drops.MaxParticles = 420
 
 		local splash = Sheet(beside, "Splash")
 		splash.Size = Fade(0, 0.16, 0.3, 0.45, 1, 0.75)
@@ -451,7 +464,8 @@ function Tyres.new(holder: Instance): Tyres
 			jets.Size = Fade(0, 0.14, 0.3, 0.46, 1, 0.9)
 			jets.Transparency = Fade(0, 0.5, 0.1, 0, 0.6, 0.2, 1, 1)
 			jets.Lifetime = NumberRange.new(0.24, 0.62)
-			jets.SpreadAngle = Vector2.new(8, 6)
+			-- No higher than the plume, or they fly before the wood as loose shreds.
+			jets.SpreadAngle = Vector2.new(5, 6)
 			jets.MaxParticles = 110
 
 			-- A tyre that slides on a wet road boils off little: a thin breath, no cloud.
@@ -501,7 +515,7 @@ function Tyres.new(holder: Instance): Tyres
 			Beside = beside,
 			Wake = wake,
 			Plume = Valve(plume, if rear then 100 else 60),
-			Drops = Valve(drops, 520),
+			Drops = Valve(drops, 820),
 			Splash = Valve(splash, 110),
 			Rear = only,
 			Last = nil,
@@ -658,15 +672,15 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 			then wheel.Contact - state.Frame.LookVector * OVERHANG + Vector3.new(0, 0.14, 0)
 			else wheel.Contact - ahead * 0.24 + Vector3.new(0, 0.1, 0)
 		local low = along + out * ((if only then REAR_ASIDE else FRONT_ASIDE) * share) + Vector3.new(0, 0.6 + 0.065 * pace, 0)
-		local fan = along + out * ((if only then REAR_ASIDE else FRONT_ASIDE) * share) + Vector3.new(0, 1 + 0.11 * pace, 0)
+		local fan = along + out * ((if only then REAR_ASIDE else FRONT_ASIDE) * share) + Vector3.new(0, 0.8 + 0.07 * pace, 0)
 		trail.Behind.CFrame = CFrame.lookAt(from, from + low)
 		trail.Above.CFrame = CFrame.lookAt(from, from + fan)
 		local speed, rise = low.Magnitude, fan.Magnitude
 		trail.Drops.Emitter.Speed = NumberRange.new(rise * 0.7, rise * 1.3)
 		if thrown > 0 then
 			-- It rises from the back of the tyre itself, under the bumper, and as high as the roof.
-			local up = along * 1.08 + out * ((if only then 1.5 else 1.9) * share) + Vector3.new(0, if only then 1.3 + 0.095 * pace else 0.8 + 0.05 * pace, 0)
-			local start = wheel.Contact - ahead * 0.3 + out * 0.05 + Vector3.new(0, 0.14, 0)
+			local up = along * 1.08 + out * ((if only then 1.5 else 1.9) * share) + Vector3.new(0, if only then 0.9 + 0.06 * pace else 0.6 + 0.035 * pace, 0)
+			local start = wheel.Contact - ahead * 0.3 + out * 0.12 + Vector3.new(0, 0.14, 0)
 			trail.Wake.CFrame = CFrame.lookAt(start, start + up)
 			trail.Plume.Emitter.Speed = NumberRange.new(up.Magnitude * 0.9, up.Magnitude * 1.06)
 		end

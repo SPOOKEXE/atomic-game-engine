@@ -170,9 +170,10 @@ void Keep(inout Drop best, vec2 away, float size, float stretch, vec2 way, float
 	turned.y /= stretch;
 	// No drop is a clean circle.
 	float round_ = atan(turned.y, turned.x);
-	float edge = size * (1.0 + 0.15 * sin(round_ * 2.0 + size * 9000.0) + 0.10 * sin(round_ * 3.0 + size * 23000.0));
+	float edge = size * (1.0 + 0.22 * sin(round_ * 2.0 + size * 9000.0) + 0.14 * sin(round_ * 3.0 + size * 23000.0));
 	float reach = length(turned);
-	float cover = 1.0 - smoothstep(edge - pixel, edge + 0.4 * pixel, reach);
+	// It thins out to its edge, so no outline is drawn round it.
+	float cover = 1.0 - smoothstep(min(edge - pixel, 0.62 * edge), edge + 0.4 * pixel, reach);
 	// A drop smaller than a pixel dims with the share it covers.
 	cover *= min(size / (0.7 * pixel), 1.0);
 	if (cover <= best.Cover) return;
@@ -184,7 +185,7 @@ float Thick(vec2 p) {
 	if (pane > 0.5) return 1.0;
 	float up = clamp(p.y / TALL, 0.0, 1.0);
 	float out_ = max(abs(p.x) / mix(HALF_BASE, HALF_TOP, up), up);
-	return mix(0.7, 1.25, smoothstep(0.35, 0.95, up)) * (1.0 + 0.9 * smoothstep(0.75, 0.98, out_));
+	return mix(0.5, 1.4, smoothstep(0.35, 0.95, up)) * (1.0 + 1.3 * smoothstep(0.65, 0.98, out_) * smoothstep(0.3, 0.8, up));
 }
 
 // Drops that sit where they landed. `share` of the cells hold one, and it never leaves its own cell, so that a pixel asks
@@ -311,7 +312,7 @@ void Running(inout Drop best, vec2 p, float sign_, float shown, float lanes, flo
 	vec2 q = p + vec2(0.0, 1.1);
 	float r = length(q), turned = atan(q.x, q.y), own = floor(turned / lanes);
 	float span = mix(1.3, 4.5, Hash(vec3(own, 3.0, seed))), age = clock / span + Hash(vec3(own, 4.0, seed)), turn_ = floor(age);
-	if (Hash(vec3(own, turn_, seed + 5.0)) > 0.36 * shown) return;
+	if (Hash(vec3(own, turn_, seed + 5.0)) > 0.45 * shown) return;
 	float went = fract(age);
 	went += (0.8 * sin(went * 31.0 + own) / 31.0 + 0.5 * sin(went * 13.0 + own * 3.0) / 13.0);
 	float lane = (own + 0.5) * lanes, bends = own * 5.0 + turn_ * 3.0;
@@ -354,10 +355,9 @@ void Running(inout Drop best, vec2 p, float sign_, float shown, float lanes, flo
 vec3 Bead(vec3 seen, vec3 behind, vec3 above, Drop drop, float pixels) {
 	vec3 light = max(mix(above, SKY, 0.27), behind * 1.15);
 	vec2 d = drop.Local;
-	float foot = smoothstep(0.25, -0.75, d.y + 0.15 * d.x), rim = dot(d, d);
-	float edge = foot * smoothstep(0.12, 0.6, rim);
-	vec3 body = mix(mix(behind, seen, 0.6) * 0.95, light * 1.1, max(edge * (0.55 + 0.45 * drop.Shine), foot * 0.8 * drop.Shine));
-	body *= 1.0 - (0.34 + 0.25 * drop.Shine) * smoothstep(0.3, 1.0, rim) * smoothstep(-0.35, 0.5, d.y);
+	float foot = smoothstep(0.35, -0.85, d.y + 0.15 * d.x);
+	vec3 body = mix(mix(behind, seen, 0.88), light * 1.05, foot * (0.30 + 0.45 * drop.Shine));
+	body *= 1.0 - 0.22 * smoothstep(-0.2, 0.8, d.y);
 	vec3 dot_ = mix(behind, light * 0.9, 0.16 + 0.6 * drop.Shine);
 	return mix(dot_, body, smoothstep(0.9, 2.6, pixels));
 }
@@ -396,25 +396,36 @@ vec4 Wiper(vec3 ray, float pixel) {
 	float leans = dot(ray.xy, across) / min(ray.z, -1e-3), slides = dot(ray.xy, along) / min(ray.z, -1e-3);
 	float pace = SWEEP * 0.5 * sin(phase) * 6.2831853 / PERIOD * OPEN * x;
 	float swing = sqrt(pace * pace + pixel * pixel * (1.0 + leans * leans)), end = pixel * sqrt(1.0 + slides * slides);
-	// The side of the pieces that shows: the one that looks up holds a little of the sky.
-	float sky = 0.5 + 0.5 * sign(leans) * dot(across, CAR_UP.xy);
+	// The side of the pieces that shows, and how much of the sky it and their upper edge hold: all of it when they lie, none
+	// when they stand upright.
+	float rises = dot(across, normalize(CAR_UP.xy)), level = rises * rises, sky = sign(leans) * rises > 0.0 ? level : 0.0;
+	float wet = 0.6 + 0.8 * Smooth(vec2(x * 70.0, 3.0), 61.0);
 
-	// The arm, wide at its root, with the clip that holds the blade by its middle.
-	float middle = 0.5 * (INNER + OUTER), at = x - 0.029 * slides;
-	float clip = smoothstep(0.022, 0.018, abs(at - middle)), wide = 0.5 * mix(mix(0.0090, 0.0050, at / middle), 0.0085, clip);
-	vec2 shift = vec2(0.036, mix(0.029, 0.015, clip)) * leans;
-	float arm = Passing(side - wide - max(shift.x, shift.y), side + wide - min(shift.x, shift.y), swing) * clamp((middle + 0.02 - at) / end + 0.5, 0.0, 1.0);
-	vec3 light = SKY * (0.010 + 0.022 * sky) * arm;
+	// The arm: a cast root with its hinge, then a slim rod down to the joint that holds the blade by its middle.
+	float middle = 0.5 * (INNER + OUTER), at = x - 0.026 * slides;
+	float hinge = smoothstep(0.013, 0.010, abs(at - 0.105)), root = smoothstep(0.112, 0.100, at), joint = smoothstep(0.020, 0.016, abs(at - middle));
+	float wide = max(mix(mix(0.0036, 0.0026, at / middle), 0.0075, root) + 0.0022 * hinge, 0.0050 * joint);
+	vec2 shift = vec2(mix(0.035, 0.027, at / middle), mix(mix(0.028, 0.021, at / middle), 0.012, joint)) * leans;
+	float low = min(shift.x, shift.y) - wide, high = max(shift.x, shift.y) + wide;
+	float ends = clamp((middle + 0.018 - at) / end + 0.5, 0.0, 1.0), arm = Passing(side - high, side - low, swing) * ends;
+	float rim = (rises > 0.0 ? Passing(side - high, side - high + 0.0016, swing) : Passing(side - low - 0.0016, side - low, swing)) * ends;
+	vec3 light = SKY * ((0.020 + 0.10 * sky) * arm + 0.24 * level * wet * rim);
 
-	// The blade: the rubber's lip, its side, and over it the bent carrier.
+	// The blade: the rubber's lip, its side, and over it the carrier, bent, with a claw at each quarter.
 	// How high above the lip the ray meets that side says how far along the blade it does so.
-	float met = x - (abs(leans) > 0.02 ? clamp(side / leans, 0.0, 0.0275) : 0.0) * slides;
-	float share = clamp((met - INNER) / (OUTER - INNER), 0.0, 1.0), bend = 0.0175 + 0.010 * sin(3.1415927 * share);
-	float ends = clamp((met - INNER) / end + 0.5, 0.0, 1.0) * clamp((OUTER - met) / end + 0.5, 0.0, 1.0), half_ = 0.0026;
-	float lip = Passing(side - half_, side + half_, swing) * ends;
-	float rubber = Passing(side - half_ - max(0.010 * leans, 0.0), side + half_ - min(0.010 * leans, 0.0), swing) * ends;
-	float whole = Passing(side - half_ - max(bend * leans, 0.0), side + half_ - min(bend * leans, 0.0), swing) * ends;
-	vec3 blade = SKY * (0.009 * lip + (0.010 + 0.008 * sky) * (rubber - lip) + (0.011 + 0.028 * sky) * (whole - rubber));
+	float met = x - (abs(leans) > 0.02 ? clamp(side / leans, 0.0, 0.016) : 0.0) * slides;
+	float share = clamp((met - INNER) / (OUTER - INNER), 0.0, 1.0), claw = min(min(abs(share - 0.08), abs(share - 0.29)), min(abs(share - 0.71), abs(share - 0.92)));
+	float bend = 0.0095 + 0.005 * sin(3.1415927 * share) + 0.0022 * smoothstep(0.012, 0.008, claw);
+	float half_ = 0.0021;
+	ends = clamp((met - INNER) / end + 0.5, 0.0, 1.0) * clamp((OUTER - met) / end + 0.5, 0.0, 1.0);
+	low = min(bend * leans, 0.0) - half_;
+	high = max(bend * leans, 0.0) + half_;
+	float lip = Passing(side - half_, side + half_, swing) * ends, whole = Passing(side - high, side - low, swing) * ends;
+	float rubber = Passing(side - max(0.006 * leans, 0.0) - half_, side - min(0.006 * leans, 0.0) + half_, swing) * ends;
+	rim = (rises > 0.0 ? Passing(side - high, side - high + 0.0015, swing) : Passing(side - low - 0.0015, side - low, swing)) * ends;
+	// Wet metal mirrors the cloud, the more the flatter one looks along it: most towards the tip.
+	float mirrors = sky * wet * mix(0.2, 1.0, share);
+	vec3 blade = SKY * (0.020 * lip + (0.022 + 0.18 * mirrors) * (rubber - lip) + (0.034 + 0.78 * mirrors) * (whole - rubber) + 0.34 * level * wet * rim);
 	return vec4(blade + light * (1.0 - whole), whole + arm * (1.0 - whole));
 }
 
@@ -468,10 +479,10 @@ vec4 Pass(PassInput i) {
 	float dry = wiped.x < 50.0 ? exp(-wiped.x * 1.6) : 0.0;
 	Drop drop = Drop(vec2(0.0), 0.0, 0.0, 0.0);
 	vec2 film = vec2(0.0);
-	Sitting(drop, p, 0.0058, 0.0005, 0.0014, 0.30 * rain, 7.0, pixel);
-	Sitting(drop, p, 0.0110, 0.0007, 0.0027, 0.42 * rain, 11.0, pixel);
-	Creeping(drop, p, 0.0125, 0.021, 0.0011, 0.0044, 0.52 * rain, 0.055, 23.0, pixel);
-	Creeping(drop, p, 0.036, 0.062, 0.0026, 0.0080, 0.44 * rain, 0.10, 37.0, pixel);
+	Sitting(drop, p, 0.0064, 0.0008, 0.0018, 0.42 * rain, 7.0, pixel);
+	Sitting(drop, p, 0.0098, 0.0010, 0.0027, 0.46 * rain, 11.0, pixel);
+	Creeping(drop, p, 0.0125, 0.021, 0.0011, 0.0036, 0.15 * rain, 0.055, 23.0, pixel);
+	Creeping(drop, p, 0.036, 0.062, 0.0022, 0.0052, 0.10 * rain, 0.10, 37.0, pixel);
 	Running(drop, p, 1.0, blow, 0.034, 0.0046, 0.0, 41.0, pixel);
 	Running(drop, p, 1.0, blow, 0.017, 0.0028, 0.0, 47.0, pixel);
 	Running(drop, p, 1.0, blow, 0.021, 0.0034, 1.0, 59.0, pixel);
