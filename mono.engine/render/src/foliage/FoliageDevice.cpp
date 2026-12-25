@@ -1105,6 +1105,7 @@ namespace engine::render {
 			const uint32_t chunks = uint32_t(eye.ChunkRows.size());
 			uniforms.Counts = {chunks, FOLIAGE_GROUP_ROW, look.Skip, look.Fades ? 1u : 0u};
 			uniforms.Limits.x = look.Reach > 0.0f ? look.Reach : std::numeric_limits<float>::max();
+			uniforms.Limits.y = look.Thins;
 			{
 				std::array<SDL_GPUStorageBufferReadWriteBinding, 2> written{};
 				written[0].buffer = eye.Buckets.Handle;
@@ -1185,6 +1186,7 @@ namespace engine::render {
 			content.AddRow(FoliagePlanes(looks[index]))
 				.AddRow(FoliageEyeOf(looks[index]))
 				.AddRow(looks[index].Reach)
+				.AddRow(looks[index].Thins)
 				.Add(looks[index].Skip);
 			whole.Add(content.Value())
 				.Add(index)

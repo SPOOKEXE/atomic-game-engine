@@ -43,6 +43,8 @@ struct FoliageSpecies {
 // whether it is the level coming in.
 const uint FOLIAGE_BATCH_MASK = 0xFFFFFu;
 const uint FOLIAGE_FADE_STEPS = 63u;
+// In a fade, that it is of a shade and not of a level: how much of it is gone.
+const uint FOLIAGE_THINNED = 128u;
 // `render::MAXIMUM_FOLIAGE_TREADS`.
 const uint FOLIAGE_TREADS = 16u;
 

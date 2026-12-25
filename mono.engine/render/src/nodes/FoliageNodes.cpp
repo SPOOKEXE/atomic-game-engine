@@ -221,6 +221,8 @@ namespace engine::render {
 			.Away = camera.Away,
 			.Casts = true,
 			.Reach = FOLIAGE_SHADOW_REACH + 0.5f * std::sqrt(3.0f) * SUN_WIDE_STEP,
+			// Rays take over there where they light the picture, see `PlantsMapped`.
+			.Thins = Prepared.Pipeline->Upscale.SunTraced ? 0.0f : 0.8f * FOLIAGE_SHADOW_REACH,
 			.Ends = false,
 			.Skip = scene::FOLIAGE_LODS,
 			.Fades = false,

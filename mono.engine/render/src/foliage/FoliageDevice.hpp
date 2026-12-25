@@ -164,6 +164,9 @@ namespace engine::render {
 		// Metres from the eye past which it draws no plant. Zero is no end, and with
 		// parallel rays there is none.
 		float Reach = 0.0f;
+		// Metres from which on plants thin out up to `Reach`, for a sun map that follows its
+		// eye in steps. Zero has them whole up to the end.
+		float Thins = 0.0f;
 		// Whether the near and far planes cut. A sun map clamps depth instead.
 		bool Ends = true;
 		// Mesh levels coarser than the camera would draw. `scene::FOLIAGE_LODS`

@@ -25,7 +25,8 @@ layout(set = 2, binding = 0) uniform Cull {
 	// How many chunks, groups in a row of the dispatch, levels to skip, and
 	// whether levels fade.
 	uvec4 Counts;
-	// How far from the eye a plant may stand, in metres.
+	// How far from the eye a plant may stand, in metres. Then from where on it thins out up
+	// to there, or 0.
 	vec4 Limits;
 } cull;
 
@@ -77,6 +78,12 @@ void main() {
 	// only when it skips them all.
 	uint drawn = level >= meshes ? level : min(level + cull.Counts.z, (cull.Counts.z >= 4u ? levels : meshes) - 1u);
 	uint bucket = kind.Levels.y + drawn;
-	if (fade < FOLIAGE_FADE_STEPS) File(bucket, slot, work.x | fade << 20u);
+	uint thinned = 0u;
+	if (cull.Limits.y > 0.0 && cull.Eye.w >= 0.0 && from > cull.Limits.y) {
+		thinned = uint((from - cull.Limits.y) / (cull.Limits.x - cull.Limits.y) * float(FOLIAGE_FADE_STEPS) + 0.5);
+		if (thinned >= FOLIAGE_FADE_STEPS) return;
+		thinned |= FOLIAGE_THINNED;
+	}
+	if (fade < FOLIAGE_FADE_STEPS) File(bucket, slot, work.x | (fade | thinned) << 20u);
 	if (fade != 0u && !last && end < hidden) File(bucket + 1u, slot, work.x | fade << 20u | 1u << 26u);
 }

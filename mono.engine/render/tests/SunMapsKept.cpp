@@ -177,6 +177,67 @@ TEST_CASE("a wide map of the sun is drawn again only for what changes in it", "[
 	CHECK(test::DisplayError(with, stage.Capture("image-export")) > 0.005f);
 }
 
+// The wide maps hold plants up to some way off, counted from an eye that goes in steps.
+TEST_CASE(
+	"the shade of a far wood does not come all at once when the eye goes on", "[render][shadow][foliage][gpu]"
+) {
+	WideStage stage;
+	stage.Rows.resize(1);
+	scene::RegisterSceneClasses();
+	ecs::Store store("far-wood");
+	const ecs::Entity field = store.CreateInstance(scene::FoliageFieldClass(), "Field");
+	store.Set(field, scene::Transform{});
+	const ecs::Entity species = store.CreateInstance(scene::FoliageSpeciesClass(), "Tree");
+	store.SetParent(species, field);
+	const core::Name mesh("far-wood.tree");
+	auto &look = *store.GetMutable<scene::FoliageSpecies>(species);
+	look.Meshes[0] = mesh;
+	look.AlphaCutoff = 0.0f;
+	REQUIRE(stage.Fixture.Render.AddMesh(mesh, test::FoliageTreeShape(60).Mesh));
+	// Every tree by itself, from well within the maps to past them.
+	std::vector<scene::FoliageInstance> plants;
+	for (float z = -330.0f; z > -620.0f; z -= 24.0f)
+		for (float x = -96.0f; x <= 96.0f; x += 24.0f) {
+			core::CFrame frame = core::CFrame::Angles(0.0f, x + z, 0.0f);
+			frame.Position = {x, 0.0f, z};
+			plants.push_back(scene::MakeFoliageInstance(frame, 3.0f));
+		}
+	REQUIRE(scene::AddFoliage(store, field, core::Name("Tree"), plants));
+	std::vector<FoliageFieldView> fields;
+	CollectFoliage(store, fields);
+	stage.View.Foliage = fields;
+	stage.View.Camera.FieldOfViewRadians = 0.32f;
+
+	// A centimetre to either side of where the eye's place is rounded.
+	const auto from = [&](float z) {
+		stage.View.CameraFrame = core::CFrame::LookAt({0.0f, 160.0f, z}, {0.0f, 0.0f, z - 440.0f});
+		stage.Frames(4);
+		return stage.Capture("image-export");
+	};
+	const auto light = [](const test::HdrImage &image, uint32_t left, uint32_t top) {
+		double sum = 0.0;
+		for (uint32_t y = top; y < top + 8; ++y)
+			for (uint32_t x = left; x < left + 8; ++x)
+				sum += glm::dot(image.At(x, y), glm::vec3(1.0f / 3.0f));
+		return float(sum / 64.0);
+	};
+	const test::HdrImage before = from(-3.99f), after = from(-4.01f);
+	before.Save("far-wood-before");
+	after.Save("far-wood-after");
+	stage.View.Foliage = {};
+	const test::HdrImage bare = from(-4.01f);
+	float step = 0.0f, shade = 0.0f;
+	for (uint32_t y = 0; y + 8 <= after.Height; y += 8)
+		for (uint32_t x = 0; x + 8 <= after.Width; x += 8) {
+			const float open = light(bare, x, y);
+			step = std::max(step, std::abs(light(after, x, y) - light(before, x, y)) / open);
+			shade = std::max(shade, 1.0f - light(after, x, y) / open);
+		}
+	INFO("a block of the picture changes by " << step << " in one step, and shade takes " << shade);
+	CHECK(shade > 0.2f);
+	CHECK(step < 0.12f);
+}
+
 // The near map has the shadow of somebody beside the eye. Further off only the middle one does,
 // and it is drawn in every frame, for a pose may change without the row.
 TEST_CASE("somebody who walks beside the eye leaves the sun's wide maps alone", "[render][shadow][gpu]") {

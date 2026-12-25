@@ -280,5 +280,4 @@ pixel between two frames is left out, so a distant wood costs nothing there.
   `CullDistance`, and ends with it.
 - Plants cast shadows from the sun, not from local lights. The sun's maps hold those
   within about 512 metres of the camera, and past that only rays show their shade. In a
-  frame without rays it ends there, at a ring that follows the camera in steps of 8
-  metres, so shade at the ring comes and goes a tree at a time.
+  frame without rays it ends there, and thins out over the last 100 metres.
