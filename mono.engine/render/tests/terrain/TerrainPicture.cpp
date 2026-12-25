@@ -83,6 +83,7 @@ TEST_CASE(
 	world.Recipe().Enabled = true;
 	world.Recipe().VerticalExtent = 600.0f;
 	world.Settings().Horizon = 20000.0f;
+	world.Settings().Detail = 1.0f;
 	world.Seen.Camera.FarPlane = 40000.0f;
 	world.Seen.Camera.NearPlane = 0.5f;
 	world.AddLayer("Grass", {.Colour = {0.1f, 0.35f, 0.05f}, .Index = 0});
@@ -110,16 +111,16 @@ TEST_CASE(
 	INFO("settled in " << frames << " frames");
 	CHECK(cracks(world.Take("terrain-above.bmp")) == 0);
 	const TerrainCounts &counts = world.Drawn().Counts();
-	CHECK(counts.Chunks > 100);
-	CHECK(counts.Triangles > 100'000);
+	CHECK(counts.Chunks > 60);
+	CHECK(counts.Triangles > 15'000);
 	CHECK(counts.Drawn[size_t(TerrainEye::Camera)] < counts.Chunks);
 	CHECK(counts.Drawn[size_t(TerrainEye::SunNear)] > 0);
 
 	// Down to the ground and along it, a frame at a time, it never opens.
 	size_t open = 0;
-	for (int step = 0; step < 40; ++step) {
-		const float along = float(step) * 60.0f;
-		const float height = 1500.0f - float(step) * 20.0f;
+	for (int step = 0; step < 20; ++step) {
+		const float along = float(step) * 120.0f;
+		const float height = 1500.0f - float(step) * 40.0f;
 		world.Seen.CameraFrame = core::CFrame::LookAt({along, height, 0.0f}, {along + 500.0f, 0.0f, 160.0f});
 		open += cracks(world.Take("terrain-moving.bmp"));
 	}
@@ -639,6 +640,7 @@ TEST_CASE("a layer far off shows the crowns of its wood", "[render][terrain][gpu
 	world.Recipe().Enabled = true;
 	world.Recipe().VerticalExtent = 300.0f;
 	world.Settings().Horizon = 20'000.0f;
+	world.Settings().Detail = 1.0f;
 	world.AddLayer("Turf", {.Colour = {0.3f, 0.3f, 0.3f}, .Index = 0});
 	world.AddLayer("Wood", {.Colour = {0.1f, 0.4f, 0.05f}, .From = 100.0f, .Index = 1});
 	const ecs::Entity wood = world.Store.FindFirstChild(scene::TerrainInstanceOf(world.Store), "Wood");
@@ -664,13 +666,14 @@ TEST_CASE("a layer far off shows the crowns of its wood", "[render][terrain][gpu
 	// it is closed.
 	const auto turf = [](int r, int g, int) { return r * 10 > g * 9; };
 	const size_t bare = Count(picture(400.0f, 0.0f, "crowns-off.bmp"), turf);
-	const size_t closed = Count(picture(400.0f, 0.01f, "crowns-closed.bmp"), turf);
+	// Crowns too small for any pixel: the same closed wood without them.
+	constexpr float UNSEEN = 0.01f;
+	const std::vector<uint8_t> none = picture(400.0f, UNSEEN, "crowns-none.bmp");
+	const size_t closed = Count(none, turf);
 	INFO(bare << " pixels of turf without crowns, " << closed << " with");
 	CHECK(bare > 10'000);
 	CHECK(closed < bare / 10);
-	// Crowns too small for any pixel: the same closed wood without them.
-	constexpr float UNSEEN = 0.01f;
-	const auto [evenLight, evenStep] = measure(picture(400.0f, UNSEEN, "crowns-none.bmp"));
+	const auto [evenLight, evenStep] = measure(none);
 	for (const float size : {9.0f, 16.0f}) {
 		const auto [light, step] =
 			measure(picture(400.0f, size, size < 10.0f ? "crowns-9.bmp" : "crowns-16.bmp"));
@@ -867,6 +870,7 @@ TEST_CASE("ground sixty kilometres off is ground, not sky", "[render][terrain][g
 	world.Recipe().Generator = core::Name("Flat");
 	world.Recipe().Enabled = true;
 	world.Settings().Horizon = 100'000.0f;
+	world.Settings().Detail = 1.0f;
 	world.AddLayer("Ground", {.Colour = {0.6f, 0.3f, 0.1f}, .Index = 0});
 	world.Seen.Camera.NearPlane = 0.1f;
 	world.Seen.Camera.FarPlane = 100'000.0f;

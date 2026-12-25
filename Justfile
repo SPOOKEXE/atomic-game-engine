@@ -2900,6 +2900,26 @@ projected-decal-bench samples="1":
     cmake --build --preset bench --target bench_render
     MONO_DECAL_REPORT=1 timeout --foreground --kill-after=10s 300s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.decals --samples {{samples}}
 
+# Smooth ground: a table of its passes while it loads, is walked on, flown over and dug.
+[group('bench-render')]
+[doc("Measure smooth ground and the maps of its layers.")]
+terrain-cost-bench samples="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    timeout --foreground --kill-after=10s 600s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.terraincost --samples {{samples}} --warmup-samples 0
+
+# Impostors: a table of the passes of far woods and towns, of their shadows and of each bake.
+[group('bench-render')]
+[doc("Measure impostors, far trees and the shadows of a wide land.")]
+impostor-cost-bench samples="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    timeout --foreground --kill-after=10s 600s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.impostorcost --samples {{samples}} --warmup-samples 0
+
 # PBR demo-sized automatic LOD build latency.
 [group('bench-render')]
 [doc("Measure mesh LOD generation.")]

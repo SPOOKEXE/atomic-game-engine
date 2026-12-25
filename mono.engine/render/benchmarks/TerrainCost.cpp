@@ -1,7 +1,7 @@
-// What smooth ground costs, printed for a person to read. Hidden, because times say
-// nothing on a busy machine: run it alone with `[terraincost]`.
+// What smooth ground costs, printed for a person to read. Times say nothing on a
+// busy machine: run it alone with `just terrain-cost-bench`.
 
-#include "../RenderFixture.hpp"
+#include "CostDevice.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "terrain/TerrainDevice.hpp"
@@ -19,7 +19,7 @@
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/materials/Materials.hpp>
-#include <engine/testing/Suite.hpp>
+#include <engine/testing/Bench.hpp>
 
 #include <algorithm>
 #include <array>
@@ -34,7 +34,7 @@
 using namespace engine;
 using namespace engine::render;
 
-TEST_SUITE_ID("engine.render.terraincost");
+TEST_SUITE_ID("engine.render.bench.terraincost")
 
 namespace {
 	struct GroundTimes {
@@ -50,7 +50,7 @@ namespace {
 	};
 
 	struct GroundCost {
-		test::FixtureDevice Device;
+		bench::CostDevice Device;
 		ecs::Store Store{"terrain-cost"};
 		std::optional<TerrainView> Ground;
 		SceneTarget Target{1920, 1080};
@@ -66,11 +66,11 @@ namespace {
 			graph::RenderGraph graph;
 			core::Name offender;
 			const core::Name pipeline("terrain-cost");
-			REQUIRE(
+			bench::Need(
 				graph::Build(graph::DefaultPbrDocument(), graph, offender) ==
 				graph::PipelineDocumentStatus::Ok
 			);
-			REQUIRE(Device.Render.SetPipeline(pipeline, graph));
+			bench::Need(Device.Render.SetPipeline(pipeline, graph));
 			scene::RegisterSceneClasses();
 			scene::InstallServices(Store);
 			Times.emplace(Device.Render);
@@ -95,11 +95,11 @@ namespace {
 			CollectTerrain(Store, Ground);
 			Eye.Terrain = Ground ? &*Ground : nullptr;
 			const auto start = std::chrono::steady_clock::now();
-			REQUIRE(Device.Render.Render({&Eye, 1}, Overlay, nullptr, false).Submitted);
+			bench::Need(Device.Render.Render({&Eye, 1}, Overlay, nullptr, false).Submitted);
 			const double took =
 				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 			core::FrameGraph::EndFrame();
-			REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(Device.Render.Backend().Device)));
+			bench::Need(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(Device.Render.Backend().Device)));
 			const bool timed = Times->Update();
 			if (!measured) return;
 			Call.Values.push_back(took);
@@ -119,7 +119,7 @@ namespace {
 			do {
 				Frame(measured);
 				SDL_Delay(1);
-				REQUIRE(++frames < 60'000);
+				bench::Need(++frames < 60'000);
 			} while (!Counts().Settled);
 			return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
 				.count();
@@ -169,7 +169,7 @@ namespace {
 	};
 }
 
-TEST_CASE("what smooth ground costs to look at, walk on and dig", "[.][render][terraincost][gpu]") {
+BENCH("what smooth ground costs to look at, walk on and dig", 1) {
 	// With workers, as a game has. Without them the frame meshes the ground itself.
 	struct Workers {
 		Workers() {
@@ -229,7 +229,7 @@ TEST_CASE("what smooth ground costs to look at, walk on and dig", "[.][render][t
 			if (frame % 3 == 0) {
 				const double x = at[0] + 20.0 + frame * 0.2, z = at[2] + 14.0;
 				const auto start = std::chrono::steady_clock::now();
-				REQUIRE(
+				bench::Need(
 					scene::EditTerrain(
 						ground.Store,
 						{.Kind = scene::TerrainEditKind::Add,
@@ -248,7 +248,7 @@ TEST_CASE("what smooth ground costs to look at, walk on and dig", "[.][render][t
 		std::printf("a dab of 4 m: %.2f ms, worst %.2f\n", dabs.Middle(), dabs.Worst());
 		ground.Print("stroke");
 		ground.Settle(false);
-		REQUIRE(
+		bench::Need(
 			scene::EditTerrain(
 				ground.Store,
 				{.Kind = scene::TerrainEditKind::Subtract,
@@ -257,11 +257,11 @@ TEST_CASE("what smooth ground costs to look at, walk on and dig", "[.][render][t
 			)
 		);
 		std::printf("one dab is shown after %.1f ms\n", ground.Settle(false));
-		CHECK(ground.Counts().Triangles > 0);
+		bench::Need(ground.Counts().Triangles > 0);
 	}
 }
 
-TEST_CASE("what the maps of its layers cost a view of smooth ground", "[.][render][terrainmapcost][gpu]") {
+BENCH("what the maps of its layers cost a view of smooth ground", 1) {
 	struct Workers {
 		Workers() {
 			parallel::Jobs::Start();
@@ -295,7 +295,7 @@ TEST_CASE("what the maps of its layers cost a view of smooth ground", "[.][rende
 				mixed = mixed * 1664525u + 1013904223u;
 				image.Pixels.push_back(std::byte(96 + (mixed >> 26)));
 			}
-			REQUIRE(ground.Device.Render.AddTexture(core::Name(name), image));
+			bench::Need(ground.Device.Render.AddTexture(core::Name(name), image));
 			return core::Name(name);
 		};
 		const auto layer = [&](const char *name, scene::TerrainLayer settings) {
@@ -312,7 +312,7 @@ TEST_CASE("what the maps of its layers cost a view of smooth ground", "[.][rende
 			}
 			const ecs::Entity made =
 				ground.Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainLayer")), name);
-			REQUIRE(ground.Store.SetParent(made, terrain));
+			bench::Need(ground.Store.SetParent(made, terrain));
 			ground.Store.Set(made, settings);
 		};
 		layer("Grass", {.TileSize = 2.0f, .Index = 0});
