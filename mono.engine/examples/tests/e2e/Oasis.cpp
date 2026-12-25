@@ -105,7 +105,10 @@ TEST_CASE(
 	CHECK(lagoon.Bar > -0.8);
 	CHECK(lagoon.Bar < 0.6);
 	CHECK(lagoon.Trough < lagoon.Bar - 0.5);
-	CHECK(sand.Bar < -1.0);
+	// A bar the higher waves break on, under water at all times, and a trough before the beach.
+	CHECK(sand.Bar > -1.3);
+	CHECK(sand.Bar < -0.4);
+	CHECK(sand.Trough < sand.Bar - 0.2);
 
 	// The sea finds the shores by itself, in a box that has all of the island and deep water
 	// at its sides. The pool is higher than the sea, and its bed lies under its surface.

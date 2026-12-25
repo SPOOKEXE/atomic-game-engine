@@ -20,7 +20,7 @@
 -- Run it: `client --script Oasis.luau --stats`
 -- The ground is plain colours until its materials are in the content store. They come from
 -- Poly Haven: `scripts/fetch-materials.py --sources polyhaven --names sand_03,
--- aerial_beach_01,leafy_grass,forest_ground_04,marble_cliff_01,marble_cliff_04,
+-- aerial_beach_01,leafy_grass,marble_cliff_01,marble_cliff_04,
 -- ganges_river_pebbles` and then `contentimport --publish`.
 -- `docs/engine/SMOOTH_TERRAIN.md` has the paths.
 
@@ -54,7 +54,7 @@ air.Parent = Lighting
 -- not in a line.
 local haze = Instance.new("FogEffect")
 haze.Name = "Sea Haze"
-haze.Color = Color3.fromRGB(199, 206, 213)
+haze.Color = Color3.fromRGB(201, 209, 216)
 haze.Start = 0
 haze.HazeDistance = 1500
 haze.Enabled = true
@@ -99,12 +99,14 @@ local INLAND = 3.4
 
 -- The height over the sea `s` metres inland of the water's edge, for each kind of coast.
 local KINDS: { [string]: (number, number, number) -> number } = {
-	-- One in nineteen under water, one in eleven above, then a low dune.
+	-- One in nineteen under water, one in eleven above, then a low dune. A bar of sand lies
+	-- off it, as the surf leaves one, with a trough behind: higher waves break along the bar.
 	sand = function(s, x, z)
-		if s < -50 then
-			return -2.63 + (s + 50) / 9
-		elseif s < 0 then
-			return s / 19
+		if s < 0 then
+			local out = s + math.noise(x * 0.025, z * 0.025, 4.9) * 9
+			local bar = 1.15 * math.exp(-((out + 33) / 6) ^ 2) * (0.9 + math.noise(x * 0.045, z * 0.045, 2.6) * 0.5)
+			local trough = 0.5 * math.exp(-((out + 20) / 5) ^ 2)
+			return (if s < -50 then -2.63 + (s + 50) / 9 else s / 19) + bar - trough * Smooth(0, 8, -s)
 		end
 		local dune = 1.1 * math.exp(-((s - 27) / 7) ^ 2) * (0.7 + math.noise(x * 0.07, z * 0.07, 8.2))
 		return math.min(s / 11, 1.9) + Smooth(22, 40, s) * (INLAND - 1.9) + dune
@@ -182,6 +184,8 @@ local function GroundAt(x: number, z: number): number
 		height = Mix(height, KINDS[other](s, x, z), share)
 	end
 	height += math.noise(x * 0.05, z * 0.05, 1.2) * 0.9 * Smooth(18, 40, s)
+	-- Hummocks where the sand ends, large and small: the grass follows them, not a contour.
+	height += (math.noise(x * 0.09, z * 0.09, 3.1) * 0.8 + math.noise(x * 0.31, z * 0.31, 7.9) * 0.5) * Smooth(14, 23, s) * Smooth(58, 44, s)
 	-- A stack that the sea left standing before the cliff.
 	local off = math.sqrt((x - STACK.X) ^ 2 + ((z - STACK.Z) * 1.35) ^ 2) + math.noise(x * 0.35, z * 0.35, 3.9) * 2.4
 	height = math.max(height, Stepped(Mix(STACK.Y, -8, Smooth(1.5, 7, off)), 1.4, 0.8))
@@ -194,8 +198,9 @@ local function GroundAt(x: number, z: number): number
 end
 
 -- What covers a place, or "Sand" where nothing does: pebbles and bare rock by the side of the
--- island it is on, and in the middle grass, some of it dry and some dark. Its edge is
--- ragged, with tufts before it.
+-- island it is on, and in the middle grass, some of it dry. Paint ends in
+-- steps as wide as a voxel, so it starts only where the grass that grows by its own rule is
+-- dense already.
 local function CoverAt(x: number, z: number, slope: number): string
 	local s, one, other, share = CoastAt(x, z)
 	local kind = if share + math.noise(x * 0.2, z * 0.2, 0.4) * 0.4 < 0.5 then one else other
@@ -209,11 +214,11 @@ local function CoverAt(x: number, z: number, slope: number): string
 	local edge = (if kind == "cliff" then 3 elseif kind == "rock" then 17 else 23)
 		+ math.noise(x * 0.07, z * 0.07, 7.3) * 9
 		+ math.noise(x * 0.45, z * 0.45, 2.9) * 4
-	if s < edge or slope > 0.65 then
+	if s < edge + 7 or slope > 0.65 then
 		return "Sand"
 	end
 	local patch = math.noise(x * 0.05, z * 0.05, 3.7) + math.noise(x * 0.17, z * 0.17, 1.1) * 0.45 + math.noise(x * 0.45, z * 0.45, 6.2) * 0.2
-	return if patch > 0.2 then "Dry" elseif patch < -0.26 then "Shade" else "Grass"
+	return if patch > 0.2 then "Dry" else "Grass"
 end
 
 -- The land goes in as one grid of heights, a step to each voxel. The same heights once
@@ -226,7 +231,6 @@ local COVERS: { [string]: { Layer: number, From: number } } = {
 	Rock = { Layer = 5, From = -9 },
 	Grass = { Layer = 2, From = 1 },
 	Dry = { Layer = 6, From = 1 },
-	Shade = { Layer = 7, From = 1 },
 }
 local columns = SIDE / VOXEL + 1
 local heights = buffer.create(columns * columns * 4)
@@ -288,7 +292,7 @@ local function Layer(index: number, name: string, material: string, tile: number
 	layer.Parent = ground
 end
 
--- Later layers lie over earlier ones. No height bears those with 900: they are painted.
+-- Later layers lie over earlier ones. No height bears those with 900: they are only painted.
 -- Fine sand at one's feet. Further off, where the sea comes, the ripples it leaves. They
 -- lie under every other cover and on no steep ground, so that no sand hangs on a cliff.
 Layer(0, "Sand", "sand_03", 2.6, Color3.new(2.5, 2.4, 2.6), {})
@@ -299,12 +303,17 @@ Layer(1, "Rippled sand", "aerial_beach_01", 21, Color3.new(1.25, 1.12, 0.98), {
 	MaximumSlope = 24,
 	SlopeBlend = 8,
 })
-Layer(COVERS.Grass.Layer, "Grass", "leafy_grass", 2.4, Color3.new(0.42, 0.57, 0.3), { MinimumHeight = 900 })
+-- Thin on the dune and dense behind it.
+Layer(COVERS.Grass.Layer, "Grass", "leafy_grass", 2.4, Color3.new(0.42, 0.57, 0.3), {
+	MinimumHeight = 3.15,
+	HeightBlend = 1.6,
+	MaximumSlope = 26,
+	SlopeBlend = 10,
+})
 Layer(3, "Cliff", "marble_cliff_04", 12, Color3.new(0.86, 0.86, 0.86), { MinimumSlope = 36, SlopeBlend = 8 })
 Layer(COVERS.Shingle.Layer, "Shingle", "ganges_river_pebbles", 2.2, Color3.new(1, 1, 1), { MinimumHeight = 900 })
 Layer(COVERS.Rock.Layer, "Shelf", "marble_cliff_01", 5, Color3.new(0.6, 0.62, 0.64), { MinimumHeight = 900 })
 Layer(COVERS.Dry.Layer, "Dry grass", "leafy_grass", 3.1, Color3.new(0.46, 0.58, 0.36), { MinimumHeight = 900 })
-Layer(COVERS.Shade.Layer, "Shaded ground", "forest_ground_04", 3, Color3.new(0.5, 0.56, 0.34), { MinimumHeight = 900 })
 
 local random = Random.new(3)
 
@@ -386,7 +395,7 @@ vegetation:SetRecipe("Short Grass", {
 -- together, however many they are; a plant from `CreatePlant` is drawn by itself.
 local field = Instance.new("FoliageField")
 field.Name = "Plants"
-local SHAPES = { Palm = 5, Bulrush = 3, Hazel = 3, Agave = 2, ["Fallen Log"] = 3 }
+local SHAPES = { Palm = 5, Bulrush = 3, Hazel = 3, Agave = 2, ["Fallen Log"] = 3, ["Feather Grass"] = 4 }
 local LEVELS = { "MeshId", "Lod1MeshId", "Lod2MeshId", "Lod3MeshId" }
 for species, shapes in SHAPES do
 	for shape = 1, shapes do
@@ -406,12 +415,14 @@ field.Parent = workspace
 
 type Plant = { Place: Vector3, Turn: number, Scale: number }
 local grown: { [string]: { Plant } } = {}
+-- What decides on each plant's shape, turn and colour.
+local dice = random
 local function Grow(species: string, x: number, z: number, scale: number, sunk: number)
-	local name = `{species} {random:NextInteger(1, SHAPES[species])}`
+	local name = `{species} {dice:NextInteger(1, SHAPES[species])}`
 	grown[name] = grown[name] or {}
 	table.insert(grown[name], {
 		Place = Vector3.new(x, GroundAt(x, z) - sunk, z),
-		Turn = random:NextNumber(0, math.pi * 2),
+		Turn = dice:NextNumber(0, math.pi * 2),
 		Scale = scale,
 	})
 end
@@ -507,24 +518,51 @@ for _ = 1, 26 do
 	Grow("Fallen Log", x * away, z * away, random:NextNumber(0.22, 0.6), 0.1)
 end
 
-for name, plants in grown do
-	-- 32 bytes a plant; `docs/engine/FOLIAGE.md` says which is what.
-	local rows = buffer.create(32 * #plants)
-	for index, plant in plants do
-		local at = (index - 1) * 32
-		buffer.writef32(rows, at, plant.Place.X)
-		buffer.writef32(rows, at + 4, plant.Place.Y)
-		buffer.writef32(rows, at + 8, plant.Place.Z)
-		buffer.writef32(rows, at + 12, plant.Scale)
-		buffer.writei16(rows, at + 18, math.round(math.sin(plant.Turn / 2) * 32767))
-		buffer.writei16(rows, at + 22, math.round(math.cos(plant.Turn / 2) * 32767))
-		local green = random:NextInteger(205, 255)
-		buffer.writeu32(rows, at + 24, bit32.bor(random:NextInteger(205, 255), green * 256, 225 * 65536, 0xFF000000))
-		buffer.writeu16(rows, at + 28, if string.find(name, "Log") then 0 else 65535)
-		buffer.writeu16(rows, at + 30, random:NextInteger(0, 65535))
+-- Puts everything grown so far into the field.
+local function PlantAll()
+	for name, plants in grown do
+		-- 32 bytes a plant; `docs/engine/FOLIAGE.md` says which is what.
+		local rows = buffer.create(32 * #plants)
+		for index, plant in plants do
+			local at = (index - 1) * 32
+			buffer.writef32(rows, at, plant.Place.X)
+			buffer.writef32(rows, at + 4, plant.Place.Y)
+			buffer.writef32(rows, at + 8, plant.Place.Z)
+			buffer.writef32(rows, at + 12, plant.Scale)
+			buffer.writei16(rows, at + 18, math.round(math.sin(plant.Turn / 2) * 32767))
+			buffer.writei16(rows, at + 22, math.round(math.cos(plant.Turn / 2) * 32767))
+			local green = dice:NextInteger(205, 255)
+			buffer.writeu32(rows, at + 24, bit32.bor(dice:NextInteger(205, 255), green * 256, 225 * 65536, 0xFF000000))
+			buffer.writeu16(rows, at + 28, if string.find(name, "Log") then 0 else 65535)
+			buffer.writeu16(rows, at + 30, dice:NextInteger(0, 65535))
+		end
+		field:AddPlants(name, rows)
 	end
-	field:AddPlants(name, rows)
+	table.clear(grown)
 end
+PlantAll()
+
+-- Tufts and low plants stand in the sand before the grass, fewer the nearer the sea. They
+-- have dice of their own: more or fewer of them move nothing else.
+dice = Random.new(11)
+for _ = 1, 40000 do
+	local bearing, away = math.rad(dice:NextNumber(0, 360)), dice:NextNumber(40, 78)
+	local x, z = math.sin(bearing) * away, -math.cos(bearing) * away
+	local s = CoastAt(x, z)
+	if s < 13 or s > 40 then
+		continue
+	end
+	local height = GroundAt(x, z)
+	-- One where the grass begins, zero down where the highest waves come.
+	local share = Smooth(1.7, 2.35, height) * Smooth(13, 20, s)
+	local clump = math.noise(x * 0.13, z * 0.13, 5.7) + math.noise(x * 0.5, z * 0.5, 1.9) * 0.5
+	if height > 2.9 or share * (0.5 + clump) < dice:NextNumber(0, 0.75) then
+		continue
+	end
+	local isBush = dice:NextNumber() < 0.02
+	Grow(if isBush then "Hazel" else "Feather Grass", x, z, if isBush then dice:NextNumber(0.2, 0.4) else dice:NextNumber(0.6, 1.2), 0.04)
+end
+PlantAll()
 
 local green = Instance.new("VegetationLayer")
 green.Name = "Island green"
