@@ -764,17 +764,37 @@ namespace engine::scene {
 		return std::lerp(across(0), across(4), part[2]);
 	}
 
+	namespace {
+		// Whether a place in voxels can be told from the next one.
+		bool InReach(double x, double z) {
+			return std::abs(x) < double(1 << 27) && std::abs(z) < double(1 << 27);
+		}
+	}
+
 	bool TerrainFootingAt(const TerrainSnapshot &ground, double x, double z, TerrainFooting &out) {
+		const double voxel = ground.VoxelSize;
+		if (!InReach(x / voxel, z / voxel)) return false;
+		const TerrainField field = ground.Field();
+		const int32_t lowX = int32_t(std::floor(x / voxel)), lowZ = int32_t(std::floor(z / voxel));
+		std::array<float, 4> heights{};
+		for (int32_t column = 0; column < 4; ++column)
+			heights[size_t(column)] = field.HeightAt(lowX + (column & 1), lowZ + (column >> 1));
+		return TerrainFootingAt(ground, x, z, heights, out);
+	}
+
+	bool TerrainFootingAt(
+		const TerrainSnapshot &ground,
+		double x,
+		double z,
+		const std::array<float, 4> &heights,
+		TerrainFooting &out
+	) {
 		const TerrainField field = ground.Field();
 		const double voxel = ground.VoxelSize;
 		const std::array<double, 2> at{x / voxel, z / voxel};
-		if (!(std::abs(at[0]) < double(1 << 27)) || !(std::abs(at[1]) < double(1 << 27))) return false;
+		if (!InReach(at[0], at[1])) return false;
 		const std::array<int32_t, 2> low{int32_t(std::floor(at[0])), int32_t(std::floor(at[1]))};
 		const float across = float(at[0] - low[0]), along = float(at[1] - low[1]);
-		// The four columns round the point, x first.
-		std::array<float, 4> heights{};
-		for (int32_t column = 0; column < 4; ++column)
-			heights[size_t(column)] = field.HeightAt(low[0] + (column & 1), low[1] + (column >> 1));
 		const auto blend = [&](const std::array<float, 4> &four) {
 			return std::lerp(std::lerp(four[0], four[1], across), std::lerp(four[2], four[3], across), along);
 		};

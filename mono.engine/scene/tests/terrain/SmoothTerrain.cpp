@@ -820,6 +820,26 @@ TEST_CASE(
 	CHECK(slab.Normal.Y > 0.99f);
 	CHECK(slab.Material == 5);
 	CHECK(edits(0) != dug);
+
+	// Who brings the heights of the four columns gets the same ground: under the slab, over the
+	// pit's rim and where nothing was touched.
+	const TerrainSnapshot snapshot = TerrainSnapshotOf(store);
+	const TerrainField field = snapshot.Field();
+	const double voxel = snapshot.VoxelSize;
+	size_t apart = 0;
+	for (int32_t step = 0; step < 400; ++step) {
+		const double x = X - 20 + step * 0.17, z = Z + 9 - step * 0.05;
+		const auto column = int32_t(std::floor(x / voxel)), row = int32_t(std::floor(z / voxel));
+		std::array<float, 4> heights{};
+		for (size_t corner = 0; corner < 4; ++corner)
+			heights[corner] = field.HeightAt(column + int32_t(corner & 1), row + int32_t(corner >> 1));
+		TerrainFooting given;
+		REQUIRE(TerrainFootingAt(snapshot, x, z, heights, given));
+		const TerrainFooting own = footing(x, z);
+		apart +=
+			given.Height != own.Height || !(given.Normal == own.Normal) || given.Material != own.Material;
+	}
+	CHECK(apart == 0);
 	// Beside the slab the fall goes on to the ground, past the empty air.
 	CHECK(footing(X + 12, Z).Height == Catch::Approx(Hill(nullptr, X + 12, Z)).margin(0.2));
 

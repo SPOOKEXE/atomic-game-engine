@@ -52,4 +52,21 @@ TEST_CASE("noise is smooth, bounded and separate by seed and octave", "[math][no
 	CHECK(same == 0);
 	// Asked for none, it still answers with one.
 	CHECK(noise::Fractal(3, 0.3, 0.4, 0) == static_cast<float>(noise::Value(3, 0.3, 0.4)));
+
+	// A map says the same to the bit wherever it was asked before: along rows and down
+	// columns, across zero and after a leap.
+	noise::FractalMap map(9, 4);
+	noise::FractalMap down(9, 4);
+	noise::FractalMap one(9, 0);
+	int apart = 0;
+	for (int index = 0; index < 4000; ++index) {
+		const double x = (index % 80 - 40) * 0.11 + (index % 7 == 0 ? 1e6 : 0.0);
+		const double y = (index / 80 - 25) * 0.11;
+		apart += std::bit_cast<uint32_t>(map.At(x, y)) == std::bit_cast<uint32_t>(noise::Fractal(9, x, y, 4))
+					 ? 0
+					 : 1;
+		apart += down.At(y, x) == noise::Fractal(9, y, x, 4) ? 0 : 1;
+		apart += one.At(x, y) == noise::Fractal(9, x, y, 0) ? 0 : 1;
+	}
+	CHECK(apart == 0);
 }

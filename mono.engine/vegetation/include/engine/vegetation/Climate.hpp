@@ -13,6 +13,7 @@
 //
 // @tier L8 · shared
 
+#include <engine/core/math/Noise.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
@@ -60,6 +61,15 @@ namespace engine::vegetation {
 		float WaterDistance = 10000.0f;
 	};
 
+	// The three maps of a climate for a caller with many places close together.
+	struct ClimateMaps {
+		explicit ClimateMaps(const ClimateSettings &settings);
+
+		core::math::noise::FractalMap Temperature;
+		core::math::noise::FractalMap Moisture;
+		core::math::noise::FractalMap Fertility;
+	};
+
 	// @param settings A value `ClampClimate` has passed.
 	// @param place    Where in the world, which stays put when the world's origin
 	//                 moves.
@@ -74,6 +84,15 @@ namespace engine::vegetation {
 		const core::Vector3 &normal,
 		float water = NO_WATER,
 		float hollow = 0.0f
+	);
+	// @param maps Made from the same settings, and not shared with another thread.
+	ClimateSample SampleClimate(
+		const ClimateSettings &settings,
+		ClimateMaps &maps,
+		const world::WorldPoint &place,
+		const core::Vector3 &normal,
+		float water,
+		float hollow
 	);
 
 	// The angle of a unit normal from straight up, in degrees, within 0.01.

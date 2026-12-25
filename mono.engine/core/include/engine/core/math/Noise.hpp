@@ -12,7 +12,9 @@
 //
 // @tier L1 · shared
 
+#include <array>
 #include <cstdint>
+#include <vector>
 
 namespace engine::core::math::noise {
 
@@ -35,4 +37,27 @@ namespace engine::core::math::noise {
 	// @param ridged  Folds each octave into sharp crests instead of round hills.
 	// @threadsafe
 	float Fractal(uint64_t seed, double x, double y, int octaves, bool ridged = false);
+
+	// `Fractal` for many places close together, the same bits at a fraction of the cost.
+	//
+	// Hashing the lattice is nearly all of what a sample costs, and places nearer to
+	// each other than a lattice unit share it, so the square asked last is kept. Ask in
+	// rows. Not for more than one thread at a time.
+	class FractalMap {
+	  public:
+		explicit FractalMap(uint64_t seed, int octaves);
+		float At(double x, double y);
+
+	  private:
+		// The square of the lattice one octave was last asked in.
+		struct Square {
+			int64_t X = 0;
+			int64_t Y = 0;
+			bool Known = false;
+			std::array<double, 4> Corners{};
+		};
+
+		uint64_t Seed = 0;
+		std::vector<Square> Octaves;
+	};
 }

@@ -230,6 +230,18 @@ namespace engine::scene {
 	// @return False over a hole that goes through, or without ground.
 	bool TerrainFootingAt(const TerrainSnapshot &ground, double x, double z, TerrainFooting &out);
 
+	// The same where the caller already has the heights, which are nearly all of the cost. Things
+	// closer together than a voxel share their four columns.
+	//
+	// @param heights `TerrainField::HeightAt` of the four columns round the place, x first.
+	bool TerrainFootingAt(
+		const TerrainSnapshot &ground,
+		double x,
+		double z,
+		const std::array<float, 4> &heights,
+		TerrainFooting &out
+	);
+
 	// A signature of the edits in a rectangle, in metres from the world's zero.
 	// Zero where there are none. With `TerrainSnapshot::Recipe` it says whether
 	// anything that stands on the rectangle must be set down again.

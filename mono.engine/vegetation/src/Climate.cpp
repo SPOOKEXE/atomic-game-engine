@@ -40,6 +40,11 @@ namespace engine::vegetation {
 		return std::sqrt(1.0f - x) * series * 57.29578f;
 	}
 
+	ClimateMaps::ClimateMaps(const ClimateSettings &settings)
+		: Temperature(Combine(settings.Seed, 1), CLIMATE_OCTAVES),
+		  Moisture(Combine(settings.Seed, 2), CLIMATE_OCTAVES),
+		  Fertility(Combine(settings.Seed, 3), CLIMATE_OCTAVES) {}
+
 	ClimateSample SampleClimate(
 		const ClimateSettings &settings,
 		const world::WorldPoint &place,
@@ -47,15 +52,24 @@ namespace engine::vegetation {
 		float water,
 		float hollow
 	) {
-		namespace noise = core::math::noise;
+		ClimateMaps maps(settings);
+		return SampleClimate(settings, maps, place, normal, water, hollow);
+	}
+
+	ClimateSample SampleClimate(
+		const ClimateSettings &settings,
+		ClimateMaps &maps,
+		const world::WorldPoint &place,
+		const core::Vector3 &normal,
+		float water,
+		float hollow
+	) {
 		const double x = place.X / settings.Scale;
 		const double z = place.Z / settings.Scale;
-		const auto map = [&](uint64_t which) {
+		const auto map = [&](core::math::noise::FractalMap &of) {
 			// Octaves cancel out, so the sum rarely nears its ends; the gain gives a
 			// layer the variation it asked for.
-			return std::clamp(
-				noise::Fractal(Combine(settings.Seed, which), x, z, CLIMATE_OCTAVES) * 1.7f, -1.0f, 1.0f
-			);
+			return std::clamp(of.At(x, z) * 1.7f, -1.0f, 1.0f);
 		};
 		const auto height = static_cast<float>(place.Y);
 		ClimateSample sample;
@@ -63,16 +77,16 @@ namespace engine::vegetation {
 		const float steep = std::min(sample.Slope * (1.0f / 60.0f), 1.0f);
 		// How squarely the slope faces the noon sun.
 		const float sunny = std::clamp(normal.Z, -1.0f, 1.0f);
-		sample.Temperature = settings.Temperature + map(1) * settings.TemperatureVariation -
+		sample.Temperature = settings.Temperature + map(maps.Temperature) * settings.TemperatureVariation -
 							 height * 0.01f * settings.LapseRate + sunny * 5.0f;
 		sample.WaterDistance = std::clamp(height - std::max(settings.WaterLevel, water), -10000.0f, 10000.0f);
-		float moisture = settings.Moisture + map(2) * settings.MoistureVariation - sunny * 0.14f -
+		float moisture = settings.Moisture + map(maps.Moisture) * settings.MoistureVariation - sunny * 0.14f -
 						 steep * 0.2f + hollow * GATHERED_WATER;
 		const float shore = std::clamp(1.0f - sample.WaterDistance * (1.0f / SHORE), 0.0f, 1.0f);
 		moisture = moisture + (1.0f - moisture) * shore * shore;
 		sample.Moisture = std::clamp(moisture, 0.0f, 1.0f);
 		sample.Fertility = std::clamp(
-			settings.Fertility + map(3) * settings.FertilityVariation - steep * 0.35f +
+			settings.Fertility + map(maps.Fertility) * settings.FertilityVariation - steep * 0.35f +
 				hollow * GATHERED_SOIL,
 			0.0f,
 			1.0f
