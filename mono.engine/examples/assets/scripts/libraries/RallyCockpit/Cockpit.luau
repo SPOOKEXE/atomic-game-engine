@@ -21,10 +21,13 @@ local Types = require(script.Parent.Parent.RallyShared.Types)
 local Cockpit = {}
 Cockpit.__index = Cockpit
 
--- Radians the wheel turns to each side at full lock. The rack is so quick that he never lets go of the rim.
-Cockpit.Lock = math.rad(36)
+-- Radians the wheel is drawn turned at full lock. The rack is so quick that he never lets go of the rim, and with this and
+-- `Bend` together his arm stays below the hub and off the display's gear.
+Cockpit.Lock = math.rad(22)
 -- How far the wheel is drawn turned in a long fast bend, on top of its share of the lock.
-Cockpit.Bend = math.rad(34)
+Cockpit.Bend = math.rad(20)
+-- To the left the wheel is drawn turned less: further on, its right spoke would hide the speed on the display.
+Cockpit.Leftward = 0.70
 
 -- What moves with one bone alone.
 type Piece = {
@@ -257,8 +260,12 @@ function Cockpit.Step(self: Cockpit, state: Types.CarState, dt: number)
 	-- are drawn large. His hands never rest: every fifth of a second they ask for a little more or less.
 	local going = math.clamp(math.abs(state.Speed) / 12, 0, 1)
 	local asked = math.floor(state.Seconds / 0.21)
-	local mends = math.noise(asked * 0.77 + 0.3, 4.5) * 2 * math.rad(3.5 + 3 * math.clamp(math.abs(state.Steer) / 0.04, 0, 1))
-	local goal = -math.tanh(state.Steer / 0.5) * Cockpit.Lock - (math.tanh(state.Steer / 0.02) * Cockpit.Bend - mends) * going
+	local mends = math.noise(asked * 0.77 + 0.3, 4.5) * 2 * math.rad(2.5 + 1.5 * math.clamp(math.abs(state.Steer) / 0.04, 0, 1))
+	local lock = math.tanh(state.Steer / 0.5) * (Cockpit.Lock + Cockpit.Bend * (1 - going))
+	local goal = mends * going - lock - math.tanh(state.Steer / 0.035) * Cockpit.Bend * going
+	if goal > 0 then
+		goal *= Cockpit.Leftward
+	end
 	self.Wheel += math.clamp((goal - self.Wheel) * (1 - math.exp(-dt / 0.085)), -6 * dt, 6 * dt)
 	local turn = self.Wheel + shake * math.noise(state.Seconds * 13, 2.5) * 2
 	self.Turn = turn

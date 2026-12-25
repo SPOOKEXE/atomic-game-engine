@@ -419,12 +419,14 @@ function Driver.new(): Driver
 end
 
 -- How far up its own side of the wheel a hand is drawn when the rim there has turned so far. Past the angles an arm likes
--- the rim slips through the glove, more and more, so no hand is dragged over the top or pinned under the wheel.
-local MOST_UP, MOST_DOWN = math.rad(48), math.rad(32)
-local SLIP_UP, SLIP_DOWN = math.rad(38), math.rad(30)
-local function Carried(up: number): number
-	if up > MOST_UP then
-		return MOST_UP + SLIP_UP * (1 - math.exp((MOST_UP - up) / SLIP_UP))
+-- the rim slips through the glove, more and more, so no hand is dragged over the top or pinned under the wheel. The right
+-- one, first in each pair, slips sooner: higher up its wrist would hide the speed on the display.
+local MOST_UP, MOST_DOWN = { math.rad(18), math.rad(48) }, math.rad(32)
+local SLIP_UP, SLIP_DOWN = { math.rad(11), math.rad(38) }, math.rad(30)
+local function Carried(index: number, up: number): number
+	local most, slip = MOST_UP[index], SLIP_UP[index]
+	if up > most then
+		return most + slip * (1 - math.exp((most - up) / slip))
 	elseif up < -MOST_DOWN then
 		return -MOST_DOWN - SLIP_DOWN * (1 - math.exp((up + MOST_DOWN) / SLIP_DOWN))
 	end
@@ -520,7 +522,7 @@ function Driver.Pose(self: Driver, state: Types.CarState, turn: number, wheel: C
 		local shifting = state.SinceShift < 0.16 and (state.Gear >= 2) == (side > 0)
 		grip.Pull += ((if shifting then 1 else 0) - grip.Pull) * math.min(dt * 22, 1)
 
-		local up = Carried((Driver.Held[index] + turn) * side)
+		local up = Carried(index, (Driver.Held[index] + turn) * side)
 		local held = flat * CFrame.Angles(0, 0, up * side) * CFrame.new(side * Slots.RimRadius, 0, 0)
 		-- The palm rolls round the rim towards the elbow as the hand goes over the top or under.
 		held *= CFrame.Angles(0, -side * (0.10 + (if up > 0 then 0.48 else 0.20) * math.sin(math.clamp(up, -1.6, 1.6))), 0)
@@ -536,13 +538,15 @@ function Driver.Pose(self: Driver, state: Types.CarState, turn: number, wheel: C
 		end
 
 		local shoulder = toWorld * CFrame.new(Slots.Shoulder * V(side, 1, 1))
-		-- A shoulder comes along when its hand reaches far.
+		-- A shoulder comes along when its hand reaches far. The right one drops as its hand goes over the top, and the elbow
+		-- hangs: seen from the seat's camera that arm would lie across the hub.
+		local over = math.clamp(math.sin(up), 0, 1)
 		local reach = held.Position - shoulder.Position
-		shoulder += reach.Unit * math.clamp((reach.Magnitude - 0.50) * 0.7, 0, 0.055) + V(0, 0.016 * math.clamp(math.sin(up), 0, 1), 0)
+		shoulder += reach.Unit * math.clamp((reach.Magnitude - 0.50) * 0.7, 0, 0.055) + V(0, (if side > 0 then -0.050 else 0.016) * over, 0)
 		frames[if side > 0 then Slots.ShoulderRight else Slots.ShoulderLeft] = shoulder
 
 		local wrist = held:PointToWorldSpace(Hand.Wrist * V(side, 1, 1))
-		local pole = V(side * (0.62 + 0.25 * math.clamp(math.sin(up), 0, 1)), -1, 0.15)
+		local pole = V(side * (0.62 + (if side > 0 then -0.10 else 0.25) * over), -1, 0.15)
 		local upperFrame, foreFrame = Reach(shoulder.Position, wrist, pole)
 		local slot = if side > 0 then Slots.UpperRight else Slots.UpperLeft
 		frames[slot] = upperFrame
