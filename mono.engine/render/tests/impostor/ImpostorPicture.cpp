@@ -404,6 +404,20 @@ TEST_CASE("a check measures outline and colour apart", "[render][impostor]") {
 	CHECK(thin.Shade == 0.5f);
 	CHECK_FALSE(AcceptsImpostor(thin));
 	CHECK_FALSE(AcceptsImpostorShade(thin));
+	// A pixel half covered counts, whichever way a driver rounds its half, and one of 7
+	// samples in 16 does not.
+	const auto edged = [&](uint8_t coverage) {
+		std::vector<uint8_t> pixels = picture(4, 100);
+		for (uint32_t row = 0; row < SIDE; ++row)
+			pixels[(row * SIDE + 3) * 4 + 3] = coverage;
+		return pixels;
+	};
+	for (const uint8_t half : {uint8_t(127), uint8_t(128)}) {
+		const ImpostorMatch rounded = CompareImpostor(edged(half), mesh, SIDE, SIDE);
+		CHECK(rounded.Outline == 1.0f);
+		CHECK(rounded.Shade == 0.0f);
+	}
+	CHECK(CompareImpostor(edged(112), mesh, SIDE, SIDE).Outline == 0.75f);
 	// The same outline in another colour fails by colour alone.
 	const ImpostorMatch faded = CompareImpostor(mesh, picture(4, 10), SIDE, SIDE);
 	CHECK(faded.Outline == 1.0f);

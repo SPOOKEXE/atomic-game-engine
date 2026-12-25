@@ -42,6 +42,9 @@ namespace engine::render {
 		constexpr uint64_t IMPOSTOR_WORK_FRAMES = 240;
 		constexpr uint32_t IMPOSTOR_SIDE = IMPOSTOR_VIEWS * IMPOSTOR_TILE;
 		constexpr uint32_t IMPOSTOR_SHRINKS = std::bit_width(IMPOSTOR_SAMPLES);
+		// From here on a pixel of a check counts as covered: half of its 16 samples. Drivers
+		// store that half as 127 or as 128, so the limit lies between it and 7 samples.
+		constexpr uint8_t IMPOSTOR_COVERED = 120;
 		// `IMPOSTOR_GAIN` of `impostor-common.glsl`.
 		constexpr float IMPOSTOR_GAIN = 2.0f;
 
@@ -189,7 +192,8 @@ namespace engine::render {
 				size_t solid = 0, drawn = 0;
 				for (uint32_t pixel = 0; pixel < BLOCK * BLOCK; ++pixel) {
 					const size_t at = (size_t(top + pixel / BLOCK) * width + left + pixel % BLOCK) * 4;
-					const bool there = mesh[at + 3] >= 128, shown = impostor[at + 3] >= 128;
+					const bool there = mesh[at + 3] >= IMPOSTOR_COVERED,
+							   shown = impostor[at + 3] >= IMPOSTOR_COVERED;
 					joinedHere += there || shown ? 1 : 0;
 					solid += there ? 1 : 0, drawn += shown ? 1 : 0;
 					if (!there || !shown) continue;
