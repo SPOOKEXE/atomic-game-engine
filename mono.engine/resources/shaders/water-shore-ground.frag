@@ -111,8 +111,10 @@ void main() {
 	float under = smoothstep(2.0 * SHEET, 5.0 * SHEET, film);
 	if (under >= 1.0) discard;
 	// What lies on the ground lies at the height of the map there. A ledge over the wash has
-	// the same place in the images and none of this.
-	float lies = (1.0 - steep) *
+	// the same place in the images and none of this. Foam slides off a face that leans, and
+	// in tatters, or it would end in a line where the flat faces of a stone meet.
+	float clings = 1.0 - smoothstep(0.08, 0.42, 1.0 - facing.y + 0.5 * wander * smoothstep(0.03, 0.15, 1.0 - facing.y));
+	float lies = clings *
 		(1.0 - smoothstep(0.2, 0.6, height - max(over.Ground, over.Film > 0.0 ? over.Wave.Offset.y : over.Ground)));
 	here.rg *= lies;
 	float standing = max(clamp(film, 0.0, SHEET), here.g);
