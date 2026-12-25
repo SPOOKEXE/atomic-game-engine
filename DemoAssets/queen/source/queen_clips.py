@@ -186,8 +186,8 @@ def sit():
         p.follow(f"Train{name}1", side + "UpperLeg")
         p.follow(f"Train{name}2", side + "LowerLeg")
     p.train(LAID, narrow=NARROW)
-    # Her hair goes behind her elbow as one sheaf, over the arm of the throne, and falls outside it with its sweep forward.
-    return bundle(p, [(-0.030, 1.14, -0.175), (-0.190, 0.930, -0.190), (-0.450, 0.840, -0.140), (-0.765, 0.802, -0.050), (-0.910, 0.500, 0.070), (-0.935, 0.190, 0.120)])
+    # Her hair goes behind her elbow as one sheaf, over the arm of the throne, and falls straight down close to its side.
+    return bundle(p, [(-0.030, 1.14, -0.175), (-0.205, 0.950, -0.190), (-0.455, 0.805, -0.150), (-0.772, 0.780, -0.070), (-0.868, 0.485, -0.030), (-0.875, 0.165, 0.020)])
 
 
 def bundle(p, line):
@@ -320,6 +320,47 @@ class Clip:
         self.poses = [p for _, p in keys]
         self.loops, self.after, self.travel = loops, after, travel
         self.length = self.times[-1]
+        self.tracks = {}  # joints with keys of their own: name to a list of moves, `FINE` seconds apart
+
+    def at(self, seconds):
+        """The pose as the Luau side draws it at a time, but for the joints with keys of their own."""
+        out = Pose()
+        for name in {n for p in self.poses for n in p.moves}:
+            k, t = self.between(seconds - delay(name))
+            out.moves[name] = blend(self.poses[k], self.poses[k + 1], t, (name,)).moves[name]
+        return out
+
+    def between(self, seconds):
+        """The key before a time, and the eased way from it to the next, 0 to 1."""
+        k = int(np.clip(np.searchsorted(self.times, seconds, "right") - 1, 0, len(self.times) - 2))
+        t = np.clip((seconds - self.times[k]) / (self.times[k + 1] - self.times[k]), 0, 1)
+        return k, t * t * (3 - 2 * t)
+
+
+FINE = 0.1  # seconds between the keys of the long hair
+TRAIL = 0.09  # how much later each joint of it moves than the one above
+
+
+def swept(clip):
+    """The long hair between the keys of a clip. Joints that turn each in its parent's axes swing the whole sheaf out like a
+    stick, so here each stretch turns in the room: what lies below goes on hanging until its own time comes."""
+    chains = [[n for n in NAMES if n.startswith(side) and n[len(side):].isdigit()] for side in ("HairLeft", "HairMiddle", "HairRight")]
+    keys = [p.frames() for p in clip.poses]
+    tracks = {name: [] for chain in chains for name in chain[1:]}
+    for seconds in np.arange(0, clip.length + FINE / 2, FINE):
+        p = clip.at(seconds)
+        for chain in chains:
+            place = p.frames()[SLOT[chain[0]]][:3, 3]
+            for k, name in enumerate(chain[1:], 1):
+                # The ends come later, but they too begin and end with the clip.
+                key, t = clip.between(seconds - TRAIL * k * np.sin(np.pi * min(seconds / clip.length, 1)))
+                (a, b), (c, d) = [[keys[i][SLOT[n]] for n in (chain[k - 1], name)] for i in (key, key + 1)]
+                one, two = b[:3, 3] - a[:3, 3], d[:3, 3] - c[:3, 3]
+                way = unit(lerp(unit(one), unit(two), t)) * lerp(np.linalg.norm(one), np.linalg.norm(two), t)
+                place = place + way
+                p.put(name, turned(b[:3, :3], d[:3, :3], t), place)
+                tracks[name].append(p.moves[name])
+    return tracks
 
 
 DELAY = {"Spine": 0.03, "Chest": 0.06, "Neck": 0.08, "Head": 0.11, "Shoulder": 0.05, "UpperArm": 0.07, "LowerArm": 0.12, "ForearmTwist": 0.14, "Hand": 0.18}
@@ -347,7 +388,7 @@ def clips():
     # Rise: she gathers herself, leans over her feet, then grows tall and glides clear of the throne.
     lean = seated.copy()
     lean.shift("Hips", 0, 0.012, 0.06).turn("Hips", 14).turn("Spine", 6).turn("Chest", 5).turn("Neck", -9, -2).turn("Head", -10, -4, -2)
-    bundle(lean, [(-0.030, 1.16, -0.020), (-0.200, 0.960, -0.090), (-0.460, 0.870, -0.040), (-0.770, 0.830, 0.050), (-0.915, 0.540, 0.170), (-0.935, 0.230, 0.210)])
+    bundle(lean, [(-0.030, 1.16, -0.020), (-0.200, 0.965, -0.070), (-0.450, 0.825, -0.050), (-0.772, 0.798, 0.030), (-0.868, 0.500, 0.065), (-0.875, 0.180, 0.110)])
     half = stand()
     half.shift("Hips", 0, -0.125, 0.02).turn("Hips", 17).turn("Spine", 5).turn("Chest", 2).turn("Neck", -6).turn("Head", -7)
     for side in ("Left", "Right"):
@@ -355,12 +396,14 @@ def clips():
     half.arm("Right", (-0.40, 0.86, 0.12), (-0.7, 0.1, -0.7), (-0.35, -0.5, 0.8), (0.1, -1, 0)).arm("Left", (0.38, 0.88, 0.14), (0.7, 0.1, -0.7), (0.35, -0.5, 0.8), (-0.1, -1, 0))
     half.shift("Root", 0, 0, 0.42)
     half.train(laid_at(0, (0.07, 0.46)), narrow=NARROW)  # her root has moved already, so this is from the throne's middle
-    # The sheaf slides forward along the arm of the throne with her and leaves it over its end.
-    bundle(half, [(-0.040, 1.24, 0.290), (-0.190, 1.06, 0.210), (-0.440, 0.980, 0.270), (-0.600, 0.900, 0.510), (-0.640, 0.680, 0.720), (-0.650, 0.380, 0.780)])
+    # The sheaf slides forward along the arm of the throne with her.
+    bundle(half, [(-0.040, 1.24, 0.290), (-0.190, 1.050, 0.230), (-0.430, 0.900, 0.260), (-0.750, 0.820, 0.320), (-0.862, 0.535, 0.355), (-0.870, 0.215, 0.395)])
     half.seated = True
     tall = still.copy().turn("Chest", -3).turn("Head", -4).shift("Hips", 0, 0.006, 0).shift("Root", 0, 0, THRONE_AWAY * 0.93)
     there = still.copy().shift("Root", 0, 0, THRONE_AWAY)
     out["Rise"] = Clip([(0, seated), (0.75, lean), (1.6, half), (2.7, tall), (3.4, there)], after="Stand", travel=THRONE_AWAY)
+    # Settle: the way back. She sinks as her hair comes round over the arm of the throne.
+    out["Settle"] = Clip([(0, there), (1.35, half), (2.05, lean), (2.8, seated)], after="Sit")
 
     # Cast: both arms draw in low, sweep up and out, the right palm opens over her head; she holds it, then lets it sink.
     gather = still.copy().turn("Spine", 5, 8, 0).turn("Chest", 6, 7, 0).turn("Head", 6, -4, 0)
@@ -407,6 +450,8 @@ def clips():
             if id(p) not in done:
                 done[id(p)] = drape(locks(p if p.seated else fall(p)))
         clip.poses = [done[id(p)] for p in clip.poses]
+    for name in ("Rise", "Settle"):
+        out[name].tracks = swept(out[name])
     return out
 
 
@@ -424,22 +469,26 @@ def matrix(q):
     return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)], [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
 
 
-def blend(a, b, t):
+def turned(m, n, t):
+    """The turn between two turns."""
+    p, q = quaternion(m), quaternion(n)
+    r = lerp(p, q if p @ q > 0 else -q, t)
+    return matrix(r / np.linalg.norm(r))
+
+
+def blend(a, b, t, names=None):
     out = Pose()
-    for name in {**a.moves, **b.moves}:
+    for name in names or {**a.moves, **b.moves}:
         m, n = a.moves.get(name, np.eye(4)), b.moves.get(name, np.eye(4))
-        p, q = quaternion(m[:3, :3]), quaternion(n[:3, :3])
-        q = q if p @ q > 0 else -q
-        r = lerp(p, q, t)
-        out.moves[name] = frame(matrix(r / np.linalg.norm(r)), lerp(m[:3, 3], n[:3, 3], t))
+        out.moves[name] = frame(turned(m[:3, :3], n[:3, :3], t), lerp(m[:3, 3], n[:3, 3], t))
     return out
 
 
 def write():
     lines = [
         "--!strict", "-- Made by DemoAssets/queen/source/queen_clips.py. Do not edit.", "--",
-        "-- A clip holds the moves of its joints at a few keys. A move stands in the joint's own rest axes: `rest * move`.", "",
-        "export type Track = { Delay: number, Values: { CFrame } }",
+        "-- A clip holds the moves of its joints at a few keys. A move stands in the joint's own rest axes: `rest * move`.", "-- A track with `Every` has keys of its own, so many seconds apart.", "",
+        "export type Track = { Delay: number, Every: number?, Values: { CFrame } }",
         "export type Clip = { Length: number, Loops: boolean, Keys: { number }, Joints: { [number]: Track }, Next: string?, Travel: number }", "",
         "local Clips = {}", "", f"Clips.LidShut = {number(LID_SHUT)}", "", "local f = CFrame.new", "", "Clips.List = {",
     ]
@@ -452,11 +501,11 @@ def write():
         moved = [n for n in NAMES if any(not np.allclose(p.moves.get(n, np.eye(4)), np.eye(4), atol=1e-5) for p in clip.poses)]
         for joint in moved:
             values = []
-            for p in clip.poses:
-                m = p.moves.get(joint, np.eye(4))
+            own = clip.tracks.get(joint)
+            for m in own or [p.moves.get(joint, np.eye(4)) for p in clip.poses]:
                 q = quaternion(m[:3, :3])
                 values.append("f(" + ", ".join(number(round(v, 4)) for v in (*m[:3, 3], *q)) + ")")
-            lines.append(f"\t\t\t[{SLOT[joint] + 1}] = {{ Delay = {number(delay(joint))}, Values = {{ {', '.join(values)} }} }}, -- {joint}")
+            lines.append(f"\t\t\t[{SLOT[joint] + 1}] = {{ Delay = {number(delay(joint))}, {f'Every = {number(FINE)}, ' if own else ''}Values = {{ {', '.join(values)} }} }}, -- {joint}")
         lines += ["\t\t},", "\t},"]
     lines += ["} :: { [string]: Clip }", "", "return Clips", ""]
     with open(os.path.join(LIBRARY, "Clips.luau"), "w") as out:

@@ -23,13 +23,11 @@ type Swinging = { Slot: number, Offset: CFrame, Parts: { { Part: BasePart, Middl
 local ASSET = "queen/queen"
 
 local slotOf: { [string]: number } = {}
-local longHair: { [number]: boolean } = {}
 local inverse: { CFrame } = {}
 do
 	local rest: { CFrame } = {}
 	for index, joint in Skeleton.Joints do
 		slotOf[joint.Name] = index
-		longHair[index] = string.sub(joint.Name, 1, 4) == "Hair"
 		rest[index] = if joint.Parent > 0 then rest[joint.Parent] * joint.Rest else joint.Rest
 		inverse[index] = rest[index]:Inverse()
 	end
@@ -80,11 +78,17 @@ local function Sample(clip: Clips.Clip, seconds: number, into: Pose)
 		if clip.Loops then
 			at %= clip.Length
 		end
+		local values = track.Values
+		if track.Every then
+			local place = math.clamp(at / track.Every, 0, #values - 1)
+			local before = math.min(math.floor(place), #values - 2)
+			into[slot] = values[before + 1]:Lerp(values[before + 2], place - before)
+			continue
+		end
 		local index = 1
 		while index < count and keys[index + 1] <= at do
 			index += 1
 		end
-		local values = track.Values
 		if index >= count or at <= keys[1] then
 			into[slot] = if at <= keys[1] then values[1] else values[count]
 		else
@@ -179,12 +183,17 @@ function Queen.new(parent: Instance, frame: CFrame, scale: number?): Queen
 end
 
 -- Fades to a clip over `fade` seconds; 0 jumps to it. "Rise" goes on into "Stand" by itself, where she stands clear of the throne.
+-- From there "Sit" takes her back down in a clip of its own, 2.8 seconds long whatever the fade.
 function Queen.Play(self: Queen, name: string, fade: number?)
 	local clip = Clips.List[name]
 	if clip == nil then
 		error(`the queen has no clip named {name}`, 2)
 	end
 	local over = fade or 0.6
+	if name == "Sit" and self._away ~= 0 and over > 0 then
+		clip = Clips.List.Settle
+		over = math.min(over, 0.35)
+	end
 	if name == "Sit" or name == "Rise" then
 		self._away = 0
 	end
@@ -343,17 +352,11 @@ function Queen.Step(self: Queen, seconds: number)
 			pose = own
 		else
 			local share = layer.Weight * layer.Weight * (3 - 2 * layer.Weight)
-			-- She lays her long hair aside before she sits, or it would go down through the arm of the throne.
-			local early = share
-			if layer.Clip == Clips.List.Sit then
-				local ahead = math.min(layer.Weight * 2.2, 1)
-				early = ahead * ahead * (3 - 2 * ahead)
-			end
 			for slot in pose do
 				own[slot] = own[slot] or CFrame.identity
 			end
 			for slot, value in own do
-				pose[slot] = (pose[slot] or CFrame.identity):Lerp(value, if longHair[slot] then early else share)
+				pose[slot] = (pose[slot] or CFrame.identity):Lerp(value, share)
 			end
 		end
 	end
