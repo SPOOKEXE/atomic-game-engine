@@ -78,6 +78,11 @@ namespace engine::render {
 		Info.target_info.color_target_descriptions = Targets.data();
 	}
 
+	PipelineRecipe PipelineRecipe::For(TargetFormats formats) const {
+		std::array<SDL_GPUColorTargetDescription, MAXIMUM_TARGET_COLOURS> targets;
+		return PipelineRecipe(Retarget(Info, formats, targets));
+	}
+
 	TargetPipeline TargetPipelines::Keep(SDL_GPUGraphicsPipeline *built, PipelineRecipe &&recipe) {
 		if (built == nullptr) return {};
 		++Shaders[recipe.Info.vertex_shader].Recipes;
@@ -85,6 +90,13 @@ namespace engine::render {
 		const TargetFormats formats = TargetFormatsOf(recipe.Info);
 		Recipes[built] = std::move(recipe);
 		return {built, formats};
+	}
+
+	void TargetPipelines::KeepTwin(
+		const TargetPipeline &pipeline, TargetFormats formats, SDL_GPUGraphicsPipeline *twin
+	) {
+		Recipes.at(pipeline.Handle).Twins.emplace_back(formats, twin);
+		Count(RenderCounter::PipelineTargetCreates, 1);
 	}
 
 	void TargetPipelines::Release(TargetPipeline &pipeline) {

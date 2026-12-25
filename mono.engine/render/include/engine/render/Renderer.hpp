@@ -90,6 +90,7 @@ namespace engine::render {
 	enum class TextureCopyStatus : uint8_t;
 	class InterfacePass;
 	class ShaderLibrary;
+	enum class ShaderEdits : uint8_t;
 	struct PortalImageBinding;
 	struct PortalImageCapture;
 
@@ -941,13 +942,18 @@ namespace engine::render {
 		// Reconciles one owner's device programs against current accepted modules.
 		// Material and lens demand are separate; a missing grade restores engine tonemap.
 		// Returns whether visible resources changed. Unchanged refusals are not retried.
+		//
+		// `edits` says whether the pipelines of a material or a drawn pass that already draws
+		// are waited for, as they are by default. Behind, the last ones draw until every new
+		// one is there, so whoever draws goes on calling.
 		bool PrepareShaders(
 			const ShaderLibrary &library,
 			std::span<const core::Name> materials,
 			std::span<const core::Name> lenses,
 			core::Name postProcess,
 			core::Name owner = {},
-			std::span<const core::Name> passes = {}
+			std::span<const core::Name> passes = {},
+			ShaderEdits edits = {}
 		);
 
 		// Selects this shader in place of the engine tonemap for one content owner.

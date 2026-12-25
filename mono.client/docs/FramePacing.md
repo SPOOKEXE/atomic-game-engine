@@ -34,3 +34,7 @@ many frames it drew and the longest time one submission took on the device.
 
 Every test program sets it to 240 for itself and for the programs it starts, unless `CI`
 is set. `MONO_FRAME_RATE=0` lifts it for a run that measures time.
+
+A client without a window waits for an edited shader, so that its pictures show the shaders as
+they are written. `MONO_SHADER_EDITS=behind` has it go on with the last one, as a client with a
+window does, for a run that measures how long an edit holds a frame.

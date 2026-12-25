@@ -5496,8 +5496,14 @@ namespace client {
 		Universe_->Enter(presentationWorld, [&](engine::ecs::Store &store) {
 			const auto owner = Universe_->NameOf(presentationWorld);
 			// A picture somebody asked for shows the shaders as they are written.
-			const bool capturing = Settings.Headless || Settings.DataFactory || !Settings.Capture.empty() ||
-								   ObservationEnabled(*this, Settings.CaptureSequence);
+			// `MONO_SHADER_EDITS=behind` has a run without a window do as one with a window does.
+			static const bool likeWindow = [] {
+				const char *const asked = std::getenv("MONO_SHADER_EDITS");
+				return asked != nullptr && std::string_view(asked) == "behind";
+			}();
+			const bool capturing =
+				!likeWindow && (Settings.Headless || Settings.DataFactory || !Settings.Capture.empty() ||
+								ObservationEnabled(*this, Settings.CaptureSequence));
 			VisualResourcesChanged =
 				engine::render::PrepareWorldShaders(
 					store,

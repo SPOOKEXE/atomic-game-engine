@@ -54,7 +54,7 @@ The renderer runs a world's compiled pipeline document through
   draws.
 - The shaders one frame brings are built in one batch, `ShaderBuild::RunAll`.
   Describe first, install after: a pipeline made on its own in between is one more
-  driver compile the frame waits for.
+  driver compile the frame waits for. `AddTwins` is part of describing.
 - A node that paints over an image another node finished asks `OverpaintIdle`.
   An idle one records nothing and does not count as drawing.
 
@@ -149,6 +149,11 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   client and Studio do. It is taken only while the world still holds that very text, and else the text of now is
   waited for. A shader that draws nothing yet is always waited for, and so is every one where a picture is asked for
   (headless, captures, the data factory).
+- The pipelines of such a text are made behind the picture too, by `ShaderBuild::RunBehind`, for materials and drawn
+  passes. The last ones draw until all the new ones are there, so never install part of a build. One text of a shader is
+  made at a time, and the newest is started when it is done. Particle, lens, grade, compute and interface shaders are still
+  built where they are asked for.
+- What a build borrows from the engine, such as `OpaqueVertexShader`, may only be released after `ShaderTasks` has ended.
 - `ShaderPlan` says which stages a surface needs, for `ShaderLibrary` and `BakeShaders` alike. A baked program is
   filed by the hash of its stage and whole GLSL, so a stale bake is never drawn: it is compiled again.
 - A new selectable built-in `.frag` is two changes: the file in `resources/` and

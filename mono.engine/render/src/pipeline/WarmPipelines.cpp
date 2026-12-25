@@ -111,6 +111,12 @@ namespace engine::render {
 		return true;
 	}
 
+	void Renderer::Impl::AddTwins(ShaderBuild &build) const {
+		for (const InstalledPipeline &pipeline : InstalledPipelines)
+			for (const PipelineTwin &twin : TwinsOf(pipeline))
+				build.AddTwins(twin.Kept, twin.Stored);
+	}
+
 	void Renderer::Impl::WarmInstalled() {
 		core::Name offender;
 		for (const InstalledPipeline &pipeline : InstalledPipelines)

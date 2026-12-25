@@ -84,6 +84,9 @@ namespace engine::render {
 		std::vector<SDL_GPUColorTargetDescription> Targets;
 		// The same recipe built for other formats.
 		std::vector<std::pair<TargetFormats, SDL_GPUGraphicsPipeline *>> Twins;
+
+		// This recipe for other formats, without its twins.
+		PipelineRecipe For(TargetFormats formats) const;
 	};
 
 	class TargetPipelines {
@@ -111,6 +114,9 @@ namespace engine::render {
 
 		// Keeps a pipeline that was built from `recipe` elsewhere.
 		TargetPipeline Keep(SDL_GPUGraphicsPipeline *built, PipelineRecipe &&recipe);
+
+		// Keeps a twin of a kept pipeline that was built from `PipelineRecipe::For` elsewhere.
+		void KeepTwin(const TargetPipeline &pipeline, TargetFormats formats, SDL_GPUGraphicsPipeline *twin);
 
 		// Releases a pipeline, its recipe and every twin, and leaves it null.
 		void Release(TargetPipeline &pipeline);

@@ -1787,6 +1787,7 @@ namespace engine::render {
 					{vertex[MOTION], vertex[MOTION + 1]},
 					engine(rows->fragment_shader));
 		}
+		AddTwins(made);
 		return made;
 	}
 
@@ -1824,6 +1825,10 @@ namespace engine::render {
 	}
 
 	void Renderer::Impl::ReleaseShaderVariants() {
+		// What the pool still makes is waited for, and released with the rest.
+		ShaderTasks.reset();
+		SurfaceEdits.clear();
+		PassEdits.clear();
 		for (auto &[key, variant] : ShaderVariants)
 			ReleaseVariant(variant);
 		ShaderVariants.clear();

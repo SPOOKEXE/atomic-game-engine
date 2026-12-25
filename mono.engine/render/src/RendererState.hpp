@@ -98,6 +98,7 @@ namespace engine::render {
 	class TerrainDevice;
 	class ImpostorLibrary;
 	class PartImpostors;
+	struct ShaderModule;
 	struct RayTraceState;
 	class StartupCompilation;
 	struct WormholeResources;
@@ -1424,6 +1425,10 @@ namespace engine::render {
 
 		// `WarmPipeline` for every installed document, after a shader was added.
 		void WarmInstalled();
+
+		// Has `build` make the twins every installed document needs of its pipelines, so
+		// that `WarmInstalled` finds them there.
+		void AddTwins(ShaderBuild &build) const;
 
 		NamedTexture EnsureGraphTarget(
 			const InstalledPipeline &pipeline,
@@ -4305,5 +4310,24 @@ namespace engine::render {
 							  : SDL_GetGPUSwapchainTextureFormat(Device, Window);
 		}
 		bool EnsureOverlay(int width, int height);
+
+		// New text of a shader that draws, while its pipelines are made on the pool. The
+		// last ones draw until all of these are there and are then replaced in one go, so
+		// a material is never without its glass or its mirrors.
+		struct ShaderEdit;
+		using ShaderEditTable = std::unordered_map<uint64_t, std::shared_ptr<ShaderEdit>>;
+		ShaderEditTable SurfaceEdits, PassEdits;
+		// Installs what the pool has finished for this shader and starts on `module` if
+		// that is not what is drawn then. One text of a shader is made at a time.
+		void MakeBehind(
+			Renderer &renderer,
+			ShaderEditTable &edits,
+			std::unordered_map<uint64_t, assets::ContentHash> &refusals,
+			core::Name name,
+			core::Name owner,
+			const ShaderModule &module
+		);
+		// Below all that its tasks use. Made with the first edit, and ended with the variants.
+		std::unique_ptr<parallel::TaskScope> ShaderTasks;
 	};
 }

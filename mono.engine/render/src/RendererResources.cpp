@@ -194,6 +194,10 @@ namespace engine::render {
 			std::erase_if(refusals, [&](const auto &entry) {
 				return static_cast<uint32_t>(entry.first >> 32) == owner.Id();
 			});
+		for (auto *edits : {&State->SurfaceEdits, &State->PassEdits})
+			std::erase_if(*edits, [&](const auto &entry) {
+				return static_cast<uint32_t>(entry.first >> 32) == owner.Id();
+			});
 		bool shaders = false;
 		for (auto entry = State->ShaderVariants.begin(); entry != State->ShaderVariants.end();) {
 			const uint64_t key = (entry++)->first;
@@ -1216,10 +1220,15 @@ namespace engine::render {
 		std::span<const core::Name> lenses,
 		core::Name postProcess,
 		core::Name owner,
-		std::span<const core::Name> passes
+		std::span<const core::Name> passes,
+		ShaderEdits edits
 	) {
 		if (State == nullptr || State->Device == nullptr) return false;
 		const auto before = State->ResourceEpoch;
+		// The Metal path builds on this thread alone.
+		const bool behind = edits == ShaderEdits::Behind && State->Binary.Form != resources::ShaderForm::Msl;
+		// Without workers this is where they are made.
+		if (State->ShaderTasks) State->ShaderTasks->Poll();
 		const auto wanted = [](std::span<const core::Name> names, core::Name name) {
 			return std::find(names.begin(), names.end(), name) != names.end();
 		};
@@ -1247,6 +1256,19 @@ namespace engine::render {
 			if (!wanted(lenses, name) || !accepted(library.FindLens(name, owner)))
 				DropLensShader(name, owner);
 		}
+		// An edit goes with the shader it would replace, and a caller that waits begins anew.
+		// So does one whose text became `another` kind, which has pipelines of its own.
+		const auto forget =
+			[&](Impl::ShaderEditTable &table, const auto &drawn, bool ShaderModule::*another) {
+				std::erase_if(table, [&](const auto &entry) {
+					if (static_cast<uint32_t>(entry.first >> 32) != owner.Id()) return false;
+					const auto *module =
+						library.Find(core::Name::FromId(static_cast<uint32_t>(entry.first)), owner);
+					return !behind || !drawn.contains(entry.first) || module == nullptr || module->*another;
+				});
+			};
+		forget(State->SurfaceEdits, State->ShaderVariants, &ShaderModule::Content);
+		forget(State->PassEdits, State->PassPipelines, &ShaderModule::Compute);
 		// **Every new material and pass of the frame in one batch.** They are installed
 		// below, where each would have been built, so the order and the refusals are the
 		// same as one after the other. Nothing else runs on this thread meanwhile, so no
@@ -1259,9 +1281,17 @@ namespace engine::render {
 			const auto *module = library.Find(name, owner);
 			if (!accepted(module) || module->Content || surfaces.contains(key)) continue;
 			const auto held = State->ShaderVariants.find(key);
-			if (held != State->ShaderVariants.end() && held->second.CodeHash == module->CodeHash) continue;
 			const auto refused = State->ShaderRefusals[0].find(key);
-			if (refused != State->ShaderRefusals[0].end() && refused->second == module->CodeHash) continue;
+			if ((held != State->ShaderVariants.end() && held->second.CodeHash == module->CodeHash) ||
+				(refused != State->ShaderRefusals[0].end() && refused->second == module->CodeHash)) {
+				State->SurfaceEdits.erase(key);
+				continue;
+			}
+			// A bake is drawn once, with the pipeline it finds.
+			if (behind && held != State->ShaderVariants.end() && module->BakeSpirV.empty()) {
+				State->MakeBehind(*this, State->SurfaceEdits, State->ShaderRefusals[0], name, owner, *module);
+				continue;
+			}
 			std::span<const std::vector<uint32_t>> vertex;
 			if (!module->VertexSpirV[0].empty()) vertex = module->VertexSpirV;
 			auto &[variant, build] = surfaces[key];
@@ -1276,11 +1306,17 @@ namespace engine::render {
 				module->Images.size() > scene::MAX_PASS_IMAGES)
 				continue;
 			const auto held = State->PassPipelines.find(key);
-			if (held != State->PassPipelines.end() && held->second.CodeHash == module->CodeHash &&
-				held->second.Compute == nullptr && held->second.Images == module->Images)
-				continue;
 			const auto refused = State->PassRefusals.find(key);
-			if (refused != State->PassRefusals.end() && refused->second == module->CodeHash) continue;
+			if ((held != State->PassPipelines.end() && held->second.CodeHash == module->CodeHash &&
+				 held->second.Compute == nullptr && held->second.Images == module->Images) ||
+				(refused != State->PassRefusals.end() && refused->second == module->CodeHash)) {
+				State->PassEdits.erase(key);
+				continue;
+			}
+			if (behind && held != State->PassPipelines.end()) {
+				State->MakeBehind(*this, State->PassEdits, State->PassRefusals, name, owner, *module);
+				continue;
+			}
 			auto &[variant, build] = overlays[key];
 			variant.CodeHash = module->CodeHash;
 			variant.Images = module->Images;
@@ -1299,6 +1335,7 @@ namespace engine::render {
 			for (const auto name : demands[family]) {
 				const auto key = Impl::ShaderVariantKey(name, owner);
 				const auto *module = family == 1 ? library.FindLens(name, owner) : library.Find(name, owner);
+				if (family == 0 && State->SurfaceEdits.contains(key)) continue;
 				if (!accepted(module)) {
 					refusals.erase(key);
 					if (family == 2) ClearPostProcessShader(owner);
@@ -1362,6 +1399,7 @@ namespace engine::render {
 			const auto *module = library.Find(name, owner);
 			if (!accepted(module) || !module->Pass) continue;
 			const auto key = Impl::ShaderVariantKey(name, owner);
+			if (State->PassEdits.contains(key)) continue;
 			const auto refused = State->PassRefusals.find(key);
 			if (refused != State->PassRefusals.end() && refused->second == module->CodeHash) continue;
 			const auto built = overlays.find(key);
@@ -1377,6 +1415,68 @@ namespace engine::render {
 				State->PassRefusals[key] = module->CodeHash;
 		}
 		return State->ResourceEpoch != before;
+	}
+
+	struct Renderer::Impl::ShaderEdit {
+		// Its own copy, because the library's words go with the next edit.
+		ShaderModule Module;
+		ShaderVariant Surface;
+		PassVariant Pass;
+		std::optional<ShaderBuild> Build;
+		std::optional<parallel::Arrival<>> Made;
+	};
+
+	void Renderer::Impl::MakeBehind(
+		Renderer &renderer,
+		ShaderEditTable &edits,
+		std::unordered_map<uint64_t, assets::ContentHash> &refusals,
+		core::Name name,
+		core::Name owner,
+		const ShaderModule &module
+	) {
+		const uint64_t key = ShaderVariantKey(name, owner);
+		const bool pass = &edits == &PassEdits;
+		std::shared_ptr<ShaderEdit> &edit = edits[key];
+		if (edit != nullptr) {
+			if (!edit->Made->Ready()) return;
+			const std::shared_ptr<ShaderEdit> done = std::move(edit);
+			// Rethrows what stopped the task.
+			(void)done->Made->Value();
+			// One the text has moved on from is drawn all the same: whoever drags a value makes
+			// a text every frame, and would see none of them until they stop.
+			if (pass ? InstallPass(renderer, key, done->Pass, *done->Build)
+					 : InstallVariant(renderer, key, done->Surface, *done->Build))
+				refusals.erase(key);
+			else
+				refusals[key] = done->Module.CodeHash;
+			if (done->Module.CodeHash == module.CodeHash && done->Module.Images == module.Images) {
+				edits.erase(key);
+				return;
+			}
+		}
+		edit = std::make_shared<ShaderEdit>();
+		edit->Module = module;
+		const ShaderModule &own = edit->Module;
+		if (pass) {
+			edit->Pass.CodeHash = own.CodeHash;
+			edit->Pass.Images = own.Images;
+			edit->Build = DescribePass(edit->Pass, name, own.SpirV);
+		} else {
+			edit->Surface.CodeHash = own.CodeHash;
+			std::span<const std::vector<uint32_t>> vertex;
+			if (!own.VertexSpirV[0].empty()) vertex = own.VertexSpirV;
+			edit->Build = DescribeVariant(edit->Surface, name, own.SpirV, own.GBufferSpirV, vertex, true);
+		}
+		if (!edit->Build) {
+			refusals[key] = own.CodeHash;
+			edits.erase(key);
+			return;
+		}
+		if (!ShaderTasks)
+			ShaderTasks = std::make_unique<parallel::TaskScope>(
+				"render.shader-pipelines", parallel::TaskLane::Background, core::ProfileCategory::Render
+			);
+		edit->Made = ShaderBuild::RunBehind(*ShaderTasks, {edit, &*edit->Build});
 	}
 
 	void Renderer::Impl::ReleasePass(PassVariant &variant) {
@@ -1474,6 +1574,7 @@ namespace engine::render {
 		target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
 		target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
 		made.AddPipeline(variant.Composite, pipeline, vertex, fragment);
+		AddTwins(made);
 		return made;
 	}
 

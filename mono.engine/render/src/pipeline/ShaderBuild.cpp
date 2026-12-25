@@ -11,6 +11,23 @@
 #include <utility>
 
 namespace engine::render {
+	ShaderBuild::~ShaderBuild() {
+		for (const Pipeline &pipeline : Pipelines)
+			if (pipeline.Built != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, pipeline.Built);
+		for (const Program &program : Programs)
+			if (!program.Shared && program.Shader != nullptr) SDL_ReleaseGPUShader(Device, program.Shader);
+	}
+
+	// What was held goes with `other`.
+	ShaderBuild &ShaderBuild::operator=(ShaderBuild &&other) noexcept {
+		std::swap(Device, other.Device);
+		std::swap(Binary, other.Binary);
+		std::swap(Subject, other.Subject);
+		std::swap(Programs, other.Programs);
+		std::swap(Pipelines, other.Pipelines);
+		return *this;
+	}
+
 	size_t ShaderBuild::AddProgram(Program program) {
 		Programs.push_back(std::move(program));
 		return Programs.size() - 1;
@@ -19,7 +36,27 @@ namespace engine::render {
 	void ShaderBuild::AddPipeline(
 		TargetPipeline &slot, const SDL_GPUGraphicsPipelineCreateInfo &info, size_t vertex, size_t fragment
 	) {
-		Pipelines.push_back({&slot, vertex, fragment, PipelineRecipe(info), nullptr, {}});
+		Pipelines.push_back({&slot, vertex, fragment, PipelineRecipe(info), nullptr, {}, Pipelines.size()});
+	}
+
+	void ShaderBuild::AddTwins(TargetFormats kept, TargetFormats stored) {
+		for (size_t index = 0, count = Pipelines.size(); index < count; ++index) {
+			if (Pipelines[index].Of != index || TargetFormatsOf(Pipelines[index].Recipe.Info) != kept)
+				continue;
+			const bool held = std::ranges::any_of(Pipelines, [&](const Pipeline &other) {
+				return other.Of == index && TargetFormatsOf(other.Recipe.Info) == stored;
+			});
+			if (held) continue;
+			Pipelines.push_back(
+				{nullptr,
+				 Pipelines[index].Vertex,
+				 Pipelines[index].Fragment,
+				 Pipelines[index].Recipe.For(stored),
+				 nullptr,
+				 {},
+				 index}
+			);
+		}
 	}
 
 	void ShaderBuild::Make(Program &program) const {
@@ -109,6 +146,21 @@ namespace engine::render {
 		each(pipelines);
 	}
 
+	parallel::Arrival<>
+	ShaderBuild::RunBehind(parallel::TaskScope &scope, const std::shared_ptr<ShaderBuild> &build) {
+		return scope.Start("render.shader-programs", [&scope, build]() -> parallel::Task<void> {
+			for (Program &program : build->Programs)
+				build->Make(program);
+			if (build->Refused()) co_return;
+			std::vector<parallel::Arrival<>> made;
+			for (Pipeline &pipeline : build->Pipelines)
+				made.push_back(scope.Start("render.shader-pipeline", [build, &pipeline] {
+					build->Make(pipeline);
+				}));
+			co_await parallel::WhenAll(std::move(made));
+		});
+	}
+
 	bool ShaderBuild::Accepted() const {
 		for (const Program &program : Programs)
 			if (program.Shader == nullptr) {
@@ -116,7 +168,7 @@ namespace engine::render {
 				return false;
 			}
 		for (const Pipeline &pipeline : Pipelines)
-			if (pipeline.Built == nullptr) {
+			if (pipeline.Slot != nullptr && pipeline.Built == nullptr) {
 				ENGINE_ERROR("{} pipeline: {}", Subject, pipeline.Error);
 				return false;
 			}
@@ -124,15 +176,19 @@ namespace engine::render {
 	}
 
 	bool ShaderBuild::Take(TargetPipelines &graphics) {
-		const bool accepted = Accepted();
+		if (!Accepted()) return false;
 		for (Pipeline &pipeline : Pipelines)
-			if (accepted)
+			if (pipeline.Slot != nullptr)
 				*pipeline.Slot = graphics.Keep(pipeline.Built, std::move(pipeline.Recipe));
 			else if (pipeline.Built != nullptr)
-				SDL_ReleaseGPUGraphicsPipeline(Device, pipeline.Built);
+				graphics.KeepTwin(
+					*Pipelines[pipeline.Of].Slot, TargetFormatsOf(pipeline.Recipe.Info), pipeline.Built
+				);
 		// The kept recipes hold on to the shaders they were made of.
 		for (const Program &program : Programs)
 			if (!program.Shared) graphics.ReleaseShader(program.Shader);
-		return accepted;
+		Pipelines.clear();
+		Programs.clear();
+		return true;
 	}
 }

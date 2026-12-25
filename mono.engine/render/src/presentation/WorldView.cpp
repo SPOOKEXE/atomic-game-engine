@@ -187,7 +187,8 @@ namespace engine::render {
 		(void)scene::DemandedSurfaceShaders(store, materials);
 		scene::DemandedLensShaders(store, lenses);
 		const auto grade = postProcessing ? scene::PostProcessShaderOf(store) : core::Name{};
-		const bool deviceChanged = renderer.PrepareShaders(library, materials, lenses, grade, owner, passes);
+		const bool deviceChanged =
+			renderer.PrepareShaders(library, materials, lenses, grade, owner, passes, edits);
 		if (interface == nullptr) return deviceChanged;
 		gui::DemandedShaders(store, pictures);
 		const bool ownerChanged = interface->SetContentOwner(owner);
