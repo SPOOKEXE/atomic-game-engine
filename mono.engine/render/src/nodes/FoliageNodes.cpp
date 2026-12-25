@@ -168,19 +168,17 @@ namespace engine::render {
 		return true;
 	}
 
-	void ViewPreparation::FitFoliageShadow() {
+	void ViewPreparation::FitFoliageShadow(core::AABB &bounds, const SunPlace &place) {
 		const View &source = *Input.Source;
 		if (source.Foliage.empty() || !Recording.GraphEnabled(core::Name("foliage"))) return;
 		const auto step = [](float metres) {
 			return std::round(metres / FOLIAGE_SHADOW_STEP) * FOLIAGE_SHADOW_STEP;
 		};
-		const core::Vector3 &eye = Prepared.Focus;
-		const auto bounds = FoliageCasterBounds(
+		const core::Vector3 &eye = place.Focus;
+		const auto plants = FoliageCasterBounds(
 			source.Foliage, {step(eye.X), step(eye.Y), step(eye.Z)}, FOLIAGE_SHADOW_REACH
 		);
-		if (!bounds) return;
-		Prepared.DirectionalShadowBounds =
-			Prepared.Instances.empty() ? *bounds : Prepared.DirectionalShadowBounds.Union(*bounds);
+		if (plants) bounds = Prepared.Instances.empty() ? *plants : bounds.Union(*plants);
 	}
 
 	void ViewPreparation::PrepareFoliage() {
@@ -216,7 +214,7 @@ namespace engine::render {
 		farSun = {
 			.Used = shadowed && Prepared.SunCascade,
 			.ViewProjection = Prepared.FarLightViewProjection,
-			.Eye = SunWideStand(camera.Eye),
+			.Eye = SunWideStand(Prepared.FarPlace.Eye),
 			.Lens = camera.Lens,
 			.Away = camera.Away,
 			.Casts = true,
@@ -231,6 +229,7 @@ namespace engine::render {
 		middleSun = farSun;
 		middleSun.Used = shadowed && Prepared.SunMiddle;
 		middleSun.ViewProjection = Prepared.MiddleLightViewProjection;
+		middleSun.Eye = SunWideStand(camera.Eye);
 		const scene::Clouds &clouds = Owner.CurrentLighting().EnvironmentState.CloudLayer;
 		const glm::vec2 drift(clouds.WindDirection.X, clouds.WindDirection.Y);
 		const float length = glm::length(drift);

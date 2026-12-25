@@ -13,6 +13,7 @@
 #include "capture/ViewPreparation.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "nodes/SunCasters.hpp"
 #include "pipeline/RefusedFeatures.hpp"
 #include "portal/WormholeLens.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
@@ -236,6 +237,9 @@ namespace engine::render {
 			Prepared.Damage.Scene = true;
 			Prepared.Damage.Environment = true;
 		}
+		// And so does a map of the sun that has yet to follow the eye.
+		if (State->SunPicks != nullptr && State->SunPicks->TakeOwed(Input.TargetSlot))
+			Prepared.Damage.Scene = true;
 	}
 
 	glm::mat4 ViewPreparation::Lens() const {
@@ -962,9 +966,12 @@ namespace engine::render {
 			}
 		}
 		const float seen = AimFocus();
+		const core::AABB parts = Prepared.DirectionalShadowBounds;
+		const SunPlace here{Prepared.Focus, Input.VisibilityViewer.Position, Input.CameraFrame.Position};
+		Prepared.FarPlace = here;
 		if (shadowed) {
-			FitFoliageShadow();
-			FitTerrainShadow();
+			FitFoliageShadow(Prepared.DirectionalShadowBounds, here);
+			FitTerrainShadow(Prepared.DirectionalShadowBounds, here);
 		}
 		// **Fitted to the whole draw list, not to what survived culling.** A
 		// caster outside the camera's frustum still shadows into it, so the
@@ -1001,6 +1008,26 @@ namespace engine::render {
 				Prepared.MiddleLightViewProjection =
 					graph::FitDirectionalLight(about, sun, SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION);
 		}
+
+		// One wide map at a time follows the eye.
+		if (!shadowed || !Prepared.Damage.Scene || State->SunPicks == nullptr) return;
+		const SunCasters::Scene scene{Input.World, Prepared.Pipeline, sun};
+		const bool whole = !Prepared.SunMiddle || Prepared.CameraCut || IsCaptured();
+		Prepared.FarPlace = State->SunPicks->PlaceFar(Input.TargetSlot, scene, here, whole);
+		if (!Prepared.FarPlace.StepsFrom(here)) return;
+		core::AABB far = parts;
+		FitFoliageShadow(far, Prepared.FarPlace);
+		FitTerrainShadow(far, Prepared.FarPlace);
+		Prepared.FarLightViewProjection = graph::FitDirectionalLight(far, sun, SHADOW_RESOLUTION);
+	}
+
+	bool ViewPreparation::IsCaptured() const {
+		return !State->CapturePath.empty() || !State->WindowCapturePath.empty() ||
+			   std::ranges::any_of(State->SceneCaptures, [&](const auto &capture) {
+				   return capture.Result.Token != 0 && !capture.Complete &&
+						  (capture.Request.ViewSlot == Renderer::ANY_VIEWPORT ||
+						   capture.Request.ViewSlot == Input.TargetSlot);
+			   });
 	}
 
 	void ViewPreparation::PartitionCameraRows() {

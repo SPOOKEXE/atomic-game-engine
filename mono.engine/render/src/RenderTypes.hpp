@@ -482,6 +482,26 @@ namespace engine::render {
 		return {step(eye.X), step(eye.Y), step(eye.Z)};
 	}
 
+	// What the sun's maps of a view are fitted around.
+	struct SunPlace {
+		// `PreparedView::Focus`, the eye that measures detail, and the camera.
+		core::Vector3 Focus, Eye, Camera;
+
+		// Whether a wide map around the one is another than around the other.
+		bool StepsFrom(const SunPlace &other) const {
+			return SunWideStand(Focus) != SunWideStand(other.Focus) ||
+				   SunWideStand(Eye) != SunWideStand(other.Eye);
+		}
+		// Whether the two are no more than one step apart on every axis.
+		bool IsBeside(const SunPlace &other) const {
+			const auto beside = [](const core::Vector3 &a, const core::Vector3 &b) {
+				const core::Vector3 apart = SunWideStand(a) - SunWideStand(b);
+				return std::max({std::abs(apart.X), std::abs(apart.Y), std::abs(apart.Z)}) <= SUN_WIDE_STEP;
+			};
+			return beside(Focus, other.Focus) && beside(Eye, other.Eye) && beside(Camera, other.Camera);
+		}
+	};
+
 	// The shadow atlas block every lit pass binds. Authored shaders declare this
 	// layout, so the portal fields remain: `Light`, `Back`, `Plane`, `Region`
 	// and `Count` are unused and always zero. Only the far sun cascade is live.

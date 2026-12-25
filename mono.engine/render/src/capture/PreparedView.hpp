@@ -145,6 +145,9 @@ namespace engine::render {
 		glm::mat4 MiddleLightViewProjection{1.0f};
 		bool SunCascade = false;
 		bool SunMiddle = false;
+		// What the far one is fitted around: this frame's place, or for a frame or two an
+		// earlier one. See `SunCasters::PlaceFar`.
+		SunPlace FarPlace;
 		// Rays shade everything opaque, so the wide maps hold plants alone. What
 		// still reads the maps, such as glass, keeps the near one whole.
 		bool SunTraced = false;

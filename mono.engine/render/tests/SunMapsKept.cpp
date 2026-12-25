@@ -10,6 +10,7 @@
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/foliage/FoliageView.hpp>
 #include <engine/render/pipeline/PipelineRecords.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
@@ -392,6 +393,121 @@ TEST_CASE("the sun's wide maps keep a wood in the wind until it changes", "[rend
 	store.GetMutable<scene::FoliageSpecies>(oak)->CastShadow = false;
 	changed("it casts no shadow any more");
 	CHECK(test::DisplayError(with, stage.Capture("image-export")) > 0.001f);
+}
+
+// The maps follow the eye in steps, and both would be drawn again in the same frame.
+TEST_CASE("one wide map of the sun a frame follows the eye", "[render][shadow][foliage][gpu]") {
+	WideStage stage;
+	scene::RegisterSceneClasses();
+	ecs::Store store("sun-maps-step");
+	const ecs::Entity field = store.CreateInstance(scene::FoliageFieldClass(), "Wood");
+	store.Set(field, scene::Transform{});
+	const ecs::Entity oak = store.CreateInstance(scene::FoliageSpeciesClass(), "Oak");
+	store.SetParent(oak, field);
+	REQUIRE(stage.Fixture.Render.AddMesh(core::Name("step.oak"), test::FoliageTreeShape(24).Mesh));
+	auto &look = *store.GetMutable<scene::FoliageSpecies>(oak);
+	look.Meshes[0] = core::Name("step.oak");
+	look.AlphaCutoff = 0.0f;
+	look.ImpostorDistance = -1.0f;
+	std::vector<scene::FoliageInstance> trees;
+	for (float z = 0.0f; z <= 240.0f; z += 24.0f)
+		for (float x = -96.0f; x <= 96.0f; x += 24.0f) {
+			core::CFrame at;
+			at.Position = {x, 0.0f, z};
+			trees.push_back(scene::MakeFoliageInstance(at, 1.6f, {1.0f, 1.0f, 1.0f}, 1.0f, 0.3f));
+		}
+	REQUIRE(scene::AddFoliage(store, field, core::Name("Oak"), trees));
+	std::vector<FoliageFieldView> fields;
+	CollectFoliage(store, fields);
+	stage.View.Foliage = fields;
+	stage.Frames(4);
+	const auto &state = RendererAccess::State(stage.Fixture.Render);
+	REQUIRE(state->Beams.SunCascade.z == 1.0f);
+	REQUIRE(stage.Frames(3) == Drawn{0, 0});
+	core::Vector3 &eye = stage.View.CameraFrame.Position;
+	core::Vector3 &house = stage.Rows[WideStage::HOUSE].Frame.Position;
+	const auto settled = [&] {
+		CHECK(stage.Frames(3) == Drawn{0, 0});
+		CHECK(stage.Stale() < 0.001f);
+	};
+
+	{
+		INFO("a step: the finer map, and then the other");
+		const glm::mat4 far = state->Beams.SunFar, middle = state->Beams.SunMiddle;
+		eye.X += 8.0f;
+		CHECK(stage.Frames(1) == Drawn{0, 1});
+		CHECK(state->Beams.SunFar == far);
+		CHECK(state->Beams.SunMiddle != middle);
+		CHECK(stage.Frames(1) == Drawn{1, 0});
+		settled();
+	}
+	{
+		INFO("the picture meanwhile");
+		eye.X += 8.0f;
+		const test::HdrImage first = stage.Capture("image-export");
+		stage.Frames(3);
+		CHECK(test::DisplayError(first, stage.Capture("image-export")) < 0.001f);
+	}
+	{
+		INFO("a step along each axis, a frame apart");
+		eye.X -= 8.0f;
+		CHECK(stage.Frames(1) == Drawn{0, 1});
+		eye.Z -= 8.0f;
+		CHECK(stage.Frames(1) == Drawn{0, 1});
+		CHECK(stage.Frames(1) == Drawn{1, 0});
+		settled();
+	}
+	{
+		INFO("a step in every frame: the far map waits for two of them");
+		Drawn drawn;
+		for (int frame = 0; frame < 6; ++frame) {
+			eye.X += frame % 2 == 0 ? 8.0f : -8.0f;
+			const Drawn one = stage.Frames(1);
+			drawn.Far += one.Far, drawn.Middle += one.Middle;
+		}
+		CHECK(drawn.Middle == 6);
+		CHECK(drawn.Far <= 2);
+		stage.Frames(1);
+		settled();
+	}
+	{
+		INFO("nothing changes after the step");
+		eye.X += 8.0f;
+		CHECK(stage.Frames(1) == Drawn{0, 1});
+		CHECK(DrawnBy(stage.Fixture.Render, [&] { stage.Draw(false); }) == Drawn{1, 0});
+		CHECK(DrawnBy(stage.Fixture.Render, [&] { stage.Draw(false); }) == Drawn{0, 0});
+		settled();
+	}
+	{
+		INFO("a house moves in the frame of the step");
+		eye.X -= 8.0f;
+		house.X += 20.0f;
+		CHECK(stage.Frames(1) == Drawn{1, 1});
+		CHECK(stage.Frames(1) == Drawn{1, 0});
+		settled();
+	}
+	{
+		INFO("the sun turns in it");
+		eye.X += 8.0f;
+		stage.View.Lighting.Direction = core::Vector3{0.60f, -0.57f, -0.35f}.Unit();
+		CHECK(stage.Frames(1) == Drawn{1, 1});
+		settled();
+	}
+	{
+		INFO("the eye jumps");
+		eye.X -= 40.0f;
+		CHECK(stage.Frames(1) == Drawn{1, 1});
+		settled();
+	}
+	{
+		INFO("the frame of the step is read back");
+		eye.X += 8.0f;
+		const uint64_t token = RequestSceneCapture(stage.Fixture.Render, SceneCaptureRequest{.ViewSlot = 0});
+		REQUIRE(token != 0);
+		CHECK(stage.Frames(1) == Drawn{1, 1});
+		CHECK(TakeSceneCapture(stage.Fixture.Render, token).has_value());
+		settled();
+	}
 }
 
 TEST_CASE("the sun's wide maps keep the ground until it is another", "[render][shadow][terrain][gpu]") {

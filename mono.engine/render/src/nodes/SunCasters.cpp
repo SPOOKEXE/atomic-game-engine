@@ -24,6 +24,15 @@ namespace engine::render {
 		if (Transfer != nullptr) gpu::ReleaseTransferBuffer(Device, Transfer);
 	}
 
+	SunPlace SunCasters::PlaceFar(size_t slot, const Scene &scene, const SunPlace &here, bool whole) {
+		if (Places.size() <= slot) Places.resize(slot + 1);
+		Placed &last = Places[slot];
+		const bool waits = !whole && last.Of == scene && here.StepsFrom(last.Middle) &&
+						   here.IsBeside(last.Far) && last.Waited < FAR_WAITS;
+		last = {scene, here, waits ? last.Far : here, waits ? last.Waited + 1 : 0, waits};
+		return last.Far;
+	}
+
 	bool SunCasters::Reserve(uint32_t rows) {
 		if (rows <= Capacity) return true;
 		if (Buffer != nullptr) gpu::ReleaseBuffer(Device, Buffer);

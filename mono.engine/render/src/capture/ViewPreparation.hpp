@@ -87,10 +87,12 @@ namespace engine::render {
 		//
 		// @return How far around it the view sees when its rays are parallel, else zero.
 		float AimFocus();
-		// Widens the sun's domain by the plants near the eye.
-		void FitFoliageShadow();
+		// Widens a domain of the sun by the plants near a place.
+		void FitFoliageShadow(core::AABB &bounds, const SunPlace &place);
 		// And by the smooth ground near it.
-		void FitTerrainShadow();
+		void FitTerrainShadow(core::AABB &bounds, const SunPlace &place);
+		// Whether this frame is read back, as one picture that has to be whole.
+		bool IsCaptured() const;
 
 		// Splits the camera's order into its plain, mirror and blended runs.
 		void PartitionCameraRows();

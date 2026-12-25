@@ -82,14 +82,14 @@ namespace engine::render {
 		State->ActivePipeline = {};
 	}
 
-	void ViewPreparation::FitTerrainShadow() {
+	void ViewPreparation::FitTerrainShadow(core::AABB &bounds, const SunPlace &place) {
 		const View &source = *Input.Source;
 		if (source.Terrain == nullptr || !Recording.GraphEnabled(core::Name("terrain"))) return;
 		const auto step = [](double metres) {
 			return std::round(metres / TERRAIN_SHADOW_STEP) * TERRAIN_SHADOW_STEP;
 		};
 		const TerrainView &ground = *source.Terrain;
-		const core::Vector3 &eye = Input.CameraFrame.Position;
+		const core::Vector3 &eye = place.Camera;
 		const double sea = world::WorldPointOf(ground.Origin, {}).Y;
 		const std::array<double, 2> heights = ground.Ground.Heights();
 		const double reach =
@@ -98,13 +98,11 @@ namespace engine::render {
 		const double low = std::max(heights[0] - sea, step(eye.Y) - reach);
 		const double high = std::min(heights[1] - sea, step(eye.Y) + reach);
 		if (low >= high) return;
-		const core::AABB bounds(
+		const core::AABB land(
 			{float(step(eye.X) - reach), float(low), float(step(eye.Z) - reach)},
 			{float(step(eye.X) + reach), float(high), float(step(eye.Z) + reach)}
 		);
-		Prepared.DirectionalShadowBounds = Prepared.Instances.empty() && source.Foliage.empty()
-											   ? bounds
-											   : Prepared.DirectionalShadowBounds.Union(bounds);
+		bounds = Prepared.Instances.empty() && source.Foliage.empty() ? land : bounds.Union(land);
 	}
 
 	void ViewPreparation::PrepareTerrain() {

@@ -13,6 +13,10 @@
 // The wide maps are kept from frame to frame while what they draw stays the same. What
 // that is, `Content` says as one number. What bends by itself and stands well inside the
 // near map is left to that one, so somebody who walks beside the eye does not end it.
+//
+// They follow the eye in steps, and both would be drawn again in the same frame. So the far
+// one goes a frame later (`PlaceFar`). Until then all of it is that of the earlier place:
+// what it draws, how it is drawn and how it is read. A change in it is still seen at once.
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
@@ -24,7 +28,9 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -57,6 +63,29 @@ namespace engine::render {
 		// A thing under one texel of a wide map covers no more than one of them, and which
 		// one flickers with every change of the map. Zero draws every mesh as it is.
 		float FarTexels = 1.0f;
+
+		// What else than the eye fits a view's maps.
+		struct Scene {
+			uint64_t World = 0;
+			const void *Pipeline = nullptr;
+			core::Vector3 Sun;
+			bool operator==(const Scene &) const = default;
+		};
+		// The most frames in a row that the far map waits for the middle one.
+		static constexpr uint32_t FAR_WAITS = 2;
+
+		// Says what the far map of a view is fitted around. To be asked once in each frame that
+		// draws the scene.
+		//
+		// @param here  This frame's place, which the middle map always has.
+		// @param whole Whether the far map must have it as well.
+		// @return The last place of the far map while the middle one takes a step, else `here`.
+		SunPlace PlaceFar(size_t slot, const Scene &scene, const SunPlace &here, bool whole);
+		// Whether the far map of a view has yet to follow, so that the scene has to be drawn
+		// though nothing in it changes. Told once.
+		bool TakeOwed(size_t slot) {
+			return slot < Places.size() && std::exchange(Places[slot].Owed, false);
+		}
 
 		SunCasters() = default;
 		SunCasters(const SunCasters &) = delete;
@@ -115,6 +144,14 @@ namespace engine::render {
 		);
 
 	  private:
+		// Where the maps of a view were last, by its slot.
+		struct Placed {
+			std::optional<Scene> Of;
+			SunPlace Middle, Far;
+			uint32_t Waited = 0;
+			bool Owed = false;
+		};
+		std::vector<Placed> Places;
 		SDL_GPUDevice *Device = nullptr;
 		SDL_GPUBuffer *Buffer = nullptr;
 		SDL_GPUTransferBuffer *Transfer = nullptr;
