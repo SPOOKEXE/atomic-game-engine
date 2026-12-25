@@ -555,10 +555,12 @@ TEST_CASE("an impostor is as bright as its crown, wherever the sun stands", "[re
 	ImpostorStage stage;
 	stage.Ambient = {0.25f, 0.27f, 0.3f};
 	stage.Sun = {1.2f, 1.1f, 1.0f};
-	auto &look = *stage.Store.GetMutable<scene::FoliageSpecies>(stage.Species);
-	look.Translucency = 0.5f;
-	look.Roughness = 0.65f;
-	for (const char *name : {"Spruce", "Oak"}) {
+	// The hazel lets no light through, as wood does: what a pixel of it holds still faces many
+	// ways, and lit as one face it would be a sixth too bright.
+	for (const auto &[name, through] : {std::pair{"Spruce", 0.5f}, {"Oak", 0.5f}, {"Hazel", 0.0f}}) {
+		auto &look = *stage.Store.GetMutable<scene::FoliageSpecies>(stage.Species);
+		look.Translucency = through;
+		look.Roughness = 0.65f;
 		test::FoliageShape shape;
 		shape.Mesh = test::GrownSpecies(name);
 		shape.Centre = (shape.Mesh.Minimum + shape.Mesh.Maximum) * 0.5f;

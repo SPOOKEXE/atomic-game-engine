@@ -471,20 +471,42 @@ TEST_CASE("a crown shades itself where its species says so", "[render][crowns][g
 	CHECK(std::abs(mirrored[1] / mirrored[0] - light[2][0] / light[0][0]) < 0.12f);
 }
 
-TEST_CASE("only what is shaded or lets light through is lit as a leaf", "[render][crowns][gpu]") {
-	const CrownPlant plant{.Name = "shape", .Mesh = FoliageTreeShape(60).Mesh, .Size = 2.0f};
-	CrownStage stage(960, 540, plant, 20.0f);
-	stage.Light(true, true);
-	for (const bool impostor : {false, true}) {
-		INFO((impostor ? "impostor" : "mesh"));
-		stage.ShowPlants(0.5f, 0.0f, impostor);
-		CHECK(stage.LeavesMarked() > 8000);
-		stage.ShowPlants(0.0f, 1.0f, impostor);
-		CHECK(stage.LeavesMarked() > 8000);
-		// Between corners that are not shaded nothing is, down to the last bit.
-		stage.ShowPlants(0.0f, 0.0f, impostor);
-		CHECK(stage.LeavesMarked() == 0);
+// The mark says that a pixel carries a share of the sun or lets some through. By itself it adds
+// no shine: only what lets light through is lit as a leaf is.
+TEST_CASE("only what is shaded or lets light through is marked as a leaf", "[render][crowns][gpu]") {
+	// Of pixels of an impostor that neither lets light through nor shades itself, how many are
+	// marked: of a tree, and of one whose normals all agree.
+	std::array<size_t, 2> marked{};
+	for (const bool agreeing : {false, true}) {
+		CrownPlant plant{.Name = "shape", .Mesh = FoliageTreeShape(60).Mesh, .Size = 2.0f};
+		if (agreeing)
+			for (assets::MeshVertex &vertex : plant.Mesh.Vertices)
+				vertex.Normal[0] = vertex.Normal[2] = 0.0f, vertex.Normal[1] = 1.0f;
+		CrownStage stage(960, 540, plant, 20.0f);
+		stage.Light(true, true);
+		for (const bool impostor : {false, true}) {
+			INFO((impostor ? "impostor" : "mesh") << (agreeing ? ", all facing up" : ""));
+			if (!agreeing) {
+				stage.ShowPlants(0.5f, 0.0f, impostor);
+				CHECK(stage.LeavesMarked() > 8000);
+				stage.ShowPlants(0.0f, 1.0f, impostor);
+				CHECK(stage.LeavesMarked() > 8000);
+			}
+			stage.ShowPlants(0.0f, 0.0f, impostor);
+			const size_t count = stage.LeavesMarked();
+			// Between corners that are not shaded nothing is, down to the last bit.
+			if (impostor)
+				marked[agreeing] = count;
+			else
+				CHECK(count == 0);
+		}
 	}
+	INFO("marked " << marked[0] << ", where all normals agree " << marked[1]);
+	// What a far pixel holds faces many ways and catches less sun than one face would, so an
+	// impostor has a share to carry. Where all of it faces one way only the rounding of its
+	// picture is left.
+	CHECK(marked[0] > 8000);
+	CHECK(marked[1] * 2 < marked[0]);
 }
 
 // Where rays light a plant too, its own shade must not count twice: it takes less from a
