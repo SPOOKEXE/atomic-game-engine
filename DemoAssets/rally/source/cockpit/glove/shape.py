@@ -49,15 +49,23 @@ for f, (y, r, out) in enumerate(
     off = RIM + r - 0.0006
     # The first finger lies flat on the rim: no light may show between them.
     bow = 0.45 if f == 0 else 0.80
+    # Its end stops under the thumb; the others come right round to the near side.
+    # They lie as they fell: one a little over the next, none as long as the other. `lean` is along the rim, `lift` off it.
+    last, end, lean, lift = (
+        (172, 196, 0, 0),
+        (188, 233, -0.0024, 0.0),
+        (184, 219, -0.0016, 0.0034),
+        (190, 240, 0.0070, 0.0),
+    )[f]
     FINGERS.append(
         [
             (around(3 + 2 * f, (0.0396, 0.0408, 0.0400, 0.0388)[f], y), r * 1.12),
-            (around(40 * short, off + 0.0105 * bow, y + out * 0.6), r * 0.98),
-            (around(78 * short, off + 0.0085 * bow, y + out), r * 1.09),
-            (around(112 * short, off + 0.0030 * bow, y + out * 0.90), r * 0.93),
-            (around(144 * short, off + 0.0020, y + out * 0.7), r * 0.97),
-            (around(174 * short, off - 0.0008, y + out * 0.5), r * 0.88),
-            (around(198 * short, off - 0.0012, y + out * 0.4), r * 0.86),
+            (around(40 * short, off + 0.0105 * bow, y + out * 0.6), r * 1.01),
+            (around(78 * short, off + 0.0085 * bow, y + out), r * 1.05),
+            (around(112 * short, off + 0.0030 * bow, y + out * 0.90), r * 0.99),
+            (around(148 * short, off + 0.0016, y + out * 0.7), r * 0.98),
+            (around(last * short, off + 0.0004 + lift, y + out * 0.5 + lean * 0.6), r * 0.95),
+            (around(end * short, off - 0.0014 + lift, y + out * 0.3 + lean), r * 0.80),
         ]
     )
 THUMB = [
@@ -299,8 +307,8 @@ def field(P):
             else:
                 far = add(far, e, 0.0035)
         one = melt(near, np.maximum(far, APART - palm), 0.0035)
-        # At its root a finger grows out of the hand, further out it only touches its neighbours.
-        hand = melt(hand, one, 0.0016)
+        # Over the knuckles the hide spans from finger to finger, further out they only touch each other.
+        hand = melt(hand, one, 0.0016 + 0.0060 * soft(0.004, 0.026, P[..., 0]))
     down = (P - WRIST) @ ARM
     x, z = (P - WRIST) @ ACROSS, (P - WRIST) @ FRONT
     s = np.clip((down - 0.004) / 0.106, 0, 1)

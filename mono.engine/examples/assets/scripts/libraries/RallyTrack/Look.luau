@@ -537,7 +537,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	// Where the tar dips to one side it mirrors another piece of the wood, so no edge in the mirror runs straight to the eye.
 	// Read from a blurred picture: the dips are wide, or the mirror would break into flakes.
 	vec4 basins = textureLod(skins, vec3(aside / 13.0 + along * 20.0 / ROAD_LENGTH, along * laps, MACRO), 5.0);
-	float dips = (1.0 - seat) * (1.0 - 0.75 * even) * 0.27 * (basins.r + basins.a - 1.0);
+	float dips = (1.0 - seat) * (1.0 - 0.9 * even) * 0.27 * (basins.r + basins.a - 1.0);
 	vec3 around = reflect(-i.View, normalize(i.Normal + vec3(ripple.x, 0.0, ripple.y))), wood;
 	float tips;
 	float tops = Tops(i, around, right, ahead, eye, 0.04 * (near.r - 0.5) + 0.22 * shiver + dips, wood, tips);
@@ -749,8 +749,6 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// a pool stays whole till it is a few pixels high, for half a pool over half a film is a white cloud. From the seat those
 		// that mirror the wood are kept faint, as dark shapes with an edge look like holes there.
 		if (SCREEN_MIRROR_VALUE > 0.5) water *= seat > 0.5 ? (1.0 - smoothstep(6.0, 34.0, eye)) * mix(0.55, 1.0, sky) : 1.0 - smoothstep(38.0, 75.0, eye);
-		// The tar's own humps and the dry crowns between the ruts break the glare on it, and most of all its edges.
-		breaks = smoothstep(0.30, 0.72, 0.18 * near.g + 0.34 * rags.b + 0.48 * drawn.g + 0.16 * track + 0.05 * clamp(level, -1.0, 2.0) - 0.10 * (m.Height - 0.5) * smoothstep(0.05, 0.01, pixel));
 		// Between the pools the stones carry a film that drains off their tops.
 		Track tyres = Wake(along, aside, stepX, stepY);
 		float wake = tyres.Wiped;
@@ -765,6 +763,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// road has worn in its own way for a hundred metres and more.
 		float worn = floor(ROAD_LENGTH / 310.0 + 0.5) / ROAD_LENGTH;
 		float grooves = textureGrad(skins, vec3(aside / 7.0 + 0.3, along * worn, MACRO), vec2(stepX.x / 7.0, stepX.y * worn), vec2(stepY.x / 7.0, stepY.y * worn)).r;
+		// Water lies in the wheel tracks and the long worn grooves, and the camber lets it run off the crowns between them. That breaks
+		// the glare from outside, most of all its edges, so they run along the road.
+		breaks = smoothstep(0.24, 0.76, 0.5 + 0.34 * (track - 0.36) + 1.10 * (grooves - 0.5) + 0.12 * (rags.b - 0.5) + 0.05 * smoothstep(0.5, 6.0, off) - 0.10 * (m.Height - 0.5) * smoothstep(0.05, 0.01, pixel));
+		film = clamp(film + 0.25 * even * (grooves - drawn.g), 0.05, 1.0);
 		gloss = clamp(0.13 + 0.16 * track + 0.6 * (grooves - 0.5) + 0.4 * (drawn.g - 0.5) + 0.1 * damp, 0.02, 0.45);
 		// Seen flat, as from the driver's seat, the tracks close up to a zebra. And in a bend all that
 		// is drawn out along the road curls. There only patches without a direction are left, wide and soft. Between them the tar
@@ -963,14 +965,14 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// Tar that is soaked shows it whole and the rest hardly, so it stands in patches with clear edges. The patches have no
 		// direction, or they would curl along a bend. Where the mirror above shows the sky already, it adds little. At the chase
 		// camera's feet it is weaker, for the car's pale spray hangs before it there.
-		float over = WOOD_HIGH / (WOOD_HIGH / tops + eye) - mix(0.30, 0.16, even) * streak - 0.05 * shiver - 0.05 * (middle.g - 0.5);
+		float over = WOOD_HIGH / (WOOD_HIGH / tops + eye) - mix(0.30, 0.16, even) * streak - 0.05 * shiver - 0.05 * (1.0 - even) * (middle.g - 0.5);
 		over += FIRS * soaked * 0.34 * (firs - 0.42);
 		float gap = smoothstep(mix(0.46, 0.55, seat), mix(0.20, 0.10, seat), over) * (1.0 - mix(0.6, 0.35, seat) * silted) * mix(mix(0.16, 0.42, seat) * mix(1.0, mix(0.75, 1.0, SEAT_SHEEN * seat), SHEETS), mix(1.0, mix(0.85, 0.66, SEAT_SHEEN), seat), soaked) * mix(1.0, mix(0.62, 0.42, smoothstep(13.0, 6.0, eye)), high);
 		gap *= 1.0 - 0.6 * leans;
 		if (even > 0.0) {
 			// One smooth mirror picture of sky and wood, drawn out towards the eye in upright columns with the stems and tops standing in
 			// them. The tar's humps break it only where one looks steeply enough to see them, and first at its edges.
-			float stems = grown * (textureLod(skins, vec3(shaken * 1.7, 0.62, MACRO), 1.5).g - 0.5), broken = smoothstep(27.0, 8.0, eye);
+			float stems = grown * (textureLod(skins, vec3(shaken * 1.7, 0.62, MACRO), 1.5).g - 0.5), broken = smoothstep(34.0, 9.0, eye);
 			float seen = over + 0.16 * (firs - 0.42) - 0.30 * stems + 0.24 * broken * (0.5 - breaks);
 			gap = mix(gap, 0.82 * smoothstep(0.58, 0.04, seen) * mix(1.0, mix(0.68, 1.0, breaks), broken) * (1.0 - 0.5 * silted), even);
 		}

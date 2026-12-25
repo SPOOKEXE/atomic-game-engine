@@ -40,7 +40,11 @@ type Rear = {
 	Core: Valve,
 	Jets: Valve,
 	Wall: Valve,
+	Body: Valve,
+	Beads: Valve,
 	Tail: Part, -- the wall's nozzle
+	Stern: Part, -- the body's nozzle
+	Full: number, -- how whole the body was last told to be, 0 to 1
 	Mud: Valve,
 	Clods: Valve,
 	Blades: Valve,
@@ -101,7 +105,7 @@ local LOOSE_TO, LOOSE_GONE = 9, 17
 local LOOSE_NEAR, LOOSE_FAR, LOOSE_RISES = Color3.fromRGB(78, 82, 83), Color3.fromRGB(96, 101, 102), Vector2.new(0.45, 0.075)
 -- The mist that joins both wheels' water under the tail: its share of the wall at speed, how near to the car's middle each wheel's
 -- begins, and metres behind the tail.
-local JOINS, JOIN_MEETS, JOIN_BACK = 0.55, 0.75, -0.25
+local JOINS, JOIN_MEETS, JOIN_BACK = 0.39, 0.75, -0.25
 -- The tyre throws the water off the patch it stands on: metres of spin that take most of it, metres of new road that bring it
 -- back, and what the rain alone keeps there. So the first moment is the strongest and a car that stands builds no cloud.
 local PATCH_THROWN, PATCH_NEW, PATCH_RAIN = 2.2, 0.7, 0.03
@@ -110,12 +114,29 @@ local PATCH_THROWN, PATCH_NEW, PATCH_RAIN = 2.2, 0.7, 0.03
 -- for it begins behind the tail and rises only as it falls back to the camera. Metres a second at which it begins and at
 -- which it is whole, how much one puff covers, metres behind the tail at which it starts, metres a second it climbs, and
 -- the share of the car's speed it keeps.
-local WALL_FROM, WALL_WHOLE, WALL_THICK, WALL_BACK, WALL_CLIMBS, WALL_KEEPS = 14, 27, 0.12, 1.15, 2.6, 0.65
+local WALL_FROM, WALL_WHOLE, WALL_THICK, WALL_BACK, WALL_CLIMBS, WALL_KEEPS = 14, 27, 0.17, 1.15, 2.6, 0.65
 -- It comes in gusts and not as an even tube: gusts a second, and how much a weak one lacks, 0 for none. And the two rear tyres'
 -- walls meet behind the car: the share of the way to its middle that each is moved.
 local GUSTS, GUSTY, WALL_MEETS = 5, 0.8, 0.45
 -- Half the car's length and width, for where its tail ends however it stands to its way.
 local HALF_LONG, HALF_WIDE = 2.0, 0.85
+-- The body of water that a wet road at speed hangs behind the car: torn clouds of drops, grey, and lighter above than below.
+-- Metres a second at which it begins and at which it is whole, how much one cloud covers, metres behind the tail at which it
+-- starts, metres a second it climbs and goes to its own side when it is whole, and the share of the car's speed it keeps.
+local BODY_FROM, BODY_WHOLE, BODY_THICK, BODY_BACK, BODY_CLIMBS, BODY_ASIDE, BODY_KEEPS = 9, 28, 0.46, 0.3, 2.9, 0.45, 0.68
+-- Its clouds are this wide in metres when they start, half way, and at the end, and it comes in swells: swells a second, and
+-- how much a weak one lacks, 0 for none. In a weak one the plate and the bumper are seen.
+local BODY_WIDE, SWELLS, SWELLING = { 0.5, 1.35, 2.3 }, 2.6, 0.45
+-- How dark the shaded water is against the lit one, 0 to 1.
+local BODY_SHADE = 0.6
+-- Its own grey is darker than the mist's: it covers much, and a light one would be a white veil.
+local BODY_GREY = Color3.fromRGB(95, 100, 101)
+-- The share of the lamps' red that the water shows: all of it would dye the whole cloud.
+local GLOWS = 0.16
+-- How many of the single drops fly in it on a merely wet road, against a pool.
+local DROPS = 0.7
+-- The large drops that fly before the soft water, seen one by one as short light strokes.
+local BEAD = Color3.fromRGB(176, 184, 186)
 -- Metres behind the contact at which the mist of a slide begins, as the car sees it: water that is thrown ahead but slower
 -- than the car is driven through again. The tyre must be seen to stand on the road.
 local FOOT_FREE = 0.55
@@ -143,11 +164,12 @@ export type Tyres = typeof(setmetatable(
 -- The road cuts a flat picture in a hard level line, so each one also thins out downwards, however it is turned: the
 -- derivatives say how high above its own middle a pixel lies, -1 to 1.
 -- The brake lamps stand a hand's breadth from the spray and would dye all of it.
-local HOOK = [[
+local HOOK = `const float GLOWS = {GLOWS};` .. [[
+
 vec4 Content(ContentInput i) {
 	vec4 colour = i.Colour;
 #if defined(MEDIUM_SHADOW_SAMPLER) && MEDIUM_UNIFORM_SET == 3
-	colour.a *= smoothstep(2.2, 6.0, 1.0 / gl_FragCoord.w);
+	colour.a *= smoothstep(1.9, 5.6, 1.0 / gl_FragCoord.w);
 	vec2 x = dFdx(i.UV), y = dFdy(i.UV);
 	float riseX = dFdx(i.WorldPosition.y), riseY = dFdy(i.WorldPosition.y);
 	vec2 rise = vec2(riseX * y.y - riseY * x.y, riseY * x.x - riseX * y.x);
@@ -155,7 +177,7 @@ vec4 Content(ContentInput i) {
 	colour.a *= smoothstep(-1.0, -0.45, high);
 #endif
 	float plain = max(colour.g, colour.b);
-	colour.r = min(colour.r, mix(plain * 0.975, colour.r, 0.03));
+	colour.r = min(colour.r, mix(plain * 0.975, colour.r, GLOWS));
 	return colour;
 }
 ]]
@@ -346,6 +368,78 @@ local function Mist(parent: Instance): string
 	return image.ContentId
 end
 
+-- A cloud of thrown water, four pictures of it: thick folds drawn out the way they fly, which tear at their rim into strands and
+-- drops. The way it flies is up in the picture. Its shape in the alpha, and in the colour its own shade: each fold is light
+-- where the sky meets it and dark under the next one.
+local function Cloud(parent: Instance): string
+	local side, grid = 256, 2
+	local size = side * grid
+	local pixels = buffer.create(size * size * 4)
+	for cell = 0, grid * grid - 1 do
+		local random = Random.new(2203 + cell)
+		local seed = cell * 13.1 + 0.6
+		local alpha, light = table.create(side * side, 0), table.create(side * side, 0)
+		local folds = table.create(side * side, 0)
+		for row = 0, side - 1 do
+			for column = 0, side - 1 do
+				local x, y = (column + 0.5) / side * 2 - 1, (row + 0.5) / side * 2 - 1
+				local bent = x + 0.3 * math.noise(x * 1.5, y * 1.2, seed + 7.7)
+				folds[row * side + column + 1] = 0.62 * math.noise(bent * 2.2, y * 0.9, seed) + 0.36 * math.noise(bent * 5.2, y * 1.35, seed + 2.2) + 0.16 * math.noise(bent * 12.5, y * 2.4, seed + 5.4)
+			end
+		end
+		for row = 0, side - 1 do
+			for column = 0, side - 1 do
+				local x, y = (column + 0.5) / side * 2 - 1, (row + 0.5) / side * 2 - 1
+				local at = row * side + column + 1
+				local fold = folds[at]
+				-- Thin at the rim before it is torn there, so that no edge of the picture shows.
+				local round = math.clamp(1 - x * x - y * y, 0, 1)
+				-- It frays out upwards: above, only the strands are left, and then drops.
+				local left = math.clamp(1.2 * round - 0.2 + 1.4 * fold - 0.75 * math.clamp(-y - 0.05, 0, 1), 0, 1)
+				alpha[at] = 0.9 * left * left * (3 - 2 * left) * round
+				light[at] = math.clamp(0.5 + 1.3 * (fold - folds[math.max(row - side // 14, 0) * side + column + 1]) + 0.7 * fold - 0.3 * y, 0, 1)
+			end
+		end
+		for drop = 1, 9000 do
+			local x, y = random:NextNumber(-1, 1), random:NextNumber(-1, 1)
+			local atX, atY = (x + 1) * side / 2, (y + 1) * side / 2
+			-- Drops fly where the cloud tears, in strands and not all round it: the same folds that tear it lead them on. One in a
+			-- few is large enough to be seen alone.
+			local at = math.floor(atY) * side + math.floor(atX) + 1
+			local thick, strand = alpha[at], math.clamp(0.25 + 2.6 * folds[at], 0, 1)
+			local large = drop % 5 == 0
+			if random:NextNumber() > strand * (0.12 + 3 * thick * (1 - thick) + 0.25 * math.clamp(-y, 0, 1)) or x * x + y * y > 0.92 then
+				continue
+			end
+			local wide = if large then random:NextNumber(0.75, 1.35) else random:NextNumber(0.4, 0.65)
+			local long = random:NextNumber(3, 11) * (0.6 + 0.7 * wide)
+			local strength = (if large then random:NextNumber(0.4, 0.95) else random:NextNumber(0.12, 0.5)) * math.clamp(3 * (1 - x * x - y * y), 0, 1)
+			local shine = if large then random:NextNumber(0.7, 1) else random:NextNumber(0.25, 1)
+			for r = math.max(math.floor(atY - long), 0), math.min(math.ceil(atY + long), side - 1) do
+				local along = math.clamp(1 - ((r + 0.5 - atY) / long) ^ 2, 0, 1)
+				for c = math.max(math.floor(atX - 2 * wide), 0), math.min(math.ceil(atX + 2 * wide), side - 1) do
+					local covers = strength * along * math.clamp(1 - math.abs(c + 0.5 - atX) / (2 * wide), 0, 1)
+					local at = r * side + c + 1
+					alpha[at] += (1 - alpha[at]) * covers
+					light[at] += (shine - light[at]) * covers
+				end
+			end
+		end
+		local fromX, fromY = cell % grid * side, cell // grid * side
+		for at, value in alpha do
+			local row, column = (at - 1) // side, (at - 1) % side
+			local grey = math.round(255 * (1 - BODY_SHADE * (1 - light[at])))
+			buffer.writeu32(pixels, ((fromY + row) * size + fromX + column) * 4, grey * 0x10101 + math.round(255 * value) * 0x1000000)
+		end
+	end
+	local image = Instance.new("EditableImage")
+	image.Name = "RallyCloud"
+	image:Resize(size, size)
+	assert(image:FromBuffer(pixels), "the picture of the thrown cloud was refused")
+	image.Parent = parent
+	return image.ContentId
+end
+
 -- One stretch of track: two ribs of tread, soft at the ends so that stretches run into each other.
 local function Tread(parent: Instance): string
 	local wide, long = 32, 64
@@ -435,9 +529,23 @@ local function Nozzle(parent: Instance, name: string): Part
 	return made
 end
 
+-- Thickest right behind the tyres, and the road's lines show through before the camera. The slower the car, the thinner and smaller its body of water, and never in fewer clouds: they would be single tufts. A write
+-- goes to all clouds in the air, so it is done in steps.
+local function Fill(rear: Rear, whole: number)
+	local full = math.ceil(whole * 8) / 8
+	if rear.Full == full then
+		return
+	end
+	rear.Full = full
+	local thick, wide = BODY_THICK * full ^ 1.25, 0.6 + 0.4 * full
+	local emitter = rear.Body.Emitter
+	emitter.Transparency = Fade(0, 1, 0.07, 1 - 0.75 * thick, 0.2, 1 - thick, 0.45, 1 - 0.5 * thick, 0.7, 1 - 0.2 * thick, 1, 1)
+	emitter.Size = Fade(0, BODY_WIDE[1] * wide, 0.4, BODY_WIDE[2] * wide, 1, BODY_WIDE[3] * wide)
+end
+
 function Tyres.new(holder: Instance): Tyres
 	local spatter = Spatter(holder)
-	local puff, mist, torn, hook = Puff(holder), Mist(holder), Torn(holder), Hook()
+	local puff, mist, cloud, torn, hook = Puff(holder), Mist(holder), Cloud(holder), Torn(holder), Hook()
 
 	local loose = ColorSequence.new(LOOSE_NEAR, LOOSE_FAR)
 	local water = ColorSequence.new(HAZE)
@@ -498,7 +606,7 @@ function Tyres.new(holder: Instance): Tyres
 		drops.Size = if rear then Fade(0, 0.016, 0.3, 0.034, 1, 0.022) else Fade(0, 0.014, 0.3, 0.026, 1, 0.018)
 		drops.Squash = Fade(0, 3, 1, 3)
 		drops.Color = ColorSequence.new(HAZE)
-		drops.Transparency = Fade(0, 1, 0.12, 0.6, 0.6, 0.72, 1, 1)
+		drops.Transparency = if rear then Fade(0, 1, 0.12, 0.45, 0.6, 0.55, 1, 1) else Fade(0, 1, 0.12, 0.6, 0.6, 0.72, 1, 1)
 		drops.Lifetime = if rear then NumberRange.new(0.2, 0.55) else NumberRange.new(0.12, 0.34)
 		drops.SpreadAngle = Vector2.new(9, 14)
 		drops.Acceleration = Vector3.new(0, -9.8, 0)
@@ -594,6 +702,33 @@ function Tyres.new(holder: Instance): Tyres
 			wall.Acceleration = Vector3.new(0.4, -6, 0.2)
 			wall.MaxParticles = 75
 
+			local stern = Nozzle(holder, `RallyStern{index}`)
+			stern.Size = Vector3.new(0.9, 0.2, 0.6)
+			local body = Thrown(stern, "Body")
+			body.Texture = cloud
+			body.Color = ColorSequence.new(BODY_GREY)
+			body.Orientation = Enum.ParticleOrientation.VelocityParallel
+			body.Rotation = NumberRange.new(-18, 18)
+			body.Squash = Fade(0, 0.95, 1, 0.35)
+			body.Lifetime = NumberRange.new(0.4, 0.85)
+			body.SpreadAngle = Vector2.new(6, 5)
+			body.Drag = 0.7
+			body.Acceleration = Vector3.new(0.5, -4.5, 0.2)
+			body.MaxParticles = 100
+			local beads = Thrown(stern, "Beads")
+			beads.Texture = puff
+			beads.FlipbookLayout = Enum.ParticleFlipbookLayout.None
+			beads.Orientation = Enum.ParticleOrientation.VelocityParallel
+			beads.Rotation = NumberRange.new(0)
+			beads.Color = ColorSequence.new(BEAD)
+			beads.Size = Fade(0, 0.014, 0.3, 0.038, 1, 0.024)
+			beads.Squash = Fade(0, 3.5, 1, 3.5)
+			beads.Transparency = Fade(0, 1, 0.1, 0.35, 0.6, 0.5, 1, 1)
+			beads.Lifetime = NumberRange.new(0.18, 0.6)
+			beads.SpreadAngle = Vector2.new(10, 17)
+			beads.Acceleration = Vector3.new(0, -9.8, 0)
+			beads.MaxParticles = 150
+
 			local mud = Thrown(behind, "Mud")
 			mud.Color = ColorSequence.new(Color3.fromRGB(21, 15, 10))
 			mud.Texture = torn
@@ -615,6 +750,10 @@ function Tyres.new(holder: Instance): Tyres
 				Jets = Valve(jets, 70),
 				Wall = Valve(wall, 125),
 				Tail = tail,
+				Body = Valve(body, 115),
+				Beads = Valve(beads, 380),
+				Stern = stern,
+				Full = -1,
 				Mud = Valve(mud, 280),
 				Clods = Valve(Solids(behind, "Clods", Color3.fromRGB(16, 11, 7), 0.024, -0.3), 150),
 				Blades = Valve(Solids(behind, "Blades", Color3.fromRGB(22, 27, 9), 0.013, 2.2), 90),
@@ -779,7 +918,7 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 		Rate(trail.Plume, trail.Plume.Most * (if thrown > 0 and held > 0 then 1 else 0))
 		local much = math.min(DAMP + (1 - DAMP) * wet * wet + WRUNG * sliding, 1)
 		Swell(trail, thrown ^ 0.7 * held * much, 0.5 + 0.5 * thrown)
-		Rate(trail.Drops, trail.Drops.Most * thrown * held * much)
+		Rate(trail.Drops, trail.Drops.Most * thrown * held * (if only then math.max(much, DROPS) else much))
 		local pool = if hard then math.clamp((wet - 0.5) / 0.35, 0, 1) else 0
 		-- A rear tyre that slides shoves a sheet of water before its side wall. Only the one on the outside of the slide has
 		-- the road free before it: the other one's goes under the car.
@@ -870,6 +1009,22 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 				local goes = velocity * WALL_KEEPS + back * (0.2 * math.min(spun, 16) * starts) + Vector3.new(0, WALL_CLIMBS * (0.6 + 0.8 * gust) * (1 - 0.8 * starts), 0)
 				only.Tail.CFrame = CFrame.lookAt(place, place + goes)
 				only.Wall.Emitter.Speed = NumberRange.new(goes.Magnitude * 0.88, goes.Magnitude * 1.08)
+			end
+			local swell = math.clamp(0.5 + 1.1 * math.noise(state.Seconds * SWELLS, index * 4.3, 8.8), 0, 1)
+			local whole = if hard and grounded then math.clamp((pace - BODY_FROM) / (BODY_WHOLE - BODY_FROM), 0, 1) else 0
+			Rate(only.Body, only.Body.Most * (if whole > 0 then 1 else 0) * (0.7 + 0.3 * wet) * math.round((1 - SWELLING + SWELLING * swell) * 6) / 6)
+			Rate(only.Beads, only.Beads.Most * whole * (0.5 + 0.5 * swell))
+			if whole > 0 then
+				Fill(only, whole)
+				local nose = state.Frame.LookVector
+				local long = HALF_LONG * math.abs(nose:Dot(ahead)) + HALF_WIDE * math.abs(state.Frame.RightVector:Dot(ahead))
+				local off = wheel.Contact - state.Frame.Position
+				local along = off:Dot(ahead)
+				local place = wheel.Contact - ahead * (along + long + BODY_BACK + 0.5 * sliding) + Vector3.new(0, 0.25, 0)
+				local goes = velocity * BODY_KEEPS + out * (BODY_ASIDE * whole) + Vector3.new(0, BODY_CLIMBS * (0.25 + 0.75 * whole) * (0.75 + 0.35 * swell), 0)
+				only.Stern.CFrame = CFrame.lookAt(place, place + goes)
+				only.Body.Emitter.Speed = NumberRange.new(goes.Magnitude * 0.9, goes.Magnitude * 1.08)
+				only.Beads.Emitter.Speed = NumberRange.new(goes.Magnitude * 0.82, goes.Magnitude * 1.2)
 			end
 			Rate(only.Core, if hard then only.Core.Most * thrown * much else 0)
 			Rate(only.Jets, if hard then only.Jets.Most * thrown * math.max(much - DAMP, 0) else 0)

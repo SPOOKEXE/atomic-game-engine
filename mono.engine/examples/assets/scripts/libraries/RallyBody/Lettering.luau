@@ -286,7 +286,7 @@ function Lettering.Build(parts: Shell.Parts)
 	local function Tail(from: number, low: number, out: number): Place
 		return function(across, up)
 			local x = from + across
-			return create(x, low + up, face(x) + out)
+			return create(x, low + up, face(x) + (if low > 0.72 then Shell.PanelBow(low + up) else 0) + out)
 		end
 	end
 	-- What is pressed into the panel shows its edges: the light one catches the sky, the dark one is turned from it. Each is

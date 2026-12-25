@@ -350,6 +350,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec4 stuff = texture(cloth, i.MeshUV);
 	vec3 seen = texture(light, i.MeshUV).rgb, colour = vec3(0.0);
 	seen *= seen * 2.6;
+	seen = mix(seen, vec3(dot(seen, vec3(0.34, 0.33, 0.33))), 0.4 * WRAP);
 	float coarse = 0.3, shine = 0.0, rough = 0.6, height = 0.0, back = 0.030;
 	%s
 	// Uneven yarn: thick and thin places run some millimetres along the thread, both ways. They fade before they get finer than
@@ -372,7 +373,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	n = Bumped(n, p, height);
 	if (dot(n, v) < 0.02) n = normalize(n + v * (0.02 - dot(n, v)));
 	// Light seldom finds the bottom of a fold.
-	vec3 came = Lit(p, n, vec4(seen, stuff.b)) * mix(%s, 1.0, smoothstep(0.30, 0.86, stuff.b));
+	// Rough hide takes light from all round: it is lit as if it were turned half towards the glass, wherever it looks.
+	vec3 lies = normalize(n + WRAP * vec3(0.0, 0.62, -0.55));
+	vec3 came = Lit(p, lies, vec4(seen, stuff.b)) * mix(%s, 1.0, smoothstep(0.30, 0.86, stuff.b));
 	// Loose fibres catch light at the rim of the shape.
 	float fuzz = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 3.0);
 	o.Albedo = colour;
@@ -383,9 +386,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Alpha = 1.0;
 	// Fingers that come round inside the rim are lit by what is behind the seats, weakly, or they are lost in the dark.
 	// The low sky before the car is the one strong light: what faces it stands out, what turns away is lost.
-	came *= mix(0.24, 1.60, smoothstep(-0.20, 1.00, dot(n, vec3(0.0, 0.56, -0.83))));
-	came *= SHARE * ByRim(p) * mix(0.34, 1.0, smoothstep(-0.60, 0.35, n.y - 0.20 * n.z));
-	came += sky * back * sqrt(gap) * max(0.35 * n.y + 0.94 * n.z, 0.0) * ByRim(p) * stuff.b * smoothstep(0.62, 0.80, p.y);
+	float rim = mix(ByRim(p), 1.0, 0.45 * WRAP), faces = dot(n, vec3(0.0, 0.56, -0.83));
+	came *= mix(mix(0.24, 1.60, smoothstep(-0.20, 1.00, faces)), 0.88 + 0.36 * faces, WRAP);
+	came *= SHARE * rim * mix(mix(0.34, 1.0, smoothstep(-0.60, 0.35, n.y - 0.20 * n.z)), 1.0, 0.7 * WRAP);
+	came += sky * back * sqrt(gap) * mix(max(0.35 * n.y + 0.94 * n.z, 0.0), 0.62 + 0.26 * n.y + 0.12 * n.z, WRAP) * rim * mix(stuff.b, 1.0, 0.4 * WRAP) * smoothstep(0.62, 0.80, p.y);
 	vec3 out_ = colour * came * (1.0 + 0.35 * (1.0 - FRINGE) * fuzz);
 	// Hide has a dull gloss in which the windows lie, most where it turns away from the eye.
 	if (shine > 0.002) out_ += (shine + 0.16 * shine / 0.04 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0)) * Mirrored(p, reflect(-v, n), rough, false) * stuff.b * stuff.b * GLEAM * ByRim(p);
@@ -1074,22 +1078,20 @@ local GLOVE = [[// Pale leather from the fingers to the hem of the gauntlet, gre
 	// the leather, the rest its piping.
 	vec3 hub_ = p - HUB;
 	float off_ = length(vec2(length(vec2(hub_.x, dot(hub_, HUB_UP))) - 0.165, dot(hub_, HUB_BACK))) - 0.016;
-	float grips = smoothstep(0.30, 0.75, stuff.g) * mix(1.0, 0.70, smoothstep(0.004, 0.012, off_));
+	float grips = smoothstep(0.05, 0.80, stuff.g) * mix(1.0, 0.70, smoothstep(0.004, 0.012, off_));
 	// The finger ends that come round inside the rim are in its shade.
 	float in_ = smoothstep(0.156, 0.143, length(vec2(hub_.x, dot(hub_, HUB_UP)))) * smoothstep(0.018, 0.006, dot(hub_, HUB_BACK));
 	// All wear is in the picture: what is laid by the picture's own measure jumps where two of its pieces meet.
-	float used = smoothstep(0.36, 0.56, stuff.r);
 	// The top quarter of the third channel is how yellowed the leather is.
-	vec3 hide = vec3(0.640, 0.655, 0.620) * mix(vec3(1.0), vec3(1.06, 1.01, 0.84), smoothstep(0.76, 1.0, stuff.b));
+	vec3 hide = vec3(0.655, 0.650, 0.612) * mix(vec3(1.0), vec3(1.06, 1.01, 0.84), smoothstep(0.76, 1.0, stuff.b));
 	stuff.b = min(stuff.b / 0.75, 1.0);
-	colour = stuff.r * mix(hide, vec3(0.150, 0.140, 0.120), grips);
-	colour *= 1.0 - 0.15 * in_;
-	back = 0.030 + 0.130 * in_;
+	colour = stuff.r * mix(hide, vec3(0.190, 0.165, 0.128), grips);
+	colour *= 1.0 - in_ * mix(0.70, 0.15, smoothstep(0.25, 0.80, stuff.b));
+	back = 0.033 + 0.020 * in_;
 	// The hand lies in the light of the glass, the gauntlet behind it less and less.
-	colour *= mix(0.42, 1.0, smoothstep(0.150, 0.055, length(p - HUB - vec3(sign(p.x - HUB.x) * 0.165, 0.015, 0.0))));
+	float away = length(p - HUB - vec3(sign(p.x - HUB.x) * 0.165, 0.015, 0.0));
+	colour *= mix(0.62, 1.0, smoothstep(0.150, 0.055, away)) * mix(0.60, 1.0, smoothstep(0.205, 0.140, away));
 	coarse = 0.0;
-	shine = 0.004 * (0.35 + 0.95 * used);
-	rough = 0.80;
 	// The small creases are cut into the fourth channel, 2 mm at the most.
 	height += 0.0020 * stuff.a;]]
 
@@ -1097,16 +1099,16 @@ local GLOVE = [[// Pale leather from the fingers to the hem of the gauntlet, gre
 local SLEEVE = [[colour = mix(stuff.r * 1.25 * SUIT + 0.16 * smoothstep(0.52, 0.80, stuff.r), vec3(0.150, 0.026, 0.020), stuff.g);]]
 
 -- `stuff` sets its colour, yarn and gloss, `share` how much of the windows' light it keeps, `creased` how much of the small creases of cloth it has, `deep` is how light a fold's bottom stays, `more` is what it adds to `height`.
-local function Worn(stuff: string, deep: string, more: string, share: string, creased: string): string
-	return WORN .. `const float SHARE = {share}, CREASED = {creased};\n` .. MENDS .. LIGHT .. string.format(WORN_SURFACE, stuff, more, deep)
+local function Worn(stuff: string, deep: string, more: string, share: string, creased: string, wrap: string): string
+	return WORN .. `const float SHARE = {share}, CREASED = {creased}, WRAP = {wrap};\n` .. MENDS .. LIGHT .. string.format(WORN_SURFACE, stuff, more, deep)
 end
 
 -- Puts the shaders in the world once, whoever asks.
 function Shaders.Install()
 	local sources: { [string]: string } = {
 		RallyCabin = CABIN_VALUES .. MENDS .. LIGHT .. VERTEX .. CABIN,
-		RallyGlove = Worn(GLOVE, "0.10", "", "0.74", "0.0"),
-		RallySleeve = Worn(SLEEVE, "0.15", RINGS, "0.46", "1.0"),
+		RallyGlove = Worn(GLOVE, "0.26", "", "0.40", "0.0", "1.0"),
+		RallySleeve = Worn(SLEEVE, "0.15", RINGS, "0.46", "1.0", "0.0"),
 	}
 	for name, source in sources do
 		if workspace:FindFirstChild(name) == nil then

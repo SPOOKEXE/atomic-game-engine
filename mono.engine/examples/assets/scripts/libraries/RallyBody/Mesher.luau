@@ -72,7 +72,7 @@ function Mesher.Rows(into: Mesher, first: { number }, second: { number })
 	end
 end
 
-local ROUND = 0.0022
+local ROUND = 0.0032
 
 -- Turns a panel's edge in: a small round that catches the light, then a wall `depth` deep. `inner` is the row next to the edge.
 local function TurnIn(into: Mesher, edge: { number }, inner: { number }, depth: number, finish: Finish)

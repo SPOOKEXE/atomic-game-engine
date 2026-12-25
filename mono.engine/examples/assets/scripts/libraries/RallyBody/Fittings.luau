@@ -105,16 +105,17 @@ end
 local function BumperLine(centre: number, side: number, wrap: number, share: number, soft: boolean?): (vector, vector)
 	-- A flat arc over the face, then a corner, then a short side.
 	local wide, flat = 0.852, if soft then 0.7 else 0.785
-	local turn = if soft then 0.2 else 0.125
+	local bow = if side < 0 then 0.13 else 0.056
+	local turn = bow + (if soft then 0.144 else 0.069)
 	local function At(t: number): vector
 		if t < 0.66 then
 			local x = t / 0.66 * flat
-			return create(x, 0, centre + side * 0.056 * (x / flat) ^ 2)
+			return create(x, 0, centre + side * bow * (x / flat) ^ 2)
 		elseif t < 0.88 then
 			local u = (t - 0.66) / 0.22
 			local a, b, c =
-				create(flat, 0, centre + side * 0.056),
-				create(wide - 0.005, 0, centre + side * 0.065),
+				create(flat, 0, centre + side * bow),
+				create(wide - 0.005, 0, centre + side * (bow + 0.009)),
 				create(wide, 0, centre + side * turn)
 			return a * ((1 - u) * (1 - u)) + b * (2 * u * (1 - u)) + c * (u * u)
 		end
@@ -428,7 +429,8 @@ local function Tail(parts: Shell.Parts)
 			return top
 		elseif step <= #roll then
 			local wider = top.x * (1 + 0.05 * (step - 1) / #roll)
-			return create(wider, top.y + roll[step][2], TailFace(wider) + roll[step][1])
+			-- Round wide in the middle, where the lid is highest, and tighter to the corners.
+			return create(wider, top.y + roll[step][2] * (top.y - 0.889) / 0.05, TailFace(wider) + roll[step][1])
 		end
 		local last = ({ { 0.002, 0.887 }, { -0.004, 0.881 }, { -0.016, 0.879 } })[step - #roll]
 		return create(top.x * 1.055, last[2], TailFace(top.x) + last[1])
@@ -461,14 +463,33 @@ local function Tail(parts: Shell.Parts)
 		local x = 0.402 * column
 		return create(x, 0.882 - 0.17 * row, TailFace(x) - 0.028)
 	end, BLACK, create(0, 0, 1))
-	Mesher.Grid(paint, 6, 16, function(row, column)
+	Mesher.Grid(paint, 10, 16, function(row, column)
 		local x = 0.391 * column
-		local line = { { 0.875, -0.024 }, { 0.873, -0.012 }, { 0.866, -0.008 }, { 0.729, -0.008 }, { 0.722, -0.012 }, { 0.72, -0.024 } }
-		local point = line[math.round(row * 5) + 1]
-		return create(x, point[1], TailFace(x) + point[2])
+		local line = {
+			{ 0.875, -0.024 },
+			{ 0.873, -0.012 },
+			{ 0.866, -0.008 },
+			{ 0.84, -0.008 },
+			{ 0.815, -0.008 },
+			{ 0.78, -0.008 },
+			{ 0.755, -0.008 },
+			{ 0.729, -0.008 },
+			{ 0.722, -0.012 },
+			{ 0.72, -0.024 },
+		}
+		local point = line[math.round(row * 9) + 1]
+		return create(x, point[1], TailFace(x) + Shell.PanelBow(point[1]) + point[2])
 	end, { Colour = Color3.new(0.74, 0.735, 0.71), Kind = 13, Roughness = 0.14, Mud = 0.8 }, create(0, 0, 1))
-	local lower =
-		{ { -0.016, 0.716 }, { -0.004, 0.714 }, { 0.002, 0.708 }, { 0.004, 0.68 }, { 0, 0.62 }, { -0.006, 0.54 }, { -0.012, 0.5 } }
+	local lower = {
+		{ -0.016, 0.716 },
+		{ -0.004, 0.714 },
+		{ 0.002, 0.708 },
+		{ 0.004, 0.68 },
+		{ 0.001, 0.62 },
+		{ -0.002, 0.58 },
+		{ -0.008, 0.54 },
+		{ -0.018, 0.5 },
+	}
 	Mesher.Grid(paint, #lower, 18, function(row, column)
 		local x = 0.684 * column
 		local point = lower[math.round(row * (#lower - 1)) + 1]
@@ -479,7 +500,7 @@ local function Tail(parts: Shell.Parts)
 	for _, cell in cells do
 		local wide = cell[1] :: number - cell[2] :: number
 		local x = (cell[1] :: number + cell[2] :: number) / 2
-		local slope = -0.04 * x / 0.68 ^ 2
+		local slope = -2 * Shell.TailBow * x / 0.68 ^ 2
 		Mesher.Box(
 			parts.Bright,
 			create(x, 0.797, TailFace(x) - 0.011),
@@ -493,7 +514,7 @@ local function Tail(parts: Shell.Parts)
 	Mesher.Box(
 		trim,
 		create(0.542, 0.797, TailFace(0.542) - 0.022),
-		normalize(create(1, 0, -0.045)),
+		normalize(create(1, 0, -2 * Shell.TailBow * 0.542 / 0.68 ^ 2)),
 		Y,
 		create(0.3, 0.166, 0.03),
 		0.004,
@@ -514,13 +535,13 @@ local function Tail(parts: Shell.Parts)
 		{ -0.04, 0.332 },
 		{ -0.1, 0.328 },
 	}
-	Bumper(paint, trim, 2.03, -1, 0.225, section, { 0.2, 0.36, 0.4, 0.02 }, PAINT, 0.095)
+	Bumper(paint, trim, 2.085, -1, 0.28, section, { 0.2, 0.36, 0.4, 0.02 }, PAINT, 0.095)
 	Mesher.Grid(
 		trim,
 		5,
 		24,
 		function(row, column)
-			local at, out = BumperLine(2.03, -1, 0.225, column * 0.985)
+			local at, out = BumperLine(2.085, -1, 0.28, column * 0.985)
 			local strip = { { -0.002, 0.508 }, { 0.007, 0.504 }, { 0.009, 0.485 }, { 0.007, 0.466 }, { -0.002, 0.462 } }
 			local point = strip[math.round(row * 4) + 1]
 			return at + out * point[1] + create(0, point[2], 0)
@@ -553,17 +574,17 @@ local function Roof(parts: Shell.Parts)
 		function(row: number, column: number): vector
 			local point = foil[math.round(row * (#foil - 1)) + 1]
 			local x = half * column
-			local drop = 0.03 * column ^ 3
+			local drop = 0.045 * column ^ 2.5
 			local chord = 0.215 - 0.03 * column ^ 4
-			return create(x, 1.418 - drop + (point[2] + 0.09 * point[1]) * chord, 1.41 + 0.02 * column ^ 2 + point[1] * chord)
+			return create(x, 1.418 - drop + (point[2] + 0.09 * point[1]) * chord, 1.41 + 0.05 * column ^ 2 + point[1] * chord)
 		end,
 		PAINT,
 		function(at)
-			return create(0, at.y - 1.42 + 0.03 * (at.x / half) ^ 3 - 0.002, 0.002)
+			return create(0, at.y - 1.42 + 0.045 * (at.x / half) ^ 2.5 - 0.002, 0.002)
 		end
 	)
 	-- End plate and a fin down to the roof.
-	Mesher.Slab(paint, create(half + 0.004, 1.392, 1.53), create(0, 0, 1), Y, {
+	Mesher.Slab(paint, create(half + 0.004, 1.377, 1.56), create(0, 0, 1), Y, {
 		{ -0.12, 0.022 },
 		{ -0.125, -0.02 },
 		{ -0.06, -0.075 },

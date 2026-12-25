@@ -27,13 +27,18 @@ Shell.Under = { Colour = Color3.new(0.03, 0.028, 0.026), Roughness = 0.85, Mud =
 
 -- What shows of the shell from inside where the cabin's own lining leaves it open.
 local LINING: Finish = { Colour = Color3.new(0.016, 0.016, 0.017), Roughness = 0.9, Mud = 0, Occlusion = 0.5 }
+Shell.TailBow = 0.1 -- how far the tail's middle stands behind its corners
 -- Where the tail's upright face stands at `x`.
 function Shell.TailFace(x: number): number
-	return 1.915 + 0.02 * (1 - (x / 0.68) ^ 2)
+	return 1.915 + Shell.TailBow * (1 - (x / 0.68) ^ 2)
+end
+-- How far the pale panel between the lamps stands out at a height.
+function Shell.PanelBow(y: number): number
+	return 0.007 * math.max(0, 1 - ((y - 0.7975) / 0.07) ^ 2)
 end
 
 local PAINT, BLACK, RUBBER, DARK = Shell.Paint, Shell.Black, Shell.Rubber, Shell.Dark
-local GAP = 0.0034 -- half a shut line
+local GAP = 0.0045 -- half a shut line
 -- Where the tailgate's top begins, in the tub's second number, and where its lip curls down.
 Shell.DeckSide, Shell.DeckEnd = 2.1, 1.855
 
@@ -134,9 +139,9 @@ end
 -- A wheel's blister: out of the panel in a hollow, over a hard fold, flat, and in under the lip.
 local function Blister(into: Mesher, trim: Mesher, centre: number, high: number, skin: { vector })
 	local bottom = 0.232
-	local fold = Arch(centre, 0.422, high - 0.022, 2.7, bottom, ARCH_STEPS, 0.036)
+	local fold = Arch(centre, 0.422, high - 0.022, 2.4, bottom, ARCH_STEPS, 0.036)
 	local lip = Arch(centre, Shape.ArchRadius, Shape.ArchRadius, 2, bottom, ARCH_STEPS)
-	local root = Arch(centre, 0.508, high + 0.02, 3, bottom, ARCH_STEPS, 0.02)
+	local root = Arch(centre, 0.508, high + 0.02, 2.7, bottom, ARCH_STEPS, 0.02)
 	local out = Shape.ArchWidth
 	local lines: { { vector } } = {}
 	for index = 1, ARCH_STEPS + 1 do
@@ -151,13 +156,13 @@ local function Blister(into: Mesher, trim: Mesher, centre: number, high: number,
 			local t = step / 5
 			table.insert(line, a * ((1 - t) * (1 - t)) + b * (2 * t * (1 - t)) + slope * (t * t))
 		end
-		local before, after = b + (f - b) * 0.92, f + (l - f) * 0.13
+		local before, after = b + (f - b) * 0.8, f + (l - f) * 0.4
 		table.insert(line, b + (f - b) * 0.6)
 		for step = 0, 5 do
 			local t = step / 5
 			table.insert(line, before * ((1 - t) * (1 - t)) + f * (2 * t * (1 - t)) + after * (t * t))
 		end
-		table.insert(line, f + (l - f) * 0.6)
+		table.insert(line, f + (l - f) * 0.65 + create(0.0025, 0, 0))
 		table.insert(line, f + (l - f) * 0.9)
 		table.insert(line, l + create(-0.0015, 0, 0))
 		local inward = normalize(create(0, lip[index].y - 0.33, lip[index].x - centre))
@@ -285,7 +290,7 @@ local function LowerBody(paint: Mesher, trim: Mesher)
 	end, WING, { 0, 0.18, 0.36, 0.54, 0.72, 0.87, 1 }, PAINT, { { Side = "Last" }, { Side = "Start" }, { Side = "End" } })
 
 	-- Door, with its rows at the fold.
-	local side = { 0.302, 0.4, 0.5, 0.6, 0.67, 0.688, 0.696, 0.7, 0.704, 0.712, 0.735, 0.79, 0.84 }
+	local side = { 0.302, 0.36, 0.42, 0.48, 0.54, 0.6, 0.64, 0.67, 0.7, 0.73, 0.76, 0.8, 0.84 }
 	local function DoorFront(y: number): number
 		return DOOR_FRONT + GAP
 	end
@@ -567,8 +572,8 @@ local function Window(
 		local at = outline[math.round(column * (#outline - 1)) + 1]
 		local step = math.round(row * 6) + 1
 		local toMiddle = normalize(middle - at)
-		local reach = ({ -0.004, -0.003, 0.004, 0.012, 0.015, 0.016, -0.004 })[step]
-		local proud = ({ 0, 0.004, 0.005, 0.003, -0.002, -0.012, -0.013 })[step]
+		local reach = ({ -0.015, -0.013, -0.002, 0.009, 0.015, 0.016, -0.004 })[step]
+		local proud = ({ 0, 0.005, 0.008, 0.006, -0.002, -0.012, -0.013 })[step]
 		return surface(at.x + toMiddle.x * reach, at.y + toMiddle.y * reach) + out * proud
 	end, Shell.Seal, out, true)
 	local rings = { 1, 0.8, 0.55, 0.3, 0 }

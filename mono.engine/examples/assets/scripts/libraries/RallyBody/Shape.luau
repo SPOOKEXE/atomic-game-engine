@@ -89,8 +89,8 @@ local Shoulder = Curve({
 	{ -0.86, 0.874 },
 	{ -0.3, 0.9 },
 	{ 0.4, 0.915 },
-	{ 1.2, 0.93 },
-	{ 1.9, 0.94 },
+	{ 1.2, 0.928 },
+	{ 1.9, 0.908 },
 })
 Shape.Width = Width
 Shape.Shoulder = Shoulder
@@ -106,10 +106,10 @@ Shape.TubBottom = 0.215
 local function Side(z: number, y: number): number
 	local wide = Width(z)
 	local off = y - Shape.Crease
-	local low = wide + 0.07 * off
-	local high = wide - 0.19 * off
-	local tuck = math.max(-off - 0.08, 0)
-	return SoftLeast(low, high, 0.011) - 0.13 * tuck * tuck
+	-- Both halves are bowed: light runs over a pressed panel and does not lie on it in one tone.
+	local low = wide + 0.05 * off - 0.17 * math.min(off, 0) ^ 2
+	local high = wide - 0.09 * off - 0.5 * math.max(off, 0) ^ 2
+	return SoftLeast(low, high, 0.012)
 end
 Shape.TubSide = Side
 
@@ -142,7 +142,7 @@ function Shape.Tub(along: number, up: number): vector
 	local edge = Side(z, top) - inset
 	-- The round starts the way the side goes there, which is inwards above the fold and outwards below it.
 	local corner = edge + (Side(z, top) - Side(z, top - 0.004)) / 0.004 * round
-	local crown = 0.026 + 0.022 * Smooth(-0.6, -1.1, z)
+	local crown = 0.026 + 0.022 * Smooth(-0.6, -1.1, z) + 0.034 * Smooth(1.3, 1.8, z)
 	-- The bonnet's lip curls down at the front.
 	local curl = if z < -1.7 then 0.016 * ((-1.7 - z) / 0.19) ^ 2 else 0
 	local function Top(x: number): number
@@ -219,7 +219,7 @@ end
 -- The outer face of the side of the glasshouse as x at a z and a height.
 function Shape.CabinSide(z: number, y: number): vector
 	local up = y - 0.93
-	local x = 0.757 - 0.225 * up - 0.12 * up * up
+	local x = 0.757 - 0.15 * up - 0.31 * up * up
 	if z < 0.1 then
 		x -= 0.036 * ((0.1 - z) / 0.85) ^ 2
 	elseif z > 0.4 then
@@ -239,7 +239,7 @@ Shape.Ridge = Ridge
 
 function Shape.Roof(x: number, z: number): vector
 	local rail, ridge = Rail(z) + 0.012, Ridge(z)
-	return create(x, ridge - (ridge - rail) * (math.abs(x) / 0.63) ^ 2.5, z)
+	return create(x, ridge - (ridge - rail) * (math.abs(x) / 0.63) ^ 2.1, z)
 end
 
 -- The rear window, as `Windscreen`: `up` 0 at the tail to 1 at the roof.
@@ -248,7 +248,7 @@ function Shape.RearScreen(across: number, up: number): vector
 	local bulge = 0.05 * up * (1 - up)
 	return create(
 		across * (0.62 - 0.06 * up),
-		0.955 + 0.375 * up - 0.012 * square * up + bulge * 0.7,
+		0.955 + 0.375 * up - (0.012 * up + 0.022) * square + bulge * 0.7,
 		1.81 - 0.35 * up - (0.06 - 0.02 * up) * square + bulge * 0.7
 	)
 end
