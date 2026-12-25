@@ -453,6 +453,45 @@ TEST_CASE("rays that ask for the whole world do not wait for a frame", "[render]
 	CHECK(TraceReference(stage.Fixture.Render, stage.View, 1, pixels));
 }
 
+// Each new value makes the part another surface, whose colour a ray has to be told.
+TEST_CASE("a shader value that never rests is not averaged for every frame", "[render][gpu][raytrace][.]") {
+	Stage stage(64, 48);
+	stage.View.Lighting.Direct = {2.4f, 2.2f, 2.0f};
+	stage.Add({0, -2, -5}, UPWARDS, {8, 10}, {0.8f, 0.8f, 0.8f});
+	stage.Add({0, 0, -8}, AHEAD, {4, 4}, {1, 1, 1});
+	const size_t wall = stage.Rows.size() - 1;
+	stage.Rows[wall].Shader = AddLevelShader(stage);
+	stage.Rows[wall].MaterialParameters[0] = 0.1f;
+	stage.Rows[wall].MaterialParameterMask = 1;
+	stage.Use(FullSize("Ray Traced Performance"));
+	const RayScene &scene = Arrived(stage);
+	REQUIRE(scene.Complete());
+	CHECK(scene.Done.Asked >= 1);
+	const auto asks = [&](int frames, float step) {
+		const uint64_t before = scene.Done.Asked;
+		for (int frame = 0; frame < frames; ++frame) {
+			stage.Rows[wall].MaterialParameters[0] += step;
+			stage.Draw();
+		}
+		return scene.Done.Asked - before;
+	};
+
+	// One new value is asked for at once.
+	stage.Rows[wall].MaterialParameters[0] = 0.2f;
+	CHECK(asks(8, 0.0f) == 1);
+	CHECK(scene.Complete());
+
+	// A value of every frame is asked for when it begins, and then twice a second.
+	const uint64_t moving = asks(90, 0.005f);
+	INFO(moving << " averages in 90 frames of a moving value");
+	CHECK(moving >= 3);
+	CHECK(moving <= 6);
+
+	// Where it stops is what rays see in the end.
+	CHECK(asks(45, 0.0f) >= 1);
+	CHECK(scene.Complete());
+}
+
 TEST_CASE("a world's own effect draws over traced light", "[render][gpu][raytrace][.]") {
 	Stage stage(WIDTH, HEIGHT);
 	Furnish(stage);

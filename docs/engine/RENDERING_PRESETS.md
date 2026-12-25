@@ -300,7 +300,9 @@ not used. Saved worlds hold them, so the bits stay.
   whole, but in a traced mirror and in the `reference-trace` frame its pattern is missing.
   Seen by the camera it looks as in the raster frame.
 - That colour is found some frames after the part appears, and is middle grey until then.
-  It is taken once, so a shader that changes with time keeps the colour it had.
+  It is taken once, so a shader that changes with time keeps the colour it had. A new
+  value of one of its parameters has it taken again, but at most every 30 frames while
+  the value keeps changing.
 - A shader that glows gives rays no light. One that cuts holes, or is a whole program of
   its own, leaves the part the colour it has without the shader.
 - A plain window, smoke or a particle is drawn over the traced picture as in the raster

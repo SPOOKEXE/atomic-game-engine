@@ -284,6 +284,7 @@ namespace engine::render {
 		struct Tally {
 			uint64_t Rows = 0;		// `Sync`s that looked at every row.
 			uint64_t Means = 0;		// Images averaged for flat materials.
+			uint64_t Asked = 0;		// Parts drawn from six sides for their shader's colour.
 			uint64_t Plants = 0;	// Walks over every batch of plants.
 			uint64_t Emitters = 0;	// Lists of emissive triangles.
 			uint64_t Materials = 0; // Looks for changed material rows.
@@ -645,6 +646,15 @@ namespace engine::render {
 		// after a search that found nothing to draw.
 		bool AwaitsMeans = false;
 		uint64_t AskAgain = 0;
+		// The kinds whose values changed lately, by `Painted::Kind`.
+		struct Restless {
+			// The `Sync` of the last new value, how many followed one another closely,
+			// and the `Sync` that last asked for the kind.
+			uint64_t Changed = 0, InARow = 0, Asked = 0;
+		};
+		std::unordered_map<uint64_t, Restless> Changing;
+		// Whether a kind keeps changing and was asked for a moment ago.
+		bool Rests(uint64_t kind) const;
 		static uint64_t StampOf(RendererAccess::Impl &state, const Painted &paint);
 		void Paint(HeldLook &look, const glm::vec3 &colour);
 		// Puts on the guess, or with its inverse takes it off again.

@@ -60,6 +60,9 @@ namespace engine::render {
 		// Of white, what a surface shader is taken to send back until its average is
 		// known: middle grey.
 		constexpr float GUESSED_SHARE = 0.18f;
+		// Syncs between two searches for rows that are not drawn, and between two
+		// averages of a kind of surface whose values keep changing.
+		constexpr uint64_t MEANS_REST = 30;
 		// `RowStates`.
 		constexpr uint8_t ROW_SAME = 0, ROW_CHANGED = 1, ROW_HIDDEN = 2;
 
@@ -1277,6 +1280,11 @@ namespace engine::render {
 			// colour of the kind stands in.
 			if (const auto like = RaysOf(state).Means.Like(paint.Kind)) {
 				Paint(held, *like);
+				Restless &kind = Changing[paint.Kind];
+				if (kind.Changed != Count) {
+					kind.InARow = kind.Changed + MEANS_REST > Count ? kind.InARow + 1 : 1;
+					kind.Changed = Count;
+				}
 			} else {
 				// White would throw far more light than nearly any surface does, and
 				// what gathers rays over many frames is slow to forget it.
@@ -1352,15 +1360,29 @@ namespace engine::render {
 		}
 	}
 
+	bool RayScene::Rests(uint64_t kind) const {
+		// A value set now and then is asked for at once.
+		constexpr uint64_t KEEPS_CHANGING = 3;
+		const auto found = Changing.find(kind);
+		return found != Changing.end() && found->second.InARow >= KEEPS_CHANGING &&
+			   found->second.Changed + MEANS_REST > Count && found->second.Asked + MEANS_REST > Count;
+	}
+
 	void RayScene::AskMeans(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command) {
-		// Syncs between two searches for rows that are not drawn.
-		constexpr uint64_t REST = 30;
 		SurfaceMeans &means = RaysOf(state).Means;
 		means.Collect(state);
 		if (!AwaitsMeans || !means.Free()) return;
+		std::erase_if(Changing, [&](const auto &entry) {
+			return entry.second.Changed + MEANS_REST <= Count;
+		});
+		// Neither what `Collect` just brought, nor a kind that keeps changing: its part
+		// would be drawn from six sides with every frame, for a value it no longer has.
 		std::unordered_map<const HeldLook *, const Painted *> wanted;
 		for (const Painted &paint : Paints)
-			if (!paint.Settled && paint.Stamp != 0) wanted.emplace(paint.Look, &paint);
+			if (!paint.Settled && paint.Stamp != 0 && means.Find(paint.Asks()) == nullptr &&
+				!Rests(paint.Kind))
+				wanted.emplace(paint.Look, &paint);
+		if (wanted.empty()) return;
 		// One part of each look stands for all of them, and is looked up among the rows
 		// of this frame, which need not be the view's.
 		std::map<std::tuple<uint64_t, uint64_t, uint32_t>, const Painted *> models;
@@ -1384,10 +1406,15 @@ namespace engine::render {
 			);
 			if (found != models.end()) subjects.push_back({found->second->Asks(), found->second->Kind, row});
 		}
-		if (subjects.empty())
-			AskAgain = Count + REST;
-		else
-			means.Draw(state, command, subjects);
+		if (subjects.empty()) {
+			AskAgain = Count + MEANS_REST;
+			return;
+		}
+		for (const SurfaceMeans::Subject &subject : subjects)
+			if (const auto kind = Changing.find(subject.Kind); kind != Changing.end())
+				kind->second.Asked = Count;
+		Done.Asked += subjects.size();
+		means.Draw(state, command, subjects);
 	}
 
 	// --- Lights ---------------------------------------------------------------
