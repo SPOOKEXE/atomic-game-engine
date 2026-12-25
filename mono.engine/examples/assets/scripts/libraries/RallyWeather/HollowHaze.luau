@@ -60,13 +60,14 @@ float Open(vec2 way) {
 	return max(smoothstep(0.95, 1.35, aside), max(smoothstep(2.1, 2.5, along), smoothstep(3.4, 5.0, -along)));
 }
 
-// The rain on the road at speed, 0 to 1: patches drawn out along the car's way that come and go some fifteen times a second.
+// The rain on the road at speed, 0 to 1: small patches that come and go some fifteen times a second.
+// The shutter draws them out; long ones would become pale dashes over the whole road.
 float Shimmer(vec2 way) {
 	vec2 ahead = vec2(-sin(car.z), -cos(car.z)), at = eye.xz + way;
-	at = vec2(dot(at, ahead) * 2.6, dot(at, vec2(-ahead.y, ahead.x)) * 8.5);
+	at = vec2(dot(at, ahead) * 7.0, dot(at, vec2(-ahead.y, ahead.x)) * 10.0);
 	float when = clock * 15.0, on = fract(when);
 	vec2 now = floor(when) * vec2(17.3, 9.1), next = now + vec2(17.3, 9.1);
-	return smoothstep(0.45, 0.95, mix(Noise(at + mod(now, 311.0)), Noise(at + mod(next, 311.0)), on));
+	return smoothstep(0.3, 1.0, mix(Noise(at + mod(now, 311.0)), Noise(at + mod(next, 311.0)), on));
 }
 
 vec4 Pass(PassInput i) {
@@ -84,7 +85,7 @@ vec4 Pass(PassInput i) {
 			hit = Splashes(at, 0.19, pixel, 1.0) + Splashes(at + 7.3, 0.31, pixel, 5.0);
 			hit = min(0.34 * hit * far, 0.56) * rings;
 		}
-		if (rings < 1.0) hit += 0.042 * Shimmer(way.xz) * far * (1.0 - rings);
+		if (rings < 1.0) hit += 0.03 * Shimmer(way.xz) * smoothstep(13.0, 6.0, i.Depth) * (1.0 - rings);
 		hit *= Open(way.xz);
 	}
 	if (i.Depth < CLEAR) return vec4(SKY * 0.92, hit);

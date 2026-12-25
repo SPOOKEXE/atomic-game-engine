@@ -27,11 +27,13 @@ local TRACK_SECONDS = 30
 -- An emitter and the highest rate it is ever asked for.
 type Valve = { Emitter: ParticleEmitter, Most: number }
 
--- What only the rear tyres throw: the front ones' lies hidden behind the car.
+-- What only the rear tyres throw. The front ones have no plume thick enough to hold a sheet: each would stand free on the
+-- road beside the car as a white feather.
 type Rear = {
 	Core: Valve,
 	Jets: Valve,
 	Low: Valve,
+	Splash: Valve,
 	Smoke: Valve,
 	Mud: Valve,
 	Clods: Valve,
@@ -48,7 +50,6 @@ type Trail = {
 	Wake: Part,
 	Plume: Valve,
 	Drops: Valve,
-	Splash: Valve,
 	Rear: Rear?,
 	Last: Vector3?,
 	Lean: { [ParticleEmitter]: number }, -- degrees each emitter's pictures were last turned by, see `Aim`
@@ -138,8 +139,8 @@ local function Sheets(parent: Instance): string
 					local hole = math.noise(x * 2.6, y * 3.4, seed + 8.8)
 					local fine = math.noise(x * 23, y * 3.1, seed + 3.7)
 					-- The further from the tyre, the more of it are streaks.
-					local water = 0.74 + (0.6 + 0.8 * y) * streak + (0.4 + 0.7 * y) * hole + 0.65 * y * fine - 0.42 * y - 0.45 * x * x
-					local ends = math.clamp(y * 14, 0, 1) * math.clamp((1 - y) * 2.2, 0, 1) * math.clamp((1 - math.abs(x)) * 4, 0, 1)
+					local water = 0.74 + (0.6 + 0.5 * y) * streak + (0.4 + 0.4 * y) * hole + 0.4 * y * fine - 0.42 * y - 0.45 * x * x
+					local ends = math.clamp(y * 14, 0, 1) * math.min((1 - y) * 1.5, 1) ^ 2 * math.clamp((1 - math.abs(x)) * 2.2, 0, 1)
 					-- Soft at every tear: cut off hard it would be a rag of cloth.
 					water = math.clamp(water, 0, 1)
 					alpha = water * water * ends
@@ -407,23 +408,24 @@ function Tyres.new(holder: Instance): Tyres
 		drops.Acceleration = Vector3.new(0, -9.8, 0)
 		drops.MaxParticles = 60
 
-		local splash = Sheet(beside, "Splash")
-		splash.Size = Fade(0, 0.2, 0.3, 0.44, 1, 0.85)
-		splash.Transparency = Fade(0, 0.75, 0.12, 0.5, 0.5, 0.68, 1, 1)
-		splash.Lifetime = NumberRange.new(0.14, 0.36)
-		splash.SpreadAngle = Vector2.new(5, 14)
-		splash.MaxParticles = 26
-
 		local only: Rear? = nil
 		if rear then
 			-- What the tread flings up: sheets that rise behind the tyre, tear and fall.
 			local jets = Sheet(above, "Jets")
 			jets.Size = Fade(0, 0.2, 0.3, 0.5, 1, 1.05)
-			jets.Transparency = Fade(0, 0.65, 0.1, 0.36, 0.5, 0.55, 1, 1)
+			jets.Transparency = Fade(0, 0.65, 0.1, 0.36, 0.45, 0.6, 1, 1)
 			jets.Lifetime = NumberRange.new(0.16, 0.4)
 			-- No higher than the plume, or they fly before the wood as loose shreds.
 			jets.SpreadAngle = Vector2.new(6, 7)
 			jets.MaxParticles = 40
+
+			-- What the side of the tyre pushes away, low and faint. It is gone before it leaves the plume.
+			local splash = Sheet(beside, "Splash")
+			splash.Size = Fade(0, 0.24, 0.3, 0.55, 1, 1.05)
+			splash.Transparency = Fade(0, 0.85, 0.15, 0.68, 0.5, 0.8, 1, 1)
+			splash.Lifetime = NumberRange.new(0.12, 0.26)
+			splash.SpreadAngle = Vector2.new(4, 12)
+			splash.MaxParticles = 26
 
 			-- The thick of it, on the road right behind the tread. It stays under the bumper until the car has left it behind.
 			local core = Thrown(wake, "Core")
@@ -486,6 +488,7 @@ function Tyres.new(holder: Instance): Tyres
 			only = {
 				Core = Valve(core, 75),
 				Low = Valve(low, 80),
+				Splash = Valve(splash, 100),
 				Jets = Valve(jets, 125),
 				Smoke = Valve(smoke, 20),
 				Mud = Valve(mud, 280),
@@ -501,7 +504,6 @@ function Tyres.new(holder: Instance): Tyres
 			Wake = wake,
 			Plume = Valve(plume, if rear then 100 else 60),
 			Drops = Valve(drops, 110),
-			Splash = Valve(splash, 90),
 			Rear = only,
 			Last = nil,
 			Lean = {},
@@ -673,7 +675,9 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 		local shoved = if only and hard and free then math.clamp((sliding - 0.15) / 0.45, 0, 1) else 0
 		-- Even a thin film leaves the side of the tyre as a low sheet.
 		local sheet = if hard and thrown > 0 then math.max(pool, shoved, 0.25 + 0.35 * wet) else 0
-		Rate(trail.Splash, trail.Splash.Most * thrown * sheet)
+		if only then
+			Rate(only.Splash, only.Splash.Most * thrown * sheet)
+		end
 
 		-- Water keeps most of the car's speed, or it would be behind the chase camera at once.
 		local along = ahead * (0.7 * pace) - wheel.Frame.LookVector * (0.35 * math.min(spun, 14))
@@ -701,14 +705,14 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 				Aim(trail, only.Core.Emitter, start, up - velocity, 14)
 			end
 		end
-		if sheet > 0 then
+		if only and sheet > 0 then
 			local way = if shoved > pool then side.Unit * 1.5 else out
 			local flat = along + way * (2 + 0.1 * pace) + Vector3.new(0, 0.8 + 0.035 * pace + 1.4 * shoved, 0)
 			-- It leaves the side of the tyre where that meets the road.
 			local foot = wheel.Contact + way * 0.13 + Vector3.new(0, 0.07, 0)
 			trail.Beside.CFrame = CFrame.lookAt(foot, foot + flat)
-			trail.Splash.Emitter.Speed = NumberRange.new(flat.Magnitude * 0.9, flat.Magnitude * 1.08)
-			Aim(trail, trail.Splash.Emitter, foot, flat - velocity, 10)
+			only.Splash.Emitter.Speed = NumberRange.new(flat.Magnitude * 0.9, flat.Magnitude * 1.08)
+			Aim(trail, only.Splash.Emitter, foot, flat - velocity, 10)
 		end
 
 		if only then
