@@ -9,9 +9,9 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 538
+components = 539
 classes = 263
-properties = 5539
+properties = 5540
 enums = 147
 functions = 333
 
@@ -299,7 +299,7 @@ described = false
 ["components"."effects.InterfaceParticles"]
 name = "effects.InterfaceParticles"
 kind = "Data"
-size = 648
+size = 672
 alignment = 8
 trivial = false
 serialisable = true
@@ -335,7 +335,7 @@ described = false
 ["components"."effects.ParticleSystem"]
 name = "effects.ParticleSystem"
 kind = "Data"
-size = 552
+size = 576
 alignment = 8
 trivial = false
 serialisable = true
@@ -395,7 +395,7 @@ described = false
 ["components"."effects.TrailHistory"]
 name = "effects.TrailHistory"
 kind = "Data"
-size = 456
+size = 460
 alignment = 4
 trivial = true
 serialisable = true
@@ -3796,6 +3796,18 @@ alignment = 4
 trivial = true
 serialisable = true
 raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.PlacementCut"]
+name = "scene.PlacementCut"
+kind = "Data"
+size = 4
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
 padded = false
 wire_size = 0
 described = false
@@ -43925,7 +43937,7 @@ name = "RenderPass"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.RenderPass"]
-property_count = 14
+property_count = 15
 
 ["classes"."RenderPass"."properties"."Parent"]
 name = "Parent"
@@ -44035,6 +44047,18 @@ nullable = false
 reads = ["scene.RenderPass"]
 writes = ["scene.RenderPass"]
 enum = "PassStage"
+
+["classes"."RenderPass"."properties"."ScreenFixed"]
+name = "ScreenFixed"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.RenderPass"]
+writes = ["scene.RenderPass"]
 
 ["classes"."RenderPass"."properties"."Scale"]
 name = "Scale"
