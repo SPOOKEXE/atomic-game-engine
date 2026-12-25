@@ -248,9 +248,9 @@ vec4 WaterFoam(
 	float cover = max(max(shore * (1.0 - sheet.Share), crest), max(WakeCover(world.xz), channel.w * 0.8));
 	float foam = FoamOver(clamp(cover * body.Row.Absorption.a, 0.0, 1.0), Carried(world.xz, flow.xz, 2.2));
 	vec3 facing = waveNormal;
-	float open = 1.0;
+	float open = 1.0, heaped = 1.0;
 	if (broken > 0.01) {
-		foam = max(foam, WaterLace(left.yz, clamp(broken * body.Row.Absorption.a, 0.0, 1.0), footprint));
+		foam = max(foam, WaterLace(left.yz, clamp(broken * body.Row.Absorption.a, 0.0, 1.0), footprint, heaped));
 		// A front that tumbles is all lumps, and dark at its foot, under the lip.
 		float tumbles = over.Broken * step(0.0, over.Phase.y);
 		if (tumbles > 0.01 && footprint < 0.6) {
@@ -263,7 +263,7 @@ vec4 WaterFoam(
 		}
 		open = 1.0 - 0.45 * tumbles * (1.0 - smoothstep(-0.9, 0.7, over.Phase.x));
 	}
-	vec3 white = body.Row.Foam.rgb * (view.Row.Ambient.rgb * open + sunlight * max(dot(facing, toSun), 0.0));
+	vec3 white = body.Row.Foam.rgb * heaped * (view.Row.Ambient.rgb * open + sunlight * max(dot(facing, toSun), 0.0));
 	if (flow.w > 0.0) {
 		// Streaks drawn out along the fall, thin enough between them to see
 		// the water behind, and shaded so the sheet is not one flat white.

@@ -15,7 +15,10 @@ const float LACE_WIDE = 0.42, LACE_FINE = 0.15;
 //
 // @param place Metres that move with the water, so that the net does.
 // @param footprint Metres of the surface under one pixel.
-float WaterLace(vec2 place, float cover, float footprint) {
+// @param light The share of the light it sends back: foam is a heap of bubbles, brightest
+// where it is thick, and grey in the dents and toward the edge of a hole.
+float WaterLace(vec2 place, float cover, float footprint, out float light) {
+	light = 1.0;
 	if (cover <= 0.03) return 0.0;
 	// What a pixel cannot show is as white as it is on the whole, and in patches as long as
 	// it can show those.
@@ -36,9 +39,17 @@ float WaterLace(vec2 place, float cover, float footprint) {
 	float net = smoothstep(tears - soft, tears + 1.6 * soft, stands);
 	// Where it is about to tear it is a single layer of bubbles, and one sees through it.
 	net *= mix(0.45, 1.0, smoothstep(0.0, 0.3, stands - tears)) * (0.8 + 0.2 * smoothstep(-0.2, 0.7, fine));
+	float heaped = 0.5 * smoothstep(0.0, 0.8, stands - tears) + 0.25 * smoothstep(-0.4, 0.9, fine) +
+				   0.25 * smoothstep(0.25, 0.75, bent.w);
+	light = mix(0.35 + 0.65 * heaped, 0.8, far);
 	// Bubbles make even the thick of it uneven.
 	net *= 0.8 + 0.2 * mix(RippleNoise(place * 40.0, 0x42554242u).x, 0.7, smoothstep(0.01, 0.05, footprint));
 	return mix(net, whole, far);
+}
+
+float WaterLace(vec2 place, float cover, float footprint) {
+	float light;
+	return WaterLace(place, cover, footprint, light);
 }
 
 #endif

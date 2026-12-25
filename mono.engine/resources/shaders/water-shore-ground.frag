@@ -153,9 +153,10 @@ void main() {
 	vec3 light = SkyAlong(normalize(vec3(ray.x, max(ray.y, 0.004), ray.z))) * mirrors;
 	light += sunlight * SunGlitter(bent, eye, toSun, lit, mix(0.45, 0.16, shines)) * mix(0.25 * wet, 1.0, shines);
 
+	float heaped;
 	float foam = WaterLace(world.xz - drifted, clamp(here.r * body.Row.Absorption.a, 0.0, 1.0),
-		WaterFootprint(distance_, eye)) * 0.92;
-	vec3 white = body.Row.Foam.rgb * (view.Row.Ambient.rgb + sunlight * max(dot(facing, toSun), 0.0));
+		WaterFootprint(distance_, eye), heaped) * 0.92;
+	vec3 white = body.Row.Foam.rgb * heaped * (view.Row.Ambient.rgb + sunlight * max(dot(facing, toSun), 0.0));
 
 	float stays = mix(1.0, WET_LIGHT, wet) * (1.0 - mirrors);
 	light = mix(light, white, foam) * (1.0 - WaterHaze(distance_));
