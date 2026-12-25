@@ -153,14 +153,6 @@ endforeach()
 # `<scene>/<library>`, one pair per line. A script demo with no modules is
 # absent.
 set(scene_libraries
-	Derelict/DerelictAstronaut
-	Derelict/DerelictKit
-	Derelict/DerelictSetBays
-	Derelict/DerelictSetBreach
-	Derelict/DerelictSetExterior
-	Derelict/DerelictSetPassage
-	Derelict/DerelictShow
-	Derelict/DerelictSpace
 	IceThrone/IceThroneKit
 	IceThrone/IceThroneQueen
 	IceThrone/IceThroneRooms
@@ -187,6 +179,14 @@ set(scene_libraries
 	Rally/RallyTrees
 	Rally/RallyVerge
 	Rally/RallyWeather
+	"Space Demo/DerelictAstronaut"
+	"Space Demo/DerelictKit"
+	"Space Demo/DerelictSetBays"
+	"Space Demo/DerelictSetBreach"
+	"Space Demo/DerelictSetExterior"
+	"Space Demo/DerelictSetPassage"
+	"Space Demo/DerelictShow"
+	"Space Demo/DerelictSpace"
 	StressMirrors/MirrorFacets
 	Tuft/TuftCritter
 	Tuft/TuftNature

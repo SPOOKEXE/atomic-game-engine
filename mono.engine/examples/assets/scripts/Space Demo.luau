@@ -1,5 +1,5 @@
 --!strict
--- DERELICT: a film of 78 seconds in 14 shots, made while it runs. An astronaut comes to the
+-- SPACE DEMO: a film of 78 seconds in 14 shots, made while it runs. An astronaut comes to the
 -- ring station KR-209 HALCYON in the tug MOTH 6, and nobody has been there for a long time.
 -- No player has a body or a camera here. It loops.
 --
@@ -8,7 +8,7 @@
 -- - a look for each shot: exposure, grade, bloom, depth of field, fog, shade where things touch
 -- - geometry, textures and lettering made in Luau at load, and no asset from a file
 --
--- Run it with `client --script Derelict.luau`. On a keyboard, right and left step through
+-- Run it with `client --script "Space Demo.luau"`. On a keyboard, right and left step through
 -- the shots, space stops the clock and L keeps the shot in a loop.
 --
 -- Attributes of this script choose what a run shows, so any frame can be made again:

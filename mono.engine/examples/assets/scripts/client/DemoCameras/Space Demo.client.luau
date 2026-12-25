@@ -1,5 +1,5 @@
 --!strict
--- The camera of Derelict.luau and what lies over its picture: bars, black, the title and
+-- The camera of Space Demo.luau and what lies over its picture: bars, black, the title and
 -- film grain. The scene writes on the `DerelictFilm` folder where the camera is and how much
 -- of each thing shows, and nobody who watches steers it. A few keys step and stop the film.
 --
