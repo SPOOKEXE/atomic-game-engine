@@ -207,11 +207,13 @@ namespace engine::render {
 		// Binds the six storage buffers `ray-scene.glsl` declares.
 		void Bind(SDL_GPUComputePass *pass) const;
 
-		// The trees' four buffers, in `Bind`'s order, for passes that lay out
-		// their bindings their own way.
+		// The trees as `BvhNode`s, for passes that walk them their own way: the instances'
+		// nodes and rows, the meshes' nodes and triangles. Only there from the first
+		// `Upload` after `Lends` was set.
 		std::array<SDL_GPUBuffer *, 4> TreeBuffers() const {
-			return {InstanceNodes.Handle, Instances.Handle, MeshNodes.Handle, Triangles.Handle};
+			return {InstanceNodes.Handle, Instances.Handle, PairNodes.Handle, Triangles.Handle};
 		}
+		bool Lends = false;
 
 		void Release(SDL_GPUDevice *device);
 
@@ -656,7 +658,7 @@ namespace engine::render {
 		bool EmittingDirty = true;
 		bool MaterialsDirty = true, LightsDirty = true, CutoutsDirty = true;
 
-		RayBuffer InstanceNodes, Instances, MeshNodes, Triangles, Corners, MaterialRows;
+		RayBuffer InstanceNodes, Instances, MeshNodes, PairNodes, Triangles, Corners, MaterialRows;
 		// What `MaterialRows` and `LightRows` have.
 		SentRows<RayMaterial> SentMaterials;
 		SentRows<RayEmitter> SentLights;

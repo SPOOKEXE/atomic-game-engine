@@ -1,6 +1,6 @@
 // The world's real geometry for rays (R08): the buffers `RayScene` fills and
-// the traversal `GeometryScene::Closest` mirrors term for term, so a ray finds
-// the same hit on either side.
+// a traversal that finds the hit `GeometryScene::Closest` does: the same tests of a
+// triangle and the same choice between two at one distance, over boxes that hold as much.
 //
 // Define RAY_SCENE_BUFFER as the first of its six storage buffer bindings in
 // set 0, and RAY_SCENE_COLOUR as the sampler binding of the colour array, which
@@ -12,10 +12,18 @@ struct RayNode {
 	vec4 Low;  // xyz minimum, w first child or item (bits)
 	vec4 High; // xyz maximum, w item count, 0 for an inner node (bits)
 };
+// `WideNode` in WideNodes.hpp: up to four children, each with a word as `RayWord` makes
+// them and a box whose sides are bytes. A child's side is at `origin + scale * byte`.
+struct RayWide {
+	vec4 Origin; // w the scale along x
+	uvec4 Words; // RAY_NO_CHILD past the last
+	uvec4 Low;	 // the low sides along x, y and z, a byte a child, then the scale along y (bits)
+	uvec4 High;	 // the high sides, then the scale along z (bits)
+};
 // World to mesh space is `dot(Rows[i].xyz, p - Position.xyz) + Rows[i].w`.
 struct RayInstance {
 	vec4 Rows[3];
-	vec4 Position; // w the mesh's first node (bits)
+	vec4 Position; // w twice the mesh's first `RayWide` (bits)
 	uvec4 Where;   // first triangle, first material, mask, a plant's tint
 };
 struct RayTriangle {
@@ -55,7 +63,7 @@ const uint RAY_PLANT = 256u;
 
 layout(set = 0, binding = RAY_SCENE_BUFFER + 0, std430) readonly buffer RayInstanceNodes { RayNode Data[]; } instanceNodes;
 layout(set = 0, binding = RAY_SCENE_BUFFER + 1, std430) readonly buffer RayInstances { RayInstance Data[]; } rayInstances;
-layout(set = 0, binding = RAY_SCENE_BUFFER + 2, std430) readonly buffer RayMeshNodes { RayNode Data[]; } meshNodes;
+layout(set = 0, binding = RAY_SCENE_BUFFER + 2, std430) readonly buffer RayMeshNodes { RayWide Data[]; } meshNodes;
 layout(set = 0, binding = RAY_SCENE_BUFFER + 3, std430) readonly buffer RayTriangles { RayTriangle Data[]; } rayTriangles;
 // xy texture coordinate (bits), z octahedral normal, w paint.
 layout(set = 0, binding = RAY_SCENE_BUFFER + 4, std430) readonly buffer RayCorners { uvec4 Data[]; } rayCorners;
@@ -192,10 +200,38 @@ const int RAY_STACK = 96;
 
 // A leaf holds up to four triangles, `BVH_LEAF_SIZE` in Bvh.hpp, or one instance.
 const uint RAY_COUNT_SHIFT = 29u, RAY_FIRST = (1u << RAY_COUNT_SHIFT) - 1u;
+const uint RAY_NO_CHILD = 0xffffffffu;
+// Further off than any box a ray enters.
+const float RAY_MISSED = 3.4e38;
 
 uint RayWord(RayNode node) {
 	return floatBitsToUint(node.Low.w) | floatBitsToUint(node.High.w) << RAY_COUNT_SHIFT;
 }
+
+// Where a ray enters each child of a node, RAY_MISSED for one it does not or that is not
+// there. `RayBox` for four at once: the scales are powers of two, so the sides come out as
+// `WideNodes.cpp` checked them.
+vec4 RayEnters(RayWide node, vec3 origin, vec3 inverse, float nearest, float farthest) {
+	const uvec4 SHIFTS = uvec4(0u, 8u, 16u, 24u);
+	vec3 scale = vec3(node.Origin.w, uintBitsToFloat(node.Low.w), uintBitsToFloat(node.High.w));
+	vec4 enters = vec4(nearest), leaves = vec4(farthest);
+	for (int axis = 0; axis < 3; ++axis) {
+		precise vec4 low = node.Origin[axis] + scale[axis] * vec4(uvec4(node.Low[axis]) >> SHIFTS & 255u);
+		precise vec4 high = node.Origin[axis] + scale[axis] * vec4(uvec4(node.High[axis]) >> SHIFTS & 255u);
+		precise vec4 t0 = (low - origin[axis]) * inverse[axis], t1 = (high - origin[axis]) * inverse[axis];
+		enters = max(enters, min(t0, t1));
+		leaves = min(leaves, max(t0, t1));
+	}
+	bvec4 meets = lessThanEqual(enters - abs(enters) * 6e-7, leaves + abs(leaves) * 6e-7);
+	return mix(vec4(RAY_MISSED), enters, bvec4(uvec4(meets) & uvec4(notEqual(node.Words, uvec4(RAY_NO_CHILD)))));
+}
+
+// Puts the nearer of two children first.
+#define RAY_IN_ORDER(a, b) \
+	if (enters.b < enters.a) { \
+		enters.a##b = enters.b##a; \
+		words.a##b = words.b##a; \
+	}
 
 // The nearest hit between `nearest` and `farthest`, or any with `any`, among
 // instances sharing a bit of `mask`. At one distance the lower instance wins,
@@ -228,16 +264,25 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 #endif
 		uint first = word & RAY_FIRST, count = word >> RAY_COUNT_SHIFT;
 		bool goesOn = false;
-		if (count == 0u) {
-			RayNode left, right;
-			if (meshBegins < 0) {
-				left = instanceNodes.Data[first];
-				right = instanceNodes.Data[first + 1u];
-			} else {
-				first += root;
-				left = meshNodes.Data[first];
-				right = meshNodes.Data[first + 1u];
+		if (count == 0u && meshBegins >= 0) {
+			RayWide node = meshNodes.Data[root + first];
+			vec4 enters = RayEnters(node, from, over, nearest, hit.Distance);
+			uvec4 words = node.Words;
+			RAY_IN_ORDER(x, y)
+			RAY_IN_ORDER(z, w)
+			RAY_IN_ORDER(x, z)
+			RAY_IN_ORDER(y, w)
+			RAY_IN_ORDER(y, z)
+			// The others wait on the stack, the furthest lowest.
+			for (int child = 3; child > 0; --child) {
+				if (enters[child] >= RAY_MISSED) continue;
+				stack[depth] = words[child];
+				entries[depth++] = enters[child];
 			}
+			word = words.x;
+			goesOn = enters.x < RAY_MISSED;
+		} else if (count == 0u) {
+			RayNode left = instanceNodes.Data[first], right = instanceNodes.Data[first + 1u];
 			float leftEntry, rightEntry;
 			bool hitLeft = RayBox(from, over, left.Low.xyz, left.High.xyz, nearest, hit.Distance, leftEntry);
 			bool hitRight = RayBox(from, over, right.Low.xyz, right.High.xyz, nearest, hit.Distance, rightEntry);
@@ -298,19 +343,16 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 						start[axis] = row.x * offset.x + row.y * offset.y + row.z * offset.z + row.w;
 						along[axis] = row.x * direction.x + row.y * direction.y + row.z * direction.z;
 					}
-					vec3 turned = RayInverse(along);
-					root = floatBitsToUint(instance.Position.w);
-					if (RayBox(start, turned, meshNodes.Data[root].Low.xyz, meshNodes.Data[root].High.xyz, nearest, hit.Distance, entry)) {
-						from = start;
-						over = turned;
-						shear = RayShearOf(along);
-						inside = first;
-						firstRow = instance.Where.x;
-						firstMaterial = instance.Where.y;
-						meshBegins = depth;
-						word = RayWord(meshNodes.Data[root]);
-						goesOn = true;
-					}
+					from = start;
+					over = RayInverse(along);
+					shear = RayShearOf(along);
+					inside = first;
+					root = floatBitsToUint(instance.Position.w) >> 1;
+					firstRow = instance.Where.x;
+					firstMaterial = instance.Where.y;
+					meshBegins = depth;
+					word = 0u;
+					goesOn = true;
 				}
 			}
 		}

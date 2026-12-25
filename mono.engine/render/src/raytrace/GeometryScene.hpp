@@ -28,6 +28,7 @@
 // @tier L12 · client
 
 #include "raytrace/Bvh.hpp"
+#include "raytrace/WideNodes.hpp"
 
 #include <engine/core/types/CFrame.hpp>
 #include <engine/parallel/Tasks.hpp>
@@ -240,6 +241,7 @@ namespace engine::render {
 		std::shared_ptr<const GeometryMesh> Shape;
 		std::shared_ptr<const std::vector<uint32_t>> Order;
 		std::vector<BvhNode> Nodes;
+		std::vector<WideNode> Wide;
 		std::vector<TracedTriangle> Triangles;
 		std::vector<TracedCorner> Corners;
 		float Cost = 0.0f;
@@ -347,6 +349,11 @@ namespace engine::render {
 		const std::vector<BvhNode> &MeshNodes() const {
 			return BottomNodes;
 		}
+		// The same trees for rays, each from half its instance's `FirstNode`, which is even.
+		// They change where `MeshNodes` do.
+		const std::vector<WideNode> &WideNodes() const {
+			return WideRows;
+		}
 		const std::vector<TracedTriangle> &Triangles() const {
 			return TriangleRows;
 		}
@@ -409,6 +416,8 @@ namespace engine::render {
 			// A mesh of the same shape whose tree this one may copy.
 			uint32_t Twin = NO_GEOMETRY;
 			GeometryRange Nodes, Tree;
+			// Where the wide tree of one that is posed takes its boxes from, or empty.
+			std::vector<WideSources> WideFrom;
 			float BuiltCost = 0.0f;
 			uint64_t Revision = 0;
 			bool BuildQueued = false, PoseQueued = false;
@@ -547,6 +556,7 @@ namespace engine::render {
 		float InstanceCost = 0.0f;
 
 		std::vector<BvhNode> TopNodes, BottomNodes;
+		std::vector<WideNode> WideRows;
 		std::vector<TracedInstance> Rows;
 		std::vector<TracedTriangle> TriangleRows;
 		std::vector<TracedCorner> CornerRows;

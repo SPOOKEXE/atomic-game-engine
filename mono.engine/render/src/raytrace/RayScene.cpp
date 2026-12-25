@@ -1612,7 +1612,14 @@ namespace engine::render {
 		};
 		rows(InstanceNodes, Geometry.InstanceNodes(), changes.InstanceNodes);
 		rows(Instances, Geometry.Instances(), changes.Instances);
-		rows(MeshNodes, Geometry.MeshNodes(), changes.MeshNodes);
+		std::vector<GeometryRange> wide = changes.MeshNodes;
+		for (GeometryRange &range : wide) {
+			const uint32_t end = WideRoom(range.First + range.Count);
+			range.First /= 2;
+			range.Count = end - range.First;
+		}
+		rows(MeshNodes, Geometry.WideNodes(), wide);
+		if (Lends) rows(PairNodes, Geometry.MeshNodes(), changes.MeshNodes);
 		rows(Triangles, Geometry.Triangles(), changes.Triangles);
 		rows(Corners, Geometry.Corners(), changes.Triangles, 3);
 		if (MaterialsDirty) {
@@ -1739,7 +1746,14 @@ namespace engine::render {
 
 	void RayScene::Release(SDL_GPUDevice *device) {
 		for (RayBuffer *buffer :
-			 {&InstanceNodes, &Instances, &MeshNodes, &Triangles, &Corners, &MaterialRows, &LightRows}) {
+			 {&InstanceNodes,
+			  &Instances,
+			  &MeshNodes,
+			  &PairNodes,
+			  &Triangles,
+			  &Corners,
+			  &MaterialRows,
+			  &LightRows}) {
 			if (buffer->Handle != nullptr) gpu::ReleaseBuffer(device, buffer->Handle);
 			*buffer = {};
 		}

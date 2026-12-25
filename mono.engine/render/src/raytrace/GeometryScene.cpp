@@ -229,6 +229,11 @@ namespace engine::render {
 					Built.Cost = BvhCost(Built.Nodes);
 					Built.Triangles.resize(Built.Order->size());
 					Built.Corners.resize(Built.Order->size() * 3);
+					Widening.Begin(Built.Nodes);
+				}
+				if (Corners.empty() && Built.Wide.empty()) {
+					if (!Widening.Step(Built.Nodes, work)) return false;
+					Built.Wide = std::move(Widening.Nodes);
 				}
 				const size_t rows = Corners.empty() ? Built.Order->size() : 0;
 				const size_t slice = size_t(std::min<uint64_t>(rows - Row, work / WRITE_COST + 1));
@@ -250,6 +255,7 @@ namespace engine::render {
 		  private:
 			std::vector<glm::vec3> Corners;
 			BvhBuilder Builder;
+			WideBuilder Widening;
 			size_t Row = 0;
 			bool Begun = false;
 		};
@@ -384,6 +390,7 @@ namespace engine::render {
 		std::ranges::copy(built.Triangles, TriangleRows.begin() + mesh.Tree.First);
 		std::ranges::copy(built.Corners, CornerRows.begin() + ptrdiff_t(mesh.Tree.First) * 3);
 		mesh.Nodes = ClaimNodes(built.Nodes);
+		std::ranges::copy(built.Wide, WideRows.begin() + mesh.Nodes.First / 2);
 		Note(Changes.Triangles, mesh.Tree.First, mesh.Tree.Count);
 		Note(Changes.MeshNodes, mesh.Nodes.First, mesh.Nodes.Count);
 		++CameBuilt;
@@ -400,8 +407,13 @@ namespace engine::render {
 	}
 
 	GeometryRange GeometryScene::ClaimNodes(std::span<const BvhNode> nodes) {
-		const GeometryRange claimed{NodeRanges.Claim(uint32_t(nodes.size())), uint32_t(nodes.size())};
-		if (BottomNodes.size() < NodeRanges.End()) BottomNodes.resize(NodeRanges.End());
+		// An even number, so that every tree starts at one and has its `WideNode`s at half of it.
+		const uint32_t count = uint32_t(nodes.size());
+		const GeometryRange claimed{NodeRanges.Claim(WideRoom(count) * 2), count};
+		if (BottomNodes.size() < NodeRanges.End()) {
+			BottomNodes.resize(NodeRanges.End());
+			WideRows.resize(NodeRanges.End() / 2);
+		}
 		std::ranges::copy(nodes, BottomNodes.begin() + claimed.First);
 		return claimed;
 	}
@@ -411,7 +423,9 @@ namespace engine::render {
 		TriangleRows.reserve(rows);
 		CornerRows.reserve(rows * 3);
 		// A tree has about six nodes for every ten triangles.
-		BottomNodes.reserve(size_t(NodeRanges.End()) + size_t(triangles) * 3 / 4);
+		const size_t nodes = size_t(NodeRanges.End()) + size_t(triangles) * 3 / 4;
+		BottomNodes.reserve(nodes);
+		WideRows.reserve(nodes / 2);
 	}
 
 	uint32_t GeometryScene::AddDeforming(uint32_t source) {
@@ -492,9 +506,10 @@ namespace engine::render {
 	}
 
 	void GeometryScene::ReleaseTree(Mesh &mesh) {
-		NodeRanges.Release(mesh.Nodes.First, mesh.Nodes.Count);
+		NodeRanges.Release(mesh.Nodes.First, WideRoom(mesh.Nodes.Count) * 2);
 		TriangleRanges.Release(mesh.Tree.First, mesh.Tree.Count);
 		mesh.Nodes = mesh.Tree = {};
+		mesh.WideFrom = {};
 	}
 
 	void GeometryScene::QueueBuild(uint32_t mesh) {
@@ -688,7 +703,10 @@ namespace engine::render {
 			mesh.PoseQueued = false;
 			std::erase(PoseQueue, index);
 		}
-		if (posed) mesh.BuiltCost = Refit(mesh);
+		if (posed)
+			mesh.BuiltCost = Refit(mesh);
+		else
+			std::ranges::copy(built.Wide, WideRows.begin() + mesh.Nodes.First / 2);
 		Note(Changes.Triangles, mesh.Tree.First, mesh.Tree.Count);
 		Note(Changes.MeshNodes, mesh.Nodes.First, mesh.Nodes.Count);
 		if (!sameGeometry) {
@@ -764,6 +782,23 @@ namespace engine::render {
 			BvhNode &node = nodes[index];
 			if (node.Count == 0) Enclose(node, nodes[node.First], nodes[node.First + 1]);
 			sum += double(BvhBox{node.Minimum, node.Maximum}.Area()) * std::max(node.Count, 1u);
+		}
+		WideNode *const wide = WideRows.data() + mesh.Nodes.First / 2;
+		if (mesh.WideFrom.empty()) {
+			WideBuilder widening;
+			widening.Build(nodes);
+			std::ranges::copy(widening.Nodes, wide);
+			mesh.WideFrom = std::move(widening.Sources);
+		} else {
+			parallel::Jobs::For(
+				mesh.WideFrom.size(),
+				GRAIN / 4,
+				[&](size_t begin, size_t end) {
+					for (size_t index = begin; index < end; ++index)
+						FitWide(wide[index], nodes, mesh.WideFrom[index]);
+				},
+				GRAIN / 2
+			);
 		}
 		const float root = BvhBox{nodes[0].Minimum, nodes[0].Maximum}.Area();
 		return root > 0.0f ? float(sum / root) : 0.0f;
