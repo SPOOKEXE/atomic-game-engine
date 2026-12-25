@@ -25,6 +25,7 @@
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/PipelineCompiler.hpp"
 #include "pipeline/PipelineRecorder.hpp"
+#include "pipeline/ShaderBuild.hpp"
 #include "pipeline/TargetPipelines.hpp"
 #include "portal/CaptureAtlas.hpp"
 #include "portal/PortalCaptureTreeImport.hpp"
@@ -903,6 +904,10 @@ namespace engine::render {
 		};
 		std::unordered_map<uint64_t, PassVariant> PassPipelines;
 		void ReleasePass(PassVariant &variant);
+		// As `DescribeVariant` and `InstallVariant`, for a pass that is drawn.
+		std::optional<ShaderBuild>
+		DescribePass(PassVariant &variant, const core::Name &name, std::span<const uint32_t> spirv);
+		bool InstallPass(Renderer &renderer, uint64_t key, PassVariant &variant, ShaderBuild &build);
 		std::unordered_map<uint64_t, assets::ContentHash> PassRefusals;
 		std::array<scene::ResolvedPass, scene::MAX_RENDER_PASSES> Passes{};
 		size_t PassCount = 0;
@@ -1552,7 +1557,6 @@ namespace engine::render {
 		// not grow a second way to describe a frame here in the meantime.
 		struct ShaderVariant {
 			assets::ContentHash CodeHash;
-			SDL_GPUShader *Fragment = nullptr;
 			TargetPipeline Opaque;
 			TargetPipeline Transparent;
 			TargetPipeline HdrOpaque;
@@ -1563,16 +1567,14 @@ namespace engine::render {
 			TargetPipeline PackedHdrTransparent;
 			// A surface's own G-buffer draw; null for a whole program, which is
 			// drawn lit ahead of the pass.
-			SDL_GPUShader *GBufferFragment = nullptr;
 			TargetPipeline GBuffer;
 			TargetPipeline PackedGBuffer;
-			// A surface with a `Vertex` hook: its own vertex stages, in
-			// `VertexStage` order, and shadow pipelines that move with it.
-			std::array<SDL_GPUShader *, 4> Vertex{};
+			// A surface with a `Vertex` hook has shadow pipelines that move with it.
+			bool Moves = false;
 			TargetPipeline Shadow;
 			TargetPipeline PackedShadow;
 			bool Deformed() const {
-				return Vertex[0] != nullptr;
+				return Moves;
 			}
 			// Which authored texture slots are arrays; see `MaterialArraySlots`.
 			uint8_t ArraySlots = 0;
@@ -4066,24 +4068,32 @@ namespace engine::render {
 			TargetFormats formats
 		);
 
-		// Builds the display and HDR pipelines a named fragment shader draws through.
-		//
-		// Replaces whatever was registered under the name, releasing it first.
-		//
-		// @param name  What a material names it.
-		// @param spirv The module. Must declare the sampler and uniform slots
-		//              `opaque.frag` does - see `Renderer::AddShader`.
-		// @return `false` when the shader or either pipeline could not be built.
-		// Frees a variant's own vertex stages and shadow pipelines.
+		// Frees a variant's pipelines.
 		void ReleaseVariant(ShaderVariant &variant);
 
-		bool AddShaderVariant(
+		// Describes the display and HDR pipelines a named fragment shader draws
+		// through, for `ShaderBuild::RunAll` to build.
+		//
+		// @param variant  Where the pipelines go. Has to stay put until it is installed,
+		//                 and so do the words.
+		// @param name     What a material names it.
+		// @param spirv    The module. Must declare the sampler and uniform slots
+		//                 `opaque.frag` does - see `Renderer::AddShader`.
+		// @param material Whether to admit its samplers by name too.
+		// @return Nothing when the shader cannot be built at all.
+		std::optional<ShaderBuild> DescribeVariant(
+			ShaderVariant &variant,
 			const core::Name &name,
 			std::span<const uint32_t> spirv,
-			core::Name owner,
-			std::span<const uint32_t> gbuffer = {},
-			std::span<const std::vector<uint32_t>> vertex = {}
+			std::span<const uint32_t> gbuffer,
+			std::span<const std::vector<uint32_t>> vertex,
+			bool material
 		);
+
+		// Replaces whatever is registered under the key with a build that has run.
+		//
+		// @return `false` when any of it was refused, and what was held stays.
+		bool InstallVariant(Renderer &renderer, uint64_t key, ShaderVariant &variant, ShaderBuild &build);
 
 		// Releases one variant's shader and pipelines.
 		void DropShaderVariant(const core::Name &name, core::Name owner);

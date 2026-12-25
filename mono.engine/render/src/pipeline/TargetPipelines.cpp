@@ -51,37 +51,40 @@ namespace engine::render {
 	TargetPipeline
 	TargetPipelines::Create(const SDL_GPUGraphicsPipelineCreateInfo &info, TargetFormats formats) {
 		std::array<SDL_GPUColorTargetDescription, MAXIMUM_TARGET_COLOURS> targets;
-		const SDL_GPUGraphicsPipelineCreateInfo stored = Retarget(info, formats, targets);
-		return Keep(SDL_CreateGPUGraphicsPipeline(Device, &stored), stored);
+		PipelineRecipe recipe(Retarget(info, formats, targets));
+		SDL_GPUGraphicsPipeline *const built = SDL_CreateGPUGraphicsPipeline(Device, &recipe.Info);
+		return Keep(built, std::move(recipe));
 	}
 
-	TargetPipeline
-	TargetPipelines::Keep(SDL_GPUGraphicsPipeline *built, const SDL_GPUGraphicsPipelineCreateInfo &info) {
-		if (built == nullptr) return {};
-		Recipe &recipe = Recipes[built];
-		recipe.Info = info;
+	PipelineRecipe::PipelineRecipe(const SDL_GPUGraphicsPipelineCreateInfo &info) : Info(info) {
 		const auto &vertex = info.vertex_input_state;
 		const auto &targets = info.target_info;
 		if (vertex.num_vertex_buffers != 0)
-			recipe.Buffers.assign(
+			Buffers.assign(
 				vertex.vertex_buffer_descriptions,
 				vertex.vertex_buffer_descriptions + vertex.num_vertex_buffers
 			);
 		if (vertex.num_vertex_attributes != 0)
-			recipe.Attributes.assign(
+			Attributes.assign(
 				vertex.vertex_attributes, vertex.vertex_attributes + vertex.num_vertex_attributes
 			);
 		if (targets.num_color_targets != 0)
-			recipe.Targets.assign(
+			Targets.assign(
 				targets.color_target_descriptions,
 				targets.color_target_descriptions + targets.num_color_targets
 			);
-		recipe.Info.vertex_input_state.vertex_buffer_descriptions = recipe.Buffers.data();
-		recipe.Info.vertex_input_state.vertex_attributes = recipe.Attributes.data();
-		recipe.Info.target_info.color_target_descriptions = recipe.Targets.data();
-		++Shaders[info.vertex_shader].Recipes;
-		++Shaders[info.fragment_shader].Recipes;
-		return {built, TargetFormatsOf(info)};
+		Info.vertex_input_state.vertex_buffer_descriptions = Buffers.data();
+		Info.vertex_input_state.vertex_attributes = Attributes.data();
+		Info.target_info.color_target_descriptions = Targets.data();
+	}
+
+	TargetPipeline TargetPipelines::Keep(SDL_GPUGraphicsPipeline *built, PipelineRecipe &&recipe) {
+		if (built == nullptr) return {};
+		++Shaders[recipe.Info.vertex_shader].Recipes;
+		++Shaders[recipe.Info.fragment_shader].Recipes;
+		const TargetFormats formats = TargetFormatsOf(recipe.Info);
+		Recipes[built] = std::move(recipe);
+		return {built, formats};
 	}
 
 	void TargetPipelines::Release(TargetPipeline &pipeline) {
@@ -112,7 +115,7 @@ namespace engine::render {
 	SDL_GPUGraphicsPipeline *TargetPipelines::Twin(SDL_GPUGraphicsPipeline *pipeline, TargetFormats formats) {
 		const auto found = Recipes.find(pipeline);
 		if (found == Recipes.end()) return pipeline;
-		Recipe &recipe = found->second;
+		PipelineRecipe &recipe = found->second;
 		for (const auto &[known, twin] : recipe.Twins)
 			if (known == formats) return twin;
 
@@ -130,7 +133,7 @@ namespace engine::render {
 		return twin;
 	}
 
-	void TargetPipelines::Drop(SDL_GPUGraphicsPipeline *pipeline, const Recipe &recipe) {
+	void TargetPipelines::Drop(SDL_GPUGraphicsPipeline *pipeline, const PipelineRecipe &recipe) {
 		for (const auto &[formats, twin] : recipe.Twins)
 			if (twin != pipeline) SDL_ReleaseGPUGraphicsPipeline(Device, twin);
 		SDL_ReleaseGPUGraphicsPipeline(Device, pipeline);

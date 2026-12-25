@@ -10,7 +10,7 @@
 // is released.
 //
 // Used only by the thread that owns the renderer. `Keep` takes a pipeline another
-// thread built.
+// thread built from a `PipelineRecipe`.
 
 #include <SDL3/SDL_gpu.h>
 
@@ -70,6 +70,22 @@ namespace engine::render {
 		}
 	};
 
+	// A pipeline's description with the arrays it points at, so it can be kept, or
+	// built by another thread. Moves, because a copy would point into the original.
+	struct PipelineRecipe {
+		PipelineRecipe() = default;
+		explicit PipelineRecipe(const SDL_GPUGraphicsPipelineCreateInfo &info);
+		PipelineRecipe(PipelineRecipe &&) = default;
+		PipelineRecipe &operator=(PipelineRecipe &&) = default;
+
+		SDL_GPUGraphicsPipelineCreateInfo Info{};
+		std::vector<SDL_GPUVertexBufferDescription> Buffers;
+		std::vector<SDL_GPUVertexAttribute> Attributes;
+		std::vector<SDL_GPUColorTargetDescription> Targets;
+		// The same recipe built for other formats.
+		std::vector<std::pair<TargetFormats, SDL_GPUGraphicsPipeline *>> Twins;
+	};
+
 	class TargetPipelines {
 	  public:
 		TargetPipelines() = default;
@@ -93,8 +109,8 @@ namespace engine::render {
 		// ones `info` states, so a pipeline made on demand is built once.
 		TargetPipeline Create(const SDL_GPUGraphicsPipelineCreateInfo &info, TargetFormats formats);
 
-		// Keeps the recipe of a pipeline that was built from `info` elsewhere.
-		TargetPipeline Keep(SDL_GPUGraphicsPipeline *built, const SDL_GPUGraphicsPipelineCreateInfo &info);
+		// Keeps a pipeline that was built from `recipe` elsewhere.
+		TargetPipeline Keep(SDL_GPUGraphicsPipeline *built, PipelineRecipe &&recipe);
 
 		// Releases a pipeline, its recipe and every twin, and leaves it null.
 		void Release(TargetPipeline &pipeline);
@@ -133,13 +149,6 @@ namespace engine::render {
 		void Close();
 
 	  private:
-		struct Recipe {
-			SDL_GPUGraphicsPipelineCreateInfo Info{};
-			std::vector<SDL_GPUVertexBufferDescription> Buffers;
-			std::vector<SDL_GPUVertexAttribute> Attributes;
-			std::vector<SDL_GPUColorTargetDescription> Targets;
-			std::vector<std::pair<TargetFormats, SDL_GPUGraphicsPipeline *>> Twins;
-		};
 		struct Shader {
 			uint32_t Recipes = 0;
 			// Its owner is done with it and the last recipe releases it.
@@ -147,11 +156,11 @@ namespace engine::render {
 		};
 
 		SDL_GPUGraphicsPipeline *Twin(SDL_GPUGraphicsPipeline *pipeline, TargetFormats formats);
-		void Drop(SDL_GPUGraphicsPipeline *pipeline, const Recipe &recipe);
+		void Drop(SDL_GPUGraphicsPipeline *pipeline, const PipelineRecipe &recipe);
 		void DropShader(SDL_GPUShader *shader);
 
 		SDL_GPUDevice *Device = nullptr;
-		std::unordered_map<SDL_GPUGraphicsPipeline *, Recipe> Recipes;
+		std::unordered_map<SDL_GPUGraphicsPipeline *, PipelineRecipe> Recipes;
 		std::unordered_map<SDL_GPUShader *, Shader> Shaders;
 	};
 }

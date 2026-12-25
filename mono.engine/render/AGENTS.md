@@ -52,6 +52,9 @@ The renderer runs a world's compiled pipeline document through
 - A node whose recipe keeps other formats than its ports state needs a case in
   `TwinsOf` (`WarmPipelines.cpp`), or its first frame builds a pipeline while it
   draws.
+- The shaders one frame brings are built in one batch, `ShaderBuild::RunAll`.
+  Describe first, install after: a pipeline made on its own in between is one more
+  driver compile the frame waits for.
 - A node that paints over an image another node finished asks `OverpaintIdle`.
   An idle one records nothing and does not count as drawing.
 
