@@ -1366,9 +1366,7 @@ namespace engine::render {
 		info.width = width;
 		info.height = height;
 		info.layer_count_or_depth = static_cast<Uint32>(layers.size());
-		info.num_levels = 1;
-		for (uint32_t side = std::max(width, height); side > 1; side /= 2)
-			++info.num_levels;
+		info.num_levels = GeneratedLevels(width, height);
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 		SDL_GPUTexture *texture = gpu::CreateTexture(Device, &info);
 		if (texture == nullptr) return nullptr;

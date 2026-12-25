@@ -5,6 +5,8 @@
 #include <engine/assets/Texture.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/imagegraph/Document.hpp>
+#include <engine/render/compute/ImageGraph.hpp>
 #include <engine/render/resources/EditableImages.hpp>
 #include <engine/render/resources/TextureStreaming.hpp>
 #include <engine/scene/Registration.hpp>
@@ -15,6 +17,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -275,4 +281,158 @@ TEST_CASE(
 		resident += there(content);
 	INFO(resident << " of " << shown.size() << " images are still on the device");
 	CHECK(resident <= LONG);
+}
+
+TEST_CASE("a picture made while the engine runs is averaged from afar", "[render][gpu][editable-levels]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	render::Renderer &renderer = fixture.Render;
+	// Twice as wide as high, where a chain counted from the long side has a level nothing fills.
+	constexpr uint32_t WIDTH = 64, HEIGHT = 32;
+	constexpr size_t CHAIN = 4 * (64 * 32 + 32 * 16 + 16 * 8 + 8 * 4 + 4 * 2 + 2 * 1);
+	const core::Name owner("editable:levels");
+
+	auto *const device = static_cast<SDL_GPUDevice *>(renderer.Backend().Device);
+	// One level of a picture, at the size it has.
+	const auto level = [&](core::Name name, uint32_t index) {
+		const uint32_t width = WIDTH >> index, height = HEIGHT >> index;
+		SDL_GPUTextureCreateInfo info{};
+		info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+		info.width = width;
+		info.height = height;
+		info.layer_count_or_depth = info.num_levels = 1;
+		SDL_GPUTexture *const copy = SDL_CreateGPUTexture(device, &info);
+		REQUIRE(copy != nullptr);
+		SDL_GPUBlitInfo blit{};
+		blit.source.texture = static_cast<SDL_GPUTexture *>(renderer.TextureHandle(name, owner));
+		blit.source.mip_level = index;
+		blit.source.w = blit.destination.w = width;
+		blit.source.h = blit.destination.h = height;
+		blit.destination.texture = copy;
+		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(device);
+		REQUIRE(command != nullptr);
+		SDL_BlitGPUTexture(command, &blit);
+		REQUIRE(SDL_SubmitGPUCommandBuffer(command));
+		auto image = render::test::CaptureTexture(
+			renderer, copy, name, width, height, render::test::ImageFormat::Rgba8Unorm
+		);
+		SDL_ReleaseGPUTexture(device, copy);
+		return image;
+	};
+	// The largest step between a level and the mean of what it covers in the picture.
+	const auto worst = [&](core::Name name, uint32_t index) {
+		const auto whole = level(name, 0), small = level(name, index);
+		const uint32_t side = 1u << index;
+		double step = 0;
+		for (uint32_t y = 0; y < HEIGHT >> index; ++y)
+			for (uint32_t x = 0; x < WIDTH >> index; ++x)
+				for (uint32_t channel = 0; channel < 4; ++channel) {
+					double sum = 0;
+					for (uint32_t row = y * side; row < (y + 1) * side; ++row)
+						for (uint32_t column = x * side; column < (x + 1) * side; ++column)
+							sum += std::to_integer<int>(
+								whole.Bytes[row * whole.RowStrideBytes + column * 4 + channel]
+							);
+					const int seen =
+						std::to_integer<int>(small.Bytes[y * small.RowStrideBytes + x * 4 + channel]);
+					step = std::max(step, std::abs(sum / (side * side) - seen));
+				}
+		return step;
+	};
+	const auto steady = [&](core::Name name) {
+		// Each level may round by half a step. The last one is where the short side is one pixel.
+		CHECK(worst(name, 3) <= 3.0);
+		CHECK(worst(name, 5) <= 3.0);
+	};
+	// Pixels that share nothing with their neighbours.
+	const auto noise = [](uint32_t seed, uint8_t least) {
+		std::vector<uint8_t> pixels(size_t{WIDTH} * HEIGHT * 4);
+		for (uint8_t &value : pixels) {
+			seed = seed * 1664525u + 1013904223u;
+			value = static_cast<uint8_t>(least + (seed >> 24) % 128);
+		}
+		return pixels;
+	};
+
+	{
+		INFO("an EditableImage, and the same one drawn anew");
+		ecs::Store store("editable.levels");
+		const ecs::Entity entity = store.CreateInstance(scene::EditableImageClass(), "image");
+		EditableImage image;
+		image.Width = WIDTH;
+		image.Height = HEIGHT;
+		image.Pixels = noise(1, 0);
+		store.Set(entity, image);
+		const core::Name name = scene::EditableImageContentName(store, entity);
+		render::EditableImageUploader uploader;
+		const size_t before = render::TextureBytes(renderer);
+		REQUIRE(uploader.Refresh(store, renderer, owner) == 1);
+		CHECK(render::TextureBytes(renderer) - before == CHAIN);
+		steady(name);
+		auto *edited = store.GetMutable<EditableImage>(entity);
+		REQUIRE(edited != nullptr);
+		edited->Pixels = noise(2, 127);
+		edited->Revision++;
+		REQUIRE(uploader.Refresh(store, renderer, owner) == 1);
+		CHECK(render::TextureBytes(renderer) - before == CHAIN);
+		steady(name);
+	}
+	{
+		INFO("a picture that is refilled in place, such as a video");
+		const core::Name name("levels.refill");
+		assets::TextureData shape;
+		shape.Width = WIDTH;
+		shape.Height = HEIGHT;
+		shape.Format = assets::TextureFormat::RGBA8_LINEAR;
+		REQUIRE(
+			renderer.RefillTexture(name, shape, std::as_bytes(std::span<const uint8_t>(noise(3, 0))), owner)
+		);
+		void *const handle = renderer.TextureHandle(name, owner);
+		steady(name);
+		REQUIRE(
+			renderer.RefillTexture(name, shape, std::as_bytes(std::span<const uint8_t>(noise(4, 127))), owner)
+		);
+		CHECK(renderer.TextureHandle(name, owner) == handle);
+		steady(name);
+	}
+	{
+		INFO("an ImageGraph output that keeps one channel, and one that keeps four");
+		const imagegraph::Node grey{
+			"grey", imagegraph::Noise{WIDTH, HEIGHT, imagegraph::NoiseType::Value, 24, 1, 2, 0.5, 9}, {}, {}
+		};
+		const imagegraph::Node other{
+			"other", imagegraph::Noise{WIDTH, HEIGHT, imagegraph::NoiseType::Value, 19, 1, 2, 0.5, 4}, {}, {}
+		};
+		const imagegraph::Node mixed{
+			"mixed", imagegraph::Channels{{{{0, 0}, {1, 0}, {-1, 0}, {-2, 0}}}}, {"grey", "other"}, {}
+		};
+		const std::array documents{
+			imagegraph::Document{
+				.Nodes = {grey},
+				.Outputs = {{"main", "grey", imagegraph::OutputSpace::Linear}},
+				.Parameters = {},
+				.Bindings = {}
+			},
+			imagegraph::Document{
+				.Nodes = {grey, other, mixed},
+				.Outputs = {{"main", "mixed", imagegraph::OutputSpace::Linear}},
+				.Parameters = {},
+				.Bindings = {}
+			}
+		};
+		for (const auto &document : documents) {
+			const core::Name graph(document.Outputs[0].Node), name("levels." + document.Outputs[0].Node);
+			INFO("output " << name.Text());
+			imagegraph::Diagnostic diagnostic;
+			REQUIRE(render::SetImageGraph(renderer, owner, graph, document, {}, diagnostic));
+			REQUIRE(
+				render::EvaluateImageGraph(renderer, owner, graph, "main", name, diagnostic) ==
+				render::ImageGraphEvaluation::Updated
+			);
+			steady(name);
+		}
+	}
 }

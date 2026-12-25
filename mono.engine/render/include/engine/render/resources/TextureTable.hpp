@@ -288,7 +288,8 @@ namespace engine::render {
 		// does, without first copying them into a `TextureData`. The editable
 		// image path uses it: a 4096-square image is 64 MiB a copy. The pixels
 		// may change again soon, so they are stored as `shape` says without
-		// looking for repeated channels.
+		// looking for repeated channels. The device makes the smaller levels, so
+		// the picture is steady from afar, and they count against the capacity.
 		//
 		// @param shape  Width, height and format, with empty `Pixels` and `Mips`
 		//               and no flipbook. Anything else is refused.
@@ -707,9 +708,9 @@ namespace engine::render {
 		// pitch wrong and only one of them under test.
 		//
 		// Every level the image carries is uploaded. A texture baked without a
-		// chain gets one level and draws exactly as it did before - **this never
-		// builds levels of its own**, because the box filter that would do it
-		// lives in `Engine::bake`, which nothing a shipped game links may link.
+		// chain gets one level: its publisher may have left the chain out on
+		// purpose. A picture made while the engine runs has no publisher, so
+		// `AddBorrowed` asks for `filledLevels`, which the device makes from the first.
 		//
 		// @param image  The shape and the mip levels. Assumed valid; callers check.
 		// @param base   The base level's pixels: `image.Pixels`, or a borrowed span.
@@ -718,23 +719,26 @@ namespace engine::render {
 		// @param bytes  Set to what the upload cost in device memory.
 		// @return The texture, or null.
 		// `firstLevel` uploads the chain from that level down, as a smaller texture.
+		// `filledLevels` above one is for an image of one level.
 		SDL_GPUTexture *Upload(
 			const assets::TextureData &image,
 			std::span<const std::byte> base,
 			const ChannelStorage &storage,
 			std::string_view label,
 			size_t &bytes,
-			uint32_t firstLevel = 0
+			uint32_t firstLevel = 0,
+			uint32_t filledLevels = 1
 		);
 
-		// The body of `Add` and `AddBorrowed`; `base` is the base level's pixels and
-		// `layout` what is known about its channels.
+		// The body of `Add` and `AddBorrowed`; `base` is the base level's pixels,
+		// `layout` what is known about its channels and `filledLevels` as in `Upload`.
 		bool AddFrom(
 			const core::Name &name,
 			const assets::TextureData &image,
 			std::span<const std::byte> base,
 			const core::ChannelLayout &layout,
-			core::Name owner
+			core::Name owner,
+			uint32_t filledLevels = 1
 		);
 
 		// One entry from an upload and the image it came from. See the body.

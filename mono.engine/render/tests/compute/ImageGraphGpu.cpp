@@ -1115,8 +1115,13 @@ TEST_CASE(
 		const auto before = render::ImageGraphProfile(fixture.Render).AllocatedBytes;
 		void *const narrow = cook(grey);
 		// No other graph here has this size, so the blur's rows are new too. Three byte images, the blur's
-		// 16-bit rows and a 16-bit linear copy of the sRGB output.
-		CHECK(render::ImageGraphProfile(fixture.Render).AllocatedBytes - before == PIXELS * (3 + 2 + 2));
+		// 16-bit rows and a 16-bit linear copy of the sRGB output with all its levels.
+		size_t levels = 0;
+		for (size_t side = 40; side > 0; side /= 2)
+			levels += side * side;
+		CHECK(
+			render::ImageGraphProfile(fixture.Render).AllocatedBytes - before == PIXELS * (3 + 2) + levels * 2
+		);
 		void *const full = cook(colour);
 		CHECK(full != narrow);
 		CHECK(cook(grey) == full);
@@ -1468,11 +1473,11 @@ TEST_CASE(
 			Settle(fixture.Render, owner, graph, "normal", normal, diagnostic, calls) ==
 			render::ImageGraphEvaluation::Updated
 		);
-		// Only the two outputs stay resident.
-		CHECK(
-			render::ImageGraphProfile(fixture.Render).ResidentBytes - before.ResidentBytes ==
-			size_t(256) * 256 * 4 * 2
-		);
+		// Only the two outputs stay resident, each with all its levels.
+		size_t chain = 0;
+		for (size_t side = 256; side > 0; side /= 2)
+			chain += side * side * 4;
+		CHECK(render::ImageGraphProfile(fixture.Render).ResidentBytes - before.ResidentBytes == chain * 2);
 		CHECK(
 			render::EvaluateImageGraph(fixture.Render, owner, graph, "normal", normal, diagnostic) ==
 			render::ImageGraphEvaluation::Reused

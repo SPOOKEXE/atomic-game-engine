@@ -371,7 +371,8 @@ namespace engine::render {
 			description.usage = usage;
 			description.width = image.Extent.Width;
 			description.height = image.Extent.Height;
-			description.layer_count_or_depth = description.num_levels = 1;
+			description.layer_count_or_depth = 1;
+			description.num_levels = image.Levels;
 			description.sample_count = SDL_GPU_SAMPLECOUNT_1;
 			SDL_GPUTexture *texture = gpu::CreateTexture(device, &description, image.Storage.Layout);
 			if (texture) {
@@ -433,10 +434,14 @@ namespace engine::render {
 			const size_t slot = FormatSlot(formats, narrow.Format);
 			return slot < Count && usable[slot] ? narrow : StoreChannels(full, {});
 		}
-		ImageGraphGpuImage Image(const imagegraph::ImageExtent &extent, const ChannelStorage &storage) {
+		ImageGraphGpuImage
+		Image(const imagegraph::ImageExtent &extent, const ChannelStorage &storage, uint32_t levels = 1) {
 			return {
-				{extent.Width, extent.Height, size_t(extent.Width) * extent.Height * storage.BytesPerPixel},
-				storage
+				{extent.Width,
+				 extent.Height,
+				 static_cast<size_t>(storage.ChainBytes(extent.Width, extent.Height, levels))},
+				storage,
+				levels
 			};
 		}
 		// What a node's result needs. `full` is BYTE_FORMAT or WIDE_FORMAT.
@@ -455,7 +460,11 @@ namespace engine::render {
 			SDL_GPUTextureFormat full,
 			const core::ChannelLayout &layout
 		) {
-			return Image(extent, Stored(PUBLICATIONS, state.Drawable, full, layout));
+			return Image(
+				extent,
+				Stored(PUBLICATIONS, state.Drawable, full, layout),
+				GeneratedLevels(extent.Width, extent.Height)
+			);
 		}
 		// The row pass behind a blur: the blurred image's channels, always wide.
 		ImageGraphGpuImage ScratchImage(const ImageGraphGpuState &state, const ImageGraphGpuImage &output) {
@@ -484,7 +493,8 @@ namespace engine::render {
 			return space == imagegraph::OutputSpace::SRGB ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB
 														  : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 		}
-		// Puts a finished image into its publication. `full` is the output's PublicationFormat.
+		// Puts a finished image into its publication and fills the smaller levels. `full` is the output's
+		// PublicationFormat.
 		bool Publish(
 			SDL_GPUCommandBuffer *command,
 			const ImageGraphGpuState &state,
@@ -496,25 +506,29 @@ namespace engine::render {
 			SDL_GPUTextureFormat full
 		) {
 			const bool decode = full == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
-			if (decode || stored.Storage != published.Storage)
-				return RecordImageGraphPublication(
-					command,
-					state.Publish[FormatSlot(PUBLICATIONS, published.Storage.Format)],
-					sampler,
-					source,
-					target,
-					decode,
-					{.Stored = published.Storage.Selection()}
+			if (decode || stored.Storage != published.Storage) {
+				if (!RecordImageGraphPublication(
+						command,
+						state.Publish[FormatSlot(PUBLICATIONS, published.Storage.Format)],
+						sampler,
+						source,
+						target,
+						decode,
+						{.Stored = published.Storage.Selection()}
+					))
+					return false;
+			} else {
+				auto *pass = SDL_BeginGPUCopyPass(command);
+				if (!pass) return false;
+				SDL_GPUTextureLocation from{}, to{};
+				from.texture = source;
+				to.texture = target;
+				SDL_CopyGPUTextureToTexture(
+					pass, &from, &to, published.Extent.Width, published.Extent.Height, 1, false
 				);
-			auto *pass = SDL_BeginGPUCopyPass(command);
-			if (!pass) return false;
-			SDL_GPUTextureLocation from{}, to{};
-			from.texture = source;
-			to.texture = target;
-			SDL_CopyGPUTextureToTexture(
-				pass, &from, &to, published.Extent.Width, published.Extent.Height, 1, false
-			);
-			SDL_EndGPUCopyPass(pass);
+				SDL_EndGPUCopyPass(pass);
+			}
+			if (published.Levels > 1) SDL_GenerateMipmapsForGPUTexture(command, target);
 			return true;
 		}
 		void

@@ -12,6 +12,8 @@
 
 #include <SDL3/SDL_gpu.h>
 
+#include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -34,6 +36,14 @@ namespace engine::render {
 			return uint64_t{width} * height * BytesPerPixel;
 		}
 
+		// What the first `levels` levels take together.
+		uint64_t ChainBytes(uint32_t width, uint32_t height, uint32_t levels) const {
+			uint64_t bytes = 0;
+			for (uint32_t level = 0; level < levels; ++level)
+				bytes += LevelBytes(assets::MipExtent(width, level), assets::MipExtent(height, level));
+			return bytes;
+		}
+
 		bool operator==(const ChannelStorage &) const = default;
 
 		// Whether the sampler's view needs no remapping.
@@ -50,6 +60,13 @@ namespace engine::render {
 			return packed;
 		}
 	};
+
+	// How many levels `SDL_GenerateMipmapsForGPUTexture` fills. It halves both sides without
+	// stopping at one, so past the level where the short side is one it writes nothing, and a
+	// sampler would read what the memory held before.
+	inline uint32_t GeneratedLevels(uint32_t width, uint32_t height) {
+		return std::max(1u, static_cast<uint32_t>(std::bit_width(std::min(width, height))));
+	}
 
 	// The smallest storage for an image of `layout` that would otherwise use `full`.
 	//

@@ -232,7 +232,8 @@ namespace engine::render {
 		const ChannelStorage &storage,
 		std::string_view label,
 		size_t &bytes,
-		uint32_t firstLevel
+		uint32_t firstLevel,
+		uint32_t filledLevels
 	) {
 		ENGINE_PROFILE_CAT("texture upload", core::ProfileCategory::Assets);
 		const auto uploadSize = UploadedByteCount(image, storage);
@@ -263,7 +264,8 @@ namespace engine::render {
 		info.width = assets::MipExtent(image.Width, firstLevel);
 		info.height = assets::MipExtent(image.Height, firstLevel);
 		info.layer_count_or_depth = 1;
-		info.num_levels = levels;
+		info.num_levels = std::max(levels, filledLevels);
+		if (filledLevels > 1) info.usage |= SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 
 		SDL_GPUTexture *texture = gpu::CreateTexture(Device, &info, storage.Layout);
@@ -340,10 +342,13 @@ namespace engine::render {
 		}
 
 		SDL_EndGPUCopyPass(copy);
+		if (filledLevels > 1) SDL_GenerateMipmapsForGPUTexture(command, texture);
 		SDL_SubmitGPUCommandBuffer(command);
 		gpu::ReleaseTransferBuffer(Device, transfer);
 
-		bytes = uploadBytes;
+		bytes = filledLevels > 1
+					? static_cast<size_t>(storage.ChainBytes(image.Width, image.Height, filledLevels))
+					: uploadBytes;
 		return texture;
 	}
 
@@ -468,7 +473,11 @@ namespace engine::render {
 			shape.FlipbookFrames != 0 || !shape.FlipbookFrameDurations.empty() ||
 			uint64_t(shape.Width) * shape.Height * stride != pixels.size())
 			return false;
-		return AddFrom(name, shape, pixels, {}, owner);
+		const auto storage = detail::DeviceStorageFor(Device, shape.Format, {});
+		if (!storage) return false;
+		return AddFrom(
+			name, shape, pixels, {}, owner, detail::FilledLevels(Device, *storage, shape.Width, shape.Height)
+		);
 	}
 
 	bool TextureTable::Refill(
@@ -482,10 +491,13 @@ namespace engine::render {
 		const auto storage = detail::TextureStorageFor(shape.Format);
 		const size_t bytes =
 			storage ? size_t(shape.Width) * shape.Height * storage->BytesPerPixel : size_t{0};
+		const uint32_t levels = Device != nullptr && storage
+									? detail::FilledLevels(Device, *storage, shape.Width, shape.Height)
+									: 1;
 		if (Device == nullptr || found == Textures.end() || !storage || found->second.Width != shape.Width ||
 			found->second.Height != shape.Height || found->second.Format != shape.Format ||
-			found->second.Bytes != bytes || found->second.Stream != nullptr ||
-			!found->second.SourcePixels.empty() || !shape.Mips.empty() ||
+			found->second.Bytes != storage->ChainBytes(shape.Width, shape.Height, levels) ||
+			found->second.Stream != nullptr || !found->second.SourcePixels.empty() || !shape.Mips.empty() ||
 			uint64_t(shape.Width) * shape.Height * assets::BytesPerPixel(shape.Format) != pixels.size()) {
 			return AddBorrowed(name, shape, pixels, owner);
 		}
@@ -517,9 +529,11 @@ namespace engine::render {
 		region.w = shape.Width;
 		region.h = shape.Height;
 		region.d = 1;
-		// Cycled, because a frame in flight may still sample the last picture.
+		// Cycled, because a frame in flight may still sample the last picture. That gives every
+		// level new memory, so the smaller ones are filled again too.
 		gpu::UploadTexture(copy, &source, &region, true, bytes, "texture refill");
 		SDL_EndGPUCopyPass(copy);
+		if (levels > 1) SDL_GenerateMipmapsForGPUTexture(command, found->second.Texture);
 		SDL_SubmitGPUCommandBuffer(command);
 		gpu::ReleaseTransferBuffer(Device, transfer);
 		found->second.Mean = Average(shape.Format, shape.Width, shape.Height, pixels);
@@ -532,7 +546,8 @@ namespace engine::render {
 		const assets::TextureData &image,
 		std::span<const std::byte> base,
 		const core::ChannelLayout &layout,
-		core::Name owner
+		core::Name owner,
+		uint32_t filledLevels
 	) {
 		// The chain counts against the ceiling too - it is a third of a texture's
 		// device memory, and a pre-check that ignored it would let a full table
@@ -540,7 +555,10 @@ namespace engine::render {
 		const auto storage = detail::DeviceStorageFor(Device, image.Format, layout);
 		const auto uploadSize = UploadedByteCount(image, storage);
 		if (!uploadSize || !detail::SupportsTextureFormat(Device, image.Format)) return false;
-		const size_t bytes = *uploadSize;
+		const size_t bytes =
+			filledLevels > 1
+				? static_cast<size_t>(storage->ChainBytes(image.Width, image.Height, filledLevels))
+				: *uploadSize;
 		const auto existing = Textures.find(TextureKey(name, owner));
 		const size_t oldBytes =
 			existing == Textures.end() ? 0 : std::min(UploadedBytes, existing->second.Bytes);
@@ -567,7 +585,8 @@ namespace engine::render {
 				   ) > StreamBaseSide)
 				++firstLevel;
 		size_t uploadBytes = 0;
-		SDL_GPUTexture *texture = Upload(image, base, *storage, name.Text(), uploadBytes, firstLevel);
+		SDL_GPUTexture *texture =
+			Upload(image, base, *storage, name.Text(), uploadBytes, firstLevel, filledLevels);
 		if (texture == nullptr) {
 			return false;
 		}

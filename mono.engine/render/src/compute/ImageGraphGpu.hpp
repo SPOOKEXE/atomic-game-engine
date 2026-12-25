@@ -30,10 +30,12 @@ namespace engine::render {
 	};
 	static_assert(sizeof(ImageGraphGpuUniforms) == 448);
 
-	// One device image: its size, with the bytes it really takes, and the channels it keeps.
+	// One device image: its size, with the bytes all its levels really take, and the channels it
+	// keeps. Only a publication has more than one level, since only surfaces see it from afar.
 	struct ImageGraphGpuImage {
 		imagegraph::ImageExtent Extent;
 		ChannelStorage Storage;
+		uint32_t Levels = 1;
 
 		bool operator==(const ImageGraphGpuImage &) const = default;
 	};

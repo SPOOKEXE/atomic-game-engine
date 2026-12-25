@@ -78,6 +78,20 @@ namespace engine::render::detail {
 		return TextureStorageFor(format);
 	}
 
+	// How many levels a picture made while the engine runs gets: all that the device can fill
+	// from the first one, or that one alone where it cannot draw into the format.
+	inline uint32_t
+	FilledLevels(SDL_GPUDevice *device, const ChannelStorage &storage, uint32_t width, uint32_t height) {
+		if (storage.BytesPerBlock != 0 || !SDL_GPUTextureSupportsFormat(
+											  device,
+											  storage.Format,
+											  SDL_GPU_TEXTURETYPE_2D,
+											  SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET
+										  ))
+			return 1;
+		return GeneratedLevels(width, height);
+	}
+
 	// Linear 16-bit value of each sRGB byte.
 	inline const std::array<uint16_t, 256> &LinearFromEncoded() {
 		static const auto table = [] {
