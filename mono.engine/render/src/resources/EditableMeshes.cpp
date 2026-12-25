@@ -1,4 +1,5 @@
 #include <engine/assets/Mesh.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Particles.hpp>
 #include <engine/render/Renderer.hpp>
@@ -15,6 +16,7 @@
 #include <array>
 #include <cmath>
 #include <iterator>
+#include <string>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
@@ -387,6 +389,40 @@ namespace engine::render {
 	}
 
 	namespace {
+		// Why a mesh that has triangles is refused: which vertices hold a value nothing
+		// can be drawn from, such as the root of a negative number. Asked only after a
+		// refusal, so an accepted mesh pays nothing.
+		std::string WhyRefused(const engine::scene::EditableMesh &mesh) {
+			const auto broken = [&](size_t vertex) -> const char * {
+				const auto finite = [](auto... values) { return (std::isfinite(values) && ...); };
+				const engine::core::Vector3 &position = mesh.Positions[vertex];
+				if (!finite(position.X, position.Y, position.Z)) return "position";
+				if (vertex < mesh.Normals.size()) {
+					const engine::core::Vector3 &normal = mesh.Normals[vertex];
+					if (!finite(normal.X, normal.Y, normal.Z)) return "normal";
+				}
+				if (vertex < mesh.UVs.size() && !finite(mesh.UVs[vertex].X, mesh.UVs[vertex].Y)) return "UV";
+				if (vertex < mesh.Colours.size()) {
+					const engine::core::Color3 &colour = mesh.Colours[vertex];
+					if (!finite(colour.R, colour.G, colour.B) || std::min({colour.R, colour.G, colour.B}) < 0)
+						return "colour";
+				}
+				if (vertex < mesh.Alphas.size() && !(mesh.Alphas[vertex] <= 1.0f)) return "transparency";
+				return nullptr;
+			};
+			size_t count = 0, first = 0;
+			const char *field = nullptr;
+			for (size_t vertex = 0; vertex < mesh.Positions.size(); vertex++)
+				if (const char *what = broken(vertex); what != nullptr && count++ == 0) {
+					first = vertex;
+					field = what;
+				}
+			if (count == 0) return "its arrays do not fit together";
+			return std::to_string(count) + " of " + std::to_string(mesh.Positions.size()) +
+				   " vertices hold a number that is not finite or out of range, first the " + field +
+				   " of vertex " + std::to_string(first);
+		}
+
 		// Sends the streams `mesh.StreamChanges` names, over its vertex range,
 		// to the resident copy.
 		bool PatchResident(
@@ -406,6 +442,9 @@ namespace engine::render {
 			std::vector<float> normals;
 			std::vector<float> texCoords;
 			std::array<std::vector<float>, engine::scene::EDITABLE_ATTRIBUTE_CHANNELS> channels;
+			// A number less itself is zero unless it is not finite. Such a patch is left to
+			// the rebuild, which refuses it and says so.
+			bool finite = true;
 			// Raw pointers: a drawn cloth's mesh is patched whole every frame.
 			const auto vector3 = [&](const std::vector<engine::core::Vector3> &from,
 									 std::vector<float> &into) {
@@ -416,6 +455,8 @@ namespace engine::render {
 					target[record * 3] = source[record].X;
 					target[record * 3 + 1] = source[record].Y;
 					target[record * 3 + 2] = source[record].Z;
+					const float sum = target[record * 3] + target[record * 3 + 1] + target[record * 3 + 2];
+					finite &= sum - sum == 0.0f;
 				}
 			};
 			MeshVertexPatch patch;
@@ -435,9 +476,12 @@ namespace engine::render {
 				for (size_t record = 0; record < count; record++) {
 					texCoords[record * 2] = mesh.UVs[first + record].X;
 					texCoords[record * 2 + 1] = mesh.UVs[first + record].Y;
+					const float sum = texCoords[record * 2] + texCoords[record * 2 + 1];
+					finite &= sum - sum == 0.0f;
 				}
 				patch.TexCoords = texCoords;
 			}
+			if (!finite) return false;
 			for (size_t channel = 0; channel < channels.size(); channel++) {
 				const auto stream = static_cast<EditableVertexStream>(
 					static_cast<uint8_t>(EditableVertexStream::Attribute0) + channel
@@ -597,6 +641,20 @@ namespace engine::render {
 				// failure. Remembering the revision is important: otherwise an
 				// unchanged half-built mesh pays the full conversion every presented
 				// frame. The next edit advances the revision and retries it.
+				//
+				// One that has its triangles is not half-built: it is said once, until
+				// an edit mends it, since an animated mesh has a revision a frame.
+				revision.Refused = !mesh.Indices.empty();
+				if (revision.Refused && (found == uploadedRevisions.end() || !found->second.Refused)) {
+					const engine::ecs::Entity parent = store.ParentOf(entity);
+					ENGINE_WARN(
+						"mesh '{}' in '{}' is not drawn: {}",
+						store.InstanceNameOf(entity).Text(),
+						parent == engine::ecs::NULL_ENTITY ? std::string_view("nothing")
+														   : store.InstanceNameOf(parent).Text(),
+						WhyRefused(mesh)
+					);
+				}
 				uploadedRevisions[entity.Id] = revision;
 				return;
 			}

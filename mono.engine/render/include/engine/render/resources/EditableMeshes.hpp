@@ -72,6 +72,10 @@ namespace engine::render {
 		// `scene::EditableStreamChanges`) is patched in place, along with its
 		// automatic levels, instead of being rebuilt.
 		//
+		// One that has triangles and a vertex that is not finite is refused whole, with
+		// one warning that names the mesh and counts the vertices, until it is mended.
+		// What was uploaded of it before stays.
+		//
 		// The owner scopes the generated content names as well as upload tracking.
 		// Use distinct owners for worlds whose editable entity handles can collide.
 		// A mesh whose entity is gone leaves the device on the refresh after the one that
@@ -113,6 +117,8 @@ namespace engine::render {
 				// Whether the resident copy is the full unpacked format with
 				// unquantised streams, which a stream edit can patch in place.
 				bool Patchable = false;
+				// Whether this revision has triangles and could not be drawn, which was said.
+				bool Refused = false;
 
 				// Compares both upload-relevant revisions.
 				bool operator==(const Revision &other) const {

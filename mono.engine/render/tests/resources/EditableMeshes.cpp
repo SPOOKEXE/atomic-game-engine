@@ -6,6 +6,7 @@
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/assets/Mesh.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/Renderer.hpp>
@@ -21,10 +22,15 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <spdlog/logger.h>
+#include <spdlog/sinks/callback_sink.h>
 
 #include <array>
 #include <chrono>
+#include <limits>
+#include <memory>
 #include <span>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -563,5 +569,92 @@ TEST_CASE("every packed editable attribute and codec has an explicit result", "[
 		REQUIRE(packed.IsValid());
 		CHECK(packed.Streams[0].ByteCount == expected);
 		CHECK(packed.Vertices.size() < mesh.Positions.size() * sizeof(engine::assets::MeshVertex));
+	}
+}
+
+namespace {
+	// The warnings logged while it lives.
+	struct Warnings {
+		std::vector<std::string> Lines;
+		spdlog::sink_ptr Sink =
+			std::make_shared<spdlog::sinks::callback_sink_mt>([this](const spdlog::details::log_msg &entry) {
+				if (entry.level == spdlog::level::warn)
+					Lines.emplace_back(entry.payload.data(), entry.payload.size());
+			});
+
+		Warnings() {
+			engine::core::Log::Logger().sinks().push_back(Sink);
+		}
+		~Warnings() {
+			std::erase(engine::core::Log::Logger().sinks(), Sink);
+		}
+	};
+}
+
+TEST_CASE("a mesh with a broken number says so once and not while it is built", "[render][editablemeshes]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	const Warnings warnings;
+	// Without a device: the refusal comes before one is asked for.
+	render::Renderer renderer;
+	render::EditableMeshUploader uploader;
+	ecs::Store store("editable.broken");
+	const auto part = store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")), "Bed");
+	const auto mesh = store.CreateInstance(scene::EditableMeshClass(), "Frost");
+	REQUIRE(store.SetParent(mesh, part));
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	const auto refresh = [&] { (void)uploader.Refresh(store, renderer, core::Name("broken")); };
+
+	REQUIRE(scene::AddVertex(store, mesh, {-1, -1, 0}));
+	REQUIRE(scene::AddVertex(store, mesh, {1, nan, 0}));
+	REQUIRE(scene::AddVertex(store, mesh, {0, 1, 0}, {0, nan, 0}));
+	refresh();
+	CHECK(warnings.Lines.empty());
+
+	REQUIRE(scene::AddTriangle(store, mesh, 0, 1, 2));
+	refresh();
+	refresh();
+	REQUIRE(warnings.Lines.size() == 1);
+	CHECK(warnings.Lines[0].find("'Frost' in 'Bed'") != std::string::npos);
+	CHECK(warnings.Lines[0].find("2 of 3 vertices") != std::string::npos);
+	CHECK(warnings.Lines[0].find("position of vertex 1") != std::string::npos);
+
+	// An edit that leaves one of them broken is not said again.
+	REQUIRE(scene::SetVertexPosition(store, mesh, 1, {1, -1, 0}));
+	refresh();
+	CHECK(warnings.Lines.size() == 1);
+}
+
+TEST_CASE(
+	"a mesh that breaks while it is drawn keeps its last good shape", "[render][gpu][editablemeshes][.]"
+) {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	const Warnings warnings;
+	render::EditableMeshUploader uploader;
+	ecs::Store store("editable.breaks");
+	const auto mesh = store.CreateInstance(scene::EditableMeshClass(), "Cloth");
+	REQUIRE(scene::AddVertex(store, mesh, {-1, -1, 0}));
+	REQUIRE(scene::AddVertex(store, mesh, {1, -1, 0}));
+	REQUIRE(scene::AddVertex(store, mesh, {0, 1, 0}));
+	REQUIRE(scene::AddTriangle(store, mesh, 0, 1, 2));
+	const core::Name owner("breaks");
+	const core::Name name = scene::EditableMeshContentName(store, mesh);
+	REQUIRE(uploader.Refresh(store, fixture.Render, owner) == 1);
+	CHECK(warnings.Lines.empty());
+
+	// These edits go the short way, a patch of what is on the device.
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	for (size_t round = 1; round <= 2; ++round) {
+		const uint64_t drawn = fixture.Render.MeshRevision(name, owner);
+		REQUIRE(scene::SetVertexPosition(store, mesh, 0, {nan, -1, 0}));
+		CHECK(uploader.Refresh(store, fixture.Render, owner) == 0);
+		CHECK(warnings.Lines.size() == round);
+		CHECK(fixture.Render.MeshRevision(name, owner) == drawn);
+		REQUIRE(scene::SetVertexPosition(store, mesh, 0, {-1, -2, 0}));
+		CHECK(uploader.Refresh(store, fixture.Render, owner) == 1);
+		CHECK(warnings.Lines.size() == round);
 	}
 }
