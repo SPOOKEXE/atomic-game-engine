@@ -28,6 +28,9 @@ local NEAR_METRES = 220
 local WIDE_METRES = 290
 local SPEED_WIDE = 50
 local ZOOM_SECONDS = 1.2
+-- Pixels: while nothing on the map would move by this much it stays as it is drawn. Each change makes the engine build the
+-- map's screen anew, and at 165 frames a second this leaves out about half of them.
+local STEP_PIXELS = 0.25
 -- Text at 1080 lines, and in pixels of the screen: letters grow against a small map so that they stay readable, as far
 -- as the ring has room, and numbers that would be too small to read are left out.
 local LETTER_TEXT = 16
@@ -195,6 +198,8 @@ export type Minimap = typeof(setmetatable(
 		Texel: number,
 		Zoom: number,
 		Heading: number,
+		Rim: number, -- pixels of the screen from the middle of the map to its rim
+		Shown: { Heading: number, Place: Vector3, Zoom: number }?, -- as it was last drawn
 		Resets: number,
 	},
 	Minimap
@@ -256,12 +261,15 @@ function Minimap.new(parent: Instance, accent: Color3): Minimap
 		Texel = texel,
 		Zoom = NEAR_METRES,
 		Heading = 0,
+		Rim = Minimap.Size / 2 * MAP_SHARE,
+		Shown = nil :: { Heading: number, Place: Vector3, Zoom: number }?,
 		Resets = -1,
 	}, Minimap)
 end
 
 -- `pixels` is how many of the screen's one of the map's own units covers.
 function Minimap.Fit(self: Minimap, pixels: number)
+	self.Rim = Minimap.Size / 2 * MAP_SHARE * pixels
 	for index, label in self.Letters do
 		if (index - 1) % 3 == 0 then
 			label.TextSize = math.clamp(LETTER_PIXELS / pixels, LETTER_TEXT, LETTER_MOST)
@@ -289,8 +297,21 @@ function Minimap.Draw(self: Minimap, frame: CFrame)
 		self.Heading = math.atan2(look.X, -look.Z)
 	end
 
-	local span = 2 * COVER * self.Zoom / MAP_SHARE / self.Texel
 	local place = frame.Position
+	local shown = self.Shown
+	if shown ~= nil then
+		-- It turns about the car, which stands below the middle: the far end of the map moves the most.
+		local turned = math.abs((self.Heading - shown.Heading + math.pi) % (2 * math.pi) - math.pi)
+			* (1 + DROP / MAP_SHARE)
+		local gone = (place - shown.Place).Magnitude / self.Zoom
+		local grown = math.abs(self.Zoom / shown.Zoom - 1) * (1 + DROP / MAP_SHARE)
+		if (turned + gone + grown) * self.Rim < STEP_PIXELS then
+			return
+		end
+	end
+	self.Shown = { Heading = self.Heading, Place = place, Zoom = self.Zoom }
+
+	local span = 2 * COVER * self.Zoom / MAP_SHARE / self.Texel
 	local view = self.View
 	view.ImageRectSize = Vector2.new(span, span)
 	view.ImageRectOffset =

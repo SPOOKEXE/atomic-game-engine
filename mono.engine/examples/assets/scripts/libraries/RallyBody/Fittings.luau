@@ -27,6 +27,7 @@ local REVERSE: Finish = { Colour = Color3.new(0.45, 0.45, 0.43), Kind = 8, Rough
 local AMBER: Finish = { Colour = Color3.new(0.42, 0.13, 0.01), Kind = 17, Roughness = 0.12, Mud = 0.7 }
 local BLINK: Finish = { Colour = AMBER.Colour, Roughness = 0.12, Mud = 0.7 }
 local ALUMINIUM: Finish = { Colour = Color3.new(0.42, 0.42, 0.42), Roughness = 0.45, Metalness = 1, Mud = 0.8 }
+local CAP: Finish = { Colour = Color3.new(0.11, 0.11, 0.108), Roughness = 0.6, Mud = 1 } -- bright metal would stand on the door like a lamp
 local STRAP: Finish = { Colour = Color3.new(0.42, 0.02, 0.015), Roughness = 0.8, Mud = 0.6 }
 local SLATS: Finish = { Colour = Color3.new(0.012, 0.012, 0.013), Kind = 15, Roughness = 0.8, Mud = 0 }
 -- The door mirrors' housings are dull black: in the car's own bone colour they stand before a dark wood as if cut out.
@@ -807,7 +808,7 @@ local function Single(parts: Shell.Parts)
 		normalize(create(1, 0.17, 0)),
 		{ { 0.048, -0.002 }, { 0.048, 0.006 }, { 0.044, 0.009 }, { 0.036, 0.0095 }, { 0.034, 0.006 }, { 0.0005, 0.006 } },
 		24,
-		ALUMINIUM
+		CAP
 	)
 	-- Wiper on the rear window.
 	local pivot = Shape.RearScreen(0, -0.02)

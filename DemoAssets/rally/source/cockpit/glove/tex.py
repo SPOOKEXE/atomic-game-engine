@@ -6,7 +6,8 @@
 
     uv run tex.py <low.npz> <folder of ../dump.luau> <body.npy, as for ../light.py> <DemoAssets/rally> [out.npz]
 
-The pictures: glove-cloth.png has the canvas' tone, its dirt and how open the place is; glove-light-<hand>.png has what the
+The pictures: glove-cloth.png has the material's tone, its dirt, how open the place is, and in its fourth channel how
+far it lies up the arm; glove-light-<hand>.png has what the
 place sees of the windscreen, the left and the right window, as the root of the ratio over 2.6. The bones are those that
 RallyCockpit/Worn.luau turns; it prints the middle of the right mesh, which stands there too.
 """
@@ -181,7 +182,11 @@ tone = np.where(inside, tone * 0.7, tone)
 dirt = np.where(inside, 0.7, dirt)
 dirt = np.clip(dirt * (0.8 + 0.4 * noise(p * 300)) * (1 - 0.6 * np.maximum(cord, bars)), 0, 1)
 tone = np.clip(tone, 0, 1)
-paint(out + "/glove-cloth.png", spread(on, np.stack([tone, dirt, ao], 1)))
+# How far up the arm from the wrist's seam a place lies: 1 on the hand, 0 from 7 cm on. The shader makes the strap, the cuff and
+# the suit's cloth of it, so half a step is thrown in by chance: a line along whole steps would be a staircase.
+way = 1 - (down + 0.0285) / 0.070
+way = np.where((way > 0) & (way < 1), np.clip(way + (np.random.default_rng(7).random(len(way)) - 0.5) / 255, 0, 0.994), np.clip(way, 0, 1))
+paint(out + "/glove-cloth.png", spread(on, np.stack([tone, dirt, ao, way], 1)))
 
 # ---- light of the windows, with the hands at the wheel
 frames, solid = cabin(folder, body, range(2, 16))

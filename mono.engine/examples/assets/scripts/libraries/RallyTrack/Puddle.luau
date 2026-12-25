@@ -12,6 +12,11 @@ Puddle.Sheets = 1
 -- Where in the pattern of patches such a sheet begins, and where it is full.
 Puddle.SheetFrom = 0.55
 Puddle.SheetFull = 0.64
+-- How much a sheet lifts the water, in the shader's measure of the stones. Lane middles and the crown still stand out of it.
+Puddle.SheetDeep = 2.2
+
+-- How hollow the road must be for a pool of its own outside the sheets, 0 to 1. Lower and there are many small ones.
+Puddle.PoolsFrom = 0.765
 
 local pattern: buffer? = nil
 local side = 0
@@ -88,8 +93,8 @@ function Puddle.At(along: number, aside: number): number
 	local spans = math.floor(Path.Length / 94 + 0.5) / Path.Length
 	local lieX, lieY = aside / 17 + along * 10 / Path.Length + 0.31, along * spans
 	local broad = 0.62 * Calm(1, lieX, lieY) + 0.20 * Calm(2, lieX, lieY) + 0.18 * Calm(1, at.X / 61, at.Z / 61)
-	local spread = Puddle.Sheets * 3.2 * Smooth(Puddle.SheetFrom, Puddle.SheetFull, broad)
-	return math.clamp((hollow - 0.74) * 11 + spread + 0.4, 0, 1)
+	local spread = Puddle.Sheets * Puddle.SheetDeep * Smooth(Puddle.SheetFrom, Puddle.SheetFull, broad)
+	return math.clamp((hollow - Puddle.PoolsFrom) * 11 + spread + 0.4, 0, 1)
 end
 
 return Puddle

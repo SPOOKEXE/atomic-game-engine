@@ -9,7 +9,9 @@ layout(location = 0) in vec2 inUv;
 layout(location = 0) out vec4 outColour;
 layout(set = 2, binding = 0) uniform sampler2D sceneImage;
 
-const float EXPOSURE = 1.0;
+// Set for the wood, not for the sky: leaves and tar get the light they have in a real camera, the open sky burns out. The
+// cabin has its own light, and RallyCockpit takes this factor out of it again.
+const float EXPOSURE = 1.5;
 // How far the wheel, the hands and the dash are out of focus from the driver's eye, in pixels of a picture 1080 high. The
 // figures on the display must stay readable.
 const float NEAR = 0.9;
@@ -71,7 +73,8 @@ void main() {
 	// Muted in the darks, and cooler there than in the lights.
 	float luma = Luma(light);
 	light = mix(vec3(luma), light, mix(0.85, 1.0, smoothstep(0.01, 0.08, luma)));
-	light *= mix(vec3(0.97, 1.0, 1.01), vec3(1.0, 1.0, 0.985), smoothstep(0.02, 0.12, luma));
+	// Under wet wood all of it leans a little to green.
+	light *= mix(vec3(0.955, 1.01, 0.985), vec3(0.965, 1.01, 0.965), smoothstep(0.02, 0.12, luma));
 	// The middle tones are lifted: what grows gets greener, while cloth, paint and tar stay a grey that leans to blue. The
 	// blacks and the sky stay.
 	float grows = smoothstep(0.10, 0.30, (max(light.r, light.g) - light.b) / max(luma, 1e-4));
@@ -87,7 +90,7 @@ void main() {
 	vec3 shown = (x * (2.2 * x + 0.035)) / (x * (2.05 * x + 0.85) + 0.12);
 	shown = pow(clamp(shown, 0.0, 1.0), vec3(1.0 / 2.2)) * 0.932 + 0.009;
 	// Only the open sky and its mirror in the road go on up to nearly white. The haze on the wood lies below this.
-	shown += 0.11 * smoothstep(0.70, 0.82, Luma(shown));
+	shown += 0.13 * smoothstep(0.66, 0.90, Luma(shown));
 
 	float grain = Hash(vec3(gl_FragCoord.xy, 7.0 + 911.0 * fract(luma * 97.0))) + dither - 1.0;
 	shown += grain * 0.012;

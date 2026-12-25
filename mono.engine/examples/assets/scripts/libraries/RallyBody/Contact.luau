@@ -23,10 +23,9 @@ local PATCH = Vector3.new(0.46, 0.95, 0.24)
 local CORE, CORE_SIZE = 0.97, Vector3.new(0.5, 0.95, 0.24)
 -- The shade lies on the plane that the wheels stand on. Without this it leans with the body.
 local LEVEL = true
--- Metres in which the shade beside the car falls to a third.
-local WIDE = 1.1
--- How dark the road is just behind the bumper, 0 to 1, and in how many metres that fades out. 0 leaves the road's mirror bare.
-local BEHIND, TRAILS = 0.6, 0.5
+-- The shade beside the car has two parts: dark close by, and faint further out, where the flank hides little of the sky.
+-- Each is how dark, 0 to 1, and in how many metres it falls to a third.
+local CLOSE, CLOSE_WIDE, FAINT, FAINT_WIDE = 0.85, 0.24, 0.3, 0.75
 
 -- A picture for a decal: `paint` gives a tone and how much of it covers, both 0 to 1. x runs across, -0.5 to 0.5, and y
 -- from the end that points ahead to the one behind, 0 to 1.
@@ -77,22 +76,17 @@ local function Shade(model: Model, holder: Part, tag: string): ProjectedDecal
 	local picture = Picture(model, "Under", 112, 160, function(across, along)
 		local x, y = math.abs(across) * size.X, math.abs(along - 0.5) * size.Y
 		local down = (along - 0.5) * size.Y
-		local floor = Shape.Smooth(1.04, 0.74, x) * Shape.Smooth(if down > 0 then 2.2 else 2.35, 1.8, y)
+		local floor = Shape.Smooth(1, 0.72, x) * Shape.Smooth(if down > 0 then 2.16 else 2.35, 1.8, y)
 		local off = math.sqrt(math.max(x - 0.82, 0) ^ 2 + math.max(y - 1.95, 0) ^ 2)
 		-- Behind the tail it ends soon: there the wet road mirrors bumper, plate and lamps, and the shade would hide them.
 		local astern = Shape.Smooth(1.9, 2.3, down) * Shape.Smooth(1.15, 0.8, x)
-		local near = math.exp(-(off / (WIDE - 0.75 * astern)) ^ 1.25) * Shape.Smooth(1.9, 1.1, off)
+		local close = CLOSE * math.exp(-(off / (CLOSE_WIDE - 0.08 * astern)) ^ 1.3)
+		local faint = FAINT * math.exp(-(off / (FAINT_WIDE - 0.45 * astern)) ^ 1.6) * Shape.Smooth(1.8, 1.2, off)
 		-- Behind a tyre the road stays dark a little longer: there it is pressed dry.
 		local past = down - (if down < 0 then -1 else 1) * Shape.WheelBase / 2
 		local tyre = Shape.Smooth(0.22, 0.11, math.abs(x - Shape.Track / 2))
-			* Shape.Smooth(if past > 0 then 1.2 else 0.5, 0.12, math.abs(past))
-		-- The tail and its bumper hide the sky from the road behind them, less with every hand's breadth.
-		local trail = BEHIND
-			* Shape.Smooth(1.15, 0.5, x)
-			* Shape.Smooth(1.6, 2.1, down)
-			* math.exp(-(math.max(down - 2.1, 0) / TRAILS) ^ 1.4)
-			* Shape.Smooth(4, 3.3, down)
-		return 0, 0.96 * (1 - (1 - 0.95 * floor) * (1 - 0.92 * near) * (1 - 0.97 * tyre) * (1 - trail))
+			* Shape.Smooth(if past > 0 then 0.8 else 0.5, 0.12, math.abs(past))
+		return 0, 0.96 * (1 - (1 - 0.95 * floor) * (1 - close) * (1 - faint) * (1 - 0.9 * tyre))
 	end)
 	local decal = Decal(holder, tag, "Contact", size, picture)
 	decal.Color = Color3.new(0, 0, 0)

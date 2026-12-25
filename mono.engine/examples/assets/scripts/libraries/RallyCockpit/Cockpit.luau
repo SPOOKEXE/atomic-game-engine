@@ -13,6 +13,7 @@ local Hand = require(script.Parent.Hand)
 local Interior = require(script.Parent.Interior)
 local Letters = require(script.Parent.Letters)
 local Light = require(script.Parent.Light)
+local Mirror = require(script.Parent.Mirror)
 local Moving = require(script.Parent.Moving)
 local Shaders = require(script.Parent.Shaders)
 local Slots = require(script.Parent.Slots)
@@ -53,7 +54,8 @@ type Fields = {
 	Figures: BasePart,
 	Pieces: { Piece },
 	Worn: Worn.Worn,
-	Parts: { Instance }, -- the cabin, the figures, then the pieces, then what comes from Blender
+	Mirror: Mirror.Mirror,
+	Parts: { Instance }, -- the cabin, the figures, the door mirror's glass, then the pieces, then what comes from Blender
 	Places: { CFrame },
 	Screen: Material,
 	Moved: { Material }, -- what mirrors the wood going by, told of it and of the light each tick
@@ -238,6 +240,7 @@ function Cockpit.new(parent: Instance): Cockpit
 	end
 
 	local worn = Worn.new(folder, Settle)
+	local mirror = Mirror.new(folder, Settle)
 
 	while waiting > 0 do
 		task.wait()
@@ -248,8 +251,9 @@ function Cockpit.new(parent: Instance): Cockpit
 		Cabin = cabin,
 		Pieces = pieces,
 		Worn = worn,
+		Mirror = mirror,
 		Figures = figures,
-		Parts = { cabin, figures },
+		Parts = { cabin, figures, mirror.Part },
 		Places = {},
 		Screen = figuresPaint,
 		Moved = { cabinPaint, figuresPaint },
@@ -302,6 +306,7 @@ local function Reveal(self: Cockpit, view: string)
 		piece.Part.Transparency = if piece.Shown then 0 else 1
 	end
 	worn:Show(view == "Cockpit")
+	self.Mirror:Show(view == "Cockpit")
 	table.clear(self.Lit)
 	self.SaidDay = -1
 	for _, piece in self.Pieces do
@@ -330,6 +335,7 @@ function Cockpit.Step(self: Cockpit, state: Types.CarState, dt: number)
 	self.Shifted = state.SinceShift
 	Driver.Feel(self.Driver, state, dt)
 	Reveal(self, state.View)
+	self.Mirror:Step(state, dt)
 
 	-- The eye of a camera takes half a second to believe it, and the light on the dash with it.
 	local skies = self.Skies
@@ -425,6 +431,7 @@ function Cockpit.Draw(self: Cockpit, _state: Types.CarState, dt: number)
 	if self.View == "Cockpit" and self.Worn.Ready then
 		self.Worn:Pose(frames, self.Driver.Open, self.Driver.Tuck)
 	end
+	self.Mirror:Draw(self.Sky, dt)
 end
 
 return Cockpit

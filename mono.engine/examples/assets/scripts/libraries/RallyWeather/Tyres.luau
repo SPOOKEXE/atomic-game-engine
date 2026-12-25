@@ -37,6 +37,8 @@ type Rear = {
 	Core: Valve,
 	Jets: Valve,
 	Smoke: Valve,
+	Wall: Valve,
+	Tail: Part, -- the wall's nozzle
 	Mud: Valve,
 	Clods: Valve,
 	Blades: Valve,
@@ -55,6 +57,10 @@ type Trail = {
 	Splash: Valve,
 	Veil: Valve,
 	Edge: Part, -- the veil's nozzle, as long as the contact
+	Kick: Part, -- the nozzle of the two that a spinning wheel throws
+	Fan: Valve,
+	Flung: Valve,
+	Patch: number, -- how much of its water the road under the tyre still has, 0 to 1
 	Rear: Rear?,
 	Last: Vector3?,
 	Dense: number, -- what the plume was last told, see `Swell`
@@ -74,7 +80,7 @@ local CLIMB, FAN_UP, FAN_SIDE, SHOVE = 0.5, 2, 9, 3.5
 
 -- A plume's puff over its life: how much it covers at most, and how wide it is in metres at full speed. Densest at the tyre,
 -- nothing some 3 m behind it, so that the road and its lines show through nearly all of it.
-local REAR_THICK = { Vector2.new(0, 0.06), Vector2.new(0.1, 0.17), Vector2.new(0.3, 0.16), Vector2.new(0.55, 0.11), Vector2.new(0.8, 0.045), Vector2.new(1, 0) }
+local REAR_THICK = { Vector2.new(0, 0), Vector2.new(0.1, 0.05), Vector2.new(0.3, 0.16), Vector2.new(0.55, 0.11), Vector2.new(0.8, 0.045), Vector2.new(1, 0) }
 local FRONT_THICK = { Vector2.new(0, 0.08), Vector2.new(0.12, 0.14), Vector2.new(0.5, 0.06), Vector2.new(1, 0) }
 local REAR_WIDE = { Vector2.new(0, 0.22), Vector2.new(0.12, 0.5), Vector2.new(0.4, 0.95), Vector2.new(0.7, 1.25), Vector2.new(1, 1.5) }
 local FRONT_WIDE = { Vector2.new(0, 0.14), Vector2.new(0.15, 0.3), Vector2.new(0.5, 0.5), Vector2.new(1, 0.7) }
@@ -83,6 +89,27 @@ local FRONT_WIDE = { Vector2.new(0, 0.14), Vector2.new(0.15, 0.3), Vector2.new(0
 -- of the slide. Metres a second sideways at which it begins and at which it is whole, how much of the car's own speed the
 -- water keeps, how much of the sideways one, and the share of a front tyre.
 local VEIL_FROM, VEIL_WHOLE, VEIL_KEEPS, VEIL_PUSHED, VEIL_FRONT = 1.5, 7, 0.62, 0.35, 0.6
+
+-- What a wheel that spins under gas throws backwards from its contact: a short low dense fan. Metres a second of tread over
+-- road at which it begins and at which it is whole, and the share of the spin that the water flies away with.
+local SPINS_FROM, SPINS_WHOLE, SPIN_KEEPS = 1.5, 8, 0.75
+-- The tyre throws the water off the patch it stands on: metres of spin that take most of it, metres of new road that bring it
+-- back, and what the rain alone keeps there. So the first moment is the strongest and a car that stands builds no cloud.
+local PATCH_THROWN, PATCH_NEW, PATCH_RAIN = 2.2, 0.7, 0.03
+
+-- What hangs behind the whole car at speed in the rain: a high thin mist that takes the road's far lines and never the car,
+-- for it begins behind the tail and rises only as it falls back to the camera. Metres a second at which it begins and at
+-- which it is whole, how much one puff covers, metres behind the tail at which it starts, metres a second it climbs, and
+-- the share of the car's speed it keeps.
+local WALL_FROM, WALL_WHOLE, WALL_THICK, WALL_BACK, WALL_CLIMBS, WALL_KEEPS = 14, 27, 0.075, 0.85, 3.3, 0.65
+-- Half the car's length and width, for where its tail ends however it stands to its way.
+local HALF_LONG, HALF_WIDE = 2.0, 0.85
+-- Metres behind the contact at which the mist of a slide begins, as the car sees it: water that is thrown ahead but slower
+-- than the car is driven through again. The tyre must be seen to stand on the road.
+local FOOT_FREE = 0.55
+-- The same for the body of the water. The camera looks down on the tyre: mist half a metre behind it hides its foot once it is
+-- a hand high, so it starts further back and comes in only on its way.
+local WAKE_FREE = 0.6
 
 local Tyres = {}
 Tyres.__index = Tyres
@@ -453,7 +480,7 @@ function Tyres.new(holder: Instance): Tyres
 
 		local splash = Sheet(beside, "Splash")
 		splash.Size = Fade(0, 0.16, 0.3, 0.45, 1, 0.75)
-		splash.Transparency = Fade(0, 0.94, 0.12, 0.84, 0.5, 0.91, 1, 1)
+		splash.Transparency = Fade(0, 0.97, 0.15, 0.9, 0.5, 0.94, 1, 1)
 		splash.Lifetime = NumberRange.new(0.14, 0.36)
 		splash.SpreadAngle = Vector2.new(5, 14)
 		splash.MaxParticles = 22
@@ -465,22 +492,51 @@ function Tyres.new(holder: Instance): Tyres
 		veil.FlipbookMode = Enum.ParticleFlipbookMode.Random
 		veil.Orientation = Enum.ParticleOrientation.VelocityParallel
 		veil.Rotation = NumberRange.new(0)
-		veil.Size = Fade(0, 0.35, 0.25, 1, 0.6, 1.6, 1, 2.1)
-		veil.Squash = Fade(0, 0.2, 1, 0.3)
-		veil.Transparency = Fade(0, 0.96, 0.15, 0.92, 0.4, 0.935, 0.7, 0.97, 1, 1)
-		veil.Lifetime = NumberRange.new(0.35, 0.65)
+		veil.Size = Fade(0, 0.2, 0.25, 0.75, 0.6, 1.4, 1, 1.8)
+		veil.Squash = Fade(0, 1.6, 0.3, 0.7, 1, 0.3)
+		-- Thin at the tyre and longest there, so that it draws out as streaks.
+		veil.Transparency = Fade(0, 1, 0.2, 0.94, 0.45, 0.93, 0.7, 0.965, 1, 1)
+		veil.Lifetime = NumberRange.new(0.32, 0.58)
 		veil.SpreadAngle = Vector2.new(1.5, 16)
 		veil.Drag = 0.8
 		veil.Acceleration = Vector3.new(0, -5, 0)
-		veil.MaxParticles = 150
+		veil.MaxParticles = 125
 		Soften(veil, 0.4)
+
+		local kick = Nozzle(holder, `RallyKick{index}`)
+		local fan = Thrown(kick, "Fan")
+		fan.FlipbookLayout = Enum.ParticleFlipbookLayout.Grid2x2
+		fan.FlipbookMode = Enum.ParticleFlipbookMode.Random
+		fan.Orientation = Enum.ParticleOrientation.VelocityParallel
+		fan.Rotation = NumberRange.new(0)
+		fan.Size = Fade(0, 0.12, 0.3, 0.4, 1, 0.9)
+		fan.Squash = Fade(0, 2.2, 0.5, 1.6, 1, 0.8)
+		fan.Transparency = Fade(0, 0.89, 0.12, 0.855, 0.45, 0.92, 1, 1)
+		fan.Lifetime = NumberRange.new(0.16, 0.4)
+		fan.SpreadAngle = Vector2.new(3, 20)
+		fan.Drag = 1.4
+		fan.Acceleration = Vector3.new(0, -9.8, 0)
+		fan.MaxParticles = 90
+		-- Loose water in it: short strokes that fall.
+		local flung = Thrown(kick, "Flung")
+		flung.Texture = puff
+		flung.Orientation = Enum.ParticleOrientation.VelocityParallel
+		flung.Rotation = NumberRange.new(0)
+		flung.Size = Fade(0, 0.018, 0.3, 0.036, 1, 0.022)
+		flung.Squash = Fade(0, 2.4, 1, 1.6)
+		flung.Color = ColorSequence.new(CORE:Lerp(MIST, 0.4))
+		flung.Transparency = Fade(0, 0.4, 0.5, 0.6, 1, 1)
+		flung.Lifetime = NumberRange.new(0.15, 0.4)
+		flung.SpreadAngle = Vector2.new(7, 24)
+		flung.Acceleration = Vector3.new(0, -9.8, 0)
+		flung.MaxParticles = 80
 
 		local only: Rear? = nil
 		if rear then
 			-- What the tread flings up: sheets that rise behind the tyre, tear and fall.
 			local jets = Sheet(above, "Jets")
 			jets.Size = Fade(0, 0.12, 0.3, 0.34, 1, 0.6)
-			jets.Transparency = Fade(0, 0.92, 0.1, 0.82, 0.5, 0.91, 1, 1)
+			jets.Transparency = Fade(0, 0.96, 0.15, 0.89, 0.5, 0.94, 1, 1)
 			jets.Lifetime = NumberRange.new(0.16, 0.36)
 			-- No higher than the plume, or they fly before the wood as loose shreds.
 			jets.SpreadAngle = Vector2.new(5, 6)
@@ -495,7 +551,7 @@ function Tyres.new(holder: Instance): Tyres
 			core.FlipbookMode = Enum.ParticleFlipbookMode.Random
 			core.Color = ColorSequence.new(CORE:Lerp(MIST, 0.25), CORE:Lerp(MIST, 0.6))
 			core.Size = Fade(0, 0.2, 0.3, 0.42, 1, 0.75)
-			core.Transparency = Fade(0, 0.95, 0.2, 0.88, 0.5, 0.93, 1, 1)
+			core.Transparency = Fade(0, 1, 0.3, 0.92, 0.6, 0.94, 1, 1)
 			core.Lifetime = NumberRange.new(0.16, 0.3)
 			core.SpreadAngle = Vector2.new(2.5, 4)
 			core.Acceleration = Vector3.new(0, -9.8, 0)
@@ -503,11 +559,13 @@ function Tyres.new(holder: Instance): Tyres
 
 			-- A tyre that slides on a wet road boils off little: a thin breath, no cloud.
 			local smoke = Emitter(behind, "Smoke")
-			smoke.Texture = puff
+			smoke.Texture = dust
+			smoke.FlipbookLayout = Enum.ParticleFlipbookLayout.Grid2x2
+			smoke.FlipbookMode = Enum.ParticleFlipbookMode.Random
 			smoke.ContentShader = hook
 			smoke.Color = ColorSequence.new(MIST)
 			smoke.Size = Fade(0, 0.3, 0.2, 0.6, 0.6, 1.1, 1, 1.4)
-			smoke.Transparency = Fade(0, 0.96, 0.1, 0.9, 0.35, 0.94, 0.7, 0.98, 1, 1)
+			smoke.Transparency = Fade(0, 1, 0.2, 0.94, 0.4, 0.95, 0.7, 0.98, 1, 1)
 			smoke.Lifetime = NumberRange.new(0.45, 0.8)
 			smoke.SpreadAngle = Vector2.new(9, 18)
 			smoke.Rotation = NumberRange.new(0, 360)
@@ -516,6 +574,24 @@ function Tyres.new(holder: Instance): Tyres
 			smoke.Acceleration = Vector3.new(0.5, 0.3, 0.3)
 			smoke.SoftParticles = true
 			smoke.MaxParticles = 30
+
+			local tail = Nozzle(holder, `RallyTail{index}`)
+			tail.Size = Vector3.new(0.9, 0.12, 0.5)
+			local wall = Thrown(tail, "Wall")
+			wall.FlipbookLayout = Enum.ParticleFlipbookLayout.Grid2x2
+			wall.FlipbookMode = Enum.ParticleFlipbookMode.Random
+			wall.Orientation = Enum.ParticleOrientation.VelocityParallel
+			wall.Rotation = NumberRange.new(0)
+			wall.Color = ColorSequence.new(MIST)
+			wall.Size = Fade(0, 0.5, 0.25, 1.1, 0.6, 1.8, 1, 2.4)
+			wall.Squash = Fade(0, 1.4, 1, 0.8)
+			wall.Transparency = Fade(0, 1, 0.2, 1 - WALL_THICK, 0.6, 1 - 0.8 * WALL_THICK, 1, 1)
+			wall.Lifetime = NumberRange.new(0.4, 0.75)
+			wall.SpreadAngle = Vector2.new(3, 7)
+			wall.Drag = 0.6
+			wall.Acceleration = Vector3.new(0.4, -1.5, 0.2)
+			wall.MaxParticles = 48
+			Soften(wall, 0.6)
 
 			local mud = Thrown(behind, "Mud")
 			mud.Color = ColorSequence.new(Color3.fromRGB(21, 15, 10))
@@ -537,6 +613,8 @@ function Tyres.new(holder: Instance): Tyres
 				Core = Valve(core, 170),
 				Jets = Valve(jets, 70),
 				Smoke = Valve(smoke, 20),
+				Wall = Valve(wall, 80),
+				Tail = tail,
 				Mud = Valve(mud, 280),
 				Clods = Valve(Solids(behind, "Clods", Color3.fromRGB(16, 11, 7), 0.024, -0.3), 150),
 				Blades = Valve(Solids(behind, "Blades", Color3.fromRGB(22, 27, 9), 0.013, 2.2), 90),
@@ -551,8 +629,12 @@ function Tyres.new(holder: Instance): Tyres
 			Plume = Valve(plume, if rear then 150 else 90),
 			Drops = Valve(drops, 170),
 			Splash = Valve(splash, 48),
-			Veil = Valve(veil, 230),
+			Veil = Valve(veil, 210),
 			Edge = edge,
+			Kick = kick,
+			Fan = Valve(fan, 320),
+			Flung = Valve(flung, 280),
+			Patch = 1,
 			Rear = only,
 			Last = nil,
 			Dense = -1,
@@ -590,6 +672,7 @@ function Tyres.Reset(self: Tyres)
 	for _, trail in self.Trails do
 		trail.Last = nil
 		trail.Wet = EVEN
+		trail.Patch = 1
 	end
 end
 
@@ -676,10 +759,15 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 		if wheel == nil then
 			continue
 		end
-		-- The tread's speed over the ground is what throws the water.
-		local tread = math.abs(wheel.SpinSpeed) * Vehicle.WheelRadius
-		local spun = math.abs(tread - pace)
-		local sliding = if pace > 2 or spun > 3 then math.clamp(wheel.Slip, 0, 1) else 0
+		-- How fast the tread runs over the road, along the wheel. It spins when it is faster than the road under it, and else it
+		-- is braked. The sideways part of the way it rubs is the slide: `Slip` holds both.
+		local look = wheel.Frame.LookVector
+		local tread, rolled = wheel.SpinSpeed * Vehicle.WheelRadius, velocity:Dot(look)
+		local over = tread - rolled
+		local spun = if math.abs(tread) > math.abs(rolled) or tread * rolled < 0 then math.abs(over) else 0
+		local side = velocity - look * rolled
+		local rubs = if pace > 2 or spun > 3 then math.clamp(wheel.Slip, 0, 1) else 0
+		local sliding = rubs * side.Magnitude / (side.Magnitude + math.abs(over) + 0.1)
 		local grounded, surface = wheel.Grounded, wheel.Surface
 		local hard, grass = surface == "Asphalt", surface == "Grass"
 		local only = trail.Rear
@@ -696,7 +784,6 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 		-- A rear tyre that slides shoves a sheet of water before its side wall. Only the one on the outside of the slide has
 		-- the road free before it: the other one's goes under the car.
 		local out = state.Frame.RightVector * (if index % 2 == 1 then -1 else 1)
-		local side = velocity - wheel.Frame.LookVector * velocity:Dot(wheel.Frame.LookVector)
 		local free = side.Magnitude > 1 and side:Dot(out) > 0
 		local shoved = if only and hard and free then math.clamp((sliding - 0.15) / 0.45, 0, 1) else 0
 		local sheet = math.max(pool, 0.4 * shoved)
@@ -711,17 +798,35 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 		Rate(trail.Veil, if veiled > 0 then trail.Veil.Most * veiled * (0.45 + 0.55 * wet) else 0)
 		if veiled > 0 then
 			local pushed = velocity * VEIL_KEEPS + across * (VEIL_PUSHED + 1.5 / aside) + Vector3.new(0, 0.5 + 0.03 * pace, 0)
-			local rim = wheel.Contact + across * (0.12 / aside) + Vector3.new(0, 0.08, 0)
+			local rim = wheel.Contact + across * (0.12 / aside) + (pushed - velocity).Unit * FOOT_FREE + Vector3.new(0, 0.06, 0)
 			trail.Edge.CFrame = CFrame.lookAt(rim, rim + pushed)
 			trail.Veil.Emitter.Speed = NumberRange.new(pushed.Magnitude * 0.85, pushed.Magnitude * 1.08)
 		end
 
+		local spins = if grounded then math.clamp((spun - SPINS_FROM) / (SPINS_WHOLE - SPINS_FROM), 0, 1) else 0
+		local back = if over < 0 then look else -look
+		local fresh, taken = pace / PATCH_NEW, (if spins > 0 then spun else 0) / PATCH_THROWN
+		local rest = (fresh + PATCH_RAIN * taken + 0.3) / (fresh + taken + 0.3)
+		trail.Patch += (rest - trail.Patch) * (1 - math.exp(-dt * (fresh + taken + 0.3)))
+		local kicked = if hard then spins * trail.Patch * (0.55 + 0.45 * wet) else 0
+		-- Too little to see is nothing: a few single puffs would read as smoke.
+		kicked = if kicked < 0.04 then 0 else kicked
+		Rate(trail.Fan, if kicked > 0.12 then trail.Fan.Most * kicked else 0)
+		Rate(trail.Flung, trail.Flung.Most * kicked)
+		if kicked > 0 then
+			local flies = velocity * 0.75 + back * (SPIN_KEEPS * math.min(spun, 16)) + Vector3.new(0, 0.5 + 0.09 * math.min(spun, 16), 0)
+			local heel = wheel.Contact + back * 0.3 + Vector3.new(0, 0.06, 0)
+			trail.Kick.CFrame = CFrame.lookAt(heel, heel + flies)
+			trail.Fan.Emitter.Speed = NumberRange.new(flies.Magnitude * 0.7, flies.Magnitude * 1.05)
+			trail.Flung.Emitter.Speed = NumberRange.new(flies.Magnitude * 0.8, flies.Magnitude * 1.35)
+		end
+
 		-- Water keeps most of the car's speed, or it would be behind the chase camera at once.
-		local along = ahead * (0.7 * pace) - wheel.Frame.LookVector * (0.35 * math.min(spun, 14))
+		local along = ahead * (0.7 * pace) + back * (0.35 * math.min(spun, 14))
 		local share = 0.4 + 0.6 * math.min(pace / 25, 1)
 		-- The front tyres' water shows at the tread, the rear ones' from under the bumper on.
 		local from = if only
-			then wheel.Contact - state.Frame.LookVector * OVERHANG + Vector3.new(0, 0.14, 0)
+			then wheel.Contact - state.Frame.LookVector * (0.3 + (OVERHANG - 0.3) * math.min(pace / 8, 1)) + Vector3.new(0, 0.14, 0)
 			else wheel.Contact - ahead * 0.24 + Vector3.new(0, 0.1, 0)
 		local low = along + out * ((if only then REAR_ASIDE else FRONT_ASIDE) * share) + Vector3.new(0, 0.6 + 0.065 * pace, 0)
 		local fan = along + out * ((if only then REAR_ASIDE else FRONT_ASIDE) * share) + Vector3.new(0, 0.8 + 0.07 * pace, 0)
@@ -732,7 +837,7 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 		if thrown > 0 then
 			-- It leaves the back of the tyre itself, under the bumper, and stays low.
 			local up = along * 1.08 + out * ((if only then 1.5 else 1.9) * share) + side * (SHOVE / math.max(side.Magnitude, 1) * sliding) + Vector3.new(0, CLIMB * (if only then 0.9 + 0.06 * pace else 0.6 + 0.035 * pace), 0)
-			local start = wheel.Contact - ahead * 0.3 + out * 0.12 + Vector3.new(0, 0.14, 0)
+			local start = wheel.Contact - ahead * (if only then WAKE_FREE else 0.3) + out * 0.12 + Vector3.new(0, if only then 0.08 else 0.14, 0)
 			trail.Wake.CFrame = CFrame.lookAt(start, start + up)
 			trail.Plume.Emitter.Speed = NumberRange.new(up.Magnitude * 0.9, up.Magnitude * 1.06)
 		end
@@ -740,17 +845,28 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 			local way = if shoved > pool then side.Unit * 1.5 else out
 			local flat = along + way * (2.5 + 0.13 * pace) + Vector3.new(0, 0.7 + 0.03 * pace + 1.4 * shoved, 0)
 			-- It leaves the side of the tyre where that meets the road.
-			local foot = wheel.Contact + way * 0.13 + Vector3.new(0, 0.07, 0)
+			local foot = wheel.Contact + way * 0.13 + (flat - velocity).Unit * FOOT_FREE + Vector3.new(0, 0.07, 0)
 			trail.Beside.CFrame = CFrame.lookAt(foot, foot + flat)
 			trail.Splash.Emitter.Speed = NumberRange.new(flat.Magnitude * 0.85, flat.Magnitude * 1.15)
 		end
 
 		if only then
-			local digging = math.clamp(sliding * 1.3 + thrown * 0.5, 0, 1) * math.clamp(math.max(pace, spun) / 9, 0, 1)
+			local digging = math.clamp(math.max(sliding * 1.3, spins * 0.4) + thrown * 0.5, 0, 1) * math.clamp(math.max(pace, spun) / 9, 0, 1)
 			local dug = if grounded then digging else 0
+			local walled = if hard and grounded then math.clamp((pace - WALL_FROM) / (WALL_WHOLE - WALL_FROM), 0, 1) else 0
+			Rate(only.Wall, only.Wall.Most * walled * (0.6 + 0.4 * wet))
+			if walled > 0 then
+				local nose = state.Frame.LookVector
+				local long = HALF_LONG * math.abs(nose:Dot(ahead)) + HALF_WIDE * math.abs(state.Frame.RightVector:Dot(ahead))
+				local off = wheel.Contact - state.Frame.Position
+				local place = wheel.Contact - ahead * (off:Dot(ahead) + long + WALL_BACK) + Vector3.new(0, 0.15, 0)
+				local goes = velocity * WALL_KEEPS + Vector3.new(0, WALL_CLIMBS, 0)
+				only.Tail.CFrame = CFrame.lookAt(place, place + goes)
+				only.Wall.Emitter.Speed = NumberRange.new(goes.Magnitude * 0.92, goes.Magnitude * 1.06)
+			end
 			Rate(only.Core, if hard then only.Core.Most * thrown * much else 0)
 			Rate(only.Jets, if hard then only.Jets.Most * thrown * math.max(much - DAMP, 0) else 0)
-			Rate(only.Smoke, if grounded and hard then only.Smoke.Most * math.clamp((sliding - 0.2) / 0.5, 0, 1) else 0)
+			Rate(only.Smoke, if grounded and hard then only.Smoke.Most * math.clamp((sliding - 0.2) / 0.5, 0, 1) * math.min(pace / 8, 1) else 0)
 			Rate(only.Mud, if hard then 0 elseif grass then only.Mud.Most * dug else 60 * dug)
 			Rate(only.Clods, if grass then only.Clods.Most * dug else 0)
 			Rate(only.Blades, if grass then only.Blades.Most * dug else 0)
@@ -767,7 +883,7 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 				local flung = NumberRange.new(speed * 0.84, speed * 1.06)
 				only.Clods.Emitter.Speed, only.Blades.Emitter.Speed, only.Stones.Emitter.Speed = flung, flung, flung
 			end
-			Mark(self, trail, wheel, sliding)
+			Mark(self, trail, wheel, rubs)
 		end
 	end
 end

@@ -40,7 +40,7 @@ local function ArmFrame(seconds: number): CFrame
 end
 
 -- How far up the handbrake lever its grip's middle is.
-local GRIP = 0.335
+local GRIP = 0.420
 
 local function Wiper(builder: Builder.Builder)
 	builder.Joint = Slots.Wiper
@@ -80,17 +80,17 @@ local function Levers(builder: Builder.Builder)
 	builder.Place = CFrame.new(Slots.BrakeFoot)
 	builder.Material = K.Plate
 	builder.Wear = 0.6
-	builder:Box(CFrame.new(0, 0.13, 0), V(0.010, 0.30, 0.030), 0.003, 1)
+	builder:Box(CFrame.new(0, GRIP - 0.2475, 0), V(0.010, 0.385, 0.030), 0.003, 1)
 	builder.Wear = 0
 	builder.Material = K.Rubber
-	builder:Tube({ V(0, 0.262, 0), V(0, 0.27, 0), V(0, 0.39, 0), V(0, 0.402, 0) }, 0.0158, 16, {
+	builder:Tube({ V(0, GRIP - 0.073, 0), V(0, GRIP - 0.065, 0), V(0, GRIP + 0.055, 0), V(0, GRIP + 0.067, 0) }, 0.0158, 16, {
 		Caps = true,
 		Bumps = function(share)
 			return 0.0012 * math.sin(share * 60)
 		end,
 	})
-	builder.Material = K.Metal
-	builder:Turn(CFrame.new(0, 0.402, 0), { Vector2.new(0.0165, 0), Vector2.new(0.0170, 0.003), Vector2.new(0.0150, 0.008), Vector2.new(0.0001, 0.009) }, 20)
+	builder.Material = K.Knob
+	builder:Turn(CFrame.new(0, GRIP + 0.067, 0), { Vector2.new(0.0165, 0), Vector2.new(0.0170, 0.003), Vector2.new(0.0150, 0.008), Vector2.new(0.0001, 0.009) }, 20)
 
 	builder.Joint = Slots.Shift
 	builder.Place = CFrame.new(Slots.ShiftFoot)
@@ -111,7 +111,7 @@ end
 function Moving.Stand(builder: Builder.Builder)
 	builder.Material = K.Plate
 	builder.Wear = 0.4
-	builder:Box(CFrame.new(0.0, 0.395, -0.15), V(0.17, 0.035, 0.26), 0.006, 1)
+	builder:Box(CFrame.new(-0.005, 0.395, -0.18), V(0.18, 0.035, 0.32), 0.006, 1)
 	builder.Wear = 0
 	builder.Material = K.Rubber
 	builder:Turn(CFrame.new(Slots.ShiftFoot + V(0, 0.01, 0)), { Vector2.new(0.040, 0), Vector2.new(0.036, 0.010), Vector2.new(0.030, 0.018), Vector2.new(0.027, 0.032), Vector2.new(0.018, 0.042), Vector2.new(0.012, 0.062), Vector2.new(0.0070, 0.066) }, 20)

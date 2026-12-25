@@ -44,7 +44,8 @@ Slots.UpperLength = 0.285
 Slots.ForeLength = 0.262
 Slots.Neck = Vector3.new(0, 0.975, 0.255)
 Slots.Waist = Vector3.new(0, 0.5, 0.2)
-Slots.BrakeFoot = Vector3.new(-0.045, 0.40, -0.10)
+-- Beside the rim, so that he sees his hand pull it.
+Slots.BrakeFoot = Vector3.new(-0.078, 0.40, -0.27)
 Slots.ShiftFoot = Vector3.new(0.055, 0.40, -0.20)
 -- How far off the middle the right arm and hand lie at rest, where nothing else of the mesh is.
 Slots.Aside = 0.5

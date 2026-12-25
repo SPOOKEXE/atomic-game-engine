@@ -70,16 +70,23 @@ return [[
 ]] .. numbers .. [[
 
 // Seconds over which the wiper smears, and the longest smear as a share of a piece's width. The shutter's whole time would
-// leave but a faint shade of a blade this thin.
-const float OPEN = 0.0110, THIN = 1.9;
+// leave but a faint shade of a blade this thin. Under
+// one width the middle of a piece stays black: seen through, arm and blade read as a doubled ghost.
+const float OPEN = 0.0110, THIN = 0.7;
 // How much larger the drops are, and the room each has, than the real ones of a drizzle.
-const float LARGE = 1.7;
+const float LARGE = 1.15;
 // The glass is an arm's length away and the lens looks at the wood. Pixels over which the wiper's edges are out of focus
 // even when it rests, and the same for a drop's.
-const float BLUNT = 7.0, SOFT = 4.2;
+const float BLUNT = 2.6, SOFT = 2.4;
+// The same for the small picture inside a drop. Four reads make it, and sharper than this they show as four.
+const float INNER_SOFT = 4.2;
 // The longest a drop may look from end to end, in pixels of a picture 1080 high, and the radius from which on one is a round
 // lens and no ragged splash. A larger ragged one looks like dirt or paper.
-const float LONGEST = 42.0, LENS = 6.0;
+const float LONGEST = 30.0, LENS = 6.0;
+// How ragged such a lens still is, against 1 for a small splash: clean circles look like one stamp set again and again.
+const float RAGGED = 0.5;
+// How near the arm lies to the glass, 1 for a real one. At a real height the eye beside it sees it as a second line.
+const float HUGS = 0.45;
 // How much of the cloud's light the wiper's wet black holds, and how much of it a drop's bright foot keeps.
 const float WET_BLACK = 1.0, GLINT = 0.72;
 // What the blade leaves behind it: how far the film bends the view, metres on the glass, and how milky it is.
@@ -189,7 +196,7 @@ void Keep(inout Drop best, vec2 away, float size, float stretch, vec2 way, float
 	turned.y /= stretch;
 	// No drop is a clean circle.
 	float turn_ = atan(turned.y, turned.x);
-	float edge = size * (1.0 + (1.0 - 0.8 * round_) * (0.20 * sin(turn_ * 2.0 + size * 9000.0) + 0.13 * sin(turn_ * 3.0 + size * 23000.0) + 0.07 * sin(turn_ * 5.0 + size * 41000.0)));
+	float edge = size * (1.0 + mix(1.0, RAGGED, round_) * (0.20 * sin(turn_ * 2.0 + size * 9000.0) + 0.13 * sin(turn_ * 3.0 + size * 23000.0) + 0.07 * sin(turn_ * 5.0 + size * 41000.0)));
 	float reach = length(turned);
 	// It thins out to its edge, so no outline is drawn round it.
 	float cover = 1.0 - smoothstep(min(edge - SOFT * pixel, 0.62 * edge), edge + 0.9 * SOFT * pixel, reach);
@@ -249,7 +256,7 @@ void Sitting(inout Drop best, vec2 p, float cell, float small, float large, floa
 	if (life <= 0.0 || chance > 0.9) return;
 	// They gather: thick clusters beside nearly bare glass, large patches and small ones.
 	float gather = 0.6 * Smooth(middle * 8.0, 8.0) + 0.4 * Smooth(middle * 27.0, seed + 8.0);
-	float held = min(share * Thick(middle) * Held(wiped) * 2.6 * smoothstep(0.42, 0.74, gather), 0.9);
+	float held = min(share * Thick(middle) * Held(wiped) * 3.2 * smoothstep(0.44, 0.70, gather), 0.94);
 	if (chance > held) return;
 	// Air at speed drags a drop on by small jerks; it hangs between them.
 	float jerks = life * (0.8 + 1.6 * chance / held) + Hash(vec3(at, seed + 7.0));
@@ -339,7 +346,7 @@ void Running(inout Drop best, vec2 p, float sign_, float shown, float lanes, flo
 	vec2 q = p + vec2(0.0, 1.1);
 	float r = length(q), turned = atan(q.x, q.y), own = floor(turned / lanes);
 	float span = mix(1.3, 4.5, Hash(vec3(own, 3.0, seed))), age = clock / span + Hash(vec3(own, 4.0, seed)), turn_ = floor(age);
-	if (Hash(vec3(own, turn_, seed + 5.0)) > 0.45 * shown) return;
+	if (Hash(vec3(own, turn_, seed + 5.0)) > 0.7 * shown) return;
 	float went = fract(age);
 	went += (0.8 * sin(went * 31.0 + own) / 31.0 + 0.5 * sin(went * 13.0 + own * 3.0) / 13.0);
 	float lane = (own + 0.5) * lanes, bends = own * 5.0 + turn_ * 3.0;
@@ -438,7 +445,7 @@ vec4 Wiper(vec3 ray, float pixel) {
 	float middle = 0.5 * (INNER + OUTER), at = x - 0.026 * slides;
 	float hinge = smoothstep(0.013, 0.010, abs(at - 0.105)), root = smoothstep(0.112, 0.100, at), joint = smoothstep(0.020, 0.016, abs(at - middle));
 	float wide = max(mix(mix(0.0030, 0.0022, at / middle), 0.0070, root) + 0.0022 * hinge, 0.0050 * joint);
-	vec2 shift = vec2(mix(0.035, 0.027, at / middle), mix(mix(0.030, 0.0225, at / middle), 0.013, joint)) * leans;
+	vec2 shift = HUGS * vec2(mix(0.035, 0.027, at / middle), mix(mix(0.030, 0.0225, at / middle), 0.013, joint)) * leans;
 	float low = min(shift.x, shift.y) - wide, high = max(shift.x, shift.y) + wide;
 	float swing = max(min(abs(pace), THIN * (high - low)), still);
 	float ends = clamp((middle + 0.018 - at) / end + 0.5, 0.0, 1.0), arm = Passing(side - high, side - low, swing) * ends;
@@ -578,10 +585,10 @@ vec4 Pass(PassInput i) {
 		at = SeenAt(vec2(p.x * 0.8, 0.11));
 		vec3 road = Depth(at.xy) > at.z + 0.12 ? Colour(at.xy).rgb : light * 0.4;
 		vec3 plain = mix(road, above, smoothstep(0.7, -0.7, d.y)), seen = plain;
-		float blurred = min(1.6 * SOFT / max(wide, 1.0), 1.0);
+		float blurred = min(1.6 * INNER_SOFT / max(wide, 1.0), 1.0);
 		if (blurred < 1.0) {
 			// The view is some hundred times smaller in there, so one read would be a grain and no picture.
-			vec2 step_ = vec2(0.34, 0.30) * min(0.6 * SOFT * pixel / drop.Size, 0.5) * 0.4;
+			vec2 step_ = vec2(0.34, 0.30) * min(0.6 * INNER_SOFT * pixel / drop.Size, 0.5) * 0.4;
 			seen = vec3(0.0);
 			for (int k = 0; k < 4; ++k) {
 				at = SeenAt(target + step_ * vec2(k < 2 ? -1.0 : 1.0, k % 3 == 0 ? -0.7 : 0.7));
