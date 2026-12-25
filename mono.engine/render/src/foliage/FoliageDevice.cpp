@@ -83,6 +83,9 @@ namespace engine::render {
 		constexpr float FOLIAGE_LEAF_SHADE = 0.5f;
 		// A distance no plant is nearer than.
 		constexpr float FOLIAGE_AT_ONCE = 1e-3f;
+		// Metres a plant's top may stand up for it to count as low, whether it casts a shadow or
+		// not. It lies between the tallest built-in agave and the lowest gorse.
+		constexpr float FOLIAGE_LOW = 0.9f;
 		// The least a plant moves between two frames to have it drawn, in pixels, and
 		// how fast a lean and a shake go at most, in shares of their reach a second.
 		constexpr float FOLIAGE_LEAST_MOTION = 0.05f;
@@ -697,10 +700,10 @@ namespace engine::render {
 			row.Crown = glm::vec4(crown.Centre, crown.Density * shade);
 			row.Shrink = glm::vec4(1.0f / crown.Half, 0.0f);
 		}
-		// Low plants cast no shadow and end near the eye, and the openness in their vertices
-		// stands in for it. An impostor knows nothing of that, so it is gone where one would
-		// begin, whether its picture is ready or not. A tree has the sun's maps.
-		if (!species.CastShadow && species.CullDistance > 0.0f)
+		// The sun's maps are too coarse for the leaves of low plants, and most cast no shadow at
+		// all. The openness in their vertices stands in for it. An impostor knows nothing of
+		// that, so it is gone where one would begin, whether its picture is ready or not.
+		if (species.CullDistance > 0.0f && (!species.CastShadow || height < FOLIAGE_LOW))
 			row.Shrink.w = impostors ? ladder.ImpostorStart * (1.0f - FOLIAGE_FADE_SHARE) : FOLIAGE_NEVER;
 		row.Levels = {ladder.Count, tables.BucketCount, ladder.MeshCount, 0};
 		tables.BucketCount += ladder.Count;

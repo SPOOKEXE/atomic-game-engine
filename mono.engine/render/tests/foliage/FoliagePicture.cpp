@@ -21,9 +21,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <numbers>
 #include <numeric>
+#include <string>
 #include <vector>
 
 using namespace engine;
@@ -869,11 +871,16 @@ TEST_CASE("a world's plants reach its view, read again only when they change", "
 	CHECK(world.Views[0].Source == made);
 }
 
-// The openness of a low plant's leaves stands in for the shadow it does not cast. A tree has the
-// sun's maps, and its impostor knows nothing of the openness, so there it changes no sunlight.
+// The openness of a low plant's leaves stands in for the shadow the sun's maps do not give them.
+// Trees and bushes have those maps, and their impostors know nothing of the openness, so there it
+// changes no sunlight.
 TEST_CASE("a low plant is dark at its foot, and a tree keeps its sunlight", "[render][foliage][gpu]") {
 	FoliagePictures pictures;
 	FoliageWorld world;
+	const auto add = [&](const std::string &name, const assets::MeshData &mesh) {
+		REQUIRE(pictures.Device.Render.AddMesh(core::Name(name), mesh));
+		return core::Name(name);
+	};
 	// An upright leaf that faces the eye, open to the sky at its top.
 	const auto sheet = [&](const char *name, float foot) {
 		test::FoliageShape shape;
@@ -884,8 +891,7 @@ TEST_CASE("a low plant is dark at its foot, and a tree keeps its sunlight", "[re
 		);
 		shape.Mesh.ComputeBounds();
 		shape.Mesh.Attributes[0][0][3] = shape.Mesh.Attributes[0][1][3] = foot;
-		REQUIRE(pictures.Device.Render.AddMesh(core::Name(name), shape.Mesh));
-		return core::Name(name);
+		return add(name, shape.Mesh);
 	};
 	const core::Name shut = sheet("foliage-picture.shut", 0.2f), open = sheet("foliage-picture.open", 1.0f);
 	REQUIRE(
@@ -894,22 +900,28 @@ TEST_CASE("a low plant is dark at its foot, and a tree keeps its sunlight", "[re
 		)
 	);
 	View view = pictures.Look();
-	view.CameraFrame = core::CFrame::LookAt({0.0f, 0.5f, 3.0f}, {0.0f, 0.5f, 0.0f});
-	// The leaf is four fifths of the picture high.
-	view.Camera.FieldOfViewRadians = 2.0f * std::atan(0.625f / 3.0f);
+	view.TransparentBackground = true;
 	view.OverrideLighting = true;
 	view.Lighting.Direct = {1.0f, 1.0f, 1.0f};
 	view.Lighting.Ambient = {};
 	view.Lighting.Direction = core::Vector3{0.0f, -0.8f, -0.6f};
+	// A plant of this height is four fifths of the picture high.
+	view.Camera.FieldOfViewRadians = 2.0f * std::atan(0.625f / 3.0f);
+	const auto take =
+		[&](const core::Name &mesh, float height, bool casts, float impostor, const char *name) {
+			world.Look().Meshes[0] = mesh;
+			world.Look().CastShadow = casts;
+			world.Look().CullDistance = 50.0f;
+			world.Look().ImpostorDistance = impostor;
+			view.CameraFrame =
+				core::CFrame::LookAt({0.0f, 0.5f * height, 3.0f * height}, {0.0f, 0.5f * height, 0.0f});
+			view.Foliage = world.Collect();
+			return pictures.Take(view, 3, name);
+		};
 
 	// How bright the foot and the top of the leaf are.
-	const auto ends = [&](const core::Name &mesh, bool low, float impostor, const char *name) {
-		world.Look().Meshes[0] = mesh;
-		world.Look().CastShadow = !low;
-		world.Look().CullDistance = low ? 50.0f : 0.0f;
-		world.Look().ImpostorDistance = impostor;
-		view.Foliage = world.Collect();
-		const auto pixels = pictures.Take(view, 3, name);
+	const auto ends = [&](const core::Name &mesh, bool casts, float impostor, const char *name) {
+		const auto pixels = take(mesh, 1.0f, casts, impostor, name);
 		std::array<double, 2> light{};
 		for (size_t end = 0; end < 2; ++end)
 			for (size_t row = 0; row < 16; ++row)
@@ -917,16 +929,43 @@ TEST_CASE("a low plant is dark at its foot, and a tree keeps its sunlight", "[re
 					light[end] += pixels[((end == 0 ? 196 : 28) + row) * 320 * 4 + column * 4 + 1];
 		return light;
 	};
-	const auto tree = ends(shut, false, -1.0f, "foot-tree.bmp");
-	const auto whole = ends(open, false, -1.0f, "foot-open.bmp");
-	const auto low = ends(shut, true, -1.0f, "foot-low.bmp");
+	const auto tall = ends(shut, true, -1.0f, "foot-tall.bmp");
+	const auto whole = ends(open, true, -1.0f, "foot-open.bmp");
+	const auto low = ends(shut, false, -1.0f, "foot-low.bmp");
 	// Through this lens it stands as if 0.89 m away, where the last 12 % before an impostor have
 	// begun.
-	const auto far = ends(shut, true, 0.95f, "foot-far.bmp");
-	INFO("tree " << tree[0] << ", open " << whole[0] << ", low " << low[0] << ", far " << far[0]);
+	const auto far = ends(shut, false, 0.95f, "foot-far.bmp");
+	INFO("tall " << tall[0] << ", open " << whole[0] << ", low " << low[0] << ", far " << far[0]);
 	REQUIRE(whole[0] > 20.0 * 320.0);
-	CHECK(std::abs(tree[0] / whole[0] - 1.0) < 0.03);
+	CHECK(std::abs(tall[0] / whole[0] - 1.0) < 0.03);
 	CHECK(low[0] < whole[0] * 0.6);
 	CHECK(low[1] > whole[1] * 0.8);
 	CHECK(far[0] > whole[0] * 0.9);
+
+	// A fern casts a shadow as a bush does, and is low all the same. The light of a grown plant
+	// is held against the same one with every leaf open to the sky.
+	const auto kept = [&](const std::string &species) {
+		assets::MeshData mesh = test::GrownSpecies(species.c_str());
+		const float height = mesh.Maximum.Y;
+		std::array<double, 2> light{};
+		for (size_t opened = 0; opened < 2; ++opened) {
+			if (opened == 1)
+				for (auto &paint : mesh.Attributes[0])
+					paint[3] = 1.0f;
+			const std::string name = "foot-" + species + (opened == 1 ? "-open" : "");
+			const auto pixels = take(add(name, mesh), height, true, -1.0f, (name + ".bmp").c_str());
+			double covered = 0.0;
+			for (size_t at = 0; at < pixels.size(); at += 4)
+				if (pixels[at + 3] > 127) light[opened] += pixels[at + 1], ++covered;
+			REQUIRE(covered > 2000.0);
+			light[opened] /= covered;
+		}
+		REQUIRE(light[1] > 20.0);
+		return light[0] / light[1];
+	};
+	const double fern = kept("Fern"), hazel = kept("Hazel");
+	INFO("of its sunlight a fern keeps " << fern << ", a hazel " << hazel);
+	if (std::getenv("FOLIAGE_PICTURES") != nullptr) std::printf("fern %.3f, hazel %.3f\n", fern, hazel);
+	CHECK(fern < 0.85);
+	CHECK(std::abs(hazel - 1.0) < 0.02);
 }
