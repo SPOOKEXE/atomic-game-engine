@@ -104,7 +104,7 @@ local KINDS: { [string]: (number, number, number) -> number } = {
 	sand = function(s, x, z)
 		if s < 0 then
 			local out = s + math.noise(x * 0.025, z * 0.025, 4.9) * 9
-			local bar = 1.15 * math.exp(-((out + 33) / 6) ^ 2) * (0.9 + math.noise(x * 0.045, z * 0.045, 2.6) * 0.5)
+			local bar = 1.15 * math.exp(-((out + 33) / 6) ^ 2) * (0.97 + math.noise(x * 0.045, z * 0.045, 2.6) * 0.28)
 			local trough = 0.5 * math.exp(-((out + 20) / 5) ^ 2)
 			return (if s < -50 then -2.63 + (s + 50) / 9 else s / 19) + bar - trough * Smooth(0, 8, -s)
 		end
@@ -199,16 +199,18 @@ end
 
 -- What covers a place, or "Sand" where nothing does: pebbles and bare rock by the side of the
 -- island it is on, and in the middle grass, some of it dry. Paint ends in
--- steps as wide as a voxel, so it starts only where the grass that grows by its own rule is
--- dense already.
+-- steps as wide as a voxel. So grass starts only where the grass that grows by its own rule is
+-- dense already, and stones thin out over some metres, a voxel here and there.
 local function CoverAt(x: number, z: number, slope: number): string
 	local s, one, other, share = CoastAt(x, z)
-	local kind = if share + math.noise(x * 0.2, z * 0.2, 0.4) * 0.4 < 0.5 then one else other
-	local fine = math.noise(x * 0.3, z * 0.3, 5.1)
-	s += fine * 3
-	if kind == "pebble" and s < 13 then
+	-- Off the lines of each other, or the edge would show the squares of the noise.
+	local wide, strewn = math.noise(x * 0.083 + z * 0.041, z * 0.083 - x * 0.041, 5.1), math.noise(x * 1.37, z * 1.37, 8.8)
+	local kind = if share + math.noise(x * 0.2, z * 0.2, 0.4) * 0.3 + strewn * 0.25 < 0.5 then one else other
+	local stony = s + wide * 3 + math.noise(x * 0.43, z * 0.43, 6.4) * 1.6 + strewn * 4
+	s += math.noise(x * 0.3, z * 0.3, 5.1) * 3
+	if kind == "pebble" and stony < 13 then
 		return "Shingle"
-	elseif (kind == "rock" and s < 15) or (kind == "cliff" and s < 1) or (kind == "lagoon" and s < -31 and s > -56) then
+	elseif (kind == "rock" and stony < 15) or (kind == "cliff" and stony < 1) or (kind == "lagoon" and stony < -31 and stony > -56) then
 		return "Rock"
 	end
 	local edge = (if kind == "cliff" then 3 elseif kind == "rock" then 17 else 23)
@@ -304,7 +306,7 @@ Layer(1, "Rippled sand", "aerial_beach_01", 21, Color3.new(1.25, 1.12, 0.98), {
 	SlopeBlend = 8,
 })
 -- Thin on the dune and dense behind it.
-Layer(COVERS.Grass.Layer, "Grass", "leafy_grass", 2.4, Color3.new(0.42, 0.57, 0.3), {
+Layer(COVERS.Grass.Layer, "Grass", "leafy_grass", 2.4, Color3.new(0.33, 0.56, 0.27), {
 	MinimumHeight = 3.15,
 	HeightBlend = 1.6,
 	MaximumSlope = 26,
@@ -313,7 +315,7 @@ Layer(COVERS.Grass.Layer, "Grass", "leafy_grass", 2.4, Color3.new(0.42, 0.57, 0.
 Layer(3, "Cliff", "marble_cliff_04", 12, Color3.new(0.86, 0.86, 0.86), { MinimumSlope = 36, SlopeBlend = 8 })
 Layer(COVERS.Shingle.Layer, "Shingle", "ganges_river_pebbles", 2.2, Color3.new(1, 1, 1), { MinimumHeight = 900 })
 Layer(COVERS.Rock.Layer, "Shelf", "marble_cliff_01", 5, Color3.new(0.6, 0.62, 0.64), { MinimumHeight = 900 })
-Layer(COVERS.Dry.Layer, "Dry grass", "leafy_grass", 3.1, Color3.new(0.46, 0.58, 0.36), { MinimumHeight = 900 })
+Layer(COVERS.Dry.Layer, "Dry grass", "leafy_grass", 3.1, Color3.new(0.39, 0.57, 0.32), { MinimumHeight = 900 })
 
 local random = Random.new(3)
 
@@ -335,6 +337,8 @@ sea.WaveLength = 42
 sea.WaveCount = 16
 -- Toward the north-north-east.
 sea.WaveDirection = -62
+-- Under full white, or the sun burns out the dents and folds in it.
+sea.FoamColor = Color3.fromRGB(206, 215, 219)
 sea.Parent = workspace
 
 local pool = Instance.new("WaterBody")
@@ -388,7 +392,7 @@ vegetation:SetRecipe("Fallen Log", {
 })
 vegetation:SetRecipe("Short Grass", {
 	Leaves = { LeafColor = "#4a6128", LeafAccent = "#66753a", AutumnColor = "#7d7a48" },
-	Placement = { PatchSize = 9, PatchStrength = 0.7 },
+	Placement = { PatchSize = 9, PatchStrength = 0.4 },
 })
 
 -- One field holds every plant that has a place of its own. Plants of one shape are drawn
