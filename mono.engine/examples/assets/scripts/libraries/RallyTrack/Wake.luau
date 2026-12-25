@@ -29,12 +29,14 @@ export type Wake = {
 	Parts: { [number]: MeshPart }, -- the road from its start on, each `PartLength` metres and the last one shorter
 	PartLength: number,
 	Worn: { number }, -- which of `Parts` wear `Material`
-	Kept: { number },
+	Kept: { number }, -- metres aside of the rear axle
+	Lay: { number }, -- the sine of the car's turn at the same places
 	Newest: number, -- which place of the road `Kept[1]` is, in steps
 	Resets: number,
 	Along: number,
 	Aside: number,
 	Rear: number, -- the same for the rear axle
+	Sine: number, -- of the car's turn to the road's right
 	Strength: number,
 	Low: number, -- 2 when the eye is as low as the driver's, from where the wet road needs another shape, else 0
 	Fast: number, -- how fast it goes, in sixteenths: 0 up to 30 km/h, 16 from 70 on
@@ -52,11 +54,13 @@ function Wake.new(material: Material, plain: Material, parts: { [number]: MeshPa
 		PartLength = partLength,
 		Worn = {},
 		Kept = table.create(KEPT, 0),
+		Lay = table.create(KEPT, 0),
 		Newest = -1,
 		Resets = -1,
 		Along = 0,
 		Aside = 0,
 		Rear = 0,
+		Sine = 0,
 		Strength = 0,
 		Low = 0,
 		Fast = 0,
@@ -92,10 +96,17 @@ local function Wear(wake: Wake)
 	worn[1], worn[2] = under, last
 end
 
+-- One kept place as the one number that the shader has room for: metres aside in steps of 4 mm, and above that the sine of the
+-- car's turn in steps of a 128th. All of it stays below 2 ^ 24, so a float of the card holds it whole.
+local function Packed(wake: Wake, index: number): number
+	local aside = math.clamp(math.round((wake.Kept[index] + 16) * 256), 0, 8191)
+	return aside + 8192 * math.round((math.clamp(wake.Lay[index], -1, 1) + 1) * 128)
+end
+
 -- Tells the shader of a car at `along` and `aside`. Each number sent has its price, so the kept places go only when others
 -- are the newest, or when `anew` says that all of them are.
 local function Send(wake: Wake, along: number, aside: number, anew: boolean)
-	local material, kept, sent = wake.Material, wake.Kept, wake.Sent
+	local material, sent = wake.Material, wake.Sent
 	-- The shader counts back from the last place that the car has passed. A car drawn behind its tick may not have come to
 	-- the newest one yet.
 	local place = math.floor(along / STEP) % PLACES
@@ -106,7 +117,7 @@ local function Send(wake: Wake, along: number, aside: number, anew: boolean)
 	if anew or sent[5] ~= place then
 		local function Four(first: number): Rect
 			local function At(index: number): number
-				return kept[math.min(index + late, KEPT)]
+				return Packed(wake, math.min(index + late, KEPT))
 			end
 			return Rect.new(At(first), At(first + 1), At(first + 2), At(first + 3))
 		end
@@ -160,15 +171,16 @@ function Wake.Step(wake: Wake, state: Types.CarState)
 	-- A car that was put back, that backs or that leaves the road starts its track afresh.
 	local moved = (state.Along - wake.Along + Path.Length / 2) % Path.Length - Path.Length / 2
 	local broken = state.Resets ~= wake.Resets or math.abs(moved) > STEP * KEPT or moved < -0.05
-	local before = wake.Rear
+	local before, lay = wake.Rear, wake.Sine
 	wake.Along, wake.Aside, wake.Resets = state.Along, state.Aside, state.Resets
-	local rear = state.Aside - REAR * SineOf(state.Along, state.Frame)
-	wake.Rear, wake.Frame = rear, state.Frame
+	local sine = SineOf(state.Along, state.Frame)
+	local rear = state.Aside - REAR * sine
+	wake.Rear, wake.Sine, wake.Frame = rear, sine, state.Frame
 	-- In steps, so that the number seldom changes at an even speed.
 	wake.Fast = math.round(math.clamp((state.Speed - 8.3) / 11.1, 0, 1) * 16)
 	local told = wake.Told
 	wake.Told = false
-	local low = if state.View == "Chase" then 0 else 2
+	local low = if state.View == "Cockpit" or state.View == "Bonnet" then 2 else 0
 	if low ~= wake.Low then
 		-- The rest of the road is told as well, but only now: it has no car on it.
 		wake.Low = low
@@ -180,7 +192,7 @@ function Wake.Step(wake: Wake, state: Types.CarState)
 	if broken then
 		wake.Newest = math.floor(state.Along / STEP)
 		for index = 1, KEPT do
-			wake.Kept[index] = rear
+			wake.Kept[index], wake.Lay[index] = rear, sine
 		end
 		wake.Strength = 0
 		Wear(wake)
@@ -201,7 +213,8 @@ function Wake.Step(wake: Wake, state: Types.CarState)
 		-- `state.Along - moved` and not where it was: past the seam the count starts again at 0.
 		local share = math.clamp((place - state.Along + moved) / moved, 0, 1)
 		table.insert(wake.Kept, 1, before + (rear - before) * share)
-		wake.Kept[KEPT + 1] = nil
+		table.insert(wake.Lay, 1, lay + (sine - lay) * share)
+		wake.Kept[KEPT + 1], wake.Lay[KEPT + 1] = nil, nil
 	end
 	wake.Newest = newest
 	local wanted = math.clamp((state.Speed - 1) / 6, 0, 1)

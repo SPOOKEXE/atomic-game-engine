@@ -561,13 +561,14 @@ local function Window(
 	local function Set(at: vector): vector
 		return surface(at.x, at.y) - out * sink
 	end
-	-- The seal overlaps the edge by a lip and stands a little proud.
-	Mesher.Grid(trim, 6, #outline, function(row, column)
+	-- The seal overlaps the edge by a lip and stands a little proud. Its last row closes it behind, or the sky shows through it
+	-- from the seats.
+	Mesher.Grid(trim, 7, #outline, function(row, column)
 		local at = outline[math.round(column * (#outline - 1)) + 1]
-		local step = math.round(row * 5) + 1
+		local step = math.round(row * 6) + 1
 		local toMiddle = normalize(middle - at)
-		local reach = ({ -0.004, -0.003, 0.004, 0.012, 0.015, 0.016 })[step]
-		local proud = ({ 0, 0.004, 0.005, 0.003, -0.002, -0.012 })[step]
+		local reach = ({ -0.004, -0.003, 0.004, 0.012, 0.015, 0.016, -0.004 })[step]
+		local proud = ({ 0, 0.004, 0.005, 0.003, -0.002, -0.012, -0.013 })[step]
 		return surface(at.x + toMiddle.x * reach, at.y + toMiddle.y * reach) + out * proud
 	end, Shell.Seal, out, true)
 	local rings = { 1, 0.8, 0.55, 0.3, 0 }
@@ -580,6 +581,7 @@ Shell.Window = Window
 
 local GLASS = { Colour = Color3.new(0.02, 0.025, 0.024), Kind = 2, Roughness = 0.05, Mud = 0.3 } :: Finish
 Shell.Glass = GLASS
+local SCREEN = { Colour = Color3.new(0.02, 0.025, 0.024), Kind = 21, Roughness = 0.05, Mud = 0.3 } :: Finish
 
 function Shell.Build(parts: Parts)
 	local paint, trim, glass = parts.Paint, parts.Trim, parts.Glass
@@ -603,6 +605,10 @@ function Shell.Build(parts: Parts)
 		{ { Side = "First" }, { Side = "Last", Depth = 0.02 } },
 		create(0, 0.9, 0)
 	)
+	-- The windscreen as those outside see it. The shader leaves it out for an eye behind it, where the weather draws it.
+	Mesher.Grid(glass, 7, 15, function(row, column)
+		return Shape.Windscreen(2 * column - 1, row) + create(0, 0.0035, -0.0035)
+	end, SCREEN, create(0, 0.9, -0.45))
 	Window(trim, glass, Shape.RearScreen, Shape.RearOpening, 8, 0.004, normalize(create(0, 0.7, 0.7)), GLASS)
 end
 

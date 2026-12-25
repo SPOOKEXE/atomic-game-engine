@@ -16,6 +16,8 @@ local create, normalize = vector.create, vector.normalize
 local OUT = create(1, 0, 0)
 local R, HALF = Shape.TyreRadius, Shape.TyreWidth / 2
 local SPOKES = 8
+local BULGE = 0.011 -- metres that a loaded tyre swells out to each side where it stands
+Wheel.Squash = 0.013 -- metres that it is pressed flat there
 Wheel.Spokes = SPOKES
 Wheel.RimRadius = 0.196
 
@@ -124,6 +126,11 @@ local function Tread(): Mesher.Mesher
 		table.insert(profile, { half[index][1], half[index][2] })
 	end
 	Mesher.Lathe(mesh, vector.zero, OUT, profile, 72, TREAD)
+	-- The sleeve does not turn, so it can show the car's weight: its shoulders swell out over the ground.
+	for index, at in mesh.Positions do
+		local down = Shape.Smooth(0.72, 0.98, -at.y / math.max(vector.magnitude(create(0, at.y, at.z)), 0.01))
+		mesh.Positions[index] = create(at.x * (1 + BULGE / HALF * down * Shape.Smooth(0.04, 0.09, math.abs(at.x))), at.y, at.z)
+	end
 	return mesh
 end
 

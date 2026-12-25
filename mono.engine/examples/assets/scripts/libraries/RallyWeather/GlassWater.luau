@@ -69,8 +69,18 @@ return [[
 #pragma parameter float mist = 0.12
 ]] .. numbers .. [[
 
-// Seconds over which the wiper smears. The shutter's whole time would leave but a faint shade of a blade this thin.
-const float OPEN = 0.0035;
+// Seconds over which the wiper smears, and the longest smear as a share of a piece's width. The shutter's whole time would
+// leave but a faint shade of a blade this thin.
+const float OPEN = 0.0110, THIN = 1.9;
+// How much larger the drops are, and the room each has, than the real ones of a drizzle.
+const float LARGE = 1.7;
+// The glass is an arm's length away and the lens looks at the wood. Pixels over which the wiper's edges are out of focus
+// even when it rests, and the same for a drop's.
+const float BLUNT = 7.0, SOFT = 4.2;
+// How much of the cloud's light the wiper's wet black holds, and how much of it a drop's bright foot keeps.
+const float WET_BLACK = 1.0, GLINT = 0.72;
+// What the blade leaves behind it: how far the film bends the view, metres on the glass, and how milky it is.
+const float DRAG = 0.0025, MILK = 0.03;
 const vec3 SKY = vec3(0.62, 0.66, 0.68);
 
 float Hash(vec3 at) {
@@ -167,7 +177,7 @@ void Keep(inout Drop best, vec2 away, float size, float stretch, vec2 way, float
 	away = AsSeen(away);
 	way = normalize(AsSeen(way));
 	// Far off, as nearly every place is from the drop of its cell: what follows is dear.
-	float most = (1.45 * size + pixel) * stretch;
+	float most = (1.45 * size + 1.5 * SOFT * pixel) * stretch;
 	if (dot(away, away) > most * most) return;
 	vec2 turned = vec2(dot(away, vec2(way.y, -way.x)), dot(away, way));
 	turned.y /= stretch;
@@ -176,7 +186,7 @@ void Keep(inout Drop best, vec2 away, float size, float stretch, vec2 way, float
 	float edge = size * (1.0 + 0.20 * sin(round_ * 2.0 + size * 9000.0) + 0.13 * sin(round_ * 3.0 + size * 23000.0) + 0.07 * sin(round_ * 5.0 + size * 41000.0));
 	float reach = length(turned);
 	// It thins out to its edge, so no outline is drawn round it.
-	float cover = 1.0 - smoothstep(min(edge - pixel, 0.62 * edge), edge + 0.4 * pixel, reach);
+	float cover = 1.0 - smoothstep(min(edge - SOFT * pixel, 0.62 * edge), edge + 0.9 * SOFT * pixel, reach);
 	// A drop smaller than a pixel dims with the share it covers.
 	cover *= min(size / (0.7 * pixel), 1.0);
 	if (cover <= best.Cover) return;
@@ -188,11 +198,11 @@ float Thick(vec2 p) {
 	if (pane > 0.5) return 1.0;
 	float up = clamp(p.y / TALL, 0.0, 1.0);
 	float out_ = max(abs(p.x) / mix(HALF_BASE, HALF_TOP, up), up);
-	return mix(0.5, 1.4, smoothstep(0.35, 0.95, up)) * (1.0 + 1.3 * smoothstep(0.65, 0.98, out_) * smoothstep(0.3, 0.8, up));
+	return mix(1.0, 1.4, smoothstep(0.35, 0.95, up)) * (1.0 + 1.3 * smoothstep(0.65, 0.98, out_) * smoothstep(0.3, 0.8, up));
 }
 
-// Glass the blade goes over holds few drops, the rest more, so that the wiped arc shows.
-float Held(vec2 wiped) { return wiped.x > 50.0 ? 1.2 : 0.55; }
+// Glass the blade goes over holds fewer drops, so that the driver sees the road through it.
+float Held(vec2 wiped) { return wiped.x > 50.0 ? 1.2 : 0.85; }
 
 // Drops that sit where they landed. `share` of the cells hold one, and it never leaves its own cell, so that a pixel asks
 // one cell only: this is drawn for every pixel of the view.
@@ -225,7 +235,7 @@ void Sitting(inout Drop best, vec2 p, float cell, float small, float large, floa
 	} else {
 		stroke = wiped.y;
 		// Drops land all the time, so just behind the blade there are none yet.
-		life = wiped.x - 0.12 - 0.75 * Hash(vec3(at, seed + 4.0 + stroke * 7.0));
+		life = wiped.x - 0.08 - 0.62 * Hash(vec3(at, seed + 4.0 + stroke * 7.0));
 	}
 	float chance = Hash(vec3(at, seed + 5.0 + stroke * 7.0));
 	if (life <= 0.0 || chance > 0.9) return;
@@ -277,7 +287,7 @@ void Creeping(inout Drop best, vec2 p, float lanes, float cell, float small, flo
 		life = min(fract(age) * span, (1.0 - fract(age)) * span * 3.0);
 	} else {
 		stroke = wiped.y;
-		life = wiped.x - 0.10 - 0.55 * Hash(name + vec3(0, 0, 500.0 + stroke * 7.0));
+		life = wiped.x - 0.06 - 0.50 * Hash(name + vec3(0, 0, 500.0 + stroke * 7.0));
 	}
 	float chance = Hash(name + vec3(0, 0, 600.0 + stroke * 7.0));
 	if (life <= 0.0 || chance > min(share * Thick(middle) * Held(wiped) * (0.35 + 1.5 * smoothstep(0.35, 0.7, Smooth(middle * 11.0, seed + 8.0))), 0.92)) return;
@@ -285,7 +295,7 @@ void Creeping(inout Drop best, vec2 p, float lanes, float cell, float small, flo
 	big *= big * big;
 	float slides = 4.0 * slip * (1.0 - slip) * blow, meets = mate < 0.6 ? smoothstep(0.25, 0.9, life - 0.5 * mate) : 0.0;
 	float room = min((0.5 - abs(land.x)) * lanes * up, (0.5 - abs(land.y)) * cell) * lying;
-	float size = min(mix(small, large, big) * mix(0.5, 1.0, smoothstep(0.0, 1.4, life)) * (1.0 + 0.16 * meets), 0.8 * room);
+	float size = min(mix(small, large, big) * mix(0.6, 1.0, smoothstep(0.0, 0.8, life)) * (1.0 + 0.16 * meets), 0.8 * room);
 	float shine = Hash(name + vec3(0, 0, 900)), stretch = 1.0 + 0.25 * mate + 0.9 * slides;
 	shine *= shine;
 	Keep(best, p - middle, size / sqrt(stretch), stretch, way, shine, pixel);
@@ -349,7 +359,7 @@ void Running(inout Drop best, vec2 p, float sign_, float shown, float lanes, flo
 		// Whole just behind the head, then torn into short pieces, some swollen, some gone.
 		float torn = max(smoothstep(0.42, 0.56, Smooth(vec2(r * 95.0, bends), seed + 9.0)), 1.0 - smoothstep(0.006, 0.035, behind));
 		float wide = size * (0.14 + 0.34 * Smooth(vec2(r * 150.0, bends), seed + 10.0));
-		float cover = (1.0 - smoothstep(wide - 0.7 * pixel, wide + 0.7 * pixel, abs(side))) * min(wide / (0.7 * pixel), 1.0);
+		float cover = (1.0 - smoothstep(wide - 0.5 * SOFT * pixel, wide + 0.5 * SOFT * pixel, abs(side))) * min(wide / (0.5 * SOFT * pixel), 1.0);
 		cover *= 0.7 * torn * (1.0 - smoothstep(0.25 * trail, trail, behind));
 		if (cover > best.Cover) best = Drop(vec2(side / wide * 0.5, side / wide * 0.7), cover, wide, 0.45);
 	}
@@ -362,9 +372,9 @@ vec3 Bead(vec3 seen, vec3 behind, vec3 above, Drop drop, float pixels) {
 	vec3 light = max(mix(above, SKY, 0.27), behind * 1.15);
 	vec2 d = drop.Local;
 	float foot = smoothstep(0.35, -0.85, d.y + 0.15 * d.x);
-	vec3 body = mix(mix(behind, seen, 0.88), light * 1.05, foot * (0.30 + 0.45 * drop.Shine));
+	vec3 body = mix(mix(behind, seen, 0.88), light * 1.05, foot * GLINT * (0.30 + 0.45 * drop.Shine));
 	body *= 1.0 - 0.22 * smoothstep(-0.2, 0.8, d.y);
-	vec3 dot_ = mix(behind * 0.9, light * 0.8, 0.10 + 0.30 * drop.Shine);
+	vec3 dot_ = mix(behind * 0.9, light * 0.8, 0.10 + GLINT * 0.30 * drop.Shine);
 	return mix(dot_, body, smoothstep(0.9, 2.6, pixels));
 }
 
@@ -401,9 +411,9 @@ vec4 Wiper(vec3 ray, float pixel) {
 	if (x < 0.0 || x > OUTER + 0.05 || abs(side) > 0.12) return vec4(0.0);
 	float leans = dot(ray.xy, across) / min(ray.z, -1e-3), slides = dot(ray.xy, along) / min(ray.z, -1e-3);
 	float pace = SWEEP * 0.5 * sin(phase) * 6.2831853 / PERIOD * OPEN * x;
-	// The smear stays shorter than a piece is wide, so that its middle is never seen through.
+	// The smear stays about as wide as a piece, so that its middle is hardly seen through.
 	// Its wet edge is two pixels wide.
-	float still = pixel * sqrt(1.0 + leans * leans), edge = 2.0 * still, end = pixel * sqrt(1.0 + slides * slides);
+	float still = BLUNT * pixel * sqrt(1.0 + leans * leans), edge = 2.0 * pixel * sqrt(1.0 + leans * leans), end = BLUNT * pixel * sqrt(1.0 + slides * slides);
 	// How much of the sky the upper edge of the pieces and the side that shows hold: most when they lie, none when they
 	// stand upright.
 	float rises = dot(across, normalize(CAR_UP.xy)), level = rises * rises, sky = sign(leans) * rises > 0.0 ? level : 0.0;
@@ -415,10 +425,10 @@ vec4 Wiper(vec3 ray, float pixel) {
 	float wide = max(mix(mix(0.0030, 0.0022, at / middle), 0.0070, root) + 0.0022 * hinge, 0.0050 * joint);
 	vec2 shift = vec2(mix(0.035, 0.027, at / middle), mix(mix(0.030, 0.0225, at / middle), 0.013, joint)) * leans;
 	float low = min(shift.x, shift.y) - wide, high = max(shift.x, shift.y) + wide;
-	float swing = max(min(abs(pace), 0.75 * (high - low)), still);
+	float swing = max(min(abs(pace), THIN * (high - low)), still);
 	float ends = clamp((middle + 0.018 - at) / end + 0.5, 0.0, 1.0), arm = Passing(side - high, side - low, swing) * ends;
 	float rim = (rises > 0.0 ? Passing(side - high, side - high + edge, swing) : Passing(side - low - edge, side - low, swing)) * ends;
-	vec3 light = SKY * ((0.016 + 0.012 * sky) * arm + 0.16 * level * wet * rim);
+	vec3 light = SKY * ((0.016 + 0.012 * sky + WET_BLACK * (0.010 + 0.03 * sky)) * arm + 0.16 * level * wet * rim);
 
 	// The blade: the rubber's lip, its side, and over it the carrier, bent, with a claw at each quarter.
 	// How high above the lip the ray meets that side says how far along the blade it does so.
@@ -429,12 +439,12 @@ vec4 Wiper(vec3 ray, float pixel) {
 	ends = clamp((met - INNER) / end + 0.5, 0.0, 1.0) * clamp((OUTER - met) / end + 0.5, 0.0, 1.0);
 	low = min(bend * leans, 0.0) - half_;
 	high = max(bend * leans, 0.0) + half_;
-	swing = max(min(abs(pace), 0.75 * (high - low)), still);
+	swing = max(min(abs(pace), THIN * (high - low)), still);
 	float lip = Passing(side - half_, side + half_, swing) * ends, whole = Passing(side - high, side - low, swing) * ends;
 	float rubber = Passing(side - max(0.006 * leans, 0.0) - half_, side - min(0.006 * leans, 0.0) + half_, swing) * ends;
 	rim = (rises > 0.0 ? Passing(side - high, side - high + edge, swing) : Passing(side - low - edge, side - low, swing)) * ends;
 	// Black rubber and black steel. Only the wet upper edge mirrors the cloud, most towards the tip.
-	vec3 blade = SKY * (0.012 * lip + 0.015 * (rubber - lip) + (0.022 + 0.022 * sky) * (whole - rubber) + 0.36 * level * wet * mix(0.4, 1.0, share) * rim);
+	vec3 blade = SKY * (0.012 * (1.0 + WET_BLACK) * lip + 0.015 * (1.0 + WET_BLACK) * (rubber - lip) + (0.022 + 0.022 * sky + WET_BLACK * (0.012 + 0.07 * sky)) * (whole - rubber) + 0.36 * level * wet * mix(0.4, 1.0, share) * rim);
 	return vec4(blade + light * (1.0 - whole), whole + arm * (1.0 - whole));
 }
 
@@ -488,10 +498,10 @@ vec4 Pass(PassInput i) {
 	float dry = wiped.x < 50.0 ? exp(-wiped.x * 1.6) : 0.0;
 	Drop drop = Drop(vec2(0.0), 0.0, 0.0, 0.0);
 	vec2 film = vec2(0.0);
-	Sitting(drop, p, 0.0064, 0.0008, 0.0018, 0.42 * rain, 7.0, pixel);
-	Sitting(drop, p, 0.0098, 0.0010, 0.0027, 0.46 * rain, 11.0, pixel);
-	Creeping(drop, p, 0.0125, 0.021, 0.0011, 0.0040, 0.20 * rain, 0.055, 23.0, pixel);
-	Creeping(drop, p, 0.036, 0.062, 0.0030, 0.0074, 0.26 * rain, 0.10, 37.0, pixel);
+	Sitting(drop, p, 0.0064 * LARGE, 0.0008 * LARGE, 0.0018 * LARGE, 0.42 * rain, 7.0, pixel);
+	Sitting(drop, p, 0.0098 * LARGE, 0.0010 * LARGE, 0.0027 * LARGE, 0.46 * rain, 11.0, pixel);
+	Creeping(drop, p, 0.0125 * LARGE, 0.021 * LARGE, 0.0011 * LARGE, 0.0040 * LARGE, 0.28 * rain, 0.055, 23.0, pixel);
+	Creeping(drop, p, 0.036 * LARGE, 0.062 * LARGE, 0.0030 * LARGE, 0.0066 * LARGE, 0.34 * rain, 0.10, 37.0, pixel);
 	Running(drop, p, 1.0, blow, 0.034, 0.0046, 0.0, 41.0, pixel);
 	Running(drop, p, 1.0, blow, 0.017, 0.0028, 0.0, 47.0, pixel);
 	Running(drop, p, 1.0, blow, 0.021, 0.0034, 1.0, 59.0, pixel);
@@ -505,7 +515,7 @@ vec4 Pass(PassInput i) {
 		float worn = smoothstep(0.35, 0.75, Smooth(p * 7.0 + wiped.y * 3.0, 5.0));
 		float broad = Smooth(vec2(r * 34.0, angle * 8.0 + wiped.y * 17.0), 71.0), fine = Smooth(vec2(r * 120.0, angle * 15.0 + wiped.y * 9.0), 77.0);
 		smear = smoothstep(0.35, 0.95, 0.6 * broad + 0.4 * fine) * (0.2 + 0.8 * worn) * dry * dry;
-		film += q / r * (0.6 * broad + 0.4 * fine - 0.5) * 0.008 * dry * dry * (0.3 + 0.7 * worn);
+		film += q / r * (0.6 * broad + 0.4 * fine - 0.5) * DRAG * dry * dry * (0.3 + 0.7 * worn);
 		film += vec2(Smooth(p * 130.0, 81.0) - 0.5, Smooth(p * 130.0, 83.0) - 0.5) * 0.002 * exp(-wiped.x * 5.0);
 	}
 	if (angle > -0.03 && angle < SWEEP + 0.03) {
@@ -526,7 +536,7 @@ vec4 Pass(PassInput i) {
 		film += vec2(out_.y, -out_.x) * lines * (0.0015 + 0.0045 * torn) * rain;
 		// Where the blade never comes, fine water dims the view. It ends in a soft edge along the wiper's arc.
 		float beyond = max(max(r - OUTER, INNER - r), r * max(-angle, angle - SWEEP));
-		veil = (0.006 + 0.030 * torn) * smoothstep(0.0, 0.03, beyond) * rain;
+		veil = (0.006 + 0.030 * torn) * smoothstep(0.0, 0.10, beyond) * rain;
 	}
 
 	// What stands behind the glass.
@@ -537,7 +547,7 @@ vec4 Pass(PassInput i) {
 		if (Depth(at.xy) > at.z + 0.12) light = Colour(at.xy).rgb;
 	}
 	// The film is milky where it is thick.
-	light = mix(light, SKY * 0.7, 0.14 * smear + veil);
+	light = mix(light, SKY * 0.7, MILK * smear + veil);
 
 	if (drop.Cover > 0.0) {
 		vec2 d = drop.Local;
@@ -547,7 +557,7 @@ vec4 Pass(PassInput i) {
 		vec2 target = mix(p, vec2(0.0, 0.5 * TALL), 0.35) - d * vec2(0.34, 0.30) * (0.5 + 0.5 * rim);
 		target = vec2(clamp(target.x, -HALF_TOP + 0.05, HALF_TOP - 0.05), clamp(target.y, 0.10, TALL - 0.05));
 		// The view is some hundred times smaller in there, so one read would be a grain and no picture.
-		vec2 step_ = vec2(0.34, 0.30) * min(pixel / drop.Size, 0.5) * 0.33;
+		vec2 step_ = vec2(0.34, 0.30) * min(0.6 * SOFT * pixel / drop.Size, 0.5) * 0.4;
 		vec3 at, seen = vec3(0.0);
 		// See `Bead`: a smaller one shows no picture.
 		for (int k = 0; wide > 0.9 && k < 4; ++k) {
@@ -557,6 +567,10 @@ vec4 Pass(PassInput i) {
 		// Its foot shows what stands higher up in the view.
 		at = SeenAt(vec2(p.x * 0.9, min(p.y + 0.22, TALL - 0.05)));
 		vec3 above = Depth(at.xy) > at.z + 0.12 ? Colour(at.xy).rgb : light;
+		// Out of focus the picture in a small drop runs together: the sky in its foot, the road in its crown.
+		at = SeenAt(vec2(p.x * 0.8, 0.11));
+		vec3 road = Depth(at.xy) > at.z + 0.12 ? Colour(at.xy).rgb : light * 0.4;
+		seen = mix(seen, mix(road, above, smoothstep(0.7, -0.7, d.y)), min(2.0 * SOFT / max(wide, 1.0), 1.0));
 		light = mix(light, Bead(seen, light, above, drop, wide), drop.Cover * 0.97);
 	}
 	// The blade is behind the glass, but close to it: no drop on its way outlives it.

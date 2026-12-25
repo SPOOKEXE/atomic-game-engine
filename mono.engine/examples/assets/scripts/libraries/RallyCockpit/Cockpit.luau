@@ -1,10 +1,11 @@
 --!strict
 -- The inside of the car: cabin, driver, steering wheel, display and wiper. `Cockpit.new(parent)`, then `Step` once a
--- tick.
+-- tick and `Draw` once a drawn frame.
 --
--- One part is all that stands still in the car, and each bone has a stiff part, which goes on under its neighbours. No
--- part is skinned: the traced light would pose it on the processor in each frame. All wear the shader in `Shaders`;
--- none collides, casts a shadow or asks the engine's lamps for light.
+-- Every part stands on the car, unturned, and is moved with it once a tick; the engine draws all of them where it draws the
+-- car. What moves in the car hangs on bones, and those are posed in the drawn frame, on the camera's own beat: hands, arms
+-- and wheel of one frame belong to the same moment. All parts wear the shader in `Shaders`; none collides, casts a shadow or
+-- asks the engine's lamps for light.
 
 local Builder = require(script.Parent.Builder)
 local Driver = require(script.Parent.Driver)
@@ -21,21 +22,31 @@ local Types = require(script.Parent.Parent.RallyShared.Types)
 local Cockpit = {}
 Cockpit.__index = Cockpit
 
--- Radians the wheel is drawn turned at full lock. The rack is so quick that he never lets go of the rim, and with this and
--- `Bend` together his arm stays below the hub and off the display's gear.
+-- Radians the wheel is drawn turned at full lock. The rack is so quick that he never lets go of the rim.
 Cockpit.Lock = math.rad(22)
--- How far the wheel is drawn turned in a long fast bend, on top of its share of the lock.
+-- How far the wheel is drawn turned in a long fast bend, on top of its share of the lock, and the steer that is most of it.
 Cockpit.Bend = math.rad(20)
--- To the left the wheel is drawn turned less: further on, its right spoke would hide the speed on the display.
-Cockpit.Leftward = 0.70
+local FAST_STEER = 0.05
+-- To the left it is drawn turned less: further on, his right hand would hide the speed on the display.
+local LEFTWARD = 0.70
+-- His hands never rest: radians that they mend the line by at speed, about once a second.
+local MENDS, MENDS_OFTEN = math.rad(2.6), 1.3
+-- Arms are heavy. The wheel is drawn after its goal with this pull and calm a second, no faster than so many radians a second,
+-- and gathers and loses speed no quicker than so many a second squared.
+local FOLLOW, SETTLE = 11, 40
+local FASTEST, HARDEST = math.rad(400), 55
+-- Seconds over which a jump of the goal is spread, so the push on the wheel starts softly too.
+local SOFTEN = 0.05
+-- And over which the handbrake comes up, twice in a row.
+local LEVER = 0.07
 
 -- What moves with one bone alone.
 type Piece = {
 	Part: BasePart,
+	Bone: Bone,
 	Paint: Material,
 	Slot: number,
-	Told: CFrame, -- where its shader thinks it lies in the car
-	Sky: number, -- and how bright it thinks the sky ahead is
+	Shown: boolean,
 }
 type Fields = {
 	Cabin: BasePart,
@@ -46,27 +57,32 @@ type Fields = {
 	Places: { CFrame },
 	Screen: Material,
 	Moved: { Material }, -- what mirrors the wood going by, told of it and of the light each tick
+	Lit: { Material }, -- the rest of what shows, told of the light alone
+	SaidDay: number, -- the light they were told last
+	SaidSky: number,
 	Driver: Driver.Driver,
-	Frames: { [number]: CFrame }, -- of this tick, by bone, in the car's frame
-	Next: number, -- the last piece whose shader was told
+	Frames: { [number]: CFrame }, -- of this drawn frame, by bone, in the car's frame
+	State: Types.CarState?, -- of the last tick
+	Clock: number, -- the drive's seconds in the drawn frame
+	Since: number, -- seconds since the gear changed there
+	Shifted: number, -- the same in the last tick
+	Resets: number,
 	View: string, -- the view the parts are shown for
 	Travel: number,
 	Told: number, -- seconds until it is read again
-	Brake: number,
-	Turn: number,
-	Wheel: number, -- the same before it trembles
+	Pulled: number, -- how far the handbrake is asked up, 0 to 1
+	Brake: number, -- and how far it is
+	Asked: number, -- radians the hands are asked to turn the wheel to, after the tick's jumps are taken out
+	Turn: number, -- where it is drawn
+	Turning: number, -- and how fast it goes
 	Day: number, -- how much light the sides give, about 1
 	Sky: number, -- how much the gap in the wood ahead gives, 1 as a mean of the whole road
 	Skies: { number }, -- the same all along the road, every `STRIDE` metres; empty without a wood
 }
 export type Cockpit = typeof(setmetatable({} :: Fields, Cockpit))
 
--- How many pieces a tick may tell their shaders where they lie.
-local TELLS = 5
 -- Seconds one speed stays on the display at least.
 local HOLD = 0.2
--- The parts that lie still in the car: the cabin and the figures on its display.
-local FIXED = 2
 
 -- Metres between two places where the sky over the road is known, and how many of them ahead light the cabin.
 local STRIDE, AHEAD = 10, 7
@@ -127,12 +143,18 @@ local function Tuck(bone: number): number
 	return 0.018
 end
 
--- Whether a part shows in a view. Each part drawn is one more box in the way of the traced light. From behind the car
--- his hands are less than a pixel or two behind dark glass; from the bonnet all of it is behind the lens but the wiper,
--- which would sweep past a hand's breadth under it. In the seat view the glass draws its own wiper, with exact edges at the
--- picture's full size, which a drawn mesh that swings before a moving world does not get.
+-- What lies behind the lens in the driver's own view, or round it.
+local HIS: { [number]: boolean } = { [Slots.Head] = true, [Slots.Chest] = true, [Slots.ShoulderRight] = true, [Slots.ShoulderLeft] = true }
+
+-- Whether a part shows in a view. In the seat it is his own eye that looks: arms, hands and lap are his, and the rest of him
+-- is not seen. There the glass draws its own wiper, with exact edges at the picture's full size, which a drawn mesh that
+-- swings before a moving world does not get. From behind the car his hands are less than a pixel or two behind dark glass. From the
+-- bonnet all of it is behind the lens but the wiper, which would sweep past a hand's breadth under it.
 local function Shows(view: string, slot: number): boolean
-	return view == "Cockpit" and slot ~= Slots.Wiper or view == "Chase" and not IsHand(slot)
+	if view == "Cockpit" then
+		return slot ~= Slots.Wiper and not HIS[slot]
+	end
+	return view == "Chase" and not IsHand(slot)
 end
 
 local function Settle(part: BasePart, name: string)
@@ -161,11 +183,11 @@ function Cockpit.new(parent: Instance): Cockpit
 	-- The engine takes a tick over each mesh, and a tick is long while the demo loads. So all are handed over at once.
 	local waiting = 0
 	local failed: string? = nil
-	local function Wear(part: MeshPart, builder: Builder.Builder, name: string)
+	local function Wear(part: BasePart, builder: Builder.Builder, name: string, hung: boolean)
 		waiting += 1
 		task.spawn(function()
 			local fine, why = pcall(function()
-				part.MeshId = builder:Finish(`{name}Mesh`, folder, Light.Of(name, builder.Count + 2)).ContentId
+				(part :: any).MeshId = builder:Finish(`{name}Mesh`, folder, Light.Of(name, builder.Count + 2), hung).ContentId
 				part.Parent = folder
 			end)
 			if not fine then
@@ -190,14 +212,14 @@ function Cockpit.new(parent: Instance): Cockpit
 	local cabin = Instance.new("MeshPart")
 	Settle(cabin, "Cabin")
 	local cabinPaint = Paint(cabin)
-	Wear(cabin, still, "Cabin")
+	Wear(cabin, still, "Cabin", false)
 
 	local shown = Builder.new()
 	Interior.Figures(shown)
 	local figures = Instance.new("MeshPart")
 	Settle(figures, "Figures")
 	local figuresPaint = Paint(figures)
-	Wear(figures, shown, "Figures")
+	Wear(figures, shown, "Figures", false)
 
 	local live = Builder.new()
 	Moving.Build(live)
@@ -206,11 +228,15 @@ function Cockpit.new(parent: Instance): Cockpit
 	Moving.Rest(rest)
 	local pieces: { Piece } = {}
 	for slot, own in live:Split(rest, Tuck) do
-		local part = Instance.new("MeshPart")
+		local part = Instance.new("SkinnedMeshPart")
 		Settle(part, `Piece{slot}`)
+		local bone = Instance.new("Bone")
+		bone.Name = "Place"
+		bone.Parent = part
+		part:SetBones({ bone } :: { any })
 		local paint = Paint(part)
-		Wear(part, own, `Piece{slot}`)
-		table.insert(pieces, { Part = part, Paint = paint, Slot = slot, Told = CFrame.new(0, -99, 0), Sky = 1 })
+		Wear(part, own, `Piece{slot}`, true)
+		table.insert(pieces, { Part = part, Bone = bone, Paint = paint, Slot = slot, Shown = false })
 	end
 
 	local worn = Worn.new(folder, Settle)
@@ -229,22 +255,31 @@ function Cockpit.new(parent: Instance): Cockpit
 		Places = {},
 		Screen = figuresPaint,
 		Moved = { cabinPaint, figuresPaint },
+		Lit = {},
+		SaidDay = -1,
+		SaidSky = -1,
 		Driver = Driver.new(),
 		Frames = {},
-		Next = 0,
+		State = nil,
+		Clock = 0,
+		Since = 10,
+		Shifted = 10,
+		Resets = -1,
 		View = "", -- none yet: the first step settles what shows
 		Travel = 0,
 		Told = 0,
-			Brake = 0,
+		Pulled = 0,
+		Brake = 0,
+		Asked = 0,
 		Turn = 0,
-		Wheel = 0,
+		Turning = 0,
 		Day = 1,
 		Sky = 1,
 		Skies = Skies(),
-		}
+	}
 	for _, piece in pieces do
 		table.insert(fields.Parts, piece.Part)
-		if piece.Slot == Slots.Head or piece.Slot == Slots.Wheel then
+		if piece.Slot == Slots.Wheel then
 			table.insert(fields.Moved, piece.Paint)
 		end
 	end
@@ -254,44 +289,50 @@ function Cockpit.new(parent: Instance): Cockpit
 	return setmetatable(fields, Cockpit)
 end
 
-function Cockpit.Step(self: Cockpit, state: Types.CarState, dt: number)
-	local shake = math.clamp(math.abs(state.Speed) / 30, 0, 1) * (if math.abs(state.Aside) > 7 then 0.030 else 0.010)
-	-- At speed the front wheels turn by a degree or two where a rally driver's arms go round a quarter, so small angles
-	-- are drawn large. His hands never rest: every fifth of a second they ask for a little more or less.
-	local going = math.clamp(math.abs(state.Speed) / 12, 0, 1)
-	local asked = math.floor(state.Seconds / 0.21)
-	local mends = math.noise(asked * 0.77 + 0.3, 4.5) * 2 * math.rad(2.5 + 1.5 * math.clamp(math.abs(state.Steer) / 0.04, 0, 1))
-	local lock = math.tanh(state.Steer / 0.5) * (Cockpit.Lock + Cockpit.Bend * (1 - going))
-	local goal = mends * going - lock - math.tanh(state.Steer / 0.035) * Cockpit.Bend * going
-	if goal > 0 then
-		goal *= Cockpit.Leftward
-	end
-	self.Wheel += math.clamp((goal - self.Wheel) * (1 - math.exp(-dt / 0.085)), -6 * dt, 6 * dt)
-	local turn = self.Wheel + shake * math.noise(state.Seconds * 13, 2.5) * 2
-	self.Turn = turn
-	-- The lever waits for his hand.
-	self.Brake += ((if state.Handbrake and self.Driver.Grips[1].Lever > 0.9 then 1 else 0) - self.Brake) * math.min(dt * 16, 1)
-
-	local frames = self.Frames
-	local brake = Moving.Pose(state, turn, self.Brake, frames)
-	Driver.Pose(self.Driver, state, turn, frames[Slots.Wheel], brake, dt, frames)
-	local places = self.Places
-	for index = 1, FIXED do
-		places[index] = state.Frame
-	end
-	local view = state.View
+-- Settles what shows, when the view changes and when what comes from Blender has arrived.
+local function Reveal(self: Cockpit, view: string)
 	local worn = self.Worn
-	if worn:Arrive() or view ~= self.View then
-		-- They go on moving unseen: the engine blends a jump over one tick, and the picture is black no longer than that.
-		self.View = view
-		self.Cabin.Transparency = if Shows(view, Slots.Root) then 0 else 1
-		self.Figures.Transparency = if Shows(view, Slots.Root) then 0.01 else 1
-		for _, piece in self.Pieces do
-			piece.Part.Transparency = if Shows(view, piece.Slot) and not (worn.Ready and view == "Cockpit" and Worn.Replaces(piece.Slot)) then 0 else 1
-		end
-		worn:Show(view == "Cockpit")
+	if not worn:Arrive() and view == self.View then
+		return
 	end
-	local seen = view == "Cockpit"
+	-- They go on standing in the car unseen: the engine blends a jump over one tick.
+	self.View = view
+	self.Cabin.Transparency = if Shows(view, Slots.Root) then 0 else 1
+	self.Figures.Transparency = if Shows(view, Slots.Root) then 0.01 else 1
+	for _, piece in self.Pieces do
+		piece.Shown = Shows(view, piece.Slot) and not (worn.Ready and view == "Cockpit" and Worn.Replaces(piece.Slot))
+		piece.Part.Transparency = if piece.Shown then 0 else 1
+	end
+	worn:Show(view == "Cockpit")
+	table.clear(self.Lit)
+	self.SaidDay = -1
+	for _, piece in self.Pieces do
+		if piece.Shown and piece.Slot ~= Slots.Wheel then
+			table.insert(self.Lit, piece.Paint)
+		end
+	end
+	if view == "Cockpit" and worn.Ready then
+		for _, piece in worn.Pieces do
+			table.insert(self.Lit, piece.Paint)
+		end
+	end
+end
+
+-- One tick: the parts go with the car, the display and the light change.
+function Cockpit.Step(self: Cockpit, state: Types.CarState, dt: number)
+	self.State = state
+	if self.Resets ~= state.Resets then
+		self.Resets = state.Resets
+		self.Clock, self.Asked, self.Turn, self.Turning = state.Seconds, 0, 0, 0
+		self.Pulled, self.Brake = 0, 0
+	end
+	if state.SinceShift < self.Shifted then
+		self.Since = state.SinceShift
+	end
+	self.Shifted = state.SinceShift
+	Driver.Feel(self.Driver, state, dt)
+	Reveal(self, state.View)
+
 	-- The eye of a camera takes half a second to believe it, and the light on the dash with it.
 	local skies = self.Skies
 	if #skies > 0 then
@@ -299,44 +340,6 @@ function Cockpit.Step(self: Cockpit, state: Types.CarState, dt: number)
 		local here, next = skies[math.floor(place) % #skies + 1], skies[(math.floor(place) + 1) % #skies + 1]
 		self.Sky += (here + (next - here) * (place % 1) - self.Sky) * (1 - math.exp(-dt / 0.45))
 	end
-	-- Telling costs more than all the rest here, so only so many are told a tick, and all in turn.
-	local tells, count, first = 0, #self.Pieces, self.Next
-	for step = 1, count do
-		local index = (first + step) % count + 1
-		local piece = self.Pieces[index]
-		local frame = frames[piece.Slot] or CFrame.identity
-		places[FIXED + index] = state.Frame * frame
-		local told = piece.Told
-		-- From outside only the wiper shows as more than a dark shape.
-		if tells == TELLS or worn.Ready and Worn.Replaces(piece.Slot) or not seen and (piece.Slot ~= Slots.Wiper or view ~= "Chase") then
-			continue
-		end
-		if
-			(frame.Position - told.Position).Magnitude > 0.015
-			or frame.XVector:Dot(told.XVector) < 0.9986
-			or frame.YVector:Dot(told.YVector) < 0.9986
-			or math.abs(self.Sky - piece.Sky) > 0.04
-		then
-			tells += 1
-			self.Next = index - 1
-			piece.Told, piece.Sky = frame, self.Sky
-			piece.Paint:SetMaterialParameter("carAt", frame.Position)
-			piece.Paint:SetMaterialParameter("carSide", frame.XVector)
-			piece.Paint:SetMaterialParameter("carUp", frame.YVector)
-			piece.Paint:SetMaterialParameter("gap", self.Sky)
-		end
-	end
-
-	if seen then
-		-- As Driver opens the bones of the hand on its way to the lever.
-		worn:Step(frames, self.Driver.Open, self.Sky, self.Day, state.Frame, places, FIXED + count + 1)
-	else
-		-- Out of sight, but a list of places has no holes.
-		for index = 1, #worn.Pieces do
-			places[FIXED + count + index] = state.Frame
-		end
-	end
-
 	self.Travel = (self.Travel + math.abs(state.Speed) * dt) % 4096
 	-- Woods close by take light from the sides, slowly: a cabin that flickers with every tree reads as a fault.
 	local open = 1 + 0.26 * math.clamp(math.noise(self.Travel * 0.017, 3.5) * 1.6, -1, 1)
@@ -353,11 +356,76 @@ function Cockpit.Step(self: Cockpit, state: Types.CarState, dt: number)
 	local revs = state.Rpm / math.max(state.MaxRpm, 1)
 	screen:SetMaterialParameter("revs", if revs > 0.94 and state.Seconds * 14 % 1 > 0.5 then 2 else revs)
 
+	local places, stood = self.Places, #self.Parts - #self.Worn.Pieces
+	local hands = state.Frame * Worn.Stand
+	for index = 1, #self.Parts do
+		places[index] = if index <= stood then state.Frame else hands
+	end
 	workspace:BulkMoveTo(self.Parts, places)
+	-- Telling costs more than all the rest here: only what shows is told, and only a change that an eye could find.
+	if math.abs(self.Day - self.SaidDay) + math.abs(self.Sky - self.SaidSky) > 0.004 then
+		self.SaidDay, self.SaidSky = self.Day, self.Sky
+		for _, paint in self.Lit do
+			paint:SetMaterialParameter("day", self.Day)
+			paint:SetMaterialParameter("gap", self.Sky)
+		end
+	end
 	for _, paint in self.Moved do
 		paint:SetMaterialParameter("travel", self.Travel)
 		paint:SetMaterialParameter("day", self.Day)
 		paint:SetMaterialParameter("gap", self.Sky)
+	end
+end
+
+-- Where the hands would have the wheel, in radians, left is positive. At speed the front wheels turn by a degree or two where
+-- a rally driver's arms go round a quarter, so small angles are drawn large.
+local function Goal(state: Types.CarState, clock: number): number
+	local going = math.clamp(math.abs(state.Speed) / 12, 0, 1)
+	local lock = math.tanh(state.Steer / 0.5) * (Cockpit.Lock + Cockpit.Bend * (1 - going))
+	local mends = math.noise(clock * MENDS_OFTEN, 4.5) * 2 * MENDS
+	local goal = mends * going - lock - math.tanh(state.Steer / FAST_STEER) * Cockpit.Bend * going
+	return if goal > 0 then goal * LEFTWARD else goal
+end
+
+-- Turns the wheel for `dt` seconds after its goal, as arms do.
+local function Turn(self: Cockpit, goal: number, dt: number)
+	local steps = math.clamp(math.ceil(dt * 240), 1, 24)
+	local step = dt / steps
+	for _ = 1, steps do
+		self.Asked += (goal - self.Asked) * (1 - math.exp(-step / SOFTEN))
+		local fast = math.clamp((self.Asked - self.Turn) * FOLLOW, -FASTEST, FASTEST)
+		self.Turning += math.clamp((fast - self.Turning) * SETTLE, -HARDEST, HARDEST) * step
+		self.Turn += self.Turning * step
+	end
+end
+
+-- One drawn frame: machinery, arms and hands, all of the same moment.
+function Cockpit.Draw(self: Cockpit, _state: Types.CarState, dt: number)
+	local state = self.State
+	if state == nil then
+		return
+	end
+	-- Ticks come unevenly between the drawn frames. The clock runs with the frames and is drawn to the ticks' slowly.
+	self.Clock += dt + (state.Seconds - self.Clock - dt) * (1 - math.exp(-dt * 2))
+	self.Since += dt
+	Turn(self, Goal(state, self.Clock), dt)
+	-- The lever waits for his hand.
+	local pulled = if state.Handbrake and self.Driver.Grips[1].Lever > 0.9 then 1 else 0
+	self.Pulled += (pulled - self.Pulled) * (1 - math.exp(-dt / LEVER))
+	self.Brake += (self.Pulled - self.Brake) * (1 - math.exp(-dt / LEVER))
+	if not Shows(self.View, Slots.Root) then
+		return
+	end
+	local frames = self.Frames
+	local brake = Moving.Pose(self.Clock, self.Since, self.Turn, self.Brake, frames)
+	Driver.Pose(self.Driver, state, self.Clock, self.Turn, brake, dt, frames)
+	for _, piece in self.Pieces do
+		if piece.Shown then
+			piece.Bone.Transform = frames[piece.Slot]
+		end
+	end
+	if self.View == "Cockpit" and self.Worn.Ready then
+		self.Worn:Pose(frames, self.Driver.Open, self.Driver.Tuck)
 	end
 end
 

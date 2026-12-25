@@ -11,6 +11,8 @@ local Day = require(script.Parent.Parent.RallyWeather.Day)
 local Weave = {}
 
 local STRIDE = 56
+-- Boughs of a spruce, and the teeth of each, stand at uneven distances and angles. Without it they are combs.
+Weave.Uneven = true
 local writef32, writeu32 = buffer.writef32, buffer.writeu32
 
 export type Weave = {
@@ -257,7 +259,8 @@ function Weave.Spray(
 	end
 	-- The steps get shorter towards the tip, where the bough stands against the sky.
 	local function Step(index: number): number
-		return 1 - (1 - index / steps) ^ 1.45
+		local off = if Weave.Uneven and index > 0 and index < steps then (if steps > 6 then 0.36 else 0.14) * math.sin(index * 2.4 + phase * 40) else 0
+		return 1 - (1 - (index + off) / steps) ^ 1.45
 	end
 	for index = 0, steps do
 		local s = Step(index)
@@ -274,10 +277,10 @@ function Weave.Spray(
 			local other = math.sin(s * 53 + phase * 17 + hand * 2.1)
 			-- The last ones lie along the bough, so that it ends in a thin tip.
 			local wide = hand * (0.85 - 0.6 * s * s) + 0.2 * other
-			local point = (way * (0.5 + 0.5 * s) + side * wide - Vector3.yAxis * (hang * (1 + 0.5 * other))).Unit
+			local point = (way * (0.5 + 0.5 * s) + side * wide - Vector3.yAxis * (hang * (1 + (if Weave.Uneven then 0.8 else 0.5) * other))).Unit
 			local normal = (up + side * (hand * 0.5) + way * 0.2).Unit
 			local tip = w.Count
-			Corner(w, at + point * (most * (1 + 0.38 * stray)), normal, outer, light * (1 + 0.22 * other), bright, shake, phase, 1)
+			Corner(w, at + point * (most * (1 + (if Weave.Uneven then 0.55 else 0.38) * stray)), normal, outer, light * (1 + 0.22 * other), bright, shake, phase, 1)
 			if hand > 0 then
 				Triangle(w, first + index, first + index + 1, tip)
 			else

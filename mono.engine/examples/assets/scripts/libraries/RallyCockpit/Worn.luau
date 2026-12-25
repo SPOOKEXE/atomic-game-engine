@@ -12,8 +12,13 @@ local Worn = {}
 Worn.__index = Worn
 
 local PACK = "demoassets/rally/"
+-- How far the left thumb lies down round the rim from where the mesh has it, in radians. 0 leaves it stretched out past the rim.
+local CLASP = 0.55
 -- How far the elbow is bent in the sleeve's mesh.
 local ELBOW = math.rad(75)
+-- Where in the car the parts stand, the wheel's middle. Only their bones move, in the drawn frame; the engine leaves a part out
+-- by where it stands, and this place is in the picture whenever a hand is.
+Worn.Stand = CFrame.new(Slots.WheelFrame.Position)
 
 -- What tex.py in the pack's source/cockpit/<kind> built the right meshes with: the middle of each in the frame of the bone it
 -- hangs on, and its joints there as { name, parent, pivot }. "Half" turns half as far as the one after it.
@@ -44,15 +49,15 @@ type Piece = {
 	Part: SkinnedMeshPart,
 	Paint: Material,
 	Bones: { Bone },
-	Middle: CFrame,
+	Home: CFrame, -- from the root bone's place at rest back to the bone it hangs on
+	Pivot: CFrame,
 	Upper: number, -- the slot of the bone it hangs on
 	Lower: number, -- and of the one beyond the joint
 	Back: CFrame, -- undoes how the lower one lies in the upper one at rest
 	Opens: boolean, -- only the right hand ever leaves the rim
-	Told: CFrame,
 	Bend: CFrame,
-	Sky: number,
 	Open: number,
+	Tuck: number,
 }
 type Fields = { Pieces: { Piece }, Ready: boolean }
 export type Worn = typeof(setmetatable({} :: Fields, Worn))
@@ -79,6 +84,9 @@ function Worn.new(parent: Instance, settle: (part: BasePart, name: string) -> ()
 			bones[index] = bone
 		end
 		part:SetBones(bones :: { any })
+		if kind == GLOVE and side < 0 then
+			bones[THUMB].Transform = CFrame.Angles(0, CLASP, 0)
+		end
 		part.MeshId = `{PACK}{stem}-{hand}.amesh`
 		local paint = Instance.new("Material")
 		paint.Name = "Paint"
@@ -86,21 +94,22 @@ function Worn.new(parent: Instance, settle: (part: BasePart, name: string) -> ()
 		paint.Parent = part
 		paint:SetMaterialTexture("cloth", `{PACK}{stem}-cloth.atex`)
 		paint:SetMaterialTexture("light", `{PACK}{stem}-light-{hand}.atex`)
+		paint:SetMaterialParameter("carAt", Worn.Stand.Position)
 		part.Parent = parent
 		table.insert(pieces, {
 			Mesh = part.MeshId,
 			Part = part,
 			Paint = paint,
 			Bones = bones,
-			Middle = CFrame.new(kind.Middle * flip),
+			Home = CFrame.new(kind.Middle * flip) * bones[1].RestCFrame,
+			Pivot = bones[1].RestCFrame:Inverse() * Worn.Stand:Inverse(),
 			Upper = upper,
 			Lower = lower,
 			Back = rest:Inverse(),
 			Opens = kind == GLOVE and side > 0,
-			Told = CFrame.new(0, -99, 0),
 			Bend = CFrame.identity,
-			Sky = 1,
 			Open = 0,
+			Tuck = 0,
 		})
 	end
 	for _, side in { 1, -1 } do
@@ -140,43 +149,23 @@ function Worn.Arrive(self: Worn): boolean
 	return true
 end
 
--- Tells the shaders how the pieces lie in the car, and writes the parts' places in the world from `places[first]` on.
-function Worn.Step(self: Worn, frames: { [number]: CFrame }, open: number, sky: number, day: number, car: CFrame, places: { CFrame }, first: number)
-	for index, piece in self.Pieces do
+-- One drawn frame: bends the pieces to where the bones are, given in the car's frame.
+function Worn.Pose(self: Worn, frames: { [number]: CFrame }, open: number, tuck: number)
+	for _, piece in self.Pieces do
 		local bone = frames[piece.Upper]
-		local frame = bone * piece.Middle
-		places[first + index - 1] = car * frame
-		if not self.Ready then
-			continue
-		end
+		piece.Bones[1].Transform = piece.Pivot * bone * piece.Home
 		local bend = (bone:Inverse() * frames[piece.Lower] * piece.Back).Rotation
-		local opened = if piece.Opens then open else 0
-		local told = piece.Told
-		if
-			(frame.Position - told.Position).Magnitude > 0.004
-			or frame.XVector:Dot(told.XVector) < 0.9998
-			or frame.YVector:Dot(told.YVector) < 0.9998
-			or math.abs(sky - piece.Sky) > 0.03
-		then
-			piece.Told, piece.Sky = frame, sky
-			local paint = piece.Paint
-			paint:SetMaterialParameter("carAt", frame.Position)
-			paint:SetMaterialParameter("carSide", frame.XVector)
-			paint:SetMaterialParameter("carUp", frame.YVector)
-			paint:SetMaterialParameter("gap", sky)
-			paint:SetMaterialParameter("day", day)
-		end
-		-- These two move the cloth itself, so they are kept closer.
-		if bend.XVector:Dot(piece.Bend.XVector) < 0.999998 or bend.YVector:Dot(piece.Bend.YVector) < 0.999998 then
+		local opened, tucked = if piece.Opens then open else 0, if piece.Opens then tuck else 0
+		if bend ~= piece.Bend then
 			piece.Bend = bend
 			piece.Bones[HALF].Transform = CFrame.identity:Lerp(bend, 0.5)
 			piece.Bones[LOWER].Transform = bend
 		end
-		if math.abs(opened - piece.Open) > 0.004 then
-			piece.Open = opened
+		if opened ~= piece.Open or tucked ~= piece.Tuck then
+			piece.Open, piece.Tuck = opened, tucked
 			piece.Bones[KNUCKLES].Transform = CFrame.Angles(0, -0.8 * opened, 0)
 			piece.Bones[OUTER].Transform = CFrame.Angles(0, -1.1 * opened, 0)
-			piece.Bones[THUMB].Transform = CFrame.Angles(0, 0.7 * opened, 0)
+			piece.Bones[THUMB].Transform = CFrame.Angles(0, 0.7 * math.max(opened, 0) - 0.25 * tucked, 0) * CFrame.Angles(0, 0, -0.75 * tucked)
 		end
 	end
 end

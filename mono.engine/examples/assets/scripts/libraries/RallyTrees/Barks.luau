@@ -5,6 +5,8 @@ local Weave = require(script.Parent.Weave)
 
 local Barks = {}
 
+-- Birches are grey and wet, with more black on them. Without it they are nearly white.
+local DARK_BIRCH = true
 local MOSS = Vector3.new(0.045, 0.062, 0.016)
 local LICHEN = Vector3.new(0.15, 0.17, 0.14)
 
@@ -71,9 +73,9 @@ function Barks.Birch(seed: number, height: number): Weave.Bark
 		local round = turn * 2 * math.pi
 		local blot = math.noise(math.cos(round) * 1.3, at.Y * 2.3 + seed, math.sin(round) * 1.3)
 		local rings = math.noise(math.cos(round) * 0.9 + seed, at.Y * 14, math.sin(round) * 0.9)
-		local white = Vector3.new(0.43, 0.41, 0.37) * (0.82 + 0.35 * blot)
+		local white = (if DARK_BIRCH then Vector3.new(0.29, 0.28, 0.255) else Vector3.new(0.43, 0.41, 0.37)) * (0.82 + 0.35 * blot)
 		local foot = math.clamp(1.15 - at.Y / 1.5 + 1.4 * blot, 0, 1)
-		local black = math.max(foot, math.clamp((rings - 0.22) * 5, 0, 0.75))
+		local black = math.max(foot, math.clamp((rings - (if DARK_BIRCH then 0.12 else 0.22)) * 5, 0, 0.75))
 		local colour = white:Lerp(Vector3.new(0.028, 0.024, 0.021), black)
 		return colour:Lerp(Vector3.new(0.06, 0.032, 0.024), math.clamp((along - 0.62) * 4, 0, 1)), 0.45 + 0.4 * along
 	end

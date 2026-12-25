@@ -481,8 +481,9 @@ function Builder.Copy(self: Builder, from: Builder, index: number, sunk: number)
 end
 
 -- Makes the engine's mesh. Two more points that no triangle uses give the mesh its known box. `light` holds what the
--- vertices see of the windows, four floats each, in channel 2; without it they see all, less what `Open` says.
-function Builder.Finish(self: Builder, name: string, parent: Instance, light: buffer?): EditableMesh
+-- vertices see of the windows, four floats each, in channel 2; without it they see all, less what `Open` says. `hung` ties
+-- every vertex to the one bone of a skinned part.
+function Builder.Finish(self: Builder, name: string, parent: Instance, light: buffer?, hung: boolean?): EditableMesh
 	self.Place = CFrame.identity
 	self.Skin = nil
 	self:Vertex(-Vector3.one * Builder.HALF, Vector3.yAxis, 0, 0)
@@ -503,6 +504,13 @@ function Builder.Finish(self: Builder, name: string, parent: Instance, light: bu
 	}
 	local bytes = buffer.create(self.Count * STRIDE)
 	buffer.copy(bytes, 0, self.Bytes, 0, self.Count * STRIDE)
+	if hung then
+		layout.Joints, layout.Weights = 32, 40
+		for index = 0, self.Count - 1 do
+			buffer.fill(bytes, index * STRIDE + 32, 0, 24)
+			buffer.writef32(bytes, index * STRIDE + 40, 1)
+		end
+	end
 	local mesh = Instance.new("EditableMesh")
 	mesh.Name = name
 	mesh.Parent = parent

@@ -24,6 +24,11 @@ const int MOST_TAPS = 36;
 const int LOOKS = 6;
 // The longest smear, as a share of the picture's height.
 const float LONGEST = 0.048;
+// How many pixels wide a smear is made, by taps that lie on its two sides by turns. A line one pixel wide leaves the wood
+// combed; taps strewn further to the sides draw every bright gap between twigs as a zigzag of its own.
+const float FRAY = 0.8;
+// How much more a slow thing in front may count than a tap: it is met by fewer taps, though it stood there as long.
+const float STOOD = 8.0;
 // Metres to the closest twigs beside the road.
 const float CLOSE = 5.0;
 // The car's box from its origin on the ground, door mirrors and wing included.
@@ -95,22 +100,24 @@ vec4 Pass(PassInput i) {
 	float whole = 0.0, covered = 0.0, held = 0.0, unused;
 	// What leads may be the pixel's own surface, and that may stand still: each spares reads.
 	bool leads = lead == own, still = dot(own, own) < 0.25;
-	// A hair to the side from tap to tap, or each row of twigs would leave a comb of level lines before the sky.
-	vec2 aside = vec2(-lead.y, lead.x) / longest * min(longest * 0.16, 1.5) * lighting.Target.zw;
+	// See `FRAY`.
+	vec2 aside = vec2(-lead.y, lead.x) / longest * min(longest * 0.16, FRAY) * lighting.Target.zw;
 	int taps = clamp(int(longest / APART), 8, MOST_TAPS);
 	for (int k = 0; k < taps; ++k) {
 		float share = (float(k) + 0.5) / float(taps) - 0.5;
 		// The shutter takes its time to open and to close, so a smear has no hard ends.
 		float open = 1.0 - smoothstep(0.28, 0.5, abs(share));
-		vec2 hair = aside * (fract(0.3 + float(k) * 0.618) - 0.5);
+		vec2 hair = aside * ((k & 1) == 0 ? 0.5 : -0.5);
 		whole += open;
 		// Something nearer, whose own smear reaches this pixel, stood before it for this part of the time.
 		vec2 uv = i.UV + lead * share * lighting.Target.zw + hair;
 		float there = Solid(uv);
 		vec2 way = Way(Place(uv, there), other);
-		if (!other && there < depth * 0.95 && length(way) >= longest * abs(share) * 1.9) {
-			front += Colour(uv).rgb * open;
-			covered += open;
+		float goes = max(length(way), 1e-3), from = abs(share) * longest / goes;
+		if (!other && there < depth * 0.95 && from < 0.5) {
+			float stood = (1.0 - smoothstep(0.28, 0.5, from)) * min(longest / goes, STOOD);
+			front += Colour(uv).rgb * stood;
+			covered += stood;
 			continue;
 		}
 		if (still) continue;
@@ -124,7 +131,8 @@ vec4 Pass(PassInput i) {
 		behind += Colour(uv).rgb * open;
 		held += open;
 	}
-	vec3 sum = front + (whole - covered) * (held > 0.0 ? behind / held : here);
+	front *= min(whole / max(covered, 1e-3), 1.0);
+	vec3 sum = front + max(whole - covered, 0.0) * (held > 0.0 ? behind / held : here);
 	return vec4(sum / whole, smoothstep(0.4, 1.2, longest));
 }
 ]]

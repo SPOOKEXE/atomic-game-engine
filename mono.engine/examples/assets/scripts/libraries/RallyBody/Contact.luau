@@ -10,12 +10,23 @@ Contact.__index = Contact
 
 export type Contact = typeof(setmetatable(
 	{} :: {
+		Under: ProjectedDecal,
 		Patches: { ProjectedDecal },
+		Cores: { ProjectedDecal },
 	},
 	Contact
 ))
 
 local PATCH = Vector3.new(0.46, 0.95, 0.24)
+
+-- Black where each tyre stands, 0 to 1, and its size: across, along, deep. 0 leaves it out.
+local CORE, CORE_SIZE = 0.97, Vector3.new(0.5, 0.95, 0.24)
+-- The shade lies on the plane that the wheels stand on. Without this it leans with the body.
+local LEVEL = true
+-- Metres in which the shade beside the car falls to a third.
+local WIDE = 1.1
+-- How dark the road is just behind the bumper, 0 to 1, and in how many metres that fades out. 0 leaves the road's mirror bare.
+local BEHIND, TRAILS = 0.6, 0.5
 
 -- A picture for a decal: `paint` gives a tone and how much of it covers, both 0 to 1. x runs across, -0.5 to 0.5, and y
 -- from the end that points ahead to the one behind, 0 to 1.
@@ -61,7 +72,7 @@ end
 
 -- The raster picture has no other shadow from a white sky. Under the car it is all but black. Beside it the flank hides half
 -- of the sky at first, and little a stride further out.
-local function Shade(model: Model, holder: Part, tag: string)
+local function Shade(model: Model, holder: Part, tag: string): ProjectedDecal
 	local size = Vector3.new(5.6, 8, 0.8)
 	local picture = Picture(model, "Under", 112, 160, function(across, along)
 		local x, y = math.abs(across) * size.X, math.abs(along - 0.5) * size.Y
@@ -70,12 +81,18 @@ local function Shade(model: Model, holder: Part, tag: string)
 		local off = math.sqrt(math.max(x - 0.82, 0) ^ 2 + math.max(y - 1.95, 0) ^ 2)
 		-- Behind the tail it ends soon: there the wet road mirrors bumper, plate and lamps, and the shade would hide them.
 		local astern = Shape.Smooth(1.9, 2.3, down) * Shape.Smooth(1.15, 0.8, x)
-		local near = math.exp(-(off / (0.95 - 0.67 * astern)) ^ 1.25) * Shape.Smooth(1.9, 1.1, off)
+		local near = math.exp(-(off / (WIDE - 0.75 * astern)) ^ 1.25) * Shape.Smooth(1.9, 1.1, off)
 		-- Behind a tyre the road stays dark a little longer: there it is pressed dry.
 		local past = down - (if down < 0 then -1 else 1) * Shape.WheelBase / 2
 		local tyre = Shape.Smooth(0.22, 0.11, math.abs(x - Shape.Track / 2))
 			* Shape.Smooth(if past > 0 then 1.2 else 0.5, 0.12, math.abs(past))
-		return 0, 0.96 * (1 - (1 - 0.95 * floor) * (1 - 0.92 * near) * (1 - 0.97 * tyre))
+		-- The tail and its bumper hide the sky from the road behind them, less with every hand's breadth.
+		local trail = BEHIND
+			* Shape.Smooth(1.15, 0.5, x)
+			* Shape.Smooth(1.6, 2.1, down)
+			* math.exp(-(math.max(down - 2.1, 0) / TRAILS) ^ 1.4)
+			* Shape.Smooth(4, 3.3, down)
+		return 0, 0.96 * (1 - (1 - 0.95 * floor) * (1 - 0.92 * near) * (1 - 0.97 * tyre) * (1 - trail))
 	end)
 	local decal = Decal(holder, tag, "Contact", size, picture)
 	decal.Color = Color3.new(0, 0, 0)
@@ -84,6 +101,29 @@ local function Shade(model: Model, holder: Part, tag: string)
 	decal.SurfaceWeight = 0.5
 	decal.Roughness = 1
 	Lay(decal, Vector3.zero, -Vector3.zAxis)
+	return decal
+end
+
+-- Under each tyre no light gets in at all. It is black as wide as the tread and soft round it, and drawn out behind.
+local function Cores(model: Model, holder: Part, tag: string): { ProjectedDecal }
+	local cores = {}
+	if CORE <= 0 then
+		return cores
+	end
+	local picture = Picture(model, "Core", 32, 64, function(across, along)
+		local x, y = math.abs(across) * CORE_SIZE.X, (along - 0.45) * CORE_SIZE.Y
+		return 0, CORE * Shape.Smooth(0.24, 0.085, x) * Shape.Smooth(if y > 0 then 0.5 else 0.4, 0.1, math.abs(y))
+	end)
+	for index = 1, 4 do
+		local decal = Decal(holder, tag, "Core", CORE_SIZE, picture)
+		decal.Color = Color3.new(0, 0, 0)
+		decal.ColorWeight = 1
+		decal.SurfaceWeight = 0.8
+		decal.Roughness = 1
+		decal.SortOrder = 1
+		cores[index] = decal
+	end
+	return cores
 end
 
 -- Soft ground under a tyre: wet and dark, ragged at its rim, longer than wide.
@@ -111,8 +151,9 @@ end
 
 -- `holder` is a part at the car's origin on the ground, and `tag` what the car's own parts wear, which take none of it.
 function Contact.new(model: Model, holder: Part, tag: string): Contact
-	Shade(model, holder, tag)
 	return setmetatable({
+		Under = Shade(model, holder, tag),
+		Cores = Cores(model, holder, tag),
 		Patches = Patches(model, holder, tag),
 	}, Contact)
 end
@@ -130,6 +171,28 @@ end
 
 -- Each tick. `sinks` is how soft the ground is under each wheel, 0 to 1.
 function Contact.Step(self: Contact, state: Types.CarState, sinks: { number })
+	local wheels, frame = state.Wheels, state.Frame
+	-- Up from the ground under all four, for the body's own up leans.
+	local across = wheels[2].Contact + wheels[4].Contact - wheels[1].Contact - wheels[3].Contact
+	local ahead = wheels[1].Contact + wheels[2].Contact - wheels[3].Contact - wheels[4].Contact
+	local up = across:Cross(ahead)
+	local stands = wheels[1].Grounded and wheels[2].Grounded and wheels[3].Grounded and wheels[4].Grounded and up.Magnitude > 1
+	up = if stands then up.Unit else frame.UpVector
+	if LEVEL then
+		local middle = if stands
+			then (wheels[1].Contact + wheels[2].Contact + wheels[3].Contact + wheels[4].Contact) / 4
+			else frame.Position
+		self.Under.CFrame = frame:ToObjectSpace(CFrame.lookAt(middle, middle + up, frame.LookVector))
+	end
+	for index, core in self.Cores do
+		local wheel = wheels[index]
+		if core.Enabled ~= wheel.Grounded then
+			core.Enabled = wheel.Grounded
+		end
+		if wheel.Grounded then
+			core.CFrame = frame:ToObjectSpace(CFrame.lookAt(wheel.Contact, wheel.Contact + up, wheel.Frame.LookVector))
+		end
+	end
 	for index, patch in self.Patches do
 		local sink, wheel = sinks[index], state.Wheels[index]
 		Show(patch, if sink > 0 then 0.5 + 0.5 * sink else 0)

@@ -14,6 +14,14 @@ local PINES_IN_WALLS = true
 -- Tops go up and down over the length of a view and the edge of a wall goes back in bays, so that what the haze parts are no
 -- even rows. Without it every wall has one height and an edge along the road.
 local LAYERS_MIXED = true
+-- Past some 40 metres from the road nearly all tall trees are slim spruces: what shows of them is a soft edge in the haze.
+-- Nearer the broad ones stay, or the sky would show through. Without it the mix is one and the same all the way.
+local SLIM_BEHIND = true
+-- Trees with leaves are nearly as light as each other. Without it single ones shine out of the dark wood.
+local EVEN_LEAVES = true
+-- Small spruces keep behind the first tall trunks where the road bends towards them. Without it they stand before the road
+-- ahead, for a camera behind the car as for the driver.
+local OPEN_BENDS = true
 local CELL = 16
 Stands.Reach = 400 -- metres from the road that carry trees
 local NEAREST = Path.HalfWidth + 5.4 -- metres from the middle of the road at which small trees begin
@@ -76,7 +84,7 @@ local SCREEN: Mix = { { "Deep1", 20 }, { "Deep2", 18 }, { "Deep4", 14 }, { "Deep
 local FAR: Mix = { { "Deep1", 36 }, { "Edge1", 18 }, { "Deep3", 20 }, { "Birch3", 8 }, { "Pine2", 8 } }
 local RULES: { [Stand]: { Rule } } = {
 	Wall = {
-		{ Till = 16.5, Gap = 2.3, Mix = { { "Deep1", 21 }, { "Deep2", 18 }, { "Deep4", 18 }, { "Deep3", 15 }, { "Edge2", 14 }, { "Birch1", 4 }, { "Rowan1", 4 }, { "Young1", 3 }, { "Young2", 9 }, { "Brush1", 6 }, { "Shoot1", 3 } } },
+		{ Till = 16.5, Gap = 2.3, Mix = { { "Deep1", 21 }, { "Deep2", 18 }, { "Deep4", 18 }, { "Deep3", 15 }, { "Edge2", 14 }, { "Birch1", if SLIM_BEHIND then 2 else 4 }, { "Rowan1", if SLIM_BEHIND then 2 else 4 }, { "Young1", 3 }, { "Young2", 9 }, { "Brush1", 6 }, { "Shoot1", 3 } } },
 		{ Till = 21, Gap = 2.5, Mix = { { "Edge1", 8 }, { "Edge2", 19 }, { "Deep2", 15 }, { "Deep4", 12 }, { "Deep3", 12 }, { "Deep1", 16 }, { "Young1", 6 }, { "Young2", 12 }, { "Brush1", 6 }, { "Rowan1", 3 }, { "Birch1", 4 }, { "Shoot1", 3 } } },
 		{ Till = 42, Gap = 3.15, Mix = SCREEN, Under = true },
 		{ Till = 75, Gap = 3.9, Mix = WOOD, Under = true },
@@ -129,6 +137,7 @@ function Stands.Front(along: number, aside: number): number
 	return math.max(FRONT, INNER_LANE + SIGHT * SIGHT / 8 * bend)
 end
 
+local BEHIND_SHARES: { [string]: number } = { Deep1 = 0.75, Deep3 = 0.7, Deep2 = 1.3, Deep4 = 1.35, Edge2 = 1.6, Birch1 = 0.4, Birch3 = 0.6, Rowan1 = 0.4 }
 if PINES_IN_WALLS then
 	for _, mix in { RULES.Wall[1].Mix, RULES.Wall[2].Mix, SCREEN, WOOD, FAR } do
 		-- About one tall conifer of four, by the weight that these have in the mix.
@@ -138,8 +147,14 @@ if PINES_IN_WALLS then
 				tall += entry[2] :: number
 			end
 		end
-		table.insert(mix, { "Pine2", 0.24 * tall })
-		table.insert(mix, { "Pine1", 0.1 * tall })
+		local behind = SLIM_BEHIND and (mix == WOOD or mix == FAR)
+		if behind then
+			for _, entry in mix do
+				entry[2] = (entry[2] :: number) * (BEHIND_SHARES[entry[1] :: string] or 1)
+			end
+		end
+		table.insert(mix, { "Pine2", (if behind then 0.09 elseif SLIM_BEHIND then 0.18 else 0.24) * tall })
+		table.insert(mix, { "Pine1", (if behind then 0.03 elseif SLIM_BEHIND then 0.07 else 0.1) * tall })
 	end
 end
 
@@ -161,11 +176,12 @@ end
 
 -- What stands lower than a car's roof, and may stand at the ditch.
 local SMALL: { [string]: boolean } = { Log1 = true, Brush1 = true, Stump1 = true, Young1 = true, Young2 = true, Shoot1 = true }
+local YOUNG: { [string]: boolean } = { Young1 = true, Young2 = true, Shoot1 = true }
 -- Past this many metres from the road every tile of 64 metres holds two kinds only. To the renderer each kind in a
 -- tile is a batch to look at and a box for its rays to go through, and nobody can tell trees apart that far in.
 local PLAIN = 110
 local TILE = 64
-local PAIRS = { { "Deep2", "Pine1" }, { "Deep3", "Deep1" }, { "Pine2", "Deep4" }, { "Deep4", "Edge1" }, { "Deep1", "Edge2" }, { "Deep3", "Birch3" }, { "Deep2", "Pine2" }, { "Edge2", "Deep4" } }
+local PAIRS = if SLIM_BEHIND then { { "Deep2", "Edge2" }, { "Deep4", "Deep3" }, { "Edge2", "Deep4" }, { "Deep4", "Edge1" }, { "Deep2", "Deep1" }, { "Edge2", "Deep2" }, { "Deep2", "Pine2" }, { "Edge2", "Deep4" } } else { { "Deep2", "Pine1" }, { "Deep3", "Deep1" }, { "Pine2", "Deep4" }, { "Deep4", "Edge1" }, { "Deep1", "Edge2" }, { "Deep3", "Birch3" }, { "Deep2", "Pine2" }, { "Edge2", "Deep4" } }
 
 local function PairOf(x: number, z: number): { string }
 	local tileX, tileZ = math.floor(x / TILE), math.floor(z / TILE)
@@ -359,7 +375,7 @@ function Stands.Each(
 			local girth, turn, hue, dry = dice:NextNumber(), dice:NextNumber(), dice:NextNumber(), dice:NextNumber()
 			local small = SMALL[kind]
 			-- A crown that begins above a car's roof may reach over the ditch. One that is green to the ground keeps back.
-			if off > Stands.Reach or small and off < (if kind == "Brush1" then Stands.Front(along, aside) else NEAREST) then
+			if off > Stands.Reach or small and off < (if kind == "Brush1" then Stands.Front(along, aside) elseif OPEN_BENDS and YOUNG[kind] then math.max(NEAREST, Stands.Front(along, aside)) else NEAREST) then
 				continue
 			end
 			if off < SEEN and not small then
@@ -400,6 +416,9 @@ function Stands.Each(
 			end
 			-- Between bluish and yellowish, and between dull and fresh.
 			local bright = 0.62 + 0.36 * dry
+			if EVEN_LEAVES and (BROAD[kind] or kind == "Shoot1") then
+				bright, hue = 0.62 + 0.18 * dry, 0.2 + 0.35 * hue
+			end
 			if small and rule.Under then
 				bright *= 0.5
 			end

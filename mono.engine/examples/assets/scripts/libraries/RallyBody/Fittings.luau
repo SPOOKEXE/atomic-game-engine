@@ -29,6 +29,10 @@ local BLINK: Finish = { Colour = AMBER.Colour, Roughness = 0.12, Mud = 0.7 }
 local ALUMINIUM: Finish = { Colour = Color3.new(0.42, 0.42, 0.42), Roughness = 0.45, Metalness = 1, Mud = 0.8 }
 local STRAP: Finish = { Colour = Color3.new(0.42, 0.02, 0.015), Roughness = 0.8, Mud = 0.6 }
 local SLATS: Finish = { Colour = Color3.new(0.012, 0.012, 0.013), Kind = 15, Roughness = 0.8, Mud = 0 }
+-- The door mirrors' housings are dull black: in the car's own bone colour they stand before a dark wood as if cut out.
+local DULL_MIRRORS = true
+-- The mirrors stand at the front corner of the doors' windows. On the wing the front pillar hides them from the driver's eyes.
+local DOOR_MIRRORS = true
 local SOOT: Finish = { Colour = Color3.new(0.045, 0.04, 0.036), Roughness = 0.75, Mud = 0 } -- burnt pipe
 local PIPE: Finish = { Colour = Color3.new(0.2, 0.18, 0.155), Roughness = 0.65, Mud = 0.35 } -- steel gone dull with heat
 local LIP: Finish = { Colour = Color3.new(0.075, 0.07, 0.064), Roughness = 0.75, Mud = 0 } -- edging, paler than the shade behind it
@@ -599,8 +603,8 @@ end
 
 local function Sides(parts: Shell.Parts)
 	local paint, trim, bright = parts.Paint, parts.Trim, parts.Bright
-	-- Mirror on the wing just before the pillar, where it leaves the driver's side window clear.
-	local at = create(0.845, 0.985, -0.8)
+	-- Mirror on the door, or on the wing just before the pillar.
+	local at = if DOOR_MIRRORS then create(0.858, 1.005, -0.47) else create(0.845, 0.985, -0.8)
 	Mesher.Grid(
 		paint,
 		11,
@@ -614,24 +618,27 @@ local function Sides(parts: Shell.Parts)
 			local y = math.sign(s) * math.abs(s) ^ n * 0.058 * size
 			return at + create(x, y, -0.085 + 0.1 * row * row)
 		end,
-		PAINT,
+		if DULL_MIRRORS then BLACK else PAINT,
 		function(vertex)
 			local off = vertex - at
 			return create(off.x, off.y * 1.6, off.z - 0.015)
 		end,
 		true
 	)
+	-- Its frame reaches back over the housing, or light shows between the two from the seats.
 	Stack(
 		bright,
 		at + create(0, 0, 0.012),
 		create(1, 0, 0),
 		Y,
 		RoundBox(0.168, 0.108, 0.03, 4),
-		{ { 1.02, 0.003 }, { 0.96, 0.004, BLACK }, { 0.94, -0.004, BLACK, false, true }, { 0, -0.004, MIRROR } },
+		{ { 1.07, -0.012 }, { 1.07, 0.002, BLACK }, { 0.96, 0.004, BLACK }, { 0.94, -0.004, BLACK, false, true }, { 0, -0.004, MIRROR } },
 		{ [BLACK] = trim }
 	)
-	-- Its foot leans out from the wing's shoulder and narrows on the way up.
-	local root, tip = create(0.75, 0.858, -0.815), create(0.808, 0.957, -0.84)
+	-- Its foot leans out from the shoulder below and narrows on the way up.
+	local low = Shape.TubSide(-0.51, 0.88) - 0.012
+	local root: vector = if DOOR_MIRRORS then create(low, 0.88, -0.51) else create(0.75, 0.858, -0.815)
+	local tip: vector = if DOOR_MIRRORS then create(0.815, 0.972, -0.51) else create(0.808, 0.957, -0.84)
 	local function Axis(row: number): vector
 		return root + (tip - root) * row
 	end

@@ -47,8 +47,15 @@ type Pinna = {
 type Stem = { Knots: { Vector3 }, Thick: number, Thin: number, Low: Vector3, High: Vector3, Open: number, Sway: number }
 
 -- A closed low body under sprigs, so a cushion hides the ground it grows on. `Rise` is its height at a place, and `Long`
--- stretches it along X.
-type Mound = { Radius: number, Long: number?, Rise: (x: number, z: number) -> number, Low: Vector3, High: Vector3 }
+-- stretches it along X. `Paint` is a tint for a place, 1 being the colour as it is: from above a body of one tone is a blot.
+type Mound = {
+	Radius: number,
+	Long: number?,
+	Rise: (x: number, z: number) -> number,
+	Low: Vector3,
+	High: Vector3,
+	Paint: ((x: number, z: number) -> Vector3)?,
+}
 
 -- A closed round body with dents: the dark inside of a clump of leaves, or a small stone. `Tissue` is `Pen.Leaf` or `Pen.Wood`.
 export type Lump = { At: Vector3, Size: Vector3, Low: Vector3, High: Vector3, Open: number, Lean: number, Tissue: number }
@@ -281,7 +288,11 @@ local function DrawMound(s: Sheet, mound: Mound, rings: number)
 			local y = mound.Rise(x, z)
 			local normal = Vector3.new(mound.Rise(x - reach, z) - mound.Rise(x + reach, z), 2 * reach, mound.Rise(x, z - reach) - mound.Rise(x, z + reach)).Unit
 			local share = 1 - out * out
-			Point(s, Vector3.new(x, if ring == rings then -0.05 else y, z), normal, mound.Low:Lerp(mound.High, share), 0.25 + 0.45 * share, 0, 0, LEAF)
+			local colour = mound.Low:Lerp(mound.High, share)
+			if mound.Paint then
+				colour *= mound.Paint(x, z)
+			end
+			Point(s, Vector3.new(x, if ring == rings then -0.05 else y, z), normal, colour, 0.25 + 0.45 * share, 0, 0, LEAF)
 			if ring > 0 then
 				local a, b = first + (ring - 1) * spokes + spoke, first + (ring - 1) * spokes + (spoke + 1) % spokes
 				local c, d = a + spokes, b + spokes

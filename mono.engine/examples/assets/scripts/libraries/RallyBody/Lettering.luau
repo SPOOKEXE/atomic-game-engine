@@ -193,6 +193,13 @@ function Lettering.Plate(into: Mesher.Mesher, wide: number, high: number, place:
 end
 
 local WHITE: Finish = { Colour = Color3.new(0.74, 0.735, 0.71), Kind = 13, Roughness = 0.14, Mud = 1 }
+-- Metres that the type on the tail and the name on the rear pillar are high, 0 for none. A letter lower than six drawn
+-- pixels, which is 0.055 on the tail from the chase camera in a window of 720 lines, is only a smear, and the pillar is
+-- always seen at a slant.
+local TYPE, PILLAR = 0.058, 0
+-- Metres that the number on the roof is high before it is drawn out by half along the car, 0 for none.
+local ROOF = 0.44
+
 local INK: Finish = { Colour = Color3.new(0.012, 0.012, 0.014), Kind = 13, Roughness = 0.14, Mud = 0.9 }
 local RUST: Finish = { Colour = Color3.new(0.52, 0.062, 0.012), Kind = 13, Roughness = 0.14, Mud = 1 }
 local CUT: Finish = { Colour = Color3.new(0.03, 0.03, 0.031), Kind = 13, Roughness = 0.4, Mud = 1 }
@@ -249,8 +256,10 @@ function Lettering.Build(parts: Shell.Parts)
 			return create(x, 0.37 + up, face.z + (0.0225 - up) * 0.09)
 		end, WHITE, 0.12)
 		Between("KESTREL R4", 0.022, 0.27, 0.86, INK)
-		local badge = Lettering.Width("TARN", 0.048)
-		Lettering.Put(paint, "TARN", 0.048, Pillar(1.42 + side * badge / 2, 1.0), RUST, 0.12)
+		if PILLAR > 0 then
+			local badge = Lettering.Width("TARN", PILLAR)
+			Lettering.Put(paint, "TARN", PILLAR, Pillar(1.5 + side * badge / 2, 1.0), RUST, 0.12)
+		end
 	end
 
 	-- Across the bonnet, read from in front of the car, where right is towards -X. It stands so far back that the camera on
@@ -262,6 +271,15 @@ function Lettering.Build(parts: Shell.Parts)
 		local at = Shape.Tub(z, Shape.TubAcross(z, math.abs(x)))
 		return create(x, at.y, at.z)
 	end, PALE, 0.12)
+
+	-- The car's number on the roof, for those who look down on it from a hillside: read from behind the car, between the
+	-- stripes, and as large as the room behind the scoop allows.
+	if ROOF > 0 then
+		local number = Lettering.Width("27", ROOF)
+		Lettering.Put(paint, "27", ROOF, function(across, up)
+			return Shape.Roof(across - number / 2, 1.34 - up * 1.5)
+		end, INK)
+	end
 
 	-- The tail: name and type either side of the plate, and the plate's own letters.
 	local face = Shell.TailFace
@@ -293,8 +311,7 @@ function Lettering.Build(parts: Shell.Parts)
 	Pressed("KESTREL", 0.066, -title / 2, 0.766, -0.0075, CUT, LIT, -0.0035, 0.42, 0.12)
 	-- The badges are thin dull metal that stands out of the paint: the shade lies below them. Upright and wide apart, or from
 	-- the chase camera they break up into other letters.
-	Pressed("TARN", 0.038, -0.632, 0.634, 0.004, METAL, SHADE, -0.0025, 0.4, 0)
-	Pressed("R4", 0.04, 0.632 - Lettering.Width("R4", 0.04, 0.4), 0.633, 0.004, METAL, SHADE, -0.0025, 0.4, 0)
+	Pressed("R4", TYPE, 0.632 - Lettering.Width("R4", TYPE, 0.4), 0.655 - TYPE / 2, 0.004, METAL, SHADE, -0.0025, 0.4, 0)
 	local plate = Lettering.Width("K 27 KEL", 0.07)
 	Lettering.Put(paint, "K 27 KEL", 0.07, function(across, up)
 		return create(across - plate / 2, 0.595 + up, face(0) + 0.007) -- the plate is flat, the tail is not

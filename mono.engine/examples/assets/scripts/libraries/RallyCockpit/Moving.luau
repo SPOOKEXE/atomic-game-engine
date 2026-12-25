@@ -6,7 +6,6 @@ local Shaders = require(script.Parent.Shaders)
 local Slots = require(script.Parent.Slots)
 local SteeringWheel = require(script.Parent.SteeringWheel)
 local Shape = require(script.Parent.Parent.RallyBody.Shape)
-local Types = require(script.Parent.Parent.RallyShared.Types)
 
 local K = Shaders.Materials
 local Moving = {}
@@ -131,15 +130,16 @@ function Moving.Rest(rest: { [number]: CFrame })
 	rest[Slots.Shift] = CFrame.new(Slots.ShiftFoot)
 end
 
--- Places the machinery and returns where a hand holds the handbrake.
-function Moving.Pose(state: Types.CarState, turn: number, brake: number, frames: { [number]: CFrame }): CFrame
+-- Places the machinery and returns where a hand holds the handbrake. `seconds` is the drive's clock in the drawn frame and
+-- `since` how long ago the gear changed there.
+function Moving.Pose(seconds: number, since: number, turn: number, brake: number, frames: { [number]: CFrame }): CFrame
 	frames[Slots.Root] = CFrame.identity
 	frames[Slots.Wheel] = Slots.WheelFrame * CFrame.Angles(0, 0, turn)
-	frames[Slots.Wiper] = ArmFrame(state.Seconds)
+	frames[Slots.Wiper] = ArmFrame(seconds)
 	local lever = CFrame.new(Slots.BrakeFoot) * CFrame.Angles(math.rad(-6 + 15 * brake), 0, 0)
 	frames[Slots.Brake] = lever
 	-- The box shifts itself, so its lever is thrown with every change of gear.
-	local thrown = if state.SinceShift < 0.35 then math.sin(math.clamp(state.SinceShift / 0.35, 0, 1) * math.pi) else 0
+	local thrown = if since < 0.35 then math.sin(math.clamp(since / 0.35, 0, 1) * math.pi) ^ 2 else 0
 	frames[Slots.Shift] = CFrame.new(Slots.ShiftFoot) * CFrame.Angles(math.rad(thrown * 7), 0, 0)
 	return lever * CFrame.new(0, GRIP, 0)
 end

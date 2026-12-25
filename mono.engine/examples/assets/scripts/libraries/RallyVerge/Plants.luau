@@ -6,10 +6,13 @@ local Pen = require(script.Parent.Pen)
 
 local Plants = {}
 
+-- Olive in place of lawn green, as dark as that. Without it a mown strip shines out of the verge.
+local OLIVE = true
+
 local rgb = Pen.Colour
-local GREEN = rgb(82, 100, 50)
-local DEEP = rgb(56, 78, 38)
-local FRESH = rgb(100, 128, 50)
+local GREEN = if OLIVE then rgb(92, 96, 56) else rgb(82, 100, 50)
+local DEEP = if OLIVE then rgb(66, 74, 44) else rgb(56, 78, 38)
+local FRESH = if OLIVE then rgb(108, 116, 64) else rgb(100, 128, 50)
 local STRAW = rgb(154, 136, 92)
 local OCHRE = rgb(150, 116, 60)
 local SEED = rgb(126, 116, 82)
@@ -277,10 +280,16 @@ local function Cushion(
 	plant.Mound = {
 		Radius = radius * 0.94,
 		Rise = function(x: number, z: number): number
-			return Rise(x, z) * 0.86
+			-- Its foot is ragged, or from above it is a round dot.
+			local out = math.sqrt(x * x + z * z) / radius
+			return Rise(x, z) * 0.86 - tall * 0.9 * math.max(out - 0.6 + 0.8 * math.noise(x * 3.1, z * 3.1, seed + 0.5), 0)
 		end,
 		Low = body * 0.5,
 		High = body,
+		-- Far off few sprigs are left, and the body has to look like them.
+		Paint = function(x: number, z: number): Vector3
+			return Vector3.one * (1.3 + 1.1 * math.noise(x * 5.3, z * 5.3, seed + 3.5))
+		end,
 	}
 	local reach = radius * 0.1
 	for _ = 1, count do
@@ -524,7 +533,7 @@ local function Drift(seed: number): Pen.Plant
 		return 0.026 + 0.1 * math.noise(x * 4.7, z * 6.1, seed + 0.5) - 0.05 * out ^ 3
 	end
 	plant.Mound = { Radius = half, Long = long, Rise = Rise, Low = rgb(100, 82, 60), High = rgb(108, 82, 54) }
-	local colours = { rgb(158, 122, 58), rgb(140, 94, 48), rgb(108, 72, 44), rgb(88, 62, 44), rgb(122, 84, 48) }
+	local colours = { rgb(134, 106, 60), rgb(118, 82, 48), rgb(98, 68, 44), rgb(80, 58, 43), rgb(106, 76, 48) }
 	for _ = 1, 170 do
 		-- Thick in the ridge, a few strewn to both sides.
 		local spread = random:NextNumber() ^ 1.5 * 1.6
@@ -561,6 +570,99 @@ local function Sticks(seed: number): Pen.Plant
 		local tone = BARK * Between(random, 0.6, 1.3)
 		local kink = from + way * 0.5 + Around(random:NextNumber() * TURN, 0.06, 0.03)
 		table.insert(plant.Stems, { Knots = { from, kink, from + way }, Thick = thick, Thin = thick * 0.4, Low = tone, High = tone, Open = 0.7, Sway = 0 })
+	end
+	return plant
+end
+
+-- A bed on the floor of the wood, a stride or two wide, that runs out into the ground in bays and tongues. Its paint has
+-- patches of its own, so that from above one bed is not one blot.
+local function Bed(seed: number, radius: number, tall: number, dark: Vector3, light: Vector3, spots: Vector3): Pen.Plant
+	local plant = Pen.New(seed)
+	local function Rise(x: number, z: number): number
+		local out = math.sqrt(x * x + z * z) / radius + 0.75 * math.noise(x * 1.3 / radius, z * 1.3 / radius, seed + 0.5) + 0.3 * math.noise(x * 3.9, z * 3.9, seed + 7.5)
+		local whole = math.clamp((0.86 - out) * 3.2, 0, 1)
+		local hump = 0.75 + 0.9 * math.noise(x * 1.9, z * 1.9, seed + 2.5) + 0.35 * math.noise(x * 5.1, z * 5.1, seed + 4.5)
+		return (0.03 + tall * math.max(hump, 0.1)) * whole * (2 - whole) - 0.09 * (1 - whole)
+	end
+	plant.Mound = {
+		Radius = radius,
+		Rise = Rise,
+		Low = Vector3.one,
+		High = Vector3.one,
+		Paint = function(x: number, z: number): Vector3
+			local broad = math.clamp(0.5 + 1.3 * math.noise(x * 1.5, z * 1.5, seed + 9.5) + 0.7 * math.noise(x * 4.7, z * 4.7, seed + 11.5), 0, 1)
+			local own = dark:Lerp(light, broad)
+			return own:Lerp(spots, math.clamp(3.2 * math.noise(x * 2.3, z * 2.3, seed + 13.5) - 0.5, 0, 0.85))
+		end,
+	}
+	return plant
+end
+
+-- Moss over roots and stones, with needles in its hollows.
+local function MossBed(seed: number, radius: number): Pen.Plant
+	local plant = Bed(seed, radius, 0.13, MOSS * 0.62, MOSS * 1.05, SOIL:Lerp(RUST, 0.25))
+	local random = plant.Random
+	local rise = (plant.Mound :: any).Rise
+	for _ = 1, 900 do
+		local flat = Around(random:NextNumber() * TURN, radius * 0.95 * math.sqrt(random:NextNumber()), 0)
+		local high = rise(flat.X, flat.Z)
+		if high > 0.01 then
+			local at = flat + Vector3.new(0, high, 0)
+			local up = Around(random:NextNumber() * TURN, 0.8, 1).Unit
+			local tone = MOSS * Between(random, 0.7, 1.35)
+			table.insert(plant.Blades, {
+				Root = at - up * 0.02, Knee = at + up * 0.014, Tip = at + up * Between(random, 0.02, 0.045), Wide = 0.015, Low = tone * 0.6, High = tone,
+				OpenLow = 0.5, OpenHigh = 0.95, Sway = 0,
+			})
+		end
+	end
+	return plant
+end
+
+-- Rotten leaves and needles, almost black where they lie wet, and a few leaves of this autumn on them.
+local function LitterBed(seed: number, radius: number): Pen.Plant
+	local plant = Bed(seed, radius, 0.035, rgb(52, 41, 31), rgb(92, 71, 48), rgb(38, 32, 26))
+	local random = plant.Random
+	local rise = (plant.Mound :: any).Rise
+	local colours = { rgb(116, 84, 48), rgb(96, 64, 42), rgb(76, 56, 40), rgb(134, 108, 62) }
+	for _ = 1, 150 do
+		local flat = Around(random:NextNumber() * TURN, radius * random:NextNumber() ^ 0.6, 0)
+		local tilt = Around(random:NextNumber() * TURN, 0.3 * random:NextNumber(), 1).Unit
+		local along = Around(random:NextNumber() * TURN, 1, 0):Cross(tilt).Unit
+		local length = Between(random, 0.045, 0.085)
+		table.insert(plant.Leaves, {
+			At = flat + Vector3.new(0, math.max(rise(flat.X, flat.Z), 0.02) + Between(random, 0.004, 0.02), 0), Along = along * length,
+			Side = along:Cross(tilt) * (length * Between(random, 0.28, 0.42)), Normal = tilt,
+			Colour = colours[random:NextInteger(1, #colours)] * Between(random, 0.7, 1.15), Open = 0.9, Lean = 0, Shake = 0,
+		})
+	end
+	return plant
+end
+
+-- A bough or thin trunk that came down long ago, along its own X, with what is left of its branches.
+local function Deadwood(seed: number, long: number, thick: number): Pen.Plant
+	local plant = Pen.New(seed)
+	local random = plant.Random
+	local knots = {}
+	local bend = 0
+	for step = 0, 5 do
+		bend += Between(random, -0.09, 0.09) * long
+		-- It lies on its own stumps, here on the ground and there a hand above it.
+		table.insert(knots, Vector3.new((step / 5 - 0.5) * long, thick * 0.55 + Between(random, 0, 0.07), bend))
+	end
+	local grey = rgb(98, 90, 78)
+	table.insert(plant.Stems, { Knots = knots, Thick = thick, Thin = thick * 0.45, Low = grey * 0.8, High = grey, Open = 0.85, Sway = 0 })
+	for index = 1, 9 do
+		local at = random:NextInteger(2, 5)
+		local from = (knots[at] :: Vector3):Lerp(knots[at + 1], random:NextNumber())
+		local side = if index % 2 == 0 then -1 else 1
+		local reach = long * Between(random, 0.1, 0.28)
+		local tip = from + Vector3.new(reach * Between(random, 0.4, 0.9), Between(random, 0, 0.22), side * reach * Between(random, 0.5, 1))
+		local own = grey * Between(random, 0.6, 1.1)
+		table.insert(plant.Stems, {
+			Knots = { from, from:Lerp(tip, 0.5) + Around(random:NextNumber() * TURN, 0.05, 0.03), tip }, Thick = thick * Between(random, 0.22, 0.42),
+			Thin = thick * 0.1, Low = own, High = own, Open = 0.8, Sway = 0,
+		})
 	end
 	return plant
 end
@@ -610,6 +712,8 @@ local function Rut(seed: number): Pen.Plant
 			local lip = 0.034 * math.exp(-((aside - 0.68) / 0.2) ^ 2) * (0.75 + 0.9 * math.noise(x * 6.1, z * 9, seed + 0.5))
 			local lugs = 0.005 * math.sin(x * 46 + aside * 3)
 			return 0.068 + lip + (if aside < 0.5 then lugs else 0) + 0.012 * math.noise(x * 4.3, z * 11, seed + 8.5) - 0.03 * along ^ 4
+				-- Grass and crumbs break its rim, which seen from above would else be a ruled line.
+				- 0.3 * math.max(aside - 0.74 + 0.55 * math.noise(x * 3.7, z * 2.1, seed + 5.5), 0)
 		end,
 		Low = SOIL * 0.75,
 		High = SOIL * 0.5,
@@ -645,7 +749,8 @@ local GRASS_LEVELS: { Pen.Level } = {
 -- The lawn at the road's edge: its far blades are as wide as a pixel or two, so few of them do.
 local FINE_LEVELS: { Pen.Level } = {
 	GRASS_LEVELS[1],
-	GRASS_LEVELS[2],
+	-- Beside the car they are looked at from ten metres, and wider ones are straps.
+	{ Blades = 0.44, BladeWide = 1.75, Segments = 2, Leaves = 0, LeafWide = 1, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 5 },
 	{ Blades = 0.06, BladeWide = 7, Segments = 2, Leaves = 0, LeafWide = 1, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 3 },
 }
 -- Tall grass is known by its stalks and heads, which stand alone against the road and the haze, so more of them stay.
@@ -676,12 +781,13 @@ local FERN_LEVELS: { Pen.Level } = {
 local CUSHION_LEVELS: { Pen.Level } = {
 	{ Blades = 1, BladeWide = 1, Segments = 4, Leaves = 1, LeafWide = 1, Pinnae = 1, PinnaWide = 1, Teeth = 4, Stems = 1, Sides = 4, Rings = 7 },
 	{ Blades = 0.26, BladeWide = 2.5, Segments = 2, Leaves = 0.26, LeafWide = 1.9, Pinnae = 1, PinnaWide = 1, Teeth = 0, Stems = 1, Sides = 3, Rings = 5 },
-	{ Blades = 0.03, BladeWide = 7.5, Segments = 2, Leaves = 0.032, LeafWide = 5, Pinnae = 1, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 2 },
+	{ Blades = 0.05, BladeWide = 5, Segments = 2, Leaves = 0.07, LeafWide = 3.3, Single = true, Pinnae = 1, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 4 },
 }
 local FALLEN_LEVELS: { Pen.Level } = {
 	{ Blades = 1, BladeWide = 1, Segments = 2, Leaves = 1, LeafWide = 1, Pinnae = 1, PinnaWide = 1, Teeth = 0, Stems = 1, Sides = 3, Rings = 5, Outline = true },
-	CUSHION_LEVELS[2],
-	{ Blades = 0, BladeWide = 1, Segments = 2, Leaves = 0.05, LeafWide = 4, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 3 },
+	{ Blades = 0, BladeWide = 1, Segments = 2, Leaves = 0.45, LeafWide = 1.5, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 5 },
+	-- No leaf is larger than a hand, however far off: seen from above their size is plain beside the car.
+	{ Blades = 0, BladeWide = 1, Segments = 2, Leaves = 0.2, LeafWide = 2.1, Single = true, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 3 },
 }
 -- Close by one sees twigs with leaves of their true size, 4 to 6 cm as on the trees behind; from there on fewer and larger
 -- ones say the same.
@@ -714,10 +820,28 @@ end
 -- The small ones go before they are finer than a pixel.
 local GRIT_LEVELS: { Pen.Level } = { Stones(1), Stones(0.4), Stones(0.16) }
 
+local CRUMB_LEVELS: { Pen.Level } = {
+	{ Blades = 0, BladeWide = 1, Segments = 2, Leaves = 1, LeafWide = 1, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 3, Outline = true, Lumps = 1 },
+	{ Blades = 0, BladeWide = 1, Segments = 2, Leaves = 0.6, LeafWide = 1.3, Single = true, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 3, Lumps = 0.4 },
+	{ Blades = 0, BladeWide = 1, Segments = 2, Leaves = 0.3, LeafWide = 1.8, Single = true, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 3, Lumps = 0.12 },
+}
+
 local DRIFT_LEVELS: { Pen.Level } = {
 	{ Blades = 0, BladeWide = 1, Segments = 2, Leaves = 1, LeafWide = 1, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 7, Outline = true },
 	{ Blades = 0, BladeWide = 1, Segments = 2, Leaves = 0.4, LeafWide = 1.45, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 5, Lumps = 0.35 },
-	{ Blades = 0, BladeWide = 1, Segments = 2, Leaves = 0.1, LeafWide = 2.4, Single = true, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 3, Lumps = 0 },
+	{ Blades = 0, BladeWide = 1, Segments = 2, Leaves = 0.2, LeafWide = 1.8, Single = true, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 4, Lumps = 0 },
+}
+
+-- The outline of a bed is its noise read at the corners of its rings: with fewer of them it would be a wheel.
+local BED_LEVELS: { Pen.Level } = {
+	{ Blades = 0.8, BladeWide = 1.2, Segments = 2, Leaves = 1, LeafWide = 1, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 13, Outline = true },
+	{ Blades = 0.25, BladeWide = 2.2, Segments = 2, Leaves = 0.5, LeafWide = 1.4, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 10 },
+	{ Blades = 0.05, BladeWide = 3.6, Segments = 2, Leaves = 0.22, LeafWide = 1.9, Single = true, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 7 },
+}
+local DEADWOOD_LEVELS: { Pen.Level } = {
+	{ Blades = 0, BladeWide = 1, Segments = 2, Leaves = 0, LeafWide = 1, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 1, Sides = 6, Rings = 3 },
+	{ Blades = 0, BladeWide = 1, Segments = 2, Leaves = 0, LeafWide = 1, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0.7, StemWide = 1.1, Sides = 4, Rings = 3 },
+	{ Blades = 0, BladeWide = 1, Segments = 2, Leaves = 0, LeafWide = 1, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0.5, StemWide = 1.25, Sides = 3, Rings = 3 },
 }
 
 local RUT_LEVELS: { Pen.Level } = {
@@ -814,6 +938,15 @@ Add("GrassLaid", function()
 		Dry = rgb(182, 164, 118), Heads = 1, Laid = 0, Burnt = 0.55,
 	})
 end, { Stiff = true })
+-- Ochre and olive grass, hip high, that leans over its own X towards the road.
+for variant = 1, 2 do
+	Add(`GrassLean{variant}`, function()
+		return Grass(174 + variant, {
+			Tufts = 3, Blades = 42, Radius = 0.28, Low = 0.55, High = 0.95, Wide = 0.0095, Bow = if variant == 1 then 0.62 else 0.85, Straw = 0.55,
+			Green = rgb(102, 100, 60), Dry = rgb(162, 138, 92), Heads = 5, Laid = 0, Burnt = 0.7, Plume = 0.7, Stalk = rgb(120, 98, 62),
+		})
+	end, { Levels = TALL_LEVELS, Starts = { 10, 32 } })
+end
 -- Moor grass in one bunch, dead and pale by now, its stalks twice as high as the sward.
 for variant = 1, 2 do
 	Add(`GrassTall{variant}`, function()
@@ -903,13 +1036,42 @@ Add("Moss", function()
 		})
 	end)
 end, { Layer = "Floor", Levels = CUSHION_LEVELS, Starts = { 7, 18 }, Cull = 30 })
+for variant, radius in { 0.8, 1.15, 1.6 } do
+	Add(`MossBed{variant}`, function()
+		return MossBed(700 + 10 * variant, radius)
+	end, { Layer = "Floor", Levels = BED_LEVELS, Starts = { 8, 22 }, Cull = 60, Rough = 0.7 })
+end
+for variant, radius in { 1, 1.5 } do
+	Add(`LitterBed{variant}`, function()
+		return LitterBed(750 + 10 * variant, radius)
+	end, { Layer = "Floor", Levels = BED_LEVELS, Starts = { 9, 24 }, Cull = 60, Rough = 0.4, Through = 0.1 })
+end
+for variant, long in { 1.7, 2.6, 3.8 } do
+	Add(`Deadwood{variant}`, function()
+		return Deadwood(780 + variant, long, 0.012 + 0.014 * long)
+	end, { Stiff = true, Levels = DEADWOOD_LEVELS, Starts = { 9, 26 }, Cull = 50, Rough = 0.6, Through = 0 })
+end
 Add("Fallen", function()
-	return Fallen(380, 34, 0.6, { rgb(166, 136, 62), rgb(146, 104, 50), rgb(112, 74, 44), rgb(88, 66, 46) })
-end, { Layer = "Floor", Levels = FALLEN_LEVELS, Starts = { 13, 32 }, Cull = 36, Rough = 0.24 })
+	return Fallen(380, 34, 0.6, { rgb(148, 122, 66), rgb(130, 94, 52), rgb(112, 74, 44), rgb(88, 66, 46) })
+end, { Layer = "Floor", Levels = FALLEN_LEVELS, Starts = { 13, 32 }, Cull = 42, Rough = 0.24 })
 -- Washed to the edge of the asphalt, dark with water and stuck to it.
 Add("WetLeaves", function()
 	return Fallen(385, 58, 0.24, { rgb(128, 92, 44), rgb(104, 68, 38), rgb(78, 54, 36), rgb(150, 116, 52) }, 3.4)
 end, { Layer = "Floor", Levels = FALLEN_LEVELS, Starts = { 13, 32 }, Cull = 40, Rough = 0.16, Through = 0.1 })
+-- Small stones and leaves that lie loose on the outer edge of the asphalt.
+Add("Crumbs", function()
+	local plant = Fallen(388, 13, 0.24, { rgb(136, 100, 48), rgb(104, 70, 40), rgb(82, 58, 38) }, 2.4)
+	local random = plant.Random
+	for index = 1, 26 do
+		local size = 0.05 / index ^ 0.35 * Between(random, 0.7, 1.2)
+		local tone = rgb(108, 100, 84) * Between(random, 0.6, 1.25)
+		table.insert(plant.Lumps, {
+			At = Around(random:NextNumber() * TURN, 0.26 * math.sqrt(random:NextNumber()), 0) * Vector3.new(2.4, 1, 1) + Vector3.new(0, 0.018 + size * 0.3, 0),
+			Size = Vector3.new(size * Between(random, 0.8, 1.3), size * 0.7, size), Low = tone * 0.5, High = tone, Open = 1.1, Lean = 0, Tissue = Pen.Wood,
+		})
+	end
+	return plant
+end, { Layer = "Floor", Levels = CRUMB_LEVELS, Starts = { 12, 28 }, Cull = 40, Rough = 0.22, Through = 0 })
 Add("Grit", function()
 	return Grit(420)
 end, { Layer = "Floor", Levels = GRIT_LEVELS, Starts = { 13, 32 }, Cull = 42, Rough = 0.17, Through = 0 })
@@ -983,6 +1145,23 @@ AddBush("Bare", 570, {
 	Stems = 8, Clumps = 11, Clump = 0.5, Height = 2.9, Spread = 1.2, Bare = 0.08, Open = true, Twigs = 1100, Twig = 0.55, Leaves = 4, Leaf = 0.056,
 	Slim = 0.55, Splay = 0.9, Rise = 0.6, Colours = { rgb(116, 112, 62), rgb(134, 116, 62), rgb(126, 94, 54), rgb(150, 124, 66) }, Turned = 0.3,
 	Bark = rgb(112, 98, 86), Thick = 0.022,
+})
+-- Undergrowth of the wood's edge, dull as the trees behind it. In the shade it grows long and thin: one sees through each
+-- crown, and no two sides of it are alike.
+AddBush("Sallow", 620, {
+	Stems = 6, Clumps = 9, Clump = 0.42, Height = 2.1, Spread = 1.15, Bare = 0.12, Open = true, Twigs = 430, Twig = 0.52, Leaves = 11, Leaf = 0.072,
+	Slim = 0.46, Splay = 0.9, Rise = 0.5, Colours = { rgb(100, 113, 84), rgb(116, 129, 99), rgb(86, 99, 70), rgb(140, 122, 78) }, Turned = 0.14,
+	Bark = BARK * 0.9, Thick = 0.018,
+})
+AddBush("Hazel", 640, {
+	Stems = 5, Clumps = 8, Clump = 0.46, Height = 2.4, Spread = 1.25, Bare = 0.2, Open = true, Twigs = 350, Twig = 0.55, Leaves = 10, Leaf = 0.086,
+	Slim = 0.78, Splay = 1, Rise = 0.25, Colours = { rgb(95, 110, 67), rgb(107, 121, 77), rgb(81, 95, 59), rgb(145, 118, 66) }, Turned = 0.2,
+	Bark = BARK * 0.85, Thick = 0.02,
+})
+AddBush("Sapling", 660, {
+	Stems = 2, Clumps = 10, Clump = 0.4, Height = 3.4, Spread = 0.85, Bare = 0.22, Open = true, Twigs = 390, Twig = 0.5, Leaves = 11, Leaf = 0.06,
+	Slim = 0.76, Splay = 0.95, Rise = 0.05, Colours = { rgb(104, 118, 72), rgb(118, 129, 80), rgb(130, 129, 77), rgb(160, 134, 74) }, Turned = 0.22,
+	Bark = BIRCH_BARK * 0.6, Thick = 0.024,
 })
 AddBush("Broom", 580, {
 	Stems = 4, Clumps = 9, Clump = 0.5, Height = 1.3, Spread = 0.85, Bare = -0.2, Twigs = 640, Twig = 0.34, Leaves = 17, Leaf = 0.044, Slim = 0.36,

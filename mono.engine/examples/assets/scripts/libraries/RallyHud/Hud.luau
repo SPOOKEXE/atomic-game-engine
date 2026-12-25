@@ -1,6 +1,6 @@
 --!strict
 -- What the driver of the Rally demo reads: the map with its compass in the bottom right corner, gear, speed and revs
--- beside it, and the keys for the first seconds.
+-- beside it, and for the first seconds the keys, or the pad's buttons for who holds a pad.
 
 local Minimap = require("./Minimap")
 local Types = require("../RallyShared/Types")
@@ -27,11 +27,11 @@ local GAP = 24
 -- The map leaves the verge free where the car slides, so out there it is smaller than its own size.
 local OUTSIDE_SHARE = 0.8
 local MAP_WIDTH = OUTSIDE_SHARE * Minimap.Size
-local HINT_WIDTH = 320
+local HINT_WIDTH = 366
 -- What is read as a line of text gets no smaller than this share of its size at 1080 lines.
 local LEAST_SCALE = 0.8
--- In the cockpit the map is smaller, so that it stays under the windscreen and beside the vent at any size, down to
--- the least that its letters fit into.
+-- In the cockpit the map is smaller, so that it stays under the windscreen and beside the driver's arm, down to the least
+-- that its letters fit into.
 local INSIDE_SHARE = 0.75
 local INSIDE_LEAST = 0.36
 -- Share of the most revs where the bar turns red, and how long a new gear is marked.
@@ -41,7 +41,16 @@ local MARK_SECONDS = 0.14
 local HINT_SECONDS = 7
 local HINT_FADE = 0.4
 
-local KEYS = "<b>W A S D</b>  drive      <b>SPACE</b>  drift      <b>R</b>  restart      <b>C</b>  camera"
+-- One line of what to press. Both lines are as long as each other, so the plate fits either.
+local function Line(gap: number, ...: string): string
+	local words: { string } = {}
+	for index, name in { ... } do
+		words[index] = string.gsub(name, "^(.-)=", "<b>%1</b> ")
+	end
+	return table.concat(words, string.rep(" ", gap))
+end
+local KEYS = Line(12, "W A S D=drive", "SPACE=drift", "R=restart", "C=camera")
+local BUTTONS = Line(4, "R2=drive", "L2=brake", "STICK=steer", "A=drift", "Y=restart", "X=camera")
 
 local function Box(parent: Instance, name: string, position: UDim2, size: UDim2, colour: Color3, clear: number): Frame
 	local frame = Instance.new("Frame")
@@ -102,6 +111,7 @@ export type Hud = typeof(setmetatable(
 		MapScale: UIScale,
 		HintScale: UIScale,
 		Corner: Frame,
+		MapCorner: Frame,
 		Map: Minimap.Minimap,
 		Dial: Frame,
 		Gear: TextLabel,
@@ -110,7 +120,8 @@ export type Hud = typeof(setmetatable(
 		Revs: Frame,
 		RevsRed: Frame,
 		Hint: TextLabel,
-		Driven: number,
+		Pad: boolean, -- whose line the hint shows
+		Driven: { [boolean]: number }, -- seconds driven with the pad and with the keys: each has its line for the first of them
 		Scale: number,
 		Pixels: number, -- of the screen for one of the canvas
 		Inside: boolean,
@@ -124,6 +135,20 @@ export type Hud = typeof(setmetatable(
 	Hud
 ))
 
+-- A screen with a corner that grows from the bottom right.
+local function Screen(name: string, size: UDim2): (ScreenGui, Frame, UIScale)
+	local screen = Instance.new("ScreenGui")
+	screen.Name = name
+	screen.ResetOnSpawn = false
+	screen.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
+	screen.DisplayOrder = 10
+	local corner = Box(screen, "Corner", UDim2.fromScale(1, 1), size, PLATE, 1)
+	corner.AnchorPoint = Vector2.new(1, 1)
+	local scale = Instance.new("UIScale")
+	scale.Parent = corner
+	return screen, corner, scale
+end
+
 -- `parent` may be any instance: an interface is only laid out under a player's `PlayerGui` or `StarterGui`, so
 -- anything else is taken as "wherever this player looks". `PlayerGui` is a name and not a class, so `IsA` cannot find it.
 function Hud.new(parent: Instance): Hud
@@ -134,24 +159,11 @@ function Hud.new(parent: Instance): Hud
 	end
 	local home = if own ~= nil and not parent:IsA("StarterGui") then own else game:GetService("StarterGui")
 
-	local screen = Instance.new("ScreenGui")
-	screen.Name = "RallyHud"
-	screen.ResetOnSpawn = false
-	screen.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
-	screen.DisplayOrder = 10
-
-	local corner = Box(screen, "Corner", UDim2.fromScale(1, 1), UDim2.fromOffset(0, 0), PLATE, 1)
-	corner.AnchorPoint = Vector2.new(1, 1)
-	corner.Size = UDim2.fromOffset(MAP_WIDTH + GAP + DIAL_WIDTH, Minimap.Size)
-	local cornerScale = Instance.new("UIScale")
-	cornerScale.Parent = corner
-
-	local map = Minimap.new(corner, ACCENT)
-	map.Frame.AnchorPoint = Vector2.new(1, 1)
-	map.Frame.Position = UDim2.fromScale(1, 1)
-	local mapScale = Instance.new("UIScale")
-	mapScale.Parent = map.Frame
-
+	-- The map turns in every frame, and the engine lays out a whole screen anew when one thing on it moves. So the map has
+	-- a screen of its own, and its `UIScale` holds its whole size.
+	local screen, corner, cornerScale = Screen("RallyHud", UDim2.fromOffset(MAP_WIDTH + GAP + DIAL_WIDTH, Minimap.Size))
+	local mapScreen, mapCorner, mapScale = Screen("RallyMap", UDim2.fromOffset(Minimap.Size, Minimap.Size))
+	local map = Minimap.new(mapCorner, ACCENT)
 	local dial = Box(
 		corner,
 		"Dial",
@@ -206,6 +218,7 @@ function Hud.new(parent: Instance): Hud
 		MapScale = mapScale,
 		HintScale = hintScale,
 		Corner = corner,
+		MapCorner = mapCorner,
 		Map = map,
 		Dial = dial,
 		Gear = gear,
@@ -214,7 +227,8 @@ function Hud.new(parent: Instance): Hud
 		Revs = revs,
 		RevsRed = revsRed,
 		Hint = hint,
-		Driven = 0,
+		Pad = false,
+		Driven = { [true] = 0, [false] = 0 },
 		Scale = 0,
 		Pixels = 0,
 		Inside = false,
@@ -226,7 +240,7 @@ function Hud.new(parent: Instance): Hud
 		Resets = -1,
 	}, Hud)
 	self:Fit(false)
-	screen.Parent = home
+	screen.Parent, mapScreen.Parent = home, home
 	return self
 end
 
@@ -251,20 +265,23 @@ function Hud.Fit(self: Hud, inside: boolean)
 	self.Scale, self.Pixels, self.Inside = scale, pixels, inside
 	self.CornerScale.Scale = scale
 	local share = if inside then 1 else OUTSIDE_SHARE
-	self.MapScale.Scale = share
+	self.MapScale.Scale = scale * share
 	self.Map:Fit(scale * share * pixels)
 	local edge = math.round(EDGE * scale)
 	self.Corner.Position = UDim2.new(1, -edge, 1, -edge)
+	self.MapCorner.Position = self.Corner.Position
 	-- The car's own display shows gear and speed in there.
 	self.Dial.Visible = not inside
-	-- The keys stand in the other corner, clear of the car in one view and of its switches in the other.
+	-- The keys stand in the other corner, clear of the car. In the cockpit the driver's arm comes in there, so they go up to
+	-- the roof's pillar.
 	local words = math.max(even, LEAST_SCALE)
 	if room > 0 then
 		words = math.min(words, room / 550)
 	end
 	edge = math.round(EDGE * words)
 	self.HintScale.Scale = words
-	self.Hint.Position = UDim2.new(0, edge, 1, -edge)
+	self.Hint.AnchorPoint = Vector2.new(0, if inside then 0 else 1)
+	self.Hint.Position = if inside then UDim2.fromOffset(edge, edge) else UDim2.new(0, edge, 1, -edge)
 end
 
 function Hud.Step(self: Hud, state: Types.CarState, dt: number)
@@ -297,11 +314,17 @@ function Hud.Step(self: Hud, state: Types.CarState, dt: number)
 		self.RevsRed.Size = UDim2.fromScale(math.max(share - RED_SHARE, 0), 1)
 	end
 
+	local pad = state.Pad == true
+	if self.Pad ~= pad then
+		self.Pad = pad
+		self.Hint.Text = if pad then BUTTONS else KEYS
+		self.Hint.Visible = true
+	end
 	if self.Hint.Visible then
 		if math.abs(state.Speed) > 1 then
-			self.Driven += dt
+			self.Driven[self.Pad] += dt
 		end
-		local gone = math.clamp((self.Driven - HINT_SECONDS) / HINT_FADE, 0, 1)
+		local gone = math.clamp((self.Driven[self.Pad] - HINT_SECONDS) / HINT_FADE, 0, 1)
 		self.Hint.TextTransparency = gone
 		self.Hint.BackgroundTransparency = PLATE_CLEAR + (1 - PLATE_CLEAR) * gone
 		self.Hint.Visible = gone < 1

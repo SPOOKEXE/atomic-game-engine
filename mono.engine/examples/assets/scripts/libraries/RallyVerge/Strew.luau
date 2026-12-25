@@ -4,17 +4,28 @@
 -- Places are worked out along the road: metres along it, and metres past the outer edge of the shoulder. Heights are
 -- read from `Path` once on a grid, because hundreds of thousands of plants each asking for theirs takes too long.
 
+local Ground = require(script.Parent.Parent.RallyTrack.Ground)
 local Path = require(script.Parent.Parent.RallyTrack.Path)
+local TreeStands = require(script.Parent.Parent.RallyTrees.Stands)
 local Plants = require(script.Parent.Plants)
 local Stands = require(script.Parent.Stands)
 
 local Strew = {}
 
+-- Each of these can be taken out by itself, and leaves all else where it was.
+local BELT = true -- loose undergrowth among the first trunks
+local LEAN = true -- ochre grass that leans to the road
+local LIP = true -- stones and leaves on the outer edge of the asphalt
+local FLOOR = true -- beds of moss and litter, ferns in groups and dead wood under the trees
+local TONES = true -- light and dark patches over some 6 and 21 metres of land
+local WASHES = true -- places where water took the grass off the edge of the gravel
+local DITCH = true -- wet runs of the ditch, bare but for rushes
+
 local RIM = Path.HalfWidth + Path.Shoulder
 Strew.Rim = RIM
 
 -- Metres past the shoulder at which heights are read.
-local ROWS = { -1.6, -0.8, 0, 0.6, 1.2, 1.8, 2.4, 3.0, 3.8, 4.8, 6, 7.5, 9, 11, 13, 15.5, 18, 21, 24, 28, 33 }
+local ROWS = { -2.6, -1.6, -0.8, 0, 0.6, 1.2, 1.8, 2.4, 3.0, 3.8, 4.8, 6, 7.5, 9, 11, 13, 15.5, 18, 21, 24, 28, 33 }
 -- Which row of them a place falls behind, by tenths of a metre from the first row. Every plant asks.
 local ROW_AT: { number } = {}
 for tenth = 0, math.ceil((ROWS[#ROWS] - ROWS[1]) * 10) + 40 do
@@ -26,7 +37,7 @@ for tenth = 0, math.ceil((ROWS[#ROWS] - ROWS[1]) * 10) + 40 do
 	ROW_AT[tenth + 1] = row
 end
 -- From this row on the ground is read at every other sample.
-local COARSE_ROW = 4
+local COARSE_ROW = 5
 -- Metres between two samples of the stands, which change slowly.
 local STAND_STEP = 12
 
@@ -168,6 +179,16 @@ local function Darken(along: number, hand: number, past: number, reach: number)
 	end
 end
 
+-- Where the bottom of the ditch stands too wet for grass: runs of some metres.
+local DITCH_AT = 1.8
+local function Sodden(along: number, hand: number): number
+	return math.clamp(6 * (math.noise(along / 10.7, hand * 33.1 + 0.5, 0.5) + 0.4 * math.noise(along / 2.9, hand * 15.7 + 0.5, 3.5) - 0.16), 0, 1)
+end
+local DROWNS: { [string]: boolean } = {}
+for _, name in { "GrassLong1", "GrassLong2", "GrassLong3", "GrassStraw1", "GrassStraw2", "GrassFine1", "GrassFine2", "GrassLaid", "GrassTall1", "GrassTall2" } do
+	DROWNS[name] = true
+end
+
 -- Adds a plant. `stand` 0 grows upright, 1 leans with the ground. `toRoad` turns its own X to the road, more or less;
 -- `heading` turns it by that angle and no other.
 local function Plant(
@@ -182,7 +203,16 @@ local function Plant(
 	toRoad: boolean?,
 	heading: number?
 )
+	if DITCH and DROWNS[kind] and math.abs(past - DITCH_AT) < 0.42 * Sodden(along, hand) then
+		return
+	end
 	local x, y, z, slope, climb = Strew.Ground(along, hand, past)
+	if TONES and past > -0.6 then
+		-- Of the land and not of the road, so nothing runs along it in stripes.
+		local broad, near = math.noise(x / 21, 3.3, z / 21), math.noise(x / 6.3, 8.1, z / 6.3)
+		tone *= math.clamp(0.88 + 0.42 * broad + 0.3 * near, 0.6, 1.08)
+		warm = math.clamp(warm + 1.1 * math.noise(x / 14, 5.7, z / 14) + 0.4 * near, 0, 1.2)
+	end
 	local sample = math.floor(along % Path.Length / spacing) + 1
 	local outX, outZ = rightX[sample] * (hand * 2 - 3), rightZ[sample] * (hand * 2 - 3)
 	local aheadX, aheadZ = rightZ[sample], -rightX[sample]
@@ -229,8 +259,8 @@ local function Plant(
 	end
 	local light = tone * (0.72 + 0.28 * Roll()) * 255
 	buffer.writeu8(bytes, offset + 24, math.min(light * (0.92 + warm * 0.16), 255) // 1)
-	buffer.writeu8(bytes, offset + 25, light * 0.98 // 1)
-	buffer.writeu8(bytes, offset + 26, light * (1 - warm * 0.18) // 1)
+	buffer.writeu8(bytes, offset + 25, math.min(light * 0.98, 255) // 1)
+	buffer.writeu8(bytes, offset + 26, math.clamp(light * (1 - warm * 0.18), 0, 255) // 1)
 	buffer.writeu8(bytes, offset + 27, 255)
 	buffer.writeu16(bytes, offset + 28, 52000)
 	buffer.writeu16(bytes, offset + 30, Roll() * 65535 // 1)
@@ -286,6 +316,14 @@ function Strew.Growth(place: number, hand: number, past: number): number
 	return math.clamp(0.45 + 1.25 * math.noise(place / 8.1, hand * 11.7 + 0.5, past / 3.5) + 0.35 * math.noise(place / 2.1, hand * 4.3, past), 0, 1)
 end
 
+-- Where rain running off the road has taken the grass and left soil and stones, 0 to 1: a few metres at a time.
+function Strew.Wash(place: number, hand: number): number
+	if not WASHES then
+		return 0
+	end
+	return math.clamp(3.4 * (math.noise(place / 9.7, hand * 41.1 + 0.5, 0.5) + 0.5 * math.noise(place / 2.6, hand * 29.3 + 0.5, 6.5) - 0.2), 0, 1)
+end
+
 -- Metres past the shoulder at which grass begins. It wanders over the gravel: here a lip of stones and mud a stride wide,
 -- there a tongue of grass as far as the asphalt.
 function Strew.Edge(place: number, hand: number): number
@@ -293,7 +331,7 @@ function Strew.Edge(place: number, hand: number): number
 	-- Strong grass goes furthest.
 	edge -= 1.3 * (Strew.Growth(place, hand, -1) - 0.45)
 	-- Past the gravel there is no stone to show, only the land's own bare skin.
-	return math.min(edge, -0.05)
+	return math.min(edge, -0.05) + 1.25 * Strew.Wash(place, hand)
 end
 
 local Growth, Edge = Strew.Growth, Strew.Edge
@@ -395,7 +433,8 @@ local function Fringe(hand: number, past: number, step: number, chance: number)
 		local place = along + Roll() * step * 0.8
 		local own = past + (Roll() - 0.5) * 0.4
 		local patch = math.noise(place / 4.5, hand * 5.3 + 0.5, own / 2)
-		if Roll() < chance + patch * 0.9 and own > Edge(place, hand) then
+		-- Thin for some metres and thick for some, or it is a strip of lawn beside the road.
+		if Roll() < chance * (0.62 + 1.2 * math.noise(place / 11.9, hand * 31.3 + 0.5, own / 5)) + patch * 0.9 and own > Edge(place, hand) then
 			Plant(if Roll() < 0.5 then "GrassFine1" else "GrassFine2", place, hand, own, 0.8 + 0.65 * Roll(), 0.8, 0.95, 0.25 + 0.5 * patch)
 		end
 	end
@@ -456,6 +495,9 @@ local function Herbs(hand: number, past: number, step: number)
 			if own > 2.2 and Roll() < 0.6 then
 				Plant(kind, place, hand, own, grown * (0.75 + 0.6 * Roll()), 0.3, 1, 0.5)
 			end
+		elseif kind == "Moss" and FLOOR then
+			-- It lies there in beds.
+			continue
 		elseif kind then
 			Plant(kind, place, hand, own, (0.85 + 0.5 * Roll()) * grown * spread, 0.85, 1, 0.5)
 		elseif own > 3.5 then
@@ -465,7 +507,9 @@ local function Herbs(hand: number, past: number, step: number)
 				Plant("Sticks", place, hand, own, 0.8 + 0.8 * Roll(), 1, 1, 0.5)
 			end
 			pick = Roll()
-			if pick < 0.75 * spruce then
+			if pick < 0.75 * spruce and FLOOR then
+				continue
+			elseif pick < 0.75 * spruce then
 				Plant("Moss", place, hand, own, (1.1 + 0.6 * Roll()) * spread, 1, 0.9, 0.5)
 			elseif pick < 0.8 * spruce + 0.3 * birch then
 				Plant("Bilberry", place, hand, own, (0.9 + 0.5 * Roll()) * spread, 0.85, 0.95, 0.5)
@@ -553,7 +597,7 @@ local function Gravel(hand: number, past: number, step: number)
 		end
 		local drift = math.noise(place / 4.1, hand * 5.1 + 20.5, own / 0.8)
 		local _, birch, bracken = Strew.Stand(place, hand)
-		if Roll() < (0.25 + 0.6 * birch + 0.25 * bracken) * (0.7 + 2.8 * drift) then
+		if Roll() < (0.25 + 0.6 * birch + 0.25 * bracken) * (0.2 + 2.8 * drift + 1.8 * math.noise(place / 12.3, hand * 22.7 + 0.5, 0.5)) then
 			Plant("Fallen", place, hand, own, 0.8 + 0.4 * Roll(), 1, 1, 0.5)
 		end
 		local rooted = math.noise(place / 3.3, hand * 2.9 + 40.5, own / 1.1)
@@ -571,11 +615,11 @@ local function Drifts(hand: number, step: number)
 		local ahead = math.atan2(rightX[sample], rightZ[sample])
 		local _, birch, bracken = Strew.Stand(place, hand)
 		local much = 0.12 + 0.35 * birch + 0.2 * bracken
-		if math.noise(place / 9.3, hand * 27.1 + 0.5, 0.5) + 0.4 * math.noise(place / 2.3, hand * 6.7 + 0.5, 3.5) + much > 0 then
+		if math.noise(place / 9.3, hand * 27.1 + 0.5, 0.5) + 0.4 * math.noise(place / 2.3, hand * 6.7 + 0.5, 3.5) + much > 0.22 then
 			Plant("Drift", place, hand, -1.45 + 0.22 * Roll(), 0.7 + 0.5 * Roll(), 1, 1, 0.4 + 0.4 * Roll(), nil, ahead + 0.16 * (Roll() - 0.5))
 		end
 		local foot = Edge(place, hand) - 0.05
-		if foot > -1.15 and math.noise(place / 5.1, hand * 13.9 + 50.5, 0.5) + much > -0.05 then
+		if foot > -1.15 and math.noise(place / 5.1, hand * 13.9 + 50.5, 0.5) + much > 0.16 then
 			Plant("Drift", place, hand, foot, 0.65 + 0.5 * Roll(), 1, 0.85, 0.3 + 0.4 * Roll(), nil, ahead + 0.7 * (Roll() - 0.5))
 		end
 	end
@@ -611,6 +655,91 @@ local function Litter(hand: number, past: number, step: number)
 	end
 end
 
+-- The floor under the trees: beds of moss, beds of wet litter and bare dark ground between them, each from a step to some
+-- ten metres wide. Ferns stand in groups on it, and dead wood lies where a tree has shed it.
+local function Floor(hand: number, past: number, step: number)
+	for along = Roll() * step, Path.Length - step, step do
+		local place = along + (Roll() - 0.5) * step * 1.1
+		local own = past + (Roll() - 0.5) * step * 1.1
+		local sample = math.floor(place % Path.Length / spacing) + 1
+		if Roll() > 1 - curves[sample] * (hand * 2 - 3) * (RIM + own) or Taken(place, hand, own, 0.3) then
+			continue
+		end
+		local spruce, birch, bracken = Strew.Stand(place, hand)
+		local wood = (spruce + 0.75 * birch + 0.35 * bracken) * math.clamp((own - 1.2) / 2.6, 0, 1)
+		local out = (hand * 2 - 3) * (RIM + own)
+		local x, z = middleX[sample] + rightX[sample] * out, middleZ[sample] + rightZ[sample] * out
+		local soft = math.noise(x / 7.3, 11.3, z / 7.3) + 0.45 * math.noise(x / 2.3, 17.9, z / 2.3)
+		if Roll() < wood then
+			if soft > 0.06 then
+				-- Large in the heart of a patch, crumbs at its rim.
+				local size = math.clamp(0.4 + 2.2 * (soft - 0.06), 0.4, 1.25) * (0.75 + 0.5 * Roll())
+				Plant(if Roll() < 0.34 then "MossBed1" elseif Roll() < 0.5 then "MossBed2" else "MossBed3", place, hand, own, size, 1, 0.95, 0.5)
+				-- Bilberry grows through it: seen flat over the grass, moss alone is bare ground.
+				if Roll() < 0.3 then
+					Plant("Bilberry", place + Roll() - 0.5, hand, own + Roll() - 0.5, 0.7 + 0.8 * Roll(), 0.85, 0.95, 0.4 + 0.4 * Roll())
+				end
+			elseif soft < -0.12 then
+				Plant(if Roll() < 0.5 then "LitterBed1" else "LitterBed2", place, hand, own, 0.6 + 0.6 * Roll(), 1, 0.95, 0.5)
+			elseif Roll() < 0.5 then
+				Plant("Fallen", place, hand, own, 1 + 0.7 * Roll(), 1, 0.9, Roll())
+			end
+		end
+		local ferny = math.noise(x / 5.7, 31.7, z / 5.7) + 0.3 * math.noise(x / 1.7, 37.1, z / 1.7)
+		if ferny > 0.12 and Roll() < 0.85 * wood then
+			for _ = 1, if ferny > 0.36 then 2 else 1 do
+				Plant("Fern", place + 1.1 * (Roll() - 0.5), hand, own + 1.1 * (Roll() - 0.5), (0.75 + 1.3 * (ferny - 0.12)) * (0.75 + 0.5 * Roll()), 0.6, 0.95, 0.3 + 0.4 * Roll())
+			end
+		end
+		local shed = math.noise(x / 9.1, 43.3, z / 9.1)
+		-- Out of reach of a car that only has two wheels in the grass.
+		if own > 4.2 and Roll() < (0.02 + 0.32 * math.max(shed, 0)) * wood then
+			local pick = Roll()
+			Plant(if pick < 0.5 then "Deadwood1" elseif pick < 0.82 then "Deadwood2" else "Deadwood3", place, hand, own, 0.75 + 0.5 * Roll(), 1, 0.9, 0.5)
+		end
+	end
+end
+
+-- Stones and leaves that the water left in a wash, and twigs that hung up in the grass below it.
+local function Washout(hand: number, step: number)
+	for along = Roll() * step, Path.Length - step, step do
+		local place = along + Roll() * step * 0.9
+		local wash = Strew.Wash(place, hand)
+		if wash < 0.15 then
+			continue
+		end
+		local own = -1.3 + (1.5 + 1.6 * wash) * Roll()
+		local pick = Roll()
+		if not Taken(place, hand, own, 0.1) then
+			if pick < 0.7 * wash then
+				Plant("Grit", place, hand, own, 0.65 + 0.9 * Roll() ^ 2, 1, 0.9, 0.6)
+			elseif pick < 0.85 then
+				Plant("Fallen", place, hand, own, 0.6 + 0.5 * Roll(), 1, 0.85, Roll())
+			elseif own > 0 then
+				Plant("Sticks", place, hand, own, 0.6 + 0.6 * Roll(), 1, 1, 0.5)
+			end
+		end
+	end
+end
+
+-- Rushes on both banks of a wet run of the ditch, in bunches, with rotten leaves between them.
+local function Wet(hand: number, step: number)
+	for along = Roll() * step, Path.Length - step, step do
+		local place = along + Roll() * step * 0.9
+		local wet = Sodden(place, hand)
+		if wet < 0.3 then
+			continue
+		end
+		local bank = if Roll() < 0.5 then -1 else 1
+		local own = DITCH_AT + bank * (0.1 + 0.6 * Roll())
+		if math.noise(place / 3.3, hand * 7.9 + 0.5, bank * 4.5) > -0.12 and Roll() < 0.75 and not Taken(place, hand, own, 0.1) then
+			Plant("Rush", place, hand, own, 0.45 + 0.6 * Roll(), 0.2, 0.95, 0.2 + 0.6 * Roll())
+		elseif Roll() < 0.3 then
+			Plant("Fallen", place, hand, DITCH_AT + 0.8 * (Roll() - 0.5), 0.7 + 0.5 * Roll(), 1, 0.7, Roll())
+		end
+	end
+end
+
 -- The stands read once along the road, as every plant asks.
 local stands: { { { number } } } = { {}, {} }
 function Strew.Stand(along: number, hand: number): (number, number, number, number)
@@ -630,6 +759,87 @@ function Strew.Prepare()
 end
 
 -- Every plant of the verge, by stretch of land and species.
+-- In the open it stays off the road, for a driver must see over the inner side of a bend: metres high at most.
+local function Highest(wood: number, past: number): number
+	return if past > wood - 0.6 then 3.6 else 0.8
+end
+
+local TALLNESS: { [string]: number } = { Sallow = 2.1, Hazel = 2.4, Sapling = 3.4 }
+-- Undergrowth in groups from one to five, a few steps to fifteen metres apart. A group has one old bush, or none, and small ones
+-- round it, and its floor is bracken and what fell from the trees.
+local function Undergrowth(hand: number)
+	local along = 0
+	while along < Path.Length - 12 do
+		along += 2.6 + 12 * Roll() ^ 1.8
+		-- Where the first trunks stand. The groups lie before, between and behind them.
+		local wood = TreeStands.Front(along, hand * 2 - 3) - RIM
+		local _, birch, bracken, open = Strew.Stand(along, hand)
+		if Roll() < 0.6 * open then
+			continue
+		end
+		local middle = wood + 0.4 + 5.5 * Roll() ^ 1.3
+		-- Birch wood is light and lets more of it grow.
+		local count = 1 + math.floor((3.3 + 1.7 * birch) * Roll() ^ 1.1 + 0.4)
+		local wide = 0.9 + 0.55 * count
+		local first = Roll()
+		for number = 1, count do
+			local place = along + (Roll() - 0.5) * 2.2 * wide
+			local own = math.max(middle + (Roll() - 0.5) * 1.5 * wide, 1.8)
+			local pick = if Roll() < 0.6 then first else Roll()
+			local kind = if pick < 0.36 then "Sallow" elseif pick < 0.66 then "Hazel" else "Sapling"
+			local tall = if number == 1 and Roll() < 0.7 then 1.9 + 1.7 * Roll() else 0.5 + 1.5 * Roll() ^ 1.4
+			local size = math.clamp(math.min(tall, Highest(wood, own - 0.6)) / TALLNESS[kind], 0.25, 1.3)
+			if not Taken(place, hand, own, 0.55 * size) then
+				Plant(kind, place, hand, own, size, 0.15, 0.8 + 0.2 * Roll(), 0.2 + 0.7 * Roll())
+			end
+		end
+		-- Dead wood and litter at its foot, and bracken on one side of it.
+		local side = if Roll() < 0.5 then -1 else 1
+		for _ = 1, 2 + count do
+			local place, own = along + (Roll() - 0.5) * 3 * wide, middle + (Roll() - 0.5) * 2 * wide
+			if own > 1.4 and not Taken(place, hand, own, 0.2) then
+				Plant(if Roll() < 0.35 then "Sticks" else "Fallen", place, hand, own, 0.9 + 0.7 * Roll(), 1, 0.85, Roll())
+			end
+		end
+		if Roll() < 0.35 + 0.4 * bracken then
+			for _ = 1, 3 + math.floor(4 * Roll()) do
+				local place, own = along + side * wide * (0.6 + 1.3 * Roll()), middle - 0.6 + (Roll() - 0.5) * 2.4
+				if own > 1.2 and not Taken(place, hand, own, 0.3) then
+					local kind = if Roll() < 0.45 then "BrackenDead1" elseif Roll() < 0.5 then "BrackenDead2" else "Bracken2"
+					Plant(kind, place, hand, own, 0.6 + 0.55 * Roll(), 0.5, 0.9, Roll())
+				end
+			end
+		end
+	end
+end
+
+-- Where ochre grass leans to the road, 0 to 1: runs of some metres, and then none.
+local function Lean(hand: number, past: number, step: number)
+	for along = Roll() * step, Path.Length - step, step do
+		local place = along + Roll() * step * 0.9
+		local much = math.clamp(0.3 + 1.5 * math.noise(place / 12.7, hand * 23.3 + 0.5, 0.5) + 0.8 * math.noise(place / 3.1, hand * 11.9 + 0.5, 4.5), 0, 1)
+		local own = past + (Roll() - 0.5) * 0.6
+		-- Its tips end over the gravel, and none of it over the asphalt.
+		if Roll() < 1.3 * much - 0.2 and own > math.max(Edge(place, hand) + 0.1, -0.35) and not Taken(place, hand, own, 0.05) then
+			Plant(if Roll() < 0.5 then "GrassLean1" else "GrassLean2", place, hand, own, (0.6 + 0.45 * much) * (0.7 + 0.5 * Roll()), 0.6, 0.95, 0.3 + 0.6 * Roll(), true)
+		end
+	end
+end
+
+-- What lies loose on the edge of the asphalt, wherever that has crumbled to. Nothing grows there.
+local function Loose(hand: number, step: number)
+	for along = Roll() * step, Path.Length - step, step do
+		local place = along + Roll() * step * 0.9
+		local loose = math.noise(place / 7.9, hand * 9.7 + 0.5, 12.5) + 0.5 * math.noise(place / 1.8, hand * 26.3 + 0.5, 2.5)
+		if loose > -0.05 and Roll() < 0.4 + loose then
+			local sample = math.floor(place % Path.Length / spacing) + 1
+			local tar = Ground.TarEdge(place, hand * 2 - 3) - RIM
+			local heading = math.atan2(rightX[sample], rightZ[sample]) + 0.5 * (Roll() - 0.5)
+			Plant("Crumbs", place, hand, tar + 0.05 - 0.5 * Roll() ^ 1.6, 0.55 + 0.6 * Roll(), 1, 1, 0.5, nil, heading)
+		end
+	end
+end
+
 function Strew.Grow(): { [number]: { [string]: buffer } }
 	for hand = 1, 2 do
 		-- Bushes first: all that grows at their feet is darker for them.
@@ -676,6 +886,34 @@ function Strew.Grow(): { [number]: { [string]: buffer } }
 		end
 		for _, away in { -1.2, -0.8, -0.35, 0.1 } do
 			Gravel(hand, away, 0.9)
+		end
+	end
+	-- After all else, so that this moves nothing of it.
+	for hand = 1, 2 do
+		if BELT then
+			Undergrowth(hand)
+		end
+		if LEAN then
+			for _, away in { -0.1, 0.4, 0.95, 1.6 } do
+				Lean(hand, away, 0.7)
+			end
+		end
+		if LIP then
+			Loose(hand, 0.6)
+		end
+		if FLOOR then
+			local past, step = 2.2, 1.35
+			while past < 27 do
+				Floor(hand, past, step)
+				past += step
+				step = 1.35 + 0.03 * past
+			end
+		end
+		if WASHES then
+			Washout(hand, 0.35)
+		end
+		if DITCH then
+			Wet(hand, 0.5)
 		end
 	end
 	return Strew.Take()

@@ -391,50 +391,45 @@ end
 -- One hand's business beside holding the rim.
 type Grip = {
 	Side: number, -- 1 right, -1 left
+	Wants: number, -- 1 while it is asked to the handbrake, eased
 	Lever: number, -- 0 on the wheel to 1 on the handbrake
 	Haste: number, -- how fast that changes, a second
 	Pull: number, -- the first finger on the paddle
 }
 export type Driver = {
 	Grips: { Grip },
-	Open: number, -- how far the right hand is opened on its way to the lever
+	Open: number, -- how far the right hand is opened on its way to the lever, below 0 closed further than round the rim
+	Tuck: number, -- how far its thumb lies up along the first finger
 	Lean: Vector3, -- smoothed pull of the bend and of throttle and brake, in g
 	Push: Vector3, -- how fast it changes
 	Nod: Vector3, -- the same for the head, which is freer and swings longer
 	NodPush: Vector3,
 	Look: number,
+	Pull: Vector3, -- what the car did to him in the last tick, in g
 	Last: Vector3?, -- where his neck was
 	Pace: Vector3?, -- and how fast it went
 	Resets: number,
 }
 
--- Where each hand rests on the rim, in radians from its own side of the wheel: the right one level, the left one higher
--- and over the rim.
-Driver.Held = { math.rad(-3), math.rad(-26) }
+-- Where each hand holds the rim, in radians from its own side of the wheel, up: a quarter to three. There they stay, for
+-- what turns under a glove looks like slipping.
+Driver.Held = { math.rad(9), math.rad(-9) }
 function Driver.new(): Driver
 	local function Grip(side: number): Grip
-		return { Side = side, Lever = 0, Haste = 0, Pull = 0 }
+		return { Side = side, Wants = 0, Lever = 0, Haste = 0, Pull = 0 }
 	end
-	return { Grips = { Grip(1), Grip(-1) }, Open = 0, Lean = Vector3.zero, Push = Vector3.zero, Nod = Vector3.zero, NodPush = Vector3.zero, Look = 0, Last = nil, Pace = nil, Resets = -1 }
+	return { Grips = { Grip(1), Grip(-1) }, Open = 0, Tuck = 0, Lean = Vector3.zero, Push = Vector3.zero, Nod = Vector3.zero, NodPush = Vector3.zero, Look = 0, Pull = Vector3.zero, Last = nil, Pace = nil, Resets = -1 }
 end
 
--- How far up its own side of the wheel a hand is drawn when the rim there has turned so far. Past the angles an arm likes
--- the rim slips through the glove, more and more, so no hand is dragged over the top or pinned under the wheel. The right
--- one, first in each pair, slips sooner: higher up its wrist would hide the speed on the display.
-local MOST_UP, MOST_DOWN = { math.rad(18), math.rad(48) }, math.rad(32)
-local SLIP_UP, SLIP_DOWN = { math.rad(11), math.rad(38) }, math.rad(30)
-local function Carried(index: number, up: number): number
-	local most, slip = MOST_UP[index], SLIP_UP[index]
-	if up > most then
-		return most + slip * (1 - math.exp((most - up) / slip))
-	elseif up < -MOST_DOWN then
-		return -MOST_DOWN - SLIP_DOWN * (1 - math.exp((up + MOST_DOWN) / SLIP_DOWN))
-	end
-	return up
-end
-
--- How briskly the hand goes to the handbrake and back.
-local REACH = 7.5
+-- How briskly the hand goes to the handbrake and back, and the seconds over which it makes up its mind. Together some half a
+-- second and 2 m a second at most: an arm is heavy.
+local REACH, DECIDE = 8.5, 0.05
+-- How far the hand closes on its way, 0 to stay as wide as the rim and 1 for a loose fist with the thumb along the first finger.
+local FIST = 1
+-- How far its wrist goes ahead and the fingers hang behind, in radians at its fastest; 0 for none.
+local TRAIL = 0.42
+-- The hand's own axis across the palm, which the wrist bends about.
+local ACROSS = (Vector3.yAxis - Hand.Arm * Hand.Arm.Y).Unit
 
 -- Bends an arm from `shoulder` to `wrist`. Returns the frames of the upper arm and the forearm, -Z down each and X
 -- the hinge of the elbow.
@@ -460,23 +455,29 @@ local function Reach(shoulder: Vector3, wrist: Vector3, pole: Vector3): (CFrame,
 	return Frame(shoulder, elbow), Frame(elbow, wrist)
 end
 
--- Moves everything of the driver for this tick. `frames` is written by bone, in the car's frame.
-function Driver.Pose(self: Driver, state: Types.CarState, turn: number, wheel: CFrame, brake: CFrame, dt: number, frames: { [number]: CFrame })
+-- One tick: what the car does to him. It is read from the way his own place takes through the world, for the car leans and
+-- bounces on springs that its velocity knows nothing of.
+function Driver.Feel(self: Driver, state: Types.CarState, dt: number)
 	if self.Resets ~= state.Resets then
-		local fresh = Driver.new()
-		self.Grips, self.Lean, self.Push, self.Look, self.Last, self.Pace = fresh.Grips, fresh.Lean, fresh.Push, 0, nil, nil
-		self.Nod, self.NodPush = fresh.Nod, fresh.NodPush
-		self.Resets = state.Resets
+		for name, value in Driver.new() :: any do
+			(self :: any)[name] = value
+		end
+		self.Last, self.Pace, self.Resets = nil, nil, state.Resets
 	end
-	-- What the car does to him, sprung: he gives way, then comes back a little past. It is read from the way his own
-	-- place takes through the world, for the car leans and bounces on springs that its velocity knows nothing of.
 	local at = state.Frame:PointToWorldSpace(Slots.Neck)
 	local last = self.Last or at
 	local pace = if dt > 0 then (at - last) / dt else Vector3.zero
 	local before = self.Pace or pace
 	local pull = if dt > 0 and self.Last ~= nil and (at - last).Magnitude < 5 then state.Frame:VectorToObjectSpace(pace - before) / (dt * 9.81) else Vector3.zero
 	self.Last, self.Pace = at, pace
-	pull = V(math.clamp(pull.X, -1.4, 1.4), math.clamp(pull.Y, -2, 2), math.clamp(pull.Z, -1.4, 1.4))
+	self.Pull = V(math.clamp(pull.X, -1.4, 1.4), math.clamp(pull.Y, -2, 2), math.clamp(pull.Z, -1.4, 1.4))
+end
+
+-- One drawn frame of `dt` seconds: everything of the driver, by bone, in the car's frame. `clock` is the drive's in this frame.
+-- All that moves here is sprung or eased, so that what comes in jumps from tick to tick shows none.
+function Driver.Pose(self: Driver, state: Types.CarState, clock: number, turn: number, brake: CFrame, dt: number, frames: { [number]: CFrame })
+	local pull = self.Pull
+	-- He gives way, then comes back a little past.
 	local steps = math.max(math.ceil(dt * 120), 1)
 	for _ = 1, steps do
 		local slice = dt / steps
@@ -488,22 +489,21 @@ function Driver.Pose(self: Driver, state: Types.CarState, turn: number, wheel: C
 	local lean, nod = self.Lean, self.Nod
 	local speed = math.clamp(math.abs(state.Speed) / 30, 0, 1)
 	local rough = speed * (if math.abs(state.Aside) > 7 then 2.4 else 1)
-	local time = state.Seconds
-	local jolt = V(math.noise(time * 7.1, 1.5), math.noise(time * 9.3, 4.5), math.noise(time * 6.7, 8.5)) * rough
+	local jolt = V(math.noise(clock * 7.1, 1.5), math.noise(clock * 9.3, 4.5), math.noise(clock * 6.7, 8.5)) * rough
 
 	-- He sits low, the helmet's crown under the cage.
 	local moved = CFrame.new(Slots.DriverX - 0.024, -0.045, 0.018)
 	-- The belts hold the chest; the head is free and heavy.
 	local chest = moved
 		* CFrame.new(Slots.Waist)
-		* CFrame.new(-lean.X * 0.012, jolt.Y * 0.003 - lean.Y * 0.006, -lean.Z * 0.012)
+		* CFrame.new(-lean.X * 0.012, -lean.Y * 0.006, -lean.Z * 0.012)
 		* CFrame.Angles(math.rad(lean.Z * 1.6), math.rad(turn * 2.2), math.rad(lean.X * 3.2))
 	local toWorld = chest * CFrame.new(Slots.Waist):Inverse()
 	frames[Slots.Chest] = chest
 	frames[Slots.Lap] = moved
 
 	local bend = math.clamp(-state.Steer * 0.40 + state.Drift * 0.4, -0.40, 0.40)
-	self.Look += (bend - self.Look) * math.min(dt * 5, 1)
+	self.Look += (bend - self.Look) * (1 - math.exp(-dt * 5))
 	frames[Slots.Head] = toWorld
 		-- He leans into it with his chin forward: from the seat's camera the helmet then fills the picture's left edge.
 		* CFrame.new(Slots.Neck + V(-0.012, -0.010, -0.054))
@@ -515,26 +515,35 @@ function Driver.Pose(self: Driver, state: Types.CarState, turn: number, wheel: C
 		local side = grip.Side
 		local base = if side > 0 then Slots.HandRight else Slots.HandLeft
 		local wants = if side > 0 and state.Handbrake then 1 else 0
-		-- An arm speeds up and slows down: half a second from the rim to the lever, at most some 1.8 m a second.
-		grip.Haste += ((wants - grip.Lever) * REACH * REACH - grip.Haste * 2 * REACH) * math.min(dt, 0.03)
-		grip.Lever = math.clamp(grip.Lever + grip.Haste * math.min(dt, 0.03), 0, 1)
+		for _ = 1, steps do
+			local slice = dt / steps
+			grip.Wants += (wants - grip.Wants) * (1 - math.exp(-slice / DECIDE))
+			grip.Haste += ((grip.Wants - grip.Lever) * REACH * REACH - grip.Haste * 2 * REACH) * slice
+			grip.Lever = math.clamp(grip.Lever + grip.Haste * slice, 0, 1)
+		end
 		-- The right finger shifts up, the left one down; the box says only when.
 		local shifting = state.SinceShift < 0.16 and (state.Gear >= 2) == (side > 0)
-		grip.Pull += ((if shifting then 1 else 0) - grip.Pull) * math.min(dt * 22, 1)
+		grip.Pull += ((if shifting then 1 else 0) - grip.Pull) * (1 - math.exp(-dt * 22))
 
-		local up = Carried(index, (Driver.Held[index] + turn) * side)
+		local up = (Driver.Held[index] + turn) * side
 		local held = flat * CFrame.Angles(0, 0, up * side) * CFrame.new(side * Slots.RimRadius, 0, 0)
 		-- The palm rolls round the rim towards the elbow as the hand goes over the top or under.
 		held *= CFrame.Angles(0, -side * (0.10 + (if up > 0 then 0.48 else 0.20) * math.sin(math.clamp(up, -1.6, 1.6))), 0)
-		local lift = 0
+		local open, tuck = 0, 0
 		if grip.Lever > 0.005 then
-			-- The fingers let go before the hand leaves, and close only when it has arrived. The last of the way is within
-			-- the grip.
-			local way = math.clamp((grip.Lever - 0.005) / 0.96, 0, 1)
+			-- The fingers let go only as far as the rim is thick, hang half closed on the way and open again before the lever.
+			-- The last of the way is within the grip.
+			local way = math.clamp((grip.Lever - 0.005) / 0.90, 0, 1)
 			local share = Soft((way - 0.10) / 0.78)
 			local grab = brake * CFrame.Angles(0, math.rad(-18), 0)
 			held = held:Lerp(grab, share) + V(0.02, 0.05, 0.09) * math.sin(share * math.pi)
-			lift = math.min(Soft(way / 0.12), Soft((1 - way) / 0.12))
+			local letsGo = Soft(way / 0.06) * Soft((0.30 - way) / 0.16) + Soft((way - 0.80) / 0.10) * Soft((1 - way) / 0.08)
+			local closed = Soft((way - 0.14) / 0.20) * Soft((0.92 - way) / 0.14)
+			open = letsGo * 0.30 - closed * 0.34 * FIST
+			tuck = Soft((way - 0.08) / 0.22) * FIST
+			-- The wrist pulls the hand along, once the fingers are off the rim.
+			local turns = CFrame.fromAxisAngle(ACROSS, TRAIL * Soft(way / 0.35) * math.clamp(grip.Haste / (0.37 * REACH), -1, 1))
+			held = held * CFrame.new(Hand.Wrist) * turns * CFrame.new(-Hand.Wrist)
 		end
 
 		local shoulder = toWorld * CFrame.new(Slots.Shoulder * V(side, 1, 1))
@@ -574,16 +583,15 @@ function Driver.Pose(self: Driver, state: Types.CarState, turn: number, wheel: C
 			frames[base + slotOf] = frame
 			return frame * CFrame.new(-(root * V(side, 1, 1)))
 		end
-		local open = lift * 0.75
 		if side > 0 then
-			self.Open = open
+			self.Open, self.Tuck = open, tuck
 		end
 		local fingers = Finger(Hand.Knuckles, -open * 0.8, bones.Fingers, held)
 		Finger(Hand.Middles, -open * 1.1, bones.Tips, fingers)
 		local pulled = grip.Pull
-		local indexFrame = Finger(Hand.Knuckles, -math.max(open * 0.8, pulled * 0.75), bones.Index, held)
-		Finger(Hand.Middles, -math.max(open * 1.1, pulled * 0.35), bones.IndexTip, indexFrame)
-		Finger(Hand.ThumbRoot, open * 0.7, bones.Thumb, held)
+		local indexFrame = Finger(Hand.Knuckles, if pulled > 0.01 then -math.max(open * 0.8, pulled * 0.75) else -open * 0.8, bones.Index, held)
+		Finger(Hand.Middles, if pulled > 0.01 then -math.max(open * 1.1, pulled * 0.35) else -open * 1.1, bones.IndexTip, indexFrame)
+		Finger(Hand.ThumbRoot, math.max(open, 0) * 0.7 - tuck * 0.35, bones.Thumb, held)
 	end
 end
 

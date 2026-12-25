@@ -29,9 +29,10 @@ export type Kind = {
 }
 
 -- Both for a lens of 70 degrees, as the levels are. A narrower lens moves them out: real metres are these times
--- tan(35) / tan(half the lens), so pictures begin at 213 m for a lens of 43 and at 145 m for one of 60. A tree is no taller
--- there than the 64 pixels of its picture, and more than half of it is haze.
-local FLAT_FROM = 120
+-- tan(35) / tan(half the lens), so pictures begin at 178 m for a lens of 43 and at 121 m for one of 60. A tree is little taller
+-- there than the 64 pixels of its picture, and more than half of it is haze. The coarsest meshes cost more than all that
+-- stands nearer, so they end early.
+local FLAT_FROM = 100
 -- 340 m for a lens of 60 and 500 m for one of 43, where the haze leaves 7 and 2 parts of a hundred. The pictures cost more
 -- than the crowns near the road: 7000 of them stood in the view from the seat when they went on to 480.
 local GONE_FROM = 280
@@ -131,11 +132,11 @@ local ALIKE: { Kind } = {
 -- The second and third are cones as above. The others are not: a broad old one, a thin one that swings from side to side, one
 -- with a rough round head on a long bare stem, and a tall one with holes in its crown.
 local UNLIKE: { Kind } = {
-	Spruce("Deep1", 5, 1.2, { Height = 19, Foot = 3.4, Bare = 0.7, Spread = 4.4, Full = 1.1, Hang = 1.25, Blunt = 0.7, Ragged = 0.5, Gaps = 0.3, Snarl = 1 }),
+	Spruce("Deep1", 5, 1.2, { Height = 19, Foot = 3.4, Bare = 0.7, Spread = 3.9, Full = 1.1, Hang = 1.25, Blunt = 0.45, Ragged = 0.4, Gaps = 0.25, Snarl = 1 }),
 	ALIKE[1],
 	ALIKE[2],
-	Spruce("Deep2", 37, 0.7, { Height = 17.5, Foot = 5, Bare = 0.6, Spread = 2.2, Full = 1.05, Hang = 1.1, Blunt = 0.35, Ragged = 0.45, Gaps = 0.2, Bow = 0.85, Snarl = 0.8 }),
-	Spruce("Deep3", 83, 1, { Height = 22, Foot = 9.5, Bare = 0.8, Spread = 3.5, Full = 1.2, Hang = 1, Blunt = 0.6, Ragged = 0.55, Gaps = 0.3, Snarl = 1 }),
+	Spruce("Deep2", 37, 0.7, { Height = 17.5, Foot = 5, Bare = 0.6, Spread = 2.5, Full = 1.05, Hang = 1.1, Blunt = 0.35, Ragged = 0.45, Gaps = 0.2, Bow = 0.85, Snarl = 0.8 }),
+	Spruce("Deep3", 83, 1, { Height = 22, Foot = 9.5, Bare = 0.8, Spread = 3, Full = 1.15, Hang = 1, Blunt = 0.35, Ragged = 0.45, Gaps = 0.25, Snarl = 1 }),
 	Spruce("Deep4", 43, 0.98, { Height = 25, Foot = 8.5, Bare = 1.2, Spread = 3, Full = 1.1, Hang = 0.9, Blunt = 0.25, Ragged = 0.55, Gaps = 0.38, Bow = 0.35, Snarl = 1 }),
 }
 

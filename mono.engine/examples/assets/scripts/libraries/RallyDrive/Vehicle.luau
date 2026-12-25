@@ -64,6 +64,10 @@ local function NewTyre(grip: number, along: number, across: number, tail: number
 	}
 end
 
+-- A tyre that slides holds this much better than the curve says, all of it from the second slip on. Up to the peak nothing
+-- changes, so the car lets go where it always did, and then a slide scrubs off more speed and turns tighter.
+local SLIDES_BETTER, SLIDES_FROM, SLIDES_FULL = 0.15, 1, 2
+
 local TYRES: { [string]: Tyre } = {
 	Asphalt = NewTyre(0.92, 0.11, 0.15, 0.8, 0.012, 0.0035),
 	Gravel = NewTyre(0.66, 0.2, 0.26, 0.92, 0.035, 0.013),
@@ -508,6 +512,7 @@ local function SmallStep(self: Vehicle, planes: { { At: Vector3, Up: Vector3, Ty
 			-- A tyre pressed twice as hard does not grip quite twice as well, which is what weight thrown about costs.
 			most = load * tyre.Grip * math.clamp(1.06 - 0.06 * load / 3000, 0.75, 1.1)
 			local share = math.sin(tyre.Shape * math.atan(tyre.Stiffness * math.max(slip, 1e-3))) / math.max(slip, 1e-3)
+			share *= 1 + SLIDES_BETTER * math.clamp((slip - SLIDES_FROM) / (SLIDES_FULL - SLIDES_FROM), 0, 1)
 			stiff = most * share / (tyre.SlipAlong * denominator)
 			local sidePush = most * share * slipAcross
 			wheel.Across = sidePush

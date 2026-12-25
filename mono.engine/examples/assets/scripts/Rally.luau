@@ -5,7 +5,8 @@
 --   A D or Left Right   steer
 --   Space   handbrake: the rear wheels lock and the tail comes round, then hold the throttle and steer against it
 --   R   back to the start    C   cockpit, chase and bonnet view
---   Pad: triggers, left stick, A handbrake, Y back to the start, X view
+--   Pad: R2 and L2 or the right stick for throttle and brake, left stick or d-pad steer, A or R1 handbrake,
+--   Y back to the start, X view
 --
 -- Everything is made by scripts: road, plants, car, cockpit, rain. Each `Rally*` library builds one of them;
 -- `RallyDrive.Show` puts them together and `RallyDrive.Driving` holds the car, its automatic box and the views.

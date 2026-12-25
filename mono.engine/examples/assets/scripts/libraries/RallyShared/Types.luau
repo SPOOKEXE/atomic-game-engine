@@ -24,6 +24,7 @@ export type CarState = {
 	Throttle: number, -- 0 to 1
 	Brake: number, -- 0 to 1
 	Handbrake: boolean,
+	Pad: boolean, -- a gamepad was used last, and not the keys
 	Steer: number, -- -1 left to 1 right, smoothed as the front wheels are
 	Drift: number, -- radians between where the car points and where it goes, 0 when it stands
 	Along: number, -- metres along the road from the start, 0 to Path.Length

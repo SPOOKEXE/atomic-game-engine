@@ -59,6 +59,9 @@ local SHUTTER = 1 / 80
 
 local STRIDE = 84
 
+-- How far the wheels sink onto their flattened tyres. 0 leaves them round.
+local SQUASH = WheelMeshes.Squash
+
 -- What marks the road leaves parts with this tag alone.
 local TAG = "RallyCar"
 
@@ -396,6 +399,9 @@ function Body.Step(self: Body, state: Types.CarState, dt: number)
 		local wheel = state.Wheels[index]
 		-- The meshes face right; a left wheel is the same one turned about, so it rolls the other way in its own frame.
 		local hub = if corner.Side > 0 then wheel.Frame else wheel.Frame * CFrame.Angles(0, math.pi, 0)
+		if wheel.Grounded and wheel.Surface == "Asphalt" then
+			hub -= Vector3.new(0, SQUASH, 0)
+		end
 		for _, piece in corner.Steering do
 			piece.Part.CFrame = hub * piece.Offset
 		end

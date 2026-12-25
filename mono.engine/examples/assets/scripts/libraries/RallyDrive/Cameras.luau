@@ -12,13 +12,9 @@ Cameras.__index = Cameras
 
 Cameras.Views = { "Cockpit", "Chase", "Bonnet" }
 
--- On the roll cage behind the driver's right shoulder, where an onboard camera of a real rally car sits. Height shows road
--- over the dash, and looking down keeps the wheel, the panel and the edge of the roof in the picture: change both together.
--- It looks left of where the car goes by so much that a straight road ends right of the picture's middle.
-local COCKPIT = CFrame.new(0.236, 1.163, 0.655)
-	* CFrame.Angles(0, math.rad(11.7), 0)
-	* CFrame.Angles(math.rad(-6.2), 0, 0)
-	* CFrame.Angles(0, 0, math.rad(1.7))
+-- The driver's own eyes, a hand's breadth ahead of where they are in his helmet, so that the whole rim is in the picture.
+-- He looks over the wheel, a little to the middle of the car, where the road goes on.
+local COCKPIT = CFrame.new(-0.385, 1.14, 0.135) * CFrame.Angles(0, math.rad(-1.7), 0) * CFrame.Angles(math.rad(-10.4), 0, 0)
 -- In front of the windscreen's foot and of the outlets in the bonnet, which would lie across the picture's lower edge.
 local BONNET = CFrame.lookAt(Vector3.new(0, 1.06, -1.2), Vector3.new(0, 0.87, -6.4))
 -- Until the first `Step` it looks up from far above the clouds and sees next to nothing, so the card does not draw the
@@ -30,37 +26,42 @@ local NOWHERE_FAR = 10
 Cameras.Far = 2500
 -- Degrees, one for each view and still while it is shown: the client takes a new lens for a cut, and the upscaler then
 -- forgets the pictures it builds a sharp one from. Speed is shown by where the camera stands instead.
-local LENS: { [string]: number } = { Cockpit = 46, Chase = 60, Bonnet = 62 }
+local LENS: { [string]: number } = { Cockpit = 64, Chase = 50, Bonnet = 62 }
 -- Metres. The depth of what lies far from the world's middle is the finer the further out the picture begins: letters a few
--- millimetres over the paint are torn at 0.1 and whole at 0.3. The nearest of the car is 0.35 m from the cockpit's eye and
--- 0.26 from the bonnet's, on the widest screens.
-local NEAR: { [string]: number } = { Cockpit = 0.2, Chase = 0.4, Bonnet = 0.2 }
+-- millimetres over the paint are torn at 0.1 and whole at 0.3. The driver's own arms come close to his eyes; the
+-- nearest of the car is 0.26 m from the bonnet's, on the widest screens.
+local NEAR: { [string]: number } = { Cockpit = 0.1, Chase = 0.4, Bonnet = 0.2 }
 
--- The chase arm swings after the car like a trailer: it comes late when the tail goes out, runs a little past, and
--- settles. In a long bend it stays behind by `2 * ARM_CALM / ARM` seconds of the car's turning.
-local ARM, ARM_CALM = 3.6, 0.55
--- Metres for each metre a second squared: what pushes the car sideways moves it out of the picture's middle.
--- It is slow, so that a slide is over before the car has found its place, and the same for what pushes it ahead or back.
-local TRAIL, TRAIL_MOST = 0.12, 1.1
-local TRAIL_SWING, TRAIL_CALM = 2.8, 0.45
-local PULL, PULL_MOST = 0.09, 0.75
--- Whoever holds the camera is not made of steel: radians that it wanders by at speed, less than once a second, and that it
--- shakes by. The road shakes it: by the metre and not by the second, and more where the tar is worn.
-local WANDER, SHAKE = 0.017, 0.0026
+-- The chase camera hangs behind and well above the car and looks forward over its roof: metres over the road and behind the
+-- car's middle, and radians down. So the horizon is at 37 of 100 of the picture's height and the tyres stand at 78.
+local OVER, BEHIND, LOOKS_DOWN = 2.75, 8.3, math.rad(7)
+local STRETCH = 0.4 -- metres further back at 55 metres a second
+-- It swings after the way the car goes, calmly and without running past, so in a slide the car shows its side. In a bend it
+-- is late by `2 * ARM_CALM / ARM` seconds of the turning. The nose counts for the rest of `TRAVEL`.
+local ARM, ARM_CALM, TRAVEL = 4.4, 0.95, 0.85
+-- Metres for each metre a second squared: what pushes the car moves it a little out of its place in the picture.
+local TRAIL, TRAIL_MOST = 0.03, 0.28
+local PULL, PULL_MOST = 0.035, 0.3
+local PUSH_SWING, PUSH_CALM = 2.8, 0.8
+-- Radians that it wanders by at speed, less than once a second, and that it shakes by. The road shakes it: by the metre
+-- and not by the second, and more where the tar is worn.
+local WANDER, SHAKE = 0.004, 0.0009
 local METRE = 1.15
 -- A blow kicks the picture down and to the side that was hit: radians a second for each metre a second lost. It swings
 -- back a few times a second.
 local KICK, KICK_ROLL, KICK_SWING, KICK_CALM = 0.3, 0.2, 2 * math.pi * 4.5, 0.32
-local BOLTED = 1.8 -- times as much for a camera that is bolted to the car
+local BOLTED, HUNG, SEATED = 1.8, 0.6, 0.8 -- times as much for a camera on the bonnet, behind the car and in a head
+local NECK = 0.55 -- a neck takes the rest of what shakes the seat
 -- And the chase camera, which nothing holds back, runs on by itself for a moment: metres a second for each one lost.
-local RUN_ON = 0.35
+local RUN_ON = 0.2
 -- It does not go up and down with the car at once, so a bump lifts the car in the picture.
-local HEAVE_SWING, HEAVE_CALM, HEAVE_MOST = 5, 0.6, 0.12
+local HEAVE_SWING, HEAVE_CALM, HEAVE_MOST = 5, 0.8, 0.08
 -- Beside a board at the road the eye keeps this far from its edge, and starts so many seconds before.
 local BOARD_ROOM, BOARD_AHEAD = 0.45, 1.1
--- In front of a trunk or a stone the arm is short and high: this far from it, in at once and out again slowly.
+-- In front of a trunk or a stone the arm is short, but as high as ever, and it looks down more to keep the car in sight: this
+-- far from it, in at once and out again slowly.
 local TRUNK_ROOM, SHORTEN, LENGTHEN = 0.55, 14, 1.8
-local TRUNK_LIFT = 1.5
+local SHORT_DOWN = math.rad(26)
 
 export type Cameras = typeof(setmetatable(
 	{} :: {
@@ -124,7 +125,7 @@ function Cameras.new(boards: { Posts.Post }, car: Vehicle.Vehicle): Cameras
 		Boards = boards,
 		Car = car,
 		Free = 1,
-		Distance = 5.2,
+		Distance = BEHIND,
 		Sway = Vector3.zero,
 		SwaySpeed = Vector3.zero,
 		Buzz = 0,
@@ -211,12 +212,10 @@ local function Chase(self: Cameras, frame: CFrame, state: Types.CarState, felt: 
 	local flat = state.Velocity * Vector3.new(1, 0, 1)
 	if state.Speed > 3 and flat.Magnitude > 3 then
 		travel = flat.Unit
-		way = (ahead + (travel - ahead) * 0.74 * math.clamp((flat.Magnitude - 3) / 6, 0, 1)).Unit
+		way = (ahead + (travel - ahead) * TRAVEL * math.clamp((flat.Magnitude - 3) / 6, 0, 1)).Unit
 	end
 	local fast = math.clamp(flat.Magnitude / 55, 0, 1)
-	-- At speed the arm is longer and lower; the gears and the brake pull and push it. It is long and low for the rear
-	-- tyres to show under the bumper, and high enough to see the road over the scoop on the roof.
-	local reach = 5.2 + fast
+	local reach = BEHIND + STRETCH * fast
 	local pushed = frame:VectorToWorldSpace(felt)
 	local climb = if fresh or seconds <= 0 then 0 else (frame.Position.Y - self.High) / seconds
 	if fresh then
@@ -238,10 +237,10 @@ local function Chase(self: Cameras, frame: CFrame, state: Types.CarState, felt: 
 		self.Distance += (reach - self.Distance) * (1 - math.exp(-seconds * 4))
 		local trail = math.clamp(-pushed:Dot(RightOf(self.Heading)) * TRAIL, -TRAIL_MOST, TRAIL_MOST)
 		local pull = math.clamp(pushed:Dot(self.Heading) * PULL, -PULL_MOST, PULL_MOST)
-		self.Pull, self.PullSpeed = Spring(self.Pull, self.PullSpeed, pull, TRAIL_SWING, TRAIL_CALM + 0.2, seconds)
-		self.Trail, self.TrailSpeed = Spring(self.Trail, self.TrailSpeed, trail, TRAIL_SWING, TRAIL_CALM, seconds)
+		self.Pull, self.PullSpeed = Spring(self.Pull, self.PullSpeed, pull, PUSH_SWING, PUSH_CALM, seconds)
+		self.Trail, self.TrailSpeed = Spring(self.Trail, self.TrailSpeed, trail, PUSH_SWING, PUSH_CALM, seconds)
 	end
-	local target = frame.Position + Vector3.new(0, 1.05 + self.Heave, 0)
+	local target = frame.Position + Vector3.new(0, OVER + self.Heave, 0)
 	local hung = target + RightOf(self.Heading) * self.Trail
 	local eye = hung - self.Heading * (self.Distance + self.Pull)
 	local aside = Aside(self, target, travel, flat.Magnitude, eye)
@@ -251,14 +250,18 @@ local function Chase(self: Cameras, frame: CFrame, state: Types.CarState, felt: 
 	eye += RightOf(travel) * self.Dodge
 	local free = self.Car:Free(target, eye, TRUNK_ROOM)
 	self.Free += (free - self.Free) * (1 - math.exp(-seconds * (if free < self.Free then SHORTEN else LENGTHEN)))
-	eye = target:Lerp(eye, self.Free) + Vector3.new(0, (1 - self.Free) * TRUNK_LIFT, 0)
+	eye = target:Lerp(eye, self.Free)
 	local pace = math.clamp(flat.Magnitude / 25, 0, 1)
 	local shake = Vector3.new(math.noise(self.Buzz, 1.5, 0), math.noise(self.Buzz, 11.5, 0), math.noise(self.Buzz, 21.5, 0))
 		* (pace * (Sprung.Worn(frame.Position) + 3 * Rough(state)) + 7 * self.Jolt)
 	local wander = Vector3.new(math.noise(self.Clock * 0.9, 41.5, 0) * 0.6, math.noise(self.Clock * 0.7, 51.5, 0), 0) * (WANDER * pace)
-	local up = Path.Height(eye.X, eye.Z) + 0.45
-	eye = Vector3.new(eye.X, math.max(eye.Y + 0.61 - 0.08 * fast, up) + shake.Y * 0.004, eye.Z)
-	return CFrame.lookAt(eye, hung + self.Heading * 3.2) * CFrame.Angles(wander.X + shake.X * SHAKE, wander.Y + shake.Y * SHAKE, shake.Z * SHAKE * 1.5)
+	-- Not into a bank behind the car.
+	local least = Path.Height(eye.X, eye.Z) + 1
+	eye = Vector3.new(eye.X, math.max(eye.Y, least) + shake.Y * 0.004, eye.Z)
+	local down = LOOKS_DOWN + SHORT_DOWN * (1 - self.Free)
+	-- The dodge moves the eye alone: it goes on looking where the car goes.
+	local look = CFrame.lookAt(Vector3.zero, self.Heading * math.cos(down) - Vector3.new(0, math.sin(down), 0))
+	return look * CFrame.Angles(wander.X + shake.X * SHAKE, wander.Y + shake.Y * SHAKE, shake.Z * SHAKE * 1.5) + eye
 end
 
 -- `frame` is where the car is drawn, `felt` its acceleration in its own axes.
@@ -279,7 +282,7 @@ function Cameras.Step(self: Cameras, frame: CFrame, state: Types.CarState, felt:
 	self.Clock += seconds
 	self.Jolt *= math.exp(-seconds * 7)
 	Swing(self, seconds)
-	local kicked = self.Kick * (if state.View == "Chase" then 1 else BOLTED)
+	local kicked = self.Kick * (if state.View == "Chase" then HUNG elseif state.View == "Cockpit" then SEATED else BOLTED)
 	local kick = CFrame.Angles(kicked.X, 0, kicked.Z)
 	if state.View == "Chase" then
 		camera.CFrame = Chase(self, frame, state, felt, seconds, fresh) * kick
@@ -289,12 +292,16 @@ function Cameras.Step(self: Cameras, frame: CFrame, state: Types.CarState, felt:
 	-- never slow enough to make one sick. The slow part comes with the body on its springs.
 	local road = 0.0026 * math.clamp(math.abs(state.Speed) / 45, 0, 1) * Sprung.Worn(frame.Position) + 0.0022 * Rough(state)
 	local tremble = 0.0004 * (state.Rpm / math.max(state.MaxRpm, 1)) + road + 0.008 * self.Jolt
+	local sway = self.Sway
+	if state.View == "Cockpit" then
+		tremble, sway = tremble * NECK, sway * NECK
+	end
 	local turn = CFrame.Angles(
-		math.noise(self.Buzz, 1.5, 0) * tremble * 1.6 + self.Sway.Z * 0.22 + self.Sway.Y * 0.35,
-		math.noise(self.Buzz, 11.5, 0) * tremble * 1.2 - self.Sway.X * 0.12,
-		math.noise(self.Buzz, 21.5, 0) * tremble * 1.4 - self.Sway.X * 0.3
+		math.noise(self.Buzz, 1.5, 0) * tremble * 1.6 + sway.Z * 0.22 + sway.Y * 0.35,
+		math.noise(self.Buzz, 11.5, 0) * tremble * 1.2 - sway.X * 0.12,
+		math.noise(self.Buzz, 21.5, 0) * tremble * 1.4 - sway.X * 0.3
 	)
-	local shift = self.Sway * 0.45 + Vector3.new(0, math.noise(self.Buzz, 31.5, 0) * tremble * 0.8, 0)
+	local shift = sway * 0.45 + Vector3.new(0, math.noise(self.Buzz, 31.5, 0) * tremble * 0.8, 0)
 	local mount = if state.View == "Bonnet" then BONNET else COCKPIT
 	camera.CFrame = frame * (mount + shift) * turn * kick
 end

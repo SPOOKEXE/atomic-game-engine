@@ -29,6 +29,9 @@ local STREAK = 1 / 110
 local SEAT_SHUTTER, CHASE_SHUTTER = 1 / 40, 1 / 65
 -- Share of the rain in the air that is seen. All of it, white and evenly long, reads as scratches on the picture.
 local RAIN_SEEN = 0.35
+-- Metres from the lens to the first drop, from the seat (outside the glass) and from outside, and the longest streak in
+-- metres. Closer or longer ones are white scratches over the picture.
+local SEAT_NEAREST, OUTSIDE_NEAREST, LONGEST_STREAK = 1.7, 2.2, 0.12
 -- Seconds over which the smear follows a jolt of the camera. At once, one picture on a bump would be blurred and the next
 -- one sharp.
 local SETTLE = 0.07
@@ -252,8 +255,8 @@ local function DrawAir(self: Weather, state: CarState, frame: CFrame, seconds: n
 	air:SetMaterialParameter("turn", turn)
 	air:SetMaterialParameter("axis", past / pace)
 	air:SetMaterialParameter("fallen", self.Fallen)
-	air:SetMaterialParameter("streak", math.clamp(pace * STREAK, 0.06, 0.16))
-	local nearest = if state.View == "Cockpit" then 1.7 else 0.5
+	air:SetMaterialParameter("streak", math.clamp(pace * STREAK, 0.06, LONGEST_STREAK))
+	local nearest = if state.View == "Cockpit" then SEAT_NEAREST else OUTSIDE_NEAREST
 	air:SetMaterialParameter("nearest", nearest)
 	air:SetMaterialParameter("amount", RAIN_SEEN)
 

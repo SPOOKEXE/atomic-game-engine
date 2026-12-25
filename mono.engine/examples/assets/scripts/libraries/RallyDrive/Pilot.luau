@@ -20,7 +20,7 @@ local TIGHT = 1 / 95 -- a bend worth sliding
 -- The slide's angle in a wide bend and in the tightest: a wide bend taken far sideways scrubs off so much speed that the
 -- car ends on the inside of it.
 local ANGLE_WIDE, ANGLE_TIGHT = math.rad(22), math.rad(32)
-local SLIDING = 6.4 -- metres a second squared that a sliding car turns with
+local SLIDING = 8.4 -- metres a second squared that a sliding car turns with
 
 export type Pilot = typeof(setmetatable({} :: { Mode: string, Phase: string, Since: number, Bend: number, Angle: number, Goal: number }, Pilot))
 
@@ -52,7 +52,7 @@ function Pilot.Step(self: Pilot, state: Types.CarState, frame: CFrame, seconds: 
 		return { Stick = 0, Throttle = 0, Brake = 0, Handbrake = false }
 	end
 	local sliding = self.Mode == "drift"
-	local pace = Pace(state.Along, state.Speed, if sliding then 6.6 else SIDEWAYS)
+	local pace = Pace(state.Along, state.Speed, if sliding then 7.8 else SIDEWAYS)
 	local pad: Controls.Pad = {
 		Stick = Follow(state, frame, LANE),
 		Throttle = math.clamp((pace - state.Speed) * 0.5, 0, 1),

@@ -4,6 +4,7 @@
 
 -- The types' own list of services leaves this one out.
 local GuiService = (game :: any):GetService("GuiService") :: GuiService
+local InputActionService = (game :: any):GetService("InputActionService")
 local UserInputService = game:GetService("UserInputService")
 
 local Vehicle = require(script.Parent.Vehicle)
@@ -18,15 +19,17 @@ export type Keys = { Left: boolean, Right: boolean, Go: boolean, Stop: boolean, 
 -- positive to the right.
 export type Motion = { Speed: number, Drift: number, Yaw: number }
 
--- A pad as the demo's own driver holds it.
-export type Pad = { Stick: number, Throttle: number, Brake: number, Handbrake: boolean }
+-- A pad as it is held. The demo's own driver has no use for the cross, which is all or nothing as keys are.
+export type Pad = { Stick: number, Throttle: number, Brake: number, Handbrake: boolean, Left: boolean?, Right: boolean? }
 
 export type Controls = typeof(setmetatable(
 	{} :: {
 		Input: Vehicle.Input,
 		Pads: { [string]: Pad }, -- how each pad was held when it last moved
 		Moved: string?, -- the pad that moved last
+		Held: { [string]: boolean }, -- the pads' own two buttons that were down in the last tick
 		OnPad: boolean, -- it was used after the keys
+		Buzzed: number, -- seconds since the pad's motors were last told
 		OnReset: () -> (),
 		OnCamera: () -> (),
 	},
@@ -34,6 +37,7 @@ export type Controls = typeof(setmetatable(
 ))
 
 local DEAD, SQUEEZE = 0.14, 0.05 -- what a stick and a trigger may stand off their rest without being touched
+local TILT = 0.2 -- and the right stick, which stands in for both triggers
 local MOVED = 0.02 -- of the way, before a stick or a trigger counts as moved
 
 -- A key is all or nothing and people see 0.2 s late, so between a key and the wheel stands a hand that helps. Without it a
@@ -42,6 +46,8 @@ local LEAST_LOCK = 0.6 -- of the wheel's lock at speed, reached between these tw
 local LOCK_FROM, LOCK_TO = 12, 36
 local TURN_IN, TURN_IN_SLOWER = 7, 40 -- locks a second for a key held, half of it at this speed
 local LET_GO = 12 -- and for the way back
+-- Shares of a pedal a second, down and up. Triggers go through this too: on many pads they are plain buttons.
+local PRESS_GO, LIFT_GO, PRESS_STOP, LIFT_STOP = 6, 12, 7, 14
 local CASTER, CASTER_FROM = 0.4, math.rad(2) -- the wheel turns towards the way the car goes, past this angle
 local DAMPING = 0.3 -- and against a turn that nobody asked for
 local BEND = 4.7 -- metres a second squared that a held key asks for
@@ -53,7 +59,9 @@ function Controls.new(onReset: () -> (), onCamera: () -> ()): Controls
 		Input = { Steer = 0, Throttle = 0, Brake = 0, Handbrake = false },
 		Pads = {},
 		Moved = nil :: string?,
+		Held = {},
 		OnPad = false,
+		Buzzed = 0,
 		OnReset = onReset,
 		OnCamera = onCamera,
 	}, Controls)
@@ -63,9 +71,12 @@ function Controls.new(onReset: () -> (), onCamera: () -> ()): Controls
 			return
 		end
 		local key = input.KeyCode
-		if key == Enum.KeyCode.R or key == Enum.KeyCode.ButtonY then
+		if input.UserInputType == Enum.UserInputType.Keyboard then
+			self.OnPad = false
+		end
+		if key == Enum.KeyCode.R then
 			self.OnReset()
-		elseif key == Enum.KeyCode.C or key == Enum.KeyCode.ButtonX then
+		elseif key == Enum.KeyCode.C then
 			self.OnCamera()
 		end
 	end)
@@ -80,26 +91,49 @@ local function Toward(value: number, goal: number, step: number): number
 	return value + math.clamp(goal - value, -step, step)
 end
 
-local function Squeezed(trigger: number): number
-	return math.clamp((trigger - SQUEEZE) / (1 - SQUEEZE), 0, 1)
+local function Past(value: number, rest: number): number
+	return math.clamp((value - rest) / (1 - rest), 0, 1)
 end
 
 local function ReadPad(which: Enum_UserInputType): Pad
 	local pad: Pad = { Stick = 0, Throttle = 0, Brake = 0, Handbrake = false }
 	for _, input in UserInputService:GetGamepadState(which) do
-		if input.KeyCode == Enum.KeyCode.Thumbstick1 then
-			local push = input.Position.X
-			local size = math.clamp((math.abs(push) - DEAD) / (1 - DEAD), 0, 1)
+		local key, at = input.KeyCode, input.Position
+		if key == Enum.KeyCode.Thumbstick1 then
 			-- Gentle near the middle, where a stick is hard to hold still.
-			pad.Stick = math.sign(push) * size ^ 1.6
-		elseif input.KeyCode == Enum.KeyCode.ButtonR2 then
-			pad.Throttle = Squeezed(input.Position.Z)
-		elseif input.KeyCode == Enum.KeyCode.ButtonL2 then
-			pad.Brake = Squeezed(input.Position.Z)
+			pad.Stick = math.sign(at.X) * Past(math.abs(at.X), DEAD) ^ 1.6
+		elseif key == Enum.KeyCode.Thumbstick2 then
+			-- Up is below zero here.
+			pad.Throttle = math.max(pad.Throttle, Past(-at.Y, TILT))
+			pad.Brake = math.max(pad.Brake, Past(at.Y, TILT))
+		elseif key == Enum.KeyCode.ButtonR2 then
+			pad.Throttle = math.max(pad.Throttle, Past(at.Z, SQUEEZE))
+		elseif key == Enum.KeyCode.ButtonL2 then
+			pad.Brake = math.max(pad.Brake, Past(at.Z, SQUEEZE))
 		end
 	end
-	pad.Handbrake = UserInputService:IsGamepadButtonDown(which, Enum.KeyCode.ButtonA)
+	local function Held(key: Enum_KeyCode): boolean
+		return UserInputService:IsGamepadButtonDown(which, key)
+	end
+	pad.Handbrake = Held(Enum.KeyCode.ButtonA) or Held(Enum.KeyCode.ButtonR1)
+	pad.Left, pad.Right = Held(Enum.KeyCode.DPadLeft), Held(Enum.KeyCode.DPadRight)
 	return pad
+end
+
+-- The pads' buttons for the start line and the camera. They are looked at once a tick and not waited for: the engine tells
+-- of a pad's button only when a tick falls into the very frame of the press, and at 240 frames a second three of four do not.
+local function Tap(self: Controls)
+	for _, which in UserInputService:GetConnectedGamepads() do
+		for key, act in { [Enum.KeyCode.ButtonY] = self.OnReset, [Enum.KeyCode.ButtonX] = self.OnCamera } do
+			local name = `{which.Name} {key.Name}`
+			local down = UserInputService:IsGamepadButtonDown(which, key)
+			if down and not self.Held[name] and not GuiService.MenuIsOpen then
+				self.Moved, self.OnPad = which.Name, true
+				act()
+			end
+			self.Held[name] = down
+		end
+	end
 end
 
 -- The pad that moved last, whichever place it has: a forgotten one may be plugged in before it, and one that lies on its
@@ -117,6 +151,8 @@ local function LastPad(self: Controls): Pad?
 			or math.abs(pad.Throttle - before.Throttle) > MOVED
 			or math.abs(pad.Brake - before.Brake) > MOVED
 			or pad.Handbrake ~= before.Handbrake
+			or pad.Left ~= before.Left
+			or pad.Right ~= before.Right
 		then
 			self.Pads[name], self.Moved = pad, name
 		end
@@ -137,8 +173,8 @@ local function LastPad(self: Controls): Pad?
 	return pad
 end
 
--- Moves pedals and wheel for the keys held, as a foot and two hands would.
-function Controls.Hands(input: Vehicle.Input, keys: Keys, seconds: number, car: Motion)
+-- Turns the wheel for what is held, as two hands would.
+local function Turn(input: Vehicle.Input, keys: Keys, seconds: number, car: Motion)
 	local goal = (if keys.Right then 1 else 0) - (if keys.Left then 1 else 0)
 	local speed = math.abs(car.Speed)
 	-- 1 with the tail out or on its way: the whole lock is there to throw the car and to catch it.
@@ -156,14 +192,24 @@ function Controls.Hands(input: Vehicle.Input, keys: Keys, seconds: number, car: 
 	local further = goal ~= 0 and wheel * input.Steer >= 0 and math.abs(wheel) > math.abs(input.Steer)
 	local rate = if further then TURN_IN / (1 + speed / TURN_IN_SLOWER) else LET_GO
 	input.Steer = Toward(input.Steer, wheel, (rate + (LET_GO - rate) * loose) * seconds)
-	input.Throttle = Toward(input.Throttle, if keys.Go then 1 else 0, (if keys.Go then 6 else 12) * seconds)
-	input.Brake = Toward(input.Brake, if keys.Stop then 1 else 0, (if keys.Stop then 7 else 14) * seconds)
+end
+
+local function Press(input: Vehicle.Input, throttle: number, brake: number, seconds: number)
+	input.Throttle = Toward(input.Throttle, throttle, (if throttle > input.Throttle then PRESS_GO else LIFT_GO) * seconds)
+	input.Brake = Toward(input.Brake, brake, (if brake > input.Brake then PRESS_STOP else LIFT_STOP) * seconds)
+end
+
+-- Moves pedals and wheel for the keys held, as a foot and two hands would.
+function Controls.Hands(input: Vehicle.Input, keys: Keys, seconds: number, car: Motion)
+	Turn(input, keys, seconds, car)
+	Press(input, if keys.Go then 1 else 0, if keys.Stop then 1 else 0, seconds)
 	input.Handbrake = keys.Pull
 end
 
 -- Reads keys and pads: a key held comes first, and with none held whatever was used last. So a pad that only lies there
 -- does not take the hand's help from a player on keys. `pilot` drives until somebody touches a key.
 function Controls.Step(self: Controls, seconds: number, car: Motion, pilot: Pad?): Vehicle.Input
+	Tap(self)
 	local input = self.Input
 	local keys: Keys = {
 		Left = Down(Enum.KeyCode.A, Enum.KeyCode.Left),
@@ -172,20 +218,49 @@ function Controls.Step(self: Controls, seconds: number, car: Motion, pilot: Pad?
 		Stop = Down(Enum.KeyCode.S, Enum.KeyCode.Down),
 		Pull = UserInputService:IsKeyDown(Enum.KeyCode.Space),
 	}
-	local pad = pilot or LastPad(self)
-	local keyed = keys.Left or keys.Right or keys.Go or keys.Stop or keys.Pull
-	if keyed then
+	if keys.Left or keys.Right or keys.Go or keys.Stop or keys.Pull then
 		self.OnPad = false
-	elseif pad ~= nil and (pad.Stick ~= 0 or pad.Throttle > 0 or pad.Brake > 0 or pad.Handbrake) then
-		self.OnPad = true
-	end
-	if pad ~= nil and (pilot ~= nil or self.OnPad) and not keyed then
-		input.Steer = Toward(input.Steer, pad.Stick, 9 * seconds)
-		input.Throttle, input.Brake, input.Handbrake = pad.Throttle, pad.Brake, pad.Handbrake
+		Controls.Hands(input, keys, seconds, car)
 		return input
 	end
-	Controls.Hands(input, keys, seconds, car)
+	if pilot ~= nil then
+		input.Steer = Toward(input.Steer, pilot.Stick, 9 * seconds)
+		input.Throttle, input.Brake, input.Handbrake = pilot.Throttle, pilot.Brake, pilot.Handbrake
+		return input
+	end
+	local pad = LastPad(self)
+	if pad ~= nil and (pad.Stick ~= 0 or pad.Throttle > 0 or pad.Brake > 0 or pad.Handbrake or pad.Left or pad.Right) then
+		self.OnPad = true
+	end
+	if pad == nil or not self.OnPad then
+		Controls.Hands(input, keys, seconds, car)
+		return input
+	end
+	if pad.Left or pad.Right then
+		local cross: Keys = { Left = pad.Left == true, Right = pad.Right == true, Go = pad.Throttle > 0.3, Stop = pad.Brake > 0.3, Pull = pad.Handbrake }
+		Turn(input, cross, seconds, car)
+	else
+		input.Steer = Toward(input.Steer, pad.Stick, 9 * seconds)
+	end
+	Press(input, pad.Throttle, pad.Brake, seconds)
+	input.Handbrake = pad.Handbrake
 	return input
+end
+
+-- What the pad's motors make of the drive: `slide` 0 to 1, and `lost`, the metres a second that a blow has just taken. The
+-- engine keeps a pad still that has none, or that is not in use.
+function Controls.Feel(self: Controls, slide: number, lost: number, seconds: number)
+	self.Buzzed += seconds
+	if not self.OnPad then
+		return
+	end
+	if lost > 0 then
+		InputActionService:PlayRumble({ Low = math.clamp(0.3 + lost / 3, 0, 1), High = 0.5, Seconds = 0.22 })
+	elseif slide > 0.15 and self.Buzzed > 0.1 then
+		self.Buzzed = 0
+		-- Longer than the time between two, so the motors run on without a gap.
+		InputActionService:PlayRumble({ Low = 0.12 * slide, High = 0.4 * slide, Seconds = 0.16 })
+	end
 end
 
 return Controls

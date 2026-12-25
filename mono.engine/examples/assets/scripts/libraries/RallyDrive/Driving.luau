@@ -93,6 +93,7 @@ local function NewState(view: string): Types.CarState
 		Throttle = 0,
 		Brake = 0,
 		Handbrake = false,
+		Pad = false,
 		Steer = 0,
 		Drift = 0,
 		Along = 0,
@@ -278,6 +279,12 @@ function Driving.Step(self: Driving, seconds: number)
 		self.Sprung:Knock(lost, side)
 		self.Cameras:Knock(lost, side)
 	end
+	local slide = 0
+	for index = 3, 4 do
+		slide += if car.Wheels[index].Grounded then car.Wheels[index].Slip / 2 else 0
+	end
+	self.Controls:Feel(slide * math.clamp(car.Velocity.Magnitude / 10, 0, 1), lost, seconds)
+	state.Pad = self.Controls.OnPad
 	Watch(self, seconds)
 	Fill(self, self.Sprung:Step(car, state.Along, state.Aside, seconds))
 	self.Covered = math.max(self.Covered - 1, 0)

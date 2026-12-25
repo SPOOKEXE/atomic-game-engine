@@ -3,6 +3,7 @@
 -- then the car and what hangs from it. A library that is missing or fails is named, and a grey stand-in takes the
 -- place of a road, a car or a cockpit.
 
+local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
@@ -28,6 +29,21 @@ local MOVING = {
 	{ "RallyHud", "Hud" },
 	{ "RallyHud", "Audio" },
 }
+
+-- The engine throws a pass's shader away when no pass that is switched on asks for it, and builds it anew, up to 50 ms in
+-- one frame, when one does again. The windscreen's water and the blur go off and on with every C and R. So each pass gets a
+-- twin that stays on: outside the lighting it draws nothing, and its shader stays.
+local function KeepShaders(folder: Instance)
+	for _, child in Lighting:GetChildren() do
+		if child:IsA("RenderPass") then
+			local pass, twin = child :: RenderPass, Instance.new("RenderPass")
+			twin.Name = `{pass.Name}Kept`
+			twin.Shader = pass.Shader
+			twin.Stage = pass.Stage
+			twin.Parent = folder
+		end
+	end
+end
 
 type Loading = { Screen: ScreenGui, Note: TextLabel, Bar: Frame }
 
@@ -236,6 +252,7 @@ function Show.Start(libraries: Instance, options: Driving.Options): Driving.Driv
 		end
 	end
 
+	KeepShaders(world)
 	Work("Sweep", function()
 		Sweep()
 		return true
