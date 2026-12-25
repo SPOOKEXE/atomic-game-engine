@@ -1,5 +1,6 @@
 // The rally demo without a picture: every part of it builds, the keys drive the car along its road, and one
-// key brings it back to the start. The car's own physics go the same way at any tick rate.
+// key brings it back to the start. A pad does the same. The car's own physics go the same way at any tick
+// rate.
 
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Attributes.hpp>
@@ -8,6 +9,7 @@
 #include <engine/examples/Scene.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Controller.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
@@ -102,6 +104,109 @@ end
 workspace:SetAttribute("Pushed", car.Position)
 )luau";
 
+	// The car under a player's keys on flat tar: how far its tail comes out without the button, with it and
+	// after it.
+	constexpr const char *BUTTON = R"luau(local Controls = require(script.RallyDrive.Controls)
+local Vehicle = require(script.RallyDrive.Vehicle)
+
+local TICK = 1 / 60
+
+local function Flat(_x: number, _z: number): (number, Vector3, string)
+	return 0, Vector3.yAxis, "Asphalt"
+end
+
+local function At(kmh: number)
+	local car = Vehicle.new(Flat)
+	car:Place(CFrame.identity)
+	car.Velocity = Vector3.new(0, 0, -kmh / 3.6)
+	for _, wheel in car.Wheels do
+		wheel.Turning = kmh / 3.6 / Vehicle.WheelRadius
+	end
+	car.Box.Gear = if kmh > 125 then 4 elseif kmh > 85 then 3 else 2
+	return car, { Steer = 0, Throttle = 0, Brake = 0, Handbrake = false }
+end
+
+-- One tick of full throttle and full lock to the right. Gives the angle of the slide, positive for that side.
+local function Tick(car: any, input: any, steer: boolean, pull: boolean): number
+	local yaw = -car.Turn:VectorToObjectSpace(car.Spin).Y
+	Controls.Hands(
+		input,
+		{ Left = false, Right = steer, Go = true, Stop = false, Pull = pull },
+		TICK,
+		{ Speed = car.Speed, Drift = car.Drift, Yaw = yaw }
+	)
+	car:Step(input, TICK)
+	return -math.deg(car.Drift)
+end
+
+for _, kmh in { 60, 100, 140 } do
+	local car, input = At(kmh)
+	local widest = 0
+	for _ = 1, 240 do
+		widest = math.max(widest, math.abs(Tick(car, input, true, false)))
+	end
+	workspace:SetAttribute(`Holds{kmh}`, widest)
+
+	car, input = At(kmh)
+	local reached, least, most = 9, 180, 0
+	for tick = 1, 360 do
+		local angle = Tick(car, input, true, true)
+		if angle > 20 then
+			reached = math.min(reached, tick * TICK)
+		end
+		if tick > 60 then
+			least, most = math.min(least, angle), math.max(most, angle)
+		end
+	end
+	workspace:SetAttribute(`Out{kmh}`, reached)
+	workspace:SetAttribute(`Angle{kmh}`, Vector3.new(least, most, 0))
+	workspace:SetAttribute(`Kept{kmh}`, car.Velocity.Magnitude * 3.6 / kmh)
+
+	-- Let go with the wheel straight and the throttle still open: within a second only what spinning wheels
+	-- step out is left, and it does not go over to the other side.
+	local late, over = 0, 0
+	for tick = 1, 120 do
+		local angle = Tick(car, input, false, false)
+		if tick >= 60 then
+			late = math.max(late, math.abs(angle))
+		end
+		over = math.max(over, -angle)
+	end
+	workspace:SetAttribute(`After{kmh}`, Vector3.new(late, over, 0))
+end
+)luau";
+
+	// Runs a script beside the demo's libraries and hands out the numbers that it leaves on the workspace.
+	struct Bench {
+		Folder Place;
+		engine::ecs::Store World{"rally.bench"};
+		engine::ecs::Scheduler Systems;
+
+		Bench(const std::string &name, const char *source) : Place(name) {
+			// Named as the demo is, for a scene finds its libraries by its own name.
+			const std::filesystem::path scene = Place.Path / "Rally.luau";
+			std::ofstream(scene) << source;
+			engine::script::RuntimeLimits limits;
+			limits.Role = engine::script::HostRole::OfServer();
+			std::string error;
+			const bool loaded =
+				engine::examples::LoadScene(World, Systems, scene.string(), error, nullptr, &limits);
+			INFO(error);
+			REQUIRE(loaded);
+		}
+
+		engine::ecs::AttributeValue Of(const std::string &name) {
+			engine::ecs::AttributeValue value;
+			INFO(name);
+			REQUIRE(
+				engine::ecs::GetAttribute(
+					World, engine::scene::WorkspaceOf(World), engine::core::Name(name), value
+				)
+			);
+			return value;
+		}
+	};
+
 	struct Rally {
 		engine::ecs::Store World{"rally"};
 		engine::ecs::Scheduler Systems;
@@ -119,6 +224,7 @@ workspace:SetAttribute("Pushed", car.Position)
 			INFO(error);
 			REQUIRE(loaded);
 			World.SetResource(engine::scene::InputState{});
+			World.SetResource(engine::scene::ControllerState{});
 		}
 
 		// One tick with these keys held.
@@ -129,6 +235,13 @@ workspace:SetAttribute("Pushed", car.Position)
 				input->Down.Set(key, std::ranges::find(keys, key) != keys.end());
 			Systems.Tick(World, 1.0f / 60.0f);
 			World.FlushSignals();
+		}
+
+		// The first pad, plugged in from the first call on.
+		engine::scene::ControllerSlot &Pad() {
+			auto &pad = World.ResourceMutable<engine::scene::ControllerState>()->Slots[0];
+			pad.Connected = pad.Mapped = true;
+			return pad;
 		}
 
 		// How many parts of the demo are missing or failed, or -1 when it does not say.
@@ -196,32 +309,59 @@ TEST_CASE("the rally car drives off under W and R brings it back", "[slow][examp
 	CHECK(rally.Faults() == 0.0);
 }
 
+TEST_CASE("a pad drives the rally car, steers it and stops it", "[slow][examples][scene][rally]") {
+	using engine::scene::ControllerAxis;
+	const RallyAssets assets;
+	Rally rally;
+	REQUIRE(rally.Off());
+	rally.Tick({KeyCode::R});
+	const auto drive = [&](ControllerAxis axis, float value, int ticks) {
+		rally.Pad().Axes[static_cast<size_t>(axis)] = value;
+		for (int tick = 0; tick < ticks; ++tick)
+			rally.Tick({});
+		return (rally.At() - rally.Start).Magnitude();
+	};
+
+	// Plugged in and left alone it moves nothing.
+	CHECK(drive(ControllerAxis::RightTrigger, 0.0f, 30) < 0.5f);
+	CHECK(drive(ControllerAxis::RightTrigger, 1.0f, 2 * 60) > 8.0f);
+	CHECK(drive(ControllerAxis::RightTrigger, 0.0f, 1) > 8.0f);
+
+	// The brake stops it, and held on it backs.
+	const float stopped = drive(ControllerAxis::LeftTrigger, 1.0f, 90);
+	CHECK(stopped > 8.0f);
+	CHECK(drive(ControllerAxis::LeftTrigger, 1.0f, 60) < stopped);
+	drive(ControllerAxis::LeftTrigger, 0.0f, 1);
+
+	// Y brings it back to the start, and stays there while it is held.
+	const uint32_t restart = 1u << static_cast<uint8_t>(engine::scene::ControllerButton::Y);
+	rally.Pad().Buttons |= restart;
+	for (int tick = 0; tick < 10; ++tick)
+		rally.Tick({});
+	CHECK((rally.At() - rally.Start).Magnitude() < 0.5f);
+	rally.Pad().Buttons &= ~restart;
+	rally.Tick({});
+
+	// The right stick turns the view and leaves the pedals alone.
+	CHECK(drive(ControllerAxis::RightY, -1.0f, 60) < 0.5f);
+	CHECK(drive(ControllerAxis::RightY, 1.0f, 60) < 0.5f);
+	drive(ControllerAxis::RightY, 0.0f, 1);
+	const auto heading = [&] {
+		return rally.World.Get<engine::scene::Transform>(rally.Car)->Frame.LookVector();
+	};
+	CHECK(drive(ControllerAxis::RightTrigger, 1.0f, 2 * 60) > 8.0f);
+	const Vector3 before = heading();
+	drive(ControllerAxis::LeftX, 1.0f, 30);
+	const Vector3 after = heading();
+	// To the right seen from above, by more than five degrees.
+	CHECK(before.X * after.Z - before.Z * after.X > 0.09f);
+	CHECK(rally.Faults() == 0.0);
+}
+
 TEST_CASE("the rally car goes the same way at 30, 60 and 240 ticks a second", "[examples][rally]") {
 	const RallyAssets assets;
-	// Named as the demo is, for a scene finds its libraries by its own name.
-	const Folder folder("atomic-engine-rally-rates");
-	const std::filesystem::path scene = folder.Path / "Rally.luau";
-	std::ofstream(scene) << RATES;
-
-	engine::ecs::Store world{"rally.rates"};
-	engine::ecs::Scheduler systems;
-	engine::script::RuntimeLimits limits;
-	limits.Role = engine::script::HostRole::OfServer();
-	std::string error;
-	const bool loaded = engine::examples::LoadScene(world, systems, scene.string(), error, nullptr, &limits);
-	INFO(error);
-	REQUIRE(loaded);
-
-	const auto of = [&](const std::string &name) {
-		engine::ecs::AttributeValue value;
-		INFO(name);
-		REQUIRE(
-			engine::ecs::GetAttribute(
-				world, engine::scene::WorkspaceOf(world), engine::core::Name(name), value
-			)
-		);
-		return value;
-	};
+	Bench bench("atomic-engine-rally-rates", RATES);
+	const auto of = [&](const std::string &name) { return bench.Of(name); };
 	const Vector3 place = of("Place240").Vector3, speeds = of("Speeds240").Vector3;
 	CHECK(speeds.X > 33.0f);
 	CHECK(speeds.X < 40.0f);
@@ -239,4 +379,23 @@ TEST_CASE("the rally car goes the same way at 30, 60 and 240 ticks a second", "[
 	const float pushed = (of("Pushed").Vector3 - Vector3{100.0f, 0.0f, 100.0f}).Magnitude();
 	CHECK(pushed > 0.5f);
 	CHECK(pushed < 4.0f);
+}
+
+TEST_CASE("the rally car drifts while the button is held and only then", "[examples][rally]") {
+	const RallyAssets assets;
+	Bench bench("atomic-engine-rally-button", BUTTON);
+	for (const std::string speed : {"60", "100", "140"}) {
+		INFO(speed);
+		CHECK(bench.Of("Holds" + speed).Double < 10.0);
+
+		CHECK(bench.Of("Out" + speed).Double < 0.8);
+		const Vector3 angle = bench.Of("Angle" + speed).Vector3;
+		CHECK(angle.X > 15.0f);
+		CHECK(angle.Y < 60.0f);
+		CHECK(bench.Of("Kept" + speed).Double > 0.5);
+
+		const Vector3 after = bench.Of("After" + speed).Vector3;
+		CHECK(after.X < 10.0f);
+		CHECK(after.Y < 5.0f);
+	}
 }
