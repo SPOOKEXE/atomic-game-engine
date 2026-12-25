@@ -77,7 +77,7 @@ namespace engine::render {
 		glm::vec4 Wind{0.0f};
 		std::array<uint32_t, 4> Levels{};
 		glm::vec4 Crown{0.0f};
-		glm::vec4 Shrink{1.0f};
+		glm::vec4 Shrink{1.0f, 1.0f, 1.0f, 0.0f};
 	};
 	static_assert(sizeof(FoliageSpeciesRow) == 112);
 	//@}

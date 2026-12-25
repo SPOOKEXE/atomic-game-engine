@@ -868,3 +868,65 @@ TEST_CASE("a world's plants reach its view, read again only when they change", "
 	REQUIRE(world.Collect().size() == 1);
 	CHECK(world.Views[0].Source == made);
 }
+
+// The openness of a low plant's leaves stands in for the shadow it does not cast. A tree has the
+// sun's maps, and its impostor knows nothing of the openness, so there it changes no sunlight.
+TEST_CASE("a low plant is dark at its foot, and a tree keeps its sunlight", "[render][foliage][gpu]") {
+	FoliagePictures pictures;
+	FoliageWorld world;
+	// An upright leaf that faces the eye, open to the sky at its top.
+	const auto sheet = [&](const char *name, float foot) {
+		test::FoliageShape shape;
+		shape.Quad(
+			{core::Vector3{-0.5f, 0.0f, 0.0f}, {0.5f, 0.0f, 0.0f}, {0.5f, 1.0f, 0.0f}, {-0.5f, 1.0f, 0.0f}},
+			{0.3f, 0.5f, 0.2f},
+			true
+		);
+		shape.Mesh.ComputeBounds();
+		shape.Mesh.Attributes[0][0][3] = shape.Mesh.Attributes[0][1][3] = foot;
+		REQUIRE(pictures.Device.Render.AddMesh(core::Name(name), shape.Mesh));
+		return core::Name(name);
+	};
+	const core::Name shut = sheet("foliage-picture.shut", 0.2f), open = sheet("foliage-picture.open", 1.0f);
+	REQUIRE(
+		scene::AddFoliage(
+			world.Store, world.Field, core::Name("Tree"), {scene::MakeFoliageInstance(core::CFrame{}, 1.0f)}
+		)
+	);
+	View view = pictures.Look();
+	view.CameraFrame = core::CFrame::LookAt({0.0f, 0.5f, 3.0f}, {0.0f, 0.5f, 0.0f});
+	// The leaf is four fifths of the picture high.
+	view.Camera.FieldOfViewRadians = 2.0f * std::atan(0.625f / 3.0f);
+	view.OverrideLighting = true;
+	view.Lighting.Direct = {1.0f, 1.0f, 1.0f};
+	view.Lighting.Ambient = {};
+	view.Lighting.Direction = core::Vector3{0.0f, -0.8f, -0.6f};
+
+	// How bright the foot and the top of the leaf are.
+	const auto ends = [&](const core::Name &mesh, bool low, float impostor, const char *name) {
+		world.Look().Meshes[0] = mesh;
+		world.Look().CastShadow = !low;
+		world.Look().CullDistance = low ? 50.0f : 0.0f;
+		world.Look().ImpostorDistance = impostor;
+		view.Foliage = world.Collect();
+		const auto pixels = pictures.Take(view, 3, name);
+		std::array<double, 2> light{};
+		for (size_t end = 0; end < 2; ++end)
+			for (size_t row = 0; row < 16; ++row)
+				for (size_t column = 150; column < 170; ++column)
+					light[end] += pixels[((end == 0 ? 196 : 28) + row) * 320 * 4 + column * 4 + 1];
+		return light;
+	};
+	const auto tree = ends(shut, false, -1.0f, "foot-tree.bmp");
+	const auto whole = ends(open, false, -1.0f, "foot-open.bmp");
+	const auto low = ends(shut, true, -1.0f, "foot-low.bmp");
+	// Through this lens it stands as if 0.89 m away, where the last 12 % before an impostor have
+	// begun.
+	const auto far = ends(shut, true, 0.95f, "foot-far.bmp");
+	INFO("tree " << tree[0] << ", open " << whole[0] << ", low " << low[0] << ", far " << far[0]);
+	REQUIRE(whole[0] > 20.0 * 320.0);
+	CHECK(std::abs(tree[0] / whole[0] - 1.0) < 0.03);
+	CHECK(low[0] < whole[0] * 0.6);
+	CHECK(low[1] > whole[1] * 0.8);
+	CHECK(far[0] > whole[0] * 0.9);
+}

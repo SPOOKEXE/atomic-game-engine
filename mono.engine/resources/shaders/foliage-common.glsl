@@ -33,7 +33,9 @@ struct FoliageSpecies {
 	// The middle of the ball its leaves fill, and how fast light fades in it, for a
 	// metre at scale one. Nought is a plant that does not shade itself.
 	vec4 Crown;
-	// One over the half axes of that ball.
+	// One over the half axes of that ball. Last, for low plants, how far away their
+	// leaves still hide the sun from each other by how open they are. Nought is a plant
+	// whose leaves do not.
 	vec4 Shrink;
 };
 

@@ -24,9 +24,10 @@ namespace engine::vegetation {
 		constexpr std::array<std::string_view, 7> DESERT{
 			"Saguaro", "Barrel Cactus", "Agave", "Dead Tree", "Feather Grass", "Short Grass", "Sedge"
 		};
-		constexpr std::array<std::string_view, 11> MEADOW{
+		constexpr std::array<std::string_view, 12> MEADOW{
 			"Meadow Grass",
 			"Short Grass",
+			"Coltsfoot",
 			"Feather Grass",
 			"Sedge",
 			"Daisy",

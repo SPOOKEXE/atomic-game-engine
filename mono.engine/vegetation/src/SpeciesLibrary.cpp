@@ -477,28 +477,28 @@ namespace engine::vegetation {
 			r.Form = PlantForm::Grass;
 			r.Layer = Stratum::Ground;
 			r.Height = 0.42f;
-			r.Spread = 0.2f;
-			r.SizeVariation = 0.4f;
-			r.BladeCount = 9.0f;
-			r.BladeWidth = 0.021f;
-			r.BladeBend = 0.55f;
-			r.LeafColour = Color3::FromRGB(92, 128, 46);
-			r.LeafAccent = Color3::FromRGB(150, 172, 78);
+			r.Spread = 0.42f;
+			r.SizeVariation = 0.45f;
+			r.BladeCount = 52.0f;
+			r.BladeWidth = 0.0105f;
+			r.BladeBend = 0.7f;
+			r.LeafColour = Color3::FromRGB(73, 86, 44);
+			r.LeafAccent = Color3::FromRGB(89, 98, 52);
 			r.AutumnColour = Color3::FromRGB(182, 164, 96);
 			r.Evergreen = 0.6f;
 			r.Temperature = {-8.0f, 3.0f, 26.0f, 36.0f};
 			r.Moisture = {0.12f, 0.28f, 0.8f, 0.95f};
 			r.Fertility = {0.0f, 0.15f, 1.0f, 1.0f};
 			r.Slope = {0.0f, 0.0f, 38.0f, 55.0f};
-			r.Light = {0.3f, 0.65f, 1.0f, 1.0f};
+			r.Light = {0.2f, 0.5f, 1.0f, 1.0f};
 			r.Abundance = 6.0f;
 			r.Spacing = 0.12f;
-			r.PatchSize = 7.0f;
-			r.PatchStrength = 0.25f;
+			r.PatchSize = 2.8f;
+			r.PatchStrength = 0.8f;
 			r.Shade = 0.0f;
 			r.SlopeAlign = 0.35f;
 			r.Sink = 0.03f;
-			r.GroundTint = 0.75f;
+			r.GroundTint = 0.6f;
 			r.Collision = 0.0f;
 			r.Flexibility = 1.0f;
 			return r;
@@ -507,16 +507,42 @@ namespace engine::vegetation {
 		SpeciesRecipe ShortGrass() {
 			SpeciesRecipe r = MeadowGrass();
 			r.Name = "Short Grass";
-			r.Height = 0.17f;
-			r.Spread = 0.2f;
-			r.BladeCount = 11.0f;
-			r.BladeWidth = 0.017f;
-			r.LeafColour = Color3::FromRGB(84, 124, 44);
+			r.Height = 0.22f;
+			r.SizeVariation = 0.28f;
+			r.Spread = 0.46f;
+			r.BladeCount = 56.0f;
+			r.BladeWidth = 0.0125f;
+			r.BladeBend = 0.95f;
+			r.LeafColour = Color3::FromRGB(66, 83, 40);
+			r.LeafAccent = Color3::FromRGB(82, 95, 49);
 			r.Temperature = {-12.0f, -2.0f, 24.0f, 34.0f};
 			r.Moisture = {0.2f, 0.35f, 0.85f, 1.0f};
-			r.Light = {0.14f, 0.45f, 1.0f, 1.0f};
-			r.Abundance = 4.0f;
-			r.PatchSize = 5.0f;
+			r.Light = {0.0f, 0.14f, 1.0f, 1.0f};
+			r.Abundance = 5.0f;
+			r.PatchSize = 1.9f;
+			r.PatchStrength = 0.3f;
+			return r;
+		}
+
+		// Round leaves in groups close to the ground, which fill in between the grasses.
+		SpeciesRecipe Coltsfoot() {
+			SpeciesRecipe r = MeadowGrass();
+			r.Name = "Coltsfoot";
+			r.Leaf = LeafShape::Lobed;
+			r.Height = 0.17f;
+			r.Spread = 0.44f;
+			r.SizeVariation = 0.4f;
+			r.BladeCount = 13.0f;
+			r.BladeWidth = 0.1f;
+			r.LeafColour = Color3::FromRGB(59, 78, 38);
+			r.LeafAccent = Color3::FromRGB(77, 93, 49);
+			r.Light = {0.0f, 0.2f, 1.0f, 1.0f};
+			r.Abundance = 4.5f;
+			r.Spacing = 0.12f;
+			r.PatchSize = 2.4f;
+			r.PatchStrength = 1.0f;
+			r.GroundTint = 0.35f;
+			r.Flexibility = 0.4f;
 			return r;
 		}
 
@@ -524,9 +550,9 @@ namespace engine::vegetation {
 			SpeciesRecipe r = MeadowGrass();
 			r.Name = "Feather Grass";
 			r.Height = 0.72f;
-			r.Spread = 0.24f;
-			r.BladeCount = 10.0f;
-			r.BladeWidth = 0.018f;
+			r.Spread = 0.36f;
+			r.BladeCount = 26.0f;
+			r.BladeWidth = 0.009f;
 			r.BladeBend = 0.45f;
 			r.SeedHead = 0.22f;
 			r.LeafColour = Color3::FromRGB(134, 142, 66);
@@ -547,9 +573,9 @@ namespace engine::vegetation {
 			SpeciesRecipe r = MeadowGrass();
 			r.Name = "Sedge";
 			r.Height = 0.34f;
-			r.Spread = 0.16f;
-			r.BladeCount = 16.0f;
-			r.BladeWidth = 0.013f;
+			r.Spread = 0.34f;
+			r.BladeCount = 34.0f;
+			r.BladeWidth = 0.009f;
 			r.BladeBend = 0.8f;
 			r.LeafColour = Color3::FromRGB(122, 128, 62);
 			r.LeafAccent = Color3::FromRGB(178, 158, 86);
@@ -833,11 +859,11 @@ namespace engine::vegetation {
 
 		std::vector<SpeciesRecipe> Library() {
 			std::vector<SpeciesRecipe> all{
-				Oak(),		 Beech(),	Birch(),		Spruce(),	   Pine(),		 Willow(),
-				Acacia(),	 Palm(),	DeadTree(),		Hazel(),	   Gorse(),		 BroadFern(),
-				Log(),		 Saguaro(), BarrelCactus(), MeadowGrass(), ShortGrass(), TallGrass(),
-				Sedge(),	 Reed(),	Agave(),		Daisy(),	   Poppy(),		 Cornflower(),
-				Buttercup(), Lupin(),	Heather(),		Moss(),		   FlyAgaric(),
+				Oak(),		  Beech(),	   Birch(),		   Spruce(),	  Pine(),		Willow(),
+				Acacia(),	  Palm(),	   DeadTree(),	   Hazel(),		  Gorse(),		BroadFern(),
+				Log(),		  Saguaro(),   BarrelCactus(), MeadowGrass(), ShortGrass(), TallGrass(),
+				Coltsfoot(),  Sedge(),	   Reed(),		   Agave(),		  Daisy(),		Poppy(),
+				Cornflower(), Buttercup(), Lupin(),		   Heather(),	  Moss(),		FlyAgaric(),
 			};
 			for (SpeciesRecipe &recipe : all)
 				ClampSpecies(recipe);

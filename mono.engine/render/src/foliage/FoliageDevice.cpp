@@ -697,6 +697,11 @@ namespace engine::render {
 			row.Crown = glm::vec4(crown.Centre, crown.Density * shade);
 			row.Shrink = glm::vec4(1.0f / crown.Half, 0.0f);
 		}
+		// Low plants cast no shadow and end near the eye, and the openness in their vertices
+		// stands in for it. An impostor knows nothing of that, so it is gone where one would
+		// begin, whether its picture is ready or not. A tree has the sun's maps.
+		if (!species.CastShadow && species.CullDistance > 0.0f)
+			row.Shrink.w = impostors ? ladder.ImpostorStart * (1.0f - FOLIAGE_FADE_SHARE) : FOLIAGE_NEVER;
 		row.Levels = {ladder.Count, tables.BucketCount, ladder.MeshCount, 0};
 		tables.BucketCount += ladder.Count;
 		return found->second;

@@ -103,9 +103,9 @@ local function Layer(index: number, name: string, material: string, tile: number
 end
 
 -- Later layers lie over earlier ones.
-Layer(0, "Grass", "leafy_grass", 2, Color3.new(0.17, 0.32, 0.18), {})
+Layer(0, "Grass", "leafy_grass", 2, Color3.new(0.17, 0.255, 0.15), {})
 -- Too steep to stay a meadow, and wet enough to be green all the same.
-Layer(1, "Wood floor", "forest_ground_04", 3.2, Color3.new(0.42, 0.74, 0.36), { MinimumSlope = 24, SlopeBlend = 8 })
+Layer(1, "Wood floor", "forest_ground_04", 3.2, Color3.new(0.42, 0.59, 0.30), { MinimumSlope = 24, SlopeBlend = 8 })
 Layer(2, "Sand", "coast_sand_01", 15, Color3.new(1, 1, 1), { MaximumHeight = 3, HeightBlend = 2 })
 -- The beds of the rivers and the stones along them.
 Layer(3, "River stones", "river_small_rocks", 2.9, Color3.new(1, 1, 1), { NearWater = 1.2 })
@@ -183,13 +183,23 @@ vegetation:SetRecipe("Bulrush", {
 	Placement = { Abundance = 2.5, PatchSize = 14, PatchStrength = 1 },
 })
 vegetation:SetRecipe("Short Grass", {
-	Leaves = { LeafColor = "#38541f", LeafAccent = "#4c682a", AutumnColor = "#5f6636" },
+	Leaves = { LeafColor = "#414822", LeafAccent = "#535a2e", AutumnColor = "#6a683a" },
 	Niche = { Temperature = { 0, 8, 28, 36 } },
+})
+
+-- Ferns of the meadow stand where the view has lost its trees: no brighter than the grass.
+vegetation:SetRecipe("Fern", {
+	Leaves = { LeafColor = "#3b4a20", LeafAccent = "#566030", AutumnColor = "#5f6034", LeafLength = 0.6 },
+	Placement = { GroundTint = 0.4 },
+})
+vegetation:SetRecipe("Daisy", {
+	Niche = { Temperature = { 0, 8, 28, 36 } },
+	Placement = { Abundance = 3.5, PatchSize = 2.5, PatchStrength = 1 },
 })
 
 local wood = Instance.new("VegetationLayer")
 wood.Name = "Island wood"
-wood.Species = "Beech, Palm, Hazel, Fern, Short Grass, Buttercup, Bulrush"
+wood.Species = "Beech, Palm, Hazel, Fern, Short Grass, Meadow Grass, Coltsfoot, Daisy, Buttercup, Bulrush"
 wood.Seed = 11
 wood.Temperature = 21
 wood.TemperatureVariation = 4
@@ -204,9 +214,9 @@ wood.Density = 1.6
 wood.GroundDistance = 56
 -- Leaves shade the leaves behind them, so a crown is dark inside.
 wood.CrownShade = 1
-wood.LushColor = Color3.fromRGB(56, 92, 38)
-wood.MossColor = Color3.fromRGB(44, 82, 38)
-wood.DryColor = Color3.fromRGB(92, 104, 44)
+wood.LushColor = Color3.fromRGB(61, 71, 36)
+wood.MossColor = Color3.fromRGB(50, 64, 34)
+wood.DryColor = Color3.fromRGB(84, 86, 44)
 wood.ColdColor = Color3.fromRGB(78, 100, 62)
 wood.Parent = workspace
 

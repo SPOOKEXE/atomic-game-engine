@@ -21,7 +21,10 @@ namespace engine::vegetation {
 		constexpr size_t POLL_EVERY = 256;
 		// Metres from one tall stretch of ground cover to the next, and its map.
 		constexpr double SWARD = 9.0;
+		// The same of one clump in it.
+		constexpr double CLUMP = 1.7;
 		constexpr uint64_t HEIGHTS = 0x5357415244;
+		constexpr uint64_t CLUMPS = 0x434c554d50;
 
 		// One site with a species chosen, before spacing thins them.
 		struct Candidate {
@@ -131,6 +134,14 @@ namespace engine::vegetation {
 			return 1.0f + (Ramp(-0.25f, 0.45f, map) * 2.2f - 1.0f) * recipe.PatchStrength;
 		}
 
+		// Which clump of ground cover a place is in, from -1 to 1: each a step or two wide,
+		// with its own height and green.
+		float ClumpOf(uint64_t seed, const world::WorldPoint &at) {
+			const float map =
+				core::math::noise::Fractal(Combine(seed, CLUMPS), at.X / CLUMP, at.Z / CLUMP, 2);
+			return Ramp(-0.4f, 0.4f, map) * 2.0f - 1.0f;
+		}
+
 		// How a plant's size leans, from -1 to 1. Trees and shrubs each have their own.
 		// Ground cover mostly follows its neighbours, tall in one place and low in the
 		// next, or a meadow ends at one height like a lawn.
@@ -138,7 +149,11 @@ namespace engine::vegetation {
 			if (stratum != Stratum::Ground) return own;
 			const float map =
 				core::math::noise::Fractal(Combine(seed, HEIGHTS), at.X / SWARD, at.Z / SWARD, 3);
-			return (Ramp(-0.5f, 0.5f, map) * 2.0f - 1.0f) * 0.7f + own * 0.3f;
+			return std::clamp(
+				(Ramp(-0.5f, 0.5f, map) * 2.0f - 1.0f) * 0.5f + ClumpOf(seed, at) * 0.6f + own * 0.2f - 0.15f,
+				-1.0f,
+				1.0f
+			);
 		}
 
 		float SuitabilityOf(const SpeciesRecipe &recipe, const ClimateSample &climate, float light) {
@@ -171,7 +186,12 @@ namespace engine::vegetation {
 			const float failing = (1.0f - plant.Health) * 0.35f;
 			const float autumn = AutumnInSeason(recipe, settings.Season) * random.Range(0.6f, 1.0f);
 			target = MixPerceptual(target, recipe.AutumnColour, std::max(failing, autumn));
-			const float bright = random.Range(0.88f, 1.12f);
+			// Low clumps are the darker ones, as what stands about them shades them.
+			const float clump =
+				recipe.Layer == Stratum::Ground
+					? 1.0f + 0.13f * ClumpOf(settings.Seed, PlaceOf(settings.Zero, plant.Site->Position))
+					: 1.0f;
+			const float bright = random.Range(0.88f, 1.12f) * clump;
 			const auto ratio = [&](float wanted, float own) {
 				return std::clamp(wanted * bright / std::max(own, 0.004f), 0.0f, 8.0f);
 			};

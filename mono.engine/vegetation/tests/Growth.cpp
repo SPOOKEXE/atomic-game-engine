@@ -345,7 +345,7 @@ TEST_CASE("only woody plants have a trunk, and it grows with them", "[vegetation
 		if (recipe.Layer == Stratum::Ground) CHECK(TrunkOf(recipe, 1.0f, 1.0f).Radius == 0.0f);
 }
 
-TEST_CASE("a foliage field draws a leaf once", "[vegetation][growth]") {
+TEST_CASE("a foliage field draws a leaf once, and a sward is dark at its foot", "[vegetation][growth]") {
 	for (const char *name : {"Meadow Grass", "Daisy", "Fern", "Oak", "Spruce"}) {
 		INFO(name);
 		const SpeciesRecipe &recipe = *FindBuiltInSpecies(name);
@@ -367,4 +367,20 @@ TEST_CASE("a foliage field draws a leaf once", "[vegetation][growth]") {
 		// A plant placed as a part is drawn by a pass that culls, and keeps both.
 		CHECK(plant.Levels[0].Triangles() > drawn.Triangles[0]);
 	}
+
+	// Open sky by height over the root, foot and top of the clump.
+	const SpeciesRecipe &grass = *FindBuiltInSpecies("Meadow Grass");
+	const Plant tuft = GrowPlant(grass, {.Seed = 3});
+	float foot = 0.0f, top = 1.0f;
+	float shortest = grass.Height;
+	for (const PlantVertex &vertex : tuft.Levels[0].Vertices) {
+		if (vertex.Tissue != PlantTissue::Leaf) continue;
+		if (vertex.Position.Y < grass.Height * 0.05f) foot = std::max(foot, vertex.Occlusion);
+		if (vertex.Position.Y > grass.Height * 0.85f) top = std::min(top, vertex.Occlusion);
+		if (vertex.UV.Y == 1.0f) shortest = std::min(shortest, vertex.Position.Y);
+	}
+	CHECK(foot < 0.2f);
+	CHECK(top > 0.95f);
+	// Blades of every length close the gaps the long ones leave.
+	CHECK(shortest < grass.Height * 0.4f);
 }

@@ -118,33 +118,50 @@ namespace engine::vegetation {
 			const BladePlan &plan = BLADE_PLANS[level];
 			const auto count =
 				std::max<size_t>(static_cast<size_t>(std::ceil(static_cast<float>(full) * plan.Share)), 1);
+			// A thin blade needs no more than three steps to bend, a broad leaf shows its outline.
+			const size_t steps = recipe.BladeWidth < 0.03f ? std::min<size_t>(plan.Steps, 3) : plan.Steps;
 			const float widen = plan.Fill * static_cast<float>(full) / static_cast<float>(count);
 			const float height = recipe.Height * heightShare * AgeScale(request.Age);
+			// Grass closes over the ground: wide at the foot, of every length and bend. The few
+			// leaves about a flower stay even, or a coarser level gains and loses cover.
+			const bool sward = recipe.BladeCount > 16.0f;
+			const float reach = recipe.Spread * (sward ? 0.5f : 0.45f);
+			const float tilt = sward ? 0.3f : 0.14f;
 			for (size_t index = 0; index < count; ++index) {
 				Stream random = seeds.Fork(index + 1);
 				const float turn = static_cast<float>(index) * GOLDEN_ANGLE + random.Signed() * 0.5f;
 				const Vector3 out{std::cos(turn), 0.0f, std::sin(turn)};
 				const float ring = std::sqrt((static_cast<float>(index) + 0.5f) / static_cast<float>(count));
-				const Vector3 base = out * (recipe.Spread * 0.45f * ring * random.Range(0.6f, 1.2f));
-				const float length = height * random.Range(0.62f, 1.08f);
+				const Vector3 base =
+					out * (reach * ring * (sward ? random.Range(0.75f, 1.15f) : random.Range(0.6f, 1.2f)));
+				// Many short, some full, and now and then one that stands over the rest.
+				const float draw = random.Unit();
+				const float length = height * (!sward		  ? 0.62f + 0.46f * draw
+											   : draw > 0.93f ? 1.2f
+															  : 0.38f + 0.67f * std::sqrt(draw));
 				const float splay = 0.12f + recipe.BladeBend * 0.55f * ring;
 				const Vector3 heading =
-					(UP + out * splay + Vector3{random.Signed(), 0.0f, random.Signed()} * 0.14f +
+					(UP + out * splay + Vector3{random.Signed(), 0.0f, random.Signed()} * tilt +
 					 Leaned(request, 0.5f))
 						.Unit();
 				const std::vector<Vector3> path =
 					Arc(base,
 						heading,
 						length,
-						recipe.BladeBend * random.Range(0.45f, 1.0f) * (0.35f + 0.65f * ring),
-						plan.Steps);
+						recipe.BladeBend * (sward ? random.Range(0.3f, 1.35f) * (0.45f + 0.55f * ring)
+												  : random.Range(0.45f, 1.0f) * (0.35f + 0.65f * ring)),
+						steps);
 				LeafTraits traits;
-				const float shade = random.Range(0.82f, 1.14f);
-				traits.Colour = recipe.LeafColour * shade;
+				const float shade = random.Range(0.72f, 1.18f);
+				// A blade in fourteen is last year's.
+				const bool old = random.Unit() < 0.07f;
+				const Color3 fresh = recipe.LeafColour.Lerp(recipe.LeafAccent, random.Unit() * 0.35f);
+				traits.Colour = (old ? fresh.Lerp(recipe.AutumnColour, 0.3f) * 0.85f : fresh) * shade;
 				traits.TipColour =
-					recipe.LeafColour.Lerp(recipe.LeafAccent, random.Range(0.5f, 1.0f)) * shade;
+					traits.Colour.Lerp(recipe.LeafAccent * shade, old ? 0.2f : random.Range(0.2f, 0.75f));
 				// Roots stand in the shade of the clump.
-				traits.Occlusion = 0.38f;
+				traits.Occlusion = 0.12f;
+				traits.Sward = height * 0.8f;
 				traits.Sway = 1.0f;
 				traits.Phase = random.Unit();
 				traits.Flutter = 0.7f;
@@ -166,6 +183,86 @@ namespace engine::vegetation {
 				seed.Occlusion = 1.0f;
 				const float thick = std::max(recipe.BladeWidth * 1.1f, head * 0.055f);
 				builder.Spindle(tip - along * (head * 0.45f), along, across, head, thick, seed);
+			}
+		}
+
+		// Round leaves on stalks from one root, close to the ground.
+		void Rosette(
+			PlantBuilder &builder,
+			const SpeciesRecipe &recipe,
+			const GrowthRequest &request,
+			size_t level,
+			const Stream &seeds
+		) {
+			const auto count =
+				static_cast<size_t>(std::round(recipe.BladeCount * (0.5f + 0.5f * request.Age)));
+			// Corners of a leaf's edge, and how much larger a leaf of so few has to be.
+			constexpr std::array<uint32_t, PLANT_LEVELS> CORNERS{16, 7, 4, 3};
+			constexpr std::array<float, PLANT_LEVELS> FILL{1.0f, 1.04f, 1.32f, 1.95f};
+			// How far the edge of the finest leaf goes in at every third corner, between two lobes.
+			constexpr float LOBE = 0.13f;
+			const uint32_t corners = CORNERS[level];
+			const float height = recipe.Height * AgeScale(request.Age);
+			for (size_t index = 0; index < count; ++index) {
+				Stream random = seeds.Fork(index + 1);
+				const float turn = static_cast<float>(index) * GOLDEN_ANGLE + random.Signed() * 0.35f;
+				const Vector3 out{std::cos(turn), 0.0f, std::sin(turn)};
+				const float ring = std::sqrt((static_cast<float>(index) + 0.5f) / static_cast<float>(count));
+				const float rise = random.Range(0.6f, 1.05f) * (1.0f - 0.55f * ring);
+				const Vector3 at = out * (recipe.Spread * 0.5f * ring * random.Range(0.8f, 1.1f)) +
+								   UP * (height * rise) + Leaned(request, 0.3f) * height;
+				const Vector3 facing = (UP + out * (0.15f + 0.5f * ring) +
+										Vector3{random.Signed(), 0.0f, random.Signed()} * 0.55f)
+										   .Unit();
+				const Vector3 side = facing.Cross(out).Unit();
+				const Vector3 along = side.Cross(facing).Unit();
+				const float radius = recipe.BladeWidth * 0.5f * random.Range(0.55f, 1.3f) * FILL[level];
+
+				PlantVertex vertex;
+				// High leaves take the light, low ones are the older and darker.
+				const float shade = random.Range(0.7f, 0.9f) + 0.25f * std::clamp(rise, 0.0f, 1.0f);
+				const Color3 green = recipe.LeafColour.Lerp(recipe.LeafAccent, random.Unit() * 0.5f) * shade;
+				vertex.Phase = random.Unit();
+				vertex.Tissue = PlantTissue::Leaf;
+				// Low leaves lie in the shade of the high ones.
+				vertex.Occlusion = 0.3f + 0.7f * std::clamp(rise, 0.0f, 1.0f);
+				const auto corner = [&](const Vector3 &place, const Vector3 &own, const Color3 &colour) {
+					vertex.Position = place;
+					vertex.Normal = (UP * 0.15f + own).Unit();
+					vertex.Colour = colour;
+					vertex.Sway = std::clamp(place.Y / height, 0.0f, 1.0f);
+					vertex.Flutter = 0.4f;
+					return builder.Vertex(vertex);
+				};
+				// The edge from one side of the notch at the stalk round to the other.
+				vertex.UV = {0.5f, 0.0f};
+				const uint32_t middle = corner(at - facing * (radius * 0.2f), facing, green * 0.7f);
+				for (uint32_t step = 0; step < corners; ++step) {
+					const float share = static_cast<float>(step) / static_cast<float>(corners - 1);
+					const float angle = (share * 2.0f - 1.0f) * PI * (level < 2 ? 0.93f : 0.8f);
+					const float lobe = level == 0 ? (step % 3 == 0 ? -LOBE : LOBE * 0.5f) : 0.0f;
+					const Vector3 way = along * std::cos(angle) + side * std::sin(angle);
+					vertex.UV = {0.5f + 0.5f * std::sin(angle), 0.5f + 0.5f * std::cos(angle)};
+					(void)corner(
+						at + way * (radius * (1.0f + lobe + random.Signed() * 0.06f)) -
+							UP * (radius * 0.12f * random.Unit()),
+						facing + way * 0.35f,
+						green.Lerp(recipe.LeafAccent * shade, 0.35f)
+					);
+				}
+				for (uint32_t step = 0; step + 1 < corners; ++step)
+					builder.Both(middle, middle + 1 + step, middle + 2 + step);
+
+				if (level > 0) continue;
+				LeafTraits stalk;
+				stalk.Colour = green * 0.7f;
+				stalk.TipColour = green;
+				stalk.Occlusion = 0.1f;
+				stalk.Sway = 1.0f;
+				stalk.Phase = vertex.Phase;
+				stalk.Outward = UP;
+				const std::array<Vector3, 2> path{out * (recipe.Spread * 0.05f), at};
+				builder.Blade(path, side, 0.005f, stalk);
 			}
 		}
 
@@ -356,7 +453,12 @@ namespace engine::vegetation {
 	void GrowBlades(const SpeciesRecipe &recipe, const GrowthRequest &request, Plant &plant) {
 		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
 			PlantBuilder builder(plant.Levels[level]);
-			Blades(builder, recipe, request, level, 1.0f, Stream(request.Seed).Fork(1));
+			const Stream seeds = Stream(request.Seed).Fork(1);
+			// Lobed leaves stand on stalks, every other shape is a blade.
+			if (recipe.Leaf == LeafShape::Lobed)
+				Rosette(builder, recipe, request, level, seeds);
+			else
+				Blades(builder, recipe, request, level, 1.0f, seeds);
 		}
 	}
 

@@ -95,11 +95,16 @@ const float FOLIAGE_TREAD_TALL = 5.0;
 // How far the hardest push turns a plant's top, in radians.
 const float FOLIAGE_TREAD_TURN = 1.25;
 
+// How far a plant is from `eye`, for the distances of its species.
+float FoliageAway(vec3 middle, float scale, vec4 eye) {
+	return (eye.w < 0.0 ? -eye.w : distance(middle, eye.xyz) * eye.w) / scale;
+}
+
 // How much of a push is left to a plant this far from `eye`. An impostor does not
 // bend, so a plant stands upright before it begins to fade into one.
 float FoliageGive(FoliageSpecies kind, vec3 middle, float scale, vec4 eye) {
 	if (kind.Levels.x <= kind.Levels.z) return kind.Wind.z;
-	float away = (eye.w < 0.0 ? -eye.w : distance(middle, eye.xyz) * eye.w) / scale;
+	float away = FoliageAway(middle, scale, eye);
 	float fades = kind.Starts[kind.Levels.z - 1u] * (1.0 - kind.Shape.w);
 	return kind.Wind.z * (1.0 - smoothstep(0.7 * fades, fades, away));
 }
@@ -201,6 +206,16 @@ FoliageVertex LoadFoliageVertex(vec3 position, vec3 normal) {
 		light = mix(vec2(1.0), light, paint.Leaf);
 		vertex.Shaded = 1.0 - light.x;
 		vertex.Colour.a = min(vertex.Colour.a, light.y);
+	}
+	if (kind.Shrink.w > 0.0) {
+		// A leaf of a low plant that sees little of the sky sees the sun only through the
+		// same gap, so what lies deep among others is dark but for a sun that stands before
+		// it. After the micro shadows of Uncharted 4: a cone as wide as the openness says,
+		// round the normal.
+		float gap = 2.0 * vertex.Colour.a * vertex.Colour.a;
+		float seen = clamp(abs(dot(vertex.Normal, frame.Sun.xyz)) + gap - 1.0, 0.0, 1.0);
+		float near = 1.0 - smoothstep(0.7 * kind.Shrink.w, kind.Shrink.w, FoliageAway(middle, scale, frame.Eye));
+		vertex.Shaded = max(vertex.Shaded, (1.0 - seen) * near * paint.Leaf);
 	}
 	vertex.Fade = row.y >> 20u;
 	return vertex;

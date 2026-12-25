@@ -61,6 +61,9 @@ namespace engine::vegetation {
 		// The direction a leaf's shading leans toward: out of the crown. Zero
 		// shades by the leaf's own plane.
 		core::Vector3 Outward;
+		// How high the plants around stand, for a blade among them: its foot and whatever
+		// stays below is in their shade. Zero is a blade that opens along its length.
+		float Sward = 0.0f;
 		// Draws only the face `facing` looks at. Coarse crowns use it: half the
 		// triangles buy twice the leaves, and the far side is behind the near one.
 		bool OneSided = false;

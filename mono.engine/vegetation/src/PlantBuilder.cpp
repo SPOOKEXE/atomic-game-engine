@@ -255,8 +255,9 @@ namespace engine::vegetation {
 			vertex.Colour = traits.Colour.Lerp(traits.TipColour, t * t);
 			// A blade reaches out into the open. A one-sided one is a leaflet, as deep in the
 			// plant's shade as `Leaf` makes it.
+			const float open = traits.Sward > 0.0f ? std::clamp(path[index].Y / traits.Sward, 0.0f, 1.0f) : t;
 			vertex.Occlusion = traits.OneSided ? traits.Occlusion * (0.8f + 0.2f * t)
-											   : traits.Occlusion + (1.0f - traits.Occlusion) * t;
+											   : traits.Occlusion + (1.0f - traits.Occlusion) * open;
 			vertex.Sway = baseSway + (traits.Sway - baseSway) * t * t;
 			vertex.Phase = traits.Phase;
 			vertex.Flutter = traits.Flutter * t * t;
