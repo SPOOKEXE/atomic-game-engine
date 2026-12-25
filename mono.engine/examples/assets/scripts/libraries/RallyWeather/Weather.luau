@@ -18,6 +18,8 @@ type CarState = Types.CarState
 
 -- Metres a second at which the air starts to hold the drops on the glass, and at which it has driven them all up.
 local AIR_HOLDS, AIR_WINS = 5, 21
+-- Metres a second at which the rings of the rain begin to blur into the road, and at which none is left to see.
+local RINGS_BLUR, RINGS_GONE = 5, 14
 -- How light rain falls, with a breath of wind, and for how long it leaves its streak.
 local RAIN = Vector3.new(0.9, -6.5, 0.5)
 local STREAK = 1 / 110
@@ -56,6 +58,7 @@ export type Weather = typeof(setmetatable(
 		Fallen: number, -- how far rain has come past the eye
 		Low: number, -- height of the low ground round the car, smoothed
 		Lean: number, -- sideways push on that water, smoothed
+		Crept: number, -- seconds of full wind that have driven the drops on the glass
 		Resets: number,
 	},
 	Weather
@@ -124,6 +127,7 @@ function Weather.new(parent: Instance): Weather
 		Rig = Ghost(holder, "RallyWeatherRig"),
 		Watch = Ghost(holder, "RallyWeatherWatch"),
 		Lean = 0,
+		Crept = 0,
 		Fallen = 0,
 		Low = math.huge,
 		Resets = 0,
@@ -162,7 +166,9 @@ local function DrawGlass(self: Weather, state: CarState, frame: CFrame, seconds:
 	pass:SetMaterialParameter("turn", Turn(seen))
 	pass:SetMaterialParameter("clock", seconds % (Glass.Period * 720))
 	pass:SetMaterialParameter("blow", blow)
+	self.Crept = (self.Crept + blow * dt) % 3600
 	pass:SetMaterialParameter("lean", self.Lean)
+	pass:SetMaterialParameter("crept", self.Crept)
 end
 
 -- Hands the shutter where the eye was when it opened, and where the car stands, which is not smeared.
@@ -224,7 +230,7 @@ local function DrawShutter(self: Weather, state: CarState, frame: CFrame, dt: nu
 end
 
 -- Hands the rain and the hollows where the eye is and how fast it goes.
-local function DrawAir(self: Weather, state: CarState, seconds: number, dt: number)
+local function DrawAir(self: Weather, state: CarState, frame: CFrame, seconds: number, dt: number)
 	local camera = workspace.CurrentCamera :: Camera?
 	Enable(self.Air, camera ~= nil)
 	Enable(self.Hollow, camera ~= nil)
@@ -258,6 +264,9 @@ local function DrawAir(self: Weather, state: CarState, seconds: number, dt: numb
 	hollow:SetMaterialParameter("clock", clock)
 	hollow:SetMaterialParameter("low", self.Low)
 	hollow:SetMaterialParameter("nearest", nearest)
+	local from, look = frame.Position - eye, frame.LookVector
+	hollow:SetMaterialParameter("car", Vector3.new(from.X, from.Z, math.atan2(-look.X, -look.Z)))
+	hollow:SetMaterialParameter("rings", math.clamp((RINGS_GONE - state.Velocity.Magnitude) / (RINGS_GONE - RINGS_BLUR), 0, 1))
 end
 
 -- Once a tick: what stands in the world.
@@ -279,7 +288,7 @@ function Weather.Draw(self: Weather, state: CarState, dt: number)
 	local frame = self.Rig:GetRenderCFrame()
 	DrawGlass(self, state, frame, seconds, dt)
 	DrawShutter(self, state, frame, dt)
-	DrawAir(self, state, seconds, dt)
+	DrawAir(self, state, frame, seconds, dt)
 end
 
 return Weather

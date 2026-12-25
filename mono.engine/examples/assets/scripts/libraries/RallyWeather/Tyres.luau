@@ -81,7 +81,8 @@ export type Tyres = typeof(setmetatable(
 ))
 
 -- What every puff's picture passes through. A puff faces the camera, so all of it lies at one depth, and it is gone before
--- that depth is 0.9 m: a puff that crosses the lens would else fog the whole picture and leave it in a single frame.
+-- that depth is 1 m: a puff that crosses the lens would else fog the whole picture and leave it in a single frame. It starts
+-- to thin beside the car's tail, or a plume the car has steered away from would hang before the trees as a cloud of its own.
 -- `gl_FragCoord` is the draw's own; the hook is built into the engine's cloud programs too, where nothing is near.
 -- The road cuts a flat picture in a hard level line, so each one also thins out downwards, however it is turned: the
 -- derivatives say how high above its own middle a pixel lies, -1 to 1.
@@ -90,7 +91,7 @@ local HOOK = [[
 vec4 Content(ContentInput i) {
 	vec4 colour = i.Colour;
 #if defined(MEDIUM_SHADOW_SAMPLER) && MEDIUM_UNIFORM_SET == 3
-	colour.a *= smoothstep(0.9, 2.8, 1.0 / gl_FragCoord.w);
+	colour.a *= smoothstep(1.0, 3.5, 1.0 / gl_FragCoord.w);
 	vec2 x = dFdx(i.UV), y = dFdy(i.UV);
 	float riseX = dFdx(i.WorldPosition.y), riseY = dFdy(i.WorldPosition.y);
 	vec2 rise = vec2(riseX * y.y - riseY * x.y, riseY * x.x - riseX * y.x);
@@ -415,9 +416,10 @@ function Tyres.new(holder: Instance): Tyres
 		plume.Orientation = Enum.ParticleOrientation.VelocityParallel
 		plume.Rotation = NumberRange.new(0)
 		plume.Lifetime = if rear then NumberRange.new(0.5, 0.8) else NumberRange.new(0.3, 0.5)
-		plume.SpreadAngle = if rear then Vector2.new(6, 3.5) else Vector2.new(4, 3)
+		-- Spread from the road up: as a narrow jet it would leave a dark gap below it and hang there as a cloud.
+		plume.SpreadAngle = if rear then Vector2.new(8, 3.5) else Vector2.new(4, 3)
 		plume.Drag = 0.5
-		plume.Acceleration = Vector3.new(0.4, -5.5, 0.2)
+		plume.Acceleration = Vector3.new(0.4, -7, 0.2)
 		plume.MaxParticles = if rear then 90 else 34
 		Soften(plume, 0.4)
 
@@ -663,7 +665,7 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 		trail.Drops.Emitter.Speed = NumberRange.new(rise * 0.7, rise * 1.3)
 		if thrown > 0 then
 			-- It rises from the back of the tyre itself, under the bumper, and as high as the roof.
-			local up = along * 1.08 + out * ((if only then 1.5 else 1.9) * share) + Vector3.new(0, if only then 1.4 + 0.115 * pace else 0.8 + 0.05 * pace, 0)
+			local up = along * 1.08 + out * ((if only then 1.5 else 1.9) * share) + Vector3.new(0, if only then 1.3 + 0.095 * pace else 0.8 + 0.05 * pace, 0)
 			local start = wheel.Contact - ahead * 0.3 + out * 0.05 + Vector3.new(0, 0.14, 0)
 			trail.Wake.CFrame = CFrame.lookAt(start, start + up)
 			trail.Plume.Emitter.Speed = NumberRange.new(up.Magnitude * 0.9, up.Magnitude * 1.06)

@@ -11,13 +11,15 @@ return [[
 #pragma parameter float clock = 0
 #pragma parameter vec3 eye = 0, 0, 0
 #pragma parameter float low = 0
-#pragma parameter vec3 colour = 0.42, 0.46, 0.475
 #pragma parameter float nearest = 0.5
+#pragma parameter vec3 car = 0, 0, 0
+#pragma parameter float rings = 1
 
 const float DEEP = 3.2;
 const float REACH = 80.0;
 // Nearer than this, metres, there is none: the wood by the road keeps its blacks.
 const float CLEAR = 18.0;
+const vec3 COLOUR = vec3(0.42, 0.46, 0.475);
 const vec3 SKY = vec3(0.62, 0.66, 0.68);
 
 float Noise(vec2 p) {
@@ -49,6 +51,14 @@ float Splashes(vec2 at, float cell, float pixel, float seed) {
 	return line * (1.0 - age) * (1.0 - age) + 1.6 * crown;
 }
 
+// 0 on the ground the car keeps dry and where its wake has just torn the water, 1 a step away. `car` holds the way from the
+// eye to its middle, along X and Z, and its heading.
+float Open(vec2 way) {
+	vec2 from = way - car.xy, ahead = vec2(-sin(car.z), -cos(car.z));
+	float along = dot(from, ahead), aside = abs(dot(from, vec2(-ahead.y, ahead.x)));
+	return max(smoothstep(0.95, 1.35, aside), max(smoothstep(2.1, 2.5, along), smoothstep(3.4, 5.0, -along)));
+}
+
 vec4 Pass(PassInput i) {
 	if (i.Depth < nearest || IsSky(i.UV)) return vec4(0.0);
 	vec3 v = vec3(vec2(i.UV.x - 0.5, 0.5 - i.UV.y) * lighting.Target.xy / lighting.View.y, -1.0);
@@ -56,11 +66,11 @@ vec4 Pass(PassInput i) {
 	vec3 twice = 2.0 * cross(turn, v);
 	vec3 way = (v + w * twice + cross(turn, twice)) * i.Depth;
 	float hit = 0.0;
-	if (i.Depth < 17.0 && way.y < 0.0 && Normal(i.UV).y > 0.86) {
+	if (rings > 0.0 && i.Depth < 17.0 && way.y < 0.0 && Normal(i.UV).y > 0.86) {
 		vec2 at = eye.xz + way.xz;
 		float pixel = i.Depth / lighting.View.y * mix(1.0, length(way) / -way.y, 0.35);
 		hit = Splashes(at, 0.19, pixel, 1.0) + Splashes(at + 7.3, 0.31, pixel, 5.0);
-		hit = min(0.34 * hit * smoothstep(17.0, 9.0, i.Depth), 0.56);
+		hit = min(0.34 * hit * smoothstep(17.0, 9.0, i.Depth), 0.56) * rings * Open(way.xz);
 	}
 	if (i.Depth < CLEAR) return vec4(SKY * 0.92, hit);
 	float rise = way.y / DEEP;
@@ -71,6 +81,6 @@ vec4 Pass(PassInput i) {
 	float bank = 0.7 * Noise(at) + 0.3 * Noise(at * 3.1 + 5.7);
 	thick *= mix(0.15, 2.6, smoothstep(0.35, 0.75, bank));
 	float haze = 0.85 * (1.0 - exp(-thick)), both = 1.0 - (1.0 - haze) * (1.0 - hit);
-	return vec4((colour * haze + SKY * 0.92 * hit * (1.0 - haze)) / max(both, 1e-4), both);
+	return vec4((COLOUR * haze + SKY * 0.92 * hit * (1.0 - haze)) / max(both, 1e-4), both);
 }
 ]]
