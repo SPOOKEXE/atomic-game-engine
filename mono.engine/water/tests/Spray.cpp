@@ -124,6 +124,14 @@ TEST_CASE("a fall sprays by the water it brings down, and calm water costs nothi
 	CHECK(more > low);
 	CHECK(high > more);
 	CHECK(water::FallSpray(1.0e9f) == 1.0f);
+	// Into a wider pool it falls as wide as the pool, and as much water sprays less for each
+	// metre.
+	std::vector<water::ChannelPoint> spreads = Falling(12.0f, {4.0f, 0.6f, 1.5f});
+	spreads[2].Shape.Width = 8.0f;
+	const water::RiverChannels pool(spreads, std::span(&whole, 1), 0.0f);
+	REQUIRE(pool.RiverFalls().size() == 1);
+	CHECK(pool.RiverFalls()[0].HalfWidth == 4.0f);
+	CHECK(pool.RiverFalls()[0].Watts == Catch::Approx(wattsOf(12.0f, {4.0f, 0.6f, 1.5f}) * 0.5f));
 
 	// A fall with points on its way down is one, and its foot is where it ends. The second
 	// river of the two runs level.

@@ -263,7 +263,7 @@ namespace engine::game {
 					// Clear of the sheet. A picture fades out where water is close behind it, so spray
 					// right at the foot would show in the gaps of the sheet alone and seem to stand
 					// behind it.
-					const Vector3 at = source.Place + side * (across * 0.8f * source.HalfWidth) +
+					const Vector3 at = source.Place + side * (across * 0.7f * source.HalfWidth) +
 									   source.Out * (0.4f + 0.6f * Roll(spray));
 					const Vector3 up{0.0f, thrown * lift * (0.4f + 0.6f * Roll(spray)), 0.0f};
 					Burst(

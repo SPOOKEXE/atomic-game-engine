@@ -102,10 +102,11 @@ namespace engine::water {
 		core::Vector3 Foot;
 		// Unit, level, the way the water runs on.
 		core::Vector3 Along;
+		// Of the water at the foot.
 		float HalfWidth = 0.0f;
 		// Metres from the lip down to it.
 		float Height = 0.0f;
-		// The power the falling water brings down for each metre of width.
+		// The power the falling water brings down for each metre of that width.
 		float Watts = 0.0f;
 	};
 

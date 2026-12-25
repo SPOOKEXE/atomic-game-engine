@@ -331,8 +331,8 @@ namespace engine::water {
 				piece++;
 			const scene::WaterPoint &above = points[lip].Shape, &below = points[foot].Shape;
 			const float height = points[lip].Position.Y - points[foot].Position.Y;
-			// The pool at the foot may be wider than the water that falls into it.
-			const float width = std::min(above.Width, below.Width);
+			// The water spreads on its way down, and at the foot is as wide as the pool.
+			const float width = below.Width;
 			const float brought =
 				std::fabs(above.Speed) * std::max(above.Depth + Rise, 0.0f) * above.Width / width;
 			Drops.push_back(
