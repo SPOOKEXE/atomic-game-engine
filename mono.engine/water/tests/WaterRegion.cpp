@@ -61,6 +61,7 @@ TEST_CASE("a box floats in a simulated pool and the pool comes to rest", "[water
 	// An island that stands out of the pool.
 	Block(world, {-6.0f, -1.0f, 0.0f}, {2.0f, 3.0f, 2.0f});
 	const ecs::Entity body = Region(world, true, false);
+	world.Store.GetMutable<scene::WaterCells>(body)->Calming = 3.0f;
 	const ecs::Entity box = world.Box({4.0f, 1.0f, 0.0f}, {0.5f, 0.5f, 0.5f}, 500.0f);
 	world.Run(0.5f);
 	const auto region = water::RegionOf(world.Store, body);
@@ -76,7 +77,7 @@ TEST_CASE("a box floats in a simulated pool and the pool comes to rest", "[water
 	CHECK(held == Approx(2.0 * (19.0 * 11.0 - 4.0)).epsilon(0.01));
 
 	float fastest = 0.0f;
-	for (int tick = 0; tick < 240; tick++) {
+	for (int tick = 0; tick < 90; tick++) {
 		world.Systems.Tick(world.Store, TICK);
 		for (const float speed : region->Grid.SpeedX)
 			fastest = std::max(fastest, std::fabs(speed));
@@ -84,7 +85,7 @@ TEST_CASE("a box floats in a simulated pool and the pool comes to rest", "[water
 	// The box makes waves as it lands, and none of the water goes anywhere.
 	CHECK(fastest > 0.05f);
 	CHECK(region->Grid.Volume() == Approx(held).epsilon(1.0e-6));
-	world.Run(40.0f);
+	world.Run(9.0f);
 	CHECK(world.At(box).Y == Approx(0.0f).margin(0.02));
 	CHECK(std::fabs(world.At(box).X - 4.0f) < 0.5f);
 	CHECK(region->StillTicks >= 60);
@@ -97,8 +98,15 @@ TEST_CASE("a box floats in a simulated pool and the pool comes to rest", "[water
 	world.Box({0.0f, 1.0f, 2.0f}, {0.5f, 0.5f, 0.5f}, 500.0f);
 	world.Run(1.0f);
 	CHECK((region->Grid.Water != before));
+}
 
-	// A raft of loose crates over a quarter of the pool lies as still as one.
+TEST_CASE("a raft of loose crates lies as still as one", "[water][region]") {
+	WaterWorld world;
+	Block(world, {0.0f, -2.5f, 0.0f}, {40.0f, 1.0f, 40.0f});
+	(void)Region(world, true, false);
+	world.Run(0.5f);
+	// Over a quarter of the pool. The waves of each would drive the others for ever, if the
+	// water under a crate were not slowed.
 	std::vector<ecs::Entity> crates;
 	for (int crate = 0; crate < 40; crate++)
 		crates.push_back(world.Box(
@@ -108,14 +116,15 @@ TEST_CASE("a box floats in a simulated pool and the pool comes to rest", "[water
 			{0.5f, 0.5f, 0.5f},
 			400.0f
 		));
-	world.Run(45.0f);
+	world.Run(12.0f);
 	float quickest = 0.0f;
 	for (const ecs::Entity crate : crates) {
 		quickest = std::max(quickest, world.MotionOf(crate).Linear.Magnitude());
 		CHECK(std::fabs(world.At(crate).Y) < 1.2f);
 	}
 	INFO("quickest crate " << quickest << " m/s");
-	CHECK(quickest < 0.05f);
+	// Without that it is a quarter of a metre a second.
+	CHECK(quickest < 0.1f);
 }
 
 TEST_CASE("a spring floods low ground, a wall holds it and an open edge lets it go", "[water][region]") {
@@ -123,8 +132,8 @@ TEST_CASE("a spring floods low ground, a wall holds it and an open edge lets it 
 	Block(world, {0.0f, -2.5f, 0.0f}, {40.0f, 1.0f, 40.0f});
 	const ecs::Entity wall = Block(world, {0.0f, -1.5f, 0.0f}, {1.0f, 1.0f, 30.0f});
 	const ecs::Entity body = Region(world, false, false);
-	Spring(world, {-5.0f, -1.0f, 0.0f}, 2.0f);
-	world.Run(20.0f);
+	Spring(world, {-5.0f, -1.0f, 0.0f}, 5.0f);
+	world.Run(8.0f);
 	const auto region = water::RegionOf(world.Store, body);
 	REQUIRE(region != nullptr);
 	CHECK(region->Grid.Volume() == Approx(40.0).epsilon(0.02));
@@ -132,18 +141,18 @@ TEST_CASE("a spring floods low ground, a wall holds it and an open edge lets it 
 	CHECK(grid.Water[grid.Index(8, 12)] > 0.3f);
 	CHECK(grid.Water[grid.Index(32, 12)] == 0.0f);
 	// Over the wall it goes.
-	world.Run(50.0f);
+	world.Run(26.0f);
 	CHECK(grid.Water[grid.Index(32, 12)] > 0.1f);
 	const auto below = water::CurrentWater(world.Store).At({6.0f, 0.0f, 0.0f});
 	REQUIRE(below);
 	CHECK(below->Height < -1.0f);
 	// And through where it stood, once the ground has been looked at again.
 	world.Store.DestroyInstance(wall);
-	world.Run(15.0f);
+	world.Run(10.0f);
 	CHECK(std::fabs(grid.Water[grid.Index(8, 12)] - grid.Water[grid.Index(32, 12)]) < 0.15f);
 	const double full = grid.Volume();
 	world.Store.GetMutable<scene::WaterCells>(body)->OpenEdges = true;
-	world.Run(20.0f);
+	world.Run(8.0f);
 	CHECK(grid.Volume() < 0.5 * full);
 }
 

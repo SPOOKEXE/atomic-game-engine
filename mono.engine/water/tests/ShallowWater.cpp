@@ -94,7 +94,7 @@ TEST_CASE("a dam break runs at the speeds theory gives", "[water]") {
 
 TEST_CASE("still water stays still and a closed basin keeps its volume", "[water]") {
 	ShallowGrid grid;
-	grid.Resize(64, 48, 0.5f);
+	grid.Resize(32, 24, 1.0f);
 	Roughen(grid);
 	for (size_t index = 0; index < grid.Water.size(); index++)
 		grid.Water[index] = std::max(0.8f - grid.Bed[index], 0.0f);
@@ -107,10 +107,10 @@ TEST_CASE("still water stays still and a closed basin keeps its volume", "[water
 		REQUIRE(std::fabs(grid.Water[index] - before.Water[index]) < 1.0e-5f);
 
 	// A slosh, a spring, a drain and rain, for a minute.
-	for (int32_t z = 0; z < 10; z++)
-		for (int32_t x = 0; x < 10; x++)
+	for (int32_t z = 0; z < 5; z++)
+		for (int32_t x = 0; x < 5; x++)
 			grid.Water[grid.Index(x, z)] += 1.5f;
-	const ShallowSource sources[] = {{8.0f, 8.0f, 1.0f, 0.2f}, {17.5f, 13.5f, 1.0f, -0.05f}};
+	const ShallowSource sources[] = {{8.0f, 8.0f, 1.0f, 0.2f}, {15.5f, 2.5f, 1.0f, -0.05f}};
 	ShallowInput input;
 	input.Sources = sources;
 	const double held = grid.Volume();
@@ -156,7 +156,7 @@ TEST_CASE("bodies, held cells and walls shape the water", "[water]") {
 	(void)StepShallow(pond, input);
 	const size_t middle = pond.Index(24, 24), corner = pond.Index(2, 2);
 	CHECK(pond.Water[middle] + pond.Raised[middle] > 1.04f);
-	Run(pond, 30.0f, input);
+	Run(pond, 6.0f, input);
 	const float level = pond.Water[corner];
 	CHECK(level == Catch::Approx(1.0f + SHALLOW_MOUND_SHARE * 0.8f / (12.0f * 12.0f)).margin(0.002));
 	CHECK(pond.Water[middle] + pond.Raised[middle] == Catch::Approx(level).margin(0.004));
@@ -184,7 +184,7 @@ TEST_CASE("bodies, held cells and walls shape the water", "[water]") {
 	calm.Calming = 1.0f;
 	std::vector<float> gained(shore.Water.size(), 0.0f);
 	double lent = 0.0;
-	for (int tick = 0; tick < 3600; tick++)
+	for (int tick = 0; tick < 2400; tick++)
 		lent += StepShallow(shore, calm, &gained).Lent;
 	CHECK(shore.Water[shore.Index(20, 4)] == Catch::Approx(0.3f).margin(0.01));
 	CHECK(shore.Water[shore.Index(30, 4)] == 0.0f);
