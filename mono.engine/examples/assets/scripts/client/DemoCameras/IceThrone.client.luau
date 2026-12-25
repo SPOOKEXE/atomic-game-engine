@@ -102,29 +102,34 @@ local function onCarpet(at: Vector3): boolean
 	return math.abs(at.X) < 1.7 and not ring and math.abs(at.Z) > throne.Medallion / 2 and at.Z > throne.DaisSouth
 end
 
--- How far a visitor goes with one step.
-local STRIDE = 0.75 * Layout.SCALE
-local before: Vector3? = nil
-local walked = 0
--- Sounds a step each time the visitor has gone another stride, and answers where their head is.
+-- How far the legs open, front to back in leg lengths, when a step is asked for. They open to 1.2 as the foot lands; this
+-- is a tenth of a second sooner, which is how late the engine begins a sound.
+local OPENS = 1.0
+local CLOSES = 0.5
+-- Whether the foot in front has been heard. The legs must close before the next one is.
+local landed = false
+-- Sounds a step with each foot of the visitor that comes down, and answers where their head is.
 local function visitor(): Vector3?
 	local character = player and player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	if root == nil or humanoid == nil then
-		before = nil
+	if character == nil or root == nil or humanoid == nil then
+		landed = false
 		return nil
 	end
-	local at = (root :: BasePart).Position
-	local gone = if before then ((at - before) * Vector3.new(1, 0, 1)).Magnitude else 0
-	before = at
-	-- A jump to another place is no walk.
-	if gone < STRIDE and (humanoid :: Humanoid).Grounded then
-		walked += gone
-	end
-	if walked >= STRIDE then
-		walked -= STRIDE
-		sound:Footstep(at - Vector3.new(0, 2.5, 0), if onCarpet(at / Layout.SCALE) then "Carpet" else "Ice")
+	local body = root :: BasePart
+	local at = body.Position
+	local left, right = character:FindFirstChild("Left Leg"), character:FindFirstChild("Right Leg")
+	if left ~= nil and right ~= nil then
+		local apart = math.abs(body.CFrame:VectorToObjectSpace((right :: BasePart).CFrame.UpVector - (left :: BasePart).CFrame.UpVector).Z)
+		if apart < CLOSES then
+			landed = false
+		elseif apart >= OPENS and not landed then
+			landed = true
+			if (humanoid :: Humanoid).Grounded then
+				sound:Footstep(at - Vector3.new(0, 2.5, 0), if onCarpet(at / Layout.SCALE) then "Carpet" else "Ice")
+			end
+		end
 	end
 	return at + Vector3.new(0, 2, 0)
 end
