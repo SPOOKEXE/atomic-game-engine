@@ -153,14 +153,12 @@ endforeach()
 # `<scene>/<library>`, one pair per line. A script demo with no modules is
 # absent.
 set(scene_libraries
-	Derelict/DerelictAstronaut
-	Derelict/DerelictKit
-	Derelict/DerelictSetBays
-	Derelict/DerelictSetBreach
-	Derelict/DerelictSetExterior
-	Derelict/DerelictSetPassage
-	Derelict/DerelictShow
-	Derelict/DerelictSpace
+	IceThrone/IceThroneKit
+	IceThrone/IceThroneQueen
+	IceThrone/IceThroneRooms
+	IceThrone/IceThroneShow
+	IceThrone/IceThroneSound
+	IceThrone/IceThroneVisitor
 	Island/DemoViews
 	Magic/MagicCore
 	Magic/MagicRuntime
@@ -172,7 +170,33 @@ set(scene_libraries
 	MagicTests/TerrainRuntime
 	Mirrors-1-world/MirrorFacets
 	Oasis/DemoViews
-	StressMirrors/MirrorFacets)
+	Rally/RallyBody
+	Rally/RallyCockpit
+	Rally/RallyDrive
+	Rally/RallyHud
+	Rally/RallyShared
+	Rally/RallyTrack
+	Rally/RallyTrees
+	Rally/RallyVerge
+	Rally/RallyWeather
+	"Space Demo/DerelictAstronaut"
+	"Space Demo/DerelictKit"
+	"Space Demo/DerelictSetBays"
+	"Space Demo/DerelictSetBreach"
+	"Space Demo/DerelictSetExterior"
+	"Space Demo/DerelictSetPassage"
+	"Space Demo/DerelictShow"
+	"Space Demo/DerelictSpace"
+	StressMirrors/MirrorFacets
+	Tuft/TuftCritter
+	Tuft/TuftNature
+	Tuft/TuftSetCave
+	Tuft/TuftSetCoast
+	Tuft/TuftSetUndersea
+	Tuft/TuftSetValley
+	Tuft/TuftSetVillage
+	Tuft/TuftSetWoods
+	Tuft/TuftShow)
 
 foreach(pair IN LISTS scene_libraries)
 	string(REPLACE "/" ";" parts "${pair}")
@@ -256,63 +280,6 @@ foreach(staged IN LISTS staged_worlds)
 		file(REMOVE "${staged}")
 	endif()
 endforeach()
-
-# Ambient demo audio is ordinary staged content. Its location is the published
-# SoundId path, so `cdn --publish` can carry it from a clean build without a
-# scene-specific path rewrite.
-file(GLOB example_audio CONFIGURE_DEPENDS
-	"${CMAKE_CURRENT_SOURCE_DIR}/assets/audio/*.wav")
-
-foreach(audio IN LISTS example_audio)
-	get_filename_component(audio_name "${audio}" NAME)
-	set(audio_staged "${MONO_STAGE_ROOT}/assets/audio/${audio_name}")
-	add_custom_command(
-		OUTPUT "${audio_staged}"
-		COMMAND ${CMAKE_COMMAND} -E make_directory "${MONO_STAGE_ROOT}/assets/audio"
-		COMMAND ${CMAKE_COMMAND} -E copy_if_different "${audio}" "${audio_staged}"
-		DEPENDS "${audio}"
-		COMMENT "Staging example audio ${audio_name}"
-		VERBATIM)
-	list(APPEND staged_scenes "${audio_staged}")
-endforeach()
-
-# Example videos, staged where a client indexes packaged ones, so a scene names
-# one as `video/<file>`.
-file(GLOB example_videos CONFIGURE_DEPENDS
-	"${CMAKE_CURRENT_SOURCE_DIR}/assets/video/*.mpg")
-
-foreach(video IN LISTS example_videos)
-	get_filename_component(video_name "${video}" NAME)
-	set(video_staged "${MONO_STAGE_ROOT}/assets/video/${video_name}")
-	add_custom_command(
-		OUTPUT "${video_staged}"
-		COMMAND ${CMAKE_COMMAND} -E make_directory "${MONO_STAGE_ROOT}/assets/video"
-		COMMAND ${CMAKE_COMMAND} -E copy_if_different "${video}" "${video_staged}"
-		DEPENDS "${video}"
-		COMMENT "Staging example video ${video_name}"
-		VERBATIM)
-	list(APPEND staged_scenes "${video_staged}")
-endforeach()
-
-# A packaged example texture is an ordinary baked asset, not a developer-local
-# CDN import. The authored RGBA8 atlas keeps soft alpha edges; the explicit
-# layout records animation metadata that a still PNG cannot carry itself.
-set(flipbook_source "${CMAKE_CURRENT_SOURCE_DIR}/assets/effects/fox_dance.png")
-set(flipbook_staged "${MONO_STAGE_ROOT}/assets/examples/effects/fox_dance.atex")
-add_custom_command(
-	OUTPUT "${flipbook_staged}"
-	COMMAND ${CMAKE_COMMAND} -E make_directory "${MONO_STAGE_ROOT}/assets/examples/effects"
-	COMMAND assetc
-		--input "${CMAKE_CURRENT_SOURCE_DIR}/assets/effects"
-		--output "${MONO_STAGE_ROOT}/assets/examples/effects"
-		--flipbook-side 8
-		--flipbook-frames 64
-		--flipbook-fps 24
-		--quiet
-	DEPENDS assetc "${flipbook_source}"
-	COMMENT "Baking packaged particle flipbook"
-	VERBATIM)
-list(APPEND staged_scenes "${flipbook_staged}")
 
 # What the built-in demos show and the engine itself does not need. The cache is
 # outside the build tree, so every preset shares one cook.

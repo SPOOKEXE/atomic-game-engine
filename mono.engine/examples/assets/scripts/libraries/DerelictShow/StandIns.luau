@@ -1,5 +1,5 @@
 --!strict
--- Grey sets for the fourteen shots, with the framing of the film. `Derelict.luau` uses one
+-- Grey sets for the fourteen shots, with the framing of the film. `Space Demo.luau` uses one
 -- of these for each set library that is not there, and a set library starts from the keys
 -- and cues of its stand-in. Only the big masses are here: what the picture is made of.
 local Lighting = game:GetService("Lighting")

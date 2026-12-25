@@ -15,7 +15,6 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
-#include <engine/examples/PackagedAssets.hpp>
 #include <engine/game/CollisionContent.hpp>
 #include <engine/imagegraph/Reference.hpp>
 #include <engine/render/presentation/Animation.hpp>
@@ -34,41 +33,11 @@
 #include <chrono>
 #include <client/Client.hpp>
 #include <client/ContentDemand.hpp>
-#include <filesystem>
-#include <fstream>
 #include <unordered_set>
 
 namespace client {
 	static uint64_t ContentRequestKey(engine::core::Name owner, engine::core::Name asset) {
 		return (uint64_t(owner.Id()) << 32) | asset.Id();
-	}
-
-	void Client::LoadPackagedExampleTextures(ContentSession &content) {
-		if (content.PackagedExamplesLoaded) return;
-		content.PackagedExamplesLoaded = true;
-
-		for (const engine::examples::PackagedAsset &asset : engine::examples::PackagedAssets()) {
-			if (std::filesystem::path(asset.Name).extension() != ".atex") continue;
-			content.PackagedTextures.push_back(
-				{.Name = engine::core::Name(asset.Name), .Path = asset.Path.string()}
-			);
-		}
-	}
-
-	// Reads one packaged `.atex` file. Returns false, after a warning, when it is missing or unreadable.
-	static bool ReadPackagedTexture(const std::string &path, engine::assets::TextureData &image) {
-		std::error_code error;
-		const size_t size = static_cast<size_t>(std::filesystem::file_size(path, error));
-		if (error) return false;
-		std::vector<std::byte> bytes(size);
-		std::ifstream input(path, std::ios::binary);
-		input.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-		engine::core::ByteReader reader(bytes);
-		if ((!input.good() && !input.eof()) || !engine::assets::Texture::Read(reader, image)) {
-			ENGINE_WARN("examples: packaged texture '{}' is unreadable", path);
-			return false;
-		}
-		return true;
 	}
 
 	void Client::RefreshContentBindings() {
@@ -225,8 +194,7 @@ namespace client {
 		for (const engine::core::Name name : named)
 			kept.insert(name.Id());
 
-		// Only what a session asked for. A packaged sound is read once and
-		// nothing would bring it back.
+		// Only what a session asked for, so that asking again brings it back.
 		std::unordered_set<uint32_t> asked;
 		EachContentSession([&](const ContentSession &content) {
 			for (const uint64_t key : content.Asked)
@@ -334,29 +302,6 @@ namespace client {
 		content.Owners.clear();
 		for (const auto world : worlds)
 			content.Owners.push_back(Universe_->NameOf(world));
-		LoadPackagedExampleTextures(content);
-		for (const auto owner : content.Owners) {
-			if (!content.PackagedOwners.insert(owner.Id()).second) continue;
-			for (const ContentSession::PackagedTexture &texture : content.PackagedTextures) {
-				engine::assets::TextureData image;
-				if (!ReadPackagedTexture(texture.Path, image)) continue;
-				const engine::scene::FlipbookFacts facts{
-					.Side = image.FlipbookSide,
-					.Frames = image.FlipbookFrames,
-					.FrameRate = image.FlipbookFrameRate,
-					.FrameDurations = image.FlipbookFrameDurations,
-					.CumulativeEnds = {},
-				};
-				VisualResourcesChanged =
-					Renderer.AddTexture(texture.Name, image, owner) || VisualResourcesChanged;
-				for (const auto world : worlds) {
-					if (Universe_->NameOf(world) != owner) continue;
-					Universe_->Enter(world, [&texture, &facts](engine::ecs::Store &store) {
-						engine::scene::RecordTexture(store, texture.Name, facts);
-					});
-				}
-			}
-		}
 		if (!addedWorlds.empty()) {
 			// New worlds request their own missing names without replaying existing worlds.
 			for (const auto world : addedWorlds) {
@@ -1078,14 +1023,6 @@ namespace client {
 
 	void Client::ReleaseAsset(ContentSession &content, engine::core::Name name, engine::core::Name owner) {
 		if (engine::imagegraph::IsReference(name.Text())) return;
-		// Shipped with the program and uploaded once, so nothing would bring it
-		// back.
-		if (std::any_of(
-				content.PackagedTextures.begin(), content.PackagedTextures.end(), [&](const auto &held) {
-					return held.Name == name;
-				}
-			))
-			return;
 		content.Asked.erase(ContentRequestKey(owner, name));
 		Renderer.StopExpectingTexture(name, owner);
 		const bool dropped = Renderer.DropMesh(name, owner) | Renderer.DropTexture(name, owner) |

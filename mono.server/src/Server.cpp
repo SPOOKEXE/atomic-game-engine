@@ -452,9 +452,6 @@ namespace server {
 	engine::scene::SoundLengths &Server::HeldSoundLengths() {
 		if (!ContentSoundLengths) {
 			ContentSoundLengths = std::make_unique<engine::scene::SoundLengths>();
-			(void)engine::game::AddPackagedSoundLengths(
-				*ContentSoundLengths, engine::game::PackagedAudioDirectory()
-			);
 		}
 		return *ContentSoundLengths;
 	}

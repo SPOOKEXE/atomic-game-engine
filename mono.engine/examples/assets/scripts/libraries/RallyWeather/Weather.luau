@@ -1,0 +1,294 @@
+--!strict
+-- The weather of the Rally demo: the light of the day, and all the water a car meets.
+
+local Lighting = game:GetService("Lighting")
+
+local Types = require(script.Parent.Parent.RallyShared.Types)
+local Glass = require(script.Parent.Glass)
+local GlassWater = require(script.Parent.GlassWater)
+local AirWater = require(script.Parent.AirWater)
+local HollowHaze = require(script.Parent.HollowHaze)
+local Look = require(script.Parent.Look)
+local ShutterSmear = require(script.Parent.Shutter)
+local Tyres = require(script.Parent.Tyres)
+local Path = require(script.Parent.Parent.RallyTrack.Path)
+local Puddle = require(script.Parent.Parent.RallyTrack.Puddle)
+
+type CarState = Types.CarState
+
+-- Metres a second at which the air starts to hold the drops on the glass, and at which it has driven them all up.
+local AIR_HOLDS, AIR_WINS = 5, 21
+-- Metres a second at which the rings of the rain begin to blur into the road, and at which none is left to see.
+local RINGS_BLUR, RINGS_GONE = 5, 14
+-- How light rain falls, with a breath of wind, and for how long it leaves its streak.
+local RAIN = Vector3.new(0.9, -6.5, 0.5)
+local STREAK = 1 / 110
+-- How long the camera's shutter stays open, in the demo's seconds and never as a share of a frame. It opens and closes
+-- softly (`Shutter`), so that this smears as much as a hard one of 1/50 s.
+local SHUTTER = 1 / 40
+-- Seconds over which the smear follows a jolt of the camera. At once, one picture on a bump would be blurred and the next
+-- one sharp.
+local SETTLE = 0.07
+-- An eye that goes faster than this, metres and radians a second, was put elsewhere: a cut.
+local CUT_PACE, CUT_TURN = 110, 12
+
+local Weather = {}
+Weather.__index = Weather
+
+-- Sets the sky, the light, the haze, the exposure and the grade. Call it once, before the scenery is built.
+Weather.Look = Look
+
+-- Where the eye was at a moment.
+type Glimpse = { At: number, Eye: CFrame }
+
+export type Weather = typeof(setmetatable(
+	{} :: {
+		Glass: RenderPass,
+		Air: RenderPass,
+		Hollow: RenderPass,
+		LowShutter: RenderPass,
+		Shutter: RenderPass,
+		Seen: { Glimpse }, -- the eye's places, oldest first, back to the last that is older than the shutter
+		Went: Vector3, -- how far the eye went and turned while the shutter was open, evened over time
+		Swung: Vector3,
+		SeenFrom: string, -- the view and the respawn they belong to
+		Tyres: Tyres.Tyres,
+		Rig: Part, -- never seen: the engine says through it where it draws the car
+		Watch: Part, -- the same for the time that drawn frame belongs to, as metres along X
+		Fallen: number, -- how far rain has come past the eye
+		Low: number, -- height of the low ground round the car, smoothed
+		Lean: number, -- sideways push on that water, smoothed
+		Crept: number, -- seconds of full wind that have driven the drops on the glass
+		Resets: number,
+	},
+	Weather
+))
+
+local function Pass(name: string, source: string, stage: Enum.PassStage, order: number): RenderPass
+	local shader = Instance.new("ShaderScript")
+	shader.Name = `{name}Shader`
+	shader.Source = source
+	shader.Parent = Lighting
+	local pass = Instance.new("RenderPass")
+	pass.Name = name
+	pass.Shader = shader.Name
+	pass.Stage = stage
+	pass.Order = order
+	pass.Enabled = false
+	pass.Parent = Lighting
+	return pass
+end
+
+-- Says that a pass stands still with the screen. Drawn before the upscaler, its drops would be dragged along with the
+-- wood behind them and torn. An engine from before that property tears them, and draws the rest alike.
+local function KeepOnScreen(pass: RenderPass): RenderPass
+	pcall(function()
+		(pass :: any).ScreenFixed = true
+	end)
+	return pass
+end
+
+-- A part nobody sees, blended between two ticks as the car's own are.
+local function Ghost(parent: Instance, name: string): Part
+	local ghost = Instance.new("Part")
+	ghost.Name = name
+	ghost.Anchored = true
+	ghost.CanCollide = false
+	ghost.CanQuery = false
+	ghost.CanTouch = false
+	ghost.CastShadow = false
+	ghost.Transparency = 1
+	ghost.Size = Vector3.one * 0.05
+	ghost.Parent = parent
+	return ghost
+end
+
+function Weather.new(parent: Instance): Weather
+	local holder = Instance.new("Folder")
+	holder.Name = "RallyWeather"
+	holder.Parent = parent
+	local tyres = Tyres.new(holder)
+	-- The water the road's shader shows. Until the road is painted it is a thin film everywhere.
+	tyres.Puddle = Puddle.At
+	return setmetatable({
+		Hollow = Pass("RallyHollow", HollowHaze, Enum.PassStage.Lighting, 5),
+		-- The ground's part before the spray, the rest after the sky: see `Shutter`. Rain is a streak of its own already.
+		LowShutter = Pass("RallyLowShutter", ShutterSmear, Enum.PassStage.Lighting, 8),
+		Shutter = Pass("RallyShutter", ShutterSmear, Enum.PassStage.Transparent, 3),
+		-- The rain is in the picture before the glass bends it.
+		Air = Pass("RallyAir", AirWater, Enum.PassStage.Transparent, 5),
+		-- Only the film comes after it, and that is no pass: it works on the finished picture.
+		Glass = KeepOnScreen(Pass("RallyGlass", GlassWater, Enum.PassStage.Transparent, 10)),
+		Tyres = tyres,
+		Seen = {},
+		Went = Vector3.zero,
+		Swung = Vector3.zero,
+		SeenFrom = "",
+		Rig = Ghost(holder, "RallyWeatherRig"),
+		Watch = Ghost(holder, "RallyWeatherWatch"),
+		Lean = 0,
+		Crept = 0,
+		Fallen = 0,
+		Low = math.huge,
+		Resets = 0,
+	}, Weather)
+end
+
+-- A turn as the three numbers a shader needs: the vector part of its quaternion, the real part never negative.
+local function Turn(frame: CFrame): Vector3
+	local axis, angle = frame:ToAxisAngle()
+	local half = math.sin(angle / 2)
+	return axis * (if math.cos(angle / 2) < 0 then -half else half)
+end
+
+local function Enable(pass: RenderPass, wanted: boolean)
+	if pass.Enabled ~= wanted then
+		pass.Enabled = wanted
+	end
+end
+
+-- Hands the glass where the eye is and what drives the water.
+local function DrawGlass(self: Weather, state: CarState, frame: CFrame, seconds: number, dt: number)
+	local pass = self.Glass
+	local camera = workspace.CurrentCamera :: Camera?
+	local shown = state.View == "Cockpit" and camera ~= nil
+	Enable(pass, shown)
+	if not shown or camera == nil then
+		return
+	end
+	local share = math.clamp((math.abs(state.Speed) - AIR_HOLDS) / (AIR_WINS - AIR_HOLDS), 0, 1)
+	local blow = share * share * (3 - 2 * share)
+	local sideways = state.Frame:VectorToObjectSpace(state.Velocity).X / 30
+	self.Lean += (math.clamp(-sideways, -0.6, 0.6) - self.Lean) * math.min(dt * 5, 1)
+
+	local seen = (frame * Glass.Frame):ToObjectSpace(camera.CFrame)
+	pass:SetMaterialParameter("eye", seen.Position)
+	pass:SetMaterialParameter("turn", Turn(seen))
+	pass:SetMaterialParameter("clock", seconds % (Glass.Period * 720))
+	pass:SetMaterialParameter("blow", blow)
+	self.Crept = (self.Crept + blow * dt) % 3600
+	pass:SetMaterialParameter("lean", self.Lean)
+	pass:SetMaterialParameter("crept", self.Crept)
+end
+
+-- Hands the shutter where the eye was when it opened, and where the car stands, which is not smeared.
+local function DrawShutter(self: Weather, state: CarState, frame: CFrame, dt: number)
+	local camera = workspace.CurrentCamera :: Camera?
+	if camera == nil then
+		Enable(self.LowShutter, false)
+		Enable(self.Shutter, false)
+		return
+	end
+	-- No time went by, so there is nothing new to look back on.
+	if dt <= 0 then
+		return
+	end
+	local eye, seen = camera.CFrame, self.Seen
+	local from = `{state.View} {state.Resets}`
+	local last = seen[#seen]
+	if last ~= nil then
+		local step = last.Eye:ToObjectSpace(eye)
+		local _, turned = step:ToAxisAngle()
+		if from ~= self.SeenFrom or step.Position.Magnitude > CUT_PACE * dt + 0.05 or math.abs(turned) > CUT_TURN * dt + 0.02 then
+			table.clear(seen)
+			last = nil
+		end
+	end
+	self.SeenFrom = from
+	local now = if last ~= nil then last.At + dt else 0
+	table.insert(seen, { At = now, Eye = eye })
+	local opened = now - SHUTTER
+	while #seen > 2 and seen[2].At <= opened do
+		table.remove(seen, 1)
+	end
+
+	-- Between the two glimpses around that moment. Just after a cut there is less to look back on.
+	local was = seen[1].Eye
+	if #seen > 1 and seen[1].At < opened then
+		was = was:Lerp(seen[2].Eye, (opened - seen[1].At) / (seen[2].At - seen[1].At))
+	end
+	local back = was:ToObjectSpace(eye)
+	-- Just after a cut the way back is still growing.
+	local follow = if now > SHUTTER then 1 - math.exp(-dt / SETTLE) else 1
+	local went = self.Went:Lerp(back.Position, follow)
+	local swing = self.Swung:Lerp(Turn(back), follow)
+	self.Went, self.Swung = went, swing
+	local moves = went.Magnitude > 0.004 or swing.Magnitude > 0.0004
+	Enable(self.LowShutter, moves)
+	Enable(self.Shutter, moves)
+	if not moves then
+		return
+	end
+	local seat = frame:ToObjectSpace(eye)
+	for _, pass in { self.LowShutter, self.Shutter } do
+		pass:SetMaterialParameter("back", went)
+		pass:SetMaterialParameter("swing", swing)
+		pass:SetMaterialParameter("seat", seat.Position)
+		pass:SetMaterialParameter("facing", Turn(seat))
+		pass:SetMaterialParameter("ground", if pass == self.LowShutter then 1 else 0)
+	end
+end
+
+-- Hands the rain and the hollows where the eye is and how fast it goes.
+local function DrawAir(self: Weather, state: CarState, frame: CFrame, seconds: number, dt: number)
+	local camera = workspace.CurrentCamera :: Camera?
+	Enable(self.Air, camera ~= nil)
+	Enable(self.Hollow, camera ~= nil)
+	if camera == nil then
+		return
+	end
+	local eye, turn = camera.CFrame.Position, Turn(camera.CFrame)
+	local clock = seconds % 900
+	local past = RAIN - state.Velocity
+	local pace = past.Magnitude
+	self.Fallen = (self.Fallen + pace * dt) % 4000
+
+	local air = self.Air
+	air:SetMaterialParameter("eye", eye)
+	air:SetMaterialParameter("turn", turn)
+	air:SetMaterialParameter("axis", past / pace)
+	air:SetMaterialParameter("fallen", self.Fallen)
+	air:SetMaterialParameter("streak", math.clamp(pace * STREAK, 0.06, 0.16))
+	local nearest = if state.View == "Cockpit" then 1.7 else 0.5
+	air:SetMaterialParameter("nearest", nearest)
+
+	-- Mist gathers at the lowest place of the road near by.
+	local low = math.huge
+	for ahead = -60, 180, 30 do
+		low = math.min(low, Path.Point(state.Along + ahead, 0).Y)
+	end
+	self.Low = if self.Low == math.huge then low else self.Low + (low - self.Low) * math.min(dt * 0.6, 1)
+	local hollow = self.Hollow
+	hollow:SetMaterialParameter("eye", eye)
+	hollow:SetMaterialParameter("turn", turn)
+	hollow:SetMaterialParameter("clock", clock)
+	hollow:SetMaterialParameter("low", self.Low)
+	hollow:SetMaterialParameter("nearest", nearest)
+	local from, look = frame.Position - eye, frame.LookVector
+	hollow:SetMaterialParameter("car", Vector3.new(from.X, from.Z, math.atan2(-look.X, -look.Z)))
+	hollow:SetMaterialParameter("rings", math.clamp((RINGS_GONE - state.Velocity.Magnitude) / (RINGS_GONE - RINGS_BLUR), 0, 1))
+end
+
+-- Once a tick: what stands in the world.
+function Weather.Step(self: Weather, state: CarState, dt: number)
+	if state.Resets ~= self.Resets then
+		self.Resets = state.Resets
+		self.Lean = 0
+		self.Low = math.huge
+		self.Tyres:Reset()
+	end
+	self.Rig.CFrame = state.Frame
+	self.Watch.CFrame = CFrame.new(state.Seconds, 0, 0)
+	self.Tyres:Step(state, dt)
+end
+
+-- Once a frame, after the camera: what is drawn over the picture, in time with the car as that frame shows it.
+function Weather.Draw(self: Weather, state: CarState, dt: number)
+	local seconds = self.Watch:GetRenderCFrame().X
+	local frame = self.Rig:GetRenderCFrame()
+	DrawGlass(self, state, frame, seconds, dt)
+	DrawShutter(self, state, frame, dt)
+	DrawAir(self, state, frame, seconds, dt)
+end
+
+return Weather

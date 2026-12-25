@@ -1,6 +1,7 @@
 // The night fair particle scene: the four flipbook fox bays, the effect stalls,
 // the beam and trail, and the firefly grid, simulated by the particle step.
 
+#include <engine/assets/Packaged.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Paths.hpp>
@@ -21,9 +22,10 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -57,35 +59,31 @@ namespace {
 		}
 	};
 
-	constexpr std::string_view FOX_TEXTURE = "effects/fox_dance.atex";
+	constexpr std::string_view BACKFLIP = "demoassets/particles/fox_backflip.atex";
+	constexpr std::string_view JUMP = "demoassets/particles/fox_jump.atex";
 
-	// The packaged atlas, read the way the client reads it.
-	engine::assets::TextureData ReadFoxAtlas() {
-		const std::filesystem::path path = engine::core::Paths::Assets() / "examples" / FOX_TEXTURE;
-		std::ifstream input(path, std::ios::binary | std::ios::ate);
-		REQUIRE(input.good());
-		std::vector<std::byte> bytes(static_cast<size_t>(input.tellg()));
-		input.seekg(0);
-		input.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-		REQUIRE(input.good());
+	// A shipped sheet, read from where the client reads it.
+	engine::assets::TextureData ReadSheet(std::string_view texture) {
+		const auto bytes = engine::assets::ReadPackaged(engine::assets::PackagedRoot(), texture);
+		REQUIRE(bytes.has_value());
 
-		engine::assets::TextureData atlas;
-		engine::core::ByteReader reader(bytes);
-		REQUIRE(engine::assets::Texture::Read(reader, atlas));
-		return atlas;
+		engine::assets::TextureData sheet;
+		engine::core::ByteReader reader(*bytes);
+		REQUIRE(engine::assets::Texture::Read(reader, sheet));
+		return sheet;
 	}
 
-	// Records the atlas facts into the world, which is what a client does when
+	// Records a sheet's facts into the world, which is what a client does when
 	// the texture arrives and what the scene's flipbook check waits for.
-	void RecordFoxAtlas(Store &store, const engine::assets::TextureData &atlas) {
+	void RecordSheet(Store &store, std::string_view texture, const engine::assets::TextureData &sheet) {
 		REQUIRE(
 			engine::scene::RecordTexture(
 				store,
-				Name(FOX_TEXTURE),
-				{.Side = atlas.FlipbookSide,
-				 .Frames = atlas.FlipbookFrames,
-				 .FrameRate = atlas.FlipbookFrameRate,
-				 .FrameDurations = atlas.FlipbookFrameDurations,
+				Name(texture),
+				{.Side = sheet.FlipbookSide,
+				 .Frames = sheet.FlipbookFrames,
+				 .FrameRate = sheet.FlipbookFrameRate,
+				 .FrameDurations = sheet.FlipbookFrameDurations,
 				 .CumulativeEnds = {}}
 			)
 		);
@@ -111,55 +109,62 @@ namespace {
 		}
 
 		// The emitter a named fox bay carries, wherever under the bay it hangs.
-		const ParticleEmitter &Fox(std::string_view bay) {
+		Entity Fox(std::string_view bay) {
 			const Entity host = InScene(World, bay);
 			INFO(bay);
 			REQUIRE(host != engine::ecs::NULL_ENTITY);
 			const Entity found = World.FindFirstChild(host, std::string(bay) + "Foxes", true);
 			REQUIRE(found != engine::ecs::NULL_ENTITY);
-			const auto *emitter = World.Get<ParticleEmitter>(found);
-			REQUIRE(emitter != nullptr);
-			return *emitter;
+			return found;
 		}
 	};
 }
 
-// The packaged atlas resolves without a CDN, every fox bay plays its flipbook
-// mode from it, and once simulated as a client does, every stall, the beam,
-// the trail and the firefly grid emit with the scene's Heartbeat checks of the
-// recorded atlas facts passing.
+// The shipped sheets resolve without a content source, every fox bay plays its flipbook
+// mode from one of them and shows no clear cell, and once simulated as a client does,
+// every stall, the beam, the trail and the firefly grid emit with the scene's Heartbeat
+// checks of the recorded sheets passing.
 TEST_CASE(
-	"the night fair plays every flipbook mode and every emitter from one atlas",
+	"the night fair plays every flipbook mode and every emitter from two sheets",
 	"[examples][scene][particles]"
 ) {
 	const StagedAssets assets;
-	const engine::assets::TextureData atlas = ReadFoxAtlas();
-	CHECK(atlas.IsFlipbook());
-	CHECK(atlas.FlipbookSide == 8);
-	CHECK(atlas.FlipbookFrames == 64);
-	CHECK(atlas.FlipbookFrameRate == Approx(24.0f).margin(0.1f));
+	const engine::assets::TextureData backflip = ReadSheet(BACKFLIP);
+	const engine::assets::TextureData jump = ReadSheet(JUMP);
+	for (const auto *sheet : {&backflip, &jump}) {
+		CHECK(sheet->FlipbookSide == 8);
+		CHECK(sheet->FlipbookFrameRate == Approx(24.0f).margin(0.1f));
+	}
+	CHECK(backflip.FlipbookFrames == 48);
+	CHECK(jump.FlipbookFrames == 59);
 
 	Fair fair;
 	Store &world = fair.World;
 	struct Bay {
 		const char *Name;
+		std::string_view Texture;
+		uint32_t Frames;
 		FlipbookMode Mode;
 		bool RandomStart;
 	};
-	for (const Bay bay : {
-			 Bay{"OneShot", FlipbookMode::OneShot, false},
-			 Bay{"Loop", FlipbookMode::Loop, true},
-			 Bay{"PingPong", FlipbookMode::PingPong, true},
-			 Bay{"Random", FlipbookMode::Random, false},
-		 }) {
+	const std::array bays{
+		Bay{"OneShot", BACKFLIP, 48, FlipbookMode::OneShot, false},
+		Bay{"Loop", BACKFLIP, 48, FlipbookMode::Loop, true},
+		Bay{"PingPong", JUMP, 59, FlipbookMode::PingPong, true},
+		Bay{"Random", JUMP, 59, FlipbookMode::Random, false},
+	};
+	for (const Bay &bay : bays) {
 		INFO(bay.Name);
-		const ParticleEmitter &fox = fair.Fox(bay.Name);
-		CHECK(fox.Texture == Name(FOX_TEXTURE));
+		const auto *settings = world.Get<ParticleEmitter>(fair.Fox(bay.Name));
+		REQUIRE(settings != nullptr);
+		const ParticleEmitter &fox = *settings;
+		CHECK(fox.Texture == Name(bay.Texture));
 		CHECK(fox.Flipbook == FlipbookLayout::Grid8x8);
 		CHECK(fox.FlipbookPlayback == bay.Mode);
 		CHECK(fox.FlipbookStartRandom == bay.RandomStart);
-		// Zero adopts the baked count rather than a second copy of it.
+		// Zero adopts the baked count and speed rather than a second copy of them.
 		CHECK(fox.FlipbookFrames == 0);
+		CHECK(fox.FlipbookFramerate.Maximum == 0.0f);
 	}
 
 	// The OneShot fox hangs off an Attachment, the resolve beams and trails share.
@@ -218,7 +223,8 @@ TEST_CASE(
 
 	// Simulate as a client does: resolve attachments, refresh emitters, step.
 	// Every emitter claims a block and particles come alive.
-	RecordFoxAtlas(world, atlas);
+	RecordSheet(world, BACKFLIP, backflip);
+	RecordSheet(world, JUMP, jump);
 	engine::effects::InstallParticles(world, static_cast<uint32_t>(fireflies + 64) * 16);
 	engine::effects::ParticleStatistics statistics;
 	for (int tick = 0; tick < 60; ++tick) {
@@ -227,6 +233,17 @@ TEST_CASE(
 		engine::scene::ResolveAttachments(world);
 		(void)engine::effects::RefreshEmitters(world);
 		statistics = engine::effects::StepParticles(world, 1.0f / 60.0f);
+
+		const auto *particles = world.Resource<engine::effects::ParticleSystem>();
+		for (const Bay &bay : bays) {
+			INFO(bay.Name);
+			const uint32_t slot = world.Get<engine::effects::EmitterSlot>(fair.Fox(bay.Name))->Index;
+			REQUIRE(slot != engine::effects::NO_SLOT);
+			const uint32_t first = particles->Blocks[slot].First;
+			REQUIRE(particles->RuntimeStates[slot].Live > 0);
+			for (uint32_t row = first; row < first + particles->RuntimeStates[slot].Live; ++row)
+				CHECK((particles->Instances[row].RotationAndCell >> 16) < bay.Frames);
+		}
 	}
 	INFO(fair.Runtime->LastError());
 	CHECK(fair.Runtime->LastError().empty());

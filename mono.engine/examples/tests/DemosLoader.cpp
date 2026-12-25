@@ -1,6 +1,5 @@
 #include <engine/core/Paths.hpp>
 #include <engine/examples/DemosLoader.hpp>
-#include <engine/examples/PackagedAssets.hpp>
 #include <engine/script/Language.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -22,7 +21,6 @@ namespace {
 			std::filesystem::remove_all(Root);
 			std::filesystem::create_directories(Root / "scripts" / "nested");
 			std::filesystem::create_directories(Root / "worlds");
-			std::filesystem::create_directories(Root / "effects");
 			std::ofstream(Root / "scripts" / "Zeta.luau") << "return true\n";
 			std::ofstream(Root / "scripts" / "Alpha.luau") << "return true\n";
 			std::ofstream(Root / "scripts" / "Alpha.js") << "true;\n";
@@ -33,25 +31,12 @@ namespace {
 			std::ofstream(Root / "scripts" / "notes.txt") << "not a demo\n";
 			std::ofstream(Root / "scripts" / "nested" / "Hidden.luau") << "return true\n";
 			std::ofstream(Root / "worlds" / "Arena.aworld") << "<World />\n";
-			std::ofstream(Root / "effects" / "fox.atex") << "texture";
-			std::ofstream(Root / "effects" / "rock.amesh") << "mesh";
-			std::ofstream(Root / "effects" / "notes.txt") << "not packaged content";
 		}
 
 		~Fixture() {
 			std::filesystem::remove_all(Root);
 		}
 	};
-}
-
-TEST_CASE("packaged asset discovery returns staged baked assets by relative name", "[examples][demos]") {
-	const Fixture fixture;
-	const std::vector<engine::examples::PackagedAsset> assets =
-		engine::examples::PackagedAssets(fixture.Root);
-	REQUIRE(assets.size() == 2);
-	CHECK(assets[0].Name == "effects/fox.atex");
-	CHECK(assets[1].Name == "effects/rock.amesh");
-	CHECK(assets[0].Path == fixture.Root / "effects" / "fox.atex");
 }
 
 TEST_CASE("demo loader lists scripts and worlds by kind", "[examples][demos]") {
@@ -142,8 +127,8 @@ TEST_CASE("demo loader marks exactly the listed scripts as games", "[examples][d
 	std::ofstream(fixture.Root / "worlds" / "Rally.aworld") << "<World />\n";
 	CHECK(games() == std::vector<std::string>{"Island.luau", "Rally.luau", "Tuft.luau"});
 
-	std::ofstream(fixture.Root / "scripts" / "Derelict.luau") << "return true\n";
-	CHECK(games() == std::vector<std::string>{"Derelict.luau", "Island.luau", "Rally.luau", "Tuft.luau"});
+	std::ofstream(fixture.Root / "scripts" / "Space Demo.luau") << "return true\n";
+	CHECK(games() == std::vector<std::string>{"Island.luau", "Rally.luau", "Space Demo.luau", "Tuft.luau"});
 }
 
 TEST_CASE("staged demo tree contains script and authored world demos", "[examples][demos]") {

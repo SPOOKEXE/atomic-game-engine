@@ -49,7 +49,7 @@ local beds: { [string]: Sound } = {}
 local function sound(name: string, file: string, speed: number): Sound
 	local made = Instance.new("Sound")
 	made.Name = "Derelict" .. name
-	made.SoundId = "audio/" .. file
+	made.SoundId = "demoassets/tornado/" .. file
 	made.PlaybackSpeed = speed
 	made.Looped = true
 	made.Volume = 0
@@ -58,12 +58,12 @@ local function sound(name: string, file: string, speed: number): Sound
 end
 
 function Score.Build()
-	beds.Hum = sound("Hum", "tornado-circulation.wav", 0.7)
-	beds.Air = sound("Air", "tornado-wind.wav", 0.5)
-	beds.Creak = sound("Creak", "tornado-debris.wav", 0.35)
-	beds.Breath = sound("Breath", "tornado-wind.wav", 1.25)
-	beds.Thud = sound("Thud", "tornado-circulation.wav", 0.35)
-	beds.Click = sound("Click", "tornado-debris.wav", 3)
+	beds.Hum = sound("Hum", "circulation.wav", 0.7)
+	beds.Air = sound("Air", "wind.wav", 0.5)
+	beds.Creak = sound("Creak", "debris.wav", 0.35)
+	beds.Breath = sound("Breath", "wind.wav", 1.25)
+	beds.Thud = sound("Thud", "circulation.wav", 0.35)
+	beds.Click = sound("Click", "debris.wav", 3)
 	for _, bed in beds do
 		bed:Play()
 	end

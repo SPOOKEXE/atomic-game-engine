@@ -420,7 +420,6 @@ namespace client {
 		// pass - the two constraints that decide where this can go at all.
 		void PumpContent();
 		void RefreshContentBindings();
-		void LoadPackagedExampleTextures(ContentSession &content);
 		void PumpContent(ContentSession &content, std::span<const engine::world::WorldId> worlds);
 		void RefreshImageGraphs(ContentSession &, std::span<const engine::world::WorldId>);
 
@@ -1277,15 +1276,6 @@ namespace client {
 		// One admitted content route and its demand state move together at handoff.
 		// Relay outlives the delivery client that borrows it.
 		struct ContentSession {
-			// One texture shipped with an example rather than fetched from a content source.
-			// Pixels are read from Path each time a new owner needs them, so an idle
-			// client keeps no CPU copy after upload.
-			struct PackagedTexture {
-				// Content name scripts use to request the texture.
-				engine::core::Name Name;
-				// Staged `.atex` file holding the texture.
-				std::string Path;
-			};
 			std::unique_ptr<ContentLink> Relay;
 			std::unique_ptr<engine::delivery::AssetClient> Client;
 			// Whether `Client` has no source and reads only shipped assets. What waits
@@ -1346,9 +1336,6 @@ namespace client {
 			std::vector<engine::core::Name> Owners;
 			// The streaming cells of each world that has them, by world index.
 			std::unordered_map<uint32_t, std::unique_ptr<CellView>> Cells;
-			std::vector<PackagedTexture> PackagedTextures;
-			std::unordered_set<uint32_t> PackagedOwners;
-			bool PackagedExamplesLoaded = false;
 			bool Requested = false;
 			bool Reported = false;
 		};
@@ -1370,8 +1357,6 @@ namespace client {
 		// must never resample on the callback thread, and a buffer converted
 		// per voice would do it once per part playing a footstep.
 		SoundCatalogue Audible;
-		// Pending files are consumed once, when a world first names the sound.
-		PackagedSounds PackagedAudio;
 
 		// The voices standing in for each world's `Sound` rows, one stage per
 		// world. Node ids are minted per mixer and an entity is only unique

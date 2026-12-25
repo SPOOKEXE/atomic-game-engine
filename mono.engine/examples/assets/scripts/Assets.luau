@@ -40,8 +40,8 @@
 --     cdn --publish content --store store --signing-key HEX
 --     client --cdn dir:store --publisher-key PUBLIC --script Assets.luau
 --
--- With no `--cdn` every content bay falls back to a built-in and says so in the
--- log, which is a scene worth looking at rather than an empty floor.
+-- With no `--cdn` every bay but the video falls back to a built-in and says so in
+-- the log, which is a scene worth looking at rather than an empty floor.
 
 local RunService = game:GetService("RunService")
 
@@ -277,7 +277,7 @@ local video = Instance.new("VideoFrame")
 video.Name = "Showpiece"
 video.Size = UDim2.new(1, 0, 1, 0)
 video.BackgroundColor3 = Color3.new(0, 0, 0)
-video.Video = "video/test-card.mpg"
+video.Video = "demoassets/video/test-card.mpg"
 video.Looped = true
 video.Volume = 0.2
 video.Parent = videoSurface

@@ -910,13 +910,26 @@ namespace studio {
 		static engine::scene::FlipbookFacts Flipbook(Editor &editor, engine::world::WorldId world) {
 			engine::scene::FlipbookFacts facts;
 			editor.Universe->Enter(world, [&](const engine::ecs::Store &store) {
-				facts = engine::scene::FlipbookOf(store, engine::core::Name("effects/fox_dance.atex"));
+				facts = engine::scene::FlipbookOf(store, engine::core::Name(SHIPPED_FLIPBOOK));
 			});
 			return facts;
 		}
 
-		static bool HasPackagedFlipbook(Editor &editor) {
-			return editor.Renderer.TextureHandle(engine::core::Name("effects/fox_dance.atex")) != nullptr;
+		static constexpr std::string_view SHIPPED_FLIPBOOK = "demoassets/particles/fox_backflip.atex";
+
+		// Names the shipped flipbook in the active world, and answers whether it
+		// arrived with no content source.
+		static bool LoadShippedFlipbook(Editor &editor) {
+			const engine::core::Name texture(SHIPPED_FLIPBOOK);
+			editor.Universe->Enter(editor.Active, [&](engine::ecs::Store &store) {
+				const Entity emitter = store.CreateInstance(
+					engine::ecs::Classes::Find(engine::core::Name("ParticleEmitter")), "Foxes"
+				);
+				REQUIRE(store.SetProperty(emitter, engine::core::Name("Texture"), &texture, sizeof(texture)));
+			});
+			for (int frame = 0; frame < 8 && editor.Renderer.TextureHandle(texture) == nullptr; ++frame)
+				editor.PumpContent(1.0 / 60.0);
+			return editor.Renderer.TextureHandle(texture) != nullptr;
 		}
 
 		static void Show(Editor &editor, engine::world::WorldId world) {
@@ -3495,7 +3508,7 @@ TEST_CASE(
 	studio::SetConfigRoot(scratch.Root);
 	studio::Editor editor;
 	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
-	CHECK(studio::ViewportCameraProbe::HasPackagedFlipbook(editor));
+	REQUIRE(studio::ViewportCameraProbe::LoadShippedFlipbook(editor));
 
 	const engine::scene::FlipbookFacts author = studio::ViewportCameraProbe::Flipbook(editor, editor.Active);
 	CHECK(author.Side == 8);

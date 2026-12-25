@@ -387,9 +387,9 @@ namespace engine::effects {
 		// **Not Roblox's, and a real GIF is why it exists.** Roblox's flipbooks
 		// are authored sheets that fill their grid, so the cell count and the
 		// frame count are the same number there. A GIF has whatever number of
-		// frames the animation has - `fox_dance.gif` has 24 - and the grid is the
+		// frames the animation has - `fox_backflip.gif` has 48 - and the grid is the
 		// next square power of two that fits, which is 8x8. Playing all 64 cells
-		// would spend five eighths of every particle's life showing nothing, and
+		// would spend a quarter of every particle's life showing nothing, and
 		// the symptom is an effect that flashes on and vanishes rather than one
 		// that animates.
 		//

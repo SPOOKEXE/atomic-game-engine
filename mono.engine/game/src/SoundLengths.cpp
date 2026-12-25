@@ -4,15 +4,11 @@
 #include <engine/audio/Duration.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Name.hpp>
-#include <engine/core/Paths.hpp>
 #include <engine/game/SoundLengths.hpp>
 #include <engine/scene/Sounds.hpp>
 
-#include <fstream>
-#include <iterator>
 #include <optional>
 #include <span>
-#include <system_error>
 #include <vector>
 
 namespace engine::game {
@@ -40,28 +36,6 @@ namespace engine::game {
 				continue;
 			}
 			added += AddSoundLength(into, name, *bytes) ? 1 : 0;
-		}
-		return added;
-	}
-
-	std::filesystem::path PackagedAudioDirectory() {
-		std::error_code error;
-		const std::filesystem::path packaged = core::Paths::Assets() / "audio";
-		if (std::filesystem::is_directory(packaged, error)) return packaged;
-		const std::filesystem::path staged = core::Paths::Base().parent_path() / "assets" / "audio";
-		return std::filesystem::is_directory(staged, error) ? staged : packaged;
-	}
-
-	size_t AddPackagedSoundLengths(scene::SoundLengths &into, const std::filesystem::path &directory) {
-		size_t added = 0;
-		std::error_code error;
-		for (std::filesystem::directory_iterator entry(directory, error), end; !error && entry != end;
-			 entry.increment(error)) {
-			if (!entry->is_regular_file(error) || entry->path().extension() != ".wav") continue;
-			std::ifstream input(entry->path(), std::ios::binary);
-			const std::vector<char> read{std::istreambuf_iterator<char>(input), {}};
-			const core::Name name("audio/" + entry->path().filename().generic_string());
-			added += AddSoundLength(into, name, std::as_bytes(std::span(read))) ? 1 : 0;
 		}
 		return added;
 	}

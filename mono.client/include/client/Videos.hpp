@@ -12,8 +12,7 @@
 //
 // - `VideoCatalogue` is what arrived, by the manifest's name.
 // - `VideoWorker` is where files are opened and pictures decoded.
-// - `VideoLibrary` is those two and the files staged beside the program, which
-//   is what a program holds one of.
+// - `VideoLibrary` is those two together, which is what a program holds one of.
 // - `VideoStage` is what is playing in one world: a clock, one picture and one
 //   voice per `VideoFrame`.
 //
@@ -38,7 +37,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -212,10 +210,6 @@ namespace client {
 			Inline = true;
 		}
 
-		// Finds the `.mpg` files staged beside the program. Each answers to
-		// `video/<file name>`.
-		void IndexPackaged();
-
 		// Opens a file. It is in the catalogue after a later `Pump`, or at once
 		// when decoding inline.
 		//
@@ -239,9 +233,6 @@ namespace client {
 		// @since v0.28
 		std::vector<engine::core::Name> TakeReleased();
 
-		// Opens the packaged files a world names and no world named before.
-		void OpenNamed(engine::ecs::Store &store, const engine::audio::AudioFormat &format);
-
 		// Moves what finished opening into the catalogue, and says why when a
 		// file was refused.
 		void Pump();
@@ -256,11 +247,6 @@ namespace client {
 		}
 
 	  private:
-		struct PackagedFile {
-			std::filesystem::path Path;
-			bool Opened = false;
-		};
-
 		void Add(OpenedVideo opened);
 		void Open(
 			engine::core::Name name,
@@ -271,7 +257,6 @@ namespace client {
 
 		VideoCatalogue Opened;
 		VideoWorker Decoding;
-		std::unordered_map<uint32_t, PackagedFile> Packaged;
 		std::vector<engine::core::Name> Released;
 		bool Inline = false;
 	};

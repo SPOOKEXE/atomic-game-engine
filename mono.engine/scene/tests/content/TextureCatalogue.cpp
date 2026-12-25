@@ -3,9 +3,8 @@
 // **The failure this exists to prevent is silent and looks like nothing.** A
 // flipbook whose frame count nobody carried plays some prefix of its animation
 // and stops - which is indistinguishable, on screen, from a shorter animation.
-// `fox_dance.gif` has forty-eight frames and the scene that used it said
-// twenty-four, so half the dance never played and no test, log line or warning
-// said a word.
+// A sheet of forty-eight frames in a scene that says twenty-four never plays its
+// second half, and no log line or warning says a word.
 //
 // So what is pinned here is the shape that makes the number travel: a texture
 // is read once, its facts land in the world, and anything asking gets the same
@@ -51,7 +50,7 @@ namespace {
 
 TEST_CASE("a recorded texture reads back", "[scene][texturecatalogue]") {
 	Store store = Fresh("texturecatalogue");
-	const Name texture("effects/fox_dance.atex");
+	const Name texture("demoassets/particles/fox_backflip.atex");
 
 	REQUIRE(RecordTexture(store, texture, Fox()));
 
@@ -164,7 +163,7 @@ TEST_CASE("the reader never creates the resource", "[scene][texturecatalogue]") 
 	Store store = Fresh("texturecatalogue.readonly");
 
 	CHECK(store.Resource<TextureCatalogue>() == nullptr);
-	CHECK_FALSE(FlipbookOf(store, Name("effects/fox_dance.atex")).IsFlipbook());
+	CHECK_FALSE(FlipbookOf(store, Name("demoassets/particles/fox_backflip.atex")).IsFlipbook());
 	CHECK(store.Resource<TextureCatalogue>() == nullptr);
 
 	// The mutable accessor is the one that creates it.
@@ -178,7 +177,7 @@ TEST_CASE("re-recording a texture replaces what was there", "[scene][texturecata
 	// catalogue that refused the second one would keep answering with the sheet
 	// that is no longer drawn.
 	Store store = Fresh("texturecatalogue.replace");
-	const Name texture("effects/fox_dance.atex");
+	const Name texture("demoassets/particles/fox_backflip.atex");
 
 	REQUIRE(RecordTexture(store, texture, Fox()));
 	REQUIRE(RecordTexture(
@@ -208,7 +207,7 @@ TEST_CASE("the catalogue is derived and does not persist", "[scene][texturecatal
 	// with nothing on disk. A world reloaded with no content attached honestly
 	// knows nothing, which is the answer it also gives before content arrives.
 	Store store = Fresh("texturecatalogue.derived");
-	REQUIRE(RecordTexture(store, Name("effects/fox_dance.atex"), Fox()));
+	REQUIRE(RecordTexture(store, Name("demoassets/particles/fox_backflip.atex"), Fox()));
 
 	TextureCatalogue copy = TexturesOf(store);
 	REQUIRE(copy.Flipbooks.size() == 1);
@@ -216,5 +215,5 @@ TEST_CASE("the catalogue is derived and does not persist", "[scene][texturecatal
 	// What the registered reader does to a fresh instance.
 	copy.Flipbooks.clear();
 	copy.Revision = 0;
-	CHECK(copy.Find(Name("effects/fox_dance.atex")).Side == 0);
+	CHECK(copy.Find(Name("demoassets/particles/fox_backflip.atex")).Side == 0);
 }

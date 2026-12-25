@@ -1,5 +1,5 @@
 --!strict
--- What the parts of the Derelict film agree on. `Derelict.luau` says who does what.
+-- What the parts of the Derelict film agree on. `Space Demo.luau` says who does what.
 --
 -- Every library of the film is a folder with an `init.luau` that returns the table named
 -- here, so `require(script.DerelictSetExterior)` answers a `SetModule`. A library reads

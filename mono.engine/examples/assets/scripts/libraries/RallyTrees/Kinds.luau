@@ -1,0 +1,193 @@
+--!strict
+-- Every individual that grows along the road: its meshes at three levels, and how the renderer treats it.
+
+local Broadleaves = require(script.Parent.Broadleaves)
+local Conifers = require(script.Parent.Conifers)
+local Deadwood = require(script.Parent.Deadwood)
+local Weave = require(script.Parent.Weave)
+
+local Kinds = {}
+
+export type Kind = {
+	Name: string,
+	Make: (level: number) -> Weave.Weave,
+	Trunk: number, -- radius of what a car would hit, 0 for what it may drive over
+	Glow: number, -- light that passes through a leaf
+	Shade: number, -- how much light its crown takes from what is below
+	-- The share of the rays' light it stops, as the scale of the unseen plant that does it for it. Nothing for dead wood.
+	Heft: number?,
+	-- Metres at which the two coarser levels begin, for a lens of 70 degrees and a picture of 1440 lines.
+	Levels: { number },
+	Steps: { number }?, -- what `Make` is asked for, finest first; `STEPS` if not given
+	Near: boolean?, -- whether one that the car passes is a finer mesh still, `Make`'s level 0
+	Ends: number?,
+	Flat: boolean, -- whether far ones are pictures; the engine has room for 16 kinds in all
+}
+
+-- Both for a lens of 70 degrees, as the levels are. A narrower lens moves them out: real metres are these times
+-- tan(35) / tan(half the lens), so pictures begin at 213 m for a lens of 43 and at 145 m for one of 60. A tree is no taller
+-- there than the 64 pixels of its picture, and more than half of it is haze.
+local FLAT_FROM = 120
+local GONE_FROM = 480
+
+-- The engine brings levels nearer in a picture of fewer lines: to half of these metres at 720 and, as the demo draws half
+-- the lines and has them scaled up, at 1080 too. So a lens of 60 there sees the finest needles up to 20 m and the
+-- coarsest from 45 m on. `FLAT_FROM` and `GONE_FROM` do not move.
+local TALL = { 36, 75 }
+local SMALL = { 32, 60 }
+local LOW = { 32, 60 }
+-- `Make` can also draw a level 0. Only leaves need it, where one can see their shape: closer than `NEAR`, which is as
+-- the levels are. With rays its place is taken by the empty mesh that keeps a kind from them.
+local NEAR = 20
+local STEPS = { 1, 2, 3 }
+local DEAD_STEPS = { 0, 1, 3 }
+
+-- To the rays each kind in a square of 64 metres is two boxes of haze, whether it is drawn or not. Twenty kinds made
+-- 11,000 of them, and a mirror ray off the road went through 19. So the kinds themselves are nothing to the rays, and
+-- one that no camera ever draws stands beside every tree for them all: with rays the engine leaves `CrownShade` out, and
+-- the wood would be as light inside as a field.
+Kinds.Unseen = "RallyShade"
+
+local function Spruce(name: string, seed: number, heft: number, shape: Conifers.Spruce, levels: { number }?): Kind
+	return {
+		Name = name,
+		Flat = true,
+		Heft = heft,
+		Trunk = if shape.Height > 7 then 0.02 + shape.Height * 0.008 else 0,
+		Glow = 0.12,
+		Shade = 0.45,
+		Levels = levels or TALL,
+		Make = function(level)
+			return Conifers.Spruce(seed, shape, level)
+		end,
+	}
+end
+
+local function Pine(name: string, seed: number, heft: number, height: number): Kind
+	return {
+		Name = name,
+		Flat = true,
+		Heft = heft,
+		Trunk = height * 0.0094,
+		Glow = 0.15,
+		Shade = 0.35,
+		Levels = TALL,
+		Make = function(level)
+			return Conifers.Pine(seed, height, level)
+		end,
+	}
+end
+
+local function Leafy(name: string, seed: number, heft: number, kind: Broadleaves.Kind): Kind
+	return {
+		Name = name,
+		Flat = true,
+		Heft = heft,
+		Trunk = if kind.Height > 5 then kind.Thick else 0,
+		Glow = 0.5,
+		Shade = 0.3,
+		-- The tallest birches keep further back than a leaf can be told apart.
+		Near = not kind.Sprays and kind.Height < 16,
+		Levels = if kind.Height > 8 then TALL else SMALL,
+		Make = function(level)
+			return Broadleaves.Tree(seed, kind, level)
+		end,
+	}
+end
+
+-- Lower than a man can reach, so it ends in the haze before it would need a picture.
+local shoot = Leafy("Shoot1", 23, 0.32, Broadleaves.YoungBirch(3.2, 0.4))
+shoot.Flat = false
+shoot.Ends = 200
+
+Kinds.All = {
+	-- Only the first is green to the ground. The others grew among trees: bare below, with dead twigs.
+	Spruce("Edge1", 3, 1.22, { Height = 21, Foot = 0.7, Bare = 1, Spread = 3, Full = 1, Hang = 1 }),
+	Spruce("Edge2", 29, 0.89, { Height = 18, Foot = 6.2, Bare = 0.7, Spread = 2.6, Full = 1.05, Hang = 0.8, Ragged = 0.3 }),
+	Spruce("Deep1", 5, 0.96, { Height = 23, Foot = 7.5, Bare = 0.8, Spread = 2.3, Full = 1, Hang = 1, Ragged = 0.15 }),
+	Spruce("Deep2", 37, 0.92, { Height = 19.5, Foot = 5.5, Bare = 0.6, Spread = 2.1, Full = 0.95, Hang = 1.1, Blunt = 0.45, Ragged = 0.25 }),
+	Spruce("Deep3", 43, 0.98, { Height = 25, Foot = 10, Bare = 1.2, Spread = 2.5, Full = 1, Hang = 0.9, Ragged = 0.5, Crook = 1.1 }),
+	Spruce("Deep4", 31, 1.06, { Height = 21, Foot = 6.5, Bare = 0.9, Spread = 2.6, Full = 0.95, Hang = 1.05, Ragged = 0.4, Snapped = 0.84 }),
+	Pine("Pine1", 7, 0.93, 19),
+	Pine("Pine2", 47, 1, 22),
+	Leafy("Birch1", 11, 0.87, Broadleaves.Birch(15, 0.22)),
+	Leafy("Birch2", 53, 0.81, Broadleaves.Birch(12.5, 0.5)),
+	Leafy("Birch3", 59, 0.97, Broadleaves.Birch(16.5, 0.72)),
+	Leafy("Aspen1", 17, 0.69, Broadleaves.Aspen(9.5, 0.8)),
+	Leafy("Rowan1", 13, 0.59, Broadleaves.Rowan(6.2, 0.45)),
+	Leafy("Rowan2", 61, 0.66, Broadleaves.Rowan(7.5, 0.75)),
+	Spruce("Young1", 19, 0.36, { Height = 3.4, Foot = 0.1, Bare = 1, Spread = 1.05, Full = 1.1, Hang = 0.5 }, LOW),
+	Spruce("Young2", 67, 0.56, { Height = 6.2, Foot = 0.12, Bare = 1, Spread = 1.5, Full = 1.05, Hang = 0.6 }, SMALL),
+	shoot,
+	{
+		Name = "Snag1", Flat = false, Trunk = 0.15, Glow = 0, Shade = 0, Levels = { 11, 30 }, Steps = DEAD_STEPS,
+		Make = function(level) return Deadwood.Snag(71, 11, level) end,
+	},
+	{
+		Name = "Snag2", Flat = false, Trunk = 0.12, Glow = 0, Shade = 0, Levels = { 11, 30 }, Steps = DEAD_STEPS,
+		Make = function(level) return Deadwood.Snag(73, 7.5, level) end,
+	},
+	{
+		Name = "Log1", Flat = false, Trunk = 0, Glow = 0, Shade = 0, Levels = { 10, 30 }, Steps = DEAD_STEPS, Ends = 90,
+		Make = function(level) return Deadwood.Log(79, 5.2, 0.17, level) end,
+	},
+	{
+		Name = "Stump1", Flat = false, Trunk = 0, Glow = 0, Shade = 0, Levels = { 8, 24 }, Steps = DEAD_STEPS, Ends = 70,
+		Make = function(level) return Deadwood.Stump(83, 0.21, level) end,
+	},
+} :: { Kind }
+
+-- Makes the species and their meshes under `parent`, for a day with rays or without. Answers each kind by name.
+function Kinds.Build(parent: Instance, traced: boolean): { [string]: Kind }
+	local folder = Instance.new("Folder")
+	folder.Name = "RallyTreeKinds"
+	local byName: { [string]: Kind } = {}
+	local empty = Instance.new("EditableMesh")
+	empty.Name = "NothingToTheRays"
+	empty.Parent = folder
+	local coarse = ""
+	for _, kind in Kinds.All do
+		local species = Instance.new("FoliageSpecies")
+		species.Name = `Rally{kind.Name}`
+		-- Rays read the first mesh alone. The camera, the crowns' shade and the far pictures take the first that has triangles.
+		local ids = {}
+		for index, step in kind.Steps or STEPS do
+			ids[index] = Weave.Finish(kind.Make(step), `{kind.Name}L{step}`, folder)
+		end
+		species.MeshId, species.Lod1MeshId, species.Lod2MeshId, species.Lod3MeshId = empty.ContentId, ids[1], ids[2], ids[3]
+		if kind.Near and not traced then
+			species.MeshId = Weave.Finish(kind.Make(0), `{kind.Name}L0`, folder)
+			species.Lod1Distance = NEAR
+		end
+		species.Lod2Distance, species.Lod3Distance = kind.Levels[1], kind.Levels[2]
+		if kind.Name == "Deep2" then
+			coarse = ids[2]
+		end
+		-- The engine's own pictures of far plants are 64 pixels wide, so they wait until a tree is no larger in the haze.
+		-- The engine makes a picture only once the camera has that kind past this distance, so a huge one gets none.
+		species.ImpostorDistance = if kind.Flat then FLAT_FROM else -1
+		species.CullDistance = kind.Ends or GONE_FROM
+		species.Translucency = kind.Glow
+		species.CrownShade = kind.Shade
+		-- The day is overcast and its sun weak, but its three maps drew up to 41 million triangles of trees a frame. The
+		-- dark under the wood is the sky's light that is missing there: `CrownShade` without rays, `Kinds.Unseen` with them.
+		species.CastShadow = false
+		species.Roughness = 0.52
+		species.Parent = folder
+		byName[kind.Name] = kind
+	end
+	-- `Heft` is measured against this mesh: the root of the shade a tree throws over the shade this one throws.
+	local unseen = Instance.new("FoliageSpecies")
+	unseen.Name = Kinds.Unseen
+	unseen.MeshId = coarse
+	unseen.CullDistance = 0.01
+	unseen.ImpostorDistance = -1
+	unseen.CastShadow = false
+	unseen.Translucency = 0.12
+	unseen.Roughness = 0.52
+	unseen.Parent = folder
+	folder.Parent = parent
+	return byName
+end
+
+return Kinds

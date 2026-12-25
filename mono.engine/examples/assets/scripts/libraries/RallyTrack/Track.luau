@@ -1,0 +1,71 @@
+--!strict
+-- The whole road of the Rally demo and the ground beside it. Everything takes its height from `Path`.
+
+local Day = require(script.Parent.Parent.RallyWeather.Day)
+local Ground = require(script.Parent.Ground)
+local Look = require(script.Parent.Look)
+local Paint = require(script.Parent.Paint)
+local Puddle = require(script.Parent.Puddle)
+local Types = require(script.Parent.Parent.RallyShared.Types)
+local Wake = require(script.Parent.Wake)
+
+local Track = {}
+
+local wake: Wake.Wake? = nil
+
+-- Makes the road and the land under a folder in `parent`, once.
+function Track.Build(parent: Instance): Folder
+	local folder = Instance.new("Folder")
+	folder.Name = "RallyTrack"
+	folder.Parent = parent
+
+	local materials = Look.Materials(folder)
+	local painted = false
+	local stats: Ground.Stats = { Parts = 0, Vertices = 0, Triangles = 0, Pending = 0, Threads = {} }
+	table.insert(
+		stats.Threads,
+		task.spawn(function()
+			local answer, size = Paint.Run(folder, { materials.Road, materials.Wake, materials.Land })
+			Puddle.Learn(answer, size)
+			painted = true
+			print("rally track: surfaces painted")
+		end)
+	)
+	local road = Ground.Strip(folder, materials.Road, stats)
+	Ground.Land(folder, materials.Land, stats)
+	-- With the line about the surfaces, its time stamp tells which of the two the load waits for.
+	print("rally track: ground reckoned")
+	-- An error in an engine call that waits ends its thread, whatever `pcall` stands round it. So wait for the threads
+	-- to end and not for them to say so: a road that lacks something can still be driven.
+	for _, thread in stats.Threads do
+		while coroutine.status(thread) ~= "dead" do
+			task.wait()
+		end
+	end
+	if not painted then
+		warn("rally track: the surfaces were not painted, the road stays plain grey")
+	end
+	if stats.Pending > 0 then
+		warn(`rally track: parts of the ground missing: {stats.Pending}`)
+	end
+	print(`rally track: {stats.Parts} parts, {stats.Vertices} vertices, {stats.Triangles} triangles`)
+	wake = Wake.new(materials.Wake, materials.Road, road, Ground.PartLength)
+	return folder
+end
+
+-- The car's tracks in the water of the road. Call it once a tick with the car's state.
+function Track.Step(state: Types.CarState, _: number)
+	if wake then
+		Wake.Step(wake, state)
+	end
+end
+
+-- Where the car is drawn and how bright its brake lamps are, 0 to 1, for its mirror in the wet road. Call it on every frame.
+function Track.Tail(frame: CFrame, brake: number)
+	-- Traced light mirrors the car itself.
+	if wake and not Day.Traced then
+		Wake.Tail(wake, frame, brake)
+	end
+end
+
+return Track

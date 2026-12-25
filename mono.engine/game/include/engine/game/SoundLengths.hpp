@@ -10,7 +10,6 @@
 #include <engine/core/Name.hpp>
 
 #include <cstddef>
-#include <filesystem>
 #include <span>
 
 namespace engine::assets {
@@ -34,13 +33,4 @@ namespace engine::game {
 	size_t AddSoundLengthsFrom(
 		scene::SoundLengths &into, const assets::ChunkStore &chunks, const assets::Manifest &manifest
 	);
-
-	// Where the sounds an engine package ships are, or where its build staged
-	// them. The directory may be absent.
-	std::filesystem::path PackagedAudioDirectory();
-
-	// Records the WAV files an engine package ships in `directory`, under the
-	// names a world uses for them: `audio/<file>.wav`.
-	// @return How many were recorded, 0 for a directory that is not there.
-	size_t AddPackagedSoundLengths(scene::SoundLengths &into, const std::filesystem::path &directory);
 }

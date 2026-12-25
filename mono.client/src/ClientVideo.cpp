@@ -12,13 +12,11 @@ namespace client {
 		for (const engine::core::Name name : Videos.TakeReleased())
 			ForgetRequest(name);
 
-		const engine::audio::AudioFormat format = Sound ? Sound->Format() : engine::audio::AudioFormat{};
 		engine::audio::AudioMixer *mixer = Sound ? &Sound->Mixer() : nullptr;
 		const auto advance = [&](engine::world::WorldId id, bool heard) {
 			if (!id.IsValid()) return;
 			VideoStage &stage = VideoStages.try_emplace(id.Index, Videos.Worker()).first->second;
 			Universe_->Enter(id, [&](engine::ecs::Store &store) {
-				Videos.OpenNamed(store, format);
 				stage.Advance(store, Videos.Catalogue(), seconds);
 				if (heard && mixer) stage.SyncAudio(store, *mixer, seconds);
 			});

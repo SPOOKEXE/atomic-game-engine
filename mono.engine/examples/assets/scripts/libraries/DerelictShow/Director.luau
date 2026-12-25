@@ -11,7 +11,7 @@
 -- still on.
 --
 -- **The view is told, not set.** A camera belongs to whoever watches, so this writes where
--- it should be on a folder, and `client/DemoCameras/Derelict.client.luau` follows just
+-- it should be on a folder, and `client/DemoCameras/Space Demo.client.luau` follows just
 -- before each frame. The attributes: `View` in the world, `From` for where the eye is blended
 -- from between two ticks, `Fov`, `Near`, `Far`, `Hide` for
 -- the tags to leave out, `Cut` which goes up by one at each cut, and `Shot`, `Seconds` and

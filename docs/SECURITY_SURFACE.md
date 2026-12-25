@@ -339,7 +339,7 @@ before it is kept. The decoder reads one coded picture at a time.
 
 These are in `mono.client/include/client/Videos.hpp` and `Sounds.hpp`, and in
 `delivery/src/Client.cpp`. A client with no cache folder holds a video in memory,
-inside the same budget.
+inside the same budget. So does one that plays a video the engine ships.
 
 ### 4.5 The disk cache
 

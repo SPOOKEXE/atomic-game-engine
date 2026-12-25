@@ -1,5 +1,5 @@
 --!strict
--- Builds the film out of its libraries and runs it. `Derelict.luau` says how to use it.
+-- Builds the film out of its libraries and runs it. `Space Demo.luau` says how to use it.
 local Players = game:GetService("Players")
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")

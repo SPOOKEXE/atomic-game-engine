@@ -1,11 +1,11 @@
 --!strict
--- A night fair: four dancing foxes on a stage, effect stalls in front of it and
+-- A night fair: four tumbling foxes on a stage, effect stalls in front of it and
 -- a field of firefly emitters stretching away behind.
 --
 -- Features exercised:
---   * image flipbooks: the packaged `effects/fox_dance.atex` atlas played as
---     OneShot, Loop, PingPong and Random, random start phase, a fixed framerate,
---     and `FlipbookFrames = 0` adopting the baked frame count
+--   * image flipbooks: the two fox sheets of `DemoAssets/particles`, a backflip
+--     played as OneShot and Loop and a jump as PingPong and Random, random start
+--     phase, and `FlipbookFrames = 0` adopting the baked frame count
 --   * an emitter parented to an `Attachment`, which is the attachment resolve
 --     beams and trails share
 --   * emitter shapes and styles (Sphere surface outward, Disc inward), additive
@@ -14,7 +14,7 @@
 --   * a curved additive `Beam` and a `Trail` on a part the Heartbeat spins
 --   * the firefly grid: `GRID x GRID` identical emitters on `Visible = false`
 --     hosts, the count benchmark
---   * `ContentService:GetFlipbook`, checked once the client records the atlas
+--   * `ContentService:GetFlipbook`, checked once the client records both sheets
 --
 -- Run it:
 --
@@ -45,13 +45,12 @@
 -- `Visible = false` submits nothing), and the particle upload once filled the
 -- transfer buffer without copying it to the vertex buffer.
 --
--- ## The flipbook atlas
+-- ## The flipbook sheets
 --
--- `effects/fox_dance.atex` is staged with the examples under
--- `assets/examples/effects`, so this scene needs no content store.
--- `scripts/demos/bake-fox-flipbook.sh` rebuilds it from the GIF: an 8x8 sheet,
--- 24 fps. The frame count lives on the texture; an emitter that leaves
--- `FlipbookFrames` at zero adopts it rather than holding a second copy.
+-- They ship with the program, so this scene needs no content store. The
+-- `.flipbook` file beside each picture says what it holds: 8x8 cells at 24 fps,
+-- of which the backflip fills 48 and the jump 59. The count and the speed live on
+-- the texture, and an emitter that names neither adopts both.
 
 local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
@@ -59,7 +58,8 @@ local RunService = game:GetService("RunService")
 local GRID = 32
 local SPACING = 2
 local GRID_CENTRE_Z = -52
-local TEXTURE = "effects/fox_dance.atex"
+local BACKFLIP = "demoassets/particles/fox_backflip.atex"
+local JUMP = "demoassets/particles/fox_jump.atex"
 
 -- --- sky and ground ----------------------------------------------------------
 
@@ -109,7 +109,8 @@ Block(
 -- --- the fox stage -----------------------------------------------------------
 --
 -- One bay per flipbook playback mode, each across a quarter of the camera's
--- view. Every bay names the same atlas, so the only difference is playback.
+-- view. The backflip lands where it began, which suits playing it forwards; the
+-- jump reads both ways and in single poses.
 -- Foxes rise slowly from a strip so several read side by side. Colours
 -- elsewhere in the scene keep clear of the fox's orange and of the magenta a
 -- missing texture draws, which `ParticleFlipbooksRender` counts.
@@ -120,27 +121,25 @@ Block("Stage", Vector3.new(76, 1, 10), Vector3.new(0, 0.5, STAGE_Z), Color3.from
 local function FoxBay(
 	index: number,
 	name: string,
+	texture: string,
 	mode: Enum.ParticleFlipbookMode,
 	colour: Color3,
 	randomStart: boolean,
-	framerate: number
+	lifetime: number
 ): ParticleEmitter
 	local x = (index - 2.5) * 18
 	local host = Block(name, Vector3.new(8, 0.25, 0.8), Vector3.new(x, 1.125, STAGE_Z), colour)
 
 	local emitter = Instance.new("ParticleEmitter")
 	emitter.Name = name .. "Foxes"
-	emitter.Texture = TEXTURE
+	emitter.Texture = texture
 	emitter.FlipbookLayout = Enum.ParticleFlipbookLayout.Grid8x8
 	emitter.FlipbookMode = mode
 	emitter.FlipbookStartRandom = randomStart
 	-- Zero adopts the baked frame count, so playback never walks empty cells.
 	emitter.FlipbookFrames = 0
-	if framerate > 0 then
-		emitter.FlipbookFramerate = NumberRange.new(framerate, framerate)
-	end
 	emitter.Rate = 1.2
-	emitter.Lifetime = NumberRange.new(4, 4)
+	emitter.Lifetime = NumberRange.new(lifetime, lifetime)
 	emitter.Speed = NumberRange.new(0.35, 0.35)
 	emitter.SpreadAngle = Vector2.new(0, 0)
 	emitter.Acceleration = Vector3.new(0, 0.25, 0)
@@ -153,19 +152,20 @@ local function FoxBay(
 	return emitter
 end
 
--- The OneShot fox hangs off an `Attachment` above its strip: one dance per
--- particle life, and a broken attachment resolve shows as foxes at the origin.
+-- The OneShot fox hangs off an `Attachment` above its strip, and a broken
+-- attachment resolve shows as foxes at the origin. One flip lasts the whole life,
+-- so two seconds show its 48 frames at the 24 a second they were drawn at.
 do
-	local oneShot = FoxBay(1, "OneShot", Enum.ParticleFlipbookMode.OneShot, Color3.fromRGB(70, 110, 200), false, 0)
+	local oneShot = FoxBay(1, "OneShot", BACKFLIP, Enum.ParticleFlipbookMode.OneShot, Color3.fromRGB(70, 110, 200), false, 2)
 	local stage = Instance.new("Attachment")
 	stage.Name = "FoxStage"
 	stage.CFrame = CFrame.new(0, 0.5, 0)
 	stage.Parent = oneShot.Parent
 	oneShot.Parent = stage
 end
-FoxBay(2, "Loop", Enum.ParticleFlipbookMode.Loop, Color3.fromRGB(46, 158, 242), true, 6)
-FoxBay(3, "PingPong", Enum.ParticleFlipbookMode.PingPong, Color3.fromRGB(87, 230, 102), true, 6)
-FoxBay(4, "Random", Enum.ParticleFlipbookMode.Random, Color3.fromRGB(150, 110, 235), false, 0)
+FoxBay(2, "Loop", BACKFLIP, Enum.ParticleFlipbookMode.Loop, Color3.fromRGB(46, 158, 242), true, 4)
+FoxBay(3, "PingPong", JUMP, Enum.ParticleFlipbookMode.PingPong, Color3.fromRGB(87, 230, 102), true, 4)
+FoxBay(4, "Random", JUMP, Enum.ParticleFlipbookMode.Random, Color3.fromRGB(150, 110, 235), false, 4)
 
 -- --- the effect stalls -------------------------------------------------------
 --
@@ -376,24 +376,25 @@ demoCamera:SetAttribute("CFrame", CFrame.lookAt(Vector3.new(0, 10, 36), Vector3.
 
 -- --- motion and the flipbook check -------------------------------------------
 
+-- A sheet leaves this table once its facts have been checked.
+local unchecked = { [BACKFLIP] = 48, [JUMP] = 59 }
+
 local elapsed = 0
-local checked = false
 RunService.Heartbeat:Connect(function(delta: number)
 	elapsed += delta
 	sparkler.CFrame = CFrame.new(SPARKLER_AT) * CFrame.fromOrientation(0, elapsed * 2.5, math.sin(elapsed * 3) * 0.8)
 
-	-- The texture facts arrive once the client records the atlas. They prove
-	-- the particle asked for the image and the baked metadata came through.
-	if checked then
-		return
+	-- The texture facts arrive once the client records a sheet. They prove the
+	-- particle asked for the image and the baked metadata came through.
+	for texture, frames in unchecked do
+		local facts = ContentService:GetFlipbook(texture)
+		if facts == nil then
+			continue
+		end
+		assert(facts.Side == 8, `{texture} must be an 8x8 sheet`)
+		assert(facts.Frames == frames, `{texture} must hold {frames} frames, not {facts.Frames}`)
+		assert(math.abs(facts.FrameRate - 24) < 0.1, `{texture} must keep its 24 fps bake`)
+		unchecked[texture] = nil
+		print(`particles: loaded {texture}, {facts.Frames} frames at {facts.FrameRate} fps`)
 	end
-	local facts = ContentService:GetFlipbook(TEXTURE)
-	if facts == nil then
-		return
-	end
-	assert(facts.Side == 8, "fox flipbook must be an 8x8 sheet")
-	assert(facts.Frames == facts.Side * facts.Side, "packaged fox flipbook must fill its grid")
-	assert(math.abs(facts.FrameRate - 24) < 0.1, "fox flipbook must retain its 24 fps bake")
-	checked = true
-	print(`particles: loaded {TEXTURE}, {facts.Frames} frames at {facts.FrameRate} fps`)
 end)

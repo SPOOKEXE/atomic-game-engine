@@ -575,7 +575,7 @@ TEST_CASE("a fractional rate still emits", "[effects]") {
 	Settings(store, emitter).Lifetime = NumberRange{10.0f, 10.0f};
 
 	// **One immediately, then three over the second**, which is the other half of
-	// the accumulator's job and the one a dancing-fox emitter at a fifth of a
+	// the accumulator's job and the one a slow fox emitter at a fifth of a
 	// particle a second found: a block starts owing one, so "enable it and it
 	// starts" is true at every rate. Without it an author sees nothing for five
 	// seconds, turns the rate up, gets a crowd, and never learns the first one
@@ -1456,7 +1456,7 @@ namespace {
 		Store store("effects_test");
 		const Entity emitter = MakeEmitter(store);
 		if (textureFrames > 0) {
-			const engine::core::Name texture("effects/fox_dance.atex");
+			const engine::core::Name texture("demoassets/particles/fox_backflip.atex");
 			REQUIRE(
 				engine::scene::RecordTexture(
 					store,
@@ -1499,10 +1499,8 @@ TEST_CASE("a flipbook plays only the cells its emitter or texture says hold a fr
 	// quads: an effect that flashes on and vanishes rather than one that plays.
 	CHECK(HighestCellOverALife(24, 0) == 23);
 
-	// **The bug this closes played half a dance and looked fine.**
-	// `fox_dance.gif` has forty-eight frames and the scene said twenty-four, so
-	// the animation held its halfway pose. An emitter that says nothing adopts
-	// the count its baked texture states.
+	// An emitter that says nothing adopts the count its baked texture states. A
+	// wrong number written beside it looks fine and holds a halfway pose.
 	CHECK(HighestCellOverALife(0, 24) == 23);
 
 	// An author overriding the number means it: the texture is the default, not

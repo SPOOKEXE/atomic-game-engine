@@ -178,7 +178,7 @@ namespace studio {
 		// The rows that survive the kind and the filter, scored so that an
 		// exact match sorts above something that merely contains the letters -
 		// `FuzzyMatch`'s reason: typing "fox" should not put `foxglove_bark`
-		// above `fox_dance`.
+		// above `fox_jump`.
 		struct Candidate {
 			const engine::assets::PublishedEntry *Entry;
 			int Score;

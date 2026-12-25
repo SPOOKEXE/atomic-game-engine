@@ -12,7 +12,6 @@
 
 namespace studio {
 	struct PlayedSounds {
-		client::PackagedSounds Packaged;
 		client::SoundCatalogue Catalogue;
 		// By `Store::Identity`. More than one only while a world that stopped
 		// being heard still has nodes to take down.
@@ -23,8 +22,8 @@ namespace studio {
 		// @return Bytes of samples held, or 0 for what is not audio.
 		size_t Add(engine::core::Name name, std::span<const std::byte> bytes);
 
-		// Decodes the packaged sounds a world names and tells it how long every
-		// known sound is, so its positions run with or without a device.
+		// Tells a world how long every known sound is, so its positions run with
+		// or without a device.
 		void Learn(engine::ecs::Store &store);
 
 		// Whether a world plays a sound there are samples for.

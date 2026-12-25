@@ -1,0 +1,109 @@
+-- Runs the cockpit's modules outside the engine and writes the meshes they make and where the parts lie with the driver
+-- at the wheel: lune run dump.luau <out folder> <scripts/libraries/RallyCockpit>
+local r = require("@lune/roblox")
+local luau = require("@lune/luau")
+local fs = require("@lune/fs")
+local serde = require("@lune/serde")
+local process = require("@lune/process")
+local out, lib = process.args[1], process.args[2]
+
+local made, methods = {}, {}
+function methods:SetGeometryFromBuffer(layout, bytes, order)
+	self.Layout, self.BytesOf, self.Order = layout, bytes, order
+	return true
+end
+for _, name in { "SetVertexStreamFromBuffer", "SetMaterialParameter", "SetMaterialTexture", "SetBones", "IsA" } do
+	methods[name] = function()
+		return true
+	end
+end
+function methods:FromBuffer(pixels)
+	self.Pixels = pixels
+	return true
+end
+function methods:Resize(width, height)
+	self.Width, self.Height = width, height
+end
+-- No pack out here, so the cockpit shows the hands and arms of its own.
+function methods:GetMeshSize()
+	return r.Vector3.zero
+end
+for _, name in { "SetAttribute", "GetAttribute", "Destroy" } do
+	methods[name] = function() end
+end
+function methods:FindFirstChild(name)
+	for _, one in made do
+		if rawget(one, "Parent") == self and one.Name == name then
+			return one
+		end
+	end
+	return nil
+end
+function methods:BulkMoveTo(parts, places)
+	for index, part in parts do
+		part.CFrame = places[index]
+	end
+end
+local Mock = {
+	new = function(class)
+		local one = setmetatable({ ClassName = class, ContentId = `id{#made}`, CFrame = r.CFrame.new() }, { __index = methods })
+		table.insert(made, one)
+		return one
+	end,
+}
+local world = Mock.new("Workspace")
+
+local env = {
+	Vector3 = r.Vector3, Vector2 = r.Vector2, CFrame = r.CFrame, Color3 = r.Color3, vector = vector,
+	Instance = Mock, workspace = world, math = math, table = table, buffer = buffer, string = string, bit32 = bit32, os = os,
+	print = print, assert = assert, setmetatable = setmetatable, getmetatable = getmetatable, typeof = typeof, type = type,
+	tostring = tostring, tonumber = tonumber, error = error, select = select, pcall = pcall,
+	Enum = setmetatable({}, { __index = function() return setmetatable({}, { __index = function(_, name) return name end }) end }),
+	task = { spawn = function(run, ...) run(...) end, wait = function() end },
+	game = { GetService = function() return setmetatable({}, { __index = methods }) end },
+}
+local cache = {}
+local function Import(name)
+	if cache[name] == nil then
+		local folder = string.match(name, "^(.*/)") or ""
+		local libraries = {
+			FindFirstChild = function() return nil end,
+			RallyShared = { Types = { Path = "" } },
+			RallyBody = { Shape = { Path = "../RallyBody/Shape" } },
+			RallyDrive = { Vehicle = { Path = "../RallyDrive/Vehicle" } },
+		}
+		local own = setmetatable({}, { __index = env })
+		own.script = { Parent = setmetatable({ Parent = libraries }, { __index = function(_, key) return { Path = folder .. key } end }) }
+		own.require = function(node) return if node.Path == "" then {} else Import(node.Path) end
+		local code = luau.compile(fs.readFile(`{lib}/{name}.luau`), { optimizationLevel = 2 })
+		cache[name] = luau.load(code, { debugName = name, environment = own, injectGlobals = false, codegenEnabled = true })()
+	end
+	return cache[name]
+end
+
+local cockpit = Import("Cockpit").new(world)
+local state = {
+	Frame = r.CFrame.new(), Velocity = r.Vector3.new(0, 0, -25), Speed = 25, Rpm = 5200, MaxRpm = 7600, Gear = 3, SinceShift = 3,
+	Throttle = 1, Brake = 0, Handbrake = false, Steer = 0, Drift = 0, Along = 100, Aside = 0, Wheels = {}, View = "Cockpit",
+	Seconds = 0.9, Resets = 0,
+}
+for _ = 1, 90 do
+	cockpit:Step(state, 1 / 60)
+end
+local meshes, parts = {}, {}
+for _, one in made do
+	meshes[one.ContentId] = one
+	if one.Pixels then
+		fs.writeFile(`{out}/letters.img`, one.Pixels)
+		fs.writeFile(`{out}/letters.json`, serde.encode("json", { W = one.Width, H = one.Height }))
+	end
+end
+for _, one in made do
+	local mesh = one.MeshId and meshes[one.MeshId]
+	if mesh then
+		fs.writeFile(`{out}/{one.Name}.vtx`, mesh.BytesOf)
+		fs.writeFile(`{out}/{one.Name}.idx`, mesh.Order)
+		table.insert(parts, { Name = one.Name, At = { one.CFrame:GetComponents() } })
+	end
+end
+fs.writeFile(`{out}/parts.json`, serde.encode("json", parts))
