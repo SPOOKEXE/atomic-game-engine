@@ -84,11 +84,16 @@ it; a later one takes what it did not reach to shine as its last surface did. On
 
 | `bounce-steps` | tracing pass | mean light of the picture below the sky, of 255 |
 |---|---|---|
-| 0 | 1.7 to 1.9 ms | 77.2 |
-| 384 | 1.06 ms | 77.6 |
-| 192 | 0.72 ms | 74.3 |
+| 0 | 1.9 ms | 79.0 |
+| 384 | 1.2 ms | 79.3 |
+| 256 | 1.0 ms | 78.0 |
 
-To let an ended path see the sky instead makes the wood far too light, 87.4 at 256.
+Two pictures at 384 differ by 0.2 themselves. To let an ended path see the sky instead makes
+the wood about 10 lighter at 256, which is far too much.
+
+Fewer nodes are not less time by themselves. With the scene's own tree in rows of four boxes,
+as the meshes' trees are, a path read a third fewer nodes and took no less time for the same
+light, so that tree is read in pairs.
 
 The images kept for traced light, for each view that uses it:
 
