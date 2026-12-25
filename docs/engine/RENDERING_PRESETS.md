@@ -77,9 +77,9 @@ The images kept for traced light, for each view that uses it:
 
 | Profile | A pixel of the scene | Shown at 1920 by 1080 | Shown at 3840 by 2160 |
 |---|---|---|---|
-| `Ray Traced Performance` | 65 bytes | 34 MB | 135 MB |
-| `Ray Traced Quality` | 104 bytes | 121 MB | 485 MB |
-| `Path Traced` | 140 bytes | 129 MB | 516 MB |
+| `Ray Traced Performance` | 62.5 bytes | 32 MB | 130 MB |
+| `Ray Traced Quality` | 102 bytes | 119 MB | 476 MB |
+| `Path Traced` | 132 bytes | 122 MB | 487 MB |
 
 A view that changes to another profile gives them back.
 

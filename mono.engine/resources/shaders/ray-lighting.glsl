@@ -25,14 +25,16 @@ layout(set = 0, binding = 4) uniform sampler2D normalImage;
 layout(set = 0, binding = 5) uniform sampler2D materialImage;
 layout(set = 0, binding = 6) uniform sampler2D albedoImage;
 
-// rgb light, a how far away it was found.
-layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D firstLight;
-layout(set = 1, binding = 1, rgba16f) uniform writeonly image2D secondLight;
+// rgb light, a how far away it was found: of the sun, off the surroundings and in
+// reflections. The jobs of a frame run side by side in one pass, so each has its own.
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D sunImage;
+layout(set = 1, binding = 1, rgba16f) uniform writeonly image2D aroundImage;
+layout(set = 1, binding = 2, rgba16f) uniform writeonly image2D mirrorImage;
 
 // `trace.Size` is the traced image's, `trace.Counts.x` the rays a pixel, and
 // `trace.Size.z` the frame.
 layout(set = 2, binding = 1) uniform LightingValues {
-	uvec4 Job;	  // x free, y the scale, zw the scene's width and height
+	uvec4 Job;	  // x always 0, y the scale, zw the scene's width and height
 	vec4 Jitter;  // xy the camera's in scene pixels, z the sky's distance, w a pixel's size at distance one
 	vec4 Limits;  // x occlusion's reach, y most light one ray may bring, z where rays start to fade, w where they end
 	// x roughness past which a reflection is the bounced light, y the depth past which a
@@ -44,6 +46,14 @@ layout(set = 2, binding = 1) uniform LightingValues {
 // What `RAY_JOB` may be.
 const uint JOB_SHADOW = 0u, JOB_OCCLUSION = 1u, JOB_BOUNCE = 2u, JOB_REFLECT = 3u, JOB_PATH = 4u;
 const float FAR_AWAY = 65000.0;
+
+// Where a job leaves its answer. Only a path has a second, of its reflections.
+void Store(ivec2 pixel, vec4 first, vec4 second) {
+	if (RAY_JOB == JOB_SHADOW) imageStore(sunImage, pixel, first);
+	else if (RAY_JOB == JOB_REFLECT) imageStore(mirrorImage, pixel, first);
+	else imageStore(aroundImage, pixel, first);
+	if (RAY_JOB == JOB_PATH) imageStore(mirrorImage, pixel, second);
+}
 
 // A ray that ran into something very bright by chance would leave a speck no
 // filter can hide, so it brings no more than this.
@@ -73,14 +83,21 @@ vec3 Gather(Surface surface, vec3 view, bool specular, bool aimed, out float rea
 
 void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	// Never so. Metal numbers a program's images in a row, those it names alone, so every
+	// job names all three to find its own at the number the pass has it under.
+	if (job.Job.x != 0u) {
+		imageStore(sunImage, pixel, vec4(0.0));
+		imageStore(aroundImage, pixel, vec4(0.0));
+		imageStore(mirrorImage, pixel, vec4(0.0));
+		return;
+	}
 	if (any(greaterThanEqual(pixel, ivec2(trace.Size.xy)))) return;
 	ivec2 scene = ivec2(job.Job.zw), at = ScenePixel(pixel, int(job.Job.y), scene);
 	float depth = texelFetch(depthImage, at, 0).r;
 	vec4 packed_ = texelFetch(normalImage, at, 0);
 	bool drawn = depth < job.Jitter.z && packed_.a >= 0.5 && (job.Limits.w <= 0.0 || depth < job.Limits.w);
 	if (!drawn) {
-		imageStore(firstLight, pixel, vec4(0.0));
-		imageStore(secondLight, pixel, vec4(0.0));
+		Store(pixel, vec4(0.0), vec4(0.0));
 		return;
 	}
 
@@ -89,14 +106,12 @@ void main() {
 	// Not on a smooth surface, whose picture moves by itself.
 	bool rests = ((pixel.x + pixel.y + int(trace.Size.z)) & 1) != 0;
 	if (rests && job.Surface.y > 0.0 && depth > job.Surface.y && material.r > 0.3) {
-		imageStore(firstLight, pixel, vec4(0.0, 0.0, 0.0, NO_RAY));
-		imageStore(secondLight, pixel, vec4(0.0, 0.0, 0.0, NO_RAY));
+		Store(pixel, vec4(0.0, 0.0, 0.0, NO_RAY), vec4(0.0, 0.0, 0.0, NO_RAY));
 		return;
 	}
 	// A surface this rough shows its bounced light in place of a reflection.
 	if (RAY_JOB == JOB_REFLECT && material.r >= job.Surface.x) {
-		imageStore(firstLight, pixel, vec4(0.0, 0.0, 0.0, NO_RAY));
-		imageStore(secondLight, pixel, vec4(0.0, 0.0, 0.0, NO_RAY));
+		Store(pixel, vec4(0.0, 0.0, 0.0, NO_RAY), vec4(0.0, 0.0, 0.0, NO_RAY));
 		return;
 	}
 	material.g = SurfaceMetalness(packed_.a, material.g);
@@ -182,6 +197,5 @@ void main() {
 	// of how far.
 	if (shadows) firstReached = shaded > 0u ? firstReached / float(shaded) * float(count) : -float(count);
 	secondReached = shone > 0u ? secondReached / float(shone) : -1.0;
-	imageStore(firstLight, pixel, vec4(first, firstReached) / float(count));
-	imageStore(secondLight, pixel, vec4(second / float(count), secondReached));
+	Store(pixel, vec4(first, firstReached) / float(count), vec4(second / float(count), secondReached));
 }

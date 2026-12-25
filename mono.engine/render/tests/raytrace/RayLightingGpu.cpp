@@ -899,9 +899,9 @@ TEST_CASE("a traced view keeps no more images than its frame needs", "[render][g
 	const double quality = each("Ray Traced Quality"), performance = each("Ray Traced Performance"),
 				 paths = each("Path Traced");
 	INFO("bytes a pixel: quality " << quality << ", performance " << performance << ", paths " << paths);
-	CHECK(std::abs(quality - 104.0) < 0.5);
-	CHECK(std::abs(performance - 65.0) < 0.5);
-	CHECK(std::abs(paths - 140.0) < 0.5);
+	CHECK(std::abs(quality - 102.0) < 0.5);
+	CHECK(std::abs(performance - 62.5) < 0.5);
+	CHECK(std::abs(paths - 132.0) < 0.5);
 	CHECK(kept("Raster Upscaled") == 0);
 	CHECK(kept("Default PBR") == 0);
 }

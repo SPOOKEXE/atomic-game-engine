@@ -119,14 +119,16 @@ namespace engine::render {
 		// in from one signal to the next.
 		struct Size {
 			std::array<TemporalImage, 2> Guides;
-			// This frame's rays, the second for what a path finds in reflections, and the
-			// blur's stopover, one for light and one for shadows.
-			std::array<TemporalImage, 2> Raw, Work;
+			// The blur's stopover, one for light and one for shadows.
+			std::array<TemporalImage, 2> Work;
 		};
 		// By scale: full, half and quarter.
 		std::array<Size, 3> Sizes;
-		// Stands in for an output a pass has no use for.
-		TemporalImage Unused;
+		// What this frame's rays found of the sun. All other light goes straight to the
+		// signal's `Light`.
+		TemporalImage Shade;
+		// Stand in for outputs a pass has no use for.
+		std::array<TemporalImage, 2> Unused;
 		SDL_GPUBuffer *Shares = nullptr;
 		uint64_t SkySignature = 0;
 		// The view's phase when these were last written.
