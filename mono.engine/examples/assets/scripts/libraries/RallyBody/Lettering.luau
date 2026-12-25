@@ -293,8 +293,8 @@ function Lettering.Build(parts: Shell.Parts)
 	Pressed("KESTREL", 0.066, -title / 2, 0.766, -0.0075, CUT, LIT, -0.0035, 0.42, 0.12)
 	-- The badges are thin dull metal that stands out of the paint: the shade lies below them. Upright and wide apart, or from
 	-- the chase camera they break up into other letters.
-	Pressed("TARN", 0.044, -0.632, 0.632, 0.004, METAL, SHADE, -0.0035, 0.34, 0)
-	Pressed("R4", 0.044, 0.632 - Lettering.Width("R4", 0.044, 0.34), 0.632, 0.004, METAL, SHADE, -0.0035, 0.34, 0)
+	Pressed("TARN", 0.033, -0.632, 0.636, 0.004, METAL, SHADE, -0.0025, 0.4, 0)
+	Pressed("R4", 0.036, 0.632 - Lettering.Width("R4", 0.036, 0.4), 0.635, 0.004, METAL, SHADE, -0.0025, 0.4, 0)
 	local plate = Lettering.Width("K 27 KEL", 0.07)
 	Lettering.Put(paint, "K 27 KEL", 0.07, function(across, up)
 		return create(across - plate / 2, 0.595 + up, face(0) + 0.007) -- the plate is flat, the tail is not

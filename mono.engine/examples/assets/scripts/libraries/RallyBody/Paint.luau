@@ -372,7 +372,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		glow = Dish(p, eye, pixel) + vec3(1.0, 0.9, 0.72) * (0.05 + 0.25 * pow(beam, 8.0) + 2.5 * pow(beam, 60.0));
 	} else if (kind == 18) {
 		// Drawn thicker than it is, it hides that much less of what lies behind it, which is mostly wet road.
-		base = mix(vec3(0.17), base, i.Tint.r);
+		base = mix(vec3(0.19), base, 0.85 * i.Tint.r);
 	} else if (kind == 4) {
 		// Thinner than a pixel it would break into dashes, so it takes on what lies beside it, as a lens would mix the two.
 		base = mix(base, vec3(0.3, 0.3, 0.29), 0.85 * smoothstep(0.01, 0.028, pixel));
@@ -440,9 +440,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		fan = max(fan, smoothstep(-0.12, 0.3, back) * smoothstep(0.72, 0.05, p.y - 0.22));
 		// The wake lays a film over the tail, thickest low down and behind the wheels.
 		float behind = smoothstep(0.35, 0.8, n.z);
-		float tail = behind * mix(0.3, 1.0, smoothstep(1.02, 0.5, p.y)) * (0.42 + 0.5 * smoothstep(0.3, 0.7, clouds.w) + 0.35 * smoothstep(0.3, 0.7, abs(p.x)));
+		float tail = behind * mix(0.3, 1.0, smoothstep(1.02, 0.5, p.y)) * (0.32 + 0.5 * smoothstep(0.3, 0.7, clouds.w) + 0.35 * smoothstep(0.3, 0.7, abs(p.x)));
 		float sill = smoothstep(0.5, 0.27, p.y) * (1.0 - behind);
-		float film = low * low * mix(0.45, 0.3, behind) + 0.6 * sill + fan * 0.95 * (1.0 - 0.6 * behind) + tail;
+		float film = low * low * mix(0.62, 0.36, behind) + 0.75 * sill + fan * 1.15 * (1.0 - 0.6 * behind) + tail;
 		// Water from the lid and from under the lamps has washed a few crooked tracks through it.
 		float track = p.x * 13.0 + 0.35 * sin(p.y * 23.0 + 5.0 * floor(p.x * 13.0)), lane = Hash(vec2(floor(track), 3.0));
 		float ran = smoothstep(0.24, 0.1, abs(fract(track) - 0.5)) * step(0.62, lane) * smoothstep(0.5 + 0.2 * lane, 0.62 + 0.2 * lane, p.y);
@@ -451,7 +451,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// brings it and a sponge does not reach.
 		float joint = min(abs(p.z + 0.7), abs(p.z - 0.525)) + 10.0 * smoothstep(0.35, 0.6, max(behind, n.y));
 		if (behind > 0.5) joint = min(joint, min(abs(p.y - 0.575), abs(abs(p.x) - 0.68)) + 0.02 * step(0.95, p.y));
-		float veil = 0.1 + 0.2 * cloud + 0.12 * streak + 0.16 * smoothstep(0.035, 0.0, joint) * (0.4 + cloud);
+		float veil = 0.12 + 0.3 * cloud * cloud + 0.22 * streak + 0.3 * smoothstep(0.035, 0.0, joint) * (0.4 + cloud);
 		mud = clamp(film * (0.5 + 0.35 * cloud + 0.55 * streak) + veil * (1.0 - 0.55 * smoothstep(0.6, 0.9, n.y)), 0.0, 1.0);
 		// Where it is thick it dries in grains.
 		mud = holds * dirt * mix(mud, mud * (0.82 + 0.36 * fine), smoothstep(0.0022, 0.0009, pixel)) * 1.25;
@@ -488,6 +488,11 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec3 earth = mix(vec3(0.05, 0.039, 0.029), vec3(0.118, 0.1, 0.08), smoothstep(0.25, 0.9, p.y));
 	// Letters and numbers have faded: neither their black nor their white is whole any more.
 	if (kind == 13 || kind == 9) base = mix(base, vec3(0.17, 0.165, 0.15), 0.1 + 0.16 * clouds.x);
+	// What is written on the tail is worn at its edges down to what lies below, and too fine to stay crisp from afar.
+	if (kind == 13 && p.z > 1.8) {
+		vec3 below = p.y < 0.72 ? vec3(0.3, 0.05, 0.014) : vec3(0.3);
+		base = mix(base, below, clamp(0.4 * smoothstep(0.5, 0.75, 0.5 * (clouds.x + grains.w)) + 0.12 * smoothstep(0.002, 0.008, pixel), 0.0, 0.45));
+	}
 	base = mix(base, earth, mud);
 	rough = mix(rough, 0.5, smoothstep(0.1, 0.7, mud));
 	metal *= 1.0 - mud;
@@ -523,7 +528,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			bool tail = n.z > 0.5 && p.z > 1.8;
 			vec3 eye = normalize(Carry(i.View, worldX, worldY, carX, carY) + n * dot(i.View, i.Normal));
 			vec3 bend = tail ? vec3(0.45 * p.x, 0.36 * smoothstep(0.55, 0.712, p.y) - 0.26 * smoothstep(0.712, 0.722, p.y) + 0.9 * smoothstep(0.915, 0.94, p.y), 0.0)
-				: vec3(0.0, 0.42 * smoothstep(0.35, 0.95, p.y) + 0.1 * sin(p.z * 3.1), 0.0);
+				: vec3(0.0, mix(0.42 * smoothstep(0.35, 0.95, p.y), 0.12, smoothstep(0.9, 1.0, p.y)) + 0.1 * sin(p.z * 3.1), 0.0);
 			vec3 bowed = normalize(n + lean * 0.7 + upright * bend);
 			float edge = 1.0 - clamp(dot(bowed, eye), 0.0, 1.0), edge2 = edge * edge;
 			// Dirt under the water dulls it a little and does not end it.
@@ -538,10 +543,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			float half_ = max(0.0022, 0.7 * wet);
 			float run = smoothstep(1.5 * half_, 0.5 * half_, abs(fract(lane) - 0.3 - 0.4 * seed.x) * 0.075) * 0.0022 / half_;
 			run *= step(0.45, seed.z) * smoothstep(0.35, 0.8, 0.5 + 0.5 * sin(p.z * mix(4.0, 11.0, seed.y) - flow * 3.0 + column * 2.4));
-			mirror = mix(mirror, min(mirror, 0.3) + 0.3 * top * max(run, water.w), top);
+			mirror = mix(mirror, min(mirror, 0.4) + 0.3 * top * max(run, 0.5 * water.w) * i.Attributes[1].w, top);
 			base *= 1.0 - 0.1 * top;
 			vec3 seen = Lane(reflect(-eye, bowed), i.WorldPosition, SKY, mix(0.03, 0.1, wind));
-			seen = mix(seen, SKY * mix(0.85, 1.3, run), 0.75 * top);
+			seen = mix(seen, SKY * mix(0.7, 1.3, run), top * mix(0.15, 0.9, run));
 			// The lid lies at the foot of the rear glass and shows that, dark, to an eye behind it. Only what stands up from it,
 			// beads and runs, reaches the sky.
 			float foot = top * step(1.4, p.z) * step(p.y, 1.1) * smoothstep(0.75, 0.9, n.y) * smoothstep(0.1, 0.5, eye.z);
@@ -554,7 +559,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			// A drop holds the bright cloud in its upper rim and shades the paint at its lower one.
 			float rim = dot(water.xyz, upright > 0.5 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0)) * water.w;
 			float side = upright * abs(water.x) * water.w;
-			seen += SKY * (1.3 * smoothstep(0.2, 0.55, rim) + 0.35 * smoothstep(0.3, 0.6, side));
+			seen += SKY * (0.85 * smoothstep(0.2, 0.55, rim) + 0.35 * smoothstep(0.3, 0.6, side));
 			base *= 1.0 - 0.4 * smoothstep(0.1, 0.5, -rim) * (1.0 - mud);
 			coat = seen * mirror * i.Attributes[1].w;
 			base *= 1.0 - mirror;
@@ -564,7 +569,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			float roof = step(1.43, p.z) * step(p.z, 1.5) * (1.0 - smoothstep(0.007, 0.007 + 1.2 * thin, abs(p.y - 1.343)));
 			// So does the outer lip of the bumper's shelf. Beads break the line and the wind tears it.
 			float lip = step(1.8, p.z) * step(p.y, 0.56) * step(0.44, p.y) * (1.0 - smoothstep(0.14, 0.14 + turned, abs(n.y - 0.7)));
-			float line = 0.6 * max(max(lid, roof), 0.75 * lip) * (0.55 + 0.6 * clouds.x + 0.5 * water.w);
+			float line = 0.6 * max(max(lid, roof), 0.5 * lip * (0.4 + 0.6 * sin(p.x * 7.0 + 1.0) * sin(p.x * 19.0))) * (0.55 + 0.6 * clouds.x + 0.5 * water.w);
 			coat += SKY * 1.3 * line;
 			base *= 1.0 - line;
 			rough = 0.65;
@@ -574,6 +579,16 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	}
 	// Lamp dishes, tyres, hubs and what lies in the wells send no rays of their own: they are the places whose light goes
 	// from wall to wall the longest, and none of them shows a picture of anything.
+	// The frame lights an upright panel nearly as well as the roof. Here it has dark wood before it and wet road below, so it
+	// gets far less, less still low down, and least of all in folds, under the wing and in the gaps.
+	if (kind == 1 || kind == 13 || kind == 9) {
+		float open = smoothstep(-0.3, 0.95, n.y), high = smoothstep(0.2, 1.25, p.y), clear = i.Attributes[1].w;
+		float light = mix(mix(0.36, 0.5, high), 0.42, open) * mix(0.5, 1.0, smoothstep(0.15, 0.95, clear));
+		// The tail looks back down the open road.
+		light = mix(light, max(light, 0.62), smoothstep(0.5, 0.9, n.z) * step(p.y, 0.95));
+		base *= light;
+		coat *= mix(0.6, 1.0, smoothstep(0.15, 0.95, clear));
+	}
 	if (kind == 3 || kind == 5 || kind == 10 || kind == 14 || i.Attributes[1].w < 0.5) rough = max(rough, 0.65);
 
 	// The shut lines are black. The cast shade knows the car alone, not the dark road that the bumper hangs over, nor that
@@ -587,6 +602,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		glow *= shade;
 		coat *= shade;
 	}
+	// Some metres of rain lie before the car, and no black behind them is quite black.
+	if (p.y > 0.55 && !wheel && kind != 3 && kind != 5) coat += SKY * (kind == 0 || kind == 4 || kind == 18 ? 0.028 : 0.006) * (0.5 + 0.5 * wind);
 	// The wheels' mist hangs behind the tail, thickest low down.
 	if (n.z > -0.2 && p.z > 1.4) {
 		float mist = 0.035 * wind * smoothstep(0.95, 0.3, p.y);
