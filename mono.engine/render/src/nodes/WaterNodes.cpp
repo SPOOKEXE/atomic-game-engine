@@ -984,10 +984,10 @@ namespace engine::render {
 		if (!std::exchange(water.UnderwaterTried, true)) {
 			const std::array formats{image.Format};
 			State->EnsureFullscreen(
-				water.Absorb, "water-underwater.frag", 1 + SHORE_IMAGES, 4, formats, DARKEN
+				water.Absorb, "water-underwater.frag", 1 + SHORE_IMAGES + 1, 4, formats, DARKEN
 			);
 			State->EnsureFullscreen(
-				water.Scatter, "water-underwater.frag", 1 + SHORE_IMAGES, 4, formats, ADD
+				water.Scatter, "water-underwater.frag", 1 + SHORE_IMAGES + 1, 4, formats, ADD
 			);
 		}
 		if (water.Absorb == nullptr || water.Scatter == nullptr) return true;
@@ -1010,8 +1010,11 @@ namespace engine::render {
 			Prepared.Uniforms.Planes.y,
 			Prepared.Uniforms.Planes.x
 		};
+		const bool flat = !HasEye(viewProjection);
+		view.Images.z =
+			PixelMetres(viewProjection, {view.Eye.x, view.Eye.y, view.Eye.z}, image.Height, flat).x;
 		// Not zero: with parallel rays each pixel looks from its own place on the lens.
-		view.Images.w = HasEye(viewProjection) ? 0.0f : 1.0f;
+		view.Images.w = flat ? 1.0f : 0.0f;
 
 		InvalidateBackgroundTexture(image.Texture, context.Kind);
 		EnterNamedPass(context.Name);
@@ -1026,6 +1029,8 @@ namespace engine::render {
 		};
 		SDL_SetGPUViewport(pass, &viewport);
 		const SDL_GPUTextureSamplerBinding sampled{linear.Texture, State->Textures.PixelSampler()};
+		const ShadowBinding shadow = ShadowBindings();
+		const SDL_GPUTextureSamplerBinding shade{shadow.Texture, shadow.Sampler};
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &view, sizeof(view));
 		SDL_PushGPUFragmentUniformData(Live.Command, 2, draw.Waves.data(), sizeof(draw.Waves));
 		for (const bool scatter : {false, true}) {
@@ -1034,6 +1039,7 @@ namespace engine::render {
 			);
 			SDL_BindGPUFragmentSamplers(pass, 0, &sampled, 1);
 			BindShore(pass, water, set.Field.Bodies[body], sampled.sampler, 1, false, row);
+			SDL_BindGPUFragmentSamplers(pass, 1 + SHORE_IMAGES, &shade, 1);
 			SDL_PushGPUFragmentUniformData(Live.Command, 1, &row, sizeof(row));
 			const UnderwaterStep step{{scatter ? 1.0f : 0.0f, found->WaveShare, found->RestHeight, 0.0f}};
 			SDL_PushGPUFragmentUniformData(Live.Command, 3, &step, sizeof(step));
