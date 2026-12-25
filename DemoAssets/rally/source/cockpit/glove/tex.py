@@ -42,11 +42,11 @@ ang = np.arctan2(rel @ FR, rel @ AC)
 rad = np.hypot(rel @ FR, rel @ AC)
 # Half of the scale is the canvas, the rest is for the piping.
 tone = 0.50 * (1 + 0.10 * (noise(p * 260) - 0.5) + 0.12 * (noise(p * 60) - 0.5) + 0.14 * (noise(p * 18 + 9) - 0.5))
-tone *= (0.55 + 0.45 * R(0.25, 0.95, fine)) * (0.60 + 0.40 * R(0.35, 0.9, ao))
+tone *= (0.45 + 0.55 * R(0.25, 0.95, fine)) * (0.60 + 0.40 * R(0.35, 0.9, ao))
 tone *= 1 + 0.10 * R(0.9, 1, fine) * R(0.45, 0.8, noise(p * 48 + 3))  # rubbed pale on the crests
 
 
-def seam(d, width=0.0013, depth=0.34):
+def seam(d, width=0.0015, depth=0.52):
     """Two pieces of canvas sewn together: a soft groove."""
     global tone
     tone = tone * (1 - depth * np.exp(-((d / width) ** 2)))

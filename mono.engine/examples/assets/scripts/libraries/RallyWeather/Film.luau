@@ -1,6 +1,7 @@
 --!strict
 -- What the camera makes of the light: exposure, a shoulder that lets the open sky alone go nearly white, muted colour, a
--- glow round the sky, a little fall-off to the corners and grain. It stands in place of the engine's own tonemap.
+-- glow round the sky, a little fall-off to the corners and grain. From the seat, what is close to the lens lies a hair out of
+-- focus. It stands in place of the engine's own tonemap.
 
 return [[
 #version 450
@@ -18,9 +19,29 @@ float Hash(vec3 p) {
 
 float Luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
+// How far out of focus this place is, in pixels of a picture 1080 high. The pass is told neither the view nor the depth, but
+// only from the seat are the roof and the foot of the picture both black, and there the cabin always lies in one place.
+float Unsharp(vec2 uv) {
+	float below = uv.y - 0.53 - 0.10 * uv.x;
+	float off = 0.9 * smoothstep(0.0, 0.07, below) + 0.6 * smoothstep(0.18, 0.42, below);
+	off = max(off, 1.4 * smoothstep(0.17, 0.12, uv.x) * smoothstep(0.20, 0.30, uv.y));
+	off = max(off, 0.8 * smoothstep(0.10, 0.07, uv.y));
+	if (off < 0.05) return 0.0;
+	float roof = max(Luma(textureLod(sceneImage, vec2(0.30, 0.012), 0.0).rgb), Luma(textureLod(sceneImage, vec2(0.72, 0.012), 0.0).rgb));
+	float foot = max(Luma(textureLod(sceneImage, vec2(0.44, 0.985), 0.0).rgb), Luma(textureLod(sceneImage, vec2(0.70, 0.985), 0.0).rgb));
+	return off * smoothstep(0.045, 0.020, max(roof, foot));
+}
+
 void main() {
 	vec2 size = vec2(textureSize(sceneImage, 0));
 	vec3 light = max(texture(sceneImage, inUv).rgb, vec3(0.0));
+	float off = Unsharp(inUv) * size.y / 1080.0;
+	if (off > 0.05) {
+		// Between the pixels, so that four reads cover a round spot.
+		vec2 a = vec2(0.92, 0.38) * off / size, b = vec2(-0.38, 0.92) * off / size;
+		light += texture(sceneImage, inUv + a).rgb + texture(sceneImage, inUv - a).rgb;
+		light = max(light + texture(sceneImage, inUv + b).rgb + texture(sceneImage, inUv - b).rgb, vec3(0.0)) * 0.2;
+	}
 	float dither = Hash(vec3(gl_FragCoord.xy, 1.0));
 
 	// The sky spreads over what stands before it. A spiral of few reads, turned from pixel to pixel; the grain hides

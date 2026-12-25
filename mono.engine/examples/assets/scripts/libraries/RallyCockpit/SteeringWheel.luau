@@ -113,7 +113,9 @@ function SteeringWheel.Build(builder: Builder.Builder)
 	builder:Tube(ring, Slots.RimGirth, 20, { Side = Vector3.zAxis })
 
 	builder.Material = K.Plate
-	Plate(builder, Reach, 0.024, -0.004, -0.010, 0.0036, 0.6, 240)
+	builder.Free = 1
+	Plate(builder, Reach, 0.024, -0.004, -0.010, 0.0036, 0.9, 240)
+	builder.Free = 0
 	local turned = CFrame.Angles(math.rad(90), 0, 0) -- a turned shape's Y becomes the wheel's Z
 	builder.Material = K.Metal
 	for bolt = 0, 5 do
@@ -152,7 +154,7 @@ function SteeringWheel.Build(builder: Builder.Builder)
 		builder:Box(CFrame.new(side * 0.044, 0.014, -0.031), Vector3.new(0.022, 0.016, 0.010), 0.002, 1)
 	end
 	builder.Material = K.Print
-	builder.Free = 0.55
+	builder.Free = 0.32
 	Letters.Write(builder, "KESTREL", CFrame.new(0.0, -0.092, -0.0018) * CFrame.Angles(0, 0, math.rad(90)), 0.0105)
 	Letters.Write(builder, "R4", CFrame.new(-0.066, 0.0, -0.0018), 0.0085)
 	Letters.Write(builder, "RADIO", CFrame.new(0.074, 0.017, -0.0018), 0.0066)

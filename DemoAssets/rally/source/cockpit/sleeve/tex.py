@@ -64,7 +64,7 @@ own = scene_of(v[f])
 ao, fine = rays(own, p, q, 64, 0.05), rays(own, p, q, 48, 0.012)
 # Matt and plain: what is to be seen of it are the folds. Half of the scale is the cloth, the rest is for what is sewn on.
 tone = 0.40 * (1 + 0.08 * (noise(p * 210) - 0.5) + 0.10 * (noise(p * 22 + 9) - 0.5))
-tone *= 0.80 + 0.20 * R(0.3, 0.95, fine)
+tone *= 0.62 + 0.38 * R(0.3, 0.95, fine)
 
 
 def seam(away, width=0.0016, depth=0.38):
@@ -112,8 +112,8 @@ inside = (s > 0) & (s < 1) & (t > 0) & (t < 1)
 ink = np.where(
     inside, word[(np.clip(t, 0, 0.999) * word.shape[0]).astype(int), (np.clip(s, 0, 0.999) * word.shape[1]).astype(int)], 0
 )
-worn = R(0.20, 0.42, noise(p * 95) * 0.6 + noise(p * 330) * 0.4)
-tone = tone * (1 - ink * worn) + ink * worn * 0.88
+worn = 0.75 * R(0.30, 0.56, noise(p * 95) * 0.6 + noise(p * 330) * 0.4)
+tone = tone * (1 - ink * worn) + ink * worn * 0.70
 bar = (
     R(-0.001, 0.0002, over) * R(wide + 0.001, wide - 0.0002, over) * R(0.1552, 0.1560, down) * R(0.1645, 0.1637, down) * worn
 )
