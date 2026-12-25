@@ -25,7 +25,7 @@ local CORE, CORE_SIZE = 0.97, Vector3.new(0.5, 0.95, 0.24)
 local LEVEL = true
 -- The shade beside the car has two parts: dark close by, and faint further out, where the flank hides little of the sky.
 -- Each is how dark, 0 to 1, and in how many metres it falls to a third.
-local CLOSE, CLOSE_WIDE, FAINT, FAINT_WIDE = 0.85, 0.24, 0.3, 0.75
+local CLOSE, CLOSE_WIDE, FAINT, FAINT_WIDE = 0.93, 0.25, 0.3, 0.75
 
 -- A picture for a decal: `paint` gives a tone and how much of it covers, both 0 to 1. x runs across, -0.5 to 0.5, and y
 -- from the end that points ahead to the one behind, 0 to 1.
@@ -92,7 +92,7 @@ local function Shade(model: Model, holder: Part, tag: string): ProjectedDecal
 	decal.Color = Color3.new(0, 0, 0)
 	decal.ColorWeight = 1
 	-- A puddle under the car mirrors less of the sky.
-	decal.SurfaceWeight = 0.5
+	decal.SurfaceWeight = 0.85
 	decal.Roughness = 1
 	Lay(decal, Vector3.zero, -Vector3.zAxis)
 	return decal
@@ -106,13 +106,13 @@ local function Cores(model: Model, holder: Part, tag: string): { ProjectedDecal 
 	end
 	local picture = Picture(model, "Core", 32, 64, function(across, along)
 		local x, y = math.abs(across) * CORE_SIZE.X, (along - 0.45) * CORE_SIZE.Y
-		return 0, CORE * Shape.Smooth(0.24, 0.085, x) * Shape.Smooth(if y > 0 then 0.5 else 0.4, 0.1, math.abs(y))
+		return 0, CORE * Shape.Smooth(0.24, 0.13, x) * Shape.Smooth(if y > 0 then 0.5 else 0.42, 0.2, math.abs(y))
 	end)
 	for index = 1, 4 do
 		local decal = Decal(holder, tag, "Core", CORE_SIZE, picture)
 		decal.Color = Color3.new(0, 0, 0)
 		decal.ColorWeight = 1
-		decal.SurfaceWeight = 0.8
+		decal.SurfaceWeight = 1
 		decal.Roughness = 1
 		decal.SortOrder = 1
 		cores[index] = decal

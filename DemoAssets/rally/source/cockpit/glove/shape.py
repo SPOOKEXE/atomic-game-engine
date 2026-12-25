@@ -22,7 +22,9 @@ WRIST = V(0.033, -0.031, 0.072)
 ARM = V(0.375, -0.783, 0.496)
 ARM /= np.linalg.norm(ARM)
 RIM = 0.0158
-END = 0.108
+END = 0.070
+# The folds of the gauntlet are laid for one of 108 mm.
+SHORT = END / 0.108
 ACROSS = V(0, 1, 0) - ARM * ARM[1]
 ACROSS /= np.linalg.norm(ACROSS)
 FRONT = np.cross(ACROSS, ARM)
@@ -39,33 +41,36 @@ def around(deg, reach, y):
     return V(np.cos(a) * reach, y, -np.sin(a) * reach)
 
 
-# Every finger by its joints, from the knuckle to the tip, each (place, girth). The first one lies stretched along the rim, away
-# from the others.
+# Every finger by its joints, from the knuckle to the tip, each (place, girth): three straight bones with a corner between them, the
+# middle of each pressed on the rim. No two bend alike: (how far round the two joints and the tip lie, in degrees, how far the
+# joints stand off the rim's middle, how far the tip leans along the rim). The first one lies stretched along the rim, away from
+# the others.
+BENT = (
+    (66, 128, 170, 0.0335, 0.0290, 0.0000),
+    (74, 141, 208, 0.0345, 0.0302, -0.0030),
+    (67, 126, 172, 0.0352, 0.0318, 0.0020),
+    (78, 146, 196, 0.0318, 0.0282, 0.0066),
+)
 FINGERS = []
 for f, (y, r, out) in enumerate(
-    ((0.0372, 0.0131, 0.0140), (0.0122, 0.0128, 0.0020), (-0.0122, 0.0124, -0.0010), (-0.0354, 0.0114, -0.0040))
+    ((0.0372, 0.0128, 0.0140), (0.0122, 0.0126, 0.0020), (-0.0122, 0.0122, -0.0010), (-0.0354, 0.0110, -0.0040))
 ):
-    short = (1.0, 1.02, 0.98, 0.90)[f]
-    off = RIM + r - 0.0006
-    # The first finger lies flat on the rim: no light may show between them.
-    bow = 0.45 if f == 0 else 0.80
-    # Its end stops under the thumb; the others come right round to the near side.
-    # They lie as they fell: one a little over the next, none as long as the other. `lean` is along the rim, `lift` off it.
-    last, end, lean, lift = (
-        (172, 196, 0, 0),
-        (188, 233, -0.0024, 0.0),
-        (184, 219, -0.0016, 0.0034),
-        (190, 240, 0.0070, 0.0),
-    )[f]
+    first, second, tip, high, low, lean = BENT[f]
+    at = [
+        around(3 + 2 * f, (0.0396, 0.0408, 0.0400, 0.0388)[f], y),
+        around(first, high, y + out * 0.9),
+        around(second, low, y + out * 0.8 + lean * 0.4),
+        around(tip, RIM + r * 0.66, y + out * 0.4 + lean),
+    ]
     FINGERS.append(
         [
-            (around(3 + 2 * f, (0.0396, 0.0408, 0.0400, 0.0388)[f], y), r * 1.12),
-            (around(40 * short, off + 0.0105 * bow, y + out * 0.6), r * 1.01),
-            (around(78 * short, off + 0.0085 * bow, y + out), r * 1.05),
-            (around(112 * short, off + 0.0030 * bow, y + out * 0.90), r * 0.99),
-            (around(148 * short, off + 0.0016, y + out * 0.7), r * 0.98),
-            (around(last * short, off + 0.0004 + lift, y + out * 0.5 + lean * 0.6), r * 0.95),
-            (around(end * short, off - 0.0014 + lift, y + out * 0.3 + lean), r * 0.80),
+            (at[0], r * 1.12),
+            (0.5 * at[0] + 0.5 * at[1], r * 1.00),
+            (at[1], r * 1.05),
+            (0.5 * at[1] + 0.5 * at[2], r * 0.95),
+            (at[2], r * 0.98),
+            (0.45 * at[2] + 0.55 * at[3], r * 0.94),
+            (at[3], r * 0.76),
         ]
     )
 THUMB = [
@@ -90,7 +95,9 @@ def hem(P):
     waves = sum(high * np.cos(k * a + turn) for k, (high, turn) in zip((1, 2, 5), SHAPE["hem"], strict=True))
     at, wide, deep = SHAPE["notch"]
     low, half, more = SHAPE["drop"]
-    return END + waves - deep * np.clip(1 - apart(a, at) / wide, 0, 1) + more * np.exp(-((apart(a, low) / half) ** 2))
+    return END + 0.6 * (
+        waves - deep * np.clip(1 - apart(a, at) / wide, 0, 1) + more * np.exp(-((apart(a, low) / half) ** 2))
+    )
 
 
 def cone(P, a, b, r0, r1):
@@ -221,15 +228,17 @@ def folds(P):
     # No fold is as straight as it was laid, nor as high all along.
     drift, swell = 4.5 * wander(P, 0.021) + 1.8 * wander(P + 0.5, 0.009), 1 + 0.55 * wander(P + 0.3, 0.017)
     s, down_, down = s + drift, down, down + drift
-    outer = soft(0.016, 0.030, P[..., 0]) * soft(8, -10, down_) * soft(4, 14, s)
+    # A strap holds it at the wrist and flattens what it crosses.
+    strap = soft(-3, 0, down_) * soft(13, 10, down_)
+    outer = 0.62 * soft(0.016, 0.030, P[..., 0]) * soft(8, -10, down_) * soft(4, 14, s)
     h = sum(fold(s, u, one) for one in SHAPE["back"]) * outer
     turn = np.degrees(np.arctan2(-((P - WRIST) @ FRONT), (P - WRIST) @ ACROSS)) - 90
-    cuff = soft(-22, 0, down_) * soft(106, 88, down_)
+    cuff = soft(-22, 0, down_) * soft(106, 88, down_ / SHORT) * (1 - 0.75 * strap)
     h = (
         h * swell
         + cuff
         * (
-            swell * sum(fold(down, (turn - one[1] + 180) % 360 - 180 + one[1], one) for one in SHAPE["cuff"])
+            0.72 * swell * sum(fold(down / SHORT, (turn - one[1] + 180) % 360 - 180 + one[1], one) for one in SHAPE["cuff"])
             + 1.5 * wander(P + 0.7, 0.045)
             + 0.35 * wander(P + 0.9, 0.012)
         )
@@ -250,7 +259,7 @@ def folds(P):
     way = (b - a) / np.linalg.norm(b - a)
     x, off = (P - THUMB[2][0]) @ way * 1000, np.linalg.norm(P - THUMB[2][0], axis=-1)
     h = h + 0.45 * np.cos((x + 0.5 * drift) * 0.85) * np.exp(-((x / 6.0) ** 2)) * soft(0.021, 0.013, off)
-    return h / 1000
+    return (h + 1.1 * strap) / 1000
 
 
 def creases(P):
@@ -311,11 +320,11 @@ def field(P):
         hand = melt(hand, one, 0.0016 + 0.0060 * soft(0.004, 0.026, P[..., 0]))
     down = (P - WRIST) @ ARM
     x, z = (P - WRIST) @ ACROSS, (P - WRIST) @ FRONT
-    s = np.clip((down - 0.004) / 0.106, 0, 1)
-    # Snug at the wrist, then a stiff funnel that stands wide over the sleeve.
-    r = 0.0330 + 0.0270 * s**0.95 - 0.0130 * np.clip((0.004 - down) / 0.034, 0, 1) ** 1.6
+    s = np.clip((down - 0.004) / (END - 0.002), 0, 1)
+    # Snug at the wrist, then a short stiff funnel that the sleeve just goes into.
+    r = 0.0315 + 0.0175 * s**0.9 - 0.0130 * np.clip((0.004 - down) / 0.034, 0, 1) ** 1.6
     at, wide, deep = SHAPE["dent"]
-    r = r - deep * np.exp(-((apart(np.arctan2(z, x), at) / wide) ** 2)) * soft(0.35, 1.0, s)
+    r = r - 0.6 * deep * np.exp(-((apart(np.arctan2(z, x), at) / wide) ** 2)) * soft(0.35, 1.0, s)
     e = np.sqrt((x / 1.14) ** 2 + (z / 0.94) ** 2) - r
     e = np.maximum(e, -down - 0.030)
     d = melt(hand, e, 0.018) - folds(P)

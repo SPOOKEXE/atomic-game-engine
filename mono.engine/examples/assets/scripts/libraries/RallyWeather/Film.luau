@@ -2,7 +2,7 @@
 -- What the camera makes of the light: exposure, a shoulder that lets the open sky alone go nearly white, muted colour, a
 -- glow round the sky, a little fall-off to the corners and grain. A lens draws all of it a hair soft, most in the corners, and
 -- the colours softer than the light, as in any film from a camera; that also rounds the steps on the edges of the car. From the
--- seat, what is close to the lens lies further out of focus. It stands in place of the engine's own tonemap.
+-- seat the cabin is the sharpest part. It stands in place of the engine's own tonemap.
 
 return [[
 #version 450
@@ -13,13 +13,13 @@ layout(set = 2, binding = 0) uniform sampler2D sceneImage;
 // Set for the wood, not for the sky: leaves and tar get the light they have in a real camera, the open sky burns out. The
 // cabin has its own light, and RallyCockpit takes this factor out of it again.
 const float EXPOSURE = 1.5;
-// How far the wheel, the hands and the dash are out of focus from the driver's eye, in pixels of a picture 1080 high. The
-// figures on the display must stay readable.
-const float NEAR = 1.5;
+// How soft the cabin is from the driver's eye, in pixels of a picture 1080 high, in place of what the lens does elsewhere: its
+// screws, notes and cloth are the sharpest things in the picture.
+const float NEAR = 0.3;
 // The lens and the sensor, 1 for all of it and 0 for a picture without them.
 const float LENS = 1.0;
 // How far the light spreads in the middle and in the corners, and the colours everywhere, in pixels of a picture 1080 high.
-const float SOFT = 0.9, CORNER = 1.9, COLOURS = 2.2;
+const float SOFT = 0.4, CORNER = 1.9, COLOURS = 2.2;
 // The grain in the dark and in the light, in steps of 255, and how light the deepest black is: no sensor sees none.
 const float GRAIN_DARK = 1.5, GRAIN_LIGHT = 0.7, BLACK = 0.012;
 
@@ -31,35 +31,25 @@ float Hash(vec3 p) {
 
 float Luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
-// How far out of focus this place is, in pixels of a picture 1080 high. The pass is told neither the view nor the depth, but
-// only from the seat is the whole foot of the picture black (wet tar under dark trees is twice as light), and there the
-// cabin always lies in one place. The places looked at lie between the sleeves. The display behind the wheel stays sharp.
-float Unsharp(vec2 uv) {
-	vec2 display = smoothstep(vec2(0.045, 0.055), vec2(0.060, 0.080), abs(uv - vec2(0.51, 0.575)));
-	float off = NEAR * smoothstep(0.52, 0.60, uv.y) * max(display.x, display.y);
-	if (off < 0.05) return 0.0;
+// Whether this place is in the cabin, seen from the seat, 0 to 1. The pass is told neither the view nor the depth, but only from
+// the seat is the whole foot of the picture black (wet tar under dark trees is twice as light), and there the cabin always
+// lies in one place. The places looked at lie between the sleeves.
+float Cabin(vec2 uv) {
+	float low = smoothstep(0.52, 0.60, uv.y);
+	if (low <= 0.0) return 0.0;
 	const vec4 FOOT = vec4(0.10, 0.42, 0.62, 0.98);
 	float foot = 0.0;
 	for (int k = 0; k < 4; ++k) foot = max(foot, Luma(textureLod(sceneImage, vec2(FOOT[k], 0.985), 0.0).rgb));
-	return off * (1.0 - smoothstep(0.006, 0.012, foot));
+	return low * (1.0 - smoothstep(0.006, 0.012, foot));
 }
 
 void main() {
 	vec2 size = vec2(textureSize(sceneImage, 0));
 	vec3 light = max(texture(sceneImage, inUv).rgb, vec3(0.0));
-	float off = Unsharp(inUv) * size.y / 1080.0;
-	if (off > 0.05) {
-		// Between the pixels, so that a ring of four reads and a smaller one, turned against it, cover a round spot. Four alone
-		// draw a wide one as doubled edges.
-		vec2 a = vec2(0.92, 0.38) * off / size, b = vec2(-0.38, 0.92) * off / size;
-		vec2 c = 0.39 * (a + b), d = 0.39 * (a - b);
-		light += texture(sceneImage, inUv + a).rgb + texture(sceneImage, inUv - a).rgb + texture(sceneImage, inUv + b).rgb + texture(sceneImage, inUv - b).rgb;
-		light += texture(sceneImage, inUv + c).rgb + texture(sceneImage, inUv - c).rgb + texture(sceneImage, inUv + d).rgb + texture(sceneImage, inUv - d).rgb;
-		light = max(light, vec3(0.0)) / 9.0;
-	} else if (LENS > 0.0) {
+	if (LENS > 0.0) {
 		// Five reads for the light, four more further out for the colours alone.
 		vec2 corner = (inUv - 0.5) * vec2(1.0, 0.8);
-		vec2 soft = LENS * mix(SOFT, CORNER, min(dot(corner, corner) / 0.41, 1.0)) / 1080.0 * vec2(size.y / size.x, 1.0);
+		vec2 soft = LENS * mix(mix(SOFT, CORNER, min(dot(corner, corner) / 0.41, 1.0)), NEAR, Cabin(inUv)) / 1080.0 * vec2(size.y / size.x, 1.0);
 		vec2 a = vec2(0.92, 0.38) * soft, b = vec2(-0.38, 0.92) * soft, c = 0.7 * LENS * COLOURS / 1080.0 * vec2(size.y / size.x, 1.0);
 		light += texture(sceneImage, inUv + a).rgb + texture(sceneImage, inUv - a).rgb + texture(sceneImage, inUv + b).rgb + texture(sceneImage, inUv - b).rgb;
 		light = max(light, vec3(0.0)) / 5.0;

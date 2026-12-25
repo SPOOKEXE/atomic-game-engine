@@ -29,7 +29,7 @@ type Kind = { Shader: string, Middle: { Vector3 }, Paired: boolean, Joints: { { 
 local WRIST = Vector3.new(0.033, -0.031, 0.072)
 local GLOVE: Kind = {
 	Shader = "RallyGlove",
-	Middle = { Vector3.new(0.038040, -0.043488, 0.066058), Vector3.new(0.036289, -0.045694, 0.065358) },
+	Middle = { Vector3.new(0.025566, -0.026804, 0.052142), Vector3.new(0.024481, -0.028104, 0.051760) },
 	Paired = true,
 	Joints = {
 		{ "Hand", 0, WRIST },
@@ -43,7 +43,7 @@ local GLOVE: Kind = {
 local ELBOW_AT = Vector3.new(0, 0, -0.285)
 local SLEEVE: Kind = {
 	Shader = "RallySleeve",
-	Middle = { Vector3.new(0.000494, 0.057742, -0.153169), Vector3.new(0.000494, 0.057742, -0.153169) },
+	Middle = { Vector3.new(0.000593, 0.077393, -0.160847), Vector3.new(0.000593, 0.077393, -0.160847) },
 	Paired = false,
 	Joints = { { "Upper", 0, ELBOW_AT }, { "Half", 1, ELBOW_AT }, { "Fore", 1, ELBOW_AT } },
 }

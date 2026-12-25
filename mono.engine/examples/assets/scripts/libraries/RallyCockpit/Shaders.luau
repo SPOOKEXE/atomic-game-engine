@@ -329,7 +329,7 @@ local WORN = [[
 #pragma texture cloth
 #pragma texture light
 const float travel = 0.0;
-const vec3 SUIT = vec3(0.066, 0.072, 0.085);
+const vec3 SUIT = vec3(0.054, 0.055, 0.056);
 void Vertex(inout VertexInput v) { PassObjectSpace(v); }
 vec3 Light(SurfaceOutput s, LightSample l) { return vec3(0.0); }
 ]]
@@ -1062,41 +1062,51 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 ]]
 
 -- Slack cloth lies in rings where the arm bends and before the gauntlet; `down` is metres from the shoulder.
-local RINGS = [[float down = -0.078 + 0.523 * i.MeshUV.y, round_ = i.MeshUV.x * 6.2832;
-	float slack = exp(-pow((down - 0.285) / 0.075, 2.0)) + 0.8 * smoothstep(0.350, 0.430, down);
-	float ring = Noise(vec3(sin(round_) * 1.3, cos(round_) * 1.3, down * 62.0 + 1.6 * sin(round_ + 0.8))) - 0.5;
-	float ridge = 1.0 - smoothstep(0.0, 0.30, abs(ring));
-	height += 0.0048 * ridge * slack * smoothstep(0.25, 0.70, Noise(vec3(cos(round_), sin(round_), down * 21.0) * 1.7 + 5.0));
-	colour *= 1.0 - 0.45 * slack * smoothstep(0.55, 0.0, ridge);
-	// Wide drapes wind down the whole arm; its cloth is too heavy to lie smooth anywhere.
-	float drape = Noise(vec3(sin(round_ + down * 9.0) * 1.5, cos(round_ + down * 9.0) * 1.5, down * 27.0 + 1.1 * sin(round_ * 2.0))) - 0.5;
-	float crest = 1.0 - sqrt(drape * drape * 9.0 + 0.03);
-	height += 0.0078 * crest * (1.0 - 0.6 * min(slack, 1.0));
-	colour *= 0.66 + 0.44 * smoothstep(0.0, 0.75, crest);]]
+local RINGS = [[float down = -0.078 + 0.581 * i.MeshUV.y, round_ = i.MeshUV.x * 6.2832;
+	float slack = exp(-pow((down - 0.285) / 0.060, 2.0)) + 0.6 * smoothstep(0.390, 0.470, down);
+	// A few long folds wind round the arm and down it, each with a sharp back and a dark side: heavy cloth breaks, it does not ripple.
+	vec3 lies_ = vec3(sin(round_ + down * 10.0), cos(round_ + down * 10.0), 0.0) * 0.95;
+	float first = Noise(lies_ + vec3(0.0, 0.0, down * 13.0)) - 0.5, second = Noise(lies_ * 1.3 + vec3(7.0, 3.0, down * 25.0)) - 0.5;
+	float crest = exp(-abs(first) / 0.055), pinch = exp(-abs(second) / 0.045) * slack;
+	height += 0.0040 * crest + 0.0030 * pinch;
+	colour *= 1.0 - 0.38 * smoothstep(0.0, 0.05, first) * smoothstep(0.17, 0.05, first) - 0.30 * slack * smoothstep(0.0, 0.04, second) * smoothstep(0.14, 0.04, second);]]
 
-local GLOVE = [[// Pale leather from the fingers to the hem of the gauntlet, greasy where it lies on the rim; half of the picture's scale is
-	// the leather, the rest its piping.
+local GLOVE = [[// Leather, knitted wool, heavy cloth and webbing: all that sets them apart in tone is in the picture. The upper half of the
+	// second channel is the dirt of cloth, the lower that of leather.
 	vec3 hub_ = p - HUB;
 	float off_ = length(vec2(length(vec2(hub_.x, dot(hub_, HUB_UP))) - 0.165, dot(hub_, HUB_BACK))) - 0.016;
-	float grips = smoothstep(0.05, 0.80, stuff.g) * mix(1.0, 0.70, smoothstep(0.004, 0.012, off_));
+	float woven = smoothstep(0.46, 0.54, stuff.g);
+	float dirty = clamp(stuff.g * 2.0 - woven, 0.0, 1.0);
+	float grips = smoothstep(0.05, 0.80, dirty) * mix(1.0, 0.70, smoothstep(0.004, 0.012, off_));
 	// The finger ends that come round inside the rim are in its shade.
 	float in_ = smoothstep(0.156, 0.143, length(vec2(hub_.x, dot(hub_, HUB_UP)))) * smoothstep(0.018, 0.006, dot(hub_, HUB_BACK));
-	// All wear is in the picture: what is laid by the picture's own measure jumps where two of its pieces meet.
-	// The top quarter of the third channel is how yellowed the leather is.
-	vec3 hide = vec3(0.655, 0.650, 0.612) * mix(vec3(1.0), vec3(1.06, 1.01, 0.84), smoothstep(0.76, 1.0, stuff.b));
+	// The top quarter of the third channel is how yellow the leather is, and its end the orange of a tag.
+	vec3 hide = mix(vec3(0.660, 0.632, 0.575), vec3(0.610, 0.605, 0.590), woven);
+	float yellow = clamp(stuff.b * 4.0 - 3.0, 0.0, 1.0);
+	hide = mix(hide, vec3(0.700, 0.640, 0.470), smoothstep(0.05, 0.50, yellow));
+	hide = mix(hide, vec3(0.850, 0.400, 0.100), smoothstep(0.70, 0.95, yellow));
 	stuff.b = min(stuff.b / 0.75, 1.0);
-	colour = stuff.r * mix(hide, vec3(0.190, 0.165, 0.128), grips);
-	colour *= 1.0 - in_ * mix(0.70, 0.15, smoothstep(0.25, 0.80, stuff.b));
-	back = 0.033 + 0.020 * in_;
+	// Palm and finger insides are dark and damp from the rim.
+	colour = stuff.r * mix(hide, mix(vec3(0.120, 0.100, 0.078), hide * 0.45, woven), grips);
+	colour *= 1.0 - in_ * mix(0.80, 0.42, smoothstep(0.25, 0.80, stuff.b));
+	back = 0.033 + 0.012 * in_;
 	// The hand lies in the light of the glass, the gauntlet behind it less and less.
 	float away = length(p - HUB - vec3(sign(p.x - HUB.x) * 0.165, 0.015, 0.0));
-	colour *= mix(0.62, 1.0, smoothstep(0.150, 0.055, away)) * mix(0.60, 1.0, smoothstep(0.205, 0.140, away));
+	colour *= mix(0.70, 1.0, smoothstep(0.165, 0.055, away));
 	coarse = 0.0;
+	// Worn leather keeps a little of the window where it is greasy, cloth nothing.
+	shine = 0.010 * (1.0 - woven) * (0.35 + 0.65 * grips);
+	rough = 0.60;
 	// The small creases are cut into the fourth channel, 2 mm at the most.
 	height += 0.0020 * stuff.a;]]
 
 -- The suit is dark blue, with one coloured bar on it.
-local SLEEVE = [[colour = mix(stuff.r * 1.25 * SUIT + 0.16 * smoothstep(0.52, 0.80, stuff.r), vec3(0.150, 0.026, 0.020), stuff.g);]]
+local SLEEVE = [[colour = mix(stuff.r * 1.25 * SUIT + 0.10 * smoothstep(0.50, 0.62, stuff.r), vec3(0.150, 0.026, 0.020), stuff.g);
+	// Coarse twill: its slanting lines are just wide enough for the driver's eye.
+	coarse = 0.75;
+	float twill = sin((rest.x + rest.y * 1.4) * 1950.0 + 2.0 * Noise(rest * 210.0)) * smoothstep(0.0013, 0.0006, grain);
+	colour *= 1.0 + 0.11 * twill;
+	height += 0.00004 * twill;]]
 
 -- `stuff` sets its colour, yarn and gloss, `share` how much of the windows' light it keeps, `creased` how much of the small creases of cloth it has, `deep` is how light a fold's bottom stays, `more` is what it adds to `height`.
 local function Worn(stuff: string, deep: string, more: string, share: string, creased: string, wrap: string): string
@@ -1108,7 +1118,7 @@ function Shaders.Install()
 	local sources: { [string]: string } = {
 		RallyCabin = CABIN_VALUES .. MENDS .. LIGHT .. VERTEX .. CABIN,
 		RallyGlove = Worn(GLOVE, "0.26", "", "0.40", "0.0", "1.0"),
-		RallySleeve = Worn(SLEEVE, "0.15", RINGS, "0.46", "1.0", "0.0"),
+		RallySleeve = Worn(SLEEVE, "0.15", RINGS, "1.00", "0.5", "0.5"),
 	}
 	for name, source in sources do
 		if workspace:FindFirstChild(name) == nil then

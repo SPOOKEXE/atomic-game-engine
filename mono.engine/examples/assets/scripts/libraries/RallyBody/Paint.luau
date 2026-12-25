@@ -39,10 +39,16 @@ const float FINE = 1.0; // what is finer than a drawn pixel goes over into what 
 const float CREW = 1.0; // two helmets and seats behind the rear pane
 const float SPLASHED = 1.0; // wet dirt over the lower half, highest behind the wheels
 const float MIRROR = 0.95; // how much the paint mirrors along its face; straight on it is a twelfth
-const float WET_EDGES = 0.24; // the cloud in the film of water that hangs over every rolled edge: lid, shoulder, arches, bumper
+const float WET_EDGES = 0.42; // the cloud in the film of water that hangs over every rolled edge: lid, shoulder, arches, bumper
 const float ROAD_SHADE = 0.5; // light at the sills, against that at the shoulder
 const float DEEP_WHEELS = 1.0; // dark hub, dirt to the rim, a lit lip and the arch's shade
 const float JOINTS = 1.0; // round every shut line the panels fall away into shade and hold wet dirt
+const float SHEEN = 1.0; // the film of rain mirrors the sky at flat angles, with a clear edge between cloud and wood; 0 is a dull mirror
+const float BEADED = 1.0; // that mirror is broken by beads and by runs, as large as the eye behind the car can make out
+const float DEPTH = 1.0; // no grey lies on what stands upright: deep colour, wet earth nearly black, black gaps and sills
+const float READS = 1.0; // stripes, names and numbers mirror less than the paint round them, or the sky would wash them out
+const float WIDE_ROOF = 1.0; // beads spread what the roof and the scoop mirror, so wood goes over into sky without an edge
+const float DEEP_SIDES = 1.0; // white cloud lies on what looks up, and what stands upright is dark
 const float WET_TYRE = 1.0; // tyres are black with wet, and blackest where they stand
 
 // A direction from one space into another, given two steps along the surface as both spaces see them. It loses what
@@ -179,6 +185,23 @@ vec3 Lane(vec3 way, vec3 at, vec3 sky, float blur) {
 	return mix(road, mix(wood, cloud, smoothstep(tops - soft, tops + soft, rise)), smoothstep(-0.04, 0.03, rise));
 }
 
+// The same road as a flat panel full of beads mirrors it: each bead looks another way, so the wood's outline is spread wide.
+// `Lane` draws that outline spire by spire, which on a roof is a ragged edge from one side to the other.
+vec3 Spread(vec3 way, vec3 sky) {
+	float level = max(length(way.xz), 0.001), rise = way.y / level, open = 0.0;
+	vec4 stand = way.z > 0.0 ? woodBack : vec4(woodFore, -woodBack.z, 0.0);
+	for (int k = -2; k <= 2; ++k) {
+		float leaves = way.x / max(abs(way.z), 0.004) + 0.12 * float(k), lean = leaves - stand.z, longer = sqrt(1.0 + leaves * leaves);
+		vec2 run = vec2(Meets(12.0, -lean, stand.w), Meets(12.0, lean, -stand.w));
+		// The inner side of a bend goes out of sight little by little.
+		vec2 seen = smoothstep(0.0, 0.08, vec2(lean * lean) + 48.0 * vec2(stand.w, -stand.w));
+		vec2 tops = 12.0 * stand.xy * seen / max(run * longer, 6.0);
+		open += 0.2 * smoothstep(-0.2, 0.2, rise - max(tops.x, tops.y));
+	}
+	// A third of the light comes from the open sky above, whichever way the panel looks.
+	return mix(vec3(0.05, 0.058, 0.05), sky * (0.85 + 0.9 * smoothstep(0.05, 1.6, rise)), mix(0.33, 1.0, open));
+}
+
 // A thread of water that has found its way and keeps to it, `lane` metres from the next: it winds down +y of `at`, swells and
 // thins as it runs, and breaks off here and there. As `Runs` it gives a lean and how wet the pixel is.
 vec3 Thread(vec2 at, float lane, float share, float ran, float pixel) {
@@ -195,22 +218,6 @@ vec3 Thread(vec2 at, float lane, float share, float ran, float pixel) {
 	if (abs(off) >= 1.0) return vec3(0.0);
 	float runs = smoothstep(0.25, 0.45, 0.5 + 0.32 * sin(at.y * 6.1 - ran * 0.7 + 30.0 * seed.z) + 0.2 * sin(at.y * 14.3 + 12.0 * seed.x));
 	return vec3(off * 0.6, 0.12 * swells, (1.0 - off * off * off * off) * runs) * shown;
-}
-
-// The drops that still show from some metres off, `at` in metres with y up: x how much of the pixel one covers, y 1 in its light
-// foot and 0 in its dark crown, for a drop shows what lies behind the eye upside down. Few are large and most are faint. None
-// is finer than a pixel, so that they stand still while the car moves in the picture.
-vec2 Drops(vec2 at, float cell, float share, float pixel) {
-	vec2 p = at / cell;
-	p.y += Hash(vec2(floor(p.x), 11.0));
-	vec2 c = floor(p);
-	vec3 seed = Hash3(c + 17.0);
-	float gather = 0.5 + 0.5 * sin(at.x * 8.0 + 2.0 * sin(at.y * 6.0)) * sin(at.y * 11.0 + 1.7 * sin(at.x * 13.0));
-	if (Hash(c + 43.0) > share * (0.3 + 1.1 * gather * gather)) return vec2(0.0);
-	float radius = mix(0.0025, 0.0085, seed.z * seed.z * seed.z), drawn = max(radius, 0.6 * pixel);
-	vec2 off = (p - c - mix(vec2(0.2), vec2(0.8), seed.xy)) * cell / drawn;
-	off.y *= 0.72 + 0.4 * seed.x;
-	return vec2(smoothstep(1.25, 0.5, length(off)) * min(1.0, 1.3 * radius * radius / (drawn * drawn)), smoothstep(0.35, -0.45, off.y));
 }
 
 // Runs and drops on what stands upright, wide enough to be seen from some metres behind, `at` in metres with y up. x is how
@@ -245,6 +252,43 @@ vec2 Rills(vec2 at, float pixel, float ran) {
 		float here = smoothstep(1.2, 0.7, length(from * vec2(1.0, 0.85))) * min(1.0, radius * radius / (drawn * drawn));
 		seen = max(seen, here * vec2(smoothstep(-0.3, 0.4, from.y), 0.55 * smoothstep(0.0, -0.6, from.y)));
 	}
+	return seen;
+}
+
+// The rain that stands on a face, for an eye too far off to see single beads. x: beads, y: the light foot of each, z: the
+// clear track that a run has left. `at` is in metres with y down the way the water goes, and `size` how wide and long a pixel
+// is there: on a roof seen from behind it is five times as long as wide. The cells follow it in steps of one size each, so
+// that they keep their place on the car.
+vec3 Skin(vec2 at, vec2 size, float share) {
+	vec2 cell = vec2(0.037, 0.037 * clamp(exp2(floor(log2(max(size.y / max(size.x, 1e-5), 1.0)) + 0.5)), 1.0, 8.0));
+	vec3 seen = vec3(0.0);
+	// They gather in some places and leave others bare.
+	float gather = 0.5 + 0.5 * sin(at.x * 6.0 + 1.0 + 2.0 * sin(at.y * 4.0)) * sin(at.y * 7.0 + 1.7 * sin(at.x * 8.0));
+	for (int layer = 0; layer < 2; ++layer) {
+		vec2 q = at / cell + float(layer) * vec2(0.5, 3.4);
+		q.y += Hash(vec2(floor(q.x), 5.0 + float(layer)));
+		vec2 c = floor(q);
+		vec3 seed = Hash3(c + 61.0 + 40.0 * float(layer));
+		if (Hash(c + 19.0) > share * (0.35 + 0.9 * gather)) continue;
+		vec2 drawn = max(vec2(mix(0.14, 0.4, seed.z * seed.z)), 0.75 * size / cell);
+		vec2 off = (q - c - mix(vec2(0.38), vec2(0.62), seed.xy)) / drawn;
+		float here = smoothstep(1.25, 0.55, length(off)) * mix(0.3, 1.0, seed.z);
+		seen.x = max(seen.x, here);
+		seen.y = max(seen.y, here * smoothstep(-0.1, 0.7, off.y));
+	}
+	// Runs wind, start and end anywhere, and no two are as wide. One is a ridge: the cloud lies along one side of it.
+	// Seen flat they are drawn long, or the view would press their windings into scribble.
+	float lane = 0.13, flat_ = cell.x / cell.y, winds = 0.24 * sin(at.y * 9.0 * flat_ + 9.0 * at.x) + 0.12 * sin(at.y * 23.0 * flat_ + 17.0 * at.x);
+	winds *= max(flat_, 0.2);
+	float spot = at.x / lane + winds, column = floor(spot);
+	vec3 way = Hash3(vec2(column, floor(at.y / 0.7 + 7.0 * Hash(vec2(column, 3.0))) + 37.0));
+	float swells = 0.5 + 0.5 * sin(at.y * 31.0 * flat_ + 30.0 * way.y) * sin(at.y * 12.3 * flat_ + 17.0 * way.z);
+	float wide = max(mix(0.004, 0.02, way.y) * (0.4 + swells), 0.7 * size.x), off = (fract(spot) - mix(0.35, 0.65, way.z)) * lane / wide;
+	float down = fract(at.y / 0.7 + 7.0 * Hash(vec2(column, 3.0)));
+	float runs = step(way.x, 0.36) * mix(0.4, 1.0, way.y) * smoothstep(0.12, 0.45, swells) * smoothstep(0.05, 0.25, down) * smoothstep(0.45 + 0.5 * way.z, 0.4 + 0.45 * way.z, down);
+	seen.z = runs * smoothstep(1.3, 0.6, abs(off));
+	seen.xy *= 1.0 - seen.z;
+	seen.y = max(seen.y, 0.16 * runs * smoothstep(0.2, 1.0, off) * smoothstep(2.2, 1.3, off));
 	return seen;
 }
 
@@ -623,7 +667,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float thick = ROAD_FILM * smoothstep(0.35, 0.8, mud);
 	if (!wheel) earth = mix(earth, mix(vec3(0.13, 0.109, 0.083), vec3(0.18, 0.156, 0.124), smoothstep(0.25, 0.8, p.y)) * (kind == 1 || kind == 13 || kind == 9 ? 1.0 : 0.4), thick);
 	// Wet earth is darker than dry, and nothing dries here.
-	if (!wheel) earth = mix(earth, mix(mix(vec3(0.05, 0.032, 0.018), vec3(0.075, 0.055, 0.036), SPLASHED), mix(vec3(0.085, 0.057, 0.034), vec3(0.11, 0.082, 0.056), SPLASHED), smoothstep(0.25, 0.8, p.y)) * (0.75 + 0.5 * clouds.w), WASHED);
+	if (!wheel) earth = mix(earth, mix(mix(vec3(0.05, 0.032, 0.018), vec3(0.075, 0.055, 0.036), SPLASHED), mix(vec3(0.085, 0.057, 0.034), vec3(0.11, 0.082, 0.056), SPLASHED), smoothstep(0.25, 0.8, p.y)) * (0.75 + 0.5 * clouds.w), WASHED) * mix(1.0, mix(0.4, 0.85, smoothstep(0.1, 0.6, n.y)), DEPTH);
 	// Letters and numbers have faded: neither their black nor their white is whole any more.
 	if (kind == 13 || kind == 9) base = mix(base, vec3(0.17, 0.165, 0.15), 0.05 + 0.1 * clouds.x);
 	// What is written on the tail is worn at its edges down to what lies below, and too fine to stay crisp from afar.
@@ -656,7 +700,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// stays there while the tyre rolls. The arch darkens the tyre above it and the road below, which makes it round.
 		float down = normalize(i.Normal).y, r = length(p.yz), side = abs(p.x);
 		float band = smoothstep(0.45, -0.1, down) * smoothstep(-1.0, -0.45, down);
-		base = mix(base, vec3(0.062, 0.057, 0.05) * (0.6 + 0.8 * clouds.x), 0.8 * band);
+		base = mix(base, vec3(0.034, 0.032, 0.029) * (0.6 + 0.8 * clouds.x), 0.8 * band);
 		// Grooves round the tread, and across it while it turns slowly enough to be seen.
 		float soft = 0.5 * fwidth(side) + 0.0005;
 		float round_ = smoothstep(0.0045 + soft, 0.0045 - soft, side) + smoothstep(0.0075 + soft, 0.0075 - soft, abs(side - 0.0557));
@@ -669,7 +713,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		glow += SKY * 0.022 * band * band * tread * (1.0 - round_) * (1.0 - across);
 		// Where it stands it sees nothing but its own shade.
 		float stands = smoothstep(-0.35, -0.85, down);
-		base *= 1.0 - WET_TYRE * mix(0.3, 0.92, smoothstep(-0.6, -0.95, down)) * (1.0 - 0.7 * caked);
+		base *= 1.0 - WET_TYRE * mix(0.45, 0.96, smoothstep(-0.35, -0.85, down)) * (1.0 - 0.7 * caked);
 		glow *= 1.0 - WET_TYRE * stands;
 		// Above that the wet shoulders catch the light of the road.
 		glow += WET_TYRE * SKY * 0.03 * smoothstep(0.07, 0.1, side) * smoothstep(-0.7, -0.1, down) * smoothstep(0.5, 0.1, down) * tread;
@@ -699,17 +743,24 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			vec3 leant = normalize(n + lean * 0.7);
 			float edge = 1.0 - clamp(dot(leant, eye), 0.0, 1.0), edge2 = edge * edge;
 			// The bonnet lies before the driver's eyes and stays dull.
-			float mirror = (0.08 + MIRROR * edge2 * edge2) * (1.0 - 0.75 * mud) * (p.z < -0.7 && n.y > 0.5 ? 0.45 : 1.0);
-			// Rain dimples the film, so what it shows has no edge.
-			vec3 seen = Lane(reflect(-eye, leant), i.WorldPosition, SKY, mix(0.1, 0.2, wind));
+			// Rain lies as a film on what looks up. From the flanks it runs off, and they mirror as lacquer does.
+			float sheet = SHEEN * smoothstep(0.15, 0.6, n.y);
+			float mirror = (mix(0.08, 0.035 + 0.045 * smoothstep(0.1, 0.5, n.y), DEPTH) + 0.09 * sheet + MIRROR * mix(edge2 * edge2, edge2 * edge, sheet)) * (1.0 - 0.75 * mud) * (p.z < -0.7 && n.y > 0.5 ? 0.45 + 0.15 * SHEEN : 1.0);
+			// Rain dimples the film, so what it shows is soft, but wood and cloud stay apart in it.
+			vec3 seen = Lane(reflect(-eye, leant), i.WorldPosition, SKY, mix(mix(0.1, 0.2, wind), 0.045, SHEEN));
+			// Not on the bonnet, whose single beads the driver sees.
+			float flat_ = WIDE_ROOF * smoothstep(0.55, 0.85, n.y) * smoothstep(1.0, 1.15, p.y);
+			if (flat_ > 0.0) seen = mix(seen, Spread(reflect(-eye, leant), SKY), flat_);
 			// The lid lies at the foot of the rear glass and the bumper's shelf at that of the tail: that is what they show.
 			seen = mix(seen, vec3(0.055, 0.06, 0.06), 0.85 * step(1.4, p.z) * step(p.y, 1.1) * smoothstep(0.9, 0.985, n.y));
 			if (p.z > 1.8 && p.y < 0.56 && n.y > 0.4) seen = mix(vec3(0.06, 0.012, 0.007), vec3(0.4, 0.02, 0.01), smoothstep(0.16, 0.04, abs(abs(p.x) - 0.6)) * (0.35 + brake));
 			// Number and stripes on the roof stay readable from behind.
-			mirror *= 1.0 - 0.45 * smoothstep(1.05, 1.2, p.y) * smoothstep(0.6, 0.9, n.y);
+			float striped = READS * smoothstep(0.065, 0.05, abs(abs(p.x) - 0.395));
+			if (kind == 13 && n.y < 0.5) mirror *= 1.0 - 0.6 * READS;
+			mirror *= 1.0 - mix(0.45, kind == 13 ? 0.7 : 0.12 + 0.5 * striped, SHEEN) * smoothstep(1.05, 1.2, p.y) * smoothstep(0.6, 0.9, n.y);
 			// Where a panel rolls over, the film is thick and lies open to the cloud. It thins out to the car's corners and swells and
 			// ebbs slowly along the edge, so it never ends in a line.
-			float rolled = smoothstep(0.2, 0.6, n.y) * smoothstep(0.985, 0.8, n.y) * smoothstep(0.36, 0.5, p.y) * step(p.y, 1.15);
+			float rolled = smoothstep(0.2 + 0.25 * SHEEN, 0.65, n.y) * smoothstep(0.985, 0.8, n.y) * smoothstep(0.36, 0.5, p.y) * step(p.y, 1.15);
 			float swell = 0.65 + 0.35 * sin(p.x * 5.0 + 1.3) * sin(p.z * 2.3 + p.x * 2.1);
 			if (n.z > 0.3) swell *= smoothstep(0.74, 0.35, abs(p.x));
 			float hung = WET_EDGES * rolled * swell * (1.0 - 0.6 * mud);
@@ -719,7 +770,25 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			float upright = 1.0 - smoothstep(0.35, 0.8, abs(n.y));
 			float rim = dot(water.xyz, upright > 0.5 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0)) * water.w;
 			base *= 1.0 - 0.4 * smoothstep(0.1, 0.5, -rim) * (1.0 - mud);
-			coat = (seen * mirror + SKY * 0.3 * smoothstep(0.2, 0.55, rim)) * i.Attributes[1].w;
+			// From afar: where the skin mirrors cloud its beads show the paint, and where it is dark they hold the cloud. A run
+			// leaves one clear dark track.
+			bool lies = n.y > 0.5;
+			vec2 along = lies ? p.xz : (abs(n.x) > 0.6 ? vec2(p.z - mix(0.05, 0.7, wind) * p.y, -p.y) : vec2(p.x, -p.y));
+			float share = 0.55;
+			if (n.z > 0.5) {
+				// On the tail drops hang below each lip and gather at the corners. The middle of a panel runs dry.
+				vec3 below = vec3(0.93, 0.722, 0.56) - p.y;
+				vec3 hangs = step(0.0, below) * exp(-below / 0.028);
+				share = mix(0.14, 0.85, max(max(hangs.x, max(hangs.y, hangs.z)), smoothstep(0.56, 0.68, abs(p.x))));
+			}
+			vec3 skin = BEADED * smoothstep(0.004, 0.009, pixel) * (1.0 - 0.7 * mud) * Skin(along, fwidth(along), share);
+			if (kind != 1 || p.y > 1.36) skin *= 0.35;
+			// Off the lid and the shoulders water falls in a sheet.
+			if (n.z > 0.2) skin.z *= smoothstep(0.35, 0.1, n.y);
+			float bright = smoothstep(0.05, 0.4, seen.g * mirror);
+			mirror *= 1.0 - bright * (0.6 * skin.x + 0.5 * skin.z);
+			base *= 1.0 - max(0.45 * skin.x * (1.0 - skin.y), (lies ? 0.55 : 0.7) * skin.z);
+			coat = (seen * mirror + SKY * (0.3 * smoothstep(0.2, 0.55, rim) + (lies ? 0.19 : n.z > 0.5 ? 0.16 : 0.11) * skin.y)) * i.Attributes[1].w;
 			base *= 1.0 - mirror;
 			// Water that runs down upright panels is seen by the darker track it leaves.
 			vec2 rill = upright * RILLS * Rills(n.z > 0.5 ? p.xy : vec2(p.z - mix(0.05, 0.7, wind) * p.y, p.y), pixel, flow) * (kind == 1 ? 1.0 : 0.25);
@@ -743,10 +812,12 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	// lies in the car's own shade.
 	if (kind == 1 || kind == 13 || kind == 9) {
 		float clear = i.Attributes[1].w;
-		float light = mix(0.2, 1.0, pow(0.5 + 0.5 * n.y, 1.2));
+		float light = mix(mix(0.2, 1.0, pow(0.5 + 0.5 * n.y, 1.2)), mix(0.06, 1.35, pow(0.5 + 0.5 * n.y, 1.9)), DEEP_SIDES);
+		// Under water a colour is deeper than dry, and white stays white.
+		base *= mix(vec3(1.0), base / max(max(base.r, max(base.g, base.b)), 1e-4), mix(0.4 * DEEP_SIDES, 0.75, DEPTH) * (1.0 - hides));
 		// The tail looks back down the open road.
 		light += 0.35 * smoothstep(0.2, 1.0, n.z) * (1.0 - n.y * n.y);
-		light *= mix(ROAD_SHADE, 1.0, smoothstep(0.2, 0.8, p.y)) * mix(0.1, 1.0, smoothstep(0.1, 0.95, clear));
+		light *= mix(ROAD_SHADE * (1.0 - 0.6 * DEPTH), 1.0, smoothstep(0.2, 0.8, p.y)) * mix(0.1, 1.0, smoothstep(0.1, 0.95, clear));
 		// Dull dirt throws light back to all sides.
 		base *= 0.42 * light * (1.0 + 0.6 * SPLASHED * hides);
 	}
@@ -763,7 +834,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	// The shut lines are black. The cast shade knows the car alone, not the dark road that the bumper hangs over, nor that
 	// the foot of the tail and the bumper's shelf mostly see each other's dirt.
 	if ((kind == 1 || kind == 13 || kind == 9) && p.z > 1.3) {
-		float shade = n.z > 0.2 ? 1.0 - 0.92 * Hatch(p, pixel) : 1.0;
+		float shade = n.z > 0.2 ? 1.0 - 0.98 * Hatch(p, pixel) : 1.0;
 		if (p.z > 1.85 && p.y > 0.548 && n.z > 0.4) shade *= mix(0.45, 1.0, smoothstep(0.548, 0.63, p.y));
 		if (p.z > 1.85 && p.y < 0.56 && n.y > 0.4) shade *= mix(0.4, 0.85, smoothstep(0.0, 0.1, p.z - 1.915 - 0.1 * (1.0 - p.x * p.x * 2.163)));
 		if (p.z > 1.75 && p.y < 0.46 && n.y < 0.4) shade *= mix(0.3, 0.95, smoothstep(0.33, 0.45, p.y));
@@ -773,7 +844,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	}
 	if ((kind == 1 || kind == 13) && abs(n.x) > 0.6 && p.z < 1.0) {
 		vec2 joint = JOINTS * Joints(p, pixel);
-		float shade = (1.0 - 0.92 * joint.x) * (1.0 - 0.4 * joint.y);
+		float shade = (1.0 - 0.98 * joint.x) * (1.0 - mix(0.4, 0.55, DEPTH) * joint.y);
 		base *= shade;
 		coat *= shade;
 	}
@@ -823,11 +894,13 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec2 at = abs(n.x) > 0.6 ? p.zy : p.xy;
 	vec4 clouds = Clouds(vec4(at.x * 14.0, at.x * 24.0, 0.0, 0.0), vec4(at.y * 14.0, at.y * 3.0, 0.0, 0.0));
 	float film = dirt * (0.08 + 0.3 * smoothstep(0.55, 0.8, clouds.x));
+	float swept = 0.0;
 	if (kind == 2 && n.z > 0.3) {
 		// The rear wiper keeps a fan clear in the dirt that the wake lays on the rest.
 		vec2 off = vec2(p.x, (p.y - 0.948) / 0.73);
 		float far = length(off), soft = 0.012 + pixel;
 		float fan = smoothstep(0.43 + soft, 0.43 - soft, far) * smoothstep(0.035 - soft, 0.035 + soft, off.y);
+		swept = fan;
 		// Thicker to the pane's edges, and pushed up in a seam where the blade turns back.
 		float side = smoothstep(0.3, 0.62, abs(p.x)) + smoothstep(1.2, 1.31, p.y);
 		float seam = smoothstep(0.012 + pixel, 0.003, abs(far - 0.437)) * smoothstep(0.0, 0.06, off.y);
@@ -884,16 +957,20 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			glare += sky * hidden * (helmet * (crew.x > 0.0 ? vec3(0.9) : vec3(0.75, 0.2, 0.14)) * mix(0.01, 0.17, smoothstep(0.0, 1.1, (head.y + 0.4 * head.x) / 0.115)) + 0.012 * seat);
 			// Where the pane shows the sky it hides them.
 			glare += sky * min(tube, vec3(0.1)) * (1.0 - 0.6 * min(film, 1.0)) * smoothstep(0.09, 0.03, glare.g);
-			vec2 drops = Drops(p.xy, 0.036, 0.36, pixel);
-			drops.x *= smoothstep(0.003, 0.007, pixel);
-			glare *= 1.0 - 0.6 * drops.x * (1.0 - drops.y);
-			glare += sky * (0.1 * drops.x * drops.y + 0.05 * Threads(p.x, p.y, 0.09, 0.4, 0.3 * flow));
+			glare += sky * 0.05 * Threads(p.x, p.y, 0.09, 0.4, 0.3 * flow);
 			// Each run has washed its way clean of dirt.
 			rill = RILLS * Rills(p.xy + vec2(0.31, 0.0), pixel, flow);
 			film *= 1.0 - 0.8 * max(rill.x, rill.y);
 			glare *= 1.0 - 0.65 * rill.x;
 			glare += sky * 0.3 * rill.y;
 		}
+	}
+	if (kind == 2 && !inside) {
+		// Beads hold the cloud where the pane is dark and break it where it shows cloud. The wiper leaves fewer in its fan.
+		vec2 along = n.z > 0.3 ? vec2(p.x, -p.y) : vec2(p.z - mix(0.05, 0.7, wind) * p.y, -p.y);
+		vec3 skin = BEADED * smoothstep(0.004, 0.009, pixel) * Skin(along, fwidth(along), n.z > 0.3 ? mix(0.6, 0.3, swept) : 0.5);
+		glare *= 1.0 - max(0.55 * skin.x, 0.5 * skin.z);
+		glare += sky * 0.16 * skin.y * (1.0 - 0.6 * covered);
 	}
 	if (screen) {
 		// The two wipers keep the glass clear but for its corners.

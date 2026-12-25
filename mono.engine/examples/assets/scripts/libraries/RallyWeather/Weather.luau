@@ -8,6 +8,7 @@ local Glass = require(script.Parent.Glass)
 local GlassWater = require(script.Parent.GlassWater)
 local AirWater = require(script.Parent.AirWater)
 local HollowHaze = require(script.Parent.HollowHaze)
+local Wake = require(script.Parent.Wake)
 local Look = require(script.Parent.Look)
 local ShutterSmear = require(script.Parent.Shutter)
 local Tyres = require(script.Parent.Tyres)
@@ -40,6 +41,11 @@ local SEAT_NEAREST, OUTSIDE_NEAREST, LONGEST_STREAK = 1.7, 2.2, 0.12
 local SETTLE = 0.07
 -- An eye that goes faster than this, metres and radians a second, was put elsewhere: a cut.
 local CUT_PACE, CUT_TURN = 110, 12
+-- The share of the car's speed that the mist behind it is dragged along with, how much of a front tyre's water
+-- gets out from under the car, and the sharpest bend of the way that is followed, in turns a metre: the clouds lie on a parabola.
+local DRAGGED, FRONT, SHARPEST = 0.62, 0.4, 0.09
+-- Metres that the mist reaches back behind the rear axle at rest, and more for each metre a second.
+local REACH = Vector2.new(0.5, 0.45)
 
 local Weather = {}
 Weather.__index = Weather
@@ -53,6 +59,7 @@ type Glimpse = { At: number, Eye: CFrame }
 export type Weather = typeof(setmetatable(
 	{} :: {
 		Glass: RenderPass,
+		Wake: RenderPass,
 		Air: RenderPass,
 		Hollow: RenderPass,
 		LowShutter: RenderPass,
@@ -64,6 +71,9 @@ export type Weather = typeof(setmetatable(
 		Tyres: Tyres.Tyres,
 		Rig: Part, -- never seen: the engine says through it where it draws the car
 		Watch: Part, -- the same for the time that drawn frame belongs to, as metres along X
+		Drifted: number, -- metres the mist has fallen back behind the car
+		Bend: number, -- how sharply the car's way bends to the left, turns a metre, smoothed
+		Goes: number?, -- which way it went a tick ago, radians
 		Fallen: number, -- how far rain has come past the eye
 		Low: number, -- height of the low ground round the car, smoothed
 		Lean: number, -- sideways push on that water, smoothed
@@ -128,7 +138,12 @@ function Weather.new(parent: Instance): Weather
 		Air = Pass("RallyAir", AirWater, Enum.PassStage.Transparent, 5),
 		-- Only the film comes after it, and that is no pass: it works on the finished picture.
 		Glass = KeepOnScreen(Pass("RallyGlass", GlassWater, Enum.PassStage.Transparent, 10)),
+		-- After the shutter, which smears the wood and would smear the mist with it, and before the rain close to the eye.
+		Wake = Pass("RallyWake", Wake, Enum.PassStage.Transparent, 4),
 		Tyres = tyres,
+		Drifted = 0,
+		Bend = 0,
+		Goes = nil :: number?,
 		Seen = {},
 		Went = Vector3.zero,
 		Swung = Vector3.zero,
@@ -281,16 +296,70 @@ local function DrawAir(self: Weather, state: CarState, frame: CFrame, seconds: n
 	hollow:SetMaterialParameter("rings", math.clamp((RINGS_GONE - state.Velocity.Magnitude) / (RINGS_GONE - RINGS_BLUR), 0, 1))
 end
 
+-- Hands the mist where each tyre stands along the water's way and how much it throws.
+local function DrawWake(self: Weather, state: CarState, frame: CFrame, dt: number)
+	local camera = workspace.CurrentCamera :: Camera?
+	local trails, wheels = self.Tyres.Trails, state.Wheels
+	local most = 0
+	for index, trail in trails do
+		most = if wheels[index] ~= nil then math.max(most, trail.Mist) else most
+	end
+	local shown = camera ~= nil and most > 0.02
+	Enable(self.Wake, shown)
+	if not shown or camera == nil then
+		return
+	end
+	local pass = self.Wake
+	local pace = state.Velocity.Magnitude
+	self.Drifted = (self.Drifted + (1 - DRAGGED) * math.max(pace, 5) * dt) % 4000
+	-- Standing on spinning wheels it goes straight back, at speed along the way the car really goes.
+	local goes = (state.Velocity + frame.LookVector * 1.5) * Vector3.new(1, 0, 1)
+	local down = -(if goes.Magnitude > 0.1 then goes.Unit else frame.LookVector)
+	local left = Vector3.new(-down.Z, 0, down.X)
+	local function Place(index: number): Vector3
+		local contact = wheels[index].Contact
+		return frame:PointToWorldSpace(state.Frame:PointToObjectSpace(contact))
+	end
+	local axle = (Place(3) + Place(4)) / 2 - camera.CFrame.Position
+	local turn = Turn(camera.CFrame)
+	local goesBack, stands = math.atan2(down.X, down.Z), -frame.LookVector
+	pass:SetMaterialParameter("eye", Rect.new(turn.X, turn.Y, turn.Z, self.Bend))
+	pass:SetMaterialParameter("axle", Rect.new(axle.X, axle.Y, axle.Z, self.Drifted))
+	-- The front tyres' water is caught by the arches and the car's flank.
+	pass:SetMaterialParameter("course", Rect.new(goesBack, math.atan2(stands:Dot(left), stands:Dot(down)), FRONT * trails[1].Mist, FRONT * trails[2].Mist))
+	pass:SetMaterialParameter("rear", Rect.new(trails[3].Mist, trails[4].Mist, 0.65 + 0.25 * math.min(most, 1), REACH.X + REACH.Y * pace))
+end
+
+-- Follows how the car's way bends, for the mist lies where the car was.
+local function Follow(self: Weather, state: CarState, dt: number)
+	local velocity = state.Velocity
+	local pace = velocity.Magnitude
+	if pace < 4 or dt <= 0 then
+		self.Goes = nil
+		self.Bend *= math.exp(-dt * 4)
+		return
+	end
+	local goes = math.atan2(-velocity.X, -velocity.Z)
+	local last = self.Goes
+	self.Goes = goes
+	if last ~= nil then
+		local turned = (goes - last + math.pi) % (2 * math.pi) - math.pi
+		self.Bend += (math.clamp(turned / (pace * dt), -SHARPEST, SHARPEST) - self.Bend) * (1 - math.exp(-dt * 5))
+	end
+end
+
 -- Once a tick: what stands in the world.
 function Weather.Step(self: Weather, state: CarState, dt: number)
 	if state.Resets ~= self.Resets then
 		self.Resets = state.Resets
 		self.Lean = 0
 		self.Low = math.huge
+		self.Goes, self.Bend = nil, 0
 		self.Tyres:Reset()
 	end
 	self.Rig.CFrame = state.Frame
 	self.Watch.CFrame = CFrame.new(state.Seconds, 0, 0)
+	Follow(self, state, dt)
 	self.Tyres:Step(state, dt)
 end
 
@@ -301,6 +370,7 @@ function Weather.Draw(self: Weather, state: CarState, dt: number)
 	DrawGlass(self, state, frame, seconds, dt)
 	DrawShutter(self, state, frame, dt)
 	DrawAir(self, state, frame, seconds, dt)
+	DrawWake(self, state, frame, dt)
 end
 
 return Weather

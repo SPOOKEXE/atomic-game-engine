@@ -6,12 +6,13 @@
 
     uv run tex.py right|left <low.npz of the right one> <of the left> <folder of ../dump.luau> <body.npy, as for ../light.py> <DemoAssets/rally> [out.npz]
 
-Run it once for every hand. glove-cloth-<hand>.png has the material's tone, its dirt, how open the place is (above 0.75: how
+Run it once for every hand. glove-cloth-<hand>.png has the material's tone, its dirt (above a half: of cloth, below: of leather), how open the place is (above 0.75: how
 yellowed) and how deep a crease; glove-light-<hand>.png has what the place sees of the windscreen, the left and the right
 window, as the root of the ratio over 2.6. The bones are those that RallyCockpit/Worn.luau turns; it prints the middle of the
 mesh as a right one, which stands there too.
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -38,8 +39,9 @@ from pack import (
     write,
 )
 from shape import ACROSS as AC
-from shape import APART, ARM, END, FINGERS, cone, creases, folds, wear
+from shape import ALONG, APART, ARM, BACK, END, FINGERS, cone, creases, folds, wear
 from shape import FRONT as FR
+from shape import KNUCKLES as KNUCKLES_AT
 from shape import THUMB as THUMB_LINE
 from shape import WRIST as W
 from shape import hem as hem_at
@@ -48,6 +50,9 @@ which, *low = sys.argv[1:4]
 folder, body, out = sys.argv[4:7]
 wear(which)
 SIDES = {"right": (1, 2), "left": (-1, 9)}
+# How much smaller the pad is, in millimetres, and where the mark stands: metres past the wrist and radians round it.
+PADS = {"right": 0.0, "left": 3.0}
+MARKS = {"right": (0.040, -0.35), "left": (0.044, -0.75)}
 both = {name: np.load(file) for name, file in zip(SIDES, low, strict=True)}
 v, n, f, uv = (both[which][k] for k in ("v", "n", "f", "uv"))
 
@@ -157,7 +162,7 @@ for joints in [*FINGERS, THUMB_LINE]:
     seam(np.where(own, abs(along - 0.0175), 9), 0.0011, 0.35)
 # The outer seam, a narrow welt with a row of stitches beside it: from the hem along the thumb's side of the cuff to the skin between thumb and finger, and a branch that goes
 # round the root of the thumb and out along it.
-line = [(END + 0.004, -1.45, 0.060), (0.075, -1.50, 0.051), (0.040, -1.62, 0.043), (0.008, -1.80, 0.037)]
+line = [(END + 0.004, -1.45, 0.049), (0.046, -1.50, 0.045), (0.026, -1.62, 0.039), (0.006, -1.80, 0.034)]
 hem = [W + ARM * d + (AC * np.cos(a) + FR * np.sin(a)) * r for d, a, r in line]
 cord, run = beside([*hem, [0.024, 0.012, 0.054], [0.024, 0.030, 0.038], [0.022, 0.040, 0.020]])
 low_side = np.array([0.0, -0.80, 0.60])
@@ -191,26 +196,113 @@ dirt = (
     + 0.22 * R(0.75, 0.25, fine)
     + 0.40 * R(0.030, 0.0, last - down) * R(0.30, 0.65, noise(place * 27 + 21))
 )
-# The outer edge has yellowed in patches where it rubs on the door and the belts.
-rubs = np.zeros(len(p))
-RUBS = {"right": ((-0.008, 0.35, 0.014, 0.40), (0.056, 0.10, 0.009, 0.35)), "left": ((0.082, -0.55, 0.012, 0.30),)}
-for far, turn, long, wide in RUBS[which]:
-    rubs = np.maximum(rubs, np.exp(-(((down - far) / long) ** 2) - ((ang - turn) / wide) ** 2))
-rubs *= R(0.30, 0.55, noise(place * 70 + 31) * 0.6 + noise(place * 210 + 3) * 0.4)
-rubs = R(0.12, 0.85, rubs) * (0.45 + 0.55 * R(0.35, 0.65, noise(place * 120 + 12)))
-tone *= 1 + 0.16 * rubs
+
+
+# ---- what it is sewn of
+def edge(d, wide=0.35):
+    """1 inside a piece whose border lies `d` millimetres away, inwards positive."""
+    return R(-wide, wide, d)
+
+
+def sewn(d, along, off=1.7):
+    """The border of a piece: a dark step on its outside and stitches on it."""
+    global tone, height
+    tone = tone * (1 - 0.55 * np.exp(-(((d + 0.9) / 0.9) ** 2)))
+    ink = thread((d - off) / 1000, along) * (0.6 + 0.4 * noise(place * 90 + 11))
+    tone = tone * (1 - ink) + ink * np.clip(tone * 1.7 + 0.05, 0, 0.75)
+
+
+s_, u_ = (p - KNUCKLES_AT) @ BACK * 1000, (p - KNUCKLES_AT) @ ALONG * 1000
+wobble = 1.2 * (noise(place * 70 + 3) - 0.5)
+height = np.zeros(len(p))
+# The back of the hand is knitted: ribs from the knuckles to the strap.
+knit = np.minimum.reduce([s_ - 9 - 0.004 * u_**2, 25 + u_, 46 - u_, -down * 1000 - 1.5, (p[:, 0] - 0.0262) * 1000]) + wobble
+# They run along the hand and lie side by side round it.
+out_ = np.cross(ALONG, BACK)
+out_ *= np.sign(out_[0])
+round_ = np.arctan2(u_ - 6, (p - KNUCKLES_AT) @ out_ * 1000 + 22) * 27
+ribs = np.cos((round_ + 0.3 * wobble) * 2 * np.pi / 2.8)
+rows = np.cos(s_ * 2 * np.pi / 2.4 + np.pi * (ribs > 0))
+on_knit = edge(knit)
+tone *= 1 + on_knit * (0.46 * (1 + 0.15 * ribs + 0.09 * rows) - 1)
+height -= on_knit * 0.00022 * (1 - ribs)
+# The gauntlet is heavy dark cloth, its strap is webbing.
+canvas = edge((down - 0.0125) * 1000)
+weave = np.sin((ang * 41 + down * 1000) * 2 * np.pi / 2.6) * np.sin((ang * 41 - down * 1000) * 2 * np.pi / 2.6)
+tone *= 1 + canvas * (0.56 * (1 + 0.13 * weave) - 1)
+height -= canvas * 0.00016 * (1 - weave)
+band = np.minimum(down * 1000 + 1.5, 12.0 - down * 1000)
+strap = edge(band)
+tone = tone * (1 - strap) + strap * (0.085 + 0.030 * np.cos(down * 1000 * 2 * np.pi / 2.0) + 0.05 * noise(place * 150))
+tone *= 1 - 0.55 * np.exp(-(((abs(band) - 0.0) / 0.8) ** 2)) * (1 - strap)
+sewn(knit, (s_ + u_) / 1000)
+# A pad of pale leather over the outer bones, worn yellow, with a small tag at its corner.
+pad = (
+    np.minimum.reduce(
+        [s_ - 14 + 0.10 * u_, 52 - s_, u_ + 1, (35 - 0.50 * (s_ - 14)) - u_, (p[:, 0] - 0.024) * 1000, 20 * q[:, 0]]
+    )
+    + 0.7 * wobble
+)
+SIZE = PADS[which]
+pad = pad - SIZE
+on_pad = edge(pad)
+rubbed = 0.72 + 0.40 * R(0.30, 0.65, noise(place * 70 + 31) * 0.6 + noise(place * 210 + 3) * 0.4)
+tone = tone * (1 - on_pad) + on_pad * 0.72 * rubbed * (0.45 + 0.55 * R(0.3, 0.9, ao))
+height *= 1 - on_pad
+sewn(pad, (s_ + u_) / 1000)
+tag = on_pad * edge(np.minimum(2.6 - abs(s_ - 18.0 - SIZE), 5.0 - abs(u_ - 25.0 + SIZE)))
+tone = tone * (1 - tag) + tag * 0.62
+rubs = np.maximum(0.55 * on_pad * (0.6 + 0.4 * noise(place * 40 + 2)), tag)
+# The maker's mark on the gauntlet, half gone.
+sheet = json.load(open(folder + "/letters.json"))
+letters = np.fromfile(folder + "/letters.img", "u1").reshape(int(sheet["H"]), int(sheet["W"]), 4)[..., 0]
+cell, tall = int(sheet["W"]) // 8, int(sheet["H"]) // 8
+word = (
+    np.concatenate([letters[(ord(k) - 55) // 8 * tall :, (ord(k) - 55) % 8 * cell :][:tall, :cell] for k in "PELL"], 1)
+    / 255.0
+)
+middle_at, turned = MARKS[which]
+x_, y_ = (ang - turned) * 0.043 * SIDES[which][0], down - middle_at
+x_, y_ = x_ / 0.024 + 0.5, y_ / 0.0095 + 0.5
+there = (x_ > 0) & (x_ < 1) & (y_ > 0) & (y_ < 1) & cuff
+ink = np.where(
+    there, word[(np.clip(y_, 0, 0.999) * word.shape[0]).astype(int), (np.clip(x_, 0, 0.999) * word.shape[1]).astype(int)], 0
+)
+ink = R(0.36, 0.55, ink) * R(0.25, 0.55, noise(place * 120 + 7) * 0.5 + noise(place * 330) * 0.5)
+tone = tone * (1 - ink) + ink * 0.52
+woven = np.maximum(np.maximum(on_knit * (1 - on_pad), canvas), strap)
+# Creases where the fingers bend: three lines over each joint, the middle one deep.
+for joints in [*FINGERS, THUMB_LINE]:
+    best, turn, wide, along = beside_bone(joints)
+    reach = np.cumsum([0, *(np.linalg.norm(b[0] - a[0]) for a, b in itertools.pairwise(joints))])
+    for joint in (2, 4) if len(joints) > 5 else (2,):
+        for off, deep in ((-0.0034, 0.5), (0, 1), (0.0036, 0.6)):
+            line_at = along - reach[joint] - off - 0.0011 * np.sin(turn * 2.3 + joint + off * 900)
+            cut = (
+                deep
+                * np.exp(-((line_at / 0.00075) ** 2))
+                * (best < 0.0035)
+                * R(1.9, 1.1, abs(turn))
+                * (down < -0.004)
+                * (1 - woven)
+            )
+            tone *= 1 - (0.50 if len(joints) > 5 else 0.24) * cut
+            height -= 0.00075 * cut
+crease = np.minimum(crease * (1 - 0.6 * woven), 0) + height
 # Nobody has washed what is inside the hem, and no light gets there.
 outward = (q @ FR) * np.sin(ang) + (q @ AC) * np.cos(ang)
 inside = cuff & ((outward < -0.2) | (outward < 0.12) & (q @ ARM > 0.5) & (rad < 0.045) & (down < last - 0.006))
 # Where the fingers close round the rim no light gets between.
-tone *= 1 - 0.30 * R(0.029, 0.0175, grip) * (down < -0.005)
+tone *= 1 - 0.80 * R(0.0235, 0.0165, grip) * (down < -0.005)
 tone = np.where(inside, tone * 0.7, tone)
 dirt = np.where(inside, 0.7, dirt)
-dirt = np.clip(dirt * (0.8 + 0.4 * noise(place * 300)) * (1 - 0.6 * cord), 0, 1)
+dirt = np.clip(dirt * (0.8 + 0.4 * noise(place * 300)) * (1 - 0.6 * cord), 0, 1) * (1 - on_pad)
 tone = np.clip(tone, 0, 1)
 paint(
     f"{out}/glove-cloth-{which}.png",
-    spread(on, np.stack([tone, dirt, OPEN * ao + (1 - OPEN) * rubs * R(0.8, 1.0, ao), 1 + crease / DEEP], 1)),
+    spread(
+        on, np.stack([tone, 0.5 * dirt + 0.5 * woven, OPEN * ao + (1 - OPEN) * rubs * R(0.8, 1.0, ao), 1 + crease / DEEP], 1)
+    ),
 )
 
 # ---- light of the windows, with the hands at the wheel

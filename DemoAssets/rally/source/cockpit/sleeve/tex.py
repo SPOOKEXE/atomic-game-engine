@@ -86,11 +86,11 @@ def beside(angle):
 # Panels of padding: seams under and over the arm, and rings round it.
 for angle in (0.02, 0.52):
     seam(beside(angle))
-    thread(beside(angle) - 0.0035, 0.60)
-for ring in (0.030, 0.245, 0.330, 0.420):
-    away = down - ring - 0.007 * np.sin(turn * 2 * np.pi + ring * 40)
+    thread(beside(angle) - 0.0035, 0.62, 0.0008)
+for ring, slant in ((0.030, 0.007), (0.236, 0.012), (0.345, 0.021), (0.432, -0.019)):
+    away = down - ring - slant * np.sin(turn * 2 * np.pi + ring * 40)
     seam(away)
-    thread(away - 0.0035, 0.52)
+    thread(away - 0.0035, 0.60, 0.0008)
 # A pale tape round the upper arm.
 tape = np.exp(-(((down - 0.082 - 0.010 * np.sin(turn * 2 * np.pi + 0.6)) / 0.0030) ** 6))
 tone = tone * (1 - tape) + tape * (0.86 - 0.18 * noise(p * 130))
