@@ -59,7 +59,8 @@ TEST_CASE("a particle's picture is upright in every orientation", "[render][gpu]
 	// The colours of one particle's corners on the screen: top left, top right, bottom left and
 	// bottom right.
 	uint64_t world = 880;
-	const auto corners = [&](ParticleOrientation orientation, core::Vector3 velocity, float turn) {
+	// @param spin Degrees a second, over the second it lives before it is seen.
+	const auto corners = [&](ParticleOrientation facing, core::Vector3 velocity, float turn, float spin) {
 		ecs::Store store("particle-picture");
 		effects::RegisterEffectClasses();
 		effects::InstallParticles(store, 4096, 4096);
@@ -80,8 +81,9 @@ TEST_CASE("a particle's picture is upright in every orientation", "[render][gpu]
 		settings->SpreadAngle = {0.0f, 0.0f};
 		settings->Size = core::NumberSequence{10};
 		settings->LightInfluence = 0;
-		settings->Orientation = orientation;
+		settings->Orientation = facing;
 		settings->Rotation = core::NumberRange{turn, turn};
+		settings->RotationSpeed = core::NumberRange{spin, spin};
 		settings->Texture = sheet;
 		settings->Flipbook = effects::FlipbookLayout::Grid2x2;
 		settings->FlipbookFrames = 1;
@@ -94,8 +96,10 @@ TEST_CASE("a particle's picture is upright in every orientation", "[render][gpu]
 		view.Camera.FieldOfViewRadians = 1.5707963f;
 		view.Camera.FarPlane = 100.0f;
 		ParticleFrame particles;
-		for (int frame = 0; frame < 3; ++frame) {
-			const float seconds = frame == 0 ? 1.0f / 60.0f : 0.0f;
+		const int steps = spin == 0.0f ? 1 : 21;
+		for (int frame = 0; frame < steps + 2; ++frame) {
+			// The first brings it into the world.
+			const float seconds = frame == 0 ? 1.0f / 60.0f : frame < steps ? 0.05f : 0.0f;
 			scene::ResolveAttachments(store);
 			effects::RefreshEmitters(store);
 			(void)effects::StepParticles(store, seconds);
@@ -130,14 +134,17 @@ TEST_CASE("a particle's picture is upright in every orientation", "[render][gpu]
 	};
 
 	const core::Vector3 up{0, 1, 0}, right{1, 0, 0}, towards{0, 0, 1}, away{0, 0, -1};
-	CHECK(corners(ParticleOrientation::FacingCamera, right, 0) == "RGBW");
-	CHECK(corners(ParticleOrientation::FacingCameraWorldUp, right, 0) == "RGBW");
-	// A spin turns it as the hands of a clock go.
-	CHECK(corners(ParticleOrientation::FacingCamera, right, 90) == "BRWG");
+	for (const auto facing : {ParticleOrientation::FacingCamera, ParticleOrientation::FacingCameraWorldUp}) {
+		CHECK(corners(facing, right, 0, 0) == "RGBW");
+		// A turn and a spin go as the hands of a clock.
+		CHECK(corners(facing, right, 90, 0) == "BRWG");
+		CHECK(corners(facing, right, 0, 90) == "BRWG");
+		CHECK(corners(facing, right, 0, -90) == "GWRB");
+	}
 	// Its top is ahead.
-	CHECK(corners(ParticleOrientation::VelocityParallel, up, 0) == "RGBW");
-	CHECK(corners(ParticleOrientation::VelocityParallel, right, 0) == "BRWG");
+	CHECK(corners(ParticleOrientation::VelocityParallel, up, 0, 0) == "RGBW");
+	CHECK(corners(ParticleOrientation::VelocityParallel, right, 0, 0) == "BRWG");
 	// Seen from before it is as it was painted, and from behind as through a glass.
-	CHECK(corners(ParticleOrientation::VelocityPerpendicular, towards, 0) == "RGBW");
-	CHECK(corners(ParticleOrientation::VelocityPerpendicular, away, 0) == "GRWB");
+	CHECK(corners(ParticleOrientation::VelocityPerpendicular, towards, 0, 0) == "RGBW");
+	CHECK(corners(ParticleOrientation::VelocityPerpendicular, away, 0, 0) == "GRWB");
 }
