@@ -66,6 +66,13 @@ float WaterFresnel(float lit, float spread) {
 	return 0.02 + 0.98 * pow(1.0 - lit, 5.0 * exp(-2.69 * spread)) / (1.0 + 22.7 * pow(spread, 1.5));
 }
 
+// Metres that sight goes through level water of this depth. It is bent down on its way in, so
+// however flat the eye looks it meets the bed within one and a half depths. `lit` is the
+// cosine between the eye and the surface.
+float WaterSightLength(float depth, float lit) {
+	return depth / sqrt(1.0 - (1.0 - lit * lit) / (WATER_INDEX * WATER_INDEX));
+}
+
 // How rough the water is to the sun, `white` of it broken and `hidden` the squared
 // slopes a pixel cannot show. What only distance adds levels off, since far off the
 // hidden slopes are nearly all of it.

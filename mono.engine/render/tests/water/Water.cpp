@@ -515,6 +515,55 @@ TEST_CASE("a creek that climbs past the eye goes on above its height", "[render]
 	CHECK(above.Green > above.Red);
 }
 
+TEST_CASE("a river clouds evenly from the feet to a flat glance", "[render][gpu][water][.]") {
+	Scene scene;
+	// A pale bed one metre under wide, still, tinted water.
+	scene.Rows[0].Frame.Position = {0, -1.5f, 0};
+	scene.Rows[1].Frame.Position = {0, 0, 500};
+	const ecs::Entity river = scene.Add(scene::WaterShape::River, {1, 1, 1});
+	std::vector<ecs::Entity> points;
+	for (const float along : {40.0f, 0.0f, -40.0f, -80.0f}) {
+		const ecs::Entity point = scene.Store.CreateInstance(scene::WaterPointClass(), "Point");
+		scene.Store.GetMutable<scene::Transform>(point)->Frame.Position = {0, 0, along};
+		auto *shape = scene.Store.GetMutable<scene::WaterPoint>(point);
+		shape->Width = 60;
+		shape->Depth = 1;
+		REQUIRE(scene.Store.SetParent(point, river));
+		points.push_back(point);
+	}
+	scene.Store.GetMutable<scene::WaterWaves>(river)->Height = 0;
+	auto *look = scene.Store.GetMutable<scene::WaterAppearance>(river);
+	look->Foam = 0;
+	look->Turbidity = 0.3f;
+	look->Colour = {0.02f, 0.3f, 0.3f};
+	// The straight line to the bed is seven metres long in the water 10.5 m off, and longer
+	// beyond. The light that comes from there is bent and has at most one and a half to go.
+	scene.Seen.CameraFrame = core::CFrame::LookAt({0, 1.5f, 0}, {0, 0, -9});
+	const test::CapturedImage image = scene.Draw("glance");
+	double steepest = 0, before = -1;
+	uint32_t where = 0;
+	for (uint32_t row = HEIGHT * 2 / 5; row < HEIGHT * 4 / 5; row++) {
+		const double red = MeanOf(image, .3, (row + .01) / HEIGHT, .7, (row + .99) / HEIGHT).Red;
+		if (before >= 0 && std::fabs(red - before) > steepest) {
+			steepest = std::fabs(red - before);
+			where = row;
+		}
+		before = red;
+	}
+	CAPTURE(steepest, where);
+	CHECK(steepest < 5.0);
+
+	// Six metres of the same water do hide the bed.
+	const double shallow = MeanOf(image, .3, .5, .7, .6).Red;
+	scene.Rows[0].Frame.Position = {0, -6.5f, 0};
+	for (const ecs::Entity point : points)
+		scene.Store.GetMutable<scene::WaterPoint>(point)->Depth = 6;
+	scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+	const double deep = MeanOf(scene.Draw("deep glance"), .3, .5, .7, .6).Red;
+	CAPTURE(shallow, deep);
+	CHECK(deep < shallow * 0.6);
+}
+
 TEST_CASE(
 	"a fall leaves its lip clear, whitens as it tears and foams at the foot", "[render][gpu][water][.]"
 ) {

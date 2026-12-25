@@ -241,12 +241,13 @@ void main() {
 		vec3 bed =
 			WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, middle, seen, solid);
 		float below = open ? DEEPEST : max(WaterOverBed(bed), 0.0);
-		// Light bends down into water and meets the bed within one and a half depths. What is
-		// much further off is past the edge of a river's bed, with air before it.
-		bool past = int(body.Row.Extent.w) == WATER_RIVER && thickness > 6.0 * inWater.y + 1.0;
-		if (past) {
-			thickness = 1.5 * inWater.y;
-			below = inWater.y;
+		// The straight line to what is behind a river runs on far longer than its light does, and
+		// what is much further off is past the edge of its bed, with air before it.
+		bool river = int(body.Row.Extent.w) == WATER_RIVER;
+		bool past = river && thickness > 6.0 * inWater.y + 1.0;
+		if (river) {
+			thickness = min(thickness, WaterSightLength(inWater.y, lit));
+			below = past ? inWater.y : min(below, inWater.y);
 		}
 		// Past the back of a fall there is air up to the rock.
 		thickness = mix(thickness, min(thickness, sheet.Thickness), sheet.Share);

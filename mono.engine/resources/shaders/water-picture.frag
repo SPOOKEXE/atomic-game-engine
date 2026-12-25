@@ -114,7 +114,8 @@ void main() {
 		bool lake = kind == WATER_RECTANGLE || kind == WATER_ELLIPSE;
 		float below = over.IsShore ? max(over.Film, 0.0) : inWater.y;
 		if (lake) below = min(below, WaterEdge(body.Row, WaterToLocal(body.Row, inRest)) * BANK);
-		float thickness = mix(below / max(eye.y, 0.05), sheet.Thickness, sheet.Share);
+		float thickness = kind == WATER_RIVER ? WaterSightLength(below, lit) : below / max(eye.y, 0.05);
+		thickness = mix(thickness, sheet.Thickness, sheet.Share);
 		below *= 1.0 - sheet.Share;
 		float scattered = 1.0 - exp(-body.Row.Colour.a * thickness);
 		vec3 passed = exp(-body.Row.Absorption.rgb * (thickness + 0.5 * below)) * (1.0 - scattered) * (1.0 - fresnel);
