@@ -148,6 +148,13 @@ missing in mirrors, portals and the pictures a `transparent-layer` node takes, a
 your own, wire the `linear-depth` the water writes to the `transparent` node; a frame saved before v0.28 has no such wire,
 and its particles keep their line until you add it.
 
+## Which way up a picture is
+
+A particle that faces the camera shows its `Texture` as it was painted, and `Rotation` turns it as the hands of a clock go.
+With `VelocityParallel` the top of the picture is ahead, so paint a dart or a drop pointing up. With `VelocityPerpendicular`
+one sees it as painted when it comes closer, and as through a glass when it goes away. Up to v0.27 all but the last were
+drawn turned by half a turn, and the last upside down: an effect that made up for that needs its own correction taken out.
+
 ## Torn water
 
 `engine.Spray` is a picture that is always there, with nothing to upload: a splash of white water with a ragged edge and

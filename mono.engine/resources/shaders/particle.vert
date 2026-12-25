@@ -111,7 +111,10 @@ void main() {
 	uint cell = inRotationAndCell >> 16;
 	vec2 cellOrigin = vec2(float(cell % uint(side)), float(cell / uint(side))) / side;
 
-	outTexCoord = cellOrigin + (corner + 0.5) / side;
+	// A picture's first row is its top. `right` is to the left of who sees the quad's face,
+	// save across the velocity, where it is to the right.
+	vec2 picture = vec2(orientation == 3 ? corner.x : -corner.x, -corner.y) + 0.5;
+	outTexCoord = cellOrigin + picture / side;
 
 	// RGBA8 in one word, little-endian in the order the packer wrote it.
 	outColour = vec4(

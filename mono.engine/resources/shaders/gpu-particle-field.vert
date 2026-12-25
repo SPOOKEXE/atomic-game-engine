@@ -31,12 +31,13 @@ void main() {
 		float squared = dot(projected, projected);
 		if (squared > 0.000001) {
 			up = projected * inversesqrt(squared);
-			right = normalize(cross(up, frame.CameraForward.xyz));
+			right = normalize(cross(frame.CameraForward.xyz, up));
 			height = max(width, min(length(inVelocityAge.xyz) * 0.04, 0.6));
 		}
 	}
 	vec3 world = inPositionLayer.xyz + right * corner.x * width + up * corner.y * height;
-	outTexCoord = corner + 0.5; outColour = frame.Colours[layer]; outWorldPosition = world;
+	// The top of a picture is where v is 0, so a hook sees it upright.
+	outTexCoord = vec2(corner.x, -corner.y) + 0.5; outColour = frame.Colours[layer]; outWorldPosition = world;
 	if (frame.Options.z > 0.0 && frame.Options.w > 0.0) {
 		outColour.a *= clamp(1.0 - distance(inPositionLayer.xyz, frame.Centre.xyz) / frame.Options.w, 0.0, 1.0);
 	}

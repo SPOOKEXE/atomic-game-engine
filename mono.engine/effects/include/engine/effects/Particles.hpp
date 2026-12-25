@@ -67,8 +67,8 @@ namespace engine::effects {
 		// smoke does not roll when the camera does.
 		FacingCameraWorldUp = 1,
 
-		// The quad's height lies along the particle's velocity, turned about it to
-		// show the camera its face. What a spark or a rain streak wants. A mesh's
+		// The quad's height lies along the particle's velocity, the picture's top
+		// ahead, turned about it to show the camera its face. What a spark or a rain streak wants. A mesh's
 		// up axis lies along the velocity instead, as an arrow's does.
 		VelocityParallel = 2,
 
