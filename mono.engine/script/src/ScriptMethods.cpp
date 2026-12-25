@@ -433,9 +433,19 @@ namespace engine::script {
 			call.ReturnInstance(character);
 		}
 
+		// `instance:CutTo(frame)`: a camera, a part or a model is there at once, and is not
+		// drawn on the way. Says whether it could be placed.
 		void CutTo(ScriptCall &call) {
+			if (call.World().Has<scene::Camera>(call.Subject())) {
+				RequireOwnedMutation(call, call.Subject());
+				call.ReturnBoolean(scene::CutCamera(call.World(), call.Subject(), call.AsCFrame(0)));
+				return;
+			}
 			RequireOwnedMutation(call, call.Subject());
-			call.ReturnBoolean(scene::CutCamera(call.World(), call.Subject(), call.AsCFrame(0)));
+			// Also what hangs on it from outside: a weld gives no right to a part.
+			for (const Entity held : scene::HeldTogether(call.World(), call.Subject()))
+				RequireOwnedMutation(call, held);
+			call.ReturnBoolean(scene::CutTo(call.World(), call.Subject(), call.AsCFrame(0)));
 		}
 
 		// `renderCamera:Render()`: asks for one picture, drawn before the next frame.

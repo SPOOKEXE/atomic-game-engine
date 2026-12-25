@@ -24,6 +24,9 @@ namespace engine::render {
 		uint64_t Source = 0;
 		uint64_t Variant = 0;
 		uint32_t Fallback = 0;
+		// `DrawInstance::Cuts`: what was put elsewhere is another thing, so nothing
+		// a view remembers of its slot is taken for where it was.
+		uint32_t Cuts = 0;
 
 		bool operator==(const InstanceKey &) const = default;
 	};

@@ -132,6 +132,11 @@ namespace engine::render {
 				DamageClass::Full,
 				ChangePolicy::ChangedRows>{},
 			Source<
+				scene::PlacementCut,
+				&DrawList::SourceRevisions::PlacementCut,
+				DamageClass::Full,
+				ChangePolicy::ChangedRows>{},
+			Source<
 				scene::CharacterLimb,
 				&DrawList::SourceRevisions::CharacterLimb,
 				DamageClass::Full,

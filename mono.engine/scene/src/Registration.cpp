@@ -3088,6 +3088,10 @@ namespace engine::scene {
 		 "Resource: which shard of a distributed world this is and who owns every cell. Saved and never "
 		 "sent.",
 		 true},
+		{"scene.PlacementCut",
+		 "On something `CutTo` put elsewhere: how many times. A view that finds another count forgets "
+		 "where it drew the thing before, so motion blur and temporal passes see no jump.",
+		 true},
 		{"scene.LocalReveal",
 		 "On a part whose `Visible` is off: how much of it this machine draws all the same. The streamer "
 		 "puts it on what stands in for a cell that is not loaded.",
@@ -4647,6 +4651,9 @@ namespace engine::scene {
 		RegisterFittedShapes();
 		// Appended for the same reason: the rivers a world's ground was last cut for.
 		RegisterTerrainRivers();
+
+		// Appended for the same reason: what a view must forget of a thing put elsewhere.
+		RegisterUnsaved<PlacementCut>("scene.PlacementCut");
 	}
 
 	void RegisterSceneClasses() {

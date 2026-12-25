@@ -481,6 +481,7 @@ namespace engine::scene {
 				   id == ecs::Components::Assigned<WorldMembershipMemo>() ||
 				   id == ecs::Components::Assigned<LocalTransparency>() ||
 				   id == ecs::Components::Assigned<PortalTransitSeen>() ||
+				   id == ecs::Components::Assigned<PlacementCut>() ||
 				   // Throat state crosses as `PortalBodyCopy::Wormhole`, never as rows.
 				   id == ecs::Components::Assigned<WormholeRider>() ||
 				   id == ecs::Components::Assigned<WormholeRiding>() ||

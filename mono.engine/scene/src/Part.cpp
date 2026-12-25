@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -50,6 +51,60 @@ namespace engine::scene {
 		});
 		for (const auto &[child, frame] : inside)
 			part_detail::PlaceInstance(store, child, frame);
+		return true;
+	}
+
+	std::vector<ecs::Entity> HeldTogether(ecs::Store &store, ecs::Entity instance) {
+		if (!store.Has<Transform>(instance)) return {};
+		std::vector<ecs::Entity> moved{instance};
+		std::unordered_set<uint64_t> held{instance.Id};
+		const auto take = [&](ecs::Entity entity) {
+			if (store.Has<Transform>(entity) && held.insert(entity.Id).second) moved.push_back(entity);
+		};
+		store.EachDescendant(instance, take);
+
+		// What is held to it from outside. A chain of welds is found a link a round.
+		const auto along = [&](ecs::Entity a, ecs::Entity b) {
+			const bool first = held.contains(a.Id), second = held.contains(b.Id);
+			if (first != second && store.Has<Simulated>(first ? b : a)) take(first ? b : a);
+		};
+		for (size_t known = 0; known != moved.size();) {
+			known = moved.size();
+			store.Each<const WeldConstraint>([&](ecs::Entity, const WeldConstraint &weld) {
+				if (weld.Enabled) along(weld.Part0, weld.Part1);
+			});
+			store.Each<const JointInstance>([&](ecs::Entity, const JointInstance &weld) {
+				if (weld.Enabled) along(weld.Part0, weld.Part1);
+			});
+			store.Each<const CharacterLimb>([&](ecs::Entity limb, const CharacterLimb &row) {
+				if (held.contains(row.Root.Id)) take(limb);
+			});
+		}
+		return moved;
+	}
+
+	bool CutTo(ecs::Store &store, ecs::Entity instance, const core::CFrame &target) {
+		const auto &rotation = target.Rotation();
+		const float norm = glm::dot(rotation, rotation);
+		const core::Vector3 &place = target.Position;
+		const Transform *transform = store.Get<Transform>(instance);
+		if (transform == nullptr || !std::isfinite(place.X) || !std::isfinite(place.Y) ||
+			!std::isfinite(place.Z) || !(std::abs(norm - 1.0f) <= .001f))
+			return false;
+
+		const Pivot *pivot = store.Get<Pivot>(instance);
+		const core::CFrame placement = pivot == nullptr ? target : target * pivot->Offset.Inverse();
+		const core::CFrame carry = placement * transform->Frame.Inverse();
+		for (const ecs::Entity entity : HeldTogether(store, instance)) {
+			part_detail::PlaceInstance(
+				store, entity, entity == instance ? placement : carry * store.Get<Transform>(entity)->Frame
+			);
+			if (auto *previous = store.GetMutable<PreviousTransform>(entity))
+				previous->Frame = store.Get<Transform>(entity)->Frame;
+			if (!store.Has<Visual>(entity)) continue;
+			const auto *cut = store.Get<PlacementCut>(entity);
+			store.Set(entity, PlacementCut{cut == nullptr ? 1u : cut->Count + 1u});
+		}
 		return true;
 	}
 

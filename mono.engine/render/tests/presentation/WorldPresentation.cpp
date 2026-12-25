@@ -1052,6 +1052,26 @@ TEST_CASE("pose-only presentation preserves static draw metadata", "[render][pre
 	CHECK(drawList->Instances[0].Frame.Position.X == 6.0f);
 	CHECK(drawList->Instances[0].Tint == tint);
 	CHECK_FALSE(drawList->HasInterpolation);
+
+	// A cut between two ticks is drawn where it went at once, and the row says that
+	// it is not the one from before.
+	CHECK(drawList->Instances[0].Cuts == 0);
+	for (uint16_t cut = 1; cut <= 2; ++cut) {
+		const float there = 100.0f * cut;
+		REQUIRE(engine::scene::CutTo(store, part, engine::core::CFrame(engine::core::Vector3(there, 0, 0))));
+		engine::render::CollectInstances(store);
+		REQUIRE(drawList->Instances.size() == 1);
+		CHECK(drawList->Instances[0].Frame.Position.X == there);
+		CHECK(drawList->Instances[0].Cuts == cut);
+		CHECK_FALSE(drawList->HasInterpolation);
+		// A tick's own movement after it is drawn as one, and the row stays the same.
+		current = *store.Get<engine::scene::Transform>(part);
+		current.Frame.Position.X += 4.0f;
+		store.Set(part, current);
+		engine::render::CollectInstances(store);
+		CHECK(drawList->Instances[0].Frame.Position.X == there + 2.0f);
+		CHECK(drawList->Instances[0].Cuts == cut);
+	}
 }
 
 TEST_CASE(

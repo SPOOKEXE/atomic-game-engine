@@ -219,6 +219,7 @@ namespace engine::render {
 				instance.Source,
 				instance.Variant,
 				instance.Source == 0 ? fallback + 1u : 0u,
+				instance.Cuts,
 			};
 			uint32_t residentSlot = std::numeric_limits<uint32_t>::max();
 			bool current = false;

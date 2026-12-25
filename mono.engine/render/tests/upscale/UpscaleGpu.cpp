@@ -126,6 +126,16 @@ TEST_CASE("motion vectors say where each surface came from", "[render][gpu][upsc
 	CHECK(std::abs(moved.At(panelX, middle).y) < 1e-3f);
 	CHECK(std::abs(moved.At(4, 4).x) < 1e-4f);
 
+	// The same step as a cut of the panel alone leaves it nothing to move from, and
+	// the next step counts again.
+	const auto stepped = [&](uint16_t cuts, float step) {
+		stage.Rows[1].Cuts = cuts;
+		stage.Rows[1].Frame.Position.X += step;
+		return stage.Capture("velocity-export").At(panelX, middle).x;
+	};
+	CHECK(std::abs(stepped(1, -0.5f)) < 1e-4f);
+	CHECK(std::abs(stepped(1, 0.5f) - wide) < 0.02f * wide);
+
 	// The camera moves right by a quarter: everything goes left, the near panel
 	// twice as far.
 	stage.View.CameraFrame.Position.X += 0.25f;

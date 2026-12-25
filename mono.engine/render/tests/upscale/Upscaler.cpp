@@ -246,6 +246,20 @@ TEST_CASE("only rows that changed since the last frame are motion", "[render][up
 	CHECK_FALSE(motion.Visit(9, second, walked, 2, 2, bent));
 	motion.End(bent);
 
+	// What was put elsewhere by a cut is another thing, bones and all, and is
+	// followed again from there.
+	InstanceKey elsewhere = second;
+	elsewhere.Cuts = 1;
+	motion.Begin(true);
+	CHECK_FALSE(motion.Visit(9, elsewhere, row, 0, 2, pose));
+	motion.End(pose);
+	motion.Begin(true);
+	CHECK(motion.Visit(9, elsewhere, walked, 2, 2, bent));
+	motion.End(bent);
+	motion.Begin(true);
+	CHECK_FALSE(motion.Visit(9, second, walked, 2, 2, bent));
+	motion.End(bent);
+
 	// A deformed row always counts, and points at last frame's record.
 	constexpr uint32_t DEFORMED = 0x80000000u;
 	motion.Begin(true);

@@ -19,6 +19,7 @@ namespace engine::render {
 		mix(key.Source);
 		mix(key.Variant);
 		mix(key.Fallback);
+		mix(key.Cuts);
 		return hash;
 	}
 

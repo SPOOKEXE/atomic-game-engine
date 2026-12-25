@@ -290,8 +290,12 @@ namespace engine::scene {
 		// Number of consecutive transforms this drawable owns in the palette.
 		uint16_t SkinCount = 0;
 
+		// The low bits of `PlacementCut::Count`. A row of another count is another
+		// thing to what remembers the frame before.
+		uint16_t Cuts = 0;
+
 		// Keeps the flat payload free of implicit tail padding.
-		uint16_t SkinReserved[3] = {};
+		uint16_t SkinReserved[2] = {};
 	};
 
 	// Puts a row's LOD, hide and effect state back to a fresh row's, so the

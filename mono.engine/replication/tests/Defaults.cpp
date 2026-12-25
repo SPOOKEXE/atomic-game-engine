@@ -226,6 +226,7 @@ TEST_CASE("what a machine works out for itself is not sent", "[replication][defa
 	// Each of these is rebuilt by whichever machine draws, so sending it is wire
 	// spent on a value the far side is about to overwrite.
 	CHECK(LocalToTheClient("scene.PreviousTransform"));
+	CHECK(LocalToTheClient("scene.PlacementCut"));
 	CHECK(LocalToTheClient("scene.Rendered"));
 	CHECK(LocalToTheClient("scene.Transient"));
 	CHECK(LocalToTheClient("scene.OutsideWorld"));

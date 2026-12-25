@@ -391,6 +391,7 @@ state until v0.19.
 | `scene.PhysicsRoot` | 0 | 1 | . | . | . | . | yes | Tag on the root of an isolated physics scene: `Workspace`, and a `ViewportFrame` while its `PhysicsEnabled` is true. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated. |
 | `scene.PhysicsRootMember` | 8 | 8 | yes | yes | . | . | yes | The physics-enabled `ViewportFrame` an instance below it simulates in. Workspace's bodies never carry it. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated. |
 | `scene.Pivot` | 28 | 4 | yes | yes | . | . | . | The handle an instance is posed about, stored in its own frame and composed as `Transform::Frame * Offset`. `PivotOf`, `PivotTo` and the editor gizmo read it. |
+| `scene.PlacementCut` | 4 | 4 | yes | . | . | . | yes | On something `CutTo` put elsewhere: how many times. A view that finds another count forgets where it drew the thing before, so motion blur and temporal passes see no jump. |
 | `scene.PlayerCameraSettings` | 12 | 4 | yes | yes | . | . | . | On `StarterPlayer` and every `Player` (copied on join): camera zoom limits, `CameraMode` and whether shift lock is allowed. Stored only; the default camera script reads them. |
 | `scene.PlayerCharacters` | 80 | 8 | yes | yes | . | . | . | On a `Player`: the bounded roster of character models it keeps, the active one it possesses and the possession revision moves are stamped with. It backs `Player.Character` and the roster methods. |
 | `scene.PlayerIdentity` | 16 | 8 | yes | . | . | . | . | On a `Player`: the stable `UserId` a game keys saved data by, the display name shown instead of the instance name, and this player's own respawn delay. |
@@ -651,4 +652,4 @@ state until v0.19.
 
 ---
 
-547 components registered by the engine, 0 without a description.
+548 components registered by the engine, 0 without a description.

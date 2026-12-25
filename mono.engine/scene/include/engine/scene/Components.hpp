@@ -98,6 +98,17 @@ namespace engine::scene {
 		core::CFrame Frame;
 	};
 
+	// On something `CutTo` put elsewhere: a view keeps nothing of what it was before.
+	//
+	// `PreviousTransform` says where a drawing between two ticks starts from. A view
+	// that blurs or gathers frames also remembers where it drew a thing last, and that
+	// place says nothing after a cut. Optional, so what is never cut costs nothing.
+	// Never sent: each machine draws its own frames.
+	struct PlacementCut {
+		// How many cuts there were. Another count than last frame's is one.
+		uint32_t Count = 0;
+	};
+
 	// That this body went through a wormhole, and how far the crossing turned it.
 	//
 	// **A record rather than a movement, and the difference is which machine

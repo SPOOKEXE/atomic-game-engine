@@ -115,6 +115,8 @@ namespace engine::render {
 			SourceRevision LocalTransparency{};
 			// Source revision for parts only this machine shows.
 			SourceRevision LocalReveal{};
+			// Source revision for things put elsewhere without a movement.
+			SourceRevision PlacementCut{};
 			// Source revision for character limb membership.
 			SourceRevision CharacterLimb{};
 			// Source revision for skeleton data.

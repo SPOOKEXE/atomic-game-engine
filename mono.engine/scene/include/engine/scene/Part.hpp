@@ -32,6 +32,7 @@
 
 #include <cstddef>
 #include <span>
+#include <vector>
 
 namespace engine::ecs {
 	class Store;
@@ -133,6 +134,32 @@ namespace engine::scene {
 	// @return `false` for something with no placement to move.
 	// @since v0.10
 	bool PivotTo(ecs::Store &store, ecs::Entity instance, const core::CFrame &target);
+
+	// All that `CutTo` moves: the instance, what is inside it, and then what `Weld`s,
+	// `WeldConstraint`s and limbs hold to any of it, up to anchored parts.
+	//
+	// @param store    The world.
+	// @param instance The instance.
+	// @return The instance first. Empty for something with no placement.
+	// @since v0.28
+	[[nodiscard]] std::vector<ecs::Entity> HeldTogether(ecs::Store &store, ecs::Entity instance);
+
+	// `PivotTo` for a jump and not a movement: nothing is drawn on the way there.
+	//
+	// A placement written once a tick is drawn as motion between the ticks, so
+	// something put far away would fly there for a tick. This one starts from its new
+	// place, for the drawing between ticks and for motion blur and temporal passes.
+	//
+	// It takes along all of `HeldTogether`. Bones follow the part they pose. Velocities
+	// stay as they are.
+	//
+	// @param store    The world.
+	// @param instance The instance.
+	// @param target   Where the handle should end up.
+	// @return `false` for something with no placement, and for a target that is not
+	//         finite or not a unit rotation, without a change.
+	// @since v0.28
+	bool CutTo(ecs::Store &store, ecs::Entity instance, const core::CFrame &target);
 
 	// Places many instances in one call.
 	//

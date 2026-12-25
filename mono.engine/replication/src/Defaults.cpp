@@ -319,6 +319,8 @@ namespace engine::replication {
 			return true;
 		// What this machine shows in place of a cell it has not loaded.
 		if (component == "scene.LocalReveal") return true;
+		// What this machine's own views must forget.
+		if (component == "scene.PlacementCut") return true;
 		// How far this machine has got with loading a streaming cell.
 		if (component == "scene.CellResidency") return true;
 		// And what its own scripts asked of that and have been told.

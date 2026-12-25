@@ -22,6 +22,12 @@ namespace engine::render {
 				instance.Reveal = reveal != nullptr ? reveal->Share : 0.0f;
 			}
 		}
+		if (store.CountMatching<scene::PlacementCut>() != 0) {
+			for (scene::DrawInstance &instance : drawList.Instances) {
+				const auto *cut = store.Get<scene::PlacementCut>(ecs::Entity(instance.Source));
+				instance.Cuts = cut != nullptr ? static_cast<uint16_t>(cut->Count) : 0;
+			}
+		}
 		// The ancestry those rows resolved against, so a later tree edit can be
 		// answered for the rows it moved rather than by rebuilding every row.
 		drawList.LodResolvedParents.clear();

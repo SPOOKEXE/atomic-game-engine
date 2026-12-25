@@ -734,7 +734,8 @@ namespace client {
 			struct OptionalColumns {
 				const engine::ecs::ComponentId *Table = nullptr;
 				bool Limb = false, Appearance = false, Tagged = false, Local = false, LodAuto = false,
-					 LodCustom = false, LodSettings = false, Effects = false, Owned = false, Reveal = false;
+					 LodCustom = false, LodSettings = false, Effects = false, Owned = false, Reveal = false,
+					 Cut = false;
 			} optional;
 			const auto columnsFor = [&store, &optional](Entity entity) {
 				const std::span<const engine::ecs::ComponentId> carried = store.ComponentsOf(entity);
@@ -755,6 +756,7 @@ namespace client {
 				optional.Effects = has(std::type_identity<engine::scene::RenderEffects>{});
 				optional.Owned = has(std::type_identity<engine::scene::NetworkOwner>{});
 				optional.Reveal = has(std::type_identity<engine::scene::LocalReveal>{});
+				optional.Cut = has(std::type_identity<engine::scene::PlacementCut>{});
 			};
 			store.Query<const Transform, const Bounds, const Visual>()
 				.Without<engine::scene::OutsideWorld>()
@@ -838,6 +840,9 @@ namespace client {
 							optional.Effects ? store.Get<engine::scene::RenderEffects>(entity) : nullptr
 						);
 						if (reveal != nullptr) instance.Reveal = reveal->Share;
+						if (optional.Cut)
+							instance.Cuts =
+								static_cast<uint16_t>(store.Get<engine::scene::PlacementCut>(entity)->Count);
 						if (!(instance.Transparency >= 1.0f)) {
 							drawList->Instances.push_back(instance);
 						}
