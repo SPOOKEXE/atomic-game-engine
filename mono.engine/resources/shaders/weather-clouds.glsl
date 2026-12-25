@@ -573,7 +573,9 @@ void main() {
 	vec3 multipleLight = pass.ColourExtinction.rgb * pass.SunColour.rgb * 0.25;
 	// Only the lights that reach this ray inside the layer are looked at per step.
 	uint reaching = 0u;
-	for (int index = 0; index < min(int(mediumLights.Count.x), MAX_LIGHTS); ++index) {
+	// The count is read before the loop. llvmpipe crashes when the loop's end reads it with every ray done.
+	int lights = min(int(mediumLights.Count.x), MAX_LIGHTS);
+	for (int index = 0; index < lights; ++index) {
 		float lightEnter = enter;
 		float lightExit = exit;
 		if (MediumLightInterval(index, pass.Eye.xyz, ray, lightEnter, lightExit)) reaching |= 1u << uint(index);
