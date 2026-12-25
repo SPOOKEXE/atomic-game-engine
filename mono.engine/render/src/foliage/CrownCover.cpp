@@ -7,6 +7,7 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/View.hpp>
 #include <engine/scene/foliage/FoliageShade.hpp>
 
@@ -64,6 +65,89 @@ namespace engine::render {
 		}
 	}
 
+	namespace {
+		// What a crown stops of a light along one slant, and the second moment of it.
+		struct CrownStop {
+			double Covered = 0.0, Spread = 0.0;
+		};
+
+		CrownStop CrownStopOf(
+			const GeometryMesh &mesh,
+			std::span<const uint32_t> triangles,
+			std::span<const float> solid,
+			const glm::vec3 &middle,
+			int side,
+			float slope
+		) {
+			std::vector<glm::vec2> places(mesh.Positions.size());
+			for (size_t at = 0; at < places.size(); ++at) {
+				const glm::vec3 point = mesh.Positions[at] - middle;
+				places[at] = {point.x, point.z};
+				places[at][side] += point.y * slope;
+			}
+			float reach = 1e-3f;
+			for (const uint32_t triangle : triangles)
+				for (int corner = 0; corner < 3; ++corner) {
+					const glm::vec2 place = glm::abs(places[mesh.Indices[triangle * 3 + corner]]);
+					if (std::isfinite(place.x) && std::isfinite(place.y))
+						reach = std::max({reach, place.x, place.y});
+				}
+			const float cell = 2.0f * reach / float(CROWN_CELLS);
+			// What each cell of a flat ground lets through.
+			std::vector<float> ground(size_t(CROWN_CELLS) * CROWN_CELLS, 1.0f);
+			int work = CROWN_WORK;
+			for (const uint32_t triangle : triangles) {
+				glm::vec2 corners[3];
+				bool whole = true;
+				for (int corner = 0; corner < 3; ++corner) {
+					corners[corner] = (places[mesh.Indices[triangle * 3 + corner]] + reach) / cell;
+					whole = whole && std::isfinite(corners[corner].x) && std::isfinite(corners[corner].y);
+				}
+				if (!whole) continue;
+				const glm::vec2 a = corners[1] - corners[0], b = corners[2] - corners[0];
+				const float turned = a.x * b.y - a.y * b.x;
+				if (turned == 0.0f) continue;
+				const float way = turned > 0.0f ? 1.0f : -1.0f;
+				const size_t run = mesh.Runs.empty() ? 0 : mesh.Runs[triangle];
+				const float passes = 1.0f - (run < solid.size() ? solid[run] : 1.0f);
+				const glm::vec2 low = glm::min(corners[0], glm::min(corners[1], corners[2]));
+				const glm::vec2 high = glm::max(corners[0], glm::max(corners[1], corners[2]));
+				const glm::ivec2 from = glm::max(glm::ivec2(low), 0);
+				const glm::ivec2 to = glm::min(glm::ivec2(high), CROWN_CELLS - 1);
+				work -= (to.x - from.x + 1) * (to.y - from.y + 1);
+				if (work < 0) break;
+				// Cells whose middle it covers. A row has no branch in it, so that it is worked
+				// out some cells at a time.
+				for (int y = from.y; y <= to.y; ++y) {
+					float starts[3], steps[3];
+					for (int corner = 0; corner < 3; ++corner) {
+						const glm::vec2 edge = (corners[(corner + 1) % 3] - corners[corner]) * way;
+						const glm::vec2 along = glm::vec2(from.x, y) + 0.5f - corners[corner];
+						starts[corner] = edge.x * along.y - edge.y * along.x;
+						steps[corner] = -edge.y;
+					}
+					float *const row = &ground[size_t(y) * CROWN_CELLS + size_t(from.x)];
+					for (int x = 0; x <= to.x - from.x; ++x) {
+						const float at = float(x);
+						const float first = starts[0] + steps[0] * at, second = starts[1] + steps[1] * at,
+									third = starts[2] + steps[2] * at;
+						const float least = first < second ? first : second;
+						row[x] *= (least < third ? least : third) >= 0.0f ? passes : 1.0f;
+					}
+				}
+			}
+			CrownStop stop;
+			for (int y = 0; y < CROWN_CELLS; ++y)
+				for (int x = 0; x < CROWN_CELLS; ++x) {
+					const double stops = 1.0 - ground[size_t(y) * CROWN_CELLS + size_t(x)];
+					const glm::dvec2 at = (glm::dvec2(x, y) + 0.5) * double(cell) - double(reach);
+					stop.Covered += stops * cell * cell;
+					stop.Spread += stops * cell * cell * glm::dot(at, at);
+				}
+			return stop;
+		}
+	}
+
 	std::array<glm::vec2, 2> FoliageCoversOf(
 		const GeometryMesh &mesh,
 		std::span<const uint32_t> triangles,
@@ -71,69 +155,27 @@ namespace engine::render {
 		const glm::vec3 &middle
 	) {
 		std::array<glm::vec2, 2> covers{};
-		// What each cell of a flat ground lets through.
-		std::vector<float> ground(size_t(CROWN_CELLS) * CROWN_CELLS);
-		std::vector<glm::vec2> places(mesh.Positions.size());
+		// From above, and slanted from two sides, as a crown is not round.
+		std::array<CrownStop, 3> stops;
+		parallel::Jobs::For(
+			stops.size(),
+			1,
+			[&](size_t first, size_t last) {
+				for (size_t index = first; index < last; ++index)
+					stops[index] = CrownStopOf(
+						mesh,
+						triangles,
+						solid,
+						middle,
+						index == 2 ? 1 : 0,
+						index == 0 ? 0.0f : std::tan(glm::radians(CROWN_SLANT))
+					);
+			},
+			2
+		);
 		for (size_t disc = 0; disc < covers.size(); ++disc) {
-			// A slanted light comes from two sides, as a crown is not round.
-			const int sides = disc == 0 ? 1 : 2;
-			const float slope = disc == 0 ? 0.0f : std::tan(glm::radians(CROWN_SLANT));
-			double covered = 0.0, spread = 0.0;
-			for (int side = 0; side < sides; ++side) {
-				float reach = 1e-3f;
-				for (size_t at = 0; at < places.size(); ++at) {
-					const glm::vec3 point = mesh.Positions[at] - middle;
-					places[at] = {point.x, point.z};
-					places[at][side] += point.y * slope;
-				}
-				for (const uint32_t triangle : triangles)
-					for (int corner = 0; corner < 3; ++corner) {
-						const glm::vec2 place = glm::abs(places[mesh.Indices[triangle * 3 + corner]]);
-						if (std::isfinite(place.x) && std::isfinite(place.y))
-							reach = std::max({reach, place.x, place.y});
-					}
-				const float cell = 2.0f * reach / float(CROWN_CELLS);
-				std::ranges::fill(ground, 1.0f);
-				int work = CROWN_WORK;
-				for (const uint32_t triangle : triangles) {
-					glm::vec2 corners[3];
-					bool whole = true;
-					for (int corner = 0; corner < 3; ++corner) {
-						corners[corner] = (places[mesh.Indices[triangle * 3 + corner]] + reach) / cell;
-						whole = whole && std::isfinite(corners[corner].x) && std::isfinite(corners[corner].y);
-					}
-					if (!whole) continue;
-					const glm::vec2 a = corners[1] - corners[0], b = corners[2] - corners[0];
-					const float turned = a.x * b.y - a.y * b.x;
-					if (turned == 0.0f) continue;
-					const size_t run = mesh.Runs.empty() ? 0 : mesh.Runs[triangle];
-					const float passes = 1.0f - (run < solid.size() ? solid[run] : 1.0f);
-					const glm::vec2 low = glm::min(corners[0], glm::min(corners[1], corners[2]));
-					const glm::vec2 high = glm::max(corners[0], glm::max(corners[1], corners[2]));
-					const glm::ivec2 from = glm::max(glm::ivec2(low), 0);
-					const glm::ivec2 to = glm::min(glm::ivec2(high), CROWN_CELLS - 1);
-					work -= (to.x - from.x + 1) * (to.y - from.y + 1);
-					if (work < 0) break;
-					// Cells whose middle it covers.
-					for (int y = from.y; y <= to.y; ++y)
-						for (int x = from.x; x <= to.x; ++x) {
-							bool inside = true;
-							for (int corner = 0; corner < 3; ++corner) {
-								const glm::vec2 edge = corners[(corner + 1) % 3] - corners[corner];
-								const glm::vec2 along = glm::vec2(x, y) + 0.5f - corners[corner];
-								inside = inside && (edge.x * along.y - edge.y * along.x) * turned >= 0.0f;
-							}
-							if (inside) ground[size_t(y) * CROWN_CELLS + size_t(x)] *= passes;
-						}
-				}
-				for (int y = 0; y < CROWN_CELLS; ++y)
-					for (int x = 0; x < CROWN_CELLS; ++x) {
-						const double stops = 1.0 - ground[size_t(y) * CROWN_CELLS + size_t(x)];
-						const glm::dvec2 at = (glm::dvec2(x, y) + 0.5) * double(cell) - double(reach);
-						covered += stops * cell * cell / sides;
-						spread += stops * cell * cell * glm::dot(at, at) / sides;
-					}
-			}
+			const double covered = disc == 0 ? stops[0].Covered : (stops[1].Covered + stops[2].Covered) / 2.0;
+			const double spread = disc == 0 ? stops[0].Spread : (stops[1].Spread + stops[2].Spread) / 2.0;
 			if (covered <= 0.0) continue;
 			// An even disc spreads by half its radius squared.
 			const double radius = std::sqrt(2.0 * spread / covered);

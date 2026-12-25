@@ -541,6 +541,8 @@ namespace engine::render {
 		// A leaf with a front and a back is one leaf.
 		std::unordered_set<uint64_t> seen;
 		std::vector<uint32_t> once;
+		seen.reserve(mesh.Indices.size() / 3);
+		once.reserve(mesh.Indices.size() / 3);
 		const auto stands = [&](uint32_t vertex) {
 			// Nought and minus nought are one place.
 			const glm::vec3 at = mesh.Positions[vertex] + 0.0f;
@@ -576,7 +578,8 @@ namespace engine::render {
 		return crown;
 	}
 
-	// Read once for each version of the mesh and its textures.
+	// Read once for each version of the mesh and what its textures hold on average. A texture
+	// that arrives in finer and finer versions keeps its average, and so the crown.
 	const FoliageCrown &
 	FoliageDevice::CrownOf(RendererAccess::Impl &state, const View &view, const Ladder &ladder) {
 		const MeshEntry &mesh = *ladder.Meshes[0];
@@ -592,26 +595,26 @@ namespace engine::render {
 						state.TextureContentOwnerWithFallback(name, ladder.ContentOwner, view.WorldName, {})
 					);
 		};
-		uint64_t key = scene::MixSignature(mesh.Revision, cutoff > 0.0f ? 1 : 2);
-		textured([&](size_t, const core::Name &name, core::Name owner) {
-			key = scene::MixSignature(key, state.Textures.RevisionOf(name, owner));
+		Solid.assign(std::max<size_t>(mesh.Runs.size(), 1), 1.0f);
+		textured([&](size_t run, const core::Name &name, core::Name owner) {
+			// Half, where the host has not kept the pixels.
+			const std::optional<glm::vec4> mean = state.Textures.MeanOf(name, owner);
+			// In steps, as the average of a coarser version is a little off.
+			Solid[run] = std::round(std::clamp(mean ? mean->a : 0.5f, 0.0f, 1.0f) * 64.0f) / 64.0f;
 		});
+		uint64_t key = mesh.Revision;
+		for (const float share : Solid)
+			key = scene::MixSignature(key, std::bit_cast<uint32_t>(share));
 		// Meshes that stream leave their versions behind.
 		if (Crowns.size() >= 4096) Crowns.clear();
 		const auto [found, made] = Crowns.try_emplace(key);
 		FoliageCrown &crown = found->second;
 		if (!made) return crown;
+		ENGINE_PROFILE_CAT("foliage crown", core::ProfileCategory::Render);
 		GeometryMesh read;
 		if (!ReadMesh(state.Meshes, mesh, read)) return crown;
 		NarrowSprays(state.Meshes, mesh, read);
-		std::vector<float> solid(std::max<size_t>(mesh.Runs.size(), 1), 1.0f);
-		textured([&](size_t run, const core::Name &name, core::Name owner) {
-			// Half, where the host has not kept the pixels.
-			const std::optional<glm::vec4> mean = state.Textures.MeanOf(name, owner);
-			solid[run] = std::clamp(mean ? mean->a : 0.5f, 0.0f, 1.0f);
-		});
-
-		crown = FoliageCrownOf(read, solid);
+		crown = FoliageCrownOf(read, Solid);
 		return crown;
 	}
 

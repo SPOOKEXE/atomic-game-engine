@@ -675,8 +675,10 @@ namespace engine::render {
 		std::unordered_map<uint64_t, glm::vec2> Sways;
 		// `FoliageLiesFlat`, by the same.
 		std::unordered_map<uint64_t, bool> Flats;
-		// By mesh and texture revisions.
+		// By mesh revision and what `Solid` held for it.
 		std::unordered_map<uint64_t, FoliageCrown> Crowns;
+		// `CrownOf`'s own: the share of each run that is not a hole.
+		std::vector<float> Solid;
 		bool Full = false;
 
 		// The map of crowns, what it was made from, and what is drawn into on the way.
