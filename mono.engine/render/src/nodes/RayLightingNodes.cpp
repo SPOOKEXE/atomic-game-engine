@@ -160,6 +160,9 @@ namespace engine::render {
 		// shape, and a history found a little to one side smears.
 		view.Projection = Prepared.OutputMatrices.Projection;
 		RayLightingSettings settings = SettingsOf(*node, paths);
+		// With parallel rays nothing gets smaller with distance, so there is no far part to
+		// leave out: such a camera often stands further back than the rays would reach.
+		if (view.SeenFrom().Back > 0.0f) settings.Reach = 0.0f;
 		if (Prepared.Refuses(scene::RenderFeature::Shadows)) settings.Shadows.Scale = 0;
 		if (Prepared.Refuses(scene::RenderFeature::Reflections)) settings.Reflections.Scale = 0;
 		const std::string own(context.Name.Text());

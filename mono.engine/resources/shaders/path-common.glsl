@@ -553,11 +553,6 @@ Lobes DirectLobes(Surface surface, vec3 view, uint pairs, uint aims, bool apart)
 	return total;
 }
 
-vec3 Direct(Surface surface, vec3 view, uint pairs) {
-	Lobes lobes = DirectLobes(surface, view, pairs, AIM_ALL, false);
-	return lobes.Diffuse + lobes.Specular;
-}
-
 // --- one path ----------------------------------------------------------------
 
 // Follows a path on from `origin` and gathers the light it finds, times `carried`.
@@ -570,6 +565,8 @@ vec3 Follow(
 	vec3 origin, vec3 direction, uint mask, vec3 carried, vec3 scattered, float likely, uint bounce, out float reached
 ) {
 	vec3 gathered = vec3(0.0);
+	// The light that fell on the last surface, where it scatters.
+	vec3 fell = vec3(0.0);
 	reached = 1e30;
 	bool first = true;
 	int passes = 0;
@@ -620,7 +617,13 @@ vec3 Follow(
 			}
 			gathered += carried * surface.Emission * weight;
 		}
-		if (bounce >= trace.Counts.y) return gathered;
+		if (bounce >= trace.Counts.y) {
+			// In real time a path ends early. The surface it ends at is taken to be lit as the
+			// last one was, or rooms would come out dark. Once only: what would go round after
+			// that is not known, and to guess it makes a half open room too bright and noisy.
+			if (trace.Values.y > 0.5) gathered += carried * fell * surface.Albedo;
+			return gathered;
+		}
 		mask = RAY_BOUNCE | RAY_BOUNCE_BLENDED | RAY_BOUNCE_HAZE | RAY_GROUND;
 		hazeSeen = (surface.Flags & RAY_HAZE) != 0u ? -direction : vec3(0.0);
 
@@ -636,7 +639,9 @@ vec3 Follow(
 			vec3 view = -direction;
 			// Haze answers from the far side of a leaf too.
 			if (dot(surface.Facing, view) < 0.0) view = -view;
-			gathered += carried * Direct(surface, view, pairs);
+			Lobes direct = DirectLobes(surface, view, pairs, AIM_ALL, false);
+			gathered += carried * (direct.Diffuse + direct.Specular);
+			fell = direct.Diffuse / max(surface.Albedo, vec3(0.05));
 			direction = Scatter(surface, view, lobe.x, Sample(pairs + PAIR_DIRECTION));
 			vec3 value = Evaluate(surface, view, direction, likely);
 			if (likely <= 0.0) return gathered;

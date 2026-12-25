@@ -1431,7 +1431,8 @@ writes "composed-image"
 					 GEOMETRY_PARTS,
 					 "set \"shadows\" \"full\" \"ray-trace\"\n"
 					 "set \"indirect\" \"quarter\" \"ray-trace\"\n"
-					 "set \"bounces\" \"4\" \"ray-trace\"\n"
+					 "set \"bounces\" \"2\" \"ray-trace\"\n"
+					 "set \"distance\" \"400\" \"ray-trace\"\n"
 					 "set \"reflections\" \"half\" \"ray-trace\"\n",
 					 "set \"scale\" \"0.5\"\n"
 				 ),

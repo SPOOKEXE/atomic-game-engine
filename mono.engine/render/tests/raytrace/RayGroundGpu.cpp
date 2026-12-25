@@ -442,7 +442,9 @@ TEST_CASE("far hills do not shade themselves", "[render][gpu][raytrace][raygroun
 	truth.Save("hills-reference");
 	for (const char *name : {"Ray Traced Performance", "Ray Traced Quality", "Path Traced"}) {
 		INFO(name);
-		stage.Use(Preset(name));
+		// The hills are past where the fast frame's rays end, and it is the rays that are asked.
+		const bool ends = std::string_view(name) == "Ray Traced Performance";
+		stage.Use(Preset(name, ends ? "set \"distance\" \"0\" \"ray-trace\"\n" : ""));
 		stage.Settle(90);
 		const HdrImage image = stage.Capture("image-export");
 		image.Save(std::string("hills-") + name);

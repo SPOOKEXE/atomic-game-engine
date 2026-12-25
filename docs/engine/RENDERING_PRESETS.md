@@ -11,11 +11,12 @@ in [View modes](VIEW_MODES.md).
 |---|---|---|---|---|---|
 | `Default PBR` | 1 | maps | even ambient | screen space, if asked | |
 | `Raster Upscaled` | 0.667 | maps | even ambient | screen space, if asked | |
-| `Ray Traced Performance` | 0.5 | rays, every pixel | rays, one in sixteen | rays, one in four | 4 |
+| `Ray Traced Performance` | 0.5 | rays, every pixel | rays, one in sixteen | rays, one in four | 2 |
 | `Ray Traced Quality` | 0.75 | rays, every pixel | rays, one in four | rays, every pixel | 4 |
 | `Path Traced` | 0.667 | rays, every pixel | one path a pixel | the same paths | 5 |
 
-All four build the picture back up with `fsr2`. Ways to choose:
+`Ray Traced Performance` traces out to 400 m from the camera, and the raster light stands
+past that. All four build the picture back up with `fsr2`. Ways to choose:
 
 ```lua
 game:GetService("Lighting").RenderingProfile = "Ray Traced Quality"
@@ -70,8 +71,11 @@ and sliding (root mean square of the displayed value, one is white):
 | `Path Traced` | 0.044, 0.041 | 0.018, 0.017 |
 
 Light off the surroundings is all that lights most of the room, so raster leaves it
-nearly black. Most of what is left in the room is brightness: the traced pictures are 2 to 4
-percent darker than the reference, which follows light over more bounces.
+nearly black. These pictures had four bounces in `Ray Traced Performance` too, and were 2 to
+4 percent darker in the room than the reference, which follows light over more. A path now
+takes the surface it ends at to be lit as the one before it was. In a model of a half open
+white room two bounces with that find 0.89 of the whole light, four without it 0.87. The
+pictures have not been measured again.
 
 The images kept for traced light, for each view that uses it:
 
@@ -116,7 +120,7 @@ uses. The sun has a shadow ray of its own at full size, so its edge stays sharp.
 | Setting | What it does | Default |
 |---|---|---|
 | `sun-size` | degrees across the sun, which sets how soft shadows get | 0.53 |
-| `distance` | metres past which the raster light stands, 0 for never | 0 |
+| `distance` | metres past which the raster light stands, 0 for never; a camera with parallel rays has no such end | 0 |
 | `rest-distance` | metres past which a rough pixel sends its rays every other frame, 0 for never | 100 |
 | `far-detail` | 2 keeps things twice as detailed as they need to be far off, 0.5 half | 1 |
 | `most-triangles` | triangles rays may meet at a time | 1,048,576 |
