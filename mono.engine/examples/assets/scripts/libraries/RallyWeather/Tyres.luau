@@ -171,8 +171,9 @@ local function Threads(parent: Instance): string
 			Dab(side / 2 + out * math.cos(turn), side / 2 + out * math.sin(turn), small, small * random:NextNumber(1, 2.4), random:NextNumber(0.25, 1))
 		end
 		local left, top = cell % grid * side, cell // grid * side
+		-- Each thread was drawn from its thick end on and thins out ahead, so the last row goes to the picture's top.
 		for at, value in alpha do
-			local row, column = (at - 1) // side, (at - 1) % side
+			local row, column = (side * side - at) // side, (side * side - at) % side
 			buffer.writeu8(pixels, ((top + row) * size + left + column) * 4 + 3, math.round(255 * value))
 		end
 	end
