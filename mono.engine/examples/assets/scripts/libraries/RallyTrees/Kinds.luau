@@ -28,7 +28,9 @@ export type Kind = {
 -- tan(35) / tan(half the lens), so pictures begin at 213 m for a lens of 43 and at 145 m for one of 60. A tree is no taller
 -- there than the 64 pixels of its picture, and more than half of it is haze.
 local FLAT_FROM = 120
-local GONE_FROM = 480
+-- 340 m for a lens of 60 and 500 m for one of 43, where the haze leaves 7 and 2 parts of a hundred. The pictures cost more
+-- than the crowns near the road: 7000 of them stood in the view from the seat when they went on to 480.
+local GONE_FROM = 280
 
 -- The engine brings levels nearer in a picture of fewer lines: to half of these metres at 720 and, as the demo draws half
 -- the lines and has them scaled up, at 1080 too. So a lens of 60 there sees the finest needles up to 20 m and the
@@ -61,6 +63,17 @@ local function Spruce(name: string, seed: number, heft: number, shape: Conifers.
 			return Conifers.Spruce(seed, shape, level)
 		end,
 	}
+end
+
+-- A bent, forked, broken or dead spruce. So few stand along the road that they stay meshes to the end, which leaves the
+-- pictures to the others.
+local function Odd(name: string, seed: number, shape: Conifers.Spruce): Kind
+	local kind = Spruce(name, seed, if shape.Dies == 0 then 0.4 else 1, shape)
+	kind.Flat = false
+	if shape.Dies == 0 then
+		kind.Glow, kind.Shade = 0, 0.05
+	end
+	return kind
 end
 
 local function Pine(name: string, seed: number, heft: number, height: number): Kind
@@ -100,29 +113,20 @@ local shoot = Leafy("Shoot1", 23, 0.32, Broadleaves.YoungBirch(3.2, 0.4))
 shoot.Flat = false
 shoot.Ends = 200
 
-local gaunt = Spruce("Snag3", 97, 0.4, { Height = 18, Foot = 4.5, Bare = 0.8, Spread = 1.7, Full = 0.7, Hang = 0.9, Ragged = 0.5, Dies = 0 })
-gaunt.Flat = false
-gaunt.Ends = 260
-gaunt.Glow = 0
-gaunt.Shade = 0.05
-
--- Lower than the bushes from that far, so the picture it would take goes to a tall kind.
-local sapling = Spruce("Young1", 19, 0.36, { Height = 3.4, Foot = 0.1, Bare = 1, Spread = 1.05, Full = 1.1, Hang = 0.5 }, LOW)
-sapling.Flat = false
-sapling.Ends = 200
-
 Kinds.All = {
 	-- Only the first is green to the ground. The others grew among trees: bare below, with dead twigs.
-	-- No two have the same outline, and most look different from each side, so that a row of them shows many trees.
-	Spruce("Edge1", 3, 1.3, { Height = 21, Foot = 0.7, Bare = 1, Spread = 3.3, Full = 0.88, Hang = 1, Blunt = 0.2, Ragged = 0.3 }),
-	Spruce("Edge2", 29, 0.89, { Height = 18, Foot = 5.2, Bare = 0.7, Spread = 3.1, Full = 1.05, Hang = 0.8, Ragged = 0.3, Bald = 0.85 }),
-	Spruce("Deep1", 5, 0.8, { Height = 24, Foot = 7, Bare = 0.8, Spread = 1.6, Full = 1, Hang = 1.25, Ragged = 0.2 }),
-	Spruce("Deep2", 37, 0.92, { Height = 19.5, Foot = 5.5, Bare = 0.6, Spread = 2.3, Full = 0.95, Hang = 1.1, Blunt = 0.3, Ragged = 0.25, Fork = 0.56 }),
-	Spruce("Deep3", 43, 0.98, { Height = 25, Foot = 9.5, Bare = 1.2, Spread = 2.7, Full = 1, Hang = 0.9, Ragged = 0.55, Crook = 2.1, Bald = 0.5 }),
-	Spruce("Deep4", 31, 1.06, { Height = 21, Foot = 6, Bare = 0.9, Spread = 3, Full = 0.95, Hang = 1.05, Ragged = 0.4, Snapped = 0.72 }),
-	Spruce("Deep5", 83, 1.25, { Height = 22, Foot = 5, Bare = 0.8, Spread = 3.4, Full = 0.8, Hang = 1.15, Blunt = 0.2, Ragged = 0.4, Dies = 0.92 }),
-	-- Dead on its feet, with all its branches. Seldom, so it needs no picture.
-	gaunt,
+	-- They are straight and full to the tip, and differ in height, breadth, density and age.
+	Spruce("Edge1", 3, 1.25, { Height = 21, Foot = 0.7, Bare = 1, Spread = 3.2, Full = 0.9, Hang = 1, Blunt = 0.1, Ragged = 0.2 }),
+	Spruce("Edge2", 29, 0.89, { Height = 18, Foot = 5.2, Bare = 0.7, Spread = 2.8, Full = 1, Hang = 0.8, Ragged = 0.25, Bald = 0.3 }),
+	Spruce("Deep1", 5, 0.9, { Height = 24, Foot = 7, Bare = 0.8, Spread = 2, Full = 1, Hang = 1.2, Ragged = 0.15 }),
+	Spruce("Deep2", 37, 0.92, { Height = 19.5, Foot = 5.5, Bare = 0.6, Spread = 2.3, Full = 1, Hang = 1.1, Blunt = 0.2, Ragged = 0.2 }),
+	Spruce("Deep3", 83, 1.2, { Height = 22, Foot = 5, Bare = 0.8, Spread = 3.1, Full = 0.9, Hang = 1.15, Blunt = 0.15, Ragged = 0.3 }),
+	Spruce("Deep4", 43, 0.98, { Height = 25, Foot = 9.5, Bare = 1.2, Spread = 2.5, Full = 1, Hang = 0.9, Ragged = 0.35 }),
+	-- And the odd ones, which `Stands` puts one at a time and far apart.
+	Odd("Odd1", 31, { Height = 22, Foot = 8, Bare = 0.9, Spread = 2.6, Full = 1, Hang = 1, Ragged = 0.4, Crook = 1.7, Bald = 0.4 }),
+	Odd("Odd2", 61, { Height = 21, Foot = 6, Bare = 0.7, Spread = 2.5, Full = 1.05, Hang = 1.1, Ragged = 0.25, Fork = 0.58 }),
+	Odd("Odd3", 71, { Height = 23, Foot = 6, Bare = 0.9, Spread = 2.8, Full = 1, Hang = 1.05, Ragged = 0.35, Snapped = 0.76 }),
+	Odd("Odd4", 97, { Height = 18, Foot = 4.5, Bare = 0.8, Spread = 1.7, Full = 0.7, Hang = 0.9, Ragged = 0.5, Dies = 0 }),
 	Pine("Pine1", 7, 0.93, 19),
 	Pine("Pine2", 47, 1, 22),
 	Leafy("Birch1", 11, 0.87, Broadleaves.Birch(15, 0.22)),
@@ -131,7 +135,7 @@ Kinds.All = {
 	Leafy("Aspen1", 17, 0.69, Broadleaves.Aspen(9.5, 0.8)),
 	Leafy("Rowan1", 13, 0.59, Broadleaves.Rowan(6.2, 0.45)),
 	Leafy("Rowan2", 61, 0.66, Broadleaves.Rowan(7.5, 0.75)),
-	sapling,
+	Spruce("Young1", 19, 0.36, { Height = 3.4, Foot = 0.1, Bare = 1, Spread = 1.05, Full = 1.1, Hang = 0.5 }, LOW),
 	Spruce("Young2", 67, 0.56, { Height = 6.2, Foot = 0.12, Bare = 1, Spread = 1.5, Full = 1.05, Hang = 0.6 }, SMALL),
 	shoot,
 	{

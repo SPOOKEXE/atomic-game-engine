@@ -211,8 +211,8 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 				-- The branch and what hangs from it. The next level has the same branches with fewer teeth, so that nothing
 				-- moves against the sky where one fades into the other.
 				local tail = Along(1) + flat * 0.1 - from
-				local steps = if level == 3 then math.clamp(math.round(long * 3.6), 4, 10) else math.clamp(math.round(long * 8.5), 5, 25)
-				local comb = math.min(0.15 + 0.26 * long, 0.68) * (if level == 3 then 1.5 - 0.6 * t else 0.82 - 0.2 * t)
+				local steps = if level == 3 then math.clamp(math.round(long * 3.6), 4, 10) else math.clamp(math.round(long * 7.5), 5, 22)
+				local comb = math.min(0.15 + 0.26 * long, 0.68) * (if level == 3 then 1.55 - 0.2 * t else 0.85)
 				Weave.Spray(w, from, tail, long * sag, long * tip, (UP + flat * 0.4).Unit, steps, level == 3, comb, 0.3 + 0.6 * shape.Hang * (1 - t), INNER, outer * 0.92, light, close, sky, 0.012, phase)
 				if level == 2 then
 					-- A side bough to each hand, one lower than the other: the breadth that the twigs of the nearer level give.

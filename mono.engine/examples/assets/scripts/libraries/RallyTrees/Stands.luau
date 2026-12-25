@@ -64,40 +64,40 @@ type Mix = { { string | number } }
 type Rule = { Till: number, Gap: number, Mix: Mix, Under: boolean? }
 
 -- The young ones low between the trunks keep the haze at the end of the wood from showing as a pale strip on the ground.
-local WOOD: Mix = { { "Deep1", 26 }, { "Deep4", 11 }, { "Deep2", 17 }, { "Deep3", 18 }, { "Deep5", 9 }, { "Edge2", 9 }, { "Snag3", 3 }, { "Snag1", 1.5 }, { "Birch3", 2 }, { "Log1", 2.5 }, { "Stump1", 1 }, { "Young2", 16 } }
+local WOOD: Mix = { { "Deep1", 25 }, { "Deep2", 22 }, { "Deep4", 22 }, { "Deep3", 13 }, { "Edge2", 9 }, { "Snag1", 1.5 }, { "Birch3", 2 }, { "Log1", 2.5 }, { "Stump1", 1 }, { "Young2", 16 } }
 -- Behind the bare trunks of the front rows young spruces stand in the shade. They close the view: without them the eye
 -- goes a hundred metres in between the trunks, and the haze in there is brighter than the wood.
-local SCREEN: Mix = { { "Deep1", 20 }, { "Deep4", 8 }, { "Deep2", 15 }, { "Deep3", 10 }, { "Deep5", 7 }, { "Young2", 34 }, { "Snag3", 2.5 }, { "Snag1", 1 }, { "Log1", 2 } }
-local FAR: Mix = { { "Deep1", 36 }, { "Edge1", 18 }, { "Deep5", 20 }, { "Birch3", 8 }, { "Pine2", 8 } }
+local SCREEN: Mix = { { "Deep1", 20 }, { "Deep2", 18 }, { "Deep4", 14 }, { "Deep3", 10 }, { "Young2", 34 }, { "Snag1", 1 }, { "Log1", 2 } }
+local FAR: Mix = { { "Deep1", 36 }, { "Edge1", 18 }, { "Deep3", 20 }, { "Birch3", 8 }, { "Pine2", 8 } }
 local RULES: { [Stand]: { Rule } } = {
 	Wall = {
-		{ Till = 16.5, Gap = 2.5, Mix = { { "Deep1", 20 }, { "Deep2", 15 }, { "Deep3", 16 }, { "Deep4", 9 }, { "Deep5", 10 }, { "Edge2", 13 }, { "Snag3", 3 }, { "Birch1", 4 }, { "Rowan1", 4 }, { "Young1", 3 }, { "Shoot1", 3 } } },
-		{ Till = 21, Gap = 2.7, Mix = { { "Edge1", 8 }, { "Edge2", 19 }, { "Deep2", 13 }, { "Deep3", 6 }, { "Deep4", 9 }, { "Deep5", 10 }, { "Snag3", 3 }, { "Deep1", 14 }, { "Young1", 8 }, { "Rowan1", 3 }, { "Birch1", 4 }, { "Shoot1", 3 } } },
-		{ Till = 42, Gap = 2.9, Mix = SCREEN, Under = true },
-		{ Till = 75, Gap = 3.4, Mix = WOOD, Under = true },
-		{ Till = 150, Gap = 4.8, Mix = WOOD },
+		{ Till = 16.5, Gap = 2.5, Mix = { { "Deep1", 21 }, { "Deep2", 18 }, { "Deep4", 18 }, { "Deep3", 15 }, { "Edge2", 14 }, { "Birch1", 4 }, { "Rowan1", 4 }, { "Young1", 3 }, { "Shoot1", 3 } } },
+		{ Till = 21, Gap = 2.7, Mix = { { "Edge1", 8 }, { "Edge2", 19 }, { "Deep2", 15 }, { "Deep4", 12 }, { "Deep3", 12 }, { "Deep1", 16 }, { "Young1", 8 }, { "Rowan1", 3 }, { "Birch1", 4 }, { "Shoot1", 3 } } },
+		{ Till = 42, Gap = 3.15, Mix = SCREEN, Under = true },
+		{ Till = 75, Gap = 3.9, Mix = WOOD, Under = true },
+		{ Till = 150, Gap = 5.8, Mix = WOOD },
 	},
 	Birches = {
 		{ Till = 20, Gap = 2.9, Mix = { { "Birch1", 20 }, { "Birch2", 22 }, { "Rowan1", 9 }, { "Rowan2", 8 }, { "Aspen1", 10 }, { "Shoot1", 18 }, { "Young1", 9 }, { "Edge2", 4 } } },
 		{ Till = 34, Gap = 3, Mix = { { "Birch1", 22 }, { "Birch2", 12 }, { "Birch3", 20 }, { "Edge1", 20 }, { "Edge2", 16 }, { "Aspen1", 6 }, { "Snag2", 4 } } },
 		{ Till = 80, Gap = 3.4, Mix = WOOD, Under = true },
-		{ Till = 150, Gap = 4.8, Mix = WOOD },
+		{ Till = 150, Gap = 5.8, Mix = WOOD },
 	},
 	Clearing = {
 		{ Till = 95, Gap = 8.5, Mix = { { "Young1", 26 }, { "Shoot1", 28 }, { "Stump1", 26 }, { "Log1", 7 }, { "Birch2", 5 }, { "Snag2", 3 }, { "Rowan1", 5 } } },
-		{ Till = 112, Gap = 3, Mix = { { "Edge1", 32 }, { "Edge2", 22 }, { "Deep5", 16 }, { "Birch2", 14 }, { "Birch3", 12 }, { "Rowan2", 4 } } },
+		{ Till = 112, Gap = 3, Mix = { { "Edge1", 32 }, { "Edge2", 22 }, { "Deep3", 16 }, { "Birch2", 14 }, { "Birch3", 12 }, { "Rowan2", 4 } } },
 		{ Till = 170, Gap = 3.4, Mix = WOOD },
 	},
 	Plantation = {
 		{ Till = 62, Gap = 1.9, Mix = { { "Young1", 26 }, { "Young2", 66 }, { "Shoot1", 5 }, { "Birch2", 1.4 }, { "Rowan1", 1.6 } } },
-		{ Till = 84, Gap = 2.8, Mix = { { "Edge1", 36 }, { "Edge2", 32 }, { "Deep4", 12 }, { "Deep5", 20 } } },
+		{ Till = 84, Gap = 2.8, Mix = { { "Edge1", 36 }, { "Edge2", 32 }, { "Deep2", 12 }, { "Deep3", 20 } } },
 		{ Till = 150, Gap = 4, Mix = WOOD },
 	},
 	Pines = {
 		{ Till = 16.5, Gap = 3, Mix = { { "Pine1", 34 }, { "Pine2", 26 }, { "Birch2", 10 }, { "Edge2", 12 }, { "Rowan1", 6 }, { "Shoot1", 6 }, { "Young1", 6 } } },
 		{ Till = 26, Gap = 2.5, Mix = { { "Pine1", 13 }, { "Pine2", 9 }, { "Birch2", 9 }, { "Shoot1", 19 }, { "Young1", 22 }, { "Young2", 13 }, { "Rowan1", 7 }, { "Edge2", 8 } } },
 		{ Till = 62, Gap = 3, Mix = { { "Pine1", 24 }, { "Pine2", 23 }, { "Young2", 24 }, { "Edge2", 13 }, { "Birch1", 8 }, { "Snag1", 2 }, { "Deep2", 6 } }, Under = true },
-		{ Till = 150, Gap = 4.8, Mix = { { "Pine1", 40 }, { "Pine2", 40 }, { "Deep1", 20 } } },
+		{ Till = 150, Gap = 5.8, Mix = { { "Pine1", 40 }, { "Pine2", 40 }, { "Deep1", 20 } } },
 	},
 }
 -- Metres from the middle of the road at which the first trunks stand: four or so from the asphalt, behind the grass.
@@ -124,10 +124,10 @@ function Stands.Front(along: number, aside: number): number
 	return math.max(FRONT, INNER_LANE + SIGHT * SIGHT / 8 * bend)
 end
 
-local TIGHTEST, LOOSEST = 1.9, 7.5
+local TIGHTEST, LOOSEST = 1.9, 9
 for _, rules in RULES do
-	table.insert(rules, { Till = 240, Gap = 5.6, Mix = FAR })
-	table.insert(rules, { Till = Stands.Reach, Gap = 7.5, Mix = FAR })
+	table.insert(rules, { Till = 240, Gap = 7, Mix = FAR })
+	table.insert(rules, { Till = Stands.Reach, Gap = 9, Mix = FAR })
 	for _, rule in rules do
 		-- Shares add up as they go, so one number picks a kind.
 		local sum = 0
@@ -146,7 +146,7 @@ local SMALL: { [string]: boolean } = { Log1 = true, Stump1 = true, Young1 = true
 -- tile is a batch to look at and a box for its rays to go through, and nobody can tell trees apart that far in.
 local PLAIN = 62
 local TILE = 64
-local PAIRS = { { "Deep2", "Pine1" }, { "Deep3", "Deep5" }, { "Deep4", "Edge1" }, { "Pine2", "Deep3" }, { "Deep1", "Edge2" }, { "Deep3", "Birch3" }, { "Deep2", "Pine2" }, { "Deep5", "Deep1" } }
+local PAIRS = { { "Deep2", "Pine1" }, { "Deep3", "Deep1" }, { "Pine2", "Deep4" }, { "Deep4", "Edge1" }, { "Deep1", "Edge2" }, { "Deep3", "Birch3" }, { "Deep2", "Pine2" }, { "Edge2", "Deep4" } }
 
 local function PairOf(x: number, z: number): { string }
 	local tileX, tileZ = math.floor(x / TILE), math.floor(z / TILE)
@@ -161,8 +161,8 @@ local WAVER = 2.2
 local BUNCH, TIGHTLY, LOOSELY = 9, 2.3, 0.55
 -- Radians a tall tree may stand off the plumb line, most of them by far less. Of those further in than `HUNG` metres,
 -- where none can reach over the road, one in `HANGS` was half blown over and hangs in its neighbours.
-local LEAN = 0.085
-local HUNG, HANGS = 19, 22
+local LEAN = 0.05
+local HUNG, HANGS = 26, 90
 -- Trees with leaves, which are all of one age.
 local BROAD: { [string]: boolean } = { Birch1 = true, Birch2 = true, Birch3 = true, Aspen1 = true, Rowan1 = true, Rowan2 = true }
 -- The conifers are not. Of the tall ones some stand low between the others and a few rise over them: the share of
@@ -170,6 +170,12 @@ local BROAD: { [string]: boolean } = { Birch1 = true, Birch2 = true, Birch3 = tr
 local AGES = { { 0.2, 0.5, 0.16 }, { 0.84, 0.86, 0.22 }, { 1, 1.2, 0.18 } }
 -- Here and there wind has taken the tall conifers of the front rows and the sky shows through, up to this far from the road.
 local WINDFALL, OPENING = 48, -0.4
+
+-- One bent, forked, broken or dead spruce in so many metres on each side, in the front rows where its top is seen. They
+-- take turns, and the two sides are half a round apart: past four of these the haze has closed, so no view shows the same
+-- one twice on a side.
+local ODDS: { string } = { "Odd1", "Odd4", "Odd2", "Odd3" }
+local APART, ODD_TILL = 52, 24
 
 local function Aged(girth: number): number
 	local from = 0
@@ -231,6 +237,7 @@ function Stands.Each(
 		return near * (1 - shareZ) + far * shareZ
 	end
 
+	local taken: { [number]: boolean } = {}
 	for _, cell in list do
 		local left, back = cell.X * CELL, cell.Z * CELL
 		local middleX, middleZ = left + CELL / 2, back + CELL / 2
@@ -317,6 +324,15 @@ function Stands.Each(
 			end
 			-- Trees of one group are of one age, so the tops of the wood go up and down with the groups.
 			local scale = if small then 0.6 + 0.75 * girth else (if BROAD[kind] then 0.71 + 0.56 * girth else Aged(girth)) * (1 + 0.24 * group)
+			if off < ODD_TILL and not small and not BROAD[kind] and girth > AGES[1][1] and (mine == RULES.Wall or mine == RULES.Pines) then
+				-- Only in the middle of its stretch, so that two are never neighbours.
+				local stretch = along // APART
+				local key = stretch * 2 + (if aside < 0 then 1 else 0)
+				if not taken[key] and math.abs(along % APART - APART / 2) < APART / 5 then
+					taken[key] = true
+					kind = ODDS[(stretch + (if aside < 0 then 2 else 0)) % #ODDS + 1]
+				end
+			end
 			-- Between bluish and yellowish, and between dull and fresh.
 			local bright = 0.62 + 0.36 * dry
 			if small and rule.Under then
