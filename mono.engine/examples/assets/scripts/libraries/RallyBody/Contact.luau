@@ -62,19 +62,20 @@ end
 -- The raster picture has no other shadow from a white sky. Under the car it is all but black. Beside it the flank hides half
 -- of the sky at first, and little a stride further out.
 local function Shade(model: Model, holder: Part, tag: string)
-	local size = Vector3.new(4.4, 7, 0.8)
-	local picture = Picture(model, "Under", 88, 140, function(across, along)
+	local size = Vector3.new(5.6, 8, 0.8)
+	local picture = Picture(model, "Under", 112, 160, function(across, along)
 		local x, y = math.abs(across) * size.X, math.abs(along - 0.5) * size.Y
-		local floor = Shape.Smooth(1, 0.62, x) * Shape.Smooth(2.35, 1.75, y)
-		local off = math.sqrt(math.max(x - 0.82, 0) ^ 2 + math.max(y - 1.95, 0) ^ 2)
-		local near = math.exp(-(off / 0.5) ^ 1.4) * Shape.Smooth(1.35, 0.9, off)
-		-- Behind a tyre the road stays dark longer: there it is pressed dry and mirrors the tread, and the chase view looks
-		-- right at it below the mist.
 		local down = (along - 0.5) * size.Y
+		local floor = Shape.Smooth(1.04, 0.74, x) * Shape.Smooth(if down > 0 then 2.2 else 2.35, 1.8, y)
+		local off = math.sqrt(math.max(x - 0.82, 0) ^ 2 + math.max(y - 1.95, 0) ^ 2)
+		-- Behind the tail it ends soon: there the wet road mirrors bumper, plate and lamps, and the shade would hide them.
+		local astern = Shape.Smooth(1.9, 2.3, down) * Shape.Smooth(1.15, 0.8, x)
+		local near = math.exp(-(off / (0.95 - 0.67 * astern)) ^ 1.25) * Shape.Smooth(1.9, 1.1, off)
+		-- Behind a tyre the road stays dark a little longer: there it is pressed dry.
 		local past = down - (if down < 0 then -1 else 1) * Shape.WheelBase / 2
 		local tyre = Shape.Smooth(0.22, 0.11, math.abs(x - Shape.Track / 2))
-			* Shape.Smooth(if past > 0 then 1.75 else 0.5, 0.12, math.abs(past))
-		return 0, 0.96 * (1 - (1 - 0.93 * floor) * (1 - 0.72 * near) * (1 - 0.97 * tyre))
+			* Shape.Smooth(if past > 0 then 1.2 else 0.5, 0.12, math.abs(past))
+		return 0, 0.96 * (1 - (1 - 0.95 * floor) * (1 - 0.92 * near) * (1 - 0.97 * tyre))
 	end)
 	local decal = Decal(holder, tag, "Contact", size, picture)
 	decal.Color = Color3.new(0, 0, 0)

@@ -255,8 +255,10 @@ vec3 Livery(vec3 p, vec3 n, vec3 base, inout float rough) {
 		base = mix(base, COAL, smoothstep(line, -line, abs(off - 0.026) - 0.012));
 		if (p.z < -1.787) base = mix(base, RUST, smoothstep(line, -line, p.y - 0.47));
 	} else {
-		base = mix(base, RUST, smoothstep(line, 0.0, abs(x - 0.4) - 0.028));
-		base = mix(base, COAL, smoothstep(line, 0.0, abs(x - 0.355) - 0.008));
+		// Only the pixel's width across counts: taken along the roof as well, a flat view would wash the stripes out.
+		line = 0.55 * fwidth(p.x) + 0.0012;
+		base = mix(base, RUST, smoothstep(line, -line, abs(x - 0.41) - 0.036));
+		base = mix(base, COAL, smoothstep(line, -line, abs(x - 0.352) - 0.012));
 	}
 	return base;
 }
@@ -465,8 +467,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		spots = max(spots, smoothstep(0.06 + 0.17 * thrown.z * thrown.z, 0.04 + 0.1 * thrown.z * thrown.z, drop) * step(1.0 - 0.5 * film * dirt, Hash(floor(wide) + 57.0)) * smoothstep(0.012, 0.006, pixel));
 		mud = max(mud, holds > 0.0 ? spots * 0.85 : 0.0);
 	}
+	// Rain keeps the roof, the lid and the arches' tops clean.
+	if (!wheel && p.y > 0.8) mud *= 1.0 - 0.75 * smoothstep(0.5, 0.85, n.y);
 	// The rear bumper's shelf and strip are wiped by the water that runs off the tail: much dirt there would only fray its edge.
-	if (!wheel && p.z > 1.8 && p.y > 0.455 && p.y < 0.56) mud = min(mud, 0.26 + 0.3 * clouds.x + 0.2 * smoothstep(0.45, 0.8, abs(p.x)));
+	if (!wheel && p.z > 1.8 && p.y > 0.455 && p.y < 0.56) mud = min(mud, 0.2 + 0.2 * clouds.x);
 	// The lettering low on the car is wiped before a stage, or nobody could read it.
 	if (kind == 13 && p.y < 0.715) mud *= 0.55;
 	// What a tyre has picked up beside the road fills its grooves first and flies off again on the tar.
@@ -518,14 +522,18 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			float mirror = (0.17 + 0.83 * edge2 * edge2 * edge) * (1.0 - 0.6 * mud);
 			// The plate hangs a little forwards and must stay legible.
 			if (tail && abs(p.x) < 0.225 && p.y < 0.685 && p.y > 0.575) mirror *= 0.45;
-			// On what looks up the water stands in sheets with bare lacquer between them, and at a flat angle each sheet is as
-			// bright as the sky.
-			float sheet = smoothstep(0.3, 0.75, n.y) * smoothstep(0.4, 0.58, clouds.x) * (1.0 - 0.5 * mud);
-			mirror = min(mirror + sheet * (0.16 + 0.5 * edge2), 0.95);
-			base *= 1.0 - 0.22 * smoothstep(0.3, 0.75, n.y) * (1.0 - sheet);
+			// What looks up is under one whole film of water. Rain dimples it, so that seen flat it takes far less of the sky than
+			// a still one: the livery stays whole below. Its shine shows in thin runs, as wide as a pixel if need be and paler then.
+			float top = smoothstep(0.35, 0.8, n.y) * step(0.8, p.y);
+			float lane = p.x / 0.075 + 0.14 * sin(p.z * 5.0 + 3.0 * p.x) + 0.05 * sin(p.z * 23.0), column = floor(lane), wet = fwidth(p.x);
+			vec3 seed = Hash3(vec2(column, 7.0));
+			float half_ = max(0.0022, 0.7 * wet);
+			float run = smoothstep(1.5 * half_, 0.5 * half_, abs(fract(lane) - 0.3 - 0.4 * seed.x) * 0.075) * 0.0022 / half_;
+			run *= step(0.45, seed.z) * smoothstep(0.35, 0.8, 0.5 + 0.5 * sin(p.z * mix(4.0, 11.0, seed.y) - flow * 3.0 + column * 2.4));
+			mirror = mix(mirror, min(mirror, 0.3) + 0.3 * top * max(run, water.w), top);
+			base *= 1.0 - 0.1 * top;
 			vec3 seen = Lane(reflect(-eye, bowed), i.WorldPosition, SKY, mix(0.03, 0.1, wind));
-			// Rain ruffles the sheets, which so throw back more of the sky than of the wood.
-			seen = mix(seen, SKY * 0.8, 0.75 * sheet);
+			seen = mix(seen, SKY * mix(0.85, 1.3, run), 0.75 * top);
 			// The bumper's shelf lies at the foot of the tail and mirrors that, with the lamps in it.
 			if (p.z > 1.8 && p.y < 0.56 && n.y > 0.4) {
 				float lamp = smoothstep(0.16, 0.04, abs(abs(p.x) - 0.6));
