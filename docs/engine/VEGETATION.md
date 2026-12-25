@@ -234,15 +234,16 @@ kept to 56 metres from a viewer.
   The fronds of palms and ferns keep a few pointed leaflets, as wide as all those that are
   gone.
 - The leaves of a tree are sprays: four corners that the shader cuts into a twig with nine
-  small leaves, at every level. Bushes have them from the third level on. Needles, and
+  small leaves, at every level. Bushes have them from the third level on, and before that
+  round leaves with a toothed rim, of four corners too. Needles, and
   leaves narrower than 0.4 of their length, such as those of a willow, stay as they are.
   See [Painting a plant by its vertices](FOLIAGE.md#painting-a-plant-by-its-vertices).
 - Branches grow unevenly, so a crown has clumps with gaps between them. Each leaf knows how
   much sky it sees through the others: leaves within a clump are darker and bluer, those at
   its edge lighter and yellower.
 - No two trees or shrubs are the same green: each leans a little to yellow or to blue.
-- The plain leaves of a bush have six corners at its two finest levels, where all of them fit. Six corners cover as much as four, so a rounder leaf costs
-  triangles and no pixels.
+- Plain leaves have six corners at the two finest levels, where all of them fit. Six
+  corners cover as much as four, so a rounder leaf costs triangles and no pixels.
 - The ribs and veins of leaves, bark, and the damp foot of trunks are worked out in the
   shader (`foliage-detail.glsl`), without a picture or a cut-out edge. They fade into their
   mean before they are finer than a pixel. Bark follows `BarkBanding` and how dark
@@ -285,14 +286,14 @@ plants on the ground too: they keep 81 to 118 % at 20 and at 38 metres.
 
 | Species | 2 of 1, young | 2 of 1, grown | 3 of 2, young | 3 of 2, grown |
 |---------|---------------|---------------|---------------|---------------|
-| Acacia  | 100 %         | 98 %          | 109 %         | 115 %         |
-| Beech   | 98 %          | 98 %          | 103 %         | 108 %         |
-| Birch   | 98 %          | 98 %          | 103 %         | 107 %         |
+| Acacia  | 101 %         | 103 %         | 116 %         | 119 %         |
+| Beech   | 100 %         | 99 %          | 110 %         | 113 %         |
+| Birch   | 98 %          | 100 %         | 110 %         | 110 %         |
 | Fern    | 91 %          | 94 %          | 106 %         | 108 %         |
-| Gorse   | 94 %          | 93 %          | 94 %          | 93 %          |
-| Hazel   | 97 %          | 96 %          | 103 %         | 110 %         |
-| Oak     | 89 %          | 90 %          | 103 %         | 105 %         |
+| Gorse   | 94 %          | 92 %          | 95 %          | 94 %          |
+| Hazel   | 100 %         | 99 %          | 107 %         | 111 %         |
+| Oak     | 99 %          | 100 %         | 104 %         | 110 %         |
 | Palm    | 79 %          | 90 %          | 89 %          | 87 %          |
-| Pine    | 92 %          | 92 %          | 102 %         | 105 %         |
-| Spruce  | 111 %         | 99 %          | 105 %         | 112 %         |
-| Willow  | 117 %         | 109 %         | 104 %         | 110 %         |
+| Pine    | 92 %          | 92 %          | 103 %         | 106 %         |
+| Spruce  | 110 %         | 100 %         | 106 %         | 112 %         |
+| Willow  | 116 %         | 109 %         | 104 %         | 109 %         |

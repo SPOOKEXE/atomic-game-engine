@@ -10,7 +10,7 @@ struct FoliageClose {
 	vec3 Normal;
 	float Roughness;
 	float Open;
-	// Whether the pixel is between the small leaves of a spray.
+	// Whether the pixel is beside what is cut out of a leaf.
 	bool Hole;
 };
 
@@ -49,6 +49,13 @@ FoliageClose FoliageDetail(vec3 albedo, vec3 normal, float roughness, float open
 	} else if (tissue > 0.95 && tissue < 1.5) {
 		// A mesh without a place on its leaves has nowhere to put a rib.
 		float shows = leafPixel > 0.0 ? 1.0 - smoothstep(0.04, 0.12, leafPixel) : 0.0;
+		bool broad = IsFoliageBroad(tissue);
+		if (broad) {
+			FoliageLeaflet leaf = FoliageBroadLeafAt(uv, skin.z);
+			close.Hole = !leaf.Covered;
+			uv = leaf.Uv;
+			close.Albedo *= mix(0.84, 1.16, leaf.Own.x);
+		}
 		if (shows > 0.0) {
 			float aside = abs(uv.x - 0.5) * 2.0;
 			float rib = 1.0 - smoothstep(0.02, 0.1, aside);
@@ -58,6 +65,8 @@ FoliageClose FoliageDetail(vec3 albedo, vec3 normal, float roughness, float open
 			float vein = smoothstep(0.8 + 0.12 * aside, 1.0, way) * (1.0 - aside);
 			close.Albedo *= 1.0 + shows * (0.35 * (rib - 0.114) + 0.16 * (vein - 0.054) - 0.12 * (aside - 0.32));
 			height = -shows * (0.0012 * rib + 0.0004 * vein);
+			// A broad leaf stands up between its veins.
+			if (broad) height += shows * 0.0022 * (1.0 - way * way) * (1.0 - aside * aside);
 		}
 	} else if (tissue > -0.75 && tissue <= 0.95) {
 		float shows = FoliageShows(pixel, 0.09);

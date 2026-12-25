@@ -1,8 +1,9 @@
-// A leaf that is drawn as a twig with nine small leaves: which pixels those cover, and where
-// on its own leaf each pixel is. A crown gets the leaves an eye expects from a tenth of the
-// triangles. `scene/foliage/FoliageSpray.hpp` has the same numbers for the host.
+// What is cut out of the four corners of a leaf where it is drawn: which pixels are covered, and
+// where on its own leaf each of those is. `scene/foliage/FoliageSpray.hpp` has the same numbers
+// for the host.
 //
-// The leaves stand at both sides of the twig by turns, rise toward its tip, and grow shorter
+// A spray is a twig with nine small leaves, so a crown gets the leaves an eye expects from a
+// tenth of the triangles. The leaves stand at both sides of the twig by turns, rise toward its tip, and grow shorter
 // there. That is the shape of the four corners they are cut from, so few pixels are lost.
 // Where the leaves get too small for the pixels the spray turns into one leaf that covers as
 // much, so a crown neither thins nor flickers far off.
@@ -34,6 +35,29 @@ vec2 FoliageLeafDraws(float leaf, float side, float spray) {
 	n = (n ^ (n >> 13)) * 3266489917u;
 	n ^= n >> 16;
 	return vec2(n & 0xFFFFu, n >> 16) / 65535.0;
+}
+
+// One broad leaf on its stalk, as a hazel has it: round, with a pointed tip and teeth that lean
+// toward it. Teeth too small for the pixels leave an even rim behind.
+FoliageLeaflet FoliageBroadLeafAt(vec2 uv, float spray) {
+	float aside = abs(uv.x - 0.5) * 2.0, wide = fwidth(uv.y);
+	vec2 own = FoliageLeafDraws(0.0, uv.x < 0.5 ? 0.0 : 1.0, spray);
+	float low = clamp((0.47 - uv.y) / 0.37, 0.0, 1.0), high = clamp((uv.y - 0.47) / 0.53, 0.0, 1.0);
+	float half_ = 0.64 * (uv.y < 0.47 ? sqrt(1.0 - low * low) : (1.0 - pow(high, 1.7)) * (1.0 - 0.3 * high * high * high * high));
+	float teeth = 1.0 - smoothstep(0.25, 0.6, wide * 13.0);
+	float tooth = fract(uv.y * 13.0 + aside * 1.5 + own.x), small = fract(uv.y * 39.0 + aside * 4.5 + own.y);
+	half_ *= 1.0 + teeth * (0.13 * (tooth - 0.5) + 0.045 * (small - 0.5) * (1.0 - smoothstep(0.25, 0.6, wide * 39.0)));
+	FoliageLeaflet found;
+	found.Twig = uv.y < 0.12 && aside < 0.05;
+	found.Covered = aside < half_ || found.Twig;
+	found.Uv = vec2(0.5 + (uv.x - 0.5) / max(half_, 0.05), clamp((uv.y - 0.1) / 0.9, 0.0, 1.0));
+	found.Own = FoliageLeafDraws(1.0, 0.0, spray);
+	found.Apart = 1.0;
+	return found;
+}
+
+bool IsFoliageBroad(float tissue) {
+	return tissue > 1.03 && tissue < 1.1;
 }
 
 bool IsFoliageSpray(float tissue) {
@@ -82,4 +106,13 @@ FoliageLeaflet FoliageSprayAt(vec2 uv, bool lobed, float spray) {
 		found.Twig = true;
 	}
 	return found;
+}
+
+// Whether a leaf of this tissue is not what its triangles are, and what is cut out of it then.
+bool IsFoliageCut(float tissue) {
+	return IsFoliageSpray(tissue) || IsFoliageBroad(tissue);
+}
+
+FoliageLeaflet FoliageCutAt(vec2 uv, float tissue, float spray) {
+	return IsFoliageBroad(tissue) ? FoliageBroadLeafAt(uv, spray) : FoliageSprayAt(uv, tissue > 1.3, spray);
 }

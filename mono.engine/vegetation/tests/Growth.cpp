@@ -25,18 +25,17 @@ using namespace engine::vegetation;
 using engine::core::Vector3;
 
 namespace {
-	constexpr float SPRAY_FILL = engine::scene::FOLIAGE_SPRAY_FILL;
-
 	// The corners of a triangle as far as it covers what lies behind it: a spray has gaps between
 	// its leaves, so it counts as a smaller one round the same middle.
 	std::array<Vector3, 3> CoveredCorners(const PlantMesh &mesh, size_t index) {
 		std::array<Vector3, 3> corners;
 		for (size_t corner = 0; corner < 3; ++corner)
 			corners[corner] = mesh.Vertices[mesh.Indices[index + corner]].Position;
-		if (mesh.Vertices[mesh.Indices[index]].Spray == LeafShape::None) return corners;
+		const float fill = FillOf(mesh.Vertices[mesh.Indices[index]].Cut);
+		if (fill >= 1.0f) return corners;
 		const Vector3 middle = (corners[0] + corners[1] + corners[2]) / 3.0f;
 		for (Vector3 &corner : corners)
-			corner = middle + (corner - middle) * std::sqrt(SPRAY_FILL);
+			corner = middle + (corner - middle) * std::sqrt(fill);
 		return corners;
 	}
 
@@ -50,7 +49,7 @@ namespace {
 				const PlantVertex &q = y.Vertices[index];
 				if (!(p.Position == q.Position) || !(p.Normal == q.Normal) || p.Colour.R != q.Colour.R ||
 					p.Occlusion != q.Occlusion || p.Sway != q.Sway || p.Phase != q.Phase ||
-					p.Tissue != q.Tissue || p.Spray != q.Spray)
+					p.Tissue != q.Tissue || p.Cut != q.Cut)
 					return false;
 			}
 		}
@@ -66,7 +65,7 @@ namespace {
 			if (a.Tissue == PlantTissue::Wood) continue;
 			const Vector3 u = mesh.Vertices[mesh.Indices[index + 1]].Position - a.Position;
 			const Vector3 v = mesh.Vertices[mesh.Indices[index + 2]].Position - a.Position;
-			area += u.Cross(v).Magnitude() * (a.Spray != LeafShape::None ? 0.5f * SPRAY_FILL : 0.5f);
+			area += u.Cross(v).Magnitude() * 0.5f * FillOf(a.Cut);
 		}
 		return area;
 	}
@@ -565,16 +564,21 @@ TEST_CASE("a leaf close by is rounder than four corners, and wood tells its bark
 		return 9.0f;
 	};
 
-	// Four corners fill half of theirs. The bush keeps it at the level one walks past it.
+	// Four corners fill half of theirs. A narrow leaf has six, a broad one is cut from its four.
+	const Plant willow = GrowPlant(*FindBuiltInSpecies("Willow"), {.Seed = 3});
 	const Plant hazel = GrowPlant(*FindBuiltInSpecies("Hazel"), {.Seed = 3});
 	const Plant beech = GrowPlant(*FindBuiltInSpecies("Beech"), {.Seed = 3});
-	for (const PlantMesh *mesh : {&hazel.Levels[0], &hazel.Levels[1]}) {
-		const auto [least, most] = filled(*mesh);
-		INFO("a leaf fills " << least << " to " << most << " of its box");
-		CHECK(least > 0.58f);
-		CHECK(most < 0.7f);
-	}
-	// It covers as much as the plainer one that takes over.
+	const auto [least, most] = filled(willow.Levels[0]);
+	INFO("a leaf fills " << least << " to " << most << " of its box");
+	CHECK(least > 0.58f);
+	CHECK(most < 0.7f);
+	// It covers as much as the plainer one that takes over, and so do the leaves of a bush where
+	// they become sprays, of which only one face is drawn.
+	INFO(
+		"a hazel's leaves cover " << LeafArea(hazel.Levels[0]) << ", " << LeafArea(hazel.Levels[1]) << ", "
+								  << 2.0f * LeafArea(hazel.Levels[2])
+	);
+	CHECK(std::abs(LeafArea(hazel.Levels[0]) / LeafArea(hazel.Levels[2]) * 0.5f - 1.0f) < 0.12f);
 	CHECK(std::abs(LeafArea(beech.Levels[0]) / LeafArea(beech.Levels[1]) - 1.0f) < 0.12f);
 
 	// The leaves of a tree are sprays of small ones at every level, which the shaders cut out by
@@ -589,12 +593,12 @@ TEST_CASE("a leaf close by is rounder than four corners, and wood tells its bark
 					out[level] = drawn.Levels[level].Geometry.Attributes[1][index][3];
 		return out;
 	};
-	constexpr float LEAF = 1.0f, SPRAY = engine::scene::FOLIAGE_SPRAY,
-					LOBED = engine::scene::FOLIAGE_LOBED_SPRAY;
+	constexpr float LEAF = 1.0f, BROAD = engine::scene::FOLIAGE_BROAD_LEAF,
+					SPRAY = engine::scene::FOLIAGE_SPRAY, LOBED = engine::scene::FOLIAGE_LOBED_SPRAY;
 	const auto grown = [](const char *name) { return GrowPlant(*FindBuiltInSpecies(name), {.Seed = 3}); };
 	CHECK(spraysOf("Beech", beech) == std::array{SPRAY, SPRAY, SPRAY, SPRAY});
 	CHECK(spraysOf("Oak", grown("Oak")) == std::array{LOBED, LOBED, LOBED, LOBED});
-	CHECK(spraysOf("Hazel", hazel) == std::array{LEAF, LEAF, SPRAY, SPRAY});
+	CHECK(spraysOf("Hazel", hazel) == std::array{BROAD, BROAD, SPRAY, SPRAY});
 	CHECK(spraysOf("Spruce", grown("Spruce")) == std::array{LEAF, LEAF, LEAF, LEAF});
 
 	CHECK(barkOf("Oak") == 0.0f);

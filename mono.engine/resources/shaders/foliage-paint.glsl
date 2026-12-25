@@ -4,9 +4,10 @@
 //
 //   0  linear colour, which may pass one, and how open the vertex is to the sky
 //   1  metres of sway and of flutter at scale one in a wind of 10 m/s, where its
-//      flutter starts in turns, and its tissue: 1 leaf, 1.2 a leaf that is drawn as
-//      a spray, 1.35 a spray of lobed leaves, 2 petal, and bark by how banded it is, 0
-//      to 0.9, with -0.5 for the ringed stem of a palm and -1 for a skin that is no bark
+//      flutter starts in turns, and its tissue: 1 leaf, 1.06 one with a toothed rim, 1.2
+//      a leaf that is drawn as a spray, 1.35 a spray of lobed leaves, 2 petal, and bark by
+//      how banded it is, 0 to 0.9, with -0.5 for the ringed stem of a palm and -1 for a skin
+//      that is no bark
 struct FoliagePaint {
 	vec4 Colour;
 	// One where the vertex takes the plant's tint and lets light through. A petal has next to

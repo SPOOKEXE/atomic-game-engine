@@ -46,6 +46,20 @@ namespace engine::vegetation {
 		Petal,
 	};
 
+	// What is cut out of the four corners of a leaf where it is drawn.
+	enum class LeafCut : uint8_t {
+		// Nothing: the leaf is what its triangles are.
+		None,
+		// A round leaf with a toothed rim.
+		Broad,
+		// A twig with small leaves, and one whose leaves are lobed.
+		Spray,
+		LobedSpray,
+	};
+
+	// The share of its triangles that a leaf covers once it is cut.
+	float FillOf(LeafCut cut);
+
 	// One corner of a grown plant's mesh, in the plant's own space.
 	struct PlantVertex {
 		core::Vector3 Position;
@@ -63,9 +77,7 @@ namespace engine::vegetation {
 		// Where in the wind's cycle the vertex's branch is, 0 to 1.
 		float Phase = 0.0f;
 		PlantTissue Tissue = PlantTissue::Wood;
-		// The small leaves that are cut out of this leaf where it is drawn, `Ovate` or `Lobed`,
-		// so it shows as a twig of them. `None` is a leaf that is what its triangles are.
-		LeafShape Spray = LeafShape::None;
+		LeafCut Cut = LeafCut::None;
 	};
 
 	// One level of one plant: metres, Y up, the root at the origin. Triangles wind

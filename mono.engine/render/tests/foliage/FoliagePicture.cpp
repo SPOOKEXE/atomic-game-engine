@@ -1094,11 +1094,14 @@ TEST_CASE("bark and veins show close by and leave a plant its light", "[render][
 	}
 
 	// A spray has gaps between its small leaves, and far off it is one leaf as large as all of
-	// them: the crown keeps its cover and its light. The four corners of a leaf fill half of the
-	// sheet, and the host takes this share of them.
-	constexpr double FILLED = 0.5 * scene::FOLIAGE_SPRAY_FILL;
+	// them: the crown keeps its cover and its light. A broad leaf has a rim of its own at any
+	// distance. The four corners of a leaf fill half of the sheet, and the host takes this share
+	// of them.
 	for (const Kind &kind :
-		 {Kind{"spray", scene::FOLIAGE_SPRAY, 0.2}, {"lobed-spray", scene::FOLIAGE_LOBED_SPRAY, 0.2}}) {
+		 {Kind{"spray", scene::FOLIAGE_SPRAY, 0.2},
+		  {"lobed-spray", scene::FOLIAGE_LOBED_SPRAY, 0.2},
+		  {"broad-leaf", scene::FOLIAGE_BROAD_LEAF, 0.12}}) {
+		const double filled = 0.5 * scene::FoliageFill(kind.Tissue);
 		// Eighty small leaves close by, or the draws of a few would be the light of all.
 		const Seen near = look(kind.Name, kind.Tissue, true, 3.0f, 3),
 				   far = look(kind.Name, kind.Tissue, true, 20.0f, 8);
@@ -1115,10 +1118,10 @@ TEST_CASE("bark and veins show close by and leave a plant its light", "[render][
 				kept
 			);
 		INFO(
-			kind.Name << ": sends " << sends << " and should " << FILLED << ", far off " << kept << " of that"
+			kind.Name << ": sends " << sends << " and should " << filled << ", far off " << kept << " of that"
 		);
 		CHECK(near.Spread > kind.Least);
-		CHECK(std::abs(sends / FILLED - 1.0) < 0.1);
+		CHECK(std::abs(sends / filled - 1.0) < 0.1);
 		CHECK(std::abs(kept - 1.0) < 0.15);
 	}
 }

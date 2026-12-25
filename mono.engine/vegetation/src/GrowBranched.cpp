@@ -30,14 +30,18 @@ namespace engine::vegetation {
 		constexpr float SPRAYS = 2.0f;
 		// The area of all sprays over that of the leaves in their place, before holes.
 		constexpr float SPRAY_AREA = 2.0f;
+		// How much wider the corners of a broad leaf stand than the leaf that is cut out of them,
+		// to cover what one of six corners does.
+		constexpr float BROAD_WIDEN = 1.42f;
 
-		// Whether a species carries sprays, as `PlantVertex::Spray` has them. Needles are sprays
+		// Whether a species carries sprays, as `LeafCut` has them. Needles are sprays
 		// already, and narrow leaves hang one by one.
 		bool Sprays(const SpeciesRecipe &recipe) {
 			return recipe.Leaf != LeafShape::Needle && recipe.Leaf != LeafShape::None &&
 				   recipe.LeafWidth >= 0.4f;
 		}
-		// A bush is walked past, so what is near shows its leaves one by one, with their veins.
+		// A bush is walked past, so what is near shows its leaves one by one, with their veins and
+		// a rim of their own.
 		bool SpraysAt(const SpeciesRecipe &recipe, size_t level) {
 			return Sprays(recipe) && (recipe.Form == PlantForm::Tree || level >= 2);
 		}
@@ -619,8 +623,9 @@ namespace engine::vegetation {
 			const auto left = budget > builder.Triangles() ? budget - builder.Triangles() : size_t{0};
 			// A leaf close by has more corners where all of them fit: the finest level of any
 			// plant, and the next of a bush, which one walks past.
+			const bool broad = shape == LeafShape::Ovate && !plan.Outer && !sprays && Sprays(recipe);
 			const bool round =
-				shape == LeafShape::Ovate && !plan.Outer && !sprays &&
+				shape == LeafShape::Ovate && !plan.Outer && !sprays && !broad &&
 				(plan.Leaves >= 1.0f || recipe.Form == PlantForm::Shrub) &&
 				static_cast<float>(skeleton.Leaves.size() * 8) * plan.Leaves < static_cast<float>(left);
 			const size_t each = plan.Outer ? 2 : sprays || (shape == LeafShape::Ovate && !round) ? 4 : 8;
@@ -639,7 +644,7 @@ namespace engine::vegetation {
 			// Needles have the room to get back in width what that limit takes off their
 			// length. A young gorse covered a quarter less at the last level without it.
 			const bool needles = plan.Outer && shape == LeafShape::Needle;
-			const float widen = needles ? (whole * whole) / (length * length) : 1.0f;
+			const float widen = needles ? (whole * whole) / (length * length) : broad ? BROAD_WIDEN : 1.0f;
 			size_t drawn = 0;
 			for (const LeafSite &leaf : skeleton.Leaves) {
 				if (leaf.Rank >= kept || drawn >= room) continue;
@@ -653,9 +658,10 @@ namespace engine::vegetation {
 				// Crowns are dark inside and underneath, which is what gives them form.
 				const float lifted = (leaf.Base.Y - skeleton.CrownCentre.Y) / skeleton.CrownHalf.Y;
 				traits.Occlusion = OpenOf(open.At(leaf.Base + leaf.Along * (full * 0.5f)));
-				traits.Spray = !sprays							 ? LeafShape::None
-							   : recipe.Leaf == LeafShape::Lobed ? LeafShape::Lobed
-																 : LeafShape::Ovate;
+				traits.Cut = broad							   ? LeafCut::Broad
+							 : !sprays						   ? LeafCut::None
+							 : recipe.Leaf == LeafShape::Lobed ? LeafCut::LobedSpray
+															   : LeafCut::Spray;
 				// Leaves in the sun are the lighter and yellower ones, those in the shade are thin,
 				// dark and blue.
 				const float sunny = std::clamp(traits.Occlusion * 1.5f - 0.35f, 0.0f, 1.0f);
@@ -761,7 +767,7 @@ namespace engine::vegetation {
 						const PlantVertex &c = mesh.Vertices[mesh.Indices[at + 2]];
 						float area = 0.5f * (b.Position - a.Position).Cross(c.Position - a.Position).Dot(way);
 						if (outer && a.Tissue != PlantTissue::Wood) area = std::abs(area);
-						if (a.Spray != LeafShape::None) area *= scene::FOLIAGE_SPRAY_FILL;
+						area *= FillOf(a.Cut);
 						if (area > 0.0f) visit(a, b, c, area);
 					}
 				};

@@ -138,13 +138,14 @@ namespace engine::render {
 		for (size_t at = 0; at + 2 < mesh.Indices.size(); at += 3) {
 			const uint32_t *const corners = &mesh.Indices[at];
 			const size_t tissue = size_t(corners[0]) * 16 + 7;
-			if (tissue >= values.size() || !scene::IsFoliageSpray(values[tissue])) continue;
+			const float fill = tissue < values.size() ? scene::FoliageFill(values[tissue]) : 1.0f;
+			if (fill >= 1.0f) continue;
 			glm::vec3 *const places[3]{
 				&mesh.Positions[corners[0]], &mesh.Positions[corners[1]], &mesh.Positions[corners[2]]
 			};
 			const glm::vec2 a = mesh.TexCoords[corners[0]], b = mesh.TexCoords[corners[1]],
 							c = mesh.TexCoords[corners[2]];
-			scene::NarrowFoliageSpray(places, {a.x, b.x, c.x}, {a.y, b.y, c.y});
+			scene::NarrowFoliageLeaf(places, {a.x, b.x, c.x}, {a.y, b.y, c.y}, fill);
 		}
 	}
 

@@ -138,15 +138,15 @@ namespace engine::vegetation {
 			vertex.Phase = traits.Phase;
 			vertex.Flutter = traits.Flutter * reach;
 			vertex.Tissue = traits.Tissue;
-			vertex.Spray = traits.Spray;
+			vertex.Cut = traits.Cut;
 			return Vertex(vertex);
 		};
-		switch (traits.Spray == LeafShape::None ? shape : LeafShape::Ovate) {
+		switch (traits.Cut == LeafCut::None ? shape : LeafShape::Ovate) {
 		case LeafShape::None:
 			return;
 		case LeafShape::Ovate: {
 			// As wide as covers what the four corners do.
-			if (traits.Round && !traits.OneSided && traits.Spray == LeafShape::None) {
+			if (traits.Round && !traits.OneSided && traits.Cut == LeafCut::None) {
 				const uint32_t root = corner(0.0f, 0.0f, 0.0f, 0.0f);
 				const uint32_t tip = corner(0.0f, 1.0f, -0.08f, 1.0f);
 				for (const float hand : {1.0f, -1.0f}) {

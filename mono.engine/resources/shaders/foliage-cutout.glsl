@@ -33,7 +33,7 @@ vec4 FoliageSample(vec2 uv) {
 // `FoliageVertex::Skin`. Call it before any `discard`.
 bool FoliageCutOut(vec2 uv, vec3 skin) {
 	bool pictured = FoliagePictured(), hole = false;
-	if (!pictured && IsFoliageSpray(skin.x)) hole = !FoliageSprayAt(uv, skin.x > 1.3, skin.z).Covered;
+	if (!pictured && IsFoliageCut(skin.x)) hole = !FoliageCutAt(uv, skin.x, skin.z).Covered;
 	return hole || FoliageSample(uv).a < material.Surface.y;
 }
 

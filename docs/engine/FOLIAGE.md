@@ -112,7 +112,7 @@ channels of an `EditableMesh` or an `assets::Mesh`:
 | Channel | x, y, z | w |
 |---|---|---|
 | 0 | Linear colour. It may pass 1, to outshine a tint | How open the vertex is to the sky, 0 to 1 |
-| 1 | Metres it leans, metres it shakes, and where the shake starts in turns | Tissue: 1 leaf, 1.2 a leaf drawn as a spray, 1.35 a spray of lobed leaves, 2 petal, and bark by how banded it is, 0 to 0.9, with -0.5 for the rings of a palm and -1 for a plain skin |
+| 1 | Metres it leans, metres it shakes, and where the shake starts in turns | Tissue: 1 leaf, 1.06 a leaf with a toothed rim, 1.2 a leaf drawn as a spray, 1.35 a spray of lobed leaves, 2 petal, and bark by how banded it is, 0 to 0.9, with -0.5 for the rings of a palm and -1 for a plain skin |
 
 The metres are for a plant of scale one in a wind of 10 m/s. With channel 1, the
 species' `WindStrength` and `WindFlutter` are not read, only leaves take a plant's
@@ -126,7 +126,9 @@ A spray is a leaf cut into a twig with nine small leaves, each with its own gree
 pixel shader does it, so a crown shows nine times the leaves for the same triangles. A
 spray needs the root of the leaf at `UVs` (0.5, 0) and its tip at (0.5, 1). Where the
 small leaves are finer than a pixel it is one narrow leaf again, which covers as much:
-65 % of the whole. Ray tracing has no holes to cut and takes that narrow leaf always.
+65 % of the whole. A leaf of tissue 1.06 keeps its size and gets a round, toothed rim and
+a stalk, for bushes one stands beside; it covers 76 % of the whole. Ray tracing has no
+holes to cut and takes a leaf as narrow as that always.
 
 `Tint` is linear light, 0 to 1. `Translucency` is how much of the sun passes
 through a leaf from behind.
