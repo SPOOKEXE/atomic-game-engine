@@ -1,9 +1,9 @@
 #pragma once
 
-// The drops and the mist where falls land and waves strike rock.
+// The white water, the drops and the mist where falls land and waves strike rock.
 //
 // `water::SprayCollector` says where, and this throws the particles there. Every body of
-// water that sprays has two emitters of its own, made by each machine for itself: they are
+// water that sprays has three emitters of its own, made by each machine for itself: they are
 // no instances, so nobody finds them in the tree, and they are neither saved with a game nor
 // sent. A machine that draws nothing has no `effects::ParticleSystem` and does none of this.
 //

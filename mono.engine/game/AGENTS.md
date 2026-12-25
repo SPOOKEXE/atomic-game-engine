@@ -93,7 +93,7 @@ collect unconfirmed input for as long as they stood still.
 - `Store::Save` does take them along. What a user saves is a document and never that; a
   copy in memory, for a rollback or a frozen view, may hold them. The first step after a
   load removes them.
-- Two emitters for each body of water, and none before it first sprays. Bursts say where,
+- Three emitters for each body of water, and none before it first sprays. Bursts say where,
   with `effects::EmitParticlesAt`; an emitter for each fall would be a batch for each.
 
 ## Motion matching

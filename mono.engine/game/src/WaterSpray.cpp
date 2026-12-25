@@ -1,3 +1,4 @@
+#include <engine/assets/Builtin.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/math/Noise.hpp>
 #include <engine/ecs/Components.hpp>
@@ -28,27 +29,36 @@ namespace engine::game {
 		constexpr float FALL_BURSTS = 10.0f;
 		// What a fall at its strongest throws in one burst.
 		//@{
-		constexpr float FALL_DROPS = 8.0f;
+		constexpr float FALL_WHITE = 3.0f;
+		constexpr float FALL_DROPS = 12.0f;
 		constexpr float FALL_MIST = 1.6f;
 		//@}
 		// What the strongest wave throws at once from each of the places along its rock.
 		//@{
-		constexpr int STRIKE_PLACES = 6;
-		constexpr float STRIKE_DROPS = 20.0f;
-		constexpr float STRIKE_MIST = 0.8f;
+		constexpr int STRIKE_PLACES = 14;
+		constexpr float STRIKE_WHITE = 9.0f;
+		constexpr float STRIKE_DROPS = 18.0f;
+		constexpr float STRIKE_MIST = 1.8f;
 		//@}
-		// Rows for all sources together: bursts a second, times drops, times seconds alive.
-		//@{
-		constexpr uint32_t DROP_ROWS = 3072;
-		constexpr uint32_t MIST_ROWS = 1536;
-		//@}
+		// Particles alive at a time for everything one machine shows, whatever sprays. The
+		// nearest sources take of it first. A sea on a cliff wants 3,400 when the most waves
+		// strike at once. All of them eight metres away take an RTX 4090 a quarter of a
+		// millisecond at 1920x1080, and a single strike a tenth of that.
+		constexpr uint32_t MOST_PARTICLES = 4096;
 
-		// The emitters of one body, both in the colour of its foam.
+		// The emitters of one body, all in the colour of its foam.
 		struct SprayCloud {
 			Entity Body;
+			Entity White;
 			Entity Drops;
 			Entity Mist;
 			core::Color3 Colour;
+		};
+
+		// Particles that are all gone after so many seconds.
+		struct Thrown {
+			float Left = 0.0f;
+			uint32_t Count = 0;
 		};
 
 		struct WaterSpray {
@@ -58,6 +68,11 @@ namespace engine::game {
 			float Since = 0.0f;
 			// Told on for each burst, so that no two are alike.
 			uint64_t Dice = 0;
+			// What was thrown and may still be alive, and the sum of it.
+			//@{
+			std::vector<Thrown> Alive;
+			uint32_t Count = 0;
+			//@}
 		};
 
 		// A share of one, another each time.
@@ -70,38 +85,78 @@ namespace engine::game {
 			return static_cast<uint32_t>(std::max(amount, 0.0f) + Roll(spray));
 		}
 
+		// Draws an emitter with the engine's picture of torn water, that comes apart as a
+		// particle ages.
+		void SplashOf(effects::ParticleEmitter &emitter) {
+			static const core::Name spray(assets::BuiltinName(assets::BuiltinTexture::Spray));
+			emitter.Texture = spray;
+			emitter.Flipbook = effects::FlipbookLayout::Grid4x4;
+			emitter.FlipbookPlayback = effects::FlipbookMode::OneShot;
+			emitter.FlipbookFrames = 16;
+		}
+
+		// The body of a burst: water so full of air that it is white and hardly lets light
+		// through. It comes apart as it falls.
+		effects::ParticleEmitter WhiteOf(const core::Color3 &colour) {
+			effects::ParticleEmitter white;
+			white.Rate = 0.0f;
+			white.Colour = core::ColorSequence{colour};
+			SplashOf(white);
+			// Clumps of all sizes, the largest four times the smallest.
+			white.Size.Keypoints[0] = {0.0f, 0.6f, 0.36f};
+			white.Size.Keypoints[1] = {1.0f, 1.5f, 0.9f};
+			// Solid at first, then all of it goes at once, as it comes apart.
+			white.Transparency.Keypoints[0] = {0.0f, 0.05f};
+			white.Transparency.Keypoints[1] = {0.6f, 0.3f};
+			white.Transparency.Keypoints[2] = {1.0f, 1.0f};
+			white.Transparency.Count = 3;
+			white.Lifetime = {0.5f, 1.1f};
+			white.Speed = {0.0f, 2.5f};
+			white.SpreadAngle = {35.0f, 35.0f};
+			white.Rotation = {0.0f, 360.0f};
+			white.Acceleration = {0.0f, -9.81f, 0.0f};
+			white.Drag = 0.8f;
+			white.RotationSpeed = {-40.0f, 40.0f};
+			white.LightInfluence = 1.0f;
+			white.DepthFade = 0.2f;
+			return white;
+		}
+
+		// The fringe of it, fine enough that the eye takes many for one.
 		effects::ParticleEmitter DropsOf(const core::Color3 &colour) {
 			effects::ParticleEmitter drops;
 			drops.Rate = 0.0f;
 			drops.Colour = core::ColorSequence{colour};
-			drops.Size = core::NumberSequence{0.1f};
-			// Four centimetres wide and 28 long, and rounder with time: water that is torn off
-			// is strings before it is drops.
-			drops.Squash = core::NumberSequence{1.8f};
-			drops.Squash.Keypoints[1].Value = 0.4f;
+			SplashOf(drops);
+			// Thrown so fast that each is a finger of water, and rounder as it slows.
+			drops.Size.Keypoints[0] = {0.0f, 0.25f, 0.15f};
+			drops.Size.Keypoints[1] = {1.0f, 0.6f, 0.35f};
+			drops.Squash = core::NumberSequence{1.1f};
+			drops.Squash.Keypoints[1].Value = 0.3f;
 			drops.Orientation = effects::ParticleOrientation::VelocityParallel;
 			drops.Transparency = core::NumberSequence{0.25f};
 			drops.Transparency.Keypoints[1].Value = 1.0f;
 			drops.Lifetime = {0.6f, 1.3f};
-			drops.Speed = {0.5f, 3.5f};
-			drops.SpreadAngle = {40.0f, 40.0f};
+			drops.Speed = {0.0f, 4.0f};
+			drops.SpreadAngle = {28.0f, 28.0f};
 			drops.Acceleration = {0.0f, -9.81f, 0.0f};
 			drops.Drag = 0.4f;
 			drops.LightInfluence = 1.0f;
-			drops.SoftParticles = true;
+			drops.DepthFade = 0.2f;
 			return drops;
 		}
 
 		effects::ParticleEmitter MistOf(const core::Color3 &colour) {
 			effects::ParticleEmitter mist;
+			SplashOf(mist);
 			mist.Rate = 0.0f;
 			mist.Colour = core::ColorSequence{colour};
-			mist.Size = core::NumberSequence{0.5f};
-			mist.Size.Keypoints[1].Value = 2.4f;
+			mist.Size = core::NumberSequence{0.8f};
+			mist.Size.Keypoints[1].Value = 3.2f;
 			// It comes in as it goes out, or each puff would show its birth. Quickly, or a puff
 			// that is thrown up would first be seen in the air.
 			mist.Transparency.Keypoints[0] = {0.0f, 1.0f};
-			mist.Transparency.Keypoints[1] = {0.06f, 0.86f};
+			mist.Transparency.Keypoints[1] = {0.1f, 0.5f};
 			mist.Transparency.Keypoints[2] = {1.0f, 1.0f};
 			mist.Transparency.Count = 3;
 			mist.Lifetime = {1.6f, 3.0f};
@@ -110,8 +165,8 @@ namespace engine::game {
 			mist.Rotation = {0.0f, 360.0f};
 			mist.Drag = 1.2f;
 			mist.Acceleration = {0.0f, -0.4f, 0.0f};
+			mist.RotationSpeed = {-12.0f, 12.0f};
 			mist.LightInfluence = 1.0f;
-			mist.SoftParticles = true;
 			mist.DepthFade = 1.0f;
 			return mist;
 		}
@@ -138,13 +193,18 @@ namespace engine::game {
 				look != nullptr ? look->FoamColour : scene::WaterAppearance{}.FoamColour;
 			auto held = std::ranges::find(spray.Clouds, body, &SprayCloud::Body);
 			if (held == spray.Clouds.end()) {
+				// Of a strike the drops are five in eight and the white less than a third. The rows
+				// are drawn full or not, so none has more than it can fill.
 				const SprayCloud cloud{
 					body,
-					MakeEmitter(store, DropsOf(colour), DROP_ROWS),
-					MakeEmitter(store, MistOf(colour), MIST_ROWS),
+					MakeEmitter(store, WhiteOf(colour), MOST_PARTICLES / 2),
+					MakeEmitter(store, DropsOf(colour), MOST_PARTICLES * 3 / 4),
+					MakeEmitter(store, MistOf(colour), MOST_PARTICLES / 4),
 					colour
 				};
-				if (cloud.Drops == ecs::NULL_ENTITY || cloud.Mist == ecs::NULL_ENTITY) {
+				if (cloud.White == ecs::NULL_ENTITY || cloud.Drops == ecs::NULL_ENTITY ||
+					cloud.Mist == ecs::NULL_ENTITY) {
+					Drop(store, cloud.White);
 					Drop(store, cloud.Drops);
 					Drop(store, cloud.Mist);
 					return nullptr;
@@ -153,6 +213,7 @@ namespace engine::game {
 			}
 			if (held->Colour != colour) {
 				held->Colour = colour;
+				store.Set(held->White, WhiteOf(colour));
 				store.Set(held->Drops, DropsOf(colour));
 				store.Set(held->Mist, MistOf(colour));
 			}
@@ -160,12 +221,21 @@ namespace engine::game {
 		}
 
 		void Burst(
-			ecs::Store &store, Entity emitter, uint32_t count, const Vector3 &place, const Vector3 &velocity
+			ecs::Store &store,
+			WaterSpray &spray,
+			Entity emitter,
+			uint32_t count,
+			const Vector3 &place,
+			const Vector3 &velocity
 		) {
-			if (count > 0)
-				(void)effects::EmitParticlesAt(
+			count = std::min(count, MOST_PARTICLES - spray.Count);
+			if (count == 0 ||
+				!effects::EmitParticlesAt(
 					store, emitter, count, {.Position = place, .Velocity = velocity, .Placed = true}
-				);
+				))
+				return;
+			spray.Alive.push_back({store.Get<effects::ParticleEmitter>(emitter)->Lifetime.Maximum, count});
+			spray.Count += count;
 		}
 
 		void ThrowFall(
@@ -182,6 +252,15 @@ namespace engine::game {
 			const Vector3 up{0.0f, thrown * (0.4f + 0.6f * Roll(spray)), 0.0f};
 			Burst(
 				store,
+				spray,
+				cloud.White,
+				Whole(spray, FALL_WHITE * force),
+				along(),
+				up * 0.5f + source.Out * (thrown * 0.3f * Roll(spray))
+			);
+			Burst(
+				store,
+				spray,
 				cloud.Drops,
 				Whole(spray, FALL_DROPS * force),
 				along(),
@@ -189,6 +268,7 @@ namespace engine::game {
 			);
 			Burst(
 				store,
+				spray,
 				cloud.Mist,
 				Whole(spray, FALL_MIST * force),
 				along() + Vector3{0.0f, 0.3f, 0.0f},
@@ -201,15 +281,22 @@ namespace engine::game {
 		) {
 			const float force = source.Struck * source.Shown;
 			const Vector3 side{-source.Out.Z, 0.0f, source.Out.X};
+			// The sheet stands highest at one place and falls off to both sides.
+			const float peak = Roll(spray) * 1.2f - 0.6f;
 			for (int place = 0; place < STRIKE_PLACES; place++) {
 				const float across = (static_cast<float>(place) + Roll(spray)) * 2.0f / STRIKE_PLACES - 1.0f;
-				const Vector3 at = source.Place + side * (across * source.HalfWidth) + source.Out * 0.2f;
-				// Up the face and back over the sea, some of it hardly at all, or the whole fan
-				// would leave the water behind. Mist hangs where the drops have gone from.
-				const float rise = (3.0f + 6.0f * std::min(force, 1.0f)) * (0.2f + 0.8f * Roll(spray));
+				const Vector3 at = source.Place + side * (across * source.HalfWidth) + source.Out * 0.4f;
+				const float off = (across - peak) / 0.5f;
+				const float share = 0.3f + 0.7f * std::exp(-off * off);
+				// Up the face and back over the sea. The speeds of the emitters are added to it, so
+				// that there is water all the way from the foot to the tip.
+				const float rise =
+					(2.0f + 5.5f * std::min(force, 1.0f)) * share * (0.75f + 0.25f * Roll(spray));
 				const Vector3 velocity = Vector3{0.0f, rise, 0.0f} + source.Out * (rise * 0.2f);
-				Burst(store, cloud.Drops, Whole(spray, STRIKE_DROPS * force), at, velocity);
-				Burst(store, cloud.Mist, Whole(spray, STRIKE_MIST * force), at, velocity * 0.3f);
+				Burst(store, spray, cloud.White, Whole(spray, STRIKE_WHITE * force), at, velocity * 0.6f);
+				// The finest are thrown furthest.
+				Burst(store, spray, cloud.Drops, Whole(spray, STRIKE_DROPS * force), at, velocity);
+				Burst(store, spray, cloud.Mist, Whole(spray, STRIKE_MIST * force), at, velocity * 0.45f);
 			}
 		}
 
@@ -258,6 +345,7 @@ namespace engine::game {
 		WaterSpray spray = std::move(*store.ResourceMutable<WaterSpray>());
 		std::erase_if(spray.Clouds, [&](const SprayCloud &cloud) {
 			if (store.Alive(cloud.Body)) return false;
+			Drop(store, cloud.White);
 			Drop(store, cloud.Drops);
 			Drop(store, cloud.Mist);
 			return true;
@@ -273,8 +361,18 @@ namespace engine::game {
 			spray.Collector->Step(store, water::CurrentWater(store), std::span(&eye, 1), seconds);
 		}
 
+		std::erase_if(spray.Alive, [&](Thrown &thrown) {
+			thrown.Left -= std::max(seconds, 0.0f);
+			if (thrown.Left > 0.0f) return false;
+			spray.Count -= thrown.Count;
+			return true;
+		});
 		spray.Since = std::min(spray.Since + std::max(seconds, 0.0f), 2.0f / FALL_BURSTS);
-		const std::span<const water::SpraySource> sources = spray.Collector->Sources();
+		const std::span<const water::SpraySource> shown = spray.Collector->Sources();
+		std::vector<water::SpraySource> sources(shown.begin(), shown.end());
+		std::ranges::sort(sources, {}, [&](const water::SpraySource &source) {
+			return (source.Place - eye.Place).MagnitudeSquared();
+		});
 		// The turn of the falls stays until a view has one in sight, so that of two views no
 		// one has them all.
 		const bool falls =

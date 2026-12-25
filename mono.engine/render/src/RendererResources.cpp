@@ -98,14 +98,19 @@ namespace engine::render {
 	}
 
 	core::Name Renderer::Impl::TextureContentOwner(core::Name name, core::Name owner, core::Name world) {
-		static const core::Name checker(assets::BuiltinName(assets::BuiltinTexture::Checker));
+		static const auto builtins = [] {
+			std::array<core::Name, assets::BUILTIN_TEXTURE_COUNT> names;
+			for (uint8_t index = 0; index < assets::BUILTIN_TEXTURE_COUNT; index++)
+				names[index] = core::Name(assets::BuiltinName(static_cast<assets::BuiltinTexture>(index)));
+			return names;
+		}();
 		// Generated images belong to their world; Studio keeps imported assets shared.
 		const auto text = name.Text();
 		if (world.IsValid() &&
 			(text.starts_with("imagegraph-instance://") || text.starts_with("editable-image://") ||
 			 scene::IsRenderCameraContent(text) || text.starts_with(gui::VIDEO_TEXTURE_PREFIX)))
 			return world;
-		return name == checker ? core::Name{} : owner;
+		return std::find(builtins.begin(), builtins.end(), name) != builtins.end() ? core::Name{} : owner;
 	}
 
 	bool Renderer::MeshExtentOf(const core::Name &name, core::Vector3 &out, core::Name owner) const {

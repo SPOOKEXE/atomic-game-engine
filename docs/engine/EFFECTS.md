@@ -148,6 +148,21 @@ missing in mirrors, portals and the pictures a `transparent-layer` node takes, a
 your own, wire the `linear-depth` the water writes to the `transparent` node; a frame saved before v0.28 has no such wire,
 and its particles keep their line until you add it.
 
+## Torn water
+
+`engine.Spray` is a picture that is always there, with nothing to upload: a splash of white water with a ragged edge and
+loose drops. It is a flipbook of four by four, and over its 16 steps the splash comes apart into shreds. So a particle that
+wears it tears as it ages, where a soft disc would fade as a ball. The spray of falls and of waves on rock is made of it.
+
+```lua
+emitter.Texture = "engine.Spray"
+emitter.FlipbookLayout = Enum.ParticleFlipbookLayout.Grid4x4
+emitter.FlipbookMode = Enum.ParticleFlipbookMode.OneShot
+emitter.Rotation = NumberRange.new(0, 360)
+```
+
+There is one splash, so turn the particles and let their sizes differ, or one sees that they are alike.
+
 ## Particles that are solids
 
 A `ParticleEmitter` draws flat pictures

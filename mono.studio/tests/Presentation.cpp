@@ -179,8 +179,9 @@ TEST_CASE(
 		for (int step = 0; step < 30; step++)
 			REQUIRE(AdvanceStudioParticlePreview(store, 1.0f / 60.0f, false, true, &view));
 		engine::render::ParticleFrame frame;
-		CHECK(CollectStudioParticleBatches(store, frame, true) == 2);
-		CHECK(CollectStudioParticleBatches(store, frame, true, true) == 2);
+		// White water, drops and mist.
+		CHECK(CollectStudioParticleBatches(store, frame, true) == 3);
+		CHECK(CollectStudioParticleBatches(store, frame, true, true) == 3);
 	}
 
 	SECTION("hidden or running Studio particles are not advanced by the preview") {

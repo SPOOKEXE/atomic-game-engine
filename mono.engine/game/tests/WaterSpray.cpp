@@ -1,5 +1,6 @@
 // The spray of falls and waves on a machine that draws, and nothing of it on any other.
 
+#include <engine/assets/Builtin.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -121,11 +122,11 @@ TEST_CASE("a fall in sight throws drops and mist, and only where they are drawn"
 	const std::vector<ecs::Entity> before = drawn.Roots();
 	drawn.Run(90);
 	const std::vector<ecs::Entity> emitters = drawn.Emitters();
-	REQUIRE(emitters.size() == 2);
+	REQUIRE(emitters.size() == 3);
 	CHECK(game::WaterSpraySources(drawn.Store) == 1);
 	CHECK(drawn.Bursts() > 0);
 	const auto &particles = *drawn.Store.Resource<effects::ParticleSystem>();
-	CHECK(particles.Blocks.size() == 2);
+	CHECK(particles.Blocks.size() == 3);
 	for (const effects::ParticleBirths &burst : particles.Births) {
 		// At the foot of the fall and over the width of the river.
 		CHECK(std::fabs(burst.Start.Position.X - 1.0f) < 2.0f);
@@ -138,7 +139,8 @@ TEST_CASE("a fall in sight throws drops and mist, and only where they are drawn"
 		CHECK_FALSE(drawn.Store.Has<ecs::Hierarchy>(emitter));
 		const auto *look = drawn.Store.Get<effects::ParticleEmitter>(emitter);
 		CHECK(look->Rate == 0.0f);
-		CHECK(look->SoftParticles);
+		// Torn water, where a soft disc would read as a ball.
+		CHECK(look->Texture == core::Name(assets::BuiltinName(assets::BuiltinTexture::Spray)));
 	}
 	// A game file does not hold them.
 	CHECK(drawn.Roots() == before);
@@ -155,7 +157,7 @@ TEST_CASE("a fall in sight throws drops and mist, and only where they are drawn"
 			REQUIRE(drawn.Store.CloneTo(store));
 			copied = store.CountMatching<game::WaterSprayEmitter>();
 		});
-		CHECK(copied == 2);
+		CHECK(copied == 3);
 		std::string error;
 		const std::string document = game::WriteWorldDocument(worlds, copy, error);
 		INFO(error);
@@ -187,7 +189,7 @@ TEST_CASE("a fall in sight throws drops and mist, and only where they are drawn"
 	REQUIRE(loaded.Store.Load(reader));
 	effects::InstallParticles(loaded.Store, 1u << 16);
 	loaded.Run(90);
-	CHECK(loaded.Emitters().size() == 2);
+	CHECK(loaded.Emitters().size() == 3);
 
 	// The water takes them along when it goes.
 	drawn.Run(30);
@@ -248,7 +250,7 @@ TEST_CASE("each wave that runs into a rock throws spray up its face", "[game][wa
 		ticks += fresh > 0 ? 1 : 0;
 	}
 	INFO(bursts << " bursts in " << ticks << " ticks");
-	CHECK(world.Emitters().size() == 2);
+	CHECK(world.Emitters().size() == 3);
 	CHECK(bursts > 20);
 	// Some drops climb the face and some hardly leave the water.
 	CHECK(fastest > 4.0f);
@@ -256,6 +258,58 @@ TEST_CASE("each wave that runs into a rock throws spray up its face", "[game][wa
 	// Now and then, and not all the time as a fall does.
 	CHECK(ticks < 300);
 	CHECK(world.Bursts() < 300);
+}
+
+TEST_CASE("many falls at once share one limit, and the nearest go first", "[game][water][spray]") {
+	Falls world(true);
+	// Room for the reserve of every river, as the pool of a client has.
+	effects::InstallParticles(world.Store, 1u << 18);
+	world.Store.ResourceMutable<effects::ParticleSystem>()->DeviceStepped = true;
+	// As many strong falls as a view has sources, in rows that go away from the camera.
+	std::vector<ecs::Entity> rivers;
+	for (int fall = 0; fall < 32; fall++) {
+		const float x = 12.0f - 13.0f * static_cast<float>(fall / 4);
+		const float z = 14.0f - 12.0f * static_cast<float>(fall % 4);
+		rivers.push_back(world.River(
+			{{x - 6.0f, 8.1f, z}, {x, 8.0f, z}, {x + 1.0f, 0.0f, z}, {x + 6.0f, -0.1f, z}}, {6.0f, 2.0f, 4.0f}
+		));
+	}
+	struct Thrown {
+		double Until = 0.0;
+		uint32_t Count = 0;
+	};
+	std::vector<Thrown> alive;
+	uint32_t most = 0;
+	// Of the four next to the camera, and of the four in the sixth row.
+	uint32_t near = 0, far = 0;
+	for (int tick = 0; tick < 300; tick++) {
+		world.Run(1);
+		const double now = tick * TICK;
+		std::erase_if(alive, [&](const Thrown &thrown) { return thrown.Until <= now; });
+		for (const effects::ParticleBirths &burst : world.Store.Resource<effects::ParticleSystem>()->Births) {
+			if (burst.Age > 1.5f * static_cast<float>(TICK)) continue;
+			const auto *look = world.Store.Get<effects::ParticleEmitter>(burst.Emitter);
+			alive.push_back({now + look->Lifetime.Maximum, burst.Count});
+			const float x = burst.Start.Position.X;
+			if (x > 6.5f)
+				near += burst.Count;
+			else if (x < -46.0f && x > -58.0f)
+				far += burst.Count;
+		}
+		uint32_t count = 0;
+		for (const Thrown &thrown : alive)
+			count += thrown.Count;
+		most = std::max(most, count);
+	}
+	INFO(
+		game::WaterSpraySources(world.Store) << " sources, " << most << " particles, " << near
+											 << " of the first row and " << far << " of the sixth"
+	);
+	CHECK(game::WaterSpraySources(world.Store) > 20);
+	// Full, so that the limit is what held it, and never over.
+	CHECK(most > 3500);
+	CHECK(most <= 4096);
+	CHECK(near * 4 > far * 5);
 }
 
 TEST_CASE("a calm pond and a slow river have no emitters", "[game][water][spray]") {
@@ -287,7 +341,7 @@ TEST_CASE("an edited world shows its falls while its clock stands", "[game][wate
 		(void)effects::RefreshEmitters(world.Store);
 		bursts = std::max(bursts, world.Bursts());
 	}
-	CHECK(world.Emitters().size() == 2);
+	CHECK(world.Emitters().size() == 3);
 	CHECK(bursts > 2);
 
 	// An edit is seen at once: the fall is levelled.
