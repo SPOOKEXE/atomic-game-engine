@@ -7,15 +7,23 @@
 #include "capture/SpatialDepth.hpp"
 #include "upscale/UpscaleFrame.hpp"
 
+#include <engine/assets/Builtin.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/gui/Registration.hpp>
 #include <engine/msl/Translate.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
+#include <engine/render/foliage/FoliageView.hpp>
+#include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ViewportRay.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <SDL3/SDL_gpu.h>
@@ -29,6 +37,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <utility>
@@ -813,7 +822,10 @@ TEST_CASE("sheets two millimetres apart stay whole kilometres from the origin", 
 // Five kilometres out a world place has steps of half a millimetre. The vertices of one thing are placed
 // finer than that, so the layers of one mesh keep their order, a thing drawn a second time for its motion
 // covers itself, and a lamp close by lights and shades as it does at the origin.
-TEST_CASE("one mesh keeps its layers, motion and lamp light five kilometres out", "[render][gpu]") {
+TEST_CASE(
+	"a mesh, a plant and a sign keep their layers, motion and lamp light five kilometres out",
+	"[render][foliage][gpu]"
+) {
 	constexpr uint32_t WIDTH = 256, HEIGHT = 160;
 	constexpr float LENS = 0.87f;
 	// Places on a grid of 1/1024 are as exact here as at the origin.
@@ -852,13 +864,55 @@ TEST_CASE("one mesh keeps its layers, motion and lamp light five kilometres out"
 	sheets.ComputeBounds();
 	REQUIRE(stage.Fixture.Render.AddMesh(core::Name("far.sheets"), sheets));
 
+	// The same two as a plant, painted and swayed by the wind.
+	constexpr float SIZE = 0.15f, GAP = 0.0003f;
+	const core::Name leaf("far.leaf");
+	{
+		assets::MeshData leaves = sheets;
+		for (size_t at = 0; at < leaves.Vertices.size(); ++at) {
+			leaves.Vertices[at].Position[2] *= GAP / SIZE;
+			leaves.Attributes[0].push_back(
+				at < 4 ? std::array{0.6f, 0.003f, 0.003f, 1.0f} : std::array{0.003f, 0.6f, 0.003f, 1.0f}
+			);
+			leaves.Attributes[1].push_back({1.0f, 0.0f, 0.0f, 0.5f});
+		}
+		leaves.ComputeBounds();
+		REQUIRE(stage.Fixture.Render.AddMesh(leaf, leaves));
+	}
+	scene::RegisterSceneClasses();
+	ecs::Store store("far-sheets");
+	scene::InstallServices(store);
+	const ecs::Entity bed = store.CreateInstance(scene::FoliageFieldClass(), "Field");
+	store.Set(bed, scene::Transform{});
+	const ecs::Entity species = store.CreateInstance(scene::FoliageSpeciesClass(), "Leaf");
+	store.SetParent(species, bed);
+	{
+		auto &look = *store.GetMutable<scene::FoliageSpecies>(species);
+		look.Meshes[0] = leaf;
+		look.WindStrength = 1.0f;
+		look.WindFlutter = look.Translucency = look.AlphaCutoff = 0.0f;
+		look.ImpostorDistance = -1.0f;
+	}
+	std::vector<FoliageFieldView> beds;
+	double seconds = 40.0;
+
 	// A field of them over the whole picture, no two leaning alike.
 	constexpr int ACROSS = 10, DOWN = 6;
-	constexpr float AWAY = 1.2f, GAP = 0.0003f;
-	const auto field = [&](glm::vec3 towards, float gap, float moved) {
+	constexpr float AWAY = 1.2f;
+	// Or signs: a red canvas over a green board, a millimetre off it, which is how far a
+	// `SurfaceGui` lies.
+	enum class Kind : uint8_t { Parts, Plants, Signs };
+	gui::RegisterGuiClasses();
+	std::vector<ecs::Entity> hosts;
+	InterfacePass signs;
+	const auto backend = stage.Fixture.Render.Backend();
+	REQUIRE(signs.Initialise(backend.Device, backend.ColourFormat));
+	const auto field = [&](Kind kind, glm::vec3 towards, float gap, float moved) {
+		gui::DrawList paint;
 		const glm::quat turn = glm::quatLookAt(glm::normalize(towards), glm::vec3(0, 1, 0));
 		stage.View.CameraFrame = core::CFrame({far.x, far.y, far.z}, turn);
 		stage.Rows.clear();
+		std::vector<scene::FoliageInstance> plants;
 		const float high = 2.0f * AWAY * std::tan(LENS / 2), wide = high * float(WIDTH) / float(HEIGHT);
 		for (int at = 0; at < ACROSS * DOWN; ++at) {
 			const glm::vec3 middle(
@@ -869,34 +923,79 @@ TEST_CASE("one mesh keeps its layers, motion and lamp light five kilometres out"
 			const float way = 2.4f * float(at), much = 0.6f * glm::fract(0.618f * float(at));
 			const glm::quat leans =
 				turn * glm::angleAxis(much, glm::vec3(std::cos(way), std::sin(way), 0.0f));
-			scene::DrawInstance &row =
-				stage.Add(far + turn * middle, leans, {0.15f, 0.15f}, {1.0f, 1.0f, 1.0f});
+			const glm::vec3 place = far + turn * middle;
+			if (kind == Kind::Signs) {
+				stage.Add(place, leans, {0.62f * SIZE, 0.62f * SIZE}, {0.05f, 0.8f, 0.05f});
+				if (hosts.size() <= size_t(at))
+					hosts.push_back(store.CreateInstance(gui::GuiClass("SurfaceGui"), "Sign"));
+				const glm::vec3 across = leans * glm::vec3(SIZE, 0, 0), down = leans * glm::vec3(0, -SIZE, 0);
+				const glm::vec3 out = leans * glm::vec3(0, 0, 1);
+				const glm::vec3 corner = place - 0.5f * (across + down) + out * std::copysign(0.001f, gap);
+				gui::SpatialCanvas canvas;
+				canvas.Size = {100, 100};
+				canvas.Origin = {corner.x, corner.y, corner.z};
+				canvas.AxisX = {across.x, across.y, across.z};
+				canvas.AxisY = {down.x, down.y, down.z};
+				canvas.Normal = {out.x, out.y, out.z};
+				store.Set(hosts[size_t(at)], canvas);
+				gui::DrawCommand &fill = paint.Commands.emplace_back();
+				fill.Collector = hosts[size_t(at)];
+				fill.Spatial = true;
+				fill.Bounds = {{0, 0}, {100, 100}};
+				fill.Clip = fill.Bounds;
+				fill.Tint = {0.8f, 0.05f, 0.05f};
+				continue;
+			}
+			if (kind == Kind::Plants) {
+				const glm::quat faces =
+					gap > 0 ? leans : leans * glm::angleAxis(std::numbers::pi_v<float>, glm::vec3(0, 1, 0));
+				plants.push_back(
+					scene::MakeFoliageInstance(core::CFrame({place.x, place.y, place.z}, faces), SIZE)
+				);
+				continue;
+			}
+			scene::DrawInstance &row = stage.Add(place, leans, {SIZE, SIZE}, {1.0f, 1.0f, 1.0f});
 			row.Mesh = core::Name("far.sheets");
 			row.Texture = core::Name("far.colours");
 			row.HalfExtent.Z = gap / 2;
 		}
+		REQUIRE(scene::SetFoliageBatches(store, bed, {}));
+		if (kind == Kind::Plants)
+			REQUIRE(scene::AddFoliage(store, bed, core::Name("Leaf"), std::move(plants)));
+		CollectFoliage(store, beds);
+		signs.Submit(paint, {WIDTH, HEIGHT}, {WIDTH, HEIGHT}, store);
+		stage.Interface = kind == Kind::Signs ? &signs : nullptr;
+		stage.View.Foliage = beds;
+		stage.View.Wind = core::Vector3{18.0f, 0.0f, 7.0f};
+		stage.Fixture.Render.SetAnimationTime(seconds += 1.0 / 60.0);
 	};
 	std::string told;
 	size_t torn = 0, holes = 0;
-	for (const glm::vec3 &towards :
-		 {glm::vec3(1, -0.2f, 0.3f), glm::vec3(0.3f, -0.4f, -1), glm::vec3(1, 1, 1)}) {
+	const auto look = [&](Kind kind, glm::vec3 towards) {
+		const std::string name = kind == Kind::Parts ? "parts" : kind == Kind::Plants ? "plants" : "signs";
+		INFO(name << " towards " << towards.x << ' ' << towards.y << ' ' << towards.z);
 		// The lower sheets are there: from behind they are what one sees.
-		field(towards, -GAP, 0.0f);
+		field(kind, towards, -GAP, 0.0f);
 		REQUIRE(stage.Draw().Submitted);
 		CHECK(counted(stage.Capture("image-export"), green) > 1000);
-		field(towards, GAP, 0.0f);
+		field(kind, towards, GAP, 0.0f);
 		REQUIRE(stage.Draw().Submitted);
 		const test::HdrImage image = stage.Capture("image-export");
-		image.Save("far-sheets-" + std::to_string(int(towards.x * 10)));
+		image.Save("far-" + name + "-" + std::to_string(int(towards.x * 10)));
 		CHECK(counted(image, red) > 6000);
 		const size_t lower = counted(image, green);
 		torn += lower;
+		told += "\n" + name + ": " + std::to_string(lower) + " pixels of a lower sheet";
+		// A canvas has no motion of its own.
+		if (kind == Kind::Signs) return;
 		// Every pixel of a thing that moves is drawn again with its motion, or it tears there too.
-		field(towards, GAP, 0.02f);
+		// Plants move with the wind.
+		const float along = kind == Kind::Plants ? 0.0f : 0.02f;
+		field(kind, towards, GAP, along);
 		const test::HdrImage motion = stage.Capture("velocity-export");
-		field(towards, GAP, 0.02f);
+		field(kind, towards, GAP, along);
 		const test::HdrImage moved = stage.Capture("image-export");
-		size_t still = 0;
+		size_t still = 0, whole = 0;
 		// Inside the things only: their edges are blended with what lies behind.
 		const auto coloured = [&](uint32_t x, uint32_t y) { return red(moved.Pixels[y * WIDTH + x]); };
 		for (uint32_t y = 2; y + 2 < HEIGHT; ++y)
@@ -904,45 +1003,57 @@ TEST_CASE("one mesh keeps its layers, motion and lamp light five kilometres out"
 				bool inside = true;
 				for (uint32_t near = 0; near < 25 && inside; ++near)
 					inside = coloured(x + near % 5 - 2, y + near / 5 - 2);
-				still += inside && glm::length(glm::vec2(motion.Pixels[y * WIDTH + x])) < 1e-4f;
+				whole += inside;
+				still += inside && glm::length(glm::vec2(motion.Pixels[y * WIDTH + x])) < 1e-6f;
 			}
+		CHECK(whole > 1000);
 		holes += still;
-		told += "\n" + std::to_string(lower) + " pixels of a lower sheet, " + std::to_string(still) +
-				" without their motion";
-	}
+		told += ", " + std::to_string(still) + " without their motion";
+	};
+	for (const Kind kind : {Kind::Parts, Kind::Plants, Kind::Signs})
+		for (const glm::vec3 &towards :
+			 {glm::vec3(1, -0.2f, 0.3f), glm::vec3(0.3f, -0.4f, -1), glm::vec3(1, 1, 1)})
+			look(kind, towards);
+	stage.View.Foliage = {};
+	stage.Interface = nullptr;
 	INFO("in three directions" << told);
 	CHECK(torn == 0);
 	CHECK(holes == 0);
 
 	// A lamp a metre off with its own shadow map, once at the origin and once out here.
-	const auto lit = [&](glm::vec3 place) {
+	const auto lit = [&](glm::vec3 place, bool shadows = true) {
 		stage.Rows.clear();
 		stage.Lights = {SceneLight{
-			.Position = {place.x + 0.75f, place.y + 1.0f, place.z - 1.5f},
+			.Position = {place.x + 0.9f, place.y + 0.6f, place.z - 1.0f},
 			.Range = 8.0f,
 			.Colour = {3, 3, 3},
-			.Shadows = true
+			.Shadows = shadows
 		}};
 		stage.View.CameraFrame = core::CFrame({place.x, place.y + 0.5f, place.z}, glm::quat(1, 0, 0, 0));
 		stage.Add(place + glm::vec3(0, -0.5f, -2.5f), test::UPWARDS, {6, 6}, {0.7f, 0.7f, 0.7f});
 		stage.Add(place + glm::vec3(0, 0, -3.0f), glm::quat(1, 0, 0, 0), {6, 4}, {0.7f, 0.7f, 0.7f});
-		stage.Add(
+		scene::DrawInstance &box = stage.Add(
 			place + glm::vec3(0.25f, 0.125f, -2.0f),
 			glm::angleAxis(0.7f, glm::normalize(glm::vec3(1, 2, 0))),
 			{0.5f, 0.5f},
 			{0.7f, 0.3f, 0.2f}
 		);
+		box.Mesh = core::Name(assets::BuiltinName(assets::BuiltinMesh::Cube));
+		box.HalfExtent.Z = 0.25f;
 		for (int frame = 0; frame < 3; ++frame)
 			REQUIRE(stage.Draw().Submitted);
 		return stage.Capture("image-export");
 	};
-	const test::HdrImage near = lit(glm::vec3(0)), away = lit(far);
+	const test::HdrImage near = lit(glm::vec3(0)), open = lit(glm::vec3(0), false), away = lit(far);
 	near.Save("far-lamp-origin");
 	away.Save("far-lamp-away");
-	size_t apart = 0;
+	size_t apart = 0, shaded = 0;
 	for (size_t pixel = 0; pixel < near.Pixels.size(); ++pixel)
 		apart += glm::length(glm::vec3(near.Pixels[pixel] - away.Pixels[pixel])) >
 				 0.02f + 0.1f * glm::length(glm::vec3(near.Pixels[pixel]));
+	for (size_t pixel = 0; pixel < near.Pixels.size(); ++pixel)
+		shaded += near.Pixels[pixel].g < 0.7f * open.Pixels[pixel].g;
+	CHECK(shaded > 1000);
 	INFO(apart << " pixels under the lamp are another colour than at the origin");
 	CHECK(test::DisplayError(away, near) < 0.01f);
 	// The edges of the shadow and of the things.

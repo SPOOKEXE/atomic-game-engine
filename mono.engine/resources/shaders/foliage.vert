@@ -24,5 +24,5 @@ void main() {
 	outLeaf = vertex.Leaf;
 	outShaded = vertex.Shaded;
 	outFade = vertex.Fade;
-	gl_Position = frame.ViewProjection * vec4(vertex.World, 1.0);
+	gl_Position = ClipOfSeen(frame.ViewProjection, frame.Anchor, SeenFrom(frame.Anchor, vertex.Root, vertex.Arm));
 }

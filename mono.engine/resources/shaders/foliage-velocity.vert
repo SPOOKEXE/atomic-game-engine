@@ -9,6 +9,7 @@ layout(location = 2) in vec2 inTexCoord;
 
 #define FOLIAGE_MOTION 1
 #include "foliage-common.glsl"
+#include "eye-place.glsl"
 layout(set = 1, binding = 1) uniform Motion {
 	// This frame's camera and the last one's, neither jittered.
 	mat4 Current;
@@ -18,6 +19,9 @@ layout(set = 1, binding = 1) uniform Motion {
 	vec4 Clock;
 	vec4 Eye;
 	vec4 Treads[2 * FOLIAGE_TREADS];
+	// Of `Current` and `Previous`.
+	PassAnchor CurrentAnchor;
+	PassAnchor PreviousAnchor;
 } motion;
 
 #include "foliage-plant.glsl"
@@ -29,9 +33,9 @@ layout(location = 3) flat out uint outFade;
 
 void main() {
 	FoliageVertex vertex = LoadFoliageVertex(inPosition, inNormal);
-	outCurrent = motion.Current * vec4(vertex.World, 1.0);
-	outPrevious = motion.Previous * vec4(vertex.Before, 1.0);
+	outCurrent = ClipOfSeen(motion.Current, motion.CurrentAnchor, SeenFrom(motion.CurrentAnchor, vertex.Root, vertex.Arm));
+	outPrevious = ClipOfSeen(motion.Previous, motion.PreviousAnchor, SeenFrom(motion.PreviousAnchor, vertex.Root, vertex.Before));
 	outTexCoord = inTexCoord;
 	outFade = vertex.Fade;
-	gl_Position = frame.ViewProjection * vec4(vertex.World, 1.0);
+	gl_Position = ClipOfSeen(frame.ViewProjection, frame.Anchor, SeenFrom(frame.Anchor, vertex.Root, vertex.Arm));
 }

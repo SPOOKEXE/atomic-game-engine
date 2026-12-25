@@ -3,6 +3,8 @@
 // millimetre and each its own way, so sheets that lie closer than that trade places.
 // The passes that draw one thing twice and compare depths go through here with the same
 // matrix, so they round alike.
+#ifndef EYE_PLACE
+#define EYE_PLACE
 struct PassAnchor {
 	// A place near the eye.
 	vec4 Place;
@@ -22,3 +24,4 @@ vec4 ClipOfSeen(mat4 viewProjection, PassAnchor anchor, vec3 seen) {
 	precise vec4 clip = viewProjection * vec4(seen, 0.0) + anchor.Clip;
 	return clip;
 }
+#endif

@@ -10,6 +10,7 @@
 #include "editable-attributes.glsl"
 #include "foliage-paint.glsl"
 #include "crown-shade.glsl"
+#include "eye-place.glsl"
 
 layout(set = 0, binding = 0, std430) readonly buffer Visible { uvec2 rows[]; } visible;
 layout(set = 0, binding = 1, std430) readonly buffer Batches { FoliageBatch rows[]; } batches;
@@ -29,10 +30,15 @@ layout(set = 1, binding = 0) uniform Frame {
 	// Two rows each: the feet and how far they reach, then where the trail behind
 	// them ends and how hard they push.
 	vec4 Treads[2 * FOLIAGE_TREADS];
+	// Of `ViewProjection`.
+	PassAnchor Anchor;
 } frame;
 
 struct FoliageVertex {
 	vec3 World;
+	// The same in two parts, for `SeenFrom`: where the plant stands, and from there on.
+	vec3 Root;
+	vec3 Arm;
 	vec3 Normal;
 	// Linear with the tint in it, and how open the vertex is to the sky.
 	vec4 Colour;
@@ -43,7 +49,7 @@ struct FoliageVertex {
 	float Shaded;
 	uint Fade;
 #ifdef FOLIAGE_MOTION
-	// Where it was last frame.
+	// `Arm` last frame.
 	vec3 Before;
 #endif
 };
@@ -55,12 +61,15 @@ vec3 FoliageOwnSway(FoliageSpecies kind, vec3 root, vec3 still, float scale, flo
 }
 
 // `sway` is how far this point leans and shakes in a wind of 10 m/s, in metres
-// at scale one, and where in its shake it starts, in turns.
+// at scale one, and where in its shake it starts, in turns. `still` is where it is in
+// no wind.
+//
+// @return How far the wind moves it from there.
 //
 // `wind` and `clock` are laid out as in `Frame`.
 vec3 FoliageLean(FoliageSpecies kind, vec3 sway, vec3 root, vec3 still, float scale, float weight, float phase, vec4 wind, vec4 clock) {
 	float speed = wind.w;
-	if (speed <= 0.0 || weight <= 0.0) return still;
+	if (speed <= 0.0 || weight <= 0.0) return vec3(0.0);
 	float height = max(kind.Shape.x * scale, 0.01);
 	vec2 along = wind.xz;
 	vec2 at = root.xz + clock.yz;
@@ -72,7 +81,7 @@ vec3 FoliageLean(FoliageSpecies kind, vec3 sway, vec3 root, vec3 still, float sc
 	float beat = seconds * 3.4 / sqrt(max(height * 0.25, 0.3)) + phase * 6.2831853;
 	float lean = sway.x * scale * speed * weight;
 	vec3 moved = wind.xyz * (gust + 0.25 * sin(beat)) + vec3(-along.y, 0.0, along.x) * 0.18 * sin(beat * 0.73);
-	vec3 bent = still + moved * lean;
+	vec3 bent = moved * lean;
 	// A stem keeps its length, so what leans also drops.
 	float side = length(moved.xz) * lean;
 	bent.y -= side * side / (2.0 * height);
@@ -95,15 +104,16 @@ float FoliageGive(FoliageSpecies kind, vec3 middle, float scale, vec4 eye) {
 	return kind.Wind.z * (1.0 - smoothstep(0.7 * fades, fades, away));
 }
 
-// Pushes a point of a plant away from characters. `last` reads where they were
-// last frame, and `middle` is that of the plant at rest.
+// Pushes a point of a plant away from characters. `arm` is where it is from the root,
+// before and after. `last` reads where they were last frame, and `middle` is that of the
+// plant at rest.
 //
 // The push depends on the plant's root alone, so a plant bends as one, and it
 // turns about that root, so a stem keeps its length. Right under the feet there is
 // no side to give way to: the plant is pressed down there, which also carries it
 // from one side to the other without a jump.
-vec3 FoliageTrodden(FoliageSpecies kind, vec3 root, vec3 at, vec3 middle, float scale, bool last) {
-	if (kind.Wind.z <= 0.0) return at;
+vec3 FoliageTrodden(FoliageSpecies kind, vec3 root, vec3 arm, vec3 middle, float scale, bool last) {
+	if (kind.Wind.z <= 0.0) return arm;
 #ifdef FOLIAGE_MOTION
 #define FOLIAGE_TREAD(row) (last ? motion.Treads[row] : frame.Treads[row])
 	uint count = uint(last ? motion.Clock.w : frame.Clock.w);
@@ -113,7 +123,7 @@ vec3 FoliageTrodden(FoliageSpecies kind, vec3 root, vec3 at, vec3 middle, float 
 	uint count = uint(frame.Clock.w);
 	float give = FoliageGive(kind, middle, scale, frame.Eye);
 #endif
-	if (give <= 0.0) return at;
+	if (give <= 0.0) return arm;
 	float height = max(kind.Shape.x * scale, 0.01);
 	vec2 push = vec2(0.0);
 	float press = 0.0;
@@ -137,7 +147,6 @@ vec3 FoliageTrodden(FoliageSpecies kind, vec3 root, vec3 at, vec3 middle, float 
 		press = max(press, (1.0 - side) * force);
 	}
 	float force = length(push);
-	vec3 arm = at - root;
 	float still = arm.y;
 	arm.y *= 1.0 - 0.7 * press * give;
 	if (force > 1e-4) {
@@ -150,7 +159,7 @@ vec3 FoliageTrodden(FoliageSpecies kind, vec3 root, vec3 at, vec3 middle, float 
 	}
 	// Nothing is pushed into the ground.
 	arm.y = max(arm.y, min(still, 0.04 * height));
-	return root + arm;
+	return arm;
 }
 
 // A direction of the world in the frame of a plant's mesh.
@@ -167,15 +176,18 @@ FoliageVertex LoadFoliageVertex(vec3 position, vec3 normal) {
 	float scale = plant.PositionScale.w;
 	vec2 wind = unpackUnorm2x16(plant.Packed.w);
 	vec3 root = batch.Position.xyz + FoliageTurn(batch.Rotation, plant.PositionScale.xyz);
-	vec3 still = root + FoliageTurn(batch.Rotation, FoliageTurn(turn, position * scale));
+	vec3 upright = FoliageTurn(batch.Rotation, FoliageTurn(turn, position * scale));
+	vec3 still = root + upright;
 	FoliagePaint paint = LoadFoliagePaint(uint(gl_VertexIndex));
 	vec3 sway = paint.Swayed ? paint.Sway : FoliageOwnSway(kind, root, still, scale, length(position.xz));
 	vec3 middle = root + FoliageTurn(batch.Rotation, FoliageTurn(turn, kind.Centre.xyz * scale));
 	FoliageVertex vertex;
-	vec3 blown = FoliageLean(kind, sway, root, still, scale, wind.x, wind.y, frame.Wind, frame.Clock);
-	vertex.World = FoliageTrodden(kind, root, blown, middle, scale, false);
+	vec3 blown = upright + FoliageLean(kind, sway, root, still, scale, wind.x, wind.y, frame.Wind, frame.Clock);
+	vertex.Root = root;
+	vertex.Arm = FoliageTrodden(kind, root, blown, middle, scale, false);
+	vertex.World = root + vertex.Arm;
 #ifdef FOLIAGE_MOTION
-	vec3 before = FoliageLean(kind, sway, root, still, scale, wind.x, wind.y, motion.Wind, motion.Clock);
+	vec3 before = upright + FoliageLean(kind, sway, root, still, scale, wind.x, wind.y, motion.Wind, motion.Clock);
 	vertex.Before = FoliageTrodden(kind, root, before, middle, scale, true);
 #endif
 	vertex.Normal = FoliageTurn(batch.Rotation, FoliageTurn(turn, normal));

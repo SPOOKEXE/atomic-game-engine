@@ -41,12 +41,15 @@ namespace engine::render {
 			PassClip ViewProjection;
 			glm::vec4 Sun{0.0f};
 			FoliageBreeze Bent;
+			// Of `ViewProjection`. Shadow maps leave it alone.
+			PassAnchor Anchor;
 		};
 		static_assert(sizeof(FoliageBreeze) == 48 + 32 * MAXIMUM_FOLIAGE_TREADS);
 		// `Motion` of `foliage-velocity.vert`.
 		struct FoliageMotionUniforms {
 			glm::mat4 Current{1.0f}, Previous{1.0f};
 			FoliageBreeze Before;
+			PassAnchor CurrentAnchor, PreviousAnchor;
 		};
 		// `Material` of `foliage-cutout.glsl`.
 		struct FoliageMaterialUniforms {
@@ -1397,6 +1400,7 @@ namespace engine::render {
 		const Tables &tables,
 		const Eye &eye,
 		const PassClip &clip,
+		const PassAnchor &anchor,
 		bool impostors
 	) {
 		const SDL_GPUBufferBinding vertices{state.Meshes.Vertices(), 0};
@@ -1411,7 +1415,7 @@ namespace engine::render {
 			state.Meshes.Attributes()
 		};
 		SDL_BindGPUVertexStorageBuffers(pass, 0, storage, uint32_t(std::size(storage)));
-		const FoliageDrawUniforms uniforms{clip, Sun, Bent};
+		const FoliageDrawUniforms uniforms{clip, Sun, Bent, anchor};
 		SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
 	}
 
@@ -1488,7 +1492,16 @@ namespace engine::render {
 				camera ? (impostors ? ImpostorSurface : Surface) : (impostors ? ImpostorShadow : Shadow),
 				formats
 			);
-			BindPlants(state, command, pass, Own, eye, clip, impostors);
+			BindPlants(
+				state,
+				command,
+				pass,
+				Own,
+				eye,
+				clip,
+				camera ? PassAnchor::OfScene(viewProjection) : PassAnchor(),
+				impostors
+			);
 		};
 		return DrawCalls(state, command, pass, eye, viewProjection, clip, turn, {});
 	}
@@ -1558,7 +1571,7 @@ namespace engine::render {
 		const PassClip clip = PassClip::OfScene(motion.Drawn);
 		const auto turn = [&](bool impostors) {
 			state.Graphics.Bind(pass, impostors ? ImpostorMotion : Motion, formats);
-			BindPlants(state, command, pass, Own, eye, clip, impostors);
+			BindPlants(state, command, pass, Own, eye, clip, PassAnchor::OfScene(motion.Drawn), impostors);
 			if (impostors) {
 				const std::array<glm::vec4, 2> before{motion.Before.Wind, motion.Before.Clock};
 				SDL_PushGPUVertexUniformData(command, 2, before.data(), sizeof(before));
@@ -1566,7 +1579,13 @@ namespace engine::render {
 				SDL_PushGPUFragmentUniformData(command, 0, &views, sizeof(views));
 				return;
 			}
-			const FoliageMotionUniforms before{motion.Current, motion.Previous, motion.Before};
+			const FoliageMotionUniforms before{
+				motion.Current,
+				motion.Previous,
+				motion.Before,
+				PassAnchor::OfMatrix(motion.Current),
+				PassAnchor::OfMatrix(motion.Previous)
+			};
 			SDL_PushGPUVertexUniformData(command, 1, &before, sizeof(before));
 		};
 		return DrawCalls(state, command, pass, eye, motion.Drawn, clip, turn, moves);
@@ -1586,7 +1605,9 @@ namespace engine::render {
 		light.Push(command);
 		const auto turn = [&](bool impostors) {
 			state.Graphics.Bind(pass, impostors ? ImpostorPicture : Picture, formats);
-			BindPlants(state, command, pass, Inner, eye, clip, impostors);
+			BindPlants(
+				state, command, pass, Inner, eye, clip, PassAnchor::OfScene(eye.ViewProjection), impostors
+			);
 			// A mesh reads one image of its own, and an impostor three.
 			light.BindAfter(impostors ? 3 : 1, pass);
 			SDL_GPUBuffer *const crowns = state.CrownRowsBound();
@@ -1607,7 +1628,7 @@ namespace engine::render {
 		const PassClip clip = PassClip::OfOwnDepth(eye.ViewProjection);
 		const auto turn = [&](bool impostors) {
 			state.Graphics.Bind(pass, impostors ? ImpostorShadow : Shadow, formats);
-			BindPlants(state, command, pass, Inner, eye, clip, impostors);
+			BindPlants(state, command, pass, Inner, eye, clip, PassAnchor(), impostors);
 		};
 		return DrawCalls(state, command, pass, eye, eye.ViewProjection, clip, turn, {});
 	}

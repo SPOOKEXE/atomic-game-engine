@@ -574,6 +574,7 @@ namespace engine::render {
 			const Tables &tables,
 			const Eye &eye,
 			const PassClip &clip,
+			const PassAnchor &anchor,
 			bool impostors
 		);
 		// Builds what lights plants where they are drawn, from what draws their surface.
