@@ -289,7 +289,9 @@ not used. Saved worlds hold them, so the bits stay.
 - Clouds shadow the ground in the `ray-trace` frames, not in `Path Traced`.
 - The camera sees every plant as the raster frame draws it. A traced mirror shows a wood
   as the boxes of haze rays meet: a band the colour of its leaves over one the colour of
-  its trunks, about as light as the wood is, with no tree in it to be seen. Plants leaf by
+  its trunks, about as light as the wood is, with no tree in it to be seen. All plants up to
+  two metres high that stand over the same ground of a square of 64 metres are one such box,
+  whatever their kinds, so a ray pays once for a verge of twenty species. Plants leaf by
   leaf cost too much there. In a mirror that fills a 2560x1440 view, five metres before a
   wood of 7,200 trees over 40,000 tufts of grass, haze takes the rays of
   `Ray Traced Quality` from 0.7 to 5.1 ms and those of `Ray Traced Performance` from 0.2 to

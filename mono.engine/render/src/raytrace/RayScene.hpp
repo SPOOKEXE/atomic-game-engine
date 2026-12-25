@@ -13,6 +13,7 @@
 #include "RendererAccess.hpp"
 #include "raytrace/GeometryScene.hpp"
 #include "raytrace/RayGround.hpp"
+#include "raytrace/RayHaze.hpp"
 #include "raytrace/RayPoses.hpp"
 #include "raytrace/RowMatcher.hpp"
 #include "raytrace/SentRows.hpp"
@@ -463,16 +464,22 @@ namespace engine::render {
 			// And from `Foot` up to the crown.
 			float Foot = 0.0f, StemShade = 0.0f, StemLeaf = 0.0f;
 		};
-		// One batch: boxes of haze, or an instance for each plant.
+		// One batch: an instance for each plant, or what its haze is made of.
 		struct HeldPlants {
-			// An instance and its material row.
-			struct Box {
-				uint32_t Slot = NO_GEOMETRY, Row = 0;
-			};
-			Box Crown, Stems;
 			std::vector<uint32_t> Grown;
 			// What `Grown` was made of.
 			uint64_t Stamp = 0;
+			// Averages over the plants of the batch with the key `Asked`: how far leaf strays
+			// at their scales, the square of a scale, and the tint.
+			uint64_t Asked = 0;
+			float Scale = 0.0f, Squares = 0.0f;
+			glm::vec3 Tint{1.0f};
+			uint64_t LastSeen = 0;
+		};
+		// A box of haze: its instance and its material row, and what that holds.
+		struct HeldHaze {
+			uint32_t Slot = NO_GEOMETRY, Row = 0;
+			RayMaterial Material;
 			uint64_t LastSeen = 0;
 		};
 		// The finest mesh of a species with its materials.
@@ -510,13 +517,19 @@ namespace engine::render {
 			bool casts
 		);
 		void Fell(HeldPlants &held);
-		void DropHaze(HeldPlants::Box &box);
+		// Averages a batch's plants, if they are not the ones it was asked for last.
+		static void AskPlants(HeldPlants &held, const scene::FoliageBatch &batch);
+		// Brings a box to what `plants` says, making it if there is none.
+		void FillHaze(HeldHaze &box, const core::CFrame &field, const PlantHaze &plants);
+		void DropHaze(HeldHaze &box);
 		// By mesh and owner.
 		std::map<std::pair<uint32_t, uint32_t>, PlantLook> PlantLooks;
 		// By mesh, owner, cutoff, translucency and roughness.
 		std::map<std::array<uint32_t, 5>, PlantModel> PlantModels;
 		// By field and batch.
 		std::map<std::pair<uint64_t, uint64_t>, HeldPlants> Plants;
+		// By `PlantHaze::Key`.
+		std::map<std::array<uint64_t, 4>, HeldHaze> Hazes;
 		std::vector<FreedPlants> PlantsFreed;
 		// `GrowPlants`' eye, where it was when batches were last chosen, and how often
 		// that was.

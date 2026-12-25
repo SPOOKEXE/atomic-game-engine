@@ -300,6 +300,7 @@ TEST_CASE(
 	"leaves with holes far from the world's origin take the light they take at it",
 	"[render][gpu][raytrace][foliage][.]"
 ) {
+	// Smaller, the edges of the holes are most of what is left to compare.
 	Stage stage(160, 100);
 	Daylight(stage);
 	stage.View.Camera.FarPlane = 500.0f;
@@ -487,4 +488,64 @@ TEST_CASE("a wood is as light to rays as it stands", "[render][gpu][raytrace][fo
 	CHECK(apart < 0.165f);
 	CHECK(slit < 2.0f * dark + 0.02f);
 	CHECK(seen > 0.5f * sky);
+}
+
+// A verge of twenty kinds costs a ray no more than one of a single kind, and looks no other.
+TEST_CASE("twenty kinds of weed are one haze to rays", "[render][gpu][raytrace][foliage][.]") {
+	constexpr uint32_t WIDTH = 320, HEIGHT = 180;
+	constexpr int KINDS = 20, EACH = 200;
+	Stage stage(WIDTH, HEIGHT);
+	Daylight(stage);
+	stage.View.Camera.FieldOfViewRadians = 1.1f;
+	stage.View.CameraFrame.Position = {32.0f, 1.7f, 70.0f};
+	stage.Add({32, 0, 32}, UPWARDS, {200, 200}, {0.3f, 0.3f, 0.3f});
+	// A mirror across the back shows the weeds as rays have them.
+	scene::DrawInstance &mirror =
+		stage.Add({32, 4, -1}, glm::quat(1, 0, 0, 0), {80, 8}, {0.95f, 0.95f, 0.95f});
+	mirror.RoughnessMap = core::Name("stage.black");
+	mirror.MetalnessMap = core::Name("stage.white");
+	mirror.SpecularFactor = 1.0f;
+	for (int kind = 0; kind < KINDS; ++kind)
+		REQUIRE(stage.Fixture.Render.AddMesh(
+			core::Name("ray-plants.kind" + std::to_string(kind)), Square(1.0f, {0.3f, 0.6f, 0.2f})
+		));
+	const auto draw = [&](int kinds, size_t slot, const char *shot) {
+		Wood wood(core::Name("ray-plants.kind0"));
+		FoliageChance chance{9};
+		for (int kind = 0; kind < KINDS; ++kind) {
+			const core::Name name("Kind" + std::to_string(kind % kinds));
+			if (kind < kinds) {
+				const ecs::Entity species =
+					wood.Store.CreateInstance(scene::FoliageSpeciesClass(), name.Text());
+				REQUIRE(wood.Store.SetParent(species, wood.Field));
+				scene::FoliageSpecies look = wood.Look();
+				look.Meshes[0] = core::Name("ray-plants.kind" + std::to_string(kind));
+				wood.Store.Set(species, look);
+			}
+			std::vector<scene::FoliageInstance> plants;
+			for (int plant = 0; plant < EACH; ++plant) {
+				core::CFrame frame = core::CFrame::Angles(0.0f, chance(0.0f, 6.28f), 0.0f);
+				frame.Position = {chance(1.0f, 63.0f), 0.0f, chance(1.0f, 63.0f)};
+				plants.push_back(scene::MakeFoliageInstance(frame, chance(0.6f, 0.9f)));
+			}
+			REQUIRE(scene::AddFoliage(wood.Store, wood.Field, name, std::move(plants)));
+		}
+		wood.Show(stage);
+		stage.View.Slot = slot;
+		stage.Use(Preset("Ray Traced Performance"));
+		for (int frame = 0; frame < 60; ++frame)
+			stage.Draw();
+		const HdrImage image = stage.Capture("image-export");
+		image.Save(shot);
+		const RayScene *const scene = SceneFor(stage, RayUse::Light);
+		REQUIRE(scene != nullptr);
+		return std::pair(image, scene->Geometry.InstanceCount());
+	};
+	const auto [one, few] = draw(1, 2, "plants-one-kind");
+	const auto [many, boxes] = draw(KINDS, 3, "plants-twenty-kinds");
+	INFO(boxes << " things for twenty kinds, " << few << " for one");
+	CHECK(boxes <= few);
+	const float apart = DisplayError(many, one);
+	INFO("apart " << apart);
+	CHECK(apart < 0.02f);
 }
