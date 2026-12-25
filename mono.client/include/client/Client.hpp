@@ -85,6 +85,7 @@
 #include <client/DataFactoryRenderOnly.hpp>
 #include <client/DebugPanel.hpp>
 #include <client/EmulatedDevice.hpp>
+#include <client/GraphRefusals.hpp>
 #include <client/Options.hpp>
 #include <client/ProceduralContent.hpp>
 #include <client/Scene.hpp>
@@ -1312,8 +1313,8 @@ namespace client {
 				// zero until a lowering is installed, so the next scan resolves and lowers again.
 				std::vector<std::string> Meshes;
 				uint64_t MeshSignature = 0;
-				// Last refusal logged for this graph.
-				std::string Reported;
+				// Refusals of this graph, each logged once.
+				GraphRefusals Refusals;
 				// Whether this graph appeared in the latest scan.
 				bool Seen = false;
 			};
