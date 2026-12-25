@@ -333,6 +333,8 @@ function Driving.Draw(self: Driving, seconds: number)
 			self:NextView()
 		end
 	end
+	local stick, mouse = self.Controls:Look()
+	self.Cameras:Look(stick, mouse)
 	self.Cameras:Step(self.Rig:GetRenderCFrame(), self.State, self:Felt(), seconds)
 	for _, entry in self.Parts do
 		Run(self, entry, "Draw", seconds)

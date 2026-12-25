@@ -27,7 +27,7 @@ local GAP = 24
 -- The map leaves the verge free where the car slides, so out there it is smaller than its own size.
 local OUTSIDE_SHARE = 0.8
 local MAP_WIDTH = OUTSIDE_SHARE * Minimap.Size
-local HINT_WIDTH = 366
+local HINT_WIDTH = 382
 -- What is read as a line of text gets no smaller than this share of its size at 1080 lines.
 local LEAST_SCALE = 0.8
 -- In the cockpit the map is smaller, so that it stays under the windscreen and beside the driver's arm, down to the least
@@ -49,8 +49,8 @@ local function Line(gap: number, ...: string): string
 	end
 	return table.concat(words, string.rep(" ", gap))
 end
-local KEYS = Line(12, "W A S D=drive", "SPACE=drift", "R=restart", "C=camera")
-local BUTTONS = Line(4, "R2=drive", "L2=brake", "STICK=steer", "A=drift", "Y=restart", "X=camera")
+local KEYS = Line(14, "W A S D=drive", "SPACE=drift", "R=restart", "C=camera")
+local BUTTONS = Line(3, "R2=drive", "L2=brake", "LS=steer", "RS=look", "A=drift", "Y=restart", "X=camera")
 
 local function Box(parent: Instance, name: string, position: UDim2, size: UDim2, colour: Color3, clear: number): Frame
 	local frame = Instance.new("Frame")

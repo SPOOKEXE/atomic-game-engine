@@ -1,8 +1,8 @@
 --!strict
 -- A driver for pictures, tests and tuning. It looks at the road ahead and at the car's state, and answers with what a
 -- hand on a pad would do; it never touches the car.
---   "parked" stands, "auto" goes along the right lane at a sensible pace, "drift" throws the car into the next tight bend
---   and holds the slide through it.
+--   "parked" stands, "auto" goes along the right lane at a sensible pace, "drift" holds the drift button
+--   through every tight bend.
 
 local Controls = require(script.Parent.Controls)
 local Path = require(script.Parent.Parent.RallyTrack.Path)
@@ -17,15 +17,15 @@ local SIDEWAYS = 5.2 -- metres a second squared it takes a bend at
 local BRAKING = 4.5
 local FASTEST = 36
 local TIGHT = 1 / 95 -- a bend worth sliding
--- The slide's angle in a wide bend and in the tightest: a wide bend taken far sideways scrubs off so much speed that the
--- car ends on the inside of it.
-local ANGLE_WIDE, ANGLE_TIGHT = math.rad(22), math.rad(32)
-local SLIDING = 8.4 -- metres a second squared that a sliding car turns with
+-- How a drift turns with the wheel straight, and what the whole wheel adds or takes, metres a second squared.
+local DRIFTING, DRIFTING_STEERED = 7.5, 8
+local DRIFTING_PACE = 10 -- and what it takes a bend at in a drift
 
-export type Pilot = typeof(setmetatable({} :: { Mode: string, Phase: string, Since: number, Bend: number, Angle: number, Goal: number }, Pilot))
+export type Pilot = typeof(setmetatable({} :: { Mode: string, Since: number, Bend: number }, Pilot))
 
+-- `Bend` is the way round the bend that it drifts through, 0 between bends.
 function Pilot.new(mode: string): Pilot
-	return setmetatable({ Mode = mode, Phase = "Approach", Since = 0, Bend = 0, Angle = 0, Goal = ANGLE_WIDE }, Pilot)
+	return setmetatable({ Mode = mode, Since = 0, Bend = 0 }, Pilot)
 end
 
 -- The fastest it may go now to take everything ahead.
@@ -51,67 +51,41 @@ function Pilot.Step(self: Pilot, state: Types.CarState, frame: CFrame, seconds: 
 	if self.Mode == "parked" then
 		return { Stick = 0, Throttle = 0, Brake = 0, Handbrake = false }
 	end
-	local sliding = self.Mode == "drift"
-	local pace = Pace(state.Along, state.Speed, if sliding then 7.8 else SIDEWAYS)
+	local drifts = self.Mode == "drift"
+	local pace = Pace(state.Along, state.Speed, if drifts then DRIFTING_PACE else SIDEWAYS)
 	local pad: Controls.Pad = {
 		Stick = Follow(state, frame, LANE),
 		Throttle = math.clamp((pace - state.Speed) * 0.5, 0, 1),
 		Brake = math.clamp((state.Speed - pace - 0.7) * 0.35, 0, 1),
 		Handbrake = false,
 	}
-	if not sliding then
+	if not drifts then
 		return pad
 	end
 
 	self.Since += seconds
-	local bend = Path.Curve(state.Along + 8 + state.Speed * 0.45)
-	if self.Phase == "Approach" and math.abs(bend) > TIGHT and state.Speed > 13 then
-		self.Phase, self.Since, self.Bend = "Throw", 0, math.sign(bend)
-		local tightest = 0
-		for ahead = 0, 60, 6 do
-			tightest = math.max(tightest, Path.Curve(state.Along + ahead) * self.Bend)
-		end
-		self.Goal = ANGLE_WIDE + (ANGLE_TIGHT - ANGLE_WIDE) * math.clamp((tightest - TIGHT) / (1 / 55 - TIGHT), 0, 1)
+	local bend = Path.Curve(state.Along + 6 + state.Speed * 0.35)
+	if self.Bend == 0 and self.Since > 0.8 and math.abs(bend) > TIGHT and state.Speed > 13 then
+		self.Bend, self.Since = math.sign(bend), 0
+	elseif self.Bend ~= 0 and (bend * self.Bend < TIGHT * 0.5 and self.Since > 0.8 or state.Speed < 8) then
+		self.Bend, self.Since = 0, 0
 	end
-	-- The slide's angle, positive when the nose points into the bend.
-	local angle = -state.Drift * self.Bend
-	local rate = (angle - self.Angle) / math.max(seconds, 1 / 1000)
-	self.Angle = angle
-	if self.Phase == "Throw" then
-		if angle > self.Goal * 0.55 or self.Since > 1.1 then
-			self.Phase, self.Since = "Hold", 0
-		end
-		return { Stick = self.Bend, Throttle = 0.2, Brake = 0, Handbrake = self.Since > 0.12 }
-	elseif self.Phase == "Hold" then
-		local ahead = Path.Curve(state.Along + 5 + state.Speed * 0.5) * self.Bend
-		if (ahead < TIGHT * 0.4 and self.Since > 0.5) or state.Speed < 6 then
-			self.Phase, self.Since = "Recover", 0
-		end
-		-- Where the car will be against its lane in most of a second, positive when it runs wide.
-		local reach = state.Speed * 0.7
-		local travel = CFrame.Angles(0, -state.Drift, 0)
-		local later = frame.Position + frame:VectorToWorldSpace(travel:VectorToWorldSpace(Vector3.new(0, 0, -reach)))
-		local _, aside = Path.Nearest(later.X, later.Z)
-		local wide = (aside - LANE) * -self.Bend - 1
-		local goal = self.Goal + math.clamp(wide * 0.08, -0.4, 0.15)
-		-- The front wheels turn into the slide by themselves; the hand adds to it, into the bend while the slide is short
-		-- of its angle and out of it when it is over.
-		local wheels = 0.08 + (goal - angle) * 0.9 - rate * 0.2
-		local fastest = math.sqrt(SLIDING / math.max(ahead, 1 / 300))
-		return {
-			Stick = math.clamp(wheels / Vehicle.Reach(state.Speed), -1, 1) * self.Bend,
-			Throttle = math.clamp(0.62 + (fastest - state.Speed) * 0.12 + (goal - angle) * 0.8 - math.max(wide, 0) * 0.14, 0.05, 1),
-			Brake = 0,
-			Handbrake = false,
-		}
-	elseif self.Phase == "Recover" then
-		-- Half the throttle until the tail is back, or it would slide on past the bend.
-		pad.Throttle = math.min(pad.Throttle, math.clamp(1 - math.abs(angle) * 1.6, 0.25, 1))
-		if self.Since > 1.2 and math.abs(angle) < 0.1 then
-			self.Phase = "Approach"
-		end
+	if self.Bend == 0 then
+		return pad
 	end
-	return pad
+	-- It looks along the way the car goes, not the way it points, and steers for the bend that leads back to its lane.
+	local pointed = state.Speed / math.max(math.cos(state.Drift), 0.3)
+	local way = frame * CFrame.Angles(0, -state.Drift, 0)
+	local goal = way:PointToObjectSpace(Path.Point(state.Along + 6 + pointed * 0.6, LANE))
+	local turn = 2 * goal.X / math.max(goal.X * goal.X + goal.Z * goal.Z, 1) * self.Bend * pointed * pointed
+	-- Straight into the bend first: that says which way round.
+	local steered = if self.Since < 0.3 then 1 else math.clamp((turn - DRIFTING) / DRIFTING_STEERED, -1, 1)
+	return {
+		Stick = steered * self.Bend,
+		Throttle = math.clamp(0.6 + (pace - pointed) * 0.2, 0.15, 1),
+		Brake = 0,
+		Handbrake = true,
+	}
 end
 
 return Pilot

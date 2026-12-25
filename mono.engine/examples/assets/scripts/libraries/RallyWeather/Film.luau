@@ -51,14 +51,16 @@ void main() {
 	float dither = Hash(vec3(gl_FragCoord.xy, 1.0));
 
 	// The sky spreads over what stands before it. A spiral of few reads, turned from pixel to pixel; the grain hides
-	// what is left of it.
+	// what is left of it. Only what is bright in blue as well is sky: a small bright thing of another colour, such as the
+	// yellow mark on the wheel, is met by one read in a hundred and strews specks of its colour over the dark round it.
 	vec3 glow = vec3(0.0);
 	float shape = size.x / size.y, turn = dither * 6.2832;
 	for (int tap = 0; tap < 10; ++tap) {
 		float reach = 0.055 * sqrt((float(tap) + dither) / 10.0);
 		vec2 off = reach * vec2(cos(turn), sin(turn) * shape);
 		turn += 2.39996;
-		glow += max(min(texture(sceneImage, inUv + off).rgb, vec3(4.0)) - 0.55, vec3(0.0));
+		vec3 there = min(texture(sceneImage, inUv + off).rgb, vec3(4.0));
+		glow += max(there - 0.55, vec3(0.0)) * smoothstep(0.30, 0.55, there.b);
 	}
 	light += glow * (0.16 / 10.0);
 

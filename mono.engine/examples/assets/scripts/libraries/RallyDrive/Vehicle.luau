@@ -4,6 +4,9 @@
 -- server may drive them. Here every tyre has its own load, slip and surface, and a tick is cut into small steps, so a
 -- drive goes the same way at any frame rate.
 --
+-- It has two ways to go. By itself it holds the road: too fast for a bend it runs wide and never turns round. While the
+-- drift button is held the rear lets go and the car keeps the angle that the player steers.
+--
 -- The car's frame has its origin on the ground midway between the axles at rest, -Z forwards, +X to the right.
 
 local Gearbox = require(script.Parent.Gearbox)
@@ -31,19 +34,39 @@ local TRAVEL = 0.2
 local FULL_LOCK = math.rad(34)
 
 -- Where tyre forces reach the body, above the ground: the springs' links keep it from diving and leaning as much as a
--- box on springs would.
-local PITCH_CENTRE = 0.16
-local ROLL_CENTRE = 0.13
+-- box on springs would. High up, because the tyres push twice as hard as a road car's.
+local PITCH_CENTRE = 0.3
+local ROLL_CENTRE = 0.29
 
--- Shares of the torque. The middle differential sends more to the rear as the car slides, which keeps a slide going.
+-- Shares of the torque, by itself and in a drift.
 local REAR_DRIVE = 0.6
-local REAR_DRIVE_SLIDING = 0.8
-local FRONT_BRAKE = 1500 -- newton metres on one wheel
-local REAR_BRAKE = 850
-local HANDBRAKE = 2600
+local REAR_DRIVE_LOOSE = 0.8
+local FRONT_BRAKE = 3000 -- newton metres on one wheel
+local REAR_BRAKE = 1700
+local HANDBRAKE = 5200
 local CORNER = 0.55 -- metres, how round the car's corners are to what it hits
 local HIT_SPIN = math.rad(190) -- the fastest turn that a tree gives, radians a second
-local SLIDE_CALM = 4200 -- newton metres against each radian a second that the angle of a slide changes with
+
+-- The rear tyres answer to less slip than the front ones and hold a little more, so the nose runs wide first.
+local REAR_STIFF, REAR_MORE = 0.6, 1.12
+-- The share of their grip that they keep while the car drifts.
+local LOOSE_GRIP = 0.62
+-- Seconds in which the rear lets go when the button goes down and holds again after it.
+local LET_GO, HOLD_AGAIN = 0.08, 0.4
+-- Metres a second between which the button turns from a handbrake into the drift.
+local DRIFT_FROM, DRIFT_FULL = 5.5, 8.5
+-- The angle of a drift: with the wheel straight, and what steering into the bend and out of it makes of that.
+local ANGLE, WIDER, NARROWER = math.rad(31), math.rad(8), math.rad(8)
+-- Steered out of it for so many seconds the car swings over and drifts the other way.
+local SWING_OVER = 1.2
+-- How the angle is reached: its pace for each radian that is missing, the fastest, both a second, and the seconds in which
+-- the car's turning follows.
+local ANGLE_PACE, ANGLE_FASTEST, ANGLE_LAG = 5, math.rad(62), 0.08
+-- The angle that the rear axle may have without the button, on tar and on loose ground. Past half of it the car is helped back.
+local HELD_ANGLE: { [string]: number } = { Asphalt = math.rad(3), Gravel = math.rad(7), Grass = math.rad(7) }
+-- Where the front wheels point in a drift: along the way they go, and into the bend by this much and what is steered.
+local BITE, BITE_STEERED = math.rad(3), math.rad(8)
+local SHAKEN = 0.8 -- seconds after a blow in which nothing helps
 
 local DRAG = 0.5 * 1.22 * 0.98
 local LIFT = 0.5 * 1.22 * 0.55 -- pressed down by the wing, shared by both axles
@@ -69,9 +92,9 @@ end
 local SLIDES_BETTER, SLIDES_FROM, SLIDES_FULL = 0.15, 1, 2
 
 local TYRES: { [string]: Tyre } = {
-	Asphalt = NewTyre(0.92, 0.11, 0.15, 0.8, 0.012, 0.0035),
-	Gravel = NewTyre(0.66, 0.2, 0.26, 0.92, 0.035, 0.013),
-	Grass = NewTyre(0.5, 0.24, 0.3, 0.9, 0.1, 0.022),
+	Asphalt = NewTyre(1.84, 0.11, 0.15, 0.8, 0.012, 0.0035),
+	Gravel = NewTyre(1.15, 0.2, 0.26, 0.92, 0.035, 0.013),
+	Grass = NewTyre(0.85, 0.24, 0.3, 0.9, 0.1, 0.022),
 }
 -- Long grass and soft ground hold the whole car back, by the square of its speed: with all four wheels on it and the
 -- throttle open it gets to some 90 km/h, and one that comes faster slows down. One pull at the car's middle and not one
@@ -128,6 +151,11 @@ export type Vehicle = typeof(setmetatable(
 		Standing: boolean,
 		Owed: number, -- metres a second that a blow has yet to take
 		Owing: number, -- and how many of them each second
+		Asked: number, -- how the driver holds the wheel
+		Loose: number, -- 0 holds the road, 1 drifts
+		Side: number, -- the way it drifts round: -1 left, 1 right, 0 not yet
+		Against: number, -- seconds steered out of the drift
+		Shaken: number, -- seconds until the help is back after a blow
 	},
 	Vehicle
 ))
@@ -193,6 +221,11 @@ function Vehicle.new(ground: Ground): Vehicle
 		Standing = false,
 		Owed = 0,
 		Owing = 0,
+		Asked = 0,
+		Loose = 0,
+		Side = 0,
+		Against = 0,
+		Shaken = 0,
 	}, Vehicle)
 end
 
@@ -251,6 +284,7 @@ function Vehicle.Place(self: Vehicle, frame: CFrame)
 	self.Velocity, self.Spin, self.Acceleration = Vector3.zero, Vector3.zero, Vector3.zero
 	self.Steer, self.Throttle, self.Brake, self.Drift, self.Speed = 0, 0, 0, 0, 0
 	self.Handbrake, self.Standing, self.Owed = false, true, 0
+	self.Loose, self.Side, self.Against, self.Shaken = 0, 0, 0, 0
 	self.Box = Gearbox.new()
 	for _, wheel in self.Wheels do
 		wheel.Angle, wheel.Turning, wheel.Turned, wheel.Slip = 0, 0, 0, 0
@@ -343,6 +377,7 @@ local function Collide(self: Vehicle)
 					impulse -= slide.Unit * math.min(stop * 0.2, slide.Magnitude * heft * 0.5)
 				end
 				Push(self, impulse, at)
+				self.Shaken = SHAKEN
 				-- A corner that catches would whirl the car round like a top: the rest of the blow stops it instead.
 				local whirl = self.Spin.Y - math.clamp(self.Spin.Y, -HIT_SPIN, HIT_SPIN)
 				self.Spin -= Vector3.new(0, whirl, 0)
@@ -368,8 +403,8 @@ local SHELL = {
 -- How far the wheels turn for a whole wheel's lock at a speed: a keyboard says only left, right or nothing, so at speed
 -- that means the most the tyres can use.
 function Vehicle.Reach(speed: number): number
-	local bend = math.atan(Vehicle.WheelBase * 0.9 * GRAVITY / math.max(speed * speed, 1))
-	return math.min(FULL_LOCK, bend + math.rad(5.5))
+	local bend = math.atan(Vehicle.WheelBase * 1.7 * GRAVITY / math.max(speed * speed, 1))
+	return math.min(FULL_LOCK, bend + math.rad(7.5))
 end
 
 -- Turns the front wheels to what the driver asks. They turn into a slide by themselves, as a car's own caster makes them.
@@ -382,7 +417,8 @@ local function SteerTo(self: Vehicle, asked: number, step: number)
 		local spin = self.Turn:VectorToObjectSpace(self.Spin).Y
 		local slide = math.atan2(velocity.X - spin * (Vehicle.WheelBase / 2), forwards)
 		local beyond = math.max(0, math.abs(slide) - math.rad(3)) * math.sign(slide)
-		goal += beyond * 0.75 * math.clamp((forwards - 4) / 6, 0, 1)
+		local caster = goal + beyond * 0.75 * math.clamp((forwards - 4) / 6, 0, 1)
+		goal = caster + (slide + self.Side * BITE + asked * BITE_STEERED - caster) * self.Loose
 	end
 	goal = math.clamp(goal, -FULL_LOCK, FULL_LOCK)
 	-- Hands move the wheel quickest when the car is slow or already sliding.
@@ -396,6 +432,60 @@ local function SteerTo(self: Vehicle, asked: number, step: number)
 	local shift = slope * Vehicle.Track / 2 / Vehicle.WheelBase
 	self.Wheels[1].Angle = math.atan(slope / (1 + shift))
 	self.Wheels[2].Angle = math.atan(slope / (1 - shift))
+end
+
+-- What the drift button does to the car: lets the rear go, and says which way round and at what angle it slides.
+local function Button(self: Vehicle, step: number)
+	local pace = self.Velocity.Magnitude
+	local wanted = if self.Handbrake and self.Speed > 0 then math.clamp((pace - DRIFT_FROM) / (DRIFT_FULL - DRIFT_FROM), 0, 1) else 0
+	self.Loose += math.clamp(wanted - self.Loose, -step / HOLD_AGAIN, step / LET_GO)
+	if not self.Handbrake then
+		self.Against = 0
+		if self.Loose == 0 then
+			self.Side = 0
+		end
+		return
+	end
+	if self.Side == 0 and math.abs(self.Asked) > 0.15 then
+		self.Side = math.sign(self.Asked)
+	end
+	self.Against = if self.Asked * self.Side < -0.5 then self.Against + step else 0
+	if self.Against > SWING_OVER then
+		self.Side, self.Against = -self.Side, 0
+	end
+end
+
+-- The turning force that a good driver would find with hands and feet, on top of what the tyres give (`turning`): in a
+-- drift it takes the car to its angle and keeps it there, and without the button it brings the rear back in line. It is
+-- reckoned from the way the car goes, which turns with the push of the tyres.
+local function Help(self: Vehicle, force: Vector3, turning: number, up: Vector3): number
+	local flat = self.Velocity - up * self.Velocity:Dot(up)
+	local went = self.Turn:VectorToObjectSpace(flat)
+	local spin = self.Spin:Dot(up)
+	local bending = flat:Cross(force):Dot(up) / (MASS * math.max(flat:Dot(flat), 25))
+
+	local rear = math.atan2(went.X + spin * (Vehicle.WheelBase / 2), -went.Z)
+	local free = 0
+	for _, wheel in self.Wheels do
+		free += HELD_ANGLE[wheel.Surface] / 8
+	end
+	local beyond = math.abs(rear) - free
+	local pace = (math.sign(rear) * free - rear) * ANGLE_PACE
+	local share = math.clamp(beyond / free, 0, 1)
+
+	if self.Loose > 0 then
+		local goal = 0
+		if self.Handbrake then
+			local steered = self.Asked * self.Side
+			goal = -self.Side * (ANGLE + steered * (if steered > 0 then WIDER else NARROWER))
+		end
+		local drifting = (goal - math.atan2(went.X, -went.Z)) * ANGLE_PACE
+		pace += (drifting - pace) * self.Loose
+		share = math.max(share, self.Loose)
+	end
+	share *= (1 - self.Shaken / SHAKEN) * math.clamp((flat.Magnitude - 3) / 3, 0, 1)
+	local wanted = bending + math.clamp(pace, -ANGLE_FASTEST, ANGLE_FASTEST)
+	return ((wanted - spin) / ANGLE_LAG * INERTIA.Y - turning) * share
 end
 
 local function SmallStep(self: Vehicle, planes: { { At: Vector3, Up: Vector3, Tyre: Tyre } }, step: number)
@@ -455,8 +545,9 @@ local function SmallStep(self: Vehicle, planes: { { At: Vector3, Up: Vector3, Ty
 	end
 
 	-- What the engine sends: shares of each wheel, the clutch and the differentials between them.
-	local slide = math.clamp(math.abs(self.Drift) / math.rad(18), 0, 1)
-	local rearShare = if self.Handbrake then 0 else REAR_DRIVE + (REAR_DRIVE_SLIDING - REAR_DRIVE) * slide
+	local loose = self.Loose
+	local pulled = self.Handbrake and (self.Throttle < 0.1 or self.Speed < DRIFT_FROM)
+	local rearShare = if pulled then 0 else REAR_DRIVE + (REAR_DRIVE_LOOSE - REAR_DRIVE) * loose
 	local frontShare = 1 - rearShare
 	local turning = (wheels[1].Turning + wheels[2].Turning) * frontShare / 2
 		+ (wheels[3].Turning + wheels[4].Turning) * rearShare / 2
@@ -465,17 +556,17 @@ local function SmallStep(self: Vehicle, planes: { { At: Vector3, Up: Vector3, Ty
 		local share = (if index <= 2 then frontShare else rearShare) / 2
 		freedom += share * share * wheel.Freedom
 	end
-	-- Straight on, the throttle eases off when the tyres spin past their best. In a slide the driver has it all.
+	-- The throttle eases off when the tyres spin past their best. In a drift the driver has it all.
 	local spinning = 0
 	for _, wheel in wheels do
 		spinning = math.max(spinning, wheel.Spinning)
 	end
 	local ease = math.clamp(1 - (spinning - 1.2) * 0.6, 0.35, 1)
-	self.Ease += ((if self.Handbrake then 1 else ease + (1 - ease) * slide) - self.Ease) * math.min(1, step / 0.03)
+	self.Ease += ((if pulled then 1 else ease + (1 - ease) * loose) - self.Ease) * math.min(1, step / 0.03)
 	local drive = self.Box:Step(step, self.Throttle, self.Ease, turning, freedom)
-	local centre = if self.Handbrake
+	local centre = if pulled
 		then 0
-		else (1 - 0.8 * slide) * math.clamp((wheels[1].Turning + wheels[2].Turning - wheels[3].Turning - wheels[4].Turning) * 22, -700, 700)
+		else (1 - 0.8 * loose) * math.clamp((wheels[1].Turning + wheels[2].Turning - wheels[3].Turning - wheels[4].Turning) * 22, -700, 700)
 
 	for index, wheel in wheels do
 		local other = wheels[if index % 2 == 1 then index + 1 else index - 1]
@@ -483,7 +574,7 @@ local function SmallStep(self: Vehicle, planes: { { At: Vector3, Up: Vector3, Ty
 		local pull = drive * (if wheel.Front then frontShare else rearShare) / 2 + lock
 		pull += if wheel.Front then -centre / 2 else centre / 2
 		local brake = self.Brake * (if wheel.Front then FRONT_BRAKE else REAR_BRAKE)
-		local locks = self.Handbrake and not wheel.Front
+		local locks = pulled and not wheel.Front
 		if locks then
 			brake += HANDBRAKE
 		end
@@ -507,10 +598,15 @@ local function SmallStep(self: Vehicle, planes: { { At: Vector3, Up: Vector3, Ty
 			across = speed:Dot(side)
 			denominator = math.max(math.abs(along), 2.5)
 			local slipAlong = (wheel.Turning * RADIUS - along) / (denominator * tyre.SlipAlong)
-			local slipAcross = -across / (denominator * tyre.SlipAcross)
+			local peak, hold = tyre.SlipAcross, 1
+			if not wheel.Front then
+				peak *= REAR_STIFF + (1 - REAR_STIFF) * loose
+				hold = REAR_MORE + (LOOSE_GRIP - REAR_MORE) * loose
+			end
+			local slipAcross = -across / (denominator * peak)
 			local slip = math.sqrt(slipAlong * slipAlong + slipAcross * slipAcross)
 			-- A tyre pressed twice as hard does not grip quite twice as well, which is what weight thrown about costs.
-			most = load * tyre.Grip * math.clamp(1.06 - 0.06 * load / 3000, 0.75, 1.1)
+			most = load * hold * tyre.Grip * math.clamp(1.06 - 0.06 * load / 3000, 0.75, 1.1)
 			local share = math.sin(tyre.Shape * math.atan(tyre.Stiffness * math.max(slip, 1e-3))) / math.max(slip, 1e-3)
 			share *= 1 + SLIDES_BETTER * math.clamp((slip - SLIDES_FROM) / (SLIDES_FULL - SLIDES_FROM), 0, 1)
 			stiff = most * share / (tyre.SlipAlong * denominator)
@@ -559,19 +655,9 @@ local function SmallStep(self: Vehicle, planes: { { At: Vector3, Up: Vector3, Ty
 		wheel.Turned += spun * step
 	end
 
-	-- A driver who lets go wants the car back: past a wide angle, and more with the throttle shut, the turn is slowed.
-	local spin = turn:VectorToObjectSpace(self.Spin)
-	if fast > 5 and not self.Handbrake then
-		local wide = math.max(0, math.abs(self.Drift) - math.rad(24))
-		local calm = 1500 * math.min(1, math.abs(self.Drift) / 0.2) * (1 - self.Throttle) + 9000 * wide
-		if spin.Y * self.Drift > 0 then
-			torque -= up * (spin.Y * calm)
-		end
-		-- And the angle of a slide changes at a pace that hands on a keyboard can follow.
-		local flat = self.Velocity - up * self.Velocity:Dot(up)
-		local bending = flat:Cross(force):Dot(up) / (MASS * math.max(flat:Dot(flat), 25))
-		local held = math.clamp((math.abs(self.Drift) - math.rad(6)) / math.rad(12), 0, 1)
-		torque -= up * ((spin.Y - bending) * SLIDE_CALM * held)
+	self.Shaken = math.max(0, self.Shaken - step)
+	if fast > 3 and self.Speed > 2 and up.Y > 0.6 then
+		torque += up * Help(self, force, torque:Dot(up), up)
 	end
 
 	-- A rally car that is thrown over is no fun: from a steep lean it is pushed back upright, not so strongly that a bank
@@ -632,7 +718,7 @@ end
 
 -- Moves the car on by one tick.
 function Vehicle.Step(self: Vehicle, input: Input, seconds: number)
-	self.Handbrake = input.Handbrake
+	self.Handbrake, self.Asked = input.Handbrake, input.Steer
 	self.Turn = self.Turn:Orthonormalize()
 
 	-- The pedals mean the way the car should go: the brake becomes the throttle of reverse once it has stopped.
@@ -657,7 +743,7 @@ function Vehicle.Step(self: Vehicle, input: Input, seconds: number)
 	for _, wheel in self.Wheels do
 		spun = math.max(spun, wheel.Turning)
 	end
-	box:Choose(seconds, speed / RADIUS, self.Throttle, self.Brake, math.abs(self.Drift) > math.rad(11) or self.Handbrake, spun)
+	box:Choose(seconds, speed / RADIUS, self.Throttle, self.Brake, self.Loose > 0 or self.Handbrake, spun)
 
 	-- The ground once for each wheel and tick, where the wheel will be half way through it.
 	local planes = {}
@@ -675,6 +761,7 @@ function Vehicle.Step(self: Vehicle, input: Input, seconds: number)
 	local steps = math.max(1, math.ceil(seconds * STEPS_A_SECOND - 0.01))
 	local step = seconds / steps
 	for _ = 1, steps do
+		Button(self, step)
 		SteerTo(self, input.Steer, step)
 		SmallStep(self, planes, step)
 		Collide(self)

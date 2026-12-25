@@ -12,8 +12,8 @@ local Sprung = {}
 Sprung.__index = Sprung
 
 -- Radians, and metres, for each metre a second squared.
-local ROLL, PITCH, DROP = math.rad(7) / 9.81, math.rad(3.8) / 9.81, 0.006
-local MOST = 12 -- metres a second squared: a tree gives far more
+local ROLL, PITCH, DROP = math.rad(3.6) / 9.81, math.rad(1.7) / 9.81, 0.006
+local MOST, MOST_UP = 20, 12 -- metres a second squared: a tree gives far more
 -- A little more than one swing a second. It runs past its rest once, by a tenth, and what comes after can not be seen.
 local STIFF, CALM = (2 * math.pi * 1.15) ^ 2, 2 * 0.6 * (2 * math.pi * 1.15)
 -- The share of the ground's tipping that the body does not follow at once, and the share of a side slope that the springs
@@ -144,7 +144,7 @@ function Sprung.Step(self: Sprung, car: Vehicle.Vehicle, along: number, aside: n
 		+ sunk
 		+ Vector3.new(
 			-math.clamp(felt.Z, -MOST, MOST) * PITCH,
-			-math.clamp(felt.Y, -MOST, MOST) * DROP,
+			-math.clamp(felt.Y, -MOST_UP, MOST_UP) * DROP,
 			math.clamp(felt.X, -MOST, MOST) * ROLL - bank * LEVEL
 		)
 	-- What stands on springs stays where it is while the car turns under it, and then comes after.

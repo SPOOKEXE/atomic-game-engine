@@ -40,8 +40,9 @@ local STRETCH = 0.4 -- metres further back at 55 metres a second
 -- is late by `2 * ARM_CALM / ARM` seconds of the turning. The nose counts for the rest of `TRAVEL`.
 local ARM, ARM_CALM, TRAVEL = 4.4, 0.95, 0.85
 -- Metres for each metre a second squared: what pushes the car moves it a little out of its place in the picture.
-local TRAIL, TRAIL_MOST = 0.03, 0.28
-local PULL, PULL_MOST = 0.035, 0.3
+local TRAIL, TRAIL_MOST = 0.018, 0.28
+local PULL, PULL_MOST = 0.018, 0.3
+local GIVES = 0.55 -- the share of a push that a mount in the car gives way to
 local PUSH_SWING, PUSH_CALM = 2.8, 0.8
 -- Radians that it wanders by at speed, less than once a second, and that it shakes by. The road shakes it: by the metre
 -- and not by the second, and more where the tar is worn.
@@ -62,6 +63,20 @@ local BOARD_ROOM, BOARD_AHEAD = 0.45, 1.1
 -- far from it, in at once and out again slowly.
 local TRUNK_ROOM, SHORTEN, LENGTHEN = 0.55, 14, 1.8
 local SHORT_DOWN = math.rad(26)
+
+-- The player looks round. Round the car, in radians a second at full stick, and with how much weight.
+local ORBIT, ORBIT_UP, ORBIT_LAG = math.rad(150), math.rad(70), 0.05
+local LOWEST, HIGHEST = math.rad(5), math.rad(60) -- how far over the road the eye goes
+local MIDDLE = 0.75 -- metres over the road that it then looks at
+local LEAVES = 6 -- how fast it takes to that and goes back to its own way of looking, in radians a second
+-- Let go so many seconds ago and faster than this, in metres a second, the eye glides back, no faster than `HOME_MOST`.
+local PATIENCE, ROLLING, HOME, HOME_MOST = 1.5, 1.5, 5.5, math.rad(230)
+-- In the car a head turns, as far as the stick is pushed, and the eyes are a little before the neck. The bonnet's camera is
+-- lifted off the paint as it turns.
+local HEAD, HEAD_UP = math.rad(100), math.rad(35)
+local HEAD_SWING, HEAD_CALM = 13, 1
+local BEFORE_NECK, LIFT = 0.03, 0.15
+local LIFTED, LIFTED_UP = math.rad(30), math.rad(12) -- turned by so much it is all the way up
 
 export type Cameras = typeof(setmetatable(
 	{} :: {
@@ -91,6 +106,16 @@ export type Cameras = typeof(setmetatable(
 		Buzz: number,
 		Resets: number,
 		View: string,
+		Stick: Vector2, -- what the player asks for in this frame: right and up are positive
+		Mouse: Vector2?,
+		Yaw: number, -- radians that the view is turned from its own way, right and up are positive
+		Pitch: number,
+		YawSpeed: number,
+		PitchSpeed: number,
+		Away: number, -- 0 in the chase view's own place, 1 where the player swings it round the car
+		AwaySpeed: number,
+		Dragged: Vector2, -- radians that the mouse has turned the head since its button went down
+		Idle: number, -- seconds since the player last turned the view
 	},
 	Cameras
 ))
@@ -131,6 +156,16 @@ function Cameras.new(boards: { Posts.Post }, car: Vehicle.Vehicle): Cameras
 		Buzz = 0,
 		Resets = -1,
 		View = "",
+		Stick = Vector2.zero,
+		Mouse = nil :: Vector2?,
+		Yaw = 0,
+		Pitch = 0,
+		YawSpeed = 0,
+		PitchSpeed = 0,
+		Away = 0,
+		AwaySpeed = 0,
+		Dragged = Vector2.zero,
+		Idle = 0,
 	}, Cameras)
 end
 
@@ -204,6 +239,63 @@ local function Aside(self: Cameras, car: Vector3, travel: Vector3, speed: number
 	return (most - math.abs(out)) * side
 end
 
+local function Smooth(share: number): number
+	share = math.clamp(share, 0, 1)
+	return share * share * (3 - 2 * share)
+end
+
+-- Swings the eye round the car: the longer the stick is held the further, all the way round.
+local function Orbit(self: Cameras, speed: number, seconds: number)
+	local stick, mouse = self.Stick, self.Mouse
+	local lowest, highest = LOOKS_DOWN - HIGHEST, LOOKS_DOWN - LOWEST
+	if stick.Magnitude > 0 or mouse ~= nil then
+		self.Idle = 0
+	else
+		self.Idle += seconds
+	end
+	local home = self.Idle > PATIENCE and math.abs(speed) > ROLLING
+	-- It is away from the first push until it goes home, so a circle does not nod where it passes behind the car.
+	local goal = if home then 0 elseif self.Idle == 0 or self.Away > 0 then 1 else 0
+	self.Away, self.AwaySpeed = Spring(self.Away, self.AwaySpeed, goal, LEAVES, 1, seconds)
+	if goal == 0 and self.Away < 1e-4 then
+		self.Away, self.AwaySpeed = 0, 0
+	end
+	if home then
+		local yaw, pitch = self.Yaw, self.Pitch
+		local _, turning = Spring(yaw, self.YawSpeed, 0, HOME, 1, seconds)
+		local _, tipping = Spring(pitch, self.PitchSpeed, 0, HOME, 1, seconds)
+		self.YawSpeed, self.PitchSpeed = math.clamp(turning, -HOME_MOST, HOME_MOST), tipping
+		self.Yaw, self.Pitch = yaw + self.YawSpeed * seconds, pitch + self.PitchSpeed * seconds
+		return
+	end
+	local follow = 1 - math.exp(-seconds / ORBIT_LAG)
+	self.YawSpeed += (stick.X * ORBIT - self.YawSpeed) * follow
+	self.PitchSpeed += (stick.Y * ORBIT_UP - self.PitchSpeed) * follow
+	local by = mouse or Vector2.zero
+	-- Never more than half way round, so that it comes back the short way.
+	self.Yaw = (self.Yaw + self.YawSpeed * seconds + by.X + math.pi) % (2 * math.pi) - math.pi
+	local pitch = self.Pitch + self.PitchSpeed * seconds + by.Y
+	self.Pitch = math.clamp(pitch, lowest, highest)
+	if self.Pitch ~= pitch then
+		self.PitchSpeed = 0
+	end
+end
+
+-- Turns the head as far as the stick is pushed. With the stick in its middle he looks ahead again.
+local function Turned(self: Cameras, seconds: number)
+	local mouse = self.Mouse
+	if mouse == nil then
+		self.Dragged = Vector2.zero
+	else
+		local far = self.Dragged + mouse
+		self.Dragged = Vector2.new(math.clamp(far.X, -HEAD, HEAD), math.clamp(far.Y, -HEAD_UP, HEAD_UP))
+	end
+	local yaw = math.clamp(self.Stick.X * HEAD + self.Dragged.X, -HEAD, HEAD)
+	local pitch = math.clamp(self.Stick.Y * HEAD_UP + self.Dragged.Y, -HEAD_UP, HEAD_UP)
+	self.Yaw, self.YawSpeed = Spring(self.Yaw, self.YawSpeed, yaw, HEAD_SWING, HEAD_CALM, seconds)
+	self.Pitch, self.PitchSpeed = Spring(self.Pitch, self.PitchSpeed, pitch, HEAD_SWING, HEAD_CALM, seconds)
+end
+
 local function Chase(self: Cameras, frame: CFrame, state: Types.CarState, felt: Vector3, seconds: number, fresh: boolean): CFrame
 	local ahead = frame.LookVector * Vector3.new(1, 0, 1)
 	ahead = if ahead.Magnitude > 0.1 then ahead.Unit else self.Heading
@@ -240,10 +332,23 @@ local function Chase(self: Cameras, frame: CFrame, state: Types.CarState, felt: 
 		self.Pull, self.PullSpeed = Spring(self.Pull, self.PullSpeed, pull, PUSH_SWING, PUSH_CALM, seconds)
 		self.Trail, self.TrailSpeed = Spring(self.Trail, self.TrailSpeed, trail, PUSH_SWING, PUSH_CALM, seconds)
 	end
-	local target = frame.Position + Vector3.new(0, OVER + self.Heave, 0)
+	Orbit(self, state.Speed, seconds)
+	-- Its own place looks over the roof; from anywhere else the car is the middle of the picture.
+	local away = self.Away
+	local arm = self.Heading * math.cos(self.Yaw) + RightOf(self.Heading) * math.sin(self.Yaw)
+	local dip = LOOKS_DOWN - self.Pitch
+	-- Its own place is on the same circle, round a point over the road that lies on its line of sight.
+	local over = OVER - self.Distance * math.tan(LOOKS_DOWN)
+	over += (MIDDLE - over) * away
+	local long = self.Distance / math.cos(LOOKS_DOWN)
+	local high, back = over + long * math.sin(dip), long * math.cos(dip)
+	-- An arm cut short ends over the roof and not in it.
+	high = math.max(high, OVER * (1 - self.Free))
+	local target = frame.Position + Vector3.new(0, high + self.Heave, 0)
 	local hung = target + RightOf(self.Heading) * self.Trail
-	local eye = hung - self.Heading * (self.Distance + self.Pull)
-	local aside = Aside(self, target, travel, flat.Magnitude, eye)
+	local eye = hung - arm * back - self.Heading * self.Pull
+	-- Boards pass where it stands by itself.
+	local aside = Aside(self, target, travel, flat.Magnitude, eye) * (1 - away)
 	if not fresh then
 		self.Dodge, self.DodgeSpeed = Spring(self.Dodge, self.DodgeSpeed, aside, 6, 1, seconds)
 	end
@@ -259,9 +364,18 @@ local function Chase(self: Cameras, frame: CFrame, state: Types.CarState, felt: 
 	local least = Path.Height(eye.X, eye.Z) + 1
 	eye = Vector3.new(eye.X, math.max(eye.Y, least) + shake.Y * 0.004, eye.Z)
 	local down = LOOKS_DOWN + SHORT_DOWN * (1 - self.Free)
+	if away > 0 then
+		local aim = math.atan2(eye.Y - frame.Position.Y - over, math.max(back * self.Free, 0.5))
+		down += (aim - down) * away
+	end
 	-- The dodge moves the eye alone: it goes on looking where the car goes.
-	local look = CFrame.lookAt(Vector3.zero, self.Heading * math.cos(down) - Vector3.new(0, math.sin(down), 0))
+	local look = CFrame.lookAt(Vector3.zero, arm * math.cos(down) - Vector3.new(0, math.sin(down), 0))
 	return look * CFrame.Angles(wander.X + shake.X * SHAKE, wander.Y + shake.Y * SHAKE, shake.Z * SHAKE * 1.5) + eye
+end
+
+-- What the player asks of the view, before `Step`: the right stick, and radians by the mouse while it holds the view.
+function Cameras.Look(self: Cameras, stick: Vector2, mouse: Vector2?)
+	self.Stick, self.Mouse = stick, mouse
 end
 
 -- `frame` is where the car is drawn, `felt` its acceleration in its own axes.
@@ -274,8 +388,10 @@ function Cameras.Step(self: Cameras, frame: CFrame, state: Types.CarState, felt:
 	if fresh then
 		self.Sway, self.SwaySpeed, self.Jolt = Vector3.zero, Vector3.zero, 0
 		self.Kick, self.KickSpeed = Vector3.zero, Vector3.zero
+		self.Yaw, self.Pitch, self.YawSpeed, self.PitchSpeed = 0, 0, 0, 0
+		self.Away, self.AwaySpeed, self.Dragged, self.Idle = 0, 0, Vector2.zero, 0
 	end
-	Give(self, Vector3.new(math.clamp(felt.X, -14, 14), math.clamp(felt.Y, -25, 25) * 0.7, math.clamp(felt.Z, -14, 14)), seconds)
+	Give(self, Vector3.new(math.clamp(felt.X * GIVES, -14, 14), math.clamp(felt.Y, -25, 25) * 0.7, math.clamp(felt.Z * GIVES, -14, 14)), seconds)
 
 	local camera = self.Camera
 	self.Buzz += seconds * (6 + METRE * math.abs(state.Speed))
@@ -302,8 +418,17 @@ function Cameras.Step(self: Cameras, frame: CFrame, state: Types.CarState, felt:
 		math.noise(self.Buzz, 21.5, 0) * tremble * 1.4 - sway.X * 0.3
 	)
 	local shift = sway * 0.45 + Vector3.new(0, math.noise(self.Buzz, 31.5, 0) * tremble * 0.8, 0)
+	Turned(self, seconds)
 	local mount = if state.View == "Bonnet" then BONNET else COCKPIT
-	camera.CFrame = frame * (mount + shift) * turn * kick
+	local round = CFrame.Angles(0, -self.Yaw, 0)
+	-- What shakes the car shakes it in the car's own axes, whichever way he looks.
+	local head = mount.Rotation:Inverse() * round * mount.Rotation * CFrame.Angles(self.Pitch, 0, 0)
+	if state.View == "Bonnet" then
+		shift += Vector3.new(0, LIFT * Smooth(math.max(math.abs(self.Yaw) / LIFTED, math.abs(self.Pitch) / LIFTED_UP)), 0)
+	else
+		shift += Vector3.new(0, 0, BEFORE_NECK) - round.ZVector * BEFORE_NECK
+	end
+	camera.CFrame = frame * (mount + shift) * turn * kick * head
 end
 
 -- The car ran something down and loses so many metres a second: the picture is kicked and shakes for a third of a second.

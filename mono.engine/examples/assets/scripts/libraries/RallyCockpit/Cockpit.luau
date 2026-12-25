@@ -143,16 +143,14 @@ local function Tuck(bone: number): number
 	return 0.018
 end
 
--- What lies behind the lens in the driver's own view, or round it.
-local HIS: { [number]: boolean } = { [Slots.Head] = true, [Slots.Chest] = true, [Slots.ShoulderRight] = true, [Slots.ShoulderLeft] = true }
-
--- Whether a part shows in a view. In the seat it is his own eye that looks: arms, hands and lap are his, and the rest of him
--- is not seen. There the glass draws its own wiper, with exact edges at the picture's full size, which a drawn mesh that
--- swings before a moving world does not get. From behind the car his hands are less than a pixel or two behind dark glass. From the
--- bonnet all of it is behind the lens but the wiper, which would sweep past a hand's breadth under it.
+-- Whether a part shows in a view. In the seat it is his own eye that looks: all of him is there but the head, for he can look
+-- down at himself and over his shoulder. There the glass draws its own wiper, with exact edges at the picture's full size,
+-- which a drawn mesh that swings before a moving world does not get. From behind the car his hands are less than a pixel or
+-- two behind dark glass. From the bonnet all of it is behind the lens but the wiper, which would sweep past a hand's breadth
+-- under it.
 local function Shows(view: string, slot: number): boolean
 	if view == "Cockpit" then
-		return slot ~= Slots.Wiper and not HIS[slot]
+		return slot ~= Slots.Wiper and slot ~= Slots.Head
 	end
 	return view == "Chase" and not IsHand(slot)
 end

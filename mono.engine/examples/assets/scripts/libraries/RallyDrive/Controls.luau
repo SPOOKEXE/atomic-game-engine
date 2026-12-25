@@ -30,6 +30,9 @@ export type Controls = typeof(setmetatable(
 		Held: { [string]: boolean }, -- the pads' own two buttons that were down in the last tick
 		OnPad: boolean, -- it was used after the keys
 		Buzzed: number, -- seconds since the pad's motors were last told
+		Sticks: { [string]: Vector3 }, -- how each pad's right stick stood when it last moved
+		Looks: string?, -- the pad whose right stick moved last
+		Grabbed: boolean, -- the right mouse button holds the pointer
 		OnReset: () -> (),
 		OnCamera: () -> (),
 	},
@@ -37,12 +40,12 @@ export type Controls = typeof(setmetatable(
 ))
 
 local DEAD, SQUEEZE = 0.14, 0.05 -- what a stick and a trigger may stand off their rest without being touched
-local TILT = 0.2 -- and the right stick, which stands in for both triggers
+local ROUND = 0.15 -- and the right stick, all round
 local MOVED = 0.02 -- of the way, before a stick or a trigger counts as moved
 
 -- A key is all or nothing and people see 0.2 s late, so between a key and the wheel stands a hand that helps. Without it a
--- car on keys weaves by 20 degrees at 85 km/h and a slide never ends. A pad does without it.
-local LEAST_LOCK = 0.6 -- of the wheel's lock at speed, reached between these two, in metres a second
+-- car on keys weaves from one side of its lane to the other. A pad does without it.
+local LEAST_LOCK = 0.65 -- of the wheel's lock at speed, reached between these two, in metres a second
 local LOCK_FROM, LOCK_TO = 12, 36
 local TURN_IN, TURN_IN_SLOWER = 7, 40 -- locks a second for a key held, half of it at this speed
 local LET_GO = 12 -- and for the way back
@@ -50,9 +53,10 @@ local LET_GO = 12 -- and for the way back
 local PRESS_GO, LIFT_GO, PRESS_STOP, LIFT_STOP = 6, 12, 7, 14
 local CASTER, CASTER_FROM = 0.4, math.rad(2) -- the wheel turns towards the way the car goes, past this angle
 local DAMPING = 0.3 -- and against a turn that nobody asked for
-local BEND = 4.7 -- metres a second squared that a held key asks for
+local BEND = 8 -- metres a second squared that a held key asks for
 local LIGHT = 0.4 -- of that help for a driver who holds a slide on purpose
 local TAIL_FROM, TAIL_OUT = math.rad(6), math.rad(14)
+local MOUSE = 0.0035 -- radians for each pixel, as the engine's own camera turns
 
 function Controls.new(onReset: () -> (), onCamera: () -> ()): Controls
 	local self = setmetatable({
@@ -62,6 +66,9 @@ function Controls.new(onReset: () -> (), onCamera: () -> ()): Controls
 		Held = {},
 		OnPad = false,
 		Buzzed = 0,
+		Sticks = {},
+		Looks = nil :: string?,
+		Grabbed = false,
 		OnReset = onReset,
 		OnCamera = onCamera,
 	}, Controls)
@@ -102,14 +109,10 @@ local function ReadPad(which: Enum_UserInputType): Pad
 		if key == Enum.KeyCode.Thumbstick1 then
 			-- Gentle near the middle, where a stick is hard to hold still.
 			pad.Stick = math.sign(at.X) * Past(math.abs(at.X), DEAD) ^ 1.6
-		elseif key == Enum.KeyCode.Thumbstick2 then
-			-- Up is below zero here.
-			pad.Throttle = math.max(pad.Throttle, Past(-at.Y, TILT))
-			pad.Brake = math.max(pad.Brake, Past(at.Y, TILT))
 		elseif key == Enum.KeyCode.ButtonR2 then
-			pad.Throttle = math.max(pad.Throttle, Past(at.Z, SQUEEZE))
+			pad.Throttle = Past(at.Z, SQUEEZE)
 		elseif key == Enum.KeyCode.ButtonL2 then
-			pad.Brake = math.max(pad.Brake, Past(at.Z, SQUEEZE))
+			pad.Brake = Past(at.Z, SQUEEZE)
 		end
 	end
 	local function Held(key: Enum_KeyCode): boolean
@@ -171,6 +174,53 @@ local function LastPad(self: Controls): Pad?
 		self.Moved, self.OnPad = nil, false
 	end
 	return pad
+end
+
+-- Where the player looks, to be asked once a drawn frame: how far the right stick is pushed, 0 to 1, and radians that the
+-- mouse has turned the view since the last frame, or nil while its right button is up. Right and up are positive.
+function Controls.Look(self: Controls): (Vector2, Vector2?)
+	local menu = GuiService.MenuIsOpen
+	local there: { [string]: Vector3 } = {}
+	for _, which in UserInputService:GetConnectedGamepads() do
+		for _, input in UserInputService:GetGamepadState(which) do
+			if input.KeyCode == Enum.KeyCode.Thumbstick2 then
+				local name, at = which.Name, input.Position
+				local before = self.Sticks[name] or at
+				there[name] = before
+				if (at - before).Magnitude > MOVED then
+					there[name], self.Looks = at, name
+				end
+				-- A stick that moved less than that is still where it is.
+				if self.Looks == name then
+					there[name] = at
+				end
+			end
+		end
+	end
+	self.Sticks = there
+	local stick = Vector2.zero
+	local at = if self.Looks ~= nil then there[self.Looks] else nil
+	if at == nil then
+		self.Looks = nil
+	elseif not menu then
+		-- Up is below zero here. Gentle near the middle.
+		local pushed = Vector2.new(at.X, -at.Y)
+		local far = pushed.Magnitude
+		if far > ROUND then
+			stick = pushed / far * Past(math.min(far, 1), ROUND) ^ 1.6
+		end
+	end
+
+	local grabs = not menu and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+	if grabs ~= self.Grabbed then
+		self.Grabbed = grabs
+		UserInputService.MouseBehavior = if grabs then Enum.MouseBehavior.LockCurrentPosition else Enum.MouseBehavior.Default
+	end
+	if not grabs then
+		return stick, nil
+	end
+	local moved = UserInputService:GetMouseDelta()
+	return stick, Vector2.new(moved.X, -moved.Y) * MOUSE
 end
 
 -- Turns the wheel for what is held, as two hands would.
