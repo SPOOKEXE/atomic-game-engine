@@ -35,7 +35,8 @@ struct WaterView {
 	vec4 Shadow;
 	vec4 FogColour;
 	vec4 Fog;
-	// z wakes, the rest unused. A body has the wind over it.
+	// x 1 where the view refuses reflections and y 1 where it refuses refraction, z wakes,
+	// w unused. A body has the wind over it.
 	vec4 Wind;
 	// Where rivers become paint on the ground, `TerrainDevice::RiverSwitch`.
 	vec4 Paint;

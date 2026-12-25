@@ -634,6 +634,8 @@ namespace engine::render {
 			Prepared.Uniforms.Planes.y,
 			Prepared.Uniforms.Planes.x
 		};
+		view.Wind.x = Prepared.Refuses(scene::RenderFeature::Reflections) ? 1.0f : 0.0f;
+		view.Wind.y = Prepared.Refuses(scene::RenderFeature::Refraction) ? 1.0f : 0.0f;
 		const RainWorld *rain = State->ActiveRain;
 		const glm::vec2 pixel = PixelMetres(
 			viewProjection, {view.Eye.x, view.Eye.y, view.Eye.z}, lit.Height, !HasEye(viewProjection)

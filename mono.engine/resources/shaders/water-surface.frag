@@ -90,7 +90,7 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, inout vec4 seen) {
 	vec3 lifted = normalize(vec3(ray.x, max(abs(ray.y), 0.004), ray.z));
 	vec3 sky = SkyAlong(lifted);
 	float up = smoothstep(0.0, REFLECTED_RISE, ray.y);
-	if (up <= 0.0) return sky;
+	if (up <= 0.0 || view.Row.Wind.x > 0.0) return sky;
 	float reach = 0.15 + distance * 0.01;
 	float before = 0.0;
 	for (int index = 0; index < REFLECTED_STEPS; index++) {
@@ -180,6 +180,7 @@ void main() {
 	vec3 sunlight = WaterSunlight(inWorld, toSun);
 	vec3 within = WaterWithin(sunlight, toSun);
 
+	float refraction = body.Row.Look.x * (1.0 - view.Row.Wind.y);
 	// The light the water sends itself, which the fog in front of it lies over.
 	vec3 colour;
 	// What the finished picture shows through it and mirrored in it, and its share of the
@@ -194,7 +195,7 @@ void main() {
 			colour = within * mix(0.6, 1.0, cosine);
 		} else {
 			float bend = pow(1.0 - clamp(dot(leaving, normal), 0.0, 1.0), 5.0);
-			vec2 seen = clamp(uv + normal.xz * 0.06 * body.Row.Look.x, vec2(0.0), vec2(1.0));
+			vec2 seen = clamp(uv + normal.xz * 0.06 * refraction, vec2(0.0), vec2(1.0));
 			float solid = SceneDepthAt(seen);
 			float mirrored = 0.02 + 0.98 * bend;
 			colour = within * mirrored;
@@ -224,7 +225,7 @@ void main() {
 		// that quarter for a view 70 degrees high. A longer lens gets too little bend, not too much.
 		float bends = 0.12 * min(behind, 2.0) / (1.0 + WaterAway(axial) * 0.12);
 		float shifts = min(bends, 0.18 * min(behind, 0.25) / max(WaterAway(axial), 0.5));
-		vec2 bend = (waveNormal.xz * bends + (normal.xz - waveNormal.xz) * shifts) * body.Row.Look.x;
+		vec2 bend = (waveNormal.xz * bends + (normal.xz - waveNormal.xz) * shifts) * refraction;
 		vec2 seen = clamp(uv + bend, vec2(0.001), vec2(0.999));
 		float solid = SceneDepthAt(seen);
 		if (solid < axial) {

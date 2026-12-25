@@ -381,6 +381,58 @@ TEST_CASE("water is drawn over, through and under", "[render][gpu][water][.]") {
 	CHECK(Apart(sea, falls) > 0.5);
 }
 
+TEST_CASE("water mirrors and bends nothing where that is refused", "[render][gpu][water][.]") {
+	Scene scene;
+	const ecs::Entity lake = scene.Add(scene::WaterShape::Rectangle, {60, 3, 60});
+	auto &world = scene.Seen.Lighting.RenderFeatures;
+	auto &camera = scene.Seen.Camera.RenderFeatures;
+	constexpr uint32_t REFLECTIONS = scene::FeatureBit(scene::RenderFeature::Reflections);
+	constexpr uint32_t REFRACTION = scene::FeatureBit(scene::RenderFeature::Refraction);
+	// The water a board that hangs over it is mirrored in.
+	const auto mirrored = [](const test::CapturedImage &image) { return MeanOf(image, .4, .57, .6, .66); };
+	scene.Rows[1].CastShadow = false;
+	scene.Rows[1].HalfExtent = {3, 1, 0.2f};
+	const auto draw = [&](const char *name, bool board) {
+		scene.Rows[1].Frame.Position = {0, board ? 2.5f : 500.0f, -10};
+		scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+		return scene.Draw(name);
+	};
+	const auto shows = [&](const char *name) {
+		const Mean with = mirrored(draw(name, true)), without = mirrored(draw("no board", false));
+		return std::fabs(with.Red - without.Red) + std::fabs(with.Blue - without.Blue);
+	};
+	const double usual = shows("board");
+	world.Disable = REFLECTIONS;
+	const double refused = shows("world refuses reflections");
+	camera.Enable = REFLECTIONS;
+	const double asked = shows("camera asks for them");
+	world = camera = {};
+	camera.Disable = REFLECTIONS;
+	const double unseen = shows("camera refuses reflections");
+	INFO("board in the water: " << usual << ", refused " << refused << ", asked " << asked << ", " << unseen);
+	CHECK(usual > 3.0);
+	CHECK(refused == 0.0);
+	CHECK(asked == usual);
+	CHECK(unseen == 0.0);
+
+	// Refused, the post in the water stands as straight as in water that bends nothing.
+	const auto post = [&](const char *name) {
+		scene.Rows[1].HalfExtent = {0.6f, 4, 0.6f};
+		scene.Rows[1].Frame.Position = {0, 0, -8};
+		scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+		return scene.Draw(name);
+	};
+	camera = {};
+	const test::CapturedImage bent = post("post");
+	camera.Disable = REFRACTION;
+	const test::CapturedImage straight = post("camera refuses refraction");
+	scene.Store.GetMutable<scene::WaterAppearance>(lake)->Refraction = 0.0f;
+	camera = {};
+	const test::CapturedImage none = post("water without refraction");
+	CHECK(Apart(bent, straight) > 0.05);
+	CHECK(Apart(straight, none) == 0.0);
+}
+
 TEST_CASE("a long river is sent and drawn by the pieces an eye is near", "[render][gpu][water][.]") {
 	Scene scene;
 	RenderCounterReader work(scene.Fixture.Render);

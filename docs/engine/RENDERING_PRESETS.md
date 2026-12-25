@@ -224,8 +224,8 @@ refusal beats a request.
 | 1 | `Shadows` | world, camera | the sun, lamps, plants, terrain and clouds cast none, with maps and with rays |
 | 2 | `AmbientOcclusion` | world, camera | corners are as bright as open ground |
 | 4 | `Emission` | world, camera, part | the surface does not glow |
-| 8 | `Reflections` | world, camera | no screen-space or traced reflections, and mirrors draw no picture; the sky still shines on smooth surfaces |
-| 16 | `Refraction` | world, camera | glass is seen straight through, and what is behind it does not bend |
+| 8 | `Reflections` | world, camera | no screen-space or traced reflections, and mirrors draw no picture; the sky still shines on smooth surfaces and water |
+| 16 | `Refraction` | world, camera | glass and water are seen straight through, and what is behind them does not bend |
 | 512 | `Displacement` | world, camera, part | height maps give the surface no depth |
 | 1024 | `ComputeEffects` | world, camera, part | the node that `ComputeEffectNode` names does not run for it |
 | 2048 | `PostProcessing` | world, camera, part | see below |
@@ -241,7 +241,6 @@ not used. Saved worlds hold them, so the bits stay.
   looks and of the world it shows. The masks of a `SurfaceCamera` are not used.
 - `CrownShade`, which darkens the inside of a tree's crown, is part of how a crown is
   shaded and stays without `Shadows`, as ambient occlusion does.
-- Water keeps its own reflection and refraction whatever is refused.
 - `Path Traced` carries reflections and glass in its paths, so `Reflections` does not
   apply to its surfaces, nor `Refraction` to what its paths go through. `Shadows` does.
 
