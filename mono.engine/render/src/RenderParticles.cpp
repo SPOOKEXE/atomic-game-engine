@@ -20,6 +20,7 @@
 #include "weather/WeatherVortexGpu.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/effects/Particles.hpp>
@@ -1228,7 +1229,7 @@ namespace engine::render {
 			glm::vec4 CameraForward;
 
 			// x: flipbook side. y: Z offset. z: the `effects::ParticleOrientation`.
-			// w: unused, named so the struct's size is stated rather than implied.
+			// w: the share that is thinned out.
 			glm::vec4 Options;
 			// xyz: where the camera is.
 			glm::vec4 Eye;
@@ -1829,12 +1830,39 @@ namespace engine::render {
 		};
 	}
 
+	// Gives every run of a plan the share it loses, and makes neighbours that lose the same one
+	// run again.
+	void Renderer::Impl::ThinParticles(ParticleWorld &world) {
+		const float ceiling = CoverCeiling(world.DrawScreens, MAXIMUM_PARTICLE_SCREENS, world.DrawScratch);
+		size_t kept = 0;
+		for (ParticleDrawGroup &plan : world.DrawGroups) {
+			const size_t first = kept;
+			for (size_t at = plan.FirstRun; at < size_t(plan.FirstRun) + plan.RunCount; at++) {
+				ParticleDrawRun run = world.DrawRuns[at];
+				run.Gone = ThinnedShare(world.DrawScreens[at], ceiling);
+				world.Thinned += ThinnedCount(run.Count, run.Gone);
+				if (kept > first) {
+					ParticleDrawRun &last = world.DrawRuns[kept - 1];
+					if (last.Gone == run.Gone && last.First + last.Count == run.First) {
+						last.Count += run.Count;
+						continue;
+					}
+				}
+				world.DrawRuns[kept++] = run;
+			}
+			plan.FirstRun = static_cast<uint32_t>(first);
+			plan.RunCount = static_cast<uint32_t>(kept - first);
+		}
+		world.DrawRuns.resize(kept);
+	}
+
 	void Renderer::Impl::TellOfThinning(ParticleWorld &world) {
 		if (std::exchange(world.ToldOfThinning, true)) return;
 		ENGINE_WARN(
-			"particles: a view of '{}' covers itself with more than {} screens of mesh particles; those that "
-			"cover the most are thinned out",
+			"particles: a view of '{}' covers itself with more than {} screens of flat particles or {} of "
+			"meshes; those that cover the most are thinned out",
 			world.Name.Text(),
+			MAXIMUM_PARTICLE_SCREENS,
 			MAXIMUM_MESH_PARTICLE_SCREENS
 		);
 	}
@@ -1929,6 +1957,17 @@ namespace engine::render {
 			particleWorld.DrawGroups.clear();
 			particleWorld.DrawGroups.resize(ParticleGroups.size());
 			particleWorld.DrawRuns.clear();
+			particleWorld.DrawScreens.clear();
+			particleWorld.Thinned = 0;
+
+			// Only a picture that could have too many particles over each other is counted,
+			// emitter by emitter.
+			const CoverView cover(viewProjection);
+			float most = 0.0f;
+			for (const ParticleGroup &group : ParticleGroups)
+				if (!batches[group.Batch].Solid())
+					most += cover.MostOf(static_cast<float>(group.Count), group.Area, group.Density);
+			const bool counted = most > MAXIMUM_PARTICLE_SCREENS;
 
 			for (size_t groupIndex = 0; groupIndex < ParticleGroups.size(); groupIndex++) {
 				const ParticleGroup &group = ParticleGroups[groupIndex];
@@ -1967,6 +2006,20 @@ namespace engine::render {
 						plan.Culled += span.Count;
 						continue;
 					}
+					if (counted) {
+						const ParticleCullRecord &record =
+							particleWorld.Pool.CullRecords[batches[span.Batch].Index];
+						if (simulatedSeconds < record.ElsewhereUntil)
+							rebuildAfter = std::min(rebuildAfter, record.ElsewhereUntil);
+						const ParticleCloud *const cloud =
+							batches[group.Batch].Solid() ? nullptr : record.CloudAt(simulatedSeconds);
+						particleWorld.DrawRuns.push_back({span.First, span.Count});
+						particleWorld.DrawScreens.push_back(
+							cloud != nullptr ? cover.ScreensOf(*cloud, span.Count, MAXIMUM_PARTICLE_SCREENS)
+											 : 0.0f
+						);
+						continue;
+					}
 					if (runCount == 0) {
 						runFirst = span.First;
 					} else if (runFirst + runCount != span.First) {
@@ -1978,9 +2031,12 @@ namespace engine::render {
 				flushRun();
 				if (group.SpanCount == 0) {
 					particleWorld.DrawRuns.push_back({group.First, group.Count});
+					if (counted) particleWorld.DrawScreens.push_back(0.0f);
 				}
 				plan.RunCount = static_cast<uint32_t>(particleWorld.DrawRuns.size()) - plan.FirstRun;
 			}
+
+			if (counted) ThinParticles(particleWorld);
 
 			particleWorld.DrawPlanStamp = {
 				.ViewProjection = viewProjection,
@@ -1989,6 +2045,15 @@ namespace engine::render {
 				.RebuildAfter = rebuildAfter,
 				.Valid = true,
 			};
+		}
+
+		// Two passes draw a transparent layer, and only one of them tells.
+		if (particleWorld.Thinned > 0 && layer != TransparentLayerPhase::Nearest) {
+			Count(RenderCounter::ParticlesThinned, particleWorld.Thinned);
+			core::FrameGraph::Count(
+				"particles thinned", core::ProfileCategory::Particles, double(particleWorld.Thinned)
+			);
+			TellOfThinning(particleWorld);
 		}
 
 		for (size_t groupIndex = 0; groupIndex < ParticleGroups.size(); groupIndex++) {
@@ -2035,7 +2100,7 @@ namespace engine::render {
 				state.FlipbookSide <= 0.0f ? 1.0f : state.FlipbookSide,
 				state.ZOffset,
 				static_cast<float>(state.Orientation),
-				0.0f,
+				particleWorld.DrawRuns[plan.FirstRun].Gone,
 			};
 			SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
 
@@ -2110,10 +2175,16 @@ namespace engine::render {
 			// surviving contiguous slice of the shared buffer.
 			for (uint32_t offset = 0; offset < plan.RunCount; offset++) {
 				const ParticleDrawRun &run = particleWorld.DrawRuns[plan.FirstRun + offset];
+				if (run.Gone != uniforms.Options.w) {
+					uniforms.Options.w = run.Gone;
+					SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
+				}
 				SDL_DrawGPUPrimitives(pass, 4, run.Count, 0, run.First);
 				draws++;
 				triangles += static_cast<uint64_t>(run.Count) * 2;
-				particlesDrawn += run.Count;
+				const uint32_t thinned = ThinnedCount(run.Count, run.Gone);
+				particlesDrawn += run.Count - thinned;
+				culled += thinned;
 			}
 
 			// **Two triangles a particle, counted above.** A four-vertex strip is

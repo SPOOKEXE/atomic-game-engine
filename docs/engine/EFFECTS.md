@@ -163,6 +163,15 @@ emitter.Rotation = NumberRange.new(0, 360)
 
 There is one splash, so turn the particles and let their sizes differ, or one sees that they are alike.
 
+## Too many over each other
+
+Each flat particle is blended over those behind it, so a picture pays for all of them. It
+draws at most 256 screens over each other, which is ten times a thick smoke and takes an RTX
+4090 under two milliseconds at 1920x1080. Past that the emitters that cover the most are
+thinned out, always by the same particles, and `render.particles.thinned` counts what is
+missing. Fewer and more opaque particles look the same and cost less. Bursts that an effect
+starts at one of its particles, and the spray of water, are not counted.
+
 ## Particles that are solids
 
 A `ParticleEmitter` draws flat pictures

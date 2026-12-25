@@ -39,8 +39,8 @@ layout(set = 1, binding = 0) uniform Frame {
 
 	// x: how many cells the flipbook has on each side, as a float so the divide
 	// is one multiply. y: how far towards the camera to nudge. z: the
-	// `effects::ParticleOrientation`. w: unused, named so the struct's size is
-	// stated.
+	// `effects::ParticleOrientation`. w: the share of all particles that is
+	// thinned out.
 	vec4 Options;
 
 	// xyz: where the camera is.
@@ -52,6 +52,7 @@ layout(location = 1) out vec4 outColour;
 layout(location = 2) out vec3 outWorldPosition;
 
 #include "particle-direction.glsl"
+#include "particle-thinning.glsl"
 
 void main() {
 	// **The corner comes out of the index, not out of a buffer.** Bit 0 is the
@@ -67,7 +68,8 @@ void main() {
 	// where every particle is the wrong size by a fixed factor - which reads as
 	// an authoring mistake rather than as a shader one.
 	const float SIZE_SCALE = 64.0 / 65535.0;
-	vec2 size = vec2(float(inSize & 0xFFFFu), float(inSize >> 16)) * SIZE_SCALE;
+	vec2 size = vec2(float(inSize & 0xFFFFu), float(inSize >> 16)) * SIZE_SCALE
+		* ParticleKept(uint(gl_InstanceIndex), frame.Options.w);
 
 	float turn = float(inRotationAndCell & 0xFFFFu) * (6.2831853 / 65536.0);
 	float sinTurn = sin(turn);

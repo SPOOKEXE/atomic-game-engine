@@ -2514,6 +2514,8 @@ namespace engine::render {
 		struct ParticleDrawRun {
 			uint32_t First = 0;
 			uint32_t Count = 0;
+			// The share of them that is thinned out.
+			float Gone = 0.0f;
 		};
 
 		struct ParticleDrawGroup {
@@ -2726,8 +2728,14 @@ namespace engine::render {
 			ParticleDrawPlanStamp DrawPlanStamp;
 			std::vector<ParticleDrawGroup> DrawGroups;
 			std::vector<ParticleDrawRun> DrawRuns;
-			// Whether the log has said that a picture of it was thinned.
+			// The screens each run covers while a picture may have too many of them, and
+			// scratch. `Thinned` is what the plan leaves out.
+			//@{
+			std::vector<float> DrawScreens;
+			std::vector<float> DrawScratch;
+			uint32_t Thinned = 0;
 			bool ToldOfThinning = false;
+			//@}
 
 			// Time recorded into the command currently owned by the host. A submit
 			// failure carries it into the next device step instead of losing time.
@@ -2853,6 +2861,8 @@ namespace engine::render {
 			glm::vec4 Ahead;
 		};
 
+		// Shares out what a plan has too much of. See `presentation/ParticleCover.hpp`.
+		static void ThinParticles(ParticleWorld &world);
 		// Says once for each world that a picture of it was thinned.
 		static void TellOfThinning(ParticleWorld &world);
 
