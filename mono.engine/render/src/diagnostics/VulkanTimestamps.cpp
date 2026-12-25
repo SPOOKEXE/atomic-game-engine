@@ -108,6 +108,7 @@ namespace engine::render {
 		TimestampMask = ~uint64_t{0};
 		Queue = 0;
 		Period = 0.0;
+		Processor = false;
 		Active = NO_SLOT;
 		Used = 0;
 		CreateQueryPool = nullptr;
@@ -131,6 +132,10 @@ namespace engine::render {
 			return nullptr;
 		}
 		return CommandHandle(command, QueueApi);
+	}
+
+	bool VulkanTimestamps::IsProcessor(uint32_t deviceType) {
+		return deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
 	}
 
 	bool VulkanTimestamps::Probe(SDL_GPUDevice *device, uint32_t queue) {
@@ -163,6 +168,7 @@ namespace engine::render {
 				return false;
 			}
 			Period = api->Properties.limits.timestampPeriod;
+			Processor = IsProcessor(api->Properties.deviceType);
 			if (!(Period > 0.0)) {
 				return false;
 			}
@@ -204,6 +210,7 @@ namespace engine::render {
 			}
 
 			Period = renderer->PhysicalDeviceProperties.properties.limits.timestampPeriod;
+			Processor = IsProcessor(renderer->PhysicalDeviceProperties.properties.deviceType);
 			if (Period <= 0.0) {
 				SDL_SubmitGPUCommandBuffer(probe);
 				return false;

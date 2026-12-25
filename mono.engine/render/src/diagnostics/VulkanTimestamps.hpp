@@ -48,6 +48,15 @@ namespace engine::render {
 			return Pools[0] != nullptr;
 		}
 
+		// Whether a `VkPhysicalDeviceType` is a processor that draws, and no card.
+		static bool IsProcessor(uint32_t deviceType);
+
+		// Whether the probed device said so of itself. False for a card, and for any
+		// device that could not be asked.
+		bool OnProcessor() const {
+			return Processor;
+		}
+
 		// Collects one completed slot without waiting and makes it reusable. Times
 		// are nanoseconds relative to the slot's first timestamp, including wrap.
 		bool Collect(uint32_t slot, double *times, uint32_t &count);
@@ -89,6 +98,7 @@ namespace engine::render {
 		double Period = 0.0;
 		uint64_t TimestampMask = ~uint64_t{0};
 		uint32_t Queue = 0;
+		bool Processor = false;
 		const AtomicGpuQueuesV1 *QueueApi = nullptr;
 		uint32_t Active = NO_SLOT;
 		uint32_t Used = 0;

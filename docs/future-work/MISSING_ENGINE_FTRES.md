@@ -536,7 +536,8 @@ same arrays and find the same hit.
   and later ones grow while the device's own clocks say they stay under
   `most-milliseconds` (4 by default, 15 at most). A piece over 15 ms makes the next one
   smaller. When the smallest piece takes that long, the picture stops with an error that
-  names the time and the scene. However it is cut, a picture of as many samples is the
+  names the time and the scene. On a processor that draws, where no desktop waits for the
+  piece, that takes 5 s. However it is cut, a picture of as many samples is the
   same to the bit. Nothing is traced while the scene is still arriving.
 - The `PathTracedRoom` demo shows an object behind the camera in a mirror, a shadow
   cast from outside the view and colour carried between walls. Tests hold each of

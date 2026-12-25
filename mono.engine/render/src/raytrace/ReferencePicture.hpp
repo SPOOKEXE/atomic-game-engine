@@ -42,6 +42,10 @@ namespace engine::render {
 	struct TraceRate {
 		// No piece may hold the device longer: the desktop stands still for that long.
 		static constexpr double BRAKE = 15.0;
+		// The same on a processor that draws, which holds up no desktop. A tile there waits
+		// for whatever else the machine does, and only a hopeless one takes this long.
+		static constexpr double PROCESSOR_BRAKE = 5000.0;
+		double Brake = BRAKE;
 		uint32_t Tiles = 1;
 		// The most tiles that came back in time since the last restart or slow piece.
 		uint32_t Proven = 0;

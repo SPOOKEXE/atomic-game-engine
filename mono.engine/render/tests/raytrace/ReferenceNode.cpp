@@ -3,7 +3,10 @@
 // frame's own sky, and held against what the rasteriser drew beside it.
 
 #include "../StageFixture.hpp"
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
 #include "raytrace/PathTracer.hpp"
+#include "raytrace/RayScene.hpp"
 #include "raytrace/ReferencePicture.hpp"
 
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -237,6 +240,19 @@ TEST_CASE("a reference gives up after one piece no smaller one can shorten", "[r
 		rate.Learn(20.0, 1, MOST);
 		CHECK(rate.Stopped);
 	}
+	{
+		INFO("a busy machine while a processor draws, and a scene hopeless even there");
+		TraceRate rate;
+		CHECK(rate.Brake == 15.0);
+		rate.Brake = TraceRate::PROCESSOR_BRAKE;
+		rate.Learn(1800.0, 1, MOST);
+		CHECK_FALSE(rate.Stopped);
+		CHECK(rate.Tiles == 1);
+		rate = {};
+		rate.Brake = TraceRate::PROCESSOR_BRAKE;
+		rate.Learn(5400.0, 1, MOST);
+		CHECK(rate.Stopped);
+	}
 	// Scenes whose first path takes `first` ms, and every thousand tiles `more`.
 	for (const double first : {0.01, 0.5, 2.7, 6.0})
 		for (const double more : {0.02, 1.0, 40.0, 300.0}) {
@@ -255,6 +271,40 @@ TEST_CASE("a reference gives up after one piece no smaller one can shorten", "[r
 			const bool all = rate.Tiles >= 14'400;
 			CHECK((all || last > 0.5 * MOST));
 		}
+}
+
+TEST_CASE("only a device that calls itself a processor gets the wide brake", "[render][gpu][raytrace]") {
+	// Other, integrated, discrete, virtual and unknown ones are cards to be spared.
+	for (uint32_t type = 0; type < 64; ++type)
+		CHECK(VulkanTimestamps::IsProcessor(type) == (type == 4));
+	CHECK_FALSE(VulkanTimestamps::IsProcessor(UINT32_MAX));
+
+	VulkanTimestamps clock;
+	CHECK_FALSE(clock.OnProcessor());
+	CHECK_FALSE(clock.Probe(nullptr));
+	CHECK_FALSE(clock.OnProcessor());
+
+	ReferenceStage stage;
+	SDL_GPUDevice *const device = RendererAccess::State(stage.Fixture.Render)->Device;
+	const char *const name =
+		SDL_GetStringProperty(SDL_GetGPUDeviceProperties(device), SDL_PROP_GPU_DEVICE_NAME_STRING, "");
+	const bool software = std::string_view(name).starts_with("llvmpipe");
+	INFO(name);
+	REQUIRE(clock.Probe(device));
+	CHECK(clock.OnProcessor() == software);
+	// Its queries go before the device does.
+	clock.Shutdown();
+
+	// So do the picture of a frame and the one that is waited for.
+	stage.Add({0, -1, -4}, UPWARDS, {10, 10}, {0.8f, 0.8f, 0.8f});
+	stage.Use("set \"noise-target\" \"0\"\nset \"sample-target\" \"1\"\n");
+	stage.Finish();
+	std::vector<float> rgba;
+	REQUIRE(TraceReference(stage.Fixture.Render, stage.View, 1, rgba));
+	const auto &pictures = RendererAccess::State(stage.Fixture.Render)->Rays->Pictures;
+	CHECK(pictures.size() == 2);
+	for (const auto &[key, picture] : pictures)
+		CHECK(picture->Rate.Brake == (software ? TraceRate::PROCESSOR_BRAKE : TraceRate::BRAKE));
 }
 
 TEST_CASE("the reference node is lit by the frame's sky", "[render][gpu][raytrace][.]") {

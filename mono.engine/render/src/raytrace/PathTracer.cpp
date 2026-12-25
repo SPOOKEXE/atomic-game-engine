@@ -205,19 +205,24 @@ namespace engine::render {
 				PathTiles::SIZE,
 				PathTiles::SIZE,
 				picture.Progress.LongestMilliseconds,
-				TraceRate::BRAKE,
+				picture.Rate.Brake,
 				scene.Geometry.InstanceCount(),
 				scene.Geometry.TriangleCount(),
 				scene.Geometry.InstanceTreeWear()
 			);
 		}
 
+		// Gives a picture its clock, and the brake of the device that draws it.
+		void StartClock(SDL_GPUDevice *device, ReferencePicture &picture) {
+			if (picture.Clock != nullptr) return;
+			picture.Clock = std::make_unique<VulkanTimestamps>();
+			(void)picture.Clock->Probe(device);
+			if (picture.Clock->OnProcessor()) picture.Rate.Brake = TraceRate::PROCESSOR_BRAKE;
+		}
+
 		// Reads what past frames' tiles took.
 		void CollectRate(SDL_GPUDevice *device, ReferencePicture &picture, double most) {
-			if (picture.Clock == nullptr) {
-				picture.Clock = std::make_unique<VulkanTimestamps>();
-				(void)picture.Clock->Probe(device);
-			}
+			StartClock(device, picture);
 			for (uint32_t slot = 0; slot < VulkanTimestamps::SLOTS; ++slot) {
 				double times[VulkanTimestamps::MARKS];
 				uint32_t count = 0;
@@ -406,7 +411,7 @@ namespace engine::render {
 	void TraceRate::Learn(double milliseconds, uint32_t traced, double most) {
 		if (traced == 0) return;
 		const double fit = most / std::max(milliseconds, 1e-4);
-		if (milliseconds > BRAKE) {
+		if (milliseconds > Brake) {
 			// Once a tile was quick here, another program may have had the device meanwhile.
 			Stopped = Stopped || (traced == 1 && Proven == 0);
 			Proven = 0;
@@ -586,10 +591,7 @@ namespace engine::render {
 		const double budget = double(settings.MostMilliseconds);
 		const bool lifted = State->Pace.Lifted();
 		if (picture.Rate.Stopped && !lifted) return false;
-		if (picture.Clock == nullptr) {
-			picture.Clock = std::make_unique<VulkanTimestamps>();
-			(void)picture.Clock->Probe(device);
-		}
+		StartClock(device, picture);
 		SDL_GPUFence *fence = nullptr;
 		bool sound = true;
 		uint32_t target = 0, dispatches = 0;
