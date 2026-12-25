@@ -37,6 +37,7 @@
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/portal/PortalImageDemand.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -49,9 +50,12 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
+#include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ProceduralJobs.hpp>
 #include <engine/script/ProceduralScene.hpp>
@@ -66,6 +70,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <imgui.h>
@@ -631,6 +636,21 @@ namespace studio {
 			editor.ShowFrameGraph = false;
 		}
 
+		// Draws `world` as an editor with a window does, or as one that draws for a picture.
+		static void PresentWindowed(Editor &editor, WorldId world, bool windowed) {
+			editor.Settings.Headless = !windowed;
+			editor.WorldTarget = {96, 96};
+			Show(editor, world);
+			Present(editor, 0);
+			editor.Settings.Headless = true;
+		}
+
+		// The program `world` draws shader `name` with, empty for none.
+		static std::vector<uint32_t> DrawnShader(Editor &editor, WorldId world, engine::core::Name name) {
+			const auto *module = editor.Shaders.Find(name, editor.Universe->NameOf(world));
+			return module != nullptr ? module->SpirV : std::vector<uint32_t>{};
+		}
+
 		static engine::render::PresentationCacheProfile CacheProfile(const Editor &editor) {
 			return editor.ViewportPresentations[0].CacheProfile();
 		}
@@ -916,6 +936,8 @@ namespace studio {
 		}
 
 		static constexpr std::string_view SHIPPED_FLIPBOOK = "demoassets/particles/fox_backflip.atex";
+		// The frames that sheet's `.flipbook` file states.
+		static constexpr uint32_t SHIPPED_FLIPBOOK_FRAMES = 48;
 
 		// Names the shipped flipbook in the active world, and answers whether it
 		// arrived with no content source.
@@ -3492,10 +3514,11 @@ TEST_CASE(
 }
 
 // One editor taken through Play, Stop, a reopened game, and a second Play with
-// two characters.
+// two characters. It reads the editor's state and which rows it submitted, never
+// a picture, so it needs no `[gpu]` and runs with every suite.
 TEST_CASE(
 	"Play shows the client's content, camera and bodies, and leaving it refocuses Worlds",
-	"[studio][viewports][content][camera][first-person-body][worlds][render][gpu]"
+	"[studio][viewports][content][camera][first-person-body][worlds][render]"
 ) {
 	using namespace engine;
 	const SavedGameScratch scratch;
@@ -3512,7 +3535,7 @@ TEST_CASE(
 
 	const engine::scene::FlipbookFacts author = studio::ViewportCameraProbe::Flipbook(editor, editor.Active);
 	CHECK(author.Side == 8);
-	CHECK(author.Frames == 64);
+	CHECK(author.Frames == studio::ViewportCameraProbe::SHIPPED_FLIPBOOK_FRAMES);
 	CHECK(author.FrameRate > 23.0f);
 	CHECK(author.FrameRate < 25.0f);
 
@@ -3520,7 +3543,7 @@ TEST_CASE(
 	const WorldId replica = studio::ViewportCameraProbe::StartPlay(editor);
 	const engine::scene::FlipbookFacts client = studio::ViewportCameraProbe::Flipbook(editor, replica);
 	CHECK(client.Side == 8);
-	CHECK(client.Frames == 64);
+	CHECK(client.Frames == studio::ViewportCameraProbe::SHIPPED_FLIPBOOK_FRAMES);
 	CHECK(client.FrameRate > 23.0f);
 	CHECK(client.FrameRate < 25.0f);
 
@@ -4134,6 +4157,69 @@ TEST_CASE(
 	const size_t scene = static_cast<size_t>(engine::render::PresentationCacheLayer::SceneImage);
 	CHECK(visible.Activities()[scene].Hits == hidden.Activities()[scene].Hits + 1);
 	CHECK(visible.Activities()[scene].Writes == hidden.Activities()[scene].Writes);
+}
+
+// Whoever types a shader in Studio goes on typing while it compiles. It reads the programs the
+// editor drew with, never a picture, so it needs no `[gpu]`.
+TEST_CASE(
+	"Studio draws the last shader while the edited one compiles, and waits for it in a picture",
+	"[studio][viewports][shaders]"
+) {
+	using namespace engine;
+	using Probe = studio::ViewportCameraProbe;
+	const SavedGameScratch scratch;
+	struct ConfigRestore {
+		std::filesystem::path Previous = studio::ConfigRoot();
+		~ConfigRestore() {
+			studio::SetConfigRoot(Previous);
+		}
+	} restore;
+	studio::SetConfigRoot(scratch.Root);
+	studio::Editor editor;
+	REQUIRE(Probe::Initialise(editor, 1));
+	const WorldId world = editor.Active;
+	const core::Name name("Typed");
+	ecs::Entity shader;
+	const auto type = [&](const std::string &colour) {
+		const std::string text = "void Surface(SurfaceInput i, inout SurfaceOutput o) {\n"
+								 "	DefaultSurface(i, o);\n"
+								 "	o.Albedo = " +
+								 colour + ";\n}\n";
+		editor.Universe->Enter(world, [&](ecs::Store &store) {
+			REQUIRE(scene::SetShaderSource(store, shader, text));
+		});
+	};
+	editor.Universe->Enter(world, [&](ecs::Store &store) {
+		shader = store.CreateInstance(scene::ShaderScriptClass(), "Typed");
+		store.SetParent(shader, scene::WorkspaceOf(store));
+		const auto part = store.CreateInstance(scene::PartClass(), "Wall");
+		store.SetParent(part, scene::WorkspaceOf(store));
+		const auto material = store.CreateInstance(scene::MaterialClass(), "Paint");
+		store.GetMutable<scene::MaterialRef>(material)->Shader = name;
+		store.SetParent(material, part);
+	});
+	type("vec3(1, 0, 0)");
+	// Nothing draws yet, so a window waits for this one as well.
+	Probe::PresentWindowed(editor, world, true);
+	const auto red = Probe::DrawnShader(editor, world, name);
+	REQUIRE_FALSE(red.empty());
+
+	// The frame that finds the edit draws the last one, and a later frame the new one.
+	type("vec3(0, 1, 0)");
+	Probe::PresentWindowed(editor, world, true);
+	CHECK(Probe::DrawnShader(editor, world, name) == red);
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+	while (Probe::DrawnShader(editor, world, name) == red && std::chrono::steady_clock::now() < until)
+		Probe::PresentWindowed(editor, world, true);
+	const auto green = Probe::DrawnShader(editor, world, name);
+	CHECK(green != red);
+	CHECK_FALSE(green.empty());
+
+	// A picture shows the shader as it is written.
+	type("vec3(1, 0, 0)");
+	Probe::PresentWindowed(editor, world, false);
+	CHECK(Probe::DrawnShader(editor, world, name) == red);
+	editor.Shutdown();
 }
 
 TEST_CASE(
