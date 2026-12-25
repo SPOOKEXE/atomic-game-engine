@@ -122,7 +122,8 @@ float Meets(float off, float leaves, float bend) {
 // The road as wet paint and glass mirror it, `way` in the car's own space: the wood that stands on both sides there with
 // bright cloud over it, open where the road runs, so that the sky is a wedge that points down it. `at` is a place in the
 // world.
-// `blur` softens it, in rises a metre, and takes the single trees out of the edge first.
+// `blur` softens it, in rises a metre, and takes the twigs out of the edge first. The spires stay: without them the wood's edge
+// is a row of lumps, which reads as painted.
 vec3 Lane(vec3 way, vec3 at, vec3 sky, float blur) {
 	const float ASIDE = 12.0;
 	float level = max(length(way.xz), 0.001), rise = way.y / level;
@@ -135,15 +136,22 @@ vec3 Lane(vec3 way, vec3 at, vec3 sky, float blur) {
 	float spot = (dot(at.xz, woodPlace.xy) + woodPlace.z + (way.z > 0.0 ? -run : run)) / 3.0 + (onRight ? 0.0 : 40.0);
 	float high = onRight ? stand.y : stand.x;
 	float tree = floor(spot), off = abs(fract(spot) - 0.5) * 2.0;
-	vec4 noise = Noise4(vec4(spot * 0.4, spot * 3.0, tree * 0.71, spot * 0.12), vec4(1.0, rise * 9.0, 4.0, rise * 1.7 + 8.0));
+	vec4 noise = Noise4(vec4(spot * 0.4, spot * 3.0, tree * 0.71, spot * 0.12), vec4(1.0, rise * 2.5, 4.0, rise * 1.7 + 8.0));
 	// Spires close by. Down the road they stand so close that only a soft edge is left of them.
 	float near = smoothstep(0.12, 0.5, aside);
-	float tops = aside * high * 1.1 * (0.55 + 0.45 * noise.z + 0.5 * noise.x + (0.14 * (0.5 - off) * near + 0.12 * noise.y) * (1.0 - smoothstep(0.03, 0.14, blur))), soft = clamp(max(1.5 * fwidth(rise), blur), mix(0.09, 0.035, near), 0.3);
+	// Two rows of them, of every height, the second one in the gaps of the first.
+	float more = spot * 1.63 + 0.4 * noise.x, second = floor(more);
+	float tall = Hash(vec2(tree, 4.0)), other = Hash(vec2(second, 9.0));
+	float spire = max((1.0 - off) * (0.1 + 1.1 * tall * tall), (1.0 - abs(fract(more) - 0.5) * 2.0) * (0.15 + 0.75 * other * other));
+	spire = mix(0.35, spire, near);
+	float twigs = (noise.y - 0.5) * (1.0 - smoothstep(0.05, 0.16, blur));
+	float tops = aside * high * 1.1 * (0.66 + 0.26 * noise.x + 0.4 * spire + 0.3 * twigs), soft = clamp(max(1.5 * fwidth(rise), blur), mix(0.09, 0.035, near), 0.3);
 	float haze = exp(-aside * 6.0);
 	vec3 wood = mix(vec3(0.019, 0.025, 0.015) * (0.5 + noise.y + 0.5 * noise.x), sky * 0.42, haze);
 	// The cloud over the road is brighter than the sky behind the wood.
-	vec3 cloud = sky * (0.85 + 0.9 * smoothstep(0.05, 1.6, rise) * (0.65 + 0.7 * noise.w));
-	vec3 road = mix(vec3(0.045, 0.047, 0.046), sky * 0.55, smoothstep(-0.5, 0.0, rise) * haze);
+	vec3 cloud = sky * (0.85 + 0.9 * smoothstep(0.05, 1.6, rise) * (0.9 + 0.2 * noise.w));
+	// The road shines too, most of it far off, in streaks that run along it.
+	vec3 road = mix(vec3(0.045, 0.047, 0.046), sky * 0.34, smoothstep(-0.9, -0.03, rise) * mix(0.25 + 0.75 * haze, 1.0, 0.6 * smoothstep(0.35, 0.65, noise.x)));
 	return mix(road, mix(wood, cloud, smoothstep(tops - soft, tops + soft, rise)), smoothstep(-0.04, 0.03, rise));
 }
 
@@ -534,6 +542,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			base *= 1.0 - 0.1 * top;
 			vec3 seen = Lane(reflect(-eye, bowed), i.WorldPosition, SKY, mix(0.03, 0.1, wind));
 			seen = mix(seen, SKY * mix(0.85, 1.3, run), 0.75 * top);
+			// The lid lies at the foot of the rear glass and shows that, dark, to an eye behind it. Only what stands up from it,
+			// beads and runs, reaches the sky.
+			float foot = top * step(1.4, p.z) * step(p.y, 1.1) * smoothstep(0.75, 0.9, n.y) * smoothstep(0.1, 0.5, eye.z);
+			seen = mix(seen, vec3(0.055, 0.06, 0.06), 0.85 * foot * (1.0 - max(run, water.w)));
 			// The bumper's shelf lies at the foot of the tail and mirrors that, with the lamps in it.
 			if (p.z > 1.8 && p.y < 0.56 && n.y > 0.4) {
 				float lamp = smoothstep(0.16, 0.04, abs(abs(p.x) - 0.6));
@@ -550,7 +562,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			float thin = fwidth(p.y), turned = fwidth(n.y);
 			float lid = step(1.895, p.z) * step(0.92, p.y) * (1.0 - smoothstep(0.12, 0.12 + turned, abs(n.y - 0.72)));
 			float roof = step(1.43, p.z) * step(p.z, 1.5) * (1.0 - smoothstep(0.007, 0.007 + 1.2 * thin, abs(p.y - 1.343)));
-			float line = 0.6 * max(lid, roof) * (0.7 + 0.6 * clouds.x);
+			// So does the outer lip of the bumper's shelf. Beads break the line and the wind tears it.
+			float lip = step(1.8, p.z) * step(p.y, 0.56) * step(0.44, p.y) * (1.0 - smoothstep(0.14, 0.14 + turned, abs(n.y - 0.7)));
+			float line = 0.6 * max(max(lid, roof), 0.75 * lip) * (0.55 + 0.6 * clouds.x + 0.5 * water.w);
 			coat += SKY * 1.3 * line;
 			base *= 1.0 - line;
 			rough = 0.65;
@@ -572,6 +586,12 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		base *= shade;
 		glow *= shade;
 		coat *= shade;
+	}
+	// The wheels' mist hangs behind the tail, thickest low down.
+	if (n.z > -0.2 && p.z > 1.4) {
+		float mist = 0.035 * wind * smoothstep(0.95, 0.3, p.y);
+		base *= 1.0 - mist;
+		coat = mix(coat, SKY * 0.5, mist);
 	}
 	o.Albedo = base;
 	o.Normal = normalize(i.Normal + Carry(lean, carX, carY, worldX, worldY));
@@ -623,12 +643,12 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		vec3 eye = normalize(Carry(i.View, worldX, worldY, carX, carY) + n * dot(i.View, i.Normal));
 		vec3 bent = n + water.xyz * 0.9;
 		if (kind == 2 && n.z > 0.3) {
-			bent += vec3(0.75 * p.x, mix(-0.48, -0.1, smoothstep(0.95, 1.3, p.y)), 0.0);
+			bent += vec3(0.5 * p.x, mix(-0.62, -0.1, smoothstep(0.95, 1.3, p.y)), 0.0);
 			mirror = max(mirror, 0.17);
 		}
 		// Two bent panes with a film of dirt and water on them show it dim and without an edge, the more so the faster it goes by.
-		glare = Lane(reflect(-eye, normalize(bent)), i.WorldPosition, sky, kind == 2 ? mix(0.07, 0.17, wind) : 0.0);
-		if (kind == 2) glare = mix(glare, sky * 0.42, 0.24);
+		glare = Lane(reflect(-eye, normalize(bent)), i.WorldPosition, sky, kind == 2 ? mix(0.06, 0.12, wind) : 0.0);
+		if (kind == 2) glare = mix(glare, sky * 0.42, 0.16);
 		glare *= mirror;
 	}
 	if (kind == 4) film *= 0.4;
