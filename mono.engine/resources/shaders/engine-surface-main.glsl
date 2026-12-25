@@ -29,9 +29,15 @@ layout(location = 0) out vec4 outColour;
 vec3 Light(SurfaceOutput s, LightSample l) {
 	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
 	vec3 base = mix(vec3(0.04), s.Albedo, s.Metalness) * clamp(s.Specular, 0.0, 1.0);
+	if (!l.IsSun) {
+		LampLight lamp = LightFromLamp(
+			s.Normal, view, l.Direction, l.Distance, l.Radius, l.Colour, s.Albedo, base, s.Roughness, s.Metalness
+		);
+		return (lamp.Matte + lamp.Shine) * l.Shadow;
+	}
 	vec3 fresnel = BrdfFresnel(view, l.Direction, base);
 	vec3 diffuse = s.Albedo * (1.0 - fresnel) * (1.0 - s.Metalness) * max(dot(s.Normal, l.Direction), 0.0);
-	vec3 specular = l.IsSun ? fresnel * BrdfGgx(s.Normal, view, l.Direction, s.Roughness) : vec3(0.0);
+	vec3 specular = fresnel * BrdfGgx(s.Normal, view, l.Direction, s.Roughness);
 	return (diffuse + specular) * l.Colour * l.Shadow;
 }
 #endif
@@ -46,6 +52,8 @@ vec3 ShadeAuthored(SurfaceOutput s) {
 	sun.Colour = lighting.Direct.rgb * WeatherShadowFactor(inWorldPosition);
 	sun.Shadow = ShadowFactor(normalize(inNormal), sun.Direction);
 	sun.IsSun = true;
+	sun.Distance = 0.0;
+	sun.Radius = 0.0;
 	lit += Light(s, sun);
 	for (int index = 0; index < MAX_LIGHTS; index++) {
 		if (index >= int(lights.Count.x)) break;
@@ -67,6 +75,8 @@ vec3 ShadeAuthored(SurfaceOutput s) {
 		l.Colour = lights.Colour[index].rgb * falloff;
 		l.Shadow = 1.0;
 		l.IsSun = false;
+		l.Distance = distance;
+		l.Radius = abs(lights.Colour[index].w);
 		lit += Light(s, l);
 	}
 	return mix(lit, lighting.FogColour.rgb, FogFactor());

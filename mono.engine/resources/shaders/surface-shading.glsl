@@ -263,7 +263,8 @@ layout(set = 3, binding = 1) uniform Lights {
 	// xyz: where it is, in world space. w: how far it reaches, in metres.
 	vec4 Position[MAX_LIGHTS];
 
-	// rgb: colour times brightness. w: unused, named so the size is stated.
+	// rgb: colour times brightness. w: 1 where the lamp has a shadow of its own, which only
+	// the deferred passes have.
 	vec4 Colour[MAX_LIGHTS];
 
 	// xyz: which way a spot points. w: the cosine of its half-angle, or -1 for a
@@ -278,12 +279,15 @@ layout(set = 3, binding = 1) uniform Lights {
 } lights;
 
 
-// What the local lights add at this fragment.
+#include "highlight.glsl"
+
+// What the local lights add at this fragment, off its matte and its shiny layer. `base` is
+// what it reflects head on.
 //
 // **Added to the directional term rather than replacing it**, so a scene with no
 // lamps in it looks exactly as it did before v0.10 - which is the property that
 // makes this safe to turn on for every existing world.
-vec3 LocalLight(vec3 normal) {
+vec3 LocalLight(vec3 normal, vec3 view, vec3 albedo, vec3 base, float roughness, float metalness) {
 	vec3 total = vec3(0.0);
 	int count = int(lights.Count.x);
 
@@ -325,7 +329,11 @@ vec3 LocalLight(vec3 normal) {
 			falloff *= smoothstep(cosine, mix(cosine, 1.0, 0.1), aligned);
 		}
 
-		total += lights.Colour[index].rgb * (lambert * falloff);
+		LampLight lamp = LightFromLamp(
+			normal, view, toLight, distance, abs(lights.Colour[index].w), lights.Colour[index].rgb * falloff, albedo, base,
+			roughness, metalness
+		);
+		total += lamp.Matte + lamp.Shine;
 	}
 
 	return total;
@@ -355,24 +363,6 @@ mat3 CotangentFrame(vec3 normal, vec3 position, vec2 uv) {
 	vec3 bitangent = -positionX * uvY.x + positionY * uvX.x;
 	float scale = inversesqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-8));
 	return mat3(tangent * scale, bitangent * scale, normal);
-}
-
-float DistributionGGX(vec3 normal, vec3 halfway, float roughness) {
-	float alpha = roughness * roughness;
-	float alphaSquared = alpha * alpha;
-	float normalHalf = max(dot(normal, halfway), 0.0);
-	float denominator = normalHalf * normalHalf * (alphaSquared - 1.0) + 1.0;
-	return alphaSquared / max(3.14159265 * denominator * denominator, 1e-5);
-}
-
-float GeometrySchlickGGX(float cosine, float roughness) {
-	float radius = roughness + 1.0;
-	float factor = radius * radius * 0.125;
-	return cosine / max(cosine * (1.0 - factor) + factor, 1e-5);
-}
-
-vec3 FresnelSchlick(float cosine, vec3 base) {
-	return base + (1.0 - base) * pow(clamp(1.0 - cosine, 0.0, 1.0), 5.0);
 }
 
 #ifndef AUTHORED_SURFACE
@@ -466,7 +456,7 @@ void shadeSurface() {
 	vec3 viewDirection = normalize(lighting.Eye.xyz - inWorldPosition);
 	vec3 halfway = normalize(viewDirection + toLight);
 	vec3 baseReflectance = mix(vec3(0.04), albedo, metalness) * clamp(lighting.MaterialExtra.z, 0.0, 1.0);
-	vec3 fresnel = FresnelSchlick(max(dot(halfway, viewDirection), 0.0), baseReflectance);
+	vec3 fresnel = FresnelWhiteEdge(max(dot(halfway, viewDirection), 0.0), baseReflectance);
 	float distribution = DistributionGGX(normal, halfway, roughness);
 	float geometry = GeometrySchlickGGX(max(dot(normal, viewDirection), 0.0), roughness) *
 		GeometrySchlickGGX(lambert, roughness);
@@ -476,7 +466,7 @@ void shadeSurface() {
 	vec3 ambientAlbedo = mix(albedo, baseReflectance, metalness);
 	vec3 ambient = ambientAlbedo * (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * (sky * CrownSky(inWorldPosition))) * occlusion;
 	vec3 direct = (diffuse * lambert + specular) * lighting.Direct.rgb * shadow * WeatherShadowFactor(inWorldPosition);
-	vec3 lit = ambient + direct + diffuse * LocalLight(normal) + emissive;
+	vec3 lit = ambient + direct + LocalLight(normal, viewDirection, albedo, baseReflectance, roughness, metalness) + emissive;
 	lit = mix(lit, lighting.FogColour.rgb, FogFactor());
 	// The surface's own grade. A pane's image keeps the camera's effect below.
 	lit = ContentGrade(lit, CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), ContentEffectOf(inAppearance), lighting.Mirror.y);

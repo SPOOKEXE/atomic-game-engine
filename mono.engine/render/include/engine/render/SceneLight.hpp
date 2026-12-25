@@ -84,6 +84,11 @@ namespace engine::render {
 		core::Vector3 Housing{};
 		float HousingReach = 0.0f;
 
+		// How big the lamp itself is, in metres, and above zero. Highlights are never smaller
+		// or brighter than a ball of this size would show in a mirror. The part it sits in says
+		// so, and a household bulb is the least.
+		float Radius = 0.03f;
+
 		// Interned runtime identity of the authored DataFactoryId, when present.
 		core::Name DataFactoryId = {};
 	};

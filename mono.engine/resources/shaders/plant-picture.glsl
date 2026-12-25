@@ -25,6 +25,6 @@ void ShowPlant(vec3 world, vec3 albedo, vec3 normal, float roughness, float open
 	direct *= pass.Direct.rgb * min(PictureSun(world, normal), 1.0 - shaded) * WeatherShadowFactor(world);
 	float sky = max(normal.y, 0.0) * (through > 0.0 ? CrownSkyOnLeaf(world, open) : CrownSky(world));
 	vec3 lit = albedo * (pass.Ambient.rgb + pass.OutdoorAmbient.rgb * sky) * open + direct +
-		diffuse * PictureLamps(world, normal);
+		PictureLamps(world, normal, toEye, albedo, vec3(0.02), roughness, 0.0);
 	outColour = vec4(mix(lit, pass.FogColour.rgb, PictureFog(away)), 1.0);
 }

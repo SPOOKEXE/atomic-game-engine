@@ -60,7 +60,8 @@ namespace engine::render {
 		// xyz: position. w: range.
 		glm::vec4 Position[MAX_SCENE_LIGHTS]{};
 
-		// rgb: colour times brightness.
+		// rgb: colour times brightness. w: the lamp's radius in metres, below zero when
+		// its highlight is left to the pass that draws its shadow.
 		glm::vec4 Colour[MAX_SCENE_LIGHTS]{};
 
 		// xyz: spot direction. w: cone cosine, or -1 for a point light.
@@ -101,7 +102,7 @@ namespace engine::render {
 			const SceneLight &light = lights[index];
 			out.Position[index] =
 				glm::vec4{light.Position.X, light.Position.Y, light.Position.Z, light.Range};
-			out.Colour[index] = glm::vec4{light.Colour.R, light.Colour.G, light.Colour.B, 0.0f};
+			out.Colour[index] = glm::vec4{light.Colour.R, light.Colour.G, light.Colour.B, light.Radius};
 			out.Direction[index] =
 				glm::vec4{light.Direction.X, light.Direction.Y, light.Direction.Z, light.ConeCosine};
 		}

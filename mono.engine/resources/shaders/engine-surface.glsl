@@ -33,6 +33,8 @@ struct LightSample {
 	vec3 Colour;      // after distance and cone, before Shadow
 	float Shadow;     // 0 fully shadowed to 1 lit
 	bool IsSun;
+	float Distance;   // metres to the light, 0 for the sun
+	float Radius;     // the lamp's own size in metres, 0 for the sun
 };
 
 layout(location = 11) in vec4 inAttribute0;

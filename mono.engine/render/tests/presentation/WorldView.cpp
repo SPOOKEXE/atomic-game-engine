@@ -1377,6 +1377,17 @@ TEST_CASE("a light field is collected as a shadow-casting light past its own par
 	CHECK(lights[0].ShadowNear > store.Get<scene::Bounds>(anchor)->HalfExtent.Magnitude());
 	CHECK(lights[0].Housing == lights[0].Position);
 	CHECK(lights[0].HousingReach > 0.0f);
+	// A lamp is as big as its part, but no wall and no speck.
+	const auto sizeIn = [&](const core::Vector3 &half) {
+		store.GetMutable<scene::Bounds>(anchor)->HalfExtent = half;
+		REQUIRE(render::CollectLights(store, {}, lights) == 1);
+		return lights[0].Radius;
+	};
+	const core::Vector3 was = store.Get<scene::Bounds>(anchor)->HalfExtent;
+	CHECK(std::abs(sizeIn({0.1f, 0.1f, 0.1f}) - 0.138f) < 0.001f);
+	CHECK(sizeIn({0.01f, 0.01f, 0.01f}) == render::SceneLight{}.Radius);
+	CHECK(sizeIn({20.0f, 20.0f, 0.1f}) == 0.5f);
+	sizeIn(was);
 
 	// A lamp on an attachment is housed only while the attachment is in the part.
 	const auto socket = store.CreateInstance(ecs::Classes::Find(core::Name("Attachment")), "socket");

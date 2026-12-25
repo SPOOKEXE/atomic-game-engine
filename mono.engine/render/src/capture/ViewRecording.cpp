@@ -1447,6 +1447,8 @@ namespace engine::render {
 		for (size_t index = 0; index < std::min(Input.Lights.size(), MAX_SCENE_LIGHTS); ++index) {
 			Prepared.SceneLightIds[index] = Input.Lights[index].DataFactoryId;
 			Prepared.SceneLightShadows[index] = Input.Lights[index].Shadows;
+			// The shine of a lamp with a shadow is left to the pass that draws the shadow.
+			if (Input.Lights[index].Shadows) Prepared.SceneLights.Colour[index].w *= -1.0f;
 			const SceneLight &light = Input.Lights[index];
 			// Depth resolves in proportion to the near plane, so a far-reaching lamp
 			// starts further out. Casters before it still land in the map.

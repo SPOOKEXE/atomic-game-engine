@@ -69,23 +69,7 @@ layout(set = 3, binding = 1) uniform Lights {
 }
 lights;
 
-float DistributionGGX(vec3 normal, vec3 halfway, float roughness) {
-	float alpha = roughness * roughness;
-	float alphaSquared = alpha * alpha;
-	float normalHalf = max(dot(normal, halfway), 0.0);
-	float denominator = normalHalf * normalHalf * (alphaSquared - 1.0) + 1.0;
-	return alphaSquared / max(3.14159265 * denominator * denominator, 1e-5);
-}
-
-float GeometrySchlickGGX(float cosine, float roughness) {
-	float radius = roughness + 1.0;
-	float factor = radius * radius * 0.125;
-	return cosine / max(cosine * (1.0 - factor) + factor, 1e-5);
-}
-
-vec3 FresnelSchlick(float cosine, vec3 base) {
-	return base + (1.0 - base) * pow(clamp(1.0 - cosine, 0.0, 1.0), 5.0);
-}
+#include "highlight.glsl"
 
 vec3 WorldAt(vec2 uv, float distance) {
 	return WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, pass.Fog.zw, uv, distance);
@@ -104,29 +88,45 @@ float ShadowFactor(vec3 world, vec3 normal) {
     return SunCascade(nearVisibility, nearProjected, world, normal);
 }
 
-vec3 LocalLight(vec3 world, vec3 normal, vec3 albedo) {
+// How strongly the surface at a pixel reflects head on.
+vec3 BaseReflectance(vec3 albedo, vec4 packed, vec4 material) {
+	return mix(vec3(0.04), albedo, SurfaceMetalness(packed.a, material.g)) * SurfaceSpecular(packed.a, material.a);
+}
+
+// What lamp `index` does to the surface at `world`, without its shadow. The light of the
+// frame, a lamp's shadow and its own capture all ask this, so that they cannot differ.
+LampLight LampOnto(int index, vec3 world, vec3 view, vec3 normal, vec3 albedo, vec4 packed, vec4 material) {
+	vec3 offset = lights.Position[index].xyz - world;
+	float range = lights.Position[index].w;
+	float away = length(offset);
+	if (range <= 0.0 || away > range) return LampLight(vec3(0.0), vec3(0.0));
+	vec3 toLight = offset / max(away, 1e-4);
+	float ratio = away / range;
+	float window = max(1.0 - ratio * ratio, 0.0);
+	float falloff = window * window / (1.0 + away * away);
+	float cone = lights.Direction[index].w;
+	if (cone > -1.0) {
+		float aligned = dot(-toLight, normalize(lights.Direction[index].xyz));
+		falloff *= smoothstep(cone, mix(cone, 1.0, 0.1), aligned);
+	}
+	return LightFromLamp(
+		normal, view, toLight, away, abs(lights.Colour[index].w), lights.Colour[index].rgb * falloff, albedo,
+		BaseReflectance(albedo, packed, material), clamp(material.r, 0.045, 1.0),
+		SurfaceMetalness(packed.a, material.g)
+	);
+}
+
+// All the lamps, without their shadows. `Colour.w`, a lamp's radius, is below zero for one whose
+// shine its shadow pass adds where it is lit: a bright one could not be taken away again without
+// a trace.
+vec3 LocalLight(vec3 world, vec3 view, vec3 normal, vec3 albedo, vec4 packed, vec4 material) {
 	vec3 total = vec3(0.0);
 	for (int index = 0; index < MAX_LIGHTS; index++) {
 		if (index >= int(lights.Count.x)) {
 			break;
 		}
-		vec3 offset = lights.Position[index].xyz - world;
-		float range = lights.Position[index].w;
-		float distanceToLight = length(offset);
-		if (range <= 0.0 || distanceToLight > range) {
-			continue;
-		}
-		vec3 direction = offset / max(distanceToLight, 1e-4);
-		float lambert = max(dot(normal, direction), 0.0);
-		float ratio = distanceToLight / range;
-		float window = max(1.0 - ratio * ratio, 0.0);
-		float falloff = window * window / (1.0 + distanceToLight * distanceToLight);
-		float cone = lights.Direction[index].w;
-		if (cone > -1.0) {
-			float aligned = dot(-direction, normalize(lights.Direction[index].xyz));
-			falloff *= smoothstep(cone, mix(cone, 1.0, 0.1), aligned);
-		}
-		total += albedo * lights.Colour[index].rgb * lambert * falloff;
+		LampLight lamp = LampOnto(index, world, view, normal, albedo, packed, material);
+		total += lights.Colour[index].w < 0.0 ? lamp.Matte : lamp.Matte + lamp.Shine;
 	}
 	return total;
 }
@@ -158,8 +158,8 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	vec3 viewDirection = normalize(pass.Eye.xyz - world);
 	vec3 halfway = normalize(viewDirection + toLight);
 	float lambert = max(dot(normal, toLight), 0.0);
-	vec3 baseReflectance = mix(vec3(0.04), albedo.rgb, metalness) * SurfaceSpecular(packed.a, material.a);
-	vec3 fresnel = FresnelSchlick(max(dot(halfway, viewDirection), 0.0), baseReflectance);
+	vec3 baseReflectance = BaseReflectance(albedo.rgb, packed, material);
+	vec3 fresnel = FresnelWhiteEdge(max(dot(halfway, viewDirection), 0.0), baseReflectance);
 	float distribution = DistributionGGX(normal, halfway, roughness);
 	float geometry = GeometrySchlickGGX(max(dot(normal, viewDirection), 0.0), roughness) *
 					 GeometrySchlickGGX(lambert, roughness);
@@ -202,7 +202,7 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	shadowVisibility = min(shadowVisibility, SurfaceSunlit(packed.a, material.a));
 	vec3 transmittedDirect = unshadowedDirect * WeatherShadowFactor(world);
 	vec3 direct = transmittedDirect * shadowVisibility;
-	vec3 lit = ambient + direct + LocalLight(world, normal, diffuse) + emissive;
+	vec3 lit = ambient + direct + LocalLight(world, viewDirection, normal, albedo.rgb, packed, material) + emissive;
 	float fog = FogShare(pass.Fog.xy, distance(world, pass.Eye.xyz));
 	// Fog attenuates the directional term; its own colour does not change with shadows.
 	directionalResponse = vec4(transmittedDirect * (1.0 - fog), shadowVisibility);

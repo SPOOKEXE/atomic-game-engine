@@ -784,7 +784,8 @@ namespace engine::render {
 				  light.Direction.X,
 				  light.Direction.Y,
 				  light.Direction.Z,
-				  light.ConeCosine})
+				  light.ConeCosine,
+				  light.Radius})
 				signature = FoldPresentationObject(signature, value == 0 ? 0.0f : value);
 			signature = FoldPresentation(signature, light.Shadows ? 1u : 0u);
 			return FoldPresentation(signature, light.DataFactoryId.Id());
@@ -1728,7 +1729,8 @@ namespace engine::render {
 	}
 
 	namespace {
-		// Keeps the part a light sits inside from shadowing it.
+		// Keeps the part a light sits inside from shadowing it, and takes the light to be as
+		// big as that part.
 		void HouseLight(const ecs::Store &store, ecs::Entity parent, SceneLight &light) {
 			if (store.Has<scene::Attachment>(parent)) parent = store.ParentOf(parent);
 			const auto *bounds = store.Get<scene::Bounds>(parent);
@@ -1741,6 +1743,11 @@ namespace engine::render {
 			light.ShadowNear = std::min(half.Magnitude() + 0.05f, std::max(light.Range * 0.5f, 0.05f));
 			light.Housing = placed.Position;
 			light.HousingReach = std::max(0.01f, 0.5f * std::min({half.X, half.Y, half.Z}));
+			// The ball that looks as big as the box does on average, seen from all sides. A part
+			// over a metre across is a wall or a room with a lamp in it.
+			const float faces = half.X * half.Y + half.Y * half.Z + half.Z * half.X;
+			light.Radius =
+				std::clamp(std::sqrt(faces * (2.0f / std::numbers::pi_v<float>)), light.Radius, 0.5f);
 		}
 	}
 

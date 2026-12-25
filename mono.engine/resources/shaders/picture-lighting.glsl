@@ -46,6 +46,7 @@ layout(set = 3, binding = 0) uniform Pass {
 #include "medium-lighting.glsl"
 #include "fog.glsl"
 #include "crown-sky.glsl"
+#include "highlight.glsl"
 
 // The forward shader's GGX lobe, without its Fresnel term.
 float SunGloss(vec3 normal, vec3 view, vec3 toSun, vec3 halfway, float roughness) {
@@ -70,13 +71,23 @@ float PictureSun(vec3 world, vec3 normal) {
 	return lit;
 }
 
-// What the lamps add to a surface, before its colour.
-vec3 PictureLamps(vec3 world, vec3 normal) {
+// What the lamps add to a surface, off its matte and its shiny layer.
+//
+// @param view Towards the eye.
+// @param base What the surface reflects head on.
+vec3 PictureLamps(
+	vec3 world, vec3 normal, vec3 view, vec3 colour, vec3 base, float roughness, float metalness
+) {
 	vec3 lit = vec3(0.0);
 	for (int index = 0; index < MAX_LIGHTS; index++) {
 		if (index >= int(mediumLights.Count.x)) break;
-		vec3 toLight = normalize(mediumLights.Position[index].xyz - world);
-		lit += mediumLights.Colour[index].rgb * max(dot(normal, toLight), 0.0) * MediumLightFalloff(index, world);
+		vec3 offset = mediumLights.Position[index].xyz - world;
+		float away = length(offset);
+		LampLight lamp = LightFromLamp(
+			normal, view, offset / max(away, 1e-4), away, abs(mediumLights.Colour[index].w),
+			mediumLights.Colour[index].rgb * MediumLightFalloff(index, world), colour, base, roughness, metalness
+		);
+		lit += lamp.Matte + lamp.Shine;
 	}
 	return lit;
 }
@@ -100,7 +111,7 @@ vec3 PictureLight(
 		(pass.Ambient.rgb + pass.OutdoorAmbient.rgb * (max(normal.y, 0.0) * CrownSky(world)));
 	lit += (diffuse * cosine + fresnel * SunGloss(normal, view, toSun, halfway, roughness)) * pass.Direct.rgb *
 		PictureSun(world, ground) * WeatherShadowFactor(world);
-	return lit + diffuse * PictureLamps(world, normal);
+	return lit + PictureLamps(world, normal, view, colour, base, roughness, metalness);
 }
 
 // How much of the picture's fog lies in front of something `away` metres off.
