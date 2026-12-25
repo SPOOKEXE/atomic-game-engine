@@ -63,24 +63,6 @@ namespace {
 		return mean;
 	}
 
-	// How uneven a box of pixels is: how far they stray from their mean, as a share of it.
-	double
-	Unevenness(const test::CapturedImage &image, double left, double top, double right, double bottom) {
-		double sum = 0, squares = 0;
-		size_t count = 0;
-		for (auto y = static_cast<uint32_t>(top * image.Height); y < bottom * image.Height; y++)
-			for (auto x = static_cast<uint32_t>(left * image.Width); x < right * image.Width; x++) {
-				const auto *pixel =
-					reinterpret_cast<const uint8_t *>(image.Bytes.data() + y * image.RowStrideBytes + x * 4);
-				const double light = pixel[0] + pixel[1] + pixel[2];
-				sum += light;
-				squares += light * light;
-				count++;
-			}
-		const double mean = sum / static_cast<double>(count);
-		return std::sqrt(std::max(squares / static_cast<double>(count) - mean * mean, 0.0)) / mean;
-	}
-
 	// How far two pictures are apart, a byte a channel at most.
 	double Apart(const test::CapturedImage &a, const test::CapturedImage &b) {
 		double total = 0;
@@ -865,70 +847,4 @@ TEST_CASE("each body of water has the wind over it", "[render][gpu][water][.]") 
 	INFO("west " << blown[0].x << ", " << blown[0].y << ", east " << blown[1].x << ", " << blown[1].y);
 	CHECK(blown[0].y * blown[1].y < 0.0f);
 	CHECK(std::fabs(blown[0].y - blown[1].y) > 20.0f);
-}
-
-TEST_CASE(
-	"the sun shines into water, through its waves and past what floats on it", "[render][gpu][water][.]"
-) {
-	Scene scene;
-	// A bed 12 m down, and a slab that is out of the way under it for now.
-	scene.Rows[0].Frame.Position = {0, -12.5f, 0};
-	scene.Rows[1].Frame.Position = {0, -40, 0};
-	scene.Rows[1].HalfExtent = {10, 0.2f, 10};
-	scene.Seen.Lighting.Ambient = scene.Seen.Lighting.OutdoorAmbient = {.04f, .04f, .04f};
-	scene.Seen.Lighting.Direct = {.8f, .8f, .8f};
-	scene.Seen.Lighting.Direction = Vector3{0.15f, -1.0f, 0.1f}.Unit();
-	const ecs::Entity lake = scene.Add(scene::WaterShape::Rectangle, {90, 12, 90});
-	auto *look = scene.Store.GetMutable<scene::WaterAppearance>(lake);
-	look->Colour = {.5f, .7f, .7f};
-	look->Turbidity = .15f;
-	scene.Store.GetMutable<scene::WaterWaves>(lake)->Model = scene::WaterWaveModel::Calm;
-	const auto shot = [&](const char *name, const Vector3 &eye, const Vector3 &at) {
-		scene.Seen.CameraFrame = core::CFrame::LookAt(eye, at);
-		scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
-		return scene.Draw(name);
-	};
-	const auto along = [&](const char *name, float depth) {
-		return shot(name, {0, -depth, 0}, {0, -depth, -10});
-	};
-	const Vector3 low{0, -3, 2}, bed{0, -12, -2};
-
-	const test::CapturedImage over = shot("deep from over it", {0, 4, 0}, {0, 0, -1});
-	const test::CapturedImage shallow = along("deep from in it", 0.6f);
-	const Mean above = MeanOf(over, .3, .3, .7, .7), within = MeanOf(shallow, .3, .52, .7, .7);
-	INFO("deep water " << above.Sum() << " bright from over it and " << within.Sum() << " in it");
-	CHECK(within.Sum() > above.Sum() * 0.6);
-	CHECK(within.Sum() < above.Sum() * 1.5);
-
-	const test::CapturedImage calm = along("calm", 4);
-	const Mean high = MeanOf(calm, .1, .4, .9, .6);
-	const Mean deep = MeanOf(along("deep", 11), .1, .3, .9, .5);
-	INFO("light at 4 m " << high.Sum() << " and at 11 m " << deep.Sum());
-	CHECK(deep.Sum() < high.Sum() * 0.85);
-	const double evenWater = Unevenness(calm, .1, .45, .9, .55);
-	const double evenBed = Unevenness(shot("calm bed", low, bed), .3, .3, .7, .7);
-
-	auto *waves = scene.Store.GetMutable<scene::WaterWaves>(lake);
-	waves->Model = scene::WaterWaveModel::Swell;
-	waves->Height = 0.3f;
-	waves->Length = 7.0f;
-	waves->Spread = 90.0f;
-	const test::CapturedImage swell = along("swell", 4);
-	const double shafts = Unevenness(swell, .1, .45, .9, .55);
-	const double lines = Unevenness(shot("swell bed", low, bed), .3, .3, .7, .7);
-	INFO("water " << evenWater << " uneven when calm and " << shafts << " under waves");
-	INFO("bed " << evenBed << " uneven when calm and " << lines << " under waves");
-	CHECK(shafts > evenWater * 2.0);
-	CHECK(lines > evenBed * 2.0);
-	// Waves move light about and make none.
-	const Mean gathered = MeanOf(swell, .1, .4, .9, .6);
-	INFO("water " << high.Sum() << " bright when calm and " << gathered.Sum() << " under waves");
-	CHECK(gathered.Sum() > high.Sum() * 0.85);
-	CHECK(gathered.Sum() < high.Sum() * 1.15);
-
-	// What lies on the water throws its shade through it.
-	scene.Rows[1].Frame.Position = {0, 0.5f, -6};
-	const Mean shaded = MeanOf(along("shaded", 4), .3, .4, .7, .6);
-	INFO("water " << gathered.Sum() << " bright in the sun and " << shaded.Sum() << " in the shade");
-	CHECK(shaded.Sum() < gathered.Sum() * 0.8);
 }

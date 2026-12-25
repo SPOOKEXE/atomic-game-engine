@@ -203,17 +203,6 @@ history. The raster and traced frames that upscale have the node. In a frame of 
 wire its `mark` to `upscale`; without it both methods blur moving water. A current's drift and the rise of a simulated body
 are in the mark alone.
 
-### Under the surface
-
-A camera below the surface sees through the body's own water. `Absorption` and `Turbidity` say how far, and `Color` what
-the haze looks like. All of it follows the body's settings, so there is nothing else to turn on.
-
-- It gets darker and bluer with depth, both the water and what stands in it. In deep water, put lights in the scene.
-- The waves gather the sun into shafts in the water and moving lines of light on the bed and on what floats. Waves of
-  the body do this, `Ripples` do not: a `Calm` body has even light.
-- Parts throw their shade through the water, as far off as the sun's shadows are drawn.
-- Shafts show best looking up toward the sun. Clear water has little haze to show them in; raise `Turbidity` a little.
-
 ### Ripples
 
 The wind draws ripples from 90 cm down to 4 cm on the water, and a current stirs up its own and carries them. They are
