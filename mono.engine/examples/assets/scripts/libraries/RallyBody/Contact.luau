@@ -25,7 +25,7 @@ local CORE, CORE_SIZE = 0.99, Vector3.new(0.9, 1.45, 0.24)
 local LEVEL = true
 -- The shade beside the car has two parts: dark close by, and faint further out, where the flank hides little of the sky.
 -- Each is how dark, 0 to 1, and in how many metres it falls to a third.
-local CLOSE, CLOSE_WIDE, FAINT, FAINT_WIDE = 0.95, 0.30, 0.36, 0.85
+local CLOSE, CLOSE_WIDE, FAINT, FAINT_WIDE = 0.96, 0.32, 0.385, 0.88
 
 -- A picture for a decal: `paint` gives a tone and how much of it covers, both 0 to 1. x runs across, -0.5 to 0.5, and y
 -- from the end that points ahead to the one behind, 0 to 1.

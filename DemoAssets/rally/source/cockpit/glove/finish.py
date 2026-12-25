@@ -102,10 +102,40 @@ for _ in range(60):
     s = 0.4 * s + 0.6 * q / np.maximum(dg, 1)
 m.vertices.foreach_set("co", s.ravel())
 m.update()
-bpy.ops.object.mode_set(mode="EDIT")
-bpy.ops.mesh.select_all(action="SELECT")
-bpy.ops.uv.smart_project(angle_limit=1.15, island_margin=0.004, area_weight=0.6)
-bpy.ops.object.mode_set(mode="OBJECT")
+faces = np.array([p.vertices[:] for p in m.polygons])
+centre = own.reshape(-1, 3)[faces].mean(1)
+
+
+def shared():
+    """How many places of the picture belong to two faces that lie apart on the glove."""
+    flat = np.empty(len(m.loops) * 2)
+    m.uv_layers.active.data.foreach_get("uv", flat)
+    corners = flat.reshape(-1, 3, 2)
+    grid = [(i / 6, j / 6) for i in range(1, 5) for j in range(1, 6 - i)]
+    spots = np.concatenate([corners[:, 0] * a + corners[:, 1] * c + corners[:, 2] * (1 - a - c) for a, c in grid])
+    face = np.tile(np.arange(len(corners)), len(grid))
+    cell = (spots * 1024).astype(int) @ [1, 1024]
+    order = np.argsort(cell, kind="stable")
+    cell, at = cell[order], centre[face[order]]
+    twice = (cell[1:] == cell[:-1]) & (np.linalg.norm(at[1:] - at[:-1], axis=1) > 0.004)
+    return len(np.unique(cell[1:][twice]))
+
+
+def unwrap(limit):
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(angle_limit=limit, island_margin=0.004, area_weight=0.6)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    return shared()
+
+
+# A wide chart has few cuts, but where fingers and thumb come close it can fold over itself, and the thumb then wears the
+# dark of a finger's inside.
+LIMITS = (1.15, 1.10, 1.05, 1.00, 0.92, 0.84)
+folded = [unwrap(limit) for limit in LIMITS]
+best = LIMITS[int(np.argmin(folded))]
+unwrap(best)
+print("shared places", dict(zip(LIMITS, folded)), "taken", best)
 b.data.vertices.foreach_set("co", own)
 b.data.update()
 m = b.data

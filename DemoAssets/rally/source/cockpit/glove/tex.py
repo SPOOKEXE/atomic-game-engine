@@ -51,7 +51,8 @@ wear(which)
 FINGERS, THUMB_LINE = shape.FINGERS, shape.THUMB
 SIDES = {"right": (1, 2), "left": (-1, 9)}
 # How much smaller the pad is, in millimetres, and where the mark stands: metres past the wrist and radians round it.
-PADS = {"right": 0.0, "left": 3.0}
+# The left hand has lost its pad: from the seat its edge cut the pad to a yellow slit.
+PADS = {"right": 0.0, "left": 60.0}
 MARKS = {"right": (0.040, -0.35), "left": (0.044, -0.75)}
 both = {name: np.load(file) for name, file in zip(SIDES, low, strict=True)}
 v, n, f, uv = (both[which][k] for k in ("v", "n", "f", "uv"))
@@ -63,10 +64,28 @@ OPEN = 0.75
 # How deep a crease the fourth channel holds, in metres; 1 is no crease.
 DEEP = 0.002
 p, q, on = raster(v, n, f, uv, 1024)
-own = scene_of(v[f])
+alone = scene_of(v[f])
 place = p + shape.SHAPE["seed"]
-ao = rays(own, p, q, 64, 0.030)
-fine = rays(own, p, q, 48, 0.007)
+ao = rays(alone, p, q, 64, 0.030)
+fine = rays(alone, p, q, 48, 0.007)
+
+
+def skin_of(points, joints):
+    """How far each point lies from the skin of these bones."""
+    return np.min([cone(points, a, b, r0, r1) for (a, r0), (b, r1) in itertools.pairwise(joints)], 0)
+
+
+def blind_ends(p, open_):
+    """1 where a finger's blunt end sees nothing but the thumb a few millimetres before it. As soon as the hand opens a little these
+    ends look at the driver, so what they would see without the thumb counts."""
+    round_rim = np.degrees(np.arctan2(-p[:, 2], p[:, 0])) % 360
+    ends = R(185, 200, round_rim) * R(275, 262, round_rim) * (np.hypot(p[:, 0], p[:, 2]) < 0.050)
+    ends = ends * (np.min([skin_of(p, joints[4:]) for joints in FINGERS], 0) < skin_of(p, THUMB_LINE[1:]))
+    return ends * R(0.80, 0.55, open_)
+
+
+blind = blind_ends(p, ao)
+ao, fine = ao + (0.80 - ao) * blind, fine + (0.90 - fine) * blind
 rel = p - W
 down = rel @ ARM
 ang = np.arctan2(rel @ FR, rel @ AC)
@@ -169,18 +188,22 @@ low_side = np.array([0.0, -0.80, 0.60])
 branch = [[0.026, 0.004, 0.062], [0.016, -0.010, 0.066], *(a + low_side * r for a, r in THUMB_LINE[1:])]
 other, along = beside(branch)
 cord, run = np.minimum(cord, other), np.where(other < cord, along, run)
-seam(cord, 0.0030, 0.40)
+# The welt and its thread are of the hide's own tone, years of dirt have seen to that: they show by the shadow beside them.
+welt = cord
+plain = tone.copy()
+seam(cord, 0.0030, 0.46)
 stitch = np.maximum(stitch, thread(cord - 0.0030, run))
 cord = np.exp(-((cord / 0.0012) ** 4))
-# The welt is of the same hide, rubbed a little paler; what is left of the thread has greyed too.
-tone = tone * (1 - cord) + cord * (0.60 - 0.22 * noise(place * 160))
-worn_thread = stitch * (0.55 + 0.45 * noise(place * 90 + 11))
-tone = tone * (1 - worn_thread) + worn_thread * 0.66
+tone = tone * (1 - cord) + cord * plain * (1.10 - 0.16 * noise(place * 160))
+worn_thread = 0.33 * stitch * (0.35 + 0.65 * noise(place * 90 + 11))
+tone = tone * (1 - worn_thread) + worn_thread * 0.60
 # The hem's edge is rubbed pale here and there.
 tone *= 1 + 0.18 * np.where(cuff, np.exp(-(((down - last + 0.002) / 0.002) ** 2)), 0) * R(0.45, 0.65, noise(place * 55 + 2))
 a = np.degrees(np.arctan2(-p[:, 2], p[:, 0])) % 360
 grip = np.hypot(p[:, 0], p[:, 2])
-tips = R(50, 135, a) * (a < 230) * (grip < 0.05) * (down < -0.01)
+# A finger's end is dark on the pad that holds the rim, and cleaner the further its skin lies off it. No line may end the dark:
+# the eye sees these ends from close by.
+tips = R(50, 135, a) * R(262, 212, a) * (0.30 + 0.70 * R(0.034, 0.022, grip)) * (grip < 0.05) * (down < -0.01)
 thumb = R(0.008, 0.018, p[:, 1]) * R(0.016, 0.026, p[:, 2]) * R(0.016, -0.020, p[:, 0]) * (down < -0.02)
 hold = R(0.026, 0.0165, grip)
 palm = R(0.1, -0.5, q[:, 0]) * R(0.012, -0.012, down) * 0.8
@@ -208,13 +231,13 @@ def sewn(d, along, off=1.7):
     """The border of a piece: a dark step on its outside and stitches on it."""
     global tone, height
     tone = tone * (1 - 0.55 * np.exp(-(((d + 0.9) / 0.9) ** 2)))
-    ink = thread((d - off) / 1000, along) * (0.6 + 0.4 * noise(place * 90 + 11))
+    ink = 0.33 * thread((d - off) / 1000, along) * (0.6 + 0.4 * noise(place * 90 + 11))
     tone = tone * (1 - ink) + ink * np.clip(tone * 1.7 + 0.05, 0, 0.75)
 
 
 s_, u_ = (p - KNUCKLES_AT) @ BACK * 1000, (p - KNUCKLES_AT) @ ALONG * 1000
 wobble = 1.2 * (noise(place * 70 + 3) - 0.5)
-height = np.zeros(len(p))
+height = -0.00085 * np.exp(-(((welt - 0.0021) / 0.0008) ** 2)) * (0.5 + 0.5 * noise(place * 110 + 3))
 # The back of the hand is knitted: ribs from the knuckles to the strap.
 knit = np.minimum.reduce([s_ - 9 - 0.004 * u_**2, 25 + u_, 46 - u_, -down * 1000 - 1.5, (p[:, 0] - 0.0262) * 1000]) + wobble
 # They run along the hand and lie side by side round it.
@@ -298,7 +321,7 @@ for joints in FINGERS:
     line = here * np.exp(-((sewn_at / 0.00065) ** 2))
     ink = here * thread(sewn_at + 0.0021, along)
     tone *= 1 - 0.50 * line
-    tone = tone * (1 - 0.55 * ink) + 0.55 * ink * np.clip(tone * 1.6 + 0.04, 0, 0.75)
+    tone = tone * (1 - 0.2 * ink) + 0.2 * ink * np.clip(tone * 1.6 + 0.04, 0, 0.75)
     height -= 0.00075 * line
     # What the seam gathers stands up in small folds beside it.
     gather = here * np.exp(-(((abs(sewn_at) - 0.0022) / 0.0018) ** 2)) * np.maximum(np.cos((along + 0.002 * wobble) * 2 * np.pi / 0.0046), 0)
@@ -310,6 +333,38 @@ for joints in FINGERS:
         knock = (best < 0.0035) * (1 - woven) * R(1.25, 0.55, off + 0.7 * (rough_ - 0.5))
         crest = (best < 0.0035) * (1 - woven) * R(0.42, 0.10, off + 0.5 * (rough_ - 0.5))
         tone *= (1 - 0.34 * knock) * (1 + 0.30 * crest)
+# The hide over the big knuckles, which the driver sees of a hand on the lever: drawn tight and slack again with every grip, so broken
+# lines lie across each, the tops are rubbed dark round a pale crest, and dirt stays in the dips from finger to finger.
+bare = R(0.018, 0.026, p[:, 0]) * (1 - woven) * R(12, 8, s_)
+roots = [((finger[0][0] - KNUCKLES_AT) @ BACK * 1000, (finger[0][0] - KNUCKLES_AT) @ ALONG * 1000) for finger in FINGERS]
+rough_ = 0.6 * noise(place * 130 + 5) + 0.4 * noise(place * 400 + 14)
+# The fifth place is the first finger's flank towards the thumb, the nearest to his eye.
+flank = (-2.0, 46.0)
+for which_, (s0, u0) in enumerate([*roots, flank]):
+    ds, du = s_ - s0, (u_ - u0) / 9
+    off = np.hypot(ds / 11, du)
+    knock = bare * R(1.30, 0.50, off + 0.9 * (rough_ - 0.5))
+    crest = bare * R(0.45, 0.10, np.hypot((ds + 1) / 11, du) + 0.6 * (rough_ - 0.5))
+    tone *= (1 - 0.30 * knock) * (1 + 0.24 * crest)
+    for row, (at, deep) in enumerate(((-9.5, 0.7), (-5.2, 1.0), (-1.6, 0.8), (3.4, 0.9), (6.8, 0.5))):
+        line_at = ds - at - 1.6 * du**2 * np.sign(at) - 2.4 * (noise(place * 95 + 3 * row + which_) - 0.5)
+        whole = R(0.30, 0.52, noise(place * 120 + 11 * row + 5 * which_)) * R(1.15, 0.65, abs(du))
+        cut = bare * deep * whole * np.exp(-((line_at / 0.62) ** 2))
+        tone *= 1 - 0.46 * cut
+        height -= 0.00070 * cut
+for (s0, u0), (s1, u1) in itertools.pairwise(roots):
+    dip = bare * np.exp(-(((u_ - (u0 + u1) / 2 - 1.2 * wobble) / 2.3) ** 2)) * R(5, -6, s_ - (s0 + s1) / 2)
+    tone *= 1 - 0.34 * dip
+    height -= 0.00050 * dip
+# The seam of the first finger's side runs on over that flank to the knitted back, and gathers the hide a little.
+sewn_at = u_ - 39.5 - 0.10 * s_ - 1.5 * wobble
+here = bare * R(-24, -18, s_)
+line = here * np.exp(-((sewn_at / 0.75) ** 2))
+ink = here * thread((sewn_at - 2.2) / 1000, s_ / 1000)
+gather = here * np.exp(-(((abs(sewn_at) - 2.6) / 2.2) ** 2)) * np.maximum(np.cos((s_ + 2 * wobble) * 2 * np.pi / 4.8), 0)
+tone *= (1 - 0.50 * line) * (1 - 0.15 * gather)
+tone = tone * (1 - 0.2 * ink) + 0.2 * ink * np.clip(tone * 1.6 + 0.04, 0, 0.75)
+height -= 0.00075 * line + 0.00024 * gather
 # A finger's end is closed with a seam on each side of its pad, and the hide is gathered a little along them.
 for joints in FINGERS:
     (tip, r), before = joints[-1], joints[-3][0]
@@ -326,11 +381,11 @@ crease = np.minimum(crease * (1 - 0.6 * woven), 0) + height
 outward = (q @ FR) * np.sin(ang) + (q @ AC) * np.cos(ang)
 inside = cuff & ((outward < -0.2) | (outward < 0.12) & (q @ ARM > 0.5) & (rad < 0.045) & (down < last - 0.006))
 # Where the fingers close round the rim no light gets between.
-tone *= 1 - 0.85 * R(0.0212, 0.0163, grip) * (down < -0.005)
+tone *= 1 - 0.30 * R(0.0225, 0.0163, grip) * (down < -0.005)
 tone = np.where(inside, tone * 0.7, tone)
 dirt = np.where(inside, 0.7, dirt)
 # Leather stays below what the shader takes for cloth, or its dirtiest places would turn into pale cloth.
-dirt = np.clip(dirt * (0.8 + 0.4 * noise(place * 300)) * (1 - 0.6 * cord), 0, 0.84 + 0.16 * woven) * (1 - on_pad)
+dirt = np.clip(dirt * (0.8 + 0.4 * noise(place * 300)) * (1 - 0.15 * cord), 0, 0.84 + 0.16 * woven) * (1 - on_pad)
 tone = np.clip(tone, 0, 1)
 paint(
     f"{out}/glove-cloth-{which}.png",
@@ -359,7 +414,12 @@ for name, (side, first) in SIDES.items():
 scene = scene_of(np.concatenate(solid))
 p, q, on = raster(v, n, f, uv, 512)
 side, slot = SIDES[which]
-paint_light(f"{out}/glove-light-{which}.png", scene, *placed(p, q, side, slot), on)
+x, m = placed(p, q, side, slot)
+# How deep the skin lies in the pad that is pressed on the rim, and the blind ends as if they did. It sees no window here, but the hand rolls on the rim as it drives,
+# and then the pads of the fingers look out beside it.
+sunk = np.maximum(0.0200 - np.hypot(p[:, 0], p[:, 2]), 0.004 * (blind_ends(p, rays(alone, p, q, 64, 0.030)) - 0.10))
+print(which, "share of the skin on the rim", (sunk > 0).mean().round(3))
+paint_light(f"{out}/glove-light-{which}.png", scene, x, m, on, sunk)
 
 # ---- the meshes: a vertex for every place in the pictures
 flat, places = f.reshape(-1), uv.reshape(-1, 2)
@@ -381,6 +441,8 @@ BONES = [
     ("Knuckles", 0, KNUCKLES),
     ("Outer", 3, OUTER),
     ("Thumb", 0, THUMB),
+    ("Index", 0, KNUCKLES),
+    ("IndexOuter", 6, OUTER),
 ]
 down = (v - W) @ ARM
 joints, weights = bent(R(-0.012, 0.045, down), 0, 1, 2)
@@ -394,7 +456,15 @@ thumb = (thumb < np.maximum(others, APART - thumb)) * hand
 finger = R(0.060, 0.050, np.hypot(v[:, 0], v[:, 2])) * hand * (1 - thumb)
 near, far = R(0.1, 0.8, around) * finger, R(1.3, 1.9, around) * finger
 root = R(0, 0.022, (v - THUMB) @ [-0.90, 0.30, -0.31]) * thumb
-for on, first, last, share in ((near > 0, 0, 3, near), (far > 0, 3, 4, far), (root > 0, 0, 5, root)):
+# The first finger has bones of its own, for it lies on the rim and along the paddle in its own ways.
+own = min_over(FINGERS[0][1:]) < np.min([min_over(one[1:]) for one in FINGERS[1:]], 0)
+for on, first, last, share in (
+    ((near > 0) & ~own, 0, 3, near),
+    ((far > 0) & ~own, 3, 4, far),
+    ((near > 0) & own, 0, 6, near),
+    ((far > 0) & own, 6, 7, far),
+    (root > 0, 0, 5, root),
+):
     joints[on], weights[on] = [first, last], np.stack([1 - share, share], 1)[on]
 middle = (v.max(0) + v.min(0)) / 2
 write(f"{out}/glove-{which}.glb", v, n, uv, f, side, middle, BONES, joints, weights)

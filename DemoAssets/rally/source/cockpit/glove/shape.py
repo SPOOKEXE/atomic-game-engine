@@ -43,16 +43,17 @@ def around(deg, reach, y):
 
 # How each hand holds the rim; no two do it alike. A finger is (where along the rim its knuckle stands, girth, how far it spreads from
 # its neighbours, how far round the two joints and the tip lie in degrees, how far the joints stand off the rim in shares of the
-# girth, how far the tip leans along the rim): three straight bones with a corner between them. The right hand lies on the rim, its
-# fingers side by side and the thumb up along it. The left one hangs on it: the first finger is stretched along the rim, the others
-# are spread, and the thumb is hooked round.
+# girth, how far the tip leans along the rim): three straight bones with a corner between them. The fingers come round to the
+# inside of the wheel and on towards the driver, so that from the seat the last joint lies across the rim. If they end before that he
+# looks at the round tips, a string of beads; if they end behind the rim, at a mitten. The right thumb lies up along the rim, the left
+# one is hooked round it.
 GRIPS = {
     "right": dict(
         fingers=(
-            (0.0335, 0.0108, 0.0050, 68, 138, 206, 1.30, 1.22, -0.0050),
-            (0.0112, 0.0110, 0.0010, 74, 150, 228, 1.34, 1.26, -0.0036),
-            (-0.0108, 0.0106, -0.0006, 70, 145, 221, 1.40, 1.28, 0.0006),
-            (-0.0312, 0.0094, -0.0010, 78, 152, 214, 1.40, 1.26, 0.0060),
+            (0.0325, 0.0112, 0.0030, 66, 142, 218, 1.30, 1.16, -0.0044),
+            (0.0112, 0.0116, 0.0006, 73, 152, 246, 1.34, 1.20, -0.0020),
+            (-0.0104, 0.0113, -0.0004, 69, 146, 237, 1.38, 1.24, 0.0022),
+            (-0.0304, 0.0101, -0.0006, 76, 150, 226, 1.38, 1.22, 0.0056),
         ),
         thumb=(
             ((0.0150, -0.0040, 0.0500), 0.0185),
@@ -64,10 +65,10 @@ GRIPS = {
     ),
     "left": dict(
         fingers=(
-            (0.0370, 0.0108, 0.0150, 62, 122, 166, 1.45, 1.14, 0.0020),
-            (0.0122, 0.0110, 0.0026, 76, 154, 234, 1.34, 1.26, -0.0050),
-            (-0.0112, 0.0106, -0.0008, 70, 140, 212, 1.46, 1.30, -0.0024),
-            (-0.0338, 0.0094, -0.0050, 64, 130, 192, 1.56, 1.34, 0.0010),
+            (0.0350, 0.0112, 0.0090, 62, 130, 196, 1.40, 1.16, -0.0010),
+            (0.0120, 0.0116, 0.0016, 74, 150, 240, 1.34, 1.20, -0.0040),
+            (-0.0104, 0.0113, -0.0006, 70, 144, 249, 1.40, 1.24, -0.0006),
+            (-0.0318, 0.0101, -0.0030, 66, 138, 222, 1.46, 1.28, 0.0040),
         ),
         thumb=(
             ((0.0150, -0.0020, 0.0500), 0.0185),
@@ -88,7 +89,7 @@ def bones(hand):
             around(3 + 2 * f, (0.0396, 0.0408, 0.0400, 0.0388)[f], y),
             around(first, RIM + r * high, y + out * 0.9),
             around(second, RIM + r * low, y + out * 0.8 + lean * 0.4),
-            around(tip, RIM + r * 0.80, y + out * 0.4 + lean),
+            around(tip, RIM + r * 0.62, y + out * 0.4 + lean),
         ]
         fingers.append(
             [
@@ -97,9 +98,9 @@ def bones(hand):
                 (at[1], r * 1.08),
                 (0.5 * at[1] + 0.5 * at[2], r * 0.93),
                 (at[2], r * 1.02),
-                # The ends are cut wide and blunt, and lie against each other.
+                # The last joint is pressed on the rim, side against side, and its end sinks into the leather: no round tip looks up.
                 (0.45 * at[2] + 0.55 * at[3], r * 1.02),
-                (at[3], r * 0.93),
+                (at[3], r * 0.80),
             ]
         )
     return fingers, [(V(*p), r) for p, r in GRIPS[hand]["thumb"]]
@@ -287,7 +288,28 @@ def folds(P):
     x, off = (P - THUMB[2][0]) @ way * 1000, np.linalg.norm(P - THUMB[2][0], axis=-1)
     # The thumb's folds are few and uneven, or it reads as a hose.
     h = h + (0.34 + 0.30 * wander(P + 0.6, 0.010)) * np.cos((x + 1.1 * drift) * 0.80) * np.exp(-((x / 6.0) ** 2)) * soft(0.021, 0.013, off)
-    return (h + 1.1 * strap) / 1000
+    return (h + 1.1 * strap + loose(P, down_)) / 1000
+
+
+def loose(P, down):
+    """The hide is a size too large: big soft folds before the strap and round the thumb's root, and no edge runs even. Millimetres."""
+
+    def slack(axis, stretch, size, seed):
+        # Broad backs that run across `axis`, with narrow valleys between them.
+        Q = P + seed
+        Q = Q + ((Q @ axis) * (stretch - 1))[..., None] * axis
+        return 1 - 2.2 * np.exp(-((wander(Q, size) / 0.24) ** 2))
+
+    off_rim = soft(0.0175, 0.0270, np.hypot(P[..., 0], P[..., 2]))
+    wrist = soft(-50, -24, down) * soft(0, -7, down)
+    root, on = THUMB[1][0], THUMB[2][0] - THUMB[0][0]
+    ball = soft(0.036, 0.014, np.linalg.norm(P - 0.6 * root - 0.4 * WRIST, axis=-1)) * soft(2, -8, down)
+    back = soft(8, -10, down) * soft(-0.012, 0.012, (P - KNUCKLES) @ BACK)
+    return off_rim * (
+        1.45 * wrist * slack(ARM, 2.0, 0.034, 0.2)
+        + 1.15 * ball * slack(on / np.linalg.norm(on), 2.2, 0.030, 0.7)
+        + 1.30 * back * wander(P + 1.1, 0.026)
+    )
 
 
 def creases(P):
@@ -311,10 +333,11 @@ def creases(P):
     lines(ARM * 0.86 + ACROSS * 0.5, 3.4, 0.026, 0.068, 0.00066, soft(0.020, 0.040, down) * soft(0.105, 0.080, down))
     lines(way, 3.6, 0.015, 0.110, 0.00076, soft(0.034, 0.018, np.linalg.norm(P - root, axis=-1)))
     lines(BACK, 3.2, 0.017, 0.085, 0.00048, soft(-0.010, -0.030, down))
-    # The hide of the thumb is pushed together over its joint, and drawn into fine lines from there to the palm's edge.
+    # The hide of the thumb is pushed together over its joint into a few lines. Many and fine ones break into streaks as the hand
+    # flies to the lever.
     joint = THUMB[2][0]
     bend = (THUMB[4][0] - THUMB[1][0]) / np.linalg.norm(THUMB[4][0] - THUMB[1][0])
-    lines(bend, 4.2, 0.012, 0.120, 0.00080, soft(0.024, 0.012, np.linalg.norm(P - joint, axis=-1)))
+    lines(bend, 2.5, 0.016, 0.115, 0.00060, soft(0.024, 0.012, np.linalg.norm(P - joint, axis=-1)))
     return out
 
 
@@ -348,8 +371,8 @@ def field(P):
             else:
                 far = add(far, e, 0.0035)
         one = melt(near, np.maximum(far, APART - palm), 0.0035)
-        # Over the knuckles the hide spans from finger to finger, further out they only touch each other.
-        hand = melt(hand, one, 0.0014 + 0.0040 * soft(0.004, 0.026, P[..., 0]))
+        # Over the knuckles the hide spans from finger to finger, further out they only touch, with a sharp line between them.
+        hand = melt(hand, one, 0.0022 + 0.0034 * soft(0.004, 0.026, P[..., 0]))
     down = (P - WRIST) @ ARM
     x, z = (P - WRIST) @ ACROSS, (P - WRIST) @ FRONT
     s = np.clip((down - 0.004) / (END - 0.002), 0, 1)

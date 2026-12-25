@@ -8,8 +8,8 @@
 local Pace = {}
 
 -- Microseconds of our work in one frame. The engine takes its own part of the frame on top. The costs that callers give are
--- as measured on the machine it was made on, so one that is half as fast still shows some fifteen pictures a second.
-local FRAME = 27000
+-- as measured on the machine it was made on, so one that is half as fast still shows some twenty pictures a second.
+local FRAME = 18000
 local spent = 0
 
 -- For a piece of work that takes about so many microseconds: waits for the next frame if this one has no room for it.

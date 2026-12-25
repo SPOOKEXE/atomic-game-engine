@@ -26,7 +26,7 @@ type Kind = { Shader: string, Middle: { Vector3 }, Joints: { { any } } }
 local WRIST = Vector3.new(0.033, -0.031, 0.072)
 local GLOVE: Kind = {
 	Shader = "RallyGlove",
-	Middle = { Vector3.new(0.033330, -0.023681, 0.054443), Vector3.new(0.031675, -0.028574, 0.053971) },
+	Middle = { Vector3.new(0.032741, -0.023630, 0.053877), Vector3.new(0.031851, -0.031998, 0.053400) },
 	Joints = {
 		{ "Hand", 0, WRIST },
 		{ "Half", 1, WRIST },
@@ -34,6 +34,8 @@ local GLOVE: Kind = {
 		{ "Knuckles", 1, Vector3.new(0.034, 0, -0.005) },
 		{ "Outer", 4, Vector3.new(0.001, 0, -0.037) },
 		{ "Thumb", 1, Vector3.new(0.012, 0.004, 0.046) },
+		{ "Index", 1, Vector3.new(0.034, 0, -0.005) },
+		{ "IndexOuter", 7, Vector3.new(0.001, 0, -0.037) },
 	},
 }
 local ELBOW_AT = Vector3.new(0, 0, -0.285)
@@ -42,7 +44,7 @@ local SLEEVE: Kind = {
 	Middle = { Vector3.new(-0.001660, 0.073772, -0.162624), Vector3.new(-0.001489, 0.075107, -0.169200) },
 	Joints = { { "Upper", 0, ELBOW_AT }, { "Half", 1, ELBOW_AT }, { "Fore", 1, ELBOW_AT } },
 }
-local HALF, LOWER, KNUCKLES, OUTER, THUMB = 2, 3, 4, 5, 6
+local HALF, LOWER, KNUCKLES, OUTER, THUMB, INDEX, INDEX_OUTER = 2, 3, 4, 5, 6, 7, 8
 
 type Piece = {
 	Mesh: string,
@@ -60,9 +62,15 @@ type Piece = {
 type Fields = { Pieces: { Piece }, Ready: boolean }
 export type Worn = typeof(setmetatable({} :: Fields, Worn))
 
--- How a thumb lies when its hand is so far open and tucked.
-local function Thumb(side: number, open: number, tuck: number): CFrame
-	return CFrame.Angles(0, side * (0.7 * math.max(open, 0) - 0.12 * tuck), 0) * CFrame.Angles(0, 0, side * -0.30 * tuck)
+-- From up along the rim, as the glove is made, to beside the bent first finger, as it lies in a hand that holds nothing: the axis
+-- in a right hand and radians.
+local BESIDE, BESIDE_BY = Vector3.new(-0.288, 0.888, -0.358):Cross(Vector3.new(0, 0.649, -0.761)).Unit, 0.56
+
+-- How a thumb lies when its hand is so far open and tucked, turned by `lies` along the rim, and `loose`, 0 to 1, off the rim.
+local function Thumb(side: number, grip: Driver.Grip): CFrame
+	local open, tuck, loose = grip.Open, grip.Tuck, grip.Loose
+	local own = CFrame.Angles(0, side * (0.7 * math.max(open, 0) * (1 - loose) - 0.12 * tuck), 0) * CFrame.Angles(0, 0, side * (-0.30 * tuck + grip.Thumb))
+	return own * CFrame.fromAxisAngle(BESIDE * Vector3.new(1, side, side), BESIDE_BY * loose)
 end
 
 function Worn.new(parent: Instance, settle: (part: BasePart, name: string) -> ()): Worn
@@ -148,6 +156,11 @@ function Worn.Arrive(self: Worn): boolean
 	return true
 end
 
+-- Where the engine draws the car in this frame, between two ticks.
+function Worn.Car(self: Worn): CFrame
+	return self.Pieces[1].Part:GetRenderCFrame() * Worn.Stand:Inverse()
+end
+
 -- One drawn frame: bends the pieces to where the bones are, given in the car's frame, and the fingers as each grip says, the
 -- right one first.
 function Worn.Pose(self: Worn, frames: { [number]: CFrame }, grips: { Driver.Grip })
@@ -165,7 +178,9 @@ function Worn.Pose(self: Worn, frames: { [number]: CFrame }, grips: { Driver.Gri
 			local grip = grips[if side > 0 then 1 else 2]
 			piece.Bones[KNUCKLES].Transform = CFrame.Angles(0, side * -0.8 * grip.Open, 0)
 			piece.Bones[OUTER].Transform = CFrame.Angles(0, side * -1.1 * grip.Open, 0)
-			piece.Bones[THUMB].Transform = Thumb(side, grip.Open, grip.Tuck)
+			piece.Bones[THUMB].Transform = Thumb(side, grip)
+			piece.Bones[INDEX].Transform = CFrame.Angles(0, side * -0.8 * grip.Index, 0)
+			piece.Bones[INDEX_OUTER].Transform = CFrame.Angles(0, side * -1.1 * grip.Index, 0)
 		end
 	end
 end

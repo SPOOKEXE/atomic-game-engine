@@ -54,6 +54,20 @@ const vec3 GLEAM = vec3(0.20, 0.21, 0.215);
 const float APART = 0.15, LANES = 6.0, STRUNG = 0.42, FLIES = 0.16;
 const vec3 DROP = vec3(0.37, 0.39, 0.40);
 const vec4 FLOWN = vec4(0.10, 0.35, 0.9, 2.2);
+// Between the tyre and the mist the water is torn sheets and strings, that hide in part what is behind them. They hang on two slopes that
+// climb from the tyre's foot: how high each begins and how much it climbs a metre. Metres behind the tyre in which they come, thin out and
+// are gone, metres along and across of a sheet, a shred and a string, and how much a whole sheet and a string cover.
+const vec2 SLOPES[2] = vec2[](vec2(0.05, 0.07), vec2(0.09, 0.20));
+const vec4 TEARS = vec4(0.20, 0.60, 1.3, 2.8);
+const vec2 RAG = vec2(0.42, 0.080), SHRED = vec2(0.17, 0.030), STRING = vec2(0.85, 0.026);
+const float SHEET_COVER = 0.62, STRING_COVER = 0.45;
+// The rims crumble into drops: how deep the grain bites, and how soft an edge is left. Cut clean they look like paper.
+const float CRUMBLES = 0.32, SOFTLY = 0.25;
+// Radians that a shred must be broad to the eye to be drawn by itself: from where it begins to show to where it is whole.
+const vec2 BROAD = vec2(0.0024, 0.0044);
+// The light of it where a fold turns from the sky and where it meets it, and how unequal the two tyres throw it from moment to moment.
+const vec3 FOLD = vec3(0.190, 0.203, 0.209), CREST = vec3(0.330, 0.348, 0.356);
+const vec2 UNEQUAL = vec2(0.45, 1.45);
 // How much higher the water stands further back, where it no longer hides the tyre's foot.
 const float TOWERS = 1.35;
 // No two tyres run through the same water. Each plume swells and thins along its own way, between these and every so many metres, and
@@ -64,7 +78,7 @@ const vec2 STANDS = vec2(0.75, 1.30), PARTS = vec2(0.2, 2.2);
 // Many soft clouds one behind the other add up to an even haze. So their sum is drawn out by the speed into long torn streaks: metres
 // along the flight and across it, how much hangs in a thin one and in a thick one, how high over the road they are told apart, and from
 // where to where behind the axle they come in. Rounder or deeper than this they read as separate puffs.
-const vec2 STREAK = vec2(2.0, 0.17), HOLDS = vec2(0.75, 1.25), COMES = vec2(0.8, 2.2);
+const vec2 STREAK = vec2(2.0, 0.17), HOLDS = vec2(0.58, 1.18), COMES = vec2(0.8, 2.2);
 const float AT = 0.28;
 // The most that what lies behind is blurred, in pixels.
 const float BLURS = 2.6;
@@ -126,6 +140,9 @@ vec3 from, way;
 float ends;
 // What was met so far: how much it dims, and the same times its light.
 float met = 0.0, light = 0.0, bright = 0.0, drops = 0.0;
+// How much the torn water covers, and its light times that.
+float torn_ = 0.0;
+vec3 shown = vec3(0.0);
 // The tyre whose plume is met just now: how far downstream it stands, how far to the left, and its own side. None for the wake.
 vec3 thrower = vec3(0.0);
 // How far the wheels slant to the water's way, to the left, and how high the plumes climb now.
@@ -215,6 +232,42 @@ void Strings(vec3 tyre, float own) {
 	drops = max(drops, (1.0 - smoothstep(0.35, 1.0, length(away))) * edge * smoothstep(FLOWN.x, FLOWN.y, gone) * (1.0 - smoothstep(FLOWN.z, FLOWN.w, gone)) * (0.25 + 0.75 * a * a) * min(1.6 * tyre.z, 1.0));
 }
 
+// One slope of torn water behind a tyre.
+void Tear(vec3 tyre, float own, vec2 slope, float seed) {
+	float steep = way.y - slope.y * way.x;
+	if (steep > -0.05) return;
+	float reach = (slope.x + slope.y * (from.x - tyre.x) - from.y) / steep;
+	if (reach > ends || reach < CLEAR.y) return;
+	vec3 at = from + way * reach;
+	float gone = at.x - tyre.x;
+	if (gone < TEARS.x || gone > TEARS.w) return;
+	float off = at.z - tyre.y - Beside(gone, own), aside = abs(off) / (0.11 + 0.15 * gone);
+	if (aside > 1.25) return;
+	// Told in shares of the plume's width, so that the strings fan out with it, and bent, or they would lie like the teeth of a comb.
+	vec2 p = vec2(at.x - 1.4 * axle.w, off / (0.6 + 0.35 * gone));
+	float bend = Noise(p * vec2(1.7, 5.0) + seed);
+	p += vec2(0.25, 0.09) * bend;
+	float rag = Noise(p / RAG + seed + 11.0), shred = Noise(p / SHRED + seed + 23.0), string = Noise(p / STRING + seed + 37.0);
+	// Seen from the side the streaks lie flat, and one thinner than a pixel would break into a dotted row: such fine ones run together.
+	float across = abs(way.z) / max(length(way.xz), 1e-4), far_ = reach * length(way);
+	float fine = smoothstep(BROAD.x, BROAD.y, SHRED.y * (0.6 + 0.35 * gone) * mix(1.0, abs(steep) / length(way), across) / far_);
+	shred = mix(0.48, shred, fine);
+	float thins = smoothstep(TEARS.y, TEARS.w, gone), much = mix(UNEQUAL.x, UNEQUAL.y, Noise(vec2(0.35 * axle.w, seed + 53.0)));
+	float from_ = mix(0.46, 0.76, thins) + 0.10 * aside * aside - 0.13 * (much - 1.0), body = 0.58 * rag + 0.42 * shred;
+	vec2 speck = vec2(p.x, off + 0.3 * p.x) / GRAIN;
+	float bites = fine * (1.0 - 0.8 * smoothstep(0.35, 0.80, aside));
+	body += CRUMBLES * (1.0 - 0.7 * thins) * bites * (Noise(vec2(speck.x + 0.45 * speck.y, speck.y - 0.30 * speck.x) + 4.0 * rag) - 0.5);
+	float sheet = smoothstep(from_, from_ + SOFTLY * (1.6 - 0.6 * bites), body);
+	// Long and thin, each with its own ends: lines of one height of a swell would close to rings.
+	float strung = smoothstep(0.62, 0.90, string) * smoothstep(0.45, 1.0, gone) * (1.0 - smoothstep(0.50, 0.95, aside)) * fine;
+	float covers = max(SHEET_COVER * sheet, STRING_COVER * strung * min(much, 1.0) * (1.0 - 0.5 * thins));
+	covers *= smoothstep(TEARS.x, TEARS.y, gone) * (1.0 - smoothstep(TEARS.z, TEARS.w, gone)) * (1.0 - smoothstep(0.55, 1.25, aside)) * min(1.5 * tyre.z, 1.0);
+	// A rag is lighter at its crest and along its torn rim.
+	float crest = clamp(0.15 + 0.9 * (shred - 0.2) + 1.6 * sheet * (1.0 - sheet) + 0.35 * strung, 0.0, 1.0);
+	shown = shown * (1.0 - covers) + mix(FOLD, CREST, crest) * covers;
+	torn_ += covers * (1.0 - torn_);
+}
+
 // `tyre` is how far downstream it stands, how far to the left, and how much it throws.
 void Stream(vec3 tyre, float own, int clouds) {
 	if (tyre.z < 0.01) return;
@@ -222,6 +275,7 @@ void Stream(vec3 tyre, float own, int clouds) {
 	float now = 0.16 * axle.w, stands = mix(STANDS.x, STANDS.y, Noise(vec2(now, 211.0 + 7.0 * own)));
 	parts = mix(PARTS.x, PARTS.y, Noise(vec2(now, 251.0 + 7.0 * own)));
 	Strings(tyre, own);
+	if (clouds == STREAM) for (int k = 0; k < 2; ++k) Tear(tyre, own, SLOPES[k], 400.0 + 61.0 * float(k) + 29.0 * own);
 	for (int k = 0; k < clouds; ++k) {
 		float down = DOWN[k], s = tyre.x + down;
 		float fed = k > 2 ? fast : 0.0, high = climb * (1.0 + RISES * fed) * (k > 3 ? stands * TOWERS : k > 2 ? stands : 1.0);
@@ -257,7 +311,7 @@ vec4 Pass(PassInput i) {
 		float s = tail.x + WAKE_DOWN[k], high = rear.z * (1.0 + RISES * fast) * (k > 0 ? TOWERS : 1.0);
 		Meet(vec3(s, WAKE_HIGH[k] * high, tail.y + 0.5 * eye.w * s * s), WAKE_HALF[k] * vec3(1.0, high, 1.0), WAKE_DIMS[k] * tail.z * THICK * (1.0 + HEAPS * fast));
 	}
-	if (met < 0.004 && drops < 0.02) return vec4(0.0);
+	if (met < 0.004 && drops < 0.02 && torn_ < 0.02) return vec4(0.0);
 	met = max(met, 1e-4);
 
 	vec3 in_ = from + way * min(ends, way.y < -0.01 ? (AT - from.y) / way.y : ends);
@@ -278,10 +332,10 @@ vec4 Pass(PassInput i) {
 	if (blur > 0.3) {
 		vec2 a = vec2(0.92, 0.38) * blur * lighting.Target.zw, b = vec2(-0.38, 0.92) * blur * lighting.Target.zw;
 		behind = 0.2 * behind + 0.2 * (Colour(i.UV + a).rgb + Colour(i.UV - a).rgb + Colour(i.UV + b).rgb + Colour(i.UV - b).rgb);
-		return vec4(mix(mix(behind, mist, covers), DROP, drops), 1.0);
+		return vec4(mix(mix(behind, mist, covers) * (1.0 - torn_) + shown, DROP, drops), 1.0);
 	}
-	float both = 1.0 - (1.0 - covers) * (1.0 - drops);
-	return vec4(mix(mist * covers, DROP, drops) / max(both, 1e-4), both);
+	float both = 1.0 - (1.0 - covers) * (1.0 - torn_) * (1.0 - drops);
+	return vec4(mix(mist * covers * (1.0 - torn_) + shown, DROP, drops) / max(both, 1e-4), both);
 }
 ]]
 

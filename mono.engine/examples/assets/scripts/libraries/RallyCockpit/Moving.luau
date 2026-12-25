@@ -42,36 +42,69 @@ end
 -- How far up the handbrake lever its grip's middle is.
 local GRIP = 0.420
 
+-- Metres from the shaft to the arm's hinge, and how far that stands aside of the blade's line (as in
+-- RallyWeather/GlassWater): seen from the seat the arm runs beside the blade with light between
+-- them until the hook takes it, as on a real car, and does not melt into one stick with it.
+local HINGE, BESIDE = 0.105, 0.044
+
 local function Wiper(builder: Builder.Builder)
 	builder.Joint = Slots.Wiper
 	builder.Material = K.Wiper
 	local z = -0.024
-	-- Arm: a cast root over the shaft, a flat sprung arm, a clip.
-	builder:Turn(CFrame.new(0, 0, z - 0.012) * CFrame.Angles(math.rad(90), 0, 0), { Vector2.new(0.016, 0), Vector2.new(0.016, 0.018), Vector2.new(0.012, 0.024), Vector2.new(0.0001, 0.025) }, 18)
 	local middle, long = (inner + outer) / 2, outer - inner
-	builder:Tube({ V(0, 0, z - 0.004), V(0.05, 0, z - 0.009), V(inner, 0, z - 0.012), V(middle, 0, z - 0.010) }, 0.0045, 10, {
-		Flat = 1.7,
+	-- A cast head over the shaft with its nut, as thick as a thumb, that tapers to the hinge.
+	builder:Turn(CFrame.new(0, 0, z - 0.012) * CFrame.Angles(math.rad(90), 0, 0), { Vector2.new(0.019, 0), Vector2.new(0.019, 0.016), Vector2.new(0.013, 0.023), Vector2.new(0.0085, 0.024), Vector2.new(0.0085, 0.030), Vector2.new(0.0001, 0.031) }, 18)
+	builder:Tube({ V(0.004, 0, z - 0.008), V(0.045, -BESIDE * 0.55, z - 0.013), V(HINGE, -BESIDE, z - 0.016) }, 0.0088, 12, {
+		Flat = 1.35,
 		Side = Vector3.yAxis,
 		Caps = true,
 		Radius = function(share)
-			return 0.95 - 0.45 * share
+			return 1.25 - 0.35 * share
 		end,
 	})
-	builder:Box(CFrame.new(middle, 0, z - 0.008), V(0.040, 0.0085, 0.012), 0.002, 1)
-	-- Blade: a bent carrier with claws over the rubber, close under the arm.
-	local carrier: Builder.Path = {}
-	for step = 0, 16 do
-		local share = step / 16
-		table.insert(carrier, V(inner + long * share, 0, z + 0.004 - 0.010 * math.sin(share * math.pi)))
+	-- The hinge: two cheeks on a pin, and the spring that presses the arm on the glass between them.
+	for _, side in { -1, 1 } do
+		builder:Box(CFrame.new(HINGE + 0.004, -BESIDE + side * 0.0085, z - 0.016), V(0.034, 0.0028, 0.017), 0.001, 1)
 	end
-	builder:Tube(carrier, 0.0025, 8, { Flat = 1.5, Side = Vector3.yAxis, Caps = true })
-	for _, share in { 0.04, 0.24, 0.44, 0.56, 0.76, 0.96 } do
-		builder:Box(CFrame.new(inner + long * share, 0, z + 0.008), V(0.010, 0.0065, 0.010), 0.0015, 1)
+	builder:Tube({ V(HINGE + 0.010, -BESIDE - 0.013, z - 0.016), V(HINGE + 0.010, -BESIDE + 0.013, z - 0.016) }, 0.0036, 10, { Caps = true })
+	builder:Tube({ V(HINGE + 0.012, -BESIDE, z - 0.013), V(HINGE + 0.075, -BESIDE * 0.84, z - 0.014) }, 0.0042, 10, {
+		Caps = true,
+		Bumps = function(share)
+			return 0.0009 * math.sin(share * 95)
+		end,
+	})
+	-- The pressed arm beyond it, wide and flat, narrow at the hook that bends over to the blade's middle.
+	builder:Tube({
+		V(HINGE + 0.006, -BESIDE, z - 0.020), V(HINGE + 0.090, -BESIDE * 0.80, z - 0.021), V(middle - 0.095, -BESIDE * 0.42, z - 0.018), V(middle - 0.035, -BESIDE * 0.18, z - 0.016), V(middle - 0.010, -BESIDE * 0.05, z - 0.014), V(middle, 0, z - 0.012),
+	}, 0.0050, 10, {
+		Flat = 1.5,
+		Side = Vector3.yAxis,
+		Caps = true,
+		Radius = function(share)
+			return 1.25 - 0.55 * share
+		end,
+	})
+	builder:Box(CFrame.new(middle, 0, z - 0.007), V(0.046, 0.0125, 0.013), 0.002, 1)
+	-- The blade: a bridge from its middle, two short yokes under the bridge's ends, and claws that hold the rubber.
+	local function Bow(from: number, to: number, foot: number, rise: number, thick: number)
+		local path: Builder.Path = {}
+		for step = 0, 10 do
+			local share = step / 10
+			table.insert(path, V(from + (to - from) * share, 0, z + foot - rise * math.sin(share * math.pi) ^ 0.7))
+		end
+		builder:Tube(path, thick, 8, { Flat = 1.6, Side = Vector3.yAxis, Caps = true })
 	end
-	-- A web closes the blade, or the gaps between its claws break up into dots as it swings.
-	builder:Box(CFrame.new(middle, 0, z + 0.007), V(long - 0.01, 0.0026, 0.008), 0.0008, 1)
+	Bow(inner + long * 0.20, inner + long * 0.80, -0.001, 0.010, 0.0032)
+	Bow(inner + long * 0.03, inner + long * 0.37, 0.006, 0.007, 0.0026)
+	Bow(inner + long * 0.63, inner + long * 0.97, 0.006, 0.007, 0.0026)
+	for _, share in { 0.03, 0.37, 0.63, 0.97 } do
+		builder:Box(CFrame.new(inner + long * share, 0, z + 0.009), V(0.012, 0.0085, 0.010), 0.0015, 1)
+	end
+	-- The steel strip the claws hold, and the rubber: a back as wide as the strip and a thin lip on the glass.
+	builder:Box(CFrame.new(middle, 0, z + 0.009), V(long - 0.004, 0.0062, 0.0040), 0.0008, 1)
 	builder.Material = K.Rubber
-	builder:Box(CFrame.new(middle, 0, z + 0.014), V(long, 0.0042, 0.010), 0.0012, 1)
+	builder:Box(CFrame.new(middle, 0, z + 0.013), V(long, 0.0050, 0.0040), 0.0008, 1)
+	builder:Box(CFrame.new(middle, 0, z + 0.0175), V(long, 0.0018, 0.0060), 0.0004, 1)
 end
 
 local function Levers(builder: Builder.Builder)

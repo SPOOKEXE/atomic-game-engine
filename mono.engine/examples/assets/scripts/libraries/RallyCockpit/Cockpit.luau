@@ -17,6 +17,7 @@ local Mirror = require(script.Parent.Mirror)
 local Moving = require(script.Parent.Moving)
 local Shaders = require(script.Parent.Shaders)
 local Slots = require(script.Parent.Slots)
+local Smear = require(script.Parent.Smear)
 local Worn = require(script.Parent.Worn)
 local Ask = require(script.Parent.Parent.RallyShared.Ask)
 local Pace = require(script.Parent.Parent.RallyShared.Pace)
@@ -57,6 +58,7 @@ type Fields = {
 	Pieces: { Piece },
 	Worn: Worn.Worn,
 	Mirror: Mirror.Mirror,
+	Smear: Smear.Smear,
 	Parts: { Instance }, -- the cabin, the figures, the door mirror's glass, then the pieces, then what comes from Blender
 	Places: { CFrame },
 	Screen: Material,
@@ -150,6 +152,9 @@ local function Tuck(bone: number): number
 	return 0.018
 end
 
+-- The middle of a closed hand, from the rim it holds.
+local PALM = Vector3.new(0.018, 0, 0.012)
+
 -- Whether a part shows in a view. In the seat it is his own eye that looks: all of him is there but the head, for he can look
 -- down at himself and over his shoulder. There the glass draws its own wiper, with exact edges at the picture's full size,
 -- which a drawn mesh that swings before a moving world does not get. From behind the car his hands are less than a pixel or
@@ -184,6 +189,7 @@ end
 function Cockpit.Warm(parent: Instance)
 	Shaders.Install()
 	Mirror.Install()
+	Smear.Install()
 	for _, shader in { "RallyCabin", "RallyGlove", "RallySleeve", "RallyMirror" } do
 		Ask(parent, shader)
 	end
@@ -284,6 +290,7 @@ function Cockpit.new(parent: Instance): Cockpit
 		Pieces = pieces,
 		Worn = worn,
 		Mirror = mirror,
+		Smear = Smear.new(),
 		Figures = figures,
 		Parts = { cabin, figures, mirror.Part },
 		Places = {},
@@ -450,6 +457,7 @@ function Cockpit.Draw(self: Cockpit, _state: Types.CarState, dt: number)
 	self.Pulled += (pulled - self.Pulled) * (1 - math.exp(-dt / LEVER))
 	self.Brake += (self.Pulled - self.Brake) * (1 - math.exp(-dt / LEVER))
 	if not Shows(self.View, Slots.Root) then
+		self.Smear:Off()
 		return
 	end
 	local frames = self.Frames
@@ -464,6 +472,11 @@ function Cockpit.Draw(self: Cockpit, _state: Types.CarState, dt: number)
 	end
 	if self.View == "Cockpit" and self.Worn.Ready then
 		self.Worn:Pose(frames, self.Driver.Grips)
+		local lever, palm, fore = self.Driver.Grips[1].Lever, frames[Slots.HandRight], frames[Slots.ForeRight]
+		local car = self.Worn:Car()
+		self.Smear:Draw(car, lever > 0.005 and lever < 0.995, palm:PointToWorldSpace(PALM), palm:PointToWorldSpace(Hand.Wrist), fore.Position, dt)
+	else
+		self.Smear:Off()
 	end
 	self.Mirror:Draw(self.Sky, self.Clock, rattle, dt)
 end

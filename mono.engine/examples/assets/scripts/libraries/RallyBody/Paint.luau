@@ -58,6 +58,10 @@ const float DARK_TREAD = 1.0; // the tread is black and shines only where one lo
 const float BUILT_UP = 1.0; // dirt lies thick behind the wheels and runs down from lips, lamps and plate; 0 is an even speckle
 const float CABIN = 1.0; // the rear pane shows a dark cabin with seats, helmets and the cage's cross; 0 mirrors a pale cloud over them
 const float DIM_CAGE = 1.0; // the cage behind the rear pane is a little brighter than the seats, round, with a lit upper edge; 0 is a pale cross
+const float RIM_SMEAR = 1.0; // a wheel at speed has no lip of its own: its edge goes over into the tyre and its dirt is drawn out along the turn
+const float LAMP_DIRT = 1.0; // road film, drops and a dirty foot on the tail lamps; 0 is glass that has just been wiped
+const float PLATE_DIRT = 1.0; // splashes hide part of the plate's letters
+const float SOFT_FOOT = 1.0; // the tail's lower edge sinks into the dark under the car; 0 leaves a pale line there
 const float DEEP_SIDES = 1.0; // white cloud lies on what looks up, and what stands upright is dark
 const float WET_TYRE = 1.0; // tyres are black with wet, and blackest where they stand
 
@@ -437,6 +441,17 @@ float Spokes(float angle, float radius, float arc) {
 	return min(1.0, covered / arc);
 }
 
+// How bright a turning wheel's dirt is at `angle`, about 0, when the shutter is open for `arc` of the turn. What is short beside
+// that arc is gone and what is long is left as a faint streak along the turn.
+float Streaks(float angle, float radius, float arc) {
+	float sum = 0.0;
+	for (int k = 1; k <= 5; ++k) {
+		float waves = float(k), half_ = max(0.5 * waves * arc, 0.01);
+		sum += sin(half_) / half_ * cos(waves * angle + waves * waves * 1.7 + radius * (30.0 + 11.0 * waves)) * (k < 3 ? 0.7 : 0.45);
+	}
+	return sum;
+}
+
 // How much of a pixel a shut line `wide` metres across covers, `off` metres from its middle. Finer than a pixel it grows
 // faint instead of breaking up.
 float Cut(float off, float wide, float pixel) {
@@ -586,6 +601,16 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		glow *= 1.0 - 0.45 * RILLS * rill.x;
 		glow += GLOSS * SKY * 0.3 * smoothstep(0.03, 0.045, off.y) * smoothstep(0.072, 0.06, off.y) * smoothstep(0.35, 0.6, clouds.x + 0.12 * sin(p.x * 31.0));
 		glow += RILLS * SKY * 0.3 * rill.y;
+		if (LAMP_DIRT > 0.0) {
+			// What the tail wears lies on its lamps too: a film with bare places, thick at the foot and in the corners, and drops, each
+			// dark with a light foot. It takes light from the bulb and gives a little of the day's back.
+			float film = smoothstep(0.42, 0.85, 0.65 * clouds.x + 0.35 * clouds.y + 0.35 * smoothstep(0.02, -0.07, off.y) + 0.2 * smoothstep(0.02, 0.0, wall) - 0.06);
+			vec2 down = vec2(p.x, -p.y);
+			vec3 skin = Skin(down + 0.4, fwidth(down), 0.85);
+			glow *= 1.0 - LAMP_DIRT * min(0.4 * film + 0.45 * skin.x * (1.0 - skin.y), 0.8);
+			glow += LAMP_DIRT * (vec3(0.02, 0.016, 0.012) * film + SKY * 0.1 * skin.y);
+			base *= 1.0 - 0.6 * LAMP_DIRT * film;
+		}
 		rough = 0.65;
 	} else if (kind == 15) {
 		// Slats over a hollow, which run into one dark face before they get as fine as a pixel.
@@ -754,6 +779,14 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float hung = smoothstep(0.3, 0.75, 0.6 * clouds.w + 0.4 * clouds.x + 0.5 * (0.8 - p.y)) * (0.7 + 0.3 * clouds.y);
 		base = mix(base, vec3(0.06, 0.05, 0.041), 0.5 * TAIL_FILM * hung);
 	}
+	if (kind == 9 && PLATE_DIRT > 0.0) {
+		// It climbs from the plate's foot with one ragged edge, over the last letter at one end and only the feet of the others.
+		// Scattered over them it would turn them into other letters.
+		vec4 thrown = Noise4(vec4(p.x * 11.0 + 2.0, p.x * 34.0, p.x * 90.0, p.x * 19.0), vec4(1.0, p.y * 20.0, p.y * 90.0, p.y * 26.0));
+		float top = 0.591 + 0.078 * (0.3 * thrown.x + 0.2 * (thrown.y - 0.5) + 0.1 * (thrown.z - 0.5) + 0.7 * smoothstep(0.1, 0.17, p.x) - 0.12);
+		float lies = smoothstep(top + 0.007 + 0.5 * pixel, top - 0.007 - 0.5 * pixel, p.y);
+		base = mix(base, vec3(0.12, 0.097, 0.07) * (0.7 + 0.6 * thrown.w), PLATE_DIRT * mix(0.04 + 0.08 * thrown.w, 0.84, lies));
+	}
 	rough = mix(rough, 0.5, smoothstep(0.1, 0.7, mud));
 	metal *= 1.0 - mud;
 	if (kind == 10) {
@@ -775,6 +808,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float along = 1.0 - clamp(dot(normalize(i.Normal), normalize(i.View)), 0.0, 1.0);
 		float shines = mix(0.05, 0.009 + 0.05 * along * along * along * along * smoothstep(-0.35, 0.2, down), DARK_TREAD);
 		glow += SKY * shines * band * band * tread * (1.0 - round_) * (1.0 - across);
+		// The rim's colour strays a little way into the rubber beside it, and grit on the wall is drawn out along the turn.
+		float wall = RIM_SMEAR * smoothstep(0.1, 0.5, turning) * (1.0 - tread);
+		base = mix(base, vec3(0.05, 0.04, 0.024), 0.55 * wall * smoothstep(0.226, 0.2, r));
+		base *= max(1.0 + 0.3 * wall * Streaks(Angle(p) + 0.8, r, turning), 0.3);
 		// Where it stands it sees nothing but its own shade.
 		float stands = smoothstep(-0.35, -0.85, down);
 		base *= 1.0 - WET_TYRE * mix(0.45, 0.96, smoothstep(-0.35, -0.85, down)) * (1.0 - 0.7 * caked);
@@ -790,9 +827,15 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		base = mix(base, vec3(0.03, 0.024, 0.017), 0.65 * DEEP_WHEELS * dirt * smoothstep(0.09, 0.18, r) * (0.7 + 0.5 * clouds.x));
 		base *= 1.0 - 0.8 * DEEP_WHEELS * smoothstep(0.062 + pixel, 0.05, r);
 		float lip = smoothstep(0.183 - 0.5 * pixel, 0.19, r) * smoothstep(0.204, 0.198 - 0.5 * pixel, r);
-		glow += DEEP_WHEELS * mix(1.0, 0.6, SPIN_HAZE * spun) * lip * vec3(0.62, 0.5, 0.3) * mix(0.03, 0.16, smoothstep(0.2, -0.9, over));
+		float smeared = RIM_SMEAR * smoothstep(0.1, 0.5, turning);
+		glow += DEEP_WHEELS * mix(1.0, 0.6, SPIN_HAZE * spun) * (1.0 - 0.72 * smeared) * lip * vec3(0.62, 0.5, 0.3) * mix(0.03, 0.16, smoothstep(0.2, -0.9, over));
 		float ebbs = 2.0 + 1.5 * SPIN_HAZE * spun;
 		base *= 1.0 - 0.7 * FINE * smoothstep(0.2035 - ebbs * pixel, 0.2035, r);
+		if (smeared > 0.0) {
+			// The ring outside the spokes is worn and dirty, and no wheel runs quite round: its outer edge fades over two fingers' breadth.
+			base = mix(base, vec3(0.034, 0.029, 0.021), smeared * (0.3 * smoothstep(0.12, 0.17, r) + 0.62 * smoothstep(0.172, 0.202, r)));
+			base *= max(1.0 + 0.42 * smeared * Streaks(Angle(p), r, turning), 0.25);
+		}
 	}
 
 	if (!wheel && holds > 0.0) {
@@ -947,6 +990,14 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float shade = (1.0 - 0.98 * joint.x) * (1.0 - mix(0.4, 0.55, DEPTH) * joint.y);
 		base *= shade;
 		coat *= shade;
+	}
+	// The tail's lowest edge looks at nothing but the dark road it hangs over.
+	if (p.z > 1.6 && p.y < 0.4 && !wheel) {
+		float sunk = 1.0 - SOFT_FOOT * 0.72 * smoothstep(0.37, 0.29, p.y);
+		base *= sunk;
+		coat *= sunk;
+		glow *= sunk;
+		rough = mix(0.8, rough, sunk);
 	}
 	// Some metres of rain lie before the car, and no black behind them is quite black.
 	if (p.y > 0.55 && !wheel && kind != 3 && kind != 5) coat += SKY * (kind == 0 || kind == 4 || kind == 18 ? 0.028 : 0.006) * (0.5 + 0.5 * wind);

@@ -336,14 +336,14 @@ local function Clumps(plant: Pen.Plant, count: number, middle: Vector3, half: Ve
 	local random = plant.Random
 	local clumps: { Clump } = {}
 	local tall = middle.Y + half.Y
-	local function Put(at: Vector3, size: Vector3, body: boolean, thick: number?)
+	local function Put(at: Vector3, size: Vector3, body: boolean, thick: number?, pale: number?)
 		-- What stands high and to the outside sees the sky, what hangs low is under all the rest.
 		local light = (0.62 + 0.5 * math.clamp(at.Y / tall, 0, 1)) * Between(random, 0.86, 1.14)
 		local lean = at.Y * 0.033
 		table.insert(clumps, { At = at, Size = size, Light = light, Lean = lean })
 		if dark and body then
 			table.insert(plant.Lumps, {
-				At = at, Size = size * (thick or 0.35), Low = dark * (0.16 * INSIDE * light), High = dark * (0.4 * INSIDE * light), Open = 0.7, Lean = lean, Tissue = Pen.Leaf,
+				At = at, Size = size * (thick or 0.35), Low = dark * (0.16 * INSIDE * light * (pale or 1)), High = dark * (0.4 * INSIDE * light * (pale or 1)), Open = 0.7, Lean = lean, Tissue = Pen.Leaf,
 			})
 		end
 	end
@@ -353,9 +353,14 @@ local function Clumps(plant: Pen.Plant, count: number, middle: Vector3, half: Ve
 	Put(middle - Vector3.new(0, half.Y * 0.2, 0) + lean * 0.4, half * (0.62 - 0.05 * ragged), true)
 	if ragged > 0 then
 		-- The stem goes on up through the gaps, and leaves stand along it. Without them a crown with a gap is a ring.
+		-- Each reaches well into the next, stands to another side of the stem and is narrower than the one below, and the last ends
+		-- under the tip, which is loose leaves. Alike and apart they are the roofs of a pagoda from afar, where the bodies show.
+		local own = Random.new(count * 100 + math.round(tall * 10))
 		for step = 1, 3 do
-			local high = -0.75 + 0.5 * step
-			Put(middle + Vector3.new(0, half.Y * high, 0) + lean * (0.5 + 0.5 * high) + Around(step * 2.1, half.X * 0.18, 0), Vector3.new(half.X * 0.55, half.Y * 0.36, half.X * 0.55), true, 0.62)
+			local high = -0.72 + 0.41 * step + Between(own, -0.04, 0.04)
+			local wide = half.X * (0.8 - 0.12 * step) * Between(own, 0.88, 1.12)
+			local at = middle + Vector3.new(0, half.Y * high, 0) + lean * (0.5 + 0.5 * high) + Around(step * 2.1 + Between(own, -0.5, 0.5), half.X * Between(own, 0.14, 0.26), 0)
+			Put(at, Vector3.new(wide, half.Y * (0.62 - 0.06 * step), wide * Between(own, 0.75, 1)), true, 0.5, 1.7)
 		end
 	end
 	for index = 1, count do

@@ -11,6 +11,7 @@ local Build = require(script.Parent.Build)
 local Mesher = require(script.Parent.Mesher)
 local Contact = require(script.Parent.Contact)
 local Fittings = require(script.Parent.Fittings)
+local Lens = require(script.Parent.Lens)
 local Paint = require(script.Parent.Paint)
 local Shape = require(script.Parent.Shape)
 local Track = require(script.Parent.Parent.RallyTrack.Track)
@@ -50,6 +51,7 @@ export type Body = typeof(setmetatable(
 		Contact: Contact.Contact, -- shadow and pressed ground
 		Dirt: number,
 		Woods: Woods.Woods?, -- what the paint mirrors
+		Lens: Lens.Lens,
 		Told: { [string]: number }, -- the last value each shader number was given
 	},
 	Body
@@ -197,6 +199,7 @@ end
 function Body.Warm(parent: Instance)
 	Shader(parent, Paint.Solid, Paint.SolidSource)
 	Shader(parent, Paint.Glass, Paint.GlassSource)
+	Lens.Install()
 end
 
 function Body.new(parent: Instance): Body
@@ -342,6 +345,7 @@ function Body.new(parent: Instance): Body
 		Contact = Contact.new(model, holder, TAG),
 		Dirt = DIRT,
 		Woods = nil :: Woods.Woods?,
+		Lens = Lens.new(),
 		Told = {},
 	}, Body)
 end
@@ -468,9 +472,11 @@ end
 
 -- Each frame: tells the road where the car is drawn, which lies between its last two ticks, for the tail's mirror in it, and
 -- keeps the aerial in sight.
-function Body.Draw(self: Body, _state: Types.CarState, _seconds: number)
+function Body.Draw(self: Body, state: Types.CarState, seconds: number)
 	local shell = self.Pieces[1]
-	Track.Tail(shell.Part:GetRenderCFrame() * shell.Offset:Inverse(), self.Brake)
+	local frame = shell.Part:GetRenderCFrame() * shell.Offset:Inverse()
+	Track.Tail(frame, self.Brake)
+	self.Lens:Draw(state, frame, seconds)
 	local camera = workspace.CurrentCamera :: Camera?
 	if camera ~= nil then
 		Thicken(self, camera)

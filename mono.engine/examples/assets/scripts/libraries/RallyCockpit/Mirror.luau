@@ -223,20 +223,37 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec3 way = reflect(-eye, normalize(SET + vec3(at / DOME, 0.0)));
 	float spread = max(0.5 * (length(dFdx(way)) + length(dFdy(way))), 1e-4), pixel = max(length(fwidth(at)) * 0.7, 1e-5);
 
-	// Fine beads between large drops, and two tracks where drops have run down and wiped the rest away.
-	float run = 0.0;
+	// Fine beads between large drops. None stays long: it is blown off, dries or is taken along.
 	way = normalize(way + vec3(wet.yz, 0.0));
-	vec4 water = Drops(at, 0.0046, 0.30, 0.0003, 0.0016, 9.0, pixel), big = Drops(at + 0.31, 0.0180, 0.42, 0.0010, 0.0062, 14.0, pixel);
-	vec4 middling = Drops(at + 0.73, 0.0092, 0.24, 0.0007, 0.0034, 6.0, pixel);
+	vec4 water = Drops(at, 0.0046, 0.30, 0.0003, 0.0016, 5.0, pixel), big = Drops(at + 0.31, 0.0180, 0.36, 0.0010, 0.0056, 6.5, pixel);
+	vec4 middling = Drops(at + 0.73, 0.0092, 0.24, 0.0007, 0.0034, 3.8, pixel);
 	if (middling.z > 0.05) water = middling;
-	for (int k = 0; k < 3; ++k) {
-		vec4 own = Hash(vec2(float(k), 8.0));
-		float x = at.x - mix(-0.9, 0.9, own.x) * HALF.x - 0.0016 * sin(at.y * 260.0 + 9.0 * own.y) - 0.0011 * sin(at.y * 700.0 + 5.0 * own.z);
-		float down = smoothstep(mix(-1.0, 0.2, own.y) * HALF.y, mix(-1.0, 0.2, own.y) * HALF.y + 0.004, at.y);
-		run = max(run, down * smoothstep(0.0022 + pixel, 0.0022 - pixel, abs(x)));
+	// Drops that got too heavy: each hangs, breaks loose and runs down by fits and starts. It drinks what is in its way, grows
+	// by it and leaves a clear track, on which new beads settle.
+	float run = 0.0;
+	vec4 runs = vec4(0.0);
+	for (int k = 0; k < 6; ++k) {
+		vec4 mine = Hash(vec2(float(k), 8.0));
+		float life = wet.x / mix(3.6, 7.0, mine.x) + mine.y * 5.0, age = fract(life);
+		vec4 own = Hash(vec2(float(k) + 0.5, 21.0 + 3.7 * mod(floor(life), 64.0)));
+		float from = mix(-0.15, 0.95, own.y) * HALF.y, gone = clamp((age - 0.30) / 0.42, 0.0, 1.0);
+		float down = from - (gone + 0.034 * sin(gone * 25.0 + own.w * 6.0) - 0.034 * sin(own.w * 6.0)) * (from + HALF.y + 0.012);
+		// Its way bends a little to where the next bead hangs.
+		float x = at.x - mix(-0.9, 0.9, own.x) * HALF.x - 0.0018 * sin(at.y * 210.0 + 9.0 * own.w) - 0.0010 * sin(at.y * 640.0 + 5.0 * own.z);
+		float radius = mix(0.0018, 0.0036, own.z) * smoothstep(0.0, 0.26, age) * (1.0 + 0.30 * gone), wide = 0.62 * radius;
+		if (radius < 1e-5) continue;
+		float track = smoothstep(wide + pixel, wide - pixel, abs(x)) * smoothstep(down - 0.001, down + 0.001, at.y) * smoothstep(from + 0.002, from - 0.001, at.y);
+		run = max(run, track * smoothstep(1.0, 0.80, age) * step(0.001, gone));
+		vec2 off = vec2(x, at.y - down);
+		// Round while it hangs, drawn out behind while it runs.
+		off.y *= off.y > 0.0 ? mix(0.80, 0.48, smoothstep(0.0, 0.1, gone)) : 1.0;
+		float far = length(off) / radius, covers = smoothstep(1.0 + pixel / radius, 1.0 - pixel / radius, far);
+		if (covers > runs.z) runs = vec4(off / radius, covers, smoothstep(-0.1, -0.8, off.y / radius) * step(far, 1.0));
 	}
+	big *= 1.0 - smoothstep(0.3, 0.6, run);
 	water *= 1.0 - 0.9 * run;
 	if (big.z > 0.05) water = big;
+	if (runs.z > 0.05) water = runs;
 	// A drop shows the world upside down and wide. Between drops lies a film that is nowhere quite even.
 	vec2 film = 0.0022 * vec2(Noise(at * 260.0) - 0.5, Noise(at * 230.0 + 9.0) - 0.5) + run * vec2(0.014 * sin(at.y * 500.0), 0.0);
 	vec3 bent = normalize(way + vec3(film - water.z * (water.xy * vec2(0.75, 0.62) + 2.0 * vec2(0.0, way.y)), 0.0));
