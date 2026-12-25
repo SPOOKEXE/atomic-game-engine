@@ -1,7 +1,6 @@
 #include <engine/assets/Texture.hpp>
 #include <engine/audio/Mp3.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
@@ -16,7 +15,6 @@
 #include <cmath>
 #include <condition_variable>
 #include <deque>
-#include <fstream>
 #include <limits>
 #include <mutex>
 #include <thread>
@@ -254,29 +252,6 @@ namespace client {
 		return found == ByName.end() ? nullptr : &found->second;
 	}
 
-	void VideoLibrary::IndexPackaged() {
-		Packaged.clear();
-		std::error_code error;
-		std::filesystem::path directory = engine::core::Paths::Assets() / "video";
-		if (!std::filesystem::is_directory(directory, error)) {
-			directory = engine::core::Paths::Base().parent_path() / "assets" / "video";
-			if (!std::filesystem::is_directory(directory, error)) {
-				return;
-			}
-		}
-		for (std::filesystem::directory_iterator entries(directory, error), end; entries != end && !error;
-			 entries.increment(error)) {
-			if (entries->path().extension() != ".mpg") {
-				continue;
-			}
-			const engine::core::Name name("video/" + entries->path().filename().generic_string());
-			Packaged.emplace(name.Id(), entries->path());
-		}
-		if (error) {
-			ENGINE_WARN("video: cannot list packaged videos in {}", directory.string());
-		}
-	}
-
 	void VideoLibrary::Open(
 		engine::core::Name name, std::vector<std::byte> bytes, const engine::audio::AudioFormat &format
 	) {
@@ -288,32 +263,6 @@ namespace client {
 		opened.Name = name;
 		opened.Video = OpenVideo(bytes, format, opened.Failure);
 		Add(std::move(opened));
-	}
-
-	void VideoLibrary::OpenNamed(engine::ecs::Store &store, const engine::audio::AudioFormat &format) {
-		if (Packaged.empty()) {
-			return;
-		}
-		store.Each<const engine::gui::VideoSource>([&](engine::ecs::Entity,
-													   const engine::gui::VideoSource &source) {
-			const auto pending = Packaged.find(source.Video.Id());
-			if (pending == Packaged.end()) {
-				return;
-			}
-			const std::filesystem::path path = std::move(pending->second);
-			Packaged.erase(pending);
-
-			std::ifstream input(path, std::ios::binary | std::ios::ate);
-			const std::streamoff size = input ? std::streamoff(input.tellg()) : 0;
-			std::vector<std::byte> bytes(static_cast<size_t>(std::max<std::streamoff>(size, 0)));
-			input.seekg(0);
-			input.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-			if (bytes.empty() || !input) {
-				ENGINE_WARN("video: cannot read packaged video {}", path.string());
-				return;
-			}
-			Open(source.Video, std::move(bytes), format);
-		});
 	}
 
 	void VideoLibrary::Pump() {

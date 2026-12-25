@@ -2979,10 +2979,6 @@ namespace studio {
 		void RegisterReadyAsset(ReadyAsset &asset);
 		//@}
 
-		// Loads the staged engine examples that a fresh Studio install can use
-		// without a separately published content store.
-		void LoadPackagedExampleAssets();
-
 		// Gives a newly opened authoring or replica world the facts for content
 		// this editor already registered with its renderer.
 		void ApplyKnownContentFacts(engine::ecs::Store &store) const;

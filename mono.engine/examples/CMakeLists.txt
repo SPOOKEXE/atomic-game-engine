@@ -281,63 +281,6 @@ foreach(staged IN LISTS staged_worlds)
 	endif()
 endforeach()
 
-# Ambient demo audio is ordinary staged content. Its location is the published
-# SoundId path, so `cdn --publish` can carry it from a clean build without a
-# scene-specific path rewrite.
-file(GLOB example_audio CONFIGURE_DEPENDS
-	"${CMAKE_CURRENT_SOURCE_DIR}/assets/audio/*.wav")
-
-foreach(audio IN LISTS example_audio)
-	get_filename_component(audio_name "${audio}" NAME)
-	set(audio_staged "${MONO_STAGE_ROOT}/assets/audio/${audio_name}")
-	add_custom_command(
-		OUTPUT "${audio_staged}"
-		COMMAND ${CMAKE_COMMAND} -E make_directory "${MONO_STAGE_ROOT}/assets/audio"
-		COMMAND ${CMAKE_COMMAND} -E copy_if_different "${audio}" "${audio_staged}"
-		DEPENDS "${audio}"
-		COMMENT "Staging example audio ${audio_name}"
-		VERBATIM)
-	list(APPEND staged_scenes "${audio_staged}")
-endforeach()
-
-# Example videos, staged where a client indexes packaged ones, so a scene names
-# one as `video/<file>`.
-file(GLOB example_videos CONFIGURE_DEPENDS
-	"${CMAKE_CURRENT_SOURCE_DIR}/assets/video/*.mpg")
-
-foreach(video IN LISTS example_videos)
-	get_filename_component(video_name "${video}" NAME)
-	set(video_staged "${MONO_STAGE_ROOT}/assets/video/${video_name}")
-	add_custom_command(
-		OUTPUT "${video_staged}"
-		COMMAND ${CMAKE_COMMAND} -E make_directory "${MONO_STAGE_ROOT}/assets/video"
-		COMMAND ${CMAKE_COMMAND} -E copy_if_different "${video}" "${video_staged}"
-		DEPENDS "${video}"
-		COMMENT "Staging example video ${video_name}"
-		VERBATIM)
-	list(APPEND staged_scenes "${video_staged}")
-endforeach()
-
-# A packaged example texture is an ordinary baked asset, not a developer-local
-# CDN import. The authored RGBA8 atlas keeps soft alpha edges; the explicit
-# layout records animation metadata that a still PNG cannot carry itself.
-set(flipbook_source "${CMAKE_CURRENT_SOURCE_DIR}/assets/effects/fox_dance.png")
-set(flipbook_staged "${MONO_STAGE_ROOT}/assets/examples/effects/fox_dance.atex")
-add_custom_command(
-	OUTPUT "${flipbook_staged}"
-	COMMAND ${CMAKE_COMMAND} -E make_directory "${MONO_STAGE_ROOT}/assets/examples/effects"
-	COMMAND assetc
-		--input "${CMAKE_CURRENT_SOURCE_DIR}/assets/effects"
-		--output "${MONO_STAGE_ROOT}/assets/examples/effects"
-		--flipbook-side 8
-		--flipbook-frames 64
-		--flipbook-fps 24
-		--quiet
-	DEPENDS assetc "${flipbook_source}"
-	COMMENT "Baking packaged particle flipbook"
-	VERBATIM)
-list(APPEND staged_scenes "${flipbook_staged}")
-
 # What the built-in demos show and the engine itself does not need. The cache is
 # outside the build tree, so every preset shares one cook.
 include("${CMAKE_SOURCE_DIR}/mono.build/DemoAssets.cmake")

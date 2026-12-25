@@ -165,16 +165,14 @@ own would grey out every mode.
 
 ### What packaging adds that the build does not
 
-**Example tree and audio.** The build stages examples into
-`<build>/assets/examples` and audio into `<build>/assets/audio`, siblings of
-the program directories. `examples::DemosLoader` reaches them through a
-`Base().parent_path()` fallback that only holds in a build tree, so a `client/`
+**Example tree.** The build stages examples into `<build>/assets/examples`, a
+sibling of the program directories. `examples::DemosLoader` reaches them through
+a `Base().parent_path()` fallback that only holds in a build tree, so a `client/`
 copied on its own dies with `could not open .../Rings.luau`.
 `scripts/package-release.sh` copies the whole example tree (with its
 `scripts/` and `worlds/`) into `<program>/examples` for `client`, `studio` and
-`server`, the programs that link `Engine::examples`, and `audio/` into
-`client` and `studio`. `assets/panels/` is deliberately not copied because
-nothing loads it yet.
+`server`, the programs that link `Engine::examples`. `assets/panels/` is
+deliberately not copied because nothing loads it yet.
 
 **Demo assets.** `<build>/assets/demoassets` goes to `assets/demoassets` at the
 archive's root, once for all programs, and into each AppImage at `usr/assets`. A

@@ -24,7 +24,6 @@ namespace studio {
 	}
 
 	void PlayedSounds::Learn(engine::ecs::Store &store) {
-		Packaged.Load(store, Catalogue, engine::audio::AudioFormat{});
 		engine::scene::PublishSoundLengths(store, Catalogue.Lengths());
 	}
 

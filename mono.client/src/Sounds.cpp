@@ -2,12 +2,10 @@
 #include <engine/audio/Wav.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
-#include <engine/game/SoundLengths.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Audio.hpp>
@@ -21,7 +19,6 @@
 #include <algorithm>
 #include <client/Sounds.hpp>
 #include <cmath>
-#include <fstream>
 #include <utility>
 
 // The seam between a world's `Sound` rows and the mixer's graph.
@@ -121,70 +118,6 @@ namespace client {
 	std::shared_ptr<const engine::audio::SampleBuffer> SoundCatalogue::Find(engine::core::Name name) const {
 		const auto found = ByName.find(name.Id());
 		return found == ByName.end() ? nullptr : found->second;
-	}
-
-	void PackagedSounds::Index() {
-		ENGINE_PROFILE_CAT("client.packaged audio index", engine::core::ProfileCategory::Assets);
-		Pending.clear();
-		const std::filesystem::path directory = engine::game::PackagedAudioDirectory();
-		std::error_code error;
-		std::vector<std::filesystem::path> files;
-		for (std::filesystem::directory_iterator entries(directory, error), end; entries != end && !error;
-			 entries.increment(error)) {
-			if (!entries->is_regular_file(error) || entries->path().extension() != ".wav") continue;
-			files.push_back(entries->path());
-		}
-		if (error) {
-			ENGINE_WARN("audio: cannot list packaged sounds in {}", directory.string());
-			return;
-		}
-		std::sort(files.begin(), files.end());
-		for (const std::filesystem::path &path : files) {
-			const engine::core::Name name("audio/" + path.filename().generic_string());
-			Pending.emplace(name.Id(), path);
-		}
-	}
-
-	void PackagedSounds::Load(
-		engine::ecs::Store &store, SoundCatalogue &catalogue, const engine::audio::AudioFormat &format
-	) {
-		if (Pending.empty()) return;
-		size_t registered = 0;
-		store.Each<const engine::scene::Sound>([&](engine::ecs::Entity instance,
-												   const engine::scene::Sound &) {
-			const engine::scene::Sound sound = engine::scene::HeardSound(store, instance);
-			const auto pending = Pending.find(sound.SoundId.Id());
-			if (pending == Pending.end()) return;
-			const std::filesystem::path path = std::move(pending->second);
-			Pending.erase(pending);
-			if (catalogue.Find(sound.SoundId)) return;
-			ENGINE_PROFILE_CAT("client.packaged audio", engine::core::ProfileCategory::Assets);
-			std::ifstream input(path, std::ios::binary | std::ios::ate);
-			const std::streamoff size = input ? static_cast<std::streamoff>(input.tellg()) : 0;
-			std::vector<std::byte> bytes(static_cast<size_t>(std::max<std::streamoff>(size, 0)));
-			input.seekg(0);
-			input.read(reinterpret_cast<char *>(bytes.data()), size);
-			if (!input || bytes.empty()) {
-				ENGINE_WARN("audio: cannot read packaged sound {}", path.string());
-				return;
-			}
-			engine::core::Metrics::Count("client.audio.packaged.reads", 1.0);
-			engine::core::Metrics::Count(
-				"client.audio.packaged.read-bytes", static_cast<double>(bytes.size())
-			);
-			engine::core::Metrics::Count("client.audio.packaged.decodes", 1.0);
-			const std::optional<engine::audio::SampleBuffer> samples = DecodeAudio(bytes);
-			if (!samples) {
-				ENGINE_WARN("audio: packaged sound {} is not audio this engine decodes", path.string());
-				return;
-			}
-			auto ready = std::make_shared<const engine::audio::SampleBuffer>(samples->ConvertTo(format));
-			engine::core::Metrics::Count(
-				"client.audio.packaged.pcm-bytes", static_cast<double>(ready->Data().size_bytes())
-			);
-			if (catalogue.Add(sound.SoundId, std::move(ready))) ++registered;
-		});
-		if (registered != 0) ENGINE_INFO("audio: {} packaged sound(s) registered", registered);
 	}
 
 	const Voice *SoundStage::Find(engine::ecs::Entity instance) const {

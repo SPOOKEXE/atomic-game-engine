@@ -19,7 +19,6 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/examples/DemosLoader.hpp>
-#include <engine/examples/PackagedAssets.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/game/CollisionContent.hpp>
 #include <engine/game/PhysicalParticles.hpp>
@@ -968,8 +967,6 @@ namespace studio {
 			);
 		}
 		GameInterface.SetFontPackage(engine::ui::GuiFontPackage());
-		State->Sounds.Packaged.Index();
-		State->Videos.IndexPackaged();
 		GameInterface.SetImageSource([this](const engine::core::Name &name) {
 			engine::render::InterfaceImage image;
 			const engine::core::Name owner =
@@ -1007,7 +1004,6 @@ namespace studio {
 		engine::scene::RegisterSceneClasses();
 		engine::gui::RegisterGuiClasses();
 		engine::script::ScriptClass();
-		LoadPackagedExampleAssets();
 
 		// **Before any world is built, which is what the header asks for.** A
 		// resource is keyed by a component id too, so one registered lazily by
@@ -4552,24 +4548,6 @@ namespace studio {
 		}
 		for (const auto &[name, facts] : ContentTextureFacts) {
 			(void)engine::scene::RecordTexture(store, engine::core::Name::FromId(name), facts);
-		}
-	}
-
-	void Editor::LoadPackagedExampleAssets() {
-		for (const engine::examples::PackagedAsset &asset : engine::examples::PackagedAssets()) {
-			const engine::assets::AssetKind kind = engine::assets::KindOfName(asset.Name);
-			if (kind != engine::assets::AssetKind::Texture && kind != engine::assets::AssetKind::Mesh)
-				continue;
-
-			std::ifstream input(asset.Path, std::ios::binary);
-			const std::vector<char> raw(
-				(std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>()
-			);
-			if (!input.good() && !input.eof()) {
-				ENGINE_WARN("examples: packaged asset '{}' could not be read", asset.Path.string());
-				continue;
-			}
-			RegisterBakedAsset({reinterpret_cast<const std::byte *>(raw.data()), raw.size()}, asset.Name);
 		}
 	}
 

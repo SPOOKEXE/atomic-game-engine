@@ -1448,7 +1448,6 @@ namespace client {
 		}
 
 		if (Settings.DataFactory) Videos.DecodeInline();
-		Videos.IndexPackaged();
 		if (!BeginAudio()) {
 			return false;
 		}
@@ -1609,7 +1608,6 @@ namespace client {
 		// its end are read by scripts on a machine with no device as well.
 		const auto learn = [&](engine::world::WorldId id) {
 			Universe_->Enter(id, [&](engine::ecs::Store &store) {
-				PackagedAudio.Load(store, Audible, Sound ? Sound->Format() : engine::audio::AudioFormat{});
 				engine::scene::PublishSoundLengths(store, Audible.Lengths());
 			});
 		};
@@ -1787,7 +1785,6 @@ namespace client {
 					decoded->Seconds()
 				);
 			}
-			PackagedAudio.Index();
 			return true;
 		}
 		if (Settings.DataFactory && DataAudio && DataFactory && Rendered.IsValid()) {
@@ -1796,7 +1793,6 @@ namespace client {
 			DataAudio->ResetTickClock(clock, Sound->Format().SampleRate);
 			DataAudioEpoch = clock.WorldEpoch;
 		}
-		PackagedAudio.Index();
 		if (!decoded) {
 			return true;
 		}

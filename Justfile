@@ -1538,9 +1538,9 @@ client-smoke: (build "client")
     echo "client ok - pressed a button with no display and the script heard it"
 
 # Runs the packaged TornadoSim world without publishing or serving content. The
-# check proves its sound rows resolve from the files staged beside the client.
+# check proves its sound rows resolve from the `DemoAssets` beside the client.
 [group('integration')]
-[doc("Check packaged TornadoSim audio resolves beside the client.")]
+[doc("Check that TornadoSim finds its shipped sounds without a content store.")]
 packaged-tornado-audio: (build "client")
     PRESET={{preset}} ./scripts/packaged-tornado-audio-test.sh "./{{build}}/client/client"
 

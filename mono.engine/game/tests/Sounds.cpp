@@ -123,7 +123,7 @@ TEST_CASE(
 	CHECK(engine::scene::SoundGroupVolume(target, level) == 0.25f);
 }
 
-TEST_CASE("a host reads how long its published and packaged sounds are", "[game][sound]") {
+TEST_CASE("a host reads how long its published sounds are", "[game][sound]") {
 	using namespace engine::assets;
 	Folder folder;
 	auto opened = ChunkStore::Open(folder.Root / "store", true);
@@ -141,17 +141,8 @@ TEST_CASE("a host reads how long its published and packaged sounds are", "[game]
 	publish("music/broken.wav", AssetKind::Audio, std::vector<std::byte>(64));
 	publish("mesh.amesh", AssetKind::Mesh, Wav(8000));
 
-	const fs::path packaged = folder.Root / "audio";
-	fs::create_directories(packaged);
-	const std::vector<std::byte> step = Wav(2000);
-	std::ofstream(packaged / "step.wav", std::ios::binary)
-		.write(reinterpret_cast<const char *>(step.data()), static_cast<std::streamsize>(step.size()));
-
 	engine::scene::SoundLengths lengths;
 	CHECK(engine::game::AddSoundLengthsFrom(lengths, store, manifest) == 1);
-	CHECK(engine::game::AddPackagedSoundLengths(lengths, packaged) == 1);
-	CHECK(engine::game::AddPackagedSoundLengths(lengths, folder.Root / "absent") == 0);
-	CHECK(lengths.Seconds.size() == 2);
+	CHECK(lengths.Seconds.size() == 1);
 	CHECK(lengths.Seconds.at(Name("music/theme.wav").Id()) == 1.5);
-	CHECK(lengths.Seconds.at(Name("audio/step.wav").Id()) == 0.25);
 }

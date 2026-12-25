@@ -577,7 +577,7 @@ Profile and soak outputs are retained under `.cache/`, including
 |---|---|
 | `studio-smoke [game] [out] [meshes]` | Headlessly run Studio and capture images. Defaults: empty game, `.cache/studio-smoke.bmp`, `.cache/studio-meshes.bmp`. |
 | `client-smoke` | Headlessly exercise a client UI interaction. |
-| `packaged-tornado-audio` | Check packaged TornadoSim audio resolves beside the client. |
+| `packaged-tornado-audio` | Check that TornadoSim finds its shipped sounds without a content store. |
 | `ui-check` | Capture and compare client UI output. |
 | `studio-virtual-camera-capture` | Capture the View-menu virtual-camera lock, inspection view and unlock. |
 | `ui-live-check [args...]` | Exercise the UI lab through the native desktop input path. |

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Checks staged audio demand, then runs TornadoSim against an empty local store.
+# Checks that shipped sounds are read when a world names them and once, then runs
+# TornadoSim against an empty local store.
 
 set -euo pipefail
 
@@ -23,9 +24,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The shipped sounds a run decoded, one line each.
+decoded() {
+	grep -o "content: demoassets/[^ ]* decoded" "$log" || true
+}
+
 run_client() {
 	if ! SDL_AUDIO_DRIVER=dummy timeout 60s "$binary" \
-		--headless --frames 20 --uncapped --max-fps 60 \
+		--headless --frames 30 --uncapped --max-fps 60 \
 		--cdn "dir:$store" \
 		--content-cache "$cache" \
 		--publisher-key 430f6fbd2ad9d7783aa781eccd5ec4b32c0a7032e86206d806043de24a0319da \
@@ -39,8 +45,8 @@ cat > "$fixtures/silent.luau" <<'LUA'
 print("packaged-audio: silent scene")
 LUA
 run_client --script "$fixtures/silent.luau"
-if grep -q "packaged sound(s) registered" "$log"; then
-	echo "FAIL: a scene without Sound rows decoded packaged audio" >&2
+if [ -n "$(decoded)" ]; then
+	echo "FAIL: a scene without Sound rows decoded shipped audio" >&2
 	tail -40 "$log" >&2
 	exit 1
 fi
@@ -54,7 +60,7 @@ game:GetService("RunService").Heartbeat:Connect(function()
 	print("packaged-audio: requested")
 	for index = 1, 2 do
 		local sound = Instance.new("Sound")
-		sound.SoundId = "audio/tornado-wind.wav"
+		sound.SoundId = "demoassets/tornado/wind.wav"
 		sound.Looped = true
 		sound.Playing = true
 		sound.Parent = workspace
@@ -62,31 +68,30 @@ game:GetService("RunService").Heartbeat:Connect(function()
 end)
 LUA
 run_client --script "$fixtures/delayed.luau" --worlds 2
-if [ "$(grep -c "audio: 1 packaged sound(s) registered" "$log" || true)" -ne 1 ] || \
-	[ "$(grep -c "packaged sound(s) registered" "$log" || true)" -ne 1 ]; then
-	echo "FAIL: late duplicate SoundIds did not decode exactly one packaged asset across worlds" >&2
+if [ "$(decoded)" != "content: demoassets/tornado/wind.wav decoded" ]; then
+	echo "FAIL: late duplicate SoundIds did not decode exactly one shipped sound across worlds" >&2
 	tail -40 "$log" >&2
 	exit 1
 fi
 requested=$(grep -n -m1 "packaged-audio: requested" "$log" | cut -d: -f1)
-registered=$(grep -n -m1 "packaged sound(s) registered" "$log" | cut -d: -f1)
-if [ -z "$requested" ] || [ "$registered" -le "$requested" ]; then
-	echo "FAIL: packaged audio was decoded before a world requested it" >&2
+arrived=$(grep -n -m1 "content: demoassets/.* decoded" "$log" | cut -d: -f1)
+if [ -z "$requested" ] || [ "$arrived" -le "$requested" ]; then
+	echo "FAIL: shipped audio was decoded before a world requested it" >&2
 	tail -40 "$log" >&2
 	exit 1
 fi
 
 run_client --game "$build/assets/examples/worlds/TornadoSim.aworld"
 
-if ! grep -q "audio: 5 packaged sound(s) registered" "$log"; then
-	echo "FAIL: TornadoSim did not register its five packaged sounds from a clean store" >&2
+if [ "$(decoded | sort -u | wc -l)" -ne 5 ] || [ "$(decoded | wc -l)" -ne 5 ]; then
+	echo "FAIL: TornadoSim did not decode its five shipped sounds once each from a clean store" >&2
 	tail -40 "$log" >&2
 	exit 1
 fi
 
 if [ -e "$store/catalogue" ] || [ -e "$store/manifest" ]; then
-	echo "FAIL: packaged audio check unexpectedly published content" >&2
+	echo "FAIL: the audio check unexpectedly published content" >&2
 	exit 1
 fi
 
-echo "Packaged audio loads once on demand, including TornadoSim's five sounds from an empty store"
+echo "Shipped audio loads once on demand, including TornadoSim's five sounds from an empty store"

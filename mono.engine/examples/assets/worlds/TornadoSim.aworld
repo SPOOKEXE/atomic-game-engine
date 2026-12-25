@@ -1227,11 +1227,11 @@ local function stormSound(name: string, soundId: string, volume: number, looped:
 	return sound
 end
 
-local windBed = stormSound("Tornado Wind Bed", "audio/tornado-wind.wav", 0.28, true)
-local circulationBed = stormSound("Tornado Low Circulation", "audio/tornado-circulation.wav", 0.23, true)
-local rainBed = stormSound("Tornado Rain Sheet", "audio/tornado-rain.wav", 0.13, true)
-local debrisBed = stormSound("Tornado Debris Rattle", "audio/tornado-debris.wav", 0.09, true)
-local thunder = stormSound("Tornado Delayed Thunder", "audio/tornado-thunder.wav", 0.62, false)
+local windBed = stormSound("Tornado Wind Bed", "demoassets/tornado/wind.wav", 0.28, true)
+local circulationBed = stormSound("Tornado Low Circulation", "demoassets/tornado/circulation.wav", 0.23, true)
+local rainBed = stormSound("Tornado Rain Sheet", "demoassets/tornado/rain.wav", 0.13, true)
+local debrisBed = stormSound("Tornado Debris Rattle", "demoassets/tornado/debris.wav", 0.09, true)
+local thunder = stormSound("Tornado Delayed Thunder", "demoassets/tornado/thunder.wav", 0.62, false)
 local audioLayers = { windBed, circulationBed, rainBed, debrisBed }
 local audioEnabled = true
 local thunderRevision = 0

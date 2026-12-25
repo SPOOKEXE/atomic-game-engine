@@ -1,6 +1,7 @@
 // The authored TornadoSim world is a self-contained game asset. These checks run
 // its shared modules on their own; the client and studio suites run the whole world.
 
+#include <engine/assets/Packaged.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/examples/DemosLoader.hpp>
@@ -137,17 +138,18 @@ TEST_CASE("the TornadoSim camera frames the storm and its sounds are shipped", "
 	CHECK((*panelCanvas)[0] == 352);
 	CHECK((*panelCanvas)[1] > 884);
 
-	const std::filesystem::path audio = WorldPath().parent_path().parent_path().parent_path() / "audio";
+	const std::filesystem::path shipped = engine::assets::PackagedRoot();
 	for (const char *name :
-		 {"tornado-wind.wav",
-		  "tornado-circulation.wav",
-		  "tornado-rain.wav",
-		  "tornado-debris.wav",
-		  "tornado-thunder.wav"}) {
+		 {"demoassets/tornado/wind.wav",
+		  "demoassets/tornado/circulation.wav",
+		  "demoassets/tornado/rain.wav",
+		  "demoassets/tornado/debris.wav",
+		  "demoassets/tornado/thunder.wav"}) {
 		INFO(name);
-		CHECK(document.find(std::string("audio/") + name) != std::string::npos);
-		REQUIRE(std::filesystem::is_regular_file(audio / name));
-		CHECK(std::filesystem::file_size(audio / name) > 1024U);
+		CHECK(document.find('"' + std::string(name) + '"') != std::string::npos);
+		const auto file = engine::assets::FindPackaged(shipped, name);
+		REQUIRE(file.has_value());
+		CHECK(std::filesystem::file_size(*file) > 1024U);
 	}
 }
 

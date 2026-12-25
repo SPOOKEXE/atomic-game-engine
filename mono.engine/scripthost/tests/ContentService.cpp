@@ -116,15 +116,13 @@ TEST_CASE("registered meshes are reported by name", "[scripting][content]") {
 TEST_CASE("a texture's flipbook facts reach a script", "[scripting][content]") {
 	// **The number a scene would otherwise hardcode.** A GIF states a delay per
 	// frame and how many of its grid's cells hold one; a script that wrote `24`
-	// in is wrong the moment somebody re-exports with a frame added - which is
-	// exactly what happened with `fox_dance.gif`, whose 48 frames were being
-	// played as 24.
+	// in is wrong the moment somebody re-exports with a frame added.
 	Store store = Fresh("content_flipbook");
 
 	REQUIRE(
 		engine::scene::RecordTexture(
 			store,
-			Name("effects/fox_dance.atex"),
+			Name("demoassets/particles/fox_backflip.atex"),
 			FlipbookFacts{
 				.Side = 8, .Frames = 48, .FrameRate = 24.0f, .FrameDurations = {}, .CumulativeEnds = {}
 			}
@@ -141,7 +139,7 @@ TEST_CASE("a texture's flipbook facts reach a script", "[scripting][content]") {
 		local textures = ContentService:GetTextures()
 		assert(#textures == 2, "both textures are listed, still or not")
 
-		local fox = ContentService:GetFlipbook("effects/fox_dance.atex")
+		local fox = ContentService:GetFlipbook("demoassets/particles/fox_backflip.atex")
 		assert(fox ~= nil, "the fox is a flipbook")
 		assert(fox.Side == 8, "an 8x8 grid")
 		assert(fox.Frames == 48, "forty-eight of its sixty-four cells hold a frame")

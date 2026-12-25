@@ -1,4 +1,4 @@
-// The particle demo's fox stage ships its atlas with the examples rather than
+// The particle demo's fox stage ships its sheets in `DemoAssets` rather than
 // relying on a developer-local content store. Exercise that normal client path
 // on a device and inspect the captured sprite colours in every playback bay:
 // the four bays each fill a quarter of the demo camera's width, and nothing else
@@ -49,7 +49,7 @@ namespace {
 }
 
 TEST_CASE(
-	"the packaged particle flipbook renders nonrectangular fox sprites without a content source",
+	"the shipped particle flipbooks render nonrectangular fox sprites without a content source",
 	"[client][gpu][particles][flipbook][.]"
 ) {
 	const std::filesystem::path root = core::Paths::Base() / "particle-flipbook-render";
@@ -79,8 +79,8 @@ end)
 	options.Uncapped = true;
 	options.ScriptPath = (root / "Particles.luau").string();
 	options.CaptureSequence = root;
-	// The atlas must resolve from the staged example tree. No local or remote
-	// content source participates in this capture.
+	// The sheets must resolve from the files beside the program. No local or
+	// remote content source participates in this capture.
 	options.ContentSources.clear();
 	client::Client client;
 	REQUIRE(client.Initialise(options));
