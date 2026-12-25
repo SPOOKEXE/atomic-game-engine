@@ -66,6 +66,7 @@ Shaders.Materials = {
 	Dash = 34, -- the dark cloth over the dash
 	Slat = 35, -- of an air vent
 	Figures = 36, -- what the display shows, on a pane before it
+	Strip = 37, -- grey cloth tape, brighter where its free number is 2, or a strap where it is 1
 }
 
 -- The clear glass as the body has it, less the black band round it, and where the side windows begin at their lower
@@ -328,9 +329,7 @@ local WORN = [[
 #pragma texture cloth
 #pragma texture light
 const float travel = 0.0;
-// The suit's cloth; how far from the wrist's seam the picture measures, and where the glove's cuff ends.
 const vec3 SUIT = vec3(0.066, 0.072, 0.085);
-const float REACH = 0.070, CUFF = 0.052;
 void Vertex(inout VertexInput v) { PassObjectSpace(v); }
 vec3 Light(SurfaceOutput s, LightSample l) { return vec3(0.0); }
 ]]
@@ -351,7 +350,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec4 stuff = texture(cloth, i.MeshUV);
 	vec3 seen = texture(light, i.MeshUV).rgb, colour = vec3(0.0);
 	seen *= seen * 2.6;
-	float coarse = 0.3, shine = 0.0, rough = 0.6, height = 0.0;
+	float coarse = 0.3, shine = 0.0, rough = 0.6, height = 0.0, back = 0.030;
 	%s
 	// Uneven yarn: thick and thin places run some millimetres along the thread, both ways. They fade before they get finer than
 	// the picture.
@@ -362,13 +361,13 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	// Small creases lie over the large folds of the mesh, sharp in the dip and round on the back.
 	float one = abs(Noise(rest * vec3(58.0, 92.0, 1.0) + 13.0) - 0.5), two = abs(Noise(rest * vec3(120.0, 74.0, 1.0) + 29.0) - 0.5);
 	float dip = smoothstep(0.16, 0.0, one) * 0.65 + smoothstep(0.15, 0.0, two) * 0.35 * near;
-	colour *= 1.0 - 0.09 * dip;
-	height += yarn * 0.00016 * near * coarse * 1.25 - dip * 0.00030 + blot * 0.0008;
+	colour *= 1.0 - 0.09 * dip * CREASED;
+	height += yarn * 0.00016 * near * coarse * 1.25 - dip * 0.00030 * CREASED + blot * 0.0008 * CREASED;
 	// Work has soiled it: grey brown places without an edge, and creases that never come out again, black at the bottom.
 	float soiled = smoothstep(0.40, 0.72, Noise(rest * vec3(19.0, 23.0, 1.0) + 5.0) * 0.6 + Noise(rest * vec3(61.0, 53.0, 1.0) + 17.0) * 0.4);
 	float set = smoothstep(0.15, 0.0, abs(Noise(rest * vec3(24.0, 47.0, 1.0) + 41.0) - 0.5)) * smoothstep(0.35, 0.60, Noise(rest * vec3(17.0, 13.0, 1.0) + 51.0));
-	colour *= mix(vec3(1.0), vec3(0.46, 0.43, 0.385), GRIME * 0.85 * soiled) * (1.0 - 0.34 * GRIME * set);
-	height -= GRIME * 0.0006 * set;
+	colour *= mix(vec3(1.0), vec3(0.62, 0.60, 0.55), GRIME * 0.70 * soiled * CREASED) * (1.0 - 0.22 * GRIME * set * CREASED);
+	height -= GRIME * 0.0006 * set * CREASED;
 	%s
 	n = Bumped(n, p, height);
 	if (dot(n, v) < 0.02) n = normalize(n + v * (0.02 - dot(n, v)));
@@ -384,9 +383,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Alpha = 1.0;
 	// Fingers that come round inside the rim are lit by what is behind the seats, weakly, or they are lost in the dark.
 	// The low sky before the car is the one strong light: what faces it stands out, what turns away is lost.
-	came *= mix(0.30, 1.55, smoothstep(-0.35, 0.95, dot(n, vec3(0.0, 0.56, -0.83))));
-	came *= DARK * ByRim(p) * mix(0.34, 1.0, smoothstep(-0.60, 0.35, n.y - 0.20 * n.z));
-	came += sky * 0.030 * sqrt(gap) * max(0.35 * n.y + 0.94 * n.z, 0.0) * ByRim(p) * stuff.b * smoothstep(0.62, 0.80, p.y);
+	came *= mix(0.24, 1.60, smoothstep(-0.20, 1.00, dot(n, vec3(0.0, 0.56, -0.83))));
+	came *= SHARE * ByRim(p) * mix(0.34, 1.0, smoothstep(-0.60, 0.35, n.y - 0.20 * n.z));
+	came += sky * back * sqrt(gap) * max(0.35 * n.y + 0.94 * n.z, 0.0) * ByRim(p) * stuff.b * smoothstep(0.62, 0.80, p.y);
 	vec3 out_ = colour * came * (1.0 + 0.35 * (1.0 - FRINGE) * fuzz);
 	// Hide has a dull gloss in which the windows lie, most where it turns away from the eye.
 	if (shine > 0.002) out_ += (shine + 0.16 * shine / 0.04 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0)) * Mirrored(p, reflect(-v, n), rough, false) * stuff.b * stuff.b * GLEAM * ByRim(p);
@@ -499,8 +498,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		c.Colour = vec3(0.0140, 0.0146, 0.0157) * (0.85 + 0.3 * dust) + scuff * 0.016 + wear * 0.022 * smoothstep(0.4, 0.7, dust);
 		c.Colour += vec3(0.0040, 0.0038, 0.0034) * smoothstep(0.3, 1.0, n.y) * dust;
 		// Boots, elbows and boxes went over the door's cap: scratches of many years, most along the way in.
-		float hair = smoothstep(0.070, 0.0, abs(Fine(vec3(rest.x * 190.0 + rest.z * 34.0, rest.y * 70.0, rest.z * 3.0)) - 0.5)) * smoothstep(0.46, 0.66, Fine(rest * vec3(24.0, 20.0, 9.0) + 8.0));
-		c.Colour += 0.030 * hair * smoothstep(0.0022, 0.0009, grain);
+		float hair = smoothstep(0.085, 0.015, abs(Fine(vec3(rest.x * 95.0 + rest.z * 19.0, rest.y * 60.0, rest.z * 4.0)) - 0.5)) * smoothstep(0.46, 0.66, Fine(rest * vec3(24.0, 20.0, 9.0) + 8.0));
+		// Where the driver climbs in, a boot has gone over it at every stage and left it dull and grey.
+		float stepped = smoothstep(0.17, 0.05, abs(rest.z + 0.20 + 0.05 * dust)) * step(rest.x, 0.0) * smoothstep(0.30, 0.62, Fine(rest * vec3(31.0, 40.0, 12.0) + 2.0) * 0.7 + 0.3 * dust);
+		c.Colour += (0.034 * hair * (0.5 + stepped) + 0.014 * stepped) * smoothstep(0.0040, 0.0020, grain);
 		c.Rough = 0.55 + 0.03 * dust;
 	} else if (kind == 1) {
 		c.Colour = vec3(0.024, 0.025, 0.027);
@@ -508,7 +509,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// Gloves hold on to it at every start and belts swing against it: the paint is dull there, scratched along and across, and
 		// chipped to the grey primer and the steel.
 		float held = smoothstep(0.42, 0.66, Fine(rest * vec3(7.0, 9.0, 7.0) + 3.0) * 0.7 + 0.3 * dust);
-		float across = Fine(vec3(rest.x * 46.0, (rest.y - rest.z) * 260.0, 9.0)), along = Fine(vec3(rest.x * 200.0, (rest.y - rest.z) * 24.0, (rest.y + rest.z) * 260.0));
+		float across = Fine(vec3(rest.x * 32.0, (rest.y - rest.z) * 125.0, 9.0)), along = Fine(vec3(rest.x * 105.0, (rest.y - rest.z) * 15.0, (rest.y + rest.z) * 120.0));
 		float hair = max(smoothstep(0.075, 0.0, abs(across - 0.5)) * smoothstep(0.50, 0.64, Fine(rest * 31.0 + 5.0)), smoothstep(0.075, 0.0, abs(along - 0.5)) * smoothstep(0.52, 0.66, Fine(rest * 27.0 + 15.0)));
 		float flake = Fine(rest * 150.0 + 1.0) * 0.7 + Fine(rest * 430.0) * 0.3 + 0.16 * held;
 		float chip = smoothstep(0.76, 0.79, flake), steel = smoothstep(0.80, 0.83, flake);
@@ -868,8 +869,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		for (int k = 0; k < 6; k++) {
 			float a_ = Hash(vec3(float(k), 3.0, 41.0)), b_ = Hash(vec3(float(k), 7.0, 43.0)), c_ = Hash(vec3(float(k), 11.0, 47.0));
 			vec2 from_ = vec2(-0.08 + 0.115 * float(k) + 0.04 * a_, 1.225 + 0.135 * b_), way_ = (0.022 + 0.060 * c_) * vec2(cos((a_ - 0.5) * 1.7), sin((a_ - 0.5) * 1.7));
-			float t_ = clamp(dot(over - from_, way_) / dot(way_, way_), 0.0, 1.0), wide_ = max(0.0005 + 0.0004 * b_, grain * 0.55);
-			cuts = max(cuts, smoothstep(wide_ * 1.6, wide_ * 0.4, length(over - from_ - way_ * t_ - 0.0035 * (c_ - 0.5) * vec2(0.0, 1.0) * sin(t_ * 3.0))) * (0.0007 / wide_) * (0.35 + 0.65 * c_) * smoothstep(0.0, 0.2, t_));
+			float t_ = clamp(dot(over - from_, way_) / dot(way_, way_), 0.0, 1.0), wide_ = max(0.0010 + 0.0006 * b_, grain * 0.9);
+			cuts = max(cuts, smoothstep(wide_ * 1.6, wide_ * 0.4, length(over - from_ - way_ * t_ - 0.0035 * (c_ - 0.5) * vec2(0.0, 1.0) * sin(t_ * 3.0))) * min(0.0016 / wide_, 1.0) * (0.35 + 0.65 * c_) * smoothstep(0.0, 0.2, t_));
 		}
 		c.Colour = c.Colour * (1.0 + MARKS * (0.22 * (palm - 0.45) - 0.30 * print_)) + MARKS * vec3(0.030, 0.029, 0.027) * cuts * smoothstep(0.30, 0.60, Fine(rest * 120.0 + 13.0));
 		// Scratches along the roll, where boxes and buckles were dragged over it.
@@ -976,11 +977,29 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		picture += sky * sqrt(gap) * (0.026 * min(dirty, 1.0) + 0.034 * sheen * (0.6 + 0.4 * min(dirty, 1.0)));
 		c.Colour += vec3(0.034, 0.034, 0.032) * dirty;
 		c.Rough += 0.16 * dirty;
+	} else if (kind == 37) {
+		// Threads along and across, grime rolled into the edges, and the silver rubbed off in places.
+		bump = Fine(rest * 130.0) * 0.0010 + Fine(rest * 620.0) * 0.00012;
+		float worn_ = smoothstep(0.42, 0.66, Fine(rest * vec3(120.0, 160.0, 120.0)) * 0.6 + 0.4 * dust);
+		vec3 silver = free > 1.5 ? vec3(0.255, 0.262, 0.262) : vec3(0.118, 0.121, 0.122);
+		c.Colour = free > 0.5 && free < 1.5 ? vec3(0.052, 0.050, 0.045) * (0.7 + 0.6 * dust) : mix(silver, 0.38 * silver, 0.75 * worn_);
+		c.Rough = 0.62;
 	} else if (kind == 33) {
 		c.Colour = vec3(0.022, 0.023, 0.025) * (0.8 + 0.4 * dust);
 		c.Rough = 0.4;
 	}
 
+	// Mud comes in on boots and gloves: thick low down by the sill, in splashes and wiped streaks on the door's cap and the tube.
+	if ((kind == 0 || kind == 1 || kind == 13 || kind == 24) && rest.x < -0.45 && rest.z < 0.45) {
+		float height_ = kind == 13 || kind == 24 ? smoothstep(0.78, 0.36, rest.y) : 0.30 * smoothstep(0.36, 0.10, abs(rest.z + 0.24));
+		float drops = Fine(rest * 74.0 + 6.0) * 0.55 + Fine(rest * 23.0 + 9.0) * 0.45, streak = Fine(rest * vec3(60.0, 26.0, 11.0) + 15.0);
+		float mud = smoothstep(0.03, 0.10, max(drops - 0.72, 0.8 * (streak - 0.76)) + 0.30 * height_) * step(0.001, height_);
+		c.Colour = mix(c.Colour, vec3(0.074, 0.058, 0.041) * (0.65 + 0.6 * dust), 0.80 * mud);
+		c.Rough = mix(c.Rough, 0.95, mud);
+		c.Shine = mix(c.Shine, 0.02, mud);
+		c.Metal *= 1.0 - mud;
+		bump += 0.0007 * mud * (0.5 + drops);
+	}
 	if (kind == 0 || kind == 1 || kind == 8 || (kind >= 23 && kind <= 26) || kind == 33) {
 		// Grey road dust lies where no sleeve wipes it off, in corners and on what faces up, in some places and not in others.
 		float patchy = smoothstep(0.30, 0.70, Fine(rest * vec3(9.0, 14.0, 9.0) + 7.0) * 0.7 + 0.3 * dust);
@@ -1051,49 +1070,43 @@ local RINGS = [[float down = -0.078 + 0.523 * i.MeshUV.y, round_ = i.MeshUV.x * 
 	height += 0.0078 * crest * (1.0 - 0.6 * min(slack, 1.0));
 	colour *= 0.66 + 0.44 * smoothstep(0.0, 0.75, crest);]]
 
-local GLOVE = [[// `up` is metres from the seam at the wrist towards the elbow, below 0 on the hand.
-	float up = (1.0 - stuff.a) * REACH, line = max(grain, 0.0006);
-	float hand = smoothstep(0.0006, 0.0002, up), suit = smoothstep(CUFF - line, CUFF + line, up), strap = smoothstep(line, -line, abs(up - 0.0150) - 0.0085);
-	// The hand is pale hide, black where it grips. Its cuff is dark hide under a black strap; the suit's sleeve comes out of it.
-	float grips = smoothstep(0.30, 0.75, stuff.g) * hand;
-	// It is black where it lies on the rim; the outer faces of fingers and thumb are hide, or they read as knobs on the wheel.
+local GLOVE = [[// Pale leather from the fingers to the hem of the gauntlet, greasy where it lies on the rim; half of the picture's scale is
+	// the leather, the rest its piping.
 	vec3 hub_ = p - HUB;
 	float off_ = length(vec2(length(vec2(hub_.x, dot(hub_, HUB_UP))) - 0.165, dot(hub_, HUB_BACK))) - 0.016;
-	grips *= mix(1.0, 0.10 + 0.45 * smoothstep(0.50, 0.78, Noise(rest * 57.0 + 31.0)), smoothstep(0.006, 0.014, off_));
-	float used = smoothstep(0.35, 0.70, Noise(rest * 43.0 + 23.0) * 0.6 + Noise(rest * 130.0 + 7.0) * 0.4);
-	vec3 hide = mix(vec3(0.078, 0.076, 0.073), mix(vec3(0.236, 0.228, 0.210) * (0.74 + 0.36 * used), vec3(0.036, 0.034, 0.032), grips), hand);
-	float outer_ = smoothstep(0.007, 0.015, off_) * hand;
-	colour = mix(stuff.r, max(stuff.r, 0.40 + 0.10 * used), outer_) * mix(hide, SUIT, suit);
-	coarse = mix(0.30, 0.95, suit);
-	// Hide is greasy where it is used most and rubbed dull between.
-	shine = 0.020 * (1.0 - suit) * (0.35 + 0.95 * used);
-	rough = mix(0.70, 0.50, used);
-	height += 0.00012 * Noise(rest * 900.0) * smoothstep(0.0009, 0.0004, grain) * (1.0 - suit);
-	// Two rows of stitches hold the strap, one the cuff's binding, whose edge is rubbed pale and throws a shade on the sleeve.
-	float web = 0.5 + 0.5 * sin(up * 5200.0) * smoothstep(0.0008, 0.0004, grain);
-	colour = mix(colour, vec3(0.0125, 0.0130, 0.0140) * (0.8 + 0.5 * web), strap);
-	shine *= 1.0 - strap;
-	float sewn = min(abs(abs(up - 0.0150) - 0.0065), abs(up - CUFF + 0.0060));
-	float dash = smoothstep(0.25, 0.40, abs(fract(i.MeshUV.x * 125.0) - 0.5) * 2.0);
-	colour += vec3(0.085, 0.082, 0.074) * smoothstep(line * 1.2, line * 0.3, sewn) * mix(0.55, dash, smoothstep(0.0013, 0.0006, grain)) * (1.0 - hand) * (1.0 - suit);
-	colour += vec3(0.050, 0.048, 0.044) * smoothstep(line * 1.6, 0.0, abs(up - CUFF + 0.0012)) * (0.4 + 0.9 * used) * (1.0 - hand);
-	colour *= 1.0 - 0.78 * suit * smoothstep(CUFF + 0.0090, CUFF, up) - 0.35 * (1.0 - hand) * smoothstep(0.0045, 0.0, up);
-	height += 0.0011 * strap + 0.0016 * (1.0 - suit) * (1.0 - hand);]]
+	float grips = smoothstep(0.30, 0.75, stuff.g) * mix(1.0, 0.70, smoothstep(0.004, 0.012, off_));
+	// The finger ends that come round inside the rim are in its shade.
+	float in_ = smoothstep(0.156, 0.143, length(vec2(hub_.x, dot(hub_, HUB_UP)))) * smoothstep(0.018, 0.006, dot(hub_, HUB_BACK));
+	// All wear is in the picture: what is laid by the picture's own measure jumps where two of its pieces meet.
+	float used = smoothstep(0.36, 0.56, stuff.r);
+	// The top quarter of the third channel is how yellowed the leather is.
+	vec3 hide = vec3(0.640, 0.655, 0.620) * mix(vec3(1.0), vec3(1.06, 1.01, 0.84), smoothstep(0.76, 1.0, stuff.b));
+	stuff.b = min(stuff.b / 0.75, 1.0);
+	colour = stuff.r * mix(hide, vec3(0.150, 0.140, 0.120), grips);
+	colour *= 1.0 - 0.15 * in_;
+	back = 0.030 + 0.130 * in_;
+	// The hand lies in the light of the glass, the gauntlet behind it less and less.
+	colour *= mix(0.42, 1.0, smoothstep(0.150, 0.055, length(p - HUB - vec3(sign(p.x - HUB.x) * 0.165, 0.015, 0.0))));
+	coarse = 0.0;
+	shine = 0.004 * (0.35 + 0.95 * used);
+	rough = 0.80;
+	// The small creases are cut into the fourth channel, 2 mm at the most.
+	height += 0.0020 * stuff.a;]]
 
 -- The suit is dark blue, with one coloured bar on it.
 local SLEEVE = [[colour = mix(stuff.r * 1.25 * SUIT + 0.16 * smoothstep(0.52, 0.80, stuff.r), vec3(0.150, 0.026, 0.020), stuff.g);]]
 
--- `stuff` sets its colour, yarn and gloss, `deep` is how light a fold's bottom stays, `more` is what it adds to `height`.
-local function Worn(stuff: string, deep: string, more: string): string
-	return WORN .. MENDS .. LIGHT .. string.format(WORN_SURFACE, stuff, more, deep)
+-- `stuff` sets its colour, yarn and gloss, `share` how much of the windows' light it keeps, `creased` how much of the small creases of cloth it has, `deep` is how light a fold's bottom stays, `more` is what it adds to `height`.
+local function Worn(stuff: string, deep: string, more: string, share: string, creased: string): string
+	return WORN .. `const float SHARE = {share}, CREASED = {creased};\n` .. MENDS .. LIGHT .. string.format(WORN_SURFACE, stuff, more, deep)
 end
 
 -- Puts the shaders in the world once, whoever asks.
 function Shaders.Install()
 	local sources: { [string]: string } = {
 		RallyCabin = CABIN_VALUES .. MENDS .. LIGHT .. VERTEX .. CABIN,
-		RallyGlove = Worn(GLOVE, "0.12", ""),
-		RallySleeve = Worn(SLEEVE, "0.15", RINGS),
+		RallyGlove = Worn(GLOVE, "0.10", "", "0.74", "0.0"),
+		RallySleeve = Worn(SLEEVE, "0.15", RINGS, "0.46", "1.0"),
 	}
 	for name, source in sources do
 		if workspace:FindFirstChild(name) == nil then

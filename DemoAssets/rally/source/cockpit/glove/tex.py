@@ -4,12 +4,12 @@
 # ///
 """Paints the gloves, bakes the light of the windows on them and writes both hands as .glb.
 
-    uv run tex.py <low.npz> <folder of ../dump.luau> <body.npy, as for ../light.py> <DemoAssets/rally> [out.npz]
+    uv run tex.py right|left <low.npz of the right one> <of the left> <folder of ../dump.luau> <body.npy, as for ../light.py> <DemoAssets/rally> [out.npz]
 
-The pictures: glove-cloth.png has the material's tone, its dirt, how open the place is, and in its fourth channel how
-far it lies up the arm; glove-light-<hand>.png has what the
-place sees of the windscreen, the left and the right window, as the root of the ratio over 2.6. The bones are those that
-RallyCockpit/Worn.luau turns; it prints the middle of the right mesh, which stands there too.
+Run it once for every hand. glove-cloth-<hand>.png has the material's tone, its dirt, how open the place is (above 0.75: how
+yellowed) and how deep a crease; glove-light-<hand>.png has what the place sees of the windscreen, the left and the right
+window, as the root of the ratio over 2.6. The bones are those that RallyCockpit/Worn.luau turns; it prints the middle of the
+mesh as a right one, which stands there too.
 """
 
 import sys
@@ -21,6 +21,7 @@ from scipy.spatial import cKDTree
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import itertools
 
+import shape
 from pack import (
     R,
     bent,
@@ -37,20 +38,28 @@ from pack import (
     write,
 )
 from shape import ACROSS as AC
-from shape import ALONG, APART, ARM, BACK, END, FINGERS, cone
+from shape import APART, ARM, END, FINGERS, cone, creases, folds, wear
 from shape import FRONT as FR
-from shape import KNUCKLES as BEHIND
 from shape import THUMB as THUMB_LINE
 from shape import WRIST as W
+from shape import hem as hem_at
 
-low, folder, body, out = sys.argv[1:5]
-z = np.load(low)
-v, n, f, uv = z["v"], z["n"], z["f"], z["uv"]
+which, *low = sys.argv[1:4]
+folder, body, out = sys.argv[4:7]
+wear(which)
+SIDES = {"right": (1, 2), "left": (-1, 9)}
+both = {name: np.load(file) for name, file in zip(SIDES, low, strict=True)}
+v, n, f, uv = (both[which][k] for k in ("v", "n", "f", "uv"))
 
 
 # ---- cloth
+# What of the third channel is how open a place is; above it stands how yellow it has become.
+OPEN = 0.75
+# How deep a crease the fourth channel holds, in metres; 1 is no crease.
+DEEP = 0.002
 p, q, on = raster(v, n, f, uv, 1024)
 own = scene_of(v[f])
+place = p + shape.SHAPE["seed"]
 ao = rays(own, p, q, 64, 0.030)
 fine = rays(own, p, q, 48, 0.007)
 rel = p - W
@@ -58,9 +67,20 @@ down = rel @ ARM
 ang = np.arctan2(rel @ FR, rel @ AC)
 rad = np.hypot(rel @ FR, rel @ AC)
 # Half of the scale is the canvas, the rest is for the piping.
-tone = 0.50 * (1 + 0.10 * (noise(p * 260) - 0.5) + 0.12 * (noise(p * 60) - 0.5) + 0.14 * (noise(p * 18 + 9) - 0.5))
+tone = 0.50 * (
+    1 + 0.10 * (noise(place * 260) - 0.5) + 0.12 * (noise(place * 60) - 0.5) + 0.14 * (noise(place * 18 + 9) - 0.5)
+)
 tone *= (0.45 + 0.55 * R(0.25, 0.95, fine)) * (0.60 + 0.40 * R(0.35, 0.9, ao))
-tone *= 1 + 0.10 * R(0.9, 1, fine) * R(0.45, 0.8, noise(p * 48 + 3))  # rubbed pale on the crests
+tone *= 1 + 0.10 * R(0.9, 1, fine) * R(0.45, 0.8, noise(place * 48 + 3))  # rubbed pale on the crests
+# Grime stays in the hollows of the folds and in every crease, and the ridges are rubbed light.
+high, crease = folds(p) * 1000, creases(p)
+tone *= 1 + 0.16 * R(0.6, 3.2, high) - 0.26 * R(-0.2, -2.2, high)
+tone *= 1 - 0.42 * R(-0.00010, -0.00065, crease)
+# Work has soiled the leather in broad places without an edge. It is laid here and not in the shader, which only knows a place
+# by its picture and would jump where two charts meet.
+tone *= 1 - 0.36 * R(0.38, 0.72, noise(place * 19 + 5) * 0.6 + noise(place * 61 + 17) * 0.4)
+tone *= 0.93 + 0.14 * R(0.35, 0.70, noise(place * 43 + 23) * 0.6 + noise(place * 130 + 7) * 0.4)
+tone *= 1 - 0.10 * R(0.55, 0.80, noise(place * 420) * 0.5 + noise(place * 230 + 3) * 0.5)
 
 
 def seam(d, width=0.0015, depth=0.52):
@@ -109,8 +129,9 @@ def beside_bone(joints):
 
 skin = cKDTree(p[:: max(len(p) // 200000, 1)])
 cuff = down > 0.02
+last = hem_at(p)  # where the hem is there
 # The hem is folded over once and sewn down.
-seam(np.where(cuff, down - (END - 0.0150), 9), 0.0010, 0.45)
+seam(np.where(cuff, down - (last - 0.0110), 9), 0.0010, 0.45)
 back = (q[:, 0] > 0.35) & (p[:, 0] > 0.024) & (down < -0.004)
 for y in (0.0010,):
     to = p[:, 2]
@@ -131,62 +152,56 @@ for joints in [*FINGERS, THUMB_LINE]:
 tone = tone * (1 + 0.45 * stitch)
 # The pale piping: from the hem along the thumb's side of the cuff to the skin between thumb and finger, and a branch that goes
 # round the root of the thumb and out along it.
-up = AC * np.cos(0.55) + FR * np.sin(0.55)
-hem = [W + ARM * END + up * 0.055, W + ARM * 0.07 + up * 0.046, W + ARM * 0.03 + up * 0.040, W + up * 0.034]
+line = [(END + 0.004, -1.45, 0.060), (0.075, -1.50, 0.051), (0.040, -1.62, 0.043), (0.008, -1.80, 0.037)]
+hem = [W + ARM * d + (AC * np.cos(a) + FR * np.sin(a)) * r for d, a, r in line]
 cord = beside([*hem, [0.024, 0.012, 0.054], [0.024, 0.030, 0.038], [0.022, 0.040, 0.020]])
 low_side = np.array([0.0, -0.80, 0.60])
 branch = [[0.026, 0.004, 0.062], [0.016, -0.010, 0.066], *(a + low_side * r for a, r in THUMB_LINE[1:])]
 cord = np.minimum(cord, beside(branch))
-# A second one crosses the back of the hand, where the cuff is sewn on.
-wrist = np.where(abs(down) < 0.05, abs(down + 0.0285), 9)
-seam(cord, 0.0022, 0.35)
-seam(wrist, 0.0018, 0.45)
-cord = np.exp(-((cord / 0.00105) ** 4))
-tone = tone * (1 - cord) + cord * (0.98 - 0.12 * noise(p * 160))
-# Two slanted bars and a line under them, printed on the outer side of the cuff and half rubbed off.
-s, t = (ang - 1.25) * rad, down - 0.062
-bars = np.maximum(R(0.0034, 0.0029, abs(s + 0.45 * t + 0.0052)), R(0.0034, 0.0029, abs(s + 0.45 * t - 0.0052))) * R(
-    0.0112, 0.0106, abs(t)
-)
-bars = np.maximum(bars, R(0.0014, 0.0010, abs(t - 0.0165)) * R(0.0125, 0.0120, abs(s)))
-bars *= cuff
-# A small patch on the outer edge of the hand, most of it worn off.
-s, t = (p - BEHIND) @ BACK - 0.043, (p - BEHIND) @ ALONG + 0.017
-patch = R(0.0098, 0.0092, abs(s + 0.25 * t)) * R(0.0112, 0.0106, abs(t - 0.2 * s)) * (q[:, 0] > 0.2) * (down < -0.01)
-bars = np.maximum(bars, patch * 0.8)
-bars *= R(0.22, 0.46, noise(p * 130) * 0.6 + noise(p * 420) * 0.4)
-tone = tone * (1 - bars) + bars * 0.95
+seam(cord, 0.0032, 0.35)
+# The hem's edge is rubbed pale all round.
+cord = np.minimum(cord, np.where(cuff, abs(down - (last - 0.0055)) + 0.0004, 9))
+cord = np.exp(-((cord / 0.0016) ** 4))
+tone = tone * (1 - cord) + cord * (0.92 - 0.20 * noise(place * 160))
 a = np.degrees(np.arctan2(-p[:, 2], p[:, 0])) % 360
 grip = np.hypot(p[:, 0], p[:, 2])
 tips = R(50, 135, a) * (a < 230) * (grip < 0.05) * (down < -0.01)
 thumb = R(0.008, 0.018, p[:, 1]) * R(0.016, 0.026, p[:, 2]) * R(0.016, -0.020, p[:, 0]) * (down < -0.02)
 hold = R(0.026, 0.0165, grip)
-palm = R(0.1, -0.5, q[:, 0]) * (down < 0.0) * 0.8
+palm = R(0.1, -0.5, q[:, 0]) * R(0.012, -0.012, down) * 0.8
 # What the palm has picked up creeps over the knuckles and the thumb's root, broad and soft, and thins out to the wrist.
-creep = R(-0.015, -0.075, down) * R(0.36, 0.62, noise(p * 19 + 40) * 0.7 + noise(p * 62 + 8) * 0.3)
+creep = R(-0.015, -0.075, down) * R(0.36, 0.62, noise(place * 19 + 40) * 0.7 + noise(place * 62 + 8) * 0.3)
 dirt = (
     0.06
     + 0.42 * creep
     + 0.85
     * np.maximum(np.maximum(tips, thumb * 0.85), np.maximum(hold, palm))
-    * (0.25 + 0.75 * R(0.30, 0.62, noise(p * 85 + 4) * 0.5 + noise(p * 31) * 0.5))
-    + 0.15 * R(0.52, 0.80, noise(p * 26 + 17) * 0.7 + noise(p * 110) * 0.3)
+    * (0.25 + 0.75 * R(0.30, 0.62, noise(place * 85 + 4) * 0.5 + noise(place * 31) * 0.5))
+    + 0.15 * R(0.52, 0.80, noise(place * 26 + 17) * 0.7 + noise(place * 110) * 0.3)
     + 0.22 * R(0.75, 0.25, fine)
-    + 0.40 * R(0.030, 0.0, END - down) * R(0.30, 0.65, noise(p * 27 + 21))
+    + 0.40 * R(0.030, 0.0, last - down) * R(0.30, 0.65, noise(place * 27 + 21))
 )
+# The outer edge has yellowed in patches where it rubs on the door and the belts.
+rubs = np.zeros(len(p))
+RUBS = {"right": ((-0.008, 0.35, 0.014, 0.40), (0.056, 0.10, 0.009, 0.35)), "left": ((0.082, -0.55, 0.012, 0.30),)}
+for far, turn, long, wide in RUBS[which]:
+    rubs = np.maximum(rubs, np.exp(-(((down - far) / long) ** 2) - ((ang - turn) / wide) ** 2))
+rubs *= R(0.30, 0.55, noise(place * 70 + 31) * 0.6 + noise(place * 210 + 3) * 0.4)
+rubs = R(0.10, 0.65, rubs)
+tone *= 1 + 0.16 * rubs
 # Nobody has washed what is inside the hem, and no light gets there.
-inside = cuff & ((q @ FR) * np.sin(ang) + (q @ AC) * np.cos(ang) < -0.2) | (cuff & (q @ ARM > 0.5) & (down < END - 0.006))
+outward = (q @ FR) * np.sin(ang) + (q @ AC) * np.cos(ang)
+inside = cuff & ((outward < -0.2) | (outward < 0.12) & (q @ ARM > 0.5) & (rad < 0.045) & (down < last - 0.006))
 # Where the fingers close round the rim no light gets between.
-tone *= 1 - 0.65 * R(0.029, 0.0175, grip) * (down < -0.005)
+tone *= 1 - 0.30 * R(0.029, 0.0175, grip) * (down < -0.005)
 tone = np.where(inside, tone * 0.7, tone)
 dirt = np.where(inside, 0.7, dirt)
-dirt = np.clip(dirt * (0.8 + 0.4 * noise(p * 300)) * (1 - 0.6 * np.maximum(cord, bars)), 0, 1)
+dirt = np.clip(dirt * (0.8 + 0.4 * noise(place * 300)) * (1 - 0.6 * cord), 0, 1)
 tone = np.clip(tone, 0, 1)
-# How far up the arm from the wrist's seam a place lies: 1 on the hand, 0 from 7 cm on. The shader makes the strap, the cuff and
-# the suit's cloth of it, so half a step is thrown in by chance: a line along whole steps would be a staircase.
-way = 1 - (down + 0.0285) / 0.070
-way = np.where((way > 0) & (way < 1), np.clip(way + (np.random.default_rng(7).random(len(way)) - 0.5) / 255, 0, 0.994), np.clip(way, 0, 1))
-paint(out + "/glove-cloth.png", spread(on, np.stack([tone, dirt, ao, way], 1)))
+paint(
+    f"{out}/glove-cloth-{which}.png",
+    spread(on, np.stack([tone, dirt, OPEN * ao + (1 - OPEN) * rubs * R(0.8, 1.0, ao), 1 + crease / DEEP], 1)),
+)
 
 # ---- light of the windows, with the hands at the wheel
 frames, solid = cabin(folder, body, range(2, 16))
@@ -202,12 +217,13 @@ def placed(x, m, side, first):
     return posed(x * flip, m * flip, palm, W * flip, R(-0.012, 0.045, (x - W) @ ARM), quat(palm[0].T @ cuff[0] @ rest.T))
 
 
-for side, first in ((1, 2), (-1, 9)):
-    solid.append(placed(v, n, side, first)[0][f])
+for name, (side, first) in SIDES.items():
+    one = both[name]
+    solid.append(placed(one["v"], one["n"], side, first)[0][one["f"]])
 scene = scene_of(np.concatenate(solid))
 p, q, on = raster(v, n, f, uv, 512)
-for side, first, name in ((1, 2, "right"), (-1, 9, "left")):
-    paint_light(f"{out}/glove-light-{name}.png", scene, *placed(p, q, side, first), on)
+side, slot = SIDES[which]
+paint_light(f"{out}/glove-light-{which}.png", scene, *placed(p, q, side, slot), on)
 
 # ---- the meshes: a vertex for every place in the pictures
 flat, places = f.reshape(-1), uv.reshape(-1, 2)
@@ -245,9 +261,7 @@ root = R(0, 0.022, (v - THUMB) @ [-0.90, 0.30, -0.31]) * thumb
 for on, first, last, share in ((near > 0, 0, 3, near), (far > 0, 3, 4, far), (root > 0, 0, 5, root)):
     joints[on], weights[on] = [first, last], np.stack([1 - share, share], 1)[on]
 middle = (v.max(0) + v.min(0)) / 2
-write(out + "/glove-right.glb", v, n, uv, f, 1, middle, BONES, joints, weights)
-write(out + "/glove-left.glb", v, n, uv, f, -1, middle, BONES, joints, weights)
-if len(sys.argv) > 5:
-    # The hands at the wheel are for the shade they throw on the sleeves.
-    at = {name: placed(v, n, side, first)[0] for side, first, name in ((1, 2, "right"), (-1, 9, "left"))}
-    np.savez(sys.argv[5], v=v, n=n, uv=uv, f=f, **at)
+write(f"{out}/glove-{which}.glb", v, n, uv, f, side, middle, BONES, joints, weights)
+if len(sys.argv) > 7:
+    # The hand at the wheel is for the shade it throws on the sleeves.
+    np.savez(sys.argv[7], middle=middle, f=f, at=placed(v, n, side, slot)[0])

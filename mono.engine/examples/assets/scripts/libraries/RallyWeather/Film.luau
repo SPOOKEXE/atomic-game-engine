@@ -1,7 +1,8 @@
 --!strict
 -- What the camera makes of the light: exposure, a shoulder that lets the open sky alone go nearly white, muted colour, a
--- glow round the sky, a little fall-off to the corners and grain. From the seat, what is close to the lens lies a hair out of
--- focus. It stands in place of the engine's own tonemap.
+-- glow round the sky, a little fall-off to the corners and grain. A lens draws all of it a hair soft, most in the corners, and
+-- the colours softer than the light, as in any film from a camera; that also rounds the steps on the edges of the car. From the
+-- seat, what is close to the lens lies further out of focus. It stands in place of the engine's own tonemap.
 
 return [[
 #version 450
@@ -15,6 +16,12 @@ const float EXPOSURE = 1.5;
 // How far the wheel, the hands and the dash are out of focus from the driver's eye, in pixels of a picture 1080 high. The
 // figures on the display must stay readable.
 const float NEAR = 1.5;
+// The lens and the sensor, 1 for all of it and 0 for a picture without them.
+const float LENS = 1.0;
+// How far the light spreads in the middle and in the corners, and the colours everywhere, in pixels of a picture 1080 high.
+const float SOFT = 0.9, CORNER = 1.9, COLOURS = 2.2;
+// The grain in the dark and in the light, in steps of 255, and how light the deepest black is: no sensor sees none.
+const float GRAIN_DARK = 1.5, GRAIN_LIGHT = 0.7, BLACK = 0.012;
 
 float Hash(vec3 p) {
 	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
@@ -49,6 +56,17 @@ void main() {
 		light += texture(sceneImage, inUv + a).rgb + texture(sceneImage, inUv - a).rgb + texture(sceneImage, inUv + b).rgb + texture(sceneImage, inUv - b).rgb;
 		light += texture(sceneImage, inUv + c).rgb + texture(sceneImage, inUv - c).rgb + texture(sceneImage, inUv + d).rgb + texture(sceneImage, inUv - d).rgb;
 		light = max(light, vec3(0.0)) / 9.0;
+	} else if (LENS > 0.0) {
+		// Five reads for the light, four more further out for the colours alone.
+		vec2 corner = (inUv - 0.5) * vec2(1.0, 0.8);
+		vec2 soft = LENS * mix(SOFT, CORNER, min(dot(corner, corner) / 0.41, 1.0)) / 1080.0 * vec2(size.y / size.x, 1.0);
+		vec2 a = vec2(0.92, 0.38) * soft, b = vec2(-0.38, 0.92) * soft, c = 0.7 * LENS * COLOURS / 1080.0 * vec2(size.y / size.x, 1.0);
+		light += texture(sceneImage, inUv + a).rgb + texture(sceneImage, inUv - a).rgb + texture(sceneImage, inUv + b).rgb + texture(sceneImage, inUv - b).rgb;
+		light = max(light, vec3(0.0)) / 5.0;
+		vec3 wide = light + texture(sceneImage, inUv + c).rgb + texture(sceneImage, inUv - c).rgb;
+		c.x = -c.x;
+		wide = max(wide + texture(sceneImage, inUv + c).rgb + texture(sceneImage, inUv - c).rgb, vec3(0.0)) / 5.0;
+		light = wide * min(Luma(light) / max(Luma(wide), 1e-5), 4.0);
 	}
 	float dither = Hash(vec3(gl_FragCoord.xy, 1.0));
 
@@ -64,7 +82,7 @@ void main() {
 		vec3 there = min(texture(sceneImage, inUv + off).rgb, vec3(4.0));
 		glow += max(there - 0.55, vec3(0.0)) * smoothstep(0.30, 0.55, there.b);
 	}
-	light += glow * (0.16 / 10.0);
+	light += glow * (mix(0.16, 0.22, LENS) / 10.0);
 
 	light *= EXPOSURE;
 	vec2 out2 = (inUv - 0.5) * vec2(1.0, 0.8);
@@ -75,6 +93,7 @@ void main() {
 	light = mix(vec3(luma), light, mix(0.85, 1.0, smoothstep(0.01, 0.08, luma)));
 	// Under wet wood all of it leans a little to green.
 	light *= mix(vec3(0.955, 1.01, 0.985), vec3(0.965, 1.01, 0.965), smoothstep(0.02, 0.12, luma));
+	light *= mix(vec3(1.0), vec3(0.975, 1.0, 1.01), LENS * smoothstep(0.25, 0.6, luma));
 	// The middle tones are lifted: what grows gets greener, while cloth, paint and tar stay a grey that leans to blue. The
 	// blacks and the sky stay.
 	float grows = smoothstep(0.10, 0.30, (max(light.r, light.g) - light.b) / max(luma, 1e-4));
@@ -89,11 +108,22 @@ void main() {
 	vec3 x = light;
 	vec3 shown = (x * (2.2 * x + 0.035)) / (x * (2.05 * x + 0.85) + 0.12);
 	shown = pow(clamp(shown, 0.0, 1.0), vec3(1.0 / 2.2)) * 0.932 + 0.009;
-	// Only the open sky and its mirror in the road go on up to nearly white. The haze on the wood lies below this.
-	shown += 0.13 * smoothstep(0.66, 0.90, Luma(shown));
+	// Only the open sky and its mirror in the road go on up a little. In a dull day's film even they are a light grey.
+	float shownLuma = Luma(shown);
+	shown += mix(0.13, 0.04, LENS) * smoothstep(0.66, 0.90, shownLuma);
+	shown += LENS * BLACK * pow(1.0 - min(shownLuma, 1.0), 4.0);
 
 	float grain = Hash(vec3(gl_FragCoord.xy, 7.0 + 911.0 * fract(luma * 97.0))) + dither - 1.0;
-	shown += grain * 0.012;
+	if (LENS > 0.0) {
+		// Grain a little larger than a pixel, new in each picture: the seed is what one place shows, and that never stays.
+		float seed = fract(dot(textureLod(sceneImage, vec2(0.37, 0.41), 0.0).rgb, vec3(911.0, 577.0, 353.0)));
+		vec2 at = gl_FragCoord.xy / 1.5, cell = floor(at), part = smoothstep(0.0, 1.0, at - cell);
+		float top = mix(Hash(vec3(cell, seed * 97.0)), Hash(vec3(cell + vec2(1.0, 0.0), seed * 97.0)), part.x);
+		float foot = mix(Hash(vec3(cell + vec2(0.0, 1.0), seed * 97.0)), Hash(vec3(cell + vec2(1.0, 1.0), seed * 97.0)), part.x);
+		float coarse = (mix(top, foot, part.y) - 0.5) * 5.0;
+		// The finest part only hides the steps between two greys.
+		shown += LENS * (coarse * mix(GRAIN_DARK, GRAIN_LIGHT, smoothstep(0.0, 0.4, shownLuma)) + 0.6 * grain) / 255.0;
+	} else shown += grain * 0.012;
 	outColour = vec4(clamp(shown, 0.0, 1.0), 1.0);
 }
 ]]

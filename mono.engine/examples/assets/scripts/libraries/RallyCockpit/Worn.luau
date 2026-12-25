@@ -22,13 +22,15 @@ local ELBOW = math.rad(75)
 -- by where it stands, and this place is in the picture whenever a hand is.
 Worn.Stand = CFrame.new(Slots.WheelFrame.Position)
 
--- What tex.py in the pack's source/cockpit/<kind> built the right meshes with: the middle of each in the frame of the bone it
--- hangs on, and its joints there as { name, parent, pivot }. "Half" turns half as far as the one after it.
-type Kind = { Shader: string, Middle: Vector3, Joints: { { any } } }
+-- What tex.py in the pack's source/cockpit/<kind> built the meshes with: the middle of the right one and of the left one's mirror
+-- in the frame of the bone it hangs on, and its joints there as { name, parent, pivot }. "Half" turns half as far as the one
+-- after it. `Paired` is whether each side has a cloth picture of its own.
+type Kind = { Shader: string, Middle: { Vector3 }, Paired: boolean, Joints: { { any } } }
 local WRIST = Vector3.new(0.033, -0.031, 0.072)
 local GLOVE: Kind = {
 	Shader = "RallyGlove",
-	Middle = Vector3.new(0.038716, -0.052460, 0.068245),
+	Middle = { Vector3.new(0.038040, -0.043488, 0.066058), Vector3.new(0.036289, -0.045694, 0.065358) },
+	Paired = true,
 	Joints = {
 		{ "Hand", 0, WRIST },
 		{ "Half", 1, WRIST },
@@ -41,7 +43,8 @@ local GLOVE: Kind = {
 local ELBOW_AT = Vector3.new(0, 0, -0.285)
 local SLEEVE: Kind = {
 	Shader = "RallySleeve",
-	Middle = Vector3.new(-0.001664, 0.046550, -0.150369),
+	Middle = { Vector3.new(0.000494, 0.057742, -0.153169), Vector3.new(0.000494, 0.057742, -0.153169) },
+	Paired = false,
 	Joints = { { "Upper", 0, ELBOW_AT }, { "Half", 1, ELBOW_AT }, { "Fore", 1, ELBOW_AT } },
 }
 local HALF, LOWER, KNUCKLES, OUTER, THUMB = 2, 3, 4, 5, 6
@@ -74,14 +77,14 @@ function Worn.new(parent: Instance, settle: (part: BasePart, name: string) -> ()
 	local pieces: { Piece } = {}
 	local function Add(kind: Kind, stem: string, side: number, upper: number, lower: number, rest: CFrame)
 		local hand = if side > 0 then "right" else "left"
-		local flip = Vector3.new(side, 1, 1)
+		local flip, middle = Vector3.new(side, 1, 1), kind.Middle[if side > 0 then 1 else 2]
 		local part = Instance.new("SkinnedMeshPart")
 		settle(part, `{stem}-{hand}`)
 		part.Transparency = 1
 		-- Real bones and not a bend in the shader: only bones tell the upscaler where a point was a picture ago.
 		local bones: { Bone } = {}
 		for index, joint in kind.Joints do
-			local pivot = (joint[3] - kind.Middle) * flip
+			local pivot = (joint[3] - middle) * flip
 			local above = kind.Joints[joint[2]]
 			local bone = Instance.new("Bone")
 			bone.Name = joint[1]
@@ -100,7 +103,7 @@ function Worn.new(parent: Instance, settle: (part: BasePart, name: string) -> ()
 		paint.Name = "Paint"
 		paint.Shader = kind.Shader
 		paint.Parent = part
-		paint:SetMaterialTexture("cloth", `{PACK}{stem}-cloth.atex`)
+		paint:SetMaterialTexture("cloth", `{PACK}{stem}-cloth{if kind.Paired then "-" .. hand else ""}.atex`)
 		paint:SetMaterialTexture("light", `{PACK}{stem}-light-{hand}.atex`)
 		paint:SetMaterialParameter("carAt", Worn.Stand.Position)
 		paint:SetMaterialParameter("ownWear", if side > 0 then 0 else 1)
@@ -110,7 +113,7 @@ function Worn.new(parent: Instance, settle: (part: BasePart, name: string) -> ()
 			Part = part,
 			Paint = paint,
 			Bones = bones,
-			Home = CFrame.new(kind.Middle * flip) * bones[1].RestCFrame,
+			Home = CFrame.new(middle * flip) * bones[1].RestCFrame,
 			Pivot = bones[1].RestCFrame:Inverse() * Worn.Stand:Inverse(),
 			Upper = upper,
 			Lower = lower,

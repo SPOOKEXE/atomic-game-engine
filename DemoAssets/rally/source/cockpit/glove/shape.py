@@ -1,6 +1,6 @@
-"""The right glove closed round the rim: four fingers, the thumb over them, the back of the hand and a loose gauntlet.
+"""The gloves closed round the rim: four fingers, the thumb over them, the back of the hand and a loose gauntlet.
 
-    uv run shape.py <shape.npz> [step in metres]     the glove, from round cones melted together and folds laid on them
+    uv run shape.py right|left <shape.npz> [step in metres]     one glove, from round cones melted together and folds laid on them
     blender.sh finish.py <shape.npz> <low.npz>       hem, fewer triangles, places in the pictures (DemoAssets/tools)
     uv run tex.py ...                                pictures, baked light and the two .glb files
 
@@ -22,7 +22,7 @@ WRIST = V(0.033, -0.031, 0.072)
 ARM = V(0.375, -0.783, 0.496)
 ARM /= np.linalg.norm(ARM)
 RIM = 0.0158
-END = 0.128
+END = 0.108
 ACROSS = V(0, 1, 0) - ARM * ARM[1]
 ACROSS /= np.linalg.norm(ACROSS)
 FRONT = np.cross(ACROSS, ARM)
@@ -43,7 +43,7 @@ def around(deg, reach, y):
 # from the others.
 FINGERS = []
 for f, (y, r, out) in enumerate(
-    ((0.0362, 0.0120, 0.0140), (0.0122, 0.0117, 0.0020), (-0.0114, 0.0114, -0.0010), (-0.0336, 0.0104, -0.0040))
+    ((0.0372, 0.0131, 0.0140), (0.0122, 0.0128, 0.0020), (-0.0122, 0.0124, -0.0010), (-0.0354, 0.0114, -0.0040))
 ):
     short = (1.0, 1.02, 0.98, 0.90)[f]
     off = RIM + r - 0.0006
@@ -51,7 +51,7 @@ for f, (y, r, out) in enumerate(
     bow = 0.45 if f == 0 else 0.80
     FINGERS.append(
         [
-            (around(3 + 2 * f, (0.0372, 0.0382, 0.0374, 0.0366)[f], y), r * 1.12),
+            (around(3 + 2 * f, (0.0396, 0.0408, 0.0400, 0.0388)[f], y), r * 1.12),
             (around(40 * short, off + 0.0105 * bow, y + out * 0.6), r * 0.98),
             (around(78 * short, off + 0.0085 * bow, y + out), r * 1.09),
             (around(112 * short, off + 0.0030 * bow, y + out * 0.90), r * 0.93),
@@ -61,14 +61,28 @@ for f, (y, r, out) in enumerate(
         ]
     )
 THUMB = [
-    (V(0.0150, -0.0020, 0.0500), 0.0190),
-    (V(0.0050, 0.0130, 0.0425), 0.0165),
-    (V(-0.0100, 0.0240, 0.0370), 0.0140),
-    (V(-0.0260, 0.0300, 0.0290), 0.0131),
-    (V(-0.0420, 0.0315, 0.0185), 0.0104),
+    (V(0.0150, -0.0020, 0.0500), 0.0200),
+    (V(0.0050, 0.0130, 0.0425), 0.0176),
+    (V(-0.0100, 0.0240, 0.0370), 0.0151),
+    (V(-0.0260, 0.0300, 0.0290), 0.0141),
+    (V(-0.0420, 0.0315, 0.0185), 0.0114),
 ]
 # How far the finger's ends keep off palm and thumb, or cloth would span between them when the hand opens.
 APART = 0.0050
+
+
+def apart(a, b):
+    """How far two turns lie apart, in radians."""
+    return abs((a - b + np.pi) % (2 * np.pi) - np.pi)
+
+
+def hem(P):
+    """How far down the arm the gauntlet ends there: a hem that has been pulled at for years is no circle."""
+    a = np.arctan2((P - WRIST) @ FRONT, (P - WRIST) @ ACROSS)
+    waves = sum(high * np.cos(k * a + turn) for k, (high, turn) in zip((1, 2, 5), SHAPE["hem"], strict=True))
+    at, wide, deep = SHAPE["notch"]
+    low, half, more = SHAPE["drop"]
+    return END + waves - deep * np.clip(1 - apart(a, at) / wide, 0, 1) + more * np.exp(-((apart(a, low) / half) ** 2))
 
 
 def cone(P, a, b, r0, r1):
@@ -88,40 +102,81 @@ def soft(a, b, x):
 
 
 # Folds laid by hand: (where along, where across, half its length, how it slants, how it bows, height, width), in millimetres.
-# On the back of the hand they run across it, where the hide is pushed up by the bent wrist.
-ON_BACK = (
-    (17, 10, 20, 0.16, 0.010, 1.3, 6.0),
-    (30, -10, 24, -0.20, 0.010, 2.0, 6.0),
-    (42, 14, 22, 0.22, 0.008, 2.2, 5.5),
-    (55, -6, 34, -0.08, 0.007, 3.0, 6.5),
-    (71, 8, 32, 0.14, 0.006, 3.0, 5.5),
-    # Sharp ones between them: the hide is thin and has been wet and dry a hundred times.
-    (23, -4, 15, 0.42, 0.012, 1.2, 2.6),
-    (36, 6, 17, -0.38, 0.010, 1.5, 2.8),
-    (48, -12, 14, 0.36, 0.014, 1.5, 2.6),
-    (62, 14, 17, -0.30, 0.010, 1.8, 3.0),
-    (64, -14, 15, 0.26, 0.012, 1.6, 2.8),
-)
-# On the gauntlet they slant round it: along is millimetres past the wrist, across is degrees from the back of the hand.
-ON_CUFF = (
-    (4, 10, 80, 0.10, 0.0010, 3.6, 6.0),
-    (19, -65, 60, -0.16, 0.0018, 3.4, 7.0),
-    (30, 50, 58, 0.20, 0.0024, 3.0, 8.0),
-    (26, 170, 60, -0.18, 0.0012, 3.0, 7.0),
-    (50, -20, 52, -0.30, 0.0024, 2.4, 9.5),
-    (54, 120, 50, 0.28, 0.0010, 2.2, 8.5),
-)
-# Beyond the cuff it is the suit's sleeve, pushed up the arm: deep rolls that wind round it and run into each other.
-ON_SLEEVE = (
-    (63, 5, 95, 0.09, 0.0006, 5.0, 6.0),
-    (66, 178, 85, -0.11, 0.0006, 4.4, 6.5),
-    (77, -48, 90, -0.15, 0.0008, 6.2, 7.0),
-    (80, 112, 80, 0.13, 0.0008, 5.4, 7.5),
-    (91, 42, 95, 0.20, 0.0009, 6.4, 7.5),
-    (95, -122, 85, 0.15, 0.0008, 5.2, 8.0),
-    (106, -18, 85, -0.22, 0.0010, 5.4, 8.0),
-    (109, 150, 80, -0.14, 0.0008, 4.6, 8.0),
-)
+# `back` runs across the back of the hand, where the hide is pushed up by the bent wrist. `cuff` slants round the gauntlet: along
+# is millimetres past the wrist, across is degrees from the back of the hand, and the driver looks at about -40. One deep crease
+# where the wrist bends, a few long slack folds beyond, and small hard ones between them.
+# `hem` is (height, turn) of three waves in it; `notch` where the gauntlet is slit, how wide and how deep; `dent` where it has been
+# pressed in; `drop` where a corner of it hangs lower. Turns are radians. No two gloves are worn alike, so every hand has its own;
+# the left one is made as a right one too and mirrored at the end.
+SHAPES = {
+    "right": dict(
+        back=(
+            (18, 8, 20, 0.16, 0.010, 0.9, 6.0),
+            (42, -6, 26, -0.20, 0.008, 1.3, 7.0),
+            (50, 12, 18, 0.30, 0.010, 1.2, 2.6),
+            (57, 8, 30, 0.34, 0.006, 2.4, 5.5),
+            (64, -10, 22, 0.12, 0.012, 1.5, 2.6),
+            (70, -4, 36, -0.22, 0.005, 3.0, 5.0),
+            (80, 6, 36, 0.10, 0.004, 3.2, 5.0),
+        ),
+        cuff=(
+            (13, -40, 230, 0.03, 0.0004, 5.2, 7.0),
+            (21, -70, 34, 0.16, 0.0030, 2.0, 3.0),
+            (24, -12, 40, -0.12, 0.0020, 2.2, 3.2),
+            (30, -62, 52, -0.10, -0.0022, -5.0, 9.0),
+            (37, -8, 58, 0.34, 0.0016, 4.2, 7.5),
+            (43, -58, 30, 0.30, 0.0040, 1.8, 3.0),
+            (52, -70, 60, -0.26, 0.0012, 3.6, 8.0),
+            (57, -28, 26, 0.22, 0.0040, 1.6, 3.0),
+            (34, 70, 62, 0.24, 0.0020, 4.0, 9.0),
+            (31, 170, 60, -0.18, 0.0012, 3.6, 9.0),
+            (66, 20, 52, 0.40, 0.0018, 2.6, 9.0),
+            (76, -46, 24, -0.34, 0.0050, 1.5, 3.4),
+            (62, 130, 55, 0.24, 0.0010, 2.6, 12.0),
+        ),
+        hem=((0.0055, 0.4), (0.0022, 1.1), (0.0009, 0.0)),
+        notch=(-0.42, 0.075, 0.0085),
+        dent=(-0.95, 0.42, 0.0075),
+        drop=(0.35, 0.60, 0.0045),
+        seed=(0.0, 0.0, 0.0),
+    ),
+    "left": dict(
+        back=(
+            (24, -4, 24, -0.18, 0.008, 1.1, 6.5),
+            (38, 10, 18, 0.26, 0.010, 1.1, 2.6),
+            (50, -8, 34, 0.10, 0.006, 2.6, 6.0),
+            (60, 10, 22, -0.30, 0.010, 1.5, 2.8),
+            (66, 2, 34, 0.24, 0.005, 2.3, 4.5),
+            (77, -8, 36, -0.12, 0.005, 3.3, 5.5),
+        ),
+        cuff=(
+            (9, -30, 220, -0.04, 0.0003, 4.6, 6.5),
+            (18, -20, 36, 0.20, 0.0030, 2.4, 3.2),
+            (22, -66, 46, -0.20, -0.0016, -4.0, 8.0),
+            (28, -44, 74, 0.16, 0.0010, 4.8, 7.0),
+            (38, 6, 32, -0.28, 0.0030, 2.0, 3.2),
+            (44, -84, 44, 0.30, 0.0016, 3.4, 6.5),
+            (50, -24, 40, -0.36, 0.0022, 3.0, 5.5),
+            (60, -62, 24, 0.10, 0.0050, 1.5, 3.0),
+            (40, 96, 66, -0.20, 0.0016, 4.2, 9.0),
+            (27, -170, 58, 0.20, 0.0012, 3.4, 9.0),
+            (72, -8, 44, 0.24, 0.0024, 2.0, 5.0),
+            (64, 150, 55, -0.24, 0.0010, 2.6, 12.0),
+        ),
+        hem=((0.0040, 2.1), (0.0030, 2.6), (0.0011, 1.7)),
+        notch=(-1.75, 0.075, 0.0080),
+        dent=(-0.35, 0.36, 0.0085),
+        drop=(-1.05, 0.55, 0.0045),
+        seed=(0.31, 0.17, 0.53),
+    ),
+}
+SHAPE = SHAPES["right"]
+
+
+def wear(hand):
+    """Everything below makes this hand's glove from here on."""
+    global SHAPE
+    SHAPE = SHAPES[hand]
 
 
 def fold(s, u, one):
@@ -139,7 +194,7 @@ LATTICE = rng.random((32, 32, 32)) * 2 - 1
 
 def wander(P, size):
     """Smooth noise from -1 to 1 with lumps of about `size` metres."""
-    q = P / size + 7.3
+    q = (P + SHAPE["seed"]) / size + 7.3
     c = np.floor(q).astype(int)
     w = q - c
     w = w * w * (3 - 2 * w)
@@ -159,18 +214,18 @@ def folds(P):
     drift, swell = 4.5 * wander(P, 0.021) + 1.8 * wander(P + 0.5, 0.009), 1 + 0.55 * wander(P + 0.3, 0.017)
     s, down_, down = s + drift, down, down + drift
     outer = soft(0.016, 0.030, P[..., 0]) * soft(8, -10, down_) * soft(4, 14, s)
-    h = sum(fold(s, u, one) for one in ON_BACK) * outer
+    h = sum(fold(s, u, one) for one in SHAPE["back"]) * outer
     turn = np.degrees(np.arctan2(-((P - WRIST) @ FRONT), (P - WRIST) @ ACROSS)) - 90
-    cuff = soft(-22, 0, down_) * soft(126, 104, down_)
-    sleeve = soft(53, 60, down) * soft(127, 116, down)
-    for one in ON_CUFF:
-        h = h + fold(down, (turn - one[1] + 180) % 360 - 180 + one[1], one) * cuff
-    for one in ON_SLEEVE:
-        h = h + fold(down, (turn - one[1] + 180) % 360 - 180 + one[1], one) * sleeve
+    cuff = soft(-22, 0, down_) * soft(106, 88, down_)
     h = (
         h * swell
-        + cuff * (2.6 * wander(P + 0.7, 0.034) + 0.7 * wander(P + 0.9, 0.012))
-        + outer * 0.8 * wander(P + 0.2, 0.013)
+        + cuff
+        * (
+            swell * sum(fold(down, (turn - one[1] + 180) % 360 - 180 + one[1], one) for one in SHAPE["cuff"])
+            + 1.5 * wander(P + 0.7, 0.045)
+            + 0.35 * wander(P + 0.9, 0.012)
+        )
+        + outer * 0.45 * wander(P + 0.2, 0.013)
     )
     # Two small pleats where a finger is bent, over its middle joint and its last.
     for finger in FINGERS:
@@ -190,6 +245,30 @@ def folds(P):
     return h / 1000
 
 
+def creases(P):
+    """The small creases of the hide, too fine for the mesh: sharp and deep where it bends, in metres, never above 0."""
+    down = (P - WRIST) @ ARM
+    root = THUMB[1][0]
+    way = (THUMB[3][0] - THUMB[0][0]) / np.linalg.norm(THUMB[3][0] - THUMB[0][0])
+    out = 0
+
+    def lines(axis, stretch, size, width, deep, where):
+        # Noise that is drawn long across `axis`; its zeros are lines, and a second noise breaks them into pieces.
+        nonlocal out
+        Q = P + ((P @ axis) * (stretch - 1))[..., None] * axis
+        Q = Q + 0.004 * wander(P + 0.4, 0.016)[..., None] * axis * stretch
+        whole = soft(-0.15, 0.35, wander(P + size, 0.013))
+        out = out - deep * where * whole * np.exp(-abs(wander(Q, size)) / width)
+
+    wrist = soft(-0.040, -0.012, down) * soft(0.040, 0.016, down)
+    lines(ARM, 4.5, 0.020, 0.090, 0.00080, wrist)
+    lines(ARM, 4.0, 0.0125, 0.110, 0.00036, 0.30 + 0.70 * wrist)
+    lines(ARM * 0.86 + ACROSS * 0.5, 3.4, 0.026, 0.068, 0.00066, soft(0.020, 0.040, down) * soft(0.105, 0.080, down))
+    lines(way, 3.6, 0.015, 0.110, 0.00076, soft(0.034, 0.018, np.linalg.norm(P - root, axis=-1)))
+    lines(BACK, 3.2, 0.017, 0.085, 0.00048, soft(-0.010, -0.030, down))
+    return out
+
+
 def field(P):
     hand = None
 
@@ -199,7 +278,7 @@ def field(P):
     # The back of the hand and the palm, one bone to a finger.
     for f, finger in enumerate(FINGERS):
         root, girth = finger[0]
-        e = cone(P, root + V(-0.003, 0, 0.004), WRIST + V(-0.001, (1.5 - f) * 0.0130 + 0.004, -0.010), girth * 1.05, 0.0205)
+        e = cone(P, root + V(-0.003, 0, 0.004), WRIST + V(-0.001, (1.5 - f) * 0.0130 + 0.004, -0.010), girth * 1.08, 0.0240)
         hand = add(hand, e, 0.012)
     e = cone(P, V(0.027, 0.018, 0.022), V(0.026, -0.030, 0.036), 0.0170, 0.0190)
     hand = melt(hand, e, 0.012)
@@ -224,10 +303,11 @@ def field(P):
         hand = melt(hand, one, 0.0016)
     down = (P - WRIST) @ ARM
     x, z = (P - WRIST) @ ACROSS, (P - WRIST) @ FRONT
-    s = np.clip((down + 0.012) / 0.150, 0, 1)
-    r = 0.0350 + 0.0200 * s**1.1 - 0.0130 * np.clip((0.004 - down) / 0.034, 0, 1) ** 1.6
-    # The sleeve lies over the end of the cuff and hangs fuller than it.
-    r = r + 0.0045 * soft(0.0515, 0.0600, down) - 0.0050 * soft(0.090, 0.125, down)
+    s = np.clip((down - 0.004) / 0.106, 0, 1)
+    # Snug at the wrist, then a stiff funnel that stands wide over the sleeve.
+    r = 0.0330 + 0.0270 * s**0.95 - 0.0130 * np.clip((0.004 - down) / 0.034, 0, 1) ** 1.6
+    at, wide, deep = SHAPE["dent"]
+    r = r - deep * np.exp(-((apart(np.arctan2(z, x), at) / wide) ** 2)) * soft(0.35, 1.0, s)
     e = np.sqrt((x / 1.14) ** 2 + (z / 0.94) ** 2) - r
     e = np.maximum(e, -down - 0.030)
     d = melt(hand, e, 0.018) - folds(P)
@@ -236,14 +316,14 @@ def field(P):
 
 
 def mesh(step):
-    lo = np.minimum(V(-0.065, -0.075, -0.070), WRIST + ARM * (END + 0.02) - 0.075)
-    hi = np.maximum(V(0.095, 0.075, 0.13), WRIST + ARM * (END + 0.02) + 0.075)
+    lo = np.minimum(V(-0.065, -0.075, -0.070), WRIST + ARM * (END + 0.03) - 0.075)
+    hi = np.maximum(V(0.095, 0.075, 0.13), WRIST + ARM * (END + 0.03) + 0.075)
     ax = [np.arange(a, b, step) for a, b in zip(lo, hi)]
     P = np.stack(np.meshgrid(*ax, indexing="ij"), -1)
     d = np.concatenate([field(p) for p in np.array_split(P, 24)])
     v, f, _, _ = measure.marching_cubes(d, 0, spacing=(step,) * 3)
     v, f = v + lo, f[:, ::-1]
-    f = f[((v - WRIST) @ ARM)[f].max(1) < END]
+    f = f[((v - WRIST) @ ARM - hem(v))[f].max(1) < 0]
     # Only the piece the hand is of: no crumbs.
     label = np.arange(len(v))
     while True:
@@ -261,12 +341,13 @@ def mesh(step):
     e = np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1)
     k, c = np.unique(e, axis=0, return_counts=True)
     b = np.unique(k[c == 1])
-    b = b[((v[b] - WRIST) @ ARM) > END * 0.8]
-    v[b] += ARM * (END - (v[b] - WRIST) @ ARM)[:, None]
+    b = b[((v[b] - WRIST) @ ARM) > END * 0.7]
+    v[b] += ARM * (hem(v[b]) - (v[b] - WRIST) @ ARM)[:, None]
     return v, f
 
 
 if __name__ == "__main__":
-    v, f = mesh(float(sys.argv[2]) if len(sys.argv) > 2 else 0.0014)
-    np.savez(sys.argv[1], v=v, f=f)
+    wear(sys.argv[1])
+    v, f = mesh(float(sys.argv[3]) if len(sys.argv) > 3 else 0.0012)
+    np.savez(sys.argv[2], v=v, f=f)
     print(len(v), len(f))

@@ -11,9 +11,7 @@ local Types = require(script.Parent.Parent.RallyShared.Types)
 type CarState = Types.CarState
 type Wheel = Types.Wheel
 
--- Thrown water is grey: road dirt at the tread, paler where it has spread. It must stay darker than the sky behind it.
-local CORE, MIST = Color3.fromRGB(112, 116, 117), Color3.fromRGB(134, 139, 140)
--- At speed it is as light as the haze over the road and never as the road's glare.
+-- Thrown water is grey: at speed as light as the haze over the road and never as the road's glare.
 local HAZE = Color3.fromRGB(110, 115, 116)
 local SHEET = Color3.fromRGB(104, 109, 112)
 -- Metres a second under which a tyre throws nothing (30 km/h), and at which it throws all it can.
@@ -99,6 +97,11 @@ local VEIL_FROM, VEIL_WHOLE, VEIL_KEEPS, VEIL_PUSHED, VEIL_FRONT = 1.5, 7, 0.62,
 local SPINS_FROM, SPINS_WHOLE, SPIN_KEEPS = 1.5, 8, 0.5
 -- Metres a second of the car from which these loose drops become fewer, for the wind tears them to mist, and at which none is left.
 local LOOSE_TO, LOOSE_GONE = 9, 17
+-- How light this water is at the tyre and where it falls, and metres a second it rises: at rest, and more for each of the spin.
+local LOOSE_NEAR, LOOSE_FAR, LOOSE_RISES = Color3.fromRGB(78, 82, 83), Color3.fromRGB(96, 101, 102), Vector2.new(0.45, 0.075)
+-- The mist that joins both wheels' water under the tail: its share of the wall at speed, how near to the car's middle each wheel's
+-- begins, and metres behind the tail.
+local JOINS, JOIN_MEETS, JOIN_BACK = 0.55, 0.75, -0.25
 -- The tyre throws the water off the patch it stands on: metres of spin that take most of it, metres of new road that bring it
 -- back, and what the rain alone keeps there. So the first moment is the strongest and a car that stands builds no cloud.
 local PATCH_THROWN, PATCH_NEW, PATCH_RAIN = 2.2, 0.7, 0.03
@@ -436,7 +439,7 @@ function Tyres.new(holder: Instance): Tyres
 	local spatter = Spatter(holder)
 	local puff, mist, torn, hook = Puff(holder), Mist(holder), Torn(holder), Hook()
 
-	local loose = ColorSequence.new(CORE, MIST)
+	local loose = ColorSequence.new(LOOSE_NEAR, LOOSE_FAR)
 	local water = ColorSequence.new(HAZE)
 	-- `SpreadAngle` holds degrees up and down first, then to the sides.
 	local function Thrown(parent: Instance, name: string): ParticleEmitter
@@ -454,7 +457,7 @@ function Tyres.new(holder: Instance): Tyres
 
 	-- Water that flies in a sheet and falls like a stone. It is seen before the dark ground, where the paler grey
 	-- of the mist would be white.
-	local dark = ColorSequence.new(SHEET, SHEET:Lerp(MIST, 0.3))
+	local dark = ColorSequence.new(SHEET, HAZE)
 	local function Sheet(parent: Instance, name: string): ParticleEmitter
 		local made = Thrown(parent, name)
 		made.Color = dark
@@ -546,7 +549,7 @@ function Tyres.new(holder: Instance): Tyres
 		flung.Rotation = NumberRange.new(0)
 		flung.Size = Fade(0, 0.018, 0.3, 0.036, 1, 0.022)
 		flung.Squash = Fade(0, 2.4, 1, 1.6)
-		flung.Color = ColorSequence.new(CORE:Lerp(MIST, 0.4))
+		flung.Color = loose
 		flung.Transparency = Fade(0, 0.4, 0.5, 0.6, 1, 1)
 		flung.Lifetime = NumberRange.new(0.2, 0.5)
 		flung.SpreadAngle = Vector2.new(16, 34)
@@ -805,13 +808,16 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 		local fresh, taken = pace / PATCH_NEW, (if spins > 0 then spun else 0) / PATCH_THROWN
 		local rest = (fresh + PATCH_RAIN * taken + 0.3) / (fresh + taken + 0.3)
 		trail.Patch += (rest - trail.Patch) * (1 - math.exp(-dt * (fresh + taken + 0.3)))
+		-- Each tyre has its own gusts, a slow one with a quick one on it.
+		local beat = state.Seconds * GUSTS
+		local gust = math.clamp(0.5 + 0.9 * math.noise(beat, index * 7.7, 0.3) + 0.6 * math.noise(beat * 2.7, index * 3.1, 5.9), 0, 1)
 		local kicked = if hard then spins * trail.Patch * (0.55 + 0.45 * wet) * math.clamp((LOOSE_GONE - pace) / (LOOSE_GONE - LOOSE_TO), 0, 1) else 0
 		-- Too little to see is nothing: a few single puffs would read as smoke.
 		kicked = if kicked < 0.04 then 0 else kicked
-		Rate(trail.Fan, if kicked > 0.12 then trail.Fan.Most * kicked else 0)
+		Rate(trail.Fan, if kicked > 0.12 then trail.Fan.Most * kicked * (0.35 + 0.8 * math.round(5 * gust) / 5) else 0)
 		Rate(trail.Flung, trail.Flung.Most * kicked)
 		if kicked > 0 then
-			local flies = velocity * 0.75 + back * (SPIN_KEEPS * math.min(spun, 16)) + Vector3.new(0, 0.7 + 0.12 * math.min(spun, 16), 0)
+			local flies = velocity * 0.75 + back * (SPIN_KEEPS * math.min(spun, 16)) + Vector3.new(0, LOOSE_RISES.X + LOOSE_RISES.Y * math.min(spun, 16), 0)
 			local heel = wheel.Contact + back * 0.3 + Vector3.new(0, 0.06, 0)
 			trail.Kick.CFrame = CFrame.lookAt(heel, heel + flies)
 			trail.Fan.Emitter.Speed = NumberRange.new(flies.Magnitude * 0.35, flies.Magnitude * 1.1)
@@ -851,17 +857,17 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 			local digging = math.clamp(math.max(sliding * 1.3, spins * 0.4) + thrown * 0.5, 0, 1) * math.clamp(math.max(pace, spun) / 9, 0, 1)
 			local dug = if grounded then digging else 0
 			local walled = if hard and grounded then math.clamp((pace - WALL_FROM) / (WALL_WHOLE - WALL_FROM), 0, 1) else 0
-			-- Each tyre has its own gusts, a slow one with a quick one on it.
-			local beat = state.Seconds * GUSTS
-			local gust = math.clamp(0.5 + 0.9 * math.noise(beat, index * 7.7, 0.3) + 0.6 * math.noise(beat * 2.7, index * 3.1, 5.9), 0, 1)
+			-- At a start it hangs under the tail and drifts back with the thrown water, at speed it stands behind the car.
+			local starts = math.clamp(1 - walled * 4, 0, 1)
+			walled = math.max(walled, JOINS * kicked * starts)
 			Rate(only.Wall, only.Wall.Most * walled * (0.6 + 0.4 * wet) * math.round((1 - GUSTY + 2 * GUSTY * gust) * 5) / 5)
 			if walled > 0 then
 				local nose = state.Frame.LookVector
 				local long = HALF_LONG * math.abs(nose:Dot(ahead)) + HALF_WIDE * math.abs(state.Frame.RightVector:Dot(ahead))
 				local off = wheel.Contact - state.Frame.Position
 				local along = off:Dot(ahead)
-				local place = wheel.Contact - ahead * (along + long + WALL_BACK) - (off - ahead * along) * Vector3.new(WALL_MEETS, 0, WALL_MEETS) + Vector3.new(0, 0.12, 0)
-				local goes = velocity * WALL_KEEPS + Vector3.new(0, WALL_CLIMBS * (0.6 + 0.8 * gust), 0)
+				local place = wheel.Contact - ahead * (along + long + WALL_BACK + (JOIN_BACK - WALL_BACK) * starts) - (off - ahead * along) * Vector3.new(1, 0, 1) * (WALL_MEETS + (JOIN_MEETS - WALL_MEETS) * starts) + Vector3.new(0, 0.12, 0)
+				local goes = velocity * WALL_KEEPS + back * (0.2 * math.min(spun, 16) * starts) + Vector3.new(0, WALL_CLIMBS * (0.6 + 0.8 * gust) * (1 - 0.8 * starts), 0)
 				only.Tail.CFrame = CFrame.lookAt(place, place + goes)
 				only.Wall.Emitter.Speed = NumberRange.new(goes.Magnitude * 0.88, goes.Magnitude * 1.08)
 			end

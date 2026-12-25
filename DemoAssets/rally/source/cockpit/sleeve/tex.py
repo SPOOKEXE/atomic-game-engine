@@ -4,7 +4,7 @@
 # ///
 """Paints the sleeves, bakes the light of the windows on them and writes both as .glb.
 
-    uv run tex.py <sleeve.npz> <folder of ../dump.luau> <body.npy, as for ../light.py> <out.npz of ../glove/tex.py>
+    uv run tex.py <sleeve.npz> <folder of ../dump.luau> <body.npy, as for ../light.py> <the two out.npz of ../glove/tex.py>
         <DemoAssets/rally> [out.npz]
 
 sleeve-cloth.png has the cloth's tone, how much of it is the coloured bar under the name, and how open the place is;
@@ -22,7 +22,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pack import R, bent, cabin, noise, paint, paint_light, posed, quat, raster, rays, scene_of, spread, write
 
-cloth, folder, body, gloves, out = sys.argv[1:6]
+cloth, folder, body, right, left, out = sys.argv[1:7]
 UPPER, BEND = 0.285, np.radians(75)
 ELBOW = np.array([0, 0, -UPPER])
 WAY = np.array([0, np.sin(BEND), -np.cos(BEND)])
@@ -130,9 +130,8 @@ def placed(x, m, side, upper):
     return posed(x * flip, m * flip, frame, ELBOW, R(-0.05, 0.05, (x - ELBOW) @ MIDWAY), quat(frame[0].T @ fore[0] @ rest.T))
 
 
-glove = np.load(gloves)
-for side, upper, name in ((1, 16, "right"), (-1, 18, "left")):
-    solid += [placed(v, n, side, upper)[0][f], glove[name][glove["f"]]]
+for side, upper, glove in ((1, 16, np.load(right)), (-1, 18, np.load(left))):
+    solid += [placed(v, n, side, upper)[0][f], glove["at"][glove["f"]]]
 scene = scene_of(np.concatenate(solid))
 p, q, on = raster(v, n, f, corners, 256)
 for side, upper, name in ((1, 16, "right"), (-1, 18, "left")):
@@ -142,5 +141,5 @@ BONES = [("Upper", -1, ELBOW), ("Half", 0, ELBOW), ("Fore", 0, ELBOW)]
 middle = (v.max(0) + v.min(0)) / 2
 write(out + "/sleeve-right.glb", v, n, uv, f, 1, middle, BONES, joints, weights)
 write(out + "/sleeve-left.glb", v, n, uv, f, -1, middle, BONES, joints, weights)
-if len(sys.argv) > 6:
-    np.savez(sys.argv[6], v=v, n=n, uv=uv, f=f)
+if len(sys.argv) > 7:
+    np.savez(sys.argv[7], v=v, n=n, uv=uv, f=f)

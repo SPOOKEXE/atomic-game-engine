@@ -8,7 +8,7 @@ import numpy as np
 from mathutils import kdtree
 
 A = sys.argv[sys.argv.index("--") + 1 :]
-shape, out, want = A[0], A[1], int(A[2]) if len(A) > 2 else 15000
+shape, out, want = A[0], A[1], int(A[2]) if len(A) > 2 else 17000
 W = np.array([0.033, -0.031, 0.072])
 ARM = np.array([0.375, -0.783, 0.496])
 ARM /= np.linalg.norm(ARM)
@@ -17,7 +17,7 @@ v = z["v"].astype(float)
 f = z["f"]
 k, c = np.unique(np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1), axis=0, return_counts=True)
 rim = k[c == 1]
-rim = rim[((v[rim] - W) @ ARM).min(1) > 0.1]
+rim = rim[((v[rim] - W) @ ARM).min(1) > 0.07]
 # the hem: its loop in order, evened out, then rolled inwards
 nb = {}
 for a, b in rim:

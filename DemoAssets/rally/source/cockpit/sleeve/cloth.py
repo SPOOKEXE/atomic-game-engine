@@ -24,7 +24,7 @@ def value(name, default):
 
 
 UPPER, FORE, BEND = 0.285, 0.262, np.radians(75)
-START, END = -0.078, UPPER + FORE - 0.102  # it ends within the gauntlet
+START, END = -0.078, UPPER + FORE - 0.080  # it ends within the gauntlet
 AROUND, ALONG = 64, 124
 SCALE = 10.0  # the solver keeps better to things of its own size
 
@@ -71,7 +71,7 @@ def arm(d):
 def sleeve(d):
     """How the cloth is cut: wide at the shoulder, and narrow enough at the wrist for the gauntlet's hem to stand over it, as
     seen from behind the elbow too."""
-    hem = UPPER + FORE - 0.128
+    hem = UPPER + FORE - 0.106
     wide = (
         0.071 - 0.012 * soft(0.0, 0.22, d) - 0.016 * soft(UPPER, hem - 0.020, d) - 0.012 * soft(hem - 0.012, hem + 0.014, d)
     )

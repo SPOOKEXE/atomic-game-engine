@@ -433,14 +433,18 @@ vec4 Mirrored(vec3 way, vec2 right, vec2 ahead, float along, float aside, float 
 	float drawnOut = 0.05 + 0.09 * far * (1.0 - 0.5 * still) + 0.08 * loose;
 	// The cabin is narrower than the body.
 	past += 0.28 * smoothstep(0.90, 1.12, up);
-	float hides = (dot(car, to) > 0.0 ? 1.0 : 0.0) * smoothstep(fray, -fray, past) * (1.0 - smoothstep(1.36 - soft.y, 1.36 + 2.0 * soft.y, up));
+	// A rough film scatters the picture: the further from the bumper, the wider its sides run out, and less of it is left.
+	float rough = 1.0 - still, spread = fray * (1.0 + 0.8 * rough);
+	past += rough * (0.14 + 0.22 * min(far, 2.0)) * (0.8 * (strand - 0.5) + 2.0 * torn.y);
+	float hides = (dot(car, to) > 0.0 ? 1.0 : 0.0) * smoothstep(spread, -spread, past) * (1.0 - smoothstep(1.36 - soft.y, 1.36 + 2.0 * soft.y, up));
 	// Beside and under it the road sees its floor.
 	vec2 out_ = max(abs(from) - vec2(0.80, 1.90), 0.0);
 	float under = smoothstep(0.42, 0.0, length(out_) + 0.25 * (strand - 0.5));
+	hides *= mix(1.0, (1.0 - 0.80 * smoothstep(0.7, 3.2, far)) * clamp(1.0 + min(far, 1.0) * 1.1 * (torn.x + torn.y), 0.45, 1.0), rough);
 	if (max(hides, under) <= 0.0) return vec4(0.0);
 
 	// From behind: a dark skirt, the bumper, red paint with a pale panel and plate, and the glass.
-	const vec3 RED = vec3(0.082, 0.021, 0.016);
+	const vec3 RED = vec3(0.052, 0.018, 0.0150);
 	vec3 low = vec3(0.012, 0.008, 0.0075);
 	// The red comes in slowly from the bumper's lower edge up, so there is no patch with a beginning of its own.
 	vec3 tail = mix(low, RED, smoothstep(0.05, 0.62 + soft.y, up));
@@ -462,7 +466,7 @@ vec4 Mirrored(vec3 way, vec2 right, vec2 ahead, float along, float aside, float 
 	seen = mix(seen, low, under * step(far, 0.01));
 	// Stirred, the sky's grey mixes into its colours and the grain of the tar breaks them.
 	float dull = 0.020 + 0.55 * dot(seen, vec3(0.2126, 0.7152, 0.0722));
-	seen = mix(seen, vec3(0.92, 1.0, 1.03) * dull, 0.12 * loose) * mix(1.0, clamp(1.0 + 1.2 * torn.y + 0.7 * (strand - 0.5), 0.45, 1.4), (1.0 - still));
+	seen = mix(seen, vec3(0.92, 1.0, 1.03) * dull, 0.12 * loose) * mix(1.0, clamp(1.0 + 1.2 * torn.y + 0.3 * (strand - 0.5), 0.45, 1.4), (1.0 - still));
 	// Water shows it whole, but no brighter than the car itself, rippled across and fading towards the eye.
 	float bright = max(seen.r, max(seen.g, seen.b));
 	seen = mix(seen, vec3(bright) * vec3(0.55, 0.50, 0.49), 0.30 * still);
@@ -892,7 +896,14 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// Calm water shows each spruce before the sky, a film only where the wood ends.
 		// Its small waves shake a trunk to and fro all the way down, and the tops are ragged with twigs.
 		float clear_ = water * (1.0 - seat) * (1.0 - 0.6 * even), shaken = turn + clear_ * (0.010 * (near.a - 0.5) + 0.016 * (rags.g - 0.5));
-		float calm = max(water, soaked), firs = Spruces(shaken);
+		// Trees stand in clumps with gaps between them, so their bands are of all widths, and here and there is none.
+		vec2 clumps = vec2(0.5);
+		if (seat < 0.5) {
+			clumps = textureLod(skins, vec3(turn * 0.8, 0.83, MACRO), 3.0).rb;
+			shaken += CALM * (0.34 * (clumps.x - 0.5) + 0.010 * (middle.a - 0.5));
+		}
+		float grown = mix(1.0, smoothstep(0.46, 0.70, clumps.y), CALM * (1.0 - seat));
+		float calm = max(water, soaked), firs = mix(0.42, Spruces(shaken), grown);
 		float twigs = clear_ > 0.0 ? textureLod(skins, vec3(shaken * 5.0, 0.15, MACRO), 1.0).g - 0.5 : 0.0;
 		// Seen so flat, a sheet is long in the picture, and a tree that keeps its column all the way down is a bar. So the shapes are
 		// wider there, wander, and end where the road's own patches do.
@@ -952,14 +963,14 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// Tar that is soaked shows it whole and the rest hardly, so it stands in patches with clear edges. The patches have no
 		// direction, or they would curl along a bend. Where the mirror above shows the sky already, it adds little. At the chase
 		// camera's feet it is weaker, for the car's pale spray hangs before it there.
-		float over = WOOD_HIGH / (WOOD_HIGH / tops + eye) - 0.30 * streak - 0.05 * shiver - 0.05 * (middle.g - 0.5);
+		float over = WOOD_HIGH / (WOOD_HIGH / tops + eye) - mix(0.30, 0.16, even) * streak - 0.05 * shiver - 0.05 * (middle.g - 0.5);
 		over += FIRS * soaked * 0.34 * (firs - 0.42);
 		float gap = smoothstep(mix(0.46, 0.55, seat), mix(0.20, 0.10, seat), over) * (1.0 - mix(0.6, 0.35, seat) * silted) * mix(mix(0.16, 0.42, seat) * mix(1.0, mix(0.75, 1.0, SEAT_SHEEN * seat), SHEETS), mix(1.0, mix(0.85, 0.66, SEAT_SHEEN), seat), soaked) * mix(1.0, mix(0.62, 0.42, smoothstep(13.0, 6.0, eye)), high);
 		gap *= 1.0 - 0.6 * leans;
 		if (even > 0.0) {
 			// One smooth mirror picture of sky and wood, drawn out towards the eye in upright columns with the stems and tops standing in
 			// them. The tar's humps break it only where one looks steeply enough to see them, and first at its edges.
-			float stems = textureLod(skins, vec3(turn * 1.7, 0.62, MACRO), 1.5).g - 0.5, broken = smoothstep(27.0, 8.0, eye);
+			float stems = grown * (textureLod(skins, vec3(shaken * 1.7, 0.62, MACRO), 1.5).g - 0.5), broken = smoothstep(27.0, 8.0, eye);
 			float seen = over + 0.16 * (firs - 0.42) - 0.30 * stems + 0.24 * broken * (0.5 - breaks);
 			gap = mix(gap, 0.82 * smoothstep(0.58, 0.04, seen) * mix(1.0, mix(0.68, 1.0, breaks), broken) * (1.0 - 0.5 * silted), even);
 		}

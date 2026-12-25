@@ -120,28 +120,40 @@ local SECTION = {
 	{ 0.660, -0.640 },
 }
 
-local function Dash(builder: Builder.Builder)
-	builder.Material = K.Dash
+-- The dash's skin: `u` 0 to 1 from the left door to the right one, `v` from the glass over the crest to the lower lip.
+local SMOOTH: Builder.Path = {}
+do
 	local path: Builder.Path = {}
 	for _, point in SECTION do
 		table.insert(path, V(0, point[1], point[2]))
 	end
-	local smooth = Builder.Smooth(path, 5)
-	local wide = 0.70
-	local function Shape(u: number, v: number): Vector3
-		local x = (u * 2 - 1) * wide
-		local at = v * (#smooth - 1)
-		local whole = math.min(math.floor(at), #smooth - 2)
-		local here = smooth[whole + 1]:Lerp(smooth[whole + 2], at - whole)
-		local side = math.abs(x) / wide
-		-- It bows towards the middle and falls away at the doors.
-		local fall = math.clamp((side - 0.86) / 0.14, 0, 1)
-		local lip = math.clamp((here.Z + 0.80) / 0.3, 0, 1)
-		-- Its front edge follows the foot of the glass, which stands back at the sides.
-		local bow = 0.085 * side * side * (1 - lip)
-		return V(x, here.Y - 0.055 * fall * fall * lip - 0.010 * side * side * lip, here.Z - (0.035 * side * side + 0.07 * fall * fall) * lip + bow)
-	end
-	builder:Grid(#smooth - 1, 72, Shape, {
+	SMOOTH = Builder.Smooth(path, 5)
+end
+local function OnDash(u: number, v: number): Vector3
+	local smooth, wide = SMOOTH, 0.70
+	local x = (u * 2 - 1) * wide
+	local at = v * (#smooth - 1)
+	local whole = math.min(math.floor(at), #smooth - 2)
+	local here = smooth[whole + 1]:Lerp(smooth[whole + 2], at - whole)
+	local side = math.abs(x) / wide
+	-- It bows towards the middle and falls away at the doors.
+	local fall = math.clamp((side - 0.86) / 0.14, 0, 1)
+	local lip = math.clamp((here.Z + 0.80) / 0.3, 0, 1)
+	-- Its front edge follows the foot of the glass, which stands back at the sides.
+	local bow = 0.085 * side * side * (1 - lip)
+	return V(x, here.Y - 0.055 * fall * fall * lip - 0.010 * side * side * lip, here.Z - (0.035 * side * side + 0.07 * fall * fall) * lip + bow)
+end
+-- The same place `off` metres out from the skin, as a frame: +X to the right door, +Y up the skin, +Z out.
+local function OverDash(u: number, v: number, off: number): CFrame
+	local at = OnDash(u, v)
+	local across = (OnDash(u + 0.01, v) - OnDash(u - 0.01, v)).Unit
+	local out = across:Cross(OnDash(u, v - 0.01) - OnDash(u, v + 0.01)).Unit
+	return CFrame.fromMatrix(at + out * off, across, out:Cross(across), out)
+end
+
+local function Dash(builder: Builder.Builder)
+	builder.Material = K.Dash
+	builder:Grid(#SMOOTH - 1, 72, OnDash, {
 		Flip = true,
 		Open = function(_u, v)
 			return 1 - 0.45 * math.clamp((v - 0.70) / 0.25, 0, 1)
@@ -155,7 +167,7 @@ local function Dash(builder: Builder.Builder)
 	for _, side in { -1, 1 } do
 		local edge: Builder.Path = {}
 		for index = 1, 47 do
-			local at = Shape(if side > 0 then 0.955 else 0.045, (index - 1) / (#smooth - 1))
+			local at = OnDash(if side > 0 then 0.955 else 0.045, (index - 1) / (#SMOOTH - 1))
 			table.insert(edge, at + V(0, 0.0025, 0))
 		end
 		builder.Material = K.Trim
@@ -293,18 +305,19 @@ local function Panel(builder: Builder.Builder)
 	builder.Free = 0
 end
 
+-- Where the front tubes of the cage leave the pillar, where they turn to the roof, and where they meet the main hoop.
+local FOOT, BEND, HOOP = V(0.655, 0.86, -0.63), V(0.550, Shape.ScreenHead.y - 0.052, Shape.ScreenHead.z + 0.10), V(0.530, 1.300, 0.50)
+local GIRTH = 0.0205
 -- Tubes of the roll cage. Each is a list of places, bent at its corners.
 local function Cage(builder: Builder.Builder)
-	local girth = 0.0205
 	local function Tube(points: Builder.Path, scale: number?)
 		builder.Material = K.Tube
-		builder:Tube(Builder.Bend(points, 0.09, 6), girth * (scale or 1), 14)
+		builder:Tube(Builder.Bend(points, 0.09, 6), GIRTH * (scale or 1), 14)
 	end
-	-- Where the front tubes turn from the pillar to the roof, and where they meet the main hoop.
-	local bend, hoop = V(0.550, Shape.ScreenHead.y - 0.052, Shape.ScreenHead.z + 0.10), V(0.530, 1.300, 0.50)
+	local bend, hoop = BEND, HOOP
 	for _, s in { -1, 1 } do
 		-- Down the front pillar, along the roof, to the main hoop.
-		Tube({ V(0.655 * s, 0.24, -0.62), V(0.655 * s, 0.86, -0.63), V(bend.X * s, bend.Y, bend.Z), V(hoop.X * s, hoop.Y, hoop.Z) })
+		Tube({ V(0.655 * s, 0.24, -0.62), V(FOOT.X * s, FOOT.Y, FOOT.Z), V(bend.X * s, bend.Y, bend.Z), V(hoop.X * s, hoop.Y, hoop.Z) })
 		-- Door cross.
 		Tube({ V(0.665 * s, 0.80, -0.60), V(0.690 * s, 0.34, 0.48) })
 		Tube({ V(0.665 * s, 0.33, -0.60), V(0.690 * s, 0.60, 0.05), V(0.665 * s, 0.86, 0.48) }, 0.95)
@@ -570,6 +583,142 @@ local function Extras(builder: Builder.Builder)
 	builder:Turn(CFrame.new(-0.20, 0.72, 0.80) * CFrame.Angles(0, 0, math.rad(90)), { Vector2.new(0.0001, -0.20), Vector2.new(0.05, -0.19), Vector2.new(0.066, -0.16), Vector2.new(0.066, 0.13), Vector2.new(0.05, 0.17), Vector2.new(0.02, 0.18), Vector2.new(0.0001, 0.19) }, 20)
 end
 
+-- What years of use have left within the driver's sight: tape, a cable, a strap and notes. Nothing of it is thinner than two
+-- pixels of the seat's picture, or the lens would swallow it.
+local function Clutter(builder: Builder.Builder)
+	-- On the tube beside the windscreen. `Along` is a place on it by its share, `out` metres from its middle towards the seat.
+	local foot, bend = FOOT * V(-1, 1, 1), BEND * V(-1, 1, 1)
+	local way = (bend - foot).Unit
+	local seat = V(Slots.DriverX, 1.14, 0.14) - foot:Lerp(bend, 0.35)
+	local face = (seat - way * seat:Dot(way)).Unit
+	local low = face:Cross(way)
+	low = if low.Y > 0 then -low else low
+	local function Along(share: number, out: number, down: number): Vector3
+		return foot:Lerp(bend, share) + (face * math.cos(down) + low * math.sin(down)) * out
+	end
+	-- A cable down the tube, slack between its ties.
+	builder.Material = K.Cable
+	local cable: Builder.Path = {}
+	for step = 0, 16 do
+		local share = 0.04 + step * 0.047
+		local slack = math.sin(share * 21) ^ 2
+		table.insert(cable, Along(share, GIRTH + 0.0035 + 0.007 * slack, 0.75 + 0.25 * math.sin(share * 11)))
+	end
+	builder:Tube(Builder.Smooth(cable, 3), 0.0036, 8)
+	-- Whatever goes round the tube lies on it, but for where the cable runs under.
+	local turn = if way:Cross(face):Dot(low) > 0 then 1 else -1
+	local function Over(angle: number): number
+		return math.exp(-((1 - math.cos(angle - 0.80 * turn)) / 0.10) ^ 2)
+	end
+	-- Grey cloth tape wound over it, twice where it once came loose. Its ends dip to the tube, so no edge of it is open.
+	builder.Material = K.Strip
+	builder.Free = 2
+	for index, wrap in { { 0.285, 0.050 }, { 0.330, 0.034 }, { 0.560, 0.046 } } do
+		local from = foot:Lerp(bend, wrap[1])
+		local rows: Builder.Path = {}
+		for step = 0, 8 do
+			table.insert(rows, from + way * wrap[2] * step / 8)
+		end
+		builder:Tube(rows, GIRTH, 24, {
+			Side = face,
+			Bumps = function(share, angle)
+				local slack = 0.0024 + 0.0012 * math.sin(angle * 3 + share * 5 + index) + 0.0050 * Over(angle)
+				return if share < 0.001 or share > 0.999 then -0.0006 else slack
+			end,
+		})
+	end
+	builder.Free = 0
+	-- Ties of black plastic, their cut ends left standing.
+	builder.Material = K.Rubber
+	for _, share in { 0.15, 0.45 } do
+		local at = foot:Lerp(bend, share)
+		builder:Tube({ at - way * 0.0034, at - way * 0.0028, at + way * 0.0028, at + way * 0.0034 }, GIRTH, 24, {
+			Side = face,
+			Bumps = function(part, angle)
+				return if part < 0.001 or part > 0.999 then -0.0006 else 0.0016 + 0.0058 * Over(angle)
+			end,
+		})
+		local head = Along(share, GIRTH + 0.009, 0.5)
+		builder:Box(CFrame.lookAlong(head, way, face), V(0.009, 0.007, 0.010), 0.0012, 1)
+		builder:Tube({ head, head + face * 0.005 + low * 0.007, head + face * 0.003 + low * 0.018 }, 0.0018, 6, { Flat = 1.8, Caps = true })
+	end
+	-- A strap round the tube, its long end hanging down.
+	builder.Material = K.Strip
+	builder.Free = 1
+	local at = foot:Lerp(bend, 0.205)
+	builder:Tube({ at - way * 0.0135, at - way * 0.012, at, at + way * 0.012, at + way * 0.0135 }, GIRTH, 24, {
+		Side = face,
+		Bumps = function(share, angle)
+			return if share < 0.001 or share > 0.999 then -0.0006 else 0.0020 + 0.0056 * Over(angle)
+		end,
+	})
+	local hang = Along(0.205, GIRTH + 0.0085, 0.9)
+	builder:Tube(Builder.Smooth({ hang, hang + V(0.014, -0.012, 0.004), hang + V(0.017, -0.045, 0.010), hang + V(0.011, -0.082, 0.004), hang + V(0.016, -0.108, 0.012) }, 5), 0.0014, 8, { Flat = 8.5, Side = way, Caps = true })
+	builder.Free = 0
+
+	-- A paper tape across the roll of the dash with the tyres' pressures on it, torn off by hand.
+	local function Patch(u: number, v: number, wide: number, tall: number, turn: number, off: number)
+		builder:Grid(6, 10, function(a, b)
+			local x, y = (a - 0.5) * wide, (b - 0.5) * tall
+			-- Torn ends, and corners that no longer stick.
+			if a == 0 or a == 1 then
+				x += (math.noise(b * 9, u * 31, a * 7) - 0.2) * 0.006
+			end
+			local loose = math.max(math.abs(a - 0.5) * 2 - 0.86, 0) / 0.14 * math.abs(b - 0.5) * 2
+			local edge = if a == 0 or a == 1 or b == 0 or b == 1 then 0.0008 else 0
+			-- 1.40 m is all of `u`, and the skin runs 0.72 m for all of `v`.
+			return OverDash(u + (x * math.cos(turn) - y * math.sin(turn)) / 1.40, v + (y * math.cos(turn) + x * math.sin(turn)) / 0.72, off - edge + 0.004 * loose).Position
+		end, { Flip = true })
+	end
+	builder.Material = K.Tape
+	Patch(0.592, 0.432, 0.176, 0.030, 0.035, 0.0016)
+	builder.Material = K.Print
+	builder.Free = 0.02
+	local text = "FR 1.9 RE 2.0"
+	for index = 1, #text do
+		local x = (index - (#text + 1) / 2) * 0.0123
+		Letters.Write(builder, text:sub(index, index), OverDash(0.592 + x / 1.40, 0.432 + x * 0.035 / 0.72, 0.0016 + APART) * CFrame.Angles(0, 0, -0.035 + 0.05 * math.sin(index * 2.3)), 0.0155)
+	end
+	builder.Free = 0
+	-- A lead laid over the dash to the co-driver's side and held by scraps of the grey tape.
+	builder.Material = K.Cable
+	local lead: Builder.Path = {}
+	for step = 0, 22 do
+		local share = step / 22
+		local u = 0.335 + share * 0.52
+		local lift = math.sin(share * math.pi * 3) ^ 2
+		table.insert(lead, OverDash(u, 0.355 + 0.016 * math.sin(share * 13) + 0.05 * share * share, 0.0036 + 0.0030 * lift).Position)
+	end
+	builder:Tube(Builder.Smooth(lead, 3), 0.0034, 8)
+	builder.Material = K.Strip
+	for _, share in { 0.02, 0.333, 0.667, 0.985 } do
+		local u, v = 0.335 + share * 0.52, 0.355 + 0.016 * math.sin(share * 13) + 0.05 * share * share
+		local turn = 0.35 * math.sin(share * 17 + 1)
+		builder:Grid(10, 4, function(a, b)
+			local x, y = (a - 0.5) * 0.024, (b - 0.5) * 0.062
+			local over = 0.0070 * math.exp(-((y - x * turn * 0.4) / 0.0062) ^ 2)
+			return OverDash(u + (x * math.cos(turn) - y * math.sin(turn)) / 1.40, v + (y * math.cos(turn) + x * math.sin(turn)) / 0.72, 0.0012 + over).Position
+		end, { Flip = true })
+	end
+
+	-- The driver's own list, stuck on the door's cap.
+	local z = -0.375
+	local before, behind = Shape.Tub(z - 0.05, 2.1), Shape.Tub(z + 0.05, 2.1)
+	local along = V(-(math.abs(behind.x) - math.abs(before.x)), behind.y - before.y, 0.10).Unit
+	local skin = Shape.Tub(z, 2.1)
+	-- It reads from the seat: along the cap to the front, its head to the window.
+	local note = CFrame.fromMatrix(V(-0.5 * (0.735 + math.abs(skin.x) + 0.005), skin.y + 0.0180, z), -along, V(0.12, 0.99, 0).Unit:Cross(-along).Unit)
+	builder.Material = K.Tape
+	builder:Box(note, V(0.084, 0.036, 0.0030), 0.0006, 1)
+	builder.Material = K.Print
+	builder.Free = 0.02
+	-- Two strokes of the pen: a single one is lost where it runs away from the eye.
+	for _, stroke in { -0.0006, 0.0006 } do
+		Letters.Write(builder, "BELTS", note * CFrame.new(0, stroke, 0.0015 + APART), 0.0200)
+	end
+	builder.Free = 0
+end
+
 -- The hood behind the wheel and what holds the display.
 Interior.Display = CFrame.new(-0.352, 0.9070, -0.466) * CFrame.Angles(0, math.rad(9), 0) * CFrame.Angles(math.rad(-14), 0, 0)
 Interior.DisplaySize = Vector2.new(0.100, 0.0625)
@@ -605,6 +754,7 @@ function Interior.Build(builder: Builder.Builder)
 	Cage(builder)
 	Panel(builder)
 	Extras(builder)
+	Clutter(builder)
 	Column(builder)
 	Seat(builder, Slots.DriverX, V(0, -0.075, 0.03))
 	-- The co-driver sits low and far back, for the balance of the car, and out of the camera's way.

@@ -62,14 +62,21 @@ local env = {
 	task = { spawn = function(run, ...) run(...) end, wait = function() end },
 	game = { GetService = function() return setmetatable({}, { __index = methods }) end },
 }
-local cache = {}
+-- What the mirror shows is no shape, so it gets a wood without a road.
+local cache = {
+	Woods = {
+		Look = function()
+			return { Back = { Min = r.Vector2.one, Max = r.Vector2.zero }, Fore = r.Vector2.one, Place = r.Vector3.zero }
+		end,
+	},
+}
 local function Import(name)
 	if cache[name] == nil then
 		local folder = string.match(name, "^(.*/)") or ""
 		local libraries = {
 			FindFirstChild = function() return nil end,
 			RallyShared = { Types = { Path = "" } },
-			RallyBody = { Shape = { Path = "../RallyBody/Shape" } },
+			RallyBody = { Shape = { Path = "../RallyBody/Shape" }, Woods = { Path = "Woods" } },
 			RallyDrive = { Vehicle = { Path = "../RallyDrive/Vehicle" } },
 		}
 		local own = setmetatable({}, { __index = env })
@@ -87,8 +94,12 @@ local state = {
 	Throttle = 1, Brake = 0, Handbrake = false, Steer = 0, Drift = 0, Along = 100, Aside = 0, Wheels = {}, View = "Cockpit",
 	Seconds = 0.9, Resets = 0,
 }
+-- The mirror's glass takes no baked light and shades nothing.
+local function Nothing() end
+cockpit.Mirror = { Show = Nothing, Step = Nothing, Draw = Nothing }
 for _ = 1, 90 do
 	cockpit:Step(state, 1 / 60)
+	cockpit:Draw(state, 1 / 60)
 end
 local meshes, parts = {}, {}
 for _, one in made do
@@ -100,10 +111,13 @@ for _, one in made do
 end
 for _, one in made do
 	local mesh = one.MeshId and meshes[one.MeshId]
-	if mesh then
+	if mesh and one.Name ~= "Mirror" then
+		-- What moves is drawn by a bone that has the slot's frame; the part itself stays at the car's origin.
+		local slot = string.match(one.Name, "^Piece(%d+)$")
+		local place = if slot then cockpit.Frames[tonumber(slot)] else one.CFrame
 		fs.writeFile(`{out}/{one.Name}.vtx`, mesh.BytesOf)
 		fs.writeFile(`{out}/{one.Name}.idx`, mesh.Order)
-		table.insert(parts, { Name = one.Name, At = { one.CFrame:GetComponents() } })
+		table.insert(parts, { Name = one.Name, At = { place:GetComponents() } })
 	end
 end
 fs.writeFile(`{out}/parts.json`, serde.encode("json", parts))

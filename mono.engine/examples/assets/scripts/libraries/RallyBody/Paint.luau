@@ -37,6 +37,7 @@ const float TREE_LINE = 1.0; // roof, shoulder, flank and panes show one clear l
 const float TORN = 1.0; // the sky's bars on the tail are torn, with bare paint between
 const float SIDES = 1.0; // the flanks look at the wood and are darker than the roof, most of all low down
 const float SMOOTH_SPIN = 1.0; // spokes at speed are one even blur and no pattern of dots
+const float FINE = 1.0; // what is finer than a drawn pixel goes over into what lies beside it: rubber seen from the side, twigs in the panes, the rim's edge
 const float WET_TYRE = 1.0; // tyres are black with wet, and blackest where they stand
 
 // A direction from one space into another, given two steps along the surface as both spaces see them. It loses what
@@ -460,8 +461,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// From the seats the side windows' rubber lies before a dark pillar and stays black.
 		float inward = -sign(p.x) * normalize(Carry(i.View, worldX, worldY, carX, carY) + n * dot(i.View, i.Normal)).x;
 		if (abs(p.x) > 0.6) flat_ *= smoothstep(0.35, 0.18, inward);
-		base = mix(base, vec3(0.36), flat_);
-		glow += SKY * 0.16 * flat_;
+		// On the flank it lies between a dark pane and dirty paint, and as bright as the sky it would be a row of pale dots.
+		float beside = FINE * step(0.6, abs(p.x));
+		base = mix(base, vec3(mix(0.36, 0.16, beside)), flat_);
+		glow += SKY * mix(0.16, 0.05, beside) * flat_;
 	} else if (kind == 5) {
 		// No brighter: rays that meet so small a light by chance speckle all that is near it.
 		glow = vec3(1.0, 0.9, 0.72) * 3.0;
@@ -651,6 +654,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		glow *= 1.0 - WET_TYRE * stands;
 		// Above that the wet shoulders catch the light of the road.
 		glow += WET_TYRE * SKY * 0.03 * smoothstep(0.07, 0.1, side) * smoothstep(-0.7, -0.1, down) * smoothstep(0.5, 0.1, down) * tread;
+	} else if (wheel) {
+		// The rim's last pixels go over into the tyre: a spinning edge gets no help from the frames before and would stand in steps.
+		base *= 1.0 - 0.7 * FINE * smoothstep(0.2035 - 2.0 * pixel, 0.2035, length(p.yz));
 	}
 
 	if (!wheel && holds > 0.0) {
@@ -904,7 +910,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			mirror = max(mirror, 0.2 * TREE_LINE);
 		}
 		// Two bent panes with a film of dirt and water on them show it dim and without an edge, the more so the faster it goes by.
-		glare = Lane(reflect(-eye, normalize(bent)), i.WorldPosition, sky, kind == 2 ? mix(mix(0.06, 0.12, wind), 0.045, TREE_LINE) : 0.0);
+		glare = Lane(reflect(-eye, normalize(bent)), i.WorldPosition, sky, kind == 2 ? mix(mix(0.06, 0.12, wind), mix(0.045, 0.045 + 0.06 * smoothstep(0.002, 0.006, pixel), FINE), TREE_LINE) : 0.0);
 		if (kind == 2) glare = mix(glare, sky * 0.42, 0.1);
 		glare *= mirror;
 		if (kind == 2 && n.z > 0.3) {
