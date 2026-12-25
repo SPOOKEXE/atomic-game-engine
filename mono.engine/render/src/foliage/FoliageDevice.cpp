@@ -1090,11 +1090,23 @@ namespace engine::render {
 		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
 		if (copy == nullptr) return false;
 		at = 0;
-		for (const Upload &upload : Uploads) {
+		// Runs taken one after another lie end to end in the arena as they do in the staging,
+		// so they go as one. Each copy has two barriers of its own, 1.5 microseconds of the
+		// device: a road with 13'000 patches beside it held the desktop for 20 ms.
+		for (size_t first = 0; first < Uploads.size();) {
+			const Upload &upload = Uploads[first];
+			uint32_t bytes = upload.Bytes;
+			for (++first; first < Uploads.size(); ++first) {
+				const Upload &next = Uploads[first];
+				if (upload.Whole || next.Whole || next.To != upload.To ||
+					next.Offset != upload.Offset + bytes)
+					break;
+				bytes += next.Bytes;
+			}
 			const SDL_GPUTransferBufferLocation from{Staging, at};
-			const SDL_GPUBufferRegion to{upload.To, upload.Offset, upload.Bytes};
+			const SDL_GPUBufferRegion to{upload.To, upload.Offset, bytes};
 			gpu::UploadBuffer(copy, &from, &to, upload.Whole, "foliage");
-			at += upload.Bytes;
+			at += bytes;
 		}
 		SDL_EndGPUCopyPass(copy);
 		// A burst's staging is not kept for the quiet frames after it.
