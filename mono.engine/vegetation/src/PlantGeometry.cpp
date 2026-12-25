@@ -33,7 +33,8 @@ namespace engine::vegetation {
 		struct Styling {
 			float Sway = 0.0f;
 			float Flutter = 0.0f;
-			float Banding = 0.0f;
+			// What `Attribute1` says of wood.
+			float Bark = 0.0f;
 			float LeafGain = 1.0f;
 			float Widen = 1.0f;
 			// Leaves a leaf's second winding out, for a pass that draws both faces.
@@ -54,11 +55,23 @@ namespace engine::vegetation {
 			return out;
 		}
 
+		float BarkOf(const SpeciesRecipe &recipe) {
+			switch (recipe.Form) {
+			case PlantForm::Cactus:
+			case PlantForm::Mushroom:
+				return -1.0f;
+			case PlantForm::Palm:
+				return -0.5f;
+			default:
+				return recipe.BarkBanding * 0.9f;
+			}
+		}
+
 		Styling StyleOf(const SpeciesRecipe &recipe) {
 			return {
 				.Sway = recipe.Flexibility * recipe.Height * SWAY,
 				.Flutter = std::min(recipe.LeafLength, 0.6f) * FLUTTER * 4.0f,
-				.Banding = recipe.BarkBanding,
+				.Bark = BarkOf(recipe),
 			};
 		}
 
@@ -91,7 +104,7 @@ namespace engine::vegetation {
 					{vertex.Sway * style.Sway,
 					 vertex.Flutter * style.Flutter,
 					 vertex.Phase,
-					 wood ? style.Banding * 0.9f : static_cast<float>(vertex.Tissue)}
+					 wood ? style.Bark : static_cast<float>(vertex.Tissue)}
 				);
 				box.Low = box.Low.Min(at);
 				box.High = box.High.Max(at);

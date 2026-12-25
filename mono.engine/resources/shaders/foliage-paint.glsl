@@ -4,12 +4,16 @@
 //
 //   0  linear colour, which may pass one, and how open the vertex is to the sky
 //   1  metres of sway and of flutter at scale one in a wind of 10 m/s, where its
-//      flutter starts in turns, and its tissue: below 0.95 bark, 1 leaf, 2 petal
+//      flutter starts in turns, and its tissue: 1 leaf, 2 petal, and bark by how banded
+//      it is, 0 to 0.9, with -0.5 for the ringed stem of a palm and -1 for a skin that is
+//      no bark
 struct FoliagePaint {
 	vec4 Colour;
 	// One where the vertex takes the plant's tint and lets light through. A petal has next to
 	// nothing of both, but enough to be told from bark: it shines as a leaf does.
 	float Leaf;
+	// The tissue, and -1 for a mesh that does not say.
+	float Tissue;
 	// Whether `Sway` came with the mesh: metres of lean, metres of shake, turns.
 	bool Swayed;
 	vec3 Sway;
@@ -18,11 +22,12 @@ struct FoliagePaint {
 FoliagePaint LoadFoliagePaint(uint vertex) {
 	uint base;
 	uint channels = FindEditableAttributes(vertex, base);
-	FoliagePaint paint = FoliagePaint(vec4(1.0), 1.0, false, vec3(0.0));
+	FoliagePaint paint = FoliagePaint(vec4(1.0), 1.0, -1.0, false, vec3(0.0));
 	if ((channels & 1u) != 0u) paint.Colour = ReadEditableAttribute(base, 0u);
 	if ((channels & 2u) != 0u) {
 		vec4 tissue = ReadEditableAttribute(base, 1u);
 		paint.Leaf = tissue.w <= 0.95 ? 0.0 : tissue.w < 1.5 ? 1.0 : 1.0 / 255.0;
+		paint.Tissue = tissue.w;
 		paint.Swayed = true;
 		paint.Sway = tissue.xyz;
 	}

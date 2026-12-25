@@ -16,6 +16,8 @@ layout(location = 3) flat out uint outFade;
 layout(location = 4) out float outLeaf;
 layout(location = 5) out float outShaded;
 layout(location = 6) out vec3 outWorld;
+layout(location = 7) out vec3 outStill;
+layout(location = 8) flat out vec2 outSkin;
 
 void main() {
 	FoliageVertex vertex = LoadFoliageVertex(inPosition, inNormal);
@@ -26,5 +28,7 @@ void main() {
 	outLeaf = vertex.Leaf;
 	outShaded = vertex.Shaded;
 	outWorld = vertex.World;
+	outStill = vertex.Still;
+	outSkin = vertex.Skin;
 	gl_Position = ClipOfSeen(frame.ViewProjection, frame.Anchor, SeenFrom(frame.Anchor, vertex.Root, vertex.Arm));
 }

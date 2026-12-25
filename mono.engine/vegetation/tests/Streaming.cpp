@@ -243,6 +243,20 @@ TEST_CASE("a layer grows trees, trunks and ground cover around the viewer", "[ve
 				   std::abs(foot[2] - at[2]) < 3;
 		}));
 	}
+	// A bush is lower than a tree, and keeps its leaves as far as the grass round it.
+	{
+		VegetationLayer bushes = Garden::Small();
+		bushes.Species = "Gorse, Meadow Grass";
+		Garden low("vegetation_streaming.low", bushes);
+		low.Hills();
+		low.Settle();
+		const auto grown = low.Plants(true), grass = low.Plants(false);
+		REQUIRE(!grown.empty());
+		REQUIRE(!grass.empty());
+		CHECK(std::ranges::all_of(grown, [&](const Garden::Drawn &bush) {
+			return bush.Kind.LodDistances == grass[0].Kind.LodDistances;
+		}));
+	}
 	// Grass is drawn no further than it grows, thins on the way and has no shadow.
 	std::set<float> ends;
 	for (const Garden::Drawn &plant : garden.Plants(false)) {

@@ -10,9 +10,12 @@ layout(location = 3) flat in uint inFade;
 layout(location = 4) in float inLeaf;
 layout(location = 5) in float inShaded;
 layout(location = 6) in vec3 inWorld;
+layout(location = 7) in vec3 inStill;
+layout(location = 8) flat in vec2 inSkin;
 
 #define FOLIAGE_MATERIAL_BINDING 3
 #include "foliage-cutout.glsl"
+#include "foliage-detail.glsl"
 layout(set = 2, binding = 1) uniform sampler2D shadowImage;
 #define PORTAL_BEAM_SAMPLER_BINDING 2
 #define WEATHER_SHADOW_SAMPLER_BINDING 3
@@ -20,15 +23,18 @@ layout(set = 2, binding = 1) uniform sampler2D shadowImage;
 #include "plant-picture.glsl"
 
 void main() {
-	if (FoliageFaded(inFade)) discard;
 	vec4 colour = FoliageSample(inTexCoord);
-	if (colour.a < material.Surface.y) discard;
+	FoliageClose close = FoliageDetail(
+		colour.rgb * inColour.rgb, FoliageSide(normalize(inNormal)), material.Surface.x, inColour.a,
+		inStill, FoliagePictured() ? -1.0 : inSkin.x, inSkin.y, inTexCoord
+	);
+	if (FoliageFaded(inFade) || colour.a < material.Surface.y) discard;
 	ShowPlant(
 		inWorld,
-		colour.rgb * inColour.rgb,
-		FoliageSide(normalize(inNormal)),
-		material.Surface.x,
-		inColour.a,
+		close.Albedo,
+		close.Normal,
+		close.Roughness,
+		close.Open,
 		inShaded,
 		material.Surface.z * inLeaf
 	);

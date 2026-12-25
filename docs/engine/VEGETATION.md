@@ -223,7 +223,7 @@ kept to 56 metres from a viewer.
 
 ## Cost
 
-- A plant has at most 36000, 10000, 2600 and 640 triangles at its four levels.
+- A plant has at most 60000, 10000, 2600 and 640 triangles at its four levels.
   A layer draws each leaf once and shows both its faces. A plant from `CreatePlant` keeps
   a front and a back for each leaf, so it has more triangles than the same one in a layer.
 - The two coarsest levels of a tree or shrub have a few large leaves, turned a little out
@@ -233,6 +233,15 @@ kept to 56 metres from a viewer.
   way on a crown with the shape `Cone`, where the ground would show between the branches.
   The fronds of palms and ferns keep a few pointed leaflets, as wide as all those that are
   gone.
+- Plain leaves have six corners at the finest level, and those of a bush at the next one
+  too, where all of them fit. Six corners cover as much as four, so a rounder leaf costs
+  triangles and no pixels.
+- The ribs and veins of leaves, bark, and the damp foot of trunks are worked out in the
+  shader (`foliage-detail.glsl`), without a picture or a cut-out edge. They fade into their
+  mean before they are finer than a pixel. Bark follows `BarkBanding` and how dark
+  `BarkColour` is: a pale one is smoother. Palms have the rings of old fronds.
+- Trees change level by their size. Bushes and ferns do too, but none before the grass
+  round them, at 8, 20 and 38 metres.
 - Crown leaves are lit as they grew, so the crown shines against the sun as it does close
   by. A species with a `LeafWidth` under 0.45 or with three stems or more is lit by the way
   its leaves lie: its coarse levels show less bark, and would be too bright.
@@ -272,11 +281,11 @@ plants on the ground too: they keep 81 to 118 % at 20 and at 38 metres.
 | Acacia  | 100 %         | 98 %          | 109 %         | 115 %         |
 | Beech   | 98 %          | 98 %          | 103 %         | 108 %         |
 | Birch   | 98 %          | 98 %          | 103 %         | 107 %         |
-| Fern    | 86 %          | 88 %          | 103 %         | 103 %         |
+| Fern    | 91 %          | 94 %          | 106 %         | 108 %         |
 | Gorse   | 94 %          | 93 %          | 94 %          | 93 %          |
-| Hazel   | 99 %          | 97 %          | 103 %         | 111 %         |
+| Hazel   | 97 %          | 96 %          | 103 %         | 110 %         |
 | Oak     | 89 %          | 90 %          | 103 %         | 105 %         |
-| Palm    | 78 %          | 88 %          | 96 %          | 92 %          |
+| Palm    | 79 %          | 90 %          | 89 %          | 87 %          |
 | Pine    | 92 %          | 92 %          | 102 %         | 105 %         |
 | Spruce  | 111 %         | 99 %          | 105 %         | 112 %         |
 | Willow  | 117 %         | 109 %         | 104 %         | 110 %         |

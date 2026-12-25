@@ -1,0 +1,101 @@
+// What a plant shows close by that its mesh does not carry: the ribs and veins of a leaf,
+// bark, and the damp foot of a trunk. Worked out where it is drawn, so it needs no picture,
+// covers no more pixels than the mesh does and cannot repeat. Each part fades into its mean
+// before it is too fine for the pixels, so a tree keeps its light where a coarser level or
+// its impostor takes over.
+#include "engine-noise.glsl"
+
+struct FoliageClose {
+	vec3 Albedo;
+	vec3 Normal;
+	float Roughness;
+	float Open;
+};
+
+// How much is left of a feature `size` metres wide in a pixel `pixel` metres wide.
+float FoliageShows(float pixel, float size) {
+	return 1.0 - smoothstep(0.25, 0.6, pixel / size);
+}
+
+// `place` is where the pixel is from the plant's root in still air, in metres and the
+// world's directions, so the wind does not move it over the bark. `tissue` is what the mesh
+// says of itself, see `foliage-paint.glsl`: 1 on a leaf, 0 to 0.9 for how banded bark is,
+// -0.5 with the scars of old fronds round the stem, and -1 for what shows none of this.
+// `foot` is how many metres up a trunk is damp and mossy, and `uv` the place across and
+// along a leaf.
+//
+// It reads how things change from pixel to pixel, so call it before any `discard`.
+FoliageClose FoliageDetail(vec3 albedo, vec3 normal, float roughness, float open, vec3 place, float tissue, float foot, vec2 uv) {
+	FoliageClose close = FoliageClose(albedo, normal, roughness, open);
+	vec3 across = dFdx(place), down = dFdy(place);
+	float pixel = max(length(across), length(down));
+	float leafPixel = max(abs(dFdx(uv.x)), abs(dFdy(uv.x)));
+	// Metres the surface stands out here.
+	float height = 0.0;
+	if (tissue > 0.95 && tissue < 1.5) {
+		// A mesh without a place on its leaves has nowhere to put a rib.
+		float shows = leafPixel > 0.0 ? 1.0 - smoothstep(0.04, 0.12, leafPixel) : 0.0;
+		if (shows > 0.0) {
+			float aside = abs(uv.x - 0.5) * 2.0;
+			float rib = 1.0 - smoothstep(0.03, 0.14, aside);
+			// Side veins leave the rib and sweep to the tip.
+			float vein = smoothstep(0.72, 1.0, abs(fract(uv.y * 7.0 - aside * 1.5) - 0.5) * 2.0) * (1.0 - 0.6 * aside);
+			close.Albedo *= 1.0 + shows * (0.4 * (rib - 0.085) + 0.22 * (vein - 0.1) - 0.12 * (aside - 0.5));
+			height = -shows * (0.004 * rib + 0.002 * vein);
+		}
+	} else if (tissue > -0.75 && tissue <= 0.95) {
+		float shows = FoliageShows(pixel, 0.09);
+		float fineShows = FoliageShows(pixel, 0.028);
+		// Stains and lichen, as wide as a hand and more, on what is old enough to have a damp
+		// foot. A thin stem would cross too few of them to keep its light.
+		float stain = LookNoise(place * vec3(4.0, 1.7, 4.0) + 11.0);
+		float tone = 1.0 + (stain - 0.5) * 0.7 * min(foot / 0.75, 1.0) * FoliageShows(pixel, 0.4);
+		if (shows > 0.0) {
+			float wander = LookNoise(place * vec3(7.0, 3.0, 7.0));
+			// `mean` is that of the pattern, so that bark keeps its colour.
+			float plate, mean, fine = 0.5, deep = 1.0;
+			if (tissue < -0.25) {
+				float ring = abs(fract(place.y * 11.0 + wander * 0.9) - 0.5) * 2.0;
+				plate = smoothstep(0.0, 0.45, ring);
+				mean = 1.01;
+			} else {
+				// Plates longer than wide. Cracks open and close along their way, and finer ones
+				// split what lies between.
+				vec3 grown = vec3(place.x, place.y * 0.16, place.z) * 17.0 + wander * 1.6;
+				float crack = smoothstep(0.0, 0.1 + 0.55 * wander, abs(LookNoise(grown) - 0.5) * 2.0);
+				float split = smoothstep(0.0, 0.3, abs(LookNoise(grown * 2.7 + 5.0) - 0.5) * 2.0);
+				plate = crack * (0.7 + 0.3 * split);
+				// Pale bark is smooth, as on a beech, and dark bark is deep.
+				deep = 1.0 - 0.6 * smoothstep(0.08, 0.2, dot(albedo, vec3(0.2126, 0.7152, 0.0722)));
+				mean = 0.857;
+			}
+			if (fineShows > 0.0) fine = LookNoise(place * vec3(75.0, 18.0, 75.0));
+			float cracked = 1.0 + deep * (mix(0.36, 1.2, plate) / mean - 1.0);
+			tone *= mix(1.0, cracked, shows) * (1.0 + (fine - 0.5) * 0.55 * fineShows);
+			if (tissue > 0.0) {
+				float bands = smoothstep(0.6, 0.72, LookNoise(place * vec3(5.0, 26.0, 5.0) + 7.0));
+				tone = mix(tone, mix(1.1, 0.16, bands) / 0.9, shows * tissue / 0.9);
+			}
+			height = shows * (0.012 * deep * plate + 0.003 * fine * fineShows);
+			close.Roughness = mix(roughness, 0.92, shows);
+		}
+		close.Albedo *= tone;
+		if (foot > 0.0) {
+			float damp = 1.0 - smoothstep(0.1 * foot, foot, place.y + (stain - 0.5) * foot);
+			// An impostor has none, so it is gone before one takes over.
+			damp *= FoliageShows(pixel, foot);
+			close.Albedo = mix(close.Albedo, close.Albedo * 0.3 + vec3(0.012, 0.024, 0.006), 0.9 * damp);
+			close.Open *= 1.0 - 0.4 * damp;
+		}
+	}
+	// The normal of a surface with that height, from what changes over a pixel alone.
+	// Mikkelsen, "Bump Mapping Unparametrized Surfaces on the GPU", 2010.
+	vec3 toRight = cross(down, normal), toDown = cross(normal, across);
+	float area = dot(across, toRight);
+	vec3 slope = sign(area) * (dFdx(height) * toRight + dFdy(height) * toDown);
+	area = abs(area);
+	// Steep steps at an outline would sparkle.
+	slope *= min(1.0, 1.1 * area / max(length(slope), 1e-12));
+	if (area > 1e-12) close.Normal = normalize(area * normal - slope);
+	return close;
+}

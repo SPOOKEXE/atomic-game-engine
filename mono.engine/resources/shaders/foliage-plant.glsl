@@ -47,6 +47,10 @@ struct FoliageVertex {
 	// The share of the sun the rest of its plant takes. Nought at every corner is
 	// nought between them too, where one may come out a hair less.
 	float Shaded;
+	// For `foliage-detail.glsl`: where it is from the root before the wind, its tissue, and
+	// how many metres up a trunk is damp.
+	vec3 Still;
+	vec2 Skin;
 	uint Fade;
 #ifdef FOLIAGE_MOTION
 	// `Arm` last frame.
@@ -198,6 +202,8 @@ FoliageVertex LoadFoliageVertex(vec3 position, vec3 normal) {
 	vertex.Normal = FoliageTurn(batch.Rotation, FoliageTurn(turn, normal));
 	vertex.Colour = vec4(paint.Colour.rgb * mix(vec3(1.0), unpackUnorm4x8(plant.Packed.z).rgb, paint.Leaf), clamp(paint.Colour.a, 0.0, 1.0));
 	vertex.Leaf = paint.Leaf;
+	vertex.Still = upright;
+	vertex.Skin = vec2(paint.Tissue, 0.75 * clamp((kind.Shape.x * scale - 3.0) / 5.0, 0.0, 1.0));
 	vertex.Shaded = 0.0;
 	if (kind.Crown.w > 0.0) {
 		vec2 light = CrownLight((position - kind.Crown.xyz) * kind.Shrink.xyz, kind.Shrink.xyz,

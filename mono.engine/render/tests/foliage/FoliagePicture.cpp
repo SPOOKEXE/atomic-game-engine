@@ -445,14 +445,17 @@ TEST_CASE("a plant is painted, tinted and swayed by its vertices", "[render][fol
 	const std::array<float, 4> paint{0.3f, 0.5f, 0.2f, 1.0f};
 	const auto cube = [&](const char *name, std::array<float, 4> sway) {
 		assets::MeshData mesh = assets::MakeBuiltin(assets::BuiltinMesh::Cube);
+		// As plain as the part: no bark, and no place on a leaf for veins.
+		for (assets::MeshVertex &vertex : mesh.Vertices)
+			vertex.TexCoord[0] = vertex.TexCoord[1] = 0.0f;
 		mesh.Attributes[0].assign(mesh.Vertices.size(), paint);
 		mesh.Attributes[1].assign(mesh.Vertices.size(), sway);
 		REQUIRE(pictures.Device.Render.AddMesh(core::Name(name), mesh));
 		return core::Name(name);
 	};
 	const core::Name leaf = cube("foliage-picture.leaf", {0.0f, 0.0f, 0.0f, 1.0f});
-	const core::Name bark = cube("foliage-picture.bark", {0.0f, 0.0f, 0.0f, 0.5f});
-	const core::Name loose = cube("foliage-picture.loose", {0.8f, 0.0f, 0.0f, 0.5f});
+	const core::Name bark = cube("foliage-picture.bark", {0.0f, 0.0f, 0.0f, -1.0f});
+	const core::Name loose = cube("foliage-picture.loose", {0.8f, 0.0f, 0.0f, -1.0f});
 
 	scene::DrawInstance floor;
 	floor.Source = 1;
@@ -968,4 +971,97 @@ TEST_CASE("a low plant is dark at its foot, and a tree keeps its sunlight", "[re
 	if (std::getenv("FOLIAGE_PICTURES") != nullptr) std::printf("fern %.3f, hazel %.3f\n", fern, hazel);
 	CHECK(fern < 0.85);
 	CHECK(std::abs(hazel - 1.0) < 0.02);
+}
+
+TEST_CASE("bark and veins show close by and leave a plant its light", "[render][foliage][gpu]") {
+	FoliagePictures pictures;
+	FoliageWorld world;
+	REQUIRE(
+		scene::AddFoliage(
+			world.Store, world.Field, core::Name("Tree"), {scene::MakeFoliageInstance(core::CFrame{}, 1.0f)}
+		)
+	);
+	View view = pictures.Look();
+	view.TransparentBackground = true;
+	view.OverrideLighting = true;
+	view.Lighting.Direct = {1.0f, 1.0f, 1.0f};
+	view.Lighting.Ambient = {};
+	view.Lighting.Direction = core::Vector3{0.0f, -0.6f, -0.8f};
+	world.Look().CullDistance = 100.0f;
+	world.Look().CastShadow = true;
+	world.Look().ImpostorDistance = -1.0f;
+
+	// A sheet two metres high, turned so that it meets the pattern as a round trunk does: its mean light and
+	// how far its pixels are from it, as a share.
+	struct Seen {
+		double Light = 0.0, Spread = 0.0;
+	};
+	const auto look = [&](const char *name, float tissue, bool placed, float away) {
+		test::FoliageShape shape;
+		shape.Quad(
+			{core::Vector3{-1.0f, 0.0f, 0.6f}, {1.0f, 0.0f, -0.6f}, {1.0f, 2.0f, -0.6f}, {-1.0f, 2.0f, 0.6f}},
+			{0.12f, 0.1f, 0.08f}
+		);
+		for (size_t corner = 0; corner < 4; ++corner) {
+			shape.Mesh.Attributes[1][corner][3] = tissue;
+			if (!placed) continue;
+			shape.Mesh.Vertices[corner].TexCoord[0] = corner == 1 || corner == 2 ? 1.0f : 0.0f;
+			shape.Mesh.Vertices[corner].TexCoord[1] = corner >= 2 ? 1.0f : 0.0f;
+		}
+		shape.Mesh.ComputeBounds();
+		const std::string file = std::string("detail-") + name + (away > 10.0f ? "-far.bmp" : ".bmp");
+		REQUIRE(pictures.Device.Render.AddMesh(core::Name(file), shape.Mesh));
+		world.Look().Meshes[0] = core::Name(file);
+		view.CameraFrame = core::CFrame::LookAt({0.0f, 1.0f, away}, {0.0f, 1.0f, 0.0f});
+		view.Foliage = world.Collect();
+		const auto pixels = pictures.Take(view, 3, file.c_str());
+		Seen seen;
+		double count = 0.0, squares = 0.0;
+		for (size_t at = 0; at < pixels.size(); at += 4) {
+			if (pixels[at + 3] < 250) continue;
+			// Light and not the picture's code for it.
+			const double light = std::pow(pixels[at + 1] / 255.0, 2.2);
+			seen.Light += light, squares += light * light, ++count;
+		}
+		REQUIRE(count > 100.0);
+		seen.Light /= count;
+		seen.Spread = std::sqrt(std::max(squares / count - seen.Light * seen.Light, 0.0)) / seen.Light;
+		return seen;
+	};
+
+	const Seen plain = look("plain", -1.0f, true, 3.0f), distant = look("plain", -1.0f, true, 20.0f);
+	const Seen bare = look("bare-leaf", 1.0f, false, 3.0f);
+	REQUIRE(plain.Light > 0.01);
+	CHECK(plain.Spread < 0.15);
+	// A leaf whose mesh does not say where its rib is has none.
+	CHECK(std::abs(bare.Spread - plain.Spread) < 0.02);
+	struct Kind {
+		const char *Name;
+		float Tissue;
+		double Least;
+	};
+	for (const Kind &kind :
+		 {Kind{"oak", 0.0f, 0.3}, {"birch", 0.765f, 0.3}, {"palm", -0.5f, 0.3}, {"leaf", 1.0f, 0.16}}) {
+		const bool leaf = kind.Tissue == 1.0f;
+		const Seen near = look(kind.Name, kind.Tissue, true, 3.0f),
+				   far = look(kind.Name, kind.Tissue, true, 20.0f);
+		const double same = leaf ? bare.Light : plain.Light;
+		if (std::getenv("FOLIAGE_PICTURES") != nullptr)
+			std::printf(
+				"%s: near %.3f of the light, spread %.3f; far %.3f, spread %.3f\n",
+				kind.Name,
+				near.Light / same,
+				near.Spread,
+				far.Light / near.Light * plain.Light / distant.Light,
+				far.Spread
+			);
+		INFO(
+			kind.Name << ": near " << near.Light << " of " << same << ", spread " << near.Spread << ", far "
+					  << far.Light
+		);
+		CHECK(near.Spread > kind.Least);
+		CHECK(std::abs(near.Light / same - 1.0) < 0.1);
+		// The pattern is gone before its pixels are too coarse for it, and takes no light along.
+		CHECK(std::abs(far.Light / near.Light * plain.Light / distant.Light - 1.0) < 0.1);
+	}
 }

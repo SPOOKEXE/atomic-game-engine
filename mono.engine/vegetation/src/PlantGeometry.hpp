@@ -5,8 +5,9 @@
 // Per vertex, two channels say what a shader needs:
 //   Attribute0: linear red, green, blue, and how much sky reaches the vertex.
 //   Attribute1: lean in metres, shake in metres, phase 0 to 1, and the tissue:
-//               0 wood, 1 leaf, 2 petal. Bark adds its banding, 0 to 0.9, to the
-//               tissue.
+//               1 leaf, 2 petal, and wood by how banded its bark is, 0 to 0.9,
+//               with -0.5 for the ringed stem of a palm and -1 for a skin that is
+//               no bark.
 // `Colours` stays white: the renderer cuts a mesh into one draw per vertex colour.
 
 #include <engine/core/types/CFrame.hpp>

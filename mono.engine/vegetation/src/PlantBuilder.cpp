@@ -144,6 +144,23 @@ namespace engine::vegetation {
 		case LeafShape::None:
 			return;
 		case LeafShape::Ovate: {
+			// As wide as covers what the four corners do.
+			if (traits.Round && !traits.OneSided) {
+				const uint32_t root = corner(0.0f, 0.0f, 0.0f, 0.0f);
+				const uint32_t tip = corner(0.0f, 1.0f, -0.08f, 1.0f);
+				for (const float hand : {1.0f, -1.0f}) {
+					const uint32_t shoulder = corner(hand * 0.42f, 0.28f, 0.08f, 0.2f);
+					const uint32_t cheek = corner(hand * 0.32f, 0.68f, 0.05f, 0.6f);
+					if (hand > 0.0f) {
+						Both(root, shoulder, cheek);
+						Both(root, cheek, tip);
+					} else {
+						Both(root, cheek, shoulder);
+						Both(root, tip, cheek);
+					}
+				}
+				return;
+			}
 			const uint32_t root = corner(0.0f, 0.0f, 0.0f, 0.0f);
 			const uint32_t right = corner(0.5f, 0.42f, 0.09f, 0.3f);
 			const uint32_t tip = corner(0.0f, 1.0f, -0.08f, 1.0f);

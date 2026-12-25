@@ -112,11 +112,15 @@ channels of an `EditableMesh` or an `assets::Mesh`:
 | Channel | x, y, z | w |
 |---|---|---|
 | 0 | Linear colour. It may pass 1, to outshine a tint | How open the vertex is to the sky, 0 to 1 |
-| 1 | Metres it leans, metres it shakes, and where the shake starts in turns | Tissue: below 0.95 bark, 1 leaf, 2 petal |
+| 1 | Metres it leans, metres it shakes, and where the shake starts in turns | Tissue: 1 leaf, 2 petal, and bark by how banded it is, 0 to 0.9, with -0.5 for the rings of a palm and -1 for a plain skin |
 
 The metres are for a plant of scale one in a wind of 10 m/s. With channel 1, the
 species' `WindStrength` and `WindFlutter` are not read, only leaves take a plant's
 tint, and only they let light through. A mesh without it is all leaf.
+
+Where the mesh has no texture, the tissue also draws what the mesh does not carry:
+bark on wood, and on leaves a rib and side veins by their `UVs`, across and along the leaf.
+A mesh without the channel, or without `UVs`, shows none.
 
 `Tint` is linear light, 0 to 1. `Translucency` is how much of the sun passes
 through a leaf from behind.

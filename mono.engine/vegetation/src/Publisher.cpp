@@ -20,7 +20,8 @@ namespace engine::vegetation {
 		using core::Vector3;
 
 		// Where coarser levels take over: in sizes of a tree, and in metres for
-		// ground cover, whose blades are what one sees whatever its height.
+		// ground cover, whose blades are what one sees whatever its height. A bush or a fern
+		// stands among it and holds as long, or longer where it is large.
 		constexpr std::array<float, PLANT_LEVELS - 1> WOODY_LEVELS{1.4f, 3.5f, 9.0f};
 		constexpr std::array<float, PLANT_LEVELS - 1> GROUND_LEVELS{8.0f, 20.0f, 38.0f};
 		// Ground cover thins with distance: a third of the individuals of a species
@@ -139,12 +140,13 @@ namespace engine::vegetation {
 
 	DrawDistances
 	DistancesOf(const VegetationLayer &layer, Stratum stratum, uint8_t variant, float size, float largest) {
-		const bool ground = stratum == Stratum::Ground;
+		const bool ground = stratum == Stratum::Ground, tree = stratum == Stratum::Canopy;
 		const float detail = std::clamp(layer.DetailScale, 0.1f, 8.0f);
 		DrawDistances out;
 		for (size_t level = 0; level < out.Levels.size(); ++level)
 			out.Levels[level] =
-				std::max(ground ? GROUND_LEVELS[level] : WOODY_LEVELS[level] * size, 0.01f) * detail;
+				std::max(ground ? 0.0f : WOODY_LEVELS[level] * size, tree ? 0.01f : GROUND_LEVELS[level]) *
+				detail;
 		const float reach =
 			ground ? layer.GroundDistance * GROUND_ENDS[size_t{variant} * GROUND_ENDS.size() / PLANT_VARIANTS]
 			: stratum == Stratum::Canopy ? std::max(layer.ViewDistance, FarReachOf(layer))

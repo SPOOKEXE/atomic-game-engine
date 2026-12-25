@@ -464,8 +464,15 @@ namespace engine::vegetation {
 			// tree and covered half as much again.
 			const LeafShape shape =
 				plan.Outer && recipe.Leaf != LeafShape::Needle ? LeafShape::Ovate : recipe.Leaf;
-			const size_t each = plan.Outer ? 2 : shape == LeafShape::Ovate ? 4 : 8;
-			const size_t room = budget > builder.Triangles() ? (budget - builder.Triangles()) / each : 0;
+			const auto left = budget > builder.Triangles() ? budget - builder.Triangles() : size_t{0};
+			// A leaf close by has more corners where all of them fit: the finest level of any
+			// plant, and the next of a bush, which one walks past.
+			const bool round =
+				shape == LeafShape::Ovate && !plan.Outer &&
+				(plan.Leaves >= 1.0f || recipe.Form == PlantForm::Shrub) &&
+				static_cast<float>(skeleton.Leaves.size() * 8) * plan.Leaves < static_cast<float>(left);
+			const size_t each = plan.Outer ? 2 : shape == LeafShape::Ovate && !round ? 4 : 8;
+			const size_t room = left / each;
 			const float fit = static_cast<float>(room) / static_cast<float>(skeleton.Leaves.size());
 			const float kept = std::min(plan.Leaves, fit);
 			if (kept <= 0.0f) return;
@@ -501,6 +508,7 @@ namespace engine::vegetation {
 				traits.Sway = height * height + 0.12f;
 				traits.Phase = leaf.Phase;
 				traits.Outward = outward;
+				traits.Round = round;
 				const float size = length * leaf.Size;
 				Vector3 along = leaf.Along;
 				Vector3 facing = leaf.Facing;

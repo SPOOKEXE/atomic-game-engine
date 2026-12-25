@@ -1,8 +1,8 @@
 // Leaves, bark and petals grown by VegetationService, moved by the wind.
 // Attribute 0 is linear colour and how much sky reaches the vertex. Attribute 1 is
 // sway and flutter in metres, the branch's phase, and the tissue: 0 to 0.9 is bark
-// and how banded it is, 1 is leaf, 2 is petal. The part's colour is half the leaf
-// tint, so a plant can be brighter than its species.
+// and how banded it is, less is a stem without bands, 1 is leaf, 2 is petal. The
+// part's colour is half the leaf tint, so a plant can be brighter than its species.
 #include "engine/look"
 #pragma parameter float wind = 1 // 0 is still, 1 a breeze
 #pragma parameter vec2 heading = 0.8, 0.6 // where it blows, on X and Z
@@ -52,7 +52,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	// Bark: ridges up the stem, or bands around it for birches.
 	float ridges = LookNoise(vec3(i.MeshUV * vec2(26.0, 5.0), 0.0)) * 0.65 + LookNoise(vec3(i.MeshUV * vec2(57.0, 13.0), 3.0)) * 0.35;
 	float bands = smoothstep(0.6, 0.72, LookNoise(vec3(i.MeshUV * vec2(3.0, 9.0), 7.0)));
-	o.Albedo *= mix(mix(0.62, 1.25, ridges), mix(1.1, 0.16, bands), tissue / 0.9);
+	o.Albedo *= mix(mix(0.62, 1.25, ridges), mix(1.1, 0.16, bands), max(tissue, 0.0) / 0.9);
 	o.Roughness = 0.92;
 	o.Specular = 0.2;
 }

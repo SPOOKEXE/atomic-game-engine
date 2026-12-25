@@ -16,8 +16,13 @@ layout(set = 3, binding = FOLIAGE_MATERIAL_BINDING) uniform Material {
 	vec4 Surface;
 } material;
 
+// Whether the run has a picture of its own, which shows its veins and its bark.
+bool FoliagePictured() {
+	return (int(material.Surface.w) & 1) != 0;
+}
+
 vec4 FoliageSample(vec2 uv) {
-	if ((int(material.Surface.w) & 1) == 0) return material.Colour;
+	if (!FoliagePictured()) return material.Colour;
 	vec4 texel = texture(colourMap, uv);
 	texel.a *= FoliageAlphaGain(uv, vec2(textureSize(colourMap, 0)));
 	return texel * material.Colour;

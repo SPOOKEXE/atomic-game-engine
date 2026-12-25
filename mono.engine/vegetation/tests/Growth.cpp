@@ -226,6 +226,7 @@ TEST_CASE("a plant covers as much where its coarser level takes over", "[vegetat
 	// The pixels a plant is high where levels two and three start: 1028 is the lens of a
 	// picture 1440 lines high at 70 degrees, the rest is `WOODY_LEVELS`. Plants on the
 	// ground change at a distance whatever their size, so theirs are the pixels of a metre.
+	// Bushes and ferns change at the further of the two.
 	constexpr std::array<float, 2> HIGH{1028.0f / 3.5f, 1028.0f / 9.0f};
 	constexpr std::array<float, 2> METRE{1028.0f / 20.0f, 1028.0f / 38.0f};
 	for (const SpeciesRecipe &recipe : BuiltInSpecies()) {
@@ -238,8 +239,10 @@ TEST_CASE("a plant covers as much where its coarser level takes over", "[vegetat
 				const Plant plant = GrowPlant(recipe, {.Seed = seed, .Age = age});
 				const Vector3 side = plant.Maximum - plant.Minimum;
 				for (size_t step = 0; step < HIGH.size(); ++step) {
-					const float metre =
-						ground ? METRE[step] : HIGH[step] / std::max({side.X, side.Y, side.Z});
+					const float metre = std::min(
+						ground ? METRE[step] : HIGH[step] / std::max({side.X, side.Y, side.Z}),
+						recipe.Layer == Stratum::Canopy ? 1e9f : METRE[step]
+					);
 					fine[step] += Cover(plant.Levels[step + 1], metre);
 					coarse[step] += Cover(plant.Levels[step + 2], metre);
 				}
@@ -482,4 +485,57 @@ TEST_CASE("a foliage field draws a leaf once, and a sward is dark at its foot", 
 	CHECK(top > 0.95f);
 	// Blades of every length close the gaps the long ones leave.
 	CHECK(shortest < grass.Height * 0.4f);
+}
+
+TEST_CASE("a leaf close by is rounder than four corners, and wood tells its bark", "[vegetation][growth]") {
+	// The least and the most a leaf fills of the box round it, on its own plane.
+	const auto filled = [](const PlantMesh &mesh) {
+		std::array<float, 2> out{1.0f, 0.0f};
+		for (size_t at = 0; at + 2 < mesh.Indices.size();) {
+			// Its triangles follow each other and share its first corner, the root.
+			const uint32_t root = mesh.Indices[at];
+			float area = 0.0f, low = 0.0f, high = 0.0f;
+			for (; at + 2 < mesh.Indices.size() && mesh.Indices[at] == root; at += 3) {
+				const auto &a = mesh.Vertices[root].UV;
+				const auto &b = mesh.Vertices[mesh.Indices[at + 1]].UV;
+				const auto &c = mesh.Vertices[mesh.Indices[at + 2]].UV;
+				// Half, for each has a front and a back.
+				area += std::abs((b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y)) * 0.25f;
+				low = std::min({low, b.X - a.X, c.X - a.X});
+				high = std::max({high, b.X - a.X, c.X - a.X});
+			}
+			if (mesh.Vertices[root].Tissue != PlantTissue::Leaf || mesh.Vertices[root].UV.Y != 0.0f) continue;
+			out = {std::min(out[0], area / (high - low)), std::max(out[1], area / (high - low))};
+		}
+		return out;
+	};
+	const auto barkOf = [](const char *name) {
+		const SpeciesRecipe &recipe = *FindBuiltInSpecies(name);
+		const Plant plant = GrowPlant(recipe, {.Seed = 3});
+		const auto drawn = FoliageMeshesOf(recipe, plant);
+		const PlantMesh &mesh = plant.Levels[0];
+		for (size_t index = 0; index < mesh.Vertices.size(); ++index)
+			if (mesh.Vertices[index].Tissue == PlantTissue::Wood)
+				return drawn.Levels[0].Geometry.Attributes[1][index][3];
+		return 9.0f;
+	};
+
+	// Four corners fill half of theirs. The bush keeps it at the level one walks past it.
+	const Plant hazel = GrowPlant(*FindBuiltInSpecies("Hazel"), {.Seed = 3});
+	const Plant beech = GrowPlant(*FindBuiltInSpecies("Beech"), {.Seed = 3});
+	for (const PlantMesh *mesh : {&hazel.Levels[0], &hazel.Levels[1], &beech.Levels[0]}) {
+		const auto [least, most] = filled(*mesh);
+		INFO("a leaf fills " << least << " to " << most << " of its box");
+		CHECK(least > 0.58f);
+		CHECK(most < 0.7f);
+	}
+	// It covers as much as the plainer one that takes over.
+	CHECK(std::abs(LeafArea(beech.Levels[0]) / LeafArea(beech.Levels[1]) - 1.0f) < 0.12f);
+
+	CHECK(barkOf("Oak") == 0.0f);
+	CHECK(barkOf("Birch") > 0.7f);
+	CHECK(barkOf("Birch") <= 0.9f);
+	CHECK(barkOf("Palm") == -0.5f);
+	CHECK(barkOf("Saguaro") == -1.0f);
+	CHECK(barkOf("Fly Agaric") == -1.0f);
 }
