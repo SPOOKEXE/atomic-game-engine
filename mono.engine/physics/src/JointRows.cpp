@@ -184,6 +184,13 @@ namespace engine::physics {
 			return glm::normalize(glm::quat(1.0f, half.X, half.Y, half.Z));
 		}
 
+		// The angle `Turned` turns a body by at `speed` radians per second, which
+		// is less than their product where a step turns far. A motor that asked for
+		// the product would spin its wheel up until the angle came out.
+		inline float TurnOf(float speed, float seconds) {
+			return 2.0f * std::atan(0.5f * speed * seconds);
+		}
+
 		inline Vector3 Rotate(const glm::quat &turn, const Vector3 &v) {
 			const Vector3 axis{turn.x, turn.y, turn.z};
 			const Vector3 across = axis.Cross(v);
@@ -348,11 +355,11 @@ namespace engine::physics {
 
 			// Runs a motor, or a servo towards `target`, with at most `most`
 			// newtons or newton metres. It asks for nothing past a stop, so the
-			// two never fight.
+			// two never fight. `travel` is how far its speed takes it in this step.
 			void Drive(
 				const Row &row,
 				scene::ConstraintActuator actuator,
-				float speed,
+				float travel,
 				float target,
 				float lower,
 				float upper,
@@ -361,7 +368,6 @@ namespace engine::physics {
 			) {
 				const float cap = std::max(most, 0.0f) * Delta;
 				if (!(cap > 0.0f)) return;
-				float travel = speed * Delta;
 				if (actuator == scene::ConstraintActuator::Servo)
 					travel = std::clamp(target - row.Started, -std::abs(travel), std::abs(travel));
 				Terms terms;
@@ -669,7 +675,7 @@ namespace engine::physics {
 					builder.Drive(
 						row,
 						joint.LinearActuator,
-						joint.LinearVelocity,
+						joint.LinearVelocity * delta,
 						joint.Target.Position.Magnitude(),
 						std::max(lower, 0.0f),
 						upper,
@@ -702,7 +708,7 @@ namespace engine::physics {
 					builder.Drive(
 						row,
 						joint.LinearActuator,
-						joint.LinearVelocity,
+						joint.LinearVelocity * delta,
 						joint.Target.Position.X,
 						limited ? lower : -rows::UNBOUNDED,
 						limited ? upper : rows::UNBOUNDED,
@@ -745,7 +751,7 @@ namespace engine::physics {
 				builder.Drive(
 					row,
 					joint.AngularActuator,
-					joint.AngularVelocity,
+					rows::TurnOf(joint.AngularVelocity, delta),
 					wanted,
 					limited ? lower : -rows::UNBOUNDED,
 					limited ? upper : rows::UNBOUNDED,

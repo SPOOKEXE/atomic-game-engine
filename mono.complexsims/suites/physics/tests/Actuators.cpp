@@ -72,6 +72,33 @@ TEST_CASE("a motor turns at its speed and no harder than its torque", "[physics]
 	}
 }
 
+TEST_CASE("a fast motor turns no faster than it was asked to", "[physics][actuators]") {
+	// A step turns a body by the tangent of half its spin, so a turn of a whole
+	// radian and more a step is where a speed and an angle part.
+	for (const float rate : {60.0f, 120.0f}) {
+		for (const float speed : {10.0f, 63.5f, -127.0f, 178.0f}) {
+			INFO("rate " << rate << " speed " << speed);
+			ConstraintWorld world(rate);
+			const ecs::Entity base = world.Box({}, HALF, 0.0f);
+			const ecs::Entity wheel = world.Box({2, 0, 0}, HALF, 3.0f);
+			world.Join(
+				"HingeConstraint",
+				world.Attach(base, core::CFrame({2, 0, 0})),
+				world.Attach(wheel),
+				[&](Constraint &joint) {
+					joint.AngularActuator = ConstraintActuator::Motor;
+					joint.AngularVelocity = speed;
+					joint.MaxTorque = 50.0f;
+				}
+			);
+			// A hundred radians a second every second.
+			world.Run(3.0f, 0.0f);
+			CHECK(world.Spin(wheel).X == Approx(speed).epsilon(0.01));
+			CHECK((world.Frame(wheel).Position - core::Vector3{2, 0, 0}).Magnitude() < 1e-3f);
+		}
+	}
+}
+
 TEST_CASE("a servo goes to its target at its speed and holds a load there", "[physics][actuators]") {
 	for (const float rate : RATES) {
 		INFO("rate " << rate);

@@ -105,6 +105,36 @@ TEST_CASE("throttle, brakes and steering do what they say", "[physics][vehicles]
 	}
 }
 
+TEST_CASE("a car goes no faster than its MaxSpeed", "[physics][vehicles]") {
+	for (const float rate : {60.0f, 120.0f}) {
+		for (const float most : {20.0f, 40.0f, 56.0f}) {
+			INFO("rate " << rate << " MaxSpeed " << most);
+			VehicleWorld world(rate);
+			const Car car = world.Build({0, 0, 450});
+			scene::VehicleController settings = *world.Store.Get<scene::VehicleController>(car.Controller);
+			settings.MaxSpeed = most;
+			world.Store.Set(car.Controller, settings);
+			world.Run(0.5f);
+			// Nine tenths of the way there already, and time to pass the mark.
+			const core::Vector3 pace{0, 0, -0.9f * most};
+			REQUIRE(physics::SetLinearVelocity(world.Store, car.Chassis, pace));
+			for (const ecs::Entity wheel : car.Wheels) {
+				REQUIRE(physics::SetLinearVelocity(world.Store, wheel, pace));
+				REQUIRE(
+					physics::SetAngularVelocity(
+						world.Store, wheel, {pace.Z / VehicleWorld::WHEEL_RADIUS, 0, 0}
+					)
+				);
+			}
+			REQUIRE(world.Drive(car, {.Throttle = 1.0f}));
+			world.Run(10.0f);
+			CHECK(world.Speed(car) == Approx(most).epsilon(0.03));
+			CHECK(world.Wheel(car, 2).SpinSpeed == Approx(most / VehicleWorld::WHEEL_RADIUS).epsilon(0.03));
+			CHECK(world.Frame(car.Chassis).UpVector().Y > 0.98f);
+		}
+	}
+}
+
 TEST_CASE("a wheel reports how it slips, and what it is not touching", "[physics][vehicles]") {
 	VehicleWorld world(60.0f);
 	Car car = world.Build({0, 0, 0});
