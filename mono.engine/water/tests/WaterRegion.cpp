@@ -218,10 +218,14 @@ TEST_CASE("a replica holds what it is sent and a saved region goes on the same",
 	// A region of junk is refused or bounded, and one too many is not stepped.
 	WaterWorld junk;
 	const float bad = std::numeric_limits<float>::quiet_NaN(), huge = std::numeric_limits<float>::max();
+	std::vector<ecs::Entity> regions;
 	for (int index = 0; index < 12; index++) {
 		const ecs::Entity odd = Region(junk, true, index % 2 == 0);
+		regions.push_back(odd);
 		auto *cells = junk.Store.GetMutable<scene::WaterCells>(odd);
-		cells->CellSize = index % 3 == 0 ? bad : index % 3 == 1 ? -1.0f : huge;
+		// One has the finest grid there can be. Its ground takes ten ticks to look for, and
+		// each step of it a third of a second in a build for debugging.
+		cells->CellSize = index == 1 ? -1.0f : index % 2 == 0 ? bad : huge;
 		cells->Roughness = cells->Soak = cells->RainScale = cells->Calming = bad;
 		cells->Headroom = index % 2 == 0 ? huge : bad;
 		if (index > 9) junk.Store.GetMutable<scene::WaterBody>(odd)->Size = {huge, huge, huge};
@@ -230,7 +234,20 @@ TEST_CASE("a replica holds what it is sent and a saved region goes on the same",
 	Spring(junk, {0.0f, 0.0f, 0.0f}, bad);
 	Spring(junk, {0.0f, 0.0f, 0.0f}, huge);
 	const ecs::Entity box = junk.Box({0.0f, 0.5f, 0.0f}, {0.5f, 0.5f, 0.5f}, 500.0f);
-	junk.Run(1.0f);
+	junk.Run(0.25f);
+	size_t stepped = 0;
+	int32_t most = 0;
+	for (const ecs::Entity odd : regions) {
+		const auto region = water::RegionOf(junk.Store, odd);
+		if (region == nullptr) continue;
+		stepped++;
+		most = std::max({most, region->Grid.CellsX, region->Grid.CellsZ});
+		CHECK(std::ranges::all_of(region->Grid.Water, [](float depth) {
+			return std::isfinite(depth) && depth >= 0.0f;
+		}));
+	}
+	CHECK(stepped == water::MAX_WATER_REGIONS);
+	CHECK(most == water::MAX_SHALLOW_CELLS);
 	const core::Vector3 at = junk.At(box);
 	CHECK((std::isfinite(at.X) && std::isfinite(at.Y) && std::isfinite(at.Z)));
 }

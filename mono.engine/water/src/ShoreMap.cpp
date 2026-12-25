@@ -551,6 +551,27 @@ namespace engine::water {
 	}
 
 	ShoreBake::ShoreBake(const ShoreGround &ground, const ShoreSea &sea) : State(std::make_unique<Work>()) {
+		Plan(ground, sea, 0, SHORE_HEADINGS);
+	}
+
+	ShoreBake::ShoreBake(const ShoreGround &ground, const ShoreSea &sea, int32_t heading)
+		: State(std::make_unique<Work>()) {
+		Plan(ground, sea, heading, heading + 1);
+	}
+
+	std::shared_ptr<const ShoreMap> ShoreBake::Join(std::span<const std::unique_ptr<ShoreBake>> parts) {
+		std::shared_ptr<ShoreMap> map = std::move(parts.front()->State->Made);
+		for (size_t heading = 1; heading < parts.size(); heading++) {
+			const std::shared_ptr<ShoreMap> part = std::move(parts[heading]->State->Made);
+			map->Ways[heading] = std::move(part->Ways[heading]);
+			// The one thing the headings share, and the least is the least in any order.
+			for (size_t cell = 0; cell < map->Cells.size(); cell++)
+				map->Cells[cell].Sideways = std::min(map->Cells[cell].Sideways, part->Cells[cell].Sideways);
+		}
+		return map;
+	}
+
+	void ShoreBake::Plan(const ShoreGround &ground, const ShoreSea &sea, int32_t first, int32_t last) {
 		Work &work = *State;
 		ShoreMap &map = *work.Made;
 		map.CellsX = work.CellsX = std::clamp(ground.CellsX, 3, MAX_SHORE_CELLS);
@@ -584,14 +605,15 @@ namespace engine::water {
 		work.Order.reserve(work.Count);
 		map.Cells.reserve(work.Count);
 		map.Ways.resize(static_cast<size_t>(map.Sea.Headings));
-		for (std::vector<ShoreWay> &ways : map.Ways)
-			ways.reserve(work.Count);
+		last = std::min(last, map.Sea.Headings);
+		for (int32_t heading = first; heading < last; heading++)
+			map.Ways[static_cast<size_t>(heading)].reserve(work.Count);
 
 		work.AddMemory();
 		work.AddGround();
 		// Waves from all round share four headings, so each fans out over its quarter.
 		const float spread = map.Sea.Headings > 1 ? 45.0f : map.Sea.Spread;
-		for (int32_t heading = 0; heading < map.Sea.Headings; heading++) {
+		for (int32_t heading = first; heading < last; heading++) {
 			const double middle = map.Sea.Direction + 360.0 * heading / map.Sea.Headings;
 			for (size_t turn = 0; turn < SPREAD_TURN.size(); turn++)
 				work.AddTurn(
@@ -616,7 +638,16 @@ namespace engine::water {
 			work.AtRow = 0;
 			work.AtPass++;
 		}
-		return work.AtPass >= work.Passes.size();
+		const bool isDone = work.AtPass >= work.Passes.size();
+		// A hundred bytes a cell that nobody needs any more, while other parts may still run.
+		if (isDone)
+			for (Work::Plane *plane : work.Planes())
+				Work::Plane().swap(*plane);
+		return isDone;
+	}
+
+	size_t ShoreBake::Rows() const {
+		return State->Total;
 	}
 
 	float ShoreBake::Progress() const {

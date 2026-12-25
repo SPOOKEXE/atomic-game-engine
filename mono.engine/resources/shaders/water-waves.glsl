@@ -51,6 +51,9 @@ float WaterBreakerFoam(WaterShoreSurface over) {
 	float tumbling = over.Phase.y > 0.0 ? smoothstep(-0.7, 0.2, over.Phase.x) : 1.0;
 	float left = over.Phase.y > 0.0 ? 0.0 : exp(-5.0 * since);
 	float cover = over.Broken * max(tumbling * step(0.0, over.Phase.y), left);
+	// On ground over the still water it is a sheet, and bubbles that have no depth under them
+	// burst: the ground shows between them soon. High up on a rock there is little of it left.
+	cover *= 1.0 - 0.38 * smoothstep(-0.1, 0.4, over.Ground) - 0.4 * smoothstep(0.7, 2.0, over.Ground);
 	float lip = (1.0 - smoothstep(0.03, 0.15, over.Film)) * step(0.0, over.Film);
 	return max(cover, 0.45 * lip * smoothstep(-0.6, 0.0, over.Ground));
 }
