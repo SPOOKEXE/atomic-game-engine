@@ -418,6 +418,10 @@ namespace engine::render {
 			// By batch, null where the device had no room.
 			std::vector<Run *> Runs;
 			std::vector<uint64_t> Keys;
+			// The scale of its largest plant, for a box round all of them.
+			float LargestScale = 0.0f;
+			// Whether a batch of it found no room.
+			bool Short = false;
 		};
 
 		// A species as this frame draws it.
@@ -548,6 +552,8 @@ namespace engine::render {
 			uint64_t key,
 			Tables &tables
 		);
+		// Files the batches of a field each eye may see. A field out of an eye's sight costs
+		// one box, however many batches it has.
 		void Gather(
 			const FoliageFieldView &field,
 			const Held &held,
@@ -667,6 +673,8 @@ namespace engine::render {
 		// `Gather`'s, by eye: the planes and the eye in the field's own frame.
 		std::vector<std::array<glm::vec4, 6>> Planes;
 		std::vector<glm::vec3> Froms;
+		// The looks that may see a field, for `Gather` alone.
+		std::vector<size_t> Seeing;
 		SDL_GPUTransferBuffer *Staging = nullptr;
 		uint32_t StagingBytes = 0;
 		glm::vec4 Sun{0.0f, 1.0f, 0.0f, 0.0f};

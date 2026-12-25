@@ -13,6 +13,7 @@
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -203,4 +204,125 @@ TEST_CASE("a wood and its meadow are a few draws, near and far", "[render][folia
 		take(core::CFrame::LookAt({0.0f, 95.0f, 420.0f}, {0.0f, 0.0f, 90.0f}), "meadow-far-unshadowed.bmp");
 	CHECK(light(bright) > light(far) * 1.02);
 	CHECK(light(near) > 0.0);
+}
+
+// The same turned fields twice, each with two specks kilometres away: first in a field of their
+// own, then in the piece's. Its box is then in sight of every eye, so each batch is looked at
+// for itself. The sun's maps are fitted to all boxes, which are as wide both times.
+TEST_CASE("a field left out by its box takes no plant along that an eye sees", "[render][foliage][gpu]") {
+	test::FixtureDevice device;
+	device.Initialise();
+	graph::RenderGraph graph;
+	core::Name offender;
+	const core::Name pipeline("foliage-left-out");
+	REQUIRE(graph::Build(graph::DefaultPbrDocument(), graph, offender) == graph::PipelineDocumentStatus::Ok);
+	REQUIRE(device.Render.SetPipeline(pipeline, graph));
+	const core::Name crown("foliage-left-out.tree"), tuft("foliage-left-out.grass");
+	REQUIRE(device.Render.AddMesh(crown, test::FoliageTreeShape(3).Mesh));
+	REQUIRE(device.Render.AddMesh(tuft, test::FoliageGrassShape(1).Mesh));
+
+	scene::RegisterSceneClasses();
+	const auto fieldsOf = [&](ecs::Store &store, bool within) {
+		test::FoliageChance chance{31};
+		for (int piece = 0; piece < 64; ++piece) {
+			const ecs::Entity field = store.CreateInstance(scene::FoliageFieldClass(), "Piece");
+			scene::Transform place;
+			place.Frame = core::CFrame::Angles(chance(-0.3f, 0.3f), chance(0.0f, 6.28f), 0.0f);
+			place.Frame.Position = {float(piece % 8 - 4) * 70.0f, 0.0f, float(piece / 8 - 4) * 70.0f};
+			store.Set(field, place);
+			const auto species = [&](ecs::Entity owner, const char *name, const core::Name &mesh, float end) {
+				const ecs::Entity made = store.CreateInstance(scene::FoliageSpeciesClass(), name);
+				store.SetParent(made, owner);
+				auto &look = *store.GetMutable<scene::FoliageSpecies>(made);
+				look.Meshes[0] = mesh;
+				look.AlphaCutoff = 0.0f;
+				look.ImpostorDistance = -1.0f;
+				look.CullDistance = end;
+				look.CastShadow = end != 60.0f || piece % 2 == 0;
+			};
+			species(field, "Tree", crown, 0.0f);
+			species(field, "Grass", tuft, 60.0f);
+			// Every third piece has nothing that is seen from far.
+			if (piece % 3 != 0)
+				REQUIRE(
+					scene::AddFoliage(
+						store,
+						field,
+						core::Name("Tree"),
+						StrewMeadow(60.0f, 9.0f, 0.0f, 0.4f, 2.5f, 40 + piece)
+					)
+				);
+			REQUIRE(
+				scene::AddFoliage(
+					store, field, core::Name("Grass"), StrewMeadow(60.0f, 6.0f, 0.0f, 0.5f, 1.5f, 140 + piece)
+				)
+			);
+			ecs::Entity marks = field;
+			if (!within) {
+				marks = store.CreateInstance(scene::FoliageFieldClass(), "Specks");
+				store.Set(marks, place);
+			}
+			species(marks, "Speck", tuft, 0.01f);
+			std::vector<scene::FoliageInstance> corners;
+			for (const float side : {-1.0f, 1.0f}) {
+				core::CFrame frame;
+				frame.Position = core::Vector3{side, side, side} * 9000.0f;
+				corners.push_back(scene::MakeFoliageInstance(frame, 1.0f));
+			}
+			REQUIRE(scene::AddFoliage(store, marks, core::Name("Speck"), corners));
+		}
+		std::vector<FoliageFieldView> fields;
+		CollectFoliage(store, fields);
+		return fields;
+	};
+	ecs::Store plain("foliage-left-out"), marked("foliage-left-out-marked");
+	const std::array<std::vector<FoliageFieldView>, 2> sets{fieldsOf(plain, false), fieldsOf(marked, true)};
+
+	SceneTarget target{64, 36};
+	OverlayImage overlay;
+	View view;
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FarPlane = 700.0f;
+	view.OverrideLighting = true;
+	view.Lighting.Direct = {1.0f, 1.0f, 1.0f};
+	view.Lighting.Direction = core::Vector3{-0.62f, -0.35f, -0.35f}.Unit();
+	view.Wind = {4.0f, 0.0f, 1.0f};
+	const auto &counts = RendererAccess::State(device.Render)->Foliage;
+	// The camera, the sun's three maps, and the batches and draws of all.
+	using Asked = std::array<uint32_t, 2 * size_t(FoliageEye::Count) + 1>;
+	const auto ask = [&](size_t set) {
+		view.World = 91 + set;
+		view.WorldName = core::Name(set == 0 ? "foliage-left-out-plain" : "foliage-left-out-marked");
+		view.Foliage = sets[set];
+		REQUIRE(device.Render.Render({&view, 1}, overlay, nullptr, false).Submitted);
+		const FoliageCounts &last = counts->Counts();
+		Asked asked{};
+		std::ranges::copy(last.Candidates, asked.begin());
+		std::ranges::copy(last.Draws, asked.begin() + last.Candidates.size());
+		asked.back() = last.Batches;
+		return asked;
+	};
+	uint32_t most = 0, least = ~0u;
+	for (const auto projection :
+		 {scene::CameraProjection::Perspective, scene::CameraProjection::Orthographic}) {
+		view.Camera.Projection = projection;
+		view.Camera.OrthographicSize = 60.0f;
+		view.Camera.ObliqueDistance = 90.0f;
+		for (int turn = 0; turn < 12; ++turn) {
+			const float angle = float(turn) * 0.83f, away = float(turn % 6) * 80.0f;
+			const core::Vector3 eye{
+				std::sin(angle) * away, 2.0f + float(turn % 4) * 25.0f, std::cos(angle) * away
+			};
+			const core::Vector3 way{std::cos(angle * 3.0f), -0.1f * float(turn % 5), std::sin(angle * 3.0f)};
+			view.CameraFrame = core::CFrame::LookAt(eye, eye + way);
+			CAPTURE(int(projection), turn);
+			const Asked seen = ask(0);
+			CHECK(seen == ask(1));
+			most = std::max(most, seen[0]);
+			least = std::min(least, seen[0]);
+		}
+	}
+	// The eyes were not all in the middle of everything, nor all outside.
+	CHECK(most > 2 * least);
 }

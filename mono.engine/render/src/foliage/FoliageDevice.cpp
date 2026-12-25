@@ -197,6 +197,11 @@ namespace engine::render {
 			});
 		}
 
+		// How far a plant of scale one reaches past its origin, wind and feet and all.
+		float FoliageReachOf(const FoliageSpeciesRow &row) {
+			return glm::length(glm::vec3(row.Centre)) + row.Centre.w + row.Wind.x + row.Wind.y + row.Wind.w;
+		}
+
 		// The nearest and farthest a point of a box is.
 		std::pair<float, float>
 		FoliageBoxDistance(const glm::vec3 &eye, const glm::vec3 &low, const glm::vec3 &high) {
@@ -433,8 +438,7 @@ namespace engine::render {
 	FoliageDevice::Hold(const FoliageFieldView &field, uint64_t world, const core::Name &name) {
 		Held &held = Fields[FoliageFieldKey(world, name, field.Source)];
 		held.Seen = Serial;
-		const bool missing = !Full && std::ranges::find(held.Runs, nullptr) != held.Runs.end();
-		if (held.Revision == field.Revision && !missing) return held;
+		if (held.Revision == field.Revision && (Full || !held.Short)) return held;
 		// The new runs are taken first, so a batch in both keeps its place.
 		Held old = std::exchange(held, Held{});
 		held.World = world;
@@ -446,6 +450,8 @@ namespace engine::render {
 		for (const scene::FoliageBatch &batch : field.Batches) {
 			held.Runs.push_back(Take(batch));
 			held.Keys.push_back(batch.Key);
+			held.LargestScale = std::max(held.LargestScale, batch.LargestScale);
+			held.Short = held.Short || held.Runs.back() == nullptr;
 		}
 		DropField(old);
 		return held;
@@ -727,7 +733,6 @@ namespace engine::render {
 			Froms[index] = glm::conjugate(turn) * (FoliageVector(looks[index].Eye) - at);
 		}
 
-		// How far the largest plant of each species reaches past its origin.
 		std::array<uint32_t, 64> small{};
 		std::vector<uint32_t> large;
 		std::span<uint32_t> rows(small);
@@ -735,8 +740,34 @@ namespace engine::render {
 			large.resize(field.Species.size());
 			rows = large;
 		}
-		for (size_t kind = 0; kind < field.Species.size(); ++kind)
+		// Of any of its plants at scale one: how far it reaches past its origin, and how far
+		// from an eye it is still drawn.
+		float widest = 0.0f, shownTo = 0.0f;
+		bool casts = false;
+		for (size_t kind = 0; kind < field.Species.size(); ++kind) {
 			rows[kind] = tables.LadderRows.at(field.SpeciesKeys[kind]);
+			const Ladder &ladder = tables.Ladders[rows[kind]];
+			if (ladder.Count == 0) continue;
+			widest = std::max(widest, FoliageReachOf(ladder.Row));
+			shownTo = std::max(shownTo, ladder.Row.Shape.z);
+			casts = casts || ladder.Look.CastShadow;
+		}
+		// No batch of the field passes for an eye its whole box fails for.
+		const glm::vec3 fieldLow = FoliageVector(field.Minimum) - widest * held.LargestScale;
+		const glm::vec3 fieldHigh = FoliageVector(field.Maximum) + widest * held.LargestScale;
+		Seeing.clear();
+		for (size_t index = 0; index < looks.size(); ++index) {
+			const FoliageLook &look = looks[index];
+			if (!look.Used || (look.Casts && !casts)) continue;
+			if (!FoliageBoxSeen(Planes[index], fieldLow, fieldHigh)) continue;
+			float closest = look.Away;
+			if (look.Away <= 0.0f) {
+				closest = FoliageBoxDistance(Froms[index], fieldLow, fieldHigh).first;
+				if (look.Reach > 0.0f && closest > look.Reach) continue;
+			}
+			if (closest * look.Lens < shownTo * held.LargestScale) Seeing.push_back(index);
+		}
+		if (Seeing.empty()) return;
 
 		for (size_t batch = 0; batch < field.Batches.size(); ++batch) {
 			const Run *const run = held.Runs[batch];
@@ -747,8 +778,7 @@ namespace engine::render {
 			const scene::FoliageBatch &source = field.Batches[batch];
 			const FoliageSpeciesRow &row = ladder.Row;
 			const float middle = glm::length(glm::vec3(row.Centre)) * source.LargestScale;
-			const float reach =
-				middle + (row.Centre.w + row.Wind.x + row.Wind.y + row.Wind.w) * source.LargestScale;
+			const float reach = FoliageReachOf(row) * source.LargestScale;
 			const glm::vec3 low = FoliageVector(source.Minimum) - reach;
 			const glm::vec3 high = FoliageVector(source.Maximum) + reach;
 			const auto levelAt = [&](float away) {
@@ -758,9 +788,9 @@ namespace engine::render {
 				return level;
 			};
 			uint32_t slot = ~0u;
-			for (size_t index = 0; index < looks.size(); ++index) {
+			for (const size_t index : Seeing) {
 				const FoliageLook &look = looks[index];
-				if (!look.Used || (look.Casts && !ladder.Look.CastShadow)) continue;
+				if (look.Casts && !ladder.Look.CastShadow) continue;
 				if (!FoliageBoxSeen(Planes[index], low, high)) continue;
 				auto [near, far] = FoliageBoxDistance(
 					Froms[index],
