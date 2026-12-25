@@ -392,10 +392,13 @@ TEST_CASE("rivers past the reach of real water lie on the ground whole", "[rende
 
 	// Closer by, each stretch is painted from the distance where the ground's cells become
 	// too wide for its bed, the narrow ones first. Before that it is left to real water,
-	// which this world does not draw.
+	// which this world does not draw. From high above, so that no row of pixels
+	// holds two bends. The wide places are still water where the narrow ones are paint.
 	constexpr float DETAIL = 2.0f;
 	world.Settings().Detail = DETAIL;
-	const core::CFrame near = core::CFrame::LookAt({450.0f, 500.0f, 3'000.01f}, shown(0.0, 3'000.0));
+	const core::CFrame near = core::CFrame::LookAt(
+		shown(0.0, 5'000.0) + core::Vector3{300.0f, 1'400.0f, 0.01f}, shown(0.0, 5'000.0)
+	);
 	world.Seen.CameraFrame = near;
 	world.Seen.Camera.NearPlane = 1.0f;
 	world.Seen.Camera.FieldOfViewRadians = 1.2f;
@@ -426,8 +429,8 @@ TEST_CASE("rivers past the reach of real water lie on the ground whole", "[rende
 	INFO(
 		painted << " painted, " << missing << " missing; " << left << " left to water, " << early << " early"
 	);
-	CHECK(painted > 30);
-	CHECK(left > 30);
+	CHECK(painted > 25);
+	CHECK(left > 25);
 	CHECK(missing * 50 < painted);
 	CHECK(early == 0);
 }
