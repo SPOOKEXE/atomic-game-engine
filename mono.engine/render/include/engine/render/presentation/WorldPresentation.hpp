@@ -343,7 +343,8 @@ namespace engine::render {
 	//
 	// @param store The world being presented.
 	void CollectInstances(ecs::Store &store);
-	// Rebuilds the draw list using the requested completed-tick time policy.
+	// Rebuilds the draw list using the requested completed-tick time policy. What
+	// is collected beside the rows of `CurrentTick` needs a `scene::PictureAtTick`.
 	void CollectInstances(ecs::Store &store, DrawCollectionTime time);
 
 	// Rebuilds the flat joint palette and assigns each skinned draw row its run.
