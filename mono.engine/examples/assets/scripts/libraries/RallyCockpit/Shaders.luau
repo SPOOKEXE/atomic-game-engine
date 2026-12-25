@@ -146,7 +146,7 @@ vec3 Lit(vec3 p, vec3 n, vec4 seen) {
 	float front = from > 0.98 ? 0.0 : Window(p, n, vec3(-low.x, low.yz), low, HEAD, vec3(-HEAD.x, HEAD.yz));
 	// The sky over the road stands low and far off: it reaches what is near the glass and faces it, and thins out quickly
 	// towards the seats.
-	front *= min(0.42 * exp(-3.2 * p.z), 1.6) * (0.50 + 0.80 * max(dot(n, vec3(0.0, 0.6, -0.8)), 0.0));
+	front *= min(0.68 * exp(-1.9 * p.z), 1.6) * (0.45 + 0.70 * max(dot(n, vec3(0.0, 0.8, -0.6)), 0.0));
 	float left = Window(p, n, vec3(-0.74, 0.94, PILLAR.x), vec3(-0.74, 0.94, 0.42), vec3(-0.62, 1.27, 0.32), vec3(-0.62, 1.27, PILLAR.y));
 	float right = Window(p, n, vec3(0.74, 0.94, PILLAR.x), vec3(0.74, 0.94, 0.42), vec3(0.62, 1.27, 0.32), vec3(0.62, 1.27, PILLAR.y));
 	float rear = Window(p, n, vec3(-0.5, 1.0, 1.75), vec3(0.5, 1.0, 1.75), vec3(0.45, 1.26, 1.3), vec3(-0.45, 1.26, 1.3));
@@ -328,11 +328,13 @@ float Hide(vec3 p) {
 }
 // One letter of the sheet in the box from `at`, `size` wide and high, as ink from 0 to 1. It always reads the sheet, as
 // the card needs the slope of the place in the pixels beside the box too.
+float halo = 0.0; // the light round the display's figures, gathered letter by letter
 float Letter(vec2 uv, vec2 at, vec2 size, float cell, float weight) {
 	vec2 place = (uv - at) / size;
 	float ink = texture(letters, (vec2(mod(cell, 8.0), floor(cell / 8.0)) + clamp(place, 0.02, 0.98)) / 8.0).r;
 	float soft = clamp(fwidth(uv.y) / size.y * 3.5, 0.02, 0.4);
 	vec2 in_ = step(vec2(0.0), place) * step(place, vec2(1.0));
+	halo = max(halo, smoothstep(0.02, weight, ink) * in_.x * in_.y);
 	return smoothstep(weight - soft, weight + soft, ink) * in_.x * in_.y;
 }
 // A whole number of up to three figures, the last one ending at `right`.
@@ -340,8 +342,10 @@ float Number(vec2 uv, vec2 right, float tall, float value) {
 	vec2 size = vec2(tall * 0.45, tall);
 	float ink = 0.0;
 	for (int place = 0; place < 3; place++) {
-		float there = place > 0 && value < 1.0 ? 0.0 : 1.0;
+		// The sheet is read for a place without a figure too, but nothing shines there.
+		float there = place > 0 && value < 1.0 ? 0.0 : 1.0, before = halo;
 		ink = max(ink, there * Letter(uv, right - vec2(size.x * (1.0 + 0.72 * float(place)), 0.0), size, mod(floor(value), 10.0), 0.47));
+		halo = mix(before, halo, there);
 		value = floor(value / 10.0);
 	}
 	return ink;
@@ -363,6 +367,8 @@ vec3 Display(vec2 uv) {
 	const float UNIT[4] = float[4](20.0, 22.0, 38.0, 17.0);
 	for (int k = 0; k < 4; k++) ink = max(ink, 0.62 * Letter(uv, vec2(0.545 + 0.102 * float(k), 0.185), vec2(0.128, 0.215), UNIT[k], 0.45));
 	ink = max(ink, Number(uv, vec2(0.985, 0.425), 0.53, kmh));
+	// The light spreads in the pane, round the figures and a little over all of it, and most round a lit lamp.
+	seen += vec3(0.085, 0.096, 0.115) * halo * halo + vec3(0.012, 0.014, 0.017) + hue * on * 0.10 * smoothstep(0.75, 0.0, length(at * vec2(0.6, 1.0)));
 	return mix(seen, vec3(0.73, 0.765, 0.81), ink) * 0.8;
 }
 // Bright sky comes through the smeared head of the glass and lies on the first hand's breadth of the roof, most over the
@@ -372,6 +378,7 @@ vec3 Haze(vec3 p) {
 	float over = 0.07 + 0.93 * exp(-pow((p.x - 0.12) / 0.24, 2.0));
 	return sky * 0.040 * exp(-off * off / 0.0075) * over * day * gap * smoothstep(0.66, 0.50, abs(p.x));
 }
+const vec3 DISPLAY = vec3(-0.352, 0.907, -0.455);
 struct Cabin { vec3 Colour; float Rough; float Shine; float Metal; };
 
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
@@ -537,11 +544,14 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		c.Colour = mix(c.Colour, vec3(0.017, 0.016, 0.015) * (0.8 + 0.5 * worn), 0.75 * held) + vec3(0.032, 0.030, 0.027) * ragged;
 		c.Rough = mix(c.Rough, 0.27 + 0.10 * dust, held);
 		// The closed hand shuts out the light on both sides of itself.
-		c.Colour *= 1.0 - 0.62 * smoothstep(0.092, 0.050, hand);
+		c.Colour *= 1.0 - 0.72 * smoothstep(0.098, 0.050, hand);
+		// Greasy suede: the bright glass lies along it as one soft line.
+		c.Rough = min(c.Rough, 0.52);
+		c.Shine = 0.085 * (0.75 + 0.5 * dust) * (1.0 - 0.8 * smoothstep(0.098, 0.050, hand));
 	} else if (kind == 8) {
 		// Its edges are rubbed to dull metal. They fade with distance, for a bright line thinner than a pixel breaks up.
 		float bare = smoothstep(0.10, 0.62, wear * (0.35 + 1.3 * dust)) * mix(1.0, 0.55, smoothstep(0.0006, 0.0022, grain));
-		c.Colour = mix(vec3(0.018, 0.0185, 0.0195), vec3(0.27), bare);
+		c.Colour = mix(vec3(0.022, 0.0226, 0.0238), vec3(0.27), bare);
 		c.Metal = 0.6 * bare;
 		c.Rough = mix(0.36 + 0.1 * dust, 0.55, bare);
 		// Years of gloves: the black has gone grey in clouds and is chipped to the metal, and
@@ -554,7 +564,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		c.Rough += 0.16 * smoothstep(0.42, 0.72, cloud);
 		// Fingers in dirty gloves miss their switch: dull smears about as wide as a fingertip, thick here and none there.
 		float smear = smoothstep(0.42, 0.82, Fine(vec3(flat_ * vec2(92.0, 64.0), 1.0))) * smoothstep(0.34, 0.70, Fine(vec3(flat_ * 15.0, 6.0)));
-		c.Colour += vec3(0.034, 0.032, 0.027) * smear * (0.6 + 0.6 * dust);
+		c.Colour += vec3(0.050, 0.047, 0.039) * smear * (0.6 + 0.6 * dust);
 		c.Rough += 0.14 * smear;
 	} else if (kind == 9) {
 		c.Colour = vec3(0.42, 0.42, 0.43) * (0.7 + 0.4 * dust);
@@ -640,10 +650,12 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	} else if (kind == 15) {
 		// The rim runs into the colour below, and strokes finer than the picture grow faint instead of breaking up.
 		float ink = texture(letters, uv).r;
+		// Rubbed off where fingers go: strokes thin out and here and there one is gone.
+		ink -= 0.30 * smoothstep(0.50, 0.78, Fine(rest * 310.0) * 0.45 + Fine(rest * 95.0) * 0.55) * step(0.1, free);
 		float soft = clamp(fwidth(uv.y) * 28.0, 0.02, 0.38);
 		if (ink < 0.60 - soft) discard;
 		vec3 below = free < 0.1 ? vec3(0.24, 0.22, 0.15) : vec3(0.02);
-		c.Colour = mix(below, vec3(free) * (0.6 + 0.6 * dust), smoothstep(0.60 - soft, 0.60 + soft, ink));
+		c.Colour = mix(below, vec3(free) * (0.35 + 0.75 * dust), smoothstep(0.60 - soft, 0.60 + soft, ink));
 		c.Rough = 0.7;
 	} else if (kind == 16) {
 		c.Colour = vec3(0.30, 0.28, 0.20) * (0.75 + 0.45 * Fine(rest * 160.0));
@@ -718,7 +730,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		c.Rough = 0.5;
 	} else if (kind == 25) {
 		c.Colour = vec3(0.034, 0.035, 0.037) * (0.65 + 0.7 * dust) + 0.016 * smoothstep(0.55, 0.75, Fine(rest * 140.0));
-		c.Rough = 0.55;
+		// Each key is greasy where a finger lands and grey round it.
+		float pressed = smoothstep(0.40, 0.75, Fine(rest * 105.0 + 3.0));
+		c.Colour += vec3(0.024, 0.023, 0.019) * pressed;
+		c.Rough = 0.50 + 0.15 * pressed;
 	} else if (kind == 26) {
 		c.Colour = vec3(0.013) * (0.8 + 0.5 * dust);
 		c.Rough = 0.33;
@@ -743,7 +758,17 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		picture = vec3(6.0);
 	} else if (kind == 36) {
 		c = Cabin(vec3(0.010, 0.011, 0.014), 0.12, 0.05, 0.0);
-		picture = Display(uv);
+		// Wiped with a glove a hundred times: grease in bows and dust in the corners, which dims the figures and takes the
+		// light of the windscreen.
+		float grease = Fine(vec3(length(uv - vec2(1.4, 1.9)) * 13.0, uv.x * 2.5, 3.0)) * 0.6 + Fine(vec3(uv * vec2(9.0, 6.0), 8.0)) * 0.4;
+		vec2 rim_ = min(uv, 1.0 - uv) * vec2(1.6, 1.0);
+		float dirty = 0.75 * smoothstep(0.42, 0.72, grease) + 0.8 * smoothstep(0.16, 0.0, min(rim_.x, rim_.y)) * (0.4 + 0.6 * dust) + 0.5 * smoothstep(0.70, 0.88, Fine(vec3(uv * vec2(80.0, 50.0), 5.0)));
+		picture = Display(uv) * (1.0 - 0.20 * min(dirty, 1.0));
+		// The side window stands in the pane as a pale slanted sheen, and the grease in it is lit.
+		float sheen = smoothstep(0.55, 1.25, uv.x * 0.75 + (1.0 - uv.y) * 0.75);
+		picture += sky * sqrt(gap) * (0.026 * min(dirty, 1.0) + 0.050 * sheen * (0.6 + 0.4 * min(dirty, 1.0)));
+		c.Colour += vec3(0.034, 0.034, 0.032) * dirty;
+		c.Rough += 0.16 * dirty;
 	} else if (kind == 33) {
 		c.Colour = vec3(0.022, 0.023, 0.025) * (0.8 + 0.4 * dust);
 		c.Rough = 0.4;
@@ -772,6 +797,11 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	bool outdoors = rest.y < 0.1 && Behind(p) < 0.0;
 	vec3 light = c.Colour * (1.0 - c.Metal) * (outdoors ? sky * (0.42 + 0.40 * n.y) : Lit(p, n, seen));
 	light += fresnel * Mirrored(p, reflect(-v, n), c.Rough, false) * mix(open * open, 1.0, 0.1);
+	// The lit display throws a faint cold light on the hub, the spokes and the hood round it.
+	vec3 lit_ = DISPLAY - p;
+	float far_ = dot(lit_, lit_);
+	if (far_ < 0.09 && kind != 31 && kind != 36 && !outdoors)
+		light += (c.Colour + 0.25 * fresnel) * vec3(0.62, 0.78, 0.90) * 0.0042 * max(dot(n, lit_ / sqrt(far_)), 0.0) * smoothstep(0.0, 0.06, p.z - DISPLAY.z + 0.03) / (far_ + 0.004) * smoothstep(0.09, 0.03, far_);
 	o.Albedo = c.Colour;
 	o.Normal = i.Normal;
 	o.Occlusion = 0.0;
@@ -791,8 +821,8 @@ end
 function Shaders.Install()
 	local sources: { [string]: string } = {
 		RallyCabin = CABIN_VALUES .. LIGHT .. VERTEX .. CABIN,
-		RallyGlove = Worn("stuff.r * mix(vec3(0.262, 0.255, 0.236), vec3(0.082, 0.075, 0.063), stuff.g)", "1.0"),
-		RallySleeve = Worn("mix(stuff.r * vec3(0.118, 0.131, 0.139), vec3(0.020, 0.098, 0.100), stuff.g)", "0.7"),
+		RallyGlove = Worn("stuff.r * mix(vec3(0.325, 0.316, 0.292), vec3(0.096, 0.088, 0.074), stuff.g)", "1.0"),
+		RallySleeve = Worn("mix(stuff.r * vec3(0.172, 0.190, 0.200), vec3(0.026, 0.128, 0.130), stuff.g)", "0.7"),
 	}
 	for name, source in sources do
 		if workspace:FindFirstChild(name) == nil then

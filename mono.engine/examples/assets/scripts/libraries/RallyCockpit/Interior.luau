@@ -311,14 +311,6 @@ local function Cage(builder: Builder.Builder)
 		builder.Material = K.Tube
 		builder:Box(CFrame.new((bend.X - 0.005) * s, bend.Y + 0.004, bend.Z + 0.01) * CFrame.Angles(math.rad(20), 0, 0), V(0.004, 0.06, 0.10), 0.0015, 1)
 	end
-	-- A thin bar close under the lining, from pillar to pillar.
-	local header: Builder.Path = {}
-	for step = 0, 16 do
-		local x = (step / 16 * 2 - 1) * 0.56
-		table.insert(header, Ceiling(x, 0.135) - V(0, 0.011, 0))
-	end
-	builder.Material = K.Tube
-	builder:Tube(header, 0.0085, 10)
 	Tube({ V(-0.655, 0.24, 0.50), V(-0.635, 0.92, 0.50), V(-0.535, 1.300, 0.50), V(0.535, 1.300, 0.50), V(0.635, 0.92, 0.50), V(0.655, 0.24, 0.50) }, 1.05)
 	Tube({ V(-0.63, 0.90, 0.52), V(0.63, 0.90, 0.52) }) -- the harness bar
 	Tube({ V(-0.52, 1.28, 0.52), V(0.62, 0.34, 0.52) })

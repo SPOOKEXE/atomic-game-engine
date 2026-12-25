@@ -252,13 +252,13 @@ local function Head(builder: Builder.Builder)
 		table.insert(hem, Skull(step / 48 * 2 * math.pi, HELMET_FOOT))
 	end
 	builder:Tube(hem, 0.0055, 8, { Side = Vector3.yAxis })
-	-- The pad on top of the chin's rim, and the masked face behind.
+	-- The pad on top of the chin's rim, which runs on into the masked face so that no daylight shows between them.
 	builder.Material = K.Foam
 	builder:Grid(4, 40, function(u, v)
 		local across = (u * 2 - 1) * FACE
 		local _, low = Opening(across)
 		local rim = Skull(across, low)
-		return V(rim.X * (1 - 0.26 * v), rim.Y + 0.004 * math.sin(v * math.pi) - 0.014 * v, rim.Z * (1 - 0.26 * v))
+		return V(rim.X * (1 - 0.50 * v), rim.Y + 0.004 * math.sin(v * math.pi) - 0.014 * v, rim.Z * (1 - 0.50 * v))
 	end, { Flip = true })
 	builder.Open = 0.35
 	builder:Grid(14, 28, function(u, v)
@@ -500,13 +500,13 @@ function Driver.Pose(self: Driver, state: Types.CarState, turn: number, wheel: C
 	frames[Slots.Chest] = chest
 	frames[Slots.Lap] = moved
 
-	local bend = math.clamp(-state.Steer * 0.55 + state.Drift * 0.5, -0.55, 0.55)
+	local bend = math.clamp(-state.Steer * 0.40 + state.Drift * 0.4, -0.40, 0.40)
 	self.Look += (bend - self.Look) * math.min(dt * 5, 1)
 	frames[Slots.Head] = toWorld
-		-- He holds his head to the window's side and well back, and the side window shows past his visor.
-		* CFrame.new(Slots.Neck + V(-0.026, -0.004, 0.026))
+		-- He leans into it with his chin forward: from the seat's camera the helmet then fills the picture's left edge.
+		* CFrame.new(Slots.Neck + V(-0.012, -0.010, -0.054))
 		* CFrame.new(-nod.X * 0.018, jolt.Y * 0.002 - nod.Y * 0.012, -nod.Z * 0.018)
-		* CFrame.Angles(math.rad(-3 + nod.Z * 8 - nod.Y * 4 + jolt.X * 0.9), self.Look, math.rad(-state.Steer * 7 + nod.X * 9 + jolt.Z * 0.8))
+		* CFrame.Angles(math.rad(-3 + nod.Z * 8 - nod.Y * 4 + jolt.X * 0.9), self.Look, math.rad(-state.Steer * 4 + nod.X * 9 + jolt.Z * 0.8))
 
 	local flat = Slots.WheelFrame
 	for index, grip in self.Grips do
