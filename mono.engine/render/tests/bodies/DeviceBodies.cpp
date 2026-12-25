@@ -170,9 +170,17 @@ TEST_CASE("device bodies fall, pile up in their walls and go to sleep", "[render
 		view.Field.FullPrecision = wanted.Full;
 		AskBurst(view, 512, {0.0f, -12.0f, 0.0f}, {1.8f, 3.0f, 1.8f}, 0);
 	}
-	// Most are down after five seconds. The last few can take three times that. Two steps go
-	// in a frame, as at 30 frames a second.
-	RunSteps(device.Render, fields, 450, 2.0f * GPU_BODY_STEP_SECONDS);
+	// Most are down after five seconds. The last few can take three times that, so it ends once
+	// all have come to rest. Two steps go in a frame, as at 30 frames a second.
+	const auto awake = [&](const GpuBodyFieldView &view) {
+		const std::vector<GpuBodyPose> bodies = ReadGpuBodies(device.Render, BODY_WORLD, view.Source);
+		return std::ranges::count_if(bodies, [](const GpuBodyPose &body) { return !body.Asleep; });
+	};
+	for (int second = 0; second < 15; ++second) {
+		RunSteps(device.Render, fields, 30, 2.0f * GPU_BODY_STEP_SECONDS);
+		if (second > 3 && std::ranges::all_of(fields, [&](const auto &view) { return awake(view) <= 5; }))
+			break;
+	}
 	for (size_t field = 0; field < fields.size(); ++field) {
 		const auto &wanted = cases[field];
 		const GpuBodyFieldView &view = fields[field];
@@ -193,6 +201,8 @@ TEST_CASE("device bodies fall, pile up in their walls and go to sleep", "[render
 			moving += body.Velocity.Magnitude() > 0.3f ? 1 : 0;
 			asleep += body.Asleep ? 1 : 0;
 			for (size_t two = one + 1; two < bodies.size(); ++two) {
+				// Cubes further apart than their corners reach share nothing.
+				if ((at - bodies[two].Frame.Position).MagnitudeSquared() > 0.75f) continue;
 				const float overlap =
 					wanted.Shape.Kind == Kind::Box
 						? CubeOverlap(body, bodies[two], 0.25f)

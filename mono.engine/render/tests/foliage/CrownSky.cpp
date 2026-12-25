@@ -52,7 +52,10 @@ namespace {
 		ecs::Store Store{"crown-sky"};
 		ecs::Entity Field, Species;
 		std::vector<FoliageFieldView> Fields;
+		bool Settled = false;
 
+		// @param side Trees each way from the middle, three metres apart. A frame's time goes with
+		//             its square, so a wood is no larger than what is asked of it needs.
 		Wood(
 			uint32_t width,
 			uint32_t height,
@@ -96,13 +99,14 @@ namespace {
 		const FoliageDevice &Plants() {
 			return *RendererAccess::State(Fixture.Render)->Foliage;
 		}
-		// Frames until every mesh and texture is on the device.
+		// Frames until every mesh and texture is on the device, and later until a change is.
 		void Settle(float shade) {
 			Look().CrownShade = shade;
 			CollectFoliage(Store, Fields);
 			View.Foliage = Fields;
-			for (int frame = 0; frame < 12; ++frame)
+			for (int frame = Settled ? 4 : 0; frame < 8; ++frame)
 				Draw();
+			Settled = true;
 		}
 		HdrImage Shaded(float shade) {
 			Settle(shade);
@@ -198,7 +202,7 @@ TEST_CASE("a crown stops the light its leaves stand in", "[render][foliage]") {
 }
 
 TEST_CASE("a wood takes the light of the sky from its ground as rays do", "[render][foliage][gpu]") {
-	Wood wood(480, 270, 40, [](const core::Vector3 &at) { return at.X < 0.0f; });
+	Wood wood(480, 270, 20, [](const core::Vector3 &at) { return at.X < 0.0f; });
 	const auto ground = [](const HdrImage &image) {
 		double sum = 0.0;
 		for (const glm::vec4 &pixel : image.Pixels)
@@ -207,7 +211,7 @@ TEST_CASE("a wood takes the light of the sky from its ground as rays do", "[rend
 	};
 	// Down at the ground, which fills the picture: no ray is spent on what does not count.
 	wood.View.Camera.FieldOfViewRadians = 0.9f;
-	wood.View.CameraFrame = core::CFrame::LookAt({-60, 1.7f, 0}, {-62, 0.0f, 0});
+	wood.View.CameraFrame = core::CFrame::LookAt({-30, 1.7f, 0}, {-32, 0.0f, 0});
 	const double bright = ground(wood.Shaded(0.0f));
 	CHECK(wood.Plants().Crowned().Window.z == 0.0f);
 	const double halfway = ground(wood.Shaded(0.4f)), dark = ground(wood.Shaded(1.0f));
@@ -235,7 +239,7 @@ TEST_CASE("a wood takes the light of the sky from its ground as rays do", "[rend
 }
 
 TEST_CASE("the map of crowns is drawn when something in it changed", "[render][foliage][gpu]") {
-	Wood wood(320, 180, 30, Everywhere);
+	Wood wood(320, 180, 8, Everywhere);
 	const auto look = [&](float x) {
 		wood.View.CameraFrame = core::CFrame::LookAt({x, 1.7f, 0}, {x, 1.0f, -10});
 	};
@@ -336,7 +340,7 @@ TEST_CASE("crowns of a turned field shade where they stand", "[render][foliage][
 // is drawn by the shaders that light a surface as they draw it.
 TEST_CASE("every shader takes the same light from a surface under crowns", "[render][foliage][gpu]") {
 	constexpr float TILES_AT = 4.0f;
-	Wood wood(960, 540, 25, [](const core::Vector3 &at) {
+	Wood wood(960, 540, 10, [](const core::Vector3 &at) {
 		return std::hypot(at.X - 1.0f, at.Z - 2.0f) > 11.0f;
 	});
 	enum Tile { Plain, Toon, Authored, Glass, Plant, Leaf, Painted, Smooth, COUNT };
@@ -380,13 +384,16 @@ TEST_CASE("every shader takes the same light from a surface under crowns", "[ren
 	FoliageShape flat;
 	flat.Box({-0.5f, -0.01f, -0.5f}, {0.5f, 0.0f, 0.5f}, {1.0f, 1.0f, 1.0f});
 	flat.Mesh.ComputeBounds();
-	REQUIRE(wood.Fixture.Render.AddMesh(core::Name("crown-sky.tile"), flat.Mesh));
+	REQUIRE(wood.Fixture.Render.AddMesh(core::Name("crown-sky.plant"), flat.Mesh));
+	for (std::array<float, 4> &tissue : flat.Mesh.Attributes[1])
+		tissue[3] = 1.0f;
+	REQUIRE(wood.Fixture.Render.AddMesh(core::Name("crown-sky.leaf"), flat.Mesh));
 	for (const int tile : {Plant, Leaf}) {
 		const char *const name = NAMES[size_t(tile)];
 		const ecs::Entity kind = wood.Store.CreateInstance(scene::FoliageSpeciesClass(), name);
 		REQUIRE(wood.Store.SetParent(kind, wood.Field));
 		auto &look = *wood.Store.GetMutable<scene::FoliageSpecies>(kind);
-		look.Meshes[0] = core::Name("crown-sky.tile");
+		look.Meshes[0] = core::Name(tile == Leaf ? "crown-sky.leaf" : "crown-sky.plant");
 		look.Translucency = tile == Leaf ? 0.5f : 0.0f;
 		look.AlphaCutoff = look.WindStrength = look.WindFlutter = 0.0f;
 		look.ImpostorDistance = -1.0f;

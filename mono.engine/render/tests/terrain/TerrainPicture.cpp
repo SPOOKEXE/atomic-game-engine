@@ -133,6 +133,7 @@ namespace {
 TEST_CASE(
 	"smooth ground is closed to the horizon, also while it streams and is dug", "[render][terrain][gpu]"
 ) {
+	const Workers workers;
 	GroundWorld world(640, 360);
 	world.Recipe().Generator = core::Name("terrain_picture.Rough");
 	world.Recipe().Enabled = true;
@@ -274,6 +275,7 @@ TEST_CASE("layers lie by slope, height, distance and paint, near by and far off"
 }
 
 TEST_CASE("a layer near water keeps to the bed and the banks of a river", "[render][terrain][gpu]") {
+	const Workers workers;
 	constexpr int WIDE = 640, HIGH = 360;
 	// The edge wanders in waves of 16 and 64 metres, so the picture has to be wider than one.
 	constexpr float NEAR = 3.0f, UP = 160.0f, FIELD = 0.6f;
@@ -473,6 +475,7 @@ TEST_CASE("rivers past the reach of real water lie on the ground whole", "[rende
 }
 
 TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is", "[render][terrain][gpu]") {
+	const Workers workers;
 	GroundWorld world(640, 360);
 	const auto box = [&](std::array<double, 3> centre, core::Vector3 half) {
 		REQUIRE(
@@ -1093,6 +1096,7 @@ TEST_CASE("ground sixty kilometres off is ground, not sky", "[render][terrain][g
 }
 
 TEST_CASE("a hill kilometres off casts its shadow on the ground", "[render][terrain][gpu]") {
+	const Workers workers;
 	GroundWorld world(640, 360);
 	world.Recipe().Generator = core::Name("Flat");
 	world.Recipe().Enabled = true;

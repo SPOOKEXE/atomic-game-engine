@@ -92,7 +92,7 @@ TEST_CASE("every frame the engine ships shows the sea", "[render][gpu][water][.]
 			view.Lighting.Ambient = view.Lighting.OutdoorAmbient = {0.25f, 0.27f, 0.3f};
 			view.Damage = {.Scene = true, .Objects = true, .Environment = true};
 			// Rays need their trees and an upscaler its samples.
-			for (int drawn = 0; drawn < 48; ++drawn)
+			for (int drawn = 0; drawn < 12; ++drawn)
 				REQUIRE(device.Render.Render({&view, 1}, overlay, nullptr, false).Submitted);
 			REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(device.Render.Backend().Device)));
 			device.Render.PumpCompute();

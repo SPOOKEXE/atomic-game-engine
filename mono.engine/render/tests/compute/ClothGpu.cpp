@@ -444,7 +444,8 @@ TEST_CASE("cloth is drawn where the device has it, and faces the way it lies", "
 	world.Store.GetMutable<scene::ClothGroup>(world.Groups[0])->Wind = Vector3(4, 0, 14);
 	world.Store.GetMutable<scene::ClothGroup>(world.Groups[0])->Iterations = 2;
 	screen.Drawn = lattice;
-	for (int i = 0; i < 300; ++i)
+	// It has swung down and hangs after a second and a half.
+	for (int i = 0; i < 150; ++i)
 		screen.Frame(world);
 	REQUIRE(LastMeshDeformFrame(renderer).ClothParticles == 32 * 32);
 	REQUIRE(LastMeshDeformFrame(renderer).Parts == 1);

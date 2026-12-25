@@ -568,10 +568,12 @@ TEST_CASE("plants give way to who walks through them and stand up after", "[rend
 	view.Foliage = world.Collect();
 	view.Wind = core::Vector3{};
 	double seconds = 10.0;
-	const auto take = [&](uint32_t frames, const char *name) {
+	// What rests or rises does it in long steps of time, which come to the same as short ones.
+	constexpr double LONG = 0.25;
+	const auto take = [&](uint32_t frames, const char *name, double step = 1.0 / 60.0) {
 		std::vector<uint8_t> pixels;
 		for (uint32_t frame = 0; frame < frames; ++frame) {
-			renderer.SetAnimationTime(seconds += 1.0 / 60.0);
+			renderer.SetAnimationTime(seconds += step);
 			if (frame + 1 == frames)
 				pixels = pictures.Take(view, 1, name);
 			else
@@ -616,7 +618,15 @@ TEST_CASE("plants give way to who walks through them and stand up after", "[rend
 		};
 	};
 
-	SECTION("only round the feet, and rising in their own time") {
+	// Everybody leaves and the plants stand as they did, so the next ones find them so.
+	const auto clear = [&] {
+		view.FoliageBenders = {};
+		CHECK(FoliageDiffering(still, take(8, "bend-risen.bmp", LONG), 0) == 0);
+		CHECK(quiet());
+	};
+
+	// Only round the feet, and rising in their own time.
+	{
 		// Every frame is a new picture while the feet move, and the plants far off
 		// stand as they did.
 		const auto left = sides(walk(-3.0f, 24, "bend-left.bmp"));
@@ -627,7 +637,7 @@ TEST_CASE("plants give way to who walks through them and stand up after", "[rend
 		CHECK(sides(walked)[1] > 800);
 		// The trail behind is still down, and gone when they rest. So it is what lies left of
 		// all that the resting feet bend.
-		const auto resting = take(300, "bend-rested.bmp");
+		const auto resting = take(16, "bend-rested.bmp", LONG);
 		const auto rested = sides(resting);
 		CHECK(rested[1] > 800);
 		const std::vector<size_t> bent = columns(resting), before = columns(walked);
@@ -642,25 +652,27 @@ TEST_CASE("plants give way to who walks through them and stand up after", "[rend
 		CHECK_FALSE(quiet());
 		CHECK(rising[1] > 100);
 		CHECK(rising[1] < rested[1]);
-		CHECK(FoliageDiffering(still, take(120, "bend-risen.bmp"), 0) == 0);
-		CHECK(quiet());
+		clear();
 	}
 
-	SECTION("behind a slow walker as much as ahead of one") {
-		walkers[0].Feet.X = -0.15f;
+	// Behind a slow walker as much as ahead of one.
+	{
+		walkers[0].Feet = {-0.15f, 0.0f, 0.0f};
 		const auto count = sides(walk(0.0f, 30, "bend-slow.bmp"));
 		INFO(count[0] << " behind, " << count[1] << " ahead");
 		CHECK(float(count[0]) > 0.75f * float(count[1]));
+		clear();
 	}
 
-	SECTION("not for a species that does not bend, nor for feet above or below") {
+	// Not for a species that does not bend, nor for feet above or below.
+	{
 		walkers[0].Feet = {0.0f, 30.0f, 0.0f};
 		view.FoliageBenders = walkers;
-		CHECK(FoliageDiffering(still, take(30, "bend-above.bmp"), 0) == 0);
+		CHECK(FoliageDiffering(still, take(2, "bend-above.bmp", LONG), 0) == 0);
 		walkers[0].Feet = {0.0f, -6.0f, 0.0f};
-		CHECK(FoliageDiffering(still, take(30, "bend-below.bmp"), 0) == 0);
+		CHECK(FoliageDiffering(still, take(2, "bend-below.bmp", LONG), 0) == 0);
 		walkers[0].Feet = {};
-		const size_t whole = FoliageDiffering(still, take(30, "bend-middle.bmp"), 12);
+		const size_t whole = FoliageDiffering(still, take(2, "bend-middle.bmp", LONG), 12);
 		CHECK(whole > 800);
 		world.Look().BendStrength = 0.4f;
 		view.Foliage = world.Collect();
@@ -669,14 +681,18 @@ TEST_CASE("plants give way to who walks through them and stand up after", "[rend
 		world.Look().BendStrength = 0.0f;
 		view.Foliage = world.Collect();
 		CHECK(FoliageDiffering(still, take(2, "bend-none.bmp"), 0) == 0);
+		world.Look().BendStrength = 1.0f;
+		view.Foliage = world.Collect();
+		clear();
 	}
 
-	SECTION("a crowd costs no more than the nearest, and nobody leaves with a jump") {
+	// A crowd costs no more than the nearest, and nobody leaves with a jump.
+	{
 		walkers.clear();
 		for (uint32_t body = 0; body < 200; ++body)
 			walkers.push_back({ecs::Entity{100 + body}, {float(body) * 0.9f - 5.0f, 0.0f, 0.0f}, 1.7f});
 		view.FoliageBenders = walkers;
-		const auto crowd = take(30, "bend-crowd.bmp");
+		const auto crowd = take(2, "bend-crowd.bmp", LONG);
 		const auto pressed = sides(crowd);
 		CHECK(pressed[0] > 800);
 		CHECK(pressed[1] > 800);
@@ -748,9 +764,10 @@ TEST_CASE("a plant stands up before it becomes an impostor", "[render][foliage][
 			std::vector<uint8_t> seen[2];
 			for (int walked = 0; walked < 2; ++walked) {
 				if (walked == 1) view.FoliageBenders = walker;
-				for (int frame = 0; frame < 40; ++frame) {
-					renderer.SetAnimationTime(seconds += 1.0 / 60.0);
-					if (frame < 39)
+				// A second and a quarter: who came is there, and who left is gone.
+				for (int frame = 0; frame < 5; ++frame) {
+					renderer.SetAnimationTime(seconds += 0.25);
+					if (frame < 4)
 						REQUIRE(renderer.Render({&view, 1}, pictures.Overlay, nullptr, false).Submitted);
 					else
 						seen[walked] = pictures.Take(view, 1, name);

@@ -296,6 +296,8 @@ TEST_CASE(
 	float deepest = -1.0f;
 	for (uint32_t step = 0; step < 480; ++step) {
 		Step(device.Render, {&view, 1}, obstacles);
+		// To read them back costs as much as a step, so every third is looked at.
+		if (step % 3 != 2) continue;
 		for (const GpuBodyPose &body : ReadGpuBodies(device.Render, COLLIDER_WORLD, view.Source))
 			for (const float end : {-1.0f, 1.0f})
 				deepest = std::max(

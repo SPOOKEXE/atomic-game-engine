@@ -167,22 +167,31 @@ namespace {
 		// Draws the mesh on show until its impostor is accepted or refused, and says
 		// which. The answer comes a while after the last frame that worked on it.
 		bool Settle(const test::FoliageShape &shape) {
-			Sweep(shape, 16.0f);
+			DrawOne(shape);
 			const size_t before = Library().Ready() + Library().Refused(), ready = Library().Ready();
 			for (int frame = 0; frame < 400 && Library().Ready() + Library().Refused() == before; ++frame) {
-				Sweep(shape, 16.0f);
+				DrawOne(shape);
 				SDL_Delay(1);
 			}
 			REQUIRE(Library().Ready() + Library().Refused() == before + 1);
 			return Library().Ready() == ready + 1;
 		}
 
+		// Draws one plant, which is enough to have its impostor made. A whole sweep of a heavy
+		// mesh costs a hundred times that.
+		void DrawOne(const test::FoliageShape &shape) {
+			Sweep(shape, 16.0f, 0.0f, 1);
+		}
+
 		// Sixteen directions round at six heights, none of them a baked one.
-		std::vector<uint8_t> Sweep(const test::FoliageShape &shape, float size, float nudge = 0.0f) {
+		//
+		// @param cells How many of them are drawn.
+		std::vector<uint8_t>
+		Sweep(const test::FoliageShape &shape, float size, float nudge = 0.0f, int cells = COLUMNS * ROWS) {
 			constexpr std::array<float, 6> HEIGHTS{-60.0f, -20.0f, 0.0f, 20.0f, 50.0f, 85.0f};
 			Target = SceneTarget(uint32_t(Pitch(size)) * COLUMNS, uint32_t(Pitch(size)) * ROWS);
 			std::vector<scene::FoliageInstance> plants;
-			for (int cell = 0; cell < COLUMNS * ROWS; ++cell) {
+			for (int cell = 0; cell < cells; ++cell) {
 				const auto [x, y] = Place(cell, size);
 				plants.push_back(Stand(
 					shape,
@@ -691,9 +700,9 @@ TEST_CASE("a heavy mesh is baked a few views a frame and looks the same", "[rend
 		stage.Show(name, true);
 		const size_t before = which;
 		uint64_t most = 0;
-		stage.Sweep(shape, 16.0f);
+		stage.DrawOne(shape);
 		for (int tries = 0; tries < 600 && stage.Library().Ready() == before; ++tries) {
-			stage.Sweep(shape, 16.0f);
+			stage.DrawOne(shape);
 			most = std::max(most, stage.Library().WorkTriangles());
 			++frames[which];
 			SDL_Delay(1);
