@@ -197,7 +197,7 @@ local INK: Finish = { Colour = Color3.new(0.012, 0.012, 0.014), Kind = 13, Rough
 local RUST: Finish = { Colour = Color3.new(0.52, 0.062, 0.012), Kind = 13, Roughness = 0.14, Mud = 1 }
 local CUT: Finish = { Colour = Color3.new(0.03, 0.03, 0.031), Kind = 13, Roughness = 0.4, Mud = 1 }
 local LIT: Finish = { Colour = Color3.new(0.95, 0.95, 0.93), Kind = 13, Roughness = 0.3, Mud = 0.3 }
-local METAL: Finish = { Colour = Color3.new(0.52, 0.515, 0.5), Kind = 13, Roughness = 0.35, Mud = 1 }
+local METAL: Finish = { Colour = Color3.new(0.74, 0.73, 0.71), Kind = 13, Roughness = 0.35, Mud = 0.6 }
 local SHADE: Finish = { Colour = Color3.new(0.02, 0.01, 0.008), Kind = 13, Roughness = 0.6, Mud = 0.4 }
 local PALE: Finish = { Colour = Color3.new(0.6, 0.59, 0.56), Kind = 13, Roughness = 0.3, Mud = 0.6 }
 
@@ -293,8 +293,8 @@ function Lettering.Build(parts: Shell.Parts)
 	Pressed("KESTREL", 0.066, -title / 2, 0.766, -0.0075, CUT, LIT, -0.0035, 0.42, 0.12)
 	-- The badges are thin dull metal that stands out of the paint: the shade lies below them. Upright and wide apart, or from
 	-- the chase camera they break up into other letters.
-	Pressed("TARN", 0.033, -0.632, 0.636, 0.004, METAL, SHADE, -0.0025, 0.4, 0)
-	Pressed("R4", 0.036, 0.632 - Lettering.Width("R4", 0.036, 0.4), 0.635, 0.004, METAL, SHADE, -0.0025, 0.4, 0)
+	Pressed("TARN", 0.038, -0.632, 0.634, 0.004, METAL, SHADE, -0.0025, 0.4, 0)
+	Pressed("R4", 0.04, 0.632 - Lettering.Width("R4", 0.04, 0.4), 0.633, 0.004, METAL, SHADE, -0.0025, 0.4, 0)
 	local plate = Lettering.Width("K 27 KEL", 0.07)
 	Lettering.Put(paint, "K 27 KEL", 0.07, function(across, up)
 		return create(across - plate / 2, 0.595 + up, face(0) + 0.007) -- the plate is flat, the tail is not

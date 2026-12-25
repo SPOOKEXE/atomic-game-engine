@@ -134,7 +134,7 @@ end
 -- A wheel's blister: out of the panel in a hollow, over a hard fold, flat, and in under the lip.
 local function Blister(into: Mesher, trim: Mesher, centre: number, high: number, skin: { vector })
 	local bottom = 0.232
-	local fold = Arch(centre, 0.45, high, 2.9, bottom, ARCH_STEPS, 0.036)
+	local fold = Arch(centre, 0.422, high - 0.022, 2.7, bottom, ARCH_STEPS, 0.036)
 	local lip = Arch(centre, Shape.ArchRadius, Shape.ArchRadius, 2, bottom, ARCH_STEPS)
 	local root = Arch(centre, 0.508, high + 0.02, 3, bottom, ARCH_STEPS, 0.02)
 	local out = Shape.ArchWidth
