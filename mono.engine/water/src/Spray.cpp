@@ -1,5 +1,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/terrain/RiverNetwork.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/water/ShoreSurface.hpp>
 #include <engine/water/Spray.hpp>
 
@@ -81,6 +83,17 @@ namespace engine::water {
 				const float away = way.Magnitude();
 				if (away < SPRAY_REACH && (away < ALL_ROUND || way.Dot(eye.Ahead) >= away * eye.CosHalf))
 					nearest = std::min(nearest, away);
+			}
+			return nearest;
+		}
+
+		// How near the nearest eye is along the widest of the three axes, by which the ground
+		// picks its cells.
+		float WidestAxis(std::span<const SprayEye> eyes, const Vector3 &place) {
+			float nearest = std::numeric_limits<float>::infinity();
+			for (const SprayEye &eye : eyes) {
+				const Vector3 way = place - eye.Place;
+				nearest = std::min(nearest, std::max({std::fabs(way.X), std::fabs(way.Y), std::fabs(way.Z)}));
 			}
 			return nearest;
 		}
@@ -198,7 +211,10 @@ namespace engine::water {
 			Seen.push_back({source, vigour * kept / std::max(away, 1.0f)});
 		}
 
-		void TakeFalls(const CompiledWater &water, float amount, std::span<const SprayEye> eyes) {
+		// @param perWidth Metres from the eye for each metre of a fall's width where its water
+		// ends. Infinite for water that never does.
+		void
+		TakeFalls(const CompiledWater &water, float amount, float perWidth, std::span<const SprayEye> eyes) {
 			const std::span<const RiverFall> falls = water.Rivers->RiverFalls();
 			if (falls.empty()) return;
 			for (size_t index = 0; index < eyes.size(); index++) {
@@ -212,8 +228,11 @@ namespace engine::water {
 						const float away = SeenFrom(eyes, place);
 						Asked++;
 						if (std::isinf(away)) continue;
-						const float strength =
-							FallSpray(fall.Watts) * (1.0f - Ease(FADES_FROM, SPRAY_REACH, away));
+						const float ends = std::min(SPRAY_REACH, perWidth * fall.HalfWidth * 2.0f);
+						const float share = FADES_FROM / SPRAY_REACH;
+						const float strength = FallSpray(fall.Watts) *
+											   (1.0f - Ease(FADES_FROM, SPRAY_REACH, away)) *
+											   (1.0f - Ease(ends * share, ends, WidestAxis(eyes, place)));
 						const uint64_t id =
 							IdOf(water.Body, SprayKind::Fall, static_cast<size_t>(&fall - falls.data()));
 						// Two eyes may see one fall.
@@ -386,7 +405,13 @@ namespace engine::water {
 			if (!(amount > 0.0f)) continue;
 			ENGINE_PROFILE_CAT("water.spray", core::ProfileCategory::Render);
 			if (water.Rivers != nullptr)
-				held.TakeFalls(water, std::min(amount, 2.0f), eyes);
+				held.TakeFalls(
+					water,
+					std::min(amount, 2.0f),
+					water.OfGround ? scene::RiverSwitchMetres(scene::SmoothTerrainSettings(store).Detail)
+								   : std::numeric_limits<float>::infinity(),
+					eyes
+				);
 			else
 				held.TakeStrikes(water, std::min(amount, 2.0f), eyes, seconds > 0.0f);
 		}

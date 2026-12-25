@@ -3,6 +3,8 @@
 
 #include "WaterWorld.hpp"
 
+#include <engine/scene/terrain/RiverNetwork.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/water/RiverChannels.hpp>
 #include <engine/water/ShoreSurface.hpp>
@@ -166,6 +168,28 @@ TEST_CASE("a fall sprays by the water it brings down, and calm water costs nothi
 	const water::SprayEye far = Looking({3000.0f, 55.0f, 0.0f}, {1000.0f, 55.0f, 0.0f});
 	spray.Step(world.Store, field, std::span(&far, 1), FRAME);
 	CHECK(spray.Asked() == 0);
+
+	// The water of a stream of the ground ends where the ground paints it, and so does this:
+	// for a fall six metres wide not in sight's reach, for one half a metre wide near by.
+	const float perMetre = scene::RiverSwitchMetres(scene::SmoothTerrainSettings(world.Store).Detail);
+	const water::CompiledWater wide = field.Bodies[0];
+	field.Bodies[0].OfGround = true;
+	const auto strengthAt = [&](float away) {
+		const water::SprayEye eye = Looking({1000.0f + away, 55.0f, 0.0f}, {1000.0f, 55.0f, 0.0f});
+		water::SprayCollector fresh;
+		fresh.Step(world.Store, field, std::span(&eye, 1), FRAME);
+		return fresh.Sources().empty() ? 0.0f : fresh.Sources()[0].Strength;
+	};
+	CHECK(strengthAt(30.0f) == water::FallSpray(fall.Watts));
+	const water::RiverStretch brook{0, 4};
+	field.Bodies[0] = RiverOf(body, Falling(10.0f, {0.5f, 0.6f, 2.0f}), std::span(&brook, 1));
+	field.Bodies[0].RiversZero = {1000.0f, 50.0f, 0.0f};
+	REQUIRE(perMetre * 0.5f < 150.0f);
+	CHECK(strengthAt(perMetre * 0.6f) > 0.0f);
+	field.Bodies[0].OfGround = true;
+	CHECK(strengthAt(perMetre * 0.25f) > 0.0f);
+	CHECK(strengthAt(perMetre * 0.6f) == 0.0f);
+	field.Bodies[0] = wide;
 
 	// Without `Spray` the fall is as good as not there.
 	world.Store.GetMutable<scene::WaterAppearance>(body)->Spray = 0.0f;
