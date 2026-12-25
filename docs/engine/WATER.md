@@ -63,6 +63,8 @@ in which it looks for a shore. Outside of it the sea is as open as before, and n
   ([Stockdon and others, 2006](https://pubs.usgs.gov/publication/70030520)). At a cliff or a wall the water goes up and down
   the face of it.
 - Water washes over a rock that stands a little over the still water, and leaves it dry between two waves.
+- Where a wave runs into steep ground with at least a metre of water in front, it throws spray up and back: once for each
+  wave, and more for a higher one. A beach has none. The shore's map has to show the rock, so it must be two cells wide.
 - A wave leaves things behind that outlast it. Foam drifts with the water and thins out in a few seconds, water runs off
   rocks and down the sand, and wet ground is darker and shines, until it has dried from the top down in about a minute.
   This works on terrain, meshes and parts alike.
@@ -93,6 +95,10 @@ before and after them are. Toward the lip it runs faster and sinks, by half its 
 banks, so the edge follows the bed. It is clear at the lip, whitens as it falls and tears into strands: early where little
 water comes down, late where much does. The foam it beats up floats on for a few metres past the foot. A long slide with
 points on its way down is bent only over its lip and follows its points below that.
+
+Drops and mist stand at the foot of a fall. How much depends on the power the water brings down for each metre of width: how
+deep and fast it is, times how far it falls. A step in a creek has none, a fall of ten metres in a creek 60 cm deep about
+two thirds, and from a megawatt a metre it has all of it.
 
 To dig a bed for it from a script, take the same line: `Spline.new(places, "CatmullRom")` with every `Y` at 0, and the
 height, width and depth straight between two points by the same share. `Water.luau` does. Under a fall that bed lies behind
@@ -159,6 +165,7 @@ The box stands level with the world's axes. A change of its size, cell size or p
 | `Foam`, `ShoreFoamDepth`, `FoamColor` | White water at shores, crests, rapids and round moving parts. `ShoreFoamDepth` is the most metres of water that foam at a shore. Waves wash up it no further than one and a half times their height, and a current no further than it could climb, so a calm pond and the banks of a creek stay clear. |
 | `Refraction`, `Roughness`, `Ripples` | How far the bed bends, how wide the sun's glitter is, and the waves too small to feel. |
 | `WetShore` | Metres above the water line the ground stays dark and wet. |
+| `Spray` | Drops and mist at the foot of falls and where waves strike rock. 1 is the usual, 2 is twice as much and 0 is none. |
 
 A mirrored ray looks for the shore and the boats in the picture already drawn, and for the sky where that has no answer.
 What is off screen is not mirrored. Put the ends of a river inside the lake or sea it runs into, at the same height: its
@@ -218,6 +225,7 @@ An island or a wall gives no shelter. The wind blows as hard behind it, and ther
 | parts that make waves in one simulated body | 64, the largest first. The rest still float. |
 | sources feeding one simulated body | 16 |
 | oceans with `ShoreWaves` in one world | 2 |
+| falls and rocks that throw spray at a time, on one machine | 32, the nearest and strongest first, within 150 m |
 | cells along one side of a shore's box | 512 |
 
 There is one surface over any place, so water does not curl over or stack. Characters do not swim.
