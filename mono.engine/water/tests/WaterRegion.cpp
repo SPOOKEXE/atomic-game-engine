@@ -225,7 +225,7 @@ TEST_CASE("a replica holds what it is sent and a saved region goes on the same",
 		auto *cells = junk.Store.GetMutable<scene::WaterCells>(odd);
 		// One has the finest grid there can be. Its ground takes ten ticks to look for, and
 		// each step of it a third of a second in a build for debugging.
-		cells->CellSize = index == 1 ? -1.0f : index % 2 == 0 ? bad : huge;
+		cells->CellSize = index == 1 ? 0.01f : index % 2 == 0 ? bad : index == 3 ? -1.0f : huge;
 		cells->Roughness = cells->Soak = cells->RainScale = cells->Calming = bad;
 		cells->Headroom = index % 2 == 0 ? huge : bad;
 		if (index > 9) junk.Store.GetMutable<scene::WaterBody>(odd)->Size = {huge, huge, huge};
@@ -248,6 +248,9 @@ TEST_CASE("a replica holds what it is sent and a saved region goes on the same",
 	}
 	CHECK(stepped == water::MAX_WATER_REGIONS);
 	CHECK(most == water::MAX_SHALLOW_CELLS);
+	// No size at all is the size a region has by default.
+	CHECK(water::RegionOf(junk.Store, regions[2])->Grid.CellMetres == scene::WaterCells{}.CellSize);
+	CHECK(water::RegionOf(junk.Store, regions[3])->Grid.CellMetres == scene::WaterCells{}.CellSize);
 	const core::Vector3 at = junk.At(box);
 	CHECK((std::isfinite(at.X) && std::isfinite(at.Y) && std::isfinite(at.Z)));
 }

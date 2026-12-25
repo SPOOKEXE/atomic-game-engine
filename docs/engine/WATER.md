@@ -141,6 +141,8 @@ parts, meshes and terrain that do not move. It pours over dams, piles against wa
 - Ground is found from above, from `Headroom` metres over `Position` down to `Size.Y` under it. A roof or a bridge inside
   that is ground, so keep `Headroom` under it. Ground that changes is looked for again within about a second.
 - `CellSize` is the detail, and 256 cells a side is the most. A larger box gets larger cells.
+  Halving it is four times the cells and up to twice the steps of each. A box of 20 by 12 m and 4 m deep takes some 40 ms
+  of one core a tick at the finest, with cells of 8 cm, and a quarter of one at the usual half a metre.
 - `OpenEdges` lets water run off at the sides of the box. Without it they are walls.
 - `BedRoughness` slows water along the ground, `Calming` calms its eddies, and `Soak` is what wet ground drinks.
 

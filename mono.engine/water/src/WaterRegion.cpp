@@ -116,8 +116,10 @@ namespace engine::water {
 		Fit(WaterRegion &region, const scene::WaterBody &body, const scene::WaterCells &cells, Vector3 at) {
 			const float sizeX = std::clamp(body.Size.X, 0.1f, 1.0e5f);
 			const float sizeZ = std::clamp(body.Size.Z, 0.1f, 1.0e5f);
+			// What is no size would be the finest grid there is, the dearest one to step.
+			const bool isSize = std::isfinite(cells.CellSize) && cells.CellSize > 0.0f;
 			const float cell = std::max(
-				{std::isfinite(cells.CellSize) ? std::min(cells.CellSize, WIDEST_CELL) : 0.5f,
+				{isSize ? std::min(cells.CellSize, WIDEST_CELL) : scene::WaterCells{}.CellSize,
 				 0.05f,
 				 std::max(sizeX, sizeZ) / static_cast<float>(MAX_SHALLOW_CELLS)}
 			);
