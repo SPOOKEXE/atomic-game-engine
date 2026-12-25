@@ -48,7 +48,7 @@ namespace engine::water {
 		// asked in a step, as a wave takes seconds to come in.
 		constexpr size_t MOST_FACES = 48;
 		// Rows of blocks looked through in a step for the strike points of a new map.
-		constexpr int32_t ROWS_A_STEP = 3;
+		constexpr int32_t ROWS_A_STEP = 8;
 		// Metres from the eye from which on spray gets less, to nothing at `SPRAY_REACH`.
 		constexpr float FADES_FROM = 100.0f;
 		constexpr float FADE_SECONDS = 0.5f;

@@ -36,7 +36,7 @@ namespace engine::water {
 		constexpr std::string_view SHORES_COMPONENT = "water.Shores";
 
 		// What one tick does for a shore. While it has no map yet, the sea is wrong and
-		// everybody waits for it, so that may cost a couple of milliseconds.
+		// everybody waits for it, so a look may cost 4 to 8 ms, spread over the workers.
 		struct ShoreBudget {
 			// Cells whose ground is looked for.
 			uint32_t Cells;
@@ -47,10 +47,12 @@ namespace engine::water {
 			// Seconds a map takes to fade in.
 			float Fade;
 		};
-		constexpr ShoreBudget FIRST{2048, 16, 5120, 1.0f};
+		constexpr ShoreBudget FIRST{4096, 16, 5120, 1.0f};
 		// A bake of the widest grid takes three seconds, so that ground which keeps changing
 		// is looked at more seldom than it is baked.
 		constexpr ShoreBudget LATER{512, 4, 2048, 4.0f};
+		// Cells of a look a worker takes at a time, about a quarter of a millisecond over land.
+		constexpr size_t LOOK_GRAIN = 256;
 		// Rows a worker bakes before it lets other work in.
 		constexpr size_t ROWS_AT_ONCE = 512;
 
@@ -370,16 +372,20 @@ namespace engine::water {
 
 			const bool hasTerrain = ground.Height != nullptr || ground.Volume != nullptr;
 			const world::WorldOrigin origin = world::WorldOriginOf(store);
-			for (uint32_t index = 0; index < cells; index++) {
-				float height = hits[index] ? box.Ceiling - hits[index]->Distance : -box.Floor;
-				const world::WorldPoint at = world::WorldPointOf(origin, rays[index].Ray.Origin);
-				scene::TerrainFooting footing;
-				if (hasTerrain && scene::TerrainFootingAt(ground, at.X, at.Z, footing))
-					height = std::max(height, static_cast<float>(footing.Height - at.Y) + box.Ceiling);
-				const float over = std::clamp(height, -box.Floor, box.Ceiling) + box.Floor;
-				shore.Looked[shore.Cursor + index] =
-					static_cast<uint16_t>(std::min(over / scene::WATER_TILE_STEP + 0.5f, 65535.0f));
-			}
+			// Not the thread's own vectors in there: a worker has others by the same names.
+			const auto lift = [&, &found = hits, &asked = rays](size_t begin, size_t end) {
+				for (size_t index = begin; index < end; index++) {
+					float height = found[index] ? box.Ceiling - found[index]->Distance : -box.Floor;
+					const world::WorldPoint at = world::WorldPointOf(origin, asked[index].Ray.Origin);
+					scene::TerrainFooting footing;
+					if (hasTerrain && scene::TerrainFootingAt(ground, at.X, at.Z, footing))
+						height = std::max(height, static_cast<float>(footing.Height - at.Y) + box.Ceiling);
+					const float over = std::clamp(height, -box.Floor, box.Ceiling) + box.Floor;
+					shore.Looked[shore.Cursor + index] =
+						static_cast<uint16_t>(std::min(over / scene::WATER_TILE_STEP + 0.5f, 65535.0f));
+				}
+			};
+			parallel::Jobs::For(cells, LOOK_GRAIN, lift);
 			shore.Cursor += cells;
 		}
 
