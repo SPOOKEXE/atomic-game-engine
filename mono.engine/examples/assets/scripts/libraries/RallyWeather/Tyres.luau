@@ -1,6 +1,6 @@
 --!strict
--- What four tyres do to a wet road: torn veils and drops of water with a little mist behind them, a flat sheet out
--- of each puddle, smoke when they slide, mud, clods and torn grass off the asphalt, and dark tracks where rubber has
+-- What four tyres do to a wet road: a thick soft core of water at each tyre, mist round it and a few drops, a flat sheet
+-- out of each puddle, smoke when they slide, mud, clods and torn grass off the asphalt, and dark tracks where rubber has
 -- pushed the water away.
 
 local Lighting = game:GetService("Lighting")
@@ -29,6 +29,7 @@ type Valve = { Emitter: ParticleEmitter, Most: number }
 
 -- What only the rear tyres throw: the front ones' lies hidden behind the car.
 type Rear = {
+	Core: Valve,
 	Jets: Valve,
 	Smoke: Valve,
 	Mud: Valve,
@@ -242,8 +243,8 @@ local function Puff(parent: Instance): string
 	return image.ContentId
 end
 
--- Water torn to dust, four pictures of it: a soft body all of fine grain that is drawn out the way it flies, and at its rim
--- nothing but grain. Many of them one behind the other make one plume. White, its shape in the alpha.
+-- Water torn to mist, four pictures of it: a soft lumpy body with a faint grain that is drawn out the way it flies. Many of
+-- them one behind the other make one plume; a strong grain would add up to white noise. White, its shape in the alpha.
 local function Dust(parent: Instance): string
 	local side = 160
 	local size = side * 2
@@ -260,19 +261,17 @@ local function Dust(parent: Instance): string
 					local lumps = math.noise(x * 1.7, y * 1.3, seed + 0.3) * 0.9 + math.noise(x * 4.1, y * 2.6, seed + 4.9) * 0.45
 					local body = math.clamp((1 - round) * (0.95 + lumps), 0, 1)
 					local grain = math.clamp(0.5 + math.noise(x * 37, y * 11, seed + 7.1) * 1.1 + math.noise(x * 19, y * 6, seed + 2.2) * 0.5, 0, 1)
-					-- The thinner the body, the more it is single drops.
-					local thin = math.clamp(1.25 - body * 1.1, 0, 1)
-					alpha = body * (0.72 - 0.6 * thin + 1.7 * thin * grain * grain) * math.clamp((1 - round) * 3, 0, 1)
+					alpha = body * (0.35 + 0.65 * body) * (0.6 + 0.6 * grain) * math.clamp((1 - round) * 3, 0, 1)
 				end
 				buffer.writeu8(pixels, ((cell // 2 * side + row) * size + cell % 2 * side + column) * 4 + 3, math.round(255 * math.clamp(alpha, 0, 1)))
 			end
 		end
-		-- Single droplets all through it, each a short stroke along its flight. They make it water and not cotton.
+		-- A few single droplets in it, each a short faint stroke along its flight.
 		local random = Random.new(77 + cell)
-		for _ = 1, 420 do
+		for _ = 1, 45 do
 			local turn, out = random:NextNumber() * 2 * math.pi, 0.92 * random:NextNumber() ^ 0.6
 			local column = math.floor((0.5 + 0.5 * out * math.cos(turn)) * side)
-			local row, strength = math.floor((0.5 + 0.5 * out * math.sin(turn)) * side), random:NextNumber(0.35, 1) * (1 - 0.6 * out * out)
+			local row, strength = math.floor((0.5 + 0.5 * out * math.sin(turn)) * side), random:NextNumber(0.2, 0.5) * (1 - 0.6 * out * out)
 			for step = 0, random:NextInteger(1, 4) do
 				local at = ((cell // 2 * side + math.min(row + step, side - 1)) * size + cell % 2 * side + column) * 4 + 3
 				buffer.writeu8(pixels, at, math.max(buffer.readu8(pixels, at), math.round(255 * strength)))
@@ -427,6 +426,7 @@ function Tyres.new(holder: Instance): Tyres
 		plume.FlipbookMode = Enum.ParticleFlipbookMode.Random
 		plume.Orientation = Enum.ParticleOrientation.VelocityParallel
 		plume.Rotation = NumberRange.new(0)
+		plume.Squash = Fade(0, 0.2, 1, 0.45)
 		plume.Lifetime = if rear then NumberRange.new(0.5, 0.8) else NumberRange.new(0.3, 0.5)
 		-- Spread from the road up to the roof and no higher. Before the pale road mist hardly shows, before the dark wood it
 		-- does: a puff that rises over the horizon would hang there as a cloud without a car.
@@ -444,29 +444,40 @@ function Tyres.new(holder: Instance): Tyres
 		drops.Size = Fade(0, 0.018, 0.3, 0.042, 1, 0.03)
 		drops.Squash = Fade(0, 2.6, 1, 1.8)
 		drops.Color = ColorSequence.new(CORE:Lerp(MIST, 0.4))
-		drops.Transparency = Fade(0, 0.1, 0.6, 0.3, 1, 1)
+		drops.Transparency = Fade(0, 0.55, 0.6, 0.65, 1, 1)
 		drops.Lifetime = NumberRange.new(0.2, 0.6)
 		drops.SpreadAngle = Vector2.new(8, 11)
 		drops.Acceleration = Vector3.new(0, -9.8, 0)
-		drops.MaxParticles = 420
+		drops.MaxParticles = 110
 
 		local splash = Sheet(beside, "Splash")
 		splash.Size = Fade(0, 0.16, 0.3, 0.45, 1, 0.75)
-		splash.Transparency = Fade(0, 0.7, 0.12, 0.3, 0.5, 0.5, 1, 1)
+		splash.Transparency = Fade(0, 0.85, 0.12, 0.65, 0.5, 0.75, 1, 1)
 		splash.Lifetime = NumberRange.new(0.14, 0.36)
 		splash.SpreadAngle = Vector2.new(5, 14)
-		splash.MaxParticles = 50
+		splash.MaxParticles = 22
 
 		local only: Rear? = nil
 		if rear then
 			-- What the tread flings up: sheets that rise behind the tyre, tear and fall.
 			local jets = Sheet(above, "Jets")
 			jets.Size = Fade(0, 0.14, 0.3, 0.46, 1, 0.9)
-			jets.Transparency = Fade(0, 0.5, 0.1, 0, 0.6, 0.2, 1, 1)
+			jets.Transparency = Fade(0, 0.75, 0.1, 0.5, 0.6, 0.6, 1, 1)
 			jets.Lifetime = NumberRange.new(0.24, 0.62)
 			-- No higher than the plume, or they fly before the wood as loose shreds.
 			jets.SpreadAngle = Vector2.new(5, 6)
-			jets.MaxParticles = 110
+			jets.MaxParticles = 45
+
+			-- The thick of it, on the road right behind the tread. It stays under the bumper until the car has left it behind.
+			local core = Thrown(wake, "Core")
+			core.Texture = puff
+			core.Color = ColorSequence.new(CORE:Lerp(MIST, 0.25), CORE:Lerp(MIST, 0.6))
+			core.Size = Fade(0, 0.2, 0.3, 0.42, 1, 0.95)
+			core.Transparency = Fade(0, 0.6, 0.15, 0.28, 0.5, 0.5, 1, 1)
+			core.Lifetime = NumberRange.new(0.16, 0.3)
+			core.SpreadAngle = Vector2.new(2.5, 4)
+			core.Acceleration = Vector3.new(0, -9.8, 0)
+			core.MaxParticles = 26
 
 			-- A tyre that slides on a wet road boils off little: a thin breath, no cloud.
 			local smoke = Emitter(behind, "Smoke")
@@ -501,7 +512,8 @@ function Tyres.new(holder: Instance): Tyres
 			mud.MaxParticles = 130
 
 			only = {
-				Jets = Valve(jets, 175),
+				Core = Valve(core, 75),
+				Jets = Valve(jets, 70),
 				Smoke = Valve(smoke, 20),
 				Mud = Valve(mud, 280),
 				Clods = Valve(Solids(behind, "Clods", Color3.fromRGB(16, 11, 7), 0.024, -0.3), 150),
@@ -515,8 +527,8 @@ function Tyres.new(holder: Instance): Tyres
 			Beside = beside,
 			Wake = wake,
 			Plume = Valve(plume, if rear then 100 else 60),
-			Drops = Valve(drops, 820),
-			Splash = Valve(splash, 110),
+			Drops = Valve(drops, 200),
+			Splash = Valve(splash, 48),
 			Rear = only,
 			Last = nil,
 			Dense = -1,
@@ -537,7 +549,8 @@ function Tyres.new(holder: Instance): Tyres
 	track.Size = Vector3.new(0.2, TRACK_LENGTH, 0.24)
 	track.MaxStamps = MOST_TRACKS
 	track.Lifetime = TRACK_SECONDS
-	track.FadeInTime = 0
+	-- Seconds in which a mark comes in. At once, a hard grey strip would cut through the car's own mirror in the wet road.
+	track.FadeInTime = 0.3
 	track.FadeOutTime = 12
 	track.FadeDistance = 120
 	track.IgnoreTag = "RallyCar"
@@ -696,7 +709,8 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 		if only then
 			local digging = math.clamp(sliding * 1.3 + thrown * 0.5, 0, 1) * math.clamp(math.max(pace, spun) / 9, 0, 1)
 			local dug = if grounded then digging else 0
-			Rate(only.Jets, if hard then 140 * thrown * (0.4 + 0.6 * wet) + 35 * sliding * thrown else 0)
+			Rate(only.Core, if hard then only.Core.Most * thrown * (0.35 + 0.65 * wet) else 0)
+			Rate(only.Jets, if hard then only.Jets.Most * thrown * (0.3 + 0.5 * wet + 0.2 * sliding) else 0)
 			Rate(only.Smoke, if grounded and hard then only.Smoke.Most * math.clamp((sliding - 0.2) / 0.5, 0, 1) else 0)
 			Rate(only.Mud, if hard then 0 elseif grass then only.Mud.Most * dug else 60 * dug)
 			Rate(only.Clods, if grass then only.Clods.Most * dug else 0)
@@ -704,6 +718,8 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 			Rate(only.Stones, if surface == "Gravel" then only.Stones.Most * dug else 0)
 			if hard then
 				only.Jets.Emitter.Speed = NumberRange.new(rise * 0.78, rise * 1.12)
+				local flow = trail.Plume.Emitter.Speed
+				only.Core.Emitter.Speed = NumberRange.new(flow.Min * 0.94, flow.Max * 0.98)
 				if sliding > 0.1 then
 					only.Smoke.Emitter.Speed = NumberRange.new(speed * 0.5, speed * 0.9)
 				end

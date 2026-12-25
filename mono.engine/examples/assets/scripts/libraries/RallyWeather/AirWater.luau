@@ -1,6 +1,7 @@
 --!strict
--- Rain in the air. Where it lands is drawn with the ground, in `HollowHaze`. Seen from the car all drops move one way, along `axis`, so they are drawn as
--- lines on tubes round that axis: straight down when the car stands, out of one point ahead of it at speed.
+-- Rain in the air, and before the open sky the uneven tone of the cloud. Where the rain lands is drawn with the ground, in
+-- `HollowHaze`. Seen from the car all drops move one way, along `axis`, so they are drawn as lines on tubes round that axis:
+-- straight down when the car stands, out of one point ahead of it at speed.
 
 return [[
 #pragma parameter vec3 turn = 0, 0, 0
@@ -26,6 +27,14 @@ vec3 Turned(vec3 v) {
 	return v + w * twice + cross(turn, twice);
 }
 
+// How much a cloud dims the sky that way, 0 to 1: broad waves that bend each other, for noise would cost more than the rain.
+float Cloud(vec3 way) {
+	vec2 at = way.xz / (max(way.y, 0.0) + 0.22);
+	at += vec2(0.7 * sin(at.y * 1.3 + 1.0), 0.6 * sin(at.x * 1.7 + 4.0));
+	float broad = sin(at.x * 1.9 + 0.6 * at.y) * sin(at.y * 1.4 - 0.5 * at.x + 2.0);
+	return clamp(0.5 + 0.4 * broad + 0.2 * sin(at.x * 4.3 + 2.1 * at.y + 2.0 * broad), 0.0, 1.0);
+}
+
 vec4 Pass(PassInput i) {
 	vec3 ahead = vec3(vec2(i.UV.x - 0.5, 0.5 - i.UV.y) * lighting.Target.xy / lighting.View.y, -1.0);
 	float stretch = length(ahead);
@@ -42,7 +51,8 @@ vec4 Pass(PassInput i) {
 	float radius = 0.9;
 	// A drop has only so much light: the longer the line it is smeared to, the fainter.
 	float smear = pow(min(0.08 / streak, 1.0), 0.8);
-	for (int layer = 0; layer < 5; ++layer) {
+	float open_ = smoothstep(0.5, 0.9, i.Depth / lighting.View.z);
+	for (int layer = 0; layer < 4; ++layer) {
 		// Many short lines at some metres tell the eye that it rains; a few long ones at the lens look like scratches.
 		float near = layer < 3 ? 1.0 : 0.0;
 		float far = radius / off;
@@ -54,21 +64,29 @@ vec4 Pass(PassInput i) {
 			float place = (radius * along / off - fallen * (0.9 + 0.2 * own)) / reach + own * 31.0;
 			float cell = floor(place);
 			float chance = Hash(vec3(column, cell, layer + 5.0));
-			if (chance < (0.6 + 0.25 * near) * amount) {
+			float share = (0.6 + 0.25 * near) * amount;
+			if (chance < share) {
+				// No two alike: some long and faint, some short, a few bright.
+				float kind = chance / share, bright = fract(kind * 7.0);
+				float long_ = 0.35 + 1.3 * kind * kind;
 				float metres = 6.2831853 * radius / columns;
 				float lane = 0.2 + 0.6 * Hash(vec3(column, cell, layer + 9.0));
 				float beside = abs(across - column - lane) * metres;
 				float pixel = far / lighting.View.y;
 				float line = clamp(0.0009 / pixel, 0.0, 1.0) * (1.0 - smoothstep(0.35 * pixel, 1.05 * pixel + 0.0004, beside));
-				float run = (place - cell) * reach / streak;
+				float run = (place - cell) * reach / (streak * long_);
 				float length_ = smoothstep(0.0, 0.25, run) * (1.0 - smoothstep(0.75, 1.0, run));
-				cover += line * length_ * (0.45 + 0.5 * own) * smear * smoothstep(0.8, 2.6, far) * exp(-far * 0.012);
+				cover += line * length_ * (0.22 + 0.95 * bright * bright * bright) * smear * smoothstep(0.8, 2.6, far) * exp(-far * 0.012);
 			}
 		}
 		radius *= 1.75;
 	}
-	cover = min(cover, 0.7);
-	if (cover < 0.004) return vec4(0.0);
-	return vec4(SKY * 0.92, cover * 0.8);
+	cover = min(cover, 0.7) * 0.8;
+	// Before the sky a drop is hardly to be told from it.
+	cover *= 1.0 - 0.7 * open_;
+	float shade = open_ > 0.0 ? 0.24 * open_ * Cloud(way) : 0.0;
+	float all_ = 1.0 - (1.0 - cover) * (1.0 - shade);
+	if (all_ < 0.003) return vec4(0.0);
+	return vec4(SKY * 0.92 * cover / all_, all_);
 }
 ]]
