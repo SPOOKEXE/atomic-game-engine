@@ -12,11 +12,13 @@
 #include <engine/scene/materials/MaterialGraphs.hpp>
 #include <engine/scene/materials/MaterialLayers.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 
 #include <algorithm>
 #include <array>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace engine::scene {
 
@@ -542,6 +544,28 @@ void Layer(SurfaceInput i, inout SurfaceOutput o) {
 			for (const auto &[id, surface] : layered->Surfaces)
 				out.push_back(core::Name::FromId(id));
 		SortUnique(out);
+		return out.size();
+	}
+
+	size_t IdleSurfaceShaders(ecs::Store &store, std::vector<core::Name> &out) {
+		if (DemandedSurfaceShaders(store, out) == 0) return 0;
+		std::vector<core::Name> drawn;
+		(void)DemandedPassShaders(store, drawn);
+		drawn.push_back(PostProcessShaderOf(store));
+		std::unordered_set<uint32_t> ids;
+		for (const core::Name &name : drawn)
+			ids.insert(name.Id());
+		// Every drawn row takes its shader from here, once its material is resolved.
+		store.Each<const SurfaceAppearance>([&ids](ecs::Entity, const SurfaceAppearance &row) {
+			if (row.Shader.IsValid()) ids.insert(row.Shader.Id());
+		});
+		store.Each<const ContentEffect>([&ids](ecs::Entity, const ContentEffect &effect) {
+			if (effect.Shader.IsValid()) ids.insert(effect.Shader.Id());
+		});
+		if (const LayeredShaders *layered = store.Resource<LayeredShaders>())
+			for (const auto &[id, surface] : layered->Surfaces)
+				ids.insert(id);
+		std::erase_if(out, [&ids](const core::Name &name) { return ids.contains(name.Id()); });
 		return out.size();
 	}
 

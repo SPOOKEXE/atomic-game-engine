@@ -1221,7 +1221,8 @@ namespace engine::render {
 		core::Name postProcess,
 		core::Name owner,
 		std::span<const core::Name> passes,
-		ShaderEdits edits
+		ShaderEdits edits,
+		std::span<const core::Name> idle
 	) {
 		if (State == nullptr || State->Device == nullptr) return false;
 		const auto before = State->ResourceEpoch;
@@ -1257,14 +1258,19 @@ namespace engine::render {
 				DropLensShader(name, owner);
 		}
 		// An edit goes with the shader it would replace, and a caller that waits begins anew.
-		// So does one whose text became `another` kind, which has pipelines of its own.
+		// So does one whose text became `another` kind, which has pipelines of its own. A
+		// material's first pipelines replace nothing and go with its demand.
 		const auto forget =
 			[&](Impl::ShaderEditTable &table, const auto &drawn, bool ShaderModule::*another) {
 				std::erase_if(table, [&](const auto &entry) {
 					if (static_cast<uint32_t>(entry.first >> 32) != owner.Id()) return false;
 					const auto *module =
 						library.Find(core::Name::FromId(static_cast<uint32_t>(entry.first)), owner);
-					return !behind || !drawn.contains(entry.first) || module == nullptr || module->*another;
+					const bool stays =
+						drawn.contains(entry.first) ||
+						(&table == &State->SurfaceEdits && accepted(module) &&
+						 wanted(materials, core::Name::FromId(static_cast<uint32_t>(entry.first))));
+					return !behind || !stays || module == nullptr || module->*another;
 				});
 			};
 		forget(State->SurfaceEdits, State->ShaderVariants, &ShaderModule::Content);
@@ -1288,9 +1294,17 @@ namespace engine::render {
 				continue;
 			}
 			// A bake is drawn once, with the pipeline it finds.
-			if (behind && held != State->ShaderVariants.end() && module->BakeSpirV.empty()) {
-				State->MakeBehind(*this, State->SurfaceEdits, State->ShaderRefusals[0], name, owner, *module);
-				continue;
+			if (behind && module->BakeSpirV.empty()) {
+				const bool waits = held == State->ShaderVariants.end() && !wanted(idle, name);
+				const bool made = State->SurfaceEdits.contains(key);
+				// Drawn with before it was ready: only what is left is waited for.
+				if (waits && made) State->ShaderTasks->Join();
+				if (!waits || made) {
+					State->MakeBehind(
+						*this, State->SurfaceEdits, State->ShaderRefusals[0], name, owner, *module
+					);
+					continue;
+				}
 			}
 			std::span<const std::vector<uint32_t>> vertex;
 			if (!module->VertexSpirV[0].empty()) vertex = module->VertexSpirV;

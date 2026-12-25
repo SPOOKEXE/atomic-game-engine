@@ -262,6 +262,19 @@ TEST_CASE("a world reports the shaders its materials ask for", "[scene][shaders]
 	// A name a world holds no script for is still demanded: it may be a shader
 	// the engine ships, and only a client-tier library can tell.
 	REQUIRE(ShaderScriptNamed(store, Name("Toon")) == NULL_ENTITY);
+
+	// Nobody has to wait for a shader until something is drawn with it.
+	std::vector<Name> idle;
+	REQUIRE(engine::scene::IdleSurfaceShaders(store, idle) == 2);
+	const Entity part = engine::scene::MakePart(store, {});
+	const Entity worn = store.CreateInstance(MaterialClass(), "Material");
+	store.GetMutable<MaterialRef>(worn)->Shader = Name("Toon");
+	REQUIRE(store.SetParent(worn, part));
+	REQUIRE(ResolveMaterials(store) == 1);
+	REQUIRE(engine::scene::IdleSurfaceShaders(store, idle) == 1);
+	REQUIRE(idle.front() == Name("Unlit"));
+	engine::scene::SetPostProcessShader(store, Name("Unlit"));
+	REQUIRE(engine::scene::IdleSurfaceShaders(store, idle) == 0);
 }
 
 TEST_CASE("a pass that is switched off keeps its shader demanded, up to a bound", "[scene][shaders]") {

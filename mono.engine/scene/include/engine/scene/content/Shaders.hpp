@@ -223,6 +223,12 @@ namespace engine::scene {
 	// ones `ContentEffect` names for content drawn as part rows.
 	size_t DemandedSurfaceShaders(ecs::Store &store, std::vector<core::Name> &out);
 
+	// Those of `DemandedSurfaceShaders` that only a material names: no row, effect, layer
+	// stack, pass or grade is drawn with them yet, so nobody has to wait for them.
+	//
+	// Walks every surface, so it is for a frame that brings a shader and not for each one.
+	size_t IdleSurfaceShaders(ecs::Store &store, std::vector<core::Name> &out);
+
 	// Every shader the materials in this world name, without duplicates.
 	//
 	// A mutable `Store &` for a read, for `ShaderTextOf`'s reason.

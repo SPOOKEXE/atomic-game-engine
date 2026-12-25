@@ -945,7 +945,8 @@ namespace engine::render {
 		//
 		// `edits` says whether the pipelines of a material or a drawn pass that already draws
 		// are waited for, as they are by default. Behind, the last ones draw until every new
-		// one is there, so whoever draws goes on calling.
+		// one is there, so whoever draws goes on calling. `idle` holds the materials that
+		// nothing is drawn with yet: behind, their first pipelines are not waited for either.
 		bool PrepareShaders(
 			const ShaderLibrary &library,
 			std::span<const core::Name> materials,
@@ -953,7 +954,8 @@ namespace engine::render {
 			core::Name postProcess,
 			core::Name owner = {},
 			std::span<const core::Name> passes = {},
-			ShaderEdits edits = {}
+			ShaderEdits edits = {},
+			std::span<const core::Name> idle = {}
 		);
 
 		// Selects this shader in place of the engine tonemap for one content owner.

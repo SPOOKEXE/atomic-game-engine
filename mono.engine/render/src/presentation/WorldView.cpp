@@ -187,8 +187,16 @@ namespace engine::render {
 		(void)scene::DemandedSurfaceShaders(store, materials);
 		scene::DemandedLensShaders(store, lenses);
 		const auto grade = postProcessing ? scene::PostProcessShaderOf(store) : core::Name{};
+		// Asked only while the device lacks one, as it walks every surface.
+		std::vector<core::Name> idle;
+		if (edits == ShaderEdits::Behind && std::ranges::any_of(materials, [&](const core::Name &name) {
+				const auto *module = library.Find(name, owner);
+				return module != nullptr && !module->CodeHash.IsZero() && !module->Content &&
+					   !renderer.HasShader(name, owner);
+			}))
+			(void)scene::IdleSurfaceShaders(store, idle);
 		const bool deviceChanged =
-			renderer.PrepareShaders(library, materials, lenses, grade, owner, passes, edits);
+			renderer.PrepareShaders(library, materials, lenses, grade, owner, passes, edits, idle);
 		if (interface == nullptr) return deviceChanged;
 		gui::DemandedShaders(store, pictures);
 		const bool ownerChanged = interface->SetContentOwner(owner);

@@ -181,12 +181,13 @@ namespace engine::render {
 	// The built-in lens shaders are listed by `scene::BuiltInLensShaderNames`,
 	// beside `ShaderLens`, so scripts can read the list without the renderer.
 
-	// What `ShaderLibrary::Refresh` does about new text of a shader that already draws.
+	// What `ShaderLibrary::Refresh` does about new text of a shader nobody has to wait for.
 	enum class ShaderEdits : uint8_t {
 		// It is compiled when the call returns. For tests, captures and whoever draws one picture.
 		Finish,
 		// A background task compiles it and a later call takes it. Until then the shader stays as it
-		// was, so whoever draws goes on calling. A shader that draws nothing yet is waited for all the same.
+		// was, so whoever draws goes on calling. So does the first text of a shader that only a
+		// material names. One that is drawn with and was never built is waited for all the same.
 		Behind,
 	};
 

@@ -18,6 +18,7 @@
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -255,10 +256,15 @@ namespace {
 			REQUIRE(scene::SetShaderSource(Store, script, code));
 			return script;
 		}
-		ecs::Entity Material(const char *name, const std::string &code) {
+		// A script that a material names, and a surface drawn with it unless `worn` is false.
+		ecs::Entity Material(const char *name, const std::string &code, bool worn = true) {
 			const ecs::Entity used = Store.CreateInstance(scene::MaterialClass(), "Material");
 			Store.GetMutable<scene::MaterialRef>(used)->Shader = core::Name(name);
+			if (worn) Wear(name);
 			return Author(name, code);
+		}
+		void Wear(const char *name) {
+			Store.Set(Store.Create(), scene::SurfaceAppearance{.Shader = core::Name(name)});
 		}
 		// Red for an odd number and green for an even one. The hook gives it every pipeline there is.
 		static std::string Surface(int number) {
@@ -327,7 +333,7 @@ TEST_CASE(
 	const auto tint = [&](int number) {
 		REQUIRE(scene::SetShaderSource(store, world.Tint, EditedWorld::Pass(number)));
 	};
-	// What draws nothing yet is waited for.
+	// What is drawn with and was never built is waited for.
 	CHECK(world.Prepare());
 	REQUIRE(world.Drawn().size() == 16);
 	CHECK(std::ranges::count(world.Drawn(), nullptr) == 0);
@@ -445,6 +451,61 @@ TEST_CASE(
 		CHECK(world.Prepare());
 		CHECK_FALSE(world.Making(world.WallName));
 		parallel::Jobs::Stop();
+	}
+}
+
+TEST_CASE("a material nothing wears has its pipelines made behind", "[render][shader][gpu][reload][.]") {
+	EditedWorld world;
+	CHECK(world.Prepare());
+	FixtureDevice waited;
+	waited.Initialise();
+	const auto has = [&](const std::string &name) {
+		return world.Fixture.Render.HasShader(core::Name(name), OWNER);
+	};
+	// Once without workers, where a task runs in the call after the one that started it.
+	for (const bool workers : {false, true}) {
+		INFO("workers " << workers);
+		if (workers) parallel::Jobs::Start(4);
+		const std::string tail = std::to_string(workers);
+		const int from = workers ? 40 : 20;
+
+		// No call has it at once, and all of it comes in one.
+		const std::string early = "IdleEarly" + tail;
+		(void)world.Material(early.c_str(), EditedWorld::Surface(from), false);
+		CHECK_FALSE(world.Prepare());
+		CHECK_FALSE(has(early));
+		CHECK(world.Until([&] { return has(early); }));
+		CHECK_FALSE(world.Prepare());
+		CHECK(world.State().SurfaceEdits.empty());
+
+		// Worn while its words are made, and worn while its pipelines are: that call has it.
+		const std::string words = "IdleWords" + tail, pipelines = "IdlePipelines" + tail;
+		(void)world.Material(words.c_str(), EditedWorld::Surface(from + 1), false);
+		CHECK_FALSE(world.Prepare());
+		world.Wear(words.c_str());
+		CHECK(world.Prepare());
+		CHECK(has(words));
+		(void)world.Material(pipelines.c_str(), EditedWorld::Surface(from + 2), false);
+		CHECK(world.Until([&] { return !world.State().SurfaceEdits.empty() || has(pipelines); }));
+		world.Wear(pipelines.c_str());
+		(void)world.Prepare();
+		CHECK(has(pipelines));
+
+		// They are the ones that waiting for them leaves.
+		(void)PrepareWorldShaders(world.Store, OWNER, world.Library, waited.Render, nullptr, false);
+		CHECK(Tables(waited.Render) == Tables(world.Fixture.Render));
+
+		// Its material goes while its pipelines are made, and nothing is left of it.
+		const std::string gone = "IdleGone" + tail;
+		const ecs::Entity chosen = world.Store.CreateInstance(scene::MaterialClass(), "Material");
+		world.Store.GetMutable<scene::MaterialRef>(chosen)->Shader = core::Name(gone);
+		(void)world.Author(gone.c_str(), EditedWorld::Surface(from + 3));
+		CHECK(world.Until([&] { return !world.State().SurfaceEdits.empty() || has(gone); }));
+		world.Store.DestroyInstance(chosen);
+		(void)world.Prepare();
+		CHECK(world.State().SurfaceEdits.empty());
+		CHECK_FALSE(has(gone));
+		if (workers) parallel::Jobs::Stop();
 	}
 }
 

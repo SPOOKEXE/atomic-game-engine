@@ -125,6 +125,12 @@ void main() { outColour = vec4(1.0); }
 		REQUIRE(material != NULL_ENTITY);
 		store.GetMutable<MaterialRef>(material)->Shader = Name(shader);
 	}
+	// A surface that is drawn with a shader, as `ResolveMaterials` leaves one.
+	Entity Wear(Store &store, const char *shader) {
+		const Entity row = store.Create();
+		store.Set(row, engine::scene::SurfaceAppearance{.Shader = Name(shader)});
+		return row;
+	}
 
 	// An `ImageLabel` naming `shader` directly, so the world asks for it the
 	// other way `gui::DemandedShaders` covers.
@@ -442,10 +448,11 @@ TEST_CASE("a shader that draws stays as it is while its new text compiles", "[re
 	const Name owner("library.behind");
 	const Entity toon = Author(store, "Toon", coloured(1).c_str());
 	Select(store, "Toon");
+	Wear(store, "Toon");
 	ShaderLibrary library;
 	const auto refresh = [&] { return library.Refresh(store, owner, ShaderEdits::Behind); };
 	const auto shown = [&] { return library.Find(Name("Toon"), owner); };
-	// Nothing draws yet, so this one is waited for.
+	// It is drawn with and was never built, so this one is waited for.
 	REQUIRE(refresh() == 1);
 	const auto first = shown()->SpirV;
 	REQUIRE_FALSE(first.empty());
@@ -484,6 +491,7 @@ TEST_CASE("a shader that draws stays as it is while its new text compiles", "[re
 	// A new shader beside it is waited for. A caller that waits takes an edit at once, on its way or not.
 	Author(store, "Fresh", coloured(2).c_str());
 	Select(store, "Fresh");
+	Wear(store, "Fresh");
 	CHECK(refresh() == 1);
 	REQUIRE(library.Find(Name("Fresh"), owner) != nullptr);
 	CHECK(library.Find(Name("Fresh"), owner)->SpirV == second);
@@ -533,6 +541,70 @@ TEST_CASE("a shader that draws stays as it is while its new text compiles", "[re
 	}
 	engine::parallel::Jobs::Stop();
 }
+
+TEST_CASE("a shader that only a material names is compiled behind", "[render][shaders][reload]") {
+	Store store = Fresh("library.idle");
+	const Name owner("library.idle");
+	ShaderLibrary library;
+	const auto refresh = [&] { return library.Refresh(store, owner, ShaderEdits::Behind); };
+	const auto find = [&](const char *name) { return library.Find(Name(name), owner); };
+	const auto material = [&](const char *name, const char *text) {
+		const Entity script = Author(store, name, text);
+		Select(store, name);
+		return script;
+	};
+
+	// The call that finds it does not compile it, and the next one takes it.
+	material("Early", VALID);
+	CHECK(refresh() == 0);
+	CHECK(find("Early") == nullptr);
+	CHECK(refresh() == 1);
+	REQUIRE(find("Early") != nullptr);
+	CHECK_FALSE(find("Early")->SpirV.empty());
+	CHECK(refresh() == 0);
+
+	// Drawn with while it is on its way: that call has it.
+	material("Sudden", VALID);
+	CHECK(refresh() == 0);
+	Wear(store, "Sudden");
+	CHECK(refresh() == 1);
+	REQUIRE(find("Sudden") != nullptr);
+	CHECK(find("Sudden")->SpirV == find("Early")->SpirV);
+
+	// So has one whose text moved meanwhile, and it is the newer text.
+	const Entity moved = material("Moved", VALID);
+	CHECK(refresh() == 0);
+	REQUIRE(SetShaderSource(store, moved, "#version 450\nvoid main() {}\n"));
+	Wear(store, "Moved");
+	CHECK(refresh() == 1);
+	REQUIRE(find("Moved") != nullptr);
+	CHECK(find("Moved")->SpirV != find("Early")->SpirV);
+	CHECK(find("Moved")->Revision == engine::scene::ShaderTextOf(store, Name("Moved")).Revision);
+
+	// One that does not compile says so once, and one that waits for it all gets it at once.
+	const Entity broken = material("Broken", "#version 450\nnot a shader\n");
+	CHECK(refresh() == 0);
+	CHECK(refresh() == 1);
+	REQUIRE(find("Broken") != nullptr);
+	CHECK_FALSE(find("Broken")->Error.empty());
+	CHECK_FALSE(engine::scene::ShaderErrorOf(store, broken).empty());
+	CHECK(refresh() == 0);
+	material("Captured", VALID);
+	CHECK(refresh() == 0);
+	CHECK(library.Refresh(store, owner) == 1);
+	CHECK(find("Captured") != nullptr);
+
+	// Its material goes while it is made: nothing comes of it.
+	Author(store, "Gone", VALID);
+	const Entity chosen = store.CreateInstance(MaterialClass(), "Material");
+	store.GetMutable<MaterialRef>(chosen)->Shader = Name("Gone");
+	CHECK(refresh() == 0);
+	store.DestroyInstance(chosen);
+	for (int call = 0; call < 3; ++call)
+		CHECK(refresh() == 0);
+	CHECK(find("Gone") == nullptr);
+}
+
 TEST_CASE("a broken script keeps its diagnostic and does not stop the rest", "[render][shaders]") {
 	Store store = Fresh("library.broken");
 	Author(store, "Broken", "#version 450\nvoid main() { this is not glsl }\n");

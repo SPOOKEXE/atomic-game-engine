@@ -179,6 +179,9 @@ namespace engine::render {
 		// caller into the same buffer would have to know not to violate it.
 		std::vector<core::Name> GuiDemanded;
 
+		// Scratch for the shaders nothing is drawn with yet.
+		std::vector<core::Name> Idle;
+
 		// Scripts whose source changed during one `Refresh`, compiled together
 		// after the walk and then applied in demand order.
 		struct PendingCompile {
@@ -193,7 +196,7 @@ namespace engine::render {
 		std::vector<PendingCompile> Pending;
 		std::vector<CompileTask> Tasks;
 
-		// New text of a shader that draws, on its way through a background task. The task
+		// New text of a shader nobody waits for, on its way through a background task. The task
 		// holds on to it and reads nothing of a world, so it may be forgotten at any time.
 		struct EditCompile {
 			PendingCompile Work;
@@ -402,12 +405,30 @@ namespace engine::render {
 			entry = State->Modules.erase(entry);
 		}
 
+		const auto names = [](const std::vector<core::Name> &list, core::Name name) {
+			return std::ranges::find(list, name) != list.end();
+		};
+		// A first text on its way has no module above.
+		std::erase_if(State->Edits, [&](const auto &entry) {
+			return static_cast<uint32_t>(entry.first >> 32) == owner.Id() &&
+				   !names(State->Demanded, core::Name::FromId(static_cast<uint32_t>(entry.first)));
+		});
+
 		const uint64_t moduleStamp = scene::ShaderModuleStamp(store);
 		const ShaderModuleResolver modules = [&store](std::string_view module) -> std::optional<std::string> {
 			scene::ShaderText held = scene::ShaderModuleTextOf(store, core::Name(module));
 			if (!held.Found) return std::nullopt;
 			return std::move(held.Code);
 		};
+		State->Idle.clear();
+		if (edits == ShaderEdits::Behind && std::ranges::any_of(State->Demanded, [&](const core::Name &name) {
+				return !State->Modules.contains(ModuleKey(name, owner));
+			})) {
+			(void)scene::IdleSurfaceShaders(store, State->Idle);
+			std::erase_if(State->Idle, [&](const core::Name &name) {
+				return names(State->GuiDemanded, name);
+			});
+		}
 		for (const core::Name &name : State->Demanded) {
 			const scene::ShaderText text = scene::ShaderTextOf(store, name);
 			const auto found = State->Modules.find(ModuleKey(name, owner));
@@ -456,10 +477,17 @@ namespace engine::render {
 				Impl::PendingCompile pending{name, text, std::move(assembled), codeHash, {}};
 				const bool draws =
 					held && found->second.Error.empty() && found->second.StoreIdentity == text.StoreIdentity;
-				if (edits == ShaderEdits::Finish || !draws)
+				const auto made = State->Edits.find(ModuleKey(name, owner));
+				if (edits == ShaderEdits::Behind && !held && made != State->Edits.end() &&
+					made->second->Work.CodeHash == codeHash && !names(State->Idle, name))
+					// Drawn with before it was ready: only what is left is waited for.
+					State->Behind.Join();
+				else if (edits == ShaderEdits::Finish || !(draws || (!held && names(State->Idle, name)))) {
 					State->Edits.erase(ModuleKey(name, owner));
-				else if (!State->GoesOn(pending, owner))
+					State->Pending.push_back(std::move(pending));
 					continue;
+				}
+				if (!State->GoesOn(pending, owner)) continue;
 				State->Pending.push_back(std::move(pending));
 				continue;
 			}
