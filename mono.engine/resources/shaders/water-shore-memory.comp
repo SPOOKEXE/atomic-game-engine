@@ -7,6 +7,7 @@
 // It is a picture and nothing else. No body floats by it and no other machine has the same.
 
 #include "water-common.glsl"
+#include "water-micro-normal.glsl"
 #include "water-shore-memory.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -58,12 +59,14 @@ const float SOAKS = 0.0006;
 const float DRIES = 55.0, DRIES_DOWN = 0.015;
 
 // Metres a second at which water that climbs a wall starts to turn white, and is all white.
-const float BEATS_FROM = 0.12, BEATS_FULLY = 0.75;
-// Metres a second at which it comes back off the wall.
-const float THROWN_BACK = 0.7;
+const float BEATS_FROM = 0.12, BEATS_FULLY = 0.55;
+// Metres from a wall a strike whitens the water at the most, and metres a second at which
+// the water comes back off the wall.
+const float BEATS_FAR = 6.0, THROWN_BACK = 2.0;
 
 // White water at the foot of a cliff and round a rock: there the water has nowhere to go
-// but up, foams as fast as it rises, and is thrown back.
+// but up, foams as fast as it rises, and is thrown back. No wave strikes a wall evenly, so
+// the white goes far out in one place and hardly at all in the next.
 //
 // @param over The waves there.
 // @param place Metres from the corner of the box.
@@ -73,18 +76,29 @@ vec3 Beaten(WaterShoreSurface over, vec2 place) {
 	ivec2 cells = ivec2(body.Row.Shore.Maps.xy), at = ivec2(place / body.Row.Shore.Box.z);
 	vec2 away = vec2(0.0);
 	float near = 0.0;
-	for (int ring = 0; ring < 2; ring++)
+	for (int ring = 0; ring < 3; ring++) {
+		float metres = BEATS_FAR * (ring == 0 ? 0.2 : ring == 1 ? 0.52 : 0.9);
+		float weight = 1.0 - metres / BEATS_FAR;
 		for (int side = 0; side < 8; side++) {
 			float turn = (float(side) + 0.5 * float(ring)) * 0.7853982;
 			vec2 way = vec2(cos(turn), sin(turn));
-			ivec2 cell = ivec2(round(way * (ring == 0 ? 1.0 : 2.6) / body.Row.Shore.Box.z));
+			ivec2 cell = ivec2(round(way * metres / body.Row.Shore.Box.z));
 			float ground = texelFetch(shoreNow, ivec3(clamp(at + cell, ivec2(0), cells - 1), 0), 0).r;
-			float stands = smoothstep(0.3, 1.1, ground - over.Wave.Offset.y) * (ring == 0 ? 1.0 : 0.5);
+			// Further off only what stands higher is a wall, or a steep beach would be one.
+			float rises = ground - over.Wave.Offset.y - 0.35 * max(metres - 1.0, 0.0);
+			float stands = smoothstep(0.3, 1.1, rises) * weight;
 			away -= way * stands;
 			near = max(near, stands);
 		}
-	return vec3(away / max(length(away), 1e-3) * near,
-		near * smoothstep(BEATS_FROM, BEATS_FULLY, over.Wave.Velocity.y));
+	}
+	if (near <= 0.0) return vec3(0.0);
+	float strikes = smoothstep(BEATS_FROM, BEATS_FULLY, over.Wave.Velocity.y);
+	// Moved with the water, so the next strike is another one.
+	vec4 uneven = RippleNoise(place * 0.4 + over.Wave.Offset.xz * 1.5, 0x42454154u);
+	float torn = RippleNoise(place * 1.3 + uneven.zw, 0x544F524Eu).x;
+	float reaches = strikes * (0.3 + 1.1 * uneven.x + 0.5 * torn);
+	return vec3(away / max(length(away), 1e-3) * near * (0.5 + uneven.y),
+		smoothstep(0.0, 0.7, near - 1.0 + reaches));
 }
 
 // What the pattern of the foam has drifted at `from`, and round it. Water that runs apart
