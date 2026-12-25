@@ -119,10 +119,10 @@ namespace engine::render {
 		frame.Looks[size_t(TerrainEye::Camera)] = {drawn, Prepared.BehaviourMatrices.ViewProjection, true};
 		frame.Looks[size_t(TerrainEye::SunNear)] = {shadowed, Prepared.LightViewProjection, false};
 		frame.Looks[size_t(TerrainEye::SunMiddle)] = {
-			shadowed && Prepared.SunMiddle, Prepared.MiddleLightViewProjection, false
+			shadowed && Prepared.SunMiddle, Prepared.MiddleLightViewProjection, false, true
 		};
 		frame.Looks[size_t(TerrainEye::SunFar)] = {
-			shadowed && Prepared.SunCascade, Prepared.FarLightViewProjection, false
+			shadowed && Prepared.SunCascade, Prepared.FarLightViewProjection, false, true
 		};
 		State->Terrain->Prepare(*State, Live.Command, source, frame);
 	}

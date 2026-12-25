@@ -120,6 +120,9 @@ namespace engine::render {
 		glm::mat4 ViewProjection{1.0f};
 		// Whether the near and far planes cut. A sun map clamps depth instead.
 		bool Ends = true;
+		// Draws every chunk in the shape of the level above, with about a quarter of its
+		// triangles. For a map whose texels are wider than what that moves.
+		bool Above = false;
 	};
 
 	struct TerrainFrame {
@@ -136,6 +139,7 @@ namespace engine::render {
 		uint32_t Chunks = 0;
 		uint32_t Triangles = 0;
 		std::array<uint32_t, size_t(TerrainEye::Count)> Drawn{};
+		std::array<uint32_t, size_t(TerrainEye::Count)> DrawnTriangles{};
 		uint32_t ChunksWaiting = 0;
 		uint64_t Bytes = 0;
 		// Of the arrays its layers' maps are in, and the slices written this frame.
@@ -283,6 +287,8 @@ namespace engine::render {
 			std::vector<SDL_GPUIndexedIndirectDrawCommand> Rows;
 			std::vector<uint32_t> Firsts, Counts;
 			std::vector<glm::mat4> Views;
+			// Which looks draw the level above, see `TerrainLook::Above`.
+			std::vector<uint8_t> Above;
 		};
 
 		bool Load(RendererAccess::Impl &state);
@@ -331,7 +337,9 @@ namespace engine::render {
 			const Cover &cover,
 			std::span<const uint32_t> slices
 		);
-		void BindChunks(SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass, const PassClip &fromEye);
+		void BindChunks(
+			SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass, const PassClip &fromEye, bool above
+		);
 		bool Tried = false, Ready = false;
 		SDL_GPUShader *Vertex = nullptr, *Fragment = nullptr, *ShadowVertex = nullptr,
 					  *ShadowFragment = nullptr, *PictureFragment = nullptr, *Whole = nullptr,

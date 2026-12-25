@@ -215,6 +215,12 @@ pass. Shadows, mirrors, doorways and wormholes draw the same chunks.
 Ground casts the sun's shadow on ground up to 8 km from the camera, or up to `Horizon`
 where that is less.
 
+In a wide world the sun has a map of what is near the camera, one of the land about it
+and one of all of it. The two wide ones draw each chunk in the shape of the next coarser
+size, with about a quarter of the triangles. That is the shape a chunk slides to before
+it is replaced, so chunks still meet without gaps. Each chunk keeps a second, short list
+of triangles for it.
+
 ## Collision
 
 Each viewer and character has colliding chunks round it at full detail, out to the

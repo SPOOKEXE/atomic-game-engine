@@ -159,6 +159,8 @@ namespace engine::render {
 			for (; index < end && sources.size() < GROUND_TASK_PIECES; ++index) {
 				TerrainChunks::Chunk &chunk = *waiting[index];
 				chunk.FirstVertex = ++LastId;
+				// Without the triangles of the level above, which only the sun maps draw.
+				chunk.Surface.Indices.resize(chunk.Indices);
 				sources.push_back({std::exchange(chunk.Surface, {}), chunk.Key.Level});
 			}
 			const auto batch = Work->Scope.Start(

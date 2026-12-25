@@ -14,7 +14,7 @@ layout(set = 1, binding = 0) uniform Terrain {
 	// Of places relative to the eye.
 	mat4 ViewProjection;
 	// x: a level's reach in its own cells. y: the share of it where sliding
-	// starts. z: metres a voxel is wide.
+	// starts. z: metres a voxel is wide. w: 1 to slide all the way, wherever a vertex is.
 	vec4 Morph;
 } terrain;
 
@@ -43,6 +43,7 @@ TerrainVertex LoadTerrainVertex() {
 	float slide = clamp(
 		(max(away.x, max(away.y, away.z)) - reach * terrain.Morph.y) / (reach * (1.0 - terrain.Morph.y)), 0.0, 1.0
 	);
+	slide = max(slide, terrain.Morph.w);
 	TerrainVertex vertex;
 	vertex.Place = mix(here, parent, slide);
 	vertex.Normal = normalize(mix(TerrainNormal(inNormals.xy), TerrainNormal(inNormals.zw), slide));

@@ -281,15 +281,42 @@ namespace engine::render {
 					Made made;
 					made.Recipe = ground->Recipe;
 					made.Surfaces.reserve(wishes.size());
-					for (const Wish &wish : wishes)
-						made.Surfaces.emplace_back(
+					for (const Wish &wish : wishes) {
+						Made::Mesh &mesh = made.Surfaces.emplace_back(
 							wish.Signature, scene::MeshTerrainChunk(field, *heights, wish.Key, wish.Around)
 						);
+						mesh.Indices = uint32_t(mesh.Surface.Indices.size());
+						const std::vector<uint16_t> parents = TerrainParentIndices(mesh.Surface);
+						mesh.Surface.Indices.insert(
+							mesh.Surface.Indices.end(), parents.begin(), parents.end()
+						);
+					}
 					if (edited) made.Heights = std::move(heights);
 					return made;
 				}
 			));
 		}
+	}
+
+	std::vector<uint16_t> TerrainParentIndices(const scene::TerrainChunkSurface &surface) {
+		// The first vertex of each parent, by where that is. Two parents in one place are one.
+		std::unordered_map<uint64_t, uint16_t> firsts;
+		firsts.reserve(surface.Vertices.size() / 2);
+		std::vector<uint16_t> stands(surface.Vertices.size());
+		for (size_t index = 0; index < stands.size(); ++index) {
+			const std::array<int16_t, 3> &parent = surface.Vertices[index].Parent;
+			const uint64_t name = uint64_t(uint16_t(parent[0])) | uint64_t(uint16_t(parent[1])) << 16 |
+								  uint64_t(uint16_t(parent[2])) << 32;
+			stands[index] = firsts.try_emplace(name, uint16_t(index)).first->second;
+		}
+		std::vector<uint16_t> out;
+		out.reserve(surface.Indices.size() / 3);
+		for (size_t at = 0; at < surface.Indices.size(); at += 3) {
+			const uint16_t a = stands[surface.Indices[at]], b = stands[surface.Indices[at + 1]],
+						   c = stands[surface.Indices[at + 2]];
+			if (a != b && b != c && c != a) out.insert(out.end(), {a, b, c});
+		}
+		return out;
 	}
 
 	void TerrainChunks::Collect() {
@@ -302,11 +329,12 @@ namespace engine::render {
 				const Column column{made.Heights->Level, made.Heights->X, made.Heights->Z};
 				Heights.insert_or_assign(column, std::move(made.Heights));
 			}
-			for (auto &[signature, surface] : made.Surfaces) {
+			for (auto &[signature, surface, indices] : made.Surfaces) {
 				Chunk &chunk = Held.at(signature);
 				chunk.Meshed = true;
 				chunk.Vertices = uint32_t(surface.Vertices.size());
-				chunk.Indices = uint32_t(surface.Indices.size());
+				chunk.Indices = indices;
+				chunk.ParentIndices = uint32_t(surface.Indices.size()) - indices;
 				chunk.Surface = std::move(surface);
 				if (chunk.Indices == 0)
 					chunk.Placed = true;

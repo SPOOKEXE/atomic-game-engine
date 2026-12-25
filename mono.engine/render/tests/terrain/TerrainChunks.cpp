@@ -19,6 +19,8 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <set>
+#include <span>
 #include <thread>
 #include <vector>
 
@@ -223,6 +225,51 @@ TEST_CASE("no chunk is taken for another, out to a far horizon", "[render][terra
 	}
 	CHECK(crossed > 500);
 	CHECK(missing == 0);
+}
+
+// A chunk that has slid all the way is the shape its parents make, whichever of its two
+// lists of triangles draws it.
+TEST_CASE("a chunk drawn as the level above has that level's triangles", "[render][terrain]") {
+	scene::TerrainSnapshot ground;
+	ground.VoxelSize = 1.0f;
+	ground.Height = Dunes;
+	ground.VerticalExtent = 40.0f;
+	size_t whole = 0, few = 0;
+	for (uint8_t level = 0; level < 3; ++level)
+		for (int32_t x = -1; x < 2; ++x) {
+			// One neighbour is a level above, whose vertices the chunk borrows.
+			auto around = scene::TerrainSurroundings::Uniform(level);
+			if (x == 1)
+				for (int32_t side = 0; side < 9; ++side)
+					around.At(1, side % 3 - 1, side / 3 - 1) += 1;
+			scene::TerrainChunkKey key;
+			key.Level = level;
+			key.X = x;
+			const scene::TerrainChunkSurface mesh = scene::MeshTerrainChunk(ground.Field(), key, around);
+			using Triangle = std::array<std::array<int16_t, 3>, 3>;
+			const auto shape = [&](std::span<const uint16_t> indices) {
+				std::vector<Triangle> triangles;
+				for (size_t at = 0; at < indices.size(); at += 3) {
+					Triangle one;
+					for (size_t corner = 0; corner < 3; ++corner)
+						one[corner] = mesh.Vertices[indices[at + corner]].Parent;
+					if (one[0] != one[1] && one[1] != one[2] && one[2] != one[0]) triangles.push_back(one);
+				}
+				return triangles;
+			};
+			const std::vector<uint16_t> parents = TerrainParentIndices(mesh);
+			CHECK((shape(parents) == shape(mesh.Indices)));
+			CHECK(shape(parents).size() * 3 == parents.size());
+			std::set<uint16_t> used(parents.begin(), parents.end());
+			std::set<std::array<int16_t, 3>> places;
+			for (const uint16_t vertex : used)
+				places.insert(mesh.Vertices[vertex].Parent);
+			CHECK(used.size() == places.size());
+			whole += mesh.Indices.size(), few += parents.size();
+		}
+	INFO(whole / 3 << " triangles, " << few / 3 << " as the level above");
+	CHECK(whole > 0);
+	CHECK(few * 3 < whole);
 }
 
 // The sums of `terrain-chunk.glsl`, for vertices that two chunks at one border both have.

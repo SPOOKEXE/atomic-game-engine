@@ -48,14 +48,20 @@ namespace engine::render {
 	std::array<float, 4>
 	TerrainChunkRow(const scene::TerrainChunkKey &key, const std::array<double, 3> &anchor);
 
+	// The triangles of a chunk once it has slid to the level above: one vertex stands for
+	// all that share a parent, and what that leaves without a width is left out. Borders
+	// meet, since a neighbour's vertices share the same parents.
+	std::vector<uint16_t> TerrainParentIndices(const scene::TerrainChunkSurface &surface);
+
 	class TerrainChunks {
 	  public:
 		struct Chunk {
 			scene::TerrainChunkKey Key;
-			// Emptied once the device has them.
+			// Emptied once the device has them. `TerrainParentIndices` follow the chunk's own.
 			scene::TerrainChunkSurface Surface;
 			uint32_t Vertices = 0;
 			uint32_t Indices = 0;
+			uint32_t ParentIndices = 0;
 			// Where the device put it.
 			uint32_t FirstVertex = 0;
 			uint32_t FirstIndex = 0;
@@ -145,7 +151,12 @@ namespace engine::render {
 			std::vector<const Chunk *> Drawn;
 		};
 		struct Made {
-			std::vector<std::pair<uint64_t, scene::TerrainChunkSurface>> Surfaces;
+			struct Mesh {
+				uint64_t Signature = 0;
+				scene::TerrainChunkSurface Surface;
+				uint32_t Indices = 0;
+			};
+			std::vector<Mesh> Surfaces;
 			uint64_t Recipe = 0;
 			// Kept for the next edit there. Null where nobody has edited.
 			std::shared_ptr<const scene::TerrainColumn> Heights;

@@ -34,6 +34,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -1113,6 +1114,121 @@ TEST_CASE("a hill kilometres off casts its shadow on the ground", "[render][terr
 	INFO(shadow << " pixels in shadow");
 	CHECK(shadow > 2'000);
 	CHECK(shadow < 20'000);
+}
+
+// The sun's wide maps draw the ground a level coarser than the camera sees it. The true answer is a walk
+// along the height function: a slope whose ray clears the ground by a few texels has no speck of shadow,
+// and where the ray goes that deep under a ridge there is no speck of light.
+TEST_CASE("coarser ground in the sun's wide maps shades as the ground does", "[render][terrain][gpu]") {
+	const Workers workers;
+	constexpr int WIDE = 480, HIGH = 270;
+	GroundWorld world(WIDE, HIGH);
+	world.Recipe().Generator = core::Name("terrain_picture.Rough");
+	world.Recipe().Enabled = true;
+	world.Recipe().VerticalExtent = 1600.0f;
+	world.Settings().Horizon = 8'000.0f;
+	world.Settings().VoxelSize = 4.0f;
+	world.AddLayer("Ground", {.Colour = {0.6f, 0.6f, 0.6f}, .Index = 0});
+	world.Seen.Camera.FarPlane = 12'000.0f;
+	world.Seen.Camera.FieldOfViewRadians = 0.9f;
+	world.Seen.Lighting.Direct = {2.0f, 2.0f, 2.0f};
+	const core::Vector3 toSun = core::Vector3{0.75f, 0.34f, 0.3f}.Unit();
+	world.Seen.Lighting.Direction = toSun * -1.0f;
+	const float up = std::tan(world.Seen.Camera.FieldOfViewRadians * 0.5f);
+	struct Tally {
+		size_t Lit = 0, Specks = 0, Shaded = 0, Leaks = 0;
+	};
+	// Of the middle and of the far map.
+	std::array<Tally, 2> tallies;
+	for (const auto &[name, eye, target] : {
+			 std::tuple{
+				 "terrain-wide-near.bmp",
+				 core::Vector3{0.0f, 100.0f, 0.0f},
+				 core::Vector3{-300.0f, -282.0f, -600.0f}
+			 },
+			 std::tuple{
+				 "terrain-wide-far.bmp",
+				 core::Vector3{0.0f, 1500.0f, 0.0f},
+				 core::Vector3{-1200.0f, -200.0f, -3000.0f}
+			 },
+		 }) {
+		const core::CFrame frame = world.Seen.CameraFrame = core::CFrame::LookAt(eye, target);
+		world.Settle();
+		const std::vector<uint8_t> pixels = world.Take(name);
+		const scene::TerrainField field = world.Ground->Ground.Field();
+		const auto over = [&](const core::Vector3 &at) {
+			return at.Y - field.Ground(field.Context, at.X, at.Z);
+		};
+		const auto rise = [&](const core::Vector3 &at, const core::Vector3 &step) {
+			return over(at + step) - over(at - step);
+		};
+		const BeamUniforms &beams = RendererAccess::State(world.Device.Render)->Beams;
+		REQUIRE(beams.SunCascade.z == 1.0f);
+		for (int y = 1; y < HIGH; y += 2)
+			for (int x = 1; x < WIDE; x += 2) {
+				const core::Vector3 ray = frame.VectorToWorldSpace(
+					core::Vector3{
+						((float(x) + 0.5f) / WIDE * 2.0f - 1.0f) * up * float(WIDE) / HIGH,
+						(1.0f - (float(y) + 0.5f) / HIGH * 2.0f) * up,
+						-1.0f
+					}
+						.Unit()
+				);
+				float away = 0.0f;
+				while (away < 6'000.0f && over(eye + ray * away) > 0.0f)
+					away += 6.0f;
+				if (away >= 6'000.0f) continue;
+				for (float step = 3.0f; step > 0.01f; step *= 0.5f)
+					away += over(eye + ray * away) > 0.0f ? step : -step;
+				const core::Vector3 at = eye + ray * away;
+				const core::Vector3 normal =
+					core::Vector3{rise(at, {3.0f, 0.0f, 0.0f}), 6.0f, rise(at, {0.0f, 0.0f, 3.0f})}.Unit();
+				// What the eye or the sun only grazes is neither.
+				if (normal.Dot(ray) > -0.15f || normal.Dot(toSun) < 0.3f) continue;
+				const glm::vec4 inMiddle = beams.SunMiddle * glm::vec4(at.X, at.Y, at.Z, 1.0f);
+				const bool far = std::max(std::abs(inMiddle.x), std::abs(inMiddle.y)) > 0.8f;
+				const glm::mat4 &light = far ? beams.SunFar : beams.SunMiddle;
+				const float texel =
+					2.0f * beams.SunCascade.y / glm::length(glm::vec3(light[0].x, light[1].x, light[2].x));
+				// By how many texels the ray clears the ground, and how deep it goes under it. A
+				// ridge far off has wide cells, twice as wide in the map as for the camera, and
+				// its crest may be lower by as much.
+				float clear = 1e9f, under = 1e9f;
+				for (float along = texel * 6.0f; along < 3'000.0f; along += std::max(texel, 4.0f)) {
+					const core::Vector3 passed = at + toSun * along;
+					const float cell = std::max((passed - eye).Magnitude() / 48.0f, 8.0f),
+								high = over(passed);
+					clear = std::min(clear, high / texel);
+					under = std::min(under, high / (texel * 3.0f + cell));
+				}
+				const size_t pixel = size_t(y * WIDE + x) * 4;
+				const int bright = std::max({pixels[pixel], pixels[pixel + 1], pixels[pixel + 2]});
+				Tally &tally = tallies[far];
+				if (clear > 3.0f)
+					++tally.Lit, tally.Specks += bright < 160;
+				else if (under < -1.0f)
+					++tally.Shaded, tally.Leaks += bright > 160;
+			}
+		// With about a quarter of the triangles.
+		const TerrainCounts &counts = world.Drawn().Counts();
+		CHECK(counts.DrawnTriangles[size_t(TerrainEye::SunFar)] > counts.Triangles / 8);
+		CHECK(counts.DrawnTriangles[size_t(TerrainEye::SunFar)] < counts.Triangles / 3);
+		CHECK(
+			counts.DrawnTriangles[size_t(TerrainEye::SunMiddle)] <
+			counts.DrawnTriangles[size_t(TerrainEye::SunFar)]
+		);
+	}
+	for (const Tally &tally : tallies) {
+		INFO(
+			(&tally == &tallies[0] ? "middle map: " : "far map: ")
+			<< tally.Lit << " lit with " << tally.Specks << " specks of shadow, " << tally.Shaded
+			<< " shaded with " << tally.Leaks << " specks of light"
+		);
+		CHECK(tally.Lit > 3'000);
+		CHECK(tally.Shaded > 700);
+		CHECK(tally.Specks <= tally.Lit / 500);
+		CHECK(tally.Leaks <= tally.Shaded / 500);
+	}
 }
 
 // The sun's share of a slope is found from the depth that was stored for it. The nearer the near plane,
