@@ -258,9 +258,6 @@ if shot then
 	shot:SetAttribute("Name", "Island Camera")
 	shot:SetAttribute("View", VIEW)
 	shot:SetAttribute("FieldOfView", 70)
-	-- Temporary, until the depth image is finest far off instead of near the eye: with the
-	-- usual 0.1 metres, light and fog on the far mountains come out in steps.
-	shot:SetAttribute("NearPlaneZ", 0.5)
 	shot:SetAttribute("FarPlaneZ", HORIZON * 1.3)
 end
 
