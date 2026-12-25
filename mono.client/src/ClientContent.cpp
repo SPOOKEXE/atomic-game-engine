@@ -394,6 +394,14 @@ namespace client {
 			content.Procedural->EndFrame(*content.Client);
 		}
 
+		content.Collision.Collect([&](const engine::scene::CollisionShapes &baked) {
+			for (const engine::world::WorldId id : worlds) {
+				Universe_->Enter(id, [&baked](engine::ecs::Store &store) {
+					engine::game::MergeCollisionShapes(store, baked);
+				});
+			}
+		});
+
 		size_t kept = 0;
 		for (const engine::delivery::RequestId id : content.Pending) {
 			const engine::delivery::RequestState state = content.Client->StateOf(id);
@@ -529,10 +537,10 @@ namespace client {
 						}
 					}
 
-					// **The collision geometry, baked once here rather than per
-					// world.** A hull and a triangle soup are a function of the
-					// mesh alone, so building them inside the loop below would
-					// be the same quickhull run four times for four worlds.
+					// **The collision geometry, baked once rather than per
+					// world**, on the pool, and given to every world when it is
+					// ready. See `game::ArrivingCollision` for what a collider is
+					// until then.
 					//
 					// **Through `game` rather than inline**, because a headless
 					// server bakes the same two shapes out of the store it
@@ -540,12 +548,9 @@ namespace client {
 					// two would come to disagree about a hull, which reads as a
 					// client and a server disagreeing about where a player is
 					// standing.
-					engine::scene::CollisionShapes arrived;
+					//
 					// Nothing collides with a level of detail.
-					if (engine::assets::IsAuthored(asset->Name)) {
-						ENGINE_PROFILE_CAT("mesh collision", engine::core::ProfileCategory::Assets);
-						engine::game::AddCollisionShapes(arrived, name, mesh);
-					}
+					if (engine::assets::IsAuthored(asset->Name)) content.Collision.Bake(name, mesh);
 
 					const engine::core::Vector3 size = mesh.Maximum - mesh.Minimum;
 
@@ -553,13 +558,11 @@ namespace client {
 					const std::shared_ptr<const engine::scene::MeshSource> readable =
 						engine::script::BuildMeshSource(mesh);
 
-					const auto record = [&name, triangles, &sheets, &skinning, &arrived, size, &readable](
-											engine::ecs::Store &store
-										) {
-						engine::scene::RecordMesh(store, name, triangles, sheets, skinning, size);
-						engine::scene::RecordMeshSource(store, name, readable);
-						engine::game::MergeCollisionShapes(store, arrived);
-					};
+					const auto record =
+						[&name, triangles, &sheets, &skinning, size, &readable](engine::ecs::Store &store) {
+							engine::scene::RecordMesh(store, name, triangles, sheets, skinning, size);
+							engine::scene::RecordMeshSource(store, name, readable);
+						};
 
 					for (const engine::world::WorldId id : worlds) {
 						Universe_->Enter(id, record);

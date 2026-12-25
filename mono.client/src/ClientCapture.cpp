@@ -175,7 +175,9 @@ namespace client {
 				};
 			}
 			const auto pending = [](const std::unique_ptr<ContentSession> &content) {
-				return content ? content->Pending.size() + content->Issued.size() : size_t{0};
+				return content
+						   ? content->Pending.size() + content->Issued.size() + content->Collision.Waiting()
+						   : size_t{0};
 			};
 			frame["pending_content"] =
 				pending(ContentState) + (PortalPrevious ? pending(PortalPrevious->Content) : 0) +

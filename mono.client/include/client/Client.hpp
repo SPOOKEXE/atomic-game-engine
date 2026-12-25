@@ -21,6 +21,7 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/effects/InterfaceParticles.hpp>
+#include <engine/game/CollisionContent.hpp>
 #include <engine/game/Content.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
@@ -1340,6 +1341,8 @@ namespace client {
 			std::unordered_map<uint32_t, std::unique_ptr<CellView>> Cells;
 			bool Requested = false;
 			bool Reported = false;
+			// The collision shapes of the meshes that arrived, while they are baked.
+			engine::game::ArrivingCollision Collision;
 		};
 		std::unique_ptr<ContentSession> ContentState = std::make_unique<ContentSession>();
 		// One intake allowance across active and observed worlds.

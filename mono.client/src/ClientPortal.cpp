@@ -1294,8 +1294,9 @@ namespace client {
 		if (next.Content) {
 			// Content delivery retains deferred work, so a clear pair of queues is
 			// the only point this replica may promote its already scanned far region.
-			evidence.AssetsResident =
-				next.Content->Requested && next.Content->Pending.empty() && next.Content->Issued.empty();
+			// A mesh whose shape is still baked would stand as a box around the traveller.
+			evidence.AssetsResident = next.Content->Requested && next.Content->Pending.empty() &&
+									  next.Content->Issued.empty() && next.Content->Collision.Waiting() == 0;
 			const auto scanned = next.Content->ScannedAtRevision.find(next.World.Index);
 			if (scanned != next.Content->ScannedAtRevision.end()) {
 				evidence.RequiredAssetRevision = scanned->second;
@@ -1306,8 +1307,8 @@ namespace client {
 			if (!sourced || nothingPublished) {
 				// Packaged files need no source, so the world waits until they are read. A
 				// session without a client has not looked at the world yet.
-				const bool reading =
-					!next.Content->Client || !next.Content->Pending.empty() || !next.Content->Issued.empty();
+				const bool reading = !next.Content->Client || !next.Content->Pending.empty() ||
+									 !next.Content->Issued.empty() || next.Content->Collision.Waiting() != 0;
 				// Embedded images must reach owner-scoped residency before adoption;
 				// no external origin is needed to upload their replicated pixels.
 				Universe_->Enter(next.World, [&](ecs::Store &store) {

@@ -26,21 +26,31 @@
 #include <engine/collision/CompoundHull.hpp>
 #include <engine/collision/ConvexHull.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/CollisionContent.hpp>
+#include <engine/physics/BodyMotion.hpp>
+#include <engine/physics/PhysicsWorld.hpp>
+#include <engine/physics/Pipeline.hpp>
 #include <engine/scene/CollisionShapes.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("engine.game.collisioncontent");
@@ -510,6 +520,122 @@ TEST_CASE("merging keeps what a world or table already had, and the newer name w
 		MergeCollisionShapes(session, plain);
 		CHECK(session.FindCompound(crate) == nullptr);
 	}
+}
+
+TEST_CASE("nothing falls through a floor whose shape is still being baked", "[game][collision]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	ecs::Store store("collision.arriving");
+	ecs::Scheduler systems;
+	const ecs::Entity workspace = scene::InstallServices(store);
+	physics::PreparePhysicsWorld(store, 4.0f);
+	physics::RegisterPhysicsSystems(systems);
+
+	// A square dish: its rim is one above its middle plane and its floor `depth` below.
+	const auto dish = [](float depth) {
+		MeshData mesh;
+		mesh.Vertices = {
+			At(-1.0f, 1.0f, -1.0f),
+			At(1.0f, 1.0f, -1.0f),
+			At(1.0f, 1.0f, 1.0f),
+			At(-1.0f, 1.0f, 1.0f),
+			At(-0.5f, -depth, -0.5f),
+			At(0.5f, -depth, -0.5f),
+			At(0.5f, -depth, 0.5f),
+			At(-0.5f, -depth, 0.5f),
+			// Keeps the box of every dish the same.
+			At(-1.0f, -1.0f, -1.0f),
+			At(-1.0f, -1.0f, 1.0f),
+		};
+		mesh.Indices = {4, 6, 5, 4, 7, 6, 0, 5, 1, 0, 4, 5, 1, 6, 2, 1, 5, 6,
+						2, 7, 3, 2, 6, 7, 3, 4, 0, 3, 7, 4, 0, 8, 9, 0, 9, 3};
+		mesh.ComputeBounds();
+		return mesh;
+	};
+	const Name name("rooms/dish.amesh");
+
+	const auto box = [&](const core::Vector3 &at, const core::Vector3 &half) {
+		const ecs::Entity part = store.CreateInstance(scene::PartClass(), "Part");
+		store.SetParent(part, workspace);
+		store.Set(part, scene::Transform{core::CFrame(at)});
+		store.Set(part, scene::Bounds{half});
+		scene::Collider collider = *store.Get<scene::Collider>(part);
+		collider.Extent = half;
+		store.Set(part, collider);
+		return part;
+	};
+	// Four metres from its floor to its rim, about the origin.
+	const ecs::Entity floor = box({}, {20.0f, 2.0f, 20.0f});
+	scene::Visual visual = *store.Get<scene::Visual>(floor);
+	visual.Mesh = name;
+	store.Set(floor, visual);
+	scene::Collider collider = *store.Get<scene::Collider>(floor);
+	collider.Shape = scene::ShapeKind::Mesh;
+	collider.Geometry = name;
+	store.Set(floor, collider);
+
+	const ecs::Entity crate = box({0.0f, 4.0f, 0.0f}, {0.5f, 0.5f, 0.5f});
+	store.Set(crate, *store.Get<scene::RigidBody>(crate));
+	store.Set(crate, scene::Simulated{});
+	store.Set(crate, scene::Motion{});
+
+	// Where the crate's underside ends up, and the lowest it was.
+	const auto settle = [&](float &lowest) {
+		float under = 0.0f;
+		lowest = 100.0f;
+		for (int tick = 0; tick < 240; ++tick) {
+			// None while it sleeps.
+			if (auto *motion = store.GetMutable<scene::Motion>(crate)) motion->Linear.Y -= 9.81f / 60.0f;
+			systems.Tick(store, 1.0f / 60.0f);
+			under = store.Get<scene::Transform>(crate)->Frame.Position.Y - 0.5f;
+			lowest = std::min(lowest, under);
+		}
+		return under;
+	};
+	const auto deliver = [&](game::ArrivingCollision &arriving) {
+		const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		size_t given = 0;
+		while (arriving.Waiting() != 0 && std::chrono::steady_clock::now() < until) {
+			given +=
+				arriving.Collect([&](const CollisionShapes &baked) { MergeCollisionShapes(store, baked); });
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		return given;
+	};
+
+	// The crate lands on the part's box while nothing is known of the mesh.
+	game::ArrivingCollision arriving;
+	arriving.Bake(name, dish(1.0f));
+	CHECK(arriving.Waiting() == 1);
+	float lowest = 0.0f;
+	CHECK(settle(lowest) == Catch::Approx(2.0f).margin(0.05));
+	CHECK(lowest > 1.9f);
+
+	// Then on the floor of the dish.
+	CHECK(deliver(arriving) == 1);
+	CHECK(settle(lowest) == Catch::Approx(-2.0f).margin(0.05));
+	CHECK(lowest > -2.1f);
+
+	// A mesh sent again: the old floor holds until the last of them is ready.
+	arriving.Bake(name, dish(0.75f));
+	arriving.Bake(name, dish(0.5f));
+	arriving.Bake(Name(), dish(0.5f));
+	arriving.Bake(Name("rooms/nothing.amesh"), MeshData{});
+	CHECK(arriving.Waiting() == 2);
+	CHECK(settle(lowest) == Catch::Approx(-2.0f).margin(0.05));
+	REQUIRE(physics::Teleport(store, crate, core::CFrame({0.0f, 3.0f, 0.0f})));
+	CHECK(deliver(arriving) == 2);
+	CHECK(settle(lowest) == Catch::Approx(-1.0f).margin(0.05));
+	CHECK(lowest > -1.1f);
+
+	// The same bake as the one made at once.
+	CollisionShapes atOnce;
+	AddCollisionShapes(atOnce, name, dish(0.5f));
+	const CollisionShapes *held = CollisionShapesOf(store);
+	REQUIRE(held->FindHull(name) != nullptr);
+	CHECK(std::ranges::equal(held->FindHull(name)->Points, atOnce.FindHull(name)->Points));
+	CHECK(std::ranges::equal(held->FindMesh(name)->Vertices, atOnce.FindMesh(name)->Vertices));
+	CHECK(std::ranges::equal(held->FindMesh(name)->Indices, atOnce.FindMesh(name)->Indices));
 }
 
 TEST_CASE("a world gets the built-ins before any content and can still be snapshotted", "[game][collision]") {

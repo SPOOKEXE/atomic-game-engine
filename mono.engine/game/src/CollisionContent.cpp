@@ -17,7 +17,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -227,5 +229,31 @@ namespace engine::game {
 		// In place: a client calls this for each mesh that arrives, and a copy holds every mesh so far.
 		if (!store.HasResource<scene::CollisionShapes>()) store.SetResource(scene::CollisionShapes{});
 		MergeCollisionShapes(*store.ResourceMutable<scene::CollisionShapes>(), shapes);
+	}
+
+	ArrivingCollision::ArrivingCollision()
+		: Scope("content.collision", parallel::TaskLane::Background, core::ProfileCategory::Assets) {}
+
+	void ArrivingCollision::Bake(core::Name name, const assets::MeshData &mesh) {
+		if (!name.IsValid() || mesh.Vertices.empty()) return;
+		Baking.push_back(
+			Scope.Start("mesh collision", [name, points = PositionsOf(mesh), indices = mesh.Indices] {
+				auto baked = std::make_shared<scene::CollisionShapes>();
+				scene::BakeCollisionShapes(*baked, name, points, indices);
+				return std::shared_ptr<const scene::CollisionShapes>(std::move(baked));
+			})
+		);
+	}
+
+	size_t ArrivingCollision::Collect(const std::function<void(const scene::CollisionShapes &)> &give) {
+		if (Baking.empty()) return 0;
+		Scope.Poll();
+		size_t given = 0;
+		for (; !Baking.empty() && Baking.front().Ready(); ++given) {
+			const auto baked = Baking.front().Take();
+			Baking.pop_front();
+			give(*baked);
+		}
+		return given;
 	}
 }

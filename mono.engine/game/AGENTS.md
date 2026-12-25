@@ -42,6 +42,9 @@ read and not by a sweep, because a `&` in a CDATA script is an operator.
   `RecordBuiltinCollisionShapes` on every world it simulates.
 - Bake once into a table, then merge it into each world. The `Plane` has a hull
   with no faces, which is correct.
+- A host that draws bakes what arrives with `ArrivingCollision`, on the pool. Until
+  a shape is there its collider is the part's box, or the shape before it, so a body
+  stands too high and never falls through.
 
 ## Packaged content
 
