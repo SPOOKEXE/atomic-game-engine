@@ -351,6 +351,35 @@ TEST_CASE("a support that disappears leaves the capsule falling", "[physics][cha
 	CHECK(result.Frame.Position.Y < frame.Position.Y);
 }
 
+TEST_CASE("a walk over the lid of a wide cylinder never leaves the ground", "[physics][characters]") {
+	World world;
+	PartDesc desc;
+	desc.Shape = ShapeKind::Cylinder;
+	desc.Size = Vector3{57.2f, 4.4f, 57.2f};
+	desc.Frame = CFrame(Vector3{0.0f, -6.6f, 115.5f});
+	const Entity lid = engine::scene::MakePart(world.Rows, desc);
+	world.Rows.SetParent(lid, engine::scene::WorkspaceOf(world.Rows));
+	world.Index();
+
+	// Lanes a little apart, because the ground was lost at single places only.
+	int lost = 0;
+	for (int lane = 0; lane < 12; ++lane) {
+		CFrame frame = World::Standing(Vector3{0.0f, -4.395f, 142.0f - 0.01f * static_cast<float>(lane)});
+		CharacterMoveParams params;
+		params.GroundEntity = Walk(world, frame, Vector3{}, 5).GroundEntity;
+		REQUIRE(params.GroundEntity == lid);
+		for (int tick = 0; tick < 340; ++tick) {
+			const CharacterMoveResult moved = MoveCharacter(
+				world.Rows, world.Body, world.Capsule, frame, Vector3{0.0f, 0.0f, -9.0f}, TICK, params
+			);
+			lost += moved.Grounded ? 0 : 1;
+			frame = moved.Frame;
+		}
+		CHECK(FeetOf(frame) == Approx(-4.4f).margin(0.02f));
+	}
+	CHECK(lost == 0);
+}
+
 TEST_CASE("the same move twice gives the same bytes", "[physics][characters]") {
 	World world;
 	world.Floor();

@@ -738,6 +738,43 @@ TEST_CASE("the furthest point of a cylinder is on it, looking almost along its a
 	CHECK(highest < 1e-5f);
 }
 
+TEST_CASE("a ball over a wide lid is as far from it as it hangs", "[convexquery]") {
+	// The lid of an ice hall, 57 m wide and off the origin. The walk to the nearest
+	// point ran out at metres over some places of it, so a drop onto it missed.
+	const Vector3 centre{0.0f, -6.6f, 115.5f};
+	const ShapeInstance lid{CFrame{centre}, Vector3{28.6f, 2.2f, 28.6f}, ShapeKind::Cylinder};
+	const float top = centre.Y + 2.2f;
+
+	size_t wrong = 0, missed = 0;
+	float worst = 0.0f;
+	const auto look = [&](const Vector3 &at) {
+		const float gap = at.Y - 1.0f - top;
+		const ConvexSeparation apart = ClosestPoints(Sphere(at, 1.0f), lid);
+		const float off = std::abs((apart.Overlapping ? 0.0f : apart.Distance) - gap);
+		worst = std::max(worst, off);
+		wrong += off > 0.01f ? 1 : 0;
+		missed += SweepConvex(Sphere(at, 1.0f), Vector3{0.0f, -0.6f, 0.0f}, lid).Hit ? 0 : 1;
+	};
+	// Where a visitor of the hall lost the ground.
+	look(Vector3{0.0f, -3.3951075f, 138.99997f});
+	for (const float height : {0.004892f, 0.05f, 0.3f})
+		for (int ring = 0; ring < 280; ++ring)
+			for (int turn = 0; turn < 24; ++turn) {
+				const float reach = 0.1f * static_cast<float>(ring);
+				const float angle = 6.2831853f * static_cast<float>(turn) / 24.0f;
+				look(
+					Vector3{
+						centre.X + std::cos(angle) * reach,
+						top + 1.0f + height,
+						centre.Z + std::sin(angle) * reach
+					}
+				);
+			}
+	INFO("worst " << worst << " m");
+	CHECK(wrong == 0);
+	CHECK(missed == 0);
+}
+
 TEST_CASE("a sweep over a fine mesh stops where the first of all its triangles is", "[convexquery]") {
 	// Rolling ground of small triangles, then a wall, which is what a file lists
 	// last. Each way of sweeping has to answer as every triangle asked alone.

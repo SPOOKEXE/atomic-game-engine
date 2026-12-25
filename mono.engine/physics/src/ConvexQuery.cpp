@@ -351,6 +351,20 @@ namespace engine::physics {
 			core::Vector3 closest = simplex[0].Difference;
 			float weights[4] = {1.0f, 0.0f, 0.0f, 0.0f};
 
+			// **The nearest step is the answer, which need not be the last.** Over a wide
+			// flat face the corners lie tens of metres out, and their rounding promises a
+			// gain at the nearest point already. Three corners in one line then give a
+			// point metres off, and the walk swings between the two until it runs out.
+			struct {
+				std::array<Vertex, 4> Simplex;
+				std::array<float, 4> Weights;
+				core::Vector3 Closest;
+				size_t Count = 0;
+			} nearest;
+			const auto nearer = [&closest, &nearest] {
+				return nearest.Count == 0 || closest.MagnitudeSquared() < nearest.Closest.MagnitudeSquared();
+			};
+
 			for (size_t iteration = 0; iteration < GJK_ITERATIONS; iteration++) {
 				// **The search direction is toward the origin from the closest
 				// point, and the termination test is against that point rather than
@@ -385,6 +399,8 @@ namespace engine::physics {
 					break;
 				}
 
+				if (nearer())
+					nearest = {simplex, {weights[0], weights[1], weights[2], weights[3]}, closest, count};
 				simplex[count++] = next;
 
 				// Reduce to the feature nearest the origin, dropping the vertices
@@ -499,6 +515,13 @@ namespace engine::physics {
 				for (size_t index = 0; index < 4; index++) {
 					weights[index] = index < keptCount ? keptWeights[index] : 0.0f;
 				}
+			}
+
+			if (!nearer()) {
+				simplex = nearest.Simplex;
+				std::copy(nearest.Weights.begin(), nearest.Weights.end(), weights);
+				closest = nearest.Closest;
+				count = nearest.Count;
 			}
 
 			// The two surface points are the same combination of the same simplex
