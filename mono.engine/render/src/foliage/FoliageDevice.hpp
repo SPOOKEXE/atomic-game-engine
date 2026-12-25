@@ -93,6 +93,12 @@ namespace engine::render {
 	};
 
 	struct GeometryMesh;
+
+	// Whether a mesh's leaves are flat: nearly all of its area stores the normals of its own
+	// triangles, so what is seen from behind is lit from behind. A leaf modelled with both
+	// windings over the same corners is not, and neither is a crown with bent normals.
+	bool FoliageLiesFlat(std::span<const assets::MeshVertex> vertices, std::span<const uint32_t> indices);
+
 	// The ball that has the middle and the spread of a mesh's triangles, wood and leaves,
 	// and how fast light fades in it.
 	//
@@ -419,6 +425,8 @@ namespace engine::render {
 			scene::FoliageSpecies Look;
 			// Where the nearest drawn plant is, for texture detail.
 			float Nearest = 0.0f;
+			// Whether every level lies flat, so that no switch between them turns a leaf.
+			bool Flat = false;
 		};
 
 		struct DrawCall {
@@ -510,6 +518,7 @@ namespace engine::render {
 		bool Allocate(uint32_t count, uint32_t &first);
 		void Free(uint32_t first, uint32_t count);
 		glm::vec2 SwayOf(const MeshTable &meshes, const MeshEntry &mesh);
+		bool LiesFlat(const MeshTable &meshes, const MeshEntry &mesh);
 		const FoliageCrown &CrownOf(RendererAccess::Impl &state, const View &view, const Ladder &ladder);
 		uint32_t LadderOf(
 			RendererAccess::Impl &state,
@@ -598,6 +607,8 @@ namespace engine::render {
 		std::unordered_map<uint64_t, Held> Fields;
 		// By mesh revision.
 		std::unordered_map<uint64_t, glm::vec2> Sways;
+		// `FoliageLiesFlat`, by the same.
+		std::unordered_map<uint64_t, bool> Flats;
 		// By mesh and texture revisions.
 		std::unordered_map<uint64_t, FoliageCrown> Crowns;
 		bool Full = false;

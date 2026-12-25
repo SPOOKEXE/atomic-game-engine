@@ -1,5 +1,6 @@
 #include "../RenderFixture.hpp"
 #include "FoliageShapes.hpp"
+#include "GrownSpecies.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "foliage/FoliageDevice.hpp"
@@ -20,6 +21,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <numbers>
 #include <numeric>
 #include <vector>
 
@@ -81,6 +83,22 @@ namespace {
 			count += most > least ? 1 : 0;
 		}
 		return count;
+	}
+
+	// One square leaf that stands at the origin and faces along z, with one winding, or with
+	// both over the same corners.
+	assets::MeshData LoneLeaf(bool both) {
+		assets::MeshData leaf;
+		leaf.Vertices = {
+			{{-0.5f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {}},
+			{{0.5f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {}},
+			{{0.5f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {}},
+			{{-0.5f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {}}
+		};
+		leaf.Indices = {0, 1, 2, 0, 2, 3};
+		if (both) leaf.Indices.insert(leaf.Indices.end(), {0, 2, 1, 0, 3, 2});
+		leaf.ComputeBounds();
+		return leaf;
 	}
 
 	// A world with one field and its species, seen through the collector.
@@ -280,6 +298,96 @@ TEST_CASE("plants are drawn, shaded and shadowed as parts are", "[render][foliag
 		view.Foliage = world.Collect();
 		view.CameraFrame = core::CFrame::LookAt({0.0f, 5.0f, 9.0f}, {0.0f, 5.0f, 30.0f});
 		(void)pictures.Take(view, 2, "behind.bmp");
+	}
+}
+
+TEST_CASE(
+	"no species the engine grows lies flat, and a leaf with its own normals does", "[render][foliage]"
+) {
+	const assets::MeshData leaf = LoneLeaf(false), both = LoneLeaf(true);
+	CHECK(FoliageLiesFlat(leaf.Vertices, leaf.Indices));
+	CHECK_FALSE(FoliageLiesFlat(both.Vertices, both.Indices));
+	assets::MeshData grass = leaf;
+	for (assets::MeshVertex &vertex : grass.Vertices)
+		std::swap(vertex.Normal[1], vertex.Normal[2]);
+	CHECK_FALSE(FoliageLiesFlat(grass.Vertices, grass.Indices));
+	CHECK_FALSE(FoliageLiesFlat({}, {}));
+
+	for (const vegetation::SpeciesRecipe &recipe : vegetation::BuiltInSpecies()) {
+		INFO(recipe.Name);
+		size_t flat = 0;
+		for (size_t level = 0; level < scene::FOLIAGE_LODS; ++level) {
+			const assets::MeshData grown = test::GrownSpecies(recipe.Name.c_str(), level);
+			flat += FoliageLiesFlat(grown.Vertices, grown.Indices) ? 1 : 0;
+		}
+		CHECK(flat < scene::FOLIAGE_LODS);
+	}
+}
+
+TEST_CASE("a flat leaf is lit on the side one sees, as a mesh and as an impostor", "[render][foliage][gpu]") {
+	FoliagePictures pictures;
+	Renderer &renderer = pictures.Device.Render;
+	RendererAccess::Impl &state = *RendererAccess::State(renderer);
+	FoliageWorld world;
+	world.Look().CastShadow = false;
+	const auto plant = [&](float x, float turn) {
+		core::CFrame at = core::CFrame::Angles(0.0f, turn, 0.0f);
+		at.Position = {x, 0.0f, 0.0f};
+		return scene::MakeFoliageInstance(at, 1.0f);
+	};
+	// The front of the left one is seen, and the back of the right one.
+	const std::vector<scene::FoliageInstance> plants{
+		plant(-1.0f, 0.0f), plant(1.0f, std::numbers::pi_v<float>)
+	};
+	REQUIRE(scene::AddFoliage(world.Store, world.Field, core::Name("Tree"), plants));
+	View view = pictures.Look();
+	view.CameraFrame = core::CFrame::LookAt({0.0f, 0.6f, 3.0f}, {0.0f, 0.5f, 0.0f});
+	view.OverrideLighting = true;
+	view.Lighting.Direct = {1.0f, 1.0f, 1.0f};
+	view.Lighting.Ambient = {0.05f, 0.05f, 0.05f};
+	view.Lighting.Direction = core::Vector3{0.0f, -0.2f, -1.0f}.Unit();
+	const auto bare = pictures.Take(view, 3, "leaf-bare.bmp");
+
+	// How bright the left and the right half of the picture are where a plant is.
+	const auto halves = [&](const std::vector<uint8_t> &picture) {
+		std::array<double, 2> sum{}, count{};
+		for (size_t pixel = 0; pixel + 3 < picture.size(); pixel += 4) {
+			if (std::abs(int(picture[pixel + 1]) - int(bare[pixel + 1])) <= 12) continue;
+			const size_t side = pixel / 4 % pictures.Target.Width >= pictures.Target.Width / 2 ? 1 : 0;
+			sum[side] += picture[pixel + 1], ++count[side];
+		}
+		REQUIRE(count[0] > 300);
+		REQUIRE(count[1] > 300);
+		return std::array{sum[0] / count[0], sum[1] / count[1]};
+	};
+	for (const bool sheet : {true, false}) {
+		// Both windings over the same corners, as a grown leaf has: which one is seen says
+		// nothing, so its stored normal holds on either side.
+		const core::Name name(sheet ? "foliage-picture.sheet" : "foliage-picture.both");
+		REQUIRE(renderer.AddMesh(name, LoneLeaf(!sheet)));
+		world.Look().Meshes[0] = name;
+		view.Foliage = world.Collect();
+		const auto mesh = halves(pictures.Take(view, 3, sheet ? "leaf-sheet.bmp" : "leaf-both.bmp"));
+		INFO((sheet ? "a sheet" : "both windings") << ", front " << mesh[0] << ", back " << mesh[1]);
+		CHECK(mesh[0] > 100.0);
+		if (sheet)
+			CHECK(std::abs(mesh[0] - mesh[1]) < 3.0);
+		else
+			CHECK(mesh[1] < mesh[0] * 0.6);
+
+		renderer.SetImpostorView(false, true);
+		(void)pictures.Take(view, 2, "leaf-asks.bmp");
+		for (int frame = 0; state.Impostors->WorkSignature() != 0; ++frame) {
+			REQUIRE(frame < 900);
+			(void)pictures.Take(view, 1, "leaf-waits.bmp");
+			SDL_Delay(1);
+		}
+		const auto far = halves(pictures.Take(view, 2, sheet ? "leaf-sheet-far.bmp" : "leaf-both-far.bmp"));
+		INFO("as impostors " << far[0] << " and " << far[1]);
+		CHECK(state.Foliage->Counts().Impostors == 1);
+		CHECK(std::abs(far[0] - mesh[0]) < 12.0);
+		CHECK(std::abs(far[1] - mesh[1]) < 12.0);
+		renderer.SetImpostorView(false, false);
 	}
 }
 

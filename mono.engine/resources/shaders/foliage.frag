@@ -18,7 +18,7 @@ void main() {
 	if (colour.a < material.Surface.y) discard;
 	WriteFoliage(
 		colour.rgb * inColour.rgb,
-		inNormal,
+		FoliageSide(inNormal),
 		material.Surface.x,
 		inColour.a,
 		inShaded,

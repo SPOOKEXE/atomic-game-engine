@@ -462,6 +462,45 @@ namespace engine::render {
 		return found->second;
 	}
 
+	bool FoliageLiesFlat(std::span<const assets::MeshVertex> vertices, std::span<const uint32_t> indices) {
+		// A few hundred triangles from all over a mesh speak for it.
+		constexpr size_t MOST = 512;
+		// The cosine a stored normal may be off, for leaves that curl, and the share of the
+		// area that has to agree.
+		constexpr float CLOSE = 0.8f;
+		constexpr double SHARE = 0.95;
+		const size_t triangles = indices.size() / 3;
+		double area = 0.0, close = 0.0;
+		for (size_t triangle = 0; triangle < triangles; triangle += triangles / MOST + 1) {
+			std::array<glm::vec3, 3> at{}, stored{};
+			for (size_t corner = 0; corner < 3; ++corner) {
+				const uint32_t index = indices[triangle * 3 + corner];
+				if (index >= vertices.size()) return false;
+				const assets::MeshVertex &vertex = vertices[index];
+				at[corner] = {vertex.Position[0], vertex.Position[1], vertex.Position[2]};
+				stored[corner] = {vertex.Normal[0], vertex.Normal[1], vertex.Normal[2]};
+			}
+			const glm::vec3 across = glm::cross(at[1] - at[0], at[2] - at[0]);
+			const float size = glm::length(across);
+			if (!(size > 0.0f) || !std::isfinite(size)) continue;
+			area += size;
+			if (std::ranges::all_of(stored, [&](const glm::vec3 &normal) {
+					return glm::dot(across, normal) > CLOSE * size;
+				}))
+				close += size;
+		}
+		return area > 0.0 && close >= SHARE * area;
+	}
+
+	// Read once for each version of a mesh.
+	bool FoliageDevice::LiesFlat(const MeshTable &meshes, const MeshEntry &mesh) {
+		if (Flats.size() >= 4096) Flats.clear();
+		const auto [found, made] = Flats.try_emplace(mesh.Revision, false);
+		if (made)
+			found->second = FoliageLiesFlat(meshes.HostVerticesOf(mesh), meshes.HostIndicesOf(mesh.Whole));
+		return found->second;
+	}
+
 	FoliageCrown FoliageCrownOf(const GeometryMesh &mesh, std::span<const float> solid) {
 		FoliageCrown crown;
 		// A leaf with a front and a back is one leaf.
@@ -573,6 +612,10 @@ namespace engine::render {
 		if (ladder.Count == 0) return found->second;
 		ladder.MeshCount = ladder.Count;
 		ladder.ContentOwner = contentOwner;
+		ladder.Flat =
+			std::ranges::all_of(std::span(ladder.Meshes).first(ladder.MeshCount), [&](const MeshEntry *mesh) {
+				return LiesFlat(state.Meshes, *mesh);
+			});
 		const glm::vec3 centre = (low + high) * 0.5f;
 		const float height = std::max(high.y, 0.01f);
 		const float reach = std::max({-low.x, high.x, -low.z, high.z, 0.01f});
@@ -813,7 +856,7 @@ namespace engine::render {
 							ladder.Look.Roughness,
 							ladder.Look.AlphaCutoff,
 							ladder.Look.Translucency,
-							name.IsValid() ? 1.0f : 0.0f
+							(name.IsValid() ? 1.0f : 0.0f) + (ladder.Flat ? 2.0f : 0.0f)
 						};
 						call.Nearest = std::max(
 							ladder.Nearest,
@@ -855,7 +898,7 @@ namespace engine::render {
 			if (ladder.Beyond == 0) continue;
 			const MeshEntry &mesh = *ladder.Meshes[0];
 			std::vector<BakeRun> runs;
-			uint64_t recipe = 1;
+			uint64_t recipe = ladder.Flat ? 2 : 1;
 			bool ready = true;
 			const auto list =
 				[&](const MeshRange &range, core::Name name, const std::array<float, 4> &colour) {
@@ -868,7 +911,7 @@ namespace engine::render {
 						ladder.Look.Roughness,
 						ladder.Look.AlphaCutoff,
 						ladder.Look.Translucency,
-						name.IsValid() ? 1.0f : 0.0f
+						(name.IsValid() ? 1.0f : 0.0f) + (ladder.Flat ? 2.0f : 0.0f)
 					};
 					if (!name.IsValid()) return;
 					const core::Name owner =

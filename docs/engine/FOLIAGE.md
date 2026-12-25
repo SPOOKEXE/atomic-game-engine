@@ -121,6 +121,11 @@ tint, and only they let light through. A mesh without it is all leaf.
 `Tint` is linear light, 0 to 1. `Translucency` is how much of the sun passes
 through a leaf from behind.
 
+The engine takes leaves as flat when, at every level of a species, nearly all of the area
+stores the normals of its own triangles; a flat leaf is lit on the side one sees. Bent
+normals, or both windings over the same corners, are lit from either side as they are
+stored.
+
 ## Crowns that shade themselves
 
 A shadow map is too coarse to show the leaves of a crown shading each other, so by

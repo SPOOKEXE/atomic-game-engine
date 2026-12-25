@@ -14,5 +14,5 @@ layout(location = 3) in float inLeaf;
 void main() {
 	vec4 colour = FoliageSample(inTexCoord);
 	if (colour.a < material.Surface.y) discard;
-	WriteImpostor(colour.rgb * inPaint.rgb, inNormal, gl_FragCoord.z, vec4(1.0, inLeaf, inPaint.a, inLeaf));
+	WriteImpostor(colour.rgb * inPaint.rgb, FoliageSide(inNormal), gl_FragCoord.z, vec4(1.0, inLeaf, inPaint.a, inLeaf));
 }

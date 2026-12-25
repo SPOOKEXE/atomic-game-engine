@@ -26,7 +26,7 @@ void main() {
 	ShowPlant(
 		inWorld,
 		colour.rgb * inColour.rgb,
-		normalize(inNormal),
+		FoliageSide(normalize(inNormal)),
 		material.Surface.x,
 		inColour.a,
 		inShaded,

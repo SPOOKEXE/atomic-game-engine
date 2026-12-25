@@ -11,13 +11,20 @@ layout(set = 3, binding = FOLIAGE_MATERIAL_BINDING) uniform Material {
 	// The run's own colour.
 	vec4 Colour;
 	// Roughness, the alpha below which there is a hole, how much light passes
-	// through from behind, and whether `colourMap` is this run's.
+	// through from behind, and two switches: one when `colourMap` is this run's, and
+	// two more when the leaves are flat, see `FoliageSide`.
 	vec4 Surface;
 } material;
 
 vec4 FoliageSample(vec2 uv) {
-	if (material.Surface.w < 0.5) return material.Colour;
+	if ((int(material.Surface.w) & 1) == 0) return material.Colour;
 	vec4 texel = texture(colourMap, uv);
 	texel.a *= FoliageAlphaGain(uv, vec2(textureSize(colourMap, 0)));
 	return texel * material.Colour;
+}
+
+// The normal of the side one sees. Only leaves with the normals of their own triangles
+// have two sides to light; a grown crown's are bent out of it and hold for both.
+vec3 FoliageSide(vec3 normal) {
+	return (int(material.Surface.w) & 2) != 0 && !gl_FrontFacing ? -normal : normal;
 }
