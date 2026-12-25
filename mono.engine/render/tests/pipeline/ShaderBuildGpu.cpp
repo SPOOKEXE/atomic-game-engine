@@ -205,4 +205,22 @@ TEST_CASE(
 	CHECK(edited.Surfaces.size() == 5);
 	CHECK(std::get<0>(edited.Surfaces.at(key)) != std::get<0>(tables.Surfaces.at(key)));
 	CHECK(edited.Passes == tables.Passes);
+
+	// Off and on again, the passes of the world draw with the pipelines they had.
+	const auto pipelines = [&] {
+		std::map<uint64_t, const void *> held;
+		for (const auto &[pass, variant] : RendererAccess::State(together.Render)->PassPipelines)
+			held.emplace(pass, variant.Scratch.Handle);
+		return held;
+	};
+	const auto built = pipelines();
+	REQUIRE(built.size() == 2);
+	for (const bool enabled : {false, true}) {
+		store.Each<scene::RenderPass>([&](ecs::Entity, scene::RenderPass &pass) { pass.Enabled = enabled; });
+		std::vector<core::Name> demanded;
+		(void)scene::DemandedPassShaders(store, demanded);
+		CHECK(library.Refresh(store, OWNER) == 0);
+		CHECK_FALSE(together.Render.PrepareShaders(library, materials, {}, {}, OWNER, demanded));
+		CHECK(pipelines() == built);
+	}
 }

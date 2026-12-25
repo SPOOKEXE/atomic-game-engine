@@ -38,6 +38,9 @@ namespace engine::scene {
 	// Most passes one world runs; later ones are left out.
 	inline constexpr size_t MAX_RENDER_PASSES = 8;
 
+	// Most shaders kept built for passes that are switched off alone.
+	inline constexpr size_t MAX_IDLE_PASS_SHADERS = 32;
+
 	// Where in the frame a pass runs.
 	enum class PassStage : uint8_t {
 		// Over the lit image, after deferred lighting.
@@ -85,6 +88,10 @@ namespace engine::scene {
 		const ecs::Store &store, ecs::Entity parent, std::array<ResolvedPass, MAX_RENDER_PASSES> &out
 	);
 
-	// Every shader the passes name, without duplicates.
+	// Every shader the passes name, sorted by id and without duplicates.
+	//
+	// A pass that is switched off counts too, for its shader would else be compiled anew
+	// in the frame that switches it on. Of shaders that only such passes name, at most
+	// `MAX_IDLE_PASS_SHADERS` are given, those with the lowest ids.
 	size_t DemandedPassShaders(ecs::Store &store, std::vector<core::Name> &out);
 }

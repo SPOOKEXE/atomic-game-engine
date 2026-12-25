@@ -129,7 +129,8 @@ namespace engine::scene {
 				{"Order", "Run order within the stage; lower runs first."},
 				{"Composite",
 				 "Draw over the scene by alpha; off draws into a scratch image the next pass reads."},
-				{"Enabled", "Whether the pass runs."},
+				{"Enabled",
+				 "Whether the pass runs. One that is off keeps its shader ready to be switched on."},
 				{"Parameters", "Values for the shader's declared parameters, as text."},
 			};
 			ecs::Classes::Document(pass, PASS_PROPERTY_DOCS);
@@ -178,14 +179,27 @@ namespace engine::scene {
 	}
 
 	size_t DemandedPassShaders(ecs::Store &store, std::vector<core::Name> &out) {
-		out.clear();
-		store.Each<const RenderPass>([&](ecs::Entity, const RenderPass &pass) {
-			if (pass.Enabled && pass.Shader.IsValid()) out.push_back(pass.Shader);
-		});
-		std::sort(out.begin(), out.end(), [](const core::Name &left, const core::Name &right) {
+		const auto before = [](const core::Name &left, const core::Name &right) {
 			return left.Id() < right.Id();
+		};
+		const auto sortUnique = [&before](std::vector<core::Name> &names) {
+			std::sort(names.begin(), names.end(), before);
+			names.erase(std::unique(names.begin(), names.end()), names.end());
+		};
+		out.clear();
+		std::vector<core::Name> off;
+		store.Each<const RenderPass>([&](ecs::Entity, const RenderPass &pass) {
+			if (pass.Shader.IsValid()) (pass.Enabled ? out : off).push_back(pass.Shader);
 		});
-		out.erase(std::unique(out.begin(), out.end()), out.end());
+		sortUnique(out);
+		if (off.empty()) return out.size();
+		sortUnique(off);
+		std::erase_if(off, [&](const core::Name &name) {
+			return std::binary_search(out.begin(), out.end(), name, before);
+		});
+		off.resize(std::min(off.size(), MAX_IDLE_PASS_SHADERS));
+		out.insert(out.end(), off.begin(), off.end());
+		std::sort(out.begin(), out.end(), before);
 		return out.size();
 	}
 }

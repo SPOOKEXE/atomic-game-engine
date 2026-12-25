@@ -17,6 +17,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/content/RenderPasses.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/materials/MaterialLayout.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
@@ -261,6 +262,43 @@ TEST_CASE("a world reports the shaders its materials ask for", "[scene][shaders]
 	// A name a world holds no script for is still demanded: it may be a shader
 	// the engine ships, and only a client-tier library can tell.
 	REQUIRE(ShaderScriptNamed(store, Name("Toon")) == NULL_ENTITY);
+}
+
+TEST_CASE("a pass that is switched off keeps its shader demanded, up to a bound", "[scene][shaders]") {
+	using engine::scene::RenderPass;
+	Store store = Fresh("shaders.passes");
+	std::vector<Name> demanded;
+	const auto asks = [&](std::string_view name) {
+		(void)DemandedShaders(store, demanded);
+		return std::ranges::count(demanded, Name(name)) == 1;
+	};
+	const auto pass = [&](std::string_view name) {
+		const Entity made = store.CreateInstance(engine::scene::RenderPassClass(), "Pass");
+		store.GetMutable<RenderPass>(made)->Shader = Name(name);
+		return made;
+	};
+	const Entity blur = pass("Blur"), twin = pass("Blur");
+	CHECK(asks("Blur"));
+	store.GetMutable<RenderPass>(blur)->Enabled = false;
+	CHECK(asks("Blur"));
+	store.GetMutable<RenderPass>(twin)->Enabled = false;
+	CHECK(asks("Blur"));
+	store.DestroyInstance(blur);
+	store.DestroyInstance(twin);
+	CHECK(DemandedShaders(store, demanded) == 0);
+
+	// Many that are off are held to the bound, and one that runs is never left out for them.
+	std::vector<Entity> many;
+	for (size_t index = 0; index < engine::scene::MAX_IDLE_PASS_SHADERS + 8; ++index) {
+		many.push_back(pass("Idle" + std::to_string(index)));
+		store.GetMutable<RenderPass>(many.back())->Enabled = false;
+	}
+	CHECK(DemandedShaders(store, demanded) == engine::scene::MAX_IDLE_PASS_SHADERS);
+	const std::string last = "Idle" + std::to_string(many.size() - 1);
+	store.GetMutable<RenderPass>(many.back())->Enabled = true;
+	CHECK(asks(last));
+	CHECK(demanded.size() == engine::scene::MAX_IDLE_PASS_SHADERS + 1);
+	CHECK(std::ranges::is_sorted(demanded, {}, &Name::Id));
 }
 
 TEST_CASE("a world's postprocess shader is demanded the same way a material's is", "[scene][shaders]") {
