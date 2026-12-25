@@ -37,11 +37,12 @@ namespace engine::render {
 	static_assert(sizeof(SimulationGpuUniforms) == 256);
 
 	// The device shows nothing else while a submission runs, so a submission is limited by its work: a
-	// dispatch costs as much as `SIMULATION_DISPATCH_WORK` cells beside its own. The longest submission of
-	// its tests took 6.7 ms on an RTX 4090 that other programs used as well.
+	// dispatch costs as much as `SIMULATION_DISPATCH_WORK` cells beside its own. On an RTX 4090 at 2.55 GHz
+	// a full one takes 1.4 ms on a grid of 576 cells and 0.6 ms on one of 65,536, and three to five times
+	// as long while the card sleeps.
 	//@{
-	constexpr uint32_t SIMULATION_DISPATCH_WORK = 3072;
-	constexpr uint64_t SIMULATION_SUBMISSION_WORK = 1'600'000;
+	constexpr uint32_t SIMULATION_DISPATCH_WORK = 32'768;
+	constexpr uint64_t SIMULATION_SUBMISSION_WORK = 14'000'000;
 	//@}
 	// Submissions a client's transition may take, one a frame, before it publishes what it has reached.
 	constexpr uint32_t SIMULATION_TRANSITION_SUBMISSIONS = 64;
