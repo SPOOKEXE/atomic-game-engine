@@ -173,12 +173,27 @@ namespace engine::render {
 		RegisterRainNodes(frameNodes);
 	}
 
+	Renderer::Impl::SunMapsDrawn ViewRecording::SunMaps() const {
+		return {
+			Prepared.Pipeline,
+			Input.World,
+			Prepared.LightViewProjection,
+			Prepared.SunMiddle ? Prepared.MiddleLightViewProjection : glm::mat4{1.0f},
+			Prepared.SunCascade ? Prepared.FarLightViewProjection : glm::mat4{1.0f},
+			Prepared.SunMiddle,
+			Prepared.SunCascade,
+			Prepared.SunTraced,
+			Input.Source->EyeRig != 0 || !Input.Source->EyeHiddenRows.empty() ? Input.TargetSlot + 1 : 0,
+		};
+	}
+
 	bool ViewRecording::RecordNodeShadow(const graph::RunContext &context) {
 		if (Prepared.Refuses(scene::RenderFeature::Shadows)) return true;
 		EnterNamedPass(context.Name);
 		if (!Prepared.HaveShadow) {
 			return true;
 		}
+		State->BatchSun.reset();
 
 		// In a large world no map draws every caster. The near one covers only the eye's
 		// surroundings, and leaves out what its four sides do; the shadow pipeline clamps
@@ -350,6 +365,8 @@ namespace engine::render {
 				State->Beams.SunCascade.z = 1.0f;
 			}
 		}
+		State->BatchSun = SunMaps();
+		State->BatchSunBeams = State->Beams;
 
 		return true;
 	}

@@ -395,6 +395,7 @@ namespace engine::render {
 		Render.State->DataCaptureSources.clear();
 		Render.State->MeshResidencyRecorded = false;
 		Render.State->PreparedScopes.Clear();
+		Render.State->BatchSun.reset();
 		Render.State->BatchFailed = false;
 		Render.State->BatchWidth = width;
 		Render.State->BatchHeight = height;
@@ -622,6 +623,7 @@ namespace engine::render {
 			Render.State->BatchFinal = false;
 			Render.State->BatchShared = false;
 			Render.State->PreparedScopes.Clear();
+			Render.State->BatchSun.reset();
 			Render.State->BatchFailed = false;
 			Render.State->BatchSwapchain = nullptr;
 			Render.State->BatchPresentationCommand = nullptr;

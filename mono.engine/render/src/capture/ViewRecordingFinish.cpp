@@ -46,8 +46,8 @@ namespace engine::render {
 		};
 
 		// Runs only the shadow maps out of a world's shared work, for a further view of
-		// the world: that of the clouds, whose lighting may ask for another one, and that
-		// of the sun if the view before it had none drawn.
+		// the world: that of the clouds, whose lighting may ask for another one, and those
+		// of the sun if the ones drawn before are not what this view reads.
 		class SharedShadowRunner final : public graph::NodeRunner {
 		  public:
 			SharedShadowRunner(graph::NodeRunner &inner, bool sun) : Inner(inner), Sun(sun) {}
@@ -510,12 +510,10 @@ namespace engine::render {
 			const bool worldSetup = Prepared.Damage.Scene
 										? State->PreparedScopes.NeedsWorld(Prepared.Pipeline, Input.World)
 										: State->BatchShared;
-			const bool shadowless = Prepared.Refuses(scene::RenderFeature::Shadows);
-			const bool sunOwed = State->BatchSunOwed && !worldSetup && !shadowless && Prepared.Damage.Scene;
-			if (worldSetup)
-				State->BatchSunOwed = shadowless;
-			else if (sunOwed)
-				State->BatchSunOwed = false;
+			const bool readsSun = !worldSetup && Prepared.Damage.Scene && Prepared.HaveShadow &&
+								  !Prepared.Refuses(scene::RenderFeature::Shadows);
+			const bool sunOwed = readsSun && State->BatchSun != SunMaps();
+			if (readsSun && !sunOwed) State->Beams = State->BatchSunBeams;
 			bool ownShadows = true;
 			if (!worldSetup && Prepared.Damage.Scene &&
 				(sunOwed || CloudCastsShadow(Prepared.CurrentLighting.EnvironmentState))) {

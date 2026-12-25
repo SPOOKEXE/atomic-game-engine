@@ -514,9 +514,23 @@ namespace engine::render {
 		bool BatchFirst = false;
 		bool BatchFinal = false;
 		bool BatchShared = false;
-		// The view that did the running world's shared work refuses shadows, so no sun map
-		// is drawn yet for a view that wants one.
-		bool BatchSunOwed = false;
+		// What the sun's maps hold by now in this batch: which world, seen how. A further
+		// view reads them if it would have drawn the same, and draws its own if not.
+		struct SunMapsDrawn {
+			const void *Pipeline = nullptr;
+			uint64_t World = 0;
+			glm::mat4 Near{1.0f}, Middle{1.0f}, Far{1.0f};
+			bool HasMiddle = false, HasFar = false;
+			// Whether the wide ones leave to rays what rays shadow.
+			bool Traced = false;
+			// The view whose own body casts nothing in them, counted from one, or none.
+			uint64_t Bodiless = 0;
+
+			bool operator==(const SunMapsDrawn &) const = default;
+		};
+		std::optional<SunMapsDrawn> BatchSun;
+		// What lit passes are told of the wide ones among them.
+		BeamUniforms BatchSunBeams;
 		// All worlds share mesh buffers, so the residency node records at most
 		// one delta for one submitted frame.
 		bool MeshResidencyRecorded = false;

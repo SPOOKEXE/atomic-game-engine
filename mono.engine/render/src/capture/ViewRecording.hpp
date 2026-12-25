@@ -865,6 +865,8 @@ namespace engine::render {
 		bool RecordRayNode(const graph::RunContext &context, bool paths);
 		bool DepthServes(const Impl::NamedTexture &depth, const Impl::NamedTexture &target) const;
 		bool RecordNodeShadow(const graph::RunContext &context);
+		// The sun's maps as this view reads them.
+		Impl::SunMapsDrawn SunMaps() const;
 		bool RecordNodeSurfaceCapture(const graph::RunContext &context);
 		bool RecordNodeCpuStage(const graph::RunContext &context);
 		bool RecordNodeMeshResidency(const graph::RunContext &context);
