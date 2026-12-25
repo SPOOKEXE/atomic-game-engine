@@ -10,6 +10,12 @@ bool SurfaceLetsThrough(float normalAlpha) {
 	return normalAlpha > 0.5 && normalAlpha < 0.85;
 }
 
+// How opaque a pixel with a finished colour is: one with no material normal. A whole program
+// draws it with no planes at all, not even an albedo, and covers it.
+float SurfaceFinishedAlpha(float normalAlpha, float albedoAlpha) {
+	return normalAlpha < 1.0 / 6.0 ? 1.0 : albedoAlpha;
+}
+
 float SurfaceMetalness(float normalAlpha, float channel) {
 	return SurfaceLetsThrough(normalAlpha) ? 0.0 : clamp(channel, 0.0, 1.0);
 }

@@ -1866,6 +1866,25 @@ TEST_CASE(
 	CHECK(std::abs(axis(20) - 0.7071f) < 0.01f);
 	CHECK((texel >> 30) == 1u);
 
+	// A whole program is drawn ahead of the G-buffer and writes no albedo. Its pixels
+	// cover the picture like any others, also where the program says less than one.
+	render::ShaderCompiler compiler;
+	const auto whole = compiler.Compile(
+		"#version 450\nlayout(location=0) out vec4 colour; void main() { colour = vec4(0, 0, 1, 0.5); }",
+		render::ShaderStage::Fragment,
+		"whole.frag"
+	);
+	INFO(whole.Error);
+	REQUIRE_FALSE(whole.Failed);
+	REQUIRE(plane.Fixture.Render.AddMaterialShader(core::Name("whole"), whole.SpirV));
+	plane.Surface.Shader = core::Name("whole");
+	const auto wholeImage = plane.Capture();
+	const auto drawn = plane.At(wholeImage, x, y);
+	CHECK(drawn[2] > 60);
+	CHECK(drawn[0] < 10);
+	CHECK(plane.AlphaAt(wholeImage, x, y) == 255);
+	plane.Surface.Shader = core::Name("surface.flat");
+
 	// The forward module draws the same light when the surface is transparent.
 	plane.Surface.Transparency = 0.02f;
 	const auto blended = plane.At(plane.Capture(), x, y);

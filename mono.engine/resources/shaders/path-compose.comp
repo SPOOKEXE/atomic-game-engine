@@ -58,7 +58,7 @@ void main() {
 	vec3 emissive = texelFetch(emissiveImage, pixel, 0).rgb;
 	// A surface with no normal brings its finished colour.
 	if (packed_.a < 0.5) {
-		imageStore(lit, pixel, vec4(emissive, albedo.a));
+		imageStore(lit, pixel, vec4(emissive, SurfaceFinishedAlpha(packed_.a, albedo.a)));
 		return;
 	}
 	vec4 material = texelFetch(materialImage, pixel, 0);

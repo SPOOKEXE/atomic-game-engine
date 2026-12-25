@@ -142,10 +142,9 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 		return vec4(pass.FogColour.rgb, 1.0);
 	}
 	// Depth with no material normal carries authored final colour in emissive.
-	// Its alpha is the surface's User tag for passes, not coverage, so the lit
-	// alpha is the albedo's as on every other pixel.
+	// Its alpha is the surface's User tag for passes, not coverage.
 	if (packed.a < 0.5) {
-		return vec4(texture(emissiveImage, geometryUv).rgb, albedo.a);
+		return vec4(texture(emissiveImage, geometryUv).rgb, SurfaceFinishedAlpha(packed.a, albedo.a));
 	}
 
 	vec3 normal = normalize(packedNormal);
