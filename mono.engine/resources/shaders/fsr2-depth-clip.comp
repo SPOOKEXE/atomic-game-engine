@@ -29,6 +29,19 @@ void StorePreparedInputColor(ivec2 pixel, vec4 colour) {
 }
 
 #include "fidelityfx/ffx_fsr2_sample.h"
+
+// What the search for diverging motion reads of a pixel beside the one at work. That
+// one follows the nearest surface around it, so whatever lies behind that surface moves
+// as it does here. Else the outline of a car the camera chases counts as diverging from
+// the road behind it, and loses its history at speed.
+vec2 LoadMotionBeside(ivec2 pixel) {
+	const float APART = 1.02;
+	ivec2 middle = ivec2(gl_GlobalInvocationID.xy);
+	float nearest = GetViewSpaceDepth(LoadDilatedDepth(middle));
+	bool behind = GetViewSpaceDepth(LoadInputDepth(pixel)) > APART * nearest;
+	return behind ? LoadDilatedMotionVector(middle) : LoadInputMotionVector(pixel);
+}
+#define LoadInputMotionVector LoadMotionBeside
 #include "fidelityfx/ffx_fsr2_depth_clip.h"
 
 void main() {

@@ -291,6 +291,9 @@ not used. Saved worlds hold them, so the bits stay.
   middle or the far map wide stays lit behind a ball, between it and its shadow.
 - `fsr2` loses posts and wires thinner than a pixel while the lens zooms, most of all with
   parallel rays. They come back when it holds still. `temporal` softens them and keeps them.
+- Under `fsr2`, edges seen through a pane that rides with the camera, such as a car's window,
+  have more steps at speed than at rest: the pane counts as smoke does, and old frames
+  count for less there.
 - Rays run as compute shaders on any device. SDL_GPU has no hardware tracing.
 - When more things come than can be hung into the rays' tree one by one, a new tree is
   built beside it over some frames and then put on show in one. With 300 things jumping far
