@@ -44,6 +44,8 @@
 
 namespace engine::script {
 
+	struct InputEdges;
+
 	// One input event, as a script sees it.
 	//
 	// **Roblox's `InputObject`, and what this engine used to hand nobody.** Both
@@ -147,6 +149,26 @@ namespace engine::script {
 	// A controller trigger change in one stable gamepad slot.
 	InputReport
 	ControllerTriggerReport(size_t slot, const scene::ControllerSlot &controller, scene::ControllerAxis axis);
+
+	// One thing a pad did, and the `UserInputService` signal that tells it.
+	struct ControllerEvent {
+		core::Name Signal;
+
+		// For `GamepadConnected` and `GamepadDisconnected` only its `Source` says
+		// anything, and no bound action hears it.
+		InputReport Report;
+		bool Connection = false;
+	};
+
+	// Everything the pads did since `edges` last reported them, in slot order: the
+	// connection, then buttons, sticks and triggers. Records them as reported.
+	//
+	// **Against what this runtime last told, for `InputEdges`'s reason**: the slots'
+	// own `Previous` fields are one frame old, and most frames run no tick. A button
+	// that went down and up again in between is known from `PressedButtons` alone and
+	// comes as both edges.
+	std::vector<ControllerEvent>
+	TakeControllerEvents(InputEdges &edges, const scene::ControllerState &controllers);
 
 	// A report for one finger's `Started`, `Moved` or `Ended` event, as an
 	// `Enum.UserInputType.Touch` input in window pixels.

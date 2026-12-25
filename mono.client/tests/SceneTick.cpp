@@ -16,6 +16,7 @@
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
@@ -239,6 +240,44 @@ namespace {
 			});
 		return found == list.Commands.end() ? nullptr : &*found;
 	}
+}
+
+TEST_CASE("a script hears a pad's tap that ended before the tick", "[client][gamepad][script]") {
+	engine::parallel::Jobs::Start(1);
+	const std::filesystem::path path = engine::core::Paths::Base() / "pad-tap.luau";
+	std::ofstream(path) << "local folder = Instance.new('Folder')\n"
+						   "folder.Name = 'Heard'\n"
+						   "folder.Parent = workspace\n"
+						   "local UIS = game:GetService('UserInputService')\n"
+						   "UIS.InputBegan:Connect(function()\n"
+						   "	folder:SetAttribute('Times', (folder:GetAttribute('Times') or 0) + 1)\n"
+						   "end)\n";
+	{
+		Store world("pad-tap");
+		Scheduler systems;
+		REQUIRE(client::BuildScriptedWorld(world, systems, path.string(), 1));
+		systems.Tick(world, STEP);
+		// Pressed in one frame and let go in the next, and no tick fell into the first.
+		const uint32_t button = 1u << static_cast<uint8_t>(engine::scene::ControllerButton::A);
+		for (const uint32_t held : {button, 0u}) {
+			auto &pads = *world.ResourceMutable<engine::scene::ControllerState>();
+			pads.Slots[0].PreviousConnected = pads.Slots[0].Connected;
+			pads.Slots[0].PreviousButtons = pads.Slots[0].Buttons;
+			pads.Slots[0].Connected = true;
+			pads.Slots[0].Buttons = held;
+			pads.LatchPresses();
+		}
+		for (int tick = 0; tick < 3; ++tick)
+			systems.Tick(world, STEP);
+		const engine::ecs::Entity heard = InWorkspace(world, "Heard");
+		REQUIRE(heard != engine::ecs::NULL_ENTITY);
+		engine::ecs::AttributeValue times;
+		REQUIRE(engine::ecs::GetAttribute(world, heard, engine::core::Name("Times"), times));
+		CHECK(times.Double == 1.0);
+		CHECK(world.Resource<engine::scene::ControllerState>()->Slots[0].PressedButtons == 0);
+	}
+	std::filesystem::remove(path);
+	engine::parallel::Jobs::Stop();
 }
 
 TEST_CASE(
@@ -1379,8 +1418,8 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	// simulation, and playing effects fire their events between the scripts and the emitters. Named
 	// input actions are sampled before all of it, and once more before the frame's scripts. Vegetation
 	// takes up finished chunks and asks for the ones that came near. Falls and waves on rock throw their
-	// spray before the emitters are read.
-	REQUIRE(timings.size() == 76);
+	// spray before the emitters are read. The taps of a pad are let go after the scripts heard them.
+	REQUIRE(timings.size() == 77);
 	const auto hasTiming = [&timings](const std::string_view name) {
 		return std::ranges::any_of(timings, [name](const auto &timing) { return timing.Name == name; });
 	};

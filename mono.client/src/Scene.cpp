@@ -782,6 +782,10 @@ namespace client {
 				if (auto *input = world.ResourceMutable<engine::scene::InputState>(); input != nullptr) {
 					input->ConsumeKeyTaps();
 				}
+			});
+
+			// After the scripts of the tick, which hear of a pad's tap from this latch.
+			scheduler.Add("controller-taps", Phase::PostSimulation, [](Store &world) {
 				if (auto *controllers = world.ResourceMutable<engine::scene::ControllerState>();
 					controllers != nullptr) {
 					controllers->ConsumeTaps();

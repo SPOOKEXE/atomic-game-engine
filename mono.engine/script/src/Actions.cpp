@@ -106,6 +106,70 @@ namespace engine::script {
 		return report;
 	}
 
+	std::vector<ControllerEvent>
+	TakeControllerEvents(InputEdges &edges, const scene::ControllerState &controllers) {
+		std::vector<ControllerEvent> events;
+		for (size_t index = 0; index < scene::MAX_CONTROLLERS; index++) {
+			scene::ControllerSlot slot = controllers.Slots[index];
+			scene::ControllerSlot &seen = edges.SeenControllers.Slots[index];
+			if (!edges.ControllersPrimed) {
+				// A runtime that starts late does not hear of a pad that was there, or a
+				// button that was held, before it.
+				seen.Connected = slot.PreviousConnected;
+				seen.Buttons = slot.PreviousButtons & ~slot.PressedButtons;
+				std::ranges::copy(slot.PreviousAxes, seen.Axes);
+			}
+
+			if (slot.Connected != seen.Connected) {
+				ControllerEvent event;
+				event.Signal = core::Name(slot.Connected ? "GamepadConnected" : "GamepadDisconnected");
+				event.Report.Source = static_cast<scene::InputSource>(
+					static_cast<uint8_t>(scene::InputSource::Gamepad1) + index
+				);
+				event.Connection = true;
+				events.push_back(event);
+			}
+
+			// The latch stands until the host clears it, so only a new bit is a press.
+			const uint32_t pressed = slot.PressedButtons & ~seen.PressedButtons;
+			for (size_t at = 0; at < static_cast<size_t>(scene::ControllerButton::Count); at++) {
+				const auto button = static_cast<scene::ControllerButton>(at);
+				const uint32_t bit = 1u << at;
+				const bool held = (seen.Buttons & bit) != 0, down = (slot.Buttons & bit) != 0;
+				const bool again = (pressed & bit) != 0;
+				const auto tell = [&](bool began) {
+					events.push_back(
+						{core::Name(began ? "InputBegan" : "InputEnded"),
+						 ControllerButtonReport(index, button, began)}
+					);
+				};
+				if (held && (!down || again)) tell(false);
+				if (again || (!held && down)) tell(true);
+				if (again && !down) tell(false);
+			}
+
+			// How far a stick came is measured from what was told last.
+			std::ranges::copy(seen.Axes, slot.PreviousAxes);
+			const auto moved = [&slot](scene::ControllerAxis axis) {
+				const auto at = static_cast<size_t>(axis);
+				return slot.Axes[at] != slot.PreviousAxes[at];
+			};
+			using enum scene::ControllerAxis;
+			const core::Name changed("InputChanged");
+			if (moved(LeftX) || moved(LeftY))
+				events.push_back({changed, ControllerStickReport(index, slot, false)});
+			if (moved(RightX) || moved(RightY))
+				events.push_back({changed, ControllerStickReport(index, slot, true)});
+			for (const scene::ControllerAxis trigger : {LeftTrigger, RightTrigger})
+				if (moved(trigger))
+					events.push_back({changed, ControllerTriggerReport(index, slot, trigger)});
+
+			seen = slot;
+		}
+		edges.ControllersPrimed = true;
+		return events;
+	}
+
 	InputReport TouchReport(const scene::TouchEvent &event) {
 		InputReport report;
 		report.Source = scene::InputSource::Touch;

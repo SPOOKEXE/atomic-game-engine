@@ -37,7 +37,8 @@ after it. When you add a system to `InstallPresentation` or `InstallClientWorldS
 needs it too. These stay out of a replica:
 
 - `capture-previous`, `snap-portal-transit`, `sync-rendered`, `move-camera`: the replica draws from received ticks.
-- `character-control`, `character.link`: the host submits and predicts the move, and the character arrives linked.
+- `character-control`, `controller-taps`, `character.link`: the host submits and predicts the move and clears the
+  latched taps with it, and the character arrives linked.
   Reclaiming an orphan would destroy an authority row.
 - Physics simulation and contacts, gravity, world membership, ownership, terrain, wormhole riding and frames, and
   transfers: their results are authority rows that arrive.

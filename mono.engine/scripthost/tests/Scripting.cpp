@@ -2107,6 +2107,119 @@ TEST_CASE("controller events agree in both script languages", "[scripting][gamep
 	}
 }
 
+TEST_CASE("a pad is heard whole when frames outnumber ticks", "[scripting][gamepad]") {
+	using engine::scene::ControllerAxis;
+	using engine::scene::ControllerButton;
+	using engine::scene::ControllerState;
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		RegisterClasses();
+		Store store(language == Language::Luau ? "pad_edges_luau" : "pad_edges_js");
+		store.SetResource(engine::scene::InputState{});
+		store.SetResource(ControllerState{});
+		const auto runtime = MakeRuntime(store, language);
+		const Entity log = MakeLog(store);
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		MustRun(
+			*runtime,
+			language == Language::Luau ? R"(
+			local log = workspace:FindFirstChild('Log')
+			local UIS = game:GetService('UserInputService')
+			local function say(text) log.Name = log.Name .. text .. ';' end
+			UIS.GamepadConnected:Connect(function(pad) say('in:' .. pad.Name) end)
+			UIS.GamepadDisconnected:Connect(function(pad) say('out:' .. pad.Name) end)
+			UIS.InputBegan:Connect(function(input) say('+' .. input.KeyCode.Name) end)
+			UIS.InputEnded:Connect(function(input) say('-' .. input.KeyCode.Name) end)
+			UIS.InputChanged:Connect(function(input)
+				say(input.KeyCode.Name .. ':' .. (input.Position.X + input.Position.Z)
+					.. ':' .. (input.Delta.X + input.Delta.Z))
+			end)
+			game:GetService('ContextActionService'):BindAction('Fire', function(_, state)
+				say('fire ' .. state.Name)
+			end, false, Enum.KeyCode.ButtonX)
+			)"
+									   : R"(
+			const log = workspace.FindFirstChild('Log');
+			const UIS = game.GetService('UserInputService');
+			const say = text => { log.Name = log.Name + text + ';'; };
+			UIS.GamepadConnected.Connect(pad => say('in:' + pad.Name));
+			UIS.GamepadDisconnected.Connect(pad => say('out:' + pad.Name));
+			UIS.InputBegan.Connect(input => say('+' + input.KeyCode.Name));
+			UIS.InputEnded.Connect(input => say('-' + input.KeyCode.Name));
+			UIS.InputChanged.Connect(input => say(input.KeyCode.Name + ':'
+				+ (input.Position.X + input.Position.Z) + ':' + (input.Delta.X + input.Delta.Z)));
+			game.GetService('ContextActionService').BindAction('Fire', (_, state) => {
+				say('fire ' + state.Name);
+			}, false, Enum.KeyCode.ButtonX);
+			)"
+		);
+
+		const auto bit = [](ControllerButton button) { return 1u << static_cast<uint8_t>(button); };
+		const uint32_t a = bit(ControllerButton::A), x = bit(ControllerButton::X);
+
+		// One host frame, as the client writes it, with `ticks` ticks in it.
+		const auto frame = [&](uint32_t buttons, float stick, float trigger, int ticks, bool there = true) {
+			auto &pads = *store.ResourceMutable<ControllerState>();
+			auto &slot = pads.Slots[0];
+			slot.PreviousButtons = slot.Buttons;
+			slot.PreviousConnected = slot.Connected;
+			std::ranges::copy(slot.Axes, slot.PreviousAxes);
+			slot.Connected = there;
+			slot.Buttons = buttons;
+			slot.Axes[static_cast<size_t>(ControllerAxis::LeftX)] = stick;
+			slot.Axes[static_cast<size_t>(ControllerAxis::RightTrigger)] = trigger;
+			pads.LatchPresses();
+			for (int tick = 0; tick < ticks; tick++)
+				REQUIRE(runtime->Heartbeat(0.016f));
+			if (ticks > 0) store.ResourceMutable<ControllerState>()->ConsumeTaps();
+		};
+		// @return What the script heard since the last call.
+		size_t read = 0;
+		const auto heard = [&] {
+			const std::string all = Trace(store, log);
+			return all.substr(std::exchange(read, all.size()));
+		};
+		frame(0, 0.0f, 0.0f, 1, false);
+		(void)heard();
+
+		// Everything that changes does so in frames without a tick.
+		frame(0, 0.0f, 0.0f, 0);
+		frame(0, 0.0f, 0.0f, 1);
+		CHECK(heard() == "in:Gamepad1;");
+		frame(a, 0.0f, 0.0f, 0);
+		frame(a, 0.0f, 0.0f, 2);
+		CHECK(heard() == "+ButtonA;");
+		frame(a, 0.0f, 0.0f, 3);
+		CHECK(heard().empty());
+		frame(0, 0.0f, 0.0f, 0);
+		frame(0, 0.0f, 0.0f, 1);
+		CHECK(heard() == "-ButtonA;");
+
+		// How far a stick came is counted from what was told last.
+		frame(0, 0.25f, 0.0f, 0);
+		frame(0, 0.75f, 0.5f, 0);
+		frame(0, 0.75f, 0.5f, 1);
+		CHECK(heard() == "Thumbstick1:0.75:0.75;ButtonR2:0.5:0.5;");
+		frame(0, 0.5f, 0.5f, 1);
+		CHECK(heard() == "Thumbstick1:0.5:-0.25;");
+
+		// Down and up again between two ticks, told once though two ticks follow.
+		frame(x, 0.5f, 0.5f, 0);
+		frame(0, 0.5f, 0.5f, 2);
+		CHECK(heard() == "fire Begin;+ButtonX;fire End;-ButtonX;");
+		// Let go and pressed again while held.
+		frame(a, 0.5f, 0.5f, 1);
+		frame(a, 0.5f, 0.5f, 1);
+		CHECK(heard() == "+ButtonA;");
+		frame(0, 0.5f, 0.5f, 0);
+		frame(a, 0.5f, 0.5f, 1);
+		CHECK(heard() == "-ButtonA;+ButtonA;");
+
+		frame(0, 0.0f, 0.0f, 0, false);
+		frame(0, 0.0f, 0.0f, 1, false);
+		CHECK(heard() == "out:Gamepad1;-ButtonA;Thumbstick1:0:-0.5;ButtonR2:0:-0.5;");
+	}
+}
+
 TEST_CASE("a key typed into a box is reported as taken and moves nobody", "[scripting][input]") {
 	using engine::scene::InputState;
 	using engine::scene::KeyCode;

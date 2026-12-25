@@ -39,7 +39,7 @@ namespace engine::script {
 	// connects to for one property.
 	core::Name InputPropertySignal(std::string_view property);
 
-	// The keys, mouse buttons and window focus a script runtime last reported.
+	// The keys, mouse buttons, pads and window focus a script runtime last reported.
 	//
 	// Scripts pump input once per tick, while hosts write `InputState` once per
 	// frame and roll `Previous` each time. Frames outnumber ticks, so an edge
@@ -94,6 +94,11 @@ namespace engine::script {
 		// button held from `InputBegan` to the service's `InputEnded` would
 		// otherwise never be let go.
 		uint64_t TouchUntil(const scene::TouchState &touches) const;
+
+		// The pads as last reported, primed on the first pump. `TakeControllerEvents`
+		// reads and writes them.
+		scene::ControllerState SeenControllers;
+		bool ControllersPrimed = false;
 
 		// The input properties last reported, primed on the first pump.
 		InputDevices SeenDevices;

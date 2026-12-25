@@ -396,8 +396,10 @@ namespace engine::script {
 		if (input != nullptr) edges.PrimeFocus(*input);
 		const bool touched = touches != nullptr && edges.TouchPending(*touches);
 		const bool moved = headset != nullptr && headset->AnyChanged();
-		if ((input == nullptr || (!input->HasFrameEvents() && !edges.Pending(*input))) &&
-			(controllers == nullptr || !controllers->HasFrameEvents()) && !touched && !moved) {
+		std::vector<ControllerEvent> padEvents;
+		if (controllers != nullptr) padEvents = TakeControllerEvents(edges, *controllers);
+		if ((input == nullptr || (!input->HasFrameEvents() && !edges.Pending(*input))) && padEvents.empty() &&
+			!touched && !moved) {
 			return firstError;
 		}
 
@@ -480,62 +482,17 @@ namespace engine::script {
 			fireReport(core::Name(began ? "InputBegan" : "InputEnded"), report, taken);
 		}
 
-		if (controllers != nullptr) {
-			for (size_t slotIndex = 0; slotIndex < scene::MAX_CONTROLLERS; slotIndex++) {
-				const scene::ControllerSlot &slot = controllers->Slots[slotIndex];
-				if (slot.Connected != slot.PreviousConnected) {
-					JSValue gamepad = MakeJsEnumItem(
-						context,
-						core::Name("UserInputType"),
-						core::Name(
-							scene::Describe(
-								static_cast<scene::InputSource>(
-									static_cast<uint8_t>(scene::InputSource::Gamepad1) + slotIndex
-								)
-							)
-						)
-					);
-					note(FireInputSignal(
-						context,
-						core::Name(slot.Connected ? "GamepadConnected" : "GamepadDisconnected"),
-						std::span(&gamepad, 1)
-					));
-					JS_FreeValue(context, gamepad);
-				}
-				for (size_t buttonIndex = 0;
-					 buttonIndex < static_cast<size_t>(scene::ControllerButton::Count);
-					 buttonIndex++) {
-					const auto button = static_cast<scene::ControllerButton>(buttonIndex);
-					const bool began = slot.WasPressed(button);
-					if (!began && !slot.WasReleased(button)) continue;
-					const InputReport report = ControllerButtonReport(slotIndex, button, began);
-					note(RunBoundActions(context, report, false));
-					fireReport(core::Name(began ? "InputBegan" : "InputEnded"), report);
-				}
-
-				for (const bool right : {false, true}) {
-					const size_t x = static_cast<size_t>(
-						right ? scene::ControllerAxis::RightX : scene::ControllerAxis::LeftX
-					);
-					const size_t y = static_cast<size_t>(
-						right ? scene::ControllerAxis::RightY : scene::ControllerAxis::LeftY
-					);
-					if (slot.Axes[x] == slot.PreviousAxes[x] && slot.Axes[y] == slot.PreviousAxes[y])
-						continue;
-					const InputReport report = ControllerStickReport(slotIndex, slot, right);
-					note(RunBoundActions(context, report, false));
-					fireReport(core::Name("InputChanged"), report);
-				}
-
-				for (const scene::ControllerAxis axis :
-					 {scene::ControllerAxis::LeftTrigger, scene::ControllerAxis::RightTrigger}) {
-					const size_t index = static_cast<size_t>(axis);
-					if (slot.Axes[index] == slot.PreviousAxes[index]) continue;
-					const InputReport report = ControllerTriggerReport(slotIndex, slot, axis);
-					note(RunBoundActions(context, report, false));
-					fireReport(core::Name("InputChanged"), report);
-				}
+		for (const ControllerEvent &event : padEvents) {
+			if (event.Connection) {
+				JSValue gamepad = MakeJsEnumItem(
+					context, core::Name("UserInputType"), core::Name(scene::Describe(event.Report.Source))
+				);
+				note(FireInputSignal(context, event.Signal, std::span(&gamepad, 1)));
+				JS_FreeValue(context, gamepad);
+				continue;
 			}
+			note(RunBoundActions(context, event.Report, false));
+			fireReport(event.Signal, event.Report);
 		}
 
 		// The mouse buttons.
