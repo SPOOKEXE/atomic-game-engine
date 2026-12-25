@@ -1637,7 +1637,7 @@ namespace engine::render {
 		const auto rows = [&](RayBuffer &buffer, const auto &held, const auto &ranges, uint32_t perItem = 1) {
 			send(buffer, held.data(), sizeof(held[0]), held.size(), ranges, perItem);
 		};
-		rows(InstanceNodes, Geometry.InstanceRows(), changes.InstanceRows);
+		rows(InstanceNodes, Geometry.InstanceNodes(), changes.InstanceNodes);
 		rows(Instances, Geometry.Instances(), changes.Instances);
 		std::vector<GeometryRange> wide = changes.MeshNodes;
 		for (GeometryRange &range : wide) {
@@ -1646,10 +1646,7 @@ namespace engine::render {
 			range.Count = end - range.First;
 		}
 		rows(MeshNodes, Geometry.WideNodes(), wide);
-		if (Lends) {
-			rows(InstancePairs, Geometry.InstanceNodes(), changes.InstanceNodes);
-			rows(PairNodes, Geometry.MeshNodes(), changes.MeshNodes);
-		}
+		if (Lends) rows(PairNodes, Geometry.MeshNodes(), changes.MeshNodes);
 		rows(Triangles, Geometry.Triangles(), changes.Triangles);
 		rows(Corners, Geometry.Corners(), changes.Triangles, 3);
 		if (MaterialsDirty) {
@@ -1777,7 +1774,6 @@ namespace engine::render {
 	void RayScene::Release(SDL_GPUDevice *device) {
 		for (RayBuffer *buffer :
 			 {&InstanceNodes,
-			  &InstancePairs,
 			  &Instances,
 			  &MeshNodes,
 			  &PairNodes,

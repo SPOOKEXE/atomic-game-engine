@@ -218,10 +218,6 @@ island demo changes up to 720 boxes of plants a frame, most of them only in size
 takes 0.03 to 0.4 ms in the middle frame and 1.5 ms at worst, on one thread of a Ryzen 9
 9900X. A cut to another place takes one frame of 5 ms.
 
-The device reads that tree in rows of four boxes, two levels at a time, which are made again
-where the tree changed. With 200 things that move in a frame that takes 0.06 ms more, among
-4,000 things as among 131,000, and 0.2 ms with all of 4,000.
-
 A skinned thing takes a new pose for rays once the last one looks wrong: when a corner could
 be more than half a pixel from where the picture has it, or more than an eighth of one after
 four frames. One that only walks keeps its pose. Past 32,768 triangles a frame

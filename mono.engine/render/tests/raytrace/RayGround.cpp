@@ -415,7 +415,7 @@ TEST_CASE("what moving over smooth ground costs the drawing thread", "[.][raygro
 			}
 		};
 		const GeometryChanges changes = rays.Scene.TakeChanges();
-		copy(rays.Scene.InstanceRows(), changes.InstanceRows, 1);
+		copy(rays.Scene.InstanceNodes(), changes.InstanceNodes, 1);
 		copy(rays.Scene.Instances(), changes.Instances, 1);
 		copy(rays.Scene.MeshNodes(), changes.MeshNodes, 1);
 		copy(rays.Scene.Triangles(), changes.Triangles, 1);

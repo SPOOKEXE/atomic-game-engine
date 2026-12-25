@@ -212,7 +212,7 @@ namespace engine::render {
 		// nodes and rows, the meshes' nodes and triangles. Only there from the first
 		// `Upload` after `Lends` was set.
 		std::array<SDL_GPUBuffer *, 4> TreeBuffers() const {
-			return {InstancePairs.Handle, Instances.Handle, PairNodes.Handle, Triangles.Handle};
+			return {InstanceNodes.Handle, Instances.Handle, PairNodes.Handle, Triangles.Handle};
 		}
 		bool Lends = false;
 
@@ -681,8 +681,7 @@ namespace engine::render {
 		bool EmittingDirty = true;
 		bool MaterialsDirty = true, LightsDirty = true, CutoutsDirty = true;
 
-		RayBuffer InstanceNodes, InstancePairs, Instances, MeshNodes, PairNodes, Triangles, Corners,
-			MaterialRows;
+		RayBuffer InstanceNodes, Instances, MeshNodes, PairNodes, Triangles, Corners, MaterialRows;
 		// What `MaterialRows` and `LightRows` have.
 		SentRows<RayMaterial> SentMaterials;
 		SentRows<RayEmitter> SentLights;
