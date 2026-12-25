@@ -1,6 +1,6 @@
 --!strict
--- What four tyres do to a wet road: torn sheets of water that leave the tread and the side of each tyre and fray into
--- streaks, mist where they have broken up, a low trail over the wheel tracks, smoke when they slide, mud, clods and torn grass off the asphalt, and dark tracks where rubber has
+-- What four tyres do to a wet road: a thick soft core of water at each tyre, mist round it and a few drops, a flat sheet
+-- out of each puddle, smoke when they slide, mud, clods and torn grass off the asphalt, and dark tracks where rubber has
 -- pushed the water away.
 
 local Lighting = game:GetService("Lighting")
@@ -27,13 +27,10 @@ local TRACK_SECONDS = 30
 -- An emitter and the highest rate it is ever asked for.
 type Valve = { Emitter: ParticleEmitter, Most: number }
 
--- What only the rear tyres throw. The front ones have no plume thick enough to hold a sheet: each would stand free on the
--- road beside the car as a white feather.
+-- What only the rear tyres throw: the front ones' lies hidden behind the car.
 type Rear = {
 	Core: Valve,
 	Jets: Valve,
-	Low: Valve,
-	Splash: Valve,
 	Smoke: Valve,
 	Mud: Valve,
 	Clods: Valve,
@@ -50,9 +47,9 @@ type Trail = {
 	Wake: Part,
 	Plume: Valve,
 	Drops: Valve,
+	Splash: Valve,
 	Rear: Rear?,
 	Last: Vector3?,
-	Lean: { [ParticleEmitter]: number }, -- degrees each emitter's pictures were last turned by, see `Aim`
 	Dense: number, -- what the plume was last told, see `Swell`
 	Large: number,
 	Wet: number, -- how much water the tyre throws, 0 to 1, for the road it met just now
@@ -67,7 +64,7 @@ local FRONT_ASIDE, REAR_ASIDE = 1.2, 1.7
 
 -- A plume's puff over its life: how much it covers at most, and how wide it is in metres at full speed.
 -- The rear one gathers only behind the bumper: thick beside it, it would dissolve the car's corner.
-local REAR_THICK = { Vector2.new(0, 0.05), Vector2.new(0.12, 0.18), Vector2.new(0.24, 0.42), Vector2.new(0.4, 0.4), Vector2.new(0.65, 0.17), Vector2.new(1, 0) }
+local REAR_THICK = { Vector2.new(0, 0.05), Vector2.new(0.12, 0.18), Vector2.new(0.24, 0.58), Vector2.new(0.4, 0.5), Vector2.new(0.65, 0.18), Vector2.new(1, 0) }
 local FRONT_THICK = { Vector2.new(0, 0.1), Vector2.new(0.12, 0.26), Vector2.new(0.5, 0.15), Vector2.new(1, 0) }
 local REAR_WIDE = { Vector2.new(0, 0.26), Vector2.new(0.12, 0.6), Vector2.new(0.4, 1.1), Vector2.new(0.7, 1.45), Vector2.new(1, 1.7) }
 local FRONT_WIDE = { Vector2.new(0, 0.18), Vector2.new(0.15, 0.4), Vector2.new(0.5, 0.75), Vector2.new(1, 1.2) }
@@ -92,7 +89,6 @@ export type Tyres = typeof(setmetatable(
 -- The road cuts a flat picture in a hard level line, so each one also thins out downwards, however it is turned: the
 -- derivatives say how high above its own middle a pixel lies, -1 to 1.
 -- The brake lamps stand a hand's breadth from the spray and would dye all of it.
--- Sheets that start on the road keep their foot: BOTTOM is where that thinning begins and ends.
 local HOOK = [[
 vec4 Content(ContentInput i) {
 	vec4 colour = i.Colour;
@@ -102,7 +98,7 @@ vec4 Content(ContentInput i) {
 	float riseX = dFdx(i.WorldPosition.y), riseY = dFdy(i.WorldPosition.y);
 	vec2 rise = vec2(riseX * y.y - riseY * x.y, riseY * x.x - riseX * y.x);
 	float high = dot(rise, i.UV - 0.5) * sign(x.x * y.y - x.y * y.x) / max(0.5 * (abs(rise.x) + abs(rise.y)), 1e-12);
-	colour.a *= smoothstep(BOTTOM, high);
+	colour.a *= smoothstep(-0.85, 0.15, high);
 #endif
 	float plain = max(colour.g, colour.b);
 	colour.r = min(colour.r, mix(plain * 1.04, colour.r, 0.12));
@@ -110,49 +106,80 @@ vec4 Content(ContentInput i) {
 }
 ]]
 
-local function Hook(name: string, bottom: string): string
+local function Hook(): string
 	local shader = Instance.new("ShaderScript")
-	shader.Name = name
-	shader.Source = string.gsub(HOOK, "BOTTOM", bottom)
+	shader.Name = "RallySprayShader"
+	shader.Source = HOOK
 	shader.Parent = Lighting
 	return shader.Name
 end
 
--- A sheet of water as an open shutter sees it, four pictures of it. It leaves the tyre at the picture's foot, whole and half
--- clear, widens, tears into streaks along its flight and is gone at the top. White, its shape in the alpha.
-local function Sheets(parent: Instance): string
-	local side = 128
-	local size = side * 2
+-- Water flung from a tread, sixteen pictures of it, and each particle keeps one: with a single picture many side by side
+-- show the same strokes and read as bristles. In each a few long bent threads that break up lie among many small drops, in
+-- some there is a rag of thin skin as well. It flies upwards in the picture. White, its shape in the alpha.
+local function Threads(parent: Instance): string
+	local side, grid = 96, 4
+	local size = side * grid
 	local pixels = buffer.create(size * size * 4)
 	buffer.fill(pixels, 0, 0xFF)
-	for cell = 0, 3 do
-		local seed = cell * 13.7
-		for row = 0, side - 1 do
-			local y = (row + 0.5) / side
-			-- It bends a little, and no two bend alike.
-			local bend = 0.24 * math.noise(y * 1.3, seed + 1.1, 0.4) * y
-			for column = 0, side - 1 do
-				local x = ((column + 0.5) / side * 2 - 1 - bend) / (0.3 + 0.45 * math.sqrt(y))
-				local alpha = 0
-				if math.abs(x) < 1 then
-					local streak = 0.8 * math.noise(x * 3.4, y * 1.1, seed + 2.3) + 0.6 * math.noise(x * 9.5, y * 1.6, seed + 5.9)
-					local hole = math.noise(x * 2.6, y * 3.4, seed + 8.8)
-					local fine = math.noise(x * 23, y * 3.1, seed + 3.7)
-					-- The further from the tyre, the more of it are streaks.
-					local water = 0.74 + (0.6 + 0.5 * y) * streak + (0.4 + 0.4 * y) * hole + 0.4 * y * fine - 0.42 * y - 0.45 * x * x
-					local ends = math.clamp(y * 14, 0, 1) * math.min((1 - y) * 1.5, 1) ^ 2 * math.clamp((1 - math.abs(x)) * 2.2, 0, 1)
-					-- Soft at every tear: cut off hard it would be a rag of cloth.
-					water = math.clamp(water, 0, 1)
-					alpha = water * water * ends
+	for cell = 0, grid * grid - 1 do
+		local random = Random.new(311 + cell)
+		local alpha = table.create(side * side, 0)
+		-- A soft oval; where two meet the stronger one shows.
+		local function Dab(x: number, y: number, wide: number, long: number, strength: number)
+			for row = math.max(math.floor(y - long - 1), 0), math.min(math.ceil(y + long + 1), side - 1) do
+				for column = math.max(math.floor(x - wide - 1), 0), math.min(math.ceil(x + wide + 1), side - 1) do
+					local away = math.sqrt(((column + 0.5 - x) / wide) ^ 2 + ((row + 0.5 - y) / long) ^ 2)
+					local at = row * side + column + 1
+					alpha[at] = math.max(alpha[at], strength * math.clamp((1.25 - away) * 1.6, 0, 1))
 				end
-				buffer.writeu8(pixels, ((cell // 2 * side + row) * size + cell % 2 * side + column) * 4 + 3, math.round(255 * alpha))
 			end
+		end
+		local reach = side * random:NextNumber(0.26, 0.44)
+		if cell % 3 == 0 then
+			local seed = cell * 7.3 + 0.4
+			for row = 0, side - 1 do
+				for column = 0, side - 1 do
+					local x, y = (column + 0.5 - side / 2) / reach, (row + 0.5 - side / 2) / reach
+					local away = math.sqrt(x * x * 1.7 + y * y)
+					if away < 1.1 then
+						local holes = math.noise(x * 2.3, y * 1.1, seed) * 1.5 + math.noise(x * 6.1, y * 2.7, seed + 3) * 0.9
+						alpha[row * side + column + 1] = 0.5 * math.clamp(0.5 + holes - 0.5 * away, 0, 1) * math.clamp((1.1 - away) * 2.5, 0, 1)
+					end
+				end
+			end
+		end
+		for thread = 1, random:NextInteger(2, 5) do
+			local long = reach * 2 * random:NextNumber(0.25, 1)
+			local x = side / 2 + reach * random:NextNumber(-0.75, 0.75)
+			local top = side / 2 - long / 2 + (reach - long / 2) * random:NextNumber(-0.8, 0.8)
+			local lean, bend = random:NextNumber(-0.22, 0.22), random:NextNumber(2, 9)
+			local wide, strength = random:NextNumber(0.6, 2.1), random:NextNumber(0.4, 1)
+			local seed = cell * 5.7 + thread * 2.9
+			for step = 0, long do
+				local along = step / long
+				local held = math.noise(step * 0.11, seed, 0.7) + 0.32 - 0.25 * along
+				if held > 0 then
+					local swell = (0.5 + 1.1 * math.clamp(held, 0, 1)) * math.min(along * 5, (1 - along) * 3, 1)
+					Dab(x + lean * step + bend * math.noise(step * 0.035, seed, 4.1), top + step, math.max(wide * swell, 0.35), 0.9, strength * math.clamp(held * 2.6, 0, 1))
+				end
+			end
+		end
+		for _ = 1, random:NextInteger(16, 44) do
+			local turn, out = random:NextNumber() * 2 * math.pi, reach * 1.05 * random:NextNumber() ^ 0.7
+			local small = 0.45 + 1.25 * random:NextNumber() ^ 4
+			Dab(side / 2 + out * math.cos(turn), side / 2 + out * math.sin(turn), small, small * random:NextNumber(1, 2.4), random:NextNumber(0.25, 1))
+		end
+		local left, top = cell % grid * side, cell // grid * side
+		for at, value in alpha do
+			local row, column = (at - 1) // side, (at - 1) % side
+			buffer.writeu8(pixels, ((top + row) * size + left + column) * 4 + 3, math.round(255 * value))
 		end
 	end
 	local image = Instance.new("EditableImage")
-	image.Name = "RallySheets"
+	image.Name = "RallyThreads"
 	image:Resize(size, size)
-	assert(image:FromBuffer(pixels), "the picture of the water's sheets was refused")
+	assert(image:FromBuffer(pixels), "the picture of the water's threads was refused")
 	image.Parent = parent
 	return image.ContentId
 end
@@ -231,12 +258,23 @@ local function Dust(parent: Instance): string
 				local round = x * x + y * y
 				local alpha = 0
 				if round < 1 then
-					local lumps = math.noise(x * 2.4, y * 1.0, seed + 0.3) * 0.9 + math.noise(x * 6.5, y * 1.8, seed + 4.9) * 0.7
+					local lumps = math.noise(x * 1.7, y * 1.3, seed + 0.3) * 0.9 + math.noise(x * 4.1, y * 2.6, seed + 4.9) * 0.45
 					local body = math.clamp((1 - round) * (0.95 + lumps), 0, 1)
-					local grain = math.clamp(0.5 + math.noise(x * 31, y * 4.5, seed + 7.1) * 0.8 + math.noise(x * 15, y * 3, seed + 2.2) * 0.8, 0, 1)
+					local grain = math.clamp(0.5 + math.noise(x * 37, y * 11, seed + 7.1) * 1.1 + math.noise(x * 19, y * 6, seed + 2.2) * 0.5, 0, 1)
 					alpha = body * (0.35 + 0.65 * body) * (0.6 + 0.6 * grain) * math.clamp((1 - round) * 3, 0, 1)
 				end
 				buffer.writeu8(pixels, ((cell // 2 * side + row) * size + cell % 2 * side + column) * 4 + 3, math.round(255 * math.clamp(alpha, 0, 1)))
+			end
+		end
+		-- A few single droplets in it, each a short faint stroke along its flight.
+		local random = Random.new(77 + cell)
+		for _ = 1, 45 do
+			local turn, out = random:NextNumber() * 2 * math.pi, 0.92 * random:NextNumber() ^ 0.6
+			local column = math.floor((0.5 + 0.5 * out * math.cos(turn)) * side)
+			local row, strength = math.floor((0.5 + 0.5 * out * math.sin(turn)) * side), random:NextNumber(0.2, 0.5) * (1 - 0.6 * out * out)
+			for step = 0, random:NextInteger(1, 4) do
+				local at = ((cell // 2 * side + math.min(row + step, side - 1)) * size + cell % 2 * side + column) * 4 + 3
+				buffer.writeu8(pixels, at, math.max(buffer.readu8(pixels, at), math.round(255 * strength)))
 			end
 		end
 	end
@@ -338,8 +376,7 @@ local function Nozzle(parent: Instance, name: string): Part
 end
 
 function Tyres.new(holder: Instance): Tyres
-	local puff, dust, torn, sheets, hook = Puff(holder), Dust(holder), Torn(holder), Sheets(holder), Hook("RallySprayShader", "-0.85, 0.15")
-	local standing = Hook("RallySheetShader", "-1.0, -0.7")
+	local puff, dust, torn, threads, hook = Puff(holder), Dust(holder), Torn(holder), Threads(holder), Hook()
 
 	local water = ColorSequence.new({
 		ColorSequenceKeypoint.new(0, CORE),
@@ -358,18 +395,19 @@ function Tyres.new(holder: Instance): Tyres
 		return made
 	end
 
-	-- Water that is still whole. It is seen before the dark ground, where the paler grey of the mist would be white.
-	local dark = ColorSequence.new(SHEET:Lerp(MIST, 0.35), MIST)
+	-- Water that flies in threads and drops and falls like a stone. It is seen before the dark ground, where the paler grey
+	-- of the mist would be white.
+	local dark = ColorSequence.new(SHEET, SHEET:Lerp(MIST, 0.3))
 	local function Sheet(parent: Instance, name: string): ParticleEmitter
 		local made = Thrown(parent, name)
 		made.Color = dark
-		made.Texture = sheets
-		made.ContentShader = standing
-		made.FlipbookLayout = Enum.ParticleFlipbookLayout.Grid2x2
+		made.Texture = threads
+		made.FlipbookLayout = Enum.ParticleFlipbookLayout.Grid4x4
 		made.FlipbookMode = Enum.ParticleFlipbookMode.Random
-		made.Squash = Fade(0, 0.35, 1, 0.6)
+		made.Orientation = Enum.ParticleOrientation.VelocityParallel
+		made.Rotation = NumberRange.new(0)
+		made.Squash = Fade(0, 0.35, 1, 0.75)
 		made.Acceleration = Vector3.new(0, -9.8, 0)
-		Soften(made, 0.08)
 		return made
 	end
 
@@ -386,6 +424,8 @@ function Tyres.new(holder: Instance): Tyres
 		local plume = Thrown(wake, "Plume")
 		plume.FlipbookLayout = Enum.ParticleFlipbookLayout.Grid2x2
 		plume.FlipbookMode = Enum.ParticleFlipbookMode.Random
+		plume.Orientation = Enum.ParticleOrientation.VelocityParallel
+		plume.Rotation = NumberRange.new(0)
 		plume.Squash = Fade(0, 0.2, 1, 0.45)
 		plume.Lifetime = if rear then NumberRange.new(0.5, 0.8) else NumberRange.new(0.3, 0.5)
 		-- Spread from the road up to the roof and no higher. Before the pale road mist hardly shows, before the dark wood it
@@ -397,61 +437,47 @@ function Tyres.new(holder: Instance): Tyres
 		Soften(plume, 0.4)
 
 		local drops = Thrown(above, "Drops")
-		-- Single drops, each a soft faint line along its way: a white dot is what no shutter shows.
+		-- Single drops, each a soft dot drawn out along its way.
 		drops.Texture = puff
-		drops.Size = Fade(0, 0.04, 0.3, 0.075, 1, 0.06)
-		drops.Squash = Fade(0, 2.6, 1, 2.2)
+		drops.Orientation = Enum.ParticleOrientation.VelocityParallel
+		drops.Rotation = NumberRange.new(0)
+		drops.Size = Fade(0, 0.018, 0.3, 0.042, 1, 0.03)
+		drops.Squash = Fade(0, 2.6, 1, 1.8)
 		drops.Color = ColorSequence.new(CORE:Lerp(MIST, 0.4))
-		drops.Transparency = Fade(0, 0.75, 0.6, 0.8, 1, 1)
+		drops.Transparency = Fade(0, 0.55, 0.6, 0.65, 1, 1)
 		drops.Lifetime = NumberRange.new(0.2, 0.6)
 		drops.SpreadAngle = Vector2.new(8, 11)
 		drops.Acceleration = Vector3.new(0, -9.8, 0)
-		drops.MaxParticles = 60
+		drops.MaxParticles = 110
+
+		local splash = Sheet(beside, "Splash")
+		splash.Size = Fade(0, 0.16, 0.3, 0.45, 1, 0.75)
+		splash.Transparency = Fade(0, 0.85, 0.12, 0.65, 0.5, 0.75, 1, 1)
+		splash.Lifetime = NumberRange.new(0.14, 0.36)
+		splash.SpreadAngle = Vector2.new(5, 14)
+		splash.MaxParticles = 22
 
 		local only: Rear? = nil
 		if rear then
 			-- What the tread flings up: sheets that rise behind the tyre, tear and fall.
 			local jets = Sheet(above, "Jets")
-			jets.Size = Fade(0, 0.2, 0.3, 0.5, 1, 1.05)
-			jets.Transparency = Fade(0, 0.65, 0.1, 0.36, 0.45, 0.6, 1, 1)
-			jets.Lifetime = NumberRange.new(0.16, 0.4)
+			jets.Size = Fade(0, 0.14, 0.3, 0.46, 1, 0.9)
+			jets.Transparency = Fade(0, 0.75, 0.1, 0.5, 0.6, 0.6, 1, 1)
+			jets.Lifetime = NumberRange.new(0.24, 0.62)
 			-- No higher than the plume, or they fly before the wood as loose shreds.
-			jets.SpreadAngle = Vector2.new(6, 7)
-			jets.MaxParticles = 40
-
-			-- What the side of the tyre pushes away, low and faint. It is gone before it leaves the plume.
-			local splash = Sheet(beside, "Splash")
-			splash.Size = Fade(0, 0.24, 0.3, 0.55, 1, 1.05)
-			splash.Transparency = Fade(0, 0.85, 0.15, 0.68, 0.5, 0.8, 1, 1)
-			splash.Lifetime = NumberRange.new(0.12, 0.26)
-			splash.SpreadAngle = Vector2.new(4, 12)
-			splash.MaxParticles = 26
+			jets.SpreadAngle = Vector2.new(5, 6)
+			jets.MaxParticles = 45
 
 			-- The thick of it, on the road right behind the tread. It stays under the bumper until the car has left it behind.
 			local core = Thrown(wake, "Core")
+			core.Texture = puff
 			core.Color = ColorSequence.new(CORE:Lerp(MIST, 0.25), CORE:Lerp(MIST, 0.6))
 			core.Size = Fade(0, 0.2, 0.3, 0.42, 1, 0.95)
-			core.FlipbookLayout = Enum.ParticleFlipbookLayout.Grid2x2
-			core.FlipbookMode = Enum.ParticleFlipbookMode.Random
-			core.Squash = Fade(0, 0.3, 1, 0.5)
-			core.Transparency = Fade(0, 0.65, 0.15, 0.45, 0.5, 0.62, 1, 1)
+			core.Transparency = Fade(0, 0.6, 0.15, 0.28, 0.5, 0.5, 1, 1)
 			core.Lifetime = NumberRange.new(0.16, 0.3)
 			core.SpreadAngle = Vector2.new(2.5, 4)
 			core.Acceleration = Vector3.new(0, -9.8, 0)
 			core.MaxParticles = 26
-
-			-- What stays over the wheel track, close to the road and drawn out along it.
-			local low = Thrown(behind, "Low")
-			low.FlipbookLayout = Enum.ParticleFlipbookLayout.Grid2x2
-			low.FlipbookMode = Enum.ParticleFlipbookMode.Random
-			low.Orientation = Enum.ParticleOrientation.VelocityParallel
-			low.Rotation = NumberRange.new(0)
-			low.Squash = Fade(0, 0.8, 1, 0.5)
-			low.Size = Fade(0, 0.4, 0.3, 0.8, 1, 1.25)
-			low.Transparency = Fade(0, 0.92, 0.2, 0.8, 0.6, 0.86, 1, 1)
-			low.Lifetime = NumberRange.new(0.18, 0.36)
-			low.SpreadAngle = Vector2.new(3, 7)
-			low.MaxParticles = 26
 
 			-- A tyre that slides on a wet road boils off little: a thin breath, no cloud.
 			local smoke = Emitter(behind, "Smoke")
@@ -487,14 +513,12 @@ function Tyres.new(holder: Instance): Tyres
 
 			only = {
 				Core = Valve(core, 75),
-				Low = Valve(low, 80),
-				Splash = Valve(splash, 100),
-				Jets = Valve(jets, 125),
+				Jets = Valve(jets, 70),
 				Smoke = Valve(smoke, 20),
 				Mud = Valve(mud, 280),
 				Clods = Valve(Solids(behind, "Clods", Color3.fromRGB(16, 11, 7), 0.024, -0.3), 150),
 				Blades = Valve(Solids(behind, "Blades", Color3.fromRGB(22, 27, 9), 0.013, 2.2), 90),
-				Stones = Valve(Solids(behind, "Stones", Color3.fromRGB(38, 35, 31), 0.010, -0.45), 85),
+				Stones = Valve(Solids(behind, "Stones", Color3.fromRGB(84, 81, 75), 0.018, -0.45), 85),
 			}
 		end
 		table.insert(trails, {
@@ -503,10 +527,10 @@ function Tyres.new(holder: Instance): Tyres
 			Beside = beside,
 			Wake = wake,
 			Plume = Valve(plume, if rear then 100 else 60),
-			Drops = Valve(drops, 110),
+			Drops = Valve(drops, 200),
+			Splash = Valve(splash, 48),
 			Rear = only,
 			Last = nil,
-			Lean = {},
 			Dense = -1,
 			Large = -1,
 			Wet = EVEN,
@@ -587,29 +611,6 @@ local function Swell(trail: Trail, strength: number, large: number)
 	emitter.Transparency, emitter.Size = NumberSequence.new(clear), NumberSequence.new(size)
 end
 
--- Turns an emitter's next pictures along the way its water takes over the screen. The camera goes with the car, so an open
--- shutter draws the water along `flow`, its way as the car sees it, and not along its way over the road.
-local function Aim(trail: Trail, emitter: ParticleEmitter, at: Vector3, flow: Vector3, spread: number)
-	local camera = workspace.CurrentCamera :: Camera?
-	if camera == nil then
-		return
-	end
-	-- A little on from where it starts, for there most of it is seen.
-	local from = camera.CFrame:PointToObjectSpace(at + flow * 0.06)
-	local to = camera.CFrame:PointToObjectSpace(at + flow * 0.16)
-	if from.Z > -0.5 or to.Z > -0.5 then
-		return
-	end
-	local right, up = to.X / -to.Z - from.X / -from.Z, to.Y / -to.Z - from.Y / -from.Z
-	-- `Rotation` turns a picture that faces the camera clockwise.
-	local lean = math.deg(math.atan2(right, up))
-	local last = trail.Lean[emitter]
-	if last == nil or math.abs((lean - last + 180) % 360 - 180) > 4 then
-		trail.Lean[emitter] = lean
-		emitter.Rotation = NumberRange.new(lean - spread, lean + spread)
-	end
-end
-
 local function Mark(self: Tyres, trail: Trail, wheel: Wheel, sliding: number)
 	local at = wheel.Contact
 	if not wheel.Grounded or wheel.Surface ~= "Asphalt" or sliding < 0.28 then
@@ -673,11 +674,8 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 		local side = velocity - wheel.Frame.LookVector * velocity:Dot(wheel.Frame.LookVector)
 		local free = side.Magnitude > 1 and side:Dot(out) > 0
 		local shoved = if only and hard and free then math.clamp((sliding - 0.15) / 0.45, 0, 1) else 0
-		-- Even a thin film leaves the side of the tyre as a low sheet.
-		local sheet = if hard and thrown > 0 then math.max(pool, shoved, 0.25 + 0.35 * wet) else 0
-		if only then
-			Rate(only.Splash, only.Splash.Most * thrown * sheet)
-		end
+		local sheet = math.max(pool, shoved)
+		Rate(trail.Splash, trail.Splash.Most * thrown * sheet)
 
 		-- Water keeps most of the car's speed, or it would be behind the chase camera at once.
 		local along = ahead * (0.7 * pace) - wheel.Frame.LookVector * (0.35 * math.min(spun, 14))
@@ -687,10 +685,9 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 			then wheel.Contact - state.Frame.LookVector * OVERHANG + Vector3.new(0, 0.14, 0)
 			else wheel.Contact - ahead * 0.24 + Vector3.new(0, 0.1, 0)
 		local low = along + out * ((if only then REAR_ASIDE else FRONT_ASIDE) * share) + Vector3.new(0, 0.6 + 0.065 * pace, 0)
-		local fan = along + out * ((if only then REAR_ASIDE + 0.9 else FRONT_ASIDE) * share) + Vector3.new(0, 0.9 + 0.07 * pace, 0)
+		local fan = along + out * ((if only then REAR_ASIDE else FRONT_ASIDE) * share) + Vector3.new(0, 0.8 + 0.07 * pace, 0)
 		trail.Behind.CFrame = CFrame.lookAt(from, from + low)
-		local root = if only and hard then wheel.Contact - ahead * 0.16 + Vector3.new(0, 0.08, 0) + out * 0.08 else from
-		trail.Above.CFrame = CFrame.lookAt(root, root + fan)
+		trail.Above.CFrame = CFrame.lookAt(from, from + fan)
 		local speed, rise = low.Magnitude, fan.Magnitude
 		trail.Drops.Emitter.Speed = NumberRange.new(rise * 0.7, rise * 1.3)
 		if thrown > 0 then
@@ -699,26 +696,19 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 			local start = wheel.Contact - ahead * 0.3 + out * 0.12 + Vector3.new(0, 0.14, 0)
 			trail.Wake.CFrame = CFrame.lookAt(start, start + up)
 			trail.Plume.Emitter.Speed = NumberRange.new(up.Magnitude * 0.9, up.Magnitude * 1.06)
-			Aim(trail, trail.Plume.Emitter, start, up - velocity, 16)
-			Aim(trail, trail.Drops.Emitter, from, fan - velocity, 14)
-			if only and hard then
-				Aim(trail, only.Core.Emitter, start, up - velocity, 14)
-			end
 		end
-		if only and sheet > 0 then
+		if sheet > 0 then
 			local way = if shoved > pool then side.Unit * 1.5 else out
-			local flat = along + way * (2 + 0.1 * pace) + Vector3.new(0, 0.8 + 0.035 * pace + 1.4 * shoved, 0)
+			local flat = along + way * (2.5 + 0.13 * pace) + Vector3.new(0, 0.7 + 0.03 * pace + 1.4 * shoved, 0)
 			-- It leaves the side of the tyre where that meets the road.
 			local foot = wheel.Contact + way * 0.13 + Vector3.new(0, 0.07, 0)
 			trail.Beside.CFrame = CFrame.lookAt(foot, foot + flat)
-			only.Splash.Emitter.Speed = NumberRange.new(flat.Magnitude * 0.9, flat.Magnitude * 1.08)
-			Aim(trail, only.Splash.Emitter, foot, flat - velocity, 10)
+			trail.Splash.Emitter.Speed = NumberRange.new(flat.Magnitude * 0.85, flat.Magnitude * 1.15)
 		end
 
 		if only then
 			local digging = math.clamp(sliding * 1.3 + thrown * 0.5, 0, 1) * math.clamp(math.max(pace, spun) / 9, 0, 1)
 			local dug = if grounded then digging else 0
-			Rate(only.Low, if hard then only.Low.Most * thrown * (0.4 + 0.6 * wet) else 0)
 			Rate(only.Core, if hard then only.Core.Most * thrown * (0.35 + 0.65 * wet) else 0)
 			Rate(only.Jets, if hard then only.Jets.Most * thrown * (0.3 + 0.5 * wet + 0.2 * sliding) else 0)
 			Rate(only.Smoke, if grounded and hard then only.Smoke.Most * math.clamp((sliding - 0.2) / 0.5, 0, 1) else 0)
@@ -727,9 +717,7 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 			Rate(only.Blades, if grass then only.Blades.Most * dug else 0)
 			Rate(only.Stones, if surface == "Gravel" then only.Stones.Most * dug else 0)
 			if hard then
-				only.Jets.Emitter.Speed = NumberRange.new(rise * 0.86, rise * 1.08)
-				Aim(trail, only.Jets.Emitter, root, fan - velocity, 18)
-				only.Low.Emitter.Speed = NumberRange.new(speed * 0.45, speed * 0.75)
+				only.Jets.Emitter.Speed = NumberRange.new(rise * 0.78, rise * 1.12)
 				local flow = trail.Plume.Emitter.Speed
 				only.Core.Emitter.Speed = NumberRange.new(flow.Min * 0.94, flow.Max * 0.98)
 				if sliding > 0.1 then

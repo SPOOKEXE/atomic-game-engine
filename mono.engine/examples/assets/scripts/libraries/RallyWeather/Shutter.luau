@@ -96,24 +96,21 @@ vec4 Pass(PassInput i) {
 	// What leads may be the pixel's own surface, and that may stand still: each spares reads.
 	bool leads = lead == own, still = dot(own, own) < 0.25;
 	// A hair to the side from tap to tap, or each row of twigs would leave a comb of level lines before the sky.
-	vec2 aside = vec2(-lead.y, lead.x) / longest * min(longest * 0.08, 0.8) * lighting.Target.zw;
+	vec2 aside = vec2(-lead.y, lead.x) / longest * min(longest * 0.16, 1.5) * lighting.Target.zw;
 	int taps = clamp(int(longest / APART), 8, MOST_TAPS);
 	for (int k = 0; k < taps; ++k) {
 		float share = (float(k) + 0.5) / float(taps) - 0.5;
 		// The shutter takes its time to open and to close, so a smear has no hard ends.
 		float open = 1.0 - smoothstep(0.28, 0.5, abs(share));
-		vec2 hair = aside * ((fract(0.3 + float(k) * 0.618) - 0.5));
+		vec2 hair = aside * (fract(0.3 + float(k) * 0.618) - 0.5);
 		whole += open;
 		// Something nearer, whose own smear reaches this pixel, stood before it for this part of the time.
 		vec2 uv = i.UV + lead * share * lighting.Target.zw + hair;
 		float there = Solid(uv);
 		vec2 way = Way(Place(uv, there), other);
-		float goes = max(length(way), 1e-3), from = abs(share) * longest / goes;
-		if (!other && there < depth * 0.95 && from < 0.5) {
-			// A slower one is met by fewer taps, though it stood there as long, so each of them counts for more.
-			float stood = (1.0 - smoothstep(0.28, 0.5, from)) * min(longest / goes, 8.0);
-			front += Colour(uv).rgb * stood;
-			covered += stood;
+		if (!other && there < depth * 0.95 && length(way) >= longest * abs(share) * 1.9) {
+			front += Colour(uv).rgb * open;
+			covered += open;
 			continue;
 		}
 		if (still) continue;
@@ -127,8 +124,7 @@ vec4 Pass(PassInput i) {
 		behind += Colour(uv).rgb * open;
 		held += open;
 	}
-	front *= min(whole / max(covered, 1e-3), 1.0);
-	vec3 sum = front + max(whole - covered, 0.0) * (held > 0.0 ? behind / held : here);
+	vec3 sum = front + (whole - covered) * (held > 0.0 ? behind / held : here);
 	return vec4(sum / whole, smoothstep(0.4, 1.2, longest));
 }
 ]]
