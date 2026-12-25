@@ -31,7 +31,8 @@ vec3 Light(SurfaceOutput s, LightSample l) {
 	vec3 base = mix(vec3(0.04), s.Albedo, s.Metalness) * clamp(s.Specular, 0.0, 1.0);
 	if (!l.IsSun) {
 		LampLight lamp = LightFromLamp(
-			s.Normal, view, l.Direction, l.Distance, l.Radius, l.Colour, s.Albedo, base, s.Roughness, s.Metalness
+			s.Normal, view, l.Direction, l.Distance, l.Radius, l.Colour, s.Albedo, base, s.Roughness, s.Metalness,
+			0.0
 		);
 		return (lamp.Matte + lamp.Shine) * l.Shadow;
 	}

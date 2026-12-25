@@ -112,7 +112,7 @@ LampLight LampOnto(int index, vec3 world, vec3 view, vec3 normal, vec3 albedo, v
 	return LightFromLamp(
 		normal, view, toLight, away, abs(lights.Colour[index].w), lights.Colour[index].rgb * falloff, albedo,
 		BaseReflectance(albedo, packed, material), clamp(material.r, 0.045, 1.0),
-		SurfaceMetalness(packed.a, material.g)
+		SurfaceMetalness(packed.a, material.g), SurfaceThinLeaf(packed.a, material.g)
 	);
 }
 

@@ -16,6 +16,12 @@ float SurfaceFinishedAlpha(float normalAlpha, float albedoAlpha) {
 	return normalAlpha < 1.0 / 6.0 ? 1.0 : albedoAlpha;
 }
 
+// One for a leaf that light passes through, and not for the bark or the cactus that only
+// stands in shade.
+float SurfaceThinLeaf(float normalAlpha, float channel) {
+	return SurfaceLetsThrough(normalAlpha) && channel > 0.0 ? 1.0 : 0.0;
+}
+
 float SurfaceMetalness(float normalAlpha, float channel) {
 	return SurfaceLetsThrough(normalAlpha) ? 0.0 : clamp(channel, 0.0, 1.0);
 }

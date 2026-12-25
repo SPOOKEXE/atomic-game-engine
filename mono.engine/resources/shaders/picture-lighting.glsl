@@ -75,8 +75,9 @@ float PictureSun(vec3 world, vec3 normal) {
 //
 // @param view Towards the eye.
 // @param base What the surface reflects head on.
+// @param leaves One for a thin leaf, as `LightFromLamp` wants it.
 vec3 PictureLamps(
-	vec3 world, vec3 normal, vec3 view, vec3 colour, vec3 base, float roughness, float metalness
+	vec3 world, vec3 normal, vec3 view, vec3 colour, vec3 base, float roughness, float metalness, float leaves
 ) {
 	vec3 lit = vec3(0.0);
 	for (int index = 0; index < MAX_LIGHTS; index++) {
@@ -85,7 +86,7 @@ vec3 PictureLamps(
 		float away = length(offset);
 		LampLight lamp = LightFromLamp(
 			normal, view, offset / max(away, 1e-4), away, abs(mediumLights.Colour[index].w),
-			mediumLights.Colour[index].rgb * MediumLightFalloff(index, world), colour, base, roughness, metalness
+			mediumLights.Colour[index].rgb * MediumLightFalloff(index, world), colour, base, roughness, metalness, leaves
 		);
 		lit += lamp.Matte + lamp.Shine;
 	}
@@ -111,7 +112,7 @@ vec3 PictureLight(
 		(pass.Ambient.rgb + pass.OutdoorAmbient.rgb * (max(normal.y, 0.0) * CrownSky(world)));
 	lit += (diffuse * cosine + fresnel * SunGloss(normal, view, toSun, halfway, roughness)) * pass.Direct.rgb *
 		PictureSun(world, ground) * WeatherShadowFactor(world);
-	return lit + PictureLamps(world, normal, view, colour, base, roughness, metalness);
+	return lit + PictureLamps(world, normal, view, colour, base, roughness, metalness, 0.0);
 }
 
 // How much of the picture's fog lies in front of something `away` metres off.

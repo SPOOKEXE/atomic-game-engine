@@ -331,7 +331,7 @@ vec3 LocalLight(vec3 normal, vec3 view, vec3 albedo, vec3 base, float roughness,
 
 		LampLight lamp = LightFromLamp(
 			normal, view, toLight, distance, abs(lights.Colour[index].w), lights.Colour[index].rgb * falloff, albedo, base,
-			roughness, metalness
+			roughness, metalness, 0.0
 		);
 		total += lamp.Matte + lamp.Shine;
 	}

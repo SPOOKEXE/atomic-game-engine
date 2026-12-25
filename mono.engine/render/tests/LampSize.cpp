@@ -1,5 +1,5 @@
-// The size of a lamp in its highlight, without a card: `highlight.glsl` is compiled here as C++
-// over GLM and held against the same lamp made of many points.
+// A lamp's highlight without a card: `highlight.glsl` is compiled here as C++ over GLM. Its size
+// is held against the same lamp made of many points, and that of a crown against its leaves.
 
 #include <engine/testing/Suite.hpp>
 
@@ -20,6 +20,7 @@ namespace lamp_size_shader {
 	using glm::dot;
 	using glm::max;
 	using glm::min;
+	using glm::mix;
 	using glm::normalize;
 	using glm::sqrt;
 	using glm::vec3;
@@ -59,7 +60,9 @@ namespace {
 
 	// The highlight of a lamp a metre off on polished white metal.
 	float Shine(const vec3 &view, const vec3 &toLight, float radius, float roughness) {
-		return shader::LightFromLamp(UP, view, toLight, 1.0f, radius, WHITE, WHITE, WHITE, roughness, 1.0f)
+		return shader::LightFromLamp(
+				   UP, view, toLight, 1.0f, radius, WHITE, WHITE, WHITE, roughness, 1.0f, 0.0f
+		)
 			.Shine.x;
 	}
 
@@ -81,6 +84,60 @@ namespace {
 			);
 		}
 		return sum / POINTS;
+	}
+
+	// What a round crown of flat leaves that point every way mirrors of a lamp, as a share of the
+	// matte light the engine gives white leaves there.
+	struct CrownShine {
+		// Each leaf by its own direction, where the leaves before it let the lamp through.
+		float Leaves = 0.0f;
+		// By the crown's direction, as a ball and as leaves.
+		float Ball = 0.0f, Rule = 0.0f;
+	};
+
+	// @param angle Between the ways to the eye and to the lamp.
+	CrownShine ShineOfCrown(float angle) {
+		constexpr int STEPS = 24, TURNS = 24;
+		// How many leaves lie one behind the other over the crown's radius, and how rough they are.
+		constexpr float DENSE = 3.0f, ROUGHNESS = 0.68f;
+		const vec3 toLight = At(angle), base = WHITE * 0.02f;
+		const auto lamp = [&](const vec3 &normal, float leaves) {
+			return shader::LightFromLamp(
+				normal, UP, toLight, 1.0f, 0.0f, WHITE, WHITE, base, ROUGHNESS, 0.0f, leaves
+			);
+		};
+		// Of a leaf the eye sees as much as it is turned to it, on the side that faces it.
+		float own = 0.0f, seen = 0.0f;
+		for (int ring = 0; ring < 200; ++ring)
+			for (int turn = 0; turn < 200; ++turn) {
+				const float facing = (float(ring) + 0.5f) / 200.0f;
+				own += facing *
+					   lamp(At(std::acos(facing), 2.0f * PI * (float(turn) + 0.5f) / 200.0f), 0.0f).Shine.x;
+				seen += facing;
+			}
+		own /= seen;
+		// How far it is from a place in the crown to its edge.
+		const auto out = [](const vec3 &place, const vec3 &way) {
+			const float along = glm::dot(place, way);
+			return std::sqrt(std::max(along * along + 1.0f - glm::dot(place, place), 0.0f)) - along;
+		};
+		CrownShine sum;
+		float matte = 0.0f;
+		for (int shell = 0; shell < STEPS; ++shell)
+			for (int ring = 0; ring < 2 * STEPS; ++ring)
+				for (int turn = 0; turn < TURNS; ++turn) {
+					const float radius = (float(shell) + 0.5f) / STEPS;
+					const float height = (float(ring) + 0.5f) / STEPS - 1.0f;
+					const vec3 normal = At(std::acos(height), 2.0f * PI * (float(turn) + 0.5f) / TURNS);
+					const vec3 place = normal * radius;
+					const float shown = radius * radius * std::exp(-DENSE * out(place, UP));
+					const auto ball = lamp(normal, 0.0f);
+					matte += shown * ball.Matte.x;
+					sum.Ball += shown * ball.Shine.x;
+					sum.Rule += shown * lamp(normal, 1.0f).Shine.x;
+					sum.Leaves += shown * std::exp(-DENSE * out(place, toLight)) * own;
+				}
+		return {sum.Leaves / matte, sum.Ball / matte, sum.Rule / matte};
 	}
 
 	// All the light a highlight sends out, summed over half vectors drawn from a lobe that is as
@@ -166,12 +223,35 @@ TEST_CASE("the size of a lamp shows on smooth things alone", "[render][lamp]") {
 	// In the middle of its own lamp a surface still gets a number.
 	CHECK(
 		std::isfinite(
-			shader::LightFromLamp(UP, UP, UP, 0.0f, 0.03f, WHITE, WHITE, WHITE, 0.045f, 1.0f).Shine.x
+			shader::LightFromLamp(UP, UP, UP, 0.0f, 0.03f, WHITE, WHITE, WHITE, 0.045f, 1.0f, 0.0f).Shine.x
 		)
 	);
 	CHECK(
 		std::isfinite(
-			shader::LightFromLamp(UP, UP, UP, 0.0f, 0.0f, WHITE, WHITE, WHITE, 0.045f, 1.0f).Shine.x
+			shader::LightFromLamp(UP, UP, UP, 0.0f, 0.0f, WHITE, WHITE, WHITE, 0.045f, 1.0f, 0.0f).Shine.x
 		)
 	);
+}
+
+// Leaves carry their crown's normal, so by that alone a crown before a lamp has the glare of one
+// smooth ball.
+TEST_CASE("a crown before a lamp shines as its leaves do and not as a ball", "[render][lamp][foliage]") {
+	// The lamp half behind the crown, beside it and beside the eye.
+	for (const float angle : {2.3f, 1.6f, 0.5f}) {
+		const CrownShine crown = ShineOfCrown(angle);
+		INFO(
+			"lamp at " << angle << " from the eye, shine to matte light: leaves " << crown.Leaves << ", rule "
+					   << crown.Rule << ", ball " << crown.Ball
+		);
+		// The leaves' own shade is not in the matte light nor in the rule, so they differ by it.
+		CHECK(crown.Rule < 2.5f * crown.Leaves);
+		CHECK(crown.Rule > 0.3f * crown.Leaves);
+	}
+	// Straight behind it only a thin rim is lit and seen, where the rule's soft edge counts most.
+	const CrownShine behind = ShineOfCrown(2.9f);
+	INFO("lamp behind: leaves " << behind.Leaves << ", rule " << behind.Rule << ", ball " << behind.Ball);
+	CHECK(behind.Rule < 6.0f * behind.Leaves);
+	// The case has a fault to find: by the crown's direction alone it is far too bright.
+	CHECK(ShineOfCrown(2.3f).Ball > 5.0f * ShineOfCrown(2.3f).Leaves);
+	CHECK(behind.Ball > 50.0f * behind.Leaves);
 }

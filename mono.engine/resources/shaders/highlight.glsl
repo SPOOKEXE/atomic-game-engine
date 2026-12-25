@@ -49,6 +49,28 @@ vec3 SunHighlight(vec3 normal, vec3 view, vec3 toLight, float roughness, vec3 su
 	return min(sun * (lambert * visible * wide / (spread * spread)), vec3(65000.0));
 }
 
+// What a crown or a meadow mirrors of a light, before Fresnel and as a share of the light. Its
+// leaves point every way, while the normal here is mostly that of the whole crown, one smooth
+// ball. A lobe round that is the glare of a ball, many times what the leaves send.
+//
+// Flat leaves that point evenly every way send a quarter, however rough they are: each square
+// metre of leaf spreads what falls on half of it over the whole sphere, and shows half of
+// itself to the eye. Nothing comes from a side of the crown that is turned away: the light
+// falls on the outer faces there, and the eye looks through gaps at the inner ones.
+//
+// @param facing The cosine between the crown's normal and the way to the eye, with its sign.
+float LeavesMirror(float facing) {
+	// Leaves lean from their crown's normal, so that has no sharp edge. How soft it is, two
+	// tenths to both sides, is a choice: the light of a whole crown hardly changes with it.
+	return 0.25 * clamp(2.5 * facing + 0.5, 0.0, 1.0);
+}
+
+// How many of the leaves the eye sees that the light reaches, in a thick layer of them. For a
+// light whose shade in the crown is not known: one that has it must not take this as well.
+float LeavesLit(float facing, float lambert) {
+	return lambert > 0.0 ? lambert / (lambert + max(facing, 0.0)) : 0.0;
+}
+
 // Fresnel with a white edge on everything, which the sun's light uses where `SunHighlight`
 // is not in use.
 vec3 FresnelWhiteEdge(float cosine, vec3 base) {
@@ -75,10 +97,12 @@ struct LampLight {
 // metres, `radius` its own size in them and `base` the reflectance head on. Nothing is worked
 // out where no light arrives.
 //
+// `leaves` is one for a thin leaf, whose neighbours point other ways than its normal says.
+//
 // The tests compile this file as C++ over GLM too, see `render/tests/LampSize.cpp`.
 LampLight LightFromLamp(
 	vec3 normal, vec3 view, vec3 toLight, float away, float radius, vec3 arriving, vec3 albedo, vec3 base,
-	float roughness, float metalness
+	float roughness, float metalness, float leaves
 ) {
 	LampLight light = LampLight(vec3(0.0), vec3(0.0));
 	float lambert = dot(normal, toLight);
@@ -96,7 +120,10 @@ LampLight LightFromLamp(
 		1e-5
 	);
 	float spread = peak * peak * (wide - 1.0) + 1.0;
-	light.Shine = min(fresnel * arriving * (lambert * visible * wide / (spread * spread)), vec3(65000.0));
+	float mirrored = mix(
+		lambert * visible * wide / (spread * spread), LeavesMirror(dot(normal, view)) * LeavesLit(facing, lambert), leaves
+	);
+	light.Shine = min(fresnel * arriving * mirrored, vec3(65000.0));
 	return light;
 }
 
