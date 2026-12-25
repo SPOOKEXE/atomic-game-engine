@@ -21,4 +21,5 @@ void main() {
 		surface.Colour, surface.Normal, surface.Roughness, surface.Openness, 0.0, 0.0,
 		fract(inPlace.xz + terrainRules.Anchor.xz)
 	);
+	outMaterial.a = TERRAIN_SPECULAR - TERRAIN_SPECULAR * surface.Dullness;
 }

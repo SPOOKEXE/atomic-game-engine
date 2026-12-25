@@ -29,6 +29,8 @@ layout(set = 3, binding = TERRAIN_COLOURS) uniform TerrainColours {
 	vec4 RiverColour;
 	// What a metre of it lets through.
 	vec4 RiverClear;
+	// How much of the usual reflection each layer's material leaves out, four to a row.
+	vec4 Dullness[4];
 } terrainColours;
 
 #define GROUND_COLOURS terrainColourMaps
@@ -44,13 +46,22 @@ vec3 GroundWrapsOf(uint id) {
 	return terrainColours.Wraps[id].xyz;
 }
 
+// How strongly ground reflects whose material leaves nothing out: half as strongly as a part.
+const float TERRAIN_SPECULAR = 0.5;
+
 struct TerrainSurface {
 	vec3 Colour;
 	float Roughness;
 	vec3 Normal;
 	// How much of the sky it sees.
 	float Openness;
+	// How much of the usual reflection it leaves out, zero for all but dull materials.
+	float Dullness;
 };
+
+float TerrainDullness(uint id) {
+	return terrainColours.Dullness[id >> 2][id & 3u];
+}
 
 // How bright a wood is beside an even cover of its colour, for the shade its trees cast on
 // each other.
@@ -115,10 +126,11 @@ TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4], float shore) 
 	float farShare;
 	TerrainWeightsWide(place, normal, painted, shore, width, ids, weights, farId, farShare);
 	bool mapped = terrainColours.Kind.x > 0.5;
-	TerrainSurface surface = TerrainSurface(vec3(0.0), 0.0, normal, 1.0);
+	TerrainSurface surface = TerrainSurface(vec3(0.0), 0.0, normal, 1.0, 0.0);
 	if (mapped) {
 		GroundSample ground = GroundMaterial(place, placeX, placeY, normal, ids, weights);
-		surface = TerrainSurface(ground.Albedo, ground.Roughness, ground.Normal, ground.Occlusion);
+		surface = TerrainSurface(ground.Albedo, ground.Roughness, ground.Normal, ground.Occlusion, 0.0);
+		weights = ground.Shares;
 	} else {
 		weights /= weights.x + weights.y + weights.z + weights.w;
 		for (int rank = 0; rank < 4; ++rank) {
@@ -126,6 +138,8 @@ TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4], float shore) 
 			surface.Roughness += terrainColours.Rows[ids[rank]].a * weights[rank];
 		}
 	}
+	for (int rank = 0; rank < 4; ++rank)
+		surface.Dullness += TerrainDullness(ids[rank]) * weights[rank];
 	// Patches some metres, some tens and some hundreds of metres wide, so a slope of
 	// one layer is not one flat sheet.
 	vec2 wrapped = place.xz + terrainRules.Anchor.xz;
@@ -175,6 +189,7 @@ TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4], float shore) 
 		surface.Roughness = mix(surface.Roughness, far.a, share);
 		surface.Normal = normalize(mix(surface.Normal, bent, share));
 		surface.Openness = mix(surface.Openness, 1.0, share);
+		surface.Dullness = mix(surface.Dullness, TerrainDullness(farId), share);
 	}
 	float off = max(max(abs(place.x), abs(place.y)), abs(place.z));
 	if (terrainColours.Rivers.w > 0.0 && off > terrainColours.Rivers.z) {
@@ -192,6 +207,8 @@ TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4], float shore) 
 			surface.Roughness = mix(surface.Roughness, mix(0.16, 0.7, river.z), share);
 			surface.Normal = normalize(mix(surface.Normal, vec3(0.0, 1.0, 0.0), share));
 			surface.Openness = mix(surface.Openness, 1.0, share);
+			// Water shines on grass as it does on stones.
+			surface.Dullness *= 1.0 - share;
 		}
 	}
 	return surface;

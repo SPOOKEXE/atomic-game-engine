@@ -424,7 +424,7 @@ namespace engine::render {
 		const world::WorldPoint zero = world::WorldPointOf(ground.Origin, {});
 		const std::array<double, 3> anchor{zero.X, zero.Y, zero.Z};
 		const TerrainRulesUniforms rules = TerrainRulesFor(ground.Layers, anchor);
-		const TerrainColoursUniforms colours = TerrainColoursFor(ground.Layers, anchor);
+		const TerrainColoursUniforms colours = TerrainColoursFor(ground.Layers, ground.Maps, anchor);
 		const core::Name owner = view.ContentOwnerOf(view.WorldName);
 		const auto meanOf = [&](const core::Name &name) {
 			return MeanOf(state, {name, owner, view.WorldName, view.WorldName});

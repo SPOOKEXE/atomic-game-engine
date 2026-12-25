@@ -65,6 +65,7 @@ namespace engine::render {
 		glm::uvec4 RiverRows{0u};
 		glm::vec4 RiverColour{0.0f};
 		glm::vec4 RiverClear{1.0f};
+		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS / 4> Dullness{};
 	};
 	struct TerrainDrawUniforms {
 		PassClip ViewProjection;
@@ -80,8 +81,13 @@ namespace engine::render {
 
 	// The colours and the maps' places from the same anchor. An index without a layer
 	// has what the one before it has, and bare ground what the lowest has.
-	TerrainColoursUniforms
-	TerrainColoursFor(std::span<const scene::TerrainLayer> layers, const std::array<double, 3> &anchor);
+	//
+	// @param maps The layers' materials, in their order. Layers past its end have none.
+	TerrainColoursUniforms TerrainColoursFor(
+		std::span<const scene::TerrainLayer> layers,
+		std::span<const scene::MaterialMaps> maps,
+		const std::array<double, 3> &anchor
+	);
 
 	// What the colour map of a layer counts as while it is not here: about the mean of
 	// photographed grass, wood floor, sand, stones and rock. A layer's own colour is a tint of

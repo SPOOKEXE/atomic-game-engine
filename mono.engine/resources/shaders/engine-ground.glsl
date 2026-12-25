@@ -62,6 +62,8 @@ struct GroundSample {
 	vec3 Normal;
 	float Roughness;
 	float Occlusion;
+	// How much each of the four materials shows here. Together they are one.
+	vec4 Shares;
 };
 
 float GroundHash(uvec2 cell) {
@@ -244,6 +246,7 @@ GroundSample GroundMaterial(vec3 at, vec3 atX, vec3 atY, vec3 normal, uvec4 ids,
 	ground.Normal = normalize(normal * sqrt(max(1.0 - dot(lean, lean), 0.01)) + lean);
 	ground.Roughness = roughOccluded.x;
 	ground.Occlusion = roughOccluded.y;
+	ground.Shares = stands;
 	return ground;
 }
 

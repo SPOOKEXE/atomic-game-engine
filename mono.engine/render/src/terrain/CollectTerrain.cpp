@@ -29,7 +29,8 @@ namespace engine::render {
 				  layer.From,
 				  layer.CrownSize,
 				  layer.TileSize,
-				  layer.NearWater})
+				  layer.NearWater,
+				  maps.SpecularFactor})
 				key = scene::TerrainMix(key, std::bit_cast<uint32_t>(value));
 			return scene::TerrainMix(
 				key,

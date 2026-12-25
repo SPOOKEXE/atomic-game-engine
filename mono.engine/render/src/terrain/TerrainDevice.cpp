@@ -469,8 +469,11 @@ namespace engine::render {
 		return rules;
 	}
 
-	TerrainColoursUniforms
-	TerrainColoursFor(std::span<const scene::TerrainLayer> layers, const std::array<double, 3> &anchor) {
+	TerrainColoursUniforms TerrainColoursFor(
+		std::span<const scene::TerrainLayer> layers,
+		std::span<const scene::MaterialMaps> maps,
+		const std::array<double, 3> &anchor
+	) {
 		TerrainColoursUniforms colours;
 		if (layers.empty()) return colours;
 		for (size_t index = 0, held = 0; index < colours.Rows.size(); ++index) {
@@ -489,6 +492,9 @@ namespace engine::render {
 				colours.Wraps[index][axis] =
 					Wrapped(std::floor(anchor[size_t(axis)] / tile / TERRAIN_MAP_WRAP), TERRAIN_MAP_WRAPS);
 			colours.Wraps[index][3] = layer.CrownSize;
+			if (held < maps.size())
+				colours.Dullness[index / 4][int(index % 4)] =
+					1.0f - std::clamp(maps[held].SpecularFactor, 0.0f, 1.0f);
 		}
 		return colours;
 	}
@@ -768,7 +774,7 @@ namespace engine::render {
 		held.Chunks.Update({ground.Ground, eye, ground.Horizon, ground.Detail});
 		SendChunks(state, command, held);
 		Rules = TerrainRulesFor(ground.Layers, eye);
-		Colours = TerrainColoursFor(ground.Layers, eye);
+		Colours = TerrainColoursFor(ground.Layers, ground.Maps, eye);
 		CoverGround(state, command, view);
 		const float detail = held.Chunks.ShownDetail();
 		CoverRivers(state, command, ground, eye, detail);

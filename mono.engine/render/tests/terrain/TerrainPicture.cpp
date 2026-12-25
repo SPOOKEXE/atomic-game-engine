@@ -1,6 +1,7 @@
 // Smooth ground drawn: closed from near to the horizon while it streams, edited,
 // made of its layers, and the same in a mirror.
 
+#include "../StageFixture.hpp"
 #include "GroundWorld.hpp"
 
 #include <engine/assets/Texture.hpp>
@@ -90,6 +91,39 @@ namespace {
 	float Vale(uint64_t, double x, double z) {
 		if (!(std::abs(x) < 9'000.0 && std::abs(z) < 9'000.0)) return -1.0f;
 		return float((20.0 + std::abs(x) * 0.03 + (9'000.0 - z) * 0.01) / 1'000.0);
+	}
+
+	// Lets `Reflections` read the plane that holds them.
+	void ShowReflections(GroundWorld &world) {
+		REQUIRE(world.Device.Render.SetPipeline(
+			world.Seen.Pipeline, BuildFrame(Raster() + ExportNode("material-export", "material"))
+		));
+	}
+
+	// How strongly each pixel reflects, 0 to 255, once the ground has settled.
+	std::vector<uint8_t> Reflections(GroundWorld &world) {
+		world.Settle();
+		const uint64_t token = QueueResourceImage(
+			world.Device.Render, world.Seen.Pipeline, core::Name("material-export"), world.Seen.Slot
+		);
+		REQUIRE(token != 0);
+		world.Frame(true);
+		for (int tries = 0; tries < 10'000; ++tries) {
+			const auto taken = TakeResourceImage(world.Device.Render, token);
+			if (!taken) {
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				continue;
+			}
+			REQUIRE(taken->Status == ResourceImageStatus::Ok);
+			REQUIRE(taken->Format == ResourceImageFormat::RGBA8_UNorm);
+			std::vector<uint8_t> out;
+			for (uint32_t y = 0; y < taken->Height; ++y)
+				for (uint32_t x = 0; x < taken->Width; ++x)
+					out.push_back(std::to_integer<uint8_t>(taken->Pixels[y * taken->RowStride + x * 4 + 3]));
+			return out;
+		}
+		FAIL("no capture of the material plane");
+		return {};
 	}
 }
 
@@ -593,6 +627,108 @@ TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is
 	});
 	world.Frame();
 	CHECK(world.Drawn().Counts().MapBytes == 0);
+}
+
+TEST_CASE("ground reflects as strongly as its material says", "[render][terrain][gpu]") {
+	GroundWorld world(320, 180);
+	ShowReflections(world);
+	const auto box = [&](std::array<double, 3> centre, core::Vector3 half) {
+		REQUIRE(
+			scene::EditTerrain(
+				world.Store, {.Shape = scene::TerrainBrushShape::Box, .Centre = centre, .Extent = half}
+			)
+		);
+	};
+	box({0, -8, 0}, {100, 8, 60});
+	box({0, 10, -40}, {100, 10, 20});
+	const core::Name grass("terrain_picture.grass"), wood("terrain_picture.wood");
+	const ecs::Entity floor = world.AddLayer("Floor", {.Index = 0});
+	world.AddLayer("Wall", {.MinimumSlope = 60.0f, .Index = 2});
+	const ecs::Entity distant = world.AddLayer(
+		"Wood", {.MaximumSlope = 45.0f, .MinimumHeight = 14.0f, .From = 40.0f, .CrownSize = 7.0f, .Index = 5}
+	);
+	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 34.0f, 40.0f}, {0.0f, 2.0f, -8.0f});
+
+	// Half as strongly as a part, which no material at all and one that leaves nothing out share
+	// to the last bit.
+	const std::vector<uint8_t> bare = Reflections(world);
+	const auto count = [](const std::vector<uint8_t> &plane, int low, int high) {
+		return std::ranges::count_if(plane, [&](uint8_t is) { return is >= low && is <= high; });
+	};
+	const auto usual = count(bare, 127, 128);
+	REQUIRE(usual > 30'000);
+	CHECK(usual == count(bare, 1, 255));
+	for (const bool mapped : {false, true}) {
+		INFO((mapped ? "with" : "without") << " a map");
+		scene::MaterialMaps maps;
+		if (mapped) {
+			assets::TextureData grey;
+			grey.Width = grey.Height = 1;
+			grey.Format = assets::TextureFormat::RGBA8;
+			grey.Pixels.assign(4, std::byte{128});
+			maps.Colour = core::Name("terrain_picture.grey");
+			REQUIRE(world.Device.Render.AddTexture(maps.Colour, grey));
+		}
+		const auto record = [&](const core::Name &material, float strength) {
+			maps.SpecularFactor = strength;
+			scene::RecordMaterial(world.Store, material, maps);
+		};
+		record(grass, 1.0f);
+		record(wood, 1.0f);
+		world.Store.GetMutable<scene::TerrainLayer>(floor)->Material = grass;
+		world.Store.GetMutable<scene::TerrainLayer>(distant)->Material = wood;
+		CHECK(Reflections(world) == bare);
+
+		// The floor alone, and then what is only seen from afar alone. The rest stays.
+		record(grass, 0.5f);
+		const std::vector<uint8_t> dull = Reflections(world);
+		INFO(count(dull, 63, 64) << " dull, " << count(dull, 127, 128) << " as ever");
+		CHECK(count(dull, 63, 64) > 8'000);
+		CHECK(count(dull, 127, 128) > 3'000);
+		CHECK(count(dull, 1, 62) + count(dull, 129, 255) == 0);
+		record(grass, 1.0f);
+		record(wood, 0.0f);
+		const std::vector<uint8_t> airy = Reflections(world);
+		INFO(count(airy, 0, 1) - count(bare, 0, 1) << " of the wood");
+		CHECK(count(airy, 0, 1) - count(bare, 0, 1) > 1'500);
+		CHECK(count(airy, 127, 128) > 8'000);
+	}
+}
+
+TEST_CASE("a river on dull ground shines as water does", "[render][terrain][gpu]") {
+	GroundWorld world(320, 180);
+	ShowReflections(world);
+	scene::RegisterTerrainGenerator(core::Name("terrain_picture.Vale"), Vale, true);
+	world.Recipe().Generator = core::Name("terrain_picture.Vale");
+	world.Recipe().VerticalExtent = 1'000.0f;
+	world.Recipe().Enabled = true;
+	world.Settings().RiverCatchment = 16.0f;
+	world.Settings().Horizon = 6'500.0f;
+	const core::Name grass("terrain_picture.grass");
+	scene::MaterialMaps maps;
+	maps.SpecularFactor = 0.5f;
+	scene::RecordMaterial(world.Store, grass, maps);
+	world.AddLayer("Ground", {.Material = grass, .Index = 0});
+	const scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(world.Store);
+	REQUIRE(ground.Rivers != nullptr);
+	world.Seen.CameraFrame = core::CFrame::LookAt(
+		{4'600.0f, 3'000.0f, 3'000.01f},
+		{0.0f, ground.Rivers->Carve(0.0, 3'000.0, Vale(0, 0.0, 3'000.0) * 1'000.0f), 3'000.0f}
+	);
+	world.Seen.Camera.NearPlane = 10.0f;
+	world.Seen.Camera.FarPlane = 20'000.0f;
+	world.Seen.Camera.FieldOfViewRadians = 0.03f;
+	const auto shining = [](const std::vector<uint8_t> &plane) { return std::ranges::count(plane, 128); };
+	const auto shiningDry = shining(Reflections(world));
+	const ecs::Entity body =
+		world.Store.CreateInstance(ecs::Classes::Find(core::Name("WaterBody")), "Rivers");
+	REQUIRE(world.Store.SetParent(body, scene::WorkspaceOf(world.Store)));
+	world.Store.GetMutable<scene::WaterBody>(body)->Shape = scene::WaterShape::Terrain;
+	const std::vector<uint8_t> wet = Reflections(world);
+	INFO(shiningDry << " pixels shine dry, " << shining(wet) << " with a river");
+	CHECK(shiningDry == 0);
+	CHECK(shining(wet) > 200);
+	CHECK(std::ranges::count(wet, 64) > 20'000);
 }
 
 // Bumps that are too small to see far off still scatter the sun, so ground made of them
