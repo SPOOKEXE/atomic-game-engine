@@ -167,7 +167,7 @@ void Keep(inout Drop best, vec2 away, float size, float stretch, vec2 way, float
 	away = AsSeen(away);
 	way = normalize(AsSeen(way));
 	// Far off, as nearly every place is from the drop of its cell: what follows is dear.
-	float most = (1.45 * size + pixel) * stretch;
+	float most = (1.45 * size + 2.0 * pixel) * stretch;
 	if (dot(away, away) > most * most) return;
 	vec2 turned = vec2(dot(away, vec2(way.y, -way.x)), dot(away, way));
 	turned.y /= stretch;
@@ -175,10 +175,10 @@ void Keep(inout Drop best, vec2 away, float size, float stretch, vec2 way, float
 	float round_ = atan(turned.y, turned.x);
 	float edge = size * (1.0 + 0.20 * sin(round_ * 2.0 + size * 9000.0) + 0.13 * sin(round_ * 3.0 + size * 23000.0) + 0.07 * sin(round_ * 5.0 + size * 41000.0));
 	float reach = length(turned);
-	// It thins out to its edge, so no outline is drawn round it.
-	float cover = 1.0 - smoothstep(min(edge - pixel, 0.62 * edge), edge + 0.4 * pixel, reach);
-	// A drop smaller than a pixel dims with the share it covers.
-	cover *= min(size / (0.7 * pixel), 1.0);
+	// The eye looks at the road, so the glass is a hair out of focus: the edge is spread over some pixels, and a small drop
+	// dims by as much as it is spread.
+	float cover = 1.0 - smoothstep(min(edge - 1.5 * pixel, 0.5 * edge), edge + 1.3 * pixel, reach);
+	cover *= min(size / (1.1 * pixel), 1.0);
 	if (cover <= best.Cover) return;
 	best = Drop(away / max(size * stretch, 1e-5), cover, size, shine);
 }
@@ -349,22 +349,23 @@ void Running(inout Drop best, vec2 p, float sign_, float shown, float lanes, flo
 		// Whole just behind the head, then torn into short pieces, some swollen, some gone.
 		float torn = max(smoothstep(0.42, 0.56, Smooth(vec2(r * 95.0, bends), seed + 9.0)), 1.0 - smoothstep(0.006, 0.035, behind));
 		float wide = size * (0.14 + 0.34 * Smooth(vec2(r * 150.0, bends), seed + 10.0));
-		float cover = (1.0 - smoothstep(wide - 0.7 * pixel, wide + 0.7 * pixel, abs(side))) * min(wide / (0.7 * pixel), 1.0);
+		float cover = (1.0 - smoothstep(wide - 1.4 * pixel, wide + 1.4 * pixel, abs(side))) * min(wide / (1.3 * pixel), 1.0);
 		cover *= 0.7 * torn * (1.0 - smoothstep(0.25 * trail, trail, behind));
 		if (cover > best.Cover) best = Drop(vec2(side / wide * 0.5, side / wide * 0.7), cover, wide, 0.45);
 	}
 }
 
-// What a drop shows: the view behind it upside down, so the cloud lies as a bright edge in its foot and the dark wood and
-// road in its crown. Most of it is nearly clear and only bends the view. One too small to show that is a clear
-// dot with a little of the light from `above` it. White, many of them read as scratches.
+// What a drop shows: the view behind it upside down, so the cloud lies in its foot and the dark wood and road in its crown.
+// What it adds to the place behind it is held back, or it would stand on a dark wood as a white mark. It may take away more:
+// before the sky a drop is dark. One too small to show a picture is a faint dot of the light from `above` it.
 vec3 Bead(vec3 seen, vec3 behind, vec3 above, Drop drop, float pixels) {
-	vec3 light = max(mix(above, SKY, 0.27), behind * 1.15);
 	vec2 d = drop.Local;
-	float foot = smoothstep(0.35, -0.85, d.y + 0.15 * d.x);
-	vec3 body = mix(mix(behind, seen, 0.88), light * 1.05, foot * (0.30 + 0.45 * drop.Shine));
-	body *= 1.0 - 0.22 * smoothstep(-0.2, 0.8, d.y);
-	vec3 dot_ = mix(behind * 0.9, light * 0.8, 0.10 + 0.30 * drop.Shine);
+	float foot = smoothstep(0.5, -0.9, d.y + 0.15 * d.x);
+	vec3 light = max(mix(above, SKY, 0.35), behind);
+	vec3 body = mix(seen * mix(0.45, 1.0, foot), light, foot * foot * (0.35 + 0.35 * drop.Shine));
+	vec3 off = body - behind;
+	body = behind + max(off, vec3(0.0)) * 0.62 + min(off, vec3(0.0)) * 0.95;
+	vec3 dot_ = behind + max(light * 0.8 - behind, vec3(0.0)) * (0.07 + 0.18 * drop.Shine) - behind * 0.22;
 	return mix(dot_, body, smoothstep(0.9, 2.6, pixels));
 }
 
@@ -505,7 +506,7 @@ vec4 Pass(PassInput i) {
 		float worn = smoothstep(0.35, 0.75, Smooth(p * 7.0 + wiped.y * 3.0, 5.0));
 		float broad = Smooth(vec2(r * 34.0, angle * 8.0 + wiped.y * 17.0), 71.0), fine = Smooth(vec2(r * 120.0, angle * 15.0 + wiped.y * 9.0), 77.0);
 		smear = smoothstep(0.35, 0.95, 0.6 * broad + 0.4 * fine) * (0.2 + 0.8 * worn) * dry * dry;
-		film += q / r * (0.6 * broad + 0.4 * fine - 0.5) * 0.008 * dry * dry * (0.3 + 0.7 * worn);
+		film += q / r * (0.6 * broad + 0.4 * fine - 0.5) * 0.0025 * dry * dry * (0.3 + 0.7 * worn);
 		film += vec2(Smooth(p * 130.0, 81.0) - 0.5, Smooth(p * 130.0, 83.0) - 0.5) * 0.002 * exp(-wiped.x * 5.0);
 	}
 	if (angle > -0.03 && angle < SWEEP + 0.03) {
@@ -526,7 +527,7 @@ vec4 Pass(PassInput i) {
 		film += vec2(out_.y, -out_.x) * lines * (0.0015 + 0.0045 * torn) * rain;
 		// Where the blade never comes, fine water dims the view. It ends in a soft edge along the wiper's arc.
 		float beyond = max(max(r - OUTER, INNER - r), r * max(-angle, angle - SWEEP));
-		veil = (0.006 + 0.030 * torn) * smoothstep(0.0, 0.03, beyond) * rain;
+		veil = (0.003 + 0.010 * torn) * smoothstep(0.0, 0.03, beyond) * rain;
 	}
 
 	// What stands behind the glass.
@@ -537,7 +538,7 @@ vec4 Pass(PassInput i) {
 		if (Depth(at.xy) > at.z + 0.12) light = Colour(at.xy).rgb;
 	}
 	// The film is milky where it is thick.
-	light = mix(light, SKY * 0.7, 0.14 * smear + veil);
+	light = mix(light, SKY * 0.7, 0.03 * smear + veil);
 
 	if (drop.Cover > 0.0) {
 		vec2 d = drop.Local;
@@ -547,7 +548,7 @@ vec4 Pass(PassInput i) {
 		vec2 target = mix(p, vec2(0.0, 0.5 * TALL), 0.35) - d * vec2(0.34, 0.30) * (0.5 + 0.5 * rim);
 		target = vec2(clamp(target.x, -HALF_TOP + 0.05, HALF_TOP - 0.05), clamp(target.y, 0.10, TALL - 0.05));
 		// The view is some hundred times smaller in there, so one read would be a grain and no picture.
-		vec2 step_ = vec2(0.34, 0.30) * min(pixel / drop.Size, 0.5) * 0.33;
+		vec2 step_ = vec2(0.34, 0.30) * min(pixel / drop.Size, 0.5) * 0.6;
 		vec3 at, seen = vec3(0.0);
 		// See `Bead`: a smaller one shows no picture.
 		for (int k = 0; wide > 0.9 && k < 4; ++k) {
