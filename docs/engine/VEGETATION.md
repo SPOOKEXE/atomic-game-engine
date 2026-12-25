@@ -108,6 +108,10 @@ They are the same trees. One you see from three kilometres is the one you reach,
 the same turn and tint, and nothing changes hands on the way. Trees are drawn as
 pictures of themselves once they are small, see [Foliage](FOLIAGE.md).
 
+Shrubs and ferns come and go at the edge of `ViewDistance` as a camera moves. More than
+96 metres away they wait up to two seconds and change together, because every change has
+the wide shadow maps of the sun drawn again. What you clear or edit shows at once.
+
 - Only species whose `Stratum` is `Canopy` are drawn far off.
 - A layer with a `Mask` stays at its `ViewDistance`.
 - Small trees end first, so the wood thins out towards the end and has no edge. Behind

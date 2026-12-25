@@ -1289,6 +1289,84 @@ TEST_CASE("far trees are the trees chunks would grow, each drawn once", "[vegeta
 		CHECK(plant.Kind.CullDistance * plant.Plant.Scale <= NEAR_BY * 1.001f);
 }
 
+TEST_CASE(
+	"a walk changes the wood far away in few ticks, and an edit there in the next",
+	"[vegetation][streaming][far]"
+) {
+	VegetationLayer layer = Garden::Small();
+	layer.Species = "Spruce, Hazel, Meadow Grass";
+	layer.Temperature = 8.0f;
+	layer.ViewDistance = 130.0f;
+	layer.Density = 0.5f;
+	Garden garden("vegetation_streaming.walk", layer);
+	Store &store = garden.World;
+	garden.Hills();
+	garden.Settle();
+
+	// What casts a shadow: a change of it has the wide maps of the sun drawn again.
+	const auto casting = [&] {
+		std::set<uint64_t> out;
+		store.Each<const FoliageField, const VegetationRow>(
+			[&](Entity entity, const FoliageField &field, const VegetationRow &) {
+				for (const FoliageBatch &batch : field.Batches)
+					if (const auto *kind = FindFoliageSpecies(store, entity, batch.Species);
+						kind != nullptr && kind->CastShadow)
+						out.insert(batch.Key);
+			}
+		);
+		return out;
+	};
+	// Five seconds at a run.
+	std::set<uint64_t> stood = casting();
+	REQUIRE(stood.size() > 40);
+	const std::set<uint64_t> first = stood;
+	constexpr int TICKS = 300;
+	int changes = 0;
+	size_t bare = 0;
+	for (int tick = 1; tick <= TICKS; ++tick) {
+		const Vector3 eye{0.16f * float(tick), 2.0f, 0.0f};
+		store.Set(garden.Eye, Transform{CFrame(eye)});
+		garden.Tick();
+		std::this_thread::sleep_for(std::chrono::microseconds(200));
+		std::set<uint64_t> now = casting();
+		if (now != stood) ++changes;
+		stood = std::move(now);
+		bare += stood.empty() ? 1 : 0;
+	}
+	INFO("the wood changed in " << changes << " of " << TICKS << " ticks");
+	CHECK(changes >= 2);
+	CHECK(changes <= 4);
+	CHECK(bare == 0);
+	CHECK(stood != first);
+
+	// In the end the same wood stands as grows there at once.
+	garden.Settle();
+	Garden fresh("vegetation_streaming.walked", layer);
+	fresh.Hills();
+	fresh.World.Set(fresh.Eye, Transform{CFrame(Vector3{48.0f, 2.0f, 0.0f})});
+	fresh.Settle();
+	size_t missing = 0;
+	std::set<std::array<float, 3>> plants;
+	for (const Garden::Drawn &plant : garden.Plants(true))
+		plants.insert({plant.At.X, plant.At.Y, plant.At.Z});
+	for (const Garden::Drawn &plant : fresh.Plants(true))
+		missing += plants.contains({plant.At.X, plant.At.Y, plant.At.Z}) ? 0 : 1;
+	CHECK(missing == 0);
+
+	// Whoever clears wood sees it go, however far away it is.
+	const Vector3 bareAt{160.0f, 0.0f, 0.0f};
+	const auto standing = [&] {
+		return std::ranges::count_if(garden.Plants(true), [&](const Garden::Drawn &plant) {
+			return std::hypot(plant.At.X - bareAt.X, plant.At.Z - bareAt.Z) < 12.0f;
+		});
+	};
+	REQUIRE(standing() > 0);
+	REQUIRE(ClearVegetation(store, garden.Layer, bareAt, 30.0f));
+	for (int tick = 0; tick < 3; ++tick)
+		garden.Tick();
+	CHECK(standing() == 0);
+}
+
 TEST_CASE("far trees go down with smooth ground that is dug", "[vegetation][streaming][far]") {
 	RegisterSceneClasses();
 	VegetationLayer layer = Garden::Small();

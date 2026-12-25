@@ -31,6 +31,11 @@ namespace engine::vegetation {
 				.count();
 		}
 
+		// Wood that comes into reach or leaves it this far away waits, so that all of it
+		// changes together: each change makes the renderer draw its wide shadow maps again.
+		constexpr float HOLD_BEYOND = 96.0f;
+		constexpr uint64_t HOLD_TICKS = 120;
+
 		constexpr int REGION_SHIFT = 1;
 		static_assert(REGION_CHUNKS == int64_t{1} << REGION_SHIFT);
 		ChunkKey RegionOf(ChunkKey key) {
@@ -126,7 +131,9 @@ namespace engine::vegetation {
 			Work(store, pool, role, budget);
 		}
 		// Another layer may have given a field back.
-		if (RegionsStale || (Short && pool.Fields < budget.Fields)) FillRegions(store, pool, budget.Fields);
+		if (RegionsStale || (RegionsHeld && (store.Time().Tick >= HeldUntil || Pruned != Now)) ||
+			(Short && pool.Fields < budget.Fields))
+			FillRegions(store, pool, budget.Fields);
 		FillGroves(store, pool, budget.Fields);
 	}
 
@@ -137,6 +144,7 @@ namespace engine::vegetation {
 		for (auto &[key, region] : Regions)
 			ReleaseField(store, pool, region.Field);
 		Regions.clear();
+		RegionsHeld = false;
 		for (auto &[key, individual] : Individuals)
 			ReleaseIndividual(store, pool, individual.Mesh);
 		Individuals.clear();
@@ -200,7 +208,7 @@ namespace engine::vegetation {
 	VegetationStats LayerStream::Stats() const {
 		VegetationStats stats;
 		stats.Chunks = Chunks.size();
-		stats.Waiting = Waiting;
+		stats.Waiting = Waiting + (RegionsHeld ? 1 : 0);
 		stats.Individuals = Individuals.size();
 		for (const auto &[key, individual] : Individuals)
 			stats.MeshBytes += individual.Mesh.Bytes;
@@ -700,6 +708,9 @@ namespace engine::vegetation {
 		Fell(key, planting);
 		planting.Standing = std::move(next);
 		if (!planting.Standing.empty()) Regions[RegionOf(key)].Stale = RegionsStale = true;
+		if (std::exchange(planting.Stood, true))
+			if (const auto region = Regions.find(RegionOf(key)); region != Regions.end())
+				region->second.Edited = true;
 		planting.Dressed = true;
 		return true;
 	}
@@ -720,11 +731,21 @@ namespace engine::vegetation {
 		}
 	}
 
+	// Whether a region that changed waits for others. Never while a wood is first grown or
+	// moves over to new rules, because a field must not outlive its individuals.
+	//
+	// @param across How far it is from the nearest viewer.
+	bool LayerStream::Holds(uint64_t tick, float across, const Region *region) const {
+		return Pruned == Now && across > HOLD_BEYOND && (region == nullptr || !region->Edited) &&
+			   (!RegionsHeld || tick < HeldUntil);
+	}
+
 	// Gives the fields of regions that changed what their chunks stand, nearest
 	// first, for when the world has fewer left than there are regions.
 	void LayerStream::FillRegions(ecs::Store &store, FieldPool &pool, size_t room) {
 		RegionsStale = Short = false;
-		if (Regions.empty()) return;
+		const uint64_t tick = store.Time().Tick;
+		bool held = false;
 		ENGINE_PROFILE("vegetation.fields");
 		const auto due = [&](const Region &region) {
 			return region.Stale || (region.Refused && pool.Fields < room);
@@ -735,14 +756,28 @@ namespace engine::vegetation {
 			for (int64_t z = 0; z < REGION_CHUNKS; ++z)
 				for (int64_t x = 0; x < REGION_CHUNKS; ++x)
 					if (Chunks.contains({low.X + x, low.Z + z})) return false;
+			// Out of reach of every viewer. Another region may need its field sooner.
+			if (entry.second.Field != ecs::NULL_ENTITY && pool.Fields < room &&
+				Holds(tick, Reach(VegetationRole::Presented), nullptr)) {
+				held = true;
+				return false;
+			}
 			ReleaseField(store, pool, entry.second.Field);
 			return true;
 		});
 		for (const auto &[across, key] : Order)
 			if (const auto region = Regions.find(RegionOf(key));
-				region != Regions.end() && due(region->second))
+				region != Regions.end() && due(region->second)) {
+				// Its nearest chunk comes first in the order.
+				if (region->second.Stale && Holds(tick, across, &region->second)) {
+					held = true;
+					continue;
+				}
 				FillRegion(store, pool, room, region->first, region->second);
+			}
 		Short = std::ranges::any_of(Regions, [](const auto &entry) { return entry.second.Refused; });
+		if (held && !RegionsHeld) HeldUntil = tick + HOLD_TICKS;
+		RegionsHeld = held;
 	}
 
 	void
@@ -792,7 +827,7 @@ namespace engine::vegetation {
 			region.Undrawn += region.Plants;
 			region.Plants = region.Batches = 0;
 		}
-		region.Stale = false;
+		region.Stale = region.Edited = false;
 	}
 
 	// Publishes finished work.

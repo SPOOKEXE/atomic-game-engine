@@ -236,6 +236,8 @@ namespace engine::vegetation {
 			bool Working = false;
 			// Whether `Standing` is `Packed` less what was cleared.
 			bool Dressed = true;
+			// Whether it was dressed before, so that doing it again is an edit.
+			bool Stood = false;
 			// What its region's field holds of it.
 			std::vector<StandingBatch> Standing;
 		};
@@ -259,6 +261,8 @@ namespace engine::vegetation {
 			ecs::Entity Field;
 			// Whether the field holds what its chunks stand.
 			bool Stale = false;
+			// Whether what changed stood there before, which shows at once wherever it is.
+			bool Edited = false;
 			// Plants a limit kept out of the picture, and those in it.
 			size_t Undrawn = 0;
 			size_t Plants = 0;
@@ -316,6 +320,7 @@ namespace engine::vegetation {
 			bool canopy = true
 		);
 		void Root(ecs::Store &store, Chunk &chunk, bool solid);
+		bool Holds(uint64_t tick, float across, const Region *region) const;
 		void FillRegions(ecs::Store &store, FieldPool &pool, size_t room);
 		void FillRegion(ecs::Store &store, FieldPool &pool, size_t room, ChunkKey key, Region &region);
 		void PublishRegion(
@@ -388,6 +393,9 @@ namespace engine::vegetation {
 		// By the region of a chunk.
 		std::map<ChunkKey, Region> Regions;
 		bool RegionsStale = false;
+		// Whether regions far away wait whose chunks came or went, and until which tick.
+		bool RegionsHeld = false;
+		uint64_t HeldUntil = 0;
 		// Whether some region found no field left.
 		bool Short = false;
 		// Woody placements, by the tick they are due, and everything else.
