@@ -153,6 +153,14 @@ endforeach()
 # `<scene>/<library>`, one pair per line. A script demo with no modules is
 # absent.
 set(scene_libraries
+	Derelict/DerelictAstronaut
+	Derelict/DerelictKit
+	Derelict/DerelictSetBays
+	Derelict/DerelictSetBreach
+	Derelict/DerelictSetExterior
+	Derelict/DerelictSetPassage
+	Derelict/DerelictShow
+	Derelict/DerelictSpace
 	Island/DemoViews
 	Magic/MagicCore
 	Magic/MagicRuntime
