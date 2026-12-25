@@ -16,6 +16,8 @@ layout(set = 3, binding = 0, std140) uniform Bloom {
 	vec4 source;
 } bloom;
 
+#include "bloom-threshold.glsl"
+
 const int GATHER = 0, HALVE = 1, ACROSS = 2, DOWN = 3;
 
 // The image read at a place in its own pixels, never past the part in use. It stops a
@@ -37,7 +39,7 @@ vec3 Gather() {
 	for (int y = 0; y < 4; ++y)
 		for (int x = 0; x < 4; ++x) {
 			vec3 colour = texelFetch(sourceImage, clamp(first + ivec2(x, y), ivec2(0), last), 0).rgb;
-			sum += max(min(colour, vec3(65000.0)) - bloom.settings.y, vec3(0.0)) * weights[x] * weights[y];
+			sum += LightOver(min(colour, vec3(65000.0)), bloom.settings.y) * weights[x] * weights[y];
 		}
 	return sum;
 }

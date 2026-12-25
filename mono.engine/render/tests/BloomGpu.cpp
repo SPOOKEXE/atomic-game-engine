@@ -1,5 +1,8 @@
 // The `bloom` node: bright parts keep their light while it spreads, as one round spot
 // that stays the same when what it belongs to moves.
+//
+// `bloom-threshold.glsl` is also C++ over GLM, so what a pixel gives is checked here
+// with the file the device runs.
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
@@ -9,7 +12,10 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
+#include <glm/common.hpp>
+#include <glm/vec3.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -17,6 +23,12 @@
 #include <vector>
 
 TEST_SUITE_ID("engine.render.bloom")
+
+namespace bloom_shader {
+	using glm::max;
+	using glm::vec3;
+#include "../../resources/shaders/bloom-threshold.glsl"
+}
 
 namespace {
 	using namespace engine;
@@ -39,6 +51,8 @@ namespace {
 
 		// The square's own colour, under whatever light the view has.
 		core::Color3 Tint{0.0f, 0.0f, 0.0f};
+		// The colour of its glow.
+		core::Color3 Glowing{1.0f, 1.0f, 1.0f};
 
 		// @param left Where the square begins, in pixels from the left and from the top.
 		// @param strength How bright it glows by itself, 16 at most.
@@ -49,7 +63,7 @@ namespace {
 					glm::quat(1, 0, 0, 0),
 					{side, side},
 					Tint);
-			lamp.EmissiveTint = {1.0f, 1.0f, 1.0f};
+			lamp.EmissiveTint = Glowing;
 			lamp.EmissiveStrength = strength;
 			return Capture("glow-export");
 		}
@@ -104,6 +118,45 @@ TEST_CASE("bloom halves a picture as often as its radius asks", "[render][bloom]
 		if (plan.Halvings > 1) CHECK((size >> plan.Halvings) > 0);
 		CHECK(plan.Deviation <= 3.5f);
 	}
+}
+
+TEST_CASE("what glows keeps its colour", "[render][bloom]") {
+	using bloom_shader::LightOver;
+	for (const glm::vec3 colour :
+		 {glm::vec3(1.15f, 1.4f, 1.0f), glm::vec3(2.0f, 1.5f, 1.05f), glm::vec3(0.2f, 0.9f, 12.0f)})
+		for (const float threshold : {0.0f, 0.7f, 1.0f, 1.3f}) {
+			INFO("colour " << colour.r << " " << colour.g << " " << colour.b << " over " << threshold);
+			const glm::vec3 light = LightOver(colour, threshold);
+			const float most = std::max({colour.r, colour.g, colour.b});
+			CHECK(std::max({light.r, light.g, light.b}) == Catch::Approx(most - threshold));
+			for (int channel = 0; channel < 3; ++channel)
+				CHECK(light[channel] * most == Catch::Approx(colour[channel] * (most - threshold)));
+		}
+	for (const glm::vec3 dim : {glm::vec3(0.0f), glm::vec3(0.9f, 1.0f, 0.4f), glm::vec3(1.0f)})
+		CHECK(LightOver(dim, 1.0f) == glm::vec3(0.0f));
+	CHECK(LightOver(glm::vec3(0.0f), 0.0f) == glm::vec3(0.0f));
+	// Grey glows as it did, and nothing begins to glow with a step.
+	for (int channel = 0; channel < 3; ++channel)
+		CHECK(LightOver(glm::vec3(3.0f), 1.0f)[channel] == Catch::Approx(2.0));
+	CHECK(LightOver(glm::vec3(1.001f, 0.8f, 0.5f), 1.0f).r < 0.002f);
+}
+
+TEST_CASE("a pale lamp spreads pale light", "[render][gpu][bloom][.]") {
+	GlowStage stage(8.0f);
+	stage.Glowing = {0.8f, 1.0f, 0.7f};
+	// One of the 256 strengths an instance can hold.
+	constexpr float STRENGTH = 22.0f * 16.0f / 255.0f;
+	const HdrImage glow = stage.Glow(100.0f, 60.0f, 120.0f, STRENGTH);
+	glow.Save("bloom-pale");
+	// In its middle, at its edge and beside it.
+	for (const uint32_t x : {160u, 101u, 95u}) {
+		INFO("at " << x);
+		const glm::vec3 light = glow.At(x, 120);
+		REQUIRE(light.g > 0.01f);
+		CHECK(light.r / light.g == Catch::Approx(0.8).epsilon(0.02));
+		CHECK(light.b / light.g == Catch::Approx(0.7).epsilon(0.02));
+	}
+	CHECK(glow.At(160, 120).g == Catch::Approx(STRENGTH - 1.0f).epsilon(0.02));
 }
 
 TEST_CASE("a bright point glows as one round spot", "[render][gpu][bloom][.]") {
