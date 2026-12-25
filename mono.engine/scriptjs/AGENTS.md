@@ -11,8 +11,8 @@ here too.
   owned its event loop would resolve promises where nobody chose, which is a
   desync.
 - **The drain is bounded by `RuntimeLimits::JobBudget`, not by the step budget.**
-  A reaction may queue a reaction, and QuickJS polls the interrupt handler once in
-  ten thousand safepoints, so a storm of small jobs hardly moves the step count.
+  A reaction may queue a reaction, and a small job is a safepoint or two, so a
+  storm of them hardly moves the step count.
 - **The bound is a count and never a deadline**, so that `just determinism` and
   `just replay-check` do not depend on the machine.
 - Past the bound the script gets an ordinary error through `LastError`. The queue
@@ -21,8 +21,14 @@ here too.
 
 ## Other traps
 
-- **A step here is not a Luau step.** `StepsTaken` counts interrupt polls, one for
-  each `JS_INTERRUPT_COUNTER_INIT` safepoints. Do not put the two in one table.
+- **A step is a safepoint, as in Luau.** QuickJS polls once in
+  `JS_INTERRUPT_COUNTER_INIT` of them, so `Interrupt` adds that many. Native loops
+  count through `mono.vendor/patches/quickjs`, and large allocations through
+  `ChargeAllocation`. A new binding that loops over a length a script chose, and
+  calls nothing, needs a cap.
+- **Build a result with `DefineJsField` and `DefineJsItem`, never `JS_SetProperty*`.**
+  A set runs a setter a script left on `Object.prototype`, in the middle of a
+  binding that holds a pointer into the store.
 - **`BigInt` is left out.** `JS_AddIntrinsicBigInt` on a raw context leaves an
   object alive and `JS_FreeRuntime` asserts on teardown. Check the teardown again
   before you add it. `JavaScriptRuntime.cpp` lists the other intrinsics and why.

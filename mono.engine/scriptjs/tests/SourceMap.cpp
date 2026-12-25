@@ -49,6 +49,10 @@ namespace {
 		out << text;
 	}
 
+	// Opens every name a frame holds.
+	std::filesystem::path Anywhere(std::string_view file) {
+		return file;
+	}
 }
 
 TEST_CASE("a source map answers which line a generated line came from", "[script][sourcemap]") {
@@ -146,7 +150,7 @@ TEST_CASE(
 								 "    at go (" +
 								 mapped.string() + ":3)\n" + "    at <eval> (" + plain.string() + ":7)\n";
 
-		const std::string rewritten = MapStackFrames(text);
+		const std::string rewritten = MapStackFrames(text, Anywhere);
 
 		// The mapped frame names the TypeScript file and its line.
 		CHECK(rewritten.find((directory / "mapped.ts").string() + ":3") != std::string::npos);
@@ -180,7 +184,7 @@ TEST_CASE(
 		const std::string text =
 			"    at go (" + mapped.string() + ":3:15)\n" + "    at raw (" + plain.string() + ":4:22)\n";
 
-		const std::string rewritten = MapStackFrames(text);
+		const std::string rewritten = MapStackFrames(text, Anywhere);
 
 		CHECK(rewritten.find((directory / "col.ts").string() + ":3)") != std::string::npos);
 		CHECK(rewritten.find(":3:15") == std::string::npos);
@@ -203,7 +207,7 @@ TEST_CASE(
 		);
 
 		const std::string text = "    at <eval> (" + generated.string() + ":9)";
-		CHECK(MapStackFrames(text) == text);
+		CHECK(MapStackFrames(text, Anywhere) == text);
 	}
 }
 

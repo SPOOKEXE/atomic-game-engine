@@ -239,6 +239,11 @@ namespace engine::assets {
 		// dozen; a thousand is a model that should have been several.
 		static constexpr uint32_t MAXIMUM_SUBMESHES = 1024;
 
+		// The furthest from the origin a vertex may sit on any axis. Far past any
+		// real model, and small enough that a size, its square and its volume all
+		// stay finite in a float.
+		static constexpr float MAXIMUM_COORDINATE = 1.0e9f;
+
 		// The longest material or texture name this will read, in bytes.
 		static constexpr uint32_t MAXIMUM_MATERIAL_BYTES = 128;
 

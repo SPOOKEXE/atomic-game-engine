@@ -622,3 +622,15 @@ TEST_CASE("the service is one object however a script reaches it", "[scripting][
 	REQUIRE(runtime != nullptr);
 	MustRun(*runtime, R"(assert(game:GetService("HttpService") == HttpService))");
 }
+
+TEST_CASE("a small document cannot decode into gigabytes", "[scripting][http]") {
+	Store store = Fresh("http_values");
+	const auto runtime = MakeRuntime(store, Language::Luau);
+	REQUIRE(runtime != nullptr);
+	MustRun(*runtime, R"(
+		local ok, why = pcall(function()
+			return HttpService:JSONDecode("[" .. string.rep("0,", 4194304) .. "0]")
+		end)
+		assert(not ok and string.find(why, "4194304", 1, true), tostring(why))
+	)");
+}

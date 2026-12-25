@@ -2,6 +2,7 @@
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Random.hpp>
+#include <engine/core/types/Sequence.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -1405,6 +1406,141 @@ TEST_CASE("a snapshot with a valid header and rubbish body is refused", "[ecs]")
 	// bounds - but none may crash, and that is what this case is really
 	// asserting by completing at all.
 	REQUIRE(restoredWithState <= 200);
+}
+
+TEST_CASE("a snapshot whose rows or tree do not close is refused", "[ecs][snapshot][hostile]") {
+	const auto instance = engine::ecs::Classes::RegisterInstanceRoot();
+	const auto refused = [](const Store &source) {
+		ByteWriter writer;
+		REQUIRE(source.Save(writer));
+		for (const auto mode : {engine::ecs::ApplyMode::Authoritative, engine::ecs::ApplyMode::Overlay}) {
+			Store receiver("receiver");
+			const Entity kept = receiver.Create();
+			receiver.Set(kept, Spot{5.0f});
+			ByteReader reader(writer.Bytes());
+			if (receiver.Apply(reader, mode)) return false;
+			if (!receiver.Has<Spot>(kept)) return false;
+		}
+		Store loaded("loaded");
+		ByteReader reader(writer.Bytes());
+		return !loaded.Load(reader) && loaded.TableCount() == 0;
+	};
+	struct Family {
+		Store World{"source"};
+		Entity Parent, First, Second;
+	};
+	const auto family = [&](Family &made) {
+		made.Parent = made.World.CreateInstance(instance, "parent");
+		made.First = made.World.CreateInstance(instance, "first");
+		made.Second = made.World.CreateInstance(instance, "second");
+		REQUIRE(made.World.SetParent(made.First, made.Parent));
+		REQUIRE(made.World.SetParent(made.Second, made.Parent));
+	};
+	const auto edited = [&](const auto &edit) {
+		Family made;
+		family(made);
+		edit(made);
+		return refused(made.World);
+	};
+	CHECK_FALSE(edited([](Family &) {}));
+	// Its own ancestor, which hangs `IsDescendantOf`.
+	CHECK(edited([](Family &made) { made.World.GetMutable<Hierarchy>(made.Parent)->Parent = made.First; }));
+	CHECK(edited([](Family &made) { made.World.GetMutable<Hierarchy>(made.Parent)->Parent = made.Parent; }));
+	// A list that comes back round, which hangs `FindFirstChild`.
+	CHECK(edited([](Family &made) {
+		made.World.GetMutable<Hierarchy>(made.Second)->NextSibling = made.First;
+	}));
+	CHECK(edited([](Family &made) {
+		made.World.GetMutable<Hierarchy>(made.Second)->NextSibling = made.First;
+		made.World.GetMutable<Hierarchy>(made.First)->PreviousSibling = made.Second;
+	}));
+	CHECK(edited([](Family &made) {
+		made.World.GetMutable<Hierarchy>(made.First)->FirstChild = made.Second;
+	}));
+
+	// Two rows for one entity, and a row for an entity the directory never had.
+	Store source("rows");
+	const Entity one = source.Create();
+	const Entity two = source.Create();
+	source.Set(one, Spot{1.0f});
+	source.Set(two, Spot{2.0f});
+	ByteWriter saved;
+	REQUIRE(source.Save(saved));
+	ByteWriter pattern;
+	pattern.WriteUInt64(one.Id);
+	pattern.WriteUInt64(two.Id);
+	const auto at = std::search(
+		saved.Bytes().begin(), saved.Bytes().end(), pattern.Bytes().begin(), pattern.Bytes().end()
+	);
+	REQUIRE(at != saved.Bytes().end());
+	const size_t second = static_cast<size_t>(at - saved.Bytes().begin()) + sizeof(uint64_t);
+	for (const uint64_t id : {one.Id, two.Id + (uint64_t{1} << 32), uint64_t{0x7FFFFFFF}}) {
+		std::vector<std::byte> tampered(saved.Bytes().begin(), saved.Bytes().end());
+		for (size_t byte = 0; byte < 8; byte++)
+			tampered[second + byte] = static_cast<std::byte>(id >> (byte * 8));
+		Store restored("restored");
+		ByteReader reader(tampered);
+		CHECK_FALSE(restored.Load(reader));
+		ByteReader applied(tampered);
+		CHECK_FALSE(restored.Apply(applied, engine::ecs::ApplyMode::Authoritative));
+		CHECK(restored.TableCount() == 0);
+	}
+
+	// A row count is not a size to allocate.
+	const size_t count = second - 2 * sizeof(uint64_t);
+	std::vector<std::byte> tampered(saved.Bytes().begin(), saved.Bytes().end());
+	REQUIRE(tampered[count] == std::byte{2});
+	tampered[count + 7] = std::byte{0x10};
+	Store restored("restored");
+	ByteReader reader(tampered);
+	CHECK_FALSE(restored.Load(reader));
+}
+
+TEST_CASE("a damaged world applies as nothing or as a world that can be walked", "[ecs][snapshot][fuzz]") {
+	const auto instance = engine::ecs::Classes::RegisterInstanceRoot();
+	Store source("source");
+	const Entity root = source.CreateInstance(instance, "root");
+	Entity parent = root;
+	for (int index = 0; index < 12; index++) {
+		const Entity child = source.CreateInstance(instance, "child");
+		source.Set(child, Spot{static_cast<float>(index), 0.0f});
+		if (index % 3 == 0) source.Set(child, Asleep{});
+		REQUIRE(source.SetParent(child, parent));
+		if (index % 4 == 0) parent = child;
+	}
+	engine::ecs::AttributeValue ramp;
+	ramp.Type = engine::ecs::PropertyType::NumberSequence;
+	ramp.NumberSequence = engine::core::NumberSequence{0.0f, 1.0f};
+	REQUIRE(engine::ecs::SetAttribute(source, parent, engine::core::Name("ramp"), ramp));
+	ByteWriter writer;
+	REQUIRE(source.Save(writer));
+	const std::vector<std::byte> valid(writer.Bytes().begin(), writer.Bytes().end());
+
+	size_t applied = 0;
+	const auto offer = [&](std::span<const std::byte> bytes, engine::ecs::ApplyMode mode) {
+		Store receiver("receiver");
+		ByteReader first(valid);
+		REQUIRE(receiver.Apply(first, engine::ecs::ApplyMode::Authoritative));
+		ByteReader reader(bytes);
+		applied += receiver.Apply(reader, mode);
+		// Returning is the assertion: a cycle in either direction never would.
+		receiver.EachEntity([&](Entity entity) {
+			(void)receiver.IsDescendantOf(entity, NULL_ENTITY);
+			(void)receiver.FindFirstChild(entity, "nobody");
+			(void)ChildrenIn(receiver, entity);
+		});
+	};
+	for (size_t length = 0; length < valid.size(); length += 3)
+		offer(std::span(valid).first(length), engine::ecs::ApplyMode::Authoritative);
+	for (uint32_t round = 0; round < 1500; round++) {
+		CAPTURE(round);
+		std::vector<std::byte> damaged = valid;
+		for (uint32_t at = 0; at <= Random::Bits(round, 1) % 3; at++)
+			damaged[12 + Random::Bits(round, 2 + at * 2) % (damaged.size() - 12)] =
+				static_cast<std::byte>(Random::Bits(round, 3 + at * 2));
+		offer(damaged, round % 2 ? engine::ecs::ApplyMode::Overlay : engine::ecs::ApplyMode::Authoritative);
+	}
+	CHECK(applied > 0);
 }
 
 TEST_CASE("loading over a populated world replaces it entirely", "[ecs]") {

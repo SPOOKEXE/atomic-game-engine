@@ -2094,6 +2094,12 @@ namespace client {
 					if (!row.Joinable() || !row.Dial().IsValid()) {
 						continue;
 					}
+					// Given a key, only a session that proves it holds the same
+					// one. A public advert under the same name costs a stranger
+					// one datagram and would otherwise be joined instead.
+					if (!Settings.SessionSecret.empty() && !row.Authenticated) {
+						continue;
+					}
 					if (wanted && row.Session.Session != *wanted) {
 						continue;
 					}
@@ -2289,6 +2295,7 @@ namespace client {
 		// already in flight belong to the link, and replacing the thing they are
 		// being assembled in would lose them mid-transfer.
 		ContentState->RelayName = Settings.ConnectAddress;
+		ContentState->Directories = 0;
 		ContentState->Relay =
 			std::make_unique<ContentLink>([connection =
 											   Connection.get()](std::span<const std::byte> payload) {

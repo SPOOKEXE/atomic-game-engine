@@ -215,7 +215,7 @@ namespace engine::script {
 					const char *text = luaL_tolstring(state, -2, &length);
 
 					ScriptValue value;
-					if (budget && (length > CODEC_MAX_BYTES || !budget->Charge(length + 1, 2))) {
+					if (budget && (length > budget->LongestString || !budget->Charge(length + 1, 2))) {
 						ok = why.Because(CodecStatus::TooLarge);
 					}
 					if (ok) {
@@ -254,6 +254,10 @@ namespace engine::script {
 		ValueReadBudget *budget
 	) {
 		if (depth > CODEC_MAX_DEPTH) return why.Because(CodecStatus::TooDeep);
+		if (budget == nullptr) {
+			ValueReadBudget local{LOCAL_VALUE_READ_BYTES, false, LOCAL_VALUE_READ_BYTES};
+			return ReadScriptValue(state, index, out, depth, why, &local);
+		}
 
 		// A Traceback crosses as its text.
 		if (ReplaceTraceback(state, index)) {
@@ -273,7 +277,7 @@ namespace engine::script {
 		if (lua_type(state, index) == LUA_TSTRING) {
 			size_t length = 0;
 			const char *text = lua_tolstring(state, index, &length);
-			if (budget && (length > CODEC_MAX_BYTES || !budget->Charge(length + 1, 2)))
+			if (budget && (length > budget->LongestString || !budget->Charge(length + 1, 2)))
 				return why.Because(CodecStatus::TooLarge);
 			out = ScriptValue{ValueTag::String};
 			out.Text.assign(text, length);

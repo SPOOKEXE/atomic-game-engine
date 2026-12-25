@@ -5,8 +5,14 @@ L8, shared. Checks, indexes and decodes video bytes. Nothing else.
 ## Bytes in, pictures out
 
 This module depends only on core and the private pl_mpeg decoder. Refuse an
-edge to anything else: it opens no file, owns no device, starts no thread and
+edge to anything else: it reads through the `VideoFile` its caller gives it,
+opens no file, owns no device, starts no thread and
 reads no clock. The client decides when to decode and on which thread.
+
+`VideoClip` holds an index and never the file. The container is walked through
+a small window and a decoder reads one coded picture at a time, so a long video
+costs its index. A read can fail or return other bytes later. Check lengths
+again at each read and end the video, never trust the first walk.
 
 `VideoClip` is immutable and shared. `VideoDecoder` is one reader with its own
 position, used by one thread at a time.

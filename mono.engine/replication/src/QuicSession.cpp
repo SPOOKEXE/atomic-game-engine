@@ -119,10 +119,11 @@ namespace engine::replication {
 		const net::Endpoint &peer,
 		std::span<const std::byte> datagram,
 		double nowSeconds,
-		const QuicSessionSettings &settings
+		const QuicSessionSettings &settings,
+		const std::optional<net::quic::RetryAnswer> &retried
 	) {
 		std::unique_ptr<net::quic::Connection> connection = net::quic::Connection::Accept(
-			transport, peer, datagram, nowSeconds, ConnectionSettingsOf(settings)
+			transport, peer, datagram, nowSeconds, ConnectionSettingsOf(settings), retried
 		);
 		if (connection == nullptr) {
 			return nullptr;

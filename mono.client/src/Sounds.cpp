@@ -98,12 +98,21 @@ namespace client {
 
 	bool
 	SoundCatalogue::Add(engine::core::Name name, std::shared_ptr<const engine::audio::SampleBuffer> samples) {
-		if (!name.IsValid() || samples == nullptr) {
+		if (!name.IsValid() || samples == nullptr || !Fits(samples->Data().size_bytes())) {
 			return false;
 		}
 		engine::scene::RecordSoundLength(Seconds, name, samples->Seconds());
 		ByName[name.Id()] = std::move(samples);
 		return true;
+	}
+
+	bool SoundCatalogue::Fits(size_t bytes) const {
+		size_t held = 0;
+		for (const auto &[id, samples] : ByName)
+			held += samples->Data().size_bytes();
+		for (const auto &samples : Retired)
+			held += samples->Data().size_bytes();
+		return bytes <= MAXIMUM_SOUND_HELD_BYTES && held <= MAXIMUM_SOUND_HELD_BYTES - bytes;
 	}
 
 	bool SoundCatalogue::Remove(engine::core::Name name) {

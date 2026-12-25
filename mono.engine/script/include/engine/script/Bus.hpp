@@ -35,6 +35,7 @@
 #include <engine/script/Signals.hpp>
 #include <engine/world/Bus.hpp>
 
+#include <cstddef>
 #include <span>
 #include <string>
 #include <string_view>
@@ -42,6 +43,8 @@
 #include <vector>
 
 namespace engine::script {
+
+	class ScriptCall;
 
 	// Every callable listening on every topic, in one VM.
 	//
@@ -96,4 +99,17 @@ namespace engine::script {
 	// @param status What the bus answered.
 	// @return The member's name, valid for the life of the program.
 	const char *DescribeStatus(world::BusStatus status);
+
+	// The longest store key, topic, channel or world name a script may give a
+	// bus. A name is kept for the life of the process, so a script must not be
+	// able to spend its request budget on megabytes of them.
+	inline constexpr size_t MAXIMUM_BUS_NAME_BYTES = 256;
+
+	// Reads the argument that names a key, topic, channel or world.
+	//
+	// Raises when it is empty or past `MAXIMUM_BUS_NAME_BYTES`. A nameless entry
+	// could be written to a store and never saved with it.
+	//
+	// @param method The method, for the message.
+	std::string ReadBusName(ScriptCall &call, size_t index, const char *method);
 }

@@ -78,6 +78,12 @@ namespace engine::delivery {
 		// no format in the engine yet for either. A delivery layer that parsed
 		// content would be a second place that decides what an asset is.
 		std::vector<std::byte> Bytes;
+
+		// The same content read from the cache in ranges, with `Bytes` empty.
+		// Set only for a video, under `DeliverySettings::StreamVideos`.
+		//
+		// @since v0.28
+		std::shared_ptr<CachedAsset> Stream;
 	};
 
 	// A request in flight.

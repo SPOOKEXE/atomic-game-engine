@@ -279,8 +279,9 @@ namespace engine::net::quic {
 		: Side(other.Side), Phase(other.Phase), Settings(std::move(other.Settings)), Chosen(other.Chosen),
 		  ChosenHeader(other.ChosenHeader), EphemeralSecret(other.EphemeralSecret),
 		  EphemeralPublic(other.EphemeralPublic), PeerShare(other.PeerShare), Identity(other.Identity),
-		  HasIdentity(other.HasIdentity), Transcript(std::move(other.Transcript)),
-		  HandshakeSecret(other.HandshakeSecret), ClientHandshakeSecret(other.ClientHandshakeSecret),
+		  HasIdentity(other.HasIdentity), IdentityProved(other.IdentityProved),
+		  Transcript(std::move(other.Transcript)), HandshakeSecret(other.HandshakeSecret),
+		  ClientHandshakeSecret(other.ClientHandshakeSecret),
 		  ServerHandshakeSecret(other.ServerHandshakeSecret),
 		  ClientApplicationSecret(other.ClientApplicationSecret),
 		  ServerApplicationSecret(other.ServerApplicationSecret), ExporterSecret(other.ExporterSecret),
@@ -308,6 +309,7 @@ namespace engine::net::quic {
 			PeerShare = other.PeerShare;
 			Identity = other.Identity;
 			HasIdentity = other.HasIdentity;
+			IdentityProved = other.IdentityProved;
 			Transcript = std::move(other.Transcript);
 			HandshakeSecret = other.HandshakeSecret;
 			ClientHandshakeSecret = other.ClientHandshakeSecret;
@@ -420,9 +422,15 @@ namespace engine::net::quic {
 		if (CryptoPP::Donna::curve25519_mult(
 				reinterpret_cast<CryptoPP::byte *>(shared.data()), Raw(EphemeralSecret), Raw(PeerShare)
 			) != 0) {
-			// Donna answers non-zero when the agreement is the all-zero value,
-			// which is what a small-order public key produces. A peer sending one
-			// is choosing the shared secret for both ends.
+			core::SecureWipe(shared);
+			return Refuse(ALERT_INTERNAL_ERROR, "the key agreement failed");
+		}
+
+		// RFC 8446 §7.4.2. Every small-order share agrees to all zeros, and Donna
+		// reports success for them. A peer sending one is choosing the shared
+		// secret for both ends.
+		const std::array<std::byte, 32> degenerate{};
+		if (SameBytes(shared, degenerate)) {
 			return Refuse(ALERT_ILLEGAL_PARAMETER, "the peer's key share is degenerate");
 		}
 
@@ -1206,6 +1214,9 @@ namespace engine::net::quic {
 		if (!HasIdentity) {
 			return Refuse(ALERT_UNEXPECTED_MESSAGE, "a CertificateVerify arrived before a Certificate");
 		}
+		if (IdentityProved) {
+			return Refuse(ALERT_UNEXPECTED_MESSAGE, "a CertificateVerify arrived twice");
+		}
 
 		Reader reader{body};
 		if (reader.U16() != SCHEME_ED25519) {
@@ -1235,6 +1246,7 @@ namespace engine::net::quic {
 			return Refuse(ALERT_DECRYPT_ERROR, "the server's signature does not verify");
 		}
 
+		IdentityProved = true;
 		Absorb(whole);
 		return true;
 	}
@@ -1244,7 +1256,9 @@ namespace engine::net::quic {
 	bool Tls::OnFinished(std::span<const std::byte> body, std::span<const std::byte> whole) {
 		const bool asClient = Side == Role::Client;
 		if (asClient) {
-			if (Phase != Stage::AwaitingServerHandshake || !HasIdentity) {
+			// The Finished alone proves only that this end shares a secret with
+			// *somebody*. The signature is what says who.
+			if (Phase != Stage::AwaitingServerHandshake || !IdentityProved) {
 				return Refuse(ALERT_UNEXPECTED_MESSAGE, "a Finished arrived out of order");
 			}
 		} else if (Phase != Stage::AwaitingClientFinished) {

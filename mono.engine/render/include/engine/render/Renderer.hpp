@@ -335,7 +335,8 @@ namespace engine::render {
 		// @since v0.10
 		void SetAnimationTime(double seconds);
 
-		// Large sequences preserve cell dimensions and durations in one bounded atlas.
+		// Packs a long sequence into one timed atlas. Frames shrink, aspect kept, when
+		// the atlas would pass `core::MAXIMUM_GAME_IMAGE_SIDE`.
 		bool AddTextureSequence(core::Name name, assets::TextureSequenceData sequence, core::Name owner);
 
 		// Compiles and installs a named render graph for a view to select.

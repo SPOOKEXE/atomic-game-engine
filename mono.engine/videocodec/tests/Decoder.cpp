@@ -5,6 +5,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <random>
@@ -18,6 +19,7 @@ TEST_DEPENDS("engine.video.clip")
 using engine::video::DecodeStatus;
 using engine::video::VideoClip;
 using engine::video::VideoDecoder;
+using engine::video::VideoFile;
 using engine::video::fixtures::RAMP;
 
 namespace {
@@ -134,4 +136,53 @@ TEST_CASE("corrupt pictures decode to some picture and never out of bounds", "[v
 		CHECK(decoder.CopyRgba(image));
 	}
 	CHECK(opened > 100);
+}
+
+TEST_CASE("a clip reads its file a piece at a time and survives losing it", "[video]") {
+	size_t reads = 0;
+	size_t largest = 0;
+	bool gone = false;
+	VideoFile file{
+		.Bytes = RAMP.size(),
+		.Read = [&](uint64_t offset, std::span<std::byte> into) {
+			++reads;
+			largest = std::max(largest, into.size());
+			if (gone || offset > RAMP.size() || into.size() > RAMP.size() - offset) return false;
+			std::ranges::copy(std::as_bytes(std::span(RAMP)).subspan(offset, into.size()), into.begin());
+			return true;
+		},
+	};
+	std::string failure;
+	const auto streamed = VideoClip::Open(file, failure);
+	const auto whole = VideoClip::Open(std::as_bytes(std::span(RAMP)), failure);
+	REQUIRE(streamed != nullptr);
+	REQUIRE(whole != nullptr);
+	CHECK(streamed->ReadAudio() == whole->ReadAudio());
+
+	// The same pictures, in an order that crosses packets and goes back.
+	VideoDecoder fromFile(streamed);
+	VideoDecoder fromMemory(whole);
+	std::vector<std::byte> left(size_t{48} * 32 * 4);
+	std::vector<std::byte> right(left.size());
+	reads = 0;
+	largest = 0;
+	for (const uint32_t frame : {0u, 5u, 11u, 2u, 7u}) {
+		REQUIRE(fromFile.Decode(frame, 64) == DecodeStatus::Ready);
+		REQUIRE(fromMemory.Decode(frame, 64) == DecodeStatus::Ready);
+		REQUIRE(fromFile.CopyRgba(left));
+		REQUIRE(fromMemory.CopyRgba(right));
+		CHECK(left == right);
+	}
+	// Pictures are read when they are decoded, and never the file at once.
+	CHECK(reads > 0);
+	CHECK(largest < RAMP.size() / 2);
+
+	// The cache entry was evicted or failed its hash. The picture is stale and
+	// the decoder is still in one piece.
+	gone = true;
+	CHECK(fromFile.Decode(9, 64) == DecodeStatus::Ready);
+	CHECK(fromFile.CopyRgba(left));
+	CHECK(streamed->ReadAudio().empty());
+	CHECK(VideoClip::Open(file, failure) == nullptr);
+	CHECK(failure == "the file could not be read");
 }

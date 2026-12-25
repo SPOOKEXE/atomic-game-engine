@@ -133,3 +133,19 @@ TEST_CASE("a tree refuses bad indices and an edited tree is not a tree", "[math]
 	CHECK_FALSE(tree::IsTree({built->data(), built->size()}));
 	CHECK_FALSE(tree::IsTree({built->data(), 8}));
 }
+
+TEST_CASE("an edited tree whose nodes share children is not a tree", "[math][tree]") {
+	// Every node names the next two, so a walk would visit Fibonacci(200) of them.
+	constexpr uint32_t NODES = 200;
+	std::vector<std::byte> bytes(12 + NODES * 32 + 4 + 36);
+	const uint32_t header[3] = {0x31545254u, 1, NODES};
+	std::memcpy(bytes.data(), header, 12);
+	for (uint32_t node = 0; node < NODES; ++node) {
+		const float box[6] = {-1e9f, -1e9f, -1e9f, 1e9f, 1e9f, 1e9f};
+		const bool leaf = node + 2 >= NODES;
+		const uint32_t links[2] = {leaf ? 0 : node + 1, leaf ? 1u : 0u};
+		std::memcpy(bytes.data() + 12 + node * 32, box, 24);
+		std::memcpy(bytes.data() + 12 + node * 32 + 24, links, 8);
+	}
+	CHECK_FALSE(tree::IsTree(bytes));
+}

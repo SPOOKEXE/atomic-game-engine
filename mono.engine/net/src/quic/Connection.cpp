@@ -3,6 +3,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/core/Random.hpp>
 #include <engine/net/quic/Connection.hpp>
+#include <engine/net/quic/Crypto.hpp>
 
 #include <algorithm>
 #include <array>
@@ -212,6 +213,9 @@ namespace engine::net::quic {
 		};
 
 		std::array<Outbound, MAXIMUM_CHANNELS> Channels;
+
+		// The size of every chunk in `Channels`, against `MAXIMUM_BACKLOG_BYTES`.
+		uint64_t Backlog = 0;
 		std::map<int64_t, uint8_t> StreamChannel;
 
 		// Where the next packet's scan for something to send starts.
@@ -751,6 +755,7 @@ namespace engine::net::quic {
 			while (!channel.Chunks.empty() &&
 				   channel.Base + channel.Chunks.front().size() <= channel.Acknowledged) {
 				channel.Base += channel.Chunks.front().size();
+				inside->Backlog -= channel.Chunks.front().size();
 				channel.Chunks.pop_front();
 			}
 			return 0;
@@ -1093,6 +1098,17 @@ namespace engine::net::quic {
 			return nullptr;
 		}
 
+		// RFC 9001 §5.8's fixed key, which is public: the tag says a Retry was
+		// made by somebody who saw this client's first packet and nothing more.
+		// Without it installed every Retry fails and the connection with it.
+		auto *retryKey = new AeadContext();
+		retryKey->Suite = Aead::Aes128Gcm;
+		std::memcpy(retryKey->Key.data(), RETRY_KEY.data(), RETRY_KEY.size());
+		retryKey->Length = RETRY_KEY.size();
+		ngtcp2_crypto_aead retryAead{const_cast<int *>(&SUITE_TAG), TAG_BYTES};
+		ngtcp2_crypto_aead_ctx retryContext{retryKey};
+		ngtcp2_conn_set_retry_aead(inside.Conn, &retryAead, &retryContext);
+
 		std::array<std::byte, CONNECTION_ID_BYTES> id{};
 		std::memcpy(id.data(), local.data, CONNECTION_ID_BYTES);
 		inside.Ids.push_back(id);
@@ -1105,7 +1121,8 @@ namespace engine::net::quic {
 		const Endpoint &peer,
 		std::span<const std::byte> datagram,
 		double nowSeconds,
-		ConnectionSettings settings
+		ConnectionSettings settings,
+		const std::optional<RetryAnswer> &retried
 	) {
 		if (!peer.IsValid() || !settings.Tls.HasSeed) {
 			return nullptr;
@@ -1144,6 +1161,21 @@ namespace engine::net::quic {
 		// out would let anything on the path substitute its own.
 		inside.Params.original_dcid = header.dcid;
 		inside.Params.original_dcid_present = 1;
+		if (retried.has_value()) {
+			// The client checks both: the id it opened with and the id the Retry
+			// gave it. The token is handed over because ngtcp2 drops any later
+			// Initial that does not repeat it.
+			ngtcp2_cid_init(
+				&inside.Params.original_dcid,
+				reinterpret_cast<const uint8_t *>(retried->Original.data()),
+				std::min(retried->OriginalBytes, retried->Original.size())
+			);
+			inside.Params.retry_scid = header.dcid;
+			inside.Params.retry_scid_present = 1;
+			inside.Options.token = header.token;
+			inside.Options.tokenlen = header.tokenlen;
+			inside.Options.token_type = NGTCP2_TOKEN_TYPE_RETRY;
+		}
 
 		ngtcp2_sockaddr_union localAddress{};
 		ngtcp2_sockaddr_union remoteAddress{};
@@ -1176,6 +1208,13 @@ namespace engine::net::quic {
 		std::array<std::byte, CONNECTION_ID_BYTES> id{};
 		std::memcpy(id.data(), local.data, CONNECTION_ID_BYTES);
 		inside.Ids.push_back(id);
+		if (header.dcid.datalen == CONNECTION_ID_BYTES) {
+			// The id the client addressed, too. It repeats its Initial under that
+			// one until it hears an answer, and a repeat nobody claims stands up
+			// a second connection in a second slot.
+			std::memcpy(id.data(), header.dcid.data, CONNECTION_ID_BYTES);
+			inside.Ids.push_back(id);
+		}
 		inside.Last = Stamp(nowSeconds);
 
 		if (!connection->Receive(datagram, nowSeconds)) {
@@ -1271,12 +1310,20 @@ namespace engine::net::quic {
 		if (message.size() > inside.Config.MaximumMessageBytes) {
 			return false;
 		}
+		if (inside.Backlog + message.size() > MAXIMUM_BACKLOG_BYTES) {
+			core::Metrics::Count("net.quic.backlog_refused", 1.0);
+			ENGINE_WARN_EVERY(
+				1.0, "the peer is {} bytes behind; refusing more until it catches up", inside.Backlog
+			);
+			return false;
+		}
 
 		auto &outbound = inside.Channels[channel];
 		if (!outbound.Opened) {
 			// The channel byte, once, before anything else on this stream.
 			outbound.Chunks.push_back({static_cast<std::byte>(channel)});
 			outbound.Opened = true;
+			inside.Backlog += 1;
 		}
 
 		std::vector<std::byte> framed;
@@ -1286,6 +1333,7 @@ namespace engine::net::quic {
 			framed.push_back(static_cast<std::byte>((message.size() >> shift) & 0xff));
 		}
 		framed.insert(framed.end(), message.begin(), message.end());
+		inside.Backlog += framed.size();
 		outbound.Chunks.push_back(std::move(framed));
 		inside.Counters.Messages++;
 		return true;
@@ -1702,6 +1750,111 @@ namespace engine::net::quic {
 		}
 		core::Metrics::Count("net.quic.version_negotiation_sent", 1.0);
 		return static_cast<size_t>(written);
+	}
+
+	namespace {
+		// What the token's cookie covers besides the address: the id the client
+		// opened with and the id the Retry gave it, so a token cannot be moved
+		// to another connection attempt.
+		std::vector<std::byte> RetryEvidence(const ngtcp2_cid &original, const ngtcp2_cid &chosen) {
+			std::vector<std::byte> evidence;
+			evidence.reserve(1 + original.datalen + chosen.datalen);
+			evidence.push_back(static_cast<std::byte>(original.datalen));
+			const auto append = [&evidence](const ngtcp2_cid &id) {
+				const auto *first = reinterpret_cast<const std::byte *>(id.data);
+				evidence.insert(evidence.end(), first, first + id.datalen);
+			};
+			append(original);
+			append(chosen);
+			return evidence;
+		}
+	}
+
+	size_t WriteRetry(
+		std::span<const std::byte> initial,
+		const Endpoint &from,
+		double nowSeconds,
+		Cookie &cookie,
+		std::span<std::byte> out
+	) {
+		ngtcp2_pkt_hd header{};
+		if (ngtcp2_accept(&header, reinterpret_cast<const uint8_t *>(initial.data()), initial.size()) != 0) {
+			return 0;
+		}
+		// A token this end did not make, or one that expired. Asking again would
+		// be ignored: a client follows one Retry per connection.
+		if (header.tokenlen != 0) {
+			return 0;
+		}
+
+		ngtcp2_cid chosen{};
+		if (!RandomConnectionId(chosen)) {
+			return 0;
+		}
+
+		std::vector<std::byte> token;
+		token.push_back(static_cast<std::byte>(header.dcid.datalen));
+		const auto *original = reinterpret_cast<const std::byte *>(header.dcid.data);
+		token.insert(token.end(), original, original + header.dcid.datalen);
+		const auto issued = cookie.Issue(nowSeconds, from, RetryEvidence(header.dcid, chosen));
+		token.insert(token.end(), issued.begin(), issued.end());
+
+		AeadContext key;
+		std::memcpy(key.Key.data(), RETRY_KEY.data(), RETRY_KEY.size());
+		key.Length = RETRY_KEY.size();
+		const ngtcp2_crypto_aead aead{const_cast<int *>(&SUITE_TAG), TAG_BYTES};
+		const ngtcp2_crypto_aead_ctx context{&key};
+		const ngtcp2_ssize written = ngtcp2_pkt_write_retry(
+			reinterpret_cast<uint8_t *>(out.data()),
+			out.size(),
+			header.version,
+			&header.scid,
+			&chosen,
+			&header.dcid,
+			reinterpret_cast<const uint8_t *>(token.data()),
+			token.size(),
+			OnEncrypt,
+			&aead,
+			&context
+		);
+		if (written <= 0) {
+			return 0;
+		}
+		core::Metrics::Count("net.quic.retry_sent", 1.0);
+		return static_cast<size_t>(written);
+	}
+
+	std::optional<RetryAnswer> AnswersRetry(
+		std::span<const std::byte> initial, const Endpoint &from, double nowSeconds, Cookie &cookie
+	) {
+		ngtcp2_pkt_hd header{};
+		if (ngtcp2_accept(&header, reinterpret_cast<const uint8_t *>(initial.data()), initial.size()) != 0) {
+			return std::nullopt;
+		}
+		const std::span<const std::byte> token{
+			reinterpret_cast<const std::byte *>(header.token), header.tokenlen
+		};
+		if (token.empty()) {
+			return std::nullopt;
+		}
+
+		RetryAnswer answer;
+		answer.OriginalBytes = std::to_integer<size_t>(token[0]);
+		if (answer.OriginalBytes > answer.Original.size() ||
+			token.size() != 1 + answer.OriginalBytes + Cookie::COOKIE_BYTES) {
+			return std::nullopt;
+		}
+		const std::span<const std::byte> named = token.subspan(1, answer.OriginalBytes);
+		std::copy(named.begin(), named.end(), answer.Original.begin());
+
+		ngtcp2_cid original{};
+		ngtcp2_cid_init(&original, header.token + 1, answer.OriginalBytes);
+		if (!cookie.Answers(
+				nowSeconds, from, RetryEvidence(original, header.dcid), token.last(Cookie::COOKIE_BYTES)
+			)) {
+			return std::nullopt;
+		}
+		return answer;
 	}
 
 	bool RouteOf(std::span<const std::byte> datagram, std::array<std::byte, CONNECTION_ID_BYTES> &out) {

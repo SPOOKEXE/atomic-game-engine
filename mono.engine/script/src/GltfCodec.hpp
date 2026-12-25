@@ -53,6 +53,7 @@ namespace engine::script::gltf {
 	bool ReadAccessor(const Parts &parts, size_t index, std::vector<double> &out, std::string &failure);
 
 	// The scene in `glb`, in `Encode`'s shape, with positions divided by `scale`
-	// (metres per unit wanted back).
+	// (metres per unit wanted back). A file that decodes to more than 16777216
+	// numbers, counting an accessor each time it is named, is refused.
 	bool DecodeScene(const Parts &parts, double scale, ScriptValue &scene, std::string &failure);
 }

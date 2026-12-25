@@ -1,9 +1,11 @@
 #include <engine/core/Random.hpp>
+#include <engine/net/quic/Crypto.hpp>
 #include <engine/net/quic/Tls.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <optional>
@@ -365,6 +367,105 @@ TEST_CASE("a rewritten signature is refused", "[net][quic][tls]") {
 	}
 	CHECK(refused);
 	CHECK(client.Stack->Failed());
+}
+
+TEST_CASE("a server that never signs the transcript is refused", "[net][quic][tls]") {
+	// A relay in the path. It runs its own key exchange with the client, names
+	// the pinned server's public key - which is public - and leaves out the one
+	// message it cannot make. Its Finished is genuine, because the handshake
+	// secret is its own.
+	const auto pinned = engine::net::quic::IdentityFor(Seed(1));
+
+	for (const bool pin : {true, false}) {
+		CAPTURE(pin);
+		auto [client, unused] = Pair(pin);
+		(void)unused;
+
+		End relay;
+		TlsSettings relaySide;
+		relaySide.Seed = Seed(9);
+		relaySide.HasSeed = true;
+		relay.Stack.emplace(Tls::Role::Server, relaySide);
+		relay.Local = Parameters(0xa0);
+
+		REQUIRE(client.Stack->Begin());
+		client.Drain();
+		std::vector<std::byte> transcript = client.Outbound[0].second;
+		for (const auto &[level, bytes] : client.Outbound) {
+			REQUIRE(relay.Stack->Receive(level, bytes));
+		}
+		relay.Drain();
+		REQUIRE(relay.Outbound.size() == 2);
+		const std::vector<std::byte> hello = relay.Outbound[0].second;
+		const std::vector<std::byte> flight = relay.Outbound[1].second;
+		transcript.insert(transcript.end(), hello.begin(), hello.end());
+
+		// EncryptedExtensions and Certificate, with the pinned key put in the
+		// certificate and everything after it dropped.
+		const auto lengthAt = [&](size_t at) {
+			return 4 + (std::to_integer<size_t>(flight[at + 1]) << 16) +
+				   (std::to_integer<size_t>(flight[at + 2]) << 8) + std::to_integer<size_t>(flight[at + 3]);
+		};
+		const size_t certificateAt = lengthAt(0);
+		const size_t verifyAt = certificateAt + lengthAt(certificateAt);
+		std::vector<std::byte> forged(flight.begin(), flight.begin() + static_cast<std::ptrdiff_t>(verifyAt));
+		// The key ends two bytes short of the message, before the empty list of
+		// per-certificate extensions.
+		std::copy(
+			pinned.begin(), pinned.end(), forged.end() - 2 - static_cast<std::ptrdiff_t>(pinned.size())
+		);
+		transcript.insert(transcript.end(), forged.begin(), forged.end());
+
+		std::array<std::byte, 32> key{};
+		REQUIRE(
+			engine::net::quic::ExpandLabel(
+				relay.WriteSecret[static_cast<size_t>(Level::Handshake)], "finished", key
+			)
+		);
+		const auto tag = engine::net::quic::Hmac(key, engine::net::quic::Digest(transcript));
+		for (const int value : {20, 0, 0, 32}) {
+			forged.push_back(static_cast<std::byte>(value));
+		}
+		forged.insert(forged.end(), tag.begin(), tag.end());
+
+		REQUIRE(client.Stack->Receive(Level::Initial, hello));
+		CHECK_FALSE(client.Stack->Receive(Level::Handshake, forged));
+		client.Drain();
+		CHECK(client.Stack->Failed());
+		CHECK_FALSE(client.Complete);
+	}
+}
+
+TEST_CASE("a small-order key share is refused by both ends", "[net][quic][tls]") {
+	// An all-zero share agrees to an all-zero secret whatever the other side's
+	// scalar is, so whoever sends it knows every key without a private key.
+	constexpr std::array<std::byte, 6> SHARE_HEADER{
+		std::byte{0x00}, std::byte{0x33}, std::byte{0x00}, std::byte{0x26}, std::byte{0x00}, std::byte{0x24}
+	};
+	{
+		auto [client, server] = Pair();
+		REQUIRE(client.Stack->Begin());
+		client.Drain();
+		std::vector<std::byte> &hello = client.Outbound[0].second;
+		const auto share = std::search(hello.begin(), hello.end(), SHARE_HEADER.begin(), SHARE_HEADER.end());
+		REQUIRE(share != hello.end());
+		std::fill_n(share + 10, 32, std::byte{0});
+		CHECK_FALSE(server.Stack->Receive(Level::Initial, hello));
+		// `illegal_parameter`, RFC 8446 §6.2.
+		CHECK(server.Stack->Alert() == 47);
+	}
+	{
+		auto [client, server] = Pair();
+		REQUIRE(client.Stack->Begin());
+		client.Drain();
+		REQUIRE(server.Stack->Receive(Level::Initial, client.Outbound[0].second));
+		server.Drain();
+		std::vector<std::byte> hello = server.Outbound[0].second;
+		// The share is the last thing in a ServerHello.
+		std::fill_n(hello.end() - 32, 32, std::byte{0});
+		CHECK_FALSE(client.Stack->Receive(Level::Initial, hello));
+		CHECK(client.Stack->Alert() == 47);
+	}
 }
 
 TEST_CASE("a truncated ClientHello is refused rather than half-read", "[net][quic][tls]") {

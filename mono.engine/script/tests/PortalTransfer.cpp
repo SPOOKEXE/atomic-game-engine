@@ -1746,6 +1746,41 @@ TEST_CASE(
 }
 
 TEST_CASE(
+	"a client's claimed step cannot carry its body past a handoff",
+	"[script][portal-transfer][portal-move][portal-catch-up]"
+) {
+	Pair pair;
+	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+		const auto hat = store.FindFirstChild(scene::CharacterOf(store, pair.Player), "hat");
+		store.DestroyInstance(hat);
+	});
+	pair.Worlds.Enter(pair.Destination, [](ecs::Store &store) { physics::PreparePhysicsWorld(store); });
+	const auto id = pair.Begin();
+	pair.Tick(9);
+	ecs::Entity root;
+	core::Vector3 before;
+	float walkSpeed = 0;
+	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+		const auto player = PortalTransferPlayer(store, id);
+		REQUIRE(player != ecs::NULL_ENTITY);
+		const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, player));
+		root = rig.Root;
+		before = store.Get<scene::Transform>(root)->Frame.Position;
+		walkSpeed = store.Get<scene::Humanoid>(rig.Humanoid)->WalkSpeed;
+	});
+	// One row claiming an hour, then an ordinary one behind it.
+	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+		REQUIRE(ForwardPortalPlayerMove(store, pair.Player, {0, 0, -1}, false, 9100, 3600.0));
+		REQUIRE(ForwardPortalPlayerMove(store, pair.Player, {0, 0, -1}, false, 9101, 1.0 / 60));
+	});
+	pair.Tick(4);
+	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
+		const auto after = store.Get<scene::Transform>(root)->Frame.Position;
+		CHECK((after - before).Magnitude() <= walkSpeed);
+	});
+}
+
+TEST_CASE(
 	"late forwarded input is moved through a crowded place in parts and never only counted",
 	"[script][portal-transfer][portal-move][portal-catch-up]"
 ) {

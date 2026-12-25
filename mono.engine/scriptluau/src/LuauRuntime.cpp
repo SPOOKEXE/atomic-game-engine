@@ -256,6 +256,11 @@ namespace engine::script {
 			return *static_cast<Bounds *>(lua_getthreaddata(lua_mainthread(state)));
 		}
 
+		// What a large allocation is charged against the step budget: about what
+		// clearing or copying it costs.
+		constexpr size_t CHARGED_ALLOCATION = 4096;
+		constexpr size_t BYTES_PER_STEP = 64;
+
 		// Luau's allocator hook, with a ceiling.
 		//
 		// Refusing an allocation is how a script is told it has run out; Luau
@@ -293,6 +298,10 @@ namespace engine::script {
 				bounds->LiveBlocks++;
 			}
 			bounds->PeakMemoryHeld = std::max(bounds->PeakMemoryHeld, held);
+			// A megabyte asked for in one instruction is not one step of work.
+			if (newSize > oldSize && newSize - oldSize >= CHARGED_ALLOCATION) {
+				bounds->StepsTaken += (newSize - oldSize) / BYTES_PER_STEP;
+			}
 			if (newSize > oldSize && bounds->GrowthCountersValid) {
 				const auto growth = static_cast<uint64_t>(newSize - oldSize);
 				if (growth > std::numeric_limits<uint64_t>::max() - bounds->GrowthBytes ||
@@ -342,6 +351,12 @@ namespace engine::script {
 			ArmPressureCollection(bounds);
 		}
 
+		void RefuseOverspent(lua_State *state, const Bounds &bounds) {
+			if (bounds.StepBudget != 0 && bounds.StepsTaken - bounds.StepsBase > bounds.StepBudget) {
+				luaL_errorL(state, "script exceeded its step budget");
+			}
+		}
+
 		// Called at loop back-edges, calls and returns.
 		//
 		// This is what bounds `while true do end`. It counts rather than reading
@@ -369,13 +384,7 @@ namespace engine::script {
 				CollectUnderPressure(state, bounds);
 			}
 			bounds.StepsTaken++;
-			if (bounds.StepBudget == 0) {
-				return;
-			}
-
-			if (bounds.StepsTaken - bounds.StepsBase > bounds.StepBudget) {
-				luaL_errorL(state, "script exceeded its step budget");
-			}
+			RefuseOverspent(state, bounds);
 		}
 
 		// Within one function the stack is the same until its depth changes, so a
@@ -771,6 +780,15 @@ namespace engine::script {
 		context.PendingBindings.clear();
 	}
 
+	void SpendLuauSteps(lua_State *state, uint64_t steps) {
+		if (steps == 0) return;
+		Bounds &bounds = BoundsOf(state);
+		// Held to what refuses the script, so no cost can carry the counter round.
+		if (bounds.StepBudget != 0) steps = std::min(steps, bounds.StepBudget + 1);
+		bounds.StepsTaken += steps;
+		RefuseOverspent(state, bounds);
+	}
+
 	LuauRuntime::LuauRuntime(ecs::Store &store, const RuntimeLimits &limits) : Runtime(store, limits) {
 		auto *bounds = new Bounds();
 		bounds->MemoryLimit = limits.MemoryBytes;
@@ -808,6 +826,7 @@ namespace engine::script {
 		}
 
 		OpenSafeLibraries(State);
+		ChargeLuauBulkFunctions(State);
 
 		// Luau seeds `math.random` from an address and the machine's clock, so a
 		// script that drew from it would not replay.
@@ -951,6 +970,14 @@ namespace engine::script {
 		delete bounds;
 	}
 
+	template <class Work> bool LuauRuntime::Guarded(Work &&work) {
+		bool ok = false;
+		std::string failure = GuardLuauHost(State, [&] { ok = work(); });
+		if (failure.empty()) return ok;
+		Error = std::move(failure);
+		return false;
+	}
+
 	Debugger LuauRuntime::TakeDebugger() {
 		// The open intervals land in the debugger, and the code is whole again
 		// before the list it was patched for goes.
@@ -963,6 +990,10 @@ namespace engine::script {
 	}
 
 	bool LuauRuntime::Run(std::string_view source, std::string_view name) {
+		return Guarded([&] { return RunChunk(source, name); });
+	}
+
+	bool LuauRuntime::RunChunk(std::string_view source, std::string_view name) {
 		MarkWorldSwapUsed();
 		ReapLuauSources(State);
 		Runtime::StackGuard guard(*this);
@@ -1430,7 +1461,9 @@ namespace engine::script {
 				BoundsOf(thread).ProfileThread = nullptr;
 				context.Profiler->Begin(thread, core::Clock::Nanoseconds(), state);
 			}
-			const int status = lua_resume(thread, nullptr, 1);
+			// From `state`, so a chain of modules spends one C stack and Luau
+			// refuses it at its own depth limit.
+			const int status = lua_resume(thread, state, 1);
 			context.Loading.pop_back();
 
 			if (status == LUA_YIELD) {
@@ -1550,6 +1583,13 @@ namespace engine::script {
 	}
 
 	void LuauRuntime::FireOriginMoved(const core::Vector3 &shift) {
+		(void)Guarded([&] {
+			OriginMoved(shift);
+			return true;
+		});
+	}
+
+	void LuauRuntime::OriginMoved(const core::Vector3 &shift) {
 		Runtime::StackGuard guard(*this);
 		const BindingRecordFlush flushBindings{ContextOf(State)};
 		const ecs::Entity service = scene::WorldStreamingServiceOf(Store);
@@ -1561,6 +1601,10 @@ namespace engine::script {
 	}
 
 	bool LuauRuntime::Heartbeat(float delta) {
+		return Guarded([&] { return Beat(delta); });
+	}
+
+	bool LuauRuntime::Beat(float delta) {
 		DeliverOriginMove();
 		ReapLuauSources(State);
 		Runtime::StackGuard guard(*this);
@@ -2137,6 +2181,10 @@ namespace engine::script {
 	}
 
 	bool LuauRuntime::RenderStepped(float delta) {
+		return Guarded([&] { return RenderBeat(delta); });
+	}
+
+	bool LuauRuntime::RenderBeat(float delta) {
 		DeliverOriginMove();
 		Runtime::StackGuard guard(*this);
 		const BindingRecordFlush flushBindings{ContextOf(State)};
@@ -2193,7 +2241,7 @@ namespace engine::script {
 		// make, and for the same reason: the mark moves, the counter does not.
 		BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
 		// Without a result the handler runs as its own coroutine and may wait.
-		return CallHostCallback(State, callback, arguments, result);
+		return Guarded([&] { return CallHostCallback(State, callback, arguments, result); });
 	}
 
 	bool LuauRuntime::FireHostEvent(ecs::Entity subject, std::string_view event, HostArguments arguments) {
@@ -2204,8 +2252,10 @@ namespace engine::script {
 			return false;
 		}
 		BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
-		Error = engine::script::FireHostEvent(State, subject, event, arguments);
-		return Error.empty();
+		return Guarded([&] {
+			Error = engine::script::FireHostEvent(State, subject, event, arguments);
+			return Error.empty();
+		});
 	}
 
 	bool LuauRuntime::ResolveHostCall(uint64_t token, bool succeeded, HostValue value, std::string failure) {

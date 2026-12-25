@@ -4,12 +4,15 @@
 
 #include <algorithm>
 #include <client/ContentLink.hpp>
+#include <optional>
 #include <utility>
 
 namespace client {
 
 	OfferedContent AcceptOfferedContent(
-		const engine::game::ContentDirectory &directory, const std::vector<std::string> &allowedHosts
+		const engine::game::ContentDirectory &directory,
+		const std::vector<std::string> &allowedHosts,
+		const engine::net::Endpoint &server
 	) {
 		OfferedContent accepted;
 		for (const engine::game::ContentEndpoint &endpoint : directory.Endpoints) {
@@ -27,9 +30,7 @@ namespace client {
 			// `SourceRole::Write` is invisible to a fetch anyway.
 			source.Role = engine::delivery::SourceRole::Read;
 
-			if (endpoint.Kind == "dir") {
-				source.Kind = engine::delivery::SourceKind::Directory;
-			} else if (endpoint.Kind == "http") {
+			if (endpoint.Kind == "http") {
 				source.Kind = engine::delivery::SourceKind::Http;
 				if (!engine::delivery::HostPermitted(source.Location, allowedHosts)) {
 					// **The check lives with the list rather than at the fetch**,
@@ -38,12 +39,19 @@ namespace client {
 					++accepted.RefusedByAllowList;
 					continue;
 				}
-				if (!engine::net::Endpoint::Parse(source.Location)) {
+				const std::optional<engine::net::Endpoint> address =
+					engine::net::Endpoint::Parse(source.Location);
+				if (!address) {
 					++accepted.UnresolvedNames;
 					continue;
 				}
+				if (allowedHosts.empty() && server.IsPublic() && !address->IsPublic()) {
+					++accepted.RefusedAsPrivate;
+					continue;
+				}
 			} else {
-				// A kind this build has no row for. Skipped rather than refused, so
+				// A kind this build has no row for, or `dir`, which only the
+				// person running this client may name. Skipped rather than refused, so
 				// a server of a later build naming one more kind does not cost this
 				// client the endpoints it can use.
 				++accepted.UnknownKinds;
@@ -211,25 +219,24 @@ namespace client {
 				++Tally.Discarded;
 				return true;
 			}
-			route->Bytes.resize(piece.TotalBytes);
+			route->TotalBytes = piece.TotalBytes;
 			route->Sized = true;
-		} else if (route->Bytes.size() != piece.TotalBytes) {
-			// The total changed mid-route, which no honest sender does and which
-			// would resize a buffer under bytes already held.
+		} else if (route->TotalBytes != piece.TotalBytes) {
+			// The total changed mid-route, which no honest sender does.
 			++Tally.Discarded;
 			return true;
 		}
 
-		if (piece.Offset != route->Filled) {
+		if (piece.Offset != route->Bytes.size() ||
+			piece.Bytes.size() > route->TotalBytes - route->Bytes.size()) {
 			++Tally.Discarded;
 			return true;
 		}
 
-		std::copy(piece.Bytes.begin(), piece.Bytes.end(), route->Bytes.begin() + route->Filled);
-		route->Filled += static_cast<uint32_t>(piece.Bytes.size());
+		route->Bytes.insert(route->Bytes.end(), piece.Bytes.begin(), piece.Bytes.end());
 		++Tally.Chunks;
 
-		if (route->Filled >= route->Bytes.size()) {
+		if (route->Bytes.size() >= route->TotalBytes) {
 			engine::delivery::RelayAnswer answer;
 			answer.Ticket = route->Ticket;
 			answer.Served = true;

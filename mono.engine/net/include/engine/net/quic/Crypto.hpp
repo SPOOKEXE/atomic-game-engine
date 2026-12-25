@@ -381,4 +381,13 @@ namespace engine::net::quic {
 		std::span<const std::byte> sample,
 		std::span<std::byte> out
 	);
+
+	// The key every Retry integrity tag is computed under. RFC 9001 §5.8, version
+	// 1. Fixed and public: what the tag proves is that the sender saw the
+	// client's first packet, not that it holds a secret.
+	//
+	// @since v0.19
+	inline constexpr std::array<uint8_t, 16> RETRY_KEY{
+		0xbe, 0x0c, 0x69, 0x0b, 0x9f, 0x66, 0x57, 0x5a, 0x1d, 0x76, 0x6b, 0x54, 0xe3, 0x68, 0xc8, 0x4e
+	};
 }

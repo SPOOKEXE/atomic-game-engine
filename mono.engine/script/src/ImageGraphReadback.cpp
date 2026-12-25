@@ -10,11 +10,18 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <memory>
+#include <utility>
 
 namespace engine::script {
 	namespace {
 		// Nested instance sources deeper than this are refused, which also ends cycles.
 		constexpr int MAXIMUM_NESTING = 8;
+
+		// Graphs evaluated for one readback or run, the nested ones included. Depth
+		// alone leaves a graph of many sources evaluating its sources' sources for
+		// longer than a server lives.
+		constexpr int MAXIMUM_EVALUATIONS = 256;
 
 		ecs::Entity ReferencedEntity(std::string_view reference, std::string_view prefix) {
 			reference.remove_prefix(prefix.size());
@@ -40,15 +47,21 @@ namespace engine::script {
 			ecs::Entity instance,
 			std::string_view output,
 			int depth,
+			const std::shared_ptr<int> &evaluations,
 			imagegraph::Image &out,
 			imagegraph::Diagnostic &diagnostic
 		);
 
 		// Sources mirror the GPU host: a colour source holding linear bytes is encoded to
 		// sRGB, the same as an RGBA8 texture sampled through an sRGB view.
-		imagegraph::TypedSourceResolver Sources(ecs::Store &store, int depth) {
-			return [&store,
-					depth](const imagegraph::Source &source, imagegraph::Image &image, std::string &failure) {
+		//
+		// @param evaluations Counts every graph evaluated for this request, shared by
+		//                    all its resolvers.
+		imagegraph::TypedSourceResolver
+		Sources(ecs::Store &store, int depth, std::shared_ptr<int> evaluations) {
+			return [&store, depth, evaluations = std::move(evaluations)](
+					   const imagegraph::Source &source, imagegraph::Image &image, std::string &failure
+				   ) {
 				if (imagegraph::IsEditableImageReference(source.Path)) {
 					const ecs::Entity entity = ReferencedEntity(source.Path, "editable-image://");
 					const auto *editable = store.Get<scene::EditableImage>(entity);
@@ -80,8 +93,13 @@ namespace engine::script {
 						failure = "image graph sources nest too deeply";
 						return false;
 					}
+					if (++*evaluations > MAXIMUM_EVALUATIONS) {
+						failure = "image graph sources evaluate more than " +
+								  std::to_string(MAXIMUM_EVALUATIONS) + " graphs";
+						return false;
+					}
 					imagegraph::Diagnostic nested;
-					if (!Evaluate(store, entity, reference.Output, depth + 1, image, nested)) {
+					if (!Evaluate(store, entity, reference.Output, depth + 1, evaluations, image, nested)) {
 						failure = "nested graph refused: " + nested.Message;
 						return false;
 					}
@@ -134,6 +152,7 @@ namespace engine::script {
 			ecs::Entity instance,
 			std::string_view output,
 			int depth,
+			const std::shared_ptr<int> &evaluations,
 			imagegraph::Image &out,
 			imagegraph::Diagnostic &diagnostic
 		) {
@@ -170,17 +189,18 @@ namespace engine::script {
 			imagegraph::Document resolved;
 			imagegraph::Plan plan;
 			if (!imagegraph::ResolveInputs(authored, inputs, resolved, diagnostic) ||
-				!imagegraph::Compile(resolved, plan, diagnostic))
+				!imagegraph::Compile(resolved, plan, diagnostic) ||
+				!imagegraph::FitsRuntime(resolved, plan, diagnostic))
 				return false;
 			const std::string selected(output.empty() ? graph->Output.Text() : output);
 			return imagegraph::EvaluateWith(
-				resolved, plan, selected, {Sources(store, depth), Meshes(store)}, out, diagnostic
+				resolved, plan, selected, {Sources(store, depth, evaluations), Meshes(store)}, out, diagnostic
 			);
 		}
 	}
 
 	imagegraph::Resolvers WorldResolvers(ecs::Store &store) {
-		return {Sources(store, 0), Meshes(store)};
+		return {Sources(store, 0, std::make_shared<int>(0)), Meshes(store)};
 	}
 	bool ReadImageGraph(
 		ecs::Store &store,
@@ -189,6 +209,6 @@ namespace engine::script {
 		imagegraph::Image &out,
 		imagegraph::Diagnostic &diagnostic
 	) {
-		return Evaluate(store, instance, output, 0, out, diagnostic);
+		return Evaluate(store, instance, output, 0, std::make_shared<int>(0), out, diagnostic);
 	}
 }

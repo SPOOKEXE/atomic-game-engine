@@ -225,6 +225,10 @@ namespace cdn {
 		return true;
 	}
 
+	void Origin::Forget(RequestId id) {
+		std::erase_if(Requests, [id](const auto &entry) { return entry.first == id.Value; });
+	}
+
 	size_t Origin::Pump(const PayloadSource &source, const UpstreamFetch &upstream) {
 		ENGINE_PROFILE_CAT("Origin::Pump", engine::core::ProfileCategory::Assets);
 

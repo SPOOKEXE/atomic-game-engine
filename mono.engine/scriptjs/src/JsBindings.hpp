@@ -503,6 +503,20 @@ namespace engine::script {
 	// One instance object for an entity, prototype and all.
 	JSValue MakeJsInstance(JSContext *context, ecs::Entity instance);
 
+	// A field or an element of a result the engine is building. Takes `value`.
+	//
+	// **Defined, never set.** Setting walks the prototype, so a setter a script
+	// put on `Object.prototype` would run in the middle of the binding and could
+	// destroy the row or the list the rest of the result is read from.
+	//@{
+	inline int DefineJsField(JSContext *context, JSValueConst object, const char *name, JSValue value) {
+		return JS_DefinePropertyValueStr(context, object, name, value, JS_PROP_C_W_E);
+	}
+	inline int DefineJsItem(JSContext *context, JSValueConst array, uint32_t index, JSValue value) {
+		return JS_DefinePropertyValueUint32(context, array, index, value, JS_PROP_C_W_E);
+	}
+	//@}
+
 	// The entity an instance object stands for, or `NULL_ENTITY`.
 	ecs::Entity JsEntityOf(JSContext *context, JSValueConst object);
 

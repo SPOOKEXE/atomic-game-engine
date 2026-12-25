@@ -365,6 +365,18 @@ namespace engine::script {
 			return count;
 		}
 
+		// Holds what was read to the count the results are sized by. Reading an
+		// argument can run the script's own getters, which can resize the lists.
+		void RequireBatch(
+			ScriptCall &call,
+			size_t count,
+			const std::vector<Vector3> &first,
+			const std::vector<Vector3> &second
+		) {
+			if (first.size() != count || second.size() != count)
+				call.Raise("a batch's lists changed while they were read");
+		}
+
 		void
 		AnswerBatch(ScriptCall &call, const Asked &asked, std::span<const std::optional<ColliderHit>> hits) {
 			std::vector<ScriptHit> reported;
@@ -384,6 +396,7 @@ namespace engine::script {
 			std::vector<Vector3> origins, directions;
 			call.ReadVectors(0, origins);
 			call.ReadVectors(1, directions);
+			RequireBatch(call, count, origins, directions);
 			std::vector<physics::RaycastRequest> rays;
 			rays.reserve(count);
 			for (size_t at = 0; at < count; at++)
@@ -401,6 +414,7 @@ namespace engine::script {
 			std::vector<Vector3> positions, directions;
 			call.ReadVectors(0, positions);
 			call.ReadVectors(2, directions);
+			RequireBatch(call, count, positions, directions);
 			std::vector<physics::ShapeCastRequest> casts;
 			casts.reserve(count);
 			for (size_t at = 0; at < count; at++)
@@ -425,6 +439,7 @@ namespace engine::script {
 				call.Raise("a batch of overlaps reports at most 65536 parts; lower params.MaxParts");
 			std::vector<Vector3> centres;
 			call.ReadVectors(0, centres);
+			RequireBatch(call, count, centres, centres);
 			std::vector<physics::OverlapRequest> volumes;
 			volumes.reserve(count);
 			for (const Vector3 &centre : centres)

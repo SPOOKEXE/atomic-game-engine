@@ -18,6 +18,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/script/Bus.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/LuauTags.hpp>
 #include <engine/script/ScriptCall.hpp>
@@ -99,7 +100,7 @@ namespace engine::script {
 		// not exist; it does, so Roblox's actual signature works and the bytes
 		// are the same from either VM.
 		void PublishAsync(ScriptCall &call) {
-			const std::string topic = call.AsString(0);
+			const std::string topic = ReadBusName(call, 0, "PublishAsync");
 			const std::vector<std::byte> payload = EncodeArgument(call, 1);
 
 			if (!Postbox(call.World()).Publish(topic.c_str(), payload)) {
@@ -123,7 +124,7 @@ namespace engine::script {
 		// nothing can ever withdraw. Retaining first costs one release on the
 		// budget path and nothing on the ordinary one.
 		void SubscribeAsync(ScriptCall &call) {
-			const std::string topic = call.AsString(0);
+			const std::string topic = ReadBusName(call, 0, "SubscribeAsync");
 			const CallbackRef callback = call.RetainCallback(1);
 
 			if (!Postbox(call.World()).Subscribe(topic.c_str())) {
@@ -160,11 +161,12 @@ namespace engine::script {
 		// lives; the JavaScript half already shared its three through a magic
 		// number and the Luau half had six copies.
 		template <BusKind KIND> void StoreGetAsync(ScriptCall &call) {
-			AwaitTicket(call, Postbox(call.World()).Get(KIND, call.AsString(0).c_str()), "GetAsync");
+			const std::string key = ReadBusName(call, 0, "GetAsync");
+			AwaitTicket(call, Postbox(call.World()).Get(KIND, key), "GetAsync");
 		}
 
 		template <BusKind KIND> void StoreSetAsync(ScriptCall &call) {
-			const std::string key = call.AsString(0);
+			const std::string key = ReadBusName(call, 0, "SetAsync");
 			const std::vector<std::byte> payload = EncodeArgument(call, 1);
 
 			Postbox box(call.World());
@@ -182,7 +184,8 @@ namespace engine::script {
 		}
 
 		template <BusKind KIND> void StoreRemoveAsync(ScriptCall &call) {
-			AwaitTicket(call, Postbox(call.World()).Remove(KIND, call.AsString(0).c_str()), "RemoveAsync");
+			const std::string key = ReadBusName(call, 0, "RemoveAsync");
+			AwaitTicket(call, Postbox(call.World()).Remove(KIND, key), "RemoveAsync");
 		}
 
 		// `MemoryStoreService:UpdateAsync(key, version, value)`
@@ -193,8 +196,12 @@ namespace engine::script {
 		// guard. What they actually want is this - the version the caller read
 		// goes in, and `Conflict` comes back when it has moved on.
 		void MemoryStoreUpdateAsync(ScriptCall &call) {
-			const std::string key = call.AsString(0);
-			const auto version = static_cast<uint64_t>(call.AsNumber(1));
+			const std::string key = ReadBusName(call, 0, "UpdateAsync");
+			const double read = call.AsNumber(1);
+			if (!(read >= 0.0 && read <= 9007199254740992.0)) {
+				call.Raise("UpdateAsync: the version is the number a read answered with");
+			}
+			const auto version = static_cast<uint64_t>(read);
 			const std::vector<std::byte> payload = EncodeArgument(call, 2);
 
 			AwaitTicket(call, Postbox(call.World()).Update(key.c_str(), version, payload), "UpdateAsync");

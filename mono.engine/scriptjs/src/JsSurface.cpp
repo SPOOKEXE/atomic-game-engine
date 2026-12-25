@@ -1049,7 +1049,8 @@ namespace engine::script {
 			int64_t characters = 0;
 			const auto status = JS_ToInt64(context, &characters, size);
 			JS_FreeValue(context, size);
-			return status >= 0 && characters >= 0 && static_cast<uint64_t>(characters) <= CODEC_MAX_BYTES &&
+			return status >= 0 && characters >= 0 &&
+				   static_cast<uint64_t>(characters) <= budget->LongestString &&
 				   static_cast<uint64_t>(characters) < budget->Remaining / 2;
 		}
 		// An `ArrayBuffer`, or the bytes a typed array covers.
@@ -1138,7 +1139,7 @@ namespace engine::script {
 				size_t length = 0;
 				const bool fits = CodecReadStringFits(context, key, budget);
 				const char *text = fits ? JS_ToCStringLen(context, &length, key) : nullptr;
-				if (!fits || (budget && (length > CODEC_MAX_BYTES || !budget->Charge(length + 1, 2)))) {
+				if (!fits || (budget && (length > budget->LongestString || !budget->Charge(length + 1, 2)))) {
 					ok = why.Because(CodecStatus::TooLarge);
 				}
 
@@ -1188,6 +1189,10 @@ namespace engine::script {
 			// status a script sees for a self-referencing object is `TooDeep`.
 			return why.Because(CodecStatus::TooDeep);
 		}
+		if (budget == nullptr) {
+			ValueReadBudget local{LOCAL_VALUE_READ_BYTES, false, LOCAL_VALUE_READ_BYTES};
+			return ToScriptValue(context, value, out, depth, why, &local);
+		}
 
 		if (JS_IsNull(value) || JS_IsUndefined(value)) {
 			out = ScriptValue{ValueTag::Nil};
@@ -1220,7 +1225,7 @@ namespace engine::script {
 				return why.Because(CodecStatus::Unsupported);
 			}
 
-			if (budget && (length > CODEC_MAX_BYTES || !budget->Charge(length + 1, 2))) {
+			if (budget && (length > budget->LongestString || !budget->Charge(length + 1, 2))) {
 				JS_FreeCString(context, text);
 				return why.Because(CodecStatus::TooLarge);
 			}
@@ -1300,7 +1305,7 @@ namespace engine::script {
 		case ValueTag::Array: {
 			JSValue array = JS_NewArray(context);
 			for (size_t index = 0; index < value.Items.size(); index++) {
-				JS_SetPropertyUint32(
+				DefineJsItem(
 					context, array, static_cast<uint32_t>(index), FromScriptValue(context, value.Items[index])
 				);
 			}

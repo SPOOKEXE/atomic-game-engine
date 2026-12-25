@@ -228,7 +228,7 @@ namespace engine::script {
 
 				JSValue array = JS_NewArray(Context);
 				for (size_t index = 0; index < Results.size(); index++) {
-					JS_SetPropertyUint32(Context, array, static_cast<uint32_t>(index), Results[index]);
+					DefineJsItem(Context, array, static_cast<uint32_t>(index), Results[index]);
 				}
 				Results.clear();
 				return array;
@@ -354,7 +354,7 @@ namespace engine::script {
 					bound.ReadOnlyDepth++;
 				}
 				JSValue answer =
-					JS_Call(Context, function, JS_UNDEFINED, static_cast<int>(values.size()), values.data());
+					InvokeJsCallback(Context, callback, static_cast<int>(values.size()), values.data());
 				if (readOnly) {
 					bound.ReadOnlyDepth--;
 				}
@@ -1040,7 +1040,7 @@ namespace engine::script {
 				JSValue record = FromScriptValue(Context, fields);
 				for (const NamedBytes &buffer : buffers) {
 					const auto *data = reinterpret_cast<const uint8_t *>(buffer.Bytes.data());
-					JS_SetPropertyStr(
+					DefineJsField(
 						Context,
 						record,
 						std::string(buffer.Name).c_str(),
@@ -1059,7 +1059,7 @@ namespace engine::script {
 				// and none of them work on a plain object.
 				JSValue array = JS_NewArray(Context);
 				for (size_t index = 0; index < values.size(); index++) {
-					JS_SetPropertyUint32(
+					DefineJsItem(
 						Context,
 						array,
 						static_cast<uint32_t>(index),
@@ -1076,9 +1076,7 @@ namespace engine::script {
 			void ReturnInstanceLists(std::span<const std::span<const Entity>> lists) override {
 				JSValue array = JS_NewArray(Context);
 				for (size_t index = 0; index < lists.size(); index++)
-					JS_SetPropertyUint32(
-						Context, array, static_cast<uint32_t>(index), MakeInstances(lists[index])
-					);
+					DefineJsItem(Context, array, static_cast<uint32_t>(index), MakeInstances(lists[index]));
 				Set(array);
 			}
 
@@ -1089,7 +1087,7 @@ namespace engine::script {
 			void ReturnHits(std::span<const ScriptHit> hits) override {
 				JSValue array = JS_NewArray(Context);
 				for (size_t index = 0; index < hits.size(); index++)
-					JS_SetPropertyUint32(
+					DefineJsItem(
 						Context,
 						array,
 						static_cast<uint32_t>(index),
@@ -1117,7 +1115,7 @@ namespace engine::script {
 			void ReturnVector2s(std::span<const core::Vector2> values) override {
 				JSValue list = JS_NewArray(Context);
 				for (uint32_t index = 0; index < values.size(); index++)
-					JS_SetPropertyUint32(Context, list, index, MakeVector2(Context, values[index]));
+					DefineJsItem(Context, list, index, MakeVector2(Context, values[index]));
 				Set(list);
 			}
 
@@ -1134,7 +1132,7 @@ namespace engine::script {
 				// `filter` and `length` are how a JavaScript author reads a list.
 				JSValue array = JS_NewArray(Context);
 				for (size_t index = 0; index < members.size(); index++) {
-					JS_SetPropertyUint32(
+					DefineJsItem(
 						Context,
 						array,
 						static_cast<uint32_t>(index),
@@ -1147,7 +1145,7 @@ namespace engine::script {
 			void ReturnInputObjects(std::span<const InputReport> reports) override {
 				JSValue array = JS_NewArray(Context);
 				for (size_t index = 0; index < reports.size(); index++) {
-					JS_SetPropertyUint32(
+					DefineJsItem(
 						Context,
 						array,
 						static_cast<uint32_t>(index),
@@ -1168,9 +1166,7 @@ namespace engine::script {
 				// afterwards.
 				JSValue object = JS_NewObject(Context);
 				for (const BoundActionReport &report : reports) {
-					JS_SetPropertyStr(
-						Context, object, std::string(report.Name).c_str(), MakeBoundAction(report)
-					);
+					DefineJsField(Context, object, std::string(report.Name).c_str(), MakeBoundAction(report));
 				}
 				Set(object);
 			}
@@ -1199,7 +1195,7 @@ namespace engine::script {
 						JS_FreeValue(Context, held);
 						continue;
 					}
-					JS_SetPropertyStr(Context, object, entry.first.Text().data(), held);
+					DefineJsField(Context, object, entry.first.Text().data(), held);
 				}
 				Set(object);
 			}
@@ -1227,7 +1223,7 @@ namespace engine::script {
 			void ReturnDevices(std::span<const VirtualDeviceHandle> handles) override {
 				JSValue array = JS_NewArray(Context);
 				for (size_t index = 0; index < handles.size(); index++) {
-					JS_SetPropertyUint32(
+					DefineJsItem(
 						Context,
 						array,
 						static_cast<uint32_t>(index),
@@ -1436,7 +1432,7 @@ namespace engine::script {
 				for (const Entity value : values) {
 					if (!InstanceVisibleToScript(World(), value, client) || world::IsArriving(World(), value))
 						continue;
-					JS_SetPropertyUint32(Context, array, written++, MakeJsInstance(Context, value));
+					DefineJsItem(Context, array, written++, MakeJsInstance(Context, value));
 				}
 				return array;
 			}
@@ -1445,17 +1441,17 @@ namespace engine::script {
 			// string, empty for a part nobody gave a surface.
 			JSValue MakeHit(const ScriptHit &hit) {
 				JSValue result = JS_NewObject(Context);
-				JS_SetPropertyStr(Context, result, "Instance", MakeJsInstance(Context, hit.Instance));
-				JS_SetPropertyStr(Context, result, "Position", MakeVector3(Context, hit.Position));
-				JS_SetPropertyStr(Context, result, "Normal", MakeVector3(Context, hit.Normal));
-				JS_SetPropertyStr(Context, result, "Distance", JS_NewFloat64(Context, hit.Distance));
-				JS_SetPropertyStr(
+				DefineJsField(Context, result, "Instance", MakeJsInstance(Context, hit.Instance));
+				DefineJsField(Context, result, "Position", MakeVector3(Context, hit.Position));
+				DefineJsField(Context, result, "Normal", MakeVector3(Context, hit.Normal));
+				DefineJsField(Context, result, "Distance", JS_NewFloat64(Context, hit.Distance));
+				DefineJsField(
 					Context,
 					result,
 					"Material",
 					JS_NewStringLen(Context, hit.Material.data(), hit.Material.size())
 				);
-				JS_SetPropertyStr(Context, result, "StartsInside", JS_NewBool(Context, hit.StartsInside));
+				DefineJsField(Context, result, "StartsInside", JS_NewBool(Context, hit.StartsInside));
 				JS_PreventExtensions(Context, result);
 				return result;
 			}
@@ -1492,7 +1488,7 @@ namespace engine::script {
 
 				JSValue keys = JS_NewArray(Context);
 				for (size_t index = 0; index < report.Claims.size(); index++) {
-					JS_SetPropertyUint32(
+					DefineJsItem(
 						Context,
 						keys,
 						static_cast<uint32_t>(index),
@@ -1500,15 +1496,15 @@ namespace engine::script {
 					);
 				}
 
-				JS_SetPropertyStr(Context, record, "inputTypes", keys);
-				JS_SetPropertyStr(Context, record, "priorityLevel", JS_NewInt32(Context, report.Priority));
-				JS_SetPropertyStr(Context, record, "stackOrder", JS_NewInt32(Context, report.StackOrder));
-				JS_SetPropertyStr(
+				DefineJsField(Context, record, "inputTypes", keys);
+				DefineJsField(Context, record, "priorityLevel", JS_NewInt32(Context, report.Priority));
+				DefineJsField(Context, record, "stackOrder", JS_NewInt32(Context, report.StackOrder));
+				DefineJsField(
 					Context, record, "createTouchButton", JS_NewBool(Context, report.CreateTouchButton)
 				);
 				const auto text = [&](const char *field, std::string_view value) {
 					if (!value.empty())
-						JS_SetPropertyStr(
+						DefineJsField(
 							Context, record, field, JS_NewStringLen(Context, value.data(), value.size())
 						);
 				};
@@ -1923,7 +1919,7 @@ namespace engine::script {
 			if (completion.Error.empty()) {
 				value = JS_NewArray(context);
 				for (size_t index = 0; index < completion.Values.size(); index++) {
-					JS_SetPropertyUint32(
+					DefineJsItem(
 						context,
 						value,
 						static_cast<uint32_t>(index),

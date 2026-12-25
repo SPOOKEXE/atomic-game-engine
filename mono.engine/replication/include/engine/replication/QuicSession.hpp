@@ -38,6 +38,7 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -114,13 +115,16 @@ namespace engine::replication {
 		// @param datagram   The client's first datagram, whole.
 		// @param nowSeconds The current time.
 		// @param settings   How to configure it. Needs an identity seed.
+		// @param retried    What `net::quic::AnswersRetry` said, when the client
+		//        was sent a Retry first.
 		// @return The session, or nothing when the datagram does not open one.
 		static std::unique_ptr<QuicSession> Accept(
 			net::Transport &transport,
 			const net::Endpoint &peer,
 			std::span<const std::byte> datagram,
 			double nowSeconds,
-			const QuicSessionSettings &settings
+			const QuicSessionSettings &settings,
+			const std::optional<net::quic::RetryAnswer> &retried = std::nullopt
 		);
 
 		~QuicSession() override;

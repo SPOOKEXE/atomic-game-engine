@@ -1959,7 +1959,8 @@ namespace engine::scene {
 				mesh.Alphas.clear();
 				mesh.Indices.clear();
 
-				// Both counts are held to the bytes that follow, before anything is sized.
+				// Counts are checked against the bytes left before anything is
+				// sized by them: a row a server sent is not a row this wrote.
 				constexpr size_t VERTEX_BYTES = 12 * sizeof(float);
 				const uint32_t vertices = reader.ReadUInt32();
 				if (vertices > reader.Remaining() / VERTEX_BYTES) {
@@ -2006,6 +2007,12 @@ namespace engine::scene {
 				mesh.Indices.reserve(indices);
 				for (uint32_t entry = 0; entry < indices; entry++) {
 					mesh.Indices.push_back(reader.ReadUInt32());
+					// Every consumer indexes the arrays above with these.
+					if (mesh.Indices.back() >= vertices) reader.Fail();
+				}
+				if (reader.Failed()) {
+					mesh.Indices.clear();
+					return;
 				}
 				const std::string_view format = reader.ReadString();
 				EditablePacking packing;
@@ -2094,8 +2101,8 @@ namespace engine::scene {
 				const uint32_t height = reader.ReadUInt32();
 				const uint32_t bytes = reader.ReadUInt32();
 				const uint64_t pixels = static_cast<uint64_t>(width) * height;
-				if (reader.Failed() || width == 0 || height == 0 || pixels > MAXIMUM_EDITABLE_IMAGE_PIXELS ||
-					bytes != pixels * 4 || bytes > reader.Remaining()) {
+				if (reader.Failed() || !IsEditableImageSize(width, height) || bytes != pixels * 4 ||
+					bytes > reader.Remaining()) {
 					reader.Fail();
 					return;
 				}

@@ -371,6 +371,28 @@ namespace engine::ecs {
 		return slots;
 	}
 
+	size_t SparseSet::CoveredWith(std::span<const uint32_t> indices) const {
+		std::vector<size_t> wanted(IsSplit() ? BLOCKS + 1 : 2, 0);
+		for (const uint32_t index : indices) {
+			const size_t region = index >= PREDICTED_BASE ? wanted.size() - 1
+								  : IsSplit()			  ? index >> BLOCK_BITS
+														  : 0;
+			const uint32_t base = index >= PREDICTED_BASE ? PREDICTED_BASE
+								  : IsSplit()			  ? index / BLOCK_INDICES * BLOCK_INDICES
+														  : 0;
+			const size_t page = SeatOf(index - base).Page;
+			wanted[region] = std::max(wanted[region], FIRST_PAGE_SIZE + page * PAGE_SIZE);
+		}
+		size_t covered = 0;
+		for (size_t at = 0; at < wanted.size(); at++) {
+			const Region *region = at + 1 == wanted.size() ? &Predicted
+								   : at == 0			   ? &Authority
+														   : Blocks[at].get();
+			covered += std::max(wanted[at], region == nullptr ? size_t{0} : CoveredSlots(*region));
+		}
+		return covered;
+	}
+
 	void SparseSet::ReserveRebuild(Region &region, size_t issued, std::span<const Adoption> adopted) {
 		const size_t reachable = std::min(issued, CoveredSlots(region));
 		// Count first so a failed reserve leaves the old emergency and normal

@@ -83,6 +83,9 @@ own, so update it in the same call that changes the list.
 - A flipbook's chain stops at the last level whose cells halve exactly. One more bleeds the next frame in. A grid that
   does not divide gets no chain, and a 1x1 grid gets a full one.
 - A generated built-in builds its own chain. Nothing after it will.
+- A container may be `Texture::MAXIMUM_DIMENSION` a side, but an image a game gets is at most
+  `core::MAXIMUM_GAME_IMAGE_SIDE`. `Renderer::AddTexture` applies that with `FitGameImage`. A loader on the frame thread
+  calls `DropOversizedMips` first, which never filters.
 - `LevelBytes` sizes every level. `BytesPerPixel` is zero for a block format, so code that reads pixels calls
   `DecodeBlocks` first or refuses.
 

@@ -99,6 +99,7 @@
 #include <discord/Link.hpp>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <network/Presence.hpp>
 #include <optional>
@@ -401,6 +402,19 @@ namespace client {
 		// @param directory What the server said.
 		// @since v0.16
 		void AdoptContentDirectory(ContentSession &content, const engine::game::ContentDirectory &directory);
+
+		// How many times one server may move its content before this client stops
+		// following. An honest one says it once, at admission.
+		static constexpr size_t MAXIMUM_CONTENT_DIRECTORIES = 8;
+
+		// Visits the content session shown and every one held for a portal.
+		void EachContentSession(const std::function<void(ContentSession &)> &visit);
+
+		// Lets the next thing that names an asset ask for it again.
+		void ForgetRequest(engine::core::Name name);
+
+		// Drops the delivered sounds nothing in any world names.
+		void ReleaseUnnamedSounds();
 
 		// Advances content delivery and registers whatever arrived.
 		//
@@ -1272,6 +1286,8 @@ namespace client {
 			std::unique_ptr<ProceduralContent> Procedural = std::make_unique<ProceduralContent>();
 			std::string RelayName;
 			std::vector<engine::delivery::Source> OfferedSources;
+			// How many different directories the server has named this session.
+			size_t Directories = 0;
 			std::string PublisherKey;
 			std::vector<std::byte> Grant;
 			std::vector<engine::delivery::RequestId> Pending;

@@ -429,6 +429,20 @@ namespace engine::ecs {
 		// @param entities The exact handles to bring into being, in any order.
 		void CreateAt(std::span<const Entity> entities);
 
+		// Whether `CreateAt` may be given handles this process was sent.
+		//
+		// The directory is memory up to the highest index in it, so a sender
+		// that names one entity near the end of the range would have a receiver
+		// allocate gigabytes. The predicted range is the receiver's own, and an
+		// authority never names an index from it.
+		//
+		// @return `false` for a predicted index, and for a batch that would leave
+		//         the directory covering more than `MAXIMUM_ADOPTED_SLOTS`.
+		bool CanCreateAt(std::span<const Entity> entities) const;
+
+		// The most directory slots handles from a peer may bring into being.
+		static constexpr size_t MAXIMUM_ADOPTED_SLOTS = size_t{1} << 24;
+
 		// Brings a handle into being with no components, when nothing lives at
 		// its index.
 		//

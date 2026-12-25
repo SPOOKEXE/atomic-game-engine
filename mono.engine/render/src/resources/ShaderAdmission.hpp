@@ -24,7 +24,8 @@ namespace engine::render {
 	};
 
 	// Why words that came from outside are not one valid Vulkan 1.0 module of `stage`
-	// with `entryPoint` as its only entry point, or nothing.
+	// with `entryPoint` as its only entry point, or ask for a device extension, or
+	// nothing.
 	//
 	// Files on disk are checked like those from a server: a downloaded game is files on
 	// disk. A baked program of 54 KB takes about 12 ms of processor time. If that comes

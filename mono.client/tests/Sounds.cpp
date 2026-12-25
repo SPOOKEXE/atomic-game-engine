@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -106,6 +107,21 @@ TEST_CASE("a decoder is picked from the bytes and a catalogue holds only keyed s
 	CHECK_FALSE(samples.expired());
 	CHECK_FALSE(catalogue.Remove(Name("audio/other.mp3")));
 	CHECK(samples.expired());
+
+	// Decoded sounds share one budget, so a game that names many long tracks
+	// is refused the next one until an old one is given up.
+	const auto track = std::make_shared<const SampleBuffer>(
+		engine::audio::AudioFormat{}, client::MAXIMUM_SOUND_HELD_BYTES / (8 * 2 * sizeof(float))
+	);
+	SoundCatalogue playlist;
+	for (int index = 0; index < 8; ++index) {
+		CHECK(playlist.Add(Name("audio/long" + std::to_string(index) + ".mp3"), track));
+	}
+	CHECK_FALSE(playlist.Fits(1));
+	CHECK_FALSE(playlist.Add(Name("audio/one-more.mp3"), track));
+	CHECK(playlist.Find(Name("audio/one-more.mp3")) == nullptr);
+	CHECK(playlist.Remove(Name("audio/long0.mp3")));
+	CHECK_FALSE(playlist.Fits(client::MAXIMUM_SOUND_HELD_BYTES + size_t{1}));
 }
 
 TEST_CASE("a sound's voice follows its row from arrival to destruction", "[client][sounds]") {

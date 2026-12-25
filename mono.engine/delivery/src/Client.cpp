@@ -13,6 +13,7 @@
 #include <engine/net/http/Client.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cstring>
 #include <filesystem>
 #include <system_error>
@@ -63,6 +64,33 @@ namespace engine::delivery {
 		// one layer down.
 		constexpr size_t MAXIMUM_STORE_BUNDLES_PER_PUMP = 1;
 
+		// A bundle past this is expanded and verified a piece at a time into the
+		// cache, and fetched from an HTTP origin in ranges. It is what a
+		// publisher fills a group to at most, so past it is one large asset.
+		constexpr uint64_t STREAMED_BUNDLE_BYTES = 32ull * 1024 * 1024;
+
+		// How much of a streamed bundle's frame one request asks for.
+		constexpr uint64_t FRAME_RANGE_BYTES = 8ull * 1024 * 1024;
+
+		// The largest answer taken off a socket when large bundles come in ranges.
+		// The manifest is the longest thing still fetched whole. The transport's
+		// own ceiling is for uploads, and an origin that filled it on every fetch
+		// would hold gigabytes here.
+		constexpr uint64_t MAXIMUM_ANSWER_BYTES = 64ull * 1024 * 1024;
+
+		// How many expanded bytes the bundles in flight may add up to. A larger
+		// one travels alone.
+		constexpr uint64_t MAXIMUM_BYTES_IN_FLIGHT = 128ull * 1024 * 1024;
+
+		// How many finished bytes may wait for the caller to take them. Past it
+		// nothing more is read or fetched, so a world naming a whole catalogue
+		// is a queue and not that catalogue in memory.
+		constexpr uint64_t MAXIMUM_HELD_BYTES = 256ull * 1024 * 1024;
+
+		// How much one pump reads back from the cache, all of it hashed on the
+		// caller's thread. The first read is always allowed.
+		constexpr uint64_t MAXIMUM_CACHE_BYTES_PER_PUMP = 32ull * 1024 * 1024;
+
 		// How much of the packaged folder one pump reads, for the reason above. The
 		// first file is always read, however large.
 		constexpr size_t MAXIMUM_PACKAGED_BYTES_PER_PUMP = 8 * 1024 * 1024;
@@ -109,6 +137,7 @@ namespace engine::delivery {
 				net::http::ClientSettings transfer;
 				transfer.MaximumOutstanding = MAXIMUM_BUNDLES_IN_FLIGHT + 2;
 				transfer.IdlePolls = Config.IdlePolls;
+				if (Cached) transfer.Limits.BodyBytes = MAXIMUM_ANSWER_BYTES;
 				Transfer = net::http::MakeClient(transfer);
 				if (relay != nullptr) {
 					Relayed = MakeRelayClient(*relay, Config.IdlePolls);
@@ -259,53 +288,38 @@ namespace engine::delivery {
 			}
 
 			RequestState StateOf(RequestId id) const override {
-				for (const auto &entry : Requests) {
-					if (entry.first == id.Value) {
-						return entry.second.State;
-					}
-				}
-				return RequestState::Unknown;
+				const auto entry = Locate(Requests, id);
+				return entry == Requests.end() ? RequestState::Unknown : entry->second.State;
 			}
 
 			std::optional<Asset> Take(RequestId id) override {
-				for (auto entry = Requests.begin(); entry != Requests.end(); ++entry) {
-					if (entry->first != id.Value) {
-						continue;
-					}
-					if (entry->second.State != RequestState::Ready) {
-						return std::nullopt;
-					}
-					Asset asset = std::move(entry->second.Result);
-					Requests.erase(entry);
-					return asset;
+				const auto entry = Locate(Requests, id);
+				if (entry == Requests.end() || entry->second.State != RequestState::Ready) {
+					return std::nullopt;
 				}
-				return std::nullopt;
+				Asset asset = std::move(entry->second.Result);
+				Requests.erase(entry);
+				return asset;
 			}
 
 			std::string_view NameOf(RequestId id) const override {
-				for (const auto &entry : Requests) {
-					if (entry.first == id.Value) {
-						// Empty for a request by content address, which is what
-						// `ByName` distinguishes: `Name` is not filled for one,
-						// and answering the empty string is the honest form of
-						// "it was not asked for by name".
-						return entry.second.Name;
-					}
-				}
-				return {};
+				// Empty for a request by content address, which is what `ByName`
+				// distinguishes: `Name` is not filled for one, and answering the
+				// empty string is the honest form of "it was not asked for by
+				// name".
+				const auto entry = Locate(Requests, id);
+				return entry == Requests.end() ? std::string_view{} : std::string_view(entry->second.Name);
 			}
 
 			bool Cancel(RequestId id) override {
-				for (auto entry = Requests.begin(); entry != Requests.end(); ++entry) {
-					if (entry->first != id.Value) {
-						continue;
-					}
-					const bool live = entry->second.State == RequestState::Pending;
-					OrphanSweepNeeded = OrphanSweepNeeded || live;
-					Requests.erase(entry);
-					return live;
+				const auto entry = Locate(Requests, id);
+				if (entry == Requests.end()) {
+					return false;
 				}
-				return false;
+				const bool live = entry->second.State == RequestState::Pending;
+				OrphanSweepNeeded = OrphanSweepNeeded || live;
+				Requests.erase(entry);
+				return live;
 			}
 
 			size_t Outstanding() const override {
@@ -381,6 +395,79 @@ namespace engine::delivery {
 				Asset Result;
 			};
 
+			// Verified content waiting to be handed out.
+			struct Arrival {
+				assets::ContentHash Root;
+				std::vector<std::byte> Bytes;
+				std::shared_ptr<CachedAsset> Stream;
+			};
+
+			// A bundle being cut up as its payload arrives, in member order.
+			//
+			// Videos go straight to the cache's disk and everything else waits
+			// in memory. Nothing is published until the whole bundle verified,
+			// as in `Split`.
+			struct Spill {
+				struct Part {
+					const assets::AssetEntry *Asset = nullptr;
+					std::vector<std::byte> Bytes;
+					std::unique_ptr<CacheWriter> Writer;
+				};
+
+				Client &Owner;
+				const assets::BundleEntry &Bundle;
+				std::vector<Part> Parts;
+				uint64_t PartBytes = 0;
+				std::unique_ptr<GroupExpander> Expander;
+
+				Spill(Client &owner, const assets::BundleEntry &bundle) : Owner(owner), Bundle(bundle) {}
+
+				// @return False when a member is missing from the manifest or
+				//         does not verify.
+				bool Take(std::span<const std::byte> bytes) {
+					while (!bytes.empty()) {
+						if (Parts.empty() || PartBytes == Parts.back().Asset->TotalBytes) {
+							if (!Open()) return false;
+							continue;
+						}
+						Part &part = Parts.back();
+						const auto count = static_cast<size_t>(
+							std::min<uint64_t>(bytes.size(), part.Asset->TotalBytes - PartBytes)
+						);
+						const std::span<const std::byte> piece = bytes.first(count);
+						if (part.Writer) {
+							if (!part.Writer->Append(piece)) return false;
+						} else {
+							part.Bytes.insert(part.Bytes.end(), piece.begin(), piece.end());
+						}
+						PartBytes += count;
+						bytes = bytes.subspan(count);
+						if (PartBytes == part.Asset->TotalBytes &&
+							!(part.Writer ? part.Writer->Complete()
+										  : assets::VerifyAsset(*part.Asset, part.Bytes)))
+							return false;
+					}
+					return true;
+				}
+
+				bool Open() {
+					if (Parts.size() == Bundle.Assets.size()) return false;
+					const assets::AssetEntry *const asset =
+						Owner.Known->FindByRoot(Bundle.Assets[Parts.size()]);
+					if (asset == nullptr || asset->TotalBytes == 0) return false;
+					Part part{.Asset = asset, .Bytes = {}, .Writer = nullptr};
+					if (Owner.Streams(*asset)) part.Writer = Owner.Cached->Begin(*asset);
+					Parts.push_back(std::move(part));
+					PartBytes = 0;
+					return true;
+				}
+
+				bool Complete() const {
+					return !Parts.empty() && Parts.size() == Bundle.Assets.size() &&
+						   PartBytes == Parts.back().Asset->TotalBytes;
+				}
+			};
+
 			// One bundle being fetched, shared by every request waiting on it.
 			struct BundleJob {
 				assets::ContentHash Bundle;
@@ -397,7 +484,26 @@ namespace engine::delivery {
 				// Deliver follows job advancement, so a completed store job may
 				// survive into the next pump after its requests are ready.
 				bool CompletedFromStore = false;
+
+				// Set while a large bundle is arriving in pieces.
+				std::unique_ptr<Spill> Streamed{};
+
+				// How much of the frame `Streamed` has been fed.
+				uint64_t FrameOffset = 0;
 			};
+
+			// Handles are issued in order and appended, so the list is sorted. A
+			// caller polls every request it holds each frame, and a scan here
+			// made that quadratic in how many names a game mentions.
+			template <typename List>
+			static decltype(std::declval<List &>().begin()) Locate(List &requests, RequestId id) {
+				const auto entry = std::lower_bound(
+					requests.begin(), requests.end(), id.Value, [](const auto &candidate, uint64_t wanted) {
+						return candidate.first < wanted;
+					}
+				);
+				return entry != requests.end() && entry->first == id.Value ? entry : requests.end();
+			}
 
 			RequestId Accept(Pending pending) {
 				const RequestId id{.Value = NextRequest++};
@@ -671,6 +777,11 @@ namespace engine::delivery {
 
 			size_t Resolve() {
 				size_t finished = 0;
+				uint64_t read = 0;
+				HeldBytes = 0;
+				for (const auto &entry : Requests) {
+					HeldBytes += entry.second.Result.Bytes.size();
+				}
 				for (auto &entry : Requests) {
 					Pending &pending = entry.second;
 					if (pending.State != RequestState::Pending || pending.Located || Packaged(pending)) {
@@ -690,6 +801,16 @@ namespace engine::delivery {
 						continue;
 					}
 
+					const bool streams = Streams(*asset);
+					if (Cached && !streams) {
+						const bool spent =
+							read != 0 && read + asset->TotalBytes > MAXIMUM_CACHE_BYTES_PER_PUMP;
+						if (spent || HeldBytes >= MAXIMUM_HELD_BYTES) {
+							// Asked again on the next pump, still unlocated.
+							continue;
+						}
+					}
+
 					pending.Located = true;
 					pending.Root = asset->Root;
 					// The plain name, because that is what a scene, a mesh and a
@@ -699,8 +820,17 @@ namespace engine::delivery {
 					pending.Result.Kind = asset->Kind;
 					pending.Result.Root = asset->Root;
 
-					if (Cached) {
+					if (streams) {
+						if ((pending.Result.Stream = Cached->OpenAsset(*asset))) {
+							pending.State = RequestState::Ready;
+							++Tally.CacheHits;
+							++finished;
+							continue;
+						}
+					} else if (Cached) {
 						if (std::optional<std::vector<std::byte>> bytes = Cached->Find(*asset)) {
+							read += bytes->size();
+							HeldBytes += bytes->size();
 							pending.Result.Bytes = std::move(*bytes);
 							pending.State = RequestState::Ready;
 							++Tally.CacheHits;
@@ -720,10 +850,30 @@ namespace engine::delivery {
 						++finished;
 						continue;
 					}
+					if (bundle->TotalBytes > GroupCodec::MAXIMUM_PAYLOAD_BYTES) {
+						// Refused before a byte of it is asked for.
+						ENGINE_WARN(
+							"delivery: the bundle carrying '{}' is larger than any asset", asset->Name
+						);
+						pending.State = RequestState::Failed;
+						++finished;
+						continue;
+					}
 					pending.Carrier = bundle->Root;
 					Queue(bundle->Root);
 				}
 				return finished;
+			}
+
+			// Whether an asset is handed over as a stream from the cache.
+			bool Streams(const assets::AssetEntry &asset) const {
+				return Config.StreamVideos && Cached && asset.Kind == assets::AssetKind::Video &&
+					   (Cached->Capacity() == 0 || asset.TotalBytes <= Cached->Capacity());
+			}
+
+			uint64_t WeightOf(const BundleJob &job) const {
+				const assets::BundleEntry *const bundle = Known->FindBundle(job.Bundle);
+				return bundle == nullptr ? 0 : bundle->TotalBytes;
 			}
 
 			void Queue(const assets::ContentHash &bundle) {
@@ -756,16 +906,22 @@ namespace engine::delivery {
 				// load, and it is the reason this counts work rather than
 				// sockets.
 				size_t admitted = 0;
+				uint64_t weight = 0;
 				for (BundleJob &job : Jobs) {
 					if (job.Active) {
 						++admitted;
+						weight += WeightOf(job);
 					}
 				}
 
 				size_t read = 0;
 				for (BundleJob &job : Jobs) {
 					if (job.Active || admitted >= MAXIMUM_BUNDLES_IN_FLIGHT ||
+						HeldBytes >= MAXIMUM_HELD_BYTES ||
 						(job.CompletedFromStore && !AnyWaiting(job.Bundle))) {
+						continue;
+					}
+					if (admitted != 0 && weight + WeightOf(job) > MAXIMUM_BYTES_IN_FLIGHT) {
 						continue;
 					}
 
@@ -777,10 +933,12 @@ namespace engine::delivery {
 					switch (Start(job, read < MAXIMUM_STORE_BUNDLES_PER_PUMP)) {
 					case StartOutcome::Fetching:
 						++admitted;
+						weight += WeightOf(job);
 						break;
 					case StartOutcome::Completed:
 						job.CompletedFromStore = true;
 						++admitted;
+						weight += WeightOf(job);
 						++read;
 						break;
 					case StartOutcome::Idle:
@@ -840,7 +998,11 @@ namespace engine::delivery {
 						// and the assets fall out of them. Same manifest, same
 						// verification, no transport.
 						const assets::BundleEntry *const bundle = Known->FindBundle(job.Bundle);
-						if (bundle != nullptr) {
+						if (bundle != nullptr && StreamsBundle(*bundle)) {
+							if (SpillFromStore(*source.Store, *bundle)) {
+								return StartOutcome::Completed;
+							}
+						} else if (bundle != nullptr) {
 							if (std::optional<std::vector<std::byte>> payload =
 									source.Store->ReadBundle(*Known, *bundle)) {
 								Tally.TransferredBytes += payload->size();
@@ -865,6 +1027,20 @@ namespace engine::delivery {
 								.Value = ToHex(Grant),
 							}
 						);
+					}
+
+					if (const assets::BundleEntry *const bundle = Known->FindBundle(job.Bundle);
+						bundle != nullptr && StreamsBundle(*bundle)) {
+						if (!job.Streamed) {
+							BeginStream(job, *bundle);
+						}
+						if (source.Descriptor.Kind == SourceKind::Http) {
+							request.Range = net::http::ByteRange{
+								.First = job.FrameOffset,
+								.Last = job.FrameOffset + FRAME_RANGE_BYTES - 1,
+								.Suffix = false,
+							};
+						}
 					}
 
 					job.Fetch = source.Fetcher->Submit(source.Address, request, source.Host);
@@ -904,7 +1080,9 @@ namespace engine::delivery {
 				job.Active = false;
 				job.Fetch = {};
 
-				if (!answer || answer->Code != net::http::Status::Ok) {
+				const bool partial =
+					answer && job.Streamed && answer->Code == net::http::Status::PartialContent;
+				if (!answer || (answer->Code != net::http::Status::Ok && !partial)) {
 					++Tally.SourceFailures;
 					return NextSource(job);
 				}
@@ -913,6 +1091,9 @@ namespace engine::delivery {
 				if (bundle == nullptr) {
 					Abandon(job.Bundle);
 					return true;
+				}
+				if (job.Streamed) {
+					return AdvanceStream(job, *bundle, *answer);
 				}
 
 				Tally.TransferredBytes += answer->Body.size();
@@ -941,7 +1122,144 @@ namespace engine::delivery {
 				return true;
 			}
 
+			// Whether a bundle is expanded into the cache as it arrives.
+			bool StreamsBundle(const assets::BundleEntry &bundle) const {
+				return Cached && bundle.TotalBytes > STREAMED_BUNDLE_BYTES;
+			}
+
+			void BeginStream(BundleJob &job, const assets::BundleEntry &bundle) {
+				job.FrameOffset = 0;
+				job.Streamed = std::make_unique<Spill>(*this, bundle);
+				job.Streamed->Expander = std::make_unique<GroupExpander>(
+					Codebook ? &*Codebook : nullptr,
+					bundle.TotalBytes,
+					[into = job.Streamed.get()](std::span<const std::byte> bytes) {
+						return into->Take(bytes);
+					}
+				);
+			}
+
+			// Feeds one answer to a bundle arriving in pieces.
+			//
+			// @return Whether the job is finished and should be dropped.
+			bool AdvanceStream(
+				BundleJob &job, const assets::BundleEntry &bundle, const net::http::Response &answer
+			) {
+				const auto refuse = [&] {
+					++Tally.SourceFailures;
+					++Tally.VerificationFailures;
+					return NextSource(job);
+				};
+
+				uint64_t total = answer.Body.size();
+				if (answer.Code == net::http::Status::PartialContent) {
+					const std::optional<std::string_view> header = answer.Find("content-range");
+					const std::optional<uint64_t> stated =
+						header ? FrameBytesOf(*header, job.FrameOffset, answer.Body.size()) : std::nullopt;
+					// A frame barely grows on content that does not compress, so
+					// one much longer than its payload is an origin feeding this
+					// client for as long as it will listen.
+					if (!stated || *stated > bundle.TotalBytes + bundle.TotalBytes / 64 + 64 * 1024) {
+						return refuse();
+					}
+					total = *stated;
+				} else if (job.FrameOffset != 0) {
+					// The whole frame, from an origin that ignored the range part
+					// way through. Started over rather than spliced.
+					BeginStream(job, bundle);
+				}
+
+				Tally.TransferredBytes += answer.Body.size();
+				if (!job.Streamed->Expander->Append(answer.Body)) {
+					return refuse();
+				}
+				job.FrameOffset += answer.Body.size();
+				if (job.FrameOffset < total) {
+					// The next range goes out on the next pump.
+					return false;
+				}
+				if (!job.Streamed->Expander->Finished() || !PublishSpill(*job.Streamed)) {
+					return refuse();
+				}
+				return true;
+			}
+
+			// Reads `bytes FIRST-LAST/TOTAL`.
+			//
+			// @return The total, or nothing when the range is not the `count`
+			//         bytes at `offset` that were asked for.
+			static std::optional<uint64_t>
+			FrameBytesOf(std::string_view header, uint64_t offset, size_t count) {
+				const std::string expected =
+					"bytes " + std::to_string(offset) + "-" + std::to_string(offset + count - 1) + "/";
+				if (count == 0 || !header.starts_with(expected)) {
+					return std::nullopt;
+				}
+				header.remove_prefix(expected.size());
+				uint64_t total = 0;
+				const auto [end, failure] =
+					std::from_chars(header.data(), header.data() + header.size(), total);
+				if (failure != std::errc{} || end != header.data() + header.size() ||
+					total < offset + count) {
+					return std::nullopt;
+				}
+				return total;
+			}
+
+			// Copies a large bundle out of a local store one chunk at a time.
+			bool SpillFromStore(const assets::ChunkStore &store, const assets::BundleEntry &bundle) {
+				Spill spill(*this, bundle);
+				for (const assets::ContentHash &member : bundle.Assets) {
+					const assets::AssetEntry *const asset = Known->FindByRoot(member);
+					if (asset == nullptr) {
+						return false;
+					}
+					for (const assets::ChunkEntry &chunk : asset->Chunks) {
+						const std::optional<std::vector<std::byte>> bytes = store.Read(chunk.Hash);
+						if (!bytes || !spill.Take(*bytes)) {
+							return false;
+						}
+					}
+				}
+				Tally.TransferredBytes += bundle.TotalBytes;
+				return PublishSpill(spill);
+			}
+
+			bool PublishSpill(Spill &spill) {
+				if (!spill.Complete()) {
+					return false;
+				}
+				for (Spill::Part &part : spill.Parts) {
+					Arrival arrival{
+						.Root = part.Asset->Root, .Bytes = std::move(part.Bytes), .Stream = nullptr
+					};
+					if (part.Writer) {
+						if (!Cached->Commit(std::move(part.Writer)) ||
+							!(arrival.Stream = Cached->OpenAsset(*part.Asset))) {
+							return false;
+						}
+					} else {
+						(void)Cached->Store(*part.Asset, arrival.Bytes);
+					}
+					if (AnyoneWants(part.Asset->Root)) {
+						Delivered.push_back(std::move(arrival));
+					}
+				}
+				Tally.ExpandedBytes += spill.Bundle.TotalBytes;
+				++Tally.Bundles;
+				return true;
+			}
+
+			bool AnyoneWants(const assets::ContentHash &root) const {
+				return std::any_of(Requests.begin(), Requests.end(), [&root](const auto &entry) {
+					return entry.second.State == RequestState::Pending && entry.second.Located &&
+						   entry.second.Root == root;
+				});
+			}
+
 			bool NextSource(BundleJob &job) {
+				job.Streamed.reset();
+				job.FrameOffset = 0;
 				if (++job.SourceIndex < Sources.size()) return false;
 				Abandon(job.Bundle);
 				return true;
@@ -978,15 +1296,25 @@ namespace engine::delivery {
 			bool
 			Split(const assets::BundleEntry &bundle, const std::vector<std::byte> &payload, bool verified) {
 				ENGINE_PROFILE_CAT("delivery.split", core::ProfileCategory::Assets);
-				const auto publish = [this](
-										 const assets::AssetEntry &asset, std::span<const std::byte> bytes
-									 ) {
-					Delivered.emplace_back(asset.Root, std::vector<std::byte>(bytes.begin(), bytes.end()));
-					if (Cached) {
-						ENGINE_PROFILE_CAT("delivery.cache", core::ProfileCategory::Assets);
-						Cached->Store(asset, bytes);
-					}
-				};
+				const auto publish =
+					[this](const assets::AssetEntry &asset, std::span<const std::byte> bytes) {
+						bool stored = false;
+						if (Cached) {
+							ENGINE_PROFILE_CAT("delivery.cache", core::ProfileCategory::Assets);
+							stored = Cached->Store(asset, bytes);
+						}
+						if (!AnyoneWants(asset.Root)) {
+							return;
+						}
+						Arrival arrival{.Root = asset.Root, .Bytes = {}, .Stream = nullptr};
+						if (stored && Streams(asset)) {
+							arrival.Stream = Cached->OpenAsset(asset);
+						}
+						if (!arrival.Stream) {
+							arrival.Bytes.assign(bytes.begin(), bytes.end());
+						}
+						Delivered.push_back(std::move(arrival));
+					};
 				if (!verified) {
 					std::vector<std::pair<const assets::AssetEntry *, std::span<const std::byte>>> staged;
 					staged.reserve(bundle.Assets.size());
@@ -1065,11 +1393,12 @@ namespace engine::delivery {
 					if (pending.State != RequestState::Pending || !pending.Located) {
 						continue;
 					}
-					for (const auto &[root, bytes] : Delivered) {
-						if (root != pending.Root) {
+					for (const Arrival &arrival : Delivered) {
+						if (arrival.Root != pending.Root) {
 							continue;
 						}
-						pending.Result.Bytes = bytes;
+						pending.Result.Bytes = arrival.Bytes;
+						pending.Result.Stream = arrival.Stream;
 						pending.State = RequestState::Ready;
 						++finished;
 						break;
@@ -1112,7 +1441,10 @@ namespace engine::delivery {
 			bool OrphanSweepNeeded = false;
 
 			// Verified bytes waiting to be handed out, cleared every pump.
-			std::vector<std::pair<assets::ContentHash, std::vector<std::byte>>> Delivered;
+			std::vector<Arrival> Delivered;
+
+			// Finished bytes nobody has taken, as `Resolve` last counted them.
+			uint64_t HeldBytes = 0;
 
 			// Packaged names already reported as absent.
 			std::unordered_set<std::string> MissingPackaged;

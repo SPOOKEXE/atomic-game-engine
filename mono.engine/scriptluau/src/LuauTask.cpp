@@ -492,6 +492,14 @@ namespace engine::script {
 					   queued != context.PendingArguments.end()) {
 				arguments = queued->second;
 				context.PendingArguments.erase(queued);
+				// A script holds the thread too, and `coroutine.close` or an early
+				// `coroutine.resume` takes those arguments off it. Resuming with
+				// more than it has reads below its stack.
+				if (lua_gettop(thread) < arguments) {
+					context.PendingErrors.erase(thread);
+					ReleaseThread(context, thread, reference);
+					return;
+				}
 			}
 
 			const int status = context.PendingErrors.erase(thread) != 0

@@ -57,6 +57,21 @@ namespace engine::world {
 		writer.WriteRaw(envelope.Payload.data(), envelope.Payload.size());
 	}
 
+	namespace {
+		// Sized by the bytes that are there and not by the count: a stream can
+		// claim any length, and resizing to a claim is how four bytes from a
+		// hostile server become four gigabytes.
+		void ReadPayload(core::ByteReader &reader, std::vector<std::byte> &payload) {
+			const uint32_t bytes = reader.ReadUInt32();
+			if (reader.Failed() || bytes > reader.Remaining()) {
+				reader.Fail();
+				return;
+			}
+			payload.resize(bytes);
+			if (bytes != 0) reader.ReadRaw(payload.data(), bytes);
+		}
+	}
+
 	Envelope ReadEnvelope(core::ByteReader &reader) {
 		Envelope envelope;
 		envelope.Bus = static_cast<BusKind>(reader.ReadUInt8());
@@ -68,14 +83,7 @@ namespace engine::world {
 		envelope.Reply.Value = reader.ReadUInt64();
 		envelope.Version = reader.ReadUInt64();
 
-		const uint32_t bytes = reader.ReadUInt32();
-		// Sized from the reader's state rather than the header: a truncated
-		// stream can claim any length, and resizing to a claim is how a corrupt
-		// frame becomes an allocation failure.
-		envelope.Payload.resize(reader.Failed() ? 0 : bytes);
-		if (!envelope.Payload.empty()) {
-			reader.ReadRaw(envelope.Payload.data(), envelope.Payload.size());
-		}
+		ReadPayload(reader, envelope.Payload);
 		return envelope;
 	}
 
@@ -99,11 +107,7 @@ namespace engine::world {
 		delivery.Status = static_cast<BusStatus>(reader.ReadUInt8());
 		delivery.Version = reader.ReadUInt64();
 
-		const uint32_t bytes = reader.ReadUInt32();
-		delivery.Payload.resize(reader.Failed() ? 0 : bytes);
-		if (!delivery.Payload.empty()) {
-			reader.ReadRaw(delivery.Payload.data(), delivery.Payload.size());
-		}
+		ReadPayload(reader, delivery.Payload);
 		return delivery;
 	}
 

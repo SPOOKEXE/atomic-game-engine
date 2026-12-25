@@ -214,7 +214,8 @@ TEST_CASE("a corrupted profile block loses the profiles and keeps every world", 
 TEST_CASE("format two world pipelines migrate into universe profiles", "[game]") {
 	const auto path = ScratchFile("engine-game-pipelines-legacy.agame");
 	const std::string legacy = "<Game format=\"2\" name=\"Legacy\">\n"
-							   "\t<Universe mode=\"WorldParallel\" catchUp=\"8\" busBudget=\"64\" />\n"
+							   "\t<Universe mode=\"WorldParallel\" catchUp=\"8\" busBudget=\"4294967295\" "
+							   "channelQueue=\"4294967295\" channelsPerWorld=\"4294967295\" />\n"
 							   "\t<World name=\"Start\">\n"
 							   "\t\t<WorldProperties tickRate=\"60\" idleTickRate=\"2\" faultLimit=\"3\" />\n"
 							   "\t\t<Pipelines><![CDATA[" +
@@ -236,5 +237,10 @@ TEST_CASE("format two world pipelines migrate into universe profiles", "[game]")
 	const WorldId restored = loaded.Find(Name("Start"));
 	REQUIRE(restored.IsValid());
 	CHECK(loaded.SettingsOf(restored).RenderingProfile == Name("main"));
+
+	// The file is a stranger's, so it cannot lift the limits on its own traffic.
+	CHECK(loaded.Settings().BusBudgetPerTick == 4096);
+	CHECK(loaded.Settings().ChannelQueueLimit == 4096);
+	CHECK(loaded.Settings().ChannelsPerWorld == 4096);
 	loaded.Enter(restored, [](Store &store) { CHECK(store.Resource<PipelineSet>() == nullptr); });
 }

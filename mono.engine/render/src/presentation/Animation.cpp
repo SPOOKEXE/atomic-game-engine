@@ -215,9 +215,9 @@ namespace engine::render {
 					(void)playing.Clip->SampleJoint(joint, 0.0f, start);
 					sample = scene::RemoveRootMotion(sample, start, travel);
 				}
-				const size_t priority =
-					std::min(static_cast<size_t>(playing.State->Priority), PRIORITIES - 1);
-				Accumulate(layers[priority], sample, weight);
+				// A replicated row is the server's bytes, so the number may name no layer.
+				const size_t priority = static_cast<size_t>(playing.State->Priority);
+				Accumulate(layers[std::min(priority, PRIORITIES - 1)], sample, weight);
 			}
 
 			core::CFrame pose;

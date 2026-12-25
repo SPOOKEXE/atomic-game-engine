@@ -95,4 +95,10 @@ namespace engine::audio {
 	// absurd before the allocator does, and it is generous: ten minutes of
 	// 48 kHz stereo float is about 230 MB.
 	constexpr size_t MAXIMUM_WAV_BYTES = 512u * 1024u * 1024u;
+
+	// The sample rates a file may state. Conversion to the device rate multiplies
+	// the size by the ratio of the two, so a rate of one is a size attack rather
+	// than a sound. Real files run from 8 kHz telephony to 768 kHz masters.
+	constexpr uint32_t MINIMUM_WAV_SAMPLE_RATE = 1000;
+	constexpr uint32_t MAXIMUM_WAV_SAMPLE_RATE = 768000;
 }

@@ -62,6 +62,17 @@ else. They are unsigned because they came with the program, so nothing that trav
 the walk. Another process can change the directory, so a remembered listing would leave files that nothing ever evicts.
 Eviction goes an eighth below the ceiling, or a full cache walks on every store.
 
+## A large bundle never sits in memory
+
+- A bundle of videos and any bundle over 32 MiB is fetched in ranges, expanded as it arrives and written to the cache
+  one verified chunk at a time. The caller gets `Asset::Stream`, a `CachedAsset`, and `Asset::Bytes` is empty.
+- `CachedAsset` checks every chunk it reads against the manifest, because the file can change after it was stored. Do
+  not hand out a path or a file handle instead.
+- What is in flight and what is held for a caller each have a ceiling in `Client.cpp`. A server can sign its own
+  manifest, so a size in one is a claim and not a promise. Check a new allocation against a constant here.
+- Videos stream only where the caller set `StreamVideos` and there is a cache. A relay carries whole routes and
+  refuses a bundle over 64 MiB.
+
 ## Groups
 
 - The codec and the dictionary live here because the origin compresses and the game expands. Two copies would drift.

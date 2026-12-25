@@ -12,19 +12,44 @@
 //
 // @tier L4 · shared
 
+#include <engine/core/Name.hpp>
+#include <engine/world/SharedStoreFile.hpp>
+
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace engine::world {
 
-	// Publish and subscribe over named topics.
-	struct MessagingBus {
-		// Topic name id to the worlds listening on it.
-		std::unordered_map<uint32_t, std::unordered_set<uint32_t>> Subscribers;
+	// What one store holds, in bytes. Scripts write to it as long as the server
+	// runs, so it is bounded at what a saved image may hold: a store that grew
+	// past that could never be written to disk again.
+	struct StoreAccount {
+		// Charged per entry beside its key and value. It covers the image's own
+		// framing, and keeps a full store under the million entries an image holds.
+		static constexpr uint64_t ENTRY = 272;
+
+		uint64_t Bytes = 0;
+
+		static uint64_t CostOf(uint32_t key, size_t value) {
+			return ENTRY + core::Name::FromId(key).Text().size() + value;
+		}
+
+		// Exchanges one charge for another.
+		//
+		// @return `false`, changing nothing, when the store would grow past the cap.
+		bool Exchange(uint64_t held, uint64_t wanted) {
+			if (wanted > held && Bytes - held + wanted > MAXIMUM_SHARED_STORE_IMAGE_BYTES) {
+				return false;
+			}
+			Bytes = Bytes - held + wanted;
+			return true;
+		}
 	};
 
 	// Ephemeral shared state: values and queues, gone when the run ends.
@@ -35,6 +60,56 @@ namespace engine::world {
 		// several worlds popping the same queue in one barrier each get a
 		// different entry.
 		std::unordered_map<uint32_t, std::deque<std::vector<std::byte>>> Queues;
+
+		// Values and queue entries together.
+		StoreAccount Account;
+
+		// Writes a value, unless the store is full.
+		bool Set(uint32_t key, std::span<const std::byte> value) {
+			const auto found = Values.find(key);
+			const uint64_t held = found == Values.end() ? 0 : StoreAccount::CostOf(key, found->second.size());
+			if (!Account.Exchange(held, StoreAccount::CostOf(key, value.size()))) return false;
+			Values[key].assign(value.begin(), value.end());
+			return true;
+		}
+
+		// @return `false` when there was no such value.
+		bool Remove(uint32_t key) {
+			const auto found = Values.find(key);
+			if (found == Values.end()) return false;
+			Account.Exchange(StoreAccount::CostOf(key, found->second.size()), 0);
+			Values.erase(found);
+			return true;
+		}
+
+		// Appends to a queue, unless the store is full.
+		bool Push(uint32_t key, std::span<const std::byte> value) {
+			if (!Account.Exchange(0, StoreAccount::CostOf(key, value.size()))) return false;
+			Queues[key].emplace_back(value.begin(), value.end());
+			return true;
+		}
+
+		// Takes the front of a queue. An emptied queue is dropped, so names used
+		// once leave nothing behind.
+		bool Pop(uint32_t key, std::vector<std::byte> &value) {
+			const auto found = Queues.find(key);
+			if (found == Queues.end() || found->second.empty()) return false;
+			value = std::move(found->second.front());
+			found->second.pop_front();
+			Account.Exchange(StoreAccount::CostOf(key, value.size()), 0);
+			if (found->second.empty()) Queues.erase(found);
+			return true;
+		}
+
+		// Rebuilds the account after the tables were filled directly.
+		void Recount() {
+			Account = {};
+			for (const auto &[key, value] : Values)
+				Account.Bytes += StoreAccount::CostOf(key, value.size());
+			for (const auto &[key, entries] : Queues)
+				for (const auto &entry : entries)
+					Account.Bytes += StoreAccount::CostOf(key, entry.size());
+		}
 	};
 
 	// Durable key/value with versions.
@@ -55,12 +130,42 @@ namespace engine::world {
 		};
 
 		std::unordered_map<uint32_t, Record> Records;
+		StoreAccount Account;
+
+		// Writes a record and moves its version on, unless the store is full.
+		//
+		// @return The new version, or zero when it was refused.
+		uint64_t Set(uint32_t key, std::span<const std::byte> value) {
+			const auto found = Records.find(key);
+			const uint64_t held =
+				found == Records.end() ? 0 : StoreAccount::CostOf(key, found->second.Value.size());
+			if (!Account.Exchange(held, StoreAccount::CostOf(key, value.size()))) return 0;
+			Record &record = Records[key];
+			record.Value.assign(value.begin(), value.end());
+			return ++record.Version;
+		}
+
+		// @return `false` when there was no such record.
+		bool Remove(uint32_t key) {
+			const auto found = Records.find(key);
+			if (found == Records.end()) return false;
+			Account.Exchange(StoreAccount::CostOf(key, found->second.Value.size()), 0);
+			Records.erase(found);
+			return true;
+		}
+
+		// Rebuilds the account after the table was filled directly.
+		void Recount() {
+			Account = {};
+			for (const auto &[key, record] : Records)
+				Account.Bytes += StoreAccount::CostOf(key, record.Value.size());
+		}
 	};
 
-	// Which worlds are listening on which named channel.
+	// Which worlds are listening on which named channel, or on which topic.
 	//
 	// **Membership and nothing else, which is why an unordered container is safe
-	// here and is not on `Messaging`.** A publish walks its subscriber set and
+	// here and is not on the messaging bus.** A publish walks its subscriber set and
 	// the walk order decides who is delivered to first; a channel send names one
 	// world and asks whether it opened the channel, so the only thing ever read
 	// out of this is a `contains`. Nothing about a run depends on how it iterates.
@@ -134,6 +239,20 @@ namespace engine::world {
 				// ever held one.
 				Held.erase(held);
 			}
+			// The name goes with its last listener, or a world opening and closing
+			// distinct names would grow the table under any cap.
+			if (listening->second.empty()) {
+				Open.erase(listening);
+			}
+		}
+
+		// Closes everything a world holds.
+		void CloseAll(uint32_t world) {
+			Held.erase(world);
+			std::erase_if(Open, [world](auto &entry) {
+				entry.second.erase(world);
+				return entry.second.empty();
+			});
 		}
 
 		// Rebuilds `Held` from `Open`.
@@ -164,7 +283,7 @@ namespace engine::world {
 	// v0.2 with no reader anywhere in the engine, which reads as a queue somebody
 	// forgot to drain rather than as a routing step that never needed one.
 	struct Buses {
-		MessagingBus Messaging;
+		ChannelBus Messaging;
 		MemoryBus Memory;
 		DataBus Data;
 		ChannelBus Channels;

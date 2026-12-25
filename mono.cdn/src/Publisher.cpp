@@ -212,6 +212,14 @@ namespace cdn {
 				continue;
 			}
 
+			// Every reader refuses a manifest that lists an asset past this, so one
+			// oversized file is left out rather than breaking the whole store.
+			if (bytes->size() > engine::assets::Manifest::MAXIMUM_ASSET_BYTES) {
+				ENGINE_ERROR("cdn: refused {} - {} bytes is past the asset ceiling", name, bytes->size());
+				++report.Refused;
+				continue;
+			}
+
 			WorkScope work(name, WorkStage::Hash);
 			work.In(bytes->size());
 			std::vector<ChunkEntry> chunks;
@@ -225,7 +233,8 @@ namespace cdn {
 				chunks.push_back(ChunkEntry{.Hash = hash, .Bytes = span.Bytes});
 			}
 
-			const ContentHash root = manifest.AddAsset(name, engine::assets::KindOfName(name), chunks);
+			const engine::assets::AssetKind kind = engine::assets::KindOfName(name);
+			const ContentHash root = manifest.AddAsset(name, kind, chunks);
 
 			std::string block = form == engine::assets::ContentForm::ACell
 									? engine::assets::CellBundleBlock(name)
@@ -233,12 +242,17 @@ namespace cdn {
 			// An earlier bake's file is a group of its own.
 			const auto last = newest.find(engine::assets::CellContentPlace(name));
 			if (last != newest.end() && last->second.second != name) block = name;
+			// A video travels by itself. A client asks for one when something
+			// plays it, and grouped with its directory that request would carry
+			// every other video there along.
+			const bool video = kind == engine::assets::AssetKind::Video;
+			const std::string together = video ? name + "/" : block.empty() ? name : block + "/";
 			candidates.push_back(
 				GroupCandidate{
 					.Root = root,
 					.Bytes = static_cast<uint64_t>(bytes->size()),
-					.Affinity = AffinityOf(block.empty() ? name : block + "/"),
-					.Alone = !block.empty(),
+					.Affinity = AffinityOf(together),
+					.Alone = video || !block.empty(),
 					.Partition = partitionOf(name),
 					.Priority = 0,
 				}

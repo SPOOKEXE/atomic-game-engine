@@ -618,6 +618,11 @@ int main(int argc, char **argv) {
 	}
 	if (auto cache = arguments.Get("content-cache")) {
 		options.ContentCache = std::filesystem::path(*cache);
+	} else if (options.ContentCache.empty() && (options.Browse || !options.ConnectAddress.empty())) {
+		// Somebody else's content is played out of the cache rather than out of
+		// memory, so a client that joins servers has one unless it was told
+		// `--content-cache ""`. Beside the screenshots, and size-capped.
+		options.ContentCache = engine::assets::DefaultLocalPaths().Root.parent_path() / "content-cache";
 	}
 	if (auto element = arguments.Get("click")) {
 		options.ClickElement = std::string(*element);

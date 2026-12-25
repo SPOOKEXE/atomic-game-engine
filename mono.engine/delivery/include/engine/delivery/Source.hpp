@@ -175,6 +175,13 @@ namespace engine::delivery {
 		// What the cache may hold before it starts evicting.
 		uint64_t CacheCapacityBytes = 1024ull * 1024ull * 1024ull;
 
+		// Hands videos over as `Asset::Stream`, read from the cache a range at a
+		// time, instead of as bytes. Off for a caller that wants `Asset::Bytes`
+		// whatever the kind, and without effect when there is no cache.
+		//
+		// @since v0.28
+		bool StreamVideos = false;
+
 		// Publisher key for manifest verification. Required for valid settings.
 		assets::PublicKey Publisher;
 

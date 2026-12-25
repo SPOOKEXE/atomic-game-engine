@@ -309,7 +309,8 @@ namespace engine::script {
 			const int count = lua_gettop(state);
 			for (int index = 1; index <= count; index++)
 				(void)ReplaceTraceback(state, index);
-			return (*static_cast<const lua_CFunction *>(lua_touserdata(state, lua_upvalueindex(1))))(state);
+			lua_pushvalue(state, lua_upvalueindex(1));
+			return ContinueAsCFunction(state);
 		}
 	}
 
@@ -394,9 +395,6 @@ namespace engine::script {
 			  "sub",
 			  "upper"}) {
 			lua_getfield(state, -1, name);
-			const lua_CFunction function = lua_tocfunction(state, -1);
-			lua_pop(state, 1);
-			*static_cast<lua_CFunction *>(lua_newuserdata(state, sizeof(lua_CFunction))) = function;
 			// Raw, so the string library costs no more to call than before and the
 			// profiler does not list it.
 			lua_pushcclosurek(state, StringFunction, name, 1, nullptr);

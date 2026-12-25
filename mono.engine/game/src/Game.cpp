@@ -84,6 +84,10 @@ namespace engine::game {
 		constexpr uint32_t MAXIMUM_WORLD_ELEMENTS = 16u * 1000u * 1000u;
 		constexpr uint32_t UNIVERSE_FORMAT_VERSION = 1;
 		constexpr size_t MAXIMUM_UNIVERSE_WORLDS = 4096;
+		// The most superseded properties one instance may carry. Each is compared
+		// with every sibling, so without a ceiling a file spends the square of its
+		// size. An instance has one of each at most.
+		constexpr uint32_t MAXIMUM_INSTANCE_ALIASES = 64;
 
 		// A world's settings, as of format 2. See `WriteWorldProperties`.
 		constexpr std::string_view WORLD_PROPERTIES = "WorldProperties";
@@ -960,6 +964,7 @@ namespace engine::game {
 
 			// Apply legacy aliases first so canonical properties win in either
 			// document order, including an explicit default-valued selector.
+			uint32_t aliasesRead = 0;
 			for (const bool aliases : {true, false}) {
 				for (const uint32_t childIndex : element.Children) {
 					const XmlElement *child = document.At(childIndex);
@@ -1055,6 +1060,11 @@ namespace engine::game {
 					bool aliasRequired = false;
 					bool aliasSatisfied = false;
 					if (!descriptor->DocumentSupersededBy.empty()) {
+						if (++aliasesRead > MAXIMUM_INSTANCE_ALIASES) {
+							error = "an instance of '" + std::string(className) + "' repeats property '" +
+									std::string(property.Text()) + "' too many times";
+							return false;
+						}
 						for (const uint32_t siblingIndex : element.Children) {
 							const XmlElement *sibling = document.At(siblingIndex);
 							if (sibling == nullptr || sibling->Name != "Property") continue;
@@ -1663,6 +1673,11 @@ namespace engine::game {
 			writer.Close();
 		}
 
+		// The most a game file may ask for on each of its bus limits. A host runs
+		// files it did not write, and these numbers bound what one world's script
+		// can queue in the host's own memory.
+		constexpr uint32_t MAXIMUM_FILE_BUS_LIMIT = 4096;
+
 		world::UniverseSettings
 		ReadUniverseSettings(const XmlElement &element, const world::UniverseSettings &fallback) {
 			world::UniverseSettings settings = fallback;
@@ -1675,9 +1690,14 @@ namespace engine::game {
 			settings.WorldParallelFloorMilliseconds = static_cast<float>(
 				NumberOf(element, "worldParallelFloor", settings.WorldParallelFloorMilliseconds)
 			);
-			settings.BusBudgetPerTick = CountOf(element, "busBudget", settings.BusBudgetPerTick);
-			settings.ChannelQueueLimit = CountOf(element, "channelQueue", settings.ChannelQueueLimit);
-			settings.ChannelsPerWorld = CountOf(element, "channelsPerWorld", settings.ChannelsPerWorld);
+			settings.BusBudgetPerTick =
+				std::min(CountOf(element, "busBudget", settings.BusBudgetPerTick), MAXIMUM_FILE_BUS_LIMIT);
+			settings.ChannelQueueLimit = std::min(
+				CountOf(element, "channelQueue", settings.ChannelQueueLimit), MAXIMUM_FILE_BUS_LIMIT
+			);
+			settings.ChannelsPerWorld = std::min(
+				CountOf(element, "channelsPerWorld", settings.ChannelsPerWorld), MAXIMUM_FILE_BUS_LIMIT
+			);
 			return settings;
 		}
 

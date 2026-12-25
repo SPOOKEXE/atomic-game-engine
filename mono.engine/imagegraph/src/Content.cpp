@@ -1,3 +1,6 @@
+#include "Execution.hpp"
+
+#include <engine/core/ImageLimits.hpp>
 #include <engine/imagegraph/Content.hpp>
 #include <engine/imagegraph/Reference.hpp>
 
@@ -8,6 +11,29 @@ namespace engine::imagegraph {
 		Reference reference;
 		return ParseReference(path, reference) && reference.Kind == ReferenceKind::Instance &&
 			   !reference.Output.empty();
+	}
+	bool FitsRuntime(const Document &document, const Plan &plan, Diagnostic &diagnostic) {
+		const size_t bytesPerPixel = detail::StorageBytes(document.Storage);
+		std::vector<ImageExtent> extents(document.Nodes.size());
+		for (const size_t index : plan.Order) {
+			const auto &node = document.Nodes[index];
+			const size_t from = detail::ExtentInput(node.Value);
+			const ImageExtent input =
+				plan.Inputs[index].size() > from ? extents[plan.Inputs[index][from]] : ImageExtent{};
+			extents[index] = detail::Extent(node.Value, input, bytesPerPixel);
+			if (std::max(extents[index].Width, extents[index].Height) > core::MAXIMUM_GAME_IMAGE_SIDE) {
+				diagnostic = {node.Id, "a graph a game runs may be at most 4096 pixels a side"};
+				return false;
+			}
+		}
+		for (const size_t target : plan.Outputs) {
+			const auto order = detail::LiveOrder(plan, target, extents);
+			if (detail::LiveBytes(plan, order, extents) > Limits::MaximumRuntimeLiveBytes) {
+				diagnostic = {document.Nodes[target].Id, "live image budget of a running game exceeded"};
+				return false;
+			}
+		}
+		return true;
 	}
 	bool RuntimeSources(
 		const Document &document,
@@ -26,6 +52,7 @@ namespace engine::imagegraph {
 		Diagnostic &diagnostic,
 		std::span<const std::string_view> outputs
 	) {
+		if (!FitsRuntime(document, plan, diagnostic)) return false;
 		std::vector<bool> needed(document.Nodes.size(), outputs.empty());
 		std::vector<size_t> pending;
 		for (const auto name : outputs) {

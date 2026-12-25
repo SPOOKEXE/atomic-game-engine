@@ -51,6 +51,7 @@ namespace engine::resources {
 	// @return `<assets>/shaders/resources/<name>.<suffix>`. Not checked for
 	//         existence - a missing built-in is a build that did not stage, and
 	//         the caller that opens it is the one that can say what it wanted.
+	//         Empty for a name that holds a separator, a drive or a NUL.
 	//
 	// No default. Which form a caller wants is the question this overload exists
 	// to make somebody answer, and a default would answer it with the one that

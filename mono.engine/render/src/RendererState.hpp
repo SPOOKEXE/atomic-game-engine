@@ -1482,7 +1482,6 @@ namespace engine::render {
 			ShaderStage Stage = ShaderStage::Fragment;
 			std::string EntryPoint;
 			std::vector<uint8_t> SpirV;
-			std::vector<uint8_t> Msl;
 		};
 		std::unordered_map<std::string, std::vector<GraphShaderModule>> GraphShaders;
 

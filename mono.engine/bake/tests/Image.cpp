@@ -518,6 +518,45 @@ TEST_CASE("an oversized GIF canvas is refused before it is allocated", "[bake][i
 	CHECK(image.Pixels.empty());
 }
 
+TEST_CASE("a bitmap's claimed area is refused before it is allocated", "[bake][image]") {
+	// Each side is inside the container limit and the product is not: a gigabyte
+	// of pixels asked for by a header.
+	std::vector<uint8_t> bytes(BMP_BOTTOM_UP.begin(), BMP_BOTTOM_UP.end());
+	for (const size_t field : {size_t{18}, size_t{22}}) {
+		bytes[field] = 0x00;
+		bytes[field + 1] = 0x40;
+	}
+	TextureData image;
+	std::string failure;
+	CHECK_FALSE(ReadImage(Bytes(std::span(bytes)), image, failure));
+	CHECK(failure == "bmp: dimensions past the ceiling");
+	CHECK(image.Pixels.empty());
+}
+
+TEST_CASE("a mutated image is refused or decodes whole", "[bake][image]") {
+	// Real files with two bytes changed get past the signatures the random
+	// buffers above stop at. A fixed seed, so a failure replays.
+	const std::vector<std::byte> gif = TinyGif();
+	const std::span<const std::byte> fixtures[] = {Bytes(PNG_RGB), Bytes(BMP_BOTTOM_UP), gif};
+	for (uint32_t fixture = 0; fixture < std::size(fixtures); fixture++) {
+		size_t broken = 0;
+		for (uint32_t round = 0; round < 3000; round++) {
+			std::vector<std::byte> bytes(fixtures[fixture].begin(), fixtures[fixture].end());
+			for (uint32_t change = 0; change < 2; change++) {
+				const uint32_t bits = Random::Bits(round, fixture * 4 + change * 2);
+				bytes[bits % bytes.size()] =
+					static_cast<std::byte>(Random::Bits(round, fixture * 4 + change * 2 + 1));
+			}
+			TextureData image;
+			std::string failure;
+			const bool sound =
+				ReadImage(bytes, image, failure) ? image.IsValid() : image.Pixels.empty() && !failure.empty();
+			broken += sound ? 0 : 1;
+		}
+		CHECK(broken == 0);
+	}
+}
+
 // --- flipbook layout and frame rate, added at v0.10 ---------------------------
 //
 // **The three fields that turn a sheet of pixels into an animation.** A 4x4

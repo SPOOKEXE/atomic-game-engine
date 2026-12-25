@@ -1918,24 +1918,20 @@ namespace engine::render {
 						return false;
 					}
 					if (Binary.Form == resources::ShaderForm::Msl) {
-						if (!module.Msl.empty()) {
-							bytes = module.Msl;
-						} else {
-							msl::Translation translated = msl::Translate(words);
-							if (translated.Failed) {
-								ENGINE_WARN(
-									"graph shader '{}' cannot be translated to MSL: {}",
-									shaderName,
-									translated.Error
-								);
-								return false;
-							}
-							bytes.assign(translated.Source.begin(), translated.Source.end());
+						msl::Translation translated = msl::Translate(words);
+						if (translated.Failed) {
+							ENGINE_WARN(
+								"graph shader '{}' cannot be translated to MSL: {}",
+								shaderName,
+								translated.Error
+							);
+							return false;
 						}
+						bytes.assign(translated.Source.begin(), translated.Source.end());
 					} else {
 						bytes = module.SpirV;
+						entryPoint = module.EntryPoint;
 					}
-					if (!module.EntryPoint.empty()) entryPoint = module.EntryPoint;
 					return !bytes.empty();
 				}
 				ENGINE_WARN(
@@ -2249,14 +2245,14 @@ namespace engine::render {
 					return held.Stage == module.Stage;
 				}))
 				continue;
+			// Only the SPIR-V is taken. It can be checked, and a Metal device gets
+			// the engine's own translation of it: Metal source from an asset is
+			// text nothing here can vouch for.
 			for (const assets::ShaderPayload &payload : variant.Payloads) {
+				if (payload.Backend != "spirv") continue;
 				const auto *first = reinterpret_cast<const uint8_t *>(payload.Bytes.data());
-				if (payload.Backend == "spirv") {
-					module.SpirV.assign(first, first + payload.Bytes.size());
-					module.EntryPoint = payload.EntryPoint;
-				} else if (payload.Backend == "msl") {
-					module.Msl.assign(first, first + payload.Bytes.size());
-				}
+				module.SpirV.assign(first, first + payload.Bytes.size());
+				module.EntryPoint = payload.EntryPoint;
 			}
 			if (module.SpirV.empty() || module.SpirV.size() % sizeof(uint32_t) != 0) continue;
 			std::vector<uint32_t> words(module.SpirV.size() / sizeof(uint32_t));

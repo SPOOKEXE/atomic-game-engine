@@ -70,6 +70,16 @@ namespace engine::script {
 		void ReleaseCharacter(ecs::Entity humanoid) override;
 
 	  private:
+		// Runs one host entry under `GuardLuauHost`, leaving what it threw in
+		// `Error`.
+		template <class Work> bool Guarded(Work &&work);
+
+		// The entries of the same names, inside their guard.
+		bool RunChunk(std::string_view source, std::string_view name);
+		bool Beat(float delta);
+		bool RenderBeat(float delta);
+		void OriginMoved(const core::Vector3 &shift);
+
 		// Both `Invoke`s; a null `result` lets the handler run as a coroutine.
 		bool InvokeCallback(HostCallback callback, HostArguments arguments, HostValue *result);
 

@@ -21,6 +21,8 @@
 #include "terrain/TerrainDevice.hpp"
 
 #include <engine/assets/Builtin.hpp>
+#include <engine/assets/Resample.hpp>
+#include <engine/assets/TextureSequence.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -239,7 +241,15 @@ namespace engine::render {
 		if (State == nullptr || State->Device == nullptr) {
 			return false;
 		}
-		if (!State->Textures.Add(name, image, owner)) return false;
+		// Every image a file, the network or a script supplies passes here or through
+		// `AddTextureBand`, so the side cap is applied whatever the caller did.
+		if (!assets::FitsGameImage(image)) {
+			assets::TextureData fitted;
+			if (!assets::FitGameImage(image, fitted) || !State->Textures.Add(name, fitted, owner))
+				return false;
+		} else if (!State->Textures.Add(name, image, owner)) {
+			return false;
+		}
 		++State->ResourceEpoch;
 		return true;
 	}
@@ -266,6 +276,8 @@ namespace engine::render {
 	) {
 		auto &State = RendererAccess::State(renderer);
 		if (State == nullptr || State->Device == nullptr) return TextureBandStatus::Refused;
+		// The cap of `AddTexture`. An upload in parts has no smaller copy to fall back on.
+		if (!assets::FitsGameImage(image)) return TextureBandStatus::Refused;
 		const TextureBandStatus status = State->Textures.AddBand(name, image, bandBytes, owner, layout);
 		if (status == TextureBandStatus::Added) ++State->ResourceEpoch;
 		return status;
@@ -295,34 +307,12 @@ namespace engine::render {
 		RequireOwningThread("AddTextureSequence");
 		if (!State || !State->Device || !sequence.IsValid() || sequence.FrameDurations.size() <= 256)
 			return false;
-		const uint32_t side = sequence.FrameDurations.size() <= 1024 ? 32 : 64;
-		const uint64_t width = uint64_t(sequence.Width) * side, height = uint64_t(sequence.Height) * side;
-		const uint64_t bytes = width * height * 4;
-		if (width > assets::Texture::MAXIMUM_DIMENSION || height > assets::Texture::MAXIMUM_DIMENSION ||
-			bytes > assets::TextureSequence::MAXIMUM_PIXEL_BYTES)
-			return false;
 		ENGINE_PROFILE_CAT("sequence atlas upload", core::ProfileCategory::Assets);
 		assets::TextureData image;
-		image.Width = static_cast<uint32_t>(width);
-		image.Height = static_cast<uint32_t>(height);
-		image.Format = sequence.Format;
-		image.FlipbookSide = static_cast<uint8_t>(side);
-		image.FlipbookFrames = static_cast<uint16_t>(sequence.FrameDurations.size());
-		image.FlipbookFrameDurations = std::move(sequence.FrameDurations);
-		image.Pixels.resize(static_cast<size_t>(bytes));
-		for (size_t frame = 0; frame < image.FlipbookFrames; ++frame) {
-			const size_t rowBytes = size_t(sequence.Width) * 4;
-			for (size_t row = 0; row < sequence.Height; ++row) {
-				const size_t source = (frame * sequence.Height + row) * rowBytes;
-				const size_t destination =
-					((frame / side * sequence.Height + row) * image.Width + frame % side * sequence.Width) *
-					4;
-				std::copy_n(sequence.Pixels.begin() + source, rowBytes, image.Pixels.begin() + destination);
-			}
-		}
+		if (!assets::PackTextureSequence(sequence, image)) return false;
 		if (!State->Textures.Add(name, image, owner)) return false;
 		++State->ResourceEpoch;
-		core::Metrics::Count("render.sequence.upload_bytes", bytes);
+		core::Metrics::Count("render.sequence.upload_bytes", static_cast<double>(image.Pixels.size()));
 		return true;
 	} catch (const std::bad_alloc &) {
 		return false;

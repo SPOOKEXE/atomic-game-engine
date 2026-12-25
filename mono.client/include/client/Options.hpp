@@ -436,7 +436,8 @@ namespace client {
 		// @since v0.28
 		std::string ContentProfile = "auto";
 
-		// Where verified content is kept between runs. Empty disables it.
+		// Where verified content is kept between runs. Empty disables it, and
+		// then a delivered video stays in memory for as long as it is open.
 		std::filesystem::path ContentCache;
 
 		// The publisher key this client trusts, as 64 hex characters.

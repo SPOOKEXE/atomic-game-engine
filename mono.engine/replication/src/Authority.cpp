@@ -29,6 +29,7 @@
 #include <iterator>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <span>
 #include <unordered_set>
 #include <utility>
@@ -60,6 +61,10 @@ namespace engine::replication {
 		constexpr size_t MESSAGE_OVERHEAD = 92;
 
 		constexpr size_t ENTRY_OVERHEAD = 100;
+
+		// Inputs one client may have waiting between two ticks. A client sends one a
+		// frame, so an honest one never gets near it.
+		constexpr size_t MAXIMUM_WAITING = 1024;
 
 		// Pose-lane sends kept for one client while it has not acknowledged them.
 		constexpr size_t MAXIMUM_POSES_SENT = 1u << 20;
@@ -4237,7 +4242,14 @@ namespace engine::replication {
 
 		core::ByteReader reader(message);
 		Message read;
-		if (!ReadMessage(reader, read, MessageNames::Known)) {
+		// **What only an authority says is refused on its kind, unread.** Parsing
+		// it first would spend this machine's time on a message that is refused
+		// whatever it holds.
+		const std::optional<MessageKind> kind = PeekMessageKind(message);
+		const bool authorityOnly = kind == MessageKind::Schemas || kind == MessageKind::SnapshotChunk ||
+								   kind == MessageKind::Structure || kind == MessageKind::GroupSignatures;
+		if (authorityOnly) read.Kind = *kind;
+		if (!authorityOnly && !ReadMessage(reader, read, MessageNames::Known)) {
 			Stats_.Refused++;
 			if (Observations != nullptr)
 				Observations->Record({
@@ -4305,6 +4317,12 @@ namespace engine::replication {
 
 		switch (read.Kind) {
 		case MessageKind::Input:
+			// Before the sequence moves on, so what is refused here can still come
+			// again in an `InputsAgain`.
+			if (found->Pending.size() >= MAXIMUM_WAITING) {
+				Stats_.Refused++;
+				return finish(false);
+			}
 			if (const uint64_t sequence = read.Input.Sequence; sequence != 0) {
 				// Taken already, from an `InputsAgain` that overtook it.
 				if (sequence <= found->InputSequence) return finish(true);
@@ -4320,6 +4338,10 @@ namespace engine::replication {
 			if (read.InputsAgain.First > found->InputSequence + 1) return finish(true);
 			for (Input &input : read.InputsAgain.Inputs) {
 				if (input.Sequence <= found->InputSequence) continue;
+				if (found->Pending.size() >= MAXIMUM_WAITING) {
+					Stats_.Refused++;
+					return finish(false);
+				}
 				found->InputSequence = input.Sequence;
 				found->InputsFilled++;
 				found->Pending.push_back(std::move(input));
@@ -4509,7 +4531,6 @@ namespace engine::replication {
 		const auto allow = [this, client, &store](core::Name, ecs::Entity entity) {
 			return Ownership && Ownership(client, entity, store);
 		};
-
 		// **The component check is not the ownership check.** A client may only
 		// write something the server was already sending it: a component this
 		// authority does not replicate is one the client has no business knowing

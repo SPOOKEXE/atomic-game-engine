@@ -1,5 +1,7 @@
 // See `engine/core/math/Deform.hpp`.
 
+#include "Packed.hpp"
+
 #include <engine/core/math/Deform.hpp>
 
 #include <cmath>
@@ -33,7 +35,11 @@ namespace engine::core::math::deform {
 		Bytes positions, ConstBytes weights, ConstBytes links, uint32_t linkCount, uint32_t iterations
 	) {
 		const size_t particles = weights.size() / 8;
-		if (positions.size() < particles * 24 || links.size() < size_t(linkCount) * LINK) return false;
+		if (iterations > MAX_LINK_ITERATIONS || positions.size() < particles * 24 ||
+			links.size() < size_t(linkCount) * LINK)
+			return false;
+		std::vector<std::byte> linkCopy;
+		links = Unshared(links, positions, linkCopy);
 		for (uint32_t l = 0; l < linkCount; ++l) {
 			const uint32_t a = Get<uint32_t>(links, l * LINK), b = Get<uint32_t>(links, l * LINK + 4);
 			if (a >= particles || b >= particles) return false;
@@ -80,6 +86,9 @@ namespace engine::core::math::deform {
 		const size_t particles = pinned.size();
 		if (positions.size() < particles * 24 || offsets.size() < (size_t(clusterCount) + 1) * 4)
 			return false;
+		std::vector<std::byte> offsetCopy, memberCopy;
+		offsets = Unshared(offsets, positions, offsetCopy);
+		members = Unshared(members, positions, memberCopy);
 		const uint32_t total = Get<uint32_t>(offsets, size_t(clusterCount) * 4);
 		if (members.size() < size_t(total) * 4 || rest.size() < size_t(total) * 24) return false;
 		for (uint32_t m = 0; m < total; ++m)
@@ -160,6 +169,8 @@ namespace engine::core::math::deform {
 		if (out.size() < size_t(vertexCount) * 24 || rest.size() < size_t(vertexCount) * 24 ||
 			bones.size() < size_t(boneCount) * BONE * 8 || offsets.size() < (size_t(vertexCount) + 1) * 4)
 			return false;
+		std::vector<std::byte> influenceCopy;
+		influences = Unshared(influences, out, influenceCopy);
 		const uint32_t total = Get<uint32_t>(offsets, size_t(vertexCount) * 4);
 		if (influences.size() < size_t(total) * INFLUENCE) return false;
 		for (uint32_t k = 0; k < total; ++k)

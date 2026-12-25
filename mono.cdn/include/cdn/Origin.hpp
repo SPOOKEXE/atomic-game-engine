@@ -331,6 +331,16 @@ namespace cdn {
 		// @return False for an unknown request or one already finished.
 		bool Cancel(RequestId id);
 
+		// Drops a request whatever its state, result included.
+		//
+		// `Take` ends a request that was served and nothing else ends one that
+		// was not. A caller that answers a refusal has to call this, or every
+		// bundle hash an unauthenticated peer makes up stays in the table.
+		//
+		// @param id The request to drop. An unknown one is ignored.
+		// @since v0.28
+		void Forget(RequestId id);
+
 		// Prepares outstanding requests, up to `PreparePerPump`.
 		//
 		// Four stages, and the split between them is the design rather than

@@ -205,6 +205,19 @@ TEST_CASE("READY publishes at once and then at most the latest state per interva
 	CHECK(Mentions(heard[0].Payload, R"("details":"step 9")"));
 }
 
+TEST_CASE("a name that is not text does not end the program", "[discord][link][security]") {
+	// A world is named by the game or the server, and neither owes this UTF-8.
+	Fake discord;
+	Link link(Configured(), discord.Source());
+	link.SetActivity(Editing("in \xff\xfe world"));
+	link.Pump(0.0);
+	discord.Ready();
+	REQUIRE_NOTHROW(link.Pump(1.0));
+	const std::vector<DecodedFrame> heard = discord.Heard();
+	REQUIRE(!heard.empty());
+	CHECK(Mentions(heard.back().Payload, " world"));
+}
+
 TEST_CASE("an empty activity clears the card with null", "[discord][link]") {
 	Fake discord;
 	Link link(Configured(), discord.Source());

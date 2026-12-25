@@ -73,6 +73,9 @@ namespace engine::replication {
 			return !reader.Failed();
 		}
 
+		// The least a name takes: its length and one letter.
+		constexpr size_t MINIMUM_NAME_BYTES = 4 + 1;
+
 		void WriteOrigin(core::ByteWriter &writer, const MessageOrigin &origin) {
 			const bool away = origin.Steps != std::array<int64_t, 3>{};
 			writer.WriteBool(away);
@@ -364,7 +367,9 @@ namespace engine::replication {
 			}
 
 			const uint64_t end = static_cast<uint64_t>(read.Chunk.Offset) + read.Chunk.Bytes.size();
-			if (end > read.Chunk.TotalBytes) {
+			// The receiver allocates the total from the first chunk it sees, so a
+			// total no unpacked snapshot could come from is refused here.
+			if (end > read.Chunk.TotalBytes || read.Chunk.TotalBytes > MAXIMUM_SNAPSHOT_BYTES) {
 				return false;
 			}
 			break;
@@ -498,7 +503,7 @@ namespace engine::replication {
 			read.Signatures.Tick = reader.ReadUInt64();
 
 			const uint32_t components = reader.ReadUInt32();
-			if (reader.Failed() || components > MAXIMUM_ENTRIES) {
+			if (reader.Failed() || components > reader.Remaining() / MINIMUM_NAME_BYTES) {
 				return false;
 			}
 

@@ -1038,3 +1038,46 @@ try { run.Progress(); } catch (error) { gone = true; }
 if (!gone) throw new Error("ClearCache drops runs");
 )");
 }
+
+TEST_CASE("a graph of graphs is counted and not only measured deep", "[scripthost][nodegraph][imagegraph]") {
+	engine::scene::RegisterSceneClasses();
+	Store store("nodegraph_image_nested");
+	const auto runtime = Make(store, Language::Luau);
+	// Every level reads the next one four times over, so each multiplies the work.
+	MustRun(*runtime, R"(
+local NG = NodeGraph
+local function level(key, below)
+	local g = NG.Graph.newImage()
+	local out
+	if below then
+		out = g:AddNode("image.source", { path = `imagegraph-instance://{below}#out` })
+		for _ = 2, 4 do
+			local again = g:AddNode("image.source", { path = `imagegraph-instance://{below}#out` })
+			local blend = g:AddNode("image.blend")
+			local ports = {}
+			for _, kind in NG.ImageKinds() do
+				if kind.Id == "image.blend" then ports = kind.Inputs end
+			end
+			g:Link(out, "Image", blend, ports[1].Name)
+			g:Link(again, "Image", blend, ports[2].Name)
+			out = blend
+		end
+	else
+		out = g:AddNode("image.solid", { width = 2, height = 2 })
+	end
+	g:SetOutput("out", out)
+	local image = Instance.new("ImageGraph")
+	image.InstanceKey = key
+	image:SetGraphDocument(g:ToImageDocument())
+	image.Parent = workspace
+	return image
+end
+level("a")
+level("b", "a")
+level("c", "b")
+local three = level("d", "c")
+local four = level("e", "d")
+assert(buffer.len(three:ReadImage("out")) == 16, "84 graphs")
+assert(four:ReadImage("out") == nil, "340 graphs")
+)");
+}

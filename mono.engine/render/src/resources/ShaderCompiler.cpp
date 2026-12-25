@@ -1,3 +1,5 @@
+#include "resources/ShaderAdmission.hpp"
+
 #include <engine/core/Profiling.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 
@@ -39,6 +41,26 @@ namespace engine::render {
 				at += length;
 			}
 			return count;
+		}
+
+		// Whether a module turns numbers into pointers. A game writes shaders, and
+		// one that dereferences an address of its choosing reads and writes the GPU
+		// memory of everything else this process draws.
+		bool UsesRawAddresses(std::span<const uint32_t> words) {
+			for (size_t at = SPIRV_HEADER_WORDS; at < words.size();) {
+				const uint32_t length = words[at] >> 16;
+				if (length == 0 || static_cast<spv::Op>(words[at] & 0xFFFFu) != spv::OpCapability) {
+					// Capabilities come before everything else in a module.
+					return false;
+				}
+				const uint32_t capability = at + 1 < words.size() ? words[at + 1] : 0;
+				if (capability == spv::CapabilityAddresses ||
+					capability == spv::CapabilityPhysicalStorageBufferAddresses) {
+					return true;
+				}
+				at += length;
+			}
+			return false;
 		}
 
 		bool Arithmetic(spv::Op opcode) {
@@ -333,6 +355,20 @@ namespace engine::render {
 		}
 
 		result.SpirV.assign(compiled.cbegin(), compiled.cend());
+		if (UsesRawAddresses(result.SpirV)) {
+			result.Failed = true;
+			result.SpirV.clear();
+			result.Error = label + ": error: shaders reach memory through bindings, not buffer references";
+			return result;
+		}
+		// The optimiser and the driver both take the words on trust, and a source
+		// can turn on extensions whose words neither should see.
+		if (const auto refused = AdmitShaderModule(result.SpirV, stage)) {
+			result.Failed = true;
+			result.SpirV.clear();
+			result.Error = label + ": error: the compiled module " + *refused;
+			return result;
+		}
 		if (State->Optimise) {
 			ShaderOptimizationStep folding;
 			if (!Optimize(

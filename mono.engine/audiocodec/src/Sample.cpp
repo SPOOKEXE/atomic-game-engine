@@ -98,8 +98,13 @@ namespace engine::audio {
 		// a whole frame does not drop the last one - which on a short sound is
 		// an audible click at the end of every playback.
 		const double ratio = static_cast<double>(target.SampleRate) / static_cast<double>(Shape.SampleRate);
-		const auto targetFrames =
-			static_cast<size_t>(std::llround(static_cast<double>(sourceFrames) * ratio));
+		// Compared as a double, before the conversion to an integer: a file that
+		// claims one sample a second asks for forty-eight thousand times its size.
+		const double wantedFrames = static_cast<double>(sourceFrames) * ratio;
+		if (wantedFrames * target.Channels > static_cast<double>(MAXIMUM_CONVERTED_SAMPLES)) {
+			return {};
+		}
+		const auto targetFrames = static_cast<size_t>(std::llround(wantedFrames));
 
 		SampleBuffer out(target, targetFrames);
 		std::span<float> written = out.Data();

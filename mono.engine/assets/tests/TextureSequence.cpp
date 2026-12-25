@@ -1,5 +1,6 @@
 #include <engine/assets/TextureSequence.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/ImageLimits.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -58,4 +59,38 @@ TEST_CASE("bad sequence payloads leave the destination intact", "[assets][sequen
 	engine::core::ByteWriter refused;
 	CHECK_FALSE(engine::assets::TextureSequence::Write(refused, invalid));
 	CHECK(refused.Size() == 0);
+}
+
+TEST_CASE("a packed sequence keeps small frames exact and shrinks large ones", "[assets][texturesequence]") {
+	using namespace engine;
+	const auto sequence = [](uint32_t width, uint32_t height, size_t frames) {
+		assets::TextureSequenceData data;
+		data.Width = width;
+		data.Height = height;
+		data.FrameDurations.assign(frames, 0.1f);
+		for (size_t frame = 0; frame < frames; frame++)
+			data.Pixels.insert(data.Pixels.end(), size_t(width) * height * 4, std::byte(frame & 255));
+		return data;
+	};
+
+	assets::TextureData sheet;
+	REQUIRE(assets::PackTextureSequence(sequence(2, 1, 300), sheet));
+	CHECK(sheet.IsValid());
+	CHECK(sheet.Width == 64);
+	CHECK(sheet.Height == 32);
+	CHECK(sheet.FlipbookFrames == 300);
+	// Frame 40 is row one, column eight of a 32-cell grid.
+	CHECK(sheet.Pixels[(size_t(1) * 64 + 16) * 4] == std::byte{40});
+
+	// 400 x 100 frames would need a 12800-pixel sheet, so each cell is 128 x 32.
+	REQUIRE(assets::PackTextureSequence(sequence(400, 100, 257), sheet));
+	CHECK(sheet.IsValid());
+	CHECK(sheet.Width == core::MAXIMUM_GAME_IMAGE_SIDE);
+	CHECK(sheet.Height == 32 * 32);
+	CHECK(sheet.Pixels[(size_t(32) * sheet.Width + 128) * 4] == std::byte{33});
+
+	assets::TextureSequenceData broken = sequence(2, 1, 300);
+	broken.Pixels.pop_back();
+	CHECK_FALSE(assets::PackTextureSequence(broken, sheet));
+	CHECK(sheet.Width == core::MAXIMUM_GAME_IMAGE_SIDE);
 }

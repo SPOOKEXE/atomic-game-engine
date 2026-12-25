@@ -1,7 +1,10 @@
 // Compiled shaders arrive from a server or a file, so each door they come in by
 // has to refuse words no driver may be given.
 
+#include "resources/ShaderAdmission.hpp"
+
 #include "../RenderFixture.hpp"
+#include "resources/MaterialSamplerAdmission.hpp"
 
 #include <engine/assets/Shader.hpp>
 #include <engine/core/Bytes.hpp>
@@ -23,7 +26,9 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <mutex>
+#include <random>
 #include <span>
 #include <string>
 #include <string_view>
@@ -63,6 +68,11 @@ namespace {
 		REQUIRE_FALSE(built.Failed);
 		return built.SpirV;
 	}
+
+	constexpr std::string_view TEXTURED = "#version 450\nlayout(location=0) out vec4 colour;\n"
+										  "layout(set=2,binding=2) uniform sampler2D colourMap;\n"
+										  "layout(set=3,binding=0) uniform Values{vec4 tint;}values;\n"
+										  "void main(){colour=texture(colourMap,vec2(.5))*values.tint;}\n";
 
 	// The word where the first instruction of `opcode` starts, or the size.
 	size_t Find(const Words &words, uint32_t opcode) {
@@ -317,4 +327,104 @@ TEST_CASE(
 		holder.join();
 		CHECK(expired == 0);
 	}
+}
+
+TEST_CASE("a compiled module from outside is checked before a driver reads it", "[render][shader]") {
+	using namespace engine::render;
+	const Words valid = Compiled(TEXTURED, ShaderStage::Fragment);
+	CHECK_FALSE(AdmitShaderModule(valid, ShaderStage::Fragment).has_value());
+	// A driver handed a name or a stage the module lacks looks it up unchecked.
+	CHECK(AdmitShaderModule(valid, ShaderStage::Fragment, "other").has_value());
+	CHECK(AdmitShaderModule(valid, ShaderStage::Compute).has_value());
+	CHECK(AdmitShaderModule({}, ShaderStage::Fragment).has_value());
+
+	// `RuntimeDescriptorArray` with its extension: legal SPIR-V, and a device
+	// feature the renderer never turns on.
+	Words extended(valid.begin(), valid.begin() + 5);
+	extended.insert(extended.end(), {(2u << 16) | 17u, 5302u});
+	// Capabilities first, then the extension's name, then the rest.
+	size_t at = 5;
+	while (at < valid.size() && (valid[at] & 0xFFFFu) == 17u) {
+		extended.insert(extended.end(), valid.begin() + at, valid.begin() + at + (valid[at] >> 16));
+		at += valid[at] >> 16;
+	}
+	constexpr std::string_view EXTENSION = "SPV_EXT_descriptor_indexing";
+	Words name(EXTENSION.size() / 4 + 1, 0);
+	std::memcpy(name.data(), EXTENSION.data(), EXTENSION.size());
+	extended.push_back((static_cast<uint32_t>(name.size() + 1) << 16) | 10u);
+	extended.insert(extended.end(), name.begin(), name.end());
+	extended.insert(extended.end(), valid.begin() + at, valid.end());
+	const auto refused = AdmitShaderModule(extended, ShaderStage::Fragment);
+	REQUIRE(refused.has_value());
+	INFO(*refused);
+	CHECK(refused->find("device extension") != std::string::npos);
+
+	// Damaged at every length and at random words, a module is refused or is
+	// still one that reflection can read. A fixed seed, so a failure replays.
+	for (size_t length = 0; length < valid.size(); ++length)
+		CHECK(AdmitShaderModule(std::span(valid).first(length), ShaderStage::Fragment).has_value());
+	std::minstd_rand random(20260721);
+	size_t admitted = 0;
+	for (size_t round = 0; round < 2000; ++round) {
+		Words damaged = valid;
+		damaged[random() % damaged.size()] = round % 2 == 0 ? random() % 64 : random();
+		if (AdmitShaderModule(damaged, ShaderStage::Fragment)) continue;
+		++admitted;
+		(void)AdmitCookedMaterialInterface(damaged);
+		(void)AdmitShaderSlots(damaged, ShaderStage::Fragment, {.Samplers = 16, .Uniforms = 3});
+	}
+	CHECK(admitted < 2000);
+}
+
+TEST_CASE("a shader reaches only the resources its pipeline binds", "[render][shader]") {
+	using namespace engine::render;
+	const auto fragment = [](std::string_view declaration, std::string_view value) {
+		return Compiled(
+			"#version 450\nlayout(location=0) out vec4 colour;\n" + std::string(declaration) +
+				";\nvoid main(){colour=" + std::string(value) + ";}\n",
+			ShaderStage::Fragment
+		);
+	};
+	const auto reach = [&](std::string_view declaration, std::string_view value) {
+		constexpr ShaderSlots ONE{.Samplers = 1, .Uniforms = 1};
+		return AdmitShaderSlots(fragment(declaration, value), ShaderStage::Fragment, ONE);
+	};
+	CHECK_FALSE(
+		reach("layout(set=2,binding=0) uniform sampler2D image", "texture(image,vec2(0))").has_value()
+	);
+	// Declared and never read is no resource at all.
+	CHECK_FALSE(reach("layout(set=9,binding=9) uniform sampler2D image", "vec4(1)").has_value());
+	constexpr std::array<std::array<std::string_view, 2>, 8> OUTSIDE{{
+		{"layout(set=2,binding=1) uniform sampler2D image", "texture(image,vec2(0))"},
+		{"layout(set=31,binding=0) uniform sampler2D image", "texture(image,vec2(0))"},
+		{"layout(set=2,binding=0) uniform sampler2D image[64]", "texture(image[63],vec2(0))"},
+		{"layout(set=3,binding=1) uniform Values{vec4 value;}values", "values.value"},
+		{"layout(set=0,binding=0) uniform Values{vec4 value;}values", "values.value"},
+		{"layout(std430,set=2,binding=1) readonly buffer Values{vec4 value[];}values", "values.value[7]"},
+		{"layout(push_constant) uniform Values{vec4 value;}values", "values.value"},
+		{"layout(rgba8,set=2,binding=0) uniform readonly image2D image", "imageLoad(image,ivec2(0))"},
+	}};
+	for (const auto &[declaration, value] : OUTSIDE) {
+		INFO(declaration);
+		const auto refused = reach(declaration, value);
+		REQUIRE(refused.has_value());
+		CHECK(refused->starts_with("reads "));
+	}
+
+	// A compute stage writes in its second set and nowhere else.
+	const auto kernel = [](int set, int binding) {
+		return Compiled(
+			"#version 450\nlayout(local_size_x=8,local_size_y=8) in;\nlayout(rgba16f,set=" +
+				std::to_string(set) + ",binding=" + std::to_string(binding) +
+				") uniform writeonly image2D target;\n"
+				"void main(){imageStore(target,ivec2(gl_GlobalInvocationID.xy),vec4(1));}\n",
+			ShaderStage::Compute
+		);
+	};
+	const auto writes = [&](int set, int binding) {
+		return AdmitShaderSlots(kernel(set, binding), ShaderStage::Compute, {.WrittenImages = 1});
+	};
+	CHECK_FALSE(writes(1, 0).has_value());
+	CHECK(writes(1, 1).has_value());
+	CHECK(writes(0, 0).has_value());
 }

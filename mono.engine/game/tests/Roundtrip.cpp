@@ -1314,6 +1314,24 @@ TEST_CASE(
 		std::filesystem::remove_all(directory);
 	}
 
+	// A NUL hides the name the file system would open from the extension check.
+	{
+		const std::filesystem::path directory = ScratchDirectory("atomic-multifile-nul");
+		const std::filesystem::path manifest = directory / "unsafe.auniverse";
+		std::ofstream(directory / "private.txt", std::ios::binary) << "private";
+		std::ofstream(manifest, std::ios::binary) << R"(<?xml version="1.0"?>
+<UniverseManifest format="1" name="Unsafe" recursive="false">
+	<WorldFile path="private.txt&#0;.aworld" />
+</UniverseManifest>
+)";
+		Universe loaded;
+		GameInfo info;
+		std::string error;
+		CHECK_FALSE(LoadGame(loaded, manifest, info, error));
+		CHECK(error.find("invalid universe-relative path") != std::string::npos);
+		std::filesystem::remove_all(directory);
+	}
+
 	// A universe DataStore path cannot escape its directory.
 	{
 		RegisterEverything();
@@ -3074,6 +3092,24 @@ TEST_CASE(
 		REQUIRE(subject != NULL_ENTITY);
 		CHECK_FALSE(store.HasComponent(subject, kept));
 	});
+}
+
+TEST_CASE("an instance that repeats a superseded property is refused", "[game][roundtrip]") {
+	engine::game::RegisterGameClasses();
+	const auto refusal = [](size_t copies) {
+		std::string document = R"(<Instance format="3"><Item class="Script" name="Main" id="1">)";
+		for (size_t copy = 0; copy < copies; copy++) {
+			document += R"(<Property name="Source" type="name">main.luau</Property>)";
+		}
+		document += "</Item></Instance>";
+		Store store("repeated alias");
+		std::string error;
+		const Entity read = engine::game::ReadInstanceDocument(store, document, NULL_ENTITY, error);
+		return read == NULL_ENTITY ? error : std::string();
+	};
+	CHECK(refusal(1).empty());
+	CHECK(refusal(64).empty());
+	CHECK(refusal(65).find("repeats property 'Source' too many times") != std::string::npos);
 }
 
 TEST_CASE("a loaded SoftBody starts hidden for its viewer", "[game][roundtrip][deform]") {

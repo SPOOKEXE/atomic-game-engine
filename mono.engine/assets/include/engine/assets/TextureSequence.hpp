@@ -51,4 +51,11 @@ namespace engine::assets {
 		// A malformed payload leaves `out` unchanged.
 		static bool Read(core::ByteReader &reader, TextureSequenceData &out);
 	};
+
+	// Packs a sequence into one square flipbook sheet with authored durations.
+	// Frames shrink, aspect kept, when the sheet would pass
+	// `core::MAXIMUM_GAME_IMAGE_SIDE`, so its size never follows the frame size.
+	//
+	// @return `false` for an invalid sequence. `out` is then unchanged.
+	bool PackTextureSequence(const TextureSequenceData &sequence, TextureData &out);
 }

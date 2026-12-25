@@ -178,6 +178,15 @@ TEST_CASE("Resize reallocates and clears, and refuses an absurd size", "[scene][
 	CHECK(PixelAt(*held, 0, 0)[3] == 0); // The old rectangle did not survive.
 
 	CHECK_FALSE(ResizeEditableImage(store, image, 1u << 20, 1u << 20));
+
+	// Each side is capped as well as the area. One row of sixteen million pixels
+	// has the area of a legal sheet and is a texture no device can create.
+	constexpr uint32_t CAP = engine::core::MAXIMUM_GAME_IMAGE_SIDE;
+	CHECK_FALSE(ResizeEditableImage(store, image, CAP * CAP, 1));
+	CHECK_FALSE(ResizeEditableImage(store, image, 1, CAP + 1));
+	CHECK(store.Get<EditableImage>(image)->Width == 8);
+	CHECK(ResizeEditableImage(store, image, CAP, 1));
+	CHECK(ResizeEditableImage(store, image, 1, CAP));
 }
 
 TEST_CASE(

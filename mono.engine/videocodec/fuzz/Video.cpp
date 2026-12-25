@@ -41,6 +41,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *input, size_t size) {
 	const VideoInfo &info = clip->Info();
 	Require(info.FrameCount > 0 && info.Width * info.Height <= MAXIMUM_VIDEO_PIXELS);
 
+	Require(clip->ReadAudio().size() == clip->AudioBytes());
+
 	// A few pictures forwards and one jump back reach both the run and the
 	// restart. The picture size is bounded here so a run stays fast.
 	if (info.Width * info.Height > 256 * 256) return 0;

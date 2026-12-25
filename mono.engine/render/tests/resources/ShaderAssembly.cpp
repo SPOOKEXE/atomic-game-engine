@@ -1,4 +1,5 @@
 #include "resources/MaterialSamplerAdmission.hpp"
+#include "resources/ShaderAdmission.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -19,9 +20,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <filesystem>
 #include <map>
 #include <regex>
+#include <span>
 
 TEST_SUITE_ID("engine.render.shaderassembly")
 
@@ -44,6 +47,23 @@ namespace {
 		};
 	}
 
+	// The inputs the renderer binds for a fragment that shades a surface, and for
+	// the four vertex stages a `Vertex` hook replaces.
+	constexpr ShaderSlots SURFACE_SLOTS{.Samplers = 16, .StorageBuffers = 1, .Uniforms = 3};
+	constexpr std::array<ShaderSlots, 4> VERTEX_SLOTS{{
+		{.StorageBuffers = 6, .Uniforms = 2},
+		{.StorageBuffers = 5, .Uniforms = 3},
+		{.StorageBuffers = 6, .Uniforms = 2},
+		{.StorageBuffers = 5, .Uniforms = 3},
+	}};
+
+	// Every program the engine assembles has to pass the check a game's has to.
+	void Binds(std::span<const uint32_t> words, ShaderStage stage, const ShaderSlots &slots) {
+		const auto refused = AdmitShaderSlots(words, stage, slots);
+		INFO(refused.value_or(""));
+		CHECK_FALSE(refused.has_value());
+	}
+
 	void Compiles(const ShaderAssembly &assembled) {
 		REQUIRE(assembled.Error.empty());
 		ShaderCompiler compiler;
@@ -55,6 +75,7 @@ namespace {
 			const auto refused = AdmitMaterialSamplers(compiled.SpirV);
 			INFO(refused.value_or(""));
 			CHECK_FALSE(refused.has_value());
+			Binds(compiled.SpirV, ShaderStage::Fragment, SURFACE_SLOTS);
 		}
 	}
 }
@@ -104,7 +125,8 @@ TEST_CASE("a surface compiles for both passes in every form it takes", "[render]
 	ShaderCompiler compiler;
 	const auto compiled = compiler.Compile(baked.Bake, ShaderStage::Fragment, "baked");
 	INFO(compiled.Error);
-	CHECK_FALSE(compiled.Failed);
+	REQUIRE_FALSE(compiled.Failed);
+	Binds(compiled.SpirV, ShaderStage::Fragment, SURFACE_SLOTS);
 
 	// A material graph compiles in every permutation.
 	constexpr const char *dissolve = R"(parameter float amount = 0.3
@@ -136,15 +158,22 @@ TEST_CASE("a content hook compiles into every particle, field and cloud program"
 	CHECK_FALSE(hooked.Surface);
 	CHECK(hooked.Forward == hooked.ContentPrograms[0]);
 	ShaderCompiler compiler;
+	// The counts `Renderer::AddContentShader` and `ContentLayerFor` declare.
+	constexpr std::array<ShaderSlots, CONTENT_PROGRAM_COUNT> slots{{
+		{.Samplers = 3, .Uniforms = 3},
+		{.Samplers = 2, .Uniforms = 3},
+		{.Samplers = 1, .Uniforms = 1, .WrittenImages = 1},
+		{.Samplers = 4, .Uniforms = 1, .WrittenImages = 1},
+		{.Samplers = 4, .Uniforms = 4},
+		{.Samplers = 9, .Uniforms = 3},
+	}};
 	for (size_t index = 0; index < hooked.ContentPrograms.size(); ++index) {
 		INFO("program " << index);
-		const auto compiled = compiler.Compile(
-			hooked.ContentPrograms[index],
-			IsContentCompute(index) ? ShaderStage::Compute : ShaderStage::Fragment,
-			"tint"
-		);
+		const ShaderStage stage = IsContentCompute(index) ? ShaderStage::Compute : ShaderStage::Fragment;
+		const auto compiled = compiler.Compile(hooked.ContentPrograms[index], stage, "tint");
 		INFO(compiled.Error);
-		CHECK_FALSE(compiled.Failed);
+		REQUIRE_FALSE(compiled.Failed);
+		Binds(compiled.SpirV, stage, slots[index]);
 	}
 	// The engine program owns every binding, so a hook declares none.
 	const auto valued = AssembleShader(
@@ -488,11 +517,12 @@ TEST_CASE("every surface shader the engine ships compiles for each stage it draw
 		INFO(assembled.Error);
 		CHECK(assembled.Surface);
 		Compiles(assembled);
-		for (const std::string &stage : assembled.Vertex) {
-			REQUIRE_FALSE(stage.empty());
-			const auto compiled = compiler.Compile(stage, ShaderStage::Vertex, file.Name());
+		for (size_t stage = 0; stage < assembled.Vertex.size(); ++stage) {
+			REQUIRE_FALSE(assembled.Vertex[stage].empty());
+			const auto compiled = compiler.Compile(assembled.Vertex[stage], ShaderStage::Vertex, file.Name());
 			INFO(compiled.Error);
-			CHECK_FALSE(compiled.Failed);
+			REQUIRE_FALSE(compiled.Failed);
+			Binds(compiled.SpirV, ShaderStage::Vertex, VERTEX_SLOTS[stage]);
 		}
 	}
 }
@@ -509,7 +539,8 @@ TEST_CASE("a pass names the images it reads and compiles for its stage", "[rende
 	ShaderCompiler compiler;
 	const auto compiled = compiler.Compile(pass.Forward, ShaderStage::Fragment, "reader");
 	INFO(compiled.Error);
-	CHECK_FALSE(compiled.Failed);
+	REQUIRE_FALSE(compiled.Failed);
+	Binds(compiled.SpirV, ShaderStage::Fragment, {.Samplers = 10, .Uniforms = 1});
 	CHECK_FALSE(
 		AssembleShader(
 			"surface", "#pragma image blur\nvoid Surface(SurfaceInput i, inout SurfaceOutput o) {}\n", {}
@@ -535,7 +566,8 @@ TEST_CASE("a pass names the images it reads and compiles for its stage", "[rende
 	CHECK(scatter.Compute);
 	const auto computed = compiler.Compile(scatter.Forward, ShaderStage::Compute, "scatter");
 	INFO(computed.Error);
-	CHECK_FALSE(computed.Failed);
+	REQUIRE_FALSE(computed.Failed);
+	Binds(computed.SpirV, ShaderStage::Compute, {.Samplers = 10, .Uniforms = 1, .WrittenImages = 1});
 }
 
 TEST_CASE("a surface's Vertex runs in every engine vertex stage", "[render][shader]") {

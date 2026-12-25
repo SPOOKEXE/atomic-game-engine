@@ -1,3 +1,5 @@
+#include "Packed.hpp"
+
 #include <engine/core/math/Raster.hpp>
 
 #include <algorithm>
@@ -15,8 +17,9 @@
 namespace engine::core::math::raster {
 
 	namespace {
-		bool Fits(size_t length, uint64_t offset, uint64_t bytes) {
-			return offset + bytes <= static_cast<uint64_t>(length);
+		// One `width`-byte value `index` places into the run at `offset`.
+		bool Holds(size_t length, uint64_t offset, uint64_t index, uint64_t width) {
+			return RecordsFit(length, offset, index + 1, width, width);
 		}
 
 		double F32(ConstBytes bytes, uint64_t at) {
@@ -63,23 +66,33 @@ namespace engine::core::math::raster {
 		double cell,
 		bool channels
 	) {
-		if (!(cell > 0.0) || !Fits(pixels.size(), 0, uint64_t(width) * height * 4)) return std::nullopt;
-		if (!Fits(capsules.size(), 0, uint64_t(capsuleCount) * FIELDS * 4)) return std::nullopt;
-		if (!Fits(meshBytes.size(), mesh.Triangles, uint64_t(mesh.TriangleCount) * 12)) return std::nullopt;
+		if (!(cell > 0.0) || !Fits(pixels.size(), Words(Product(width, height)))) return std::nullopt;
+		if (!Fits(capsules.size(), Words(capsuleCount * FIELDS))) return std::nullopt;
+		if (!RecordsFit(meshBytes.size(), mesh.Triangles, mesh.TriangleCount, 12, 12)) return std::nullopt;
+		std::vector<std::byte> meshCopy;
+		meshBytes = Unshared(meshBytes, pixels, meshCopy);
 
 		// Everything a pass could read, checked before anything is written.
 		for (uint32_t i = 0; i < capsuleCount; ++i) {
 			const double kind = F32(capsules, (uint64_t(i) * FIELDS + 8) * 4);
-			if (!(kind >= 0.0) || std::floor(kind) != kind) return std::nullopt;
-			if (channels ? kind > 3.0 : !Fits(kinds.size(), uint64_t(kind) * 24, 24)) return std::nullopt;
+			if (!(kind >= 0.0 && kind <= double(UINT32_MAX)) || std::floor(kind) != kind) return std::nullopt;
+			if (channels ? kind > 3.0 : !Holds(kinds.size(), 0, uint64_t(kind), 24)) return std::nullopt;
 		}
+		double lookups = 0, low[3], high[3];
 		for (uint64_t c = 0; c < uint64_t(mesh.TriangleCount) * 3; ++c) {
 			const uint32_t corner = U32(meshBytes, mesh.Triangles + c * 4);
-			if (!Fits(meshBytes.size(), mesh.CornerVertex + uint64_t(corner) * 4, 4)) return std::nullopt;
-			if (!Fits(meshBytes.size(), mesh.CornerUV + uint64_t(corner) * 8, 8)) return std::nullopt;
+			if (!Holds(meshBytes.size(), mesh.CornerVertex, corner, 4)) return std::nullopt;
+			if (!Holds(meshBytes.size(), mesh.CornerUV, corner, 8)) return std::nullopt;
 			const uint32_t vertex = U32(meshBytes, mesh.CornerVertex + uint64_t(corner) * 4);
-			if (!Fits(meshBytes.size(), mesh.Positions + uint64_t(vertex) * 12, 12)) return std::nullopt;
-			if (!Fits(values.size(), uint64_t(vertex) * 4, 4)) return std::nullopt;
+			if (!Holds(meshBytes.size(), mesh.Positions, vertex, 12)) return std::nullopt;
+			if (!Holds(values.size(), 0, vertex, 4)) return std::nullopt;
+			for (int k = 0; k < 3; ++k) {
+				const double at = F32(meshBytes, mesh.Positions + uint64_t(vertex) * 12 + uint64_t(k) * 4);
+				low[k] = c % 3 == 0 ? at : std::min(low[k], at);
+				high[k] = c % 3 == 0 ? at : std::max(high[k], at);
+			}
+			if (c % 3 == 2 && (lookups += CubesTouched(low, high, cell)) > MAX_CUBE_LOOKUPS)
+				return std::nullopt;
 		}
 
 		// Each capsule's fields as doubles once, and its bounds grown by its
@@ -113,6 +126,7 @@ namespace engine::core::math::raster {
 
 		// Capsules by the cubes their bounds touch, in capsule order.
 		std::unordered_map<int64_t, std::vector<uint32_t>> cells;
+		double entries = 0;
 		for (uint32_t i = 0; i < capsuleCount; ++i) {
 			const uint64_t at = uint64_t(i) * FIELDS * 4;
 			const double r = F32(capsules, at + 24);
@@ -122,6 +136,8 @@ namespace engine::core::math::raster {
 			const double hx = std::max(F32(capsules, at), F32(capsules, at + 12)) + r;
 			const double hy = std::max(F32(capsules, at + 4), F32(capsules, at + 16)) + r;
 			const double hz = std::max(F32(capsules, at + 8), F32(capsules, at + 20)) + r;
+			if ((entries += CubesTouched({lx, ly, lz}, {hx, hy, hz}, cell)) > MAX_CUBE_ENTRIES)
+				return std::nullopt;
 			for (int64_t ix = int64_t(std::floor(lx / cell)); ix <= int64_t(std::floor(hx / cell)); ++ix)
 				for (int64_t iy = int64_t(std::floor(ly / cell)); iy <= int64_t(std::floor(hy / cell)); ++iy)
 					for (int64_t iz = int64_t(std::floor(lz / cell)); iz <= int64_t(std::floor(hz / cell));

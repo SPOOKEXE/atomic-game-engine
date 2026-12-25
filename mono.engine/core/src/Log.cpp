@@ -136,6 +136,29 @@ namespace engine::core {
 			return slash == std::string_view::npos ? whole : whole.substr(slash + 1);
 		}
 
+		// Replaces what a terminal would act on rather than show.
+		//
+		// **A log line quotes strangers**: a session name off the network, a
+		// player's name, whatever a game script printed. An escape sequence in
+		// one retitles the operator's terminal, hides earlier lines or, on some
+		// terminals, types back. C1 controls are the same set spelled as two
+		// UTF-8 bytes. Newlines and tabs stay, because messages use them.
+		void MaskControls(fmt::memory_buffer &message) {
+			char *text = message.data();
+			for (size_t index = 0; index < message.size(); ++index) {
+				const auto byte = static_cast<unsigned char>(text[index]);
+				if ((byte < 0x20 && byte != '\n' && byte != '\t') || byte == 0x7F) {
+					text[index] = '?';
+				} else if (byte == 0xC2 && index + 1 < message.size()) {
+					const auto next = static_cast<unsigned char>(text[index + 1]);
+					if (next >= 0x80 && next < 0xA0) {
+						text[index] = '?';
+						text[index + 1] = '?';
+					}
+				}
+			}
+		}
+
 		// One `category=level` or bare `level` out of a settings string.
 		struct Term {
 			std::string_view Whole;	   // As written, for the message a caller composes.
@@ -408,6 +431,7 @@ namespace engine::core {
 		}
 
 		fmt::vformat_to(std::back_inserter(message), format, arguments);
+		MaskControls(message);
 
 		if (suppressed > 0) {
 			fmt::format_to(std::back_inserter(message), " (+{} suppressed)", suppressed);
@@ -428,6 +452,7 @@ namespace engine::core {
 	void Log::WriteUnfiltered(const LogSite &site, fmt::string_view format, fmt::format_args arguments) {
 		fmt::memory_buffer message;
 		fmt::vformat_to(std::back_inserter(message), format, arguments);
+		MaskControls(message);
 		fmt::format_to(
 			std::back_inserter(message),
 			"  ({}:{} in {})",

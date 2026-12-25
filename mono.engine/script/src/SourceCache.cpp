@@ -451,6 +451,88 @@ namespace engine::script {
 		RegisterWebSocketComponents();
 	}
 
+	namespace {
+		// Where a relative path is read from. Asked by name first, for the
+		// reason `MirrorSourcePrograms` gives: `Resource<SourceRoot>` in a
+		// process that never registered it would register the compiler's
+		// spelling and abort the later named registration.
+		std::filesystem::path SourceFolderOf(const ecs::Store &store) {
+			static const core::Name ROOT("script.SourceRoot");
+			if (ecs::Components::Find(ROOT).IsValid()) {
+				if (const SourceRoot *root = store.Resource<SourceRoot>(); root && !root->Directory.empty()) {
+					return root->Directory;
+				}
+			}
+			return core::Paths::Assets();
+		}
+
+		bool ReadCached(const ecs::Store &store, core::Name path, std::string &out) {
+			const auto *cache = store.Resource<SourceCache>();
+			const std::string *text = cache != nullptr ? cache->Find(path) : nullptr;
+			if (text != nullptr) out = *text;
+			return text != nullptr;
+		}
+
+		bool ReadFile(const std::filesystem::path &path, std::string &out) {
+			std::ifstream file(path, std::ios::binary);
+			if (!file) return false;
+			std::ostringstream contents;
+			contents << file.rdbuf();
+			out = contents.str();
+			return true;
+		}
+	}
+
+	std::filesystem::path ProgramFile(const ecs::Store &store, const std::filesystem::path &named) {
+		// The system ends a path at a NUL, so what is checked would not be what opens.
+		if (named.native().find(std::filesystem::path::value_type{}) !=
+			std::filesystem::path::string_type::npos)
+			return {};
+		const auto suffix = named.extension();
+		if (suffix != ".luau" && suffix != ".lua" && suffix != ".js" && suffix != ".mjs" && suffix != ".ts")
+			return {};
+		// A drive or a root with nothing before it would replace the folder.
+		if (named.has_root_path() && !named.is_absolute()) return {};
+		const auto whole = [](const std::filesystem::path &path) {
+			std::error_code failed;
+			return std::filesystem::absolute(path, failed).lexically_normal();
+		};
+		const auto file = whole(named.is_absolute() ? named : SourceFolderOf(store) / named);
+		for (const std::filesystem::path &folder : {SourceFolderOf(store), core::Paths::Assets()}) {
+			const auto inside = file.lexically_relative(whole(folder));
+			if (!inside.empty() && *inside.begin() != "..") return file;
+		}
+		return {};
+	}
+
+	namespace {
+		// `ReadSource` for a path an instance names rather than one the host does.
+		bool ReadNamedSource(const ecs::Store &store, core::Name path, std::string &out, std::string &error) {
+			if (ReadCached(store, path, out)) return true;
+			// A replica's paths came from its server, and its programs arrive as
+			// `Program` rows and nowhere else.
+			if (store.AdoptOnly()) {
+				error = "the server has not sent " + std::string(path.Text());
+				return false;
+			}
+			const std::filesystem::path file = ProgramFile(store, std::filesystem::path(path.Text()));
+			if (!file.empty() && ReadFile(file, out)) return true;
+			// The path as written: where it resolved to is this machine's business.
+			error = "could not open " + std::string(path.Text());
+			return false;
+		}
+	}
+
+	bool HoldSourceFile(ecs::Store &store, const std::filesystem::path &file) {
+		const core::Name path(file.string());
+		std::string text;
+		if (ReadCached(store, path, text) || !ProgramFile(store, file).empty()) return true;
+		if (!ReadFile(file, text)) return false;
+		if (store.Resource<SourceCache>() == nullptr) store.SetResource(SourceCache{});
+		store.ResourceMutable<SourceCache>()->Set(path, text);
+		return true;
+	}
+
 	void MirrorSourcePrograms(ecs::Store &store, SourceMirror &mirror) {
 		if (store.AdoptOnly()) {
 			return;
@@ -522,7 +604,7 @@ namespace engine::script {
 		std::string text;
 		std::string error;
 		for (const std::pair<ecs::Entity, core::Name> &entry : pending) {
-			if (!ReadSource(store, entry.second, text, error)) {
+			if (!ReadNamedSource(store, entry.second, text, error)) {
 				continue;
 			}
 
@@ -540,22 +622,6 @@ namespace engine::script {
 
 		mirror.Generation = generation;
 		mirror.CacheIdentity = identity;
-	}
-
-	namespace {
-		// Where a relative path is read from. Asked by name first, for the
-		// reason `MirrorSourcePrograms` does: `Resource<SourceRoot>` in a
-		// process that never registered it would register the compiler's
-		// spelling and abort the later named registration.
-		std::filesystem::path SourceFolderOf(const ecs::Store &store) {
-			static const core::Name ROOT("script.SourceRoot");
-			if (ecs::Components::Find(ROOT).IsValid()) {
-				if (const SourceRoot *root = store.Resource<SourceRoot>(); root && !root->Directory.empty()) {
-					return root->Directory;
-				}
-			}
-			return core::Paths::Assets();
-		}
 	}
 
 	bool ReadSource(const ecs::Store &store, core::Name path, std::string &out, std::string &error) {
@@ -611,12 +677,7 @@ namespace engine::script {
 			return false;
 		}
 
-		if (const SourceCache *cache = store.Resource<SourceCache>()) {
-			if (const std::string *text = cache->Find(path)) {
-				out = *text;
-				return true;
-			}
-		}
+		if (ReadCached(store, path, out)) return true;
 
 		// **The path is compared rather than trusted.** A row is a mirror of
 		// whatever the instance pointed at when it was written, and an author
@@ -630,7 +691,7 @@ namespace engine::script {
 			}
 		}
 
-		return ReadSource(store, path, out, error);
+		return ReadNamedSource(store, path, out, error);
 	}
 
 	bool IsSourceContainer(const ecs::Store &store, ecs::Entity instance) {

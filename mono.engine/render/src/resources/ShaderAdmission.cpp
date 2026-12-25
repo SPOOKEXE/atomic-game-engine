@@ -26,6 +26,14 @@ namespace engine::render {
 		}
 		constexpr uint32_t COMPUTE_WRITTEN_SET = 1;
 
+		// The first capability number the registry gives to an extension. Each needs
+		// a device feature SDL never turns on, and among them are the ones that make
+		// a pointer or a descriptor out of a number.
+		constexpr uint32_t FIRST_EXTENSION_CAPABILITY = 4096;
+
+		// The most of a validator's message that is kept, since it can quote the module.
+		constexpr size_t MAXIMUM_DIAGNOSTIC_BYTES = 512;
+
 		spv::ExecutionModel ModelOf(ShaderStage stage) {
 			switch (stage) {
 			case ShaderStage::Vertex:
@@ -46,14 +54,18 @@ namespace engine::render {
 		std::string diagnostic;
 		validator.SetMessageConsumer(
 			[&](spv_message_level_t, const char *, const spv_position_t &, const char *message) {
-				if (diagnostic.empty()) diagnostic = message;
+				if (diagnostic.empty()) diagnostic = std::string(message).substr(0, MAXIMUM_DIAGNOSTIC_BYTES);
 			}
 		);
-		if (!validator.Validate(spirv.data(), spirv.size()))
+		if (!validator.IsValid() || !validator.Validate(spirv.data(), spirv.size()))
 			return "is not valid SPIR-V: " +
 				   (diagnostic.empty() ? std::string("no reason given") : diagnostic);
 		try {
 			const spirv_cross::Compiler module(spirv.data(), spirv.size());
+			for (const spv::Capability capability : module.get_declared_capabilities())
+				if (static_cast<uint32_t>(capability) >= FIRST_EXTENSION_CAPABILITY)
+					return "needs a device extension: " +
+						   ShaderCapabilityName(static_cast<uint32_t>(capability));
 			const auto entries = module.get_entry_points_and_stages();
 			if (entries.size() != 1 || entries.front().name != entryPoint)
 				return "requires '" + std::string(entryPoint) + "' as its only entry point";

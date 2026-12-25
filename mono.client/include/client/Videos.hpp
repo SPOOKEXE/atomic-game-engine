@@ -59,7 +59,35 @@ namespace client {
 
 		// The sound track in the device's format, or null for a silent video.
 		std::shared_ptr<const engine::audio::SampleBuffer> Sound;
+
+		// How much of the file itself is in memory. Zero for one read from disk.
+		size_t FileBytes = 0;
+
+		// What this holds in memory: the file, if it is there, and the sound.
+		size_t HeldBytes() const;
 	};
+
+	// The most memory the opened videos of one program may hold between them.
+	//
+	// A game names videos without a limit and each may state twenty minutes of
+	// sound, which is decoded whole. Past this, videos no element names go
+	// first, then a new video loses its sound, then it does not open.
+	//
+	// @since v0.28
+	inline constexpr size_t MAXIMUM_VIDEO_HELD_BYTES = 512u * 1024u * 1024u;
+
+	// The most videos one program keeps open. Each read from disk holds a file
+	// handle, and a process has few. Past this, videos no element names go first,
+	// then a new video does not open.
+	//
+	// @since v0.28
+	inline constexpr size_t MAXIMUM_OPEN_VIDEOS = 128;
+
+	// The most pixels one world's videos decode into at once, which is sixteen
+	// 1080p pictures. An element past it stays blank until another lets go.
+	//
+	// @since v0.28
+	inline constexpr size_t MAXIMUM_VIDEO_LIVE_PIXELS = size_t{16} * engine::video::MAXIMUM_VIDEO_PIXELS;
 
 	// Opens a delivered video and decodes its sound track.
 	//
@@ -73,6 +101,14 @@ namespace client {
 		std::span<const std::byte> bytes, const engine::audio::AudioFormat &format, std::string &failure
 	);
 
+	// The same for a file that is read as it plays.
+	//
+	// @param file Where the pictures are read from, for as long as the video
+	//             lives.
+	// @since v0.28
+	std::optional<LoadedVideo>
+	OpenVideo(engine::video::VideoFile file, const engine::audio::AudioFormat &format, std::string &failure);
+
 	// The videos this client has, by the name the manifest published them under.
 	//
 	// @since v0.27
@@ -82,6 +118,17 @@ namespace client {
 		//
 		// @return False for an invalid name or a video with no clip.
 		bool Add(engine::core::Name name, LoadedVideo video);
+
+		// Drops every video no stage is holding.
+		//
+		// @return The names dropped.
+		// @since v0.28
+		std::vector<engine::core::Name> ReleaseUnused();
+
+		// What the registered videos hold in memory.
+		//
+		// @since v0.28
+		size_t HeldBytes() const;
 
 		// What a `VideoFrame.Video` resolves to, or null while it has not
 		// arrived.
@@ -93,7 +140,11 @@ namespace client {
 		}
 
 	  private:
-		std::unordered_map<uint32_t, LoadedVideo> ByName;
+		struct Entry {
+			engine::core::Name Name;
+			LoadedVideo Video;
+		};
+		std::unordered_map<uint32_t, Entry> ByName;
 	};
 
 	struct VideoPicture;
@@ -129,11 +180,16 @@ namespace client {
 
 		// Opens a file. `TakeOpened` answers it.
 		//
-		// @param name   What to register it under.
-		// @param bytes  The file.
-		// @param format As `OpenVideo`.
-		void
-		Open(engine::core::Name name, std::vector<std::byte> bytes, const engine::audio::AudioFormat &format);
+		// @param name      What to register it under.
+		// @param file      The file.
+		// @param fileBytes `LoadedVideo::FileBytes`.
+		// @param format    As `OpenVideo`.
+		void Open(
+			engine::core::Name name,
+			engine::video::VideoFile file,
+			size_t fileBytes,
+			const engine::audio::AudioFormat &format
+		);
 
 		// The files that finished opening since the last call.
 		std::vector<OpenedVideo> TakeOpened();
@@ -163,6 +219,20 @@ namespace client {
 		void
 		Open(engine::core::Name name, std::vector<std::byte> bytes, const engine::audio::AudioFormat &format);
 
+		// The same for a file read from disk as it plays.
+		//
+		// @param file The file. Read from other threads.
+		// @since v0.28
+		void Open(
+			engine::core::Name name, engine::video::VideoFile file, const engine::audio::AudioFormat &format
+		);
+
+		// The delivered videos dropped to make room since the last call. Whoever
+		// asked for one asks again the next time something names it.
+		//
+		// @since v0.28
+		std::vector<engine::core::Name> TakeReleased();
+
 		// Moves what finished opening into the catalogue, and says why when a
 		// file was refused.
 		void Pump();
@@ -178,9 +248,16 @@ namespace client {
 
 	  private:
 		void Add(OpenedVideo opened);
+		void Open(
+			engine::core::Name name,
+			engine::video::VideoFile file,
+			size_t fileBytes,
+			const engine::audio::AudioFormat &format
+		);
 
 		VideoCatalogue Opened;
 		VideoWorker Decoding;
+		std::vector<engine::core::Name> Released;
 		bool Inline = false;
 	};
 

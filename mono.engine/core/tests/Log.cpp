@@ -4,6 +4,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
+#include <memory>
+#include <sstream>
 #include <string>
 #include <thread>
 
@@ -14,6 +16,7 @@
 // `mono.studio` does, or call a method on it, as the first case below does -
 // completes the type itself. That this file has to is the invariant working,
 // not a gap in it.
+#include <spdlog/sinks/ostream_sink.h>
 #include <spdlog/spdlog.h>
 
 TEST_SUITE_ID("engine.core.log")
@@ -48,6 +51,25 @@ TEST_CASE("Initialise is idempotent", "[log]") {
 	Log::Initialise("something else");
 
 	REQUIRE(&Log::Logger() == &first);
+}
+
+TEST_CASE("a quoted stranger cannot drive the terminal", "[log][security]") {
+	Log::Initialise("test");
+	std::ostringstream written;
+	const auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(written);
+	sink->set_pattern("%v");
+	Log::Logger().sinks().push_back(sink);
+
+	// A window title, a clear screen, and the same introducer as one UTF-8
+	// character. What a person reads is left alone.
+	const std::string name = "\x1b]0;owned\x07\x1b[2J\xc2\x9b"
+							 "31m caf\xc3\xa9\r\b\x7f";
+	ENGINE_ERROR("found \"{}\"\n\tat home", name);
+	Log::Logger().sinks().pop_back();
+
+	const std::string line = written.str();
+	CHECK(line.find("found \"?]0;owned??[2J??31m caf\xc3\xa9???\"\n\tat home") != std::string::npos);
+	CHECK(line.find('\x1b') == std::string::npos);
 }
 
 TEST_CASE("every level has a name and reads back from it", "[log]") {

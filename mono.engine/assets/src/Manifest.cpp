@@ -511,7 +511,7 @@ namespace engine::assets {
 			// rather than one being trusted. A total that disagrees with its
 			// chunks is a manifest that would size a buffer one way and fill it
 			// another.
-			if (measured != asset.TotalBytes) {
+			if (measured != asset.TotalBytes || measured > MAXIMUM_ASSET_BYTES) {
 				return refuse();
 			}
 
@@ -579,7 +579,7 @@ namespace engine::assets {
 				bundle.Assets.push_back(root);
 			}
 
-			if (measured != bundle.TotalBytes) {
+			if (measured != bundle.TotalBytes || measured > MAXIMUM_BUNDLE_BYTES) {
 				return refuse();
 			}
 			if (HashTree::RootOf(bundle.Assets) != bundle.Root) {

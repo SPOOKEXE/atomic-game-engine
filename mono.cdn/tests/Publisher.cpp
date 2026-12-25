@@ -292,6 +292,7 @@ TEST_CASE("assets in one directory land in one group", "[cdn][publisher]") {
 	workspace.AddLarge("props/rock/albedo.png", 'b', 200 * 1024);
 	workspace.AddLarge("props/tree/mesh.mesh", 'c', 200 * 1024);
 	workspace.AddLarge("props/tree/albedo.png", 'd', 200 * 1024);
+	workspace.AddLarge("props/rock/film.mpg", 'e', 20 * 1024);
 
 	const SigningKey key = Key();
 	const auto report = cdn::Publish(workspace.Content(), workspace.Store(), key, settings);
@@ -313,6 +314,14 @@ TEST_CASE("assets in one directory land in one group", "[cdn][publisher]") {
 	const auto *const carrier = manifest->BundleFor(rockMesh->Root);
 	REQUIRE(carrier != nullptr);
 	CHECK(manifest->BundleFor(rockTexture->Root) == carrier);
+
+	// A video is the exception. It is fetched when something plays it, so
+	// nothing else may ride along and it may ride along with nothing.
+	const auto *const film = manifest->Find("props/rock/film.mpg");
+	REQUIRE(film != nullptr);
+	const auto *const reel = manifest->BundleFor(film->Root);
+	REQUIRE(reel != nullptr);
+	CHECK(reel->Assets.size() == 1);
 }
 
 TEST_CASE("cells are downloaded with their neighbours and with nothing else", "[cdn][publisher]") {

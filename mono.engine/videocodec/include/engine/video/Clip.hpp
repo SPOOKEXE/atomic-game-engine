@@ -12,10 +12,15 @@
 // The decoder then reads that index and never the container, so no length field
 // from the file reaches the code that writes pixels.
 //
+// **The index is what stays in memory and the file is not.** A clip reads its
+// pictures through a `VideoFile`, one at a time as they are decoded, so a long
+// video costs its index and one coded picture however large the file is.
+//
 // @tier L8 · shared
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -38,6 +43,20 @@ namespace engine::video {
 
 	// The largest coded picture. A real 1080p intra picture is well under this.
 	constexpr size_t MAXIMUM_PICTURE_BYTES = 4u * 1024u * 1024u;
+
+	// The most packets of picture and sound in one file. Muxers write about 2 KiB
+	// a packet, which is an eighth of this at the largest file.
+	constexpr size_t MAXIMUM_VIDEO_PACKETS = 1u << 20;
+
+	// Where a clip reads its file from.
+	struct VideoFile {
+		// The file's length.
+		uint64_t Bytes = 0;
+
+		// Copies `into.size()` bytes from `offset`, or answers false. Called for
+		// as long as the clip lives, from any thread that decodes it.
+		std::function<bool(uint64_t offset, std::span<std::byte> into)> Read;
+	};
 
 	// What a video is, as its own header states it.
 	struct VideoInfo {
@@ -69,12 +88,17 @@ namespace engine::video {
 	  public:
 		// Checks and indexes a file.
 		//
-		// The result owns what it needs, so `bytes` may go away afterwards. A
-		// file that ends inside a packet keeps the pictures that arrived whole.
+		// The file is walked once, a window at a time, and the clip keeps
+		// `file.Read` for its pictures. A file that ends inside a packet keeps
+		// the pictures that arrived whole.
 		//
-		// @param[in]  bytes The file, as delivered.
+		// @param[in]  file The file, as delivered.
 		// @param[out] failure Why the file was refused. Untouched on success.
 		// @return The clip, or null for a file this engine does not decode.
+		static std::shared_ptr<const VideoClip> Open(VideoFile file, std::string &failure);
+
+		// The same for a file already in memory, which the clip then holds a
+		// copy of.
 		static std::shared_ptr<const VideoClip> Open(std::span<const std::byte> bytes, std::string &failure);
 
 		// What the video is.
@@ -82,11 +106,15 @@ namespace engine::video {
 			return Facts;
 		}
 
-		// The first audio track as an MPEG audio stream, empty when there is
-		// none. `engine::audio::DecodeMp3` decodes it.
-		std::span<const std::byte> AudioStream() const {
-			return Audio;
+		// The length of the first audio track, zero when there is none.
+		size_t AudioBytes() const {
+			return Audio.Bytes;
 		}
+
+		// Reads the first audio track as an MPEG audio stream, which
+		// `engine::audio::DecodeMp3` decodes. Empty when there is none or the
+		// file no longer answers.
+		std::vector<std::byte> ReadAudio() const;
 
 		// Which picture is on screen at a time, clamped to the video.
 		//
@@ -97,6 +125,24 @@ namespace engine::video {
 	  private:
 		friend class VideoDecoder;
 		friend struct ClipBuilder;
+
+		// One elementary stream, as the runs of the file that hold it.
+		struct Track {
+			// A packet's payload: where it sits in the file and in the stream.
+			struct Run {
+				uint32_t File = 0;
+				uint32_t Stream = 0;
+			};
+
+			std::vector<Run> Runs;
+			uint32_t Bytes = 0;
+		};
+
+		// Copies part of a track, crossing packets as needed.
+		//
+		// @return False when the range is outside the track or the file does not
+		//         answer.
+		bool Read(const Track &track, size_t offset, std::span<std::byte> into) const;
 
 		// One picture that later pictures are predicted from.
 		struct Reference {
@@ -125,8 +171,12 @@ namespace engine::video {
 		};
 
 		VideoInfo Facts;
-		std::vector<std::byte> Video;
-		std::vector<std::byte> Audio;
+		VideoFile File;
+		Track Video;
+		Track Audio;
+
+		// Where the first sequence header's start code sits in `Video`.
+		uint32_t Sequence = 0;
 		std::vector<Reference> References;
 		std::vector<Shown> Frames;
 	};

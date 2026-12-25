@@ -1,5 +1,6 @@
 #include "Decoders.hpp"
 
+#include <engine/core/ImageLimits.hpp>
 #include <engine/imagecodec/Image.hpp>
 
 namespace engine::bake {
@@ -10,13 +11,13 @@ namespace engine::bake {
 			assets::TextureData &out,
 			std::string &failure
 		) {
-			// grug keep legacy bake texture bounds. runtime uses smaller defaults.
+			// Studio previews a game's own source images through here, so the header
+			// is held to the shared decode ceiling as well as to the side limit.
 			const imagecodec::Limits limits{
 				assets::Texture::MAXIMUM_DIMENSION,
 				assets::Texture::MAXIMUM_DIMENSION,
 				128 * 1024 * 1024,
-				static_cast<size_t>(assets::Texture::MAXIMUM_DIMENSION) * assets::Texture::MAXIMUM_DIMENSION *
-					4
+				static_cast<size_t>(core::MAXIMUM_DECODED_IMAGE_PIXELS) * 4
 			};
 			imagecodec::Image decoded;
 			if (!imagecodec::Decode(bytes, format, decoded, failure, limits)) return false;

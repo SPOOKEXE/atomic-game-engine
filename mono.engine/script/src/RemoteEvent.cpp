@@ -99,14 +99,28 @@ namespace engine::script {
 				   scene::ScopeOfInstance(store, instance) != scene::ServiceScope::Server;
 		}
 
+		// Whether a player's client may name an instance. A handle is a guessable
+		// number, so one this player was never sent, such as an event in another
+		// player's PlayerGui or below a server Script, is refused here and not
+		// trusted to be unknown. Current only after `scene::SyncReplicate`.
+		bool NameableBy(const Store &store, Entity player, Entity instance) {
+			if (!Shared(store, instance) || !scene::VisibleToClients(store, instance)) return false;
+			const Entity owner = scene::PrivatePlayerOwning(store, instance);
+			return owner == ecs::NULL_ENTITY || owner == player;
+		}
+
 		// Turns every instance the far side could not resolve, or this side may
-		// not be told about, into nil.
-		void KeepShared(const Store &store, ScriptValue &value) {
-			if (value.Tag == ValueTag::Instance && !Shared(store, value.Instance)) value = ScriptValue{};
+		// not be told about, into nil. `from` is the player whose client sent the
+		// value, or null for a value this side made or was sent by the authority.
+		void KeepShared(const Store &store, ScriptValue &value, Entity from = ecs::NULL_ENTITY) {
+			if (value.Tag == ValueTag::Instance &&
+				!(from == ecs::NULL_ENTITY ? Shared(store, value.Instance)
+										   : NameableBy(store, from, value.Instance)))
+				value = ScriptValue{};
 			for (ScriptValue &item : value.Items)
-				KeepShared(store, item);
+				KeepShared(store, item, from);
 			for (auto &[key, item] : value.Entries)
-				KeepShared(store, item);
+				KeepShared(store, item, from);
 		}
 
 		// Tells whoever asked that a question leaves a queue unanswered.
@@ -128,7 +142,9 @@ namespace engine::script {
 
 		void Push(Store &store, std::deque<RemoteCall> &queue, RemoteCall call, const char *queueName) {
 			if (queue.size() >= REMOTE_EVENT_MAXIMUM_WAITING) {
-				ENGINE_WARN(
+				// Throttled: how often this happens is up to whoever fills the queue.
+				ENGINE_WARN_EVERY(
+					1.0,
 					"remote events: {} holds {} calls, so the oldest to '{}' is dropped",
 					queueName,
 					queue.size(),
@@ -395,8 +411,12 @@ namespace engine::script {
 			if (fromPlayer) {
 				// An authority already has every event it will ever be asked for.
 				if (!store.Alive(sender) || !store.IsA(sender, scene::PlayerClass()) ||
-					!Carries(store, event, kind) || !Shared(store, event))
+					!Carries(store, event, kind))
 					return false;
+				// Something made since the last publish has no row to read yet. A tree
+				// that has not changed since costs a few compares.
+				scene::SyncReplicate(store);
+				if (!NameableBy(store, sender, event)) return false;
 			}
 			RemoteCall call{kind, question, event, sender, fromPlayer, nullptr};
 			// An answer is taken only for a question this end asked that peer, so a
@@ -537,6 +557,9 @@ namespace engine::script {
 		}
 		if (waiting->Arrived.empty()) return taken;
 
+		// What a sender may name is read below, and a world played without a
+		// publish has nobody else to bring it current.
+		if (role.Server) scene::SyncReplicate(store);
 		std::deque<RemoteCall> &arrived = Reach(store).Arrived;
 		std::deque<RemoteCall> held;
 		for (RemoteCall &call : arrived) {
@@ -556,7 +579,9 @@ namespace engine::script {
 			RemoteEventArrival arrival{call.Kind, call.Question, call.Event, call.Sender, call.ToServer, {}};
 			if (Decode(*call.Arguments, arrival.Arguments, true) != CodecStatus::Ok ||
 				arrival.Arguments.Tag != ValueTag::Array) {
-				ENGINE_WARN("remote events: malformed arguments for '{}'", store.GetFullName(call.Event));
+				ENGINE_WARN_EVERY(
+					1.0, "remote events: malformed arguments for '{}'", store.GetFullName(call.Event)
+				);
 				if (call.Kind == RemoteCallKind::Fire) continue;
 				// Whoever waits hears about it rather than waiting for good.
 				ScriptValue why(ValueTag::Array);
@@ -568,7 +593,7 @@ namespace engine::script {
 				arrival.Kind = RemoteCallKind::Failure;
 				arrival.Arguments = std::move(why);
 			}
-			KeepShared(store, arrival.Arguments);
+			KeepShared(store, arrival.Arguments, call.Sender);
 			taken.push_back(std::move(arrival));
 		}
 		arrived = std::move(held);

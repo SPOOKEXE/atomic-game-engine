@@ -15,7 +15,9 @@ namespace engine::game::detail {
 			std::string &error
 		) {
 			relative = std::filesystem::path(text).lexically_normal();
-			if (relative.empty() || relative.is_absolute() || relative.has_root_name()) {
+			// A NUL ends the name the file system sees but not the one checked here, and
+			// a bare leading separator on Windows is relative and still leaves the folder.
+			if (relative.empty() || relative.has_root_path() || text.find('\0') != std::string_view::npos) {
 				error = "invalid universe-relative path '" + std::string(text) + "'";
 				return false;
 			}

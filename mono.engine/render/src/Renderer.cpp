@@ -80,6 +80,7 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#include <vulkan/vulkan.h>
 
 namespace engine::render {
 	namespace {
@@ -667,25 +668,35 @@ namespace engine::render {
 		// logical device" from a driver that has the capacity a few
 		// milliseconds later. Four attempts over about a third of a second
 		// cost nothing when the first one works.
+		// A game brings its own shaders, and an index past a bound buffer reads
+		// other memory of this process unless the device checks it. Every Vulkan
+		// device has the feature. `vulkan_api_version` is SDL's own default.
+		VkPhysicalDeviceFeatures checkedAccess{};
+		checkedAccess.robustBufferAccess = VK_TRUE;
+		SDL_GPUVulkanOptions vulkanOptions{};
+		vulkanOptions.vulkan_api_version = VK_API_VERSION_1_0;
+		vulkanOptions.vulkan_10_physical_device_features = &checkedAccess;
 		const auto createDevice = [&] {
-			if (GpuQueueBatch::Requested()) {
-				const auto properties = SDL_CreateProperties();
-				SDL_SetStringProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
-				SDL_SetBooleanProperty(
-					properties,
-					SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN,
-					(SUPPORTED_SHADER_FORMATS & SDL_GPU_SHADERFORMAT_SPIRV) != 0
-				);
-				SDL_SetBooleanProperty(
-					properties,
-					SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN,
-					(SUPPORTED_SHADER_FORMATS & SDL_GPU_SHADERFORMAT_MSL) != 0
-				);
+			const auto properties = SDL_CreateProperties();
+			SDL_SetStringProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
+			SDL_SetBooleanProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, false);
+			SDL_SetBooleanProperty(
+				properties,
+				SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN,
+				(SUPPORTED_SHADER_FORMATS & SDL_GPU_SHADERFORMAT_SPIRV) != 0
+			);
+			SDL_SetBooleanProperty(
+				properties,
+				SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN,
+				(SUPPORTED_SHADER_FORMATS & SDL_GPU_SHADERFORMAT_MSL) != 0
+			);
+			SDL_SetPointerProperty(
+				properties, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, &vulkanOptions
+			);
+			if (GpuQueueBatch::Requested())
 				SDL_SetBooleanProperty(properties, ATOMIC_GPU_QUEUES_CREATE_PROPERTY, true);
-				State->Device = SDL_CreateGPUDeviceWithProperties(properties);
-				SDL_DestroyProperties(properties);
-			} else
-				State->Device = SDL_CreateGPUDevice(SUPPORTED_SHADER_FORMATS, false, "vulkan");
+			State->Device = SDL_CreateGPUDeviceWithProperties(properties);
+			SDL_DestroyProperties(properties);
 		};
 		constexpr int DEVICE_ATTEMPTS = 4;
 		for (int attempt = 1; attempt <= DEVICE_ATTEMPTS; attempt++) {

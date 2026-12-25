@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <new>
 #include <utility>
+#include <vector>
 
 // The vendored picture decoder, with its memory supplied by this file.
 //
@@ -107,6 +108,9 @@ namespace engine::video {
 
 		uint64_t Decoded = 0;
 
+		// The coded picture being decoded, at most `MAXIMUM_PICTURE_BYTES`.
+		std::vector<uint8_t> Payload;
+
 		~State() {
 			if (Video != nullptr) plm_video_destroy(Video);
 		}
@@ -120,9 +124,12 @@ namespace engine::video {
 		// slices each repaint the whole picture.
 		void DecodePicture(uint32_t begin, uint32_t size) {
 			++Decoded;
-			const std::span<const uint8_t> bytes(
-				reinterpret_cast<const uint8_t *>(Clip->Video.data()) + begin, size
-			);
+			Payload.resize(size);
+			// Shows as damage rather than as an error: zeros decode to no slice,
+			// so the picture keeps what the planes held.
+			if (!Clip->Read(Clip->Video, begin, std::as_writable_bytes(std::span(Payload))))
+				std::fill(Payload.begin(), Payload.end(), uint8_t{0});
+			const std::span<const uint8_t> bytes(Payload);
 			plm_buffer_t *buffer = Video->buffer;
 			Point(*buffer, bytes);
 			plm_buffer_skip(buffer, 10); // temporal reference
@@ -185,17 +192,10 @@ namespace engine::video {
 		// The vendor wants its whole maximum header present, so a short one at the
 		// very end of a stream is padded with zeros.
 		std::array<uint8_t, 4 + SEQUENCE_HEADER_BYTES> header{};
-		const std::span<const uint8_t> video(
-			reinterpret_cast<const uint8_t *>(Data->Clip->Video.data()), Data->Clip->Video.size()
-		);
-		size_t at = NextStart(video, 0);
-		while (at < video.size() && video[at + 3] != PLM_START_SEQUENCE)
-			at = NextStart(video, at + 4);
-		std::copy_n(
-			video.begin() + static_cast<ptrdiff_t>(at),
-			std::min(header.size(), video.size() - at),
-			header.begin()
-		);
+		const VideoClip &opened = *Data->Clip;
+		const std::span<uint8_t> present =
+			std::span(header).first(std::min<size_t>(header.size(), opened.Video.Bytes - opened.Sequence));
+		(void)opened.Read(opened.Video, opened.Sequence, std::as_writable_bytes(present));
 
 		plm_buffer_t *buffer = plm_buffer_create_with_memory(header.data(), header.size(), 0);
 		Data->Video = plm_video_create_with_buffer(buffer, 1);

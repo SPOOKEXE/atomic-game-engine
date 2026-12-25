@@ -224,7 +224,8 @@ namespace engine::assets {
 	// @param paths The store.
 	// @param name  The asset's name, as a manifest or a raw listing gives it.
 	// @return The file, or an empty path when neither folder has it - which is
-	//         the honest answer for something published from another machine.
+	//         the honest answer for something published from another machine -
+	//         or when the name is absolute or climbs out of the store.
 	// @since v0.10
 	std::filesystem::path FindInStore(const LocalPaths &paths, std::string_view name);
 

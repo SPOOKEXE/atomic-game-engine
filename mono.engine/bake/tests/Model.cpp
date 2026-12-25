@@ -30,8 +30,11 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <random>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.bake.model")
@@ -884,6 +887,103 @@ TEST_CASE("a truncated model is refused at every length", "[bake][model]") {
 			CHECK(model.Mesh.Vertices.empty());
 			CHECK_FALSE(failure.empty());
 		}
+	}
+}
+
+TEST_CASE("a glb that lies about its offsets or nests deep reads nothing outside", "[bake][model]") {
+	// The offsets are 64 bit in the file, so a sum of two can wrap to a small
+	// one. Empty means the model imported.
+	const auto refusal = [](std::string_view view, std::string_view accessor) {
+		std::vector<uint8_t> binary;
+		AppendTriangle(binary);
+		const std::string document = R"({"asset":{"version":"2.0"},"nodes":[{"mesh":0}],)"
+									 R"("meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],)"
+									 R"("accessors":[{"bufferView":0,"componentType":5126,)" +
+									 std::string(accessor) + R"(}],"bufferViews":[{"buffer":0,)" +
+									 std::string(view) + R"(}],"buffers":[{"byteLength":36}]})";
+		const std::vector<uint8_t> glb = Glb(document, binary);
+		ImportedModel model;
+		std::string failure;
+		return ReadModel("a.glb", Bytes(std::span(glb)), model, failure) ? std::string() : failure;
+	};
+	constexpr std::string_view VIEW = R"("byteOffset":0,"byteLength":36)";
+	constexpr std::string_view TRIANGLE = R"("count":3,"type":"VEC3")";
+	CHECK(refusal(VIEW, TRIANGLE).empty());
+
+	const std::string wrapped[] = {
+		// The view: offset + length wraps to 36.
+		refusal(R"("byteOffset":18446744073709547520,"byteLength":4132)", TRIANGLE),
+		// The accessor: offset + 2 strides + one element wraps to 20.
+		refusal(VIEW, R"("byteOffset":18446744073709551600,"count":3,"type":"VEC3")"),
+		// The stride: twice 2^63 wraps to zero.
+		refusal(R"("byteOffset":0,"byteLength":36,"byteStride":9223372036854775808)", TRIANGLE),
+	};
+	for (const std::string &failure : wrapped) {
+		CHECK(failure.find("past the end") != std::string::npos);
+	}
+	// A position of one component, whose second and third lie past it.
+	CHECK(refusal(VIEW, R"("count":9,"type":"SCALAR")").find("too few components") != std::string::npos);
+
+	// A mesh under a skin whose primitive names no joints or weights at all.
+	{
+		std::vector<uint8_t> binary;
+		AppendTriangle(binary);
+		const std::vector<uint8_t> glb =
+			Glb(R"({"asset":{"version":"2.0"},"nodes":[{"mesh":0,"skin":0}],"skins":[{"joints":[0]}],)"
+				R"("meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],)"
+				R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],)"
+				R"("bufferViews":[{"buffer":0,"byteLength":36}],"buffers":[{"byteLength":36}]})",
+				binary);
+		ImportedModel model;
+		std::string failure;
+		CHECK_FALSE(ReadModel("a.glb", Bytes(std::span(glb)), model, failure));
+		CHECK(failure.find("JOINTS_0") != std::string::npos);
+	}
+
+	// A chain with the mesh at the end, deeper than any thread's stack.
+	constexpr size_t DEPTH = 300'000;
+	std::string nodes;
+	for (size_t node = 0; node + 1 < DEPTH; node++) {
+		nodes += R"({"children":[)" + std::to_string(node + 1) + "]},";
+	}
+	std::vector<uint8_t> binary;
+	AppendTriangle(binary);
+	const std::string document =
+		R"({"asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[)" + nodes +
+		R"({"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],)"
+		R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],)"
+		R"("bufferViews":[{"buffer":0,"byteLength":36}],"buffers":[{"byteLength":36}]})";
+	const std::vector<uint8_t> glb = Glb(document, binary);
+	CHECK(Imported("a.glb", Bytes(std::span(glb))).Mesh.Vertices.size() == 3);
+}
+
+TEST_CASE("a mutated model is refused or imports as valid geometry", "[bake][model]") {
+	// A fixed seed, so a failure replays. Two bytes change at a time: one lie
+	// about a count and one about where it points.
+	const std::vector<uint8_t> rigged = RiggedGlb();
+	const std::vector<uint8_t> object(OBJ_SQUARE.begin(), OBJ_SQUARE.end());
+	const std::pair<std::string_view, std::span<const uint8_t>> fixtures[] = {
+		{"a.glb", GLB_TRIANGLE},
+		{"a.glb", rigged},
+		{"a.pmx", PMX_TRIANGLE},
+		{"a.obj", object},
+	};
+	std::minstd_rand random(20260721);
+	for (const auto &[format, fixture] : fixtures) {
+		size_t broken = 0;
+		for (size_t round = 0; round < 4000; round++) {
+			std::vector<uint8_t> bytes(fixture.begin(), fixture.end());
+			for (size_t change = 0; change < 2; change++) {
+				bytes[random() % bytes.size()] = static_cast<uint8_t>(random());
+			}
+			ImportedModel model;
+			std::string failure;
+			const bool sound = ReadModel(format, Bytes(std::span(bytes)), model, failure)
+								   ? model.Mesh.IsValid()
+								   : !failure.empty();
+			broken += sound ? 0 : 1;
+		}
+		CHECK(broken == 0);
 	}
 }
 

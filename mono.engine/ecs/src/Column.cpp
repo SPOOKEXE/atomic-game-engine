@@ -318,8 +318,6 @@ namespace engine::ecs {
 			return false;
 		}
 
-		Reserve(rows);
-
 		// Construct first, then read into constructed objects. Reading into raw
 		// storage would hand a half-initialised object to a destructor if the
 		// buffer turned out to be short.
@@ -328,12 +326,17 @@ namespace engine::ecs {
 		// overwrites every byte anyway, and a value-initialising pass over a
 		// column that is about to be memcpy'd is the whole restore cost paid
 		// twice.
+		//
+		// One chunk at a time, so a stream that stops short costs the chunk it
+		// stopped in and not every row it claimed.
 		const size_t chunks = ChunksFor(rows);
-		if (!Trivial) {
-			// Keep only successfully constructed rows destructible if a constructor throws.
-			for (size_t chunk = 0; chunk < chunks; chunk++) {
-				const size_t start = ChunkStart(chunk);
-				const size_t count = std::min(rows, start + ChunkRows(chunk)) - start;
+		Chunks.reserve(chunks);
+		for (size_t chunk = 0; chunk < chunks; chunk++) {
+			const size_t start = ChunkStart(chunk);
+			const size_t count = std::min(rows, start + ChunkRows(chunk)) - start;
+			Reserve(start + count);
+			if (!Trivial) {
+				// Keep only successfully constructed rows destructible if a constructor throws.
 				std::memset(Chunks[chunk], 0, count * Stride);
 				if (noThrow) {
 					descriptor.DefaultConstruct(Chunks[chunk], count);
@@ -345,19 +348,14 @@ namespace engine::ecs {
 						Rows++;
 					}
 				}
+			} else {
+				Rows += count;
 			}
-		} else {
-			Rows = rows;
-		}
-
-		for (size_t chunk = 0; chunk < chunks; chunk++) {
-			const size_t start = ChunkStart(chunk);
-			descriptor.Read(reader, Chunks[chunk], std::min(rows, start + ChunkRows(chunk)) - start);
-		}
-
-		if (reader.Failed()) {
-			Clear();
-			return false;
+			descriptor.Read(reader, Chunks[chunk], count);
+			if (reader.Failed()) {
+				Clear();
+				return false;
+			}
 		}
 
 		return true;

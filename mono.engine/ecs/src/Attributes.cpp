@@ -791,13 +791,14 @@ namespace engine::ecs {
 				table.NextRevision = 1;
 
 				const uint32_t entities = reader.ReadUInt32();
-				for (uint32_t entity = 0; entity < entities; entity++) {
+				for (uint32_t entity = 0; entity < entities && !reader.Failed(); entity++) {
 					const uint32_t id = reader.ReadUInt32();
 					const uint32_t attributes = reader.ReadUInt32();
 
-					for (uint32_t attribute = 0; attribute < attributes; attribute++) {
+					for (uint32_t attribute = 0; attribute < attributes && !reader.Failed(); attribute++) {
 						const core::Name name = reader.ReadName();
 						const AttributeValue value = ReadValue(reader);
+						if (reader.Failed()) break;
 
 						// **Interned on the way in, which is what makes the id a
 						// valid key.** The name crossed as text and

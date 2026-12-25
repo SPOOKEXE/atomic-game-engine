@@ -87,6 +87,22 @@ namespace engine::net {
 			return Family != AddressFamily::None;
 		}
 
+		// Whether this address is reachable from the public internet, so dialling
+		// it discloses nothing about the machine or network doing the dialling.
+		//
+		// **For an address somebody else chose.** A game server or a package
+		// that names an endpoint picks where this machine connects from inside
+		// its own network, so loopback, private, link-local (cloud metadata),
+		// carrier NAT, multicast and reserved ranges all answer false. A v6 form
+		// that carries a v4 address is judged by the v4 address it reaches.
+		//
+		// Nothing in this module resolves a name, so the endpoint tested is the
+		// endpoint dialled and there is no second lookup to rebind.
+		//
+		// @return `true` only for a globally routable unicast address.
+		// @since v0.28
+		bool IsPublic() const;
+
 		// Whether two endpoints name the same address and port.
 		bool operator==(const Endpoint &other) const = default;
 

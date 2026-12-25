@@ -335,9 +335,16 @@ namespace engine::script {
 		// typed by hand. The invariant the refusals are chosen to keep is that
 		// **this reader never produces a value `JSONEncode` would refuse** - so
 		// anything it accepts can be written straight back out.
+		// The most values one document may hold. A tree node costs dozens of
+		// times the two bytes `0,` that ask for it, and the tree is built outside
+		// the VM's memory limit; past this the VM could not hold the result as
+		// tables either.
+		constexpr size_t MAXIMUM_JSON_VALUES = size_t(4) << 20;
+
 		struct JsonReader {
 			std::string_view Text;
 			size_t At = 0;
+			size_t Values = 0;
 
 			// Why the read stopped, or null.
 			const char *Failure = nullptr;
@@ -671,6 +678,10 @@ namespace engine::script {
 				// string a script was handed.
 				if (depth > CODEC_MAX_DEPTH) {
 					return Fail(Describe(CodecStatus::TooDeep));
+				}
+
+				if (++Values > MAXIMUM_JSON_VALUES) {
+					return Fail("the document holds more than 4194304 values");
 				}
 
 				SkipSpace();

@@ -74,6 +74,7 @@ null publish is refused.
 - `GroupCandidate::Partition` keeps the copies for one kind of machine out of every other group. A whole group travels,
   so a phone would otherwise download desktop textures with its own.
 - `GroupCandidate::Alone` keeps streaming cells out of the packing, or the first cell somebody nears brings the world.
+  A video is alone too, because a client asks for one only when something plays it.
 - The result must be deterministic, with an ordered map and the asset root as the last tiebreak. Origins that group
   differently stop sharing and nothing reports it.
 

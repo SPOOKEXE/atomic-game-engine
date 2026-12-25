@@ -60,6 +60,7 @@
 #include <engine/script/WebSockets.hpp>
 
 #include <algorithm>
+#include <exception>
 #include <lua.h>
 #include <lualib.h>
 #include <memory>
@@ -683,6 +684,28 @@ namespace engine::script {
 		const int status = lua_resume(state, from, arguments);
 		FinishProfiledResume(state, status);
 		return status;
+	}
+
+	// Runs work the host does on the main state, outside any protected call.
+	//
+	// Pushing a value allocates, and a VM a script has filled refuses that by
+	// throwing. Uncaught here it would fault the world, or end a client whose
+	// frame has nothing above it to catch it.
+	//
+	// @return What was thrown, or nothing.
+	template <class Work> std::string GuardLuauHost(lua_State *state, Work &&work) {
+		const int top = lua_gettop(state);
+		try {
+			work();
+			return {};
+		} catch (const std::exception &failure) {
+			// Copied before the stack it may point into is put back.
+			std::string message = failure.what();
+			lua_settop(state, top);
+			// The next entry starts with whatever this one's garbage held.
+			lua_gc(state, LUA_GCCOLLECT, 0);
+			return message.empty() ? "the script host call failed" : message;
+		}
 	}
 
 	// Pushes a profiler wrapper around `function` while preserving its existing
@@ -1633,6 +1656,14 @@ namespace engine::script {
 	//
 	// @param state The VM.
 	void OpenBaseExtras(lua_State *state);
+
+	// Takes `steps` from the budget of the call now running, for native work the
+	// interrupt cannot see. Raises when that spends it.
+	void SpendLuauSteps(lua_State *state, uint64_t steps);
+
+	// Makes the library functions that work through a whole table, buffer or
+	// string spend steps in proportion. Before `luaL_sandbox`, which freezes them.
+	void ChargeLuauBulkFunctions(lua_State *state);
 
 	// Adds the engine's groups (`math.raycast`, `math.mesh` and the rest,
 	// `script/MathLibrary.hpp`) to Luau's own `math`. Before `luaL_sandbox`,

@@ -61,3 +61,42 @@ TEST_CASE("capsules paint what they reach", "[math][raster]") {
 	CHECK(paint(mesh) == false);
 	CHECK_FALSE(paint(math::ConstBytes(mesh).first(100)).has_value());
 }
+
+TEST_CASE("capsules refuse sizes that wrap and cubes without number", "[math][raster]") {
+	const uint32_t words[6] = {0, 1, 2, 0, 1, 2};
+	const float uvs[6] = {0, 0, 1, 0, 0, 1}, positions[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+	std::vector<std::byte> mesh(24 + 24 + 36);
+	std::memcpy(mesh.data(), words, 24);
+	std::memcpy(mesh.data() + 24, uvs, 24);
+	std::memcpy(mesh.data() + 48, positions, 36);
+	const std::vector<float> values(3, 1.0f);
+	std::vector<float> capsules{0, 0, 0, 1, 0, 0, 0.25f, 1, 0};
+	const std::vector<double> kinds{1, 0, 0};
+	std::vector<std::byte> pixels(4 * 4 * 4);
+	const auto paint = [&](uint32_t side, double cell) {
+		return raster::Capsules(
+				   pixels,
+				   side,
+				   side,
+				   0,
+				   mesh,
+				   {0, 1, 12, 24, 48},
+				   std::as_bytes(std::span(values)),
+				   std::as_bytes(std::span(capsules)),
+				   1,
+				   std::as_bytes(std::span(kinds)),
+				   cell,
+				   false
+		)
+			.has_value();
+	};
+	CHECK(paint(4, 0.25));
+	// 2^62 texels of four bytes each is a multiple of 2^64.
+	CHECK_FALSE(paint(1u << 31, 0.25));
+	CHECK_FALSE(paint(4, 1e-9));
+	capsules[8] = 2305843009213693952.0f; // 2^61, whose row is a multiple of 2^64 away
+	CHECK_FALSE(paint(4, 0.25));
+	capsules[8] = 0;
+	capsules[6] = 1e6f;
+	CHECK_FALSE(paint(4, 0.25));
+}

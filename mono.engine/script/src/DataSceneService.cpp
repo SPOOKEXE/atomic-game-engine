@@ -3243,9 +3243,7 @@ namespace engine::script {
 		const auto *image = store.Get<scene::EditableImage>(entity);
 		if (image == nullptr)
 			return {"invalid_argument", Map({{"status", String("invalid_editable_image")}})};
-		if (image->Width == 0 || image->Height == 0 || image->Width > scene::MAXIMUM_EDITABLE_IMAGE_PIXELS ||
-			image->Height > scene::MAXIMUM_EDITABLE_IMAGE_PIXELS ||
-			static_cast<uint64_t>(image->Width) * image->Height > scene::MAXIMUM_EDITABLE_IMAGE_PIXELS) {
+		if (!scene::IsEditableImageSize(image->Width, image->Height)) {
 			return {"invalid_data", Map({{"status", String("invalid_rgba8_dimensions")}})};
 		}
 		const size_t expected = static_cast<size_t>(image->Width) * image->Height * 4;

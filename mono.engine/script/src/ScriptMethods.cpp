@@ -2248,10 +2248,17 @@ namespace engine::script {
 				call.Raise(("SetGeometryFromFields: " + refused).c_str());
 			if (!call.ReadValue(1, fieldsValue, why) || fieldsValue.Tag != ValueTag::Array)
 				call.Raise("SetGeometryFromFields needs an array of fields");
+			// Each is a pass over every vertex, in one call no budget can interrupt.
+			if (fieldsValue.Items.size() > 256) call.Raise("SetGeometryFromFields takes at most 256 fields");
 			const std::vector<std::byte> indices = call.AsBytes(2, MAXIMUM_INDEX_BUFFER_BYTES);
+			// One ceiling for all of them, since a script may name one buffer
+			// thousands of times.
 			std::vector<std::vector<std::byte>> sources;
-			for (size_t a = 3; a < call.Arguments(); ++a)
-				sources.push_back(call.AsBytes(a, MAXIMUM_VERTEX_BUFFER_BYTES));
+			size_t left = MAXIMUM_VERTEX_BUFFER_BYTES;
+			for (size_t a = 3; a < call.Arguments(); ++a) {
+				sources.push_back(call.AsBytes(a, left));
+				left -= sources.back().size();
+			}
 
 			const uint64_t stride = layout.Position.Stride, count = layout.VertexCount;
 			if (stride == 0 || stride * count > MAXIMUM_VERTEX_BUFFER_BYTES)
@@ -2297,7 +2304,8 @@ namespace engine::script {
 				}
 				auto whole = [&](const ScriptValue *v, double fallback, const char *what) {
 					if (v == nullptr) return fallback;
-					if (v->Tag != ValueTag::Number || !(v->Number >= 0) || std::floor(v->Number) != v->Number)
+					if (v->Tag != ValueTag::Number || !(v->Number >= 0 && v->Number <= 4294967295.0) ||
+						std::floor(v->Number) != v->Number)
 						call.Raise((std::string("SetGeometryFromFields: ") + what +
 									" must be a whole number from 0")
 									   .c_str());

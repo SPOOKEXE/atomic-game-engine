@@ -37,6 +37,12 @@ namespace engine::world {
 	}
 
 	namespace {
+		// How many topics one world may listen to. A topic costs one request to
+		// name and stays in the table and in every snapshot until it is let go.
+		// Above the 256 channels because a game names one topic per player or per
+		// match, and a publish is fanned out rather than queued.
+		constexpr uint32_t TOPICS_PER_WORLD = 4096;
+
 		// Which of two envelopes the barrier applies first.
 		//
 		// **`(From.Text(), Sequence)`, and the text half is rule 4 rather than a
@@ -73,14 +79,8 @@ namespace engine::world {
 	void BusRouter::RemoveWorld(WorldId id, core::Name name) {
 		if (!id.IsValid()) return;
 		DiscardPendingDeliveries(id);
-		for (auto &topic : Backends.Messaging.Subscribers) {
-			topic.second.erase(id.Index);
-		}
-		// CloseFor owns both membership and the per-world channel count. Its
-		// erasures do not invalidate the channel table being walked here.
-		for (const auto &channel : Backends.Channels.Open) {
-			Backends.Channels.CloseFor(channel.first, id.Index);
-		}
+		Backends.Messaging.CloseAll(id.Index);
+		Backends.Channels.CloseAll(id.Index);
 		if (id.Index < Fanout.size()) Fanout[id.Index].clear();
 		if (id.Index < ChannelQueued.size()) ChannelQueued[id.Index] = 0;
 		if (id.Index < DeliveredAt.size()) DeliveredAt[id.Index] = 0;
@@ -141,19 +141,33 @@ namespace engine::world {
 		reply.Reply = envelope.Reply;
 		reply.Status = BusStatus::Ok;
 
+		if (!envelope.Key.IsValid()) {
+			// A record with no name cannot be written to a store image, and one
+			// would stop the whole store from being saved.
+			reply.Status = BusStatus::Unsupported;
+			if (envelope.Reply.Expected()) {
+				Deliver(sender.Id(), std::move(reply));
+			}
+			return;
+		}
+
 		switch (envelope.Bus) {
 		case BusKind::Messaging: {
-			auto &topics = Backends.Messaging.Subscribers;
+			const auto &topics = Backends.Messaging.Open;
 
 			if (envelope.Operation == BusOperation::Subscribe) {
-				topics[key].insert(sender.Id().Index);
+				if (!Backends.Messaging.OpenFor(key, sender.Id().Index, TOPICS_PER_WORLD)) {
+					ENGINE_WARN(
+						"world '{}' holds {} topics and asked for '{}', which is refused.",
+						sender.Name().Text(),
+						TOPICS_PER_WORLD,
+						envelope.Key.Text()
+					);
+				}
 				break;
 			}
 			if (envelope.Operation == BusOperation::Unsubscribe) {
-				const auto found = topics.find(key);
-				if (found != topics.end()) {
-					found->second.erase(sender.Id().Index);
-				}
+				Backends.Messaging.CloseFor(key, sender.Id().Index);
 				break;
 			}
 			if (envelope.Operation != BusOperation::Publish) {
@@ -187,8 +201,7 @@ namespace engine::world {
 		}
 
 		case BusKind::MemoryStore: {
-			auto &values = Backends.Memory.Values;
-			auto &queues = Backends.Memory.Queues;
+			const auto &values = Backends.Memory.Values;
 
 			switch (envelope.Operation) {
 			case BusOperation::Get: {
@@ -201,30 +214,28 @@ namespace engine::world {
 				break;
 			}
 			case BusOperation::Set:
-				values[key] = envelope.Payload;
+				if (!Backends.Memory.Set(key, envelope.Payload)) {
+					reply.Status = BusStatus::Overflow;
+				}
 				break;
 			case BusOperation::Remove:
-				if (values.erase(key) == 0) {
+				if (!Backends.Memory.Remove(key)) {
 					reply.Status = BusStatus::NotFound;
 				}
 				break;
 			case BusOperation::Push:
-				queues[key].push_back(envelope.Payload);
-				break;
-			case BusOperation::Pop: {
-				const auto found = queues.find(key);
-				if (found == queues.end() || found->second.empty()) {
-					reply.Status = BusStatus::NotFound;
-				} else {
-					// One at a time, in barrier order. Several worlds
-					// popping the same queue each get a different entry
-					// because the barrier applies them one after another
-					// rather than concurrently.
-					reply.Payload = std::move(found->second.front());
-					found->second.pop_front();
+				if (!Backends.Memory.Push(key, envelope.Payload)) {
+					reply.Status = BusStatus::Overflow;
 				}
 				break;
-			}
+			case BusOperation::Pop:
+				// One at a time, in barrier order. Several worlds popping the
+				// same queue each get a different entry because the barrier
+				// applies them one after another rather than concurrently.
+				if (!Backends.Memory.Pop(key, reply.Payload)) {
+					reply.Status = BusStatus::NotFound;
+				}
+				break;
 			default:
 				reply.Status = BusStatus::Unsupported;
 				break;
@@ -233,7 +244,13 @@ namespace engine::world {
 		}
 
 		case BusKind::DataStore: {
-			auto &records = Backends.Data.Records;
+			const auto &records = Backends.Data.Records;
+			const auto write = [&] {
+				reply.Version = Backends.Data.Set(key, envelope.Payload);
+				if (reply.Version == 0) {
+					reply.Status = BusStatus::Overflow;
+				}
+			};
 
 			switch (envelope.Operation) {
 			case BusOperation::Get: {
@@ -246,13 +263,9 @@ namespace engine::world {
 				}
 				break;
 			}
-			case BusOperation::Set: {
-				DataBus::Record &record = records[key];
-				record.Value = envelope.Payload;
-				record.Version++;
-				reply.Version = record.Version;
+			case BusOperation::Set:
+				write();
 				break;
-			}
 			case BusOperation::Update: {
 				const auto found = records.find(key);
 				const uint64_t current = found == records.end() ? 0 : found->second.Version;
@@ -270,14 +283,11 @@ namespace engine::world {
 					break;
 				}
 
-				DataBus::Record &record = records[key];
-				record.Value = envelope.Payload;
-				record.Version++;
-				reply.Version = record.Version;
+				write();
 				break;
 			}
 			case BusOperation::Remove:
-				if (records.erase(key) == 0) {
+				if (!Backends.Data.Remove(key)) {
 					reply.Status = BusStatus::NotFound;
 				}
 				break;
@@ -803,8 +813,8 @@ namespace engine::world {
 	}
 
 	size_t BusRouter::SubscriberCount(core::Name topic) const {
-		const auto found = Backends.Messaging.Subscribers.find(topic.Id());
-		return found == Backends.Messaging.Subscribers.end() ? 0 : found->second.size();
+		const auto found = Backends.Messaging.Open.find(topic.Id());
+		return found == Backends.Messaging.Open.end() ? 0 : found->second.size();
 	}
 
 	BusStatus BusRouter::Peek(BusKind bus, core::Name key, std::vector<std::byte> *value) const {
@@ -861,24 +871,20 @@ namespace engine::world {
 			return BusStatus::Unsupported;
 		}
 		if (store == BusKind::MemoryStore) {
-			Backends.Memory.Values[key.Id()] = {value.begin(), value.end()};
-			return BusStatus::Ok;
+			return Backends.Memory.Set(key.Id(), value) ? BusStatus::Ok : BusStatus::Overflow;
 		}
 		if (store == BusKind::DataStore) {
-			DataBus::Record &record = Backends.Data.Records[key.Id()];
-			record.Value.assign(value.begin(), value.end());
-			record.Version++;
-			return BusStatus::Ok;
+			return Backends.Data.Set(key.Id(), value) != 0 ? BusStatus::Ok : BusStatus::Overflow;
 		}
 		return BusStatus::Unsupported;
 	}
 
 	BusStatus BusRouter::RemoveSharedStoreValue(BusKind store, core::Name key) {
 		if (store == BusKind::MemoryStore) {
-			return Backends.Memory.Values.erase(key.Id()) == 0 ? BusStatus::NotFound : BusStatus::Ok;
+			return Backends.Memory.Remove(key.Id()) ? BusStatus::Ok : BusStatus::NotFound;
 		}
 		if (store == BusKind::DataStore) {
-			return Backends.Data.Records.erase(key.Id()) == 0 ? BusStatus::NotFound : BusStatus::Ok;
+			return Backends.Data.Remove(key.Id()) ? BusStatus::Ok : BusStatus::NotFound;
 		}
 		return BusStatus::Unsupported;
 	}
@@ -905,6 +911,7 @@ namespace engine::world {
 				replacement.emplace(entry.Key.Id(), entry.Value);
 			}
 			Backends.Memory.Values.swap(replacement);
+			Backends.Memory.Recount();
 			return BusStatus::Ok;
 		}
 
@@ -914,6 +921,7 @@ namespace engine::world {
 			replacement.emplace(entry.Key.Id(), DataBus::Record{entry.Value, entry.Version});
 		}
 		Backends.Data.Records.swap(replacement);
+		Backends.Data.Recount();
 		return BusStatus::Ok;
 	}
 
@@ -1020,7 +1028,7 @@ namespace engine::world {
 	}
 
 	void BusRouter::WriteBuses(core::ByteWriter &writer, const WorldDirectory &directory) const {
-		WriteListeners(writer, Backends.Messaging.Subscribers, directory);
+		WriteListeners(writer, Backends.Messaging.Open, directory);
 
 		const std::vector<uint32_t> values = SortedKeys(Backends.Memory.Values);
 		writer.WriteUInt32(static_cast<uint32_t>(values.size()));
@@ -1071,7 +1079,7 @@ namespace engine::world {
 	}
 
 	void BusRouter::ReadBuses(core::ByteReader &reader, const WorldDirectory &directory) {
-		ReadListeners(reader, Backends.Messaging.Subscribers, directory);
+		ReadListeners(reader, Backends.Messaging.Open, directory);
 
 		const uint32_t values = reader.ReadUInt32();
 		for (uint32_t index = 0; index < values && !reader.Failed(); index++) {
@@ -1099,11 +1107,13 @@ namespace engine::world {
 
 		ReadListeners(reader, Backends.Channels.Open, directory);
 
-		// The codec fills the table directly - the channels and the topics are one
-		// shape and one writer - so the per-world count is rebuilt from what
-		// landed. Without this a restored world could open the cap again on top of
-		// the channels it came back holding.
+		// The codec fills the tables directly, so the counts and accounts are
+		// rebuilt from what landed. Without this a restored world could fill each
+		// cap again on top of what it came back holding.
 		Backends.Channels.Recount();
+		Backends.Messaging.Recount();
+		Backends.Memory.Recount();
+		Backends.Data.Recount();
 		const uint32_t pending = reader.ReadUInt32();
 		if (pending > MAXIMUM_PENDING_DELIVERIES) {
 			reader.Fail();

@@ -253,6 +253,33 @@ TEST_CASE("a udp socket carries the same datagrams", "[net][transport]") {
 	}
 }
 
+TEST_CASE("oversized datagrams do not hide the one behind them", "[net][transport]") {
+	TransportSettings narrow;
+	narrow.MaximumDatagram = 64;
+	const auto receiver = engine::net::MakeUdpTransport(0, narrow);
+	const auto sender = engine::net::MakeUdpTransport(0);
+	REQUIRE(receiver);
+	REQUIRE(sender);
+	const Endpoint to = Endpoint::LoopbackIPv4(receiver->Local().Port);
+
+	// Dropping one is right. Reporting the socket empty after a few of them
+	// would let a stranger hold every later datagram back a tick at a time.
+	const std::vector<std::byte> oversized(512, std::byte{0x5A});
+	for (int index = 0; index < 100; ++index) {
+		REQUIRE(sender->Send(to, oversized) == TransportStatus::Ok);
+	}
+	const std::vector<std::byte> wanted(32, std::byte{0x11});
+	REQUIRE(sender->Send(to, wanted) == TransportStatus::Ok);
+
+	std::vector<std::byte> datagram;
+	Transport::Inbound inbound{TransportStatus::Empty, {}};
+	for (int attempt = 0; attempt < 4 && inbound.Status != TransportStatus::Ok; ++attempt) {
+		inbound = receiver->Receive(datagram);
+	}
+	CHECK(inbound.Status == TransportStatus::Ok);
+	CHECK(datagram == wanted);
+}
+
 TEST_CASE("a bound receive queue refuses rather than blocking", "[net][transport]") {
 	// Small enough that a handful of datagrams fill it. The socket's buffer size
 	// is advisory - a kernel rounds it - so this is stated on the loopback,
@@ -320,6 +347,66 @@ TEST_CASE("an endpoint is a value that survives its own text", "[net][transport]
 	CHECK_FALSE(Endpoint::Parse("localhost:7777").has_value());
 	CHECK_FALSE(Endpoint::Parse("127.0.0.1:77x").has_value());
 	CHECK_FALSE(Endpoint::Parse("").has_value());
+}
+
+TEST_CASE("an address somebody else chose is told apart from this network's own", "[net][transport]") {
+	// The inside of a network, and the spellings that reach it by another name.
+	for (const char *const inside :
+		 {"0.0.0.0:80",
+		  "10.1.2.3:80",
+		  "100.64.0.1:80",
+		  "127.0.0.1:80",
+		  "127.255.255.254:80",
+		  "169.254.169.254:80",
+		  "172.16.0.1:80",
+		  "172.31.255.255:80",
+		  "192.0.0.1:80",
+		  "192.168.1.1:80",
+		  "198.19.0.1:80",
+		  "224.0.0.1:80",
+		  "240.0.0.1:80",
+		  "255.255.255.255:80",
+		  "[::]:80",
+		  "[::1]:80",
+		  "[::ffff:127.0.0.1]:80",
+		  "[::ffff:192.168.1.1]:80",
+		  "[64:ff9b::169.254.169.254]:80",
+		  "[2002:7f00:1::]:80",
+		  "[2002:c0a8:101::1]:80",
+		  "[2001::1]:80",
+		  "[2001:db8::1]:80",
+		  "[fc00::1]:80",
+		  "[fd12:3456::1]:80",
+		  "[fe80::1]:80",
+		  "[ff02::1]:80"}) {
+		CAPTURE(inside);
+		const std::optional<Endpoint> parsed = Endpoint::Parse(inside);
+		REQUIRE(parsed.has_value());
+		CHECK_FALSE(parsed->IsPublic());
+	}
+
+	// The neighbours of those blocks are ordinary addresses.
+	for (const char *const outside :
+		 {"1.1.1.1:443",
+		  "9.255.255.255:80",
+		  "11.0.0.1:80",
+		  "100.63.255.255:80",
+		  "100.128.0.1:80",
+		  "172.15.255.255:80",
+		  "172.32.0.1:80",
+		  "192.169.0.1:80",
+		  "223.255.255.255:80",
+		  "[::ffff:8.8.8.8]:53",
+		  "[64:ff9b::8.8.8.8]:53",
+		  "[2606:4700:4700::1111]:443",
+		  "[2a00:1450::1]:443"}) {
+		CAPTURE(outside);
+		const std::optional<Endpoint> parsed = Endpoint::Parse(outside);
+		REQUIRE(parsed.has_value());
+		CHECK(parsed->IsPublic());
+	}
+
+	CHECK_FALSE(Endpoint{}.IsPublic());
 }
 
 TEST_CASE("a broadcast reaches every other end, and only when it was asked for", "[net][transport]") {

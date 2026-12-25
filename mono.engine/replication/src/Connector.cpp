@@ -434,7 +434,7 @@ namespace engine::replication {
 			return;
 		}
 
-		for (;;) {
+		for (size_t taken = 0; taken < net::Transport::MAXIMUM_DATAGRAMS_PER_POLL; ++taken) {
 			const net::Transport::Inbound inbound = Transport_->Receive(Datagram);
 			if (inbound.Status != net::TransportStatus::Ok) {
 				break;

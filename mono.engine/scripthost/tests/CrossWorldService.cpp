@@ -235,3 +235,27 @@ TEST_CASE("a script reads the status a channel send answered with", "[scripting]
 		});
 	}
 }
+
+TEST_CASE("a bus name is short and never empty, in either language", "[scripting][crossworld]") {
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		engine::scene::EnsureClassTree();
+		engine::scene::RegisterSceneComponents();
+		Store store("bus_names");
+		const auto runtime = MakeRuntime(store, language);
+		REQUIRE(runtime != nullptr);
+		const bool luau = language == Language::Luau;
+		const std::string longest = luau ? "string.rep('k', 257)" : "'k'.repeat(257)";
+		const std::string call = luau ? ":" : ".";
+		for (const std::string &name : {std::string("''"), longest}) {
+			for (const std::string &method :
+				 {"DataStoreService" + call + "SetAsync(" + name + ", 1)",
+				  "MemoryStoreService" + call + "GetAsync(" + name + ")",
+				  "MessagingService" + call + "PublishAsync(" + name + ", 1)",
+				  "CrossWorldService" + call + "OpenChannel(" + name + ")"}) {
+				INFO(method);
+				CHECK_FALSE(runtime->Run(method.c_str()));
+				CHECK(std::string(runtime->LastError()).find("1 to 256 bytes") != std::string::npos);
+			}
+		}
+	}
+}

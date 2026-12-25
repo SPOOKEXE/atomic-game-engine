@@ -362,6 +362,13 @@ TEST_CASE("a route is dialled at its own address, or at the host that sent it") 
 	);
 	CHECK_FALSE(client::RouteEndpoint(connected, "play.example", 9000).IsValid());
 	CHECK_FALSE(client::RouteEndpoint(connected, "198.51.100.4:80", 9000).IsValid());
+
+	// A server on the internet cannot point this client at the player's network.
+	const auto internet = Endpoint::FromIPv4({93, 184, 216, 34}, 7777);
+	CHECK(client::RouteEndpoint(internet, "", 9000).Text() == "93.184.216.34:9000");
+	CHECK(client::RouteEndpoint(internet, "8.8.8.8", 9000).Text() == "8.8.8.8:9000");
+	for (const char *inside : {"127.0.0.1", "192.168.1.1", "169.254.169.254", "::1", "::ffff:10.0.0.1"})
+		CHECK_FALSE(client::RouteEndpoint(internet, inside, 9000).IsValid());
 }
 
 TEST_CASE("Portal image producer stays on an admitted local route through handoff") {

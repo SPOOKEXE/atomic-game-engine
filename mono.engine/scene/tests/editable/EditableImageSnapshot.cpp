@@ -34,6 +34,18 @@ TEST_CASE(
 	CHECK(image.Height == 1);
 	CHECK(image.Pixels.size() == 4);
 	CHECK((image.Pixels == std::vector<uint8_t>{1, 2, 3, 4}));
+
+	// A complete payload is still refused when one side is past the game cap.
+	core::ByteWriter strip;
+	strip.WriteUInt32(core::MAXIMUM_GAME_IMAGE_SIDE + 1);
+	strip.WriteUInt32(1);
+	strip.WriteUInt32((core::MAXIMUM_GAME_IMAGE_SIDE + 1) * 4);
+	for (uint32_t index = 0; index <= core::MAXIMUM_GAME_IMAGE_SIDE; index++)
+		strip.WriteUInt32(0);
+	core::ByteReader stripReader(strip.Bytes());
+	type.Read(stripReader, &image, 1);
+	CHECK(stripReader.Failed());
+	CHECK(image.Width == 1);
 }
 
 TEST_CASE(

@@ -64,7 +64,7 @@ namespace engine::game {
 		}
 
 		const uint32_t grantBytes = reader.ReadUInt32();
-		if (reader.Failed()) {
+		if (reader.Failed() || grantBytes > reader.Remaining()) {
 			return false;
 		}
 		directory.Grant.resize(grantBytes);
