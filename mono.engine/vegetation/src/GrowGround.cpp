@@ -95,9 +95,12 @@ namespace engine::vegetation {
 			// Share of the blades kept and the steps of each.
 			float Share;
 			size_t Steps;
+			// How much wider a blade of so few steps has to be to cover what one of four
+			// does: `PlantBuilder::Blade` rounds its sides, and one step is a bare triangle.
+			float Fill;
 		};
 		constexpr std::array<BladePlan, PLANT_LEVELS> BLADE_PLANS{
-			{{1.0f, 4}, {0.6f, 2}, {0.34f, 1}, {0.2f, 1}}
+			{{1.0f, 4, 1.0f}, {0.6f, 2, 1.1f}, {0.34f, 1, 1.78f}, {0.2f, 1, 1.78f}}
 		};
 
 		// Blades from one root. Coarser levels keep fewer, wider ones.
@@ -115,7 +118,7 @@ namespace engine::vegetation {
 			const BladePlan &plan = BLADE_PLANS[level];
 			const auto count =
 				std::max<size_t>(static_cast<size_t>(std::ceil(static_cast<float>(full) * plan.Share)), 1);
-			const float widen = static_cast<float>(full) / static_cast<float>(count);
+			const float widen = plan.Fill * static_cast<float>(full) / static_cast<float>(count);
 			const float height = recipe.Height * heightShare * AgeScale(request.Age);
 			for (size_t index = 0; index < count; ++index) {
 				Stream random = seeds.Fork(index + 1);
@@ -188,11 +191,22 @@ namespace engine::vegetation {
 			const auto petals = static_cast<size_t>(recipe.PetalCount);
 			const float centre = length * recipe.CentreSize;
 			if (level >= 2) {
-				// Far away a head is one small upright disc.
-				const std::array<Vector2, 2> disc{{{length + centre, 0.0f}, {0.0f, length * 0.25f}}};
+				// Far away a head is one small upright disc of a few corners, as large as the
+				// petals and the middle together. An ovate petal fills half its box.
+				const uint32_t corners = level == 2 ? 5 : 3;
+				const float round = PI * (length + centre) * (length + centre);
+				const float shown = std::min(
+					0.5f * recipe.PetalCount * length * length * std::min(recipe.PetalWidth, 1.4f) +
+						PI * centre * centre,
+					round
+				);
+				const float wedge = PI / static_cast<float>(corners);
+				const float reach =
+					std::sqrt(shown / (static_cast<float>(corners) * std::sin(wedge) * std::cos(wedge)));
+				const std::array<Vector2, 2> disc{{{reach, 0.0f}, {0.0f, length * 0.25f}}};
 				const Color3 mixed =
 					petal.Lerp(recipe.CentreColour, std::min(recipe.CentreSize * 0.35f, 0.5f));
-				builder.Dome(at, axis, disc, level == 2 ? 5 : 3, mixed, petal, traits);
+				builder.Dome(at, axis, disc, corners, mixed, petal, traits);
 				return;
 			}
 			// Many petals follow the golden angle in rising rings, few stand evenly.
@@ -383,29 +397,45 @@ namespace engine::vegetation {
 				stalk.Flutter = 0.2f;
 				stalk.Outward = UP;
 				const Vector3 side{-across.Z, 0.0f, across.X};
-				builder.Blade(path, side, recipe.StemRadius * 2.4f, stalk);
-				if (level < 2) builder.Blade(path, across, recipe.StemRadius * 2.4f, stalk);
+				const float thick = recipe.StemRadius * 2.4f * BLADE_PLANS[level].Fill;
+				builder.Blade(path, side, thick, stalk);
+				if (level < 2) builder.Blade(path, across, thick, stalk);
 
 				const size_t mine = heads / stems + (stem < heads % stems ? 1 : 0);
 				const Color3 petal = recipe.PetalColour.Lerp(recipe.PetalAccent, random.Unit());
 				const size_t stride = recipe.FlowerSpike > 0.0f ? THIN[level] : 1;
+				// How far up the stem a head sits. A spike opens from the foot, so its top is
+				// still in bud and its heads grow downwards.
+				const auto up = [&](size_t index) {
+					return recipe.FlowerSpike > 0.0f && mine > 1
+							   ? 1.0f - recipe.FlowerSpike * static_cast<float>(index) /
+											static_cast<float>(mine - 1)
+							   : 1.0f;
+				};
+				const auto open = [&](size_t index) {
+					return recipe.FlowerSpike > 0.0f ? 0.45f + 0.75f * (1.0f - up(index)) / recipe.FlowerSpike
+													 : 1.0f;
+				};
+				// The heads drawn cover together what all of them do.
+				float all = 0.0f, kept = 0.0f;
+				for (size_t index = 0; index < mine; ++index) {
+					all += open(index) * open(index);
+					if (index % stride == 0) kept += open(index) * open(index);
+				}
+				const float widen = std::sqrt(all / std::max(kept, 0.01f));
 				for (size_t index = 0; index < mine; index += stride) {
-					const float t = recipe.FlowerSpike > 0.0f && mine > 1
-										? 1.0f - recipe.FlowerSpike * static_cast<float>(index) /
-													 static_cast<float>(mine - 1)
-										: 1.0f;
+					const float t = up(index);
 					const float scaled = t * static_cast<float>(steps);
 					const size_t at = std::min(static_cast<size_t>(scaled), steps - 1);
 					Vector3 base = path[at].Lerp(path[at + 1], scaled - static_cast<float>(at));
 					const Vector3 along = (path[at + 1] - path[at]).Unit();
-					const float angle = static_cast<float>(index) * GOLDEN_ANGLE;
+					// From the stem's own turn, or the heads of all stems look the same way.
+					const float angle = turn + static_cast<float>(index) * GOLDEN_ANGLE;
 					const Vector3 out = Vector3{std::cos(angle), 0.0f, std::sin(angle)};
 					Vector3 axis = (along + Vector3{random.Signed(), 0.0f, random.Signed()} * 0.3f).Unit();
-					float scale = std::sqrt(static_cast<float>(stride)) * random.Range(0.85f, 1.12f);
+					const float scale = open(index) * widen * random.Range(0.85f, 1.12f);
 					if (recipe.FlowerSpike > 0.0f) {
-						// A spike opens from the foot, so its top is still in bud.
 						axis = (out + along * 0.4f).Unit();
-						scale *= 0.45f + 0.75f * (1.0f - t) / recipe.FlowerSpike;
 					} else if (index > 0) {
 						base = base +
 							   out * (recipe.PetalLength * 2.2f * std::sqrt(static_cast<float>(index))) -
@@ -433,6 +463,8 @@ namespace engine::vegetation {
 			PlantBuilder builder(plant.Levels[level]);
 			const uint32_t sides = SIDES[level];
 			const uint32_t rings = RINGS[level];
+			// One ring makes a cone, which has to be higher to show as much as a cushion.
+			const float cone = rings == 1 ? 1.35f : 1.0f;
 			// An uneven outline and small lumps, so neighbouring cushions join
 			// into one carpet instead of a row of buttons.
 			const auto place = [&](float share, float angle) {
@@ -442,7 +474,9 @@ namespace engine::vegetation {
 				const float lump = 0.8f + 0.2f * std::sin(angle * 3.0f + share * 7.0f + waves[2]);
 				const float dome = std::sqrt(std::max(1.0f - share * share, 0.0f));
 				return Vector3{
-					std::cos(angle) * reach, height * (dome * lump * 1.15f - 0.15f), std::sin(angle) * reach
+					std::cos(angle) * reach,
+					height * (dome * lump * 1.15f * cone - 0.15f),
+					std::sin(angle) * reach
 				};
 			};
 			const auto vertex = [&](float share, float angle) {

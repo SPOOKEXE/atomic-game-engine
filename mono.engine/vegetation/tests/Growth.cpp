@@ -166,14 +166,17 @@ TEST_CASE("every species grows sound geometry inside its budgets", "[vegetation]
 
 // A crown that suddenly covers more is seen from across a valley. A broad sheet for each
 // spray of needles made a spruce cover half as much again and look like ivy, and so did a
-// strip for each frond of a fern.
-TEST_CASE("a crown covers as much where its coarser level takes over", "[vegetation][growth]") {
+// strip for each frond of a fern. A meadow that suddenly covers less has a ring around the
+// eye where it turns bald, as when a blade of one step was as narrow as one of two.
+TEST_CASE("a plant covers as much where its coarser level takes over", "[vegetation][growth]") {
 	// The pixels a plant is high where levels two and three start: 1028 is the lens of a
-	// picture 1440 lines high at 70 degrees, the rest is `WOODY_LEVELS`.
+	// picture 1440 lines high at 70 degrees, the rest is `WOODY_LEVELS`. Plants on the
+	// ground change at a distance whatever their size, so theirs are the pixels of a metre.
 	constexpr std::array<float, 2> HIGH{1028.0f / 3.5f, 1028.0f / 9.0f};
+	constexpr std::array<float, 2> METRE{1028.0f / 20.0f, 1028.0f / 38.0f};
 	for (const SpeciesRecipe &recipe : BuiltInSpecies()) {
-		if (recipe.Layer == Stratum::Ground || recipe.Leaf == LeafShape::None) continue;
-		if (recipe.Form > PlantForm::Fern) continue;
+		const bool ground = recipe.Layer == Stratum::Ground;
+		if (!ground && (recipe.Leaf == LeafShape::None || recipe.Form > PlantForm::Fern)) continue;
 		// Each age for itself: a young plant that thins is not made good by a grown one.
 		for (const float age : {0.54f, 1.0f}) {
 			std::array<float, 2> fine{}, coarse{};
@@ -181,7 +184,8 @@ TEST_CASE("a crown covers as much where its coarser level takes over", "[vegetat
 				const Plant plant = GrowPlant(recipe, {.Seed = seed, .Age = age});
 				const Vector3 side = plant.Maximum - plant.Minimum;
 				for (size_t step = 0; step < HIGH.size(); ++step) {
-					const float metre = HIGH[step] / std::max({side.X, side.Y, side.Z});
+					const float metre =
+						ground ? METRE[step] : HIGH[step] / std::max({side.X, side.Y, side.Z});
 					fine[step] += Cover(plant.Levels[step + 1], metre);
 					coarse[step] += Cover(plant.Levels[step + 2], metre);
 				}

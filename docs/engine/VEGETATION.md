@@ -247,8 +247,9 @@ kept to 56 metres from a viewer.
 
 How much a coarser level covers, of what the finer one covers where it takes over: the
 mean of eight plants from four sides, at age 0.54 (young) and 1 (grown).
-`a crown covers as much where its coarser level takes over` in `tests/Growth.cpp` keeps
-each of these between 78 and 122 %, with four plants from one side.
+`a plant covers as much where its coarser level takes over` in `tests/Growth.cpp` keeps
+each of these between 78 and 122 %, with four plants from one side. It looks at the
+plants on the ground too: they keep 81 to 118 % at 20 and at 38 metres.
 
 | Species | 2 of 1, young | 2 of 1, grown | 3 of 2, young | 3 of 2, grown |
 |---------|---------------|---------------|---------------|---------------|
