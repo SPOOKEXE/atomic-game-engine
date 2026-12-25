@@ -59,14 +59,15 @@ function Verge.Build(parent: Instance)
 	tread = Tread.new(folder, fields)
 end
 
--- One tick with the car where it is now: grass gives way to it, and its wheels leave ruts.
+-- One tick with the car where it is now: grass gives way to it, its wheels leave ruts, wires fall with their posts.
 function Verge.Step(state: Types.CarState, _seconds: number)
 	if tread ~= nil then
 		tread:Step(state)
+		Things.Step(state.Frame)
 	end
 end
 
--- What stops a car, after `Build`: stones, walls, log piles. In no useful order: put them into a table by square of
+-- What stops a car, after `Build`: stones, walls, log piles, trunks, gates. In no useful order: put them into a table by square of
 -- some 8 metres once, and look in the squares round the car.
 function Verge.Colliders(): { Collider }
 	return Things.Colliders()

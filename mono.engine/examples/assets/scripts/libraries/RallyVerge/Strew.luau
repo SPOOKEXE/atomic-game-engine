@@ -298,6 +298,27 @@ end
 
 local Growth, Edge = Strew.Growth, Strew.Edge
 
+-- Which way the grass of a place lies flat, or nothing where it stands. Whole patches lie, each its own way.
+local function Lodged(place: number, hand: number, past: number): number?
+	if past < 0.35 or math.noise(place / 6.7, hand * 12.1 + 70.5, past / 3.1) < 0.2 then
+		return nil
+	end
+	return 9 * math.noise(place / 11, hand * 5.9 + 40.5, past / 6) + 0.9 * (Roll() - 0.5)
+end
+
+-- The grass for a place, from how dry it is there and how well it grows.
+local function Bunch(past: number, patch: number, dry: number, growth: number, near: number): string
+	local pick = Roll()
+	if past > 1.0 and past < 3.4 and pick < 0.045 + 0.09 * math.max(patch, 0) then
+		return "Rush"
+	elseif Roll() < dry then
+		return if pick < 0.5 then "GrassStraw1" else "GrassStraw2"
+	elseif growth < 0.42 * near then
+		return if pick < 0.5 then "GrassFine1" else "GrassFine2"
+	end
+	return if pick < 0.34 then "GrassLong1" elseif pick < 0.67 then "GrassLong2" else "GrassLong3"
+end
+
 -- Metres between two bunches of grass at the shoulder.
 local SWARD = 0.56
 local function Sward(hand: number, past: number, step: number)
@@ -326,16 +347,10 @@ local function Sward(hand: number, past: number, step: number)
 		local near = math.clamp(1.4 - own * 0.3, 0, 1)
 		local growth = Growth(place, hand, own)
 		dry *= 1 - near * (1 - growth) * 0.6
-		local pick = Roll()
-		local kind
-		if own > 1.0 and own < 3.4 and pick < 0.045 + 0.09 * math.max(patch, 0) then
-			kind = "Rush"
-		elseif Roll() < dry then
-			kind = if pick < 0.5 then "GrassStraw1" else "GrassStraw2"
-		elseif growth < 0.42 * near then
-			kind = if pick < 0.5 then "GrassFine1" else "GrassFine2"
-		else
-			kind = if pick < 0.34 then "GrassLong1" elseif pick < 0.67 then "GrassLong2" else "GrassLong3"
+		local kind = Bunch(own, patch, dry, growth, near)
+		local heading = if growth > 0.3 then Lodged(place, hand, own) else nil
+		if heading then
+			kind = "GrassLaid"
 		end
 		local tall = math.clamp(0.62 + own * 0.13, 0.62, 1) * (0.5 + 0.5 * step / SWARD) * (0.85 + 0.3 * Roll() + 0.35 * patch)
 		tall *= 1 + near * (1.1 * growth - 0.55)
@@ -346,7 +361,7 @@ local function Sward(hand: number, past: number, step: number)
 			-- They stand as far apart as the large ones do.
 			tall = 1.45 + 0.6 * Roll()
 		end
-		Plant(kind, place, hand, own, tall, 0.7, 1 - 0.3 * dark, 0.5 + patch - 0.5 * near * (1 - growth))
+		Plant(kind, place, hand, own, tall, 0.7, 1 - 0.3 * dark, 0.5 + patch - 0.5 * near * (1 - growth), nil, heading)
 	end
 end
 
@@ -404,7 +419,12 @@ local function Outliers(hand: number, past: number, step: number)
 		local place = along + Roll() * step * 0.9
 		local own = past + (Roll() - 0.5) * 0.6
 		local clump = math.noise(place / 5.9, hand * 16.1 + 0.5, own / 4)
-		if clump > 0.2 and own > Edge(place, hand) + 0.35 and not Taken(place, hand, own, 0.3) then
+		if clump > 0.08 and own > Edge(place, hand) + 0.35 and not Taken(place, hand, own, 0.3) then
+			-- Dead at the ends of a clump and in the whole of some.
+			if clump < 0.22 or math.noise(place / 19, hand * 8.9 + 20.5, 0.5) > 0.08 then
+				Plant(if Roll() < 0.5 then "BrackenDead1" else "BrackenDead2", place, hand, own, 0.7 + 0.5 * Roll() + clump, 0.6, 1, Roll())
+				continue
+			end
 			Plant(if Roll() < 0.6 then "Bracken1" else "Bracken2", place, hand, own, 0.42 + 0.7 * (clump - 0.2) + 0.22 * Roll(), 0.5, 0.95, Roll())
 		end
 	end
@@ -561,6 +581,20 @@ local function Drifts(hand: number, step: number)
 	end
 end
 
+-- Mats of wet leaves on the last hand's breadths of asphalt: many in one place, none for a long way after.
+local function Washed(hand: number, step: number)
+	for along = Roll() * step, Path.Length - step, step do
+		local place = along + Roll() * step * 0.9
+		local sample = math.floor(place % Path.Length / spacing) + 1
+		local _, birch, bracken = Strew.Stand(place, hand)
+		local much = math.noise(place / 13, hand * 18.7 + 0.5, 0.5) + 0.5 * math.noise(place / 2.7, hand * 3.9 + 0.5, 9.5) + 0.3 * birch + 0.15 * bracken
+		if much > 0 then
+			local heading = math.atan2(rightX[sample], rightZ[sample]) + 0.3 * (Roll() - 0.5)
+			Plant("WetLeaves", place, hand, -1.38 - 0.5 * Roll() * math.clamp(much * 2, 0.3, 1), 0.6 + 0.6 * Roll(), 1, 1, Roll(), nil, heading)
+		end
+	end
+end
+
 -- Leaves blown in among the grass, thickest under birch and beside bracken. They hide the bare ground between low plants.
 local function Litter(hand: number, past: number, step: number)
 	for along = Roll() * step, Path.Length - step, step do
@@ -569,6 +603,10 @@ local function Litter(hand: number, past: number, step: number)
 		local _, birch, bracken = Strew.Stand(place, hand)
 		if Roll() < 0.3 + 0.5 * birch + 0.3 * bracken and own > Edge(place, hand) and not Taken(place, hand, own, 0) then
 			Plant("Fallen", place, hand, own, 1 + 0.5 * Roll(), 1, 0.9, Roll())
+		end
+		-- Twigs under each tree that sheds them, a few steps of road at a time.
+		if own > Edge(place, hand) and math.noise(place / 4.7, hand * 25.3 + 0.5, own / 5) > 0.27 and Roll() < 0.45 then
+			Plant("Sticks", place, hand, own, 0.5 + 0.6 * Roll(), 1, 1, 0.5)
 		end
 	end
 end
@@ -611,8 +649,8 @@ function Strew.Grow(): { [number]: { [string]: buffer } }
 		for _, away in { -1.3, -0.95, -0.55, -0.1, 0.4 } do
 			Overhang(hand, away, 0.45)
 		end
-		for _, away in { 0.4, 1.1, 1.8 } do
-			Outliers(hand, away, 0.6)
+		for _, away in { 0.4, 1.1, 1.8, 2.7 } do
+			Outliers(hand, away, 0.7)
 		end
 		local past = 0.45
 		while past < 9.5 do
@@ -632,6 +670,7 @@ function Strew.Grow(): { [number]: { [string]: buffer } }
 			Tall(hand, away, 0.75)
 		end
 		Drifts(hand, 1.25)
+		Washed(hand, 0.8)
 		for _, away in { 0.8, 2, 3.3 } do
 			Litter(hand, away, 1)
 		end

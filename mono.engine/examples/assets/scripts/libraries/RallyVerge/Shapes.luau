@@ -1,6 +1,6 @@
 --!strict
 -- The solid shapes of the verge, each built once and shared by every copy: stones, a length of dry stone wall, posts,
--- signs, a pile of logs, a drain.
+-- signs, logs, fallen wood, a gate, drains.
 
 local Pen = require(script.Parent.Pen)
 local Skin = require(script.Parent.Skin)
@@ -284,11 +284,40 @@ export type Set = {
 	BendRight: Shape,
 	BendLeft: Shape,
 	Caution: Shape,
-	Logs: Shape,
+	Logs: { Shape }, -- a stack, one that has slid apart, thin poles
+	Limbs: { Shape },
+	Trunks: { Shape },
+	Stumps: { Shape },
+	Gate: Shape, -- from its hinge along +X
+	GatePost: Shape,
 	Drain: Shape,
 }
--- Metres of wall in one length of it.
+-- Metres of wall in one length of it, and of a gate.
 Shapes.WALL = 3
+Shapes.GATE = 3.5
+
+-- Wood that bends and thins from one end to the other: a trunk, or a bough with its twigs. Broken at both ends.
+local function Bough(s: Sheet, random: Random, from: Vector3, way: Vector3, thick: number, sides: number, knots: number, twigs: number)
+	local at, radius = from, thick
+	local step = way / knots
+	for knot = 1, knots do
+		local off = Vector3.new(random:NextNumber() - 0.5, 0.5 * (random:NextNumber() - 0.5), random:NextNumber() - 0.5) * step.Magnitude * 0.22
+		local to = at + step + off
+		if to.Y < 0.3 * radius then
+			to = Vector3.new(to.X, 0.3 * radius, to.Z)
+		end
+		local thin = thick * (1 - 0.78 * knot / knots)
+		Shapes.Rod(s, at, to, radius, thin, sides, Skin.CUT, knot > 1 and knot < knots)
+		at, radius = to, thin
+		if knot <= twigs then
+			local out = step.Unit:Cross(Vector3.new(random:NextNumber() - 0.5, 0.7, random:NextNumber() - 0.5)).Unit * (if random:NextNumber() < 0.5 then -1 else 1)
+			local reach = (step.Unit * 0.7 + out + Vector3.yAxis * (0.15 + 0.4 * random:NextNumber())).Unit * way.Magnitude * (0.16 + 0.24 * random:NextNumber())
+			local bend = at + reach * 0.55 + Vector3.yAxis * 0.05
+			Shapes.Rod(s, at, bend, thin * 0.55, thin * 0.35, 5, nil, true)
+			Shapes.Rod(s, bend, at + reach + out * reach.Magnitude * 0.12, thin * 0.35, thin * 0.1, 4, nil, true)
+		end
+	end
+end
 
 -- Every solid shape. Origins are where a thing stands on the ground, and its face looks along +Z.
 function Shapes.Make(store: Instance): Set
@@ -402,21 +431,101 @@ function Shapes.Make(store: Instance): Set
 	local chevronRight = Plate("ChevronRight", 1.7, 0.52, 0.62, Skin.CHEVRON, 2)
 	local chevronLeft = Plate("ChevronLeft", 1.7, 0.52, 0.62, Skin.CHEVRON, 2, true)
 
-	local logs = Shapes.New()
+	-- Logs as they lie across Z, sawn at both ends.
+	local function Log(s: Sheet, at: Vector3, way: Vector3, thick: number, moss: number)
+		s.Colour, s.Made, s.Moss = Tone(BARK), Skin.TIMBER, moss
+		local half = way * 0.5
+		Shapes.Rod(s, at - half, at + half, thick, thick * 0.92, 12)
+		-- The ends again just outside, sawn.
+		s.Colour, s.Made, s.Moss = Tone(SAWN), Skin.CUT, 0
+		local out = way.Unit * 0.002
+		Shapes.Rod(s, at + half + out, at + half + out * 5, thick * 0.92, thick * 0.92, 12)
+		Shapes.Rod(s, at - half - out * 5, at - half - out, thick, thick, 12)
+	end
+	local logs = {}
+	local stack = Shapes.New()
 	for row = 0, 4 do
 		for place = 0, 6 - row do
 			local thick = 0.15 + 0.05 * random:NextNumber()
 			local at = Vector3.new((place - (6 - row) / 2) * 0.37, 0.17 + row * 0.31, 0.25 * (random:NextNumber() - 0.5))
-			logs.Colour, logs.Made, logs.Moss = Tone(BARK), Skin.TIMBER, if row == 4 then 0.4 else 0.1
-			local body = logs.Colour
-			Shapes.Rod(logs, at - Vector3.zAxis * 2, at + Vector3.zAxis * 2, thick, thick * 0.92, 12)
-			-- The ends again just outside, sawn.
-			logs.Colour, logs.Made, logs.Moss = Tone(SAWN), Skin.CUT, 0
-			Shapes.Rod(logs, at + Vector3.zAxis * 2.002, at + Vector3.zAxis * 2.01, thick * 0.92, thick * 0.92, 12)
-			Shapes.Rod(logs, at - Vector3.zAxis * 2.01, at - Vector3.zAxis * 2.002, thick, thick, 12)
-			logs.Colour = body
+			Log(stack, at, Vector3.zAxis * 4, thick, if row == 4 then 0.4 else 0.1)
 		end
 	end
+	logs[1] = Shapes.Finish(stack, "Logs1", store, false)
+	-- Years ago, and it has slid apart.
+	local slid = Shapes.New()
+	for _, one in { { -0.55, 0, 3.4, 0.02 }, { -0.12, 0, 3.1, -0.05 }, { 0.34, 0, 3.5, 0.06 }, { -0.3, 1, 3.2, 0.1 }, { 0.98, 0, 3.0, 0.34 }, { 1.5, 0, 2.6, -0.5 } } do
+		local thick = 0.17 + 0.05 * random:NextNumber()
+		Log(slid, Vector3.new(one[1], 0.15 + one[2] * 0.31, 0.5 * (random:NextNumber() - 0.5)), Vector3.new(math.sin(one[4]), 0.01, math.cos(one[4])) * one[3], thick, 0.75)
+	end
+	logs[2] = Shapes.Finish(slid, "Logs2", store, false)
+	local poles = Shapes.New()
+	for index = 1, 15 do
+		local row = if index <= 7 then 0 elseif index <= 12 then 1 else 2
+		local place = if row == 0 then index - 4 elseif row == 1 then index - 10 else index - 14
+		local turn = 0.09 * (random:NextNumber() - 0.5)
+		Log(poles, Vector3.new(place * 0.17, 0.07 + row * 0.13, 0.9 * (random:NextNumber() - 0.5)), Vector3.new(math.sin(turn), 0.004, math.cos(turn)) * (4.4 + random:NextNumber()), 0.05 + 0.03 * random:NextNumber(), 0.3)
+	end
+	logs[3] = Shapes.Finish(poles, "Logs3", store, false)
+
+	local limbs, trunks, stumps = {}, {}, {}
+	for index = 1, 4 do
+		local s = Shapes.New()
+		s.Colour, s.Made, s.Moss = Tone(if index == 2 then GREY_WOOD else BARK), Skin.TIMBER, if index == 3 then 0.6 else 0.15
+		local long = 1.6 + 0.45 * index
+		Bough(s, random, Vector3.new(-long / 2, 0.06, 0), Vector3.new(long, 0.1, 0.2 * (index - 2)), 0.042 + 0.009 * index, 7, 6, 6)
+		if index > 2 then
+			Bough(s, random, Vector3.new(-long * 0.2, 0.05, 0.3), Vector3.new(long * 0.4, 0.2, 0.55), 0.024, 6, 4, 4)
+		end
+		limbs[index] = Shapes.Finish(s, `Limb{index}`, store, false)
+	end
+	for index = 1, 2 do
+		-- The wind threw it. Dead stubs stand off it all round.
+		local s = Shapes.New()
+		s.Colour, s.Made, s.Moss = Tone(BARK), Skin.TIMBER, 0.45 * index
+		local long = 5.2 + 1.4 * index
+		local from, way = Vector3.new(-long / 2, 0.16, 0), Vector3.new(long, 0.12, 0)
+		Bough(s, random, from, way, 0.13 + 0.02 * index, 11, 7, 0)
+		s.Colour = Tone(GREY_WOOD) * 0.8
+		for stub = 1, 16 do
+			local t = 0.12 + 0.85 * stub / 16
+			local angle = stub * 2.4
+			local at = from + way * t
+			local out = Vector3.new(0.35, math.abs(math.cos(angle)) * 0.9 + 0.1, math.sin(angle)).Unit * (0.25 + 0.55 * random:NextNumber())
+			Shapes.Rod(s, at, at + out, 0.017, 0.006, 5, nil, true)
+		end
+		trunks[index] = Shapes.Finish(s, `Trunk{index}`, store, false)
+	end
+	for index = 1, 2 do
+		local s = Shapes.New()
+		s.Colour, s.Made, s.Moss = Tone(BARK), Skin.TIMBER, 0.7
+		local thick, high = 0.2 + 0.05 * index, 0.28 + 0.14 * index
+		Shapes.Rod(s, Vector3.new(0, -0.1, 0), Vector3.new(0.02, high, 0), thick * 1.25, thick, 13)
+		for root = 1, 5 do
+			local angle = root * 1.26 + random:NextNumber() * 0.6
+			local out = Vector3.new(math.cos(angle), 0, math.sin(angle))
+			Shapes.Rod(s, out * thick * 0.7 + Vector3.yAxis * 0.13, out * thick * (2 + random:NextNumber()) - Vector3.yAxis * 0.05, 0.075, 0.025, 6, nil, true)
+		end
+		s.Colour, s.Made, s.Moss = Tone(SAWN) * 0.6, Skin.CUT, 0.2
+		Shapes.Rod(s, Vector3.new(0.02, high + 0.002, 0), Vector3.new(0.02, high + 0.01, 0), thick, thick, 13)
+		stumps[index] = Shapes.Finish(s, `Stump{index}`, store, false)
+	end
+
+	-- Five bars of steel tube, a brace across them.
+	local gate = Shapes.New()
+	gate.Colour, gate.Made, gate.Rough = GALVANISED, Skin.PAINT, 0.42
+	local wide = Shapes.GATE
+	for _, high in { 0.26, 0.44, 0.63, 0.85, 1.12 } do
+		Shapes.Rod(gate, Vector3.new(0.08, high, 0), Vector3.new(wide, high, 0), 0.019, 0.019, 8)
+	end
+	for _, x in { 0.08, wide * 0.5, wide } do
+		Shapes.Rod(gate, Vector3.new(x, 0.22, 0), Vector3.new(x, 1.15, 0), 0.023, 0.023, 8)
+	end
+	Shapes.Rod(gate, Vector3.new(0.08, 0.26, 0.02), Vector3.new(wide * 0.5, 1.12, 0.02), 0.016, 0.016, 6, nil, true)
+	Shapes.Rod(gate, Vector3.new(wide * 0.5, 0.26, 0.02), Vector3.new(wide, 1.12, 0.02), 0.016, 0.016, 6, nil, true)
+	local gatePost = Shapes.New()
+	gatePost.Colour, gatePost.Made, gatePost.Moss = Tone(GREY_WOOD) * 0.85, Skin.TIMBER, 0.3
+	Shapes.Rod(gatePost, Vector3.new(0, -0.35, 0), Vector3.new(0.02, 1.42, 0.01), 0.105, 0.095, 11)
 
 	local drain = Shapes.New()
 	drain.Colour, drain.Made, drain.Moss = Pen.Colour(120, 118, 112), Skin.STONE, 0.2
@@ -442,7 +551,12 @@ function Shapes.Make(store: Instance): Set
 		BendRight = bendRight,
 		BendLeft = bendLeft,
 		Caution = caution,
-		Logs = Shapes.Finish(logs, "Logs", store, false),
+		Logs = logs,
+		Limbs = limbs,
+		Trunks = trunks,
+		Stumps = stumps,
+		Gate = Shapes.Finish(gate, "Gate", store, false),
+		GatePost = Shapes.Finish(gatePost, "GatePost", store, false),
 		Drain = Shapes.Finish(drain, "Drain", store, false),
 	}
 end

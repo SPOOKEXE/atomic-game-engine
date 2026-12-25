@@ -475,16 +475,18 @@ local function Woody(seed: number, look: Bush): Pen.Plant
 end
 
 -- Leaves that fell: flat on the ground, a few still curled up. `Strew` sinks each plant a little, so they start above it.
-local function Fallen(seed: number, count: number, radius: number, colours: { Vector3 }): Pen.Plant
+-- `long` stretches the patch along its own X, and rain has beaten the leaves of such a one flat.
+local function Fallen(seed: number, count: number, radius: number, colours: { Vector3 }, long: number?): Pen.Plant
 	local plant = Pen.New(seed)
 	local random = plant.Random
 	for _ = 1, count do
 		local angle = random:NextNumber() * TURN
-		local tilt = Around(random:NextNumber() * TURN, 0.35 * random:NextNumber(), 1).Unit
+		local tilt = Around(random:NextNumber() * TURN, (if long then 0.12 else 0.35) * random:NextNumber(), 1).Unit
 		local along = Around(angle, 1, 0):Cross(tilt).Unit
 		local length = Between(random, 0.05, 0.095)
+		local at = Around(random:NextNumber() * TURN, radius * math.sqrt(random:NextNumber()), Between(random, 0.024, if long then 0.034 else 0.06))
 		table.insert(plant.Leaves, {
-			At = Around(random:NextNumber() * TURN, radius * math.sqrt(random:NextNumber()), Between(random, 0.024, 0.06)),
+			At = at * Vector3.new(long or 1, 1, 1),
 			Along = along * length, Side = along:Cross(tilt) * (length * Between(random, 0.26, 0.42)), Normal = tilt,
 			Colour = colours[random:NextInteger(1, #colours)] * Between(random, 0.7, 1.2), Open = 0.9, Lean = 0, Shake = 0,
 		})
@@ -725,9 +727,9 @@ local RUT_LEVELS: { Pen.Level } = {
 }
 
 -- What a car does to a plant: "Floor" lies too low to mind it, "Herb" and "Wood" bend beside it and are taken away under
--- it, and "Track" is what it leaves behind.
-export type Layer = "Floor" | "Herb" | "Wood" | "Track"
-local BEND: { [string]: number } = { Floor = 0, Herb = 1, Wood = 0.75, Track = 0 }
+-- it. "Track" is what it leaves behind for good, and "Swept" the grass it leaves half up, which goes when it comes again.
+export type Layer = "Floor" | "Herb" | "Wood" | "Track" | "Swept"
+local BEND: { [string]: number } = { Floor = 0, Herb = 1, Wood = 0.75, Track = 0, Swept = 0 }
 -- While something pushes one plant aside, the engine draws every plant of a species that can bend a second time, however
 -- far off it stands. So only plants closer to the shoulder than this many metres can: they are a species of their own
 -- with the same meshes. The car's middle gets some 2 metres past the shoulder and pushes 1.9 metres to each side.
@@ -805,6 +807,13 @@ Add("GrassHang", function()
 		Green = rgb(110, 128, 72), Dry = rgb(194, 178, 130), Heads = 0, Laid = 0, Burnt = 0.4,
 	})
 end, { Starts = { 11, 34 }, Stiff = true })
+-- Pale grass that wind and rain have laid flat, all of it to its own X.
+Add("GrassLaid", function()
+	return Grass(170, {
+		Tufts = 6, Blades = 36, Radius = 0.42, Low = 0.5, High = 0.86, Wide = 0.0095, Bow = 1.3, Straw = 0.72, Green = rgb(104, 114, 66),
+		Dry = rgb(182, 164, 118), Heads = 1, Laid = 0, Burnt = 0.55,
+	})
+end, { Stiff = true })
 -- Moor grass in one bunch, dead and pale by now, its stalks twice as high as the sward.
 for variant = 1, 2 do
 	Add(`GrassTall{variant}`, function()
@@ -838,6 +847,15 @@ for variant, colours in BRACKEN do
 			Withered = if variant == 3 then 0.12 else 0.3,
 		})
 	end, { Levels = BRACKEN_LEVELS, Starts = { 11, 34 }, Rough = 0.55, Through = 0.3 })
+end
+-- Last year's, or broken by the first frost: brown, and no higher than a knee.
+for variant = 1, 2 do
+	Add(`BrackenDead{variant}`, function()
+		return Fronds(210 + variant, {
+			Fronds = 8, Stalk = 0.36, Length = 0.8, Wide = 0.3, Pairs = 12, Rise = if variant == 1 then 0.42 else 0.62,
+			Colours = { RUST, DARK_RUST, RUST * 0.75, AMBER * 0.8 }, Withered = 0.6,
+		})
+	end, { Levels = BRACKEN_LEVELS, Starts = { 10, 28 }, Rough = 0.5, Through = 0.2, Stiff = true })
 end
 Add("Fern", function()
 	return Fronds(220, {
@@ -888,6 +906,10 @@ end, { Layer = "Floor", Levels = CUSHION_LEVELS, Starts = { 7, 18 }, Cull = 30 }
 Add("Fallen", function()
 	return Fallen(380, 34, 0.6, { rgb(166, 136, 62), rgb(146, 104, 50), rgb(112, 74, 44), rgb(88, 66, 46) })
 end, { Layer = "Floor", Levels = FALLEN_LEVELS, Starts = { 13, 32 }, Cull = 36, Rough = 0.24 })
+-- Washed to the edge of the asphalt, dark with water and stuck to it.
+Add("WetLeaves", function()
+	return Fallen(385, 58, 0.24, { rgb(128, 92, 44), rgb(104, 68, 38), rgb(78, 54, 36), rgb(150, 116, 52) }, 3.4)
+end, { Layer = "Floor", Levels = FALLEN_LEVELS, Starts = { 13, 32 }, Cull = 40, Rough = 0.16, Through = 0.1 })
 Add("Grit", function()
 	return Grit(420)
 end, { Layer = "Floor", Levels = GRIT_LEVELS, Starts = { 13, 32 }, Cull = 42, Rough = 0.17, Through = 0 })
@@ -902,6 +924,20 @@ for variant = 1, 2 do
 	Add(`Pressed{variant}`, function()
 		return Pressed(440 + variant, variant == 2)
 	end, { Layer = "Track", Starts = { 9, 24 }, Cull = 90, Rough = 0.4 })
+	-- Beside the sill, bowed out over its own X.
+	Add(`Bowed{variant}`, function()
+		return Grass(480 + variant, {
+			Tufts = 2, Blades = 46, Radius = 0.15, Low = 0.4, High = 0.62, Wide = 0.0095, Bow = 0.8, Straw = 0.3, Green = GREEN, Dry = STRAW, Heads = 0,
+			Laid = 0,
+		})
+	end, { Layer = "Swept", Starts = { 9, 24 }, Cull = 70 })
+	-- Between the wheels the floor only strokes it down.
+	Add(`Stroked{variant}`, function()
+		return Grass(490 + variant, {
+			Tufts = 6, Blades = 34, Radius = 0.36, Low = 0.26, High = 0.46, Wide = 0.0095, Bow = 1.15, Straw = 0.36, Green = GREEN, Dry = STRAW, Heads = 0,
+			Laid = 0,
+		})
+	end, { Layer = "Swept", Starts = { 9, 24 }, Cull = 70 })
 	Add(`Rut{variant}`, function()
 		return Rut(460 + variant)
 	end, { Layer = "Track", Levels = RUT_LEVELS, Starts = { 9, 22 }, Cull = 110, Rough = 0.24, Through = 0 })
