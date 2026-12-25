@@ -185,7 +185,7 @@ local function Sodden(along: number, hand: number): number
 	return math.clamp(6 * (math.noise(along / 10.7, hand * 33.1 + 0.5, 0.5) + 0.4 * math.noise(along / 2.9, hand * 15.7 + 0.5, 3.5) - 0.16), 0, 1)
 end
 local DROWNS: { [string]: boolean } = {}
-for _, name in { "GrassLong1", "GrassLong2", "GrassLong3", "GrassStraw1", "GrassStraw2", "GrassFine1", "GrassFine2", "GrassLaid", "GrassTall1", "GrassTall2" } do
+for _, name in { "GrassLong1", "GrassLong2", "GrassLong3", "GrassStraw1", "GrassStraw2", "GrassFine1", "GrassFine2", "GrassFine3", "GrassLaid", "GrassTall1", "GrassTall2" } do
 	DROWNS[name] = true
 end
 
@@ -344,6 +344,23 @@ local function Lodged(place: number, hand: number, past: number): number?
 	return 9 * math.noise(place / 11, hand * 5.9 + 40.5, past / 6) + 0.9 * (Roll() - 0.5)
 end
 
+-- The short grass for a place: dark where it stays wet, straw where it died, each a stride or two wide.
+local function Short(place: number, hand: number, past: number): string
+	local wet = math.noise(place / 2.3, hand * 51.3 + 0.5, past / 1.1) + 0.5 * math.noise(place / 8.9, hand * 53.9 + 0.5, past / 3)
+	local dead = math.noise(place / 3.7, hand * 57.7 + 0.5, past / 1.3)
+	local pick = Roll()
+	if wet > 0.17 and pick < 0.8 then
+		return "GrassFine3"
+	end
+	return if pick < 0.4 + 1.2 * dead then "GrassFine2" else "GrassFine1"
+end
+
+-- How thick and how tall grass may be, 0 where it begins on the gravel to 1 a long step behind that. Without it the grass
+-- faces the road as a wall.
+local function Settled(place: number, hand: number, past: number): number
+	return math.clamp((past - Edge(place, hand)) / 1.1, 0, 1)
+end
+
 -- The grass for a place, from how dry it is there and how well it grows.
 local function Bunch(past: number, patch: number, dry: number, growth: number, near: number): string
 	local pick = Roll()
@@ -351,8 +368,8 @@ local function Bunch(past: number, patch: number, dry: number, growth: number, n
 		return "Rush"
 	elseif Roll() < dry then
 		return if pick < 0.5 then "GrassStraw1" else "GrassStraw2"
-	elseif growth < 0.42 * near then
-		return if pick < 0.5 then "GrassFine1" else "GrassFine2"
+	elseif growth < 0.95 * near then
+		return "Short"
 	end
 	return if pick < 0.34 then "GrassLong1" elseif pick < 0.67 then "GrassLong2" else "GrassLong3"
 end
@@ -375,31 +392,38 @@ local function Sward(hand: number, past: number, step: number)
 		end
 		if Taken(place, hand, own, -0.25) then
 			-- Short grass in front of a sign and round a stone: it hides the ground and nothing else.
-			Plant(if Roll() < 0.5 then "GrassFine1" else "GrassFine2", place, hand, own, 0.8 + 0.5 * Roll(), 0.8, 1, 0.5)
+			Plant(Short(place, hand, own), place, hand, own, 0.7 + 0.5 * Roll(), 0.8, 1, 0.5)
+			continue
+		end
+		local settled = Settled(place, hand, own)
+		if Roll() > 0.4 + 0.6 * settled then
 			continue
 		end
 		local patch = math.noise(place / 9, hand * 9.7 + 0.5, own / 5)
-		-- Mown and fed by the road's own water the grass at the edge stays green.
-		local dry = (0.02 + 0.34 * open + 0.2 * bracken + 0.7 * patch) * math.clamp(0.25 + own * 0.25, 0.3, 1)
+		-- Salt and spray kill as much of it at the edge as drought does further in.
+		local dry = (0.16 + 0.34 * open + 0.2 * bracken + 0.7 * patch) * math.clamp(0.7 + own * 0.1, 0.7, 1)
 		-- The nearer the road, the more the growth of the place tells.
 		local near = math.clamp(1.4 - own * 0.3, 0, 1)
 		local growth = Growth(place, hand, own)
-		dry *= 1 - near * (1 - growth) * 0.6
+		dry *= 1 - near * (1 - growth) * 0.25
 		local kind = Bunch(own, patch, dry, growth, near)
 		local heading = if growth > 0.3 then Lodged(place, hand, own) else nil
 		if heading then
 			kind = "GrassLaid"
 		end
 		local tall = math.clamp(0.62 + own * 0.13, 0.62, 1) * (0.5 + 0.5 * step / SWARD) * (0.85 + 0.3 * Roll() + 0.35 * patch)
-		tall *= 1 + near * (1.1 * growth - 0.55)
+		tall *= 1 + near * (0.8 * growth - 0.5)
 		-- Humps and hollows a few steps long, or the verge is one height as if mown.
 		local hump = 0.75 * math.noise(place / 2.9, hand * 3.7 + 80.5, own / 1.9) + 0.75 * math.noise(place / 7.1, hand * 17.9 + 0.5, own / 5)
 		tall *= math.clamp(0.95 + hump, 0.55, 1.5)
-		if kind == "GrassFine1" or kind == "GrassFine2" then
+		if kind == "Short" then
 			-- They stand as far apart as the large ones do.
-			tall = 1.45 + 0.6 * Roll()
+			kind = Short(place, hand, own)
+			tall = 0.9 + 0.75 * Roll() ^ 1.4
 		end
-		Plant(kind, place, hand, own, tall, 0.7, 1 - 0.3 * dark, 0.5 + patch - 0.5 * near * (1 - growth), nil, heading)
+		-- Bunch beside bunch is darker or lighter, or the edge is one ribbon.
+		local tone = (1 - 0.3 * dark) * math.clamp(0.9 + 0.55 * math.noise(place / 1.3, hand * 61.1 + 0.5, own / 0.9), 0.62, 1)
+		Plant(kind, place, hand, own, tall * (0.45 + 0.55 * settled), 0.7, tone, 0.5 + patch - 0.1 * near * (1 - growth), nil, heading)
 	end
 end
 
@@ -434,8 +458,15 @@ local function Fringe(hand: number, past: number, step: number, chance: number)
 		local own = past + (Roll() - 0.5) * 0.4
 		local patch = math.noise(place / 4.5, hand * 5.3 + 0.5, own / 2)
 		-- Thin for some metres and thick for some, or it is a strip of lawn beside the road.
-		if Roll() < chance * (0.62 + 1.2 * math.noise(place / 11.9, hand * 31.3 + 0.5, own / 5)) + patch * 0.9 and own > Edge(place, hand) then
-			Plant(if Roll() < 0.5 then "GrassFine1" else "GrassFine2", place, hand, own, 0.8 + 0.65 * Roll(), 0.8, 0.95, 0.25 + 0.5 * patch)
+		local settled = Settled(place, hand, own)
+		local much = (chance * (0.62 + 1.2 * math.noise(place / 11.9, hand * 31.3 + 0.5, own / 5)) + patch * 0.9) * (0.3 + 0.7 * settled)
+		-- Single tufts took root in the gravel before it.
+		if own < Edge(place, hand) then
+			much = if own > Edge(place, hand) - 0.8 then 0.1 + 0.25 * patch else 0
+		end
+		if Roll() < much then
+			local size = (0.65 + 0.7 * Roll()) * (0.5 + 0.5 * settled)
+			Plant(Short(place, hand, own), place, hand, own, size, 0.8, 0.78 + 0.22 * Roll(), 0.4 + 0.6 * patch)
 		end
 	end
 end
@@ -446,7 +477,7 @@ local function Overhang(hand: number, past: number, step: number)
 		local place = along + Roll() * step * 0.9
 		local own = past + (Roll() - 0.5) * 0.35
 		local growth = Growth(place, hand, own)
-		if Roll() < 2.8 * (growth - 0.33) and own > Edge(place, hand) and not Taken(place, hand, own, -0.1) then
+		if Roll() < 2 * (growth - 0.36) * (0.4 + 0.6 * Settled(place, hand, own)) and own > Edge(place, hand) and not Taken(place, hand, own, -0.1) then
 			Plant("GrassHang", place, hand, own, (0.7 + 0.5 * Roll()) * (0.7 + 0.6 * growth), 0.7, 0.95, 0.2 + 0.6 * Roll(), true)
 		end
 	end
@@ -840,8 +871,15 @@ local function Loose(hand: number, step: number)
 	end
 end
 
+-- Where in the dice each pass begins, by hand. With places of their own the grass can change and no bush or stone moves.
+local BUSH_DICE = { 1648, 12820 }
+local HERB_DICE = { 14259, 10768 }
+local FLOOR_DICE = { 1932, 7848 }
+local AFTER_DICE = 11767
+
 function Strew.Grow(): { [number]: { [string]: buffer } }
 	for hand = 1, 2 do
+		thrown = BUSH_DICE[hand]
 		-- Bushes first: all that grows at their feet is darker for them.
 		for _, away in { 3.1, 4.4, 5.8, 7.3 } do
 			Thicket(hand, away, 1.25)
@@ -859,6 +897,7 @@ function Strew.Grow(): { [number]: { [string]: buffer } }
 		for _, away in { -1.3, -0.95, -0.55, -0.1, 0.4 } do
 			Overhang(hand, away, 0.45)
 		end
+		thrown = HERB_DICE[hand]
 		for _, away in { 0.4, 1.1, 1.8, 2.7 } do
 			Outliers(hand, away, 0.7)
 		end
@@ -870,6 +909,7 @@ function Strew.Grow(): { [number]: { [string]: buffer } }
 			past += step * 0.93
 		end
 		past = 1.6
+		thrown = FLOOR_DICE[hand]
 		local step = 1.0
 		while past < 30 do
 			Herbs(hand, past, step)
@@ -888,6 +928,7 @@ function Strew.Grow(): { [number]: { [string]: buffer } }
 			Gravel(hand, away, 0.9)
 		end
 	end
+	thrown = AFTER_DICE
 	-- After all else, so that this moves nothing of it.
 	for hand = 1, 2 do
 		if BELT then

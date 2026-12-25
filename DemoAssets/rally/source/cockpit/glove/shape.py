@@ -95,6 +95,12 @@ ON_BACK = (
     (42, 14, 22, 0.22, 0.008, 2.2, 5.5),
     (55, -6, 34, -0.08, 0.007, 3.0, 6.5),
     (71, 8, 32, 0.14, 0.006, 3.0, 5.5),
+    # Sharp ones between them: the hide is thin and has been wet and dry a hundred times.
+    (23, -4, 15, 0.42, 0.012, 1.2, 2.6),
+    (36, 6, 17, -0.38, 0.010, 1.5, 2.8),
+    (48, -12, 14, 0.36, 0.014, 1.5, 2.6),
+    (62, 14, 17, -0.30, 0.010, 1.8, 3.0),
+    (64, -14, 15, 0.26, 0.012, 1.6, 2.8),
 )
 # On the gauntlet they slant round it: along is millimetres past the wrist, across is degrees from the back of the hand.
 ON_CUFF = (
@@ -104,8 +110,17 @@ ON_CUFF = (
     (26, 170, 60, -0.18, 0.0012, 3.0, 7.0),
     (50, -20, 52, -0.30, 0.0024, 2.4, 9.5),
     (54, 120, 50, 0.28, 0.0010, 2.2, 8.5),
-    (76, 35, 44, 0.34, 0.0026, 1.8, 11.0),
-    (72, -125, 50, 0.24, 0.0010, 2.0, 9.5),
+)
+# Beyond the cuff it is the suit's sleeve, pushed up the arm: deep rolls that wind round it and run into each other.
+ON_SLEEVE = (
+    (63, 5, 95, 0.09, 0.0006, 5.0, 6.0),
+    (66, 178, 85, -0.11, 0.0006, 4.4, 6.5),
+    (77, -48, 90, -0.15, 0.0008, 6.2, 7.0),
+    (80, 112, 80, 0.13, 0.0008, 5.4, 7.5),
+    (91, 42, 95, 0.20, 0.0009, 6.4, 7.5),
+    (95, -122, 85, 0.15, 0.0008, 5.2, 8.0),
+    (106, -18, 85, -0.22, 0.0010, 5.4, 8.0),
+    (109, 150, 80, -0.14, 0.0008, 4.6, 8.0),
 )
 
 
@@ -147,8 +162,11 @@ def folds(P):
     h = sum(fold(s, u, one) for one in ON_BACK) * outer
     turn = np.degrees(np.arctan2(-((P - WRIST) @ FRONT), (P - WRIST) @ ACROSS)) - 90
     cuff = soft(-22, 0, down_) * soft(126, 104, down_)
+    sleeve = soft(53, 60, down) * soft(127, 116, down)
     for one in ON_CUFF:
         h = h + fold(down, (turn - one[1] + 180) % 360 - 180 + one[1], one) * cuff
+    for one in ON_SLEEVE:
+        h = h + fold(down, (turn - one[1] + 180) % 360 - 180 + one[1], one) * sleeve
     h = (
         h * swell
         + cuff * (2.6 * wander(P + 0.7, 0.034) + 0.7 * wander(P + 0.9, 0.012))
@@ -208,6 +226,8 @@ def field(P):
     x, z = (P - WRIST) @ ACROSS, (P - WRIST) @ FRONT
     s = np.clip((down + 0.012) / 0.150, 0, 1)
     r = 0.0350 + 0.0200 * s**1.1 - 0.0130 * np.clip((0.004 - down) / 0.034, 0, 1) ** 1.6
+    # The sleeve lies over the end of the cuff and hangs fuller than it.
+    r = r + 0.0045 * soft(0.0515, 0.0600, down) - 0.0050 * soft(0.090, 0.125, down)
     e = np.sqrt((x / 1.14) ** 2 + (z / 0.94) ** 2) - r
     e = np.maximum(e, -down - 0.030)
     d = melt(hand, e, 0.018) - folds(P)

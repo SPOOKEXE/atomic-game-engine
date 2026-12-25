@@ -50,6 +50,7 @@ export type Sward = {
 	Burnt: number?, -- how far dead blades may go to ochre
 	Plume: number?, -- size of a seed head, 1 without it
 	Stalk: Vector3?, -- colour of a seed stalk at its foot
+	Mixed: boolean?, -- long and short, upright and lying blades in one bunch, as where salt and wheels have been at it
 }
 
 -- Grass is bunches that rain has laid over, most of them the same way.
@@ -62,22 +63,23 @@ local function Grass(seed: number, look: Sward): Pen.Plant
 		local angle = TURN * (tuft + random:NextNumber()) / look.Tufts
 		local middle = Around(angle, look.Radius * (if tuft == 1 then 0.1 else Between(random, 0.45, 1)), 0)
 		local tall = Between(random, look.Low, look.High)
-		local tone = Between(random, 0.85, 1.15)
+		local tone = if look.Mixed then Between(random, 0.68, 1.2) else Between(random, 0.85, 1.15)
 		for _ = 1, look.Blades do
 			local own = random:NextNumber() * TURN
 			local root = middle + Around(own, 0.09 * math.sqrt(random:NextNumber()) * (1 + look.Radius), 0)
-			local height = tall * Between(random, 0.55, 1.05)
-			local lay = laid + Between(random, -1.1, 1.1)
-			local bow = look.Bow * Between(random, 0.5, 1.4)
+			local height = tall * (if look.Mixed then 0.25 + 1.05 * random:NextNumber() ^ 1.6 else Between(random, 0.55, 1.05))
+			local lay = laid + Between(random, -1.1, 1.1) * (if look.Mixed then 2 else 1)
+			local bow = look.Bow * (if look.Mixed then Between(random, 0.15, 1.7) else Between(random, 0.5, 1.4))
 			local reach = Around(own, height * Between(random, 0.12, 0.5), 0) + Around(lay, height * bow * 0.6, 0)
 			local tip = root + reach + Vector3.new(0, height * math.max(1 - bow * 0.8, 0.12), 0)
-			local knee = root + reach * 0.28 + Vector3.new(0, height * (0.75 + 0.35 * bow), 0)
+			-- Beaten grass leans from its root on; other grass rises and hangs over at the top.
+			local knee = root + reach * (if look.Mixed then 0.5 else 0.28) + Vector3.new(0, height * (if look.Mixed then 0.62 else 0.75 + 0.35 * bow), 0)
 			local dry = random:NextNumber()
 			local dead = dry < look.Straw
 			local high = if dead
 				then look.Dry:Lerp(OCHRE, random:NextNumber() * (look.Burnt or 0.7))
 				else look.Green:Lerp(look.Dry, (dry - look.Straw) ^ 2 * 0.55)
-			local low = if dead then look.Dry * 0.42 else look.Green * 0.46
+			local low = (if dead then look.Dry * 0.42 else look.Green * 0.46) * (if look.Mixed then 1.45 else 1)
 			table.insert(plant.Blades, {
 				Root = root,
 				Knee = knee,
@@ -85,7 +87,8 @@ local function Grass(seed: number, look: Sward): Pen.Plant
 				Wide = look.Wide * Between(random, 0.7, 1.25),
 				Low = low * tone,
 				High = high * tone,
-				OpenLow = 0.12,
+				-- Thin grass lets the day in to its foot.
+				OpenLow = if look.Mixed then 0.4 else 0.12,
 				OpenHigh = 1,
 				Sway = height * 0.11,
 			})
@@ -743,15 +746,22 @@ end
 -- The leaves here are the grains of seed heads. They hardly grow with distance, or they float over the grass as flakes.
 local GRASS_LEVELS: { Pen.Level } = {
 	{ Blades = 0.62, BladeWide = 1.6, Segments = 4, Leaves = 1, LeafWide = 1, Pinnae = 1, PinnaWide = 1, Teeth = 4, Stems = 1, Sides = 4, Rings = 7 },
-	{ Blades = 0.28, BladeWide = 2.7, Segments = 2, Leaves = 0.36, LeafWide = 1.2, Pinnae = 1, PinnaWide = 1, Teeth = 1, Stems = 1, Sides = 3, Rings = 5 },
+	{ Blades = 0.38, BladeWide = 2, Segments = 2, Leaves = 0.36, LeafWide = 1.2, Pinnae = 1, PinnaWide = 1, Teeth = 1, Stems = 1, Sides = 3, Rings = 5 },
 	{ Blades = 0.08, BladeWide = 5.8, Segments = 2, Leaves = 0.09, LeafWide = 1.5, Pinnae = 0.5, PinnaWide = 1.5, Teeth = 0, Stems = 0, Sides = 3, Rings = 3 },
 }
 -- The lawn at the road's edge: its far blades are as wide as a pixel or two, so few of them do.
 local FINE_LEVELS: { Pen.Level } = {
 	GRASS_LEVELS[1],
 	-- Beside the car they are looked at from ten metres, and wider ones are straps.
-	{ Blades = 0.44, BladeWide = 1.75, Segments = 2, Leaves = 0, LeafWide = 1, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 5 },
-	{ Blades = 0.06, BladeWide = 7, Segments = 2, Leaves = 0, LeafWide = 1, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 3 },
+	-- With two pieces a bowed blade is a hook.
+	{ Blades = 0.42, BladeWide = 2.2, Segments = 3, Leaves = 0, LeafWide = 1, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 5 },
+	{ Blades = 0.14, BladeWide = 3.6, Segments = 2, Leaves = 0, LeafWide = 1, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 3 },
+}
+-- Grass that hangs over to the road is all bow, so it has a piece more in each blade.
+local HANG_LEVELS: { Pen.Level } = {
+	GRASS_LEVELS[1],
+	{ Blades = 0.46, BladeWide = 2, Segments = 3, Leaves = 0, LeafWide = 1, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 5 },
+	{ Blades = 0.16, BladeWide = 3.8, Segments = 2, Leaves = 0, LeafWide = 1, Pinnae = 0, PinnaWide = 1, Teeth = 0, Stems = 0, Sides = 3, Rings = 3 },
 }
 -- Tall grass is known by its stalks and heads, which stand alone against the road and the haze, so more of them stay.
 local TALL_LEVELS: { Pen.Level } = {
@@ -906,9 +916,9 @@ for variant = 1, 3 do
 	Add(`GrassLong{variant}`, function()
 		return Grass(100 + variant, {
 			Tufts = 8, Blades = 34, Radius = 0.46, Low = 0.34, High = 0.78, Wide = 0.0105, Bow = 0.75, Straw = 0.12 + variant * 0.04,
-			Green = if variant == 2 then FRESH else GREEN, Dry = STRAW, Heads = if variant == 1 then 1 else 0,
+			Green = if variant == 2 then GREEN:Lerp(FRESH, 0.35) else GREEN, Dry = STRAW, Heads = if variant == 1 then 1 else 0,
 		})
-	end)
+	end, { Through = 0.24 })
 end
 for variant = 1, 2 do
 	Add(`GrassStraw{variant}`, function()
@@ -917,20 +927,35 @@ for variant = 1, 2 do
 			Green = GREEN, Dry = STRAW, Heads = 1,
 		})
 	end)
+end
+-- Short grass of the road's edge, at its true size. Living blades with dead ones between them; last year's straw, beaten
+-- flat; and dark sodden clumps.
+local EDGE_GRASS: { Sward } = {
+	{
+		Tufts = 9, Blades = 30, Radius = 0.42, Low = 0.12, High = 0.4, Wide = 0.0062, Bow = 1.15, Straw = 0.48,
+		Green = rgb(84, 87, 55), Dry = rgb(150, 132, 94), Heads = 0, Burnt = 0.8, Mixed = true,
+	},
+	{
+		Tufts = 8, Blades = 32, Radius = 0.44, Low = 0.16, High = 0.36, Wide = 0.0058, Bow = 1.3, Straw = 0.86,
+		Green = rgb(88, 85, 57), Dry = rgb(156, 137, 101), Heads = 0, Burnt = 0.9, Mixed = true,
+	},
+	{
+		Tufts = 5, Blades = 48, Radius = 0.34, Low = 0.14, High = 0.34, Wide = 0.007, Bow = 1.4, Straw = 0.34,
+		Green = rgb(72, 77, 48), Dry = rgb(112, 92, 64), Heads = 0, Burnt = 0.3, Mixed = true,
+	},
+}
+for variant, look in EDGE_GRASS do
 	Add(`GrassFine{variant}`, function()
-		return Grass(140 + variant, {
-			Tufts = 9, Blades = 26, Radius = 0.36, Low = 0.12, High = 0.28, Wide = 0.0085, Bow = 0.95, Straw = 0.24,
-			Green = FRESH, Dry = STRAW, Heads = 0,
-		})
-	end, { Levels = FINE_LEVELS, Starts = { 8, 24 }, Cull = 52, Stiff = true })
+		return Grass(140 + variant, look)
+	end, { Levels = FINE_LEVELS, Starts = { 8, 24 }, Cull = 52, Stiff = true, Through = 0.18, Rough = if variant == 3 then 0.4 else 0.55 })
 end
 -- Long pale blades laid over to their own X, which `Strew` turns to the asphalt.
 Add("GrassHang", function()
 	return Grass(180, {
-		Tufts = 2, Blades = 38, Radius = 0.17, Low = 0.5, High = 0.78, Wide = 0.0085, Bow = 1.05, Straw = 0.4,
-		Green = rgb(110, 128, 72), Dry = rgb(194, 178, 130), Heads = 0, Laid = 0, Burnt = 0.4,
+		Tufts = 3, Blades = 26, Radius = 0.26, Low = 0.3, High = 0.72, Wide = 0.0074, Bow = 1.1, Straw = 0.52,
+		Green = rgb(88, 92, 58), Dry = rgb(160, 141, 102), Heads = 0, Laid = 0, Burnt = 0.75, Mixed = true,
 	})
-end, { Starts = { 11, 34 }, Stiff = true })
+end, { Levels = HANG_LEVELS, Starts = { 11, 34 }, Stiff = true, Through = 0.2 })
 -- Pale grass that wind and rain have laid flat, all of it to its own X.
 Add("GrassLaid", function()
 	return Grass(170, {
