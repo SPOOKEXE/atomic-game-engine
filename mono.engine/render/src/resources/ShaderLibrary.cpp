@@ -24,9 +24,11 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 namespace engine::render {
@@ -185,9 +187,72 @@ namespace engine::render {
 			ShaderAssembly Assembled;
 			assets::ContentHash CodeHash;
 			CompiledAssembly Output;
+			// Whether `Output` is there already.
+			bool Compiled = false;
 		};
 		std::vector<PendingCompile> Pending;
 		std::vector<CompileTask> Tasks;
+
+		// New text of a shader that draws, on its way through a background task. The task
+		// holds on to it and reads nothing of a world, so it may be forgotten at any time.
+		struct EditCompile {
+			PendingCompile Work;
+			std::vector<CompileTask> Tasks;
+			std::optional<parallel::Arrival<>> Done;
+		};
+		std::unordered_map<uint64_t, std::shared_ptr<EditCompile>> Edits;
+
+		// The compiles `pending` needs, less those the graph's bake holds. The key is the
+		// text that would be compiled, so an edit since the bake, or an engine whose own GLSL
+		// moved, finds nothing and compiles. `tasks` point into `pending`.
+		void Plan(PendingCompile &pending, core::Name owner, std::vector<CompileTask> &tasks) const {
+			const size_t first = tasks.size();
+			PlanCompiles(pending.Assembled, pending.Name.Text(), pending.Output, tasks);
+			const BakedPrograms *baked = BakedOf(pending.Text.Baked, owner);
+			if (baked == nullptr) return;
+			size_t left = first;
+			for (size_t index = first; index < tasks.size(); ++index) {
+				const CompileTask task = tasks[index];
+				const auto held = baked->find(ProgramKey(task.Stage, task.Source));
+				if (held == baked->end() || held->second.Stage != task.Stage) {
+					tasks[left++] = task;
+					continue;
+				}
+				task.Out->SpirV = held->second.SpirV;
+				task.Out->Capabilities = InspectShaderCapabilities(held->second.SpirV);
+			}
+			core::Metrics::Count("shader.baked.hits", tasks.size() - left);
+			core::Metrics::Count("shader.baked.misses", left - first);
+			tasks.resize(left);
+		}
+
+		// Has `pending` compiled by a background task, one text of a shader at a time.
+		//
+		// @return Whether to go on with `pending` now. Until then the caller asks again.
+		bool GoesOn(PendingCompile &pending, core::Name owner) {
+			const uint64_t key = ModuleKey(pending.Name, owner);
+			std::shared_ptr<EditCompile> &edit = Edits[key];
+			if (edit != nullptr) {
+				if (!edit->Done->Ready()) return false;
+				const std::shared_ptr<EditCompile> done = std::move(edit);
+				Edits.erase(key);
+				// Rethrows what stopped the task.
+				(void)done->Done->Value();
+				// A text that moved on meanwhile is waited for this once. Whoever drags a value
+				// makes one every frame, and would see none of them until they stop.
+				pending.Compiled = done->Work.CodeHash == pending.CodeHash;
+				if (pending.Compiled) pending.Output = std::move(done->Work.Output);
+				return true;
+			}
+			edit = std::make_shared<EditCompile>();
+			edit->Work = pending;
+			Plan(edit->Work, owner, edit->Tasks);
+			edit->Done = Behind.Start("render.shader-edit", [this, edit] {
+				for (const CompileTask &task : edit->Tasks)
+					*task.Out = Compiler.Compile(task.Source, task.Stage, task.Name);
+			});
+			return false;
+		}
 
 		std::unordered_map<uint64_t, ShaderModule> LensModules;
 		std::vector<core::Name> LensChanged;
@@ -199,6 +264,10 @@ namespace engine::render {
 		// frame that compiles a script does not.
 		parallel::TaskScope Warmup{
 			"render.shader-warmup", parallel::TaskLane::Background, core::ProfileCategory::Assets
+		};
+		// Below what its tasks read, so that they have ended before that goes.
+		parallel::TaskScope Behind{
+			"render.shader-edits", parallel::TaskLane::Background, core::ProfileCategory::Assets
 		};
 
 		Impl() {
@@ -290,9 +359,11 @@ namespace engine::render {
 		return std::nullopt;
 	}
 
-	size_t ShaderLibrary::Refresh(ecs::Store &store, core::Name owner) {
+	size_t ShaderLibrary::Refresh(ecs::Store &store, core::Name owner, ShaderEdits edits) {
 		State->Changed.clear();
 		State->Pending.clear();
+		// Without workers this is where an edit is compiled.
+		if (!State->Edits.empty()) State->Behind.Poll();
 		scene::DemandedShaders(store, State->Demanded);
 
 		// **Merged in rather than resolved by a second pass**, because every
@@ -327,6 +398,7 @@ namespace engine::render {
 				continue;
 			}
 			State->Changed.push_back(name);
+			State->Edits.erase(entry->first);
 			entry = State->Modules.erase(entry);
 		}
 
@@ -381,7 +453,14 @@ namespace engine::render {
 					continue;
 				}
 
-				State->Pending.push_back({name, text, std::move(assembled), codeHash, {}});
+				Impl::PendingCompile pending{name, text, std::move(assembled), codeHash, {}};
+				const bool draws =
+					held && found->second.Error.empty() && found->second.StoreIdentity == text.StoreIdentity;
+				if (edits == ShaderEdits::Finish || !draws)
+					State->Edits.erase(ModuleKey(name, owner));
+				else if (!State->GoesOn(pending, owner))
+					continue;
+				State->Pending.push_back(std::move(pending));
 				continue;
 			}
 
@@ -435,31 +514,9 @@ namespace engine::render {
 		// **Every compile the walk found runs side by side.** Each is a glslang
 		// parse plus optimisation of tens of kilobytes, so a world arriving
 		// with several surfaces waits for the slowest compile, not their sum.
-		//
-		// A program the graph's bake holds is taken from it. The key is the text
-		// that would be compiled, so an edit since the bake, or an engine whose
-		// own GLSL moved, finds nothing and compiles.
 		State->Tasks.clear();
-		for (auto &pending : State->Pending) {
-			const size_t first = State->Tasks.size();
-			PlanCompiles(pending.Assembled, pending.Name.Text(), pending.Output, State->Tasks);
-			const BakedPrograms *baked = State->BakedOf(pending.Text.Baked, owner);
-			if (baked == nullptr) continue;
-			size_t left = first;
-			for (size_t index = first; index < State->Tasks.size(); ++index) {
-				const CompileTask task = State->Tasks[index];
-				const auto held = baked->find(ProgramKey(task.Stage, task.Source));
-				if (held == baked->end() || held->second.Stage != task.Stage) {
-					State->Tasks[left++] = task;
-					continue;
-				}
-				task.Out->SpirV = held->second.SpirV;
-				task.Out->Capabilities = InspectShaderCapabilities(held->second.SpirV);
-			}
-			core::Metrics::Count("shader.baked.hits", State->Tasks.size() - left);
-			core::Metrics::Count("shader.baked.misses", left - first);
-			State->Tasks.resize(left);
-		}
+		for (auto &pending : State->Pending)
+			if (!pending.Compiled) State->Plan(pending, owner, State->Tasks);
 		parallel::Jobs::For(
 			State->Tasks.size(),
 			1,
@@ -655,6 +712,9 @@ namespace engine::render {
 			return changed.size();
 		};
 		const size_t materials = drop(State->Modules, State->Changed);
+		std::erase_if(State->Edits, [owner](const auto &entry) {
+			return static_cast<uint32_t>(entry.first >> 32) == owner.Id();
+		});
 		std::erase_if(State->Cooked, [owner](const auto &entry) {
 			return static_cast<uint32_t>(entry.first >> 32) == owner.Id();
 		});

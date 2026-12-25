@@ -181,6 +181,15 @@ namespace engine::render {
 	// The built-in lens shaders are listed by `scene::BuiltInLensShaderNames`,
 	// beside `ShaderLens`, so scripts can read the list without the renderer.
 
+	// What `ShaderLibrary::Refresh` does about new text of a shader that already draws.
+	enum class ShaderEdits : uint8_t {
+		// It is compiled when the call returns. For tests, captures and whoever draws one picture.
+		Finish,
+		// A background task compiles it and a later call takes it. Until then the shader stays as it
+		// was, so whoever draws goes on calling. A shader that draws nothing yet is waited for all the same.
+		Behind,
+	};
+
 	// Every shader a world's materials name, resolved and kept.
 	//
 	// One compiler serves all owners. Each owner retains its own named modules;
@@ -235,10 +244,11 @@ namespace engine::render {
 		//
 		// @param store The world.
 		// @param owner Residency namespace. Use a distinct name for each live world.
+		// @param edits Whether new text of a shader that draws may be compiled behind.
 		// @return How many modules changed - compiled, loaded, or dropped.
 		//         Zero is the steady state, and is what a caller checks before
 		//         handing anything to a device.
-		size_t Refresh(ecs::Store &store, core::Name owner = {});
+		size_t Refresh(ecs::Store &store, core::Name owner = {}, ShaderEdits edits = ShaderEdits::Finish);
 
 		// Resolves every lens program named by an enabled `ShaderLens`. Lens
 		// modules live in a separate cache because their fragment interface has

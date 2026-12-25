@@ -26,16 +26,19 @@
 namespace engine::render {
 	class ShaderLibrary;
 	class InterfacePass;
+	enum class ShaderEdits : uint8_t;
 
 	// Prepares one world's demanded programs on the render owner thread.
 	// The library may be shared by every view using this renderer. Returns damage.
+	// `edits` says whether new text of a shader that draws is waited for, as it is by default.
 	bool PrepareWorldShaders(
 		ecs::Store &store,
 		core::Name owner,
 		ShaderLibrary &library,
 		Renderer &renderer,
 		InterfacePass *interface = nullptr,
-		bool postProcessing = true
+		bool postProcessing = true,
+		ShaderEdits edits = {}
 	);
 
 	// Routes world-space UI to the displayed world and screen UI to the player.

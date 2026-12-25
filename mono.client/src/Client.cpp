@@ -5495,9 +5495,18 @@ namespace client {
 		std::vector<engine::scene::DrawInstance> deformedDrawn;
 		Universe_->Enter(presentationWorld, [&](engine::ecs::Store &store) {
 			const auto owner = Universe_->NameOf(presentationWorld);
+			// A picture somebody asked for shows the shaders as they are written.
+			const bool capturing = Settings.Headless || Settings.DataFactory || !Settings.Capture.empty() ||
+								   ObservationEnabled(*this, Settings.CaptureSequence);
 			VisualResourcesChanged =
 				engine::render::PrepareWorldShaders(
-					store, owner, Shaders, Renderer, &Interface, Settings.EnablePostProcessing
+					store,
+					owner,
+					Shaders,
+					Renderer,
+					&Interface,
+					Settings.EnablePostProcessing,
+					capturing ? engine::render::ShaderEdits::Finish : engine::render::ShaderEdits::Behind
 				) ||
 				VisualResourcesChanged;
 			LastPostProcessShader = Renderer.PostProcessShaderName(owner);

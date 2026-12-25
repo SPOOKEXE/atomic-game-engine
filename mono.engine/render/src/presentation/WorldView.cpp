@@ -166,10 +166,11 @@ namespace engine::render {
 		ShaderLibrary &library,
 		Renderer &renderer,
 		InterfacePass *interface,
-		bool postProcessing
+		bool postProcessing,
+		ShaderEdits edits
 	) {
 		ENGINE_PROFILE_CAT("world shaders prepare", core::ProfileCategory::Render);
-		library.Refresh(store, owner);
+		library.Refresh(store, owner, edits);
 		library.RefreshLenses(store, owner);
 		for (const auto name : library.Changed()) {
 			const auto *module = library.Find(name, owner);

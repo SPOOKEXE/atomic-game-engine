@@ -145,6 +145,10 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   gives a non-empty error.
 - `ShaderLibrary` is the one path from a name to a module: a `ShaderScript` in the
   world, an installed cooked material, a built-in, then a diagnostic.
+- New text of a shader that draws is compiled by a background task where the caller of `Refresh` allows it, as the
+  client and Studio do. It is taken only while the world still holds that very text, and else the text of now is
+  waited for. A shader that draws nothing yet is always waited for, and so is every one where a picture is asked for
+  (headless, captures, the data factory).
 - `ShaderPlan` says which stages a surface needs, for `ShaderLibrary` and `BakeShaders` alike. A baked program is
   filed by the hash of its stage and whole GLSL, so a stale bake is never drawn: it is compiled again.
 - A new selectable built-in `.frag` is two changes: the file in `resources/` and

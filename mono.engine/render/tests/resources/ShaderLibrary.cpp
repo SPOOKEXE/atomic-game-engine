@@ -21,6 +21,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/resources/ShaderBake.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
@@ -39,10 +40,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.shaderlibrary")
@@ -56,6 +59,7 @@ using engine::ecs::Entity;
 using engine::ecs::NULL_ENTITY;
 using engine::ecs::Store;
 using engine::render::BuiltInShaderNames;
+using engine::render::ShaderEdits;
 using engine::render::ShaderLibrary;
 using engine::render::ShaderModule;
 using engine::scene::LensShaderClass;
@@ -415,6 +419,119 @@ TEST_CASE("a script compiles once per edit, whichever store holds it", "[render]
 	// An edit is still an edit, whichever store holds it.
 	REQUIRE(SetShaderSource(replica, copy, std::string(VALID) + "\n// edited\n"));
 	CHECK(library.Refresh(replica) == 1);
+}
+// Who edits a shader in the running engine does not stand still for its compile, and never sees a
+// text that is gone. Without workers a task runs where the next `Refresh` polls, so every step is sure.
+TEST_CASE("a shader that draws stays as it is while its new text compiles", "[render][shaders][reload]") {
+	const auto coloured = [](int green) {
+		return "#version 450\nlayout(location=0) out vec4 colour;\nvoid main(){ colour=vec4(0," +
+			   std::to_string(green) + ",0,1); }\n";
+	};
+	// What each text gives where it is waited for.
+	const auto waited = [&](const std::string &text) {
+		Store store = Fresh("library.waited");
+		Author(store, "Toon", text.c_str());
+		Select(store, "Toon");
+		ShaderLibrary library;
+		REQUIRE(library.Refresh(store) == 1);
+		return library.Find(Name("Toon"))->SpirV;
+	};
+	const auto second = waited(coloured(2)), third = waited(coloured(3)), fourth = waited(coloured(4));
+
+	Store store = Fresh("library.behind");
+	const Name owner("library.behind");
+	const Entity toon = Author(store, "Toon", coloured(1).c_str());
+	Select(store, "Toon");
+	ShaderLibrary library;
+	const auto refresh = [&] { return library.Refresh(store, owner, ShaderEdits::Behind); };
+	const auto shown = [&] { return library.Find(Name("Toon"), owner); };
+	// Nothing draws yet, so this one is waited for.
+	REQUIRE(refresh() == 1);
+	const auto first = shown()->SpirV;
+	REQUIRE_FALSE(first.empty());
+	CHECK(refresh() == 0);
+
+	// The call that finds the edit does not compile it, and the next one takes it.
+	REQUIRE(SetShaderSource(store, toon, coloured(2)));
+	CHECK(refresh() == 0);
+	CHECK(shown()->SpirV == first);
+	CHECK(refresh() == 1);
+	CHECK(shown()->SpirV == second);
+	CHECK(shown()->Revision == shown()->AttemptRevision);
+	CHECK(refresh() == 0);
+
+	// The text moved while it was compiled: the older one is never shown, and who drags a value
+	// sees it move.
+	for (int step = 0; step < 3; ++step) {
+		const auto before = shown()->SpirV;
+		REQUIRE(SetShaderSource(store, toon, coloured(1)));
+		CHECK(refresh() == 0);
+		CHECK(shown()->SpirV == before);
+		REQUIRE(SetShaderSource(store, toon, coloured(step % 2 == 0 ? 3 : 4)));
+		CHECK(refresh() == 1);
+		CHECK(shown()->SpirV == (step % 2 == 0 ? third : fourth));
+	}
+
+	// An edit that does not compile is told, once, and the last good one draws on.
+	REQUIRE(SetShaderSource(store, toon, "#version 450\nnot a shader\n"));
+	CHECK(refresh() == 0);
+	CHECK(refresh() == 0);
+	CHECK(shown()->SpirV == third);
+	CHECK(shown()->Error.empty());
+	CHECK_FALSE(shown()->AttemptError.empty());
+	CHECK_FALSE(engine::scene::ShaderErrorOf(store, toon).empty());
+
+	// A new shader beside it is waited for. A caller that waits takes an edit at once, on its way or not.
+	Author(store, "Fresh", coloured(2).c_str());
+	Select(store, "Fresh");
+	CHECK(refresh() == 1);
+	REQUIRE(library.Find(Name("Fresh"), owner) != nullptr);
+	CHECK(library.Find(Name("Fresh"), owner)->SpirV == second);
+	REQUIRE(SetShaderSource(store, toon, coloured(4)));
+	CHECK(refresh() == 0);
+	CHECK(library.Refresh(store, owner) == 1);
+	CHECK(shown()->SpirV == fourth);
+	CHECK(shown()->AttemptError.empty());
+	CHECK(engine::scene::ShaderErrorOf(store, toon).empty());
+
+	// A name nobody asks for any more takes its compile along, and so does an owner that is dropped.
+	REQUIRE(SetShaderSource(store, toon, coloured(2)));
+	CHECK(refresh() == 0);
+	store.Destroy(toon);
+	(void)refresh();
+	CHECK(shown()->SpirV.empty());
+	const Entity again = Author(store, "Toon", coloured(1).c_str());
+	CHECK(refresh() == 1);
+	CHECK(shown()->SpirV == first);
+	REQUIRE(SetShaderSource(store, again, coloured(3)));
+	CHECK(refresh() == 0);
+	CHECK(library.DropOwner(owner) == 2);
+	CHECK(refresh() == 2);
+	CHECK(shown()->SpirV == third);
+
+	// With workers the drawing goes on meanwhile, and what is seen is the old one and then the last.
+	engine::parallel::Jobs::Start(4);
+	for (int round = 0; round < 6; ++round) {
+		const auto before = shown()->SpirV;
+		const bool odd = round % 2 == 1;
+		REQUIRE(SetShaderSource(store, again, coloured(1)));
+		(void)refresh();
+		REQUIRE(SetShaderSource(store, again, coloured(odd ? 2 : 4)));
+		const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		while (refresh() == 0 && std::chrono::steady_clock::now() < until) {
+			if (shown()->SpirV != before) break;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		CHECK(shown()->SpirV == (odd ? second : fourth));
+	}
+	// Left on its way: the library waits for it as it goes.
+	{
+		ShaderLibrary leaving;
+		REQUIRE(leaving.Refresh(store) == 2);
+		REQUIRE(SetShaderSource(store, again, coloured(3)));
+		CHECK(leaving.Refresh(store, {}, ShaderEdits::Behind) == 0);
+	}
+	engine::parallel::Jobs::Stop();
 }
 TEST_CASE("a broken script keeps its diagnostic and does not stop the rest", "[render][shaders]") {
 	Store store = Fresh("library.broken");
