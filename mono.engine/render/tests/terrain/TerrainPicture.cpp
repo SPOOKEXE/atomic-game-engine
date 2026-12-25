@@ -721,7 +721,10 @@ TEST_CASE("a river on dull ground shines as water does", "[render][terrain][gpu]
 	world.Seen.Camera.NearPlane = 10.0f;
 	world.Seen.Camera.FarPlane = 20'000.0f;
 	world.Seen.Camera.FieldOfViewRadians = 0.03f;
-	const auto shining = [](const std::vector<uint8_t> &plane) { return std::ranges::count(plane, 128); };
+	// A half falls between two steps of eight bits, and each driver takes its own.
+	const auto shining = [](const std::vector<uint8_t> &plane) {
+		return std::ranges::count_if(plane, [](uint8_t is) { return is == 127 || is == 128; });
+	};
 	const auto shiningDry = shining(Reflections(world));
 	const ecs::Entity body =
 		world.Store.CreateInstance(ecs::Classes::Find(core::Name("WaterBody")), "Rivers");
