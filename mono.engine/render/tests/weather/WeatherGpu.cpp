@@ -1400,6 +1400,68 @@ static void CheckStatefulSharesPhysicalOwner(test::FixtureDevice &fixture) {
 	CHECK_FALSE(fixture.Render.HasPendingWeatherWork(views[0].World));
 }
 
+// A client that joins 128 ticks after the checkpoint shows that at once and catches up over frames, while
+// its clock runs on. No frame gives the device more than one full submission of it.
+static void CheckLateClientCatchesUp(test::FixtureDevice &fixture) {
+	scene::WeatherCompute controls;
+	controls.Mode = scene::WeatherMode::Stateful;
+	controls.CellSizeMetres = 64;
+	controls.BaseHeightMetres = 0;
+	controls.ThicknessMetres = 256;
+	controls.ExtentMetres = {256, 256, 256};
+	controls.WindMetresPerSecond = {4, 0, 0};
+	controls.ShadowsEnabled = false;
+	const auto definition = weather::MakeSimulationDefinition(controls, "weather");
+	REQUIRE(definition);
+	const auto simulation = weather::CreateSimulation(*definition, {}, {});
+	REQUIRE(simulation);
+	const auto checkpoint = weather::EncodeCheckpoint(*simulation);
+	REQUIRE(checkpoint);
+	SceneTarget target{16, 16};
+	View view;
+	view.World = 975;
+	view.WorldName = core::Name("weather.late.client.world");
+	view.Target = &target;
+	view.OverrideLighting = true;
+	auto &environment = view.Lighting.EnvironmentState;
+	environment.HasClouds = environment.HasWeatherCompute = environment.HasWeatherClock = true;
+	environment.Weather = controls;
+	environment.Clock.Epoch = definition->WorldEpoch;
+	environment.Clock.Tick = 128;
+	view.CameraFrame.Position = {0, 128, 0};
+	view.WeatherCheckpoint = *checkpoint;
+	view.WeatherSimulationLayer = core::Name("weather");
+	view.WeatherCheckpointVersion = 1;
+	view.WeatherCheckpointEpoch = definition->WorldEpoch;
+	view.WeatherCheckpointRevision = definition->Revision;
+	RenderCounterReader work(fixture.Render);
+	OverlayImage overlay;
+	const uint64_t most = SIMULATION_SUBMISSION_WORK / (SIMULATION_DISPATCH_WORK + 64);
+	uint64_t dispatches = 0, largest = 0, frames = 0;
+	const uint64_t published = work[RenderCounter::WeatherStatefulPublished];
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	do {
+		const uint64_t before = work[RenderCounter::WeatherStatefulDispatches];
+		REQUIRE(fixture.Render.Render({&view, 1}, overlay, nullptr, false).Submitted);
+		const uint64_t added = work[RenderCounter::WeatherStatefulDispatches] - before;
+		dispatches += added;
+		largest = std::max(largest, added);
+		// A clock tick every third frame, as 20 of them do in a second of 60.
+		if (++frames % 3 == 0) ++environment.Clock.Tick;
+		SDL_Delay(1);
+	} while (fixture.Render.HasPendingWeatherWork(view.World) && std::chrono::steady_clock::now() < deadline);
+	REQUIRE_FALSE(fixture.Render.HasPendingWeatherWork(view.World));
+	CHECK(environment.Clock.Tick > 128);
+	CHECK(largest <= most);
+	CHECK(largest * 2 > most);
+	// Every tick since the checkpoint, at 128 iterations and four more dispatches.
+	CHECK(dispatches >= uint64_t(128) * 132);
+	// The checkpoint, the 128 ticks, and what the clock went on meanwhile.
+	CHECK(work[RenderCounter::WeatherStatefulPublished] - published >= 3);
+	view.Lighting.EnvironmentState.Weather.Enabled = false;
+	REQUIRE(fixture.Render.Render({&view, 1}, overlay, nullptr, false).Submitted);
+}
+
 // Weather GPU compact density decode agrees for every legal sum child and unsafe marker.
 static void CheckCompactDensityDecode(test::FixtureDevice &fixture) {
 	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
@@ -1733,4 +1795,10 @@ TEST_CASE(
 	CheckCompactDensityDecode(fixture);
 	CheckDensityShortcut(fixture);
 	CheckVortexMatchesGameplay(fixture);
+}
+
+TEST_CASE("a client late for its weather catches up in short submissions", "[render][gpu][weather][.]") {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	CheckLateClientCatchesUp(fixture);
 }

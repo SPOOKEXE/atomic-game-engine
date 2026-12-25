@@ -1604,7 +1604,14 @@ namespace engine::render {
 		if (inputs->Stateful) {
 			const auto &source = *Input.Source;
 			const bool hadFence = found->PhysicalOwner->Physical.Fence != nullptr;
-			const bool accepted = PollWeatherSimulationGpu(State->Device, found->PhysicalOwner->Physical);
+			const uint64_t submissions = found->PhysicalOwner->Physical.Submissions;
+			const bool accepted = PollWeatherSimulationGpu(
+				State->Device, State->WeatherEvolutionCompute, found->PhysicalOwner->Physical
+			);
+			if (found->PhysicalOwner->Physical.Submissions != submissions) {
+				Result.ComputeDispatches += found->PhysicalOwner->Physical.LastSubmittedDispatches;
+				++Result.AsyncComputeCommandBuffers;
+			}
 			if (accepted) {
 				found->PhysicalOwner->CheckpointSignature = found->PhysicalOwner->PendingCheckpointSignature;
 				found->PhysicalOwner->EncodingSignature = found->PhysicalOwner->PendingEncodingSignature;
@@ -1677,14 +1684,13 @@ namespace engine::render {
 											inputs->Compiled.Profile,
 											checkpoint,
 											128,
-											{},
 											&*definition,
 											true
 										);
 					found->PhysicalOwner->CatchupPending =
 						staged && targetTime &&
 						(found->PhysicalOwner->Physical.Fence
-							 ? found->PhysicalOwner->Physical.PendingTick
+							 ? found->PhysicalOwner->Physical.Run->TargetTick
 							 : found->PhysicalOwner->Physical.Tick) < targetTime->PhaseTick;
 					if (staged && found->PhysicalOwner->Physical.Fence) {
 						found->PhysicalOwner->PendingStageSignature = stageSignature;

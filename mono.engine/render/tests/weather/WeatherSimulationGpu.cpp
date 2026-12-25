@@ -9,6 +9,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -27,6 +28,8 @@ namespace {
 		SDL_GPUDevice *Device = nullptr;
 		SDL_GPUComputePipeline *Pipeline = nullptr;
 		WeatherSimulationGpu State;
+		// The most dispatches in one submission since the caller last cleared it.
+		uint32_t LargestSubmission = 0;
 
 		explicit SimulationDevice(test::FixtureDevice &fixture) {
 			Device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
@@ -58,9 +61,10 @@ namespace {
 
 		bool Finish() {
 			bool accepted = false;
-			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 			while (State.Fence && std::chrono::steady_clock::now() < deadline) {
-				accepted |= PollWeatherSimulationGpu(Device, State);
+				LargestSubmission = std::max(LargestSubmission, State.LastSubmittedDispatches);
+				accepted |= PollWeatherSimulationGpu(Device, Pipeline, State);
 				if (State.Fence) SDL_Delay(1);
 			}
 			REQUIRE_FALSE(State.Fence);
@@ -315,7 +319,7 @@ static void CheckEvolutionMatchesCpu(test::FixtureDevice &fixture) {
 		weather::EncodingProfile profile;
 		profile.CellSizeMetres = expected.Definition.Grid.CellSizeMetres;
 		REQUIRE(StageWeatherSimulationGpu(
-			gpu.Device, gpu.Pipeline, gpu.State, 0, profile, *checkpoint, 128, {}, &expected.Definition
+			gpu.Device, gpu.Pipeline, gpu.State, 0, profile, *checkpoint, 128, &expected.Definition
 		));
 		CHECK_FALSE(gpu.State.Published);
 		REQUIRE(gpu.Finish());
@@ -323,7 +327,7 @@ static void CheckEvolutionMatchesCpu(test::FixtureDevice &fixture) {
 		for (uint64_t tick = 1; tick <= 4; ++tick) {
 			REQUIRE(weather::StepSimulation(expected) == weather::SimulationStatus::Success);
 			REQUIRE(StageWeatherSimulationGpu(
-				gpu.Device, gpu.Pipeline, gpu.State, tick, profile, {}, 128, {}, &expected.Definition
+				gpu.Device, gpu.Pipeline, gpu.State, tick, profile, {}, 128, &expected.Definition
 			));
 			REQUIRE(gpu.Finish());
 			ComparePhysical(gpu, expected);
@@ -332,7 +336,7 @@ static void CheckEvolutionMatchesCpu(test::FixtureDevice &fixture) {
 		const auto submissions = gpu.State.LastSubmittedDispatches;
 		CHECK(submissions > 0);
 		REQUIRE(StageWeatherSimulationGpu(
-			gpu.Device, gpu.Pipeline, gpu.State, 4, profile, {}, 128, {}, &expected.Definition
+			gpu.Device, gpu.Pipeline, gpu.State, 4, profile, {}, 128, &expected.Definition
 		));
 		CHECK_FALSE(gpu.State.Fence);
 		CHECK(gpu.State.LastSubmittedDispatches == 0);
@@ -348,15 +352,7 @@ static void CheckStormMatchesCpu(test::FixtureDevice &fixture) {
 	weather::EncodingProfile profile;
 	profile.CellSizeMetres = expected.Definition.Grid.CellSizeMetres;
 	REQUIRE(StageWeatherSimulationGpu(
-		gpu.Device,
-		gpu.Pipeline,
-		gpu.State,
-		expected.Tick,
-		profile,
-		*checkpoint,
-		128,
-		{},
-		&expected.Definition
+		gpu.Device, gpu.Pipeline, gpu.State, expected.Tick, profile, *checkpoint, 128, &expected.Definition
 	));
 	REQUIRE(gpu.Finish());
 	ComparePhysical(gpu, expected);
@@ -366,7 +362,7 @@ static void CheckStormMatchesCpu(test::FixtureDevice &fixture) {
 		for (uint32_t tick = 0; tick < ticks; ++tick)
 			REQUIRE(weather::StepSimulation(expected) == weather::SimulationStatus::Success);
 		REQUIRE(StageWeatherSimulationGpu(
-			gpu.Device, gpu.Pipeline, gpu.State, expected.Tick, profile, {}, 128, {}, &expected.Definition
+			gpu.Device, gpu.Pipeline, gpu.State, expected.Tick, profile, {}, 128, &expected.Definition
 		));
 		REQUIRE(gpu.Finish());
 		ComparePhysical(gpu, expected);
@@ -384,11 +380,128 @@ static void CheckStormMatchesCpu(test::FixtureDevice &fixture) {
 	const auto replacement = weather::EncodeCheckpoint(*quiet);
 	REQUIRE(replacement);
 	REQUIRE(weather::StepSimulation(*quiet) == weather::SimulationStatus::Success);
-	REQUIRE(StageWeatherSimulationGpu(
-		gpu.Device, gpu.Pipeline, gpu.State, 1, profile, *replacement, 128, {}, &calm
-	));
+	REQUIRE(
+		StageWeatherSimulationGpu(gpu.Device, gpu.Pipeline, gpu.State, 1, profile, *replacement, 128, &calm)
+	);
 	REQUIRE(gpu.Finish());
 	ComparePhysical(gpu, *quiet);
+}
+
+// Everything a transition publishes, to compare two ways to the same tick bit for bit.
+static std::vector<std::byte> PublishedBytes(SimulationDevice &gpu) {
+	const uint32_t cells = gpu.State.CellCount;
+	auto bytes = gpu.Read(gpu.State.PublishedCells, cells * 32);
+	for (const auto &part :
+		 {gpu.Read(gpu.State.PublishedRain, cells * 4),
+		  gpu.Read(gpu.State.PublishedPacked, cells * 8),
+		  gpu.Read(gpu.State.PublishedHail, gpu.State.HailBytes)})
+		bytes.insert(bytes.end(), part.begin(), part.end());
+	return bytes;
+}
+
+// A client that is 128 ticks behind, and a tick whose projection alone is more than one submission:
+// no submission passes the limit, and the cells are those of one tick at a time.
+static void CheckLongTransitionsAreCut(test::FixtureDevice &fixture) {
+	struct Way {
+		uint32_t Iterations, Ticks;
+	};
+	for (const Way way : {Way{128, 128}, Way{4096, 2}}) {
+		CAPTURE(way.Iterations);
+		auto start = StormSnapshot();
+		start.Definition.ProjectionIterations = way.Iterations;
+		const auto checkpoint = weather::EncodeCheckpoint(start);
+		REQUIRE(checkpoint);
+		weather::EncodingProfile profile;
+		profile.CellSizeMetres = start.Definition.Grid.CellSizeMetres;
+		const uint64_t end = start.Tick + way.Ticks;
+		const auto stage = [&](SimulationDevice &gpu, uint64_t target, std::span<const std::byte> from) {
+			return StageWeatherSimulationGpu(
+				gpu.Device, gpu.Pipeline, gpu.State, target, profile, from, 128, &start.Definition, true
+			);
+		};
+		SimulationDevice late{fixture}, steady{fixture};
+		// The checkpoint shows at once. What follows it is worked off behind it.
+		REQUIRE(stage(late, end, *checkpoint));
+		REQUIRE(late.Finish());
+		CHECK(late.State.Tick == start.Tick);
+		REQUIRE(stage(steady, start.Tick, *checkpoint));
+		REQUIRE(steady.Finish());
+
+		const auto shown = PublishedBytes(late);
+		const uint64_t before = late.State.Submissions;
+		REQUIRE(stage(late, end, {}));
+		CHECK(late.State.Run->TargetTick == end);
+		CHECK_FALSE(late.State.Run->Finished);
+		CHECK(PublishedBytes(late) == shown);
+		late.LargestSubmission = 0;
+		REQUIRE(late.Finish());
+		CHECK(late.State.Tick == end);
+		const uint64_t work = SIMULATION_DISPATCH_WORK + late.State.CellCount;
+		CHECK(late.LargestSubmission * work <= SIMULATION_SUBMISSION_WORK);
+		// It is cut no finer than it has to be.
+		const uint64_t dispatches = uint64_t(way.Ticks) * (way.Iterations + 4) + 3;
+		const uint64_t whole = SIMULATION_SUBMISSION_WORK / work;
+		CHECK(late.State.Submissions - before == (dispatches + whole - 1) / whole);
+
+		for (uint64_t tick = start.Tick + 1; tick <= end; ++tick) {
+			REQUIRE(stage(steady, tick, {}));
+			REQUIRE(steady.Finish());
+		}
+		CHECK(PublishedBytes(late) == PublishedBytes(steady));
+	}
+}
+
+// A transition with more work than its share of frames publishes what it reaches, and a checkpoint it could
+// only bring to before the published tick does not take the sky back.
+static void CheckSlowTransitionsPublishWhatTheyReach(test::FixtureDevice &fixture) {
+	SimulationDevice gpu{fixture};
+	// As many cells as a grid may have, so that a transition holds few ticks.
+	weather::SimulationDefinition definition;
+	definition.Grid.Cells = {64, 16, 64};
+	definition.Grid.CellSizeMetres = 64;
+	definition.MaximumVelocityMetresPerSecond = 8;
+	const auto state = weather::CreateSimulation(definition, {}, {});
+	REQUIRE(state);
+	const auto old = weather::EncodeCheckpoint(*state);
+	REQUIRE(old);
+	weather::EncodingProfile profile;
+	profile.CellSizeMetres = definition.Grid.CellSizeMetres;
+	const auto stage = [&](uint64_t target, std::span<const std::byte> from) {
+		return StageWeatherSimulationGpu(
+			gpu.Device, gpu.Pipeline, gpu.State, target, profile, from, 128, &definition, true
+		);
+	};
+	REQUIRE(stage(state->Tick, *old));
+	REQUIRE(gpu.Finish());
+	const uint64_t clock = state->Tick + 100;
+	const uint64_t before = gpu.State.Submissions;
+	REQUIRE(stage(clock, {}));
+	REQUIRE(gpu.Finish());
+	const uint64_t reached = gpu.State.Tick;
+	CHECK(reached > state->Tick);
+	CHECK(reached < clock);
+	CHECK(gpu.State.Submissions - before <= SIMULATION_TRANSITION_SUBMISSIONS + 1);
+
+	REQUIRE(stage(clock + 1, {}));
+	REQUIRE(gpu.Finish());
+	const uint64_t twice = gpu.State.Tick;
+	CHECK(twice > reached);
+	REQUIRE(stage(clock + 2, *old));
+	CHECK(gpu.State.Run->FirstTick == twice);
+	CHECK_FALSE(gpu.State.Run->FromCheckpoint);
+	REQUIRE(gpu.Finish());
+
+	// One from the present is taken, though it is a jump.
+	auto present = weather::CreateSimulation(definition, {}, {});
+	REQUIRE(present);
+	present->Tick = clock;
+	present->ForcingHistory.front().Tick = clock;
+	const auto fresh = weather::EncodeCheckpoint(*present);
+	REQUIRE(fresh);
+	REQUIRE(stage(clock + 3, *fresh));
+	CHECK(gpu.State.Run->FirstTick == clock);
+	REQUIRE(gpu.Finish());
+	CHECK(gpu.State.Tick == clock + 3);
 }
 
 // Stateful GPU Escape top transports upward moisture with a closed lower face.
@@ -406,14 +519,14 @@ static void CheckEscapeTopTransportsMoisture(test::FixtureDevice &fixture) {
 	weather::EncodingProfile profile;
 	profile.CellSizeMetres = expected.Definition.Grid.CellSizeMetres;
 	REQUIRE(StageWeatherSimulationGpu(
-		gpu.Device, gpu.Pipeline, gpu.State, 0, profile, *checkpoint, 128, {}, &expected.Definition
+		gpu.Device, gpu.Pipeline, gpu.State, 0, profile, *checkpoint, 128, &expected.Definition
 	));
 	REQUIRE(gpu.Finish());
 	const double initialWater = weather::SimulationWaterKilograms(expected);
 	for (uint64_t tick = 1; tick <= 4; ++tick) {
 		REQUIRE(weather::StepSimulation(expected) == weather::SimulationStatus::Success);
 		REQUIRE(StageWeatherSimulationGpu(
-			gpu.Device, gpu.Pipeline, gpu.State, tick, profile, {}, 128, {}, &expected.Definition
+			gpu.Device, gpu.Pipeline, gpu.State, tick, profile, {}, 128, &expected.Definition
 		));
 		REQUIRE(gpu.Finish());
 		ComparePhysical(gpu, expected);
@@ -468,7 +581,7 @@ static void CheckRejectedTrialsRetainPublished(test::FixtureDevice &fixture) {
 	const auto trialCheckpoint = weather::EncodeCheckpoint(*trial);
 	REQUIRE(trialCheckpoint);
 	REQUIRE(StageWeatherSimulationGpu(
-		gpu.Device, gpu.Pipeline, gpu.State, 1, profile, *trialCheckpoint, 128, {}, &definition
+		gpu.Device, gpu.Pipeline, gpu.State, 1, profile, *trialCheckpoint, 128, &definition
 	));
 	CHECK_FALSE(gpu.Finish());
 	CHECK(gpu.State.Tick == 0);
@@ -477,7 +590,7 @@ static void CheckRejectedTrialsRetainPublished(test::FixtureDevice &fixture) {
 	CHECK(gpu.Read(gpu.State.PublishedRain, 64 * 4) == rain);
 	CHECK(gpu.Read(gpu.State.PublishedTerrain, 64 * 4) == terrain);
 	CHECK_FALSE(StageWeatherSimulationGpu(
-		gpu.Device, gpu.Pipeline, gpu.State, 1, profile, *checkpoint, 128, {}, &definition
+		gpu.Device, gpu.Pipeline, gpu.State, 1, profile, *checkpoint, 128, &definition
 	));
 	CHECK_FALSE(gpu.State.Fence);
 }
@@ -491,4 +604,13 @@ TEST_CASE(
 	CheckStormMatchesCpu(fixture);
 	CheckEscapeTopTransportsMoisture(fixture);
 	CheckRejectedTrialsRetainPublished(fixture);
+}
+
+TEST_CASE(
+	"stateful GPU transitions are cut into submissions of bounded work", "[render][gpu][weather-stateful][.]"
+) {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	CheckLongTransitionsAreCut(fixture);
+	CheckSlowTransitionsPublishWhatTheyReach(fixture);
 }
