@@ -35,6 +35,13 @@ float WaterLace(vec2 place, float cover, float footprint, out float light) {
 	float fine = 1.0 - 1.6 * abs(2.0 * RippleNoise(turned / LACE_FINE, 0x46494E45u).x - 1.0);
 	float stands = 0.5 * wide + 0.27 * mix(fine, 0.35, smoothstep(0.3, 1.0, footprint / LACE_FINE)) +
 				   0.45 * (patchy - 0.5) + 0.06 * (bent.z - 0.5);
+	// Up close the edge of a hole is bubbles, not a drawn line, and thin strings fall apart.
+	float near = 1.0 - smoothstep(0.01, 0.05, footprint), bubbles = 0.7;
+	if (near > 0.0) {
+		bubbles = mix(0.7, RippleNoise(place * 40.0, 0x42554242u).x, near);
+		float froth = RippleNoise(turned * 17.0, 0x46524F54u).x;
+		stands += 0.3 * (froth - 0.5) * near + 0.16 * (bubbles - mix(0.7, 0.5, near));
+	}
 	float tears = 0.95 - 0.95 * cover, soft = 0.05 + 2.5 * footprint;
 	float net = smoothstep(tears - soft, tears + 1.6 * soft, stands);
 	// Where it is about to tear it is a single layer of bubbles, and one sees through it.
@@ -43,7 +50,7 @@ float WaterLace(vec2 place, float cover, float footprint, out float light) {
 				   0.25 * smoothstep(0.25, 0.75, bent.w);
 	light = mix(0.35 + 0.65 * heaped, 0.8, far);
 	// Bubbles make even the thick of it uneven.
-	net *= 0.8 + 0.2 * mix(RippleNoise(place * 40.0, 0x42554242u).x, 0.7, smoothstep(0.01, 0.05, footprint));
+	net *= 0.8 + 0.2 * bubbles;
 	return mix(net, whole, far);
 }
 

@@ -286,10 +286,12 @@ vec3 WaterMicroNormal(
 						// The two are unlike, so their squares are what must sum to one.
 						weight = sqrt(1.0 - abs(2.0 * age - 1.0));
 					}
-					// Crests bend and run in groups, over noise that stands still. Its grid is
-					// turned for each band, or all their bends would line up with the world.
+					// Crests bend and run in groups, over noise that stands still. Its cells are
+					// little wider than a ripple is long, or crests would lie in rows as if
+					// combed. Its grid is turned for each band, or all their bends would line up
+					// with the world.
 					vec2 turned = mat2(turn.x, turn.y, -turn.y, turn.x) * at;
-					vec4 uneven_ = RippleNoise(turned * waveNumber * 0.05, uint(index + layer * 8 + 128));
+					vec4 uneven_ = RippleNoise(turned * waveNumber * 0.12, uint(index + layer * 8 + 128));
 					vec4 angle = (along * at.x + across * at.y) * waveNumber - rate * seconds +
 								 uneven_ * 6.2831853;
 					vec4 group = 0.4 + 1.13 * uneven_.wxyz;
