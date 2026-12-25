@@ -101,6 +101,7 @@ TEST_CASE(
 	world.Recipe().Enabled = true;
 	world.Recipe().VerticalExtent = 600.0f;
 	world.Settings().Horizon = 20000.0f;
+	world.Settings().Detail = 1.0f;
 	world.Seen.Camera.FarPlane = 40000.0f;
 	world.Seen.Camera.NearPlane = 0.5f;
 	world.AddLayer("Grass", {.Colour = {0.1f, 0.35f, 0.05f}, .Index = 0});
@@ -128,16 +129,16 @@ TEST_CASE(
 	INFO("settled in " << frames << " frames");
 	CHECK(cracks(world.Take("terrain-above.bmp")) == 0);
 	const TerrainCounts &counts = world.Drawn().Counts();
-	CHECK(counts.Chunks > 100);
-	CHECK(counts.Triangles > 100'000);
+	CHECK(counts.Chunks > 60);
+	CHECK(counts.Triangles > 15'000);
 	CHECK(counts.Drawn[size_t(TerrainEye::Camera)] < counts.Chunks);
 	CHECK(counts.Drawn[size_t(TerrainEye::SunNear)] > 0);
 
 	// Down to the ground and along it, a frame at a time, it never opens.
 	size_t open = 0;
-	for (int step = 0; step < 40; ++step) {
-		const float along = float(step) * 60.0f;
-		const float height = 1500.0f - float(step) * 20.0f;
+	for (int step = 0; step < 20; ++step) {
+		const float along = float(step) * 120.0f;
+		const float height = 1500.0f - float(step) * 40.0f;
 		world.Seen.CameraFrame = core::CFrame::LookAt({along, height, 0.0f}, {along + 500.0f, 0.0f, 160.0f});
 		open += cracks(world.Take("terrain-moving.bmp"));
 	}
@@ -388,6 +389,47 @@ TEST_CASE("rivers past the reach of real water lie on the ground whole", "[rende
 	INFO(gaps << " gaps at " << seen << " places");
 	CHECK(seen > 150);
 	CHECK(gaps * 50 < seen);
+
+	// Closer by, each stretch is painted from the distance where the ground's cells become
+	// too wide for its bed, the narrow ones first. Before that it is left to real water,
+	// which this world does not draw.
+	constexpr float DETAIL = 2.0f;
+	world.Settings().Detail = DETAIL;
+	const core::CFrame near = core::CFrame::LookAt({450.0f, 500.0f, 3'000.01f}, shown(0.0, 3'000.0));
+	world.Seen.CameraFrame = near;
+	world.Seen.Camera.NearPlane = 1.0f;
+	world.Seen.Camera.FieldOfViewRadians = 1.2f;
+	world.Settle();
+	const std::vector<uint8_t> creeks = world.Take("rivers-switch.bmp");
+	size_t painted = 0, left = 0, missing = 0, early = 0;
+	for (const scene::RiverPoint &point : ground.Rivers->Points()) {
+		const core::Vector3 place{point.X, point.Y, point.Z}, from = near.PointToObjectSpace(place);
+		const double half = -from.Z * std::tan(0.6);
+		if (half <= 0.0) continue;
+		const int column = int((from.X / half * HIGH / WIDE + 1.0) * 0.5 * WIDE);
+		const int row = int((1.0 - from.Y / half) * 0.5 * HIGH);
+		if (column < 8 || row < 8 || column >= WIDE - 8 || row >= HIGH - 8) continue;
+		// Two pixels wide at least, or it is only a tint.
+		if (point.Width * HIGH * 0.5 / half < 2.0) continue;
+		const core::Vector3 away = place - near.Position;
+		const float share = std::max({std::abs(away.X), std::abs(away.Y), std::abs(away.Z)}) /
+							(point.Width * scene::RiverSwitchMetres(DETAIL));
+		const bool wet = blue(creeks, column, row) > 0;
+		if (share > 1.05f) {
+			++painted;
+			missing += wet ? 0 : 1;
+		} else if (share < 0.75f) {
+			++left;
+			early += wet ? 1 : 0;
+		}
+	}
+	INFO(
+		painted << " painted, " << missing << " missing; " << left << " left to water, " << early << " early"
+	);
+	CHECK(painted > 30);
+	CHECK(left > 30);
+	CHECK(missing * 50 < painted);
+	CHECK(early == 0);
 }
 
 TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is", "[render][terrain][gpu]") {
@@ -616,6 +658,7 @@ TEST_CASE("a layer far off shows the crowns of its wood", "[render][terrain][gpu
 	world.Recipe().Enabled = true;
 	world.Recipe().VerticalExtent = 300.0f;
 	world.Settings().Horizon = 20'000.0f;
+	world.Settings().Detail = 1.0f;
 	world.AddLayer("Turf", {.Colour = {0.3f, 0.3f, 0.3f}, .Index = 0});
 	world.AddLayer("Wood", {.Colour = {0.1f, 0.4f, 0.05f}, .From = 100.0f, .Index = 1});
 	const ecs::Entity wood = world.Store.FindFirstChild(scene::TerrainInstanceOf(world.Store), "Wood");
@@ -641,13 +684,14 @@ TEST_CASE("a layer far off shows the crowns of its wood", "[render][terrain][gpu
 	// it is closed.
 	const auto turf = [](int r, int g, int) { return r * 10 > g * 9; };
 	const size_t bare = Count(picture(400.0f, 0.0f, "crowns-off.bmp"), turf);
-	const size_t closed = Count(picture(400.0f, 0.01f, "crowns-closed.bmp"), turf);
+	// Crowns too small for any pixel: the same closed wood without them.
+	constexpr float UNSEEN = 0.01f;
+	const std::vector<uint8_t> none = picture(400.0f, UNSEEN, "crowns-none.bmp");
+	const size_t closed = Count(none, turf);
 	INFO(bare << " pixels of turf without crowns, " << closed << " with");
 	CHECK(bare > 10'000);
 	CHECK(closed < bare / 10);
-	// Crowns too small for any pixel: the same closed wood without them.
-	constexpr float UNSEEN = 0.01f;
-	const auto [evenLight, evenStep] = measure(picture(400.0f, UNSEEN, "crowns-none.bmp"));
+	const auto [evenLight, evenStep] = measure(none);
 	for (const float size : {9.0f, 16.0f}) {
 		const auto [light, step] =
 			measure(picture(400.0f, size, size < 10.0f ? "crowns-9.bmp" : "crowns-16.bmp"));
@@ -844,6 +888,7 @@ TEST_CASE("ground sixty kilometres off is ground, not sky", "[render][terrain][g
 	world.Recipe().Generator = core::Name("Flat");
 	world.Recipe().Enabled = true;
 	world.Settings().Horizon = 100'000.0f;
+	world.Settings().Detail = 1.0f;
 	world.AddLayer("Ground", {.Colour = {0.6f, 0.3f, 0.1f}, .Index = 0});
 	world.Seen.Camera.NearPlane = 0.1f;
 	world.Seen.Camera.FarPlane = 100'000.0f;

@@ -18,6 +18,7 @@
 #include <engine/effects/Registration.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/Values.hpp>
+#include <engine/game/WaterSpray.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
@@ -1862,6 +1863,13 @@ namespace engine::game {
 		 "What touches what in the current tick of a shard, to find the piles over its borders. Never "
 		 "saved.",
 		 true},
+		{"game.WaterSpray",
+		 "Which falls and waves throw spray on this machine, and the emitters it throws them with. Never "
+		 "saved.",
+		 true},
+		{"game.WaterSprayEmitter",
+		 "Marks an emitter that the spray of a body of water made for itself on this machine.",
+		 true},
 	};
 
 	void RegisterGameClasses() {
@@ -1922,6 +1930,7 @@ namespace engine::game {
 		RegisterCellPartition();
 		RegisterMotionLibraries();
 		RegisterShardPiles();
+		RegisterWaterSpray();
 	}
 
 	std::vector<InstanceDocumentExternalReference>

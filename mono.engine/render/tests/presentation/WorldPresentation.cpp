@@ -1258,6 +1258,62 @@ TEST_CASE("a skinned body is drawn between ticks where a plain part is", "[rende
 		check(alpha, 400.0f);
 }
 
+TEST_CASE("bones of one part keep their distance far from the origin", "[render][presentation][skinning]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("skinned-far-out");
+	store.SetResource(render::DrawList{});
+	const ecs::Entity workspace = scene::InstallServices(store);
+	const ecs::Entity rig = scene::MakePart(store, scene::PartDesc{});
+	REQUIRE(store.SetParent(rig, workspace));
+	store.Set(rig, scene::Skeleton{Name("far.Rig"), 2, {}});
+	// A head and a lid, each turned a little out of the pose it was bound in.
+	const std::array<core::Vector3, 2> stands{
+		core::Vector3(0.1f, 0.4f, -0.2f), core::Vector3(-0.3f, 0.5f, 0.3f)
+	};
+	for (uint16_t joint = 0; joint < 2; joint++) {
+		const ecs::Entity bone = store.CreateInstance(scene::BoneClass(), joint == 0 ? "Head" : "Lid");
+		REQUIRE(store.SetParent(bone, rig));
+		scene::Bone pose;
+		pose.Joint = joint;
+		pose.ParentJoint = scene::NO_JOINT;
+		pose.Rest = core::CFrame(stands[joint]) * core::CFrame::Angles(0.2f, joint == 0 ? 0.3f : -0.4f, 0.1f);
+		pose.InverseBind = core::CFrame(stands[joint]).Inverse();
+		store.Set(bone, pose);
+	}
+	REQUIRE(scene::SyncRendered(store) == 1);
+
+	// From a point on the lid to one on the head, in the part's own space.
+	const auto gap = [&](const core::Vector3 &place, const core::CFrame &turn) {
+		const core::CFrame frame(place, turn.Rotation());
+		store.AdvanceTick(1.0f / 60.0f);
+		store.SetFrame(1.0f / 60.0f, 1.0f);
+		store.Set(rig, scene::PreviousTransform{frame});
+		store.Set(rig, scene::Transform{frame});
+		REQUIRE(scene::ResolveBones(store) == 2);
+		(void)scene::SyncRendered(store);
+		render::CollectInstances(store);
+		const auto *list = store.Resource<render::DrawList>();
+		REQUIRE(list->JointFrames.size() == 2);
+		return list->JointFrames[0].PointToWorldSpace(stands[0]) -
+			   list->JointFrames[1].PointToWorldSpace(stands[1]);
+	};
+	// A bone's place has steps of half a millimetre out there, and no more than
+	// that may show between two bones.
+	float worst = 0;
+	for (int step = 0; step < 64; step++) {
+		const float angle = 0.37f * static_cast<float>(step);
+		const core::CFrame turn = core::CFrame::Angles(0.5f * std::sin(angle), angle, 0.3f * std::cos(angle));
+		const core::Vector3 near = gap(core::Vector3::Zero, turn);
+		const core::Vector3 far =
+			gap(core::Vector3(-7680.0f, 12.0f, 40.0f + 0.37f * static_cast<float>(step)), turn);
+		worst = std::max(worst, (far - near).Magnitude());
+	}
+	INFO("off by " << 1000.0f * worst << " mm");
+	CHECK(worst < 0.0006f);
+}
+
 TEST_CASE("a skinned pose is drawn between ticks", "[render][presentation][skinning]") {
 	using namespace engine;
 	scene::RegisterSceneClasses();

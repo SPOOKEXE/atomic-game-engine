@@ -20,6 +20,7 @@ layout(location = 2) in vec4 inFlow;
 layout(location = 3) in vec3 inWater;
 layout(location = 4) in vec3 inNormal;
 layout(location = 5) in vec4 inChannel;
+layout(location = 6) in float inWidth;
 
 layout(location = 0) out float outMark;
 layout(location = 1) out vec2 outVelocity;
@@ -60,7 +61,7 @@ float Turned(float rate) {
 }
 
 void main() {
-	if (WaterShown(inRest, inWater) < 0.004) discard;
+	if (WaterShown(inRest, inWater, inWidth) < 0.004) discard;
 	// Only the surface that was drawn here: the depth it wrote is its own.
 	float axial = dot(view.Row.CameraDepth, vec4(inWorld, 1.0));
 	if (abs(texelFetch(linearDepth, ivec2(gl_FragCoord.xy), 0).r - axial) > 0.001 + 0.0001 * axial) discard;

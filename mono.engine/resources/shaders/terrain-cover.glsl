@@ -20,8 +20,8 @@ layout(set = 3, binding = TERRAIN_COLOURS) uniform TerrainColours {
 	vec4 Wraps[16];
 	// x: whether any layer has maps. Without them the arrays hold nothing.
 	vec4 Kind;
-	// xy: the eye from the world's zero, in metres. zw: how far from it along x or z the
-	// rivers painted on the ground begin and are whole, zero for none.
+	// xy: the eye from the world's zero, in metres. z: how far from it the first river is
+	// painted on the ground. w: `perMetre` of `RiverSwitch`, zero for no rivers.
 	vec4 Rivers;
 	// Their first entry and first row.
 	uvec4 RiverRows;
@@ -176,12 +176,13 @@ TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4], float shore) 
 		surface.Normal = normalize(mix(surface.Normal, bent, share));
 		surface.Openness = mix(surface.Openness, 1.0, share);
 	}
-	float off = max(abs(place.x), abs(place.z));
+	float off = max(max(abs(place.x), abs(place.y)), abs(place.z));
 	if (terrainColours.Rivers.w > 0.0 && off > terrainColours.Rivers.z) {
 		vec3 river = TerrainRiverAt(
-			place.xz + terrainColours.Rivers.xy, placeX.xz, placeY.xz, terrainColours.RiverRows.xy
+			place.xz + terrainColours.Rivers.xy, placeX.xz, placeY.xz, terrainColours.RiverRows.xy, place,
+			terrainColours.Rivers.w
 		);
-		float share = river.x * smoothstep(terrainColours.Rivers.z, terrainColours.Rivers.w, off);
+		float share = river.x;
 		if (share > 0.0) {
 			// Light goes down to the bed and up again.
 			vec3 water = surface.Colour * pow(terrainColours.RiverClear.rgb, vec3(river.y * 2.0)) +

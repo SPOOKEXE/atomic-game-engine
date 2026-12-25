@@ -19,6 +19,9 @@ namespace engine::vegetation {
 		// A crown's shade fades out just past its edge.
 		constexpr float SHADE_REACH = 1.15f;
 		constexpr size_t POLL_EVERY = 256;
+		// Metres from one tall stretch of ground cover to the next, and its map.
+		constexpr double SWARD = 9.0;
+		constexpr uint64_t HEIGHTS = 0x5357415244;
 
 		// One site with a species chosen, before spacing thins them.
 		struct Candidate {
@@ -126,6 +129,16 @@ namespace engine::vegetation {
 				Combine(seed, HashText(recipe.Name)), at.X / recipe.PatchSize, at.Z / recipe.PatchSize, 2
 			);
 			return 1.0f + (Ramp(-0.25f, 0.45f, map) * 2.2f - 1.0f) * recipe.PatchStrength;
+		}
+
+		// How a plant's size leans, from -1 to 1. Trees and shrubs each have their own.
+		// Ground cover mostly follows its neighbours, tall in one place and low in the
+		// next, or a meadow ends at one height like a lawn.
+		float SizeOf(Stratum stratum, uint64_t seed, const world::WorldPoint &at, float own) {
+			if (stratum != Stratum::Ground) return own;
+			const float map =
+				core::math::noise::Fractal(Combine(seed, HEIGHTS), at.X / SWARD, at.Z / SWARD, 3);
+			return (Ramp(-0.5f, 0.5f, map) * 2.0f - 1.0f) * 0.7f + own * 0.3f;
 		}
 
 		float SuitabilityOf(const SpeciesRecipe &recipe, const ClimateSample &climate, float light) {
@@ -267,7 +280,7 @@ namespace engine::vegetation {
 				const float draw = random.Unit();
 				if (draw >= chance || !(site.Weight > 0.0f)) continue;
 				const world::WorldPoint place = PlaceOf(settings.Zero, site.Position);
-				plant.Climate = SampleClimate(settings.Climate, place, site.Normal, site.Water);
+				plant.Climate = SampleClimate(settings.Climate, place, site.Normal, site.Water, site.Hollow);
 				bool blocked = false;
 				for (const Grid &shade : shades)
 					shade.Near(site.Position, [&](const Candidate &above) {
@@ -309,8 +322,8 @@ namespace engine::vegetation {
 				plant.Species = chosen->first;
 				plant.Health = SuitabilityOf(recipe, plant.Climate, plant.Light);
 				plant.Variant = static_cast<uint8_t>(random.Unit() * static_cast<float>(PLANT_VARIANTS));
-				plant.Scale =
-					(1.0f + random.Signed() * recipe.SizeVariation) * (0.75f + 0.25f * plant.Health);
+				const float size = SizeOf(recipe.Layer, settings.Seed, place, random.Signed());
+				plant.Scale = (1.0f + size * recipe.SizeVariation) * (0.75f + 0.25f * plant.Health);
 				plant.Spacing = recipe.Spacing;
 				plant.Crown = CrownRadius(recipe, plant.Variant, plant.Scale);
 				plant.Priority = core::math::noise::Mix(plant.Hash);

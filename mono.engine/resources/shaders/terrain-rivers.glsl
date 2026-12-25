@@ -1,10 +1,12 @@
-// The rivers and ponds of smooth ground past the reach of real water, painted on it.
+// The rivers and ponds of smooth ground too far off for real water, painted on it.
 //
 // Include with TERRAIN_RIVERS a storage buffer binding of the fragment stage. The table
 // is `PackTerrainRivers`'s.
 layout(set = 2, binding = TERRAIN_RIVERS, std430) readonly buffer TerrainRiverTable {
 	uint Words[];
 } terrainRivers;
+
+#include "river-switch.glsl"
 
 // `RIVER_LAND`, `SQUARE_METRES` and `SQUARES_ACROSS` of `RiverNetwork`.
 const float RIVER_LAND = 75008.0;
@@ -26,7 +28,8 @@ vec4 RiverRow(uint first, uint row) {
 // @param at     Metres from the world's zero.
 // @param atX    What that changes by to the next pixel along each side of the picture.
 // @param firsts The first entry and the first row of the table.
-vec3 TerrainRiverAt(vec2 at, vec2 atX, vec2 atY, uvec2 firsts) {
+// @param place  The same place from the eye, and `perMetre` as `RiverSwitch` takes them.
+vec3 TerrainRiverAt(vec2 at, vec2 atX, vec2 atY, uvec2 firsts, vec3 place, float perMetre) {
 	vec3 found = vec3(0.0);
 	// The square under its middle. That one lists the water near it with all of its banks, so
 	// a pixel that reaches into the next misses slivers at the most.
@@ -37,7 +40,7 @@ vec3 TerrainRiverAt(vec2 at, vec2 atX, vec2 atY, uvec2 firsts) {
 		uint row = terrainRivers.Words[firsts.x + entry];
 		// The way out of the water, how far along it the pixel is, and half the width there.
 		vec2 out_;
-		float away, half_, depth, white = 0.0;
+		float away, half_, width_, depth, white = 0.0;
 		if ((row & RIVER_POND) != 0u) {
 			row &= ~RIVER_POND;
 			vec4 pond = RiverRow(firsts.y, row), more = RiverRow(firsts.y, row + 1u);
@@ -47,6 +50,7 @@ vec3 TerrainRiverAt(vec2 at, vec2 atX, vec2 atY, uvec2 firsts) {
 			// As if it were round, with the pixel as far out as it is of the real shape.
 			away = length(off);
 			half_ = away / round_ * RIVER_NARROWING;
+			width_ = 2.0 * min(pond.z, pond.w);
 			out_ = off / max(away, 1e-3);
 			depth = unpackHalf2x16(floatBitsToUint(more.w)).x;
 		} else {
@@ -55,7 +59,8 @@ vec3 TerrainRiverAt(vec2 at, vec2 atX, vec2 atY, uvec2 firsts) {
 			float along = clamp(dot(off, way) / max(dot(way, way), 1e-3), 0.0, 1.0);
 			off -= way * along;
 			away = length(off);
-			half_ = mix(from.z, to.z, along) * RIVER_NARROWING;
+			width_ = 2.0 * mix(from.z, to.z, along);
+			half_ = 0.5 * width_ * RIVER_NARROWING;
 			// In the very middle the way out is across the stream.
 			out_ = away > 1e-2 ? off / away : normalize(vec2(-way.y, way.x));
 			vec2 packed_ = unpackHalf2x16(floatBitsToUint(from.w));
@@ -65,6 +70,7 @@ vec3 TerrainRiverAt(vec2 at, vec2 atX, vec2 atY, uvec2 firsts) {
 		// How far the pixel reaches that way, and what of it lies between the banks.
 		float width = max(abs(dot(out_, atX)) + abs(dot(out_, atY)), 0.05);
 		float share = max(min(away + width * 0.5, half_) - max(away - width * 0.5, -half_), 0.0) / width;
+		share *= RiverSwitch(width_, place, perMetre).x;
 		// Past these widths a pixel holds more water than its one square knows of.
 		share *= 1.0 - smoothstep(RIVER_SQUARE * 0.5, RIVER_SQUARE, width);
 		if (share > found.x) found = vec3(share, depth, white);

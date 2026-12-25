@@ -16,6 +16,7 @@
 #include <engine/core/types/AABB.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
+#include <engine/scene/terrain/RiverNetwork.hpp>
 #include <engine/spatial/HashGrid.hpp>
 
 #include <atomic>
@@ -41,11 +42,9 @@ namespace engine::water {
 		scene::WaterPoint Shape;
 	};
 
-	// The points of one channel, from its spring to its mouth, as a run of an array.
-	struct RiverStretch {
-		uint32_t First = 0;
-		uint32_t Count = 0;
-	};
+	// The points of one channel, from its spring to its mouth, as a run of an array. A
+	// stretch comes before the one it runs `Into`.
+	using scene::RiverStretch;
 
 	// One cross-section of a river. The renderer's ribbon has the same ones.
 	struct ChannelSection {
@@ -95,6 +94,21 @@ namespace engine::water {
 		core::Vector3 Place;
 	};
 
+	// The foot of a fall of a river.
+	struct RiverFall {
+		// The piece it is in.
+		uint32_t Piece = 0;
+		// The middle of the water there.
+		core::Vector3 Foot;
+		// Unit, level, the way the water runs on.
+		core::Vector3 Along;
+		float HalfWidth = 0.0f;
+		// Metres from the lip down to it.
+		float Height = 0.0f;
+		// The power the falling water brings down for each metre of width.
+		float Watts = 0.0f;
+	};
+
 	// A river under or over one place.
 	struct RiverSpot {
 		float SurfaceY = 0.0f;
@@ -118,7 +132,8 @@ namespace engine::water {
 	class RiverChannels {
 	  public:
 		// Points that are no numbers, or lie past any world, are left out, and so is a
-		// stretch with fewer than two others.
+		// stretch with fewer than two others. One that ran into what is left out, or into a
+		// stretch before it, runs into nothing.
 		//
 		// @param level Metres every surface stands above its points.
 		RiverChannels(
@@ -141,6 +156,10 @@ namespace engine::water {
 		[[nodiscard]] std::span<const RiverPiece> Pieces() const {
 			return Cut;
 		}
+		// In the order of their pieces.
+		[[nodiscard]] std::span<const RiverFall> RiverFalls() const {
+			return Drops;
+		}
 		// Everything the pieces cover.
 		[[nodiscard]] const core::AABB &Bounds() const {
 			return Whole;
@@ -158,6 +177,11 @@ namespace engine::water {
 		//
 		// @threadsafe
 		[[nodiscard]] std::span<const ChannelSection> SectionsOf(size_t piece) const;
+
+		// Unit, level, the way the water runs at one of `Points`.
+		//
+		// @threadsafe
+		[[nodiscard]] core::Vector3 HeadingAt(uint32_t point) const;
 
 		// The channel that covers a level place, or nothing on dry land. Of two that
 		// meet, the higher surface.
@@ -179,6 +203,7 @@ namespace engine::water {
 		using Sections = std::vector<ChannelSection>;
 
 		void CutStretch(uint32_t stretch);
+		void FindFalls(uint32_t stretch, uint32_t firstPiece);
 		core::Vector3 Heading(const RiverStretch &run, uint32_t segment) const;
 		std::unique_ptr<const Sections> Make(const RiverPiece &piece) const;
 
@@ -190,6 +215,7 @@ namespace engine::water {
 		std::vector<float> Ways;
 		//@}
 		std::vector<RiverPiece> Cut;
+		std::vector<RiverFall> Drops;
 		// One for each piece, null until it is asked for.
 		std::unique_ptr<std::atomic<const Sections *>[]> Made;
 		// The pieces' bounds without their heights. A piece's index is its id.

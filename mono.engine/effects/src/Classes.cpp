@@ -339,7 +339,12 @@ namespace engine::effects {
 			{"LockedToPart", "Particles move with the parent after they are born."},
 			{"Enabled", "Emits new particles; turning it off keeps live ones."},
 			{"Additive", "Adds colour to the scene instead of blending, so no sorting is needed."},
-			{"SoftParticles", "Untextured particles draw as soft discs instead of squares."},
+			{"SoftParticles",
+			 "Untextured particles draw as soft discs instead of squares. DepthFade softens where they "
+			 "meet the scene."},
+			{"DepthFade",
+			 "Particles fade over this many metres in front of ground, walls and water, so no hard line "
+			 "shows where they meet. 0 turns it off."},
 			{"EmissionDirection", "Which face of the parent part particles leave from."},
 			{"Orientation", "How each particle turns to face the viewer or follow its velocity."},
 			{"Shape", "The volume particles are born in: box, sphere, cylinder or disc."},
@@ -889,6 +894,7 @@ namespace engine::effects {
 				emitter, "ShapePartial"
 			);
 			ecs::Classes::Property<&ParticleEmitter::ZOffset>(emitter, "ZOffset");
+			ecs::Classes::ClampedProperty<&ParticleEmitter::DepthFade, 0.0f, 100.0f>(emitter, "DepthFade");
 
 			ecs::Classes::Property<&ParticleEmitter::LockedToPart>(emitter, "LockedToPart");
 			ecs::Classes::Property<&ParticleEmitter::Additive>(emitter, "Additive");

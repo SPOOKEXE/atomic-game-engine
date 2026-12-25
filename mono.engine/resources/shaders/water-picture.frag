@@ -18,6 +18,7 @@ layout(location = 2) in vec4 inFlow;
 layout(location = 3) in vec3 inWater;
 layout(location = 4) in vec3 inNormal;
 layout(location = 5) in vec4 inChannel;
+layout(location = 6) in float inWidth;
 
 // Premultiplied: a is the share of the picture behind that it hides.
 layout(location = 0) out vec4 outColour;
@@ -58,7 +59,7 @@ const float BED = 0.3;
 const float BANK = 0.7;
 
 void main() {
-	float shown = WaterShown(inRest, inWater);
+	float shown = WaterShown(inRest, inWater, inWidth);
 	if (shown < 0.004) discard;
 
 	vec3 toEye = view.Row.Eye.xyz - inWorld;

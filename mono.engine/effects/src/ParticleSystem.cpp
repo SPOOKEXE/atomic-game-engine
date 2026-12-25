@@ -1072,6 +1072,7 @@ namespace engine::effects {
 			fold(static_cast<uint64_t>(emitter.Orientation));
 			fold(emitter.Additive ? 1u : 0u);
 			fold(emitter.SoftParticles ? 1u : 0u);
+			fold(std::bit_cast<uint32_t>(emitter.DepthFade));
 			fold(static_cast<uint64_t>(content.Effect));
 			fold(std::hash<core::Name>{}(content.Shader));
 			if (const ParticleMesh *mesh = store.Get<ParticleMesh>(entity); mesh != nullptr) {

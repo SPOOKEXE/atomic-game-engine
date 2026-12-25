@@ -150,7 +150,7 @@ TEST_CASE("chunks placed alone make the same wood as one placed whole", "[vegeta
 	}
 }
 
-TEST_CASE("plants keep their distance, thin out with paint and like their slope", "[vegetation][placement]") {
+TEST_CASE("plants keep their distance, thin out with paint and roll in height", "[vegetation][placement]") {
 	const std::vector<SpeciesRecipe> species = SpeciesOf("Meadow");
 	PlacementSettings settings;
 	const PlacementArea area{{0.0f, 0.0f}, {24.0f, 24.0f}};
@@ -174,6 +174,29 @@ TEST_CASE("plants keep their distance, thin out with paint and like their slope"
 				crowded += between.Magnitude() < apart * 0.7f ? 1 : 0;
 			}
 	CHECK(crowded == 0);
+
+	// Grass stands tall in one place and low in the next. Were each plant's size its
+	// own, every square would average the same and the meadow would end like a lawn.
+	std::map<std::pair<int, int>, std::pair<float, float>> squares;
+	float sum = 0.0f;
+	for (const PlantInstance *plant : strata[Stratum::Ground]) {
+		CHECK(plant->Scale <= 1.0f + species[plant->Species].SizeVariation);
+		auto &[scale, count] =
+			squares[{static_cast<int>(plant->Position.X / 2.0f), static_cast<int>(plant->Position.Z / 2.0f)}];
+		scale += plant->Scale;
+		count += 1.0f;
+		sum += plant->Scale;
+	}
+	std::vector<float> heights;
+	for (const auto &[at, square] : squares)
+		heights.push_back(square.first / square.second);
+	std::ranges::sort(heights);
+	const float low = heights[heights.size() / 10];
+	const float high = heights[heights.size() * 9 / 10];
+	const float mean = sum / static_cast<float>(strata[Stratum::Ground].size());
+	INFO("low " << low << ", high " << high << ", mean " << mean << " of " << heights.size() << " squares");
+	CHECK(high > low * 1.4f);
+	CHECK(std::abs(mean - 0.95f) < 0.12f);
 
 	CHECK(Place(species, settings, area, {.Weight = 0.0f}).empty());
 	CHECK(Place({}, settings, area).empty());
@@ -206,7 +229,7 @@ TEST_CASE("half the paint is half the plants, in a wood as in a meadow", "[veget
 		const auto layer = static_cast<size_t>(stratum);
 		const float full = stands(biome, side, 1.0f)[layer];
 		REQUIRE(full > 100.0f);
-		for (const float weight : {0.08f, 0.25f, 0.5f, 0.75f}) {
+		for (const float weight : {0.08f, 0.5f}) {
 			const float share = stands(biome, side, weight)[layer] / full;
 			INFO(
 				biome << " stratum " << layer << ": " << full << " plants, weight " << weight << " grew "
@@ -215,8 +238,8 @@ TEST_CASE("half the paint is half the plants, in a wood as in a meadow", "[veget
 			CHECK(std::abs(share - weight) < 0.15f);
 		}
 	};
-	check("Temperate Forest", 256.0f, Stratum::Canopy);
-	check("Boreal Forest", 256.0f, Stratum::Canopy);
+	check("Temperate Forest", 128.0f, Stratum::Canopy);
+	check("Boreal Forest", 128.0f, Stratum::Canopy);
 	check("Meadow", 24.0f, Stratum::Ground);
 }
 

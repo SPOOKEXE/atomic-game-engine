@@ -39,20 +39,18 @@ namespace engine::scene {
 	//
 	//   - `mono.client`'s scripted and presented worlds run it in `PreSimulation`
 	//     - `effects::RefreshEmitters` wants a spawn point before the tick moves
-	//     anything - and again in `PreRender`, where `engine::render::CollectLights`
-	//     places a lamp parented to an attachment.
+	//     anything - and again in `PreRender`, for what a script reads then.
 	//   - `mono.client`'s *replica* runs it in `PreRender` alone. A replica ticks
-	//     no simulation, and its lamps were lighting the world origin without it.
+	//     no simulation, and its attachments stood at the world origin without it.
 	//   - `mono.server` runs it in `PostSimulation`, where the tick's transforms
 	//     are final. Nothing there draws; what the authority needs is the
 	//     *reported* write, which is what makes `WorldCFrame` and `WorldPosition`
 	//     fire their change signal for a server script.
 	//
-	// **Two production readers of the field, and beams are not among them.**
-	// `effects::ParticleSystem` places a spawn from it and `engine::render::CollectLights`
-	// places a lamp; `effects::BuildRibbons` calls `DrawnAttachment` below per
-	// beam instead, because a ribbon is built from two named attachments rather
-	// than from a walk over all of them. A caller that needs a world frame
+	// **What is made for one picture does not read the field.** A ribbon and a
+	// lamp hang on the part where it is drawn, so they call `DrawnAttachment`
+	// below; `effects::ParticleSystem` places a spawn from the field, and so does
+	// whoever wants a light at the tick. A caller that needs a world frame
 	// *during* the tick - a weld, a constraint - should call that one rather than
 	// move this pass.
 	//
@@ -101,6 +99,15 @@ namespace engine::scene {
 	// @param attachment The attachment instance.
 	// @return Its drawn frame, or its local frame when it has no part parent.
 	core::CFrame DrawnAttachment(const ecs::Store &store, ecs::Entity attachment);
+
+	// Where a part or an attachment carries a child in this picture, as a light is
+	// carried: `DrawnAttachment` for an attachment, `DrawnCarrier` for a part.
+	//
+	// @param store  The world.
+	// @param parent The part or attachment.
+	// @param frame  Written only when this returns true.
+	// @return Whether the parent has a placement.
+	bool DrawnParent(const ecs::Store &store, ecs::Entity parent, core::CFrame &frame);
 
 	// The part an attachment is placed by, past any attachments between them.
 	//

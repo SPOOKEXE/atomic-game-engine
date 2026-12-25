@@ -60,7 +60,7 @@ state until v0.19.
 | `effects.InterfaceEmitter` | 52 | 4 | yes | . | . | . | . | Makes an emitter one of the interface's: its box in the parent element, the shape and direction particles leave it in, their acceleration in pixels and how they blend. |
 | `effects.InterfaceEmitterSlot` | 16 | 4 | yes | . | yes | . | yes | What one machine has going for a 2D emitter: its block in the pool and the burst it was asked for. |
 | `effects.InterfaceParticles` | 648 | 8 | yes | . | . | . | yes | Per-world singleton pool of the interface's particles, stepped where the interface is compiled. |
-| `effects.ParticleEmitter` | 1300 | 4 | yes | . | yes | . | . | The authored settings of one particle emitter: size, colour, transparency and squash over a particle's life, the spawn shape and rate, and the material and flipbook facts. |
+| `effects.ParticleEmitter` | 1304 | 4 | yes | . | yes | . | . | The authored settings of one particle emitter: size, colour, transparency and squash over a particle's life, the spawn shape and rate, and the material and flipbook facts. |
 | `effects.ParticleMesh` | 40 | 4 | yes | . | . | . | . | Makes an emitter's particles solid meshes: the near and far mesh and their distances, the axis they turn about, roughness, metalness and whether they cast shadows. |
 | `effects.ParticleSystem` | 552 | 8 | yes | . | . | . | yes | Per-world singleton particle pool: the particle slots a step writes, the per-emitter blocks, the free lists that hand slots and blocks out, and last step's statistics. |
 | `effects.ProjectedDecal` | 144 | 4 | yes | . | . | . | . | A box that paints the surfaces inside it: colour, normal, roughness, metalness and glow, the fades by depth, angle, distance and time, which surfaces it takes, and how many stamps it allows. |
@@ -526,7 +526,7 @@ state until v0.19.
 | `scene.Volume` | 60 | 4 | yes | yes | . | . | . | A placed participating medium: coloured, bounded density with extinction, falloff, noise and ray-march controls. `ResolveVolumes` copies enabled instances into a bounded value snapshot for the renderer. |
 | `scene.VolumeFieldSample` | 4 | 4 | . | . | . | . | yes | The density factor a field-sourced `Volume` last sampled, written each tick by `weather.volumes` and multiplied in by `ResolveVolumes`. Derived on both sides, so never saved or replicated. |
 | `scene.VolumeSource` | 16 | 8 | yes | . | . | . | . | On a `Volume`: the `WeatherCompute` whose sample at the volume's centre scales its density each tick, the channel read (fog, humidity, condensate, rain or debris) and a scale. A `WeatherVortex` shapes the medium point by point instead. |
-| `scene.WaterAppearance` | 64 | 4 | yes | . | . | . | . | How a WaterBody looks: colour, absorption, foam, refraction and the wet band on its shore. |
+| `scene.WaterAppearance` | 68 | 4 | yes | . | . | . | . | How a WaterBody looks: colour, absorption, foam, spray, refraction and the wet band on its shore. |
 | `scene.WaterBalance` | 24 | 4 | yes | . | . | . | . | What fills and empties a WaterBody: catchment, inflow, evaporation and the levels it stays between. |
 | `scene.WaterBody` | 56 | 4 | yes | . | . | . | . | A body of water: its shape, size, level, current, density and how hard it pushes. `engine::water` floats bodies in it and the renderer draws it. |
 | `scene.WaterCells` | 28 | 4 | yes | . | . | . | . | How a Simulated WaterBody is stepped as shallow water: its cells, its ground, its edges and what soaks away. |

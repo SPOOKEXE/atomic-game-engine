@@ -3,6 +3,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/VisualEffects.hpp>
+#include <engine/game/WaterSpray.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Attachments.hpp>
 
@@ -21,7 +22,7 @@ namespace studio {
 		bool ParticleEmitterHasStudioParent(const engine::ecs::Store &store, engine::ecs::Entity emitter) {
 			const engine::ecs::Entity parent = store.ParentOf(emitter);
 			if (parent == engine::ecs::NULL_ENTITY) {
-				return false;
+				return store.Has<engine::game::WaterSprayEmitter>(emitter);
 			}
 
 			static const engine::ecs::ClassId pvInstance =
@@ -94,12 +95,17 @@ namespace studio {
 	}
 
 	bool AdvanceStudioParticlePreview(
-		engine::ecs::Store &store, float delta, bool worldRunning, bool renderingEnabled
+		engine::ecs::Store &store,
+		float delta,
+		bool worldRunning,
+		bool renderingEnabled,
+		const engine::game::SprayView *view
 	) {
 		if (worldRunning || !renderingEnabled) {
 			return false;
 		}
 		(void)engine::effects::StepEffects(store, std::max(delta, 0.0f));
+		if (view != nullptr) engine::game::StepWaterSpray(store, *view, std::max(delta, 0.0f));
 		(void)engine::effects::RefreshEmitters(
 			store, ParticleEmitterHasStudioParent, STUDIO_PARTICLE_ACTIVATION_REVISION
 		);

@@ -253,6 +253,9 @@ namespace engine::scene {
 		float Ripples = 1.0f;
 		// Metres above the water line the shore stays wet.
 		float WetShore = 0.25f;
+		// Drops and mist where the water falls or its waves strike rock, 0 to 2. Each machine
+		// that draws makes them for itself.
+		float Spray = 1.0f;
 	};
 
 	// One point a `River` runs through, a child of the body. Its position is the

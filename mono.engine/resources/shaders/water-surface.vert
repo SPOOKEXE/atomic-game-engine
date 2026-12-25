@@ -42,6 +42,8 @@ layout(location = 4) out vec3 outNormal;
 // On a river, x metres along it and y across it from its middle, z metres fallen from a
 // lip, w foam from upstream. Zero elsewhere.
 layout(location = 5) out vec4 outChannel;
+// `WaterShown`'s width.
+layout(location = 6) out float outWidth;
 
 // Metres a river's mouth is kept over the waves of the water it opens into.
 const float MOUTH_CLEARANCE = 0.15;
@@ -72,6 +74,7 @@ void main() {
 	vec3 flow = body.Row.Flow.xyz;
 	outNormal = vec3(0.0, 1.0, 0.0);
 	outChannel = vec4(0.0);
+	outWidth = 2.0 * min(body.Row.Extent.x, body.Row.Extent.y) * body.Row.Wind.w;
 	if (kind == WATER_RIVER) {
 		// Quads along the river between two cross-sections, and across it.
 		int alongs = int(body.Row.Rows.y), acrosses = int(body.Row.Rows.z);
@@ -86,6 +89,7 @@ void main() {
 		vec4 centre = mix(a.Centre, b.Centre, share);
 		vec2 right = normalize(mix(a.Right.xy, b.Right.xy, share));
 		rest = centre.xz + right * side * centre.w;
+		outWidth = 2.0 * centre.w * body.Row.Wind.w;
 		surface = centre.y;
 		depth = mix(a.Right.z, b.Right.z, share) * (1.0 - side * side);
 		fade = WaterShoreFade(centre.w * (1.0 - abs(side)), min(body.Row.Extent.z, centre.w));

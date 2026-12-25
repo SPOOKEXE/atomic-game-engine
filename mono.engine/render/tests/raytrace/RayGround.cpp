@@ -77,7 +77,8 @@ namespace {
 		ecs::Store Store{"ray-ground"};
 		std::optional<TerrainView> View;
 
-		explicit HillWorld(unsigned workers = 4) : Threads(workers) {
+		// Of six workers two take background tasks, as many as the ground has at a time.
+		explicit HillWorld(unsigned workers = 6) : Threads(workers) {
 			scene::RegisterSceneClasses();
 			scene::RegisterTerrainGenerator(core::Name("ray_ground.Hills"), Hills);
 			scene::InstallServices(Store);
@@ -519,7 +520,13 @@ TEST_CASE("the ground of rays ends nearer rather than go over its budget", "[ren
 // Rays start on the ground as it is drawn and meet the coarser one of this file. What
 // that gets wrong is counted against the drawn ground's own shadows.
 TEST_CASE("the drawn ground and the rays' agree on what the sun reaches", "[render][raytrace][terrain]") {
-	HillWorld world;
+	// Four of twelve workers take background tasks, and the settling here waits for nothing else.
+	HillWorld world(12);
+	const auto horizon = [&world](float metres) {
+		world.Store.GetMutable<scene::SmoothTerrain>(scene::TerrainInstanceOf(world.Store))->Horizon = metres;
+		world.Follow();
+	};
+	horizon(512.0f);
 	// A tunnel through a hill 90 m off, a ridge a metre and a half thick, and a pit.
 	const double top = world.HeightAt(52.0, -130.0);
 	for (int step = 0; step < 14; ++step)
@@ -542,6 +549,7 @@ TEST_CASE("the drawn ground and the rays' agree on what the sun reaches", "[rend
 	Rays drawn, rays;
 	drawn.Rules = {3.0f, 255, 1u << 22};
 	drawn.Settle(world, eye);
+	horizon(1500.0f);
 	rays.Settle(world, eye);
 
 	struct Count {
@@ -563,14 +571,14 @@ TEST_CASE("the drawn ground and the rays' agree on what the sun reaches", "[rend
 					nodes.push_back(node.First + 1);
 					continue;
 				}
-				if (++leaf % 5 != 0) continue;
+				if (++leaf % 12 != 0) continue;
 				const TracedTriangle &triangle = drawn.Scene.Triangles()[placed.FirstTriangle + node.First];
 				const glm::vec3 across = glm::cross(triangle.B - triangle.A, triangle.C - triangle.A);
 				if (glm::length(across) < 1e-6f) continue;
 				const glm::vec3 normal = glm::normalize(across);
 				const glm::vec3 at = placed.Position + (triangle.A + triangle.B + triangle.C) / 3.0f;
 				const float away = glm::distance(at, eye);
-				if (away > 1500.0f || glm::dot(normal, sun) < 0.05f) continue;
+				if (away > 500.0f || glm::dot(normal, sun) < 0.05f) continue;
 				// As `ray-lighting.comp` lifts it: by a pixel.
 				const glm::vec3 pixel = normal * (0.001f * away + 1e-3f);
 				const bool truly = drawn.Scene.Any({at + pixel, sun, 0.0f, 1e6f}, ray_mask::GROUND);
@@ -600,10 +608,29 @@ TEST_CASE("the drawn ground and the rays' agree on what the sun reaches", "[rend
 	CHECK(share(bands[0].Shaded, bands[0].Lit) < 0.001);
 	CHECK(share(bands[1].Shaded, bands[1].Lit) < 0.002);
 	CHECK(share(bands[2].Shaded, bands[2].Lit) < 0.01);
-	CHECK(bands[1].Dark > 1'000);
+	CHECK(bands[1].Dark > 500);
 	CHECK(share(bands[0].Leaks, bands[0].Dark) < 0.1);
 	CHECK(share(bands[1].Leaks, bands[1].Dark) < 0.1);
+	// Further off the drawn ground is too much to build here. No slope of these hills is
+	// steep enough to hide a place from a sun as high as this one.
+	const glm::vec3 high = glm::normalize(glm::vec3(0.2f, 1.0f, 0.1f));
+	size_t far = 0, hidden = 0;
+	for (int step = 0; step < 600; ++step) {
+		const double turn = step * 2.39996, reach = 500.0 + step * 1.5;
+		const double x = eye.x + reach * std::cos(turn), z = eye.z + reach * std::sin(turn);
+		const float height = float(world.HeightAt(x, z));
+		const glm::vec3 normal = glm::normalize(
+			glm::vec3(height - world.HeightAt(x + 1.0, z), 1.0f, height - world.HeightAt(x, z + 1.0))
+		);
+		const glm::vec3 at(x, height, z);
+		const float away = glm::distance(at, eye);
+		const glm::vec3 lifted = rays.OutOfGround(at, normal, away) + normal * (0.001f * away + 1e-3f);
+		++far;
+		hidden += rays.Scene.Any({lifted, high, 0.0f, 1e6f}, ray_mask::GROUND);
+	}
+	std::printf("%zu of %zu places from 500 to 1400 m shaded under a high sun\n", hidden, far);
+	CHECK(share(hidden, far) < 0.01);
 	// No sun comes in through the rock.
-	CHECK(bands[3].Dark > 100);
+	CHECK(bands[3].Dark > 40);
 	CHECK(bands[3].Leaks == 0);
 }

@@ -57,6 +57,8 @@ namespace engine::vegetation {
 		uint64_t Key = 0;
 		// How high the water beside it stands for it, as `SampleClimate` takes it.
 		float Water = NO_WATER;
+		// Whether it lies in a gully or on a rib, as `SampleClimate` takes it.
+		float Hollow = 0.0f;
 	};
 
 	// What a layer grows and how.

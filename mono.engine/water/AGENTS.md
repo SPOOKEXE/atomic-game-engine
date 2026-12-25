@@ -62,6 +62,9 @@ guide.
 - A piece makes its sections when it is first asked, on any thread. They depend on
   the points alone, so two threads that make them at once make the same. Refuse
   anything there that depends on who asked, when, or on the length of the whole.
+- A stream that ends in a larger one names the point it meets in `RiverStretch::Into`, and
+  comes before it. The renderer draws them from the last up and fades the stream out
+  between the larger one's banks. Refuse another order.
 - `CompileWater` keeps a river's channels in `water.State` until its points or its
   `Level` change. Points are kept from a zero in whole metres, so a world whose own
   zero moves finds the same river again.
@@ -97,6 +100,22 @@ guide.
 - A saved region with a number that is none is refused. One NaN spreads to every
   cell, and leaves through `WaterLedger` as a lake's level on every machine.
   `just water-fuzz` covers the reader and one step of what it takes.
+
+## Spray
+
+- `SprayCollector` belongs to a machine that draws. Refuse one on a server, and refuse
+  a particle type here: `water` does not link `effects`.
+- It moves nothing and is read by nothing that moves. Its sources may differ from one
+  machine to the next.
+- A strike is found by how fast the water rises at the face and by the way the wave
+  runs a little further out. The forward speed at the face is no test: it is a quarter
+  of a period off where a wall stands.
+- A new wave has to grow from its low point. Without that the tail of one wave counts
+  as the next.
+- `ShoreMap::Sheet` says how steep the ground is and misses rocks a cell or two wide.
+  Depth of water close in front of the still line finds both.
+- `Asked` stays zero for a calm pond and a slow river. The tests hold it to that,
+  because `Spray` is 1 for every body.
 
 ## Not here
 

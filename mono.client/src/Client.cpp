@@ -66,6 +66,7 @@
 #include <engine/render/water/Water.hpp>
 #include <engine/render/weather/SurfaceWetness.hpp>
 #include <engine/replication/Submission.hpp>
+#include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Localization.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -113,6 +114,7 @@
 #include <network/SessionKey.hpp>
 #include <new>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <span>
 #include <thread>
 #include <type_traits>
@@ -4416,6 +4418,8 @@ namespace client {
 					engine::core::CFrame frame = ComposedFrame;
 					engine::scene::Camera camera = ComposedCamera;
 					bool hasCamera = false;
+					std::optional<engine::scene::PictureAtTick> still;
+					if (factoryPaused) still.emplace(store);
 					const std::optional<PausedDataFactoryPresentation> paused =
 						factoryPaused ? PublishPausedDataFactoryPresentation(store, Views, Rendered)
 									  : std::nullopt;
@@ -5451,9 +5455,11 @@ namespace client {
 		uint32_t visualSurfaceLimit = 0;
 		Universe_->Enter(
 			presentationWorld,
-			[this, &visualLighting, &visualSurfaceBounces, &visualSurfaceLimit](
+			[this, factoryPaused, &visualLighting, &visualSurfaceBounces, &visualSurfaceLimit](
 				engine::ecs::Store &lit, engine::ecs::Scheduler &
 			) {
+				std::optional<engine::scene::PictureAtTick> still;
+				if (factoryPaused) still.emplace(lit);
 				visualLighting = engine::scene::LightingOf(lit);
 				Renderer.SetLighting(visualLighting);
 

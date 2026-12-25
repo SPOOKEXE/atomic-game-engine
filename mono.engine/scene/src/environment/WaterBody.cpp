@@ -149,6 +149,7 @@ namespace engine::scene {
 			Field<&WaterAppearance::Roughness, 0.0f, 1.0f>{"Roughness"},
 			Field<&WaterAppearance::Ripples, 0.0f, 2.0f>{"Ripples"},
 			Field<&WaterAppearance::WetShore, 0.0f, 10.0f>{"WetShore"},
+			Field<&WaterAppearance::Spray, 0.0f, 2.0f>{"Spray"},
 		};
 		constexpr std::tuple POINT_FIELDS{
 			Field<&WaterPoint::Width, 0.1f, 10000.0f>{"Width"},
@@ -223,7 +224,8 @@ namespace engine::scene {
 				  "Refraction",
 				  "Roughness",
 				  "Ripples",
-				  "WetShore"})
+				  "WetShore",
+				  "Spray"})
 				TagProperty(body, property, "Rendering");
 			for (const std::string_view property :
 				 {"CellSize",
@@ -301,6 +303,9 @@ namespace engine::scene {
 			{"Roughness", "Width of the sun's glitter, 0 mirror to 1 matt."},
 			{"Ripples", "Strength of the ripples too small to be waves, 0 to 2."},
 			{"WetShore", "Metres above the water line the shore stays wet."},
+			{"Spray",
+			 "Drops and mist at the foot of a River's falls, and where the waves of an Ocean with ShoreWaves "
+			 "strike steep ground, 0 for none to 2."},
 		};
 	}
 

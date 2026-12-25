@@ -64,7 +64,9 @@ are (`ClimateScale`). Then the ground changes them:
   0.65, is that of real air. Raise it to give a small hill a tree line.
 - A slope that faces +Z, which is south, is warmer and drier. One that faces away
   is cooler and damper.
-- Steep ground loses soil and water.
+- Steep ground loses soil and water. On generated ground a gully gathers what the
+  ribs beside it lose, so a mountain's trees stand in its gullies and leave bare rock
+  between. Digging does not change this.
 - Ground just above `WaterLevel` is wet. Nothing but water plants grows below it. The
   same holds beside and in the rivers and ponds of a smooth terrain.
 
@@ -72,7 +74,8 @@ Each species has a niche for temperature, moisture, fertility, slope, light and
 distance from water. A niche is four numbers: nothing grows outside the first and
 the last, and it grows best between the middle two. The place picks a species by
 how well it suits each one, how abundant each is, and a patch map that makes a
-species gather in groups.
+species gather in groups. `SizeVariation` says how much smaller or larger a plant may
+be: a tree by itself, ground cover mostly together with what grows around it.
 
 Trees are placed first, then shrubs, then ground cover. A plant too close to one
 placed before it gives way, and a crown shades what is under it, so ferns and moss
@@ -247,8 +250,9 @@ kept to 56 metres from a viewer.
 
 How much a coarser level covers, of what the finer one covers where it takes over: the
 mean of eight plants from four sides, at age 0.54 (young) and 1 (grown).
-`a crown covers as much where its coarser level takes over` in `tests/Growth.cpp` keeps
-each of these between 78 and 122 %, with four plants from one side.
+`a plant covers as much where its coarser level takes over` in `tests/Growth.cpp` keeps
+each of these between 78 and 122 %, with four plants from one side. It looks at the
+plants on the ground too: they keep 81 to 118 % at 20 and at 38 metres.
 
 | Species | 2 of 1, young | 2 of 1, grown | 3 of 2, young | 3 of 2, grown |
 |---------|---------------|---------------|---------------|---------------|

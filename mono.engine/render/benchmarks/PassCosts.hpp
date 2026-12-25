@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace engine::render::test {
+namespace engine::render::bench {
 	// Milliseconds the device spent in each pass, over some frames.
 	class PassCosts {
 	  public:

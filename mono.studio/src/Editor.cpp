@@ -24,6 +24,7 @@
 #include <engine/game/CollisionContent.hpp>
 #include <engine/game/PhysicalParticles.hpp>
 #include <engine/game/ScriptNetwork.hpp>
+#include <engine/game/WaterSpray.hpp>
 #include <engine/game/WeatherGround.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/gui/Registration.hpp>
@@ -1018,6 +1019,7 @@ namespace studio {
 		// cannot be the only caller: by then a world exists.
 		engine::physics::RegisterPhysicsComponents();
 		engine::water::RegisterWaterTypes();
+		engine::game::RegisterWaterSpray();
 
 		engine::world::UniverseSettings interactiveWorlds;
 		interactiveWorlds.CatchUpShare = engine::world::INTERACTIVE_CATCH_UP_SHARE;
@@ -3360,8 +3362,15 @@ namespace studio {
 						// here.
 						{
 							ENGINE_PROFILE_CAT("preview particles", engine::core::ProfileCategory::Particles);
+							const engine::game::SprayView sprayView{
+								eye,
+								lens,
+								static_cast<float>(target.Width) /
+									static_cast<float>(std::max(target.Height, 1u)),
+								true
+							};
 							(void)AdvanceStudioParticlePreview(
-								store, frameSeconds, particleWorldRunning, particlesEnabled
+								store, frameSeconds, particleWorldRunning, particlesEnabled, &sprayView
 							);
 						}
 					}

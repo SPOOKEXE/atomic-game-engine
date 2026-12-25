@@ -9,11 +9,11 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 536
+components = 538
 classes = 263
-properties = 5536
+properties = 5539
 enums = 147
-functions = 332
+functions = 333
 
 services = 29
 service_methods = 339
@@ -299,7 +299,7 @@ described = false
 ["components"."effects.InterfaceParticles"]
 name = "effects.InterfaceParticles"
 kind = "Data"
-size = 624
+size = 648
 alignment = 8
 trivial = false
 serialisable = true
@@ -311,7 +311,7 @@ described = false
 ["components"."effects.ParticleEmitter"]
 name = "effects.ParticleEmitter"
 kind = "Data"
-size = 1300
+size = 1304
 alignment = 4
 trivial = true
 serialisable = true
@@ -335,7 +335,7 @@ described = false
 ["components"."effects.ParticleSystem"]
 name = "effects.ParticleSystem"
 kind = "Data"
-size = 528
+size = 552
 alignment = 8
 trivial = false
 serialisable = true
@@ -5423,7 +5423,7 @@ described = false
 ["components"."scene.WaterAppearance"]
 name = "scene.WaterAppearance"
 kind = "Data"
-size = 64
+size = 68
 alignment = 4
 trivial = true
 serialisable = true
@@ -5488,6 +5488,18 @@ alignment = 4
 trivial = true
 serialisable = true
 raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.WaterShore"]
+name = "scene.WaterShore"
+kind = "Data"
+size = 8
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = true
 padded = false
 wire_size = 0
 described = false
@@ -6310,6 +6322,18 @@ described = false
 
 ["components"."water.Regions"]
 name = "water.Regions"
+kind = "Data"
+size = 24
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."water.Shores"]
+name = "water.Shores"
 kind = "Data"
 size = 24
 alignment = 8
@@ -39192,7 +39216,7 @@ name = "ParticleEmitter"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "effects.ParticleEmitter", "effects.EmitterSlot"]
-property_count = 57
+property_count = 58
 
 ["classes"."ParticleEmitter"."properties"."Parent"]
 name = "Parent"
@@ -39666,6 +39690,18 @@ writes = ["effects.ParticleEmitter"]
 
 ["classes"."ParticleEmitter"."properties"."ZOffset"]
 name = "ZOffset"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ParticleEmitter"]
+writes = ["effects.ParticleEmitter"]
+
+["classes"."ParticleEmitter"."properties"."DepthFade"]
+name = "DepthFade"
 type = "Float"
 value_size = 4
 kind = "Field"
@@ -69771,7 +69807,7 @@ name = "WaterBody"
 creatable = true
 inherits = "PVInstance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot", "scene.WaterBody", "scene.WaterWaves", "scene.WaterBalance", "scene.WaterLedger", "scene.WaterAppearance", "scene.WaterCells"]
-property_count = 55
+property_count = 57
 
 ["classes"."WaterBody"."properties"."Parent"]
 name = "Parent"
@@ -70005,6 +70041,18 @@ writes = ["scene.WaterBody"]
 
 ["classes"."WaterBody"."properties"."Enabled"]
 name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterBody"]
+writes = ["scene.WaterBody"]
+
+["classes"."WaterBody"."properties"."ShoreWaves"]
+name = "ShoreWaves"
 type = "Bool"
 value_size = 1
 kind = "Field"
@@ -70426,6 +70474,18 @@ writes = ["scene.WaterAppearance"]
 
 ["classes"."WaterBody"."properties"."WetShore"]
 name = "WetShore"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.WaterAppearance"]
+writes = ["scene.WaterAppearance"]
+
+["classes"."WaterBody"."properties"."Spray"]
+name = "Spray"
 type = "Float"
 value_size = 4
 kind = "Field"
@@ -75791,6 +75851,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."FillBlock"]
 name = "FillBlock"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."FillHeights"]
+name = "FillHeights"
 owner = "Instance"
 kind = "Method"
 source = "neutral"

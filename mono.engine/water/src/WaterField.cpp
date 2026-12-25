@@ -493,11 +493,7 @@ namespace engine::water {
 			points.reserve(network.Points().size());
 			for (const scene::RiverPoint &point : network.Points())
 				points.push_back({{point.X, point.Y, point.Z}, {point.Width, point.Depth, point.Speed}});
-			std::vector<RiverStretch> stretches;
-			stretches.reserve(network.Stretches().size());
-			for (const scene::RiverStretch &stretch : network.Stretches())
-				stretches.push_back({stretch.First, stretch.Count});
-			return std::make_shared<const RiverChannels>(points, stretches, 0.0f);
+			return std::make_shared<const RiverChannels>(points, network.Stretches(), 0.0f);
 		}
 	}
 

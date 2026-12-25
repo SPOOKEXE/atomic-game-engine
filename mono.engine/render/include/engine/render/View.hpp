@@ -136,6 +136,9 @@ namespace engine::render {
 		// Whether an untextured quad receives the analytic soft-disc mask.
 		bool SoftParticles = false;
 
+		// Metres in front of a surface over which a quad fades away, or 0.
+		float DepthFade = 0.0f;
+
 		// The emitter's `scene::ContentEffect` grade.
 		scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
 

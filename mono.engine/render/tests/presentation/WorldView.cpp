@@ -10,6 +10,7 @@
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/scene/Attachments.hpp>
+#include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -18,6 +19,7 @@
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
+#include <engine/scene/environment/LocalLight.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/weather/Runtime.hpp>
@@ -1232,6 +1234,95 @@ TEST_CASE(
 	CHECK(frame.WeatherTerrainRevision == 0);
 }
 
+TEST_CASE("a lamp lights the world from where its part is drawn", "[render][world-view]") {
+	RegisterViewClasses();
+	ecs::Store store("lamps-between-ticks");
+	store.SetResource(render::DrawList{});
+	const auto workspace = scene::InstallServices(store);
+	const auto carrier = PartAt(store, {10.0f, 2.0f, 0.0f});
+	REQUIRE(store.SetParent(carrier, workspace));
+	const auto under = [&](const char *className, ecs::Entity parent) {
+		const auto child = store.CreateInstance(ecs::Classes::Find(core::Name(className)), className);
+		REQUIRE(store.SetParent(child, parent));
+		return child;
+	};
+	const auto socket = under("Attachment", carrier);
+	const core::CFrame inside(core::Vector3{0.0f, 0.0f, 0.25f});
+	store.GetMutable<scene::Attachment>(socket)->Frame = inside;
+	const auto bulb = under("PointLight", carrier), torch = under("SpotLight", socket);
+	const auto glow = under("LightEmitter", carrier);
+	// One range each tells them apart in the collected rows.
+	store.GetMutable<scene::Light>(bulb)->Range = 11.0f;
+	store.GetMutable<scene::Light>(torch)->Range = 12.0f;
+	store.GetMutable<scene::LightEmitter>(glow)->Range = 13.0f;
+	// A part shown for the first time starts where it is, so it is shown first.
+	REQUIRE(scene::SyncRendered(store) == 1);
+
+	const core::CFrame before(core::Vector3{10.0f, 2.0f, 0.0f});
+	const core::CFrame now =
+		core::CFrame(core::Vector3{12.0f, 2.0f, 0.0f}) * core::CFrame::Angles(0.0f, 0.8f, 0.0f);
+	store.AdvanceTick(1.0f / 60.0f);
+	store.Set(carrier, scene::PreviousTransform{before});
+	store.Set(carrier, scene::Transform{now});
+	(void)scene::ResolveAttachments(store);
+
+	const auto check = [&](const core::CFrame &wanted) {
+		std::vector<render::SceneLight> lights;
+		REQUIRE(render::CollectLights(store, {}, lights) == 3);
+		const auto at = [&](float range) -> const render::SceneLight & {
+			const auto found = std::ranges::find(lights, range, &render::SceneLight::Range);
+			REQUIRE(found != lights.end());
+			return *found;
+		};
+		const core::Vector3 held = (wanted * inside).Position;
+		CHECK((at(11.0f).Position - wanted.Position).Magnitude() < 1e-4f);
+		CHECK((at(12.0f).Position - held).Magnitude() < 1e-4f);
+		CHECK((at(13.0f).Position - wanted.Position).Magnitude() < 1e-4f);
+		const auto face = scene::NormalOf(store.Get<scene::Light>(torch)->Face);
+		CHECK((at(12.0f).Direction - wanted.VectorToWorldSpace(face)).Magnitude() < 1e-4f);
+		// The part that is kept from shadowing its lamp is the drawn one too.
+		for (const float range : {11.0f, 12.0f, 13.0f}) {
+			CHECK(at(range).HousingReach > 0.0f);
+			CHECK((at(range).Housing - wanted.Position).Magnitude() < 1e-4f);
+		}
+	};
+	const auto drawn = [&] {
+		const auto *list = store.Resource<render::DrawList>();
+		REQUIRE(list->Instances.size() == 1);
+		return list->Instances[0].Frame;
+	};
+	for (const float alpha : {0.0f, 0.25f, 0.5f, 1.0f}) {
+		INFO("alpha " << alpha);
+		store.SetFrame(1.0f / 240.0f, alpha);
+		render::CollectInstances(store);
+		REQUIRE(std::abs(drawn().Position.X - (10.0f + 2.0f * alpha)) < 1e-4f);
+		check(drawn());
+	}
+
+	// A record of the world has the light at the tick, whatever is drawn.
+	store.SetFrame(1.0f / 240.0f, 0.25f);
+	scene::ResolvedLocalLight resolved;
+	REQUIRE(
+		scene::ResolveLocalLight(store, torch, *store.Get<scene::Light>(torch), resolved) ==
+		scene::LocalLightRejection::None
+	);
+	CHECK((resolved.Position - (now * inside).Position).Magnitude() < 1e-4f);
+
+	// A picture of the tick itself has its lamps there as well.
+	{
+		const scene::PictureAtTick still(store);
+		render::CollectInstances(store, render::DrawCollectionTime::CurrentTick);
+		REQUIRE(std::abs(drawn().Position.X - 12.0f) < 1e-4f);
+		check(drawn());
+	}
+	CHECK(store.Time().Alpha == 0.25f);
+
+	// A hidden part has no sure last tick, so its lamps stay at this one.
+	store.SetFrame(1.0f / 240.0f, 0.25f);
+	store.Remove<scene::Rendered>(carrier);
+	check(now);
+}
+
 TEST_CASE("a light field is collected as a shadow-casting light past its own part", "[render][world-view]") {
 	RegisterViewClasses();
 	ecs::Store store("light-field-collection");
@@ -1262,9 +1353,12 @@ TEST_CASE("a light field is collected as a shadow-casting light past its own par
 	const auto lamp = store.CreateInstance(ecs::Classes::Find(core::Name("PointLight")), "lamp");
 	REQUIRE(store.SetParent(lamp, socket));
 	const auto housedAt = [&](core::Vector3 position) {
-		store.GetMutable<scene::Attachment>(socket)->WorldFrame.Position = position;
+		store.GetMutable<scene::Attachment>(socket)->Frame.Position =
+			position - core::Vector3{3.0f, 1.0f, -2.0f};
 		REQUIRE(render::CollectLights(store, {}, lights) == 2);
-		const auto found = std::ranges::find(lights, position, &render::SceneLight::Position);
+		const auto found = std::ranges::find_if(lights, [&](const render::SceneLight &light) {
+			return (light.Position - position).Magnitude() < 1e-4f;
+		});
 		REQUIRE(found != lights.end());
 		return found->HousingReach > 0.0f;
 	};

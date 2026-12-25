@@ -163,6 +163,8 @@ TEST_CASE("an edge joins a reader to the node that wrote what it reads", "[graph
 	CHECK(Joined(graph, layout, "decals", "deferred-lighting", "normal"));
 	CHECK(Joined(graph, layout, "fog", "mirror-overlay", "volume-lit"));
 	CHECK(Joined(graph, layout, "mirror-overlay", "transparent", "mirrored"));
+	// Particles fade in front of water too, so it is the depth with the water in it.
+	CHECK(Joined(graph, layout, "water-surface", "transparent", "linear-depth"));
 	CHECK(Joined(graph, layout, "transparent", "highlights", "display"));
 	CHECK(Joined(graph, layout, "highlights", "water-underwater", "display"));
 	CHECK(Joined(graph, layout, "water-underwater", "transparent-passes", "display"));

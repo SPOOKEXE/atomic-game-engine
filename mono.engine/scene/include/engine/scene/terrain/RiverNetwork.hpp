@@ -12,6 +12,7 @@
 // @tier L7 · shared
 
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/terrain/TerrainSurface.hpp>
 
 #include <array>
 #include <cstdint>
@@ -40,6 +41,17 @@ namespace engine::scene {
 
 	// How far from the world's zero, along x and z, rivers are looked for, in metres.
 	inline constexpr double RIVER_LAND = 75'008.0;
+
+	// Metres from the eye for each metre of a river's width at which it is painted on the
+	// ground and has no water of its own any more: where the cells of the ground have become
+	// as wide as it is, and hold no bed for it. Along the widest of the three axes.
+	// `river-switch.glsl` has the rest of the rule. What belongs to the water, such as its
+	// spray, ends there too.
+	//
+	// @param detail `SmoothTerrain::Detail`, by which the ground picks its cells.
+	constexpr float RiverSwitchMetres(float detail) {
+		return 1.05f * float(TERRAIN_CHUNK_CELLS) * detail;
+	}
 
 	// One point in the middle of a stream, in metres from the world's zero.
 	//

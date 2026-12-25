@@ -4,8 +4,8 @@
 //
 // Three smooth noise maps set the climate of the level ground. Height cools it,
 // a slope that faces the noon sun is warmer and drier, steep ground sheds its
-// soil and water, and ground near the water line is wet. The sun stands over +Z,
-// which is south.
+// soil and water, a gully gathers what the ribs beside it lose, and ground near the
+// water line is wet. The sun stands over +Z, which is south.
 //
 // Which plant grows where follows from these numbers, and a server and its
 // clients each work them out, so this is hashing, arithmetic and square roots
@@ -66,12 +66,14 @@ namespace engine::vegetation {
 	// @param normal   Unit normal of the ground there.
 	// @param water    Height of water beside the place, a stream's or a pond's. It counts
 	//                 where it is higher than the layer's own `WaterLevel`.
+	// @param hollow   1 in a deep gully, -1 on a sharp rib, 0 on an even slope.
 	// @threadsafe
 	ClimateSample SampleClimate(
 		const ClimateSettings &settings,
 		const world::WorldPoint &place,
 		const core::Vector3 &normal,
-		float water = NO_WATER
+		float water = NO_WATER,
+		float hollow = 0.0f
 	);
 
 	// The angle of a unit normal from straight up, in degrees, within 0.01.

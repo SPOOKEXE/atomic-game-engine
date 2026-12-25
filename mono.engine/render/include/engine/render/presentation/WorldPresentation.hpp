@@ -343,7 +343,8 @@ namespace engine::render {
 	//
 	// @param store The world being presented.
 	void CollectInstances(ecs::Store &store);
-	// Rebuilds the draw list using the requested completed-tick time policy.
+	// Rebuilds the draw list using the requested completed-tick time policy. What
+	// is collected beside the rows of `CurrentTick` needs a `scene::PictureAtTick`.
 	void CollectInstances(ecs::Store &store, DrawCollectionTime time);
 
 	// Rebuilds the flat joint palette and assigns each skinned draw row its run.
@@ -384,7 +385,8 @@ namespace engine::render {
 
 	// Collects and orders the lights relevant to one camera.
 	//
-	// Lights without a parent transform, and lights marked scene::OutsideWorld,
+	// A light stands where its part is drawn in this picture. Lights without a
+	// parent transform, and lights marked scene::OutsideWorld,
 	// are skipped, then the result is capped by distance from their influence
 	// volume to visible receiver bounds. Portal
 	// transport is captured as a bounded seam light field by the render graph,

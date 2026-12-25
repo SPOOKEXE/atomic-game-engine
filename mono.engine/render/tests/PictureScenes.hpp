@@ -2,12 +2,12 @@
 
 // A mirror and a passage, for tests and measurements of what they show.
 
-#include "RenderFixture.hpp"
-
 #include <engine/render/Renderer.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
+
+#include <stdexcept>
 
 namespace engine::render::test {
 
@@ -33,7 +33,8 @@ namespace engine::render::test {
 			pane.Second = {0.0f, high, 0.0f};
 			pane.FarPlane = farPlane;
 			const auto eye = scene::ReflectCamera(pane, camera, {});
-			REQUIRE(eye.Renders);
+			// Benchmarks use this too, and they have no `REQUIRE`.
+			if (!eye.Renders) throw std::runtime_error("the camera does not see the mirror");
 			Surface.Frame = eye.Frame;
 			Surface.Projection = scene::SurfaceProjection(eye.Lens, eye.Frame);
 			Surface.PaneCentre = pane.Centre;

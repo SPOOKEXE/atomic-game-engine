@@ -201,20 +201,34 @@ namespace engine::water {
 	)
 		: Near(PIECE_CELL_METRES), Whole(Nowhere()), Rise(level) {
 		ENGINE_PROFILE_CAT("water.rivers", core::ProfileCategory::Physics);
+		// Which of the kept ones each point is.
+		std::vector<uint32_t> places(points.size(), RiverStretch::NOWHERE);
 		for (const RiverStretch &stretch : stretches) {
-			const RiverStretch run{static_cast<uint32_t>(Kept.size()), 0};
-			for (const ChannelPoint &point : points.subspan(stretch.First, stretch.Count))
-				if (Usable(point.Position)) Kept.push_back(Sane(point));
-			const auto count = static_cast<uint32_t>(Kept.size()) - run.First;
-			if (count < 2)
-				Kept.resize(run.First);
-			else
-				Runs.push_back({run.First, count});
+			const auto first = static_cast<uint32_t>(Kept.size());
+			for (uint32_t at = stretch.First; at < stretch.First + stretch.Count; at++) {
+				if (!Usable(points[at].Position)) continue;
+				places[at] = static_cast<uint32_t>(Kept.size());
+				Kept.push_back(Sane(points[at]));
+			}
+			const auto count = static_cast<uint32_t>(Kept.size()) - first;
+			if (count < 2) {
+				Kept.resize(first);
+				std::fill_n(places.begin() + stretch.First, stretch.Count, RiverStretch::NOWHERE);
+				continue;
+			}
+			Runs.push_back({first, count, stretch.Into});
+		}
+		for (RiverStretch &run : Runs) {
+			const uint32_t into = run.Into < places.size() ? places[run.Into] : RiverStretch::NOWHERE;
+			run.Into = into < run.First + run.Count ? RiverStretch::NOWHERE : into;
 		}
 		Before.resize(Kept.size());
 		Ways.resize(Kept.size());
-		for (uint32_t stretch = 0; stretch < Runs.size(); stretch++)
+		for (uint32_t stretch = 0; stretch < Runs.size(); stretch++) {
+			const auto first = static_cast<uint32_t>(Cut.size());
 			CutStretch(stretch);
+			FindFalls(stretch, first);
+		}
 		for (const ChannelPoint &point : Kept)
 			Bed = std::max(Bed, point.Shape.Depth + Rise);
 
@@ -303,6 +317,36 @@ namespace engine::water {
 		Ways[run.First + run.Count - 1] = static_cast<float>(way);
 	}
 
+	void RiverChannels::FindFalls(uint32_t stretch, uint32_t firstPiece) {
+		constexpr float WATER_WEIGHT = 9810.0f;
+		const RiverStretch run = Runs[stretch];
+		const std::span<const ChannelPoint> points = std::span(Kept).subspan(run.First, run.Count);
+		uint32_t piece = firstPiece;
+		for (uint32_t lip = 0; lip + 1 < run.Count; lip++) {
+			if (!Falls(points, lip)) continue;
+			uint32_t foot = lip + 1;
+			while (foot + 1 < run.Count && Falls(points, foot))
+				foot++;
+			while (piece + 1 < Cut.size() && Cut[piece + 1].From <= Before[run.First + foot])
+				piece++;
+			const scene::WaterPoint &above = points[lip].Shape, &below = points[foot].Shape;
+			const float height = points[lip].Position.Y - points[foot].Position.Y;
+			// The pool at the foot may be wider than the water that falls into it.
+			const float width = std::min(above.Width, below.Width);
+			const float brought =
+				std::fabs(above.Speed) * std::max(above.Depth + Rise, 0.0f) * above.Width / width;
+			Drops.push_back(
+				{.Piece = piece,
+				 .Foot = points[foot].Position + Vector3{0.0f, Rise, 0.0f},
+				 .Along = HeadingAt(run.First + foot),
+				 .HalfWidth = width * 0.5f,
+				 .Height = height,
+				 .Watts = WATER_WEIGHT * brought * height}
+			);
+			lip = foot - 1;
+		}
+	}
+
 	bool RiverChannels::MadeFrom(std::span<const ChannelPoint> points, float level) const {
 		if (level != Rise || Runs.size() != 1) return false;
 		size_t at = 0;
@@ -326,6 +370,15 @@ namespace engine::water {
 		for (uint32_t at = segment + 1; at + 1 < run.Count; at++)
 			if (const Vector3 way = of(at); way.Magnitude() > PLUMB_METRES) return way.Unit();
 		return {1.0f, 0.0f, 0.0f};
+	}
+
+	Vector3 RiverChannels::HeadingAt(uint32_t point) const {
+		const RiverStretch run = *(std::ranges::upper_bound(Runs, point, {}, &RiverStretch::First) - 1);
+		const uint32_t at = point - run.First, segment = std::min(at, run.Count - 2);
+		const std::span<const ChannelPoint> points = std::span(Kept).subspan(run.First, run.Count);
+		const auto handles = HandlesOf(ReachOf(points, segment, points[at].Position));
+		const Vector3 way = at == segment ? handles[1] - handles[0] : handles[3] - handles[2];
+		return way.Magnitude() > PLUMB_METRES ? way.Unit() : Heading(run, segment);
 	}
 
 	std::unique_ptr<const RiverChannels::Sections> RiverChannels::Make(const RiverPiece &piece) const {

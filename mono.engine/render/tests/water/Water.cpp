@@ -208,7 +208,7 @@ TEST_CASE("a flat camera has its water grid under the picture", "[render][water]
 	}
 }
 
-TEST_CASE("a river knows the still water its ends run into", "[render][water]") {
+TEST_CASE("a river knows the water its ends run into", "[render][water]") {
 	water::WaterField field;
 	std::vector<WaterDraw> bodies;
 	const auto add = [&](scene::WaterShape shape, WaterKind kind, Vector3 place, Vector3 size) {
@@ -244,6 +244,49 @@ TEST_CASE("a river knows the still water its ends run into", "[render][water]") 
 	CHECK(joins[1].Shape.z == 1.0f);
 	CHECK(joins[1].Shape.x == static_cast<float>(WaterKind::Ellipse));
 	CHECK(joins[1].Place == glm::vec4{0, 0, 20, 10});
+
+	// A stream into the middle of a wider river that runs along X, whose zero is not the
+	// world's. A run too short to be one, and a point that is no number, are left out before
+	// them, and they still know theirs.
+	const std::array waters{
+		water::ChannelPoint{{0, 0, 0}, {}},
+		water::ChannelPoint{{0, 0.1f, 40}, {2, 0.3f, 1}},
+		water::ChannelPoint{{0, std::nanf(""), 20}, {2, 0.3f, 1}},
+		water::ChannelPoint{{0, 0, 0}, {2, 0.3f, 1}},
+		water::ChannelPoint{{-50, 0, 0}, {12, 1, 1}},
+		water::ChannelPoint{{0, 0, 0}, {12, 1, 1}},
+		water::ChannelPoint{{50, 0, 0}, {12, 1, 1}}
+	};
+	const std::array<water::RiverStretch, 3> stretches{{{0, 1, 5}, {1, 3, 5}, {4, 3, 2}}};
+	WaterRiver both;
+	both.Body = 2;
+	both.Zero = {1000, 30, 0};
+	both.Channels = std::make_shared<const water::RiverChannels>(waters, stretches, 0.5f);
+	REQUIRE(both.Channels->Stretches().size() == 2);
+	CHECK(both.Channels->Stretches()[0] == water::RiverStretch{0, 2, 3});
+	CHECK(both.Channels->Stretches()[1] == water::RiverStretch{2, 3});
+	const auto stream = JoinsOf(bodies, field, both, 0), wide = JoinsOf(bodies, field, both, 1);
+	CHECK(stream[0].Shape.z == 0.0f);
+	CHECK(stream[1].Shape == glm::vec4{static_cast<float>(WaterKind::Rectangle), 30.5f, 1, 0});
+	CHECK(stream[1].Place == glm::vec4{1000, 0, 6, 12});
+	CHECK(glm::length(stream[1].Axes - glm::vec4{0, 1, 1, 0}) < 1.0e-5f);
+	CHECK(wide[1].Shape.z == 0.0f);
+
+	// The wider one is drawn first, or its surface would hide the end of the stream.
+	WaterSet set;
+	set.Field = field;
+	set.Bodies = bodies;
+	uint32_t row = 0;
+	for (const water::RiverPiece &piece : both.Channels->Pieces()) {
+		both.Rows.push_back(row);
+		row += piece.Steps + 1;
+	}
+	const core::CFrame above = core::CFrame::LookAt({1000, 130, 60}, {1000, 30, 0});
+	const glm::mat4 view = scene::ResolveCamera(above, {}, 1.6f).ViewProjection;
+	std::vector<uint32_t> order;
+	for (const RiverRun &run : RunsInView(set, both, view, above.Position, false))
+		if (order.empty() || order.back() != run.Stretch) order.push_back(run.Stretch);
+	CHECK(order == std::vector<uint32_t>{1, 0});
 }
 
 TEST_CASE("water is drawn over, through and under", "[render][gpu][water][.]") {
@@ -442,6 +485,34 @@ TEST_CASE("a shore foams as far as its waves and current wash", "[render][gpu][w
 	CHECK(running > none + 100);
 	CHECK(ripple > none);
 	CHECK(swell > ripple * 2);
+}
+
+TEST_CASE("a creek that climbs past the eye goes on above its height", "[render][gpu][water][.]") {
+	Scene scene;
+	// A red bed that rises one in five away from the eye, and thick green water along it.
+	scene.Rows[0].Frame = core::CFrame{Vector3{0, -0.5f, -8}} * core::CFrame::Angles(0.1974f, 0, 0);
+	scene.Rows[0].Tint = {.9f, .05f, .02f};
+	scene.Rows[1].Frame.Position = {0, 0, 500};
+	const ecs::Entity creek = scene.Add(scene::WaterShape::River, {1, 1, 1});
+	for (const float along : {10.0f, -20.0f, -50.0f, -80.0f}) {
+		const ecs::Entity point = scene.Store.CreateInstance(scene::WaterPointClass(), "Point");
+		scene.Store.GetMutable<scene::Transform>(point)->Frame.Position = {0, -0.2f * along - 1.0f, along};
+		auto *shape = scene.Store.GetMutable<scene::WaterPoint>(point);
+		shape->Width = 12;
+		shape->Depth = 0.6f;
+		REQUIRE(scene.Store.SetParent(point, creek));
+	}
+	auto *look = scene.Store.GetMutable<scene::WaterAppearance>(creek);
+	look->Foam = 0;
+	look->Turbidity = 1;
+	look->Colour = {0.05f, 0.9f, 0.1f};
+	// Level with the water 15 m off, which stands in the middle of the picture.
+	scene.Seen.CameraFrame = core::CFrame::LookAt({0, 1, 5}, {0, 1, -20});
+	const test::CapturedImage image = scene.Draw("uphill");
+	const Mean below = MeanOf(image, .45, .52, .55, .56), above = MeanOf(image, .45, .44, .55, .48);
+	CAPTURE(below.Red, below.Green, above.Red, above.Green);
+	CHECK(below.Green > below.Red);
+	CHECK(above.Green > above.Red);
 }
 
 TEST_CASE(

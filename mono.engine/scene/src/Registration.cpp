@@ -3613,7 +3613,8 @@ namespace engine::scene {
 		 "The authority's running account of one WaterBody: rain and inflow not yet worth a change of "
 		 "level. Saved, never sent."},
 		{"scene.WaterAppearance",
-		 "How a WaterBody looks: colour, absorption, foam, refraction and the wet band on its shore."},
+		 "How a WaterBody looks: colour, absorption, foam, spray, refraction and the wet band on its "
+		 "shore."},
 		{"scene.WaterPoint", "One point a river runs through: width, depth and speed there."},
 		{"scene.Buoyancy",
 		 "Under a part, how that part answers water: its displaced volume, its drag, or nothing at all."},
