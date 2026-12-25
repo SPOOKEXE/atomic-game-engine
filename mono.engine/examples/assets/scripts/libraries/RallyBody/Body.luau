@@ -17,6 +17,7 @@ local Track = require(script.Parent.Parent.RallyTrack.Track)
 local Types = require(script.Parent.Parent.RallyShared.Types)
 local WheelMeshes = require(script.Parent.Wheel)
 local Woods = require(script.Parent.Woods)
+local Ask = require(script.Parent.Parent.RallyShared.Ask)
 
 local Body = {}
 Body.__index = Body
@@ -181,18 +182,27 @@ local function Together(jobs: { () -> () })
 	end
 end
 
-local function Shader(model: Model, name: string, source: string)
+local function Shader(parent: Instance, name: string, source: string)
+	if parent:FindFirstChild(name) ~= nil then
+		return
+	end
 	local shader = Instance.new("ShaderScript")
 	shader.Name = name
 	shader.Source = source
-	shader.Parent = model
+	shader.Parent = parent
+	Ask(parent, name)
+end
+
+-- Puts the car's shaders under `parent`, once. Called ahead of `new`, they are compiled with those of the other libraries.
+function Body.Warm(parent: Instance)
+	Shader(parent, Paint.Solid, Paint.SolidSource)
+	Shader(parent, Paint.Glass, Paint.GlassSource)
 end
 
 function Body.new(parent: Instance): Body
 	local model = Instance.new("Model")
 	model.Name = "KestrelR4"
-	Shader(model, Paint.Solid, Paint.SolidSource)
-	Shader(model, Paint.Glass, Paint.GlassSource)
+	Body.Warm(parent)
 	model.Parent = parent
 
 	local pieces: { Piece } = {}

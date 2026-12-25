@@ -227,6 +227,12 @@ local FALLEN, FALLEN_APART = "Odd4", 34
 
 -- Dead stems and twigs between the first trunks of a wall or a pine wood. Noise over some `THICKET` metres is above `CAUGHT` in
 -- about one place of three: there it is a tangle, and nothing in the rest. They reach `TANGLED` metres in, where the dark begins.
+-- How much of its light a conifer has lost `DEEP` metres further in than `LIT`, which counts from the first trunks. The outer rows
+-- keep all of theirs, so that green stands before the dark. 0 leaves the inside as light as the edge.
+local INSIDE, LIT, DEEP = 0.4, 6, 9
+-- Dark brushwood stands beside this share of the trees from `MURKY[1]` to `MURKY[2]` metres behind the first trunks. It closes the
+-- bright holes between them near the ground.
+local MURK, MURKY = 0.65, { 6, 30 }
 local THICKET, CAUGHT, TANGLED = 7, 0.1, 12
 
 -- A number from 0 to 1 that belongs to a square of the plain.
@@ -431,6 +437,10 @@ function Stands.Each(
 			if small and rule.Under then
 				bright *= 0.5
 			end
+			if not BROAD[kind] and kind ~= "Shoot1" and dense then
+				local inward = math.clamp((off - Stands.Front(along, aside) - LIT) / DEEP, 0, 1)
+				bright *= 1 - INSIDE * inward * inward * (3 - 2 * inward)
+			end
 			local red, green, blue = (0.82 + 0.34 * hue) * bright, bright, (1.08 - 0.34 * hue) * bright
 			local tint = math.floor(math.min(red, 1) * 255)
 				+ math.floor(math.min(green, 1) * 255) * 256
@@ -464,6 +474,15 @@ function Stands.Each(
 			end
 			plant(kind, Vector3.new(x, y, z), scale, yaw, tint, aside, leanX, leanZ)
 			planted += 1
+			if dense and not small then
+				local inward = off - Stands.Front(along, aside)
+				-- The far digits of `turn` once more.
+				if inward > MURKY[1] and inward < MURKY[2] and turn * 331 % 1 < MURK then
+					local way = turn * 6.283
+					plant("Murk1", Vector3.new(x + 1.3 * math.cos(way), y, z + 1.3 * math.sin(way)), 0.8 + 0.5 * girth, way, 4294967295, aside, 0, 0)
+					planted += 1
+				end
+			end
 			if dense and not small and off < Stands.Front(along, aside) + TANGLED then
 				local caught = math.noise(x / THICKET, z / THICKET, 21.5)
 				if caught > CAUGHT then

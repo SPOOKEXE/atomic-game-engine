@@ -29,14 +29,27 @@ const vec3 LIT = vec3(0.250, 0.267, 0.274), SHADED = vec3(0.158, 0.170, 0.176);
 // and wide, between which heights of them a gap goes over into a clump, and how much hangs in a gap and in a clump.
 const vec2 LARGE = vec2(1.5, 0.46), SMALL = vec2(0.55, 0.18), GAPS = vec2(0.20, 0.80), HANGS = vec2(0.16, 1.80);
 // The jets that a tyre throws, before they are torn to mist: metres long, how many lie side by side, how deep the gaps between them
-// are, and metres behind the tyre in which they are lost.
-const float JET = 0.65, JETS = 2.0, TORN = 0.82;
+// are, and metres behind the tyre in which they are lost. Shreds of them stay as deep as FRAYED: without any, a clump is a smooth ball.
+const float JET = 0.65, JETS = 2.0, TORN = 0.82, FRAYED = 0.70;
 const vec2 LOST = vec2(0.9, 2.1);
 // Every strand of a plume begins at its own distance behind the axle, between these metres, and is whole so many metres further: at
 // the tyre the water is thin and torn, and has no round front. In a slide the tyre is seen from its side, and it begins nearer by so
 // much when the car stands right across.
 const vec2 BEGINS = vec2(0.30, 1.05);
 const float FILLS = 0.65, NEARER = 0.55;
+// Near the tyre the water still hangs together, in sheets with torn edges and holes: metres behind the tyre in which it falls apart to
+// mist, and how much of it are sheets at the start.
+const vec2 SHEETS = vec2(0.7, 2.0);
+const float SHEET = 0.75;
+// Such a rag is a crowd of drops: its inside and its edge break into grains of so many metres along the flight and across, and how
+// deep. A pixel is 6 mm there for the camera behind the car: finer ones would flicker.
+const vec2 GRAIN = vec2(0.060, 0.022);
+const float ROUGH = 0.45;
+// No two tyres run through the same water. Each plume swells and thins along its own way, between these and every so many metres, and
+// each stands higher or lower and further out or in than the other for a while.
+const vec2 WANDERS = vec2(0.45, 1.55);
+const float WAVE = 2.6;
+const vec2 STANDS = vec2(0.75, 1.30), PARTS = vec2(0.2, 2.2);
 // The most that what lies behind is blurred, in pixels.
 const float BLURS = 2.6;
 // Metres from the eye in which there is none, and in which it comes in.
@@ -46,10 +59,10 @@ const vec2 CLEAR = vec2(1.2, 2.8);
 // in a metre. The chase camera sees the tyre's foot along a line that is 0.35 m high one metre behind it and rises by as much for
 // each metre more: the plume stays under that line.
 const int STREAM = 5;
-const float DOWN[5] = float[](0.55, 1.00, 1.70, 2.85, 4.60);
-const vec3 HALF[5] = vec3[](vec3(0.17, 0.050, 0.12), vec3(0.30, 0.090, 0.17), vec3(0.52, 0.17, 0.26), vec3(0.95, 0.31, 0.41), vec3(1.45, 0.45, 0.64));
-const float HIGH[5] = float[](0.06, 0.12, 0.22, 0.40, 0.56);
-const float DIMS[5] = float[](4.2, 2.6, 0.98, 0.38, 0.13);
+const float DOWN[5] = float[](0.55, 1.00, 1.70, 3.05, 5.60);
+const vec3 HALF[5] = vec3[](vec3(0.17, 0.050, 0.12), vec3(0.30, 0.090, 0.17), vec3(0.52, 0.14, 0.26), vec3(1.25, 0.205, 0.45), vec3(1.70, 0.36, 0.78));
+const float HIGH[5] = float[](0.06, 0.12, 0.19, 0.27, 0.42);
+const float DIMS[5] = float[](4.2, 2.6, 1.10, 0.64, 0.28);
 // Of a front tyre's only so many are seen: the rest goes under the car.
 const int FRONT_STREAM = 3;
 // Metres that a plume goes to its own side for each one back.
@@ -57,18 +70,18 @@ const float ASIDE = 0.11;
 // In a slide the tread still throws its water along the wheel and not along the way of the car: how much of the wheel's slant the
 // plume takes, metres in which the air ends that, and the share of its height that it loses when the car stands right across.
 const float LEANS = 1.0, LEANT = 1.3, FLATTER = 0.45;
-// Where the two have run into each other, far behind the tail.
-const int WAKE = 2;
-const float WAKE_DOWN[2] = float[](3.70, 5.30);
-const vec3 WAKE_HALF[2] = vec3[](vec3(0.90, 0.36, 0.85), vec3(1.40, 0.46, 1.15));
-const float WAKE_HIGH[2] = float[](0.42, 0.50);
-const float WAKE_DIMS[2] = float[](0.13, 0.08);
+// Where the two have run into each other, far behind the tail. The last one hangs over the lane when the car is long past.
+const int WAKE = 3;
+const float WAKE_DOWN[3] = float[](3.40, 5.30, 9.50);
+const vec3 WAKE_HALF[3] = vec3[](vec3(1.00, 0.27, 0.90), vec3(1.60, 0.33, 1.25), vec3(3.60, 0.45, 1.50));
+const float WAKE_HIGH[3] = float[](0.30, 0.38, 0.50);
+const float WAKE_DIMS[3] = float[](0.24, 0.20, 0.06);
 // A fast car drags a mass of water behind it. `rear.w` tells the speed: between these it comes, 100 to 118 km/h. How much thicker
 // and higher the wake gets by it, and the last two clouds of each plume, whose feet at the tyres stay as they are.
 const vec2 FAST = vec2(13.0, 15.2);
 const float HEAPS = 0.8, RISES = 0.1, FEEDS = 0.25;
 // The two sides of a plume are torn as its front is: between so many of its half widths the mist ends, at each stride elsewhere.
-const vec2 SIDES = vec2(0.1, 2.0);
+const vec2 SIDES = vec2(-0.1, 2.1);
 const float STRIDE = 0.55;
 
 vec3 Turned(vec3 v) {
@@ -101,10 +114,12 @@ float met = 0.0, light = 0.0;
 vec3 thrower = vec3(0.0);
 // How far the wheels slant to the water's way, to the left, and how high the plumes climb now.
 float slant = 0.0, climb = 1.0, fast = 0.0;
+// How far this tyre's plume goes aside just now.
+float parts = 1.0;
 
 // Metres to the left that a plume lies `down` metres behind its tyre.
 float Beside(float down, float own) {
-	return own * ASIDE * down + LEANS * slant * LEANT * (1.0 - exp(-max(down, 0.0) / LEANT));
+	return own * ASIDE * parts * down + LEANS * slant * LEANT * (1.0 - exp(-max(down, 0.0) / LEANT));
 }
 
 // One cloud, thickest in its middle and thinning out for ever: how much of it lies before the thing behind it.
@@ -114,7 +129,7 @@ void Meet(vec3 middle, vec3 half_, float dims) {
 	vec3 o = (from - middle) / half_, d = way / half_;
 	float across = dot(d, d), nearest = -dot(o, d) / across;
 	float off = dot(o, o) - nearest * nearest * across;
-	if (off > 14.0) return;
+	if (off > 11.0) return;
 	float narrow = sqrt(across);
 	// The share of the bell between where the mist may begin and the thing behind.
 	float share = 0.5 * (tanh(0.85 * (ends - nearest) * narrow) - tanh(0.85 * (CLEAR.x - nearest) * narrow));
@@ -123,35 +138,51 @@ void Meet(vec3 middle, vec3 half_, float dims) {
 	vec3 at = from + way * clamp(nearest, CLEAR.x, ends);
 	vec2 q = vec2(at.x - axle.w + 0.7 * at.y, at.z + 0.45 * at.y);
 	float swell = 0.62 * Noise(q / LARGE) + 0.38 * Noise(q / SMALL + 9.1), whole = mix(HANGS.x, HANGS.y, smoothstep(GAPS.x, GAPS.y, swell)), clump = whole;
-	float gone = at.x - thrower.x;
+	float gone = at.x - thrower.x, white = 0.0;
 	// Jets fan out from the tyre, so they are told by their share of the plume's width there.
 	float aside = (at.z - thrower.y - Beside(gone, thrower.z)) / (0.09 + 0.13 * max(gone, 0.0));
 	if (thrower.z != 0.0) {
-		float side = mix(SIDES.x, SIDES.y, Noise(vec2((at.x - 1.2 * axle.w) / STRIDE, 83.0 + 11.0 * thrower.y + (aside > 0.0 ? 5.0 : 0.0))));
+		vec2 edge = vec2((at.x - 1.2 * axle.w) / STRIDE, 83.0 + 11.0 * thrower.y + (aside > 0.0 ? 5.0 : 0.0));
+		float side = mix(SIDES.x, SIDES.y, 0.62 * Noise(edge) + 0.38 * Noise(edge * vec2(2.7, 1.0) + 19.0));
 		clump *= 1.0 - smoothstep(side, side + 0.9, abs(aside));
 	}
-	if (thrower.z != 0.0 && gone < LOST.y) {
+	if (thrower.z != 0.0) {
 		vec2 p = vec2((at.x - 1.4 * axle.w) / JET, aside * JETS + 31.0 + 17.0 * thrower.y);
 		// Bent, or they would lie side by side like the teeth of a comb; and each frays into finer ones.
 		p.y += 0.9 * swell;
-		float jet = 0.68 * Noise(p) + 0.32 * Noise(p * vec2(2.1, 2.7) + 5.3);
-		clump *= mix(mix(1.0, 2.0 * smoothstep(0.15, 0.90, jet), TORN) / max(whole, 0.05), 1.0, smoothstep(LOST.x, LOST.y, gone));
+		float jet = 0.62 * Noise(p) + 0.38 * Noise(p * vec2(3.1, 2.3) + 5.3);
+		float lost = smoothstep(LOST.x, LOST.y, gone);
+		clump *= mix(1.0, 2.0 * smoothstep(0.15, 0.90, jet), mix(TORN, FRAYED, lost)) * mix(1.0 / max(whole, 0.05), 1.0, lost);
 		float begins = mix(BEGINS.x, BEGINS.y, Noise(vec2(0.55 * axle.w, aside * 2.3 + 57.0 + 23.0 * thrower.y))) - NEARER * abs(slant);
 		clump *= smoothstep(begins, begins + FILLS, gone);
+		float whole_ = SHEET * (1.0 - smoothstep(SHEETS.x, SHEETS.y, gone));
+		if (whole_ > 0.0) {
+			// Short white rags, not threads: threads that all start at the tyre read as a comb. They lie askew to the flight.
+			vec2 rag = vec2(p.x + 0.35 * p.y, p.y - 0.25 * p.x);
+			float torn = 0.58 * Noise(rag * vec2(2.6, 1.3) + 41.0) + 0.42 * Noise(rag * vec2(5.2, 3.4) + 67.0);
+			// Bent by the rag's own shape, or the grains would lie in rows.
+			vec2 speck = vec2(at.x - 1.4 * axle.w, at.z + 0.8 * at.y) / GRAIN;
+			torn += ROUGH * (Noise(vec2(speck.x + 0.45 * speck.y, speck.y - 0.30 * speck.x) + 5.0 * torn) - 0.5);
+			clump *= mix(1.0, 2.2 * smoothstep(0.40, 0.66, torn), whole_);
+			white = 0.3 * whole_;
+		}
+		clump *= mix(WANDERS.x, WANDERS.y, Noise(vec2((at.x - 1.1 * axle.w) / WAVE, 301.0 + 40.0 * thrower.y)));
 	}
 	float here = dims * exp(-0.5 * off) * 2.5066 / narrow * share * clump;
 	here *= smoothstep(CLEAR.x, CLEAR.y, nearest + 0.5 / narrow);
 	met += here;
-	light += here * clamp(0.45 + 0.9 * at.y + 0.5 * (swell - 0.5), 0.0, 1.0);
+	light += here * clamp(0.45 + 0.9 * at.y + 0.5 * (swell - 0.5) + white, 0.0, 1.0);
 }
 
 // `tyre` is how far downstream it stands, how far to the left, and how much it throws.
 void Stream(vec3 tyre, float own, int clouds) {
 	if (tyre.z < 0.01) return;
 	thrower = vec3(tyre.xy, own);
+	float now = 0.16 * axle.w, stands = mix(STANDS.x, STANDS.y, Noise(vec2(now, 211.0 + 7.0 * own)));
+	parts = mix(PARTS.x, PARTS.y, Noise(vec2(now, 251.0 + 7.0 * own)));
 	for (int k = 0; k < clouds; ++k) {
 		float down = DOWN[k], s = tyre.x + down;
-		float fed = k > 2 ? fast : 0.0, high = climb * (1.0 + RISES * fed);
+		float fed = k > 2 ? fast : 0.0, high = climb * (1.0 + RISES * fed) * (k > 2 ? stands : 1.0);
 		Meet(vec3(s, HIGH[k] * high, tyre.y + Beside(down, own) + 0.5 * eye.w * s * s), HALF[k] * vec3(1.0, high, 1.0), DIMS[k] * tyre.z * THICK * (1.0 + FEEDS * fed));
 	}
 }

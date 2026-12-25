@@ -14,6 +14,13 @@ local Track = {}
 
 local wake: Wake.Wake? = nil
 local ruts: Ruts.Ruts? = nil
+-- Made ahead by `Warm`, for `Build` to take.
+local warmed: { Road: Material, Wake: Material, Land: Material }? = nil
+
+-- Makes the materials under `parent` ahead of `Build`, so that their shaders are compiled with those of the other libraries.
+function Track.Warm(parent: Instance)
+	warmed = Look.Materials(parent)
+end
 
 -- Makes the road and the land under a folder in `parent`, once.
 function Track.Build(parent: Instance): Folder
@@ -21,7 +28,8 @@ function Track.Build(parent: Instance): Folder
 	folder.Name = "RallyTrack"
 	folder.Parent = parent
 
-	local materials = Look.Materials(folder)
+	local materials = warmed or Look.Materials(folder)
+	warmed = nil
 	local painted = false
 	local stats: Ground.Stats = { Parts = 0, Vertices = 0, Triangles = 0, Pending = 0, Threads = {} }
 	table.insert(

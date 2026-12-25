@@ -174,6 +174,10 @@ Kinds.All = {
 		Make = function(level) return Deadwood.Brush(89, level) end,
 	},
 	{
+		Name = "Murk1", Flat = false, Trunk = 0, Glow = 0, Shade = 0, Levels = { 24, 45 }, Ends = 170,
+		Make = function(level) return Deadwood.Murk(131, level) end,
+	},
+	{
 		Name = "Tangle1", Flat = false, Trunk = 0, Glow = 0, Shade = 0, Levels = { 20, 45 }, Ends = 75,
 		Make = function(level) return Deadwood.Thicket(101, level) end,
 	},

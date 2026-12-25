@@ -344,7 +344,8 @@ local function Head(builder: Builder.Builder)
 	builder.Place = CFrame.identity
 end
 
-function Driver.Build(builder: Builder.Builder)
+-- The gloved hands made here stand in for those of Worn.luau where the pack is missing: they are half of the cab's building time.
+function Driver.Hands(builder: Builder.Builder)
 	builder.Open, builder.Wear, builder.Free = 1, 0, 0
 	local vertex, corner = builder.Count, #builder.Corners
 	builder.Place = HAND_AT
@@ -352,6 +353,14 @@ function Driver.Build(builder: Builder.Builder)
 	Hand.Build(builder, Slots.HandRight, 0.0029)
 	builder.Place = CFrame.identity
 	builder.Free = 0
+	builder:Mirror(vertex, corner, Slots.Other)
+	builder.Joint = Slots.Root
+end
+
+-- All else of the driver. The sleeves are needed with the pack too: behind the glass it is these that show from outside.
+function Driver.Build(builder: Builder.Builder)
+	builder.Open, builder.Wear, builder.Free = 1, 0, 0
+	local vertex, corner = builder.Count, #builder.Corners
 	Sleeve(builder)
 	builder:Mirror(vertex, corner, Slots.Other)
 	Body(builder)
@@ -389,17 +398,21 @@ function Driver.Rest(): { [number]: CFrame }
 end
 
 -- One hand's business beside holding the rim.
-type Grip = {
+export type Grip = {
 	Side: number, -- 1 right, -1 left
 	Wants: number, -- 1 while it is asked to the handbrake, eased
 	Lever: number, -- 0 on the wheel to 1 on the handbrake
 	Haste: number, -- how fast that changes, a second
 	Pull: number, -- the first finger on the paddle
+	Hold: number, -- 0 fingers lying loose on the rim to 1 clasped as hard as it goes, sprung
+	HoldHaste: number,
+	Load: number, -- how far the palm is dragged along with the wheel, -1 to 1, sprung
+	LoadHaste: number,
+	Open: number, -- how far the fingers are off the rim, below 0 closed further than round it
+	Tuck: number, -- how far the thumb lies up along the first finger
 }
 export type Driver = {
 	Grips: { Grip },
-	Open: number, -- how far the right hand is opened on its way to the lever, below 0 closed further than round the rim
-	Tuck: number, -- how far its thumb lies up along the first finger
 	Lean: Vector3, -- smoothed pull of the bend and of throttle and brake, in g
 	Push: Vector3, -- how fast it changes
 	Nod: Vector3, -- the same for the head, which is freer and swings longer
@@ -418,9 +431,9 @@ Driver.Held = { math.rad(4), math.rad(-15) }
 local ROLLED = { 0.22, 0.02 }
 function Driver.new(): Driver
 	local function Grip(side: number): Grip
-		return { Side = side, Wants = 0, Lever = 0, Haste = 0, Pull = 0 }
+		return { Side = side, Wants = 0, Lever = 0, Haste = 0, Pull = 0, Hold = 0.4, HoldHaste = 0, Load = 0, LoadHaste = 0, Open = 0, Tuck = 0 }
 	end
-	return { Grips = { Grip(1), Grip(-1) }, Open = 0, Tuck = 0, Lean = Vector3.zero, Push = Vector3.zero, Nod = Vector3.zero, NodPush = Vector3.zero, Look = 0, Pull = Vector3.zero, Last = nil, Pace = nil, Resets = -1 }
+	return { Grips = { Grip(1), Grip(-1) }, Lean = Vector3.zero, Push = Vector3.zero, Nod = Vector3.zero, NodPush = Vector3.zero, Look = 0, Pull = Vector3.zero, Last = nil, Pace = nil, Resets = -1 }
 end
 
 -- How briskly the hand goes to the handbrake and back, and the seconds over which it makes up its mind. Together some half a
@@ -430,6 +443,11 @@ local REACH, DECIDE = 8.5, 0.05
 local FIST = 1
 -- How far its wrist goes ahead and the fingers hang behind, in radians at its fastest; 0 for none.
 local TRAIL = 0.42
+-- How briskly each hand tightens and gives, right and left: no two muscles answer at once. Critically damped, so none swings.
+local CLASPS = { 9.0, 6.5 }
+-- How far loose fingers lie off the rim and how far a hand leans with the wheel's pull, in radians. A palm is not to slide along
+-- the rim, only to roll on it.
+local LOOSE, LEANS = 0.075, 0.075
 -- The hand's own axis across the palm, which the wrist bends about.
 local ACROSS = (Vector3.yAxis - Hand.Arm * Hand.Arm.Y).Unit
 
@@ -528,11 +546,27 @@ function Driver.Pose(self: Driver, state: Types.CarState, clock: number, turn: n
 		local shifting = state.SinceShift < 0.16 and (state.Gear >= 2) == (side > 0)
 		grip.Pull += ((if shifting then 1 else 0) - grip.Pull) * (1 - math.exp(-dt * 22))
 
+		-- He holds on harder the more the wheel is turned and the car throws him about, and lets the paddle's hand go for a moment.
+		-- The hand that pulls the wheel down works more than the one that is pushed up.
+		local works = math.clamp(turn * side * -0.9, -1, 1)
+		local firm = math.clamp(0.22 + 0.45 * math.abs(works) + 0.20 * math.max(works, 0) + 0.45 * lean.Magnitude + 0.10 * rough, 0, 1)
+		firm *= 1 - 0.85 * grip.Pull
+		local brisk = CLASPS[index]
+		for _ = 1, steps do
+			local slice = dt / steps
+			grip.HoldHaste += ((firm - grip.Hold) * brisk * brisk - grip.HoldHaste * 2 * brisk) * slice
+			grip.Hold += grip.HoldHaste * slice
+			grip.LoadHaste += ((works - grip.Load) * brisk * brisk * 0.36 - grip.LoadHaste * 1.2 * brisk) * slice
+			grip.Load += grip.LoadHaste * slice
+		end
+
 		local up = (Driver.Held[index] + turn) * side
 		local held = flat * CFrame.Angles(0, 0, up * side) * CFrame.new(side * Slots.RimRadius, 0, 0)
 		-- The palm rolls round the rim towards the elbow as the hand goes over the top or under.
-		held *= CFrame.Angles(0, -side * (ROLLED[index] + (if up > 0 then 0.48 else 0.20) * math.sin(math.clamp(up, -1.6, 1.6))), 0)
-		local open, tuck = 0, 0
+		held *= CFrame.Angles(0, -side * (ROLLED[index] + (if up > 0 then 0.48 else 0.20) * math.sin(math.clamp(up, -1.6, 1.6)) + LEANS * grip.Load), 0)
+		-- And it tips a little over the rim, knuckles first, when it clasps.
+		held *= CFrame.Angles(0, 0, side * 0.030 * (grip.Hold - 0.4) + side * 0.022 * grip.Load)
+		local open, tuck = LOOSE * (1 - math.clamp(grip.Hold, 0, 1)) + 0.07 * grip.Pull, 0.5 * (math.clamp(grip.Hold, 0, 1) - 0.4)
 		if grip.Lever > 0.005 then
 			-- The fingers let go only as far as the rim is thick, hang half closed on the way and open again before the lever.
 			-- The last of the way is within the grip.
@@ -542,8 +576,9 @@ function Driver.Pose(self: Driver, state: Types.CarState, clock: number, turn: n
 			held = held:Lerp(grab, share) + V(0.02, 0.05, 0.09) * math.sin(share * math.pi)
 			local letsGo = Soft(way / 0.06) * Soft((0.30 - way) / 0.16) + Soft((way - 0.80) / 0.10) * Soft((1 - way) / 0.08)
 			local closed = Soft((way - 0.14) / 0.20) * Soft((0.92 - way) / 0.14)
-			open = letsGo * 0.30 - closed * 0.34 * FIST
-			tuck = Soft((way - 0.08) / 0.22) * FIST
+			local gone = Soft(way / 0.06)
+			open += (letsGo * 0.30 - closed * 0.34 * FIST - open) * gone
+			tuck += (Soft((way - 0.08) / 0.22) * FIST - tuck) * gone
 			-- The wrist pulls the hand along, once the fingers are off the rim.
 			local turns = CFrame.fromAxisAngle(ACROSS, TRAIL * Soft(way / 0.35) * math.clamp(grip.Haste / (0.37 * REACH), -1, 1))
 			held = held * CFrame.new(Hand.Wrist) * turns * CFrame.new(-Hand.Wrist)
@@ -586,9 +621,7 @@ function Driver.Pose(self: Driver, state: Types.CarState, clock: number, turn: n
 			frames[base + slotOf] = frame
 			return frame * CFrame.new(-(root * V(side, 1, 1)))
 		end
-		if side > 0 then
-			self.Open, self.Tuck = open, tuck
-		end
+		grip.Open, grip.Tuck = open, tuck
 		local fingers = Finger(Hand.Knuckles, -open * 0.8, bones.Fingers, held)
 		Finger(Hand.Middles, -open * 1.1, bones.Tips, fingers)
 		local pulled = grip.Pull

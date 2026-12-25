@@ -18,6 +18,7 @@ local Moving = require(script.Parent.Moving)
 local Shaders = require(script.Parent.Shaders)
 local Slots = require(script.Parent.Slots)
 local Worn = require(script.Parent.Worn)
+local Ask = require(script.Parent.Parent.RallyShared.Ask)
 local Pace = require(script.Parent.Parent.RallyShared.Pace)
 local Types = require(script.Parent.Parent.RallyShared.Types)
 
@@ -131,6 +132,9 @@ local function Skies(): { number }
 	return skies
 end
 
+-- Ticks that the cab waits for the gloves of the pack before it makes hands of its own: about two seconds.
+local PATIENCE = 120
+
 -- Whether a slot is of the hands that Hand.luau makes.
 local function IsHand(slot: number): boolean
 	return slot >= Slots.HandRight and slot < Slots.UpperRight
@@ -175,6 +179,16 @@ local function Settle(part: BasePart, name: string)
 	part.Size = Vector3.one * Builder.HALF * 2
 end
 
+-- Puts the cab's shaders in the world, asked for under `parent`. Called ahead of `new`, they are compiled with those of the
+-- other libraries.
+function Cockpit.Warm(parent: Instance)
+	Shaders.Install()
+	Mirror.Install()
+	for _, shader in { "RallyCabin", "RallyGlove", "RallySleeve", "RallyMirror" } do
+		Ask(parent, shader)
+	end
+end
+
 function Cockpit.new(parent: Instance): Cockpit
 	Shaders.Install()
 	local folder = Instance.new("Folder")
@@ -209,9 +223,6 @@ function Cockpit.new(parent: Instance): Cockpit
 		return paint
 	end
 
-	-- The engine builds a shader when something that wears it first stands, some tenths of a second in one frame, and all that are
-	-- new in a frame at once. So one small part of each kind comes first and together: the figures' mesh and the mirror's take
-	-- the same tick.
 	local shown = Builder.new()
 	Interior.Figures(shown)
 	local figures = Instance.new("MeshPart")
@@ -229,22 +240,38 @@ function Cockpit.new(parent: Instance): Cockpit
 	local cabinPaint = Paint(cabin)
 	Wear(cabin, still, "Cabin", false)
 
-	local live = Builder.new()
-	Moving.Build(live)
-	Driver.Build(live)
 	local rest = Driver.Rest()
 	Moving.Rest(rest)
 	local pieces: { Piece } = {}
-	for slot, own in live:Split(rest, Tuck) do
-		local part = Instance.new("SkinnedMeshPart")
-		Settle(part, `Piece{slot}`)
-		local bone = Instance.new("Bone")
-		bone.Name = "Place"
-		bone.Parent = part
-		part:SetBones({ bone } :: { any })
-		local paint = Paint(part)
-		Wear(part, own, `Piece{slot}`, true)
-		table.insert(pieces, { Part = part, Bone = bone, Paint = paint, Slot = slot, Shown = false })
+	-- Each bone's share of what was built becomes a part of its own.
+	local function Hang(built: Builder.Builder)
+		for slot, own in built:Split(rest, Tuck) do
+			local part = Instance.new("SkinnedMeshPart")
+			Settle(part, `Piece{slot}`)
+			local bone = Instance.new("Bone")
+			bone.Name = "Place"
+			bone.Parent = part
+			part:SetBones({ bone } :: { any })
+			local paint = Paint(part)
+			Wear(part, own, `Piece{slot}`, true)
+			table.insert(pieces, { Part = part, Bone = bone, Paint = paint, Slot = slot, Shown = false })
+		end
+	end
+	local live = Builder.new()
+	Moving.Build(live)
+	Driver.Build(live)
+	Hang(live)
+	-- The gloves from Blender have mostly come by now. Where they have not after a while, the pack is missing or slow.
+	for _ = 1, PATIENCE do
+		if worn:Arrive() then
+			break
+		end
+		task.wait()
+	end
+	if not worn.Ready then
+		local hands = Builder.new()
+		Driver.Hands(hands)
+		Hang(hands)
 	end
 
 	while waiting > 0 do
@@ -436,7 +463,7 @@ function Cockpit.Draw(self: Cockpit, _state: Types.CarState, dt: number)
 		end
 	end
 	if self.View == "Cockpit" and self.Worn.Ready then
-		self.Worn:Pose(frames, self.Driver.Open, self.Driver.Tuck)
+		self.Worn:Pose(frames, self.Driver.Grips)
 	end
 	self.Mirror:Draw(self.Sky, self.Clock, rattle, dt)
 end

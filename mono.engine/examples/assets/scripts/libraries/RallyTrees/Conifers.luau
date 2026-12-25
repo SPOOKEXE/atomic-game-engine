@@ -20,6 +20,18 @@ local INNER = Vector3.new(0.026, 0.031, 0.016)
 local OLIVE = true
 local NEEDLE = if OLIVE then Vector3.new(0.058, 0.083, 0.046) else Vector3.new(0.058, 0.092, 0.04)
 local FRESH = if OLIVE then Vector3.new(0.1, 0.13, 0.056) else Vector3.new(0.105, 0.146, 0.052)
+-- How grey the needles of the near wood are: 0 is a fresh green, 1 the grey-black of a wood in heavy rain. They must still read as
+-- green from behind the car, or the wood is one dark smear.
+local GLOOM = 0.06
+local SOOT, DULL = Vector3.new(0.036, 0.044, 0.036), Vector3.new(0.088, 0.099, 0.08)
+-- How dark the foot of each bough is below its twigs, which keep their light: this is what parts one layer of a crown from the next.
+local HOLLOW = 0.2
+-- Metres up to which the ground's dark reaches on a tree that is bare below, and the light that is left at the ground itself.
+local DUSK, LEFT = 6, 0.75
+-- The farthest level takes this share of all of these, `SERE` too: there the haze has done the same already.
+local FAR = 0.35
+-- The light that dead boughs and what is caught between the trunks have kept. At 1 they are pale tangles before a dark wood.
+local SERE = 0.5
 -- Dead twigs are grey with lichen, and paler than all that stands behind them.
 local DRY = Vector3.new(0.21, 0.2, 0.172)
 
@@ -72,6 +84,8 @@ export type Spruce = {
 -- Metres from a broken top to the branch that has taken its place.
 local BESIDE = Vector3.new(0.8, 0, -0.6) * 0.75
 
+Conifers.Sere = SERE
+
 local function Flat(angle: number): Vector3
 	return Vector3.new(math.cos(angle), 0, math.sin(angle))
 end
@@ -106,6 +120,10 @@ Conifers.Middle = Middle
 
 function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weave
 	local height = shape.Height
+	local haze = if level == 3 then FAR else 1
+	local gloom, hollow = GLOOM * haze, HOLLOW * haze
+	local sere = 1 - (1 - SERE) * haze
+	local needle, fresh, inside = NEEDLE:Lerp(SOOT, gloom), FRESH:Lerp(DULL, gloom), INNER * (1 - 0.5 * hollow)
 	local w = Weave.New(height, 0.012 * height, ({ 65536, 32768, 8192, 2048 })[level + 1])
 	local dice = Random.new(seed)
 	local thick = height * 0.0086 + 0.014
@@ -165,13 +183,13 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 			end
 			local way = (Flat(angle) + UP * dip).Unit
 			local from = Middle(seed, y, 0.35)
-			Weave.Splinter(w, from, way * long, ({ 0.015, 0.015, 0.022, 0.036 })[level + 1], DRY * grey, 0.52)
+			Weave.Splinter(w, from, way * long, ({ 0.015, 0.015, 0.022, 0.036 })[level + 1], DRY * grey, 0.52 * sere)
 			if level < 2 then
 				local forks = if level == 0 then 5 else 3
 				for fork = 1, forks do
 					local t = (fork + 0.2) / (forks + 1)
 					local side = Flat(angle + (if fork % 2 == 0 then 0.75 else -0.75))
-					Weave.Splinter(w, from + way * long * t, (side + UP * dip * 1.4).Unit * long * 0.45 * (1.15 - t), 0.009, DRY * grey, 0.52)
+					Weave.Splinter(w, from + way * long * t, (side + UP * dip * 1.4).Unit * long * 0.45 * (1.15 - t), 0.009, DRY * grey, 0.52 * sere)
 				end
 			end
 		end
@@ -182,7 +200,7 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 		for index = 1, math.round((shape.Foot - shape.Bare) * 5 * shape.Snarl) do
 			local y = brittle:NextNumber(shape.Bare + 0.4, shape.Foot + 0.8)
 			local angle, long = index * 2.39996 + brittle:NextNumber(-0.6, 0.6), brittle:NextNumber(1.2, 2.5)
-			local grey, knee = DRY * brittle:NextNumber(0.6, 1.25), brittle:NextNumber(0.45, 0.8)
+			local grey, knee = DRY * brittle:NextNumber(0.6, 1.25) * sere, brittle:NextNumber(0.45, 0.8)
 			local twist, dip = brittle:NextNumber(-0.7, 0.7), brittle:NextNumber(0.5, 1.6)
 			-- Out to the knee, and from there the broken end hangs.
 			local from, way = Middle(seed, y, 0.35), (Flat(angle) + UP * brittle:NextNumber(-0.4, 0.15)).Unit
@@ -248,12 +266,13 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 				return from + flat * (long * s * (1 - 0.06 * s)) + side * (long * sweep * s * s) + UP * (long * (rise * s + sag * s * s + tip * s * s * s))
 			end
 			local hue = dice:NextNumber(0, 1)
-			local light = dice:NextNumber(0.72, 1.18) * (0.82 + 0.25 * t)
+			local dusk = if shape.Foot > 1 then 1 - haze * (1 - LEFT) * (1 - math.min(y / DUSK, 1)) else 1
+			local light = dice:NextNumber(0.72, 1.18) * (0.82 + 0.25 * t) * dusk
 			local phase = dice:NextNumber(0, 1)
-			local outer = NEEDLE:Lerp(FRESH, 0.25 + 0.6 * hue) * TIPS
+			local outer = needle:Lerp(fresh, 0.25 + 0.6 * hue) * TIPS
 			-- Low branches stand under all the others.
 			local sky = LOWEST + (1 - LOWEST) * t
-			local close = CLOSE + 0.12 * t
+			local close = (CLOSE + 0.12 * t) * (1 - 0.6 * hollow)
 			local seedling = dice:NextInteger(1, 1000000)
 			-- What sets this bough apart comes from numbers of its own, so that it is the same bough at every level.
 			local nature = Random.new(seedling + 7)
@@ -276,7 +295,7 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 			local withered = if level == 3 then 0 else DEAD_LOW * math.max(1 - 3 * t, 0)
 			if y > dies or height > 8 and phase < 0.02 + 0.12 * (1 - t) + withered then
 				-- Some branches of old trees have died and lost their needles, more of them low down. The end broke and hangs.
-				local wide, grey = ({ 0.016, 0.016, 0.024, 0.036 })[level + 1], DEAD * nature:NextNumber(0.5, 0.95)
+				local wide, grey = ({ 0.016, 0.016, 0.024, 0.036 })[level + 1], DEAD * nature:NextNumber(0.5, 0.95) * sere
 				-- Without needles over it more light falls on it than on a green bough at that height.
 				local knee, bleak = nature:NextNumber(0.45, 0.95), math.max(sky, 0.78)
 				local bare, bent = Along(knee) - from, Along(knee - 0.04)
@@ -300,13 +319,13 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 				local comb = math.min(0.15 + 0.26 * long, 0.68) * (if level == 3 then (if CLOSED then 1.7 else 1.55) - 0.2 * t else 0.85)
 				-- Tipped to one side at the level before the last. The last is far off, where a row that is seen edge on would be a gap.
 				local tilt = if level == 2 then side * (ROLLED * nature:NextNumber(-0.7, 0.7)) else Vector3.zero
-				Weave.Spray(w, from, tail, long * sag, long * tip, (UP + flat * 0.4 + tilt).Unit, steps, level == 3, comb, 0.3 + 0.6 * shape.Hang * (1 - t), INNER, outer * 0.92, light, close, sky, 0.012, phase)
+				Weave.Spray(w, from, tail, long * sag, long * tip, (UP + flat * 0.4 + tilt).Unit, steps, level == 3, comb, 0.3 + 0.6 * shape.Hang * (1 - t), inside, outer * 0.92, light, close, sky, 0.012, phase)
 				if level == 2 then
 					-- A side bough to each hand, one lower than the other: the breadth that the twigs of the nearer level give.
 					for hand = -1, 1, 2 do
 						local at = Along(0.3 + 0.1 * hand * (hue - 0.5))
 						local reach = (flat * 0.42 + side * (hand * (0.26 + 0.14 * hue)) + UP * (rise * 0.4 - shape.Hang * (0.12 + 0.1 * hand * (hue - 0.5)) * (1 - t) - ROLLED * nature:NextNumber(-0.16, 0.12) * (1 - t))) * long
-						Weave.Spray(w, at, reach, long * sag * 0.3, 0, (UP + flat * 0.3 + side * (hand * (0.3 + ROLLED * nature:NextNumber(-0.3, 1.1)))).Unit, math.clamp(math.round(long * 3), 2, 11), false, comb * 0.72, 0.4 + 0.6 * shape.Hang * (1 - t), INNER, outer * 0.85, light, close, close + 0.6 * (sky - close), 0.012, phase + hand * 0.23)
+						Weave.Spray(w, at, reach, long * sag * 0.3, 0, (UP + flat * 0.3 + side * (hand * (0.3 + ROLLED * nature:NextNumber(-0.3, 1.1)))).Unit, math.clamp(math.round(long * 3), 2, 11), false, comb * 0.72, 0.4 + 0.6 * shape.Hang * (1 - t), inside, outer * 0.85, light, close, close + 0.6 * (sky - close), 0.012, phase + hand * 0.23)
 					end
 				end
 			else
@@ -316,7 +335,7 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 				-- Old dark twigs under the branch close the crown: without them the stem shows from top to bottom.
 				for hand = -1, 1 do
 					local under = (Along(0.5) - from) * (1 - 0.25 * math.abs(hand)) + side * (hand * 0.2 * long) - UP * (0.05 * long)
-					Weave.Spray(w, from, under - UP * (0.06 * long), -0.06 * long, 0, (UP + flat * 0.3 - side * (hand * 0.4)).Unit, if level == 0 then 14 else 10, false, (0.08 * long + 0.07) * (if CLOSED then 1.45 else 1), 0.8, INNER * 0.8, INNER, light, close * 0.7, close + 0.25 * (sky - close), 0.006, phase + hand * 0.31)
+					Weave.Spray(w, from, under - UP * (0.06 * long), -0.06 * long, 0, (UP + flat * 0.3 - side * (hand * 0.4)).Unit, if level == 0 then 14 else 10, false, (0.08 * long + 0.07) * (if CLOSED then 1.45 else 1), 0.8, inside * 0.8, inside, light, close * 0.7, close + 0.25 * (sky - close), 0.006, phase + hand * 0.31)
 				end
 				local gap = if level == 0 then 0.12 else 0.17
 				local s = 0.1 + own:NextNumber(0, gap / long)
@@ -340,7 +359,7 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 					local pitch = if level == 0 then 0.052 else 0.085
 					local droop = out * shape.Hang * own:NextNumber(0.15, 0.55)
 					local hang = 0.25 + 0.75 * shape.Hang * (1 - t)
-					Weave.Spray(w, at, lean * out - UP * droop, -droop, 0, lift, math.max(math.round(out / pitch), 2), false, tooth, hang, INNER, outer, bright, open * 0.5, open, 0.012, phase)
+					Weave.Spray(w, at, lean * out - UP * droop, -droop, 0, lift, math.max(math.round(out / pitch), 2), false, tooth, hang, inside, outer, bright, open * 0.5, open, 0.012, phase)
 					local fingers = math.floor(out / (if level == 0 then 0.085 else 0.15))
 					local flatter = lean:Cross(lift).Unit
 					for finger = 1, fingers do
@@ -349,12 +368,12 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 						local wing = if finger % 2 == 0 then 1 else -1
 						local root = at + lean * (out * f) - UP * (droop * f * f)
 						local spur = (lean * 0.95 + flatter * wing * 0.8 - UP * 0.5 * shape.Hang * (1 - t)).Unit
-						Weave.Spray(w, root, spur * reachOf - UP * (reachOf * 0.2), -reachOf * 0.2, 0, lift, if level == 0 then math.clamp(math.round(reachOf / 0.05), 2, 4) else 1, false, tooth, hang, INNER, outer, bright, open * (0.5 + 0.4 * f), open, 0.014, phase)
+						Weave.Spray(w, root, spur * reachOf - UP * (reachOf * 0.2), -reachOf * 0.2, 0, lift, if level == 0 then math.clamp(math.round(reachOf / 0.05), 2, 4) else 1, false, tooth, hang, inside, outer, bright, open * (0.5 + 0.4 * f), open, 0.014, phase)
 					end
 					s += gap / long * own:NextNumber(0.75, 1.25)
 				end
 				local before = Along(0.86)
-				Weave.Spray(w, before, Along(1) + flat * 0.1 - before, 0, 0, (UP + flat * 0.3).Unit, 4, false, 0.09, 0.3, INNER, outer * 1.1, light, sky * 0.8, sky, 0.014, phase)
+				Weave.Spray(w, before, Along(1) + flat * 0.1 - before, 0, 0, (UP + flat * 0.3).Unit, 4, false, 0.09, 0.3, inside, outer * 1.1, light, sky * 0.8, sky, 0.014, phase)
 			end
 		end
 		y += (0.36 + 0.13 * (1 - t)) * math.clamp(height / 16, 0.42, 1.12) * (1 + dice:NextNumber(-0.2, 0.2) * (1 + 1.8 * SCATTER))
@@ -374,7 +393,7 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 	if dies < height then
 		return w
 	end
-	Weave.Spray(w, top, UP * 0.7, 0, 0, Vector3.xAxis, 4, false, 0.22, 0.1, INNER, FRESH, 1, 0.9, 1, 0.01, 0.3)
+	Weave.Spray(w, top, UP * 0.7, 0, 0, Vector3.xAxis, 4, false, 0.22, 0.1, inside, fresh, 1, 0.9, 1, 0.01, 0.3)
 	return w
 end
 
@@ -403,7 +422,7 @@ function Conifers.Pine(seed: number, height: number, level: number, open: boolea
 	local wood = Vector3.new(0.13, 0.066, 0.034)
 	local limbs = if open then 15 else 34
 	local bodied = CLOSED and level > 1
-	local needle = Vector3.new(0.074, 0.106, 0.058)
+	local needle = Vector3.new(0.074, 0.106, 0.058):Lerp(Vector3.new(0.052, 0.06, 0.047), GLOOM * (if level == 3 then FAR else 1))
 	for limb = 1, limbs do
 		local t = limb / limbs
 		local from = Middle(seed, height * (if open then 0.55 + 0.42 * t ^ 0.8 else 0.5 + 0.48 * t), wander)

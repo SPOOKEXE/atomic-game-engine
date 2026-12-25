@@ -19,6 +19,10 @@ local STOUT_BIRCHES = true
 -- smaller and duller leaves. Without it crowns are speckled near the road, and blots of leaf sit on the spruces further off.
 local CALM_CROWNS = true
 
+-- How much of their colour the leaves of birches have lost to the rain, and how much darker the lowest ones are than those at the
+-- top. 0 and 0 give birches that are the greenest thing beside a dark wood.
+local MUTED, SHADED = 0.1, 0.16
+
 export type Kind = {
 	Height: number,
 	Thick: number, -- radius of the stem at the foot
@@ -35,6 +39,7 @@ export type Kind = {
 	Gold: Vector3,
 	Turned: number, -- share of the leaves that have changed colour
 	Sprays: boolean, -- leaves in pairs down a stalk, as a rowan has them
+	Shaded: number?, -- how much darker the lowest leaves are than those from the middle of the crown up
 	Bark: (seed: number, height: number) -> Weave.Bark,
 	Wood: Vector3, -- colour of thin twigs
 }
@@ -105,6 +110,7 @@ function Broadleaves.Tree(seed: number, kind: Kind, level: number): Weave.Weave
 		local long = kind.Spread * height * math.min(0.55 + 1.6 * up, 1.25 * (1 - up) + 0.22) * dice:NextNumber(0.6, 1.2)
 		local rise = kind.Rise * dice:NextNumber(0.6, 1.3) + 0.5 * up
 		local hang = kind.Hang * dice:NextNumber(0.5, 1.3)
+		local dim = 1 - (kind.Shaded or 0) * math.max(1 - 1.8 * up, 0)
 		local own = Random.new(dice:NextInteger(1, 1000000))
 		local gold = math.clamp(kind.Turned + own:NextNumber(-0.42, 0.42) * (if LATE_GREEN then 0.3 + kind.Turned else 1) + 0.15 * (up - 0.5), 0, 1)
 		local function Along(s: number): Vector3
@@ -138,10 +144,10 @@ function Broadleaves.Tree(seed: number, kind: Kind, level: number): Weave.Weave
 			local shade = math.clamp(0.36 + 0.34 * up + 0.4 * puff.Y + 0.3 * (s - 0.4), 0.14, 1)
 			local turned = math.clamp(gold + own:NextNumber(-0.3, 0.3) * (if LATE_GREEN then 0.5 else 1), 0, 1)
 			local colour = kind.Green:Lerp(kind.Gold, turned)
-			local bright = own:NextNumber(0.78, 1.18)
+			local bright = own:NextNumber(0.78, 1.18) * dim
 			if CALM_CROWNS then
 				shade = 0.26 + 0.6 * shade
-				bright = (0.55 + 0.45 * bright) * (if level > 1 then 0.88 else 1)
+				bright = (0.55 * dim + 0.45 * bright) * (if level > 1 then 0.88 else 1)
 			end
 			local phase = own:NextNumber(0, 1)
 			for _ = 1, math.min(sprig, leaves - put) do
@@ -195,6 +201,11 @@ end
 local BIRCH_GREEN = if LATE_GREEN then Vector3.new(0.082, 0.114, 0.042) else Vector3.new(0.1, 0.15, 0.032)
 local BIRCH_GOLD = if LATE_GREEN then Vector3.new(0.27, 0.2, 0.052) else Vector3.new(0.46, 0.31, 0.045)
 
+-- The same leaf, as light as before and nearer to grey.
+local function Mute(colour: Vector3): Vector3
+	return colour:Lerp(Vector3.one * (0.2126 * colour.X + 0.7152 * colour.Y + 0.0722 * colour.Z), MUTED)
+end
+
 -- `turned` is the share in full autumn. In late summer a third as many leaves have changed, all of them on the trees that
 -- turn first.
 local function Turned(turned: number): number
@@ -204,7 +215,7 @@ end
 function Broadleaves.Birch(height: number, turned: number): Kind
 	return {
 		Height = height, Thick = if STOUT_BIRCHES then 0.0092 * height + 0.014 else 0.0072 * height + 0.01, Foot = 0.24, Spread = 0.21, Limbs = 34, Rise = 1.05, Hang = 0.075 * height,
-		Leaves = 26000, Long = 0.058, Wide = 0.043, Broad = 0.3, Green = BIRCH_GREEN, Gold = BIRCH_GOLD, Turned = Turned(turned), Sprays = false,
+		Leaves = 26000, Long = 0.058, Wide = 0.043, Broad = 0.3, Green = Mute(BIRCH_GREEN), Gold = Mute(BIRCH_GOLD), Turned = Turned(turned), Sprays = false, Shaded = SHADED,
 		Bark = Barks.Birch, Wood = Vector3.new(0.042, 0.022, 0.018),
 	}
 end
@@ -215,6 +226,8 @@ function Broadleaves.YoungBirch(height: number, turned: number): Kind
 	kind.Foot, kind.Spread, kind.Limbs, kind.Leaves, kind.Hang = 0.08, 0.26, 26, 8600, 0.1
 	kind.Long, kind.Wide = 0.042, 0.031
 	kind.Bark = Barks.Rowan
+	-- What has turned on a young one stays a yellow spot at the road.
+	kind.Gold, kind.Shaded = BIRCH_GOLD, nil
 	return kind
 end
 

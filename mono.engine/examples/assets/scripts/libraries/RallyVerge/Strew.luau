@@ -646,6 +646,37 @@ local function Skirt(place: number, hand: number, own: number, reach: number, co
 	end
 end
 
+-- What stands in a gap of the bushes in the place of one of them: nothing, or thin stems that one sees through. The gaps run aslant
+-- from the road, the way a driver looks, so the trunks behind show in them. Without them a mass of bushes is one long dark wall.
+-- Dice are thrown as before, so nothing else moves. The rust of a rowan is too rare to lose.
+local GAPS = true
+local function Thinned(kind: string, place: number, hand: number, own: number): string?
+	local gap = math.noise((place - 1.6 * own) / 4.7, hand * 23.9 + 0.5, 0.5) + 0.35 * math.noise(place / 1.7, hand * 3.7 + 80.5, own / 1.7)
+	if not GAPS or gap < 0.02 or kind == "Rowan" then
+		return kind
+	end
+	-- Few of them keep yellow leaves, and those stand alone.
+	local stays = math.noise(place / 0.83, hand * 19.3 + 0.5, own / 0.83)
+	return if stays > 0.36 then "Bare" elseif stays > 0.22 then "Sallow" else nil
+end
+
+local function Stand(kind: string, place: number, hand: number, own: number, size: number, stand: number, tone: number, warm: number)
+	local grown = Thinned(kind, place, hand, own)
+	if grown == nil then
+		-- As many as `Plant` throws.
+		for _ = 1, 3 do
+			Roll()
+		end
+		return
+	end
+	-- As wide as the one it stands for.
+	local scale = if grown == kind then size else size * Plants.Reach[kind] / Plants.Reach[grown]
+	Plant(grown, place, hand, own, scale, stand, tone, warm)
+	if grown == kind then
+		Darken(place, hand, own, size * Plants.Reach[kind])
+	end
+end
+
 -- Masses of gorse and broom behind the grass, low and high by turns, with gaps between them where one sees in.
 local function Thicket(hand: number, past: number, step: number)
 	for along = Roll() * step, Path.Length - step, step do
@@ -672,8 +703,7 @@ local function Thicket(hand: number, past: number, step: number)
 		end
 		if own - 0.8 * size * Plants.Reach[kind] > Front(place, hand) - 0.5 then
 			Skirt(place, hand, own, size * Plants.Reach[kind], 2)
-			Plant(kind, place, hand, own, size, 0.2, 0.8 + 0.2 * Roll(), Roll())
-			Darken(place, hand, own, size * Plants.Reach[kind])
+			Stand(kind, place, hand, own, size, 0.2, 0.8 + 0.2 * Roll(), Roll())
 		end
 	end
 end
@@ -708,8 +738,7 @@ local function Bushes(hand: number, past: number, step: number)
 		own = math.max(own, Front(place, hand) + size * Plants.Reach[kind])
 		if not Taken(place, hand, own, 1.2) then
 			Skirt(place, hand, own, size * Plants.Reach[kind], 3)
-			Plant(kind, place, hand, own, size, 0.1, 0.82 + 0.18 * Roll(), Roll())
-			Darken(place, hand, own, size * Plants.Reach[kind])
+			Stand(kind, place, hand, own, size, 0.1, 0.82 + 0.18 * Roll(), Roll())
 		end
 	end
 end

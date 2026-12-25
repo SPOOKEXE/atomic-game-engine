@@ -6,6 +6,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Pace = require(script.Parent.Parent.RallyShared.Pace)
 local Pen = require(script.Parent.Pen)
 local Plants = require(script.Parent.Plants)
+local Skin = require(script.Parent.Skin)
 local Strew = require(script.Parent.Strew)
 local Things = require(script.Parent.Things)
 local Tread = require(script.Parent.Tread)
@@ -16,6 +17,11 @@ local Verge = {}
 export type Collider = Things.Collider
 
 local tread: Tread.Tread? = nil
+
+-- Makes the material under `parent` ahead of `Build`, so that its shader is compiled with those of the other libraries.
+function Verge.Warm(parent: Instance)
+	Skin.Warm(parent)
+end
 
 -- Builds it all once under `parent`, over some hundred frames, and returns when all of it can be drawn. Later only the car changes it, in `Step`.
 function Verge.Build(parent: Instance)

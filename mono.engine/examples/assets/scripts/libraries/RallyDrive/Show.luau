@@ -20,8 +20,9 @@ local SETTLE = 16
 local OPENING = { 60, 200, 700, Cameras.Far }
 local OPENING_FRAMES, OPENING_SECONDS = 6, 0.2
 
--- What stands in the world, in the order it is built, and what moves with the car, in the order it steps.
-local SCENERY = { { "RallyTrack", "Track" }, { "RallyVerge", "Verge" }, { "RallyTrees", "Trees" } }
+-- What stands in the world, in the order it is built, and what moves with the car, in the order it steps. The trees wear no
+-- shader of ours, so while they are built the engine makes the others' behind the picture. The road waits for the largest.
+local SCENERY = { { "RallyTrees", "Trees" }, { "RallyVerge", "Verge" }, { "RallyTrack", "Track" } }
 local MOVING = {
 	{ "RallyBody", "Body" },
 	{ "RallyCockpit", "Cockpit" },
@@ -162,7 +163,7 @@ function Show.Start(libraries: Instance, options: Driving.Options): Driving.Driv
 
 	-- Runs one piece of work after a frame that names it, and keeps its failure to itself. `shown` is for work that puts
 	-- something in the world: the frames after it, in which that goes to the card, are timed too.
-	local done, total = 0, #SCENERY + #MOVING + 3
+	local done, total = 0, #SCENERY + #MOVING + 5
 	local function Work(what: string, work: () -> any, shown: boolean?): any
 		loading.Note.Text = what
 		loading.Bar.Size = UDim2.fromScale(done / total, 1)
@@ -195,6 +196,46 @@ function Show.Start(libraries: Instance, options: Driving.Options): Driving.Driv
 		return answer
 	end
 
+	local folders: { [string]: Folder } = {}
+	local function Own(name: string): Folder
+		local folder = folders[name]
+		if folder == nil then
+			folder = Instance.new("Folder")
+			folder.Name = name
+			folder.Parent = world
+			folders[name] = folder
+		end
+		return folder
+	end
+
+	-- A window goes on drawing while the engine compiles the shader of a material that nothing wears yet. The frame that brings
+	-- a screen pass waits for its shader, and a client that records waits for every one. So each library with shaders of its own
+	-- puts them in the world here, in its `Warm`, all in one frame: it is one wait at most, and the rest has time until it is
+	-- worn. One that fails at it is not named yet: it does the same again when it is built, and is named there.
+	Work("Shaders", function()
+		local warms: { () -> () } = {}
+		for _, rows in { SCENERY, MOVING } do
+			for _, row in rows do
+				local module = Find(libraries, row[1], row[2])
+				local fine, library: any = false, nil
+				if module ~= nil then
+					fine, library = pcall(Load, module)
+				end
+				if fine and library.Warm ~= nil then
+					table.insert(warms, function()
+						library.Warm(Own(row[2]))
+					end)
+				end
+				task.wait()
+			end
+		end
+		for _, warm in warms do
+			pcall(warm)
+		end
+		KeepShaders(world)
+		return true
+	end, true)
+
 	-- Builds a library's part in a folder of its own. One that is missing is named, and of one that fails nothing stays.
 	local function Stand(row: { string }, build: (library: Library, folder: Folder) -> any): any
 		local module = Find(libraries, row[1], row[2])
@@ -203,9 +244,7 @@ function Show.Start(libraries: Instance, options: Driving.Options): Driving.Driv
 			drive:Fault(`{row[1]}.{row[2]} is missing`)
 			return nil
 		end
-		local folder = Instance.new("Folder")
-		folder.Name = row[2]
-		folder.Parent = world
+		local folder = Own(row[2])
 		local built = Work(row[2], function()
 			return build(Load(module), folder)
 		end, true)
@@ -261,7 +300,6 @@ function Show.Start(libraries: Instance, options: Driving.Options): Driving.Driv
 		end
 	end
 
-	KeepShaders(world)
 	Work("Sweep", function()
 		Sweep()
 		return true

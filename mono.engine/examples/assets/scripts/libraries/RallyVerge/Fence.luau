@@ -10,7 +10,7 @@ local Fence = {}
 Fence.__index = Fence
 
 local HIGH = { 0.28, 0.5, 0.72, 0.94, 1.1 }
--- Thicker than wire is, or at ten metres it is finer than a pixel and only its posts are seen.
+-- Thicker than wire is, or at ten metres it is finer than a pixel and only its posts are seen. Beyond that `Skin` lets it fade.
 local THICK = 0.0062
 -- The wires of so many spans share a mesh. One for a whole fence would be a box over the road, which every ray there has
 -- to search.
@@ -50,7 +50,7 @@ export type Fence = typeof(setmetatable(
 
 local function Sheet(): Shapes.Sheet
 	local s = Shapes.New()
-	s.Colour, s.Made, s.Rough = Pen.Colour(120, 124, 126), Skin.PAINT, 0.35
+	s.Colour, s.Made, s.Rough = Pen.Colour(120, 124, 126), Skin.WIRE, 0.35
 	return s
 end
 

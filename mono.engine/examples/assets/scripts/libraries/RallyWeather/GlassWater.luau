@@ -77,7 +77,7 @@ const float OPEN = 0.0110, THIN = 0.7;
 const float LARGE = 1.15;
 // The glass is an arm's length away and the lens looks at the wood. Pixels over which the wiper's edges are out of focus
 // even when it rests, and the same for a drop's.
-const float BLUNT = 2.6, SOFT = 2.4;
+const float BLUNT = 2.6, SOFT = 2.1;
 // The same for the small picture inside a drop. Four reads make it, and sharper than this they show as four.
 const float INNER_SOFT = 4.2;
 // The longest a drop may look from end to end, in pixels of a picture 1080 high, and the radius from which on one is a round
@@ -90,7 +90,23 @@ const float HUGS = 0.45;
 // How much of the cloud's light the wiper's wet black holds, and how much of it a drop's bright foot keeps.
 const float WET_BLACK = 1.0, GLINT = 0.72;
 // What the blade leaves behind it: how far the film bends the view, metres on the glass, and how milky it is.
-const float DRAG = 0.0025, MILK = 0.03;
+const float DRAG = 0.0025, MILK = 0.095;
+// Most of the rain on a glass is specks of a pixel or three, too small to be a lens: how thick they lie where the blade never
+// comes, and behind it when it is due again. And how much of the light above a speck or a tail holds.
+const vec2 SPECKS = vec2(0.62, 0.22);
+const float THIN_LIGHT = 0.80;
+// Before a light sky such water hardly shows: how much of it is left there, and how light the view is where it begins to fade and
+// where no more of it goes.
+const float BEFORE_SKY = 0.22;
+const vec2 LIGHT_VIEW = vec2(0.16, 0.42);
+// Before a nearly black wood it would stand out as hard white dots: how much of it is left there, and between which lights.
+const float BEFORE_BLACK = 0.62;
+const vec2 DARK_VIEW = vec2(0.015, 0.075);
+// The air blows drops outwards from this place under the glass. Each runs a little way, hangs, and leaves a thin wavy tail.
+const vec2 BLOWN_FROM = vec2(0.0, -0.22);
+const float TAILS = 0.55;
+// How many chains of drops a stroke of the blade throws over the end of its arc at most.
+const int PUSHED = 3;
 const vec3 SKY = vec3(0.62, 0.66, 0.68);
 
 float Hash(vec3 at) {
@@ -206,6 +222,87 @@ void Keep(inout Drop best, vec2 away, float size, float stretch, vec2 way, float
 	float most_ = max(cover, best.Cover);
 	if (cover * size > best.Cover * best.Size) best = Drop(away / max(size * stretch, 1e-5), cover, size, shine);
 	best.Cover = most_;
+}
+
+// How much of a pixel is covered by water too thin to be a lens: specks and tails.
+float thin = 0.0;
+
+// Specks. One hash gives all that a speck needs. `thick` is how many of the cells hold one.
+void Specks(vec2 p, vec2 wiped, float cell, float large, float thick, float seed, float pixel) {
+	vec2 q = mat2(0.921, 0.390, -0.390, 0.921) * p / cell, at = floor(q);
+	float own = Hash(vec3(at, seed)), stroke = wiped.y, life = wiped.x;
+	if (life > 50.0) {
+		float age = clock / 9.0 + own * 7.0;
+		stroke = floor(age);
+	}
+	float h = Hash(vec3(at, seed + 1.0 + 3.0 * stroke));
+	// They land one by one after the blade.
+	if (h > thick * smoothstep(0.05, 1.1, life)) return;
+	vec2 land = vec2(fract(h * 977.0), fract(h * 7919.0)) - 0.5;
+	float big = fract(h * 131.0), size = large * (0.24 + 0.76 * big * big * big * big) / pixel;
+	vec2 away = q - at - 0.5 - 0.62 * land;
+	float turned = atan(away.y, away.x), off = length(away) * cell / pixel;
+	size *= 1.0 + 0.30 * sin(2.0 * turned + 40.0 * big) + 0.18 * sin(3.0 * turned + 90.0 * big);
+	thin = max(thin, clamp((size - off) / 1.5 + 0.5, 0.0, 1.0) * min(size / 0.7, 1.0) * (0.45 + 0.55 * fract(h * 3571.0)));
+}
+
+// Drops on the run before the air, tadpoles with a thin tail that waves and breaks into beads.
+void Blown(inout Drop best, vec2 p, float lanes, float cell, float large, float share, float seed, float pixel) {
+	vec2 q = p - BLOWN_FROM;
+	float r = length(q), turned = atan(q.x, q.y), own = floor(turned / lanes), rows = r / cell + 5.0 * Hash(vec3(own, 1.0, seed));
+	float row = floor(rows), start = r - (rows - row) * cell;
+	vec3 name = vec3(own, row, seed);
+	float a = Hash(name + vec3(0, 0, 100)), b = Hash(name + vec3(0, 0, 200));
+	float lane = (own + 0.5 + 0.4 * (a - 0.5)) * lanes, foot = start + (0.10 + 0.25 * b) * cell;
+	vec2 way = vec2(sin(lane), cos(lane)), wiped = Wiped(BLOWN_FROM + way * foot);
+	float life = wiped.x - 0.25 - 0.6 * a, stroke = wiped.y;
+	if (wiped.x > 50.0) {
+		float span = mix(2.2, 6.0, b), age = clock / span + a;
+		stroke = floor(age);
+		life = min(fract(age) * span, (1.0 - fract(age)) * span * 3.0);
+	}
+	float chance = Hash(name + vec3(0, 0, 300.0 + 7.0 * stroke));
+	if (life <= 0.0 || chance > share * (wiped.x > 50.0 ? 1.0 : 0.30) * (0.25 + 0.75 * blow)) return;
+	float c = fract(chance * 977.0), ran = (0.12 + 0.50 * c) * cell * (1.0 - exp(-2.2 * life)) * blow, head = foot + ran;
+	float size = min(large * (0.35 + 0.65 * c * c), 0.28 * lanes * r) * smoothstep(0.0, 0.15, life);
+	// It strays from its lane the more the further it ran, so its tail lies where it went.
+	float strays = 0.42 * lanes * (Smooth(vec2(head * 42.0, own + 9.0 * row), seed + 2.0) - 0.5) * min(ran / 0.012, 1.0);
+	vec2 to = vec2(sin(lane + strays), cos(lane + strays));
+	Keep(best, p - BLOWN_FROM - to * head, size, 1.25 + 0.5 * a, to, 0.35 + 0.65 * b, pixel);
+	float behind = head - r;
+	if (behind < 0.0 || r < foot) return;
+	float went = 0.42 * lanes * (Smooth(vec2(r * 42.0, own + 9.0 * row), seed + 2.0) - 0.5) * min((r - foot) / 0.012, 1.0);
+	float side = abs(turned - lane - went) * r / pixel, along = behind / max(ran, 1e-4);
+	float beads = Smooth(vec2(r * 560.0, own), seed + 3.0), wide = size / pixel * mix(0.42, 0.14, sqrt(along)) * (0.4 + 1.2 * beads);
+	thin = max(thin, clamp(wide - side + 0.5, 0.0, 1.0) * min(wide / 0.5, 1.0) * smoothstep(0.22 + 0.40 * along, 0.47 + 0.40 * along, beads) * mix(0.90, 0.45, along));
+}
+
+// What the blade throws over the end of its arc: after each stroke a few short chains of drops, each at a place of its own. They
+// slide on outwards, draw apart and are gone within a second. Longer or paler they would read as handwriting.
+void Pushed(inout Drop best, vec2 p, float r, float pixel) {
+	if (r < OUTER - 0.01 || r > OUTER + 0.13) return;
+	float strokes = floor(2.0 * clock / PERIOD);
+	for (int k = 0; k < 2 * PUSHED; ++k) {
+		float stroke = strokes - float(k / PUSHED);
+		vec3 name = vec3(stroke, float(k % PUSHED), 101.0);
+		float a = Hash(name), b = Hash(name + vec3(0, 0, 1)), c = Hash(name + vec3(0, 0, 2));
+		if (c > 0.6) continue;
+		// When the blade came by there, on its way out or back.
+		float angle = SWEEP * (0.06 + 0.88 * a), there = acos(clamp(1.0 - 2.0 * angle / SWEEP, -1.0, 1.0)) / 6.2831853;
+		float age = clock - PERIOD * (mod(stroke, 2.0) < 0.5 ? 0.5 * stroke + there : 0.5 * (stroke + 1.0) - there);
+		if (age < 0.0 || age > 1.0) continue;
+		vec2 out_ = vec2(cos(angle + PARK), sin(angle + PARK)), aside = vec2(-out_.y, out_.x) * (mod(stroke, 2.0) < 0.5 ? 1.0 : -1.0);
+		vec2 from = PIVOT + out_ * (OUTER + 0.004 + 0.045 * b + 0.030 * (1.0 - exp(-2.5 * age)));
+		if (dot(p - from, p - from) > 0.0016) continue;
+		vec2 way = normalize(aside * (b - 0.2) + out_ * (0.35 + c));
+		for (int bead = 0; bead < 5; ++bead) {
+			float own = Hash(vec3(stroke, float(k % PUSHED) * 8.0 + float(bead), 103.0)), gone = 0.35 + 0.6 * own;
+			float size = (0.0007 + 0.0014 * own * own) * smoothstep(0.0, 0.06, age) * (1.0 - smoothstep(0.6 * gone, gone, age));
+			float at = (float(bead) - 2.0 + 0.7 * (own - 0.5)) * 0.0050 * (1.0 + 0.8 * age);
+			vec2 middle = from + way * at + vec2(-way.y, way.x) * 0.0032 * sin(float(bead) * 1.9 + 6.0 * a);
+			Keep(best, p - middle, size, 1.2 + 1.3 * fract(own * 7.0) * (1.0 - age), way, 0.12, pixel);
+		}
+	}
 }
 
 // How thick the drops lie: most under the roof and along the frame, where the wiper never comes.
@@ -521,11 +618,12 @@ vec4 Pass(PassInput i) {
 	Drop drop = Drop(vec2(0.0), 0.0, 0.0, 0.0);
 	vec2 film = vec2(0.0);
 	Sitting(drop, p, 0.0064 * LARGE, 0.0008 * LARGE, 0.0018 * LARGE, 0.42 * rain, 7.0, pixel);
-	Sitting(drop, p, 0.0098 * LARGE, 0.0010 * LARGE, 0.0027 * LARGE, 0.46 * rain, 11.0, pixel);
+	Sitting(drop, p, 0.0098 * LARGE, 0.0010 * LARGE, 0.0027 * LARGE, 0.34 * rain, 11.0, pixel);
 	Creeping(drop, p, 0.0125 * LARGE, 0.021 * LARGE, 0.0011 * LARGE, 0.0040 * LARGE, 0.28 * rain, 0.055, 23.0, pixel);
-	Creeping(drop, p, 0.036 * LARGE, 0.062 * LARGE, 0.0030 * LARGE, 0.0066 * LARGE, 0.34 * rain, 0.10, 37.0, pixel);
+	Creeping(drop, p, 0.036 * LARGE, 0.062 * LARGE, 0.0020 * LARGE, 0.0050 * LARGE, 0.18 * rain, 0.10, 37.0, pixel);
 	Running(drop, p, 1.0, blow, 0.034, 0.0046, 0.0, 41.0, pixel);
-	Running(drop, p, 1.0, blow, 0.017, 0.0028, 0.0, 47.0, pixel);
+	Blown(drop, p, 0.040, 0.072, 0.0036, TAILS * rain, 47.0, pixel);
+	Blown(drop, p, 0.026, 0.040, 0.0022, TAILS * rain, 49.0, pixel);
 	Running(drop, p, 1.0, blow, 0.021, 0.0034, 1.0, 59.0, pixel);
 	Running(drop, p, -1.0, 1.0 - blow, 0.034, 0.0046, 0.0, 53.0, pixel);
 
@@ -536,10 +634,17 @@ vec4 Pass(PassInput i) {
 	if (wiped.x < 50.0) {
 		float worn = smoothstep(0.35, 0.75, Smooth(p * 7.0 + wiped.y * 3.0, 5.0));
 		float broad = Smooth(vec2(r * 34.0, angle * 8.0 + wiped.y * 17.0), 71.0), fine = Smooth(vec2(r * 120.0, angle * 15.0 + wiped.y * 9.0), 77.0);
-		smear = smoothstep(0.35, 0.95, 0.6 * broad + 0.4 * fine) * (0.2 + 0.8 * worn) * dry * dry;
+		float rings = Smooth(vec2(r * 300.0, angle * 2.5 + wiped.y * 9.0), 79.0);
+		smear = smoothstep(0.38, 0.85, 0.45 * broad + 0.30 * fine + 0.25 * rings) * (0.45 + 0.55 * worn) * dry * dry;
 		film += q / r * (0.6 * broad + 0.4 * fine - 0.5) * DRAG * dry * dry * (0.3 + 0.7 * worn);
 		film += vec2(Smooth(p * 130.0, 81.0) - 0.5, Smooth(p * 130.0, 83.0) - 0.5) * 0.002 * exp(-wiped.x * 5.0);
 	}
+	// Specks lie in drifts, and as a carpet at the foot of the glass, where neither the blade nor the wind takes them.
+	float drifts = 0.35 + 1.1 * smoothstep(0.30, 0.72, Smooth(p * 9.0, 121.0)), carpet = 1.0 + 1.2 * smoothstep(0.15, 0.03, p.y);
+	float specks = (wiped.x > 50.0 ? SPECKS.x * carpet : SPECKS.y) * drifts * rain;
+	Specks(p, wiped, 0.0034, 0.0011, min(specks, 0.95), 131.0, pixel);
+	Specks(p, wiped, 0.0062, 0.0019, min(0.8 * specks, 0.9), 137.0, pixel);
+	Pushed(drop, p, r, pixel);
 	if (angle > -0.03 && angle < SWEEP + 0.03) {
 		float wall = (r - OUTER - 0.004 + 0.003 * sin(angle * 31.0));
 		float along = angle * OUTER / 0.014, cell = floor(along);
@@ -571,9 +676,9 @@ vec4 Pass(PassInput i) {
 	// The film is milky where it is thick.
 	light = mix(light, SKY * 0.7, MILK * smear + veil);
 
-	if (drop.Cover > 0.0) {
+	if (drop.Cover > 0.0 || thin > 0.0) {
 		vec2 d = drop.Local;
-		float wide = drop.Size / pixel;
+		float wide = max(drop.Size, 1e-5) / pixel;
 		float rim = clamp(dot(d, d), 0.0, 1.0);
 		// A drop is a strong lens: it shows the whole view outside, small and upside down.
 		vec2 target = mix(p, vec2(0.0, 0.5 * TALL), 0.35) - d * vec2(0.34, 0.30) * (0.5 + 0.5 * rim);
@@ -584,11 +689,15 @@ vec4 Pass(PassInput i) {
 		// Out of focus the picture in a small drop runs together: the sky in its foot, the road in its crown.
 		at = SeenAt(vec2(p.x * 0.8, 0.11));
 		vec3 road = Depth(at.xy) > at.z + 0.12 ? Colour(at.xy).rgb : light * 0.4;
+		// Thin water holds the sky's light and the road's: pale before the wood and dull before the sky.
+		float view = dot(light, vec3(0.2126, 0.7152, 0.0722));
+		float shows = mix(BEFORE_BLACK, 1.0, smoothstep(DARK_VIEW.x, DARK_VIEW.y, view)) * mix(1.0, BEFORE_SKY, smoothstep(LIGHT_VIEW.x, LIGHT_VIEW.y, view));
+		light = mix(light, mix(mix(road, above, 0.6), SKY * 0.55, 0.35), THIN_LIGHT * thin * shows);
 		vec3 plain = mix(road, above, smoothstep(0.7, -0.7, d.y)), seen = plain;
 		float blurred = min(1.6 * INNER_SOFT / max(wide, 1.0), 1.0);
-		if (blurred < 1.0) {
+		if (blurred < 1.0 && drop.Cover > 0.0) {
 			// The view is some hundred times smaller in there, so one read would be a grain and no picture.
-			vec2 step_ = vec2(0.34, 0.30) * min(0.6 * INNER_SOFT * pixel / drop.Size, 0.5) * 0.4;
+			vec2 step_ = vec2(0.34, 0.30) * min(0.6 * INNER_SOFT / wide, 0.5) * 0.4;
 			seen = vec3(0.0);
 			for (int k = 0; k < 4; ++k) {
 				at = SeenAt(target + step_ * vec2(k < 2 ? -1.0 : 1.0, k % 3 == 0 ? -0.7 : 0.7));

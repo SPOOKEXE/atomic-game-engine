@@ -4,6 +4,7 @@
 
 local ContentService = game:GetService("ContentService")
 
+local Driver = require(script.Parent.Driver)
 local Hand = require(script.Parent.Hand)
 local Shaders = require(script.Parent.Shaders)
 local Slots = require(script.Parent.Slots)
@@ -12,10 +13,6 @@ local Worn = {}
 Worn.__index = Worn
 
 local PACK = "demoassets/rally/"
--- How far the left thumb lies down round the rim from where the mesh has it, in radians. 0 leaves it stretched out past the rim.
-local CLASP = 0.62
--- How far the right one lies up along the rim, the same way: no two hands hold alike.
-local RESTS = 0.40
 -- How far the elbow is bent in the sleeve's mesh.
 local ELBOW = math.rad(75)
 -- Where in the car the parts stand, the wheel's middle. Only their bones move, in the drawn frame; the engine leaves a part out
@@ -24,13 +21,12 @@ Worn.Stand = CFrame.new(Slots.WheelFrame.Position)
 
 -- What tex.py in the pack's source/cockpit/<kind> built the meshes with: the middle of the right one and of the left one's mirror
 -- in the frame of the bone it hangs on, and its joints there as { name, parent, pivot }. "Half" turns half as far as the one
--- after it. `Paired` is whether each side has a cloth picture of its own.
-type Kind = { Shader: string, Middle: { Vector3 }, Paired: boolean, Joints: { { any } } }
+-- after it.
+type Kind = { Shader: string, Middle: { Vector3 }, Joints: { { any } } }
 local WRIST = Vector3.new(0.033, -0.031, 0.072)
 local GLOVE: Kind = {
 	Shader = "RallyGlove",
-	Middle = { Vector3.new(0.025566, -0.026804, 0.052142), Vector3.new(0.024481, -0.028104, 0.051760) },
-	Paired = true,
+	Middle = { Vector3.new(0.033330, -0.023681, 0.054443), Vector3.new(0.031675, -0.028574, 0.053971) },
 	Joints = {
 		{ "Hand", 0, WRIST },
 		{ "Half", 1, WRIST },
@@ -43,8 +39,7 @@ local GLOVE: Kind = {
 local ELBOW_AT = Vector3.new(0, 0, -0.285)
 local SLEEVE: Kind = {
 	Shader = "RallySleeve",
-	Middle = { Vector3.new(0.000593, 0.077393, -0.160847), Vector3.new(0.000593, 0.077393, -0.160847) },
-	Paired = false,
+	Middle = { Vector3.new(-0.001660, 0.073772, -0.162624), Vector3.new(-0.001489, 0.075107, -0.169200) },
 	Joints = { { "Upper", 0, ELBOW_AT }, { "Half", 1, ELBOW_AT }, { "Fore", 1, ELBOW_AT } },
 }
 local HALF, LOWER, KNUCKLES, OUTER, THUMB = 2, 3, 4, 5, 6
@@ -59,18 +54,15 @@ type Piece = {
 	Upper: number, -- the slot of the bone it hangs on
 	Lower: number, -- and of the one beyond the joint
 	Back: CFrame, -- undoes how the lower one lies in the upper one at rest
-	Opens: boolean, -- only the right hand ever leaves the rim
+	Side: number, -- 1 for the right glove and -1 for the left, 0 for a sleeve, which has no fingers
 	Bend: CFrame,
-	Open: number,
-	Tuck: number,
 }
 type Fields = { Pieces: { Piece }, Ready: boolean }
 export type Worn = typeof(setmetatable({} :: Fields, Worn))
 
--- How the right thumb lies when the hand is so far open and tucked.
-local function Thumb(open: number, tuck: number): CFrame
-	local up = math.max(tuck, RESTS * (1 - math.clamp(open * 4, 0, 1)))
-	return CFrame.Angles(0, 0.7 * math.max(open, 0) - 0.25 * up, 0) * CFrame.Angles(0, 0, -0.75 * up)
+-- How a thumb lies when its hand is so far open and tucked.
+local function Thumb(side: number, open: number, tuck: number): CFrame
+	return CFrame.Angles(0, side * (0.7 * math.max(open, 0) - 0.12 * tuck), 0) * CFrame.Angles(0, 0, side * -0.30 * tuck)
 end
 
 function Worn.new(parent: Instance, settle: (part: BasePart, name: string) -> ()): Worn
@@ -95,15 +87,12 @@ function Worn.new(parent: Instance, settle: (part: BasePart, name: string) -> ()
 			bones[index] = bone
 		end
 		part:SetBones(bones :: { any })
-		if kind == GLOVE then
-			bones[THUMB].Transform = if side < 0 then CFrame.Angles(0, CLASP, 0) else Thumb(0, 0)
-		end
 		part.MeshId = `{PACK}{stem}-{hand}.amesh`
 		local paint = Instance.new("Material")
 		paint.Name = "Paint"
 		paint.Shader = kind.Shader
 		paint.Parent = part
-		paint:SetMaterialTexture("cloth", `{PACK}{stem}-cloth{if kind.Paired then "-" .. hand else ""}.atex`)
+		paint:SetMaterialTexture("cloth", `{PACK}{stem}-cloth-{hand}.atex`)
 		paint:SetMaterialTexture("light", `{PACK}{stem}-light-{hand}.atex`)
 		paint:SetMaterialParameter("carAt", Worn.Stand.Position)
 		paint:SetMaterialParameter("ownWear", if side > 0 then 0 else 1)
@@ -118,10 +107,8 @@ function Worn.new(parent: Instance, settle: (part: BasePart, name: string) -> ()
 			Upper = upper,
 			Lower = lower,
 			Back = rest:Inverse(),
-			Opens = kind == GLOVE and side > 0,
+			Side = if kind == GLOVE then side else 0,
 			Bend = CFrame.identity,
-			Open = 0,
-			Tuck = 0,
 		})
 	end
 	for _, side in { 1, -1 } do
@@ -161,23 +148,24 @@ function Worn.Arrive(self: Worn): boolean
 	return true
 end
 
--- One drawn frame: bends the pieces to where the bones are, given in the car's frame.
-function Worn.Pose(self: Worn, frames: { [number]: CFrame }, open: number, tuck: number)
+-- One drawn frame: bends the pieces to where the bones are, given in the car's frame, and the fingers as each grip says, the
+-- right one first.
+function Worn.Pose(self: Worn, frames: { [number]: CFrame }, grips: { Driver.Grip })
 	for _, piece in self.Pieces do
 		local bone = frames[piece.Upper]
 		piece.Bones[1].Transform = piece.Pivot * bone * piece.Home
 		local bend = (bone:Inverse() * frames[piece.Lower] * piece.Back).Rotation
-		local opened, tucked = if piece.Opens then open else 0, if piece.Opens then tuck else 0
 		if bend ~= piece.Bend then
 			piece.Bend = bend
 			piece.Bones[HALF].Transform = CFrame.identity:Lerp(bend, 0.5)
 			piece.Bones[LOWER].Transform = bend
 		end
-		if opened ~= piece.Open or tucked ~= piece.Tuck then
-			piece.Open, piece.Tuck = opened, tucked
-			piece.Bones[KNUCKLES].Transform = CFrame.Angles(0, -0.8 * opened, 0)
-			piece.Bones[OUTER].Transform = CFrame.Angles(0, -1.1 * opened, 0)
-			piece.Bones[THUMB].Transform = Thumb(opened, tucked)
+		local side = piece.Side
+		if side ~= 0 then
+			local grip = grips[if side > 0 then 1 else 2]
+			piece.Bones[KNUCKLES].Transform = CFrame.Angles(0, side * -0.8 * grip.Open, 0)
+			piece.Bones[OUTER].Transform = CFrame.Angles(0, side * -1.1 * grip.Open, 0)
+			piece.Bones[THUMB].Transform = Thumb(side, grip.Open, grip.Tuck)
 		end
 	end
 end

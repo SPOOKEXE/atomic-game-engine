@@ -7,6 +7,8 @@ local Lighting = game:GetService("Lighting")
 local Vehicle = require(script.Parent.Parent.RallyDrive.Vehicle)
 local Path = require(script.Parent.Parent.RallyTrack.Path)
 local Types = require(script.Parent.Parent.RallyShared.Types)
+local Ask = require(script.Parent.Parent.RallyShared.Ask)
+local Pace = require(script.Parent.Parent.RallyShared.Pace)
 
 type CarState = Types.CarState
 type Wheel = Types.Wheel
@@ -127,16 +129,29 @@ vec4 Content(ContentInput i) {
 ]]
 
 local function Hook(): string
+	local name = "RallySprayShader"
+	if Lighting:FindFirstChild(name) ~= nil then
+		return name
+	end
 	local shader = Instance.new("ShaderScript")
-	shader.Name = "RallySprayShader"
+	shader.Name = name
 	shader.Source = HOOK
 	shader.Parent = Lighting
-	return shader.Name
+	return name
 end
+
+-- Puts the spray's shader in the world ahead of `new`, asked for under `parent`.
+function Tyres.Warm(parent: Instance)
+	Ask(parent, Hook())
+end
+
+-- Microseconds that the painting of the flung sheet and of one of the sixteen pictures of drops takes, for `Pace`.
+local TORN_COST, SPATTER_COST = 6000, 9500
 
 -- Earth and water flung from a tread as a sheet, in four pictures: whole, then holed, then in shreds, then loose drops. Its grain is
 -- drawn out upwards, the way it flies, as an open shutter would. White, its shape in the alpha.
 local function Torn(parent: Instance): string
+	Pace.Spend(TORN_COST)
 	local side = 96
 	local size = side * 2
 	local pixels = buffer.create(size * size * 4)
@@ -199,6 +214,7 @@ local function Spatter(parent: Instance): string
 	local pixels = buffer.create(size * size * 4)
 	buffer.fill(pixels, 0, 0xFF)
 	for cell = 0, grid * grid - 1 do
+		Pace.Spend(SPATTER_COST)
 		local random = Random.new(907 + cell)
 		local seed = cell * 11.3 + 0.7
 		local alpha = table.create(side * side, 0)
@@ -579,7 +595,7 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 		local kicked = if hard then spins * trail.Patch * (0.55 + 0.45 * wet) * math.clamp((LOOSE_GONE - pace) / (LOOSE_GONE - LOOSE_TO), 0, 1) else 0
 		-- Too little to see is nothing: a few single puffs would read as smoke.
 		kicked = if kicked < 0.04 then 0 else kicked
-		local torn = if hard then math.max(thrown ^ MIST_GROWS * (0.75 + 0.35 * wet + 0.2 * sliding), 0.55 * spins * trail.Patch) else 0
+		local torn = if hard then math.max(thrown ^ MIST_GROWS * (0.62 + 0.68 * wet + 0.2 * sliding), 0.55 * spins * trail.Patch) else 0
 		trail.Mist += (torn - trail.Mist) * (1 - math.exp(-dt * (if torn > trail.Mist then 9 else 3.5)))
 		Rate(trail.Fan, if kicked > 0.12 then trail.Fan.Most * kicked * (0.35 + 0.8 * math.round(5 * gust) / 5) else 0)
 		Rate(trail.Flung, trail.Flung.Most * kicked)

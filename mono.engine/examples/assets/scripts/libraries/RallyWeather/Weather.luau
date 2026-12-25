@@ -122,14 +122,21 @@ local function Ghost(parent: Instance, name: string): Part
 	return ghost
 end
 
-function Weather.new(parent: Instance): Weather
-	local holder = Instance.new("Folder")
-	holder.Name = "RallyWeather"
-	holder.Parent = parent
-	local tyres = Tyres.new(holder)
-	-- The water the road's shader shows. Until the road is painted it is a thin film everywhere.
-	tyres.Puddle = Puddle.At
-	return setmetatable({
+-- The passes over the picture, switched off until `Draw` wants them. Made once, whoever asks.
+local passes: {
+	Hollow: RenderPass,
+	LowShutter: RenderPass,
+	Shutter: RenderPass,
+	Air: RenderPass,
+	Glass: RenderPass,
+	Wake: RenderPass,
+}?
+local function Passes()
+	local made = passes
+	if made ~= nil then
+		return made
+	end
+	local fresh = {
 		Hollow = Pass("RallyHollow", HollowHaze, Enum.PassStage.Lighting, 5),
 		-- The ground's part before the spray, the rest after the sky: see `Shutter`. Rain is a streak of its own already.
 		LowShutter = Pass("RallyLowShutter", ShutterSmear, Enum.PassStage.Lighting, 8),
@@ -140,6 +147,32 @@ function Weather.new(parent: Instance): Weather
 		Glass = KeepOnScreen(Pass("RallyGlass", GlassWater, Enum.PassStage.Transparent, 10)),
 		-- After the shutter, which smears the wood and would smear the mist with it, and before the rain close to the eye.
 		Wake = Pass("RallyWake", Wake, Enum.PassStage.Transparent, 4),
+	}
+	passes = fresh
+	return fresh
+end
+
+-- Makes the passes and the spray's shader ahead of `new`, so that they are compiled with those of the other libraries.
+function Weather.Warm(parent: Instance)
+	Passes()
+	Tyres.Warm(parent)
+end
+
+function Weather.new(parent: Instance): Weather
+	local holder = Instance.new("Folder")
+	holder.Name = "RallyWeather"
+	holder.Parent = parent
+	local tyres = Tyres.new(holder)
+	-- The water the road's shader shows. Until the road is painted it is a thin film everywhere.
+	tyres.Puddle = Puddle.At
+	local over = Passes()
+	return setmetatable({
+		Hollow = over.Hollow,
+		LowShutter = over.LowShutter,
+		Shutter = over.Shutter,
+		Air = over.Air,
+		Glass = over.Glass,
+		Wake = over.Wake,
 		Tyres = tyres,
 		Drifted = 0,
 		Bend = 0,

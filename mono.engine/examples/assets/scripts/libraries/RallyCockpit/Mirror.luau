@@ -283,7 +283,8 @@ local function Road(): any
 	return if module then (require :: any)(module) else nil
 end
 
-function Mirror.new(folder: Instance, settle: (part: BasePart, name: string) -> ()): Mirror
+-- Puts the mirror's shader in the world once, whoever asks.
+function Mirror.Install()
 	-- The glass halves the angle between the eye and where it should look.
 	local set = ((EYE - AT).Unit + LOOKS).Unit
 	if workspace:FindFirstChild("RallyMirror") == nil then
@@ -292,6 +293,10 @@ function Mirror.new(folder: Instance, settle: (part: BasePart, name: string) -> 
 		shader.Source = string.format(SOURCE, AT.X, AT.Y, AT.Z, set.X, set.Y, set.Z, HALF.X, HALF.Y, ROUND, WRAP)
 		shader.Parent = workspace
 	end
+end
+
+function Mirror.new(folder: Instance, settle: (part: BasePart, name: string) -> ()): Mirror
+	Mirror.Install()
 	local builder = Builder.new()
 	local middle = builder:Vertex(AT, Vector3.zAxis, 0, 0)
 	local first: number? = nil

@@ -262,6 +262,15 @@ float Between(vec3 p, vec3 way) {
 	}
 	return dark;
 }
+// How much of the light from `way` the wheel and the hands on it keep off a place before them, softer the further they are.
+float Thrown(vec3 p, vec3 way) {
+	float t = dot(HUB - p, HUB_BACK) / dot(way, HUB_BACK);
+	if (t <= 0.0 || t > 0.42) return 0.0;
+	vec3 at = p + way * t - HUB;
+	vec2 lies = vec2(at.x, dot(at, HUB_UP));
+	float ring = abs(length(lies) - 0.165) - 0.016, hands = length((vec2(abs(lies.x), lies.y) - vec2(0.170, 0.030)) * vec2(1.0, 0.75)) - 0.042, soft = 0.008 + 0.08 * t;
+	return smoothstep(soft, -0.6 * soft, min(ring, hands)) * smoothstep(0.42, 0.16, t);
+}
 // What a shiny thing at `p` mirrors in direction `way`.
 vec3 Mirrored(vec3 p, vec3 way, float rough, bool crisp) {
 	vec3 leaning = HEAD - FOOT;
@@ -522,7 +531,11 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		c.Metal = 0.6 * steel;
 		c.Rough = mix(c.Rough, 0.62, 0.8 * held);
 		// Thick gloss paint: the window stands along the bar as one thin bright line, dull and broken where hands have been.
-		c.Shine = 0.17 * (1.0 - 0.72 * held) * (1.0 - 0.6 * hair);
+		// Road dust sits on it in smears a glove has drawn along the bar.
+		float smeared = smoothstep(0.40, 0.64, Fine(vec3(rest.x * 11.0 + 5.0, (rest.y - rest.z) * 7.0, (rest.y + rest.z) * 46.0)) * 0.65 + 0.35 * dust);
+		c.Colour = mix(c.Colour, vec3(0.052, 0.049, 0.041), 0.55 * smeared * (0.45 + 0.55 * smoothstep(-0.2, 0.7, n.y)) * (1.0 - steel));
+		c.Rough = mix(c.Rough, 0.74, 0.7 * smeared);
+		c.Shine = 0.17 * (1.0 - 0.72 * held) * (1.0 - 0.6 * hair) * (1.0 - 0.75 * smeared);
 	} else if (kind == 2) {
 		bump = Fine(rest * 700.0) * 0.0003 + Fine(rest * 70.0) * 0.0009;
 		c.Colour = vec3(0.016) * (0.8 + 0.4 * dust);
@@ -898,6 +911,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// what the dull light hides: dust kills it, a sleeve's bow and rubbed places take more of it, cuts and creases break it.
 		float clean = mix(1.0 - 0.62 * film * smoothstep(0.25, 0.75, Fine(rest * vec3(11.0, 19.0, 19.0) + 9.0)), 1.25, wiped * film);
 		clean *= (0.78 + 0.30 * polished + 0.4 * print_) * (1.0 - 0.45 * corner_) * (0.72 + 0.50 * hide) * (1.0 - 0.7 * cuts) * (0.88 + 0.24 * palm) * mix(0.55, 2.1, smoothstep(-0.40, -0.72, rest.z + 0.061 * rest.x * rest.x));
+		// Nobody has wiped it evenly: broad strokes of a cloth are left dull or bright, most of them along the dash.
+		float strokes_ = Fine(vec3(rest.x * 5.2 + rest.z * 3.0, rest.z * 21.0 - rest.x * 3.4, 83.0)) * 0.6 + Fine(vec3(rest.x * 13.0 - rest.z * 6.0, rest.z * 58.0 + rest.x * 9.0, 87.0)) * 0.4;
+		clean *= mix(0.34, 1.50, smoothstep(0.32, 0.66, strokes_));
+		c.Colour += vec3(0.0085, 0.0080, 0.0068) * smoothstep(0.50, 0.34, strokes_) * lies * (0.4 + 0.6 * patches);
 		// Dust, fluff and hairlines stand up into that flat light and glitter against it.
 		float hairs = smoothstep(0.050, 0.0, abs(Fine(vec3(rest.x * 95.0 + rest.z * 40.0, rest.z * 21.0 - rest.x * 9.0, 61.0)) - 0.5)) * smoothstep(0.52, 0.68, Fine(rest * vec3(15.0, 21.0, 21.0) + 14.0)) * smoothstep(0.0034, 0.0014, grain);
 		clean += (0.85 * hairs + 0.60 * specks) * smoothstep(0.30, 0.80, n.y) + 0.9 * scratch * (0.25 + 0.75 * roll);
@@ -1044,6 +1061,12 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		meets *= mix(0.30, 1.0, smoothstep(0.0, 0.055, length(box)));
 	}
 	light *= meets * (outdoors ? 1.0 : DARK);
+	// The side windows throw the wheel and the hands on the dash as soft shadows, the near one's the darker.
+	if (kind == 34 || kind == 0) {
+		float shade = min(0.95 * Thrown(p, vec3(-0.70, 0.42, 0.58)) + 0.55 * Thrown(p, vec3(0.80, 0.34, 0.50)), 0.85);
+		light *= 1.0 - shade;
+		picture *= 1.0 - 0.9 * shade;
+	}
 	if (kind != 36) picture *= DARK;
 	light += fresnel * Mirrored(p, reflect(-v, n), c.Rough, false) * mix(open * open, 1.0, 0.1) * GLEAM;
 	// The lit display throws a faint cold light on the hub, the spokes and the hood round it.
@@ -1088,7 +1111,7 @@ local GLOVE = [[// Leather, knitted wool, heavy cloth and webbing: all that sets
 	stuff.b = min(stuff.b / 0.75, 1.0);
 	// Palm and finger insides are dark and damp from the rim.
 	colour = stuff.r * mix(hide, mix(vec3(0.120, 0.100, 0.078), hide * 0.45, woven), grips);
-	colour *= 1.0 - in_ * mix(0.80, 0.42, smoothstep(0.25, 0.80, stuff.b));
+	colour *= 1.0 - in_ * mix(0.62, 0.20, smoothstep(0.25, 0.80, stuff.b));
 	back = 0.033 + 0.012 * in_;
 	// The hand lies in the light of the glass, the gauntlet behind it less and less.
 	float away = length(p - HUB - vec3(sign(p.x - HUB.x) * 0.165, 0.015, 0.0));

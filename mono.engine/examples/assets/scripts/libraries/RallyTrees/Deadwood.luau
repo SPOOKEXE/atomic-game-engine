@@ -11,6 +11,7 @@ local UP = Vector3.yAxis
 local GREY = Vector3.new(0.12, 0.112, 0.1)
 -- Boughs that died lately, as `Conifers` has them.
 local DEAD = Vector3.new(0.222, 0.196, 0.156)
+local MURK = Vector3.new(0.03, 0.036, 0.028)
 local MOSS = Vector3.new(0.058, 0.082, 0.02)
 local WOOD = Vector3.new(0.21, 0.15, 0.09)
 
@@ -118,7 +119,7 @@ function Deadwood.Thicket(seed: number, level: number): Weave.Weave
 			rise = math.abs(rise)
 		end
 		local way = (Flat(angle) + UP * rise).Unit
-		local grey = DEAD * dice:NextNumber(0.5, 1)
+		local grey = DEAD * dice:NextNumber(0.5, 1) * Conifers.Sere
 		local own = Random.new(seed * 100 + bough)
 		-- It bends once, and goes on thinner from there.
 		local knee, bend = own:NextNumber(0.4, 0.75), (Flat(own:NextNumber(0, 6.283)) - UP * own:NextNumber(0, 1.2)) * 0.45
@@ -136,6 +137,21 @@ function Deadwood.Thicket(seed: number, level: number): Weave.Weave
 				Weave.Splinter(w, from + out * (reach * own:NextNumber(0.3, 0.8)), fork * (reach * 0.55), thin * 0.8, grey, 0.95)
 			end
 		end
+	end
+	return w
+end
+
+-- What closes the view between the trunks some way into the wood: low spruce boughs and brushwood in the shade, dark all through,
+-- with a ragged top. Four metres across and two high.
+function Deadwood.Murk(seed: number, level: number): Weave.Weave
+	local w = Weave.New(3, 0, 4096)
+	local dice = Random.new(seed)
+	for bough = 1, 22 do
+		local angle, long = bough * 2.39996 + dice:NextNumber(-0.5, 0.5), dice:NextNumber(0.9, 2)
+		local from = Flat(angle + 2) * dice:NextNumber(0, 1.1) + UP * dice:NextNumber(0, 0.9)
+		local reach = (Flat(angle) + UP * dice:NextNumber(-0.05, 1.3)).Unit * long
+		local shade = MURK * dice:NextNumber(0.6, 1.3)
+		Weave.Spray(w, from, reach, 0, -0.1 * long, (UP + Flat(angle) * 0.4 + Flat(angle + 1.57) * dice:NextNumber(-0.8, 0.8)).Unit, if level < 2 then 9 elseif level == 2 then 5 else 3, false, 0.34 + 0.16 * long, 0.5, shade * 0.6, shade, 1, 0.25, 0.6, 0.006, dice:NextNumber(0, 1))
 	end
 	return w
 end

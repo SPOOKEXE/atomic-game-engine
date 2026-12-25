@@ -7,7 +7,7 @@
 local Skin = {}
 
 -- What a vertex is made of, as the fourth number of its colour.
-Skin.STONE, Skin.TIMBER, Skin.PAINT, Skin.WHITE, Skin.FACE, Skin.CUT = 0, 1, 2, 3, 4, 5
+Skin.STONE, Skin.TIMBER, Skin.PAINT, Skin.WHITE, Skin.FACE, Skin.CUT, Skin.WIRE = 0, 1, 2, 3, 4, 5, 6
 -- What a sign face shows, as the fourth number of the second row.
 Skin.CHEVRON, Skin.BEND, Skin.CAUTION = 0, 1, 2
 
@@ -64,6 +64,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec3 normal = i.Normal;
 	float rough = i.Attributes[1].z;
 	float broad = Noise(p * 1.9 + 3.0);
+	float far = 0.0;
 
 	if (made == 0.0 || made == 3.0) {
 		bool white = made == 3.0;
@@ -128,6 +129,12 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// Road dirt, more of it low down.
 		colour *= 0.66 + 0.3 * Noise(p * 5.0) + 0.1 * uv.y;
 		rough = 0.38;
+	} else if (made == 6.0) {
+		// Finer than half a pixel a bright wire is a row of dots that crawls. From there on it takes the colour of wet dead grass
+		// and loses its shine, so it goes away before it can break.
+		far = smoothstep(9.0, 26.0, distance(lighting.Eye.xyz, i.WorldPosition));
+		colour = mix(colour, vec3(0.036, 0.036, 0.028), far);
+		rough = mix(rough, 1.0, far);
 	} else {
 		colour *= 0.7 + 0.4 * Noise(vec3(p.x * 14.0, p.y * 3.0, p.z * 14.0)) + 0.1 * smoothstep(0.0, 0.7, here.y);
 	}
@@ -144,12 +151,20 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Normal = normal;
 	o.Roughness = clamp(rough, 0.08, 1.0);
 	o.Occlusion = i.Attributes[1].y;
-	o.Specular = 0.5;
+	o.Specular = 0.5 * (1.0 - far);
 	o.Alpha = 1.0;
 }
 ]==]
 
+-- Made ahead by `Warm`, for `Make` to hand out.
+local warmed: Material? = nil
+
 function Skin.Make(parent: Instance): Material
+	local ready = warmed
+	if ready ~= nil then
+		warmed = nil
+		return ready
+	end
 	local shader = Instance.new("ShaderScript")
 	shader.Name = "RallyVergeSolid"
 	shader.Source = SOURCE
@@ -159,6 +174,10 @@ function Skin.Make(parent: Instance): Material
 	material.Shader = shader.Name
 	material.Parent = parent
 	return material
+end
+
+function Skin.Warm(parent: Instance)
+	warmed = Skin.Make(parent)
 end
 
 return Skin

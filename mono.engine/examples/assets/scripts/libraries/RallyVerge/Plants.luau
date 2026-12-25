@@ -317,6 +317,16 @@ local function Cushion(
 	return plant
 end
 
+-- The wood behind the bushes is dark and grey in the rain. Their green leaves have lost `MUTED` of their colour as well, and the
+-- light goes out of them toward the ground and the inside: `FOOT` of it is left at the ground, `INSIDE` between the boughs.
+-- Only the outer leaves keep it all.
+local MUTED, FOOT, INSIDE = 0.42, 0.2, 0.7
+
+-- The same leaf, as light as before and nearer to grey.
+local function Mute(colour: Vector3): Vector3
+	return colour:Lerp(Vector3.one * (0.2126 * colour.X + 0.7152 * colour.Y + 0.0722 * colour.Z), MUTED)
+end
+
 -- One round clump of a crown. `Light` is how light it is as a whole, among its neighbours.
 type Clump = { At: Vector3, Size: Vector3, Light: number, Lean: number }
 
@@ -333,7 +343,7 @@ local function Clumps(plant: Pen.Plant, count: number, middle: Vector3, half: Ve
 		table.insert(clumps, { At = at, Size = size, Light = light, Lean = lean })
 		if dark and body then
 			table.insert(plant.Lumps, {
-				At = at, Size = size * (thick or 0.35), Low = dark * (0.16 * light), High = dark * (0.4 * light), Open = 0.7, Lean = lean, Tissue = Pen.Leaf,
+				At = at, Size = size * (thick or 0.35), Low = dark * (0.16 * INSIDE * light), High = dark * (0.4 * INSIDE * light), Open = 0.7, Lean = lean, Tissue = Pen.Leaf,
 			})
 		end
 	end
@@ -399,6 +409,8 @@ export type Bush = {
 	Splay: number, -- 0 its leaves lie along the twig, 1 they stand off it
 	Rise: number, -- 1 its twigs stand up, -1 they hang
 	Colours: { Vector3 },
+	Shoots: number?, -- share of the upper twigs that grow out of the crown, for a broken outline
+	Turning: boolean?, -- all of it is in its autumn colours
 	Turned: number, -- share of leaves in the last colour
 	Bark: Vector3,
 	Thick: number,
@@ -462,7 +474,7 @@ local function Woody(seed: number, look: Bush): Pen.Plant
 		table.insert(plant.Leaves, {
 			At = clump.At + way * clump.Size * Between(random, 0.1, 0.74) - ahead * (size * 0.5), Along = ahead * size,
 			Side = side * (size * math.max(look.Slim, 0.5) * 0.5), Normal = (way + Vector3.new(0, 0.2, 0)).Unit,
-			Colour = look.Colours[random:NextInteger(1, last - 1)] * (clump.Light * (0.17 + 0.36 * lit) * Between(random, 0.7, 1.2)),
+			Colour = look.Colours[random:NextInteger(1, last - 1)] * (clump.Light * INSIDE * (0.17 + 0.36 * lit) * Between(random, 0.7, 1.2)),
 			Open = 0.15 + 0.4 * lit, Lean = clump.Lean, Shake = 0.006,
 		})
 	end
@@ -472,7 +484,7 @@ local function Woody(seed: number, look: Bush): Pen.Plant
 		local clump = clumps[number]
 		local way, lit = OnClump(random, clump, middle)
 		-- A few long shoots on the upper side break the outline.
-		local shoot = way.Y > 0.2 and random:NextNumber() < 0.13
+		local shoot = way.Y > 0.2 and random:NextNumber() < (look.Shoots or 0.13)
 		local from, ahead
 		if look.Open or shoot then
 			from = clump.At + way * clump.Size * Between(random, 0.05, 0.6)
@@ -484,7 +496,7 @@ local function Woody(seed: number, look: Bush): Pen.Plant
 			ahead = (ahead - way * (ahead:Dot(way) - Between(random, 0.15, 0.75))).Unit
 			from -= ahead * (look.Twig * 0.4)
 		end
-		local length = look.Twig * Between(random, 0.7, 1.25) * (if shoot then 1.7 else 1)
+		local length = look.Twig * Between(random, 0.7, 1.25) * (if shoot then Between(random, 1.4, 2.3) else 1)
 		local hang = Vector3.new(0, length * (if shoot then 0.12 else 0.2) * math.min(look.Rise, 0.3), 0)
 		local tip = from + ahead * length + hang
 		local knee = from + ahead * (length * 0.55)
@@ -506,7 +518,7 @@ local function Woody(seed: number, look: Bush): Pen.Plant
 			local colour = if random:NextNumber() < turned[number] then look.Colours[last] else look.Colours[random:NextInteger(1, last - 1)]
 			-- An outer leaf seen from below has the sky behind it: it glows yellower instead of going dark.
 			local glow = t * (1 - lit)
-			colour = Vector3.new(colour.X * (1 + 0.4 * glow), colour.Y * (1 + 0.3 * glow), colour.Z * (1 - 0.25 * glow))
+			colour = Vector3.new(colour.X * (1 + 0.32 * glow), colour.Y * (1 + 0.27 * glow), colour.Z * (1 - 0.08 * glow))
 			table.insert(plant.Leaves, {
 				At = from:Lerp(knee, t):Lerp(knee:Lerp(tip, t), t),
 				Along = own * size,
@@ -514,29 +526,29 @@ local function Woody(seed: number, look: Bush): Pen.Plant
 				-- Mostly the clump's own roundness, so that light runs over it as over one thing.
 				Normal = (way + top * 0.4 + across * Between(random, -0.35, 0.35) + Vector3.new(0, 0.25, 0)).Unit,
 				-- What is deep in the crown is dark, what is at the tip is young and light.
-				Colour = colour * (clump.Light * (0.42 + 0.78 * lit + 0.3 * glow) * (0.74 + 0.5 * t) * Between(random, 0.85, 1.15)),
+				Colour = colour * (clump.Light * (0.36 + 0.84 * lit + 0.3 * glow) * (0.68 + 0.62 * t) * Between(random, 0.85, 1.15)),
 				Open = (0.22 + 0.78 * lit + 0.25 * glow) * (0.7 + 0.3 * t),
 				Lean = clump.Lean,
 				Shake = 0.009,
 			})
 		end
 	end
-	if not look.Open then
-		-- Under the crown it is dusk: what hangs near the ground goes dark, so the bush stands on its own shade.
-		local function Dusk(high: number): number
-			return 0.34 + 0.66 * math.clamp(high / (0.42 * look.Height), 0, 1)
-		end
-		for _, leaf in plant.Leaves do
-			local dusk = Dusk(leaf.At.Y)
-			leaf.Colour *= dusk
-			leaf.Open *= dusk
-		end
-		for _, twig in plant.Blades do
-			local dusk = Dusk(twig.Root.Y)
-			twig.Low *= dusk
-			twig.High *= dusk
-			twig.OpenHigh *= dusk
-		end
+	-- Under the crown it is dusk: what hangs near the ground goes dark, so the bush stands on its own shade. An open crown lets
+	-- more of the light down.
+	local foot = if look.Open then FOOT + 0.25 else FOOT
+	local function Dusk(high: number): number
+		return foot + (1 - foot) * math.clamp(high / (0.42 * look.Height), 0, 1)
+	end
+	for _, leaf in plant.Leaves do
+		local dusk = Dusk(leaf.At.Y)
+		leaf.Colour *= dusk
+		leaf.Open *= dusk
+	end
+	for _, twig in plant.Blades do
+		local dusk = Dusk(twig.Root.Y)
+		twig.Low *= dusk
+		twig.High *= dusk
+		twig.OpenHigh *= dusk
 	end
 	return plant
 end
@@ -1187,9 +1199,15 @@ end
 
 -- How far a bush of scale one reaches from its middle. `Strew` keeps crowns off the road by it.
 Plants.Reach = {} :: { [string]: number }
--- `low` is for shrubs no higher than the grass.
+-- `low` is for shrubs no higher than the grass. The last colour, that of the boughs that have turned, is never muted: they and the
+-- two kinds with `Turning` are the only warm spots at the edge of the wood.
 local function AddBush(name: string, seed: number, look: Bush, low: boolean?)
 	Plants.Reach[name] = look.Spread + look.Twig * 0.5
+	if not look.Turning then
+		for index = 1, #look.Colours - 1 do
+			look.Colours[index] = Mute(look.Colours[index])
+		end
+	end
 	Add(name, function()
 		return Woody(seed, look)
 	end, {
@@ -1203,27 +1221,27 @@ end
 local WILLOW, WILLOW_PALE, YELLOW = rgb(88, 104, 62), rgb(108, 120, 82), rgb(142, 124, 72)
 AddBush("Willow", 500, {
 	Stems = 6, Clumps = 12, Clump = 0.42, Height = 2.6, Spread = 1.4, Bare = 0.2, Dead = 3, Ragged = 0.9, Twigs = 1080, Twig = 0.4, Leaves = 18, Leaf = 0.06, Slim = 0.48,
-	Splay = 0.9, Rise = 0.3, Colours = { WILLOW, WILLOW_PALE, WILLOW * 0.85, YELLOW }, Turned = 0.12, Bark = BARK, Thick = 0.02,
+	Shoots = 0.24, Splay = 0.9, Rise = 0.3, Colours = { WILLOW, WILLOW_PALE, WILLOW * 0.85, YELLOW }, Turned = 0.12, Bark = BARK, Thick = 0.02,
 })
 AddBush("Alder", 520, {
 	Stems = 4, Clumps = 13, Clump = 0.4, Height = 3.2, Spread = 1.3, Bare = 0.24, Dead = 3, Ragged = 0.8, Twigs = 1100, Twig = 0.38, Leaves = 16, Leaf = 0.056, Slim = 0.76,
-	Splay = 1, Rise = 0.2, Colours = { rgb(64, 78, 46), rgb(74, 92, 52), rgb(58, 70, 42), rgb(128, 112, 56) }, Turned = 0.07, Bark = BARK * 0.7,
+	Shoots = 0.24, Splay = 1, Rise = 0.2, Colours = { rgb(64, 78, 46), rgb(74, 92, 52), rgb(58, 70, 42), rgb(128, 112, 56) }, Turned = 0.07, Bark = BARK * 0.7,
 	Thick = 0.026,
 })
 AddBush("Birch", 547, {
 	Stems = 2, Clumps = 15, Clump = 0.42, Height = 4.1, Spread = 1.15, Bare = 0.24, Dead = 2, Ragged = 0.4, Twigs = 1000, Twig = 0.42, Leaves = 18, Leaf = 0.05, Slim = 0.74,
-	Splay = 0.9, Rise = -0.4, Colours = { rgb(92, 106, 60), rgb(102, 112, 62), rgb(120, 118, 66), rgb(146, 124, 68) }, Turned = 0.16,
+	Shoots = 0.2, Splay = 0.9, Rise = -0.4, Colours = { rgb(92, 106, 60), rgb(102, 112, 62), rgb(120, 118, 66), rgb(146, 124, 68) }, Turned = 0.16,
 	Bark = BIRCH_BARK * 0.7, Thick = 0.04,
 })
 AddBush("Rowan", 560, {
 	Stems = 4, Clumps = 11, Clump = 0.43, Height = 2.5, Spread = 1.1, Bare = 0.22, Dead = 3, Ragged = 0.9, Twigs = 860, Twig = 0.34, Leaves = 23, Leaf = 0.05, Slim = 0.42,
-	Splay = 1.1, Rise = 0.1, Colours = { rgb(132, 80, 48), rgb(142, 96, 54), rgb(112, 66, 46), rgb(104, 104, 60) }, Turned = 0.3, Bark = BARK,
+	Splay = 1.1, Rise = 0.1, Colours = { rgb(132, 80, 48), rgb(142, 96, 54), rgb(112, 66, 46), rgb(104, 104, 60) }, Turned = 0.3, Turning = true, Bark = BARK,
 	Thick = 0.022,
 })
 -- Most of its leaves are down already.
 AddBush("Bare", 570, {
 	Stems = 8, Clumps = 11, Clump = 0.5, Height = 2.9, Spread = 1.2, Bare = 0.08, Open = true, Twigs = 1100, Twig = 0.55, Leaves = 4, Leaf = 0.056,
-	Slim = 0.55, Splay = 0.9, Rise = 0.6, Colours = { rgb(116, 112, 62), rgb(134, 116, 62), rgb(126, 94, 54), rgb(150, 124, 66) }, Turned = 0.3,
+	Slim = 0.55, Splay = 0.9, Rise = 0.6, Colours = { rgb(116, 112, 62), rgb(134, 116, 62), rgb(126, 94, 54), rgb(150, 124, 66) }, Turned = 0.3, Turning = true,
 	Bark = rgb(112, 98, 86), Thick = 0.022,
 })
 -- Undergrowth of the wood's edge, dull as the trees behind it. In the shade it grows long and thin: one sees through each
@@ -1245,12 +1263,12 @@ AddBush("Sapling", 660, {
 })
 AddBush("Broom", 580, {
 	Stems = 4, Clumps = 9, Clump = 0.42, Height = 1.45, Spread = 0.85, Bare = -0.05, Dead = 3, Ragged = 1, Twigs = 640, Twig = 0.34, Leaves = 17, Leaf = 0.044, Slim = 0.36,
-	Splay = 0.55, Rise = 0.8, Colours = { rgb(70, 84, 50), rgb(84, 100, 58), rgb(76, 90, 56), OCHRE }, Turned = 0.05, Bark = rgb(74, 84, 54),
+	Shoots = 0.36, Splay = 0.55, Rise = 0.8, Colours = { rgb(70, 84, 50), rgb(84, 100, 58), rgb(76, 90, 56), OCHRE }, Turned = 0.05, Bark = rgb(74, 84, 54),
 	Thick = 0.01,
 }, true)
 AddBush("Gorse", 600, {
 	Stems = 4, Clumps = 8, Clump = 0.44, Height = 1.05, Spread = 0.78, Bare = -0.12, Dead = 3, Ragged = 1, Twigs = 580, Twig = 0.25, Leaves = 16, Leaf = 0.04, Slim = 0.34,
-	Splay = 0.9, Rise = 0.45, Colours = { rgb(58, 70, 44), rgb(70, 84, 52), rgb(64, 74, 46), OCHRE }, Turned = 0.06, Bark = rgb(84, 80, 58),
+	Shoots = 0.36, Splay = 0.9, Rise = 0.45, Colours = { rgb(58, 70, 44), rgb(70, 84, 52), rgb(64, 74, 46), OCHRE }, Turned = 0.06, Bark = rgb(84, 80, 58),
 	Thick = 0.01,
 }, true)
 

@@ -39,16 +39,16 @@ from pack import (
     write,
 )
 from shape import ACROSS as AC
-from shape import ALONG, APART, ARM, BACK, END, FINGERS, cone, creases, folds, wear
+from shape import ALONG, APART, ARM, BACK, END, cone, creases, folds, wear
 from shape import FRONT as FR
 from shape import KNUCKLES as KNUCKLES_AT
-from shape import THUMB as THUMB_LINE
 from shape import WRIST as W
 from shape import hem as hem_at
 
 which, *low = sys.argv[1:4]
 folder, body, out = sys.argv[4:7]
 wear(which)
+FINGERS, THUMB_LINE = shape.FINGERS, shape.THUMB
 SIDES = {"right": (1, 2), "left": (-1, 9)}
 # How much smaller the pad is, in millimetres, and where the mark stands: metres past the wrist and radians round it.
 PADS = {"right": 0.0, "left": 3.0}
@@ -80,7 +80,7 @@ tone *= 1 + 0.10 * R(0.9, 1, fine) * R(0.45, 0.8, noise(place * 48 + 3))  # rubb
 # Grime stays in the hollows of the folds and in every crease, and the ridges are rubbed light.
 high, crease = folds(p) * 1000, creases(p)
 tone *= 1 + 0.16 * R(0.6, 3.2, high) - 0.26 * R(-0.2, -2.2, high)
-tone *= 1 - 0.42 * R(-0.00010, -0.00065, crease)
+tone *= 1 - 0.26 * R(-0.00010, -0.00065, crease)
 # Work has soiled the leather in broad places without an edge. It is laid here and not in the shader, which only knows a place
 # by its picture and would jump where two charts meet.
 tone *= 1 - 0.40 * R(0.36, 0.74, noise(place * 19 + 5) * 0.6 + noise(place * 61 + 17) * 0.4)
@@ -191,7 +191,7 @@ dirt = (
     + 0.42 * creep
     + 0.85
     * np.maximum(np.maximum(tips, thumb * 0.85), np.maximum(hold, palm))
-    * (0.25 + 0.75 * R(0.30, 0.62, noise(place * 85 + 4) * 0.5 + noise(place * 31) * 0.5))
+    * (0.55 + 0.45 * R(0.20, 0.75, noise(place * 85 + 4) * 0.4 + noise(place * 31) * 0.6))
     + 0.30 * R(0.45, 0.75, noise(place * 26 + 17) * 0.7 + noise(place * 110) * 0.3)
     + 0.22 * R(0.75, 0.25, fine)
     + 0.40 * R(0.030, 0.0, last - down) * R(0.30, 0.65, noise(place * 27 + 21))
@@ -288,15 +288,49 @@ for joints in [*FINGERS, THUMB_LINE]:
             )
             tone *= 1 - (0.50 if len(joints) > 5 else 0.24) * cut
             height -= 0.00075 * cut
+# Each finger is sewn of a back and a front: a seam runs down both its sides, with stitches on the back's edge. The knuckles are
+# rubbed dark by what they knock against, and pale again on the very top.
+for joints in FINGERS:
+    best, turn, wide, along = beside_bone(joints)
+    reach = np.cumsum([0, *(np.linalg.norm(b[0] - a[0]) for a, b in itertools.pairwise(joints))])
+    here = (best < 0.0035) * (1 - woven) * R(reach[1] + 0.002, reach[1] + 0.008, along)
+    sewn_at = (abs(turn) - 1.25 - 0.05 * np.sin(along * 260 + joints[0][0][1] * 900)) * wide
+    line = here * np.exp(-((sewn_at / 0.00065) ** 2))
+    ink = here * thread(sewn_at + 0.0021, along)
+    tone *= 1 - 0.50 * line
+    tone = tone * (1 - 0.55 * ink) + 0.55 * ink * np.clip(tone * 1.6 + 0.04, 0, 0.75)
+    height -= 0.00075 * line
+    # What the seam gathers stands up in small folds beside it.
+    gather = here * np.exp(-(((abs(sewn_at) - 0.0022) / 0.0018) ** 2)) * np.maximum(np.cos((along + 0.002 * wobble) * 2 * np.pi / 0.0046), 0)
+    tone *= 1 - 0.13 * gather
+    height -= 0.00022 * gather
+    for joint in (2, 4):
+        off = np.hypot((along - reach[joint]) / 0.0085, turn / 0.95)
+        rough_ = 0.6 * noise(place * 150 + 9) + 0.4 * noise(place * 420 + 2)
+        knock = (best < 0.0035) * (1 - woven) * R(1.25, 0.55, off + 0.7 * (rough_ - 0.5))
+        crest = (best < 0.0035) * (1 - woven) * R(0.42, 0.10, off + 0.5 * (rough_ - 0.5))
+        tone *= (1 - 0.34 * knock) * (1 + 0.30 * crest)
+# A finger's end is closed with a seam on each side of its pad, and the hide is gathered a little along them.
+for joints in FINGERS:
+    (tip, r), before = joints[-1], joints[-3][0]
+    way = (tip - before) / np.linalg.norm(tip - before)
+    ahead, aside, off = (p - tip) @ way, p[:, 1] - tip[1], np.linalg.norm(p - tip, axis=1)
+    end = R(-0.012, -0.004, ahead) * R(r + 0.0035, r + 0.0015, off)
+    line_at = abs(aside + 0.0008 * np.sin(ahead * 900)) - 0.48 * r
+    cut = end * np.exp(-((line_at / 0.00070) ** 2))
+    gather = end * np.exp(-((line_at / 0.0024) ** 2)) * np.maximum(np.cos(ahead * 2 * np.pi / 0.0030), 0)
+    tone *= (1 - 0.55 * cut) * (1 - 0.20 * gather)
+    height -= 0.00080 * cut + 0.00020 * gather
 crease = np.minimum(crease * (1 - 0.6 * woven), 0) + height
 # Nobody has washed what is inside the hem, and no light gets there.
 outward = (q @ FR) * np.sin(ang) + (q @ AC) * np.cos(ang)
 inside = cuff & ((outward < -0.2) | (outward < 0.12) & (q @ ARM > 0.5) & (rad < 0.045) & (down < last - 0.006))
 # Where the fingers close round the rim no light gets between.
-tone *= 1 - 0.80 * R(0.0235, 0.0165, grip) * (down < -0.005)
+tone *= 1 - 0.85 * R(0.0212, 0.0163, grip) * (down < -0.005)
 tone = np.where(inside, tone * 0.7, tone)
 dirt = np.where(inside, 0.7, dirt)
-dirt = np.clip(dirt * (0.8 + 0.4 * noise(place * 300)) * (1 - 0.6 * cord), 0, 1) * (1 - on_pad)
+# Leather stays below what the shader takes for cloth, or its dirtiest places would turn into pale cloth.
+dirt = np.clip(dirt * (0.8 + 0.4 * noise(place * 300)) * (1 - 0.6 * cord), 0, 0.84 + 0.16 * woven) * (1 - on_pad)
 tone = np.clip(tone, 0, 1)
 paint(
     f"{out}/glove-cloth-{which}.png",

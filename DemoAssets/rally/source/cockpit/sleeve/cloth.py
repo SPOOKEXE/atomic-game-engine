@@ -1,12 +1,12 @@
-"""The right sleeve of the overall: a tube of cloth cut straight, bent with the elbow and left to fall into folds.
+"""A sleeve of the overall: a tube of cloth cut straight, bent with the elbow and left to fall into folds.
 
-    blender.sh cloth.py <sleeve.npz> [name=value ...]      (DemoAssets/tools; Blender without a window)
+    blender.sh cloth.py right|left <sleeve.npz> [name=value ...]      (DemoAssets/tools; Blender without a window)
     uv run tex.py ...                                      pictures, baked light and the two .glb files
 
 Metres in the upper arm's own frame, as Driver.luau has it: the shoulder at 0, the arm down -Z, the elbow's hinge along X, the
 inside of the bend up. The cloth is cut a little longer than the arm and wider than it, so it lies on top of the arm, hangs
 below it and creases at the elbow and the wrist. The mesh stays a grid, which is its place in the pictures too: round the
-arm by down the arm.
+arm by down the arm. The left one is made as a right one too, from another cut, and mirrored at the end.
 """
 
 import sys
@@ -16,7 +16,12 @@ import bpy
 import numpy as np
 
 args = sys.argv[sys.argv.index("--") + 1 :]
-given = dict(a.split("=") for a in args[1:])
+# What the two are cut and hung with: how much too long, how stiff, and where the folds start.
+CUTS = {
+    "right": dict(seed=5, slack=0.17, bend=2800, frames=80),
+    "left": dict(seed=8, slack=0.15, bend=2400, frames=70),
+}
+given = CUTS[args[0]] | dict(a.split("=") for a in args[2:])
 
 
 def value(name, default):
@@ -102,14 +107,14 @@ solid.collision.damping = 0.6
 downs = np.linspace(START, END, ALONG)
 v, f = tube(sleeve, BEND, value("turn", 0.10), AROUND, downs)
 # Longer than the arm all along, and most where it creases: at the elbow and behind the gauntlet.
-more = value("slack", 0.10) * (
+more = value("slack", 0) * (
     0.35 + np.exp(-(((downs - UPPER) / 0.07) ** 2)) + np.exp(-(((downs - END + 0.06) / 0.04) ** 2))
 )
 longer = START + np.concatenate([[0], np.cumsum(np.diff(downs) * (1 + (more[1:] + more[:-1]) / 2))])
 flat, _ = tube(sleeve, 0, 1, AROUND, downs)
 flat[:, 2] = -np.repeat(longer, AROUND)
 # A cut that is not quite round lets the folds start somewhere.
-rng = np.random.default_rng(3)
+rng = np.random.default_rng(int(value("seed", 0)))
 a = np.tile(np.arange(AROUND) / AROUND * 2 * np.pi, ALONG)
 d = np.repeat(downs, AROUND)
 wave = sum(np.sin(a * k + d * w + rng.random() * 6.28) for k, w in ((2, 25), (3, -38), (1, 52), (2, -61))) * 0.0012
@@ -136,7 +141,7 @@ s.vertex_group_mass = "pin"
 s.pin_stiffness = 5
 s.tension_stiffness = s.compression_stiffness = value("tension", 40)
 s.shear_stiffness = value("shear", 15)
-s.bending_stiffness = value("bend", 1500)
+s.bending_stiffness = value("bend", 0)
 s.bending_damping = 1
 s.tension_damping = s.compression_damping = 10
 s.air_damping = 3
@@ -150,7 +155,7 @@ c.collision_settings.self_distance_min = 0.02
 c.collision_settings.self_friction = 5
 # Straight down in the car, as the right arm lies with the hands at the wheel.
 scene.gravity = tuple(np.array([-0.53, -0.63, -0.56]) * 9.8 * value("gravity", 1))
-frames = int(value("frames", 60))
+frames = int(value("frames", 0))
 c.point_cache.frame_start, c.point_cache.frame_end = 1, frames
 scene.frame_end = frames
 began = time.time()
@@ -163,4 +168,4 @@ m.vertices.foreach_get("co", w)
 w = w.reshape(-1, 3).astype(float) / SCALE
 moved = np.linalg.norm(w - v, axis=1) * 1000
 print("SIM", round(time.time() - began, 1), "s, moved mm", np.percentile(moved, [50, 90, 99, 100]).round(1))
-np.savez(args[0], v=w.reshape(ALONG, AROUND, 3), down=downs)
+np.savez(args[1], v=w.reshape(ALONG, AROUND, 3), down=downs)
