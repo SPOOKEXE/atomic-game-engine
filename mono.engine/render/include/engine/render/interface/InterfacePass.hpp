@@ -28,11 +28,10 @@
 #include <engine/effects/InterfaceParticles.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/DrawList.hpp>
+#include <engine/gui/ShapedText.hpp>
 #include <engine/render/interface/FrameOverlayHook.hpp>
-#include <engine/render/interface/GlyphAtlas.hpp>
 #include <engine/render/interface/InterfaceMesh.hpp>
 #include <engine/render/interface/InterfaceTargetCache.hpp>
-#include <engine/render/interface/ShapedGlyphAtlas.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/resources/Flipbook.hpp>
 
@@ -51,6 +50,8 @@ namespace engine::ecs {
 	class Store;
 }
 
+struct SDL_GPUDevice;
+
 namespace engine::render {
 	// A device-independent ceiling for transient CanvasGroup targets. It keeps a
 	// hostile display profile from reaching SDL with an impractical edge length.
@@ -58,7 +59,8 @@ namespace engine::render {
 
 	struct WorldCameraFrame;
 	class ShaderLibrary;
-	class TargetPipelines;
+	class InterfaceKit;
+	struct InterfacePipelines;
 
 	// One interface image resolved for the current frame.
 	//
@@ -123,12 +125,9 @@ namespace engine::render {
 		InterfacePass(InterfacePass &&) = delete;
 		InterfacePass &operator=(InterfacePass &&) = delete;
 
-		// Creates the pipeline, the sampler and the atlas texture.
-		//
-		// **The atlas is uploaded once here rather than per frame.** It changes
-		// only when the size it was baked at does, which is a settings change
-		// and not a frame event - re-uploading a megabyte every frame to save a
-		// dirty flag would be the whole cost of the design.
+		// Makes a set of pipelines, samplers and the atlas for this pass alone.
+		// A pass that draws for a renderer borrows that renderer's instead, see
+		// `Renderer::OpenInterface`.
 		//
 		// @param device         The `SDL_GPUDevice *` the renderer opened.
 		// @param swapchainFormat The `SDL_GPUTextureFormat` of the window.
@@ -136,6 +135,8 @@ namespace engine::render {
 		// @return `false` when a shader, the pipeline or the atlas failed. The
 		//         caller draws no interface rather than failing the frame.
 		bool Initialise(void *device, uint32_t swapchainFormat, float pixelSize = 16.0f);
+		// As above, with what other passes use too.
+		bool Initialise(std::shared_ptr<InterfaceKit> kit);
 
 		// Releases everything, in the order the device wants it.
 		void Shutdown();
@@ -196,24 +197,13 @@ namespace engine::render {
 			return true;
 		}
 
-		// Takes ownership of the validated package used to shape compiled text.
-		// The interface pass retains its bytes, so the client need not keep a copy.
-		void SetFontPackage(gui::FontPackage package) {
-			if (Fonts.has_value() && Fonts->Signature() == package.Signature()) {
-				return;
-			}
-			Fonts = std::move(package);
-			if (ShapedGlyphs.has_value()) {
-				ShapedGlyphs->Clear();
-			}
-			MeshDirty = true;
-		}
+		// Sets the validated package compiled text is shaped with. A pass that borrows
+		// from a renderer sets it for every pass of that renderer, so a world behind a
+		// doorway has the fonts of the world in front of it.
+		void SetFontPackage(gui::FontPackage package);
 
-		// Returns the retained package to the synchronous GUI compiler.
-		const gui::FontPackage *FontPackageForCompile() const {
-			if (!Fonts.has_value() || Fonts->Faces().empty()) return nullptr;
-			return &*Fonts;
-		}
+		// Returns the package to the synchronous GUI compiler, or null without one.
+		const gui::FontPackage *FontPackageForCompile() const;
 
 		// The list to draw next frame, and the canvas it was compiled against.
 		//
@@ -352,11 +342,6 @@ namespace engine::render {
 			Viewports = std::move(resolve);
 		}
 
-		// The atlas, for a caller that wants to measure text with it.
-		const GlyphAtlas &Atlas() const {
-			return Glyphs;
-		}
-
 		// How many batches the last recorded frame submitted.
 		size_t LastBatchCount() const {
 			return Recorded;
@@ -396,8 +381,9 @@ namespace engine::render {
 		}
 
 	  private:
-		bool UploadAtlas(void *commandBuffer);
-		bool UploadShapedAtlas(void *commandBuffer);
+		// Returns whether the kept mesh still finds its shaped glyphs, and keeps their
+		// pages for this frame if so.
+		bool HoldShapedPages();
 		bool PrepareGroups(void *commandBuffer);
 		bool PrepareRetainedTargets(void *commandBuffer);
 		bool EnsureCompositeGeometry(void *commandBuffer);
@@ -445,47 +431,29 @@ namespace engine::render {
 		bool *ScreenCheck = nullptr;
 		OverlayRecordStatus LastPreparation = OverlayRecordStatus::Unknown;
 		bool EmptyPrepared = false;
-		void *Device = nullptr;
-		// Owns the pipelines below, the shader variants' and their twins for other
-		// target formats.
-		std::shared_ptr<TargetPipelines> Graphics;
+		// The pipelines, samplers and atlas, shared with the renderer's other passes.
+		// Null before `Initialise`, and without a device once the renderer has closed.
+		std::shared_ptr<InterfaceKit> Kit;
+		bool OwnKit = false; // No other pass draws with it.
+		SDL_GPUDevice *Gpu() const;
+		// `interface.frag` with this blend. Every handle is null when there is none.
+		const InterfacePipelines &
+		Pipelines(effects::ParticleBlend blend = effects::ParticleBlend::Normal) const;
+		void ReleaseBuffers(SDL_GPUDevice *gpu);
 		// What `Record` draws into, and what the open screen pass draws into: groups
 		// and retained layers keep the window's format.
 		uint32_t ScreenFormat = 0;
 		uint32_t PassFormat = 0;
-		// One fragment shader's pipelines: for the screen, and for canvases in the
-		// world, in the window's format and in HDR, behind things and on top.
-		struct PipelineSet {
-			void *Screen = nullptr;
-			void *Spatial = nullptr;
-			void *SpatialTop = nullptr;
-			void *HdrSpatial = nullptr;
-			void *HdrSpatialTop = nullptr;
-			void *HdrCapture = nullptr;
-		};
-		// On failure `out` holds what was built, for `ReleasePipelines`.
-		bool BuildPipelines(void *fragment, effects::ParticleBlend blend, PipelineSet &out);
-		void ReleasePipelines(const PipelineSet &set);
-		// `interface.frag`, by `ParticleBlend`. The first draws everything but
-		// particles, and the others are built when particles first want them.
-		std::array<PipelineSet, 3> Blends;
-		void *Sampler = nullptr;
-
-		// The nearest-filter twin, for `gui::ResampleMode::Pixelated`. See
-		// `Initialise` for why it is a second sampler and not a second pipeline.
-		//
-		// @since v0.18
-		void *PixelSampler = nullptr;
-		void *AtlasTexture = nullptr;
-		void *AtlasTransferBuffer = nullptr;
-		uint32_t SwapchainFormat = 0;
 
 		static uint64_t ShaderKey(core::Name name, core::Name owner) {
 			return (uint64_t(owner.Id()) << 32) | name.Id();
 		}
 		core::Name ContentOwner;
-		std::optional<gui::FontPackage> Fonts;
-		struct ShaderVariant : PipelineSet {
+		// Kept for a pass without a device, which still lays text out.
+		gui::FontPackage Fonts;
+		struct ShaderVariant {
+			// Null after a refusal, which is remembered by `AttemptHash`.
+			std::shared_ptr<const InterfacePipelines> Pipelines;
 			assets::ContentHash CodeHash;
 			assets::ContentHash AttemptHash;
 		};
@@ -524,7 +492,7 @@ namespace engine::render {
 		// Returns whether there is a particle to draw.
 		bool PrepareParticles(void *commandBuffer);
 		bool UploadParticles(void *commandBuffer);
-		void ReleaseParticleBuffers();
+		void ReleaseParticleBuffers(SDL_GPUDevice *gpu);
 		const ParticleDraw *ParticlesOf(size_t batch) const;
 		static void BindGeometry(void *renderPass, void *vertices, void *indices);
 		effects::InterfaceParticleFrame Particles;
@@ -547,13 +515,13 @@ namespace engine::render {
 		uint32_t TransferCapacity = 0;
 		core::Vector2 CompositeCanvas;
 
-		GlyphAtlas Glyphs;
-		std::optional<ShapedGlyphAtlas> ShapedGlyphs;
-		std::vector<void *> ShapedAtlasTextures;
-		std::vector<void *> ShapedAtlasTransferBuffers;
-		// The atlas page revision each texture holds; zero before its first upload.
-		std::vector<uint64_t> ShapedAtlasRevisions;
-		uint64_t ShapedUse = 0;
+		// A page of shaped glyphs the mesh draws from, and whose glyphs it held then.
+		struct HeldPage {
+			uint16_t Page = 0;
+			uint64_t Tenancy = 0;
+		};
+		std::vector<HeldPage> HeldPages;
+		uint64_t MeshFonts = 0; // The signature of the package the mesh was built with.
 		InterfaceMesh Mesh;
 		void SubmitCommands(
 			const gui::DrawList &list,
@@ -613,7 +581,6 @@ namespace engine::render {
 		std::function<InterfaceImage(ecs::Entity)> Viewports;
 		std::vector<ResolvedImage> ResolvedImages;
 
-		bool AtlasUploaded = false;
 		size_t Recorded = 0;
 		uint64_t LastUploadBytes = 0;
 		uint64_t Uploads = 0;

@@ -808,8 +808,10 @@ namespace engine::render {
 			case gui::DrawKind::Text: {
 				// The compiler has already chosen every glyph position. Rendering this
 				// path therefore only resolves coverage and emits quads. It never asks
-				// a renderer font atlas to measure or break text a second time.
-				if (shapedAtlas != nullptr && fonts != nullptr &&
+				// a renderer font atlas to measure or break text a second time. A list
+				// compiled without fonts has no positions and takes the path below.
+				const bool shapedText = !command.Shaping.Glyphs.empty() || !command.Shaping.Lines.empty();
+				if (shapedAtlas != nullptr && fonts != nullptr && shapedText &&
 					command.Shaping.Status == gui::TextShapeStatus::Ok && command.TextSize > 0) {
 					const Vector2 stretch = scaleOf(command.Collector);
 					const std::vector<ShapedAtlasGlyph> glyphs = shapedAtlas->Resolve(

@@ -3,11 +3,15 @@
 
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Float16.hpp>
+#include <engine/core/Metrics.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/InterfaceParticles.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/gui/ShapedText.hpp>
 #include <engine/gui/Video.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
+#include <engine/render/pipeline/PipelineRecords.hpp>
+#include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -754,4 +758,190 @@ TEST_CASE(
 	REQUIRE(fixture.Render.TextureSize(name, width, height, owner));
 	CHECK(width == 4);
 	CHECK(draw()[0] > .99f);
+}
+
+TEST_CASE(
+	"passes of one renderer share what they draw with, and a closed renderer leaves them empty",
+	"[render][gpu][interfacepass][.]"
+) {
+	// Before the renderer, so that they are still there when it goes.
+	InterfacePass first, second, large;
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	gui::RegisterGuiClasses();
+	const auto made = [] {
+		const auto counter =
+			core::Metrics::Get(render::Describe(render::RenderCounter::InterfacePipelineCreates));
+		return counter ? counter->Value : 0.0;
+	};
+	const auto window = static_cast<SDL_GPUTextureFormat>(fixture.Render.Backend().ColourFormat);
+
+	ecs::Store world("interface.shared");
+	const ecs::Entity collector(1), emitter(2);
+	gui::DrawCommand red;
+	red.Kind = gui::DrawKind::Rectangle;
+	red.Collector = collector;
+	red.Bounds = red.Clip = {{0, 0}, {8, 8}};
+	red.Tint = {1, 0, 0};
+	// Raised so that its crossbar is where the pixel is read.
+	gui::DrawCommand letter = red;
+	letter.Kind = gui::DrawKind::Text;
+	letter.Text = "H";
+	letter.Bounds = {{0, -5.5f}, {8, 2.5f}};
+	letter.TextSize = 32;
+	letter.Tint = {1, 1, 1};
+	gui::DrawCommand layer = red;
+	layer.Kind = gui::DrawKind::Particles;
+	layer.Source = emitter;
+	layer.Tint = {1, 1, 1};
+	effects::InterfaceParticleFrame glow;
+	glow.Particles = {{.Position = {4, 4}, .Size = {16, 16}, .Colour = 0xffff0000}};
+	glow.Runs = {
+		{.Emitter = emitter, .First = 0, .Count = 1, .Texture = {}, .Blend = effects::ParticleBlend::Additive}
+	};
+	uint64_t lists = 100;
+	const auto draw =
+		[&](InterfacePass &pass, std::vector<gui::DrawCommand> commands, SDL_GPUTextureFormat format) {
+			gui::DrawList list;
+			list.CollectorRanges = {{.Collector = collector, .First = 0, .Count = commands.size()}};
+			list.Commands = std::move(commands);
+			// Each list is another picture to the pass, so it has a signature of its own.
+			pass.Submit(list, {8, 8}, {8, 8}, world, ++lists);
+			pass.SubmitParticles(glow);
+			pass.DrawScreenInto(format);
+			return InterfacePixel(fixture.Render, pass, format, false, list.Commands.size());
+		};
+
+	// The first pass makes the pipelines. The second makes none, not for what only it
+	// has drawn so far either.
+	const double start = made();
+	REQUIRE(fixture.Render.OpenInterface(first));
+	const double one = made() - start;
+	CHECK(one >= 3);
+	REQUIRE(fixture.Render.OpenInterface(second));
+	CHECK(made() - start == one);
+	const auto glowing = draw(second, {red, layer}, window);
+	CHECK(made() - start == 2 * one);
+	CHECK(draw(first, {red, layer}, window) == glowing);
+	CHECK(glowing[1] == 0);
+	CHECK(glowing[0] + glowing[2] == 2);
+	const auto text = draw(first, {letter}, window);
+	CHECK(text[0] > .5f);
+	CHECK(draw(second, {letter}, window) == text);
+	CHECK(made() - start == 2 * one);
+
+	// Each draws into the format its own image has, and the other keeps to its own.
+	for (const auto format : {SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM}) {
+		const size_t channel = format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM ? 0 : 2;
+		const auto other =
+			channel == 0 ? SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+		CHECK(draw(first, {red}, format)[channel] == 1);
+		CHECK(draw(second, {red}, other)[2 - channel] == 1);
+		CHECK(draw(first, {red}, format)[2 - channel] == 0);
+	}
+
+	// Glyphs of another size are another atlas, and the first one stays.
+	REQUIRE(fixture.Render.OpenInterface(large, 48.0f));
+	CHECK(draw(large, {letter}, window)[0] > .5f);
+	CHECK(draw(first, {letter}, window) == text);
+
+	// Fonts given to one are there for all, and a letter one has drawn is not sent again.
+	const gui::FontPackage package = gui::BundledFontPackage();
+	REQUIRE_FALSE(package.Faces().empty());
+	first.SetFontPackage(package);
+	for (InterfacePass *pass : {&second, &large}) {
+		REQUIRE(pass->FontPackageForCompile() != nullptr);
+		CHECK(pass->FontPackageForCompile()->Signature() == package.Signature());
+	}
+	CHECK(draw(first, {letter}, window) == text);
+	const auto shaped = [&](std::string_view word, float size) {
+		gui::DrawCommand command = letter;
+		command.Text = word;
+		command.TextSize = size;
+		command.XAlignment = gui::TextXAlignment::Center;
+		command.YAlignment = gui::TextYAlignment::Center;
+		command.Shaping = gui::ShapeText(package, {.Text = word, .PixelSize = size});
+		REQUIRE(command.Shaping.Glyphs.size() == 1);
+		return command;
+	};
+	constexpr uint64_t PAGE = uint64_t(ShapedGlyphAtlas::PAGE_EXTENT) * ShapedGlyphAtlas::PAGE_EXTENT * 4;
+	// A black square, which the fixed letters do not have.
+	const auto kept = shaped("\u25a0", 64);
+	gui::DrawList sign;
+	sign.CollectorRanges = {{.Collector = collector, .First = 0, .Count = 1}};
+	sign.Commands = {kept};
+	const auto drawSign = [&] {
+		first.Submit(sign, {8, 8}, {8, 8}, world, 7);
+		first.DrawScreenInto(window);
+		return InterfacePixel(fixture.Render, first, window, false);
+	};
+	const auto foreign = drawSign();
+	CHECK(foreign[0] > .5f);
+	CHECK(first.LastUploadedBytes() >= PAGE);
+	CHECK(draw(second, {kept}, window) == foreign);
+	CHECK(second.LastUploadedBytes() < PAGE);
+
+	// What a pass draws in a frame stays for that frame, however much another wants.
+	const auto crowd = [&](float smallest) {
+		for (int size = 0; size < 60; size++) {
+			gui::DrawList list;
+			list.CollectorRanges = sign.CollectorRanges;
+			list.Commands = {shaped("W", smallest + size)};
+			second.Submit(list, {8, 8}, {8, 8}, world);
+			SDL_GPUCommandBuffer *command =
+				SDL_AcquireGPUCommandBuffer(static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device));
+			(void)second.Prepare(command);
+			SDL_SubmitGPUCommandBuffer(command);
+		}
+	};
+	CHECK(drawSign() == foreign);
+	CHECK(first.LastUploadedBytes() == 0);
+	crowd(600);
+	CHECK(drawSign() == foreign);
+	CHECK(first.LastUploadedBytes() == 0);
+	// Later its page may go to others, and a mesh kept from before finds the letter again.
+	OverlayImage overlay;
+	(void)fixture.Render.Render(std::span<const View>{}, overlay, nullptr, false);
+	crowd(660);
+	(void)fixture.Render.Render(std::span<const View>{}, overlay, nullptr, false);
+	CHECK(drawSign() == foreign);
+	CHECK(first.LastUploadedBytes() >= PAGE);
+
+	// An authored shader is built once for all, and goes with the last that uses it.
+	const core::Name shader("interface.shared-shader"), world1("one"), world2("two");
+	render::ShaderCompiler compiler;
+	const auto compiled = compiler.Compile(
+		"#version 450\nlayout(location=0) out vec4 colour;\nvoid main(){colour=vec4(0,1,0,1);}\n",
+		render::ShaderStage::Fragment,
+		"interface-shared.frag"
+	);
+	REQUIRE_FALSE(compiled.Failed);
+	double before = made();
+	REQUIRE(first.AddShaderVariant(shader, compiled.SpirV, world1));
+	CHECK(made() - before == one);
+	REQUIRE(second.AddShaderVariant(shader, compiled.SpirV, world2));
+	CHECK(made() - before == one);
+	CHECK(first.DropShaderVariant(shader, world1));
+	(void)second.SetContentOwner(world2);
+	gui::DrawCommand green = red;
+	green.Shader = shader;
+	CHECK(draw(second, {green}, window)[1] == 1);
+	CHECK(second.DropShaderVariant(shader, world2));
+	before = made();
+	REQUIRE(second.AddShaderVariant(shader, compiled.SpirV, world2));
+	CHECK(made() - before == one);
+
+	// The first pass going takes nothing from the second.
+	first.Shutdown();
+	CHECK(draw(second, {letter}, window) == text);
+
+	// The device goes with the pass still open, and comes back.
+	fixture.Render.Shutdown();
+	CHECK_FALSE(second.Prepare(&fixture));
+	CHECK_FALSE(second.AddShaderVariant(shader, compiled.SpirV, world2));
+	CHECK_FALSE(second.SupportsWorldLayers());
+	CHECK_FALSE(fixture.Render.OpenInterface(first));
+	REQUIRE(fixture.Render.Initialise(nullptr));
+	REQUIRE(fixture.Render.OpenInterface(second));
+	CHECK(draw(second, {letter}, window) == text);
 }

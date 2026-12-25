@@ -183,7 +183,9 @@ namespace client {
 			if (!room.Ready) return {};
 			const core::Vector2 extent{float(picture.Target->Width), float(picture.Target->Height)};
 			Universe_->Enter(room.World, [&](ecs::Store &store) {
-				render::CollectWorldCamera(store, picture, extent, packet->Camera);
+				render::CollectWorldCamera(
+					store, picture, extent, packet->Camera, false, packet->Interface.FontPackageForCompile()
+				);
 				render::CollectSurfaceViews(store, packet->Surfaces, &picture, packet->Frame.Slots);
 			});
 			if (!render::BindWorldView(

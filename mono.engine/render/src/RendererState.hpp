@@ -94,6 +94,7 @@
 namespace engine::render {
 	struct BodyDevice;
 	class FoliageDevice;
+	class InterfaceKit;
 	class TerrainDevice;
 	class ImpostorLibrary;
 	class PartImpostors;
@@ -1118,6 +1119,12 @@ namespace engine::render {
 		// other, made when a graph first asks for another. One serves every view.
 		SDL_GPUTexture *EnsureInterfaceImage(uint32_t width, uint32_t height);
 		NamedTexture InterfaceImage;
+		// What interface passes borrow, one for each window format and glyph size in use.
+		struct LentInterface {
+			float PixelSize = 0.0f;
+			std::shared_ptr<InterfaceKit> Kit;
+		};
+		std::vector<LentInterface> InterfaceKits;
 		void ReleasePbr(PbrSlot &slot);
 
 		// Graph-owned history images hold each world's sky and cloud layers. This

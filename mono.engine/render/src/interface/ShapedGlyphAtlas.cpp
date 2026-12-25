@@ -22,7 +22,8 @@ namespace engine::render {
 		}
 	}
 
-	ShapedGlyphAtlas::ShapedGlyphAtlas(float pixelSize) : PixelSize(pixelSize) {}
+	ShapedGlyphAtlas::ShapedGlyphAtlas(float pixelSize, uint16_t maximumPages)
+		: PixelSize(pixelSize), MaximumPages(maximumPages) {}
 
 	void ShapedGlyphAtlas::FaceCloser::operator()(FT_FaceRec_ *face) const {
 		FT_Done_Face(face);
@@ -93,14 +94,14 @@ namespace engine::render {
 	}
 
 	ShapedGlyphAtlas::Page *ShapedGlyphAtlas::AllocatePage(uint64_t use) {
-		if (Pages.size() < MAXIMUM_PAGES) {
+		if (Pages.size() < MaximumPages) {
 			Pages.push_back(
 				Page{
 					.Pixels = std::vector<uint8_t>(static_cast<size_t>(PAGE_EXTENT) * PAGE_EXTENT), .Keys = {}
 				}
 			);
 			Pages.back().LastUse = use;
-			Pages.back().Revision = ++Revisions;
+			Pages.back().Revision = Pages.back().Tenancy = ++Revisions;
 			PackingPage = static_cast<uint16_t>(Pages.size() - 1);
 			return &Pages.back();
 		}
@@ -119,6 +120,7 @@ namespace engine::render {
 			.Pixels = std::vector<uint8_t>(static_cast<size_t>(PAGE_EXTENT) * PAGE_EXTENT),
 			.LastUse = use,
 			.Revision = ++Revisions,
+			.Tenancy = Revisions,
 			.Keys = {}
 		};
 		PackingPage = static_cast<uint16_t>(victim - Pages.begin());
@@ -238,6 +240,14 @@ namespace engine::render {
 
 	uint64_t ShapedGlyphAtlas::Revision(uint16_t page) const {
 		return page < Pages.size() ? Pages[page].Revision : 0;
+	}
+
+	uint64_t ShapedGlyphAtlas::Tenancy(uint16_t page) const {
+		return page < Pages.size() ? Pages[page].Tenancy : 0;
+	}
+
+	void ShapedGlyphAtlas::Touch(uint16_t page, uint64_t use) {
+		if (page < Pages.size()) Pages[page].LastUse = use;
 	}
 
 	void ShapedGlyphAtlas::Clear() {

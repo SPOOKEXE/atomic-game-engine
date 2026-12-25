@@ -9,6 +9,7 @@
 #include "capture/ViewPreparation.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
+#include "interface/InterfaceKit.hpp"
 #include "presentation/FrameBatch.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 #include "resources/ResourcePreview.hpp"
@@ -29,6 +30,7 @@
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
+#include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/pipeline/GraphRunner.hpp>
 #include <engine/render/portal/PortalExchange.hpp>
 #include <engine/render/resources/MeshTable.hpp>
@@ -704,6 +706,26 @@ namespace engine::render {
 		return handles;
 	}
 
+	bool Renderer::OpenInterface(InterfacePass &pass, float pixelSize) {
+		RequireOwningThread("OpenInterface");
+		if (State->Device == nullptr) return false;
+		const SDL_GPUTextureFormat format = State->ColourFormat();
+		auto &kits = State->InterfaceKits;
+		auto found = std::ranges::find_if(kits, [&](const Impl::LentInterface &lent) {
+			return lent.Kit->Format == format && lent.PixelSize == pixelSize;
+		});
+		if (found == kits.end()) {
+			auto kit = InterfaceKit::Create(
+				State->Device, format, pixelSize, kits.empty() ? nullptr : kits.front().Kit->Fonts
+			);
+			if (kit == nullptr) return false;
+			// Of a scale or a window format that was left behind.
+			std::erase_if(kits, [](const Impl::LentInterface &lent) { return lent.Kit.use_count() == 1; });
+			found = kits.insert(kits.end(), {pixelSize, std::move(kit)});
+		}
+		return pass.Initialise(found->Kit);
+	}
+
 	FrameResult Renderer::Render(
 		std::span<const View> views,
 		OverlayImage &overlay,
@@ -713,6 +735,8 @@ namespace engine::render {
 	) {
 		ENGINE_PROFILE_CAT("Renderer::Render views", core::ProfileCategory::Render);
 		RequireOwningThread("Render views");
+		for (const Impl::LentInterface &lent : State->InterfaceKits)
+			++lent.Kit->Frame;
 		struct CompleteCapturesOnExit {
 			Impl &State;
 			~CompleteCapturesOnExit() {

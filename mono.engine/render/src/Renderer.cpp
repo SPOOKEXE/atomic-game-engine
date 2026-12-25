@@ -8,6 +8,7 @@
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "foliage/FoliageDevice.hpp"
 #include "impostor/PartImpostors.hpp"
+#include "interface/InterfaceKit.hpp"
 #include "pipeline/BlendSupport.hpp"
 #include "portal/PortalCaptureTreeQueue.hpp"
 #include "presentation/FrameBatch.hpp"
@@ -1001,6 +1002,10 @@ namespace engine::render {
 		}
 		State->SunShadows.Release(device);
 		State->LocalShadowAtlases.Release(device);
+		// Lent to passes that may still be there, which find it without a device.
+		for (const Impl::LentInterface &lent : State->InterfaceKits)
+			lent.Kit->Close();
+		State->InterfaceKits.clear();
 		if (State->InterfaceImage.Texture) {
 			gpu::ReleaseTexture(device, State->InterfaceImage.Texture);
 			State->InterfaceImage = {};

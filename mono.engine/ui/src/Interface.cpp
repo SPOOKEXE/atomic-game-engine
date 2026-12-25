@@ -214,7 +214,7 @@ namespace engine::ui {
 
 		ApplyEditorTheme(scale);
 
-		if (drawable && !State->Spatial.Initialise(backend.Device, backend.ColourFormat, 16.0f * scale)) {
+		if (drawable && !renderer.OpenInterface(State->Spatial, 16.0f * scale)) {
 			ENGINE_ERROR("ui::Interface could not initialise the spatial GUI pass");
 			discardContext();
 			return false;

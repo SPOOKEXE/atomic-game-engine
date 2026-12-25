@@ -290,13 +290,16 @@ namespace engine::render {
 	// Only spatial collectors enter the packet; the player's screen UI has its
 	// own owner. The world must already have completed its presentation phase.
 	// A frozen capture compiles camera-dependent GUI in a copied store so its
-	// retained source snapshot stays byte-identical.
+	// retained source snapshot stays byte-identical. `fonts` is the package of the
+	// pass that draws it, see `InterfacePass::FontPackageForCompile`; without one
+	// text is drawn unshaped and in Latin letters only.
 	void CollectWorldCamera(
 		ecs::Store &store,
 		const View &view,
 		const core::Vector2 &extent,
 		WorldCameraFrame &frame,
-		bool frozen = false
+		bool frozen = false,
+		const gui::FontPackage *fonts = nullptr
 	);
 
 }

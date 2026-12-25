@@ -316,7 +316,7 @@ namespace client {
 	}
 
 	namespace {
-		// Whether the interface world has text to shape: a non-empty label or
+		// Whether a world has text to shape: a non-empty label or
 		// text box placeholder that its element, its ancestors and its screen
 		// leave visible. Empty or hidden text lays out the same with or without fonts,
 		// so it does not pay for loading the package. Called each interface
@@ -356,8 +356,8 @@ namespace client {
 		if (InterfaceShutdownPending) std::terminate();
 	}
 
-	void Client::LoadBundledInterfaceFonts() {
-		if (BundledFontsAttempted) return;
+	void Client::LoadInterfaceFontsFor(engine::ecs::Store &store) {
+		if (BundledFontsAttempted || !WantsInterfaceFonts(store)) return;
 		BundledFontsAttempted = true;
 
 		engine::gui::FontPackage interfaceFonts;
@@ -563,8 +563,7 @@ namespace client {
 		// which happened.
 		{
 			ENGINE_PROFILE_CAT("client.interface", engine::core::ProfileCategory::Interface);
-			const engine::render::BackendHandles backend = Renderer.Backend();
-			if (!Interface.Initialise(backend.Device, backend.ColourFormat)) {
+			if (!Renderer.OpenInterface(Interface)) {
 				ENGINE_WARN("no interface pass; a ScreenGui will not be drawn");
 			}
 		}
@@ -4944,6 +4943,7 @@ namespace client {
 		const auto prepareEditable = [&](engine::world::WorldId world) {
 			const auto owner = Universe_->NameOf(world);
 			Universe_->Enter(world, [&](engine::ecs::Store &store) {
+				LoadInterfaceFontsFor(store);
 				const auto meshes = Settings.EnableEditableMeshes
 										? EditableMeshes.Refresh(store, Renderer, owner)
 										: EditableMeshes.RefreshLods(store, Renderer, owner);
@@ -5024,7 +5024,7 @@ namespace client {
 			}
 
 			Universe_->Enter(interfaceWorld, [&](engine::ecs::Store &store) {
-				if (!BundledFontsAttempted && WantsInterfaceFonts(store)) LoadBundledInterfaceFonts();
+				LoadInterfaceFontsFor(store);
 				request.Fonts = Interface.FontPackageForCompile();
 				request.Catalogue = &engine::gui::WorldLocalization(store);
 				request.Locale = engine::scene::ViewerLocale(store);

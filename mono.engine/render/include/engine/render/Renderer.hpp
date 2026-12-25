@@ -88,6 +88,7 @@ namespace engine::render {
 	struct MeshVertexPatch;
 	enum class MeshCopyStatus : uint8_t;
 	enum class TextureCopyStatus : uint8_t;
+	class InterfacePass;
 	class ShaderLibrary;
 	struct PortalImageBinding;
 	struct PortalImageCapture;
@@ -1160,6 +1161,18 @@ namespace engine::render {
 		//
 		// @return The handles, both empty before Initialise.
 		BackendHandles Backend() const;
+
+		// Readies a pass to draw an interface with this renderer.
+		//
+		// Its pipelines, samplers and glyph atlas are made for the first pass of a
+		// window format and glyph size and lent to every later one, so a pass for a
+		// world behind a doorway costs next to nothing. They go with the device, and
+		// a pass that outlives it draws nothing until it is opened again.
+		//
+		// @param pixelSize The em size to bake glyphs at.
+		// @return `false` without a device, or when a shader, a pipeline or the atlas
+		//         failed. The caller draws no interface rather than failing the frame.
+		bool OpenInterface(InterfacePass &pass, float pixelSize = 16.0f);
 		// Supplies fixed world/view ownership; Runtime adds its VM and storage identities.
 		script::ComputeBridgeFactory ComputeForWorld(std::string world, uint32_t view = UINT32_MAX);
 		// Pumps copied compute work even when presentation is skipped or minimized.

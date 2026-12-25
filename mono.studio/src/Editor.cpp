@@ -957,10 +957,7 @@ namespace studio {
 		// Dear ImGui interface is only the host overlay, so a rendering profile can
 		// enable, disable, preview, or replace the `interface` graph node without
 		// taking the editor chrome with it.
-		const engine::render::BackendHandles backend = Renderer.Backend();
-		if (!GameInterface.Initialise(
-				backend.Device, backend.ColourFormat, 16.0f * interfaceSettings.Scale
-			)) {
+		if (!Renderer.OpenInterface(GameInterface, 16.0f * interfaceSettings.Scale)) {
 			ENGINE_WARN(
 				"no game interface pass; viewport ScreenGui elements will not "
 				"be drawn"

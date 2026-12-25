@@ -691,7 +691,12 @@ namespace engine::render {
 	}
 
 	void CollectWorldCamera(
-		ecs::Store &store, const View &view, const core::Vector2 &extent, WorldCameraFrame &frame, bool frozen
+		ecs::Store &store,
+		const View &view,
+		const core::Vector2 &extent,
+		WorldCameraFrame &frame,
+		bool frozen,
+		const gui::FontPackage *fonts
 	) {
 		ENGINE_PROFILE_CAT("world camera collect", core::ProfileCategory::Render);
 		CollectWorldCameraScene(store, view, extent, frame);
@@ -727,6 +732,7 @@ namespace engine::render {
 		gui::CompileRequest compile;
 		compile.Display = screen;
 		compile.Seconds = store.Time().Elapsed;
+		compile.Fonts = fonts;
 		frame.Compiled.Rebuild(*guiStore, compile);
 		frame.SpatialCommands = frame.Compiled.Commands();
 		std::erase_if(frame.SpatialCommands.Commands, [&](const gui::DrawCommand &command) {

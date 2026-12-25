@@ -124,9 +124,7 @@ namespace client {
 	bool Client::CollectPortalWorld(PortalWorldView &packet, engine::world::WorldId world) {
 		using namespace engine;
 		if (!packet.InterfaceReady) {
-			const auto backend = Renderer.Backend();
-			if (!backend.Device) return false;
-			packet.InterfaceReady = packet.Interface.Initialise(backend.Device, backend.ColourFormat);
+			packet.InterfaceReady = Renderer.OpenInterface(packet.Interface);
 			if (!packet.InterfaceReady) return false;
 			packet.Interface.SetImageSource([this, captured = &packet, world](const core::Name &name) {
 				const auto owner = Universe_->NameOf(world);
@@ -140,6 +138,7 @@ namespace client {
 		}
 		bool editableImagesChanged = false;
 		const auto entered = Universe_->Enter(world, [&](ecs::Store &store) {
+			LoadInterfaceFontsFor(store);
 			const auto owner = Universe_->NameOf(world);
 			const auto images =
 				Settings.EnableEditableImages ? EditableImages.Refresh(store, Renderer, owner) : 0;
@@ -213,7 +212,9 @@ namespace client {
 			nativeEye.EyePlayer = view.EyePlayer;
 			render::ResolveEyeBody(store, nativeEye);
 			nativeEyeRig = nativeEye.EyeRig;
-			render::CollectWorldCamera(store, view, extent, packet.Camera);
+			render::CollectWorldCamera(
+				store, view, extent, packet.Camera, false, packet.Interface.FontPackageForCompile()
+			);
 			render::CollectSurfaceViews(store, packet.Surfaces, &view, packet.Frame.Slots);
 			packet.SurfaceBounces = Settings.SurfaceBounces > 0
 										? Settings.SurfaceBounces

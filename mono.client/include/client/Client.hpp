@@ -207,7 +207,9 @@ namespace client {
 		//         failed. A client that presented a black screen instead would
 		//         leave somebody wondering why.
 		bool BuildDemoWorlds();
-		void LoadBundledInterfaceFonts();
+		// Loads the interface fonts the first time a world has text to shape, for
+		// every world this client draws.
+		void LoadInterfaceFontsFor(engine::ecs::Store &store);
 
 		// Loads an `.agame` or `.aworld` from `--game` and starts its scripts in
 		// both roles.

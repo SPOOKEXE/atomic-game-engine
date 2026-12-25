@@ -359,7 +359,9 @@ namespace engine::render {
 				const core::Vector2 extent{
 					float(jobs[index]->Request.Width), float(jobs[index]->Request.Height)
 				};
-				CollectWorldCamera(store, view, extent, frame.Camera);
+				CollectWorldCamera(
+					store, view, extent, frame.Camera, false, frame.Interface.FontPackageForCompile()
+				);
 			}
 		}) == world::WorldStatus::Ok;
 		size_t copiedBytes =

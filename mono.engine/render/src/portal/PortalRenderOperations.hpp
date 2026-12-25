@@ -65,9 +65,8 @@ namespace engine::render {
 		bool HasDevice() const {
 			return Render.Backend().Device != nullptr;
 		}
-		bool InitialiseInterface(InterfacePass &interface) const {
-			const auto backend = Render.Backend();
-			return backend.Device != nullptr && interface.Initialise(backend.Device, backend.ColourFormat);
+		bool InitialiseInterface(InterfacePass &interface) {
+			return Render.OpenInterface(interface);
 		}
 
 		template <typename... Args> decltype(auto) QueuePortalImage(Args &&...args) {
