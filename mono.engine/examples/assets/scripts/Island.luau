@@ -162,17 +162,55 @@ fresh.Parent = workspace
 -- to rock that is too steep for a wood floor.
 local vegetation = game:GetService("VegetationService")
 vegetation:SetRecipe("Beech", {
-	Size = { Height = 18, Spread = 5.2 },
-	Leaves = { LeafColor = "#27381a", LeafAccent = "#3b4e25", AutumnColor = "#4e5a2a" },
+	Size = { Height = 18, Spread = 5.2, SizeVariation = 0.36 },
+	Stem = { Lean = 8, Crook = 0.34 },
+	Leaves = { LeafColor = "#27381a", LeafAccent = "#46562a", AutumnColor = "#4e5a2a", Translucency = 0.85 },
 	Niche = { Temperature = { 8, 13, 28, 36 }, Moisture = { 0.2, 0.35, 1, 1 }, WaterDistance = { 1.8, 3.6, 10000, 10000 }, Slope = { 0, 0, 24, 35 } },
-	Placement = { Spacing = 5.5, GroundTint = 0.2 },
+	Placement = { Spacing = 5.5, GroundTint = 0.2, PatchSize = 24, PatchStrength = 0.6 },
+})
+-- Its young ones stand where a gap or the edge of the wood gives them light, branched to
+-- the ground, so one does not look in between bare trunks from the meadow.
+vegetation:SetRecipe("Young Beech", {
+	Form = "Tree",
+	Stratum = "Understory",
+	Size = { Height = 5.5, Spread = 1.7, SizeVariation = 0.5 },
+	Stem = { StemRadius = 0.05, RootFlare = 0.2, BareStem = 0.06, Lean = 12, Crook = 0.4, BarkColor = "#847e74", BarkAccent = "#625e56" },
+	Branches = { BranchCount = 26, BranchAngleLow = 78, BranchAngleHigh = 34, TwigCount = 4 },
+	Leaves = { LeafCount = 2200, LeafLength = 0.25, LeafWidth = 0.6, LeafColor = "#2e3f1c", LeafAccent = "#4c5c2c", AutumnColor = "#56602c", Translucency = 0.85 },
+	Niche = { Temperature = { 8, 13, 28, 36 }, Moisture = { 0.2, 0.35, 1, 1 }, WaterDistance = { 1.8, 3.6, 10000, 10000 }, Slope = { 0, 0, 28, 38 }, Light = { 0.08, 0.3, 0.9, 1 } },
+	Placement = { Abundance = 0.6, Spacing = 2.4, PatchSize = 11, PatchStrength = 0.7, Shade = 0.45, GroundTint = 0.2, Collision = 0 },
+	Wind = { Flexibility = 0.45 },
+})
+-- What falls from them lies under them: twigs, and leaves in drifts.
+vegetation:SetRecipe("Dead Twigs", {
+	Form = "Log",
+	Stratum = "Ground",
+	Size = { Height = 1.1, Spread = 0.3, SizeVariation = 0.6 },
+	Stem = { StemRadius = 0.016, Crook = 1, BarkColor = "#6a5c4c", BarkAccent = "#463c32" },
+	Branches = { BranchCount = 5 },
+	Leaves = { LeafColor = "#5a4e3e", LeafAccent = "#5a4e3e", Evergreen = 1 },
+	Flowers = { CenterColor = "#8a7458" },
+	Niche = { Temperature = { 0, 8, 28, 36 }, Moisture = { 0, 0, 1, 1 }, Slope = { 0, 0, 24, 34 }, Light = { 0, 0, 0.3, 0.65 } },
+	Placement = { Abundance = 0.7, Spacing = 0.9, PatchSize = 5, PatchStrength = 0.8, SlopeAlign = 1, Sink = 0 },
+	Wind = { Flexibility = 0 },
+})
+vegetation:SetRecipe("Leaf Litter", {
+	Form = "Grass",
+	Stratum = "Ground",
+	Leaf = "Lobed",
+	Size = { Height = 0.045, Spread = 0.55, SizeVariation = 0.5 },
+	Blades = { BladeCount = 11, BladeWidth = 0.05 },
+	Leaves = { LeafColor = "#544830", LeafAccent = "#6f6043", AutumnColor = "#544830", Evergreen = 1, Translucency = 0.1 },
+	Niche = { Temperature = { 0, 8, 28, 36 }, Moisture = { 0, 0, 1, 1 }, Slope = { 0, 0, 28, 38 }, Light = { 0, 0, 0.25, 0.6 } },
+	Placement = { Abundance = 3.5, Spacing = 0.2, PatchSize = 3, PatchStrength = 0.8, SlopeAlign = 1, Sink = 0 },
+	Wind = { Flexibility = 0 },
 })
 vegetation:SetRecipe("Palm", {
-	Leaves = { LeafColor = "#26481c", LeafAccent = "#465e28", AutumnColor = "#6a6836" },
+	Leaves = { LeafColor = "#2f401f", LeafAccent = "#4d5a30", AutumnColor = "#6a6838" },
 	Niche = { Slope = { 0, 0, 22, 33 } },
 })
 vegetation:SetRecipe("Hazel", {
-	Leaves = { LeafColor = "#284c1f", LeafAccent = "#43632b", AutumnColor = "#4c6026" },
+	Leaves = { LeafColor = "#324322", LeafAccent = "#525f32", AutumnColor = "#4f5a2c" },
 	Niche = { Temperature = { 8, 13, 28, 36 }, WaterDistance = { 1, 2.4, 10000, 10000 } },
 })
 -- Reeds in stands with open bank between them, not a hedge along every creek.
@@ -199,7 +237,7 @@ vegetation:SetRecipe("Daisy", {
 
 local wood = Instance.new("VegetationLayer")
 wood.Name = "Island wood"
-wood.Species = "Beech, Palm, Hazel, Fern, Short Grass, Meadow Grass, Coltsfoot, Daisy, Buttercup, Bulrush"
+wood.Species = "Beech, Palm, Hazel, Fern, Short Grass, Meadow Grass, Coltsfoot, Daisy, Buttercup, Bulrush, Young Beech, Fallen Log, Dead Twigs, Leaf Litter"
 wood.Seed = 11
 wood.Temperature = 21
 wood.TemperatureVariation = 4
