@@ -67,7 +67,7 @@ state until v0.19.
 | `effects.RibbonBuffer` | 48 | 8 | yes | . | . | . | yes | Per-world singleton holding the vertices and per-ribbon runs that this frame's beams and trails were built into, ready for the renderer. |
 | `effects.Texture` | 44 | 4 | yes | . | . | . | . | A tiled image projected onto one face of its parent BasePart, including tile size, offset, colour, transparency and draw order. |
 | `effects.Trail` | 696 | 8 | yes | . | yes | . | . | A trail following two attachments: its authored colour, transparency, lifetime and texture. |
-| `effects.TrailHistory` | 456 | 4 | yes | . | . | . | yes | The ring of recorded edge points one trail is drawn from, kept by each machine that draws it. |
+| `effects.TrailHistory` | 460 | 4 | yes | . | . | . | yes | The ring of recorded edge points one trail is drawn from, kept by each machine that draws it. |
 | `effects.VisualEffect` | 12 | 4 | yes | . | yes | . | . | An effect made of the emitters, beams, lights, decals and sounds under it, played by its events: its length, speed, and whether it loops or plays by itself. |
 
 ## `graph`

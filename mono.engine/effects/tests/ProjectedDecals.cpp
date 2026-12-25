@@ -17,6 +17,7 @@
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
@@ -125,6 +126,16 @@ TEST_CASE("a decal is where its attachment is and follows the part it is on", "[
 	CHECK(world.Drawn()[0].Owner == part.Id);
 	world.Move(part, At(20.0f));
 	CHECK(world.Drawn()[0].Frame.Position.X == 23.0f);
+
+	// It is drawn between two ticks with its part, and not between two places a
+	// cut has parted.
+	world.Data.Set(part, engine::scene::Rendered{});
+	world.Data.GetMutable<engine::scene::Transform>(part)->Frame = At(24.0f);
+	world.Data.SetFrame(1.0f / 240.0f, 0.25f);
+	CHECK(world.Drawn()[0].Frame.Position.X == Approx(24.0f));
+	REQUIRE(engine::scene::CutTo(world.Data, part, At(60.0f)));
+	CHECK(world.Drawn()[0].Frame.Position.X == Approx(63.0f));
+	world.Move(part, At(20.0f));
 
 	// Inside an effect on the part, it is still on the part.
 	const Entity effect = world.Data.CreateInstance(Classes::Find(Name("VisualEffect")), "Effect");

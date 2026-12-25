@@ -1421,6 +1421,18 @@ TEST_CASE("a skinned pose is drawn between ticks", "[render][presentation][skinn
 		ticks(1);
 		CHECK(near(drawn(0.0f), 9.0f));
 	}
+	SECTION("not over a cut") {
+		pose(1);
+		ticks(1);
+		(void)drawn(0.5f);
+		pose(9);
+		ticks(1);
+		REQUIRE(scene::CutTo(store, rig, core::CFrame(core::Vector3(50, 0, 0))));
+		CHECK(near(drawn(0.0f), 9.0f));
+		pose(11);
+		ticks(1);
+		CHECK(near(drawn(0.5f), 10.0f));
+	}
 	SECTION("the same for two rows of one source") {
 		pose(1);
 		ticks(1);

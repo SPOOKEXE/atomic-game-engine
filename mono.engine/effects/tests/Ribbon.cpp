@@ -290,10 +290,36 @@ TEST_CASE("ribbons and face images hang on the part where it is drawn", "[effect
 		CHECK(place(run, 0) == Catch::Approx(6.0f));
 	CHECK((place(2, 0) + place(2, 1)) * 0.5f == Catch::Approx(6.0f));
 	store.Set(part, scene::Rendered{});
+
+	// A cut leaves nothing between the two places, before its tick and after it.
+	store.SetFrame(1.0f / 240.0f, 0.25f);
+	REQUIRE(scene::CutTo(store, part, core::CFrame(core::Vector3(50, 0, 0))));
+	REQUIRE(effects::BuildRibbons(store, {1000, 0, 0}, 0, ribbons) == 2);
+	CHECK(place(0, 0) == Catch::Approx(50.0f));
+	CHECK((place(1, 0) + place(1, 1)) * 0.5f == Catch::Approx(50.0f));
+	for (int tick = 1; tick <= 2; ++tick) {
+		store.AdvanceTick(1.0f / 60.0f);
+		store.Set(part, scene::PreviousTransform{store.Get<scene::Transform>(part)->Frame});
+		store.Set(
+			part, scene::Transform{core::CFrame(core::Vector3(50.0f + 2.0f * static_cast<float>(tick), 0, 0))}
+		);
+		REQUIRE(effects::RecordTrails(store, 1.0f / 60.0f) == 1);
+		CHECK(store.Get<TrailHistory>(trail)->Recorded == static_cast<uint32_t>(tick));
+	}
+	built(0.25f);
+	CHECK(ribbons.Runs[1].Count == 4);
+	CHECK(place(1, 0) == Catch::Approx(52.5f));
+	CHECK(place(1, 1) == Catch::Approx(52.0f));
+
 	// A trail that has stopped stays where it stopped.
 	store.GetMutable<Trail>(trail)->Enabled = false;
 	built(0.25f);
-	CHECK(place(1, 0) == Catch::Approx(6.0f));
+	CHECK(place(1, 0) == Catch::Approx(54.0f));
+	// Unless it is cut away from there.
+	REQUIRE(scene::CutTo(store, part, core::CFrame()));
+	CHECK(effects::BuildRibbons(store, {1000, 0, 0}, 0, ribbons) == 2);
+	CHECK(effects::RecordTrails(store, 1.0f / 60.0f) == 0);
+	CHECK(store.Get<TrailHistory>(trail)->Recorded == 0);
 }
 
 TEST_CASE(

@@ -109,7 +109,7 @@ namespace engine::render {
 				instance.SkinCount = skeleton->JointCount;
 				continue;
 			}
-			if (pose.Collection + 1 != collection) pose = {};
+			if (pose.Collection + 1 != collection || pose.Cuts != instance.Cuts) pose = {};
 			// Bones stand where the part is on this tick, and the row is drawn
 			// between ticks or where a client predicts it. A palette taken from the
 			// tick's own frame lets the row carry its bones along.
@@ -137,6 +137,7 @@ namespace engine::render {
 			});
 			pose.Collection = collection;
 			pose.First = instance.SkinFirst;
+			pose.Cuts = instance.Cuts;
 			worn++;
 			const auto joints =
 				std::span(drawList.JointFrames).subspan(instance.SkinFirst, instance.SkinCount);

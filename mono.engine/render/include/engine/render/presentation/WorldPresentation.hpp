@@ -73,6 +73,8 @@ namespace engine::render {
 		uint64_t Collection = 0;
 		// Where that collection put its joints, for another row of the same source.
 		uint32_t First = 0;
+		// `DrawInstance::Cuts` of the row. After a cut the pose starts anew too.
+		uint16_t Cuts = 0;
 		// Whether the pose moves from picture to picture, as `RenderStepped`
 		// writes it. It is drawn as it is.
 		bool EveryPicture = false;

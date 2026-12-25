@@ -1321,6 +1321,37 @@ TEST_CASE("a lamp lights the world from where its part is drawn", "[render][worl
 	store.SetFrame(1.0f / 240.0f, 0.25f);
 	store.Remove<scene::Rendered>(carrier);
 	check(now);
+	store.Set(carrier, scene::Rendered{});
+
+	// A cut has no way between its two places, so nothing is lit there.
+	const core::CFrame there(
+		core::Vector3{-40.0f, 6.0f, 9.0f}, core::CFrame::Angles(0.0f, 2.0f, 0.0f).Rotation()
+	);
+	REQUIRE(scene::CutTo(store, carrier, there));
+	render::CollectInstances(store);
+	CHECK((drawn().Position - there.Position).Magnitude() < 1e-4f);
+	check(there);
+
+	// What is at rest is lit by the same bits in every picture, also from an
+	// attachment on an attachment.
+	const auto tip = under("Attachment", socket);
+	store.GetMutable<scene::Attachment>(tip)->Frame = inside;
+	store.GetMutable<scene::Light>(under("PointLight", tip))->Range = 14.0f;
+	std::vector<render::SceneLight> first, later;
+	REQUIRE(render::CollectLights(store, {}, first) == 4);
+	const auto nested = std::ranges::find(first, 14.0f, &render::SceneLight::Range);
+	REQUIRE(nested != first.end());
+	CHECK((nested->Position - (there * inside * inside).Position).Magnitude() < 1e-4f);
+	for (const float alpha : {0.0f, 0.3f, 0.7f, 1.0f}) {
+		store.SetFrame(1.0f / 240.0f, alpha);
+		render::CollectInstances(store);
+		REQUIRE(render::CollectLights(store, {}, later) == 4);
+		for (size_t index = 0; index < first.size(); ++index) {
+			CHECK(later[index].Position == first[index].Position);
+			CHECK(later[index].Direction == first[index].Direction);
+			CHECK(later[index].Housing == first[index].Housing);
+		}
+	}
 }
 
 TEST_CASE("a light field is collected as a shadow-casting light past its own part", "[render][world-view]") {

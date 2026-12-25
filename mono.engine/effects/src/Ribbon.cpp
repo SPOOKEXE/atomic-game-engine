@@ -23,6 +23,19 @@ namespace engine::effects {
 		using core::CFrame;
 		using core::Vector2;
 		using core::Vector3;
+
+		// How often `scene::CutTo` has moved the parts a trail hangs on. What was
+		// recorded at another count is no way the trail has gone.
+		uint32_t CutsOf(const ecs::Store &store, const Trail &trail) {
+			uint32_t cuts = 0;
+			for (const ecs::Entity attachment : {trail.Attachment0, trail.Attachment1}) {
+				CFrame local;
+				const auto *cut =
+					store.Get<scene::PlacementCut>(scene::AttachmentPart(store, attachment, local));
+				if (cut != nullptr) cuts += cut->Count;
+			}
+			return cuts;
+		}
 	}
 
 	// --- trails ---------------------------------------------------------------
@@ -55,6 +68,12 @@ namespace engine::effects {
 			[&store, delta, &recorded, effects](
 				ecs::Entity entity, const Trail &trail, TrailHistory &history
 			) {
+				// No streak from the place a cut has left.
+				if (const uint32_t cuts = CutsOf(store, trail); history.Cuts != cuts) {
+					history.Recorded = 0;
+					history.Cuts = cuts;
+				}
+
 				// Ageing happens whether or not the trail is enabled, so a disabled
 				// trail fades out rather than freezing. That is the other half of
 				// "disabling does not clear": it stops recording and lets what is
@@ -317,7 +336,9 @@ namespace engine::effects {
 			[&](ecs::Entity entity, const Trail &trail, const TrailHistory &history) {
 				const auto first = static_cast<uint32_t>(buffer->Vertices.size());
 				const bool recording = trail.Enabled || EffectLevel(effects, entity) > 0.0f;
-				BuildTrail(store, trail, history, recording, eye, buffer->Vertices);
+				// A cut since the last tick has nothing recorded behind it yet.
+				if (history.Cuts == CutsOf(store, trail))
+					BuildTrail(store, trail, history, recording, eye, buffer->Vertices);
 
 				RibbonRun run;
 				run.First = first;
