@@ -1,4 +1,5 @@
 #include "BeamGeometry.hpp"
+#include "PlacementCuts.hpp"
 #include "RowReading.hpp"
 
 #include <engine/core/Bytes.hpp>
@@ -24,17 +25,9 @@ namespace engine::effects {
 		using core::Vector2;
 		using core::Vector3;
 
-		// How often `scene::CutTo` has moved the parts a trail hangs on. What was
-		// recorded at another count is no way the trail has gone.
+		// The cuts of both ends of a trail, together.
 		uint32_t CutsOf(const ecs::Store &store, const Trail &trail) {
-			uint32_t cuts = 0;
-			for (const ecs::Entity attachment : {trail.Attachment0, trail.Attachment1}) {
-				CFrame local;
-				const auto *cut =
-					store.Get<scene::PlacementCut>(scene::AttachmentPart(store, attachment, local));
-				if (cut != nullptr) cuts += cut->Count;
-			}
-			return cuts;
+			return effects::CutsOf(store, trail.Attachment0) + effects::CutsOf(store, trail.Attachment1);
 		}
 	}
 

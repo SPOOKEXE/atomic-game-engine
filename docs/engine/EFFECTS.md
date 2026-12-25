@@ -119,7 +119,7 @@ A part is drawn between the last tick and this one, and what hangs on it should 
 A part with `Visible` off has no drawn place, so what hangs on it is at the tick too.
 
 A part that `CutTo` moved has no way between its two places. What hangs on it goes with it
-at once, and a `Trail` starts anew there.
+at once, a `Trail` starts anew there, and `RateOverDistance` counts no way.
 
 One tick of way is 0.27 studs at the default `WalkSpeed` of 16 and grows with the speed.
 An emitter's place also decides births, `RateOverDistance` and locked particles, on the

@@ -727,6 +727,51 @@ TEST_CASE("distance emission follows parent travel rather than frame time", "[ef
 	CHECK(Frame(store, 0.0f).Emitted == 6);
 }
 
+TEST_CASE("distance emission counts no way over a cut", "[effects]") {
+	for (const bool device : {false, true})
+		for (const bool attached : {false, true}) {
+			INFO("device " << device << ", on an attachment " << attached);
+			Store store("effects_test");
+			const Entity emitter = MakeEmitter(store);
+			const Entity part = store.ParentOf(emitter);
+			if (attached) {
+				const Entity point = store.CreateInstance(engine::scene::AttachmentClass(), "Point");
+				REQUIRE(store.SetParent(point, part));
+				REQUIRE(store.SetParent(emitter, point));
+			}
+			auto *system = store.ResourceMutable<ParticleSystem>();
+			system->DeviceStepped = device;
+			Settings(store, emitter).Rate = 0.0f;
+			Settings(store, emitter).RateOverDistance = 2.0f;
+			Settings(store, emitter).Lifetime = NumberRange{10.0f, 10.0f};
+
+			// What this frame asks for: a device counts all requests so far.
+			uint32_t before = 0;
+			const auto asked = [&] {
+				const auto emitted = static_cast<uint32_t>(Frame(store, 0.0f).Emitted);
+				if (!device) return emitted;
+				const uint32_t total =
+					system->RuntimeStates[store.Get<EmitterSlot>(emitter)->Index].Requested;
+				return total - std::exchange(before, total);
+			};
+			const auto move = [&](float way) {
+				store.GetMutable<engine::scene::Transform>(part)->Frame.Position.X += way;
+			};
+			CHECK(asked() == 0);
+			move(3.0f);
+			CHECK(asked() == 6);
+			for (const float place : {100.0f, -400.0f}) {
+				REQUIRE(engine::scene::CutTo(store, part, CFrame{Vector3{place, 0.0f, 0.0f}}));
+				CHECK(asked() == 0);
+				// The way starts anew at the new place.
+				move(3.0f);
+				CHECK(asked() == 6);
+				const uint32_t index = store.Get<EmitterSlot>(emitter)->Index;
+				CHECK(system->Blocks[index].Frame.Position.X == place + 3.0f);
+			}
+		}
+}
+
 TEST_CASE("an emitter's cached frame follows reparenting and a moved attachment", "[effects]") {
 	Store store("effects_test");
 	const Entity emitter = MakeEmitter(store);
@@ -1671,6 +1716,7 @@ TEST_CASE("a destroyed emitter gives its block row back", "[effects]") {
 	// emitters ever made rather than on emitters emitting at once.
 	CHECK(system->Blocks.size() == 2);
 	CHECK(system->FrameParents.size() == system->Blocks.size());
+	CHECK(system->FrameCuts.size() == system->Blocks.size());
 	CHECK(system->SpawnStates.size() == system->Blocks.size());
 	CHECK(system->RuntimeStates.size() == system->Blocks.size());
 

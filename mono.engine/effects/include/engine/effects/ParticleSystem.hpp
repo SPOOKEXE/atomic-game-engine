@@ -681,6 +681,10 @@ namespace engine::effects {
 		// spawn-plan experiment slower. The index is the block index.
 		std::vector<ecs::Entity> FrameParents;
 
+		// The cuts of the part under that parent when the frame was cached, by
+		// block index. At another count the emitter has gone no way.
+		std::vector<uint32_t> FrameCuts;
+
 		// A fold of the authored fields `render::CollectParticleBatches` copies
 		// into each batch, by block index. An authored edit moves
 		// `LayoutRevision` only when this key changes, so a script that rewrites

@@ -1,4 +1,5 @@
 #include "ParticlePool.hpp"
+#include "PlacementCuts.hpp"
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
@@ -1647,7 +1648,10 @@ namespace engine::effects {
 					if (parentChanged || parentMoved) {
 						const core::CFrame frame = FrameOfParent(store, parent);
 						if (!SameFrame(frame, block.Frame)) {
-							if (continuouslyEnabled && block.RateOverDistance > 0.0f) {
+							const uint32_t cuts = CutsOf(store, parent);
+							const bool cut =
+								std::exchange(system->FrameCuts[slot.Index], cuts) != cuts && !parentChanged;
+							if (!cut && continuouslyEnabled && block.RateOverDistance > 0.0f) {
 								const float distanceDebt =
 									(frame.Position - block.Frame.Position).Magnitude() *
 									block.RateOverDistance;
@@ -1809,6 +1813,7 @@ namespace engine::effects {
 					system->SpawnStates[reused] = spawnState;
 					system->RuntimeStates[reused] = runtime;
 					system->FrameParents[reused] = parent;
+					system->FrameCuts[reused] = CutsOf(store, parent);
 					system->BatchKeys[reused] = BatchKeyOf(store, entity, *emitter);
 				} else {
 					slot.Index = static_cast<uint32_t>(system->Blocks.size());
@@ -1816,6 +1821,7 @@ namespace engine::effects {
 					system->SpawnStates.push_back(spawnState);
 					system->RuntimeStates.push_back(runtime);
 					system->FrameParents.push_back(parent);
+					system->FrameCuts.push_back(CutsOf(store, parent));
 					system->BatchKeys.push_back(BatchKeyOf(store, entity, *emitter));
 				}
 				resolveBirths(entity, slot.Index, 0, runtime.Requested);
