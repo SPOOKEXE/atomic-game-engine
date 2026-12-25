@@ -9,6 +9,11 @@
 
 namespace engine::render {
 
+	float ViewRecording::BloomStrength() const {
+		const bool refused = Prepared.Refuses(scene::RenderFeature::PostProcessing);
+		return refused || State->BloomRadius <= 0.0f ? 0.0f : State->BloomIntensity;
+	}
+
 	bool ViewRecording::RecordNodeBloom(const graph::RunContext &context) {
 		if (context.Reads.size() != 1 || context.Writes.size() != 1 || Prepared.Pbr == nullptr) return false;
 		const Impl::NamedTexture source = GraphTexture(context.Reads.front(), context, false);
@@ -17,8 +22,7 @@ namespace engine::render {
 			!HoldsLight(target.Format) || source.Width != target.Width || source.Height != target.Height)
 			return false;
 
-		if (State->BloomIntensity <= 0.0f || State->BloomRadius <= 0.0f)
-			return ClearImage(context.Name, target, SDL_FColor{});
+		if (BloomStrength() <= 0.0f) return ClearImage(context.Name, target, SDL_FColor{});
 		if (!State->EnsureFullscreen(State->BloomPipeline, "bloom.frag", 1, 1, std::array{target.Format}))
 			return false;
 		auto &images = Prepared.Pbr->BloomImages;

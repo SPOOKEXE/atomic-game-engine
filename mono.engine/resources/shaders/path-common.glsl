@@ -36,7 +36,8 @@ layout(set = 2, binding = 0) uniform TraceValues {
 	uvec4 Size;		// width, height, first sample, seed
 	uvec4 Counts;	// samples, most bounces, local lights, emitters
 	// x the emitters' summed power, y one for a single ray towards the lights, z one past
-	// the material row that heads the smooth ground's, or zero in a world without
+	// the material row that heads the smooth ground's, or zero in a world without, w one
+	// where neither the sun nor a lamp casts shadows
 	vec4 Values;
 } trace;
 
@@ -445,7 +446,7 @@ Lobes DirectLobes(Surface surface, vec3 view, uint pairs, uint aims, bool apart)
 	if ((aims & AIM_SUN) != 0u && max(trace.Sun.r, max(trace.Sun.g, trace.Sun.b)) > 0.0) {
 		vec3 direction = TowardsSun(Sample(pairs + PAIR_SUN));
 		Lobes lobes = EvaluateLobes(surface, view, direction);
-		aimed[count++] = Aimed(direction, 1e30, lobes.Diffuse * PI * trace.Sun.rgb, lobes.Specular * PI * trace.Sun.rgb);
+		aimed[count++] = Aimed(direction, trace.Values.w > 0.5 ? -1.0 : 1e30, lobes.Diffuse * PI * trace.Sun.rgb, lobes.Specular * PI * trace.Sun.rgb);
 	}
 
 	// One local light, chosen by how much it could give here.
@@ -465,7 +466,7 @@ Lobes DirectLobes(Surface surface, vec3 view, uint pairs, uint aims, bool apart)
 				Lobes lobes = EvaluateLobes(surface, view, direction);
 				float near = lights.Data[index * 3u + 1u].w;
 				vec3 light = PI * arriving * (weights / weight);
-				aimed[count++] = Aimed(direction, near < 0.0 ? -1.0 : max(distance - near, 0.0), lobes.Diffuse * light, lobes.Specular * light);
+				aimed[count++] = Aimed(direction, near < 0.0 || trace.Values.w > 0.5 ? -1.0 : max(distance - near, 0.0), lobes.Diffuse * light, lobes.Specular * light);
 				break;
 			}
 		}

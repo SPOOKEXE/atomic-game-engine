@@ -1,6 +1,7 @@
 #include "TraceInputs.hpp"
 
 #include "RendererState.hpp"
+#include "pipeline/RefusedFeatures.hpp"
 
 #include <engine/render/Renderer.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -57,6 +58,8 @@ namespace engine::render {
 			out.ToSun = glm::vec4(towards / length, 0.0f);
 			out.Sun = Light(lighting.Direct);
 		}
+		const uint32_t refused = RefusedRenderFeatures(lighting.RenderFeatures, view.Camera.RenderFeatures);
+		out.Values.w = (refused & scene::FeatureBit(scene::RenderFeature::Shadows)) != 0 ? 1.0f : 0.0f;
 		out.Ambient = Light(lighting.Ambient);
 		out.Outdoor = Light(lighting.OutdoorAmbient);
 		out.Size.x = width;

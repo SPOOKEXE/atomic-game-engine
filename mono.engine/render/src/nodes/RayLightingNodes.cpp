@@ -159,12 +159,13 @@ namespace engine::render {
 		// The rasteriser's own, as the scene's whole pixels seldom have the view's exact
 		// shape, and a history found a little to one side smears.
 		view.Projection = Prepared.OutputMatrices.Projection;
+		RayLightingSettings settings = SettingsOf(*node, paths);
+		if (Prepared.Refuses(scene::RenderFeature::Shadows)) settings.Shadows.Scale = 0;
+		if (Prepared.Refuses(scene::RenderFeature::Reflections)) settings.Reflections.Scale = 0;
 		const std::string own(context.Name.Text());
 		const std::array parts{context.Name, core::Name(own + ".denoise"), core::Name(own + ".resolve")};
 		frame.Enter = [&](RayPart part) { EnterNamedPass(parts[size_t(part)]); };
-		if (!RecordRayLighting(
-				*State, view, *Prepared.Temporal, SettingsOf(*node, paths), frame, Result.ComputeDispatches
-			))
+		if (!RecordRayLighting(*State, view, *Prepared.Temporal, settings, frame, Result.ComputeDispatches))
 			return false;
 		StageHistoryWrites(context, Live.Command);
 		return true;

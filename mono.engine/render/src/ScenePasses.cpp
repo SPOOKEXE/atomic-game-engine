@@ -29,8 +29,10 @@
 #include <engine/core/Profiling.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -39,7 +41,29 @@ namespace engine::render {
 		return Prepared.Pipeline->NodeLookup.Enabled(Prepared.Pipeline->Graph, kind);
 	}
 
+	namespace {
+		// The feature a kind of node exists for, and which a view may refuse, or none.
+		uint32_t FeatureOf(core::Name kind) {
+			using enum scene::RenderFeature;
+			static const std::array<std::pair<core::Name, scene::RenderFeature>, 9> OWNED{{
+				{core::Name("shadow"), Shadows},
+				{core::Name("local-shadows"), Shadows},
+				{core::Name("weather-shadow-map"), Shadows},
+				{core::Name("screen-space-reflections"), Reflections},
+				{core::Name("bloom"), PostProcessing},
+				{core::Name("dof"), PostProcessing},
+				{core::Name("god-rays"), PostProcessing},
+				{core::Name("shader-lenses"), PostProcessing},
+				{core::Name("authored-passes"), PostProcessing},
+			}};
+			for (const auto &[owned, feature] : OWNED)
+				if (owned == kind) return scene::FeatureBit(feature);
+			return 0;
+		}
+	}
+
 	bool ViewRecording::GraphEnabled(core::Name kind) const {
+		if (Prepared.RefusedFeatures != 0 && (FeatureOf(kind) & Prepared.RefusedFeatures) != 0) return false;
 		return GraphNode(kind) != nullptr;
 	}
 
@@ -1344,6 +1368,7 @@ namespace engine::render {
 		static const core::Name DECALS("decals");
 		if (!DrawsOverInput(node.Kind)) return false;
 		if (node.Kind == PASSES) {
+			if (Prepared.Refuses(scene::RenderFeature::PostProcessing)) return true;
 			const scene::PassStage stage = StageOf(node);
 			const auto &lighting = Prepared.CurrentLighting;
 			const size_t count = std::min(lighting.PassCount, lighting.Passes.size());
@@ -1355,7 +1380,8 @@ namespace engine::render {
 				   (stage == scene::PassStage::Lighting && OverEmptyScene(node));
 		}
 		if (node.Kind == REFLECTIONS)
-			return State->ScreenSpaceReflections == scene::ScreenSpaceReflectionsQuality::Off ||
+			return Prepared.Refuses(scene::RenderFeature::Reflections) ||
+				   State->ScreenSpaceReflections == scene::ScreenSpaceReflectionsQuality::Off ||
 				   !State->Caps.HasCompute || OverEmptyScene(node);
 		if (node.Kind == WATER) return !WaterInSight();
 		if (node.Kind == UNDERWATER) return !EyeInWater();

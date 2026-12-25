@@ -45,19 +45,21 @@ namespace engine::render {
 			graph::NodeRunner &Inner;
 		};
 
-		// Runs only the cloud shadow map out of a world's shared work, for a further
-		// view of the world whose lighting may ask for another map.
-		class CloudShadowRunner final : public graph::NodeRunner {
+		// Runs only the shadow maps out of a world's shared work, for a further view of
+		// the world: that of the clouds, whose lighting may ask for another one, and that
+		// of the sun if the view before it had none drawn.
+		class SharedShadowRunner final : public graph::NodeRunner {
 		  public:
-			explicit CloudShadowRunner(graph::NodeRunner &inner) : Inner(inner) {}
+			SharedShadowRunner(graph::NodeRunner &inner, bool sun) : Inner(inner), Sun(sun) {}
 
 			bool Run(const graph::RunContext &context) override {
-				static const core::Name MAP("weather-shadow-map");
-				return context.Kind != MAP || Inner.Run(context);
+				static const core::Name CLOUDS("weather-shadow-map"), SUN("shadow");
+				return (context.Kind != CLOUDS && !(Sun && context.Kind == SUN)) || Inner.Run(context);
 			}
 
 		  private:
 			graph::NodeRunner &Inner;
+			bool Sun = false;
 		};
 	}
 
@@ -164,8 +166,7 @@ namespace engine::render {
 			Live.Activity.DepthOfField = GraphEnabled(core::Name("dof")) &&
 										 State->DepthOfFieldIntensity > 0.0f &&
 										 State->DepthOfFieldRadius > 0.0f;
-			Live.Activity.Bloom = GraphEnabled(core::Name("bloom")) && State->BloomIntensity > 0.0f &&
-								  State->BloomRadius > 0.0f;
+			Live.Activity.Bloom = GraphEnabled(core::Name("bloom")) && BloomStrength() > 0.0f;
 			for (size_t index = 0; index < scene::MAX_SURFACES; ++index) {
 				const auto &run = Prepared.CameraRuns[index];
 				if (!Prepared.HaveInstances || (run.OpaqueCount == 0 && run.BlendedCount == 0)) continue;
@@ -389,10 +390,8 @@ namespace engine::render {
 								output = first;
 							else if (kind == core::Name("adornments"))
 								output = first;
-							else if (kind == core::Name("tonemap") && State->BloomIntensity == 0.0f &&
-									 State->PostProcessPipelines.find(
-										 State->ShaderOwnerOf(*Input.Source, {}).Id()
-									 ) == State->PostProcessPipelines.end())
+							else if (kind == core::Name("tonemap") && BloomStrength() == 0.0f &&
+									 GradeOfWorld() == nullptr)
 								output = first;
 							if (kind == core::Name("output-image") && Live.SnapshotOutputValid) {
 								const uint8_t wanted = (Input.Source->CaptureSpatialDepth ? 4 : 0) |
@@ -511,11 +510,17 @@ namespace engine::render {
 			const bool worldSetup = Prepared.Damage.Scene
 										? State->PreparedScopes.NeedsWorld(Prepared.Pipeline, Input.World)
 										: State->BatchShared;
+			const bool shadowless = Prepared.Refuses(scene::RenderFeature::Shadows);
+			const bool sunOwed = State->BatchSunOwed && !worldSetup && !shadowless && Prepared.Damage.Scene;
+			if (worldSetup)
+				State->BatchSunOwed = shadowless;
+			else if (sunOwed)
+				State->BatchSunOwed = false;
 			bool ownShadows = true;
 			if (!worldSetup && Prepared.Damage.Scene &&
-				CloudCastsShadow(Prepared.CurrentLighting.EnvironmentState)) {
+				(sunOwed || CloudCastsShadow(Prepared.CurrentLighting.EnvironmentState))) {
 				// The world is ready, but another view's lighting may have planned its map.
-				CloudShadowRunner shadows(runner);
+				SharedShadowRunner shadows(runner, sunOwed);
 				ownShadows = graph::ExecuteRenderView(
 					Prepared.Pipeline->Graph,
 					Prepared.Pipeline->Projection,

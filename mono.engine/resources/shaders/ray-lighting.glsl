@@ -130,6 +130,10 @@ void main() {
 			vec3 direction = TowardsSun(Sample(1u + PAIR_SUN));
 			if (dot(surface.Normal, direction) <= 0.0) continue;
 			passesPlants = Sample(1u + PAIR_PASS).x < mapped;
+			if (trace.Values.w > 0.5) {
+				first += 1.0;
+				continue;
+			}
 			first += Reach(surface, direction, 1e30, reached);
 			if (reached >= 0.0) firstReached += min(reached, FAR_AWAY), ++shaded;
 		} else if (RAY_JOB == JOB_OCCLUSION) {

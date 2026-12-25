@@ -13,6 +13,7 @@
 #include "capture/ViewPreparation.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "pipeline/RefusedFeatures.hpp"
 #include "portal/WormholeLens.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "raytrace/RayScene.hpp"
@@ -152,6 +153,8 @@ namespace engine::render {
 			Result.SpatialSnapshot = SpatialSnapshotStatus::Unavailable;
 		Prepared.Damage = Input.Damage;
 		Prepared.Instances = Input.Instances;
+		Prepared.RefusedFeatures =
+			RefusedRenderFeatures(Owner.CurrentLighting().RenderFeatures, Input.Camera.RenderFeatures);
 		if (Input.Source->Projection) {
 			const glm::mat4 &projection = *Input.Source->Projection;
 			bool finite = true;
@@ -643,8 +646,13 @@ namespace engine::render {
 
 		// A pipeline with no capture node draws no mirror pictures, so its panes
 		// show as plain glass and no surface is accepted.
+		// The same for a view that refuses reflections, whose capture node still brings in
+		// what portals show.
 		CaptureSurfaces = Recording.GraphEnabled(core::Name("surface-capture"));
-		for (const SurfaceView &view : Input.Surfaces) {
+		const std::span<const SurfaceView> mirrors = Prepared.Refuses(scene::RenderFeature::Reflections)
+														 ? std::span<const SurfaceView>{}
+														 : Input.Surfaces;
+		for (const SurfaceView &view : mirrors) {
 			if (view.Index < 0 || static_cast<size_t>(view.Index) >= scene::MAX_SURFACES) {
 				ENGINE_WARN(
 					"surface camera index {} is outside 0..{}, so it renders nothing",
@@ -735,7 +743,7 @@ namespace engine::render {
 				heldExtents[slot] = std::max(bank.Surfaces[slot].Width, bank.Surfaces[slot].Height);
 			}
 			const SurfaceCaptureRequest keyedCaptureRequest{
-				.Mirrors = Input.Surfaces,
+				.Mirrors = mirrors,
 				.Frame = behaviourFrame,
 				.Projection = Prepared.BehaviourMatrices.Projection,
 				.PixelBudget = capturePixels,
@@ -933,7 +941,8 @@ namespace engine::render {
 		const View &source = *Input.Source;
 
 		Prepared.DirectionalShadowBounds = worldBounds;
-		if (source.EyeRig != 0 || !source.EyeHiddenRows.empty()) {
+		const bool shadowed = Recording.GraphEnabled(core::Name("shadow"));
+		if (shadowed && (source.EyeRig != 0 || !source.EyeHiddenRows.empty())) {
 			// The first-person body does not draw or cast in its own view. Keeping
 			// it in the fitted domain still moves the shadow raster with the eye,
 			// which is visible as fast crawling in an otherwise static world.
@@ -953,8 +962,10 @@ namespace engine::render {
 			}
 		}
 		const float seen = AimFocus();
-		FitFoliageShadow();
-		FitTerrainShadow();
+		if (shadowed) {
+			FitFoliageShadow();
+			FitTerrainShadow();
+		}
 		// **Fitted to the whole draw list, not to what survived culling.** A
 		// caster outside the camera's frustum still shadows into it, so the
 		// light has to see everything - and fitting to the culled set is the
@@ -1183,6 +1194,9 @@ namespace engine::render {
 			Prepared.SurfaceSignature =
 				scene::MixSignature(Prepared.SurfaceSignature, Prepared.CaptureLevels);
 			Prepared.SurfaceSignature = scene::MixSignature(Prepared.SurfaceSignature, MirrorDepth);
+			// A mirror is drawn under the policy of the view that looks into it.
+			Prepared.SurfaceSignature =
+				scene::MixSignature(Prepared.SurfaceSignature, Prepared.RefusedFeatures);
 			Prepared.SurfaceSignature = MixFloat(Prepared.SurfaceSignature, CaptureScale);
 			Prepared.SurfaceSignature = scene::MixSignature(Prepared.SurfaceSignature, CapturePixels);
 
@@ -1446,9 +1460,10 @@ namespace engine::render {
 		Prepared.SceneLightShadowNear.fill(0.05f);
 		for (size_t index = 0; index < std::min(Input.Lights.size(), MAX_SCENE_LIGHTS); ++index) {
 			Prepared.SceneLightIds[index] = Input.Lights[index].DataFactoryId;
-			Prepared.SceneLightShadows[index] = Input.Lights[index].Shadows;
+			Prepared.SceneLightShadows[index] =
+				Input.Lights[index].Shadows && !Prepared.Refuses(scene::RenderFeature::Shadows);
 			// The shine of a lamp with a shadow is left to the pass that draws the shadow.
-			if (Input.Lights[index].Shadows) Prepared.SceneLights.Colour[index].w *= -1.0f;
+			if (Prepared.SceneLightShadows[index]) Prepared.SceneLights.Colour[index].w *= -1.0f;
 			const SceneLight &light = Input.Lights[index];
 			// Depth resolves in proportion to the near plane, so a far-reaching lamp
 			// starts further out. Casters before it still land in the map.
@@ -1565,6 +1580,8 @@ namespace engine::render {
 							  State->EnsureShadow(Prepared.Pipeline->Formats.Shadow);
 
 		Prepared.CurrentLighting = Owner.CurrentLighting();
+		if (Prepared.Refuses(scene::RenderFeature::Shadows))
+			Prepared.CurrentLighting.EnvironmentState.Weather.ShadowsEnabled = false;
 
 		State->Beams = BeamUniforms{};
 
@@ -1859,6 +1876,7 @@ namespace engine::render {
 
 	void ViewPreparation::GroupLenses() {
 		Prepared.LensGroupCount = 0;
+		if (Prepared.Refuses(scene::RenderFeature::PostProcessing)) return;
 		size_t lensCount = 0;
 		Prepared.LensPassData = {};
 		// Lenses bend the finished scene, after any upscale.

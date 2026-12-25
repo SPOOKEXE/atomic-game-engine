@@ -2490,7 +2490,8 @@ namespace engine::render {
 
 	bool ViewRecording::RecordNodeDof(const graph::RunContext &context) {
 		if (context.Reads.size() != 2 || context.Writes.size() != 1) return false;
-		Live.Activity.DepthOfField = State->DepthOfFieldIntensity > 0.0f && State->DepthOfFieldRadius > 0.0f;
+		Live.Activity.DepthOfField = GraphEnabled(core::Name("dof")) && State->DepthOfFieldIntensity > 0.0f &&
+									 State->DepthOfFieldRadius > 0.0f;
 		if (!Live.Activity.DepthOfField) return PublishIdentity(context, context.Reads[0], context.Writes[0]);
 		if (Live.Sampler == nullptr && !State->EnsureSurfaceSampler()) return false;
 		Live.Sampler = State->SurfaceSampler;
@@ -2595,6 +2596,12 @@ namespace engine::render {
 		return true;
 	}
 
+	const Renderer::Impl::PostProcessVariant *ViewRecording::GradeOfWorld() const {
+		if (Prepared.Refuses(scene::RenderFeature::PostProcessing)) return nullptr;
+		const auto found = State->PostProcessPipelines.find(State->ShaderOwnerOf(*Input.Source, {}).Id());
+		return found != State->PostProcessPipelines.end() ? &found->second : nullptr;
+	}
+
 	bool ViewRecording::RecordNodeTonemap(const graph::RunContext &context) {
 		if (context.Reads.empty()) return false;
 		const auto source = GraphTexture(context.Reads.front(), context, false);
@@ -2609,13 +2616,11 @@ namespace engine::render {
 		}
 		if (!target.IsValid()) return false;
 		// Portal previews retain their plain tonemap; this grade belongs to the view.
-		const auto postprocess =
-			State->PostProcessPipelines.find(State->ShaderOwnerOf(*Input.Source, {}).Id());
-		if (postprocess != State->PostProcessPipelines.end()) {
+		if (const auto *const grade = GradeOfWorld()) {
 			const std::array bindings{SDL_GPUTextureSamplerBinding{source.Texture, Live.Sampler}};
 			Fullscreen(
 				context.Name,
-				postprocess->second.Pipeline,
+				grade->Pipeline,
 				target,
 				bindings,
 				nullptr,
@@ -2638,7 +2643,7 @@ namespace engine::render {
 			const BloomUniforms uniforms{
 				.Settings =
 					glm::vec4{
-						useBloom ? State->BloomIntensity : 0.0f,
+						useBloom ? BloomStrength() : 0.0f,
 						State->BloomThreshold,
 						State->BloomRadius,
 						0.0f,

@@ -174,6 +174,7 @@ namespace engine::render {
 	}
 
 	bool ViewRecording::RecordNodeShadow(const graph::RunContext &context) {
+		if (Prepared.Refuses(scene::RenderFeature::Shadows)) return true;
 		EnterNamedPass(context.Name);
 		if (!Prepared.HaveShadow) {
 			return true;

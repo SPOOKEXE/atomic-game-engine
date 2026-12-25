@@ -119,7 +119,8 @@ namespace engine::render {
 		// @return The node, or null when the graph has none enabled.
 		const graph::Node *GraphNode(core::Name kind) const;
 
-		// Whether the selected graph has an enabled node of a kind.
+		// Whether the selected graph has an enabled node of a kind, and neither the world
+		// nor the camera refuses what it is for.
 		//
 		// @param kind The node kind.
 		// @return `true` when one is enabled.
@@ -838,6 +839,10 @@ namespace engine::render {
 		bool RecordNodeFog(const graph::RunContext &context);
 		bool RecordNodeShaderLenses(const graph::RunContext &context);
 		bool RecordNodeWormholes(const graph::RunContext &context);
+		// The strength of bloom in this view, or 0 for one that draws none.
+		float BloomStrength() const;
+		// The world's own shader for the last step to the screen, or null for the engine's.
+		const Impl::PostProcessVariant *GradeOfWorld() const;
 		bool RecordNodeBloom(const graph::RunContext &context);
 		bool RecordNodeDof(const graph::RunContext &context);
 		bool RecordNodeGodRays(const graph::RunContext &context);

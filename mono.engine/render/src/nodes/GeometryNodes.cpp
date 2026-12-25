@@ -485,7 +485,7 @@ namespace engine::render {
 					State->SlotIndexOfRefraction[entry.Instance],
 					State->SlotThickness[entry.Instance],
 					0.0f,
-					0.0f
+					State->RefractionTexture != nullptr ? 0.0f : 1.0f
 				};
 				const FlipbookCell cell = State->Textures.CellOf(texture, State->AnimationSeconds, owner);
 				material.Flipbook =
@@ -1355,8 +1355,10 @@ namespace engine::render {
 			ENGINE_WARN("'{}' needs a scene image and an output image", context.Name.Text());
 			return false;
 		}
+		// Glass without an image to bend blends over what is behind it.
+		const bool bends = !Prepared.Refuses(scene::RenderFeature::Refraction);
 		bool hasTransmission = false;
-		for (uint32_t index = 0; index < Prepared.PlainTransparent; ++index) {
+		for (uint32_t index = 0; bends && index < Prepared.PlainTransparent; ++index) {
 			const uint32_t slot = Prepared.SceneCount + static_cast<uint32_t>(Prepared.OpaqueCount) + index;
 			if (slot < State->SlotTransmissionFactor.size() &&
 				State->SlotTransmissionFactor[slot] > 0.00001f) {
@@ -1431,7 +1433,7 @@ namespace engine::render {
 		}
 		const bool hdr = WritesLight(context.Writes, target);
 		const auto worldTarget = hdr ? WorldColourTarget::Hdr : WorldColourTarget::Display;
-		State->RefractionTexture = source.Texture;
+		State->RefractionTexture = bends ? source.Texture : nullptr;
 		State->RefractionSampler = Live.Sampler;
 		Live.ColourTarget.texture = target.Texture;
 		Live.ColourTarget.load_op = SDL_GPU_LOADOP_LOAD;

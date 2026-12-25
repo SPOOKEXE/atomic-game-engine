@@ -134,6 +134,7 @@ namespace engine::render {
 				  uniforms.Outdoor})
 				signature = MixTrace(signature, value);
 			signature = MixTrace(MixTrace(signature, scene.Serial), scene.Revision());
+			signature = MixTrace(signature, uint64_t(uniforms.Values.w > 0.5f));
 			signature = MixTrace(MixTrace(signature, settings.Bounces), settings.Seed) | 1;
 			if (signature == picture.Signature) return;
 			if (picture.Progress.Samples > 0) ++picture.Progress.Restarts;

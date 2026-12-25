@@ -582,6 +582,13 @@ void shadeSurface() {
 		return;
 	}
 
+	// With no image to bend, as in a mirror or a view that refuses refraction, the same
+	// share of what is behind comes through by blending.
+	if (lighting.Transmission.w > 0.5) {
+		outColour = vec4(Encode(lit), 1.0 - transmission);
+		return;
+	}
+
 	// The thin term preserves the original zero-thickness glass appearance.
 	// Physical thickness measures the difference between refracted and straight
 	// travel through a slab. At IOR 1 the paths coincide exactly. Screen

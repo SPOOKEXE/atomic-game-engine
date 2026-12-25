@@ -514,6 +514,9 @@ namespace engine::render {
 		bool BatchFirst = false;
 		bool BatchFinal = false;
 		bool BatchShared = false;
+		// The view that did the running world's shared work refuses shadows, so no sun map
+		// is drawn yet for a view that wants one.
+		bool BatchSunOwed = false;
 		// All worlds share mesh buffers, so the residency node records at most
 		// one delta for one submitted frame.
 		bool MeshResidencyRecorded = false;

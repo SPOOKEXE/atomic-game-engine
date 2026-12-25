@@ -68,10 +68,12 @@ namespace {
 				CHECK(Kept.erase(gone.FirstVertex) == 1);
 		}
 		void Settle(TerrainChunks &chunks, const TerrainChunks::Request &request) {
-			size_t frames = 0;
+			// Time and not frames: on a busy machine the meshing threads get few turns, however
+			// often this one looks.
+			const auto end = std::chrono::steady_clock::now() + std::chrono::minutes(5);
 			do {
 				Frame(chunks, request, 1000);
-				REQUIRE(++frames < 100'000);
+				REQUIRE(std::chrono::steady_clock::now() < end);
 			} while (!chunks.Settled());
 		}
 	};

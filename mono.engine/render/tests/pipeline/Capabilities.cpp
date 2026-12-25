@@ -65,7 +65,13 @@ namespace engine::render::tests {
 		caps.HasIndirectDraws = true;
 		supported = SupportedRenderFeatures(caps);
 		CHECK((supported & scene::FeatureBit(scene::RenderFeature::ComputeEffects)) != 0);
-		CHECK((supported & scene::FeatureBit(scene::RenderFeature::OcclusionCulling)) != 0);
+		// Nothing reads these, so no device gives them.
+		for (const auto unread :
+			 {scene::RenderFeature::MotionVectors,
+			  scene::RenderFeature::RayTracing,
+			  scene::RenderFeature::OcclusionCulling,
+			  scene::RenderFeature::TwoSided})
+			CHECK((supported & scene::FeatureBit(unread)) == 0);
 	}
 
 	TEST_CASE("default pipeline tiers retain exact fallthrough causes", "[render][capabilities]") {

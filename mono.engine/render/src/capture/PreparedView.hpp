@@ -17,6 +17,7 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/content/RenderFeatures.hpp>
 #include <engine/scene/materials/SurfaceTable.hpp>
 
 #include <SDL3/SDL_gpu.h>
@@ -102,6 +103,12 @@ namespace engine::render {
 		uint32_t OutputHeight = 0;
 		uint32_t TargetWidth = 0;
 		uint32_t TargetHeight = 0;
+
+		// What the world and the camera refuse to be drawn with. See `RefusedRenderFeatures`.
+		uint32_t RefusedFeatures = 0;
+		bool Refuses(scene::RenderFeature feature) const {
+			return (RefusedFeatures & scene::FeatureBit(feature)) != 0;
+		}
 
 		// The camera every projection in this frame is built from.
 		// arch-waiver ecs-copy: the camera this recording was built from, held so
