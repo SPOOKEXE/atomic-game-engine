@@ -2,6 +2,7 @@
 // made of its layers, and the same in a mirror.
 
 #include "../StageFixture.hpp"
+#include "../upscale/UpscaleFrame.hpp"
 #include "GroundWorld.hpp"
 
 #include <engine/assets/Texture.hpp>
@@ -33,6 +34,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace engine;
@@ -839,6 +841,29 @@ TEST_CASE("a layer far off shows the crowns of its wood", "[render][terrain][gpu
 		);
 		CHECK(step > evenStep * 4.0);
 		CHECK(std::abs(light - evenLight) < evenLight * 0.2);
+	}
+	// A frame drawn at half its size and built back up keeps them: they fade by the size they
+	// have in the finished picture, not by that of the small one.
+	{
+		graph::PipelineDocument document;
+		core::Name offender;
+		graph::RenderGraph graph;
+		REQUIRE(
+			graph::Read(test::UpscaledFrame("temporal", 0.5f), document, offender) ==
+			graph::PipelineDocumentStatus::Ok
+		);
+		REQUIRE(graph::Build(document, graph, offender) == graph::PipelineDocumentStatus::Ok);
+		const core::Name half("crowns-half");
+		REQUIRE(world.Device.Render.SetPipeline(half, graph));
+		const double whole = measure(picture(400.0f, 9.0f, "crowns-whole.bmp"))[1];
+		const core::Name before = std::exchange(world.Seen.Pipeline, half);
+		(void)picture(400.0f, 9.0f, "crowns-half-first.bmp");
+		for (int frame = 0; frame < 40; ++frame)
+			world.Frame();
+		const double small = measure(world.Take("crowns-half.bmp"))[1];
+		world.Seen.Pipeline = before;
+		INFO("drawn whole: step " << whole << "; drawn at half: " << small);
+		CHECK(small > whole * 0.5);
 	}
 	// From so high that a pixel holds many crowns, there is nothing left of them.
 	const auto [highLight, highStep] = measure(picture(6'000.0f, UNSEEN, "crowns-high-none.bmp"));

@@ -60,7 +60,7 @@ namespace engine::render {
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Rows{};
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Places{};
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Wraps{};
-		glm::vec4 Kind{0.0f};
+		glm::vec4 Kind{0.0f, 1.0f, 0.0f, 0.0f};
 		glm::vec4 Rivers{0.0f};
 		glm::uvec4 RiverRows{0u};
 		glm::vec4 RiverColour{0.0f};

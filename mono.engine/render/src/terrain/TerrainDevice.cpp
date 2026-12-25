@@ -891,7 +891,10 @@ namespace engine::render {
 			SDL_BindGPUFragmentSamplers(pass, 0, maps, uint32_t(std::size(maps)));
 			SDL_BindGPUFragmentStorageBuffers(pass, 0, &RiverRows, 1);
 			SDL_PushGPUFragmentUniformData(command, 0, &Rules, sizeof(Rules));
-			SDL_PushGPUFragmentUniformData(command, 1, &Colours, sizeof(Colours));
+			// As far below its own size as materials are read. A mirror's picture has no upscaler.
+			TerrainColoursUniforms colours = Colours;
+			colours.Kind.y = std::exp2(state.MaterialMipBias);
+			SDL_PushGPUFragmentUniformData(command, 1, &colours, sizeof(colours));
 		} else
 			state.Graphics.Bind(pass, Shadow, formats);
 		const glm::mat4 fromEye = FromEye(viewProjection);

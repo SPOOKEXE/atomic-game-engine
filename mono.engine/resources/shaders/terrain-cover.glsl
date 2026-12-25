@@ -18,7 +18,8 @@ layout(set = 3, binding = TERRAIN_COLOURS) uniform TerrainColours {
 	// xyz: the wraps the eye lies further, as `GroundWrapsOf` gives them. w: metres
 	// between the crowns of a layer that stands for a wood, zero for none.
 	vec4 Wraps[16];
-	// x: whether any layer has maps. Without them the arrays hold nothing.
+	// x: whether any layer has maps. Without them the arrays hold nothing. y: how wide a
+	// pixel of the finished picture is in drawn pixels, below one before an upscaler.
 	vec4 Kind;
 	// xy: the eye from the world's zero, in metres. z: how far from it the first river is
 	// painted on the ground. w: `perMetre` of `RiverSwitch`, zero for no rivers.
@@ -115,7 +116,7 @@ vec4 TerrainCrowns(vec2 place, vec3 way, vec3 normal, float facing, float size, 
 
 // @param shore Metres from the edge of the nearest river, as `TerrainWeightsWide` wants it.
 TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4], float shore) {
-	vec3 placeX = dFdx(place), placeY = dFdy(place);
+	vec3 placeX = dFdx(place) * terrainColours.Kind.y, placeY = dFdy(place) * terrainColours.Kind.y;
 	float width = max(length(placeX), length(placeY));
 	uvec4 ids;
 	vec4 weights;
