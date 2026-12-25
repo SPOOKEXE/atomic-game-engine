@@ -238,6 +238,9 @@ kept to 56 metres from a viewer.
   its leaves lie: its coarse levels show less bark, and would be too bright.
 - A coarser level drops twigs. Its leaves are darker by the light those twigs took, so the
   crown keeps its brightness and its colour.
+- As a tree goes away, it mostly keeps the light of its finest mesh within 5 %. The
+  furthest off are willows with the sun in front, whose middle level is 11 % too dark and
+  whose impostor is 9 % too dark.
 - A plant is 32 bytes: every species has six individuals, and each plant is one of
   them, turned, scaled and tinted. The graphics device picks the plants in view and
   the level of each.

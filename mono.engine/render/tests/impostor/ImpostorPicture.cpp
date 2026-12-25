@@ -4,6 +4,7 @@
 
 #include "../RenderFixture.hpp"
 #include "../foliage/FoliageShapes.hpp"
+#include "../foliage/GrownSpecies.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "impostor/ImpostorLibrary.hpp"
@@ -24,9 +25,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <format>
 #include <numbers>
+#include <utility>
 #include <vector>
 
 using namespace engine;
@@ -64,6 +67,9 @@ namespace {
 		// 768 rows, of which a picture is the middle.
 		static constexpr float WIDE = 548.4f, FLAT = 22000.0f;
 		float Focal = WIDE;
+		// Even light from all sides, and no sun.
+		core::Color3 Ambient{1.0f, 1.0f, 1.0f}, Sun{};
+		core::Vector3 SunWay{0.0f, -1.0f, 0.0f};
 
 		ImpostorStage() {
 			// Says how each check went.
@@ -142,8 +148,9 @@ namespace {
 			view.Camera.FarPlane = 20000.0f;
 			view.TransparentBackground = true;
 			view.OverrideLighting = true;
-			view.Lighting.Direct = {};
-			view.Lighting.Ambient = {1.0f, 1.0f, 1.0f};
+			view.Lighting.Direct = Sun;
+			view.Lighting.Direction = SunWay;
+			view.Lighting.Ambient = Ambient;
 			view.Lighting.RenderFeatures.Disable = scene::FeatureBit(scene::RenderFeature::AmbientOcclusion) |
 												   scene::FeatureBit(scene::RenderFeature::Shadows);
 			view.Foliage = Views;
@@ -524,6 +531,123 @@ TEST_CASE(
 	}
 	CHECK(stage.Library().Ready() == 3);
 	CHECK(stage.Library().Refused() == 2);
+}
+
+// The normals of many leaves average into one that faces the light better than they do, and
+// a leaf that faces away has none. A crown taken for one smooth leaf was up to a third too
+// bright, most with the sun before the eye, so a wood grew a bright ring where impostors begin.
+TEST_CASE("an impostor is as bright as its crown, wherever the sun stands", "[render][impostor][gpu]") {
+	constexpr float SIZE = 40.0f;
+	ImpostorStage stage;
+	stage.Ambient = {0.25f, 0.27f, 0.3f};
+	stage.Sun = {1.2f, 1.1f, 1.0f};
+	auto &look = *stage.Store.GetMutable<scene::FoliageSpecies>(stage.Species);
+	look.Translucency = 0.5f;
+	look.Roughness = 0.65f;
+	for (const char *name : {"Spruce", "Oak"}) {
+		test::FoliageShape shape;
+		shape.Mesh = test::GrownSpecies(name);
+		shape.Centre = (shape.Mesh.Minimum + shape.Mesh.Maximum) * 0.5f;
+		shape.Radius = (shape.Mesh.Maximum - shape.Mesh.Minimum).Magnitude() * 0.5f;
+		REQUIRE(stage.Device.Render.AddMesh(core::Name(name), shape.Mesh));
+		stage.Show(core::Name(name), true);
+		REQUIRE(stage.Settle(shape));
+		// Upright, seen from a little above the ground on every side.
+		stage.Target = SceneTarget(uint32_t(SIZE) * 8, uint32_t(SIZE) * 3);
+		std::vector<scene::FoliageInstance> plants;
+		for (int cell = 0; cell < 24; ++cell)
+			plants.push_back(stage.Stand(
+				shape,
+				(float(cell % 8) + 0.5f) * SIZE,
+				(float(cell / 8) + 0.5f) * SIZE,
+				SIZE,
+				float(cell) * 15.0f + 7.0f,
+				5.0f
+			));
+		const auto light = [&](bool impostor) {
+			stage.Show(core::Name(name), impostor);
+			const std::vector<uint8_t> pixels = stage.Take(plants, 2);
+			double sum = 0.0, covered = 0.0;
+			for (size_t at = 0; at < pixels.size(); at += 4)
+				if (pixels[at + 3] > 127) sum += ImpostorLuminance(&pixels[at]), ++covered;
+			REQUIRE(covered > 1000.0);
+			return sum / covered;
+		};
+		for (const auto &[where, way] :
+			 {std::pair{"behind the eye", core::Vector3{0.2f, -0.5f, -0.8f}},
+			  {"beside it", {0.75f, -0.6f, -0.2f}},
+			  {"before it", {0.2f, -0.5f, 0.8f}}}) {
+			stage.SunWay = way.Unit();
+			const double mesh = light(false), impostor = light(true);
+			INFO(name << ", sun " << where << ": " << impostor / mesh << " of the mesh's light");
+			if (std::getenv("IMPOSTOR_PICTURES") != nullptr)
+				std::printf(
+					"%s, sun %s: %.3f and %.3f, %.3f\n", name, where, mesh, impostor, impostor / mesh
+				);
+			CHECK(impostor != mesh);
+			CHECK(std::abs(impostor / mesh - 1.0) < 0.13);
+		}
+	}
+}
+
+// A far pixel holds the trunk and a few leaves before it, and is lit as one thing. Leaves mirror
+// some light whichever way they turn and wood does not, so a trunk that passed for a leaf shone
+// on the side away from the sun.
+TEST_CASE("the dark side of a trunk stays dark in its impostor", "[render][impostor][gpu]") {
+	constexpr float SIZE = 24.0f;
+	ImpostorStage stage;
+	stage.Ambient = {0.0f, 0.0f, 0.0f};
+	stage.Sun = {2.0f, 2.0f, 2.0f};
+	stage.SunWay = core::Vector3{0.0f, -0.5f, 0.85f}.Unit();
+	auto &look = *stage.Store.GetMutable<scene::FoliageSpecies>(stage.Species);
+	look.Translucency = 0.15f;
+	look.Roughness = 0.65f;
+	// A post in dark bark with a few small leaves all over it.
+	test::FoliageShape shape;
+	test::FoliageChance chance{11};
+	shape.Tube({}, {0.0f, 3.0f, 0.0f}, 0.5f, 0.5f, {0.03f, 0.025f, 0.02f}, 24);
+	for (int leaf = 0; leaf < 700; ++leaf) {
+		const float turn = chance(0.0f, 2.0f * std::numbers::pi_v<float>);
+		const core::Vector3 out{std::cos(turn), 0.0f, std::sin(turn)};
+		const core::Vector3 at = out * 0.52f + core::Vector3{0.0f, chance(0.05f, 2.95f), 0.0f};
+		const core::Vector3 side = core::Vector3{-out.Z, 0.0f, out.X} * 0.022f;
+		const core::Vector3 tip{0.0f, 0.022f, 0.0f};
+		shape.Quad(
+			{at + side - tip, at - side - tip, at - side + tip, at + side + tip}, {0.1f, 0.2f, 0.08f}, true
+		);
+	}
+	shape.Finish();
+	REQUIRE(stage.Device.Render.AddMesh(core::Name("impostor.post"), shape.Mesh));
+	stage.Show(core::Name("impostor.post"), true);
+	REQUIRE(stage.Settle(shape));
+	stage.Target = SceneTarget(uint32_t(SIZE) * 8, uint32_t(SIZE) * 3);
+	std::vector<scene::FoliageInstance> plants;
+	for (int cell = 0; cell < 24; ++cell)
+		plants.push_back(stage.Stand(
+			shape,
+			(float(cell % 8) + 0.5f) * SIZE,
+			(float(cell / 8) + 0.5f) * SIZE,
+			SIZE,
+			float(cell) * 15.0f + 7.0f,
+			5.0f
+		));
+	const auto light = [&](bool impostor) {
+		stage.Show(core::Name("impostor.post"), impostor);
+		const std::vector<uint8_t> pixels = stage.Take(plants, 2);
+		double sum = 0.0, covered = 0.0;
+		for (size_t at = 0; at < pixels.size(); at += 4)
+			// As light and not as stored. The film curve still makes dark things darker, so an
+			// even dim post measures below a dark one with bright leaves: no lower limit.
+			if (pixels[at + 3] > 127) sum += std::pow(ImpostorLuminance(&pixels[at]), 2.2), ++covered;
+		REQUIRE(covered > 1000.0);
+		return sum / covered;
+	};
+	const double mesh = light(false), impostor = light(true);
+	INFO("mesh " << mesh << ", impostor " << impostor);
+	if (std::getenv("IMPOSTOR_PICTURES") != nullptr) std::printf("post: %.4f and %.4f\n", mesh, impostor);
+	CHECK(mesh > 0.0);
+	CHECK(impostor != mesh);
+	CHECK(impostor < mesh * 1.3);
 }
 
 TEST_CASE("a heavy mesh is baked a few views a frame and looks the same", "[render][impostor][gpu]") {

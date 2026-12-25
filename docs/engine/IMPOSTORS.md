@@ -114,6 +114,10 @@ The mean of unit normals is shorter the more they differ, so a plant's impostor 
 that length how much of the sun its leaves catch between them, and shines over a wider
 angle. An impostor of a part does not.
 
+Wood is darker than the leaves round it, so most of a pixel's light can be the leaves' where
+half of the pixel is bark. A plant has no use for the image of roughness, which its species
+sets, and keeps the light of its leaves there. That light is what the sun shines through.
+
 A picture under a dozen pixels wide is read from one of the three alone, five reads in place
 of fifteen. Which one is drawn by lot from its place in the world, with their shares as the
 odds, so when the eye goes round a wood its trees turn one at a time and not all at once.

@@ -6,6 +6,9 @@
 //           is half the share of the sun the rest of its plant leaves for it
 //   1       everything else: that channel is metalness
 
+#ifndef SURFACE_PLANES_GLSL
+#define SURFACE_PLANES_GLSL
+
 bool SurfaceLetsThrough(float normalAlpha) {
 	return normalAlpha > 0.5 && normalAlpha < 0.85;
 }
@@ -47,3 +50,5 @@ float SurfaceTransmission(float normalAlpha, float channel, vec3 normal, vec3 to
 	float against = pow(max(dot(-toEye, toLight), 0.0), 4.0);
 	return channel * (0.65 * max(-dot(normal, toLight), 0.0) + 0.45 * against);
 }
+
+#endif

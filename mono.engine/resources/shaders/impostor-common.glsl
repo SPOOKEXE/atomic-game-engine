@@ -14,14 +14,20 @@
 // leaves with the air between them:
 //   colour   colour over IMPOSTOR_GAIN, coverage
 //   surface  0.5 + 0.5 * normal, 0.5 + 0.5 * height toward the view's eye
-//   traits   roughness, metalness or the share that is leaf, how open it is to
-//            the sky, and the share that takes the instance's tint
+//   traits   roughness or the light of what is leaf, metalness or the share that is
+//            leaf, how open it is to the sky, and the share that takes the
+//            instance's tint
 const float IMPOSTOR_TILE = 64.0;
 const float IMPOSTOR_VIEWS = 16.0;
 // Vertex colours may pass one, which an 8 bit image cannot hold.
 const float IMPOSTOR_GAIN = 2.0;
 // Coverage below this is a gap, so an outline stands where the mesh's does.
 const float IMPOSTOR_EDGE = 0.5;
+
+// How light a colour is to the eye.
+float ImpostorLight(vec3 colour) {
+	return dot(colour, vec3(0.2126, 0.7152, 0.0722));
+}
 
 vec2 ImpostorFold(vec2 square) {
 	return (1.0 - abs(square.yx)) * vec2(square.x < 0.0 ? -1.0 : 1.0, square.y < 0.0 ? -1.0 : 1.0);

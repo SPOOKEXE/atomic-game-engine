@@ -26,17 +26,21 @@ using namespace engine::render;
 
 namespace {
 	// Leaves on a ball, each with the ball's own direction as its normal, as a grown crown has.
-	assets::MeshData RoundCrown() {
-		constexpr int LEAVES = 1500;
-		constexpr float RADIUS = 1.2f, HALF = 0.07f;
+	// Normals that `lean` point up to that far beside it, so many in one pixel do not agree.
+	assets::MeshData RoundCrown(int leaves = 1500, float half = 0.07f, float lean = 0.0f) {
+		constexpr float RADIUS = 1.2f;
 		assets::MeshData mesh;
-		for (int leaf = 0; leaf < LEAVES; ++leaf) {
-			const float height = 1.0f - 2.0f * (float(leaf) + 0.5f) / LEAVES, turn = float(leaf) * 2.3999632f;
+		for (int leaf = 0; leaf < leaves; ++leaf) {
+			const float height = 1.0f - 2.0f * (float(leaf) + 0.5f) / float(leaves),
+						turn = float(leaf) * 2.3999632f;
 			const float round = std::sqrt(1.0f - height * height);
 			const core::Vector3 out{round * std::cos(turn), height, round * std::sin(turn)};
-			const core::Vector3 across = core::Vector3{std::sin(turn), 0.0f, -std::cos(turn)} * HALF;
+			const core::Vector3 across = core::Vector3{std::sin(turn), 0.0f, -std::cos(turn)} * half;
 			const core::Vector3 along = out.Cross(across);
 			const core::Vector3 middle = out * RADIUS + core::Vector3{0.0f, 2.0f, 0.0f};
+			const core::Vector3 beside =
+				(across * std::cos(turn * 7.0f) + along * std::sin(turn * 7.0f)) * (lean / half);
+			const core::Vector3 normal = (out + beside).Unit();
 			const auto base = uint32_t(mesh.Vertices.size());
 			for (const core::Vector3 &corner :
 				 {middle - across - along,
@@ -44,7 +48,7 @@ namespace {
 				  middle + across + along,
 				  middle - across + along}) {
 				mesh.Vertices.push_back(
-					{{corner.X, corner.Y, corner.Z}, {out.X, out.Y, out.Z}, {0.0f, 0.0f}}
+					{{corner.X, corner.Y, corner.Z}, {normal.X, normal.Y, normal.Z}, {0.0f, 0.0f}}
 				);
 				mesh.Attributes[0].push_back({1.0f, 1.0f, 1.0f, 1.0f});
 				mesh.Attributes[1].push_back({0.0f, 0.0f, 0.0f, 1.0f});
@@ -134,6 +138,72 @@ TEST_CASE("a lamp behind leaves does not frost them", "[render][foliage][imposto
 	lamp.Position = {0.0f, 5.0f, 14.0f};
 	check({0.0f, 0.0f, 10.0f}, false, "mirror");
 	check({0.0f, 0.0f, 10.0f}, true, "mirror-impostor");
+}
+
+// Far off, the sun's share of a pixel of many leaves goes into how much light it lets through.
+// That is the sun's alone: what a lamp behind the tree adds by day is what it gives at night.
+TEST_CASE(
+	"a lamp behind a far tree is as bright by day as at night", "[render][foliage][impostor][lamp][gpu]"
+) {
+	test::Stage stage(192, 192);
+	stage.Use(test::Raster());
+	const core::Name crown("lamp-by-day.crown");
+	REQUIRE(stage.Fixture.Render.AddMesh(crown, RoundCrown(6000, 0.035f, 1.2f)));
+	scene::RegisterSceneClasses();
+	ecs::Store store("lamp-by-day");
+	const ecs::Entity field = store.CreateInstance(scene::FoliageFieldClass(), "Field");
+	store.Set(field, scene::Transform{});
+	const ecs::Entity species = store.CreateInstance(scene::FoliageSpeciesClass(), "Crown");
+	store.SetParent(species, field);
+	auto &look = *store.GetMutable<scene::FoliageSpecies>(species);
+	look.Meshes[0] = crown;
+	look.WindStrength = look.WindFlutter = look.AlphaCutoff = 0.0f;
+	look.Translucency = 0.2f;
+	look.ImpostorDistance = 0.5f;
+	const std::vector<scene::FoliageInstance> plants{
+		scene::MakeFoliageInstance(core::CFrame(core::Vector3{}), 1.0f, core::Color3{0.5f, 0.5f, 0.5f})
+	};
+	REQUIRE(scene::AddFoliage(store, field, core::Name("Crown"), plants));
+	std::vector<FoliageFieldView> fields;
+	CollectFoliage(store, fields);
+	stage.View.Foliage = fields;
+	stage.View.CameraFrame = core::CFrame::LookAt({0.0f, 2.0f, 60.0f}, {0.0f, 2.0f, 0.0f});
+	stage.View.Camera.FieldOfViewRadians = 0.06f;
+	SceneLight &lamp = stage.Lights.emplace_back();
+	lamp.Range = 40.0f;
+	lamp.Position = {0.0f, 5.0f, -4.0f};
+	auto &state = *RendererAccess::State(stage.Fixture.Render);
+
+	// The light of the picture under a sun of `sun` that shines along `way`.
+	const auto light = [&](float sun, const core::Vector3 &way, float glow) {
+		stage.View.Lighting.Direct = {sun, sun, sun};
+		stage.View.Lighting.Direction = way.Unit();
+		lamp.Colour = {glow, glow, glow};
+		for (int still = 0, frame = 0; still < 3; ++frame) {
+			REQUIRE(frame < 600);
+			stage.Draw();
+			const auto &counts = state.Foliage->Counts();
+			const bool done =
+				state.Impostors->WorkSignature() == 0 && counts.Impostors + counts.PictureImpostors > 0;
+			still = done ? still + 1 : 0;
+			if (!done) SDL_Delay(1);
+		}
+		double sum = 0.0;
+		for (const glm::vec4 &pixel : stage.Capture("image-export").Pixels)
+			sum += pixel.g;
+		return sum;
+	};
+	const core::Vector3 toEye{0.0f, -0.7f, 0.7f}, fromEye{0.0f, -0.7f, -0.7f};
+	const double night = light(0.0f, fromEye, 60.0f), sun = light(2.0f, toEye, 0.0f);
+	const double day = light(2.0f, toEye, 60.0f), dusk = light(0.0f, toEye, 60.0f);
+	INFO(
+		"lamp alone " << night << ", with the sun's way turned " << dusk << ", sun " << sun << ", both "
+					  << day
+	);
+	CHECK(night > 1.0);
+	CHECK(sun > 1.0);
+	CHECK(std::abs(dusk - night) < 0.002 * night);
+	CHECK(std::abs(day - sun - night) < 0.01 * night);
 }
 
 // A low sun before the eye meets every leaf at a slant, where all things reflect white. A leaf
