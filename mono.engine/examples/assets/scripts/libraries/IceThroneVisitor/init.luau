@@ -14,8 +14,9 @@ local Cloth = require(script.Cloth)
 
 -- The character's units in a metre of the models: it is 5 tall whatever the palace's scale.
 local METRE = 2.75
--- Whether this client steps the world itself. It then draws parts between the last two ticks; a guest of a server draws
--- what a script places where it was put.
+-- Whether this client steps the world itself. It then draws parts between the last two ticks, so the costume is placed once
+-- a tick: placed once a frame it would hop whenever two ticks fall into one. A guest of a server draws what a script
+-- places where it was put, so there it is placed in every frame.
 local ALONE = not RunService:IsReplica()
 -- How long a part may take to come from the server.
 local PATIENCE = 30
@@ -90,7 +91,7 @@ type Worn = {
 }
 
 local worn: { [Instance]: Worn } = {}
-local stepping: RBXScriptConnection? = nil
+local stepping = false
 
 local function chains(): { Chain }
 	local made: { Chain } = {}
@@ -265,7 +266,7 @@ local function pose(self: Worn)
 	end
 end
 
--- Where the root of a character is to be drawn in this frame.
+-- Where the root of a character is, or for a guest where it is to be drawn in this frame.
 local function drawn(character: Instance, self: Worn, seconds: number): CFrame
 	local root = self.Root.CFrame
 	if ALONE then
@@ -293,12 +294,6 @@ local function step(seconds: number)
 			end
 			continue
 		end
-		-- The camera fades a body it comes close to, and back in: this one stays unseen.
-		for _, part in self.Hidden do
-			if part.LocalTransparency ~= 1 then
-				part:SetLocalTransparency(1)
-			end
-		end
 		local place = drawn(character, self, seconds)
 		swing(self, place, seconds)
 		-- A limb stands where the root was when it was last posed, so only its turn is taken.
@@ -316,6 +311,19 @@ local function step(seconds: number)
 		sway(self, seconds)
 	end
 	debug.profileend()
+end
+
+-- The camera fades a body it comes close to, and back in, in any frame: the one under a costume stays unseen.
+local function hide()
+	for character, self in worn do
+		if character:IsDescendantOf(workspace) then
+			for _, part in self.Hidden do
+				if part.LocalTransparency ~= 1 then
+					part:SetLocalTransparency(1)
+				end
+			end
+		end
+	end
 end
 
 local Visitor = {}
@@ -359,7 +367,12 @@ function Visitor.Dress(character: Instance)
 				table.insert(self.Hidden, limb)
 			end)
 		end
-		stepping = stepping or RunService.RenderStepped:Connect(step)
+		if not stepping then
+			stepping = true
+			RunService.RenderStepped:Connect(hide)
+			local beat = if ALONE then RunService.Heartbeat else RunService.RenderStepped
+			beat:Connect(step)
+		end
 	end)
 end
 
