@@ -21,6 +21,8 @@ const float WATER_INDEX = 1.333;
 // Half the angle of the wedge a body leaves behind it, whatever its speed: a
 // wake's arms stand at the arcsine of a third.
 const float WAKE_SLOPE = 0.3535534;
+// Metres from the foot of a breaker to the end of the white on its back.
+const float BREAKER_WIDE = 2.5;
 
 // The slopes of waves too short for the pixel, squared and summed over X and Z: what
 // `WaterWaves` leaves out of the normal, a highlight has to be spread by instead.
@@ -276,6 +278,14 @@ vec4 WaterFoam(
 	// A shore the waves break on foams where they do, and not all along its edge.
 	float broken = over.IsShore ? max(WaterBreakerFoam(over), left.x) : 0.0;
 	if (over.IsShore) shore = 0.0;
+	if (broken > 0.0) {
+		// Seen from low down a breaker is a strip as high as its front. One lower than a pixel or
+		// two would be white in every other pixel, a dotted line: it is as white as it covers.
+		vec3 toEye = view.Row.Eye.xyz - world;
+		float away = length(toEye), up = abs(toEye.y) / max(away, 1e-3);
+		float strip = 2.0 * over.Height * sqrt(1.0 - up * up) + BREAKER_WIDE * up;
+		broken *= min(strip / max(1.5 * WaterAway(away) * view.Row.Images.z, 1e-6), 1.0);
+	}
 	float crest = smoothstep(0.32, 0.7, over.Wave.Crowding) * share;
 	// What was beaten into the water at the foot of a fall floats off and thins out.
 	float cover = max(max(shore * (1.0 - sheet.Share), crest), max(WakeCover(world.xz), channel.w * 0.8));

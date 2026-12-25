@@ -100,24 +100,28 @@ local INLAND = 3.4
 -- The height over the sea `s` metres inland of the water's edge, for each kind of coast.
 local KINDS: { [string]: (number, number, number) -> number } = {
 	-- One in nineteen under water, one in eleven above, then a low dune. A bar of sand lies
-	-- off it, as the surf leaves one, with a trough behind: higher waves break along the bar.
+	-- off it, as the surf leaves one, with a trough behind: waves break along the bar in one
+	-- line. It is steep, for on a gentle rise they would have spent themselves before its top.
 	sand = function(s, x, z)
 		if s < 0 then
+			-- It ends slowly on both sides, or all the surf would stand at its ends.
 			local out = s + math.noise(x * 0.025, z * 0.025, 4.9) * 9
-			local bar = 1.15 * math.exp(-((out + 33) / 6) ^ 2) * (0.97 + math.noise(x * 0.045, z * 0.045, 2.6) * 0.28)
+			local bar = 1.2 * Smooth(54, 32, math.abs(x)) * math.exp(-((out + 33) / 3.8) ^ 2) * (0.97 + math.noise(x * 0.045, z * 0.045, 2.6) * 0.28)
 			local trough = 0.5 * math.exp(-((out + 20) / 5) ^ 2)
 			return (if s < -50 then -2.63 + (s + 50) / 9 else s / 19) + bar - trough * Smooth(0, 8, -s)
 		end
 		local dune = 1.1 * math.exp(-((s - 27) / 7) ^ 2) * (0.7 + math.noise(x * 0.07, z * 0.07, 8.2))
 		return math.min(s / 11, 1.9) + Smooth(22, 40, s) * (INLAND - 1.9) + dune
 	end,
+	-- Its ridge goes on rising past the highest waves. A level top would let them run on to the
+	-- first hummocks, and their squares would show in the wet line as a row of teeth.
 	pebble = function(s, _x, _z)
 		if s < -10 then
 			return -2 + (s + 10) / 9
 		elseif s < 0 then
 			return s / 5
 		end
-		return math.min(s / 4.5, 2.6) + Smooth(12, 30, s) * (INLAND - 2.6)
+		return math.min(s / 4.5, 2.1 + s / 23, INLAND)
 	end,
 	-- A shelf a hand or two over the water, broken by gullies, that drops into it.
 	rock = function(s, x, z)
@@ -185,7 +189,7 @@ local function GroundAt(x: number, z: number): number
 	end
 	height += math.noise(x * 0.05, z * 0.05, 1.2) * 0.9 * Smooth(18, 40, s)
 	-- Hummocks where the sand ends, large and small: the grass follows them, not a contour.
-	height += (math.noise(x * 0.09, z * 0.09, 3.1) * 0.8 + math.noise(x * 0.31, z * 0.31, 7.9) * 0.5) * Smooth(14, 23, s) * Smooth(58, 44, s)
+	height += (math.noise(x * 0.09, z * 0.09, 3.1) * 0.8 + math.noise(x * 0.31, z * 0.31, 7.9) * 0.5) * Smooth(16, 24, s) * Smooth(58, 44, s)
 	-- A stack that the sea left standing before the cliff.
 	local off = math.sqrt((x - STACK.X) ^ 2 + ((z - STACK.Z) * 1.35) ^ 2) + math.noise(x * 0.35, z * 0.35, 3.9) * 2.4
 	height = math.max(height, Stepped(Mix(STACK.Y, -8, Smooth(1.5, 7, off)), 1.4, 0.8))
@@ -393,13 +397,15 @@ vegetation:SetRecipe("Fallen Log", {
 vegetation:SetRecipe("Short Grass", {
 	Leaves = { LeafColor = "#4a6128", LeafAccent = "#66753a", AutumnColor = "#7d7a48" },
 	Placement = { PatchSize = 9, PatchStrength = 0.4 },
+	-- By itself it leaves out ground as wet as that round the pool, in a bare belt.
+	Niche = { Moisture = { 0.2, 0.35, 1, 1 }, WaterDistance = { 0, 0.35, 10000, 10000 } },
 })
 
 -- One field holds every plant that has a place of its own. Plants of one shape are drawn
 -- together, however many they are; a plant from `CreatePlant` is drawn by itself.
 local field = Instance.new("FoliageField")
 field.Name = "Plants"
-local SHAPES = { Palm = 5, Bulrush = 3, Hazel = 3, Agave = 2, ["Fallen Log"] = 3, ["Feather Grass"] = 4 }
+local SHAPES = { ["Short Grass"] = 4, Palm = 5, Bulrush = 3, Hazel = 3, Agave = 2, ["Fallen Log"] = 3, ["Feather Grass"] = 4 }
 local LEVELS = { "MeshId", "Lod1MeshId", "Lod2MeshId", "Lod3MeshId" }
 for species, shapes in SHAPES do
 	for shape = 1, shapes do
@@ -566,6 +572,17 @@ for _ = 1, 40000 do
 	local isBush = dice:NextNumber() < 0.02
 	Grow(if isBush then "Hazel" else "Feather Grass", x, z, if isBush then dice:NextNumber(0.2, 0.4) else dice:NextNumber(0.6, 1.2), 0.04)
 end
+-- Lush grass and some tall tufts between the reeds, on the last step down to the water, where
+-- the layer below does not grow any.
+for _ = 1, 3200 do
+	local turn, reach = dice:NextNumber(0, math.pi * 2), POOL_RADIUS * math.sqrt(dice:NextNumber(0.75, 1.75))
+	local x, z = POOL.X + math.cos(turn) * reach, POOL.Z + math.sin(turn) * reach
+	local over = GroundAt(x, z) - POOL.Y
+	if over > 0.02 and over < dice:NextNumber(0.3, 0.7) then
+		local isTall = math.noise(x * 0.3, z * 0.3, 9.4) > 0.12 and dice:NextNumber() < 0.3
+		Grow(if isTall then "Feather Grass" else "Short Grass", x, z, dice:NextNumber(0.7, 1.25), 0.02)
+	end
+end
 PlantAll()
 
 local green = Instance.new("VegetationLayer")
@@ -578,6 +595,8 @@ green.MoistureVariation = 0.3
 green.ClimateScale = 45
 green.WaterLevel = 2.4
 green.ViewDistance = 220
+-- Over the pool to the hills behind it.
+green.GroundDistance = 120
 green.Density = 1
 green.LushColor = Color3.fromRGB(70, 90, 44)
 green.DryColor = Color3.fromRGB(142, 130, 72)

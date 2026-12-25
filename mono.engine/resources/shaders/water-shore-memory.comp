@@ -42,7 +42,7 @@ layout(set = 2, binding = 2) uniform Step {
 #include "water-waves.glsl"
 
 // Seconds until foam is down to a third: over deep water, and in the wash on the shore.
-const float FOAM_LASTS = 3.2, WASH_LASTS = 1.5;
+const float FOAM_LASTS = 1.7, WASH_LASTS = 1.5;
 // The share of that time it stays on top of a rock, where it slides off on all sides.
 const float CREST_LASTS = 0.25;
 // Seconds until the pattern of the foam is back where the water rests, so that it is never

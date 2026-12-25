@@ -43,14 +43,15 @@ WaterShoreSurface WaterWavesOver(vec2 rest, float fade, float spacing) {
 }
 
 // How much of a wave that breaks on its shore is under fresh foam, 0 to 1. In the water that
-// is its front and its crest whole, and its back less and less. On the ground only the edge
-// of the sheet is white, a metre or two of it, and only while it runs up.
+// is its front and its crest whole, and a few steps of its back, so that a breaker is a line
+// and not a patch. On the ground only the edge of the sheet is white, a metre or two of it,
+// and only while it runs up.
 float WaterBreakerFoam(WaterShoreSurface over) {
 	if (!over.IsShore) return 0.0;
 	// From the crest, round the back to the trough and up the next front, 0 to 1.
 	float since = fract(atan(-over.Phase.y, over.Phase.x) / 6.2831853);
 	float tumbling = over.Phase.y > 0.0 ? smoothstep(-0.7, 0.2, over.Phase.x) : 1.0;
-	float left = over.Phase.y > 0.0 ? 0.0 : exp(-5.0 * since);
+	float left = over.Phase.y > 0.0 ? 0.0 : exp(-9.0 * since);
 	float cover = over.Broken * max(tumbling * step(0.0, over.Phase.y), left);
 	float onLand = smoothstep(-0.35, 0.05, over.Ground);
 	if (onLand <= 0.0) return cover;
