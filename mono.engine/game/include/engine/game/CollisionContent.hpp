@@ -152,7 +152,8 @@ namespace engine::game {
 	// Puts a prebuilt table on a world, keeping what the world already had.
 	//
 	// The many-worlds path: bake once with the `Add` functions, merge into each
-	// world as it is created. Names in `shapes` win, per `SetHull`.
+	// world as it is created. Names in `shapes` win, per `SetHull`. Tells physics,
+	// so static parts that waited for their mesh have its shape from the next step.
 	//
 	// @param store  The world.
 	// @param shapes The table.

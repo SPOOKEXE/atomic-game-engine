@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <deque>
 #include <utility>
 
 namespace engine::scene {
@@ -15,7 +16,7 @@ namespace engine::scene {
 		// they hold, and two copies of a replace-or-append are two places for a
 		// duplicate row to creep in.
 		template <class Row, class Shape>
-		void Place(std::vector<Row> &rows, core::Name name, Shape shape, uint64_t edition) {
+		void Place(std::deque<Row> &rows, core::Name name, Shape shape, uint64_t edition) {
 			for (Row &row : rows) {
 				if (row.Name == name) {
 					row.Shape = std::move(shape);
@@ -26,7 +27,7 @@ namespace engine::scene {
 			rows.push_back(Row{name, std::move(shape), edition});
 		}
 
-		template <class Row> const auto *Look(const std::vector<Row> &rows, core::Name name) {
+		template <class Row> const auto *Look(const std::deque<Row> &rows, core::Name name) {
 			// **An invalid name matches nothing**, which is `SurfaceTable::Find`'s
 			// first line and the same trap: a collider that never named a shape
 			// would otherwise resolve to whatever was registered first without
@@ -43,7 +44,7 @@ namespace engine::scene {
 			return decltype(&rows.front().Shape){nullptr};
 		}
 
-		template <class Row> void Drop(std::vector<Row> &rows, core::Name name) {
+		template <class Row> void Drop(std::deque<Row> &rows, core::Name name) {
 			for (size_t at = 0; at < rows.size(); at++) {
 				if (rows[at].Name == name) {
 					// Swapped with the last rather than erased in place. The

@@ -363,9 +363,9 @@ TEST_CASE("editable mesh bakes over a tick's share wait for later ticks", "[phys
 TEST_CASE(
 	"a static mesh collider resolves its shape again after a bake outside the tick", "[physics][work-budget]"
 ) {
-	// Studio bakes the shapes of the world it shows between ticks. A bake that
-	// grows the shape table moves every row, and the static index held a
-	// pointer to the old one: Terrain in Play crashed in the narrow phase.
+	// Studio bakes the shapes of the world it shows between ticks. The static index
+	// holds pointers into the shape table, and a table put in the place of another
+	// moves every row: Terrain in Play crashed in the narrow phase.
 	ecs::Store store("work.outside-bake");
 	PreparePhysicsWorld(store);
 	scene::EditableMesh mesh;
@@ -395,10 +395,13 @@ TEST_CASE(
 	REQUIRE(before != nullptr);
 	REQUIRE(held() == before);
 
-	// Grow the table until its rows move, as a later chunk's bake does.
+	// More shapes leave the row where it is. A copy of the table in its place moves it.
 	scene::CollisionShapes *shapes = store.ResourceMutable<scene::CollisionShapes>();
-	for (int extra = 0; shapes->FindMesh(collider.Geometry) == before; ++extra)
+	for (int extra = 0; extra < 1000; ++extra)
 		shapes->SetMesh(core::Name("outside-bake-" + std::to_string(extra)), collision::TriangleMesh{});
+	REQUIRE(shapes->FindMesh(collider.Geometry) == before);
+	store.SetResource(scene::CollisionShapes(*shapes));
+	REQUIRE(scene::CollisionShapesOf(store)->FindMesh(collider.Geometry) != before);
 	MarkCollisionShapesChanged(store);
 	REQUIRE_NOTHROW(scheduler.Tick(store, TICK));
 	CHECK(held() == scene::CollisionShapesOf(store)->FindMesh(collider.Geometry));

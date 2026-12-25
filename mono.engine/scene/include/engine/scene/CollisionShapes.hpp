@@ -29,6 +29,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <span>
 #include <vector>
 
@@ -82,7 +83,7 @@ namespace engine::scene {
 			uint64_t Edition = 0;
 		};
 
-		// **A vector and a linear search, not a map**, which is `SurfaceTable`'s
+		// **A list and a linear search, not a map**, which is `SurfaceTable`'s
 		// decision and holds here for its reason and one more. The reason: an
 		// unordered container's walk order is the allocator's, and
 		// `physics/AGENTS.md` refuses one anywhere in a system. The extra one: a
@@ -90,10 +91,14 @@ namespace engine::scene {
 		// them, because the whole point of naming them is that they are shared -
 		// so the search is over single digits and a hash would cost more than it
 		// saved.
+		//
+		// **A deque, because static colliders hold pointers into the rows.** One more
+		// row leaves the others where they are, so a ray asked between the arrival of a
+		// mesh and the next step does not read a freed one.
 		//@{
-		std::vector<HullRow> Hulls;
-		std::vector<MeshRow> Meshes;
-		std::vector<CompoundRow> Compounds;
+		std::deque<HullRow> Hulls;
+		std::deque<MeshRow> Meshes;
+		std::deque<CompoundRow> Compounds;
 		//@}
 
 		// Adds or replaces a hull.
@@ -132,22 +137,22 @@ namespace engine::scene {
 		// which is a decision a default here would have taken away.
 		//
 		// @param name The name to resolve.
-		// @return A pointer into `Hulls`, invalidated by the next `SetHull`, or
+		// @return A pointer into `Hulls`, good until a name is forgotten, or
 		//         `nullptr`.
 		const collision::ConvexHull *FindHull(core::Name name) const;
 
 		// The triangle mesh under a name, or nothing. See `FindHull`.
 		//
 		// @param name The name to resolve.
-		// @return A pointer into `Meshes`, invalidated by the next `SetMesh`, or
+		// @return A pointer into `Meshes`, good until a name is forgotten, or
 		//         `nullptr`.
 		const collision::TriangleMesh *FindMesh(core::Name name) const;
 
 		// The compound under a name, or nothing. See `FindHull`.
 		//
 		// @param name The name to resolve.
-		// @return A pointer into `Compounds`, invalidated by the next
-		//         `SetCompound` or `SetMesh`, or `nullptr`.
+		// @return A pointer into `Compounds`, good until a name is forgotten or
+		//         the next `SetMesh`, or `nullptr`.
 		// @since v0.27
 		const collision::CompoundHull *FindCompound(core::Name name) const;
 

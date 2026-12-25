@@ -397,7 +397,8 @@ namespace engine::physics {
 	}
 
 	void MarkCollisionShapesChanged(ecs::Store &store) {
-		if (PhysicsWorld *world = PreparedWorldMutable(store)) world->MarkStaticDirty();
+		// Content reaches worlds that never step, which is no fault to report.
+		if (HasPhysicsWorld(store)) PreparedWorldMutable(store)->MarkStaticDirty();
 		// Each kept root has a static index of its own over the same table.
 		if (!ecs::Components::Find(core::Name{PHYSICS_ROOT_WORLDS_COMPONENT}).IsValid()) return;
 		if (PhysicsRootWorlds *roots = store.ResourceMutable<PhysicsRootWorlds>())

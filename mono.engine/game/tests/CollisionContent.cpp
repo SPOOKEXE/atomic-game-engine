@@ -25,13 +25,16 @@
 #include <engine/assets/Signature.hpp>
 #include <engine/collision/CompoundHull.hpp>
 #include <engine/collision/ConvexHull.hpp>
+#include <engine/collision/TriangleMesh.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/types/Ray.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/CollisionContent.hpp>
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
+#include <engine/physics/Query.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
@@ -41,6 +44,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -524,6 +528,12 @@ TEST_CASE("merging keeps what a world or table already had, and the newer name w
 
 TEST_CASE("nothing falls through a floor whose shape is still being baked", "[game][collision]") {
 	using namespace engine;
+	// A floor stretched from its mesh collides through a copy fitted to it, one at the
+	// mesh's own size through the row of the table.
+	const bool stretched = GENERATE(true, false);
+	INFO((stretched ? "stretched" : "at the mesh's own size"));
+	// Half the floor's height, and half the crate's size.
+	const float half = stretched ? 2.0f : 1.0f, small = stretched ? 0.5f : 0.25f;
 	scene::RegisterSceneClasses();
 	ecs::Store store("collision.arriving");
 	ecs::Scheduler systems;
@@ -554,18 +564,19 @@ TEST_CASE("nothing falls through a floor whose shape is still being baked", "[ga
 	};
 	const Name name("rooms/dish.amesh");
 
-	const auto box = [&](const core::Vector3 &at, const core::Vector3 &half) {
+	const auto box = [&](const core::Vector3 &at, const core::Vector3 &extent) {
 		const ecs::Entity part = store.CreateInstance(scene::PartClass(), "Part");
 		store.SetParent(part, workspace);
 		store.Set(part, scene::Transform{core::CFrame(at)});
-		store.Set(part, scene::Bounds{half});
+		store.Set(part, scene::Bounds{extent});
 		scene::Collider collider = *store.Get<scene::Collider>(part);
-		collider.Extent = half;
+		collider.Extent = extent;
 		store.Set(part, collider);
 		return part;
 	};
-	// Four metres from its floor to its rim, about the origin.
-	const ecs::Entity floor = box({}, {20.0f, 2.0f, 20.0f});
+	// About the origin.
+	const float wide = stretched ? 20.0f : 1.0f;
+	const ecs::Entity floor = box({}, {wide, half, wide});
 	scene::Visual visual = *store.Get<scene::Visual>(floor);
 	visual.Mesh = name;
 	store.Set(floor, visual);
@@ -574,7 +585,7 @@ TEST_CASE("nothing falls through a floor whose shape is still being baked", "[ga
 	collider.Geometry = name;
 	store.Set(floor, collider);
 
-	const ecs::Entity crate = box({0.0f, 4.0f, 0.0f}, {0.5f, 0.5f, 0.5f});
+	const ecs::Entity crate = box({0.0f, 4.0f, 0.0f}, {small, small, small});
 	store.Set(crate, *store.Get<scene::RigidBody>(crate));
 	store.Set(crate, scene::Simulated{});
 	store.Set(crate, scene::Motion{});
@@ -587,7 +598,7 @@ TEST_CASE("nothing falls through a floor whose shape is still being baked", "[ga
 			// None while it sleeps.
 			if (auto *motion = store.GetMutable<scene::Motion>(crate)) motion->Linear.Y -= 9.81f / 60.0f;
 			systems.Tick(store, 1.0f / 60.0f);
-			under = store.Get<scene::Transform>(crate)->Frame.Position.Y - 0.5f;
+			under = store.Get<scene::Transform>(crate)->Frame.Position.Y - small;
 			lowest = std::min(lowest, under);
 		}
 		return under;
@@ -608,13 +619,26 @@ TEST_CASE("nothing falls through a floor whose shape is still being baked", "[ga
 	arriving.Bake(name, dish(1.0f));
 	CHECK(arriving.Waiting() == 1);
 	float lowest = 0.0f;
-	CHECK(settle(lowest) == Catch::Approx(2.0f).margin(0.05));
-	CHECK(lowest > 1.9f);
+	CHECK(settle(lowest) == Catch::Approx(half).margin(0.05));
+	CHECK(lowest > half - 0.1f);
 
 	// Then on the floor of the dish.
 	CHECK(deliver(arriving) == 1);
-	CHECK(settle(lowest) == Catch::Approx(-2.0f).margin(0.05));
-	CHECK(lowest > -2.1f);
+	CHECK(settle(lowest) == Catch::Approx(-half).margin(0.05));
+	CHECK(lowest > -half - 0.1f);
+
+	// Other meshes arrive, and a ray before the next step still reads the dish's own row.
+	const collision::TriangleMesh *const row = CollisionShapesOf(store)->FindMesh(name);
+	for (int other = 0; other < 40; ++other)
+		arriving.Bake(Name("rooms/other." + std::to_string(other)), dish(0.5f));
+	CHECK(deliver(arriving) == 40);
+	CHECK(CollisionShapesOf(store)->FindMesh(name) == row);
+	// Beside the crate.
+	const auto hit =
+		physics::Raycast(store, core::Ray{{1.5f * small, 5.0f, 0.0f}, {0.0f, -1.0f, 0.0f}}, 20.0f);
+	REQUIRE(hit.has_value());
+	CHECK(hit->Owner == floor);
+	CHECK(hit->Position.Y == Catch::Approx(-half).margin(0.05));
 
 	// A mesh sent again: the old floor holds until the last of them is ready.
 	arriving.Bake(name, dish(0.75f));
@@ -622,11 +646,11 @@ TEST_CASE("nothing falls through a floor whose shape is still being baked", "[ga
 	arriving.Bake(Name(), dish(0.5f));
 	arriving.Bake(Name("rooms/nothing.amesh"), MeshData{});
 	CHECK(arriving.Waiting() == 2);
-	CHECK(settle(lowest) == Catch::Approx(-2.0f).margin(0.05));
-	REQUIRE(physics::Teleport(store, crate, core::CFrame({0.0f, 3.0f, 0.0f})));
+	CHECK(settle(lowest) == Catch::Approx(-half).margin(0.05));
+	REQUIRE(physics::Teleport(store, crate, core::CFrame({0.0f, 1.5f * half, 0.0f})));
 	CHECK(deliver(arriving) == 2);
-	CHECK(settle(lowest) == Catch::Approx(-1.0f).margin(0.05));
-	CHECK(lowest > -1.1f);
+	CHECK(settle(lowest) == Catch::Approx(-0.5f * half).margin(0.05));
+	CHECK(lowest > -0.5f * half - 0.1f);
 
 	// The same bake as the one made at once.
 	CollisionShapes atOnce;

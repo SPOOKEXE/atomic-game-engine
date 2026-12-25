@@ -10,6 +10,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/CollisionContent.hpp>
+#include <engine/physics/Pipeline.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 
 #include <algorithm>
@@ -229,6 +230,8 @@ namespace engine::game {
 		// In place: a client calls this for each mesh that arrives, and a copy holds every mesh so far.
 		if (!store.HasResource<scene::CollisionShapes>()) store.SetResource(scene::CollisionShapes{});
 		MergeCollisionShapes(*store.ResourceMutable<scene::CollisionShapes>(), shapes);
+		// A static part that was there before its mesh stands in the index as its box.
+		physics::MarkCollisionShapesChanged(store);
 	}
 
 	ArrivingCollision::ArrivingCollision()
