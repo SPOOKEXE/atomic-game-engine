@@ -4,6 +4,7 @@
 #include <engine/render/bodies/GpuBodies.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <SDL3/SDL_gpu.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <glm/geometric.hpp>
@@ -12,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <span>
 #include <vector>
 
 using namespace engine;
@@ -79,9 +81,24 @@ namespace {
 		return least;
 	}
 
+	// A frame waits for the device by its own fences and these steps have none. On a
+	// slow driver they would queue up until it can map no more memory, so the device
+	// catches up every so often.
+	void RunSteps(
+		Renderer &renderer,
+		std::span<const GpuBodyFieldView> fields,
+		uint32_t steps,
+		float seconds = GPU_BODY_STEP_SECONDS
+	) {
+		for (uint32_t step = 0; step < steps; ++step) {
+			REQUIRE(StepGpuBodies(renderer, BODY_WORLD, fields, seconds));
+			if (step % 30 == 29)
+				REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(renderer.Backend().Device)));
+		}
+	}
+
 	void RunSteps(Renderer &renderer, const GpuBodyFieldView &view, uint32_t steps) {
-		for (uint32_t step = 0; step < steps; ++step)
-			REQUIRE(StepGpuBodies(renderer, BODY_WORLD, {&view, 1}, GPU_BODY_STEP_SECONDS));
+		RunSteps(renderer, std::span(&view, 1), steps);
 	}
 }
 
@@ -144,14 +161,22 @@ TEST_CASE("device bodies fall, pile up in their walls and go to sleep", "[render
 		{"boxes in full floats", BodyShapeOf(Kind::Box, {0.25f, 0.25f, 0.25f}), 0.25f, true},
 		{"capsules", BodyShapeOf(Kind::Capsule, {0.15f, 0.4f, 0.15f}), 0.15f, false},
 	};
+	// All in one world and in the same place: a field knows nothing of another's bodies.
+	std::vector<GpuBodyFieldView> fields;
 	for (const auto &wanted : cases) {
-		INFO(wanted.Name);
-		GpuBodyFieldView view = WalledField(1024, {2.0f, 16.0f, 2.0f});
+		GpuBodyFieldView &view = fields.emplace_back(WalledField(1024, {2.0f, 16.0f, 2.0f}));
+		view.Source = ecs::Entity{uint32_t(20 + fields.size())};
 		view.Field.Shapes[0] = wanted.Shape;
 		view.Field.FullPrecision = wanted.Full;
 		AskBurst(view, 512, {0.0f, -12.0f, 0.0f}, {1.8f, 3.0f, 1.8f}, 0);
-		// Most are down after five seconds. The last few can take twice that.
-		RunSteps(device.Render, view, 900);
+	}
+	// Most are down after five seconds. The last few can take three times that. Two steps go
+	// in a frame, as at 30 frames a second.
+	RunSteps(device.Render, fields, 450, 2.0f * GPU_BODY_STEP_SECONDS);
+	for (size_t field = 0; field < fields.size(); ++field) {
+		const auto &wanted = cases[field];
+		const GpuBodyFieldView &view = fields[field];
+		INFO(wanted.Name);
 		const std::vector<GpuBodyPose> bodies = ReadGpuBodies(device.Render, BODY_WORLD, view.Source);
 		const GpuBodyReport report = GpuBodyReportOf(device.Render, BODY_WORLD, view.Source);
 		REQUIRE(bodies.size() == 512);
@@ -191,7 +216,6 @@ TEST_CASE("device bodies fall, pile up in their walls and go to sleep", "[render
 			CHECK(overlaps[overlaps.size() / 2] < 0.01f);
 			CHECK(overlaps[overlaps.size() * 95 / 100] < 0.04f);
 		}
-		REQUIRE(StepGpuBodies(device.Render, BODY_WORLD, {}, 0.0f));
 	}
 }
 
