@@ -787,9 +787,9 @@ TEST_CASE("bumps too far off to see still scatter the light", "[render][terrain]
 	const double scattered = patch("terrain-scatter-bumps.bmp");
 	INFO("the patch stands out by " << mirrored << " without bumps and " << scattered << " with them");
 	CHECK(mirrored > 20.0);
-	// In the picture's own values the patch keeps 0.54 of itself, and 0.93 where the smaller
+	// In the picture's own values the patch keeps 0.72 of itself, and 0.98 where the smaller
 	// levels of a map forget the bumps. The limit lies between the two.
-	CHECK(scattered < mirrored * 0.7);
+	CHECK(scattered < mirrored * 0.85);
 }
 
 // A layer that stands for a wood shows tree tops where a pixel can hold them. Over

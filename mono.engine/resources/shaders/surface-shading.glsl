@@ -456,16 +456,12 @@ void shadeSurface() {
 	vec3 viewDirection = normalize(lighting.Eye.xyz - inWorldPosition);
 	vec3 halfway = normalize(viewDirection + toLight);
 	vec3 baseReflectance = mix(vec3(0.04), albedo, metalness) * clamp(lighting.MaterialExtra.z, 0.0, 1.0);
-	vec3 fresnel = FresnelWhiteEdge(max(dot(halfway, viewDirection), 0.0), baseReflectance);
-	float distribution = DistributionGGX(normal, halfway, roughness);
-	float geometry = GeometrySchlickGGX(max(dot(normal, viewDirection), 0.0), roughness) *
-		GeometrySchlickGGX(lambert, roughness);
-	vec3 specular = distribution * geometry * fresnel /
-		max(4.0 * max(dot(normal, viewDirection), 0.0) * lambert, 1e-4);
+	vec3 fresnel = FresnelSchlick(max(dot(halfway, viewDirection), 0.0), baseReflectance);
+	vec3 specular = fresnel * SunHighlight(normal, viewDirection, toLight, roughness, lighting.Direct.rgb);
 	vec3 diffuse = albedo * (1.0 - fresnel) * (1.0 - metalness);
 	vec3 ambientAlbedo = mix(albedo, baseReflectance, metalness);
 	vec3 ambient = ambientAlbedo * (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * (sky * CrownSky(inWorldPosition))) * occlusion;
-	vec3 direct = (diffuse * lambert + specular) * lighting.Direct.rgb * shadow * WeatherShadowFactor(inWorldPosition);
+	vec3 direct = (diffuse * lambert * lighting.Direct.rgb + specular) * shadow * WeatherShadowFactor(inWorldPosition);
 	vec3 lit = ambient + direct + LocalLight(normal, viewDirection, albedo, baseReflectance, roughness, metalness) + emissive;
 	lit = mix(lit, lighting.FogColour.rgb, FogFactor());
 	// The surface's own grade. A pane's image keeps the camera's effect below.

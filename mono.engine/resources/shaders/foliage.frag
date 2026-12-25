@@ -16,13 +16,16 @@ void main() {
 	if (FoliageFaded(inFade)) discard;
 	vec4 colour = FoliageSample(inTexCoord);
 	if (colour.a < material.Surface.y) discard;
+	// What lets any light through must not round to bark.
+	float through = material.Surface.z * inLeaf;
+	if (through > 0.0) through = max(through, 1.0 / 255.0);
 	WriteFoliage(
 		colour.rgb * inColour.rgb,
 		FoliageSide(inNormal),
 		material.Surface.x,
 		inColour.a,
 		inShaded,
-		material.Surface.z * inLeaf,
+		through,
 		inTexCoord
 	);
 }

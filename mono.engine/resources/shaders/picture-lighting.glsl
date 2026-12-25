@@ -48,18 +48,6 @@ layout(set = 3, binding = 0) uniform Pass {
 #include "crown-sky.glsl"
 #include "highlight.glsl"
 
-// The forward shader's GGX lobe, without its Fresnel term.
-float SunGloss(vec3 normal, vec3 view, vec3 toSun, vec3 halfway, float roughness) {
-	float alpha = roughness * roughness * roughness * roughness;
-	float peak = max(dot(normal, halfway), 0.0);
-	float spread = peak * peak * (alpha - 1.0) + 1.0;
-	float mask = (roughness + 1.0) * (roughness + 1.0) * 0.125;
-	float facing = max(dot(normal, view), 0.0), lambert = max(dot(normal, toSun), 0.0);
-	float shape = alpha / max(3.14159265 * spread * spread, 1e-5);
-	// Smith's two terms over the lobe's 4 * facing * lambert.
-	return lambert > 0.0 ? shape * 0.25 / ((facing * (1.0 - mask) + mask) * (lambert * (1.0 - mask) + mask)) : 0.0;
-}
-
 // How much of the sun the scene's maps let through to a point, clouds apart.
 //
 // @param normal The surface's without its detail.
@@ -105,12 +93,12 @@ vec3 PictureLight(
 	vec3 toSun = -normalize(pass.Direction.xyz);
 	vec3 base = mix(vec3(0.04), colour, metalness) * shine;
 	vec3 halfway = normalize(view + toSun);
-	vec3 fresnel = base + (1.0 - base) * pow(clamp(1.0 - max(dot(halfway, view), 0.0), 0.0, 1.0), 5.0);
+	vec3 fresnel = FresnelSchlick(max(dot(halfway, view), 0.0), base);
 	vec3 diffuse = colour * (1.0 - fresnel) * (1.0 - metalness);
 	float cosine = max(dot(normal, toSun), 0.0);
 	vec3 lit = mix(colour, base, metalness) * open *
 		(pass.Ambient.rgb + pass.OutdoorAmbient.rgb * (max(normal.y, 0.0) * CrownSky(world)));
-	lit += (diffuse * cosine + fresnel * SunGloss(normal, view, toSun, halfway, roughness)) * pass.Direct.rgb *
+	lit += (diffuse * cosine * pass.Direct.rgb + fresnel * SunHighlight(normal, view, toSun, roughness, pass.Direct.rgb)) *
 		PictureSun(world, ground) * WeatherShadowFactor(world);
 	return lit + PictureLamps(world, normal, view, colour, base, roughness, metalness, 0.0);
 }

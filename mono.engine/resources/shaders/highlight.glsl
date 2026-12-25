@@ -58,23 +58,28 @@ vec3 SunHighlight(vec3 normal, vec3 view, vec3 toLight, float roughness, vec3 su
 // itself to the eye. Nothing comes from a side of the crown that is turned away: the light
 // falls on the outer faces there, and the eye looks through gaps at the inner ones.
 //
+// Nor does a leaf shine whose lit face is turned from the eye. The light comes through it
+// there and has its colour, which a white shine would drown when the sun is low before the eye.
+//
 // @param facing The cosine between the crown's normal and the way to the eye, with its sign.
-float LeavesMirror(float facing) {
+// @param lit    The one between that normal and the way to the light, with its sign.
+float LeavesMirror(float facing, float lit) {
 	// Leaves lean from their crown's normal, so that has no sharp edge. How soft it is, two
 	// tenths to both sides, is a choice: the light of a whole crown hardly changes with it.
-	return 0.25 * clamp(2.5 * facing + 0.5, 0.0, 1.0);
+	return 0.25 * clamp(2.5 * facing + 0.5, 0.0, 1.0) * clamp(2.5 * lit, 0.0, 1.0);
+}
+
+// Fresnel for leaves in the sun. What is rough hides its own slopes at a slant, so the white
+// edge fades with it and a leaf with a roughness of one has none: a low sun before the eye
+// meets every leaf at a slant, and an edge as of glass would turn a green wood grey.
+vec3 LeavesFresnel(float cosine, vec3 base, float roughness) {
+	return min(FresnelSchlick(cosine, base), base + vec3((1.0 - roughness) * pow(clamp(1.0 - cosine, 0.0, 1.0), 5.0)));
 }
 
 // How many of the leaves the eye sees that the light reaches, in a thick layer of them. For a
 // light whose shade in the crown is not known: one that has it must not take this as well.
 float LeavesLit(float facing, float lambert) {
 	return lambert > 0.0 ? lambert / (lambert + max(facing, 0.0)) : 0.0;
-}
-
-// Fresnel with a white edge on everything, which the sun's light uses where `SunHighlight`
-// is not in use.
-vec3 FresnelWhiteEdge(float cosine, vec3 base) {
-	return base + (1.0 - base) * pow(clamp(1.0 - cosine, 0.0, 1.0), 5.0);
 }
 
 // What a surface sends to the eye of one lamp's light: matte, and off its shiny layer.
@@ -121,7 +126,7 @@ LampLight LightFromLamp(
 	);
 	float spread = peak * peak * (wide - 1.0) + 1.0;
 	float mirrored = mix(
-		lambert * visible * wide / (spread * spread), LeavesMirror(dot(normal, view)) * LeavesLit(facing, lambert), leaves
+		lambert * visible * wide / (spread * spread), LeavesMirror(dot(normal, view), 1.0) * LeavesLit(facing, lambert), leaves
 	);
 	light.Shine = min(fresnel * arriving * mirrored, vec3(65000.0));
 	return light;

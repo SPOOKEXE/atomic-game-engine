@@ -236,6 +236,9 @@ TEST_CASE(
 	rows[1].HalfExtent = {4.0f, 4.0f, 4.0f};
 	rows[1].Tint = {0.9f, 0.1f, 0.1f};
 	rows[1].LodHideDistance = 18.5f;
+	// The colours are counted, so no sheen of the sun lies over them.
+	for (scene::DrawInstance &row : rows)
+		row.SpecularFactor = 0.0f;
 
 	render::SceneTarget target{256, 256};
 	render::View view;

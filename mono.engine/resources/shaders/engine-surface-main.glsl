@@ -38,8 +38,8 @@ vec3 Light(SurfaceOutput s, LightSample l) {
 	}
 	vec3 fresnel = BrdfFresnel(view, l.Direction, base);
 	vec3 diffuse = s.Albedo * (1.0 - fresnel) * (1.0 - s.Metalness) * max(dot(s.Normal, l.Direction), 0.0);
-	vec3 specular = fresnel * BrdfGgx(s.Normal, view, l.Direction, s.Roughness);
-	return (diffuse + specular) * l.Colour * l.Shadow;
+	vec3 specular = fresnel * SunHighlight(s.Normal, view, l.Direction, s.Roughness, l.Colour);
+	return (diffuse * l.Colour + specular) * l.Shadow;
 }
 #endif
 

@@ -17,12 +17,15 @@ void ShowPlant(vec3 world, vec3 albedo, vec3 normal, float roughness, float open
 	toEye /= away;
 	roughness = clamp(roughness, 0.045, 1.0);
 	vec3 halfway = normalize(toEye + toSun);
-	vec3 fresnel = vec3(0.02) + 0.98 * pow(clamp(1.0 - max(dot(halfway, toEye), 0.0), 0.0, 1.0), 5.0);
+	float slant = max(dot(halfway, toEye), 0.0);
+	vec3 fresnel = through > 0.0 ? LeavesFresnel(slant, vec3(0.02), roughness) : FresnelSchlick(slant, vec3(0.02));
 	vec3 diffuse = albedo * (1.0 - fresnel);
 	float passed = SurfaceTransmission(through > 0.0 ? 2.0 / 3.0 : 1.0, through, normal, toEye, toSun);
-	vec3 direct = diffuse * max(dot(normal, toSun), 0.0) +
-		fresnel * SunGloss(normal, toEye, toSun, halfway, roughness) + albedo * passed;
-	direct *= pass.Direct.rgb * min(PictureSun(world, normal), 1.0 - shaded) * WeatherShadowFactor(world);
+	vec3 direct = (diffuse * max(dot(normal, toSun), 0.0) + albedo * passed) * pass.Direct.rgb +
+		fresnel * (through > 0.0
+			? LeavesMirror(dot(normal, toEye), dot(normal, toSun)) * pass.Direct.rgb
+			: SunHighlight(normal, toEye, toSun, roughness, pass.Direct.rgb));
+	direct *= min(PictureSun(world, normal), 1.0 - shaded) * WeatherShadowFactor(world);
 	float sky = max(normal.y, 0.0) * (through > 0.0 ? CrownSkyOnLeaf(world, open) : CrownSky(world));
 	vec3 lit = albedo * (pass.Ambient.rgb + pass.OutdoorAmbient.rgb * sky) * open + direct +
 		PictureLamps(world, normal, toEye, albedo, vec3(0.02), roughness, 0.0, through > 0.0 ? 1.0 : 0.0);

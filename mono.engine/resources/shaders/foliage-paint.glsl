@@ -7,7 +7,8 @@
 //      flutter starts in turns, and its tissue: below 0.95 bark, 1 leaf, 2 petal
 struct FoliagePaint {
 	vec4 Colour;
-	// One where the vertex takes the plant's tint and lets light through.
+	// One where the vertex takes the plant's tint and lets light through. A petal has next to
+	// nothing of both, but enough to be told from bark: it shines as a leaf does.
 	float Leaf;
 	// Whether `Sway` came with the mesh: metres of lean, metres of shake, turns.
 	bool Swayed;
@@ -21,7 +22,7 @@ FoliagePaint LoadFoliagePaint(uint vertex) {
 	if ((channels & 1u) != 0u) paint.Colour = ReadEditableAttribute(base, 0u);
 	if ((channels & 2u) != 0u) {
 		vec4 tissue = ReadEditableAttribute(base, 1u);
-		paint.Leaf = tissue.w > 0.95 && tissue.w < 1.5 ? 1.0 : 0.0;
+		paint.Leaf = tissue.w <= 0.95 ? 0.0 : tissue.w < 1.5 ? 1.0 : 1.0 / 255.0;
 		paint.Swayed = true;
 		paint.Sway = tissue.xyz;
 	}

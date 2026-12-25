@@ -159,12 +159,12 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	vec3 halfway = normalize(viewDirection + toLight);
 	float lambert = max(dot(normal, toLight), 0.0);
 	vec3 baseReflectance = BaseReflectance(albedo.rgb, packed, material);
-	vec3 fresnel = FresnelWhiteEdge(max(dot(halfway, viewDirection), 0.0), baseReflectance);
-	float distribution = DistributionGGX(normal, halfway, roughness);
-	float geometry = GeometrySchlickGGX(max(dot(normal, viewDirection), 0.0), roughness) *
-					 GeometrySchlickGGX(lambert, roughness);
-	vec3 specular =
-		distribution * geometry * fresnel / max(4.0 * max(dot(normal, viewDirection), 0.0) * lambert, 1e-4);
+	bool leaf = SurfaceThinLeaf(packed.a, material.g) > 0.0;
+	float slant = max(dot(halfway, viewDirection), 0.0);
+	vec3 fresnel = leaf ? LeavesFresnel(slant, baseReflectance, roughness) : FresnelSchlick(slant, baseReflectance);
+	vec3 specular = fresnel * (leaf
+		? LeavesMirror(dot(normal, viewDirection), dot(normal, toLight)) * pass.Direct.rgb
+		: SunHighlight(normal, viewDirection, toLight, roughness, pass.Direct.rgb));
 	vec3 diffuse = albedo.rgb * (1.0 - fresnel) * (1.0 - metalness);
 	vec3 outdoor = pass.OutdoorAmbient.rgb;
 #ifndef RAY_LIGHTING
@@ -172,7 +172,7 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 #endif
 	vec3 ambient = AmbientRadiance(albedo.rgb, metalness, normal, pass.Ambient.rgb,
 		outdoor, occlusion);
-	vec3 unshadowedDirect = (diffuse * lambert + specular) * pass.Direct.rgb;
+	vec3 unshadowedDirect = diffuse * lambert * pass.Direct.rgb + specular;
 	// Light through a leaf comes from its far side.
 	float through = SurfaceTransmission(packed.a, material.g, normal, viewDirection, toLight);
 	unshadowedDirect += albedo.rgb * through * pass.Direct.rgb;
