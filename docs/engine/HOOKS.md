@@ -10,7 +10,7 @@ A hook is a named, fixed point in an engine pipeline where a benchmark, test, da
 | render | 17 | yes | `HookSwitch::Ask` on the renderer |
 | physics | 12 | yes | `Store::AskHooks` on the world |
 | replication | 11 | yes | `Store::AskHooks` on the world |
-| test | 20 | no | `TestHook::Arm` in a test or benchmark |
+| test | 22 | no | `TestHook::Arm` in a test or benchmark |
 
 ## Rules
 
@@ -197,6 +197,8 @@ Fault injection and output overrides. `MONO_TEST_HOOKS` is off in every shipped 
 | `test.gbuffer-pipeline-failure` | Before `Initialise` creates the eight-target G-buffer pipeline |
 | `test.deferred-pipeline-failure` | Before a pipeline variant is created on first use |
 | `test.particle-field-allocation-failure` | Before the next device particle field buffer is created |
+| `test.mesh-buffer-failure` | Before the mesh table makes a larger buffer |
+| `test.mesh-submission-failure` | Before the mesh table submits the piece of an upload the hook's value counts to |
 | `test.wormhole-exit-output` | The lens pass writes each pixel's encoded exit instead of colour |
 | `test.wormhole-step-output` | The lens pass writes each pixel's march step count instead of colour |
 | `test.wormhole-synchronous-bake` | A missing lens table is baked on the recording thread |

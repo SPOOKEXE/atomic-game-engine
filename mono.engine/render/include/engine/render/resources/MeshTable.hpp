@@ -29,7 +29,6 @@
 
 struct SDL_GPUBuffer;
 struct SDL_GPUCommandBuffer;
-struct SDL_GPUCopyPass;
 struct SDL_GPUDevice;
 struct SDL_GPUTransferBuffer;
 
@@ -270,6 +269,14 @@ namespace engine::render {
 		// past nothing, but it is provably nobody's.
 		static constexpr size_t DEFERRED_FRAMES = 3;
 
+		// The most bytes one submission of the table sends to the device.
+		//
+		// **From the bus.** What comes after a submission on the queue waits until
+		// it is done. An upload was measured at 25 GB/s on an RTX 4090, so this is
+		// 0.7 ms there, and under 3 ms on a bus a quarter as fast. The meshes of
+		// one demo's track are 143 MB, which in one go would be 6 ms.
+		static constexpr size_t SUBMISSION_BYTES = 16u * 1024u * 1024u;
+
 		// What `Claim` answers when no free run will do.
 		static constexpr size_t NOWHERE = static_cast<size_t>(-1);
 
@@ -339,13 +346,35 @@ namespace engine::render {
 		//         geometry rather than with none.
 		bool Flush();
 
-		// Records this frame's pending mesh-residency delta into the command buffer
-		// owned by the render graph. A quiet node still advances the deferred-run
-		// clock, because retirement is measured in rendered frames.
+		// Sends this frame's pending mesh-residency delta ahead of the draws in the
+		// command buffer owned by the render graph. A quiet node still advances the
+		// deferred-run clock, because retirement is measured in rendered frames.
+		//
+		// A delta of up to `SUBMISSION_BYTES` is recorded into `command`, and
+		// `Settle` is owed once that one was handed in. A larger one, or one that
+		// needs a larger buffer, is submitted here in pieces of its own.
 		//
 		// @param command The frame command buffer that consumes the resident rows.
+		//        It must be submitted after this call and before the next one.
 		// @return `false` when a device allocation or transfer operation failed.
+		//         What was on the device before is still there and still right, and
+		//         all of the delta is sent again by the next call.
 		bool Record(SDL_GPUCommandBuffer *command);
+
+		// Says what became of the command buffer last given to `Record`. One that
+		// was never submitted sent nothing, so its delta is owed again.
+		void Settle(bool submitted);
+
+		// Submissions the table made of its own, and the most bytes it ever put
+		// into one command buffer, its own or a frame's.
+		//@{
+		size_t SubmissionCount() const {
+			return Submissions;
+		}
+		size_t LargestSubmissionBytes() const {
+			return LargestSubmission;
+		}
+		//@}
 
 		// How many device uploads have happened.
 		//
@@ -510,8 +539,21 @@ namespace engine::render {
 		std::vector<uint32_t> BuildAttributeWords() const;
 
 	  private:
-		bool Upload(SDL_GPUCommandBuffer *command);
-		bool UploadAttributes(SDL_GPUCopyPass *copy);
+		// Host bytes on their way to a place in a device buffer.
+		struct Parcel {
+			const std::byte *From = nullptr;
+			SDL_GPUBuffer *To = nullptr;
+			size_t Offset = 0;
+			size_t Bytes = 0;
+			const char *Label = nullptr;
+		};
+
+		// Sends every dirty run, into `frame` when it is small and moves no buffer.
+		// Without a frame, always in submissions of its own.
+		bool Upload(SDL_GPUCommandBuffer *frame);
+		// Lays the parcels end to end in the staging buffer. `bytes` is their sum,
+		// at most `SUBMISSION_BYTES`.
+		bool Stage(std::span<const Parcel> parcels, size_t bytes);
 		// The row count, the first value word and the rows, without the
 		// padding up to `AttributeRowCapacity` or the values.
 		std::vector<uint32_t> BuildAttributeHeader() const;
@@ -524,8 +566,7 @@ namespace engine::render {
 		SDL_GPUBuffer *AttributeBuffer = nullptr;
 		size_t AttributeCapacity = 0;
 		// Rows the device table has room for before the values. **Grown
-		// geometrically, because growing moves every value** and resends the
-		// whole table; between growths an arrival sends its rows and records.
+		// geometrically, because growing moves every value** into a new buffer.
 		size_t AttributeRowCapacity = 0;
 		size_t AttributeUploadBytes = 0;
 		// A mesh with channels arrived or left, so the rows are resent. True
@@ -539,7 +580,7 @@ namespace engine::render {
 		// The upload staging buffer, kept between uploads and mapped with
 		// cycling: creating one per upload cost up to 2.5 ms a frame in
 		// ClothBench, where every deformed mesh is resent each frame. Grown
-		// geometrically to the largest upload seen.
+		// geometrically up to `SUBMISSION_BYTES`, which no piece exceeds.
 		SDL_GPUTransferBuffer *Staging = nullptr;
 		size_t StagingCapacity = 0;
 
@@ -552,6 +593,10 @@ namespace engine::render {
 
 		// Device uploads performed. See `UploadCount`.
 		size_t Uploads = 0;
+
+		// See `SubmissionCount` and `LargestSubmissionBytes`.
+		size_t Submissions = 0;
+		size_t LargestSubmission = 0;
 
 		// Flushes performed, which is frames the table was asked to settle.
 		//
@@ -602,6 +647,17 @@ namespace engine::render {
 		std::vector<Span> DirtyPackedBytes;
 		std::vector<Span> DirtyAttributes;
 		//@}
+
+		// What the last frame command was given, until `Settle` says it ran.
+		struct CarriedRuns {
+			std::vector<Span> Vertices;
+			std::vector<Span> Indices;
+			std::vector<Span> PackedBytes;
+			std::vector<Span> Attributes;
+			bool AttributeRows = false;
+			bool Any = false;
+		};
+		CarriedRuns Carried;
 
 		// Takes `count` contiguous slots from a free list, or `NOWHERE`.
 		//

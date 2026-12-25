@@ -39,6 +39,12 @@ namespace engine::render::test_support {
 	// already resident has to survive.
 	ENGINE_TEST_HOOK(ParticleFieldAllocationFailure, "test.particle-field-allocation-failure");
 
+	// Refuses the next larger buffer of the mesh table.
+	ENGINE_TEST_HOOK(MeshBufferFailure, "test.mesh-buffer-failure");
+
+	// Cancels piece `Value` of the mesh table's next upload instead of submitting it.
+	ENGINE_TEST_HOOK(MeshSubmissionFailure, "test.mesh-submission-failure");
+
 	// The wormhole pass writes each pixel's encoded exit (side and direction)
 	// instead of colour, for the shader-against-library parity check.
 	ENGINE_TEST_HOOK(WormholeExitOutput, "test.wormhole-exit-output");

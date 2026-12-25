@@ -437,6 +437,16 @@ boundary = "Before the next device particle field buffer is created"
 
 [[hook]]
 family = "test"
+name = "test.mesh-buffer-failure"
+boundary = "Before the mesh table makes a larger buffer"
+
+[[hook]]
+family = "test"
+name = "test.mesh-submission-failure"
+boundary = "Before the mesh table submits the piece of an upload the hook's value counts to"
+
+[[hook]]
+family = "test"
 name = "test.wormhole-exit-output"
 boundary = "The lens pass writes each pixel's encoded exit instead of colour"
 

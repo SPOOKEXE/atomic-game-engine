@@ -3208,6 +3208,7 @@ namespace engine::render {
 		}
 
 		void CompleteResidentUploads(bool submitted) {
+			Meshes.Settle(submitted);
 			if (!submitted) {
 				for (const PendingInstanceUpload &pending : PendingInstanceUploads) {
 					InstanceWorldFor(pending.Id, pending.Name).Instances.MarkAllDirty();
