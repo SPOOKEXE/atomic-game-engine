@@ -228,10 +228,11 @@ namespace engine::scene {
 		for (const ecs::Entity entity : changed)
 			if (Boxes.contains(entity.Id) || store.Has<EditableMesh>(entity)) meshes.push_back(entity.Id);
 		if (known && names.empty() && meshes.empty()) return;
-		std::ranges::sort(names, {}, &core::Name::Id);
+		const auto idOf = [](core::Name name) { return name.Id(); };
+		std::ranges::sort(names, {}, idOf);
 		std::ranges::sort(meshes);
 		const auto uses = [&](core::Name name) {
-			return std::ranges::binary_search(names, name.Id(), {}, &core::Name::Id);
+			return std::ranges::binary_search(names, name.Id(), {}, idOf);
 		};
 		for (const Row &row : Rows) {
 			if (row.Owner == ecs::NULL_ENTITY) continue;

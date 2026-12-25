@@ -21,6 +21,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <map>
 
 namespace engine::scene {
 
@@ -578,15 +579,17 @@ namespace engine::scene {
 		out.Rows.clear();
 		out.Bricks.clear();
 		const double now = store.Time().Elapsed;
-		std::vector<std::pair<uint64_t, MeshDeformRow>> rows;
+		// By part id, which is the order they are given out in.
+		std::map<uint64_t, MeshDeformRow> rows;
+		const auto rowFor = [&](uint64_t part) -> MeshDeformRow & {
+			MeshDeformRow &row = rows[part];
+			row.Part = part;
+			return row;
+		};
 		const auto rowOf = [&](ecs::Entity deformer) -> MeshDeformRow * {
 			const ecs::Entity part = store.ParentOf(deformer);
 			if (!store.Alive(part) || store.Get<Visual>(part) == nullptr) return nullptr;
-			for (auto &[id, row] : rows)
-				if (id == part.Id) return &row;
-			rows.emplace_back(part.Id, MeshDeformRow{});
-			rows.back().second.Part = part.Id;
-			return &rows.back().second;
+			return &rowFor(part.Id);
 		};
 		store.Query<const TensionDeformer>().Each([&](ecs::Entity entity, const TensionDeformer &tension) {
 			if (!tension.Enabled) return;
@@ -627,27 +630,14 @@ namespace engine::scene {
 		});
 		for (auto &[id, cloth] : DeviceClothOf(store)) {
 			if (!store.Alive(ecs::Entity(id)) || store.Get<Visual>(ecs::Entity(id)) == nullptr) continue;
-			auto found =
-				std::find_if(rows.begin(), rows.end(), [&](const auto &row) { return row.first == id; });
-			if (found == rows.end()) {
-				rows.emplace_back(id, MeshDeformRow{});
-				found = rows.end() - 1;
-				found->second.Part = id;
-			}
-			found->second.Cloth = cloth;
+			rowFor(id).Cloth = cloth;
 		}
 		const auto morph = [&](ecs::Entity part) {
 			if (!store.Alive(part) || store.Get<Visual>(part) == nullptr ||
 				MorphShapesOf(store, part).empty())
 				return;
-			auto found = std::ranges::find(rows, part.Id, &std::pair<uint64_t, MeshDeformRow>::first);
-			if (found == rows.end()) {
-				rows.emplace_back(part.Id, MeshDeformRow{});
-				found = rows.end() - 1;
-				found->second.Part = part.Id;
-			}
 			const std::span<const MorphWeight> shown = ShownMorphWeights(store, part);
-			found->second.Morphs.assign(shown.begin(), shown.end());
+			rowFor(part.Id).Morphs.assign(shown.begin(), shown.end());
 		};
 		store.Query<const MorphWeights>().Each([&](ecs::Entity part, const MorphWeights &row) {
 			if (!row.Targets.empty()) morph(part);
@@ -655,7 +645,6 @@ namespace engine::scene {
 		if (const MorphPoses *poses = store.Resource<MorphPoses>())
 			for (const auto &[part, weights] : poses->Parts)
 				morph(part);
-		std::sort(rows.begin(), rows.end(), [](const auto &l, const auto &r) { return l.first < r.first; });
 		for (auto &[id, row] : rows) {
 			std::sort(row.Steps.begin(), row.Steps.end(), [](const DeformStep &l, const DeformStep &r) {
 				return l.Order != r.Order ? l.Order < r.Order : l.Source < r.Source;

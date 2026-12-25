@@ -78,7 +78,7 @@ namespace engine::core::math::raster {
 			if (!(kind >= 0.0 && kind <= double(UINT32_MAX)) || std::floor(kind) != kind) return std::nullopt;
 			if (channels ? kind > 3.0 : !Holds(kinds.size(), 0, uint64_t(kind), 24)) return std::nullopt;
 		}
-		double lookups = 0, low[3], high[3];
+		double lookups = 0, low[3]{}, high[3]{};
 		for (uint64_t c = 0; c < uint64_t(mesh.TriangleCount) * 3; ++c) {
 			const uint32_t corner = U32(meshBytes, mesh.Triangles + c * 4);
 			if (!Holds(meshBytes.size(), mesh.CornerVertex, corner, 4)) return std::nullopt;
