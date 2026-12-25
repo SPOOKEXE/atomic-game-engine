@@ -42,7 +42,7 @@ ang = np.arctan2(rel @ FR, rel @ AC)
 rad = np.hypot(rel @ FR, rel @ AC)
 # Half of the scale is the canvas, the rest is for the piping.
 tone = 0.50 * (1 + 0.10 * (noise(p * 260) - 0.5) + 0.12 * (noise(p * 60) - 0.5) + 0.14 * (noise(p * 18 + 9) - 0.5))
-tone *= (0.55 + 0.45 * R(0.25, 0.95, fine)) * (0.72 + 0.28 * R(0.35, 0.9, ao))
+tone *= (0.55 + 0.45 * R(0.25, 0.95, fine)) * (0.60 + 0.40 * R(0.35, 0.9, ao))
 tone *= 1 + 0.10 * R(0.9, 1, fine) * R(0.45, 0.8, noise(p * 48 + 3))  # rubbed pale on the crests
 
 
@@ -84,8 +84,16 @@ cord = beside(np.array(points), [up, up, up * 0.6 + over * 0.4, over, over, over
 wrist = np.where(abs(down) < 0.02, abs(down - (0.004 + 0.004 * np.sin(ang * 2))), 9)
 seam(cord, 0.0022, 0.35)
 seam(wrist, 0.0018, 0.40)
-cord = np.exp(-((cord / 0.00085) ** 4))
-tone = tone * (1 - cord) + cord * (0.92 - 0.12 * noise(p * 160))
+cord = np.exp(-((cord / 0.00120) ** 4))
+tone = tone * (1 - cord) + cord * (0.98 - 0.12 * noise(p * 160))
+# Two slanted bars and a line under them, printed on the outer side of the cuff and half rubbed off.
+s, t = (ang - 1.25) * rad, down - 0.062
+bars = np.maximum(R(0.0034, 0.0029, abs(s + 0.45 * t + 0.0052)), R(0.0034, 0.0029, abs(s + 0.45 * t - 0.0052))) * R(
+    0.0112, 0.0106, abs(t)
+)
+bars = np.maximum(bars, R(0.0014, 0.0010, abs(t - 0.0165)) * R(0.0125, 0.0120, abs(s)))
+bars *= cuff * R(0.22, 0.46, noise(p * 130) * 0.6 + noise(p * 420) * 0.4)
+tone = tone * (1 - bars) + bars * 0.95
 a = np.degrees(np.arctan2(-p[:, 2], p[:, 0])) % 360
 grip = np.hypot(p[:, 0], p[:, 2])
 tips = R(50, 135, a) * (a < 230) * (grip < 0.05) * (down < -0.01)
@@ -106,9 +114,11 @@ dirt = (
 )
 # Nobody has washed what is inside the hem, and no light gets there.
 inside = cuff & ((q @ FR) * np.sin(ang) + (q @ AC) * np.cos(ang) < -0.2) | (cuff & (q @ ARM > 0.5) & (down < END - 0.006))
+# Where the fingers close round the rim no light gets between.
+tone *= 1 - 0.65 * R(0.029, 0.0175, grip) * (down < -0.005)
 tone = np.where(inside, tone * 0.7, tone)
 dirt = np.where(inside, 0.7, dirt)
-dirt = np.clip(dirt * (0.8 + 0.4 * noise(p * 300)) * (1 - 0.6 * cord), 0, 1)
+dirt = np.clip(dirt * (0.8 + 0.4 * noise(p * 300)) * (1 - 0.6 * np.maximum(cord, bars)), 0, 1)
 tone = np.clip(tone, 0, 1)
 paint(out + "/glove-cloth.png", spread(on, np.stack([tone, dirt, ao], 1)))
 

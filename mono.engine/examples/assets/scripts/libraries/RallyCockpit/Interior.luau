@@ -102,12 +102,14 @@ end
 -- The dash's section in the middle of the car, from the glass over its crest and down to its lower lip.
 local SECTION = {
 	{ 0.915, -0.850 },
-	{ 0.918, -0.760 },
-	{ 0.915, -0.640 },
-	{ 0.906, -0.545 },
-	{ 0.886, -0.482 },
-	{ 0.852, -0.446 },
-	{ 0.800, -0.432 },
+	{ 0.917, -0.780 },
+	{ 0.916, -0.710 },
+	{ 0.911, -0.630 },
+	{ 0.900, -0.560 },
+	{ 0.882, -0.503 },
+	{ 0.855, -0.462 },
+	{ 0.820, -0.438 },
+	{ 0.785, -0.432 },
 	{ 0.745, -0.440 },
 	{ 0.700, -0.462 },
 	{ 0.668, -0.500 },
@@ -139,17 +141,17 @@ local function Dash(builder: Builder.Builder)
 	builder:Grid(#smooth - 1, 72, Shape, {
 		Flip = true,
 		Open = function(_u, v)
-			return 1 - 0.45 * math.clamp((v - 0.62) / 0.3, 0, 1)
+			return 1 - 0.45 * math.clamp((v - 0.70) / 0.25, 0, 1)
 		end,
 		Wear = function(u, v)
 			-- The crest is rubbed, most of all before the seats.
-			return math.exp(-((v - 0.42) / 0.07) ^ 2) * (0.4 + 0.6 * math.noise(u * 9, 3.3, 1.7))
+			return math.exp(-((v - 0.36) / 0.09) ^ 2) * (0.4 + 0.6 * math.noise(u * 9, 3.3, 1.7))
 		end,
 	})
 	-- Trim that ends the dash at each door: a pale worn edge, then the black gap to the pillar.
 	for _, side in { -1, 1 } do
 		local edge: Builder.Path = {}
-		for index = 1, 38 do
+		for index = 1, 47 do
 			local at = Shape(if side > 0 then 0.955 else 0.045, (index - 1) / (#smooth - 1))
 			table.insert(edge, at + V(0, 0.0025, 0))
 		end

@@ -23,7 +23,7 @@ from embreex.rtcore_scene import EmbreeScene
 # The openings as in Shaders.luau.
 FOOT, HEAD = np.array([0.690, 0.935, -0.860]), np.array([0.600, 1.315, -0.010])
 PILLAR = (-0.631, 0.129)
-CREST = np.array([0.905, -0.470])
+CREST = np.array([0.911, -0.630])
 WIPER = 33  # the material that is outside
 STEPS, NEAR = 18, 96
 MOST = (1.9, 1.9, 1.9, 1.0)

@@ -126,9 +126,10 @@ end
 
 -- Whether a part shows in a view. Each part drawn is one more box in the way of the traced light. From behind the car
 -- his hands are less than a pixel or two behind dark glass; from the bonnet all of it is behind the lens but the wiper,
--- which would sweep past a hand's breadth under it.
+-- which would sweep past a hand's breadth under it. In the seat view the glass draws its own wiper, with exact edges at the
+-- picture's full size, which a drawn mesh that swings before a moving world does not get.
 local function Shows(view: string, slot: number): boolean
-	return view == "Cockpit" or view == "Chase" and not IsHand(slot)
+	return view == "Cockpit" and slot ~= Slots.Wiper or view == "Chase" and not IsHand(slot)
 end
 
 local function Settle(part: BasePart, name: string)
@@ -228,7 +229,7 @@ function Cockpit.new(parent: Instance): Cockpit
 		Driver = Driver.new(),
 		Frames = {},
 		Next = 0,
-		View = "Cockpit",
+		View = "", -- none yet: the first step settles what shows
 		Travel = 0,
 		Told = 0,
 			Brake = 0,
