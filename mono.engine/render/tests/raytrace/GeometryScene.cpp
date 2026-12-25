@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <glm/vector_relational.hpp>
 
 #include <algorithm>
 #include <array>
@@ -604,9 +605,60 @@ TEST_CASE("a streaming world keeps a tree that rays get through fast", "[render]
 	// a ray can follow.
 	float worst = 0.0f, last = 0.0f;
 	uint32_t deepest = 0;
+	// The rows rays on the device read, copied as their changes say, hold each thing once,
+	// in boxes round its own, and put off no more nodes than the shader has room for.
+	std::vector<WideNode> sent;
+	const auto follow = [&] {
+		const std::vector<WideNode> &rows = scene.InstanceRows();
+		sent.resize(rows.size());
+		for (const GeometryRange &range : scene.TakeChanges().InstanceRows)
+			std::copy_n(rows.begin() + range.First, range.Count, sent.begin() + range.First);
+	};
+	const auto walk = [&](const std::vector<BvhNode> &leaves) {
+		struct Step {
+			uint32_t Row, PutOff;
+			BvhBox Above;
+		};
+		std::vector<Step> steps{{0, 0, {glm::vec3(-3e38f), glm::vec3(3e38f)}}};
+		std::vector<uint32_t> met(scene.Instances().size(), 0);
+		std::vector<BvhBox> boxes(met.size());
+		for (const BvhNode &leaf : leaves)
+			boxes[leaf.First] = {leaf.Minimum, leaf.Maximum};
+		uint32_t outside = 0, twice = 0, found = 0, putOff = 0;
+		while (!steps.empty()) {
+			const Step step = steps.back();
+			steps.pop_back();
+			const WideNode &node = sent[step.Row];
+			const uint32_t children = uint32_t(std::ranges::count_if(node.Words, [](uint32_t word) {
+				return word != NO_WIDE_CHILD;
+			}));
+			for (uint32_t child = 0; child < children; ++child) {
+				const uint32_t word = node.Words[child];
+				const uint32_t waits = step.PutOff + children - 1;
+				putOff = std::max(putOff, waits);
+				if (word >> WIDE_COUNT_SHIFT == 0) {
+					steps.push_back({word, waits, node.Box(child)});
+					continue;
+				}
+				const uint32_t slot = word & ((1u << WIDE_COUNT_SHIFT) - 1);
+				++found;
+				twice += met[slot]++ > 0 ? 1 : 0;
+				for (const BvhBox &around : {node.Box(child), step.Above})
+					outside += glm::all(glm::lessThanEqual(around.Minimum, boxes[slot].Minimum)) &&
+									   glm::all(glm::lessThanEqual(boxes[slot].Maximum, around.Maximum))
+								   ? 0
+								   : 1;
+			}
+		}
+		CHECK(outside == 0);
+		CHECK(twice == 0);
+		CHECK(found == leaves.size());
+		CHECK(putOff + BVH_MAX_DEPTH <= 112);
+	};
 	const auto measure = [&] {
 		const std::span<const BvhNode> nodes = scene.InstanceNodes();
 		std::vector<BvhBox> boxes;
+		std::vector<BvhNode> leaves;
 		std::vector<std::pair<uint32_t, uint32_t>> stack{{0, 0}};
 		while (!stack.empty()) {
 			const auto [index, depth] = stack.back();
@@ -618,8 +670,11 @@ TEST_CASE("a streaming world keeps a tree that rays get through fast", "[render]
 				stack.push_back({node.First + 1, depth + 1});
 			} else if (node.Minimum.x < 1e29f) {
 				boxes.push_back({node.Minimum, node.Maximum});
+				leaves.push_back(node);
 			}
 		}
+		follow();
+		walk(leaves);
 		BvhBuilder builder;
 		const size_t count = boxes.size();
 		builder.Begin(std::move(boxes), 1);

@@ -259,9 +259,10 @@ namespace engine::render {
 
 	// Rows written since the last `TakeChanges`, sorted and merged.
 	struct GeometryChanges {
-		std::vector<GeometryRange> InstanceNodes, Instances, MeshNodes, Triangles;
+		std::vector<GeometryRange> InstanceNodes, InstanceRows, Instances, MeshNodes, Triangles;
 		bool Empty() const {
-			return InstanceNodes.empty() && Instances.empty() && MeshNodes.empty() && Triangles.empty();
+			return InstanceNodes.empty() && InstanceRows.empty() && Instances.empty() && MeshNodes.empty() &&
+				   Triangles.empty();
 		}
 	};
 
@@ -342,6 +343,11 @@ namespace engine::render {
 		//@{
 		const std::vector<BvhNode> &InstanceNodes() const {
 			return TopNodes;
+		}
+		// The same tree for rays, from the first row. A child's word names an instance, or
+		// another row.
+		const std::vector<WideNode> &InstanceRows() const {
+			return TopRows;
 		}
 		const std::vector<TracedInstance> &Instances() const {
 			return Rows;
@@ -513,6 +519,10 @@ namespace engine::render {
 		void Unhang(uint32_t index);
 		// Writes a node with what is under it to a row.
 		void Settle(uint32_t index, const BvhNode &node, uint8_t height);
+		// Says that nodes were written.
+		void Touch(uint32_t first, uint32_t count);
+		// Makes the rows anew that hold what was touched.
+		void WidenInstances();
 		// Refits boxes and heights from a node up, and turns what gets better by it.
 		void Lift(uint32_t index);
 		// Swaps a child of a node with one of the other child's, where that makes the other
@@ -556,7 +566,11 @@ namespace engine::render {
 		float InstanceCost = 0.0f;
 
 		std::vector<BvhNode> TopNodes, BottomNodes;
-		std::vector<WideNode> WideRows;
+		// A row for the root and one for each pair of `TopNodes`.
+		std::vector<WideNode> TopRows, WideRows;
+		// Nodes written since `TopRows` was right, unless that is too many to list.
+		std::vector<uint32_t> Touched;
+		bool AllTouched = false;
 		std::vector<TracedInstance> Rows;
 		std::vector<TracedTriangle> TriangleRows;
 		std::vector<TracedCorner> CornerRows;

@@ -13,6 +13,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <utility>
 
@@ -76,6 +77,37 @@ namespace engine::render {
 
 		// A row no ray meets: a leaf of slot zero's, which says nothing is there.
 		constexpr BvhNode NOTHING{glm::vec3(NOWHERE), 0, glm::vec3(NOWHERE), 1};
+
+		// A row of the instance tree for rays: up to four nodes in place of a pair, each of the
+		// pair that has children giving way to them. The pair of row `row` is the nodes before
+		// and at twice its number. Row zero is the root's, or holds the root when that is a leaf.
+		WideNode Widen(const std::vector<BvhNode> &nodes, uint32_t row) {
+			WideNode wide;
+			WideSources sources{NO_WIDE_CHILD, NO_WIDE_CHILD, NO_WIDE_CHILD, NO_WIDE_CHILD};
+			uint32_t count = 0;
+			const auto put = [&](uint32_t index) {
+				const BvhNode &node = nodes[index];
+				if (IsNowhere(node)) return;
+				sources[count] = index;
+				wide.Words[count++] =
+					node.Count > 0 ? node.First | node.Count << WIDE_COUNT_SHIFT : WideRoom(node.First);
+			};
+			if (row == 0 && nodes[0].Count > 0) {
+				put(0);
+			} else {
+				const uint32_t pair = row == 0 ? nodes[0].First : row * 2 - 1;
+				for (uint32_t side = pair; side < pair + 2; ++side) {
+					if (nodes[side].Count > 0) {
+						put(side);
+						continue;
+					}
+					put(nodes[side].First);
+					put(nodes[side].First + 1);
+				}
+			}
+			FitWide(wide, nodes, sources);
+			return wide;
+		}
 
 		float AreaOf(const BvhNode &node) {
 			return IsNowhere(node) ? 0.0f : BvhBox{node.Minimum, node.Maximum}.Area();
@@ -982,7 +1014,7 @@ namespace engine::render {
 		if (shown.Minimum == leaf.Minimum && shown.Maximum == leaf.Maximum) return;
 		leaf.Minimum = shown.Minimum;
 		leaf.Maximum = shown.Maximum;
-		Note(Changes.InstanceNodes, part.Leaf, 1);
+		Touch(part.Leaf, 1);
 		RefitAbove(part.Leaf);
 		++Moves;
 		if (!IsNowhere(leaf) && Misfit(part.Leaf) != NO_GEOMETRY) QueueLink(slot);
@@ -1031,6 +1063,58 @@ namespace engine::render {
 		if (waits) QueueLink(slot);
 	}
 
+	void GeometryScene::Touch(uint32_t first, uint32_t count) {
+		Note(Changes.InstanceNodes, first, count);
+		// Past an eighth it takes less time to make every row again than to find which. A tree
+		// that is new altogether has no place for what was listed of the one before.
+		AllTouched =
+			AllTouched || count == TopNodes.size() || (Touched.size() + count) * 8 > TopNodes.size() + 512;
+		if (AllTouched) return Touched.clear();
+		for (uint32_t index = first; index < first + count; ++index)
+			Touched.push_back(index);
+	}
+
+	void GeometryScene::WidenInstances() {
+		if (Touched.empty() && !AllTouched) return;
+		ENGINE_PROFILE_CAT("ray scene wide tree", core::ProfileCategory::Render);
+		const uint32_t count = WideRoom(uint32_t(TopNodes.size()));
+		TopRows.resize(count);
+		if (AllTouched) {
+			// Rows a thread takes at a time.
+			constexpr size_t SHARE = 1024;
+			parallel::Jobs::For(
+				count,
+				SHARE,
+				[&](size_t begin, size_t end) {
+					for (size_t row = begin; row < end; ++row)
+						TopRows[row] = Widen(TopNodes, uint32_t(row));
+				},
+				SHARE * 2
+			);
+			Note(Changes.InstanceRows, 0, count);
+		} else {
+			// A node is in the row of its pair and in that of the pair above, and near the root in
+			// the first.
+			const size_t own = Touched.size();
+			for (size_t index = 0; index < own; ++index) {
+				const uint32_t above = Parents[Touched[index]];
+				Touched[index] = WideRoom(Touched[index]);
+				if (above != NO_GEOMETRY) Touched.push_back(WideRoom(above));
+			}
+			Touched.push_back(0);
+			std::ranges::sort(Touched);
+			Touched.erase(std::ranges::unique(Touched).begin(), Touched.end());
+			for (const uint32_t row : Touched) {
+				const WideNode made = Widen(TopNodes, row);
+				if (std::memcmp(&made, &TopRows[row], sizeof(made)) == 0) continue;
+				TopRows[row] = made;
+				Note(Changes.InstanceRows, row, 1);
+			}
+		}
+		Touched.clear();
+		AllTouched = false;
+	}
+
 	void GeometryScene::Settle(uint32_t index, const BvhNode &node, uint8_t height) {
 		TopNodes[index] = node;
 		Heights[index] = height;
@@ -1039,7 +1123,7 @@ namespace engine::render {
 			Parents[node.First] = Parents[node.First + 1] = index;
 		else
 			Parts[node.First].Leaf = index;
-		Note(Changes.InstanceNodes, index, 1);
+		Touch(index, 1);
 	}
 
 	void GeometryScene::Lift(uint32_t index) {
@@ -1054,7 +1138,7 @@ namespace engine::render {
 			Snug[node] = AreaOf(box);
 			if (same) continue;
 			TopNodes[node] = box;
-			Note(Changes.InstanceNodes, node, 1);
+			Touch(node, 1);
 		}
 	}
 
@@ -1135,14 +1219,14 @@ namespace engine::render {
 		if (above == NO_GEOMETRY) {
 			TopNodes[index] = NOTHING;
 			Heights[index] = 0;
-			Note(Changes.InstanceNodes, index, 1);
+			Touch(index, 1);
 			return;
 		}
 		const uint32_t pair = TopNodes[above].First, other = pair + (index == pair ? 1 : 0);
 		Settle(above, BvhNode(TopNodes[other]), Heights[other]);
 		TopNodes[pair] = TopNodes[pair + 1] = NOTHING;
 		Heights[pair] = Heights[pair + 1] = 0;
-		Note(Changes.InstanceNodes, pair, 2);
+		Touch(pair, 2);
 		FreePairs.push_back(pair);
 		Lift(above);
 	}
@@ -1173,7 +1257,7 @@ namespace engine::render {
 			Enclose(box, TopNodes[box.First], TopNodes[box.First + 1]);
 			if (box.Minimum == TopNodes[node].Minimum && box.Maximum == TopNodes[node].Maximum) return;
 			TopNodes[node] = box;
-			Note(Changes.InstanceNodes, node, 1);
+			Touch(node, 1);
 		}
 	}
 
@@ -1189,7 +1273,7 @@ namespace engine::render {
 				FreeParts.push_back(0);
 				Note(Changes.Instances, 0, 1);
 			}
-			Note(Changes.InstanceNodes, 0, 1);
+			Touch(0, 1);
 			return;
 		}
 		for (uint32_t index = uint32_t(TopNodes.size()); index-- > 0;) {
@@ -1204,7 +1288,7 @@ namespace engine::render {
 			node.Minimum = shown.Minimum;
 			node.Maximum = shown.Maximum;
 		}
-		Note(Changes.InstanceNodes, 0, uint32_t(TopNodes.size()));
+		Touch(0, uint32_t(TopNodes.size()));
 	}
 
 	void GeometryScene::RebuildInstances(uint64_t work, bool worn, GeometryUpdate &report) {
@@ -1321,6 +1405,7 @@ namespace engine::render {
 		link(LinkQueue, links);
 		link(Arrivals, links);
 		Version += Unleafed < waited ? 1 : 0;
+		WidenInstances();
 
 		report.PendingMeshes = uint32_t(BuildQueue.size() + Makings.size());
 		report.PendingPoses = uint32_t(PoseQueue.size());
@@ -1330,8 +1415,14 @@ namespace engine::render {
 	}
 
 	GeometryChanges GeometryScene::TakeChanges() {
+		// For what `AddBuilt` placed since the last update.
+		WidenInstances();
 		for (auto *ranges :
-			 {&Changes.InstanceNodes, &Changes.Instances, &Changes.MeshNodes, &Changes.Triangles})
+			 {&Changes.InstanceNodes,
+			  &Changes.InstanceRows,
+			  &Changes.Instances,
+			  &Changes.MeshNodes,
+			  &Changes.Triangles})
 			Merge(*ranges, MERGE_GAP);
 		return std::exchange(Changes, {});
 	}

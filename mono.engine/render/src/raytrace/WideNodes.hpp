@@ -9,7 +9,8 @@
 //     while (!builder.Step(nodes, work)) { /* carry on next frame */ }
 //
 // `BvhBuilder`'s tree stays as it is beside it: it is what gets refitted, and what
-// the CPU's rays and device bodies walk.
+// the CPU's rays and device bodies walk. `GeometryScene` keeps the scene's own tree in
+// these nodes too, but makes them itself, as that tree changes a node at a time.
 //
 // @tier L12 · client
 
