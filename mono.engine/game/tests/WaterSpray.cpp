@@ -126,7 +126,8 @@ TEST_CASE("a fall in sight throws drops and mist, and only where they are drawn"
 	CHECK(game::WaterSpraySources(drawn.Store) == 1);
 	CHECK(drawn.Bursts() > 0);
 	const auto &particles = *drawn.Store.Resource<effects::ParticleSystem>();
-	CHECK(particles.Blocks.size() == 3);
+	// Drops and mist. The white water is for waves that strike.
+	CHECK(particles.Blocks.size() == 2);
 	for (const effects::ParticleBirths &burst : particles.Births) {
 		// At the foot of the fall and over the width of the river.
 		CHECK(std::fabs(burst.Start.Position.X - 1.0f) < 2.0f);

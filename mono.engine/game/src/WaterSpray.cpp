@@ -29,10 +29,11 @@ namespace engine::game {
 		constexpr float FALL_BURSTS = 10.0f;
 		// What a fall at its strongest throws in one burst.
 		//@{
-		constexpr float FALL_WHITE = 3.0f;
-		constexpr float FALL_DROPS = 12.0f;
-		constexpr float FALL_MIST = 1.6f;
+		constexpr float FALL_DROPS = 20.0f;
+		constexpr float FALL_MIST = 3.0f;
 		//@}
+		// Places along the foot that share a burst. From one alone it would rise as a ball.
+		constexpr int FALL_PLACES = 4;
 		// What the strongest wave throws at once from each of the places along its rock.
 		//@{
 		constexpr int STRIKE_PLACES = 14;
@@ -253,37 +254,31 @@ namespace engine::game {
 		) {
 			const float force = source.Strength * source.Shown;
 			const Vector3 side{-source.Out.Z, 0.0f, source.Out.X};
-			const auto along = [&] {
-				return source.Place + side * ((Roll(spray) * 2.0f - 1.0f) * source.HalfWidth) +
-					   source.Out * (Roll(spray) * 0.8f);
-			};
 			// What falls further comes down faster and is thrown higher, up to a fifth of its fall.
 			const float thrown = std::sqrt(2.0f * 9.81f * std::min(source.Height, 20.0f) * 0.2f);
-			const Vector3 up{0.0f, thrown * (0.4f + 0.6f * Roll(spray)), 0.0f};
-			Burst(
-				store,
-				spray,
-				cloud.White,
-				Whole(spray, FALL_WHITE * force),
-				along(),
-				up * 0.5f + source.Out * (thrown * 0.3f * Roll(spray))
-			);
-			Burst(
-				store,
-				spray,
-				cloud.Drops,
-				Whole(spray, FALL_DROPS * force),
-				along(),
-				up + source.Out * (thrown * 0.4f * Roll(spray))
-			);
-			Burst(
-				store,
-				spray,
-				cloud.Mist,
-				Whole(spray, FALL_MIST * force),
-				along() + Vector3{0.0f, 0.3f, 0.0f},
-				up * 0.5f + source.Out * (thrown * 0.3f)
-			);
+			for (int place = 0; place < FALL_PLACES; place++) {
+				// The pictures are metres wide, so their middles stay in from the sides of the fall.
+				const float across = (static_cast<float>(place) + Roll(spray)) * 2.0f / FALL_PLACES - 1.0f;
+				const auto burst = [&](Entity emitter, float count, float lift, float forward) {
+					// Clear of the sheet. A picture fades out where water is close behind it, so spray
+					// right at the foot would show in the gaps of the sheet alone and seem to stand
+					// behind it.
+					const Vector3 at = source.Place + side * (across * 0.8f * source.HalfWidth) +
+									   source.Out * (0.4f + 0.6f * Roll(spray));
+					const Vector3 up{0.0f, thrown * lift * (0.4f + 0.6f * Roll(spray)), 0.0f};
+					Burst(
+						store,
+						spray,
+						emitter,
+						Whole(spray, count * force / FALL_PLACES),
+						at,
+						up + source.Out * (thrown * forward * Roll(spray))
+					);
+				};
+				// No white clumps, which a stream that never stops would show as puffs.
+				burst(cloud.Drops, FALL_DROPS, 0.9f, 0.3f);
+				burst(cloud.Mist, FALL_MIST, 0.25f, 0.15f);
+			}
 		}
 
 		void ThrowStrike(
