@@ -232,6 +232,27 @@ namespace {
 			renderer, Name("scene-image"), world.View.Slot, WIDTH, HEIGHT, ImageFormat::Bgra8Unorm
 		);
 	}
+
+	// The name of a material whose surface gives back its surroundings like polished metal.
+	Name AddPolished(render::Renderer &renderer) {
+		const Name polished("view-modes.polished");
+		const auto assembled = render::AssembleShader(
+			polished.Text(),
+			"void Surface(SurfaceInput i, inout SurfaceOutput o) {"
+			" o.Albedo = vec3(.9); o.Roughness = .05; o.Metalness = 1.0; }\n",
+			{}
+		);
+		REQUIRE(assembled.Error.empty());
+		render::ShaderCompiler compiler;
+		const auto forward =
+			compiler.Compile(assembled.Forward, render::ShaderStage::Fragment, polished.Text());
+		const auto gbuffer =
+			compiler.Compile(assembled.GBuffer, render::ShaderStage::Fragment, polished.Text());
+		REQUIRE_FALSE(forward.Failed);
+		REQUIRE_FALSE(gbuffer.Failed);
+		REQUIRE(renderer.AddMaterialShader(polished, forward.SpirV, {}, gbuffer.SpirV, {}));
+		return polished;
+	}
 }
 
 TEST_CASE("every projection draws what its rays meet, in every frame", "[render][gpu][view-modes][.]") {
@@ -439,25 +460,9 @@ TEST_CASE("a polished floor reflects the screen through every projection", "[ren
 	fixture.Initialise();
 	render::Renderer &renderer = fixture.Render;
 	graph::RegisterRenderNodeKinds();
-	const Name frame("Default Orthographic"), polished("view-modes.polished");
+	const Name frame("Default Orthographic");
 	REQUIRE(renderer.SetPipelineDocument(frame, *graph::BuiltinFrame(frame)));
-	{
-		const auto assembled = render::AssembleShader(
-			polished.Text(),
-			"void Surface(SurfaceInput i, inout SurfaceOutput o) {"
-			" o.Albedo = vec3(.9); o.Roughness = .05; o.Metalness = 1.0; }\n",
-			{}
-		);
-		REQUIRE(assembled.Error.empty());
-		render::ShaderCompiler compiler;
-		const auto forward =
-			compiler.Compile(assembled.Forward, render::ShaderStage::Fragment, polished.Text());
-		const auto gbuffer =
-			compiler.Compile(assembled.GBuffer, render::ShaderStage::Fragment, polished.Text());
-		REQUIRE_FALSE(forward.Failed);
-		REQUIRE_FALSE(gbuffer.Failed);
-		REQUIRE(renderer.AddMaterialShader(polished, forward.SpirV, {}, gbuffer.SpirV, {}));
-	}
+	const Name polished = AddPolished(renderer);
 
 	// The second look is down at 45 degrees, where a parallel ray leaves the floor level
 	// with the screen and its depth never changes.
@@ -514,6 +519,91 @@ TEST_CASE("a polished floor reflects the screen through every projection", "[ren
 			}
 			CHECK(stray * 50 < open);
 		}
+}
+
+TEST_CASE("a polished floor reflects what stands far behind it", "[render][gpu][view-modes][.]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	render::Renderer &renderer = fixture.Render;
+	graph::RegisterRenderNodeKinds();
+	const Name frame("Default Orthographic");
+	REQUIRE(renderer.SetPipelineDocument(frame, *graph::BuiltinFrame(frame)));
+	const Name polished = AddPolished(renderer);
+	// A wall ten times as far as the floor before the eye, a lower one far behind it, and a block
+	// that floats near the eye: a ray that goes behind it must come out over it.
+	const std::array<Box, 4> boxes{{
+		BOXES[0],
+		{{-40, 25, -60}, {38, 25, 1}, {1, 0.04f, 0.04f}},
+		{{90, 35, -200}, {85, 35, 1}, {0.04f, 1, 0.04f}},
+		{{-0.5f, 2.6f, 6}, {0.4f, 0.4f, 0.4f}, {0.04f, 0.04f, 1}},
+	}};
+	const auto cast = [&](const core::Ray &ray) {
+		float nearest = std::numeric_limits<float>::infinity();
+		Seen seen;
+		for (size_t index = 0; index < boxes.size(); ++index)
+			if (const float distance = Meets(ray, boxes[index]); distance < nearest) {
+				nearest = distance;
+				seen = {int(index), ray.Origin + ray.Direction * distance};
+			}
+		return seen;
+	};
+	for (const auto quality :
+		 {scene::ScreenSpaceReflectionsQuality::Full, scene::ScreenSpaceReflectionsQuality::Half}) {
+		World world;
+		world.Rows.clear();
+		for (const Box &box : boxes)
+			world.Put(box);
+		world.Rows[0].Shader = polished;
+		world.View.CameraFrame = core::CFrame::LookAt({0, 2, 13}, {0, 2.5f, 0});
+		const auto draw = [&](scene::ScreenSpaceReflectionsQuality chosen) {
+			world.View.Lighting.ScreenSpaceReflections = chosen;
+			renderer.SetLighting(world.View.Lighting);
+			return Draw(renderer, world, frame);
+		};
+		const CapturedImage without = draw(scene::ScreenSpaceReflectionsQuality::Off);
+		const CapturedImage with = draw(quality);
+		const bool full = quality == scene::ScreenSpaceReflectionsQuality::Full;
+		Save(without, "far-off");
+		Save(with, full ? "far-full" : "far-half");
+		std::array<size_t, 4> met{}, found{};
+		size_t open = 0, stray = 0;
+		for (uint32_t y = 0; y < HEIGHT; ++y)
+			for (uint32_t x = 0; x < WIDTH; ++x) {
+				const core::Vector2 point{
+					(float(x) + 0.5f) / WIDTH * 2.0f - 1.0f, 1.0f - (float(y) + 0.5f) / HEIGHT * 2.0f
+				};
+				const core::Ray ray =
+					scene::CameraRay(world.View.CameraFrame, world.View.Camera, ASPECT, point);
+				const Seen floor = cast(ray);
+				if (floor.Box != 0 || floor.At.Y < -0.01f) continue;
+				const Vector3 up{ray.Direction.X, -ray.Direction.Y, ray.Direction.Z};
+				const Seen seen = cast({floor.At + up * 0.01f, up});
+				const int shown = Hinted(Texel(with, x, y));
+				if (seen.Box == NOTHING) {
+					++open;
+					stray += shown != NOTHING && Hinted(Texel(without, x, y)) == NOTHING;
+					continue;
+				}
+				// The floor can only give back what the picture itself shows.
+				const Vector3 towards = seen.At - ray.Origin;
+				if (cast({ray.Origin, towards.Unit()}).Box != seen.Box) continue;
+				const Vector3 local = world.View.CameraFrame.PointToObjectSpace(seen.At);
+				const float half = std::tan(world.View.Camera.FieldOfViewRadians * 0.5f) * -local.Z;
+				if (std::abs(local.Y) > half * 0.8f || std::abs(local.X) > half * ASPECT * 0.8f) continue;
+				++met[size_t(seen.Box)];
+				found[size_t(seen.Box)] += shown == seen.Box;
+			}
+		INFO(
+			(full ? "full" : "half") << ": red " << found[1] << "/" << met[1] << ", green " << found[2] << "/"
+									 << met[2] << ", stray " << stray << "/" << open
+		);
+		for (const size_t wall : {1u, 2u}) {
+			CHECK(met[wall] > 300);
+			CHECK(found[wall] * 100 > met[wall] * 85);
+		}
+		CHECK(open > 300);
+		CHECK(stray * 50 < open);
+	}
 }
 
 TEST_CASE("fog and lines stand where every projection puts them", "[render][gpu][view-modes][.]") {

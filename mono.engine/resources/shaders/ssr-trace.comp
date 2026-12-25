@@ -96,18 +96,21 @@ void main() {
 	vec3 view = normalize(world - trace.Eye.xyz);
 	vec3 ray = reflect(view, normal);
 
-	// The segment in screen space, interpolating what is linear across it. It ends
-	// at the near plane or far enough to cross the view.
+	// The segment in screen space, interpolating what is linear across it. It ends at the near plane
+	// or just short of the far one, where the sky is stored: the sky is the environment's to give.
 	bool parallel = ParallelRays(trace.InverseViewProjection);
-	float reach = max(depth, 4.0) * 2.0;
+	float reach = trace.Eye.w;
 	float along = dot(trace.CameraDepth.xyz, ray);
 	if (along < 0.0) reach = min(reach, (depth - trace.Options.w * 2.0) / -along);
+	else if (along > 0.0) reach = min(reach, max(trace.Eye.w * 0.998 - depth, 0.0) / along);
 	vec3 end = world + ray * reach;
 	vec2 start = uv;
 	vec2 finish = ScreenUv(end);
 	float startAcross = Across(parallel, depth);
-	float finishAcross = Across(parallel, max(AxialDepth(end), trace.Options.w));
-	// Clip to the screen, so the walk never leaves the pyramid.
+	float finishDepth = max(AxialDepth(end), trace.Options.w);
+	float finishAcross = Across(parallel, finishDepth);
+	// Clip to the screen, so the walk never leaves the pyramid. What is left becomes the whole
+	// segment: a fraction of one that ends far outside the picture is too coarse to find a texel.
 	vec2 span = finish - start;
 	float limit = 1.0;
 	for (int axis = 0; axis < 2; axis++) {
@@ -115,6 +118,11 @@ void main() {
 		else if (span[axis] < -1e-6) limit = min(limit, -start[axis] / span[axis]);
 	}
 	limit = max(limit, 0.0);
+	span *= limit;
+	finishAcross = mix(startAcross, finishAcross, limit);
+	// The way of the ray at the segment's end, over how far off the eye sees it there: how wide the
+	// cone of a rough surface is in the picture.
+	float cone = limit * reach / (parallel ? depth * 2.0 : finishDepth);
 
 	int levels = int(trace.Geometry.z);
 	int level = 0;
@@ -125,7 +133,7 @@ void main() {
 	bool hit = false;
 	float hitT = 0.0;
 	int steps = int(trace.Geometry.w);
-	for (int step = 0; step < steps && t < limit; step++) {
+	for (int step = 0; step < steps && t < 1.0; step++) {
 		// A hair past t, so a t left on a cell's edge finds the next cell.
 		vec2 at = start + span * (t + 0.01 * texel);
 		vec2 size = max(floor(baseSize / exp2(float(level))), vec2(1.0));
@@ -135,7 +143,7 @@ void main() {
 			span.x > 0.0 ? (high.x - start.x) / span.x : span.x < 0.0 ? (low.x - start.x) / span.x : 1e9,
 			span.y > 0.0 ? (high.y - start.y) / span.y : span.y < 0.0 ? (low.y - start.y) / span.y : 1e9
 		);
-		float exit = min(min(exits.x, exits.y), limit) + 0.02 * texel;
+		float exit = min(min(exits.x, exits.y), 1.0) + 0.02 * texel;
 		float entering = Across(parallel, mix(startAcross, finishAcross, t));
 		float leaving = Across(parallel, mix(startAcross, finishAcross, min(exit, 1.0)));
 		float closest = min(entering, leaving), farthest = max(entering, leaving);
@@ -172,7 +180,7 @@ void main() {
 		// Rays turned back toward the eye see what the screen hides.
 		confidence *= 1.0 - smoothstep(0.3, 0.8, dot(ray, -view));
 		// Rough surfaces read a wider footprint.
-		float spread = roughness * roughness * 0.08 * hitT;
+		float spread = roughness * roughness * 0.08 * cone * hitT;
 		vec3 traced = textureLod(litImage, at, 0.0).rgb;
 		if (spread > trace.Target.z) {
 			traced = 0.25 * (traced + textureLod(litImage, at + vec2(spread, 0.0), 0.0).rgb +
