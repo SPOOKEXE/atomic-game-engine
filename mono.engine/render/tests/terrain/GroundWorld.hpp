@@ -10,6 +10,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/terrain/TerrainView.hpp>
 #include <engine/scene/Registration.hpp>
@@ -35,7 +36,19 @@ namespace engine::render::test {
 		return float(sum);
 	}
 
+	// Threads that mesh the ground. Without them a frame does that itself, 2 ms of it at a time.
+	struct GroundWorkers {
+		GroundWorkers() {
+			parallel::Jobs::Start(4);
+		}
+		~GroundWorkers() {
+			parallel::Jobs::Stop();
+		}
+	};
+
 	struct GroundWorld {
+		// First, so that they outlast every task of the others.
+		GroundWorkers Workers;
 		FixtureDevice Device;
 		ecs::Store Store{"terrain-picture"};
 		std::optional<TerrainView> Ground;
@@ -90,12 +103,13 @@ namespace engine::render::test {
 			Seen.Terrain = Ground ? &*Ground : nullptr;
 			REQUIRE(Device.Render.Render({&Seen, 1}, Overlay, nullptr, wait).Submitted);
 		}
-		// Frames until everything the eye needs is on the device.
+		// Frames until everything the eye needs is on the device. They only start tasks and fetch
+		// what is done, so most of the time goes to the pause between them.
 		size_t Settle() {
 			size_t frames = 0;
 			do {
 				Frame();
-				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+				std::this_thread::sleep_for(std::chrono::milliseconds(8));
 				REQUIRE(++frames < 6000);
 			} while (!Drawn().Counts().Settled);
 			return frames;

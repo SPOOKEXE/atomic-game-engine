@@ -170,16 +170,25 @@ TEST_CASE("device bodies fall, pile up in their walls and go to sleep", "[render
 		view.Field.FullPrecision = wanted.Full;
 		AskBurst(view, 512, {0.0f, -12.0f, 0.0f}, {1.8f, 3.0f, 1.8f}, 0);
 	}
-	// Most are down after five seconds. The last few can take three times that, so it ends once
-	// all have come to rest. Two steps go in a frame, as at 30 frames a second.
-	const auto awake = [&](const GpuBodyFieldView &view) {
-		const std::vector<GpuBodyPose> bodies = ReadGpuBodies(device.Render, BODY_WORLD, view.Source);
-		return std::ranges::count_if(bodies, [](const GpuBodyPose &body) { return !body.Asleep; });
+	// How many sleep and how many still move, some of which may roll about on top.
+	constexpr size_t SLEEPERS = 480, MOVERS = 5;
+	const auto count = [](const std::vector<GpuBodyPose> &bodies) {
+		const auto asleep =
+			std::ranges::count_if(bodies, [](const GpuBodyPose &body) { return body.Asleep; });
+		const auto moving = std::ranges::count_if(bodies, [](const GpuBodyPose &body) {
+			return body.Velocity.Magnitude() > 0.3f;
+		});
+		return std::array{size_t(asleep), size_t(moving)};
+	};
+	// Most are down after five seconds, and up to fifteen are given for enough of them to sleep.
+	// Two steps go in a frame, as at 30 frames a second.
+	const auto rests = [&](const GpuBodyFieldView &view) {
+		const auto [asleep, moving] = count(ReadGpuBodies(device.Render, BODY_WORLD, view.Source));
+		return asleep > SLEEPERS && moving <= MOVERS;
 	};
 	for (int second = 0; second < 15; ++second) {
 		RunSteps(device.Render, fields, 30, 2.0f * GPU_BODY_STEP_SECONDS);
-		if (second > 3 && std::ranges::all_of(fields, [&](const auto &view) { return awake(view) <= 5; }))
-			break;
+		if (second > 3 && std::ranges::all_of(fields, rests)) break;
 	}
 	for (size_t field = 0; field < fields.size(); ++field) {
 		const auto &wanted = cases[field];
@@ -191,15 +200,13 @@ TEST_CASE("device bodies fall, pile up in their walls and go to sleep", "[render
 		CHECK(report.StateBytes == (wanted.Full ? 64 : 32));
 		CHECK(report.LostPairs + report.LostContacts + report.LostCells + report.Left == 0);
 		float widest = 0.0f;
-		size_t asleep = 0, moving = 0;
+		const auto [asleep, moving] = count(bodies);
 		std::vector<float> overlaps, heights;
 		for (size_t one = 0; one < bodies.size(); ++one) {
 			const GpuBodyPose &body = bodies[one];
 			const core::Vector3 at = body.Frame.Position;
 			heights.push_back(at.Y + 16.0f - wanted.Least);
 			widest = std::max({widest, std::abs(at.X), std::abs(at.Z)});
-			moving += body.Velocity.Magnitude() > 0.3f ? 1 : 0;
-			asleep += body.Asleep ? 1 : 0;
 			for (size_t two = one + 1; two < bodies.size(); ++two) {
 				// Cubes further apart than their corners reach share nothing.
 				if ((at - bodies[two].Frame.Position).MagnitudeSquared() > 0.75f) continue;
@@ -216,9 +223,8 @@ TEST_CASE("device bodies fall, pile up in their walls and go to sleep", "[render
 		CHECK(heights[heights.size() / 100] > -0.05f);
 		CHECK(heights[0] > -0.1f);
 		CHECK(widest < 2.0f - wanted.Least + 0.05f);
-		// The odd one may still roll about on top.
-		CHECK(moving <= 5);
-		CHECK(asleep > 480);
+		CHECK(moving <= MOVERS);
+		CHECK(asleep > SLEEPERS);
 		// Two capsules' centres say nothing about their ends.
 		if (wanted.Shape.Kind != Kind::Capsule) {
 			REQUIRE(overlaps.size() > 100);

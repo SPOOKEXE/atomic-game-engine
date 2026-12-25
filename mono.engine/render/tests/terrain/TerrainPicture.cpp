@@ -10,7 +10,6 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ProjectedDecals.hpp>
 #include <engine/graph/PipelineDocument.hpp>
-#include <engine/parallel/Jobs.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/terrain/TerrainView.hpp>
 #include <engine/scene/Registration.hpp>
@@ -81,19 +80,16 @@ namespace {
 		}
 	};
 
-	struct Workers {
-		Workers() {
-			parallel::Jobs::Start(4);
-		}
-		~Workers() {
-			parallel::Jobs::Stop();
-		}
-	};
-
 	// Land some kilometres wide whose water gathers in one vale that runs along z.
 	float Vale(uint64_t, double x, double z) {
 		if (!(std::abs(x) < 9'000.0 && std::abs(z) < 9'000.0)) return -1.0f;
 		return float((20.0 + std::abs(x) * 0.03 + (9'000.0 - z) * 0.01) / 1'000.0);
+	}
+
+	// The same vale along x and lower, so that its river lies in low land a while before the sea.
+	float Brook(uint64_t, double x, double z) {
+		if (!(std::abs(x) < 9'000.0 && std::abs(z) < 9'000.0)) return -1.0f;
+		return float((44.4 + std::abs(z) * 0.03 - x * 0.01) / 2'400.0);
 	}
 
 	// Lets `Reflections` read the plane that holds them.
@@ -133,7 +129,6 @@ namespace {
 TEST_CASE(
 	"smooth ground is closed to the horizon, also while it streams and is dug", "[render][terrain][gpu]"
 ) {
-	const Workers workers;
 	GroundWorld world(640, 360);
 	world.Recipe().Generator = core::Name("terrain_picture.Rough");
 	world.Recipe().Enabled = true;
@@ -275,18 +270,21 @@ TEST_CASE("layers lie by slope, height, distance and paint, near by and far off"
 }
 
 TEST_CASE("a layer near water keeps to the bed and the banks of a river", "[render][terrain][gpu]") {
-	const Workers workers;
 	constexpr int WIDE = 640, HIGH = 360;
 	// The edge wanders in waves of 16 and 64 metres, so the picture has to be wider than one.
 	constexpr float NEAR = 3.0f, UP = 160.0f, FIELD = 0.6f;
 	GroundWorld world(WIDE, HIGH);
-	world.Recipe().Generator = core::Name("Island");
+	// One river, which grows in a moment where those of an island take seconds. It runs along the
+	// wide side of the picture.
+	scene::RegisterTerrainGenerator(core::Name("terrain_picture.Brook"), Brook, true);
+	world.Recipe().Generator = core::Name("terrain_picture.Brook");
 	world.Recipe().Seed = 7;
-	world.Recipe().VerticalExtent = 2400.0f;
+	world.Recipe().VerticalExtent = 2'400.0f;
 	world.Recipe().Enabled = true;
 	world.Settings().RiverCatchment = 16.0f;
 	// All of the picture lies within 200 metres.
-	world.Settings().Horizon = 500.0f;
+	world.Settings().Horizon = 250.0f;
+	world.Settings().Detail = 1.0f;
 	world.AddLayer("Ground", {.Colour = {0.7f, 0.1f, 0.05f}, .Index = 0});
 	world.AddLayer("Stones", {.Colour = {0.05f, 0.1f, 0.8f}, .NearWater = NEAR, .Index = 1});
 	const scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(world.Store);
@@ -337,21 +335,28 @@ TEST_CASE("a layer near water keeps to the bed and the banks of a river", "[rend
 		covered(1) << ", " << covered(2) << ", " << covered(3) << ", " << covered(4)
 				   << " covered from 1, 2, 3 and 4 metres"
 	);
+	// An edge that keeps one distance covers 0.95 and 0.09 of these two, and one a metre further out
+	// 0.89 and 0.44.
 	CHECK(covered(1) > 0.5);
-	CHECK(covered(2) < 0.95);
-	CHECK(covered(4) > 0.05);
+	CHECK(covered(2) < 0.87);
+	CHECK(covered(4) > 0.13);
+	CHECK(covered(4) < 0.33);
 }
 
-TEST_CASE("rivers past the reach of real water lie on the ground whole", "[render][terrain][gpu]") {
+TEST_CASE(
+	"rivers past the reach of real water lie on the ground whole and shine as water does",
+	"[render][terrain][gpu]"
+) {
 	constexpr int WIDE = 640, HIGH = 360;
 	GroundWorld world(WIDE, HIGH);
+	ShowReflections(world);
 	scene::RegisterTerrainGenerator(core::Name("terrain_picture.Vale"), Vale, true);
 	world.Recipe().Generator = core::Name("terrain_picture.Vale");
 	world.Recipe().VerticalExtent = 1'000.0f;
 	world.Recipe().Enabled = true;
 	world.Settings().RiverCatchment = 16.0f;
 	world.Settings().Horizon = 6'500.0f;
-	world.AddLayer("Ground", {.Colour = {0.5f, 0.25f, 0.05f}, .Index = 0});
+	const ecs::Entity layer = world.AddLayer("Ground", {.Colour = {0.5f, 0.25f, 0.05f}, .Index = 0});
 	const scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(world.Store);
 	REQUIRE(ground.Rivers != nullptr);
 	const auto shown = [&](double x, double z) {
@@ -376,14 +381,38 @@ TEST_CASE("rivers past the reach of real water lie on the ground whole", "[rende
 		return int(at[2]) - int(at[0]);
 	};
 
+	// How strongly each pixel reflects where the ground's material leaves half of it out. How many
+	// reflect as water does: a half falls between two steps of eight bits, and each driver takes
+	// its own.
+	const core::Name dull("terrain_picture.dull");
+	scene::MaterialMaps maps;
+	maps.SpecularFactor = 0.5f;
+	scene::RecordMaterial(world.Store, dull, maps);
+	const auto reflections = [&] {
+		world.Store.GetMutable<scene::TerrainLayer>(layer)->Material = dull;
+		std::vector<uint8_t> plane = Reflections(world);
+		world.Store.GetMutable<scene::TerrainLayer>(layer)->Material = {};
+		return plane;
+	};
+	const auto shining = [](const std::vector<uint8_t> &plane) {
+		return std::ranges::count_if(plane, [](uint8_t is) { return is == 127 || is == 128; });
+	};
+
 	// Dry without a body of water that fills them.
 	world.Seen.Camera.FieldOfViewRadians = 0.03f;
 	world.Settle();
 	CHECK(Count(world.Take("rivers-far-dry.bmp"), [](int r, int, int b) { return b > r; }) == 0);
+	CHECK(shining(reflections()) == 0);
 	const ecs::Entity body =
 		world.Store.CreateInstance(ecs::Classes::Find(core::Name("WaterBody")), "Rivers");
 	REQUIRE(world.Store.SetParent(body, scene::WorkspaceOf(world.Store)));
 	world.Store.GetMutable<scene::WaterBody>(body)->Shape = scene::WaterShape::Terrain;
+	{
+		const std::vector<uint8_t> plane = reflections();
+		INFO(shining(plane) << " pixels shine with a river");
+		CHECK(shining(plane) > 800);
+		CHECK(std::ranges::count(plane, 64) > 80'000);
+	}
 	auto &water = *world.Store.GetMutable<scene::WaterAppearance>(body);
 	water.Colour = {0.02f, 0.05f, 0.9f};
 	water.Absorption = {1.0f, 1.0f, 1.0f};
@@ -435,6 +464,7 @@ TEST_CASE("rivers past the reach of real water lie on the ground whole", "[rende
 	// holds two bends. The wide places are still water where the narrow ones are paint.
 	constexpr float DETAIL = 2.0f;
 	world.Settings().Detail = DETAIL;
+	world.Settings().Horizon = 2'500.0f;
 	const core::CFrame near = core::CFrame::LookAt(
 		shown(0.0, 5'000.0) + core::Vector3{300.0f, 1'400.0f, 0.01f}, shown(0.0, 5'000.0)
 	);
@@ -475,8 +505,9 @@ TEST_CASE("rivers past the reach of real water lie on the ground whole", "[rende
 }
 
 TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is", "[render][terrain][gpu]") {
-	const Workers workers;
 	GroundWorld world(640, 360);
+	// Level ground is as good in large pieces.
+	world.Settings().Detail = 1.0f;
 	const auto box = [&](std::array<double, 3> centre, core::Vector3 half) {
 		REQUIRE(
 			scene::EditTerrain(
@@ -701,51 +732,14 @@ TEST_CASE("ground reflects as strongly as its material says", "[render][terrain]
 	}
 }
 
-TEST_CASE("a river on dull ground shines as water does", "[render][terrain][gpu]") {
-	GroundWorld world(320, 180);
-	ShowReflections(world);
-	scene::RegisterTerrainGenerator(core::Name("terrain_picture.Vale"), Vale, true);
-	world.Recipe().Generator = core::Name("terrain_picture.Vale");
-	world.Recipe().VerticalExtent = 1'000.0f;
-	world.Recipe().Enabled = true;
-	world.Settings().RiverCatchment = 16.0f;
-	world.Settings().Horizon = 6'500.0f;
-	const core::Name grass("terrain_picture.grass");
-	scene::MaterialMaps maps;
-	maps.SpecularFactor = 0.5f;
-	scene::RecordMaterial(world.Store, grass, maps);
-	world.AddLayer("Ground", {.Material = grass, .Index = 0});
-	const scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(world.Store);
-	REQUIRE(ground.Rivers != nullptr);
-	world.Seen.CameraFrame = core::CFrame::LookAt(
-		{4'600.0f, 3'000.0f, 3'000.01f},
-		{0.0f, ground.Rivers->Carve(0.0, 3'000.0, Vale(0, 0.0, 3'000.0) * 1'000.0f), 3'000.0f}
-	);
-	world.Seen.Camera.NearPlane = 10.0f;
-	world.Seen.Camera.FarPlane = 20'000.0f;
-	world.Seen.Camera.FieldOfViewRadians = 0.03f;
-	// A half falls between two steps of eight bits, and each driver takes its own.
-	const auto shining = [](const std::vector<uint8_t> &plane) {
-		return std::ranges::count_if(plane, [](uint8_t is) { return is == 127 || is == 128; });
-	};
-	const auto shiningDry = shining(Reflections(world));
-	const ecs::Entity body =
-		world.Store.CreateInstance(ecs::Classes::Find(core::Name("WaterBody")), "Rivers");
-	REQUIRE(world.Store.SetParent(body, scene::WorkspaceOf(world.Store)));
-	world.Store.GetMutable<scene::WaterBody>(body)->Shape = scene::WaterShape::Terrain;
-	const std::vector<uint8_t> wet = Reflections(world);
-	INFO(shiningDry << " pixels shine dry, " << shining(wet) << " with a river");
-	CHECK(shiningDry == 0);
-	CHECK(shining(wet) > 200);
-	CHECK(std::ranges::count(wet, 64) > 20'000);
-}
-
 // Bumps that are too small to see far off still scatter the sun, so ground made of them
 // has no bright patch where a smooth one mirrors it.
 TEST_CASE("bumps too far off to see still scatter the light", "[render][terrain][gpu]") {
 	GroundWorld world(320, 180);
 	world.Recipe().Generator = core::Name("Flat");
 	world.Recipe().Enabled = true;
+	// Level ground is as good in large pieces.
+	world.Settings().Detail = 1.0f;
 	const auto upload = [&](const char *name, assets::TextureFormat format, auto &&texel) {
 		assets::TextureData image;
 		image.Width = image.Height = 64;
@@ -957,7 +951,6 @@ TEST_CASE("a mirror shows the ground behind the camera", "[render][terrain][gpu]
 }
 
 TEST_CASE("no frame waits for a mesh that is being made when its world is left", "[render][terrain][gpu]") {
-	const Workers workers;
 	GroundWorld world(320, 180);
 	scene::RegisterTerrainGenerator(core::Name("terrain_picture.Gated"), Gated);
 	world.Recipe().Generator = core::Name("terrain_picture.Gated");
@@ -1096,7 +1089,6 @@ TEST_CASE("ground sixty kilometres off is ground, not sky", "[render][terrain][g
 }
 
 TEST_CASE("a hill kilometres off casts its shadow on the ground", "[render][terrain][gpu]") {
-	const Workers workers;
 	GroundWorld world(640, 360);
 	world.Recipe().Generator = core::Name("Flat");
 	world.Recipe().Enabled = true;
@@ -1127,7 +1119,6 @@ TEST_CASE("a hill kilometres off casts its shadow on the ground", "[render][terr
 // along the height function: a slope whose ray clears the ground by a few texels has no speck of shadow,
 // and where the ray goes that deep under a ridge there is no speck of light.
 TEST_CASE("coarser ground in the sun's wide maps shades as the ground does", "[render][terrain][gpu]") {
-	const Workers workers;
 	constexpr int WIDE = 480, HIGH = 270;
 	GroundWorld world(WIDE, HIGH);
 	world.Recipe().Generator = core::Name("terrain_picture.Rough");
@@ -1244,7 +1235,6 @@ TEST_CASE("coarser ground in the sun's wide maps shades as the ground does", "[r
 // the hills as one of ten metres shows them: wide, on grazed slopes 6 km off, and at a horizon with no sky
 // among its hills.
 TEST_CASE("hills kilometres off have no dark slopes and no specks of shadow", "[render][terrain][gpu]") {
-	const Workers workers;
 	GroundWorld world(480, 270);
 	world.Recipe().Generator = core::Name("terrain_picture.Rough");
 	world.Recipe().Enabled = true;

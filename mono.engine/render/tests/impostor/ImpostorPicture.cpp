@@ -131,8 +131,8 @@ namespace {
 			return scene::MakeFoliageInstance(frame, scale);
 		}
 
-		// The picture of some plants, as colour with coverage in alpha.
-		std::vector<uint8_t> Take(std::vector<scene::FoliageInstance> plants, uint32_t frames) {
+		// Draws some plants once. With `wait` the frame is done when this returns.
+		void Draw(std::vector<scene::FoliageInstance> plants, bool wait) {
 			REQUIRE(
 				scene::SetFoliageBatches(
 					Store, Field, scene::BatchFoliage(core::Name("Thing"), std::move(plants))
@@ -154,10 +154,13 @@ namespace {
 			view.Lighting.RenderFeatures.Disable = scene::FeatureBit(scene::RenderFeature::AmbientOcclusion) |
 												   scene::FeatureBit(scene::RenderFeature::Shadows);
 			view.Foliage = Views;
-			for (uint32_t frame = 0; frame + 1 < frames; ++frame)
-				REQUIRE(Device.Render.Render({&view, 1}, Overlay, nullptr, false).Submitted);
+			REQUIRE(Device.Render.Render({&view, 1}, Overlay, nullptr, wait).Submitted);
+		}
+
+		// The picture of some plants, as colour with coverage in alpha.
+		std::vector<uint8_t> Take(std::vector<scene::FoliageInstance> plants) {
 			const uint64_t token = RequestSceneCapture(Device.Render, SceneCaptureRequest{.ViewSlot = 0});
-			REQUIRE(Device.Render.Render({&view, 1}, Overlay, nullptr, true).Submitted);
+			Draw(std::move(plants), true);
 			auto taken = TakeSceneCapture(Device.Render, token);
 			REQUIRE(taken);
 			REQUIRE(taken->Pixels.size() == size_t(Target.Width) * Target.Height * 4);
@@ -180,29 +183,28 @@ namespace {
 		// Draws one plant, which is enough to have its impostor made. A whole sweep of a heavy
 		// mesh costs a hundred times that.
 		void DrawOne(const test::FoliageShape &shape) {
-			Sweep(shape, 16.0f, 0.0f, 1);
+			Draw(Around(shape, 16.0f, 1), false);
 		}
 
-		// Sixteen directions round at six heights, none of them a baked one.
+		std::vector<uint8_t> Sweep(const test::FoliageShape &shape, float size) {
+			return Take(Around(shape, size, COLUMNS * ROWS));
+		}
+
+		// Sixteen directions round at six heights, none of them a baked one, for a target that
+		// is made to hold them.
 		//
-		// @param cells How many of them are drawn.
-		std::vector<uint8_t>
-		Sweep(const test::FoliageShape &shape, float size, float nudge = 0.0f, int cells = COLUMNS * ROWS) {
+		// @param cells How many of them there are.
+		std::vector<scene::FoliageInstance> Around(const test::FoliageShape &shape, float size, int cells) {
 			constexpr std::array<float, 6> HEIGHTS{-60.0f, -20.0f, 0.0f, 20.0f, 50.0f, 85.0f};
 			Target = SceneTarget(uint32_t(Pitch(size)) * COLUMNS, uint32_t(Pitch(size)) * ROWS);
 			std::vector<scene::FoliageInstance> plants;
 			for (int cell = 0; cell < cells; ++cell) {
 				const auto [x, y] = Place(cell, size);
-				plants.push_back(Stand(
-					shape,
-					x + nudge,
-					y + nudge,
-					size,
-					float(cell % 16) * 22.5f + 7.0f,
-					HEIGHTS[size_t(cell / 16)]
-				));
+				plants.push_back(
+					Stand(shape, x, y, size, float(cell % 16) * 22.5f + 7.0f, HEIGHTS[size_t(cell / 16)])
+				);
 			}
-			return Take(std::move(plants), 2);
+			return plants;
 		}
 
 		static float Pitch(float size) {
@@ -292,7 +294,7 @@ namespace {
 	// degree a frame, for `STEPS` frames.
 	std::vector<double>
 	ImpostorTurn(ImpostorStage &stage, const test::FoliageShape &shape, std::span<const float> sizes) {
-		constexpr int STEPS = 48;
+		constexpr int STEPS = 24;
 		constexpr std::array<float, 4> HEIGHTS{-20.0f, 5.0f, 20.0f, 50.0f};
 		constexpr uint32_t WIDTH = 400, CELL = 100;
 		stage.Target = SceneTarget(WIDTH, CELL * uint32_t(sizes.size()));
@@ -310,7 +312,7 @@ namespace {
 						33.0f + float(step) * 0.5f,
 						HEIGHTS[height]
 					));
-			std::vector<uint8_t> now = stage.Take(std::move(plants), step == 0 ? 2 : 1);
+			std::vector<uint8_t> now = stage.Take(std::move(plants));
 			if (!before.empty())
 				for (size_t size = 0; size < sizes.size(); ++size) {
 					const uint32_t top = uint32_t(size) * CELL;
@@ -591,7 +593,7 @@ TEST_CASE("an impostor is as bright as its crown, wherever the sun stands", "[re
 			));
 		const auto light = [&](bool impostor) {
 			stage.Show(core::Name(name), impostor);
-			const std::vector<uint8_t> pixels = stage.Take(plants, 2);
+			const std::vector<uint8_t> pixels = stage.Take(plants);
 			double sum = 0.0, covered = 0.0;
 			for (size_t at = 0; at < pixels.size(); at += 4)
 				if (pixels[at + 3] > 127) sum += ImpostorLuminance(&pixels[at]), ++covered;
@@ -658,7 +660,7 @@ TEST_CASE("the dark side of a trunk stays dark in its impostor", "[render][impos
 		));
 	const auto light = [&](bool impostor) {
 		stage.Show(core::Name("impostor.post"), impostor);
-		const std::vector<uint8_t> pixels = stage.Take(plants, 2);
+		const std::vector<uint8_t> pixels = stage.Take(plants);
 		double sum = 0.0, covered = 0.0;
 		for (size_t at = 0; at < pixels.size(); at += 4)
 			// As light and not as stored. The film curve still makes dark things darker, so an

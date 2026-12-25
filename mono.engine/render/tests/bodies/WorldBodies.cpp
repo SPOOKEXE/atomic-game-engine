@@ -115,9 +115,15 @@ namespace {
 		return least;
 	}
 
-	void
-	Step(Renderer &renderer, std::span<const GpuBodyFieldView> views, const GpuBodyObstacles &obstacles) {
-		REQUIRE(StepGpuBodies(renderer, COLLIDER_WORLD, views, GPU_BODY_STEP_SECONDS, &obstacles));
+	void Step(
+		Renderer &renderer,
+		std::span<const GpuBodyFieldView> views,
+		const GpuBodyObstacles &obstacles,
+		uint32_t steps = 1
+	) {
+		REQUIRE(
+			StepGpuBodies(renderer, COLLIDER_WORLD, views, float(steps) * GPU_BODY_STEP_SECONDS, &obstacles)
+		);
 	}
 }
 
@@ -294,10 +300,9 @@ TEST_CASE(
 		return RADIUS - up.Dot(at - a);
 	};
 	float deepest = -1.0f;
-	for (uint32_t step = 0; step < 480; ++step) {
-		Step(device.Render, {&view, 1}, obstacles);
-		// To read them back costs as much as a step, so every third is looked at.
-		if (step % 3 != 2) continue;
+	// Eight seconds, two steps in a frame as at 30 frames a second, and a look after each frame.
+	for (uint32_t frame = 0; frame < 240; ++frame) {
+		Step(device.Render, {&view, 1}, obstacles, 2);
 		for (const GpuBodyPose &body : ReadGpuBodies(device.Render, COLLIDER_WORLD, view.Source))
 			for (const float end : {-1.0f, 1.0f})
 				deepest = std::max(

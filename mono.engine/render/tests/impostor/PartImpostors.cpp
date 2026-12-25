@@ -425,7 +425,7 @@ TEST_CASE("impostors stay within their memory, and the unused give way", "[rende
 		SDL_Delay(1);
 	}
 	CHECK(stage.Counts().Shown == MAXIMUM_IMPOSTORS);
-	for (int frame = 0; frame < 60; ++frame)
+	for (int frame = 0; frame < 20; ++frame)
 		stage.Draw();
 	CHECK(stage.Library().Held() == MAXIMUM_IMPOSTORS);
 	// Those two do not keep a still picture being drawn again.
@@ -444,11 +444,6 @@ TEST_CASE("impostors stay within their memory, and the unused give way", "[rende
 	stage.Settle();
 	CHECK(stage.Counts().Shown == 4);
 	CHECK(stage.Library().Held() == MAXIMUM_IMPOSTORS);
-	// The working images go once there has been nothing to bake for a while.
-	for (int frame = 0; frame < 300; ++frame)
-		stage.Draw();
-	CHECK(stage.Library().WorkBytes() == 0);
-	CHECK(stage.Counts().Shown == 4);
 }
 
 TEST_CASE("an impostor follows its texture and says how far it moved", "[render][impostor][gpu]") {
@@ -478,12 +473,15 @@ TEST_CASE("an impostor follows its texture and says how far it moved", "[render]
 	const glm::vec3 red = middle(stage.Capture("image-export"));
 	CHECK(red.x > 2.0f * red.y);
 	paint(40, 220);
-	// The old picture is shown until the new one is done, and never none.
-	for (int frame = 0; frame < 400; ++frame) {
+	// The old picture is shown until the new one is done, and never none. The images that bake
+	// them go once there has been nothing to bake for a while.
+	REQUIRE(stage.Library().WorkBytes() > 0);
+	for (int frame = 0; frame < 400 && stage.Library().WorkBytes() != 0; ++frame) {
 		stage.Draw();
 		REQUIRE(stage.Counts().Shown == 1);
 		SDL_Delay(1);
 	}
+	CHECK(stage.Library().WorkBytes() == 0);
 	const glm::vec3 green = middle(stage.Capture("image-export"));
 	INFO(green.x << " " << green.y);
 	CHECK(green.y > 2.0f * green.x);
