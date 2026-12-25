@@ -17,9 +17,11 @@ return [[
 #pragma parameter float ground = 0
 
 // Pixels from tap to tap along a smear, and how many taps there are at most. The upscaler keeps no history where this pass
-// has drawn, so nothing evens the grain out later: each picture has to be smooth by itself.
+// has drawn, so nothing would even out a grain later. Taps this close need none: they stand alike in every pixel.
 const float APART = 1.0;
 const int MOST_TAPS = 36;
+// How often a pixel looks round itself for something that rushes past.
+const int LOOKS = 6;
 // The longest smear, as a share of the picture's height.
 const float LONGEST = 0.048;
 // Metres to the closest twigs beside the road.
@@ -63,12 +65,9 @@ vec2 Way(vec3 place, out bool car) {
 	return went * min(1.0, most / max(long_, 1e-3)) * smoothstep(0.0, 0.35, calm);
 }
 
-float Grain(vec2 pixel) {
-	// Without any order, and new in each picture: noise that repeats over some pixels shows in leaves as woven cloth.
-	uvec2 q = uvec2(pixel);
-	uint h = q.x * 0x8da6b343u ^ q.y * 0xd8163841u ^ uint(mod(lighting.View.x * 240.0, 4096.0)) * 0xcb1ab31fu;
-	h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12; h *= 0x297a2d39u; h ^= h >> 15;
-	return float(h >> 8) / 16777216.0;
+// The depth of one pixel. Blended between a twig and the sky it would be that of a thing which stands nowhere.
+float Solid(vec2 uv) {
+	return max(Depth((floor(uv * lighting.Target.xy) + 0.5) * lighting.Target.zw), 0.05);
 }
 
 vec4 Pass(PassInput i) {
@@ -79,45 +78,53 @@ vec4 Pass(PassInput i) {
 	if (low != (ground > 0.5)) return vec4(0.0);
 	vec2 own = Way(place, car);
 	if (car) return vec4(0.0);
-	float grain = Grain(i.UV * lighting.Target.xy);
 
 	// A bush that rushes past also covers what stands still beside it: the fastest smear near by leads the taps. It is
 	// looked for only along the way that something close would take here.
 	vec2 lead = own;
 	vec2 close = Way(Place(i.UV, min(depth, CLOSE)), other);
-	for (int k = 0; k < 6; ++k) {
-		vec2 uv = i.UV + close * ((float(k) + grain) / 6.0 - 0.5) * lighting.Target.zw;
-		vec2 way = Way(Place(uv, max(Depth(uv), 0.05)), other);
+	for (int k = 0; k < LOOKS; ++k) {
+		vec2 uv = i.UV + close * ((float(k) + 0.5) / float(LOOKS) - 0.5) * lighting.Target.zw;
+		vec2 way = Way(Place(uv, Solid(uv)), other);
 		if (dot(way, way) > dot(lead, lead)) lead = way;
 	}
 	float longest = length(lead);
 	if (longest < 0.4) return vec4(0.0);
 
-	vec3 here = Colour(i.UV).rgb, sum = vec3(0.0);
-	float whole = 0.0, unused;
-	// A hair to the side from tap to tap, or each row of twigs would leave a comb of level lines before the sky. It grows
-	// with the smear: a wide one on a short smear would draw a line where the picture begins to move.
-	vec2 aside = vec2(-lead.y, lead.x) / longest * min(longest * 0.16, 3.0) * lighting.Target.zw;
+	vec3 here = Colour(i.UV).rgb, front = vec3(0.0), behind = vec3(0.0);
+	float whole = 0.0, covered = 0.0, held = 0.0, unused;
+	// What leads may be the pixel's own surface, and that may stand still: each spares reads.
+	bool leads = lead == own, still = dot(own, own) < 0.25;
+	// A hair to the side from tap to tap, or each row of twigs would leave a comb of level lines before the sky.
+	vec2 aside = vec2(-lead.y, lead.x) / longest * min(longest * 0.16, 1.5) * lighting.Target.zw;
 	int taps = clamp(int(longest / APART), 8, MOST_TAPS);
 	for (int k = 0; k < taps; ++k) {
-		float share = (float(k) + grain) / float(taps) - 0.5;
+		float share = (float(k) + 0.5) / float(taps) - 0.5;
 		// The shutter takes its time to open and to close, so a smear has no hard ends.
 		float open = 1.0 - smoothstep(0.28, 0.5, abs(share));
-		vec2 hair = aside * (fract(grain * 7.0 + float(k) * 0.618) - 0.5);
+		vec2 hair = aside * (fract(0.3 + float(k) * 0.618) - 0.5);
 		whole += open;
 		// Something nearer, whose own smear reaches this pixel, stood before it for this part of the time.
 		vec2 uv = i.UV + lead * share * lighting.Target.zw + hair;
-		float there = max(Depth(uv), 0.05);
+		float there = Solid(uv);
 		vec2 way = Way(Place(uv, there), other);
 		if (!other && there < depth * 0.95 && length(way) >= longest * abs(share) * 1.9) {
-			sum += Colour(uv).rgb * open;
+			front += Colour(uv).rgb * open;
+			covered += open;
 			continue;
 		}
-		// Else the pixel's own surface went by, or what it uncovered. The car never lends its colour.
-		uv = i.UV + own * share * lighting.Target.zw + hair;
-		there = max(Depth(uv), 0.05);
-		sum += (FromCar(Place(uv, there), unused) <= 0.0 ? here : Colour(uv).rgb) * open;
+		if (still) continue;
+		// Else the pixel's own surface went by, or what it uncovered. Never a nearer thing: its colour, taken for the sky
+		// beside it, would leave its sharp outline standing in the smear. The car lends no colour either.
+		if (!leads) {
+			uv = i.UV + own * share * lighting.Target.zw + hair;
+			there = Solid(uv);
+		}
+		if (there < depth * 0.95 || FromCar(Place(uv, there), unused) <= 0.0) continue;
+		behind += Colour(uv).rgb * open;
+		held += open;
 	}
+	vec3 sum = front + (whole - covered) * (held > 0.0 ? behind / held : here);
 	return vec4(sum / whole, smoothstep(0.4, 1.2, longest));
 }
 ]]
