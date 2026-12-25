@@ -100,14 +100,29 @@ local shoot = Leafy("Shoot1", 23, 0.32, Broadleaves.YoungBirch(3.2, 0.4))
 shoot.Flat = false
 shoot.Ends = 200
 
+local gaunt = Spruce("Snag3", 97, 0.4, { Height = 18, Foot = 4.5, Bare = 0.8, Spread = 1.7, Full = 0.7, Hang = 0.9, Ragged = 0.5, Dies = 0 })
+gaunt.Flat = false
+gaunt.Ends = 260
+gaunt.Glow = 0
+gaunt.Shade = 0.05
+
+-- Lower than the bushes from that far, so the picture it would take goes to a tall kind.
+local sapling = Spruce("Young1", 19, 0.36, { Height = 3.4, Foot = 0.1, Bare = 1, Spread = 1.05, Full = 1.1, Hang = 0.5 }, LOW)
+sapling.Flat = false
+sapling.Ends = 200
+
 Kinds.All = {
 	-- Only the first is green to the ground. The others grew among trees: bare below, with dead twigs.
-	Spruce("Edge1", 3, 1.22, { Height = 21, Foot = 0.7, Bare = 1, Spread = 3, Full = 1, Hang = 1 }),
-	Spruce("Edge2", 29, 0.89, { Height = 18, Foot = 6.2, Bare = 0.7, Spread = 2.6, Full = 1.05, Hang = 0.8, Ragged = 0.3 }),
-	Spruce("Deep1", 5, 0.96, { Height = 23, Foot = 7.5, Bare = 0.8, Spread = 2.3, Full = 1, Hang = 1, Ragged = 0.15 }),
-	Spruce("Deep2", 37, 0.92, { Height = 19.5, Foot = 5.5, Bare = 0.6, Spread = 2.1, Full = 0.95, Hang = 1.1, Blunt = 0.45, Ragged = 0.25 }),
-	Spruce("Deep3", 43, 0.98, { Height = 25, Foot = 10, Bare = 1.2, Spread = 2.5, Full = 1, Hang = 0.9, Ragged = 0.5, Crook = 1.1 }),
-	Spruce("Deep4", 31, 1.06, { Height = 21, Foot = 6.5, Bare = 0.9, Spread = 2.6, Full = 0.95, Hang = 1.05, Ragged = 0.4, Snapped = 0.84 }),
+	-- No two have the same outline, and most look different from each side, so that a row of them shows many trees.
+	Spruce("Edge1", 3, 1.3, { Height = 21, Foot = 0.7, Bare = 1, Spread = 3.3, Full = 0.88, Hang = 1, Blunt = 0.2, Ragged = 0.3 }),
+	Spruce("Edge2", 29, 0.89, { Height = 18, Foot = 5.2, Bare = 0.7, Spread = 3.1, Full = 1.05, Hang = 0.8, Ragged = 0.3, Bald = 0.85 }),
+	Spruce("Deep1", 5, 0.8, { Height = 24, Foot = 7, Bare = 0.8, Spread = 1.6, Full = 1, Hang = 1.25, Ragged = 0.2 }),
+	Spruce("Deep2", 37, 0.92, { Height = 19.5, Foot = 5.5, Bare = 0.6, Spread = 2.3, Full = 0.95, Hang = 1.1, Blunt = 0.3, Ragged = 0.25, Fork = 0.56 }),
+	Spruce("Deep3", 43, 0.98, { Height = 25, Foot = 9.5, Bare = 1.2, Spread = 2.7, Full = 1, Hang = 0.9, Ragged = 0.55, Crook = 2.1, Bald = 0.5 }),
+	Spruce("Deep4", 31, 1.06, { Height = 21, Foot = 6, Bare = 0.9, Spread = 3, Full = 0.95, Hang = 1.05, Ragged = 0.4, Snapped = 0.72 }),
+	Spruce("Deep5", 83, 1.25, { Height = 22, Foot = 5, Bare = 0.8, Spread = 3.4, Full = 0.8, Hang = 1.15, Blunt = 0.2, Ragged = 0.4, Dies = 0.92 }),
+	-- Dead on its feet, with all its branches. Seldom, so it needs no picture.
+	gaunt,
 	Pine("Pine1", 7, 0.93, 19),
 	Pine("Pine2", 47, 1, 22),
 	Leafy("Birch1", 11, 0.87, Broadleaves.Birch(15, 0.22)),
@@ -116,7 +131,7 @@ Kinds.All = {
 	Leafy("Aspen1", 17, 0.69, Broadleaves.Aspen(9.5, 0.8)),
 	Leafy("Rowan1", 13, 0.59, Broadleaves.Rowan(6.2, 0.45)),
 	Leafy("Rowan2", 61, 0.66, Broadleaves.Rowan(7.5, 0.75)),
-	Spruce("Young1", 19, 0.36, { Height = 3.4, Foot = 0.1, Bare = 1, Spread = 1.05, Full = 1.1, Hang = 0.5 }, LOW),
+	sapling,
 	Spruce("Young2", 67, 0.56, { Height = 6.2, Foot = 0.12, Bare = 1, Spread = 1.5, Full = 1.05, Hang = 0.6 }, SMALL),
 	shoot,
 	{

@@ -36,6 +36,9 @@ export type Spruce = {
 	Crook: number?, -- metres its last fifth leans over
 	-- Share of the height where the top broke off. A side branch has turned up since and stands beside the stump.
 	Snapped: number?,
+	Fork: number?, -- share of the height where the stem parts into two tops
+	Bald: number?, -- how much shorter the branches of one side are, where a neighbour took the light; 1 leaves none
+	Dies: number?, -- share of the height from which the branches have no needles left; 0 is a dead tree
 }
 
 -- Metres from a broken top to the branch that has taken its place.
@@ -44,6 +47,10 @@ local BESIDE = Vector3.new(0.8, 0, -0.6) * 0.75
 local function Flat(angle: number): Vector3
 	return Vector3.new(math.cos(angle), 0, math.sin(angle))
 end
+
+-- How far the second top of a forked spruce stands from the first, as a share of the metres above the fork, and at which
+-- share of those metres it ends.
+local PARTED, SECOND = 0.3, 0.8
 
 -- A trunk that is nearly straight, and how thick it is at each height.
 local function Trunk(seed: number, height: number, thick: number, level: number, wander: number): ({ Vector3 }, { number })
@@ -80,6 +87,11 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 		local over = math.max(y / height - 0.8, 0) * 5
 		return Middle(seed, y, 0.35) + Vector3.new(0.6, 0, 0.8) * (crook * over * math.sqrt(over))
 	end
+	if crook > 0 and level > 1 then
+		-- Few rings are left here, so one goes into the bend, or the stem would pass beside its own crown.
+		spine[#spine - 1] = Axis(height * 0.88)
+		radii[#spine - 1] = thick * 0.12 ^ 0.85
+	end
 	for ring, at in spine do
 		if at.Y > broken then
 			-- The last ring that is left closes the stump, the others lie in it.
@@ -89,7 +101,21 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 			spine[ring] = Axis(at.Y)
 		end
 	end
-	Weave.Stem(w, spine, radii, ({ 24, 8, 5, 3 })[level + 1], Barks.Spruce(seed, height, shape.Foot), nil, if level < 2 then Barks.Relief(seed, thick, 0.07) else nil)
+	local dies = height * (shape.Dies or 2)
+	local fork = height * (shape.Fork or 2)
+	-- Where the second top is at a height. It leaves the stem in a curve and then goes up beside it.
+	local function Twin(y: number): Vector3
+		local up = (y - fork) / (height - fork)
+		return Axis(y) + Vector3.new(-0.7, 0, 0.7) * (PARTED * (height - fork) * up ^ 0.6)
+	end
+	if fork < height then
+		local last = fork + (height - fork) * SECOND
+		Weave.Stem(w, { Axis(fork - 0.3), Twin(fork + (last - fork) * 0.35), Twin(last) }, { thick * 0.45, thick * 0.32, 0.012 }, if level < 2 then 6 else 3, function()
+			return INNER * 1.6, 0.6
+		end)
+	end
+	local bark = if dies == 0 then Barks.Dead(seed, height) else Barks.Spruce(seed, height, shape.Foot)
+	Weave.Stem(w, spine, radii, ({ 24, 8, 5, 3 })[level + 1], bark, nil, if level < 2 then Barks.Relief(seed, thick, 0.07) else nil)
 
 	-- The dry lower twigs of a tree that stands among others. They lie in tiers, as the living branches did.
 	if shape.Bare < shape.Foot then
@@ -144,7 +170,16 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 			local angle = turn + dice:NextNumber(-0.35, 0.35)
 			local long = reach * dice:NextNumber(0.62, 1.12)
 			long *= 1 + uneven * 2 * math.noise(y * 0.45, math.cos(angle) * 0.8 + seed, math.sin(angle) * 0.8)
+			long *= 1 - (shape.Bald or 0) * math.clamp(0.35 + 0.9 * math.cos(angle - seed), 0, 1)
 			local from = Axis(y + dice:NextNumber(-0.16, 0.16)) + beside
+			if y > fork + 0.4 then
+				-- The two tops share the branches between them, and each is thinner on the side of the other.
+				local second = index % 2 == 0
+				if second and y < fork + (height - fork) * SECOND then
+					from += Twin(y) - Axis(y)
+				end
+				long *= 0.86 + (if second then -0.16 else 0.16) * math.cos(angle - 2.356)
+			end
 			local flat = Flat(angle)
 			local side = Vector3.new(-flat.Z, 0, flat.X)
 			-- Young branches at the top point up, old ones sink and lift their tips.
@@ -163,7 +198,7 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 			local close = CLOSE + 0.12 * t
 			local seedling = dice:NextInteger(1, 1000000)
 
-			if height > 8 and phase < 0.02 + 0.12 * (1 - t) then
+			if y > dies or height > 8 and phase < 0.02 + 0.12 * (1 - t) then
 				-- Some branches of old trees have died and lost their needles, more of them low down.
 				local bare, wide = Along(1.1) - from, ({ 0.016, 0.016, 0.024, 0.036 })[level + 1]
 				Weave.Splinter(w, from, bare, wide, DRY * 0.8, sky)
@@ -176,8 +211,8 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 				-- The branch and what hangs from it. The next level has the same branches with fewer teeth, so that nothing
 				-- moves against the sky where one fades into the other.
 				local tail = Along(1) + flat * 0.1 - from
-				local steps = if level == 3 then math.clamp(math.round(long * 3.6), 4, 8) else math.clamp(math.round(long * 8.5), 5, 17)
-				local comb = math.min(0.15 + 0.26 * long, 0.68) * (if level == 3 then 1.55 else 0.85)
+				local steps = if level == 3 then math.clamp(math.round(long * 3.6), 4, 10) else math.clamp(math.round(long * 8.5), 5, 25)
+				local comb = math.min(0.15 + 0.26 * long, 0.68) * (if level == 3 then 1.5 - 0.6 * t else 0.82 - 0.2 * t)
 				Weave.Spray(w, from, tail, long * sag, long * tip, (UP + flat * 0.4).Unit, steps, level == 3, comb, 0.3 + 0.6 * shape.Hang * (1 - t), INNER, outer * 0.92, light, close, sky, 0.012, phase)
 				if level == 2 then
 					-- A side bough to each hand, one lower than the other: the breadth that the twigs of the nearer level give.
@@ -244,6 +279,9 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 		for shard = 1, 3 do
 			Weave.Splinter(w, Axis(broken) + Flat(shard * 2.1) * 0.03, UP * (0.3 + 0.4 * shard) + Flat(shard * 2.1) * 0.08, 0.05, DRY, 0.9)
 		end
+	end
+	if dies < height then
+		return w
 	end
 	Weave.Spray(w, top, UP * 0.7, 0, 0, Vector3.xAxis, 4, false, 0.22, 0.1, INNER, FRESH, 1, 0.9, 1, 0.01, 0.3)
 	return w

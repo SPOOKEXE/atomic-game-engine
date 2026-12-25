@@ -64,15 +64,15 @@ type Mix = { { string | number } }
 type Rule = { Till: number, Gap: number, Mix: Mix, Under: boolean? }
 
 -- The young ones low between the trunks keep the haze at the end of the wood from showing as a pale strip on the ground.
-local WOOD: Mix = { { "Deep1", 32 }, { "Deep4", 4 }, { "Deep2", 28 }, { "Deep3", 24 }, { "Edge2", 4 }, { "Snag1", 2.5 }, { "Birch3", 2 }, { "Log1", 2.5 }, { "Stump1", 1 }, { "Young2", 16 } }
+local WOOD: Mix = { { "Deep1", 26 }, { "Deep4", 11 }, { "Deep2", 17 }, { "Deep3", 18 }, { "Deep5", 9 }, { "Edge2", 9 }, { "Snag3", 3 }, { "Snag1", 1.5 }, { "Birch3", 2 }, { "Log1", 2.5 }, { "Stump1", 1 }, { "Young2", 16 } }
 -- Behind the bare trunks of the front rows young spruces stand in the shade. They close the view: without them the eye
 -- goes a hundred metres in between the trunks, and the haze in there is brighter than the wood.
-local SCREEN: Mix = { { "Deep1", 26 }, { "Deep4", 4 }, { "Deep2", 24 }, { "Deep3", 8 }, { "Young2", 34 }, { "Snag1", 2 }, { "Log1", 2 } }
-local FAR: Mix = { { "Deep1", 40 }, { "Edge1", 34 }, { "Birch3", 8 }, { "Pine2", 8 } }
+local SCREEN: Mix = { { "Deep1", 20 }, { "Deep4", 8 }, { "Deep2", 15 }, { "Deep3", 10 }, { "Deep5", 7 }, { "Young2", 34 }, { "Snag3", 2.5 }, { "Snag1", 1 }, { "Log1", 2 } }
+local FAR: Mix = { { "Deep1", 36 }, { "Edge1", 18 }, { "Deep5", 20 }, { "Birch3", 8 }, { "Pine2", 8 } }
 local RULES: { [Stand]: { Rule } } = {
 	Wall = {
-		{ Till = 16.5, Gap = 2.5, Mix = { { "Deep1", 27 }, { "Deep2", 25 }, { "Deep3", 17 }, { "Deep4", 4 }, { "Edge2", 13 }, { "Birch1", 4 }, { "Rowan1", 4 }, { "Young1", 3 }, { "Shoot1", 3 } } },
-		{ Till = 21, Gap = 2.7, Mix = { { "Edge1", 9 }, { "Edge2", 31 }, { "Deep2", 22 }, { "Deep4", 3 }, { "Deep1", 17 }, { "Young1", 8 }, { "Rowan1", 3 }, { "Birch1", 4 }, { "Shoot1", 3 } } },
+		{ Till = 16.5, Gap = 2.5, Mix = { { "Deep1", 20 }, { "Deep2", 15 }, { "Deep3", 16 }, { "Deep4", 9 }, { "Deep5", 10 }, { "Edge2", 13 }, { "Snag3", 3 }, { "Birch1", 4 }, { "Rowan1", 4 }, { "Young1", 3 }, { "Shoot1", 3 } } },
+		{ Till = 21, Gap = 2.7, Mix = { { "Edge1", 8 }, { "Edge2", 19 }, { "Deep2", 13 }, { "Deep3", 6 }, { "Deep4", 9 }, { "Deep5", 10 }, { "Snag3", 3 }, { "Deep1", 14 }, { "Young1", 8 }, { "Rowan1", 3 }, { "Birch1", 4 }, { "Shoot1", 3 } } },
 		{ Till = 42, Gap = 2.9, Mix = SCREEN, Under = true },
 		{ Till = 75, Gap = 3.4, Mix = WOOD, Under = true },
 		{ Till = 150, Gap = 4.8, Mix = WOOD },
@@ -85,12 +85,12 @@ local RULES: { [Stand]: { Rule } } = {
 	},
 	Clearing = {
 		{ Till = 95, Gap = 8.5, Mix = { { "Young1", 26 }, { "Shoot1", 28 }, { "Stump1", 26 }, { "Log1", 7 }, { "Birch2", 5 }, { "Snag2", 3 }, { "Rowan1", 5 } } },
-		{ Till = 112, Gap = 3, Mix = { { "Edge1", 40 }, { "Edge2", 30 }, { "Birch2", 14 }, { "Birch3", 12 }, { "Rowan2", 4 } } },
+		{ Till = 112, Gap = 3, Mix = { { "Edge1", 32 }, { "Edge2", 22 }, { "Deep5", 16 }, { "Birch2", 14 }, { "Birch3", 12 }, { "Rowan2", 4 } } },
 		{ Till = 170, Gap = 3.4, Mix = WOOD },
 	},
 	Plantation = {
 		{ Till = 62, Gap = 1.9, Mix = { { "Young1", 26 }, { "Young2", 66 }, { "Shoot1", 5 }, { "Birch2", 1.4 }, { "Rowan1", 1.6 } } },
-		{ Till = 84, Gap = 2.8, Mix = { { "Edge1", 50 }, { "Edge2", 50 } } },
+		{ Till = 84, Gap = 2.8, Mix = { { "Edge1", 36 }, { "Edge2", 32 }, { "Deep4", 12 }, { "Deep5", 20 } } },
 		{ Till = 150, Gap = 4, Mix = WOOD },
 	},
 	Pines = {
@@ -146,18 +146,22 @@ local SMALL: { [string]: boolean } = { Log1 = true, Stump1 = true, Young1 = true
 -- tile is a batch to look at and a box for its rays to go through, and nobody can tell trees apart that far in.
 local PLAIN = 62
 local TILE = 64
-local PAIRS = { { "Deep2", "Pine1" }, { "Deep3", "Edge1" }, { "Pine2", "Deep3" }, { "Deep1", "Edge2" }, { "Deep3", "Birch3" }, { "Deep2", "Pine2" }, { "Deep1", "Deep2" } }
+local PAIRS = { { "Deep2", "Pine1" }, { "Deep3", "Deep5" }, { "Deep4", "Edge1" }, { "Pine2", "Deep3" }, { "Deep1", "Edge2" }, { "Deep3", "Birch3" }, { "Deep2", "Pine2" }, { "Deep5", "Deep1" } }
 
 local function PairOf(x: number, z: number): { string }
 	local tileX, tileZ = math.floor(x / TILE), math.floor(z / TILE)
 	return PAIRS[(tileX * 73856093 + tileZ * 19349663) % 1009 % #PAIRS + 1]
 end
 
--- How far trees are turned out of the direction to the road, both ways together: enough that no two look alike.
+-- How far trees with leaves are turned out of the direction to the road, both ways together. A conifer has another outline
+-- from each side, so those look any way.
 local WAVER = 2.2
+-- How much the wood is bunched, for conifers and for the rest: in a bunch the crowns grow into each other, and between two
+-- bunches is a gap. Metres across one bunch and gap are twice `BUNCH`.
+local BUNCH, TIGHTLY, LOOSELY = 9, 2.3, 0.55
 -- Radians a tall tree may stand off the plumb line, most of them by far less. Of those further in than `HUNG` metres,
 -- where none can reach over the road, one in `HANGS` was half blown over and hangs in its neighbours.
-local LEAN = 0.045
+local LEAN = 0.085
 local HUNG, HANGS = 19, 22
 -- Trees with leaves, which are all of one age.
 local BROAD: { [string]: boolean } = { Birch1 = true, Birch2 = true, Birch3 = true, Aspen1 = true, Rowan1 = true, Rowan2 = true }
@@ -272,7 +276,11 @@ function Stands.Each(
 			end
 			-- Trees gather in groups and leave small gaps.
 			local group = math.noise(x / 13, z / 13, 0.5)
-			if off < NEAREST - 2 or luck > (size / rule.Gap) ^ 2 * (1 + 0.55 * group) then
+			local bunched = LOOSELY * group
+			if mine == RULES.Wall or mine == RULES.Pines then
+				bunched = TIGHTLY * math.noise(x / BUNCH, z / BUNCH, 4.5)
+			end
+			if off < NEAREST - 2 or luck > (size / rule.Gap) ^ 2 * (1 + bunched) then
 				continue
 			end
 			if off < SEEN then
@@ -297,7 +305,7 @@ function Stands.Each(
 			if off > Stands.Reach or off < NEAREST and small then
 				continue
 			end
-			if off < SEEN and not small and off < Stands.Front(along, aside) + (if kind == "Edge1" then 4.4 else 0) + 1.6 * hue then
+			if off < SEEN and not small and off < Stands.Front(along, aside) + (if kind == "Edge1" then 4.4 else 0) + (if BROAD[kind] then 1.6 * hue else 4 * hue * hue) then
 				continue
 			end
 			if off < WINDFALL and not small and not BROAD[kind] and math.noise(x / 30, z / 30, 7.5) < OPENING then
@@ -322,7 +330,7 @@ function Stands.Each(
 			-- The light side of a mesh looks at the open road, more or less. A log lies as it fell.
 			local yaw = turn * 2 * math.pi
 			if kind ~= "Log1" then
-				yaw = roadward + (turn - 0.5) * WAVER
+				yaw = roadward + (turn - 0.5) * (if BROAD[kind] then WAVER else 2 * math.pi)
 			end
 			local leanX, leanZ = 0, 0
 			if not small then
