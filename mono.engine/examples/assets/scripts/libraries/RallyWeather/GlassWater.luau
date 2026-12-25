@@ -77,6 +77,9 @@ const float LARGE = 1.7;
 // The glass is an arm's length away and the lens looks at the wood. Pixels over which the wiper's edges are out of focus
 // even when it rests, and the same for a drop's.
 const float BLUNT = 7.0, SOFT = 4.2;
+// The longest a drop may look from end to end, in pixels of a picture 1080 high, and the radius from which on one is a round
+// lens and no ragged splash. A larger ragged one looks like dirt or paper.
+const float LONGEST = 42.0, LENS = 6.0;
 // How much of the cloud's light the wiper's wet black holds, and how much of it a drop's bright foot keeps.
 const float WET_BLACK = 1.0, GLINT = 0.72;
 // What the blade leaves behind it: how far the film bends the view, metres on the glass, and how milky it is.
@@ -173,6 +176,9 @@ struct Drop {
 
 void Keep(inout Drop best, vec2 away, float size, float stretch, vec2 way, float shine, float pixel) {
 	if (size < 0.0004) return;
+	float fine = pixel * lighting.Target.y / 1080.0, round_ = smoothstep(0.6 * LENS, 1.4 * LENS, size / fine);
+	stretch = mix(stretch, min(stretch, 1.3), round_);
+	size = min(size, (0.5 * LONGEST - 0.9 * SOFT) * fine / stretch);
 	// A drop stands out of the glass, so on a glass seen this flat it still looks round.
 	away = AsSeen(away);
 	way = normalize(AsSeen(way));
@@ -182,15 +188,17 @@ void Keep(inout Drop best, vec2 away, float size, float stretch, vec2 way, float
 	vec2 turned = vec2(dot(away, vec2(way.y, -way.x)), dot(away, way));
 	turned.y /= stretch;
 	// No drop is a clean circle.
-	float round_ = atan(turned.y, turned.x);
-	float edge = size * (1.0 + 0.20 * sin(round_ * 2.0 + size * 9000.0) + 0.13 * sin(round_ * 3.0 + size * 23000.0) + 0.07 * sin(round_ * 5.0 + size * 41000.0));
+	float turn_ = atan(turned.y, turned.x);
+	float edge = size * (1.0 + (1.0 - 0.8 * round_) * (0.20 * sin(turn_ * 2.0 + size * 9000.0) + 0.13 * sin(turn_ * 3.0 + size * 23000.0) + 0.07 * sin(turn_ * 5.0 + size * 41000.0)));
 	float reach = length(turned);
 	// It thins out to its edge, so no outline is drawn round it.
 	float cover = 1.0 - smoothstep(min(edge - SOFT * pixel, 0.62 * edge), edge + 0.9 * SOFT * pixel, reach);
 	// A drop smaller than a pixel dims with the share it covers.
 	cover *= min(size / (0.7 * pixel), 1.0);
-	if (cover <= best.Cover) return;
-	best = Drop(away / max(size * stretch, 1e-5), cover, size, shine);
+	// Where two meet, the larger one shows and their covers run together, so no seam is drawn between them.
+	float most_ = max(cover, best.Cover);
+	if (cover * size > best.Cover * best.Size) best = Drop(away / max(size * stretch, 1e-5), cover, size, shine);
+	best.Cover = most_;
 }
 
 // How thick the drops lie: most under the roof and along the frame, where the wiper never comes.
@@ -256,8 +264,11 @@ void Sitting(inout Drop best, vec2 p, float cell, float small, float large, floa
 	// room for it.
 	float mate = Hash(vec3(at, seed + 15.0 + stroke * 7.0));
 	if (mate > 0.5) return;
+	// A large one has none: the two would make a ragged patch.
+	float alone = smoothstep(0.7 * LENS, LENS, size / pixel);
+	if (alone >= 1.0) return;
 	vec2 to = -land * spin;
-	float turned = atan(to.y, to.x) + 3.2 * (mate - 0.25), less = size * (0.4 + 0.9 * mate);
+	float turned = atan(to.y, to.x) + 3.2 * (mate - 0.25), less = size * (0.4 + 0.9 * mate) * (1.0 - alone);
 	Keep(best, p - middle - vec2(cos(turned), sin(turned)) * (0.8 * size + 0.55 * less), less, 1.0 + 0.5 * mate, way, shine * shine, pixel);
 }
 
@@ -301,7 +312,7 @@ void Creeping(inout Drop best, vec2 p, float lanes, float cell, float small, flo
 	Keep(best, p - middle, size / sqrt(stretch), stretch, way, shine, pixel);
 	if (mate < 0.6 && meets < 0.98) {
 		vec2 from = -way + vec2(way.y, -way.x) * 2.2 * (mate - 0.3);
-		float less = size * (0.45 + 0.6 * mate);
+		float less = size * (0.45 + 0.6 * mate) * (1.0 - smoothstep(0.7 * LENS, LENS, size / pixel));
 		Keep(best, p - middle - normalize(from) * (size + less) * mix(1.25, 0.45, meets), less, 1.0 + 0.5 * meets, normalize(from), shine, pixel);
 	}
 	if (slides > 0.05) Keep(best, p - middle + way * size * 3.2, size * 0.3 * slides, 6.0, way, 0.35, pixel);
@@ -375,6 +386,10 @@ vec3 Bead(vec3 seen, vec3 behind, vec3 above, Drop drop, float pixels) {
 	vec3 body = mix(mix(behind, seen, 0.88), light * 1.05, foot * GLINT * (0.30 + 0.45 * drop.Shine));
 	body *= 1.0 - 0.22 * smoothstep(-0.2, 0.8, d.y);
 	vec3 dot_ = mix(behind * 0.9, light * 0.8, 0.10 + GLINT * 0.30 * drop.Shine);
+	// A large one has the rims of a lens: the dark of the wood over it, the cloud under it.
+	float rim = smoothstep(0.45, 0.95, length(d)) * smoothstep(LENS, 1.6 * LENS, pixels);
+	body = mix(body, body * 0.55, rim * smoothstep(0.0, 0.7, d.y));
+	body = mix(body, light * 1.1, 0.7 * rim * smoothstep(0.0, -0.7, d.y));
 	return mix(dot_, body, smoothstep(0.9, 2.6, pixels));
 }
 
@@ -556,21 +571,24 @@ vec4 Pass(PassInput i) {
 		// A drop is a strong lens: it shows the whole view outside, small and upside down.
 		vec2 target = mix(p, vec2(0.0, 0.5 * TALL), 0.35) - d * vec2(0.34, 0.30) * (0.5 + 0.5 * rim);
 		target = vec2(clamp(target.x, -HALF_TOP + 0.05, HALF_TOP - 0.05), clamp(target.y, 0.10, TALL - 0.05));
-		// The view is some hundred times smaller in there, so one read would be a grain and no picture.
-		vec2 step_ = vec2(0.34, 0.30) * min(0.6 * SOFT * pixel / drop.Size, 0.5) * 0.4;
-		vec3 at, seen = vec3(0.0);
-		// See `Bead`: a smaller one shows no picture.
-		for (int k = 0; wide > 0.9 && k < 4; ++k) {
-			at = SeenAt(target + step_ * vec2(k < 2 ? -1.0 : 1.0, k % 3 == 0 ? -0.7 : 0.7));
-			seen += (Depth(at.xy) > at.z + 0.12 ? Colour(at.xy).rgb : light) * 0.25;
-		}
 		// Its foot shows what stands higher up in the view.
-		at = SeenAt(vec2(p.x * 0.9, min(p.y + 0.22, TALL - 0.05)));
+		vec3 at = SeenAt(vec2(p.x * 0.9, min(p.y + 0.22, TALL - 0.05)));
 		vec3 above = Depth(at.xy) > at.z + 0.12 ? Colour(at.xy).rgb : light;
 		// Out of focus the picture in a small drop runs together: the sky in its foot, the road in its crown.
 		at = SeenAt(vec2(p.x * 0.8, 0.11));
 		vec3 road = Depth(at.xy) > at.z + 0.12 ? Colour(at.xy).rgb : light * 0.4;
-		seen = mix(seen, mix(road, above, smoothstep(0.7, -0.7, d.y)), min(2.0 * SOFT / max(wide, 1.0), 1.0));
+		vec3 plain = mix(road, above, smoothstep(0.7, -0.7, d.y)), seen = plain;
+		float blurred = min(1.6 * SOFT / max(wide, 1.0), 1.0);
+		if (blurred < 1.0) {
+			// The view is some hundred times smaller in there, so one read would be a grain and no picture.
+			vec2 step_ = vec2(0.34, 0.30) * min(0.6 * SOFT * pixel / drop.Size, 0.5) * 0.4;
+			seen = vec3(0.0);
+			for (int k = 0; k < 4; ++k) {
+				at = SeenAt(target + step_ * vec2(k < 2 ? -1.0 : 1.0, k % 3 == 0 ? -0.7 : 0.7));
+				seen += (Depth(at.xy) > at.z + 0.12 ? Colour(at.xy).rgb : plain) * 0.25;
+			}
+			seen = mix(seen, plain, blurred);
+		}
 		light = mix(light, Bead(seen, light, above, drop, wide), drop.Cover * 0.97);
 	}
 	// The blade is behind the glass, but close to it: no drop on its way outlives it.
